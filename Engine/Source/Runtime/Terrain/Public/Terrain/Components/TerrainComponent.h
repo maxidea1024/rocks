@@ -107,6 +107,14 @@ public:
                    Help = "Material used by this component instead of the terrain material.")
     SoftObjectRef<MaterialBase> overrideMaterial;
 
+    // 구멍을 칠했을 때 이 component만 쓰는 머티리얼이다(UE OverrideHoleMaterial — 비면 proxy의
+    // terrainHoleMaterial).
+    ROCKS_PROPERTY(Edit, Category = "Terrain Component", Advanced,
+                   DisplayName = "Override Hole Material",
+                   Help = "Material used by this component instead of the terrain hole material "
+                          "when it has holes.")
+    SoftObjectRef<MaterialBase> overrideHoleMaterial;
+
     // 이 component의 LOD별 머티리얼이다(UE PerLODOverrideMaterials — 위 overrideMaterial보다 먼저
     // 본다).
     ROCKS_PROPERTY(

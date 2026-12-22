@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 158 | 2026-12-23 | 8.4절·12.8절: 지형 태그 `TerrainMaterial`(`TerrainMaterialTagKey`)과 그 정점 입력 유도(TNR4a)를 없앰. 지형이 그리는 조합 머티리얼이 `Terrain`을 스스로 갖는다(지형 14.7.1절). 시험 `MaterialCook_UsageDerivationTerrain`도 뺌 |
 | 157 | 2026-12-22 | 9.3절 지형 layer weight 접수와 구현(요청 TNR4 — 지형 14.6.2절): `MaterialInstance::staticLayerWeights`, 이름이 키인 번역 입력, 그래프에 노드가 없는 파라미터와 그 출처, 예약된 이름의 ParameterConflict. 12.9절: 번역 키 배치 11, 너겟 값 5, `AddMaterialVariantReferences`. 정적 파라미터 값의 키는 모르는 종류를 InvalidArgument로 거부한다. 19장 지형 노드 8개(지형 14.6.3절): 이름 `Landscape.*` → `Terrain.*`, 등록 모듈 `TerrainMaterial`. 에셋 참조 역할 `PhysicalMaterial`(Build 의존, 번역 키에는 AssetId만), 노드 정의의 새 노드 속성 hook `newProperties` |
 | 155 | 2026-12-22 | 6.14절 MS12b 리뷰 반영과 MS12c 구현 정정: b와 c는 함께 push. SVT slot은 자기 샘플러 예산(V9)에서 둘로 세고 텍스처·상수 블록은 컴파일된 셰이더의 수를 본다. 번역 키는 SVT를 참조 위치 목록에만 쓴다(이름 있는 파라미터 기본값은 사실만). 쿠킹 표에 null 기본 SVT 항목은 생기지 않는다(개정 152 정정). 렌더러 SVT id는 render cache가 아니라 장면 연결이 매기고, 머티리얼 추가가 SVT를 기다린다(Failed면 null). UI 머티리얼은 SVT를 그리지 않고 Failed다. DynamicMaterialInstance `SetSparseVolumeTexture` |
 | 154 | 2026-12-22 | 6.14절 MS12b 구현 정정: HLSL 생성(7항)을 MS12c에서 MS12b로 옮김, tile 샘플러는 텍스처마다 하나(`TileASampler`·`TileBSampler` — 셰이더 시스템 7.2절 9항, 렌더와 합의), slot 상한은 텍스처 셋·샘플러 둘·상수 블록 하나, 선행 수 13 → 12, 좌표는 핀 형 Float3 변환(Float2는 V1 — 편차), 샘플러 출처는 셋뿐, 빌더 형 검사와 텍스처 노드의 SVT 거부 문구 |

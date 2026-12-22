@@ -71,6 +71,7 @@ namespace {
     X(negativeZBoundsExtension, Overridable)                                                       \
     X(positiveZBoundsExtension, Overridable)                                                       \
     X(terrainMaterial, Overridable)                                                                \
+    X(terrainHoleMaterial, Overridable)                                                            \
     X(perLodOverrideMaterials, Overridable)                                                        \
     X(defaultPhysicalMaterial, Overridable)                                                        \
     X(collisionMipLevel, Overridable)                                                              \

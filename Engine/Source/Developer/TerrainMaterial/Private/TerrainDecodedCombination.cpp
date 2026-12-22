@@ -58,7 +58,11 @@ Result<void> ReadCombinationName(Allocator& allocator, StringView escaped, Strin
 
 Result<void> TerrainDecodedCombination::Read(Allocator& allocator, StringView value) noexcept {
     const usize count = value.ByteCount();
-    for (usize begin = 0; begin < count;) {
+    const usize markerBytes = TerrainCombinationHolesMarker.ByteCount();
+    maskHoles = count >= markerBytes &&
+                value.SliceBytes(0, markerBytes) == TerrainCombinationHolesMarker &&
+                (count == markerBytes || value.Data()[markerBytes] == ',');
+    for (usize begin = maskHoles ? markerBytes + 1 : 0; begin < count;) {
         // 넘친 번호는 다시 쓴 글과 달라져 아래에서 거부된다.
         uint32 weightmap = 0;
         usize at = begin;
@@ -106,7 +110,9 @@ Result<void> TerrainDecodedCombination::Read(Allocator& allocator, StringView va
     }
 
     String canonical(allocator);
-    if (auto made = EncodeTerrainMaterialCombination(allocator, layers.View(), canonical); !made) {
+    if (auto made =
+            EncodeTerrainMaterialCombination(allocator, layers.View(), maskHoles, canonical);
+        !made) {
         return made;
     }
 

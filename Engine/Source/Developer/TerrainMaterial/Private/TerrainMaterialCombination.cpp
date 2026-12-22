@@ -1,18 +1,23 @@
 #include "TerrainDecodedCombination.h"
+#include "TerrainMaterialLog.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/DerivedAssetBuildContext.h>
 #include <AssetDatabase/DerivedAssetDescription.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Base/InitializerList.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
 #include <Material/MaterialBase.generated.h>
 #include <Material/MaterialBase.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialStaticVariantRule.h>
 #include <MaterialCook/MaterialReferenceSync.h>
+#include <MaterialCook/MaterialStaticVariant.h>
 #include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialSchema/StaticLayerWeightParameters.h>
 #include <MaterialSchema/VertexInputUsage.h>
@@ -49,6 +54,42 @@ Result<void> UseOnlyTerrainVertexInput(NamePool& names,
     return Result<void>::Success();
 }
 
+// 부모가 정한 blend mode가 Opaque면 Masked로 덮는다(UE GetCombinationMaterial,
+// L/Private/LandscapeEdit.cpp:603–627). 엔진 기본 머티리얼은 구멍 mask가 없어 덮어도 뚫리지
+// 않으므로 그대로 둔다.
+Result<void> MaskOpaqueParent(const DerivedAssetBuildContext& context,
+                              material::MaterialTraitOverrides& traits) noexcept {
+    ObjectRegistry& registry = context.packages.Registry();
+    const ObjectAccessContext access = context.packages.Access();
+    MaterialStaticVariantInputs inputs(context.allocator);
+    if (auto resolved = ResolveMaterialStaticVariantInputs(registry, access, context.asset, inputs);
+        !resolved) {
+        return resolved;
+    }
+
+    if (inputs.traits.blendMode != BlendMode::Opaque) {
+        return Result<void>::Success();
+    }
+
+    // 합친 traits는 엔진 기본 표시를 끄므로 루트에서 읽는다.
+    auto borrow = registry.Resolve<Material>(access, inputs.root);
+    auto root = borrow ? borrow.Value().Get() : Result<Material*>::Failure(borrow.Error());
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    if (root.Value()->traits.engineDefaultMaterial) {
+        Log::Warning(LogTerrainMaterial,
+                     "Terrain material {Source} has no hole material and is based on the engine "
+                     "default material; painted holes stay visible",
+                     context.recipe.source);
+        return Result<void>::Success();
+    }
+
+    traits.blendMode = BlendMode::Masked;
+    return Result<void>::Success();
+}
+
 Result<void> FillCombination(const DerivedAssetBuildContext& context,
                              const TerrainDecodedCombination& layers) noexcept {
     ObjectRegistry& registry = context.packages.Registry();
@@ -69,6 +110,12 @@ Result<void> FillCombination(const DerivedAssetBuildContext& context,
     if (auto set = registry.SetReference(access, context.asset, instance.parent, context.source);
         !set) {
         return set;
+    }
+
+    if (layers.maskHoles) {
+        if (auto masked = MaskOpaqueParent(context, instance.traitOverrides); !masked) {
+            return masked;
+        }
     }
 
     for (usize index = 0; index < layers.names.Size(); ++index) {

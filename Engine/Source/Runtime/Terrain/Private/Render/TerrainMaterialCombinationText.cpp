@@ -43,7 +43,7 @@ void AppendCombinationName(StringBuilderBase& text, StringView name) noexcept {
 
 Result<void> EncodeTerrainMaterialCombination(Allocator& allocator,
                                               Span<const TerrainCombinationLayer> layers,
-                                              String& out) noexcept {
+                                              bool maskHoles, String& out) noexcept {
     Array<FoldedCombinationLayer> folded(allocator);
     if (auto reserved = folded.TryReserve(layers.Size()); !reserved) {
         return reserved;
@@ -65,15 +65,21 @@ Result<void> EncodeTerrainMaterialCombination(Allocator& allocator,
 
     algo::Sort(folded.View(), [](const FoldedCombinationLayer& left,
                                  const FoldedCombinationLayer& right) noexcept {
-        return StringView::CompareBytes(left.name.View(), right.name.View()) < 0;
+        const int32 order = StringView::CompareBytes(left.name.View(), right.name.View());
+        return order != 0 ? order < 0 : left.weightmapIndex < right.weightmapIndex;
     });
     StringBuilder<> text(allocator);
-    for (usize index = 0; index < folded.Size(); ++index) {
-        if (index > 0) {
-            if (folded[index - 1].name.View() == folded[index].name.View()) {
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
+    if (maskHoles) {
+        text << TerrainCombinationHolesMarker;
+    }
 
+    for (usize index = 0; index < folded.Size(); ++index) {
+        if (index > 0 && folded[index - 1].weightmapIndex == folded[index].weightmapIndex &&
+            folded[index - 1].name.View() == folded[index].name.View()) {
+            continue;
+        }
+
+        if (index > 0 || maskHoles) {
             text << StringView(",");
         }
 

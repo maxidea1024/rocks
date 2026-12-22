@@ -127,8 +127,7 @@ public:
     }
 
     Result<SlotHandle> AddComponent(const render::TerrainRenderDesc& desc,
-                                    Span<const SceneMaterialRef> materials,
-                                    const SceneMaterialRef&) noexcept override {
+                                    Span<const SceneMaterialRef> materials) noexcept override {
         Record(SendCall::AddComponent);
         if (failAddComponent || componentCount == MaxItems) {
             return Result<SlotHandle>::Failure(ErrorCode::OutOfMemory);
@@ -141,8 +140,7 @@ public:
     }
 
     Result<void> UpdateComponent(SlotHandle component, const render::TerrainRenderDesc& desc,
-                                 Span<const SceneMaterialRef> materials,
-                                 const SceneMaterialRef&) noexcept override {
+                                 Span<const SceneMaterialRef> materials) noexcept override {
         Record(SendCall::UpdateComponent);
         if (failUpdateComponent) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);

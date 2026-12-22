@@ -27,7 +27,7 @@ public:
     // 에셋 값 태그를 더한다(색인 태그 값은 36자 소문자 id다). 노드가 그 에셋을 쓴다는 뜻이라 레벨이
     // 그 에셋을 Hard로 참조한다(노드 값이 클래스 기본값이라 본문에 적히지 않아도).
     //
-    // 사용 예: sink.AddAsset(material::TerrainMaterialTagKey, proxy.terrainMaterial.asset);
+    // 사용 예: sink.AddAsset("PreviewMesh", component.previewMesh.asset);
     //
     // 오류: null id InvalidArgument, 키는 Add와 같다, 할당 실패.
     Result<void> AddAsset(StringView key, AssetId asset) noexcept;

@@ -101,7 +101,8 @@ void TerrainWorldMergeNormals(TerrainWorldMergeState& state) noexcept;
 void TerrainWorldMergeBounds(TerrainWorldMergeState& state) noexcept;
 void TerrainWorldMergeWeights(TerrainWorldMergeState& state,
                               TerrainPaintLayerSource& paintLayers) noexcept;
-void TerrainWorldMergeAllocations(TerrainWorldMergeState& state) noexcept;
+void TerrainWorldMergeAllocations(TerrainWorldMergeState& state,
+                                  TerrainPaintLayerSource& paintLayers) noexcept;
 void TerrainWorldMergeCollision(TerrainWorldMergeState& state,
                                 TerrainCollisionSource& collision) noexcept;
 

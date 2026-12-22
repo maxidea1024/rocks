@@ -1,37 +1,63 @@
-// 지형 머티리얼의 레벨 태그 hook이다(Docs/Design/Terrain 3.10.4절 TN4d).
-#include <Core/Containers/Span.h>
+// 지형 조합 머티리얼의 레벨 태그 hook이다(Docs/Design/Terrain 14.7.1절).
+#include <Core/Memory/Allocator.h>
 #include <Core/Move.h>
 #include <LevelAssetsEditor/LevelNodeTags.h>
-#include <Material/MaterialBase.generated.h>
-#include <MaterialSchema/VertexInputUsage.h>
 #include <Object/ObjectRegistry.h>
-#include <Object/SoftObjectRef.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
-#include <Terrain/Render/TerrainPerLodMaterial.generated.h>
+#include <Terrain/Render/TerrainCombinations.h>
+#include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/World/TerrainLevelTags.h>
 
 namespace rocks {
 
 namespace {
 
-// material의 태그 하나를 낸다(비면 내지 않는다 — null 태그 값은 쿠킹 유도를 멈춘다).
-Result<void> LevelTagsAdd(const SoftObjectRef<MaterialBase>& material,
-                          LevelNodeTagSink& sink) noexcept {
-    return material.asset.IsNull() ? Result<void>::Success()
-                                   : sink.AddAsset(material::TerrainMaterialTagKey, material.asset);
-}
-
-// 한 객체의 머티리얼과 LOD별 머티리얼의 태그를 낸다.
-Result<void> LevelTagsAddAll(const SoftObjectRef<MaterialBase>& material,
-                             Span<const TerrainPerLodMaterial> perLod,
-                             LevelNodeTagSink& sink) noexcept {
-    if (auto added = LevelTagsAdd(material, sink); !added) {
-        return added;
+Result<void> LevelTagsOfComponent(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  ObjectHandle node, LevelNodeTagSink& sink) noexcept {
+    NamePool* names = registry.Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (const TerrainPerLodMaterial& entry : perLod) {
-        if (auto added = LevelTagsAdd(entry.material, sink); !added) {
+    auto componentBorrow = registry.Resolve<TerrainComponent>(access, node);
+    auto component = componentBorrow ? componentBorrow.Value().Get()
+                                     : Result<TerrainComponent*>::Failure(componentBorrow.Error());
+    if (!component) {
+        return Result<void>::Failure(component.Error());
+    }
+
+    // 지형 actor가 아닌 곳에 붙은 component는 그려지지 않으므로 쓰는 머티리얼도 없다.
+    const ObjectHandle owner = component.Value()->GetOwner();
+    if (owner.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto proxyBorrow = registry.Resolve<TerrainProxy>(access, owner);
+    if (!proxyBorrow && proxyBorrow.Error() == ErrorCode::TypeMismatch) {
+        return Result<void>::Success();
+    }
+
+    auto proxy = proxyBorrow ? proxyBorrow.Value().Get()
+                             : Result<TerrainProxy*>::Failure(proxyBorrow.Error());
+    if (!proxy) {
+        return Result<void>::Failure(proxy.Error());
+    }
+
+    TerrainCombinations combinations(TerrainAllocator());
+    const TerrainCombinationSource source =
+        TerrainCombinationSource::Of(*component.Value(), *proxy.Value());
+    if (auto built = combinations.Build(source, component.Value()->subsectionSizeQuads, *names);
+        !built) {
+        return built;
+    }
+
+    for (usize index = 0; index < combinations.Count(); ++index) {
+        if (!combinations.HasRecipe(index)) {
+            continue;
+        }
+
+        if (auto added = sink.AddDerivedAsset(combinations.Recipe(index)); !added) {
             return added;
         }
     }
@@ -39,66 +65,19 @@ Result<void> LevelTagsAddAll(const SoftObjectRef<MaterialBase>& material,
     return Result<void>::Success();
 }
 
-Result<void> LevelTagsOfProxy(ObjectRegistry& registry, const ObjectAccessContext& access,
-                              ObjectHandle node, LevelNodeTagSink& sink) noexcept {
-    auto borrowed = registry.Resolve<TerrainProxy>(access, node);
-    if (!borrowed) {
-        return Result<void>::Failure(borrowed.Error());
-    }
-
-    auto proxy = borrowed.Value().Get();
-    if (!proxy) {
-        return Result<void>::Failure(proxy.Error());
-    }
-
-    return LevelTagsAddAll(proxy.Value()->terrainMaterial,
-                           proxy.Value()->perLodOverrideMaterials.View(), sink);
-}
-
-Result<void> LevelTagsOfComponent(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                  ObjectHandle node, LevelNodeTagSink& sink) noexcept {
-    auto borrowed = registry.Resolve<TerrainComponent>(access, node);
-    if (!borrowed) {
-        return Result<void>::Failure(borrowed.Error());
-    }
-
-    auto component = borrowed.Value().Get();
-    if (!component) {
-        return Result<void>::Failure(component.Error());
-    }
-
-    return LevelTagsAddAll(component.Value()->overrideMaterial,
-                           component.Value()->perLodOverrideMaterials.View(), sink);
-}
-
-constexpr LevelNodeTagsHook LevelTagsProxyHook{&LevelTagsOfProxy};
 constexpr LevelNodeTagsHook LevelTagsComponentHook{&LevelTagsOfComponent};
 
 } // namespace
 
 Result<void> RegisterTerrainLevelTags(AssetTypeHookTable& table,
                                       Array<AssetTypeHookRegistration>& tokens) noexcept {
-    struct Entry {
-        TypeId type;
-        const LevelNodeTagsHook* hook;
-    };
-
-    const Entry entries[] = {
-        {GeneratedType<TerrainProxy>::Id(), &LevelTagsProxyHook},
-        {GeneratedType<TerrainComponent>::Id(), &LevelTagsComponentHook},
-    };
-    for (const Entry& entry : entries) {
-        auto registered = RegisterLevelNodeTags(table, entry.type, *entry.hook);
-        if (!registered) {
-            return Result<void>::Failure(registered.Error());
-        }
-
-        if (auto pushed = tokens.TryPushBack(Move(registered.Value())); !pushed) {
-            return pushed;
-        }
+    auto registered =
+        RegisterLevelNodeTags(table, GeneratedType<TerrainComponent>::Id(), LevelTagsComponentHook);
+    if (!registered) {
+        return Result<void>::Failure(registered.Error());
     }
 
-    return Result<void>::Success();
+    return tokens.TryPushBack(Move(registered.Value()));
 }
 
 } // namespace rocks

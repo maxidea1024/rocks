@@ -199,11 +199,9 @@ public:
                                      uint32 width, uint32 height,
                                      Span<const uint8> pixels) noexcept override;
     Result<SlotHandle> AddComponent(const render::TerrainRenderDesc& desc,
-                                    Span<const SceneMaterialRef> materials,
-                                    const SceneMaterialRef& holeMaterial) noexcept override;
+                                    Span<const SceneMaterialRef> materials) noexcept override;
     Result<void> UpdateComponent(SlotHandle component, const render::TerrainRenderDesc& desc,
-                                 Span<const SceneMaterialRef> materials,
-                                 const SceneMaterialRef& holeMaterial) noexcept override;
+                                 Span<const SceneMaterialRef> materials) noexcept override;
     void RemoveComponent(SlotHandle component) noexcept override;
     // 장면에 들어온 지형 component 수(보내기 전 포함)와 살아 있는 삽입 텍스처 수다.
     uint32 LiveTerrainComponents() const noexcept;
@@ -469,19 +467,15 @@ private:
         Array<Vec2> heightBlocks;
         // 보낼 머티리얼과 렌더 id다. materialsUsed면 연결 사용자를 따로 잡았다.
         Array<SceneMaterialRef> materials;
-        SceneMaterialRef holeMaterial;
         Array<render::RenderMaterialId> materialIds;
-        render::RenderMaterialId holeMaterialId;
         bool materialsUsed = false;
         // 렌더러가 가진 값의 머티리얼(사용자를 잡았다 — 교체가 받아들여지면 놓는다)이다.
         Array<SceneMaterialRef> sentMaterials;
-        SceneMaterialRef sentHoleMaterial;
         bool sentUsed = false;
         // 렌더러가 가진 값의 heightmap이다(텍스처 회수가 본다).
         render::RenderTextureRef sentHeightmap;
         // 값 교체로 밀려난, 아직 보내지 않은 머티리얼이다(새 머티리얼을 잡은 뒤 놓는다).
         Array<SceneMaterialRef> staleMaterials;
-        SceneMaterialRef staleHoleMaterial;
         bool staleUsed = false;
         // 추가가 렌더러에 갔다·보낼 값이 있다(추가 또는 교체)·이번 packet에 실었다.
         bool addSent = false;
@@ -496,8 +490,7 @@ private:
     // 머티리얼 인자를 검사하고 항목의 보낼 값으로 둔다(옛 보낼 머티리얼 사용자는 놓는다). 오류:
     // InvalidArgument, 할당 실패(항목 그대로).
     Result<void> SetTerrainValues(TerrainEntry& entry, const render::TerrainRenderDesc& desc,
-                                  Span<const SceneMaterialRef> materials,
-                                  const SceneMaterialRef& holeMaterial) noexcept;
+                                  Span<const SceneMaterialRef> materials) noexcept;
     // 보낼 머티리얼의 사용자를 잡고 준비됐는지 본다(실패는 null로 바꾼다).
     bool PrepareTerrain(TerrainEntry& entry) noexcept;
     void ReleaseStaleTerrainMaterials(TerrainEntry& entry) noexcept;

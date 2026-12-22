@@ -59,7 +59,7 @@ public:
     // 값이 에셋인 태그를 더한다(값 = 36자 소문자 id). 에셋 id를 값으로 내는 hook은 Add가 아니라
     // 이것을 쓴다 — 묶음 복제에서 함께 복사한 에셋의 사본 id로 바뀐다.
     //
-    // 사용 예: sink.AddAsset(material::TerrainMaterialTagKey, material.asset);
+    // 사용 예: sink.AddAsset("PreviewMesh", asset.previewMesh.asset);
     //
     // 오류: null id InvalidArgument, Add의 오류.
     Result<void> AddAsset(StringView key, AssetId asset) noexcept;

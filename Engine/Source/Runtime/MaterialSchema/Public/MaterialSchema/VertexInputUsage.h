@@ -36,11 +36,6 @@ inline constexpr StringView MeshVertexInputNames[] = {
 // Docs/Design/MaterialSystem 8.4절 개정 143·Renderer 45장). 렌더러가 같은 이름으로 정점 입력 타입을
 // 등록한다(TNR1b).
 inline constexpr StringView TerrainVertexInputName = "Terrain";
-// 지형 component가 쓰는 머티리얼마다 레벨 패키지가 내는 태그 키다(값 = 그 머티리얼·instance의
-// AssetId 36자 소문자 텍스트 — 한 패키지에 여럿). VertexInputType과 달리 참조자 전체가 아니라 값이
-// 가리키는 머티리얼 하나만 Terrain을 얻는다(12.8절 TNR4a — 레벨 패키지는 지형 밖 머티리얼도
-// 참조한다).
-inline constexpr StringView TerrainMaterialTagKey = "TerrainMaterial";
 
 ROCKS_STRUCT()
 struct VertexInputUsage {

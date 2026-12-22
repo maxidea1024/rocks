@@ -245,6 +245,14 @@ public:
                    Help = "Material used to render the terrain.")
     SoftObjectRef<MaterialBase> terrainMaterial;
 
+    // 구멍을 칠한 component의 머티리얼이다(UE LandscapeHoleMaterial — 덮어쓰기 가능). 비면
+    // terrainMaterial을 쓰고, 그것이 Opaque면 Masked로 바꿔 쓴다(14.7.1절). region이 비워 두어도
+    // 주인 값으로 넘어가지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Terrain", Advanced, DisplayName = "Terrain Hole Material",
+                   Help = "Material used to render terrain components with holes. If not set, the "
+                          "terrain material is used and an opaque one is rendered as masked.")
+    SoftObjectRef<MaterialBase> terrainHoleMaterial;
+
     // LOD마다 바꿔 쓰는 머티리얼이다(UE PerLODOverrideMaterials — 덮어쓰기 가능). LOD 0 항목은
     // 자기 항목이 없는 뒤 LOD에도 쓰인다(3.10.1절).
     ROCKS_PROPERTY(Edit, Category = "Terrain", Advanced, DisplayName = "Per LOD Override Materials",

@@ -180,7 +180,7 @@ bool RenderTerrainTable::MaterialsLive(const TerrainRenderDesc& desc,
         }
     }
 
-    return desc.holeMaterial.IsNull() || materials.Contains(desc.holeMaterial);
+    return true;
 }
 
 void RenderTerrainTable::AddUsers(const TerrainRenderDesc& desc,
@@ -190,10 +190,6 @@ void RenderTerrainTable::AddUsers(const TerrainRenderDesc& desc,
             materials.AddUser(material);
         }
     }
-
-    if (!desc.holeMaterial.IsNull()) {
-        materials.AddUser(desc.holeMaterial);
-    }
 }
 
 void RenderTerrainTable::RemoveUsers(const TerrainRenderDesc& desc,
@@ -202,10 +198,6 @@ void RenderTerrainTable::RemoveUsers(const TerrainRenderDesc& desc,
         if (!material.IsNull()) {
             materials.RemoveUser(material);
         }
-    }
-
-    if (!desc.holeMaterial.IsNull()) {
-        materials.RemoveUser(desc.holeMaterial);
     }
 }
 
@@ -228,17 +220,15 @@ Result<void> RenderTerrainTable::CopyDesc(Row& row, const TerrainRenderDesc& des
         return reserved;
     }
 
-    // 머티리얼 목록 번호마다 고르기 칸 하나 + 구멍 머티리얼 칸 하나다. 목록이 바뀔 때만 처음부터
-    // 고른다(45.2.9 — heightmap 갱신 같은 값 교체가 로그를 다시 내지 않는다). add는 칸을 비우고
-    // 들어오므로 늘 처음부터다.
-    const usize choiceCount = desc.materials.Size() + 1;
+    // 머티리얼 목록 번호마다 고르기 칸 하나다. 목록이 바뀔 때만 처음부터 고른다(45.2.9 — heightmap
+    // 갱신 같은 값 교체가 로그를 다시 내지 않는다). add는 칸을 비우고 들어오므로 늘 처음부터다.
+    const usize choiceCount = desc.materials.Size();
     if (auto reserved = row.choices.TryEnsureCapacity(choiceCount); !reserved) {
         return reserved;
     }
 
-    bool sameMaterials = row.choices.Size() == choiceCount &&
-                         row.desc.holeMaterial == desc.holeMaterial &&
-                         row.materials.Size() == desc.materials.Size();
+    bool sameMaterials =
+        row.choices.Size() == choiceCount && row.materials.Size() == desc.materials.Size();
     for (usize index = 0; sameMaterials && index < desc.materials.Size(); ++index) {
         sameMaterials = row.materials[index] == desc.materials[index];
     }
@@ -376,7 +366,6 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         const bool regrouped = row.desc.lodGroupKey != update.desc.lodGroupKey ||
                                !(row.desc.gridCoord == update.desc.gridCoord);
         TerrainRenderDesc released;
-        released.holeMaterial = row.desc.holeMaterial;
         Array<RenderMaterialId> oldMaterials(*allocator_);
         Result<void> copied = oldMaterials.TryAppend(row.materials.View());
         if (copied) {
@@ -559,9 +548,8 @@ RenderTerrainTable::ChooseMaterial(uint32 row, uint32 lod,
                                    const RenderMaterialTable& materials) const noexcept {
     const Row& entry = rows_[row];
     const TerrainRenderDesc& desc = entry.desc;
-    const bool hole = !desc.holeMaterial.IsNull();
-    const usize index = hole ? desc.materials.Size() : desc.lodToMaterial[lod];
-    const RenderMaterialId own = hole ? desc.holeMaterial : desc.materials[index];
+    const usize index = desc.lodToMaterial[lod];
+    const RenderMaterialId own = desc.materials[index];
     const RenderMaterial* ownMaterial = own.IsNull() ? nullptr : materials.Find(own);
     TerrainMaterialPick pick;
     MaterialState state;

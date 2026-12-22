@@ -69,9 +69,9 @@ TerrainProxy::TerrainProxy(Allocator& allocator) noexcept
     : Actor(allocator), scalableLod0ScreenSize(allocator, TerrainLodInput{}.lod0ScreenSize),
       scalableLod0DistributionSetting(allocator, TerrainLodInput{}.lod0Distribution),
       scalableLodDistributionSetting(allocator, TerrainLodInput{}.lodDistribution),
-      targetLayers(allocator), terrainMaterial(allocator), perLodOverrideMaterials(allocator),
-      defaultPhysicalMaterial(allocator), bodyCollision(allocator),
-      pendingHeightmapSlots_(TerrainAllocator()) {
+      targetLayers(allocator), terrainMaterial(allocator), terrainHoleMaterial(allocator),
+      perLodOverrideMaterials(allocator), defaultPhysicalMaterial(allocator),
+      bodyCollision(allocator), pendingHeightmapSlots_(TerrainAllocator()) {
 }
 
 TerrainProxy::~TerrainProxy() noexcept = default;

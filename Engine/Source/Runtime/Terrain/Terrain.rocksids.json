@@ -66,6 +66,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainComponent::overrideHoleMaterial",
+      "id": "a80c9c77e8b5425280dd313644b7ab7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainComponent::overrideMaterial",
       "id": "7e2e7ff6825f41b8ba670e69d6a00686",
       "aliases": [],
@@ -542,6 +549,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainProxy::terrainHoleMaterial",
+      "id": "00fdc5771c38412ab0eb6d5caa20a80c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainProxy::terrainMaterial",
       "id": "c4343b1043b74d6b899fb077a15e6a46",
       "aliases": [],
@@ -719,6 +733,13 @@
       "kind": "field",
       "name": "rocks::TerrainWeightmapAllocation::layerInfo",
       "id": "f6a6d38e2213492e8d081a71b8bf529f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainWeightmapAllocation::layerName",
+      "id": "7e585c15fc2b4faf980f83dd855b9143",
       "aliases": [],
       "retired": false
     },

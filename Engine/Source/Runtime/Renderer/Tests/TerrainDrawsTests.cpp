@@ -322,9 +322,9 @@ bool SameItem(const TerrainDrawItem& item, uint32 row, MeshPass pass, RenderMate
 
 } // namespace
 
-// 머티리얼 고르기: own은 그대로, null은 엔진 기본(없으면 Skip — Error 한 번), 구멍 머티리얼이
-// LOD 머티리얼보다 앞, Volume·투명은 그대로(45.2.12절 TNR1d2), Terrain 셰이더가 없는 머티리얼은
-// 엔진 기본(Warning 한 번), 텍스처 Pending은 Wait(Info 한 번 — 선택이 바뀔 때만).
+// 머티리얼 고르기: own은 그대로, null은 엔진 기본(없으면 Skip — Error 한 번), Volume·투명은
+// 그대로(45.2.12절 TNR1d2), Terrain 셰이더가 없는 머티리얼은 엔진 기본(Warning 한 번), 텍스처
+// Pending은 Wait(Info 한 번 — 선택이 바뀔 때만).
 TEST(Renderer_TerrainMaterialChoice) {
     DrawCapturedLogs logs;
     LogInstallScope installed(logs.logs);
@@ -335,12 +335,13 @@ TEST(Renderer_TerrainMaterialChoice) {
     const RenderMaterialId volumeMaterials[1] = {VolumeMaterialId};
     const RenderMaterialId translucentMaterials[1] = {TranslucentMaterialId};
     const RenderMaterialId texturedMaterials[1] = {TextureMaterialId};
+    const RenderMaterialId maskedMaterials[1] = {MaskedMaterialId};
     TerrainRenderDesc own = TerrainAt(0.0);
     TerrainRenderDesc mixed = TerrainAt(200.0);
     mixed.materials = nullMaterials;
     mixed.lodToMaterial = lods;
-    TerrainRenderDesc hole = TerrainAt(400.0);
-    hole.holeMaterial = MaskedMaterialId;
+    TerrainRenderDesc masked = TerrainAt(400.0);
+    masked.materials = maskedMaterials;
     TerrainRenderDesc volumeA = TerrainAt(600.0);
     volumeA.materials = volumeMaterials;
     TerrainRenderDesc volumeB = TerrainAt(800.0);
@@ -350,7 +351,7 @@ TEST(Renderer_TerrainMaterialChoice) {
     TerrainRenderDesc textured = TerrainAt(1200.0);
     textured.materials = texturedMaterials;
     const RenderTerrainAdd adds[] = {{Terrain(0), own},     {Terrain(1), mixed},
-                                     {Terrain(2), hole},    {Terrain(3), volumeA},
+                                     {Terrain(2), masked},  {Terrain(3), volumeA},
                                      {Terrain(4), volumeB}, {Terrain(5), translucent},
                                      {Terrain(6), textured}};
     REQUIRE(bench.Add(adds));
@@ -368,7 +369,7 @@ TEST(Renderer_TerrainMaterialChoice) {
     REQUIRE(bench.materials.table.SetEngineDefault(TwoSidedMaterialId));
     pick = bench.Pick(1, 1);
     CHECK(pick.outcome == TerrainMaterialOutcome::Draw && pick.id == TwoSidedMaterialId);
-    // 구멍 머티리얼이 LOD 머티리얼보다 앞이다.
+    // 마스크 머티리얼(구멍)도 LOD 목록에서 고른다.
     CHECK(bench.Pick(2, 3).id == MaskedMaterialId);
     // Volume과 투명은 거부하지 않는다(어느 pass에 그릴지는 항목 만들기가 나눈다).
     CHECK(bench.Pick(3).outcome == TerrainMaterialOutcome::Draw &&
@@ -392,9 +393,9 @@ TEST(Renderer_TerrainMaterialChoice) {
     CHECK(bench.Pick(6).outcome == TerrainMaterialOutcome::Wait);
     CHECK(logs.Count(LogLevel::Info, WaitTemplate) == 1);
     // 목록이 바뀌면 처음부터 고른다.
-    TerrainRenderDesc holed = resent;
-    holed.holeMaterial = MaskedMaterialId;
-    const RenderTerrainUpdate newList[] = {{Terrain(6), holed}};
+    TerrainRenderDesc replaced = resent;
+    replaced.materials = maskedMaterials;
+    const RenderTerrainUpdate newList[] = {{Terrain(6), replaced}};
     SceneChangeList newChanges;
     newChanges.terrainUpdates = newList;
     REQUIRE(bench.Apply(newChanges));

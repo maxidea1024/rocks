@@ -392,14 +392,11 @@ Result<void> TerrainComponent::TrySendRenderValues(RenderTerrainScene& scene,
 
     values.desc.gridCoord = next.gridCoord;
     values.desc.heightmap = render::RenderTextureRef{next.heightmap->RenderTexture()};
-    // 구멍 머티리얼은 TN5가 보낸다(3.10절).
-    const SceneMaterialRef holeMaterial;
     Result<void> written = Result<void>::Success();
     if (sent) {
-        written = scene.UpdateComponent(next.component, values.desc, values.sceneMaterials.View(),
-                                        holeMaterial);
+        written = scene.UpdateComponent(next.component, values.desc, values.sceneMaterials.View());
     } else {
-        auto added = scene.AddComponent(values.desc, values.sceneMaterials.View(), holeMaterial);
+        auto added = scene.AddComponent(values.desc, values.sceneMaterials.View());
         if (!added) {
             written = Result<void>::Failure(added.Error());
         } else if (added.Value().IsNull()) {

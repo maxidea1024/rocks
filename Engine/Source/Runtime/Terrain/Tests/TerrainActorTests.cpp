@@ -870,6 +870,7 @@ TEST(Terrain_ActorsSaveRoundTrip) {
         value.lodBias = 1;
         value.cachedLocalBox = Box<double>(Vec3d(0.0, 0.0, -10.0), Vec3d(63.0, 63.0, 20.0));
         TerrainWeightmapAllocation allocation(fixture.allocator);
+        allocation.layerName = fixture.Intern("Grass");
         allocation.textureIndex = 1;
         allocation.channel = 2;
         if (auto assigned = allocation.layerInfo.TryAssign(grassInfo, StringView()); !assigned) {
@@ -977,6 +978,7 @@ TEST(Terrain_ActorsSaveRoundTrip) {
                         const TerrainWeightmapAllocation& allocation =
                             loadedComponent->weightmapLayerAllocations[0];
                         CHECK(allocation.layerInfo.asset == grassInfo);
+                        CHECK(allocation.layerName == loadedGrass.Value());
                         CHECK(allocation.textureIndex == 1 && allocation.channel == 2);
                         REQUIRE(loadedComponent->mipToMipMaxDeltas.Size() == 2);
                         CHECK(loadedComponent->mipToMipMaxDeltas[0] == 0.5);

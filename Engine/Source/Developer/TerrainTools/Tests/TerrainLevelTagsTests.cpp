@@ -1,6 +1,6 @@
-// 지형 머티리얼의 레벨 태그 시험이다(Docs/Design/Terrain 3.10.4절 TN4d): proxy·component의 머티리얼
-// 네 필드가 레벨 패키지의 TerrainMaterial 태그와 Hard 의존이 되고, 빈 칸은 내지 않으며, 같은
-// 머티리얼은 하나다. 머티리얼을 비우고 다시 저장하면 태그가 없어진다.
+// 지형 조합 머티리얼의 레벨 태그 시험이다(Docs/Design/Terrain 14.7.1절): component마다 쓰는 조합이
+// 레벨 패키지의 파생 에셋 태그와 원본의 Hard 의존이 되고, 쓰지 않는 머티리얼과 빈 칸은 내지 않으며,
+// 같은 조합은 하나다. 다시 열어 저장하거나 배치를 되돌려도 같은 태그다.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -10,13 +10,16 @@
 #include "TerrainEditLayerOpsTestSupport.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetRuntime/DerivedAsset.h>
+#include <AssetRuntime/DerivedAssetRecipe.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
-#include <MaterialSchema/VertexInputUsage.h>
+#include <Terrain/Render/TerrainMaterialCombinationText.h>
 #include <Terrain/Render/TerrainPerLodMaterial.generated.h>
+#include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/TerrainModule.h>
 #include <TerrainTools/World/TerrainLevelTags.h>
 
@@ -28,6 +31,8 @@ using namespace rocks::test::terrain_edit_layer_ops;
 namespace {
 
 constexpr uint64 LevelTagsMainId = 5471;
+constexpr uint64 LevelTagsFirstLayerId = 5480;
+constexpr uint64 LevelTagsContextHigh = 0x544c54ull;
 // 색인에 있는 에셋 넷이다(시험은 id만 본다 — 필드마다 하나).
 constexpr uint64 LevelTagsMaterialIds[] = {BaseId, DerivedId, VillainId, LeafId};
 
@@ -67,32 +72,85 @@ struct LevelTagsScene {
             return;
         }
 
-        const WorldSubsystemType subsystems[] = {TerrainWorldSubsystem::Type()};
-        WorldDesc desc;
-        desc.name = "TerrainLevelTags";
-        desc.kind = WorldKind::Editor;
-        desc.context = {0x544c54ull, 1};
-        desc.timeStep = {1.0 / 60.0, 0.25, 8};
-        desc.subsystems = subsystems;
-        desc.objects.names = &env.names;
-        auto opened = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
-        if (!opened || !opened.Value()->Initialize()) {
+        if (!OpenWorld()) {
             return;
         }
 
-        world = Move(opened.Value());
-        auto main = OpenLevel(env.allocator, *set, *world, FixedId(LevelTagsMainId));
-        if (!main) {
-            return;
-        }
-
-        level = main.Value().level;
         OpsSpawned spawned;
         ready = OpsSpawnTerrain(*world, env.names, OpsLayerCount, false, {}, spawned,
                                 OpsTerrainGuid(), level)
                     .IsOk() &&
                 OpsSpawnRegion(*world, OpsLayerCount, false, region, component, level).IsOk();
         owner = spawned.owner;
+        ownerComponent = spawned.component;
+    }
+
+    // 새 World에 디스크의 레벨을 연다. 앞의 World와 그 handle은 없어진다.
+    bool OpenWorld() noexcept {
+        if (world && !world->Shutdown()) {
+            return false;
+        }
+
+        world.Reset();
+        const WorldSubsystemType subsystems[] = {TerrainWorldSubsystem::Type()};
+        WorldDesc desc;
+        desc.name = "TerrainLevelTags";
+        desc.kind = WorldKind::Editor;
+        desc.context = {LevelTagsContextHigh, ++contexts};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        desc.subsystems = subsystems;
+        desc.objects.names = &env.names;
+        auto opened = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
+        if (!opened || !opened.Value()->Initialize()) {
+            return false;
+        }
+
+        world = Move(opened.Value());
+        auto main = OpenLevel(env.allocator, *set, *world, FixedId(LevelTagsMainId));
+        if (!main) {
+            return false;
+        }
+
+        level = main.Value().level;
+        return true;
+    }
+
+    // target component의 배치를 칠 layer 이름들로 바꾼다(번호는 모두 0). hole이면 구멍 layer를
+    // 더한다.
+    bool Paint(ObjectHandle target, Span<const StringView> layers, bool hole) noexcept {
+        return world
+            ->With<TerrainComponent>(
+                target,
+                [&](TerrainComponent& value) noexcept -> Result<void> {
+                    auto& allocations = value.weightmapLayerAllocations;
+                    allocations.Clear();
+                    const usize count = layers.Size() + (hole ? 1 : 0);
+                    for (usize index = 0; index < count; ++index) {
+                        const bool isHole = index == layers.Size();
+                        auto name =
+                            env.names.TryIntern(isHole ? StringView("Hole") : layers[index]);
+                        if (!name) {
+                            return Result<void>::Failure(name.Error());
+                        }
+
+                        TerrainWeightmapAllocation allocation(allocations.GetAllocator());
+                        allocation.layerName = name.Value();
+                        allocation.channel = static_cast<int32>(index);
+                        const AssetId layer = isHole ? EngineTerrainHoleLayerId
+                                                     : FixedId(LevelTagsFirstLayerId + index);
+                        if (auto assigned = allocation.layerInfo.TryAssign(layer, StringView());
+                            !assigned) {
+                            return assigned;
+                        }
+
+                        if (auto pushed = allocations.TryPushBack(Move(allocation)); !pushed) {
+                            return pushed;
+                        }
+                    }
+
+                    return Result<void>::Success();
+                })
+            .IsOk();
     }
 
     // 필드 넷에 머티리얼 id를 넣는다(0이면 비운다).
@@ -147,15 +205,15 @@ struct LevelTagsScene {
         CHECK(entry);
         if (entry) {
             for (const PackageTag& tag : entry.Value()->tags) {
-                count += tag.key.View() == material::TerrainMaterialTagKey ? 1 : 0;
+                count += IsDerivedAssetTagKey(tag.key.View()) ? 1 : 0;
             }
         }
 
         return count;
     }
 
-    // id가 태그이면서 레벨 패키지의 Hard 의존인지다.
-    bool TaggedAndHard(uint64 id) noexcept {
+    // 원본 id와 값 layers의 조합이 태그이면서 원본이 레벨 패키지의 Hard 의존인지다.
+    bool TaggedAndHard(uint64 id, StringView layers = "") noexcept {
         auto entry = project.index.FindById(FixedId(LevelTagsMainId));
         if (!entry) {
             return false;
@@ -163,9 +221,13 @@ struct LevelTagsScene {
 
         bool tagged = false;
         for (const PackageTag& tag : entry.Value()->tags) {
-            if (tag.key.View() == material::TerrainMaterialTagKey) {
-                auto parsed = AssetId::TryParse(tag.value.View());
-                tagged = tagged || (parsed && parsed.Value() == FixedId(id));
+            DerivedAssetRecipe recipe(env.allocator);
+            auto read = ReadDerivedAssetTag(tag.key.View(), tag.value.View(), recipe);
+            CHECK(read);
+            if (read && read.Value()) {
+                const DerivedAssetRecipeView view = recipe.View();
+                tagged = tagged || (view.generator == TerrainMaterialGeneratorName &&
+                                    view.source == FixedId(id) && view.value == layers);
             }
         }
 
@@ -189,8 +251,10 @@ struct LevelTagsScene {
     UniquePtr<World> world;
     ObjectHandle level{};
     ObjectHandle owner{};
+    ObjectHandle ownerComponent{};
     ObjectHandle region{};
     ObjectHandle component{};
+    uint64 contexts = 0;
     bool ready = false;
 };
 
@@ -209,7 +273,7 @@ TEST(TerrainLevelTags_SaveTagsMaterials) {
         CHECK(scene.TaggedAndHard(id));
     }
 
-    // 같은 머티리얼은 하나이고 빈 칸은 내지 않는다.
+    // 같은 조합은 하나이고 빈 칸은 내지 않는다.
     REQUIRE(scene.SetMaterials({BaseId, 0, BaseId, 0}));
     REQUIRE(scene.Save());
     CHECK(scene.TagCount() == 1 && scene.TaggedAndHard(BaseId));
@@ -217,6 +281,39 @@ TEST(TerrainLevelTags_SaveTagsMaterials) {
     REQUIRE(scene.SetMaterials({0, 0, 0, 0}));
     REQUIRE(scene.Save());
     CHECK(scene.TagCount() == 0);
+    REQUIRE(scene.world->Shutdown());
+}
+
+// 태그는 component가 쓰는 조합이다. component가 머티리얼을 덮으면 그 proxy의 머티리얼은 내지
+// 않는다.
+TEST(TerrainLevelTags_SaveTagsCombinations) {
+    LevelTagsScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.SetMaterials({BaseId, 0, VillainId, 0}));
+    const StringView layers[] = {"Rock", "Grass"};
+    REQUIRE(scene.Paint(scene.ownerComponent, layers, false));
+    REQUIRE(scene.Paint(scene.component, Span<const StringView>(layers, 1), true));
+    REQUIRE(scene.Save());
+    CHECK(scene.TagCount() == 2);
+    CHECK(scene.TaggedAndHard(BaseId, "0:grass,0:rock"));
+    CHECK(scene.TaggedAndHard(VillainId, "holes,0:hole,0:rock"));
+
+    // 배치를 바꾸었다가 되돌리면 태그도 돌아온다.
+    REQUIRE(scene.Paint(scene.ownerComponent, Span<const StringView>(layers, 1), false));
+    REQUIRE(scene.Save());
+    CHECK(scene.TagCount() == 2);
+    CHECK(scene.TaggedAndHard(BaseId, "0:rock"));
+    REQUIRE(scene.Paint(scene.ownerComponent, layers, false));
+    REQUIRE(scene.Save());
+    CHECK(scene.TagCount() == 2);
+    CHECK(scene.TaggedAndHard(BaseId, "0:grass,0:rock"));
+
+    // 디스크에서 다시 열어 저장해도 같다.
+    REQUIRE(scene.OpenWorld());
+    REQUIRE(scene.Save());
+    CHECK(scene.TagCount() == 2);
+    CHECK(scene.TaggedAndHard(BaseId, "0:grass,0:rock"));
+    CHECK(scene.TaggedAndHard(VillainId, "holes,0:hole,0:rock"));
     REQUIRE(scene.world->Shutdown());
 }
 

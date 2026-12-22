@@ -7,6 +7,9 @@
 #include <AssetRuntime/PackageReader.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Optional.h>
 #include <Material/MaterialAssetHooks.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Terrain/Render/TerrainMaterialCombinationText.h>
@@ -21,6 +24,7 @@ namespace rocks::material_cook_test {
 namespace {
 
 constexpr usize CombinationPackageCount = 3;
+constexpr uint64 CombinationParentId = VariantScene::FirstIdValue;
 constexpr StringView CombinationFiles[CombinationPackageCount] = {"Terrain.rasset", "Brick.rasset",
                                                                   "EmptyWeightmap.rasset"};
 
@@ -37,6 +41,15 @@ struct CombinationScene {
                 Memory(), source.Registry(), source.variants.scene.packages[slot].Handle(),
                 asset_test::EditorOptions());
             ready = !bytes.IsEmpty() && project.files.AddFile(CombinationFiles[slot], bytes.View());
+        }
+
+        // 원본을 부모로 하는 보통 instance다(그것도 원본이 될 수 있다).
+        ready = ready && source.variants.Setup(0, source.variants.scene.material, -1, NoEdit);
+        if (ready) {
+            const Array<uint8> bytes =
+                asset_test::Write(Memory(), source.Registry(), source.variants.packages[0].Handle(),
+                                  asset_test::EditorOptions());
+            ready = !bytes.IsEmpty() && project.files.AddFile("Parent.rasset", bytes.View());
         }
 
         ready = ready && project.Rebuild() && set.Initialize();
@@ -62,12 +75,49 @@ struct CombinationScene {
                    : AssetId{};
     }
 
+    // 원본 sourceId와 값 value의 조합을 열어 blend mode 덮어쓰기를 돌려준다. 열지 못하면 시험이
+    // 실패하고 없음을 돌려준다.
+    Optional<BlendMode> OpenBlendMode(uint64 sourceId, StringView value) noexcept {
+        const AssetId id = Resolve(sourceId, value);
+        auto package = set.Open(id);
+        CHECK(!id.IsNull() && package);
+        if (!package) {
+            return {};
+        }
+
+        auto instance = set.Registry().FindChild(set.Access(), package.Value(), "");
+        CHECK(instance);
+        Optional<BlendMode> result;
+        if (instance) {
+            CHECK(asset_test::WithBorrow<MaterialInstance>(
+                set.Registry(), instance.Value(), [&](MaterialInstance& made) noexcept {
+                    result = made.traitOverrides.blendMode;
+                    return true;
+                }));
+        }
+
+        return result;
+    }
+
     WeightedMaterialScene source;
     editor_set_test::Project project;
     TerrainMaterialCombination generator;
     DerivedAssetGeneratorTable generators;
     EditorPackageSet set;
     bool ready = false;
+};
+
+// 지형 머티리얼 로그의 Warning을 센다.
+class CombinationWarnings final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        count += event.level == LogLevel::Warning && event.category == StringView("TerrainMaterial")
+                     ? 1u
+                     : 0u;
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
 };
 
 bool HasEntryDependency(const AssetIndexEntry& entry, AssetId id,
@@ -88,11 +138,29 @@ TEST(TerrainMaterialCombination_DescribesOnlyCanonicalValues) {
     CombinationScene scene;
     REQUIRE(scene.ready);
     const AssetId material = asset_test::FixedId(MaterialIdValue);
-    const StringView invalid[] = {
-        "grass",    "0:",       ":grass",         "0:Grass",        "00:grass",
-        "0:grass,", ",0:grass", "1:rock,0:grass", "0:rock,1:grass", "0:grass,1:grass",
-        "0:a%2cb",  "0:a%2",    "0:a%41b",        "-1:grass",       "4294967296:grass",
-        "0 :grass", "0:a%GGb"};
+    const StringView invalid[] = {"grass",
+                                  "0:",
+                                  ":grass",
+                                  "0:Grass",
+                                  "00:grass",
+                                  "0:grass,",
+                                  ",0:grass",
+                                  "1:rock,0:grass",
+                                  "0:rock,1:grass",
+                                  "0:grass,0:grass",
+                                  "1:grass,0:grass",
+                                  "0:grass,holes",
+                                  "holes,holes",
+                                  "holes,",
+                                  "Holes",
+                                  "holes0:grass",
+                                  "0:a%2cb",
+                                  "0:a%2",
+                                  "0:a%41b",
+                                  "-1:grass",
+                                  "4294967296:grass",
+                                  "0 :grass",
+                                  "0:a%GGb"};
     for (const StringView value : invalid) {
         DerivedAssetDescription description(scene.Memory());
         const Result<void> described =
@@ -100,12 +168,14 @@ TEST(TerrainMaterialCombination_DescribesOnlyCanonicalValues) {
         CHECK(!described && described.Error() == ErrorCode::InvalidArgument);
     }
 
-    for (const StringView value : {StringView("0:a%2Cb,3:rock"), StringView()}) {
+    for (const StringView value :
+         {StringView("0:a%2Cb,3:rock"), StringView("0:grass,1:grass"), StringView("holes,0:holes"),
+          StringView("holes"), StringView()}) {
         DerivedAssetDescription description(scene.Memory());
         REQUIRE(
             scene.generator.Describe({TerrainMaterialGeneratorName, material, value}, description));
         CHECK(description.type == GeneratedType<MaterialInstance>::Id());
-        CHECK(description.dependencies.Size() == (value.IsEmpty() ? 2u : 3u));
+        CHECK(description.dependencies.Size() == (value.Contains(":") ? 3u : 2u));
         CHECK(description.exportTypes.IsEmpty() && description.tags.Size() == 1);
     }
 }
@@ -118,7 +188,7 @@ TEST(TerrainMaterialCombination_BuildsMatchingInstance) {
     Allocator& allocator = scene.Memory();
     const TerrainCombinationLayer layers[] = {{"Rock", 1}, {"Grass", 0}};
     String painted(allocator);
-    REQUIRE(EncodeTerrainMaterialCombination(allocator, layers, painted));
+    REQUIRE(EncodeTerrainMaterialCombination(allocator, layers, false, painted));
     AssetTypeHookTable hooks(allocator, scene.Env().types);
     Array<AssetTypeHookRegistration> registrations(allocator);
     REQUIRE(RegisterMaterialAssetHooks(hooks, registrations));
@@ -148,6 +218,7 @@ TEST(TerrainMaterialCombination_BuildsMatchingInstance) {
                 }
 
                 const auto& traits = made.traitOverrides;
+                CHECK(!traits.blendMode.HasValue());
                 CHECK(traits.addedVertexInputs.Size() == 1 &&
                       traits.addedVertexInputs[0] ==
                           names.TryIntern(material::TerrainVertexInputName).Value());
@@ -186,6 +257,62 @@ TEST(TerrainMaterialCombination_BuildsMatchingInstance) {
 
         REQUIRE(scene.set.CloseOpened({}));
     }
+}
+
+// 구멍 마커가 있으면 부모 사슬이 정한 blend mode가 Opaque일 때만 Masked로 덮는다. 값마다 다른
+// 조합이라 매번 새로 만들어진다.
+TEST(TerrainMaterialCombination_MasksOpaqueSources) {
+    CombinationScene scene;
+    REQUIRE(scene.ready);
+    ObjectRegistry& registry = scene.set.Registry();
+    REQUIRE(scene.set.Open(asset_test::FixedId(CombinationParentId)));
+    const ObjectHandle root = editor_set_test::RepresentativeOf(scene.set, MaterialIdValue);
+    const ObjectHandle parent = editor_set_test::RepresentativeOf(scene.set, CombinationParentId);
+    REQUIRE(!root.IsNull() && !parent.IsNull());
+    const auto setRoot = [&](BlendMode mode, bool engineDefault) noexcept {
+        return asset_test::WithBorrow<Material>(registry, root, [&](Material& value) noexcept {
+            value.traits.blendMode = mode;
+            value.traits.engineDefaultMaterial = engineDefault;
+            return true;
+        });
+    };
+    const auto setParent = [&](Optional<BlendMode> mode) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(registry, parent,
+                                                        [&](MaterialInstance& value) noexcept {
+                                                            value.traitOverrides.blendMode = mode;
+                                                            return true;
+                                                        });
+    };
+
+    REQUIRE(setRoot(BlendMode::Opaque, false));
+    CHECK(!scene.OpenBlendMode(MaterialIdValue, "0:grass").HasValue());
+    CHECK(scene.OpenBlendMode(MaterialIdValue, "holes,0:grass") == BlendMode::Masked);
+    CHECK(scene.OpenBlendMode(CombinationParentId, "holes,0:grass") == BlendMode::Masked);
+    // instance가 덮은 값이 루트 값보다 먼저다.
+    REQUIRE(setParent(BlendMode::Translucent));
+    CHECK(!scene.OpenBlendMode(CombinationParentId, "holes,1:grass").HasValue());
+    REQUIRE(setRoot(BlendMode::Masked, false));
+    CHECK(!scene.OpenBlendMode(MaterialIdValue, "holes,1:grass").HasValue());
+    REQUIRE(setParent(BlendMode::Opaque));
+    CHECK(scene.OpenBlendMode(CombinationParentId, "holes,2:grass") == BlendMode::Masked);
+
+    // 엔진 기본 머티리얼은 덮지 않고 알린다.
+    CombinationWarnings warnings;
+    LogSystemConfig config;
+    config.mode = LogMode::Manual;
+    LogSystem logs(scene.Memory(), config);
+    REQUIRE(logs.Start());
+    REQUIRE(logs.AddSink(warnings));
+    const LogInstallScope installed(logs);
+    REQUIRE(setRoot(BlendMode::Opaque, true));
+    REQUIRE(setParent({}));
+    CHECK(!scene.OpenBlendMode(MaterialIdValue, "holes,3:grass").HasValue());
+    (void)logs.Pump();
+    CHECK(warnings.count == 1);
+    CHECK(!scene.OpenBlendMode(CombinationParentId, "holes,3:grass").HasValue());
+    (void)logs.Pump();
+    CHECK(warnings.count == 2);
+    REQUIRE(setRoot(BlendMode::Opaque, false));
 }
 
 // 원본이 머티리얼이 아니면 TypeMismatch다.

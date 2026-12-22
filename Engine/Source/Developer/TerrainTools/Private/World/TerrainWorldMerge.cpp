@@ -601,7 +601,7 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
     TerrainWorldMergeNormals(state);
     TerrainWorldMergeBounds(state);
     TerrainWorldMergeWeights(state, paintLayers);
-    TerrainWorldMergeAllocations(state);
+    TerrainWorldMergeAllocations(state, paintLayers);
     TerrainWorldMergeCollision(state, collision);
 
     for (usize index = 0; index < state.entries.Size(); ++index) {

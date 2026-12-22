@@ -129,7 +129,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 `TerrainMaterialCombination`(모듈 TerrainMaterial)이 생성기 `TerrainMaterial`이다. 원본은 지형 머티리얼(`MaterialBase`)이고, 값은 어느 layer가 몇 번 weightmap에 있는지다.
 
-- **값.** `<번호>:<layer 이름>`을 쉼표로 잇는다. 예: `0:grass,1:rock`. 이름은 14.6.2절 키와 같은 규칙으로 소문자화하고, 이름 byte 순으로 둔다. 이름의 `%`, `,`, 제어 문자는 `%` 뒤 16진 두 자리로 적는다. 같은 이름이 둘이면 InvalidArgument다. 빈 목록은 빈 글이다. 칠한 layer가 없는 지형도 지형 정점 입력을 가진 조합이 필요하다.
+- **값.** `<번호>:<layer 이름>`을 쉼표로 잇는다. 예: `0:grass,1:rock`. 이름은 14.6.2절 키와 같은 규칙으로 소문자화하고, 이름 byte 순으로 둔다. 이름의 `%`, `,`, 제어 문자는 `%` 뒤 16진 두 자리로 적는다. 같은 이름이 다른 번호로 둘이면 번호 순으로 둘 다 적고(weight는 UE처럼 더해진다, 14.6.2절), 이름과 번호가 모두 같으면 하나로 줄인다. 구멍 마커 `holes`가 있으면 맨 앞 항목이다. 예: `holes,0:grass,1:hole`(14.7.1절). 빈 목록은 빈 글이다. 칠한 layer가 없는 지형도 지형 정점 입력을 가진 조합이 필요하다.
 - **항목.** 타입은 `MaterialInstance`다. 의존은 원본(Hard·Build)과, 목록이 비지 않으면 빈 weightmap 텍스처(Hard)다. 태그는 `Material.StaticVariant`다.
 - **만들기.** `parent`에 원본을 넣고 `staticLayerWeights`를 채운다. `traitOverrides`에는 정점 입력 `Terrain`을 더하고 메시 정점 입력 넷(`StaticMesh`, `SkinnedMesh`, `SkinnedMeshMorph`, `SkinnedMeshCloth`)을 뺀다. 그 뒤 `SyncMaterialInstanceReferences`를 부른다. 원본이 `MaterialBase`가 아니면 TypeMismatch다.
 - 메시 정점 입력의 이름은 `MeshVertexInputNames`(MaterialSchema) 한 곳에 둔다.
@@ -459,6 +459,55 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - **값 API.** `SetTerrainMaterialScalarParameterValue`·`…Vector…`·`…Texture…`가 그 proxy의 모든 component instance에 넣는다. 나중에 만들어지는 component에도 같은 값을 넣는다.
 - **태그.** 지형은 `TerrainMaterial` 태그 대신 쓰는 조합의 레시피를 낸다(TND-M6).
 - 물리 머티리얼 출력의 소비는 TN15, grass 출력의 소비는 TN11이다. 두 노드의 정의·속성·핀은 여기서 등록하고, 소비자가 없는 동안 쿠킹 Warning을 낸다.
+
+### 14.7.1 TN5e1 세부(2026-12-23, 개정 129)
+
+이 단계는 **무엇을 쓸지**만 정한다. 조합을 렌더로 보내는 것은 TN5e2다.
+
+**layer 이름.** `TerrainWeightmapAllocation`에 `layerName`을 더한다. 병합이 배치를 쓸 때 layer info의 이름을 함께 쓴다. 조합의 키는 이름인데 layer info는 soft 참조라, 레벨 저장과 게임이 이름을 알려면 그 에셋을 열어야 하기 때문이다. `targetLayers`에서 거꾸로 찾지 않는다. 목록에서 뺀 layer도 칠이 남아 있으면 배치에 있고, UE도 그때 layer info의 이름을 쓴다.
+
+- 이름은 `TerrainPaintLayerBlend::layerName`으로 온다(`MakePaintLayerBlend`가 채운다).
+- 배치를 다시 만드는 조건에 이름을 더한다. layer info의 이름이 바뀌면 다음 weight 병합이 배치를 다시 쓴다.
+- 한 component의 배치에 이름이 같은 layer info가 둘이면 배치를 쓸 때 Warning이다. 채널 mask 파라미터가 이름마다 하나라 한쪽 채널만 읽는다(UE도 같다).
+
+**구멍 머티리얼.** `TerrainProxy::terrainHoleMaterial`(공유 속성, 덮어쓰기 가능)과 `TerrainComponent::overrideHoleMaterial`을 더한다. component 값, proxy 값 순으로 찾고 region이 비워 두어도 주인 값으로 넘어가지 않는다(UE `GetLandscapeHoleMaterial`, `Landscape.cpp:1192`·`:5381`).
+
+**고르기** `TerrainCombinations`(Runtime Terrain, `Render/`). 입력은 component와 proxy의 머티리얼 필드와 배치이고, 출력은 원본 머티리얼 목록, LOD마다의 번호, 조합 값 글 하나다. 상태가 없어 같은 필드에서 늘 같은 결과가 나온다. 레벨 태그와 렌더(TN5e2)가 같은 함수를 쓴다.
+
+1. LOD 수는 subsection 크기가 허락하는 전부다(UE `CeilLogTwo(SubsectionSizeQuads + 1)`). 품질 설정이나 `maxLodLevel`로 줄이지 않는다. 줄이면 저장한 태그가 저장한 컴퓨터의 설정에 따라 달라진다.
+2. LOD별 원본은 3.10.1절 규칙(`TerrainLodMaterials`)이다.
+3. 배치에 구멍 layer가 있으면 구멍 component다(UE `ComponentHasVisibilityPainted`). 구멍 머티리얼이 있으면 모든 LOD의 원본이 그것 하나다. 없으면 값에 `holes` 마커를 넣는다.
+4. 이름이 빈 배치는 뺀다. 구멍 layer는 이름이 있어 들어간다.
+5. 원본이 null이면 조합이 없다. 엔진 기본 머티리얼을 그대로 그린다. UE는 기본 머티리얼로도 조합을 만들지만 layer 노드가 없어 그림이 같다. 구멍은 UE처럼 보이지 않는다.
+
+| UE 입력(구멍 칠함, 구멍 머티리얼, 원본의 blend) | UE 결과 | Rocks |
+| --- | --- | --- |
+| 아니오, -, - | 원본 | 원본, 마커 없음 |
+| 예, 있음, - | 구멍 머티리얼 | 구멍 머티리얼, 마커 없음 |
+| 예, 없음, Opaque | 원본을 Masked로 덮음 | 원본, 마커. 생성기가 Masked로 덮음 |
+| 예, 없음, 그 밖 | 원본 | 원본, 마커. 생성기가 덮지 않음 |
+| 예, 없음, Opaque인 엔진 기본 머티리얼 | instance 없음, 사용자에게 알림 | 원본, 마커. 생성기가 덮지 않고 Warning |
+
+- 원본이 Opaque인지는 머티리얼을 열어야 안다. 고르는 쪽은 id만 알므로 판단을 생성기가 한다. 원본의 blend mode를 바꾸면 조합의 키가 바뀌어(원본이 Hard·Build 의존) 다시 만들어진다. blend mode는 부모 사슬을 따라 정해진 값으로 본다.
+- 사용자에게 알리는 화면은 구멍을 그리는 TN5f가 더한다.
+
+**태그.** 지형 태그 hook은 component마다 쓰는 조합의 레시피를 낸다(`LevelNodeTagSink::AddDerivedAsset`). 원본 머티리얼은 그 함수가 레벨의 Hard 의존으로 적는다. proxy의 hook은 없앤다. component가 쓰지 않는 머티리얼은 그려지지 않으므로 싣지 않는다.
+
+- 태그 키 `TerrainMaterial`(`TerrainMaterialTagKey`)과 그 유도(TNR4a)는 없앤다(TND-M6). 지형 정점 입력은 생성기가 조합에만 더한다. 엔진 기본 머티리얼은 모든 정점 입력을 컴파일하므로 그대로다.
+- 원본 머티리얼 자신은 선언한 정점 입력과 메시가 쓰는 정점 입력만 컴파일한다. 지형은 원본의 파라미터 테이블만 쓴다.
+
+**렌더 값의 `holeMaterial`을 없앤다**(TND-M5). `TerrainRenderDesc`, `RenderTerrainScene`의 `AddComponent`·`UpdateComponent`, 그 구현과 렌더러 테이블에서 뺀다. 머티리얼 고르기는 `materials[lodToMaterial[LOD]]` 하나다(렌더러 45.2.9절 개정 649).
+
+**시험.**
+
+| 항목 | 단언 |
+| --- | --- |
+| 고르기 | 위 표의 앞 네 줄, LOD 덮어쓰기와 구멍의 조합, 빈 이름 빼기, 배치 순서가 달라도 같은 레시피, 같은 필드에서 두 번 고르면 같은 id, null 원본, 할당 실패 |
+| 값 글 | 마커의 자리, 마커만 있는 값, 같은 이름의 다른 번호, 마커가 앞이 아니거나 둘이면 거부 |
+| 생성기 | 마커와 원본 Opaque면 Masked, 원본이 Masked·Translucent면 덮지 않음, 부모 instance가 blend mode를 덮은 원본, 엔진 기본 머티리얼은 Warning |
+| 병합 | 배치의 이름이 섞기 값의 이름과 같음, 이름만 바뀌면 배치를 다시 씀, 같은 이름 둘이면 Warning |
+| 태그 | component마다 조합의 레시피와 원본 Hard 의존, 같은 조합은 하나, 저장하고 다시 열어 저장해도 같음, 배치를 되돌리면 같은 태그 |
+| 공유 속성 | `terrainHoleMaterial`이 region에 복사되고 덮어쓸 수 있음 |
 
 ## 14.8 단계
 

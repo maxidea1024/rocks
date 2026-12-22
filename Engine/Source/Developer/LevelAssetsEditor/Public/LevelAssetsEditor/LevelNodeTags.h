@@ -16,8 +16,8 @@
 // GetAssetRegistryTags), 레벨 하나로 모으는 것은 Rocks 방식이다.
 //
 // 레벨 태그 hook은 LevelAsset 필드만 보고 노드는 bulk 안에 있으므로, 레벨 저장이 노드에서 태그를
-// 모아 LevelAsset::nodeTags에 두고 태그 hook이 그대로 낸다. 예: 지형은 그릴 머티리얼마다
-// TerrainMaterial 태그를 내 머티리얼 쿠킹이 정점 입력을 정한다.
+// 모아 LevelAsset::nodeTags에 두고 태그 hook이 그대로 낸다. 예: 지형은 그릴 조합
+// 머티리얼마다 파생 에셋 태그를 내 쿠킹이 그 조합을 레벨과 함께 싣는다.
 //
 // 스레드: 편집기 패키지 집합의 소유 스레드 전용이다.
 namespace rocks {

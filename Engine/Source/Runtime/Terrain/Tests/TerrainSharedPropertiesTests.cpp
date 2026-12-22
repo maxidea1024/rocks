@@ -133,7 +133,7 @@ bool TerrainSharedNear(double left, double right) noexcept {
 }
 
 // 공유 속성 수다(에디터 데이터 빌드 — maxPaintedLayersPerComponent 포함, 충돌 다섯 — TN3a).
-constexpr usize TerrainSharedFieldCount = 40;
+constexpr usize TerrainSharedFieldCount = 41;
 
 // 주인에 둘 값이다(모두 TerrainProxy 기본과 다르다).
 constexpr uint64 TerrainSharedGuidHigh = 0x11;
@@ -252,6 +252,10 @@ Result<void> TerrainSharedSetEveryOwnerValue(TerrainProxy& proxy, Name layer,
         return assigned;
     }
 
+    if (auto assigned = proxy.terrainHoleMaterial.TryAssign(material, StringView()); !assigned) {
+        return assigned;
+    }
+
     TerrainPerLodMaterial perLod(allocator);
     perLod.lodIndex = TerrainSharedMaterialLod;
     if (auto assigned = perLod.material.TryAssign(material, StringView()); !assigned) {
@@ -346,6 +350,8 @@ void TerrainSharedCompare(const TerrainProxy& region, const TerrainProxy& owner,
     put("scalableLodDistributionSetting", detail::SameValue(region.scalableLodDistributionSetting,
                                                             owner.scalableLodDistributionSetting));
     put("terrainMaterial", detail::SameValue(region.terrainMaterial, owner.terrainMaterial));
+    put("terrainHoleMaterial",
+        detail::SameValue(region.terrainHoleMaterial, owner.terrainHoleMaterial));
     put("perLodOverrideMaterials",
         detail::SameValue(region.perLodOverrideMaterials, owner.perLodOverrideMaterials));
 }

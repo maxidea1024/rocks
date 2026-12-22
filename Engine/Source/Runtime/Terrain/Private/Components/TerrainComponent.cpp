@@ -40,7 +40,7 @@ struct TerrainComponentOwnerValues {
 
 TerrainComponent::TerrainComponent(Allocator& allocator) noexcept
     : PrimitiveComponent(allocator), weightmapLayerAllocations(allocator),
-      mipToMipMaxDeltas(allocator), overrideMaterial(allocator),
+      mipToMipMaxDeltas(allocator), overrideMaterial(allocator), overrideHoleMaterial(allocator),
       perLodOverrideMaterials(allocator) {
     // UE 생성자와 같다(충돌 profile NoCollision — DefaultCollisionProfileName, 충돌은 짝
     // TerrainCollisionComponent가 맡는다).

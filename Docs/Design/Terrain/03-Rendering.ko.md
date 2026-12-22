@@ -37,7 +37,7 @@ TerrainComponent ─ TerrainRenderDesc(값) ─▶ RenderTerrainScene ───�
                                                                       편집 갱신은 RenderBlob             그리기 항목(공유 index)
 ```
 
-- **`TerrainRenderDesc`**(값, `RenderData`에 둔다 — 요청 TNR1): LOD 그룹 키(같은 키의 component가 한 LOD 격자를 쓴다 — TND16), component 격자 좌표(LOD 그룹 좌표), 크기 3값, heightmap 텍스처(byte 출처와 scale·bias), weightmap 목록, LOD별 머티리얼(조합 instance 또는 런타임 instance), 구멍 머티리얼, LOD 설정(3.1절 1의 결과 — 값 테이블), component LOD bias(스트리밍 첫 mip — 3.1절 4), 그림자·custom depth·표시 거리 마커, bounds, `mipToMipMaxDeltas`.
+- **`TerrainRenderDesc`**(값, `RenderData`에 둔다 — 요청 TNR1): LOD 그룹 키(같은 키의 component가 한 LOD 격자를 쓴다 — TND16), component 격자 좌표(LOD 그룹 좌표), 크기 3값, heightmap 텍스처(byte 출처와 scale·bias), weightmap 목록, LOD별 머티리얼(조합 instance 또는 런타임 instance), LOD 설정(3.1절 1의 결과 — 값 테이블), component LOD bias(스트리밍 첫 mip — 3.1절 4), 그림자·custom depth·표시 거리 마커, bounds, `mipToMipMaxDeltas`.
 - **LOD 계산 자리.** 렌더 lane, view마다, component마다 3.1절 2·3 식 그대로(TND8 — 강제 우선순위 포함). 결과는 LOD 그룹마다 component 격자 크기의 float 버퍼(view 하나 = 한 덩어리)로 올리고 정점 셰이더가 읽는다. component 수가 많으면 Task로 나눈다(UE `r.LandscapeUseAsyncTasksForLODComputation`).
 - **정점 입력 타입 `TerrainVertexInput`**(RenderBase 10.2절 등록): stream 하나, `UByte4`(x, y, subX, subY — `GraphicsTypes/VertexFormat.h:55`에 이미 있다). 셰이더 `.rsh`는 3.1절 4의 `CalcLOD`·`GetSectionLod`·morph와 같은 식이다.
 - **공유 index buffer.** (subsection 정점 수, subsection 수)마다 하나, LOD별 범위. 렌더러 공용 자원 캐시에 둔다.
@@ -189,6 +189,7 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
 
 #### 3.10.4 TN4d — 태그와 화면
 
+- **TN5e1이 바꿈(개정 129, 14.7.1절).** 태그는 이제 component가 쓰는 조합 머티리얼의 레시피이고, 아래의 `TerrainMaterial` 태그와 정점 입력 유도는 없앴다. 태그를 모으는 길(노드 타입별 hook)은 그대로다.
 - 지형이 그릴 수 있는 머티리얼 id마다 레벨 패키지 태그 `TerrainMaterial`(`material::TerrainMaterialTagKey`, AssetId 36자 소문자)을 한 번씩 낸다. 대상은 proxy `terrainMaterial`·`perLodOverrideMaterials`와 component `overrideMaterial`·`perLodOverrideMaterials`다. null은 내지 않는다(null 태그 값은 쿠킹 유도를 멈춘다 — 10.3절 TNR4). 유도는 레벨이 Hard로 참조하는 머티리얼만 따라가므로, 네 필드가 모두 레벨 패키지의 Hard 의존으로 적히는지 시험으로 확인한다.
 - **태그를 내는 길.** 레벨 태그 hook(`LevelTags`)은 `LevelAsset` 필드만 본다(노드는 bulk 안에 있다). 그래서 배치 원소 타입(`placementTypes` — Prefab 16.37.3절 B5)과 같은 꼴로 저장이 노드에서 모아 필드에 둔다.
   - LevelAssetsEditor에 노드 타입별 확장 `LevelNodeTagsExtension`과 `RegisterLevelNodeTags(table, nodeType, hook)`를 둔다. hook은 `collect(registry, access, node, LevelNodeTagSink&)`이다. 특정 모듈 이름을 레벨 쪽에 넣지 않으려는 것이다(LevelAssetsEditor는 Terrain에 의존하지 않는다). UE에서 Actor가 태그를 내는 것은 외부 패키지 Actor뿐이고(`AActor::GetAssetRegistryTags`), `UWorld::GetAssetRegistryTags`는 Actor를 돌지 않는다. 레벨 하나로 모으는 것은 Rocks 방식이다.

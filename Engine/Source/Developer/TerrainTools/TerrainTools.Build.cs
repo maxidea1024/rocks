@@ -28,8 +28,7 @@ public sealed class TerrainTools : EngineModuleRules
     // AssetRuntime: the type hook table that takes the level tag hooks (TerrainLevelTags — section 3.10.4).
     protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "Terrain", "World"];
 
-    // LevelAssetsEditor: the level node tag hook the terrain registers. Material and MaterialSchema: the material references of the
-    // terrain and the tag key the material cook reads. RenderData: the height block layout of the terrain render values
+    // LevelAssetsEditor: the level node tag hook the terrain registers. RenderData: the height block layout of the terrain render values
     // (Docs/Design/Renderer section 45.2.12).
-    protected override string[] PrivateDependencies => ["LevelAssetsEditor", "Material", "MaterialSchema", "RenderData"];
+    protected override string[] PrivateDependencies => ["LevelAssetsEditor", "RenderData"];
 }

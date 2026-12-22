@@ -86,11 +86,10 @@ struct TerrainRenderDesc {
 
     // --- 머티리얼 ---
     // 머티리얼 목록과 LOD마다 그 목록 번호(UE LODIndexToMaterialIndex — 수가 lastLodIndex + 1)다.
-    // null 머티리얼은 엔진 기본 머티리얼로 그린다. 지형 모듈은 비워 두고 WorldIntegration이 채운다.
+    // null 머티리얼은 엔진 기본 머티리얼로 그린다. 구멍이 있는 component는 구멍을 뚫는 머티리얼을
+    // 목록에 넣는다(Terrain 14.7.1절). 지형 모듈은 비워 두고 WorldIntegration이 채운다.
     Span<const RenderMaterialId> materials;
     Span<const uint8> lodToMaterial;
-    // 구멍 머티리얼(구멍이 있는 component만 — 없으면 null)이다.
-    RenderMaterialId holeMaterial;
 
     // --- LOD 설정(Terrain 3.1절 1의 결과 — UE FLandscapeRenderSystem LOD 값) ---
     // 기본값은 UE 지형 기본값(LOD0ScreenSize 0.5, LOD0DistributionSetting 1.25,

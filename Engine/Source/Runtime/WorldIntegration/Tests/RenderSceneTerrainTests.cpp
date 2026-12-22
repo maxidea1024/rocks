@@ -79,8 +79,7 @@ TEST(WorldIntegration_RenderSceneTerrain) {
 
     // component: 머티리얼이 Loading이면 싣지 않고 기다리는 수에 센다.
     const SceneMaterialRef materials[1] = {SceneMaterialRef(MaterialAsset)};
-    auto component =
-        terrain->AddComponent(TerrainValues(texture.Value(), 0.0), materials, SceneMaterialRef{});
+    auto component = terrain->AddComponent(TerrainValues(texture.Value(), 0.0), materials);
     REQUIRE(component.IsOk());
     CHECK(rig.scene->LiveTerrainComponents() == 1);
     RenderSceneFrame frame;
@@ -97,7 +96,7 @@ TEST(WorldIntegration_RenderSceneTerrain) {
     const render::RenderTerrainAdd& add = added.terrainAdds[0];
     REQUIRE(add.desc.materials.Size() == 1 && add.desc.lodToMaterial.Size() == 2);
     CHECK(add.desc.materials[0] == added.materialAdds[0].id);
-    CHECK(add.desc.heightmap.slot == texture.Value() && add.desc.holeMaterial.IsNull());
+    CHECK(add.desc.heightmap.slot == texture.Value());
     CHECK(add.desc.componentSizeQuads == 3 && add.desc.lastLodIndex == 1);
     const render::RenderTerrainId id = add.id;
     rig.connection->Commit(true);
@@ -108,7 +107,7 @@ TEST(WorldIntegration_RenderSceneTerrain) {
 
     // 값 교체: 거부되면 다음 packet에 다시 실린다.
     REQUIRE(terrain->UpdateComponent(component.Value(), TerrainValues(texture.Value(), 300.0),
-                                     materials, SceneMaterialRef{}));
+                                     materials));
     REQUIRE(rig.Frame(frame));
     REQUIRE(frame.packets[0].changes.terrainUpdates.Size() == 1);
     CHECK(frame.packets[0].changes.terrainUpdates[0].id == id);
@@ -144,14 +143,13 @@ TEST(WorldIntegration_RenderSceneTerrain) {
 
     // 다시 추가한 component는 새 generation으로 간다(heightmap은 등록부에 있어야 한다 — 지운
     // 텍스처·null은 InvalidArgument, Renderer 45.2.9절).
-    CHECK(terrain->AddComponent(TerrainValues(SlotHandle{}, 0.0), materials, SceneMaterialRef{})
-              .Error() == ErrorCode::InvalidArgument);
-    CHECK(terrain->AddComponent(TerrainValues(texture.Value(), 0.0), materials, SceneMaterialRef{})
-              .Error() == ErrorCode::InvalidArgument);
+    CHECK(terrain->AddComponent(TerrainValues(SlotHandle{}, 0.0), materials).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(terrain->AddComponent(TerrainValues(texture.Value(), 0.0), materials).Error() ==
+          ErrorCode::InvalidArgument);
     auto secondTexture = terrain->AddTexture(textureDesc, pixels);
     REQUIRE(secondTexture.IsOk());
-    auto again = terrain->AddComponent(TerrainValues(secondTexture.Value(), 0.0), materials,
-                                       SceneMaterialRef{});
+    auto again = terrain->AddComponent(TerrainValues(secondTexture.Value(), 0.0), materials);
     REQUIRE(again.IsOk());
     REQUIRE(rig.Frame(frame));
     REQUIRE(frame.packets[0].changes.terrainAdds.Size() == 1);
@@ -182,11 +180,9 @@ TEST(WorldIntegration_RenderSceneTerrainHeightmapValues) {
     render::TerrainRenderDesc first = TerrainValues(shared.Value(), 0.0);
     first.heightmapSize = IntVec2(999, 999);
     first.heightmapRevision = 42;
-    auto a = terrain->AddComponent(first, materials, SceneMaterialRef{});
-    auto b =
-        terrain->AddComponent(TerrainValues(shared.Value(), 300.0), materials, SceneMaterialRef{});
-    auto c =
-        terrain->AddComponent(TerrainValues(other.Value(), 600.0), materials, SceneMaterialRef{});
+    auto a = terrain->AddComponent(first, materials);
+    auto b = terrain->AddComponent(TerrainValues(shared.Value(), 300.0), materials);
+    auto c = terrain->AddComponent(TerrainValues(other.Value(), 600.0), materials);
     REQUIRE(a.IsOk() && b.IsOk() && c.IsOk());
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
@@ -220,8 +216,7 @@ TEST(WorldIntegration_RenderSceneTerrainHeightmapValues) {
     rig.connection->Commit(true);
 
     // 값 교체는 지금 revision을 싣는다.
-    REQUIRE(terrain->UpdateComponent(a.Value(), TerrainValues(shared.Value(), 50.0), materials,
-                                     SceneMaterialRef{}));
+    REQUIRE(terrain->UpdateComponent(a.Value(), TerrainValues(shared.Value(), 50.0), materials));
     REQUIRE(rig.Frame(frame));
     REQUIRE(frame.packets[0].changes.terrainUpdates.Size() == 1);
     CHECK(frame.packets[0].changes.terrainUpdates[0].desc.heightmapRevision == 1);
@@ -261,9 +256,9 @@ TEST(WorldIntegration_RenderSceneTerrainHeightmapAreas) {
     Vec2 blocks[1] = {Vec2(-1.0f, 2.0f)};
     render::TerrainRenderDesc first = values(0.0, 0.0f, 0.0f);
     first.heightBlocks = blocks;
-    auto a = terrain->AddComponent(first, materials, SceneMaterialRef{});
-    auto b = terrain->AddComponent(values(300.0, 0.5f, 0.0f), materials, SceneMaterialRef{});
-    auto c = terrain->AddComponent(values(600.0, 0.0f, 0.5f), materials, SceneMaterialRef{});
+    auto a = terrain->AddComponent(first, materials);
+    auto b = terrain->AddComponent(values(300.0, 0.5f, 0.0f), materials);
+    auto c = terrain->AddComponent(values(600.0, 0.0f, 0.5f), materials);
     REQUIRE(a.IsOk() && b.IsOk() && c.IsOk());
     blocks[0] = Vec2(9.0f, 9.0f);
     RenderSceneFrame frame;
@@ -313,8 +308,7 @@ TEST(WorldIntegration_RenderSceneTerrainHeightmapAreas) {
     // b를 한 번 더 바꾼 뒤 a의 값을 교체해도 a의 번호는 그대로다. a가 c의 영역으로 옮기면 텍스처
     // 번호를 받는다.
     REQUIRE(region(0, 7, 3, 1));
-    REQUIRE(terrain->UpdateComponent(a.Value(), values(50.0, 0.0f, 0.0f), materials,
-                                     SceneMaterialRef{}));
+    REQUIRE(terrain->UpdateComponent(a.Value(), values(50.0, 0.0f, 0.0f), materials));
     REQUIRE(rig.Frame(frame));
     REQUIRE(frame.packets[0].changes.terrainUpdates.Size() == 2);
     for (const render::RenderTerrainUpdate& update : frame.packets[0].changes.terrainUpdates) {
@@ -323,8 +317,7 @@ TEST(WorldIntegration_RenderSceneTerrainHeightmapAreas) {
     }
 
     rig.connection->Commit(true);
-    REQUIRE(terrain->UpdateComponent(a.Value(), values(50.0, 0.0f, 0.5f), materials,
-                                     SceneMaterialRef{}));
+    REQUIRE(terrain->UpdateComponent(a.Value(), values(50.0, 0.0f, 0.5f), materials));
     REQUIRE(rig.Frame(frame));
     REQUIRE(frame.packets[0].changes.terrainUpdates.Size() == 1);
     CHECK(frame.packets[0].changes.terrainUpdates[0].desc.heightmapRevision == 4);
@@ -420,8 +413,7 @@ TEST(WorldIntegration_RenderSceneTerrainLateRelease) {
     REQUIRE(oldTexture.IsOk() && newTexture.IsOk());
 
     const SceneMaterialRef first[1] = {SceneMaterialRef(MaterialAsset)};
-    auto component =
-        terrain->AddComponent(TerrainValues(oldTexture.Value(), 0.0), first, SceneMaterialRef{});
+    auto component = terrain->AddComponent(TerrainValues(oldTexture.Value(), 0.0), first);
     REQUIRE(component.IsOk());
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
@@ -432,7 +424,7 @@ TEST(WorldIntegration_RenderSceneTerrainLateRelease) {
     // 회수하지 않는다.
     const SceneMaterialRef second[1] = {SceneMaterialRef(SecondTerrainMaterial)};
     REQUIRE(terrain->UpdateComponent(component.Value(), TerrainValues(newTexture.Value(), 0.0),
-                                     second, SceneMaterialRef{}));
+                                     second));
     terrain->RemoveTexture(oldTexture.Value());
     const uint64 retires = LaneRetires(rig);
     REQUIRE(rig.Frame(frame));
@@ -441,7 +433,7 @@ TEST(WorldIntegration_RenderSceneTerrainLateRelease) {
     CHECK(LaneRetires(rig) == retires);
 
     REQUIRE(terrain->UpdateComponent(component.Value(), TerrainValues(newTexture.Value(), 0.0),
-                                     second, SceneMaterialRef{}));
+                                     second));
     REQUIRE(rig.Frame(frame));
     rig.connection->Commit(true);
     const FakeResources::Entry* waiting = rig.resources.Find(SecondTerrainMaterial);
