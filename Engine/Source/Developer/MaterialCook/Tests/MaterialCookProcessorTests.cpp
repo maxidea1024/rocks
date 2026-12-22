@@ -707,12 +707,15 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
     CHECK(linked->sets[0].shaderSetId == rootRecord->sets[0].shaderSetId);
 
     // MS7a2: 루트에 없는 텍스처를 쓰는 레이어 함수로 끊으면, 인스턴스 참조를 동기화하기 전에는
-    // 참조 누락이고 동기화 뒤에는 layerTextures에 들어 번호 공간이 루트 표 뒤에 잇는다.
+    // 참조 누락이고 동기화 뒤에는 layerTextures에 들어 번호 공간이 루트 표 뒤에 잇는다. 레이어
+    // 함수의 SVT(연결 없는 노드)도 같은 규칙으로 layerSparseVolumeTextures에 든다(6.14절 1항).
     constexpr uint64 TexturedLayerIdValue = 0xa34;
     constexpr uint64 TwinIdValue = 0xa35;
-    RootRef<Package> extraPackages[2];
-    const uint64 extraIds[2] = {TexturedLayerIdValue, TwinIdValue};
-    for (usize index = 0; index < 2; ++index) {
+    constexpr uint64 LayerVolumeIdValue = 0xa37;
+    constexpr usize ExtraCount = 3;
+    RootRef<Package> extraPackages[ExtraCount];
+    const uint64 extraIds[ExtraCount] = {TexturedLayerIdValue, TwinIdValue, LayerVolumeIdValue};
+    for (usize index = 0; index < ExtraCount; ++index) {
         auto made =
             NewPackage(registry, access, asset_test::FixedId(extraIds[index]), PackageKind::Editor);
         REQUIRE(made);
@@ -725,7 +728,9 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
         registry, GeneratedType<MaterialFunction>::Id(), extraPackages[0].Handle(), "");
     const ObjectHandle twin = asset_test::Make<Texture2D>(registry, GeneratedType<Texture2D>::Id(),
                                                           extraPackages[1].Handle(), "");
-    REQUIRE(!textured.IsNull() && !twin.IsNull());
+    const ObjectHandle layerVolume = asset_test::Make<StaticSparseVolumeTexture>(
+        registry, GeneratedType<StaticSparseVolumeTexture>::Id(), extraPackages[2].Handle(), "");
+    REQUIRE(!textured.IsNull() && !twin.IsNull() && !layerVolume.IsNull());
     REQUIRE(asset_test::WithBorrow<MaterialFunction>(
         registry, textured, [&](MaterialFunction& graph) noexcept {
             graph.usage = material::MaterialFunctionUsage::Layer;
@@ -745,7 +750,11 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
             const Guid sampleNode{0x12, 40};
             const Guid makeNode{0x12, 41};
             const Guid outputNode{0x12, 42};
+            material::SparseVolumeTextureObjectProperties volume;
+            volume.sparseVolumeTexture.assetId = asset_test::FixedId(LayerVolumeIdValue);
             return scene.AddNode(graph.graph, sampleNode, "Material.TextureSample", &sample) &&
+                   scene.AddNode(graph.graph, Guid{0x12, 43}, "Material.SparseVolumeTextureObject",
+                                 &volume) &&
                    scene.AddNode<material::ConstantProperties>(
                        graph.graph, makeNode, "Material.MakeAttributes", nullptr) &&
                    scene.AddNode(graph.graph, outputNode, "Material.LayerOutput", &output) &&
@@ -784,6 +793,13 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
         }));
     REQUIRE(textures.Size() == rootTextures + 1);
     CHECK(textures[rootTextures] == twin);
+    REQUIRE(tables.sparseVolumeTextures.Size() == 1);
+    CHECK(tables.sparseVolumeTextures[0] == layerVolume);
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        registry, handles[2], [&](MaterialInstance& value) noexcept {
+            return value.layerSparseVolumeTextures.Size() == 1 &&
+                   value.layerSparseVolumeTextures[0] == layerVolume;
+        }));
     // 부모 레이어에 연결한 형제 인스턴스는 레이어 참조가 없다(루트 표 밖 참조가 없다).
     REQUIRE(SyncMaterialInstanceReferences(gather, handles[3], changed));
     CHECK(!changed);
