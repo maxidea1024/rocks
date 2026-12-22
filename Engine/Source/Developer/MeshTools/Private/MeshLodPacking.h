@@ -227,6 +227,11 @@ Result<void> PackIndicesAndSections(const StaticMeshBuildResult& built,
         section.affectDistanceFieldLighting = info.affectDistanceFieldLighting;
         section.forceOpaque = info.forceOpaque;
         section.disabled = info.disabled;
+        section.recomputeTangent = info.recomputeTangent;
+        // 끈 섹션의 채널은 None으로 맞춘다(쿠킹 키·너겟 머리는 끔을 값 하나로 적는다).
+        section.recomputeTangentsVertexMaskChannel = info.recomputeTangent
+                                                         ? info.recomputeTangentsVertexMaskChannel
+                                                         : SkinVertexColorChannel::None;
         (void)lod.sections.TryPushBack(section);
     }
 

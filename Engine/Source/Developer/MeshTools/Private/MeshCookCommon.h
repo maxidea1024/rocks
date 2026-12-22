@@ -32,7 +32,7 @@ inline constexpr usize HeaderStreamBytes = 4 + 8 + 8;
 // 머리 bounds(상자 6 double·반지름)·경고 항목·섹션 항목 byte다.
 inline constexpr usize HeaderBoundsBytes = 8 * 7;
 inline constexpr usize HeaderWarningBytes = 4 + 4;
-inline constexpr usize HeaderSectionBytes = 4 * 5 + 6;
+inline constexpr usize HeaderSectionBytes = 4 * 5 + 7;
 // LOD 하나의 앞 고정부(정점 수·data byte·위치·tangent 기저·UV 수·색)와 뒤 고정부(index 형식·
 // index·섹션 수)다.
 inline constexpr usize HeaderLodStreamBytes = 4 + 8 + HeaderStreamBytes * 2 + 4 + HeaderStreamBytes;
@@ -168,7 +168,42 @@ Result<void> ReadHeaderLodStreams(ByteReader& reader, Lod& lod) noexcept {
     return Result<void>::Success();
 }
 
-// LOD 뒷부분(index 형식·index·섹션 수와 섹션 다섯 정수·여섯 bool)을 쓴다.
+// 접선 다시 구하기 값의 1 byte 부호다(MeshAnimationAssets 4.4절): 0 끔, 1 마스크 없음, 2–4
+// Red·Green·Blue. 쿠킹 키와 너겟 머리가 함께 쓴다.
+inline uint8 RecomputeTangentCode(bool recompute, SkinVertexColorChannel channel) noexcept {
+    if (!recompute) {
+        return 0;
+    }
+
+    switch (channel) {
+    case SkinVertexColorChannel::Red:
+        return 2;
+    case SkinVertexColorChannel::Green:
+        return 3;
+    case SkinVertexColorChannel::Blue:
+        return 4;
+    case SkinVertexColorChannel::None:
+        break;
+    }
+
+    return 1;
+}
+
+// 부호 code를 section에 되살린다. 모르는 부호는 거짓이다(section 그대로).
+inline bool ApplyRecomputeTangentCode(uint8 code, MeshRenderSection& section) noexcept {
+    constexpr SkinVertexColorChannel Channels[] = {
+        SkinVertexColorChannel::None, SkinVertexColorChannel::None, SkinVertexColorChannel::Red,
+        SkinVertexColorChannel::Green, SkinVertexColorChannel::Blue};
+    if (code >= sizeof(Channels) / sizeof(Channels[0])) {
+        return false;
+    }
+
+    section.recomputeTangent = code != 0;
+    section.recomputeTangentsVertexMaskChannel = Channels[code];
+    return true;
+}
+
+// LOD 뒷부분(index 형식·index·섹션 수와 섹션 다섯 정수·여섯 bool·접선 부호)을 쓴다.
 template <class Lod>
 void PutHeaderLodIndices(ByteWriter& writer, const Lod& lod) noexcept {
     writer.WriteU32LE(lod.indexFormat);
@@ -186,6 +221,8 @@ void PutHeaderLodIndices(ByteWriter& writer, const Lod& lod) noexcept {
         writer.WriteU8(section.affectDistanceFieldLighting ? 1 : 0);
         writer.WriteU8(section.forceOpaque ? 1 : 0);
         writer.WriteU8(section.disabled ? 1 : 0);
+        writer.WriteU8(RecomputeTangentCode(section.recomputeTangent,
+                                            section.recomputeTangentsVertexMaskChannel));
     }
 }
 
@@ -227,6 +264,10 @@ Result<void> ReadHeaderLodIndices(ByteReader& reader, Lod& lod) noexcept {
         value.affectDistanceFieldLighting = flags[3] != 0;
         value.forceOpaque = flags[4] != 0;
         value.disabled = flags[5] != 0;
+        if (!ApplyRecomputeTangentCode(reader.ReadU8(), value)) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
         (void)lod.sections.TryPushBack(value);
     }
 
@@ -383,7 +424,8 @@ inline Result<void> WriteSourceKey(NuggetKeyWriter& writer, NamePool& names,
     return Result<void>::Success();
 }
 
-// 원본 LOD lod의 섹션 groups개의 유효 섹션 정보를 키에 쓴다(5.5.2절 10).
+// 원본 LOD lod의 섹션 groups개의 유효 섹션 정보를 키에 쓴다(5.5.2절 10). generateUpToLodIndex는
+// 쿠킹 결과를 바꾸지 않으므로 쓰지 않는다(4.4절).
 inline void WriteSectionKey(NuggetKeyWriter& writer, Span<const MeshSectionInfoEntry> table,
                             uint32 lod, uint32 groups) noexcept {
     writer.WriteList(groups);
@@ -397,6 +439,8 @@ inline void WriteSectionKey(NuggetKeyWriter& writer, Span<const MeshSectionInfoE
         writer.WriteBool(choice.info.affectDistanceFieldLighting);
         writer.WriteBool(choice.info.forceOpaque);
         writer.WriteBool(choice.info.disabled);
+        writer.WriteU32(RecomputeTangentCode(choice.info.recomputeTangent,
+                                             choice.info.recomputeTangentsVertexMaskChannel));
     }
 }
 

@@ -1137,6 +1137,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshRenderSection::recomputeTangent",
+      "id": "f31a12ec05d542a79699552f475e11fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderSection::recomputeTangentsVertexMaskChannel",
+      "id": "11684b7b2c0e417eaac1689685e8cd38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshRenderSection::triangleCount",
       "id": "0a1a08cb03274f91890afa386a18e782",
       "aliases": [],
@@ -1207,8 +1221,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshSectionInfo::generateUpToLodIndex",
+      "id": "4125c33e700b4580b0af9e15ee1d344b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshSectionInfo::materialIndex",
       "id": "13a8b709c9be40b8b6592c054c16976d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfo::recomputeTangent",
+      "id": "0af9935efaca43a1867c71d263eb2498",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfo::recomputeTangentsVertexMaskChannel",
+      "id": "492b7646140c43fdbd46140571c4cdeb",
       "aliases": [],
       "retired": false
     },
@@ -2721,6 +2756,13 @@
       "kind": "type",
       "name": "rocks::SkeletalMeshSourceLod",
       "id": "15aa3dcb953149b7883530cd7ae6b5ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkinVertexColorChannel",
+      "id": "507bb329ac8b4a8aa93b3c09cf2cdf8d",
       "aliases": [],
       "retired": false
     },

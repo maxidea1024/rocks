@@ -1090,6 +1090,75 @@ TEST(SkeletalMeshCook_SectionDisabled) {
     CHECK(scene.EditorUntouched());
 }
 
+// 섹션 접선 다시 구하기(MeshEditor 8.6절): 켜거나 채널을 바꾸면 너겟 키가 바뀌고 쿠킹 섹션에
+// 옮긴다(LOD 1은 LOD 0 항목을 물려받는다). 끈 섹션의 채널과 generateUpToLodIndex는 키도 결과도
+// 바꾸지 않는다. 너겟 적중도 값을 되살린다.
+TEST(SkeletalMeshCook_SectionRecomputeTangent) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    NuggetScene nuggets(scene.allocator, "skeletal-mesh-cook-recompute-tangent");
+    REQUIRE(nuggets.ready);
+    SkeletalMeshCookProcessor processor;
+    REQUIRE(scene.Make(11, 2));
+    REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
+        return value.sectionInfo.TryPushBack(MeshSectionInfoEntry{}).IsOk();
+    }));
+    CookOut before(scene.allocator);
+    REQUIRE(scene.Cook(processor, before, nuggets.cache.Get()));
+    const ContentHash baseKey = processor.LastNuggetKey();
+
+    REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
+        value.sectionInfo[0].info.recomputeTangentsVertexMaskChannel = SkinVertexColorChannel::Red;
+        value.sectionInfo[0].info.generateUpToLodIndex = 1;
+        return true;
+    }));
+    CookOut ignored(scene.allocator);
+    REQUIRE(scene.Cook(processor, ignored, nuggets.cache.Get()));
+    CHECK(processor.LastNuggetKey() == baseKey);
+    Loaded ignoredLoaded;
+    REQUIRE(scene.Load(ignored.sink.Bytes(), ignoredLoaded));
+    const SkeletalMesh* off = scene.LoadedMesh(ignoredLoaded);
+    REQUIRE(off != nullptr && off->renderData.lods.Size() == 2);
+    CHECK(!off->renderData.lods[0].sections[0].recomputeTangent &&
+          off->renderData.lods[0].sections[0].recomputeTangentsVertexMaskChannel ==
+              SkinVertexColorChannel::None);
+
+    REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
+        value.sectionInfo[0].info.recomputeTangent = true;
+        return true;
+    }));
+    CookOut red(scene.allocator);
+    REQUIRE(scene.Cook(processor, red, nuggets.cache.Get()));
+    const ContentHash redKey = processor.LastNuggetKey();
+    CHECK(redKey != baseKey);
+
+    REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
+        value.sectionInfo[0].info.recomputeTangentsVertexMaskChannel = SkinVertexColorChannel::Blue;
+        return true;
+    }));
+    CookOut miss(scene.allocator);
+    REQUIRE(scene.Cook(processor, miss, nuggets.cache.Get()));
+    CHECK(processor.LastNuggetKey() != redKey && processor.LastNuggetKey() != baseKey);
+    const uint32 builds = processor.Builds();
+    CookOut hit(scene.allocator);
+    REQUIRE(scene.Cook(processor, hit, nuggets.cache.Get()));
+    CHECK(processor.Builds() == builds);
+    const CookOut* outputs[] = {&miss, &hit};
+    for (const CookOut* output : outputs) {
+        Loaded loaded;
+        REQUIRE(scene.Load(output->sink.Bytes(), loaded));
+        const SkeletalMesh* mesh = scene.LoadedMesh(loaded);
+        REQUIRE(mesh != nullptr && mesh->renderData.lods.Size() == 2);
+        for (const SkinnedRenderLod& lod : mesh->renderData.lods) {
+            CHECK(lod.sections[0].recomputeTangent &&
+                  lod.sections[0].recomputeTangentsVertexMaskChannel ==
+                      SkinVertexColorChannel::Blue);
+        }
+    }
+
+    CHECK(scene.EditorUntouched());
+}
+
 // 너겟 머리 왕복(프로필·morph 이름 원문·stream, bone map·필요 본, 영향 칸, 천 섹션)과 손상(버전·LOD
 // 수·남는 byte·빠진 byte·이름 길이·천 섹션 수).
 TEST(SkeletalMeshCook_NuggetHeader) {
@@ -1118,6 +1187,8 @@ TEST(SkeletalMeshCook_NuggetHeader) {
     MeshRenderSection section;
     section.triangleCount = 2;
     section.forceOpaque = true;
+    section.recomputeTangent = true;
+    section.recomputeTangentsVertexMaskChannel = SkinVertexColorChannel::Green;
     REQUIRE(lod.sections.TryPushBack(section));
     SkinnedClothSection cloth;
     cloth.sectionIndex = 0;
@@ -1145,7 +1216,8 @@ TEST(SkeletalMeshCook_NuggetHeader) {
     CHECK(read.box.min.z == -3.0 && read.sphereRadius == 4.0 && back.vertexCount == 4 &&
           back.data.rawBytes == 256 && back.texCoords.Size() == 1 &&
           back.influencesPerVertex == MeshCookedInfluencesHigh && back.boneIndices.offset == 112 &&
-          back.sections[0].forceOpaque);
+          back.sections[0].forceOpaque && back.sections[0].recomputeTangent &&
+          back.sections[0].recomputeTangentsVertexMaskChannel == SkinVertexColorChannel::Green);
     CHECK(back.boneMap.Size() == 2 && back.boneMap[1] == 9 && back.requiredBones.Size() == 1);
     REQUIRE(back.skinWeightProfiles.Size() == 1 && back.morphTargets.Size() == 1);
     CHECK(back.skinWeightProfiles[0].name == other.TryFind("Cloth").Value() &&

@@ -12,8 +12,8 @@ namespace rocks {
 
 // 너겟 값 머리(part 0)의 형식 버전이다(배치가 바뀌면 올린다 — 너겟 정체성 버전도 바꾼다). 2:
 // LOD마다 천 섹션(Docs/Design/ClothSimulation 8.10절). 3: 섹션 disabled flag(Docs/Design/MeshEditor
-// 5.6절).
-inline constexpr uint32 SkeletalMeshNuggetHeaderVersion = 3;
+// 5.6절). 4: 섹션 접선 다시 구하기 부호(MeshEditor 8.6절).
+inline constexpr uint32 SkeletalMeshNuggetHeaderVersion = 4;
 
 // 너겟 머리(part 0)를 out에 쓴다(out을 비우고 채운다 — little-endian 고정 배치). 정적 머리
 // (StaticMeshNuggetHeader.h)의 항목에 LOD마다 영향 칸 수·영향 stream 둘(색 다음), bone map·필요

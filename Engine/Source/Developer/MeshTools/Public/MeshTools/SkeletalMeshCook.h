@@ -26,18 +26,18 @@ inline constexpr uint32 SkeletalMeshStreamingBulkAlignment = 4096;
 
 // 처리기 정체성이다(출력 배치 — 머리·renderData 채우기 — 가 바뀌면 버전 Guid를 바꾼다).
 // 2: 쿠킹 천 값과 천 섹션·매핑 stream(Docs/Design/ClothSimulation 8.9절). 3: 섹션 disabled
-// (Docs/Design/MeshEditor 5.6절).
+// (Docs/Design/MeshEditor 5.6절). 4: 섹션 접선 다시 구하기(MeshEditor 8.6절).
 inline constexpr NuggetProcessorId SkeletalMeshCookProcessorId{
     Guid{0x524f434b534b4d43ull, 0x0000000000000001ull},
-    Guid{0x524f434b534b4d56ull, 0x0000000000000003ull}};
+    Guid{0x524f434b534b4d56ull, 0x0000000000000004ull}};
 
 // 너겟 키 머리의 정체성이다(너겟 값 — 머리·inverse-bind·LOD byte — 의 뜻이 바뀌면 버전을 올린다).
 // 2: 머리 버전 2·LOD 덩어리의 천 매핑 stream. 3: part 2 천 계산 값(LOD 덩어리는 part 3부터 —
 // Docs/Design/ClothSimulation 8.10절). 4: 머리 버전 3(섹션 disabled — Docs/Design/MeshEditor
-// 5.6절).
+// 5.6절). 5: 머리 버전 4(섹션 접선 다시 구하기 — MeshEditor 8.6절).
 inline constexpr NuggetProcessorId SkeletalMeshNuggetProcessorId{
     Guid{0x524f434b534b4d43ull, 0x0000000000000001ull},
-    Guid{0x524f434b534b4d4eull, 0x0000000000000004ull}};
+    Guid{0x524f434b534b4d4eull, 0x0000000000000005ull}};
 
 // 스킨 메시 쿠킹 처리기다(TypeIdOf<SkeletalMesh>()에 등록). 한 스레드에서 쓴다(쿠킹 실행기와 같다).
 // Cook 오류: SkeletalMesh가 아님 TypeMismatch, 원본 LOD 수가 SkeletalMeshMaxLods를 넘음

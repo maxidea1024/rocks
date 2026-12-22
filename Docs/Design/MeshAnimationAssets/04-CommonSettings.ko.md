@@ -52,7 +52,7 @@ struct MeshMaterialSlot {                                            // 참조 s
 스킨 메시 섹션 값 셋(개정 36 — MeshEditor MX2b2a, UE `FSkelMeshSourceSectionUserData`)도 둔다. 정적 메시에는 없는 값이라 정적 메시 Details는 보이지 않는다.
 
 - `generateUpToLodIndex`(int32, 기본 -1): 축소로 만드는 LOD가 이 섹션을 쓰는 마지막 LOD 번호다. -1은 제한 없음이다. 스킨 메시 축소기가 읽는다(축소기가 생길 때). LOD 0 대체로 물려받지 않는다(-1). 쿠킹 결과를 바꾸지 않으므로 쿠킹 섹션·쿠킹 키에 넣지 않는다.
-- `recomputeTangent`(기본 거짓)·`recomputeTangentsVertexMaskChannel`(`SkinVertexColorChannel` — Red 0, Green 1, Blue 2, None 3, 기본 None): skinning 뒤 접선을 다시 구할지와 섞는 정점 색 채널이다. LOD 0 대체로 물려받는다. 쿠킹 섹션과 쿠킹 키에 넣는다(**보존** — 소비자는 렌더 skin cache, MeshEditor MXR11). 쿠킹 섹션 항목은 채널 1 byte에 담는다: 0 = 끔, 1 = 마스크 없음, 2–4 = Red·Green·Blue(UE 콤보 순서). 그 밖의 값은 CorruptData다. 너겟 머리 형식을 하나 올린다(정적·스킨 모두 — TestContent 재쿠킹).
+- `recomputeTangent`(기본 거짓)·`recomputeTangentsVertexMaskChannel`(`SkinVertexColorChannel` — Red 0, Green 1, Blue 2, None 3, 기본 None): skinning 뒤 접선을 다시 구할지와 섞는 정점 색 채널이다. LOD 0 대체로 물려받는다. 쿠킹 섹션과 쿠킹 키에 넣는다(**보존** — 소비자는 렌더 skin cache, MeshEditor MXR11). 쿠킹 섹션 항목은 채널 1 byte에 담는다: 0 = 끔, 1 = 마스크 없음, 2–4 = Red·Green·Blue(UE 콤보 순서). 그 밖의 값은 CorruptData다. `recomputeTangent`가 거짓이면 채널은 쿠킹에 쓰이지 않으므로 쿠킹 섹션은 None이고 쿠킹 키도 채널로 바뀌지 않는다. 너겟 머리 형식을 하나 올린다(정적·스킨 모두 — TestContent 재쿠킹).
 
 ### 4.5 소켓 `MeshSocket`
 
