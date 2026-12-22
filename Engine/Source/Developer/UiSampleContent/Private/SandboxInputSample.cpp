@@ -47,7 +47,7 @@ constexpr StringView SandboxPadStartSvg =
     "<path d=\"M22 25h20M22 32h20M22 39h20\" fill=\"none\" stroke=\"#2B2F36\" stroke-width=\"4\""
     " stroke-linecap=\"round\"/></svg>";
 
-// inventory 견본 key다: 글자 I, Enter(꺾어 돌아오는 화살표), Tab(막대로 가는 화살표).
+// inventory 견본 key다: 글자 I, Enter(꺾어 돌아오는 화살표), 글자 V.
 constexpr StringView SandboxKeyISvg =
     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\">"
     "<rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" rx=\"9\" fill=\"#2B2F36\" stroke=\"#E6E8EB\""
@@ -60,12 +60,11 @@ constexpr StringView SandboxEnterSvg =
     " stroke-width=\"3\"/>"
     "<path d=\"M43 21v13H22M29 27l-7 7 7 7\" fill=\"none\" stroke=\"#E6E8EB\" stroke-width=\"4\""
     " stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>";
-constexpr StringView SandboxTabSvg =
+constexpr StringView SandboxKeyVSvg =
     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\">"
     "<rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" rx=\"9\" fill=\"#2B2F36\" stroke=\"#E6E8EB\""
     " stroke-width=\"3\"/>"
-    "<path d=\"M19 32h21M33 25l7 7-7 7M46 23v18\" fill=\"none\" stroke=\"#E6E8EB\" "
-    "stroke-width=\"4\""
+    "<path d=\"M22 21l10 22 10-22\" fill=\"none\" stroke=\"#E6E8EB\" stroke-width=\"4\""
     " stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>";
 // 패드 View(가운데 왼쪽 작은 단추 — 겹친 두 창)와 왼쪽 어깨 단추(글자 L)다.
 constexpr StringView SandboxPadViewSvg =
@@ -99,8 +98,8 @@ constexpr SandboxIconImage SandboxIconTable[SandboxIconImageCount] = {
      ScreenInputDevice::KeyboardMouse, "I", SandboxKeyISvg},
     {"/Game/Ui/Icons/T_KeyEnter", AssetId{Guid{SandboxIconIdHigh, 7}}, "KeyEnter.png",
      ScreenInputDevice::KeyboardMouse, "Enter", SandboxEnterSvg},
-    {"/Game/Ui/Icons/T_KeyTab", AssetId{Guid{SandboxIconIdHigh, 8}}, "KeyTab.png",
-     ScreenInputDevice::KeyboardMouse, "Tab", SandboxTabSvg},
+    {"/Game/Ui/Icons/T_KeyV", AssetId{Guid{SandboxIconIdHigh, 8}}, "KeyV.png",
+     ScreenInputDevice::KeyboardMouse, "V", SandboxKeyVSvg},
     {"/Game/Ui/Icons/T_PadView", AssetId{Guid{SandboxIconIdHigh, 9}}, "PadView.png",
      ScreenInputDevice::Gamepad, "Gamepad_Special_Left", SandboxPadViewSvg},
     {"/Game/Ui/Icons/T_PadLeftShoulder", AssetId{Guid{SandboxIconIdHigh, 10}},

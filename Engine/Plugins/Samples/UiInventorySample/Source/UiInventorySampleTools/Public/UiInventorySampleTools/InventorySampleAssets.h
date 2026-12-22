@@ -29,9 +29,10 @@ inline constexpr AssetId InventoryScreenAssetId{Guid{0x61f3a80d92bc4e17ull, 0xa4
 // 동작 표시줄에 보이는 두 액션의 이름이다(에셋 문구).
 inline constexpr StringView InventoryUseDisplayName = "Use";
 inline constexpr StringView InventoryViewDisplayName = "Switch View";
-// 두 액션의 key다(패드, 키보드 — UE key 이름).
+// 두 액션의 key다(패드, 키보드 — UE key 이름). navigation이 쓰는 key(방향키·Tab·D-pad)는 초점을
+// 가진 목록이 먼저 먹어 화면 동작까지 오지 않으므로 넣지 않는다.
 inline constexpr StringView InventoryUseKeys[] = {"Gamepad_FaceButton_Bottom", "Enter"};
-inline constexpr StringView InventoryViewKeys[] = {"Gamepad_LeftShoulder", "Tab"};
+inline constexpr StringView InventoryViewKeys[] = {"Gamepad_LeftShoulder", "V"};
 
 // 엔트리 트리의 Widget 이름이다(선택 테두리는 InventoryEntrySelectionName).
 inline constexpr StringView InventoryEntryIconName = "Icon";

@@ -11,8 +11,10 @@
 #include <Core/Text/StringBuilder.h>
 #include <InputActions/InputAction.generated.h>
 #include <InputActions/InputContext.generated.h>
+#include <InputActions/InputKey.h>
 #include <Object/ObjectRegistry.h>
 #include <TestSupport/Test.h>
+#include <UiCore/NavigationConfig.h>
 #include <UiAssetTools/EditorPackageWidgetAssetSource.h>
 #include <UiAssetTools/UiValidateCommandlet.h>
 #include <UiFramework/Application/Application.h>
@@ -219,6 +221,41 @@ TEST(UiInventoryContent_WritesValidAssets) {
     CHECK(value.data.bindings[0].key.View() == InventoryUseKeys[0]);
     CHECK(value.data.bindings[3].action == InventoryViewActionId);
     CHECK(value.data.bindings[3].key.View() == InventoryViewKeys[1]);
+}
+
+// 열린 화면은 목록이 초점을 갖고, navigation key는 대상을 못 찾아도 처리된 key라 화면 동작까지 오지
+// 않는다(Tab이 그랬다). 동작 key가 navigation key가 아님을 본다.
+TEST(UiInventoryContent_ActionKeysAreNotNavigationKeys) {
+    const ui::NavigationConfig& navigation = ui::NavigationConfig::Default();
+    const auto navigates = [&](StringView name) noexcept {
+        const Result<input::InputKey> key = input::ParseInputKey(name);
+        if (!key) {
+            return true;
+        }
+
+        switch (key.Value().kind) {
+        case input::InputKeyKind::Keyboard:
+            return navigation
+                .DirectionFromKey(
+                    input::InputEvent::KeyDown(static_cast<input::Key>(key.Value().code)),
+                    ui::KeyChord{})
+                .HasValue();
+        case input::InputKeyKind::GamepadButton:
+            return navigation
+                .DirectionFromGamepad(static_cast<input::GamepadButton>(key.Value().code))
+                .HasValue();
+        default:
+            return true;
+        }
+    };
+    CHECK(navigates("Tab"));
+    for (const StringView name : InventoryUseKeys) {
+        CHECK(!navigates(name));
+    }
+
+    for (const StringView name : InventoryViewKeys) {
+        CHECK(!navigates(name));
+    }
 }
 
 TEST(UiInventoryContent_NeedsEnabledPlugin) {

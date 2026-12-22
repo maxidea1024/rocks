@@ -43,7 +43,8 @@ inline constexpr usize SandboxInventoryActionCount = 3;
 // Sandbox HUD가 여는 inventory 견본이다(Docs/Design/UiToolkit/53-Ut6Completion/
 // 53.07-Uh3Design.ko.md 53.7.5절 6항 d — UH3e4). 쿠킹된 화면 에셋을 미리 Compile하고(엔트리 에셋
 // 포함) 입력 context를 상주시킨다. 처음 열 때 화면과 1만 항목 ViewModel을 만들고, 닫은 뒤 다시 열면
-// 같은 화면을 쓴다(수량·고른 항목이 남는다).
+// 같은 화면을 쓴다(수량과 보기가 남고, 고른 항목은 목록 Element와 함께 사라져 첫 항목부터다 — UE
+// UListView와 같다).
 //
 // 사용 예(SandboxGameHud):
 //   auto ready = inventory.Prepare(manager, required);       // 프레임 밖(동기 로드)

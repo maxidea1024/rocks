@@ -428,13 +428,11 @@ Result<void> SandboxGameHud::PrepareInventory(AssetManager& manager) noexcept {
     // 목록 엔트리의 이름·수량 글자는 글꼴 서비스가 있어야 만들어진다(TextLabelWidget NotReady).
     if (!shaper_) {
         if (inventoryRequired_) {
-            Log::Error(LogSandboxHud,
-                       "--inventory needs text fonts, which this build does not have");
+            Log::Error(LogSandboxHud, "--inventory needs text fonts, which are not loaded");
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        Log::Info(LogSandboxHud,
-                  "The sample inventory is not offered: this build has no text fonts");
+        Log::Info(LogSandboxHud, "The sample inventory is not offered: no text fonts are loaded");
         return Result<void>::Success();
     }
 

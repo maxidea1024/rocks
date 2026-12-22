@@ -453,6 +453,8 @@ private:
     bool overlayWarned_ = false;
     // 게임 viewport UI를 빼고 보낸 프레임의 Warning을 이미 남겼다.
     bool gameViewportWarned_ = false;
+    // 게임 UI 글꼴 갱신 실패의 Warning을 이미 남겼다(성공한 프레임이 오면 되돌린다).
+    bool fontsWarned_ = false;
 };
 
 } // namespace sandbox::screen

@@ -159,6 +159,17 @@ void SandboxPixelSource::Release() noexcept {
     if (state.objects) {
         ObjectRegistry& objects = *state.objects;
         ObjectAccessScope scope(objects.OwnerAccess());
+        // 스택이 화면 Element의 마지막 강한 참조다. 그대로 빼면 Application이 이미 없어 Element가
+        // OnDestruct 없이 떨어지므로 ReleaseElements까지 쥔다.
+        SharedPtr<Element> inventoryElement;
+        if (!state.inventory.Handle().IsNull()) {
+            auto widget =
+                objects.Resolve<UserWidget>(objects.OwnerAccess(), state.inventory.Handle());
+            if (widget) {
+                inventoryElement = widget.Value().Get().Value()->CachedElement();
+            }
+        }
+
         // 화면을 스택에서 먼저 뺀다(OnDeactivated가 정상으로 돈다 — 소멸자에 맡기지 않는다).
         if (state.stack) {
             (void)state.stack->ClearScreens();
@@ -166,7 +177,8 @@ void SandboxPixelSource::Release() noexcept {
 
         // Widget이 Element를 먼저 놓은 뒤 쥔 루트를 놓는다(놓지 않은 채 떨어지면 UserWidget이
         // Warning).
-        for (RootRef<UserWidget>* held : {&state.inventory, &state.hud}) {
+        RootRef<UserWidget>* const widgets[] = {&state.inventory, &state.hud};
+        for (RootRef<UserWidget>* held : widgets) {
             if (held->Handle().IsNull()) {
                 continue;
             }
@@ -178,6 +190,7 @@ void SandboxPixelSource::Release() noexcept {
             }
         }
 
+        inventoryElement = {};
         for (CookedPixelScene& scene : scenes_) {
             scene.root = {};
         }

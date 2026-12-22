@@ -14,7 +14,7 @@ namespace rocks::inventory_sample {
 // 목록이 아니라 화면 입력):
 // - 사용(InventoryUseActionId — 패드 Accept·Enter): 보이는 목록의 고른 항목 수량을 하나
 //   줄인다(0이면 그대로 두고 Info 로그). 고른 항목이 없으면 Info 로그다.
-// - 보기 전환(InventoryViewActionId — 패드 왼쪽 위 버튼·Tab): 다른 목록을 보이고 고른 항목을 그
+// - 보기 전환(InventoryViewActionId — 패드 왼쪽 위 버튼·V): 다른 목록을 보이고 고른 항목을 그
 //   목록에서 고르고 그 행으로 navigation한다(초점이 따라간다 — 고른 항목이 없으면 첫 행).
 // - 닫기: 화면 기본 뒤로(Back)다(동작 표시줄에 보인다).
 // 화면은 활성인 동안 입력 context InventoryInputContextId를 플레이어에 넣고(올리는 쪽이 그 에셋을

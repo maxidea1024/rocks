@@ -1564,25 +1564,35 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         auto madeFonts = UniquePtr<SandboxFonts>::TryMake(allocator, allocator);
         auto loadedFonts = madeFonts ? madeFonts.Value()->Load(screenHost->UiRenderer())
                                      : Result<bool>::Failure(madeFonts.Error());
-        if (!loadedFonts) {
-            // 원인은 Load가 남긴다. 글꼴은 엔진 Shutdown 전에 놓는다.
+        if (loadedFonts) {
+            fonts = Move(madeFonts.Value());
+            if (loadedFonts.Value()) {
+                screenHost->AttachFonts(fonts.Get());
+            }
+        } else {
+            // 글꼴은 엔진 Shutdown 전에 놓는다.
             if (madeFonts) {
                 madeFonts.Value().Reset();
             }
 
-            (void)engine.Shutdown();
-            return 1;
-        }
+            // --hud는 HUD를 요구한 실행이라 실패다. 아니면 HUD는 덤이라 글자 없이 띄운다.
+            if (options.hud) {
+                Log::Error(LogSandboxHost, "--hud could not load the game UI fonts: {Error}",
+                           ErrorCodeName(loadedFonts.Error()));
+                (void)engine.Shutdown();
+                return 1;
+            }
 
-        fonts = Move(madeFonts.Value());
-        if (loadedFonts.Value()) {
-            screenHost->AttachFonts(fonts.Get());
+            Log::Warning(LogSandboxHost,
+                         "The game HUD is shown without text because its fonts could not be "
+                         "loaded: {Error}",
+                         ErrorCodeName(loadedFonts.Error()));
         }
 
         auto made = UniquePtr<SandboxGameHud>::TryMake(allocator, allocator, *window);
         if (made) {
             made.Value()->SetAssetResolver(uiBrushes.Get());
-            made.Value()->SetTextShaper(fonts->Shaper());
+            made.Value()->SetTextShaper(fonts ? fonts->Shaper() : SharedPtr<ui::TextShaper>{});
             made.Value()->RequireInventory(options.inventory);
         }
 
