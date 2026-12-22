@@ -194,10 +194,11 @@ inline constexpr ShaderTypeDesc ShadingFloatProbe = EngineShaderProbeType(
 // 엔진 셰이더 SL1 probe 타입이다(Docs/Design/EngineShaders 14.6절 2항). CS 셋과 그룹 연산
 // CS(퍼뮤테이션 PROBE_GROUP_SIZE 64·256·100 스레드 × PROBE_FORCE_GROUPSHARED), 텍스처를 읽는
 // 유틸리티 PS 하나다.
-constexpr ShaderTypeDesc EngineShaderComputeProbeType(StringView name, StringView entry) noexcept {
+constexpr ShaderTypeDesc EngineShaderComputeProbeType(
+    StringView name, StringView entry,
+    StringView path = "/Plugin/EngineShaderTests/Common/ComputeProbes.rsf") noexcept {
     ShaderTypeDesc desc = rocks::shader::MakeShaderTypeDesc(
-        rocks::shader::ShaderTypeName{name, rocks::shader::ShaderTypeNameHash(name)},
-        "/Plugin/EngineShaderTests/Common/ComputeProbes.rsf", entry,
+        rocks::shader::ShaderTypeName{name, rocks::shader::ShaderTypeNameHash(name)}, path, entry,
         rocks::shader::ShaderStageCompute, rocks::shader::ShaderTypeOwner::EnginePlugin);
     desc.parameterLayouts = ProbeConstantLayouts;
     return desc;
@@ -209,6 +210,11 @@ inline constexpr ShaderTypeDesc WrappedDispatchProbe =
     EngineShaderComputeProbeType("EngineShaderWrappedDispatchProbe", "WrappedDispatchProbe");
 inline constexpr ShaderTypeDesc WriteDispatchArgumentsProbe = EngineShaderComputeProbeType(
     "EngineShaderWriteDispatchArgumentsProbe", "WriteDispatchArgumentsProbe");
+
+// 다층 표면 화소 데이터 왕복 probe다(Docs/Design/LayeredSurface 8.1절 LS2a).
+inline constexpr ShaderTypeDesc LayeredSurfaceProbe =
+    EngineShaderComputeProbeType("EngineShaderLayeredSurfaceProbe", "LayeredSurfaceProbe",
+                                 "/Plugin/EngineShaderTests/Layered/LayeredSurfaceProbes.rsf");
 
 // 그룹 연산 probe의 그룹 스레드 수(PROBE_GROUP_SIZE 값 순서)다.
 inline constexpr rocks::uint32 GroupOperationProbeSizes[] = {64, 256, 100};

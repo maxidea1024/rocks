@@ -2,6 +2,8 @@
 
 #include "EngineShaderProbe.h"
 
+#include "SandboxShaders.h"
+
 #include <Graphics/Device.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
@@ -18,9 +20,38 @@ struct alignas(16) ProbeConstants {
     rocks::shader::ShaderFloat4x4 values;
 };
 
+// CS probe가 쓰는 버퍼와 그 쓰기 view다.
+struct StorageBuffer {
+    rocks::graphics::BufferHandle buffer;
+    rocks::graphics::BufferViewHandle view;
+};
+
+void Release(rocks::graphics::Device& device, StorageBuffer& storage) noexcept;
+
+// 0으로 시작하는 쓰기 버퍼와 그 쓰기 view(구조화, indirect면 raw)를 만든다.
+bool CreateStorage(rocks::graphics::Device& device, Allocator& allocator, uint32 bytes,
+                   uint32 stride, bool indirect, StorageBuffer& out) noexcept;
+
+// 활성 집합의 (타입, 퍼뮤테이션) compute 파이프라인이다(쓰기 버퍼 slot 0 = writable).
+rocks::Result<rocks::graphics::PipelineHandle> ComputePipeline(rocks::graphics::Device& device,
+                                                               const shaders::ShaderTypeDesc& type,
+                                                               uint32 permutation,
+                                                               rocks::StringView writable) noexcept;
+
+Span<const rocks::uint8> ConstantBytes(const ProbeConstants& constants) noexcept;
+
+bool ReadWords(rocks::graphics::Device& device, rocks::graphics::BufferHandle buffer,
+               Array<uint32>& words, usize count) noexcept;
+
+void PrintDeviceError(rocks::graphics::Device& device) noexcept;
+
 // ComputeProbes.rsf CS probe(ComputeDispatch 함수·감싼 dispatch·간접 인자·그룹 연산 두 경로)를
 // 돌리고 CPU 기준과 대조한다.
 void RunComputeProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
+
+// LayeredSurfaceProbes.rsf(화소 데이터 묶기·풀기 왕복)를 돌리고 단어 수·머리·상태를 CPU 계산과
+// 대조한다.
+void RunLayeredSurfaceProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
 
 // UtilityProbes.rsf PS probe(Catmull–Rom 5 tap·정수 bilinear·texel 중심·LUT 표본)를 돌리고
 // 대조한다.

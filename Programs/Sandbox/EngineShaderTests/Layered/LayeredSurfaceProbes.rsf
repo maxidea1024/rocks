@@ -1,0 +1,337 @@
+// 다층 표면 화소 데이터 왕복 probe다(Docs/Design/LayeredSurface 8.2·8.3절 LS2a). 사례마다 기능 조합과
+// 값을 난수로 만들어 묶고 다시 풀어, 원래 값과의 차이를 묶음별 최댓값으로 낸다. 단어 수와 머리 단어는
+// CPU(Sandbox LayeredSurfaceSelfTest.cpp)가 따로 계산해 대조한다.
+//
+// 사례마다 기록 다섯(uint4)이다.
+// 0: 화소 종류 | 전용 배치 << 8, closure 수 | 기저 수 << 8 | 기저 종류 << 16, 단어 수, 머리 단어
+// 1: 마지막 closure의 넣은 상태, 푼 상태, 머리 표지, AO(float bit)
+// 2: 색(감마 2 신호)의 차이, 무게의 상대 차이, 8 bit 값의 차이, 흐린 광택·F90의 차이
+// 3: 산란의 상대 차이, fuzz의 차이, 위층 투과의 차이, 기저 법선·접선의 거리
+// 4: 최상층 데이터의 차이, 산란 데이터의 차이, 전용 화소(Eye·Hair·물)의 차이, 읽은 단어 수
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+#define ROCKS_LAYERED_SURFACE_WORDS 24
+
+#include "/Engine/Private/Layered/LayeredSurfacePack.rsh"
+
+static uint ProbeWords[ROCKS_LAYERED_SURFACE_WORDS];
+
+uint LoadLayeredWord(uint2 pixel, uint index) {
+    return ProbeWords[min(index + pixel.x, ROCKS_LAYERED_SURFACE_WORDS - 1u)];
+}
+
+#include "/Engine/Private/Layered/LayeredSurfaceUnpack.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+static const uint ProbeRecordsPerCase = 5u;
+
+float3 ProbeUnit3(uint c, uint stream) {
+    return float3(ProbeUnit(c, stream), ProbeUnit(c, stream + 1u), ProbeUnit(c, stream + 2u));
+}
+
+float3 ProbeDirection3(uint c, uint stream) {
+    const float3 v = ProbeUnit3(c, stream) * 2.0 - 1.0;
+    return dot(v, v) > 0.01 ? normalize(v) : float3(0.0, 0.0, 1.0);
+}
+
+// 방향 n에 직교하는 단위 벡터다. 라이브러리의 기저 함수를 쓰지 않는다.
+float3 ProbeTangentAround(float3 n, float turn) {
+    const float3 seedAxis = abs(n.x) < 0.5 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0);
+    const float3 side = normalize(cross(seedAxis, n));
+    return side * cos(turn * 6.28318530718) + cross(n, side) * sin(turn * 6.28318530718);
+}
+
+float Largest(float3 v) {
+    return max(v.x, max(v.y, v.z));
+}
+
+float SignalError(float3 a, float3 b) {
+    return Largest(abs(sqrt(a) - sqrt(b)));
+}
+
+float RelativeError(float3 a, float3 b) {
+    return Largest(abs(a - b) / max(a, 0.01));
+}
+
+LayeredSlab ProbeSlab(uint c, uint stream) {
+    LayeredSlab slab = DefaultLayeredSlab();
+    const uint bits = ProbeBits(c, stream);
+    // 기능 비트는 사례 번호의 앞자리로 골고루, 넷째마다 기능 없는 slab이다.
+    const uint featureBits = LayeredStateHaze | LayeredStateF90 | LayeredStateFuzz | LayeredStateThin;
+    slab.state = (c & 3u) == 0u ? 0u : bits & featureBits;
+    slab.state |= (c & 7u) == 7u ? bits & LayeredStateAnisotropy : 0u;
+    const uint scatter = (c & 3u) == 0u ? 0u : (bits >> 20) % 7u;
+    slab.state = WithLayeredScatterKind(slab.state, scatter == LayeredScatterTransmittanceShadow ? 0u : scatter);
+    slab.state |= LayeredScatterKind(slab.state) != LayeredScatterNone ? LayeredStateMeanFreePath : 0u;
+    slab.diffuseAlbedo = ProbeUnit3(c, stream + 1u);
+    slab.f0 = ProbeUnit3(c, stream + 4u);
+    slab.roughness = ProbeUnit(c, stream + 7u);
+    slab.anisotropy = ProbeUnit(c, stream + 8u) * 2.0 - 1.0;
+    slab.phaseAnisotropy = ProbeUnit(c, stream + 9u);
+    slab.hazeRoughness = ProbeUnit(c, stream + 10u);
+    slab.hazeWeight = ProbeUnit(c, stream + 11u);
+    slab.simpleClearCoat = HasLayeredState(slab.state, LayeredStateHaze) && (bits & 0x10000000u) != 0u;
+    slab.clearCoatBottomNormal = ProbeUnit3(c, stream + 12u).xy;
+    const float3 edge = ProbeUnit3(c, stream + 14u);
+    slab.f90 = edge / max(Largest(edge), 0.01);
+    slab.meanFreePath = ProbeUnit3(c, stream + 17u) * 8.0 + 0.05;
+    slab.scatterProfile = ProbeBits(c, stream + 20u) & 0xFFu;
+    slab.scatterRadius = ProbeUnit(c, stream + 21u);
+    slab.thickness = ProbeUnit(c, stream + 22u) + 0.05;
+    slab.fuzzColor = ProbeUnit3(c, stream + 23u);
+    slab.fuzzAmount = ProbeUnit(c, stream + 26u);
+    slab.fuzzRoughness = (bits & 0x20000000u) != 0u ? slab.roughness : ProbeUnit(c, stream + 27u);
+    return slab;
+}
+
+struct ProbeErrors {
+    float4 slab;
+    float4 features;
+};
+
+// 상태가 켠 값만 견준다. 전용 배치는 담지 않는 값이 있다(mode).
+ProbeErrors CompareSlab(LayeredSlab source, LayeredSlab decoded, uint kind, uint mode, float topRoughness) {
+    ProbeErrors errors;
+    const uint scatter = LayeredScatterKind(source.state);
+    const bool wrap = mode == LayeredDedicatedWrap || mode == LayeredDedicatedTwoSidedWrap;
+    const bool ownRoughness = mode == LayeredDedicatedNone || mode == LayeredDedicatedClearCoat;
+    const float roughness = ownRoughness ? source.roughness : topRoughness;
+    float values = abs(roughness - decoded.roughness);
+    if (mode == LayeredDedicatedNone && kind != LayeredKindSimple) {
+        values = max(values, abs(source.anisotropy - decoded.anisotropy) * 0.5);
+        values = max(values, abs(source.phaseAnisotropy - decoded.phaseAnisotropy) * 0.5);
+    }
+
+    const float diffuse = SignalError(source.diffuseAlbedo, decoded.diffuseAlbedo);
+    errors.slab = float4(max(diffuse, SignalError(source.f0, decoded.f0)), RelativeError(source.weight, decoded.weight),
+                         values, 0.0);
+    errors.features = float4(0.0, 0.0, 0.0, 0.0);
+    if (HasLayeredState(source.state, LayeredStateHaze)) {
+        const float haze = mode == LayeredDedicatedClearCoat ? topRoughness : source.hazeRoughness;
+        errors.slab.w = max(abs(haze - decoded.hazeRoughness), abs(source.hazeWeight - decoded.hazeWeight));
+        errors.slab.w = source.simpleClearCoat == decoded.simpleClearCoat ? errors.slab.w : 9.0;
+    }
+
+    if (mode == LayeredDedicatedNone && HasLayeredState(source.state, LayeredStateF90)) {
+        errors.slab.w = max(errors.slab.w, Largest(abs(source.f90 - decoded.f90)));
+    }
+
+    if (scatter == LayeredScatterProfile && mode != LayeredDedicatedClearCoat) {
+        errors.features.x = abs(source.scatterRadius - decoded.scatterRadius);
+        errors.features.x = max(errors.features.x, mode == LayeredDedicatedNone
+                                                       ? abs(source.thickness - decoded.thickness) / source.thickness
+                                                       : 0.0);
+        errors.features.x = source.scatterProfile == decoded.scatterProfile ? errors.features.x : 9.0;
+    } else if (scatter != LayeredScatterNone && mode != LayeredDedicatedClearCoat) {
+        errors.features.x = RelativeError(source.meanFreePath, decoded.meanFreePath);
+        errors.features.x = max(errors.features.x, wrap ? abs(source.phaseAnisotropy - decoded.phaseAnisotropy) : 0.0);
+    }
+
+    if (HasLayeredState(source.state, LayeredStateFuzz) && mode == LayeredDedicatedNone) {
+        errors.features.y = abs(source.fuzzAmount - decoded.fuzzAmount);
+        errors.features.y = max(errors.features.y, abs(source.fuzzRoughness - decoded.fuzzRoughness));
+        errors.features.y = max(errors.features.y, SignalError(source.fuzzColor, decoded.fuzzColor));
+    } else if (mode == LayeredDedicatedCloth) {
+        errors.features.y = max(Largest(abs(source.fuzzColor - decoded.fuzzColor)),
+                                abs(source.fuzzAmount - decoded.fuzzAmount));
+    }
+
+    if (HasLayeredState(source.state, LayeredStateTransmittanceAbove)) {
+        errors.features.z = max(SignalError(source.transmittanceAbove, decoded.transmittanceAbove),
+                                abs(source.coverageAbove - decoded.coverageAbove));
+    }
+
+    return errors;
+}
+
+float CompareTopLayer(LayeredTopLayer topLayer) {
+    const LayeredTopLayer decoded = UnpackLayeredTopLayer(PackLayeredTopLayer(topLayer));
+    const float error = max(abs(topLayer.roughness - decoded.roughness), length(topLayer.normal - decoded.normal));
+    return topLayer.kind == decoded.kind ? error : 9.0;
+}
+
+float CompareScatterData(uint c, LayeredSlab slab) {
+    LayeredScatter scatter;
+    scatter.kind = c % 7u;
+    scatter.baseColor = slab.diffuseAlbedo;
+    scatter.meanFreePath = slab.meanFreePath;
+    scatter.wrapOpacity = slab.fuzzAmount;
+    scatter.radius = slab.scatterRadius;
+    scatter.profile = slab.scatterProfile;
+    const LayeredScatter decoded = UnpackLayeredScatter(PackLayeredScatter(scatter));
+    float error = SignalError(scatter.baseColor, decoded.baseColor);
+    if (scatter.kind == LayeredScatterProfile) {
+        error = max(error, abs(scatter.radius - decoded.radius));
+        error = scatter.profile == decoded.profile ? error : 9.0;
+    } else if (scatter.kind == LayeredScatterWrap || scatter.kind == LayeredScatterTwoSidedWrap) {
+        error = max(error, abs(scatter.wrapOpacity - decoded.wrapOpacity));
+    } else {
+        // 파랑은 가수 1 bit를 버려 상대 오차가 크다. 다른 값과 한 허용치를 쓰도록 줄여서 낸다.
+        error = max(error, RelativeError(scatter.meanFreePath, decoded.meanFreePath) * 0.25);
+    }
+
+    return scatter.kind == decoded.kind ? error : 9.0;
+}
+
+[numthreads(64, 1, 1)]
+void LayeredSurfaceProbe(uint3 dispatchThreadId : SV_DispatchThreadID) {
+    const uint c = dispatchThreadId.x;
+    const float noise = ProbeUnit(c, 200u);
+    // 열하나 가운데 여섯은 slab 하나, 둘은 slab 둘, 셋은 전용 화소다.
+    const uint form = c % 11u;
+    LayeredHeader header;
+    header.flags = ProbeBits(c, 201u) & LayeredFlagMask;
+    header.ambientOcclusion = ProbeUnit(c, 202u);
+    header.closureCount = 1u;
+    header.basisCount = 0u;
+    header.basisTypes = 0u;
+    header.complexPath = LayeredComplexPathSlab;
+    LayeredTopLayer topLayer;
+    topLayer.kind = 1u + (c & 1u);
+    topLayer.roughness = ProbeUnit(c, 203u);
+    topLayer.normal = ProbeDirection3(c, 204u);
+
+    LayeredBases bases;
+    [unroll]
+    for (uint basisFill = 0u; basisFill < LayeredMaxBases; ++basisFill) {
+        bases.normals[basisFill] = ProbeDirection3(c, 210u + basisFill * 8u);
+        bases.tangents[basisFill] = ProbeTangentAround(bases.normals[basisFill], ProbeUnit(c, 213u + basisFill * 8u));
+    }
+
+    LayeredSlab first = ProbeSlab(c, 0u);
+    LayeredSlab last = first;
+    LayeredWords words = BeginLayeredWords();
+    LayeredEye eye;
+    eye.diffuseAlbedo = first.diffuseAlbedo;
+    eye.roughness = first.roughness;
+    eye.irisMask = first.hazeWeight;
+    eye.irisDistance = first.hazeRoughness;
+    eye.irisNormal = bases.normals[0];
+    eye.irisPlaneNormal = bases.normals[1];
+    LayeredHair hair;
+    hair.baseColor = first.diffuseAlbedo;
+    hair.roughness = first.roughness;
+    hair.scatter = first.fuzzAmount;
+    hair.specular = first.hazeWeight;
+    hair.backlit = first.hazeRoughness;
+    hair.complexTransmittance = first.scatterRadius;
+    LayeredWater water;
+    water.baseColor = first.diffuseAlbedo;
+    water.roughness = first.roughness;
+    water.topOpacity = first.fuzzAmount;
+    water.metallic = first.hazeWeight;
+    water.specular = first.hazeRoughness;
+    water.separateMainLight = (c & 16u) != 0u;
+
+    uint mode = LayeredDedicatedNone;
+    if (form == 8u) {
+        header.kind = LayeredKindEye;
+        PackLayeredEye(words, header, eye);
+    } else if (form == 9u) {
+        header.kind = LayeredKindHair;
+        PackLayeredHair(words, header, hair);
+    } else if (form == 10u) {
+        header.kind = LayeredKindWater;
+        PackLayeredWater(words, header, water, noise);
+    } else {
+        const uint closures = form >= 6u ? 2u : 1u;
+        header.kind = ChooseLayeredSlabKind(first, closures);
+        if (header.kind == LayeredKindSimple) {
+            PackLayeredSimple(words, header, first, noise);
+        } else if (header.kind == LayeredKindSingle) {
+            mode = ChooseLayeredDedicated(first);
+            PackLayeredSingle(words, header, first, noise);
+        } else {
+            // 둘째 closure는 색 무게와 위층 투과가 있다.
+            if (closures == 2u) {
+                last = ProbeSlab(c, 40u);
+            }
+
+            last.weight = (c & 32u) != 0u ? ProbeUnit3(c, 90u) + 0.01 : ProbeUnit(c, 90u) + 0.01;
+            last.transmittanceAbove = (c & 64u) != 0u ? ProbeUnit3(c, 93u) * 0.9 : float3(1.0, 1.0, 1.0);
+            last.coverageAbove = ProbeUnit(c, 96u);
+            header.closureCount = closures;
+            header.basisCount = 1u + ProbeBits(c, 97u) % LayeredMaxBases;
+            header.basisTypes = ProbeBits(c, 98u) & ((1u << header.basisCount) - 1u);
+            PackLayeredComplexHeader(words, header, bases);
+            if (closures == 2u) {
+                PackLayeredComplexSlab(words, first, noise);
+            }
+
+            PackLayeredComplexSlab(words, last, noise);
+        }
+    }
+
+    [unroll]
+    for (uint wordCopy = 0u; wordCopy < ROCKS_LAYERED_SURFACE_WORDS; ++wordCopy) {
+        ProbeWords[wordCopy] = words.values[wordCopy];
+    }
+
+    LayeredReader reader = BeginLayeredReader(uint2(0u, 0u));
+    const LayeredPixel surface = ReadLayeredHeader(reader);
+    LayeredSlab decoded = DefaultLayeredSlab();
+    ProbeErrors errors;
+    errors.slab = float4(0.0, 0.0, 0.0, 0.0);
+    errors.features = float4(0.0, 0.0, 0.0, 0.0);
+    float custom = 0.0;
+    if (surface.header.kind == LayeredKindEye) {
+        const LayeredEye result = ReadLayeredEye(reader, surface);
+        custom = max(SignalError(eye.diffuseAlbedo, result.diffuseAlbedo), abs(eye.roughness - result.roughness));
+        custom = max(custom, max(abs(eye.irisMask - result.irisMask), abs(eye.irisDistance - result.irisDistance)));
+        custom = max(custom, 0.25 * length(eye.irisNormal - result.irisNormal));
+        custom = max(custom, 0.25 * length(eye.irisPlaneNormal - result.irisPlaneNormal));
+    } else if (surface.header.kind == LayeredKindHair) {
+        const LayeredHair result = ReadLayeredHair(reader);
+        custom = max(SignalError(hair.baseColor, result.baseColor), abs(hair.roughness - result.roughness));
+        custom = max(custom, max(abs(hair.scatter - result.scatter), abs(hair.specular - result.specular)));
+        custom = max(custom, abs(hair.backlit - result.backlit));
+        custom = max(custom, abs(hair.complexTransmittance - result.complexTransmittance));
+    } else if (surface.header.kind == LayeredKindWater) {
+        const LayeredWater result = ReadLayeredWater(reader, surface);
+        custom = max(SignalError(water.baseColor, result.baseColor), abs(water.roughness - result.roughness));
+        custom = max(custom, Largest(abs(float3(water.topOpacity, water.metallic, water.specular) -
+                                         float3(result.topOpacity, result.metallic, result.specular))));
+        custom = water.separateMainLight == result.separateMainLight ? custom : 9.0;
+    } else {
+        if (surface.header.closureCount == 2u) {
+            decoded = ReadLayeredSlab(reader, surface, topLayer.roughness);
+        }
+
+        decoded = ReadLayeredSlab(reader, surface, topLayer.roughness);
+        if (surface.header.kind == LayeredKindComplex) {
+            const bool covered = any(last.transmittanceAbove < float3(1.0, 1.0, 1.0));
+            last.state &= ~(LayeredStateGreyWeight | LayeredStateTransmittanceAbove);
+            last.state |= covered ? LayeredStateTransmittanceAbove : 0u;
+        }
+
+        errors = CompareSlab(last, decoded, header.kind, mode, topLayer.roughness);
+        float bend = 0.0;
+        [unroll]
+        for (uint basisCheck = 0u; basisCheck < LayeredMaxBases; ++basisCheck) {
+            float3 normal = bases.normals[basisCheck];
+            float3 tangent = bases.tangents[basisCheck];
+            if (basisCheck < surface.header.basisCount) {
+                LoadLayeredBasis(uint2(0u, 0u), surface, basisCheck, normal, tangent);
+                const bool hasTangent = ((surface.header.basisTypes >> basisCheck) & 1u) != 0u;
+                bend = max(bend, length(bases.normals[basisCheck] - normal));
+                bend = max(bend, hasTangent ? length(bases.tangents[basisCheck] - tangent) : abs(dot(normal, tangent)));
+            }
+        }
+
+        errors.features.w = bend;
+    }
+
+    const uint firstRecord = c * ProbeRecordsPerCase;
+    if (c < ProbeWidth()) {
+        const uint shape = header.closureCount | (header.basisCount << 8) | (header.basisTypes << 16);
+        ProbeRecords[firstRecord] = uint4(header.kind | (mode << 8), shape, words.count, words.values[0]);
+        ProbeRecords[firstRecord + 1u] =
+            uint4(last.state, decoded.state, header.flags, asuint(header.ambientOcclusion));
+        ProbeRecords[firstRecord + 2u] = asuint(errors.slab);
+        ProbeRecords[firstRecord + 3u] = asuint(errors.features);
+        const float3 others = float3(CompareTopLayer(topLayer), CompareScatterData(c, first), custom);
+        ProbeRecords[firstRecord + 4u] = uint4(asuint(others), reader.next);
+    }
+}

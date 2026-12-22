@@ -130,9 +130,100 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 - **EngineShaders 4.24절 A29 행:** 이 문서를 잇는다(이번 개정).
 - **Renderer:** GBuffer 절(14.1절)에 Adaptive 저장 후속을 잇는다. RS 단계가 진행될 때 렌더 세션이 함께 고친다.
 
-## 8. 개정 기록
+## 8. LS2 세부(개정 5)
+
+근거는 UE 5.8 `SH/Private/Substrate/Substrate.ush`(머리·상태 비트 325–620행, 색·법선 묶기 4100–4380행, 풀기 4455–5145행), `SubstrateExport.ush`(묶기 100–1010행), `SH/Shared/SubstrateDefinitions.h`, `Substrate.cpp`, `RenderCore/Private/RenderUtils.cpp:2085–2390`이다.
+
+### 8.1 LS2 하위 단계
+
+| 단계 | 내용 | 완료 조건 |
+|---|---|---|
+| LS2a(구현, 빌드·시험 전) | 바이트 배치: 공용 상수(`LayeredSurfaceLayout.h`), 묶기·풀기 셰이더(`Layered/LayeredSurfaceData.rsh`), 최상층 데이터, 산란 데이터 2 uint | Sandbox `--self-test`의 엔진 셰이더 probe `LayeredSurface.*`: 11,264 사례가 모든 화소 종류와 전용 배치를 거치고, 종류·단어 수·머리·상태가 CPU 계산과 같고, 값마다 왕복 오차가 bit 수로 정한 한도 안. 칸이 겹치지 않음은 공용 헤더의 static_assert |
+| LS2b | 연산 트리: closure마다 coverage·위층 투과·시선 무게를 셰이더에서 계산(UE `SubstrateTree.ush`) | GPU 시험: 연산 다섯의 손 계산 값 |
+| LS2c0 | 기반: 픽셀 단계 storage image 쓰기(D3D12·Vulkan·D3D11 FL 11.0 이상). 지금 Rocks는 UAV를 CS에서만 쓴다 | Sandbox 자원 시험: PS가 배열 텍스처에 쓴 값을 CS가 읽음 |
+| LS2c | 저장 설정(8.4절), 화소 데이터 배열 텍스처, base pass 출력 | 화면 시험: 단순·단일·복합 머티리얼의 단어를 되읽음 |
+| LS2d | 타일 분류(8×8)와 간접 인자(UE `SubstrateMaterialClassification.usf`) | CPU 대조 |
+| LS2e | closure별 deferred 직접광·간접광. 타일 종류마다 다른 셰이더 | Blendable 경로와 단일 slab 화면 비교, 층 재질 화면 |
+| LS2f | 다른 GBuffer 읽기(SSR·AO·접촉 그림자·시각화·SSS)를 최상층 데이터와 산란 데이터로 | 기능마다 Adaptive 화면 시험 |
+| LS2g | 번역기의 closure 여럿 내보내기와 쿠킹 대상 값(플랫폼·품질별) | 번역 golden, 쿠킹 뒤 화면 |
+
+glint(2 bit 경로와 4 uint)는 LS-F1, specular profile(1 uint)은 LS-F2, Toon은 LS-F4에서 채운다. 상태 비트와 순서는 지금 자리를 잡아 둔다.
+
+### 8.2 화소 데이터
+
+**머리(첫 uint).**
+
+| bit | 뜻 |
+|---|---|
+| 0–2 | 종류: 없음 0, 단순 1, 단일 2, 복합 3, SingleLayerWater 4, Hair 5, Eye 6 |
+| 3 | 미리 계산한 그림자 mask가 있다 |
+| 4 | 그 mask가 0이다(정적 조명이 없으면 1인칭 표지) |
+| 5 | 접촉 그림자를 드리운다 |
+| 6 | 동적 간접 그림자를 드리운다 |
+| 7 | 표면 산란이 있다 |
+| 8–15 | 머티리얼 AO |
+| 16–31 | 종류마다 다르다(아래) |
+
+**복합의 머리 나머지.** closure 수 4 bit(16), 공유 기저 수 3 bit(20), 기저 종류 4 bit(23, 1 = 접선 있음), 복합 경로 2 bit(27 — slab 0, 특수 slab 1, Toon 2).
+
+**closure 상태.** 이방성 0, 최상층 1, 산란 종류 2–4, 회색 무게 5, 흐린 광택 6, F90 7, MFP 8, fuzz 9, 얇음 10, BSDF 종류 11–13, 기저 번호 14–15, 위층 투과 16, glint 17, specular profile 18, 회색 무게 값(10 bit float) 22–31.
+
+**종류별 배치.** `|`는 uint 경계다.
+
+| 종류 | uint | 내용 |
+|---|---|---|
+| 단순 | 2 | 머리16 · 거칠기8 · F0 상위8 `|` 확산20 · F0 하위12 |
+| 단일(일반) | 3 이상 | 머리16 · 전용 배치 0(3 bit) · 상태 11 bit `|` slab 두 단어 `|` 기능 단어 |
+| 단일(전용 배치 1–5) | 3 | 머리16 · 전용 배치 번호 3 bit · 5 bit · F0 상위8 `|` 확산20 · F0 하위12 `|` 전용 단어. 거칠기는 최상층 데이터에서 읽는다 |
+| 복합 | 2 이상 | 머리 `|` 기저마다 1 uint `|` closure마다 상태(색 무게면 RG11B10 1 uint 더) · slab 두 단어 · 기능 단어 |
+| Eye | 3 | 머리16 · 홍채 mask8 · 홍채 거리8 `|` 확산24 · 거칠기8 `|` 홍채 법선16 · 홍채 평면 법선16 |
+| Hair | 3 | 머리16 `|` 색24 · 거칠기8 `|` 산란8 · specular8 · backlit8 · 복합 투과8 |
+| SingleLayerWater | 2 | 머리16 · 분리 주광 1 bit · 거칠기7 · 색 상위8 `|` 색 하위12 · 불투명도7 · metallic7 · specular6 |
+
+- slab 두 단어: 확산20 · F0 하위12 `|` F0 상위8 · 거칠기8 · 이방성8 · 위상 이방성8.
+- 색 20 bit는 7:7:6이고 감마 2로 부호화한 뒤 화면 노이즈를 더한다.
+- 기능 단어 순서: F90(YCoCg의 Co·Cg 8+8 · 흐린 광택 하위16) 또는 흐린 광택32 → 산란(profile: 번호8 · 반경8 · 두께 10 bit float, 그 밖: MFP RG11B10) → fuzz(색20 · 양6 · 거칠기6) → 위층 투과(색24 · coverage8) → glint 4 → specular profile 1.
+- 흐린 광택 단어: 거칠기8 · 무게7 · 단순 clear coat 1 · clear coat 아래 법선 8+8.
+- 공유 기저: 법선만이면 octahedral 16+16, 접선이 있으면 법선 11+11 · 접선 각 8 · 부호 2.
+- 전용 단어: clear coat = 흐린 광택 단어(거칠기 자리에 아래층 거칠기), cloth = fuzz 색24 · 양8, wrap·양면 wrap = MFP 10 bit float 셋 · 불투명도 상위2(하위5는 머리), profile = 번호8 · 반경8 · 흐린 광택16.
+
+**최상층 데이터(1 uint).** 종류 2 bit(없음 0, 있음 1, 물 2) · 거칠기8(2) · 법선 octahedral 11+11(10). 법선 품질을 높이면 2 uint(법선 16+16)이다.
+
+**산란 데이터(2 uint).** 종류 3 bit와 종류별 값(profile: 반경8@16 · 번호8@24, wrap: 불투명도8@8, 확산: MFP 10·10·9 bit float) `|` 기본색(감마 2, 8:8:8).
+
+### 8.3 단어 수
+
+번역기(`SurfaceBudget.cpp`)는 화소가 쓸 수 있는 가장 많은 수를 센다(위층 아래 closure는 늘 색 무게와 위층 투과가 있고 기저는 closure마다 하나라고 본다). 셰이더가 실제로 쓰는 수는 그 이하다. 셰이더의 수: 단순 2, Eye·Hair 3, 물 2, 단일 3 + 기능, 복합 1 + 기저 수 + closure마다 (3 + 색 무게 1 + 기능). 기능은 F90이나 흐린 광택 1, 산란 1, fuzz 1, 위층 투과 1, glint 4, specular profile 1이다.
+
+### 8.4 저장 설정
+
+UE와 이름만 다르다. 모두 셰이더와 자원 모양을 바꾸므로 시작할 때 읽는다.
+
+| CVar | 기본 | UE |
+|---|---|---|
+| `render.layered.storage` | adaptive | `r.Substrate.ProjectGBufferFormat` 1 |
+| `render.layered.bytes_per_pixel` | 80(20–256, 4의 배수로 올림) | `r.Substrate.BytesPerPixel` |
+| `render.layered.closures_per_pixel` | 4(1–8) | `r.Substrate.ProjectClosuresPerPixel` |
+| `render.layered.force_project_closures` | false | `r.Substrate.ProjectClosuresPerPixelOverride` |
+
+- Adaptive는 셰이더 형식 정의가 `adaptiveSurface`를 켠 플랫폼에서만 쓴다(UE `bSupportsAdaptiveGBuffer`). 켜는 곳은 D3D12·D3D11·Vulkan·Metal 데스크톱이다. GLES와 모바일은 늘 Blendable이다(LSD3 — UE도 형식 정의로 켜고 모바일은 Blendable이다).
+- closure 수는 플랫폼 상한과 프로젝트 값의 작은 쪽이다. 품질 등급별 상한은 플랫폼 상한을 더 낮추기만 한다.
+- 설정이 Adaptive를 요청했는데 플랫폼이 지원하지 않으면 시작할 때 로그에 적고 Blendable로 간다(UE와 같음).
+
+### 8.5 결정
+
+| ID | 결정 |
+|---|---|
+| LSD6 | 비트 자리는 UE와 같고, 값의 반올림은 Rocks 공용 함수를 쓴다. UE `PackR8`은 버림이고 Rocks `EncodeUnorm`은 반올림이다. 저장 데이터는 프레임 안에서만 쓰므로 UE와 숫자가 같을 필요가 없다 |
+| LSD7 | RG11B10은 Rocks 형식 순서(R이 하위)를 쓴다. UE `PackR11G11B10F`는 R이 상위다 |
+| LSD8 | 물의 거칠기는 7 bit로 묶고 분리 주광 bit를 따로 쓴다. UE는 거칠기 8 bit를 그대로 쓰면서 풀 때 최하위 bit를 분리 주광으로 읽어(`SubstrateExport.ush`의 Roughness8Bits, `Substrate.ush`의 UnpackFastWaterPath) 거칠기에 따라 bit가 켜진다 |
+| LSD9 | AO 칸에는 머티리얼 AO만 둔다. UE가 정적 조명에서 넣는 간접 조도와 AO의 곱은 구운 조명(RS7e)이 들어올 때 정한다 |
+| LSD10 | 단어를 화소마다 지역 배열에 모은 뒤 렌더 타깃 3개와 배열 텍스처에 나눠 쓴다. UE는 매크로로 자리마다 바로 쓴다. 배열 길이는 머티리얼의 단어 수라 컴파일할 때 정해진다 |
+
+## 9. 개정 기록
 
 - 개정 1(2026-11-27): 사용자 지시("후속으로 계획은 잡아둬. 나중에라도 지원해야함")에 따라 처음 썼다. 내용은 UE 5.8 Substrate 조사 요약, 목표 범위 LS-G1–X2, 단계 LS0–LS7, 결정 LSD1–LSD5(미확정, 권장안), 선행, 다른 문서 개정 요청이다. 계획 14.4절 문구와 EngineShaders 4.24절 A29 행을 이 문서에 맞춰 고쳤다.
 - 개정 2(2026-12-04): LS1 머티리얼 몫 LS1a(표면 연산 한도 — MaterialSystem 6.11절 개정 82)를 끝내고 4절 LS1 행에 상태를 적었다. LS-G3은 LS0 뒤다.
 - 개정 3(2026-12-04): LS-G3을 Blendable에서 끝난 것으로 정리하고(UE Blendable은 closure 1·byte 20이라 완전 단순화 — Rocks 접기와 같다) Adaptive 점진 단순화를 LS2로 옮겼다. LS1 끝.
 - 개정 4(2026-12-04): LS0 Adaptive byte 배치를 UE 5.8 그대로로 기록했다(렌더 rocks-23 결정). 번역기 Adaptive 예산 루프를 끝냈다(MaterialSystem 개정 84).
+- 개정 5(2026-12-23): LS2를 하위 단계 여덟으로 나누고(8.1절) 화소 데이터의 비트 자리·단어 수·저장 설정을 적었다. LSD3을 확정했다(형식 정의로 켬). 결정 LSD6–LSD10을 더했다.

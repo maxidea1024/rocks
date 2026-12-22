@@ -83,8 +83,9 @@ public sealed class SandboxProgram : ModuleRules
             // module that depends on it compiles the folder.
             Sources = editorSource ? context.Sources("Programs/Sandbox/Private", "Programs/Sandbox/EditorSource")
                                    : context.Sources("Programs/Sandbox/Private"),
-            // The engine shader probe ids are shared by the probe shaders and the self-test (Docs/Design/EngineShaders section 7.6).
-            PrivateIncludeDirectories = [context.PathInRoot("Programs/Sandbox/Private"), context.PathInRoot("Programs/Sandbox/EngineShaderTests/Shared")],
+            // The engine shader probe ids are shared by the probe shaders and the self-test (Docs/Design/EngineShaders section 7.6). Layouts shared
+            // by C++ and HLSL are included as <Shared/LayeredSurfaceLayout.h> (Docs/Design/LayeredSurface section 8.2).
+            PrivateIncludeDirectories = [context.PathInRoot("Programs/Sandbox/Private"), context.PathInRoot("Programs/Sandbox/EngineShaderTests/Shared"), context.PathInRoot("Engine/Shaders")],
             PrivateDefines = [$"SANDBOX_OPENGL={(openGl ? 1 : 0)}",
                 $"SANDBOX_TRACE_ANALYSIS={(traceAnalysis ? 1 : 0)}",
                 $"SANDBOX_SPARKS_DICTIONARY_EXPORT={(sparksDictionaryExport ? 1 : 0)}",
