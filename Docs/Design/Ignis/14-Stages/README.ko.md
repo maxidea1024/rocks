@@ -11,6 +11,7 @@
 - [14.8 IG3 세부](14.8-IG3Details.ko.md)
 - [14.8.4 IG3 추출·진단·시험](14.8.4-IG3Extraction.ko.md)
 - [14.9 IG4 세부](14.9-IG4Details.ko.md)
+- [14.9.3 IG4 문맥 값·입력 공급](14.9.3-IG4ContextValues.ko.md)
 - [14.9.4 IG4 텍스처·표면 데이터·시험](14.9.4-IG4Surfaces.ko.md)
 
 ### 14.1 선행 WT: WorldSettings 정식 구현
