@@ -28,8 +28,8 @@ struct TerrainLodSettings {
     // MaxLodIndex(63) == 5.
     ROCKS_TERRAIN_API static int32 MaxLodIndex(int32 subsectionSizeQuads) noexcept;
 
-    // 입력 하나를 계산한다. 유한하지 않거나 하한보다 작은 화면 크기·분포·섞기 범위는 하한으로
-    // 올린다(화면 크기 0.1, 분포 1.01, 섞기 범위 0.01).
+    // 입력 하나를 계산한다. 범위 밖 값은 경계로 맞추고 유한하지 않은 값은 하한이다: 화면 크기
+    // 0.1–1000(콘솔 변수로 덮어쓴 값은 0.001부터), 분포 1.01–1000, 섞기 범위 0.01–1.
     ROCKS_TERRAIN_API static TerrainLodSettings
     Compute(const TerrainLodInput& input, const TerrainLodConsoleValues& console) noexcept;
 

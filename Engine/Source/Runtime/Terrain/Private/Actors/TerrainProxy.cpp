@@ -175,6 +175,51 @@ Result<void> TerrainProxy::PushSharedRenderSettings() noexcept {
     return first;
 }
 
+Result<void> TerrainProxy::SetHeightmaps(Span<TerrainHeightmapAssignment> slots) noexcept {
+    if (!HasWorld()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    World& world = GetWorld();
+    const ObjectHandle self = Handle();
+    for (const TerrainHeightmapAssignment& entry : slots) {
+        auto valid = world.With<TerrainComponent>(
+            entry.component, [&](TerrainComponent& value) noexcept -> Result<void> {
+                return value.GetOwner() == self ? value.ValidateHeightmapSlot(entry.slot)
+                                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+            });
+        if (!valid) {
+            return Result<void>::Failure(valid.Error() == ErrorCode::TypeMismatch
+                                             ? ErrorCode::InvalidArgument
+                                             : valid.Error());
+        }
+    }
+
+    // 위에서 모두 검사했고 넣기는 할당하지 않으므로 여기서는 실패하지 않는다.
+    for (TerrainHeightmapAssignment& entry : slots) {
+        (void)world.With<TerrainComponent>(entry.component, [&](TerrainComponent& value) noexcept {
+            return value.SetHeightmapSlot(Move(entry.slot));
+        });
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainProxy::ResendRenderValues() noexcept {
+    Array<ObjectHandle> components(TerrainAllocator());
+    if (auto collected = TerrainComponents(components); !collected) {
+        return collected;
+    }
+
+    World& world = GetWorld();
+    for (const ObjectHandle component : components) {
+        (void)world.With<TerrainComponent>(
+            component, [](TerrainComponent& value) noexcept { value.ResendRenderValues(); });
+    }
+
+    return Result<void>::Success();
+}
+
 Result<TerrainSharedCollisionSettings> TerrainProxy::SharedCollisionSettings() const noexcept {
     TerrainSharedCollisionSettings settings(TerrainAllocator());
     if (auto copied = CopyBodyCollisionDefaults(bodyCollision, settings.bodyCollision); !copied) {
@@ -257,6 +302,13 @@ void TerrainProxy::AfterEdit(const EditChange& change) noexcept {
                    ErrorCodeName(pushed.Error()));
     }
 
+    // LOD·머티리얼·bounds 값은 component 필드가 아니라 렌더 값으로만 간다.
+    if (auto resent = ResendRenderValues(); !resent) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain render values could not be sent again after an edit: {Error}",
+                   ErrorCodeName(resent.Error()));
+    }
+
     if (auto pushed = PushSharedCollisionSettings(); !pushed) {
         Log::Error(terrain::LogTerrain,
                    "Terrain collision settings could not be applied to the collision components "
@@ -286,6 +338,12 @@ void TerrainProxy::AfterUndo(const UndoEvent& event) noexcept {
                    "Terrain render settings could not be applied to the components after undo or "
                    "redo: {Error}",
                    ErrorCodeName(pushed.Error()));
+    }
+
+    if (auto resent = ResendRenderValues(); !resent) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain render values could not be sent again after undo or redo: {Error}",
+                   ErrorCodeName(resent.Error()));
     }
 
     if (auto pushed = PushSharedCollisionSettings(); !pushed) {

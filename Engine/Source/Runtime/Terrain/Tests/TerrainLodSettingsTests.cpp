@@ -9,6 +9,7 @@
 #include <Core/Math/Transform.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Render/TerrainLodConsoleValues.h>
 #include <Terrain/Render/TerrainLodMaterials.h>
 #include <Terrain/Render/TerrainLodSettings.h>
@@ -148,7 +149,8 @@ TEST(Terrain_LodSettingsConsoleValues) {
 // 잘못된 값도 렌더러 검사(LOD0² > LOD1², 분포² > 1, 섞기 범위 > 0)를 지난다.
 TEST(Terrain_LodSettingsStayValid) {
     const float zero = 0.0f;
-    const float invalid[] = {0.0f, -3.0f, 0.5f, zero / zero};
+    const float infinity = 1.0f / zero;
+    const float invalid[] = {0.0f, -3.0f, 0.5f, zero / zero, 1.0e30f, infinity, -infinity};
     for (const float value : invalid) {
         TerrainLodInput input;
         input.lod0ScreenSize = value;
@@ -160,7 +162,37 @@ TEST(Terrain_LodSettingsStayValid) {
         CHECK(lod.lod0ScreenSizeSquared > lod.lod1ScreenSizeSquared);
         CHECK(lod.lodOnePlusDistributionScalarSquared > 1.0f);
         CHECK(lod.lodBlendRange > 0.0f);
+        CHECK(lod.lod0ScreenSizeSquared < infinity);
+        CHECK(lod.lodOnePlusDistributionScalarSquared < infinity);
     }
+
+    // 덮어쓰기는 필드 하한보다 작은 값도 쓴다(UE와 같다).
+    TerrainLodConsoleValues console;
+    console.overrideLod0ScreenSize = 0.05f;
+    CHECK(TerrainLodNear(TerrainLodSettings::Compute({}, console).lod0ScreenSizeSquared, 0.0025f));
+}
+
+// proxy 입력: 품질별 값을 켜면 그 수준의 값, 아니면 보통 값이다.
+TEST(Terrain_ProxyLodInput) {
+    SystemAllocator allocator;
+    TerrainProxy proxy(allocator);
+    proxy.lod0ScreenSize = 0.7f;
+    proxy.lod0DistributionSetting = 1.5f;
+    proxy.lodDistributionSetting = 2.5f;
+    proxy.lodBlendRange = 0.2f;
+    proxy.maxLodLevel = 3;
+    proxy.subsectionSizeQuads = 31;
+    REQUIRE(proxy.scalableLod0ScreenSize.levels.TryPushBack(TerrainQualityValue{1, 0.9f}));
+    TerrainLodInput input = proxy.LodInput(1);
+    CHECK(!input.scalable && input.lod0ScreenSize == 0.7f && input.lod0Distribution == 1.5f);
+    CHECK(input.lodDistribution == 2.5f && input.lodBlendRange == 0.2f);
+    CHECK(input.maxLodLevel == 3 && input.subsectionSizeQuads == 31 && input.forcedLod == -1);
+
+    proxy.useScalableLodSettings = true;
+    input = proxy.LodInput(1);
+    CHECK(input.scalable && input.lod0ScreenSize == 0.9f);
+    CHECK(input.lod0Distribution == 1.25f && input.lodDistribution == 3.0f);
+    CHECK(proxy.LodInput(2).lod0ScreenSize == 0.5f);
 }
 
 // 품질 항목이 없으면 기본값이다(이웃 수준에서 가져오지 않는다).

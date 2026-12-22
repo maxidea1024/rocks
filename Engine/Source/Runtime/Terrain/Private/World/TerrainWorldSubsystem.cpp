@@ -21,6 +21,7 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <Object/Object.h>
+#include <World/Terrain/RenderTerrainScene.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -90,10 +91,37 @@ Result<void> TerrainWorldSubsystem::Initialize(World& world) noexcept {
     return Result<void>::Success();
 }
 
+void TerrainWorldSubsystem::OnTick(World& world, const TickContext& context) noexcept {
+    (void)context;
+    const RenderTerrainScene* scene = world.GetRenderTerrainScene();
+    if (scene == nullptr || scene->ConnectionSerial() == 0) {
+        return;
+    }
+
+    const TerrainLodConsoleValues console = TerrainLodConsoleValues::Current();
+    if (console == lodConsole_) {
+        return;
+    }
+
+    lodConsole_ = console;
+    // 색인에 들지 못한 지형(크기가 다르거나 GUID 없음)도 그려지므로 Actor를 모두 본다.
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        auto resent = world.With<TerrainProxy>(
+            actor, [](TerrainProxy& proxy) noexcept { return proxy.ResendRenderValues(); });
+        if (!resent && resent.Error() == ErrorCode::OutOfMemory) {
+            Log::Error(terrain::LogTerrain,
+                       "Terrain actor (slot {Slot}) kept its previous LOD render values after a "
+                       "console variable changed: {Error}",
+                       actor.slot, ErrorCodeName(resent.Error()));
+        }
+    });
+}
+
 void TerrainWorldSubsystem::Deinitialize(World& world) noexcept {
     (void)world;
     infos_.Clear();
     proxies_.Clear();
+    lodGroups_.Clear();
     world_ = nullptr;
 }
 

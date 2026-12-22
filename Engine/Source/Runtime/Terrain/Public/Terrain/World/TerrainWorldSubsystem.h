@@ -14,8 +14,10 @@
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/Query/TerrainHeightfieldSource.h>
+#include <Terrain/Render/TerrainLodConsoleValues.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainInfo.h>
+#include <Terrain/World/TerrainLodGroups.h>
 #if ROCKS_WITH_EDITOR_DATA
 #include <Terrain/World/TerrainMergeBatch.h>
 #include <Terrain/World/TerrainMergeKind.h>
@@ -54,6 +56,19 @@ public:
 
     Result<void> Initialize(World& world) noexcept override;
     void Deinitialize(World& world) noexcept override;
+
+    // LOD 콘솔 변수와 품질 수준(TerrainLodConsoleValues)이 바뀌었으면 모든 지형의 렌더 값을 다시
+    // 보낸다(UE OnCVarNeedingRenderStateInvalidationChanged). 멈춘 World에서도 본다. 렌더 연결이
+    // 없으면 콘솔 변수를 읽지 않는다(보낸 지형이 없다 — 설정 문맥이 없는 World도 있다).
+    bool IsTickable() const noexcept override {
+        return true;
+    }
+
+    bool TickWhenPaused() const noexcept override {
+        return true;
+    }
+
+    void OnTick(World& world, const TickContext& context) noexcept override;
 
     // GUID의 색인이다. 없으면 nullptr이다.
     const TerrainInfo* FindInfo(const Guid& guid) const noexcept;
@@ -304,6 +319,11 @@ private:
 #endif
 
     World* world_ = nullptr;
+    // 마지막으로 본 LOD 콘솔 변수 값이다.
+    TerrainLodConsoleValues lodConsole_;
+    // LOD 그룹의 공동 격자다. 지형 색인과 따로 둔다: component Render 상태는 proxy 등록보다 먼저
+    // 생기고 proxy 해제보다 늦게 사라진다(3.10.2절).
+    TerrainLodGroups lodGroups_;
     // GUID 순이다(GuidLess — 순회가 결정적).
     Array<UniquePtr<TerrainInfo>> infos_{TerrainAllocator()};
     HashMap<ObjectHandle, ProxyEntry> proxies_{TerrainAllocator()};

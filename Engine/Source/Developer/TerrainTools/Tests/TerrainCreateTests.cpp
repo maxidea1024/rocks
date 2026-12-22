@@ -49,6 +49,8 @@ inline constexpr double CreateQuarterTurn = math::HalfPi<double>;
 inline constexpr double CreateScaleX = 50.0;
 inline constexpr double CreateScaleY = 200.0;
 inline constexpr double CreateScaleZ = 3.0;
+// 시험 지형 머티리얼이다(있는 에셋이 아니어도 된다 — 참조만 적는다).
+inline constexpr AssetId CreateMaterial{Guid{0x7465727261696e4dull, 1}};
 
 // 시험 장면이다: 로그를 먼저 설치하고 이름 pool과 지형 색인이 있는 편집 World를 둔다.
 struct CreateScene {
@@ -210,6 +212,7 @@ TEST(Terrain_CreateTerrain) {
                                                {scene.fixture.Intern("Grass"), OpsGrass},
                                                {scene.fixture.Intern("Sand"), AssetId{}}};
     params.targetLayers = Span<const TerrainCreateTargetLayer>(layers);
+    params.material = CreateMaterial;
     Array<uint16> heights(TerrainAllocator());
     CreateHeights(params.sizing, heights);
 
@@ -225,6 +228,7 @@ TEST(Terrain_CreateTerrain) {
         CHECK(owner.componentSizeQuads == CreateSubsectionQuads);
         CHECK(owner.subsectionSizeQuads == CreateSubsectionQuads);
         CHECK(owner.numSubsections == 1);
+        CHECK(owner.terrainMaterial.asset == CreateMaterial);
         REQUIRE(owner.targetLayers.Count() == 3);
         usize index = 0;
         for (const auto& entry : owner.targetLayers) {

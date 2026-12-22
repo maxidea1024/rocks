@@ -885,6 +885,15 @@ Result<TerrainRegionSync> SyncTerrainRegionWithOwner(World& world, const Terrain
                        TerrainSharedObjectName(world, region.Handle()).View(), region.Handle().slot,
                        ErrorCodeName(pushed.Error()));
         }
+
+        if (auto resent = region.ResendRenderValues(); !resent) {
+            Log::Error(
+                terrain::LogTerrain,
+                "Terrain render values of region '{Region}' (slot {RegionSlot}) could not be "
+                "sent again after it was synchronized with its terrain: {Error}",
+                TerrainSharedObjectName(world, region.Handle()).View(), region.Handle().slot,
+                ErrorCodeName(resent.Error()));
+        }
     }
 
     if (!written) {

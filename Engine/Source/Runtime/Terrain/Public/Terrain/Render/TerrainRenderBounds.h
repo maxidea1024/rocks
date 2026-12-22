@@ -17,7 +17,7 @@ namespace rocks {
 //       proxy.positiveZBoundsExtension);
 struct TerrainRenderBounds {
     // local 상자다. 넓힘은 cm이므로 |scale Z|로 나눈 만큼이다(scale Z가 음수면 위·아래가 바뀌고,
-    // 0이면 넓히지 않는다).
+    // 0에 가까우면 넓히지 않는다).
     BoxSphereBounds<double> local;
     // world 상자다. 넓히기 전 local 상자를 옮긴 뒤 world Z를 넓힌다(가시성 판정이 쓴다).
     BoxSphereBounds<double> world;

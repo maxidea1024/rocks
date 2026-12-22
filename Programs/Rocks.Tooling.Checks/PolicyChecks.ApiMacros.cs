@@ -60,6 +60,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/PlatformWindow/Private/Common/OsFileDragSession.h",
         // 시험이 부팅 값·품질 묶음 CVar를 직접 읽는다(AU9c — EngineModular 링크).
         "Engine/Source/Runtime/EngineAudio/Private/AudioEngineSettingsInternal.h",
+        // 시험이 지형 LOD 콘솔 변수를 모듈 객체 없이 직접 등록한다(Terrain 3.10.1절).
+        "Engine/Source/Runtime/Terrain/Private/Render/TerrainConsoleSettings.h",
         // 시험이 박자 스케줄러를 직접 돌린다(AU10a2).
         "Engine/Source/Runtime/EngineAudio/Private/AudioBeatScheduler.h",
         // 시험이 모듈레이션 routing 표를 직접 푼다(AU10b4).

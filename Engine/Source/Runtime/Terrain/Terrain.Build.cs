@@ -26,6 +26,7 @@ public sealed class Terrain : EngineModuleRules
 
     // Config: the settings registration of the module object (TerrainSettings). ContentHashing: the engine content hash that picks the
     // usage debug color of a new layer info. The console variables of the terrain LOD use Config too. ModuleLoader: the module object offers its World subsystem (TerrainWorldSubsystem) in the
-    // World subsystem catalog (Docs/Design/EngineRuntime chapter 40 ERD135).
-    protected override string[] PrivateDependencies => ["Config", "ContentHashing", "ModuleLoader"];
+    // World subsystem catalog (Docs/Design/EngineRuntime chapter 40 ERD135). RenderData: the terrain render values the component sends
+    // through the World terrain render scene (Docs/Design/Renderer section 45.2.1).
+    protected override string[] PrivateDependencies => ["Config", "ContentHashing", "ModuleLoader", "RenderData"];
 }

@@ -9,6 +9,9 @@ namespace rocks {
 
 namespace {
 
+// 이보다 작은 |scale Z|는 0으로 본다(나누면 local 상자가 무한대가 된다).
+constexpr double TerrainBoundsMinScale = 1e-8;
+
 // 상자의 아래·위 Z를 넓힌다. 음수 넓힘이 상자를 뒤집으면 가운데로 모은다.
 BoxSphereBounds<double> TerrainBoundsExpandZ(const BoxSphereBounds<double>& bounds, double below,
                                              double above) noexcept {
@@ -42,12 +45,12 @@ TerrainRenderBounds TerrainRenderBounds::Compute(const Box<double>& localBox,
     bounds.world = TerrainBoundsExpandZ(moved, negativeZ, positiveZ);
 
     const double scale = localToWorld.scale.z;
-    if (scale == 0.0) {
+    const double size = math::Abs(scale);
+    if (size < TerrainBoundsMinScale) {
         bounds.local = local;
         return bounds;
     }
 
-    const double size = math::Abs(scale);
     const double below = scale > 0.0 ? negativeZ : positiveZ;
     const double above = scale > 0.0 ? positiveZ : negativeZ;
     bounds.local = TerrainBoundsExpandZ(local, below / size, above / size);

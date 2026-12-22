@@ -4,6 +4,7 @@
 #include <Collision/BodyCollisionDefaults.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/OrderedMap.h>
+#include <Core/Containers/Span.h>
 #include <Core/Guid.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
@@ -22,6 +23,7 @@
 #include <Terrain/Actors/TerrainSharedRenderSettings.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
 #include <Terrain/Query/TerrainHeightfieldSource.h>
+#include <Terrain/Render/TerrainHeightmapAssignment.h>
 #include <Terrain/Render/TerrainLodInput.h>
 #include <Terrain/Render/TerrainPerLodMaterial.h>
 #include <Terrain/Render/TerrainPerQualityFloat.h>
@@ -42,7 +44,7 @@ class TerrainRegion;
 //
 // 공유 속성(2.5절)은 상속(주인 값을 region이 그대로 받는다)과 덮어쓰기 가능(region이 바꿀 수
 // 있다)으로 나뉜다. 그 테이블과 region 복사는 TerrainSharedProperties(TN2b2)가 갖는다. 아직 들이지
-// 않은 2.5절 값(머티리얼·내비게이션·grass·쿠킹 빼기)은 쓰는 단계가 더한다. 충돌 값은
+// 않은 2.5절 값(내비게이션·grass·쿠킹 빼기)은 쓰는 단계가 더한다. 충돌 값은
 // TN3(4.6절)이다: bodyCollision·generateOverlapEvents는 충돌 component에 그대로 들어가고(렌더 값과
 // 같은 때), defaultPhysicalMaterial·collisionMipLevel·simpleCollisionMipLevel은 병합이 충돌
 // 데이터를 만들 때 읽는다.
@@ -93,17 +95,20 @@ public:
 
     // LOD 0을 쓰는 화면 크기다(UE LOD0ScreenSize, 0.1–10 — 상속).
     ROCKS_PROPERTY(Edit, Category = "LOD Distribution", DisplayName = "LOD 0 Screen Size",
-                   Min = 0.1, Max = 10, Help = "The screen size for the first LOD to use.")
+                   EnableIf = "!useScalableLodSettings", Min = 0.1, Max = 10,
+                   Help = "The screen size for the first LOD to use.")
     float lod0ScreenSize = 0.5f;
 
     // LOD 0의 거리 배율이다(UE LOD0DistributionSetting, 1–10 — 상속).
-    ROCKS_PROPERTY(Edit, Category = "LOD Distribution", DisplayName = "LOD 0", Min = 1, Max = 10,
+    ROCKS_PROPERTY(Edit, Category = "LOD Distribution", DisplayName = "LOD 0",
+                   EnableIf = "!useScalableLodSettings", Min = 1, Max = 10,
                    Help = "Specifies the LOD 0 distribution.")
     float lod0DistributionSetting = 1.25f;
 
     // 나머지 LOD의 거리 배율이다(UE LODDistributionSetting, 1–10 — 상속).
-    ROCKS_PROPERTY(Edit, Category = "LOD Distribution", DisplayName = "Other LODs", Min = 1,
-                   Max = 10, Help = "Specifies the distribution for the other LODs.")
+    ROCKS_PROPERTY(Edit, Category = "LOD Distribution", DisplayName = "Other LODs",
+                   EnableIf = "!useScalableLodSettings", Min = 1, Max = 10,
+                   Help = "Specifies the distribution for the other LODs.")
     float lodDistributionSetting = 3.0f;
 
     // LOD를 함께 계산하는 지형 묶음 키다(UE LODGroupKey — 0은 묶음 없음, 상속, TND16).
@@ -333,6 +338,23 @@ public:
     // Actor의 Borrow 범위에서 부른다. 오류: TerrainComponents의 오류, 첫 넣기 실패
     // (TerrainSharedRenderSettings::ApplyTo — 나머지 component에도 넣어 본다).
     Result<void> PushSharedRenderSettings() noexcept;
+
+    // 소유 component들의 렌더 자료 자리를 한 번에 바꾼다(Docs/Design/Terrain 3.10.2절 — 지형 도구와
+    // 쿠킹 적재가 부른다). 모두 검사한 뒤 바꾸므로 오류면 아무것도 바뀌지 않고 slots도 그대로다.
+    // 성공하면 slots의 값은 옮겨져 빈다. 넘기지 않은 component는 그대로다. 이 Actor의 Borrow
+    // 범위에서 부른다. 오류: World에 붙지 않음·이 proxy의 TerrainComponent가 아님
+    // InvalidArgument, TerrainComponent::ValidateHeightmapSlot의 오류, component를 빌리지 못한
+    // 오류.
+    //
+    // 사용 예:
+    //   Array<TerrainHeightmapAssignment> slots(allocator);   // component마다 하나
+    //   if (auto set = proxy.SetHeightmaps(slots.View()); !set) { return set; }
+    Result<void> SetHeightmaps(Span<TerrainHeightmapAssignment> slots) noexcept;
+
+    // 모든 TerrainComponent의 렌더 값을 다시 보낸다(TerrainComponent::ResendRenderValues). LOD·
+    // 머티리얼·bounds 필드를 코드로 직접 바꾼 뒤 부른다(편집·undo·region 맞춤은 스스로 부른다).
+    // 이 Actor의 Borrow 범위에서 부른다. 오류: TerrainComponents의 오류.
+    Result<void> ResendRenderValues() noexcept;
 
     // 충돌 component에 넣을 값이다(bodyCollision 깊은 사본·generateOverlapEvents — 4.6절 1). 오류:
     // 할당 실패 OutOfMemory.

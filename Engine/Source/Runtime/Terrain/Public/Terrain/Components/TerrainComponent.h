@@ -2,16 +2,20 @@
 
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Material/MaterialBase.h>
 #include <Meta/Annotations.h>
+#include <Object/EditChange.h>
 #include <Object/SoftObjectRef.h>
 #include <Terrain/Components/TerrainWeightmapAllocation.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
+#include <Terrain/Render/TerrainHeightmapSlot.h>
 #include <Terrain/Render/TerrainPerLodMaterial.h>
+#include <Terrain/Render/TerrainRenderState.h>
 #include <Terrain/TerrainSizing.h>
 #include <World/Primitives/PrimitiveComponent.h>
 
@@ -19,10 +23,17 @@ namespace rocks {
 
 class NativeEditDataReader;
 class NativeEditDataWriter;
+class RenderTerrainScene;
 
 // 지형 component 하나다(Docs/Design/Terrain 2.3절 테이블·2.2절 TN2b 세부 — UE ULandscapeComponent,
 // L/Classes/LandscapeComponent.h). TerrainProxy(주인 Terrain 또는 TerrainRegion)의 root 아래
-// (sectionBase − proxy sectionBase) quad 자리에 놓인다. 렌더 표현은 TN4가 더한다.
+// (sectionBase − proxy sectionBase) quad 자리에 놓인다.
+//
+// 렌더(3.10.2절): Render 상태가 지형 렌더 접점(World::GetRenderTerrainScene)에 heightmap과 값을
+// 보낸다. heightmap 자리(SetHeightmapSlot)·접점·렌더 연결 가운데 하나라도 없거나 숨었으면 보내지
+// 않는다(정상이다). 보내기가 실패하면 Error 하나를 남기고 보내지 않은 상태로 두며, 다음 값 변경이나
+// 자료 갱신이 다시 보낸다. 필드를 코드로 직접 바꿨으면 ResendRenderValues를 부른다(편집·undo·
+// transform 변경은 스스로 부른다).
 //
 // 생성 기본은 UE 생성자와 같다: Mobility Static, occluder, cull distance volume 무시, 반투명 정렬
 // −1, overlap 사건 없음, 충돌 profile NoCollision(충돌은 짝 TerrainCollisionComponent — 4.6절).
@@ -123,6 +134,47 @@ public:
     // 예: TerrainComponent::ExpectedRelativeLocation({63, 0}, {0, 0}) == Vec3d(63, 0, 0).
     static Vec3d ExpectedRelativeLocation(IntVec2 sectionBase, IntVec2 proxySectionBase) noexcept;
 
+    // 렌더 자료 자리다(heightmap이 null이면 자료가 없다).
+    const TerrainHeightmapSlot& HeightmapSlot() const noexcept {
+        return heightmapSlot_;
+    }
+
+    // slot을 이 component에 넣을 수 있는지다. 오류 InvalidArgument: mip 수가 subsection 크기와 다름
+    // (log2(subsectionSizeQuads + 1) + 1), 영역이 텍스처 밖, LOD 오차 수가 다름. 자료를 비우는
+    // slot(heightmap null)은 늘 성공이다.
+    Result<void> ValidateHeightmapSlot(const TerrainHeightmapSlot& slot) const noexcept;
+
+    // 렌더 자료 자리를 바꾸고 다시 보낸다. 옛 heightmap은 렌더 장면이 새 값을 받은 뒤 놓인다. 여러
+    // component를 함께 바꿀 때는 TerrainProxy::SetHeightmaps를 쓴다. 오류(아무것도 바뀌지 않는다):
+    // ValidateHeightmapSlot의 오류.
+    Result<void> SetHeightmapSlot(TerrainHeightmapSlot&& slot) noexcept;
+
+    // 이 component 영역의 높이만 바꾼다(편집 붓 — 3.10.3절 부분 갱신). mips는 영역의 mip
+    // 사슬(BGRA8, 꽉 찬 행)이고 localBox·mipToMipMaxDeltas는 그 높이에서 나온 값이다.
+    //
+    // 오류: 자료 자리가 없음 NotFound, 사슬 byte 수나 LOD 오차 수가 다름 InvalidArgument(둘 다
+    // 아무것도 바뀌지 않는다). 렌더 텍스처 올리기 실패는 그 오류다 — 값은 새 값이고 렌더 텍스처는
+    // 섞인 상태이므로 부른 쪽이 같은 갱신을 다시 예약한다.
+    //
+    // 사용 예:
+    //   auto updated = component.UpdateHeightmap(mips.View(), box, deltas.View());
+    Result<void> UpdateHeightmap(Span<const uint8> mips, const Box<double>& localBox,
+                                 Span<const float> mipToMipMaxDeltas) noexcept;
+
+    // 지금 값(필드·주인 proxy 값·transform·콘솔 변수·렌더 자료)을 렌더 장면에 다시 보낸다. 보낸
+    // component는 그 자리에서 값을 바꾸고, 보내지 않은 component는 다음 PreRender에 Render 상태를
+    // 다시 만든다. 등록 전이면 bounds만 버린다.
+    void ResendRenderValues() noexcept;
+
+    // 렌더 장면에 보낸 상태인지다(숨음·자료 없음·렌더 연결 없음·실패면 거짓).
+    bool IsRenderSent() const noexcept {
+        return renderState_.IsSent();
+    }
+
+    // UE ULandscapeComponent::CalcBounds다: 로컬 상자를 옮긴 뒤 world Z를 component 값과 proxy 값의
+    // 합만큼 넓힌다. 렌더 자료가 있으면 그 상자, 없으면 cachedLocalBox다.
+    ComponentBounds CalcBounds(const Transform& world) const noexcept override;
+
 #if ROCKS_WITH_EDITOR_DATA
     // 편집 소스이다(없으면 null — 만들기·열기가 SetEditData로 넣는다). 포인터는 다음 SetEditData·
     // ResetEditData·component 해제까지 유효하다.
@@ -170,8 +222,27 @@ protected:
     // 지형 색인 칸 테이블에서 빼고 기반 해제를 한다(UE UnregisterActorComponent).
     void OnUnregister() noexcept override;
 
+    // Render 상태는 늘 원하고 만들기는 늘 성공한다(보내기 실패를 등록 실패로 만들지 않는다 —
+    // 3.10.2절 "실패 규칙").
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
+
+    void OnTransformUpdated() noexcept override;
+
 private:
+    // 지금 값을 보낸다(보내지 않을 조건이면 뺀다). 실패하면 빼고 Error를 남긴다.
+    void SendRenderValues() noexcept;
+    // 추가하거나 값을 바꾼다. 실패하면 새로 잡은 것만 되돌린다(보낸 상태는 부른 쪽이 뺀다).
+    Result<void> TrySendRenderValues(RenderTerrainScene& scene, uint64 serial) noexcept;
+    // 렌더 장면에서 빼고 heightmap과 LOD 그룹을 놓는다.
+    void RemoveRenderValues() noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
+    // 편집(취소 포함)·undo 뒤 값을 다시 보낸다.
+    void AfterEdit(const EditChange& change) noexcept;
+    void AfterUndo(const UndoEvent& event) noexcept;
+
     // 편집 소스가 바뀌었음을 지형 subsystem에 알린다(World 밖 객체는 할 일이 없다).
     void NotifyEditDataReplaced() noexcept;
 #endif
@@ -179,6 +250,10 @@ private:
     // 리플렉션 선언은 조건 블록에 둘 수 없으므로(RMC2501) 자리는 모든 빌드에 있다. 넣고 읽는 API가
     // 에디터 데이터 빌드에만 있어 다른 빌드에서는 늘 null이다.
     ROCKS_NATIVE() UniquePtr<TerrainComponentEditData> editData_;
+
+    // 렌더 자료 자리와 렌더 장면에 보낸 상태다(저장하지 않는다).
+    ROCKS_NATIVE() TerrainHeightmapSlot heightmapSlot_;
+    ROCKS_NATIVE() TerrainRenderState renderState_;
 };
 
 } // namespace rocks

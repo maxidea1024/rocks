@@ -128,7 +128,7 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
   1. 세 값: `useScalableLodSettings`면 품질 수준의 값이고 배율 CVar는 곱하지 않는다. 아니면 proxy 값에 `terrain.lod0_distribution_scale`·`terrain.lod_distribution_scale`을 곱한다.
   2. `terrain.override_*`(0보다 크면)가 위 결과를 바꾼다. 치트 변수(`Cheat()` — UE `ECVF_Cheat`)라 출시 빌드에서는 등록되지 않고 늘 끔이다. 섞기 범위도 같다. 섞기 범위는 0.01 이상으로 올린다.
   3. 화면 크기 사슬은 subsection 크기에서 나온 최대 LOD까지 만든다. `maxLodLevel`로 자르고, `forcedLod`가 0 이상이면 0과 마지막 LOD 사이로 맞춘 뒤 마지막 LOD를 그 값으로 둔다. `lastLodScreenSizeSquared`는 자르기 전 사슬에서 `lastLodIndex` 자리 값이다.
-  4. 나눔수가 1.01 이상이라 렌더러 검사(`RenderTerrainTable.cpp` — LOD0² > LOD1², 분포² > 1)를 늘 지난다. `lod0ScreenSize`가 0 이하이면 필드 하한 0.1로 올린다. `forcedLod` 음수는 모두 −1로 보낸다.
+  4. 나눔수가 1.01 이상이라 렌더러 검사(`RenderTerrainTable.cpp` — LOD0² > LOD1², 분포² > 1)를 늘 지난다. `lod0ScreenSize`(품질별 값 포함)는 덮어쓰기 전에 0.1–1000, 덮어쓴 값은 0.001–1000으로 맞춘다. 분포는 1.01–1000, 섞기 범위는 0.01–1이다(품질별 값에는 편집 범위가 없어 제곱이 무한대가 될 수 있다). `forcedLod` 음수는 모두 −1로 보낸다.
 - **CVar와 품질.** 위 여섯 CVar와 묶음 `quality.terrain`(UE `sg.LandscapeQuality` — 0–4, 기본 3, 오디오 `quality.audio`와 같은 `CVarGroup`)은 `Terrain` 모듈이 등록한다. 묶음의 수준은 다른 CVar를 바꾸지 않는다(UE `BaseScalability.ini`에도 `LandscapeQuality` 절이 없다). 품질별 값은 `TerrainPerQualityFloat`(기본값과 수준별 항목 — UE `FPerQualityLevelFloat`)이고 수준 항목이 없으면 기본값이다. 값이 바뀌면 다음 프레임에 모든 지형 component를 다시 보낸다(UE `OnCVarNeedingRenderStateInvalidationChanged`).
 - component `lodBias` 필드는 desc `lodBias`로 보내지 않는다. desc `lodBias`는 스트리밍으로 빠진 mip 수이고 TN4는 mip 전체가 상주하므로 0이다. 필드 뜻이 다르다는 주석을 양쪽에 단다.
 - **bounds**(UE `CalcBounds` — `Landscape.cpp:2308–2320`). world 상자 = local 상자를 world로 옮긴 뒤 Z를 넓힌 것(component 값, 이어서 proxy 값 — cm). desc `localBounds`는 local 상자를 확장 / |world scale Z|만큼 넓힌 것이다. scale Z가 0에 가까우면 넓히지 않는다. 회전한 지형에서는 두 상자의 넓힘 방향이 다르다(가시성 판정은 world 상자를 쓴다).
@@ -143,13 +143,13 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
 - **연결 번호.** `RenderTerrainScene::ConnectionSerial()`을 더한다. 연결이 없으면 0, 붙을 때마다 새 값이다(렌더러 45.2.1절에 적는다). 월드보다 연결이 늦게 오거나 다시 붙으면 component가 하나씩 Destroy·Create되므로 "쓰는 수가 0이 되면 다시 만든다"로는 새 연결에 텍스처가 가지 않는다.
 - **늦은 연결의 64개 제한.** `RenderSceneSubsystem::AttachConnection`은 Actor마다 앞 64개 component만 다시 표시한다(`RenderSceneRescanComponents`). 지형 주인 하나에 렌더·충돌 component가 128개를 넘으므로 이 제한을 없앤다: component 수만큼 배열을 잡아 모두 표시하고, 할당에 실패하면 Error를 남기고 연결을 실패로 끝낸다.
 - **실패 규칙.** `CreateSystemState(Render)`는 늘 성공을 돌려준다. 등록 중 실패를 돌려주면 component가 파괴 대기가 되어 편집 소스를 잃고, 갱신 지점의 실패는 상태 bit가 꺼져 다시 표시할 수 없다(`WorldComponents.cpp` `RegisterComponentNow`·`FlushSystemStateUpdates`).
-  - 자료 없음·렌더 접점 없음·연결 없음은 정상인 "보내지 않음"이다.
+  - 자료 없음·렌더 접점 없음·연결 없음은 정상인 "보내지 않음"이다. 콘솔 변수는 연결이 있을 때만 읽는다(설정 문맥이 없는 World가 있다 — 묶이지 않은 스레드의 읽기는 Fatal이다).
   - `AddTexture`·`AddComponent`·`UpdateComponent`가 실패하면 Error 하나를 남기고 "보내지 않음"으로 둔다. 프레임마다 되풀이하지 않는다. 다음 값 변경이나 자료 갱신이 다시 보낸다.
 - **보이기.** 규칙은 `MeshComponent`와 같다(`:249–253`).
   - 보이면 `visibleInMainPass` 참이다. 숨었으면 `castHiddenShadow`·`castShadow`·`castDynamicShadow`가 모두 참일 때만 `visibleInMainPass` 거짓으로 보내고, 아니면 보내지 않는다.
   - desc `castShadow` = `castShadow` && `castDynamicShadow`. contact shadow·custom depth·stencil 값·최대 그리기 거리는 component 값 그대로다.
   - `holdout`은 desc 칸이 생기는 TNR1d가 보낸다.
-- **다시 보내기.** 보낸 component의 필드·transform·머티리얼·CVar 변경은 `UpdateComponent`(값 전체)다. 새 머티리얼이 준비될 때까지 옛 값이 남아 지형이 깜빡이지 않는다. 보이기 변경과 "보내지 않음"에서 넘어올 때만 Render 상태를 다시 만든다. 텍스처를 바꿀 때 순서는 새 텍스처 잡기 → `UpdateComponent` → 옛 텍스처 놓기다.
+- **다시 보내기.** 보낸 component의 필드·transform·머티리얼·CVar 변경은 `UpdateComponent`(값 전체)다. 새 머티리얼이 준비될 때까지 옛 값이 남아 지형이 깜빡이지 않는다. 보이기 변경과 "보내지 않음"에서 넘어올 때만 Render 상태를 다시 만든다. 텍스처를 바꿀 때 순서는 새 텍스처 잡기 → `UpdateComponent` → 옛 텍스처 놓기다. 그림자·custom depth처럼 `PrimitiveComponent` setter를 거치는 값은 예외다. setter가 모든 primitive와 같이 Render 상태를 다시 만들게 표시하므로 다음 PreRender에 뺐다가 다시 넣는다.
 - **보내기를 부르는 곳.** proxy의 `AfterEdit`·`AfterUndo`, region 맞춤(`SyncTerrainRegionWithOwner` — 필드를 직접 써서 hook이 불리지 않는다), component의 `AfterEdit`·`AfterUndo`(새로 더한다), transform 통지, CVar 변경이다. 모두 같은 함수 `TerrainComponent::ResendRenderValues`를 부른다.
 - `localToWorld`는 component world transform, `actorWorldPosition`은 proxy Actor 위치, `sectionBase`는 component 값이다.
 - `lodGroupKey` desc 값: proxy 키가 0이면 지형 GUID에서 만든 64 bit 값이고(UE `ComputeLandscapeKey`), 아니면 proxy 키다. 두 종류가 겹치지 않게 최상위 bit로 가른다.
