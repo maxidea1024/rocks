@@ -32,10 +32,12 @@ public:
 
     // root를 dt만큼 갱신해 끝나지 않았으면 결과를 view에 적용한다(UE UpdateAndApplyCameraShake).
     // 배율은 shake 배율 × alpha다.
-    void UpdateAndApply(double deltaSeconds, double alpha, CameraView& view) noexcept;
+    void UpdateAndApply(double deltaSeconds, double alpha, CameraView& view,
+                        CameraDirector* director = nullptr) noexcept;
 
     // 처음부터 absoluteSeconds까지 간 결과를 view에 적용한다(UE ScrubAndApplyCameraShake).
-    void ScrubAndApply(double absoluteSeconds, double alpha, CameraView& view) noexcept;
+    void ScrubAndApply(double absoluteSeconds, double alpha, CameraView& view,
+                       CameraDirector* director = nullptr) noexcept;
 
     // 멈춘다(UE StopShake). immediately가 아니면 blend out한다.
     void Stop(bool immediately) noexcept;
@@ -89,13 +91,15 @@ public:
     // 패턴 결과를 view에 적용한다(UE ApplyResult — 37.8.3절): 절대가 아니면 배율(SkipAutoScale이
     // 없을 때)·pitch 제한·재생 공간(SkipAutoPlaySpace가 없을 때)을 거쳐 절대 값으로 바꾼 뒤,
     // 절대면 view 값을 바꾸고 아니면 더한다. userPlaySpaceRotation은 UserDefined일 때만 쓴다.
+    // 후처리(가중치 > 0)는 director의 Override 층으로 더하고, director가 null이면 view에 쓴다.
     static void ApplyResult(double scale, CameraShakePlaySpace playSpace,
                             const Rotator<double>& userPlaySpaceRotation,
-                            const CameraShakePatternUpdateResult& result,
-                            CameraView& view) noexcept;
+                            const CameraShakePatternUpdateResult& result, CameraView& view,
+                            CameraDirector* director = nullptr) noexcept;
 
 private:
-    void Apply(bool scrub, double seconds, double alpha, CameraView& view) noexcept;
+    void Apply(bool scrub, double seconds, double alpha, CameraView& view,
+               CameraDirector* director) noexcept;
 
     UniquePtr<CameraShakePattern> root_;
     const CameraShakeDefinition* definition_ = nullptr;

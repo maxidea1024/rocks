@@ -42,6 +42,7 @@ public:
         }
 
         view.nearPlane = mark_;
+        view.preExposureMode = render::PreExposureMode::Automatic;
         view.id = id;
         return true;
     }
@@ -85,6 +86,9 @@ bool FillOneCut(SceneViewRegistry& registry, World& world) noexcept {
     render::ViewDesc views[ViewSlots];
     const uint32 filled = registry.FillViews(world, Span<render::ViewDesc>(views, ViewSlots));
     CHECK(filled == 1);
+    // cut 프레임은 노출 전 배율도 새로 시작한다(Renderer 51.4.1절).
+    CHECK(!views[0].cut || (views[0].preExposureMode == render::PreExposureMode::Fixed &&
+                            views[0].preExposure == 1.0f));
     return filled == 1 && views[0].cut;
 }
 
@@ -414,6 +418,13 @@ TEST(EditorFramework_SceneViewRegistryContentCut) {
     CHECK(FillOneCut(registry, *worlds.a));
     registry.NotifyDrawn();
     CHECK(provider.drawn == 3);
+    // 내용이 준비된 뒤에는 공급자가 고른 자동 배율이다.
+    {
+        render::ViewDesc views[ViewSlots];
+        CHECK(registry.FillViews(*worlds.a, Span<render::ViewDesc>(views, ViewSlots)) == 1);
+        CHECK(views[0].preExposureMode == render::PreExposureMode::Automatic);
+        registry.DiscardFrame();
+    }
 
     // 받아들여진 뒤에는 cut이 없고, 대기 중인 등록이 없으니 질의도 부르지 않는다. 그 뒤 로드가
     // 생겨도(끌어 놓기 등) cut이 아니다.

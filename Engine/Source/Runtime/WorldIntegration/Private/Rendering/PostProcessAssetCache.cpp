@@ -9,6 +9,8 @@
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
+#include <World/Camera/CameraComponent.generated.h>
+#include <World/Camera/CameraComponent.h>
 #include <World/Component.generated.h>
 #include <World/PostProcess/PostProcessAssets.generated.h>
 #include <World/PostProcess/PostProcessComponent.generated.h>
@@ -91,9 +93,17 @@ constexpr PostProcessCurveSlotInfo PostProcessCurveSlots[] = {
 // 원천의 에셋 값을 읽는다. 원천이 사라졌으면 거짓이다.
 template <class Read>
 bool WithPostProcessAssets(World& world, ObjectHandle source, Read&& read) noexcept {
+    if (world
+            .With<PostProcessComponent>(
+                source, [&](PostProcessComponent& component) noexcept { read(component.Assets()); })
+            .IsOk()) {
+        return true;
+    }
+
     return world
-        .With<PostProcessComponent>(
-            source, [&](PostProcessComponent& component) noexcept { read(component.Assets()); })
+        .With<CameraComponent>(
+            source,
+            [&](CameraComponent& camera) noexcept { read(camera.PostProcessAssetValues()); })
         .IsOk();
 }
 

@@ -4,6 +4,7 @@
 #include <Core/Math/MathUtility.h>
 #include <World/PostProcess/PostProcessVolumeBlending.h>
 #include <World/World.h>
+#include <WorldIntegration/Rendering/PostProcessDefaults.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 // World 후처리 값 → 장면 view 후처리 변환이다(Docs/Design/EngineRuntime 28.4.1절).
@@ -448,21 +449,48 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
     return counter.result;
 }
 
-Result<uint32> ApplyWorldPostProcess(World& world, Allocator& scratch, const Vec3d& viewLocation,
+Result<uint32> ApplyWorldPostProcess(World& world, Allocator& scratch,
+                                     const WorldPostProcessRequest& request,
                                      render::PostSettings& post) noexcept {
     Array<PostProcessLayer> layers(scratch);
-    if (auto collected = CollectPostProcessLayers(world, viewLocation, layers); !collected) {
+    if (auto collected = CollectPostProcessLayers(world, request.viewLocation, layers);
+        !collected) {
         return Result<uint32>::Failure(collected.Error());
     }
 
+    const uint32 volumes = static_cast<uint32>(layers.Size());
+    if (auto reserved = layers.TryReserve(layers.Size() + request.cameraLayers.Size()); !reserved) {
+        return Result<uint32>::Failure(reserved.Error());
+    }
+
+    for (const PostProcessLayer& layer : request.cameraLayers) {
+        (void)layers.TryPushBack(layer);
+    }
+
     PostProcessSettings blended;
+    if (request.defaults != nullptr) {
+        blended = *request.defaults;
+    }
+
     BlendPostProcessLayers(world, layers.View(), blended);
     (void)ApplyPostProcessToView(blended, post);
     if (auto* scene = world.GetSubsystem<RenderSceneSubsystem>()) {
         scene->ApplyPostProcessAssets(layers.View(), post);
     }
 
-    return Result<uint32>::Success(static_cast<uint32>(layers.Size()));
+    return Result<uint32>::Success(volumes);
+}
+
+Result<uint32> ApplyWorldPostProcessToView(World& world, Allocator& scratch,
+                                           Span<const PostProcessLayer> cameraLayers,
+                                           render::ViewDesc& view) noexcept {
+    const PostProcessSettings defaults = MakePostProcessDefaults(
+        ReadPostProcessDefaultFeatures(), view.exposureSettings.extendLuminanceRange);
+    WorldPostProcessRequest request;
+    request.viewLocation = view.cameraLocation;
+    request.defaults = &defaults;
+    request.cameraLayers = cameraLayers;
+    return ApplyWorldPostProcess(world, scratch, request, view.post);
 }
 
 } // namespace rocks

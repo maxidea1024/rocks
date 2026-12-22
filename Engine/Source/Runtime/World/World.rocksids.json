@@ -178,6 +178,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CameraComponent::postProcessAssets_",
+      "id": "6746bbc024ff4b7fb1d2459830300add",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraComponent::postProcessBlendWeight_",
+      "id": "ad2adf1818234c87b57e70429a3ec4e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraComponent::postProcessSettings_",
+      "id": "376785fff73e48249468b2905bf08a93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CameraComponent::projection_",
       "id": "4365c04519d24abba0a9deb04a749dca",
       "aliases": [],

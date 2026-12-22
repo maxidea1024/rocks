@@ -125,9 +125,12 @@ inline constexpr double ScreenNearPlane = 10.0;
 Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32 height) noexcept;
 
 // 첫 LocalPlayer의 CameraDirector 결과를 읽는다. 없으면 false다. fade가 null이 아니면 켜져 있는
-// 카메라 fade를 화면 fade로 담는다(꺼져 있으면 그대로 둔다).
+// 카메라 fade를 화면 fade로 담는다(꺼져 있으면 그대로 둔다). postLayers가 null이 아니면 카메라 쪽
+// 후처리 층을 순서대로 담는다(앞의 내용은 지운다 — 층은 World가 다음에 진행할 때까지만 유효하다).
+// 층을 담을 메모리가 없으면 비운 채로 두고 Error를 남긴다.
 bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera,
-                      render::ViewFade* fade = nullptr) noexcept;
+                      render::ViewFade* fade = nullptr,
+                      Array<PostProcessLayer>* postLayers = nullptr) noexcept;
 
 // Sandbox 장면 항목 하나다(월드 cm, 회전 없음).
 struct SceneObject {
@@ -395,8 +398,13 @@ private:
     static uint32 SceneViewOf(void* user, World& world, Span<render::ViewDesc> out) noexcept;
     // 창의 HDR 출력을 설정 render.hdr.*에 맞춘다(Renderer 51.8.17절 — 장면이 있을 때 프레임마다).
     void UpdateHdrOutput() noexcept;
-    // 카메라 위치의 후처리 볼륨 혼합 결과를 view 후처리에 싣는다(SceneViewOf가 부른다).
-    void ApplyPostProcessVolumes(World& world, render::ViewDesc& out) noexcept;
+    // world의 장면 내용(메시·머티리얼·텍스처)이 아직 준비되는 중이거나 이번에 처음 다 준비됐는가다
+    // (Docs/Design/Renderer 51.4.1절). 참인 프레임은 노출과 시간 이력을 새로 시작한다.
+    // SceneViewOf가 프레임마다 한 번 부른다.
+    bool SceneContentStarting(World& world) noexcept;
+    // 프로젝트 기본값·카메라 위치의 볼륨·카메라 층을 섞어 view 후처리에 싣는다(SceneViewOf가
+    // 부른다).
+    void ApplyPostProcess(World& world, render::ViewDesc& out) noexcept;
 
     Allocator& allocator_;
     TextureRenderCache* cache_ = nullptr;
@@ -404,6 +412,16 @@ private:
     RenderSceneCaches* sceneCaches_ = nullptr;
     CameraView sceneCamera_;
     render::ViewFade sceneFade_;
+    // 내용 준비를 보고 있는 장면이다(장면이 바뀌면 처음부터 다시 본다).
+    render::RenderSceneId contentScene_{};
+    // 그 장면의 내용이 처음 다 준비됐다.
+    bool contentReady_ = false;
+    // 준비됐을 때 그릴 메시가 있었다(없었으면 뒤에 시작한 로드가 첫 내용이다).
+    bool contentDrawn_ = false;
+    // 이번 프레임에 처음 준비됐다(제출이 실패하면 다음 프레임이 다시 첫 프레임이다).
+    bool contentReadyThisFrame_ = false;
+    // 이번 프레임 카메라 쪽 후처리 층이다(CameraDirector 값을 가리킨다 — 프레임 안에서만 쓴다).
+    Array<PostProcessLayer> scenePostLayers_;
     ScreenCameraPath cameraPath_ = ScreenCameraPath::None;
     // HUD만 그리는가다(SetHudOnly).
     bool hudOnly_ = false;

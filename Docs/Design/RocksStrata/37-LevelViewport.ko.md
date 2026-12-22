@@ -480,8 +480,9 @@ UE 5.8 확인 위치: `UE/Editor/UnrealEd/Private/EditorViewportClient.cpp`(`Inv
 4. **STD236.**
    - **질의 함수.** `SceneViewRegistry::SetContentLoadingQuery(ContentLoadingQuery query, void* user)`는 렌더 캐시에 로드·업로드가 남았는지 묻는 함수(`bool(void*) noexcept`)를 건다.
      - 셸 장면 렌더(`ShellSceneRendering`)가 자기 연결로 건다.
-     - 셈은 `SceneLoadsInFlight`다: 메시 Loading·Uploading, 머티리얼 Loading·WaitingTextures, 텍스처 Loading·Uploading. `ShellSceneConnection::HasPendingWork`도 같은 함수를 쓴다.
+     - 셈은 `SceneLoadsInFlight`(WorldIntegration — Sandbox와 함께 쓴다)다: 메시 Loading·Uploading, 머티리얼 Loading·WaitingTextures, 텍스처 Loading·Uploading. `ShellSceneConnection::HasPendingWork`도 같은 함수를 쓴다.
      - 연결이 없거나 질의가 없으면 로드 없음이다.
+     - 내용을 기다리는 view는 preExposure도 고정 1이다(렌더러 51.4.1절 개정 637).
    - **내용 대기.** 등록마다 "내용 대기" 표시가 있고, `Add` 때 켠다. 레벨을 다시 열면 패널이 새로 건다(`ConnectView`). 그래서 레벨마다 한 번이다.
    - **cut을 켜는 때.** `FillViews`가 대기 중인 공급자의 view를 채운 뒤 로드가 없으면 그 view의 `cut`을 켠다. 공급자가 이미 켠 cut은 그대로다.
      - 묻는 때는 `BuildFrame` 안의 view 채우기다. 이번 프레임에 준비된 인스턴스가 실린 뒤라, 렌더러가 그 인스턴스를 넣은 장면을 cut으로 그린다. 시점 경쟁이 없다.

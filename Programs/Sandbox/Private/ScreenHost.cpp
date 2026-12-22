@@ -25,7 +25,11 @@
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUi.h>
 #include <VulkanGraphics/VulkanDevice.h>
+#include <WorldIntegration/Materials/MaterialRenderCache.h>
+#include <WorldIntegration/Meshes/MeshRenderCache.h>
 #include <WorldIntegration/Rendering/PostProcessView.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
+#include <WorldIntegration/Rendering/SceneLoadsInFlight.h>
 #if SANDBOX_OPENGL
 #include <OpenGLGraphics/OpenGLDevice.h>
 #endif
@@ -402,9 +406,14 @@ Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32
     return Result<ScreenView>::Success(view);
 }
 
-bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera,
-                      render::ViewFade* fade) noexcept {
-    auto found = client.WithInstance([&camera, fade](GameInstance& instance) noexcept -> bool {
+bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera, render::ViewFade* fade,
+                      Array<PostProcessLayer>* postLayers) noexcept {
+    if (postLayers != nullptr) {
+        postLayers->Clear();
+    }
+
+    auto found = client.WithInstance([&camera, fade,
+                                      postLayers](GameInstance& instance) noexcept -> bool {
         World* world = instance.CurrentWorld();
         if (world == nullptr || instance.LocalPlayerCount() == 0) {
             return false;
@@ -423,8 +432,8 @@ bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera,
             return false;
         }
 
-        auto view =
-            world->With<CameraDirector>(director.Value(), [fade](CameraDirector& value) noexcept {
+        auto view = world->With<CameraDirector>(
+            director.Value(), [fade, postLayers](CameraDirector& value) noexcept {
                 // UE ULocalPlayer::CalcSceneViewInitOptions와 같다.
                 if (fade != nullptr && value.FadeEnabled()) {
                     const LinearColor& color = value.FadeColor();
@@ -433,6 +442,15 @@ bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera,
                     fade->overlayColor[2] = color.b;
                     fade->overlayColor[3] =
                         static_cast<float>(math::Clamp(value.FadeAmount(), 0.0, 1.0));
+                }
+
+                if (postLayers != nullptr) {
+                    if (auto collected = value.CollectPostProcessLayers(*postLayers); !collected) {
+                        Log::Error(LogSandboxScreen,
+                                   "Camera post process layers could not be collected ({Error}); "
+                                   "the scene draws without them",
+                                   ErrorCodeName(collected.Error()));
+                    }
                 }
 
                 return value.View();
@@ -502,8 +520,8 @@ ScreenHost::ScreenHost(Allocator& allocator, graphics::Device& device,
                        const render::EngineShaderHost& host,
                        const render::TemporalUpscalerRegistry* upscalers) noexcept
     : device_(device), renderer_(allocator, host, upscalers), lane_(allocator, device),
-      ui_(allocator, lane_, renderer_.Ui()), allocator_(allocator), inspectors_(allocator),
-      notices_(allocator) {
+      ui_(allocator, lane_, renderer_.Ui()), allocator_(allocator), scenePostLayers_(allocator),
+      inspectors_(allocator), notices_(allocator) {
     for (uint32& entry : engineEntries_) {
         entry = NoInspectorEntry;
     }
@@ -597,8 +615,9 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
 
     CameraView camera;
     sceneFade_ = render::ViewFade{};
+    scenePostLayers_.Clear();
     if (client != nullptr) {
-        (void)FindPlayerCamera(*client, camera, &sceneFade_);
+        (void)FindPlayerCamera(*client, camera, &sceneFade_, &scenePostLayers_);
     }
 
     auto view = MakeScreenView(camera, width_, height_);
@@ -691,6 +710,7 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         // 지형 렌더 설정(terrain.* — Renderer 45.2.9절)도 같이 싣는다.
         packet.terrain = render::TerrainRenderSettingsFromCVars();
         UpdateHdrOutput();
+        contentReadyThisFrame_ = false;
         RenderSceneFrame frame;
         if (auto built = scenes_->BuildFrame(arena, &SceneViewOf, this, frame); built) {
             packet.scenes = frame.packets;
@@ -710,6 +730,12 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         lane_.SubmitFrame(Move(ticket.Value()), Move(packet), &RenderScreen).IsOk();
     if (scenesBuilt) {
         scenes_->Commit(submitted);
+    }
+
+    if (contentReadyThisFrame_ && !(scenesBuilt && submitted)) {
+        // 그리지 못한 프레임이다. 다음 프레임을 다시 첫 프레임으로 본다.
+        contentReady_ = false;
+        contentDrawn_ = false;
     }
 
     if (!submitted) {
@@ -895,16 +921,54 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     // AfterDOF·AfterMotionBlur 분리 반투명은 설정 render.translucency.separate다(28.4.2절 RS5c3).
     out.translucencySeparate = render::TranslucencySeparateSetting();
     out.translucencyAutoBeforeDepthOfField = render::TranslucencyAutoBeforeDepthOfFieldSetting();
-    host.ApplyPostProcessVolumes(world, out);
+    host.ApplyPostProcess(world, out);
+    if (host.SceneContentStarting(world)) {
+        // 빈 화면에 맞춘 노출을 이어받지 않는다(Docs/Design/Renderer 51.4.1절). Fixed인 동안에는
+        // 노출 readback이 없어 내용이 준비된 다음 프레임도 새 view처럼 배율 1에서 시작한다.
+        out.cut = true;
+        out.preExposureMode = render::PreExposureMode::Fixed;
+        out.preExposure = 1.0f;
+    }
+
     return 1;
 }
 
-void ScreenHost::ApplyPostProcessVolumes(World& world, render::ViewDesc& out) noexcept {
-    // 카메라 위치의 후처리 볼륨(숫자 설정과 텍스처·커브)을 view 후처리에 싣는다(Docs/Design/
-    // Renderer 51.9.3절 — UE FSceneView::StartFinalPostprocessSettings). 실패하면 이번 프레임은
-    // 볼륨 없이 그리고 원인을 알린다.
+bool ScreenHost::SceneContentStarting(World& world) noexcept {
+    const auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
+    if (scene == nullptr || sceneCaches_ == nullptr) {
+        return false;
+    }
+
+    if (scene->SceneId() != contentScene_) {
+        contentScene_ = scene->SceneId();
+        contentReady_ = false;
+        contentDrawn_ = false;
+    }
+
+    const bool loading = cache_ != nullptr && SceneLoadsInFlight(*sceneCaches_, *cache_);
+    if (loading && !contentDrawn_) {
+        contentReady_ = false;
+    }
+
+    if (contentReady_) {
+        return false;
+    }
+
+    if (!loading) {
+        contentReady_ = true;
+        contentReadyThisFrame_ = true;
+        contentDrawn_ = sceneCaches_->Meshes().CountIn(MeshRenderState::Ready) != 0;
+    }
+
+    return true;
+}
+
+void ScreenHost::ApplyPostProcess(World& world, render::ViewDesc& out) noexcept {
+    // 프로젝트 기본값 → 카메라 위치의 볼륨 → 카메라 층(숫자 설정과 텍스처·커브)을 view 후처리에
+    // 싣는다(Docs/Design/Renderer 51.9.4절 — UE FSceneView::StartFinalPostprocessSettings와
+    // ULocalPlayer::CalcSceneView). 실패하면 이번 프레임은 볼륨 없이 그리고 원인을 알린다.
     const Result<uint32> applied =
-        ApplyWorldPostProcess(world, allocator_, out.cameraLocation, out.post);
+        ApplyWorldPostProcessToView(world, allocator_, scenePostLayers_.View(), out);
     const ErrorCode error = applied ? ErrorCode::None : applied.Error();
     if (error != postVolumeError_) {
         postVolumeError_ = error;

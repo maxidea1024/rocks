@@ -157,13 +157,20 @@ Result<void> CollectPostProcessLayers(World& world, const Vec3d& viewLocation,
 
 void BlendPostProcessLayers(World& world, Span<const PostProcessLayer> layers,
                             PostProcessSettings& settings) noexcept {
+    // 표지 합(28.4절): view 연결이 층이 건드린 필드만 옮긴다.
+    const auto blend = [&settings](const PostProcessSettings& source, float weight) noexcept {
+        OverridePostProcessSettings(settings, source, weight);
+        MergePostProcessOverrides(settings, source);
+    };
     for (const PostProcessLayer& layer : layers) {
+        if (layer.settings != nullptr) {
+            blend(*layer.settings, layer.weight);
+            continue;
+        }
+
         (void)world.With<PostProcessComponent>(
-            layer.source, [&](PostProcessComponent& volume) noexcept {
-                OverridePostProcessSettings(settings, volume.Settings(), layer.weight);
-                // 표지 합(28.4절): view 연결이 볼륨이 건드린 필드만 옮긴다.
-                MergePostProcessOverrides(settings, volume.Settings());
-            });
+            layer.source,
+            [&](PostProcessComponent& volume) noexcept { blend(volume.Settings(), layer.weight); });
     }
 }
 

@@ -6,6 +6,8 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Lights/LightingChannels.generated.h>
+#include <World/Camera/CameraComponent.generated.h>
+#include <World/Camera/CameraComponent.h>
 #include <World/PostProcess/PostProcessAssets.generated.h>
 #include <World/PostProcess/PostProcessAssets.h>
 #include <World/PostProcess/PostProcessComponent.generated.h>
@@ -648,6 +650,56 @@ TEST(PostProcessVolume_SourceListFollowsComponents) {
     REQUIRE(world.Tick(VolumeTestStep));
     REQUIRE(world.PostProcessSources().Size() == 1);
     CHECK(world.PostProcessSources()[0] == first);
+    REQUIRE(world.Shutdown());
+}
+
+// Renderer 51.9.4절: 카메라는 에셋 준비를 위해 원천 목록에 있지만 볼륨 층이 되지는 않는다. view에는
+// 가중치가 0보다 클 때만 설정과 원천을 싣고, 직접 준 설정 층은 원천 컴포넌트보다 먼저 쓴다.
+TEST(PostProcessVolume_CameraSettingsReachTheView) {
+    VolumeFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle camera = fixture.Add<CameraComponent>(fixture.Spawn());
+    const ObjectHandle volume = fixture.Add<PostProcessComponent>(fixture.Spawn());
+    REQUIRE(!camera.IsNull() && !volume.IsNull());
+    CHECK(world.PostProcessSources().Size() == 2);
+    REQUIRE(world.With<PostProcessComponent>(volume, [](PostProcessComponent& post) noexcept {
+        return post.SetSettings(BloomSettings(4.0f));
+    }));
+    Array<PostProcessLayer> layers(fixture.allocator);
+    REQUIRE(CollectPostProcessLayers(world, Vec3d(0.0, 0.0, 0.0), layers));
+    REQUIRE(layers.Size() == 1);
+    CHECK(layers[0].source == volume && layers[0].settings == nullptr);
+
+    CameraViewInfo view;
+    REQUIRE(world.With<CameraComponent>(camera, [&](CameraComponent& value) noexcept {
+        PostProcessSettings broken = BloomSettings(1.0f);
+        broken.bloomIntensity = static_cast<float>(nan(""));
+        CHECK(!value.SetPostProcess(broken));
+        CHECK(!value.SetPostProcessBlendWeight(static_cast<float>(nan(""))));
+        CHECK(value.SetPostProcess(BloomSettings(2.0f)));
+        CHECK(value.SetPostProcessBlendWeight(0.5f));
+        value.GetCameraView(0.0, view);
+    }));
+    CHECK(view.postProcessBlendWeight == 0.5f);
+    CHECK(view.postProcessSource == camera);
+    CHECK(view.postProcessSettings.bloomIntensity == 2.0f);
+
+    // 카메라 설정이 볼륨 결과(4) 위에 반만 섞인다.
+    REQUIRE(layers.TryPushBack(PostProcessLayer{view.postProcessSource, view.postProcessBlendWeight,
+                                                &view.postProcessSettings}));
+    PostProcessSettings blended;
+    BlendPostProcessLayers(world, layers.View(), blended);
+    CHECK(NearVolumeValue(blended.bloomIntensity, 3.0));
+
+    CameraViewInfo off;
+    REQUIRE(world.With<CameraComponent>(camera, [&](CameraComponent& value) noexcept {
+        CHECK(value.SetPostProcessBlendWeight(0.0f));
+        value.GetCameraView(0.0, off);
+    }));
+    CHECK(off.postProcessBlendWeight == 0.0f && off.postProcessSource.IsNull());
+    CHECK(!off.postProcessSettings.overrideBloomIntensity);
     REQUIRE(world.Shutdown());
 }
 

@@ -4,6 +4,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <World/World.h>
+#include <WorldIntegration/Rendering/PostProcessView.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 // 셸 장면 view 등록부다(Docs/Design/RocksStrata 37장 37.12절 2).
@@ -57,6 +58,24 @@ void SceneViewRegistry::SetContentLoadingQuery(ContentLoadingQuery query, void* 
     contentLoadingUser_ = user;
 }
 
+void SceneViewRegistry::ApplyPostProcess(World& world, render::ViewDesc& view) noexcept {
+    const Result<uint32> applied =
+        ApplyWorldPostProcessToView(world, order_.GetAllocator(), {}, view);
+    const ErrorCode error = applied ? ErrorCode::None : applied.Error();
+    if (error == postProcessError_) {
+        return;
+    }
+
+    postProcessError_ = error;
+    if (error != ErrorCode::None) {
+        Log::Error(
+            LogEditorFramework,
+            "Post process volumes could not be blended into a scene view ({Error}); the view "
+            "draws without them",
+            ErrorCodeName(error));
+    }
+}
+
 uint32 SceneViewRegistry::FillViews(World& world, Span<render::ViewDesc> out) noexcept {
     // 로드 질의는 대기 중인 등록이 처음 나올 때 한 번 부른다(37.16절 STD236 — BuildFrame 안이라
     // 이번 프레임에 준비된 인스턴스가 이미 실렸다).
@@ -84,12 +103,18 @@ uint32 SceneViewRegistry::FillViews(World& world, Span<render::ViewDesc> out) no
             continue;
         }
 
+        ApplyPostProcess(world, out[filled]);
         if (entry.awaitingContent) {
             if (!loadingAsked) {
                 loadingAsked = true;
                 loading = contentLoading_ != nullptr && contentLoading_(contentLoadingUser_);
             }
 
+            // 빈 화면으로 정한 노출이 밝은 장면을 자르지 않게 노출 전 배율을 1로 둔다. Fixed인
+            // 동안에는 readback이 없어 그 뒤 첫 프레임도 새 view처럼 1에서
+            // 시작한다(Renderer 51.4.1절).
+            out[filled].preExposureMode = render::PreExposureMode::Fixed;
+            out[filled].preExposure = 1.0f;
             entry.contentCutFilled = !loading;
             if (!loading) {
                 out[filled].cut = true;

@@ -28,7 +28,8 @@ namespace rocks::editor {
 //   안전하다 — 그 사이 장면 프레임은 없다).
 // - 등록마다 레벨 내용 대기가 있다(37.16절 STD236): 로드·업로드가 처음 다 끝난 프레임의 view에
 //   cut을 켜서 노출·시간 이력이 빈 장면을 이어받지 않게 한다(UE는 맵을 동기로 읽어 첫 프레임에
-//   내용이 있다).
+//   내용이 있다). 그때까지는 노출 전 배율도 1로 고정해 빈 화면의 노출을 이어받지 않는다(Renderer
+//   51.4.1절).
 //
 // 사용 예(패널 — 레벨이 열릴 때):
 //   auto token = scenes.Views().Add(*levels.GetWorld(), *this);
@@ -65,6 +66,9 @@ public:
     // 내용 대기 중인 등록(Add 뒤 아직 cut 프레임이 받아들여지지 않음)의 view는 로드가 없으면
     // cut을 켠다(37.16절 STD236 — 공급자가 켠 cut은 그대로). 질의는 대기 중인 등록이 있을 때만
     // 호출마다 한 번 부른다.
+    // 채운 view마다 프로젝트 후처리 기본값과 그 카메라 위치의 후처리 볼륨을
+    // 싣는다(Renderer 51.9.4절 — UE 레벨 에디터처럼 Realtime과 관계없다). 섞지 못하면 원인이 바뀔
+    // 때 한 번 Error를 남기고 그 view는 볼륨 없이 그린다.
     uint32 FillViews(World& world, Span<render::ViewDesc> out) noexcept;
 
     // 렌더 장면 연결의 view 함수 꼴(RenderSceneViewSource)이다. user는 이 등록부다. World에 렌더
@@ -102,6 +106,9 @@ public:
 private:
     friend class SceneViewRegistration;
 
+    // view에 world의 후처리를 싣는다.
+    void ApplyPostProcess(World& world, render::ViewDesc& view) noexcept;
+
     struct Entry {
         const World* world = nullptr;
         SceneViewProvider* provider = nullptr;
@@ -130,6 +137,8 @@ private:
     // 레벨 내용 로드 질의다(null이면 로드 없음 — 37.16절 STD236).
     ContentLoadingQuery contentLoading_ = nullptr;
     void* contentLoadingUser_ = nullptr;
+    // 마지막 후처리 섞기 오류다(바뀔 때만 알린다).
+    ErrorCode postProcessError_ = ErrorCode::None;
 };
 
 } // namespace rocks::editor

@@ -13,6 +13,8 @@
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <RenderData/PostCurve.h>
+#include <World/Camera/CameraComponent.generated.h>
+#include <World/Camera/CameraComponent.h>
 #include <World/PostProcess/PostProcessAssets.generated.h>
 #include <World/PostProcess/PostProcessAssets.h>
 #include <World/PostProcess/PostProcessComponent.generated.h>
@@ -61,6 +63,18 @@ struct PostRig {
         return added.Value();
     }
 
+    // 카메라 컴포넌트를 새 Actor에 더한다.
+    ObjectHandle AddCamera() noexcept {
+        auto actor = scene.world->SpawnActor<SceneActor>();
+        if (!actor) {
+            return {};
+        }
+
+        lastActor = actor.Value();
+        auto added = scene.world->AddComponent<CameraComponent>(actor.Value());
+        return added ? added.Value() : ObjectHandle{};
+    }
+
     // 볼륨의 에셋 값을 고친다.
     template <class Edit>
     bool EditAssets(ObjectHandle volume, Edit&& edit) noexcept {
@@ -104,10 +118,11 @@ struct PostRig {
     }
 
     // 지금 걸리는 후처리를 새 설정에 싣는다.
-    render::PostSettings View() noexcept {
+    render::PostSettings View(Span<const PostProcessLayer> cameraLayers = {}) noexcept {
         render::PostSettings post;
-        auto applied =
-            ApplyWorldPostProcess(*scene.world, scene.allocator, Vec3d(0.0, 0.0, 0.0), post);
+        WorldPostProcessRequest request;
+        request.cameraLayers = cameraLayers;
+        auto applied = ApplyWorldPostProcess(*scene.world, scene.allocator, request, post);
         CHECK(applied);
         return post;
     }
@@ -122,6 +137,47 @@ struct PostRig {
 };
 
 } // namespace
+
+// 카메라 컴포넌트의 텍스처도 미리 잡고, 카메라 층이 볼륨 위에 놓인다. 카메라 층이 없으면 볼륨만
+// 걸린다 (51.9.4절).
+TEST(PostProcessAssets_CameraLayerWinsOverVolumes) {
+    PostRig rig;
+    REQUIRE(rig.scene.Begin());
+    const ObjectHandle volume = rig.AddVolume(100.0f);
+    const ObjectHandle camera = rig.AddCamera();
+    REQUIRE(!volume.IsNull() && !camera.IsNull());
+    rig.Texture(Dirt, TextureRenderState::Ready);
+    rig.Texture(LutA, TextureRenderState::Ready);
+    const auto dirt = [](AssetId asset) noexcept {
+        return [asset](PostProcessAssets& assets) noexcept {
+            assets.overrideBloomDirtMask = true;
+            CHECK(assets.bloomDirtMask.TryAssign(asset, StringView()));
+        };
+    };
+    REQUIRE(rig.EditAssets(volume, dirt(LutA)));
+    REQUIRE(rig.scene.world->With<CameraComponent>(camera, [&](CameraComponent& value) noexcept {
+        PostProcessAssets assets(rig.scene.allocator);
+        dirt(Dirt)(assets);
+        CHECK(value.SetPostProcessAssets(assets));
+    }));
+    REQUIRE(rig.Frame());
+    CHECK(rig.Users(Dirt) == 1);
+    CHECK(rig.Users(LutA) == 1);
+    CHECK(rig.Is(rig.View().lens.bloomDirtMask, LutA));
+
+    PostProcessSettings settings;
+    settings.overrideVignetteIntensity = true;
+    settings.vignetteIntensity = 0.75f;
+    const PostProcessLayer layers[] = {{camera, 1.0f, &settings}};
+    const render::PostSettings post = rig.View(Span<const PostProcessLayer>(layers, 1));
+    CHECK(rig.Is(post.lens.bloomDirtMask, Dirt));
+    CHECK(post.vignetteIntensity == 0.75f);
+
+    // 카메라가 사라지면 놓는다.
+    REQUIRE(rig.scene.world->DestroyActor(rig.lastActor));
+    REQUIRE(rig.Frame());
+    CHECK(rig.Users(Dirt) == 0);
+}
 
 // 표지가 켜진 텍스처만 잡고, 참조가 바뀌거나 볼륨이 사라지면 놓는다.
 TEST(PostProcessAssets_TexturesAreHeldWhileWanted) {

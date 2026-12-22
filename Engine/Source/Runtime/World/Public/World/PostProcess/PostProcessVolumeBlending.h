@@ -24,10 +24,14 @@ ROCKS_WORLD_API bool PostProcessVolumeLess(const PostProcessVolumeProperties& fi
 ROCKS_WORLD_API float PostProcessVolumeWeight(const PostProcessVolumeProperties& properties,
                                               const PostProcessEncompass& encompass) noexcept;
 
-// view 하나에 차례로 섞을 후처리 층이다. source는 설정을 가진 컴포넌트, weight는 (0, 1]이다.
+// view 하나에 차례로 섞을 후처리 층이다. weight는 (0, 1]이다.
+// - 볼륨 층은 source(PostProcessComponent)만 채운다. 숫자 설정은 섞을 때 그 컴포넌트에서 읽는다.
+// - 카메라·camera modifier 층은 이번 프레임에 정한 숫자 설정을 settings로 준다. source는 텍스처와
+//   커브만 주고 null이어도 된다. settings가 가리키는 값은 층을 다 쓸 때까지 살아 있어야 한다.
 struct PostProcessLayer {
     ObjectHandle source;
     float weight = 0.0f;
+    const PostProcessSettings* settings = nullptr;
 };
 
 // viewLocation에서 가중치가 있는 볼륨을 섞는 순서대로 layers에 담는다(앞의 내용은 지운다). 숫자
@@ -37,7 +41,8 @@ struct PostProcessLayer {
 ROCKS_WORLD_API Result<void> CollectPostProcessLayers(World& world, const Vec3d& viewLocation,
                                                       Array<PostProcessLayer>& layers) noexcept;
 
-// 층의 숫자 설정을 차례로 settings에 섞고 표지를 합친다. 사라진 원천은 건너뛴다.
+// 층의 숫자 설정(layer.settings, 없으면 source 컴포넌트의 값)을 차례로 settings에 섞고 표지를
+// 합친다. 사라진 원천은 건너뛴다.
 ROCKS_WORLD_API void BlendPostProcessLayers(World& world, Span<const PostProcessLayer> layers,
                                             PostProcessSettings& settings) noexcept;
 
