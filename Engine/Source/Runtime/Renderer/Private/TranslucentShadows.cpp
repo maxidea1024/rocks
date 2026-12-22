@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
 
 // 물체별 반투명 그림자의 CPU 설정이다(Docs/Design/Renderer 52.12절 TLV6c1). UE 근거는 공개 헤더
 // 주석이다.
@@ -300,7 +301,8 @@ void PackTranslucentShadowData(const TranslucentShadowSetup& setup, const Render
 void AccumulateTranslucentShadowLayer(TranslucentShadowCoefficients& coefficients, double density,
                                       double depth) noexcept {
     const double integrated =
-        -2.0 * math::Log(math::Max(1.0 - density, TranslucentShadowMinTransmission));
+        -2.0 *
+        platform::PlatformMath::Log(math::Max(1.0 - density, TranslucentShadowMinTransmission));
     coefficients.cos0[0] += integrated;
     for (uint32 k = 1; k <= TranslucentShadowFourierTerms; ++k) {
         const double phase = 2.0 * Pi * k * depth;
@@ -315,7 +317,9 @@ double TranslucentShadowDensity(const TranslucentShadowCoefficients& coefficient
     for (uint32 k = 1; k <= TranslucentShadowFourierTerms; ++k) {
         const double frequency = 2.0 * Pi * k;
         const double ratio = k / TranslucentShadowRingingTerms;
-        const double scale = math::Exp(-TranslucentShadowRingingFactor * ratio * ratio) / frequency;
+        const double scale =
+            platform::PlatformMath::Exp(-TranslucentShadowRingingFactor * ratio * ratio) /
+            frequency;
         density += math::Sin(frequency * depth) * coefficients.cos0[k] * scale;
         density += (1.0 - math::Cos(frequency * depth)) * coefficients.sin1[k] * scale;
     }
@@ -325,7 +329,8 @@ double TranslucentShadowDensity(const TranslucentShadowCoefficients& coefficient
 
 double TranslucentShadowTransmission(const TranslucentShadowCoefficients& coefficients,
                                      double depth) noexcept {
-    return math::Clamp(math::Exp(-TranslucentShadowDensity(coefficients, depth)), 0.0, 1.0);
+    return math::Clamp(platform::PlatformMath::Exp(-TranslucentShadowDensity(coefficients, depth)),
+                       0.0, 1.0);
 }
 
 } // namespace rocks::render
