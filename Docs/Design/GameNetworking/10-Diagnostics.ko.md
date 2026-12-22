@@ -146,6 +146,7 @@ public:
 | `net.kick <연결> [문구]`·`net.server.exec <명령>` | 운영(Admin) |
 | `net.open <주소>`·`net.disconnect`·`net.reconnect` | 접속(Config D7에 따라 명령 이름도 마디 둘 이상이다) |
 
+- 명령은 살아 있는 끝점을 알아야 한다. 끝점의 소유자가 `NetDiagnostics`의 진단용 목록에 등록하고 없앨 때 뺀다. 통신 동작은 이 목록을 보지 않는다(NWD2의 "전역 없음"은 동작 상태에 대한 규칙이다).
 - 진단 CVar는 `net.debug.*`(검증·그리기), `net.stats.*`, `net.capture.*`, `net.sim.*`, `net.log.*`다. 각 절에 적었다. 기능 CVar는 해당 장에 있다. 전체 목록은 `cvar.list net.`로 본다(Help 문구가 있다).
 - `net.debug.*`와 `net.sim.*`는 `Cheat` 표시 CVar다(배포 클라이언트에서 바꿀 수 없다).
 
@@ -218,6 +219,7 @@ public:
 | `--diff <다른 캡처>` | 두 캡처의 타입별 byte 비교(변경 전후 회귀 확인) |
 | `--format text\|json\|csv` | 출력 형식 |
 
+- 단계: NW2는 (기본)의 패킷·frame 종류·크기·손실·RTT, `--packet`의 frame 구조, `--conn-events`, `--format`을 만든다. 타입·필드·RPC·객체는 그 기능의 단계(NW5–NW7)에서, `--diff`는 NW6에서 더한다. 캡처 형식의 읽기·쓰기 코드는 `NetTransport`에 있다.
 - 캡처 파일은 기록 재생의 source(5.10절)와 사전 학습 압축의 학습 자료(7.8절)로도 쓴다. 형식을 하나로 둔다.
 - wire 형식 회귀 시험의 golden도 이 형식이다(11.4절).
 

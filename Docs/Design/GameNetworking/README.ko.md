@@ -1,6 +1,6 @@
 # 게임 네트워킹
 
-기준일: 2026-12-22 · 개정 6 · 상태: **구현 중(NW1)**
+기준일: 2026-12-22 · 개정 7 · 상태: **구현 중(NW1 끝, NW2)**
 
 서버 권한 멀티플레이를 위한 전송·복제·RPC·예측·매치메이킹과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
 
@@ -84,3 +84,4 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 
 | 4 | 2026-12-22 | 매치메이킹 서버 추가(사용자 지시): 12장, 모듈 `NetMatchClient`·`NetMatchService`와 프로그램 `NetMatch`, 4장 ticket과 5.4절 승인 토큰의 내장 발급자, 가벼운 연결 설정(3.4절), 결정 NWD45–NWD52, 단계 NW18·NW19, 확인 항목 Q4·Q5 |
 | 5 | 2026-12-22 | 설계 리뷰 반영과 엔진 런타임 44장 맞춤. 매치메이킹: 12장을 12·13장으로 나눔, host 인증서와 배정 증서, 결과의 원자적·멱등 반영과 확인 응답, host 상태(`Suspect`·`Lost`)와 배정 취소, 재접속 때 상태 다시 보내기와 메시지의 ID, 재개 토큰, HMAC 대기 증명·파티 증서(직전 부팅·한 번), 복구 유예, 신원 확인 전 한도, `NetMatch` 시각 기준 만료, 자리 예약(보충·재참가), matcher의 집합 상태·결핍 채우기·되돌림·끌림 한계·대기 상한·작업 단위 예산·조각 실행, 분할 순서, 가벼운 연결 설정의 내역, 세션 토큰과 `NetSessionProvider` 개정, 모듈 의존 정리, 플레이어 호스팅의 판별 ticket·가명 명단, 진단 보강, UE 대조 정정(EOS·Steam은 매치메이킹 미지원). 그 밖: 입력 조각을 자리 번호로(배치 번호 삭제), 클라이언트의 복제 클래스 instance는 권한 없음, 큰 갱신 레코드의 길과 보통 컨테이너 상한, 통지 순서 보완, 정적 토큰 표의 경로 해시, 빌드 ID 미검증·빈도 제한을 해시에서 뺌, `fromNetwork`와 `caller` 수명, 제어 흐름 메시지의 가림. Sparks 답신 반영(`Caller`의 Sparks 타입 `SessionPlayer?`, `FromNetwork`, `HasAuthority`의 판정 단위를 루트 Actor 묶음으로). 엔진 런타임 44장이 다르게 정한 여덟 가지(누적 배율의 자리, `Player`·`PlayerJoinInfo`, 월드 전환 이어받기, `WorldReady` 범위와 초기 집합, BeginPlay 한 frame 뒤, 이동 스텝 연결, `NetHost` 소유, 비활성 PlayerState). 결정 NWD53–NWD59 |
 | 6 | 2026-12-22 | NW1 구현에서 정한 것: 소켓 API(받는 칸과 보내는 datagram의 형을 나눔, 통계 블록을 호출마다 받음, 처리한 개수, `Wake`·`TryRebind`), 네트워크 모듈의 할당기, `NetStat` 등록과 `NetStatPublisher`, 소켓 통계 세 개 추가, 조건 시뮬레이터의 손실·흔들림·순서 규칙과 난수 stream |
+| 7 | 2026-12-22 | NW2를 구현하기 전에 정한 것: ACK를 부르는 패킷의 구분, ACK frame 배치, 손실 시한의 여유, 난수 0인 `Ping`, 끝점과 연결 상태, Reject 처리, 쿠키 계산, `NetConnectionClient`, 수신 lane을 NW9로 나눔, `NetDiagnostics`와 `net-report`의 NW2 범위 |
