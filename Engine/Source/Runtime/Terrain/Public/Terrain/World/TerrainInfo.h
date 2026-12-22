@@ -15,6 +15,7 @@
 #include <Terrain/Query/TerrainHeightQuery.h>
 #include <Terrain/World/TerrainInfoLayer.h>
 #include <Terrain/World/TerrainMergeKind.h>
+#include <Terrain/World/TerrainSelection.h>
 #endif
 
 namespace rocks {
@@ -165,6 +166,11 @@ public:
 
     // 이름의 항목이다. 없으면 nullptr이다. 포인터는 테이블을 다시 만들 때까지 유효하다.
     const TerrainInfoLayer* FindLayer(Name layerName) const noexcept;
+
+    // 편집 선택이다(7.8.2절). 바꿀 때는 TerrainWorldSubsystem::FindSelection으로 얻는다.
+    const TerrainSelection& Selection() const noexcept {
+        return selection_;
+    }
 #endif
 
 private:
@@ -214,6 +220,7 @@ private:
     // 병합 예약 테이블이다(component → 종류, 지형 전체 종류 — 2.7절 TN2c2a).
     HashMap<ObjectHandle, TerrainMergeKind> mergeRequests_{TerrainAllocator()};
     TerrainMergeKind fullMerge_ = TerrainMergeKind::None;
+    TerrainSelection selection_{TerrainAllocator()};
     // 렌더 자료 예약이다(3.10.3절): 모두 다시 만들 proxy, heightmap의 자기 영역만 갱신할 component,
     // weight를 다시 올릴 component(14.7.2절).
     Array<ObjectHandle> renderProxies_{TerrainAllocator()};

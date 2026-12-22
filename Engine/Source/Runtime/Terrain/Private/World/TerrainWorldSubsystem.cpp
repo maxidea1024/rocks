@@ -134,6 +134,14 @@ const TerrainInfo* TerrainWorldSubsystem::FindInfo(const Guid& guid) const noexc
     return nullptr;
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+TerrainSelection* TerrainWorldSubsystem::FindSelection(const Guid& guid) noexcept {
+    const usize at = TerrainWorldLowerBound(infos_, guid);
+    const bool found = at < infos_.Size() && infos_[at]->TerrainGuid() == guid;
+    return found ? &infos_[at]->selection_ : nullptr;
+}
+#endif
+
 Result<void> TerrainWorldSubsystem::LodGroupMembers(uint32 key, Array<Guid>& out) const noexcept {
     out.Clear();
     if (key == 0) {
@@ -228,6 +236,9 @@ void TerrainWorldSubsystem::RegisterProxy(TerrainProxy& proxy) noexcept {
         info.subsectionSizeQuads_ = proxy.subsectionSizeQuads;
         info.numSubsections_ = proxy.numSubsections;
         info.lodGroupKey_ = proxy.lodGroupKey;
+#if ROCKS_WITH_EDITOR_DATA
+        info.selection_.Reset(proxy.componentSizeQuads);
+#endif
     } else if (info.componentSizeQuads_ != proxy.componentSizeQuads ||
                info.subsectionSizeQuads_ != proxy.subsectionSizeQuads ||
                info.numSubsections_ != proxy.numSubsections) {
@@ -429,6 +440,7 @@ void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noe
             (void)info.mergeRequests_.Erase(value.component);
             (void)info.renderComponents_.Erase(value.component);
             (void)info.renderWeights_.Erase(value.component);
+            info.selection_.RemoveComponents(Span<const ObjectHandle>(&value.component, 1));
 #endif
             return true;
         });
@@ -526,6 +538,7 @@ bool TerrainWorldSubsystem::PurgeGone(TerrainInfo& info) noexcept {
             (void)info.mergeRequests_.Erase(value.component);
             (void)info.renderComponents_.Erase(value.component);
             (void)info.renderWeights_.Erase(value.component);
+            info.selection_.RemoveComponents(Span<const ObjectHandle>(&value.component, 1));
             // 남은 component의 배치를 다시 정한다(빠진 자리의 텍스처를 놓는다).
             if (info.IsRegistered(value.proxy)) {
                 ReserveRenderData(info, value.proxy);
@@ -747,6 +760,7 @@ void TerrainWorldSubsystem::RemoveComponent(TerrainInfo& info, ObjectHandle comp
     (void)info.mergeRequests_.Erase(component);
     (void)info.renderComponents_.Erase(component);
     (void)info.renderWeights_.Erase(component);
+    info.selection_.RemoveComponents(Span<const ObjectHandle>(&component, 1));
     // 남은 component의 배치를 다시 만든다(빈 텍스처와 자리를 돌려준다).
     ReserveRenderData(info, proxy);
 #endif

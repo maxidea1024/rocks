@@ -74,6 +74,12 @@ public:
     // GUID의 색인이다. 없으면 nullptr이다.
     const TerrainInfo* FindInfo(const Guid& guid) const noexcept;
 
+#if ROCKS_WITH_EDITOR_DATA
+    // GUID 지형의 편집 선택이다(7.8.2절). 없으면 nullptr이다. 포인터는 FindInfo의 것과 같은 동안
+    // 유효하다.
+    TerrainSelection* FindSelection(const Guid& guid) noexcept;
+#endif
+
     // 색인 수와 GUID 순 index의 색인이다. index는 InfoCount()보다 작아야 한다(계약).
     usize InfoCount() const noexcept {
         return infos_.Size();

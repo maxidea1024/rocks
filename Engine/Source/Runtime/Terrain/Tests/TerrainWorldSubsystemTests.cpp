@@ -550,8 +550,18 @@ TEST(Terrain_InfoFollowsLaterComponentsAndUnregistration) {
     CHECK(info->FindComponent(IntVec2{0, 0}) == later.Value());
     REQUIRE(info->ComponentBounds(minimum, maximum));
     CHECK((minimum == IntVec2{0, 0} && maximum == IntVec2{2, 0}));
+#if ROCKS_WITH_EDITOR_DATA
+    // 색인에서 빠진 component는 편집 선택에서도 빠진다.
+    TerrainSelection* selection = subsystem->FindSelection(ownerDesc.guid);
+    REQUIRE(selection != nullptr && selection == &info->Selection());
+    const ObjectHandle picked[] = {later.Value(), info->FindComponent(IntVec2{1, 0})};
+    REQUIRE(selection->SetComponents(picked));
+#endif
     REQUIRE(world.DestroyComponent(later.Value()));
     REQUIRE(world.Tick(TerrainIndexStep));
+#if ROCKS_WITH_EDITOR_DATA
+    CHECK(selection->ComponentCount() == 1u && selection->IsComponentSelected(picked[1]));
+#endif
     CHECK(info->ComponentCount() == 2u);
     CHECK(info->FindComponent(IntVec2{0, 0}).IsNull());
     REQUIRE(info->ComponentBounds(minimum, maximum));
