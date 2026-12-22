@@ -9,7 +9,8 @@
 // 풀고(ResolveValueLocation), 실행 때 그 단계 목록으로 값 주소를 얻는다(ResolveValueSteps). UE는
 // FProperty offset 사슬을 쓰지만 Rocks 리플렉션은 offset을 공개하지 않으므로 단계가 struct 멤버
 // 함수표의 값 자리 thunk(RuntimeStructFieldOps::address·element·instancedContent)를 가리킨다.
-// 클래스 필드 주소는 공개하지 않는다 — root는 struct다. root가 묶음(PropertyBag) struct거나 묶음 값
+// 클래스 필드는 ResolveObjectValueLocation이 풀고 ObjectFieldView(Object/ObjectFieldView.h)가 읽기
+// 전용 주소를 준다. root가 묶음(PropertyBag) struct거나 묶음 값
 // 안으로 내려가면 그다음 단계는 멤버 번호로 칸을 찾는다(Docs/Design/StateTree/
 // 08-ParametersPropertyRef.ko.md 8.2절).
 //
@@ -20,6 +21,8 @@
 //   void* value = ResolveValueSteps(location.Steps(), instanceMemory, &miss);
 namespace rocks {
 
+struct ObjectAccessContext;
+class ObjectRegistry;
 class PropertyBagLayout;
 
 // bit 멤버 끝 값의 읽기·쓰기다(bit를 담은 struct 값 주소를 받는다 — RuntimeStructFieldOps::readBit·
@@ -309,6 +312,19 @@ ROCKS_OBJECTRUNTIME_API Result<void>
 ResolveValueLocation(TypeRegistry& types, const TypeLease& root, PropertyPath path,
                      Span<const TypeId> instancedTypes, ValueLocation& out,
                      PropertyPathFailure* failure = nullptr) noexcept;
+
+// 클래스 classType의 path를 푼다. 첫 단계가 필드 하나이고(배열이면 원소까지), 나머지 규칙은
+// ResolveValueLocation과 같다. 단계 목록은 객체가 아니라 그 필드의 값에서 시작한다. 실행 때는
+// ObjectFieldView::Value()를 base로 준다. bit 필드면 단계가 없고 ReadBit가 그 base를 받는다. 객체
+// 참조 값 안으로는 내려가지 않는다(다른 객체라 따로 푼다). registry는 classType의 것이다.
+//
+// 오류: classType이 클래스가 아니거나 path가 비면 TypeMismatch(NotStruct), 값 자리를 주지 않는
+// 필드(객체 밖 필드·참조 칸·손으로 쓴 thunk)는 Unsupported(NoPathAccess)다.
+ROCKS_OBJECTRUNTIME_API Result<void>
+ResolveObjectValueLocation(ObjectRegistry& registry, const ObjectAccessContext& access,
+                           const TypeLease& classType, PropertyPath path,
+                           Span<const TypeId> instancedTypes, ValueLocation& out,
+                           PropertyPathFailure* failure = nullptr) noexcept;
 
 // 단계 목록을 base(root struct 값)부터 따라 끝 값의 주소를 준다(bit 끝 값은 bit를 담은 struct
 // 주소). InstancedStruct에 단계 형식의 파생이 담겼으면 담긴 값의 리플렉션 base 하위 객체로

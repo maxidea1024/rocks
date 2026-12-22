@@ -452,7 +452,7 @@ TEST(StateTreeBinding_CompileErrors) {
     CHECK(logs.Count(LogLevel::Error, state_tree_test::BoundTwiceTemplate) == 1);
     CHECK(logs.CountContaining(LogLevel::Error, "property wide is bound twice") == 1);
 
-    // 소스: 없는 id, instance가 없는 노드, 객체 멤버, 객체 → Soft, 출력 → 객체.
+    // 소스: 없는 id, instance가 없는 노드, 출력 → 객체(객체 멤버는 StateTreeBindingObjectTests).
     ValuesTree sources;
     REQUIRE(MakeValuesTree(scene, 2, values, values, sources));
     scene.Schema(sources.tree)->contextDescs = Span<const StateTreeExternalDataDesc>(descs);
@@ -462,17 +462,12 @@ TEST(StateTreeBinding_CompileErrors) {
     REQUIRE(BindValues(scene, sources.tree, MissingId, "count", sources.task, "count"));
     REQUIRE(BindValues(scene, sources.tree, NodeId<BindingEvaluator>(scene, bare), "count",
                        sources.task, "wide"));
-    REQUIRE(BindValues(scene, sources.tree, descs[0].id, "count", sources.task, "small"));
     const StateTreeBindingSegment soft[] = {Segment(ValuesField(scene, "softOwner"))};
-    REQUIRE(Bind(scene, sources.tree, descs[0].id, {}, sources.task,
-                 Span<const StateTreeBindingSegment>(soft)));
     auto sourcesBuilt = scene.Build(sources.tree);
     REQUIRE(!sourcesBuilt);
     CHECK(sourcesBuilt.Error() == ErrorCode::NotFound);
     CHECK(logs.Count(LogLevel::Error, state_tree_test::SourceNotFoundTemplate) == 1);
     CHECK(logs.Count(LogLevel::Error, state_tree_test::SourceNoDataTemplate) == 1);
-    CHECK(logs.Count(LogLevel::Error, state_tree_test::ObjectMembersTemplate) == 1);
-    CHECK(logs.Count(LogLevel::Error, state_tree_test::ObjectToSoftTemplate) == 1);
 
     // 출력 → 객체 문맥이다.
     BindingUsageData usage;

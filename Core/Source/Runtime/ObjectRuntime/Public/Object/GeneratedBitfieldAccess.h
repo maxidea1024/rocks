@@ -228,12 +228,46 @@ Result<void> DecodeBitfieldField(const RuntimeFieldOps& self, ConstructionContex
     return WriteBitfieldStagedField<Owner, Get, Set>(self, *construction, handle, value);
 }
 
+// struct bit 멤버의 값 자리 읽기·쓰기다(RuntimeStructFieldOps::readBit·writeBit — Docs/Design/
+// StateTree/07-PropertyBinding.ko.md 7.2절).
+template <class Owner, auto Get>
+bool ReadStructBit(const void* structValue) noexcept {
+    return Get(*static_cast<const Owner*>(structValue));
+}
+
+template <class Owner, auto Set>
+void WriteStructBit(void* structValue, bool bit) noexcept {
+    Set(*static_cast<Owner*>(structValue), bit);
+}
+
+// 클래스 bit 필드의 값 자리 표다. 읽기·쓰기 함수는 객체의 주소를 받는다.
+template <class Owner, auto Get, auto Set>
+const RuntimeStructFieldOps& ClassBitValueOps() noexcept {
+    static const RuntimeStructFieldOps ops = []() noexcept {
+        RuntimeStructFieldOps made;
+        made.readBit = &ReadStructBit<Owner, Get>;
+        made.writeBit = &WriteStructBit<Owner, Set>;
+        return made;
+    }();
+    return ops;
+}
+
 template <class Owner, auto Get, auto Set>
 Result<void> PathBitfieldClassField(const RuntimeFieldOps&, PathCursor& cursor) noexcept {
     static_assert(IsBaseOfV<Object, Owner>);
+    const bool locates = cursor.Operation() == PathOperation::Locate;
+    if (locates && !cursor.DescribeMember(ClassBitValueOps<Owner, Get, Set>())) {
+        return Result<void>::Success();
+    }
+
     auto owner = cursor.Owner(NativeTypeKey<Owner>());
     if (!owner) {
         return Result<void>::Failure(owner.Error());
+    }
+
+    if (locates) {
+        cursor.SetMemberAddress(static_cast<const Owner*>(owner.Value()));
+        return Result<void>::Success();
     }
 
     return PathBitfield<Owner, Get, Set>(cursor, *static_cast<Owner*>(owner.Value()));
@@ -293,18 +327,6 @@ Result<void> PathBitfieldStructMember(const RuntimeStructFieldOps&, PathCursor& 
     }
 
     return PathBitfield<Owner, Get, Set>(cursor, *static_cast<Owner*>(structValue));
-}
-
-// struct bit 멤버의 값 자리 읽기·쓰기다(RuntimeStructFieldOps::readBit·writeBit — Docs/Design/
-// StateTree/07-PropertyBinding.ko.md 7.2절).
-template <class Owner, auto Get>
-bool ReadStructBit(const void* structValue) noexcept {
-    return Get(*static_cast<const Owner*>(structValue));
-}
-
-template <class Owner, auto Set>
-void WriteStructBit(void* structValue, bool bit) noexcept {
-    Set(*static_cast<Owner*>(structValue), bit);
 }
 
 // struct bitfield bool 멤버 하나의 함수표다(생성 코드 — 리플렉션 B9m, Owner는 함수표를 내는

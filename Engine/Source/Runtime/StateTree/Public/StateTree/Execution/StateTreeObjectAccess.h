@@ -1,9 +1,12 @@
 #pragma once
 
+#include <Core/Result.h>
 #include <Core/TypeKey.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectAccessContext.h>
+#include <Object/ObjectFieldView.h>
 #include <Object/ObjectHandle.h>
+#include <Object/SoftObjectRef.h>
 #include <StateTree/Execution/StateTreeObjectState.h>
 
 namespace rocks {
@@ -45,6 +48,28 @@ public:
     // 같은 객체이거나 둘 다 없는지다(UE의 참조는 사라진 객체를 null로 본다). 어느 쪽이든 거부되면
     // 모르는 것이라 거짓이다.
     bool AreSame(ObjectHandle left, ObjectHandle right) const noexcept;
+
+    // Soft 참조가 가리키는 객체다. 로드하지 않는다. 이미 로드된 것이 아니면 빈 handle이다(UE
+    // FSoftObjectPtr::Get). 기본은 늘 비어 있다. 에셋 로더를 아는 파생 클래스가 준다. 오류: 할당
+    // 실패.
+    virtual Result<ObjectHandle> FindLoaded(const SoftObjectRef<Object>& reference) const noexcept {
+        static_cast<void>(reference);
+        return Result<ObjectHandle>::Success(ObjectHandle{});
+    }
+
+    // object를 가리키는 Soft 참조를 out에 쓴다. 빈 handle이면 null 참조다. 오류: 패키지 밖 객체면
+    // NotFound, 접근의 오류, 할당 실패. 실패하면 out은 그대로다.
+    Result<void> MakeSoftReference(ObjectHandle object, SoftObjectRef<Object>& out) const noexcept;
+
+    // 객체 필드를 빌려 읽는 닫힌 view다. 객체가 없는 것으로 볼지는 부르는 쪽이 IsValid로 먼저
+    // 묻는다.
+    //
+    // 사용 예:
+    //   ObjectFieldView view = objects.MakeFieldView();
+    //   if (objects.IsValid(actor) && view.Open(actor, classType, field)) { ... }
+    ObjectFieldView MakeFieldView() const noexcept {
+        return ObjectFieldView(registry_, access_);
+    }
 
     // 파생 클래스가 더 주는 것이다(없으면 nullptr — Docs/Design/StateTree 12.2절). 노드가
     // StateTreeBuildContext::RequireObjectService<T>로 바라면 그것이 없는 실행은 시작하지 못한다.

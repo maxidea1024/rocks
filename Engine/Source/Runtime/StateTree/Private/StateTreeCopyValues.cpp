@@ -310,6 +310,7 @@ Result<void> StateTreeCopyAddressed(const StateTreePropertyCopy& copy, const Sta
 
         return to.erasedCopy(toValue, fromValue);
     case StateTreeCopyKind::ObjectHandle:
+    case StateTreeCopyKind::ObjectSoft:
         break;
     }
 
@@ -349,6 +350,13 @@ Result<void> StateTreeCopyValues::Copy(const StateTreePropertyCopy& copy,
     }
 
     return StateTreeCopyToEnd(copy, from, loaded.Data(), to, toValue, allocator);
+}
+
+ObjectHandle StateTreeCopyValues::ReadStrongHandle(const void* strongValue) noexcept {
+    static_assert(sizeof(ObjectRef<>) == sizeof(ObjectHandle));
+    ObjectHandle handle;
+    platform::MemoryCopy(&handle, strongValue, sizeof(handle));
+    return handle;
 }
 
 void StateTreeCopyValues::WriteWeakHandle(const StateTreeCopyEnd& to, void* weakValue,

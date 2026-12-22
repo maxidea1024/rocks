@@ -160,7 +160,6 @@ StateTreeCopyBatchResult StateTreeExecutionCore::CopyBatch(StateTreeIndex16 batc
 StateTreeCopyBatchResult StateTreeExecutionCore::CopyRange(const StateTreeCopyBatch& range,
                                                            void* target) noexcept {
     const Span<const StateTreePropertyCopy> copies = templ_->Copies();
-    const Span<const ValueLocationStep> steps = templ_->CopySteps();
     StateTreeCopyBatchResult result = StateTreeCopyBatchResult::Copied;
     for (uint32 index = range.begin; index < range.end; ++index) {
         const StateTreePropertyCopy& copy = copies[index];
@@ -173,50 +172,81 @@ StateTreeCopyBatchResult StateTreeExecutionCore::CopyRange(const StateTreeCopyBa
             continue;
         }
 
-        // 복사 방향의 끝이다(출력 binding은 대상 노드 instance → 소스 자리).
-        const StateTreeCopyEnd& from = copy.output ? copy.target : copy.source;
-        const StateTreeCopyEnd& to = copy.output ? copy.source : copy.target;
-        void* const toRoot = copy.output ? sourceRoot : target;
-        ValueLocationMiss miss;
-        void* fromValue = nullptr;
-        if (copy.kind != StateTreeCopyKind::ObjectHandle) {
-            void* const fromRoot = copy.output ? target : sourceRoot;
-            if (fromRoot == nullptr) {
-                platform::Fatal("StateTree binding object source is not an object copy");
-            }
-
-            fromValue =
-                ResolveValueSteps(steps.Slice(from.stepsBegin, from.stepsCount), fromRoot, &miss);
+        const StateTreeCopyBatchResult copied =
+            copy.objectHopsCount != 0 ? CopyFromObject(index, sourceRoot, object, target)
+                                      : CopyValue(index, sourceRoot, object, target);
+        if (copied == StateTreeCopyBatchResult::Failed) {
+            return copied;
         }
 
-        void* toValue =
-            copy.kind == StateTreeCopyKind::ObjectHandle || fromValue != nullptr
-                ? ResolveValueSteps(steps.Slice(to.stepsBegin, to.stepsCount), toRoot, &miss)
-                : nullptr;
-        if (toValue == nullptr) {
-            Log::Debug(LogStateTree, "State Tree ({Asset}) copy {Index} skipped: {Reason}",
-                       templ_->AssetName(), index, StateTreeMissName(miss.reason));
-            result = StateTreeCopyBatchResult::Skipped;
-            continue;
-        }
-
-        if (copy.kind == StateTreeCopyKind::ObjectHandle) {
-            StateTreeCopyValues::WriteWeakHandle(to, toValue, object);
-            continue;
-        }
-
-        if (auto written =
-                StateTreeCopyValues::Copy(copy, from, fromValue, to, toValue, data_.allocator_);
-            !written) {
-            // 7.9절: 실행 중 할당 실패(SRD26).
-            Log::Error(LogStateTree, "State Tree ({Asset}) copy {Index} failed: {Code}",
-                       templ_->AssetName(), index, ErrorCodeName(written.Error()));
-            RequestStop(StateTreeRunStatus::Failed);
-            return StateTreeCopyBatchResult::Failed;
+        if (copied == StateTreeCopyBatchResult::Skipped) {
+            result = copied;
         }
     }
 
     return result;
+}
+
+StateTreeCopyBatchResult StateTreeExecutionCore::CopyValue(uint32 index, void* sourceRoot,
+                                                           ObjectHandle object,
+                                                           void* target) noexcept {
+    const StateTreePropertyCopy& copy = templ_->Copies()[index];
+    const Span<const ValueLocationStep> steps = templ_->CopySteps();
+    // 복사 방향의 끝이다(출력 binding은 대상 노드 instance → 소스 자리).
+    const StateTreeCopyEnd& from = copy.output ? copy.target : copy.source;
+    const StateTreeCopyEnd& to = copy.output ? copy.source : copy.target;
+    void* const fromRoot = copy.output ? target : sourceRoot;
+    void* const toRoot = copy.output ? sourceRoot : target;
+    const bool ofObject =
+        copy.kind == StateTreeCopyKind::ObjectHandle || copy.kind == StateTreeCopyKind::ObjectSoft;
+    if (fromRoot == nullptr && !ofObject) {
+        platform::Fatal("StateTree binding object source is not an object copy");
+    }
+
+    ValueLocationMiss miss;
+    void* const fromValue =
+        fromRoot != nullptr
+            ? ResolveValueSteps(steps.Slice(from.stepsBegin, from.stepsCount), fromRoot, &miss)
+            : nullptr;
+    const bool found = fromRoot == nullptr || fromValue != nullptr;
+    void* const toValue =
+        found ? ResolveValueSteps(steps.Slice(to.stepsBegin, to.stepsCount), toRoot, &miss)
+              : nullptr;
+    if (toValue == nullptr) {
+        Log::Debug(LogStateTree, "State Tree ({Asset}) copy {Index} skipped: {Reason}",
+                   templ_->AssetName(), index, StateTreeMissName(miss.reason));
+        return StateTreeCopyBatchResult::Skipped;
+    }
+
+    if (ofObject && fromValue != nullptr) {
+        object = StateTreeCopyValues::ReadStrongHandle(fromValue);
+    }
+
+    if (copy.kind == StateTreeCopyKind::ObjectHandle) {
+        StateTreeCopyValues::WriteWeakHandle(to, toValue, object);
+        return StateTreeCopyBatchResult::Copied;
+    }
+
+    const Result<void> written =
+        copy.kind == StateTreeCopyKind::ObjectSoft
+            ? WriteSoftReference(to, toValue, object)
+            : StateTreeCopyValues::Copy(copy, from, fromValue, to, toValue, data_.allocator_);
+    if (written) {
+        return StateTreeCopyBatchResult::Copied;
+    }
+
+    if (copy.kind == StateTreeCopyKind::ObjectSoft && written.Error() != ErrorCode::OutOfMemory) {
+        // 패키지 밖 객체이거나 그 사이 사라진 객체다.
+        Log::Debug(LogStateTree, "State Tree ({Asset}) copy {Index} skipped: {Reason}",
+                   templ_->AssetName(), index, ErrorCodeName(written.Error()));
+        return StateTreeCopyBatchResult::Skipped;
+    }
+
+    // 7.9절: 실행 중 할당 실패(SRD26).
+    Log::Error(LogStateTree, "State Tree ({Asset}) copy {Index} failed: {Code}",
+               templ_->AssetName(), index, ErrorCodeName(written.Error()));
+    RequestStop(StateTreeRunStatus::Failed);
+    return StateTreeCopyBatchResult::Failed;
 }
 
 bool StateTreeExecutionCore::IsInNewFrame(StateTreeStateHandle state) const noexcept {

@@ -17,7 +17,7 @@ UE 5.8 원본: `GST/`(`GameplayStateTreeModule`)의 `Components/StateTreeCompone
 | SR6c | 컴포넌트의 에셋 참조와 override, 연결 에셋 template 모으기, 공유 값, 쿠킹한 레벨 왕복 | 12.7 |
 | SR6d | AI task·condition 기반, MoveTo task, RunEnvQuery task | 12.8 |
 | SR6e | behavior tree task 둘 | 12.9 |
-| SR6f | 문맥 객체의 멤버로 들어가는 binding 소스와 객체 통째 → Soft 참조(SRD55) | SR6f 착수 때 |
+| SR6f | 문맥 객체의 멤버로 들어가는 binding 소스와 객체 통째 → Soft 참조(SRD55) | 12.10 |
 
 하지 않는 것: DebugText task(CR23), 스크립트 함수 `RunStateTree`(SR7), gameplay debugger 글(SR8).
 
@@ -328,3 +328,64 @@ behavior tree의 task 하나가 StateTree를 돌리고, tree의 결과로 끝난
 | `BtRunDynamicStateTree_ReplacesInParallel`·`_ReplacedByItsNode`·`_ExitChangesTheBehaviorTree` | 병렬 main task, 자기 노드가 바꾸기, 나가는 노드가 behavior tree를 멈추거나 바꾸기 |
 | `BtRunDynamicStateTree_ContextFunction`·`_KeptBySubtree` | 문맥 함수를 부르는 때, 하위 트리를 다시 올린 뒤 |
 | `StateTreeExternalRun_NotifiesOnce`·`_ParallelTreeNotifiesTheRoot` | 겹친 일과 갱신 안의 일, 받는 자리에서 비우기, 나란히 도는 tree |
+
+### 12.10 객체의 멤버를 읽는 binding(SR6f)
+
+binding 소스 경로가 객체 안으로 들어간다. 예: 문맥 Actor의 `rootComponent.relativeTransform.translation`을 거리 condition의 `source`에 묶으면, 노드를 새로 쓰지 않고 Actor의 위치로 상태를 고른다. property function(12.5절)은 계산이 필요할 때 쓴다.
+
+| UE 5.8 | Rocks |
+|---|---|
+| `EPropertyBindingPropertyAccessType::Object`·`WeakObject`·`SoftObject` | `StateTreeObjectHop::reference`(`ObjectReference`·`WeakObjectReference`·`SoftObjectReference`) |
+| `ObjectInstance`(그 자리의 객체가 적힌 클래스인지 보고 들어간다) | `StateTreeObjectHop::classType` 검사. 소스 자신이 객체면 `reference`가 `Opaque`다 |
+| `FPropertyBindingPathSegment::InstanceStruct`(파생 클래스) | `StateTreeBindingSegment::instancedType` |
+| `EPropertyCopyType::CopyObject`의 객체 → Soft | `StateTreeCopyKind::ObjectSoft` |
+| `FSoftObjectPtr::Get` | `StateTreeObjectAccess::FindLoaded`. 로드하지 않는다 |
+
+**소스가 될 수 있는 것**
+
+- 소스가 객체인 문맥 data. 경로의 첫 세그먼트가 그 클래스의 필드다.
+- 노드 값, 매개변수, event payload, 앞 객체의 필드 안에 든 `ObjectRef`·`WeakObjectRef`·`SoftObjectRef`. 경로가 참조 뒤로 이어지면 그 객체의 필드로 들어간다. 고정 배열과 `Array`의 원소 참조도 된다. 여러 번 이어도 된다.
+- 필드는 참조의 클래스에서 찾는다. 파생 클래스의 필드는 참조 세그먼트의 `instancedType`에 그 클래스를 적는다. 참조의 클래스에서 파생이 아니면 Error `... binding can't continue into {Source} as class ({Id})`다.
+- 객체의 필드에 든 `InstancedStruct`는 기본값으로 형식을 알 수 없다. `instancedType`을 적는다.
+
+**받지 않는 것**
+
+- 객체 필드에 쓰는 출력 binding은 Error `... output property {Target} cannot be bound to object {Source}`다(SRD128).
+- property ref는 객체 필드를 가리키지 못한다. Error `... property reference {Target} can't point into object member {Source}`다.
+- property ref가 든 객체 필드는 복사하지 못한다. 그 번호는 이 tree의 것이 아니다(SRD93과 같다).
+- `WeakObjectRef` → `SoftObjectRef`는 전처럼 맞지 않는 형식이다. `ObjectRef` → `WeakObjectRef`·`SoftObjectRef`는 된다.
+- 문맥 struct의 `ObjectRef`에 쓰는 출력도 맞지 않는 형식이다. 강한 참조는 `ObjectRegistry::SetReference`로만 바뀐다.
+- 문맥 data의 형식이 interface면 그 객체의 필드로 들어가지 못한다. interface에는 필드가 없다. 경로를 풀지 못했다는 Error다.
+- 생성 코드 대신 표로 읽는 필드(Sparks host 형식의 필드)와 `ObjectRefArray`처럼 참조 칸으로 든 필드의 원소는 SR7이다. 지금은 경로를 풀지 못했다는 Error다.
+
+**컴파일**: 경로를 객체 참조마다 끊는다. 객체 하나가 단계 하나(`StateTreeObjectHop`)다. 단계에는 앞 값에서 참조까지의 자리, 참조 종류, 객체의 클래스, 여는 필드가 있다. 복사의 소스 끝은 마지막 필드의 값에서 시작한다. 단계는 `StateTreeTemplate::ObjectHops()`에 모으고, 하나라도 있거나 `ObjectSoft`가 있으면 `NeedsObjectAccess()`가 참이다.
+
+**실행**
+
+- 복사할 때마다 참조를 처음부터 다시 따라간다. 객체 주소를 두지 않는다. 참조가 다른 객체로 바뀌면 다음 복사부터 새 객체를 읽는다.
+- 객체의 필드는 `ObjectFieldView`(Core)로 빌려 읽는다. 읽는 동안 그 객체에 쓰지 못하고, getter가 있는 필드는 getter가 준 값의 복사본을 읽는다(SRD126).
+- 참조가 비었거나, 객체가 없어졌거나(World에서는 파괴를 기다리는 것도 — 12.2절), 로드되지 않았거나, 적은 클래스가 아니면 그 복사만 건너뛴다. 대상 값은 그대로고 condition이면 거짓이다(7.8절). 늘 있는 일이라 Debug 로그만 남긴다(SRD127). 배열에 없는 원소의 참조도 빈 참조로 본다.
+- 그 밖의 까닭(getter의 오류, 쓰는 중인 객체)으로 읽지 못해도 그 복사만 건너뛴다. 이것은 Warning `State Tree ({Asset}) copy {Index} could not read an object: {Code}`로 알린다.
+- 할당에 실패하면 Error 뒤 tree가 실패한다.
+- 객체 접근이 없으면 Start·Tick이 Error `State Tree ({Asset}) needs object access ({Code})` 뒤 실패한다.
+- 객체 → Soft는 객체가 든 패키지의 `AssetId`와 객체 경로다. 에셋에 들지 않은 객체면 건너뛴다. 모든 Actor와 그 컴포넌트가 그렇다. 레벨에 배치한 Actor도 Outer가 없어 패키지를 알 수 없다(LP-W1). Actor는 `WeakObjectRef`에 묶는다. 빈 참조는 빈 참조가 된다.
+- `StateTreeWorldAccess::FindLoaded`는 World의 `ComponentAssetLoader`가 쓰는 `AssetManager`에 이미 로드된 패키지에서 찾는다.
+
+**Core `ObjectFieldView`**: 객체 필드 하나를 열어 그 값의 주소를 주는 읽기 전용 view다. 경로를 문자열로 찾지 않고 클래스 id와 필드 id로 연다. 컴파일의 `ResolveObjectValueLocation`이 같은 필드 id로 필드 안의 자리를 미리 푼다. 필드의 형식과 자리는 생성 코드의 경로 연산 `PathOperation::Locate`가 알려 준다.
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| SRD126 | 객체 필드는 생성 코드의 경로 접근으로 읽고 getter를 지킨다. offset과 쓰는 주소는 주지 않는다 | UE는 필드 offset으로 읽고 getter를 건너뛴다. getter가 있는 필드는 memory의 값이 공개한 값이 아니다. 쓰는 주소를 주면 setter와 변경 알림을 건너뛴다 |
+| SRD127 | 지날 객체가 없으면 그 복사만 건너뛰고 Debug로만 알린다. 로드되지 않은 Soft 참조도 같다 | UE도 null 참조에서 복사를 그만둔다. 없는 목표를 가리키는 참조는 게임의 정상 상태다. 매 Tick의 Warning은 로그를 덮는다 |
+| SRD128 | 객체 필드에는 쓰지 않는다 | Rocks의 결정이다. 필드에 바로 쓰면 setter, 변경 알림, 쓰기 barrier를 건너뛴다. 쓰기는 task가 setter로 한다 |
+
+시험:
+
+| 시험 | 보는 것 |
+|---|---|
+| `ObjectFieldView_ReadsValuesInPlace`·`_ReadsReferences`·`_ReadsBits`·`_ReadsThroughGetter`·`_BlocksWritesWhileOpen`·`_ReportsFailures`·`_NeedsPathAccess` | Core view: 값의 자리, 참조, bit, getter 복사본, 여는 동안의 쓰기 거부, 오류, 경로 thunk 없는 필드 |
+| `StateTreeBindingObject_ReadsFields`·`_FollowsReferences`·`_StartsFromNodeValues`·`_StartsFromParameters` | 필드 종류와 변환, 참조 셋과 다시 따라가기, 노드 값의 참조와 파생 클래스, 매개변수 묶음의 참조와 짧은 배열 |
+| `StateTreeBindingObject_WritesReferences` | 객체와 `ObjectRef` → weak·Soft, 빈 참조 |
+| `StateTreeBindingObject_SkipsOnlyThatCopy`·`_NeedsObjectAccess`·`_AllocationFailure` | 건너뛰기, 객체 접근 요구, 할당 실패 |
+| `StateTreeBindingObject_CompileErrors`·`_RejectsWritesAndReferences`·`_RejectsOutputToStrongReferences` | 못 푸는 경로와 클래스, 출력·property ref·ref가 든 필드, 문맥 struct의 `ObjectRef`에 쓰는 출력 |
+| `StateTreeObjectBinding_ReadsTheRootComponent`·`_FindsLoadedAssets` | 문맥 Actor의 뿌리 컴포넌트 위치, World의 로드된 에셋 |

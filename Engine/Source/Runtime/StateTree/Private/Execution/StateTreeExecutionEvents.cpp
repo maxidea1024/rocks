@@ -88,8 +88,7 @@ bool StateTreeExecutionCore::CheckRequirements(const StateTreeTemplate& templ) c
     }
 
     if (context_.objects_ == nullptr) {
-        Log::Error(LogStateTree,
-                   "State Tree ({Asset}) needs object access to test objects ({Code})",
+        Log::Error(LogStateTree, "State Tree ({Asset}) needs object access ({Code})",
                    templ.AssetName(), ErrorCodeName(ErrorCode::NotReady));
         return false;
     }

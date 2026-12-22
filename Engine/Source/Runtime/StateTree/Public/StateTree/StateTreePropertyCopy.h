@@ -10,8 +10,11 @@ namespace rocks {
 enum class StateTreeCopyKind : uint8 {
     // struct 통째 → 같은 struct 형식 멤버(값 연산 copy).
     Struct,
-    // 객체 소스 통째 → WeakObjectRef 멤버(handle을 weak로).
+    // 객체 소스 통째나 객체의 ObjectRef 멤버 → WeakObjectRef 멤버(handle을 weak로).
     ObjectHandle,
+    // 객체 소스 통째나 객체의 ObjectRef 멤버 → SoftObjectRef 멤버(객체의 에셋 id와 경로를 쓴다 —
+    // 12.10절).
+    ObjectSoft,
     // 같은 형식의 평범한 값(크기만큼 byte 복사).
     Plain,
     // 같은 형식이고 할당이 있을 수 있는 값·참조 파생(값 연산 copy — 실패할 수 있다).
@@ -47,6 +50,10 @@ struct StateTreePropertyCopy {
     ValueKind promoteTo = ValueKind::Opaque;
     // 참이면 복사 방향이 대상 → 소스다(출력 binding).
     bool output = false;
+    // 소스가 객체의 멤버면 거치는 객체 단계다(StateTreeTemplate::ObjectHops의 구간 — 12.10절).
+    // 그때 source는 마지막 단계가 연 필드의 값에서 시작한다.
+    uint8 objectHopsCount = 0;
+    uint16 objectHopsBegin = 0;
 };
 
 } // namespace rocks

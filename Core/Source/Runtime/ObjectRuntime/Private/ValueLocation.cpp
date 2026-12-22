@@ -1,10 +1,12 @@
 #include <Object/ValueLocation.h>
 
+#include "PropertyPathInternal.h"
 #include "ValueLocationBag.h"
 #include "ValueLocationBuilder.h"
 #include <Core/Move.h>
 #include <Object/ExternalFieldOps.h>
 #include <Object/InstancedStruct.h>
+#include <Object/ObjectRegistry.h>
 #include <Object/PropertyBag.h>
 #include <Object/PropertyBagLayout.h>
 #include <Object/PropertyBagLayouts.h>
@@ -54,18 +56,15 @@ void* SlotPartAddress(void* bagValue, uint32 member, ValueSlotPart part) noexcep
     return &slot;
 }
 
-} // namespace
-
-Result<void> ResolveValueLocation(TypeRegistry& types, const TypeLease& root, PropertyPath path,
+// root의 path를 푼다. classField가 있으면 root는 클래스이고, 그것이 첫 단계 필드의 값 자리 표다.
+// 그때 단계는 그 필드 값의 주소에서 시작한다.
+Result<void> ResolveLocationSteps(TypeRegistry& types, const TypeLease& root,
+                                  const RuntimeStructFieldOps* classField, PropertyPath path,
                                   Span<const TypeId> instancedTypes, ValueLocation& out,
                                   PropertyPathFailure* failure) noexcept {
     ValueLocationBuilder::Reset(out);
     if (failure != nullptr) {
         *failure = PropertyPathFailure{};
-    }
-
-    if (!root.IsValid() || root.Kind() != TypeKind::Struct) {
-        return Fail(out, failure, ErrorCode::TypeMismatch, PropertyPathError::NotStruct, 0);
     }
 
     const usize stepCount = path.steps.Size();
@@ -84,8 +83,8 @@ Result<void> ResolveValueLocation(TypeRegistry& types, const TypeLease& root, Pr
     }
 
     // 이 단계가 묶음 멤버를 고르면 그 배치다(root가 묶음이거나 앞 단계가 PropertyBag 값이다).
-    const PropertyBagLayout* bag = PropertyBagLayoutOf(root);
-    StructView view = root.Struct();
+    const PropertyBagLayout* bag = classField == nullptr ? PropertyBagLayoutOf(root) : nullptr;
+    StructView view = classField == nullptr ? root.Struct() : StructView{};
     uint32 flags = 0;
     uint32 rootFlags = 0;
     for (usize index = 0; index < stepCount; ++index) {
@@ -116,13 +115,16 @@ Result<void> ResolveValueLocation(TypeRegistry& types, const TypeLease& root, Pr
             continue;
         }
 
-        const usize fieldIndex = view.FieldIndex(step.fieldId);
+        const bool ofClass = classField != nullptr && index == 0;
+        const usize fieldIndex =
+            ofClass ? root.FieldIndex(step.fieldId) : view.FieldIndex(step.fieldId);
         if (fieldIndex == StructView::NoField) {
             return Fail(out, failure, ErrorCode::NotFound, PropertyPathError::UnknownField, index);
         }
 
-        const FieldSchema& field = view.Schema().fields[fieldIndex];
-        const RuntimeStructFieldOps& member = view.FieldOps(fieldIndex);
+        const TypeSchema& schema = ofClass ? root.Schema() : view.Schema();
+        const FieldSchema& field = schema.fields[fieldIndex];
+        const RuntimeStructFieldOps& member = ofClass ? *classField : view.FieldOps(fieldIndex);
         if (index == 0) {
             rootFlags = field.flags;
             flags = field.flags;
@@ -146,15 +148,17 @@ Result<void> ResolveValueLocation(TypeRegistry& types, const TypeLease& root, Pr
             return Result<void>::Success();
         }
 
-        if (member.address == nullptr) {
-            return Fail(out, failure, ErrorCode::Unsupported, PropertyPathError::NoPathAccess,
-                        index);
-        }
+        if (!ofClass) {
+            if (member.address == nullptr) {
+                return Fail(out, failure, ErrorCode::Unsupported, PropertyPathError::NoPathAccess,
+                            index);
+            }
 
-        ValueLocationStep memberStep;
-        memberStep.kind = ValueLocationStepKind::Member;
-        memberStep.member = member.address;
-        ValueLocationBuilder::Push(out, memberStep);
+            ValueLocationStep memberStep;
+            memberStep.kind = ValueLocationStepKind::Member;
+            memberStep.member = member.address;
+            ValueLocationBuilder::Push(out, memberStep);
+        }
 
         // 이 단계가 고른 값의 형식이다(원소 단계면 원소).
         ValueType value = field.value;
@@ -197,7 +201,7 @@ Result<void> ResolveValueLocation(TypeRegistry& types, const TypeLease& root, Pr
         // 다음 단계로 내려간다: struct 값은 멤버(원소) struct view, InstancedStruct·PropertyBag은
         // 담긴 형식.
         if (value.kind == ValueKind::Struct) {
-            view = view.FieldStruct(fieldIndex);
+            view = ofClass ? root.FieldStruct(fieldIndex) : view.FieldStruct(fieldIndex);
             if (view.IsEmpty()) {
                 return Fail(out, failure, ErrorCode::TypeMismatch, PropertyPathError::NotStruct,
                             index + 1);
@@ -264,6 +268,48 @@ Result<void> ResolveValueLocation(TypeRegistry& types, const TypeLease& root, Pr
 
     // 반복은 마지막 단계(last 갈래)에서 늘 돌아온다 — 단계가 하나 이상이다.
     return Fail(out, failure, ErrorCode::InvalidArgument, PropertyPathError::None, stepCount);
+}
+
+} // namespace
+
+Result<void> ResolveValueLocation(TypeRegistry& types, const TypeLease& root, PropertyPath path,
+                                  Span<const TypeId> instancedTypes, ValueLocation& out,
+                                  PropertyPathFailure* failure) noexcept {
+    if (!root.IsValid() || root.Kind() != TypeKind::Struct) {
+        if (failure != nullptr) {
+            *failure = PropertyPathFailure{};
+        }
+
+        return Fail(out, failure, ErrorCode::TypeMismatch, PropertyPathError::NotStruct, 0);
+    }
+
+    return ResolveLocationSteps(types, root, nullptr, path, instancedTypes, out, failure);
+}
+
+Result<void> ResolveObjectValueLocation(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                        const TypeLease& classType, PropertyPath path,
+                                        Span<const TypeId> instancedTypes, ValueLocation& out,
+                                        PropertyPathFailure* failure) noexcept {
+    if (failure != nullptr) {
+        *failure = PropertyPathFailure{};
+    }
+
+    if (!classType.IsValid() || classType.Kind() != TypeKind::Class || path.steps.IsEmpty()) {
+        return Fail(out, failure, ErrorCode::TypeMismatch, PropertyPathError::NotStruct, 0);
+    }
+
+    const usize field = classType.FieldIndex(path.steps[0].fieldId);
+    if (field == TypeLease::NoField) {
+        return Fail(out, failure, ErrorCode::NotFound, PropertyPathError::UnknownField, 0);
+    }
+
+    const auto member = detail::PathRunner::Locate(registry, access, classType, field, nullptr);
+    if (!member) {
+        return Fail(out, failure, member.Error(), PropertyPathError::NoPathAccess, 0);
+    }
+
+    return ResolveLocationSteps(registry.Types(), classType, member.Value().ops, path,
+                                instancedTypes, out, failure);
 }
 
 void* ResolveValueSteps(Span<const ValueLocationStep> steps, void* base,

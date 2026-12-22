@@ -687,6 +687,19 @@ private:
     // 묶음의 함수를 부르고 복사한다.
     StateTreeCopyBatchResult CopyBatch(StateTreeIndex16 batch, void* target) noexcept;
     StateTreeCopyBatchResult CopyRange(const StateTreeCopyBatch& range, void* target) noexcept;
+    // 번호의 복사 하나다. sourceRoot는 소스 끝이 시작하는 값이고, 없으면 object가 소스 통째다.
+    StateTreeCopyBatchResult CopyValue(uint32 index, void* sourceRoot, ObjectHandle object,
+                                       void* target) noexcept;
+
+    // ---- StateTreeExecutionObjects.cpp (12.10절)
+    // 객체 단계를 지나 소스 필드를 열고 복사한다. 지날 객체가 없으면 Skipped다.
+    StateTreeCopyBatchResult CopyFromObject(uint32 index, void* sourceRoot, ObjectHandle object,
+                                            void* target) noexcept;
+    // hop의 참조가 가리키는 객체를 찾는다. value는 앞 값이다.
+    Result<ObjectHandle> FindHopObject(const StateTreeObjectHop& hop, void* value) noexcept;
+    // object의 Soft 참조를 to 끝 값에 쓴다.
+    Result<void> WriteSoftReference(const StateTreeCopyEnd& to, void* softValue,
+                                    ObjectHandle object) noexcept;
     // 고르는 중인 새 frame의 상태인지다(아직 고르지 않은 상태도 본다). 그 상태의 활성 자리는 아직
     // 없다(10.9절). 뿌리가 바뀐 frame도 새 frame이다(10.10절).
     bool IsInNewFrame(StateTreeStateHandle state) const noexcept;

@@ -20,6 +20,7 @@
 #include <StateTree/StateTreeDataDesc.h>
 #include <StateTree/StateTreeInstanceValue.h>
 #include <StateTree/StateTreeObjectService.h>
+#include <StateTree/StateTreeObjectHop.h>
 #include <StateTree/StateTreePropertyCopy.h>
 #include <StateTree/StateTreePropertyReference.h>
 #include <StateTree/StateTreeTypes.h>
@@ -222,6 +223,11 @@ public:
         return copySteps_.View();
     }
 
+    // 복사의 소스가 거치는 객체 단계 pool이다(12.10절).
+    Span<const StateTreeObjectHop> ObjectHops() const noexcept {
+        return objectHops_.View();
+    }
+
     // property ref가 가리키는 소스 자리 표다(StateTreePropertyRef::index의 번호 순 — 8.7절).
     Span<const StateTreePropertyReference> PropertyReferences() const noexcept {
         return propertyReferences_.View();
@@ -250,8 +256,8 @@ public:
         return needsTagDictionary_;
     }
 
-    // 실행에 객체 접근이 필요한지다(객체 condition이 하나라도 있다 — 11.11절). 없이 Start·Tick을
-    // 부르면 Error 뒤 Failed다.
+    // 실행에 객체 접근이 필요한지다(객체 condition이나 객체의 멤버를 읽는 binding이 하나라도 있다 —
+    // 11.11·12.10절). 없이 Start·Tick을 부르면 Error 뒤 Failed다.
     bool NeedsObjectAccess() const noexcept {
         return needsObjectAccess_;
     }
@@ -297,6 +303,7 @@ private:
     Array<StateTreePropertyCopy> copies_;
     Array<StateTreeCopyBatch> copyBatches_;
     Array<ValueLocationStep> copySteps_;
+    Array<StateTreeObjectHop> objectHops_;
     Array<StateTreePropertyReference> propertyReferences_;
     Array<StateTreeCompletionDispatcher> completionDispatchers_;
     Array<TypeLease> bindingTypes_;

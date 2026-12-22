@@ -233,27 +233,10 @@ const RuntimeValueOps* CopyableValueOps() noexcept {
     }
 }
 
-// struct 멤버 하나의 함수표다(생성 코드·수동 시험 공용). valueNativeType은 Enum·Struct 멤버와
-// Enum·Struct 원소 배열 멤버의 원소(Optional 내부, Map 값·Set 원소) native 키이고, keyNativeType은
-// 키가 Enum인 Map 멤버의 키 native 키다(리플렉션 B9f2). path는 경로 접근 thunk(B6 — 생성 코드는
-// &detail::PathStructMember<S, &S::m, ValueKind::Target>, Object/GeneratedPathAccess.h)이며 주지
-// 않으면 이 멤버로 들어가는 경로 연산은 Unsupported다. 값 자리 칸(address·value·element·
-// elementValue·instancedContent — RuntimeStructFieldOps 주석)도 여기서 채운다.
-//
-// 사용 예:
-//   const RuntimeStructFieldOps fields[] = {detail::StructFieldOps<BulkDataRef,
-//   &BulkDataRef::bulkId>(
-//       BulkId, &detail::PathStructMember<BulkDataRef, &BulkDataRef::bulkId, ValueKind::UInt32>)};
-template <class Owner, auto MemberPointer>
-RuntimeStructFieldOps StructFieldOps(Guid fieldId,
-                                     StructFieldPathFunction path = nullptr) noexcept {
-    using Member = typename StructMemberPointer<decltype(MemberPointer)>::Member;
-    RuntimeStructFieldOps ops;
-    ops.fieldId = fieldId;
-    ops.encode = &EncodeStructMember<Owner, MemberPointer>;
-    ops.decode = &DecodeStructMember<Owner, MemberPointer>;
-    ops.path = path;
-    ops.address = &StructMemberAddress<Owner, MemberPointer>;
+// 형식이 Member인 멤버의 값 자리 칸(value·element·elementValue·instancedContent·resize)과 native
+// 키를 채운다. 멤버 주소와 codec은 부르는 쪽이 채운다.
+template <class Member>
+void FillMemberValueOps(RuntimeStructFieldOps& ops) noexcept {
     ops.value = CopyableValueOps<Member>();
     if constexpr (InstancedStructField<Member>::Supported) {
         ops.instancedContent = &InstancedContentAddress<Member>;
@@ -311,7 +294,42 @@ RuntimeStructFieldOps StructFieldOps(Guid fieldId,
                          ReflectedStructField<Member>::Supported) {
         ops.valueNativeType = NativeTypeKey<Member>();
     }
+}
 
+// 클래스 필드의 값 자리 표다. 형식마다 하나이고 정적 수명이다. address는 비어 있다(주소는 객체를
+// 빌린 동안 PathCursor::SetMemberAddress가 준다).
+template <class Member>
+const RuntimeStructFieldOps& ClassMemberValueOps() noexcept {
+    static const RuntimeStructFieldOps ops = []() noexcept {
+        RuntimeStructFieldOps made;
+        FillMemberValueOps<Member>(made);
+        return made;
+    }();
+    return ops;
+}
+
+// struct 멤버 하나의 함수표다(생성 코드·수동 시험 공용). valueNativeType은 Enum·Struct 멤버와
+// Enum·Struct 원소 배열 멤버의 원소(Optional 내부, Map 값·Set 원소) native 키이고, keyNativeType은
+// 키가 Enum인 Map 멤버의 키 native 키다(리플렉션 B9f2). path는 경로 접근 thunk(B6 — 생성 코드는
+// &detail::PathStructMember<S, &S::m, ValueKind::Target>, Object/GeneratedPathAccess.h)이며 주지
+// 않으면 이 멤버로 들어가는 경로 연산은 Unsupported다. 값 자리 칸(address·value·element·
+// elementValue·instancedContent — RuntimeStructFieldOps 주석)도 여기서 채운다.
+//
+// 사용 예:
+//   const RuntimeStructFieldOps fields[] = {detail::StructFieldOps<BulkDataRef,
+//   &BulkDataRef::bulkId>(
+//       BulkId, &detail::PathStructMember<BulkDataRef, &BulkDataRef::bulkId, ValueKind::UInt32>)};
+template <class Owner, auto MemberPointer>
+RuntimeStructFieldOps StructFieldOps(Guid fieldId,
+                                     StructFieldPathFunction path = nullptr) noexcept {
+    using Member = typename StructMemberPointer<decltype(MemberPointer)>::Member;
+    RuntimeStructFieldOps ops;
+    ops.fieldId = fieldId;
+    ops.encode = &EncodeStructMember<Owner, MemberPointer>;
+    ops.decode = &DecodeStructMember<Owner, MemberPointer>;
+    ops.path = path;
+    ops.address = &StructMemberAddress<Owner, MemberPointer>;
+    FillMemberValueOps<Member>(ops);
     return ops;
 }
 

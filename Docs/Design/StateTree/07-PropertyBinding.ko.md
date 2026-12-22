@@ -27,7 +27,7 @@ SR2b 밖(다른 단계가 같은 틀 위에 더한다):
 - event 소스(`TransitionEvent`·`StateEvent`)는 SR3a(9.4절), delegate dispatcher·listener binding은 SR3c다.
 - consideration 대상은 SR4a(10.5절)다. property function은 SR4b1(10.7절 — 묶음의 함수 범위 칸도), 연결 frame 소스(`SubtreeParameterData`)는 SR4c2a다.
 - `FStateTreeAnyEnum`(enum 무관 binding)은 그것을 쓰는 표준 condition과 함께 SR5다.
-- 객체 멤버로 들어가는 소스 경로(문맥 객체의 필드)는 SR6이다(SRD55). SR2b는 객체 통째 소스만 받는다.
+- 객체 멤버로 들어가는 소스 경로(문맥 객체의 필드)는 SR6f가 더했다(12.10절).
 
 ### 7.2 Core 값 자리(SR2b1)
 
@@ -140,7 +140,7 @@ UE는 instance data 필드의 용도를 편집 메타 `Category`(Input·Output·
 binding마다(대상 노드별, 노드 만들기 순서 — 결정적):
 0. InstancedStruct 단계 형식은 값이 있으면 값에서 채운다(UE `UpdateSegmentsFromValue` — 소스·대상 모두): 노드(소스·대상)는 그 노드의 instance 기본값을 경로대로 따라가 InstancedStruct에 지금 담긴 형식을 쓰고(비었으면 Error `... failed to resolve binding path {Path}: InstancedEmpty`), 저장된 `instancedType`은 쓰지 않는다. 값이 없는 문맥 data 소스는 저장된 형식을 쓴다. 실행 중 instance 값이 다른 형식을 담으면 7.9절의 실행 중 실패다.
 1. 대상 경로를 대상 instance 형식에 `ResolveValueLocation`으로 푼다. 빈 대상 경로는 Error `... target struct can not be bound directly`(UE 같은 뜻)다. 실패는 Error `... failed to resolve binding path {Path}: {Reason}`다(`{Path}`는 필드 도구 이름 경로 — `FormatPropertyPath`와 같은 모양).
-2. 소스 경로를 소스 형식에 푼다. 소스가 객체 형식(Context 클래스·interface)이면 경로가 비어야 한다(아니면 Error `... binding into object members is not supported yet` — SRD55).
+2. 소스 경로를 소스 형식에 푼다. 객체 형식 소스(Context 클래스·interface)의 멤버와 객체 참조 뒤로 이어지는 경로는 12.10절이다.
 3. 출력 binding이면(대상 첫 멤버가 `BindOutput`) 복사 방향을 뒤집어 호환을 본다(UE `bCopyFromTargetToSource`). 출력 binding의 소스는 struct 소스여야 한다(객체 소스면 Error — 쓸 자리가 없다). condition·consideration 대상의 출력 binding은 Error `... node ({Node}): output binding on {Kind} is not supported`다(UE는 묶음을 만들지만 실행하지 않는다 — `STE/Private/StateTreeCompiler.cpp:1914`. 돌지 않는 binding을 조용히 두지 않는다).
 4. 호환과 복사 종류(7.7절)를 정한다. 안 되면 Error `... cannot copy properties between {Source} and {Target}, properties are incompatible`(UE 문구)다. 복사가 값 연산 copy를 쓰는데 끝 값이 `CanCopy()` 거짓이면(강한 참조·Registry 컨테이너 — 쓰기 barrier를 우회하므로 소스·대상 모두 금지) Error `... property {Path} can't be copied`다.
 5. 대상 끝 값의 유효 플래그가 ReadOnly여도 막지 않는다(UE도 binding은 편집 가능 여부와 무관하다).
@@ -170,7 +170,7 @@ UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값
 
 - `Promote`의 소스·대상이 bit 끝 값이면 `ReadBit`·`WriteBit`로 읽고 쓴다(UE `PromoteBoolTo*`도 bitfield bool을 받는다). 배열 원소는 bit일 수 없다.
 - Enum 대상은 같은 enum 소스만 받는다(UE와 같다 — 수 → enum 없음).
-- 객체 소스 통째 → `SoftObjectRef<T>`는 Error다(UE는 받는다 — Rocks 객체 handle에서 Soft 경로를 만들려면 Registry가 필요하다, SR6에서 객체 멤버 소스와 함께 다시 본다 — SRD55).
+- 객체 소스 통째 → `SoftObjectRef<T>`는 `ObjectSoft`다. `ObjectRef<T>` 멤버도 같다. 실행이 객체 접근에 경로를 물어 만든다(12.10절).
 - Rocks에만 있는 Int8·Int16·UInt16·UInt64는 같은 형식끼리만이다(UE 승격 표에 없다).
 - 실수 → 정수는 0 쪽으로 자르고 대상 범위로 포화하며 NaN은 0이다(UE는 C++ 변환 — 범위 밖은 미정의 동작. Rocks는 결정적으로 정한다). 정수 → Float32는 가까운 값으로 반올림한다(UE 주석의 손실 허용과 같다).
 - String·Name·Text 사이 변환은 없다(UE도 없다).
@@ -183,8 +183,8 @@ UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값
 - 묶음 수·복사 수가 `uint16`을 넘으면 Error `... too many property copies`(UE `IsValidIndex16`)다.
 
 **SR2b2 구현 결정**(개정 20):
-- 오류 코드(첫 데이터 오류가 컴파일 결과 — 3.7절 규칙): 대상·소스 id 없음과 문맥 data 못 찾음 `NotFound`, 데이터 없는 노드·같은 대상 둘·빈 대상 경로·보이지 않는 소스·출력 → 객체·음수 원소 번호·17단계 초과 `InvalidArgument`, 호환 아님 `TypeMismatch`, 복사할 수 없는 끝 값·객체 멤버·객체 → Soft·condition 출력 `Unsupported`, 경로 풀기 실패는 `ResolveValueLocation`의 코드, 상한 `CapacityExceeded`. 할당 실패만 Failure로 바로 끝낸다.
-- 진단 문구(시험이 template으로 센다): 같은 대상 `... node ({Node}): property {Path} is bound twice`, 출력 → 객체 `... node ({Node}): output property {Target} cannot be bound to object {Source}`, 객체 → Soft `... node ({Node}): binding object {Source} to the soft reference {Target} is not supported yet`, 음수 원소 `... failed to resolve binding path: array index {Index} is negative`, 17단계 초과 `... failed to resolve binding path of {Count} segments: TooDeep`. 같은 대상 둘은 앞의 것만 푼다.
+- 오류 코드(첫 데이터 오류가 컴파일 결과 — 3.7절 규칙): 대상·소스 id 없음과 문맥 data 못 찾음 `NotFound`, 데이터 없는 노드·같은 대상 둘·빈 대상 경로·보이지 않는 소스·출력 → 객체·음수 원소 번호·17단계 초과 `InvalidArgument`, 호환 아님 `TypeMismatch`, 복사할 수 없는 끝 값·객체 멤버를 가리키는 property ref·condition 출력 `Unsupported`, 경로 풀기 실패는 `ResolveValueLocation`의 코드, 상한 `CapacityExceeded`. 할당 실패만 Failure로 바로 끝낸다.
+- 진단 문구(시험이 template으로 센다): 같은 대상 `... node ({Node}): property {Path} is bound twice`, 출력 → 객체 `... node ({Node}): output property {Target} cannot be bound to object {Source}`, 음수 원소 `... failed to resolve binding path: array index {Index} is negative`, 17단계 초과 `... failed to resolve binding path of {Count} segments: TooDeep`. 같은 대상 둘은 앞의 것만 푼다.
 - 대상 노드가 아닌 id(문맥 data id 등)를 대상으로 쓰면 `binding target ({Id}) not found`다(노드 id만 찾는다).
 - 노드 역할·상태는 컴파일러가 노드를 만들 때 함께 기록한다(`NodeBuild {role, state}` — 접근 규칙이 쓴다). 전역 노드끼리는 만든 순서(번호)로, 같은 상태의 task끼리도 번호로 앞뒤를 본다.
 - 문맥 자동 binding은 합성 binding(소스 = 서술 id, 빈 경로 / 대상 = 그 멤버 한 단계)으로 같은 길을 탄다. 그 binding의 대상 경로도 정렬 키에 들어간다.
@@ -267,4 +267,4 @@ SR2b2가 1·3장에 반영했다(개정 20). 4장은 SR2b3이 4.17절로 반영�
 | SRD52 | 호환·승격은 UE 표를 Rocks 값 종류로 옮긴다. Rocks 전용 정수는 같은 형식끼리만, 실수 → 정수는 0 쪽 자르기·포화·NaN 0이다 | UE 동작을 따르되 C++ 미정의 동작을 남기지 않는다 |
 | SRD53 | 복사 시점은 UE 그대로다(입력은 호출 앞, 출력은 호출 뒤 Failed가 아닐 때, 나가기 처음의 전체 복사(전역 멈춤에는 따로 없다), task 마커 둘) | 노드가 기대하는 값이 UE와 같아야 표준 노드·사용자 노드가 같은 뜻이다 |
 | SRD54 | 묶음 안 복사 순서는 대상 경로의 스키마 순번·원소 index·짧은 경로 먼저다 | UE offset 순 정렬과 같은 결과(통째 복사 뒤 멤버 덮기)를 offset 없이 낸다 |
-| SRD55 | 객체 멤버로 들어가는 소스 경로와 객체 통째 → Soft 참조는 SR6(GameplayStateTree)이 Registry 읽기로 더한다. SR2b는 객체 통째 → weak 참조만 받고 나머지는 컴파일 Error다 | 객체 필드는 Registry thunk로만 읽는다. 실행 문맥이 Registry·access 문맥을 받는 것은 컴포넌트(SR6)가 정한다 |
+| SRD55 | 객체 멤버로 들어가는 소스 경로와 객체 통째 → Soft 참조는 SR6f가 더했다(12.10절). SR2b는 객체 통째 → weak 참조만 받았다 | 객체 필드는 Registry thunk로만 읽는다. 실행 문맥이 Registry·access 문맥을 받는 것은 컴포넌트(SR6)가 정한다 |

@@ -22,13 +22,16 @@ public:
     static constexpr usize SlotValueAlignment = 16;
 
     // fromValue(복사 방향 소스 끝 값 — bit 끝 값은 bit를 담은 struct)를 toValue에 쓴다. from·to는
-    // 복사 방향의 끝(출력 binding이면 copy.target·copy.source)이다. kind가 ObjectHandle이면 Fatal
+    // 복사 방향의 끝(출력 binding이면 copy.target·copy.source)이다. kind가 객체의 것이면 Fatal
     // 이다(WriteWeakHandle). 끝에 slotAccess가 있으면 그 값 주소는 칸이고 지역 값을 거친다. 오류:
     // 값 연산 copy·배열 길이 함수의 오류(할당 실패 — 대상 값은 copy 계약대로 그대로, 배열 승격은
     // 길이를 바꾼 뒤의 원소 실패면 앞 원소만 바뀐 채).
     static Result<void> Copy(const StateTreePropertyCopy& copy, const StateTreeCopyEnd& from,
                              void* fromValue, const StateTreeCopyEnd& to, void* toValue,
                              Allocator& allocator) noexcept;
+
+    // ObjectRef<T> 값의 handle이다(모든 T의 배치가 같다).
+    static ObjectHandle ReadStrongHandle(const void* strongValue) noexcept;
 
     // 객체 handle을 to의 WeakObjectRef<T> 값에 쓴다(ObjectHandle 종류 — 모든 T의 배치가 같다).
     // to.slotAccess가 있으면 weakValue는 묶음 칸이다.

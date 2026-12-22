@@ -384,6 +384,39 @@ Result<void> PathRunner::ResolveInstancedStep(PathCursor& cursor, PropertyPath p
     return Result<void>::Success();
 }
 
+Result<PathRunner::MemberLocation> PathRunner::Locate(ObjectRegistry& registry,
+                                                      const ObjectAccessContext& access,
+                                                      const TypeLease& type, usize field,
+                                                      Object* object) noexcept {
+    using Output = Result<MemberLocation>;
+    const RuntimeFieldOps* const ops = type.FieldOps(field);
+    if (ops == nullptr || ops->path == nullptr) {
+        return Output::Failure(ErrorCode::Unsupported);
+    }
+
+    auto owner = type.Clone();
+    if (!owner) {
+        return Output::Failure(owner.Error());
+    }
+
+    PathCursor cursor(registry, access, PathTarget(ObjectHandle{}), PathOperation::Locate, nullptr,
+                      nullptr, nullptr);
+    cursor.ownerType_ = Move(owner.Value());
+    cursor.object_ = object;
+    cursor.topOps_ = ops;
+    cursor.count_ = 1;
+    if (auto located = ops->path(*ops, cursor); !located) {
+        return Output::Failure(located.Error());
+    }
+
+    // 손으로 쓴 thunk는 이 연산을 모를 수 있다.
+    if (cursor.memberOps_ == nullptr || (object != nullptr && cursor.memberAddress_ == nullptr)) {
+        return Output::Failure(ErrorCode::Unsupported);
+    }
+
+    return Output::Success(MemberLocation{cursor.memberOps_, cursor.memberAddress_});
+}
+
 Result<void> PathRunner::Run(PathCursor& cursor, PropertyPath path) noexcept {
     Result<void> result = RunSteps(cursor, path);
     if (!result || (!cursor.getter_ && !cursor.externalRead_)) {

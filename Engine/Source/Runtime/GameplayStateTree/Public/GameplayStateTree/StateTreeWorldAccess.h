@@ -72,6 +72,9 @@ public:
     // 파괴를 기다리는 Actor와 Component도 없는 것이다(UE IsValid). BeginExit 안에서는 예외가 있다.
     StateTreeObjectState Inspect(ObjectHandle object) const noexcept override;
 
+    // World가 쓰는 AssetManager가 이미 로드한 객체다(Docs/Design/StateTree 12.10절).
+    Result<ObjectHandle> FindLoaded(const SoftObjectRef<Object>& reference) const noexcept override;
+
     // Actor의 위치다. 없거나 Actor가 아니면 0이다.
     Vec3d ActorLocation(ObjectHandle actor) const noexcept;
 

@@ -1,5 +1,9 @@
 #include <GameplayStateTree/StateTreeWorldAccess.h>
 
+#include <AssetRuntime/AssetLoader.h>
+#include <AssetRuntime/AssetManager.h>
+#include <EngineAssets/ComponentAssetLoader.h>
+#include <Object/ObjectRegistry.h>
 #include <Platform/Fatal.h>
 #include <StateTree/Execution/StateTreeExecutionContext.h>
 #include <StateTree/StateTreeBuildContext.h>
@@ -47,6 +51,28 @@ bool StateTreeWorldAccess::IsLeaving(ObjectHandle object) const noexcept {
 
     const ObjectHandle actor = world_.GetOwningActor(object);
     return !actor.IsNull() && (actor == owner_ || actor == exitActor_);
+}
+
+Result<ObjectHandle>
+StateTreeWorldAccess::FindLoaded(const SoftObjectRef<Object>& reference) const noexcept {
+    using Found = Result<ObjectHandle>;
+    const auto* const assets = world_.GetSubsystem<ComponentAssetLoader>();
+    if (reference.IsNull() || assets == nullptr || assets->Manager() == nullptr) {
+        return Found::Success(ObjectHandle{});
+    }
+
+    const auto package = assets->Manager()->Loader().FindPackage(reference.asset);
+    if (!package) {
+        return Found::Success(ObjectHandle{});
+    }
+
+    auto object =
+        world_.Objects().FindObject(world_.Access(), package.Value(), reference.objectPath.View());
+    if (!object && object.Error() != ErrorCode::OutOfMemory) {
+        return Found::Success(ObjectHandle{});
+    }
+
+    return object;
 }
 
 Vec3d StateTreeWorldAccess::ActorLocation(ObjectHandle actor) const noexcept {

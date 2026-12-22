@@ -186,6 +186,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 56(2026-12-23): SR6f — 12.10절(객체의 멤버를 읽는 binding, Core `ObjectFieldView`·`ResolveObjectValueLocation`, 객체 → Soft — SRD126–SRD128), 7장·11장 문구, SRD55 갱신, 시험 테이블.
 - 개정 55(2026-12-23): SR6e — 12.9절(behavior tree task 둘, `StateTreeTickScheduler::OnExternalRunFinished` — SRD124·SRD125), 시험 테이블.
 - 개정 54(2026-12-23): SR6d — 12.8절(MoveTo·RunEnvQuery task, `StateTreeBuildContext::HasBinding`, `World::FindComponent`의 interface 형식 — SRD122·SRD123), 시험 테이블.
 - 개정 53(2026-12-23): SR6c — 12.7절(에셋 참조, 로드와 시작 미루기, 매개변수, 바꾸기 표 — SRD120·SRD121), 시험 테이블.
