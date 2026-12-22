@@ -1,8 +1,8 @@
 #include "../IgnisAllocator.h"
+#include "../OpenPackages.h"
 #include "ExtractState.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
-#include <Core/Algorithms.h>
 #include <Ignis/BakeSceneExtract.h>
 #include <StaticLightingTypes/LightBakeWorldSettings.h>
 #include <StaticLightingTypes/LightBakeWorldSettingsField.h>
@@ -12,7 +12,9 @@
 #include <World/WorldSettings.h>
 
 // 굽기 장면 추출의 진입점이다(Docs/Design/Ignis 14.8.4절): 설정 판정 → World 순회 → 메시 →
-// 하늘 고르기 → 조립. 추출이 연 패키지는 성공·실패 모두 끝에 닫는다(결정 IGD37).
+// 하늘 고르기 → 대기 태양(14.10.3절) → 텍스처 → 머티리얼(14.9.1절) → 머티리얼 텍스처 검사(14.9.4절)
+// → 조립 → 표면(14.9.9절) → 지문(14.9.10절) → 진단. 추출이 연 패키지는 성공·실패 모두 끝에
+// 닫는다(결정 IGD37).
 namespace rocks {
 
 namespace bake_scene_extract {
@@ -40,11 +42,36 @@ Result<void> RunStages(bake_extract::ExtractState& state, Span<const ObjectHandl
         return sky;
     }
 
+    if (auto atmosphere = bake_extract::ApplyAtmosphere(state); !atmosphere) {
+        return atmosphere;
+    }
+
     if (auto textures = bake_extract::ResolveTextures(state); !textures) {
         return textures;
     }
 
-    return bake_extract::Assemble(state, out);
+    if (auto materials = bake_extract::ResolveMaterials(state); !materials) {
+        return materials;
+    }
+
+    if (auto materialTextures = bake_extract::ResolveMaterialTextures(state); !materialTextures) {
+        return materialTextures;
+    }
+
+    if (auto scene = bake_extract::AssembleScene(state, out); !scene) {
+        return scene;
+    }
+
+    if (auto surfaces = bake_extract::BakeSurfaces(state, out.scene); !surfaces) {
+        return surfaces;
+    }
+
+    out.surfaceStats = state.surfaceStats;
+    if (auto fingerprints = bake_extract::FingerprintLevels(state, out); !fingerprints) {
+        return fingerprints;
+    }
+
+    return bake_extract::AssembleDiagnostics(state, out);
 }
 
 // forceNoPrecomputedLighting: 굽지 않는다(Info IGN027 — object는 WorldSettings Actor).
@@ -100,20 +127,12 @@ Result<void> ExtractBakeScene(World& world, const BakeExtractOptions& options,
     bake_extract::ExtractState state(world, options, allocator);
     state.settings = BakeSceneSettingsFrom(values.settings, values.forceVolumeLightmapsOnly);
 
-    // 추출 전에 열려 있던 패키지다(id 순 — CloseOpened 계약).
+    // 추출 전에 열려 있던 패키지다(id 순 — CloseTemporary 계약).
     EditorPackageSet& packages = *options.packages;
     Array<AssetId> before(allocator);
-    if (auto reserved = before.TryReserve(packages.Count()); !reserved) {
-        return reserved;
+    if (auto listed = detail::ListOpenPackages(packages, before); !listed) {
+        return listed;
     }
-
-    for (usize index = 0; index < packages.Count(); ++index) {
-        (void)before.TryPushBack(packages.At(index).id);
-    }
-
-    algo::Sort(before.View(), [](const AssetId& left, const AssetId& right) noexcept {
-        return GuidLess(left.value, right.value);
-    });
 
     // 설정 범위 밖은 Error IGN026이다(detail = 필드 번호, object = WorldSettings Actor).
     Result<void> ran = Result<void>::Success();
@@ -132,7 +151,7 @@ Result<void> ExtractBakeScene(World& world, const BakeExtractOptions& options,
     }
 
     // 추출이 연 메시·텍스처 패키지를 닫는다(원래 열려 있던 것은 그대로).
-    auto closed = packages.CloseOpened(before.View());
+    auto closed = packages.CloseTemporary(before.View());
     if (!ran || !closed) {
         out = BakeExtractResult();
         if (!ran) {

@@ -4,6 +4,7 @@
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Optional.h>
+#include <IgnisCore/Scene/BakeLightImage.h>
 #include <IgnisCore/Scene/BakeLightMobility.h>
 #include <StaticLighting/LightBakeKey.h>
 
@@ -17,16 +18,6 @@ enum class BakeLightType : uint8 {
     Rect,
 };
 
-// 광원 세기 단위다(UE ELightUnits와 같은 값 순서 — World LightUnits와 같다). Directional은 lux라
-// 이 값을 쓰지 않는다. 환산은 IG5가 한다(Docs/Design/Ignis 7.1절).
-enum class BakeLightUnits : uint8 {
-    Unitless,
-    Candelas,
-    Lumens,
-    EV,
-    Nits,
-};
-
 // IES 광원 프로필이다: 텍스처 원본 첫 채널의 float 2D 테이블(width × height, 행 우선)이다
 // (Docs/Design/Ignis 14.8.4절). IG5가 방향 세기에 곱한다.
 struct BakeIesProfile {
@@ -36,16 +27,6 @@ struct BakeIesProfile {
     uint32 width = 0;
     uint32 height = 0;
     Array<float> values;
-};
-
-// IES 텍스처 에셋의 밝기 값이다(Docs/Design/Ignis 14.8.4절 — IG3d4). 광원 밝기는 Rocks
-// LightComponent::ComputeLightBrightness(UE LightComponent.cpp:560–579)와 같은 식으로 IG5가 정한다:
-// useIesBrightness면 brightness × iesBrightnessScale, 그리고 늘 × textureMultiplier.
-struct BakeIesBrightness {
-    // 에셋 brightness다(UE UTextureLightProfile::Brightness — 기본 −1, 검사하지 않는다).
-    float brightness = -1.0f;
-    // 에셋 textureMultiplier다(UE UTextureLightProfile::TextureMultiplier).
-    float textureMultiplier = 1.0f;
 };
 
 // 굽기 장면의 광원 하나다(Docs/Design/Ignis 14.8.3절 — UE SceneExport.h FLightData·
@@ -67,8 +48,9 @@ struct BakeLight {
     Vec3 tangent{0.0f, 0.0f, 1.0f};
     // 선형 색이다.
     LinearColor color = LinearColor::White();
-    float intensity = 0.0f;
-    BakeLightUnits intensityUnits = BakeLightUnits::Unitless;
+    // 광원 컴포넌트가 렌더러에 주는 밝기다(단위 환산·IES 밝기를 넣은 LightComponent
+    // ComputeLightBrightness 값 — 유한하고 0 이상, 결정 IGD70). 굽는 색은 color × brightness다.
+    float brightness = 0.0f;
 
     // 거리·크기(cm).
     float attenuationRadius = 0.0f;
@@ -98,10 +80,8 @@ struct BakeLight {
 
     // IES 방향 테이블이다(국소 광원만 — 없으면 빈다).
     Optional<BakeIesProfile> iesProfile;
-    // IES 텍스처 밝기다(모든 광원 종류 — IES 텍스처가 없으면 빈다).
-    Optional<BakeIesBrightness> iesBrightness;
-    bool useIesBrightness = false;
-    float iesBrightnessScale = 1.0f;
+    // rect 광원의 source texture다(없으면 빈다 — 1과 같다).
+    Optional<BakeLightImage> sourceTexture;
 };
 
 } // namespace rocks

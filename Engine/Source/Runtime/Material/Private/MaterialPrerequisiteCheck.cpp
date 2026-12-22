@@ -58,13 +58,6 @@ bool SameDisplacement(const material::MaterialDisplacementTraits& left,
            left.fadeEndSizePixels == right.fadeEndSizePixels;
 }
 
-bool SameLightBake(const MaterialLightBakeSettings& left,
-                   const MaterialLightBakeSettings& right) noexcept {
-    return left.castShadowAsMasked == right.castShadowAsMasked &&
-           left.emissiveBoost == right.emissiveBoost && left.diffuseBoost == right.diffuseBoost &&
-           left.exportResolutionScale == right.exportResolutionScale;
-}
-
 // 블렌드 모드 값의 선행이다(Renderer 14.2절 후속 값 — AlphaHoldout은 46.7절 HO4부터 렌더러가
 // 그린다).
 MaterialPrerequisite BlendModePrerequisite(BlendMode mode) noexcept {
@@ -85,8 +78,6 @@ Result<void> CollectUsedPrerequisites(const MaterialBase& base,
          "specularProfiles"},
         {!base.toonProfiles.IsEmpty(), MaterialPrerequisite::ToonShading, "toonProfiles"},
         {!base.neuralProfile.IsNull(), MaterialPrerequisite::NeuralProfile, "neuralProfile"},
-        {!SameLightBake(base.lightBakeSettings, MaterialLightBakeSettings{}),
-         MaterialPrerequisite::LightBake, "lightBakeSettings"},
     };
     return AddUses(out, uses);
 }
@@ -131,9 +122,6 @@ Result<void> CollectUsedPrerequisites(const MaterialInstance& instance,
         traits.displacementCenter.HasValue() || traits.enableDisplacementFade.HasValue() ||
         traits.displacementFadeStartSizePixels.HasValue() ||
         traits.displacementFadeEndSizePixels.HasValue();
-    const MaterialLightBakeOverrides& bake = instance.lightBakeOverrides;
-    const bool lightBake = bake.castShadowAsMasked.HasValue() || bake.emissiveBoost.HasValue() ||
-                           bake.diffuseBoost.HasValue() || bake.exportResolutionScale.HasValue();
     const MaterialPrerequisite blendPrerequisite =
         traits.blendMode.HasValue() ? BlendModePrerequisite(traits.blendMode.Value())
                                     : MaterialPrerequisite::None;
@@ -154,7 +142,6 @@ Result<void> CollectUsedPrerequisites(const MaterialInstance& instance,
          "specularProfileOverride"},
         {HasOverride(instance.toonProfileOverride), MaterialPrerequisite::ToonShading,
          "toonProfileOverride"},
-        {lightBake, MaterialPrerequisite::LightBake, "lightBakeOverrides"},
         {blendPrerequisite != MaterialPrerequisite::None, blendPrerequisite,
          "traitOverrides.blendMode"},
     };

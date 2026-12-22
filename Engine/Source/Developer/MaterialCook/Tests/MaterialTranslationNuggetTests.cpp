@@ -34,6 +34,54 @@ constexpr Guid StaticParameterId{0x53544154ull, 1};
 constexpr float FirstDefault = 0.25f;
 constexpr float SecondDefault = 0.75f;
 
+// 두 artifact의 상수 부분(floatVectors·constants·program·parameters·textures)이 같은가다.
+bool SameConstantPart(const MaterialArtifact& left, const MaterialArtifact& right) noexcept {
+    if (left.floatVectors != right.floatVectors ||
+        left.constants.Size() != right.constants.Size() ||
+        left.program.Size() != right.program.Size() ||
+        left.parameters.Size() != right.parameters.Size() ||
+        left.textures.Size() != right.textures.Size()) {
+        return false;
+    }
+
+    bool same = true;
+    for (usize index = 0; index < left.constants.Size(); ++index) {
+        const MaterialConstantSlot& a = left.constants[index];
+        const MaterialConstantSlot& b = right.constants[index];
+        same = same && a.kind == b.kind && a.vector == b.vector &&
+               a.firstComponent == b.firstComponent && a.components == b.components &&
+               a.instruction == b.instruction;
+    }
+
+    for (usize index = 0; index < left.program.Size(); ++index) {
+        const MaterialConstantInstruction& a = left.program[index];
+        const MaterialConstantInstruction& b = right.program[index];
+        same = same && a.op == b.op && a.scalar == b.scalar && a.components == b.components &&
+               a.operandCount == b.operandCount;
+        for (usize at = 0; at < MaterialConstantOperands; ++at) {
+            same = same && a.operands[at] == b.operands[at];
+        }
+
+        for (usize at = 0; at < MaterialConstantImmediates; ++at) {
+            same = same && a.immediates[at] == b.immediates[at];
+        }
+    }
+
+    for (usize index = 0; index < left.parameters.Size(); ++index) {
+        same = same && left.parameters[index] == right.parameters[index];
+    }
+
+    for (usize index = 0; index < left.textures.Size(); ++index) {
+        const MaterialTextureSlot& a = left.textures[index];
+        const MaterialTextureSlot& b = right.textures[index];
+        same = same && a.source == b.source && a.kind == b.kind && a.sampler == b.sampler &&
+               a.parameter == b.parameter && a.texture == b.texture &&
+               a.logicalSize == b.logicalSize;
+    }
+
+    return same;
+}
+
 struct KeyEnv {
     explicit KeyEnv(TranslatorEnv& env) noexcept
         : catalog(env.allocator, env.names), sources(env.allocator),
@@ -582,6 +630,27 @@ TEST(MaterialCook_ArtifactFromHandValue) {
     CHECK(artifact.constants[0].kind == MaterialConstantSlotKind::DoubleTile);
     CHECK(artifact.constants[1].kind == MaterialConstantSlotKind::DoubleOffset);
     CHECK(artifact.constants[2].instruction == 1);
+
+    // 상수 부분만 만드는 함수는 전체 함수와 같은 다섯 필드를 내고 다른 필드는 건드리지 않는다.
+    MaterialArtifactConstantSource constantSource;
+    constantSource.steps = value.steps.View();
+    constantSource.members = value.members.View();
+    constantSource.floatVectors = value.floatVectors;
+    constantSource.textures = value.textures.View();
+    MaterialArtifact constantPart(env.allocator);
+    constexpr uint8 KeptByte = 7;
+    REQUIRE(constantPart.traits.TryPushBack(KeptByte));
+    // 앞 내용은 지운다(두 번 만들어도 같다).
+    REQUIRE(MakeMaterialArtifactConstants(constantSource, links, constantPart));
+    REQUIRE(MakeMaterialArtifactConstants(constantSource, links, constantPart));
+    CHECK(SameConstantPart(constantPart, artifact));
+    CHECK(constantPart.traits.Size() == 1 && constantPart.traits[0] == KeptByte);
+    CHECK(constantPart.shaderSetId == ContentHash{});
+    CHECK(constantPart.collections.IsEmpty() && constantPart.userSceneTextures.IsEmpty());
+    MaterialArtifactLinks shortLinks = links;
+    shortLinks.textures = {};
+    CHECK(MakeMaterialArtifactConstants(constantSource, shortLinks, constantPart).Error() ==
+          ErrorCode::InvalidArgument);
 
     const MaterialArtifactTables tables{DoubleParameterIndex + 1, MaterialTextureIndex + 1, 0, 0};
     CHECK(ValidateMaterialArtifact(artifact, tables));

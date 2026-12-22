@@ -266,6 +266,27 @@ private:
     ConstantValue AttributeNumber(uint32 module, uint32 expression, bool integer,
                                   bool nonNegative) noexcept;
 
+    // ---- attribute 인자 공용과 `@net`·`@rpc` 인자(CheckNetAttributes.cpp) ----
+    // 이름 지정 인자의 이름이다(짧은 이름 인자면 빈 글자).
+    StringView ArgumentKey(uint32 module, uint32 argument) const noexcept;
+    // 짧은 이름 인자(`OwnerOnly`)의 글자다(이름 지정이거나 식별자가 아니면 빈 글자).
+    StringView ArgumentWord(uint32 module, uint32 argument) const noexcept;
+    void ReportAttributeArgument(const CheckContext& context, uint32 at, StringView message,
+                                 StringView fix) noexcept;
+    // `Min:`·`Max:` 인자 하나를 필드 타입 type(모르면 NoType)으로 검사해 bound에 읽는다. 어긋나면
+    // S0623을 내고 false다.
+    bool CheckRangeBound(const CheckContext& context, uint32 argument, uint32 type,
+                         ConstantValue& bound) noexcept;
+    // Min ≤ Max인지다. 아니면 last(뒤에 쓴 인자)에 S0623을 내고 false다.
+    bool CheckRangeOrder(const CheckContext& context, uint32 last, uint32 type,
+                         const ConstantValue& minimum, const ConstantValue& maximum) noexcept;
+    void CheckNetArguments(const CheckContext& context, uint32 declaration,
+                           Span<const uint32> arguments) noexcept;
+    void CheckRpcArguments(const CheckContext& context, uint32 attribute,
+                           Span<const uint32> arguments) noexcept;
+    // 함수 선언의 `@rpc(Server, Validate: F)`에서 이름 F의 노드다(없으면 NoNode).
+    uint32 RpcValidateArgument(uint32 module, uint32 function) const noexcept;
+
     // `@cvar` 인자다(ScriptRuntime 21장 25.9절 d4-D1). name·help는 문자열 리터럴 원문(따옴표 포함
     // — 값은 StringLiteralReader로 푼다)이고 범위는 쓴 칸만 표지가 선다.
     struct CVarAttribute {
@@ -323,6 +344,8 @@ private:
     void AnalyzeEffects() noexcept;
     void CollectBodyEffects(uint32 bodyIndex) noexcept;
     void CheckBodyContext(uint32 bodyIndex) noexcept;
+    // `@rpc`의 `Validate:` 함수(S1009 — 모양과 효과)다. 효과 분석 뒤에 부른다.
+    void CheckRpcValidation(uint32 bodyIndex) noexcept;
     // 이 본문(class 메서드)이 대신하는 기반·interface 함수를 dispatchPairs_에 더한다.
     void AddDispatch(uint32 body) noexcept;
     void AddInheritedImplementations() noexcept;
@@ -382,7 +405,8 @@ private:
     // ---- 안정 ID(CheckStableIds.cpp, SparksBytecode 6.1절 — Rules 단계) ----
     void CheckStableIds() noexcept;
     // interface 구현 함수(상속한 구현·엔진 interface 포함)를 marks(심볼 번호)에 표시한다.
-    void MarkInterfaceImplementations(Array<uint8>& marks) noexcept;
+    // engineOnly면 엔진 interface의 구현만이다.
+    void MarkInterfaceImplementations(Array<uint8>& marks, bool engineOnly) noexcept;
     // 선언(멤버 포함 — 1번 자식이 attribute 목록)의 `@formerly("Old")` 옛 이름이다(없으면 빈 글자).
     // 디코드한 byte는 scratch에 둔다(다음 호출까지 유효). 할당 실패는 binder 오류.
     StringView FormerName(uint32 module, uint32 declaration, Array<char>& scratch) noexcept;
@@ -411,8 +435,9 @@ private:
     // stale이면 await 뒤 객체 지역 이름의 읽기를 staleRead_에 표시하고(본문 검사 전), 아니면
     // S0710–S0712를 낸다(본문 검사 뒤).
     void AnalyzeFlow(const CheckContext& context, uint32 function, bool stale) noexcept;
-    // owner class(와 기반 class)가 구현하는 interface에 그 이름의 메서드가 있는지다.
-    bool ImplementsInterfaceMethod(uint32 owner, StringView name) const noexcept;
+    // owner class(와 기반 class)가 구현하는 interface에 그 이름의 메서드가 있는지다. engineOnly면
+    // 엔진 interface만 본다.
+    bool ImplementsInterfaceMethod(uint32 owner, StringView name, bool engineOnly) const noexcept;
     // 쓰지 않는 import(S0714)를 알린다.
     void CheckUnusedImports(uint32 module) noexcept;
     // await 뒤에 읽은 객체 지역 이름에 `.`을 쓴 것(S0412)을 알린다.
@@ -678,6 +703,8 @@ private:
     Array<EffectBody> effectBodies_;
     Array<EffectSite> effectSites_;
     Array<uint32> effectOfSymbol_;
+    // 엔진 interface를 구현한 함수 심볼의 표시다(심볼 번호 — 진입 본문, 3.15절 S1003).
+    Array<uint8> engineImplementations_;
     // 디스패치 표: (기반·interface 함수 심볼 << 32 | 본문) 쌍과, 심볼 → dispatchBodies_ 구간.
     Array<uint64> dispatchPairs_;
     // S0905를 볼 지역 자원 선언·`if (let)`((모듈 << 32) | 노드)이다.
