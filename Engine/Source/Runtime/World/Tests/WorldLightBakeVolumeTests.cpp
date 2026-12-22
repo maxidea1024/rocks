@@ -67,6 +67,12 @@ T* Get(Borrow<T>& borrow) noexcept {
     return pointer ? pointer.Value() : nullptr;
 }
 
+// 편입한 볼륨 Actor의 두 부분이다(역할 컴포넌트와 형상).
+struct AdoptedVolumeParts {
+    ObjectHandle role;
+    ObjectHandle bounds;
+};
+
 class BakeVolumeTestActor final : public Actor {
     ROCKS_NATIVE_TYPE(BakeVolumeTestActor, Actor, 0x6c1f0e93a4b27d58ull, 0xd2805b17c93e4fa1ull)
 
@@ -394,7 +400,38 @@ TEST(LightBakeVolume_DensitySaveRoundTrip) {
     VolumeLightmapDensityVolumeComponent* value = Get(component.Value());
     REQUIRE(value != nullptr);
     CHECK(value->AllowedMipLevelMin() == 0 && value->AllowedMipLevelMax() == 2);
-    CHECK(value->Parent() == volume->BoundsHandle());
+
+    // 부착은 attachParent로 저장되고 World 편입이 계층을 되살린다(SceneComponent 저장 규칙).
+    Fixture target;
+    REQUIRE(target.registered && target.world->Initialize());
+    World& adopting = *target.world;
+    auto permit = adopting.BeginExternalCreation();
+    REQUIRE(permit);
+    ObjectGraphLoadOptions options;
+    options.worldOnlyCreationKey = permit.Value().CreationKey();
+    auto graph = LoadObjectGraph(target.allocator, adopting.Objects(), target.types,
+                                 adopting.Access(), saved.View(), options);
+    REQUIRE(graph);
+    REQUIRE(adopting.AdoptLevel(Move(graph.Value())));
+    permit.Value().Release();
+    usize volumes = 0;
+    adopting.ForEachActor([&](ObjectHandle handle) noexcept {
+        auto parts = adopting.With<VolumeLightmapDensityVolume>(
+            handle, [](VolumeLightmapDensityVolume& adopted) noexcept {
+                return AdoptedVolumeParts{adopted.VolumeHandle(), adopted.BoundsHandle()};
+            });
+        if (!parts) {
+            return;
+        }
+
+        ++volumes;
+        auto parent = adopting.With<VolumeLightmapDensityVolumeComponent>(
+            parts.Value().role, [](VolumeLightmapDensityVolumeComponent& adopted) noexcept {
+                return adopted.Parent();
+            });
+        CHECK(parent && !parent.Value().IsNull() && parent.Value() == parts.Value().bounds);
+    });
+    CHECK(volumes == 1);
 }
 
 } // namespace world_light_bake_volume_tests_file
