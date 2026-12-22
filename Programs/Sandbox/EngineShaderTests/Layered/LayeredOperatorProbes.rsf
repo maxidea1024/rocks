@@ -1,0 +1,98 @@
+// 다층 표면 연산 트리 probe다(Docs/Design/LayeredSurface 8.5절 LS2b). 정해진 입력으로 마디와 자리를 만들어
+// 기록하면 CPU(Sandbox LayeredOperatorSelfTest.cpp)가 손으로 푼 값과 대조한다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+#include "/Engine/Private/Layered/LayeredOperators.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+LayeredNode ProbeNode(float coverage, float3 throughput, float3 transmittance, float variance) {
+    LayeredNode node;
+    node.coverage = coverage;
+    node.throughput = throughput;
+    node.transmittance = transmittance;
+    node.variance = variance;
+    return node;
+}
+
+// 마디마다 기록 둘이다: (시선 투과, coverage), (법선 투과, 분산).
+void StoreNode(uint index, LayeredNode node) {
+    ProbeRecords[index] = asuint(float4(node.throughput, node.coverage));
+    ProbeRecords[index + 1u] = asuint(float4(node.transmittance, node.variance));
+}
+
+// 자리마다 기록 셋이다: (무게, coverage), (위층 투과, 위층 coverage), (최상층 무게, 거칠기, 0, 0).
+void StorePlacement(uint index, LayeredPlacement placement) {
+    ProbeRecords[index] = asuint(float4(placement.weight, placement.coverage));
+    ProbeRecords[index + 1u] = asuint(float4(placement.transmittanceAbove, placement.coverageAbove));
+    ProbeRecords[index + 2u] = asuint(float4(placement.topWeight, placement.roughness, 0.0, 0.0));
+}
+
+LayeredSlab ProbeVolumeSlab() {
+    LayeredSlab slab = DefaultLayeredSlab();
+    slab.state = LayeredStateMeanFreePath;
+    slab.f0 = float3(0.04, 0.04, 0.04);
+    slab.roughness = 0.25;
+    // 두께 1 cm일 때 MFP(cm)다: 1 m로 바꾸면 100, 50, 25 cm이고, 가장 긴 값이 1 m라 부피로만 본다.
+    slab.meanFreePath = float3(1.0, 0.5, 0.25);
+    slab.thickness = 1.0;
+    return slab;
+}
+
+[numthreads(1, 1, 1)]
+void LayeredOperatorProbe(uint3 thread : SV_DispatchThreadID) {
+    // 분기 예측으로 접히지 않게 입력 하나를 상수 버퍼에서 읽는다(1이다).
+    const float one = Probe.parameters.x;
+
+    // 0–1: 수직으로 본 부피 slab, 2–3: 같은 slab을 비스듬히(NoV 0.5) 보고 정반사·fuzz가 빛을 덜어 냄.
+    LayeredSlab volume = ProbeVolumeSlab();
+    PrepareLayeredSlab(volume, false);
+    StoreNode(0u, LayeredSlabNode(volume, one, one, 1.0, 1.0));
+    StoreNode(2u, LayeredSlabNode(volume, 0.5 * one, 0.5 * one, 0.9, 0.8));
+
+    // 4–5: 바닥 slab은 MFP가 있어도 빛을 통과시키지 않는다. 흐린 광택은 거칠기를 섞는다.
+    LayeredSlab bottom = ProbeVolumeSlab();
+    bottom.state |= LayeredStateHaze;
+    bottom.hazeRoughness = 0.75;
+    bottom.hazeWeight = 0.5 * one;
+    PrepareLayeredSlab(bottom, true);
+    StoreNode(4u, LayeredSlabNode(bottom, one, one, 1.0, 1.0));
+
+    // 6–7: 비율 섞기 구간의 가운데(MFP 4 cm + 1/6 m)는 부피가 1/4이다.
+    LayeredSlab blended = ProbeVolumeSlab();
+    const float halfway = 4.0 + 100.0 / 6.0;
+    blended.meanFreePath = float3(halfway, halfway, halfway) * one;
+    blended.thickness = 100.0;
+    PrepareLayeredSlab(blended, false);
+    StoreNode(6u, LayeredSlabNode(blended, one, one, 1.0, 1.0));
+
+    const LayeredNode a = ProbeNode(0.5 * one, float3(0.8, 0.4, 0.0), float3(0.6, 0.2, 1.0), 0.3);
+    const LayeredNode b = ProbeNode(0.25 * one, float3(0.2, 1.0, 0.5), float3(0.4, 0.8, 0.0), 0.1);
+    StoreNode(8u, WeightNode(a, 0.5));
+    StoreNode(10u, VerticalNode(a, b));
+    StoreNode(12u, HorizontalNode(a, b, 0.25));
+    StoreNode(14u, AddNode(a, b));
+    // 넘치는 더하기와 아무것도 덮지 않는 마디다.
+    StoreNode(16u, AddNode(ProbeNode(0.75 * one, a.throughput, a.transmittance, 0.3),
+                           ProbeNode(0.75 * one, b.throughput, b.transmittance, 0.1)));
+    const LayeredNode none = ProbeNode(0.0 * one, a.throughput, a.transmittance, 0.0);
+    StoreNode(18u, VerticalNode(none, none));
+
+    // 20–22: a 아래, 다시 b 아래. 23–25: 거칠기를 따라가지 않음. 26–28: 무게 0.5를 준 뒤 a 아래.
+    LayeredPlacement stacked = BeginLayeredPlacement(one, 0.5);
+    PlaceBelow(stacked, a, true);
+    PlaceBelow(stacked, b, true);
+    StorePlacement(20u, stacked);
+    LayeredPlacement smooth = BeginLayeredPlacement(0.5 * one, 0.5);
+    PlaceBelow(smooth, a, false);
+    StorePlacement(23u, smooth);
+    LayeredPlacement weighted = BeginLayeredPlacement(one, 0.5);
+    PlaceWeight(weighted, 0.5);
+    PlaceBelow(weighted, a, false);
+    StorePlacement(26u, weighted);
+    // 29–31: 묶은 두 층(a 위, b 아래) 아래에 둔 closure는 한 층씩 둔 것과 무게·투과가 같아야 한다.
+    LayeredPlacement grouped = BeginLayeredPlacement(one, 0.5);
+    PlaceBelow(grouped, VerticalNode(b, a), false);
+    StorePlacement(29u, grouped);
+}
