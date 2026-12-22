@@ -12,6 +12,7 @@
 #include <InputActions/InputAction.generated.h>
 #include <InputActions/InputContext.generated.h>
 #include <InputActions/InputKey.h>
+#include <Localization/TextContext.h>
 #include <Object/ObjectRegistry.h>
 #include <TestSupport/Test.h>
 #include <UiCore/NavigationConfig.h>
@@ -153,8 +154,9 @@ bool EntryShows(ObjectRegistry& objects, ObjectHandle entry, StringView name,
         return false;
     }
 
-    TextPersistentView view;
-    return label.Value().Get().Value()->GetText().TryGetPersistentForm(view) && view.source == text;
+    // 수량은 숫자 이력이라 저장 형태가 없다. 화면이 보이는 글자로 비교한다.
+    auto shown = ResolveText(label.Value().Get().Value()->GetText(), TextContextSnapshot::Source());
+    return shown && shown.Value().value.View() == text;
 }
 
 // 항목 item의 수량이다(읽지 못하면 -1).
