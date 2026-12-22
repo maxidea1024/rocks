@@ -44,6 +44,12 @@ public:
             return *arena_;
         }
 
+        // 이 프레임의 lane 번호다(1부터 — EditorPickResult::frame과 같다). 호스트가 picking
+        // 요청을 실은 프레임을 NoteEditorPickFrame에 알릴 때 쓴다.
+        uint64 FrameNumber() const noexcept {
+            return ticket_.FrameNumber();
+        }
+
     private:
         friend class LaneSceneRenderer;
 

@@ -29,6 +29,7 @@
 #include <Renderer/VolumetricCloudShadow.h>
 #include <Renderer/VolumetricFog.h>
 #include <Renderer/LightProfileAtlas.h>
+#include <Renderer/PostChainSettings.h>
 #include <Renderer/PostExposureReadback.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RenderScene.h>
@@ -648,6 +649,17 @@ public:
         return terrainSettings_;
     }
 
+    // 후처리 사슬 설정을 바꾼다(41.6c절 개정 606). 호스트가 프레임마다 준다(RendererLaneScenes::
+    // SetPostChainSettings). RendererGpu가 view마다 사슬 입력에 넣는다. 주지 않으면 CVar 기본값과
+    // 같은 시작 값이다.
+    void SetPostChainSettings(const PostChainSettings& settings) noexcept {
+        postChainSettings_ = settings;
+    }
+
+    const PostChainSettings& GetPostChainSettings() const noexcept {
+        return postChainSettings_;
+    }
+
     // 지형 자료 버퍼(LOD 영역 + 레코드) float4 원소 상한(장치 texelBufferElements — 45.2.9절)을
     // 바꾼다. 다음 ApplyFrame부터 쓴다. 0이면 무시한다.
     void SetMaxTerrainDataElements(uint32 elements) noexcept {
@@ -918,6 +930,7 @@ private:
     uint32 maxAnisotropy_ = 0;
     bool sparseVolumeTexturesEnabled_ = true;
     TerrainRenderSettings terrainSettings_;
+    PostChainSettings postChainSettings_;
     // 지형 자료 버퍼 원소 상한이다(SetMaxTerrainDataElements — 시작 값은 instance index 기본 상한).
     uint32 maxTerrainDataElements_ = DefaultMaxInstanceIndices;
     RenderMaterialTable materials_;

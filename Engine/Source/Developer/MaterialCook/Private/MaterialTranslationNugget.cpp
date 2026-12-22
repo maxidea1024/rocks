@@ -18,7 +18,7 @@ using material::IrValue;
 constexpr uint8 LastSlotKind = static_cast<uint8>(material::MaterialConstantSlotKind::DoubleOffset);
 constexpr uint8 LastFrequency = static_cast<uint8>(material::IrFrequency::Pixel);
 constexpr uint8 LastScalar = static_cast<uint8>(material::IrScalar::Attributes);
-constexpr uint8 LastTextureKind = static_cast<uint8>(material::IrTextureKind::External);
+constexpr uint8 LastTextureKind = static_cast<uint8>(material::LastIrTextureKind);
 constexpr uint8 LastParameterKind = static_cast<uint8>(material::IrParameterKind::DoubleVector);
 constexpr uint8 LastTextureSource = static_cast<uint8>(material::IrTextureSource::Parameter);
 constexpr uint8 LastTextureSampler = static_cast<uint8>(material::IrTextureSampler::SharedClamp);

@@ -25,7 +25,8 @@ namespace rocks::editor {
 // - view id는 등록 슬롯 handle이다. 빈 슬롯을 다시 쓰면 generation이 오른다(새 viewport가 옛 view
 //   history를 물려받지 않는다).
 // - World는 포인터로만 비교하고 역참조하지 않는다(레벨을 닫은 뒤 패널 관찰자가 토큰을 놓기 전에도
-//   안전하다 — 그 사이 장면 프레임은 없다).
+//   안전하다 — 그 사이 장면 프레임은 없다). NotePickFrame만 이번 프레임에 view를 채운 World를
+//   쓴다(같은 프레임 안이라 살아 있다).
 // - 등록마다 레벨 내용 대기가 있다(37.16절 STD236): 로드·업로드가 처음 다 끝난 프레임의 view에
 //   cut을 켜서 노출·시간 이력이 빈 장면을 이어받지 않게 한다(UE는 맵을 동기로 읽어 첫 프레임에
 //   내용이 있다).
@@ -75,6 +76,25 @@ public:
     // (37.14절 2 STD222). 오류: 이번 프레임에 채운 view가 아니면 NotFound, 그 밖은 공급자 오류.
     Result<void> DrawViewElements(const render::ViewDesc& view, SceneViewElements& out) noexcept;
 
+    // view(이번 프레임에 FillViews가 채운 것)의 공급자에 편집 picking 요청을 묻고, 더한 요청의 view
+    // 칸을 view.id로 채운다(Docs/Design/RocksStrata 42.9절 3). 오류: 이번 프레임에 채운 view가
+    // 아니면 NotFound, 그 밖은 공급자 오류(그때 공급자가 더한 요청은 out에서 다시 뺀다).
+    Result<void> CollectPicks(const render::ViewDesc& view,
+                              Array<render::EditorPickRequest>& out) noexcept;
+
+    // picking 결과를 result.view 슬롯의 공급자에 넘긴다(42.9절 3). 슬롯이 비었거나 generation이
+    // 다르면(그 사이 등록이 풀림) 버리고 Debug 한 줄이다.
+    void DeliverPickResult(const render::EditorPickResult& result) noexcept;
+
+    // 결과 하나를 잃었음을 모든 공급자에 알린다(42.9절 3 — 요청 번호를 모른다).
+    void NotifyPickResultLost() noexcept;
+
+    // picking 요청을 실은 scene packet의 lane 프레임 번호를 그 World의 렌더 장면에 알린다(Renderer
+    // 49.8절 6 NoteEditorPickFrame — 결과의 편집 요소 id를 컴포넌트로 되찾는 표). 그 packet의
+    // BuildFrame 뒤, 다음 BuildFrame 전에 부른다. 오류: 이번 프레임에 view를 채운 공급자 가운데 그
+    // 장면이 없으면 NotFound, 그 밖은 NoteEditorPickFrame 오류.
+    Result<void> NotePickFrame(render::RenderSceneId scene, uint64 frame) noexcept;
+
     // world 공급자의 장면 id를 적는다(37.13절 4 — 바뀜 마커가 장면 id로 공급자를 찾는다).
     void NoteScene(const World& world, render::RenderSceneId scene) noexcept;
 
@@ -103,7 +123,7 @@ private:
     friend class SceneViewRegistration;
 
     struct Entry {
-        const World* world = nullptr;
+        World* world = nullptr;
         SceneViewProvider* provider = nullptr;
         // World의 장면 id다(NoteScene — 적기 전에는 빈 값).
         render::RenderSceneId scene{};

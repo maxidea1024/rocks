@@ -104,6 +104,8 @@ StringView LoweringTypeName(IrType type) noexcept {
             return "volumeTexture";
         case IrTextureKind::External:
             return "TextureExternal";
+        case IrTextureKind::SparseVolumeTexture:
+            return "SparseVolumeTexture";
         default:
             return "texture2D";
         }
@@ -435,6 +437,17 @@ const MaterialTextureFacts* LoweringContext::FindTexture(Guid asset) const noexc
     return nullptr;
 }
 
+const MaterialSparseVolumeTextureFacts*
+LoweringContext::FindSparseVolumeTexture(Guid asset) const noexcept {
+    for (const MaterialSparseVolumeTextureFacts& facts : translator_.Input().sparseVolumeTextures) {
+        if (facts.asset == asset) {
+            return &facts;
+        }
+    }
+
+    return nullptr;
+}
+
 const MaterialSourceProvider* LoweringContext::Sources() const noexcept {
     return translator_.Input().sources;
 }
@@ -469,9 +482,10 @@ Result<const MaterialCurveAtlasSnapshot*> LoweringContext::FindCurveAtlas(Guid a
     return Result<const MaterialCurveAtlasSnapshot*>::Success(snapshot);
 }
 
-Result<bool> LoweringContext::UseSampler(IrTextureSource source, Guid id) noexcept {
+Result<bool> LoweringContext::UseSampler(IrTextureSource source, Guid id,
+                                         uint32 samplers) noexcept {
     uint32 count = 0;
-    auto admitted = translator_.ReferenceSampler(static_cast<uint8>(source), id, count);
+    auto admitted = translator_.ReferenceSampler(static_cast<uint8>(source), id, samplers, count);
     if (!admitted || admitted.Value()) {
         return admitted;
     }
