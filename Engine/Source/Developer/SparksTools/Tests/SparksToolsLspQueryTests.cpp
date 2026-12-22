@@ -496,6 +496,65 @@ hover null
 == string
 definition null
 hover null
+== attribute condition
+definition null
+hover 54:9-54:18 markdown
+```sparks
+@net(OwnerOnly)
+```
+
+Replicates only to the connection that owns the object.
+== attribute named argument
+definition null
+hover 54:28-54:31 markdown
+```sparks
+@net(Min:)
+```
+
+The smallest value sent. Written together with 'Max:'.
+== attribute target
+definition null
+hover 55:9-55:15 markdown
+```sparks
+@rpc(Server)
+```
+
+The owning client calls it and the server runs it.
+== attribute validate name
+definition null
+hover 55:27-55:35 markdown
+```sparks
+@rpc(Validate:)
+```
+
+The server runs this check before the body. 'false' means a normal client could never send these arguments, and the caller is disconnected. To refuse a request by a game rule, 'return' from the RPC body instead.
+== attribute validate function
+definition Game/Main.spark 60:7-60:13
+hover 55:37-55:43 markdown
+```sparks
+fn Shop.CanBuy(slot: int): bool
+```
+
+Declared at `Game/Main.spark:61`.
+
+The server runs this check before the body. 'false' means a normal client could never send these arguments, and the caller is disconnected. To refuse a request by a game rule, 'return' from the RPC body instead.
+== attribute number
+definition null
+hover null
+== rpc time
+definition null
+hover 57:12-57:19 markdown
+```sparks
+RpcTime: NetRpcTime
+```
+== rpc time field
+definition Engine.sparkbind.json 719:18-719:24
+hover 57:20-57:24 markdown
+```sparks
+let Rocks.NetRpcTime.Tick: int
+```
+
+Declared in the engine schema at `Engine.sparkbind.json:720`.
 )";
 
 constexpr StringView LspQueryLib = "fn G(): int {\n    return 1;\n}\n";

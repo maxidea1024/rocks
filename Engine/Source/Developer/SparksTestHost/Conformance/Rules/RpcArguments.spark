@@ -22,7 +22,7 @@ open class Good : ScriptableComponent {
     @rpc(Server, Burst: 3, RateLimit: Rate) fn BurstFirst() {
     }
 
-    @rpc(Server, Reliable, RateLimit: 0.5, Burst: 1, Validate: Check) fn All() {
+    @rpc(Server, Reliable, RateLimit: 0.5, Burst: 1, Validate: Check) fn Everything() {
     }
 
     @rpc(Server, Reliable) open fn Use() {

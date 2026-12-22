@@ -481,7 +481,6 @@ count 6 0count | param count: int
 Color 7 4Color | type Color
 CollisionChannel 13 5CollisionChannel | enum Rocks.CollisionChannel
 Component 7 5Component | class Rocks.Component
-Connection 7 5Connection | class Rocks.Connection
 const 14 6const | keyword
 continue 14 6continue | keyword
 == scope prefix (engine type)
@@ -527,12 +526,13 @@ Assets 9 4Assets | Assets
 CVar 9 4CVar | CVar
 CVarRef 7 4CVarRef | type CVarRef<T>
 CVars 9 4CVars | CVars
-Caller 6 4Caller | Caller: Connection
+Caller 6 4Caller | Caller: SessionPlayer?
 Class 7 4Class | type Class<T>
 Clock 7 4Clock | type Clock
 Color 7 4Color | type Color
 Delay 3 4Delay | async fn Delay(float, Clock)
 Format 9 4Format | Format
+FromNetwork 6 4FromNetwork | FromNetwork: bool
 Input 6 4Input | Input: InputSystem
 InputAction 7 4InputAction | type InputAction
 Launch 3 4Launch | fn Launch()
@@ -550,6 +550,7 @@ Random 9 4Random | Random
 Result 7 4Result | type Result<T>
 Rotator 7 4Rotator | type Rotator
 Row 7 4Row | type Row<T>
+RpcTime 6 4RpcTime | RpcTime: NetRpcTime
 Session 6 4Session | Session: PlaySession
 Set 7 4Set | type Set<T>
 Settings 9 4Settings | Settings
@@ -586,7 +587,6 @@ AudioSystem 7 5AudioSystem | class Rocks.AudioSystem
 Character 7 5Character | class Rocks.Character : Rocks.Pawn
 CollisionChannel 13 5CollisionChannel | enum Rocks.CollisionChannel
 Component 7 5Component | class Rocks.Component
-Connection 7 5Connection | class Rocks.Connection
 DataAsset 7 5DataAsset | class Rocks.DataAsset
 Dial 7 5Dial | class Rocks.Dial : Rocks.Gauge
 Error 13 5Error | enum Rocks.Error
@@ -597,12 +597,14 @@ InputSystem 7 5InputSystem | class Rocks.InputSystem
 Interactable 8 5Interactable | interface Rocks.Interactable
 LevelScript 7 5LevelScript | class Rocks.LevelScript : Rocks.Actor
 LoopHandle 7 5LoopHandle | class Rocks.LoopHandle : Rocks.HandleBase
+NetRpcTime 22 5NetRpcTime | struct Rocks.NetRpcTime
 Pawn 7 5Pawn | class Rocks.Pawn : Rocks.Actor
 PlaySession 7 5PlaySession | class Rocks.PlaySession
 Pressable 8 5Pressable | interface Rocks.Pressable : Rocks.Interactable
 PrimitiveComponent 7 5PrimitiveComponent | class Rocks.PrimitiveComponent : Rocks.SceneComponent
 SceneComponent 7 5SceneComponent | class Rocks.SceneComponent : Rocks.Component
 ScriptableComponent 7 5ScriptableComponent | class Rocks.ScriptableComponent : Rocks.Component
+SessionPlayer 7 5SessionPlayer | class Rocks.SessionPlayer
 SoundAsset 7 5SoundAsset | class Rocks.SoundAsset
 SpawnParams 22 5SpawnParams | struct Rocks.SpawnParams
 SphereComponent 7 5SphereComponent | class Rocks.SphereComponent : Rocks.PrimitiveComponent
@@ -677,7 +679,6 @@ count 6 0count | param count: int
 Color 7 4Color | type Color
 CollisionChannel 13 5CollisionChannel | enum Rocks.CollisionChannel
 Component 7 5Component | class Rocks.Component
-Connection 7 5Connection | class Rocks.Connection
 const 14 6const | keyword
 continue 14 6continue | keyword
 == string inside an interpolation
@@ -926,6 +927,106 @@ override 14 6override | keyword
 == core: prelude Cl
 Clock 7 4Clock | type Clock
 class 14 6class | keyword
+== net arguments
+Group: 10 1Group: | Replicates only to connections that are in this group of the object.
+InitialOnly 20 1InitialOnly | Sent once when the object is created; later changes are not sent.
+Max: 10 1Max: | The largest value sent. Written together with 'Min:'.
+MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A longer value is not sent.
+Min: 10 1Min: | The smallest value sent. Written together with 'Max:'.
+OwnerOnly 20 1OwnerOnly | Replicates only to the connection that owns the object.
+Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+Predicted 20 1Predicted | The controlling client writes it ahead of the server in 'NetStep' and is corrected later.
+SkipOwner 20 1SkipOwner | Replicates to every connection except the owner.
+== net arguments after a condition
+Group: 10 1Group: | Replicates only to connections that are in this group of the object.
+Max: 10 1Max: | The largest value sent. Written together with 'Min:'.
+MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A longer value is not sent.
+Min: 10 1Min: | The smallest value sent. Written together with 'Max:'.
+Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+Predicted 20 1Predicted | The controlling client writes it ahead of the server in 'NetStep' and is corrected later.
+== net arguments after SkipOwner
+Group: 10 1Group: | Replicates only to connections that are in this group of the object.
+Max: 10 1Max: | The largest value sent. Written together with 'Min:'.
+MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A longer value is not sent.
+Min: 10 1Min: | The smallest value sent. Written together with 'Max:'.
+Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+== net arguments after a name
+Group: 10 1Group: | Replicates only to connections that are in this group of the object.
+Max: 10 1Max: | The largest value sent. Written together with 'Min:'.
+MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A longer value is not sent.
+Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+== net argument prefix
+Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+Predicted 20 1Predicted | The controlling client writes it ahead of the server in 'NetStep' and is corrected later.
+== net arguments, unclosed
+OwnerOnly 20 1OwnerOnly | Replicates only to the connection that owns the object.
+== net argument value
+Limit 21 2Limit | const Limit: int
+== rpc arguments
+AllClients 20 1AllClients | The server calls it and every client that has the object runs it.
+OwnerClient 20 1OwnerClient | The server calls it and the owning client runs it.
+Server 20 1Server | The owning client calls it and the server runs it.
+== rpc arguments after Server
+Burst: 10 1Burst: | Calls allowed at once. When omitted it is twice 'RateLimit:', rounded up.
+RateLimit: 10 1RateLimit: | Calls allowed per second for each connection. Extra calls are dropped.
+Reliable 20 1Reliable | Always arrives, in the order of the calls on the same actor.
+Unreliable 20 1Unreliable | May be lost or arrive out of order. This is the default.
+Validate: 10 1Validate: | The server runs this check before the body. 'false' means a normal client could never send these arguments, and the caller is disconnected. To refuse a request by a game rule, 'return' from the RPC body instead.
+== rpc arguments after AllClients
+Reliable 20 1Reliable | Always arrives, in the order of the calls on the same actor.
+SkipOwner 20 1SkipOwner | Not sent to the connection that owns the object.
+Unreliable 20 1Unreliable | May be lost or arrive out of order. This is the default.
+== rpc arguments after a reliability
+Burst: 10 1Burst: | Calls allowed at once. When omitted it is twice 'RateLimit:', rounded up.
+RateLimit: 10 1RateLimit: | Calls allowed per second for each connection. Extra calls are dropped.
+Validate: 10 1Validate: | The server runs this check before the body. 'false' means a normal client could never send these arguments, and the caller is disconnected. To refuse a request by a game rule, 'return' from the RPC body instead.
+== rpc named arguments once
+Burst: 10 1Burst: | Calls allowed at once. When omitted it is twice 'RateLimit:', rounded up.
+Validate: 10 1Validate: | The server runs this check before the body. 'false' means a normal client could never send these arguments, and the caller is disconnected. To refuse a request by a game rule, 'return' from the RPC body instead.
+== rpc validate function
+Can 2 1Can | fn Door.Can(): bool
+== net arguments after Predicted
+Max: 10 1Max: | The largest value sent. Written together with 'Min:'.
+MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A longer value is not sent.
+Min: 10 1Min: | The smallest value sent. Written together with 'Max:'.
+Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+== net argument between others
+Group: 10 1Group: | Replicates only to connections that are in this group of the object.
+InitialOnly 20 1InitialOnly | Sent once when the object is created; later changes are not sent.
+MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A longer value is not sent.
+OwnerOnly 20 1OwnerOnly | Replicates only to the connection that owns the object.
+Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+Predicted 20 1Predicted | The controlling client writes it ahead of the server in 'NetStep' and is corrected later.
+SkipOwner 20 1SkipOwner | Replicates to every connection except the owner.
+== edit arguments
+Max: 10 1Max: | The largest value the editor accepts.
+Min: 10 1Min: | The smallest value the editor accepts.
+== tick arguments
+Interval: 10 1Interval: | Seconds between runs.
+Phase: 10 1Phase: | When in the frame it runs: 'PrePhysics', 'PostPhysics' or 'PreRender'.
+Priority: 10 1Priority: | A smaller number runs earlier in the same phase.
+== formerly has no word list
+Limit 21 2Limit | const Limit: int
+== net arguments, no member after
+Group: 10 1Group: | Replicates only to connections that are in this group of the object.
+Max: 10 1Max: | The largest value sent. Written together with 'Min:'.
+MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A longer value is not sent.
+Min: 10 1Min: | The smallest value sent. Written together with 'Max:'.
+Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+Predicted 20 1Predicted | The controlling client writes it ahead of the server in 'NetStep' and is corrected later.
+== rpc validate function, no member after
+Can 2 1Can | fn Tail.Can(): bool
+== context name RpcTime
+RpcTime 6 4RpcTime | RpcTime: NetRpcTime
+== core: net arguments
+Group: 10 1Group: | Replicates only to connections that are in this group of the object.
+InitialOnly 20 1InitialOnly | Sent once when the object is created; later changes are not sent.
+Max: 10 1Max: | The largest value sent. Written together with 'Min:'.
+MaxCount: 10 1MaxCount: | The most string bytes or container elements sent. A longer value is not sent.
+Min: 10 1Min: | The smallest value sent. Written together with 'Max:'.
+OwnerOnly 20 1OwnerOnly | Replicates only to the connection that owns the object.
+Precision: 10 1Precision: | The step to which float and vector values are rounded when sent.
+SkipOwner 20 1SkipOwner | Replicates to every connection except the owner.
 )";
 
 } // namespace
