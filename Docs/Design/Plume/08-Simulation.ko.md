@@ -129,3 +129,8 @@ GPU 경로는 Renderer의 compute·간접 dispatch·async compute 규칙을 따�
 - TraceSystem 채널 `Plume`: 시스템별 게임 스레드 시간·worker 시간·GPU 시간·입자 수·메모리. UE NiagaraInsights 대응.
 - 통계 CVar `plume.Stats` 화면 표시, 디버그 HUD(18.6절)와 같은 원천.
 - 메모리 보고: 시스템별 데이터셋·포트·GPU 버퍼 byte(UE `NiagaraSystemMemReport`).
+
+## 8.14 PU5 세부
+
+- [8.14 PU5 세부 단계](08-Simulation/08.14-Pu5Plan.ko.md)
+- [8.15 시스템 단계 인스턴스 매개변수 데이터셋(PU5a)](08-Simulation/08.15-Pu5aInstanceParameters.ko.md)
