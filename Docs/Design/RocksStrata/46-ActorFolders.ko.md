@@ -4,7 +4,7 @@
 
 ## 46. Actor 폴더(PA7c 상세 설계)
 
-[24장](24-LevelOutliner.ko.md) 24.7절과 [36장](36-PlacementAndMenus/README.ko.md) PA7c의 기준이다. Outliner에서 폴더를 만들고, 이름을 바꾸고, Actor와 폴더를 끌어 넣는다. 상태: 개정 3(2026-12-23 — PA7c2·PA7c3 구현 결정). 개정 1(2026-12-22 — 초안, 사용자 요청 "아웃라이너에 폴더 추가하는 기능도 없군"). 구현은 UD2(44장 — 눈 열) 뒤다.
+[24장](24-LevelOutliner.ko.md) 24.7절과 [36장](36-PlacementAndMenus/README.ko.md) PA7c의 기준이다. Outliner에서 폴더를 만들고, 이름을 바꾸고, Actor와 폴더를 끌어 넣는다. 상태: 개정 5(2026-12-23 — 개정 4: PA7c4 구현 결정, 개정 5: PA7c4 리뷰 반영). 개정 1(2026-12-22 — 초안, 사용자 요청 "아웃라이너에 폴더 추가하는 기능도 없군"). 구현은 UD2(44장 — 눈 열) 뒤다.
 
 ### 46.1 확인한 UE 5.8 사실
 
@@ -100,7 +100,7 @@ EditorBackend `WorldEditing/ActorFolders.h`의 `ActorFolders`가 한다. `EditCo
 - Move To의 폴더 목록은 전체 경로("Props/Small")를 보이고 경로로 찾는다. 옮기는 폴더와 그 하위 폴더는 빼고, 이미 모두 맨 위면 Root를 끈다. 같은 이름의 폴더가 있는 곳으로 옮기면 번호를 올린다(Root와 목록이 같다). 끌어 놓기는 UE처럼 거부한다.
 - 부모와 함께 고른 자손(부착·하위 폴더)은 판정과 옮기기 모두에서 뺀다. 둘이 같은 `ActorFolderSources`를 쓴다. 폴더와 그 안의 Actor를 함께 골라 옮기면 Actor는 폴더에서 나온다(UE와 같다).
 - Create Folder와 Move To의 Actor는 문서 선택에서 얻는다. 접힌 부모 아래라 행이 없는 Actor도 함께 옮긴다.
-- 폴더와 World 줄의 고름은 문서에서 고른 Actor가 밖에서 바뀔 때만 풀린다. 다시 만들기, 검색, 접기로는 풀리지 않는다.
+- 폴더와 World 줄의 고름은 문서에서 고른 Actor가 밖에서 바뀔 때만 풀린다. 다시 만들기, 검색, 접기로는 풀리지 않는다. 행이 없는 동안은 본체가 키를 기억했다가 다시 보이면 고른다. 레벨을 바꾸면 잊는다.
 - 새 폴더는 펼친 상태로 시작한다(UE와 같다).
 - 폴더 눈은 폴더에 바로 든 Actor(하위 폴더 포함)만 센다. 숨긴 부모에 붙은 보이는 자식은 세지 않는다(UE `FSceneOutlinerVisibilityCache`와 같다).
 - 끄는 것을 접힌 폴더 위에 0.7초 두면 펼친다.
@@ -121,7 +121,7 @@ EditorBackend `WorldEditing/ActorFolders.h`의 `ActorFolders`가 한다. `EditCo
 - 문맥 메뉴의 맨 끝에 "Current Folder" 묶음을 둔다. "Make Current Folder"는 폴더 하나를 골랐을 때만 나온다.
 - 설정 단추는 Create Folder 오른쪽에 있다. Expand All, Collapse All, Hide Empty Folders를 둔다.
 - 빈 폴더는 하위 폴더까지 Actor가 하나도 없는 폴더다. 방금 만든 폴더 하나는 비어 있어도 보인다. 설정을 바꾸거나 레벨을 바꾸면 이 예외가 끝난다.
-- 설정은 `OutlinerUserSettings`(Editor branch의 Outliner 절)에 저장한다.
+- 설정은 `OutlinerUserSettings`(Editor branch의 Outliner 절)에 저장한다. 저장하지 못해도 이번 실행에는 적용한다. 까닭은 로그에 남는다.
 
 ### 46.7 시험
 
