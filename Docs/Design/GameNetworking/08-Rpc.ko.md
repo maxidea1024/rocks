@@ -1,0 +1,119 @@
+# 8. RPC
+
+[표지](README.ko.md)
+
+복제 객체의 함수를 상대 쪽에서 실행시키는 호출이다. 상태로 표현할 수 있는 것은 상태로 보낸다(늦게 들어온 연결도 받는다). RPC는 일회성 사건과 요청에 쓴다.
+
+## 8.1 선언
+
+```cpp
+ROCKS_FUNCTION(Rpc = Server, Reliable, NetRateLimit = "10/s")
+void RequestOpen(bool open) noexcept;           // 본문: 서버에서 실행된다
+ROCKS_RPC_SENDER(SendRequestOpen, RequestOpen)  // 보내는 함수의 선언. 본문은 생성 코드다
+
+ROCKS_FUNCTION(Rpc = AllClients, Unreliable, SkipOwner)
+void PlayOpenEffect(Vector location) noexcept;  // 본문: 클라이언트에서 실행된다
+ROCKS_RPC_SENDER(SendPlayOpenEffect, PlayOpenEffect)
+```
+
+- RPC 함수마다 보내는 함수 `Send<이름>(인자…)`를 둔다. `ROCKS_RPC_SENDER(보내는 이름, RPC 이름)`으로 선언하고 본문은 메타 컴파일러가 만든다(생성 멤버를 매크로로 드러내 선언하는 것은 `ROCKS_SETTER`와 같은 규칙이다 — 변경 통지 CN-D13). 게임 코드는 `SendRequestOpen(true)`를 부른다. 선언한 함수 자체를 직접 부르면 그 자리에서 본문이 도는 보통의 C++ 호출이다(네트워크를 타지 않는다).
+- `Send<이름>`의 동작은 부른 쪽에 따라 정해진다(8.2절). 이미 실행 쪽이면 본문을 바로 부른다.
+- Sparks는 `@rpc(Server, Reliable) fn …`으로 선언하고 `Server.`·`AllClients.`·`OwnerClient.` 접두로 부른다(Sparks 14장). 뜻이 같고 실행부(`ScriptNet`)가 같은 RPC 표를 쓴다.
+- 인자는 복제 필드와 같은 직렬화기를 쓴다. 인자마다 `NetRange`·`NetPrecision`·`NetMaxCount`를 줄 수 있다. 매개변수에 지정자를 다는 기구는 함수 리플렉션에 아직 없어 개정을 요청한다(문법은 그 문서가 정한다 — 11.5절). 반환값은 `void`만 된다.
+- RPC는 schema의 RPC 표에 든다(6.2절). 번호는 타입 안의 선언 순서이고 schema 해시에 포함된다.
+- 지정자(`Rpc`·`Reliable`·`Unreliable`·`SkipOwner`·`NetRateLimit`·`Validate`)는 함수 리플렉션 FD12의 이름 공간에 더한다. FD12가 네트워크 단계 몫으로 예약해 둔 `Server`·`Client`·`NetMulticast`는 쓰지 않고 `Rpc = …` 하나로 바꾼다(11.5절).
+
+## 8.2 방향
+
+| `Rpc =` | 부르는 쪽 | 실행되는 곳 | 조건 | UE 대응 |
+| --- | --- | --- | --- | --- |
+| `Server` | 그 객체를 소유한 클라이언트 | 서버 | 부른 연결이 객체의 소유 연결이어야 한다 | `Server` |
+| `OwnerClient` | 서버 | 객체의 소유 연결 | 소유 연결이 없으면 실행되지 않는다 | `Client` |
+| `AllClients` | 서버 | 그 객체가 범위에 든 모든 연결 | `SkipOwner`면 소유 연결 제외 | `NetMulticast` |
+
+`Send<이름>`을 부른 쪽별 동작:
+
+| RPC | 서버에서 부름 | 소유 클라이언트에서 부름 | 다른 클라이언트에서 부름 |
+| --- | --- | --- | --- |
+| `Server` | 본문을 바로 실행 | 서버로 보냄 | 버림(개발 빌드 경고, `net.rpc.dropped.not_owner`) |
+| `OwnerClient` | 소유 연결로 보냄 | 본문을 바로 실행 | 버림(경고) |
+| `AllClients` | 범위에 든 연결로 보냄 | 버림(경고) | 버림(경고) |
+
+- 서버 쪽 검사: `Server` RPC를 받으면 보낸 연결이 그 객체의 소유 연결인지 본다. 아니면 버린다. 다만 클라이언트가 보낸 뒤에 서버에서 일어난 일과 엇갈린 것은 위반이 아니다: 대상이 없거나 generation이 다른 경우(파괴, slot 재사용)와 소유가 최근 `net.rpc.owner_grace`(기본 1 s) 안에 바뀐 경우는 세기만 한다(`net.rpc.dropped.no_object`·`not_owner`). 그 밖의 소유 불일치는 위반으로 센다(2.8절 — 정상 클라이언트는 보내지 않는다).
+- 단독 실행(`NetHost` 없음)에서는 모든 `Send<이름>`이 본문을 바로 부른다. `AllClients`도 한 번 실행된다.
+- 플레이어 호스팅의 서버 World에는 로컬 플레이어가 없다(2.7절). `AllClients`가 서버 World에서 실행되는 일은 없다.
+- **`AllClients`의 대상은 그 순간 범위에 든 연결이다.** 범위 밖 연결과 나중에 들어온 연결은 받지 않는다. 그런 연결도 알아야 하는 것은 상태 필드로 둔다. FishNet의 "마지막 호출 보관"(BufferLast) 같은 선택지는 두지 않는다 — 상태가 그 일을 한다.
+
+## 8.3 전달
+
+| 종류 | 보장 | 실리는 곳 |
+| --- | --- | --- |
+| `Reliable` | 도착한다. 같은 루트 객체(와 그 subobject)의 신뢰 RPC끼리는 부른 순서대로 실행된다. 객체의 생성보다 앞서 실행되지 않는다 | 한 패킷에 들면 객체 레코드의 `rpc` 항목(서버 → 클라)이나 `Rpc` frame(클라 → 서버). 크면 본문이 제어 흐름 메시지로 간다. 손실되면 다시 실린다 |
+| `Unreliable` | 없다. 손실·예산 부족이면 버려진다 | 같은 자리(한 패킷에 드는 것만). `net.rpc.unreliable_life`(기본 2 tick) 안에 실리지 못하면 버린다 |
+
+- 서버 → 클라이언트: RPC는 `State` frame의 객체 레코드 뒤에 붙는다(7.9절 `rpc`). RPC가 걸린 객체는 신뢰·비신뢰 모두 보낼 것 목록에 든다. 신뢰 RPC는 우선순위에서 `staleness`를 최대로 치고, 비신뢰 RPC는 그 패스에 송신 주기 단계를 적용하지 않게 한다(2·4 패스 단계의 연결에서 수명 안에 차례가 오지 않는 일이 없게). 그 객체에 상태 변경이 없으면 RPC만 든 레코드가 된다. 예산이 모자라 수명을 넘긴 비신뢰 RPC는 버린다(`net.rpc.dropped.unreliable_expired`).
+- 클라이언트 → 서버: `Rpc` frame(3.5절) = 월드 번호, RPC 수, RPC마다 `(객체 index + generation, subobject 번호, RPC 번호, flag, [객체 흐름 순번], 인자 byte 길이, 인자)`. 인자 길이가 있으므로 서버는 대상을 모르는 RPC 하나만 건너뛰고 같은 패킷의 나머지(다른 RPC, `Input`, `Ack`)를 그대로 처리한다. 패킷이 ACK되므로 버린 신뢰 RPC가 다시 오지 않는다.
+- 신뢰 RPC의 순서 단위가 객체인 이유: 연결 전체를 한 줄로 세우면 패킷 하나의 손실이 무관한 객체의 RPC까지 막는다. 서로 다른 객체의 신뢰 RPC 사이에는 순서 보장이 없다. 순서가 필요한 호출은 같은 객체(예: PlayerController)에 둔다. UE와 같은 보장이다.
+- 객체가 한 연결에서 "생성 전송 중"이면 그 연결로 가는 신뢰 RPC는 생성 레코드 뒤에 붙어 함께 간다. 객체가 그 연결의 범위에 없으면 `AllClients`는 그 연결에 보내지 않는다. 객체가 범위를 벗어나거나 파괴되면 그 연결에 아직 확정되지 않은 RPC는 버린다(파괴 레코드가 우선한다). 단, 파괴 직전에 부른 신뢰 RPC는 파괴 레코드보다 먼저 실리도록 한 번 시도한다(같은 패킷에 RPC → 파괴 순서로).
+- 객체 흐름의 대기 상한: 객체·연결당 미확정 신뢰 RPC 32개(받는 쪽 창과 같다 — 3.6절) 또는 16 KiB. 넘으면 그 연결을 `ReliableOverflow`로 닫는다(대개 매 tick 신뢰 RPC를 부르는 설계 실수다. 개발 빌드는 상한의 절반에서 RPC 이름과 함께 경고한다). 멈춤 상태 객체(6.6절)의 흐름 순번은 유지된다.
+- 큰 인자: 한 패킷에 들지 않는 신뢰 RPC(상한 `net.rpc.max_large_bytes`, 기본 16 KiB)는 객체 흐름 순번을 받고 본문은 제어 흐름 메시지로 간다(조각·재전송은 제어 흐름이 한다 — 3.6절). 받는 쪽은 본문이 도착할 때까지 그 객체 흐름의 뒤 순번을 붙잡아 둔다. 예산에서는 제어 흐름 몫으로 센다(7.7절). 비신뢰 RPC는 한 패킷에 들어가야 한다(3.7절).
+
+## 8.4 실행 시점과 문맥
+
+- 서버: 받은 RPC는 `NetReceive`에서 검증한 뒤 대기열에 넣고, 다음 고정 스텝의 `NetStepBegin`에서 받은 순서대로 실행한다(2.6절). **pause 중에는 고정 스텝이 돌지 않으므로 `NetReceive` 끝에서 실행한다**(`net.rpc.paused_executed`). pause를 푸는 요청, 치트, 운영 명령이 pause 중에도 실행돼야 하고 대기열이 차서 연결이 끊기지 않아야 한다. 이때 문맥의 `serverTick`은 멈춘 tick이다.
+- 클라이언트: `State` frame 적용이 끝난 뒤(7.11절 3단계) 그 frame에 실린 순서대로 실행한다. 같은 frame에 실린 그 객체의 상태 변경과 `OnReplicated`가 먼저다.
+- 실행 중 문맥 `NetRpcContext::Current()`:
+
+| 항목 | 뜻 |
+| --- | --- |
+| `caller` | 보낸 연결(서버에서만). Sparks의 `Caller` |
+| `clientTick`·`clientTickFraction` | 보낸 쪽이 그 호출을 했을 때의 tick 시각 |
+| `viewTime` | 보낸 클라이언트가 그때 화면에 보던 관찰 객체의 보간 시각(tick + 비율). 되감기 판정에 쓴다(9.10절) |
+| `serverTick` | 서버가 받은 tick |
+
+- `viewTime`과 `clientTick`은 클라이언트가 주장한 값이다. 서버는 허용 범위로 자른 뒤 넘긴다(9.10절).
+
+## 8.5 검증과 빈도 제한
+
+서버가 `Server` RPC를 받았을 때의 순서:
+
+1. 객체가 있고 보낸 연결이 소유자인가(8.2절).
+2. 인자가 선언한 범위 안인가(직렬화기가 읽으면서 검사한다. 범위 밖 bit 패턴은 위반).
+3. 빈도 제한을 넘지 않았나.
+4. `Validate = 함수`가 있으면 그 함수(같은 인자, `bool` 반환)를 부른다. 거짓이면 `RpcValidationFailed`로 연결을 닫는다(UE `WithValidation`과 같은 처리 — 정상 클라이언트가 보낼 수 없는 값일 때만 거짓을 돌려준다. 게임 규칙상 거절은 본문에서 무시한다).
+5. 대기열에 넣는다.
+
+빈도 제한:
+
+- RPC마다 token bucket(`NetRateLimit = "초당/burst"`). 지정하지 않으면 방향 기본값이다: `Server` RPC는 `net.rpc.default_rate`(기본 초당 60, burst 120).
+- 연결마다 전체 한도: 초당 RPC 수 `net.rpc.max_per_second`(기본 240), 초당 인자 byte `net.rpc.max_bytes_per_second`(기본 8 KiB — 클라이언트 송신 상한 16,000 byte/s 안에 든다).
+- 넘친 호출은 버리고 센다(`net.rpc.dropped.rate`, RPC 이름별은 상세 통계). 한도의 `net.rpc.flood_factor`(기본 4)배를 1 s 넘게 지속하면 `RpcFlood`로 닫는다.
+- 클라이언트 쪽에도 같은 bucket을 둬서 정상 클라이언트는 한도를 넘는 호출을 보내기 전에 버리고 개발 빌드에서 경고한다(서버에서 끊기기 전에 개발자가 안다).
+
+서버 → 클라이언트 방향은 신뢰하는 쪽이므로 검증하지 않는다. 형식 오류만 위반으로 센다.
+
+## 8.6 빌드별 코드 제거
+
+- **Sparks.** 컴파일러가 대상 빌드에 따라 본문을 뺀다: 클라이언트 전용 쿠킹(`ROCKS_WITH_SERVER_CODE=0` 구성)에서는 `Server` RPC의 본문과 권한 구역(`if HasAuthority` 블록으로 분석된 구역 — Sparks 14장의 권한 구역 분석)을, 서버 쿠킹에서는 `OwnerClient`·`AllClients` RPC의 본문을 뺀다. 호출 stub과 RPC 표는 남는다(번호가 같아야 한다). 뺀 본문만 참조하던 함수·상수도 도달 불가로 지운다.
+- **C++.** 자동으로 빼지 않는다. 서버 전용 구현은 `#if ROCKS_WITH_SERVER_CODE`, 클라이언트 전용 구현은 `#if ROCKS_WITH_CLIENT_CODE` 안에 둔다. 메타 컴파일러는 RPC 본문이 가드 밖에 있어도 오류로 보지 않는다(플레이어 호스팅을 쓰는 게임은 양쪽 다 필요하다).
+- 목적은 클라이언트 실행 파일에 서버 로직(판정식, 드롭 표)이 실리지 않게 하는 것이다. schema 해시는 본문과 무관하므로 양쪽 빌드가 서로 붙는다.
+
+## 8.7 엔진이 쓰는 RPC
+
+| 쓰임 | 내용 |
+| --- | --- |
+| 치트 함수 전달 | `ROCKS_FUNCTION(Cheat, Authority)` 함수를 클라이언트 콘솔에서 부르면 PlayerController의 내장 `Server` RPC `ExecCheat(함수 토큰, 인자 텍스트)`로 간다. 서버는 그 연결의 `Developer`·`Admin` flag(5.4절)와 치트 허용 설정을 확인한 뒤 실행한다(CVar 24장이 예고한 경로). 실행한 계정·연결·문구를 `LogNetAudit`에 남긴다(10.5절) |
+| CVar의 네트워크 역할 | `NetHost`가 세션 상태가 바뀔 때 `ConfigContext::SetNetworkRole`을 부른다(CVar 13.2절이 넷 모듈 몫으로 둔 지점): 서버 host 시작 → `Server`, 클라이언트 접속 완료 → `Client`, 종료 → `Standalone`. 한 프로세스에 서버와 클라이언트 host가 함께 있는 구성(2.7절)은 문맥의 역할이 GameInstance마다 있어야 한다(11.5절) |
+| 권한 이벤트 | 이벤트 리플렉션의 권한 전용 발행은 `HasAuthority()` 검사다. 클라이언트로 알려야 하는 이벤트는 게임이 `AllClients` RPC나 상태 필드로 싣는다. 이벤트 자체를 자동으로 복제하지 않는다 |
+| 서버 콘솔 명령 | `net.server.exec <명령>`: `Admin` 연결이 서버 콘솔 명령을 실행한다. 내장 `Server` RPC이고 결과 문구는 `OwnerClient` RPC로 돌아온다. `LogNetAudit`에 남긴다 |
+| 디버그 요청 | 10장의 서버 쪽 질의(`net.why`, 객체 조회)를 클라이언트에서 부를 때 쓰는 개발 빌드 전용 RPC |
+
+## 8.8 Sparks 14장 개정 요청 요약
+
+- 조건: `@net(OwnerOnly)`에 더해 `SkipOwner`·`InitialOnly`·`Group(이름)`(6.10절).
+- `@rpc`의 `SkipOwner`, `RateLimit(초당, burst)`, `Validate(fn)`.
+- 신뢰 RPC의 순서 보장은 "같은 루트 객체 안"임을 명시(8.3절).
+- 문맥 이름 `Caller`에 더해 `RpcTime`(8.4절의 tick 시각).
+- 빌드별 본문 제거(8.6절)와 그 진단: 제거된 구역에서만 쓰는 import는 경고하지 않는다.
+- `@deterministic`과 예측 실행 문맥의 연결(9.6절).
+- `@net` 표준 타입: `NetArray`·`NetList`·`NetMap`·`NetSet`·`NetTimer`·`NetStopwatch`(6.12절).

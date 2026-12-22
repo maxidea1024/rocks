@@ -100,10 +100,11 @@ Sparks 코드는 엔진의 정해진 지점에서 실행되며 이 실행 묶음
 
 | 순서 | 엔진 World 지점 | 스크립트 단계 |
 |---|---|---|
-| 1 | 시계 갱신 뒤, 프레임 시작 처리 앞 | **입력 batch**: 엔진 `PumpEvents`가 모은 입력 action phase 이벤트와 스크립트 단계 밖에서 생긴 이벤트(복제 수신·lane 간 전달·native 쓰기·native 발행)를 FIFO로 전달 |
+| 0 | 네트워크 수신(EI7 — 세션이 있을 때만) | **네트워크 수신**: 받은 값의 `Changed` → 붙어 온 RPC 본문(§14.3). 서버는 pause 중에 받은 RPC 본문. 복제 spawn의 Awake·Enable도 여기서 실행된다. 이어서 예측 객체의 보정 재실행(`NetReconcile` — §14.6) |
+| 1 | 시계 갱신 뒤, 프레임 시작 처리 앞 | **입력 batch**: 엔진 `PumpEvents`가 모은 입력 action phase 이벤트와 스크립트 단계 밖에서 생긴 이벤트(lane 간 전달·native 쓰기·native 발행)를 FIFO로 전달 |
 | 2 | 프레임 시작 처리(`OnStart`) | **Start**: 이번 프레임에 시작하는 `on Start` |
 | 3 | PrePhysics | **Tick** |
-| 4 | Physics × n(고정 step마다) | **고정 재개(NextFixedTick) → FixedTick → 고정 물리** |
+| 4 | Physics × n(고정 step마다) | **받은 서버 RPC 본문(EI7, 서버) → 고정 재개(NextFixedTick) → FixedTick → 고정 물리**. 예측 객체의 `NetStep`은 FixedTick 자리다(§14.6) |
 | 5 | PostPhysics | **물리 이벤트 batch** → **재개**(NextTick·Delay·로드 완료·worker 완료) |
 | 6 | LateUpdate | **LateTick** |
 | 7 | PreRender 뒤 프레임 끝 정리 | 적용된 파괴의 Disable·Destroy·Detach(§4.3), reload 경계(§12.4) |
@@ -119,7 +120,7 @@ Sparks 코드는 엔진의 정해진 지점에서 실행되며 이 실행 묶음
 - **순회 밖의 native 발행:** 전달 순회가 끝난 뒤(활성 전환·파괴 적용 중 포함) 또는 스크립트 단계 밖에서 생긴 native 발행의 Sparks 항목은 다음 스크립트 단계로 이월하며(새 루트, 깊이 1) 아래 재검증을 거친다. native 발행 항목은 엔진발 항목이라 따로 상한을 두고, 넘치면 새 항목을 버리고 넘친 수를 집계해 원인을 로그로 남긴다(조각의 `BudgetExceeded`가 아니고 스크립트 발행 큐 상한에도 세지 않는다 — 스크립트가 C++ 발행 수를 정하지 않는다. 인자가 다른 항목은 합칠 수 없어 합치지 않는다 — ScriptRuntime 13장 d1-D5).
 - **이월 항목의 재검증:** 이월 항목과 스크립트 단계 밖에서 생긴 이벤트는 전달 직전에 인자 객체의 generation을 재검증한다. `?` 없는 객체 인자가 파괴되었으면 그 항목을 폐기하고 위치별로 보고하며(fault 아님), `T?` 인자는 null로 전달한다.
 - 파괴는 전달이 끝난 뒤 적용하므로 같은 단계 안에서 이벤트 인자로 전달된 객체는 전달 시점에 유효하다. Disable·Destroy 문맥의 `emit`은 컴파일 오류이며, 적용 중 추가로 생긴 비활성화·파괴는 같은 적용 루프 끝에 요청 순서로 처리한다(64회 상한).
-- **일시 정지:** 게임이 일시 정지된 동안에는 입력 batch와 재개 단계(UI 시계 대기만)만 실행하고 Start·Tick 계열·고정 단계는 실행하지 않는다. UI 연출은 `Delay(0.0, Clock.UI)` 반복으로 한다.
+- **일시 정지:** 게임이 일시 정지된 동안에는 네트워크 수신 단계(EI7), 입력 batch, 재개 단계(UI 시계 대기만)만 실행하고 Start·Tick 계열·고정 단계는 실행하지 않는다. UI 연출은 `Delay(0.0, Clock.UI)` 반복으로 한다.
 
 ### 5.5 연결의 저장과 해제
 

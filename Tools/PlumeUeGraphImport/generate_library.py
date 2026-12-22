@@ -49,6 +49,9 @@ HELPER_HEADER = "helper function, converted from the UE graph"
 EMITTER_STATE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.24-EmitterState.ko.md PU4f5c"
 EMITTER_STATE_FUNCTION_HEADER = "emitter execution state function, converted from the UE graph"
 EMITTER_STATE_HEADER = "emitter life cycle module, converted from the UE graph"
+SYSTEM_STATE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.25-SystemState.ko.md PU4f5d"
+SYSTEM_STATE_FUNCTION_HEADER = "system execution state function, converted from the UE graph"
+SYSTEM_STATE_HEADER = "system life cycle module, converted from the UE graph"
 # UE FNiagaraModuleDependency 기본 OnlyEvaluateInScriptUsage(Spawn·Update·Event·SimulationStage bit 1–4)다.
 ALL_DEPENDENCY_USAGES = 30
 PROJECT_FILE = '{\n  "fileVersion": 1,\n  "engineVersion": "0.1",\n  "plugins": []\n}\n'
@@ -65,6 +68,11 @@ SCRIPTS = [
      "category": "Emitter",
      "description": "Changes the Execution State of an emitter and checks for invalid state changes.",
      "doc": EMITTER_STATE_DOC, "header": EMITTER_STATE_FUNCTION_HEADER},
+    # 시스템 상태 함수(06.12.25 PU4f5d) — System State가 부른다(mask 3075는 UE 값 그대로).
+    {"path": "Functions/System/SystemChangeState", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 3075,
+     "category": "System",
+     "description": "Changes the Execution State of a system and checks for invalid state changes.",
+     "doc": SYSTEM_STATE_DOC, "header": SYSTEM_STATE_FUNCTION_HEADER},
     # 이미터 생성 모듈의 난수 함수(06.12.23 PU4f5b) — Random Range Float가 Get Random Info를 부른다.
     {"path": "Functions/GetRandomInfo", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 504,
      "category": "Math", "keywords": "Random",
@@ -119,6 +127,12 @@ SCRIPTS = [
     {"path": "Modules/Emitter/EmitterState", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 1024,
      "role": "Module", "category": "Emitter", "description": "Manages the Life Cycle behavior ",
      "doc": EMITTER_STATE_DOC, "header": EMITTER_STATE_HEADER},
+    # 시스템 수명 주기 모듈(06.12.25 PU4f5d): 버전은 1.0 하나다.
+    {"path": "Modules/System/SystemState", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 4096,
+     "role": "Module", "category": "Lifetime",
+     "description": "Manages the System.Age value as well as the System.ExecutionState as the child emitters "
+                    "update their states.",
+     "doc": SYSTEM_STATE_DOC, "header": SYSTEM_STATE_HEADER},
     # UE Modules/ 폴더의 함수(usage Function — 06.12.20 PU4f3b).
     {"path": "Modules/Solvers/ApplyRotationVector", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 249,
      "category": "Rotation", "keywords": "Rotation update velocity rate",
