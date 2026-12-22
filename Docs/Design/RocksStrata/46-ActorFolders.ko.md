@@ -4,7 +4,7 @@
 
 ## 46. Actor 폴더(PA7c 상세 설계)
 
-[24장](24-LevelOutliner.ko.md) 24.7절과 [36장](36-PlacementAndMenus/README.ko.md) PA7c의 기준이다. Outliner에서 폴더를 만들고, 이름을 바꾸고, Actor와 폴더를 끌어 넣는다. 상태: 개정 2(2026-12-23 — PA7c1 구현 결정). 개정 1(2026-12-22 — 초안, 사용자 요청 "아웃라이너에 폴더 추가하는 기능도 없군"). 구현은 UD2(44장 — 눈 열) 뒤다.
+[24장](24-LevelOutliner.ko.md) 24.7절과 [36장](36-PlacementAndMenus/README.ko.md) PA7c의 기준이다. Outliner에서 폴더를 만들고, 이름을 바꾸고, Actor와 폴더를 끌어 넣는다. 상태: 개정 3(2026-12-23 — PA7c2·PA7c3 구현 결정). 개정 1(2026-12-22 — 초안, 사용자 요청 "아웃라이너에 폴더 추가하는 기능도 없군"). 구현은 UD2(44장 — 눈 열) 뒤다.
 
 ### 46.1 확인한 UE 5.8 사실
 
@@ -88,7 +88,18 @@ EditorBackend `WorldEditing/ActorFolders.h`의 `ActorFolders`가 한다. `EditCo
 
 **눈 열(44.4.2).** 폴더의 눈은 안의 Actor 중 하나라도 보이면 보임이다. 누르면 하위 폴더까지 모든 Actor에 준다. 빈 폴더는 칸이 비어 있다.
 
-**Tryout.** 실행 World에서는 폴더 구조를 읽기 전용으로 보이고 빈 폴더는 숨긴다.
+**Tryout.** 실행 World에서는 폴더 구조를 읽기 전용으로 보이고 빈 폴더는 숨긴다. 지금 Outliner는 Tryout 동안에도 편집 World를 보이므로, 이 규칙은 Outliner가 실행 World를 보이게 될 때 함께 구현한다.
+
+**구현 결정(개정 3).**
+
+- 폴더와 선택·Actor 명령을 묶는 일은 `OutlinerFolderActions`가 한다. 화면 없이 시험할 수 있다. 폴더를 만드는 기록에 문서 선택 비우기가 함께 들어가므로, 되돌리면 앞의 선택도 돌아온다.
+- 끌어 놓기에서 일부만 이미 그 자리에 있으면 나머지를 옮긴다. 모두 이미 그 자리일 때만 거부한다.
+- 폴더에 들지 않은 부착 Actor만 맨 위로 옮기면 기록 제목은 전처럼 "Detach actors"다.
+- 새 폴더가 검색에 걸러지면 검색을 지운다. 그러지 않으면 이름을 편집할 행이 보이지 않는다.
+- 너무 긴 폴더 이름의 문구는 Actor 이름과 같다("The name is too long").
+- Move To의 폴더 목록은 전체 경로("Props/Small")를 보이고 경로로 찾는다. 옮기는 폴더와 그 하위 폴더는 빼고, 뿌리로 옮길 수 없으면 Root를 끈다.
+- 끄는 것을 접힌 폴더 위에 0.7초 두면 펼친다.
+- Actor 선택기(Attach To)와 폴더 선택기는 같은 바탕(`OutlinerPicker`)을 쓴다.
 
 ### 46.6 현재 폴더와 보기 설정(PA7c4)
 
@@ -117,5 +128,6 @@ EditorBackend `WorldEditing/ActorFolders.h`의 `ActorFolders`가 한다. `EditCo
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 3 | 2026-12-23 | PA7c2·PA7c3 구현 결정: 만들기 기록에 선택 비우기, 일부만 옮기기, 떼기 제목, 검색 지우기, Move To 경로, 끌기 중 펼치기, Tryout 규칙의 시점 |
 | 2 | 2026-12-23 | PA7c1 구현 결정: 붙은 Actor의 `Create`·`MoveTo` 차이, 새 폴더 자리, `ActorFolderTree`, 지우는 이름 |
 | 1 | 2026-12-22 | 초안: UE 5.8 확인 사실, 결정 STD288–STD291, 데이터·명령·Outliner·현재 폴더, 단계 PA7c1–PA7c4 |
