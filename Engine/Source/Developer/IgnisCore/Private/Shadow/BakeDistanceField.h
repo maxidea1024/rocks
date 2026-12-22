@@ -63,14 +63,6 @@ private:
         uint32 rangeY = 0;
     };
 
-    // tile 하나가 찾은 경계 점이다.
-    struct TileEdges {
-        explicit TileEdges(Allocator& allocator) noexcept : edges(allocator) {
-        }
-
-        Array<Edge> edges;
-    };
-
     struct CellPoint {
         BakeShadowPoint point;
         bool isTwoSided = false;
@@ -103,7 +95,11 @@ private:
     // (x, y)는 할당 전체의 칸 좌표다.
     bool IsVisibleCell(int64 x, int64 y) const noexcept;
     bool IsEdgeCell(const Border& border, uint32 cell) const noexcept;
-    ErrorCode FindTileEdges(const BakeTexelRect& tile, Array<Edge>& out) const noexcept;
+    // 경계 점을 세고 쓰는 자리의 번호다((줄, tile 칸)마다 하나). tile마다 다른 번호를 쓴다.
+    usize EdgeSlotOf(const Border& border) const noexcept;
+    ErrorCode CountTileEdges(const BakeTexelRect& tile, Array<usize>& starts) const noexcept;
+    // starts가 가리키는 자리부터 edges_에 쓰고 그만큼 옮긴다.
+    ErrorCode FillTileEdges(const BakeTexelRect& tile, Array<usize>& starts) noexcept;
     Edge EdgeOf(const Border& border, const BakeShadowCells& cells, usize slot,
                 uint32 cell) const noexcept;
     ErrorCode CollectEdges() noexcept;

@@ -48,18 +48,19 @@ double MeasureDensity(const BakeTexelTriangleReader& reader) noexcept {
         }
     }
 
-    return reader.TriangleCount() > 0 ? sum / reader.TriangleCount() : 0.0;
+    // 평균이 아니라 합으로 본다(UE). 평균으로 보면 큰 바닥처럼 성긴 메시가 배율 1이 된다.
+    constexpr double MinimumSum = 1.0e-5;
+    return sum > MinimumSum ? sum / reader.TriangleCount() : 0.0;
 }
 
 uint32 Measure(const BakeScene& scene, uint32 allocation) noexcept {
-    constexpr double MinimumDensity = 1.0e-5;
     // 정수로 바꾸기 전에 자르는 값이다. 어차피 BakeMaxShadowUpsample로 잘린다.
     constexpr double MaximumTarget = 1000.0;
     const BakeAllocation& target = scene.allocations[allocation];
     const BakeInstance& instance = scene.instances[target.instance];
     const double density = MeasureDensity(
         BakeTexelTriangleReader(scene.meshes[instance.mesh], instance, target.resolution));
-    if (density <= MinimumDensity) {
+    if (density == 0.0) {
         return 1;
     }
 

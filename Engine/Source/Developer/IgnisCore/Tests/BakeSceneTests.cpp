@@ -6,6 +6,7 @@
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Math/Float16.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/PlatformMath.h>
 #include <IgnisCore/IgnisDiagnosticCode.h>
 #include <IgnisCore/Scene/BakeSceneFile.h>
 #include <IgnisCore/Scene/BakeSurfaceChannelInfo.h>
@@ -809,6 +810,13 @@ TEST(BakeScene_WriteRejectsInvalidScene) {
     CHECK(rejected([](BakeScene& value) noexcept {
         (void)value.lights[0].iesProfile.Value().values.TryPopBack();
     }));
+    const float infinity = platform::PlatformMath::Infinity<float>();
+    CHECK(rejected([&](BakeScene& value) noexcept { value.lights[0].position.y = infinity; }));
+    CHECK(rejected([&](BakeScene& value) noexcept { value.lights[0].direction.x = infinity; }));
+    CHECK(
+        rejected([&](BakeScene& value) noexcept { value.lights[0].attenuationRadius = infinity; }));
+    CHECK(rejected([](BakeScene& value) noexcept { value.lights[0].attenuationRadius = -1.0f; }));
+    CHECK(rejected([](BakeScene& value) noexcept { value.lights[0].outerConeAngle = 90.0f; }));
     // 그림자 채널: 길이, 범위, 후보가 아닌 광원, 겹치는 두 광원의 같은 채널.
     CHECK(rejected([](BakeScene& value) noexcept { (void)value.shadowChannels.TryPopBack(); }));
     CHECK(rejected([](BakeScene& value) noexcept { value.shadowChannels[1] = 4; }));

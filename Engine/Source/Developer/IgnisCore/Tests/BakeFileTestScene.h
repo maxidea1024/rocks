@@ -83,7 +83,7 @@ public:
 
     // 광원을 면적 그림자를 쓰는 Stationary rect로 바꾸고 채널을 배정한다. 판마다 그림자 단위가 하나
     // 생긴다. 표본이 적어 값에 잡음이 많다.
-    void UseStationaryPanel() noexcept {
+    void UseStationaryPanel(bool hasAreaShadow = true) noexcept {
         BakeScene& scene = builder_.Scene();
         BakeLight& light = scene.lights[0];
         light.type = BakeLightType::Rect;
@@ -92,7 +92,7 @@ public:
         light.tangent = Vec3::UnitX();
         light.sourceWidth = 60.0f;
         light.sourceHeight = 40.0f;
-        light.useAreaShadowsForStationaryLight = true;
+        light.useAreaShadowsForStationaryLight = hasAreaShadow;
         scene.settings.stationaryLightShadowSamples = 7;
         auto channels = AssignShadowChannels(scene, scene.lights.GetAllocator());
         Check(static_cast<bool>(channels));

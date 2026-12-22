@@ -40,6 +40,8 @@ public:
                                Allocator& scratch) noexcept;
 
 private:
+    // 상한보다 커서 통째로 읽지 않은 파일이 expected와 어긋난 항목이다. 앞부분만 읽는다.
+    BakeUnitFileField MismatchOfLarge(StringView path, const BakeUnitFileHeader& expected) noexcept;
     ErrorCode Remove(StringView path) noexcept;
     ErrorCode RemoveNamed(StringView name, Allocator& scratch) noexcept;
     ErrorCode RemoveTemporaryOutputs(Allocator& scratch) noexcept;

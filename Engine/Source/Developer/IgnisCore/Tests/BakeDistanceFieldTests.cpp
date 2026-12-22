@@ -135,11 +135,11 @@ TEST(BakeShadowUpsample_FollowsTexelDensity) {
     };
 
     constexpr Case Cases[] = {
-        {70.0f, LightBakeQuality::Preview, 3},      {70.0f, LightBakeQuality::Medium, 3},
-        {70.0f, LightBakeQuality::High, 7},         {70.0f, LightBakeQuality::Production, 7},
-        {15.5f, LightBakeQuality::Medium, 3},       {15.5f, LightBakeQuality::High, 5},
-        {640.0f, LightBakeQuality::Preview, 11},    {640.0f, LightBakeQuality::Medium, 13},
-        {6400.0f, LightBakeQuality::Production, 13}};
+        {70.0f, LightBakeQuality::Preview, 3},       {70.0f, LightBakeQuality::Medium, 3},
+        {70.0f, LightBakeQuality::High, 7},          {70.0f, LightBakeQuality::Production, 7},
+        {15.5f, LightBakeQuality::Medium, 3},        {15.5f, LightBakeQuality::High, 5},
+        {640.0f, LightBakeQuality::Preview, 11},     {640.0f, LightBakeQuality::Medium, 13},
+        {6400.0f, LightBakeQuality::Production, 13}, {15000.0f, LightBakeQuality::Preview, 13}};
     for (const Case& test : Cases) {
         BakeShadowTestScene scene(Resolution, test.halfSize);
         scene.Scene().settings.quality = test.quality;
@@ -285,6 +285,35 @@ TEST(BakeDistanceField_CoveredAllocationIsIrrelevant) {
     REQUIRE(scene.Data().lights.Size() == 1);
     CHECK(StateOf(scene, 0) == BakeShadowState::Irrelevant);
     CHECK(scene.Data().channels[0].IsEmpty());
+}
+
+// 양면 조명을 쓰는 표면은 뒤에서 오는 빛도 받는다. 한면이면 무관이다.
+TEST(BakeDistanceField_TwoSidedSurfaceUsesLightBehind) {
+    const bool sides[] = {false, true};
+    for (const bool isTwoSided : sides) {
+        BakeShadowTestScene scene(Resolution, HalfSize);
+        BakeTestMaterial blocker;
+        blocker.twoSided = true;
+        scene.AddOccluder(-Far, 0.0f, -Far, Far, -50.0f, scene.AddMaterial(blocker));
+        scene.AddSun().direction = Vec3::UnitZ();
+        if (isTwoSided) {
+            scene.Scene().instances[0].flags |=
+                BakeInstanceFlagBit(BakeInstanceFlags::UseTwoSidedLighting);
+        }
+
+        REQUIRE(scene.Bake());
+        CHECK((StateOf(scene, 0) == BakeShadowState::DistanceField) == isTwoSided);
+        if (!isTwoSided) {
+            continue;
+        }
+
+        const float edge = -0.5f * scene.TexelSize() / 3.0f;
+        for (uint32 x = 1; x + 1 < Resolution; ++x) {
+            const float center = scene.CenterOf(x);
+            CHECK(Near(scene.Value(0, x, Resolution / 2),
+                       FieldValue(center > 0.0f, math::Abs(center - edge))));
+        }
+    }
 }
 
 // 무관의 분모는 광원이 비추는 texel이 아니라 표본점이 있는 모든 texel(3844)이라 하나만 보이면

@@ -59,6 +59,7 @@ TEST(BakeLightCenter_LineUsesNearestPointAboveSurface) {
     // 수직 선분은 z = −10에서 30까지다. 기울어진 면 아래쪽은 잘려, 가장 가까운 z = 0 대신 면과
     // 만나는 3.75다. 선분의 방향을 뒤집어도 같다.
     light.position = Vec3(0.0f, 0.0f, 10.0f);
+    light.direction = Vec3::UnitX();
     const Vec3 point(5.0f, 0.0f, 0.0f);
     const Vec3 tilted(0.6f, 0.0f, 0.8f);
     const float directions[] = {1.0f, -1.0f};

@@ -238,6 +238,9 @@ TEST(RunBake_ShadowUnitsResume) {
     REQUIRE(lightmap);
     CHECK(lightmap.Value().totals == result.Value().allocations[0]);
 
+    // 작은 단위의 자리에 놓인 큰 파일은 손상이 아니라 다른 단위의 파일이다.
+    static_assert(LightmapUnits == 0xc);
+    REQUIRE(resumed.WriteOut("units/0000000c.rigu", bytes.View()));
     bytes[bytes.Size() - 1] ^= 1;
     depthBytes[depthBytes.Size() - 1] ^= 1;
     REQUIRE(resumed.WriteOut("units/0000000f.rigu", bytes.View()));
@@ -247,10 +250,50 @@ TEST(RunBake_ShadowUnitsResume) {
     REQUIRE(RunBake(desc, allocator) == BakeWorkerExit::Success);
     CHECK(BakeRunFolder::SameResults(once, resumed, Units));
     const Array<BakeRunDiagnostic> found = DiagnosticsOf(resumed, allocator);
-    REQUIRE(found.Size() == 1);
+    REQUIRE(found.Size() == 2);
     CHECK(found[0].code == IgnisDiagnosticCode::ResumeNotPossible);
-    CHECK(found[0].detail == static_cast<uint64>(BakeUnitFileField::Content));
-    CHECK(found[0].values[0] == 2);
+    CHECK(found[0].detail == static_cast<uint64>(BakeUnitFileField::Unit));
+    CHECK(found[0].values[0] == 1);
+    CHECK(found[1].code == IgnisDiagnosticCode::ResumeNotPossible);
+    CHECK(found[1].detail == static_cast<uint64>(BakeUnitFileField::Content));
+    CHECK(found[1].values[0] == 2);
+}
+
+// 거리장은 tile과 줄을 나눠 계산한다. 스레드 수와 관계없이 같은 파일이다.
+TEST(RunBake_DistanceFieldIgnoresThreadCount) {
+    constexpr uint32 LargeResolution = 130;
+    constexpr uint32 LargeShadow = 9;
+    constexpr uint32 Units = LargeShadow + 2;
+    SystemAllocator allocator;
+    BakeFileTestScene scene(0, 1, allocator);
+    scene.AddPlate(Vec3(0.0f, 10.0f, -30.0f), 80.0f, LargeResolution, false);
+    scene.AddBlocker(10.0f);
+    scene.UseStationaryPanel(false);
+    REQUIRE(scene.IsReady());
+    BakeRunFolder one(allocator);
+    BakeRunFolder many(allocator);
+    REQUIRE(one.WriteScene(scene.Scene()));
+    REQUIRE(many.WriteScene(scene.Scene()));
+    BakeRunDesc desc = DescOf(one);
+    desc.threads = 1;
+    REQUIRE(RunBake(desc, allocator) == BakeWorkerExit::Success);
+    desc = DescOf(many);
+    desc.threads = 4;
+    REQUIRE(RunBake(desc, allocator) == BakeWorkerExit::Success);
+    CHECK(BakeRunFolder::SameResults(one, many, Units));
+
+    Array<uint8> bytes(allocator);
+    REQUIRE(one.Read("units/00000009.rigu", bytes));
+    auto file = ReadBakeShadowUnitFile(bytes.View(), 1, allocator);
+    REQUIRE(file);
+    REQUIRE(file.Value().data.lights.Size() == 1);
+    CHECK(file.Value().data.lights[0].state == BakeShadowState::DistanceField);
+    uint32 graded = 0;
+    for (const float value : file.Value().data.channels[0]) {
+        graded += value > 0.0f && value < 1.0f && value != 0.5f ? 1 : 0;
+    }
+
+    CHECK(graded > LargeResolution);
 }
 
 TEST(RunBake_ResultMatchesUnitFiles) {

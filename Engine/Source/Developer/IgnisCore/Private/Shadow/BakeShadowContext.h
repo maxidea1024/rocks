@@ -65,6 +65,10 @@ public:
         return static_cast<usize>(y) * resolution_ + x;
     }
 
+    uint32 TilesPerSide() const noexcept {
+        return tilesPerSide_;
+    }
+
     usize TileCount() const noexcept {
         return static_cast<usize>(tilesPerSide_) * tilesPerSide_;
     }

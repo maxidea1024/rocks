@@ -88,10 +88,20 @@ Result<void> ValidateMesh(const BakeMesh& mesh) noexcept {
     return Result<void>::Success();
 }
 
+// 위치·방향과 닿는 범위가 유한한 수이고 원뿔이 반구보다 좁은지다. 깊이 맵의 투영과 경계 구가 이
+// 값을 나눗수로 쓴다.
+bool HasValidReach(const BakeLight& light) noexcept {
+    constexpr float RightAngle = 90.0f;
+    return light.position.IsFinite() && light.direction.IsFinite() && light.tangent.IsFinite() &&
+           math::IsFinite(light.attenuationRadius) && light.attenuationRadius >= 0.0f &&
+           light.outerConeAngle >= 0.0f && light.outerConeAngle < RightAngle;
+}
+
 Result<void> ValidateLight(const BakeLight& light) noexcept {
     if (static_cast<uint8>(light.type) > static_cast<uint8>(BakeLightType::Rect) ||
         static_cast<uint8>(light.mobility) > static_cast<uint8>(BakeLightMobility::Stationary) ||
-        !(light.brightness >= 0.0f && light.brightness <= NumericLimits<float>::Max())) {
+        !(light.brightness >= 0.0f && light.brightness <= NumericLimits<float>::Max()) ||
+        !HasValidReach(light)) {
         return Invalid();
     }
 

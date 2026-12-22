@@ -154,6 +154,25 @@ ErrorCode BakeUnitStore::RemoveStale(uint32 unitCount, Allocator& scratch) noexc
     return ErrorCode::None;
 }
 
+BakeUnitFileField BakeUnitStore::MismatchOfLarge(StringView path,
+                                                 const BakeUnitFileHeader& expected) noexcept {
+    platform::File file;
+    uint8 head[BakeUnitFileMinBytes];
+    if (!file.Open(files_, path.Data(), path.ByteCount(), platform::FileOpenMode::ReadExisting) ||
+        !file.ReadExact(head, BakeUnitFileMinBytes).status) {
+        return BakeUnitFileField::Content;
+    }
+
+    auto header = ReadBakeUnitFileHeader({head, BakeUnitFileMinBytes});
+    if (!header) {
+        return BakeUnitStore_cpp::FieldOf(header.Error());
+    }
+
+    // 조건이 모두 맞는데 크면 내용이 상한 것이다.
+    const BakeUnitFileField field = header.Value().FindMismatch(expected);
+    return field == BakeUnitFileField::None ? BakeUnitFileField::Content : field;
+}
+
 ErrorCode BakeUnitStore::Load(const BakeUnitFileHeader& expected, uint32 lightCount,
                               StoredBakeUnit& out, Allocator& scratch) noexcept {
     using namespace BakeUnitStore_cpp;
@@ -182,7 +201,9 @@ ErrorCode BakeUnitStore::Load(const BakeUnitFileHeader& expected, uint32 lightCo
     }
 
     if (!read) {
-        out.mismatch = BakeUnitFileField::Content;
+        out.mismatch = read.Error() == ErrorCode::CapacityExceeded
+                           ? MismatchOfLarge(path.Value().View(), expected)
+                           : BakeUnitFileField::Content;
         return ErrorCode::None;
     }
 

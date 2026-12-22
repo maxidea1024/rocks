@@ -2,7 +2,6 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
-#include <Core/Optional.h>
 #include <IgnisCore/Backend/BakeShadowUnitData.h>
 #include <IgnisCore/Estimate/BakeLightCenter.h>
 #include <IgnisCore/Estimate/BakeLightReach.h>
@@ -315,6 +314,12 @@ bool BakeDistanceField::IsEdgeCell(const Border& border, uint32 cell) const noex
     return false;
 }
 
+usize BakeDistanceField::EdgeSlotOf(const Border& border) const noexcept {
+    const uint32 x = border.texel % context_->Resolution();
+    const usize y = border.texel / context_->Resolution();
+    return y * context_->TilesPerSide() + x / BakeTileSize;
+}
+
 BakeDistanceField::Edge BakeDistanceField::EdgeOf(const Border& border,
                                                   const BakeShadowCells& cells, usize slot,
                                                   uint32 cell) const noexcept {
@@ -351,8 +356,26 @@ BakeDistanceField::Edge BakeDistanceField::EdgeOf(const Border& border,
     return out;
 }
 
-ErrorCode BakeDistanceField::FindTileEdges(const BakeTexelRect& tile,
-                                           Array<Edge>& out) const noexcept {
+ErrorCode BakeDistanceField::CountTileEdges(const BakeTexelRect& tile,
+                                            Array<usize>& starts) const noexcept {
+    Array<uint32> borders(context_->Memory());
+    if (const ErrorCode error = CollectTileBorders(tile, borders); error != ErrorCode::None) {
+        return error;
+    }
+
+    for (const uint32 index : borders) {
+        const Border& border = borders_[index];
+        usize& count = starts[EdgeSlotOf(border)];
+        for (uint32 cell = 0; cell < CellCount(); ++cell) {
+            count += IsEdgeCell(border, cell) ? 1 : 0;
+        }
+    }
+
+    return ErrorCode::None;
+}
+
+ErrorCode BakeDistanceField::FillTileEdges(const BakeTexelRect& tile,
+                                           Array<usize>& starts) noexcept {
     Array<uint32> borders(context_->Memory());
     if (const ErrorCode error = CollectTileBorders(tile, borders); error != ErrorCode::None) {
         return error;
@@ -385,9 +408,11 @@ ErrorCode BakeDistanceField::FindTileEdges(const BakeTexelRect& tile,
 
     for (usize slot = 0; slot < active.Size(); ++slot) {
         const Border& border = borders_[active[slot]];
+        usize& next = starts[EdgeSlotOf(border)];
         for (uint32 cell = 0; cell < CellCount(); ++cell) {
-            if (IsEdgeCell(border, cell) && !out.TryPushBack(EdgeOf(border, cells, slot, cell))) {
-                return ErrorCode::OutOfMemory;
+            if (IsEdgeCell(border, cell)) {
+                edges_[next] = EdgeOf(border, cells, slot, cell);
+                ++next;
             }
         }
     }
@@ -396,50 +421,41 @@ ErrorCode BakeDistanceField::FindTileEdges(const BakeTexelRect& tile,
 }
 
 ErrorCode BakeDistanceField::CollectEdges() noexcept {
-    Array<Optional<TileEdges>> tiles(context_->Memory());
-    if (!tiles.TryResize(context_->TileCount())) {
-        return ErrorCode::OutOfMemory;
-    }
-
-    const ErrorCode found = context_->Splitter().ForEach(tiles.Size(), [&](usize tile) noexcept {
-        tiles[tile].Emplace(context_->Memory());
-        return FindTileEdges(context_->TileAt(tile), tiles[tile].Value().edges);
-    });
-    if (found != ErrorCode::None) {
-        return found;
-    }
-
-    // tile마다 모은 점을 줄 순서로 옮긴다.
+    // 점이 많으면 GB 단위라 한 벌만 둔다. (줄, tile 칸)마다 수를 먼저 세어 쓸 자리를 정한다.
     const usize rows = context_->Resolution();
-    if (!rowEdges_.TryResize(rows + 1)) {
+    const usize columns = context_->TilesPerSide();
+    Array<usize> starts(context_->Memory());
+    if (!starts.TryResize(rows * columns) || !rowEdges_.TryResize(rows + 1)) {
         return ErrorCode::OutOfMemory;
     }
 
-    for (const Optional<TileEdges>& tile : tiles) {
-        for (const Edge& edge : tile.Value().edges) {
-            ++rowEdges_[static_cast<usize>(edge.y) + 1];
-        }
+    const ErrorCode counted =
+        context_->Splitter().ForEach(context_->TileCount(), [&](usize tile) noexcept {
+            return CountTileEdges(context_->TileAt(tile), starts);
+        });
+    if (counted != ErrorCode::None) {
+        return counted;
     }
 
+    usize total = 0;
     for (usize row = 0; row < rows; ++row) {
-        rowEdges_[row + 1] += rowEdges_[row];
+        rowEdges_[row] = total;
+        for (usize column = 0; column < columns; ++column) {
+            usize& start = starts[row * columns + column];
+            const usize count = start;
+            start = total;
+            total += count;
+        }
     }
 
-    Array<usize> next(context_->Memory());
-    if (!edges_.TryResize(rowEdges_[rows]) || !next.TryAppend(rowEdges_.View())) {
+    rowEdges_[rows] = total;
+    if (!edges_.TryResize(total)) {
         return ErrorCode::OutOfMemory;
     }
 
-    for (Optional<TileEdges>& tile : tiles) {
-        for (const Edge& edge : tile.Value().edges) {
-            edges_[next[edge.y]] = edge;
-            ++next[edge.y];
-        }
-
-        tile.Reset();
-    }
-
-    return ErrorCode::None;
+    return context_->Splitter().ForEach(context_->TileCount(), [&](usize tile) noexcept {
+        return FillTileEdges(context_->TileAt(tile), starts);
+    });
 }
 
 ErrorCode BakeDistanceField::SpreadRow(uint32 y, Array<float>& channel) const noexcept {
