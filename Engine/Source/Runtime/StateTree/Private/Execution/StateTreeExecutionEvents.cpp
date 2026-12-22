@@ -70,10 +70,37 @@ bool StateTreeExecutionCore::CheckTagDictionary(const StateTreeTemplate& templ) 
         return true;
     }
 
-    Log::Error(LogStateTree,
-               "State Tree ({Asset}) needs a tag dictionary to match event tags ({Code})",
+    Log::Error(LogStateTree, "State Tree ({Asset}) needs a tag dictionary to match tags ({Code})",
                templ.AssetName(), ErrorCodeName(ErrorCode::NotReady));
     return false;
+}
+
+bool StateTreeExecutionCore::CheckRequirements(const StateTreeTemplate& templ) const noexcept {
+    if (!CheckTagDictionary(templ)) {
+        return false;
+    }
+
+    if (!templ.NeedsObjectAccess() || context_.objects_ != nullptr) {
+        return true;
+    }
+
+    Log::Error(LogStateTree, "State Tree ({Asset}) needs object access to test objects ({Code})",
+               templ.AssetName(), ErrorCodeName(ErrorCode::NotReady));
+    return false;
+}
+
+bool StateTreeExecutionCore::CheckOpenTrees() const noexcept {
+    if (!state_.hasFrame) {
+        return true;
+    }
+
+    for (const UniquePtr<StateTreeInstanceTree>& tree : data_.trees_) {
+        if (!CheckRequirements(*tree->templ)) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool StateTreeExecutionCore::EventMatches(const StateTreeEvent& event,
@@ -83,7 +110,7 @@ bool StateTreeExecutionCore::EventMatches(const StateTreeEvent& event,
             return false;
         }
 
-        // 태그가 있는 서술은 Start·Tick과 에셋 부르기가 사전을 확인했다(CheckTagDictionary).
+        // 태그가 있는 서술은 Start·Tick과 에셋 부르기가 사전을 확인했다(CheckRequirements).
         const tags::TagDictionary& dictionary = *context_.tags_;
         if (!dictionary.Matches(dictionary.FindById(event.tag.id),
                                 dictionary.FindById(desc.tag.id))) {

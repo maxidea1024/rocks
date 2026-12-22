@@ -81,6 +81,11 @@ public:
     // 읽는다(10.10절 SRD86).
     void UseTree(uint32 id) noexcept;
 
+    // 열린 tree들이 쓰는 태그 사전과 객체 접근이 문맥에 있는지다(11.10절). 없으면 Error 뒤
+    // 거짓이다. 노드 콜백을 부르는 문맥 호출은 저마다 먼저 확인한다 — 문맥은 호출마다 다를 수 있다.
+    // 열린 tree가 없으면(시작 전·멈춘 뒤) 참이다.
+    bool CheckOpenTrees() const noexcept;
+
     // 지금 tree의 노드가 쓰는 실행 runtime data다(없으면 nullptr).
     StateTreeInstanceValue* ExecutionRuntime(StateTreeIndex16 index) noexcept;
 
@@ -557,6 +562,9 @@ private:
     // ---- StateTreeExecutionEvents.cpp (9장)
     // templ이 태그 사전을 쓰는데 문맥에 없으면 Error 뒤 거짓이다(SRD6).
     bool CheckTagDictionary(const StateTreeTemplate& templ) const noexcept;
+    // templ이 쓰는 태그 사전과 객체 접근이 문맥에 있는지다(11.10·11.11절). 없으면 Error 뒤
+    // 거짓이다.
+    bool CheckRequirements(const StateTreeTemplate& templ) const noexcept;
     bool EventMatches(const StateTreeEvent& event,
                       const StateTreeCompactEventDesc& desc) const noexcept;
     // 대기열에서 desc에 맞는 event들의 후보다(지금 있는 것까지).

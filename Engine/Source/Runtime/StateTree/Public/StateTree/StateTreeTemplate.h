@@ -243,10 +243,16 @@ public:
         return bindingTypes_.View();
     }
 
-    // 실행에 태그 사전이 필요한지다(태그가 있는 event 서술이 하나라도 있다 — SRD6, 9.3절). 사전
-    // 없이 Start·Tick을 부르면 Error 뒤 Failed다.
+    // 실행에 태그 사전이 필요한지다(태그가 있는 event 서술이나 태그 condition이 하나라도 있다 —
+    // SRD6, 9.3·11.10절). 사전 없이 Start·Tick을 부르면 Error 뒤 Failed다.
     bool NeedsTagDictionary() const noexcept {
         return needsTagDictionary_;
+    }
+
+    // 실행에 객체 접근이 필요한지다(객체 condition이 하나라도 있다 — 11.11절). 없이 Start·Tick을
+    // 부르면 Error 뒤 Failed다.
+    bool NeedsObjectAccess() const noexcept {
+        return needsObjectAccess_;
     }
 
     // 할 일이 없으면 재울 수 있는지다(컴파일 때 스키마의 값 — 9.13절).
@@ -310,6 +316,7 @@ private:
     StateTreeTaskCompletionType completionGlobalTasksControl_ = StateTreeTaskCompletionType::Any;
     StateTreeStateSelectionRules stateSelectionRules_ = StateTreeStateSelectionRules::Default;
     bool needsTagDictionary_ = false;
+    bool needsObjectAccess_ = false;
     bool scheduledTickAllowed_ = false;
     bool hasGlobalTickTasks_ = false;
     bool hasGlobalTransitionTasks_ = false;

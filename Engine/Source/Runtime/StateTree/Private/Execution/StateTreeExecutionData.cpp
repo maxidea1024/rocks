@@ -28,7 +28,7 @@ bool StateTreeViewSatisfies(const StateTreeDataView& view, const StateTreeDataDe
 
 StateTreeExecutionContext::StateTreeExecutionContext(const StateTreeExecutionContext& parent,
                                                      StateTreeInstanceData& data) noexcept
-    : data_(data), tags_(parent.tags_), collector_(parent.collector_) {
+    : data_(data), tags_(parent.tags_), objects_(parent.objects_), collector_(parent.collector_) {
     const StateTreeTemplate* templ = data_.Template();
     const StateTreeTemplate* parentTempl = parent.data_.Template();
     if (templ == nullptr || parentTempl == nullptr) {
@@ -150,6 +150,19 @@ void StateTreeExecutionContext::SetExternalDataCollector(
     }
 
     collector_ = collector;
+}
+
+void StateTreeExecutionContext::SetObjectAccess(const StateTreeObjectAccess* objects) noexcept {
+    // 갱신은 처음에 있는지 확인하고 노드가 확인 없이 쓴다.
+    if (data_.ExecutionState().phase != StateTreeUpdatePhase::Unset) {
+        const StateTreeTemplate* templ = data_.Template();
+        Log::Error(LogStateTree,
+                   "SetObjectAccess can't be called while the tree is updating ({Tree})",
+                   templ != nullptr ? templ->AssetName() : StateTreeNoTemplateLabel);
+        return;
+    }
+
+    objects_ = objects;
 }
 
 const StateTreeTemplate* StateTreeExecutionContext::CurrentTemplate() const noexcept {

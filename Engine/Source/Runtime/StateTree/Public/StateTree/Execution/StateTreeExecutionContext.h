@@ -32,6 +32,7 @@ class TagDictionary;
 class StateTreeExecutionCore;
 class StateTreeExternalDataCollector;
 class StateTreeInstanceData;
+class StateTreeObjectAccess;
 class StateTreeRuntimeNode;
 class StateTreeRuntimeTask;
 class StateTreeTemplate;
@@ -73,9 +74,9 @@ public:
     }
 
     // 부모 문맥에서 만드는 문맥이다(UE 복사 생성자 — Docs/Design/StateTree 6.5절, SRD46). 노드
-    // 콜백 안에서 다른 instance data를 돌릴 때(RunParallel 등) 쓴다. 태그 사전·수집기를 넘기고, 두
-    // template의 스키마가 같으면 문맥 data view를 복사한다. 다르면 Error 뒤 문맥 data는 빈 채다.
-    // 외부 data 수집 결과는 넘기지 않는다(이 문맥이 자기 template으로 수집한다).
+    // 콜백 안에서 다른 instance data를 돌릴 때(RunParallel 등) 쓴다. 태그 사전·객체 접근·수집기를
+    // 넘기고, 두 template의 스키마가 같으면 문맥 data view를 복사한다. 다르면 Error 뒤 문맥 data는
+    // 빈 채다. 외부 data 수집 결과는 넘기지 않는다(이 문맥이 자기 template으로 수집한다).
     StateTreeExecutionContext(const StateTreeExecutionContext& parent,
                               StateTreeInstanceData& data) noexcept;
 
@@ -237,6 +238,27 @@ public:
     //   const float wait = context.Random().NextFloatInRange(1.0f, 3.0f);
     RandomStream& Random() noexcept;
 
+    // 받은 태그 사전이다(없으면 nullptr). StateTreeBuildContext::RequireTagDictionary를 부른
+    // 노드에는 늘 있다.
+    //
+    // 사용 예(condition 노드):
+    //   const tags::TagDictionary& tags = *context.Tags();
+    //   return tags.Matches(tags::Resolve(tags, instance.tag), fire_);
+    const tags::TagDictionary* Tags() const noexcept {
+        return tags_;
+    }
+
+    // 객체를 확인하는 길을 준다(Docs/Design/StateTree 11.11절). 객체 condition이 있는 tree는
+    // 시작하기 전에 주어야 한다. objects는 이 문맥과 여기서 만든 약한 문맥보다 오래 살아야 한다.
+    // 갱신 중(노드 콜백 안)이면 Error 뒤 무시한다.
+    void SetObjectAccess(const StateTreeObjectAccess* objects) noexcept;
+
+    // 받은 객체 접근이다(없으면 nullptr). StateTreeBuildContext::RequireObjectAccess를 부른
+    // 노드에는 늘 있다.
+    const StateTreeObjectAccess* ObjectAccess() const noexcept {
+        return objects_;
+    }
+
     // tree 실행 상태다(UE GetStateTreeRunStatus — 시작 전·Stop 뒤 Unset).
     StateTreeRunStatus RunStatus() const noexcept;
 
@@ -373,6 +395,7 @@ private:
 
     StateTreeInstanceData& data_;
     const tags::TagDictionary* tags_ = nullptr;
+    const StateTreeObjectAccess* objects_ = nullptr;
     StateTreeExternalDataCollector* collector_ = nullptr;
     // 문맥 data(앞, 첫 template의 수)와 template마다 모은 외부 data(뒤, externalSets_ 순)다(UE
     // ContextAndExternalDataViews — SRD44·SRD88).

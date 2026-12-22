@@ -298,6 +298,13 @@ private:
     void ReportNoDelegate(StringView path) noexcept;
     void ReportTooManyDelegates() noexcept;
 
+    // ---- StateTreeBindingAnyEnum.cpp (11.8절)
+    static bool IsAnyEnum(const ValueLocation& location) noexcept;
+    // enum 소스를 StateTreeAnyEnum 대상에 넣는 복사로 만든다: 대상의 enum이 소스와 같은지 보고,
+    // 대상 경로를 value까지 늘리고, decision을 채운다. 데이터 오류는 로그·Fail 뒤 거짓이다.
+    Result<bool> OpenAnyEnum(const BindingInput& binding, const Side& source, StringView sourceText,
+                             Side& target, StateTreeCopyRules::Decision& decision) noexcept;
+
     // ---- StateTreeBindingCompiler.cpp
     void ReportNotVisible(StringView target, StringView source) noexcept;
     // 소스가 property function의 결과인지다.

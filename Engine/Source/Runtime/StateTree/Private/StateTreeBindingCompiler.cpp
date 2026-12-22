@@ -16,7 +16,8 @@
 
 // StateTree property binding 컴파일이다(Docs/Design/StateTree 7.4–7.7절). 소스 찾기·접근 규칙·경로
 // 풀기·호환은 이 파일, delegate는
-// StateTreeBindingDelegates.cpp, 호환 표는 StateTreeCopyRules.cpp다.
+// StateTreeBindingDelegates.cpp, 아무 enum 값은 StateTreeBindingAnyEnum.cpp, 호환 표는
+// StateTreeCopyRules.cpp다.
 namespace rocks {
 
 namespace {
@@ -553,6 +554,16 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
                                                  target.location.TargetType())) {
             decision.compatible = true;
             decision.kind = StateTreeCopyKind::ObjectHandle;
+        }
+    } else if (!output && IsAnyEnum(target.location) && !source.location.IsWholeValue() &&
+               source.location.Kind() == ValueKind::Enum) {
+        auto anyEnum = OpenAnyEnum(binding, source, sourceText.View(), target, decision);
+        if (!anyEnum) {
+            return Result<void>::Failure(anyEnum.Error());
+        }
+
+        if (!anyEnum.Value()) {
+            return Result<void>::Success();
         }
     } else {
         const StateTreeCopyRules::EndType sourceEnd =

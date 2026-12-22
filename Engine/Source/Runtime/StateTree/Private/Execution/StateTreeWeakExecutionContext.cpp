@@ -55,6 +55,7 @@ StateTreeWeakExecutionContext StateTreeExecutionContext::MakeWeakExecutionContex
 
     weak.anchor_ = data_.anchor_;
     weak.tags_ = tags_;
+    weak.objects_ = objects_;
     return weak;
 }
 
@@ -105,6 +106,7 @@ bool StateTreeWeakExecutionContext::RunTarget(RunFunction function, void* target
     StateTreeInstanceData& data = *anchor->data;
     StateTreeExecutionContext context(data, tags_);
     context.lent_ = true;
+    context.objects_ = objects_;
     if (node_.IsValid()) {
         context.currentNode_ = &data.FindTree(treeId_)->templ->Node(node_.value);
         context.afterEvaluation_ = true;
@@ -117,6 +119,11 @@ bool StateTreeWeakExecutionContext::RunTarget(RunFunction function, void* target
     StateTreeExecutionCore core(context);
     if (node_.IsValid()) {
         core.UseTree(treeId_);
+    }
+
+    // 부르는 동안 노드의 콜백이 돌 수 있다(BroadcastDelegate).
+    if (!core.CheckOpenTrees()) {
+        return false;
     }
 
     const StateTreeActiveCoreScope coreScope(context.core_, core);

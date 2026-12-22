@@ -71,7 +71,7 @@ struct StateTreeEventDesc {
 - OnEvent를 다른 trigger와 섞은 전환은 `Unsupported`다(`trigger OnEvent combined with another trigger`). UE 편집기는 trigger를 하나만 고르게 하므로 섞인 값의 규칙이 없다.
 - 압축 전환·상태에 서술을 둔다. payload 형식은 lease로 붙잡는다(`BindingTypes()`).
 - 상태 마커 `hasEventTriggerTransitions`(켜진 전환만), `hasTickTasksOnlyOnEvents`·`cachedRequestTickOnlyOnEvents`(4.10절 표의 OnlyOnEvents 판)와 전역 task의 같은 마커를 더한다. `cachedRequest…`는 SR3d가 쓴다.
-- 태그가 있는 서술이 하나라도 있으면 `NeedsTagDictionary()`가 참이다. 꺼진 전환과 꺼진 상태의 서술도 센다(실행 중 켜기는 없지만 판정이 단순하다). 그런 template을 사전 없이 Start하면 Error `State Tree ({Asset}) needs a tag dictionary to match event tags (NotReady)` 뒤 Failed다(SRD6). 문맥은 부를 때마다 새로 만들 수 있으므로 Tick도 같은 검사를 한다. 이때 tree는 그대로 두고 Failed만 돌려준다.
+- 태그가 있는 서술이 하나라도 있으면 `NeedsTagDictionary()`가 참이다. 태그 condition도 켠다(11.10절). 꺼진 전환과 꺼진 상태의 서술도 센다(실행 중 켜기는 없지만 판정이 단순하다). 그런 template을 사전 없이 Start하면 Error `State Tree ({Asset}) needs a tag dictionary to match tags (NotReady)` 뒤 Failed다(SRD6). 문맥은 부를 때마다 새로 만들 수 있으므로 Tick과 Stop, 실행 중인 tree의 다시 Start도 같은 검사를 한다. 이때 tree는 그대로 두고 Failed만 돌려준다. 약한 문맥의 `Run`은 거짓이다(11.10절).
 
 ### 9.4 event binding 소스
 
@@ -362,7 +362,7 @@ weak.Run([&](StateTreeExecutionContext& now) noexcept {
 - frame을 만들 때마다 새 실행 번호를 준다. 새로 `Start`하면 앞 실행의 노드에서 만든 문맥은 무효다. 실행 번호는 `Stop`이 되돌리지 않는다.
 - 유지 전환(Sustained)으로 나갔다 다시 들어온 노드는 같은 상태의 같은 실행이다. 앞에서 만든 문맥도 다시 유효하다(UE와 같다). 앞의 비동기 일과 구별하려면 `ExitState`에서 그 일을 취소한다.
 - condition 콜백에서 만든 문맥은 instance가 평가 뒤 사라지므로 상태만 본다: `InstanceDataOf`는 nullptr이고(`InstanceDataAs`는 instance가 없는 노드와 같이 Fatal이다), 활성이 아닌(고르는 중이었던) 상태에서 만든 것은 그 상태가 들어가기를 받은 뒤에야 유효하다.
-- 태그 사전 포인터를 이어받는다. 문맥 data와 외부 data는 이어받지 않는다(그 호출 동안만 유효한 값이다). `Run` 안의 문맥 data 읽기는 빈 값이고, 문맥 data를 소스로 하는 복사는 건너뛴다. 외부 data는 수집하지 않으므로 읽으면 Fatal이다(6.5절 규칙 그대로). `Run` 안에서 알리면 듣는 콜백도 이 문맥을 받으므로, 외부 data를 읽는 콜백은 `IsExternalDataReady()`를 먼저 묻는다.
+- 태그 사전과 객체 접근(11.11절) 포인터를 이어받는다. 문맥 data와 외부 data는 이어받지 않는다(그 호출 동안만 유효한 값이다). `Run` 안의 문맥 data 읽기는 빈 값이고, 문맥 data를 소스로 하는 복사는 건너뛴다. 외부 data는 수집하지 않으므로 읽으면 Fatal이다(6.5절 규칙 그대로). `Run` 안에서 알리면 듣는 콜백도 이 문맥을 받으므로, 외부 data를 읽는 콜백은 `IsExternalDataReady()`를 먼저 묻는다.
 - 갱신 중(다른 노드 콜백 안)에 `Run`을 불러도 된다. 그때는 콜백 안에서 부른 것과 같다. 다른 것은 둘이다. `Stop`은 문맥 data를 보지 않고 바로 미룬다. `TriggerTransitions` 안의 전환 요청은 그 판정에 끼지 않고 대기열에 들어가 다음 판정이 본다(UE와 같다).
 - `Run` 안에서 instance data를 `Reset`하거나 없애지 않는다.
 - 갱신 밖의 `Run` 동안 단계는 `External`이다. 그 안에서 `Start`·`Tick`은 "갱신 중" Error로 거부한다. `Stop`은 미룬다. 멈추려면 문맥 data가 있는 온전한 문맥이 필요하고, 알리는 중인 콜백 목록을 지울 수 없기 때문이다. 미룬 `Stop`은 다음 `Tick`이 task를 갱신하지 않고 바로 처리한다(SRD72). 그 앞에 `Stop`·`Start`를 직접 불러도 된다. `Run` 안에서 온전한 문맥을 따로 만들어 부른 `Stop`도 똑같이 미루고 깨운다.

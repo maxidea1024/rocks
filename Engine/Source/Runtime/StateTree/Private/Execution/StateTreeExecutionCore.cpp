@@ -70,6 +70,11 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
     // 값으로 다시 시작) 값을 잃지 않는다.
     auto globalParameters = StartGlobalParameters(parameters);
     if (state_.treeRunStatus == StateTreeRunStatus::Running) {
+        // 나가기 콜백도 쓰는 것이 있어야 한다. 없으면 돌던 tree를 그대로 둔다.
+        if (!CheckOpenTrees()) {
+            return StateTreeRunStatus::Failed;
+        }
+
         Stop(StateTreeRunStatus::Stopped);
     }
 
@@ -83,8 +88,8 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
         return StateTreeRunStatus::Failed;
     }
 
-    // 9.3절: event 서술의 태그를 볼 수 없는 문맥으로는 시작하지 않는다.
-    if (!CheckTagDictionary(*templ_)) {
+    // 노드와 event 서술이 쓰는 것이 없는 문맥으로는 시작하지 않는다(9.3·11.10절).
+    if (!CheckRequirements(*templ_)) {
         return StateTreeRunStatus::Failed;
     }
 
@@ -227,6 +232,11 @@ StateTreeRunStatus StateTreeExecutionCore::Stop(StateTreeRunStatus completion) n
         return StateTreeRunStatus::Running;
     }
 
+    // 나가기 콜백이 쓰는 것이 없는 문맥으로는 멈추지 않는다(11.10절).
+    if (!CheckOpenTrees()) {
+        return StateTreeRunStatus::Failed;
+    }
+
     state_.phase = StateTreeUpdatePhase::StopTree;
     StateTreeRunStatus result = state_.treeRunStatus;
     if (state_.treeRunStatus == StateTreeRunStatus::Running) {
@@ -315,10 +325,8 @@ StateTreeRunStatus StateTreeExecutionCore::TickPrelude(StringView function) noex
     }
 
     // 문맥은 호출마다 다를 수 있으므로 부른 에셋의 것도 다시 본다.
-    for (const UniquePtr<StateTreeInstanceTree>& tree : data_.trees_) {
-        if (!CheckTagDictionary(*tree->templ)) {
-            return StateTreeRunStatus::Failed;
-        }
+    if (!CheckOpenTrees()) {
+        return StateTreeRunStatus::Failed;
     }
 
     state_.phase = StateTreeUpdatePhase::TickStateTree;

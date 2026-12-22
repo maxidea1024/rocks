@@ -498,6 +498,9 @@ Result<StateTreeRuntimeNode*> StateTreeCompiler::CreateNode(ObjectHandle handle,
         return Created::Success(nullptr);
     }
 
+    // 앞 노드가 켠 것도 그대로 남는다.
+    template_->needsTagDictionary_ |= context_.needsTagDictionary_;
+    template_->needsObjectAccess_ |= context_.needsObjectAccess_;
     StateTreeRuntimeNode* runtime = made.Value().Get();
     const uint16 nodeIndex = static_cast<uint16>(template_->nodes_.Size());
     runtime->nodeIndex_ = nodeIndex;

@@ -48,10 +48,6 @@ constexpr OperatorRow OperatorRows[] = {
     {Operator::Equal, false, true, false},         {Operator::NotEqual, true, false, true},
     {Operator::GreaterOrEqual, false, true, true}, {Operator::Greater, false, false, true}};
 
-constexpr Answer Of(bool value) noexcept {
-    return value ? Answer::True : Answer::False;
-}
-
 // left·right를 comparison으로 견준 답이다.
 template <class T, class Value>
 Answer Compare(Value left, Value right, Operator comparison, bool invert = false) noexcept {
@@ -72,11 +68,12 @@ template <class T, class Value>
 void CheckOperators() noexcept {
     for (const OperatorRow& row : OperatorRows) {
         for (const bool invert : {false, true}) {
-            CHECK(Compare<T>(Value(1), Value(2), row.comparison, invert) == Of(row.less != invert));
+            CHECK(Compare<T>(Value(1), Value(2), row.comparison, invert) ==
+                  AnswerOf(row.less != invert));
             CHECK(Compare<T>(Value(2), Value(2), row.comparison, invert) ==
-                  Of(row.equal != invert));
+                  AnswerOf(row.equal != invert));
             CHECK(Compare<T>(Value(3), Value(2), row.comparison, invert) ==
-                  Of(row.greater != invert));
+                  AnswerOf(row.greater != invert));
         }
     }
 }
@@ -158,9 +155,9 @@ TEST(StateTreeNodeCondition_CompareFloat) {
     const double notANumber = platform::PlatformMath::QuietNaN<double>();
     for (const OperatorRow& row : OperatorRows) {
         CHECK(Compare<Node>(notANumber, 1.0, row.comparison) ==
-              Of(row.comparison == Operator::NotEqual));
+              AnswerOf(row.comparison == Operator::NotEqual));
         CHECK(Compare<Node>(notANumber, notANumber, row.comparison) ==
-              Of(row.comparison == Operator::NotEqual));
+              AnswerOf(row.comparison == Operator::NotEqual));
     }
 
     CHECK(Compare<Node>(0.1 + 0.2, 0.3, Operator::Equal) == Answer::False);
@@ -178,7 +175,7 @@ TEST(StateTreeNodeCondition_CompareBool) {
                         node.invert = invert;
                     });
                 REQUIRE(tree.Feed());
-                CHECK(tree.Ask() == Of((left == right) != invert));
+                CHECK(tree.Ask() == AnswerOf((left == right) != invert));
             }
         }
     }
@@ -199,10 +196,10 @@ TEST(StateTreeNodeCondition_CompareName) {
 TEST(StateTreeNodeCondition_CompareDistance) {
     for (const OperatorRow& row : OperatorRows) {
         for (const bool invert : {false, true}) {
-            CHECK(CompareDistance(6.0, row.comparison, invert) == Of(row.less != invert));
-            CHECK(CompareDistance(5.0, row.comparison, invert) == Of(row.equal != invert));
-            CHECK(CompareDistance(-5.0, row.comparison, invert) == Of(row.equal != invert));
-            CHECK(CompareDistance(4.0, row.comparison, invert) == Of(row.greater != invert));
+            CHECK(CompareDistance(6.0, row.comparison, invert) == AnswerOf(row.less != invert));
+            CHECK(CompareDistance(5.0, row.comparison, invert) == AnswerOf(row.equal != invert));
+            CHECK(CompareDistance(-5.0, row.comparison, invert) == AnswerOf(row.equal != invert));
+            CHECK(CompareDistance(4.0, row.comparison, invert) == AnswerOf(row.greater != invert));
         }
     }
 }

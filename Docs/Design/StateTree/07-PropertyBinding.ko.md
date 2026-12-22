@@ -159,6 +159,8 @@ UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값
 | 객체 소스 통째 → `WeakObjectRef<T>` 멤버(소스 서술 클래스가 T의 파생) | `ObjectHandle`(handle을 weak로) | `CopyObject` |
 | 같은 값 종류·같은 형식(Enum·Struct·대상 클래스까지)이고 값이 평범(Bool·정수·실수·Guid·AssetId·Name·ClassRef·Digest256·Enum, 그리고 struct 값 연산에 할당이 없는 것은 따지지 않는다) | `Plain`(크기만큼 byte 복사) | `CopyPlain` |
 | Enum 소스 → 그 enum underlying과 같은 정수 대상 | `Plain` | enum underlying `SameType` |
+| Enum 소스 → `StateTreeAnyEnum` 대상(입력 binding만, 같은 enum — 11.8절) | `Promote`(underlying → `value`의 Int64) | AnyEnum의 `.Value` 경로 |
+| `ClassRef<T>` 소스 → `Guid` 대상(클래스 id — 11.11절) | `Plain` | Rocks에만 있다 |
 | 같은 값 종류·같은 형식이고 할당이 있을 수 있는 값(String·Text·Soft·Weak·Array·정적 배열 통째·Map·Set·Optional·InstancedStruct·묶음·struct) | `Complex`(값 연산 copy — 실패할 수 있다) | `CopyComplex`·`CopyStruct`·`CopyFixedArray` |
 | `WeakObjectRef<S>` → `WeakObjectRef<T>`, `SoftObjectRef<S>` → `SoftObjectRef<T>`(S가 T의 파생 — 두 형식의 배치가 같다: 구현이 `static_assert`로 확인) | `Complex`(대상 값 연산 copy) | `CopyObject`·`FObjectPropertyBase` 호환 |
 | bit 끝 값이 한쪽이라도 있음(Bool ↔ Bool) | `Bit` | `CopyBool` |

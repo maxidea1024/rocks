@@ -1,0 +1,53 @@
+#pragma once
+
+#include <Meta/TypeSchema.h>
+#include <Object/ObjectAccessContext.h>
+#include <Object/ObjectHandle.h>
+#include <StateTree/Execution/StateTreeObjectState.h>
+
+namespace rocks {
+
+class ObjectRegistry;
+
+// 노드가 객체를 확인하는 길이다(Docs/Design/StateTree 11.11절 SRD104). StateTree 모듈은 World를
+// 모르므로 tree를 돌리는 쪽이 실행 문맥에 준다.
+//
+// 사용 예:
+//   const StateTreeObjectAccess objects(registry, access);
+//   StateTreeExecutionContext context(data, tags);
+//   context.SetObjectAccess(&objects);
+//   context.Start();
+//
+// 스레드: registry를 가진 쪽 스레드 전용이다. registry는 이 값보다 오래 살아야 한다.
+class ROCKS_STATETREE_API StateTreeObjectAccess {
+public:
+    StateTreeObjectAccess(ObjectRegistry& registry, const ObjectAccessContext& access) noexcept
+        : registry_(registry), access_(access) {
+    }
+
+    virtual ~StateTreeObjectAccess() noexcept = default;
+
+    StateTreeObjectAccess(const StateTreeObjectAccess&) = delete;
+    StateTreeObjectAccess& operator=(const StateTreeObjectAccess&) = delete;
+
+    // 객체의 상태다. 거부는 Error를 남긴다. 파생 클래스가 Alive를 더 좁힐 수 있다.
+    virtual StateTreeObjectState Inspect(ObjectHandle object) const noexcept;
+
+    // 객체가 살아 있는지다. 거부되면 거짓이다.
+    bool IsValid(ObjectHandle object) const noexcept {
+        return Inspect(object) == StateTreeObjectState::Alive;
+    }
+
+    // 객체가 살아 있고 클래스가 classType이거나 그 파생인지다. 거부되면 거짓이다.
+    bool IsA(ObjectHandle object, TypeId classType) const noexcept;
+
+    // 같은 객체이거나 둘 다 없는지다(UE의 참조는 사라진 객체를 null로 본다). 어느 쪽이든 거부되면
+    // 모르는 것이라 거짓이다.
+    bool AreSame(ObjectHandle left, ObjectHandle right) const noexcept;
+
+private:
+    ObjectRegistry& registry_;
+    ObjectAccessContext access_;
+};
+
+} // namespace rocks

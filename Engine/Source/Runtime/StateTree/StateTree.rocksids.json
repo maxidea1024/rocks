@@ -94,6 +94,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeAnyEnum::enumType",
+      "id": "4b86512e88a441b481b1af7849e22636",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeAnyEnum::value",
+      "id": "934e3f6cb31d4eda828c577f7d8eecee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeBindingPath::segments",
       "id": "8fde457d1dc6445f8a7414725da9e9dc",
       "aliases": [],
@@ -297,6 +311,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeCompareEnumCondition::instance",
+      "id": "ce625a86ddcb4302b8a7abaef5110cfc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareEnumCondition::invert",
+      "id": "0fbcbfcbe9994d5fbd334d8d966123a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareEnumConditionInstanceData::left",
+      "id": "040e3aed74c74a3fac514dc465055634",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareEnumConditionInstanceData::right",
+      "id": "02f86ea3949d4b44834995bb54cde30f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeCompareFloatCondition::comparison",
       "id": "568f85a66aa44dd7bb958bfefbcc9b9e",
       "aliases": [],
@@ -453,6 +495,55 @@
       "kind": "field",
       "name": "rocks::StateTreeDivideIntPropertyFunction::instance",
       "id": "5ffe64eaeacb408fa04734224c2e7b9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeEnumInputConsideration::enumValueScorePairs",
+      "id": "d0f086572a9b44c690cbf55abd87f58d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeEnumInputConsideration::instance",
+      "id": "9434f7822262478a8ccd2486f36966bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeEnumInputConsiderationInstanceData::input",
+      "id": "4cba267a397741899e69a1147c3e1d63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeEnumValueScorePair::score",
+      "id": "e4b1fe6883f94474bdf9d58b68dc52a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeEnumValueScorePair::value",
+      "id": "ec0d9d948beb4c96bc7e988e97005ff8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeEnumValueScorePairs::enumType",
+      "id": "fa26409ae55644aa8ea0e70a3262060f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeEnumValueScorePairs::pairs",
+      "id": "06e216e8b08d4b9d950a31a25253a4f7",
       "aliases": [],
       "retired": false
     },
@@ -663,6 +754,83 @@
       "kind": "field",
       "name": "rocks::StateTreeNode::name",
       "id": "73a594bf86564a9eb62b9a4835dd6a01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeObjectEqualsCondition::instance",
+      "id": "d52c1cd4583149d5897b4d1d4fd104d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeObjectEqualsCondition::invert",
+      "id": "6e39c8da93ff41cb8a0d3893c146efb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeObjectEqualsConditionInstanceData::left",
+      "id": "4c3a95625c2e47f4b9f08b54b88e23bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeObjectEqualsConditionInstanceData::right",
+      "id": "6ddc67d9c12344ba8f49f145501cdec6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeObjectIsChildOfClassCondition::instance",
+      "id": "39854a47878142ad80ec7cffc8139491",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeObjectIsChildOfClassCondition::invert",
+      "id": "c52cc85b6f024ec395abe43d9314589e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeObjectIsChildOfClassConditionInstanceData::classType",
+      "id": "531eeae5c6374e43a9f6e544879c6c3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeObjectIsChildOfClassConditionInstanceData::object",
+      "id": "6914b216b52c4aa29a9ef3394b8b1309",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeObjectIsValidCondition::instance",
+      "id": "72f45d1b94104ac9ad777dd30d88b7cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeObjectIsValidCondition::invert",
+      "id": "31e6fbeb4c2a45d1bd8b7444ddaaba0e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeObjectIsValidConditionInstanceData::object",
+      "id": "3957cca5490442828a7ffcfcc06d223d",
       "aliases": [],
       "retired": false
     },
@@ -955,6 +1123,146 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeTagMatchCondition::exactMatch",
+      "id": "2f7af1eaa7e743d3ab4dbefc8d77bb76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagMatchCondition::instance",
+      "id": "f2134c3c2c7c469b95259eec02daf574",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagMatchCondition::invert",
+      "id": "7a306876ecc041c18e56f421e5047926",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagMatchConditionInstanceData::tag",
+      "id": "fbc12fa3d7a042bc889f4dcf50190769",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagMatchConditionInstanceData::tags",
+      "id": "72c692e8adb3462b9255a83f1b2f5f72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagQueryCondition::instance",
+      "id": "be6545324cf74ac4a80ec1c2c63c86c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagQueryCondition::invert",
+      "id": "945c6327fd8c41729e9155dc70766154",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagQueryCondition::query",
+      "id": "ba63fc80c5f141649712078748543d99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagQueryConditionInstanceData::tags",
+      "id": "2ca3598a5db041849a2b3ca7a6571738",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagSetMatchCondition::exactMatch",
+      "id": "65da92c90323426aa600e0f3e3e21d50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagSetMatchCondition::instance",
+      "id": "94de6dad1f79403ba59e46ac69048472",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagSetMatchCondition::invert",
+      "id": "5197f450ecc64ee6813f6de31e6687b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagSetMatchCondition::matchType",
+      "id": "fe2147dcba644f968e7d12dd71ab2085",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagSetMatchConditionInstanceData::otherTags",
+      "id": "db08332696774d7c8a0a1184197e6d53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagSetMatchConditionInstanceData::tags",
+      "id": "490a6ff9dec94a98bd19b0d8618cde63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagSingleMatchCondition::exactMatch",
+      "id": "c64f7caa60024adb8bf95c3e1e8a7b90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagSingleMatchCondition::instance",
+      "id": "33b5a2892ac446aab1d42f42ce79b80b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagSingleMatchCondition::invert",
+      "id": "1a44859b10c64fa0b2c2ca5ad5b39d28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagSingleMatchConditionInstanceData::left",
+      "id": "c5bd49e36a44435786c6d66472371256",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTagSingleMatchConditionInstanceData::right",
+      "id": "504cb3b6bc9b4e46ac8ae80ab4153e66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeTask::consideredForCompletion",
       "id": "a3fa85a387094229afebddbe8369c45a",
       "aliases": [],
@@ -1095,6 +1403,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::StateTreeAnyEnum",
+      "id": "e442b8aa3e35491281df564dfe35b990",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::StateTreeBindingPath",
       "id": "872a7eca525047c3bde16efcbdf6818c",
       "aliases": [],
@@ -1195,6 +1510,20 @@
       "kind": "type",
       "name": "rocks::StateTreeCompareDistanceConditionInstanceData",
       "id": "6b476b12c1514b9e9f6bb7b94ea36795",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeCompareEnumCondition",
+      "id": "f9ed21b893294219898f66ecf0bd82a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeCompareEnumConditionInstanceData",
+      "id": "5e3e64615fb3464bb3fa12e445e34514",
       "aliases": [],
       "retired": false
     },
@@ -1307,6 +1636,34 @@
       "kind": "type",
       "name": "rocks::StateTreeDivideIntPropertyFunction",
       "id": "f21b4701b5de49cdb8383349e5ddb439",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeEnumInputConsideration",
+      "id": "6a00f5d64994475798c1d74228384d60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeEnumInputConsiderationInstanceData",
+      "id": "60e509ae315b4f0ca5b286415ede3c37",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeEnumValueScorePair",
+      "id": "fc974bb087784063838c42e9d8684795",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeEnumValueScorePairs",
+      "id": "de2ab5e0afa54e919ed2de18d62c0bad",
       "aliases": [],
       "retired": false
     },
@@ -1433,6 +1790,48 @@
       "kind": "type",
       "name": "rocks::StateTreeNode",
       "id": "93698001bda04ca4bc79cb42beef1a15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeObjectEqualsCondition",
+      "id": "81c18e54f72d4db8b2daeb602ad5ff25",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeObjectEqualsConditionInstanceData",
+      "id": "9109c77640074c15a298e497704d104c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeObjectIsChildOfClassCondition",
+      "id": "35d3393bd5cf4ce48f1ea76d15c7b566",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeObjectIsChildOfClassConditionInstanceData",
+      "id": "4b077d3bbd70453c84732ae7623fc76e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeObjectIsValidCondition",
+      "id": "24865ccb2d754e24a1ac95e6262638fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeObjectIsValidConditionInstanceData",
+      "id": "8e1fec6c628643d4b2d54f44ceae3c3e",
       "aliases": [],
       "retired": false
     },
@@ -1566,6 +1965,62 @@
       "kind": "type",
       "name": "rocks::StateTreeSubtractIntPropertyFunction",
       "id": "ead709b372a64ba3b0948aa3ce1efe92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeTagMatchCondition",
+      "id": "a99c373d904a440a83e760747cc8ffaf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeTagMatchConditionInstanceData",
+      "id": "a827c3d215254ce7a7a13fe7cb83d84b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeTagQueryCondition",
+      "id": "2aca5b89d55d4f749ee256dbb82ba08b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeTagQueryConditionInstanceData",
+      "id": "ca8d02f7964b407eace09499a9db658e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeTagSetMatchCondition",
+      "id": "6c9761a052ed455fb3fb95fb5c8d1074",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeTagSetMatchConditionInstanceData",
+      "id": "ac6715f492da4ab5aedfa9cb58b4c099",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeTagSingleMatchCondition",
+      "id": "c1966f36b3a144a6bf8efa34fdc8e6a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeTagSingleMatchConditionInstanceData",
+      "id": "74fc4e6eec1740dc8d624cd341c7d40e",
       "aliases": [],
       "retired": false
     },

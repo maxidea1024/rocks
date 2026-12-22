@@ -77,6 +77,21 @@ public:
         return *linker_;
     }
 
+    // 이 노드가 태그 사전이나 객체 접근을 쓴다고 알린다(11.10·11.11절). 부르면 그것이 없는 실행
+    // 문맥은 이 tree를 시작·Tick·멈추지 못하고 약한 문맥의 Run은 거짓이다. 그래서 실행 노드는 모든
+    // 콜백에서 StateTreeExecutionContext::Tags()·ObjectAccess()를 확인 없이 쓴다.
+    //
+    // 사용 예:
+    //   context.RequireTagDictionary();
+    //   return context.MakeNode<MyTagRuntime>();
+    void RequireTagDictionary() noexcept {
+        needsTagDictionary_ = true;
+    }
+
+    void RequireObjectAccess() noexcept {
+        needsObjectAccess_ = true;
+    }
+
 private:
     friend class StateTreeCompiler;
 
@@ -91,6 +106,8 @@ private:
     StringView treeName_;
     StringView nodeName_;
     StateTreeLinker* linker_ = nullptr;
+    bool needsTagDictionary_ = false;
+    bool needsObjectAccess_ = false;
 };
 
 } // namespace rocks

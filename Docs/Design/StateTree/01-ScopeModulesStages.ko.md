@@ -186,6 +186,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 47(2026-12-22): SR5b 설계(11.8–11.13절, SRD101–SRD104) — `StateTreeAnyEnum`과 binding 규칙, enum 비교·점수, 태그 condition 넷, 객체 condition 셋과 `StateTreeObjectAccess`. 7.7절 표에 두 줄.
 - 개정 46(2026-12-22): SR5 나눔과 SR5a 설계(11장, SRD96–SRD99) — 비교·난수 condition, consideration 둘, property function 열아홉.
 - 개정 45(2026-12-22): SR4e 스키마의 선택 규칙 설계(10.12절, SRD94·SRD95·SRD100).
 - 개정 44(2026-12-22): SR4d2 연결 에셋 바꾸기와 전역 매개변수의 ref 설계(10.11절, SRD91–SRD93).

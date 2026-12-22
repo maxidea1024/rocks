@@ -179,7 +179,7 @@ bool StateTreeExecutionCore::CanEnterLinkedAsset(
         return false;
     }
 
-    return CheckTagDictionary(templ);
+    return CheckRequirements(templ);
 }
 
 bool StateTreeExecutionCore::FindLinkedAsset(StateTreeStateHandle linked,
