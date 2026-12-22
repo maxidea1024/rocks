@@ -20,6 +20,7 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 | [06-MX1Frame](06-MX1Frame.ko.md) | MX1 세부: `EditorMesh` 모듈·공개 이름·종류 옮기기·편집기 등록·명령 셋 뼈대·창 내용(Details·Viewport 자리 글·UE 배치)·self-check·셸 self-test·시험 |
 | [07-MX2Details](07-MX2Details.ko.md) | MX2 세부: 단계 MX2a–MX2d, MX2a(Inspector 사용자 정의 행 — Strata 29장 ST6d4)와 EditorMesh 쪽 사용, MX2b·MX2c·MX2d 방향 |
 | [08-MX2bDetails](08-MX2bDetails.ko.md) | MX2b 세부: 단계 MX2b1–MX2b4, Details 상태 객체, Material Slots(UE 행·글·Transaction 제목), 범주 순서, MeshTools 공개 섹션 함수, LOD 섹션 행 방향, 요청 MXR8(공개 에셋 칸)·MXR9(필드 경로 행), 시험 |
+| [09-MX2cApplyChanges](09-MX2cApplyChanges.ko.md) | MX2c 세부: 정적 메시 LOD Settings 범주, 빌드 설정을 모아 Apply Changes로 적용, 닫기 전 물음, Remove LOD, 축소기 뒤에 할 일 |
 
 ## 요약
 
@@ -41,6 +42,7 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 18 | 2026-12-22 | MX2c 세부(9장): 정적 메시 빌드 설정을 모아 `EditFields` 한 번으로 적용, LOD Settings 범주 순서, 메시 축소기가 없는 동안은 UE의 "없음" 모양(LOD 수 꺼짐·축소 묶음 숨김 — 스킨 메시도), 단계 MX2c1–MX2c4. 요청 MXR13(닫기 전 물음)·MXR14(저장 뒤 실행 취소의 bulk) |
 | 17 | 2026-12-22 | MX2b4 세부(8.7.1절): 머티리얼 슬롯의 텍스처 메뉴 — UE 자리·문구, `CollectMaterialUsedTextures`(MaterialCook — 그래프를 번역해 쓰는 텍스처만), UE와 다른 점 11 |
 | 16 | 2026-12-22 | MX2b3 구현 맞춤: LOD가 하나면 LOD 고르기 행 전체를 끔, 행 상한은 LOD Picker·설정 행 자리를 먼저 뗌(8.7절 1·2), UE와 다른 점에 Screen Size 값 칸·LOD 설정 행 되돌리기(8.8절 9·10), 요청 MXR12(플랫폼별 값 행 — 29장 ST6d8) |
 | 15 | 2026-12-22 | MX2b3 세부(8.7절): LOD Picker 범주와 보이는 LOD 범주, 스킨 메시 LOD Info·축소·빌드 묶음, 정적 메시 Screen Size. 정적 메시 축소·빌드 묶음은 UE처럼 모아 쓰므로 MX2c로 옮김. 요청 MXR9는 Strata 29장 ST6d7(개정 51)로 적음 |

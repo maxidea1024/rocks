@@ -12,7 +12,7 @@ MX2는 2장 MXD8(Details 배치)·MXD5(Reimport 명령)와 요청 MXR1·MXR5의 
 | MX2d | Reimport 명령(MXD5 툴바 `Mesh` 묶음)과 제자리 재임포트(MXR5 — Strata 23장 개정, 구현 전 Strata 확인) | MX2b | EditorTests, self-test |
 
 - MX4(섹션 Clothing 콤보 MXC4)는 MX2b의 섹션 행에 칸을 더한다. MX2b는 그 칸을 두지 않는다(빈 자리를 미리 그리지 않는다).
-- MX2b의 세부는 [8장](08-MX2bDetails.ko.md)이다. MX2c·MX2d의 세부(7.4절·7.5절)는 그 단계를 시작할 때 채운다. 아래 7.3절은 MX2b를 시작하기 전의 방향이다.
+- MX2b의 세부는 [8장](08-MX2bDetails.ko.md)이다. MX2c의 세부는 [9장](09-MX2cApplyChanges.ko.md)이다. MX2d의 세부(7.5절)는 그 단계를 시작할 때 채운다. 아래 7.3절은 MX2b를 시작하기 전의 방향이다.
 
 ### 7.2 MX2a — Inspector 사용자 정의 행(MXR1)
 
@@ -42,10 +42,9 @@ MX2는 2장 MXD8(Details 배치)·MXD5(Reimport 명령)와 요청 MXR1·MXR5의 
 6. **정적 메시**는 UE `FStaticMeshDetails`·`FLevelOfDetailSettingsLayout`·`FMeshSectionSettingsLayout`(`StaticMeshEditorTools.cpp`)을 MX2b 시작 때 읽어 같은 모양으로 적는다. 정적 메시 Details에서 `MeshSectionInfo::disabled`를 숨기는 것(5장 MX3 1)도 이 단계다.
 7. 행 글·Transaction 제목·위젯 순서는 MX2b 세부에서 UE 줄 번호와 함께 표로 적는다.
 
-### 7.4 MX2c — LOD 설정 Apply Changes(방향)
+### 7.4 MX2c — LOD 설정 Apply Changes
 
-- UE `FPersonaMeshDetails::IsApplyNeeded`(4612행)·`ApplyChanges`(4516행)·`GetApplyButtonText`(4504행)를 옮긴다. LOD 수·축소 설정을 모아 두었다가 단추 하나로 적용한다.
-- 모아 둔 값은 창 상태(Details 상태 객체)에 둔다. 적용은 Transaction 하나다.
+세부는 [9장](09-MX2cApplyChanges.ko.md)이다.
 
 ### 7.5 MX2d — Reimport와 제자리 재임포트(방향)
 

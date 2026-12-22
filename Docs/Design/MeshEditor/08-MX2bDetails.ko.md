@@ -238,16 +238,17 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    - UE의 켜짐 조건 `IsLODInfoEditingEnabled`는 LOD 설정 에셋이 그 LOD를 덮을 때만 거짓이다. Rocks에는 그 에셋이 없으므로 늘 켜짐이다.
 4. **스킨 메시 축소·빌드 묶음**(P 3148·3165행): `sourceLods[n].reduction`·`build` struct를 경로 행 하나로 넣는다. 머리 이름은 "Reduction Settings"·"Build Settings"이고 처음에는 접혀 있다.
    - 멤버 순서·이름·범위·종료 기준별 보임은 필드 메타데이터가 이미 UE와 같다(`SkeletalMeshReductionSettings.h`). 배치가 멤버를 따로 나열하지 않는다.
+   - MX2c1부터 축소 묶음은 메시 축소기가 있을 때만 보인다(9.2절 1 — UE P 3151행).
    - 축소 묶음은 원본이 없고 자기 자신을 줄이는 LOD(`!hasSource && reduction.baseLod == n`)에서만 빠진다(P 3141행 `LodCannotRegenerate`).
    - 빌드 묶음은 원본이 있고, 생성 LOD가 아니거나 자기 자신을 줄이는 LOD에만 있다(P 3165행).
    - 쓰기는 바로 메시에 간다(UE도 `ModifyMeshLODSettings` 뒤 메시 값을 직접 고친다). Transaction 제목은 필드 행 제목이다.
    - 조건이 바뀌는 값(`baseLod`·`hasSource`·축소 비율)은 `SameRows`가 본다.
    - 스킨 메시의 기본 필드 행 `sourceLods`는 숨긴다(P 3591행 `HideProperty(LODInfoProperty)`).
 5. **정적 메시 Screen Size**(S 4058행): 섹션 목록 뒤 경로 행 `sourceLods[n].screenSize`다. `autoComputeLodScreenSize`가 참이면 꺼진다(S `CanChangeLODScreenSize`).
-6. **정적 메시 축소·빌드 묶음은 MX2c**다. UE 정적 메시는 이 값을 배치가 모아 두었다가 Apply Changes에서 메시에 쓴다(S 4554행 `IsApplyNeeded`·4588행 `ApplyChanges`). 바로 쓰는 행을 먼저 넣으면 MX2 완료 기준("Apply Changes 전에는 적용되지 않음")과 어긋난다. 그때까지 정적 메시의 기본 필드 행 `sourceLods`를 남긴다.
+6. **정적 메시 축소·빌드 묶음은 MX2c**다. UE 정적 메시는 이 값을 배치가 모아 두었다가 Apply Changes에서 메시에 쓴다(S 4554행 `IsApplyNeeded`·4588행 `ApplyChanges`). 바로 쓰는 행을 먼저 넣으면 MX2 완료 기준("Apply Changes 전에는 적용되지 않음")과 어긋난다. 세부는 9장이다. 그때까지 정적 메시의 기본 필드 행 `sourceLods`를 남긴다.
 7. **LOD Settings 범주**: 데이터가 있는 필드(LOD Group·Minimum LOD·Num Streamed LODs·Auto Compute LOD Distances)는 이미 기본 필드 행이다. 나머지는 그 기능의 단계에서 더한다.
    - "Number of LODs"·"Apply Changes": MX2c. "LOD Import"·LOD 단추 줄: MX2d.
-   - Auto Compute를 끌 때 계산된 화면 크기를 각 LOD에 옮겨 쓰는 동작(S 4473행)은 빌드 결과가 필요하므로 MX2c다. 그때까지는 저장된 값이 그대로 쓰인다.
+   - Auto Compute를 끌 때 계산된 화면 크기를 각 LOD에 옮겨 쓰는 동작(S 4473행)은 MX2c다(9.4절). 그때까지는 저장된 값이 그대로 쓰인다.
 8. **시험**(`MeshDetailsLodTests.cpp`):
    - LOD Picker 행·글·툴팁, 메뉴 항목과 고르기, LOD 하나면 콤보 꺼짐, Custom 켬·끔, LOD별 체크, 고급 펼침.
    - 처음에는 LOD 0만 보임, LOD가 줄면 Auto, 다시 지어도 상태 유지, 행 상한은 보이는 LOD만 셈.
