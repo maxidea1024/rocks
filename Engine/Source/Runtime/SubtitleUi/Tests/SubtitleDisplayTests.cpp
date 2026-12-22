@@ -774,7 +774,7 @@ TEST(SubtitleUi_ConfiguredWidgetFailsToAttach) {
     native.token = registered.Value();
     native.held = true;
     REQUIRE(AddWidgetAsset(scene, RefusingWidgetLow, "dialogueText",
-                           ClassRef<ui::UserWidget>::Of<RefusingSubtitles>()) &&
+                           ClassRef<ui::UserWidget>(ObjectTypeIdOf<RefusingSubtitles>())) &&
             scene.Start());
     DisplaySettings settings(R"({ "SubtitleUi": { "widget": "/Game/P42" } })");
     REQUIRE(settings.ready);

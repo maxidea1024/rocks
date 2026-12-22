@@ -122,7 +122,11 @@ public:
         }
 
         auto flushed = FlushCache(output_, allocator_, DialogueScriptImportName, session_);
-        return flushed ? Result<int32>::Success(code) : flushed;
+        if (!flushed) {
+            return flushed;
+        }
+
+        return Result<int32>::Success(code);
     }
 
 private:
@@ -626,7 +630,7 @@ private:
 
         if (auto hashed = HashRecording(file); !hashed) {
             return hashed.Error() == ErrorCode::OutOfMemory
-                       ? hashed
+                       ? Result<void>::Failure(hashed.Error())
                        : RefuseBecause(hashed.Error(), file.path.View(), "cannot read the file");
         }
 

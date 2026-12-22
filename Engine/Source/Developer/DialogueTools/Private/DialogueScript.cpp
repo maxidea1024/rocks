@@ -321,8 +321,9 @@ Result<void> ScriptTexts::Load(const ProjectLayout& layout, const ScriptCulture&
 
     for (usize index = 0; index < inspection_.entries.Size(); ++index) {
         const TextEntryInspection& entry = inspection_.entries[index];
+        // 번역문 검사에 오류가 있으면 게임도 쓰지 않는다(원문이 보인다).
         if (entry.status == TextEntryStatus::Current && entry.source != IndexNone &&
-            !entry.text.IsEmpty()) {
+            entry.findingErrors == 0 && !entry.text.IsEmpty()) {
             current_[entry.source] = index;
         }
     }
@@ -422,8 +423,19 @@ Result<bool> GatherScript(CommandletOutput& output, commandlet_host::EditSession
         AssetDiagnostic opening;
         const usize unitsBefore = out.units.Size();
         ErrorCode error = ErrorCode::None;
-        if (auto package = set.Open(entry->id, &session.warnings, &opening); !package) {
+        auto package = set.Open(entry->id, &session.warnings, &opening);
+        const EditorPackageInfo* info = package ? set.Find(entry->id) : nullptr;
+        if (!package) {
             error = package.Error();
+        } else if (info != nullptr && !info->unresolved.IsEmpty()) {
+            // 열지 못한 clip은 null로 이어진다. clip이 없는 문맥으로 잘못 보지 않게 줄 전체를
+            // 실패로 다룬다.
+            const PackageUnresolvedImport& missing = info->unresolved[0];
+            opening.code = missing.code;
+            opening.error = missing.error;
+            opening.asset = entry->id;
+            opening.related = missing.target;
+            error = missing.error;
         } else if (auto read =
                        ReadLine(set.Registry(), package.Value(), lineIndex, texts, allocator, out);
                    !read) {

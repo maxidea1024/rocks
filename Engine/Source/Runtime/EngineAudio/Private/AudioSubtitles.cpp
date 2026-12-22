@@ -45,6 +45,8 @@ bool AudioEngineSubsystem::DeliversSubtitles(const SoundPlayable& playable,
     return scenes_[scene].subtitleObserver != nullptr;
 }
 
+// 아래 둘의 scene 세대 비교는 방어 검사다: scene 해제가 그 재생의 자막을 먼저 지우므로 지금은 옛
+// 세대의 재생이 여기까지 오지 않는다.
 void AudioEngineSubsystem::NotifySubtitlesStarted(PlaybackHandle handle) noexcept {
     GamePlayback* playback = FindLive(handle);
     if (playback == nullptr || !playback->subtitles || playback->subtitlesStarted ||

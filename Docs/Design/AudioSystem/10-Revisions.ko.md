@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 184(2026-12-22): 3.59.5절 AU10g4 리뷰 반영 — 번역문 검사에 오류가 있는 번역은 싣지 않음, `recorded`는 단위 코드로 끝나는 clip만, 걸린 clip을 열지 못하는 줄은 실패. 7장 녹음 나눠 쓰기 정정, 성우 지시·녹음 여부 추가.
 - 개정 183(2026-12-22): 3.59.5절 AU10g4 구현 — 명령은 새 Developer 모듈 `DialogueTools`(AudioBench가 에디터 데이터 없이 AudioTools를 링크), 번역 파일 오류는 경고 뒤 계속, 성·수 열은 열거자 이름, 요약의 세는 단위. 3.59.6절 언어별 음성 시험 범위.
 - 개정 182(2026-12-22): 3.59.4절 AU10g3 리뷰 반영 — 자막 Widget은 엔진 Registry에 만듦(`GameViewportUiSubsystem::Objects`), 설정 Widget을 붙이지 못해도 기본 Widget으로, 실패는 목록·창이 바뀔 때만 다시, 다른 World가 쥔 화면은 떨어져 있어도 AlreadyExists, `SetTextShaper`를 부르는 호스트 상태.
 - 개정 181(2026-12-22): 3.59.5절 AU10g4 세부 — 녹음 단위와 12자리 코드, 대본 CSV 열, `dialogue-script-export`·`dialogue-script-import`, 새 clip·판이 걸린 clip의 설정을 물려받음, 바뀐 파일만 재임포트. 3.59.6절 시험, 7장 차이 다섯.

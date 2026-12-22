@@ -136,7 +136,7 @@ struct DialogueScene {
         return Make<DialogueLine>(
             path, id,
             [&](ObjectRegistry& objects, ObjectHandle handle, DialogueLine& line) noexcept {
-                line.spokenText = spoken;
+                line.spokenText = spoken.Clone();
                 if (!line.voiceActorDirection.TryAssign(direction)) {
                     return false;
                 }
@@ -171,7 +171,7 @@ struct DialogueScene {
 
     bool MovePackage(StringView from, StringView to) noexcept {
         return Edit([&](commandlet_host::EditSession& session) noexcept {
-            AssetMoveResult result(allocator);
+            AssetMoveResult result;
             return session.service->Move(session.lock, from, to, result, &session.warnings, nullptr)
                 .IsOk();
         });
@@ -449,7 +449,7 @@ struct DialogueScene {
 
         if (spec.text != nullptr) {
             context.overrideText = true;
-            context.text = *spec.text;
+            context.text = spec.text->Clone();
         }
 
         return true;

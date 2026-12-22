@@ -106,7 +106,7 @@ Result<void> SubtitleWidget::BuildDefaultTree(ObjectRegistry& objects,
         };
         for (const Result<void>& step : steps) {
             if (!step) {
-                return step;
+                return Result<void>::Failure(step.Error());
             }
         }
 

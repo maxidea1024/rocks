@@ -134,17 +134,20 @@ TEST(DialogueScript_ExportTranslations) {
     DialogueScene scene("dialogue-export-translations");
     REQUIRE(scene.ready);
     REQUIRE(scene.MakeVoices());
-    constexpr TextId Ids[] = {{0x54, 1}, {0x54, 2}, {0x54, 3}, {0x54, 4}, {0x54, 5}};
+    constexpr TextId Ids[] = {{0x54, 1}, {0x54, 2}, {0x54, 3}, {0x54, 4}, {0x54, 5}, {0x54, 6}};
     const Text current = Localized(Ids[0], "Current");
     const Text stale = Localized(Ids[1], "Stale");
     const Text unaccepted = Localized(Ids[2], "Unaccepted");
     const Text missing = Localized(Ids[3], "Missing");
     // 번역 파일의 원문이 에셋의 지금 원문과 다르다(text-sync 전).
     const Text edited = Localized(Ids[4], "Edited");
+    // 번역문의 자리 표시가 틀렸다(게임은 원문을 보인다).
+    const Text broken = Localized(Ids[5], "Broken");
     const Text fixed = Text::FromValue("OK");
     const ContextSpec contexts[] = {
         {GuardId, {}, {}, &current}, {GuardId, {}, {}, &stale},  {GuardId, {}, {}, &unaccepted},
         {GuardId, {}, {}, &missing}, {GuardId, {}, {}, &edited}, {GuardId, {}, {}, &fixed},
+        {GuardId, {}, {}, &broken},
     };
     REQUIRE(scene.MakeLine(HaltLine, HaltId, Text(), {}, Span<const ContextSpec>(contexts)));
     StringBuilder<2048> sources(scene.allocator);
@@ -153,20 +156,22 @@ TEST(DialogueScript_ExportTranslations) {
     AppendSource(sources, Ids[2], "Unaccepted");
     AppendSource(sources, Ids[3], "Missing");
     AppendSource(sources, Ids[4], "Before the edit");
+    AppendSource(sources, Ids[5], "Broken");
     StringBuilder<2048> korean(scene.allocator);
     AppendTranslation(korean, Ids[0], "지금", "Current");
     AppendTranslation(korean, Ids[1], "낡음", "Old source");
     AppendTranslation(korean, Ids[2], "확정 전", "Unaccepted", false);
     AppendTranslation(korean, Ids[4], "고치기 전", "Before the edit");
+    AppendTranslation(korean, Ids[5], "깨짐 {Bogus}", "Broken");
     REQUIRE(sources.Status() && korean.Status());
     REQUIRE(scene.WriteTexts("en", sources.View()) && scene.WriteTexts("ko", korean.View()));
 
     CHECK(scene.Export("ko") == 0);
-    CHECK(scene.Says("ko: 2 recordings, 0 recorded, 4 not translated, 0 incomplete\n"));
+    CHECK(scene.Says("ko: 2 recordings, 0 recorded, 5 not translated, 0 incomplete\n"));
     REQUIRE(scene.Rows() == 2);
     CHECK(scene.Cell(0, "dialogue") == "OK");
     CHECK(scene.Cell(1, "dialogue") == "지금");
-    CHECK(scene.captured.error.IsEmpty());
+    CHECK(scene.Complains("ko: warning: the translation files have 1 errors; "));
 
     // 깨진 번역 파일은 경고하고 읽은 것만 쓴다.
     REQUIRE(scene.disk.WriteFile("Content/Localization/ko/Assets/Dialogue.json5", "{ broken"));
@@ -261,6 +266,15 @@ TEST(DialogueScript_ImportSource) {
     CHECK(scene.Export("en") == 0);
     CHECK(scene.Says("en: 2 recordings, 2 recorded, "));
     CHECK(scene.Cell(0, "recorded") == "yes");
+
+    // 걸린 clip을 열지 못하는 줄은 실패다(clip이 없는 줄로 보고 연결을 바꾸지 않는다).
+    StringBuilder<256> file(scene.allocator);
+    file.Append("Content/ImportedDialogue/").Append(scene.Cell(0, "recording")).Append(".rasset");
+    REQUIRE(file.Status() && scene.disk.RemoveFile(file.View()));
+    CHECK(scene.Import("en") == 1);
+    CHECK(scene.Complains("dialogue-script-import: MissingDependency: /Game/Lines/Halt"));
+    CHECK(!scene.Has(guard.View()));
+    CHECK(scene.Export("en") == 1);
 }
 
 // 걸려 있던 clip(임시 음성)은 그대로 두고 그 설정을 새 clip이 물려받는다. 옮긴 clip은 그 자리에서
@@ -285,6 +299,9 @@ TEST(DialogueScript_ImportSourceKeepsSettings) {
     REQUIRE(scene.MovePackage(made.View(), "/Game/Voice/Elsewhere_000000000000"));
     REQUIRE(
         scene.Assign("/Game/Lines/Halt", "contexts[1].clip=/Game/Voice/Elsewhere_000000000000"));
+    // 코드가 다른 clip(임시 음성)은 녹음으로 보지 않는다.
+    REQUIRE(scene.Export("en") == 0);
+    CHECK(scene.Cell(1, "recorded") == "no");
     REQUIRE(scene.WriteWav(scene.Recording(1).View(), 300));
     CHECK(scene.Import("en") == 0);
     // Queen의 문맥에 걸린 clip은 코드가 달라 새 clip을 만들고 볼륨을 물려받는다.

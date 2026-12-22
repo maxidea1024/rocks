@@ -418,7 +418,7 @@ private:
             };
             for (const Result<void>& one : added) {
                 if (!one) {
-                    return one;
+                    return Result<void>::Failure(one.Error());
                 }
             }
 
@@ -442,7 +442,7 @@ private:
                 };
                 for (const Result<void>& one : described) {
                     if (!one) {
-                        return one;
+                        return Result<void>::Failure(one.Error());
                     }
                 }
             }
@@ -477,16 +477,14 @@ private:
         return Result<void>::Success();
     }
 
-    // 문맥 하나라도 이 언어의 clip이 있는지다(다른 언어면 걸린 clip의 언어별 판).
+    // 문맥 하나라도 이 언어의 녹음이 있는지다. 원문 언어는 걸린 clip의 이름이 이 단위의 코드로
+    // 끝나야 한다(들이기가 만든 clip이다 — 임시 음성은 녹음으로 보지 않는다). 다른 언어는 걸린
+    // clip의 언어별 판이다.
     Result<bool> HasRecordedClip(const ScriptUnit& unit) noexcept {
         const AssetIndex& index = session_.service->Index();
         for (const ScriptContext& context : unit.contexts) {
             if (context.clip.IsNull()) {
                 continue;
-            }
-
-            if (culture_.source) {
-                return Result<bool>::Success(true);
             }
 
             auto entry = index.FindById(context.clip);
@@ -497,6 +495,15 @@ private:
             auto clip = ParseLogicalPath(allocator_, entry.Value()->path.View());
             if (!clip) {
                 return Result<bool>::Failure(clip.Error());
+            }
+
+            if (culture_.source) {
+                if (EqualsIgnoringAsciiCase(RecordingCodeOf(clip.Value().Name()),
+                                            unit.code.View())) {
+                    return Result<bool>::Success(true);
+                }
+
+                continue;
             }
 
             auto variant = LocalizedClipPath(allocator_, clip.Value(), culture_.tag);

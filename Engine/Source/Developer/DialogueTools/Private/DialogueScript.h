@@ -54,9 +54,10 @@ public:
     // 엔진·프로젝트의 번역 파일을 읽는다. 오류: 파일 읽기·할당 실패.
     Result<void> Load(const ProjectLayout& layout, const ScriptCulture& culture) noexcept;
 
-    // 읽은 번역 파일의 오류 수다(text-check가 알리는 것과 같다).
+    // 읽은 번역 파일의 오류 수다(파일·항목 오류와 자리 표시 등 번역문 검사 오류 —
+    // text-check가 알리는 것과 같다).
     usize ErrorCount() const noexcept {
-        return inspection_.errorCount;
+        return inspection_.errorCount + inspection_.findingErrors;
     }
 
     // text의 이 언어 글자를 out에, 번역 파일 키(번역하지 않는 글자면 빈 값)를 key에 둔다. 확정한
