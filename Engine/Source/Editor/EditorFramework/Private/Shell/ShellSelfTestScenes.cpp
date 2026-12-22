@@ -233,7 +233,8 @@ bool RunSceneRenderingSelfTest(Allocator& allocator, ui::UiWindowSet& windows,
 }
 
 bool RunViewportSceneSelfTest(Allocator& allocator, ui::UiWindowSet& windows, PanelRegistry& panels,
-                              EditorLevelSession& levels, ShellSceneRendering& scenes) noexcept {
+                              EditorLevelSession& levels, ShellSceneRendering& scenes,
+                              const ViewportPanelCheck& panelCheck) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
         if (!condition) {
@@ -259,19 +260,16 @@ bool RunViewportSceneSelfTest(Allocator& allocator, ui::UiWindowSet& windows, Pa
     expect(scenes.Views().ViewCount(*world) == 1, "the level viewport puts one view on the World");
     expect(StepUntilSceneReady(windows, *connection),
            "the scene connection becomes ready (default material and shaders)");
+    expect(panelCheck.IsBound() && panelCheck.Execute(),
+           "the level viewport panel checks pass with an open level");
 
-    // 진한 안개를 놓으면 viewport 타깃이 그 색이다(Realtime은 다음 Step, 꺼져 있으면 바뀜 마커로
-    // 그 다음 Step).
+    // 진한 안개를 놓고 패널을 닫았다 연다: 타깃·view가 하나로 돌아오고(37.5절 — 남은 UI 텍스처 0),
+    // 새 view의 첫 프레임이 안개 색이다. 새 view는 노출을 바로 목표로 맞춘다(37.16절). 쓰던 view는
+    // 어두운 장면에 맞춘 노출이 실제 시간으로 천천히 내려와(37.18절) 안개가 몇 초 동안 하얗게
+    // 날아간다.
     Array<uint8> rgba(allocator);
     auto fog = world->SpawnActor<HeightFog>();
     expect(fog && SetViewportSceneFog(*world, fog.Value(), 0), "a dense height fog is placed");
-    expect(StepUntilViewportShows(windows, scenes, rgba, 0),
-           "the level viewport shows the height fog color");
-    expect(fog && SetViewportSceneFog(*world, fog.Value(), 1) &&
-               StepUntilViewportShows(windows, scenes, rgba, 1),
-           "the level viewport shows the changed fog color");
-
-    // 패널을 닫고 다시 열면 타깃·view가 하나로 돌아온다(37.5절 — 남은 UI 텍스처 0).
     const usize targets = scenes.LiveRenderTargets();
     const bool closed = panels.Close(ShellViewportPanelId).IsOk() && windows.Step().IsOk();
     expect(closed && scenes.Views().ViewCount(*world) == 0,
@@ -280,6 +278,13 @@ bool RunViewportSceneSelfTest(Allocator& allocator, ui::UiWindowSet& windows, Pa
     expect(reopened && scenes.LiveRenderTargets() == targets &&
                scenes.Views().ViewCount(*world) == 1,
            "reopening the level viewport makes one target and one view again");
+    expect(StepUntilViewportShows(windows, scenes, rgba, 0),
+           "the reopened level viewport shows the height fog color");
+    // 안개 색을 바꾸면 viewport 타깃이 따라온다(Realtime은 다음 Step, 꺼져 있으면 바뀜 마커로 그
+    // 다음 Step). 밝기가 비슷해 노출은 그대로 맞는다.
+    expect(fog && SetViewportSceneFog(*world, fog.Value(), 1) &&
+               StepUntilViewportShows(windows, scenes, rgba, 1),
+           "the level viewport shows the changed fog color");
 
     // 레벨을 닫으면 편집 World가 연결에서 빠지고 view가 없다.
     expect(levels.Close(true).IsOk() && windows.Step().IsOk(), "the self-test level closes");

@@ -229,11 +229,11 @@ struct PostChainInputs {
     // lastAverageSceneLuminance, readback이 없으면 0)다. 0 이하면 지역 노출 대비 커브를 쓰지
     // 않는다.
     float lastAverageSceneLuminance = 0.0f;
-    // bilateral 지역 노출을 bloom setup에도 곱하는가다(51.4.3절 PP1c2 — 렌더러가 CVar
+    // bilateral 지역 노출을 bloom setup에도 곱하는가다(51.4.3절 PP1c2 — PostChainSettings, CVar
     // render.bloom.apply_local_exposure로 채운다, UE 기본 참). 참이고 grid가 있으면 threshold가
     // 없어도 setup pass를 건다.
     bool applyLocalExposureToBloom = true;
-    // 처리 해상도와 축소 품질(51.4.6절 PP1f3 — 렌더러가 CVar render.post_processing.
+    // 처리 해상도와 축소 품질(51.4.6절 PP1f3 — PostChainSettings, CVar render.post_processing.
     // quarter_resolution_downsample·downsample_quality·downsample_chain_quality로 채운다, UE
     // r.PostProcessing.*)이다. histogram·지역 노출 grid·장면 사슬·bloom 사슬의 입력이 처리 해상도
     // 장면 색이고, half·quarter·eighth 축소는 downsampleQuality, 사슬 단 1부터는
@@ -241,7 +241,7 @@ struct PostChainInputs {
     PostProcessingResolution processingResolution = PostProcessingResolution::Half;
     BloomDownsampleMode downsampleQuality = BloomDownsampleMode::Bilinear;
     BloomDownsampleMode downsampleChainQuality = BloomDownsampleMode::High;
-    // exposure fusion 목표 휘도와 피라미드 단 수(51.4.4절 PP1d — 렌더러가 CVar
+    // exposure fusion 목표 휘도와 피라미드 단 수(51.4.4절 PP1d — PostChainSettings, CVar
     // render.local_exposure.fusion_target_luminance·fusion_levels로 채운다)다. 단 수는 사슬이
     // [1, 단 상한]으로 자른다(UE).
     float exposureFusionTargetLuminance = DefaultExposureFusionTargetLuminance;
