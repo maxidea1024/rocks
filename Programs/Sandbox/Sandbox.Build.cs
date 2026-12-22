@@ -97,7 +97,7 @@ public sealed class SandboxProgram : ModuleRules
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),
                 .. (traceAnalysis ? ["TraceAnalysis"] : Array.Empty<string>()),
                 .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>()),
-                .. (editorSource ? ["EditorAssetSourceHost", "Material", "Terrain", "TerrainTools", "World"] : Array.Empty<string>())]
+                .. (editorSource ? ["ContentHashing", "EditorAssetSourceHost", "Material", "Terrain", "TerrainTools", "World"] : Array.Empty<string>())]
         };
     }
 }
