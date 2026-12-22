@@ -460,7 +460,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - **태그.** 지형은 `TerrainMaterial` 태그 대신 쓰는 조합의 레시피를 낸다(TND-M6).
 - 물리 머티리얼 출력의 소비는 TN15, grass 출력의 소비는 TN11이다. 두 노드의 정의·속성·핀은 여기서 등록하고, 소비자가 없는 동안 쿠킹 Warning을 낸다.
 
-### 14.7.1 TN5e1 세부(2026-12-23, 개정 129)
+### 14.7.1 TN5e1 세부(2026-12-23, 개정 129, 리뷰 반영 130)
 
 이 단계는 **무엇을 쓸지**만 정한다. 조합을 렌더로 보내는 것은 TN5e2다.
 
@@ -468,7 +468,10 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 - 이름은 `TerrainPaintLayerBlend::layerName`으로 온다(`MakePaintLayerBlend`가 채운다).
 - 배치를 다시 만드는 조건에 이름을 더한다. layer info의 이름이 바뀌면 다음 weight 병합이 배치를 다시 쓴다.
-- 한 component의 배치에 이름이 같은 layer info가 둘이면 배치를 쓸 때 Warning이다. 채널 mask 파라미터가 이름마다 하나라 한쪽 채널만 읽는다(UE도 같다).
+- 같은 proxy의 다른 component가 칠한 layer info를 읽지 못해도 배치는 쓴다. 그 layer는 배치에 이미 적힌 이름을 지키고 Warning을 한 번 남긴다. 이름은 처리 한 번에 layer info마다 한 번만 읽는다.
+- layer info 에셋이 바뀌면 그것을 쓰는 지형의 weight 병합을 예약한다. 쓰는지는 칠 layer 목록과 component의 배치를 함께 본다. 목록에서 빼고 칠만 남은 layer도 이름이 조합의 키이기 때문이다.
+- 레벨이 닫힌 동안 이름이 바뀌었을 수 있으므로, 레벨을 열 때 배치의 이름을 layer info와 비교한다. 다르면 weight 병합을 예약한다. 이름을 적기 전의 도구로 저장한 레벨도 이 길로 이름을 얻는다. 레벨을 열지 않고 쿠킹하면 저장된 이름을 그대로 쓴다. 쿠킹 때의 검사는 TN12가 더한다.
+- 한 component의 배치에 이름이 같은 layer info가 둘이면 그 component의 배치가 바뀔 때 Warning이다. 채널 mask 파라미터가 이름마다 하나라 한쪽 채널만 읽는다(UE도 같다).
 
 **구멍 머티리얼.** `TerrainProxy::terrainHoleMaterial`(공유 속성, 덮어쓰기 가능)과 `TerrainComponent::overrideHoleMaterial`을 더한다. component 값, proxy 값 순으로 찾고 region이 비워 두어도 주인 값으로 넘어가지 않는다(UE `GetLandscapeHoleMaterial`, `Landscape.cpp:1192`·`:5381`).
 
@@ -491,7 +494,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - 원본이 Opaque인지는 머티리얼을 열어야 안다. 고르는 쪽은 id만 알므로 판단을 생성기가 한다. 원본의 blend mode를 바꾸면 조합의 키가 바뀌어(원본이 Hard·Build 의존) 다시 만들어진다. blend mode는 부모 사슬을 따라 정해진 값으로 본다.
 - 사용자에게 알리는 화면은 구멍을 그리는 TN5f가 더한다.
 
-**태그.** 지형 태그 hook은 component마다 쓰는 조합의 레시피를 낸다(`LevelNodeTagSink::AddDerivedAsset`). 원본 머티리얼은 그 함수가 레벨의 Hard 의존으로 적는다. proxy의 hook은 없앤다. component가 쓰지 않는 머티리얼은 그려지지 않으므로 싣지 않는다.
+**태그.** 지형 태그 hook은 component마다 쓰는 조합의 레시피를 낸다(`LevelNodeTagSink::AddDerivedAsset`). 원본 머티리얼은 그 함수가 레벨의 Hard 의존으로 적는다. proxy의 hook은 없앤다. component가 쓰지 않는 머티리얼은 그려지지 않으므로 조합을 만들지 않는다. 원본 머티리얼 자신은 proxy와 component의 필드가 참조하므로 쓰지 않아도 레벨과 함께 실린다.
 
 - 태그 키 `TerrainMaterial`(`TerrainMaterialTagKey`)과 그 유도(TNR4a)는 없앤다(TND-M6). 지형 정점 입력은 생성기가 조합에만 더한다. 엔진 기본 머티리얼은 모든 정점 입력을 컴파일하므로 그대로다.
 - 원본 머티리얼 자신은 선언한 정점 입력과 메시가 쓰는 정점 입력만 컴파일한다. 지형은 원본의 파라미터 테이블만 쓴다.
@@ -507,6 +510,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | 생성기 | 마커와 원본 Opaque면 Masked, 원본이 Masked·Translucent면 덮지 않음, 부모 instance가 blend mode를 덮은 원본, 엔진 기본 머티리얼은 Warning |
 | 병합 | 배치의 이름이 섞기 값의 이름과 같음, 이름만 바뀌면 배치를 다시 씀, 같은 이름 둘이면 Warning |
 | 태그 | component마다 조합의 레시피와 원본 Hard 의존, 같은 조합은 하나, 저장하고 다시 열어 저장해도 같음, 배치를 되돌리면 같은 태그 |
+| 이름 맞추기 | 읽지 못하는 layer가 이웃에 있어도 배치를 씀, 레벨을 열 때 바뀐 이름·빈 이름을 다시 적음, 목록에 없는 layer의 변경도 예약, undo·redo로 같은 레시피 |
 | 공유 속성 | `terrainHoleMaterial`이 region에 복사되고 덮어쓸 수 있음 |
 
 ## 14.8 단계

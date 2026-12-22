@@ -2,6 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainEditorLayerUse.h"
 #include "TerrainEditorLog.h"
 
 #include <Base/Guid.h>
@@ -244,29 +245,6 @@ ObjectHandle EditorMergeLayerTerrain(World& world, ObjectHandle layer) noexcept 
     }
 
     return outerKind.Value() == EditorMergeObject::Terrain ? outer.Value() : ObjectHandle{};
-}
-
-// info의 칠 layer 사용 테이블에 packages 중 하나가 있는지다(packages가 비면 layer info를 하나라도
-// 쓰는지 — "모름"). 이름만 있는 자리(null)는 보지 않는다.
-bool EditorMergeUsesLayerInfo(const TerrainInfo& info, Span<const AssetId> packages) noexcept {
-    for (usize index = 0; index < info.LayerCount(); ++index) {
-        const AssetId& layerInfo = info.LayerAt(index).layerInfo;
-        if (layerInfo.IsNull()) {
-            continue;
-        }
-
-        if (packages.IsEmpty()) {
-            return true;
-        }
-
-        for (const AssetId& package : packages) {
-            if (package == layerInfo) {
-                return true;
-            }
-        }
-    }
-
-    return false;
 }
 
 // 충돌 데이터 재질 테이블에 packages 중 하나가 있는지다(packages가 비면 데이터가 있기만 하면
@@ -894,7 +872,15 @@ void TerrainEditorMerge::ReservePaintLayersChanged(Span<const AssetId> packages)
 
     for (usize index = 0; index < subsystem->InfoCount(); ++index) {
         const TerrainInfo& info = subsystem->InfoAt(index);
-        if (!EditorMergeUsesLayerInfo(info, packages)) {
+        auto uses = TerrainEditorUsesLayerInfo(world_, info, packages);
+        if (!uses) {
+            Log::Warning(LogTerrainEditor,
+                         "Terrain {Terrain} could not be checked for changed layer infos: {Error}",
+                         info.TerrainGuid(), ErrorCodeName(uses.Error()));
+            continue;
+        }
+
+        if (!uses.Value()) {
             continue;
         }
 
@@ -1249,8 +1235,37 @@ bool TerrainEditorMerge::CheckOpenedTerrain(TerrainWorldSubsystem& subsystem,
         return false;
     }
 
+    const bool names = CheckOpenedLayerNames(subsystem, terrainGuid);
     const bool collision = CheckOpenedCollision(subsystem, terrainGuid, name.View());
-    return reconciled == OpenedReconcile::Reconciled || collision;
+    return reconciled == OpenedReconcile::Reconciled || names || collision;
+}
+
+bool TerrainEditorMerge::CheckOpenedLayerNames(TerrainWorldSubsystem& subsystem,
+                                               const Guid& terrainGuid) noexcept {
+    const TerrainInfo* info = subsystem.FindInfo(terrainGuid);
+    if (info == nullptr) {
+        return false;
+    }
+
+    auto stale = TerrainEditorHasStaleLayerNames(world_, *info, paintLayers_);
+    Result<void> requested = Result<void>::Success();
+    if (!stale) {
+        requested = Result<void>::Failure(stale.Error());
+    } else if (!stale.Value()) {
+        return false;
+    } else {
+        // 이름이 다르면 weight 병합이 배치를 다시 쓴다(패키지도 그 쓰기가 dirty로 만든다).
+        requested = subsystem.RequestFullMerge(terrainGuid, TerrainMergeKind::Weightmap);
+    }
+
+    if (!requested) {
+        Log::Warning(LogTerrainEditor,
+                     "Terrain {Terrain} paint layer names were not updated at level open: {Error}",
+                     terrainGuid, ErrorCodeName(requested.Error()));
+        return false;
+    }
+
+    return true;
 }
 
 TerrainEditorMerge::OpenedReconcile

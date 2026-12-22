@@ -180,6 +180,16 @@ struct TerrainWorldAllocationSlot {
     Name layerName{};
     int32 textureIndex = 0;
     int32 channel = 0;
+
+    bool operator==(const TerrainWorldAllocationSlot&) const noexcept = default;
+};
+
+// 배치에 적을 칠 layer 이름이다. 배치를 다시 만드는 동안 layer info마다 한 번만 묻는다. readable이
+// 거짓이면 읽지 못한 layer info이고 지금 배치의 이름을 그대로 둔다.
+struct TerrainWorldLayerName {
+    AssetId layerInfo{};
+    Name name{};
+    bool readable = false;
 };
 
 // 배치 필드 쓰기 하나다: 묶음 component 번호, 그 proxy 묶음, 새 배치와 쓰기 전 배치(묶음 쓰기가
@@ -339,26 +349,92 @@ Result<void> TerrainWorldReadAllocations(World& world, ObjectHandle component,
 // 한 component에 이름이 같은 칠 layer가 둘이면 알린다. 채널 mask 파라미터가 이름마다 하나라
 // 머티리얼은 한쪽 채널만 읽는다(UE도 같다).
 void TerrainWorldWarnSharedNames(const TerrainWorldMergeState& state, IntVec2 key,
-                                 Span<const TerrainPaintLayerBlend> blends) noexcept {
-    for (usize index = 0; index < blends.Size(); ++index) {
+                                 Span<const TerrainWorldAllocationSlot> slots) noexcept {
+    for (usize index = 0; index < slots.Size(); ++index) {
         for (usize earlier = 0; earlier < index; ++earlier) {
-            if (!blends[index].layerName.IsNone() &&
-                blends[index].layerName == blends[earlier].layerName) {
+            if (!slots[index].layerName.IsNone() &&
+                slots[index].layerName == slots[earlier].layerName) {
                 Log::Warning(LogTerrainTools,
                              "Terrain {Terrain} component at grid key ({X}, {Y}) is painted with "
                              "layers {First} and {Second} that have the same layer name; the "
                              "material reads only one of them",
-                             state.info.TerrainGuid(), key.x, key.y, blends[earlier].layerInfo,
-                             blends[index].layerInfo);
+                             state.info.TerrainGuid(), key.x, key.y, slots[earlier].layerInfo,
+                             slots[index].layerInfo);
             }
         }
     }
 }
 
+// layerInfo의 이름을 names에서 찾고, 없으면 paintLayers에 물어 넣는다. 읽지 못하는 layer info는
+// Warning 하나를 남긴다. 그것을 칠한 component 하나 때문에 묶음 전체의 배치를 막지 않는다. 오류:
+// 할당 실패.
+Result<TerrainWorldLayerName>
+TerrainWorldFindLayerName(const TerrainWorldMergeState& state, TerrainPaintLayerSource& paintLayers,
+                          const AssetId& layerInfo, Array<TerrainWorldLayerName>& names) noexcept {
+    using Out = Result<TerrainWorldLayerName>;
+    for (const TerrainWorldLayerName& known : names) {
+        if (known.layerInfo == layerInfo) {
+            return Out::Success(known);
+        }
+    }
+
+    TerrainPaintLayerBlend blend;
+    auto found = paintLayers.Find(layerInfo, blend);
+    if (!found && found.Error() == ErrorCode::OutOfMemory) {
+        return Out::Failure(found.Error());
+    }
+
+    TerrainWorldLayerName name{layerInfo, {}, false};
+    if (found && blend.layerInfo == layerInfo) {
+        name.name = blend.layerName;
+        name.readable = true;
+    } else {
+        Log::Warning(LogTerrainTools,
+                     "Terrain {Terrain} paint layer {Layer} could not be read; its weightmap "
+                     "allocations keep the layer name they already have: {Error}",
+                     state.info.TerrainGuid(), layerInfo,
+                     ErrorCodeName(found ? ErrorCode::InvalidArgument : found.Error()));
+    }
+
+    if (auto pushed = names.TryPushBack(name); !pushed) {
+        return Out::Failure(pushed.Error());
+    }
+
+    return Out::Success(name);
+}
+
+bool TerrainWorldSameSlots(Span<const TerrainWorldAllocationSlot> left,
+                           Span<const TerrainWorldAllocationSlot> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (!(left[index] == right[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 지금 배치에 적힌 layerInfo의 이름이다. 없으면 빈 이름이고 조합 머티리얼에서 빠진다.
+Name TerrainWorldPreviousLayerName(Span<const TerrainWorldAllocationSlot> previous,
+                                   const AssetId& layerInfo) noexcept {
+    for (const TerrainWorldAllocationSlot& slot : previous) {
+        if (slot.layerInfo == layerInfo) {
+            return slot.layerName;
+        }
+    }
+
+    return Name{};
+}
+
 // proxy 묶음 하나의 배치를 다시 만들어 묶음 component의 새 배치·쓰기 전 배치를 values·objects에
-// 더한다(같은 값은 EditObjects가 거른다).
+// 더한다(같은 값은 EditObjects가 거른다). names는 이번 처리에서 읽은 layer 이름이다.
 ErrorCode TerrainWorldLayoutProxy(TerrainWorldMergeState& state,
-                                  TerrainPaintLayerSource& paintLayers, ObjectHandle proxy,
+                                  TerrainPaintLayerSource& paintLayers,
+                                  Array<TerrainWorldLayerName>& names, ObjectHandle proxy,
                                   Array<TerrainWorldAllocationValue>& values,
                                   Array<ObjectHandle>& objects) noexcept {
     TerrainWorldEdit& edit = state.edit;
@@ -412,30 +488,10 @@ ErrorCode TerrainWorldLayoutProxy(TerrainWorldMergeState& state,
         return layout.Error();
     }
 
-    Array<AssetId> ids(TerrainAllocator());
-    Array<TerrainPaintLayerBlend> blends(TerrainAllocator());
     const Span<const TerrainWeightmapComponentLayout> placed = layout.Value().Components();
     for (usize member = 0; member < members.Size(); ++member) {
         const usize index = members[member];
         const TerrainMergedData& merged = edit.EditData(index).merged;
-        // 배치에 적을 이름은 지금 layer info의 값이다.
-        ids.Clear();
-        if (auto reserved = ids.TryReserve(merged.weights.Size()); !reserved) {
-            return reserved.Error();
-        }
-
-        for (const TerrainMergedWeights& weights : merged.weights) {
-            (void)ids.TryPushBack(weights.layerInfo);
-        }
-
-        if (const ErrorCode found =
-                TerrainWorldFindPaintBlends(state.info.TerrainGuid(), edit.ComponentKey(index),
-                                            paintLayers, ids.View(), blends);
-            found != ErrorCode::None) {
-            return found;
-        }
-
-        TerrainWorldWarnSharedNames(state, edit.ComponentKey(index), blends.View());
         TerrainWorldAllocationValue value;
         value.index = index;
         value.proxy = proxy;
@@ -443,16 +499,30 @@ ErrorCode TerrainWorldLayoutProxy(TerrainWorldMergeState& state,
             return reserved.Error();
         }
 
-        for (const TerrainWeightmapLayerChannel& channel : placed[member].layers) {
-            const TerrainPaintLayerBlend& blend = blends[static_cast<usize>(channel.layerIndex)];
-            (void)value.slots.TryPushBack(TerrainWorldAllocationSlot{
-                blend.layerInfo, blend.layerName, channel.textureIndex, channel.channel});
-        }
-
         if (auto read =
                 TerrainWorldReadAllocations(state.world, edit.ComponentAt(index), value.previous);
             !read) {
             return read.Error();
+        }
+
+        for (const TerrainWeightmapLayerChannel& channel : placed[member].layers) {
+            const AssetId& layerInfo =
+                merged.weights[static_cast<usize>(channel.layerIndex)].layerInfo;
+            auto name = TerrainWorldFindLayerName(state, paintLayers, layerInfo, names);
+            if (!name) {
+                return name.Error();
+            }
+
+            (void)value.slots.TryPushBack(TerrainWorldAllocationSlot{
+                layerInfo,
+                name.Value().readable
+                    ? name.Value().name
+                    : TerrainWorldPreviousLayerName(value.previous.View(), layerInfo),
+                channel.textureIndex, channel.channel});
+        }
+
+        if (!TerrainWorldSameSlots(value.slots.View(), value.previous.View())) {
+            TerrainWorldWarnSharedNames(state, edit.ComponentKey(index), value.slots.View());
         }
 
         if (auto pushed = objects.TryPushBack(edit.ComponentAt(index)); !pushed) {
@@ -595,10 +665,11 @@ void TerrainWorldMergeAllocations(TerrainWorldMergeState& state,
 
     Array<TerrainWorldAllocationValue> values(TerrainAllocator());
     Array<ObjectHandle> objects(TerrainAllocator());
+    Array<TerrainWorldLayerName> names(TerrainAllocator());
     for (const ObjectHandle proxy : proxies) {
         const usize valueCount = values.Size();
         if (const ErrorCode failure =
-                TerrainWorldLayoutProxy(state, paintLayers, proxy, values, objects);
+                TerrainWorldLayoutProxy(state, paintLayers, names, proxy, values, objects);
             failure != ErrorCode::None) {
             while (values.Size() > valueCount) {
                 (void)values.TryPopBack();

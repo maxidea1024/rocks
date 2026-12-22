@@ -44,7 +44,7 @@ inline constexpr Guid LevelNodeTagsExtension{0x4c4e4f4445544147ull, 0x544e346401
 //
 // 사용 예:
 //   constexpr LevelNodeTagsHook Hook{&CollectTags};
-//   auto tags = RegisterLevelNodeTags(table, GeneratedType<TerrainProxy>::Id(), Hook);
+//   auto tags = RegisterLevelNodeTags(table, GeneratedType<TerrainComponent>::Id(), Hook);
 //
 // 오류: 0 nodeType·collect null InvalidArgument, AssetTypeHookTable::Register의 오류(같은 타입 두
 // 번 AlreadyExists 등).

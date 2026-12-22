@@ -1600,6 +1600,68 @@ TEST(TerrainTools_WorldMergeWritesLayerNames) {
     CHECK(logs.ToolErrors() == 0u);
 }
 
+// 읽지 못하는 layer를 칠한 component가 같은 proxy에 있어도 다른 component의 배치를 쓴다. 그
+// component는 적혀 있던 이름을 지킨다. 같은 이름 알림은 배치가 바뀐 component만 낸다.
+TEST(TerrainTools_WorldMergeUnreadableNeighborLayer) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    TerrainWorldSubsystem* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem != nullptr);
+    Array<ObjectHandle> components(TerrainAllocator());
+    const IntVec2 keys[] = {IntVec2{0, 0}, IntVec2{1, 0}};
+    REQUIRE(MergeSpawn(fixture, Span<const IntVec2>(keys), components));
+    MergePaintTable table;
+    const char* names[] = {"Rock", "Grass", "Sand", "Dirt", "Hole"};
+    for (usize index = 0; index < 5; ++index) {
+        table.blends[index].layerName = fixture.Intern(names[index]);
+    }
+
+    const Guid guid = MergeTerrainGuid();
+    const auto merge = [&]() noexcept {
+        return TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(),
+                                          world.Access());
+    };
+    REQUIRE(subsystem->RequestFullMerge(guid, TerrainMergeKind::Weightmap));
+    REQUIRE(merge());
+    const auto allocated = [&](usize component, const AssetId& layerInfo) noexcept {
+        Optional<Name> name;
+        MergeReadComponent(world, components[component], [&](TerrainComponent& value) noexcept {
+            for (const TerrainWeightmapAllocation& allocation : value.weightmapLayerAllocations) {
+                if (allocation.layerInfo.asset == layerInfo) {
+                    name = allocation.layerName;
+                }
+            }
+        });
+        return name;
+    };
+
+    // dirt를 component 1에만 남기고 읽을 수 없게 한 뒤 component 0만 병합한다.
+    REQUIRE(allocated(0, MergeDirt).HasValue() && allocated(1, MergeDirt).HasValue());
+    table.missing = MergeDirt;
+    MergeChangeData(world, components[0], [](TerrainComponentEditData& data) noexcept {
+        for (TerrainEditLayerData& layer : data.layers) {
+            for (usize plane = layer.weights.Size(); plane-- > 0;) {
+                if (layer.weights[plane].layerInfo == MergeDirt) {
+                    REQUIRE(layer.weights.TryRemoveAt(plane));
+                }
+            }
+        }
+    });
+    REQUIRE(subsystem->RequestMerge(guid, components[0], TerrainMergeKind::Weightmap));
+    auto merged = merge();
+    REQUIRE(merged);
+    CHECK(merged.Value().allocationComponents >= 1u);
+    CHECK(!subsystem->HasMergeRequests(guid));
+    CHECK(!allocated(0, MergeDirt).HasValue());
+    const Optional<Name> kept = allocated(1, MergeDirt);
+    REQUIRE(kept.HasValue());
+    CHECK(*kept == table.blends[3].layerName);
+    CHECK(logs.ToolErrors() == 0u && logs.ToolWarnings() == 1u);
+    CHECK(logs.LastToolWarning().Contains("could not be read"));
+}
+
 } // namespace rocks::test::terrain_world_merge_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA

@@ -286,6 +286,10 @@ private:
     OpenedReconcile ReconcileOpenedTerrain(TerrainWorldSubsystem& subsystem,
                                            const Guid& terrainGuid, StringView name) noexcept;
 
+    // 열기 검사의 칠 layer 이름 검사다. 배치에 적힌 이름이 layer info와 다르면 weight 병합을
+    // 예약하고 참이다(14.7.1절).
+    bool CheckOpenedLayerNames(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid) noexcept;
+
     // 열기 검사의 충돌 짝 검사다(짝을 만들거나 없앴거나 Collision을 예약했으면 참).
     bool CheckOpenedCollision(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
                               StringView name) noexcept;
