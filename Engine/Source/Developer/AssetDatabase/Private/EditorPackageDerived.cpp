@@ -1,0 +1,163 @@
+#include "EditorPackageSetInternal.h"
+
+#include <AssetDatabase/DerivedAssetBuildContext.h>
+#include <AssetDatabase/DerivedAssetGenerator.h>
+#include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/DerivedAssetRecipe.h>
+#include <AssetRuntime/Package.h>
+#include <Core/Assert.h>
+#include <Core/Diagnostics/Log.h>
+#include <Object/ConstructionContext.h>
+
+// 색인의 가상 항목(파생 에셋)을 만들어 여는 구현이다(Docs/Design/AssetSystem 23.6절).
+namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogDerivedPackages{"DerivedAssets"};
+
+} // namespace
+
+Result<ObjectHandle> EditorPackageSet::OpenDerived(const AssetIndexEntry& entry,
+                                                   Array<EditorWarning>* warnings,
+                                                   AssetDiagnostic* failure) noexcept {
+    using Out = Result<ObjectHandle>;
+    Allocator& allocator = *allocator_;
+    const AssetId id = entry.id;
+    const TypeId type = entry.type;
+    auto fail = [&](AssetDiagnosticCode code, ErrorCode error) noexcept {
+        return editor_package_detail::EditorFail<ObjectHandle>(
+            failure, editor_package_detail::EditorDiagnostic(code, error, id));
+    };
+    if (config_.derivedGenerators == nullptr) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
+    }
+
+    // 의존을 여는 동안 색인이 바뀔 수 있으므로 쓸 것을 모두 복사한다.
+    DerivedAssetRecipe recipe(allocator);
+    const DerivedAssetRecipe* stored = config_.index->FindDerivedRecipe(id);
+    ROCKS_ASSERT(stored != nullptr);
+    if (auto copied = recipe.TryAssign(stored->View()); !copied) {
+        return fail(AssetDiagnosticCode::None, copied.Error());
+    }
+
+    Array<AssetId> dependencies(allocator);
+    for (const PackageDependencyEntry& dependency : entry.dependencies) {
+        if (dependency.kind != PackageDependencyKind::Hard &&
+            dependency.kind != PackageDependencyKind::Build) {
+            continue;
+        }
+
+        if (auto pushed = dependencies.TryPushBack(dependency.asset); !pushed) {
+            return fail(AssetDiagnosticCode::None, pushed.Error());
+        }
+    }
+
+    // 원본은 생성기가 의존에 적지 않았어도 연다(Build가 받는다).
+    if (auto pushed = dependencies.TryPushBack(recipe.source); !pushed) {
+        return fail(AssetDiagnosticCode::None, pushed.Error());
+    }
+
+    const DerivedAssetGenerator* generator =
+        config_.derivedGenerators->Find(recipe.generator.View());
+    if (generator == nullptr) {
+        return fail(AssetDiagnosticCode::UnsupportedVersion, ErrorCode::NotFound);
+    }
+
+    // 지금 열린 id(id 순)다. 어디서 실패하든 여기에 없는 패키지를 모두 닫는다.
+    Array<AssetId> before(allocator);
+    if (auto reserved = before.TryReserve(open_.Size()); !reserved) {
+        return fail(AssetDiagnosticCode::None, reserved.Error());
+    }
+
+    for (const EditorPackageInfo& info : open_) {
+        (void)before.TryPushBack(info.id);
+    }
+
+    const usize warningsBefore = warnings != nullptr ? warnings->Size() : 0;
+    auto abandon = [&](const AssetDiagnostic& diagnostic) noexcept {
+        Log::Error(LogDerivedPackages,
+                   "The derived asset {Id} (generator {Generator}, source {Source}) cannot be "
+                   "built: {Error}",
+                   id.value, recipe.generator.View(), recipe.source.value,
+                   ErrorCodeName(diagnostic.error));
+        // 닫기가 실패하면 그 오류가 우선이다(남은 패키지가 열린 채다 — CloseOpened 설명).
+        if (auto closed = CloseNotIn(before.View(), false); !closed) {
+            return fail(AssetDiagnosticCode::None, closed.Error());
+        }
+
+        if (warnings != nullptr) {
+            // 축소는 실패하지 않는다.
+            (void)warnings->TryResize(warningsBefore);
+        }
+
+        return editor_package_detail::EditorFail<ObjectHandle>(failure, diagnostic);
+    };
+    auto abandonWith = [&](ErrorCode error) noexcept {
+        return abandon(
+            editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::None, error, id));
+    };
+    for (AssetId dependency : dependencies) {
+        AssetDiagnostic diagnostic;
+        if (auto opened = Open(dependency, warnings, &diagnostic); !opened) {
+            (void)editor_package_detail::EditorComplete(diagnostic, opened.Error(), dependency);
+            // 색인에 없는 의존이다(디스크 패키지의 의존과 같은 진단).
+            if (diagnostic.code == AssetDiagnosticCode::None &&
+                diagnostic.error == ErrorCode::NotFound) {
+                diagnostic.code = AssetDiagnosticCode::MissingDependency;
+            }
+
+            diagnostic.related = id;
+            return abandon(diagnostic);
+        }
+    }
+
+    const ObjectAccessContext access = Access();
+    const EditorPackageInfo* sourceInfo = Find(recipe.source);
+    ROCKS_ASSERT(sourceInfo != nullptr);
+    auto source = registry_->FindChild(access, sourceInfo->package, StringView());
+    if (!source) {
+        return abandonWith(source.Error());
+    }
+
+    // 빈 대표 에셋을 먼저 공개한다. 생성기는 편집기가 에셋을 고치는 것과 같은 방법으로 채운다.
+    // 트랜잭션은 실패 정리(닫기) 전에 끝나야 하므로 함수로 묶는다.
+    ObjectHandle package{};
+    ObjectHandle asset{};
+    auto create = [&]() noexcept -> Result<void> {
+        ConstructionContext transaction(*registry_, access);
+        auto made = NewPackage(transaction, id, PackageKind::Editor);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        auto representative = NewRepresentativeAsset(transaction, made.Value(), type);
+        if (!representative) {
+            return Result<void>::Failure(representative.Error());
+        }
+
+        package = made.Value();
+        asset = representative.Value();
+        EditorPackageInfo info(allocator);
+        info.id = id;
+        info.derived = true;
+        return PublishNew(transaction, package, Move(info));
+    };
+    if (auto created = create(); !created) {
+        return abandonWith(created.Error());
+    }
+
+    // 생성기 안의 만들기·저장은 거부한다(다른 만들기의 초기화 안에서 불렸을 수 있어 되돌려 놓는다).
+    const bool creating = creating_;
+    creating_ = true;
+    auto built = generator->Build(
+        DerivedAssetBuildContext{allocator, *this, source.Value(), asset, recipe.View()});
+    creating_ = creating;
+    if (!built) {
+        return abandonWith(built.Error());
+    }
+
+    return Out::Success(package);
+}
+
+} // namespace rocks

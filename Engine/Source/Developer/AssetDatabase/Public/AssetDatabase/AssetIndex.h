@@ -1,7 +1,9 @@
 #pragma once
 
+#include <AssetDatabase/DerivedAssetEdge.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/DerivedAssetRecipe.h>
 #include <AssetRuntime/PackageReader.h>
 #include <AssetRuntime/PackageTags.h>
 #include <Core/Containers/Array.h>
@@ -104,6 +106,9 @@ struct AssetIndexEntry {
     Array<PackageTag> tags;
     AssetIndexImportSummary importRecord;
     bool readOnly = false;
+    // 파일이 없는 파생 에셋의 가상 항목이다(Docs/Design/AssetSystem 23.4절). 파일 이름과 크기,
+    // 시각은 비어 있고 내용 해시는 레시피에서 정해져 있다.
+    bool derived = false;
     // 파일 전체 SHA-256과 그것을 계산할 때의 크기·수정 시각이다(ContentHash가 지연 계산 —
     // 10.2절 A4b, 색인 캐시가 보존한다).
     ContentHash contentHash{};
@@ -376,6 +381,8 @@ public:
     }
 
     // 오류: 없으면 NotFound, 같은 id·경로가 둘 이상이면 AlreadyExists(어느 쪽인지 정할 수 없다).
+    // FindById는 디스크 항목이 없으면 파생 에셋의 가상 항목도 준다. 그 포인터는 DerivedRevision이
+    // 바뀌면 무효다. 경로·목록·태그·참조자 조회에는 가상 항목이 나오지 않는다.
     Result<const AssetIndexEntry*> FindById(AssetId id) const noexcept;
     Result<const AssetIndexEntry*> FindByPath(const LogicalPath& path) const noexcept;
     // 참조 기록(ImportRecord owner ≠ 자신)의 owner가 owner인 항목을 경로 순으로 out에 붙인다
@@ -383,6 +390,33 @@ public:
     // 검색이라 O(log N + 찾은 수)다. 같은 id 둘인 항목도 그대로 준다(호출자가 거른다). 오류: 할당
     // 실패(out은 그대로).
     Result<void> FindByOwner(AssetId owner, Array<const AssetIndexEntry*>& out) const noexcept;
+
+    // declarer 패키지가 저장 태그로 선언한 파생 에셋이다(Docs/Design/AssetSystem 23.4절 —
+    // ResolveDerivedAssets가 만든다). 없으면 비어 있다. 다음 SetDerivedAssets까지 유효하다.
+    Span<const DerivedAssetEdge> DerivedAssetsOf(AssetId declarer) const noexcept;
+
+    // 가상 항목의 레시피다. id가 가상 항목이 아니면 nullptr이다. 다음 SetDerivedAssets까지
+    // 유효하다.
+    const DerivedAssetRecipe* FindDerivedRecipe(AssetId id) const noexcept;
+
+    // 가상 항목의 수다(Count에 들지 않는다).
+    usize DerivedCount() const noexcept {
+        return derivedEntries_.Size();
+    }
+
+    // 가상 항목과 선언 간선의 세대다. 바뀔 때만 오르고 Revision과 따로 센다. 같은지 비교에만 쓴다.
+    uint64 DerivedRevision() const noexcept {
+        return derivedRevision_;
+    }
+
+    // 가상 항목(id 순), 그 레시피(같은 순서), 선언 간선(declarer 순)을 바꾼다. 지금과 같으면
+    // 아무것도 하지 않는다. ResolveDerivedAssets만 부른다.
+    void SetDerivedAssets(Array<AssetIndexEntry>&& entries, Array<DerivedAssetRecipe>&& recipes,
+                          Array<DerivedAssetEdge>&& edges) noexcept;
+
+    // 가상 항목과 선언 간선, 그 세대만 out에 복사한다. CopyTo로 만든 복사본에서 Revision은 같고
+    // DerivedRevision만 다를 때 쓴다. 오류: 할당 실패(out은 그대로다).
+    Result<void> CopyDerivedTo(AssetIndex& out) const noexcept;
 
     // id 패키지 파일 전체의 SHA-256이다(쿠킹 cookKey의 콘텐츠 해시 — 10.2절 결정 5, A4b). 파일을
     // Stat해 크기·수정 시각이 저장된 값과 같으면 저장된 해시, 아니면 64 KiB씩 흘려 읽어 계산하고
@@ -595,6 +629,8 @@ private:
                               AssetMount mount, StringView fileName, StringView readPath,
                               Array<AssetIndexEntry>& found,
                               Array<AssetIndexDiagnostic>& diagnostics) const noexcept;
+    // id의 가상 항목이다(없으면 nullptr).
+    const AssetIndexEntry* FindDerived(AssetId id) const noexcept;
     // 항목·진단 자리로 게시를 준비한다(정렬·같은 id·경로 진단·결과 자리 — 할당은 모두 여기서).
     Result<void> PlanPublish(Span<AssetIndexEntry* const> entries,
                              Span<AssetIndexDiagnostic* const> diagnostics,
@@ -615,6 +651,12 @@ private:
     Array<AssetIndexFolder> folders_;
     // 게시마다 오르는 세대다(AssetIndexRefresh 대조).
     uint64 revision_ = 0;
+    // 파생 에셋의 가상 항목(id 순)과 그 레시피(같은 순서), 선언 간선(declarer 순)이다. 디스크의
+    // 사실이 아니므로 entries_·의존·색인 캐시와 섞지 않는다.
+    Array<AssetIndexEntry> derivedEntries_;
+    Array<DerivedAssetRecipe> derivedRecipes_;
+    Array<DerivedAssetEdge> derivedEdges_;
+    uint64 derivedRevision_ = 0;
 };
 
 // 진단 한 줄 `<진단 코드>: Content/<파일>: <설명>\n`을 line에 붙인다(13절 명령 출력 —

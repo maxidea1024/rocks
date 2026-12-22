@@ -20,7 +20,13 @@ bool IsDerivedGeneratorCharacter(char character) noexcept {
            (character >= '0' && character <= '9');
 }
 
-bool IsDerivedGeneratorName(StringView name) noexcept {
+Span<const uint8> DerivedTextBytes(StringView text) noexcept {
+    return Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount());
+}
+
+} // namespace
+
+bool IsDerivedAssetGeneratorName(StringView name) noexcept {
     if (name.IsEmpty() || name.ByteCount() > MaxDerivedAssetGeneratorBytes) {
         return false;
     }
@@ -34,12 +40,6 @@ bool IsDerivedGeneratorName(StringView name) noexcept {
     return true;
 }
 
-Span<const uint8> DerivedTextBytes(StringView text) noexcept {
-    return Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount());
-}
-
-} // namespace
-
 Result<void> DerivedAssetRecipe::TryAssign(const DerivedAssetRecipeView& from) noexcept {
     source = from.source;
     if (auto assigned = generator.TryAssign(from.generator); !assigned) {
@@ -50,7 +50,7 @@ Result<void> DerivedAssetRecipe::TryAssign(const DerivedAssetRecipeView& from) n
 }
 
 Result<void> CheckDerivedAssetRecipe(const DerivedAssetRecipeView& recipe) noexcept {
-    return IsDerivedGeneratorName(recipe.generator) && !recipe.source.IsNull() &&
+    return IsDerivedAssetGeneratorName(recipe.generator) && !recipe.source.IsNull() &&
                    recipe.value.IsValidUtf8()
                ? Result<void>::Success()
                : Result<void>::Failure(ErrorCode::InvalidArgument);

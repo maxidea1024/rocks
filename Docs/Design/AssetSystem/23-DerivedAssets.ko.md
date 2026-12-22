@@ -33,7 +33,7 @@
 
 - `ResolveDerivedAssets(index, generators, extra, …)`가 색인의 모든 디스크 항목의 태그와 `extra`(저장하지 않은 레시피 — 23.7절)를 읽어 가상 항목과 선언 간선을 만들고 `AssetIndex::SetDerivedAssets`로 넣는다. 쿠킹과 에디터 소스가 색인을 쓰기 전에 부른다.
 - 색인 전체를 푸는 까닭: 부분 쿠킹이 기존 항목을 판정하기 전에 어느 레벨이 무엇을 선언하는지 알아야 한다. 색인은 이미 모든 패키지의 태그를 갖고 있으므로 레벨을 골라 푸는 것보다 단순하고 결과가 부분·전체 쿠킹에서 같다.
-- **가상 항목**은 `AssetIndexEntry`와 같은 구조체다. `path`는 `/Derived/<생성기>/<id 32자>`, 파일 칸은 비고, `contentHash`는 생성기 이름·판·원본·값의 해시, `derived`는 생성기와 레시피다.
+- **가상 항목**은 `AssetIndexEntry`와 같은 구조체다. `path`는 `/Derived/<생성기>/<id 36자>`, 파일 칸은 비고, `contentHash`는 생성기 이름·판·원본·값의 해시, `derived`는 생성기와 레시피다.
 - **간선** `{ 선언한 항목, 파생 id, 문제 }`는 항목의 `dependencies`에 넣지 않고 따로 둔다. 디스크에서 읽은 의존과 섞이면 색인 캐시와 Verify가 그것을 디스크 사실로 본다.
 
 | 함수 | 가상 항목 |
@@ -85,7 +85,7 @@
 ### 23.7 에디터의 저장하지 않은 레시피
 
 - Runtime interface `DerivedAssetRecipes`(AssetRuntime): `Acquire(recipe) → Result<DerivedAssetUse>`. `DerivedAssetUse`는 이동만 되는 RAII이고 파생 id를 준다. `AssetManager::DerivedRecipes()`가 돌려주며 게임에서는 null이다.
-- 에디터 소스가 구현한다. 레시피마다 사용자 수를 세므로 World 둘이 같은 레시피를 써도 하나가 놓을 때 사라지지 않는다. `Acquire`는 돌아오기 전에 색인을 푼다. 바로 다음의 에셋 요청이 색인에서 그 id를 찾기 때문이다. 저장하지 않은 레시피에는 선언한 항목이 없으므로 값 거부(InvalidArgument), 모르는 생성기(UnsupportedVersion), id 겹침(AlreadyExists)은 `Acquire`가 바로 돌려준다.
+- 에디터 소스가 구현한다. 레시피마다 사용자 수를 세므로 World 둘이 같은 레시피를 써도 하나가 놓을 때 사라지지 않는다. `Acquire`는 돌아오기 전에 색인을 푼다. 바로 다음의 에셋 요청이 색인에서 그 id를 찾기 때문이다. 저장하지 않은 레시피에는 선언한 항목이 없으므로 값 거부(InvalidArgument), 모르는 생성기(NotFound), id 겹침(AlreadyExists)은 `Acquire`가 바로 돌려준다.
 - 사용자 수가 0이 되어도 그 id의 게시 handle이나 준비 중인 일이 남아 있으면 레시피를 둔다. 에셋 요청의 해제는 늦게 처리되므로, 사용자의 해제 순서만으로는 게시 handle이 먼저 사라진다고 할 수 없다.
 - 소스는 `Begin`, 일 넘기기, `Initialize`의 기록 거르기 앞에서 색인 revision이나 레시피 목록이 바뀌었으면 `ResolveDerivedAssets`를 부른다. 디스크 태그에서 읽은 레시피는 색인 revision마다 한 번만 모은다.
 - 준비 스레드의 스냅숏은 두 revision을 비교한다. 가상 항목만 바뀌었으면 그 부분만 복사한다(`CopyDerivedTo`).

@@ -391,7 +391,7 @@ Result<void> EditorPackageSet::Close(AssetId id, AssetDiagnostic* failure) noexc
 Result<void> EditorPackageSet::OpenCachePath(const EditorPackageInfo& info,
                                              String& out) const noexcept {
     out.Clear();
-    if (info.unsaved) {
+    if (info.unsaved || info.derived) {
         return Result<void>::Success();
     }
 
@@ -726,6 +726,11 @@ Result<void> EditorPackageSet::PreparePending(Pending& pending,
                         found.Error());
         }
 
+        // 디스크 패키지는 파생 에셋을 의존으로 갖지 않는다(저장이 거부한다 — 23.6절).
+        if (found.Value()->derived) {
+            return fail(AssetDiagnosticCode::CorruptPackage, ErrorCode::InvalidArgument);
+        }
+
         fileName = found.Value()->fileName.View();
         mount = found.Value()->mount;
     }
@@ -872,6 +877,13 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
     // 아무것도 열지 않는다).
     if (auto synced = SyncReferences(); !synced) {
         return oom(synced.Error());
+    }
+
+    // 가상 항목은 파일 이름이 없다. 파일 경로를 만들기 전에 갈라진다.
+    if (rootFile.IsEmpty() && copy == nullptr) {
+        if (auto found = config_.index->FindById(id); found && found.Value()->derived) {
+            return OpenDerived(*found.Value(), warnings, failure);
+        }
     }
 
     // 열 때 원본 재구성이 실패하면 이번 호출이 붙인 경고를 되돌린다(닫은 패키지의 경고가 남지
@@ -1242,8 +1254,9 @@ Result<void> EditorPackageSet::RebuildOpened(Span<const AssetId> before,
             continue;
         }
 
-        // 저장할 수 없는 패키지(더 새 버전)·입력이 빠진 패키지(미해결 import)는 굽지 않는다.
-        if (open_[at].readOnly || !open_[at].unresolved.IsEmpty()) {
+        // 저장할 수 없는 패키지(더 새 버전)·입력이 빠진 패키지(미해결 import)와 원본이 없는 파생
+        // 에셋은 굽지 않는다.
+        if (open_[at].readOnly || open_[at].derived || !open_[at].unresolved.IsEmpty()) {
             continue;
         }
 
@@ -1360,11 +1373,6 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
 
     info.mount = path.GetMount();
 
-    auto store = UniquePtr<FilePackageBulkStore>::TryMake(allocator, allocator, *cache_);
-    if (!store) {
-        return fail(AssetDiagnosticCode::None, store.Error());
-    }
-
     // 패키지·대표 에셋을 한 트랜잭션으로 만들고 초기화한 뒤 함께 공개한다(실패하면 소멸자가 되돌려
     // 아무것도 남지 않는다).
     const ObjectAccessContext access = Access();
@@ -1403,42 +1411,57 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
         }
     }
 
+    if (auto published = PublishNew(transaction, handle, Move(info)); !published) {
+        return fail(AssetDiagnosticCode::None, published.Error());
+    }
+
+    return Out::Success(handle);
+}
+
+Result<void> EditorPackageSet::PublishNew(ConstructionContext& transaction, ObjectHandle package,
+                                          EditorPackageInfo&& info) noexcept {
+    auto store = UniquePtr<FilePackageBulkStore>::TryMake(*allocator_, *allocator_, *cache_);
+    if (!store) {
+        return Result<void>::Failure(store.Error());
+    }
+
     // 표 자리는 초기화 뒤에 잡는다 — 초기화가 다른 패키지를 열 수 있다(참조 해석 —
     // AssetTextResolver가 Open을 부른다). 공개 뒤의 삽입은 실패하지 않는다.
     if (auto reserved = open_.TryReserve(open_.Size() + 1); !reserved) {
-        return fail(AssetDiagnosticCode::None, reserved.Error());
+        return reserved;
     }
 
     if (auto reserved = roots_.TryReserve(roots_.Size() + 1); !reserved) {
-        return fail(AssetDiagnosticCode::None, reserved.Error());
+        return reserved;
     }
 
     if (auto reserved = packageIds_.Reserve(packageIds_.Count() + 1); !reserved) {
-        return fail(AssetDiagnosticCode::None, reserved.Error());
+        return Result<void>::Failure(reserved.Error());
     }
 
     auto root = transaction.Commit();
     if (!root) {
-        return fail(AssetDiagnosticCode::None, root.Error());
+        return Result<void>::Failure(root.Error());
     }
 
     // 방금 공개한 Package다(Commit의 root가 쥔다): 접근은 실패하지 않고(소유 스레드 — GC·종료 중이
     // 아니다), 새 Package에는 저장소가 없다.
-    auto borrow = registry_->Resolve<Package>(access, handle);
+    auto borrow = registry_->Resolve<Package>(Access(), package);
     ROCKS_ASSERT(borrow.IsOk());
     auto pointer = borrow.Value().Get();
     ROCKS_ASSERT(pointer.IsOk());
-    info.package = handle;
+    info.package = package;
     info.store = store.Value().Get();
     UniquePtr<PackageBulkStore> attached(Move(store.Value()));
     const bool joined = static_cast<bool>(AttachBulkStore(*pointer.Value(), attached));
     ROCKS_ASSERT(joined);
     (void)joined;
+    const AssetId id = info.id;
     const usize at = LowerBound(id);
-    (void)packageIds_.Insert(handle, id);
+    (void)packageIds_.Insert(package, id);
     (void)open_.TryInsert(Move(info), at);
     (void)roots_.TryInsert(Move(root.Value()), at);
-    return Out::Success(handle);
+    return Result<void>::Success();
 }
 
 Result<void> EditorPackageSet::BeginEngineWrite() noexcept {
@@ -1469,7 +1492,7 @@ Result<void> EditorPackageSet::MarkDirty(AssetId id) noexcept {
     }
 
     ++open_[at].generation;
-    open_[at].dirty = true;
+    open_[at].dirty = !open_[at].derived;
     return Result<void>::Success();
 }
 
@@ -1481,8 +1504,8 @@ Result<void> EditorPackageSet::SetDirty(AssetId id, bool dirty) noexcept {
 
     EditorPackageInfo& info = open_[at];
     ++info.generation;
-    // 새 패키지·사라진 파일의 패키지는 디스크와 같아질 수 없다.
-    info.dirty = dirty || info.unsaved || info.missing;
+    // 새 패키지·사라진 파일의 패키지는 디스크와 같아질 수 없다. 파생 에셋은 저장할 것이 없다.
+    info.dirty = !info.derived && (dirty || info.unsaved || info.missing);
     return Result<void>::Success();
 }
 
@@ -1497,6 +1520,11 @@ Result<EditorFileCheck> EditorPackageSet::CheckFile(AssetId id) const noexcept {
         return Result<EditorFileCheck>::Success(EditorFileCheck::NotSaved);
     }
 
+    // 파생 에셋은 파일이 없다. 레시피가 바뀌면 id가 바뀌므로 바깥에서 바뀔 것이 없다.
+    if (info.derived) {
+        return Result<EditorFileCheck>::Success(EditorFileCheck::Same);
+    }
+
     String target(*allocator_);
     return ProbeFile(info, target);
 }
@@ -1508,7 +1536,7 @@ Result<void> EditorPackageSet::MarkMissing(AssetId id) noexcept {
     }
 
     EditorPackageInfo& info = open_[at];
-    if (info.unsaved) {
+    if (info.unsaved || info.derived) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1758,6 +1786,11 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
     }
 
     EditorPackageInfo& info = open_[at];
+    // 파생 에셋은 레시피가 만드는 것이라 파일로 쓰지 않는다(23.6절).
+    if (info.derived) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
+    }
+
     if (info.readOnly) {
         return fail(AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported);
     }
@@ -2238,6 +2271,11 @@ Result<void> EditorPackageSet::PlanSave(EditorPackageInfo& info, const EditorSav
         diagnostic = editor_package_detail::EditorDiagnostic(code, error, id, section);
         return Result<void>::Failure(error);
     };
+    // 파생 에셋은 레시피가 만드는 것이라 파일로 쓰지 않는다(23.6절).
+    if (info.derived) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
+    }
+
     if (info.readOnly) {
         return fail(AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported);
     }
@@ -2996,6 +3034,23 @@ Result<void> EditorPackageSet::WriteVerified(const EditorPackageInfo& info,
     if (!read) {
         discard();
         return editor_package_detail::EditorComplete(diagnostic, read.Error(), id);
+    }
+
+    // 파생 에셋은 선언(태그)으로만 참조한다. 디스크 패키지의 의존이 되면 색인이 레시피 없이 그 id를
+    // 찾게 된다(23.6절).
+    for (const PackageDependencyEntry& dependency : read.Value().contents.dependencies) {
+        if (config_.index != nullptr &&
+            config_.index->FindDerivedRecipe(dependency.asset) != nullptr) {
+            Log::Error(LogEditorPackageSet,
+                       "The package {Asset} cannot be written because it references the derived "
+                       "asset {Derived}",
+                       id.value, dependency.asset.value);
+            discard();
+            diagnostic = editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::None,
+                                                                 ErrorCode::InvalidArgument, id);
+            diagnostic.related = dependency.asset;
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     reread = Move(read.Value());

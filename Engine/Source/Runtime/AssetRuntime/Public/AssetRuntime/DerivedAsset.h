@@ -28,6 +28,10 @@ inline constexpr char DerivedAssetTagSeparator = '|';
 // 생성기 이름의 byte 상한이다.
 inline constexpr usize MaxDerivedAssetGeneratorBytes = 64;
 
+// name이 생성기 이름으로 쓸 수 있는 글인가다(ASCII 영문·숫자, 1–MaxDerivedAssetGeneratorBytes
+// byte).
+ROCKS_ASSETRUNTIME_API bool IsDerivedAssetGeneratorName(StringView name) noexcept;
+
 // 레시피가 규칙(DerivedAssetRecipeView.h)을 지키는지 본다. 오류: 어기면 InvalidArgument.
 ROCKS_ASSETRUNTIME_API Result<void>
 CheckDerivedAssetRecipe(const DerivedAssetRecipeView& recipe) noexcept;

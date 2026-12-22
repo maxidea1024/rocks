@@ -333,7 +333,8 @@ void AssetIndexRefresh::Reset() noexcept {
 AssetIndex::AssetIndex(Allocator& allocator, const ProjectLayout& layout,
                        WorkerScheduler* scheduler) noexcept
     : allocator_(&allocator), layout_(&layout), scheduler_(scheduler), entries_(allocator),
-      byId_(allocator), byOwner_(allocator), diagnostics_(allocator), folders_(allocator) {
+      byId_(allocator), byOwner_(allocator), diagnostics_(allocator), folders_(allocator),
+      derivedEntries_(allocator), derivedRecipes_(allocator), derivedEdges_(allocator) {
 }
 
 // 패키지 파일 하나(Content 상대 이름 relative)를 부분 읽기해 found에 항목을, diagnostics에 그
@@ -678,7 +679,7 @@ Result<bool> AssetIndex::IndexCached(platform::FileSystem& files, const AssetInd
                                                       : Result<bool>::Success(false);
     }
 
-    // AssetIndexEntry에 칸을 더하면 스냅숏 항목 복사(AssetIndexCopy.cpp CopySnapshotEntry)도
+    // AssetIndexEntry에 칸을 더하면 스냅숏 항목 복사(AssetIndexCopy.cpp CopyIndexEntry)도
     // 함께 고친다.
     AssetIndexEntry entry(*allocator_);
     entry.id = cached->id;
@@ -2144,7 +2145,9 @@ Result<const AssetIndexEntry*> AssetIndex::FindById(AssetId id) const noexcept {
         return CompareId(entries_[index].id, key) < 0;
     });
     if (low == byId_.Size() || CompareId(entries_[byId_[low]].id, id) != 0) {
-        return Result<Out>::Failure(ErrorCode::NotFound);
+        const AssetIndexEntry* derived = FindDerived(id);
+        return derived != nullptr ? Result<Out>::Success(derived)
+                                  : Result<Out>::Failure(ErrorCode::NotFound);
     }
 
     const AssetIndexEntry& entry = entries_[byId_[low]];
