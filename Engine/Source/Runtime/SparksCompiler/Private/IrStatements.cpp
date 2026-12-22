@@ -13,6 +13,11 @@ void IrBuilder::LowerStatement(uint32 node) noexcept {
         return;
     }
 
+    if (checker_.IsStripped(module_, node)) {
+        LowerStripped(node);
+        return;
+    }
+
     switch (tree_->Node(node).kind) {
     case SyntaxKind::Block:
         LowerBlock(node);
@@ -58,11 +63,18 @@ void IrBuilder::LowerStatement(uint32 node) noexcept {
     }
 }
 
+void IrBuilder::LowerStripped(uint32 node) noexcept {
+    Add(IrOp::Fault, NoIrRegister, NoIrRegister, NoIrRegister, IrFaultStripped, node);
+}
+
 void IrBuilder::LowerBlock(uint32 node) noexcept {
     const usize localMark = locals_.Size();
     const usize heldMark = held_.Size();
     for (const uint32 statement : tree_->Children(node)) {
         LowerStatement(statement);
+        if (checker_.IsStripped(module_, statement)) {
+            break; // 조기 반환 뒤의 나머지는 모두 뺀 구역이다
+        }
     }
 
     if (!Terminated()) {
