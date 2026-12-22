@@ -296,6 +296,182 @@ TEST(AssetCookCommand_CooksAndReuses) {
     CHECK(cook.run.Out("published targets 2 cooked 0 reused 2 bytes 0 partial\n"));
 }
 
+namespace {
+
+// scene의 `Content/Localization/<culture>/Game.json5`를 쓴다(없는 폴더는 만든다). entries는 texts
+// 안의 항목이다.
+bool WriteCookTexts(Allocator& allocator, CommandScene& scene, StringView culture,
+                    StringView entries) noexcept {
+    StringBuilder<256> folder(allocator);
+    StringBuilder<256> path(allocator);
+    StringBuilder<512> text(allocator);
+    // 이미 있는 폴더는 그대로다(쓰기가 성공 여부를 본다).
+    (void)scene.MakeDirectory("Content");
+    (void)scene.MakeDirectory("Content/Localization");
+    if (!folder.TryAppendFormat("Content/Localization/{}", culture) ||
+        !path.TryAppendFormat("{}/Game.json5", folder.View()) ||
+        !text.TryAppend("{ format: 1, culture: \"") || !text.TryAppend(culture) ||
+        !text.TryAppend("\", domain: \"Game\", texts: { ") || !text.TryAppend(entries) ||
+        !text.TryAppend(" } }\n")) {
+        return false;
+    }
+
+    (void)scene.MakeDirectory(folder.View());
+    return scene.WriteFile(path.View(), text.View());
+}
+
+constexpr StringView CookedTexts = "Saved/Cooked/Windows/Localization/";
+
+// scene의 쿠킹한 문구 파일 `<name>.textcat`이 있는지다.
+bool HasCookedText(Allocator& allocator, CommandScene& scene, StringView name) noexcept {
+    StringBuilder<256> path(allocator);
+    return path.TryAppendFormat("{}{}.textcat", CookedTexts, name) && scene.Exists(path.View());
+}
+
+} // namespace
+
+// 문구 쿠킹(Docs/Design/Localization 7.6절 "LZ5b2c 구현 규칙"): 목록이 비면 en만, 설정한 언어의
+// 사슬이 고르는 폴더(fr-CA → fr-CA·fr, ko-KR → ko)를 쿠킹하고 목록에 없는 언어(de)는 넣지
+// 않는다. 폴더 없는 언어는 경고, 목록에서 빠진 언어의 지난 파일은 지운다. 부분 쿠킹도 문구는 모두
+// 다시 쓰고, 게시하지 못한 부분 쿠킹(설정이 바뀜)은 문구를 건드리지 않는다.
+TEST(AssetCookCommand_CooksGameTexts) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookScene cook(env.allocator, "cook-command-texts");
+    REQUIRE(cook.ready);
+    REQUIRE(
+        WriteCookTexts(env.allocator, cook.scene, "en", "\"Game.Start\": { source: \"Start\" }"));
+    for (const StringView culture :
+         {StringView("fr"), StringView("fr-CA"), StringView("ko"), StringView("de")}) {
+        REQUIRE(WriteCookTexts(env.allocator, cook.scene, culture, StringView()));
+    }
+
+    CHECK(cook.Cook() == 0);
+    CHECK(cook.run.captured.error.IsEmpty());
+    CHECK(HasCookedText(env.allocator, cook.scene, "en"));
+    CHECK(!HasCookedText(env.allocator, cook.scene, "fr") &&
+          !HasCookedText(env.allocator, cook.scene, "ko"));
+
+    REQUIRE(cook.Settings(
+        "{\"alwaysCook\": [\"/Game/\"], \"cultures\": [\"fr-CA\", \"ko-KR\", \"ja\"]}"));
+    // 설정이 바뀐 부분 쿠킹은 게시하지 못한다(IncompatibleCook) — 지난 문구 그대로다.
+    CHECK(cook.Cook({"/Game/Rock"}) == 1);
+    CHECK(HasCookedText(env.allocator, cook.scene, "en") &&
+          !HasCookedText(env.allocator, cook.scene, "fr"));
+
+    CHECK(cook.Cook() == 0);
+    CHECK(
+        cook.run.captured.error.View() ==
+        StringView("asset-cook: warning: the culture 'ja' is listed in CookSettings.json5 but has "
+                   "no translation files\n"));
+    CHECK(cook.run.captured.out.View().StartsWith("asset-cook: Windows published"));
+    CHECK(HasCookedText(env.allocator, cook.scene, "en") &&
+          HasCookedText(env.allocator, cook.scene, "fr") &&
+          HasCookedText(env.allocator, cook.scene, "fr-CA") &&
+          HasCookedText(env.allocator, cook.scene, "ko"));
+    CHECK(!HasCookedText(env.allocator, cook.scene, "ko-KR") &&
+          !HasCookedText(env.allocator, cook.scene, "ja") &&
+          !HasCookedText(env.allocator, cook.scene, "de"));
+
+    // 같은 설정의 부분 쿠킹은 없어진 언어 파일까지 다시 쓴다.
+    REQUIRE(cook.scene.RemoveFile("Saved/Cooked/Windows/Localization/ko.textcat"));
+    CHECK(cook.Cook({"/Game/Rock"}) == 0);
+    CHECK(cook.run.Out(" partial\n"));
+    CHECK(HasCookedText(env.allocator, cook.scene, "ko"));
+
+    REQUIRE(cook.Settings("{\"alwaysCook\": [\"/Game/\"], \"cultures\": [\"fr\"]}"));
+    CHECK(cook.Cook({"--json"}) == 0);
+    CHECK(cook.run.captured.out.View().StartsWith("{"));
+    CHECK(HasCookedText(env.allocator, cook.scene, "fr") &&
+          !HasCookedText(env.allocator, cook.scene, "fr-CA") &&
+          !HasCookedText(env.allocator, cook.scene, "ko"));
+}
+
+// 쿠킹하지 않는 언어 폴더의 경고(pseudo, 태그가 아님, CLDR 표 밖)와, 도구 모듈 문구·메타데이터가
+// 빠진 catalog다. 경고만 있으면 쿠킹은 성공이다.
+TEST(AssetCookCommand_LeavesOutTextsTheGameDoesNotUse) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookScene cook(env.allocator, "cook-command-text-left-out");
+    REQUIRE(cook.ready);
+    REQUIRE(cook.Settings("{\"alwaysCook\": [\"/Game/\"], \"cultures\": [\"fr\"]}"));
+    REQUIRE(
+        WriteCookTexts(env.allocator, cook.scene, "en", "\"Game.Start\": { source: \"Start\" }"));
+    REQUIRE(WriteCookTexts(env.allocator, cook.scene, "fr", StringView()));
+    REQUIRE(cook.scene.WriteFile("Content/Localization/en/Tool.json5",
+                                 "{ format: 1, culture: \"en\", domain: \"Tool\", use: \"tools\", "
+                                 "texts: { \"Tool.Open\": { source: \"OnlyInTools\" } } }\n"));
+    // 메타데이터 폴더는 열지도 않는다(깨진 파일이어도 쿠킹된다).
+    REQUIRE(cook.scene.MakeDirectory("Content/Localization/en/Meta"));
+    REQUIRE(cook.scene.WriteFile("Content/Localization/en/Meta/Game.json5", "{ OnlyInMetadata"));
+    REQUIRE(cook.scene.MakeDirectory("Content/Localization/en-XA"));
+    REQUIRE(cook.scene.MakeDirectory("Content/Localization/not_a_tag"));
+    REQUIRE(cook.scene.MakeDirectory("Content/Localization/qqq"));
+    CHECK(cook.Cook() == 0);
+    CHECK(cook.run.Error("the folder is a pseudo culture; it is not cooked"));
+    CHECK(cook.run.Error("the folder name is not a normalized culture tag; it is not cooked"));
+    CHECK(
+        cook.run.Error("asset-cook: warning: the translation folder 'qqq' names a culture outside "
+                       "the CLDR tables; it is not cooked\n"));
+    CHECK(!cook.run.Error(": error: "));
+    CHECK(HasCookedText(env.allocator, cook.scene, "en") &&
+          HasCookedText(env.allocator, cook.scene, "fr") &&
+          !HasCookedText(env.allocator, cook.scene, "qqq"));
+
+    Array<uint8> bytes(env.allocator);
+    bool existed = false;
+    StringBuilder<512> path(env.allocator);
+    REQUIRE(path.TryAppendFormat("{}/{}en.textcat", cook.scene.root.Root(), CookedTexts));
+    REQUIRE(
+        ReadWholeFile(platform::PhysicalFileSystem(), path.View(), 1024 * 1024, bytes, existed));
+    const StringView content(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
+    CHECK(content.Contains("Game.Start") && !content.Contains("OnlyInTools") &&
+          !content.Contains("OnlyInMetadata"));
+}
+
+// 번역 파일 오류가 하나라도 있으면 종료 코드 1이고 매니페스트도 문구 파일도 쓰지 않는다(있던 것은
+// 그대로다). 고치면 쿠킹된다. 엔진 파일의 진단 경로는 프로젝트 파일과 구별된다. 엔진 전용 쿠킹은
+// 엔진 디렉터리의 문구만 쓴다.
+TEST(AssetCookCommand_TextErrorsStopTheCook) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookScene cook(env.allocator, "cook-command-text-errors");
+    REQUIRE(cook.ready);
+    REQUIRE(cook.Settings("{\"alwaysCook\": [\"/Game/\"], \"cultures\": [\"fr\"]}"));
+    REQUIRE(
+        WriteCookTexts(env.allocator, cook.scene, "en", "\"Game.Start\": { source: \"Start\" }"));
+    REQUIRE(WriteCookTexts(env.allocator, cook.scene, "fr", "broken"));
+    CHECK(cook.Cook() == 1);
+    CHECK(cook.run.Error("Content/Localization/fr/Game.json5") && cook.run.Error(": error: "));
+    CHECK(cook.run.captured.out.IsEmpty());
+    CHECK(!cook.scene.Exists("Saved/Cooked/Windows/CookedManifest.rman") &&
+          !HasCookedText(env.allocator, cook.scene, "en"));
+
+    REQUIRE(WriteCookTexts(env.allocator, cook.scene, "fr", StringView()));
+    CHECK(cook.Cook() == 0);
+    CHECK(cook.scene.Exists("Saved/Cooked/Windows/CookedManifest.rman") &&
+          HasCookedText(env.allocator, cook.scene, "fr"));
+
+    // 이미 쿠킹한 것이 있을 때의 오류다: 매니페스트와 문구 파일이 그대로다(fr을 뺐어도 지우지
+    // 않는다). 엔진 파일의 오류는 엔진 폴더 이름으로 시작하는 경로다.
+    REQUIRE(cook.Settings(AlwaysAll));
+    REQUIRE(WriteCookTexts(env.allocator, cook.run.emptyEngine, "en", "broken"));
+    CHECK(cook.Cook() == 1);
+    CHECK(cook.run.Error("/Content/Localization/en/Game.json5:") &&
+          !cook.run.Error("\nContent/Localization/en/Game.json5:") &&
+          !cook.run.captured.error.View().StartsWith("Content/"));
+    CHECK(cook.scene.Exists("Saved/Cooked/Windows/CookedManifest.rman") &&
+          HasCookedText(env.allocator, cook.scene, "en") &&
+          HasCookedText(env.allocator, cook.scene, "fr"));
+
+    REQUIRE(WriteCookTexts(env.allocator, cook.run.emptyEngine, "en",
+                           "\"Engine.Ok\": { source: \"OK\" }"));
+    const StringView engineArgs[] = {"--engine", "--profile=Windows"};
+    CHECK(cook.run.Cook(engineArgs) == 0);
+    CHECK(HasCookedText(env.allocator, cook.run.emptyEngine, "en") &&
+          !HasCookedText(env.allocator, cook.run.emptyEngine, "fr"));
+}
+
 // 진단 줄: alwaysCook 순번 경고(게시 0), NeverCook 우선 경고(에셋 경로), 인자 경로 오류(게시하지
 // 않음 1·--json도 1), 사라진 Hard 의존(related AssetId — 색인에 없음), 쿠킹 함수 오류.
 TEST(AssetCookCommand_Diagnostics) {

@@ -196,6 +196,8 @@ struct SyncKey {
     StringView asset;
     StringView field;
     StringView domain;
+    // domain의 쓰임이다(코드 문구만 뜻이 있다).
+    TextDomainUse use = TextDomainUse::Game;
 };
 
 // 옛 원문 언어 파일의 키 하나다(문서를 빌린다).
@@ -399,6 +401,10 @@ private:
         return DomainsOf(use.root)[use.domain].name.View();
     }
 
+    TextDomainUse UseOf(const SyncUse& use) const noexcept {
+        return DomainsOf(use.root)[use.domain].use;
+    }
+
     // `<folder>/<culture>`(메타데이터 범위면 `<folder>/<culture>/Meta`, 에셋 범위면
     // `<folder>/<culture>/Assets`)다.
     Result<void> ScopeDirectory(StringView folder, StringView culture, String& out) const noexcept {
@@ -598,6 +604,33 @@ private:
         return keyRoots_.TryPushBack(uses[begin].root);
     }
 
+    // 앞 루트의 도구 모듈이 가진 키(uses의 [begin, end) — 첫 항목이 소유)를 뒤 루트의 게임 모듈이
+    // 쓰면 그 자리마다 오류다: 쿠킹한 게임에서 번역이 빠진다(7.6절 "LZ5b2b 구현 규칙").
+    Result<void> CheckToolOwner(const Array<SyncUse>& uses, usize begin, usize end) noexcept {
+        if (UseOf(uses[begin]) != TextDomainUse::Tools) {
+            return Result<void>::Success();
+        }
+
+        for (usize index = begin + 1; index < end; ++index) {
+            if (UseOf(uses[index]) != TextDomainUse::Game) {
+                continue;
+            }
+
+            const TextSyncText& text = TextOf(uses[index]);
+            if (auto reported = Diagnose(
+                    TextSyncSeverity::Error, text.file.View(),
+                    JsonPosition{text.line, text.column, 0},
+                    "text key '{}' belongs to a tool module of an earlier root, so a cooked game "
+                    "would not have its translation; use a key of this module",
+                    text.key.View());
+                !reported) {
+                return reported;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     // 모든 루트의 문구를 키로 모아 소유 루트·domain을 정한다(7.3절 "합치기").
     Result<void> Merge() noexcept {
         if (scope_ == TextSyncScope::Assets) {
@@ -631,6 +664,12 @@ private:
 
             if (left.root != right.root) {
                 return left.root < right.root;
+            }
+
+            // 도구 모듈과 게임 모듈이 같이 쓰는 키는 게임 domain이 갖는다(7.6절 "LZ5b2b 구현
+            // 규칙").
+            if (UseOf(left) != UseOf(right)) {
+                return UseOf(left) < UseOf(right);
             }
 
             const int domain = StringView::CompareBytes(DomainOf(left), DomainOf(right));
@@ -713,12 +752,17 @@ private:
                     }
                 }
             } else {
+                if (auto checked = CheckToolOwner(uses, begin, end); !checked) {
+                    return checked;
+                }
+
                 SyncKey key;
                 key.key = first.key.View();
                 key.source = first.source.View();
                 key.note = first.note.View();
                 key.maxChars = first.maxChars;
                 key.domain = DomainOf(uses[begin]);
+                key.use = UseOf(uses[begin]);
                 if (auto pushed = keys_.TryPushBack(key); !pushed) {
                     return pushed;
                 }
@@ -1496,7 +1540,16 @@ private:
         JsonWriterOptions options;
         options.mode = JsonNumberMode::Preserve;
         JsonWriter writer(text, options);
-        if (auto begun = BeginTextFile(writer, SourceCultureFolder, domain, SyncTextsField);
+        // 한 루트의 같은 이름 domain은 하나라(CheckDomainName) 쓰임도 하나다.
+        StringView use;
+        for (const usize index : rootKeys) {
+            if (keys_[index].domain == domain) {
+                use = keys_[index].use == TextDomainUse::Tools ? TextCatalogUseTools : StringView();
+                break;
+            }
+        }
+
+        if (auto begun = BeginTextFile(writer, SourceCultureFolder, domain, use, SyncTextsField);
             !begun) {
             return begun;
         }
@@ -1792,7 +1845,8 @@ private:
         JsonWriterOptions options;
         options.mode = JsonNumberMode::Preserve;
         JsonWriter writer(text, options);
-        if (auto begun = BeginTextFile(writer, culture, domain, SyncTextsField); !begun) {
+        if (auto begun = BeginTextFile(writer, culture, domain, StringView(), SyncTextsField);
+            !begun) {
             return begun;
         }
 
@@ -1832,7 +1886,8 @@ private:
         JsonWriterOptions options;
         options.mode = JsonNumberMode::Preserve;
         JsonWriter writer(text, options);
-        if (auto begun = BeginTextFile(writer, culture, StringView(), TextSyncRetiredMember);
+        if (auto begun =
+                BeginTextFile(writer, culture, StringView(), StringView(), TextSyncRetiredMember);
             !begun) {
             return begun;
         }
@@ -2346,7 +2401,7 @@ namespace {
 
 // 입력 계약(7.3절 "LZ5a2a 구현 규칙"·"LZ5c3a 구현 규칙"): Keep인 범위의 문구가 없고, 코드 문구에는
 // context·asset·field가, 메타데이터 문구에는 note·maxChars·asset·field가, 에셋 문구에는
-// note·maxChars·context가 없고 asset·field가 비지 않는다.
+// note·maxChars·context가 없고 asset·field가 비지 않는다. 쓰임(use)은 코드 domain만 갖는다.
 bool SyncInputsAreValid(Span<const TextSyncRoot> roots, TextSyncMetadata metadata,
                         TextSyncAssets assets) noexcept {
     for (const TextSyncRoot& root : roots) {
@@ -2372,6 +2427,10 @@ bool SyncInputsAreValid(Span<const TextSyncRoot> roots, TextSyncMetadata metadat
         }
 
         for (const TextSyncDomain& domain : root.metadataDomains) {
+            if (domain.use != TextDomainUse::Game) {
+                return false;
+            }
+
             for (const TextSyncText& text : domain.texts) {
                 if (!text.note.View().IsEmpty() || text.maxChars != 0 ||
                     !text.asset.View().IsEmpty() || !text.field.View().IsEmpty()) {
@@ -2381,6 +2440,10 @@ bool SyncInputsAreValid(Span<const TextSyncRoot> roots, TextSyncMetadata metadat
         }
 
         for (const TextSyncDomain& domain : root.assetDomains) {
+            if (domain.use != TextDomainUse::Game) {
+                return false;
+            }
+
             for (const TextSyncText& text : domain.texts) {
                 if (!text.note.View().IsEmpty() || text.maxChars != 0 ||
                     !text.context.View().IsEmpty() || text.asset.View().IsEmpty() ||

@@ -18,7 +18,8 @@ constexpr float SlCylinderTolerance = 0.0001f;
 void SlCylinderInputs(BenchChain& chain, const SlCylinderCase& test) noexcept {
     const SlCylinderCase base;
     SlWriteOrigin(chain, test.origin);
-    SlWriteInt(chain, "ShapeLocation.Random Seed", "int", test.randomSeed, base.randomSeed);
+    BenchWriteIntIfChanged(chain, "ShapeLocation.Random Seed", "int", test.randomSeed,
+                           base.randomSeed);
     SlWrite(chain, "ShapeLocation.Cylinder Radius", "float", &test.radius, &base.radius, 1);
     SlWrite(chain, "ShapeLocation.Cylinder Height", "float", &test.height, &base.height, 1);
     SlWrite(chain, "ShapeLocation.Cylinder Height Midpoint", "float", &test.heightMidpoint,
