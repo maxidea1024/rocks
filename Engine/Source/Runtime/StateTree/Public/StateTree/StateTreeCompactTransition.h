@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <StateTree/StateTreeCompactEventDesc.h>
+#include <StateTree/StateTreeRandomDuration.h>
 #include <StateTree/StateTreeTypes.h>
 
 namespace rocks {
@@ -14,9 +15,8 @@ struct StateTreeCompactTransition {
     StateTreeStateHandle state;
     // 기다리는 event다(OnEvent trigger만 — 9.3절).
     StateTreeCompactEventDesc requiredEvent;
-    // 지연이다(UE Delay — 초. 완료 계열 trigger는 컴파일이 지운다).
-    float delayDuration = 0.0f;
-    float delayRandomVariance = 0.0f;
+    // 지연이다(UE Delay — 비면 바로 전환한다. 완료 계열 trigger는 늘 비어 있다, 9.11절).
+    StateTreeRandomDuration delay;
     StateTreeTransitionTrigger trigger = StateTreeTransitionTrigger::None;
     StateTreeTransitionPriority priority = StateTreeTransitionPriority::Normal;
     StateTreeSelectionFallback fallback = StateTreeSelectionFallback::None;

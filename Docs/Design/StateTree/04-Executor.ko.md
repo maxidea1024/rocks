@@ -23,7 +23,7 @@ SR1b가 하지 않는 것과 그 단계:
 | 초기 전역 매개변수 | SR2c2(8.5절) |
 | binding 복사(`CopyBatch`·출력 binding·`bShouldCopyBoundProperties*`의 효과), 문맥 data·외부 data 수집 | SR2 |
 | event | SR3a(9장) |
-| 전환 지연, delegate, 약한 문맥과 일정 tick(`cachedRequestTick` 소비) | SR3b, SR3c, SR3d |
+| delegate, 약한 문맥과 일정 tick(`cachedRequestTick` 소비) | SR3c, SR3d(전환 지연은 SR3b — 9.11절) |
 | 여러 frame(Linked·LinkedAsset·Subtree), utility·무작위 선택, 스키마의 선택 규칙 | SR4·SR6 |
 | 기록 전환·debugger trace·실행 확장 | SR5·SR8 |
 
@@ -145,7 +145,7 @@ UE 1675–1752:
 UE 1754–2000:
 
 1. **prelude**: template 없음 → Warning 뒤 Failed. `treeRunStatus`가 Running이 아니면 그 값. `phase`가 Unset이 아니면 Error `State Tree ({Asset}) can't be ticked while it is updating` 뒤 Failed. `phase` = TickStateTree.
-2. **task 갱신**(`TickUpdateTasksInternal`): `requestedStop`이 있으면 건너뛴다. `deltaTime` = max(0, deltaTime). `previous` = `lastTickStatus`, `lastTickStatus` = task tick(4.10절 3). `lastTickStatus`가 Running이 아니고 `requestedStop`이 없고 `previous`가 Running이면 상태 완료(4.9절 3).
+2. **task 갱신**(`TickUpdateTasksInternal`): `requestedStop`이 있으면 건너뛴다. `deltaTime` = max(0, deltaTime). 지연 전환의 남은 시간을 줄인다(9.11절). `previous` = `lastTickStatus`, `lastTickStatus` = task tick(4.10절 3). `lastTickStatus`가 Running이 아니고 `requestedStop`이 없고 `previous`가 Running이면 상태 완료(4.9절 3).
 3. **전환**(`TickTriggerTransitionsInternal`): `requestedStop`이 있으면 건너뛴다. 최대 5번(`StateTreeMaxTransitionIterations` — SRD8):
    - 전환 판정(4.11절)이 참이면 나가기(선택·전환). 대상이 완료 handle이면 `treeRunStatus` = 그 결과(frame은 나가기가 없앴다) 뒤 반복을 끝낸다. 아니면 `lastTickStatus` = 들어가기(선택·전환), 요청을 지우고, Running이 아니면 상태 완료.
    - `lastTickStatus`가 Running이면 반복을 끝낸다. 전환이 없어도 `lastTickStatus`가 Running이 아니면 다시 판정한다(UE 2020–2024) — 그래서 뿌리 되돌림 실패 Warning과 task `TriggerTransitions` 호출이 한 Tick에 5번까지 날 수 있다.
@@ -168,7 +168,7 @@ UE 1754–2000:
    - 다음 단계: 새 상태면 A = 빈 값, 아니면 A[1:]. 대상이 아니면 P[1:]로 걷는다. 대상이면 선택 방식으로 내려간다 — TryEnterState: 성공. TrySelectChildrenInOrder: 자식이 없으면 성공(이 상태를 고름), 있으면 자식 순서대로(다음 형제 = 자식의 `childrenEnd`) P = [자식]으로 걸어 첫 성공. TryFollowTransitions: 5.
    - 실패하면 이 단계가 선택에 넣은 것과 정한 `target`, 만든 임시 매개변수 자리를 모두 되돌린다(UE `FCleanUpOnExit` — SRD32).
 4. **fallback**(UE 6858–6885): 걷기가 실패하고 fallback이 NextSelectableSibling이고 대상 경로가 둘 이상이고 같은 뿌리면, 대상의 다음 형제들을 차례로 대상으로 바꿔 다시 걷는다(꺼진 형제도 후보 — 걷기가 거부한다).
-5. **TryFollowTransitions**(UE 8150–8285): 상태 전환을 순서대로 본다. 꺼짐·완료 계열 trigger·우선순위 ≤ 지금 고른 우선순위(처음 None)·대상 무효·대상 완료 handle은 건너뛴다(UE가 건너뛰는 지연 전환은 SR1b에 없다 — 3.7절 5). 대상 handle이 이미 선택에 있거나 지금 펼치는 따라가기 사슬(바깥 TryFollowTransitions 상태들 — SRD33)에 있으면 Warning `State Tree ({Asset}) loop detected when trying to select state '{Target}' from '{State}'. Prior states: {Path}.` 뒤 건너뛴다. 사슬이 `StateTreeMaxFollowDepth`(16)만큼 차 있으면 Warning `State Tree ({Asset}) follow transitions from '{State}' are nested deeper than {Limit}.` 뒤 그 상태의 전환을 보지 않고 실패한다. 전환 condition(4.12절)이 참이면 지금 선택을 복사해 두고, 그 선택을 활성으로 보고 소스 = 마지막 선택 상태로 대상을 고른다(2–4, fallback은 전환 값). 성공하면 고른 우선순위를 그 전환 우선순위로 올리고 계속 본다(더 높은 우선순위가 그 결과 위에서 다시 고를 수 있다). 실패하면 복사본으로 되돌린다. 하나라도 성공하면 성공.
+5. **TryFollowTransitions**(UE 8150–8285): 상태 전환을 순서대로 본다. 꺼짐·완료 계열 trigger·우선순위 ≤ 지금 고른 우선순위(처음 None)·대상 무효·대상 완료 handle·지연 전환(9.11절)은 건너뛴다. 대상 handle이 이미 선택에 있거나 지금 펼치는 따라가기 사슬(바깥 TryFollowTransitions 상태들 — SRD33)에 있으면 Warning `State Tree ({Asset}) loop detected when trying to select state '{Target}' from '{State}'. Prior states: {Path}.` 뒤 건너뛴다. 사슬이 `StateTreeMaxFollowDepth`(16)만큼 차 있으면 Warning `State Tree ({Asset}) follow transitions from '{State}' are nested deeper than {Limit}.` 뒤 그 상태의 전환을 보지 않고 실패한다. 전환 condition(4.12절)이 참이면 지금 선택을 복사해 두고, 그 선택을 활성으로 보고 소스 = 마지막 선택 상태로 대상을 고른다(2–4, fallback은 전환 값). 성공하면 고른 우선순위를 그 전환 우선순위로 올리고 계속 본다(더 높은 우선순위가 그 결과 위에서 다시 고를 수 있다). 실패하면 복사본으로 되돌린다. 하나라도 성공하면 성공.
 6. **새 뿌리**(SRD22): 대상 경로 뿌리가 활성 frame 뿌리와 다르면 선택은 새 뿌리 경로만 담는다(활성 상태는 모두 Changed로 나간다). 적용할 때 frame `rootState`를 바꾸고 전역은 그대로 둔다(UE 시험 `Transition.BetweenDifferentRoot.GlobalTasksShouldStay`).
 
 ### 4.9 들어가기·나가기·상태 완료
@@ -220,21 +220,21 @@ UE 1754–2000:
 
 ### 4.11 전환 판정
 
-UE `TriggerTransitions` 5734–6386(SR1b 몫 — 외부 요청은 SR1c(5장), event는 9.6절(SR3a), 지연·delegate는 SR3b·SR3c). SR1c는 이 판정 함수 전체(1–7) 동안 바로 처리 마커를 둔다(UE 5748 — 5.4절 2):
+UE `TriggerTransitions` 5734–6386(SR1b 몫 — 외부 요청은 SR1c(5장), event는 9.6절(SR3a), 지연은 9.11절(SR3b), delegate는 SR3c). SR1c는 이 판정 함수 전체(1–7) 동안 바로 처리 마커를 둔다(UE 5748 — 5.4절 2):
 
-1. 요청을 지운다(요청 = `{ 소스 id, 대상, 우선순위, 선택 }`). SR1c는 이어서 요청 대기열을 소비한다(5.4절 4).
-2. **처리기 모으기**: 활성 상태를 잎부터 뿌리로 — `hasTransitionTasks`이면 task를 역순(들어가기를 부른 것)으로 켜졌고 `ShouldAffectTransitions()`인 것을 처리기(task, `TransitionHandlingPriority()`)로, 상태 `hasTickTriggerTransitions || hasTransitionTasks`이면 처리기(상태, Normal)로 넣는다. 끝으로 template `hasGlobalTransitionTasks`이면 전역 task를 같은 방식으로 넣는다. 처리기 배열은 고정 칸 `StateTreeMaxTransitionHandlers`(= 활성 상태 상한 × (그룹당 task 상한 + 1) + 그룹당 task 상한)이고, 넘치면 Fatal `StateTree transition handler list is full`이다(컴파일 상한으로 닿지 않는 내부 오류 — 다른 고정 칸과 같다).
+1. 요청을 지운다(요청 = `{ 소스 id, 대상, 우선순위, 선택 }`). SR1c는 이어서 요청 대기열을 소비한다(5.4절 4). 그 뒤 시간이 다 된 지연 칸에 만료 마커를 단다(9.11절).
+2. **처리기 모으기**: 활성 상태를 잎부터 뿌리로 — `hasTransitionTasks`이면 task를 역순(들어가기를 부른 것)으로 켜졌고 `ShouldAffectTransitions()`인 것을 처리기(task, `TransitionHandlingPriority()`)로, 상태 `hasTickTriggerTransitions || hasTransitionTasks`이거나 만료된 지연 칸이 있으면(9.11절) 처리기(상태, Normal)로 넣는다. 끝으로 template `hasGlobalTransitionTasks`이면 전역 task를 같은 방식으로 넣는다. 처리기 배열은 고정 칸 `StateTreeMaxTransitionHandlers`(= 활성 상태 상한 × (그룹당 task 상한 + 1) + 그룹당 task 상한)이고, 넘치면 Fatal `StateTree transition handler list is full`이다(컴파일 상한으로 닿지 않는 내부 오류 — 다른 고정 칸과 같다).
 3. 처리기를 우선순위 높은 것부터 안정 정렬한다(같으면 모은 순서).
 4. 처리기마다:
    - task 처리기: Trace `{Indent}TriggerTransitions: '{Node}'` 뒤 `TriggerTransitions(ctx)`(task는 요청 API·`FinishTask`를 쓸 수 있다 — 5장).
-   - 상태 처리기: 전환을 순서대로 — 꺼짐, 요청이 있고 전환 우선순위 ≤ 요청 우선순위, 완료 계열 trigger는 건너뛴다. OnTick이면 전환 condition(4.12절)이 참일 때 요청(아래 5)한다. 성공해도 다음 전환으로 간다(UE `break` 6130은 event 반복만 빠진다) — 같은 상태 뒤쪽의 더 높은 우선순위 전환이 요청을 바꾼다(앞 거르기가 낮거나 같은 것을 건너뛴다).
+   - 상태 처리기: 전환을 순서대로 — 꺼짐, 요청이 있고 전환 우선순위 ≤ 요청 우선순위, 완료 계열 trigger는 건너뛴다. 지연 전환은 만료된 칸부터 요청하고, 없거나 실패하면 condition이 참일 때 지연을 시작한다(9.11절). OnTick이면 전환 condition(4.12절)이 참일 때 요청(아래 5)한다. 성공해도 다음 전환으로 간다(UE `break` 6130은 event 반복만 빠진다) — 같은 상태 뒤쪽의 더 높은 우선순위 전환이 요청을 바꾼다(앞 거르기가 낮거나 같은 것을 건너뛴다).
 5. **요청**(UE `RequestTransitionInternal`): 요청이 있고 그 우선순위 ≥ 새 우선순위면 거짓. 요청 전환은 `{ sourceStateId, targetState, currentRunStatus = 그때 lastTickStatus, changeType = Changed, priority }`다(UE `SetupNextTransition`). 대상이 완료 handle이면 요청을 두고 Debug `Transition on state '{State}' -> state '{Target}'`(`State`는 마지막 활성 상태) 뒤 참. 대상이 무효(None)면 빈 대상 요청을 두고 참(낮은 전환을 가린다). 아니면 선택(4.8절 — 소스 = 활성 경로의 소스 상태까지, 전역 처리기는 뿌리까지)이 성공하면 요청을 두고 Debug `Transition request. Source: '{State}'. Target: '{Target}'. Selected: '{Selected}'`(선택의 마지막 상태 이름 — UE 5667–5671) 뒤 참, 실패면 거짓.
 6. **완료 전환**: 요청이 없고 (`lastTickStatus` ≠ Running || `hasPendingCompletedState`)면:
    - 전역 칸이 Running이 아니면 `requestedStop` = 우선순위(·, 그 값) 뒤 끝.
    - 활성 상태를 뿌리부터 보아 칸 `CompletionStatus`가 Running이 아닌 첫 상태를 찾는다. 찾으면 trigger = Succeeded면 OnStateSucceeded, 아니면 OnStateFailed. 그 상태에서 뿌리 쪽으로: 상태의 완료 전환 마커(`hasCompletedTriggerTransitions || (Succeeded && hasSucceeded…) || (Failed && hasFailed…)`)이면 전환을 순서대로 — 꺼짐 건너뜀, 받기 = Stopped가 아니면 (trigger & 완료 trigger) ≠ 0, Stopped면 trigger == OnStateCompleted. 받고 condition이 참이면 요청(우선순위 Normal, 전환 fallback·변화 규칙)하고 성공하면 끝.
    - 찾았는데 요청이 없으면(UE 6213 `CurrentStatus != Unset` 블록 안): Debug `Could not trigger completion transition, jump back to root state.` 뒤 요청(소스 = 뿌리 상태, 대상 Root, 우선순위 Normal). 실패하면 Warning `State Tree ({Asset}) failed to select the root state. Stopping the tree with failure.` 뒤 `requestedStop` = 우선순위(·, Failed).
    - 완료된 상태를 못 찾으면 아무것도 하지 않는다(`FinishTask`로도 닿지 않는다 — 5.7절 끝).
-7. 요청 대상이 무효면 요청을 지운다. 결과 = 요청이 있음.
+7. 만료된 지연 칸을 지운다(9.11절). 요청 대상이 무효면 요청을 지운다. 결과 = 요청이 있음.
 8. 판정 중 노드(task `TriggerTransitions`·condition)가 Stop을 부르면 미뤄진다(4.6절).
 
 ### 4.12 condition 평가

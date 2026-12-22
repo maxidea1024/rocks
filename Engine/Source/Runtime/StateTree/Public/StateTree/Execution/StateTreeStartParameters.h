@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Types.h>
 #include <Core/Optional.h>
 #include <Object/PropertyBag.h>
 #include <StateTree/Execution/StateTreeStartStateOverride.h>
@@ -20,6 +21,10 @@ struct StateTreeStartParameters {
     // 된다. 배치가 template의 DefaultParameters와 같아야 한다(그 사본을 고쳐 준다). 다르면 Error 뒤
     // 기본값으로 시작한다. nullptr이면 기본값이다.
     const PropertyBag* globalParameters = nullptr;
+    // 실행 난수의 seed다(UE RandomSeed — 전환 지연의 편차가 쓴다). 같은 seed와 같은 입력이면 같은
+    // 결과다. 비면 StateTreeDefaultRandomSeed라 모든 instance가 같은 순서로 움직인다. instance마다
+    // 다르게 하려면 액터의 안정 id처럼 실행마다 같은 값에서 만들어 준다(SRD66).
+    Optional<uint64> randomSeed;
 };
 
 } // namespace rocks

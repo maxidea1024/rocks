@@ -19,7 +19,7 @@ UE 원본:
 | SR1b | 실행기 핵심: Start·Stop·Tick, 상태 선택(None·TryEnterState·TrySelectChildrenInOrder·TryFollowTransitions), 들어가기·나가기, task 완료와 상태 완료(Any·All), evaluator·전역 task, 전환(완료·성공·실패·tick, 대상 종류 전부, 우선순위, fallback NextSelectableSibling), Changed·Sustained, 판정 반복 5, condition 평가 범위 instance, 실행 마커(`hasTickTasks`·`hasTransitionTasks`·`cachedRequestTick` — UE `UpdateRuntimeFlags`) | 4장 |
 | SR1c | 시작 인자(태그 시작 상태 — `RandomSeed`는 SR3, SRD35), 나눠 부르는 Tick(`TickUpdateTasks`·`TickTriggerTransitions`), `RequestTransition`·`FinishTask` | 5장 |
 
-- event와 OnlyOnEvents 마커는 SR3a(9장)다. 전환 지연은 SR3b, delegate는 SR3c, 일정 tick 마커는 SR3d다.
+- event와 OnlyOnEvents 마커는 SR3a(9장)다. 전환 지연은 SR3b(9.11절), delegate는 SR3c, 일정 tick 마커는 SR3d다.
 
 ### 3.2 모듈 골격
 
@@ -113,7 +113,6 @@ UE 원본:
 - 상태 종류 Linked·LinkedAsset·Subtree(SR4). Subtree는 맨 위 `subTrees`에 있든 일반 상태의 자식이든 상태 둘째 차례(3.7절 1)가 만나는 자리에서 낸다 — 첫 차례는 Subtree 자식을 건너뛰므로 거기서 내지 않으면 조용히 빠진다.
 - 선택 방식 TrySelectChildrenAtRandom·WithHighestUtility·AtRandomWeightedByUtility(SR4).
 - 전환 trigger OnDelegate(SR3c), 다른 trigger와 섞인 OnEvent(9.3절).
-- 완료 계열이 아닌 trigger의 `delayTransition` 참(SR3b — 실행기가 지연을 모르면 바로 전환된다). 완료 계열 trigger의 지연은 UE처럼 컴파일이 지운다(3.7절 5).
 
 ### 3.6 노드: 에셋 노드와 실행 노드(SRD3)
 
@@ -172,7 +171,7 @@ UE 원본:
 5. **전환과 enter condition**(`CreateStateTransitions`): 상태 번호 순으로 상태마다 enter condition(노드 배열에 이어 붙임) → 전환마다 [압축 전환 → 그 condition]이다.
    - enter condition 중 실행 condition의 `ShouldCallStateChangeEvents()`가 하나라도 참이면 상태 마커 `hasStateChangeConditions`(UE 1458–1470).
    - 빈 전환 참조는 Warning `State Tree ({Asset}) state ({State}) has a missing transition` 뒤 건너뛴다(UE struct 배열에는 빈 원소가 없다). 같은 전환 객체가 두 자리에 나오면 Error `State Tree ({Asset}) transition ({Transition}) is used twice`.
-   - 전환: trigger·우선순위·변화 규칙·켜기·지연을 옮긴다. 처리 순서는 UE 그대로다: 지연 옮기기 → 선택 방식 TryFollowTransitions 상태의 지연 전환 Warning `Transition to '{Target}' with delay will be ignored during state selection.`(완료 계열도 지우기 전이라 Warning이 난다. UE 1650–1654처럼 `delayTransition` 마커만 보므로 지연 값이 0이어도 난다) → 완료 계열 trigger(OnStateCompleted·Succeeded·Failed)는 우선순위 None·지연 지우기, 대상 None이면 Error `State completion transition to '{Target}' must have transition to valid state, 'None' not accepted.`. 3.5절 SR1 규칙 때문에 SR1에서 지연이 남는 것은 완료 계열뿐이다.
+   - 전환: trigger·우선순위·변화 규칙·켜기·지연을 옮긴다. 지연은 완료 계열이 아닌 trigger만 옮기고, 담을 수 없는 값은 Error다(9.11절). 그다음은 UE 순서다: 선택 방식 TryFollowTransitions 상태의 지연 전환 Warning `Transition to '{Target}' with delay will be ignored during state selection.`(완료 계열에도 난다. UE 1650–1654처럼 `delayTransition` 마커만 보므로 지연 값이 0이어도 난다) → 완료 계열 trigger(OnStateCompleted·Succeeded·Failed)는 우선순위 None, 대상 None이면 Error `State completion transition to '{Target}' must have transition to valid state, 'None' not accepted.`.
    - 대상 풀기(UE `ResolveTransitionStateAndFallback`): GotoState는 id로 찾고(없으면 Error `Failed to resolve transition to state '{Target}'.`, 대상 선택 방식 None이면 Error `The target State '{Target}' is not selectable, it's selection behavior is set to None.`, 편집 뿌리가 다르면 Warning `Target state '{Target}' is in different subtree. Verify that this is intentional.`), Parent는 편집 부모(없으면 — 맨 위 상태 — Error `Failed to resolve transition, there's no selectable parent state.`), NextState·NextSelectableState는 편집 부모의 자식 중 자기 뒤에서 켜져 있고 선택 방식이 None이 아닌 첫 형제(없거나 맨 위 상태면 Error `Failed to resolve transition, there's no selectable next state.`), NextParent·NextSelectableParent는 편집 부모의 그런 다음 형제(없으면 Error `Failed to resolve transition, there's no selectable next state for the parent state.`), Succeeded·Failed는 특별 handle, None은 무효 handle이다. 형제 찾기는 빈 자식 참조를 건너뛴다(UE `GetNextSelectableSiblingState`는 null 자식을 역참조한다). NextSelectable 둘은 fallback NextSelectableSibling, 나머지는 None.
    - 상태 마커: 켜진 전환의 trigger로 `hasTickTriggerTransitions`·`hasCompletedTriggerTransitions`·`hasSucceededTriggerTransitions`·`hasFailedTriggerTransitions`·`hasEventTriggerTransitions`(9.3절)를 모은다(delegate 마커는 SR3c).
    - 상태 하나의 enter condition·전환·전환 하나의 condition 수는 255 이하(uint8 — 넘으면 `CapacityExceeded`).
@@ -244,9 +243,9 @@ UE 원본:
 | `StateTreeCompile_NodeOrder` | 노드 번호(evaluator → 전역 task → 상태 task(상태 순) → 상태마다 enter condition → 전환 condition), 데이터 handle, 노드 id 테이블, 두 자리 노드·두 자리 전환 Error, 빈 evaluator·전역 task·task·전환 Warning |
 | `StateTreeCompile_InstanceLayout` | 상태별 첫 자리(부모 다음)·매개변수 자리·task 자리, instance 없는 상태 task가 자리를 차지함, instance 없는 evaluator가 다음 번호를 당김, 전역 자리 수, 기본값 복사(노드 필드 값), 강한 참조 멤버(복사 op 없음) Error |
 | `StateTreeCompile_CompletionMask` | task 수·완료 제외·꺼진 task·빈 상태(자기 bit가 task bit 위), 전역 task 0개도 bit 0을 쓰고 뿌리가 bit 1에서 시작, 32 bit 넘김(다음 mask·끝 bit), frame mask 수, 전역 task 33개 Error, task 32개 모두 완료 제외(33 bit) Error |
-| `StateTreeCompile_Transitions` | 대상 종류 8개 풀기와 fallback, 맨 위 상태의 Parent·Next* Error, 빈 형제 건너뜀, 완료 trigger 우선순위 None·지연 지움·None 대상 Error, TryFollowTransitions 상태의 완료 전환 지연 Warning(지우기 전·지연 값 0 포함), 꺼진 상태로 GotoState 허용, 선택 방식 None 대상 Error, 다른 subtree Warning, 상태 마커 |
+| `StateTreeCompile_Transitions` | 대상 종류 8개 풀기와 fallback, 맨 위 상태의 Parent·Next* Error, 빈 형제 건너뜀, 완료 trigger 우선순위 None·지연 없음·None 대상 Error, TryFollowTransitions 상태의 완료 전환 지연 Warning(지연 값 0 포함), 꺼진 상태로 GotoState 허용, 선택 방식 None 대상 Error, 다른 subtree Warning, 상태 마커 |
 | `StateTreeCompile_ConditionExpression` | 첫 항 Copy·들여쓰기 자르기·DeltaIndent, 빈 condition Error(enter·전환), Copy·Multiply 편집 값 Error(첫 항 Multiply는 무시), 평가 방식 옮김, `hasStateChangeConditions` |
-| `StateTreeCompile_Unsupported` | SR1이 받지 않는 종류(맨 위·자식 Subtree 포함)·선택 방식·trigger·완료 계열 아닌 지연의 `Unsupported` Error(값마다) |
+| `StateTreeCompile_Unsupported` | SR1이 받지 않는 종류(맨 위·자식 Subtree 포함)·선택 방식·trigger의 `Unsupported` Error(값마다) |
 | `StateTreeCompile_Failures` | 노드 만들기 실패 전파·빈 포인터·다른 종류, 실패 뒤 실행 노드 누수 없음, 상태·전환·노드 id 빈 값·중복 Error, 읽지 못하는 노드 이름(다른 name pool)은 그 오류로 실패, 모든 자리의 할당 실패 전파·누수 없음 |
 | `StateTreeCompile_Limits` | 상태 수 0xFFFC 받음·넘으면 Error(특별 값 충돌 없음) — 큰 시험은 생성 도우미로 |
 | `StateTreeCompile_Deterministic` | 같은 에셋 두 번 만들기의 번호·테이블이 같음, 패키지 왕복 뒤에도 같음 |
@@ -261,7 +260,7 @@ SR4 시험 예정(지금 규칙만 정함): 둘째 차례 순서(형제 Subtree 
 |---|---|---|
 | SRD16 | SR1을 SR1a(에셋·컴파일·배치)·SR1b(실행기 핵심)·SR1c(시작 인자·나눠 부르는 Tick·요청 API)로 나눈다 | UE 실행기 8,400줄. AI2 나눔과 같은 크기 |
 | SRD17 | instance data 기본값은 에셋 노드의 형식 있는 필드다(`InstanceDefaults` = `StateTreeInstanceDefaults::Of(field)`). 객체 참조는 weak, 에셋은 soft | InstancedStruct는 묶음을 담지 못한다(2.3절). 형식을 필드에서 끌어내 어긋남이 없다. 강한 참조는 복사 op가 없다 |
-| SRD18 | 뒤 단계 값(종류·선택 방식·trigger·완료 계열 아닌 지연)은 그 단계 전까지 컴파일 `Unsupported` Error다 | 조용히 다른 동작으로 돌지 않게 한다. 에셋 칸은 그 단계가 더한다 |
+| SRD18 | 뒤 단계 값(종류·선택 방식·trigger)은 그 단계 전까지 컴파일 `Unsupported` Error다 | 조용히 다른 동작으로 돌지 않게 한다. 에셋 칸은 그 단계가 더한다 |
 | SRD19 | 번호 규칙은 UE 그대로(상태 전위와 둘째 차례·노드 순서·자리 종류별 번호)이고 condition instance는 평가 범위다(UE 5.8 기본) | 기록 전환·debugger 번호가 UE와 같은 뜻이다. 결정성(SRD2 (3)) |
 | SRD20 | 상태·전환·노드의 중복 사용, id 빈 값·중복, 빈 condition, 편집 값 Copy·condition Multiply는 컴파일 Error다. 빈 evaluator·task·전환·자식은 Warning 뒤 건너뛴다 | UE는 편집기가 막거나(Copy·중복) 컴파일이 실패하거나(빈 condition) assert한다(Multiply). Rocks는 데이터가 다른 길로도 들어온다(도구·import). 빈 칸 건너뛰기는 UE와 같은 결과이고 Warning만 더한다 |
 | SRD21 | UE 결함 둘을 고친다: 상태 번호가 특별 handle 값과 겹치지 않게 상한 0xFFFC, 완료 bit가 32를 넘는 상태는 Error | UE는 둘 다 검사가 없어 잘못된 handle·mask 0이 된다 |

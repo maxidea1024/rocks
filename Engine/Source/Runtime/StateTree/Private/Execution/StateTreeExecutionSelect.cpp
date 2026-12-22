@@ -303,7 +303,8 @@ bool StateTreeExecutionCore::SelectFollowTransitions(const SelectArgs& args,
         if (!transition.transitionEnabled || transition.priority <= chosen ||
             StateTreeTriggerHasAny(transition.trigger,
                                    StateTreeTransitionTrigger::OnStateCompleted) ||
-            !transition.state.IsValid() || transition.state.IsCompletionState()) {
+            !transition.state.IsValid() || transition.state.IsCompletionState() ||
+            !transition.delay.IsEmpty()) {
             continue;
         }
 

@@ -414,6 +414,7 @@ void StateTreeExecutionCore::StopGlobals(StateTreeTransitionResult transition) n
 
 void StateTreeExecutionCore::PopActiveState() noexcept {
     StateTreeExecutionFrame& frame = state_.frame;
+    RemoveDelayedTransitionsOf(frame.activeStates.Last().id);
     frame.activeStates.Pop();
     frame.stateEvents[frame.activeStates.Num()] = nullptr;
 }

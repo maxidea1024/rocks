@@ -66,6 +66,8 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
     }
 
     data_.globalParameters_ = Move(globalParameters.Value());
+    state_.random.Seed(parameters.randomSeed.HasValue() ? parameters.randomSeed.Value()
+                                                        : StateTreeDefaultRandomSeed);
     StateTreeStateHandle startTarget;
     StateTreeStateHandle frameRoot;
     if (!FindStartState(parameters, startTarget, frameRoot)) {
@@ -286,6 +288,7 @@ void StateTreeExecutionCore::TickUpdateTasksInternal(float deltaTime) noexcept {
     }
 
     const float clampedDelta = deltaTime > 0.0f ? deltaTime : 0.0f;
+    AdvanceDelayedTransitions(clampedDelta);
     const StateTreeRunStatus previous = state_.lastTickStatus;
     state_.lastTickStatus = TickTasks(clampedDelta);
     if (state_.lastTickStatus != StateTreeRunStatus::Running &&

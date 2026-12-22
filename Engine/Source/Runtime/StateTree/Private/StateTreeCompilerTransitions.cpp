@@ -126,13 +126,12 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
     compact.priority = transition.priority;
     compact.changeTypeTargetStateRule = transition.reactivateTargetState;
     compact.transitionEnabled = transition.transitionEnabled;
-    if (transition.delayTransition) {
-        compact.delayDuration = transition.delayDuration;
-        compact.delayRandomVariance = transition.delayRandomVariance;
+    // 완료 계열은 지연을 쓰지 않으므로 값을 보지 않는다(UE는 옮긴 뒤 지운다).
+    if (transition.delayTransition && !StateTreeIsCompletionTrigger(transition.trigger)) {
+        SetTransitionDelay(transition, where, compact);
     }
 
-    // UE 순서: 지연 옮기기 → TryFollowTransitions Warning(완료 계열도 지우기 전 — 값이 0이어도
-    // bDelayTransition만 본다) → 완료 계열 정리.
+    // UE는 완료 계열의 지연을 지우기 전에, 값이 0이어도 bDelayTransition만 보고 알린다.
     if (transition.delayTransition && build.source.object->selectionBehavior ==
                                           StateTreeStateSelectionBehavior::TryFollowTransitions) {
         Log::Warning(LogStateTree,
@@ -143,8 +142,6 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
 
     if (StateTreeIsCompletionTrigger(transition.trigger)) {
         compact.priority = StateTreeTransitionPriority::None;
-        compact.delayDuration = 0.0f;
-        compact.delayRandomVariance = 0.0f;
         if (transition.state.linkType == StateTreeTransitionType::None) {
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) {Where}: State completion transition to '{Target}' "
@@ -208,7 +205,7 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
     return Result<void>::Success();
 }
 
-// SR3b·SR3c 전까지 받지 않는 trigger와 지연이다(3.5절 — SRD18).
+// SR3c 전까지 받지 않는 trigger다(3.5절 — SRD18).
 void StateTreeCompiler::CheckTransitionSupported(const StateTreeTransition& transition,
                                                  const DiagnosticPlace& where) noexcept {
     // 섞인 trigger는 어느 쪽 규칙으로 판정할지 정해지지 않는다(UE 편집기는 하나만 고르게 한다).
@@ -220,12 +217,23 @@ void StateTreeCompiler::CheckTransitionSupported(const StateTreeTransition& tran
     if (StateTreeTriggerHasAny(transition.trigger, StateTreeTransitionTrigger::OnDelegate)) {
         ReportUnsupported(WhereText(where).View(), "trigger OnDelegate");
     }
+}
 
-    // 실행기가 지연을 모르면 바로 전환된다 — 완료 계열의 지연은 컴파일이 지운다.
-    if (transition.delayTransition && !StateTreeIsCompletionTrigger(transition.trigger)) {
-        ReportUnsupported(WhereText(where).View(),
-                          "a transition delay on a non-completion trigger");
+void StateTreeCompiler::SetTransitionDelay(const StateTreeTransition& transition,
+                                           const DiagnosticPlace& where,
+                                           StateTreeCompactTransition& compact) noexcept {
+    // UE는 담을 수 있는 범위로 말없이 자른다(SRD65).
+    if (!StateTreeRandomDuration::CanHold(transition.delayDuration) ||
+        !StateTreeRandomDuration::CanHold(transition.delayRandomVariance)) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) {Where}: transition delay must be between 0 and 655.35 "
+                   "seconds",
+                   AssetName(), WhereText(where).View());
+        Fail(ErrorCode::InvalidArgument);
+        return;
     }
+
+    compact.delay.Set(transition.delayDuration, transition.delayRandomVariance);
 }
 
 Result<bool> StateTreeCompiler::CreateConditions(uint16 stateIndex,

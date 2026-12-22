@@ -1,11 +1,13 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Meta/TypeSchema.h>
 #include <Object/PropertyBag.h>
+#include <StateTree/Execution/StateTreeDelayedTransition.h>
 #include <StateTree/Execution/StateTreeEventQueue.h>
 #include <StateTree/Execution/StateTreeExecutionState.h>
 #include <StateTree/StateTreeInstanceValue.h>
@@ -61,6 +63,12 @@ public:
         return events_;
     }
 
+    // 시간이 지나기를 기다리는 전환이다(넣은 순서 — 9.11절). 전환을 가진 상태가 활성에서 빠지면
+    // 사라진다. Start·Stop·Tick 전까지만 유효하다.
+    Span<const StateTreeDelayedTransition> DelayedTransitions() const noexcept {
+        return delayedTransitions_.View();
+    }
+
     // 전역 자리 수다(frame이 없으면 0).
     usize GlobalSlotCount() const noexcept {
         return globals_.Size();
@@ -91,7 +99,8 @@ private:
     // 활성·전역 자리와 평가 범위 버퍼를 소멸하고 frame을 없앤다(실행 상태의 다른 칸은 둔다).
     void DestroyFrame() noexcept;
 
-    // frame·전역 매개변수·event를 없애고 실행 상태를 초기값으로 되돌린다(template은 둔다).
+    // frame·전역 매개변수·event·지연 전환을 없애고 실행 상태를 초기값으로 되돌린다(template은
+    // 둔다).
     void ResetExecution() noexcept;
 
     Allocator& allocator_;
@@ -99,6 +108,7 @@ private:
     StateTreeExecutionState state_;
     PropertyBag globalParameters_;
     StateTreeEventQueue events_;
+    Array<StateTreeDelayedTransition> delayedTransitions_;
     Array<StateTreeInstanceValue> globals_;
     // 활성 자리다(번호 = 활성 자리 번호 — 활성 경로 자리는 0부터 연속, 3.8절).
     Array<StateTreeInstanceValue> slots_;

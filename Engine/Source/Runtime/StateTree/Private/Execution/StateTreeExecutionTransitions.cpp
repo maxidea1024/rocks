@@ -9,7 +9,8 @@
 
 // 전환 판정과 요청이다(UE TriggerTransitions·RequestTransitionInternal — Docs/Design/StateTree
 // 4.11절). 문맥 요청과 대기열은 StateTreeExecutionRequests.cpp(5장), event 후보는
-// StateTreeExecutionEvents.cpp(9장), 지연·delegate는 SR3b·SR3c다.
+// StateTreeExecutionEvents.cpp(9장), 지연은 StateTreeExecutionDelays.cpp(9.11절), delegate는
+// SR3c다.
 namespace rocks {
 
 namespace {
@@ -36,6 +37,7 @@ bool StateTreeExecutionCore::TriggerTransitions() noexcept {
 
     // 4.11절 1 뒤: 판정 밖에서 넣은 요청(5.4절 4).
     ConsumePendingRequests();
+    MarkExpiredTransitions();
 
     StateTreeExecutionFrame& frame = state_.frame;
 
@@ -76,7 +78,8 @@ bool StateTreeExecutionCore::TriggerTransitions() noexcept {
         }
 
         if (state.hasTickTriggerTransitions || state.hasTransitionTasks ||
-            (hasEvents && state.hasEventTriggerTransitions)) {
+            (hasEvents && state.hasEventTriggerTransitions) ||
+            HasExpiredTransition(frame.activeStates[index - 1].id)) {
             addHandler(TransitionHandler{nullptr, index - 1, StateTreeTransitionPriority::Normal});
         }
     }
@@ -122,6 +125,8 @@ bool StateTreeExecutionCore::TriggerTransitions() noexcept {
         TriggerCompletionTransitions();
     }
 
+    RemoveExpiredTransitions();
+
     // 4.11절 7: 무효(None) 대상 요청은 낮은 전환을 가리기만 한다.
     if (request_.valid && !request_.transition.targetState.IsValid()) {
         request_ = StateTreeRequestedTransition{};
@@ -135,8 +140,9 @@ void StateTreeExecutionCore::TriggerStateTransitions(uint32 activeIndex) noexcep
     const StateTreeCompactState& state = StateOf(source.state);
     const Span<const StateTreeCompactTransition> transitions = templ_.Transitions();
     for (uint32 offset = 0; offset < state.transitionsNum; ++offset) {
-        const StateTreeCompactTransition& transition =
-            transitions[static_cast<uint32>(state.transitionsBegin) + offset];
+        const StateTreeIndex16 transitionIndex{
+            static_cast<uint16>(static_cast<uint32>(state.transitionsBegin) + offset)};
+        const StateTreeCompactTransition& transition = transitions[transitionIndex.value];
         if (!transition.transitionEnabled) {
             continue;
         }
@@ -155,6 +161,12 @@ void StateTreeExecutionCore::TriggerStateTransitions(uint32 activeIndex) noexcep
             continue;
         }
 
+        // 9.11절: 시간이 다 된 것을 먼저 본다. 요청이 모두 실패하면 보통 판정으로 이어 간다.
+        const bool delays = !transition.delay.IsEmpty();
+        if (delays && RequestExpiredTransition(source, transitionIndex)) {
+            continue;
+        }
+
         // OnEvent는 맞는 event마다 시도하고 처음 성공한 event를 쓴다(9.6절). 요청이 성공해도 다음
         // 전환으로 간다 — 같은 상태 뒤쪽의 더 높은 우선순위가 바꾼다.
         EventCandidates candidates =
@@ -162,6 +174,7 @@ void StateTreeExecutionCore::TriggerStateTransitions(uint32 activeIndex) noexcep
         StateTreeSharedEvent event;
         while (NextEvent(candidates, event)) {
             if (!TestTransitionConditions(source.state, transition, event) ||
+                (delays && DelayTransition(source, transitionIndex, event)) ||
                 !RequestTransition(source.id, transition.state, transition.priority,
                                    transition.fallback, transition.changeTypeTargetStateRule,
                                    event)) {

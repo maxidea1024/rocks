@@ -227,8 +227,7 @@ bool SameState(const StateTreeCompactState& a, const StateTreeCompactState& b) n
 bool SameTransition(const StateTreeCompactTransition& a,
                     const StateTreeCompactTransition& b) noexcept {
     return a.conditionsBegin == b.conditionsBegin && a.conditionsNum == b.conditionsNum &&
-           a.state == b.state && a.delayDuration == b.delayDuration &&
-           a.delayRandomVariance == b.delayRandomVariance && a.trigger == b.trigger &&
+           a.state == b.state && a.delay == b.delay && a.trigger == b.trigger &&
            a.priority == b.priority && a.fallback == b.fallback &&
            a.changeTypeTargetStateRule == b.changeTypeTargetStateRule &&
            a.transitionEnabled == b.transitionEnabled &&

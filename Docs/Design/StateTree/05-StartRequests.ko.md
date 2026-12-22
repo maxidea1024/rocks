@@ -28,7 +28,7 @@ SR1c는 3.1절 테이블의 SR1c 줄이다. 4장 실행기 위에 다음을 더�
 
 | 빠지는 것 | 단계 |
 |---|---|
-| `RandomSeed`와 실행 난수 stream | SR3 — 첫 소비자(전환 지연의 무작위 편차)와 함께 넣는다(SRD35) |
+| `RandomSeed`와 실행 난수 stream | SR3b(9.11절) — 첫 소비자인 전환 지연의 편차와 함께 넣었다(SRD35·SRD66) |
 | 초기 전역 매개변수(`InitialGlobalParameters`) | SR2c2(8.5절) |
 | 실행 확장(`ExecutionExtension`), 요청 소스 종류 `ExternalRequest`의 trace | SR8 |
 | 공유 event 대기열(`SharedEventQueue`), 다음 Tick 예약(`ScheduleNextTick`), task 완료 dispatcher, 약한 문맥의 비동기 요청·끝내기 | SR3 |
@@ -183,7 +183,7 @@ UE `CurrentlyProcessedState`(`FCurrentlyProcessedStateScope`): 실행 핵심이 
 
 | 번호 | 결정 | 까닭 |
 |---|---|---|
-| SRD35 | `RandomSeed`와 실행 난수 stream은 SR3에서 첫 소비자(전환 지연 편차)와 함께 넣는다. 기본 seed는 고정 상수다(시각 기반 초기화 없음) | SR1c에는 난수를 읽는 곳이 없어 시험할 수 없는 칸이 된다. Rocks `RandomStream`은 시각 초기화를 두지 않고 BT도 고정 기본 seed다(`DefaultBehaviorTreeRandomSeed`). UE는 seed가 없으면 `FPlatformTime::Cycles()`다. 상수 하나면 같은 template의 모든 instance가 같은 난수 순서로 움직이므로, SR3 설계는 seed를 주지 않을 때 고정 상수에 instance·소유자 id를 섞어 instance마다 결정적으로 다르게 하는 안을 권장안으로 다룬다 |
+| SRD35 | `RandomSeed`와 실행 난수 stream은 SR3에서 첫 소비자(전환 지연 편차)와 함께 넣는다. 기본 seed는 고정 상수다(시각 기반 초기화 없음) | SR1c에는 난수를 읽는 곳이 없어 시험할 수 없는 칸이 된다. Rocks `RandomStream`은 시각 초기화를 두지 않고 BT도 고정 기본 seed다(`DefaultBehaviorTreeRandomSeed`). UE는 seed가 없으면 `FPlatformTime::Cycles()`다. 상수 하나면 같은 template의 모든 instance가 같은 난수 순서로 움직이므로, SR3 설계는 seed를 주지 않을 때 고정 상수에 instance·소유자 id를 섞어 instance마다 결정적으로 다르게 하는 안을 권장안으로 다룬다(결과는 SRD66) |
 | SRD36 | 태그 사전은 실행 문맥 생성자 인자다. 시작 태그 MatchesExact는 Guid 비교라 사전 없이 되고, Includes는 사전이 없으면 `NotReady` Error·Failed다. template `NeedsTagDictionary`는 SR3이 켠다 | 시작 태그는 Start 인자라 컴파일이 알 수 없다. 계층 판정이 조용히 거짓이 되지 않게 시작에서 막는다(SRD6과 같은 결과) |
 | SRD37 | 전환 판정 중 condition 콜백(평가 범위 버퍼 사용 중)에서 부른 `RequestTransition`은 Error 뒤 무시한다 | UE는 바로 처리하며 선택이 condition을 다시 평가한다(`alloca`라 겹쳐도 된다). Rocks는 버퍼 하나라 겹치면 instance를 덮어쓴다. condition이 전환을 요청하는 쓰임은 UE 노드에 없고, 대기열로 바꾸면 처리 시점이 조용히 달라진다. 필요해지면 SRD27대로 버퍼를 쌓는 방식으로 바꾼다 |
 | SRD38 | 요청 대기열은 instance data의 고정 칸 32개다. 넘치면 Error 뒤 새 요청을 버린다 | UE 상한·문구와 같다. 요청 때 할당하지 않아 할당 실패 길이 없다 |

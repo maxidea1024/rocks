@@ -47,6 +47,8 @@ inline constexpr const char* IdTwiceTemplate =
 inline constexpr const char* DelayIgnoredTemplate =
     "State Tree ({Asset}) {Where}: Transition to '{Target}' with delay will be ignored during "
     "state selection.";
+inline constexpr const char* DelayRangeTemplate =
+    "State Tree ({Asset}) {Where}: transition delay must be between 0 and 655.35 seconds";
 inline constexpr const char* CompletionNoneTemplate =
     "State Tree ({Asset}) {Where}: State completion transition to '{Target}' must have "
     "transition to valid state, 'None' not accepted.";

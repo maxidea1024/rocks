@@ -4,6 +4,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
+#include <Platform/Memory.h>
 
 // StateTree 컴파일 시험이다(Docs/Design/StateTree 3.10절, SR1a): 전환 대상 풀기·fallback·완료 계열
 // 정리·상태 표지, condition 식(Operand·들여쓰기·DeltaIndent), 아직 받지 않는 값, 노드 만들기 실패와
@@ -150,7 +151,7 @@ TEST(StateTreeCompile_Transitions) {
         // 완료 계열은 우선순위 None·지연 지움이다(TryFollowTransitions Warning은 지우기 전에 난다).
         CHECK(transitions[4].state == StateTreeStateHandle::Succeeded());
         CHECK(transitions[4].priority == StateTreeTransitionPriority::None);
-        CHECK(transitions[4].delayDuration == 0.0f && transitions[4].delayRandomVariance == 0.0f);
+        CHECK(transitions[4].delay.IsEmpty());
         CHECK(transitions[5].state == StateTreeStateHandle::Failed());
         CHECK(!transitions[5].transitionEnabled);
         CHECK(!transitions[6].state.IsValid());
@@ -159,7 +160,7 @@ TEST(StateTreeCompile_Transitions) {
         CHECK(Targets(transitions[8], 5));
         CHECK(Targets(transitions[9], 5, StateTreeSelectionFallback::NextSelectableSibling));
         CHECK(Targets(transitions[10], 3));
-        CHECK(transitions[11].delayDuration == 0.0f);
+        CHECK(transitions[11].delay.IsEmpty());
         // 표지는 켜진 전환만 모은다(꺼진 OnStateFailed는 표지가 없다).
         CHECK(stateA.hasTickTriggerTransitions && stateA.hasSucceededTriggerTransitions);
         CHECK(stateA.hasCompletedTriggerTransitions && !stateA.hasFailedTriggerTransitions);
@@ -343,31 +344,79 @@ TEST(StateTreeCompile_Unsupported) {
         }));
     }
 
-    // trigger OnDelegate와 완료 계열이 아닌 trigger의 지연(섞인 OnEvent는
-    // StateTreeEvents_CompileTriggers).
+    // trigger OnDelegate(섞인 OnEvent는 StateTreeEvents_CompileTriggers).
     CHECK(expectUnsupported([&](ObjectHandle tree, ObjectHandle root) noexcept {
         return scene.AddTransition(root,
                                    scene.Transition(tree, Trigger::OnDelegate, Type::Succeeded));
     }));
+}
 
-    CHECK(expectUnsupported([&](ObjectHandle tree, ObjectHandle root) noexcept {
-        const ObjectHandle delayed = scene.Transition(tree, Trigger::OnTick, Type::Succeeded);
-        scene.Get<StateTreeTransition>(delayed)->delayTransition = true;
-        scene.Get<StateTreeTransition>(delayed)->delayDuration = 1.0f;
-        return scene.AddTransition(root, delayed);
-    }));
+// 켠 지연의 시간과 편차는 0–655.35초여야 한다. 끈 지연과 완료 계열의 지연은 값을 보지
+// 않는다(9.11절).
+TEST(StateTreeCompile_TransitionDelay) {
+    state_tree_test::TreeLogs logs;
+    LogInstallScope installed(logs.logs);
+    state_tree_test::TreeScene scene;
+    REQUIRE(scene.registered);
+    ObjectHandle root;
+    const ObjectHandle tree = SingleStateTree(scene, 95, root);
+    const ObjectHandle transition = scene.Transition(tree, Trigger::OnTick, Type::Succeeded);
+    REQUIRE(scene.AddTransition(root, transition));
+    StateTreeTransition* data = scene.Get<StateTreeTransition>(transition);
+    const float infinity = platform::BitCast<float>(0x7f800000u);
+    const float notANumber = platform::BitCast<float>(0x7fc00000u);
+    struct Case {
+        float duration;
+        float variance;
+        bool accepted;
+    };
 
-    // 완료 계열의 지연은 받고 지운다.
-    ObjectHandle completionRoot;
-    const ObjectHandle completion = SingleStateTree(scene, nextTree++, completionRoot);
-    const ObjectHandle delayed =
-        scene.Transition(completion, Trigger::OnStateCompleted, Type::Succeeded);
-    scene.Get<StateTreeTransition>(delayed)->delayTransition = true;
-    scene.Get<StateTreeTransition>(delayed)->delayDuration = 1.0f;
-    REQUIRE(scene.AddTransition(completionRoot, delayed));
-    auto completionBuilt = scene.Build(completion);
-    REQUIRE(completionBuilt);
-    CHECK(completionBuilt.Value()->Transitions()[0].delayDuration == 0.0f);
+    const Case cases[] = {
+        {0.0f, 0.0f, true},      {1.5f, 0.25f, true},       {0.0f, 655.35f, true},
+        {655.35f, 0.0f, true},   {-0.01f, 0.0f, false},     {655.36f, 0.0f, false},
+        {infinity, 0.0f, false}, {notANumber, 0.0f, false}, {1.0f, -0.01f, false},
+        {1.0f, 655.36f, false},  {1.0f, notANumber, false}};
+    uint32 errors = 0;
+    for (const Case& item : cases) {
+        data->delayDuration = item.duration;
+        data->delayRandomVariance = item.variance;
+        data->delayTransition = true;
+        data->trigger = Trigger::OnTick;
+        auto built = scene.Build(tree);
+        if (item.accepted) {
+            REQUIRE(built);
+            StateTreeRandomDuration expected;
+            expected.Set(item.duration, item.variance);
+            CHECK(built.Value()->Transitions()[0].delay == expected);
+        } else {
+            REQUIRE(!built);
+            CHECK(built.Error() == ErrorCode::InvalidArgument);
+            ++errors;
+        }
+
+        CHECK(logs.Count(LogLevel::Error, state_tree_test::DelayRangeTemplate) == errors);
+        for (const bool completion : {true, false}) {
+            data->trigger = completion ? Trigger::OnStateCompleted : Trigger::OnTick;
+            data->delayTransition = completion;
+            auto ignored = scene.Build(tree);
+            REQUIRE(ignored);
+            CHECK(ignored.Value()->Transitions()[0].delay.IsEmpty());
+        }
+
+        CHECK(logs.Count(LogLevel::Error, state_tree_test::DelayRangeTemplate) == errors);
+    }
+
+    // TryFollowTransitions 상태에서는 고르는 동안 따라가지 않는다고 알리고, 지연은 남는다.
+    CHECK(logs.Count(LogLevel::Warning, state_tree_test::DelayIgnoredTemplate) == 0);
+    scene.Get<StateTreeState>(root)->selectionBehavior =
+        StateTreeStateSelectionBehavior::TryFollowTransitions;
+    data->delayDuration = 1.5f;
+    data->delayRandomVariance = 0.0f;
+    data->delayTransition = true;
+    auto followed = scene.Build(tree);
+    REQUIRE(followed);
+    CHECK(!followed.Value()->Transitions()[0].delay.IsEmpty());
+    CHECK(logs.Count(LogLevel::Warning, state_tree_test::DelayIgnoredTemplate) == 1);
 }
 
 TEST(StateTreeCompile_Failures) {

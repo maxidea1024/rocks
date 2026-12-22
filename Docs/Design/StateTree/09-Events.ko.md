@@ -164,7 +164,7 @@ UE 5.8 원본: `StateTreeExecutionContext.cpp`의 `CleanState`(`:226`), `Start`(
 **값**
 
 - 압축 전환의 지연은 `StateTreeRandomDuration`(UE `FStateTreeRandomTimeDuration`)이다. 시간과 편차를 0.01초 단위 uint16 두 개로 담는다. 둘 다 0이면 지연이 없는 것이다(`IsEmpty`). 그래서 0.005초보다 짧은 지연은 없는 것과 같다(UE와 같다).
-- 뽑기는 [max(0, 시간 − 편차), 시간 + 편차]의 균등 정수를 100으로 나눈 값이다(`RandomStream::NextInt32InRange`). 편차가 0이어도 난수를 한 번 쓴다. 편차 값을 고쳐도 뒤따르는 난수의 순서가 밀리지 않는다.
+- 뽑기는 [max(0, 시간 − 편차), 시간 + 편차]의 균등 정수를 100으로 나눈 값이다(`RandomStream::NextInt32InRange`). 편차가 0이어도 이 함수를 한 번 부른다. 거절 표본이 드물게(폭이 가장 넓을 때 약 0.003%) 출력을 더 쓰는 것 말고는, 편차 값을 고쳐도 뒤따르는 난수의 순서가 밀리지 않는다.
 - 에셋의 `delayDuration`·`delayRandomVariance`는 초 단위 float 그대로다.
 
 **컴파일**
@@ -177,7 +177,7 @@ UE 5.8 원본: `StateTreeExecutionContext.cpp`의 `CleanState`(`:226`), `Start`(
 
 **실행 상태**
 
-`StateTreeExecutionState::delayedTransitions`(`Array<StateTreeDelayedTransition>`)의 칸은 {상태 id, 전환 번호, 남은 시간, 붙잡은 event, 만료 마커}다. 전환 상태가 활성에서 빠질 때(Changed로 나갈 때) 그 상태 id의 칸을 지운다. Sustained로 남는 상태의 칸은 그대로다. Start와 Stop은 모두 비운다.
+지연 전환은 event 대기열처럼 `StateTreeInstanceData`가 가진다(`Array<StateTreeDelayedTransition>` — `StateTreeExecutionState`는 allocator 없이 초기화하는 값이다). 칸은 {상태 id, 전환 번호, 남은 시간, 붙잡은 event, 만료 마커}다. 전환 상태가 활성에서 빠질 때(Changed로 나갈 때) 그 상태 id의 칸을 지운다. Sustained로 남는 상태의 칸은 그대로다. Start와 Stop은 모두 비운다.
 
 | 때 | 하는 일 |
 |---|---|
@@ -187,7 +187,7 @@ UE 5.8 원본: `StateTreeExecutionContext.cpp`의 `CleanState`(`:226`), `Start`(
 | 판정 끝 | 만료 마커가 있는 칸을 모두 지운다. 쓰였는지는 보지 않는다 |
 
 **전환 판정**(9.6절 앞에 더함). 꺼짐·우선순위·완료 계열 거르기를 지난 지연 전환은
-1. 이 상태 id와 전환의 만료된 칸을 넣은 순서로 본다. condition을 다시 평가하지 않고 붙잡은 event로 요청한다(전환 event binding을 읽을 condition이 없다). 성공하면 `consumeEventOnSelect`일 때 그 event를 대기열에서 빼고(보통 이미 없다) 다음 전환으로 간다.
+1. 이 상태 id와 전환의 만료된 칸을 넣은 순서로 본다(UE는 만료를 모으며 `RemoveCurrentSwap`을 써 순서가 바뀐다 — SRD62와 같은 까닭으로 순서를 지킨다). condition을 다시 평가하지 않고 붙잡은 event로 요청한다(전환 event binding을 읽을 condition이 없다). 성공하면 `consumeEventOnSelect`일 때 그 event를 대기열에서 빼고(보통 이미 없다) 다음 전환으로 간다.
 2. 만료된 칸이 없거나 요청이 모두 실패하면 보통 판정으로 이어 간다. trigger가 맞고 condition이 참이면
    - 만료되지 않은 칸 가운데 상태 id·전환·event가 모두 같은 것이 있으면 아무 일도 하지 않는다. 기다리는 동안에도 condition은 Tick마다 평가된다(UE와 같다).
    - 없으면 시간을 뽑는다. 0보다 크면 칸을 더하고 요청하지 않는다. 0이면 바로 요청한다.
@@ -210,10 +210,10 @@ UE 5.8 원본: `StateTreeExecutionContext.cpp`의 `CleanState`(`:226`), `Start`(
 |---|---|
 | `StateTreeRandomDuration_*` | 반올림·상한, `IsEmpty` 경계(0.004·0.005초), 뽑은 값의 범위와 양 끝, 편차 > 시간이면 아래 끝이 0, 편차 0도 난수 한 번 |
 | `StateTreeCompile_TransitionDelay` | 범위 밖·NaN·무한 Error, 양 끝값 허용, 완료 계열은 지우고 Error 없음, TryFollow Warning |
-| `StateTreeDelay_Tick*` | UE `Transition.Delay`·`DelayZero` 옮김, 남은 시간 줄이기 순서, 음수 deltaTime, `TickTriggerTransitions`만 부르면 그대로, 기다리는 동안 condition이 거짓이 되어도 전환, 만료 뒤 요청 실패면 다시 시작 |
+| `StateTreeDelay_Tick*` | UE `Transition.Delay`·`DelayZero` 옮김, 남은 시간 줄이기 순서, 음수 deltaTime, `TickTriggerTransitions`만 부르면 그대로, 기다리는 동안 condition이 거짓이 되어도 전환, 기다리는 전환이 겹쳐 생기지 않음, 만료 뒤 요청 실패면 다시 시작 |
 | `StateTreeDelay_Lifetime*` | 상태를 떠나면 지움, 자식만 바뀌면 유지, 부모 상태의 지연, Stop·Start가 비움, 같은 상태로 다시 들어가면 새로 |
 | `StateTreeDelay_Priority*` | 같은 판정의 더 높은 우선순위가 이기면 만료 칸이 사라짐, 두 지연 전환이 같이 만료 |
-| `StateTreeDelay_Event*` | 붙잡은 event가 대기열이 빈 뒤에도 대상 상태의 필요 event로 쓰임, event마다 칸, 같은 event 중복 없음, 소비하지 않음, event 없이도 처리기가 돎 |
+| `StateTreeDelay_Event*` | 붙잡은 event가 대기열이 빈 뒤에도 대상 상태의 필요 event로 쓰임, event마다 칸, 소비하지 않음, event 없이도 처리기가 돎 |
 | `StateTreeDelay_Random*` | 같은 seed 같은 순서, 다른 seed, 기본 seed, Start마다 다시 시작 |
 | `StateTreeDelay_AllocationFailure` | 칸 할당 실패의 Error, tree 유지, 다음 Tick에 다시 시작 |
 

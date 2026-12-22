@@ -40,7 +40,10 @@ public:
     // 우선순위다(UE Priority — 완료 계열 trigger는 컴파일이 None으로 바꾼다).
     ROCKS_PROPERTY(Edit, Category = "Transition")
     StateTreeTransitionPriority priority = StateTreeTransitionPriority::Normal;
-    // 지연이다(UE bDelayTransition·DelayDuration·DelayRandomVariance — 초).
+    // 지연이다(UE bDelayTransition·DelayDuration·DelayRandomVariance — 초). 켜면 trigger와
+    // condition이 맞은 때부터 delayDuration ± delayRandomVariance 사이의 시간을 기다린 뒤 전환한다.
+    // 기다리는 동안 상태를 떠나면 취소되고, 시간이 지나면 condition을 다시 보지 않는다. 둘 다
+    // 0–655.35초이고 0.01초 단위다. 완료 계열 trigger에서는 쓰지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Transition") bool delayTransition = false;
     ROCKS_PROPERTY(Edit, Category = "Transition") float delayDuration = 0.0f;
     ROCKS_PROPERTY(Edit, Category = "Transition") float delayRandomVariance = 0.0f;

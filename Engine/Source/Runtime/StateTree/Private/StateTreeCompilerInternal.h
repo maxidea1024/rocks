@@ -167,6 +167,9 @@ private:
                                   uint8& count) noexcept;
     void CheckTransitionSupported(const StateTreeTransition& transition,
                                   const DiagnosticPlace& where) noexcept;
+    // 지연 값을 옮긴다(9.11절). 담을 수 없는 값은 Error와 Fail이다(SRD65).
+    void SetTransitionDelay(const StateTreeTransition& transition, const DiagnosticPlace& where,
+                            StateTreeCompactTransition& compact) noexcept;
     // event 서술(9.3절): 상태의 필요 event와 OnEvent 전환의 event다. 데이터 오류는 로그·Fail 뒤
     // 성공이다.
     Result<void> CreateStateEvents() noexcept;

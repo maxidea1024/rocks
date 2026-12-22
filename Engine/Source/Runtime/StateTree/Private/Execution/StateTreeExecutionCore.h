@@ -34,7 +34,7 @@ class StateTreeRuntimeTask;
 // 실행기 본체다(UE FStateTreeExecutionContext의 실행 몫 — Docs/Design/StateTree 4장). 공개 문맥
 // 호출 하나(Start·Stop·Tick)가 만들고 버린다. 실행 상태는 instance data에만 있고 이 객체는 한
 // 호출 안의 전환 요청만 가진다. 구현은 기능별 파일이다(Core·Select·EnterExit·TickTasks·
-// Transitions·Conditions).
+// Transitions·Conditions·Events·Delays).
 class StateTreeExecutionCore {
 public:
     // context의 data가 template을 가진 뒤에만 만든다.
@@ -308,6 +308,25 @@ private:
     void ConsumeSelectedEvents(const StateTreeSelectionResult& selection) noexcept;
     // binding 소스 state의 event다(고르는 중이면 선택의 것 — 9.7절). 없으면 nullptr이다.
     const StateTreeEvent* FindStateEvent(StateTreeStateHandle state) const noexcept;
+
+    // ---- StateTreeExecutionDelays.cpp (9.11절)
+    // 모든 지연 전환의 남은 시간을 줄인다.
+    void AdvanceDelayedTransitions(float deltaTime) noexcept;
+    // 시간이 다 된 칸에 마커를 단다(판정 처음).
+    void MarkExpiredTransitions() noexcept;
+    // 마커가 있는 칸을 지운다(판정 끝 — 쓰였는지는 보지 않는다).
+    void RemoveExpiredTransitions() noexcept;
+    // 활성에서 빠지는 상태의 칸을 지운다.
+    void RemoveDelayedTransitionsOf(uint32 stateId) noexcept;
+    bool HasExpiredTransition(uint32 stateId) const noexcept;
+    // 시간이 다 된 전환을 붙잡은 event로 요청한다. condition은 다시 보지 않는다. 참이면 요청이
+    // 성공했다.
+    bool RequestExpiredTransition(const StateTreeActiveState& source,
+                                  StateTreeIndex16 transitionIndex) noexcept;
+    // condition을 지난 지연 전환을 기다리게 한다. 거짓이면 뽑은 시간이 0이라 바로 요청한다. 이미
+    // 기다리는 중이거나 칸을 만들지 못해도(Error) 참이다.
+    bool DelayTransition(const StateTreeActiveState& source, StateTreeIndex16 transitionIndex,
+                         const StateTreeSharedEvent& event) noexcept;
 
     // ---- StateTreeExecutionConditions.cpp (4.12절)
     // owner는 목록을 가진 상태다(지금 상태 마커 — 5.6절).

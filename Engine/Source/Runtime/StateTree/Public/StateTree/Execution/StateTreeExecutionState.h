@@ -1,12 +1,16 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Math/RandomStream.h>
 #include <StateTree/Execution/StateTreeExecutionFrame.h>
 #include <StateTree/Execution/StateTreeExecutionTypes.h>
 #include <StateTree/Execution/StateTreePendingTransitionRequest.h>
 #include <StateTree/StateTreeTypes.h>
 
 namespace rocks {
+
+// 시작 인자가 seed를 주지 않을 때의 실행 난수 seed다(SRD66 — UE는 시각을 쓴다).
+inline constexpr uint64 StateTreeDefaultRandomSeed = 0x5354524e44454c59ull;
 
 // 실행기 갱신 단계다(UE EStateTreeUpdatePhase 중 SR1b 값 — Unset이 아니면 갱신 중이라 Stop을
 // 미룬다).
@@ -35,6 +39,8 @@ struct StateTreeExecutionState {
     uint16 stateChangeCount = 0;
     // 상태 id 순번이다(0을 건너뛴다).
     uint32 uniqueIdGenerator = 0;
+    // 실행 난수다(UE RandomStream — Start가 새로 시작한다, 9.11절).
+    RandomStream random{StateTreeDefaultRandomSeed};
     StateTreeExecutionFrame frame;
     // 판정 밖에서 넣은 전환 요청이다(넣은 순서 — 5.4절 3·4, SRD38).
     StateTreePendingTransitionRequest pendingRequests[StateTreeMaxPendingTransitionRequests]{};
