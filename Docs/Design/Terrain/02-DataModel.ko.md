@@ -304,6 +304,23 @@ UE `ULandscapeLayerInfoObject`와 같은 필드: `layerName`, `physicalMaterial`
   - 알림 종류: 높이를 섞었거나 법선을 쓴 component는 Heightmap, weight를 섞었거나 배치 필드를 바꾼 component(weight를 섞지 않은 같은 묶음 component 포함 — 개정 35)는 Weightmap이다. 알림이 실패하면 그 종류를 예약으로 남긴다(법선·배치만 바뀐 component도 — 다음 처리가 다시 알린다).
   - `TerrainTools` 공개 의존에 `ObjectRuntime`(`EditObjects`·Borrow)과 `World`를 더한다.
 
+**TN2d6 세부 — 주인 편집을 열린 region에 전파.** 근거(UE 5.8): `ALandscape::PostEditChangeProperty`(`L/Private/LandscapeEdit.cpp:6784–6810` — 공유 속성이고 Interactive가 아니면 `Info->ForEachLandscapeProxy`로 주인을 뺀 모든 proxy에 `SynchronizeSharedProperties`), transform 필드(`:6691–6700` — `FixupProxiesTransform(true)`), `ALandscape::PostEditMove`(`:5181–5191` — `bFinished`일 때만 `FixupProxiesTransform(true)`), `ULandscapeInfo::FixupProxiesTransform`(`L/Private/Landscape.cpp:6127–6185` — `bDirty`면 proxy마다 `Modify`). 등록 때 맞춤(TN2c1)은 직접 쓰기라 따로고, 이 단계는 편집 중 전파만이다.
+
+- **맡는 곳은 `TerrainEditorMerge`다**(편집 World의 편집 관찰자이면서 Transaction 닫기 구독자 — 5.7절 TN2d4c). 타입 hook은 World에 닿지 못하고(개정 57), 관찰자 콜백 안의 `EditObjects`는 Busy라 콜백에서는 표시만 한다. 새 코드는 새 파일 `TerrainEditorPropagation.h/.cpp`(비공개 클래스 `TerrainEditorPropagation` — 표시 목록과 쓰기)에 두고 처리기가 부른다.
+- **표시.** `OnAfterEdit`에서 묶음 kind와 항목 kind가 Interactive가 아니고 쓰기가 있는 객체(`write != NotWritten`)만 본다. `changed`는 보지 않는다: 끌기를 놓는 Commit은 마지막 갱신과 값이 같아 `changed`가 아니지만 끄는 동안 바뀐 값은 아직 전파되지 않았다. 값이 같은 region은 쓰기가 빼므로 더 표시해도 해가 없다.
+  - 주인 `Terrain`: 첫 필드가 공유 속성(`FindTerrainSharedPropertyByField`)인 항목이 있으면 공유 속성을 표시한다. 항목 없는 묶음은 모든 필드로 본다.
+  - 주인 root `SceneComponent`의 `relativeTransform`: transform을 표시한다. region root 편집은 표시하지 않는다.
+  - 주인마다 한 항목(주인 handle, 공유 속성·transform 마커)이다. 편집 출처는 가리지 않는다(전파가 쓰는 것은 region뿐이라 되돌아 표시되지 않는다).
+- **쓰기.** 표시가 있으면 Transaction 닫기 직전(`OnTransactionClosing`)에 병합보다 먼저 쓴다. 주인 편집과 같은 Transaction에 들어 undo 한 번에 함께 되돌아가고, 전파가 만든 충돌·렌더 예약을 같은 닫기에서 처리한다. 병합 예약이 없을 때 일찍 돌아가는 길보다도 앞이다.
+  - 대상은 주인 GUID의 `TerrainInfo`에 등록된 region 모두다(region 순서 그대로). 주인이 그 `TerrainInfo`의 주인이 아니거나 region이 없으면 표시만 지운다.
+  - 공유 속성은 `CopyTerrainSharedProperties`, transform은 새 함수 `EditTerrainRegionTransforms(world, terrain, regions)`다(`EditObjects` 한 번, 대상은 region root component, origin `Propagation`, 값은 `AlignTerrainRegionTransform`과 같은 식, 같은 값이면 빠짐). 공유 속성이 먼저다.
+  - 하나가 실패해도 나머지를 이어 한다. 실패와 일부 region 거부(`EditOutcome::failed`)는 Error 로그(지형 GUID, 실패 수, 첫 오류)를 남기고 표시를 지운다. 사용자 편집 자체는 그대로 확정한다. 어긋난 region은 다음 주인 편집이나 다시 등록할 때(TN2c1) 맞는다.
+  - 닫을 때 다른 Interactive 편집이 열려 있거나 편집 진입이 막혔으면(`CanProcessNow`) 표시를 남겨 다음 처리 지점이 한다.
+- **Transaction 밖 편집**(기록 없는 구간)은 닫기 지점이 없다. `Tick`이 열린 Transaction·Interactive 편집이 없을 때 기록 없는 구간을 열어 쓴다. 저장 전 처리(`ProcessBeforeSave`)도 병합 전에 쓴다.
+- **undo·redo·Cancel.** `OnUndoApplied`는 표시하지 않는다(region 쓰기가 같은 Transaction에 있어 함께 되돌아간다). `Canceled`는 표시를 지운다.
+- **UE와 다른 점.** UE는 region `sectionBase`가 component 크기의 배수가 아니면 `FixupProxiesTransform` 안에서 Warning과 함께 고친다. Rocks의 전파는 `sectionBase`를 고치지 않고 있는 값으로 위치만 맞춘다(지형 색인은 component의 `sectionBase`가 배수가 아니면 등록 때 Error로 거부한다 — TN2c1). UE는 속성 하나를 바꿀 때마다 바로 전파하고 Rocks는 Transaction 끝에 한 번 전파한다(결과는 같다).
+- **시험**(EditorTests `TerrainEditor_Propagate*`): 상속·덮어쓰기 가능 값이 region 둘에 감, 덮어쓰기 마커가 있는 필드는 그대로, transform 이동·회전·scale 뒤 region 위치, undo·redo 한 번에 주인과 region이 함께, 끄는 동안 region 그대로이고 놓을 때 한 번(같은 값으로 놓기 포함), Cancel 뒤 region 그대로, 한 Transaction의 여러 편집이 region마다 한 번 쓰기, 공유 속성이 아닌 필드는 전파 없음, 다른 지형의 region은 그대로, 기록 없는 구간 편집은 다음 `Tick`에 전파, 전파한 충돌 값이 region 충돌을 같은 닫기에서 다시 만듦, 렌더 연결이 있으면 region component가 새 값을 보냄.
+
 ### 2.8 크기 계산 예
 
 63 quad × 1 subsection, 8×8 component, scale 100: 정점 505×505, 한 변 504 quad = 504 m. heightmap 텍스처 한 변 component 수 = min(512 / 64, …) = 8 → 한 장 512×512(mip 0 = 64 texel × 8). weightmap = 64×64 BGRA8 × (칠 layer 수 / 4 올림).
