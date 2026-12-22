@@ -4,10 +4,10 @@
 //
 // 사례마다 기록 일곱이다.
 // 0: 종류, 단어 수, 표지, AO
-// 1: 확산 색(Hair·Eye는 기본색), 거칠기
-// 2: F0(Hair는 산란·specular·backlit, Eye는 홍채 mask·거리·0), 최상층 거칠기
+// 1: 확산 색(Hair·Eye·Toon은 기본색), 거칠기
+// 2: F0(Hair는 산란·specular·backlit, Eye는 홍채 mask·거리·0, Toon은 specular·metallic·0), 최상층 거칠기
 // 3: 모델 값(wrap: 산란 색 · 위상 이방성, profile: 번호 · 반경 · MFP 있음 · 0, clear coat: 양 · 위층 거칠기 ·
-//    아래 법선 x·y, cloth: 양 · 거칠기 · fuzz 색 r·b, Eye: 홍채 법선 · 홍채 평면 법선 y)
+//    아래 법선 x·y, cloth: 양 · 거칠기 · fuzz 색 r·b, Eye: 홍채 법선 · 홍채 평면 법선 y, Toon: 패턴 UV · 번호 · 0)
 // 4: 최상층 법선, 최상층 종류
 // 5: 산란 데이터의 종류, 반경, profile 번호, 기본색 g
 // 6: GBuffer로 푼 shading model, 원래 표면을 바로 GBuffer에 담은 것과의 최대 차이(확산 색 · F0 · 거칠기와 D 칸)
@@ -73,6 +73,12 @@ SurfaceAttributes ConversionSurface(uint testCase, float one) {
         surface.shadingModel = ShadingModelHair;
         surface.metallic = 0.7;
         surface.customData0 = 0.2;
+    } else if (testCase == 11u) {
+        surface.shadingModel = ShadingModelToon;
+        surface.metallic = 0.4;
+        surface.customData0 = 0.2;
+        surface.customData1 = 0.7;
+        surface.subsurfaceProfile = 45.0 / 255.0;
     } else {
         surface.shadingModel = ShadingModelEye;
         surface.subsurfaceProfile = 201.0 / 255.0;
@@ -125,7 +131,7 @@ float4 ConversionGBufferValues(SurfaceAttributes original, LayeredSurfaceFrame f
                       : max(dataError, abs(original.roughness - decoded.roughness)));
 }
 
-[numthreads(11, 1, 1)]
+[numthreads(12, 1, 1)]
 void LayeredConversionProbe(uint3 thread : SV_DispatchThreadID) {
     const uint testCase = thread.x;
     LayeredSurfaceFrame frame;
@@ -157,6 +163,11 @@ void LayeredConversionProbe(uint3 thread : SV_DispatchThreadID) {
         colors = float4(eye.diffuseAlbedo, eye.roughness);
         reflectances = float3(eye.irisMask, eye.irisDistance, 0.0);
         values = float4(eye.irisNormal, eye.irisPlaneNormal.y);
+    } else if (surface.header.kind == LayeredKindToon) {
+        const LayeredToon toon = ReadLayeredToon(reader, surface);
+        colors = float4(toon.baseColor, toon.roughness);
+        reflectances = float3(toon.specular, toon.metallic, 0.0);
+        values = float4(UnpackToonPatternUv(toon.pattern), UnpackToonProfile(toon.pattern) * 255.0, 0.0);
     } else if (surface.header.kind != LayeredKindNone) {
         const LayeredSlab slab = ReadLayeredSlab(reader, surface, topLayer.roughness);
         colors = float4(slab.diffuseAlbedo, slab.roughness);

@@ -85,6 +85,9 @@ struct DeferredLightingInputs {
     // 다층 표면 화소 데이터의 단어 배열(LayeredSurface 8.7절)이다. closure 조명 PS를 연 pass만
     // 읽는다. GBuffer 조명 pass에서는 비운다.
     GraphTexture layeredSurface;
+    // toon profile atlas(ToonShading 5절)다. Toon 조명 PS를 연 pass만 읽는다. 다른 pass에서는
+    // 비운다.
+    GraphTexture toonProfileAtlas;
     // view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;
@@ -100,7 +103,9 @@ struct DeferredLightingInputs {
 // 지도를 만들 수 없음은 Log Error와 그 오류다.
 // type은 DeferredLightingPixelType, ReflectionEnvironmentPixelType(34.2절 RS10a),
 // DeferredDefaultLitPixelType(43.5b절 BW2) 또는 여러 겹 화소의 LayeredClosureLightingPixelType·
-// LayeredClosureReflectionPixelType(LayeredSurface 8.7절)이다(같은 파라미터·퍼뮤테이션).
+// LayeredClosureReflectionPixelType(LayeredSurface 8.7절), Toon 픽셀의
+// DeferredToonLightingPixelType· ReflectionEnvironmentToonPixelType(ToonShading 6.5절)이다(같은
+// 파라미터·퍼뮤테이션).
 ROCKS_RENDERER_API Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
                                                      const SharedConstantSlotTable& slots,
                                                      bool clearCoatBottomNormal, bool irisNormal,
@@ -119,6 +124,8 @@ ROCKS_RENDERER_API bool DeferredLightingUsesDefaultLitPixel(uint32 shadingModelM
 // arena·파이프라인 오류(그래프 오류로도 남는다).
 // reflection이 참이면 반사 합성 pass 이름으로 기록한다(34.2절 RS10a — 같은 가산 전체 화면 PS).
 // inputs.layeredSurface가 있으면 여러 겹 화소의 조명 pass다(opened가 closure 조명 PS여야 한다).
+// inputs.toonProfileAtlas가 있으면 Toon 픽셀의 조명 pass다(opened가 Toon 조명 PS여야 한다). 둘을
+// 함께 주면 InvalidArgument다.
 ROCKS_RENDERER_API Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache,
                                                         ShaderSet& shaders,
                                                         const DeferredLightingShaders& opened,

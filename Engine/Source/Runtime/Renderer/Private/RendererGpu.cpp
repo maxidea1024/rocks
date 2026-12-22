@@ -956,6 +956,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     DeferredLightingShaders deferred;
     // DefaultLit 전용 조명 PS(43.5b절 BW2)도 같은 원문이라 함께 쿠킹된다.
     DeferredLightingShaders defaultLit;
+    DeferredLightingShaders toonLighting;
+    DeferredLightingShaders toonReflection;
     bool deferredOpen = false;
     // 반사 합성 pass(34.2절 RS10a)는 같은 원문이라 함께 쿠킹된다(둘 다 있어야 Deferred가 열린다).
     DeferredLightingShaders reflection;
@@ -989,6 +991,29 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
             }
 
             return Result<void>::Failure(simple.Error());
+        }
+
+        // Toon 픽셀의 조명(ToonShading 6.5절)도 같은 렌더 경로라 함께 쿠킹된다.
+        auto toon =
+            OpenDeferredLighting(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
+                                 desc_.irisNormal, toonLighting, DeferredToonLightingPixelType);
+        if (toon) {
+            toon = OpenDeferredLighting(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
+                                        desc_.irisNormal, toonReflection,
+                                        ReflectionEnvironmentToonPixelType);
+        }
+
+        if (!toon) {
+            if (toon.Error() == ErrorCode::NotFound) {
+                Log::Error(LogRenderer,
+                           "Renderer has {Lit} but no {Direct} or {Reflection} in the engine "
+                           "shader set (recook the engine shaders)",
+                           DeferredLightingPixelType.name, DeferredToonLightingPixelType.name,
+                           ReflectionEnvironmentToonPixelType.name);
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+
+            return Result<void>::Failure(toon.Error());
         }
 
         deferredOpen = true;
@@ -1580,6 +1605,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     translucentHoldout_ = Move(translucentHoldout);
     deferredLighting_ = Move(deferred);
     defaultLitLighting_ = Move(defaultLit);
+    toonLighting_ = Move(toonLighting);
+    toonReflection_ = Move(toonReflection);
     reflectionEnvironment_ = Move(reflection);
     screenSpaceReflections_ = Move(ssr);
     screenSpaceReflectionsOpen_ = ssrOpen;
@@ -2826,6 +2853,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     instanceCulling_ = InstanceCullingPipelines{};
     deferredLighting_ = DeferredLightingShaders{};
     defaultLitLighting_ = DeferredLightingShaders{};
+    toonLighting_ = DeferredLightingShaders{};
+    toonReflection_ = DeferredLightingShaders{};
     reflectionEnvironment_ = DeferredLightingShaders{};
     screenSpaceReflections_ = ScreenSpaceReflectionShaders{};
     screenSpaceReflectionsOpen_ = false;
@@ -9828,6 +9857,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             baseParameters->forwardLight.indirectIrradiance.texture = viewIrradiance;
             baseAccesses.Texture(viewIrradiance, graphics::ResourceAccess::SrvGraphics);
             baseParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
+            baseParameters->forwardLight.toonProfileAtlas.texture = toonProfileAtlas;
             baseParameters->forwardLight.lightProfileAtlas.texture = sky.lightProfileAtlas;
             baseParameters->forwardLight.lightProfileAtlas.sampler =
                 SamplerOverride::Of(LightProfileAtlasSampler());
@@ -9840,7 +9870,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
                 .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
                 .Texture(forwardIndirectOcclusion, graphics::ResourceAccess::SrvGraphics)
-                .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics);
+                .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics)
+                .Texture(toonProfileAtlas, graphics::ResourceAccess::SrvGraphics);
             if (dbufferView) {
                 // DBuffer(30.5절 RS7d3 — decal에 응답하거나 조회하는 머티리얼만 읽는다)다.
                 baseParameters->dbufferA.texture = dbuffer[0];
@@ -10999,6 +11030,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 output.shadingModelMask, !output.gbufferD.IsNull());
             const DeferredLightingShaders& directLighting =
                 output.deferredLightingDefaultLit ? defaultLitLighting_ : deferredLighting_;
+            // Toon 픽셀은 전용 PS가 조명한다(ToonShading 6.5절 — 위 PS는 그 픽셀을 거른다).
+            output.deferredToonLighting =
+                (output.shadingModelMask & ShadingModelBit(ShadingModel::Toon)) != 0;
             // Reflections 보기 모드는 직접광 pass를 그리지 않는다(42.5b절 RN6b).
             if (view.view.directLighting) {
                 if (auto added =
@@ -11013,6 +11047,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     closures.layeredSurface = output.layeredSurface;
                     if (auto added = AddDeferredLightingPass(graph, cache, *shaders_,
                                                              layeredClosureLighting_, closures);
+                        !added) {
+                        return added;
+                    }
+                }
+
+                if (output.deferredToonLighting) {
+                    DeferredLightingInputs toon = lighting;
+                    toon.toonProfileAtlas = toonProfileAtlas;
+                    if (auto added =
+                            AddDeferredLightingPass(graph, cache, *shaders_, toonLighting_, toon);
                         !added) {
                         return added;
                     }
@@ -11463,6 +11507,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 closures.layeredSurface = output.layeredSurface;
                 if (auto added = AddDeferredLightingPass(graph, cache, *shaders_,
                                                          layeredClosureReflection_, closures, true);
+                    !added) {
+                    return added;
+                }
+            }
+
+            if (output.deferredToonLighting) {
+                DeferredLightingInputs toon = lighting;
+                toon.toonProfileAtlas = toonProfileAtlas;
+                if (auto added = AddDeferredLightingPass(graph, cache, *shaders_, toonReflection_,
+                                                         toon, true);
                     !added) {
                     return added;
                 }
@@ -13416,6 +13470,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentAccesses.Texture(viewTranslucencyVolume,
                                         graphics::ResourceAccess::SrvGraphics);
             translucentParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
+            translucentParameters->forwardLight.toonProfileAtlas.texture = toonProfileAtlas;
             translucentParameters->forwardLight.lightProfileAtlas.texture = sky.lightProfileAtlas;
             translucentParameters->forwardLight.lightProfileAtlas.sampler =
                 SamplerOverride::Of(LightProfileAtlasSampler());
@@ -13589,7 +13644,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
                 .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
                 .Texture(aoWhite, graphics::ResourceAccess::SrvGraphics)
-                .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics);
+                .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics)
+                .Texture(toonProfileAtlas, graphics::ResourceAccess::SrvGraphics);
             // scene 공급(28.7절 RS5f)이다: 장면 깊이(1표본)와 부호화 색 복사본(bilinear clamp).
             if (translucentSceneReads) {
                 translucentParameters->sceneDepth.texture = depth.Value();

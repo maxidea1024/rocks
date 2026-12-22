@@ -38,6 +38,9 @@ ROCKS_LAYERED_UINT LayeredKindComplex = 3;
 ROCKS_LAYERED_UINT LayeredKindWater = 4;
 ROCKS_LAYERED_UINT LayeredKindHair = 5;
 ROCKS_LAYERED_UINT LayeredKindEye = 6;
+// Toon은 closure가 늘 하나라 복합 배치(UE COMPLEXPATH_MODE_TOON) 대신 단어 셋을 쓴다(Docs/Design/ToonShading
+// 결정 TOD2).
+ROCKS_LAYERED_UINT LayeredKindToon = 7;
 ROCKS_LAYERED_UINT LayeredKindMask = 0x7;
 
 // 머리 표지(bit 3–7)다. ZeroPrecomputedShadow와 FirstPerson은 한 bit를 나눠 쓴다(정적 조명이 있으면

@@ -228,6 +228,17 @@ LayeredHair ReadLayeredHair(inout LayeredReader reader) {
     return hair;
 }
 
+LayeredToon ReadLayeredToon(inout LayeredReader reader, LayeredPixel surface) {
+    LayeredToon toon;
+    const float4 color = DecodeColorAndValue(ReadLayeredWord(reader));
+    toon.baseColor = color.rgb;
+    toon.metallic = color.a;
+    toon.roughness = DecodeUnorm((surface.headerWord >> 16) & 0xFFu, 8u);
+    toon.specular = DecodeUnorm(surface.headerWord >> 24, 8u);
+    toon.pattern = ReadLayeredWord(reader);
+    return toon;
+}
+
 LayeredWater ReadLayeredWater(inout LayeredReader reader, LayeredPixel surface) {
     LayeredWater water;
     const uint word = ReadLayeredWord(reader);

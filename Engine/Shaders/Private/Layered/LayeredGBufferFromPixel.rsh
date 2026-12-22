@@ -118,6 +118,14 @@ GBufferTargets LayeredGBufferFromPixel(uint2 pixel, LayeredTopLayer topLayer, ui
         data.customData = EncodeGBufferCustomData(surface, topLayer.normal);
         data.metallic = GBufferStoredMetallic(surface);
         data.specular = GBufferStoredSpecular(surface);
+    } else if (layered.header.kind == LayeredKindToon) {
+        const LayeredToon toon = ReadLayeredToon(reader, layered);
+        surface.shadingModel = ShadingModelToon;
+        surface.baseColor = toon.baseColor;
+        surface.roughness = toon.roughness;
+        data.customData = UnpackRGBA8Unorm(toon.pattern);
+        data.metallic = toon.metallic;
+        data.specular = toon.specular;
     }
 
     data.shadingModel = layered.header.kind == LayeredKindNone ? ShadingModelUnlit : surface.shadingModel;

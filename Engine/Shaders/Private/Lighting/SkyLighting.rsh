@@ -138,6 +138,12 @@ float3 SkyLightingIndirectDiffuseColor(ShadingParameters shading, float3 diffuse
         return diffuseColor + shading.subsurfaceColor * shading.customData0;
     }
 
+#if TOON_SHADING
+    if (shading.shadingModel == ShadingModelToon) {
+        return diffuseColor * shading.toon.diffuseIndirectScale;
+    }
+#endif
+
     return diffuseColor;
 }
 
@@ -150,6 +156,24 @@ float3 SkyLightingBackfaceDiffuse(ShadingParameters shading, float3 normal) {
     }
 
     return SkyLightingShDiffuse(-normal) * skyLightColor.rgb * shading.subsurfaceColor;
+}
+
+// Toon 간접 확산 배율이다(Docs/Design/ToonShading 6.3절 — 다른 모델은 1). sky 확산과 화면 공간 GI 확산 색에 곱한다.
+float SkyLightingDiffuseScale(ShadingParameters shading) {
+    float scale = 1.0;
+#if TOON_SHADING
+    scale = shading.shadingModel == ShadingModelToon ? shading.toon.diffuseIndirectScale : 1.0;
+#endif
+    return scale;
+}
+
+// Toon 간접 반사 배율이다(다른 모델은 1).
+float SkyLightingSpecularScale(ShadingParameters shading) {
+    float scale = 1.0;
+#if TOON_SHADING
+    scale = shading.shadingModel == ShadingModelToon ? shading.toon.specularIndirectScale : 1.0;
+#endif
+    return scale;
 }
 
 // Forward(불투명·투명 — UE forward base pass) 간접광의 확산·반사 몫이다: sky diffuse + (반사 capture 합성 + 남은 알파 × sky
@@ -202,7 +226,7 @@ LightingSplit ForwardSkyLightingSurface(ShadingParameters shading, float3 normal
                                               viewDepth) *
                        occlusion;
     } else {
-        specular = bottom * SkyLightingEnvBrdfApprox(colors.specular, roughness, noV);
+        specular = bottom * SkyLightingEnvBrdfApprox(colors.specular, roughness, noV) * SkyLightingSpecularScale(shading);
     }
 
     return MakeLightingSplit(diffuse, specular);
@@ -305,7 +329,12 @@ LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 norma
                    ReflectionCaptureComposite(P, mirror, clearCoatRoughness, fresnel * (1.0 - ssr.a) * occlusion,
                                               topReflection, svPosition, viewDepth);
     } else {
+#if TOON_SHADING
+        // Toon은 근사 식과 profile 배율이다(UE SubstrateEvaluation.ush Toon 환경광).
+        specular = bottom * SkyLightingEnvBrdfApprox(colors.specular, roughness, noV) * SkyLightingSpecularScale(shading);
+#else
         specular = bottom * SkyLightingEnvBrdf(colors.specular, roughness, noV);
+#endif
     }
 
     return MakeLightingSplit(diffuse, specular);

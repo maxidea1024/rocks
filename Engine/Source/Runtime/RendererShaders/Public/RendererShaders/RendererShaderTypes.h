@@ -51,6 +51,11 @@ ROCKS_SHADER_TYPE_NAME(DeferredDefaultLitPixelType, "DeferredDefaultLitPixel");
 // sky light·반사 capture(RS10b부터 SSR)를 조명 pass 뒤 장면 색에 가산한다. 파라미터·퍼뮤테이션은
 // DeferredLightingPixel과 같다.
 ROCKS_SHADER_TYPE_NAME(ReflectionEnvironmentPixelType, "ReflectionEnvironmentPixel");
+// Toon 픽셀만 조명하는 Deferred 직접광·반사 합성 PS 둘(Docs/Design/ToonShading 6.5절, 원문
+// /Engine/Private/Deferred/DeferredToonLighting.rsf)이다. 파라미터·퍼뮤테이션은
+// DeferredLightingPixel과 같고 profile atlas를 더 읽는다.
+ROCKS_SHADER_TYPE_NAME(DeferredToonLightingPixelType, "DeferredToonLightingPixel");
+ROCKS_SHADER_TYPE_NAME(ReflectionEnvironmentToonPixelType, "ReflectionEnvironmentToonPixel");
 // screen-space 반사 PS(34.2절 RS10b, 원문 /Engine/Private/Deferred/ScreenSpaceReflections.rsf —
 // 엔진 타입, Deferred 경로만, 퍼뮤테이션 SSR_QUALITY 1–4 = UE ESSRQuality Low–Epic): 파라미터 View·
 // ScreenSpaceReflections 상수·자원, 출력 RGBA16Float(blend 없음). VS는 FullscreenTriangleVertex다.
@@ -1148,7 +1153,8 @@ inline constexpr uint32 GBufferCustomDataShadingModels =
     ShadingModelBit(ShadingModel::Subsurface) | ShadingModelBit(ShadingModel::ClearCoat) |
     ShadingModelBit(ShadingModel::SubsurfaceProfile) |
     ShadingModelBit(ShadingModel::TwoSidedFoliage) | ShadingModelBit(ShadingModel::Cloth) |
-    ShadingModelBit(ShadingModel::Eye) | ShadingModelBit(ShadingModel::Hair);
+    ShadingModelBit(ShadingModel::Eye) | ShadingModelBit(ShadingModel::Hair) |
+    ShadingModelBit(ShadingModel::Toon);
 // SSS 투과 그림자를 받는 shading model 집합이다(SHADINGMODEL_SUBSURFACE_SHADOW_MASK와 같다 — Eye는
 // density 1, 32.10절 RS9b5a).
 inline constexpr uint32 SubsurfaceShadowShadingModels =
@@ -1161,7 +1167,7 @@ inline constexpr uint32 GBufferPassTargetsWithCustomData = 5;
 // DefaultLit을, RS9a1(32.3절)이 GBuffer D 모델 넷(Subsurface·ClearCoat·TwoSidedFoliage·Cloth)을,
 // RS9b1b3(32.6.5절)이 SubsurfaceProfile을 더한다(21.4절).
 // RS9d2(32.12절)가 ThinTranslucent(투명 전용 — GBuffer에 오지 않는다)를, RS9d3a(32.13절)가
-// SingleLayerWater(물 pass 전용)를 더한다.
+// SingleLayerWater(물 pass 전용)를 더한다. ToonShading TO3이 Toon을 더한다.
 inline constexpr uint32 RendererSupportedShadingModels =
     ShadingModelBit(ShadingModel::Unlit) | ShadingModelBit(ShadingModel::DefaultLit) |
     GBufferCustomDataShadingModels | ShadingModelBit(ShadingModel::ThinTranslucent) |

@@ -31,6 +31,7 @@ constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePa
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char LayeredGBufferSource[] = "/Engine/Private/BasePass/LayeredGBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
+constexpr char DeferredToonLightingSource[] = "/Engine/Private/Deferred/DeferredToonLighting.rsf";
 constexpr char ScreenSpaceReflectionsSource[] =
     "/Engine/Private/Deferred/ScreenSpaceReflections.rsf";
 constexpr char ScreenSpaceReflectionsTemporalSource[] =
@@ -794,10 +795,11 @@ constexpr shader::ShaderPermutationDimension DeferredLightingDimensions[] = {
     shader::ShaderPermutationDimension::Bool("CLEAR_COAT_BOTTOM_NORMAL"),
     shader::ShaderPermutationDimension::Bool("IRIS_NORMAL")};
 
-constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel(shader::ShaderTypeName name) noexcept {
-    shader::ShaderTypeDesc desc =
-        shader::MakeShaderTypeDesc(name, DeferredLightingSource, name.name,
-                                   shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+constexpr shader::ShaderTypeDesc
+MakeDeferredLightingPixel(shader::ShaderTypeName name,
+                          const char* source = DeferredLightingSource) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        name, source, name.name, shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
     desc.renderPaths = shader::DeferredShaderRenderPaths;
     desc.parameterLayouts = DeferredLightingLayouts;
     desc.permutation.dimensions = DeferredLightingDimensions;
@@ -808,6 +810,11 @@ constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc =
     MakeDeferredLightingPixel(DeferredLightingPixelType);
 constexpr shader::ShaderTypeDesc DeferredDefaultLitPixelDesc =
     MakeDeferredLightingPixel(DeferredDefaultLitPixelType);
+// Toon 픽셀의 조명·반사 PS(ToonShading 6.5절)다.
+constexpr shader::ShaderTypeDesc DeferredToonLightingPixelDesc =
+    MakeDeferredLightingPixel(DeferredToonLightingPixelType, DeferredToonLightingSource);
+constexpr shader::ShaderTypeDesc ReflectionEnvironmentToonPixelDesc =
+    MakeDeferredLightingPixel(ReflectionEnvironmentToonPixelType, DeferredToonLightingSource);
 // screen-space 반사 PS(34.2절 RS10b — Deferred만, 품질 퍼뮤테이션 1–4)다.
 constexpr shader::ShaderParameterLayout ScreenSpaceReflectionLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -2891,6 +2898,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &LightGridWriteComputeDesc,
     &DeferredLightingPixelDesc,
     &DeferredDefaultLitPixelDesc,
+    &DeferredToonLightingPixelDesc,
+    &ReflectionEnvironmentToonPixelDesc,
     &ReflectionEnvironmentPixelDesc,
     &ScreenSpaceReflectionsPixelDesc,
     &ScreenSpaceReflectionsTemporalPixelDesc,

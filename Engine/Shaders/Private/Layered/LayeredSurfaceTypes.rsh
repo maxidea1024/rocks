@@ -70,6 +70,15 @@ struct LayeredHair {
     float complexTransmittance;
 };
 
+// Toon 화소다(Docs/Design/ToonShading 6.4절). pattern은 PackToonPattern(Shading/ToonSurface.rsh) 묶음이다.
+struct LayeredToon {
+    float3 baseColor;
+    float metallic;
+    float roughness;
+    float specular;
+    uint pattern;
+};
+
 struct LayeredWater {
     float3 baseColor;
     float roughness;

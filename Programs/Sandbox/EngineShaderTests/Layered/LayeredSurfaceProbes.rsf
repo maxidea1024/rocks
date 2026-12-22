@@ -7,7 +7,7 @@
 // 1: 마지막 closure의 넣은 상태, 푼 상태, 머리 표지, AO(float bit)
 // 2: 색(감마 2 신호)의 차이, 무게의 상대 차이, 8 bit 값의 차이, 흐린 광택·F90의 차이
 // 3: 산란의 상대 차이, fuzz의 차이, 위층 투과의 차이, 기저 법선·접선의 거리
-// 4: 최상층 데이터의 차이, 산란 데이터의 차이, 전용 화소(Eye·Hair·물)의 차이, 읽은 단어 수
+// 4: 최상층 데이터의 차이, 산란 데이터의 차이, 전용 화소(Eye·Hair·물·Toon)의 차이, 읽은 단어 수
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
 
@@ -22,6 +22,7 @@ uint LoadLayeredWord(uint2 pixel, uint index) {
 }
 
 #include "/Engine/Private/Layered/LayeredSurfaceUnpack.rsh"
+#include "/Engine/Private/Shading/ToonSurface.rsh"
 
 RWStructuredBuffer<uint4> ProbeRecords;
 
@@ -179,8 +180,9 @@ float CompareScatterData(uint c, LayeredSlab slab) {
 void LayeredSurfaceProbe(uint3 dispatchThreadId : SV_DispatchThreadID) {
     const uint c = dispatchThreadId.x;
     const float noise = ProbeUnit(c, 200u);
-    // 열하나 가운데 여섯은 slab 하나, 둘은 slab 둘, 셋은 전용 화소다.
-    const uint form = c % 11u;
+    // 열셋 가운데 여섯은 slab 하나, 둘은 slab 둘, 다섯은 전용 화소(Toon이 둘)다. 13은 기능을 고르는 사례 번호의 아래
+    // bit와 엮이지 않는다.
+    const uint form = min(c % 13u, 11u);
     LayeredHeader header;
     header.flags = ProbeBits(c, 201u) & LayeredFlagMask;
     header.ambientOcclusion = ProbeUnit(c, 202u);
@@ -225,6 +227,13 @@ void LayeredSurfaceProbe(uint3 dispatchThreadId : SV_DispatchThreadID) {
     water.specular = first.hazeRoughness;
     water.separateMainLight = (c & 16u) != 0u;
 
+    LayeredToon toon;
+    toon.baseColor = first.diffuseAlbedo;
+    toon.metallic = first.hazeWeight;
+    toon.roughness = first.roughness;
+    toon.specular = first.hazeRoughness;
+    toon.pattern = PackToonPattern(float2(first.fuzzAmount, first.phaseAnisotropy), first.fuzzRoughness);
+
     uint mode = LayeredDedicatedNone;
     if (form == 8u) {
         header.kind = LayeredKindEye;
@@ -235,6 +244,9 @@ void LayeredSurfaceProbe(uint3 dispatchThreadId : SV_DispatchThreadID) {
     } else if (form == 10u) {
         header.kind = LayeredKindWater;
         PackLayeredWater(words, header, water, noise);
+    } else if (form == 11u) {
+        header.kind = LayeredKindToon;
+        PackLayeredToon(words, header, toon);
     } else {
         const uint closures = form >= 6u ? 2u : 1u;
         header.kind = ChooseLayeredSlabKind(first, closures);
@@ -294,6 +306,15 @@ void LayeredSurfaceProbe(uint3 dispatchThreadId : SV_DispatchThreadID) {
         custom = max(custom, Largest(abs(float3(water.topOpacity, water.metallic, water.specular) -
                                          float3(result.topOpacity, result.metallic, result.specular))));
         custom = water.separateMainLight == result.separateMainLight ? custom : 9.0;
+    } else if (surface.header.kind == LayeredKindToon) {
+        const LayeredToon result = ReadLayeredToon(reader, surface);
+        const float2 patternUv = UnpackToonPatternUv(result.pattern);
+        custom = max(SignalError(toon.baseColor, result.baseColor), abs(toon.roughness - result.roughness));
+        custom = max(custom, max(abs(toon.metallic - result.metallic), abs(toon.specular - result.specular)));
+        custom = max(custom, max(abs(first.fuzzAmount - patternUv.x), abs(first.phaseAnisotropy - patternUv.y)));
+        custom = max(custom, abs(first.fuzzRoughness - UnpackToonProfile(result.pattern)));
+        // 푼 값을 다시 묶어도 같은 단어다(저장을 거듭 거쳐도 패턴이 흐르지 않는다).
+        custom = PackToonPattern(patternUv, UnpackToonProfile(result.pattern)) == toon.pattern ? custom : 9.0;
     } else {
         if (surface.header.closureCount == 2u) {
             decoded = ReadLayeredSlab(reader, surface, topLayer.roughness);

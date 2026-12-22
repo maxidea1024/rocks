@@ -1,6 +1,6 @@
 // Deferred 조명 pass PS들이 같이 쓰는 자원 이름·표면 해독이다(Docs/Design/Renderer 25.4절 RS2b). GBuffer 픽셀 조명
 // (Deferred/DeferredLighting.rsf)과 closure 조명(Layered/LayeredClosureLighting.rsf — 넣기 전에 LAYERED_SLAB_SHADING을
-// 1로 정의한다)이 넣는다.
+// 1로 정의한다), Toon 조명(Deferred/DeferredToonLighting.rsf — 넣기 전에 TOON_SHADING을 1로 정의한다)이 넣는다.
 #pragma once
 
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
@@ -13,6 +13,7 @@
 #define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
 #define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
 #define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
+#define TOON_PROFILE_ATLAS forwardLight_toonProfileAtlas
 #define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS forwardLight_lightProfileAtlas
 #define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER forwardLight_lightProfileAtlasSampler
 #define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas
@@ -84,8 +85,8 @@ float4 DeferredGBufferCustomData(uint shadingModel, int2 pixel) {
 }
 
 // 이 pass가 조명하지 않는 픽셀이다: 하늘, Unlit, 그리고 closure마다 평가하는 pass가 맡는 픽셀(LayeredSurface 8.7절 —
-// LAYERED_SLAB_SHADING이면 반대로 그 픽셀만 조명한다)이다. 진입점이 먼저
-// 걸러낸다. 해독 함수에 조기 return을 두면 FXC가 struct를 초기화되지 않은 값으로 본다(X4000).
+// LAYERED_SLAB_SHADING이면 반대로 그 픽셀만 조명한다)과 Toon 픽셀(ToonShading 6.5절 — TOON_SHADING이면 반대로 Toon
+// 픽셀만 조명한다)이다. 진입점이 먼저 걸러낸다. 해독 함수에 조기 return을 두면 FXC가 struct를 초기화되지 않은 값으로 본다(X4000).
 bool DeferredPixelSkipped(float4 svPosition) {
     const int3 pixel = int3(int2(svPosition.xy), 0);
     if (!(sceneDepth.Load(pixel) > 0.0)) {
@@ -93,8 +94,9 @@ bool DeferredPixelSkipped(float4 svPosition) {
     }
 
     const float packedModel = gbufferB.Load(pixel).w;
-    return DecodeGBufferShadingModel(packedModel) == ShadingModelUnlit ||
-           IsGBufferLayeredPixel(packedModel) != (LAYERED_SLAB_SHADING != 0);
+    const uint shadingModel = DecodeGBufferShadingModel(packedModel);
+    return shadingModel == ShadingModelUnlit || IsGBufferLayeredPixel(packedModel) != (LAYERED_SLAB_SHADING != 0) ||
+           (shadingModel == ShadingModelToon) != (TOON_SHADING != 0);
 }
 
 // 진입점(조명·반사 합성)들이 같이 쓰는 픽셀 해독이다(DeferredPixelSkipped가 거짓인 픽셀).
@@ -143,6 +145,9 @@ DeferredPixel DecodeDeferredPixel(float4 svPosition) {
 
     // 보기 모드 재정의(42.5b절 RN6b — UE GBuffer 해독 DeferredShadingCommon.ush:1160–1165)다.
     ApplyViewModeShadingOverride(lit.shading);
+#if TOON_SHADING
+    ApplyToonSurface(lit.shading, surface);
+#endif
 
     // 그림자 없는 광원은 화면 AO를 곱한다(UE SurfaceShadow 시작값 — 30.4절 개정 121).
     const float screenAo = DeferredScreenAmbientOcclusion(pixel.xy);

@@ -129,7 +129,10 @@ constexpr float ExpectedConversions[][TableRecordWords] = {
     {6.0000f, 3.0000f, 160.0000f, 0.6000f}, {0.5000f, 0.2500f, 0.7500f, 0.3000f},
     {0.9000f, 0.4000f, 0.0000f, 0.3000f},   {0.6000f, 0.0000f, 0.8000f, 0.6000f},
     {0.3600f, 0.4800f, 0.8000f, 1.0000f},   {4.0000f, 1.0000f, 201.0000f, 0.2500f},
-    {9.0000f, 0.0000f, 0.0000f, 0.0000f},
+    {9.0000f, 0.0000f, 0.0000f, 0.0000f},   {7.0000f, 3.0000f, 32.0000f, 0.6000f},
+    {0.5000f, 0.2500f, 0.7500f, 0.3000f},   {0.5000f, 0.4000f, 0.0000f, 0.3000f},
+    {0.2000f, 0.7000f, 45.0000f, 0.0000f},  {0.3600f, 0.4800f, 0.8000f, 1.0000f},
+    {0.0000f, 0.0000f, 0.0000f, 0.0000f},   {13.0000f, 0.0000f, 0.0000f, 0.0000f},
 };
 
 constexpr uint32 ConversionRecords =
@@ -147,7 +150,8 @@ constexpr TableGroup ConversionGroups[] = {
     {"Cloth", 56},
     {"Cloth without fuzz", 63},
     {"Hair", 70},
-    {"Eye", ConversionRecords},
+    {"Eye", 77},
+    {"Toon", ConversionRecords},
 };
 
 // fuzz 알베도와 부피 반사율은 맞춘 식이라 오차가 크다. 기대값은 fuzz lobe의 수치 적분과, 두께 1 m

@@ -159,7 +159,7 @@ glint(2 bit 경로와 4 uint)는 LS-F1, specular profile(1 uint)은 LS-F2, Toon�
 
 | bit | 뜻 |
 |---|---|
-| 0–2 | 종류: 없음 0, 단순 1, 단일 2, 복합 3, SingleLayerWater 4, Hair 5, Eye 6 |
+| 0–2 | 종류: 없음 0, 단순 1, 단일 2, 복합 3, SingleLayerWater 4, Hair 5, Eye 6, Toon 7 |
 | 3 | 미리 계산한 그림자 mask가 있다 |
 | 4 | 그 mask가 0이다(정적 조명이 없으면 1인칭 표지) |
 | 5 | 접촉 그림자를 드리운다 |
@@ -182,6 +182,7 @@ glint(2 bit 경로와 4 uint)는 LS-F1, specular profile(1 uint)은 LS-F2, Toon�
 | 복합 | 2 이상 | 머리 `|` 기저마다 1 uint `|` closure마다 상태(색 무게면 RG11B10 1 uint 더) · slab 두 단어 · 기능 단어 |
 | Eye | 3 | 머리16 · 홍채 mask8 · 홍채 거리8 `|` 확산24 · 거칠기8 `|` 홍채 법선16 · 홍채 평면 법선16 |
 | Hair | 3 | 머리16 `|` 색24 · 거칠기8 `|` 산란8 · specular8 · backlit8 · 복합 투과8 |
+| Toon | 3 | 머리16 · 거칠기8 · specular8 `|` 색24 · metallic8 `|` 패턴 UV 12+12 · profile 번호8([ToonShading](ToonShading.ko.md) 6.4절) |
 | SingleLayerWater | 2 | 머리16 · 분리 주광 1 bit · 거칠기7 · 색 상위8 `|` 색 하위12 · 불투명도7 · metallic7 · specular6 |
 
 - slab 두 단어: 확산20 · F0 하위12 `|` F0 상위8 · 거칠기8 · 이방성8 · 위상 이방성8.

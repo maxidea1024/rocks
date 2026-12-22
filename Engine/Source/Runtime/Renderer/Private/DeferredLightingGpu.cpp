@@ -29,6 +29,8 @@ TraceScopeName DeferredLightingPassName("Renderer.DeferredLighting");
 TraceScopeName ReflectionEnvironmentPassName("Renderer.ReflectionEnvironment");
 TraceScopeName LayeredClosureLightingPassName("Renderer.LayeredClosureLighting");
 TraceScopeName LayeredClosureReflectionPassName("Renderer.LayeredClosureReflection");
+TraceScopeName DeferredToonLightingPassName("Renderer.DeferredToonLighting");
+TraceScopeName ReflectionEnvironmentToonPassName("Renderer.ReflectionEnvironmentToon");
 // 광원 자원의 버퍼 view 이름 자리다(Forward+ base pass와 같은 HLSL 이름 — 24.5절).
 constexpr uint32 DeferredLightDataSlot = 0;
 constexpr uint32 DeferredLightGridSlot = 1;
@@ -136,6 +138,14 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    const bool layered = !inputs.layeredSurface.IsNull();
+    const bool toon = !inputs.toonProfileAtlas.IsNull();
+    if (layered && toon) {
+        Log::Error(LogRenderer, "Renderer deferred lighting pass takes either the layered surface "
+                                "words or the toon profile atlas, not both");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 구름 그림자 맵은 직접광 pass만 읽는다(44.5d절 VC4b3 — 없는 광원도 검정 1×1).
     if (!reflection && (inputs.cloudShadowMaps[0].IsNull() || inputs.cloudShadowMaps[1].IsNull())) {
         Log::Error(LogRenderer,
@@ -234,9 +244,12 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
             SamplerOverride::Of(TranslucentShadowAtlasSampler());
     }
 
-    const bool layered = !inputs.layeredSurface.IsNull();
     if (layered) {
         parameters->layeredSurface.texture = inputs.layeredSurface;
+    }
+
+    if (toon) {
+        parameters->forwardLight.toonProfileAtlas.texture = inputs.toonProfileAtlas;
     }
 
     GraphColorTarget color;
@@ -280,10 +293,16 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         accesses.Texture(inputs.layeredSurface, graphics::ResourceAccess::SrvGraphics);
     }
 
-    TraceScopeName& directName =
-        layered ? LayeredClosureLightingPassName : DeferredLightingPassName;
-    TraceScopeName& reflectionName =
-        layered ? LayeredClosureReflectionPassName : ReflectionEnvironmentPassName;
+    if (toon) {
+        accesses.Texture(inputs.toonProfileAtlas, graphics::ResourceAccess::SrvGraphics);
+    }
+
+    TraceScopeName& directName = layered ? LayeredClosureLightingPassName
+                                 : toon  ? DeferredToonLightingPassName
+                                         : DeferredLightingPassName;
+    TraceScopeName& reflectionName = layered ? LayeredClosureReflectionPassName
+                                     : toon  ? ReflectionEnvironmentToonPassName
+                                             : ReflectionEnvironmentPassName;
     DeferredLightingRecord record{
         *inputs.bindings,
         opened.slotMap,

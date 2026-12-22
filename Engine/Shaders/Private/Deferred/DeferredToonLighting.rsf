@@ -1,0 +1,41 @@
+// Toon 화소의 Deferred 조명 PS 둘이다(엔진 셰이더 타입 DeferredToonLightingPixel·ReflectionEnvironmentToonPixel —
+// Docs/Design/ToonShading 6.5절). FullscreenTriangleVertex와 짝이고 대상은 SceneColor 하나(가산)다. view에 Toon 머티리얼이
+// 있을 때만 돈다. 일반 조명 pass(Deferred/DeferredLighting.rsf)는 Toon 화소를 건너뛴다.
+//
+// 해독·광원 반복·그림자·sky 식은 일반 pass와 같은 함수다. 다른 점은 TOON_SHADING이다: subsurface profile atlas 대신 toon
+// profile atlas를 읽는다(D3D11 픽셀 단계의 texture는 16개뿐이다).
+#define TOON_SHADING 1
+
+#include "/Engine/Private/Deferred/DeferredLightingCommon.rsh"
+
+// 직접광이다.
+float4 DeferredToonLightingPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    if (DeferredPixelSkipped(svPosition)) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    DirectLightingSurface lit = DecodeDeferredPixel(svPosition).lit;
+    // 다른 모델의 분기와 atlas 읽기를 지운다.
+    lit.shading.shadingModel = ShadingModelToon;
+    const LightingSplit direct = EvaluateDirectLighting(lit);
+    return float4(LightingSplitSum(direct) * preExposure, 0.0);
+}
+
+// sky light·반사 합성이다.
+float4 ReflectionEnvironmentToonPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    if (DeferredPixelSkipped(svPosition)) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    DeferredPixel decoded = DecodeDeferredPixel(svPosition);
+    decoded.lit.shading.shadingModel = ShadingModelToon;
+    const float viewDepth = mul(float4(decoded.position, 1.0), translatedWorldToView).z;
+    const float4 ssr = DeferredScreenReflections(svPosition);
+    const LightingSplit sky =
+        DeferredSkyLighting(decoded.lit.shading, decoded.gbuffer.normal, decoded.cameraVector,
+                            saturate(decoded.surface.roughness), decoded.gbuffer.ambientOcclusion, decoded.screenAo,
+                            decoded.position, svPosition, viewDepth, ssr);
+    const float3 voxelDiffuse = ForwardVoxelIndirectDiffuse(
+        decoded.lit.shading.diffuseColor * SkyLightingDiffuseScale(decoded.lit.shading), svPosition);
+    return float4((LightingSplitSum(sky) + voxelDiffuse) * preExposure, 0.0);
+}

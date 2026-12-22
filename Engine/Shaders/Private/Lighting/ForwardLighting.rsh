@@ -17,6 +17,7 @@
 #define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
 #define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
 #define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
+#define TOON_PROFILE_ATLAS forwardLight_toonProfileAtlas
 #define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS forwardLight_lightProfileAtlas
 #define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER forwardLight_lightProfileAtlasSampler
 #define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas
@@ -43,6 +44,9 @@ static const float ForwardFullyRoughDiffuseScale = 0.45;
 ShadingParameters ForwardShadingParameters(MaterialInputs inputs, SurfaceAttributes surface) {
     // 보기 모드 재정의(42.5b절 RN6b)를 건 값이다.
     ShadingParameters shading = MakeViewShadingParameters(surface);
+#if TOON_SHADING
+    ApplyToonSurface(shading, surface);
+#endif
 #if CLEAR_COAT_BOTTOM_NORMAL
     shading.clearCoatBottomNormal = DecodeClearCoatBottomNormal(
         EncodeClearCoatBottomNormal(surface.clearCoatBottomNormal, inputs.pixelNormal), inputs.pixelNormal);

@@ -21,6 +21,24 @@
 #include "/Engine/Private/Layered/LayeredSurfaceTypes.rsh"
 #endif
 
+// Toon 표면을 평가하는가다(Docs/Design/ToonShading 6.5절). 머티리얼 pass는 머티리얼이 Toon을 쓸 때만 1이고, Deferred는 Toon
+// 전용 pass(Deferred/DeferredToonLighting.rsf)만 1로 정의한다.
+#ifndef TOON_SHADING
+#if defined(MATERIAL_SHADING_MODELS)
+#if ((MATERIAL_SHADING_MODELS >> SHADINGMODEL_TOON) & 1) != 0
+#define TOON_SHADING 1
+#endif
+#endif
+#endif
+
+#ifndef TOON_SHADING
+#define TOON_SHADING 0
+#endif
+
+#if TOON_SHADING
+#include "/Engine/Private/Shading/ToonSurface.rsh"
+#endif
+
 // 비금속 F0 배율(specular 1 → 8%)이다.
 static const float DielectricSpecularScale = 0.08;
 // ClearCoat 바닥층 roughness 상한(UE — 여러 층의 SphereSinAlpha 역함수를 위해 254/255로 자른다,
@@ -82,6 +100,10 @@ struct ShadingParameters {
     LayeredSlab slab;
     float3 tangent;
 #endif
+#if TOON_SHADING
+    // Toon 표면 값이다. MakeShadingParameters는 기본값만 두고 조명 pass가 ApplyToonSurface로 채운다.
+    ToonSurface toon;
+#endif
 };
 
 bool IsShadingModelSupported(uint shadingModel) {
@@ -89,7 +111,8 @@ bool IsShadingModelSupported(uint shadingModel) {
            shadingModel == ShadingModelSubsurface || shadingModel == ShadingModelClearCoat ||
            shadingModel == ShadingModelSubsurfaceProfile || shadingModel == ShadingModelTwoSidedFoliage ||
            shadingModel == ShadingModelCloth || shadingModel == ShadingModelEye || shadingModel == ShadingModelHair ||
-           shadingModel == ShadingModelThinTranslucent || shadingModel == ShadingModelSingleLayerWater;
+           shadingModel == ShadingModelThinTranslucent || shadingModel == ShadingModelSingleLayerWater ||
+           (TOON_SHADING != 0 && shadingModel == ShadingModelToon);
 }
 
 // GBuffer에 담기는 값의 범위로 표면을 맞춘다(UE SetGBufferForShadingModel의 saturate·자름 — 두 경로가 같은 값을
@@ -113,6 +136,11 @@ SurfaceAttributes ApplyShadingModelSurfaceRules(SurfaceAttributes surface) {
         // SubsurfaceProfile의 opacity 문턱 규칙이 없다.
         surface.customData0 = saturate(surface.customData0);
         surface.customData1 = saturate(surface.customData1);
+    } else if (surface.shadingModel == ShadingModelToon) {
+        // 패턴 UV와 profile 번호의 저장 범위다(ToonShading 6.4절).
+        surface.customData0 = saturate(surface.customData0);
+        surface.customData1 = saturate(surface.customData1);
+        surface.subsurfaceProfile = saturate(surface.subsurfaceProfile);
     }
 
     if (ShadingModelUsesCustomData(surface.shadingModel)) {
@@ -155,6 +183,9 @@ ShadingParameters MakeShadingParameters(SurfaceAttributes surface) {
 #if LAYERED_SLAB_SHADING
     shading.slab = DefaultLayeredSlab();
     shading.tangent = float3(1.0, 0.0, 0.0);
+#endif
+#if TOON_SHADING
+    shading.toon = DefaultToonSurface();
 #endif
     if (surface.shadingModel == ShadingModelHair) {
         // Hair BSDF는 roughness를 [1/255, 1]로 자른다(UE HairShading ClampedRoughness — GGX 하한이 아니다, 32.11절 RS9c).

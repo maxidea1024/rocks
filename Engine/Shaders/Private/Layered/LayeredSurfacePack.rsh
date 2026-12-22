@@ -217,6 +217,13 @@ void PackLayeredHair(inout LayeredWords words, LayeredHeader header, LayeredHair
                       PackRGBA8Unorm(float4(hair.scatter, hair.specular, hair.backlit, hair.complexTransmittance)));
 }
 
+void PackLayeredToon(inout LayeredWords words, LayeredHeader header, LayeredToon toon) {
+    AppendLayeredWord(words, PackLayeredHeaderCommon(header) | (EncodeUnorm(toon.roughness, 8u) << 16) |
+                                 (EncodeUnorm(toon.specular, 8u) << 24));
+    AppendLayeredWord(words, EncodeColorAndValue(toon.baseColor, toon.metallic));
+    AppendLayeredWord(words, toon.pattern);
+}
+
 void PackLayeredWater(inout LayeredWords words, LayeredHeader header, LayeredWater water, float noise) {
     const uint colorCode = EncodeColor776(water.baseColor, noise);
     AppendLayeredWord(words, PackLayeredHeaderCommon(header) | (water.separateMainLight ? 0x10000u : 0u) |

@@ -1,5 +1,5 @@
 // 셰이딩 모델 머티리얼의 표면을 다층 표면 화소 데이터로 바꾼다(Docs/Design/LayeredSurface 8.6절 — UE
-// SubstrateLegacyConversion.ush). 모델마다 slab 하나나 Eye·Hair closure 하나다.
+// SubstrateLegacyConversion.ush). 모델마다 slab 하나나 Eye·Hair·Toon closure 하나다.
 //
 // 표면은 ApplyShadingModelSurfaceRules를 거친 값이다. 배열 길이 ROCKS_LAYERED_SURFACE_WORDS는 include 전에
 // 정한다(Cloth가 있으면 4, 아니면 3).
@@ -16,6 +16,7 @@
 #include "/Engine/Private/Layered/LayeredSurfacePack.rsh"
 #include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
+#include "/Engine/Private/Shading/ToonSurface.rsh"
 
 // 표면 말고 pass가 주는 값이다.
 struct LayeredSurfaceFrame {
@@ -38,7 +39,7 @@ struct LayeredPixelData {
     uint2 scatter;
 };
 
-// slab 모델의 slab이다. Unlit·Hair·Eye는 부르지 않는다.
+// slab 모델의 slab이다. Unlit·Hair·Eye·Toon은 부르지 않는다.
 LayeredSlab LayeredSlabFromSurface(SurfaceAttributes surface, float3 normal) {
     const ShadingParameters shading = MakeShadingParameters(surface);
     LayeredSlab slab = DefaultLayeredSlab();
@@ -123,6 +124,15 @@ LayeredPixelData LayeredPixelFromSurface(SurfaceAttributes surface, LayeredSurfa
         scatter.radius = 1.0;
         scatter.profile = uint(saturate(surface.subsurfaceProfile) * 255.0 + 0.5);
         data.scatter = PackLayeredScatter(scatter);
+    } else if (surface.shadingModel == ShadingModelToon) {
+        LayeredToon toon;
+        toon.baseColor = surface.baseColor;
+        toon.metallic = surface.metallic;
+        toon.roughness = saturate(surface.roughness);
+        toon.specular = surface.specular;
+        toon.pattern = PackToonPattern(float2(surface.customData0, surface.customData1), surface.subsurfaceProfile);
+        header.kind = LayeredKindToon;
+        PackLayeredToon(data.words, header, toon);
     } else if (surface.shadingModel != ShadingModelUnlit) {
         const LayeredSlab slab = LayeredSlabFromSurface(surface, frame.normal);
         const bool scatters = LayeredScatterKind(slab.state) != LayeredScatterNone;

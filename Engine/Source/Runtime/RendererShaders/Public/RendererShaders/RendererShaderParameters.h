@@ -235,6 +235,9 @@ struct alignas(16) ForwardLightResources {
     // trilinear clamp, UE View.RectLightAtlasTexture)다. texture 있는 rect가 없으면 1×1 검은
     // 텍스처다. GLES 형식은 읽지 않는다(UE 모바일 USE_SOURCE_TEXTURE 0).
     GraphTextureParameter<shader::ShaderTexture2D<>> rectLightAtlas;
+    // toon profile atlas(Docs/Design/ToonShading 5절 — RGBA16Float 2D 배열, 정수 Load)다. Toon
+    // 머티리얼의 base pass·투명 pass와 Deferred Toon 조명 pass만 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> toonProfileAtlas;
 };
 
 // rect light atlas 채우기·필터 PS의 draw 상수다(64 byte, Renderer 32.14.5절 RS9e2c — 셰이더는

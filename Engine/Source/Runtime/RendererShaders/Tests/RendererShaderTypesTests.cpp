@@ -302,6 +302,18 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(defaultLitLighting->renderPaths == shader::DeferredShaderRenderPaths);
     CHECK(defaultLitLighting->permutation.dimensions.Size() ==
           deferredLighting->permutation.dimensions.Size());
+    // Toon 픽셀의 조명·반사 PS(ToonShading 6.5절)도 조명 PS와 같은 경로·퍼뮤테이션이다.
+    const char* const toonLighting[] = {"DeferredToonLightingPixel",
+                                        "ReflectionEnvironmentToonPixel"};
+    for (const char* name : toonLighting) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        REQUIRE(type != nullptr);
+        CHECK(type->renderPaths == shader::DeferredShaderRenderPaths);
+        CHECK(type->parameterLayouts.Size() == deferredLighting->parameterLayouts.Size());
+        CHECK(type->permutation.dimensions.Size() ==
+              deferredLighting->permutation.dimensions.Size());
+    }
+
     // 반사 합성 PS(34.2절 RS10a)는 조명 PS와 같은 경로·퍼뮤테이션이다.
     const shader::ShaderTypeDesc* reflectionEnvironment = FindType("ReflectionEnvironmentPixel");
     // SSR PS(34.2절 RS10b)는 Deferred 전용, 품질 퍼뮤테이션 넷이다.
@@ -967,13 +979,15 @@ TEST(RendererShaders_MaterialFilterTable) {
                                     Bit(ShadingModel::ClearCoat) | Bit(ShadingModel::Cloth) |
                                         Bit(ShadingModel::TwoSidedFoliage),
                                     Bit(ShadingModel::Hair),
+                                    Bit(ShadingModel::Toon),
                                     Bit(ShadingModel::SingleLayerWater),
                                     Bit(ShadingModel::DefaultLit) |
                                         Bit(ShadingModel::SingleLayerWater)};
     const uint32 supportedModels = Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit) |
                                    Bit(ShadingModel::Subsurface) | Bit(ShadingModel::ClearCoat) |
                                    Bit(ShadingModel::TwoSidedFoliage) | Bit(ShadingModel::Cloth) |
-                                   Bit(ShadingModel::Hair) | Bit(ShadingModel::SingleLayerWater);
+                                   Bit(ShadingModel::Hair) | Bit(ShadingModel::Toon) |
+                                   Bit(ShadingModel::SingleLayerWater);
     const uint32 customDataModels =
         supportedModels & ~(Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit) |
                             Bit(ShadingModel::SingleLayerWater));

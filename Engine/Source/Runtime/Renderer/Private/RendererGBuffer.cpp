@@ -22,7 +22,8 @@ static_assert(
         SHADINGMODEL_CLOTH == static_cast<uint32>(ShadingModel::Cloth) &&
         SHADINGMODEL_EYE == static_cast<uint32>(ShadingModel::Eye) &&
         SHADINGMODEL_SINGLE_LAYER_WATER == static_cast<uint32>(ShadingModel::SingleLayerWater) &&
-        SHADINGMODEL_THIN_TRANSLUCENT == static_cast<uint32>(ShadingModel::ThinTranslucent),
+        SHADINGMODEL_THIN_TRANSLUCENT == static_cast<uint32>(ShadingModel::ThinTranslucent) &&
+        SHADINGMODEL_TOON == static_cast<uint32>(ShadingModel::Toon),
     "shader shading model numbers must match RenderData ShadingModel");
 static_assert(static_cast<uint32>(SHADINGMODEL_CUSTOM_DATA_MASK) == GBufferCustomDataShadingModels,
               "the shader GBuffer D model set must match GBufferCustomDataShadingModels");

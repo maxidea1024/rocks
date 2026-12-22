@@ -1,6 +1,7 @@
 #include "EngineShaderComputeProbes.h"
 #include "SandboxShaders.h"
 
+#include <Core/Math/MathUtility.h>
 #include <Shared/LayeredSurfaceLayout.h>
 
 // 다층 표면 화소 데이터 왕복 probe의 CPU 쪽이다(Docs/Design/LayeredSurface 8.2·8.3절 LS2a).
@@ -19,7 +20,7 @@ constexpr uint32 LayeredGroupThreads = 64;
 constexpr uint32 RecordsPerCase = 5;
 constexpr uint32 WordsPerRecord = 4;
 constexpr uint32 WordsPerCase = RecordsPerCase * WordsPerRecord;
-constexpr uint32 KindCount = 7;
+constexpr uint32 KindCount = 8;
 constexpr uint32 DedicatedCount = 6;
 
 // 셰이더 ProbeSlab의 상태 비트와 고르기에 쓰는 난수 비트다.
@@ -122,17 +123,20 @@ Expected ExpectedCase(uint32 c, uint32 basisCount) noexcept {
     constexpr uint32 EyeForm = 8;
     constexpr uint32 HairForm = 9;
     constexpr uint32 WaterForm = 10;
-    constexpr uint32 FormCount = 11;
+    constexpr uint32 ToonForm = 11;
+    // 나머지 12도 Toon이다(LayeredSurfaceProbes.rsf).
+    constexpr uint32 FormCount = 13;
     constexpr uint32 FirstTwoClosureForm = 6;
     constexpr uint32 LastSlabStream = 40;
     constexpr uint32 SlabWords = 3;
     constexpr uint32 SingleBits = LayeredStateHaze | LayeredStateF90 | LayeredStateMeanFreePath |
                                   LayeredStateFuzz | LayeredStateThin;
-    const uint32 form = c % FormCount;
+    const uint32 form = math::Min(c % FormCount, ToonForm);
     Expected expected;
     if (form >= EyeForm) {
         expected.kind = form == EyeForm    ? LayeredKindEye
                         : form == HairForm ? LayeredKindHair
+                        : form == ToonForm ? LayeredKindToon
                                            : LayeredKindWater;
         expected.words = form == WaterForm ? 2u : 3u;
         return expected;
@@ -222,7 +226,7 @@ constexpr ErrorBound ErrorBounds[] = {
     {"top layer", 16, 0.5f / 255.0f + 1.0e-4f},
     // 파랑 MFP는 가수 4 bit 내림이다(셰이더가 1/4로 줄여 낸다).
     {"scatter data", 17, (1.0f / 32.0f + 1.0f / 64.0f) * 0.25f + 5.0e-4f},
-    {"eye, hair and water", 18, 1.0f / 63.0f + 2.0e-4f},
+    {"eye, hair, water and toon", 18, 1.0f / 63.0f + 2.0e-4f},
 };
 
 void CheckLayeredRecords(ProbeContext& context, const Array<uint32>& words) noexcept {

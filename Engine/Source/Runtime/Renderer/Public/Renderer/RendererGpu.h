@@ -305,6 +305,8 @@ struct RendererSceneOutput {
     uint32 shadingModelMask = 0;
     // Deferred 직접광에 DefaultLit 전용 PS를 썼는가다(43.5b절 BW2 — 시험·진단).
     bool deferredLightingDefaultLit = false;
+    // Toon 픽셀의 조명·반사 합성 pass를 넣었는가다(ToonShading 6.5절 — 시험·진단).
+    bool deferredToonLighting = false;
     // 재합성 전 SceneColor다(32.6.13절 RS9b2b — 재합성 pass가 있는 view만, 알파 = 산란 휘도 ×
     // preExposure). 재합성이 있으면 sceneColor는 재합성 결과(새 텍스처)다.
     GraphTexture sceneColorBeforeSubsurface{};
@@ -2660,6 +2662,9 @@ private:
     DeferredLightingShaders deferredLighting_;
     // DefaultLit 전용 Deferred 조명 PS(43.5b절 BW2 — deferredLighting_과 같이 열린다)다.
     DeferredLightingShaders defaultLitLighting_;
+    // Toon 픽셀의 직접광·반사 합성 PS(ToonShading 6.5절 — deferredLighting_과 같이 열린다)다.
+    DeferredLightingShaders toonLighting_;
+    DeferredLightingShaders toonReflection_;
     // Deferred 반사 합성 pass(34.2절 RS10a — deferredLightingOpen_과 같이 열린다)다.
     DeferredLightingShaders reflectionEnvironment_;
     // screen-space 반사 PS(34.2절 RS10b — Deferred와 같이 쿠킹된다)다.

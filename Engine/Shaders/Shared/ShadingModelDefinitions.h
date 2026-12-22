@@ -16,15 +16,18 @@
 #define SHADINGMODEL_EYE 9
 #define SHADINGMODEL_SINGLE_LAYER_WATER 10
 #define SHADINGMODEL_THIN_TRANSLUCENT 11
+// UE SHADINGMODELID_SUBSTRATE_TOON과 같은 번호다(Docs/Design/ToonShading 6.4절).
+#define SHADINGMODEL_TOON 13
 
 // GBuffer D(custom data)를 쓰는 shading model의 비트 집합(1 << 번호)이다. 렌더러가 평가하는 모델만
 // 넣는다(RS9a1 — Subsurface·ClearCoat·TwoSidedFoliage·Cloth, RS9b1b3 — SubsurfaceProfile, RS9b5a —
-// Eye, RS9c — Hair). 머티리얼 생성 정의 MATERIAL_SHADING_MODELS(같은 비트 집합)와 겹치면
+// Eye, RS9c — Hair, ToonShading TO3 — Toon). 머티리얼 생성 정의 MATERIAL_SHADING_MODELS(같은 비트 집합)와 겹치면
 // GBuffer PS가 D를 쓴다.
 #define SHADINGMODEL_CUSTOM_DATA_MASK                                                              \
     ((1 << SHADINGMODEL_SUBSURFACE) | (1 << SHADINGMODEL_CLEAR_COAT) |                             \
      (1 << SHADINGMODEL_SUBSURFACE_PROFILE) | (1 << SHADINGMODEL_TWOSIDED_FOLIAGE) |               \
-     (1 << SHADINGMODEL_CLOTH) | (1 << SHADINGMODEL_EYE) | (1 << SHADINGMODEL_HAIR))
+     (1 << SHADINGMODEL_CLOTH) | (1 << SHADINGMODEL_EYE) | (1 << SHADINGMODEL_HAIR) |              \
+     (1 << SHADINGMODEL_TOON))
 
 // 다층 표면 base pass(Docs/Design/LayeredSurface 8.6절)에서 화소 데이터가 네 단어인 모델(Cloth의 fuzz)과 PS 저장
 // 이미지에 쓰는 모델(넷째 단어, Eye의 산란 데이터)의 비트 집합이다. 나머지 모델은 세 단어 안이다.
@@ -44,7 +47,8 @@
 // SSS 투과 그림자를 받는 shading model의 비트 집합이다(UE IsSubsurfaceModel 가운데 렌더러가
 // 평가하는 모델 — DeferredShadingCommon.ush:325–333, 32.3절). 광원 그림자 표본 때 opacity로 정한
 // density의 SSS 갈래 PCF를 함께 부른다. Eye(RS9b5a)·Hair(RS9c)는 density가 1이다(UE bIsEyeOrHair).
-// SubsurfaceProfile은 투과 광학 깊이 갈래다(32.6.19절).
+// SubsurfaceProfile은 투과 광학 깊이 갈래다(32.6.19절). Toon은 density가 profile의 소멸 계수라 이
+// 집합에 없다(ToonShading 6.1절).
 #define SHADINGMODEL_SUBSURFACE_SHADOW_MASK                                                        \
     ((1 << SHADINGMODEL_SUBSURFACE) | (1 << SHADINGMODEL_TWOSIDED_FOLIAGE) |                       \
      (1 << SHADINGMODEL_EYE) | (1 << SHADINGMODEL_HAIR))
