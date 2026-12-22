@@ -46,7 +46,8 @@ StateTreeExecutionCore::MarkSelectionScratch() const noexcept {
 }
 
 void StateTreeExecutionCore::RestoreSelectionScratch(const SelectionScratchMark& mark) noexcept {
-    // 전역 노드가 멈추며 부른 상태의 임시 매개변수를 쓸 수 있으므로 tree를 먼저 닫는다.
+    // 전역 노드가 멈추며 고른 상태의 임시 매개변수를 쓸 수 있으므로 tree를 먼저 닫는다. 같은
+    // 까닭으로 선택 경로는 부른 쪽이 이 뒤에 되돌린다.
     while (data_.trees_.Size() > mark.trees) {
         DiscardTree(data_.trees_[data_.trees_.Size() - 1]->id, StateTreeRunStatus::Stopped);
     }
@@ -213,8 +214,8 @@ bool StateTreeExecutionCore::SelectWalk(const SelectArgs& args, const WalkArgs& 
             }
 
             if (!selected) {
-                StateTreeRestoreSelection(out, mark);
                 RestoreSelectionScratch(scratchMark);
+                StateTreeRestoreSelection(out, mark);
             }
 
             return selected;
@@ -244,8 +245,8 @@ bool StateTreeExecutionCore::SelectWalk(const SelectArgs& args, const WalkArgs& 
 
     // 8.6절: enter condition과 자손의 매개변수가 새 값을 읽도록 먼저 복사한다(UE 7162–7203).
     if (!PrepareSelectedParameters(selectedState)) {
-        StateTreeRestoreSelection(out, mark);
         RestoreSelectionScratch(scratchMark);
+        StateTreeRestoreSelection(out, mark);
         return false;
     }
 
@@ -264,12 +265,12 @@ bool StateTreeExecutionCore::SelectWalk(const SelectArgs& args, const WalkArgs& 
             return true;
         }
 
-        StateTreeRestoreSelection(out, enteredMark);
         RestoreSelectionScratch(enteredScratchMark);
+        StateTreeRestoreSelection(out, enteredMark);
     }
 
-    StateTreeRestoreSelection(out, mark);
     RestoreSelectionScratch(scratchMark);
+    StateTreeRestoreSelection(out, mark);
     return false;
 }
 

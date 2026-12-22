@@ -29,6 +29,8 @@ struct StateTreeInstanceTree {
     // 이 tree를 부른 LinkedAsset 상태의 실행 id다(첫 tree는 0). 그 상태의 매개변수가 이 tree의 전역
     // 매개변수다.
     uint32 callerStateId = 0;
+    // 그 상태가 속한 tree다(첫 tree는 0). 이 tree보다 오래 산다.
+    uint32 callerTreeId = 0;
     // 전역 노드의 instance 자리다.
     Array<StateTreeInstanceValue> globals;
     // 전역 task의 완료 칸 두 버퍼다(4.4절).

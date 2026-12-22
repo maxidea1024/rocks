@@ -222,6 +222,9 @@ private:
     // 노드 instance의 property ref 멤버, 매개변수 묶음의 매개변수 ref 멤버인지다.
     static bool IsReferenceField(const FieldSchema& field) noexcept;
     static bool IsParameterReferenceField(const FieldSchema& field) noexcept;
+    // side의 값이 property ref·매개변수 ref이거나 그것을 담는 struct인지다(안쪽 struct와 컨테이너의
+    // 값까지).
+    Result<bool> HoldsReference(const Side& side) noexcept;
     // 대상이 property ref인 binding이다: 참조를 표에 넣고 번호를 대상 기본값에 쓴다. 데이터 오류는
     // 로그·Fail 뒤 성공이다.
     Result<void> CompileReference(Side& target, Side& source, const Source& info) noexcept;

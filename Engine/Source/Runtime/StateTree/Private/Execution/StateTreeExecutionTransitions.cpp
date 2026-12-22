@@ -404,6 +404,7 @@ bool StateTreeExecutionCore::RequestTransition(uint32 sourceStateId, StateTreeSt
 
 void StateTreeExecutionCore::SetRequest(const StateTreeTransitionResult& transition,
                                         StateTreeSelectionResult* selection) noexcept {
+    const StateTreeSelectionResult displaced = Move(request_.selection);
     request_ = StateTreeRequestedTransition{};
     request_.valid = true;
     request_.tree = tree_->id;
@@ -412,7 +413,13 @@ void StateTreeExecutionCore::SetRequest(const StateTreeTransitionResult& transit
         request_.selection = Move(*selection);
     }
 
-    // 밀려난 선택과 따라가며 버린 선택만 쓰던 실행 tree다.
+    // 밀려난 선택과 따라가며 버린 선택만 쓰던 실행 tree다. 멈추는 전역 노드가 유지되는 상태의 값이
+    // 아니라 밀려난 선택의 임시 자리를 보게 한다(UE CurrentlyProcessedTemporaryStorage).
+    const SelectionScope scope{selection_, selection_};
+    if (displaced.states.Num() != 0) {
+        selection_ = &displaced;
+    }
+
     CloseUnusedTrees(selection != nullptr ? &request_.selection : nullptr);
 }
 

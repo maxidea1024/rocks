@@ -33,11 +33,11 @@ Result<void> StateTreeCloneValues(Span<const StateTreeInstanceValue> defaults,
 } // namespace
 
 StateTreeInstanceData::StateTreeInstanceData(Allocator& allocator) noexcept
-    : allocator_(allocator), linkedTemplates_(allocator), missingTemplates_(allocator),
-      frames_(allocator), events_(allocator), delayedTransitions_(allocator), listeners_(allocator),
-      scheduledTickRequests_(allocator), broadcasts_(allocator), runtimes_(allocator),
-      trees_(allocator), slots_(allocator), selectionCandidates_(allocator),
-      evaluationScope_(allocator), functionScope_(allocator) {
+    : allocator_(allocator), linkedTemplates_(allocator), linkedOverrides_(allocator),
+      missingTemplates_(allocator), frames_(allocator), events_(allocator),
+      delayedTransitions_(allocator), listeners_(allocator), scheduledTickRequests_(allocator),
+      broadcasts_(allocator), runtimes_(allocator), trees_(allocator), slots_(allocator),
+      selectionCandidates_(allocator), evaluationScope_(allocator), functionScope_(allocator) {
 }
 
 StateTreeInstanceData::~StateTreeInstanceData() noexcept {
@@ -65,6 +65,7 @@ void StateTreeInstanceData::Reset() noexcept {
     anchor_.Reset();
     ResetExecution();
     linkedTemplates_.Empty();
+    linkedOverrides_.Empty();
     template_.Reset();
 }
 

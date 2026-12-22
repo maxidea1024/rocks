@@ -295,6 +295,12 @@ inline constexpr const char* SubtreeParametersBoundTemplate =
     "linked state provides them";
 
 // 다른 에셋을 부르는 상태의 진단이다(Docs/Design/StateTree 10.10절, SR4d1b).
+inline constexpr const char* GlobalReferenceCopyTemplate =
+    "State Tree ({Asset}) {Owner}: global parameter {Source} holds a property reference and can't "
+    "be copied";
+inline constexpr const char* NoLinkedAssetBoundTemplate =
+    "State Tree ({Asset}) state ({State}) has no linked asset and can't be overridden because its "
+    "parameters have bindings, it can never be entered";
 inline constexpr const char* NoLinkedAssetTemplate =
     "State Tree ({Asset}) state ({State}) has no linked asset and no tag to override it, it can "
     "never be entered";

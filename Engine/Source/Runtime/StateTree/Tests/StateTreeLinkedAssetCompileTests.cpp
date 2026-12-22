@@ -101,6 +101,56 @@ TEST(StateTreeLinkedAssetCompile_Errors) {
     }
 }
 
+// 태그가 있고 매개변수에 binding이 없어야 상태 태그로 에셋을 바꿀 수 있다. 에셋도 없으면 들어갈
+// 길이 없음을 알린다.
+TEST(StateTreeLinkedAssetCompile_CanOverride) {
+    enum class Case : uint8 {
+        NoTag,
+        Tagged,
+        BoundTarget,
+        BoundSource
+    };
+
+    for (const bool empty : {false, true}) {
+        for (const Case item : {Case::NoTag, Case::Tagged, Case::BoundTarget, Case::BoundSource}) {
+            state_tree_test::TreeLogs logs(LogLevel::Warning);
+            LogInstallScope installed(logs.logs);
+            PairScene tree;
+            REQUIRE(tree.ready);
+            tree.Use(tree.asset);
+            REQUIRE(state_tree_parameter_test::AddGlobals(tree, AssetValue) != Guid{});
+            tree.Use(tree.host);
+            const Guid globals = state_tree_parameter_test::AddGlobals(tree, AssetValue);
+            const ObjectHandle state =
+                empty ? tree.CallAsset(tree.root, "Empty", ObjectHandle{}) : tree.call;
+            const ObjectHandle task = tree.Task(state, "T");
+            const Guid own = state_tree_parameter_test::AddParameters(tree, state, OwnValue);
+            REQUIRE(globals != Guid{} && own != Guid{} && !task.IsNull());
+            if (item != Case::NoTag) {
+                tree.Get<StateTreeState>(state)->tag.id = tree.mode;
+            }
+
+            if (item == Case::BoundTarget) {
+                REQUIRE(state_tree_parameter_test::FeedParameters(tree, globals, own));
+            } else if (item == Case::BoundSource) {
+                REQUIRE(
+                    state_tree_parameter_test::FeedNode(tree, own, IdOf<ProbeTask>(tree, task)));
+            }
+
+            const SharedPtr<const StateTreeTemplate> templ = tree.BuildOf(tree.host);
+            REQUIRE(templ.Get() != nullptr);
+            const StateTreeStateHandle handle =
+                state_tree_exec_test::StateNamed(*templ, empty ? "Empty" : "Call");
+            CHECK(templ->States()[handle.index].canOverrideLinkedAsset == (item == Case::Tagged));
+            const bool bound = item == Case::BoundTarget || item == Case::BoundSource;
+            CHECK(logs.Count(LogLevel::Warning, state_tree_test::NoLinkedAssetTemplate) ==
+                  (empty && item == Case::NoTag ? 1u : 0u));
+            CHECK(logs.Count(LogLevel::Warning, state_tree_test::NoLinkedAssetBoundTemplate) ==
+                  (empty && bound ? 1u : 0u));
+        }
+    }
+}
+
 // 에셋도 태그도 없으면 들어갈 길이 없다. 태그가 있으면 override가 채울 수 있다.
 TEST(StateTreeLinkedAssetCompile_NoAsset) {
     for (const bool tagged : {false, true}) {

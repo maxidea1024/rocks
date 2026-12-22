@@ -57,7 +57,8 @@ public:
     // LinkedAsset 상태가 부르는 StateTree다(UE LinkedAsset). 이 상태에 들어가면 그 에셋의
     // evaluator와 전역 task가 시작하고 첫 상태가 아래에서 돈다. 전역 task나 상태가 Succeeded나
     // Failed로 끝나면 이 상태가 그 결과로 완료된다. 스키마 클래스가 이 에셋과 같아야 한다. 비어
-    // 있으면 이 상태는 선택되지 않는다. 다른 종류의 상태는 쓰지 않는다.
+    // 있으면 실행 쪽이 상태 태그로 채워야 선택된다(StateTreeInstanceData::SetLinkedOverrides).
+    // 다른 종류의 상태는 쓰지 않는다.
     //   combat->type = StateTreeStateType::LinkedAsset;
     //   registry.SetReference(access, combatHandle, combat->linkedAsset, combatTree);
     ROCKS_PROPERTY(Edit, Category = "State") ObjectRef<StateTree> linkedAsset;

@@ -1,6 +1,7 @@
 #include "StateTreeBindingCompiler.h"
 #include "StateTreeCompilerInternal.h"
 #include "StateTreeLog.h"
+#include "StateTreeParameterOverrides.h"
 
 #include <Base/NumericLimits.h>
 #include <Object/TypeLease.h>
@@ -11,8 +12,6 @@
 #include <StateTree/StateTreeCompactParameters.h>
 #include <StateTree/StateTreeEvaluator.generated.h>
 #include <StateTree/StateTreeNode.generated.h>
-#include <StateTree/StateTreeParameterRef.generated.h>
-#include <StateTree/StateTreeParameterRef.h>
 #include <StateTree/StateTreeTask.generated.h>
 
 // StateTree 컴파일의 evaluator·전역 task·상태 task·매개변수 자리·노드 하나·완료 mask다(UE
@@ -31,25 +30,6 @@ constexpr uint32 StateTreeCompletionMaskBits = 32;
 // 상태 하나의 활성 자리 수는 매개변수 하나 + task(≤ 32)라 uint8에 늘 든다(3.7절 4 — SR3가 필요
 // event 자리를 더해도 그렇다).
 static_assert(1 + StateTreeMaxTasksPerGroup + 1 <= NumericLimits<uint8>::Max());
-
-bool IsParameterReferenceType(const ValueType& type) noexcept {
-    return type.kind == ValueKind::Struct &&
-           type.type == GeneratedType<StateTreeParameterRef>::Id();
-}
-
-// 묶음 멤버의 struct 형식이 매개변수 ref를 담는지다(멤버 자신이 ref인 것은 뺀다).
-Result<bool> HoldsParameterReference(TypeRegistry& types, Allocator& allocator,
-                                     const PropertyBagPropertyDesc& desc) noexcept {
-    using Held = Result<bool>;
-    if (desc.valueType != PropertyBagPropertyType::Struct) {
-        return Held::Success(false);
-    }
-
-    auto lease = types.AcquireValueType(desc.valueTypeId, TypeKind::Struct);
-    return lease ? StateTreeBindingCompiler::HoldsType(types, allocator, lease.Value().Schema(),
-                                                       IsParameterReferenceType)
-                 : Held::Failure(lease.Error());
-}
 
 } // namespace
 
@@ -263,74 +243,23 @@ Result<void> StateTreeCompiler::ApplyParameterOverrides(uint16 stateIndex, Prope
                                                         StringView targetKind,
                                                         const String& target) noexcept {
     const StateTreeState& state = *stateBuilds_[stateIndex].source.object;
-    Array<PropertyBagPropertyDesc> descs(allocator_);
-    Array<Guid> skipped(allocator_);
-    for (const Guid& id : state.parameterOverrides.View()) {
-        bool repeated = false;
-        for (const PropertyBagPropertyDesc& kept : descs.View()) {
-            repeated = repeated || kept.id == id;
-        }
-
-        for (const Guid& other : skipped.View()) {
-            repeated = repeated || other == id;
-        }
-
-        if (repeated) {
-            continue;
-        }
-
-        const PropertyBagPropertyDesc* desc = values.FindDescById(id);
-        const PropertyBagPropertyDesc* targetDesc = parameters.FindDescById(id);
-        // ref의 형식은 불리는 쪽이 정하고 가리킬 자리는 binding이 정한다(8.7절).
-        if (targetDesc != nullptr && targetDesc->valueType == PropertyBagPropertyType::Struct &&
-            targetDesc->valueTypeId == GeneratedType<StateTreeParameterRef>::Id()) {
-            continue;
-        }
-
-        if (desc == nullptr || targetDesc == nullptr) {
-            if (auto pushed = skipped.TryPushBack(id); !pushed) {
-                return pushed;
-            }
-
-            continue;
-        }
-
-        auto held = HoldsParameterReference(assets_.Types(), allocator_, *targetDesc);
-        if (!held) {
-            return Result<void>::Failure(held.Error());
-        }
-
-        if (held.Value()) {
-            // 값을 통째로 바꾸면 불리는 쪽이 정한 ref의 형식까지 바뀐다.
-            Log::Warning(LogStateTree,
-                         "State Tree ({Asset}) state ({State}) parameter override {Id} holds a "
-                         "property reference. The default value of {Kind} '{Target}' is used",
-                         AssetName(), StateLabel(stateIndex).View(), id, targetKind, target.View());
-            continue;
-        }
-
-        PropertyBagPropertyDesc copy(allocator_);
-        if (auto copied = copy.TryCopyFrom(*desc); !copied) {
-            return copied;
-        }
-
-        if (auto pushed = descs.TryPushBack(Move(copy)); !pushed) {
-            return pushed;
-        }
+    StateTreeParameterOverrides overrides(assets_.Types(), allocator_);
+    if (auto kept = overrides.Keep(values, state.parameterOverrides.View(), &parameters); !kept) {
+        return kept;
     }
 
-    if (!descs.IsEmpty()) {
-        // 바꾼 값만 남긴 묶음에서 옮긴다.
-        if (auto kept = values.MigrateTo(assets_.Types(), allocator_, descs.View()); !kept) {
-            return kept;
-        }
-
-        if (auto moved = parameters.CopyMatchingValuesById(values, &skipped); !moved) {
-            return moved;
-        }
+    if (auto applied = overrides.Apply(values, parameters); !applied) {
+        return applied;
     }
 
-    for (const Guid& id : skipped.View()) {
+    for (const Guid& id : overrides.HoldingReferences()) {
+        Log::Warning(LogStateTree,
+                     "State Tree ({Asset}) state ({State}) parameter override {Id} holds a "
+                     "property reference. The default value of {Kind} '{Target}' is used",
+                     AssetName(), StateLabel(stateIndex).View(), id, targetKind, target.View());
+    }
+
+    for (const Guid& id : overrides.Skipped()) {
         Log::Warning(LogStateTree,
                      "State Tree ({Asset}) state ({State}) parameter override {Id} does not match "
                      "{Kind} '{Target}'. The default value is used",

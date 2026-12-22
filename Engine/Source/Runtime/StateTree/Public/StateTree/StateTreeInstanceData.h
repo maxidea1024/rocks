@@ -9,6 +9,7 @@
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
 #include <Object/PropertyBag.h>
+#include <Object/TypeRegistry.h>
 #include <StateTree/Execution/StateTreeActiveListeners.h>
 #include <StateTree/Execution/StateTreeBroadcast.h>
 #include <StateTree/Execution/StateTreeDelayedTransition.h>
@@ -17,6 +18,8 @@
 #include <StateTree/Execution/StateTreeExecutionState.h>
 #include <StateTree/Execution/StateTreeInstanceAnchor.h>
 #include <StateTree/Execution/StateTreeInstanceTree.h>
+#include <StateTree/Execution/StateTreeLinkedOverride.h>
+#include <StateTree/Execution/StateTreeLinkedOverrideEntry.h>
 #include <StateTree/Execution/StateTreeScheduledTickRequests.h>
 #include <StateTree/Execution/StateTreeScopeBuffer.h>
 #include <StateTree/Execution/StateTreeSelectionCandidate.h>
@@ -25,10 +28,15 @@
 #include <StateTree/StateTreeInstanceValue.h>
 #include <StateTree/StateTreeTemplate.h>
 #include <StateTree/StateTreeTypes.h>
+#include <Tags/Tag.h>
 
 namespace rocks {
 
 class StateTreeTickScheduler;
+
+namespace tags {
+class TagDictionary;
+}
 
 // StateTree 실행 상태다(UE FStateTreeInstanceData — Docs/Design/StateTree 3.8·4.3절). 컴포넌트가
 // 가지고 StateTreeExecutionContext가 빌려 실행한다. template, 실행 상태, 실행 tree와 전역 자리,
@@ -72,6 +80,22 @@ public:
     //       if (auto added = data.AddLinkedTemplate(FindTemplate(asset)); !added) { return added; }
     //   }
     Result<void> AddLinkedTemplate(SharedPtr<const StateTreeTemplate> templ) noexcept;
+
+    // LinkedAsset 상태가 부를 에셋을 상태 태그로 바꾼다(UE SetLinkedStateTreeOverrides —
+    // Docs/Design/ StateTree 10.11절). 표 전체를 overrides의 사본으로 바꾸고, 목록에서 처음 맞는
+    // 항목을 쓴다. 매개변수에 binding이 있는 상태는 바꿀 수 없다. 바꿀 에셋의 template도
+    // AddLinkedTemplate로 넣는다. 실행 중에 바꾸면 다음에 새로 들어가는 상태부터 쓴다. 실행 문맥에
+    // 태그 사전이 있어야 한다. Initialize와 Reset이 비우고 Stop은 그대로 둔다. 바꿀 수 없는
+    // 매개변수 id는 Warning이고 기본값을 쓴다. 오류(표는 그대로): Initialize 전 NotReady, 묶음의
+    // struct 형식이 types에 없으면 NotFound, 할당 실패 OutOfMemory.
+    //
+    // 사용 예:
+    //   StateTreeLinkedOverride item;
+    //   item.stateTag = combatTag;
+    //   item.asset = archerTree;
+    //   if (auto set = data.SetLinkedOverrides(types, {&item, 1}); !set) { return set; }
+    Result<void> SetLinkedOverrides(TypeRegistry& types,
+                                    Span<const StateTreeLinkedOverride> overrides) noexcept;
 
     // 활성 상태가 속한 에셋의 template이다. tree는 StateTreeActiveFrame::tree이고, 상태 번호는 이
     // template에서 읽는다. 그 실행 tree가 없으면 nullptr이다.
@@ -177,6 +201,13 @@ private:
     // asset의 template이 없음을 이번 실행에서 처음 알리는지다.
     bool ReportMissingTemplate(ObjectHandle asset) noexcept;
 
+    // stateTag에 맞는 첫 항목이다(없으면 nullptr — 다음 SetLinkedOverrides까지 유효하다).
+    StateTreeLinkedOverrideEntry*
+    FindLinkedOverride(const tags::Tag& stateTag, const tags::TagDictionary& dictionary) noexcept;
+    // entry.parameters를 templ의 기본값과 바꾼 값으로 만든다(이미 templ로 만들었으면 그대로).
+    Result<void> BuildOverrideParameters(StateTreeLinkedOverrideEntry& entry,
+                                         const SharedPtr<const StateTreeTemplate>& templ) noexcept;
+
     // templ의 실행 runtime data다(없으면 기본값으로 만든다).
     Result<StateTreeTemplateRuntime*>
     RuntimeOf(const SharedPtr<const StateTreeTemplate>& templ) noexcept;
@@ -197,6 +228,8 @@ private:
     SharedPtr<const StateTreeTemplate> template_;
     // LinkedAsset 상태가 부를 template이다(에셋마다 하나 — 10.10절).
     Array<SharedPtr<const StateTreeTemplate>> linkedTemplates_;
+    // 상태 태그로 연결 에셋을 바꾸는 표다(10.11절).
+    Array<StateTreeLinkedOverrideEntry> linkedOverrides_;
     // 이 실행이 template이 없다고 알린 에셋이다.
     Array<ObjectHandle> missingTemplates_;
     // 약한 실행 문맥이 이 data를 찾는 연결점이다(template이 있는 동안 있다).

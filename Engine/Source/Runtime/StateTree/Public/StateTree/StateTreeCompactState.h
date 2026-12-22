@@ -51,6 +51,9 @@ struct StateTreeCompactState {
     StateTreeStateSelectionBehavior selectionBehavior =
         StateTreeStateSelectionBehavior::TrySelectChildrenInOrder;
     bool enabled = true;
+    // 상태 태그로 부를 에셋을 바꿀 수 있는 LinkedAsset 상태다(태그가 있고 매개변수에 binding이
+    // 없다 — 10.11절, UE bCanOverrideLinkedAssetAtRuntime).
+    bool canOverrideLinkedAsset = false;
     bool checkPrerequisitesWhenActivatingChildDirectly = true;
     // Tick마다 그 상태 task 앞에서 매개변수 묶음을 다시 복사한다(UE bCopyParameterBindingsOnTick).
     bool copyParameterBindingsOnTick = false;

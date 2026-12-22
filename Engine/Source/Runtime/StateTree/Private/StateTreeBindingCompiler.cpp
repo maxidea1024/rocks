@@ -475,6 +475,24 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
         return CompileReference(target, source, info);
     }
 
+    // 전역 매개변수에 든 ref의 번호는 부른 에셋의 것이다. 복사하면 이 에셋의 번호로 읽힌다(SRD93).
+    if (info.kind == SourceKind::GlobalParameters && !IsReference(source.location)) {
+        auto held = HoldsReference(source);
+        if (!held) {
+            return Result<void>::Failure(held.Error());
+        }
+
+        if (held.Value()) {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) {Owner}: global parameter {Source} holds a property "
+                       "reference and can't be copied",
+                       compiler_.AssetName(), target_.label.View(),
+                       SideText(info.name.View(), source).View());
+            compiler_.Fail(ErrorCode::Unsupported);
+            return Result<void>::Success();
+        }
+    }
+
     // 3. 출력 binding(대상 첫 멤버 BindOutput — 7.6절 3).
     if (output && IsEvaluationTarget()) {
         Log::Error(LogStateTree,

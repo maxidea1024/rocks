@@ -262,7 +262,7 @@ StateTreeParameterRef health = StateTreeParameterRef::To<float>();
 
 - `StateTreeParameterRef`(UE `FStateTreeBlueprintPropertyRef`)는 가리킬 형식을 값으로 저장한다: `valueType`(`StateTreeRefValueType` — 묶음 값 종류와 같은 목록), `typeId`(enum·struct·대상 클래스), `isArray`, `optional`. 번호는 저장하지 않는다. 형식은 하나뿐이다. 여러 형식을 받는 것은 노드의 `StateTreePropertyRef`만 한다(UE와 같다).
 - 매개변수 묶음에만 둔다(struct 멤버 안에 있어도 된다. 묶였는지는 최상위 멤버만 본다 — 노드 ref와 같다). 노드 instance에 두고 묶으면 Error `... parameter reference {Path} can only be used in parameters`다. 묶음에 `StateTreePropertyRef`를 두면 형식이 저장되지 않으므로 지금처럼 Unsupported Error다.
-- 전역 매개변수에 든 ref는 채울 부모가 없다. 소스로 쓰면 Unsupported Error다. 연결 에셋(SR4d)이 푼다.
+- 전역 매개변수에 든 ref는 이 에셋을 부르는 LinkedAsset 상태가 채운다(SR4d2 — 10.11절). 직접 시작한 tree에서는 묶이지 않은 것이다.
 
 | 대상 | 소스 | 결과 |
 |---|---|---|
@@ -303,7 +303,7 @@ StateTreeParameterRef health = StateTreeParameterRef::To<float>();
 - 쓴 값은 바로 소스 자리에 있다. 그 자리를 소스로 하는 뒤 노드의 입력 복사가 새 값을 읽는다.
 - 노드 콜백 밖에서 쓰는 것(UE `GetPtrFromStrongExecutionContext`)은 약한 실행 문맥과 함께 SR3d다.
 
-- struct 값을 통째로 복사하면 그 안의 ref도 번호까지 복사된다(UE와 같다). 번호는 template의 것이라 같은 template의 instance 안에서는 뜻이 같다. 다른 template의 instance로 옮기지 않는다(막지 않는다 — 번호가 범위 밖이면 Fatal이고 안이면 다른 자리를 가리킨다).
+- struct 값을 통째로 복사하면 그 안의 ref도 번호까지 복사된다(UE와 같다). 번호는 template의 것이라 같은 template의 instance 안에서는 뜻이 같다. 다른 template의 instance로 옮기지 않는다(전역 매개변수에서 통째로 복사하는 것만 막는다 — SRD93. 그 밖에는 번호가 범위 밖이면 Fatal이고 안이면 다른 자리를 가리킨다).
 - C++ 쪽 배열을 늘릴 때 원소는 `MakeAllocatedValue`로 만든다. allocator로만 만드는 struct의 배열도 `TryRead`한다.
 
 **결정적 결과**: 참조 번호는 (대상 노드 번호, 에셋 binding 순번) 순으로 매긴다.

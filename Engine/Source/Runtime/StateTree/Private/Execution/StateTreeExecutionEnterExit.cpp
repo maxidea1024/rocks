@@ -494,15 +494,7 @@ Result<void> StateTreeExecutionCore::PushStateSlots(const StateTreeActiveState& 
         return rollback(Move(resized));
     }
 
-    StateTreeInstanceValue* selectedValue = nullptr;
-    for (StateTreeSelectedParameters& selected : selectedParameters_) {
-        if (selected.stateId == entering.id) {
-            selectedValue = &selected.value;
-            break;
-        }
-    }
-
-    if (selectedValue != nullptr) {
+    if (StateTreeInstanceValue* const selectedValue = FindSelectedParameters(entering.id)) {
         slots[first] = Move(*selectedValue);
     } else if (state.parameterTemplateIndex.IsValid() &&
                ParameterCaller(state_.activeStates, state_.activeStates.Num() - 1) == nullptr) {

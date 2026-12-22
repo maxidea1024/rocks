@@ -606,11 +606,20 @@ void StateTreeCompiler::LinkState(uint16 stateIndex) noexcept {
 Result<void> StateTreeCompiler::LinkAsset(uint16 stateIndex) noexcept {
     const StateTreeState& state = *stateBuilds_[stateIndex].source.object;
     const ObjectHandle target = state.linkedAsset.Handle();
+    const bool tagged = state.tag.id != Guid{};
+    const bool bound = AreParametersBound(state);
+    // 매개변수의 binding은 이 상태가 부르는 에셋의 배치로 컴파일된다.
+    template_->states_[stateIndex].canOverrideLinkedAsset = tagged && !bound;
     if (target.IsNull()) {
-        if (state.tag.id == Guid{}) {
+        if (!tagged) {
             Log::Warning(LogStateTree,
                          "State Tree ({Asset}) state ({State}) has no linked asset and no tag to "
                          "override it, it can never be entered",
+                         AssetName(), StateLabel(stateIndex).View());
+        } else if (bound) {
+            Log::Warning(LogStateTree,
+                         "State Tree ({Asset}) state ({State}) has no linked asset and can't be "
+                         "overridden because its parameters have bindings, it can never be entered",
                          AssetName(), StateLabel(stateIndex).View());
         }
 
@@ -671,6 +680,21 @@ Result<void> StateTreeCompiler::LinkAsset(uint16 stateIndex) noexcept {
 
     template_->states_[stateIndex].linkedAssetIndex = StateTreeIndex16{static_cast<uint16>(index)};
     return Result<void>::Success();
+}
+
+bool StateTreeCompiler::AreParametersBound(const StateTreeState& state) const noexcept {
+    if (state.parametersId == Guid{}) {
+        return false;
+    }
+
+    for (const StateTreePropertyBinding& binding : tree_.object->bindings.View()) {
+        if (binding.source.structId == state.parametersId ||
+            binding.target.structId == state.parametersId) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // 상태 id 표다. 전환 대상 풀기(GotoState)가 쓰므로 상태 단계 끝에 만든다. 빈 값·중복 진단은

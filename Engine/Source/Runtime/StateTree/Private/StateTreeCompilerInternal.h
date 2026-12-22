@@ -218,6 +218,8 @@ private:
     Result<PropertyBag> MakeLinkedParameters(uint16 stateIndex, PropertyBag& own,
                                              const PropertyBag& source, StringView targetKind,
                                              const String& target) noexcept;
+    // 상태의 매개변수가 binding의 대상이나 소스인지다.
+    bool AreParametersBound(const StateTreeState& state) const noexcept;
     // values에서 parameterOverrides의 값을 parameters로 옮긴다. 맞지 않는 id는 Warning이다.
     // targetKind와 target은 진단이 말하는 불리는 쪽의 종류와 이름이다.
     Result<void> ApplyParameterOverrides(uint16 stateIndex, PropertyBag& values,

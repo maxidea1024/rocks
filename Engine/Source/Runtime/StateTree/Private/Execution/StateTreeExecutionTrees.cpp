@@ -53,29 +53,14 @@ bool StateTreeExecutionCore::SelectLinkedAsset(const SelectArgs& args, const Wal
 bool StateTreeExecutionCore::OpenLinkedTree(StateTreeStateHandle linked,
                                             const StateTreeSelectionResult& out,
                                             uint32& tree) noexcept {
-    const StateTreeIndex16 index = StateOf(linked).linkedAssetIndex;
-    if (!index.IsValid()) {
-        Log::Trace(LogStateTree, "Ignoring state '{State}' without a linked asset",
-                   StateNameOf(linked));
-        return false;
-    }
-
-    const ObjectHandle asset = templ_->LinkedAssets()[index.value];
-    const SharedPtr<const StateTreeTemplate>* const found = data_.FindLinkedTemplate(asset);
-    if (found == nullptr) {
-        if (data_.ReportMissingTemplate(asset)) {
-            Log::Error(LogStateTree,
-                       "State Tree ({Asset}) state '{State}' can't enter its linked asset: no "
-                       "template was added for it",
-                       templ_->AssetName(), StateNameOf(linked));
-        }
-
-        return false;
-    }
-
-    // 고르는 동안 쓰는 쪽이 표를 바꿔도 된다.
-    const SharedPtr<const StateTreeTemplate> templ = *found;
-    if (!CanEnterLinkedAsset(linked, *templ, out)) {
+    // 고르는 동안 쓰는 쪽이 표를 바꿔도 되므로 template을 쥔다. item은 노드나 수집기를 부르기
+    // 전까지만 쓴다.
+    const StateTreeActiveState selected = out.states.Last();
+    SharedPtr<const StateTreeTemplate> templ;
+    StateTreeLinkedOverrideEntry* item = nullptr;
+    if (!FindLinkedAsset(linked, templ, item) || !CanEnterLinkedAsset(linked, *templ, out) ||
+        (item != nullptr && !UseOverrideParameters(selected, *item, templ)) ||
+        !ParametersMatch(selected, *templ)) {
         return false;
     }
 
@@ -97,17 +82,12 @@ bool StateTreeExecutionCore::OpenLinkedTree(StateTreeStateHandle linked,
 
     auto opened = data_.OpenTree(templ);
     if (!opened) {
-        // SRD26: 임시 매개변수 자리와 같은 처리다(8.6절).
-        Log::Error(LogStateTree,
-                   "State Tree ({Asset}) state '{State}' can't enter linked asset '{Target}': "
-                   "{Code}",
-                   templ_->AssetName(), StateNameOf(linked), templ->AssetName(),
-                   ErrorCodeName(opened.Error()));
-        RequestStop(StateTreeRunStatus::Failed);
+        FailLinkedAsset(linked, *templ, opened.Error());
         return false;
     }
 
-    opened.Value()->callerStateId = out.states.Last().id;
+    opened.Value()->callerStateId = selected.id;
+    opened.Value()->callerTreeId = tree_->id;
     tree = opened.Value()->id;
 
     // 부른 에셋의 condition이 고르는 동안 전역 노드의 값을 읽으므로 바로 시작한다. 전역 노드가 낸
@@ -167,19 +147,147 @@ bool StateTreeExecutionCore::CanEnterLinkedAsset(
         return false;
     }
 
-    // SRD89: 배치가 다르면 부른 에셋이 이 상태의 묶음을 자기 전역 매개변수로 읽을 수 없다.
-    const StateTreeInstanceValue& parameters =
-        templ_->InstanceTemplates()[StateOf(linked).parameterTemplateIndex.value];
-    if (static_cast<const StateTreeCompactParameters*>(parameters.Data())->parameters.Layout() !=
-        templ.DefaultParameters().Layout()) {
-        Log::Error(LogStateTree,
-                   "State Tree ({Asset}) state '{State}' parameters don't match linked asset "
-                   "'{Target}'. Compile the calling asset again",
-                   templ_->AssetName(), StateNameOf(linked), templ.AssetName());
+    return CheckTagDictionary(templ);
+}
+
+bool StateTreeExecutionCore::FindLinkedAsset(StateTreeStateHandle linked,
+                                             SharedPtr<const StateTreeTemplate>& templ,
+                                             StateTreeLinkedOverrideEntry*& item) noexcept {
+    if (!FindLinkedOverride(linked, item)) {
         return false;
     }
 
-    return CheckTagDictionary(templ);
+    const StateTreeIndex16 index = StateOf(linked).linkedAssetIndex;
+    ObjectHandle asset;
+    if (item != nullptr) {
+        asset = item->asset;
+    } else if (index.IsValid()) {
+        asset = templ_->LinkedAssets()[index.value];
+    }
+
+    if (asset.IsNull()) {
+        Log::Trace(LogStateTree, "Ignoring state '{State}' without a linked asset",
+                   StateNameOf(linked));
+        return false;
+    }
+
+    const SharedPtr<const StateTreeTemplate>* const found = data_.FindLinkedTemplate(asset);
+    if (found == nullptr) {
+        if (data_.ReportMissingTemplate(asset)) {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) state '{State}' can't enter its linked asset: no "
+                       "template was added for it",
+                       templ_->AssetName(), StateNameOf(linked));
+        }
+
+        return false;
+    }
+
+    templ = *found;
+    return true;
+}
+
+bool StateTreeExecutionCore::FindLinkedOverride(StateTreeStateHandle linked,
+                                                StateTreeLinkedOverrideEntry*& item) noexcept {
+    item = nullptr;
+    const StateTreeCompactState& state = StateOf(linked);
+    if (data_.linkedOverrides_.IsEmpty() || state.tag.id == Guid{}) {
+        return true;
+    }
+
+    if (context_.tags_ == nullptr) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) needs a tag dictionary to match linked asset overrides "
+                   "({Code})",
+                   templ_->AssetName(), ErrorCodeName(ErrorCode::NotReady));
+        return false;
+    }
+
+    StateTreeLinkedOverrideEntry* const found =
+        data_.FindLinkedOverride(state.tag, *context_.tags_);
+    if (found == nullptr || state.canOverrideLinkedAsset) {
+        item = found;
+        return true;
+    }
+
+    // SRD92: 원래 에셋을 부른다.
+    if (!found->boundStateReported) {
+        found->boundStateReported = true;
+        Log::Warning(LogStateTree,
+                     "State Tree ({Asset}) state '{State}' can't be overridden: its parameters "
+                     "have bindings",
+                     templ_->AssetName(), StateNameOf(linked));
+    }
+
+    return true;
+}
+
+bool StateTreeExecutionCore::UseOverrideParameters(
+    const StateTreeActiveState& selected, StateTreeLinkedOverrideEntry& item,
+    const SharedPtr<const StateTreeTemplate>& templ) noexcept {
+    if (auto built = data_.BuildOverrideParameters(item, templ); !built) {
+        FailLinkedAsset(selected.state, *templ, built.Error());
+        return false;
+    }
+
+    auto parameters = item.parameters.TryClone(data_.allocator_);
+    if (!parameters) {
+        FailLinkedAsset(selected.state, *templ, parameters.Error());
+        return false;
+    }
+
+    // 상태의 매개변수는 그대로 두고 자리를 하나 더 넣는다. 이 후보가 실패하면 되돌려져 다음 event
+    // 후보가 원래 값을 본다.
+    auto made =
+        templ_->InstanceTemplates()[StateOf(selected.state).parameterTemplateIndex.value].TryClone(
+            data_.allocator_);
+    if (!made) {
+        FailLinkedAsset(selected.state, *templ, made.Error());
+        return false;
+    }
+
+    static_cast<StateTreeCompactParameters*>(made.Value().Data())->parameters =
+        Move(parameters.Value());
+    auto added = selectedParameters_.TryPushBack(
+        StateTreeSelectedParameters{selected.id, Move(made.Value())});
+    if (!added) {
+        FailLinkedAsset(selected.state, *templ, added.Error());
+        return false;
+    }
+
+    return true;
+}
+
+bool StateTreeExecutionCore::ParametersMatch(const StateTreeActiveState& selected,
+                                             const StateTreeTemplate& templ) noexcept {
+    const PropertyBag* parameters = SelectedParameters(selected);
+    if (parameters == nullptr) {
+        // 빈 묶음은 임시 자리를 만들지 않는다(8.6절).
+        const StateTreeInstanceValue& defaults =
+            templ_->InstanceTemplates()[StateOf(selected.state).parameterTemplateIndex.value];
+        parameters = &static_cast<const StateTreeCompactParameters*>(defaults.Data())->parameters;
+    }
+
+    // SRD89: 배치가 다르면 부른 에셋이 이 상태의 묶음을 자기 전역 매개변수로 읽을 수 없다.
+    if (parameters->Layout() == templ.DefaultParameters().Layout()) {
+        return true;
+    }
+
+    Log::Error(LogStateTree,
+               "State Tree ({Asset}) state '{State}' parameters don't match linked asset "
+               "'{Target}'. Compile the calling asset again",
+               templ_->AssetName(), StateNameOf(selected.state), templ.AssetName());
+    return false;
+}
+
+void StateTreeExecutionCore::FailLinkedAsset(StateTreeStateHandle linked,
+                                             const StateTreeTemplate& templ,
+                                             ErrorCode code) noexcept {
+    // SRD26: 임시 매개변수 자리와 같은 처리다(8.6절).
+    Log::Error(LogStateTree,
+               "State Tree ({Asset}) state '{State}' can't enter linked asset '{Target}': {Code}",
+               templ_->AssetName(), StateNameOf(linked), templ.AssetName(), ErrorCodeName(code));
+    RequestStop(StateTreeRunStatus::Failed);
 }
 
 void StateTreeExecutionCore::CloseTree(uint32 id, StateTreeTransitionResult transition) noexcept {
@@ -293,10 +401,8 @@ PropertyBag* StateTreeExecutionCore::TreeParameters() noexcept {
         return &data_.globalParameters_;
     }
 
-    for (StateTreeSelectedParameters& entry : selectedParameters_) {
-        if (entry.stateId == callerId && !entry.value.IsEmpty()) {
-            return &static_cast<StateTreeCompactParameters*>(entry.value.Data())->parameters;
-        }
+    if (StateTreeInstanceValue* const value = FindSelectedParameters(callerId)) {
+        return &static_cast<StateTreeCompactParameters*>(value->Data())->parameters;
     }
 
     const StateTreeActiveStates& active = state_.activeStates;
@@ -305,7 +411,7 @@ PropertyBag* StateTreeExecutionCore::TreeParameters() noexcept {
         return nullptr;
     }
 
-    const TreeScope scope(*this, active.TreeOf(caller));
+    const TreeScope scope(*this, tree_->callerTreeId);
     return ActiveParameters(active[caller].state);
 }
 

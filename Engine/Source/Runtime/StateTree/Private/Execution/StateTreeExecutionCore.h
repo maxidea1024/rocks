@@ -202,6 +202,12 @@ private:
         StateTreeInstanceTree* previousTree_;
     };
 
+    // 이어 간 끝의 참조다(번호는 tree 안의 번호다).
+    struct FollowedReference {
+        uint32 tree = 0;
+        StateTreeIndex16 index;
+    };
+
     // 펼치는 TryFollowTransitions 상태다(handle은 tree 안의 번호다).
     struct FollowedState {
         uint32 tree = 0;
@@ -424,6 +430,24 @@ private:
     // 전역이 바로 끝나면 로그 뒤 거짓이고 연 tree는 없다.
     bool OpenLinkedTree(StateTreeStateHandle linked, const StateTreeSelectionResult& out,
                         uint32& tree) noexcept;
+    // linked가 부를 template이다. 상태 태그에 맞는 바꾸기 항목이 있으면 그 에셋의 것이고 item이 그
+    // 항목이다(없으면 nullptr — 10.11절). 거짓은 부를 에셋이나 template이 없다.
+    bool FindLinkedAsset(StateTreeStateHandle linked, SharedPtr<const StateTreeTemplate>& templ,
+                         StateTreeLinkedOverrideEntry*& item) noexcept;
+    // linked의 태그에 맞는 바꾸기 항목이다(없으면 nullptr). 거짓은 태그 사전이 없다(Error 뒤).
+    bool FindLinkedOverride(StateTreeStateHandle linked,
+                            StateTreeLinkedOverrideEntry*& item) noexcept;
+    // 고르는 중인 상태 selected의 매개변수를 item으로 만든 templ의 전역 매개변수로 바꾼다. 거짓은
+    // 할당 실패다(Error·requestedStop 뒤).
+    bool UseOverrideParameters(const StateTreeActiveState& selected,
+                               StateTreeLinkedOverrideEntry& item,
+                               const SharedPtr<const StateTreeTemplate>& templ) noexcept;
+    // selected의 매개변수가 templ의 전역 매개변수와 배치가 같은지다(SRD89). 아니면 Error를 남긴다.
+    bool ParametersMatch(const StateTreeActiveState& selected,
+                         const StateTreeTemplate& templ) noexcept;
+    // 할당 실패로 selected가 부르는 에셋에 들어가지 못했음을 알리고 실행을 멈추게 한다(SRD26).
+    void FailLinkedAsset(StateTreeStateHandle linked, const StateTreeTemplate& templ,
+                         ErrorCode code) noexcept;
     // out의 마지막 상태 linked가 templ을 부를 수 있는지다. 아니면 Error를 남긴다.
     bool CanEnterLinkedAsset(StateTreeStateHandle linked, const StateTreeTemplate& templ,
                              const StateTreeSelectionResult& out) const noexcept;
@@ -625,9 +649,10 @@ private:
     bool FindFunctionResult(StateTreeDataHandle handle, void*& memory) const noexcept;
 
     // ---- StateTreeExecutionReferences.cpp (8.7절)
-    // 매개변수 ref를 가리키는 참조면 그 ref의 참조로 이어 간 마지막 번호다. 자리가 없으면 NotFound,
-    // 그 ref가 묶이지 않았거나 이어 간 ref가 돌아오면 NotReady다.
-    Result<StateTreeIndex16> FollowReference(StateTreeIndex16 index) noexcept;
+    // 매개변수 ref를 가리키는 참조면 그 ref의 참조로 이어 간 마지막 것이다. 전역 매개변수에 든
+    // ref의 번호는 이 tree를 부른 tree의 것이다(10.11절). 자리가 없으면 NotFound, 그 ref가 묶이지
+    // 않았거나 이어 간 ref가 돌아오면 NotReady다.
+    Result<FollowedReference> FollowReference(StateTreeIndex16 index) noexcept;
     // 참조가 가리키는 값(또는 칸·bit를 담은 struct) 주소다. 자리가 없으면 nullptr이다.
     void* ReferenceValue(const StateTreePropertyReference& reference) noexcept;
     // 이어 간 참조 index의 값 주소다. 형식이 다르면 TypeMismatch, 자리가 없으면 NotFound다.
@@ -639,6 +664,9 @@ private:
     // 선택에 넣은 selected의 매개변수 자리를 준비하고(없으면 기본값으로 임시 자리를 만든다) 입력
     // 묶음을 복사한다. 거짓은 할당 실패다(Error·requestedStop 뒤). 무효 소스로 빠진 복사는 참이다.
     bool PrepareSelectedParameters(const StateTreeActiveState& selected) noexcept;
+    // 상태 id의 임시 자리다(없거나 활성 자리로 옮겼으면 nullptr). 연결 에셋을 바꾸면 같은 id의
+    // 자리를 하나 더 넣으므로 마지막 것이 지금 값이다.
+    StateTreeInstanceValue* FindSelectedParameters(uint32 stateId) noexcept;
     // selected의 묶음이다: 그 id의 임시 자리 → id가 같은 활성 자리 → nullptr. 같은 상태의 다른
     // id(옛 instance)는 보지 않는다.
     PropertyBag* SelectedParameters(const StateTreeActiveState& selected) noexcept;

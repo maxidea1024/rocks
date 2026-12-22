@@ -13,7 +13,7 @@ SR4를 다섯으로 나눈다. 단계마다 세부 설계 → 구현 → 리뷰�
 | SR4a | consideration 노드와 점수 식, 상태 `weight`·`considerations`, 선택 방식 셋(무작위·가장 높은 utility·utility 비례 무작위) | 10.2–10.6 |
 | SR4b | property function과 그 평가 범위 data(SR4b1), 실행 runtime data(SR4b2) | 10.7–10.8 |
 | SR4c | 여러 frame, Subtree·Linked 상태, 연결 상태의 매개변수(`SubtreeParameterData`), 부모 frame으로 건너가는 property ref | 10.9 |
-| SR4d | LinkedAsset 상태, 연결 에셋 override, frame마다 전역 노드·외부 data | 10.10 |
+| SR4d | LinkedAsset 상태, 연결 에셋 override, frame마다 전역 노드·외부 data | 10.10·10.11 |
 | SR4e | 스키마의 선택 규칙(`GetStateSelectionRules` — SRD23이 고정한 값을 스키마가 정한다) | 착수 때 |
 
 ### 10.2 SR4a — UE 근거와 대응
@@ -298,7 +298,7 @@ data.AddLinkedTemplate(combatTemplate);
 |---|---|
 | SR4d1a | 실행기가 template 하나를 전제하지 않게 고친다(실행 tree). 동작은 그대로다 |
 | SR4d1b | LinkedAsset 상태의 컴파일·선택·실행 |
-| SR4d2 | 상태 태그로 에셋을 바꾸는 override(`StateTreeReference`·`StateTreeReferenceOverrides`), 이 길로 넘긴 전역 매개변수의 property ref |
+| SR4d2 | 상태 태그로 에셋을 바꾸는 override(`StateTreeReference`·`StateTreeReferenceOverrides`), 전역 매개변수에 든 property ref(10.11절) |
 
 | UE 5.8 | Rocks |
 |---|---|
@@ -387,3 +387,71 @@ data.AddLinkedTemplate(combatTemplate);
 - 컴파일(`StateTreeLinkedAssetCompile_*`): 오류 셋과 Warning 둘, `LinkedAssets()`의 순서와 겹침, 매개변수 서술·override, 저장 왕복.
 - 선택(`StateTreeLinkedAsset_Select*`): 표에 없음(한 번만 알림), 재귀, frame 상한, 스키마·문맥·배치 어긋남, 외부 data 실패, 전역 시작 실패, 뿌리 실패 때 멈춤, 밀려난 선택과 follow로 버린 선택의 정리, 고르는 동안 evaluator 값 읽기, 유지와 새로 들어가기(옛 tree와 새 tree가 함께 있는 동안).
 - 실행(`StateTreeLinkedAsset_*`): 콜백 순서(들어가기·Tick·나가기·Stop), 전역 완료 전파, 세 겹, 부른 에셋 안의 Linked, 뿌리 바꾸기, delegate(두 tree의 같은 번호), 지연 전환, 약한 문맥, 전환 task, event 나눔, 일정 tick, 실행 runtime data 이어 쓰기, 전역 매개변수(기본값·override·binding·Tick 복사·쓰기), 할당 실패마다, 누수.
+
+### 10.11 SR4d2 — 연결 에셋 바꾸기와 전역 매개변수의 ref
+
+에셋을 고치지 않고 LinkedAsset 상태가 부를 에셋을 실행 쪽이 바꾼다. 예: 모든 캐릭터가 같은 뿌리 에셋을 쓰고, 궁수만 "전투" 상태가 궁수용 에셋을 부른다.
+
+```cpp
+combat->type = StateTreeStateType::LinkedAsset;
+combat->tag = combatTag;                         // 이 태그로 바꾼다. linkedAsset은 비워도 된다
+
+// range: archerTree의 전역 매개변수 사본에서 Range를 20으로 바꾼 묶음
+StateTreeLinkedOverride item;
+item.stateTag = combatTag;
+item.asset = archerTree;
+item.parameters = &range;
+item.parameterOverrides = rangeIds;              // {Range의 id}
+data.AddLinkedTemplate(archerTemplate);
+data.SetLinkedOverrides(types, {&item, 1});
+```
+
+| UE 5.8 | Rocks |
+|---|---|
+| `FStateTreeReferenceOverrideItem` | `StateTreeLinkedOverride{stateTag, asset, parameters, parameterOverrides}`(실행에 넘기는 값) |
+| `FStateTreeReference`·`FStateTreeReferenceOverrides`(저장하는 형식) | 저장하는 쪽과 함께 만든다: task는 SR5, 컴포넌트는 SR6 |
+| `FStateTreeExecutionContext::SetLinkedStateTreeOverrides` | `StateTreeInstanceData::SetLinkedOverrides` |
+| `GetLinkedStateTreeOverrideForTag` | 두지 않는다(안에서만 찾는다). 밖에서 쓰는 곳이 생기면 연다 |
+| `FCompactStateTreeState::bCanOverrideLinkedAssetAtRuntime` | `StateTreeCompactState::canOverrideLinkedAsset` |
+| `FStateTreeReference::SyncParameters` | 처음 부를 때 만드는 매개변수(아래) |
+| `FStateTreeExecutionExtension::OnLinkedStateTreeOverridesSet` | 두지 않는다. 표를 넣은 쪽이 이미 안다 |
+
+**표**
+
+- `SetLinkedOverrides`는 표 전체를 사본으로 바꾼다. 묶음에서 `parameterOverrides`가 가리킨 값만 남긴다. 실패하면 앞의 표가 남는다. `Initialize`와 `Reset`이 비우고 Stop은 그대로 둔다. 실행 중에 바꾸면 다음에 새로 들어가는 연결 상태부터 쓴다. 유지되는 상태는 부르던 에셋을 계속 쓴다.
+- 상태 태그가 항목의 태그와 같거나 그 하위면 맞는다. 목록에서 처음 맞는 항목을 쓴다. 태그가 빈 상태와 태그가 빈 항목은 맞지 않는다. 판정에는 태그 사전이 든다. 표가 비어 있지 않고 상태에 태그가 있는데 사전이 없으면 Error `State Tree ({Asset}) needs a tag dictionary to match linked asset overrides ({Code})` 뒤 이 상태는 실패다.
+- 에셋이 빈 항목에 맞으면 그 상태는 선택에 실패한다(UE와 같다 — 상태를 끄는 데 쓸 수 있다).
+- 에셋의 template은 `AddLinkedTemplate`로 넣은 것을 쓴다. 스키마·문맥 data·재귀·frame 수의 검사와 문구는 10.10절 선택 2와 같다(SRD91).
+
+**매개변수**
+
+- 바꾼 에셋의 전역 매개변수는 그 template의 기본값에 항목의 `parameterOverrides`를 얹은 것이다. 상태의 `parameters`와 `parameterOverrides`는 쓰지 않는다.
+- 규칙은 SRD84와 같다. 부를 에셋에 없거나 형식이 맞지 않는 id는 Warning `State Tree ({Asset}) override for tag '{Tag}': parameter {Id} does not match linked asset '{Target}'. The default value is used`, 묶음에 서술이 없는 id는 Warning `… parameter {Id} is not in the given parameters`, ref를 담은 struct는 Warning `… parameter {Id} holds a property reference and can't be overridden`다. ref 멤버는 조용히 건너뛴다.
+- 서술이 없는 id와 ref를 담은 struct는 표를 넣을 때 알린다. 나머지는 그 template으로 처음 부를 때 알린다. 값도 그때 한 번 만들어 표에 두고 부를 때마다 사본을 쓴다. template을 바꿔 넣으면 다시 만든다.
+- 필요한 event의 후보마다 다시 고르는 동안 노드가 표를 바꿀 수 있다. 상태의 매개변수는 그대로 두고 바꾼 값은 임시 자리를 하나 더 넣으므로, 실패한 후보를 되돌리면 다음 후보가 원래 값을 본다.
+
+**바꿀 수 없는 상태**
+
+- 상태의 매개변수에 binding이 있으면(대상이든 소스든) 바꿀 수 없다. binding은 원래 에셋의 배치로 컴파일되어 있다(UE `:7142`). 컴파일이 `canOverrideLinkedAsset`을 끈다.
+- 표에 맞는 항목이 있는데 바꿀 수 없으면 Warning `State Tree ({Asset}) state '{State}' can't be overridden: its parameters have bindings` 뒤 원래 에셋을 부른다. 표의 항목마다 한 번 알린다(UE는 조용하다 — SRD92).
+- 에셋이 비어 있고 태그는 있지만 매개변수에 binding이 있으면 채울 길이 없다. 컴파일이 Warning `State Tree ({Asset}) state ({State}) has no linked asset and can't be overridden because its parameters have bindings, it can never be entered`를 낸다.
+
+**전역 매개변수의 ref**
+
+- 8.7절은 전역 매개변수에 든 `StateTreeParameterRef`를 소스로 쓰지 못하게 했다. 이제 상태 매개변수처럼 간접 참조로 받는다. 연결 상태가 그 매개변수 ref를 묶으면 부른 에셋의 노드가 부르는 쪽의 자리를 읽고 쓴다.
+- 참조 번호는 번호를 쓴 template의 것이다. 부른 tree의 전역 매개변수에서 읽은 번호는 부른 상태가 속한 tree의 것이므로, 이어 갈 때 tree를 그쪽으로 바꾼다. 순환 상한은 도는 모든 tree의 참조 표 줄 수의 합이다.
+- 첫 tree의 전역 매개변수에는 채울 부모가 없다. 거기 든 ref는 늘 `NotReady`다. 바꾼 에셋의 매개변수도 같다(묶는 상태는 바꿀 수 없다).
+- 전역 노드는 고르는 동안 시작하고, 선택이 밀려나면 그 자리에서 멈춘다. 멈추는 동안의 ref는 밀려난 선택의 임시 자리에 닿는다(UE `CurrentlyProcessedTemporaryStorage`). 같은 상태가 활성으로 유지되고 있어도 그 값은 바뀌지 않는다. TryFollowTransitions가 이어 가며 버린 tree는 예외로, 버린 선택이 남지 않아 활성 자리를 본다.
+- ref를 담은 struct(노드의 `StateTreePropertyRef`를 담은 것도)를 전역 매개변수에서 통째로 복사하면 번호가 다른 template의 것으로 읽힌다. 그런 binding은 Error `State Tree ({Asset}) {Owner}: global parameter {Source} holds a property reference and can't be copied`다(SRD93).
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| SRD91 | 표를 넣을 때는 에셋을 검사하지 않고 부를 때 검사한다 | UE는 넣을 때 검사하고 하나라도 어긋나면 표를 비운다. Rocks는 template을 따로 넣으므로 순서를 강제하게 되고, 부를 때의 검사가 같은 것을 다시 본다. 오류는 그 상태의 실패로 드러난다 |
+| SRD92 | 바꿀 수 없는 상태에 맞는 항목이 있으면 Warning을 낸다 | 조용히 원래 에셋이 돌면 까닭을 찾기 어렵다 |
+| SRD93 | 전역 매개변수의 ref를 담은 struct는 통째로 복사하지 못한다 | ref 값에 tree를 더하면 저장하지 않는 칸이 늘고 모든 복사가 고쳐야 한다. 멤버를 하나씩 묶으면 된다 |
+
+**시험**
+
+- 바꾸기(`StateTreeLinkedOverride_*`): 빈 에셋을 채움, 있는 에셋을 바꿈, 하위 태그와 목록 순서, 사전 없음, 빈 항목, template 없음, 스키마 어긋남, 재귀, 매개변수(기본값·override·맞지 않는 id·부를 에셋에 없는 id·ref를 담은 struct), template을 바꿔 넣은 뒤, 유지 중 표 바꾸기, event 후보 사이에 표 비우기, 상태가 준 매개변수를 쓰지 않음, binding이 있는 상태, 할당 실패마다.
+- ref(`StateTreeLinkedAssetReference_*`): 부른 에셋의 노드가 부르는 쪽 노드 출력·상태 매개변수를 읽고 씀, 세 겹의 연쇄, 부른 에셋 안의 Linked까지 넘김, 전역 task가 고르는 동안 읽음(부모가 활성일 때와 아닐 때), 밀려난 선택의 tree가 멈출 때, 첫 tree와 바꾼 에셋에서 `NotReady`, struct 안의 ref, struct 복사 Error.
+

@@ -48,12 +48,21 @@ bool StateTreeExecutionCore::PrepareSelectedParameters(
                StateTreeCopyBatchResult::Failed;
 }
 
+StateTreeInstanceValue* StateTreeExecutionCore::FindSelectedParameters(uint32 stateId) noexcept {
+    for (usize index = selectedParameters_.Size(); index != 0; --index) {
+        StateTreeSelectedParameters& entry = selectedParameters_[index - 1];
+        if (entry.stateId == stateId) {
+            return entry.value.IsEmpty() ? nullptr : &entry.value;
+        }
+    }
+
+    return nullptr;
+}
+
 PropertyBag*
 StateTreeExecutionCore::SelectedParameters(const StateTreeActiveState& selected) noexcept {
-    for (StateTreeSelectedParameters& entry : selectedParameters_) {
-        if (entry.stateId == selected.id && !entry.value.IsEmpty()) {
-            return &static_cast<StateTreeCompactParameters*>(entry.value.Data())->parameters;
-        }
+    if (StateTreeInstanceValue* const value = FindSelectedParameters(selected.id)) {
+        return &static_cast<StateTreeCompactParameters*>(value->Data())->parameters;
     }
 
     return state_.activeStates.Contains(selected.id) ? ActiveParameters(selected.state) : nullptr;

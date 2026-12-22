@@ -91,6 +91,30 @@ bool StateTreeBindingCompiler::IsParameterReference(const ValueLocation& locatio
            location.TargetType() == GeneratedType<StateTreeParameterRef>::Id();
 }
 
+Result<bool> StateTreeBindingCompiler::HoldsReference(const Side& side) noexcept {
+    using Held = Result<bool>;
+    constexpr auto isReference = [](const ValueType& type) noexcept {
+        return type.kind == ValueKind::Struct &&
+               (type.type == GeneratedType<StateTreeParameterRef>::Id() ||
+                type.type == GeneratedType<StateTreePropertyRef>::Id());
+    };
+    const ValueLocation& location = side.location;
+    if (location.IsWholeValue()) {
+        return HoldsType(types_, allocator_, side.root.Schema(), isReference);
+    }
+
+    const ValueType type = ValueKindIsContainer(location.Kind())
+                               ? ValueType{location.ElementKind(), location.ElementTargetType()}
+                               : ValueType{location.Kind(), location.TargetType()};
+    if (type.kind != ValueKind::Struct || isReference(type)) {
+        return Held::Success(isReference(type));
+    }
+
+    auto lease = types_.AcquireValueType(type.type, TypeKind::Struct);
+    return lease ? HoldsType(types_, allocator_, lease.Value().Schema(), isReference)
+                 : Held::Failure(lease.Error());
+}
+
 bool StateTreeBindingCompiler::IsReferenceField(const FieldSchema& field) noexcept {
     return field.value.kind == ValueKind::Struct &&
            field.value.type == GeneratedType<StateTreePropertyRef>::Id();
@@ -126,8 +150,7 @@ StateTreeBindingCompiler::ReferenceIn(const Side& side, const void* value) noexc
 }
 
 // 매개변수의 ref는 형식을 저장하는 StateTreeParameterRef이고, 노드의 ref는 StateTreePropertyRef다.
-// 전역 매개변수의 ref는 채울 부모가 없고(연결 에셋 — SR4d), event payload의 ref는 가리킬 노드가
-// 없다.
+// event payload의 ref는 가리킬 노드가 없다.
 bool StateTreeBindingCompiler::CheckReferencePlaces(const Side& target, const Side& source,
                                                     const Source& info) noexcept {
     const bool sourceIsReference = !source.object && IsReference(source.location);
@@ -145,7 +168,8 @@ bool StateTreeBindingCompiler::CheckReferencePlaces(const Side& target, const Si
 
     const bool usableSource =
         !sourceIsReference || info.kind == SourceKind::Node ||
-        (info.kind == SourceKind::StateParameters && IsParameterReference(source.location));
+        ((info.kind == SourceKind::StateParameters || info.kind == SourceKind::GlobalParameters) &&
+         IsParameterReference(source.location));
     if (!usableSource || (target_.IsParameters() && !IsParameterReference(target.location))) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) {Owner}: property reference in parameters or an event "
