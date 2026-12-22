@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Rocks.Build.Cli;
 using Rocks.Build.Descriptors;
+using Rocks.Build.Rules;
 using Rocks.Tooling.Common;
 
 namespace Rocks.Build.IntegrationTests;
@@ -666,25 +667,28 @@ internal static class GameProjectTests
         }
 
         EditorVariant(root, Stage);
+        ServerVariant(root, Stage);
     }
 
     // SDK Editor 변형(Docs/Design/RocksStrata 30.4절 1): 변형 목록 파싱, Editor 빌드 명령줄, 빌드 출력 모양의 구성 디렉터리 배치, 한 벌 파일을 변형마다
     // 따로 비교(Release에는 Editor 변형이 없다).
     private static void EditorVariant(string root, Func<string, (string Path, string Text)[], string> stage)
     {
-        Require(!SdkExportCommand.ParseVariants("Game") && SdkExportCommand.ParseVariants("Game+Editor") &&
-            SdkExportCommand.ParseVariants("Editor;Game"), "variant list parsing");
-        foreach (string bad in new[] { "Editor", "game", "Game+Game", "", "Game,", "Game+Server" })
+        Require(SdkExportCommand.ParseVariants("Game").SequenceEqual([SdkVariant.Game]) &&
+            SdkExportCommand.ParseVariants("Editor;Game").SequenceEqual([SdkVariant.Game, SdkVariant.Editor]) &&
+            SdkExportCommand.ParseVariants("Server, Game").SequenceEqual([SdkVariant.Game, SdkVariant.Server]) &&
+            SdkExportCommand.ParseVariants("Game+Editor+Server").Count == 3, "variant list parsing");
+        foreach (string bad in new[] { "Editor", "Server", "Editor+Server", "game", "Game+Game", "Game+Server+Server", "", "Game,", "Game+Client", "Game+2" })
         {
             Error(() => SdkExportCommand.ParseVariants(bad));
         }
 
         Require(SdkExportCommand.EditorConfigurations.SequenceEqual([NativeConfiguration.Debug, NativeConfiguration.Development]),
             "the Editor variant is exported for Debug and Development (no shipping editor)");
-        string[] arguments = SdkExportCommand.EditorBuildArguments(new(StringComparer.Ordinal)
+        string[] arguments = SdkExportCommand.VariantBuildArguments(new(StringComparer.Ordinal)
         {
             ["root"] = "R", ["target"] = "Engine", ["destination"] = "D", ["register"] = "on", ["variants"] = "Game+Editor", ["jobs"] = "4",
-            ["output"] = "out/x"
+            ["editor-target"] = "RocksStrata", ["server-target"] = "EngineServer", ["output"] = "out/x"
         }, "RocksStrata", NativeConfiguration.Development);
         Require(arguments.SequenceEqual(["build", "--root", "R", "--jobs", "4", "--target", "RocksStrata", "--configuration", "Development", "--output",
             "out/x-rocksstrata"]), "Editor variant build arguments: " + string.Join(" ", arguments));
@@ -743,7 +747,7 @@ internal static class GameProjectTests
         assembly.Merge(NativeConfiguration.Debug, stage("editor-game-debug", [("Headers/M/0/M.h", "header"), ("Libraries/M.lib", "debug")]));
         string[] editor = assembly.Merge(NativeConfiguration.Debug, stage("editor-debug", [("Editor/Headers/M/0/M.h", "editor header"),
             ("Editor/bin/RocksStrata.exe", "exe"), ("Editor/lib/M.lib", "import"), ("Editor/Plugins/P/Binaries/Win64/P.dll", "plugin"),
-            ("Editor/Metadata/M/M.rocksmeta.json", "meta"), ("Engine/Config/Engine.json", "config")]), editorVariant: true);
+            ("Editor/Metadata/M/M.rocksmeta.json", "meta"), ("Engine/Config/Engine.json", "config")]), SdkVariant.Editor);
         Require(editor.SequenceEqual(["Configurations/Debug/Editor/Metadata/M/M.rocksmeta.json",
             "Configurations/Debug/Editor/Plugins/P/Binaries/Win64/P.dll", "Configurations/Debug/Editor/bin/RocksStrata.exe",
             "Configurations/Debug/Editor/lib/M.lib"]), "Editor variant output goes under Configurations/Debug/Editor: " + string.Join(", ", editor));
@@ -752,7 +756,7 @@ internal static class GameProjectTests
         assembly.RequireSameSharedFiles();
         assembly.Merge(NativeConfiguration.Development, stage("editor-game-development", [("Headers/M/0/M.h", "header"),
             ("Libraries/M.lib", "development")]));
-        assembly.Merge(NativeConfiguration.Development, stage("editor-development", [("Editor/bin/RocksStrata.exe", "exe")]), editorVariant: true);
+        assembly.Merge(NativeConfiguration.Development, stage("editor-development", [("Editor/bin/RocksStrata.exe", "exe")]), SdkVariant.Editor);
         try
         {
             assembly.RequireSameSharedFiles();
@@ -762,6 +766,42 @@ internal static class GameProjectTests
             StringComparison.Ordinal))
         {
         }
+    }
+
+    // SDK Server 변형(Docs/Design/BuildTargets 3.7절 BS7b): Server/ 아래는 모두 구성 디렉터리로 가고, 공개 헤더는 Game 변형과 한 벌이라 다르면
+    // 오류다. 한 벌 파일은 Server 변형을 실은 구성끼리만 비교한다. IDE 계획은 변형이 있는 구성에서만 Server 타깃을 계획한다.
+    private static void ServerVariant(string root, Func<string, (string Path, string Text)[], string> stage)
+    {
+        using var assembly = new SdkAssembly(Path.Combine(root, "ServerSdk"));
+        assembly.Merge(NativeConfiguration.Debug, stage("server-game-debug", [("Headers/M/0/M.h", "header"), ("Libraries/M.lib", "game"),
+            ("Tools/Tool.dll", "tool")]));
+        string[] files = assembly.Merge(NativeConfiguration.Debug, stage("server-debug", [("Headers/M/0/M.h", "header"), ("Server/Libraries/M.lib", "server"),
+            ("Server/Metadata/M/M.rocksmeta.json", "meta"), ("Server/Sparks/Schema/M.sparkbind.json", "schema")]), SdkVariant.Server);
+        Require(files.SequenceEqual(["Configurations/Debug/Server/Libraries/M.lib", "Configurations/Debug/Server/Metadata/M/M.rocksmeta.json",
+            "Configurations/Debug/Server/Sparks/Schema/M.sparkbind.json"]), "Server variant files go under Configurations/Debug/Server: " + string.Join(", ", files));
+        // Release에 Server 변형이 없어도, Server 변형이 Tools/를 싣지 않아도 실패하지 않는다.
+        assembly.Merge(NativeConfiguration.Release, stage("server-game-release", [("Headers/M/0/M.h", "header"), ("Libraries/M.lib", "release"),
+            ("Tools/Tool.dll", "tool")]));
+        assembly.RequireSameSharedFiles();
+        string message = Failure(() => assembly.Merge(NativeConfiguration.Release, stage("server-release", [("Headers/M/0/M.h", "server header")]),
+            SdkVariant.Server));
+        Require(message.Contains("SDK file Headers/M/0/M.h differs between the Debug and Release Server builds", StringComparison.Ordinal),
+            "a Server variant header that differs from the Game variant fails the export: " + message);
+
+        var without = new SdkConfiguration([], [], null, null);
+        var with = without with { Server = new SdkServerVariant("EngineServer", []) };
+        var target = new ServerProbe();
+        Require(!GamePlanning.Builds(target, NativeConfiguration.Release, without) && GamePlanning.Builds(target, NativeConfiguration.Release, with),
+            "a Server target is planned only for configurations with the Server variant");
+    }
+
+    private sealed class ServerProbe : TargetRules
+    {
+        public override string Name => "ProbeServer";
+
+        public override TargetType Type => TargetType.Server;
+
+        public override IReadOnlyList<string> Modules => ["Probe"];
     }
 
     // 셸 메뉴 등록(Docs/Design/ProjectFiles.ko.md 12절, PJ8): 임시 하위 키를 Classes·선택기 키로 주어 실제 HKCU Classes에는 쓰지 않는다.

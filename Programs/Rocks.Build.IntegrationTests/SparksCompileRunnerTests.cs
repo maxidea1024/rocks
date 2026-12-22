@@ -135,8 +135,9 @@ internal static class SparksCompileRunnerTests
             Require(SparksCompileRunner.IssuesIds(configuration) == (configuration != NativeConfiguration.Release), $"{configuration} issue rule");
         }
 
-        Require(SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, false) == Path.Combine("S", "Configurations", "Debug", "Sparks", "Schema") &&
-            SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, true) == Path.Combine("S", "Configurations", "Debug", "Editor", "Sparks", "Schema"),
+        Require(SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, SdkVariant.Game) == Path.Combine("S", "Configurations", "Debug", "Sparks", "Schema") &&
+            SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, SdkVariant.Editor) == Path.Combine("S", "Configurations", "Debug", "Editor", "Sparks", "Schema") &&
+            SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, SdkVariant.Server) == Path.Combine("S", "Configurations", "Debug", "Server", "Sparks", "Schema"),
             "SDK schema folders follow the variant layout");
         Require(SparksCompileRunner.StepLine("0 errors in 2 modules\r\nwrote 1 of 2 modules\r\nprogram changed\r\n", 12, 3) ==
             "Sparks: wrote 1 of 2 modules, program changed, 12 ms (package discovery 3 ms)", "step line");

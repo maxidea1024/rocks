@@ -7,9 +7,9 @@ namespace Rocks.Build.Cli;
 
 /// <summary>
 /// 게임 타깃 하나의 계획 입력이다. Metadata는 메타 배치를 거친 모듈, Targets는 빌드 근이다. Editor는 게임 Editor 타깃이면 확장 빌드 바탕
-/// (Docs/Design/RocksStrata 30.4절 4)이고 그 밖에는 null이다.
+/// (Docs/Design/RocksStrata 30.4절 4)이고 그 밖에는 null이다. Variant는 타깃이 링크하는 SDK 변형이다.
 /// </summary>
-internal sealed record GameLayout(DescriptorModuleSet ModuleSet, MetadataPlan Metadata, string[] Targets, GameEditorLink? Editor);
+internal sealed record GameLayout(DescriptorModuleSet ModuleSet, MetadataPlan Metadata, string[] Targets, GameEditorLink? Editor, SdkVariant Variant);
 
 /// <summary>
 /// 게임 Editor 타깃이 SDK Editor 변형에 모듈을 더하는 Modular 확장 빌드의 값이다. HostTarget은 SDK Editor 변형 타깃 이름(<c>RocksStrata</c> —
@@ -86,16 +86,22 @@ internal static class GamePlanning
     private const string EditorTargetSuffix = "Editor";
 
     /// <summary>
-    /// 타깃을 이 SDK 구성으로 빌드할 수 있는가다(IDE 계획이 구성을 거른다). 링크 방식이 그 구성을 지원해야 하고, Editor 타깃이면 그 구성에
-    /// SDK Editor 변형이 있어야 한다.
+    /// 타깃을 이 SDK 구성으로 빌드할 수 있는가다(IDE 계획이 구성을 거른다). 링크 방식이 그 구성을 지원해야 하고, Editor·Server 타깃이면 그 구성에
+    /// 그 SDK 변형이 있어야 한다.
     /// </summary>
     public static bool Builds(TargetRules target, NativeConfiguration configuration, SdkConfiguration sdkConfiguration) =>
-        LinkTypes.SupportsConfiguration(target.LinkType, configuration) && (target.Type != TargetType.Editor || sdkConfiguration.Editor is not null);
+        LinkTypes.SupportsConfiguration(target.LinkType, configuration) && target.Type switch
+        {
+            TargetType.Editor => sdkConfiguration.Editor is not null,
+            TargetType.Server => sdkConfiguration.Server is not null,
+            _ => true
+        };
 
     /// <summary>
     /// 규칙 모듈을 기술자와 대조하고(켜지지 않은 플러그인·Editor·플랫폼 미지원 모듈 제외) SDK 모듈과 합친 뒤 메타데이터를 배치한다. SDK 모듈은
     /// 타깃 종류로 고른다: Editor 타깃은 그 구성의 SDK Editor 변형 모듈(미리 빌드한 공유 라이브러리 — Modular 확장 빌드, Docs/Design/RocksStrata
-    /// 30.4절 4), 그 밖은 Game 모듈이다. createDirectories가 false면 생성 include 디렉터리를 만들지 않는다(IDE 계획).
+    /// 30.4절 4), Server 타깃은 Server 변형 모듈(클라이언트 코드를 뺀 정적 라이브러리 — Docs/Design/BuildTargets 3.7절), 그 밖은 Game
+    /// 모듈이다. createDirectories가 false면 생성 include 디렉터리를 만들지 않는다(IDE 계획).
     /// </summary>
     public static GameLayout Layout(LoadedRules rules, ProjectDescriptor descriptor, IReadOnlyList<PluginDescriptor> availablePlugins, BuildContext context,
         NativeToolchain toolchain, NativeConfiguration configuration, string sdk, SdkConfiguration sdkConfiguration, bool createDirectories)
@@ -103,16 +109,23 @@ internal static class GamePlanning
         bool editor = rules.Target.Type == TargetType.Editor;
         IReadOnlyList<SdkModule> sdkModules = sdkConfiguration.Modules;
         GameEditorLink? editorLink = null;
+        SdkVariant variant = SdkVariant.Game;
         if (editor)
         {
             editorLink = EditorLink(rules.Target, descriptor, context.Platform, configuration, sdkConfiguration);
             sdkModules = sdkConfiguration.Editor!.Modules;
+            variant = SdkVariant.Editor;
+        }
+        else if (rules.Target.Type == TargetType.Server)
+        {
+            sdkModules = ServerModules(rules.Target, configuration, sdkConfiguration);
+            variant = SdkVariant.Server;
         }
         else if (!rules.Target.Kind.Defines.SequenceEqual(new TargetKind(TargetType.Game).Defines))
         {
-            // SDK는 Game 매크로 조합과 Editor 변형만 싣는다(Docs/Design/BuildTargets 3.2절 BD5·BS2a). 다른 조합의 타깃은 그 조합의 SDK 변형이 없다.
-            throw new ArgumentException($"Target {rules.Target.Name}: the installed SDK holds the Game macro combination and the Editor variant; a " +
-                $"{rules.Target.Type} target with CompileWithEditor or WithEditorData needs an SDK variant that is not shipped.");
+            // 나머지 조합(Client, CompileWithEditor·WithEditorData를 켠 Program)은 그 조합의 SDK 변형이 없다(Docs/Design/BuildTargets 3.2절 BD5·BS2a).
+            throw new ArgumentException($"Target {rules.Target.Name}: the installed SDK holds the Game macro combination and the Editor and Server " +
+                $"variants; this {rules.Target.Type} target needs an SDK variant that is not shipped.");
         }
 
         // SDK 엔진 라이브러리는 구성 기본 로그 하한으로 미리 빌드됐다. 게임 타깃만 다른 값을 쓰면 Log.h inline 본문이 갈려 ODR 위반이다.
@@ -183,7 +196,19 @@ internal static class GamePlanning
         var projectNames = rules.Modules.Select(module => module.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         ModuleTypeRules.ValidateDependencies([.. modules.Where(module => !projectNames.Contains(module.Name)), .. moduleSet.WithDescriptorTypes(rules.Modules)]);
         ModuleTypeRules.ValidateReach(rules.Target.Kind, configuration, modules, targets);
-        return new(moduleSet, MetadataLayout.Apply(context, modules, targets, createDirectories), targets, editorLink);
+        return new(moduleSet, MetadataLayout.Apply(context, modules, targets, createDirectories), targets, editorLink, variant);
+    }
+
+    // 게임 Server 타깃이 링크할 SDK 모듈이다(Docs/Design/BuildTargets 3.7절 BS7b). 그 구성에 Server 변형이 있어야 하고 링크 방식은 변형과 같은
+    // Monolithic이다.
+    private static SdkModule[] ServerModules(TargetRules target, NativeConfiguration configuration, SdkConfiguration sdkConfiguration)
+    {
+        SdkServerVariant variant = sdkConfiguration.Server ?? throw new ArgumentException($"Target {target.Name}: the installed SDK has no Server " +
+            $"variant for the {configuration} configuration; export it with 'sdk --variants Game+Server'.");
+        return target.LinkType == NativeLinkType.Monolithic
+            ? variant.Modules
+            : throw new ArgumentException($"Target {target.Name}: a Server target links Monolithic against the SDK Server variant; remove the LinkType " +
+                "override.");
     }
 
     // 게임 Editor 타깃의 확장 바탕이다(Docs/Design/RocksStrata 30.4절 4). 이름은 <프로젝트>Editor, 그 구성에 SDK Editor 변형이 있어야 하고,

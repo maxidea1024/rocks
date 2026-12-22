@@ -25,8 +25,9 @@ internal static class DescriptorTests
         {
             ProjectDescriptor template = DescriptorReader.ReadProject(
                 Path.Combine(repository, "Templates", "Game", "Foundation", "FoundationTemplate.rocksproject"));
-            Check(template.Modules.Select(module => module.Name).SequenceEqual(["FoundationTemplate", "FoundationTemplateLaunch"]),
-                "template project must declare the FoundationTemplate game module and the FoundationTemplateLaunch executable module");
+            Check(template.Modules.Select(module => module.Name).SequenceEqual(["FoundationTemplate", "FoundationTemplateLaunch", "FoundationTemplateServerLaunch"]) &&
+                template.Modules[2].Type == ModuleType.ServerOnly,
+                "template project must declare the FoundationTemplate game module and the Game and Server executable modules");
         }
     }
 
