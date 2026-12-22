@@ -6,8 +6,10 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <IgnisCore/Backend/BakeResultFile.h>
+#include <IgnisCore/Backend/BakeShadowUnitFile.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
 #include <IgnisCore/Backend/BakeUnitFileField.h>
+#include <IgnisCore/Estimate/BakeSampleCounts.h>
 #include <IgnisCore/Worker/BakeDiagnosticFile.h>
 #include <IgnisCore/Worker/BakeWorkerFailure.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
@@ -151,6 +153,84 @@ TEST(RunBake_AllocationSpansBatches) {
     // 여백 말고는 모두 표본이 있다.
     CHECK(result.Value().allocations[SmallPlates].finishedSamples >=
           uint64{LargeResolution - 2} * (LargeResolution - 2));
+}
+
+// 그림자 단위도 이어 굽고, 스레드 수와 관계없이 byte가 같고, 손상되면 그 단위만 다시 계산한다. 큰
+// 판의 그림자는 한 변이 64 texel을 넘고 거의 압축되지 않는다.
+TEST(RunBake_ShadowUnitsResume) {
+    constexpr uint32 SmallPlates = 3;
+    constexpr uint32 LargeResolution = 130;
+    constexpr uint32 LightmapUnits = SmallPlates + 9;
+    constexpr uint32 LargeShadow = LightmapUnits + SmallPlates;
+    constexpr uint32 Units = LargeShadow + 1;
+    static_assert(LightmapUnits <= FirstBatchUnits);
+    SystemAllocator allocator;
+    BakeFileTestScene scene(SmallPlates, 1, allocator);
+    scene.AddPlate(Vec3(0.0f, 10.0f, -30.0f), 25.0f, LargeResolution, false);
+    scene.AddBlocker(10.0f);
+    scene.UseStationaryPanel();
+    REQUIRE(scene.IsReady());
+    BakeRunFolder once(allocator);
+    BakeRunFolder resumed(allocator);
+    REQUIRE(once.WriteScene(scene.Scene()));
+    REQUIRE(resumed.WriteScene(scene.Scene()));
+    REQUIRE(RunBake(DescOf(once), allocator) == BakeWorkerExit::Success);
+
+    // 라이트맵 단위를 한 묶음으로 끝낸 뒤 그림자 단위 하나를 쓰고 멈춘다.
+    BakeRunDesc desc = DescOf(resumed);
+    desc.threads = 1;
+    desc.hooks.cancelAfterUnits = LightmapUnits + 1;
+    CHECK(RunBake(desc, allocator) == BakeWorkerExit::Cancelled);
+    CHECK(resumed.UnitFileCount() == LightmapUnits + 1);
+    desc.hooks = {};
+    REQUIRE(RunBake(desc, allocator) == BakeWorkerExit::Success);
+    CHECK(BakeRunFolder::SameResults(once, resumed, Units));
+
+    // 모두 있으면 다시 계산하지 않는다.
+    desc.hooks.cancelAfterUnits = 1;
+    CHECK(RunBake(desc, allocator) == BakeWorkerExit::Success);
+    CHECK(DiagnosticsOf(resumed, allocator).IsEmpty());
+
+    Array<uint8> bytes(allocator);
+    REQUIRE(once.Read("units/0000000f.rigu", bytes));
+    static_assert(LargeShadow == 0xf);
+    // texel마다 1 byte보다 크면 거의 압축되지 않은 것이다.
+    CHECK(bytes.Size() > usize{LargeResolution} * LargeResolution);
+    auto file = ReadBakeShadowUnitFile(bytes.View(), 1, allocator);
+    REQUIRE(file);
+    CHECK(file.Value().header.targetSamples == BakeShadowSamples(scene.Scene().settings));
+    REQUIRE(file.Value().data.lights.Size() == 1);
+    CHECK(file.Value().data.lights[0].state == BakeShadowState::AreaShadow);
+    uint32 partial = 0;
+    for (const float value : file.Value().data.channels[0]) {
+        partial += value > 0.0f && value < 1.0f ? 1 : 0;
+    }
+
+    CHECK(partial > LargeResolution);
+
+    // 그림자 단위는 표본 수에 더하지 않는다.
+    Array<uint8> resultBytes(allocator);
+    REQUIRE(once.Read(BakeResultFileName, resultBytes));
+    auto result = ReadBakeResultFile(resultBytes.View(), allocator);
+    REQUIRE(result);
+    CHECK(result.Value().unitCount == Units);
+    Array<uint8> lightmapBytes(allocator);
+    REQUIRE(once.Read("units/00000000.rigu", lightmapBytes));
+    auto lightmap = ReadBakeUnitFile(lightmapBytes.View(), allocator);
+    REQUIRE(lightmap);
+    CHECK(lightmap.Value().totals == result.Value().allocations[0]);
+
+    bytes[bytes.Size() - 1] ^= 1;
+    REQUIRE(resumed.WriteOut("units/0000000f.rigu", bytes.View()));
+    desc.hooks = {};
+    desc.threads = Threads;
+    REQUIRE(RunBake(desc, allocator) == BakeWorkerExit::Success);
+    CHECK(BakeRunFolder::SameResults(once, resumed, Units));
+    const Array<BakeRunDiagnostic> found = DiagnosticsOf(resumed, allocator);
+    REQUIRE(found.Size() == 1);
+    CHECK(found[0].code == IgnisDiagnosticCode::ResumeNotPossible);
+    CHECK(found[0].detail == static_cast<uint64>(BakeUnitFileField::Content));
+    CHECK(found[0].values[0] == 1);
 }
 
 TEST(RunBake_ResultMatchesUnitFiles) {

@@ -1,8 +1,12 @@
 // Cornell box를 추출부터 굽기까지 돌리는 시험(Docs/Design/Ignis 13.3·13.5·14.10.13절): 광원
-// 이동성에 따른 항 분리, 누적 값의 참조 해시, Mitsuba 3로 구한 조도와의 대조.
+// 이동성에 따른 항 분리, 누적 값의 참조 해시, Mitsuba 3로 구한 조도와의 대조, Stationary 광원의
+// 정적 그림자.
 #include "CornellBoxBake.h"
 
+#include "../../IgnisCore/Tests/BakeBruteForceQuery.h"
+
 #include <Base/Compiler.h>
+#include <IgnisCore/Estimate/BakeLightCenter.h>
 
 namespace rocks::cornell_box_bake_tests_file {
 
@@ -97,6 +101,81 @@ TEST(CornellBoxBake_SplitsTermsByLightMobility) {
 
     CHECK(directTexels > 0);
     CHECK(gatheredTexels > directTexels);
+    // 정적 그림자는 Stationary에만 있다.
+    CHECK(fixedLight.Shadows().IsEmpty());
+    CHECK(movableLight.Shadows().IsEmpty());
+    CHECK(!stationaryLight.Shadows().IsEmpty());
+}
+
+// Stationary rect 광원의 거리장이다. texel의 점이 모두 광원을 보면 0.5 이상, 모두 못 보면 0.5
+// 이하다.
+TEST(CornellBoxBake_StationaryLightHasShadows) {
+    CornellBoxBake bake;
+    REQUIRE(bake.Prepare({.lightMobility = ComponentMobility::Stationary}));
+    REQUIRE(bake.RunInWorker());
+    const BakeScene& scene = bake.Scene();
+    REQUIRE(scene.lights.Size() == 1);
+    REQUIRE(scene.shadowChannels.Size() == 1);
+    CHECK(scene.shadowChannels[0] == 0);
+    for (const ignis::BakeShadowUnitFile& file : bake.Shadows()) {
+        REQUIRE(file.data.lights.Size() == 1);
+        CHECK(file.data.lights[0].channel == 0);
+        CHECK((file.data.lights[0].state == ignis::BakeShadowState::DistanceField ||
+               file.data.lights[0].state == ignis::BakeShadowState::Irrelevant));
+    }
+
+    SystemAllocator allocator;
+    auto trace = ignis::BakeTraceScene::TryMake(scene, allocator);
+    REQUIRE(trace);
+    const ignis::test::BakeBruteForceQuery query(trace.Value());
+    ignis::BakeLightEmitter emitter;
+    ignis::RunDeterministicBody(
+        [&]() noexcept { emitter = ignis::MakeBakeLightEmitter(scene.lights[0]); });
+    const auto isVisible = [&](const BakeTexelPoint& point) noexcept {
+        constexpr float Lift = 0.05f;
+        const Vec3 origin = point.position + point.geometricNormal * Lift;
+        const Vec3 toLight(
+            ignis::BakeLightCenter(emitter, point.position, point.geometricNormal).value -
+            Vec3d(origin));
+        ignis::BakeRay ray;
+        ray.origin = origin;
+        ray.maxDistance = toLight.Length();
+        ray.direction = toLight * (1.0f / ray.maxDistance);
+        return query.TraceOccluder(ray) == ignis::BakeNoOccluder;
+    };
+    uint32 lit = 0;
+    uint32 shadowed = 0;
+    uint32 wrong = 0;
+    REQUIRE(bake.ForEachShadowTexel(0, [&](Span<const BakeTexelPoint> points,
+                                           float value) noexcept {
+        if (value == ignis::BakeShadowNotCovered) {
+            return;
+        }
+
+        usize visible = 0;
+        for (const BakeTexelPoint& point : points) {
+            visible += isVisible(point) ? 1 : 0;
+        }
+
+        lit += value == 1.0f ? 1 : 0;
+        shadowed += value < 0.5f ? 1 : 0;
+        wrong +=
+            (visible == points.Size() && value < 0.5f) || (visible == 0 && value > 0.5f) ? 1 : 0;
+    }));
+    printf("  shadow texels: %u lit, %u shadowed, %u wrong\n", lit, shadowed, wrong);
+    CHECK(lit > 100);
+    CHECK(shadowed > 100);
+    CHECK(wrong == 0);
+
+    char hash[ContentHash::HexBytes + 1];
+    bake.HashShadows().ToHex(hash);
+#if ROCKS_ARCH_X64
+    constexpr StringView Recorded = "";
+    CHECK(StringView(hash) == Recorded);
+    if (StringView(hash) != Recorded) {
+        printf("  hash %s\n", hash);
+    }
+#endif
 }
 
 // 편집 World에서 worker 프로세스까지 전 구간이다. 추정식이나 표본열을 고치면 값이 바뀌므로, 그때는

@@ -4,6 +4,7 @@
 #include <Core/FileError.h>
 #include <Core/FileRead.h>
 #include <Core/Text/StringBuilder.h>
+#include <IgnisCore/Backend/BakeShadowUnitFile.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
 #include <IgnisCore/Worker/BakeDiagnosticFile.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
@@ -11,10 +12,6 @@
 namespace rocks::ignis {
 
 namespace BakeUnitStore_cpp {
-
-// 단위 파일이 이보다 크면 손상된 것이다. 가장 큰 단위(64 × 64 texel, 두 반구)도 압축 전 2 MiB가
-// 안 된다. 통째로 읽으므로 상한을 넉넉히 두면 엉뚱한 큰 파일이 메모리 상한을 넘긴다.
-constexpr uint64 MaxUnitFileBytes = uint64{4} << 20;
 
 StringView FileNameOf(StringView path) noexcept {
     usize start = path.ByteCount();
@@ -37,6 +34,27 @@ ErrorCode WriteFile(platform::FileSystem& files, StringView directory, StringVie
 BakeUnitFileField FieldOf(ErrorCode error) noexcept {
     return error == ErrorCode::Unsupported ? BakeUnitFileField::FormatVersion
                                            : BakeUnitFileField::Content;
+}
+
+// 본문을 풀어 해시와 값을 검사하고 out에 해시와 표본 수를 적는다.
+ErrorCode ReadContent(const BakeUnitFileHeader& expected, uint32 lightCount,
+                      Span<const uint8> bytes, StoredBakeUnit& out, Allocator& scratch) noexcept {
+    if (expected.unit.kind == BakeWorkUnitKind::StaticShadow) {
+        auto file = ReadBakeShadowUnitFile(bytes, lightCount, scratch);
+        if (file) {
+            out.hash = file.Value().hash;
+        }
+
+        return file ? ErrorCode::None : file.Error();
+    }
+
+    auto file = ReadBakeUnitFile(bytes, scratch);
+    if (file) {
+        out.hash = file.Value().hash;
+        out.totals = file.Value().totals;
+    }
+
+    return file ? ErrorCode::None : file.Error();
 }
 
 } // namespace BakeUnitStore_cpp
@@ -126,8 +144,8 @@ ErrorCode BakeUnitStore::RemoveStale(uint32 unitCount, Allocator& scratch) noexc
     return ErrorCode::None;
 }
 
-ErrorCode BakeUnitStore::Load(const BakeUnitFileHeader& expected, StoredBakeUnit& out,
-                              Allocator& scratch) noexcept {
+ErrorCode BakeUnitStore::Load(const BakeUnitFileHeader& expected, uint32 lightCount,
+                              StoredBakeUnit& out, Allocator& scratch) noexcept {
     using namespace BakeUnitStore_cpp;
     auto name = BakeUnitFileName(expected.unit.index, scratch);
     if (!name) {
@@ -141,7 +159,10 @@ ErrorCode BakeUnitStore::Load(const BakeUnitFileHeader& expected, StoredBakeUnit
 
     Array<uint8> bytes(scratch);
     bool existed = false;
-    auto read = ReadWholeFile(files_, path.Value().View(), MaxUnitFileBytes, bytes, existed);
+    // 통째로 읽으므로 그 단위에서 나올 수 있는 크기까지만 읽는다. 엉뚱한 큰 파일이 메모리 상한을
+    // 넘기지 않게 한다.
+    auto read = ReadWholeFile(files_, path.Value().View(),
+                              MaxBakeUnitFileBytes(expected, lightCount), bytes, existed);
     if (!read && read.Error() == ErrorCode::OutOfMemory) {
         return ErrorCode::OutOfMemory;
     }
@@ -162,19 +183,13 @@ ErrorCode BakeUnitStore::Load(const BakeUnitFileHeader& expected, StoredBakeUnit
         return ErrorCode::None;
     }
 
-    auto file = ReadBakeUnitFile(bytes.View(), scratch);
-    if (!file && file.Error() == ErrorCode::OutOfMemory) {
+    const ErrorCode error = ReadContent(expected, lightCount, bytes.View(), out, scratch);
+    if (error == ErrorCode::OutOfMemory) {
         return ErrorCode::OutOfMemory;
     }
 
-    if (!file) {
-        out.mismatch = FieldOf(file.Error());
-        return ErrorCode::None;
-    }
-
-    out.isUsable = true;
-    out.hash = file.Value().hash;
-    out.totals = file.Value().totals;
+    out.isUsable = error == ErrorCode::None;
+    out.mismatch = out.isUsable ? BakeUnitFileField::None : FieldOf(error);
     return ErrorCode::None;
 }
 

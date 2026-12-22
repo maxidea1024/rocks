@@ -8,6 +8,7 @@
 #include <IgnisCore/Estimate/BakeLighting.h>
 #include <IgnisCore/Estimate/BakeOpenPoints.h>
 #include <IgnisCore/Estimate/BakePathEstimator.h>
+#include <IgnisCore/Estimate/DeterministicBody.h>
 #include <IgnisCpu/MakeCpuBackend.h>
 #include <Platform/FloatingPointEnvironment.h>
 #include <Platform/Memory.h>
@@ -273,6 +274,98 @@ TEST(CpuBackend_IgnoresCallerFloatingPointMode) {
     CHECK((after & ~platform::detail::StatusFlagBits()) ==
           (disturbed & ~platform::detail::StatusFlagBits()));
     CHECK(MatchesWhole(data.Value(), expected.Value()));
+}
+
+// 가림 거리와 묻힘이 전수 교차의 답과 같다.
+TEST(CpuBackend_AnswersOccludersAndBuriedPoints) {
+    constexpr uint32 Side = 12;
+    constexpr uint32 Count = Side * Side;
+    SystemAllocator allocator;
+    RoomScene room(allocator);
+    REQUIRE(room.IsReady());
+    BackendRig rig(allocator);
+    REQUIRE(rig.Backend().Prepare(room.Scene(), {}));
+    const BakeTraceScene& trace = rig.Backend().TraceScene();
+    CHECK(&trace.Scene() == &room.Scene());
+    const BakePlueckerQuery query(trace, allocator);
+    REQUIRE(query.IsReady());
+
+    // 방 안팎의 점이다. 벽은 안쪽이 앞면이라 바깥의 점은 묻힌 점이다.
+    BakeRay rays[Count];
+    BakeBuriedProbe probes[Count];
+    for (uint32 index = 0; index < Count; ++index) {
+        const float x = -1.4f * RoomHalfSize + 25.0f * static_cast<float>(index % Side);
+        const float y = -1.4f * RoomHalfSize + 25.0f * static_cast<float>(index / Side);
+        const Vec3 point(x, y, 10.0f);
+        rays[index].origin = point;
+        rays[index].direction = Vec3(0.3f, 0.2f, 1.0f).NormalizedOr(Vec3::UnitZ());
+        rays[index].maxDistance = trace.MaxDistance();
+        probes[index].start.position = point;
+        probes[index].start.geometricNormal = Vec3::UnitZ();
+        probes[index].start.shadingNormal = Vec3::UnitZ();
+        probes[index].seed = index + 1;
+    }
+
+    float distances[Count];
+    uint8 isBuried[Count];
+    REQUIRE(rig.Backend().TraceOccluders(Span<const BakeRay>(rays), Span<float>(distances), {}));
+    REQUIRE(rig.Backend().FindBuriedPoints(Span<const BakeBuriedProbe>(probes),
+                                           Span<uint8>(isBuried), {}));
+    uint32 occluded = 0;
+    uint32 buried = 0;
+    RunDeterministicBody([&]() noexcept {
+        for (uint32 index = 0; index < Count; ++index) {
+            CHECK(distances[index] == query.TraceOccluder(rays[index]));
+            CHECK((isBuried[index] != 0) ==
+                  IsBakePointBuried(trace, query, probes[index].start, probes[index].seed));
+            occluded += distances[index] >= 0.0f ? 1 : 0;
+            buried += isBuried[index];
+        }
+    });
+    CHECK(occluded > 0);
+    CHECK(occluded < Count);
+    CHECK(buried > 0);
+    CHECK(buried < Count);
+}
+
+TEST(CpuBackend_RejectsWrongShadowCalls) {
+    SystemAllocator allocator;
+    RoomScene room(allocator);
+    REQUIRE(room.IsReady());
+    BackendRig rig(allocator);
+    Array<BakeRay> rays(allocator);
+    Array<float> distances(allocator);
+    Array<BakeBuriedProbe> probes(allocator);
+    Array<uint8> isBuried(allocator);
+    REQUIRE(rays.TryResize(BakeMaxRayBatch + 1));
+    REQUIRE(distances.TryResize(BakeMaxRayBatch + 1));
+    REQUIRE(probes.TryResize(BakeMaxProbeBatch + 1));
+    REQUIRE(isBuried.TryResize(BakeMaxProbeBatch + 1));
+    const auto trace = [&](usize rayCount, usize answerCount, const CancelToken& cancel) noexcept {
+        auto done = rig.Backend().TraceOccluders(
+            rays.View().Slice(0, rayCount), Span<float>(distances.Data(), answerCount), cancel);
+        return done ? ErrorCode::None : done.Error();
+    };
+    const auto find = [&](usize probeCount, usize answerCount, const CancelToken& cancel) noexcept {
+        auto done = rig.Backend().FindBuriedPoints(
+            probes.View().Slice(0, probeCount), Span<uint8>(isBuried.Data(), answerCount), cancel);
+        return done ? ErrorCode::None : done.Error();
+    };
+    CHECK(trace(1, 1, {}) == ErrorCode::NotReady);
+    CHECK(find(1, 1, {}) == ErrorCode::NotReady);
+    REQUIRE(rig.Backend().Prepare(room.Scene(), {}));
+    CHECK(trace(0, 0, {}) == ErrorCode::None);
+    CHECK(trace(2, 1, {}) == ErrorCode::InvalidArgument);
+    CHECK(trace(BakeMaxRayBatch + 1, BakeMaxRayBatch + 1, {}) == ErrorCode::InvalidArgument);
+    CHECK(find(0, 0, {}) == ErrorCode::None);
+    CHECK(find(1, 2, {}) == ErrorCode::InvalidArgument);
+    CHECK(find(BakeMaxProbeBatch + 1, BakeMaxProbeBatch + 1, {}) == ErrorCode::InvalidArgument);
+
+    auto cancel = CancelSource::Create(allocator);
+    REQUIRE(cancel);
+    cancel.Value().Cancel();
+    CHECK(trace(1, 1, cancel.Value().Token()) == ErrorCode::Cancelled);
+    CHECK(find(1, 1, cancel.Value().Token()) == ErrorCode::Cancelled);
 }
 
 TEST(CpuBackend_RejectsWrongCalls) {

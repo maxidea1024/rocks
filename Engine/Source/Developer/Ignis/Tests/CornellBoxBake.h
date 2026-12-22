@@ -5,6 +5,7 @@
 
 #include <ContentHashing/ContentHasher.h>
 #include <Ignis/RunBakeWorker.h>
+#include <IgnisCore/Backend/BakeShadowUnitFile.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
 #include <IgnisCore/Backend/BakeWorkUnit.h>
 #include <IgnisCore/Estimate/BakeTexelPoints.h>
@@ -42,7 +43,7 @@ class CornellBoxBake {
 public:
     CornellBoxBake() noexcept
         : folder_(fixture_.env.allocator), units_(fixture_.env.allocator),
-          files_(fixture_.env.allocator) {
+          files_(fixture_.env.allocator), shadows_(fixture_.env.allocator) {
     }
 
     // 장면을 만들고 추출해 장면 파일을 쓴다.
@@ -103,9 +104,58 @@ public:
         return units_.View();
     }
 
-    // Units()와 같은 순서의 결과다.
+    // 라이트맵 단위의 결과다. 라이트맵 단위는 Units()의 앞에 모여 있으므로 번호가 같다.
     Span<const ignis::BakeUnitFile> Files() const noexcept {
         return files_.View();
+    }
+
+    // 정적 그림자 단위의 결과다. 광원이 Stationary일 때만 있다.
+    Span<const ignis::BakeShadowUnitFile> Shadows() const noexcept {
+        return shadows_.View();
+    }
+
+    // 정적 그림자의 광원 상태와 texel 값만의 해시다.
+    ContentHash HashShadows() const noexcept {
+        static_assert(sizeof(ignis::BakeShadowState) == 1);
+        ContentHasher hasher;
+        for (const ignis::BakeShadowUnitFile& file : shadows_) {
+            for (const ignis::BakeShadowLight& light : file.data.lights) {
+                const uint8 values[] = {static_cast<uint8>(light.light),
+                                        static_cast<uint8>(light.channel),
+                                        static_cast<uint8>(light.state)};
+                hasher.Update(Span<const uint8>(values));
+            }
+
+            for (const Array<float>& channel : file.data.channels) {
+                hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(channel.Data()),
+                                                channel.Size() * sizeof(float)));
+            }
+        }
+
+        return hasher.Finish();
+    }
+
+    // 정적 그림자 단위의 texel마다 visit(Span<const BakeTexelPoint>, 값)을 부른다. 표본점이 없는
+    // texel은 지나간다.
+    template <class Visit>
+    bool ForEachShadowTexel(uint32 channel, Visit&& visit) noexcept {
+        for (const ignis::BakeShadowUnitFile& file : shadows_) {
+            const Array<float>& values = file.data.channels[channel];
+            Optional<ignis::BakeTexelPoints> points;
+            if (!BuildPoints(file.header.unit, points)) {
+                return false;
+            }
+
+            for (usize texel = 0; texel < values.Size(); ++texel) {
+                const Span<const ignis::BakeTexelPoint> own =
+                    points.Value().PointsOf(static_cast<uint32>(texel));
+                if (!own.IsEmpty()) {
+                    visit(own, values[texel]);
+                }
+            }
+        }
+
+        return true;
     }
 
     // 누적 값만의 해시다. 단위 파일의 해시와 달리 장면 형식의 판이 올라도 바뀌지 않는다.
@@ -131,7 +181,7 @@ public:
     // visit(CornellPart, Span<const BakeTexelPoint>, 조도)를 부른다.
     template <class Visit>
     bool ForEachVisibleTexel(Visit&& visit) noexcept {
-        for (usize index = 0; index < units_.Size(); ++index) {
+        for (usize index = 0; index < files_.Size(); ++index) {
             const ignis::BakeWorkUnit& unit = units_[index];
             CornellPart part = CornellPart::Divider;
             Optional<ignis::BakeTexelPoints> points;
@@ -226,6 +276,8 @@ private:
     bool ReadUnits() noexcept {
         Allocator& allocator = fixture_.env.allocator;
         files_.Clear();
+        shadows_.Clear();
+        const uint32 lightCount = static_cast<uint32>(Scene().lights.Size());
         for (const ignis::BakeWorkUnit& unit : units_) {
             auto name = ignis::BakeUnitFileName(unit.index, allocator);
             auto path =
@@ -236,14 +288,23 @@ private:
                 return false;
             }
 
-            auto file = ignis::ReadBakeUnitFile(bytes.View(), allocator);
-            if (!file || file.Value().header.unit != unit ||
-                !files_.TryPushBack(Move(file.Value()))) {
+            const bool isRead =
+                unit.kind == ignis::BakeWorkUnitKind::Lightmap
+                    ? Keep(ignis::ReadBakeUnitFile(bytes.View(), allocator), unit, files_)
+                    : Keep(ignis::ReadBakeShadowUnitFile(bytes.View(), lightCount, allocator), unit,
+                           shadows_);
+            if (!isRead) {
                 return false;
             }
         }
 
         return !files_.IsEmpty();
+    }
+
+    template <class File>
+    static bool Keep(Result<File> file, const ignis::BakeWorkUnit& unit,
+                     Array<File>& out) noexcept {
+        return file && file.Value().header.unit == unit && out.TryPushBack(Move(file.Value()));
     }
 
     bool FindPart(uint32 allocation, CornellPart& part) noexcept {
@@ -275,6 +336,7 @@ private:
     ignis::test::BakeRunFolder folder_;
     Array<ignis::BakeWorkUnit> units_;
     Array<ignis::BakeUnitFile> files_;
+    Array<ignis::BakeShadowUnitFile> shadows_;
 };
 
 } // namespace rocks::ignis_extract_test
