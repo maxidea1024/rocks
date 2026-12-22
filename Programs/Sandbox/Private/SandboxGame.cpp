@@ -4,6 +4,9 @@
 #include "SandboxPadSettings.h"
 #include "SandboxSounds.h"
 #include "SandboxSpawn.h"
+#include "SkyCarrierMotion.h"
+#include "SkyCarrierShowcase.h"
+#include "SkyCarrierTour.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -422,8 +425,13 @@ constexpr AssetId SandboxLitMaterial{Guid{0x11402a51dd1d41ebull, 0x9a5307fe364c4
 Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept {
     const auto& game = *static_cast<const SandboxGame*>(context);
     if (game.showcase == SandboxShowcase::Materials) {
-        return PopulateMaterialShowcase(world, game.showcaseTour, game.sky, game.showcaseFocus,
-                                        game.showcaseMaterials);
+        return PopulateMaterialShowcase(world, game.showcaseTour, game.showcaseTourStart, game.sky,
+                                        game.showcaseFocus, game.showcaseMaterials);
+    }
+
+    if (game.showcase == SandboxShowcase::SkyCarrier) {
+        return PopulateSkyCarrier(world, game.showcaseTour, game.showcaseTourStart,
+                                  game.showcaseFocus);
     }
 
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
@@ -496,9 +504,10 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
 } // namespace
 
 SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowcase selected,
-                         bool startTour, SandboxSky selectedSky, const char* focusExhibit) noexcept
+                         bool startTour, SandboxSky selectedSky, const char* focusExhibit,
+                         double tourStart) noexcept
     : previewMesh(mesh), previewPlacement(placement), showcase(selected), showcaseTour(startTour),
-      sky(selectedSky), showcaseFocus(focusExhibit) {
+      showcaseTourStart(tourStart), sky(selectedSky), showcaseFocus(focusExhibit) {
     worldSubsystems[0] = rocks::PhysicsWorldSubsystem::Type();
     worldSubsystems[1] = rocks::AudioWorldSubsystem::Type();
     worldSubsystems[2] = rocks::ComponentAssetLoader::Type();
@@ -531,7 +540,18 @@ Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {
 
     // 머티리얼 쇼케이스 자동 투어 카메라(Docs/Design/MaterialSystem 20.12절)다.
     auto tour = RegisterNativeClass<MaterialShowcaseTourCamera>(types);
-    return tour ? Result<void>::Success() : Result<void>::Failure(tour.Error());
+    if (!tour) {
+        return Result<void>::Failure(tour.Error());
+    }
+
+    // 공중 항모 데모(Docs/Design/SkyCarrierDemo.ko.md)의 움직임과 투어 카메라다.
+    auto motion = RegisterNativeClass<SkyCarrierMotion>(types);
+    if (!motion) {
+        return Result<void>::Failure(motion.Error());
+    }
+
+    auto carrierTour = RegisterNativeClass<SkyCarrierTourCamera>(types);
+    return carrierTour ? Result<void>::Success() : Result<void>::Failure(carrierTour.Error());
 }
 
 } // namespace sandbox

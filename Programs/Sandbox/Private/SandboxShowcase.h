@@ -10,6 +10,8 @@ enum class SandboxShowcase : rocks::uint8 {
     None,
     // 머티리얼 쇼케이스(`--showcase materials` — Docs/Design/MaterialSystem 20장)다.
     Materials,
+    // 공중 항모 데모(`--showcase sky-carrier` — Docs/Design/SkyCarrierDemo.ko.md)다.
+    SkyCarrier,
 };
 
 } // namespace sandbox

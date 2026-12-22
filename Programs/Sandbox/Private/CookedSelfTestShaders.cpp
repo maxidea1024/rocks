@@ -35,6 +35,7 @@ SystemAllocator& CookedAllocator() noexcept {
 constexpr char TestContentProject[] = "Programs/Sandbox/TestContent";
 constexpr char ClearCoatNormalProject[] = "Programs/Sandbox/TestContentClearCoatNormal";
 constexpr char ForwardSsrProject[] = "Programs/Sandbox/TestContentForwardSsr";
+constexpr char SkyCarrierProject[] = "Programs/Sandbox/SkyCarrierContent";
 constexpr char RepositoryFromEngine[] = "/../";
 constexpr char ProjectCookedFolder[] = "/Saved/Cooked/";
 
@@ -78,6 +79,10 @@ bool FindClearCoatNormalCook(String& root) noexcept {
 
 bool FindForwardSsrCook(String& root) noexcept {
     return FindProjectCook(ForwardSsrProject, root);
+}
+
+bool FindSkyCarrierCook(String& root) noexcept {
+    return FindProjectCook(SkyCarrierProject, root);
 }
 
 CookedSelfTestShaders& CookedSelfTestShaders::Get() noexcept {

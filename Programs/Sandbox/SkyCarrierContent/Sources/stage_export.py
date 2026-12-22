@@ -1,13 +1,15 @@
 """Exports each asset as its own GLB (one mesh per file, origin at zero, metres, tangents included).
 
-Aircraft and rotors are never part of the carrier mesh: scenes place and animate them. Rotor files carry named material
-slots but no images: scenes give the slots the materials imported with the carrier or the aircraft.
+Aircraft and rotors are never part of the carrier mesh: scenes place and animate them. The files carry named material
+slots but no images: make_carrier_content.py imports every texture once and gives the slots engine material instances.
 """
 import pathlib
 import bmesh
 import bpy
 
 OUT = pathlib.Path(__file__).resolve().parent / "Export"
+# Aircraft in flight have their landing gear up: every loose part that reaches below this height (metres) is gear.
+GEAR_BELOW = {"SM_CarrierFighter": 1.01, "SM_ReconDrone": .60}
 
 
 def clean(mesh):
@@ -23,7 +25,29 @@ def clean(mesh):
         print(mesh.name, "had invalid geometry, repaired")
 
 
-def write(name, objects, images=True):
+def raise_gear(mesh, height):
+    """Drops the loose parts that reach below height (wheels, legs, open doors)."""
+    bm = bmesh.new(); bm.from_mesh(mesh); bm.verts.ensure_lookup_table()
+    seen, gear, parts = set(), [], 0
+    for start in bm.verts:
+        if start in seen:
+            continue
+        seen.add(start); part, queue = [start], [start]
+        while queue:
+            for e in queue.pop().link_edges:
+                for v in e.verts:
+                    if v not in seen:
+                        seen.add(v); part.append(v); queue.append(v)
+        if min(v.co.z for v in part) < height:
+            gear += part; parts += 1
+    share = len(gear) / len(bm.verts)
+    bmesh.ops.delete(bm, geom=gear, context="VERTS"); bm.to_mesh(mesh); bm.free()
+    print(mesh.name, "gear up:", parts, "parts,", round(share * 100, 1), "% of the vertices")
+    if not 0 < share < .5:
+        raise RuntimeError(f"{mesh.name}: the gear height {height} matches no gear or the airframe itself")
+
+
+def write(name, objects, gear_below=None):
     copies = []
     for o in objects:
         c = bpy.data.objects.new(name, o.data.copy())
@@ -34,6 +58,8 @@ def write(name, objects, images=True):
             bpy.ops.object.join()
     ob = copies[0]
     ob.data.name = name
+    if gear_below is not None:
+        raise_gear(ob.data, gear_below)
     clean(ob.data)
     plain = []                                           # the exporter reads texture x factor only without the grime node
     for m in ob.data.materials:
@@ -49,7 +75,7 @@ def write(name, objects, images=True):
     OUT.mkdir(exist_ok=True)
     path = OUT / f"{name}.glb"
     bpy.ops.export_scene.gltf(filepath=str(path), export_format="GLB", use_selection=True, export_apply=True, export_tangents=True,
-                              export_image_format="AUTO" if images else "NONE", export_vertex_color="ACTIVE", export_all_vertex_colors=False,
+                              export_image_format="NONE", export_vertex_color="ACTIVE", export_all_vertex_colors=False,
                               export_yup=True, export_animations=False, export_cameras=False, export_lights=False)
     for m, worn, bsdf in plain:
         m.node_tree.links.new(next(s for s in worn.outputs if s.type == "RGBA"), bsdf.inputs["Base Color"])
@@ -62,8 +88,14 @@ def write(name, objects, images=True):
 def steps():
     write("SM_SkyCarrier", list(bpy.data.collections["SkyCarrier"].objects)); yield
     for name in ("SM_LiftFan_Upper", "SM_LiftFan_Lower"):
-        write(name, [bpy.data.objects[name]], images=False); yield
+        write(name, [bpy.data.objects[name]]); yield
     write("SM_CarrierFighter", [bpy.data.objects["SM_CarrierFighter"]]); yield
     import stage_drones
     for name in stage_drones.ASSETS:
-        write(name, [bpy.data.objects[name]], images=not name.endswith(("_Propeller", "_Rotor"))); yield
+        write(name, [bpy.data.objects[name]]); yield
+    yield from flight_steps()
+
+
+def flight_steps():
+    for name, height in GEAR_BELOW.items():
+        write(name + "_Flight", [bpy.data.objects[name]], height); yield

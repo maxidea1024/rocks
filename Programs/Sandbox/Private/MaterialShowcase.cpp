@@ -357,8 +357,9 @@ rocks::Result<rocks::Transform> CameraStart(rocks::World& world, rocks::ObjectHa
     return rocks::Result<rocks::Transform>::Failure(rocks::ErrorCode::NotFound);
 }
 
-// 탑승 카메라를 스폰한다(20.24절 — T 키로 켤 수 있게 늘 둔다). startActive면 역 정차부터 탄다.
-rocks::Result<void> SpawnTourCamera(rocks::World& world, bool startActive,
+// 탑승 카메라를 스폰한다(20.24절 — T 키로 켤 수 있게 늘 둔다). startActive면 startSeconds초
+// 자리(0이면 역 정차)부터 탄다.
+rocks::Result<void> SpawnTourCamera(rocks::World& world, bool startActive, double startSeconds,
                                     rocks::ObjectHandle track,
                                     const MaterialShowcaseRide& ride) noexcept {
     auto tour = world.SpawnActorDeferred<MaterialShowcaseTourCamera>();
@@ -367,9 +368,10 @@ rocks::Result<void> SpawnTourCamera(rocks::World& world, bool startActive,
     }
 
     (void)world.With<MaterialShowcaseTourCamera>(
-        tour.Value(), [startActive, track, &ride](MaterialShowcaseTourCamera& camera) noexcept {
+        tour.Value(),
+        [startActive, startSeconds, track, &ride](MaterialShowcaseTourCamera& camera) noexcept {
             camera.SetTrack(track, ride);
-            camera.SetStartActive(startActive);
+            camera.SetStartActive(startActive, startSeconds);
         });
     if (auto finished = world.FinishSpawning(tour.Value()); !finished) {
         return finished;
@@ -697,8 +699,8 @@ void LogRideCheck(rocks::World& world, rocks::ObjectHandle track, const Material
 
 } // namespace
 
-rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour, SandboxSky sky,
-                                             const char* focus,
+rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour, double tourStart,
+                                             SandboxSky sky, const char* focus,
                                              rocks::Array<rocks::AssetId>* materials) noexcept {
     const auto* assets = world.GetSubsystem<rocks::ComponentAssetLoader>();
     rocks::AssetManager* manager = assets ? assets->Manager() : nullptr;
@@ -767,7 +769,7 @@ rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour, San
     }
 
     LogRideCheck(world, track.Value(), ride.Value(), spheres);
-    return SpawnTourCamera(world, tour, track.Value(), ride.Value());
+    return SpawnTourCamera(world, tour, tourStart, track.Value(), ride.Value());
 }
 
 } // namespace sandbox

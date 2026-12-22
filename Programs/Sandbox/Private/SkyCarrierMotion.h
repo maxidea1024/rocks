@@ -1,0 +1,113 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Math/Vector3.h>
+#include <World/Actor.h>
+
+namespace sandbox {
+
+// 비행하는 기체 하나의 경로다(Docs/Design/SkyCarrierDemo.ko.md "장면"). 항모는 제자리에 있고 구름이
+// 흐르므로 경로는 항모에 대한 상대 운동이다. 위치는 center + (cos, sin, sin 2배) 진동이다.
+struct SkyCarrierPath {
+    // 월드 cm 중심과 축별 진폭이다.
+    rocks::Vec3d center;
+    rocks::Vec3d amplitude;
+    // 한 바퀴 시간(초)과 시작 위상(0–1)이다.
+    double periodSeconds = 60.0;
+    double phase = 0.0;
+    // 참이면 경로 방향을 바라보며 돌고(선회), 거짓이면 기수를 +X로 두고 떠다닌다(편대·정지 비행).
+    bool followsPath = false;
+    // 참이면 항모와 함께 구름 속에서 떠오르고(SkyCarrierRiseAt), 그때 항모보다 riseLead초 앞선다.
+    bool risesWithShip = false;
+    double riseLead = 0.0;
+};
+
+// 부상 연출의 길이(초)다. 이 시간이 지나면 항모는 제자리(순항 고도)에 있다.
+inline constexpr double SkyCarrierRiseSeconds = 28.0;
+
+// 부상을 시작하고 seconds 뒤에 항모가 제자리보다 얼마나 아래(음수 cm)에 있는가다. 구름 바다 바로
+// 아래에서 떠올라 구름 위로 나온다. SkyCarrierRiseSeconds부터는 0이다(투어는 그때 장면을 자른다).
+double SkyCarrierRiseAt(double seconds) noexcept;
+
+// 경로의 한 시점 자세다.
+struct SkyCarrierPose {
+    rocks::Vec3d location;
+    rocks::Quatd rotation;
+};
+
+// seconds에서 path 위의 자세다. 옆 가속만큼 안쪽으로 기울인다(정지 비행은 움직이는 쪽으로).
+SkyCarrierPose SkyCarrierPoseAt(const SkyCarrierPath& path, double seconds) noexcept;
+
+// 항모의 느린 흔들림과 비행 기체를 게임 시간으로 움직이는 Actor다. 상태를 쌓지 않아 같은 시각이면
+// 같은 화면이다. 팬·로터의 회전은 각 액터의 RotatingMovementComponent가 맡는다.
+//
+// 사용 예(맵 채우기 — FinishSpawning 전에 등록한다):
+//   world.With<SkyCarrierMotion>(motion, [&](SkyCarrierMotion& value) noexcept {
+//       value.SetShip(shipRoot, shipLocation); (void)value.AddAircraft(root, path); });
+//
+// 스레드: World의 게임 스레드 전용이다.
+class SkyCarrierMotion final : public rocks::Actor {
+    ROCKS_NATIVE_TYPE(SkyCarrierMotion, rocks::Actor, 0x71c0a94be5d2386full, 0x9a3e58d7106fb42cull)
+
+public:
+    explicit SkyCarrierMotion(rocks::Allocator& allocator) noexcept;
+
+    // 흔들 항모의 root와 그 제자리(월드 cm)다.
+    void SetShip(rocks::ObjectHandle root, const rocks::Vec3d& location) noexcept {
+        ship_ = root;
+        shipLocation_ = location;
+    }
+
+    // 부상 연출의 시각(초)을 정한다. 투어가 첫 장면 동안 프레임마다 부른다. 부르지 않는 동안은 게임
+    // 시간으로 이어져 끝까지 올라간다. 처음 값은 끝난 상태(제자리)다.
+    void SetRiseSeconds(double seconds) noexcept {
+        riseSeconds_ = seconds;
+    }
+
+    // 투어 한 바퀴 안의 시각(초)이다. 가로지르기(SkyCarrierFlyby.h)가 카메라와 맞도록 투어가
+    // 프레임마다 부른다. 부르지 않는 동안은 게임 시간으로 이어진다.
+    void SetLapSeconds(double seconds) noexcept {
+        lapSeconds_ = seconds;
+    }
+
+    // 카메라 앞을 가로지르는 기체의 root를 더한다. 더한 순서가 wing
+    // 번호다(SkyCarrierFlybyWings까지). 오류: 목록 할당 실패 OutOfMemory.
+    rocks::Result<void> AddFlyby(rocks::ObjectHandle root) noexcept;
+
+    // 오류: 목록 할당 실패 OutOfMemory.
+    rocks::Result<void> AddAircraft(rocks::ObjectHandle root, const SkyCarrierPath& path) noexcept;
+
+    void OnTick(const rocks::TickContext& context) noexcept override;
+
+private:
+    struct Aircraft {
+        rocks::ObjectHandle root;
+        SkyCarrierPath path;
+    };
+
+    struct Flyby {
+        rocks::ObjectHandle root;
+        bool shown = true;
+    };
+
+    // root와 거기 붙은 것(화염)을 보이거나 숨긴다.
+    void Show(Flyby& flyby, bool shown) noexcept;
+
+    // 실패는 이어지는 동안 한 번만 Error 로그로 남긴다.
+    void Check(const rocks::Result<void>& moved) noexcept;
+
+    // root를 옮긴다.
+    void Place(rocks::ObjectHandle root, const rocks::Vec3d& location,
+               const rocks::Quatd& rotation) noexcept;
+
+    rocks::ObjectHandle ship_;
+    rocks::Vec3d shipLocation_;
+    rocks::Array<Aircraft> aircraft_;
+    rocks::Array<Flyby> flybys_;
+    double seconds_ = 0.0;
+    double lapSeconds_ = 0.0;
+    double riseSeconds_ = SkyCarrierRiseSeconds;
+    bool placeFailed_ = false;
+};
+
+} // namespace sandbox

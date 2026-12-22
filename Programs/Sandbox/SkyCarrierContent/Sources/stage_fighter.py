@@ -205,10 +205,10 @@ def fighter():
     p.loft(rings, lambda c, n, i: "JetSkin", caps=False)
     p.box((-3.3, 0, 1.16), (.34, .02, .24), "JetDark", .006); p.cylinder((8.38, 0, 1.95), (9.05, 0, 1.95), .020, "BareMetal", .007, 10)
     p.box((5.02, .10, 1.05), (.05, .10, .10), "LightCool", .01)
-    p.cylinder((5.1, 0, 1.4), (5.3, 0, .34), .08, "BareMetal", sides=10)
+    p.cylinder((5.1, 0, 1.4), (5.3, 0, .27), .08, "BareMetal", sides=10)
     for y in (-.17, .17):
-        p.cylinder((5.3, y - .07, .34), (5.3, y + .07, .34), .27, "Rubber", sides=28)
-        p.cylinder((5.3, y - .085, .34), (5.3, y + .085, .34), .15, "WheelHub", sides=20)
+        p.cylinder((5.3, y - .07, .27), (5.3, y + .07, .27), .27, "Rubber", sides=28)
+        p.cylinder((5.3, y - .085, .27), (5.3, y + .085, .27), .15, "WheelHub", sides=20)
     for y in (-.36, .36):
         p.box((5.15, y, 1.12), (1.15, .035, .50), "JetSkin", .01, Matrix.Rotation(math.copysign(.18, -y), 3, "X"))
     cockpit(p)

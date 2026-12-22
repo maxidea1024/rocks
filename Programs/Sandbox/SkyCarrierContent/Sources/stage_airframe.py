@@ -10,6 +10,7 @@ import math, random
 import carrier_lib as lib
 from mathutils import Matrix, Vector
 
+RAIL_Y, RAIL_WIDTH, RAIL_TOP = 11, 1.5, .07              # launch rails: centre line, width, height over the deck
 # y, leading edge x, trailing edge x, top z, depth
 PLAN = [(0, 56, -86, 0, 17), (5.5, 60, -88, 0, 17), (7.5, 106, -89, 0, 16.5), (14.5, 112, -92, 0, 15), (19, 94, -90, 0, 12.5),
         (26, 54, -84, 0, 9), (36, 22, -74, -.5, 6.2), (46, -8, -66, -1.3, 3.4), (50, -26, -64, -1.8, 1.6)]
@@ -21,6 +22,14 @@ def under(x, y):
     le, te, top, depth = lib.lerp_table(PLAN, abs(y))
     t = min(1, max(0, (le - x) / (le - te)))
     return top - depth * lib.lerp_table(CHORD, t)[0]
+
+
+DRIVE_Y = (4.2, 11.6, 19.0)
+
+
+def main_nozzles():
+    """Where the flames of the main drive start, starboard side: inside the lips of each flat nozzle."""
+    return [(lib.lerp_table(PLAN, y)[1] - 9.0, y, -5.0) for y in DRIVE_Y]
 
 
 def upper(y):
@@ -170,7 +179,7 @@ def lift():
             for q, w, h in ((-3.2, .9, 1.7), (0, 2.2, 1.2), (3.2, .9, 1.7)):
                 c = m + Matrix.Rotation(yaw, 3, "Z") @ Vector((0, q, 0))
                 p.box((c.x, c.y, z - h * .35), ((b - a).length + 1.2, w, h), "HullDark", .22, Matrix.Rotation(yaw, 3, "Z"))
-        for y in (4.2, 11.6, 19.0):                      # main drive
+        for y in DRIVE_Y:                                # main drive
             x = lib.lerp_table(PLAN, y)[1]
             p.box((x + 3, s * y, -5.0), (22, 6.6, 7.4), "HullLight", .7, taper=(.9, .86))
             for q in (1, -1):
@@ -257,7 +266,7 @@ def deck():
         stripe(-86, 50, s * 5.4, .3, "PaintWhite")
         for x in lib.spaced(-50, 84, 5)[:-1]:
             stripe(x, x + 3, s * 17.2, .4, "PaintAmber")
-        p.box((54, s * 11, .03), (112, 1.5, .08), "HullDark")              # launch rails run out along each prong
+        p.box((54, s * RAIL_Y, RAIL_TOP - .04), (112, RAIL_WIDTH, .08), "HullDark")   # launch rails run out along each prong
         p.box((54, s * 11, .06), (112, .22, .10), "BareMetal")
         p.box((-7, s * 11, 1.7), (.4, 9, 4.2), "HullDark", .1, Matrix.Rotation(-.72, 3, "Y"))
         for x in lib.spaced(-84, 108, 6):

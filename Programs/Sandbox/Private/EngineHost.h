@@ -53,6 +53,8 @@ struct EngineHostOptions {
     SandboxShowcase showcase = SandboxShowcase::None;
     // 쇼케이스 자동 투어로 시작한다(`--showcase-tour` — Docs/Design/MaterialSystem 20.12절).
     bool showcaseTour = false;
+    // 투어를 시작하는 시각(초)이다(`--showcase-tour-start <seconds>` — 뒤쪽 장면 확인용).
+    rocks::uint64 showcaseTourStart = 0;
     // 이 전시물(머티리얼 이름 — 예 MI_WaterClear) 앞에서 시작한다(`--showcase-focus <name>` —
     // Docs/Design/MaterialSystem 20.23절). null이면 전경 시작점이다. 문자열은 명령줄 인자 수명이다.
     const char* showcaseFocus = nullptr;

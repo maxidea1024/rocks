@@ -38,6 +38,10 @@ bool FindClearCoatNormalCook(rocks::String& root) noexcept;
 // 없으면 false다.
 bool FindForwardSsrCook(rocks::String& root) noexcept;
 
+// 공중 항모 데모 쿠킹 루트(<엔진>/../Programs/Sandbox/SkyCarrierContent/Saved/Cooked/<실행
+// 프로파일> — Docs/Design/SkyCarrierDemo.ko.md)를 root에 둔다. 매니페스트가 없으면 false다.
+bool FindSkyCarrierCook(rocks::String& root) noexcept;
+
 class CookedSelfTestShaders {
 public:
     // 엔진 쿠킹 루트의 호스트다. 처음 부르면 준비한다(로더 스레드).

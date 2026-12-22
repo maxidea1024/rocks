@@ -131,8 +131,8 @@ def strike():
             p.box((x, s * .475, .80), (.50, .05, .22), "DroneDark" if x < .5 else "DroneOlive", .02, Matrix.Rotation(s * .02, 3, "Z"))
             for e in (-.19, .19):
                 p.cylinder((x + e, s * .495, .86), (x + e, s * .515, .86), .014, "BareMetal", sides=8)
-        p.cylinder((-.55, s * .36, .60), (-.60, s * .52, .13), .026, "DroneDark", sides=12); p.cylinder((.48, s * .36, .60), (.53, s * .52, .13), .026, "DroneDark", sides=12)
-        p.cylinder((-.90, s * .53, .10), (.80, s * .53, .10), .032, "DroneDark", sides=14); p.cylinder((.80, s * .53, .10), (.97, s * .53, .19), .032, "DroneDark", sides=14)
+        p.cylinder((-.55, s * .36, .60), (-.60, s * .52, .06), .026, "DroneDark", sides=12); p.cylinder((.48, s * .36, .60), (.53, s * .52, .06), .026, "DroneDark", sides=12)
+        p.cylinder((-.90, s * .53, .032), (.80, s * .53, .032), .032, "DroneDark", sides=14); p.cylinder((.80, s * .53, .032), (.97, s * .53, .122), .032, "DroneDark", sides=14)
         p.box((-.02, s * .335, .50), (.62, .20, .20), "DroneDark", .03)       # four-tube missile pod
         for a in (-.048, .048):
             for b in (-.048, .048):

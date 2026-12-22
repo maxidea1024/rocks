@@ -1,0 +1,4 @@
+{
+  "alwaysCook": ["/Game/SkyCarrier/"],
+  "renderPaths": ["Deferred"]
+}

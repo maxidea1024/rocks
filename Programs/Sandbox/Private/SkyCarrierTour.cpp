@@ -1,0 +1,187 @@
+#include "SkyCarrierTour.h"
+
+#include "SkyCarrierMotion.h"
+
+#include <Core/Math/MathUtility.h>
+#include <World/World.h>
+
+namespace sandbox {
+
+namespace {
+
+struct TourKey {
+    double x;
+    double y;
+    double z;
+};
+
+constexpr rocks::uint32 KeyCount = 5;
+
+// 장면 하나다: 카메라와 바라보는 점이 저마다 다섯 점을 지나는 곡선(Catmull-Rom)이다.
+struct TourShot {
+    double seconds;
+    double fieldOfView;
+    TourKey eye[KeyCount];
+    TourKey target[KeyCount];
+};
+
+constexpr TourShot Shots[] = {
+    // 구름 바다 위에서 기다린다. 불빛이 번지고 꼬리날개와 함교가 먼저 나오고, 배가 카메라보다 높이
+    // 떠오른다(SkyCarrierRiseAt).
+    {SkyCarrierRiseSeconds,
+     62.0,
+     {{34000.0, -15000.0, -72500.0},
+      {32000.0, -14300.0, -73000.0},
+      {29500.0, -13300.0, -73500.0},
+      {26500.0, -12000.0, -73500.0},
+      {23500.0, -10500.0, -72500.0}},
+     {{0.0, 0.0, -93000.0},
+      {0.0, 0.0, -89500.0},
+      {0.0, 0.0, -82500.0},
+      {0.0, 0.0, -73500.0},
+      {0.0, 0.0, -64500.0}}},
+    // 아래에서 다가가며 선체 밑면과 덕트 열을 올려다본다.
+    {24.0,
+     70.0,
+     {{15500.0, 12500.0, -31000.0},
+      {14500.0, 11500.0, -24500.0},
+      {12500.0, 10000.0, -16500.0},
+      {9500.0, 8500.0, -8500.0},
+      {4500.0, 7600.0, -3600.0}},
+     {{0.0, 0.0, 0.0},
+      {0.0, 0.0, -300.0},
+      {0.0, 500.0, -500.0},
+      {-600.0, 1800.0, -700.0},
+      {-1500.0, 3000.0, -700.0}}},
+    // 날개 위로 덕트 팬 옆을 가까이 지난다.
+    {18.0,
+     65.0,
+     {{3400.0, 5600.0, 1250.0},
+      {800.0, 5000.0, 700.0},
+      {-1500.0, 4750.0, 480.0},
+      {-3900.0, 4850.0, 560.0},
+      {-6600.0, 5700.0, 1300.0}},
+     {{500.0, 3250.0, -200.0},
+      {-1000.0, 3400.0, -250.0},
+      {-2300.0, 3480.0, -300.0},
+      {-4300.0, 3520.0, -250.0},
+      {-6000.0, 2600.0, 200.0}}},
+    // 갑판 위를 사람 눈높이로 지나며 주기된 전투기와 드론을 본다. 해가 화면에 있으므로 시선은
+    // 우현에서 함수 쪽으로 한 방향으로만 천천히 돈다(되돌면 해가 흔들려 보인다).
+    {24.0,
+     75.0,
+     {{-4300.0, 420.0, 330.0},
+      {-2600.0, 380.0, 230.0},
+      {-900.0, 260.0, 190.0},
+      {1000.0, 60.0, 185.0},
+      {3300.0, -120.0, 320.0}},
+     {{-1420.0, 3200.0, 150.0},
+      {640.0, 2730.0, 170.0},
+      {2700.0, 2010.0, 200.0},
+      {4900.0, 960.0, 210.0},
+      {7300.0, -50.0, 300.0}}},
+    // 편대 뒤에서 물러나며 분사구와 배 전체, 구름 바다를 한 화면에 담는다. 해가 옆에 있어야 구름의
+    // 명암이 산다(해를 등지면 하얗게 뭉갠다).
+    {26.0,
+     60.0,
+     {{-8200.0, 11800.0, 2900.0},
+      {-11500.0, 11600.0, 3300.0},
+      {-17500.0, 11200.0, 4500.0},
+      {-26000.0, 12500.0, 6800.0},
+      {-36000.0, 15500.0, 10000.0}},
+     {{-2800.0, 9000.0, 2350.0},
+      {-2000.0, 7000.0, 1900.0},
+      {0.0, 2500.0, 800.0},
+      {0.0, 0.0, 0.0},
+      {1500.0, -1000.0, -900.0}}},
+};
+
+constexpr rocks::uint32 ShotCount = sizeof(Shots) / sizeof(Shots[0]);
+
+rocks::Vec3d At(const TourKey& key) noexcept {
+    return rocks::Vec3d(key.x, key.y, key.z);
+}
+
+// 다섯 점을 지나는 곡선의 t(0–1) 자리다. 양 끝은 같은 점을 한 번 더 쓴다.
+rocks::Vec3d Along(const TourKey (&keys)[KeyCount], double t) noexcept {
+    const double scaled = t * static_cast<double>(KeyCount - 1);
+    const rocks::uint32 index = rocks::math::Min(static_cast<rocks::uint32>(scaled), KeyCount - 2);
+    const double u = scaled - static_cast<double>(index);
+    const rocks::Vec3d p1 = At(keys[index]);
+    const rocks::Vec3d p2 = At(keys[index + 1]);
+    const rocks::Vec3d p0 = index > 0 ? At(keys[index - 1]) : p1 * 2.0 - p2;
+    const rocks::Vec3d p3 = index + 2 < KeyCount ? At(keys[index + 2]) : p2 * 2.0 - p1;
+    return (p1 * 2.0 + (p2 - p0) * u + (p0 * 2.0 - p1 * 5.0 + p2 * 4.0 - p3) * (u * u) +
+            (p1 * 3.0 - p0 - p2 * 3.0 + p3) * (u * u * u)) *
+           0.5;
+}
+
+// 한 바퀴 안의 시간과 장면이다.
+rocks::uint32 ShotOf(double& seconds) noexcept {
+    seconds = rocks::math::Fmod(rocks::math::Max(seconds, 0.0), SkyCarrierTourLapSeconds());
+    for (rocks::uint32 index = 0; index + 1 < ShotCount; ++index) {
+        if (seconds < Shots[index].seconds) {
+            return index;
+        }
+
+        seconds -= Shots[index].seconds;
+    }
+
+    return ShotCount - 1;
+}
+
+} // namespace
+
+double SkyCarrierTourLapSeconds() noexcept {
+    double total = 0.0;
+    for (const TourShot& shot : Shots) {
+        total += shot.seconds;
+    }
+
+    return total;
+}
+
+rocks::uint32 SkyCarrierTourShotAt(double seconds) noexcept {
+    return ShotOf(seconds);
+}
+
+ShowcaseTourPose SkyCarrierTourPoseAt(const rocks::Vec3d& origin, double seconds) noexcept {
+    const TourShot& shot = Shots[ShotOf(seconds)];
+    // 등속에 양 끝만 살짝 늦춘다(장면이 움직이는 채로 바뀌어 멈칫하지 않는다).
+    const double t = rocks::math::Min(seconds / shot.seconds, 1.0);
+    const double eased = t * 0.6 + t * t * (3.0 - 2.0 * t) * 0.4;
+    const rocks::Vec3d eye = Along(shot.eye, eased);
+    ShowcaseTourPose pose;
+    pose.location = origin + eye;
+    pose.rotation = rocks::Rotator<double>::FromDirection(Along(shot.target, eased) - eye);
+    pose.fieldOfView = shot.fieldOfView;
+    return pose;
+}
+
+rocks::Result<ShowcaseTourPose> SkyCarrierTourCamera::PoseAt(double seconds) noexcept {
+    // 꺼진 투어(OnAwake의 시작 자세)는 부상을 건드리지 않는다: 항모가 제자리에 있어야 한다.
+    if (IsActive() && !motion_.IsNull()) {
+        double local = seconds;
+        const double rise = ShotOf(local) == 0 ? local : SkyCarrierRiseSeconds;
+        const rocks::Result<void> told = GetWorld().With<SkyCarrierMotion>(
+            motion_, [rise, seconds](SkyCarrierMotion& motion) noexcept {
+                motion.SetRiseSeconds(rise);
+                motion.SetLapSeconds(seconds);
+            });
+        if (!told) {
+            return rocks::Result<ShowcaseTourPose>::Failure(told.Error());
+        }
+    }
+
+    return rocks::Result<ShowcaseTourPose>::Success(SkyCarrierTourPoseAt(origin_, seconds));
+}
+
+double SkyCarrierTourCamera::LapSeconds() const noexcept {
+    return SkyCarrierTourLapSeconds();
+}
+
+bool SkyCarrierTourCamera::CutsBetween(double from, double to) const noexcept {
+    return SkyCarrierTourShotAt(from) != SkyCarrierTourShotAt(to);
+}
+
+} // namespace sandbox

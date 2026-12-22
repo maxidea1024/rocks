@@ -68,12 +68,17 @@
 //                                  --showcase materials는 기본 맵 대신 머티리얼 쇼케이스 맵을
 //                                  채운다(Docs/Design/MaterialSystem 20장). asset.cooked_root를
 //                                  주지 않으면 TestContent 쿠킹을 쓰고, 그 쿠킹이 없으면 실패다.
+//                                  --showcase sky-carrier는 공중 항모 데모 맵이다(Docs/Design/
+//                                  SkyCarrierDemo.ko.md): 쿠킹은 Programs/Sandbox/
+//                                  SkyCarrierContent, --sky는 같이 줄 수 없고, --showcase-focus는
+//                                  시점 이름(wide·front·side·stern·belly·fan·deck)이다.
 //                                  --sky hdri는 대기 하늘 대신 HDRI 돔·지정 cube sky light·HDRI 해
 //                                  directional을 둔다(Docs/Design/Renderer 28.10.2절 — 기본
 //                                  atmosphere, 쇼케이스는 기본 hdri — MaterialSystem 20.20절,
 //                                  쿠킹 규칙은 --showcase와 같다).
 //                                  --showcase-tour는 자동 투어(카메라 루프 — 20.12절)로 시작한다
-//                                  (T 키가 투어와 자유 이동을 바꾼다)
+//                                  (T 키가 투어와 자유 이동을 바꾼다). --showcase-tour-start
+//                                  <seconds>는 그 시각의 장면부터 시작한다
 //                                  --showcase-focus <name>은 그 전시물(머티리얼 이름 — 예
 //                                  MI_WaterClear) 앞에서 자유 이동으로 시작한다(20.23절 — 투어와
 //                                  같이 줄 수 없다)
@@ -158,7 +163,8 @@ int Usage() noexcept {
             "--capture-after-hud-ready K]] "
             "[--export-sparks-dictionary <path>] "
             "[--camera-path rotate|fast|cut|cut-reference] "
-            "[--showcase materials [--showcase-tour | --showcase-focus <name>]] "
+            "[--showcase materials|sky-carrier [--showcase-tour "
+            "[--showcase-tour-start <seconds>] | --showcase-focus <name>]] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "
             "[--config <file>] [--culture=<tag>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
@@ -167,6 +173,14 @@ int Usage() noexcept {
 
 // 쿠킹 루트 설정 인자의 앞부분이다(EngineAssets asset.cooked_root).
 constexpr StringView CookedRootSetting = "--set=asset.cooked_root=";
+constexpr StringView RenderPathSetting = "--set=render.path=";
+constexpr StringView DeferredRenderPathSetting = "--set=render.path=1";
+// 공중 항모 데모의 반투명 위 구름 거리다. 기체가 카메라에서 수백 m 안이라 기본 0.5 km로는 하늘을
+// 등진 불꽃과 유리 가장자리가 구름에 거의 덮이지 않는다(Docs/Design/SkyCarrierDemo.ko.md).
+constexpr StringView CloudOnTranslucentSetting =
+    "--set=render.volumetric_cloud.soft_blending_distance_on_translucent=";
+constexpr StringView SkyCarrierCloudOnTranslucentSetting =
+    "--set=render.volumetric_cloud.soft_blending_distance_on_translucent=0.06";
 // 에디터 에셋 소스 모드 인자의 앞부분이다(뒤가 프로젝트 디렉터리).
 constexpr StringView EditorSourcePrefix = "--editor-source=";
 // --inject-key-at-frame을 받는 횟수다(EngineHostOptions::injectKeyAtFrames).
@@ -340,6 +354,9 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.fixedFrameDelta = true;
         } else if (Is(argument, "--showcase-tour")) {
             options.showcaseTour = true;
+        } else if (Is(argument, "--showcase-tour-start") && hasValue &&
+                   ParseFrames(arguments[index + 1], options.showcaseTourStart)) {
+            ++index;
         } else if (Is(argument, "--showcase-focus") && hasValue) {
             options.showcaseFocus = arguments[++index].Data();
         } else if (Is(argument, "--no-render")) {
@@ -409,11 +426,14 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.previewPlacement.scale = rocks::Vec3d(values[6], values[6], values[6]);
             previewGiven = true;
         } else if (Is(argument, "--showcase") && hasValue) {
-            if (!Is(arguments[++index], "materials")) {
+            const StringView showcase = arguments[++index];
+            if (Is(showcase, "materials")) {
+                options.showcase = sandbox::SandboxShowcase::Materials;
+            } else if (Is(showcase, "sky-carrier")) {
+                options.showcase = sandbox::SandboxShowcase::SkyCarrier;
+            } else {
                 return Usage();
             }
-
-            options.showcase = sandbox::SandboxShowcase::Materials;
         } else if (Is(argument, "--sky") && hasValue) {
             skyGiven = true;
             const StringView sky = arguments[++index];
@@ -572,7 +592,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     rocks::SystemAllocator showcaseAllocator;
     rocks::String showcaseCookedRoot(showcaseAllocator);
     // 자동 투어는 쇼케이스 맵에만 있다(20.12절).
-    if (options.showcaseTour && options.showcase == sandbox::SandboxShowcase::None) {
+    if ((options.showcaseTour && options.showcase == sandbox::SandboxShowcase::None) ||
+        (options.showcaseTourStart != 0 && !options.showcaseTour)) {
         return Usage();
     }
 
@@ -582,15 +603,55 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
-    // 쇼케이스는 --sky를 주지 않으면 HDRI 하늘이다(MaterialSystem 20.20절 — 사용자 요청).
+    // 공중 항모 데모는 자기 하늘(대기·볼륨 구름)을 둔다(Docs/Design/SkyCarrierDemo.ko.md).
+    const bool skyCarrier = options.showcase == sandbox::SandboxShowcase::SkyCarrier;
+    if (skyCarrier && skyGiven) {
+        return Usage();
+    }
+
+    // 머티리얼 쇼케이스는 --sky를 주지 않으면 HDRI 하늘이다(MaterialSystem 20.20절 — 사용자 요청).
     const bool showcaseMap = options.showcase != sandbox::SandboxShowcase::None;
-    if (showcaseMap && !skyGiven) {
+    if (showcaseMap && !skyCarrier && !skyGiven) {
         options.sky = sandbox::SandboxSky::Hdri;
     }
 
     // HDRI 하늘도 TestContent 쿠킹 에셋을 쓴다(Renderer 28.10.2절 — 쇼케이스와 같은 규칙).
     const bool hdriSky = options.sky == sandbox::SandboxSky::Hdri;
-    const char* const contentUser = showcaseMap ? "--showcase materials" : "--sky hdri";
+    const char* const contentUser = skyCarrier    ? "--showcase sky-carrier"
+                                    : showcaseMap ? "--showcase materials"
+                                                  : "--sky hdri";
+    const char* const contentProject = skyCarrier ? "SkyCarrierContent" : "TestContent";
+    if (skyCarrier) {
+        // 이 데모의 쿠킹은 Deferred 셰이더만 담는다(SkyCarrierContent/Config/CookSettings.json5).
+        bool pathGiven = false;
+        bool cloudGiven = false;
+        for (rocks::usize index = 0; index < settingCount; ++index) {
+            pathGiven |= settingArguments[index].StartsWith(RenderPathSetting,
+                                                            rocks::StringComparison::CaseSensitive);
+            cloudGiven |= settingArguments[index].StartsWith(
+                CloudOnTranslucentSetting, rocks::StringComparison::CaseSensitive);
+        }
+
+        if (!cloudGiven) {
+            if (settingCount == MaxSettingArguments) {
+                fprintf(stderr, "error: %s could not add the cloud blending setting\n",
+                        contentUser);
+                return 1;
+            }
+
+            settingArguments[settingCount++] = SkyCarrierCloudOnTranslucentSetting;
+        }
+
+        if (!pathGiven) {
+            if (settingCount == MaxSettingArguments) {
+                fprintf(stderr, "error: %s could not add the render path setting\n", contentUser);
+                return 1;
+            }
+
+            settingArguments[settingCount++] = DeferredRenderPathSetting;
+        }
+    }
+
     if (showcaseMap || hdriSky) {
         // 쇼케이스 맵은 미리보기 메시를 두지 않는다(기본 맵 전용 인자).
         if (!engine || (showcaseMap && previewGiven)) {
@@ -606,12 +667,13 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         // 소스 모드는 TestContent 쿠킹을 찾지 않는다(소스가 프로젝트에서 쿠킹한다 — 39.3절 3).
         if (!rootGiven && options.editorSourceProject == nullptr) {
             rocks::String root(showcaseAllocator);
-            if (!sandbox::FindTestContentCook(root)) {
+            if (!(skyCarrier ? sandbox::FindSkyCarrierCook(root)
+                             : sandbox::FindTestContentCook(root))) {
                 fprintf(stderr,
-                        "error: %s needs the TestContent cook (run "
-                        "asset-cook --profile=Windows --project=Programs/Sandbox/TestContent) "
+                        "error: %s needs the %s cook (run "
+                        "asset-cook --profile=Windows --project=Programs/Sandbox/%s) "
                         "or --set=asset.cooked_root=<cook>\n",
-                        contentUser);
+                        contentUser, contentProject, contentProject);
                 return 1;
             }
 
@@ -625,9 +687,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             settingArguments[settingCount++] = showcaseCookedRoot.View();
             // 설정 파일(--config)의 쿠킹 루트도 이 Session 층 값이 덮으므로 알린다.
             fprintf(stderr,
-                    "note: %s uses the TestContent cook %.*s (it overrides a cooked root from "
+                    "note: %s uses the %s cook %.*s (it overrides a cooked root from "
                     "--config; pass --set=asset.cooked_root=<cook> to choose another)\n",
-                    contentUser, static_cast<int>(root.View().ByteCount()), root.View().Data());
+                    contentUser, contentProject, static_cast<int>(root.View().ByteCount()),
+                    root.View().Data());
         }
     }
 

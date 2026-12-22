@@ -1,0 +1,7 @@
+// Sky carrier demo content: the demo runs on Direct3D 12, so only that shader format is cooked.
+{
+  "graphicsBackends": ["D3D12"],
+  "shaderFormats": {
+    "D3D12": {"formats": ["D3D12_SM6"]}
+  }
+}

@@ -1,0 +1,6 @@
+# Rebuilt by the scripts: Blender stages, make_textures.py, make_fighter_textures.py, make_carrier_content.py.
+/Export/
+/Textures/
+/Materials/
+/*.blend*
+__pycache__/
