@@ -761,6 +761,12 @@ rocks::Result<void> PopulateSkyCarrier(rocks::World& world, bool tour, double to
         return finished;
     }
 
+    // 투어가 먼저 시각을 정하고 항모가 그 프레임에 따라간다: 장면이 바뀌는 프레임에 배가 지난
+    // 장면의 높이로 보이지 않는다.
+    if (auto ordered = world.AddTickPrerequisite({ship.Value()}, {camera.Value()}); !ordered) {
+        return ordered;
+    }
+
     rocks::Log::Info(LogSkyCarrier,
                      "Sky carrier demo: {Fans} lift ducts, {Flying} aircraft in flight, tour of "
                      "{Seconds} s, {State} (T toggles)",

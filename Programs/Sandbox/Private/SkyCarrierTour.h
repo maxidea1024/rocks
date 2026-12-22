@@ -39,6 +39,8 @@ protected:
     rocks::Result<ShowcaseTourPose> PoseAt(double seconds) noexcept override;
     double LapSeconds() const noexcept override;
     bool CutsBetween(double from, double to) const noexcept override;
+    // 부상 장면은 항모를 구름 아래로 보내므로 이어 켤 때도 화면을 자른다.
+    bool CutsOnStart(double seconds) const noexcept override;
 
 private:
     rocks::Vec3d origin_;

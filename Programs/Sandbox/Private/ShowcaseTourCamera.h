@@ -18,9 +18,9 @@ struct ShowcaseTourPose {
 // 쇼케이스 자동 투어 카메라의 공용 부분이다(MaterialSystem 20.24절·SkyCarrierDemo — UE ACameraActor
 // 역할). root CameraComponent를 PoseAt이 준 자세로 움직이고, 켜져 있으면 첫 로컬 PlayerController의
 // view target이 이 액터다. T 키가 투어 ↔ 자유 이동을 바꾼다: 켜면 view target을 1초 EaseInOut으로
-// 넘겨받고, 끄면 pawn을 지금 자세로 옮긴 뒤 view target을 pawn으로 바로 돌려준다. 투어 시간은 켜진
-// 동안의 게임 시간이다(pause면 멈추고, 다시 켜면 이어 간다). pause 중에도 tick해 T 키를 받는다.
-// 실패(view target·pawn 이동·자세 조회)는 Error 로그로 남긴다.
+// 넘겨받고(CutsOnStart면 바로), 끄면 pawn을 지금 자세로 옮긴 뒤 view target을 pawn으로 바로
+// 돌려준다. 투어 시간은 켜진 동안의 게임 시간이다(pause면 멈추고, 다시 켜면 이어 간다). pause
+// 중에도 tick해 T 키를 받는다. 실패(view target·pawn 이동·자세 조회)는 Error 로그로 남긴다.
 //
 // 파생 클래스는 PoseAt과 LapSeconds를 채우고 ROCKS_NATIVE_TYPE의 기반으로 rocks::Actor를 적는다(이
 // 클래스는 등록하지 않는 C++ 기반이다).
@@ -57,6 +57,9 @@ protected:
     virtual double LapSeconds() const noexcept = 0;
     // from과 to 사이에 장면이 바뀌는가다(바뀌면 시간 누적 효과를 끊는 camera cut을 알린다).
     virtual bool CutsBetween(double from, double to) const noexcept;
+    // seconds에서 투어를 켜면 1초 blend 대신 화면을 자르는가다(기본 거짓). 켜는 순간 장면이 크게
+    // 바뀌는 투어가 참을 준다.
+    virtual bool CutsOnStart(double seconds) const noexcept;
 
 private:
     // 첫 로컬 PlayerController를 찾아 둔다(없으면 null — 아직 Login 전).

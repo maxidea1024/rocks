@@ -162,11 +162,10 @@ rocks::Result<ShowcaseTourPose> SkyCarrierTourCamera::PoseAt(double seconds) noe
     // 꺼진 투어(OnAwake의 시작 자세)는 부상을 건드리지 않는다: 항모가 제자리에 있어야 한다.
     if (IsActive() && !motion_.IsNull()) {
         double local = seconds;
-        const double rise = ShotOf(local) == 0 ? local : SkyCarrierRiseSeconds;
+        const double rise = ShotOf(local) == 0 ? local : SkyCarrierSettledSeconds;
         const rocks::Result<void> told = GetWorld().With<SkyCarrierMotion>(
             motion_, [rise, seconds](SkyCarrierMotion& motion) noexcept {
-                motion.SetRiseSeconds(rise);
-                motion.SetLapSeconds(seconds);
+                motion.SetTourSeconds(rise, seconds);
             });
         if (!told) {
             return rocks::Result<ShowcaseTourPose>::Failure(told.Error());
@@ -182,6 +181,10 @@ double SkyCarrierTourCamera::LapSeconds() const noexcept {
 
 bool SkyCarrierTourCamera::CutsBetween(double from, double to) const noexcept {
     return SkyCarrierTourShotAt(from) != SkyCarrierTourShotAt(to);
+}
+
+bool SkyCarrierTourCamera::CutsOnStart(double seconds) const noexcept {
+    return SkyCarrierTourShotAt(seconds) == 0;
 }
 
 } // namespace sandbox

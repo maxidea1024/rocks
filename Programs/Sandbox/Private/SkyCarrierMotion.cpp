@@ -42,14 +42,23 @@ double Wave(double seconds, double period) noexcept {
 } // namespace
 
 double SkyCarrierRiseAt(double seconds) noexcept {
-    if (seconds >= SkyCarrierRiseSeconds) {
+    if (seconds >= SkyCarrierSettledSeconds) {
         return 0.0;
     }
 
-    // 이미 떠오르는 채로 시작해 가운데서 가장 빠르고 끝까지 멈추지 않는다.
-    const double t = rocks::math::Max(seconds, 0.0) / SkyCarrierRiseSeconds;
-    return RiseFromCentimeters +
-           (RiseToCentimeters - RiseFromCentimeters) * t * (0.5 + t * (1.1 - 0.6 * t));
+    constexpr double Climb = RiseToCentimeters - RiseFromCentimeters;
+    if (seconds < SkyCarrierRiseSeconds) {
+        // 이미 떠오르는 채로 시작해 가운데서 가장 빠르고 끝까지 멈추지 않는다.
+        const double t = rocks::math::Max(seconds, 0.0) / SkyCarrierRiseSeconds;
+        return RiseFromCentimeters + Climb * t * (0.5 + t * (1.1 - 0.6 * t));
+    }
+
+    // 위 곡선의 끝 속도(0.9 × Climb ÷ 길이)를 이어받아 제자리에서 멈추는 3차 곡선(Hermite)이다.
+    constexpr double Rest = SkyCarrierSettledSeconds - SkyCarrierRiseSeconds;
+    constexpr double Tangent = 0.9 * Climb / SkyCarrierRiseSeconds * Rest;
+    const double u = (seconds - SkyCarrierRiseSeconds) / Rest;
+    const double left = 1.0 - u;
+    return left * left * (RiseToCentimeters * (1.0 + 2.0 * u) + Tangent * u);
 }
 
 SkyCarrierPose SkyCarrierPoseAt(const SkyCarrierPath& path, double seconds) noexcept {
@@ -106,8 +115,13 @@ rocks::Result<void> SkyCarrierMotion::AddFlyby(rocks::ObjectHandle root) noexcep
 
 void SkyCarrierMotion::OnTick(const rocks::TickContext& context) noexcept {
     seconds_ += context.deltaSeconds;
-    lapSeconds_ += context.deltaSeconds;
-    riseSeconds_ = rocks::math::Min(riseSeconds_ + context.deltaSeconds, SkyCarrierRiseSeconds);
+    if (!tourDriven_) {
+        lapSeconds_ += context.deltaSeconds;
+        riseSeconds_ =
+            rocks::math::Min(riseSeconds_ + context.deltaSeconds, SkyCarrierSettledSeconds);
+    }
+
+    tourDriven_ = false;
     const double rise = SkyCarrierRiseAt(riseSeconds_);
     if (!ship_.IsNull()) {
         const rocks::Rotator<double> sway(PitchDegrees * Wave(seconds_, PitchPeriod), 0.0,
@@ -118,10 +132,8 @@ void SkyCarrierMotion::OnTick(const rocks::TickContext& context) noexcept {
 
     for (const Aircraft& aircraft : aircraft_) {
         SkyCarrierPose pose = SkyCarrierPoseAt(aircraft.path, seconds_);
-        // 부상이 끝나면 편대도 항모와 같은 프레임에 제자리로 간다(장면이 바뀌는 순간이다).
-        if (aircraft.path.risesWithShip && riseSeconds_ < SkyCarrierRiseSeconds) {
-            pose.location.z += SkyCarrierRiseAt(rocks::math::Min(
-                riseSeconds_ + aircraft.path.riseLead, SkyCarrierRiseSeconds - 0.001));
+        if (aircraft.path.risesWithShip) {
+            pose.location.z += SkyCarrierRiseAt(riseSeconds_ + aircraft.path.riseLead);
         }
 
         Place(aircraft.root, pose.location, pose.rotation);

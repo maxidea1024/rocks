@@ -402,8 +402,9 @@ private:
     ScreenCameraPath cameraPath_ = ScreenCameraPath::None;
     // HUD만 그리는가다(SetHudOnly).
     bool hudOnly_ = false;
-    // 이번 장면 view가 cut인가(카메라 경로 — SceneViewOf가 ViewDesc::cut에 준다)다.
-    bool sceneCut_ = false;
+    // 카메라 경로(--camera-path)가 이번 장면 view를 자르는가다(SceneViewOf가 게임 카메라의
+    // cameraCut과 합쳐 ViewDesc::cut에 준다).
+    bool pathCut_ = false;
     bool scenesWarned_ = false;
     // render.screen_percentage가 범위 밖이라 100%로 그렸다고 알렸다(값이 바뀌면 다시 알린다).
     float screenPercentageWarned_ = 0.0f;

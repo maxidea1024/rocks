@@ -71,7 +71,7 @@
 //                                  --showcase sky-carrier는 공중 항모 데모 맵이다(Docs/Design/
 //                                  SkyCarrierDemo.ko.md): 쿠킹은 Programs/Sandbox/
 //                                  SkyCarrierContent, --sky는 같이 줄 수 없고, --showcase-focus는
-//                                  시점 이름(wide·front·side·stern·belly·fan·deck)이다.
+//                                  시점 이름(wide·front·side·stern·belly·fan·deck·sun)이다.
 //                                  --sky hdri는 대기 하늘 대신 HDRI 돔·지정 cube sky light·HDRI 해
 //                                  directional을 둔다(Docs/Design/Renderer 28.10.2절 — 기본
 //                                  atmosphere, 쇼케이스는 기본 hdri — MaterialSystem 20.20절,
@@ -355,7 +355,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         } else if (Is(argument, "--showcase-tour")) {
             options.showcaseTour = true;
         } else if (Is(argument, "--showcase-tour-start") && hasValue &&
-                   ParseFrames(arguments[index + 1], options.showcaseTourStart)) {
+                   (Is(arguments[index + 1], "0") ||
+                    ParseFrames(arguments[index + 1], options.showcaseTourStart))) {
             ++index;
         } else if (Is(argument, "--showcase-focus") && hasValue) {
             options.showcaseFocus = arguments[++index].Data();
@@ -649,6 +650,15 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             }
 
             settingArguments[settingCount++] = DeferredRenderPathSetting;
+        }
+
+        // 설정 파일(--config)의 값도 이 Session 층 값이 덮으므로 알린다.
+        if (!cloudGiven || !pathGiven) {
+            fprintf(stderr,
+                    "note: %s uses%s%s (this overrides --config; pass --set to choose "
+                    "another value)\n",
+                    contentUser, pathGiven ? "" : " render.path=1",
+                    cloudGiven ? "" : " its own cloud blending distance on translucents");
         }
     }
 

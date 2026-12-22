@@ -22,11 +22,14 @@ struct SkyCarrierPath {
     double riseLead = 0.0;
 };
 
-// 부상 연출의 길이(초)다. 이 시간이 지나면 항모는 제자리(순항 고도)에 있다.
+// 투어의 부상 장면 길이(초)다. 투어는 이때 장면을 자르고 항모를 제자리로 보낸다.
 inline constexpr double SkyCarrierRiseSeconds = 28.0;
+// 자르지 않고 두면 항모가 제자리(순항 고도)에 닿는 시각(초)이다. 부상 장면 도중 자유 이동으로
+// 바꾸면 여기까지 이어서 올라간다.
+inline constexpr double SkyCarrierSettledSeconds = 88.0;
 
 // 부상을 시작하고 seconds 뒤에 항모가 제자리보다 얼마나 아래(음수 cm)에 있는가다. 구름 바다 바로
-// 아래에서 떠올라 구름 위로 나온다. SkyCarrierRiseSeconds부터는 0이다(투어는 그때 장면을 자른다).
+// 아래에서 떠올라 구름 위로 나온다. 끊김 없이 이어지며 SkyCarrierSettledSeconds부터는 0이다.
 double SkyCarrierRiseAt(double seconds) noexcept;
 
 // 경로의 한 시점 자세다.
@@ -58,16 +61,14 @@ public:
         shipLocation_ = location;
     }
 
-    // 부상 연출의 시각(초)을 정한다. 투어가 첫 장면 동안 프레임마다 부른다. 부르지 않는 동안은 게임
-    // 시간으로 이어져 끝까지 올라간다. 처음 값은 끝난 상태(제자리)다.
-    void SetRiseSeconds(double seconds) noexcept {
-        riseSeconds_ = seconds;
-    }
-
-    // 투어 한 바퀴 안의 시각(초)이다. 가로지르기(SkyCarrierFlyby.h)가 카메라와 맞도록 투어가
-    // 프레임마다 부른다. 부르지 않는 동안은 게임 시간으로 이어진다.
-    void SetLapSeconds(double seconds) noexcept {
-        lapSeconds_ = seconds;
+    // 이번 프레임의 부상 시각과 투어 한 바퀴 안의 시각(초)을 정한다.
+    // 가로지르기(SkyCarrierFlyby.h)와 부상이 카메라와 맞도록 켜진 투어가 프레임마다, 이 액터의
+    // OnTick보다 먼저 부른다(맵이 AddTickPrerequisite로 순서를 건다). 부르지 않은 프레임은 게임
+    // 시간으로 이어진다: 항모는 제자리까지 올라간다. 처음 부상 시각은 끝난 상태(제자리)다.
+    void SetTourSeconds(double riseSeconds, double lapSeconds) noexcept {
+        riseSeconds_ = riseSeconds;
+        lapSeconds_ = lapSeconds;
+        tourDriven_ = true;
     }
 
     // 카메라 앞을 가로지르는 기체의 root를 더한다. 더한 순서가 wing
@@ -106,7 +107,9 @@ private:
     rocks::Array<Flyby> flybys_;
     double seconds_ = 0.0;
     double lapSeconds_ = 0.0;
-    double riseSeconds_ = SkyCarrierRiseSeconds;
+    double riseSeconds_ = SkyCarrierSettledSeconds;
+    // 투어가 이번 프레임의 시각을 정했는가다(OnTick이 쓰고 내린다).
+    bool tourDriven_ = false;
     bool placeFailed_ = false;
 };
 

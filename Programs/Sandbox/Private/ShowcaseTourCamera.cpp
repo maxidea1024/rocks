@@ -94,8 +94,12 @@ void ShowcaseTourCamera::OnTick(const rocks::TickContext& context) noexcept {
         if (active_) {
             Deactivate(controller);
         } else {
-            // T로 켠 투어는 지금 화면에서 넘어온다.
-            Activate(controller, TourBlendInSeconds);
+            // T로 켠 투어는 지금 화면에서 넘어온다(장면이 크게 바뀌면 자른다).
+            const bool cut = CutsOnStart(tourSeconds_);
+            Activate(controller, cut ? 0.0 : TourBlendInSeconds);
+            if (cut && active_) {
+                NotifyCameraCut(controller);
+            }
         }
     }
 
@@ -223,6 +227,10 @@ rocks::Result<ShowcaseTourPose> ShowcaseTourCamera::CurrentPose() noexcept {
 }
 
 bool ShowcaseTourCamera::CutsBetween(double, double) const noexcept {
+    return false;
+}
+
+bool ShowcaseTourCamera::CutsOnStart(double) const noexcept {
     return false;
 }
 

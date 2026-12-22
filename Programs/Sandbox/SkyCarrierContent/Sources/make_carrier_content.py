@@ -387,13 +387,17 @@ def imports(only):
 
 def main():
     only = next((a.removeprefix("--only=") for a in sys.argv[1:] if a.startswith("--only=")), "")
-    if not (HERE / "Textures/TV_CloudShape.png").exists() or "Cloud" in only:
+    if not only or "Cloud" in only:
         cloud_textures()
     flame_mesh()
     material_sources()
     if "--skip-import" in sys.argv:
         return
-    if not only:
+    if not only:                                                    # every input is there before the old content goes
+        inputs = [HERE / "Export" / f"{m}.glb" for m in MESHES]
+        inputs += [HERE / f"Textures/T_{s}_{kind}.png" for s in SETS for kind in ("BaseColor", "ORM", "Normal")]
+        if missing := [p.relative_to(HERE).as_posix() for p in inputs if not p.exists()]:
+            sys.exit(f"make_carrier_content.py: run the Blender stages and texture scripts first, missing {', '.join(missing)}")
         shutil.rmtree(PROJECT / "Content/SkyCarrier", ignore_errors=True)
     imports(only)
     size = sum(f.stat().st_size for f in (PROJECT / "Content").rglob("*.rasset"))
