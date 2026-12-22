@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 
 namespace rocks::ui {
@@ -24,14 +25,19 @@ class ShellSceneRendering;
 bool RunSceneRenderingSelfTest(Allocator& allocator, ui::UiWindowSet& windows,
                                ShellSceneRendering& scenes) noexcept;
 
+// 연결이 준비된 편집 레벨에서 레벨 viewport 패널 검사를 부르는 함수다(42.9절 6 — 통과면 참).
+using ViewportPanelCheck = Delegate<bool()>;
+
 // 레벨 viewport 장면 self-test다(Docs/Design/RocksStrata 37.13절 8 — ST9b4, self-test 프로젝트의
 // 열린 New Level에서). 렌더 장면 연결에 편집 World 하나가 붙고, 편집 World의 컴포넌트 loader가
 // viewport AssetManager(바깥 계약 키)에 묶이고, 레벨 viewport가 view 하나를 건다. 연결이 준비되면
-// (기본 머티리얼·셰이더 묶음 — 명시 gate, 상한 시간은 실패 판정만) 진한 안개 색의 HeightFog를
-// 놓고 Step 한 번 뒤 viewport 타깃 가운데가 그 색 우세이고, 안개 색을 바꾸면 다음 Step의 캡처가
-// 새 색이다(Realtime viewport). viewport 패널을 닫고 다시 열면 렌더 타깃 수·view 수가 그대로다.
-// 끝에 레벨을 닫고(버림) 연결 World 0·view 0을 본다. 실패한 검사마다 Error 로그를 남기고 거짓이다.
+// (기본 머티리얼·셰이더 묶음 — 명시 gate, 상한 시간은 실패 판정만) panelCheck를 부른 뒤 진한 안개
+// 색의 HeightFog를 놓고 Step 한 번 뒤 viewport 타깃 가운데가 그 색 우세이고, 안개 색을 바꾸면 다음
+// Step의 캡처가 새 색이다(Realtime viewport). viewport 패널을 닫고 다시 열면 렌더 타깃 수·view 수가
+// 그대로다. 끝에 레벨을 닫고(버림) 연결 World 0·view 0을 본다. 실패한 검사마다 Error 로그를 남기고
+// 거짓이다.
 bool RunViewportSceneSelfTest(Allocator& allocator, ui::UiWindowSet& windows, PanelRegistry& panels,
-                              EditorLevelSession& levels, ShellSceneRendering& scenes) noexcept;
+                              EditorLevelSession& levels, ShellSceneRendering& scenes,
+                              const ViewportPanelCheck& panelCheck) noexcept;
 
 } // namespace rocks::editor

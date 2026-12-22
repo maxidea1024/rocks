@@ -12,6 +12,8 @@
 #include <Material/MaterialReferenceTables.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
+#include <Texture/SparseVolumeTexture.generated.h>
+#include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <WorldIntegration/Materials/MaterialProfileTable.h>
@@ -23,14 +25,15 @@ namespace {
 
 inline constexpr LogCategory LogMaterialRenderCache{"WorldIntegration.Materials"};
 
-// 텍스처 객체의 에셋 id다(null handle이면 null id).
+// T(Texture·SparseVolumeTexture) 객체의 에셋 id다(null handle이면 null id).
+template <class T>
 Result<AssetId> AssetIdOf(ObjectRegistry& registry, const ObjectAccessContext& access,
-                          ObjectHandle texture) noexcept {
-    if (texture.IsNull()) {
+                          ObjectHandle object) noexcept {
+    if (object.IsNull()) {
         return Result<AssetId>::Success(AssetId{});
     }
 
-    auto resolved = registry.Resolve<Texture>(access, texture);
+    auto resolved = registry.Resolve<T>(access, object);
     if (!resolved) {
         return Result<AssetId>::Failure(resolved.Error());
     }
@@ -180,6 +183,7 @@ uint32 MaterialRenderCache::Update() noexcept {
             entry.info.subsurfaceProfileOverride = profiles.overrideProfile;
             entry.info.subsurfaceProfileOverrideSettings =
                 profiles.overrideProfile.IsNull() ? nullptr : &profiles.overrideSettings;
+            entry.info.sparseVolumeTextureAssets = entry.storage->sparseVolumeTextureAssets.View();
             ++changed;
         }
     });
@@ -262,7 +266,7 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
         }
 
         for (usize index = 0; index < table.Size(); ++index) {
-            auto asset = AssetIdOf(registry, access, table[index]);
+            auto asset = AssetIdOf<Texture>(registry, access, table[index]);
             if (!asset) {
                 error = asset.Error();
                 return;
@@ -270,6 +274,31 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
 
             storage.textureAssets[index] = asset.Value();
             storage.textureErrors[index] = ErrorCode::None;
+        }
+
+        // SVT 표다(번호 공간이 따로다 — MaterialSystem 6.14절 8항).
+        Array<ObjectHandle> volumes(allocator_);
+        if (auto built = BuildMaterialSparseVolumeTextureTable(owner.sparseVolumeTextures.View(),
+                                                               parameterTextures.View(),
+                                                               storage.parameters, volumes);
+            !built) {
+            error = built.Error();
+            return;
+        }
+
+        if (!storage.sparseVolumeTextureAssets.TryResize(volumes.Size())) {
+            error = ErrorCode::OutOfMemory;
+            return;
+        }
+
+        for (usize index = 0; index < volumes.Size(); ++index) {
+            auto asset = AssetIdOf<SparseVolumeTexture>(registry, access, volumes[index]);
+            if (!asset) {
+                error = asset.Error();
+                return;
+            }
+
+            storage.sparseVolumeTextureAssets[index] = asset.Value();
         }
 
         // subsurface profile 칸과 override다(Renderer 32.6.12절 — 칸 수 = 쿠킹 데이터 검증의
@@ -285,6 +314,8 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
         desc.subsurfaceProfileCount = static_cast<uint32>(storage.profiles.assets.Size());
         desc.referencedTextureCount = static_cast<uint32>(storage.textureAssets.Size());
         desc.parameterCollectionCount = static_cast<uint32>(owner.collections.Size());
+        desc.referencedSparseVolumeTextureCount =
+            static_cast<uint32>(storage.sparseVolumeTextureAssets.Size());
     });
     if (!opened) {
         error = opened.Error();
@@ -294,6 +325,7 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
         storage.textureAssets.Clear();
         storage.textureErrors.Clear();
         storage.profiles.Clear();
+        storage.sparseVolumeTextureAssets.Clear();
         Fail(material, entry, error);
         return;
     }
@@ -358,6 +390,7 @@ void MaterialRenderCache::Fail(AssetId material, Entry& entry, ErrorCode error) 
     entry.info.subsurfaceProfileSettings = {};
     entry.info.subsurfaceProfileOverride = AssetId{};
     entry.info.subsurfaceProfileOverrideSettings = nullptr;
+    entry.info.sparseVolumeTextureAssets = {};
     Log::Warning(LogMaterialRenderCache,
                  "Material {Asset} could not be prepared for rendering: {Error}; the engine "
                  "default material is drawn instead",

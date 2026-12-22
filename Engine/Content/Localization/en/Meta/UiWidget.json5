@@ -20,6 +20,10 @@
       "source": "Always",
       "context": "rocks::ui::WidgetScrollBarVisibility::Always DisplayName"
     },
+    "01fd3449-b443-2863-11eb-ba31776ade46": {
+      "source": "Margin Left",
+      "context": "rocks::ui::WidgetAnimationChannel::MarginLeft DisplayName"
+    },
     "02a3f72a-1006-5534-b56b-7de0d71380b7": {
       "source": "Texture Parameter",
       "context": "rocks::ui::OffscreenLayerWidget::effectTextureParameter_ DisplayName"
@@ -43,6 +47,10 @@
     "0465aa1a-f782-1daa-0664-5ab3167d1bc9": {
       "source": "Content",
       "context": "rocks::ui::WidgetSlot::content_ DisplayName"
+    },
+    "0484ce8a-a950-0a1c-6938-36a0ba103a6e": {
+      "source": "View Model Source Kind",
+      "context": "rocks::ui::ViewModelSourceKind DisplayName"
     },
     "048ec34a-3516-0928-e704-ba2e35d92ca4": {
       "source": "Apply Outline To Drop Shadows",
@@ -68,9 +76,17 @@
       "source": "Slider",
       "context": "Category Slider"
     },
+    "06105873-06fb-706f-db75-ee8a61c8c66f": {
+      "source": "Constant Text",
+      "context": "rocks::ui::ViewModelConversionArgument::constantText DisplayName"
+    },
     "064de246-edad-426b-d3e2-9b17cb6ff264": {
       "source": "Name",
       "context": "rocks::ui::RichTextStyle::name DisplayName"
+    },
+    "06a43bf9-b615-4b40-fa79-674ca44ac290": {
+      "source": "Self",
+      "context": "rocks::ui::ViewModelSourceKind::Self DisplayName"
     },
     "06ae9331-8ebb-bb51-30ee-9d1a6cbc38e9": {
       "source": "Override Blur Radius",
@@ -104,9 +120,25 @@
       "source": "View Rotation",
       "context": "rocks::ui::ViewportWidget::viewRotation_ DisplayName"
     },
+    "08c4f00e-536e-2be9-a7ed-59d8fe7d9659": {
+      "source": "Collection Name",
+      "context": "rocks::ui::ViewModelDefinition::collectionName DisplayName"
+    },
+    "08cfef25-a780-fdbc-69f5-3891d8198998": {
+      "source": "Definition",
+      "context": "rocks::ui::ViewModelSourceKind::Definition DisplayName"
+    },
     "08f26b31-316b-30ee-2fd8-0209bf0d27d0": {
       "source": "Size Rule",
       "context": "rocks::ui::StackWidgetSlot::rule_ DisplayName"
+    },
+    "091908b3-6cad-a1f7-74b5-1610c6c975c2": {
+      "source": "Global Collection",
+      "context": "rocks::ui::ViewModelCreation::GlobalCollection DisplayName"
+    },
+    "0960bb52-c445-1e54-2fe7-1691e30d6636": {
+      "source": "Inactive",
+      "context": "rocks::ui::DynamicEntryBoxBaseWidget::inactive_ DisplayName"
     },
     "0964eeaf-49ba-e3c0-c98d-038c5be67f04": {
       "source": "Unit the value is stored in, such as cm or Seconds; empty for none.",
@@ -127,10 +159,6 @@
     "0a3d2150-959d-432b-7153-cac96c672486": {
       "source": "Column",
       "context": "rocks::ui::UniformGridWidgetSlot::x_ DisplayName"
-    },
-    "0a3fef13-b3f8-eb97-bfb2-66350a0d6150": {
-      "source": "Once",
-      "context": "rocks::ui::WidgetPropertyBinding::once DisplayName"
     },
     "0af0cffd-d93c-9f59-e09a-6c734b8216ea": {
       "source": "Pointer",
@@ -156,6 +184,10 @@
       "source": "Scroll Box Widget Slot",
       "context": "rocks::ui::ScrollBoxWidgetSlot DisplayName"
     },
+    "0d16ffda-a4e3-f560-b0b9-d5789df39f48": {
+      "source": "Events Forward",
+      "context": "rocks::ui::WidgetAnimation::eventsForward_ DisplayName"
+    },
     "0d660829-831f-4901-2723-73e45ee78586": {
       "source": "Safe Zone",
       "context": "Category Safe Zone"
@@ -171,6 +203,10 @@
     "0e086541-dcdc-ef80-9302-463659b59b3f": {
       "source": "Item Scrolled Into View",
       "context": "rocks::ui::ListViewBaseWidget::itemScrolled_ DisplayName"
+    },
+    "0e3a7bc5-5272-7499-f4d0-eedb81d2f012": {
+      "source": "Immediate",
+      "context": "rocks::ui::ViewModelExecution::Immediate DisplayName"
     },
     "0f16a562-29fb-dd8c-818e-56c0fc607ec8": {
       "source": "Widget Progress Direction",
@@ -191,6 +227,14 @@
     "106c62b3-fe88-f571-9079-05d66bc6ad18": {
       "source": "Entry Height",
       "context": "rocks::ui::ListViewWidget::rowHeight_ DisplayName"
+    },
+    "10722916-36dc-983b-0e62-51ab6cf05dba": {
+      "source": "Creation",
+      "context": "rocks::ui::ViewModelDefinition::creation DisplayName"
+    },
+    "10aa38fb-d696-c873-3d3a-2b34ef2eb0d4": {
+      "source": "View Model Definition",
+      "context": "rocks::ui::ViewModelDefinition DisplayName"
     },
     "11399bd2-7439-e267-bd94-fcd68124ba82": {
       "source": "Radial Slider Widget",
@@ -228,6 +272,10 @@
       "source": "Escape",
       "context": "rocks::ui::WidgetNavigationRuleKind::Escape DisplayName"
     },
+    "13e0e945-2f57-d44b-9426-ba0b50017ca3": {
+      "source": "Children Field",
+      "context": "rocks::ui::TreeViewWidget::childrenField_ DisplayName"
+    },
     "140b8e55-1790-539d-3964-0bf1e3059d32": {
       "source": "Optional",
       "context": "rocks::ui::WidgetBinding::optional DisplayName"
@@ -255,6 +303,10 @@
     "151965f4-fcc0-788c-d435-18a5902f7734": {
       "source": "Anchor Canvas Widget",
       "context": "rocks::ui::AnchorCanvasWidget DisplayName"
+    },
+    "158b7ba9-744e-fc41-cf3d-de2ef6d0e969": {
+      "source": "Source",
+      "context": "rocks::ui::ViewModelBinding::source DisplayName"
     },
     "15bb0206-4522-ea5b-a699-a27aa2cdb295": {
       "source": "Entry Width",
@@ -304,6 +356,10 @@
       "source": "Right",
       "context": "rocks::ui::WidgetMenuPlacement::Right DisplayName"
     },
+    "18ff60b1-0e6d-3f2a-b83a-234a21bffa2a": {
+      "source": "Margin Right",
+      "context": "rocks::ui::WidgetAnimationChannel::MarginRight DisplayName"
+    },
     "19040586-9854-5b6f-f6b3-5d0a3d111312": {
       "source": "Combo Box Widget",
       "context": "rocks::ui::ComboBoxWidget DisplayName"
@@ -324,6 +380,10 @@
       "source": "Multi Line Editable Text Widget",
       "context": "rocks::ui::MultiLineEditableTextWidget DisplayName"
     },
+    "1a265331-4dd2-4306-f80d-00ceae15d317": {
+      "source": "Widget List Row Height Mode",
+      "context": "rocks::ui::WidgetListRowHeightMode DisplayName"
+    },
     "1a48cf88-cbff-287e-affd-5ce8452c8a05": {
       "source": "Selection Mode",
       "context": "rocks::ui::ListViewBaseWidget::selectionMode_ DisplayName"
@@ -335,10 +395,6 @@
     "1a522cd6-80c5-21b7-4e92-cf986f2bbe26": {
       "source": "Fill Empty Space",
       "context": "rocks::ui::WrapStackWidgetSlot::fillEmptySpace_ DisplayName"
-    },
-    "1ab9159e-9665-134a-da70-a14a26e15edd": {
-      "source": "Widget Property Binding",
-      "context": "rocks::ui::WidgetPropertyBinding DisplayName"
     },
     "1b0a09ac-d5c3-6f43-dc08-2946a498b778": {
       "source": "Width",
@@ -404,6 +460,10 @@
       "source": "Editable Text Widget",
       "context": "rocks::ui::EditableTextWidget DisplayName"
     },
+    "1e2c1cfb-f452-c6a4-2a89-4abc32dafbe3": {
+      "source": "Definitions",
+      "context": "rocks::ui::ViewModelAssetData::definitions_ DisplayName"
+    },
     "1eb7aec7-ef16-82cd-f6e3-255c5f5363e0": {
       "source": "Accessible Text",
       "context": "rocks::ui::Widget::accessibleText_ DisplayName"
@@ -468,6 +528,10 @@
       "source": "Content Layout",
       "context": "Category Content Layout"
     },
+    "233df99c-2f34-5658-4a98-6f7c1fdd19fc": {
+      "source": "Type",
+      "context": "rocks::ui::ViewModelDefinition::type DisplayName"
+    },
     "235d8096-7475-c481-c9fc-fa36c743890e": {
       "source": "Has Min Value",
       "context": "rocks::ui::SpinBoxWidget::hasMinValue_ DisplayName"
@@ -475,6 +539,10 @@
     "24704add-9d5f-f463-9ca4-c3fa37281d69": {
       "source": "Show Scroll Bar",
       "context": "rocks::ui::ListViewBaseWidget::showScrollbar_ DisplayName"
+    },
+    "250d391d-7ec8-2573-1ac8-11338ea57691": {
+      "source": "Widget Animation Clock",
+      "context": "rocks::ui::WidgetAnimationClock DisplayName"
     },
     "253a1a5a-eefd-3206-a6bd-935ad8fbb7e6": {
       "source": "Down and Up",
@@ -491,6 +559,10 @@
     "25f9a3a2-2678-c349-5c7f-98791885044d": {
       "source": "Right",
       "context": "rocks::ui::WidgetTextJustify::Right DisplayName"
+    },
+    "263ac825-1d17-bd3d-77e8-5199bf076ec3": {
+      "source": "Function",
+      "context": "rocks::ui::WidgetAnimationEventKey::function DisplayName"
     },
     "2659fd29-2974-f65d-73c9-7131d228c601": {
       "source": "Value at the start of the arc.",
@@ -512,6 +584,10 @@
       "source": "Arrow",
       "context": "rocks::ui::WidgetMouseCursor::Arrow DisplayName"
     },
+    "26e6bb0f-c137-574a-8c04-60f60d89720d": {
+      "source": "View Model Creation",
+      "context": "rocks::ui::ViewModelCreation DisplayName"
+    },
     "26ea4533-cfee-1935-7c9c-5c539418b606": {
       "source": "Shares the width left over in a row among its tiles.",
       "context": "rocks::ui::TileViewWidget::stretchToFill_ Help"
@@ -523,6 +599,10 @@
     "27dc845b-1c73-a2b8-4f2d-b0319cf34b5c": {
       "source": "Super",
       "context": "rocks::ui::InputChordValue::super DisplayName"
+    },
+    "27f69297-161f-9434-e5e7-c7405bf0551e": {
+      "source": "Tree Children",
+      "context": "rocks::ui::TreeViewWidget::treeChildren_ DisplayName"
     },
     "28260e73-775e-f602-4b15-2fdbe65ca872": {
       "source": "Up",
@@ -564,6 +644,14 @@
       "source": "Entry Spacing",
       "context": "rocks::ui::DynamicEntryBoxBaseWidget::entrySpacing_ DisplayName"
     },
+    "2a1e680d-258e-eff7-537b-dc8b6a55b14d": {
+      "source": "IUser Object List Entry",
+      "context": "rocks::ui::IUserObjectListEntry DisplayName"
+    },
+    "2a29099c-cc03-0b5a-139e-75ad4871b1fb": {
+      "source": "Measured",
+      "context": "rocks::ui::WidgetListRowHeightMode::Measured DisplayName"
+    },
     "2ae889ea-e70c-e90c-cb36-d729b8735acf": {
       "source": "Rounded Box",
       "context": "rocks::ui::WidgetBrushDrawType::RoundedBox DisplayName"
@@ -588,6 +676,10 @@
       "source": "Index of the option selected at start; -1 selects none.",
       "context": "rocks::ui::ComboBoxWidgetBase::selectedIndex_ Help"
     },
+    "2c29a954-3f47-f6c9-97ce-b7cb08089136": {
+      "source": "Entry Widget Asset",
+      "context": "rocks::ui::ListViewWidget::entryWidgetAsset_ DisplayName"
+    },
     "2c4b7628-93d2-41bc-39ac-dc721ff13f20": {
       "source": "List View",
       "context": "Category List View"
@@ -611,6 +703,14 @@
     "2d6f557c-5bae-acef-ee88-d6b81cc99fec": {
       "source": "Controller Capture End",
       "context": "rocks::ui::SliderWidget::controllerEnd_ DisplayName"
+    },
+    "2dbaccce-ac92-20f0-fd3d-2dbc5af11e10": {
+      "source": "Source Field",
+      "context": "rocks::ui::ViewModelBinding::sourceField DisplayName"
+    },
+    "2dbe8ba0-eb02-7600-3195-58f4b1bd202b": {
+      "source": "Widget",
+      "context": "rocks::ui::ViewModelBinding::widget DisplayName"
     },
     "2df17841-9b45-6751-aac5-87f362de60f7": {
       "source": "Override Height",
@@ -651,6 +751,10 @@
     "31122c1e-80b2-7a0e-23fb-c97afc7cd831": {
       "source": "Delta",
       "context": "rocks::ui::NumericEntryBoxWidget::delta_ DisplayName"
+    },
+    "31c83f51-ba7b-de8a-9e29-e43a23929176": {
+      "source": "Arguments",
+      "context": "rocks::ui::ViewModelConversion::arguments DisplayName"
     },
     "321f3a7e-508c-231a-d2b4-3d6ea717045d": {
       "source": "Slider Widget",
@@ -736,6 +840,10 @@
       "source": "Texture asset with a cooked distance field used as the glass shape.",
       "context": "rocks::ui::GlassSurfaceWidget::shapeAsset_ Help"
     },
+    "37c7e04e-e5b7-14ff-644a-518b1bb06327": {
+      "source": "Source Path",
+      "context": "rocks::ui::ViewModelConversionArgument::sourcePath DisplayName"
+    },
     "380ad069-0a7d-689b-e8f1-d8db5483b821": {
       "source": "Vector Input Box Widget",
       "context": "rocks::ui::VectorInputBoxWidget DisplayName"
@@ -743,6 +851,10 @@
     "385c8cfc-9395-ea06-d6b9-957390181dca": {
       "source": "Unit shown in the box; empty shows Unit.",
       "context": "rocks::ui::VectorInputBoxWidget::displayUnit_ Help"
+    },
+    "388108da-98f5-47a3-7663-83407a227a9e": {
+      "source": "Id",
+      "context": "rocks::ui::ViewModelDefinition::id DisplayName"
     },
     "38841e30-32ca-0913-2c06-4ba82d8efce5": {
       "source": "Color drawn instead of the blur when blurring is unavailable or Low Quality is on.",
@@ -787,10 +899,6 @@
     "3bf5a2cc-d59a-d02a-942e-d84af18b407d": {
       "source": "Value Changed",
       "context": "rocks::ui::NumericEntryBoxWidget::changed_ DisplayName"
-    },
-    "3c8039b4-f3ce-1c23-5337-6f97c65bfbe9": {
-      "source": "Display",
-      "context": "Category Display"
     },
     "3c88addc-7098-9786-7948-8eac303a5a03": {
       "source": "Target",
@@ -944,6 +1052,10 @@
       "source": "Content",
       "context": "rocks::ui::WidgetShadowShape::Content DisplayName"
     },
+    "47616d2a-2cce-aa2e-0425-85156e1365fd": {
+      "source": "Animation",
+      "context": "rocks::ui::WidgetAnimationEventBinding::animation DisplayName"
+    },
     "476ee9da-fc61-265e-5763-012116036dc8": {
       "source": "Vertical Wrap",
       "context": "rocks::ui::DynamicBoxType::VerticalWrap DisplayName"
@@ -988,6 +1100,10 @@
       "source": "Enter",
       "context": "rocks::ui::WidgetSpinCommitReason::Enter DisplayName"
     },
+    "4a41f75d-3b9c-fd66-6bba-7135e0a37aab": {
+      "source": "Named Slot Bindings",
+      "context": "rocks::ui::WidgetTree::namedSlotBindings_ DisplayName"
+    },
     "4a5f2d6f-a7aa-2a32-cabc-16ec4cdfaf22": {
       "source": "Eye Dropper",
       "context": "rocks::ui::WidgetMouseCursor::EyeDropper DisplayName"
@@ -1000,6 +1116,14 @@
       "source": "Shadow Color",
       "context": "rocks::ui::TextLayoutWidget::shadowColor_ DisplayName"
     },
+    "4bf2a935-b2f7-228a-f6ba-5212dbdaba1d": {
+      "source": "View Model Binding",
+      "context": "rocks::ui::ViewModelBinding DisplayName"
+    },
+    "4c2a0dd9-a224-55f1-8f5f-d751ba6d9f36": {
+      "source": "Entry Widgets",
+      "context": "rocks::ui::ListViewWidget::entryWidgets_ DisplayName"
+    },
     "4cc543bd-8e0f-39b6-754b-f8aa41a78e70": {
       "source": "Period",
       "context": "rocks::ui::CircularThrobberWidget::period_ DisplayName"
@@ -1007,10 +1131,6 @@
     "4cd7bafe-1886-3f80-f52c-a68bc38c9298": {
       "source": "Numeric Entry Box Widget",
       "context": "rocks::ui::NumericEntryBoxWidget DisplayName"
-    },
-    "4d4326a1-984c-b1b1-0041-d7510f865feb": {
-      "source": "View Model Type",
-      "context": "rocks::ui::WidgetAsset::viewModelType_ DisplayName"
     },
     "4d49872e-faad-da9f-b5c0-593908603627": {
       "source": "Focus Lost",
@@ -1060,6 +1180,10 @@
       "source": "Alignment",
       "context": "rocks::ui::ScaleLayerWidget::alignment_ DisplayName"
     },
+    "50ad4609-1880-522a-ddb4-998df73c0d52": {
+      "source": "Delayed",
+      "context": "rocks::ui::ViewModelExecution::Delayed DisplayName"
+    },
     "50d8cee1-b660-272d-cc5b-f7c164cb9d7f": {
       "source": "Expansion",
       "context": "Category Expansion"
@@ -1067,6 +1191,10 @@
     "5150d698-5f84-6713-659c-7c258231be84": {
       "source": "Clipping",
       "context": "Category Clipping"
+    },
+    "5178a79d-8152-020f-ede6-0bb4351788db": {
+      "source": "User Tag",
+      "context": "rocks::ui::WidgetAnimationEventBinding::userTag DisplayName"
     },
     "51a523d8-3d2c-f8a0-aef4-f44a75334b66": {
       "source": "Color drawn instead of the glass when it is unavailable or Low Quality is on.",
@@ -1120,6 +1248,10 @@
       "source": "Widget Alignment",
       "context": "rocks::ui::WidgetAlignment DisplayName"
     },
+    "552b4436-5a7e-1a55-dea4-49e04173b8d5": {
+      "source": "Function",
+      "context": "rocks::ui::ViewModelConversion::function DisplayName"
+    },
     "55422460-0f64-546a-f1d1-d5811742c9a4": {
       "source": "Is Focusable",
       "context": "rocks::ui::UserWidget::focusable_ DisplayName"
@@ -1127,6 +1259,10 @@
     "559f687a-4ff3-74ac-82f2-62f2c1cf5cf9": {
       "source": "Color",
       "context": "rocks::ui::RichTextStyle::tint DisplayName"
+    },
+    "55f1d2fe-3918-4a3c-6969-6d54a9d76f62": {
+      "source": "Started",
+      "context": "rocks::ui::WidgetAnimationEvent::Started DisplayName"
     },
     "55f1ffcc-e56c-dcd0-400f-a4c0e3022c47": {
       "source": "Scale",
@@ -1156,6 +1292,10 @@
       "source": "Horizontal Alignment",
       "context": "rocks::ui::GridWidgetSlot::horizontal_ DisplayName"
     },
+    "57e309b5-224b-6341-79ec-91c9cb93e6c8": {
+      "source": "Bindings",
+      "context": "rocks::ui::ViewModelAssetData::bindings_ DisplayName"
+    },
     "581e69d7-e072-09a1-7cb9-9d38d961dc0b": {
       "source": "Piece Tint",
       "context": "rocks::ui::ThrobberWidget::pieceTint_ DisplayName"
@@ -1171,6 +1311,10 @@
     "5899d9f3-6bea-e9de-b2dc-4d4509c95d01": {
       "source": "Size Rule",
       "context": "rocks::ui::ScrollBoxWidgetSlot::sizeRule_ DisplayName"
+    },
+    "589a46bc-c16a-71be-ddef-ee078d2a02bd": {
+      "source": "View Model Resolver",
+      "context": "rocks::ui::ViewModelResolver DisplayName"
     },
     "58ba4fb3-2902-3dd4-ff70-38b2431bf79a": {
       "source": "Auto",
@@ -1188,6 +1332,10 @@
       "source": "Locked",
       "context": "rocks::ui::SliderWidget::locked_ DisplayName"
     },
+    "59d9cc2e-b5bc-d741-22c3-358927a46d80": {
+      "source": "Property Path",
+      "context": "rocks::ui::ViewModelCreation::PropertyPath DisplayName"
+    },
     "5a497145-c2c4-7592-dde6-a8815265a791": {
       "source": "Widget Progress Bar Style",
       "context": "rocks::ui::WidgetProgressBarStyle DisplayName"
@@ -1195,6 +1343,10 @@
     "5afb8fe7-dc6f-9a5c-5308-cc6707c47f94": {
       "source": "Stable Id",
       "context": "rocks::ui::Widget::stableId_ DisplayName"
+    },
+    "5baeade1-d69b-897c-dc9e-44c38729c641": {
+      "source": "Object array field of the item class that gives the children of each item.",
+      "context": "rocks::ui::TreeViewWidget::childrenField_ Help"
     },
     "5bb14cf0-057d-109e-edc1-189446981a22": {
       "source": "Shape",
@@ -1220,13 +1372,13 @@
       "source": "Wait",
       "context": "rocks::ui::WidgetMouseCursor::Wait DisplayName"
     },
-    "5c67ac43-2da3-e384-1cb8-f81e1b00150f": {
-      "source": "Two Way",
-      "context": "rocks::ui::WidgetPropertyBinding::twoWay DisplayName"
-    },
     "5c746cde-d82a-f1a6-aaca-5198a0e86a56": {
       "source": "Largest size along the stack direction.",
       "context": "rocks::ui::StackWidgetSlot::maxSize_ Help"
+    },
+    "5ca01e63-1fce-1abf-dc68-4a5e0176e979": {
+      "source": "User Widget Extension",
+      "context": "rocks::ui::UserWidgetExtension DisplayName"
     },
     "5cd5ba1f-2a0a-9cb6-18f1-5c39dc10a84f": {
       "source": "State Changed",
@@ -1340,9 +1492,9 @@
       "source": "Material Vector G",
       "context": "rocks::ui::WidgetAnimationChannel::MaterialVectorG DisplayName"
     },
-    "6487f0e9-3ab7-6528-6b45-45af8df0dbeb": {
-      "source": "Inactive",
-      "context": "rocks::ui::DynamicEntryBoxWidget::inactive_ DisplayName"
+    "64b64051-eb27-5d3c-a0c6-5a9aa7385e7b": {
+      "source": "One Time",
+      "context": "rocks::ui::ViewModelBindingMode::OneTime DisplayName"
     },
     "65bb3ec5-bdd6-bce2-9945-ad67bcff1885": {
       "source": "Glass Surface Widget Slot",
@@ -1376,10 +1528,6 @@
       "source": "End Slider Movement",
       "context": "rocks::ui::VectorInputBoxWidget::endDrag_ DisplayName"
     },
-    "69892a89-ba1d-5d55-d4da-54bc48719d88": {
-      "source": "Brush",
-      "context": "Category Brush"
-    },
     "69bd1a20-7566-5945-39b4-694959fb174f": {
       "source": "Tool Tip Text",
       "context": "rocks::ui::Widget::toolTipText_ DisplayName"
@@ -1400,6 +1548,10 @@
       "source": "Select All Text on Commit",
       "context": "rocks::ui::SpinBoxWidget::selectAllTextOnCommit_ DisplayName"
     },
+    "6ae171f3-222c-2601-2e29-198b7a47bbe5": {
+      "source": "Margin Bottom",
+      "context": "rocks::ui::WidgetAnimationChannel::MarginBottom DisplayName"
+    },
     "6afc4272-9640-a063-b47e-b9a3976b5fea": {
       "source": "Border Widget Slot",
       "context": "rocks::ui::BorderWidgetSlot DisplayName"
@@ -1408,10 +1560,6 @@
       "source": "Smallest size along the stack direction.",
       "context": "rocks::ui::StackWidgetSlot::minSize_ Help"
     },
-    "6c50449d-b229-a7c9-835e-dc2a501c42e6": {
-      "source": "Target Field",
-      "context": "rocks::ui::WidgetPropertyBinding::targetField DisplayName"
-    },
     "6c827c0f-a4ea-5e96-bac8-b275cbe21bc9": {
       "source": "Clip to Bounds Always",
       "context": "rocks::ui::WidgetClipping::ClipToBoundsAlways DisplayName"
@@ -1419,6 +1567,18 @@
     "6c92af59-cc41-cf09-4c62-bff00324ad9d": {
       "source": "Cleared",
       "context": "rocks::ui::WidgetTextCommitReason::Cleared DisplayName"
+    },
+    "6ccb68c5-25d6-4609-1ebb-27353fda5b58": {
+      "source": "View Model Asset Data",
+      "context": "rocks::ui::ViewModelAssetData DisplayName"
+    },
+    "6d095a94-0bb9-96b4-ae89-b1db7450da67": {
+      "source": "View Model Collection",
+      "context": "rocks::ui::ViewModelCollection DisplayName"
+    },
+    "6d0c8742-5be8-707d-bad3-ba81c394064f": {
+      "source": "Clock",
+      "context": "rocks::ui::WidgetAnimation::clock_ DisplayName"
     },
     "6d0f908a-1d73-3925-d983-e6dfbc380733": {
       "source": "Tool Tip Widget",
@@ -1431,6 +1591,18 @@
     "6d96029b-6f73-5dce-8219-ba79a2646b95": {
       "source": "Value Changed",
       "context": "rocks::ui::SpinBoxWidget::changed_ DisplayName"
+    },
+    "6dd1f3cf-c348-13bd-46c1-3ec85f96e800": {
+      "source": "Resolver",
+      "context": "rocks::ui::ViewModelDefinition::resolver DisplayName"
+    },
+    "6ddaaf99-4f4a-7638-2b89-3c0697011c5e": {
+      "source": "Source Field",
+      "context": "rocks::ui::ViewModelConversionArgument::sourceField DisplayName"
+    },
+    "6df33753-0e26-df3e-e8c8-f5634a7def37": {
+      "source": "Entry Height Mode",
+      "context": "rocks::ui::ListViewWidget::rowHeightMode_ DisplayName"
     },
     "6e1ab948-1c2a-91da-801c-73cd7b835564": {
       "source": "Event Bindings",
@@ -1451,6 +1623,10 @@
     "6f1321d4-e69a-f508-1d6f-0a8dce4bf0cd": {
       "source": "Unhovered",
       "context": "rocks::ui::ButtonWidget::unhovered_ DisplayName"
+    },
+    "6fc0c72a-9b5b-a624-04b8-81c3a15ad54c": {
+      "source": "Source",
+      "context": "rocks::ui::ViewModelConversionArgument::source DisplayName"
     },
     "6fc483a1-5931-bd13-2790-7740c3e2c1a5": {
       "source": "Progress Bar Widget",
@@ -1491,6 +1667,10 @@
     "72034ec1-f8d3-9332-3b59-19160531da6b": {
       "source": "Box casts a rounded rectangle; Content casts the shape of the content.",
       "context": "rocks::ui::ShadowBoxWidget::shape_ Help"
+    },
+    "720728aa-fcd9-e841-788d-a427e4a194e2": {
+      "source": "Models",
+      "context": "rocks::ui::ViewModelCollection::models_ DisplayName"
     },
     "7230c963-62c9-3a34-25af-c7bec3792ad9": {
       "source": "Brush Color",
@@ -1540,6 +1720,10 @@
       "source": "Fit Width",
       "context": "rocks::ui::WidgetFitMode::FitWidth DisplayName"
     },
+    "74902b93-95bb-e180-7b03-05c11eea68e2": {
+      "source": "Widget Animation Event Binding",
+      "context": "rocks::ui::WidgetAnimationEventBinding DisplayName"
+    },
     "7498133d-b6cc-1fe7-6145-a9737858f8fd": {
       "source": "Top to Bottom",
       "context": "rocks::ui::WidgetProgressDirection::TopToBottom DisplayName"
@@ -1560,6 +1744,10 @@
       "source": "Column",
       "context": "rocks::ui::GridWidgetSlot::column_ DisplayName"
     },
+    "75431438-6cf2-1caa-ed73-cb0e28bea0f4": {
+      "source": "Id",
+      "context": "rocks::ui::ViewModelBinding::id DisplayName"
+    },
     "7592e79b-5968-601c-d7cf-63a9c6825c34": {
       "source": "Unit",
       "context": "rocks::ui::VectorInputBoxWidget::unit_ DisplayName"
@@ -1575,6 +1763,10 @@
     "763b8586-182a-6797-e806-34543c6b77d2": {
       "source": "Press Method",
       "context": "rocks::ui::ButtonWidget::pressMethod_ DisplayName"
+    },
+    "76479a94-e183-ce6c-7667-4fafff10527a": {
+      "source": "Manual",
+      "context": "rocks::ui::ViewModelCreation::Manual DisplayName"
     },
     "76490673-c735-d611-48a8-38d60fb8eed8": {
       "source": "Widget Brush",
@@ -1656,6 +1848,10 @@
       "source": "Widget Orientation",
       "context": "rocks::ui::WidgetOrientation DisplayName"
     },
+    "7d88ad30-eed4-e8d8-694f-447328938993": {
+      "source": "Color A",
+      "context": "rocks::ui::WidgetAnimationChannel::ColorA DisplayName"
+    },
     "7dae94cf-e81d-3593-d297-cb6159bb09b5": {
       "source": "Allow Spin",
       "context": "rocks::ui::NumericEntryBoxWidget::allowSpin_ DisplayName"
@@ -1676,6 +1872,10 @@
       "source": "Value",
       "context": "rocks::ui::SliderWidget::value_ DisplayName"
     },
+    "7f770c3c-29b6-12c7-2a2b-4c1482d0a2a5": {
+      "source": "Slot",
+      "context": "rocks::ui::WidgetAnimationTrack::slot DisplayName"
+    },
     "7f7fbb00-bf9e-37f8-0d94-3adc33db26c4": {
       "source": "Lets the user select and copy the text.",
       "context": "rocks::ui::MarkdownWidget::selectable_ Help"
@@ -1691,6 +1891,10 @@
     "7ff43d7b-4880-3594-2d36-e39ea498f695": {
       "source": "Back Pad Scrolling",
       "context": "rocks::ui::ScrollBoxWidget::padBefore_ DisplayName"
+    },
+    "81221eda-d69a-49c1-3d7f-e6a633bff435": {
+      "source": "Color G",
+      "context": "rocks::ui::WidgetAnimationChannel::ColorG DisplayName"
     },
     "816f4614-6f03-3563-e96c-3590c39dbd1d": {
       "source": "Aligned Widget Slot",
@@ -1712,9 +1916,21 @@
       "source": "Step Size",
       "context": "rocks::ui::RadialSliderWidget::step_ DisplayName"
     },
+    "828eb786-b29c-0117-3db6-2150c40e6a9e": {
+      "source": "Path",
+      "context": "rocks::ui::ViewModelDefinition::path DisplayName"
+    },
+    "82d75021-3b1a-74ae-46a0-aee2509d50a6": {
+      "source": "Events Backward",
+      "context": "rocks::ui::WidgetAnimation::eventsBackward_ DisplayName"
+    },
     "83de1063-461d-de55-ca0c-24b0117b4212": {
       "source": "Slider Handle Color",
       "context": "rocks::ui::SliderWidget::handleTint_ DisplayName"
+    },
+    "8437d6c8-a8c6-a9fe-ffe6-11df7cb3130d": {
+      "source": "Two Way",
+      "context": "rocks::ui::ViewModelBindingMode::TwoWay DisplayName"
     },
     "84440679-b0d0-16fc-bbd0-08d99d4ce88f": {
       "source": "Has Z",
@@ -1731,6 +1947,10 @@
     "84d484a0-8498-7997-0d6b-1af350bdff6b": {
       "source": "Widget Switcher Widget Slot",
       "context": "rocks::ui::WidgetSwitcherWidgetSlot DisplayName"
+    },
+    "851c74a1-12fc-73f3-1637-98d86077e6dd": {
+      "source": "Game Undilated",
+      "context": "rocks::ui::WidgetAnimationClock::GameUndilated DisplayName"
     },
     "8531ae57-69e9-dd75-7ffa-11933df5036e": {
       "source": "Padding",
@@ -1756,6 +1976,10 @@
       "source": "Justification",
       "context": "rocks::ui::TextLayoutWidget::justification_ DisplayName"
     },
+    "86c91a16-ede1-b76a-f332-10efa55be597": {
+      "source": "Real",
+      "context": "rocks::ui::WidgetAnimationClock::Real DisplayName"
+    },
     "86e5a18a-18f4-b7e0-5508-98f89138a649": {
       "source": "Has W",
       "context": "rocks::ui::VectorInputBoxWidget::hasW_ DisplayName"
@@ -1763,6 +1987,10 @@
     "8712cd3a-eec1-6d9f-fdbc-0cd1fece0519": {
       "source": "Rule",
       "context": "rocks::ui::WidgetNavigationRule::rule DisplayName"
+    },
+    "87923cde-5a91-537d-0fe0-53294e5badb2": {
+      "source": "Optional",
+      "context": "rocks::ui::ViewModelDefinition::optional DisplayName"
     },
     "87eb6b4c-a8b4-8478-105e-9e8a7147cb58": {
       "source": "Scroll Bar Visibility",
@@ -1807,6 +2035,10 @@
     "8b047866-111d-7bc3-87ca-443351a2ecdf": {
       "source": "Start",
       "context": "rocks::ui::WidgetScrollIntoViewAlignment::Start DisplayName"
+    },
+    "8b0efd5a-a943-c809-0ea0-9ce7827feb72": {
+      "source": "Wrap Horizontal Navigation",
+      "context": "rocks::ui::TileViewWidget::wrapHorizontalNavigation_ DisplayName"
     },
     "8b7a2de5-4f6d-18a6-80b2-8bee2ebf0852": {
       "source": "Scale X",
@@ -1868,10 +2100,6 @@
       "source": "Padding",
       "context": "rocks::ui::BorderWidget::padding_ DisplayName"
     },
-    "8f771824-ff83-ee3b-3ff6-6bd6287fdb8f": {
-      "source": "Widget",
-      "context": "rocks::ui::WidgetPropertyBinding::widget DisplayName"
-    },
     "8f779b4a-5c6a-cb09-7761-eacf5b2270e7": {
       "source": "Items",
       "context": "rocks::ui::ComboBoxWidget::options_ DisplayName"
@@ -1908,6 +2136,10 @@
       "source": "Button Padding",
       "context": "rocks::ui::CarouselNavBarWidget::buttonPadding_ DisplayName"
     },
+    "92e929e7-2ed7-6bb1-f877-4d90853bd869": {
+      "source": "Widget asset used for each entry; its controller is the entry class.",
+      "context": "rocks::ui::ListViewWidget::entryWidgetAsset_ Help"
+    },
     "9317b9a9-15d5-1ffc-32c3-9b2dd30c27fa": {
       "source": "Options",
       "context": "rocks::ui::ComboBoxKeyWidget::options_ DisplayName"
@@ -1919,6 +2151,10 @@
     "93a9766b-36b9-1fa8-fa1e-c86b6d76f7fe": {
       "source": "Opening",
       "context": "rocks::ui::ComboBoxWidgetBase::opening_ DisplayName"
+    },
+    "9454665f-7f4c-3ca6-9364-143347f4c90e": {
+      "source": "Constant",
+      "context": "rocks::ui::ViewModelConversionArgument::constant DisplayName"
     },
     "95286e4d-2070-d860-eba8-62ecdeabda47": {
       "source": "Widget Tree",
@@ -1935,6 +2171,10 @@
     "961cd2af-4a78-4a9d-705c-5f52d4a9b63a": {
       "source": "Initial Offset",
       "context": "rocks::ui::ScrollBoxWidget::initialOffset_ DisplayName"
+    },
+    "963bb3a8-f30c-c69b-8770-a8afdd67401a": {
+      "source": "View Model Conversion Library",
+      "context": "rocks::ui::ViewModelConversionLibrary DisplayName"
     },
     "96f757ce-4c67-0843-73b9-276ee8d9f0aa": {
       "source": "Move Speed",
@@ -1996,6 +2236,10 @@
       "source": "Image Widget",
       "context": "rocks::ui::ImageWidget DisplayName"
     },
+    "99e4a10c-b024-05fb-3a7b-ceed0f567df4": {
+      "source": "Settable",
+      "context": "rocks::ui::ViewModelDefinition::settable DisplayName"
+    },
     "9a3dbab7-ad42-7880-033d-c9d2f6d6ac34": {
       "source": "Min Desired Slot Size",
       "context": "rocks::ui::UniformGridPanelWidget::minimumCellSize_ DisplayName"
@@ -2004,9 +2248,17 @@
       "source": "Step Size",
       "context": "rocks::ui::SliderWidget::step_ DisplayName"
     },
+    "9ac8b0c7-c357-d974-5d98-66943616acbd": {
+      "source": "Content",
+      "context": "rocks::ui::WidgetNamedSlotBinding::content DisplayName"
+    },
     "9ac96059-f89a-01b2-a005-c921b96b7094": {
       "source": "Tree View Widget",
       "context": "rocks::ui::TreeViewWidget DisplayName"
+    },
+    "9bdd6b87-4dd3-d0fc-2ea3-87717cfbb9e4": {
+      "source": "Widget View Models",
+      "context": "rocks::ui::WidgetViewModels DisplayName"
     },
     "9c7db17b-5e53-fd76-e2e7-d729be94e5e8": {
       "source": "Percent",
@@ -2027,6 +2279,10 @@
     "9d9faaf9-2206-3b43-00c6-b49bd09f8a53": {
       "source": "Apply Alpha to Blur",
       "context": "rocks::ui::BackgroundBlurWidget::applyAlphaToBlur_ DisplayName"
+    },
+    "9e115a13-7f4e-5279-88b8-c35b71f7f278": {
+      "source": "Entry Widget Class",
+      "context": "rocks::ui::ListViewWidget::entryWidgetClass_ DisplayName"
     },
     "9e390740-6cd7-bc13-a205-d60d726aa3f0": {
       "source": "Widget Animation Track",
@@ -2055,6 +2311,10 @@
     "a0ad9d8d-c53e-b2f7-bd3e-16ad020c969e": {
       "source": "Bottom to Top",
       "context": "rocks::ui::WidgetProgressDirection::BottomToTop DisplayName"
+    },
+    "a0bbe511-76b5-1aeb-fa08-5360107c5cb4": {
+      "source": "Finished",
+      "context": "rocks::ui::WidgetAnimationEvent::Finished DisplayName"
     },
     "a182ee27-dd82-43af-65f8-41d2f530a5ed": {
       "source": "Wheel Enabled",
@@ -2092,6 +2352,10 @@
       "source": "Maximum Value",
       "context": "rocks::ui::SpinBoxWidget::maxValue_ DisplayName"
     },
+    "a43945a0-8f23-eedf-44dc-878576182ae8": {
+      "source": "Widget Animation Event",
+      "context": "rocks::ui::WidgetAnimationEvent DisplayName"
+    },
     "a4eed099-821a-fa7b-cd55-ede1a86f5258": {
       "source": "Text Changed",
       "context": "rocks::ui::EditableTextWidget::changed_ DisplayName"
@@ -2103,6 +2367,10 @@
     "a5a18e84-2dd7-9345-5a01-b8f57f87254f": {
       "source": "Active Widget Index",
       "context": "rocks::ui::CarouselWidget::activeIndex_ DisplayName"
+    },
+    "a5b11044-e3a5-9446-a3eb-ea61e6deeb5a": {
+      "source": "Name of the entry's Manual ViewModel that receives each list item.",
+      "context": "rocks::ui::ListViewWidget::entryViewModel_ Help"
     },
     "a61f5b6f-af68-cfe4-0546-1fc79f90455f": {
       "source": "Animate Horizontally",
@@ -2172,6 +2440,10 @@
       "source": "Blur Strength",
       "context": "rocks::ui::PostBufferEntry::blurStrength DisplayName"
     },
+    "acca5b6c-292e-128a-f5d4-a5665d3939dd": {
+      "source": "Tick",
+      "context": "rocks::ui::ViewModelExecution::Tick DisplayName"
+    },
     "acf3da9d-5fc2-27b6-dd59-6640eb6644af": {
       "source": "Control",
       "context": "rocks::ui::InputKeySelectorWidget::control_ DisplayName"
@@ -2180,10 +2452,6 @@
       "source": "Widget Horizontal Alignment",
       "context": "rocks::ui::WidgetHorizontalAlignment DisplayName"
     },
-    "ad5d4ec4-c3f9-2c19-00f7-7ecda5cbe824": {
-      "source": "View Model",
-      "context": "rocks::ui::UserWidget::viewModel_ DisplayName"
-    },
     "ada2deee-0461-27c9-d73b-eeac1a0987ee": {
       "source": "Can Children Be Accessible",
       "context": "rocks::ui::Widget::childrenAccessible_ DisplayName"
@@ -2191,6 +2459,14 @@
     "adac39f3-6a90-a85b-386d-844bd36f8d69": {
       "source": "Post Buffer Entry",
       "context": "rocks::ui::PostBufferEntry DisplayName"
+    },
+    "adcd7541-fe6e-9344-c2f7-90cdb25c2b0a": {
+      "source": "Conversions",
+      "context": "rocks::ui::ViewModelAssetData::conversions_ DisplayName"
+    },
+    "ade28484-9632-5b16-f0da-a617ab3774ef": {
+      "source": "Auto",
+      "context": "rocks::ui::ViewModelExecution::Auto DisplayName"
     },
     "ade9b23e-9f46-6198-7504-98cbcdb01249": {
       "source": "Value at the end of the arc.",
@@ -2208,9 +2484,17 @@
       "source": "Margin",
       "context": "rocks::ui::WidgetBrush::margin DisplayName"
     },
+    "af0bf4d7-5143-a2c9-0b53-0fa2808aac4d": {
+      "source": "View Model Conversions",
+      "context": "rocks::ui::ViewModelConversions DisplayName"
+    },
     "af661608-90d2-51e5-5c05-d6af92427152": {
       "source": "Low Quality",
       "context": "rocks::ui::GlassSurfaceWidget::lowQuality_ DisplayName"
+    },
+    "b0270aa7-f3d6-7d1b-1493-2e44a6349471": {
+      "source": "Fixed gives every entry the entry height; Measured uses the height of the entry content and treats the entry height as the minimum.",
+      "context": "rocks::ui::ListViewWidget::rowHeightMode_ Help"
     },
     "b027267c-8e65-1d4f-34aa-91196c559a85": {
       "source": "Pivot",
@@ -2228,6 +2512,10 @@
       "source": "Carousel",
       "context": "Category Carousel"
     },
+    "b1d1fb32-5786-c1d5-7124-a2cc5f8f7357": {
+      "source": "Extensions",
+      "context": "rocks::ui::UserWidget::extensions_ DisplayName"
+    },
     "b1dad779-9065-af13-ce1e-acbe3b111510": {
       "source": "Widget",
       "context": "rocks::ui::Widget DisplayName"
@@ -2235,6 +2523,10 @@
     "b211f1e5-c061-a214-192a-d727fbdb0876": {
       "source": "Stop",
       "context": "rocks::ui::WidgetNavigationRuleKind::Stop DisplayName"
+    },
+    "b26f33ce-50fd-1c74-5bb8-7d4e4aff57de": {
+      "source": "Source Kind",
+      "context": "rocks::ui::ViewModelConversionArgument::sourceKind DisplayName"
     },
     "b2c02dd3-f151-db60-b806-ebed8583173d": {
       "source": "Content Widget",
@@ -2247,6 +2539,10 @@
     "b343c439-b1ca-1c09-37dd-15c26096afe9": {
       "source": "Text",
       "context": "rocks::ui::MarkdownWidget::text_ DisplayName"
+    },
+    "b3569563-72c0-81d1-255a-93bc6aba6ff9": {
+      "source": "Source Path",
+      "context": "rocks::ui::ViewModelBinding::sourcePath DisplayName"
     },
     "b3aeabec-405d-970b-57b8-baaedf228ef6": {
       "source": "User Scrolled",
@@ -2271,6 +2567,10 @@
     "b51dd179-8a4a-d000-4cf1-356706c45fbf": {
       "source": "Shear",
       "context": "rocks::ui::WidgetTransform::shear DisplayName"
+    },
+    "b54e081d-f45b-b400-739e-96773b90bd4d": {
+      "source": "Entry ViewModel",
+      "context": "rocks::ui::ListViewWidget::entryViewModel_ DisplayName"
     },
     "b5841cee-684a-90de-cf5c-6d5d56e3f18c": {
       "source": "Mouse Uses Step",
@@ -2299,6 +2599,10 @@
     "b6256f2f-47c8-1e4f-01f0-43fbc15849d1": {
       "source": "Underline",
       "context": "rocks::ui::TextLayoutWidget::underline_ DisplayName"
+    },
+    "b6d82f85-164e-a0ba-fc8c-09fccf3795e1": {
+      "source": "Widget Animation Event Key",
+      "context": "rocks::ui::WidgetAnimationEventKey DisplayName"
     },
     "b6dbb868-c27f-6ea8-57f2-d26c0d7a601f": {
       "source": "Clipping",
@@ -2332,6 +2636,10 @@
       "source": "Widget Button Click Method",
       "context": "rocks::ui::WidgetButtonClickMethod DisplayName"
     },
+    "b9205ee7-b115-493e-ea08-1c22b169704b": {
+      "source": "Time",
+      "context": "rocks::ui::WidgetAnimationEventKey::time DisplayName"
+    },
     "b9a33707-edb7-c21a-76a1-a5bc3fd227d3": {
       "source": "Radial Box Settings",
       "context": "rocks::ui::RadialBoxSettings DisplayName"
@@ -2351,6 +2659,10 @@
     "ba7cc200-c5c1-b389-88c0-7b7cd38ebdf0": {
       "source": "Strike Through",
       "context": "rocks::ui::TextLayoutWidget::strikeThrough_ DisplayName"
+    },
+    "baacad22-821a-a679-4147-2c20099ce5aa": {
+      "source": "One Way to Source",
+      "context": "rocks::ui::ViewModelBindingMode::OneWayToSource DisplayName"
     },
     "bb2ee9be-5930-e630-6124-e2276362fceb": {
       "source": "Best Fit Unit",
@@ -2376,6 +2688,14 @@
       "source": "Precise",
       "context": "rocks::ui::WidgetButtonClickMethod::Precise DisplayName"
     },
+    "bc4c159b-08bb-263c-bdb0-324172a26861": {
+      "source": "Mode",
+      "context": "rocks::ui::ViewModelBinding::mode DisplayName"
+    },
+    "bc868205-43bf-7f1e-7360-012465a04d3a": {
+      "source": "Widget Named Slot Binding",
+      "context": "rocks::ui::WidgetNamedSlotBinding DisplayName"
+    },
     "bc92ea7e-401d-4197-4350-c7698979628f": {
       "source": "Key Selection",
       "context": "Category Key Selection"
@@ -2384,9 +2704,17 @@
       "source": "Bar Fill Type",
       "context": "rocks::ui::ProgressBarWidget::direction_ DisplayName"
     },
+    "bcc2a215-2f65-e850-5dee-f277c9119fbd": {
+      "source": "Margin Top",
+      "context": "rocks::ui::WidgetAnimationChannel::MarginTop DisplayName"
+    },
     "bcdcd135-55db-05af-e5b2-96e47278e2e1": {
       "source": "Stretch Direction",
       "context": "rocks::ui::ScaleLayerWidget::fitDirection_ DisplayName"
+    },
+    "bcf5eae9-895d-447e-0fb7-35cd4f52a61d": {
+      "source": "Name",
+      "context": "rocks::ui::ViewModelDefinition::name DisplayName"
     },
     "bd83e369-d5e8-61fc-ce26-e557f0249b8f": {
       "source": "Duration",
@@ -2420,10 +2748,6 @@
       "source": "Pad Bottom",
       "context": "rocks::ui::SafeZoneWidget::bottom_ DisplayName"
     },
-    "beef471c-79e2-a1e1-d0f3-5f17897687a2": {
-      "source": "Source Field",
-      "context": "rocks::ui::WidgetPropertyBinding::sourceField DisplayName"
-    },
     "bf1fc7c6-f855-0d24-00b1-22f6b486d958": {
       "source": "Wrap",
       "context": "rocks::ui::WidgetNavigationRuleKind::Wrap DisplayName"
@@ -2435,6 +2759,10 @@
     "bf960b2f-25d5-bd2d-6391-9446e9d3b700": {
       "source": "Thumb Size",
       "context": "rocks::ui::ScrollBarWidget::thumbSize_ DisplayName"
+    },
+    "bfc89a63-9e93-bacb-2c46-990141975b19": {
+      "source": "Entry Widget Generated",
+      "context": "rocks::ui::ListViewWidget::entryGenerated_ DisplayName"
     },
     "bfcc91e7-2420-e751-4ffd-f1937a64e442": {
       "source": "Bar Fill Style",
@@ -2451,6 +2779,10 @@
     "c045bdf4-bf7d-cd59-5405-eece28c16926": {
       "source": "Anchor Canvas Widget Slot",
       "context": "rocks::ui::AnchorCanvasWidgetSlot DisplayName"
+    },
+    "c0474080-312b-fd2f-3d6c-4e824a571075": {
+      "source": "One Way",
+      "context": "rocks::ui::ViewModelBindingMode::OneWay DisplayName"
     },
     "c06035e0-979e-a62a-032a-2f85f801faf7": {
       "source": "Channel",
@@ -2512,6 +2844,10 @@
       "source": "Fill Rules",
       "context": "Category Fill Rules"
     },
+    "c491e6fc-170e-e3af-bfa3-b5117a253579": {
+      "source": "Sources",
+      "context": "rocks::ui::WidgetViewModels::sources_ DisplayName"
+    },
     "c5696d2a-99bf-d635-6735-a694ac897cb8": {
       "source": "Consume Mouse Wheel",
       "context": "rocks::ui::ScrollBoxWidget::wheelPolicy_ DisplayName"
@@ -2548,6 +2884,10 @@
       "source": "Angular Offset",
       "context": "rocks::ui::RadialSliderWidget::angularOffset_ DisplayName"
     },
+    "c75feb99-18b0-e59d-5303-fc89e0734ced": {
+      "source": "Animation Event Bindings",
+      "context": "rocks::ui::WidgetAsset::animationEventBindings_ DisplayName"
+    },
     "c7f16708-4245-c222-700d-3f58a61be8de": {
       "source": "Display Unit",
       "context": "rocks::ui::SpinBoxWidget::displayUnit_ DisplayName"
@@ -2555,6 +2895,10 @@
     "c8258b0a-926c-41a5-b3cd-d9f4427a5f67": {
       "source": "Distribute Items Evenly",
       "context": "rocks::ui::RadialBoxSettings::distributeEvenly DisplayName"
+    },
+    "c83301b8-941b-57b0-0f63-35e4aa90c6bc": {
+      "source": "Color R",
+      "context": "rocks::ui::WidgetAnimationChannel::ColorR DisplayName"
     },
     "c8c9f34a-347a-6c46-9b9d-88d9d9d2df22": {
       "source": "Font Size",
@@ -2572,9 +2916,21 @@
       "source": "Scrollbar Placement",
       "context": "rocks::ui::ScrollBoxWidget::placement_ DisplayName"
     },
+    "c9ef4f41-333a-4a1c-268c-c6be4e65c0da": {
+      "source": "View Model Execution",
+      "context": "rocks::ui::ViewModelExecution DisplayName"
+    },
+    "ca97941a-f13e-6677-8f1b-7697a6c8b5de": {
+      "source": "Entry Widget Released",
+      "context": "rocks::ui::ListViewWidget::entryReleased_ DisplayName"
+    },
     "cad6bacc-4786-f430-598d-50417b4b2b31": {
       "source": "Vertical Box Widget Slot",
       "context": "rocks::ui::VerticalBoxWidgetSlot DisplayName"
+    },
+    "cb5a5182-67b5-d270-cd5d-e115f6698c89": {
+      "source": "Create Instance",
+      "context": "rocks::ui::ViewModelCreation::CreateInstance DisplayName"
     },
     "cc19e705-7011-3631-5a0a-9a09f283f07a": {
       "source": "Size Box Widget",
@@ -2656,6 +3012,10 @@
       "source": "Released",
       "context": "rocks::ui::ButtonWidget::released_ DisplayName"
     },
+    "d028d0b8-daed-4517-b504-0ba1ecab454a": {
+      "source": "Widget",
+      "context": "rocks::ui::ViewModelSourceKind::Widget DisplayName"
+    },
     "d02f3897-f664-d281-98b1-67fa4099194b": {
       "source": "Super",
       "context": "rocks::ui::InputKeySelectorWidget::super_ DisplayName"
@@ -2667,6 +3027,10 @@
     "d07e7b6b-97d7-1aa9-eb10-e7f69cc23111": {
       "source": "Row",
       "context": "rocks::ui::GridWidgetSlot::row_ DisplayName"
+    },
+    "d0d7d161-ca6e-4335-1b16-283c86c99d6a": {
+      "source": "Follow Collection",
+      "context": "rocks::ui::ViewModelDefinition::followCollection DisplayName"
     },
     "d11dbfa2-6fe4-80bd-117a-e74594a5083f": {
       "source": "Move",
@@ -2695,6 +3059,10 @@
     "d303b52f-5e50-2cf1-47a5-a412824ecbaa": {
       "source": "Left to Right",
       "context": "rocks::ui::WidgetProgressDirection::LeftToRight DisplayName"
+    },
+    "d30a009b-5885-28e6-c499-04f54a759987": {
+      "source": "Cutscene",
+      "context": "rocks::ui::WidgetAnimationClock::Cutscene DisplayName"
     },
     "d378b4d3-433c-1ff4-05c4-e21cd4b3b705": {
       "source": "Text",
@@ -2732,6 +3100,10 @@
       "source": "Rich Text Style",
       "context": "rocks::ui::RichTextStyle DisplayName"
     },
+    "d5cfc5aa-3576-3e3e-c4ca-b930f35c0af0": {
+      "source": "Fixed",
+      "context": "rocks::ui::WidgetListRowHeightMode::Fixed DisplayName"
+    },
     "d5f51b93-31f7-1d68-4515-9f81a9672356": {
       "source": "Override Scrollbar Placement",
       "context": "rocks::ui::ScrollBoxWidget::overridePlacement_ DisplayName"
@@ -2768,9 +3140,17 @@
       "source": "User Widget",
       "context": "rocks::ui::UserWidget DisplayName"
     },
+    "d7d20216-d9e2-01be-0ab9-be055b06e5fd": {
+      "source": "Execution",
+      "context": "rocks::ui::ViewModelBinding::execution DisplayName"
+    },
     "d7d916b0-37de-318d-4727-b11a01b8e5c4": {
       "source": "Corner Radii",
       "context": "rocks::ui::WidgetBrush::cornerRadii DisplayName"
+    },
+    "d7f90c02-8019-c70c-e7d0-07b8f4be3472": {
+      "source": "Resolver",
+      "context": "rocks::ui::ViewModelCreation::Resolver DisplayName"
     },
     "d8507a24-4e5f-a81f-b6be-b8d24af77323": {
       "source": "Radius",
@@ -2792,6 +3172,10 @@
       "source": "Margin Size",
       "context": "rocks::ui::RadialBoxSettings::margin DisplayName"
     },
+    "d947d043-a56c-9e6f-06cf-2f504f489ce1": {
+      "source": "Extensions",
+      "context": "rocks::ui::WidgetAsset::extensions_ DisplayName"
+    },
     "d985734a-af90-d964-6cdd-b373d1dd8673": {
       "source": "Tint applied to each piece.",
       "context": "rocks::ui::CircularThrobberWidget::pieceTint_ Help"
@@ -2807,6 +3191,10 @@
     "da3ac12c-6034-bc9f-80fa-e9f74a479ad6": {
       "source": "From Center",
       "context": "rocks::ui::WidgetProgressDirection::FromCenter DisplayName"
+    },
+    "da6140e8-2a33-5511-aa0b-9d94c422406b": {
+      "source": "Context",
+      "context": "rocks::ui::ViewModelCreation::Context DisplayName"
     },
     "da64b841-fc9d-7e97-1d1d-b757b9e783b3": {
       "source": "Navigation",
@@ -2836,6 +3224,14 @@
       "source": "Touch Method",
       "context": "rocks::ui::ButtonWidget::touchMethod_ DisplayName"
     },
+    "dcc94e32-8b5c-6bdc-5159-5097c28349b3": {
+      "source": "Binding",
+      "context": "rocks::ui::ViewModelConversion::binding DisplayName"
+    },
+    "dd742046-20bb-91f8-1a57-84469692555a": {
+      "source": "IUser List Entry",
+      "context": "rocks::ui::IUserListEntry DisplayName"
+    },
     "dd7e9fec-ed1b-6278-0ef0-899fd142c655": {
       "source": "Indeterminate",
       "context": "rocks::ui::CheckBoxWidget::indeterminate_ DisplayName"
@@ -2843,6 +3239,10 @@
     "ddb2854c-af00-ff97-2db1-74dd33ba8be8": {
       "source": "Corner Radius",
       "context": "rocks::ui::GlassSurfaceWidget::cornerRadius_ DisplayName"
+    },
+    "de28c4e6-501a-74c0-9d17-c83d5fe24cf6": {
+      "source": "Widget Asset Extension",
+      "context": "rocks::ui::WidgetAssetExtension DisplayName"
     },
     "de2fe319-4d5f-fb59-04fb-219f51efedc0": {
       "source": "Glass Group Widget",
@@ -2855,6 +3255,10 @@
     "dec45708-8b8b-b889-a6e4-a29d5cb8a102": {
       "source": "None",
       "context": "rocks::ui::WidgetFitMode::None DisplayName"
+    },
+    "deda84f9-97cc-050e-0663-b10f1a5c0a29": {
+      "source": "Target Field",
+      "context": "rocks::ui::ViewModelBinding::targetField DisplayName"
     },
     "df01fc6b-2aa3-f9d8-3e15-b8ba168e73c5": {
       "source": "Left",
@@ -2884,9 +3288,21 @@
       "source": "Shows the value in the unit that reads best, such as km for a large cm value.",
       "context": "rocks::ui::NumericEntryBoxWidget::bestFitUnit_ Help"
     },
+    "e0d0fe21-26d2-03f9-3ec6-331546415841": {
+      "source": "Game",
+      "context": "rocks::ui::WidgetAnimationClock::Game DisplayName"
+    },
     "e1189952-ef9d-5411-f7e6-571cc5a7732f": {
       "source": "Left",
       "context": "rocks::ui::Widget::navLeft_ DisplayName"
+    },
+    "e11a1a66-91ce-2209-85ae-f88bb816bd6e": {
+      "source": "View Model Conversion",
+      "context": "rocks::ui::ViewModelConversion DisplayName"
+    },
+    "e11f2214-c4aa-c4c3-f01d-e485d3d08c08": {
+      "source": "Parent Asset",
+      "context": "rocks::ui::WidgetAsset::parent_ DisplayName"
     },
     "e1482afc-9b16-fd5f-9b0b-4e8aac89fbff": {
       "source": "Piece Tint",
@@ -2928,6 +3344,14 @@
       "source": "Fit in Window",
       "context": "rocks::ui::MenuAnchorWidget::fitInWindow_ DisplayName"
     },
+    "e4a4860e-689a-d402-7bfd-ed15afa661cb": {
+      "source": "Enabled",
+      "context": "rocks::ui::ViewModelBinding::enabled DisplayName"
+    },
+    "e4e48321-7f44-e094-96dd-27e4c79e5f39": {
+      "source": "Owner",
+      "context": "rocks::ui::ViewModelConversion::owner DisplayName"
+    },
     "e4f93e4d-d7ed-20db-009b-2050a1399a27": {
       "source": "Is Pointer Scrolling Enabled",
       "context": "rocks::ui::ListViewBaseWidget::pointerScrolling_ DisplayName"
@@ -2947,6 +3371,10 @@
     "e5af6c0a-4600-7e25-9e12-b30db697cbec": {
       "source": "Shadow Box Widget",
       "context": "rocks::ui::ShadowBoxWidget DisplayName"
+    },
+    "e5b07abd-14d2-dc3f-939c-2d3656748fb6": {
+      "source": "Visibility",
+      "context": "rocks::ui::WidgetAnimationChannel::Visibility DisplayName"
     },
     "e66e3601-b2c9-2480-ac41-fd7ef3ccb9fa": {
       "source": "Wrap",
@@ -3004,13 +3432,13 @@
       "source": "Widget Scroll Into View Alignment",
       "context": "rocks::ui::WidgetScrollIntoViewAlignment DisplayName"
     },
+    "ea5e1276-57c6-b5b4-2f07-1e94834a56af": {
+      "source": "Lets left and right navigation wrap to the tile on the opposite edge.",
+      "context": "rocks::ui::TileViewWidget::wrapHorizontalNavigation_ Help"
+    },
     "ea78f5fe-f408-148e-a517-499f81ff8c8b": {
       "source": "Stack Box Widget",
       "context": "rocks::ui::StackBoxWidget DisplayName"
-    },
-    "eb3c1b28-502c-5b63-572c-03fe484ef264": {
-      "source": "Property Bindings",
-      "context": "rocks::ui::WidgetAsset::propertyBindings_ DisplayName"
     },
     "eb4a3311-e1ae-42b9-1916-8e36f3e27523": {
       "source": "Widget Text Justify",
@@ -3152,6 +3580,10 @@
       "source": "Alt",
       "context": "rocks::ui::InputKeySelectorWidget::alt_ DisplayName"
     },
+    "f6b2b545-734d-1804-6f65-f294fd34e83a": {
+      "source": "Events",
+      "context": "rocks::ui::WidgetAnimation::events_ DisplayName"
+    },
     "f726a87c-099e-fdeb-98d4-a3a9fa2e0239": {
       "source": "Box",
       "context": "rocks::ui::WidgetShadowShape::Box DisplayName"
@@ -3163,6 +3595,10 @@
     "f7acbe96-7c61-397b-4939-f6a127851370": {
       "source": "Clip to Bounds",
       "context": "rocks::ui::WidgetClipping::ClipToBounds DisplayName"
+    },
+    "f7fa559f-b691-27bc-8043-b9d5087d70fc": {
+      "source": "Resolvers",
+      "context": "rocks::ui::WidgetViewModels::resolvers_ DisplayName"
     },
     "f809d132-a18d-98cf-6b31-c05ec352d2dc": {
       "source": "Minimum",
@@ -3184,6 +3620,10 @@
       "source": "Strike Through",
       "context": "rocks::ui::RichTextStyle::strikeThrough DisplayName"
     },
+    "f8b38d3f-48ca-07f4-5df3-5247bfc43def": {
+      "source": "View Model Binding Mode",
+      "context": "rocks::ui::ViewModelBindingMode DisplayName"
+    },
     "f9b85539-dd44-84d8-ff93-d5c57007bc32": {
       "source": "Above",
       "context": "rocks::ui::WidgetMenuPlacement::Above DisplayName"
@@ -3204,6 +3644,14 @@
       "source": "Fill Image",
       "context": "rocks::ui::WidgetProgressBarStyle::fillImage DisplayName"
     },
+    "fa4db21d-4dc9-490c-aec6-0850f0f4ee4b": {
+      "source": "Function",
+      "context": "rocks::ui::WidgetAnimationEventBinding::function DisplayName"
+    },
+    "fa7b8ff5-fef1-f901-9de0-da874e486436": {
+      "source": "Color B",
+      "context": "rocks::ui::WidgetAnimationChannel::ColorB DisplayName"
+    },
     "faddbf52-75aa-ccc9-e63b-4c5b3388748c": {
       "source": "Expandable Area Widget",
       "context": "rocks::ui::ExpandableAreaWidget DisplayName"
@@ -3212,13 +3660,25 @@
       "source": "Spin Box Widget",
       "context": "rocks::ui::SpinBoxWidget DisplayName"
     },
+    "fb83c764-a74f-9625-1e48-9124ec143c11": {
+      "source": "Event",
+      "context": "rocks::ui::WidgetAnimationEventBinding::event DisplayName"
+    },
     "fb947034-bc64-a777-6c08-924f8b07a7de": {
       "source": "Behavior",
       "context": "Category Behavior"
     },
+    "fba3f7fe-aef3-2c95-c6bb-97ebeb3bccf7": {
+      "source": "Slot Name",
+      "context": "rocks::ui::WidgetNamedSlotBinding::slotName DisplayName"
+    },
     "fbda396a-456a-000d-3cc2-5201bdccf82a": {
       "source": "Arrow Key",
       "context": "rocks::ui::WidgetSpinCommitReason::ArrowKey DisplayName"
+    },
+    "fc1e11df-62fd-7ec0-d7c0-0e3800020eba": {
+      "source": "Source Kind",
+      "context": "rocks::ui::ViewModelBinding::sourceKind DisplayName"
     },
     "fc66ed2d-e9f3-b68d-b710-c8aab965d301": {
       "source": "Minimum Desired Width",
@@ -3235,6 +3695,10 @@
     "fce08866-0ba7-0004-1813-74c659d91891": {
       "source": "Scroll Bar Padding",
       "context": "rocks::ui::ListViewBaseWidget::scrollbarPadding_ DisplayName"
+    },
+    "fcfca1e4-fe8e-133e-4b7b-ddf5d19c6ead": {
+      "source": "View Model Conversion Argument",
+      "context": "rocks::ui::ViewModelConversionArgument DisplayName"
     },
     "fd06bbe7-30a7-ba09-d2f9-cec27891ddc8": {
       "source": "Angle Between Items",

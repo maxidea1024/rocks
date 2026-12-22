@@ -534,10 +534,14 @@ uint32 ParameterTable::IndexOf(const ParameterTableInputs& inputs,
 }
 
 Guid ParameterTable::DefaultTexture(uint32 index) const noexcept {
-    return index < entries_.Size() &&
-                   entries_[index].type == material::MaterialParameterType::Texture
-               ? entries_[index].texture
-               : Guid{};
+    if (index >= entries_.Size()) {
+        return Guid{};
+    }
+
+    const auto& entry = entries_[index];
+    const bool holdsTexture = entry.type == material::MaterialParameterType::Texture ||
+                              entry.type == material::MaterialParameterType::SparseVolumeTexture;
+    return holdsTexture ? entry.texture : Guid{};
 }
 
 } // namespace rocks::detail

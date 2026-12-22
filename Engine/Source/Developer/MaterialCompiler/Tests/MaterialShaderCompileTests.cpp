@@ -27,6 +27,10 @@
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.generated.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleProperties.generated.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureObjectProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureObjectProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.generated.h>
@@ -105,6 +109,7 @@ constexpr Guid CorpusBrickId{0x434f5250ull, 1};
 constexpr Guid CorpusSkyId{0x434f5250ull, 2};
 constexpr Guid CorpusCurveId{0x434f5250ull, 3};
 constexpr Guid CorpusAtlasId{0x434f5250ull, 4};
+constexpr Guid CorpusVolumeId{0x434f5250ull, 5};
 // atlas 행 목록이다(ColorRamp 커브가 행 1 — CurveAtlasRowParameter가 찾는다).
 const Guid CorpusAtlasRows[] = {Guid{}, CorpusCurveId};
 // 시험 probe 파라미터 id의 상위 값이다("PROB").
@@ -121,6 +126,10 @@ const MaterialTextureFacts CorpusTextures[] = {
     CorpusFacts(CorpusBrickId, IrTextureKind::Texture2D),
     CorpusFacts(CorpusSkyId, IrTextureKind::TextureCube),
     CorpusFacts(CorpusAtlasId, IrTextureKind::Texture2D)};
+
+// 축마다 주소 모드가 다른 sparse volume texture다.
+const MaterialSparseVolumeTextureFacts CorpusVolumes[] = {
+    {CorpusVolumeId, {TextureAddress::Clamp, TextureAddress::Wrap, TextureAddress::Mirror}}};
 
 // ColorRamp 커브 하나와 atlas 하나를 공급하는 provider다.
 class CorpusSources final : public MaterialSourceProvider {
@@ -253,6 +262,12 @@ Guid AddTextureObject(GraphFixture& fixture, Guid asset) noexcept {
     return fixture.Add("Material.TextureObject", fixture.env.Save(object));
 }
 
+Guid AddSparseVolumeObject(GraphFixture& fixture) noexcept {
+    SparseVolumeTextureObjectProperties object;
+    object.sparseVolumeTexture.assetId = AssetId{CorpusVolumeId};
+    return fixture.Add("Material.SparseVolumeTextureObject", fixture.env.Save(object));
+}
+
 // 핀 타입에 맞는 시험 값을 잇는다(잇지 못하는 타입이면 false).
 bool ConnectProbe(GraphFixture& fixture, ProbeSource& probes, Guid node,
                   const MaterialPinDefinition& pin) noexcept {
@@ -277,6 +292,9 @@ bool ConnectProbe(GraphFixture& fixture, ProbeSource& probes, Guid node,
         return true;
     case MaterialPinType::TextureCube:
         fixture.Connect(AddTextureObject(fixture, CorpusSkyId), "Result", node, pin.key);
+        return true;
+    case MaterialPinType::SparseVolumeTexture:
+        fixture.Connect(AddSparseVolumeObject(fixture), "Result", node, pin.key);
         return true;
     default:
         return false;
@@ -475,6 +493,7 @@ struct Corpus {
         MaterialTranslationInput input{fixture.document, env.catalog, env.names,
                                        traits,           TestAssetId, {}};
         input.textures = CorpusTextures;
+        input.sparseVolumeTextures = CorpusVolumes;
         input.sources = &sources;
         firstDiagnostic.Clear();
         if (!fixture.ready || !TranslateMaterial(env.allocator, input, out).IsOk()) {
@@ -831,6 +850,44 @@ bool BuildRampAndTextures(GraphFixture& fixture, StringView code, Guid& sink, bo
     return true;
 }
 
+// sparse volume texture 표본의 mip 방식 넷과 보통 텍스처를 함께 쓴다(6.14절 7항 — slot 선언이 섞인
+// 원문). None은 연결 없는 기본 좌표를 쓴다.
+bool BuildSparseVolume(GraphFixture& fixture, StringView code, Guid& sink, bool& hasSink,
+                       const void*) noexcept {
+    TranslatorEnv& env = fixture.env;
+    ProbeSource probes(fixture, true);
+    SinkList outputs;
+    for (TextureMipValueMode mode :
+         {TextureMipValueMode::None, TextureMipValueMode::MipLevel, TextureMipValueMode::MipBias,
+          TextureMipValueMode::Derivative}) {
+        SparseVolumeTextureSampleProperties properties;
+        properties.sparseVolumeTexture.assetId = AssetId{CorpusVolumeId};
+        properties.mipValueMode = mode;
+        const Guid sample = fixture.Add("Material.SparseVolumeTextureSample", env.Save(properties));
+        if (mode != TextureMipValueMode::None) {
+            fixture.Connect(probes.Add(3), "Result", sample, "Coordinates");
+        }
+
+        if (mode == TextureMipValueMode::Derivative) {
+            fixture.Connect(probes.Add(3), "Result", sample, "CoordinatesDX");
+            fixture.Connect(probes.Add(3), "Result", sample, "CoordinatesDY");
+        } else if (mode != TextureMipValueMode::None) {
+            fixture.Connect(probes.Add(1), "Result", sample, "MipValue");
+        }
+
+        (void)outputs.Add(fixture, sample, "Attributes A", MaterialPinType::Float4);
+        (void)outputs.Add(fixture, sample, "Attributes B", MaterialPinType::Float4);
+    }
+
+    TextureSampleProperties flat(env.allocator);
+    flat.texture.assetId = AssetId{CorpusBrickId};
+    const Guid flatSample = fixture.Add("Material.TextureSample", env.Save(flat));
+    (void)outputs.Add(fixture, flatSample, "RGBA", MaterialPinType::Float4);
+    sink = outputs.Connect(fixture, code, false);
+    hasSink = true;
+    return !outputs.Overflowed();
+}
+
 // CurveAtlasRowParameter(행 파라미터·실행 값 시간 — 공유 Clamp 샘플)의 출력 전부다.
 bool BuildCurveAtlasRow(GraphFixture& fixture, StringView code, Guid& sink, bool& hasSink,
                         const void*) noexcept {
@@ -1166,6 +1223,7 @@ TEST(MaterialShaders_CompileCorpus) {
         {"Custom", HandRecipe(&BuildCustom), Traits()},
         {"Noise", HandRecipe(&BuildNoise), Traits()},
         {"RampAndTextures", HandRecipe(&BuildRampAndTextures), Traits()},
+        {"SparseVolume", HandRecipe(&BuildSparseVolume), Traits()},
         {"Operators", HandRecipe(&BuildOperators, &operators), Traits()},
         {"ViewProperties", HandRecipe(&BuildViewProperties), Traits()},
         {"CurveAtlasRow", HandRecipe(&BuildCurveAtlasRow), Traits()},

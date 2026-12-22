@@ -15,6 +15,7 @@ namespace rocks {
 
 class AssetManager;
 class ScriptAssetBridge;
+class ScriptAssetLookup;
 class ScriptAudioBridge;
 class ScriptInputBridge;
 class ScriptPrefabBridge;
@@ -27,8 +28,13 @@ class ActionNameDictionary;
 // 32.103절 f3-D1). 게임(ScriptGame)은 Engine 에셋 manager와 창 사전 방식을, 레벨 편집기(Strata)는
 // 셸 에셋 manager와 셸이 빌드한 액션 사전을 준다.
 struct ScriptProgramBridges {
-    // 에셋 리터럴을 푸는 manager다. null이면 에셋 bridge가 그 사유로 에셋 리터럴을 거부한다.
+    // 에셋 리터럴을 풀고 로드하는 manager다. null이고 editAssets도 null이면 에셋 bridge가 그 사유로
+    // 에셋 리터럴을 거부한다.
     AssetManager* assets = nullptr;
+    // 편집 모드의 에셋 조회다(레벨 편집기·쿠킹 — ScriptAssetBridge 편집 모드,
+    // Docs/Design/ScriptRuntime/51-EditAssets.ko.md ea-D2). 있으면 상주하지 않은 에셋도 필드 값으로
+    // 받고, assets 없이도 에셋 리터럴이 링크된다. 게임은 null이다.
+    const ScriptAssetLookup* editAssets = nullptr;
     // 액션 이름 사전이다(windowActions가 거짓일 때). null이면 액션 리터럴을 쓰는 모듈의 링크가
     // 거부된다(ScriptInputBridge 계약).
     const input::ActionNameDictionary* actions = nullptr;
@@ -146,11 +152,6 @@ public:
     usize ProgramGenerationCount() const noexcept {
         return programs_.Size();
     }
-
-    // 에셋 bridge가 AssetManager 없이(bridges.assets null) 링크를 거부한 적이 있는지다
-    // (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.128절 S1 — 편집기가 묶기 실패 알림 글을
-    // 고른다). Open 전이면 거짓이다.
-    bool RefusedAssetsWithoutManager() const noexcept;
 
 private:
     // 세대 하나를 programs_에 넣고 그 포인터를 돌려준다.

@@ -8,21 +8,53 @@
       "source": "Action Domain",
       "context": "rocks::ui::Screen::domain_ DisplayName"
     },
+    "04f31331-b782-3baf-1d09-5a00e5c72276": {
+      "source": "Override Back Action Display Name",
+      "context": "rocks::ui::Screen::overrideBackDisplayName_ DisplayName"
+    },
     "09ed4d55-e180-9512-70d0-1c2b2970d539": {
       "source": "Tab Ids",
       "context": "rocks::ui::ScreenTabListWidget::tabIds_ DisplayName"
+    },
+    "0a04b0d2-2eee-a5cf-fe69-a2fd8aa48c56": {
+      "source": "Gamepad Platform Name",
+      "context": "rocks::ui::InputIconSet::gamepadPlatformName DisplayName"
     },
     "0af91d7a-e87c-874b-6ab8-7b2352c9abef": {
       "source": "Mouse Capture Mode",
       "context": "rocks::ui::ScreenInputConfig::captureMode DisplayName"
     },
+    "0b8497f5-017a-e7fb-aacc-576bb580eda1": {
+      "source": "Input Mapping Priority",
+      "context": "rocks::ui::Screen::inputMappingPriority_ DisplayName"
+    },
+    "0c8514b9-3b45-1e02-bec3-b3de6b8b214e": {
+      "source": "Back",
+      "context": "Category Back"
+    },
     "0eb123ed-1d95-0c46-fb1c-2ccdb4f0936c": {
       "source": "Mouse Lock Mode",
       "context": "rocks::ui::ScreenInputConfig::lockMode DisplayName"
     },
+    "0f74872b-bd57-a14c-3ace-2b31fabf0d28": {
+      "source": "Is Generic Input Action",
+      "context": "rocks::ui::ScreenActionMetadata::isGenericInputAction DisplayName"
+    },
+    "18b7fcb3-7711-08dd-f5a2-378f432e095b": {
+      "source": "Keys",
+      "context": "rocks::ui::InputKeySetIcon::keys DisplayName"
+    },
     "198a1529-9944-db26-be93-4d065c65f046": {
       "source": "Capture Permanently Including Initial Mouse Down",
       "context": "rocks::ui::MouseCaptureMode::CapturePermanentlyIncludingInitialMouseDown DisplayName"
+    },
+    "1c0bf7cc-e17f-94a0-1e4b-697885d0a7d2": {
+      "source": "Gamepad Name",
+      "context": "rocks::ui::InputIconSet::gamepadName DisplayName"
+    },
+    "20a42d0c-026a-2c67-151e-9da3ec820f2c": {
+      "source": "Hardware",
+      "context": "Category Hardware"
     },
     "2454df3e-ee42-f7eb-c59b-d7159b251ef5": {
       "source": "Widget that takes focus when the screen activates; empty focuses the screen.",
@@ -44,9 +76,29 @@
       "source": "None",
       "context": "rocks::ui::WidgetInputDeviceMask::None DisplayName"
     },
+    "34487381-feec-5695-5404-b4a51b0b3628": {
+      "source": "Is Back Action Displayed In Action Bar",
+      "context": "rocks::ui::Screen::displayBackInActionBar_ DisplayName"
+    },
+    "376f3349-e948-ad16-347c-ca8adf3d613e": {
+      "source": "Image Size",
+      "context": "rocks::ui::InputIconBrush::imageSize DisplayName"
+    },
     "3ac87f12-a794-9669-fbf0-220015e55947": {
       "source": "Visibility",
       "context": "Category Visibility"
+    },
+    "3c8039b4-f3ce-1c23-5337-6f97c65bfbe9": {
+      "source": "Display",
+      "context": "Category Display"
+    },
+    "3d275a23-6a82-9e3e-abea-11a6727a1149": {
+      "source": "Action bar name of the back entry; empty uses Back.",
+      "context": "rocks::ui::Screen::overrideBackDisplayName_ Help"
+    },
+    "3e119cb6-026c-614d-4624-1da14eeba7fd": {
+      "source": "Input Icon Set",
+      "context": "rocks::ui::InputIconSet DisplayName"
     },
     "3e5d3e63-ccd6-a5d1-fa55-89e4fdfc86d3": {
       "source": "Lock on Capture",
@@ -60,13 +112,37 @@
       "source": "Lock Always",
       "context": "rocks::ui::MouseLockMode::LockAlways DisplayName"
     },
+    "436f4ff9-51eb-f4a4-4161-fe3ee16d80dc": {
+      "source": "Screen Input Device",
+      "context": "rocks::ui::ScreenInputDevice DisplayName"
+    },
+    "44febecd-80c8-a45a-871c-e43685558656": {
+      "source": "Input Icon Hardware Id",
+      "context": "rocks::ui::InputIconHardwareId DisplayName"
+    },
     "4519a435-3845-dfe6-ada7-68ad8d36629d": {
       "source": "Gamepad",
       "context": "rocks::ui::WidgetInputDeviceMask::Gamepad DisplayName"
     },
+    "454e7a49-9cc8-9919-9232-3e4b9e26972f": {
+      "source": "Key",
+      "context": "Category Key"
+    },
+    "48c00fa9-e733-cb56-8bea-f3c735b6a488": {
+      "source": "Gamepad",
+      "context": "Category Gamepad"
+    },
     "48fa969a-e4b3-5b89-0358-72170b9d4b0e": {
       "source": "Keyboard Mouse",
       "context": "rocks::ui::WidgetInputDeviceMask::KeyboardMouse DisplayName"
+    },
+    "4ceccc59-4e53-d376-47e0-c2ce86ad1621": {
+      "source": "Input Mapping",
+      "context": "rocks::ui::Screen::inputMapping_ DisplayName"
+    },
+    "5812e280-6286-b78f-dc12-a0d55d7a93b8": {
+      "source": "Gamepad",
+      "context": "rocks::ui::ScreenInputDevice::Gamepad DisplayName"
     },
     "5a880fc3-4a23-200f-7a32-28a2623375ef": {
       "source": "Ignore Look Input",
@@ -75,6 +151,14 @@
     "61766958-43b3-d25d-17eb-652a046b41c5": {
       "source": "Mouse Capture Mode",
       "context": "rocks::ui::MouseCaptureMode DisplayName"
+    },
+    "68819f37-2b9f-29a2-8794-4713c462befa": {
+      "source": "Device",
+      "context": "rocks::ui::InputIconSet::device DisplayName"
+    },
+    "69892a89-ba1d-5d55-d4da-54bc48719d88": {
+      "source": "Brush",
+      "context": "Category Brush"
     },
     "6c395d78-7ad2-f010-7891-c2e4005af8b4": {
       "source": "Contents",
@@ -88,21 +172,49 @@
       "source": "Screen Input Mode",
       "context": "rocks::ui::ScreenInputMode DisplayName"
     },
+    "78e55b7e-e55f-bc91-701d-b96ceeca68ec": {
+      "source": "Nav Bar Priority",
+      "context": "rocks::ui::ScreenActionMetadata::navBarPriority DisplayName"
+    },
     "7a03390e-36dd-7f5c-0298-b960a02e9bf9": {
       "source": "Screen Queue Widget",
       "context": "rocks::ui::ScreenQueueWidget DisplayName"
+    },
+    "7dfe81a7-0a85-8f0c-7269-0de0e8c21f18": {
+      "source": "Keyboard Mouse",
+      "context": "rocks::ui::ScreenInputDevice::KeyboardMouse DisplayName"
+    },
+    "80614e83-2fbc-8b1a-fd98-4e8827da55fc": {
+      "source": "Input Icon Brush",
+      "context": "rocks::ui::InputIconBrush DisplayName"
     },
     "85cc561f-777e-bbf7-b515-ce022a50747e": {
       "source": "Auto Restore Focus",
       "context": "rocks::ui::Screen::restoreFocus_ DisplayName"
     },
+    "879c8d35-ac85-f9bf-4e6c-1911b9a4de47": {
+      "source": "Keys",
+      "context": "Category Keys"
+    },
     "88b99d4a-833b-70e8-d18b-149746a04cc3": {
       "source": "Widget Input Device Mask",
       "context": "rocks::ui::WidgetInputDeviceMask DisplayName"
     },
+    "8b5a23b3-e03f-a882-45ea-5e97435ba88e": {
+      "source": "Input Key Icon",
+      "context": "rocks::ui::InputKeyIcon DisplayName"
+    },
     "8c0cf22d-2350-2db7-0a4a-d4ce29fd06b0": {
       "source": "Desired Focus Target",
       "context": "rocks::ui::Screen::focusTarget_ DisplayName"
+    },
+    "8f2c92b4-719c-81eb-c040-6a8b50eba445": {
+      "source": "Hardware Id",
+      "context": "rocks::ui::InputIconHardwareId::hardwareId DisplayName"
+    },
+    "8ff1a0fd-03d9-3a24-7269-a18188578001": {
+      "source": "Touch",
+      "context": "rocks::ui::ScreenInputDevice::Touch DisplayName"
     },
     "97db374e-a2cb-683e-d36f-ef8704fcd4bc": {
       "source": "Switcher",
@@ -120,6 +232,10 @@
       "source": "Hide Cursor During Viewport Capture",
       "context": "rocks::ui::ScreenInputConfig::hideCursorDuringCapture DisplayName"
     },
+    "9b839a4e-1f07-3869-83be-cc049e0d4994": {
+      "source": "Gamepad Display Name",
+      "context": "rocks::ui::InputIconSet::gamepadDisplayName DisplayName"
+    },
     "9b848b77-56e9-cd4a-23ae-927c882d94d4": {
       "source": "Screen Stack Widget",
       "context": "rocks::ui::ScreenStackWidget DisplayName"
@@ -127,6 +243,10 @@
     "9fad860a-1892-f990-f2c4-57bdbdc261f2": {
       "source": "Is Modal",
       "context": "rocks::ui::Screen::modal_ DisplayName"
+    },
+    "a1588677-5263-74d0-a0b2-56c71ddb4c99": {
+      "source": "Key",
+      "context": "rocks::ui::InputKeyIcon::key DisplayName"
     },
     "a5446f5f-6f62-7130-eec6-1f0f5225aec1": {
       "source": "Tab Selected",
@@ -136,9 +256,17 @@
       "source": "Touch",
       "context": "rocks::ui::WidgetInputDeviceMask::Touch DisplayName"
     },
+    "ae270779-4454-1630-0f19-788c54ff5d2f": {
+      "source": "Input context the owning player gets while the screen is active; the creator keeps it loaded.",
+      "context": "rocks::ui::Screen::inputMapping_ Help"
+    },
     "b1eb5d9f-bfd6-dced-0970-f0191864d077": {
       "source": "Screen Container Widget",
       "context": "rocks::ui::ScreenContainerWidget DisplayName"
+    },
+    "b3949d90-5ae2-2bd2-162c-47eb15035469": {
+      "source": "Tint",
+      "context": "rocks::ui::InputIconBrush::tint DisplayName"
     },
     "b6a81fb9-7372-c7c3-9a55-ce0098163a0d": {
       "source": "Screen",
@@ -147,6 +275,10 @@
     "b8cef47d-d069-b818-d573-2bb425042f07": {
       "source": "Lock in Fullscreen",
       "context": "rocks::ui::MouseLockMode::LockInFullscreen DisplayName"
+    },
+    "b8fe885f-8604-a7a0-21b2-9218d736e246": {
+      "source": "Image",
+      "context": "rocks::ui::InputIconBrush::image DisplayName"
     },
     "bad686fc-c01f-ca16-d7f3-7898d460ba7c": {
       "source": "Game",
@@ -168,6 +300,18 @@
       "source": "Screen Switcher Widget",
       "context": "rocks::ui::ScreenSwitcherWidget DisplayName"
     },
+    "d4a174e4-4fe6-89e3-3725-43f699c63fa4": {
+      "source": "Screen Action Metadata",
+      "context": "rocks::ui::ScreenActionMetadata DisplayName"
+    },
+    "d52966b9-9d92-dc0f-bbd9-9409245ecdd6": {
+      "source": "Device Name",
+      "context": "rocks::ui::InputIconHardwareId::deviceName DisplayName"
+    },
+    "d80cbdbd-132e-85bf-e4f8-a7d87dcaf576": {
+      "source": "Input Key Set Icon",
+      "context": "rocks::ui::InputKeySetIcon DisplayName"
+    },
     "e126b702-8a98-4687-eb34-e89d159eef0e": {
       "source": "Screen Tab List Widget",
       "context": "rocks::ui::ScreenTabListWidget DisplayName"
@@ -176,9 +320,33 @@
       "source": "Mouse Lock Mode",
       "context": "rocks::ui::MouseLockMode DisplayName"
     },
+    "e64f2870-45d2-9a14-5926-663c667a3bfd": {
+      "source": "Gamepad Category",
+      "context": "rocks::ui::InputIconSet::gamepadCategory DisplayName"
+    },
+    "e66b8a94-9902-95d7-41b2-c71b914a84af": {
+      "source": "Action Bar",
+      "context": "Category Action Bar"
+    },
+    "e89ea5c3-28df-57b7-5b9d-c63aaabd4020": {
+      "source": "Icon",
+      "context": "rocks::ui::InputKeyIcon::icon DisplayName"
+    },
+    "e8adef0e-4670-f764-65fb-855b31bc678c": {
+      "source": "Icon",
+      "context": "rocks::ui::InputKeySetIcon::icon DisplayName"
+    },
     "eb09777e-2055-4d5e-b59c-2ed8ce173d81": {
       "source": "Input action domain of the screen; empty uses the default.",
       "context": "rocks::ui::Screen::domain_ Help"
+    },
+    "ebce5263-3542-5ef0-231d-e97b19b2a262": {
+      "source": "Controller Button Mask Image",
+      "context": "rocks::ui::InputIconSet::controllerButtonMaskImage DisplayName"
+    },
+    "ecd1c8f5-d980-9c8d-b498-1c57c56db7af": {
+      "source": "Gamepad Hardware Ids",
+      "context": "rocks::ui::InputIconSet::gamepadHardwareIds DisplayName"
     },
     "ed58864b-2b23-5a99-e0ac-cd70dbe39bca": {
       "source": "Ignore Move Input",
@@ -192,6 +360,14 @@
       "source": "Capture Permanently",
       "context": "rocks::ui::MouseCaptureMode::CapturePermanently DisplayName"
     },
+    "f4c67567-904f-fa40-eafd-cf71e6ae96b5": {
+      "source": "Key Set Icons",
+      "context": "rocks::ui::InputIconSet::keySetIcons DisplayName"
+    },
+    "f8658941-8808-5b4e-9493-711b01e7923f": {
+      "source": "Key Icons",
+      "context": "rocks::ui::InputIconSet::keyIcons DisplayName"
+    },
     "fc62b29a-404b-1bc0-dacd-1ac451d77689": {
       "source": "Visible Devices",
       "context": "rocks::ui::HardwareVisibilityWidget::deviceMask_ DisplayName"
@@ -199,6 +375,10 @@
     "fc82dd33-d04f-c912-743c-bc10fadb7ed8": {
       "source": "Visibility used while the current input device is outside Visible Devices.",
       "context": "rocks::ui::HardwareVisibilityWidget::hiddenMode_ Help"
+    },
+    "fe5db59a-6fa1-7cac-ff44-1b944c3dc27b": {
+      "source": "Controller Image",
+      "context": "rocks::ui::InputIconSet::controllerImage DisplayName"
     }
   }
 }

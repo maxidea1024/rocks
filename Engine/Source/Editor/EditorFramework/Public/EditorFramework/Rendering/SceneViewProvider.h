@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
+#include <RenderData/EditorPicking.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/ViewDesc.h>
 
@@ -43,6 +45,35 @@ public:
         (void)view;
         (void)out;
         return Result<void>::Success();
+    }
+
+    // 이번 프레임에 채운 view에 실을 편집 picking 요청을 out 끝에 더한다(Docs/Design/RocksStrata
+    // 42.9절 3 — Renderer 49.4절 SP-RN2a). 셸이 DrawSceneViewElements와 같은 자리에서 editorView인
+    // view마다 부른다. 요청의 view 칸은 등록부가 채운다(공급자는 비워 둔다). 기본은 아무것도 더하지
+    // 않는다. 오류면 그 view의 요청은 이번 프레임에 빠진다(셸이 Warning 한 번 — 프레임은 보낸다).
+    //
+    // 사용 예(레벨 viewport — 대기 중인 클릭):
+    //   render::EditorPickRequest pick;
+    //   pick.request = 7;
+    //   pick.point = IntVec2(120, 80);
+    //   return out.TryPushBack(pick);
+    virtual Result<void> CollectEditorPicks(const render::ViewDesc& view,
+                                            Array<render::EditorPickRequest>& out) noexcept {
+        (void)view;
+        (void)out;
+        return Result<void>::Success();
+    }
+
+    // 이 공급자 view의 picking 결과 하나다(결과의 view가 이 등록 슬롯 — 42.9절 3). 렌더러가 거부한
+    // 요청도 Rejected 결과로 온다. 기본은 아무 일도 없다.
+    virtual void OnEditorPickResult(const render::EditorPickResult& result) noexcept {
+        (void)result;
+    }
+
+    // picking 결과 하나를 꺼내거나 풀지 못해 잃었다(42.9절 3). 어느 요청이었는지 알 수 없으므로
+    // 모든 공급자가 받는다 — 결과를 기다리는 요청을 버리고 기다림을 끝낸다. 안에서 등록 토큰을
+    // 놓지 않는다. 기본은 아무 일도 없다.
+    virtual void OnEditorPickResultLost() noexcept {
     }
 
 protected:

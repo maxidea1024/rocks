@@ -1,6 +1,6 @@
 ## 44. 툴바·아웃라이너·상태바 마감(UD 상세 설계)
 
-상태: 개정 4(2026-12-19 — UD1 구현 중 정정). 개정 3(44.4.1 UD1 세부). 개정 2(리뷰 반영: UE 사실 정정, 선행 보강, 빠진 기본 조작). 개정 1은 초안(범위·UE 확인·결정 STD267–STD274·단계 UD1–UD3·렌더 요청 SP-RN3)이다. 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 5(2026-12-22 — 툴바·상태바 높이와 묶음 구분선, 사이드바 탭 UD4). 개정 4(UD1 구현 중 정정). 개정 3(44.4.1 UD1 세부). 개정 2(리뷰 반영: UE 사실 정정, 선행 보강, 빠진 기본 조작). 개정 1은 초안(범위·UE 확인·결정 STD267–STD274·단계 UD1–UD3·렌더 요청 SP-RN3)이다. 단계마다 구현 전에 세부 절을 덧붙인다.
 
 사용자 보고(2026-12-19, UE 5.8 스크린샷과 함께)가 범위를 정했다.
 
@@ -9,6 +9,8 @@
 - "자물쇠 아이콘: 안 잠기면 우리는 고리를 살짝 끊는데, 다른 프로그램은 고리 자체를 옆으로 튼다. 지금은 구분이 안 된다."
 - "아웃라이너에 액터별로 표시 여부 등 부가 설정 단추가 있어야 한다."
 - "하단 상태바가 두껍고 정리가 안 되어 있다. 머티리얼 에디터 서랍에서 출력 로그 도킹을 켜면 주 뷰의 출력 로그가 도킹되고 흐름이 이상하다."
+- (2026-12-22) "상태바나 툴바의 높이를 컴팩트하게 하고, 특히 상태바는 묶음별로 세로 구분선으로 정리해야 한다." 함께 준 UE 스크린샷은 주 툴바의 모드 콤보 뒤·추가 묶음 뒤·플레이 묶음 뒤, 상태바의 서랍 단추 뒤·콘솔 입력 뒤 구분선을 가리킨다.
+- (2026-12-22) "탭이 좌우측에 접혔다 펼쳐지는(사이드바) 기능이 있나? 언리얼은 이런 구성이 가능하다."
 
 ### 44.1 확인한 사실
 
@@ -105,6 +107,15 @@ Rocks 코드(`feature/rocks-strata` 2026-12-19):
 - Output Log 서랍의 Dock in Layout은 20장 STD161("공통 머리 줄, 설정 복사 안 함 — 한계")대로 주 창 패널을 열기만 하고 주 창을 앞으로 올리지 않는다. 그래서 에셋 에디터 창에서 누르면 보이는 변화가 없다(사용자 보고의 "흐름이 이상하다").
 - Tryout에는 플레이어 시작 위치(카메라 위치·Player Start)와 여러 인스턴스가 없다(35장). Editor 쪽 Tryout 설정 절이 없고, 설정 화면을 특정 절로 여는 공개 API도 없다(`SettingsView::ShowSection`은 private).
 
+- **사이드바 탭**(`Runtime/Slate/Private/Framework/Docking/STabSidebar.cpp`, `SDockingTabStack.cpp`, `SDockingArea.cpp`, `TabManager.cpp`):
+  - 탭 오른쪽 클릭 메뉴 Options 묶음의 "Hide Tabs" 다음이 "Dock to Sidebar"다(`SDockingTabStack.cpp` 748행). 메이저 탭·잠긴 탭·탭 관리자가 막은 탭에는 항목이 없다(1297행). 저장할 수 있는 탭이고 독 영역에 탭이 둘 이상일 때만 켜진다(1290행).
+  - 어느 쪽에 붙는지는 독 영역을 좌우 반으로 나눠 탭과 겹치는 넓이가 큰 쪽이다. 같으면 오른쪽이다(`SDockingArea.cpp` 477행).
+  - 사이드바는 창 가장자리의 세로 단추 줄이다. 단추마다 아이콘 16(여백 (0, 5)), 세로로 돌린 이름(넘치면 말줄임), 고정 단추가 있다. 고정 단추는 고정됐거나 hover이거나 활성일 때만 보인다. 단추 크기는 패널 탭 크기의 가로세로를 바꾼 것이고, 모자라면 고르게 줄어든다. 탭이 없으면 사이드바가 사라진다.
+  - 단추를 누르면(누르는 순간) 그 탭이 서랍으로 미끄러져 나온다. 활성 탭 단추를 다시 누르거나 초점이 밖으로 가면 닫힌다. 고정한 탭은 닫히지 않는다. 고정은 사이드바마다 하나다.
+  - 서랍 폭은 창 폭에 대한 비율이고 끌어서 바꾼다. 처음 비율은 옮기기 전 탭 폭이다.
+  - 단추 오른쪽 클릭 메뉴는 "Undock from Sidebar"(원래 자리로)와 "Close Tab"이다.
+  - 배치 파일은 탭마다 `SidebarTab` 상태·쪽·비율·고정을 저장한다(`TabManager.cpp` 581–585행). 고정한 탭은 다시 열 때 바로 펼친다.
+
 ### 44.2 결정
 
 | 결정 | 내용 | 버린 안 | 상태 |
@@ -118,6 +129,8 @@ Rocks 코드(`feature/rocks-strata` 2026-12-19):
 | STD275 | **숨기기 명령을 UE 이름·키로 둔다.** Toggle Selected Hierarchy Visibility(H), Show Selected Hierarchy(Shift+H), Show All(Ctrl+H), Show Only Selected, Show Selected, Hide Selected, Toggle Selected Visibility, Hide Selected Hierarchy다. 레벨 편집 명령 문맥(viewport·Outliner)에 등록하고, UE처럼 viewport·Outliner 문맥 메뉴의 Visibility 묶음에서 부른다. 모두 STD272와 같은 기록·같은 상태를 쓴다 | 눈 열만 — 기본 조작 키가 빠진다 | 권장안 |
 | STD273 | **상태바는 UE 구성·치수다.** 높이 32, 구획(서랍 단추마다 · 콘솔 입력 · 메시지 채움 · 오른쪽 툴바 · 진행)마다 Panel 바탕, 구획 좌우 여백 1(이웃 틈 2픽셀), 단추 스타일 `StatusBar.StatusBarButton`이다. 콘솔 입력("Cmd" 콤보 + 입력 상자 — UE `SConsoleInputBox`)은 Output Log 서랍의 덧붙임 위젯이고 Rocks 콘솔 명령 실행(`ConfigContext::ExecuteConsoleLine` — CVar 콘솔)에 잇는다. Tryout이 돌면 Tryout 세션 문맥으로, 아니면 셸 문맥으로 보낸다(UE PIE 규칙). 21장 STD39("콘솔 입력 줄은 두지 않는다")를 고친다. 주 창과 에셋 에디터 창이 같은 상태바를 쓴다(지금처럼, UE와 같음) | 지금(46픽셀, 한 덩어리 바탕) — 사용자 보고 "두껍고 정리가 안 되어 있다" | 사용자 요청 |
 | STD274 | **"Dock in Layout"은 UE 흐름 그대로 한 Output Log 탭을 앞으로 가져온다(UE `OnDockInLayoutClicked` + nomad 탭).** 서랍 필터 설정을 넘긴 뒤 주 창의 Output Log 패널을 연다. 이미 열려 있으면 그 패널을 앞으로 가져온다. 어느 경우든 **주 창을 앞으로 올리고 패널 탭을 깜빡인다**(UE `DrawAttention`). 서랍은 닫는다. 패널이 이미 있으면 단추 글은 "Focus On Docked"다. 에셋 에디터 창은 자기 Output Log 패널을 두지 않는다(UE 한 인스턴스 규칙). 20장 STD161(설정 복사 안 함)을 고친다 | 서랍을 단 창의 배치에 붙이기 — UE와 다르고 Output Log가 창마다 여럿 생긴다. 지금(주 창 패널만 열고 창은 그대로) — 에셋 에디터에서 누르면 보이는 변화가 없다(사용자 보고) | 권장안(UE) |
+| STD280 | **툴바와 상태바는 UE 높이이고 묶음마다 세로 구분선이 있다.** 주 툴바·에셋 에디터 툴바는 스타일 값(아이콘 20 + 단추 여백 4·4 + 바탕 여백 6·6)의 합 40을 넘지 않는다. 더 크면 늘린 원인(칸 최소 높이·바깥 여백)을 없앤다. 주 툴바 구분선은 UE처럼 메뉴 묶음 경계에서 나온다: 저장 \| 모드 \| 추가 묶음 \| 플레이 묶음. 상태바는 높이 32이고 STD273의 구획 틈(2픽셀, 바탕 색)이 구분선이다. 서랍 단추마다·콘솔 입력 뒤·오른쪽 툴바의 묶음마다·진행 앞에 선다. 빈 구획은 틈도 남기지 않는다 | 상태바에 선을 따로 그리기 — UE는 구획 틈이고, 선과 틈이 겹치면 두 줄이 된다 | 사용자 요청 |
+| STD281 | **탭을 좌우 사이드바로 접는다(UE `STabSidebar`).** 메뉴·쪽 정하기·단추·서랍·고정·폭·저장을 44.1의 UE 동작대로 `DockManager`에 넣는다(UI 툴킷 15장 G7의 사이드바 몫). 주 창과 에셋 에디터 창이 함께 쓴다. 고정 단추는 SVG(`Icons.Pinned`·`Icons.Unpinned`)다. 배치 파일에 칸이 늘므로 형식을 올린다 | 상태바 서랍(`DrawerBar`)만 쓰기 — 아래쪽 전용이고 독 탭을 옮겨 담지 못한다 | 사용자 요청 |
 
 ### 44.3 구조
 
@@ -208,7 +221,8 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 |---|---|---|
 | UD1 | 툴바 마감(STD267–STD271): 칸별 스타일, backplate 여섯·파생 색, 플레이 묶음·Play Options, Add 겹침 아이콘, 잠금 해제 아이콘 | snapshot 주 툴바가 UE와 같은 바탕판·간격·색이다. 직접 캡처해 비교한다 |
 | UD2 | 아웃라이너 눈 열·숨기기 명령(STD272·STD275): dirty 없는 기록, Actor 임시 숨김, Gutter 열, SP-RN3 연결 | 눈·H 키로 숨기면 viewport에서 사라지고 picking되지 않으며 되돌리기가 된다. 레벨은 깨끗하다 |
-| UD3 | 상태바(STD273·STD274): 32 높이·구획·콘솔 입력, Dock in Layout 주 창 앞으로 | 주 창·머티리얼 에디터 창 상태바가 UE와 같은 높이·구획이다. 머티리얼 에디터 서랍의 Dock in Layout이 주 창을 앞으로 올리고 Output Log 탭을 보인다 |
+| UD3 | 툴바·상태바(STD273·STD274·STD280): 툴바 높이·묶음 구분선, 상태바 32 높이·구획·콘솔 입력, Dock in Layout 주 창 앞으로 | 주 툴바 높이가 40 이하이고 묶음 구분선이 사용자 스크린샷과 같은 자리에 있다. 주 창·머티리얼 에디터 창 상태바가 UE와 같은 높이·구획이다. 머티리얼 에디터 서랍의 Dock in Layout이 주 창을 앞으로 올리고 Output Log 탭을 보인다 |
+| UD4 | 사이드바 탭(STD281): Dock to Sidebar·Undock from Sidebar, 세로 단추, 서랍 열기·닫기·폭 끌기, 고정, 배치 저장. 구현 전에 세부 절을 쓴다. 머티리얼 에디터 Palette(ME3)의 선행이다 | 주 창에서 Outliner·Details를 오른쪽 사이드바로 접고 단추로 펼친다. 밖을 누르면 접히고, 고정하면 남는다. 다시 띄워도 같은 모습이다 |
 
 ### 44.8 개정 이력
 
@@ -218,3 +232,4 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 | 2 | 2026-12-19 | 리뷰 반영: Dock in Layout은 UE nomad 탭 규칙(주 창에 붙고 주 창이 앞으로 — STD274를 UE 흐름으로 바꿈), 숨김 렌더 경로(`ShouldRender`), 상태바 구획 틈 2픽셀·단추마다 구획·`SConsoleInputBox`, Play Options 실제 메뉴(바로 시작·안내 글·Spawn player at·Multiplayer·play 중 꺼짐), 화살표 경로, 자식 = 부착 Actor·폴더 행 규칙, Add SVG는 치수 기준만, STD267 읽는 칸·구분선 제외·테마 다시 찾기, `ColorRef` 파생 색, dirty 없는 기록 선행, 숨김 수명·Tryout 제외, 숨기기 명령 STD275, Cmd 입력 문맥·STD39 개정, `HeaderRow` 아이콘 머리, 고칠 문서·시험 보강 |
 | 3 | 2026-12-19 | 44.4.1 UD1 세부: `ToolBarBlock::styleName`·`SetNextBlockStyle`·칸 스타일 찾기(Warning·테마 바뀜 다시 찾기), SubMenu 켜짐, `ColorRef::FromThemeScaled`(InvalidArgument·0..1 자름 — UI 세션 의견), backplate 여섯 값, Play Options 메뉴(Selected Viewport·안내 글), `MenuAction::overlayIcon`·`overlayColor`, 확인 방법 |
 | 4 | 2026-12-19 | UD1 구현 중 정정: 메뉴·Loc 이름은 셸 규칙(`Shell.MainToolBar.PlayOptions`·`Shell.ToolBar.*`), Selected Viewport는 UE대로 체크 항목·아이콘 Play·켜짐 `CanPlay`, 안내 글 UE 값(줄바꿈 250·여백 (16, 3)), Add 아이콘은 기존 `Toolbar/AddContent`를 바탕으로 바꾸고 배지 `Toolbar/AddContentBadge`를 더함, 시험 접근자(`ToolBar::BlockStyleName`·`BlockStyle`, `MenuRow::OverlayIcon`·`OverlayColor`). 칸 스타일 이름은 `ToolBarBlock::styleName` 대신 블록별 이름 목록(`ToolBar::InitArgs::styleNames`)이다. 리뷰 반영: 칸 대기는 예약이 걸렸을 때만 비교·다시 붙으면 버림, 안내 글 여백 Frame 바탕 없음, backplate 여백 이름 상수 |
+| 5 | 2026-12-22 | 사용자 요청: 툴바·상태바 높이와 묶음별 세로 구분선(STD280 — UD3에 넣음), 좌우 사이드바 탭(STD281·UD4 — UE `STabSidebar` 확인 사실) |

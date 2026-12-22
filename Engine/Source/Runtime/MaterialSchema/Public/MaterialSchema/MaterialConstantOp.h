@@ -16,7 +16,8 @@
 // `__SubsurfaceProfile<Guid>`(profile 행 / 255 — Renderer 32.6.5절)를 Rocks가 연산으로 둔 것이다.
 // UE에만 있는 것: Fractional·비교·Assign·PushValue(UE도 접지 않거나 평가 내부용 — 9.4절),
 // ExternalTextureCoordinateScaleRotation·Offset(MPQ-ExternalTexture), RuntimeVirtualTextureUniform
-// (MPQ-VirtualTexture), SparseVolumeTextureUniform(MPQ-SparseVolumeTexture).
+// (MPQ-VirtualTexture), SparseVolumeTextureUniform(Rocks는 packed 값을 slot 상수
+// 블록에 둔다 — 6.14절 7항).
 namespace rocks::material {
 
 ROCKS_ENUM()

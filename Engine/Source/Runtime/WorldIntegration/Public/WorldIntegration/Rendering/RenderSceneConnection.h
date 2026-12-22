@@ -142,6 +142,7 @@ public:
     bool FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept;
 
     // --- sparse volume texture(Renderer 48.9절 10 — SVT3b, 소비자가 쓴다 — 사용자 수) ---
+    // 머티리얼이 참조하는 SVT의 사용자는 연결이 스스로 잡고 놓는다(MaterialSystem 6.14절 8항).
     // svt 사용자를 하나 더하고 렌더러 id를 준다(첫 사용자면 자원을 요청하고 id를 잡는다). 자원이
     // Ready가 되면 다음 BuildFrame이 추가를 첫 packet에 싣는다. 사용자가 0이 되면 제거를 마지막
     // packet에 싣고, 받아들여진 뒤 lane 마커가 도달하면 자원을 놓는다(메시와 같다). 오류: null id
@@ -234,6 +235,8 @@ private:
         bool addInFlight = false;
         // 머티리얼 profile 잡기 실패를 알렸다(성공하면 지운다 — 실패가 이어져도 한 번만 알린다).
         bool profileFailureReported = false;
+        // 머티리얼 SVT 목록 기록 실패를 알렸다(위와 같은 규칙).
+        bool sparseVolumeFailureReported = false;
     };
 
     // profile 하나다(값은 첫 사용자 머티리얼의 것 — 추가 때 arena로 복사한다).
@@ -303,7 +306,7 @@ private:
     Result<void> AcquireShared(AssetId material) noexcept;
     void ReleaseShared(const RenderMeshKey& mesh) noexcept;
     void ReleaseShared(AssetId material) noexcept;
-    // 마지막 사용자를 놓을 때의 키별 일이다(머티리얼은 profile 사용자를 놓는다).
+    // 마지막 사용자를 놓을 때의 키별 일이다(머티리얼은 profile·SVT 사용자를 놓는다).
     void OnLastUnuse(const RenderMeshKey& mesh, Retiring& entry) noexcept;
     void OnLastUnuse(AssetId material, Retiring& entry) noexcept;
     void ReleaseResource(const Retiring& entry) noexcept;
@@ -319,6 +322,19 @@ private:
     // 머티리얼 추가 desc 복사본에 기록한 profile의 연결 id를 채운다(arena).
     Result<void> FillProfileIds(FrameArena& arena, AssetId material,
                                 render::RenderMaterialDesc& desc) const noexcept;
+    // 머티리얼의 SVT 표 칸마다 사용자를 잡고 목록을 기록한다(MaterialSystem 6.14절 8항). 잡지 못한
+    // 칸은 null로 기록하고 Warning을 남긴다(그 SVT 없이 그린다). 오류: 목록 할당 실패(아무
+    // 사용자도 잡지 않는다).
+    Result<void> UseMaterialSparseVolumes(AssetId material,
+                                          const MaterialRenderInfo& info) noexcept;
+    // 기록한 목록으로 SVT 사용자를 놓고 기록을 지운다(기록이 없으면 아무것도 하지 않는다).
+    void UnuseMaterialSparseVolumes(AssetId material) noexcept;
+    // 기록한 SVT가 모두 정해졌는가다(렌더러에 갔거나 이번 packet에 실림, 또는 캐시 항목이 Failed).
+    // 머티리얼 추가는 그 뒤에 싣는다.
+    bool MaterialSparseVolumesSettled(AssetId material) const noexcept;
+    // 머티리얼 추가 desc 복사본에 기록한 SVT의 연결 id를 채운다(arena — 실을 수 없는 칸은 null).
+    Result<void> FillSparseVolumeIds(FrameArena& arena, AssetId material,
+                                     render::RenderMaterialDesc& desc) const noexcept;
     // 이번 BuildFrame에 실은 SVT 추가의 소스 참조를 더한다(BuildFrame 성공 직전 — 제출 전).
     void NoteSparseVolumeTextureAddsSent() noexcept;
     // 이번 BuildFrame의 추가 마커를 지운다(추가를 실은 월드 packet이 없는 프레임 — Commit(true)가
@@ -337,6 +353,8 @@ private:
     HashMap<AssetId, Shared, AssetIdHash> sparseVolumeTextures_;
     // 머티리얼 에셋 → 사용자를 잡은 profile 목록이다.
     HashMap<AssetId, MaterialProfiles, AssetIdHash> materialProfiles_;
+    // 머티리얼 에셋 → 사용자를 잡은 SVT 목록이다(SVT 표 순, null이면 없는 칸).
+    HashMap<AssetId, Array<AssetId>, AssetIdHash> materialSparseVolumes_;
     SlotPool meshSlots_;
     SlotPool materialSlots_;
     SlotPool profileSlots_;

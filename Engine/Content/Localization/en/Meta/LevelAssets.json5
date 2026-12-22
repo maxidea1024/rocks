@@ -48,6 +48,10 @@
       "source": "Default maps of the project.",
       "context": "rocks::MapsSettings Help"
     },
+    "2feb42bd-5af2-c0ec-5c23-1f7da7f3667e": {
+      "source": "LevelInstance",
+      "context": "Category LevelInstance"
+    },
     "32cc95e4-07ce-45f7-6373-3b2f38ccf466": {
       "source": "Server Default Map",
       "context": "rocks::MapsSettings::serverDefaultMap DisplayName"
@@ -92,6 +96,10 @@
       "source": "If set, this map will be loaded when the Editor starts up.",
       "context": "rocks::MapsSettings::editorStartupLevel Help"
     },
+    "7a7b987d-d42b-0a40-6fc5-055f49d6c3ab": {
+      "source": "Scene Root",
+      "context": "rocks::LevelInstanceActor::sceneRoot DisplayName"
+    },
     "824e7589-c70a-fb1b-9595-a05a36dc1e8f": {
       "source": "Level",
       "context": "rocks::LevelEntityLevel::level DisplayName"
@@ -116,6 +124,10 @@
       "source": "Game Default Map",
       "context": "rocks::MapsSettings::gameDefaultMap DisplayName"
     },
+    "9959cbe7-8680-b81f-54b8-36c4069ea3f5": {
+      "source": "Level",
+      "context": "rocks::LevelInstanceActor::level DisplayName"
+    },
     "9f622e37-ec99-7f23-a66d-38eadd30df12": {
       "source": "Navigation Data",
       "context": "rocks::LevelAsset::navigationData DisplayName"
@@ -139,6 +151,10 @@
     "aebb4050-c8d4-2bce-62de-18f18a82f384": {
       "source": "Editor Asset References",
       "context": "rocks::LevelAsset::editorAssetReferences DisplayName"
+    },
+    "b00a0c29-516c-71a4-52d2-2a722da8149d": {
+      "source": "Level package loaded at this actor's transform in game worlds.",
+      "context": "rocks::LevelInstanceActor::level Help"
     },
     "b67c5f0e-3e1b-1848-d9bf-2d1838ace328": {
       "source": "Maps & Modes",
@@ -171,6 +187,10 @@
     "e39bd0ca-a0d9-193a-d3d5-52cd821f8b9f": {
       "source": "Body Subobjects",
       "context": "rocks::LevelAsset::bodySubobjects DisplayName"
+    },
+    "ed389428-7553-c883-b7ec-44676b9be942": {
+      "source": "Level Instance Actor",
+      "context": "rocks::LevelInstanceActor DisplayName"
     },
     "f31d34b2-752a-e88b-d6dd-70acb3c90d12": {
       "source": "Lighting Data",
