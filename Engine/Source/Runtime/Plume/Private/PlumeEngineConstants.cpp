@@ -4,6 +4,8 @@
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeCompileUsage.h>
 #include <Plume/PlumeExecutionState.h>
+#include <Plume/PlumeExecutionStateManagement.h>
+#include <Plume/PlumeExecutionStateSource.h>
 #include <Plume/PlumeScriptContext.h>
 #include <Plume/PlumeSimTarget.h>
 #include <Plume/PlumeTypeRegistry.h>
@@ -80,6 +82,26 @@ constexpr PlumeEnumValue ExecutionStateValues[] = {
     {"Disabled", static_cast<int32>(PlumeExecutionState::Disabled), true},
 };
 
+// UE ENiagaraExecutionStateSource·ENiagaraExecutionStateManagement 이름·값 그대로다(06.12.24절 —
+// Management의 숨긴 Num은 개수 마커라 넣지 않는다. Source에는 Num이 없다).
+constexpr PlumeEnumValue ExecutionStateSourceValues[] = {
+    {"Scalability", static_cast<int32>(PlumeExecutionStateSource::Scalability)},
+    {"Internal", static_cast<int32>(PlumeExecutionStateSource::Internal)},
+    {"Owner", static_cast<int32>(PlumeExecutionStateSource::Owner)},
+    {"InternalCompletion", static_cast<int32>(PlumeExecutionStateSource::InternalCompletion)},
+};
+
+constexpr PlumeEnumValue ExecutionStateManagementValues[] = {
+    {"Awaken", static_cast<int32>(PlumeExecutionStateManagement::Awaken)},
+    {"SleepAndLetParticlesFinish",
+     static_cast<int32>(PlumeExecutionStateManagement::SleepAndLetParticlesFinish)},
+    {"SleepAndClearParticles",
+     static_cast<int32>(PlumeExecutionStateManagement::SleepAndClearParticles)},
+    {"KillImmediately", static_cast<int32>(PlumeExecutionStateManagement::KillImmediately)},
+    {"KillAfterParticlesFinish",
+     static_cast<int32>(PlumeExecutionStateManagement::KillAfterParticlesFinish)},
+};
+
 // UE FNiagaraEmitterID 속성 이름 그대로(PUD55 성분 이름).
 constexpr PlumeStructMember EmitterIdMembers[] = {{"ID", PlumeTypes::Int}};
 
@@ -119,6 +141,9 @@ constexpr PlumeEnumValue FunctionDebugStateValues[] = {
 
 const detail::PlumeEngineEnumEntry EngineEnums[] = {
     {PlumeExecutionStateTypeName, Span<const PlumeEnumValue>(ExecutionStateValues)},
+    {PlumeExecutionStateSourceTypeName, Span<const PlumeEnumValue>(ExecutionStateSourceValues)},
+    {PlumeExecutionStateManagementTypeName,
+     Span<const PlumeEnumValue>(ExecutionStateManagementValues)},
     {PlumeSimTargetTypeName, Span<const PlumeEnumValue>(SimTargetValues)},
     {PlumeCompileUsageTypeName, Span<const PlumeEnumValue>(CompileUsageValues)},
     {PlumeScriptContextTypeName, Span<const PlumeEnumValue>(ScriptContextValues)},

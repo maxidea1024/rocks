@@ -120,6 +120,11 @@ inline float VmFmod(float a, float b) noexcept {
     return a - product;
 }
 
+// GuardedSqrt: a > ε이면 √a, 아니면 0(7.12절 — Length는 sqrt(dot)).
+inline float VmSqrt(float value) noexcept {
+    return VmGuardEpsilon < value ? platform::PlatformMath::Sqrt(value) : 0.0f;
+}
+
 // GuardedRsq: a > ε이면 1 ÷ √a, 아니면 0.
 inline float VmRsq(float value) noexcept {
     return VmGuardEpsilon < value ? 1.0f / platform::PlatformMath::Sqrt(value) : 0.0f;
@@ -370,7 +375,7 @@ struct BenchFunctionEmitter {
     }
 
     void SetBool(Guid node, StringView pin, bool value) noexcept {
-        SetInt(node, pin, value ? VmTrue : 0);
+        SetInt(node, pin, BenchBool(value));
     }
 
     // 행 번호 Engine.ExecIndex를 Index 핀에 받는 코드 노드다(출력은 outputs — 코드는 호출 앞

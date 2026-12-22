@@ -94,9 +94,16 @@ struct SystemEmitterDoc {
 // 시스템 그래프다: 생성·갱신 사슬이 이미터 A의 EmitterRef를 지난다.
 struct SystemDoc {
     // writeState면 시스템 생성이 EmitterRef 앞에서 System.ExecutionState를 쓴다. probeRead가 있으면
-    // 시스템 생성이 그 이름(float)을 읽어 System.Probe에 쓴다(시스템 틀 읽기).
+    // 시스템 생성이 그 이름(float)을 읽어 System.Probe에 쓴다(시스템 틀 읽기). spawnZeros의 속성은
+    // 시스템 생성이 EmitterRef 앞에서 0(성분 하나 — float 0·int 0·bool 거짓)으로 써 인스턴스
+    // 속성으로 만든다(System State 대신 시험이 프레임마다 값을 고치는 System. 값 — 06.12.24절).
+    // openUpdate면 시스템 갱신의 입력 맵(updateMap)과 출력만 만들고 잇지 않는다: 시험이
+    // updateMap에서 사슬(모듈 호출·덮기·probe)을 만든 뒤 CloseUpdate로 EmitterRef → 출력을 잇는다
+    // (시스템 갱신 모듈 — 06.12.25절).
     explicit SystemDoc(ScriptEnv& environment, bool writeState = true,
-                       StringView probeRead = StringView()) noexcept
+                       StringView probeRead = StringView(),
+                       std::initializer_list<ScriptPin> spawnZeros = {},
+                       bool openUpdate = false) noexcept
         : doc(environment) {
         const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
         spawn = doc.Output(PlumeScriptRole::SystemSpawn);
@@ -120,11 +127,29 @@ struct SystemDoc {
             frontPin = "Dest";
         }
 
-        StageChain(doc, front, frontPin,
-                   {StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterSpawn)}, spawn);
-        update =
-            StageSystem(doc, PlumeScriptRole::SystemUpdate,
-                        {StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterUpdate)});
+        for (const ScriptPin& zero : spawnZeros) {
+            const Guid set = doc.MapSet({zero});
+            doc.SetValue(set, zero.name, IntBytes({0}));
+            doc.Connect(front, frontPin, set, "Source");
+            front = set;
+            frontPin = "Dest";
+        }
+
+        spawnEmitterRef = StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterSpawn);
+        StageChain(doc, front, frontPin, {spawnEmitterRef}, spawn);
+        updateEmitterRef = StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterUpdate);
+        if (!openUpdate) {
+            update = StageSystem(doc, PlumeScriptRole::SystemUpdate, {updateEmitterRef});
+            return;
+        }
+
+        updateMap = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+        update = doc.Output(PlumeScriptRole::SystemUpdate);
+    }
+
+    // openUpdate 문서의 시스템 갱신 사슬을 닫는다: node의 맵 출력(pin) → EmitterRef → 출력.
+    void CloseUpdate(Guid node, StringView pin) noexcept {
+        StageChain(doc, node, pin, {updateEmitterRef}, update);
     }
 
     // 이 문서와 필드로 만든 요청이다(문서를 정규 순서로 둔다 — 키 시험도 같은 요청을 쓴다).
@@ -156,6 +181,11 @@ struct SystemDoc {
     ScriptDoc doc;
     Guid spawn;
     Guid update;
+    // 이미터 A의 EmitterRef 노드다(시스템 생성·갱신 — 메시지 callPath의 바깥 원소).
+    Guid spawnEmitterRef;
+    Guid updateEmitterRef;
+    // openUpdate 문서의 시스템 갱신 입력 맵 노드다(아니면 빈 id).
+    Guid updateMap;
     // 요청 trimAttributes다(PU4e2b).
     bool trim = false;
     // 요청 compressAttributes다(PU4e2b2).

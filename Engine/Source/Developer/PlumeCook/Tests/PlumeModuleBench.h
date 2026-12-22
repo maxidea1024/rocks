@@ -57,10 +57,28 @@ inline constexpr float BenchDeltaTime = 0.25f;
 // bool 참의 int 값이다.
 inline constexpr int32 VmTrue = -1;
 
+// value의 VM bool 값이다(참 VmTrue, 거짓 0 — 열 쓰기·비교에 쓴다).
+inline constexpr int32 BenchBool(bool value) noexcept {
+    return value ? VmTrue : 0;
+}
+
+// 모듈 호출 하나의 static 핀 수 상한이다(Emitter State가 아홉).
+inline constexpr usize BenchMaxStatics = 16;
+
 // 모듈 호출의 static bool 핀 이름과 저장 값이다(BenchModuleCall).
 struct BenchStaticBool {
     StringView pin;
     bool value = false;
+};
+
+// 모듈 호출의 static 핀 이름·타입·저장 값이다(enum은 항목 값, bool은 VmTrue·0 —
+// BenchModuleCallStatics). stored가 거짓이면 핀만 두고 저장 값을 넣지 않는다(피호출 static
+// 기본값을 쓴다 — 핀이 없으면 선택자가 0이다).
+struct BenchStaticValue {
+    StringView pin;
+    StringView type;
+    int32 value = 0;
+    bool stored = true;
 };
 
 // 저장소 Engine 폴더 아래 relative 파일 경로다(시험 소스 위치 기준). __FILE__가 뿌리 기준 상대
@@ -316,8 +334,37 @@ private:
     Array<Array<PlumeCompileVariable>> variables_;
 };
 
-// 엔진 모듈 호출 노드다(Source 맵 입력·Dest 맵 출력, 값 입력 핀은 statics의 static bool 핀만 —
+// 엔진 모듈 호출 노드다(Source 맵 입력·Dest 맵 출력, 값 입력 핀은 statics의 static 핀만 — 타입과
 // 저장 값을 넣는다. 연결하지 않은 모듈 입력은 즉시 상수 Constants.<이미터>.<name>.<입력>이다).
+//
+// 사용 예:
+//   const BenchStaticValue statics[] = {{"Life Cycle Mode", PlumeEmitterLifeCycleModeTypeName, 1}};
+//   BenchModuleCallStatics(doc, "EmitterState", BenchEntry(PlumeEngineScriptEmitterStateId),
+//                          Span<const BenchStaticValue>(statics));
+inline Guid BenchModuleCallStatics(plume_compiler_test::ScriptDoc& doc, StringView name,
+                                   const PlumeEngineScriptEntry& entry,
+                                   Span<const BenchStaticValue> statics) noexcept {
+    PlumeCallNodeProperties properties(doc.env.allocator);
+    properties.name = doc.env.Intern(name);
+    properties.script = entry.id;
+    properties.scriptVersion = entry.versionId;
+    doc.env.Pins(properties.inputs, {{"Source", "parameterMap"}});
+    for (const BenchStaticValue& input : statics) {
+        doc.env.Pins(properties.inputs, {{input.pin, input.type, true}});
+    }
+
+    doc.env.Pins(properties.outputs, {{"Dest", "parameterMap"}});
+    const Guid call = doc.Add(PlumeNodeKind::Call, properties);
+    for (const BenchStaticValue& input : statics) {
+        if (input.stored) {
+            doc.SetValue(call, input.pin, plume_compiler_test::IntBytes({input.value}));
+        }
+    }
+
+    return call;
+}
+
+// static bool 핀만 있는 판이다.
 //
 // 사용 예:
 //   BenchModuleCall(doc, "SpawnRate", BenchEntry(PlumeEngineScriptSpawnRateId),
@@ -325,22 +372,14 @@ private:
 inline Guid BenchModuleCall(plume_compiler_test::ScriptDoc& doc, StringView name,
                             const PlumeEngineScriptEntry& entry,
                             std::initializer_list<BenchStaticBool> statics = {}) noexcept {
-    PlumeCallNodeProperties properties(doc.env.allocator);
-    properties.name = doc.env.Intern(name);
-    properties.script = entry.id;
-    properties.scriptVersion = entry.versionId;
-    doc.env.Pins(properties.inputs, {{"Source", "parameterMap"}});
+    BenchStaticValue values[BenchMaxStatics];
+    plume_compiler_test::Need(statics.size() <= BenchMaxStatics, "bench call has too many statics");
+    usize count = 0;
     for (const BenchStaticBool& input : statics) {
-        doc.env.Pins(properties.inputs, {{input.pin, "bool", true}});
+        values[count++] = BenchStaticValue{input.pin, "bool", BenchBool(input.value)};
     }
 
-    doc.env.Pins(properties.outputs, {{"Dest", "parameterMap"}});
-    const Guid call = doc.Add(PlumeNodeKind::Call, properties);
-    for (const BenchStaticBool& input : statics) {
-        doc.SetValue(call, input.pin, plume_compiler_test::IntBytes({input.value ? VmTrue : 0}));
-    }
-
-    return call;
+    return BenchModuleCallStatics(doc, name, entry, Span<const BenchStaticValue>(values, count));
 }
 
 // 단계 맵 사슬이다: 노드를 차례로 잇고 마지막 맵을 출력 노드에 넣는다.
@@ -395,6 +434,89 @@ struct BenchChain {
     Guid node;
     StringView pin;
 };
+
+// 모듈 입력 덮기다: value가 기본값 base와 bit로 다를 때만 chain에 name(float)으로 쓴다(같으면
+// 피호출 기본값이 그대로 쓰인다).
+inline void BenchWriteFloatIfChanged(BenchChain& chain, StringView name, float value,
+                                     float base) noexcept {
+    if (plume_compiler_test::FloatBits(value) != plume_compiler_test::FloatBits(base)) {
+        chain.Write(name, "float", plume_compiler_test::FloatBytes({value}));
+    }
+}
+
+// 정수형(int·bool·enum — type) 입력 덮기다: value가 base와 다를 때만 쓴다.
+inline void BenchWriteIntIfChanged(BenchChain& chain, StringView name, StringView type, int32 value,
+                                   int32 base) noexcept {
+    if (value != base) {
+        chain.Write(name, type, plume_compiler_test::IntBytes({value}));
+    }
+}
+
+inline void BenchWriteBoolIfChanged(BenchChain& chain, StringView name, bool value,
+                                    bool base) noexcept {
+    BenchWriteIntIfChanged(chain, name, "bool", BenchBool(value), BenchBool(base));
+}
+
+// run의 인스턴스 float 열 name이 expected와 bit로 같은가. 다르면 stderr에 "label name frame"으로
+// 적는다(label은 시험 이름, 예: "emitter state").
+inline bool BenchInstanceFloatIs(plume_compiler_test::VmRun& run, StringView label, StringView name,
+                                 float expected, usize frame) noexcept {
+    const float value = run.OutFloat(name, 0, plume_compiler_test::DataRunInstanceRow);
+    const bool same =
+        plume_compiler_test::FloatBits(value) == plume_compiler_test::FloatBits(expected);
+    if (!same) {
+        fprintf(stderr, "%.*s %.*s frame %u: %.9g expected %.9g\n",
+                static_cast<int>(label.ByteCount()), label.Data(),
+                static_cast<int>(name.ByteCount()), name.Data(), static_cast<uint32>(frame), value,
+                expected);
+    }
+
+    return same;
+}
+
+// run의 인스턴스 정수형 열(int·bool·enum) name이 expected인가(bool은 BenchBool 값으로 비교).
+inline bool BenchInstanceIntIs(plume_compiler_test::VmRun& run, StringView label, StringView name,
+                               int32 expected, usize frame) noexcept {
+    const int32 value = run.OutInt(name, 0, plume_compiler_test::DataRunInstanceRow);
+    const bool same = value == expected;
+    if (!same) {
+        fprintf(stderr, "%.*s %.*s frame %u: %d expected %d\n", static_cast<int>(label.ByteCount()),
+                label.Data(), static_cast<int>(name.ByteCount()), name.Data(),
+                static_cast<uint32>(frame), value, expected);
+    }
+
+    return same;
+}
+
+// run의 layout에 열 name이 있는가. 없고 required면 stderr에 "label name: column missing"을 적는다.
+inline bool BenchHasColumn(plume_compiler_test::VmRun& run, StringView label, StringView name,
+                           bool required) noexcept {
+    const bool present = static_cast<bool>(run.layout.FindVariable(name));
+    if (!present && required) {
+        fprintf(stderr, "%.*s %.*s: column missing\n", static_cast<int>(label.ByteCount()),
+                label.Data(), static_cast<int>(name.ByteCount()), name.Data());
+    }
+
+    return present;
+}
+
+// 인스턴스 float 열 name이 expected와 bit로 같은가. 열이 없으면 required일 때만 실패다(모듈이 쓰지
+// 않는 길 — 있으면 비교한다). 예: BenchColumnFloatIs(run, "system state", "System.Age", 0.5f, 3).
+inline bool BenchColumnFloatIs(plume_compiler_test::VmRun& run, StringView label, StringView name,
+                               float expected, usize frame, bool required = true) noexcept {
+    if (!BenchHasColumn(run, label, name, required)) {
+        return !required;
+    }
+
+    return BenchInstanceFloatIs(run, label, name, expected, frame);
+}
+
+// 인스턴스 정수형 열(int·bool·enum) name이 expected인가. 열이 없으면 실패다.
+inline bool BenchColumnIntIs(plume_compiler_test::VmRun& run, StringView label, StringView name,
+                             int32 expected, usize frame) noexcept {
+    return BenchHasColumn(run, label, name, true) &&
+           BenchInstanceIntIs(run, label, name, expected, frame);
+}
 
 // 엔진 값 함수다: Engine.DeltaTime만 BenchDeltaTime, 나머지 엔진·User 값은 0이다.
 inline uint32 BenchValues(PlumeUniformSourceKind kind, StringView name, uint32 component) noexcept {

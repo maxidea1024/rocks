@@ -19,15 +19,6 @@ constexpr StringView TextCookExtension = ".textcat";
 // 원문 언어 snapshot의 revision이다(파일에는 revision이 없다 — 0만 아니면 된다).
 constexpr uint64 TextCookSnapshotRevision = 1;
 
-// 쓸 파일 하나다(이름 — `<언어>.textcat` — 과 byte).
-struct TextCookFile {
-    TextCookFile() noexcept : name(TextAllocator()), bytes(TextAllocator()) {
-    }
-
-    String name;
-    Array<uint8> bytes;
-};
-
 // 출력 폴더가 구분자로 끝난다(ListDirectoryFiles가 그 뒤에 '/'를 붙이지 않는다).
 bool TextCookFolderSeparated(StringView folder) noexcept {
     return folder.EndsWith("/", StringComparison::CaseSensitive) ||
@@ -47,6 +38,39 @@ Result<void> TextCookJoin(StringView folder, StringView name, String& out) noexc
     }
 
     return out.TryAppend(name);
+}
+
+// 새로 만든 folder의 이름을 저장 매체에 남긴다(부모 디렉터리 동기화 — WriteFileAtomically는 folder
+// 안만 동기화한다). 확인하지 못하면 notDurable에 folder를 담는다.
+Result<void> TextCookSyncParent(platform::FileSystem& files, StringView folder,
+                                TextCookResult& out) noexcept {
+    usize end = folder.ByteCount();
+    while (end > 0 && TextCookFolderSeparated(folder.SliceBytes(0, end))) {
+        --end;
+    }
+
+    while (end > 0 && !TextCookFolderSeparated(folder.SliceBytes(0, end))) {
+        --end;
+    }
+
+    // 구분자가 없으면 현재 작업 폴더 바로 아래다. 부모가 루트(`/`·`C:/`)일 수 있어 끝 구분자는
+    // 남긴다.
+    const StringView parent = end == 0 ? StringView(".") : folder.SliceBytes(0, end);
+    const platform::FileStatus synced = files.SyncDirectory(parent.Data(), parent.ByteCount());
+    if (synced) {
+        return Result<void>::Success();
+    }
+
+    if (synced.code != platform::FileCode::NotDurable) {
+        return Result<void>::Failure(FileErrorCode(synced));
+    }
+
+    String unsynced(TextAllocator());
+    if (auto copied = unsynced.TryAssign(folder); !copied) {
+        return copied;
+    }
+
+    return out.notDurable.TryPushBack(Move(unsynced));
 }
 
 // 두 진단이 같다(무게·파일·행·열·메시지 — 원문 파일 진단은 언어마다 다시 나온다).
@@ -93,9 +117,9 @@ Result<void> TextCookAbsorb(Array<TextCatalogDiagnostic>& from, usize omitted, u
     return Result<void>::Success();
 }
 
-// 인자 규칙(7.6절 "LZ5b2a 구현 규칙" 오류 목록 — domains는 읽기 함수가 본다)이다.
+// 준비의 인자 규칙(7.6절 "LZ5b2a 구현 규칙" 오류 목록 — domains는 읽기 함수가 본다)이다.
 bool TextCookArgumentsValid(const TextCookDesc& desc) noexcept {
-    if (desc.roots.IsEmpty() || desc.outputFolder.IsEmpty()) {
+    if (desc.roots.IsEmpty()) {
         return false;
     }
 
@@ -123,7 +147,8 @@ bool TextCookArgumentsValid(const TextCookDesc& desc) noexcept {
 }
 
 // 원문 언어 catalog(코드 키 표)를 만든다(코드 문구가 없어도 — 빈 원문 catalog).
-Result<void> TextCookSourceCatalog(const TextSourceReadResult& read, TextCookFile& out) noexcept {
+Result<void> TextCookSourceCatalog(const TextSourceReadResult& read,
+                                   PreparedTextCatalog& out) noexcept {
     Array<CatalogEntry> entries(TextAllocator());
     Array<StringView> keys(TextAllocator());
     if (auto reserved = entries.TryReserve(read.texts.Size()); !reserved) {
@@ -207,33 +232,18 @@ Result<void> TextCookRemoveStale(platform::FileSystem& files, StringView folder,
     return Result<void>::Success();
 }
 
-} // namespace
-
-TextCookResult::TextCookResult() noexcept
-    : diagnostics(TextAllocator()), written(TextAllocator()), removed(TextAllocator()),
-      notDurable(TextAllocator()) {
-}
-
-Result<void> CookTextCatalogs(const TextCookDesc& desc, TextCookResult& out) noexcept {
-    out.diagnostics.Clear();
-    out.omittedDiagnostics = 0;
-    out.errorCount = 0;
-    out.written.Clear();
-    out.removed.Clear();
-    out.notDurable.Clear();
-    if (!TextCookArgumentsValid(desc)) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
+// desc의 catalog를 outputs에 만든다(진단은 out에). 인자는 이미 봤다.
+Result<void> TextCookBuild(const TextCookDesc& desc, Array<PreparedTextCatalog>& outputs,
+                           TextCookResult& out) noexcept {
     platform::FileSystem& files =
         desc.files != nullptr ? *desc.files : platform::PhysicalFileSystem();
     TextCatalogReadScope scope;
     scope.metadata = false;
     scope.currentOnly = true;
+    scope.toolTexts = desc.toolTexts;
     scope.domains = desc.domains;
 
     // 원문 언어 catalog를 먼저 만든다(읽기 함수가 domains 규칙을 본다).
-    Array<TextCookFile> outputs(TextAllocator());
     if (auto reserved = outputs.TryReserve(desc.cultures.Size() + 1); !reserved) {
         return reserved;
     }
@@ -250,7 +260,7 @@ Result<void> CookTextCatalogs(const TextCookDesc& desc, TextCookResult& out) noe
         return absorbed;
     }
 
-    if (auto pushed = outputs.TryPushBack(TextCookFile()); !pushed) {
+    if (auto pushed = outputs.TryPushBack(PreparedTextCatalog()); !pushed) {
         return pushed;
     }
 
@@ -288,11 +298,11 @@ Result<void> CookTextCatalogs(const TextCookDesc& desc, TextCookResult& out) noe
             return absorbed;
         }
 
-        if (auto pushed = outputs.TryPushBack(TextCookFile()); !pushed) {
+        if (auto pushed = outputs.TryPushBack(PreparedTextCatalog()); !pushed) {
             return pushed;
         }
 
-        TextCookFile& file = outputs[outputs.Size() - 1];
+        PreparedTextCatalog& file = outputs[outputs.Size() - 1];
         if (auto named = file.name.TryAssign(culture.View()); !named) {
             return named;
         }
@@ -306,20 +316,74 @@ Result<void> CookTextCatalogs(const TextCookDesc& desc, TextCookResult& out) noe
         }
     }
 
-    // 오류가 하나라도 있으면 아무것도 쓰거나 지우지 않는다(7.6절 — 조용히 빼지 않는다).
-    if (out.errorCount != 0) {
-        return Result<void>::Success();
+    return Result<void>::Success();
+}
+
+} // namespace
+
+PreparedTextCatalog::PreparedTextCatalog() noexcept
+    : name(TextAllocator()), bytes(TextAllocator()) {
+}
+
+PreparedTextCatalogs::PreparedTextCatalogs() noexcept : files(TextAllocator()) {
+}
+
+TextCookResult::TextCookResult() noexcept
+    : diagnostics(TextAllocator()), written(TextAllocator()), removed(TextAllocator()),
+      notDurable(TextAllocator()) {
+}
+
+Result<void> PrepareTextCatalogs(const TextCookDesc& desc, PreparedTextCatalogs& prepared,
+                                 TextCookResult& out) noexcept {
+    prepared.files.Clear();
+    out.diagnostics.Clear();
+    out.omittedDiagnostics = 0;
+    out.errorCount = 0;
+    out.written.Clear();
+    out.removed.Clear();
+    out.notDurable.Clear();
+    if (!TextCookArgumentsValid(desc)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (const TextCookFile& file : outputs) {
-        auto written = WriteFileAtomically(files, TextAllocator(), desc.outputFolder,
-                                           file.name.View(), file.bytes.View());
+    Array<PreparedTextCatalog> outputs(TextAllocator());
+    if (auto built = TextCookBuild(desc, outputs, out); !built) {
+        return built;
+    }
+
+    // 오류가 하나라도 있으면 쓸 것을 넘기지 않는다(7.6절 — 조용히 빼지 않는다).
+    if (out.errorCount == 0) {
+        prepared.files = Move(outputs);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> WriteTextCatalogs(platform::FileSystem& files, const PreparedTextCatalogs& prepared,
+                               StringView outputFolder, TextCookResult& out) noexcept {
+    out.written.Clear();
+    out.removed.Clear();
+    out.notDurable.Clear();
+    if (outputFolder.IsEmpty() || prepared.files.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    bool existed = false;
+    if (const platform::FileStatus looked =
+            files.DirectoryExists(outputFolder.Data(), outputFolder.ByteCount(), existed);
+        !looked) {
+        return Result<void>::Failure(FileErrorCode(looked));
+    }
+
+    for (const PreparedTextCatalog& file : prepared.files) {
+        auto written = WriteFileAtomically(files, TextAllocator(), outputFolder, file.name.View(),
+                                           file.bytes.View());
         if (!written) {
             return Result<void>::Failure(written.Error());
         }
 
         String path(TextAllocator());
-        if (auto joined = TextCookJoin(desc.outputFolder, file.name.View(), path); !joined) {
+        if (auto joined = TextCookJoin(outputFolder, file.name.View(), path); !joined) {
             return joined;
         }
 
@@ -341,7 +405,33 @@ Result<void> CookTextCatalogs(const TextCookDesc& desc, TextCookResult& out) noe
         }
     }
 
-    return TextCookRemoveStale(files, desc.outputFolder, out.written.View(), out);
+    if (!existed) {
+        if (auto synced = TextCookSyncParent(files, outputFolder, out); !synced) {
+            return synced;
+        }
+    }
+
+    return TextCookRemoveStale(files, outputFolder, out.written.View(), out);
+}
+
+Result<void> CookTextCatalogs(const TextCookDesc& desc, TextCookResult& out) noexcept {
+    PreparedTextCatalogs prepared;
+    if (auto made = PrepareTextCatalogs(desc, prepared, out); !made) {
+        return made;
+    }
+
+    // 쓸 곳이 없으면 번역 오류가 있어도 인자 오류다.
+    if (desc.outputFolder.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (out.errorCount != 0) {
+        return Result<void>::Success();
+    }
+
+    platform::FileSystem& files =
+        desc.files != nullptr ? *desc.files : platform::PhysicalFileSystem();
+    return WriteTextCatalogs(files, prepared, desc.outputFolder, out);
 }
 
 } // namespace rocks

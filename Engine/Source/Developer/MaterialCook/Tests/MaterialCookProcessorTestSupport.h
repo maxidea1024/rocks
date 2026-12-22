@@ -78,6 +78,8 @@
 #include <MaterialSchema/MaterialGuidPinKey.h>
 #include <MaterialSchema/Nodes/Constants/ConstantProperties.generated.h>
 #include <MaterialSchema/Nodes/Constants/ConstantProperties.h>
+#include <MaterialSchema/Nodes/Math/ComponentMaskProperties.generated.h>
+#include <MaterialSchema/Nodes/Math/ComponentMaskProperties.h>
 #include <MaterialSchema/Nodes/Math/SineProperties.generated.h>
 #include <MaterialSchema/Nodes/Math/SineProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
@@ -98,6 +100,10 @@
 #include <MaterialSchema/Nodes/Parameters/StaticSwitchParameterProperties.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleParameterProperties.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleProperties.generated.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleParameter2DProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleParameter2DProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.generated.h>
