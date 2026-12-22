@@ -4,16 +4,21 @@
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Text/NamePool.h>
+#include <Material/MaterialReferenceTables.h>
 #include <MaterialCompiler/MaterialNodeModule.h>
 #include <MaterialCompiler/MaterialStaticLayerWeight.h>
+#include <MaterialCompiler/MaterialTranslator.h>
 #include <MaterialCook/MaterialCookSources.h>
+#include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCook/MaterialTranslationKey.h>
+#include <MaterialCook/MaterialTranslationLinker.h>
+#include <MaterialCook/MaterialTranslationPrepared.h>
 #include <MaterialSchema/StaticLayerWeightOverride.h>
 #include <MaterialSchema/StaticLayerWeightParameters.h>
 
 // 칠 layer weight의 쿠킹 시험이다(Docs/Design/Terrain 14.6.2절): instance 상속과 변형 판정, 빈
-// weightmap 참조의 동기화, 쿠킹한 파라미터 테이블, 예약된 이름, 번역 키, 실제 형식 넷의 컴파일, GL
-// ES에서 쓸 수 있는 weightmap 수.
+// weightmap 참조의 동기화, 쿠킹한 파라미터 테이블, 예약된 이름, 번역 키, 쿠킹 밖의 번역(조명
+// 굽기가 쓰는 공용 클래스), 실제 형식 넷의 컴파일, GL ES에서 쓸 수 있는 weightmap 수.
 namespace rocks::material_cook_test {
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -321,6 +326,65 @@ TEST(MaterialCook_LayerWeightReservedName) {
     CHECK(out.failure.code == AssetDiagnosticCode::MaterialTranslationFailed);
     CHECK(out.failure.detail ==
           static_cast<uint64>(material::MaterialDiagnosticCode::ParameterConflict));
+}
+
+// 쿠킹 밖의 번역도 칠 layer weight를 받는다: 빈 weightmap을 참조로 모으고, 만들어진 파라미터를
+// 테이블에 넣어 잇고, 예약된 이름과 부딪히면 충돌이다.
+TEST(MaterialCook_LayerWeightOutsideCooking) {
+    LayerWeightScene scene;
+    REQUIRE(scene.ready);
+    VariantScene& variants = scene.variants;
+    ProcessorScene& base = variants.scene;
+    ObjectRegistry& registry = scene.Registry();
+    const ObjectAccessContext access = registry.OwnerAccess();
+    REQUIRE(variants.Setup(0, base.material, -1, NoEdit));
+    const SceneWeight weights[] = {{"Grass", 0}};
+    REQUIRE(scene.SetWeights(0, weights));
+    REQUIRE(scene.Sync(0) == 1);
+    MaterialCookCatalog catalog(base.env.allocator, *registry.Names());
+    REQUIRE(catalog.Initialize());
+    const MaterialCookGatherContext gather{&registry, access, &base.opener, &catalog.Nodes()};
+    const material::MaterialTranslationTarget target =
+        MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, base.formats[0]);
+    for (const bool reserved : {false, true}) {
+        if (reserved) {
+            REQUIRE(scene.RenameGloss(ReservedMaskName));
+        }
+
+        MaterialTranslationPrepared prepared(base.env.allocator);
+        REQUIRE(prepared.Prepare(gather, catalog, variants.handles[0]));
+        CHECK(prepared.MissingReference() == AssetId{});
+        REQUIRE(prepared.LayerWeights().Size() == 1u);
+        material::MaterialTranslation translation(base.env.allocator);
+        REQUIRE(material::TranslateMaterial(
+            base.env.allocator, prepared.Input(catalog, *registry.Names(), nullptr, target),
+            translation));
+        REQUIRE(translation.succeeded);
+
+        MaterialReferenceTables references(base.env.allocator);
+        REQUIRE(ResolveMaterialReferenceTables(registry, access, variants.handles[0], references));
+        MaterialTranslationLinkSource source;
+        source.origins = translation.module.ParameterOrigins();
+        source.parameters = translation.module.Parameters();
+        source.textures = translation.module.Textures();
+        source.collections = translation.module.Collections();
+        MaterialTranslationLinker linker(
+            base.env.allocator,
+            prepared.LinkInputs(catalog, references,
+                                asset_test::FixedId(VariantScene::FirstIdValue)));
+        REQUIRE(linker.AddOrigins(source.origins));
+        Array<material::MaterialParameterInfo> parameters(base.env.allocator);
+        auto conflict = linker.Finish(*registry.Names(), parameters);
+        REQUIRE(conflict);
+        CHECK(conflict.Value() == reserved);
+        if (!reserved) {
+            // Gloss, weightmap, mask다.
+            CHECK(parameters.Size() == 3u);
+            auto links = linker.Link(source);
+            REQUIRE(links);
+            CHECK(links.Value().textures.Size() == source.textures.Size());
+        }
+    }
 }
 
 // 번역 키: 조합, 미리보기, 빈 weightmap의 사실마다 다르고 순서와 대소문자에는 무관하다. 모르는
