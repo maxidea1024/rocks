@@ -89,7 +89,8 @@ Result<void> Widget::ApplyToolTip(ObjectRegistry& objects, Element& owner, const
     auto& allocator = objects.ObjectAllocator();
     return owner.SetToolTipFactory(
         Element::ToolTipFactory::CreateLambda(
-            [shaper = tree ? tree.Value().Get().Value()->GetTextShaper() : SharedPtr<TextShaper>{},
+            [shaper = tree ? tree.Value().Get().Value()->FindTextShaper(objects)
+                           : SharedPtr<TextShaper>{},
              body = Move(shared), &allocator, &owner]() noexcept -> Result<SharedPtr<Element>> {
                 if (!shaper) {
                     return Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);

@@ -223,9 +223,9 @@ Result<SharedPtr<Element>> NumericEntryBoxWidget::BuildElement(ObjectRegistry& o
     }
 
     auto& allocator = objects.ObjectAllocator();
-    const SharedPtr<TextShaper> shaper = tree.Value().Get().Value()->GetTextShaper();
-    auto made = SharedPtr<NumericEntryBox>::TryMake(allocator, allocator, shaper,
-                                                    tree.Value().Get().Value()->GetPlatform());
+    const SharedPtr<TextShaper> shaper = tree.Value().Get().Value()->FindTextShaper(objects);
+    auto made = SharedPtr<NumericEntryBox>::TryMake(
+        allocator, allocator, shaper, tree.Value().Get().Value()->FindPlatform(objects));
     if (!made) {
         return Result<SharedPtr<Element>>::Failure(made.Error());
     }

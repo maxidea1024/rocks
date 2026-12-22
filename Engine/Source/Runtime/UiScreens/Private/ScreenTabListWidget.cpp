@@ -390,13 +390,13 @@ Result<SharedPtr<Button>> ScreenTabListWidget::MakeButton(ObjectRegistry& object
     }
 
     auto tree = objects.Resolve<WidgetTree>(objects.OwnerAccess(), outer.Value());
-    if (!tree || !tree.Value().Get().Value()->GetTextShaper()) {
+    if (!tree || !tree.Value().Get().Value()->FindTextShaper(objects)) {
         return Result<SharedPtr<Button>>::Failure(ErrorCode::NotReady);
     }
 
     // 탭 이름은 값이지만 묶는다 — 단추 안(트리 안)이라 글꼴 언어가 바뀌면 스스로 다시
     // 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4). Text 할당 실패는 InvalidArgument로 온다.
-    auto label = MakePlainLabel(allocator, tree.Value().Get().Value()->GetTextShaper(),
+    auto label = MakePlainLabel(allocator, tree.Value().Get().Value()->FindTextShaper(objects),
                                 Text::FromValue(name.Value().View()), DefaultWidgetFontSize);
     auto button = SharedPtr<Button>::TryMake(allocator, allocator);
     if (!label || !button) {

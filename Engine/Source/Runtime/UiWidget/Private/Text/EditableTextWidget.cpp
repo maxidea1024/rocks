@@ -282,8 +282,8 @@ Result<SharedPtr<Element>> EditableTextWidget::BuildElement(ObjectRegistry& obje
     }
 
     auto& allocator = objects.ObjectAllocator();
-    auto shaper = tree.Value().Get().Value()->GetTextShaper();
-    const Platform platform = tree.Value().Get().Value()->GetPlatform();
+    auto shaper = tree.Value().Get().Value()->FindTextShaper(objects);
+    const Platform platform = tree.Value().Get().Value()->FindPlatform(objects);
     SharedPtr<Element> made;
     EditableText* built = nullptr;
     EditableTextBox* box = nullptr;
