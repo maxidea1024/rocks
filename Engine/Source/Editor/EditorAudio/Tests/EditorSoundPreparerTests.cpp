@@ -330,6 +330,56 @@ TEST(EditorAudio_PrepareGraphErrors) {
     CHECK(preparer.Prepare(packages, FixedId(GraphId), failure));
 }
 
+// 참조 배열을 맞추지 않은 그래프(3.60a.3절): 저장하지 않고 고른 새 clip도 들린다. 준비가 끝나면
+// 열린 그래프의 배열·세대·열린 패키지가 앞과 같다. 실패한 길도 같다. 낡은 배열로 저장된 그래프도
+// 재생된다.
+TEST(EditorAudio_PrepareBorrowsOpenGraph) {
+    SoundScene scene("editor-sound-borrow", "editor-sound-borrow-engine");
+    REQUIRE(scene.ready && scene.MakeGraph() && scene.MakeClip(LongPath, LongId, ClickFrames));
+    EditorPackageSet& packages = scene.Packages();
+    REQUIRE(packages.Open(FixedId(GraphId)));
+    const usize opened = packages.Count();
+    const auto edit = [&](bool output) noexcept {
+        return scene.Write<SoundGraph>(
+            GraphId, [&](ObjectRegistry&, ObjectHandle, SoundGraph& graph) noexcept {
+                return scene.FillGraph(graph.document, output, LongId);
+            });
+    };
+    const auto unchanged = [&](uint64 generation) noexcept {
+        auto graph = packages.Registry().Resolve<SoundGraph>(packages.Access(),
+                                                             RepresentativeOf(packages, GraphId));
+        if (!graph || !graph.Value().Get()) {
+            return false;
+        }
+
+        const SoundGraph& value = *graph.Value().Get().Value();
+        return value.clips.Size() == 1 && value.clips[0] == RepresentativeOf(packages, ClickId) &&
+               value.ProgramBytes().IsEmpty() && packages.Count() == opened &&
+               packages.Find(FixedId(LongId)) == nullptr &&
+               packages.Find(FixedId(GraphId))->generation == generation;
+    };
+    REQUIRE(edit(true));
+    uint64 generation = packages.Find(FixedId(GraphId))->generation;
+
+    EditorSoundPreparer preparer(scene.env.allocator);
+    EditorSoundFailure failure(scene.env.allocator);
+    auto made = preparer.Prepare(packages, FixedId(GraphId), failure);
+    REQUIRE(made);
+    CHECK(ProgramOf(made.Value()) != nullptr);
+    CHECK(unchanged(generation));
+
+    REQUIRE(edit(false));
+    generation = packages.Find(FixedId(GraphId))->generation;
+    CHECK(!preparer.Prepare(packages, FixedId(GraphId), failure));
+    CHECK(failure.problem == EditorSoundProblem::GraphErrors);
+    CHECK(unchanged(generation));
+
+    REQUIRE(edit(true));
+    REQUIRE(scene.Save(GraphId) && scene.CloseAll());
+    CHECK(preparer.Prepare(packages, FixedId(GraphId), failure));
+    CHECK(packages.Count() == 0);
+}
+
 // 빠진 clip을 가리키는 대사는 그 자리를 비운 채 재생하지 않는다. 사운드가 아닌 에셋과 없는 에셋도
 // 거부하고, 어느 길에서도 연 패키지가 남지 않는다.
 TEST(EditorAudio_PrepareRejects) {

@@ -1239,6 +1239,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "LightmapUvPackFailed";
     case AssetDiagnosticCode::LightmapSettingAdjusted:
         return "LightmapSettingAdjusted";
+    case AssetDiagnosticCode::SoundGraphReferencesOutOfSync:
+        return "SoundGraphReferencesOutOfSync";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:

@@ -286,13 +286,14 @@ struct SoundScene {
     }
 
     // 그래프 문서: 1 OnPlay → 2 Clip Player(Click) → 3 Patch(In → Out) → 4 출력. output이
-    // 거짓이면 출력 노드가 없다(컴파일 오류).
-    bool FillGraph(nodegraph::GraphDocument& document, bool output) noexcept {
+    // 거짓이면 출력 노드가 없다(컴파일 오류). clipId는 재생할 clip이다.
+    bool FillGraph(nodegraph::GraphDocument& document, bool output,
+                   uint64 clipId = ClickId) noexcept {
         soundgraph::SoundPatchProperties call(ObjectAllocator());
         soundgraph::SoundPatchPin in(ObjectAllocator());
         soundgraph::SoundPatchPin out(ObjectAllocator());
         soundgraph::SoundPinValue clip(ObjectAllocator());
-        clip.clipAsset = FixedId(ClickId).value;
+        clip.clipAsset = FixedId(clipId).value;
         call.patch = FixedId(PatchId).value;
         in.type = static_cast<int32>(soundgraph::SoundPinType::Audio);
         out.type = static_cast<int32>(soundgraph::SoundPinType::Audio);

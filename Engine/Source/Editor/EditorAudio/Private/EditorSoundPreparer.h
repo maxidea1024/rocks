@@ -53,6 +53,7 @@ struct EditorSoundFailure {
 
 // 에디터 패키지에서 재생 스냅숏을 만든다(Docs/Design/AudioSystem 3.60.5절). 저장하지 않은 편집까지
 // 메모리의 지금 상태를 쓴다. 이번에 연 패키지는 돌려주기 전에 닫는다. 스냅숏은 패키지와 따로 산다.
+// 원래 열려 있던 패키지는 준비 전과 같다(그래프의 참조 배열은 잠깐 맞췄다가 되돌린다).
 //
 // 마지막 스냅숏 하나를 쥔다. 닿은 패키지가 그대로면 다시 읽지 않고 그것을 준다(긴 음악을 거듭
 // 들을 때 원본을 다시 풀지 않는다).
@@ -89,10 +90,20 @@ private:
         PackageFingerprint fingerprint{};
     };
 
+    // 배열을 잠깐 바꾼 열린 그래프 하나와 앞 배열이다.
+    struct BorrowedGraph;
+
     bool IsCurrent(const EditorPackageSet& packages, AssetId sound) const noexcept;
     Result<SoundSourceRef> PrepareOpened(EditorPackageSet& packages, AssetId sound,
                                          Span<const AssetId> before,
                                          EditorSoundFailure& failure) noexcept;
+    // asset이 SoundGraph면 참조 배열을 지금 문서에 맞춘다(3.60a.3절). 원래 열려 있던 그래프의
+    // 배열이 바뀌면 앞 내용을 borrowed_에 적는다(RestoreGraphs가 되돌린다).
+    Result<void> SyncGraph(EditorPackageSet& packages, AssetId id, Span<const AssetId> before,
+                           EditorSoundFailure& failure) noexcept;
+    // 빌려 쓴 그래프의 배열을 되돌린다. 원래 열려 있던 그래프가 곧 닫을 패키지를 가리키지 않게
+    // 한다. 하나라도 되돌리지 못하면 그 오류다(나머지는 되돌린다).
+    Result<void> RestoreGraphs(EditorPackageSet& packages) noexcept;
     // 닿은 패키지의 지문을 적는다. 원래 열려 있던 것이 하나라도 있으면 비운다(다음에 다시 만든다).
     // 끄는 중인 값은 편집 세대를 올리지 않아 열린 패키지가 그대로인지 알 수 없다.
     void KeepStamps(const EditorPackageSet& packages, Span<const AssetId> reached,
@@ -104,6 +115,8 @@ private:
     AssetId sound_{};
     SoundSourceRef playable_;
     Array<Stamp> stamps_;
+    // 준비하는 동안만 찬다.
+    Array<UniquePtr<BorrowedGraph>> borrowed_;
     UniquePtr<soundgraph::SoundGraphNodeRegistry> nodes_;
     NamePool* nodesNames_ = nullptr;
 };

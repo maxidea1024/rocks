@@ -367,7 +367,11 @@ enum class AssetDiagnosticCode : uint16 {
     // EnforceStaticMeshLightmapRestrictions가 lightMapResolution·lightMapCoordinateIndex를 고쳤다
     // (바뀐 필드마다 하나, detail = StaticMeshLightmapField — 옛 값·새 값은 담지 않는다). 임포트·
     // 쿠킹·굽기 추출이 낸다.
-    LightmapSettingAdjusted
+    LightmapSettingAdjusted,
+    // SoundGraph 쿠킹(Docs/Design/AudioSystem 3.60a.3절 — 오류): 에셋의 참조 배열에 문서나 그것이
+    // 부르는 Patch가 쓰는 에셋이 빠졌다(related = 빠진 에셋). Patch를 고친 뒤 그래프를 다시
+    // 저장하지 않은 경우다. 그래프를 열어 다시 저장하면 된다.
+    SoundGraphReferencesOutOfSync
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

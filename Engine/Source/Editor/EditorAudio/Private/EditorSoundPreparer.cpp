@@ -29,6 +29,7 @@
 #include <SoundGraphTools/SoundGraphAssetTools.h>
 #include <SoundGraphTools/SoundGraphNodeRegistry.h>
 #include <SoundGraphTools/SoundGraphPatchTools.h>
+#include <SoundGraphTools/SoundGraphReferences.h>
 
 // 에디터 패키지의 사운드를 재생 스냅숏으로 만든다(Docs/Design/AudioSystem 3.60.5절).
 namespace rocks::editor {
@@ -234,8 +235,17 @@ Result<SoundSourceRef> MakeSnapshot(EditorPackageSet& packages, const EditorPack
 
 } // namespace
 
+struct EditorSoundPreparer::BorrowedGraph {
+    BorrowedGraph(Allocator& allocator, ObjectHandle asset) noexcept
+        : graph(asset), tables(allocator) {
+    }
+
+    ObjectHandle graph{};
+    soundgraph::SoundGraphReferenceTables tables;
+};
+
 EditorSoundPreparer::EditorSoundPreparer(Allocator& allocator) noexcept
-    : allocator_(allocator), stamps_(allocator) {
+    : allocator_(allocator), stamps_(allocator), borrowed_(allocator) {
 }
 
 EditorSoundPreparer::~EditorSoundPreparer() noexcept = default;
@@ -331,6 +341,17 @@ Result<SoundSourceRef> EditorSoundPreparer::Prepare(EditorPackageSet& packages, 
     }
 
     auto made = PrepareOpened(packages, sound, before.View(), failure);
+    if (auto restored = RestoreGraphs(packages); !restored) {
+        // 닫으면 열린 그래프가 없는 객체를 가리킨다. 연 패키지를 남긴다.
+        Log::Error(LogEditorAudio,
+                   "The references of an open sound graph could not be restored after previewing "
+                   "{Asset} ({Error}); the packages opened for the preview stay open",
+                   sound, ErrorCodeName(restored.Error()));
+        stamps_.Clear();
+        (void)Fail(failure, EditorSoundProblem::Load, restored.Error(), sound);
+        return Output::Failure(restored.Error());
+    }
+
     if (auto closed = packages.CloseTemporary(before.View()); !closed) {
         Log::Error(LogEditorAudio,
                    "The packages opened to preview {Asset} could not be closed ({Error})", sound,
@@ -350,6 +371,75 @@ Result<SoundSourceRef> EditorSoundPreparer::Prepare(EditorPackageSet& packages, 
     }
 
     return made;
+}
+
+Result<void> EditorSoundPreparer::SyncGraph(EditorPackageSet& packages, AssetId id,
+                                            Span<const AssetId> before,
+                                            EditorSoundFailure& failure) noexcept {
+    ObjectRegistry& registry = packages.Registry();
+    const ObjectAccessContext access = packages.Access();
+    const EditorPackageInfo* info = packages.Find(id);
+    auto asset = info != nullptr ? registry.FindChild(access, info->package, "")
+                                 : Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    if (!asset) {
+        return Fail(failure, EditorSoundProblem::Load, asset.Error(), id);
+    }
+
+    auto graph = ReadAs<SoundGraph>(registry, access, asset.Value());
+    if (!graph) {
+        return Fail(failure, EditorSoundProblem::Load, graph.Error(), id);
+    }
+
+    if (graph.Value() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 바꾸기 전에 적어 둔다. 맞춤이 도중에 실패해도 되돌릴 수 있다.
+    if (Holds(before, id)) {
+        auto kept = UniquePtr<BorrowedGraph>::TryMake(allocator_, allocator_, asset.Value());
+        if (!kept) {
+            return Fail(failure, EditorSoundProblem::Load, kept.Error(), id);
+        }
+
+        if (auto read = soundgraph::ReadSoundGraphReferences(registry, access, asset.Value(),
+                                                             kept.Value()->tables);
+            !read) {
+            return Fail(failure, EditorSoundProblem::Load, read.Error(), id);
+        }
+
+        if (auto pushed = borrowed_.TryPushBack(Move(kept.Value())); !pushed) {
+            return Fail(failure, EditorSoundProblem::Load, pushed.Error(), id);
+        }
+    }
+
+    uint64 opens = 0;
+    EditorDependencyOpener opener(packages, opens);
+    AssetDiagnostic diagnostic;
+    bool changed = false;
+    auto synced = soundgraph::SyncSoundGraphReferences({.registry = &registry,
+                                                        .access = access,
+                                                        .opener = &opener,
+                                                        .index = packages.Index(),
+                                                        .failure = &diagnostic},
+                                                       asset.Value(), changed);
+    return synced ? Result<void>::Success()
+                  : Fail(failure, EditorSoundProblem::Load, synced.Error(),
+                         diagnostic.asset != AssetId{} ? diagnostic.asset : id);
+}
+
+Result<void> EditorSoundPreparer::RestoreGraphs(EditorPackageSet& packages) noexcept {
+    Result<void> restored = Result<void>::Success();
+    for (const UniquePtr<BorrowedGraph>& each : borrowed_) {
+        bool changed = false;
+        auto wrote = soundgraph::WriteSoundGraphReferences(packages.Registry(), packages.Access(),
+                                                           each->graph, each->tables, changed);
+        if (!wrote && restored) {
+            restored = Move(wrote);
+        }
+    }
+
+    borrowed_.Clear();
+    return restored;
 }
 
 Result<SoundSourceRef> EditorSoundPreparer::PrepareOpened(EditorPackageSet& packages, AssetId sound,
@@ -374,6 +464,11 @@ Result<SoundSourceRef> EditorSoundPreparer::PrepareOpened(EditorPackageSet& pack
 
     for (usize next = 0; next < reached.Size(); ++next) {
         const AssetId owner = reached[next];
+        // 그래프면 배열을 먼저 맞춘다(저장하지 않은 새 clip도 아래 참조에 든다).
+        if (auto synced = SyncGraph(packages, owner, before, failure); !synced) {
+            return Output::Failure(synced.Error());
+        }
+
         if (auto listed = packages.References(owner, direct); !listed) {
             return fail(listed.Error(), owner);
         }

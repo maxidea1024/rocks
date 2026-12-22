@@ -6,6 +6,7 @@
 #include <SoundGraph/SoundGraphAssetHooks.h>
 #include <SoundGraphTools/SoundGraphAssetTools.h>
 #include <SoundGraphTools/SoundGraphCook.h>
+#include <SoundGraphTools/SoundGraphReferences.h>
 
 // SoundGraph 쿠킹 처리기다(Docs/Design/AudioSystem 3.57.18절).
 namespace rocks {
@@ -141,7 +142,26 @@ Result<void> SoundGraphCookProcessor::Cook(CookContext& context) const noexcept 
         }
     }
 
-    // 문서를 clips 표로 다시 컴파일한다.
+    // 배열이 문서와 Patch의 참조를 모두 담는지 본다(3.60a.3절). 쿠킹 대상이 Hard 의존으로
+    // 정해지므로 여기서 배열을 고치지 않는다.
+    AssetId missing{};
+    auto inSync = soundgraph::SoundGraphReferencesInSync(registry, access, asset.Value(), patches,
+                                                         context.index, missing);
+    if (!inSync) {
+        return GraphCookFail(context, AssetDiagnosticCode::None, inSync.Error());
+    }
+
+    if (!inSync.Value()) {
+        auto failed = GraphCookFail(context, AssetDiagnosticCode::SoundGraphReferencesOutOfSync,
+                                    ErrorCode::InvalidArgument);
+        if (context.failure != nullptr) {
+            context.failure->related = missing;
+        }
+
+        return failed;
+    }
+
+    // 문서를 clips 테이블로 다시 컴파일한다.
     Array<uint8> bytes(allocator);
     bool oneShot = true;
     bool finishes = false;
