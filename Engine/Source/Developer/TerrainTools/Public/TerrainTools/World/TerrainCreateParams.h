@@ -3,6 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/TerrainSizing.h>
 #include <TerrainTools/World/TerrainCreateTargetLayer.h>
@@ -30,6 +31,10 @@ struct TerrainCreateParams {
     Vec3d scale = Vec3d(DefaultScale, DefaultScale, DefaultScale);
     // 소속 Level이다(null이면 영구 Level — SpawnParams::level).
     ObjectHandle level;
+    // 지형 머티리얼이다(TerrainProxy::terrainMaterial — null이면 비워 두고 엔진 기본 머티리얼로
+    // 그린다). 프로젝트 설정 defaultTerrainMaterial은 새 지형 화면이 여기에 미리 채우는 값이고 이
+    // 함수는 읽지 않는다(UE DefaultLandscapeMaterial과 같다).
+    AssetId material{};
     // 칠 layer 목록이다(이 순서로 targetLayers에 넣는다).
     Span<const TerrainCreateTargetLayer> targetLayers;
 

@@ -183,6 +183,11 @@ private:
             owner.componentSizeQuads = sizing.ComponentSizeQuads();
             owner.subsectionSizeQuads = sizing.subsectionSizeQuads;
             owner.numSubsections = sizing.numSubsections;
+            if (auto assigned = owner.terrainMaterial.TryAssign(params->material, StringView());
+                !assigned) {
+                return assigned;
+            }
+
             for (const TerrainCreateTargetLayer& layer : params->targetLayers) {
                 TerrainTargetLayerSettings settings(TerrainAllocator());
                 if (auto assigned = settings.layerInfo.TryAssign(layer.layerInfo, StringView());

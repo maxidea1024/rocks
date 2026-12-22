@@ -6,9 +6,12 @@
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Material/MaterialBase.h>
 #include <Meta/Annotations.h>
+#include <Object/SoftObjectRef.h>
 #include <Terrain/Components/TerrainWeightmapAllocation.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
+#include <Terrain/Render/TerrainPerLodMaterial.h>
 #include <Terrain/TerrainSizing.h>
 #include <World/Primitives/PrimitiveComponent.h>
 
@@ -17,7 +20,7 @@ namespace rocks {
 class NativeEditDataReader;
 class NativeEditDataWriter;
 
-// 지형 component 하나다(Docs/Design/Terrain 2.3절 표·2.2절 TN2b 세부 — UE ULandscapeComponent,
+// 지형 component 하나다(Docs/Design/Terrain 2.3절 테이블·2.2절 TN2b 세부 — UE ULandscapeComponent,
 // L/Classes/LandscapeComponent.h). TerrainProxy(주인 Terrain 또는 TerrainRegion)의 root 아래
 // (sectionBase − proxy sectionBase) quad 자리에 놓인다. 렌더 표현은 TN4가 더한다.
 //
@@ -31,7 +34,7 @@ class NativeEditDataWriter;
 // 렌더 값(TerrainSharedRenderSettings)을 넣는다 — 값 하나가 거부되면 Error 로그만 남기고 등록은
 // 계속한다. 거부된 component는 World가 파괴 대기로 둔다(Actor spawn은 성공한다).
 //
-// 편집 원천(TerrainComponentEditData)은 리플렉션 밖 소유 값이고 에디터 데이터 빌드에서만 채워진다
+// 편집 소스(TerrainComponentEditData)은 리플렉션 밖 소유 값이고 에디터 데이터 빌드에서만 채워진다
 // (2.3절) — component가 없어지면 함께 해제된다.
 //
 // 사용 예(sectionBase를 등록 전에 정하려면 주인을 지연 spawn한다):
@@ -79,7 +82,7 @@ public:
     ROCKS_PROPERTY()
     Box<double> cachedLocalBox{};
 
-    // LOD 오차 표다(UE MipToMipMaxDeltas — 2.4절 렌더 데이터 규칙 8).
+    // LOD 오차 테이블이다(UE MipToMipMaxDeltas — 2.4절 렌더 데이터 규칙 8).
     ROCKS_PROPERTY()
     Array<double> mipToMipMaxDeltas;
 
@@ -88,7 +91,20 @@ public:
                    Help = "Forced LOD level to use when rendering (-1 means not forced).")
     int32 forcedLod = -1;
 
-    // LOD 치우침이다(UE LODBias).
+    // 이 component만 쓰는 머티리얼이다(UE OverrideMaterial — 비면 proxy 머티리얼).
+    ROCKS_PROPERTY(Edit, Category = "Terrain Component", DisplayName = "Override Material",
+                   Help = "Material used by this component instead of the terrain material.")
+    SoftObjectRef<MaterialBase> overrideMaterial;
+
+    // 이 component의 LOD별 머티리얼이다(UE PerLODOverrideMaterials — 위 overrideMaterial보다 먼저
+    // 본다).
+    ROCKS_PROPERTY(
+        Edit, Category = "Terrain Component", Advanced, DisplayName = "Per LOD Override Materials",
+        Help = "Materials that replace this component's material at specific LOD levels.")
+    Array<TerrainPerLodMaterial> perLodOverrideMaterials;
+
+    // LOD 치우침이다(UE LODBias). render::TerrainRenderDesc::lodBias(스트리밍으로 빠진 heightmap
+    // mip 수)와 다른 값이고 렌더로 보내지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Terrain Component", DisplayName = "LOD Bias",
                    Help = "LOD level bias to use when rendering.")
     int32 lodBias = 0;
@@ -108,7 +124,7 @@ public:
     static Vec3d ExpectedRelativeLocation(IntVec2 sectionBase, IntVec2 proxySectionBase) noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
-    // 편집 원천이다(없으면 null — 만들기·열기가 SetEditData로 넣는다). 포인터는 다음 SetEditData·
+    // 편집 소스이다(없으면 null — 만들기·열기가 SetEditData로 넣는다). 포인터는 다음 SetEditData·
     // ResetEditData·component 해제까지 유효하다.
     TerrainComponentEditData* EditData() noexcept {
         return editData_.Get();
@@ -118,45 +134,45 @@ public:
         return editData_.Get();
     }
 
-    // 편집 원천을 넘겨받는다(있던 것은 해제). 오류: 원천의 componentSizeQuads가 이 component와
+    // 편집 소스를 넘겨받는다(있던 것은 해제). 오류: 소스의 componentSizeQuads가 이 component와
     // 다르면 InvalidArgument, 할당 실패 OutOfMemory(둘 다 넘긴 값은 바뀌지 않는다). 지형 색인에
-    // 든 component면 그 지형의 World 질의 묶음을 버린다(2.7절 TN2c2b — 다음 질의가 새 원천으로
+    // 든 component면 그 지형의 World 질의 묶음을 버린다(2.7절 TN2c2b — 다음 질의가 새 소스로
     // 다시 만든다).
     // 예: (void)component.SetEditData(Move(created.Value()));
     Result<void> SetEditData(TerrainComponentEditData&& data) noexcept;
 
-    // 편집 원천을 해제한다(World 질의 묶음은 SetEditData와 같이 버린다).
+    // 편집 소스를 해제한다(World 질의 묶음은 SetEditData와 같이 버린다).
     void ResetEditData() noexcept;
 
-    // 구조 스냅샷·복제의 편집 원천 hook 짝이다(Docs/Design/Terrain 2.3절 "구조 스냅샷·복제" —
-    // TNR15, <Object/NativeEditData.h>). 리플렉션 밖 편집 원천을 삭제 undo 스냅샷·Tryout World
+    // 구조 스냅샷·복제의 편집 소스 hook 짝이다(Docs/Design/Terrain 2.3절 "구조 스냅샷·복제" —
+    // TNR15, <Object/NativeEditData.h>). 리플렉션 밖 편집 소스를 삭제 undo 스냅샷·Tryout World
     // 복제·복제 명령이 싣게 한다(UE ULandscapeComponent::Serialize 대응). 직접 부르지 않는다 —
     // AppendNativeEditData·ApplyNativeEditData가 부른다.
     //
-    // 쓰기: 편집 원천을 TerrainEditDataFormat byte 그대로 붙인다. 용도(Undo·Tryout·Duplicate)와
-    // 관계없이 같은 byte이고, 편집 원천이 없으면 아무것도 붙이지 않는다. 오류(아무것도 붙이지
+    // 쓰기: 편집 소스를 TerrainEditDataFormat byte 그대로 붙인다. 용도(Undo·Tryout·Duplicate)와
+    // 관계없이 같은 byte이고, 편집 소스가 없으면 아무것도 붙이지 않는다. 오류(아무것도 붙이지
     // 않는다): TryWrite의 오류(Validate 실패 InvalidArgument, uint32를 넘는 항목 수 Overflow,
     // 할당 OutOfMemory)와 writer의 할당 실패.
     Result<void> WriteNativeEditData(NativeEditDataWriter& out) const noexcept;
 
-    // 읽기: 0 byte면 편집 원천을 비우고 성공이다. 아니면 TryRead한 값을 SetEditData로 넣는다.
-    // 오류(편집 원천을 비운다 — 형이 정한 빈 상태): TryRead의 오류(손상 CorruptData, 새 판
+    // 읽기: 0 byte면 편집 소스를 비우고 성공이다. 아니면 TryRead한 값을 SetEditData로 넣는다.
+    // 오류(편집 소스를 비운다 — 형이 정한 빈 상태): TryRead의 오류(손상 CorruptData, 새 판
     // Unsupported, 할당 OutOfMemory)와 SetEditData의 오류(크기가 이 component와 다름
     // InvalidArgument, 할당 OutOfMemory). 로그는 부르는 쪽이 남긴다. byte는 읽는 동안만 쓴다.
     Result<void> ReadNativeEditData(NativeEditDataReader& in) noexcept;
 #endif
 
 protected:
-    // 등록 규칙(위)을 지난 뒤 기반 등록을 하고, 주인 proxy가 World 지형 색인에 들어 있으면 칸 표에
-    // 넣는다(Docs/Design/Terrain 2.7절 TN2c1 — UE RegisterActorComponent).
+    // 등록 규칙(위)을 지난 뒤 기반 등록을 하고, 주인 proxy가 World 지형 색인에 들어 있으면 칸
+    // 테이블에 넣는다(Docs/Design/Terrain 2.7절 TN2c1 — UE RegisterActorComponent).
     Result<void> OnRegister() noexcept override;
 
-    // 지형 색인 칸 표에서 빼고 기반 해제를 한다(UE UnregisterActorComponent).
+    // 지형 색인 칸 테이블에서 빼고 기반 해제를 한다(UE UnregisterActorComponent).
     void OnUnregister() noexcept override;
 
 private:
 #if ROCKS_WITH_EDITOR_DATA
-    // 편집 원천이 바뀌었음을 지형 subsystem에 알린다(World 밖 객체는 할 일이 없다).
+    // 편집 소스가 바뀌었음을 지형 subsystem에 알린다(World 밖 객체는 할 일이 없다).
     void NotifyEditDataReplaced() noexcept;
 #endif
 

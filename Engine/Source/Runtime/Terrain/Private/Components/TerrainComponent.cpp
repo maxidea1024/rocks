@@ -1,4 +1,4 @@
-// 지형 component의 등록 규칙과 편집 원천 소유(Docs/Design/Terrain 2.2절 TN2b 세부·2.3절 — UE
+// 지형 component의 등록 규칙과 편집 소스 소유(Docs/Design/Terrain 2.2절 TN2b 세부·2.3절 — UE
 // ULandscapeComponent 생성자 L/Private/Landscape.cpp:302–347, 위치 검사 PostLoad :1353–1395).
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
@@ -38,7 +38,8 @@ struct TerrainComponentOwnerValues {
 
 TerrainComponent::TerrainComponent(Allocator& allocator) noexcept
     : PrimitiveComponent(allocator), weightmapLayerAllocations(allocator),
-      mipToMipMaxDeltas(allocator) {
+      mipToMipMaxDeltas(allocator), overrideMaterial(allocator),
+      perLodOverrideMaterials(allocator) {
     // UE 생성자와 같다(충돌 profile NoCollision — DefaultCollisionProfileName, 충돌은 짝
     // TerrainCollisionComponent가 맡는다).
     SetMobility(ComponentMobility::Static);

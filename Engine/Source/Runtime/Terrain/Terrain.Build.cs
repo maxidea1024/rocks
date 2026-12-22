@@ -20,11 +20,12 @@ public sealed class Terrain : EngineModuleRules
     // Core: containers, results and the byte reader and writer of the edit data format. ObjectRuntime: reflection and the AssetId that
     // names a paint layer. AssetRuntime: the Asset base of TerrainLayerInfo. PhysicsAssets and Texture: the physical material and the
     // spline falloff modulation texture a layer info references. CoreTypeBindings: reflection of the Name, Guid, LinearColor, IntVec2 and
-    // box fields. World: the Actor and PrimitiveComponent bases of the terrain actors and component.
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "PhysicsAssets", "Texture", "CoreTypeBindings", "World"];
+    // box fields. World: the Actor and PrimitiveComponent bases of the terrain actors and component. Material: the terrain material and
+    // its per LOD overrides.
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "PhysicsAssets", "Texture", "CoreTypeBindings", "World", "Material"];
 
     // Config: the settings registration of the module object (TerrainSettings). ContentHashing: the engine content hash that picks the
-    // usage debug color of a new layer info. ModuleLoader: the module object offers its World subsystem (TerrainWorldSubsystem) in the
+    // usage debug color of a new layer info. The console variables of the terrain LOD use Config too. ModuleLoader: the module object offers its World subsystem (TerrainWorldSubsystem) in the
     // World subsystem catalog (Docs/Design/EngineRuntime chapter 40 ERD135).
     protected override string[] PrivateDependencies => ["Config", "ContentHashing", "ModuleLoader"];
 }

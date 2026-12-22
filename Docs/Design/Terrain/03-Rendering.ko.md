@@ -118,7 +118,7 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
 
 - proxy(2.5절): `terrainMaterial`, `perLodOverrideMaterials`(`TerrainPerLodMaterial` — `lodIndex`·`material`, UE `FLandscapePerLODMaterialOverride`), `useScalableLodSettings`와 품질별 세 값. component: `overrideMaterial`, `perLodOverrideMaterials`. 새 공유 필드는 모두 `TerrainSharedProperties` 테이블에 넣는다(구조체 배열은 항목 순서까지 같아야 같은 값이다).
 - 머티리얼 필드는 `MeshComponent`와 같은 `SoftObjectRef<MaterialBase>`다. 접점에는 그 AssetId를 보낸다.
-- `TerrainCreateParams`에 `material`을 더한다. 비면 `TerrainSettings::defaultTerrainMaterial`을 쓰고 그것도 비면 null이다(8.5절).
+- `TerrainCreateParams`에 `material`(AssetId)을 더한다. null이면 비워 둔다. `TerrainSettings::defaultTerrainMaterial`은 새 지형 화면(TN6)이 이 인자에 미리 채우는 값이고 `CreateTerrain`은 읽지 않는다(UE `DefaultLandscapeMaterial`과 같다).
 - **LOD n의 머티리얼**(UE `GetLandscapeMaterial(LODIndex)`): component LOD 덮어쓰기 → component `overrideMaterial` → proxy LOD 덮어쓰기 → proxy `terrainMaterial` → null(엔진 기본 머티리얼). LOD 덮어쓰기 항목은 머티리얼이 null이면 건너뛴다(`L/Private/Landscape.cpp:1163–1190`·`:5327–5344`). region도 주인 값으로 넘어가지 않는다(`:5351–5379` — 덮어쓰기는 공유 속성 복사가 정한다).
 - **LOD 머티리얼 번호**(UE `UpdateMaterialInstances_Internal` — `LandscapeEdit.cpp:659–697`). `lodToMaterial` 수는 `lastLodIndex` + 1이다.
   1. LOD n의 머티리얼이 기본 머티리얼(LOD 덮어쓰기를 뺀 값)과 같고 LOD 0의 머티리얼이 기본과 다르면 LOD 0의 머티리얼을 쓴다(LOD 0 덮어쓰기는 뒤 LOD까지 덮는다).
@@ -126,10 +126,10 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
   3. UE와 다른 점: UE는 목록 번호 대신 처음 나온 LOD 번호를 기억해 A, A, B, B에서 목록 밖 번호 2가 나온다. Rocks는 목록 번호를 기억한다(→ 0, 0, 1, 1).
 - **LOD 설정** `TerrainLodSettings`(값). 입력은 proxy LOD 필드·subsection quad 수·component `forcedLod`·CVar, 출력은 desc의 LOD 칸이다. 식은 3.1절 1이고 순서는 다음과 같다(`LandscapeRender.cpp:1500–1592`).
   1. 세 값: `useScalableLodSettings`면 품질 수준의 값이고 배율 CVar는 곱하지 않는다. 아니면 proxy 값에 `terrain.lod0_distribution_scale`·`terrain.lod_distribution_scale`을 곱한다.
-  2. 개발 빌드면 `terrain.override_*`(0보다 크면)가 위 결과를 바꾼다. 섞기 범위도 같다. 섞기 범위는 0.01 이상으로 올린다.
+  2. `terrain.override_*`(0보다 크면)가 위 결과를 바꾼다. 치트 변수(`Cheat()` — UE `ECVF_Cheat`)라 출시 빌드에서는 등록되지 않고 늘 끔이다. 섞기 범위도 같다. 섞기 범위는 0.01 이상으로 올린다.
   3. 화면 크기 사슬은 subsection 크기에서 나온 최대 LOD까지 만든다. `maxLodLevel`로 자르고, `forcedLod`가 0 이상이면 0과 마지막 LOD 사이로 맞춘 뒤 마지막 LOD를 그 값으로 둔다. `lastLodScreenSizeSquared`는 자르기 전 사슬에서 `lastLodIndex` 자리 값이다.
   4. 나눔수가 1.01 이상이라 렌더러 검사(`RenderTerrainTable.cpp` — LOD0² > LOD1², 분포² > 1)를 늘 지난다. `lod0ScreenSize`가 0 이하이면 필드 하한 0.1로 올린다. `forcedLod` 음수는 모두 −1로 보낸다.
-- **CVar와 품질.** 위 여섯 CVar와 묶음 `quality.terrain`(UE `sg.LandscapeQuality` — 0–4, 기본 3, 오디오 `quality.audio`와 같은 `CVarGroup`)은 `Terrain` 모듈이 등록한다. 값이 바뀌면 다음 프레임에 모든 지형 component를 다시 보낸다(UE `OnCVarNeedingRenderStateInvalidationChanged`).
+- **CVar와 품질.** 위 여섯 CVar와 묶음 `quality.terrain`(UE `sg.LandscapeQuality` — 0–4, 기본 3, 오디오 `quality.audio`와 같은 `CVarGroup`)은 `Terrain` 모듈이 등록한다. 묶음의 수준은 다른 CVar를 바꾸지 않는다(UE `BaseScalability.ini`에도 `LandscapeQuality` 절이 없다). 품질별 값은 `TerrainPerQualityFloat`(기본값과 수준별 항목 — UE `FPerQualityLevelFloat`)이고 수준 항목이 없으면 기본값이다. 값이 바뀌면 다음 프레임에 모든 지형 component를 다시 보낸다(UE `OnCVarNeedingRenderStateInvalidationChanged`).
 - component `lodBias` 필드는 desc `lodBias`로 보내지 않는다. desc `lodBias`는 스트리밍으로 빠진 mip 수이고 TN4는 mip 전체가 상주하므로 0이다. 필드 뜻이 다르다는 주석을 양쪽에 단다.
 - **bounds**(UE `CalcBounds` — `Landscape.cpp:2308–2320`). world 상자 = local 상자를 world로 옮긴 뒤 Z를 넓힌 것(component 값, 이어서 proxy 값 — cm). desc `localBounds`는 local 상자를 확장 / |world scale Z|만큼 넓힌 것이다. scale Z가 0에 가까우면 넓히지 않는다. 회전한 지형에서는 두 상자의 넓힘 방향이 다르다(가시성 판정은 world 상자를 쓴다).
 

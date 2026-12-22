@@ -14,6 +14,8 @@
 #include <World/SubsystemCatalogOffer.h>
 #include <World/WorldSubsystemCatalog.h>
 
+#include "Render/TerrainConsoleSettings.h"
+
 namespace rocks {
 
 namespace {
@@ -25,7 +27,11 @@ namespace {
 class TerrainModuleImplementation final : public ModuleImplementation {
 public:
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
-        return context.RegisterSettings<TerrainSettings>();
+        if (auto registered = context.RegisterSettings<TerrainSettings>(); !registered) {
+            return registered;
+        }
+
+        return terrain::RegisterTerrainConsoleSettings(context);
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {
@@ -43,7 +49,7 @@ private:
 };
 
 SystemAllocator& TerrainSystemAllocator() noexcept {
-    // 소멸하지 않는 정적 저장소다(프로세스 종료 때 남은 편집 원천이 있어도 할당기가 먼저 사라지지
+    // 소멸하지 않는 정적 저장소다(프로세스 종료 때 남은 편집 소스가 있어도 할당기가 먼저 사라지지
     // 않게).
     alignas(SystemAllocator) static unsigned char storage[sizeof(SystemAllocator)];
     static SystemAllocator* allocator = ::new (static_cast<void*>(storage)) SystemAllocator();

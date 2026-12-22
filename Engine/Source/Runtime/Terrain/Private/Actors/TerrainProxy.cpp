@@ -66,8 +66,11 @@ Result<void> CollectTerrainProxyParts(const TerrainProxy& proxy,
 } // namespace
 
 TerrainProxy::TerrainProxy(Allocator& allocator) noexcept
-    : Actor(allocator), targetLayers(allocator), defaultPhysicalMaterial(allocator),
-      bodyCollision(allocator) {
+    : Actor(allocator), scalableLod0ScreenSize(allocator, TerrainLodInput{}.lod0ScreenSize),
+      scalableLod0DistributionSetting(allocator, TerrainLodInput{}.lod0Distribution),
+      scalableLodDistributionSetting(allocator, TerrainLodInput{}.lodDistribution),
+      targetLayers(allocator), terrainMaterial(allocator), perLodOverrideMaterials(allocator),
+      defaultPhysicalMaterial(allocator), bodyCollision(allocator) {
 }
 
 TerrainProxy::~TerrainProxy() noexcept = default;
@@ -78,6 +81,25 @@ Result<void> TerrainProxy::InitSubobjectDefaults(SubobjectDefaultsContext& conte
         root.SetMobility(ComponentMobility::Static);
         return Result<void>::Success();
     });
+}
+
+TerrainLodInput TerrainProxy::LodInput(int32 quality) const noexcept {
+    TerrainLodInput input;
+    input.scalable = useScalableLodSettings;
+    if (useScalableLodSettings) {
+        input.lod0ScreenSize = scalableLod0ScreenSize.ValueFor(quality);
+        input.lod0Distribution = scalableLod0DistributionSetting.ValueFor(quality);
+        input.lodDistribution = scalableLodDistributionSetting.ValueFor(quality);
+    } else {
+        input.lod0ScreenSize = lod0ScreenSize;
+        input.lod0Distribution = lod0DistributionSetting;
+        input.lodDistribution = lodDistributionSetting;
+    }
+
+    input.lodBlendRange = lodBlendRange;
+    input.maxLodLevel = maxLodLevel;
+    input.subsectionSizeQuads = subsectionSizeQuads;
+    return input;
 }
 
 TerrainSharedRenderSettings TerrainProxy::SharedRenderSettings() const noexcept {
@@ -223,7 +245,7 @@ void TerrainProxy::AfterEdit(const EditChange& change) noexcept {
         return;
     }
 
-    // 주인의 LOD 그룹 키·칠 layer 사용 표가 바뀌었으면 지형 색인을 고친다(2.7절 TN2c1·TN2c2a).
+    // 주인의 LOD 그룹 키·칠 layer 사용 테이블이 바뀌었으면 지형 색인을 고친다(2.7절 TN2c1·TN2c2a).
     if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
         subsystem->RefreshOwnerSettings(*this);
     }

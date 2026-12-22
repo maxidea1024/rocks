@@ -10,6 +10,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Material/MaterialBase.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
 #include <Object/EditChange.h>
@@ -21,6 +22,9 @@
 #include <Terrain/Actors/TerrainSharedRenderSettings.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
 #include <Terrain/Query/TerrainHeightfieldSource.h>
+#include <Terrain/Render/TerrainLodInput.h>
+#include <Terrain/Render/TerrainPerLodMaterial.h>
+#include <Terrain/Render/TerrainPerQualityFloat.h>
 #include <Terrain/TerrainSizing.h>
 #include <World/Actor.h>
 #include <World/Lights/LightingChannels.h>
@@ -37,11 +41,11 @@ class TerrainRegion;
 // SceneComponent 아래 TerrainComponent들이 sectionBase 차이만큼 놓인다.
 //
 // 공유 속성(2.5절)은 상속(주인 값을 region이 그대로 받는다)과 덮어쓰기 가능(region이 바꿀 수
-// 있다)으로 나뉜다. 그 표와 region 복사는 TerrainSharedProperties(TN2b2)가 갖는다. 아직 들이지 않은
-// 2.5절 값(머티리얼·내비게이션·grass·쿠킹 빼기)은 쓰는 단계가 더한다. 충돌 값은 TN3(4.6절)이다:
-// bodyCollision·generateOverlapEvents는 충돌 component에 그대로 들어가고(렌더 값과 같은 때),
-// defaultPhysicalMaterial·collisionMipLevel·simpleCollisionMipLevel은 병합이 충돌 데이터를 만들 때
-// 읽는다.
+// 있다)으로 나뉜다. 그 테이블과 region 복사는 TerrainSharedProperties(TN2b2)가 갖는다. 아직 들이지
+// 않은 2.5절 값(머티리얼·내비게이션·grass·쿠킹 빼기)은 쓰는 단계가 더한다. 충돌 값은
+// TN3(4.6절)이다: bodyCollision·generateOverlapEvents는 충돌 component에 그대로 들어가고(렌더 값과
+// 같은 때), defaultPhysicalMaterial·collisionMipLevel·simpleCollisionMipLevel은 병합이 충돌
+// 데이터를 만들 때 읽는다.
 //
 // component 목록은 따로 두지 않는다 — Actor의 소유 component 목록에서 TerrainComponent만 고른다
 // (TerrainComponents). 그림자·조명·holdout·custom depth·조명 채널·최대 그리기 거리 값은
@@ -111,6 +115,29 @@ public:
     ROCKS_PROPERTY(Edit, Category = "LOD Distribution", DisplayName = "Blend Range", Min = 0.01,
                    Max = 1, Help = "Blend range between LODs.")
     float lodBlendRange = 0.1f;
+
+    // 품질 수준마다 다른 LOD 값을 쓰는지다(UE bUseScalableLODSettings — 상속). 켜면 위 세 값
+    // (lod0ScreenSize·lod0DistributionSetting·lodDistributionSetting) 대신 아래 세 값을 품질 수준
+    // (quality.terrain)으로 읽고 배율 콘솔 변수를 곱하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "LOD Distribution", DisplayName = "Use Scalable LOD Settings",
+                   Help = "Whether the LOD distribution is specified per quality level. The LOD "
+                          "distribution scale console variables are ignored then.")
+    bool useScalableLodSettings = false;
+
+    ROCKS_PROPERTY(Edit, Category = "LOD Distribution", EnableIf = "useScalableLodSettings",
+                   DisplayName = "Scalable LOD 0 Screen Size",
+                   Help = "Per quality level version of the LOD 0 screen size.")
+    TerrainPerQualityFloat scalableLod0ScreenSize;
+
+    ROCKS_PROPERTY(Edit, Category = "LOD Distribution", EnableIf = "useScalableLodSettings",
+                   DisplayName = "Scalable LOD 0",
+                   Help = "Per quality level version of the LOD 0 distribution.")
+    TerrainPerQualityFloat scalableLod0DistributionSetting;
+
+    ROCKS_PROPERTY(Edit, Category = "LOD Distribution", EnableIf = "useScalableLodSettings",
+                   DisplayName = "Scalable Other LODs",
+                   Help = "Per quality level version of the distribution for the other LODs.")
+    TerrainPerQualityFloat scalableLodDistributionSetting;
 
     // 칠 layer 이름 → 설정이다(UE TargetLayers — 상속, 칠 도구가 고치므로 세부 창에서는 보기만).
     ROCKS_PROPERTY(DisplayOnly, Category = "Target Layers",
@@ -204,6 +231,18 @@ public:
                    Help = "Extends the terrain bounds upward.")
     float positiveZBoundsExtension = 0.0f;
 
+    // 지형 머티리얼이다(UE LandscapeMaterial — 덮어쓰기 가능). 비면 엔진 기본 머티리얼이다.
+    // region이 덮어쓰고 비워 두어도 주인 값으로 넘어가지 않는다(UE와 같다).
+    ROCKS_PROPERTY(Edit, Category = "Terrain", DisplayName = "Terrain Material",
+                   Help = "Material used to render the terrain.")
+    SoftObjectRef<MaterialBase> terrainMaterial;
+
+    // LOD마다 바꿔 쓰는 머티리얼이다(UE PerLODOverrideMaterials — 덮어쓰기 가능). LOD 0 항목은
+    // 자기 항목이 없는 뒤 LOD에도 쓰인다(3.10.1절).
+    ROCKS_PROPERTY(Edit, Category = "Terrain", Advanced, DisplayName = "Per LOD Override Materials",
+                   Help = "Materials that replace the terrain material at specific LOD levels.")
+    Array<TerrainPerLodMaterial> perLodOverrideMaterials;
+
     // 칠 layer에 물리 재질이 없을 때 칸 재질이다(UE DefaultPhysMaterial — 덮어쓰기 가능, 비면 엔진
     // 기본 재질). 바뀌면 충돌 데이터를 다시 만든다(4.6절 5).
     ROCKS_PROPERTY(Edit, Category = "Terrain",
@@ -249,6 +288,10 @@ public:
     ObjectHandle SceneRootHandle() const noexcept {
         return sceneRoot.Handle();
     }
+
+    // 이 proxy의 LOD 설정 입력이다(Docs/Design/Terrain 3.10.1절). quality는 품질 수준이고
+    // useScalableLodSettings일 때만 쓴다. forcedLod는 component 값이라 부르는 쪽이 채운다.
+    TerrainLodInput LodInput(int32 quality) const noexcept;
 
     // component에 넣을 렌더 값이다(위 그림자·조명·조명 채널·custom depth·holdout·최대 그리기 거리).
     TerrainSharedRenderSettings SharedRenderSettings() const noexcept;

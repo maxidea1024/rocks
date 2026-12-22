@@ -66,6 +66,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainComponent::overrideMaterial",
+      "id": "7e2e7ff6825f41b8ba670e69d6a00686",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainComponent::perLodOverrideMaterials",
+      "id": "e527bc1444374d81a56ef03e2a06625a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainComponent::positiveZBoundsExtension",
       "id": "06de53b3f669478d938f3408fb966d98",
       "aliases": [],
@@ -222,6 +236,34 @@
       "kind": "field",
       "name": "rocks::TerrainLayerInfo::splineFalloffModulationTiling",
       "id": "4c591a648a174c43b71f929ac010fa77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPerLodMaterial::lodIndex",
+      "id": "ebc4f942fe9e4c6cbad65608dcc3f392",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPerLodMaterial::material",
+      "id": "6848506889d648789fafb1d41c43e225",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPerQualityFloat::defaultValue",
+      "id": "7b8d9d9012bd4010aa60f00eb2c80696",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPerQualityFloat::levels",
+      "id": "0a2f824079b04402906144cd074d65cb",
       "aliases": [],
       "retired": false
     },
@@ -423,6 +465,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainProxy::perLodOverrideMaterials",
+      "id": "8a009cc9d8ac403cb2ba70a82e20c5eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainProxy::positiveZBoundsExtension",
       "id": "cf5af8ec0e7d432bae7bad9a9b491280",
       "aliases": [],
@@ -432,6 +481,27 @@
       "kind": "field",
       "name": "rocks::TerrainProxy::renderCustomDepth",
       "id": "a95ec9818ad643d3ae5036c5297382bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::scalableLod0DistributionSetting",
+      "id": "ae74aa1b9b95496dbe93ab656f5edb2d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::scalableLod0ScreenSize",
+      "id": "383de2aa400a4f4b83218b15ad8ba593",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::scalableLodDistributionSetting",
+      "id": "34d13e5a4a7645d1bde109f8f90d7938",
       "aliases": [],
       "retired": false
     },
@@ -467,6 +537,34 @@
       "kind": "field",
       "name": "rocks::TerrainProxy::terrainGuid",
       "id": "56ce907f013a479fbb0cad4abeced178",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::terrainMaterial",
+      "id": "c4343b1043b74d6b899fb077a15e6a46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::useScalableLodSettings",
+      "id": "2394f5ac31d04ccabbc55214c83d86df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainQualityValue::quality",
+      "id": "8b47653ac5aa488581b696312ac0fe59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainQualityValue::value",
+      "id": "2d052592445848f0be8a031527906c50",
       "aliases": [],
       "retired": false
     },
@@ -682,6 +780,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::TerrainPerLodMaterial",
+      "id": "a204cb27ce3045919f8c655daeb5ae5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainPerQualityFloat",
+      "id": "c20749e240624a57bcf9b01b3d2f10d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TerrainProceduralLayer",
       "id": "9c05e06485e7447194c989de59782285",
       "aliases": [],
@@ -691,6 +803,13 @@
       "kind": "type",
       "name": "rocks::TerrainProxy",
       "id": "d2f33d57500d4f85bd15787d593b26f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainQualityValue",
+      "id": "61d01258230a402da38d9d1af9677752",
       "aliases": [],
       "retired": false
     },
