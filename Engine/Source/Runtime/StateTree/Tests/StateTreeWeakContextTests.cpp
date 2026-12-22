@@ -326,6 +326,8 @@ TEST(StateTreeWeak_ActionsRequestSource) {
         CHECK(source == active[fromRoot ? 0 : 1].id);
         CHECK(run.Ticks("Root.B"));
         CHECK(run.Stops());
+        // outer는 tree의 allocator보다 오래 산다.
+        outer.weak = {};
     }
 }
 

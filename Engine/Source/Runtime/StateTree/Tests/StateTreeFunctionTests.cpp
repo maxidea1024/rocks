@@ -80,7 +80,7 @@ TEST(StateTreeFunction_EveryTarget) {
     CHECK(exec.log.Find("RT", TestCall::Tick).value == 14);
     CHECK(exec.log.IndexOf("f3", TestCall::Execute) < exec.log.IndexOf("RT", TestCall::Tick));
     CHECK(exec.log.Count("f5", TestCall::Execute) == 0);
-    CHECK(logs.logs.Pump());
+    CHECK(logs.logs.Pump() == 0);
     CHECK(logs.capture.count == 0);
 }
 
@@ -391,8 +391,11 @@ TEST(StateTreeFunction_NestedScope) {
             }
         }
 
-        CHECK(allocator.live == 0);
         CHECK(!ofFunction.IsValid());
+        // 약한 문맥은 instance data의 연결점 메모리를 붙잡는다.
+        ofTask = {};
+        ofFunction = {};
+        CHECK(allocator.live == 0);
     }
 }
 

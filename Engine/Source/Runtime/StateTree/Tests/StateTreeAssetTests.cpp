@@ -453,9 +453,11 @@ TEST(StateTreeInstanceData_InitializeHoldsTemplate) {
         CHECK(data.ExecutionState().treeRunStatus == StateTreeRunStatus::Unset);
         CHECK(data.ExecutionState().lastTickStatus == StateTreeRunStatus::Failed);
         CHECK(!data.ExecutionState().hasFrame);
-        CHECK(allocator.attempts == 0 && allocator.live == 0);
+        // 약한 문맥이 찾아올 연결점 하나만 만든다(9.13절).
+        CHECK(allocator.attempts == 1 && allocator.live == 1);
         data.Reset();
         CHECK(data.Template() == nullptr);
+        CHECK(allocator.live == 0);
     }
 
     StateTreeInstanceData empty(allocator);

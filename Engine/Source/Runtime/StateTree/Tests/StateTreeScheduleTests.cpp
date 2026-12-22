@@ -295,7 +295,7 @@ TEST(StateTreeSchedule_NextPending) {
         CHECK(run.context.NextScheduledTick() == Tick::NextFrame(Reason::TransitionRequest));
         auto added = run.context.AddScheduledTickRequest(Tick::NextFrame());
         REQUIRE(added);
-        CHECK(run.context.NextScheduledTick() == Tick::NextFrame());
+        CHECK(run.context.NextScheduledTick() == Tick::NextFrame(Reason::ScheduledTickRequest));
         CHECK(run.context.RemoveScheduledTickRequest(added.Value()));
         CHECK(run.Ticks("Root.B"));
         CHECK(run.context.NextScheduledTick().IsSleep());

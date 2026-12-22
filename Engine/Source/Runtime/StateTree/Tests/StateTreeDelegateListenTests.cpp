@@ -379,7 +379,7 @@ TEST(StateTreeDelegate_ListenUnboundAndOutside) {
     REQUIRE(id != Guid{});
     DelegateRun run(tree);
     REQUIRE(run.started);
-    CHECK(logs.logs.Pump());
+    CHECK(logs.logs.Pump() == 0);
     CHECK(logs.capture.count == 0);
     const DelegateData& data = *InstanceOf<DelegateData>(run, id);
     const Result<void> outside = run.context.BindDelegate(data.listener, Marking::Mark(trace, 'o'));

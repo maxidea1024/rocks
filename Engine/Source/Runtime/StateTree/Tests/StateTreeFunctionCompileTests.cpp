@@ -105,7 +105,7 @@ TEST(StateTreeFunctionCompile_NodeOrder) {
     REQUIRE(UseInFunction(tree, k, g, "right"));
     const SharedPtr<const StateTreeTemplate> templ = tree.Build();
     REQUIRE(templ.Get() != nullptr);
-    CHECK(logs.logs.Pump());
+    CHECK(logs.logs.Pump() == 0);
     CHECK(logs.capture.count == 0);
 
     const StateTreeCompactState& state =
