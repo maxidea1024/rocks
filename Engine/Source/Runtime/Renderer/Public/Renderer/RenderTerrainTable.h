@@ -98,11 +98,11 @@ public:
     }
 
     // 살아 있는 행의 LOD 하나에 쓸 머티리얼을 고른다(45.2.9절 TNR1b3). own은 holeMaterial이 있으면
-    // 그것, 없으면 materials[lodToMaterial[lod]]다. Volume 영역은 Skip(TNR1d — 머티리얼마다 Error
-    // 한 번), 그 밖의 표면이 아닌 영역은 엔진 기본, null은 엔진 기본이고, 고르기는
-    // ChooseSectionMaterial(23.6절)이다. 고른 머티리얼이 투명·물이면 Skip이다(TNR1d — 머티리얼마다
-    // Error 한 번). 대체·대기·기본 없음 로그는 행·목록 번호마다 선택이 바뀔 때 한 번이다(값 교체로
-    // 목록이 바뀌면 처음부터). lod는 lastLodIndex 이하다.
+    // 그것, 없으면 materials[lodToMaterial[lod]]다. null, 표면·Volume이 아닌 영역(decal 등),
+    // Terrain 셰이더가 없는 머티리얼은 엔진 기본이고 고르기는 ChooseSectionMaterial(23.6절)이다.
+    // 고른 머티리얼을 어느 pass에 그릴지는 받은 쪽이 traits로 나눈다(45.2.12절 TNR1d2 —
+    // 불투명·마스크, 투명, 물, Volume). 대체·대기·기본 없음 로그는 행·목록 번호마다 선택이 바뀔 때
+    // 한 번이다(값 교체로 목록이 바뀌면 처음부터). lod는 lastLodIndex 이하다.
     //
     // 스레드: 렌더러 lane 전용이다(로그 기억을 바꾼다).
     TerrainMaterialPick ChooseMaterial(uint32 row, uint32 lod,
@@ -202,8 +202,6 @@ private:
     // LOD 그룹·칸을 다시 만든다. 할당 실패면 그룹을 비우고(그리지 않는다) Error, 다음 Apply가 다시
     // 만든다.
     void RebuildLodGroups() noexcept;
-    // 머티리얼마다 한 번 내는 거부 Error다(이미 냈으면 거짓).
-    bool FirstRejection(RenderMaterialId material) const noexcept;
 
     Allocator* allocator_;
     Array<Row> rows_;
@@ -218,8 +216,6 @@ private:
     bool lodGroupsDirty_ = false;
     // 행 값 revision counter다(Revision).
     uint64 revisionCounter_ = 0;
-    // Volume·투명·물로 거부해 Error를 낸 머티리얼이다(머티리얼마다 한 번).
-    mutable Array<RenderMaterialId> rejectedMaterials_;
 };
 
 } // namespace rocks::render

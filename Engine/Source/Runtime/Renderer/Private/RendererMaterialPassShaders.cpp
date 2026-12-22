@@ -1,0 +1,124 @@
+// 머티리얼 메시 pass가 쓸 셰이더 고르기다(Docs/Design/Renderer 23.5절·45.2.12절 TNR1d2 — 메시
+// 그리기와 지형 그리기가 같이 쓴다).
+#include <Renderer/RendererGpu.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Renderer/RendererLog.h>
+
+namespace rocks::render {
+
+RendererGpu::MaterialPassShaderChoice
+RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features, MaterialGpu& owner,
+                                       MaterialGpu& passes,
+                                       const MaterialPassSelection& selection) noexcept {
+    MaterialPassShaderChoice choice;
+    switch (selection.pass) {
+    case MeshPass::MaterialDepth:
+        // Deferred view의 머티리얼 depth는 GBuffer가 거부하는 머티리얼을 뺀다(깊이만 남아 검은
+        // 실루엣이 뒤를 가리지 않게 — 원인 Error는 base pass가 낸다).
+        if (passes.hasDepth &&
+            (!selection.gbuffer || GBufferDrawFailure(passes, true, features) == 0)) {
+            choice.shaders = &passes.depth;
+        }
+
+        break;
+    case MeshPass::BasePass:
+        if (!selection.gbuffer) {
+            choice.shaders = &passes.base;
+            break;
+        }
+
+        // GBuffer D 그리기 거부(32.3절 RS9a1 — 조용히 대체하지 않는다, 원인마다 revision마다 Error
+        // 한 번)다.
+        choice.writesGBufferD = WritesGBufferD(passes.gbuffer);
+        if (const uint8 failure = GBufferDrawFailure(passes, selection.gbufferD, features);
+            failure != 0) {
+            ReportGBufferDrawFailure(owner, failure);
+            break;
+        }
+
+        choice.shaders = &passes.gbuffer;
+        break;
+    case MeshPass::ShadowMaterial:
+        choice.shaders = passes.hasShadow ? &passes.shadow : nullptr;
+        break;
+    case MeshPass::Translucent:
+        if (!passes.hasTranslucent) {
+            break;
+        }
+
+        if (!selection.translucentVolumeView || !passes.translucentVolumeLighting) {
+            choice.shaders = &passes.translucent;
+            break;
+        }
+
+        // 볼륨 방식 머티리얼의 볼륨 셰이더가 없는 Deferred view 그리기는 뺀다(조용히 Forward
+        // 조명으로 대체하지 않는다 — 52.12절 TLV6a).
+        if (!passes.hasTranslucentVolume) {
+            if (!passes.translucentVolumeMissingReported) {
+                passes.translucentVolumeMissingReported = true;
+                Log::Error(LogRenderer,
+                           "Render material {Index}:{Generation} uses volumetric translucency "
+                           "lighting but has no TranslucentVolume shaders (recook it with the "
+                           "Deferred render path); Deferred views do not draw it",
+                           owner.id.slot.index, owner.id.slot.generation);
+            }
+
+            break;
+        }
+
+        choice.shaders = &passes.translucentVolume;
+        choice.translucentVolume = true;
+        break;
+    case MeshPass::TranslucencyVolumeMark:
+        if (passes.hasTranslucencyVolumeMark) {
+            choice.shaders = &passes.translucencyVolumeMark;
+            break;
+        }
+
+        if (passes.hasTranslucent) {
+            choice.translucencyVolumeMarkMissing = true;
+            if (!translucencyVolumeMarkMaterialReported_) {
+                translucencyVolumeMarkMaterialReported_ = true;
+                Log::Warning(LogRenderer,
+                             "Render material {Index}:{Generation} has no translucency volume "
+                             "mark shaders (recook it); views drawing it light every "
+                             "translucency volume voxel (reported once)",
+                             owner.id.slot.index, owner.id.slot.generation);
+            }
+        }
+
+        break;
+    case MeshPass::Distortion:
+        choice.shaders = passes.hasDistortion ? &passes.distortion : nullptr;
+        break;
+    case MeshPass::SingleLayerWater: {
+        const MaterialPassShaders& water = selection.gbuffer ? passes.waterGBuffer : passes.water;
+        choice.shaders = passes.hasWater && water.ready ? &water : nullptr;
+        break;
+    }
+    case MeshPass::VoxelMaterial:
+        choice.shaders = passes.hasVoxel ? &passes.voxel : nullptr;
+        break;
+    case MeshPass::Wireframe:
+        choice.shaders = passes.hasWireframe ? &passes.wireframe : nullptr;
+        break;
+    case MeshPass::HitProxy:
+    case MeshPass::HitProxyTranslucent:
+        choice.shaders = passes.hasHitProxy ? &passes.hitProxy : nullptr;
+        break;
+    case MeshPass::EditorSelection:
+        choice.shaders = passes.hasHitProxy ? &passes.editorSelection : nullptr;
+        break;
+    case MeshPass::PositionDepth:
+    case MeshPass::Velocity:
+    case MeshPass::ShadowDepth:
+    case MeshPass::VolumetricFogVoxelize:
+        // 머티리얼을 묶지 않거나(위치 전용) 자기 기록 함수가 따로 있는 pass다.
+        break;
+    }
+
+    return choice;
+}
+
+} // namespace rocks::render

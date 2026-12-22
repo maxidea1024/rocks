@@ -9,6 +9,8 @@
 #include <Graphics/PipelineState.h>
 #include <RenderData/RenderIds.h>
 #include <Renderer/DrawItemKey.h>
+#include <Renderer/TerrainBatchSource.h>
+#include <Renderer/TerrainDrawItem.h>
 
 // InstanceIndices 묶음이다(Docs/Design/Renderer 22.7절, 23.4절 개정 32). view·pass마다 가시 행의 그
 // pass 그리기 항목을 키(메시, 컬 방향, 머티리얼, section)로 묶고 묶음마다 GPU 행 번호
@@ -60,12 +62,19 @@ struct InstanceBatch {
     // pass는 늘 거짓이다.
     bool castContactShadow = false;
     // base pass·물·반투명 묶음의 인스턴스가 holdout인가다(46.5절 HO2·46.8절 HO5·46.7절 HO4 —
-    // RenderInstanceAlphaHoldout, base pass·물은 묶음 키에 들어가고 반투명은 인스턴스마다 묶음이다).
-    // 다른 pass는 늘 거짓이다.
+    // RenderInstanceAlphaHoldout, base pass·물은 묶음 키에 들어가고 반투명은 인스턴스마다
+    // 묶음이다). 다른 pass는 늘 거짓이다.
     bool alphaHoldout = false;
     // skinned 인스턴스의 장면 행이다(38.5a절 RS12a — skinned는 인스턴스마다 묶음 하나, 정적은
     // NoSkinRow). 렌더러가 그 행의 skin 레코드를 그리기 상수로 묶는다.
     uint32 skinRow = NoSkinRow;
+    // 지형 묶음의 지형 테이블 행이다(45.2.12절 TNR1d2 — 지형이 아니면 NoTerrainRow). 있으면
+    // mesh·section·skinRow·alphaHoldout·receivesDecals·castContactShadow는 읽지 않는다(지형 값은
+    // TerrainRenderDesc다). 그리는 LOD와 LOD 블록 번호가 함께 있다. offset은 목록 자리(값은 GPU
+    // Scene 행)이고 Volume 묶음만 읽는다 — 지형 셰이더는 instance 목록 대신 LOD 블록을 읽는다.
+    uint32 terrainRow = NoTerrainRow;
+    uint32 terrainLod = 0;
+    uint32 terrainLodBlock = 0;
 };
 
 // visibleRows(오름차순 장면 행)를 pass의 그리기 항목 키로 묶어 indices·batches 끝에 붙인다.
@@ -81,16 +90,18 @@ AppendInstanceBatches(const RenderScene& scene, const GpuScene& gpuScene,
                       uint32 candidateGroup = 0) noexcept;
 
 // 투명 묶음을 붙인다(28.3절 RS5b): visibleRows의 pass(Translucent·Distortion — 28.4절) 항목마다
-// 묶음 하나(인스턴스 1)를
-// 카메라(world cm) → world bounds 중심 거리 내림차순(UE SortByDistance), 같으면 행·section·항목
-// 오름차순으로 indices·batches 끝에 붙인다. candidates가 있으면 후보 그룹 0(간추리기 없음)을
-// 나란히 붙인다. 성공 값은 상한(maxIndices) 때문에 건너뛴 묶음 수다. 오류: 할당 실패.
+// 묶음 하나(인스턴스 1)를 정렬해 indices·batches 끝에 붙인다. 지형 항목(terrain — 같은 pass만)을 한
+// 목록에 섞는다(45.2.12절 TNR1d2). 순서는 정렬 우선순위 오름차순(지형은
+// TerrainRenderDesc::translucencySortPriority, 메시는 0) → 카메라(world cm)에서 world bounds
+// 중심까지의 거리 내림차순(UE SortByDistance) → 메시 먼저 → 행·section·항목 오름차순이다.
+// candidates가 있으면 후보 그룹 0(간추리기 없음)을 나란히 붙인다. 성공 값은 상한(maxIndices) 때문에
+// 건너뛴 묶음 수다. 오류: 할당 실패.
 ROCKS_RENDERER_API Result<uint32>
 AppendTranslucentBatches(const RenderScene& scene, const GpuScene& gpuScene,
                          Span<const uint32> visibleRows, MeshPass pass, const Vec3d& cameraLocation,
                          usize maxIndices, Allocator& scratch, Array<uint32>& indices,
-                         Array<InstanceBatch>& batches,
-                         Array<uint32>* candidates = nullptr) noexcept;
+                         Array<InstanceBatch>& batches, Array<uint32>* candidates = nullptr,
+                         const TerrainBatchSource& terrain = {}) noexcept;
 
 // velocity를 그릴 만큼 움직였는가다(현재·이전 local→world 행렬 성분 차의 최댓값 > 1e-4 — UE
 // VelocityRendering.cpp:899–915, Renderer 22.9절). 이번 프레임에 pose가 바뀐 skinned 행도

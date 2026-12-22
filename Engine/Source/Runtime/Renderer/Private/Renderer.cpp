@@ -1771,31 +1771,35 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
 
     skipped += terrainEntries.Value();
 
+    // 투명·굴절·물·Volume 지형은 메시 묶음과 한 목록이다(45.2.12절 TNR1d2). LOD 블록 번호는 view
+    // 결과 번호다(BuildTerrain이 같은 순서로 잇는다).
+    const TerrainBatchSource terrainBatches{&scene.Terrains(), result.terrainBatchDraws.View(),
+                                            static_cast<uint32>(&result - views_.Data())};
     // 투명(28.3절)은 view마다 뒤 → 앞이다.
-    auto translucent =
-        AppendTranslucentBatches(scene, gpuScene, result.visibleRows.View(), MeshPass::Translucent,
-                                 result.view.cameraLocation, maxInstanceIndices_, *allocator_,
-                                 instanceIndices_, result.translucentBatches, &instanceCandidates_);
+    auto translucent = AppendTranslucentBatches(
+        scene, gpuScene, result.visibleRows.View(), MeshPass::Translucent,
+        result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
+        result.translucentBatches, &instanceCandidates_, terrainBatches);
     if (!translucent) {
         return Result<void>::Failure(translucent.Error());
     }
 
     skipped += translucent.Value();
     // 굴절 누적(28.4절)도 같은 규칙이다.
-    auto distortion =
-        AppendTranslucentBatches(scene, gpuScene, result.visibleRows.View(), MeshPass::Distortion,
-                                 result.view.cameraLocation, maxInstanceIndices_, *allocator_,
-                                 instanceIndices_, result.distortionBatches, &instanceCandidates_);
+    auto distortion = AppendTranslucentBatches(
+        scene, gpuScene, result.visibleRows.View(), MeshPass::Distortion,
+        result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
+        result.distortionBatches, &instanceCandidates_, terrainBatches);
     if (!distortion) {
         return Result<void>::Failure(distortion.Error());
     }
 
     skipped += distortion.Value();
     // 물(32.13절 RS9d3a)도 같은 규칙이다(깊이를 쓰지만 겹침이 드물어 정렬은 결과를 바꾸지 않는다).
-    auto water = AppendTranslucentBatches(scene, gpuScene, result.visibleRows.View(),
-                                          MeshPass::SingleLayerWater, result.view.cameraLocation,
-                                          maxInstanceIndices_, *allocator_, instanceIndices_,
-                                          result.waterBatches, &instanceCandidates_);
+    auto water = AppendTranslucentBatches(
+        scene, gpuScene, result.visibleRows.View(), MeshPass::SingleLayerWater,
+        result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
+        result.waterBatches, &instanceCandidates_, terrainBatches);
     if (!water) {
         return Result<void>::Failure(water.Error());
     }
@@ -1812,6 +1816,14 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         }
 
         skipped += voxelize.Value();
+        auto terrainVolumes =
+            AppendTerrainVolumeBatches(terrainBatches, maxInstanceIndices_, instanceIndices_,
+                                       result.volumetricFogVoxelizeBatches, instanceCandidates_);
+        if (!terrainVolumes) {
+            return Result<void>::Failure(terrainVolumes.Error());
+        }
+
+        skipped += terrainVolumes.Value();
     }
 
     return Result<void>::Success();

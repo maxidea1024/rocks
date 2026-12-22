@@ -58,6 +58,7 @@
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/TemporalUpscalerViewStates.h>
 #include <Renderer/TranslucencyComposeGpu.h>
+#include <Renderer/TranslucencyComposition.h>
 #include <Renderer/TranslucentHoldoutGpu.h>
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
 #include <Renderer/VoxelConeTracingGpu.h>
@@ -650,7 +651,7 @@ public:
 
     // 머티리얼 판정 문맥(RendererMaterialContext — 23.5절)을 만들어 Renderer::SetMaterialContext로
     // 건다: 형식 사실은 Project 집합 라이브러리의 facts, 품질 None, 묶음 판정은
-    // MaterialBundlePasses(Project 집합, StaticMesh), 텍스처 상태는 handles, 텍스처 크기는 hooks.
+    // MaterialBundlePasses(Project 집합, 정점 입력), 텍스처 상태는 handles, 텍스처 크기는 hooks.
     // Close가 뗀다. handles는 Close까지 살아야 한다. 오류: Open 전이거나 Project 집합 없음
     // NotReady(문맥이 없으면 머티리얼은 Wait — 그리지 않는다).
     // Project 집합을 바꾼다(MaterialSystem 11.6절 MDS-3 세부 MRD19 — 프레임 첫머리, 그래프
@@ -1929,10 +1930,11 @@ private:
         // skinned와 같은 규칙 — UE MATUSAGE_Clothing 없는 머티리얼은 Warning 뒤 기본 머티리얼).
         UniquePtr<MaterialGpu> cloth;
         bool clothFallbackReported = false;
-        // Terrain 정점 입력의 메시 pass와 대체 알림이다(45.2.10절 TNR1b3b1 — skinned와 같은 규칙,
-        // 묶음이 Terrain pass를 모두 가질 때만 연다. 없으면 엔진 기본 머티리얼 + Warning 한 번).
+        // Terrain 정점 입력의 메시 pass다(45.2.10절 TNR1b3b1 — 묶음이 Terrain pass를 모두 가질 때만
+        // 연다). 없는 머티리얼은 고르기가 엔진 기본으로 바꾸고(45.2.12절 TNR1d2), 엔진 기본에도
+        // 없으면 terrainMissingReported로 Error를 한 번 낸다.
         UniquePtr<MaterialGpu> terrain;
-        bool terrainFallbackReported = false;
+        bool terrainMissingReported = false;
     };
 
     // 머티리얼 SVT slot의 묶기를 더한다(48.10절 4). slot마다 FindSparseVolumeTextureBinding(id,
@@ -2074,6 +2076,8 @@ private:
     // 수(그림자는 1), viewConstantSamples는 묶인 View 블록의 표본 수다. gbuffer는 Deferred
     // view(base는 GBuffer pass, depth는 GBuffer가 거부하는 머티리얼을 뺀다), gbufferD는 그 base
     // pass에 GBuffer D가 붙었는가, prepass는 깊이를 prepass가 만들었는가(base 깊이 상태)다.
+    // withoutDepth·translucentBlend는 투명 pass 상태이고 translucentVolumeView는 투명 pass가 볼륨
+    // 조명 셰이더를 고르는 view인가다(셋 다 메시 묶음과 섞는 pass — 45.2.12절 TNR1d2).
     // shadowCache는 그림자 캐시 정적 pass에 그리는가다(진단 값). phase는 가림 단계다(Direct가
     // 아니면 부르는 쪽이 그 단계의 간접 인자를 만든다 — NoteTerrainIndirect).
     struct TerrainDrawRequest {
@@ -2085,20 +2089,56 @@ private:
         bool gbuffer = false;
         bool gbufferD = false;
         bool prepass = false;
+        bool withoutDepth = false;
+        TranslucentBlendPass translucentBlend = TranslucentBlendPass::Standard;
+        bool translucentVolumeView = false;
         bool shadowCache = false;
         TerrainDrawPhase phase = TerrainDrawPhase::Direct;
     };
 
     // 기록 결과다. incomplete는 그려야 할 항목을 하나라도 제대로 그리지 못했는가(heightmap Pending
     // fallback·상한 초과·레코드 없음·공유 기하·셰이더·기록 실패 — 그림자 캐시 완전성), pending은
-    // heightmap Pending·상한 초과로 덜 그렸는가(capture를 다시 찍는다)다.
+    // heightmap Pending·상한 초과로 덜 그렸는가(capture를 다시 찍는다)다. 뒤의 둘은
+    // MaterialPassShaderChoice의 같은 이름 값이다.
     struct TerrainDrawOutcome {
         bool incomplete = false;
         bool pending = false;
+        bool translucentVolume = false;
+        bool translucencyVolumeMarkMissing = false;
     };
 
-    // 지형 머티리얼의 Terrain pass 묶음(passes)과 텍스처·상수 주인(owner)이다. 머티리얼에 Terrain
-    // pass가 없으면 엔진 기본 머티리얼이다(Warning 한 번 — 45.2.6절). 둘 다 없으면 null이다.
+    // 머티리얼 pass 셰이더를 고르는 조건이다. gbuffer는 Deferred view(base·물은 GBuffer 셰이더,
+    // depth는 GBuffer가 거부하는 머티리얼을 뺀다), gbufferD는 base pass에 GBuffer D가 붙었는가,
+    // translucentVolumeView는 투명 pass가 볼륨 조명 셰이더를 고르는 view인가(52.12절 TLV6a)다.
+    struct MaterialPassSelection {
+        MeshPass pass = MeshPass::BasePass;
+        bool gbuffer = false;
+        bool gbufferD = false;
+        bool translucentVolumeView = false;
+    };
+
+    // 고른 셰이더다. shaders가 null이면 그 pass에 그리지 않는다(원인은 고르기가 알렸거나 묶음에 그
+    // pass가 없다).
+    struct MaterialPassShaderChoice {
+        const MaterialPassShaders* shaders = nullptr;
+        // GBuffer PS가 GBuffer D를 쓰는가다(base pass).
+        bool writesGBufferD = false;
+        // 볼륨 조명 투명 셰이더를 골랐는가다(pass가 볼륨과 파란 잡음을 묶어야 한다).
+        bool translucentVolume = false;
+        // 투명 머티리얼인데 반투명 조명 볼륨 마커 셰이더가 없다(그 view는 마커를 쓰지 않는다 —
+        // 52.11절 TLV5b3).
+        bool translucencyVolumeMarkMissing = false;
+    };
+
+    // passes(정적·skinned·지형 등 정점 입력마다의 pass 묶음)에서 pass의 셰이더를 고른다. owner는
+    // 텍스처·상수 주인이다(로그의 머티리얼 id).
+    MaterialPassShaderChoice
+    ChooseMaterialPassShaders(const graphics::DeviceFeatures& features, MaterialGpu& owner,
+                              MaterialGpu& passes, const MaterialPassSelection& selection) noexcept;
+
+    // 지형 머티리얼의 Terrain pass 묶음(passes)과 텍스처·상수 주인(owner)이다. Terrain 셰이더가
+    // 없는 머티리얼은 고르기(RenderTerrainTable::ChooseMaterial)가 이미 엔진 기본으로 바꿨다. 엔진
+    // 기본에도 없으면 둘 다 null이다(Error 한 번).
     struct TerrainMaterialPasses {
         MaterialGpu* owner = nullptr;
         MaterialGpu* passes = nullptr;
@@ -2120,11 +2160,10 @@ private:
                                    RenderMeshSection& section,
                                    TerrainDrawOutcome& outcome) noexcept;
     TerrainMaterialPasses TerrainPassesOf(graphics::Device& device, RenderMaterialId id) noexcept;
-    Result<graphics::PipelineHandle>
-    TerrainMaterialPipelineFor(PipelineCache& cache, const TerrainDrawItem& item,
-                               const MaterialGpu& owner, const MaterialGpu& passes,
-                               const MaterialPassShaders& shaders,
-                               const TerrainDrawRequest& request, bool writesGBufferD) noexcept;
+    Result<graphics::PipelineHandle> TerrainMaterialPipelineFor(
+        PipelineCache& cache, const TerrainDrawItem& item, const MaterialGpu& owner,
+        const MaterialGpu& passes, const MaterialPassShaders& shaders,
+        const TerrainDrawRequest& request, bool writesGBufferD, uint32& targetSamples) noexcept;
     // 행의 heightmap 상태가 바뀌었으면 알린다(Ready가 아니면 Warning).
     void ReportTerrainHeightmapState(SceneBuffers& buffers, uint32 row, RenderHandle heightmap,
                                      RenderResourceState state) noexcept;

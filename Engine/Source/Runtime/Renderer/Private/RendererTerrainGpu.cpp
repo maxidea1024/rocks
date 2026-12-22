@@ -44,13 +44,6 @@ graphics::SamplerDesc TerrainHeightmapSamplerDesc(uint32 stage) noexcept {
     return desc;
 }
 
-// 머티리얼을 묶는 지형 그리기 pass인가다(위치 전용 Wireframe은 머티리얼이 없다).
-bool IsTerrainMaterialPass(const TerrainDrawItem& item) noexcept {
-    return item.pass == MeshPass::MaterialDepth || item.pass == MeshPass::BasePass ||
-           item.pass == MeshPass::ShadowMaterial ||
-           (item.pass == MeshPass::Wireframe && !item.material.IsNull());
-}
-
 const char* TerrainResourceStateName(RenderResourceState state) noexcept {
     switch (state) {
     case RenderResourceState::Pending:
@@ -105,29 +98,13 @@ RendererGpu::TerrainMaterialPasses RendererGpu::TerrainPassesOf(graphics::Device
                                                                 RenderMaterialId id) noexcept {
     TerrainMaterialPasses out;
     MaterialGpu* material = PrepareMaterial(device, id);
-    if (material != nullptr && material->terrain == nullptr) {
-        // 사용 대상에 Terrain이 없는 머티리얼은 엔진 기본 머티리얼로 그린다(45.2.6절 — skinned와
-        // 같은 규칙, 머티리얼 revision마다 Warning 한 번).
-        if (!material->terrainFallbackReported) {
-            material->terrainFallbackReported = true;
-            Log::Warning(LogRenderer,
-                         "Render material {Index}:{Generation} has no Terrain shaders; terrain "
-                         "using it is drawn with the engine default material",
-                         id.slot.index, id.slot.generation);
-        }
-
-        const RenderMaterialId engineDefault = renderer_->Materials().EngineDefault();
-        MaterialGpu* fallback = PrepareMaterial(device, engineDefault);
-        if (fallback != nullptr && fallback != material && fallback->terrain == nullptr &&
-            !fallback->terrainFallbackReported) {
-            fallback->terrainFallbackReported = true;
-            Log::Error(LogRenderer,
-                       "The engine default material {Index}:{Generation} has no Terrain shaders; "
-                       "terrain that falls back to it is not drawn by material passes",
-                       engineDefault.slot.index, engineDefault.slot.generation);
-        }
-
-        material = fallback;
+    if (material != nullptr && material->terrain == nullptr && !material->terrainMissingReported) {
+        // 고르기가 Terrain 셰이더 없는 머티리얼을 엔진 기본으로 바꾸므로 엔진 기본만 여기에 온다.
+        material->terrainMissingReported = true;
+        Log::Error(LogRenderer,
+                   "The engine default material {Index}:{Generation} has no Terrain shaders; "
+                   "terrain that falls back to it is not drawn by material passes",
+                   id.slot.index, id.slot.generation);
     }
 
     if (material != nullptr && material->terrain != nullptr) {
@@ -193,7 +170,7 @@ Result<GraphTexture> RendererGpu::TerrainFallbackHeightmap(TerrainDrawFrame& fra
 Result<graphics::PipelineHandle> RendererGpu::TerrainMaterialPipelineFor(
     PipelineCache& cache, const TerrainDrawItem& item, const MaterialGpu& owner,
     const MaterialGpu& passes, const MaterialPassShaders& shaders,
-    const TerrainDrawRequest& request, bool writesGBufferD) noexcept {
+    const TerrainDrawRequest& request, bool writesGBufferD, uint32& targetSamples) noexcept {
     MaterialVertexLayout layout;
     BuildTerrainVertexLayout(layout);
     GraphicsPipelineRequest pipeline;
@@ -214,9 +191,13 @@ Result<graphics::PipelineHandle> RendererGpu::TerrainMaterialPipelineFor(
     passState.gbufferD = request.gbufferD;
     passState.writesGBufferD = writesGBufferD;
     passState.prepass = request.prepass;
+    passState.withoutDepth = request.withoutDepth;
+    passState.translucentBlend = request.translucentBlend;
+    passState.dualSourceBlending = project_->Library().Facts().dualSourceBlending;
     passState.viewSamples = request.sampleCount;
     passState.sceneDepthFormat = sceneDepthFormat_;
     SetMaterialPassState(pipeline.state, passState);
+    targetSamples = pipeline.state.sampleCount;
     return cache.FindOrCreate(pipeline);
 }
 
@@ -245,6 +226,14 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     graphics::Device& device = *frame.device;
     const RenderTerrainTable& table = *frame.table;
     const TerrainFrame& terrain = renderer_->Terrain();
+    // 원소 수가 장치 상한을 넘은 프레임은 지형을 그리지 않는다(Error는 Renderer가 넘는 동안 한 번 —
+    // 결정 R18). 캐시·capture는 상한이 풀리면 다시 그린다.
+    if (terrain.overLimit) {
+        outcome.incomplete = true;
+        outcome.pending = true;
+        return Result<bool>::Success(false);
+    }
+
     const uint32 record =
         item.row < terrain.recordOfRow.Size() ? terrain.recordOfRow[item.row] : NoTerrainRecord;
     if (record == NoTerrainRecord || !table.IsRowAlive(item.row)) {
@@ -253,7 +242,8 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     }
 
     const TerrainRenderDesc& desc = table.Desc(item.row);
-    const bool materialPass = IsTerrainMaterialPass(item);
+    // 위치 전용 항목에는 머티리얼이 없다.
+    const bool materialPass = !item.material.IsNull();
     // 프로젝트 셰이더 집합이 없으면 머티리얼 그리기가 없다(메시 머티리얼 pass와 같다).
     if (materialPass && project_ == nullptr) {
         return Result<bool>::Success(false);
@@ -288,35 +278,23 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
                                                                : &depthTerrainShaders_;
     } else {
         chosen = TerrainPassesOf(device, item.material);
-        const MaterialGpu* passes = chosen.passes;
-        if (passes == nullptr || (item.pass == MeshPass::MaterialDepth && !passes->hasDepth) ||
-            (item.pass == MeshPass::ShadowMaterial && !passes->hasShadow) ||
-            (item.pass == MeshPass::Wireframe && !passes->hasWireframe)) {
+        MaterialPassShaderChoice choice;
+        if (chosen.passes != nullptr) {
+            choice = ChooseMaterialPassShaders(
+                features, *chosen.owner, *chosen.passes,
+                {item.pass, request.gbuffer, request.gbufferD, request.translucentVolumeView});
+        }
+
+        outcome.translucencyVolumeMarkMissing =
+            outcome.translucencyVolumeMarkMissing || choice.translucencyVolumeMarkMissing;
+        if (choice.shaders == nullptr) {
             outcome.incomplete = true;
             return Result<bool>::Success(false);
         }
 
-        // Deferred view의 머티리얼 depth는 GBuffer가 거부하는 머티리얼을 뺀다(메시와 같다 — 원인
-        // Error는 base pass가 낸다).
-        if (item.pass == MeshPass::MaterialDepth && request.gbuffer &&
-            GBufferDrawFailure(*passes, true, features) != 0) {
-            return Result<bool>::Success(false);
-        }
-
-        if (item.pass == MeshPass::BasePass && request.gbuffer) {
-            const uint8 failure = GBufferDrawFailure(*passes, request.gbufferD, features);
-            writesGBufferD = WritesGBufferD(passes->gbuffer);
-            if (failure != 0) {
-                ReportGBufferDrawFailure(*chosen.owner, failure);
-                return Result<bool>::Success(false);
-            }
-        }
-
-        materialShaders = item.pass == MeshPass::ShadowMaterial  ? &passes->shadow
-                          : item.pass == MeshPass::Wireframe     ? &passes->wireframe
-                          : item.pass == MeshPass::MaterialDepth ? &passes->depth
-                          : request.gbuffer                      ? &passes->gbuffer
-                                                                 : &passes->base;
+        materialShaders = choice.shaders;
+        writesGBufferD = choice.writesGBufferD;
+        outcome.translucentVolume = outcome.translucentVolume || choice.translucentVolume;
     }
 
     // heightmap: Ready가 아니면 검정 fallback을 묶는다(Pending은 캐시·capture를 다시 그리게 표시,
@@ -407,9 +385,11 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
 
     Result<graphics::PipelineHandle> pipeline =
         Result<graphics::PipelineHandle>::Failure(ErrorCode::InvalidArgument);
+    uint32 targetSamples = request.sampleCount;
     if (materialPass) {
-        pipeline = TerrainMaterialPipelineFor(*frame.cache, item, *chosen.owner, *chosen.passes,
-                                              *materialShaders, request, writesGBufferD);
+        pipeline =
+            TerrainMaterialPipelineFor(*frame.cache, item, *chosen.owner, *chosen.passes,
+                                       *materialShaders, request, writesGBufferD, targetSamples);
     } else {
         MaterialVertexLayout layout;
         BuildTerrainVertexLayout(layout);
@@ -431,7 +411,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     // View 상수 표본 수가 대상 표본 수와 다르면 masked coverage가 틀린다(31.10절 RS8c1 — 그림자는
     // 보지 않는다).
     if (materialPass && MaterialPassReadsViewSamples(item.pass) &&
-        request.viewConstantSamples != request.sampleCount) {
+        request.viewConstantSamples != targetSamples) {
         ReportTerrainRecordFailure(*frame.buffers, item.row, TerrainRecordStep::SampleCount,
                                    "View msaaSampleCount differs from the target",
                                    ErrorCode::InvalidArgument, StringView());
@@ -474,7 +454,12 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     draw.stencilReference =
         item.pass == MeshPass::BasePass && desc.receivesDecals ? RendererStencilReceiveDecal : 0u;
     draw.castContactShadow = item.pass == MeshPass::BasePass && desc.castContactShadow;
-    draw.alphaHoldout = item.pass == MeshPass::BasePass && desc.holdout;
+    const bool translucent = item.pass == MeshPass::Translucent;
+    draw.alphaHoldout = (item.pass == MeshPass::BasePass || translucent ||
+                         item.pass == MeshPass::SingleLayerWater) &&
+                        desc.holdout;
+    draw.translucentHoldoutPass =
+        translucent && request.translucentBlend == TranslucentBlendPass::Holdout;
     draw.vertexInputRecord = record;
     if (positionShaders != nullptr) {
         draw.slotMap = &positionShaders->slotMap;
@@ -535,14 +520,6 @@ RendererGpu::RecordTerrainDraws(TerrainDrawFrame& frame, const TerrainDrawReques
     }
 
     if (itemCount == 0) {
-        return Result<Span<const DrawBatch>>::Success(Span<const DrawBatch>());
-    }
-
-    // 원소 수가 장치 상한을 넘은 프레임은 지형을 그리지 않는다(Error는 Renderer가 넘는 동안 한 번 —
-    // 결정 R18). 캐시·capture는 상한이 풀리면 다시 그린다.
-    if (renderer_->Terrain().overLimit) {
-        outcome.incomplete = true;
-        outcome.pending = true;
         return Result<Span<const DrawBatch>>::Success(Span<const DrawBatch>());
     }
 

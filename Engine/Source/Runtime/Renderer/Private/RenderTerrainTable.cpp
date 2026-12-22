@@ -35,7 +35,7 @@ GpuSceneExternalEntry TerrainGpuEntry(const TerrainRenderDesc& desc) noexcept {
 
 RenderTerrainTable::RenderTerrainTable(Allocator& allocator) noexcept
     : allocator_(&allocator), rows_(allocator), lodGroups_(allocator), lodCells_(allocator),
-      lodGroupOf_(allocator), rejectedMaterials_(allocator) {
+      lodGroupOf_(allocator) {
 }
 
 const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noexcept {
@@ -536,18 +536,6 @@ void RenderTerrainTable::RebuildLodGroups() noexcept {
     lodGroupsDirty_ = false;
 }
 
-bool RenderTerrainTable::FirstRejection(RenderMaterialId material) const noexcept {
-    for (const RenderMaterialId rejected : rejectedMaterials_) {
-        if (rejected == material) {
-            return false;
-        }
-    }
-
-    // 기억하지 못하면 다음 프레임에 다시 낸다(할당 실패 — 조용히 빼지 않는다).
-    (void)rejectedMaterials_.TryPushBack(material);
-    return true;
-}
-
 TerrainMaterialPick
 RenderTerrainTable::ChooseMaterial(uint32 row, uint32 lod,
                                    const RenderMaterialTable& materials) const noexcept {
@@ -558,21 +546,9 @@ RenderTerrainTable::ChooseMaterial(uint32 row, uint32 lod,
     const RenderMaterialId own = hole ? desc.holeMaterial : desc.materials[index];
     const RenderMaterial* ownMaterial = own.IsNull() ? nullptr : materials.Find(own);
     TerrainMaterialPick pick;
-    // Volume 영역은 볼륨 안개 voxel화 몫이다(TNR1d — 지형은 아직 그리지 않는다).
-    if (ownMaterial != nullptr && ownMaterial->traits.domain == MaterialDomain::Volume) {
-        if (FirstRejection(own)) {
-            Log::Error(
-                LogRenderer,
-                "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} "
-                "is a Volume domain material; terrain volume voxelization is not drawn yet",
-                row, entry.generation, own.slot.index, own.slot.generation);
-        }
-
-        return pick;
-    }
-
     MaterialState state;
-    if (ownMaterial != nullptr && ownMaterial->traits.domain != MaterialDomain::Surface) {
+    if (ownMaterial != nullptr && ownMaterial->traits.domain != MaterialDomain::Surface &&
+        ownMaterial->traits.domain != MaterialDomain::Volume) {
         // decal 등 표면이 아닌 머티리얼은 지형이 그릴 수 없다(메시와 같다 — 엔진 기본).
         state.verdict = RenderMaterialVerdict::Skip;
         state.reason = RenderMaterialReason::NotSurfaceDomain;
@@ -583,6 +559,16 @@ RenderTerrainTable::ChooseMaterial(uint32 row, uint32 lod,
 
     const RenderMaterial* engineDefault = materials.FindEngineDefault();
     state.choice = ChooseSectionMaterial(ownMaterial, engineDefault, materials.HasContext());
+    // 사용 대상에 지형이 없는 머티리얼은 머티리얼 전체를 엔진 기본으로 바꾼다(45.2.12절 TNR1d2 — UE
+    // CheckMaterialUsage. 셰이더만 바꾸면 투명·물 pass에는 엔진 기본의 셰이더가 없다). 엔진 기본
+    // 자신이면 바꿀 것이 없다 — 그리기가 Error를 낸다.
+    if (state.choice == SectionMaterialChoice::Own && !ownMaterial->terrainReady &&
+        own != materials.EngineDefault()) {
+        state.verdict = RenderMaterialVerdict::Skip;
+        state.reason = RenderMaterialReason::NoTerrainShaders;
+        state.choice = ChooseSectionMaterial(nullptr, engineDefault, materials.HasContext());
+    }
+
     const bool substituted = state.choice == SectionMaterialChoice::EngineDefault;
     MaterialState& previous = entry.choices[index];
     if (state.verdict != previous.verdict || state.reason != previous.reason ||
@@ -623,20 +609,6 @@ RenderTerrainTable::ChooseMaterial(uint32 row, uint32 lod,
 
     const RenderMaterialId id = substituted ? materials.EngineDefault() : own;
     const RenderMaterial* material = substituted ? engineDefault : ownMaterial;
-    // 투명·물 지형은 TNR1d다(조용히 빼지 않는다).
-    if (TranslucentPassNeeded(material->traits) || SingleLayerWaterPassNeeded(material->traits)) {
-        if (FirstRejection(id)) {
-            Log::Error(
-                LogRenderer,
-                "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} "
-                "is translucent or single layer water; terrain draws only opaque and masked "
-                "materials for now",
-                row, entry.generation, id.slot.index, id.slot.generation);
-        }
-
-        return pick;
-    }
-
     pick.outcome = TerrainMaterialOutcome::Draw;
     pick.id = id;
     pick.material = material;

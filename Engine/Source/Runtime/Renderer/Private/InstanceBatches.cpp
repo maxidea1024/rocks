@@ -3,6 +3,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/RenderScene.h>
+#include <Renderer/RenderTerrainTable.h>
 
 namespace rocks::render {
 
@@ -92,17 +93,22 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
                                         Span<const uint32> visibleRows, MeshPass pass,
                                         const Vec3d& cameraLocation, usize maxIndices,
                                         Allocator& scratch, Array<uint32>& indices,
-                                        Array<InstanceBatch>& batches,
-                                        Array<uint32>* candidates) noexcept {
-    // 정렬 항목(거리 제곱 — 내림차순)이다.
+                                        Array<InstanceBatch>& batches, Array<uint32>* candidates,
+                                        const TerrainBatchSource& terrain) noexcept {
+    // 정렬 항목이다. 지형이면 row는 지형 행, item은 terrain.items 번호다.
     struct TranslucentEntry {
         double distanceSquared = 0.0;
-        uint32 sceneRow = 0;
+        int32 priority = 0;
+        uint32 row = 0;
         uint32 gpuRow = 0;
         uint32 item = 0;
+        bool terrain = false;
     };
 
     Array<TranslucentEntry> entries(scratch);
+    const auto add = [&entries](const TranslucentEntry& entry) noexcept {
+        return entries.TryPushBack(entry);
+    };
     for (const uint32 row : visibleRows) {
         const uint32 gpuRow = gpuScene.GpuRowOf(row);
         if (gpuRow == NoGpuSceneRow) {
@@ -116,21 +122,44 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
                 continue;
             }
 
-            if (auto pushed = entries.TryPushBack(
-                    TranslucentEntry{Dot(offset, offset), row, gpuRow, static_cast<uint32>(item)});
-                !pushed) {
-                return Result<uint32>::Failure(pushed.Error());
+            if (auto added = add(TranslucentEntry{Dot(offset, offset), 0, row, gpuRow,
+                                                  static_cast<uint32>(item), false});
+                !added) {
+                return Result<uint32>::Failure(added.Error());
             }
         }
     }
 
+    for (usize item = 0; terrain.table != nullptr && item < terrain.items.Size(); ++item) {
+        if (terrain.items[item].pass != pass) {
+            continue;
+        }
+
+        const uint32 row = terrain.items[item].row;
+        const TerrainRenderDesc& desc = terrain.table->Desc(row);
+        const Vec3d offset = desc.bounds.origin - cameraLocation;
+        if (auto added =
+                add(TranslucentEntry{Dot(offset, offset), desc.translucencySortPriority, row,
+                                     terrain.table->GpuRow(row), static_cast<uint32>(item), true});
+            !added) {
+            return Result<uint32>::Failure(added.Error());
+        }
+    }
+
     entries.Sort([](const TranslucentEntry& left, const TranslucentEntry& right) noexcept {
+        if (left.priority != right.priority) {
+            return left.priority < right.priority;
+        }
+
         if (left.distanceSquared != right.distanceSquared) {
             return left.distanceSquared > right.distanceSquared;
         }
 
-        return left.sceneRow != right.sceneRow ? left.sceneRow < right.sceneRow
-                                               : left.item < right.item;
+        if (left.terrain != right.terrain) {
+            return !left.terrain;
+        }
+
+        return left.row != right.row ? left.row < right.row : left.item < right.item;
     });
 
     uint32 skipped = 0;
@@ -140,19 +169,29 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
             continue;
         }
 
-        const DrawItemKey& key = scene.DrawItems(entry.sceneRow)[entry.item];
-        InstanceBatch batch{pass,
-                            key.mesh,
-                            key.cull,
-                            key.material,
-                            key.section,
-                            static_cast<uint32>(indices.Size()),
-                            1};
-        batch.skinRow = scene.Kind(entry.sceneRow) == RenderInstanceKind::SkinnedMesh
-                            ? entry.sceneRow
-                            : NoSkinRow;
-        // 반투명 holdout(46.7절 HO4)은 인스턴스마다 묶음이라 플래그를 그대로 싣는다.
-        batch.alphaHoldout = (scene.Flags(entry.sceneRow) & RenderInstanceAlphaHoldout) != 0;
+        InstanceBatch batch;
+        batch.pass = pass;
+        batch.offset = static_cast<uint32>(indices.Size());
+        batch.count = 1;
+        if (entry.terrain) {
+            const TerrainDrawItem& item = terrain.items[entry.item];
+            batch.cull = item.cull;
+            batch.material = item.material;
+            batch.terrainRow = item.row;
+            batch.terrainLod = item.lod;
+            batch.terrainLodBlock = terrain.lodBlock;
+        } else {
+            const DrawItemKey& key = scene.DrawItems(entry.row)[entry.item];
+            batch.mesh = key.mesh;
+            batch.cull = key.cull;
+            batch.material = key.material;
+            batch.section = key.section;
+            batch.skinRow =
+                scene.Kind(entry.row) == RenderInstanceKind::SkinnedMesh ? entry.row : NoSkinRow;
+            // 반투명 holdout(46.7절 HO4)은 인스턴스마다 묶음이라 플래그를 그대로 싣는다.
+            batch.alphaHoldout = (scene.Flags(entry.row) & RenderInstanceAlphaHoldout) != 0;
+        }
+
         if (auto pushed = batches.TryPushBack(batch); !pushed) {
             return Result<uint32>::Failure(pushed.Error());
         }
@@ -162,7 +201,7 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
         }
 
         if (candidates != nullptr) {
-            if (auto pushed = candidates->TryPushBack(0u); !pushed) {
+            if (auto pushed = candidates->TryPushBack(InstanceCandidateUnculledGroup); !pushed) {
                 return Result<uint32>::Failure(pushed.Error());
             }
         }
@@ -195,8 +234,8 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             // 스텐실 기준 값, BasePassRendering.cpp:1856–1888). flag는 묶을 때 읽는다(갱신에 draw
             // item을 다시 만들지 않는다).
             // contact shadow 시전(34.2절 RS10e1 — UE proxy CastShadow ∧ bCastContactShadow)도 base
-            // pass만 나눈다(그리기마다 GBuffer per-object 값 하나). holdout(46.5절 HO2)은 base pass와
-            // 물 pass(46.8절 HO5 — UE 물도 불투명 base pass다)만 나눈다(그리기 flag 하나).
+            // pass만 나눈다(그리기마다 GBuffer per-object 값 하나). holdout(46.5절 HO2)은 base
+            // pass와 물 pass(46.8절 HO5 — UE 물도 불투명 base pass다)만 나눈다(그리기 flag 하나).
             const uint32 instanceFlags = scene.Flags(row);
             uint32 baseFlags = 0;
             if (pass == MeshPass::BasePass) {
@@ -256,13 +295,12 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
         }
 
         const DrawItemKey& key = scene.DrawItems(entries[begin].sceneRow)[entries[begin].item];
-        if (auto pushed = batches.TryPushBack(
-                InstanceBatch{pass, key.mesh, key.cull, key.material, key.section,
-                              static_cast<uint32>(indices.Size()), static_cast<uint32>(count),
-                              (entries[begin].baseFlags & BatchFlagNoDecals) == 0,
-                              (entries[begin].baseFlags & BatchFlagCastContactShadow) != 0,
-                              (entries[begin].baseFlags & BatchFlagAlphaHoldout) != 0,
-                              entries[begin].skinRow});
+        if (auto pushed = batches.TryPushBack(InstanceBatch{
+                pass, key.mesh, key.cull, key.material, key.section,
+                static_cast<uint32>(indices.Size()), static_cast<uint32>(count),
+                (entries[begin].baseFlags & BatchFlagNoDecals) == 0,
+                (entries[begin].baseFlags & BatchFlagCastContactShadow) != 0,
+                (entries[begin].baseFlags & BatchFlagAlphaHoldout) != 0, entries[begin].skinRow});
             !pushed) {
             return Result<uint32>::Failure(pushed.Error());
         }

@@ -1,6 +1,5 @@
 #include <Renderer/TerrainDraws.h>
 
-#include <Core/Math/MathUtility.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderTerrainTable.h>
@@ -39,9 +38,17 @@ uint64 TerrainShadowShapeFrame(uint64 revision, uint32 heightmapRevision, uint32
 Result<uint32> AppendTerrainViewDraws(const RenderTerrainTable& table,
                                       const RenderMaterialTable& materials,
                                       Span<const uint32> visibleRows, Span<const float> lodBlock,
-                                      bool wireframe, Array<TerrainDrawItem>& out) noexcept {
+                                      bool wireframe, Array<TerrainDrawItem>& out,
+                                      Array<TerrainDrawItem>& batched) noexcept {
     const usize perRow = wireframe ? 1 : 2;
     if (auto reserved = out.TryEnsureCapacity(out.Size() + visibleRows.Size() * perRow);
+        !reserved) {
+        return Result<uint32>::Failure(reserved.Error());
+    }
+
+    // 투명은 굴절까지 둘, 물·Volume은 하나다. Wireframe view에는 섞는 항목이 없다.
+    if (auto reserved =
+            batched.TryEnsureCapacity(batched.Size() + (wireframe ? 0 : visibleRows.Size() * 2));
         !reserved) {
         return Result<uint32>::Failure(reserved.Error());
     }
@@ -66,6 +73,16 @@ Result<uint32> AppendTerrainViewDraws(const RenderTerrainTable& table,
 
         const material::MaterialShaderTraitsFixed& traits = pick.material->traits;
         const graphics::CullMode cull = TerrainCull(table, row, *pick.material);
+        // Volume 영역은 볼륨 안개 voxel화 항목 하나다(메시와 같다 — Wireframe도 없다).
+        if (traits.domain == MaterialDomain::Volume) {
+            if (!wireframe) {
+                (void)batched.TryPushBack(TerrainDrawItem{
+                    row, lod, pick.id, MeshPass::VolumetricFogVoxelize, graphics::CullMode::None});
+            }
+
+            continue;
+        }
+
         if (wireframe) {
             // 메시 WireframeItem과 같다: WPO 머티리얼은 머티리얼·cull, 나머지는 머티리얼 없음·cull
             // 없음(UE WireframeMaterial)이다.
@@ -73,6 +90,24 @@ Result<uint32> AppendTerrainViewDraws(const RenderTerrainTable& table,
                 WireframeMaterialNeeded(traits)
                     ? TerrainDrawItem{row, lod, pick.id, MeshPass::Wireframe, cull}
                     : TerrainDrawItem{row, lod, {}, MeshPass::Wireframe, graphics::CullMode::None});
+            continue;
+        }
+
+        // 투명은 투명 항목(굴절 머티리얼은 굴절 누적 항목도), 물은 물 항목이다 — depth·base가 없다.
+        if (TranslucentPassNeeded(traits)) {
+            (void)batched.TryPushBack(
+                TerrainDrawItem{row, lod, pick.id, MeshPass::Translucent, cull});
+            if (DistortionPassNeeded(traits)) {
+                (void)batched.TryPushBack(
+                    TerrainDrawItem{row, lod, pick.id, MeshPass::Distortion, cull});
+            }
+
+            continue;
+        }
+
+        if (SingleLayerWaterPassNeeded(traits)) {
+            (void)batched.TryPushBack(
+                TerrainDrawItem{row, lod, pick.id, MeshPass::SingleLayerWater, cull});
             continue;
         }
 
@@ -84,6 +119,45 @@ Result<uint32> AppendTerrainViewDraws(const RenderTerrainTable& table,
     }
 
     return Result<uint32>::Success(waiting);
+}
+
+Result<uint32> AppendTerrainVolumeBatches(const TerrainBatchSource& terrain, usize maxIndices,
+                                          Array<uint32>& indices, Array<InstanceBatch>& batches,
+                                          Array<uint32>& candidates) noexcept {
+    uint32 skipped = 0;
+    for (const TerrainDrawItem& item : terrain.items) {
+        if (terrain.table == nullptr || item.pass != MeshPass::VolumetricFogVoxelize) {
+            continue;
+        }
+
+        if (indices.Size() + 1 > maxIndices) {
+            ++skipped;
+            continue;
+        }
+
+        InstanceBatch batch;
+        batch.pass = item.pass;
+        batch.cull = item.cull;
+        batch.material = item.material;
+        batch.offset = static_cast<uint32>(indices.Size());
+        batch.count = 1;
+        batch.terrainRow = item.row;
+        batch.terrainLod = item.lod;
+        batch.terrainLodBlock = terrain.lodBlock;
+        if (auto pushed = batches.TryPushBack(batch); !pushed) {
+            return Result<uint32>::Failure(pushed.Error());
+        }
+
+        if (auto pushed = indices.TryPushBack(terrain.table->GpuRow(item.row)); !pushed) {
+            return Result<uint32>::Failure(pushed.Error());
+        }
+
+        if (auto pushed = candidates.TryPushBack(InstanceCandidateUnculledGroup); !pushed) {
+            return Result<uint32>::Failure(pushed.Error());
+        }
+    }
+
+    return Result<uint32>::Success(skipped);
 }
 
 Result<uint32> AppendTerrainCullEntries(const RenderTerrainTable& table,
@@ -174,9 +248,16 @@ Result<void> AppendTerrainShadowDraws(const RenderTerrainTable& table,
             continue;
         }
 
+        // 투명·Volume은 이 그림자를 드리우지 않는다(메시와 같다 — 투명의 볼륨 그림자는
+        // BuildTranslucentShadows). 물은 드리운다.
+        const material::MaterialShaderTraitsFixed& traits = pick.material->traits;
+        if (traits.domain == MaterialDomain::Volume || TranslucentPassNeeded(traits)) {
+            continue;
+        }
+
         const graphics::CullMode cull = TerrainCull(table, row, *pick.material);
         const TerrainDrawItem item =
-            ShadowDepthMaterialNeeded(pick.material->traits)
+            ShadowDepthMaterialNeeded(traits)
                 ? TerrainDrawItem{row, lod, pick.id, MeshPass::ShadowMaterial, cull}
                 : TerrainDrawItem{row, lod, {}, MeshPass::ShadowDepth, cull};
         if (auto pushed = out.TryPushBack(item); !pushed) {
@@ -184,19 +265,12 @@ Result<void> AppendTerrainShadowDraws(const RenderTerrainTable& table,
         }
 
         if (split) {
-            // 머티리얼 셰이더로 그리는데 Terrain 셰이더가 없으면 GPU 쪽이 엔진 기본으로 바꿔
-            // 그린다(TerrainPassesOf). 여기서는 알 수 없으므로 둘 중 늦은 번호를 쓴다(번호는 표
-            // 전체에서 커지기만 하므로 어느 쪽이 바뀌어도 달라진다).
-            uint64 materialRevision = pick.material->shadowRevision;
-            const RenderMaterial* engineDefault = materials.FindEngineDefault();
-            if (item.pass == MeshPass::ShadowMaterial && engineDefault != nullptr) {
-                materialRevision = math::Max(materialRevision, engineDefault->shadowRevision);
-            }
-
+            // 고르기가 엔진 기본으로 바꿨으면 엔진 기본의 번호다(번호는 머티리얼 테이블 전체에서
+            // 하나뿐이라 고른 머티리얼이 바뀌어도 서명이 달라진다).
             const ShadowStaticCaster caster{
                 TerrainShadowCasterRowBit | row,
                 TerrainShadowShapeFrame(table.Revision(row), desc.heightmapRevision, lod),
-                materialRevision};
+                pick.material->shadowRevision};
             if (auto pushed = staticCasters.TryPushBack(caster); !pushed) {
                 return pushed;
             }

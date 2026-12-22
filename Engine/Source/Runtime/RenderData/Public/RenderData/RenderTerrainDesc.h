@@ -120,6 +120,12 @@ struct TerrainRenderDesc {
     // 장면에서 뚫린 자리로 그린다(UE ALandscapeProxy::bHoldout — Renderer 46.5절 HO2). view가
     // primitive alpha holdout을 켰을 때만 뜻이 있다.
     bool holdout = false;
+    // 투명 머티리얼일 때 광원마다 볼륨 반투명 그림자를 드리운다(UE bCastVolumetricTranslucentShadow
+    // ∧ 동적 그림자 시전 — Renderer 45.2.12절 TNR1d2).
+    bool castVolumetricTranslucentShadow = false;
+    // 투명·굴절·물의 그리기 순서 첫 키다(UE TranslucencySortPriority — 작은 값을 먼저 그린다,
+    // 같으면 먼 것부터). 메시는 0이다.
+    int32 translucencySortPriority = 0;
     // 최대 그리기 거리(cm — 0 = 끝없음)다.
     double maxDrawDistance = 0.0;
 

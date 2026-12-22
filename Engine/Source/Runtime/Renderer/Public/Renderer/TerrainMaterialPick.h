@@ -14,8 +14,7 @@ enum class TerrainMaterialOutcome : uint8 {
     Draw,
     // 이번 프레임 그리지 않고 기다린다(머티리얼·기본 머티리얼 Wait — capture view는 다시 찍는다).
     Wait,
-    // 그리지 않는다(엔진 기본 없음, Volume 영역, 투명·물 머티리얼 — TNR1d까지, 로그는 고르기가
-    // 낸다).
+    // 그리지 않는다(필요한 엔진 기본 머티리얼이 없거나 그릴 수 없다 — 로그는 고르기가 낸다).
     Skip
 };
 

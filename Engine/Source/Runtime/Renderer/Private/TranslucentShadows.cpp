@@ -293,9 +293,10 @@ void PackTranslucentShadowData(const TranslucentShadowSetup& setup, const Render
     out[7] = shader::ShaderFloat4{static_cast<float>(light.color.x * colorScale),
                                   static_cast<float>(light.color.y * colorScale),
                                   static_cast<float>(light.color.z * colorScale), setup.fadeAlpha};
-    out[8] =
-        shader::ShaderFloat4{static_cast<float>(setup.atlas), static_cast<float>(setup.lightRow),
-                             static_cast<float>(setup.instanceRow), 0.0f};
+    const bool terrain = setup.terrainRow != NoTerrainRow;
+    out[8] = shader::ShaderFloat4{
+        static_cast<float>(setup.atlas), static_cast<float>(setup.lightRow),
+        static_cast<float>(terrain ? setup.terrainRow : setup.instanceRow), terrain ? 1.0f : 0.0f};
 }
 
 void AccumulateTranslucentShadowLayer(TranslucentShadowCoefficients& coefficients, double density,

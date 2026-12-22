@@ -1,12 +1,14 @@
 #include <Core/Diagnostics/Log.h>
 #include <RenderData/SceneChangeList.h>
+#include <Renderer/RenderTerrainTable.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 
 // 물체별 반투명 그림자 프레임이다(Docs/Design/Renderer 52.12절 TLV6c1 — UE
 // CreatePerObjectProjectedShadow의 반투명 갈래): 그림자 광원 ∧ castTranslucentShadows와 보이는
 // 반투명 인스턴스 ∧ RenderInstanceCastVolumetricTranslucentShadow 쌍마다 구 맞춤 투영·해상도·atlas
-// 배치.
+// 배치. 투명 지형도 같은 규칙이다(45.2.12절 TNR1d2 — TerrainRenderDesc::
+// castVolumetricTranslucentShadow).
 namespace rocks::render {
 
 namespace {
@@ -21,6 +23,13 @@ bool HasTranslucentDraw(const RenderScene& scene, uint32 row) noexcept {
 
     return false;
 }
+
+// 그림자를 드리우는 것 하나다(인스턴스 또는 지형 행).
+struct TranslucentShadowCaster {
+    const BoxSphereBounds<double>* bounds = nullptr;
+    uint32 instanceRow = 0;
+    uint32 terrainRow = NoTerrainRow;
+};
 
 } // namespace
 
@@ -55,9 +64,15 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene) noexcep
         return Result<void>::Success();
     }
 
-    // 보이는 반투명 시전 인스턴스(capture view 제외, 행 오름차순)다.
+    // 보이는 반투명 시전 인스턴스와 지형(capture view 제외)이다.
+    const RenderTerrainTable& terrains = scene.Terrains();
     Array<bool> marked(*allocator_);
     if (auto resized = marked.TryResize(scene.RowCount()); !resized) {
+        return resized;
+    }
+
+    Array<bool> markedTerrain(*allocator_);
+    if (auto resized = markedTerrain.TryResize(terrains.RowCount()); !resized) {
         return resized;
     }
 
@@ -72,16 +87,38 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene) noexcep
                 marked[row] = true;
             }
         }
+
+        for (const TerrainDrawItem& item : view.terrainBatchDraws) {
+            if (item.pass == MeshPass::Translucent &&
+                terrains.Desc(item.row).castVolumetricTranslucentShadow) {
+                markedTerrain[item.row] = true;
+            }
+        }
+    }
+
+    // 인스턴스 행 오름차순 뒤에 지형 행 오름차순이다.
+    Array<TranslucentShadowCaster> casters(*allocator_);
+    for (uint32 row = 0; row < scene.RowCount(); ++row) {
+        if (marked[row]) {
+            if (auto pushed = casters.TryPushBack({&scene.WorldBounds(row), row, NoTerrainRow});
+                !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    for (uint32 row = 0; row < terrains.RowCount(); ++row) {
+        if (markedTerrain[row]) {
+            if (auto pushed = casters.TryPushBack({&terrains.Desc(row).bounds, 0, row}); !pushed) {
+                return pushed;
+            }
+        }
     }
 
     for (const uint32 lightRow : lightRows) {
         const RenderLightDesc& light = lights.Desc(lightRow);
-        for (uint32 row = 0; row < scene.RowCount(); ++row) {
-            if (!marked[row]) {
-                continue;
-            }
-
-            const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
+        for (const TranslucentShadowCaster& caster : casters) {
+            const BoxSphereBounds<double>& bounds = *caster.bounds;
             // local 광원은 반경 구와 겹치는 물체만이다(UE 광원-프리미티브 상호작용).
             if (light.kind != RenderLightKind::Directional) {
                 const double reach = light.attenuationRadius + bounds.sphereRadius;
@@ -93,7 +130,8 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene) noexcep
 
             TranslucentShadowSetup setup;
             setup.lightRow = lightRow;
-            setup.instanceRow = row;
+            setup.instanceRow = caster.instanceRow;
+            setup.terrainRow = caster.terrainRow;
             if (!MakeTranslucentShadowProjection(light, bounds.origin, bounds.sphereRadius,
                                                  setup)) {
                 continue;

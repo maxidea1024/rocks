@@ -10,6 +10,9 @@ namespace rocks::render {
 // 간추리지 않고 직접 그리는 항목의 listEntry 값이다(그림자·Wireframe).
 inline constexpr uint32 NoTerrainListEntry = 0xFFFF'FFFFu;
 
+// 지형 행이 아닌 묶음·그림자의 terrainRow 값이다(InstanceBatch·TranslucentShadowSetup).
+inline constexpr uint32 NoTerrainRow = 0xFFFF'FFFFu;
+
 // 지형 그리기 하나다(Docs/Design/Renderer 45.2.9절 TNR1b3). 지형 component(테이블 행) 하나를 한
 // LOD로 한 pass에 그린다(instance 1 — 셰이더는 instance 목록을 읽지 않는다). GPU 기록(TNR1b3b)이
 // 레코드 시작·LOD 블록 시작·LOD index 범위로 그리기를 만든다. listEntry가 있으면 GPU 간추리기가
@@ -24,10 +27,12 @@ struct TerrainDrawItem {
     uint32 row = 0;
     // 그리는 LOD(floor(min(칸 값, lastLodIndex)) — TerrainDrawLod)다.
     uint32 lod = 0;
-    // 머티리얼을 묶는 pass(MaterialDepth·BasePass·ShadowMaterial·머티리얼 Wireframe)의
-    // 머티리얼이다(대체면 엔진 기본). 위치 전용 pass는 null이다.
+    // 머티리얼을 묶는 pass의 머티리얼이다(대체면 엔진 기본). 위치 전용
+    // pass(PositionDepth·ShadowDepth·머티리얼 없는 Wireframe)는 null이다.
     RenderMaterialId material;
-    // PositionDepth·MaterialDepth·BasePass·ShadowDepth·ShadowMaterial·Wireframe 가운데 하나다.
+    // PositionDepth·MaterialDepth·BasePass·ShadowDepth·ShadowMaterial·Wireframe 가운데 하나이거나
+    // 메시 묶음과 섞는 pass(Translucent·Distortion·SingleLayerWater·VolumetricFogVoxelize
+    // — 45.2.12절 TNR1d2)다.
     MeshPass pass = MeshPass::BasePass;
     // 양면 머티리얼이면 None, local → world 행렬식이 음수면 Front, 아니면 Back이다(위치 전용
     // Wireframe은 None — 메시와 같다).

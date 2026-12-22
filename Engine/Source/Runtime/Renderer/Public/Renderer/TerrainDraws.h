@@ -4,7 +4,9 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <Renderer/InstanceBatches.h>
 #include <Renderer/ShadowSetup.h>
+#include <Renderer/TerrainBatchSource.h>
 #include <Renderer/TerrainDrawItem.h>
 
 namespace rocks::render {
@@ -21,21 +23,38 @@ inline constexpr uint32 TerrainShadowCasterRowBit = 0x8000'0000u;
 ROCKS_RENDERER_API uint64 TerrainShadowShapeFrame(uint64 revision, uint32 heightmapRevision,
                                                   uint32 lod) noexcept;
 
-// view 하나의 지형 그리기 항목을 out 끝에 붙인다(45.2.9절 TNR1b3). visibleRows는
-// ComputeVisibleTerrain 결과, lodBlock은 그 view의 LOD 블록(table.LodCellCount() 칸)이다.
-// wireframe이면 Wireframe 항목만(메시 WireframeItem과 같은 판정), 아니면 행마다 depth
-// 항목(머티리얼이 DepthPassVertexNeeded면 MaterialDepth, 아니면 머티리얼 없는 PositionDepth) 하나와
-// BasePass 항목 하나다. velocity는 없다. 머티리얼이 Wait인 행은 빼고 센다(capture view 다시 찍기).
+// view 하나의 지형 그리기 항목을 만든다(45.2.9절 TNR1b3·45.2.12절 TNR1d2). visibleRows는
+// ComputeVisibleTerrain 결과, lodBlock은 그 view의 LOD 블록(table.LodCellCount() 칸)이다. 행의
+// 머티리얼에 따라 두 목록의 끝에 붙인다.
+//
+// - out(지형만 이어 그리는 항목): 불투명·마스크는 depth 항목(DepthPassVertexNeeded면 MaterialDepth,
+//   아니면 머티리얼 없는 PositionDepth)과 BasePass 항목이다. wireframe이면 Volume이 아닌 모든 행의
+//   Wireframe 항목이다(메시 WireframeItem과 같은 판정).
+// - batched(메시 묶음과 섞는 항목 — TerrainBatchSource): 투명은 Translucent(굴절이면 Distortion도),
+//   물은 SingleLayerWater, Volume 영역은 VolumetricFogVoxelize다. wireframe이면 없다.
+//
+// velocity는 없다. 머티리얼이 Wait인 행은 빼고 센다(capture view 다시 찍기).
 // 반환: Wait로 뺀 행 수. 오류: 할당 실패.
 //
 // 사용 예:
 //   auto waiting = AppendTerrainViewDraws(scene.Terrains(), materials, visible.View(),
-//                                         block.View(), view.wireframe, result.terrainDraws);
-ROCKS_RENDERER_API Result<uint32> AppendTerrainViewDraws(const RenderTerrainTable& table,
-                                                         const RenderMaterialTable& materials,
-                                                         Span<const uint32> visibleRows,
-                                                         Span<const float> lodBlock, bool wireframe,
-                                                         Array<TerrainDrawItem>& out) noexcept;
+//                                         block.View(), view.wireframe, result.terrainDraws,
+//                                         result.terrainBatchDraws);
+ROCKS_RENDERER_API Result<uint32>
+AppendTerrainViewDraws(const RenderTerrainTable& table, const RenderMaterialTable& materials,
+                       Span<const uint32> visibleRows, Span<const float> lodBlock, bool wireframe,
+                       Array<TerrainDrawItem>& out, Array<TerrainDrawItem>& batched) noexcept;
+
+// Volume 영역 지형의 볼륨 안개 voxel화 묶음을 붙인다(45.2.12절 TNR1d2). 항목마다 묶음 하나이고
+// indices의 값은 GPU Scene 행이다 — voxel화 셰이더는 그 행의 local bounds 상자를 slice마다
+// 사각형으로 그리므로 정점 입력이 필요 없다(UE VoxelizeVolumePrimitive도 원래 정점 팩토리를 쓰지
+// 않는다). candidates에는 간추리지 않는 항목을 나란히 붙인다. 반환: maxIndices 때문에 건너뛴 묶음
+// 수. 오류: 할당 실패.
+ROCKS_RENDERER_API Result<uint32> AppendTerrainVolumeBatches(const TerrainBatchSource& terrain,
+                                                             usize maxIndices,
+                                                             Array<uint32>& indices,
+                                                             Array<InstanceBatch>& batches,
+                                                             Array<uint32>& candidates) noexcept;
 
 // view 하나의 depth·base 항목을 GPU 간추리기에 넣는다(HZB 가림 — 45.2.12절 TNR1d1). 메시의 네
 // 목록을 붙인 바로 뒤에 부른다(view 항목 범위가 이어져야 한다).
@@ -64,7 +83,8 @@ AppendTerrainCullEntries(const RenderTerrainTable& table, const RenderMaterialTa
 
 // 그림자 view 하나의 지형 caster 항목을 out 끝에 붙인다(45.2.9절). caster는 살아 있고 GPU 행·LOD
 // 칸이 있고 castShadow이며 ShadowCasterOverlaps(setup, bounds.origin, bounds.sphereRadius)인
-// 행이다(숨은 행도 — 메시처럼 visibleInMainPass를 보지 않는다). 항목은 ShadowDepthMaterialNeeded면
+// 행이다(숨은 행도 — 메시처럼 visibleInMainPass를 보지 않는다). 투명·Volume 머티리얼은 빠지고 물은
+// 들어간다. 항목은 ShadowDepthMaterialNeeded면
 // ShadowMaterial, 아니면 머티리얼 없는 ShadowDepth다. lodBlock은 그 그림자 view의 주 view 블록이다.
 // split이면 그린 caster마다 ShadowStaticCaster{TerrainShadowCasterRowBit | 행, shapeFrame,
 // 고른 머티리얼의 shadowRevision}을

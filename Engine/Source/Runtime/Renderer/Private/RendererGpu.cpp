@@ -1582,11 +1582,10 @@ Result<void> RendererGpu::InstallMaterialContext(RenderHandleTable& handles,
     context_.format = project_->Library().Facts();
     context_.quality = material::MaterialQualityLevel::None;
     context_.user = this;
-    context_.bundleState = [](void* user, uint64 bundleId,
+    context_.bundleState = [](void* user, uint64 bundleId, shader::VertexInputTypeId vertexInput,
                               const material::MaterialShaderTraitsFixed& traits) noexcept {
         const RendererGpu* self = static_cast<const RendererGpu*>(user);
-        return MaterialBundlePasses(*self->project_, bundleId, StaticMeshVertexInputName.hash,
-                                    traits);
+        return MaterialBundlePasses(*self->project_, bundleId, vertexInput, traits);
     };
     // 묶음 공급 상태(MaterialSystem 11.6절 MDS-3 세부): 지금 Project 집합에 있는 묶음은 지금
     // 규칙(Unknown), 없는 묶음만 공급자에 묻는다.
@@ -6391,6 +6390,47 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const RenderMeshTable& meshes = renderer_->Meshes();
         usize drawCount = 0;
         for (const InstanceBatch& batch : batches) {
+            // 지형 묶음(45.2.12절 TNR1d2)은 지형 기록이 그리기를 만든다. 같은 배열에 넣어 메시와의
+            // 순서를 지킨다.
+            if (batch.terrainRow != NoTerrainRow) {
+                auto section = graph.Arena().TryNew<RenderMeshSection>();
+                if (!section) {
+                    return Result<Span<const DrawBatch>>::Failure(section.Error());
+                }
+
+                TerrainDrawItem item;
+                item.row = batch.terrainRow;
+                item.lod = batch.terrainLod;
+                item.material = batch.material;
+                item.pass = pass;
+                item.cull = batch.cull;
+                TerrainDrawRequest terrainRequest;
+                terrainRequest.blockStart = batch.terrainLodBlock * terrainLodCells;
+                terrainRequest.sampleCount = viewSamples;
+                terrainRequest.viewConstantSamples = viewConstantSamples;
+                terrainRequest.gbuffer = gbuffer;
+                terrainRequest.gbufferD = gbufferD;
+                terrainRequest.prepass = prepass;
+                terrainRequest.withoutDepth = withoutDepth;
+                terrainRequest.translucentBlend = translucentBlend;
+                terrainRequest.translucentVolumeView = translucentVolumeView;
+                TerrainDrawOutcome outcome;
+                auto recorded =
+                    RecordTerrainDraw(terrainDraw, terrainRequest, item, accesses, declared,
+                                      draws.Value()[drawCount], *section.Value(), outcome);
+                if (!recorded) {
+                    return Result<Span<const DrawBatch>>::Failure(recorded.Error());
+                }
+
+                captureDrawsPending =
+                    captureDrawsPending || (recordingCaptureView && outcome.pending);
+                translucentVolumeDrawn = translucentVolumeDrawn || outcome.translucentVolume;
+                translucencyVolumeMarkIncomplete =
+                    translucencyVolumeMarkIncomplete || outcome.translucencyVolumeMarkMissing;
+                drawCount += recorded.Value() ? 1u : 0u;
+                continue;
+            }
+
             const RenderMesh* mesh = meshes.Find(batch.mesh);
             MaterialGpu* material = PrepareMaterial(device, batch.material);
             // skinned 그리기(38.5a절 RS12a)는 머티리얼의 SkinnedMesh pass로 그린다. 없으면 엔진
@@ -6444,90 +6484,26 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 passes = inputPasses(material);
             }
 
-            // 볼륨 방식 머티리얼의 볼륨 셰이더가 없는 Deferred view 그리기는 뺀다(조용히 Forward
-            // 조명으로 대체하지 않는다 — 52.12절 TLV6a).
-            const bool translucentVolumeDraw = pass == MeshPass::Translucent &&
-                                               translucentVolumeView && passes != nullptr &&
-                                               passes->translucentVolumeLighting;
-            if (translucentVolumeDraw && !passes->hasTranslucentVolume) {
-                if (!passes->translucentVolumeMissingReported) {
-                    passes->translucentVolumeMissingReported = true;
-                    Log::Error(LogRenderer,
-                               "Render material {Index}:{Generation} uses volumetric translucency "
-                               "lighting but has no TranslucentVolume shaders (recook it with the "
-                               "Deferred render path); Deferred views do not draw it",
-                               batch.material.slot.index, batch.material.slot.generation);
-                }
-
-                continue;
-            }
-
-            translucentVolumeDrawn = translucentVolumeDrawn || translucentVolumeDraw;
-            if (pass == MeshPass::TranslucencyVolumeMark && mesh != nullptr && passes != nullptr &&
-                passes->hasTranslucent && !passes->hasTranslucencyVolumeMark) {
-                translucencyVolumeMarkIncomplete = true;
-                if (!translucencyVolumeMarkMaterialReported_) {
-                    translucencyVolumeMarkMaterialReported_ = true;
-                    Log::Warning(LogRenderer,
-                                 "Render material {Index}:{Generation} has no translucency volume "
-                                 "mark shaders (recook it); views drawing it light every "
-                                 "translucency volume voxel (reported once)",
-                                 batch.material.slot.index, batch.material.slot.generation);
-                }
-            }
-
             // 머티리얼 자원 자리를 잡지 못했다(그 밖의 준비 실패는 다음 revision까지 같다).
             if (material == nullptr && materialAllocationReported_) {
                 noteRetryable();
             }
 
-            if (mesh == nullptr || material == nullptr || passes == nullptr ||
-                (pass == MeshPass::MaterialDepth && !passes->hasDepth) ||
-                (pass == MeshPass::ShadowMaterial && !passes->hasShadow) ||
-                (pass == MeshPass::VoxelMaterial && !passes->hasVoxel) ||
-                (pass == MeshPass::Translucent && !passes->hasTranslucent) ||
-                (pass == MeshPass::TranslucencyVolumeMark && !passes->hasTranslucencyVolumeMark) ||
-                (pass == MeshPass::Distortion && !passes->hasDistortion) ||
-                (pass == MeshPass::Wireframe && !passes->hasWireframe) ||
-                (IsEditorMeshPass(pass) && !passes->hasHitProxy) ||
-                (pass == MeshPass::SingleLayerWater &&
-                 (!passes->hasWater ||
-                  !(gbuffer ? passes->waterGBuffer.ready : passes->water.ready)))) {
+            if (mesh == nullptr || material == nullptr || passes == nullptr) {
                 continue;
             }
 
-            // GBuffer D 그리기 거부(32.3절 RS9a1 — 조용히 대체하지 않는다, 원인마다 revision마다
-            // Error 한 번). Deferred view의 머티리얼 depth(gbuffer = Deferred view)도 같이 뺀다.
-            bool writesGBufferD = false;
-            if (pass == MeshPass::MaterialDepth && gbuffer &&
-                GBufferDrawFailure(*passes, true, device.Caps().features) != 0) {
+            const MaterialPassShaderChoice choice =
+                ChooseMaterialPassShaders(device.Caps().features, *material, *passes,
+                                          {pass, gbuffer, gbufferD, translucentVolumeView});
+            translucentVolumeDrawn = translucentVolumeDrawn || choice.translucentVolume;
+            translucencyVolumeMarkIncomplete =
+                translucencyVolumeMarkIncomplete || choice.translucencyVolumeMarkMissing;
+            if (choice.shaders == nullptr) {
                 continue;
             }
 
-            if (pass == MeshPass::BasePass && gbuffer) {
-                const uint8 failure = GBufferDrawFailure(*passes, gbufferD, device.Caps().features);
-                writesGBufferD = WritesGBufferD(passes->gbuffer);
-                if (failure != 0) {
-                    ReportGBufferDrawFailure(*material, failure);
-                    continue;
-                }
-            }
-
-            const MaterialPassShaders& shaders =
-                pass == MeshPass::ShadowMaterial  ? passes->shadow
-                : pass == MeshPass::VoxelMaterial ? passes->voxel
-                : pass == MeshPass::SingleLayerWater
-                    ? (gbuffer ? passes->waterGBuffer : passes->water)
-                : translucentVolumeDraw                    ? passes->translucentVolume
-                : pass == MeshPass::Translucent            ? passes->translucent
-                : pass == MeshPass::TranslucencyVolumeMark ? passes->translucencyVolumeMark
-                : pass == MeshPass::Distortion             ? passes->distortion
-                : pass == MeshPass::Wireframe              ? passes->wireframe
-                : pass == MeshPass::EditorSelection        ? passes->editorSelection
-                : IsEditorMeshPass(pass)                   ? passes->hitProxy
-                : pass != MeshPass::BasePass               ? passes->depth
-                : gbuffer                                  ? passes->gbuffer
-                                                           : passes->base;
+            const MaterialPassShaders& shaders = *choice.shaders;
             MaterialVertexLayout layout;
             const MaterialLayoutResult laid =
                 BuildMaterialVertexLayout(*mesh, shaders.attributeMask, layout);
@@ -6615,7 +6591,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             passState.hasDepth = material->hasDepth;
             passState.gbuffer = gbuffer;
             passState.gbufferD = gbufferD;
-            passState.writesGBufferD = writesGBufferD;
+            passState.writesGBufferD = choice.writesGBufferD;
             passState.prepass = prepass;
             passState.withoutDepth = withoutDepth;
             passState.translucentBlend = translucentBlend;

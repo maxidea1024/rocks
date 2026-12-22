@@ -305,7 +305,7 @@ struct RenderViewResult {
           selectionBatches(allocator), lights(allocator), lightGrid(allocator),
           translucencyLights(allocator), simpleElements(allocator), hitProxyElements(allocator),
           visibleTerrain(allocator), terrainCullRows(allocator), terrainLods(allocator),
-          terrainDraws(allocator) {
+          terrainDraws(allocator), terrainBatchDraws(allocator) {
     }
 
     RenderView view;
@@ -443,6 +443,9 @@ struct RenderViewResult {
     Array<uint32> terrainCullRows;
     Array<float> terrainLods;
     Array<TerrainDrawItem> terrainDraws;
+    // 투명·굴절·물·Volume 영역 지형 항목이다. 메시 묶음과 섞어 translucentBatches 등에
+    // 넣는다(45.2.12절 TNR1d2).
+    Array<TerrainDrawItem> terrainBatchDraws;
     uint32 terrainWaiting = 0;
 };
 

@@ -69,6 +69,9 @@ TEST(Terrain_RenderSendSharesOneHeightmap) {
     CHECK(second->desc.lastLodIndex == 2 && second->lodCount == 3);
     CHECK(second->deltaCount == SendDeltas && second->desc.lodBias == 0);
     CHECK(second->desc.visibleInMainPass && second->desc.castShadow);
+    // 투명 정렬 우선순위는 지형 component의 기본값 −1이다(UE ULandscapeComponent 생성자).
+    CHECK(second->desc.translucencySortPriority == -1 &&
+          !second->desc.castVolumetricTranslucentShadow);
     // GUID에서 만든 그룹 키는 최상위 bit가 서고 한 지형 안에서 같다.
     CHECK((second->desc.lodGroupKey >> 63) == 1);
     CHECK(rig.scene.Find(SendPairBases[0])->desc.lodGroupKey == second->desc.lodGroupKey);
@@ -512,6 +515,8 @@ TEST(Terrain_RenderSendAfterFieldEdits) {
     edit(ObjectTypeIdOf<TerrainComponent>(), pair.components[0], "forcedLod", 1);
     CHECK(rig.scene.Find(SendPairBases[0])->desc.forcedLod == 1);
     CHECK(rig.scene.Find(SendPairBases[1])->desc.forcedLod == -1);
+    edit(ObjectTypeIdOf<TerrainComponent>(), pair.components[0], "translucencySortPriority", 3);
+    CHECK(rig.scene.Find(SendPairBases[0])->desc.translucencySortPriority == 3);
     edit(ObjectTypeIdOf<Terrain>(), pair.terrain, "maxLodLevel", 0);
     CHECK(rig.scene.Find(SendPairBases[1])->desc.lastLodIndex == 0);
 

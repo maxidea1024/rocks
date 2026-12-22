@@ -248,6 +248,13 @@ TEST(TranslucentShadows_PackedRowsMatchProjection) {
         CHECK(rows[6].w == (directional ? 1.0f : 0.0f));
         CHECK(Near(rows[7].w, 0.5) &&
               Near(rows[7].x, light.color.x * 0.5 / 3.14159265358979323846, 1e-6));
+        // 마지막 행은 드리우는 물체다: 인스턴스 행과 0, 지형이면 지형 행과 1.
+        setup.instanceRow = 5;
+        render::PackTranslucentShadowData(setup, light, camera, 512, rows);
+        CHECK(rows[8].z == 5.0f && rows[8].w == 0.0f);
+        setup.terrainRow = 7;
+        render::PackTranslucentShadowData(setup, light, camera, 512, rows);
+        CHECK(rows[8].z == 7.0f && rows[8].w == 1.0f);
     }
 }
 

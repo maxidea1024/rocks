@@ -91,6 +91,8 @@ const char* RenderMaterialReasonName(RenderMaterialReason reason) noexcept {
         return "Compiling";
     case RenderMaterialReason::CompileFailed:
         return "CompileFailed";
+    case RenderMaterialReason::NoTerrainShaders:
+        return "NoTerrainShaders";
     }
 
     return "Unknown";
@@ -284,6 +286,7 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
     material.state = material::MaterialRenderState{};
     material.traits = material::MaterialShaderTraitsFixed{};
     material.bundleId = 0;
+    material.terrainReady = false;
     material.textureReferences.Clear();
     material.constants.Clear();
     material.verdict = RenderMaterialVerdict::Wait;
@@ -592,6 +595,7 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
     const material::MaterialArtifact* const oldArtifact = material.artifact;
     const RenderMaterialVerdict oldVerdict = material.verdict;
     const RenderMaterialReason oldReason = material.reason;
+    material.terrainReady = false;
     const material::MaterialRenderState oldState = material.state;
     // 상수가 바뀌었는지 보려고 옛 값을 잠시 둔다(작은 블록 — float4 몇 개).
     Array<float> oldConstants(*allocator_);
@@ -780,8 +784,9 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
     } else if (!RendererSupportsMaterial(material.traits, context_.format)) {
         SetVerdict(row, RenderMaterialVerdict::Skip, RenderMaterialReason::Unsupported);
     } else if (context_.bundleState == nullptr ||
-               context_.bundleState(context_.user, material.bundleId, material.traits) !=
-                   MaterialBundleState::Complete) {
+               context_.bundleState(context_.user, material.bundleId,
+                                    StaticMeshVertexInputName.hash,
+                                    material.traits) != MaterialBundleState::Complete) {
         // 공급자 상태(MaterialSystem 11.6절 MDS7): 컴파일 중이면 조용히 기본 머티리얼, 빠졌으면
         // Error 한 번, 모르면 지금 규칙(Incomplete)이다.
         const MaterialBundleProvision provision =
@@ -803,10 +808,16 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
         } else {
             SetVerdict(row, RenderMaterialVerdict::Skip, RenderMaterialReason::Incomplete);
         }
-    } else if (pending) {
-        SetVerdict(row, RenderMaterialVerdict::Wait, RenderMaterialReason::PendingTexture);
     } else {
-        SetVerdict(row, RenderMaterialVerdict::Draw, RenderMaterialReason::None);
+        material.terrainReady =
+            material.traits.domain != MaterialDomain::Surface ||
+            context_.bundleState(context_.user, material.bundleId, TerrainVertexInputName.hash,
+                                 material.traits) == MaterialBundleState::Complete;
+        if (pending) {
+            SetVerdict(row, RenderMaterialVerdict::Wait, RenderMaterialReason::PendingTexture);
+        } else {
+            SetVerdict(row, RenderMaterialVerdict::Draw, RenderMaterialReason::None);
+        }
     }
 
     finish();

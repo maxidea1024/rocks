@@ -8,6 +8,7 @@
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowSetup.h>
+#include <Renderer/TerrainDrawItem.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
 // 물체별 반투명 그림자의 CPU 설정이다(Docs/Design/Renderer 52.12절 TLV6c1 — UE FProjectedShadowInfo
@@ -53,9 +54,11 @@ inline constexpr double TranslucentShadowMinTransmission = 1.0e-5;
 
 // 물체별 반투명 그림자 하나다(광원 × 인스턴스).
 struct TranslucentShadowSetup {
-    // 장면 광원 표 행과 장면 인스턴스 행이다.
+    // 장면 광원 테이블 행과 장면 인스턴스 행이다. 시전하는 것이 지형이면 terrainRow가 지형 테이블
+    // 행이고 instanceRow는 뜻이 없다(45.2.12절 TNR1d2).
     uint32 lightRow = 0;
     uint32 instanceRow = 0;
+    uint32 terrainRow = NoTerrainRow;
     // directional(직교)인가다.
     bool orthographic = true;
     // world 공간 투영 원점(directional: 경계 구 중심, local: 광원 위치 — 너무 가까우면 뒤로 민
@@ -128,7 +131,7 @@ ROCKS_RENDERER_API Result<uint32> PackTranslucentShadowAtlases(Allocator& alloca
 // 행.xyz) + 행.w), 3 선형 정규화 깊이 행, 4 atlas uv 사상(u 배율, u offset, v 배율, v offset — uv =
 // clip.xy/w·배율 + offset), 5 표본 uv 범위(안쪽 사각형 — u min, v min, u max, v max), 6
 // 광원(directional: 광원 쪽 방향·1, local: translated 위치·0), 7 (광원 색 × fade ÷ π, fade), 8
-// (atlas 번호, 광원 행, 인스턴스 행, 0)이다.
+// (atlas 번호, 광원 행, 인스턴스 또는 지형 행, 지형이면 1)이다.
 inline constexpr uint32 TranslucentShadowFloat4Count = 9;
 
 // 배치된 그림자 하나의 GPU 데이터를 view 카메라 기준으로 묶는다.

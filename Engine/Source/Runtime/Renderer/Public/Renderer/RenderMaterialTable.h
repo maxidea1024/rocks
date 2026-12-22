@@ -74,7 +74,10 @@ enum class RenderMaterialReason : uint8 {
     // MDS7: 영역 기본 머티리얼로 그리고 로그를 남기지 않는다).
     Compiling,
     // 묶음이 공급자 다시 만들기에서 빠졌다(Failed — 머티리얼마다 Error 한 번, job 진단은 공급자).
-    CompileFailed
+    CompileFailed,
+    // 묶음에 Terrain 정점 입력 셰이더가 없다(머티리얼 사용 대상에 지형이 없음 — 지형 고르기만,
+    // 45.2.12절 TNR1d2).
+    NoTerrainShaders
 };
 
 // Skip·Wait 원인 이름이다(영어 — 로그).
@@ -126,8 +129,10 @@ struct RendererMaterialContext {
     material::MaterialQualityLevel quality = material::MaterialQualityLevel::None;
     void* user = nullptr;
     // 묶음 완결 판정이다(RS0b3은 Project 셰이더 집합의 MaterialBundlePasses). null이면
-    // Incomplete다.
+    // Incomplete다. vertexInput은 그 정점 입력의 pass를 본다(StaticMesh는 머티리얼 판정, Terrain은
+    // terrainReady).
     MaterialBundleState (*bundleState)(void* user, uint64 bundleId,
+                                       shader::VertexInputTypeId vertexInput,
                                        const material::MaterialShaderTraitsFixed& traits) = nullptr;
     // 묶음 완결이 아닐 때 공급자 상태다(MaterialSystem 11.6절 MDS-3 세부 — RendererGpu는 Project
     // 집합에 있는 묶음이면 Unknown, 없으면 공급자의 BundleProvision). null이면 Unknown이다.
@@ -171,6 +176,9 @@ struct RenderMaterial {
     material::MaterialRenderState state;
     // 셰이더 묶음 id(MaterialShaderBundleId(artifact.shaderSetId))다.
     uint64 bundleId = 0;
+    // 묶음이 Terrain 정점 입력 pass를 모두 갖췄는가다(판정이 Draw·Wait일 때만 참일 수 있다). 표면이
+    // 아닌 영역은 정점 입력이 없어 묶음이 완결이면 참이다.
+    bool terrainReady = false;
     // artifact 텍스처 slot마다 지금 읽는 textures·sparseVolumeTextures 번호다
     // (MaterialTextureReference). 목록은 그대로 두고 파라미터가 가리키는 번호만 바꾼 갱신을
     // 알아본다.

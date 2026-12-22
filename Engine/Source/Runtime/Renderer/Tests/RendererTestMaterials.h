@@ -34,6 +34,8 @@ struct TestMaterialOptions {
     bool usesOpacityMask = false;
     bool usesWpo = false;
     bool usesPdo = false;
+    // 굴절을 쓴다(투명 블렌드일 때 Distortion 항목).
+    bool usesDistortion = false;
     uint32 shadingModels = 1u << static_cast<uint32>(ShadingModel::Unlit);
     // 파라미터 컬렉션 하나를 쓴다(RS0b 미지원 — Skip Collections).
     bool usesCollection = false;
@@ -70,6 +72,7 @@ struct TestMaterial {
         traits.usesOpacityMask = options.usesOpacityMask;
         traits.usesWpo = options.usesWpo;
         traits.usesPdo = options.usesPdo;
+        traits.usesDistortion = options.usesDistortion;
         ready = artifacts.TryEmplaceBack(allocator).IsOk();
         material::MaterialArtifact& artifact = artifacts[0];
         ready = ready && material::WriteMaterialShaderTraits(traits, artifact.traits).IsOk();
@@ -158,9 +161,14 @@ struct TestMaterialContext {
     TestMaterialContext() noexcept {
         (void)shader::SetShaderFormatFactsId(context.format, TestFormatId);
         context.user = this;
-        context.bundleState = [](void* user, uint64 bundleId,
+        context.bundleState = [](void* user, uint64 bundleId, shader::VertexInputTypeId vertexInput,
                                  const material::MaterialShaderTraitsFixed&) noexcept {
             const TestMaterialContext& self = *static_cast<TestMaterialContext*>(user);
+            if (vertexInput == render::TerrainVertexInputName.hash && bundleId != 0 &&
+                bundleId == self.noTerrainBundle) {
+                return render::MaterialBundleState::Incomplete;
+            }
+
             return bundleId != 0 && bundleId == self.completeBundle
                        ? render::MaterialBundleState::Complete
                        : self.bundle;
@@ -183,6 +191,8 @@ struct TestMaterialContext {
     render::MaterialBundleState bundle = render::MaterialBundleState::Complete;
     // bundle과 상관없이 늘 Complete인 묶음 id다(0이면 없음 — 엔진 기본 머티리얼 시험).
     uint64 completeBundle = 0;
+    // Terrain 정점 입력 셰이더만 없는 묶음 id다(0이면 없음).
+    uint64 noTerrainBundle = 0;
     // 묶음 불완전일 때 공급자 상태다(MaterialSystem 11.6절 MDS-3 세부 — 기본 Unknown).
     render::MaterialBundleProvision provision = render::MaterialBundleProvision::Unknown;
     render::RenderResourceState texture = render::RenderResourceState::Ready;

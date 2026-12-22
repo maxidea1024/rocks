@@ -312,7 +312,7 @@
 | SingleLayerWater | SingleLayerWater | 있음 |
 | Volume 영역 | VolumetricFogVoxelize | 없음 |
 
-- **정렬.** 투명·굴절·물은 `AppendTranslucentBatches`가 메시와 지형을 한 목록에 섞어 정렬한다. 순서는 UE 정렬 키와 같다: `translucencySortPriority` 오름차순 → 거리 내림차순 → 메시 먼저 → 행·항목. 거리는 world bounds 중심까지다. 지형 값은 `TerrainRenderDesc::translucencySortPriority`이고 지형 모듈은 −1을 보낸다(UE `ULandscapeComponent` 생성자, `Landscape.cpp:347`). 우선순위가 첫 키라서 지형은 거리와 무관하게 우선순위 0인 투명 전부보다 먼저 그려진다. UE도 같다. 메시에는 아직 이 속성이 없어 0이다. 메시 속성이 생기면 같은 비교 함수에 값만 넣는다.
+- **정렬.** 투명·굴절·물은 `AppendTranslucentBatches`가 메시와 지형을 한 목록에 섞어 정렬한다. 순서는 UE 정렬 키와 같다: `translucencySortPriority` 오름차순 → 거리 내림차순 → 메시 먼저 → 행·항목. 거리는 world bounds 중심까지다. 지형 값은 `TerrainRenderDesc::translucencySortPriority`이고 지형 모듈은 −1을 보낸다(UE `ULandscapeComponent` 생성자, `Landscape.cpp:347`). 우선순위가 첫 키라서 지형은 거리와 무관하게 우선순위 0인 투명 전부보다 먼저 그려진다. UE도 같다. 메시 component에도 이 속성이 있지만(`PrimitiveComponent::TranslucencySortPriority`) 메시 렌더 값(`RenderInstanceDesc`)이 아직 싣지 않아 메시는 0이다. 메시 렌더 값에 실으면 같은 비교 함수에 값만 넣는다.
 - **소비하는 pass.** 표준 투명·깊이 없는 투명·holdout 투명·`TranslucentVolume`·`TranslucencyVolumeMark`·Distortion·물(Forward+·GBuffer)은 모두 이 목록을 읽으므로 `recordMaterialDraws`의 지형 갈래 하나로 모두 그린다. 볼륨 방식 셰이더가 없는 Deferred view의 Error도 메시와 같은 조건이다.
 - **LOD.** view의 LOD 블록을 그대로 쓴다. 이웃과의 morph도 불투명과 같다.
 - **간추리지 않는다.** 투명·물은 메시처럼 후보 그룹 0이다.
@@ -404,3 +404,10 @@
 - **TNR1c1·c2(2026-12-22, 개정 641).** 런타임 머티리얼(지형 14.4.1·14.4.2)을 메시 component와 지형 접점이 받는다. 렌더러 쪽 바뀜은 파라미터 값의 사본이다(45.2.11). 빌드·시험 전이다. 시험: `RenderMaterialTests.cpp`(`RenderMaterial_ParameterValuesAreCopied`), `RuntimeMaterialSceneTests.cpp`, `MeshRuntimeMaterialTests.cpp`, `RuntimeMaterialRenderCacheTests.cpp`.
 - **TNR1d1(2026-12-22, 개정 643).** 45.2.12절 d1대로 구현했다(빌드·시험 전). 지형 항목과 후보는 `AppendTerrainCullEntries`(`TerrainDraws.h/.cpp`)가 메시 velocity 묶음 바로 뒤에 붙이고, `RendererGpu`는 메시와 같은 간추리기·간접 인자에 넣는다. 가림 단계는 `TerrainDrawPhase.h`(직접·P1·P2·F)다. 되읽기 출력은 `RendererSceneOutput::depthIndirectArgs`·`baseIndirectArgs`이고, 그리기마다의 인자 번호는 `TerrainDrawRecord::indirectArg`다. holdout은 `TerrainRenderDesc::holdout` → `DrawBatch::alphaHoldout`이다. 리뷰 반영: 항목 범위와 묶음 시작을 `InstanceCullLists.h`의 순수 함수로 꺼내 단위 시험으로 본다(시작이 틀려도 간접 인자의 수는 맞아 화면 시험으로는 잡지 못한다). D24 장치의 깊이 비교는 깊이 bit만 본다.
   - 시험: `TerrainDrawsTests.cpp`(`Renderer_TerrainCullEntries` — 메시 항목·후보 뒤 자리, 그룹 비트, WPO 비트, 기다리는 행, 상한 초과. `Renderer_TerrainFrameIntegration` — 이어진 자리와 행 값), Sandbox 장면 TO(`MaterialSceneTerrainOcclusion.h/.cpp` — 벽 뒤·산 뒤 지형의 단계별 instance 수, 가림을 끈 run과 깊이·장면 색 비교, holdout 다섯 조합). 장면 TR의 깊이 수 단언은 P1과 P2를 따로 센다.
+- **TNR1d2(2026-12-22, 개정 644).** 45.2.12절 d2대로 구현했다(빌드·시험 전).
+  - 메시와 지형이 같이 쓰는 것: pass의 파이프라인 상태(`RendererMaterialPassState.h/.cpp`)와 셰이더 고르기(`RendererGpu::ChooseMaterialPassShaders`, `RendererMaterialPassShaders.cpp`), 투명 정렬(`AppendTranslucentBatches`가 `TerrainBatchSource`를 받는다), `recordMaterialDraws`의 지형 갈래.
+  - `Terrain` 셰이더가 없는 머티리얼: `RenderMaterialTable`의 `bundleState` hook이 정점 입력을 받고, 결과를 `RenderMaterial::terrainReady`에 둔다. Surface가 아닌 영역은 참이다(Volume pass는 정점 입력을 쓰지 않는다). `RenderTerrainTable::ChooseMaterial`이 거짓인 머티리얼을 엔진 기본으로 바꾸고 이유 `NoTerrainShaders`로 Warning을 한 번 낸다.
+  - 항목: `AppendTerrainViewDraws`가 투명·굴절·물·Volume 항목을 `batched`에 따로 내고, `AppendTerrainVolumeBatches`가 Volume 묶음을 만든다. 결과는 `RenderViewResult::terrainBatchDraws`다.
+  - 반투명 볼륨 그림자: `TranslucentShadowSetup::terrainRow`. GPU 자료의 마지막 행은 (atlas, 광원 행, 인스턴스 또는 지형 행, 지형이면 1)이다.
+  - 시험: `TerrainDrawsTests.cpp`(`Renderer_TerrainBatchedDraws` — 네 종류의 항목·그림자·Wireframe·Volume 묶음과 상한, `Renderer_TerrainMaterialWithoutTerrainShaders`), `TerrainTranslucentTests.cpp`(새 — Renderer 프레임의 메시와 섞은 순서 넷, 볼륨 반투명 그림자), `TranslucentShadowsTests.cpp`(마지막 행), `TerrainRenderSendTests.cpp`(우선순위 −1과 편집).
+  - Sandbox: 장면 TB(`MaterialSceneTerrainBlend.h/.cpp` — 판 열둘. 한 층만 그린 판에서 섞인 색을 계산해 순서를 본다. 투명·IOR 굴절·물 지형의 holdout), 장면 VV의 지형 판(local bounds가 같은 상자인 지형이 메시 상자와 같은 그림). 시험 머티리얼 `M_Translucent`·`M_RefractionIor`·`M_Water`의 사용 대상에 `Terrain`을 더했다(TestContent를 다시 쿠킹해야 한다).

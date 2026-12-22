@@ -13,6 +13,7 @@ Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult
     result.visibleTerrain.Clear();
     result.terrainLods.Clear();
     result.terrainDraws.Clear();
+    result.terrainBatchDraws.Clear();
     result.terrainCullRows.Clear();
     result.terrainWaiting = 0;
     const RenderTerrainTable& table = scene.Terrains();
@@ -49,7 +50,7 @@ Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult
 
     auto appended = AppendTerrainViewDraws(table, materials_, result.visibleTerrain.View(),
                                            result.terrainLods.View(), result.view.wireframe,
-                                           result.terrainDraws);
+                                           result.terrainDraws, result.terrainBatchDraws);
     if (!appended) {
         return Result<void>::Failure(appended.Error());
     }
