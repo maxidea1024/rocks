@@ -2,7 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
-#include <Shared/VelocityLayout.h>
+#include <Renderer/RendererGpu.h>
 
 namespace sandbox::visualize_motion_test {
 
@@ -46,7 +46,7 @@ Vec4d ClipAt(Vec2 uv, float deviceZ) noexcept {
 }
 
 Vec2 ViewportUv(const Vec4d& clip) noexcept {
-    const double w = math::Max(clip.w, double{render::VelocityMinClipW});
+    const double w = math::Max(clip.w, double{render::RendererVelocityMinClipW});
     return Vec2(static_cast<float>(clip.x / w * 0.5 + 0.5),
                 static_cast<float>(clip.y / w * -0.5 + 0.5));
 }
@@ -61,7 +61,7 @@ Motion LoadMotion(const Source& source, Vec2 uv) noexcept {
     motion.deviceZ = source.depth->At(source.rectMin.x + x, source.rectMin.y + y, 0);
     if (source.velocity != nullptr) {
         const float* encoded = source.velocity->Texel(source.rectMin.x + x, source.rectMin.y + y);
-        if (encoded[0] < render::VelocityNotWrittenMarker) {
+        if (encoded[0] < render::RendererVelocityNotWrittenMarker) {
             motion.written = true;
             motion.delta = Vec2(-encoded[0], -encoded[1]);
             return motion;
@@ -71,7 +71,7 @@ Motion LoadMotion(const Source& source, Vec2 uv) noexcept {
     const Vec4d clip = ClipAt(uv, motion.deviceZ);
     const Vec2 current = ViewportUv(clip);
     const Vec2 previous = ViewportUv(clip * source.clipToPrevClip);
-    const float limit = render::VelocityMaxMagnitude;
+    const float limit = render::RendererVelocityMaxMagnitude;
     const float scale = source.orthographic ? motion.deviceZ : 1.0f;
     motion.delta = Vec2(-math::Clamp(previous.x - current.x, -limit, limit) * scale,
                         -math::Clamp(previous.y - current.y, -limit, limit) * scale);

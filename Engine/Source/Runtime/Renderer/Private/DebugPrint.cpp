@@ -1,9 +1,22 @@
 #include <Renderer/DebugPrint.h>
 
 #include <Platform/PlatformMath.h>
+#include <Shared/DebugPrintLayout.h>
 
 // 셰이더 print 크기·숫자 펼치기다(Docs/Design/Renderer 52.12절 TLV7b1).
 namespace rocks::render {
+
+static_assert(DebugPrintBufferLineCount == DebugPrintLineCountWord &&
+                  DebugPrintBufferTriangleCount == DebugPrintTriangleCountWord &&
+                  DebugPrintBufferCharacterCount == DebugPrintCharacterCountWord &&
+                  DebugPrintBufferGlyphCount == DebugPrintGlyphCountWord &&
+                  DebugPrintBufferHeaderSize == DebugPrintHeaderWords &&
+                  DebugPrintBufferCharacterSize == DebugPrintCharacterWords &&
+                  DebugPrintBufferLineSize == DebugPrintLineWords &&
+                  DebugPrintBufferTriangleSize == DebugPrintTriangleWords &&
+                  DebugPrintGlyphLimit == DebugPrintGlyphsPerCharacter &&
+                  DebugPrintDecimalLimit == DebugPrintMaxDecimals,
+              "the public buffer layout must match Shared/DebugPrintLayout.h");
 
 namespace {
 

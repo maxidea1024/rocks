@@ -95,7 +95,7 @@ TEST(Renderer_DebugPrintLayout) {
           characters.maxCharacters == 3);
     CHECK(characters.WordCount() <= 200);
     const render::DebugPrintLayout header = render::MakeDebugPrintLayout(settings, request, 16);
-    CHECK(header.maxCharacters == 0 && header.WordCount() == render::DebugPrintHeaderWords);
+    CHECK(header.maxCharacters == 0 && header.WordCount() == render::DebugPrintBufferHeaderSize);
 }
 
 TEST(Renderer_DebugPrintLayoutLimits) {

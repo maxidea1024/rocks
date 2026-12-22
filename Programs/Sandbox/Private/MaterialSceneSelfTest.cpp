@@ -13409,8 +13409,8 @@ constexpr uint8 TranslucencyDebugSceneWhite = 250;
 // 문자 항목의 값 word다.
 uint32 TranslucencyDebugSceneValue(const TranslucentVolumeSceneReadback& run,
                                    uint32 entry) noexcept {
-    return run
-        .printEntries[render::DebugPrintHeaderWords + entry * render::DebugPrintCharacterWords + 1];
+    return run.printEntries[render::DebugPrintBufferHeaderSize +
+                            entry * render::DebugPrintBufferCharacterSize + 1];
 }
 
 float TranslucencyDebugSceneFloat(uint32 bits) noexcept {
@@ -13425,10 +13425,10 @@ void CheckTranslucencyDebugRun(const TranslucentVolumeSceneReadback& run, bool m
     char text[192];
     constexpr uint32 Dim = static_cast<uint32>(TranslucencyVolumeMarkSceneDim);
     constexpr uint32 Total = Dim * Dim * Dim;
-    const uint32 lines = run.printEntries[render::DebugPrintLineCountWord];
-    const uint32 triangles = run.printEntries[render::DebugPrintTriangleCountWord];
-    const uint32 characters = run.printEntries[render::DebugPrintCharacterCountWord];
-    const uint32 glyphs = run.printEntries[render::DebugPrintGlyphCountWord];
+    const uint32 lines = run.printEntries[render::DebugPrintBufferLineCount];
+    const uint32 triangles = run.printEntries[render::DebugPrintBufferTriangleCount];
+    const uint32 characters = run.printEntries[render::DebugPrintBufferCharacterCount];
+    const uint32 glyphs = run.printEntries[render::DebugPrintBufferGlyphCount];
     snprintf(text, sizeof(text), "scene TY %s prints 224 characters and 2 background triangles",
              what);
     const bool complete = characters == TranslucencyDebugSceneCharacters && triangles == 2 &&
@@ -13457,7 +13457,7 @@ void CheckTranslucencyDebugRun(const TranslucentVolumeSceneReadback& run, bool m
                 TranslucencyDebugSceneValue(run, start + TranslucencyDebugSceneSizeEntry + axis));
             sizes = sizes && printed == size;
             expectedGlyphs +=
-                render::DebugPrintFormatFloat(printed, render::DebugPrintMaxDecimals, {});
+                render::DebugPrintFormatFloat(printed, render::DebugPrintDecimalLimit, {});
         }
 
         snprintf(text, sizeof(text), "scene TY %s cascade %u prints the volume size", what,
@@ -13533,8 +13533,8 @@ void CheckTranslucencyDebugRun(const TranslucentVolumeSceneReadback& run, bool m
                                      {volumeMin.x + size, volumeMin.y + size, volumeMin.z + size}};
         for (uint32 line = 0; line < TranslucencyDebugSceneBoxLines; ++line) {
             const uint32 at =
-                run.printLayout.LineBase() +
-                (cascade * TranslucencyDebugSceneBoxLines + line) * render::DebugPrintLineWords;
+                run.printLayout.LineBase() + (cascade * TranslucencyDebugSceneBoxLines + line) *
+                                                 render::DebugPrintBufferLineSize;
             uint32 differing = 0;
             for (uint32 axis = 0; axis < 3; ++axis) {
                 const double from = TranslucencyDebugSceneFloat(run.printEntries[at + axis]);

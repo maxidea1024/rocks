@@ -5,8 +5,6 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector2.h>
 
-#include <Shared/DebugPrintLayout.h>
-
 // 셰이더 print 설정·항목 버퍼 크기·숫자 펼치기 CPU 참조다(Docs/Design/Renderer 52.12절 TLV7b1 — UE
 // ShaderPrint). pass는 Renderer/DebugPrintGpu.h, 셰이더 API는 Debug/ShaderDebugPrint.rsh다.
 //
@@ -54,6 +52,22 @@ struct DebugPrintRequest {
     }
 };
 
+// 항목 버퍼를 읽는 C++ 쪽(시험·도구)이 쓰는 자리 값이다. 셰이더 공용
+// Shared/DebugPrintLayout.h와 같음을 DebugPrint.cpp가 static_assert로 묶는다.
+// 헤더에서 선·삼각형·문자·glyph 수가 있는 word다.
+inline constexpr uint32 DebugPrintBufferLineCount = 0;
+inline constexpr uint32 DebugPrintBufferTriangleCount = 1;
+inline constexpr uint32 DebugPrintBufferCharacterCount = 2;
+inline constexpr uint32 DebugPrintBufferGlyphCount = 3;
+// 헤더와 항목 하나의 word 수다.
+inline constexpr uint32 DebugPrintBufferHeaderSize = 16;
+inline constexpr uint32 DebugPrintBufferCharacterSize = 4;
+inline constexpr uint32 DebugPrintBufferLineSize = 8;
+inline constexpr uint32 DebugPrintBufferTriangleSize = 12;
+// 문자 항목 하나가 펼쳐지는 glyph의 상한과, 소수 자리의 상한이다.
+inline constexpr uint32 DebugPrintGlyphLimit = 12;
+inline constexpr uint32 DebugPrintDecimalLimit = 5;
+
 // 항목 버퍼 크기다. 자리는 Shared/DebugPrintLayout.h 순서(머리 → 문자 → 선 → 삼각형 → glyph)다.
 struct DebugPrintLayout {
     uint32 maxCharacters = 0;
@@ -61,24 +75,24 @@ struct DebugPrintLayout {
     uint32 maxTriangles = 0;
 
     uint32 MaxGlyphs() const noexcept {
-        return maxCharacters * DebugPrintGlyphsPerCharacter;
+        return maxCharacters * DebugPrintGlyphLimit;
     }
 
     uint32 LineBase() const noexcept {
-        return DebugPrintHeaderWords + maxCharacters * DebugPrintCharacterWords;
+        return DebugPrintBufferHeaderSize + maxCharacters * DebugPrintBufferCharacterSize;
     }
 
     uint32 TriangleBase() const noexcept {
-        return LineBase() + maxLines * DebugPrintLineWords;
+        return LineBase() + maxLines * DebugPrintBufferLineSize;
     }
 
     uint32 GlyphBase() const noexcept {
-        return TriangleBase() + maxTriangles * DebugPrintTriangleWords;
+        return TriangleBase() + maxTriangles * DebugPrintBufferTriangleSize;
     }
 
     // 버퍼 전체 uint 수다.
     uint32 WordCount() const noexcept {
-        return GlyphBase() + MaxGlyphs() * DebugPrintCharacterWords;
+        return GlyphBase() + MaxGlyphs() * DebugPrintBufferCharacterSize;
     }
 };
 

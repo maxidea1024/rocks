@@ -9,6 +9,7 @@
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <Shared/DebugPrintLayout.h>
 
 #include "ComputeParametersPass.h"
 
