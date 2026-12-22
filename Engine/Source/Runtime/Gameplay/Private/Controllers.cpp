@@ -330,9 +330,10 @@ void Controller::OnFrameworkEndPlay(EndPlayReason) noexcept {
 // --- PlayerController ---
 
 PlayerController::PlayerController(Allocator& allocator) noexcept
-    : Controller(allocator), actionInput_(allocator), actionBindings_(allocator),
-      haptics_(allocator), inputAssets_(allocator), inputStack_(allocator), inputLayers_(allocator),
-      stackConsumed_(allocator), actorComponents_(allocator) {
+    : Controller(allocator), streamingSourceShapes(allocator), actionInput_(allocator),
+      actionBindings_(allocator), haptics_(allocator), inputAssets_(allocator),
+      inputStack_(allocator), inputLayers_(allocator), stackConsumed_(allocator),
+      actorComponents_(allocator) {
     wantsPlayerState = true;
     // pause 중에도 Tick한다(UE PlayerController.cpp:204 — TickPlayerInput·Tick).
     PrimaryTick().tick = true;
@@ -483,6 +484,11 @@ Result<void> PlayerController::OnFrameworkPostAwake() noexcept {
     }
 
     World& world = GetWorld();
+    // UE OnAddedToPlayerControllerList(PlayerController.cpp:3684).
+    if (auto added = world.AddStreamingSourceProvider(*this); !added) {
+        return added;
+    }
+
     SpawnParams params;
     params.owner = Handle();
     auto camera = world.SpawnActor<CameraDirector>(params);
@@ -528,6 +534,8 @@ void PlayerController::OnUnPossess() noexcept {
 void PlayerController::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
     // CameraDirector 파괴 → (접속 끊김이면 Pawn 파괴 — UE PawnLeavingGame) → Controller 부분.
     World& world = GetWorld();
+    // 만들다 실패한 PlayerController는 등록이 없을 수 있다.
+    (void)world.RemoveStreamingSourceProvider(*this);
     if (!cameraDirector_.IsNull()) {
         auto destroyed = world.DestroyActor(cameraDirector_);
         (void)destroyed;

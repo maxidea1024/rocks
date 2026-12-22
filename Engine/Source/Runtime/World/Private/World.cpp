@@ -158,12 +158,13 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       componentNameCounters_(allocator), pendingStart_(allocator),
       pendingComponentStart_(allocator), destroyActors_(allocator), destroyComponents_(allocator),
       regenerationSlots_(allocator), regenerationEnded_(allocator),
-      regenerationListeners_(allocator),
+      regenerationListeners_(allocator), regenerationPrepareListeners_(allocator),
       worldSettingsType_(desc.worldSettingsType != TypeId{} ? desc.worldSettingsType
                                                             : ObjectTypeIdOf<WorldSettings>()),
-      worldSettingsListeners_(allocator), levelListeners_(allocator), gcBudget_(desc.gcBudget),
-      gcScheduler_(desc.gcScheduler), settings_(desc.settings), tags_(desc.tags),
-      collisionProfiles_(allocator), gcSchedule_(desc.gcSchedule) {
+      worldSettingsListeners_(allocator), levelListeners_(allocator),
+      streamingProviders_(allocator), gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler),
+      settings_(desc.settings), tags_(desc.tags), collisionProfiles_(allocator),
+      gcSchedule_(desc.gcSchedule) {
     kind_ = desc.kind;
     outer_ = desc.outerSubsystems;
     registryPolicyConflict_ = desc.objects.policy.worldOnlyCreationKey != nullptr;

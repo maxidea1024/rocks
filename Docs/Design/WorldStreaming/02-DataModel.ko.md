@@ -195,7 +195,7 @@ protected:
 
 - 소스는 로컬 controller이거나 권한이 있을 때만 낸다(UE `:3733-3742`). 위치·회전은 view target Actor의 눈 시점(`ActorEyesViewPoint` — UE `:3705-3717`)이다. 카메라가 갱신되기 전에도 맞다(4.7.3절 — BeginPlay 앞 막고 기다리기). view target이 없으면 Pawn의 눈 시점, Pawn도 없으면 내지 않는다.
 - `targetState`는 `streamingSourceShouldActivate`면 `Activated`, 아니면 `Loaded`다.
-- 등록은 controller가 World의 controller 목록에 들 때, 해제는 빠질 때다(UE `OnAddedToPlayerControllerList` — `:3684-3691`).
+- 등록은 `OnFrameworkPostAwake`에서 World의 controller 목록에 든 뒤, 해제는 `OnFrameworkEndPlay`에서다(UE `OnAddedToPlayerControllerList` — `:3684-3691`).
 
 ### 2.6.4 `StreamingSourceComponent`(Components CM11)
 

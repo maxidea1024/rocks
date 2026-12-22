@@ -11,6 +11,9 @@
 #include <InputActions/Haptics/HapticPlayer.h>
 #include <InputActions/InputActionBindings.h>
 #include <InputActions/PlayerActionInput.h>
+#include <World/Streaming/StreamingSourcePriority.h>
+#include <World/Streaming/StreamingSourceProvider.h>
+#include <World/Streaming/StreamingSourceShape.h>
 
 namespace rocks {
 
@@ -28,7 +31,7 @@ namespace rocks {
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS(WorldOnly)
-class ROCKS_GAMEPLAY_API PlayerController : public Controller {
+class ROCKS_GAMEPLAY_API PlayerController : public Controller, public StreamingSourceProvider {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -43,6 +46,36 @@ public:
     // KillZ 아래로 떨어져도 아무것도 하지 않는다(UE APlayerController::FellOutOfWorld —
     // Controller는 위치로 죽지 않는다, Docs/Design/WorldSettings 3.4.4절).
     void FellOutOfWorld() noexcept override {
+    }
+
+    // ---- 월드 스트리밍 소스(Docs/Design/WorldStreaming 2.6.3절) ----
+
+    // 참이면 이 플레이어가 보는 자리 둘레의 셀을 읽는다(UE bEnableStreamingSource).
+    ROCKS_PROPERTY(Edit, Category = "World Streaming",
+                   Help = "Loads streaming cells around what this player looks at.")
+    bool streamingSourceEnabled = true;
+    // 거짓이면 셀을 준비만 하고 World에 편입하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "World Streaming",
+                   Help = "Activates the cells. When off, cells are only loaded.")
+    bool streamingSourceShouldActivate = true;
+    ROCKS_PROPERTY(Edit, Category = "World Streaming",
+                   Help = "Lets the game wait when cells around this player load too slowly.")
+    bool streamingSourceShouldBlockOnSlowStreaming = true;
+    // 작을수록 이 플레이어의 셀을 먼저 읽는다(StreamingSourcePriority).
+    ROCKS_PROPERTY(Edit, Category = "World Streaming",
+                   Help = "Cells of a source with a lower value load first.")
+    uint8 streamingSourcePriority = StreamingSourcePriority::Normal;
+    // 비면 격자 로드 범위 구 하나다.
+    ROCKS_PROPERTY(Edit, Category = "World Streaming",
+                   Help = "Shapes that pick cells. Empty uses the loading range of each grid.")
+    Array<StreamingSourceShape> streamingSourceShapes;
+
+    // 보는 대상의 눈 시점(없으면 조종 Pawn의 것)에 소스 하나를 낸다. 이 프로세스가 조종하거나
+    // 권한이 있을 때만이다. 볼 것이 없으면 내지 않는다.
+    Result<void> AppendStreamingSources(Array<StreamingSource>& out) const noexcept override;
+
+    ObjectHandle StreamingSourceOwner() const noexcept override {
+        return Handle();
     }
 
     // 연결된 LocalPlayer다(엔진 Registry handle, 없으면 null — 접속 끊김).
@@ -298,6 +331,9 @@ protected:
     void OnUnPossess() noexcept override;
 
 private:
+    // 스트리밍 소스의 자리와 방향이다. 볼 것이 없으면 거짓이다.
+    bool StreamingSourceViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept;
+
     // 쥔 에셋 컨텍스트 하나다(5.4절 — UE AppliedInputContextData가 컨텍스트를 쥐는 역할).
     struct AppliedInputAsset {
         AssetId asset;

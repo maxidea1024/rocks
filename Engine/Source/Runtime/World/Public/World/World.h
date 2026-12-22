@@ -50,7 +50,9 @@ class PhysicsScene;
 class NavigationSystem;
 class BodyMaterialResolver;
 class ScriptObjectHost;
+class StreamingSourceProvider;
 struct ScriptObjectPrepare;
+struct StreamingSource;
 class RenderLightScene;
 class RenderVisualizerScene;
 class RenderTerrainScene;
@@ -963,6 +965,27 @@ public:
     Result<void> RemoveRegenerationHandleListener(RegenerationHandleListener listener,
                                                   void* owner) noexcept;
 
+    // 스크립트 재생성이 대상을 모으기 앞에 부를 listener를 더한다·지운다(Docs/Design/WorldStreaming
+    // 4.6절). 재생성은 World 장부 밖의 스크립트 객체를 만나면 실패한다. 편입 전 레벨처럼 World
+    // 객체를 장부 밖에 쥐는 쪽이 이 listener에서 놓는다. listener 안에서 World 구조를 바꾸지
+    // 않는다. owner는 뺄 때까지 산다. 오류: null listener InvalidArgument, 이미 있음 AlreadyExists,
+    // 없음 NotFound, listener 안 Busy, 할당 실패.
+    //
+    // 사용 예:
+    //   static bool DropPrepared(void* owner, World&) noexcept {
+    //       return static_cast<Streamer*>(owner)->DropPrepared();
+    //   }
+    //   (void)world.AddRegenerationPrepareListener(&DropPrepared, &streamer);
+    Result<void> AddRegenerationPrepareListener(RegenerationPrepareListener listener,
+                                                void* owner) noexcept;
+    Result<void> RemoveRegenerationPrepareListener(RegenerationPrepareListener listener,
+                                                   void* owner) noexcept;
+
+    // listener를 더한 순서로 부르고, 놓은 객체가 있으면 바로 회수한다. ScriptSession이 reload를
+    // 적용하기 앞에 부른다. 오류: listener 안이거나 World 객체를 빌린 동안이라 회수할 수 없으면
+    // Busy다(놓은 객체가 재생성 대상에 남는다).
+    Result<void> NotifyRegenerationPrepare() noexcept;
+
     // object가 지금 재생성 묶음에서 끝났는지다(32장 32.79절 c6b-D1): object나 그 Outer 사슬의
     // 객체를 재생성 끝내기(EndActorsForRegeneration·EndComponentsForRegeneration·
     // EndForRegeneration)가 끝냈으면 참이다. 장부 밖 handle listener가 "옮겨지지 않았는데 끝난
@@ -1572,6 +1595,26 @@ public:
     //   (void)world.AddLevelListener(&OnLevel, &registry);
     Result<void> AddLevelListener(LevelListener listener, void* owner) noexcept;
     Result<void> RemoveLevelListener(LevelListener listener, void* owner) noexcept;
+
+    // 셀 스트리밍 소스 제공자를 더한다·뺀다(UE UWorldPartitionSubsystem::
+    // RegisterStreamingSourceProvider — Docs/Design/WorldStreaming 4.2절). 스트리밍을 쓰지 않는
+    // World에서도 된다. provider는 뺄 때까지 살아 있어야 한다. 주인 객체(StreamingSourceOwner)가
+    // 있으면 그 객체가 끝난 뒤에는 부르지 않는다. hook 안에서도 된다.
+    // 오류: 이미 있으면 AlreadyExists, 뺄 것이 없으면 NotFound, 소스를 모으는 중
+    // (AppendStreamingSources 안)이면 Busy, 할당 실패 OutOfMemory.
+    //
+    // 사용 예(컴포넌트 등록 hook):
+    //   (void)GetWorld().AddStreamingSourceProvider(*this);
+    Result<void> AddStreamingSourceProvider(StreamingSourceProvider& provider) noexcept;
+    Result<void> RemoveStreamingSourceProvider(StreamingSourceProvider& provider) noexcept;
+
+    // 등록된 제공자의 지금 소스를 등록 순으로 out 끝에 더한다. 오류: 제공자의 오류(이번에 더한
+    // 것은 모두 뺀다), 모으는 중이면 Busy.
+    //
+    // 사용 예:
+    //   Array<StreamingSource> sources(allocator);
+    //   if (auto collected = world.CollectStreamingSources(sources); !collected) { ... }
+    Result<void> CollectStreamingSources(Array<StreamingSource>& out) noexcept;
 
     // 맡아 둔 유효 WorldSettings 값(중력·KillZ·시간 범위 — Docs/Design/WorldSettings 3.4.2절)이다.
     // 유효 WorldSettings가 바뀔 때(listener보다 먼저)·물리 장면 접점을 바꿀 때·Tick 시작·
@@ -3211,6 +3254,13 @@ private:
     void NotifyWorldSettingsIfChanged() noexcept;
     // 레벨 listener를 hook 범위 안에서 더한 순서로 부른다(Docs/Design/Ignis 14.6.6절).
     void NotifyLevelListeners(ObjectHandle level, LevelChange change) noexcept;
+
+    struct StreamingProviderEntry {
+        StreamingSourceProvider* provider = nullptr;
+        ObjectHandle owner;
+    };
+    // 제공자의 주인 객체가 살아 있는지다(주인이 없으면 참).
+    bool IsStreamingSourceProviderAlive(const StreamingProviderEntry& entry) noexcept;
     // World API 밖에서 파괴된 Actor를 World 파괴로 돌린다(Tick·GC 앞 복구). Level의 WorldSettings면
     // Error를 남기고 정리한 뒤 알린다.
     void DestroyBypassedActor(ObjectHandle actor) noexcept;
@@ -3353,6 +3403,14 @@ private:
         void* owner = nullptr;
     };
     Array<RegenerationListenerEntry> regenerationListeners_;
+    // 재생성 준비 listener다(더한 순서).
+    struct RegenerationPrepareEntry {
+        RegenerationPrepareListener listener = nullptr;
+        void* owner = nullptr;
+    };
+    Array<RegenerationPrepareEntry> regenerationPrepareListeners_;
+    // NotifyRegenerationPrepare가 listener를 부르는 중이다.
+    bool preparingRegeneration_ = false;
     // RemapRegeneratedHandles가 listener를 부르는 중이다(더하기·지우기 Busy).
     bool remappingHandles_ = false;
     // WorldSettings(Docs/Design/WorldSettings 2장): 만들 클래스, 주 Level, 예약한 Level과 그
@@ -3374,6 +3432,8 @@ private:
     };
     Array<LevelListenerEntry> levelListeners_;
     bool notifyingLevels_ = false;
+    Array<StreamingProviderEntry> streamingProviders_;
+    bool collectingStreamingSources_ = false;
     // 맡아 둔 유효 WorldSettings 값(3.4.2절)과 비정상 값 Warning 기억(필드마다 마지막 값의
     // bit — 같은 값이 이어지는 동안 한 번)이다.
     WorldSettingsValues settingsValues_;

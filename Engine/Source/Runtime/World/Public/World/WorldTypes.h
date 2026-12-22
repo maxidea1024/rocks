@@ -36,6 +36,10 @@ inline uint32 RemapRegenerationHandle(ObjectHandle& handle, ActorRegenerationRem
     return 1;
 }
 
+// 스크립트 재생성을 준비하는 listener다(World::AddRegenerationPrepareListener). World 장부 밖에 쥔
+// World 객체를 놓고, 놓은 것이 있으면 참을 돌려준다.
+using RegenerationPrepareListener = bool (*)(void* owner, World& world) noexcept;
+
 // 재생성 handle 옮기기의 World 장부 밖 객체 listener다(World::AddRegenerationHandleListener —
 // ScriptRuntime 31장 32.65절 c5d2-D3). owner는 등록할 때 준 값, remap·user는 옮김 표다. 자기가
 // 가진 handle마다 RemapRegenerationHandle을 부르고 바꾼 수를 돌려준다.

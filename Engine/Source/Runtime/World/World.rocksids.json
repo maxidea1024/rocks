@@ -6107,6 +6107,34 @@
     },
     {
       "kind": "type",
+      "name": "rocks::StreamingSource",
+      "id": "9aa530ccb2334a4c9cdd80d4bae0680e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StreamingSourceShape",
+      "id": "a7700b3a2cf44996bb2bce0f8e3f3a85",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StreamingSourceTargetBehavior",
+      "id": "1a69aeec16e24f40aacaed4325a54ed8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StreamingSourceTargetState",
+      "id": "f3732b5400e84eeb878af1e2e16c2830",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TeleportMode",
       "id": "afa9875902ea4aefb69807369ceafe09",
       "aliases": [],

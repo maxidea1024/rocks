@@ -909,7 +909,9 @@ void LevelLoader::Advance() noexcept {
         }
     }
 
+    const uint64 prepareStarted = BudgetNow();
     PrepareReadyRequests();
+    stats_.lastPrepareNanoseconds = BudgetNow() - prepareStarted;
     RemoveFinished();
     advancing_ = false;
 }

@@ -3,6 +3,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/PropertyPath.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptRuntime/Tests/ScriptRuntimeTestSupport.h>
 #include <ScriptWorld/ScriptSession.h>
@@ -12,6 +13,7 @@
 #include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
@@ -469,6 +471,89 @@ TEST(ScriptWorld_RegenerationRemapsWhenAllLost) {
     // 표는 listener 뒤에 비었다.
     CHECK(!world.IsEndedForRegeneration(fragile.Value()));
     REQUIRE(world.RemoveRegenerationHandleListener(&LostRemapObserve, &seen));
+}
+
+namespace {
+
+// World 장부 밖에서 준비만 한 Level이다. release면 재생성 준비 알림에서 놓는다.
+struct UnadoptedLevel {
+    static bool Release(void* owner, World&) noexcept {
+        UnadoptedLevel& self = *static_cast<UnadoptedLevel*>(owner);
+        ++self.calls;
+        if (!self.release || !self.root) {
+            return false;
+        }
+
+        self.root.Reset();
+        return true;
+    }
+
+    // Walker 하나가 든 Level을 저장했다가 편입 없이 읽는다.
+    bool Load(SystemAllocator& allocator, World& world) noexcept {
+        auto source = world.CreateLevel("Source");
+        if (!source) {
+            return false;
+        }
+
+        SpawnParams params;
+        params.level = source.Value();
+        if (!world.SpawnActor(WalkerType, params)) {
+            return false;
+        }
+
+        auto bytes = SaveObjectGraph(allocator, world.Objects(), world.Access(), source.Value());
+        if (!bytes || !world.DestroyLevel(source.Value()) || !world.Settle()) {
+            return false;
+        }
+
+        auto permit = world.BeginExternalCreation();
+        if (!permit) {
+            return false;
+        }
+
+        ObjectGraphLoadOptions options;
+        options.worldOnlyCreationKey = permit.Value().CreationKey();
+        auto loaded = LoadObjectGraph(allocator, world.Objects(), world.Objects().Types(),
+                                      world.Access(), bytes.Value().View(), options);
+        if (!loaded) {
+            return false;
+        }
+
+        root = Move(loaded.Value());
+        return true;
+    }
+
+    RootRef<Object> root;
+    bool release = false;
+    uint32 calls = 0;
+};
+
+} // namespace
+
+// 재생성은 World 장부 밖의 스크립트 객체를 옮기지 못해 reload를 거부한다. 준비 알림에서 그 객체를
+// 놓으면 적용된다(Docs/Design/WorldStreaming 4.6절).
+TEST(ScriptWorld_RegenerationReleasesPreparedObjects) {
+    for (const bool release : {false, true}) {
+        Logs logs;
+        Fixture fixture;
+        REQUIRE(fixture.prepared);
+        REQUIRE(fixture.Open());
+        World& world = *fixture.world;
+        auto walker = world.SpawnActor(WalkerType);
+        REQUIRE(walker);
+        UnadoptedLevel level;
+        level.release = release;
+        REQUIRE(level.Load(fixture.allocator, world));
+        REQUIRE(world.AddRegenerationPrepareListener(&UnadoptedLevel::Release, &level));
+        REQUIRE(fixture.RequestRebase());
+        REQUIRE(fixture.Tick());
+        CHECK(level.calls == 1);
+        const ScriptSessionReload& result = fixture.session.LastReload();
+        CHECK(result.error == (release ? ErrorCode::None : ErrorCode::Unsupported));
+        CHECK(result.report.regenerated == (release ? 1u : 0u));
+        REQUIRE(world.RemoveRegenerationPrepareListener(&UnadoptedLevel::Release, &level));
+        level.root.Reset();
+    }
 }
 
 // 처리기가 나중이라 한 객체는 묶음의 다른 객체가 모두 끝난 뒤에 끝난다(Docs/Design/ScriptRuntime/

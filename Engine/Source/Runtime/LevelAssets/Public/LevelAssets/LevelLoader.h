@@ -237,6 +237,8 @@ struct LevelLoaderStats {
     uint64 deferredFailures = 0;
     // 준비 시간 한도를 넘어 준비할 요청을 남긴 Advance의 누적 수다(SetPrepareBudget).
     uint64 budgetStops = 0;
+    // 마지막 Advance가 요청 준비(SetPrepareBudget이 제한하는 일)에 쓴 시간(ns)이다.
+    uint64 lastPrepareNanoseconds = 0;
     // 아직 끝나지 않은 요청 수(취소했지만 비동기 일이 남은 것 포함)다.
     uint32 live = 0;
 };
