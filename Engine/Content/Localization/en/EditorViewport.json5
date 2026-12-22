@@ -3,6 +3,7 @@
   "format": 1,
   "culture": "en",
   "domain": "EditorViewport",
+  "use": "tools",
   "texts": {
     "EditorViewport.Commands.Back": {
       "source": "Back"
