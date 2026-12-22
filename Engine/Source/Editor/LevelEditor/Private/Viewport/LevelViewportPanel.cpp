@@ -2,6 +2,8 @@
 
 #include "../LevelEditorLog.h"
 #include "../LevelEditorTryoutKeys.h"
+#include "../Outliner/OutlinerLevelTarget.h"
+#include "../Selection/LevelSelection.h"
 #include "LevelViewportFocus.h"
 #include "LevelViewportGizmo.h"
 #include "LevelViewportInteraction.h"
@@ -15,10 +17,12 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
+#include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportGrid.h>
@@ -203,6 +207,10 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
 
     Result<void> built = BuildCommands();
     if (built) {
+        built = BuildGenericCommands();
+    }
+
+    if (built) {
         built = TryAddChild(viewport_);
     }
 
@@ -226,6 +234,9 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     if (built && args_.tracker != nullptr) {
         built = args_.tracker->Add(*this);
         tracked_ = built.IsOk();
+        if (tracked_ && args_.keys != nullptr) {
+            args_.tracker->ReceiveKeys(*args_.keys);
+        }
     }
 
     if (!built) {
@@ -278,15 +289,21 @@ Text LevelViewportPanel::HintText() const noexcept {
 }
 
 void LevelViewportPanel::FrameSelection() noexcept {
+    if (const WorldDocument* document = session_.Document(); document != nullptr) {
+        FrameObjects(document->Selection().Elements());
+    }
+}
+
+void LevelViewportPanel::FrameObjects(Span<const ObjectHandle> objects) noexcept {
     World* world = session_.GetWorld();
-    WorldDocument* document = session_.Document();
-    if (world == nullptr || document == nullptr) {
+    if (world == nullptr) {
         return;
     }
 
-    auto box = LevelSelectionFocusBox(*world, document->Selection().Elements(), allocator_);
+    auto box = LevelSelectionFocusBox(*world, objects, allocator_);
     if (!box) {
-        Log::Warning(LogLevelEditor, "The selection bounds could not be read ({Error})",
+        Log::Warning(LogLevelEditor,
+                     "The bounds of the objects to frame could not be read ({Error})",
                      ErrorCodeName(box.Error()));
         return;
     }
@@ -298,7 +315,7 @@ void LevelViewportPanel::FrameSelection() noexcept {
 
     const Box<double>& bounds = box.Value().Value();
     if (auto framed = viewport_->FrameBox(bounds.Center(), bounds.HalfExtents()); !framed) {
-        Log::Warning(LogLevelEditor, "The viewport could not frame the selection ({Error})",
+        Log::Warning(LogLevelEditor, "The viewport could not frame the objects ({Error})",
                      ErrorCodeName(framed.Error()));
     }
 }
@@ -372,8 +389,9 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
 ui::KeyReply LevelViewportPanel::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     // viewport 요소가 먼저 받는다(비행 키). 받지 않은 키가 목록으로 간다(UE SEditorViewport
     // OnKeyDown ProcessCommandBindings — Outliner와 같은 꼴, Tryout 키는 창 목록에 양보한다).
-    if (key.input.type == input::InputEventType::KeyDown && commands_ &&
-        !YieldsToTryout(key.chord) && commands_->Process(key.chord, key.input.repeat)) {
+    if (key.input.type == input::InputEventType::KeyDown && !YieldsToTryout(key.chord) &&
+        ((commands_ && commands_->Process(key.chord, key.input.repeat)) ||
+         (genericCommands_ && genericCommands_->Process(key.chord, key.input.repeat)))) {
         return ui::KeyReply::Handled();
     }
 
@@ -492,6 +510,55 @@ void LevelViewportPanel::ConnectSelection() noexcept {
                      "The level viewport selection outline could not watch the selection ({Error})",
                      ErrorCodeName(bound.Error()));
     }
+}
+
+void LevelViewportPanel::OnFrameRequested(EditorLevelSession&,
+                                          Span<const ObjectHandle> objects) noexcept {
+    FrameObjects(objects);
+}
+
+bool LevelViewportPanel::CanDeleteSelection() const noexcept {
+    return session_.IsOpen() && (args_.tryout == nullptr || !args_.tryout->IsTryoutInProgress()) &&
+           LevelSelection::CanDelete(MakeOutlinerLevelTarget(allocator_, session_));
+}
+
+void LevelViewportPanel::DeleteSelection() noexcept {
+    const CommandResult deleted =
+        LevelSelection::Delete(MakeOutlinerLevelTarget(allocator_, session_));
+    if (!deleted.IsSuccess()) {
+        Log::Warning(LogLevelEditor,
+                     "The viewport could not delete the selection ({Status}, {Issue}, {Error})",
+                     CommandStatusName(deleted.status), CommandIssueName(deleted.issue),
+                     ErrorCodeName(deleted.error));
+    }
+}
+
+Result<void> LevelViewportPanel::BuildGenericCommands() noexcept {
+    const ui::CommandSet* generic =
+        args_.commands != nullptr ? args_.commands->FindSet(GenericCommandSetName) : nullptr;
+    if (generic == nullptr) {
+        Log::Warning(LogLevelEditor,
+                     "The level viewport has no Generic command set; Delete is unavailable");
+        return Result<void>::Success();
+    }
+
+    auto list = SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, *generic,
+                                                    args_.commands->Bindings());
+    if (!list) {
+        return Result<void>::Failure(list.Error());
+    }
+
+    LevelViewportPanel* self = this;
+    auto mapped = list.Value()->Map(
+        GenericDeleteCommand,
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->DeleteSelection(); }),
+         .canExecute = Delegate<bool()>::CreateLambda(
+             [self]() noexcept { return self->CanDeleteSelection(); })});
+    if (mapped) {
+        genericCommands_ = Move(list.Value());
+    }
+
+    return mapped;
 }
 
 Result<void> LevelViewportPanel::BuildCommands() noexcept {

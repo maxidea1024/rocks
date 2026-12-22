@@ -2,6 +2,7 @@
 
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/Commands/HistoryMenuText.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 
@@ -38,10 +39,6 @@ constexpr int32 PromptDiscardButton = 1;
 constexpr StringView TitleSeparator = " - ";
 constexpr StringView TitleDirtyMark = "*";
 
-constexpr TextLiteral UndoText = ui::CommonText::Undo;
-constexpr TextLiteral UndoTitleText = Loc("Levels.Menu.UndoTitle", "Undo {Title}");
-constexpr TextLiteral RedoText = ui::CommonText::Redo;
-constexpr TextLiteral RedoTitleText = Loc("Levels.Menu.RedoTitle", "Redo {Title}");
 // LevelAsset 종류의 표시 이름이다(33장 STD148 — UE "Level").
 constexpr TextLiteral LevelKindText = Loc("AssetKind.LevelAsset", "Level");
 // Open Level 대화상자 제목이다(UE FileHelpers "Open Level").
@@ -66,15 +63,6 @@ Text FailureText(const TextLiteral& pattern, ErrorCode error,
     return Text::Format(pattern,
                         {{"Error", Text::FromValue(ErrorCodeName(error))},
                          {"Diagnostic", Text::FromValue(AssetDiagnosticName(diagnostic.code))}});
-}
-
-// 기록부 다음 제목이 있으면 "Undo <제목>", 없으면 "Undo"다.
-Text StepText(const TextLiteral& plain, const TextLiteral& titled, StringView title) noexcept {
-    if (title.IsEmpty()) {
-        return plain;
-    }
-
-    return Text::Format(titled, {{"Title", Text::FromValue(title)}});
 }
 
 } // namespace
@@ -529,12 +517,10 @@ void ShellLevels::AddEditEntries(ui::MenuBuilder& menu) const noexcept {
     }
 
     const WorldDocument* document = session_.Document();
-    const StringView undoTitle = document != nullptr ? document->History().NextUndoTitle() : "";
-    const StringView redoTitle = document != nullptr ? document->History().NextRedoTitle() : "";
-    menu.AddEntry(StepText(UndoText, UndoTitleText, undoTitle),
+    menu.AddEntry(UndoMenuText(document),
                   CommandMenuAction(*genericCommands_, GenericUndoCommand, Text()),
                   CommandShortcut(*genericCommands_, GenericUndoCommand));
-    menu.AddEntry(StepText(RedoText, RedoTitleText, redoTitle),
+    menu.AddEntry(RedoMenuText(document),
                   CommandMenuAction(*genericCommands_, GenericRedoCommand, Text()),
                   CommandShortcut(*genericCommands_, GenericRedoCommand));
 }

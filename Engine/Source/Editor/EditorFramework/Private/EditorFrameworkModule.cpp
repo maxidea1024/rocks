@@ -56,6 +56,7 @@
 #include <EditorFramework/MessageLog/MessageLogRegistry.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
+#include <EditorFramework/Shell/LevelViewportKeys.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/StartupProject.h>
 #include <EditorFramework/Style/StrataStyle.h>
@@ -467,6 +468,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // Message Log listing 등록부다(ScriptRuntime 32.126절 d3-D2 — 패널 재료라 등록부보다 먼저
     // 만들어 나중에 부순다).
     MessageLogRegistry messageLogs(allocator);
+    // 레벨 viewport로 키를 보내는 길이다(37.17절 STD276 — 패널 재료라 등록부보다 먼저 만든다).
+    LevelViewportKeys levelKeys;
     PanelRegistry panels(allocator, *content.Value().area, MakeLabelFactory(allocator, labelShaper),
                          PanelServices{.shaper = shaper.Value(),
                                        .assets = &assets.Session(),
@@ -486,7 +489,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .sourceCode = &sourceCode,
                                        .messageLogs = &messageLogs,
                                        .scenes = &scenes,
-                                       .startupProject = &startup});
+                                       .startupProject = &startup,
+                                       .levelKeys = &levelKeys});
     // 에셋 편집기 host다(33장 STD150·MaterialEditor 5.7절 — 여는 함수가 없는 종류의 대체 여는 쪽,
     // 등록 편집기 또는 기본 공장). 에셋 편집 세션 뒤에 만들어 먼저 부순다. 창 집합에는 주 창을 만든
     // 뒤 붙고 집합보다 먼저 뗀다.

@@ -472,6 +472,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Component::label",
+      "id": "afbcd1c8428d40c4bc9c435ddc8951c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Component::tickSettings_",
       "id": "e800fd2b130e43d88e23fa0bc613af27",
       "aliases": [],
