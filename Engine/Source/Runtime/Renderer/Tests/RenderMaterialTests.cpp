@@ -833,6 +833,26 @@ TEST(RenderMaterial_EngineDefaultSubstitutes) {
     CHECK(bench.materials.Remove(Material(1)).IsOk());
 }
 
+// 기본 머티리얼은 붙잡혀 지워지지 않다가 놓으면 지워진다. 놓은 뒤 다시 정할 수 있다.
+TEST(RenderMaterial_EngineDefaultReleaseAllowsRemove) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterial fallback(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), fallback));
+    // 정하기 전의 놓기는 무동작이다.
+    bench.materials.ReleaseEngineDefault();
+    REQUIRE(bench.materials.SetEngineDefault(Material(0)));
+    CHECK(bench.materials.Remove(Material(0)).Error() == ErrorCode::Busy);
+    bench.materials.ReleaseEngineDefault();
+    CHECK(bench.materials.EngineDefault().IsNull());
+    CHECK(bench.materials.FindEngineDefault() == nullptr);
+    CHECK(bench.materials.UserCount(Material(0)) == 0);
+    REQUIRE(bench.materials.SetEngineDefault(Material(0)));
+    bench.materials.ReleaseEngineDefault();
+    CHECK(bench.materials.Remove(Material(0)).IsOk());
+    CHECK(bench.materials.LiveCount() == 0);
+}
+
 // 시험 10: 텍스처만 바꾼 갱신도 revision을 올리고(GPU 자원이 새 텍스처를 묶는다), 같은 값 갱신은
 // 올리지 않는다.
 TEST(RenderMaterial_TextureSwapBumpsRevision) {

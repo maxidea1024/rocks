@@ -235,10 +235,14 @@ public:
     }
 
     // 엔진 기본 머티리얼을 정한다(23.6절). 사용자 하나를 잡아 지워지지 않게 하고, 바꾸면 옛 것의
-    // 사용자를 놓는다. 교체만 있고 해제는 없다(렌더러 전역 — 표와 함께 사라진다, 월드를 내려도
-    // 남는다). 정하거나 바꾸면 id를 바뀐 목록에 넣는다(Skip section이 있는 행을 다시 만든다). 오류:
-    // StaleHandle(살아 있지 않은 id — 그대로), 할당 실패(그대로).
+    // 사용자를 놓는다. 렌더러 전역이라 월드를 내려도 남는다(놓기는 ReleaseEngineDefault). 정하거나
+    // 바꾸면 id를 바뀐 목록에 넣는다(Skip section이 있는 행을 다시 만든다). 오류: StaleHandle(살아
+    // 있지 않은 id — 그대로), 할당 실패(그대로).
     Result<void> SetEngineDefault(RenderMaterialId id) noexcept;
+    // 엔진 기본 머티리얼의 사용자를 놓는다(SceneChangeList::releaseEngineDefaultMaterial — 이
+    // 뒤에야 그 머티리얼을 지울 수 있다). 정하지 않았으면 무동작이다. 모든 장면이 빠진 뒤에만
+    // 부른다(대체가 필요한 section이 남으면 MissingDefault다).
+    void ReleaseEngineDefault() noexcept;
 
     RenderMaterialId EngineDefault() const noexcept {
         return engineDefault_;

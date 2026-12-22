@@ -54,9 +54,9 @@ public:
     ShellSceneConnection(Allocator& allocator, ModuleLoader& modules, TypeRegistry& types,
                          NamePool& names, ShellSceneRendering& scenes,
                          ShellOuterSubsystems& outer) noexcept;
-    // 37.13절 5 순서로 놓는다(남은 제거 프레임 보내기 → 서비스에서 떼기 → 바깥 표 → 연결 → 캐시 →
-    // AssetManager → 준비자 → loader → IO). 남은 연결 World가 있으면 수를 Error로 남긴다(편집
-    // World가 먼저 부서져야 한다).
+    // 37.13절 5 순서로 놓는다(남은 제거 프레임을 보내고 lane이 끝낼 때까지 기다리기 → 서비스에서
+    // 떼기 → 바깥 표 → 연결 → 캐시 → AssetManager → 준비자 → loader → IO). 남은 연결 World가 있으면
+    // 수를 Error로 남긴다(편집 World가 먼저 부서져야 한다).
     ~ShellSceneConnection() noexcept;
 
     ShellSceneConnection(const ShellSceneConnection&) = delete;

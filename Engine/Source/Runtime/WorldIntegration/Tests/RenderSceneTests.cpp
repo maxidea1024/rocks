@@ -258,6 +258,63 @@ TEST(WorldIntegration_RenderSceneWaitsForEngineDefault) {
     rig.connection->Commit(true);
 }
 
+// Stop: 월드가 남으면 거부하고, 없으면 기본 머티리얼까지 관리용 packet으로 빼며 lane 표지 뒤에
+// 자원을 놓는다(렌더러가 빌린 머티리얼 데이터를 연결보다 오래 쥐지 않는다 — RocksStrata 37.13절 5).
+TEST(WorldIntegration_RenderSceneStopRemovesEngineDefault) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    rig.resources.Ensure(EngineDefaultSurfaceMaterialId).state = MaterialRenderState::Ready;
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets.Size() == 1);
+    const render::RenderMaterialId engineDefault = frame.packets[0].changes.engineDefaultMaterial;
+    REQUIRE(!engineDefault.IsNull());
+    rig.connection->Commit(true);
+
+    rig.connection->Stop();
+    CHECK(rig.connection->PendingReleases() == 0 && rig.connection->LiveMaterials() == 1);
+
+    const render::RenderSceneId scene = rig.scene->SceneId();
+    rig.world.Reset();
+    rig.connection->Stop();
+    CHECK(rig.connection->PendingReleases() == 1);
+    CHECK(rig.connection->LiveMaterials() == 0);
+    const auto build = [&]() noexcept {
+        (void)rig.arena.Reset();
+        rig.connection->Update();
+        return rig.connection->BuildFrame(rig.arena, nullptr, nullptr, frame).IsOk();
+    };
+    // 거부된 packet의 제거는 다시 싣는다.
+    REQUIRE(build());
+    rig.connection->Commit(false);
+    REQUIRE(build());
+    REQUIRE(frame.removedScenes.Size() == 1);
+    CHECK(frame.removedScenes[0] == scene);
+    REQUIRE(frame.packets.Size() == 1);
+    CHECK(frame.packets[0].changes.releaseEngineDefaultMaterial);
+    REQUIRE(frame.packets[0].changes.materialRemoves.Size() == 1);
+    CHECK(frame.packets[0].changes.materialRemoves[0] == engineDefault);
+    rig.connection->Commit(true);
+    CHECK(rig.resources.Find(EngineDefaultSurfaceMaterialId)->releases == 0);
+    REQUIRE(rig.Settle());
+    rig.connection->Update();
+    CHECK(rig.connection->PendingReleases() == 0);
+    CHECK(rig.resources.Find(EngineDefaultSurfaceMaterialId)->releases == 1);
+    // 소멸이 다시 놓지 않는다.
+    rig.connection.Reset();
+    CHECK(rig.resources.Find(EngineDefaultSurfaceMaterialId)->releases == 1);
+}
+
+// 기본 머티리얼을 렌더러에 보낸 적이 없으면 Stop이 바로 놓는다(보낼 packet이 없다).
+TEST(WorldIntegration_RenderSceneStopBeforeFirstFrame) {
+    SceneRig rig;
+    REQUIRE(rig.StartConnection());
+    rig.connection->Stop();
+    CHECK(rig.connection->PendingReleases() == 0 && rig.connection->LiveMaterials() == 0);
+    CHECK(rig.resources.Find(EngineDefaultSurfaceMaterialId)->releases == 1);
+    rig.connection->Update();
+}
+
 // 카메라 칸만 채우는 view 공급 함수다(시간은 연결이 월드 시계로 미리 채운다).
 uint32 CameraOnlyView(void* user, World& world, Span<render::ViewDesc> out) noexcept {
     (void)user;

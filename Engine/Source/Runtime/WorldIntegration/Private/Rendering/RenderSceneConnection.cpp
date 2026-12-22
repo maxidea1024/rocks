@@ -38,8 +38,8 @@ RenderSceneConnection::~RenderSceneConnection() noexcept {
                    static_cast<uint64>(worlds_.Size()));
     }
 
-    // 남은 자원을 놓는다(렌더 lane은 이미 멈췄다 — 호스트 종료 순서).
-    if (started_) {
+    // 남은 자원을 놓는다(렌더 lane은 이미 멈췄거나 Stop의 제거가 끝났다 — 호스트 종료 순서).
+    if (started_ && !stopping_) {
         UnuseMaterial(EngineDefaultSurfaceMaterialId);
     }
 
@@ -71,6 +71,22 @@ Result<void> RenderSceneConnection::Start() noexcept {
 
     started_ = true;
     return Result<void>::Success();
+}
+
+void RenderSceneConnection::Stop() noexcept {
+    if (!started_ || stopping_) {
+        return;
+    }
+
+    if (!worlds_.IsEmpty()) {
+        Log::Error(LogRenderSceneConnection,
+                   "Render scene connection cannot stop while {Count} worlds are still attached",
+                   static_cast<uint64>(worlds_.Size()));
+        return;
+    }
+
+    stopping_ = true;
+    UnuseMaterial(EngineDefaultSurfaceMaterialId);
 }
 
 Result<render::RenderSceneId>
@@ -753,7 +769,8 @@ void RenderSceneConnection::Update() noexcept {
     }
 
     (void)releases_.TryResize(kept);
-    if (!started_) {
+    // Stop 뒤에는 기본 머티리얼을 놓는 중이라 준비 판정을 하지 않는다.
+    if (!started_ || stopping_) {
         return;
     }
 
@@ -1041,6 +1058,8 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         ClearAddsInFlight();
         render::RendererFramePacket& packet = packets.Value()[0];
         packet.scene = render::RenderSceneId{};
+        // Stop 뒤 packet은 기본 머티리얼 제거를 싣는다 — 렌더러가 붙잡은 것을 먼저 놓게 한다.
+        packet.changes.releaseEngineDefaultMaterial = stopping_;
         packet.changes.meshRemoves =
             Span<const render::RenderMeshId>(meshRemoveArray.Value().Data(), meshRemoves);
         packet.changes.materialRemoves = Span<const render::RenderMaterialId>(

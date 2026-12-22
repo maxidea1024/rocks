@@ -487,6 +487,10 @@ Result<void> Renderer::AddAndUpdateMaterials(const SceneChangeList& changes) noe
 }
 
 void Renderer::RemoveMaterials(const SceneChangeList& changes) noexcept {
+    if (changes.releaseEngineDefaultMaterial) {
+        materials_.ReleaseEngineDefault();
+    }
+
     for (const RenderMaterialId id : changes.materialRemoves) {
         if (auto removed = materials_.Remove(id); !removed) {
             // Busy = section이 쓰는 머티리얼(남는다), StaleHandle = 없는 id.

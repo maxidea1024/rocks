@@ -180,7 +180,7 @@ void ShellSceneRendering::Frame() noexcept {
     SendFrame();
 }
 
-void ShellSceneRendering::FlushConnection() noexcept {
+void ShellSceneRendering::StopConnection() noexcept {
     if (connection_ == nullptr) {
         return;
     }
@@ -188,7 +188,31 @@ void ShellSceneRendering::FlushConnection() noexcept {
     TakeNotices();
     DeliverPickResults();
     UpdateConnection();
+    connection_->Stop();
     SendFrame();
+    auto marker = lane_.PostMarker();
+    if (!marker) {
+        // lane이 이미 멈췄다 — 그 뒤로 렌더 작업이 없으므로 기다릴 것도 없다.
+        return;
+    }
+
+    if (auto waited = lane_.WaitMarker(marker.Value()); !waited) {
+        Log::Error(LogEditorFramework,
+                   "The render lane did not finish the scene removal ({Error}); the scene "
+                   "resources are released anyway",
+                   ErrorCodeName(waited.Error()));
+        return;
+    }
+
+    // 제거가 끝난 자원을 놓는다.
+    TakeNotices();
+    UpdateConnection();
+    if (const uint32 pending = connection_->PendingReleases(); pending != 0) {
+        Log::Error(LogEditorFramework,
+                   "{Count} scene resource(s) are still held by the renderer when the scene "
+                   "connection stops",
+                   pending);
+    }
 }
 
 void ShellSceneRendering::SendFrame() noexcept {
