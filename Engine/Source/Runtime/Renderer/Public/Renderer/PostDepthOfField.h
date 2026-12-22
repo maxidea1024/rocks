@@ -1,0 +1,189 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Math/IntVector.h>
+#include <RenderData/PostDepthOfFieldSettings.h>
+#include <RenderData/ViewDepthOfFieldSettings.h>
+#include <Renderer/RenderView.h>
+
+// 피사계 심도(DOF)의 켜는 조건, 렌즈·조리개 모델, pass 계획이다(Docs/Design/Renderer 51.5절 PP2 —
+// UE DiaphragmDOF FPhysicalCocModel·FBokehModel·AddPasses의 CPU 쪽). GPU pass는
+// Renderer/PostDepthOfFieldGpu.h다. CoC 반경은 음수가 전경(초점보다 가까움), 양수가 배경이고, 모델
+// 값은 가로 viewport UV 단위라 basis(픽셀 폭)를 곱해 픽셀로 바꾼다.
+//
+// 사용 예:
+//   if (render::DepthOfFieldEnabled(view)) {
+//       const render::DepthOfFieldCocModel coc = render::MakeDepthOfFieldCocModel(view);
+//       const render::DepthOfFieldPlan plan = render::PlanDepthOfField(view, coc);
+//       if (plan.enabled) { /* pass를 넣는다 */ }
+//   }
+namespace rocks::render {
+
+// 설정 render.depth_of_field.*와 ViewDepthOfFieldSettings의 범위다.
+inline constexpr int32 MaxDepthOfFieldQuality = 4;
+inline constexpr int32 MaxDepthOfFieldResolutionDivisor = 2;
+inline constexpr int32 MaxDepthOfFieldAccumulatorQuality = 2;
+inline constexpr int32 MaxDepthOfFieldPostfilterMethod = 2;
+inline constexpr int32 MinDepthOfFieldRingCount = 3;
+inline constexpr int32 MaxDepthOfFieldRingCount = 5;
+inline constexpr int32 MaxDepthOfFieldMipCount = 4;
+inline constexpr int32 MaxDepthOfFieldForegroundCompositing = 1;
+inline constexpr int32 MaxDepthOfFieldBackgroundCompositing = 2;
+inline constexpr float MinDepthOfFieldScatterCocRadius = 3.0f;
+inline constexpr float MaxDepthOfFieldScatterCocRadius = 16384.0f;
+inline constexpr int32 MaxDepthOfFieldRecombineQuality = 2;
+
+// CoC 타일 한 변(gather 픽셀)과 한 dilate pass의 표본 반경 상한(타일)이다.
+inline constexpr int32 DepthOfFieldTileSize = 8;
+inline constexpr int32 MaxDepthOfFieldDilateRadius = 3;
+// 닿지 않는 CoC 반경의 표지 값이다(half float로 옮길 수 있다 — UE EXTREMELY_LARGE_COC_RADIUS).
+inline constexpr float DepthOfFieldUnreachableRadius = 16384.0f;
+
+// 품질 설정과 렌즈 값의 범위 검사다(ValidateViewDesc가 부른다). 위반이면 영어 이유, 아니면
+// nullptr이다.
+ROCKS_RENDERER_API const char*
+ValidateDepthOfFieldSettings(const ViewDepthOfFieldSettings& settings,
+                             const PostDepthOfFieldSettings& lens) noexcept;
+
+// 이 view가 DOF를 그리는가다(UE DiaphragmDOF::IsEnabled — show flag, 품질 > 0, 설정 켬, 초점 거리나
+// 거리 흐림 반경 > 0). 후처리를 끈 보기·직교 view·DOF 가시화 view는 거짓이다.
+ROCKS_RENDERER_API bool DepthOfFieldEnabled(const RenderView& view) noexcept;
+
+// 렌즈의 흐림(circle of confusion) 모델이다. 길이는 cm, 반경은 가로 viewport UV다.
+struct DepthOfFieldCocModel {
+    float sensorWidth = 0.0f;
+    float sensorHeight = 0.0f;
+    // 그리는 화면의 폭 ÷ 높이 × aspectRatioScalar다.
+    float renderAspect = 1.0f;
+    // 세로 화각으로 정한 초점 거리(렌즈 focal length)다.
+    float focalLength = 0.0f;
+    float fstop = 0.0f;
+    float squeeze = 1.0f;
+    // 초점을 맞춘 거리다.
+    float focusDistance = 0.0f;
+    // 무한히 먼 배경의 CoC 반경(자르기 전)이다.
+    float infinityRadius = 0.0f;
+    // 반경 한도다(전경은 0 이하, 배경은 0 이상).
+    float minForegroundRadius = 0.0f;
+    float maxBackgroundRadius = 0.0f;
+    // 거리 흐림의 최대 반경과 1 ÷ 절반 거리(cm)다. 거리 흐림이 없으면 둘 다 0이다.
+    float depthBlurRadius = 0.0f;
+    float depthBlurExponent = 0.0f;
+    // 렌즈 통의 반경·길이다(PP2e). 반경은 조리개보다 늘 크다.
+    float barrelRadius = 0.0f;
+    float barrelLength = 0.0f;
+};
+
+// view의 투영·post.depthOfField·depthOfFieldSettings로 렌즈 모델을 만든다(UE
+// FPhysicalCocModel::Compile과 SceneView.cpp의 DepthBlur 보정). 원근 view만 뜻이 있다.
+ROCKS_RENDERER_API DepthOfFieldCocModel MakeDepthOfFieldCocModel(const RenderView& view) noexcept;
+
+// view 깊이(cm)의 CoC 반경 × basis다(UE DepthToResCocRadius).
+//   DepthOfFieldCocRadius(model, model.focusDistance, 960.0f) == 0 (거리 흐림이 없을 때)
+ROCKS_RENDERER_API float DepthOfFieldCocRadius(const DepthOfFieldCocModel& model, float depth,
+                                               float basis) noexcept;
+
+// 무한히 먼 배경과 가까운 평면(nearPlane, cm)의 CoC 반경 × basis다. 각각 0 이상, 0 이하다(렌즈
+// 안쪽에 초점을 둔 극단 설정은 부호가 뒤집힐 수 있다 — UE와 같다).
+ROCKS_RENDERER_API float DepthOfFieldMaxBackgroundRadius(const DepthOfFieldCocModel& model,
+                                                         float basis) noexcept;
+ROCKS_RENDERER_API float DepthOfFieldMinForegroundRadius(const DepthOfFieldCocModel& model,
+                                                         float nearPlane, float basis) noexcept;
+
+// 조리개 모양이다(UE EBokehShape).
+enum class DepthOfFieldBokehShape : uint8 {
+    Circle = 0,
+    StraightBlades = 1,
+    RoundedBlades = 2,
+};
+
+// 조리개(bokeh) 모델이다(UE FBokehModel). 어느 모양이든 넓이가 같은 CoC 원과 같다.
+struct DepthOfFieldBokehModel {
+    DepthOfFieldBokehShape shape = DepthOfFieldBokehShape::Circle;
+    // CoC 반경 → 외접원·내접원 반경 배율이다.
+    float radiusToCircumscribed = 1.0f;
+    float radiusToIncircle = 1.0f;
+    // 날 수(원이면 0)와 회전(라디안)이다.
+    int32 bladeCount = 0;
+    float rotation = 0.0f;
+    // RoundedBlades만: 날 원의 반경과 그 중심이 bokeh 중심에서 떨어진 거리다.
+    float bladeRadius = 0.0f;
+    float bladeCenterOffset = 0.0f;
+    float squeeze = 1.0f;
+
+    bool operator==(const DepthOfFieldBokehModel&) const noexcept = default;
+};
+
+// 조리개 모델을 만든다. fstop이 minFstop 이하면 원, minFstop이 0 이하면 곧은 날, 그 밖은 둥근
+// 날이다.
+ROCKS_RENDERER_API DepthOfFieldBokehModel
+MakeDepthOfFieldBokehModel(const PostDepthOfFieldSettings& lens, float fstop) noexcept;
+
+// setup CS의 출력 조합이다.
+enum class DepthOfFieldSetupOutput : uint8 {
+    // 전체 해상도와 half다(divisor 2 ∧ 전체 해상도 약한 흐림 ∧ 알파 없음).
+    FullAndHalf = 0,
+    // 전체 해상도만(divisor 1)이다.
+    Full = 1,
+    // half만(divisor 2)이다.
+    Half = 2,
+};
+
+// 타일 dilate pass 계획이다(UE AddCocDilatePass 반복): pass i는 표본 반경 radius[i]개를
+// multiplier[i] 타일 간격으로 본다. count가 1이면 한 pass가 모든 값을 정하고, 여럿이면 최댓값을
+// 먼저 다 넓힌 뒤 나머지를 넓힌다.
+struct DepthOfFieldDilatePlan {
+    int32 count = 0;
+    int32 radius[3] = {};
+    int32 multiplier[3] = {};
+};
+
+// maxRadius는 gather 픽셀 기준 최대 흐림 반경(> 0), ringCount는 gather 고리 수다.
+//   PlanDepthOfFieldDilate(24.0f, 5): 24 × (1 + 1/5.5) ÷ 8 → 4타일 → count 2, 반경 {3, 1}, 배율 {1,
+//   1}
+ROCKS_RENDERER_API DepthOfFieldDilatePlan PlanDepthOfFieldDilate(float maxRadius,
+                                                                 int32 ringCount) noexcept;
+
+// view 하나의 DOF pass 계획이다(51.5.4절).
+struct DepthOfFieldPlan {
+    // 거짓이면 흐림이 너무 작아 아무 pass도 만들지 않고 입력을 그대로 넘긴다.
+    bool enabled = false;
+    // 알파 view(PostSettings::propagateAlpha)다. CoC가 색과 다른 텍스처에 있다.
+    bool alpha = false;
+    int32 divisor = 2;
+    // 전체 render 사각형, gather, 입력(TAA upsampling view는 출력 해상도 기준) 크기다.
+    IntVec2 fullSize;
+    IntVec2 gatherSize;
+    IntVec2 preprocessSize;
+    // CoC를 적는 기준 폭과 gather 폭이다.
+    float encodedBasis = 0.0f;
+    float gatherBasis = 0.0f;
+    // gather 폭 기준 흐림 한도다(전경은 절댓값).
+    float maxBackgroundRadius = 0.0f;
+    float maxForegroundRadius = 0.0f;
+    float maxRadius = 0.0f;
+    int32 ringCount = 0;
+    int32 mipCount = 1;
+    int32 recombineQuality = 0;
+    bool gatherForeground = false;
+    bool gatherBackground = false;
+    bool scatterForeground = false;
+    bool scatterBackground = false;
+    DepthOfFieldSetupOutput setupOutput = DepthOfFieldSetupOutput::Half;
+    DepthOfFieldDilatePlan dilate;
+
+    // encoded CoC → gather 기준 CoC 배율이다.
+    float EncodedToGather() const noexcept {
+        return encodedBasis > 0.0f ? gatherBasis / encodedBasis : 1.0f;
+    }
+
+    // reduce 텍스처의 mip 0 크기다(밉마다 정확히 반이 되고 group이 다 쓰게 올린다).
+    ROCKS_RENDERER_API IntVec2 ReducedSize() const noexcept;
+    // 타일 수다(gather 크기 ÷ 8 올림).
+    ROCKS_RENDERER_API IntVec2 TileCount() const noexcept;
+};
+
+ROCKS_RENDERER_API DepthOfFieldPlan PlanDepthOfField(const RenderView& view,
+                                                     const DepthOfFieldCocModel& model) noexcept;
+
+} // namespace rocks::render

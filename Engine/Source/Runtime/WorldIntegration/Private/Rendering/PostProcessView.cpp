@@ -121,9 +121,12 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
     counter.Copy(s.overrideAmbientOcclusionRadius, s.ambientOcclusionRadius,
                  post.ambientOcclusionRadius);
 
-    // DOF 그리기·motion blur는 렌더러 후속(Renderer A24)이다.
-    counter.Unsupported(s.overrideDepthOfFieldFocalDistance, "DepthOfFieldFocalDistance");
-    counter.Unsupported(s.overrideDepthOfFieldSensorWidth, "DepthOfFieldSensorWidth");
+    // DOF 초점 거리(cm)·센서 폭(mm)이다(Docs/Design/Renderer 51.5.2절 PP2).
+    counter.Copy(s.overrideDepthOfFieldFocalDistance, s.depthOfFieldFocalDistance,
+                 post.depthOfField.focalDistance);
+    counter.Copy(s.overrideDepthOfFieldSensorWidth, s.depthOfFieldSensorWidth,
+                 post.depthOfField.sensorWidth);
+    // motion blur는 렌더러 후속(Renderer 51.6절 PP3)이다.
     counter.Unsupported(s.overrideMotionBlurAmount, "MotionBlurAmount");
     counter.Unsupported(s.overrideMotionBlurMax, "MotionBlurMax");
     counter.Unsupported(s.overrideMotionBlurTargetFps, "MotionBlurTargetFPS");

@@ -1104,6 +1104,26 @@ TEST(RenderView_FillsEyeAdaptationOptions) {
         [](render::ViewExposureSettings& s) noexcept { s.ignoreMaterialsDownscaleFactor = 17; }));
 }
 
+// DOF 선택(51.5.2절 PP2)은 그대로 옮기고 범위 밖 설정은 거부한다(값 규칙은
+// Renderer_PostDepthOfFieldValidation).
+TEST(RenderView_CopiesDepthOfFieldSettings) {
+    ViewDesc desc = PerspectiveView();
+    RenderView view = render::MakeRenderView(desc).Value();
+    CHECK(view.depthOfField && !view.visualizeDepthOfField);
+    CHECK(view.depthOfFieldSettings == render::ViewDepthOfFieldSettings{});
+    desc.depthOfField = false;
+    desc.visualizeDepthOfField = true;
+    desc.depthOfFieldSettings.gatherRingCount = 3;
+    desc.depthOfFieldSettings.maxBackgroundRadius = 0.05f;
+    desc.post.depthOfField.focalDistance = 300.0f;
+    view = render::MakeRenderView(desc).Value();
+    CHECK(!view.depthOfField && view.visualizeDepthOfField);
+    CHECK(view.depthOfFieldSettings == desc.depthOfFieldSettings);
+    CHECK(view.post.depthOfField.focalDistance == 300.0f);
+    desc.depthOfFieldSettings.gatherRingCount = 6;
+    CHECK(!render::MakeRenderView(desc));
+}
+
 // 시험 10b(42.5a절 RN6a): 보기 모드의 파생값이다. Lit·DetailLighting·LightingOnly·Reflections는
 // lighting·postProcessing 켬이고 post를 바꾸지 않는다. Unlit·Wireframe은 둘 다 끄고 AO·SSR·GI와
 // AA·bloom·sharpen·vignette·dither·자동 노출·물리 카메라 노출을 끈다. 모르는 값은 거부하고 View

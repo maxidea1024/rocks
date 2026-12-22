@@ -16,7 +16,7 @@
 
 | # | pass | 해상도 | 입력 | 단계 |
 |---|---|---|---|---|
-| PC1 | DOF(후속) | render | SceneColor·깊이 | 계획 26절 |
+| PC1 | DOF | render | SceneColor·깊이 | 51.5절 PP2(입력 준비까지, 연결은 PP2d) |
 | PC2 | `TranslucentAfterDof` 합성 | render | — | RS5 |
 | PC3 | temporal: `Upscaler::AddPasses`(계획 12.1절의 TAA·TAAU·FSR·DLSS·XeSS) | render → 출력 | `UpscaleInputs`: HDR 색·깊이·velocity·노출·reactive·투명 mask·jitter·reset | RS6(U1) |
 | PC4 | motion blur(후속) | 출력 | velocity | 계획 26절 |

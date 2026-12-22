@@ -1,0 +1,320 @@
+#include <Renderer/PostDepthOfField.h>
+
+#include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
+
+// DOF의 켜는 조건·렌즈 모델·조리개 모델·pass 계획이다(Docs/Design/Renderer 51.5절 PP2).
+namespace rocks::render {
+
+namespace {
+
+using platform::PlatformMath;
+
+constexpr float MillimetersToCentimeters = 0.1f;
+constexpr float KilometersToCentimeters = 100000.0f;
+constexpr float ReferenceWidth = 1920.0f;
+constexpr float MinSqueeze = 0.1f;
+constexpr float MaxSqueeze = 10.0f;
+constexpr int32 MinBladeCount = 4;
+constexpr int32 MaxBladeCount = 16;
+// gather pass를 만드는 최소 흐림 반경(gather 픽셀 — UE kMinimalAbsGatherPassCocRadius)이다.
+// 불투명도가 반경 1에서 2까지 올라가므로 이보다 작은 흐림은 보이지 않는다.
+constexpr float MinGatherRadius = 1.0f;
+// 전체 해상도 픽셀 → half 해상도 픽셀(최소 흐림 설정의 단위 변환)이다.
+constexpr float FullResolutionToHalf = 0.5f;
+
+int32 DivideRoundUp(int32 value, int32 divisor) noexcept {
+    return (value + divisor - 1) / divisor;
+}
+
+IntVec2 DivideRoundUp(IntVec2 value, int32 divisor) noexcept {
+    return IntVec2(DivideRoundUp(value.x, divisor), DivideRoundUp(value.y, divisor));
+}
+
+int32 CeilToInt(float value) noexcept {
+    return static_cast<int32>(PlatformMath::Ceil(value));
+}
+
+bool Inside(float value, float minimum, float maximum) noexcept {
+    return value >= minimum && value <= maximum;
+}
+
+bool Within(int32 value, int32 minimum, int32 maximum) noexcept {
+    return value >= minimum && value <= maximum;
+}
+
+// 거리 흐림의 절반 거리(km)와 반경(1920 폭 픽셀)에 CVar 보정을 건다(UE SceneView.cpp
+// EndFinalPostprocessSettings). width는 화면 비율 적용 전의 출력 폭이다.
+void ResolveDepthBlur(const RenderView& view, float& amount, float& radius) noexcept {
+    const PostDepthOfFieldSettings& lens = view.post.depthOfField;
+    const ViewDepthOfFieldSettings& settings = view.depthOfFieldSettings;
+    amount = settings.depthBlurAmount > 0.0f ? lens.depthBlurAmount * settings.depthBlurAmount
+                                             : -settings.depthBlurAmount;
+    const float over =
+        math::Max(static_cast<float>(view.outputSize.x) / ReferenceWidth - 1.0f, 0.0f);
+    radius = lens.depthBlurRadius *
+             (1.0f + over * (math::Max(settings.depthBlurResolutionScale, 1.0f) - 1.0f));
+    radius = settings.depthBlurScale > 0.0f ? radius * settings.depthBlurScale
+                                            : -settings.depthBlurScale;
+}
+
+} // namespace
+
+const char* ValidateDepthOfFieldSettings(const ViewDepthOfFieldSettings& settings,
+                                         const PostDepthOfFieldSettings& lens) noexcept {
+    const ViewDepthOfFieldSettings& s = settings;
+    if (!Within(s.quality, 0, MaxDepthOfFieldQuality) || !math::IsFinite(s.depthBlurAmount) ||
+        !math::IsFinite(s.depthBlurScale) || !math::IsFinite(s.depthBlurResolutionScale)) {
+        return "depth of field quality or depth blur correction is out of range";
+    }
+
+    if (!Within(s.gatherResolutionDivisor, 1, MaxDepthOfFieldResolutionDivisor) ||
+        !Within(s.gatherAccumulatorQuality, 0, MaxDepthOfFieldAccumulatorQuality) ||
+        !math::IsFinite(s.gatherDistinctionLimit) ||
+        !Within(s.gatherPostfilterMethod, 0, MaxDepthOfFieldPostfilterMethod) ||
+        !Within(s.gatherRingCount, MinDepthOfFieldRingCount, MaxDepthOfFieldRingCount) ||
+        !Within(s.gatherMaxMipCount, 1, MaxDepthOfFieldMipCount)) {
+        return "depth of field gather settings are out of range";
+    }
+
+    if (!Within(s.scatterForegroundCompositing, 0, MaxDepthOfFieldForegroundCompositing) ||
+        !Within(s.scatterBackgroundCompositing, 0, MaxDepthOfFieldBackgroundCompositing) ||
+        !Inside(s.scatterMinCocRadius, MinDepthOfFieldScatterCocRadius,
+                MaxDepthOfFieldScatterCocRadius) ||
+        !Inside(s.scatterMaxSpriteRatio, 0.0f, 1.0f) ||
+        !math::IsFinite(s.scatterNeighborCompareMaxColor)) {
+        return "depth of field scatter settings are out of range";
+    }
+
+    if (!Within(s.recombineQuality, 0, MaxDepthOfFieldRecombineQuality) ||
+        !math::IsFinite(s.recombineMinFullresBlurRadius) || !Within(s.temporalAAQuality, 0, 1) ||
+        !Inside(s.temporalAACocBilateralFilterStrength, 0.0f, 1.0f) ||
+        !math::IsFinite(s.slightOutOfFocusHistoryRejectionBoost) ||
+        !Inside(s.maxForegroundRadius, 0.0f, 1.0f) || !Inside(s.maxBackgroundRadius, 0.0f, 1.0f)) {
+        return "depth of field recombine, temporal or kernel settings are out of range";
+    }
+
+    if (!math::IsFinite(lens.focalDistance) || !math::IsFinite(lens.minFstop) ||
+        !math::IsFinite(lens.squeezeFactor) || !math::IsFinite(lens.depthBlurAmount) ||
+        !math::IsFinite(lens.depthBlurRadius) || !math::IsFinite(lens.barrelRadius) ||
+        !math::IsFinite(lens.barrelLength)) {
+        return "depth of field lens values are not finite";
+    }
+
+    if (!(lens.sensorWidth > 0.0f) || !math::IsFinite(lens.sensorWidth) ||
+        !(lens.aspectRatioScalar > 0.0f) || !math::IsFinite(lens.aspectRatioScalar)) {
+        return "depth of field sensor width or aspect ratio scalar is not positive";
+    }
+
+    return nullptr;
+}
+
+bool DepthOfFieldEnabled(const RenderView& view) noexcept {
+    const PostDepthOfFieldSettings& lens = view.post.depthOfField;
+    return view.depthOfField && !view.visualizeDepthOfField &&
+           view.depthOfFieldSettings.quality > 0 && lens.enabled &&
+           (lens.focalDistance > 0.0f || lens.depthBlurRadius > 0.0f) && view.lighting &&
+           view.postProcessing && view.projection == ViewProjection::Perspective;
+}
+
+DepthOfFieldCocModel MakeDepthOfFieldCocModel(const RenderView& view) noexcept {
+    const PostDepthOfFieldSettings& lens = view.post.depthOfField;
+    const ViewDepthOfFieldSettings& settings = view.depthOfFieldSettings;
+    DepthOfFieldCocModel model;
+    model.fstop = view.post.cameraFstop;
+    model.focusDistance = lens.focalDistance;
+    model.squeeze = math::Clamp(lens.squeezeFactor, MinSqueeze, MaxSqueeze);
+    model.renderAspect = static_cast<float>(view.outputSize.x) /
+                         static_cast<float>(math::Max(view.outputSize.y, 1)) *
+                         lens.aspectRatioScalar;
+    model.sensorWidth = lens.sensorWidth * MillimetersToCentimeters;
+    model.sensorHeight = model.sensorWidth / (model.renderAspect / model.squeeze);
+    model.focalLength = 0.5f * model.sensorHeight * static_cast<float>(view.invTanHalfFov[1]);
+    const bool hasAperture = model.fstop > 0.0f;
+    const float aperture = hasAperture ? model.focalLength / model.fstop : 0.0f;
+    model.barrelRadius = math::Max(lens.barrelRadius, aperture * 0.5f + 0.5f);
+    model.barrelLength = lens.barrelLength;
+
+    model.minForegroundRadius = -settings.maxForegroundRadius;
+    model.maxBackgroundRadius = settings.maxBackgroundRadius;
+
+    float blurAmount = 0.0f;
+    float blurRadius = 0.0f;
+    ResolveDepthBlur(view, blurAmount, blurRadius);
+    if (blurAmount > 0.0f && blurRadius > 0.0f) {
+        // 설정 반경은 half 해상도 픽셀이다(UE Circle DOF가 half에서 계산했다).
+        model.depthBlurRadius = blurRadius / ReferenceWidth * 2.0f;
+        model.depthBlurExponent = 1.0f / (blurAmount * KilometersToCentimeters);
+    }
+
+    const float lensToFocus = model.focusDistance - model.focalLength;
+    if (!hasAperture || !(model.focusDistance > 0.0f) || lensToFocus == 0.0f) {
+        model.minForegroundRadius = 0.0f;
+        return model;
+    }
+
+    // 무한 배경의 흐림 원 지름(센서 위 cm): f² ÷ (N × (d − f)).
+    const float diameter = model.focalLength * model.focalLength / (model.fstop * lensToFocus);
+    const float uncroppedVertical = diameter * 0.5f / model.sensorHeight;
+    const float desqueezedAspect = model.sensorWidth / model.sensorHeight * model.squeeze;
+    const float vertical =
+        uncroppedVertical * math::Max(model.renderAspect / desqueezedAspect, 1.0f);
+    model.infinityRadius = vertical / model.renderAspect;
+    return model;
+}
+
+float DepthOfFieldCocRadius(const DepthOfFieldCocModel& model, float depth, float basis) noexcept {
+    const float circle = (depth - model.focusDistance) / depth * model.infinityRadius;
+    const float blur =
+        (1.0f - PlatformMath::Pow(2.0f, -depth * model.depthBlurExponent)) * model.depthBlurRadius;
+    float radius = math::Max(math::Abs(circle), blur);
+    if (circle < 0.0f) {
+        radius = -radius;
+    }
+
+    return basis * math::Clamp(radius, model.minForegroundRadius, model.maxBackgroundRadius);
+}
+
+float DepthOfFieldMaxBackgroundRadius(const DepthOfFieldCocModel& model, float basis) noexcept {
+    return math::Min(math::Max(model.infinityRadius, model.depthBlurRadius),
+                     model.maxBackgroundRadius) *
+           basis;
+}
+
+float DepthOfFieldMinForegroundRadius(const DepthOfFieldCocModel& model, float nearPlane,
+                                      float basis) noexcept {
+    return DepthOfFieldCocRadius(model, nearPlane, basis);
+}
+
+DepthOfFieldBokehModel MakeDepthOfFieldBokehModel(const PostDepthOfFieldSettings& lens,
+                                                  float fstop) noexcept {
+    constexpr float Pi = math::Pi<float>;
+    DepthOfFieldBokehModel model;
+    model.squeeze = math::Clamp(lens.squeezeFactor, MinSqueeze, MaxSqueeze);
+    const float minFstop = math::Max(lens.minFstop, 0.0f);
+    if (fstop <= minFstop) {
+        return model;
+    }
+
+    // 외접원 반경 1인 정다각형의 한 날이 덮는 반각과 그 삼각형 넓이다.
+    model.bladeCount = math::Clamp(lens.bladeCount, MinBladeCount, MaxBladeCount);
+    const float count = static_cast<float>(model.bladeCount);
+    const float coverage = Pi / count;
+    const float triangle = math::Cos(coverage) * math::Sin(coverage);
+    if (minFstop == 0.0f) {
+        model.shape = DepthOfFieldBokehShape::StraightBlades;
+        model.radiusToCircumscribed = 1.0f / math::Sqrt(count * triangle / Pi);
+        model.radiusToIncircle = model.radiusToCircumscribed * math::Cos(coverage);
+        return model;
+    }
+
+    model.shape = DepthOfFieldBokehShape::RoundedBlades;
+    // 날 원의 반경(외접원 1 기준), 날에서 보이는 반각, 날 원 중심이 bokeh 중심에서 떨어진 거리다.
+    const float blade = fstop / minFstop;
+    const float visible = math::Asin(math::Sin(coverage) / blade);
+    const float offset = blade * math::Cos(visible) - math::Cos(coverage);
+    // 곧은 날 다각형 위에 둥근 날이 더하는 활꼴 넓이다.
+    const float segment =
+        blade * blade * visible - blade * blade * math::Cos(visible) * math::Sin(visible);
+    const float upscale = math::Sqrt(Pi / (count * (triangle + segment)));
+    const float pivotX = 0.5f * (blade - 1.0f);
+    const float pivotY = math::Sqrt(blade * blade - pivotX * pivotX);
+    model.rotation = math::Atan2(pivotX, pivotY);
+    model.bladeRadius = upscale * blade;
+    model.bladeCenterOffset = upscale * offset;
+    model.radiusToCircumscribed = upscale;
+    model.radiusToIncircle = upscale * (blade - offset);
+    return model;
+}
+
+DepthOfFieldDilatePlan PlanDepthOfFieldDilate(float maxRadius, int32 ringCount) noexcept {
+    // gather 커널 중심의 무작위 이동이 더하는 오차다.
+    const float error = 1.0f + 1.0f / (static_cast<float>(ringCount) + 0.5f);
+    const int32 target =
+        math::Max(CeilToInt(maxRadius * error / static_cast<float>(DepthOfFieldTileSize)), 1);
+    DepthOfFieldDilatePlan plan;
+    int32 covered = math::Min(target, MaxDepthOfFieldDilateRadius);
+    plan.radius[0] = covered;
+    plan.multiplier[0] = 1;
+    plan.count = 1;
+    for (int32 pass = 1; pass < 3 && covered < target; ++pass) {
+        // 타일을 건너뛰지 않는 가장 큰 간격이다.
+        const int32 widest = covered + 1;
+        plan.radius[pass] = math::Min(target / widest, MaxDepthOfFieldDilateRadius);
+        // 간격은 UE처럼 늘 두 번째 pass의 반경으로 나눈다.
+        const int32 ideal = DivideRoundUp(target - covered, plan.radius[1]);
+        plan.multiplier[pass] = math::Min(ideal, widest);
+        covered += plan.radius[pass] * plan.multiplier[pass];
+        ++plan.count;
+    }
+
+    return plan;
+}
+
+IntVec2 DepthOfFieldPlan::ReducedSize() const noexcept {
+    const int32 multiple = math::Max(1 << (mipCount - 1), DepthOfFieldTileSize);
+    const IntVec2 blocks = DivideRoundUp(preprocessSize, multiple);
+    return IntVec2(blocks.x * multiple, blocks.y * multiple);
+}
+
+IntVec2 DepthOfFieldPlan::TileCount() const noexcept {
+    return DivideRoundUp(gatherSize, DepthOfFieldTileSize);
+}
+
+DepthOfFieldPlan PlanDepthOfField(const RenderView& view,
+                                  const DepthOfFieldCocModel& model) noexcept {
+    const ViewDepthOfFieldSettings& settings = view.depthOfFieldSettings;
+    DepthOfFieldPlan plan;
+    plan.alpha = view.post.propagateAlpha;
+    plan.divisor = settings.gatherResolutionDivisor >= 2 ? 2 : 1;
+    plan.fullSize = view.renderSize;
+    plan.gatherSize = DivideRoundUp(view.renderSize, plan.divisor);
+    plan.preprocessSize = view.temporalAA && view.temporalUpsampling
+                              ? DivideRoundUp(view.outputSize, plan.divisor)
+                              : plan.gatherSize;
+    plan.gatherBasis = static_cast<float>(plan.gatherSize.x);
+    plan.encodedBasis = static_cast<float>(plan.preprocessSize.x);
+    plan.maxBackgroundRadius = DepthOfFieldMaxBackgroundRadius(model, plan.gatherBasis);
+    plan.maxForegroundRadius = math::Abs(DepthOfFieldMinForegroundRadius(
+        model, static_cast<float>(view.nearPlane), plan.gatherBasis));
+    plan.maxRadius = math::Max(plan.maxBackgroundRadius, plan.maxForegroundRadius);
+    plan.ringCount =
+        math::Clamp(settings.gatherRingCount, MinDepthOfFieldRingCount, MaxDepthOfFieldRingCount);
+    plan.recombineQuality =
+        math::Clamp(settings.recombineQuality, 0, MaxDepthOfFieldRecombineQuality);
+    const bool slightOutOfFocus = plan.recombineQuality > 0;
+    const float required = slightOutOfFocus
+                               ? settings.recombineMinFullresBlurRadius * FullResolutionToHalf
+                               : MinGatherRadius;
+    // 최소 흐림 설정이 0 이하여도 흐림이 전혀 없으면 pass를 만들지 않는다.
+    plan.enabled = plan.maxRadius > 0.0f && plan.maxRadius >= required;
+    if (!plan.enabled) {
+        return plan;
+    }
+
+    plan.gatherForeground = plan.maxForegroundRadius > MinGatherRadius;
+    plan.gatherBackground = plan.maxBackgroundRadius > MinGatherRadius;
+    const float minScatter =
+        math::Max(settings.scatterMinCocRadius, MinDepthOfFieldScatterCocRadius);
+    const bool scatters = settings.scatterMaxSpriteRatio > 0.0f;
+    plan.scatterForeground = scatters && settings.scatterForegroundCompositing != 0 &&
+                             plan.maxForegroundRadius > minScatter;
+    plan.scatterBackground = scatters && settings.scatterBackgroundCompositing != 0 &&
+                             plan.maxBackgroundRadius > minScatter;
+    if (plan.divisor == 1) {
+        plan.setupOutput = DepthOfFieldSetupOutput::Full;
+    } else {
+        plan.setupOutput = slightOutOfFocus && !plan.alpha ? DepthOfFieldSetupOutput::FullAndHalf
+                                                           : DepthOfFieldSetupOutput::Half;
+    }
+
+    // mip k는 커널 고리 간격이 2^k 픽셀일 때 쓴다. 낮은 품질 누적은 한 단 더 흐린 입력을 읽는다.
+    const float ringSpacing = plan.maxRadius * 0.5f / static_cast<float>(plan.ringCount);
+    const int32 levels = CeilToInt(PlatformMath::Log2(ringSpacing)) +
+                         (settings.gatherAccumulatorQuality == 0 ? 1 : 0);
+    plan.mipCount = math::Clamp(levels, 1, settings.gatherMaxMipCount);
+    plan.dilate = PlanDepthOfFieldDilate(plan.maxRadius, plan.ringCount);
+    return plan;
+}
+
+} // namespace rocks::render

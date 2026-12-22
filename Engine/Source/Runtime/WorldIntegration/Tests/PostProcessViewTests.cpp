@@ -141,7 +141,8 @@ TEST(PostProcessView_FilmBloomVignetteAoCopy) {
 }
 
 // 렌더러에 대응이 없는 override는 옮기지 않고 세며, 첫 이름은 처리 순서(색 보정 → 톤 매핑 →
-// fringe → bloom 방식 → 렌즈 → DOF·motion blur)의 첫 것이다.
+// fringe → bloom 방식 → 렌즈 → motion blur)의 첫 것이다. DOF 초점 거리·센서 폭은 옮긴다
+// (Docs/Design/Renderer 51.5.2절 PP2).
 TEST(PostProcessView_UnsupportedCounted) {
     rocks::PostProcessSettings settings;
     settings.overrideColorSaturation = true;
@@ -154,17 +155,21 @@ TEST(PostProcessView_UnsupportedCounted) {
     settings.overrideLensFlareIntensity = true;
     settings.overrideFilmGrainIntensity = true;
     settings.overrideDepthOfFieldFocalDistance = true;
+    settings.depthOfFieldFocalDistance = 250.0f;
+    settings.overrideDepthOfFieldSensorWidth = true;
+    settings.depthOfFieldSensorWidth = 36.0f;
     settings.overrideMotionBlurAmount = true;
     settings.overrideVignetteIntensity = true;
     settings.vignetteIntensity = 0.25f;
     rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
     const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
-    CHECK(result.unsupported == 7u);
-    CHECK(result.applied == 2u);
+    CHECK(result.unsupported == 6u);
+    CHECK(result.applied == 4u);
     CHECK(post_process_view_tests_file::SameText(result.firstUnsupported, "ColorSaturation"));
     // 노출 방식 Basic은 옮기고(51.4.2절 PP1b2) 지원하지 않는 값은 호스트 값을 바꾸지 않는다.
     CHECK(post.exposureMethod == rocks::render::AutoExposureMethod::Basic);
     CHECK(post.vignetteIntensity == 0.25f);
+    CHECK(post.depthOfField.focalDistance == 250.0f && post.depthOfField.sensorWidth == 36.0f);
 
     // Basic 하나만 있으면 지원 안 함이 없다(렌더러 Basic 노출 — 51.4.2절 PP1b2).
     rocks::PostProcessSettings basic;

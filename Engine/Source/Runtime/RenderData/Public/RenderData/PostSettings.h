@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <RenderData/PostCurve.h>
+#include <RenderData/PostDepthOfFieldSettings.h>
 #include <RenderData/RenderIds.h>
 
 // view 하나의 후처리 설정이다(Docs/Design/Renderer 29.2절 RS6a). 기본값은 UE 5.8
@@ -200,6 +201,8 @@ struct PostSettings {
     float cameraShutterSpeed = DefaultCameraShutterSpeed;
     float cameraIso = DefaultCameraIso;
     bool applyPhysicalCameraExposure = true;
+    // 피사계 심도(51.5절 PP2)다. 조리개는 위 cameraFstop이다. 기본은 초점 거리 0이라 그리지 않는다.
+    PostDepthOfFieldSettings depthOfField;
     // filmic 곡선(UE Film*·BlueCorrection·ExpandGamut·ToneCurveAmount)이다.
     float filmSlope = DefaultFilmSlope;
     float filmToe = DefaultFilmToe;

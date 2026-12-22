@@ -1,0 +1,75 @@
+// DOF 입력을 만드는 CS다(엔진 셰이더 타입 DepthOfFieldSetupCompute — Docs/Design/Renderer 51.5.5절 PP2a1, UE
+// DOFSetup.usf). 장면 깊이로 픽셀마다 CoC 반경을 구해 색과 함께 적는다. 출력 조합(DEPTH_OF_FIELD_SETUP_OUTPUT):
+//   0 전체 해상도 (rgb, CoC) + half (rgb, CoC)
+//   1 전체 해상도 (rgb, CoC)          2 half (rgb, CoC)
+//   3 전체 해상도 rgba + CoC(알파 view)  4 half rgba + CoC(알파 view)
+// half 출력은 thread 하나가 half 픽셀 하나를 맡아 전체 픽셀 넷을 읽는다. half CoC는 넷의 최솟값(전경 우선)이고, 최솟값이면
+// UE의 bilateral 가중이 모두 1이라 색은 단순 평균이다.
+// root 상수는 DepthOfFieldSetupRoot(C++ DepthOfFieldSetupConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldSetupParameters.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldSetupConstants.rsh"
+#include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldCommon.rsh"
+
+#define DOF_SETUP_FULL                                                                                                 \
+    (DEPTH_OF_FIELD_SETUP_OUTPUT == 0 || DEPTH_OF_FIELD_SETUP_OUTPUT == 1 || DEPTH_OF_FIELD_SETUP_OUTPUT == 3)
+#define DOF_SETUP_HALF                                                                                                 \
+    (DEPTH_OF_FIELD_SETUP_OUTPUT == 0 || DEPTH_OF_FIELD_SETUP_OUTPUT == 2 || DEPTH_OF_FIELD_SETUP_OUTPUT == 4)
+#define DOF_SETUP_ALPHA (DEPTH_OF_FIELD_SETUP_OUTPUT >= 3)
+
+// device Z의 CoC 반경(encoded 기준 픽셀)이다. 원근 투영은 1 ÷ 깊이가 device Z의 일차식이라 나눗셈 없이 구하고, 하늘(깊이
+// 무한)에서도 유한하다. 초점 면 정확히 위(circle = 0)는 거리 흐림도 0이다(UE sign).
+float DepthOfFieldSetupCoc(float deviceZ) {
+    const float4 focus = DepthOfFieldSetupRoot.setupFocus;
+    const float4 blur = DepthOfFieldSetupRoot.setupBlur;
+    const float inverseDepth = max(deviceZ * blur.z + blur.w, 1.0e-20);
+    const float circle = (1.0 - focus.w * inverseDepth) * focus.x;
+    const float distanceBlur = (1.0 - exp2(-blur.y / inverseDepth)) * blur.x;
+    return clamp(max(abs(circle), distanceBlur) * sign(circle), focus.y, focus.z);
+}
+
+[numthreads(8, 8, 1)]
+void DepthOfFieldSetupCompute(uint3 id : SV_DispatchThreadID) {
+    const int4 rect = DepthOfFieldSetupRoot.setupSceneRect;
+    const int2 thread = int2(id.xy);
+#if DOF_SETUP_HALF
+    // half 크기는 올림이라 마지막 열·행은 전체 픽셀이 하나뿐일 수 있다. 읽기는 가장자리로 자르고 전체 쓰기는 밖이면 건너뛴다.
+    if (all(thread * 2 < rect.zw)) {
+        float4 color = 0.0;
+        float4 coc = 0.0;
+        [unroll] for (uint index = 0; index < 4; ++index) {
+            const int2 pixel = thread * 2 + DepthOfFieldSquare(index);
+            const int3 scene = int3(rect.xy + min(pixel, rect.zw - 1), 0);
+            const float4 sceneColor = dofSceneColor.Load(scene);
+            const float sampleCoc = DepthOfFieldSetupCoc(dofSceneDepth.Load(scene));
+            coc[index] = sampleCoc;
+            color += sceneColor * 0.25;
+#if DOF_SETUP_FULL
+            if (all(pixel < rect.zw)) {
+                dofFullTarget[pixel] = float4(sceneColor.rgb, sampleCoc);
+            }
+#endif
+        }
+
+        const float reduced = min(min(coc.x, coc.y), min(coc.z, coc.w));
+#if DOF_SETUP_ALPHA
+        dofHalfTarget[thread] = color;
+        dofCocTarget[thread] = reduced;
+#else
+        dofHalfTarget[thread] = float4(color.rgb, reduced);
+#endif
+    }
+#else
+    if (all(thread < rect.zw)) {
+        const int3 scene = int3(rect.xy + thread, 0);
+        const float4 sceneColor = dofSceneColor.Load(scene);
+        const float coc = DepthOfFieldSetupCoc(dofSceneDepth.Load(scene));
+#if DOF_SETUP_ALPHA
+        dofFullTarget[thread] = sceneColor;
+        dofCocTarget[thread] = coc;
+#else
+        dofFullTarget[thread] = float4(sceneColor.rgb, coc);
+#endif
+    }
+#endif
+}

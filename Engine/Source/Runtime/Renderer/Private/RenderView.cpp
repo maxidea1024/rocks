@@ -5,6 +5,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/PostDepthOfField.h>
 #include <Renderer/TemporalAA.h>
 #include <Renderer/ViewResolution.h>
 #include <Shared/SubsurfaceProfileLayout.h>
@@ -179,6 +180,12 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
                "range";
     }
 
+    // DOF 품질 설정과 렌즈 값(51.5.2절 PP2)이다.
+    if (const char* reason =
+            ValidateDepthOfFieldSettings(desc.depthOfFieldSettings, desc.post.depthOfField)) {
+        return reason;
+    }
+
     if (desc.renderPath != RenderPath::ForwardPlus && desc.renderPath != RenderPath::Deferred) {
         return "unknown render path";
     }
@@ -304,6 +311,9 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
         view.post.applyPhysicalCameraExposure = false;
     }
 
+    view.depthOfField = desc.depthOfField;
+    view.visualizeDepthOfField = desc.visualizeDepthOfField;
+    view.depthOfFieldSettings = desc.depthOfFieldSettings;
     // 노출 선택(51.4.6절 PP1f1 — UE GetAutoExposureMethod·GetEyeAdaptationScalarParameters가 읽는
     // CVar·show flag·FExposureSettings·IsAutoExposureDebugMode의 !Lighting)이다. 결정된 방식을
     // post.exposureMethod에 써서 렌더러의 모든 소비자가 같은 방식을 본다.

@@ -1,5 +1,7 @@
 #include <Renderer/RendererSettings.h>
 
+#include "PostDepthOfFieldCVars.h"
+
 #include <Base/NumericLimits.h>
 #include <Config/CVar.h>
 #include <Config/CVarGroup.h>
@@ -1856,6 +1858,10 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
 
     if (auto registered = context.Register(renderer_settings_detail::GpuSceneMaxInstancesVar);
         !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterDepthOfFieldCVars(context); !registered) {
         return registered;
     }
 

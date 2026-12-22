@@ -11,6 +11,7 @@
 #include <ShaderCore/ShaderLibraryContents.h>
 #include <ShaderCore/ShaderParameterLayout.h>
 
+#include "DepthOfFieldShaderTypeDescs.h"
 #include "FsrShaderTypeDescs.h"
 
 // 렌더러 셰이더 타입 desc와 거르기다(Docs/Design/Renderer 21.3–21.5절). 원문은 Engine/Shaders 아래
@@ -2944,6 +2945,12 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &SimpleElementVertexDesc,
     &SimpleElementPixelDesc,
     &SimpleElementCompositePixelDesc,
+    // DOF(51.5절 PP2a1)다.
+    &depth_of_field::SetupComputeDesc,
+    &depth_of_field::CocFlattenComputeDesc,
+    &depth_of_field::CocDilateComputeDesc,
+    &depth_of_field::DownsampleComputeDesc,
+    &depth_of_field::ReduceComputeDesc,
     // FSR 3.1 업스케일러(50.6절 UP2b)다.
     &fsr::PrepareMotionComputeDesc,
     &fsr::PrepareInputsComputeDesc,

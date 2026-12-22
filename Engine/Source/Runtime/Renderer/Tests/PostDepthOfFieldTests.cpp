@@ -1,0 +1,328 @@
+#include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
+#include <Renderer/PostDepthOfField.h>
+#include <Renderer/RenderView.h>
+#include <TestSupport/Test.h>
+
+// DOF의 켜는 조건·렌즈 모델·조리개 모델·pass 계획 시험이다(Docs/Design/Renderer 51.5절 PP2 — UE
+// DiaphragmDOF.cpp·DiaphragmDOFUtils.cpp).
+using namespace rocks;
+
+namespace post_depth_of_field_tests_file {
+
+namespace {
+
+constexpr double SmallFov = math::Pi<double> / 6.0;
+
+bool Near(double actual, double expected, double tolerance = 1.0e-4) noexcept {
+    return math::Abs(actual - expected) <= tolerance * math::Max(1.0, math::Abs(expected));
+}
+
+// 초점 2 m, f/1, 화각 30도의 얕은 심도 view다.
+render::ViewDesc ShallowView() noexcept {
+    render::ViewDesc desc;
+    desc.id = render::ViewId{SlotHandle{0, 1}};
+    desc.horizontalFov = SmallFov;
+    desc.nearPlane = 10.0;
+    desc.renderSize = IntVec2(1920, 1080);
+    desc.bufferSize = IntVec2(1920, 1080);
+    desc.post.cameraFstop = 1.0f;
+    desc.post.depthOfField.focalDistance = 200.0f;
+    return desc;
+}
+
+render::RenderView MakeView(const render::ViewDesc& desc) noexcept {
+    return render::MakeRenderView(desc).Value();
+}
+
+render::DepthOfFieldPlan PlanOf(const render::ViewDesc& desc) noexcept {
+    const render::RenderView view = MakeView(desc);
+    return render::PlanDepthOfField(view, render::MakeDepthOfFieldCocModel(view));
+}
+
+// 조리개 모양의 넓이(외접·내접·날 원에서)다. 날 하나가 덮는 각을 잘게 나눠 더한다.
+double BokehArea(const render::DepthOfFieldBokehModel& model) noexcept {
+    constexpr int32 Steps = 4096;
+    const double half = math::Pi<double> / model.bladeCount;
+    double sum = 0.0;
+    for (int32 step = 0; step < Steps; ++step) {
+        const double angle = -half + (step + 0.5) * (2.0 * half / Steps);
+        double radius = model.radiusToIncircle / math::Cos(angle);
+        if (model.shape == render::DepthOfFieldBokehShape::RoundedBlades) {
+            const double offset = model.bladeCenterOffset;
+            const double sine = offset * math::Sin(angle);
+            radius = math::Sqrt(double{model.bladeRadius} * model.bladeRadius - sine * sine) -
+                     offset * math::Cos(angle);
+        }
+
+        sum += 0.5 * radius * radius * (2.0 * half / Steps);
+    }
+
+    return sum * model.bladeCount;
+}
+
+} // namespace
+
+// DOF는 show flag·품질·설정이 켜지고 초점 거리나 거리 흐림이 있는 원근 view만 그린다.
+TEST(Renderer_PostDepthOfFieldEnableRules) {
+    CHECK(render::DepthOfFieldEnabled(MakeView(ShallowView())));
+    CHECK(!render::DepthOfFieldEnabled(MakeView([]() noexcept {
+        render::ViewDesc desc = ShallowView();
+        desc.post = render::PostSettings{};
+        return desc;
+    }())));
+
+    render::ViewDesc blurOnly = ShallowView();
+    blurOnly.post.depthOfField.focalDistance = 0.0f;
+    CHECK(!render::DepthOfFieldEnabled(MakeView(blurOnly)));
+    blurOnly.post.depthOfField.depthBlurRadius = 4.0f;
+    CHECK(render::DepthOfFieldEnabled(MakeView(blurOnly)));
+
+    void (*const mutations[])(render::ViewDesc&) = {
+        [](render::ViewDesc& d) noexcept { d.depthOfField = false; },
+        [](render::ViewDesc& d) noexcept { d.visualizeDepthOfField = true; },
+        [](render::ViewDesc& d) noexcept { d.depthOfFieldSettings.quality = 0; },
+        [](render::ViewDesc& d) noexcept { d.post.depthOfField.enabled = false; },
+        [](render::ViewDesc& d) noexcept { d.viewMode = render::RenderViewMode::Unlit; },
+        [](render::ViewDesc& d) noexcept {
+            d.projection = render::ViewProjection::Orthographic;
+            d.orthoWidth = 1000.0;
+            d.orthoFarPlane = 5000.0;
+        }};
+    for (const auto mutate : mutations) {
+        render::ViewDesc desc = ShallowView();
+        mutate(desc);
+        auto view = render::MakeRenderView(desc);
+        REQUIRE(view.IsOk());
+        CHECK(!render::DepthOfFieldEnabled(view.Value()));
+    }
+}
+
+// CoC 모델은 얇은 렌즈 식이다: 무한 배경 반경 = f² ÷ (N × (d − f)) ÷ 2 ÷ 센서 폭(가로 UV).
+TEST(Renderer_PostDepthOfFieldCocModelFollowsThinLens) {
+    const render::RenderView view = MakeView(ShallowView());
+    const render::DepthOfFieldCocModel model = render::MakeDepthOfFieldCocModel(view);
+    const double sensorWidth = 2.4576;
+    const double focalLength = 0.5 * sensorWidth / math::Tan(SmallFov * 0.5);
+    const double infinity =
+        focalLength * focalLength / (1.0 * (200.0 - focalLength)) * 0.5 / sensorWidth;
+    CHECK(Near(model.focalLength, focalLength));
+    CHECK(Near(model.sensorHeight, sensorWidth * 1080.0 / 1920.0));
+    CHECK(Near(model.infinityRadius, infinity, 1.0e-6));
+    CHECK(model.depthBlurRadius == 0.0f && model.depthBlurExponent == 0.0f);
+
+    // 초점은 0, 가까우면 음수, 멀면 양수이고 설정 한도(폭의 0.025)로 자른다.
+    CHECK(render::DepthOfFieldCocRadius(model, 200.0f, 960.0f) == 0.0f);
+    CHECK(Near(render::DepthOfFieldCocRadius(model, 100.0f, 960.0f), -infinity * 960.0));
+    CHECK(Near(render::DepthOfFieldCocRadius(model, 400.0f, 960.0f), infinity * 480.0));
+    CHECK(Near(render::DepthOfFieldCocRadius(model, 50.0f, 960.0f), -0.025 * 960.0));
+    CHECK(Near(render::DepthOfFieldMaxBackgroundRadius(model, 960.0f), infinity * 960.0));
+    CHECK(Near(render::DepthOfFieldMinForegroundRadius(model, 10.0f, 960.0f), -0.025 * 960.0));
+
+    // 조리개가 좁아지면 f-stop에 반비례하고, 조리개 0은 초점 흐림이 없다.
+    render::ViewDesc desc = ShallowView();
+    desc.post.cameraFstop = 4.0f;
+    CHECK(Near(render::MakeDepthOfFieldCocModel(MakeView(desc)).infinityRadius, infinity * 0.25,
+               1.0e-6));
+    // 렌즈 통은 조리개보다 크다.
+    CHECK(model.barrelRadius == 5.0f);
+    desc = ShallowView();
+    desc.post.depthOfField.barrelRadius = 0.0f;
+    CHECK(Near(render::MakeDepthOfFieldCocModel(MakeView(desc)).barrelRadius,
+               focalLength * 0.5 + 0.5));
+}
+
+// 거리 흐림은 절반 거리에서 반경의 반이고, 설정이 양수면 곱하고 음수면 바꾸고 0이면 끈다.
+TEST(Renderer_PostDepthOfFieldDepthBlur) {
+    render::ViewDesc desc = ShallowView();
+    desc.post.depthOfField.focalDistance = 0.0f;
+    desc.post.depthOfField.depthBlurAmount = 1.0f;
+    desc.post.depthOfField.depthBlurRadius = 10.0f;
+    render::DepthOfFieldCocModel model = render::MakeDepthOfFieldCocModel(MakeView(desc));
+    CHECK(model.infinityRadius == 0.0f && model.minForegroundRadius == 0.0f);
+    // 1920 폭에서 half 해상도 10픽셀 = 전체 20픽셀이고, 1 km에서 그 반이다.
+    CHECK(Near(model.depthBlurRadius * 1920.0, 20.0));
+    CHECK(Near(render::DepthOfFieldCocRadius(model, 100000.0f, 1920.0f), 10.0));
+
+    desc.depthOfFieldSettings.depthBlurAmount = 2.0f;
+    desc.depthOfFieldSettings.depthBlurScale = 0.5f;
+    model = render::MakeDepthOfFieldCocModel(MakeView(desc));
+    CHECK(Near(model.depthBlurExponent * 100000.0, 0.5));
+    CHECK(Near(model.depthBlurRadius * 1920.0, 10.0));
+    desc.depthOfFieldSettings.depthBlurAmount = -4.0f;
+    desc.depthOfFieldSettings.depthBlurScale = -3.0f;
+    model = render::MakeDepthOfFieldCocModel(MakeView(desc));
+    CHECK(Near(model.depthBlurExponent * 100000.0, 0.25));
+    CHECK(Near(model.depthBlurRadius * 1920.0, 6.0));
+    desc.depthOfFieldSettings.depthBlurScale = 0.0f;
+    model = render::MakeDepthOfFieldCocModel(MakeView(desc));
+    CHECK(model.depthBlurRadius == 0.0f && model.depthBlurExponent == 0.0f);
+
+    // 해상도 배율은 1920보다 넓은 출력에만 걸린다.
+    desc.depthOfFieldSettings = render::ViewDepthOfFieldSettings{};
+    desc.depthOfFieldSettings.depthBlurResolutionScale = 2.0f;
+    model = render::MakeDepthOfFieldCocModel(MakeView(desc));
+    CHECK(Near(model.depthBlurRadius * 1920.0, 20.0));
+    desc.renderSize = IntVec2(3840, 2160);
+    desc.bufferSize = IntVec2(3840, 2160);
+    model = render::MakeDepthOfFieldCocModel(MakeView(desc));
+    CHECK(Near(model.depthBlurRadius * 1920.0, 40.0));
+}
+
+// 조리개 모양은 f-stop과 최소 f-stop이 정하고, 넓이는 늘 CoC 원과 같다.
+TEST(Renderer_PostDepthOfFieldBokehKeepsTheArea) {
+    render::PostDepthOfFieldSettings lens;
+    lens.minFstop = 1.2f;
+    CHECK(render::MakeDepthOfFieldBokehModel(lens, 1.2f) == render::DepthOfFieldBokehModel{});
+
+    lens.minFstop = 0.0f;
+    lens.bladeCount = 6;
+    render::DepthOfFieldBokehModel model = render::MakeDepthOfFieldBokehModel(lens, 2.8f);
+    CHECK(model.shape == render::DepthOfFieldBokehShape::StraightBlades);
+    CHECK(model.bladeCount == 6 && model.radiusToCircumscribed > 1.0f);
+    CHECK(model.radiusToIncircle < 1.0f && model.rotation == 0.0f);
+    CHECK(Near(BokehArea(model), math::Pi<double>));
+
+    lens.minFstop = 1.2f;
+    const int32 bladeCounts[] = {4, 5, 9, 16};
+    const float fstops[] = {1.3f, 2.8f, 16.0f};
+    for (const int32 blades : bladeCounts) {
+        for (const float fstop : fstops) {
+            lens.bladeCount = blades;
+            model = render::MakeDepthOfFieldBokehModel(lens, fstop);
+            CHECK(model.shape == render::DepthOfFieldBokehShape::RoundedBlades);
+            CHECK(model.radiusToCircumscribed >= 1.0f && model.radiusToIncircle <= 1.0f);
+            CHECK(model.rotation > 0.0f);
+            CHECK(Near(BokehArea(model), math::Pi<double>, 1.0e-3));
+        }
+    }
+
+    // 날 수는 4–16으로 자른다.
+    lens.bladeCount = 2;
+    CHECK(render::MakeDepthOfFieldBokehModel(lens, 2.8f).bladeCount == 4);
+    lens.bladeCount = 40;
+    CHECK(render::MakeDepthOfFieldBokehModel(lens, 2.8f).bladeCount == 16);
+}
+
+// dilate 계획은 UE 반복과 같다(간격은 지금까지 넓힌 반경 + 1을 넘지 않는다).
+TEST(Renderer_PostDepthOfFieldDilatePlan) {
+    struct Case {
+        float radius;
+        int32 rings;
+        render::DepthOfFieldDilatePlan expected;
+    };
+
+    const Case cases[] = {{1.0f, 5, {1, {1, 0, 0}, {1, 0, 0}}},
+                          {12.0f, 5, {1, {2, 0, 0}, {1, 0, 0}}},
+                          {24.0f, 5, {2, {3, 1, 0}, {1, 1, 0}}},
+                          {48.0f, 5, {2, {3, 2, 0}, {1, 3, 0}}},
+                          {100.0f, 3, {3, {3, 3, 1}, {1, 4, 1}}}};
+    for (const Case& entry : cases) {
+        const render::DepthOfFieldDilatePlan plan =
+            render::PlanDepthOfFieldDilate(entry.radius, entry.rings);
+        CHECK(plan.count == entry.expected.count);
+        for (int32 pass = 0; pass < 3; ++pass) {
+            CHECK(plan.radius[pass] == entry.expected.radius[pass]);
+            CHECK(plan.multiplier[pass] == entry.expected.multiplier[pass]);
+        }
+    }
+}
+
+// pass 계획의 크기·기준 폭·갈래다.
+TEST(Renderer_PostDepthOfFieldPlanSizesAndLayers) {
+    const double infinity = [] {
+        return double{render::MakeDepthOfFieldCocModel(MakeView(ShallowView())).infinityRadius};
+    }();
+    render::DepthOfFieldPlan plan = PlanOf(ShallowView());
+    REQUIRE(plan.enabled);
+    CHECK(plan.divisor == 2 && !plan.alpha);
+    CHECK(plan.fullSize == IntVec2(1920, 1080));
+    CHECK(plan.gatherSize == IntVec2(960, 540) && plan.preprocessSize == IntVec2(960, 540));
+    CHECK(plan.EncodedToGather() == 1.0f);
+    CHECK(plan.TileCount() == IntVec2(120, 68));
+    CHECK(Near(plan.maxBackgroundRadius, infinity * 960.0));
+    CHECK(Near(plan.maxForegroundRadius, 24.0));
+    CHECK(plan.gatherForeground && plan.gatherBackground);
+    CHECK(plan.scatterForeground && plan.scatterBackground);
+    CHECK(plan.setupOutput == render::DepthOfFieldSetupOutput::FullAndHalf);
+    // 고리 간격 24 ÷ 2 ÷ 5 = 2.4 → 밉 둘이고, 낮은 품질 누적은 하나 더다.
+    CHECK(plan.mipCount == 2 && plan.ringCount == 5);
+    CHECK(plan.ReducedSize() == IntVec2(960, 544));
+    CHECK(plan.dilate.count == 2);
+
+    render::ViewDesc desc = ShallowView();
+    desc.depthOfFieldSettings.gatherAccumulatorQuality = 0;
+    desc.depthOfFieldSettings.scatterMaxSpriteRatio = 0.0f;
+    desc.depthOfFieldSettings.recombineQuality = 0;
+    plan = PlanOf(desc);
+    CHECK(plan.mipCount == 3);
+    CHECK(!plan.scatterForeground && !plan.scatterBackground);
+    CHECK(plan.setupOutput == render::DepthOfFieldSetupOutput::Half);
+    desc.depthOfFieldSettings.gatherMaxMipCount = 1;
+    CHECK(PlanOf(desc).mipCount == 1);
+
+    desc = ShallowView();
+    desc.depthOfFieldSettings.gatherResolutionDivisor = 1;
+    plan = PlanOf(desc);
+    CHECK(plan.gatherSize == IntVec2(1920, 1080) && plan.gatherBasis == 1920.0f);
+    CHECK(plan.setupOutput == render::DepthOfFieldSetupOutput::Full);
+
+    // 알파 view는 전체 해상도 setup을 쓰지 않는다. 홀수 크기는 올린다.
+    desc = ShallowView();
+    desc.post.propagateAlpha = true;
+    desc.renderSize = IntVec2(1919, 1079);
+    desc.bufferSize = IntVec2(1919, 1079);
+    plan = PlanOf(desc);
+    CHECK(plan.alpha && plan.setupOutput == render::DepthOfFieldSetupOutput::Half);
+    CHECK(plan.gatherSize == IntVec2(960, 540));
+
+    // 흐림이 작으면 pass가 없다: 최소 흐림 설정(전체 해상도 픽셀)보다 작은 조리개.
+    desc = ShallowView();
+    desc.post.cameraFstop = 10000.0f;
+    CHECK(!PlanOf(desc).enabled);
+    // 약한 흐림이 없는 품질은 gather가 보이는 반경 1부터 그린다.
+    desc.post.cameraFstop = 60.0f;
+    CHECK(PlanOf(desc).enabled && !PlanOf(desc).gatherBackground);
+    desc.depthOfFieldSettings.recombineQuality = 0;
+    desc.depthOfFieldSettings.maxForegroundRadius = 0.0f;
+    CHECK(!PlanOf(desc).enabled);
+}
+
+// 설정·렌즈 값의 범위 검사다.
+TEST(Renderer_PostDepthOfFieldValidation) {
+    const render::PostDepthOfFieldSettings lens;
+    CHECK(render::ValidateDepthOfFieldSettings({}, lens) == nullptr);
+    const float infinite = NumericLimits<float>::Max() * 2.0f;
+    using Settings = render::ViewDepthOfFieldSettings;
+    void (*const badSettings[])(Settings&) = {
+        [](Settings& s) noexcept { s.quality = 5; },
+        [](Settings& s) noexcept { s.gatherResolutionDivisor = 0; },
+        [](Settings& s) noexcept { s.gatherResolutionDivisor = 3; },
+        [](Settings& s) noexcept { s.gatherRingCount = 2; },
+        [](Settings& s) noexcept { s.gatherMaxMipCount = 5; },
+        [](Settings& s) noexcept { s.scatterMinCocRadius = 2.0f; },
+        [](Settings& s) noexcept { s.scatterMaxSpriteRatio = 1.5f; },
+        [](Settings& s) noexcept { s.recombineQuality = -1; },
+        [](Settings& s) noexcept { s.temporalAAQuality = 2; },
+        [](Settings& s) noexcept { s.maxBackgroundRadius = -0.1f; }};
+    for (const auto mutate : badSettings) {
+        Settings settings;
+        mutate(settings);
+        CHECK(render::ValidateDepthOfFieldSettings(settings, lens) != nullptr);
+        render::ViewDesc desc = ShallowView();
+        desc.depthOfFieldSettings = settings;
+        CHECK(render::ValidateViewDesc(desc) != nullptr);
+    }
+
+    render::PostDepthOfFieldSettings bad = lens;
+    bad.sensorWidth = 0.0f;
+    CHECK(render::ValidateDepthOfFieldSettings({}, bad) != nullptr);
+    bad = lens;
+    bad.focalDistance = infinite;
+    CHECK(render::ValidateDepthOfFieldSettings({}, bad) != nullptr);
+    bad = lens;
+    bad.aspectRatioScalar = -1.0f;
+    CHECK(render::ValidateDepthOfFieldSettings({}, bad) != nullptr);
+}
+
+} // namespace post_depth_of_field_tests_file

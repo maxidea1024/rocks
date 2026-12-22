@@ -1,0 +1,57 @@
+// gather가 읽는 DOF 입력의 밉 하나를 만드는 CS다(엔진 셰이더 타입 DepthOfFieldReduceCompute — Docs/Design/Renderer
+// 51.5.5절 PP2a1, UE DOFReduce.usf). 퍼뮤테이션:
+//   DEPTH_OF_FIELD_REDUCE_FIRST 1: 밉 0 — 입력을 옮긴다. 출력이 밉마다 정확히 반이 되도록 8의 배수로 커서, 사각형 밖은
+//     가장자리 픽셀이다. 알파 view는 투과(배경 보임)를 불투명도로 바꾼다.
+//   DEPTH_OF_FIELD_REDUCE_FIRST 0: 밉 m — 밉 m − 1의 넷을 CoC에 맞춰 하나로 줄인다.
+//   DEPTH_OF_FIELD_ALPHA 1: 색 rgba와 CoC가 다른 텍스처다.
+// UE는 한 dispatch가 groupshared로 밉 넷까지 만들지만 식은 밉마다 같다.
+// root 상수는 DepthOfFieldReduceRoot(C++ DepthOfFieldReduceConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldReduceParameters.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldReduceConstants.rsh"
+#include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldCommon.rsh"
+
+[numthreads(8, 8, 1)]
+void DepthOfFieldReduceCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 inputSize = DepthOfFieldReduceRoot.reduceSizes.xy;
+    const int2 outputSize = DepthOfFieldReduceRoot.reduceSizes.zw;
+    const int baseMip = int(DepthOfFieldReduceRoot.reduceScale.y);
+    const int2 pixel = int2(id.xy);
+    if (all(pixel < outputSize)) {
+#if DEPTH_OF_FIELD_REDUCE_FIRST
+        const int3 at = int3(min(pixel, inputSize - 1), baseMip);
+        float4 color = dofReduceColor.Load(at);
+#if DEPTH_OF_FIELD_ALPHA
+        const float reduced = dofReduceCoc.Load(at);
+        color.a = 1.0 - color.a;
+#else
+        const float reduced = color.a;
+#endif
+#else
+        float4 colors[4];
+        float4 coc = 0.0;
+        [unroll] for (uint index = 0; index < 4; ++index) {
+            const int3 at = int3(pixel * 2 + DepthOfFieldSquare(index), baseMip);
+            colors[index] = dofReduceColor.Load(at);
+#if DEPTH_OF_FIELD_ALPHA
+            coc[index] = dofReduceCoc.Load(at);
+#else
+            coc[index] = colors[index].a;
+#endif
+        }
+
+        const float reduced = DepthOfFieldReduceCoc(coc);
+        const float4 weights = DepthOfFieldBilateralWeights(reduced, coc, DepthOfFieldReduceRoot.reduceScale.x);
+        const float4 color = (colors[0] * weights.x + colors[1] * weights.y + colors[2] * weights.z +
+                              colors[3] * weights.w) /
+                             dot(weights, float4(1.0, 1.0, 1.0, 1.0));
+#endif
+
+#if DEPTH_OF_FIELD_ALPHA
+        dofReduceColorTarget[pixel] = color;
+        dofReduceCocTarget[pixel] = reduced;
+#else
+        dofReduceColorTarget[pixel] = float4(color.rgb, reduced);
+#endif
+    }
+}

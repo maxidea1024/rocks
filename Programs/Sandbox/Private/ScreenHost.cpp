@@ -840,6 +840,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.preExposureOverride = render::PreExposureOverrideSetting();
     // 노출 설정(51.4.6절 PP1f1·PP1f2 — render.eye_adaptation.*·render.auto_exposure.*)이다.
     render::FillViewExposureSettings(out.exposureSettings);
+    render::FillViewDepthOfFieldSettings(out.depthOfFieldSettings);
     // 산란 해상도·passthrough 문턱은 설정
     // render.subsurface.half_res·subpixel_threshold다(32.8.3절).
     out.subsurfaceHalfRes = render::SubsurfaceHalfResSetting();

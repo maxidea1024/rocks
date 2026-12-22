@@ -118,6 +118,10 @@
 //   .use_precalculated_illuminance(0·1, 기본 1)·.downscale_factor(기본 2, [1, 16])·.debug(0·1, 기본
 //   0): illuminance 노출이다(51.4.6절 PP1f4 — UE r.AutoExposure.IgnoreMaterials와 그 아래 일곱).
 //   같은 FillViewExposureSettings가 준다.
+// - render.depth_of_field.*(실행 중 변경): 피사계 심도의 품질·방식 스물다섯이다(51.5.2절 PP2 — UE
+//   r.DepthOfFieldQuality·r.DepthOfField.DepthBlur.*·r.DOF.*, 이름·기본·범위는
+//   Private/PostDepthOfFieldCVars.cpp). 호스트가 FillViewDepthOfFieldSettings로
+//   ViewDesc::depthOfFieldSettings에 준다.
 // - render.eye_adaptation.visualize_debug_type(실행 중 변경, int, 기본 0 — 0·1·2 밖은 검정)·
 //   render.eye_adaptation.visualize_luminance_scale(실행 중 변경, float, 기본 1): HDR 가시화 view의
 //   방식(0 LDR, 1 histogram 백분위, 2 휘도 × 배율)이다(51.4.5절 PP1e3 — UE r.EyeAdaptation.
@@ -306,6 +310,10 @@ ROCKS_RENDERER_API double EyeAdaptationCurveLutMaxXSetting() noexcept;
 // 위 열한 값을 view 노출 설정에 담는다(호스트가 ViewDesc::exposureSettings를 채운다 — 렌더러는
 // view 만들기에서 CVar를 읽지 않는다, 51.4.6절 개정 549).
 ROCKS_RENDERER_API void FillViewExposureSettings(ViewExposureSettings& out) noexcept;
+
+// 설정 render.depth_of_field.* 값을 view DOF 설정에 담는다(51.5.2절 PP2 — 호스트가
+// ViewDesc::depthOfFieldSettings를 채운다. 등록 전이면 기본값이다).
+ROCKS_RENDERER_API void FillViewDepthOfFieldSettings(ViewDepthOfFieldSettings& out) noexcept;
 
 // 설정 render.subsurface.half_res(0·1, 기본 1 — 32.8.3절 RS9b3a)·subpixel_threshold(0 이상, 기본
 // 1) 값이다(등록 전이면 기본값). 호스트가 ViewDesc::subsurfaceHalfRes·subsurfaceSubpixelThreshold에

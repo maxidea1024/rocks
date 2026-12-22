@@ -547,6 +547,116 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
     }
 }
 
+// DOF 설정 스물다섯은 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 범위를 지킨다(51.5.2절 PP2).
+TEST(RendererSettings_DepthOfFieldDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewDepthOfFieldSettings filled;
+        filled.quality = 0;
+        filled.maxBackgroundRadius = 1.0f;
+        render::FillViewDepthOfFieldSettings(filled);
+        CHECK(filled == render::ViewDepthOfFieldSettings{});
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {
+            {"render.depth_of_field.quality", "4"},
+            {"render.depth_of_field.depth_blur.amount", "-2"},
+            {"render.depth_of_field.depth_blur.scale", "0.5"},
+            {"render.depth_of_field.depth_blur.resolution_scale", "2"},
+            {"render.depth_of_field.gather.resolution_divisor", "1"},
+            {"render.depth_of_field.gather.accumulator_quality", "2"},
+            {"render.depth_of_field.gather.distinction_limit", "3"},
+            {"render.depth_of_field.gather.bokeh", "0"},
+            {"render.depth_of_field.gather.postfilter_method", "2"},
+            {"render.depth_of_field.gather.ring_count", "3"},
+            {"render.depth_of_field.gather.max_mip_count", "2"},
+            {"render.depth_of_field.scatter.foreground_compositing", "0"},
+            {"render.depth_of_field.scatter.background_compositing", "1"},
+            {"render.depth_of_field.scatter.bokeh", "0"},
+            {"render.depth_of_field.scatter.min_coc_radius", "4"},
+            {"render.depth_of_field.scatter.max_sprite_ratio", "0.25"},
+            {"render.depth_of_field.scatter.neighbor_compare_max_color", "20"},
+            {"render.depth_of_field.recombine.bokeh", "0"},
+            {"render.depth_of_field.recombine.quality", "1"},
+            {"render.depth_of_field.recombine.min_fullres_blur_radius", "0.5"},
+            {"render.depth_of_field.temporal_aa.quality", "0"},
+            {"render.depth_of_field.temporal_aa.coc_bilateral_filter_strength", "0.75"},
+            {"render.depth_of_field.temporal_aa.slight_out_of_focus_history_rejection_boost", "1"},
+            {"render.depth_of_field.kernel.max_foreground_radius", "0.125"},
+            {"render.depth_of_field.kernel.max_background_radius", "0.0625"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewDepthOfFieldSettings expected;
+        expected.quality = 4;
+        expected.depthBlurAmount = -2.0f;
+        expected.depthBlurScale = 0.5f;
+        expected.depthBlurResolutionScale = 2.0f;
+        expected.gatherResolutionDivisor = 1;
+        expected.gatherAccumulatorQuality = 2;
+        expected.gatherDistinctionLimit = 3.0f;
+        expected.gatherBokeh = false;
+        expected.gatherPostfilterMethod = 2;
+        expected.gatherRingCount = 3;
+        expected.gatherMaxMipCount = 2;
+        expected.scatterForegroundCompositing = 0;
+        expected.scatterBackgroundCompositing = 1;
+        expected.scatterBokeh = false;
+        expected.scatterMinCocRadius = 4.0f;
+        expected.scatterMaxSpriteRatio = 0.25f;
+        expected.scatterNeighborCompareMaxColor = 20.0f;
+        expected.recombineBokeh = false;
+        expected.recombineQuality = 1;
+        expected.recombineMinFullresBlurRadius = 0.5f;
+        expected.temporalAAQuality = 0;
+        expected.temporalAACocBilateralFilterStrength = 0.75f;
+        expected.slightOutOfFocusHistoryRejectionBoost = 1.0f;
+        expected.maxForegroundRadius = 0.125f;
+        expected.maxBackgroundRadius = 0.0625f;
+        render::ViewDepthOfFieldSettings filled;
+        render::FillViewDepthOfFieldSettings(filled);
+        CHECK(filled == expected);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const rejected[][2] = {
+        {"render.depth_of_field.quality", "5"},
+        {"render.depth_of_field.gather.resolution_divisor", "0"},
+        {"render.depth_of_field.gather.resolution_divisor", "3"},
+        {"render.depth_of_field.gather.accumulator_quality", "3"},
+        {"render.depth_of_field.gather.postfilter_method", "3"},
+        {"render.depth_of_field.gather.ring_count", "2"},
+        {"render.depth_of_field.gather.ring_count", "6"},
+        {"render.depth_of_field.gather.max_mip_count", "5"},
+        {"render.depth_of_field.scatter.foreground_compositing", "2"},
+        {"render.depth_of_field.scatter.background_compositing", "3"},
+        {"render.depth_of_field.scatter.min_coc_radius", "2.5"},
+        {"render.depth_of_field.scatter.max_sprite_ratio", "1.5"},
+        {"render.depth_of_field.recombine.quality", "3"},
+        {"render.depth_of_field.temporal_aa.quality", "2"},
+        {"render.depth_of_field.temporal_aa.coc_bilateral_filter_strength", "-0.5"},
+        {"render.depth_of_field.kernel.max_foreground_radius", "1.5"},
+        {"render.depth_of_field.kernel.max_background_radius", "-0.1"}};
+    for (const auto& assignment : rejected) {
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+}
+
 // MSAA 표본 수는 기본 1이고 1·2·4만 받는다(31.2절 결정 RS8-1 — 범위 밖과 3은 거부).
 TEST(RendererSettings_MsaaCountDefaultsToOneAndAcceptsOneTwoFour) {
     {
