@@ -4,16 +4,21 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Hash/TypeHash.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
+#include <MaterialSchema/MaterialPostProcessTraits.h>
 #include <Object/AssetId.h>
 #include <WorldIntegration/Materials/MaterialProfileTable.h>
 #include <WorldIntegration/Materials/MaterialRenderInfo.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
 namespace rocks {
+
+struct ObjectAccessContext;
+class ObjectRegistry;
 
 // 머티리얼 에셋(Material·MaterialInstance — AssetId)마다 렌더 머티리얼 기술 하나를 만드는
 // 캐시다(Docs/Design/Renderer 23.7절 RS0b4b). TextureRenderCache와 같은 수명·사용자 수 규칙이다.
@@ -30,6 +35,8 @@ namespace rocks {
 // - subsurface profile 표(artifact 주인 번호 공간)와 override를 풀어 칸마다 에셋 id와 값을 복사한다
 //   (profile은 머티리얼의 Hard 참조라 lease와 함께 로드되어 있다 — Renderer 32.6.12절). 칸이
 //   null이거나 풀리지 않으면 Failed다(렌더러는 살아 있는 profile만 받는다).
+// - PostProcess 영역이면 후처리 속성과 사용자 장면 텍스처 이름 바꾸기를 사슬로 풀어 desc에 싣고
+//   (ResolveMaterialPostProcess), 섞기에 쓸 기반 값을 정보에 둔다(Renderer 51.9.7절).
 // - 참조 텍스처마다 TextureRenderCache 사용자를 잡고, 모든 텍스처가 handle을 갖거나 끝난
 //   상태(Failed·CpuPlaceholder — handle 없으면 null 참조)가 되면 Ready다.
 //
@@ -91,7 +98,8 @@ private:
     struct Storage {
         explicit Storage(Allocator& allocator) noexcept
             : parameters(allocator), textureAssets(allocator), textureErrors(allocator),
-              textures(allocator), profiles(allocator) {
+              textures(allocator), profiles(allocator), userSceneTextures(allocator),
+              baseValues(allocator) {
         }
 
         Array<material::MaterialParameterInfo> parameters;
@@ -103,6 +111,13 @@ private:
         Array<render::RenderTextureRef> textures;
         // subsurface profile 칸·override다(MaterialRenderInfo::subsurfaceProfileAssets).
         MaterialProfileTable profiles;
+        // PostProcess 영역의 속성, 이름 바꾸기, 기반 값이다(그 밖의 영역은 hasPostProcess가 거짓).
+        material::MaterialPostProcessTraits postProcess;
+        Array<render::RenderUserSceneTextureOverride> userSceneTextures;
+        Array<Vec4d> baseValues;
+        AssetId rootMaterial;
+        bool hasPostProcess = false;
+        bool isInstance = false;
         render::RenderMaterialDesc desc;
     };
 
@@ -117,6 +132,12 @@ private:
 
     void OnReady(AssetId material, uint64 serial, Result<AssetLease> lease) noexcept;
     void Resolve(AssetId material, Entry& entry) noexcept;
+    // material 객체의 후처리 칸을 storage와 desc에 채운다. table은 artifact 주인의 파라미터 표(기반
+    // 값)다. PostProcess 영역이 아니면 비운다.
+    Result<void> ResolvePostProcess(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    ObjectHandle material,
+                                    Span<const material::MaterialParameterInfo> table,
+                                    Storage& storage) noexcept;
     bool TexturesSettled(Entry& entry) noexcept;
     void Fail(AssetId material, Entry& entry, ErrorCode error) noexcept;
     void ReleaseTextures(Entry& entry) noexcept;

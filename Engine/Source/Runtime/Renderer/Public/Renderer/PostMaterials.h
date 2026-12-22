@@ -38,6 +38,10 @@ struct PostMaterialItem {
     int32 priority = 0;
     // view 목록의 번호다(priority가 같으면 이 순서).
     uint32 order = 0;
+    // 이 view만의 상수(RenderViewResult::postMaterialConstants의 자리와 float 수)다. 수가 0이면
+    // 머티리얼 자신의 상수를 쓴다(51.9.7절 PP6d).
+    uint32 constantOffset = 0;
+    uint32 constantCount = 0;
 };
 
 // (자리, priority, 목록 번호) 순으로 정렬한다.

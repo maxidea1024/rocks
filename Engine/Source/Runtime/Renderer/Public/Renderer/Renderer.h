@@ -321,7 +321,7 @@ struct RenderViewResult {
           hitProxyBatches(allocator), selectionBatches(allocator), lights(allocator),
           lightGrid(allocator), translucencyLights(allocator), simpleElements(allocator),
           hitProxyElements(allocator), visibleTerrain(allocator), terrainLods(allocator),
-          terrainDraws(allocator), postMaterials(allocator) {
+          terrainDraws(allocator), postMaterials(allocator), postMaterialConstants(allocator) {
     }
 
     RenderView view;
@@ -469,6 +469,8 @@ struct RenderViewResult {
     // 그릴 후처리 머티리얼(51.9.6절 PP6c — SortPostMaterials 순)이다. 후처리를 끈 view, gamma만
     // 하는 view, capture view는 비었다.
     Array<PostMaterialItem> postMaterials;
+    // 값을 바꾼 후처리 머티리얼의 상수다(PostMaterialItem::constantOffset — 51.9.7절 PP6d).
+    Array<float> postMaterialConstants;
 };
 
 // 렌더러에 적용하지 못한 packet(lane이 열리지 않음·장면 기록 전 실패 — ApplyFrame을 부르지 않은

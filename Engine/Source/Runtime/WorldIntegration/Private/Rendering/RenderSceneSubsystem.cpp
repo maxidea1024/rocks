@@ -471,10 +471,11 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     return Result<void>::Success();
 }
 
-void RenderSceneSubsystem::ApplyPostProcessAssets(Span<const PostProcessLayer> layers,
-                                                  render::PostSettings& post) noexcept {
+void RenderSceneSubsystem::ApplyPostProcessAssets(
+    Span<const PostProcessLayer> layers, render::PostSettings& post,
+    Span<const render::ViewPostMaterial>* materials) noexcept {
     if (connection_ != nullptr && world_ != nullptr) {
-        postProcessAssets_.Apply(*world_, *connection_, layers, post);
+        postProcessAssets_.Apply(*world_, *connection_, layers, post, materials);
     }
 }
 

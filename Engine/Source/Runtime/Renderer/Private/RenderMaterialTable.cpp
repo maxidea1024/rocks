@@ -574,6 +574,104 @@ void RenderMaterialTable::SetVerdict(uint32 row, RenderMaterialVerdict verdict,
     material.reason = reason;
 }
 
+material::MaterialTextureExtent
+RenderMaterialTable::TextureExtentOf(const RenderMaterial& material,
+                                     const material::MaterialArtifact& artifact,
+                                     usize slot) const noexcept {
+    const uint32 reference =
+        material::MaterialTextureReference(artifact, material.parameters, slot);
+    // SVT slot의 크기는 SVT 가상 해상도다.
+    if (artifact.textures[slot].kind == material::MaterialTextureKind::SparseVolumeTexture) {
+        const RenderSparseVolumeTexture* svt =
+            sparseVolumeTextureTable_ != nullptr &&
+                    reference < material.sparseVolumeTextures.Size() &&
+                    !material.sparseVolumeTextures[reference].IsNull()
+                ? sparseVolumeTextureTable_->Find(material.sparseVolumeTextures[reference])
+                : nullptr;
+        return svt != nullptr
+                   ? material::MaterialTextureExtent{static_cast<uint32>(svt->volumeResolution.x),
+                                                     static_cast<uint32>(svt->volumeResolution.y),
+                                                     static_cast<uint32>(svt->volumeResolution.z)}
+                   : material::MaterialTextureExtent{};
+    }
+
+    if (reference == material::NoMaterialReference || reference >= material.textures.Size() ||
+        material.textures[reference].IsNull() || context_.textureExtent == nullptr) {
+        return material::MaterialTextureExtent{};
+    }
+
+    return context_.textureExtent(context_.user, material.textures[reference]);
+}
+
+Result<uint32> RenderMaterialTable::FillProfileRows(const RenderMaterial& material) noexcept {
+    // profile 행이다(32.6.5절 — UE Material.cpp:473–505, MaterialInstance.cpp:301–337): override가
+    // 있으면 모든 칸과 기본이 override 행, 아니면 칸마다 그 profile 행이고 기본은 기본 행(쿠킹이
+    // null 기본을 첫 profile 칸으로 이미 바꿨다 — 기본 표지는 profile이 없는 머티리얼뿐이다).
+    // ProfilesLive가 Add·Update에서 보았고 사용자 수가 제거를 막으므로 모두 살아 있다.
+    const bool overridden = !material.subsurfaceProfileOverride.IsNull();
+    const uint32 overrideRow =
+        overridden ? profiles_->RowOf(material.subsurfaceProfileOverride) : 0;
+    if (auto sized = profileRows_.TryResize(material.subsurfaceProfiles.Size()); !sized) {
+        return Result<uint32>::Failure(sized.Error());
+    }
+
+    for (usize index = 0; index < material.subsurfaceProfiles.Size(); ++index) {
+        profileRows_[index] =
+            overridden ? overrideRow : profiles_->RowOf(material.subsurfaceProfiles[index]);
+    }
+
+    return Result<uint32>::Success(overridden ? overrideRow : DefaultSubsurfaceProfileRow);
+}
+
+Result<void> RenderMaterialTable::EvaluateConstants(RenderMaterialId id, Span<const Vec4d> values,
+                                                    Array<float>& out) noexcept {
+    const RenderMaterial* material = Find(id);
+    if (material == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (material->artifact == nullptr || material->verdict != RenderMaterialVerdict::Draw ||
+        values.Size() != material->parameters.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const material::MaterialArtifact& artifact = *material->artifact;
+    if (auto sized = extents_.TryResize(artifact.textures.Size()); !sized) {
+        return sized;
+    }
+
+    for (usize slot = 0; slot < artifact.textures.Size(); ++slot) {
+        extents_[slot] = TextureExtentOf(*material, artifact, slot);
+    }
+
+    const Result<uint32> defaultRow = FillProfileRows(*material);
+    if (!defaultRow) {
+        return Result<void>::Failure(defaultRow.Error());
+    }
+
+    if (auto prepared = workspace_.Prepare(artifact.program.Size()); !prepared) {
+        return prepared;
+    }
+
+    const usize offset = out.Size();
+    const usize count = static_cast<usize>(artifact.floatVectors) * 4;
+    if (auto sized = out.TryResize(offset + count); !sized) {
+        return sized;
+    }
+
+    if (auto evaluated = material::EvaluateMaterialConstants(
+            artifact,
+            {material->parameters, extents_.View(), profileRows_.View(), defaultRow.Value(),
+             values},
+            workspace_, Span<float>(out.Data() + offset, count));
+        !evaluated) {
+        (void)out.TryResize(offset);
+        return evaluated;
+    }
+
+    return Result<void>::Success();
+}
+
 void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
     RenderMaterial& material = materials_[row];
     const RenderMaterialVerdict oldVerdict = material.verdict;
@@ -668,28 +766,14 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
     }
 
     for (usize slot = 0; slot < artifact.textures.Size(); ++slot) {
-        extents_[slot] = material::MaterialTextureExtent{};
-        const uint32 reference =
-            material::MaterialTextureReference(artifact, material.parameters, slot);
+        extents_[slot] = TextureExtentOf(material, artifact, slot);
         // SVT slot은 상태에 들지 않는다(아직 GPU 자원이 없으면 0 표본 — UE와 같다, 48.10절 4).
-        // 크기는 SVT 가상 해상도다.
         if (artifact.textures[slot].kind == material::MaterialTextureKind::SparseVolumeTexture) {
-            const RenderSparseVolumeTexture* svt =
-                sparseVolumeTextureTable_ != nullptr &&
-                        reference < material.sparseVolumeTextures.Size() &&
-                        !material.sparseVolumeTextures[reference].IsNull()
-                    ? sparseVolumeTextureTable_->Find(material.sparseVolumeTextures[reference])
-                    : nullptr;
-            if (svt != nullptr) {
-                extents_[slot] =
-                    material::MaterialTextureExtent{static_cast<uint32>(svt->volumeResolution.x),
-                                                    static_cast<uint32>(svt->volumeResolution.y),
-                                                    static_cast<uint32>(svt->volumeResolution.z)};
-            }
-
             continue;
         }
 
+        const uint32 reference =
+            material::MaterialTextureReference(artifact, material.parameters, slot);
         if (reference == material::NoMaterialReference || reference >= material.textures.Size() ||
             material.textures[reference].IsNull()) {
             continue;
@@ -702,9 +786,6 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
         failed =
             failed || state == RenderResourceState::Failed || state == RenderResourceState::Retired;
         pending = pending || state == RenderResourceState::Pending;
-        if (context_.textureExtent != nullptr) {
-            extents_[slot] = context_.textureExtent(context_.user, texture);
-        }
     }
 
     if (failed) {
@@ -712,29 +793,18 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
         return;
     }
 
-    // profile 행이다(32.6.5절 — UE Material.cpp:473–505, MaterialInstance.cpp:301–337): override가
-    // 있으면 모든 칸과 기본이 override 행, 아니면 칸마다 그 profile 행이고 기본은 기본 행(쿠킹이
-    // null 기본을 첫 profile 칸으로 이미 바꿨다 — 기본 표지는 profile이 없는 머티리얼뿐이다).
-    // ProfilesLive가 Add·Update에서 보았고 사용자 수가 제거를 막으므로 모두 살아 있다.
-    const bool overridden = !material.subsurfaceProfileOverride.IsNull();
-    const uint32 overrideRow =
-        overridden ? profiles_->RowOf(material.subsurfaceProfileOverride) : 0;
-    if (!profileRows_.TryResize(material.subsurfaceProfiles.Size())) {
+    const Result<uint32> defaultRow = FillProfileRows(material);
+    if (!defaultRow) {
         fail("subsurface profile row table could not grow");
         return;
     }
 
-    for (usize index = 0; index < material.subsurfaceProfiles.Size(); ++index) {
-        profileRows_[index] =
-            overridden ? overrideRow : profiles_->RowOf(material.subsurfaceProfiles[index]);
-    }
-
-    const uint32 defaultRow = overridden ? overrideRow : DefaultSubsurfaceProfileRow;
     // 상수는 렌더 lane에서 평가한다(결정적 — 결정 RB1).
     if (!material.constants.TryResize(static_cast<usize>(artifact.floatVectors) * 4) ||
         !workspace_.Prepare(artifact.program.Size()) ||
         !material::EvaluateMaterialConstants(
-            artifact, {material.parameters, extents_.View(), profileRows_.View(), defaultRow},
+            artifact,
+            {material.parameters, extents_.View(), profileRows_.View(), defaultRow.Value()},
             workspace_, material.constants.View())) {
         material.constants.Clear();
         fail("material constants could not be evaluated");

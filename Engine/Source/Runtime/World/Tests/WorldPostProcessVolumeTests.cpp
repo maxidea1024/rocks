@@ -755,6 +755,7 @@ TEST(PostProcessVolume_LayersAreOrderedAndWeighted) {
 TEST(PostProcessVolume_AssetsCopyAndValidate) {
     constexpr AssetId Lut{Guid{0x5050415353455453ull, 1}};
     constexpr AssetId Cube{Guid{0x5050415353455453ull, 2}};
+    constexpr AssetId Rain{Guid{0x5050415353455453ull, 3}};
     VolumeFixture fixture;
     REQUIRE(fixture.registered);
     World& world = *fixture.world;
@@ -767,6 +768,10 @@ TEST(PostProcessVolume_AssetsCopyAndValidate) {
     REQUIRE(assets.ambientCubemap.TryAssign(Cube, StringView()));
     assets.overrideAmbientCubemapIntensity = true;
     assets.ambientCubemapIntensity = 2.0f;
+    WeightedBlendable blendable(fixture.allocator);
+    blendable.weight = 0.25f;
+    REQUIRE(blendable.material.TryAssign(Rain, StringView()));
+    REQUIRE(assets.weightedBlendables.TryPushBack(Move(blendable)));
     CHECK(assets.IsValid());
 
     PostProcessAssets copy(fixture.allocator);
@@ -787,6 +792,12 @@ TEST(PostProcessVolume_AssetsCopyAndValidate) {
         CHECK(!post.SetAssets(copy));
         copy.ambientCubemapIntensity = 1.0f;
         copy.ambientCubemapTint.g = nanf("");
+        CHECK(!post.SetAssets(copy));
+        copy.ambientCubemapTint.g = 1.0f;
+        CHECK(post.SetAssets(copy));
+        CHECK(post.SetAssets(assets));
+        copy.weightedBlendables[0].weight = 1.5f;
+        CHECK(copy != assets);
         CHECK(!post.SetAssets(copy));
         // 실패하면 앞의 값이 남는다.
         CHECK(post.Assets() == assets);

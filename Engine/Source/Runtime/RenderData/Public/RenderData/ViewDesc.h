@@ -2,10 +2,12 @@
 
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
 #include <RenderData/PostSettings.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/ViewBloomSettings.h>
@@ -124,6 +126,20 @@ struct ViewExposureSettings {
     bool ignoreMaterialsPrecalculated = true;
     int32 ignoreMaterialsDownscaleFactor = 2;
     bool ignoreMaterialsDebug = false;
+};
+
+// view에 거는 후처리 머티리얼 하나다(Renderer 51.9.6·51.9.7절). material은 같은 packet까지 추가된
+// PostProcess 영역 머티리얼이다.
+//
+// parameterValues가 비면 머티리얼 자신의 값으로 그린다. 있으면 이 view에서만 그 숫자 값으로
+// 그린다(섞은 인스턴스 값) — 머티리얼의 parameters 표(RenderMaterialDesc)와 같은 순서·길이다.
+// 텍스처는 늘 머티리얼의 것이다.
+//
+// 사용 예(볼륨 없이 게임 코드가 거는 머티리얼):
+//   view.postMaterials = Span<const ViewPostMaterial>(entries, entryCount);   // {id, {}}
+struct ViewPostMaterial {
+    RenderMaterialId material;
+    Span<const Vec4d> parameterValues;
 };
 
 struct ViewDesc {
@@ -278,10 +294,10 @@ struct ViewDesc {
     // 51.9.5절 PP6b)다.
     ViewCustomDepthSettings customDepthSettings;
     // 후처리 머티리얼(Renderer 51.9.6절 PP6c — UE FSceneView::FinalPostProcessSettings의
-    // blendable)이다. 같은 packet까지 추가된 PostProcess 영역 머티리얼이고, 한 자리 안에서는
-    // priority 오름차순(같으면 이 순서)으로 그린다. 그릴 수 없는 것은 한 번 알리고 뺀다. packet
-    // arena다.
-    Span<const RenderMaterialId> postMaterials;
+    // blendable)이다. 한 자리 안에서는 priority 오름차순(같으면 이 순서)으로 그린다. 그릴 수 없는
+    // 것은 한 번 알리고 뺀다. packet arena다(RenderSceneConnection::BuildFrame은 view를 채우는
+    // 쪽이 준 목록을 arena에 복사한다).
+    Span<const ViewPostMaterial> postMaterials;
     // 후처리 머티리얼 설정(CVar 값 — 호스트가 render::FillViewPostMaterialSettings로 채운다)이다.
     ViewPostMaterialSettings postMaterialSettings;
     // 렌즈·필름 효과(UE show flag Vignette·SceneColorFringe·Grain·LensFlares·LensDistortion —

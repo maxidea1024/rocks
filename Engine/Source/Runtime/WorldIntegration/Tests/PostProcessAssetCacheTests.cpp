@@ -1,3 +1,4 @@
+#include "PostProcessMaterialTestSupport.h"
 #include "RenderSceneTestSupport.h"
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
 
@@ -34,6 +35,9 @@ constexpr AssetId LutA{Guid{0x5050415353455400ull, 1}};
 constexpr AssetId LutB{Guid{0x5050415353455400ull, 2}};
 constexpr AssetId Dirt{Guid{0x5050415353455400ull, 3}};
 constexpr AssetId Cube{Guid{0x5050415353455400ull, 4}};
+constexpr AssetId Rain{Guid{0x5050415353455400ull, 5}};
+constexpr AssetId Storm{Guid{0x5050415353455400ull, 6}};
+constexpr AssetId RainRoot{Guid{0x5050415353455400ull, 7}};
 
 bool Same(float value, float expected) noexcept {
     const float difference = value - expected;
@@ -127,6 +131,28 @@ struct PostRig {
         return post;
     }
 
+    // 지금 걸리는 후처리 머티리얼을 host 목록 뒤에 싣는다.
+    Span<const render::ViewPostMaterial>
+    Materials(Span<const render::ViewPostMaterial> host = {}) noexcept {
+        Span<const render::ViewPostMaterial> materials = host;
+        render::PostSettings post;
+        WorldPostProcessRequest request;
+        request.postMaterials = &materials;
+        auto applied = ApplyWorldPostProcess(*scene.world, scene.allocator, request, post);
+        CHECK(applied);
+        return materials;
+    }
+
+    // 볼륨에 가중 머티리얼을 더한다.
+    bool AddBlendable(ObjectHandle volume, AssetId asset, float weight) noexcept {
+        return EditAssets(volume, [&](PostProcessAssets& assets) noexcept {
+            WeightedBlendable blendable(scene.allocator);
+            blendable.weight = weight;
+            CHECK(blendable.material.TryAssign(asset, StringView()));
+            CHECK(assets.weightedBlendables.TryPushBack(Move(blendable)));
+        });
+    }
+
     bool Is(render::RenderTextureRef texture, AssetId asset) noexcept {
         return !texture.IsNull() &&
                texture == render::RenderTextureRef{scene.resources.TextureSlot(asset)};
@@ -216,6 +242,81 @@ TEST(PostProcessAssets_TexturesAreHeldWhileWanted) {
     REQUIRE(rig.Frame());
     CHECK(rig.Users(Dirt) == 0);
     CHECK(rig.Users(LutB) == 0);
+}
+
+// 볼륨의 후처리 머티리얼(51.9.7절 PP6d): 가중치가 0이어도 잡고, 읽는 중인 것은 뺀다. 층 순서로
+// 섞이고 호스트가 먼저 건 것은 앞에 남는다. 배열에서 빠지면 놓는다.
+TEST(PostProcessAssets_MaterialsBlendInLayerOrder) {
+    PostRig rig;
+    test::post_process_material_support::PostMaterialFixture rain(rig.scene.allocator, RainRoot,
+                                                                  true);
+    rain.Add(1, material::MaterialParameterType::Scalar, 0.0, 8.0);
+    test::post_process_material_support::PostMaterialFixture storm(rig.scene.allocator, RainRoot,
+                                                                   true);
+    storm.Add(1, material::MaterialParameterType::Scalar, 0.0, 16.0);
+    REQUIRE(rain.ready && storm.ready);
+    REQUIRE(rig.scene.Begin());
+    const ObjectHandle low = rig.AddVolume(0.0f, 0.5f);
+    const ObjectHandle high = rig.AddVolume(1.0f);
+    REQUIRE(!low.IsNull() && !high.IsNull());
+    REQUIRE(rig.AddBlendable(low, Rain, 0.5f));
+    REQUIRE(rig.AddBlendable(high, Storm, 0.0f));
+    FakeResources::Entry& rainEntry = rig.scene.resources.Ensure(Rain);
+    FakeResources::Entry& stormEntry = rig.scene.resources.Ensure(Storm);
+    rainEntry.materialInfo = &rain.Info();
+    stormEntry.materialInfo = &storm.Info();
+    REQUIRE(rig.Frame());
+    CHECK(rig.Users(Rain) == 1 && rig.Users(Storm) == 1);
+    CHECK(rig.Materials().IsEmpty());
+
+    rainEntry.state = MaterialRenderState::Ready;
+    stormEntry.state = MaterialRenderState::Ready;
+    REQUIRE(rig.Frame());
+    const render::ViewPostMaterial host[] = {{render::RenderMaterialId{SlotHandle{99, 1}}, {}}};
+    Span<const render::ViewPostMaterial> list = rig.Materials(host);
+    REQUIRE(list.Size() == 2);
+    CHECK(list[0].material == host[0].material);
+    // 0.5(항목) × 0.5(볼륨)만큼 0에서 8로 간다.
+    REQUIRE(list[1].parameterValues.Size() == 1);
+    CHECK(list[1].parameterValues[0].x == 2.0);
+    const render::RenderMaterialId rainId = list[1].material;
+
+    REQUIRE(rig.EditAssets(high, [](PostProcessAssets& assets) noexcept {
+        assets.weightedBlendables[0].weight = 0.5f;
+    }));
+    // 값만 바꾼 것은 같은 프레임에 보인다.
+    list = rig.Materials();
+    REQUIRE(list.Size() == 1);
+    CHECK(list[0].material == rainId && list[0].parameterValues[0].x == 9.0);
+
+    REQUIRE(rig.EditAssets(
+        low, [](PostProcessAssets& assets) noexcept { assets.weightedBlendables.Clear(); }));
+    REQUIRE(rig.Frame());
+    CHECK(rig.Users(Rain) == 0 && rig.Users(Storm) == 1);
+    list = rig.Materials();
+    REQUIRE(list.Size() == 1);
+    CHECK(!(list[0].material == rainId) && list[0].parameterValues[0].x == 8.0);
+    REQUIRE(rig.scene.scene->AttachConnection(nullptr));
+    CHECK(rig.Users(Storm) == 0);
+}
+
+// 실패한 머티리얼과 다른 영역의 머티리얼은 건너뛴다. 같은 머티리얼이 배열에 여럿이면 사용자는
+// 하나다.
+TEST(PostProcessAssets_MaterialsSkipUnusable) {
+    PostRig rig;
+    REQUIRE(rig.scene.Begin());
+    const ObjectHandle volume = rig.AddVolume(0.0f);
+    REQUIRE(!volume.IsNull());
+    REQUIRE(rig.AddBlendable(volume, Rain, 1.0f));
+    REQUIRE(rig.AddBlendable(volume, Rain, 1.0f));
+    REQUIRE(rig.AddBlendable(volume, Storm, 1.0f));
+    REQUIRE(rig.AddBlendable(volume, AssetId{}, 1.0f));
+    rig.scene.resources.Ensure(Rain).state = MaterialRenderState::Failed;
+    // materialInfo가 없으면 postProcess 없는 표면 머티리얼이다.
+    rig.scene.resources.Ensure(Storm).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Frame());
+    CHECK(rig.Users(Rain) == 1 && rig.Users(Storm) == 1);
+    CHECK(rig.Materials().IsEmpty());
 }
 
 // 연결을 떼면 잡은 텍스처를 모두 놓는다.

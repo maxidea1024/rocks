@@ -209,9 +209,13 @@ TEST(PostProcessView_BloomLensDepthOfFieldAndMotionCopied) {
     settings.motionBlurPerObjectSize = 3.0f;
     settings.overrideVignetteIntensity = true;
     settings.vignetteIntensity = 0.25f;
+    // 부호 있는 값의 32 bit가 그대로 간다(51.9.7절 PP6d).
+    settings.overrideUserFlags = true;
+    settings.userFlags = -2;
     rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
     const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
-    CHECK(result.applied == 12u);
+    CHECK(result.applied == 13u);
+    CHECK(post.userFlags == 0xfffffffeu);
     CHECK(post.bloomMethod == rocks::render::BloomMethod::Convolution);
     CHECK(post.exposureMethod == rocks::render::AutoExposureMethod::Basic);
     CHECK(post.vignetteIntensity == 0.25f);

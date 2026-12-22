@@ -554,6 +554,36 @@ Result<bool> RendererGpu::PostMaterialPasses::AddMaterialPass(
         return Result<bool>::Failure(block.Error());
     }
 
+    // 이 view만의 값이면 그 상수를 새 버퍼에 담아 머티리얼 상수 대신 묶는다(51.9.7절 PP6d).
+    graphics::ConstantBufferHandle materialConstants = material->constants;
+    if (item.constantCount != 0) {
+        Array<graphics::ConstantBufferHandle>& overrides = context_.buffers->postMaterialOverrides;
+        const usize index = *context_.blockIndex;
+        if (overrides.Size() <= index) {
+            if (auto sized = overrides.TryResize(index + 1); !sized) {
+                return Result<bool>::Failure(sized.Error());
+            }
+        }
+
+        const float* values =
+            context_.view->postMaterialConstants.Data() + static_cast<usize>(item.constantOffset);
+        auto created = context_.device->CreateConstantBuffer(
+            graphics::ConstantBufferLifetime::SingleFrame,
+            Span<const uint8>(reinterpret_cast<const uint8*>(values),
+                              static_cast<usize>(item.constantCount) * sizeof(float)));
+        if (!created) {
+            return Result<bool>::Failure(created.Error());
+        }
+
+        // 지난 프레임에 이 번호가 쓴 버퍼는 마지막 사용 fence 뒤 놓인다.
+        if (!overrides[index].IsNull()) {
+            context_.device->Retire(overrides[index]);
+        }
+
+        overrides[index] = created.Value();
+        materialConstants = created.Value();
+    }
+
     ++*context_.blockIndex;
     if (auto set = block.Value()->SetStruct(constants); !set) {
         return Result<bool>::Failure(set.Error());
@@ -571,7 +601,7 @@ Result<bool> RendererGpu::PostMaterialPasses::AddMaterialPass(
     MaterialDraw& bound = *drawMaterial.Value();
     bound.slotMap = shaders.slotMap;
     bound.resourceMap = shaders.resourceMap.Get();
-    bound.constants = material->constants;
+    bound.constants = materialConstants;
     for (uint32 bindStage = 0; bindStage < MaterialStageCount; ++bindStage) {
         bound.constantSlots[bindStage] = shaders.constantSlots[bindStage];
         bound.sharedWrapSlots[bindStage] = shaders.sharedWrapSlots[bindStage];

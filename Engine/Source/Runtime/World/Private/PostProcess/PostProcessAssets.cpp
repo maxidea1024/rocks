@@ -1,4 +1,5 @@
 #include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
 #include <World/ComponentValueChecks.h>
 #include <World/PostProcess/PostProcessAssets.h>
 
@@ -37,6 +38,23 @@ Result<void> PostProcessAssets::TryCopyFrom(const PostProcessAssets& other) noex
         }
     }
 
+    if (auto reserved = copy.weightedBlendables.TryReserve(other.weightedBlendables.Size());
+        !reserved) {
+        return reserved;
+    }
+
+    for (const WeightedBlendable& from : other.weightedBlendables) {
+        WeightedBlendable blendable(copy.weightedBlendables.GetAllocator());
+        blendable.weight = from.weight;
+        if (auto assigned = blendable.material.TryAssign(from.material); !assigned) {
+            return assigned;
+        }
+
+        if (auto pushed = copy.weightedBlendables.TryPushBack(Move(blendable)); !pushed) {
+            return Result<void>::Failure(pushed.Error());
+        }
+    }
+
     copy.overrideColorGradingLut = other.overrideColorGradingLut;
     copy.overrideColorGradingIntensity = other.overrideColorGradingIntensity;
     copy.colorGradingIntensity = other.colorGradingIntensity;
@@ -61,6 +79,13 @@ Result<void> PostProcessAssets::TryCopyFrom(const PostProcessAssets& other) noex
 bool PostProcessAssets::IsValid() const noexcept {
     for (PostProcessAssetMember member : PostProcessAssetMembers) {
         if (!(this->*member).Validate()) {
+            return false;
+        }
+    }
+
+    for (const WeightedBlendable& blendable : weightedBlendables) {
+        if (!component_checks::InRange(blendable.weight, 0.0f, 1.0f) ||
+            !blendable.material.Validate()) {
             return false;
         }
     }

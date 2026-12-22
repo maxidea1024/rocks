@@ -19,6 +19,47 @@ namespace {
 
 inline constexpr LogCategory LogRenderSceneConnection{"WorldIntegration.RenderScene"};
 
+// view의 후처리 머티리얼 목록과 값을 arena에 복사하고 그쪽을 가리키게 한다(Docs/Design/Renderer
+// 51.9.7절 — view를 채운 쪽의 저장소는 packet보다 먼저 사라질 수 있다). 오류: arena 할당 실패.
+Result<void> CopyPostMaterials(FrameArena& arena, render::ViewDesc& view) noexcept {
+    const Span<const render::ViewPostMaterial> source = view.postMaterials;
+    if (source.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    usize valueCount = 0;
+    for (const render::ViewPostMaterial& entry : source) {
+        valueCount += entry.parameterValues.Size();
+    }
+
+    auto entries = arena.TryNewArray<render::ViewPostMaterial>(source.Size());
+    if (!entries) {
+        return Result<void>::Failure(entries.Error());
+    }
+
+    auto values = arena.TryNewArray<Vec4d>(valueCount);
+    if (!values) {
+        return Result<void>::Failure(values.Error());
+    }
+
+    usize next = 0;
+    for (usize index = 0; index < source.Size(); ++index) {
+        const render::ViewPostMaterial& from = source[index];
+        render::ViewPostMaterial& to = entries.Value()[index];
+        to.material = from.material;
+        const usize first = next;
+        for (const Vec4d& value : from.parameterValues) {
+            values.Value()[next++] = value;
+        }
+
+        to.parameterValues = Span<const Vec4d>(values.Value().Data() + first, next - first);
+    }
+
+    view.postMaterials =
+        Span<const render::ViewPostMaterial>(entries.Value().Data(), entries.Value().Size());
+    return Result<void>::Success();
+}
+
 } // namespace
 
 RenderSceneConnection::RenderSceneConnection(Allocator& allocator, RenderSceneResources& resources,
@@ -1015,6 +1056,13 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
                            filled, RenderSceneMaxViewsPerWorld);
                 ClearAddsInFlight();
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            for (uint32 index = 0; index < filled; ++index) {
+                if (auto copied = CopyPostMaterials(arena, slots.Value()[index]); !copied) {
+                    ClearAddsInFlight();
+                    return copied;
+                }
             }
 
             packet.views = Span<const render::ViewDesc>(slots.Value().Data(), filled);

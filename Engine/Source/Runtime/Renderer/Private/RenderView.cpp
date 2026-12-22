@@ -710,7 +710,7 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
                                                  scales.precomputedSpecular.z, circle.blurExponent};
     out.stateFrameIndex = static_cast<uint32>(frame);
     out.frameIndexMod8 = static_cast<uint32>(frame % FrameIndexModulus);
-    out.postVolumeUserFlags = 0;
+    out.postVolumeUserFlags = current.post.userFlags;
 }
 
 } // namespace rocks::render

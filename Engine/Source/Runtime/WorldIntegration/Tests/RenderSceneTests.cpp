@@ -241,7 +241,6 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     rig.connection->Commit(true);
 }
 
-// 기본 머티리얼이 Ready 전에는 packet을 만들지 않는다(엔진 시작 gate 대용).
 // custom depth 값(Renderer 51.9.5절 PP6b)이 추가에 실리고, 바꾸면 인스턴스를 다시 추가한다.
 TEST(WorldIntegration_RenderSceneSendsCustomDepth) {
     SceneRig rig;
@@ -273,6 +272,7 @@ TEST(WorldIntegration_RenderSceneSendsCustomDepth) {
     rig.connection->Commit(true);
 }
 
+// 기본 머티리얼이 Ready 전에는 packet을 만들지 않는다(엔진 시작 gate 대용).
 TEST(WorldIntegration_RenderSceneWaitsForEngineDefault) {
     SceneRig rig;
     REQUIRE(rig.Begin());
@@ -295,6 +295,49 @@ uint32 CameraOnlyView(void* user, World& world, Span<render::ViewDesc> out) noex
     (void)world;
     out[0].cameraLocation = Vec3d(0.0, 0.0, 100.0);
     return 1;
+}
+
+// 후처리 머티리얼을 건 view다. user는 값을 만들 배열(항목 둘, 값 셋)이고 돌아온 뒤 지워진다.
+struct PostMaterialViewSource {
+    render::ViewPostMaterial entries[2];
+    Vec4d values[3];
+};
+
+uint32 PostMaterialView(void* user, World& world, Span<render::ViewDesc> out) noexcept {
+    (void)world;
+    auto& source = *static_cast<PostMaterialViewSource*>(user);
+    source.values[0] = Vec4d::Splat(1.0);
+    source.values[1] = Vec4d::Splat(2.0);
+    source.values[2] = Vec4d::Splat(3.0);
+    source.entries[0].material = render::RenderMaterialId{SlotHandle{4, 1}};
+    source.entries[0].parameterValues = Span<const Vec4d>(source.values, 3);
+    source.entries[1].material = render::RenderMaterialId{SlotHandle{5, 1}};
+    out[0].postMaterials = source.entries;
+    return 2;
+}
+
+// 목록과 값은 packet arena에 복사된다(Renderer 51.9.7절 PP6d).
+TEST(WorldIntegration_RenderScenePostMaterialsCopied) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    PostMaterialViewSource source;
+    RenderSceneFrame frame;
+    (void)rig.arena.Reset();
+    REQUIRE(rig.world->Tick(1.0 / 60.0));
+    rig.connection->Update();
+    REQUIRE(rig.connection->BuildFrame(rig.arena, &PostMaterialView, &source, frame));
+    source = PostMaterialViewSource{};
+    REQUIRE(frame.packets.Size() == 1 && frame.packets[0].views.Size() == 2);
+    const Span<const render::ViewPostMaterial> copied = frame.packets[0].views[0].postMaterials;
+    REQUIRE(copied.Size() == 2);
+    CHECK((copied[0].material == render::RenderMaterialId{SlotHandle{4, 1}}));
+    REQUIRE(copied[0].parameterValues.Size() == 3);
+    CHECK(copied[0].parameterValues[0] == Vec4d::Splat(1.0) &&
+          copied[0].parameterValues[2] == Vec4d::Splat(3.0));
+    CHECK((copied[1].material == render::RenderMaterialId{SlotHandle{5, 1}}));
+    CHECK(copied[1].parameterValues.IsEmpty());
+    CHECK(frame.packets[0].views[1].postMaterials.IsEmpty());
+    rig.connection->Commit(true);
 }
 
 // view 둘(41.6b절 RS14b — 같은 World의 viewport 둘)이다.

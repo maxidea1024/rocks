@@ -16,8 +16,10 @@
 #include <World/PostProcess/PostProcessComponent.generated.h>
 #include <World/PostProcess/PostProcessComponent.h>
 #include <World/PostProcess/PostProcessSettings.generated.h>
+#include <World/PostProcess/WeightedBlendable.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldIntegration/Materials/MaterialRenderInfo.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
@@ -123,7 +125,9 @@ void ReportCurve(usize slot, AssetId asset, ErrorCode error) noexcept {
 
 } // namespace
 
-PostProcessAssetCache::PostProcessAssetCache(Allocator& allocator) noexcept : records_(allocator) {
+PostProcessAssetCache::PostProcessAssetCache(Allocator& allocator) noexcept
+    : allocator_(allocator), records_(allocator), wantedMaterials_(allocator),
+      blenders_(allocator) {
     static_assert(sizeof(PostProcessTextureSlots) / sizeof(PostProcessTextureSlots[0]) ==
                   TextureSlotCount);
     static_assert(sizeof(PostProcessCurveSlots) / sizeof(PostProcessCurveSlots[0]) ==
@@ -163,6 +167,118 @@ PostProcessAssetCache::WantedOf(const PostProcessAssets& assets) noexcept {
     return wanted;
 }
 
+void PostProcessAssetCache::CollectMaterials(const PostProcessAssets& assets,
+                                             Wanted& wanted) noexcept {
+    wantedMaterials_.Clear();
+    // 가중치가 0이어도 잡는다 — 가중치를 올리는 순간 바로 나와야 한다.
+    for (const WeightedBlendable& blendable : assets.weightedBlendables) {
+        if (blendable.material.IsNull()) {
+            continue;
+        }
+
+        wanted.any = true;
+        if (blendable.material.objectPath.ByteCount() != 0) {
+            wanted.hasObjectPath = true;
+            continue;
+        }
+
+        bool known = false;
+        for (const AssetId& earlier : wantedMaterials_) {
+            known = known || earlier == blendable.material.asset;
+        }
+
+        if (known) {
+            continue;
+        }
+
+        if (auto pushed = wantedMaterials_.TryPushBack(blendable.material.asset); !pushed) {
+            ReportMaterialAllocation(pushed.Error());
+            return;
+        }
+    }
+}
+
+void PostProcessAssetCache::UpdateMaterials(RenderSceneConnection& connection,
+                                            Record& record) noexcept {
+    for (MaterialUse& use : record.materials) {
+        use.wanted = false;
+    }
+
+    for (const AssetId& asset : wantedMaterials_) {
+        MaterialUse* use = nullptr;
+        for (MaterialUse& earlier : record.materials) {
+            use = earlier.asset == asset ? &earlier : use;
+        }
+
+        if (use != nullptr) {
+            use->wanted = true;
+            continue;
+        }
+
+        if (auto reserved = record.materials.TryReserve(record.materials.Size() + 1); !reserved) {
+            ReportMaterialAllocation(reserved.Error());
+            break;
+        }
+
+        MaterialUse created;
+        created.asset = asset;
+        created.wanted = true;
+        if (auto used = connection.UseMaterial(asset); used) {
+            created.id = used.Value();
+            created.used = true;
+        } else {
+            created.reported = true;
+            Log::Warning(LogPostProcessAssets,
+                         "The post process material {Asset} could not be requested ({Error}); it "
+                         "is skipped",
+                         asset, ErrorCodeName(used.Error()));
+        }
+
+        (void)record.materials.TryPushBack(created);
+    }
+
+    for (usize index = record.materials.Size(); index > 0; --index) {
+        const MaterialUse& use = record.materials[index - 1];
+        if (use.wanted) {
+            continue;
+        }
+
+        if (use.used) {
+            connection.UnuseMaterial(use.asset);
+        }
+
+        (void)record.materials.TryRemoveAt(index - 1);
+    }
+}
+
+Result<PostProcessMaterialBlender*> PostProcessAssetCache::NextBlender() noexcept {
+    using BlenderResult = Result<PostProcessMaterialBlender*>;
+    if (usedBlenders_ == blenders_.Size()) {
+        auto made = UniquePtr<PostProcessMaterialBlender>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return BlenderResult::Failure(made.Error());
+        }
+
+        if (auto pushed = blenders_.TryPushBack(Move(made.Value())); !pushed) {
+            return BlenderResult::Failure(pushed.Error());
+        }
+    }
+
+    PostProcessMaterialBlender* blender = blenders_[usedBlenders_].Get();
+    ++usedBlenders_;
+    blender->Reset();
+    return BlenderResult::Success(blender);
+}
+
+void PostProcessAssetCache::ReportMaterialAllocation(ErrorCode error) noexcept {
+    if (!materialAllocationReported_) {
+        materialAllocationReported_ = true;
+        Log::Warning(LogPostProcessAssets,
+                     "Post process materials could not be collected ({Error}); some are skipped",
+                     ErrorCodeName(error));
+    }
+}
+
 PostProcessAssetCache::Record* PostProcessAssetCache::Find(ObjectHandle source) noexcept {
     for (Record& record : records_) {
         if (record.source == source) {
@@ -174,14 +290,17 @@ PostProcessAssetCache::Record* PostProcessAssetCache::Find(ObjectHandle source) 
 }
 
 void PostProcessAssetCache::Prepare(World& world, RenderSceneConnection& connection) noexcept {
+    usedBlenders_ = 0;
     for (Record& record : records_) {
         record.seen = false;
     }
 
     for (const ObjectHandle source : world.PostProcessSources()) {
         Wanted wanted;
+        wantedMaterials_.Clear();
         (void)WithPostProcessAssets(world, source, [&](const PostProcessAssets& assets) noexcept {
             wanted = WantedOf(assets);
+            CollectMaterials(assets, wanted);
         });
         if (!wanted.any) {
             continue;
@@ -189,7 +308,7 @@ void PostProcessAssetCache::Prepare(World& world, RenderSceneConnection& connect
 
         Record* record = Find(source);
         if (record == nullptr) {
-            Record created;
+            Record created(allocator_);
             created.source = source;
             if (auto added = records_.TryPushBack(Move(created)); !added) {
                 if (!allocationReported_) {
@@ -214,6 +333,7 @@ void PostProcessAssetCache::Prepare(World& world, RenderSceneConnection& connect
     for (usize index = records_.Size(); index > 0; --index) {
         Record& record = records_[index - 1];
         if (!record.seen) {
+            wantedMaterials_.Clear();
             Update(world, connection, record, Wanted{});
             const usize last = records_.Size() - 1;
             if (index - 1 != last) {
@@ -226,6 +346,7 @@ void PostProcessAssetCache::Prepare(World& world, RenderSceneConnection& connect
 }
 
 void PostProcessAssetCache::Clear(World& world, RenderSceneConnection& connection) noexcept {
+    wantedMaterials_.Clear();
     for (Record& record : records_) {
         Update(world, connection, record, Wanted{});
     }
@@ -270,6 +391,8 @@ void PostProcessAssetCache::Update(World& world, RenderSceneConnection& connecti
 
         use.used = true;
     }
+
+    UpdateMaterials(connection, record);
 
     ComponentAssetLoader* loader = world.GetSubsystem<ComponentAssetLoader>();
     for (usize slot = 0; slot < CurveSlotCount; ++slot) {
@@ -344,8 +467,25 @@ void PostProcessAssetCache::CurveReady(const ComponentAssetReady& ready) noexcep
 }
 
 void PostProcessAssetCache::Apply(World& world, const RenderSceneConnection& connection,
-                                  Span<const PostProcessLayer> layers,
-                                  render::PostSettings& post) noexcept {
+                                  Span<const PostProcessLayer> layers, render::PostSettings& post,
+                                  Span<const render::ViewPostMaterial>* materials) noexcept {
+    // 층에 머티리얼이 처음 나올 때 만든다(머티리얼이 없는 view는 목록을 그대로 둔다).
+    PostProcessMaterialBlender* blender = nullptr;
+    const auto openBlender = [&]() noexcept -> Result<void> {
+        auto next = NextBlender();
+        if (!next) {
+            return Result<void>::Failure(next.Error());
+        }
+
+        for (const render::ViewPostMaterial& fixed : *materials) {
+            if (auto added = next.Value()->AddFixed(fixed); !added) {
+                return added;
+            }
+        }
+
+        blender = next.Value();
+        return Result<void>::Success();
+    };
     for (const PostProcessLayer& layer : layers) {
         if (!(layer.weight > 0.0f)) {
             continue;
@@ -354,8 +494,81 @@ void PostProcessAssetCache::Apply(World& world, const RenderSceneConnection& con
         Record* record = Find(layer.source);
         (void)WithPostProcessAssets(
             world, layer.source, [&](const PostProcessAssets& assets) noexcept {
-                ApplyLayer(connection, record, assets, math::Min(layer.weight, 1.0f), post);
+                const float weight = math::Min(layer.weight, 1.0f);
+                ApplyLayer(connection, record, assets, weight, post);
+                if (materials == nullptr || record == nullptr || record->materials.IsEmpty()) {
+                    return;
+                }
+
+                if (blender == nullptr) {
+                    if (auto opened = openBlender(); !opened) {
+                        ReportMaterialAllocation(opened.Error());
+                        return;
+                    }
+                }
+
+                ApplyMaterials(connection, *record, assets, weight, *blender);
             });
+    }
+
+    if (blender != nullptr) {
+        auto list = blender->Finish();
+        if (list) {
+            *materials = list.Value();
+        } else {
+            ReportMaterialAllocation(list.Error());
+        }
+    }
+}
+
+void PostProcessAssetCache::ApplyMaterials(const RenderSceneConnection& connection, Record& record,
+                                           const PostProcessAssets& assets, float weight,
+                                           PostProcessMaterialBlender& blender) noexcept {
+    for (const WeightedBlendable& blendable : assets.weightedBlendables) {
+        const float amount = math::Clamp(blendable.weight, 0.0f, 1.0f) * weight;
+        if (!(amount > 0.0f) || blendable.material.IsNull() ||
+            blendable.material.objectPath.ByteCount() != 0) {
+            continue;
+        }
+
+        // Prepare가 아직 보지 못한 것(이번 프레임에 바뀐 값)은 없다.
+        MaterialUse* use = nullptr;
+        for (MaterialUse& earlier : record.materials) {
+            use = earlier.asset == blendable.material.asset ? &earlier : use;
+        }
+
+        if (use == nullptr || !use->used) {
+            continue;
+        }
+
+        MaterialRenderInfo info;
+        if (!connection.FindMaterial(use->asset, info) ||
+            info.state == MaterialRenderState::Loading ||
+            info.state == MaterialRenderState::WaitingTextures) {
+            continue;
+        }
+
+        if (info.desc == nullptr || info.desc->postProcess == nullptr) {
+            if (!use->reported) {
+                use->reported = true;
+                Log::Warning(LogPostProcessAssets,
+                             "The post process material {Asset} cannot be used (state {State}, "
+                             "error {Error}); it must be a material of the Post Process domain",
+                             use->asset, MaterialRenderStateName(info.state),
+                             ErrorCodeName(info.error));
+            }
+
+            continue;
+        }
+
+        // 렌더러에 아직 보내지 않은 머티리얼은 다음 프레임부터 건다.
+        if (!connection.IsMaterialSendable(use->asset)) {
+            continue;
+        }
+
+        if (auto added = blender.Add(use->id, info, amount); !added) {
+            ReportMaterialAllocation(added.Error());
+        }
     }
 }
 

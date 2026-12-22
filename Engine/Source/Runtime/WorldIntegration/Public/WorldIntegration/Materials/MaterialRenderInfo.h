@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Span.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Result.h>
 #include <MaterialSchema/SubsurfaceProfileSettings.h>
 #include <Object/AssetId.h>
@@ -49,6 +50,13 @@ struct MaterialRenderInfo {
     // subsurfaceProfileOverrideSettings는 override가 있을 때만 가리킨다.
     AssetId subsurfaceProfileOverride;
     const material::SubsurfaceProfileSettings* subsurfaceProfileOverrideSettings = nullptr;
+    // 후처리 머티리얼(desc->postProcess가 있을 때)의 섞기 재료다(Docs/Design/Renderer 51.9.7절 —
+    // PostProcessMaterialBlender). rootMaterial은 사슬 끝의 Material, isInstance는 이 에셋이
+    // 인스턴스인가다. baseValues는 desc->parameters 순서의 기반 머티리얼 값이다(인스턴스 override를
+    // 적용하지 않은 값). 다른 영역이면 비어 있다. 수명은 desc와 같다.
+    AssetId rootMaterial;
+    bool isInstance = false;
+    Span<const Vec4d> baseValues;
 };
 
 } // namespace rocks

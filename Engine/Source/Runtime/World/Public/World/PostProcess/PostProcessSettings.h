@@ -889,6 +889,12 @@ struct PostProcessSettings {
                    EnableIf = "overrideMotionBlurPerObjectSize", Min = 0, SliderMax = 100,
                    DisplayName = "Per Object Size")
     float motionBlurPerObjectSize = 0.0f;
+    // 머티리얼 노드 PostProcessVolumeFlagTest가 읽는 32 bit다(UE UserFlags).
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle) bool overrideUserFlags = false;
+    ROCKS_PROPERTY(Edit, Category = "Rendering Features", EnableIf = "overrideUserFlags",
+                   DisplayName = "User Flags",
+                   Help = "Bits that materials can test with the Post Process Volume Flag node.")
+    int32 userFlags = 0;
 
     friend bool operator==(const PostProcessSettings&,
                            const PostProcessSettings&) noexcept = default;

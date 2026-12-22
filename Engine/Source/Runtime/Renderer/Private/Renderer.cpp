@@ -1303,6 +1303,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     RenderViewResult& result = *next.Value();
     result.view = view;
     result.postMaterials.Clear();
+    result.postMaterialConstants.Clear();
     result.historyReset = historyReset;
     result.motionBlurTime = MotionBlurTimeState{};
     result.previousViewHash =
@@ -2174,8 +2175,22 @@ Result<void> Renderer::GatherPostMaterials(const ViewDesc& desc,
         return reserved;
     }
 
+    // 머티리얼마다 처음 한 번만 알린다.
+    const auto firstReport = [this](RenderMaterialId id) noexcept {
+        for (const RenderMaterialId& earlier : postMaterialReported_) {
+            if (earlier == id) {
+                return false;
+            }
+        }
+
+        // 기록하지 못하면 다시 알릴 수 있다(로그가 늘 뿐 값은 같다).
+        (void)postMaterialReported_.TryPushBack(id);
+        return true;
+    };
+
     for (usize index = 0; index < desc.postMaterials.Size(); ++index) {
-        const RenderMaterialId id = desc.postMaterials[index];
+        const ViewPostMaterial& entry = desc.postMaterials[index];
+        const RenderMaterialId id = entry.material;
         if (id.IsNull()) {
             continue;
         }
@@ -2196,14 +2211,7 @@ Result<void> Renderer::GatherPostMaterials(const ViewDesc& desc,
         }
 
         if (reason != nullptr) {
-            bool reported = false;
-            for (const RenderMaterialId& earlier : postMaterialReported_) {
-                reported = reported || earlier == id;
-            }
-
-            if (!reported) {
-                // 기록하지 못하면 다시 알릴 수 있다(로그가 늘 뿐 값은 같다).
-                (void)postMaterialReported_.TryPushBack(id);
+            if (firstReport(id)) {
                 Log::Warning(LogRenderer,
                              "Post process material {Index}:{Generation} is not drawn: {Reason}",
                              id.slot.index, id.slot.generation, reason);
@@ -2217,6 +2225,27 @@ Result<void> Renderer::GatherPostMaterials(const ViewDesc& desc,
         item.location = material->postProcess.location;
         item.priority = material->postProcess.priority;
         item.order = static_cast<uint32>(index);
+        // 이 view만의 값이면 상수를 따로 평가한다(51.9.7절 PP6d).
+        if (!entry.parameterValues.IsEmpty()) {
+            const usize offset = result.postMaterialConstants.Size();
+            if (auto evaluated = materials_.EvaluateConstants(id, entry.parameterValues,
+                                                              result.postMaterialConstants);
+                evaluated) {
+                item.constantOffset = static_cast<uint32>(offset);
+                item.constantCount =
+                    static_cast<uint32>(result.postMaterialConstants.Size() - offset);
+            } else if (evaluated.Error() == ErrorCode::OutOfMemory) {
+                return evaluated;
+            } else if (firstReport(id)) {
+                Log::Warning(LogRenderer,
+                             "Post process material {Index}:{Generation} got {Count} parameter "
+                             "values for one view but they do not fit the material ({Error}); it "
+                             "is drawn with its own values",
+                             id.slot.index, id.slot.generation, entry.parameterValues.Size(),
+                             ErrorCodeName(evaluated.Error()));
+            }
+        }
+
         if (auto pushed = result.postMaterials.TryPushBack(item); !pushed) {
             return pushed;
         }

@@ -272,8 +272,22 @@ bool Compute(const MaterialConstantInstruction& instruction,
             return false;
         }
 
-        const MaterialParameterInfo& parameter =
-            inputs.parameters[artifact.parameters[static_cast<usize>(table)]];
+        const usize at = artifact.parameters[static_cast<usize>(table)];
+        if (!inputs.parameterValues.IsEmpty()) {
+            if (at >= inputs.parameterValues.Size()) {
+                return false;
+            }
+
+            const Vec4d& value = inputs.parameterValues[at];
+            const double values[MaterialParameterComponents] = {value.x, value.y, value.z, value.w};
+            for (usize index = 0; index < components; ++index) {
+                out[index] = static_cast<T>(values[index]);
+            }
+
+            return true;
+        }
+
+        const MaterialParameterInfo& parameter = inputs.parameters[at];
         for (usize index = 0; index < components; ++index) {
             out[index] = static_cast<T>(parameter.defaults[index]);
         }

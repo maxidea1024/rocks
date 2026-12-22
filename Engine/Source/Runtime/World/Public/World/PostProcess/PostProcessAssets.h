@@ -1,11 +1,13 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
 #include <Object/SoftObjectRef.h>
+#include <World/PostProcess/WeightedBlendable.h>
 
 namespace rocks {
 
@@ -13,8 +15,9 @@ namespace rocks {
 // Docs/Design/Renderer 51.9.3절). 에셋 참조는 복사할 수 없어 PostProcessSettings와 나눈다. 뜻은
 // 같다: override가 켜진 값만 아래 층을 덮는다. 켠 채 비우면 아래 층의 텍스처·커브를 없앤다.
 //
-// 텍스처는 2D 텍스처(ambientCubemap만 cube 텍스처), 커브는 FloatCurveAsset이다. 종류가 다르면 쓰지
-// 않고 경고한다(WorldIntegration PostProcessAssetCache).
+// 텍스처는 2D 텍스처(ambientCubemap만 cube 텍스처), 커브는 FloatCurveAsset, weightedBlendables는
+// PostProcess 영역 머티리얼이다. 종류가 다르면 쓰지 않고 경고한다(WorldIntegration
+// PostProcessAssetCache).
 //
 // 사용 예:
 //   PostProcessAssets assets(allocator);
@@ -30,7 +33,8 @@ struct ROCKS_WORLD_API PostProcessAssets {
           autoExposureMeterMask(allocator), autoExposureBiasCurve(allocator),
           localExposureHighlightContrastCurve(allocator),
           localExposureShadowContrastCurve(allocator), lensFlareBokehShape(allocator),
-          vignetteTexture(allocator), filmGrainTexture(allocator), ambientCubemap(allocator) {
+          vignetteTexture(allocator), filmGrainTexture(allocator), ambientCubemap(allocator),
+          weightedBlendables(allocator) {
     }
 
     // other를 복사한다. 실패(OutOfMemory)하면 값은 그대로다.
@@ -117,6 +121,11 @@ struct ROCKS_WORLD_API PostProcessAssets {
                    EnableIf = "overrideAmbientCubemapIntensity", Min = 0, SliderMax = 4,
                    DisplayName = "Intensity")
     float ambientCubemapIntensity = 1.0f;
+    // 아래 층의 것을 덮지 않고 더한다(51.9.7절).
+    ROCKS_PROPERTY(Edit, Category = "Rendering Features", DisplayName = "Post Process Materials",
+                   Help = "Materials drawn over the whole view. Instances of one base material are "
+                          "blended into a single draw.")
+    Array<WeightedBlendable> weightedBlendables;
 
     friend bool operator==(const PostProcessAssets&, const PostProcessAssets&) noexcept = default;
 };

@@ -214,6 +214,7 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
     counter.Copy(s.overrideMotionBlurTargetFps, s.motionBlurTargetFps, post.motionBlur.targetFps);
     counter.Copy(s.overrideMotionBlurPerObjectSize, s.motionBlurPerObjectSize,
                  post.motionBlur.perObjectSize);
+    counter.Copy(s.overrideUserFlags, static_cast<uint32>(s.userFlags), post.userFlags);
 
     // 어두운·중간·밝은 구간의 색 보정과 구간 경계다. 전체 보정에 곱한다(offset은 더한다).
     counter.Copy(s.overrideColorSaturationShadows, s.colorSaturationShadows,
@@ -475,7 +476,7 @@ Result<uint32> ApplyWorldPostProcess(World& world, Allocator& scratch,
     BlendPostProcessLayers(world, layers.View(), blended);
     (void)ApplyPostProcessToView(blended, post);
     if (auto* scene = world.GetSubsystem<RenderSceneSubsystem>()) {
-        scene->ApplyPostProcessAssets(layers.View(), post);
+        scene->ApplyPostProcessAssets(layers.View(), post, request.postMaterials);
     }
 
     return Result<uint32>::Success(volumes);
@@ -490,6 +491,7 @@ Result<uint32> ApplyWorldPostProcessToView(World& world, Allocator& scratch,
     request.viewLocation = view.cameraLocation;
     request.defaults = &defaults;
     request.cameraLayers = cameraLayers;
+    request.postMaterials = &view.postMaterials;
     return ApplyWorldPostProcess(world, scratch, request, view.post);
 }
 

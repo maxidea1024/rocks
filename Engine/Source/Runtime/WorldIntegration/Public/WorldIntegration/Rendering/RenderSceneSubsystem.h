@@ -93,11 +93,12 @@ public:
     // 뗀다.
     Result<void> AttachConnection(RenderSceneConnection* connection) noexcept;
 
-    // --- 후처리 에셋(51.9.3절 PP6a2) ---
-    // 층의 LUT·마스크·커브 같은 에셋을 post에 싣는다. BuildFrame의 view 함수 안에서 부른다(보통은
-    // ApplyWorldPostProcess가 부른다). 연결이 없으면 무동작이다.
-    void ApplyPostProcessAssets(Span<const PostProcessLayer> layers,
-                                render::PostSettings& post) noexcept;
+    // --- 후처리 에셋(51.9.3절 PP6a2·51.9.7절 PP6d) ---
+    // 층의 LUT·마스크·커브 같은 에셋을 post에 싣고, materials가 null이 아니면 후처리 머티리얼을 그
+    // 목록 뒤에 섞어 더한다. BuildFrame의 view 함수 안에서 부른다(보통은 ApplyWorldPostProcess가
+    // 부른다). 연결이 없으면 무동작이다.
+    void ApplyPostProcessAssets(Span<const PostProcessLayer> layers, render::PostSettings& post,
+                                Span<const render::ViewPostMaterial>* materials) noexcept;
     // 커브 읽기 통지다(PostProcessAssetCache가 건 요청).
     void PostProcessCurveReady(const ComponentAssetReady& ready) noexcept;
 

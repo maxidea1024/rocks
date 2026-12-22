@@ -269,6 +269,8 @@ void VisitPostProcessFields(Visitor& visitor) noexcept {
     visitor.Integer(&Settings::overrideMotionBlurTargetFps, &Settings::motionBlurTargetFps, 0, 120);
     visitor.Lerp(&Settings::overrideMotionBlurPerObjectSize, &Settings::motionBlurPerObjectSize,
                  PostProcessRange{0.0f});
+    visitor.Integer(&Settings::overrideUserFlags, &Settings::userFlags, NumericLimits<int32>::Min(),
+                    NumericLimits<int32>::Max());
 }
 
 } // namespace rocks

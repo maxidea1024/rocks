@@ -1282,10 +1282,11 @@ private:
               customDepthViewConstants(allocator), shadowConstants(allocator),
               translucentShadowConstants(allocator), shadowCache(allocator),
               voxelMaterialConstants(allocator), postMaterialConstants(allocator),
-              fogConstants(allocator), skyAtmosphereConstants(allocator),
-              forwardSsrConstants(allocator), volumetricCloudConstants(allocator),
-              volumetricCloudShadowConstants(allocator), latestVolumetricCloudShadow(allocator),
-              cloudShadowSamplingConstants(allocator), cloudSkyAoSamplingConstants(allocator),
+              postMaterialOverrides(allocator), fogConstants(allocator),
+              skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
+              volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
+              latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
+              cloudSkyAoSamplingConstants(allocator),
               translucencyLightingVolumeConstants(allocator),
               translucencyVolumeMarkViewConstants(allocator),
               translucencyVolumeMarkConstants(allocator),
@@ -1332,6 +1333,9 @@ private:
         Array<UniquePtr<ConstantBlock>> voxelMaterialConstants;
         // 후처리 머티리얼 pass마다 PostMaterial 상수 블록이다(51.9.6절 PP6c).
         Array<UniquePtr<ConstantBlock>> postMaterialConstants;
+        // 같은 번호의 pass가 머티리얼 상수 대신 쓰는 상수 버퍼다(51.9.7절 PP6d — view만의 값이
+        // 없는 pass는 null). 다음에 그 번호를 쓸 때 놓는다.
+        Array<graphics::ConstantBufferHandle> postMaterialOverrides;
         // view 순번마다 Fog 상수 블록이다(28.2절 — 안개가 있는 view만 채운다).
         Array<UniquePtr<ConstantBlock>> fogConstants;
         // view 순번마다 SkyAtmosphere 상수 블록이다(28.5절 — 대기가 있는 view만 채운다).

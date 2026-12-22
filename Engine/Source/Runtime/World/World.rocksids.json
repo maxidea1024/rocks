@@ -2726,6 +2726,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessAssets::weightedBlendables",
+      "id": "a291140b55b243a89953c5de9e92d5f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessComponent::assets_",
       "id": "319c501d85474de2bf79c918d5552a0d",
       "aliases": [],
@@ -4826,6 +4833,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideUserFlags",
+      "id": "aa021d38168c4f63bccbd235545b6728",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideVignetteCenter",
       "id": "27639cb08431405cae23e34cf419a6ae",
       "aliases": [],
@@ -4961,6 +4975,13 @@
       "kind": "field",
       "name": "rocks::PostProcessSettings::tonemappingMethod",
       "id": "ead3166493294762a8e4c62518fa263c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::userFlags",
+      "id": "09b01c7afc3f453e916dd5760fe9efc4",
       "aliases": [],
       "retired": false
     },
@@ -6667,6 +6688,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::WeightedBlendable::material",
+      "id": "00f3ad2e6d2b4aa5964b0e26ecb7ca35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WeightedBlendable::weight",
+      "id": "ad601fd26c2340ccbcf8f61de9ab5011",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::WorldClassesSettings::worldSettingsClass",
       "id": "fe08cbbf02c54e9f93622eaea4e0de2b",
       "aliases": [],
@@ -7971,6 +8006,13 @@
       "kind": "type",
       "name": "rocks::VolumetricCloudTracingMaxDistanceMode",
       "id": "bddb0710630a4011b8ef4cccba081512",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WeightedBlendable",
+      "id": "662be37dc954491ba1e5cce99c19c45f",
       "aliases": [],
       "retired": false
     },

@@ -39,6 +39,9 @@ struct WorldPostProcessRequest {
     // 볼륨 다음에 섞는 카메라 쪽 층이다(CameraDirector::CollectPostProcessLayers). 카메라가 없으면
     // 비운다.
     Span<const PostProcessLayer> cameraLayers;
+    // null이 아니면 층의 후처리 머티리얼을 이 목록 뒤에 섞어 더한다(51.9.7절). 새 목록은 그
+    // 프레임의 RenderSceneConnection::BuildFrame이 끝날 때까지 유효하다.
+    Span<const render::ViewPostMaterial>* postMaterials = nullptr;
 };
 
 // 한 view의 후처리를 정해 post에 싣는다(Docs/Design/Renderer 51.9.3·51.9.4절 — UE
@@ -54,7 +57,7 @@ ROCKS_WORLDINTEGRATION_API Result<uint32>
 ApplyWorldPostProcess(World& world, Allocator& scratch, const WorldPostProcessRequest& request,
                       render::PostSettings& post) noexcept;
 
-// view.cameraLocation의 후처리를 view.post에 싣는다. 시작값은 프로젝트 기본값
+// view.cameraLocation의 후처리를 view.post와 view.postMaterials에 싣는다. 시작값은 프로젝트 기본값
 // CVar(render.default.*)다. view.exposureSettings를 먼저 채운 뒤에 부른다(밝기 단위를 거기서
 // 읽는다). 반환·오류·스레드는 ApplyWorldPostProcess와 같다.
 //

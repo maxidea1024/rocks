@@ -257,8 +257,9 @@ TEST(Renderer_PostMaterialGather) {
     adds[0].desc.postProcess = &lateTraits;
     adds[1].desc.postProcess = &earlyTraits;
     adds[3].desc.postProcess = &earlyTraits;
-    const render::RenderMaterialId list[] = {Material(0), Material(3), render::RenderMaterialId{},
-                                             Material(2), Material(9), Material(1)};
+    const render::ViewPostMaterial list[] = {
+        {Material(0), {}}, {Material(3), {}}, {render::RenderMaterialId{}, {}},
+        {Material(2), {}}, {Material(9), {}}, {Material(1), {}}};
     render::ViewDesc views[] = {PostView(0), PostView(1), PostView(2)};
     for (render::ViewDesc& view : views) {
         view.postMaterials = list;
@@ -287,6 +288,51 @@ TEST(Renderer_PostMaterialGather) {
     REQUIRE(renderer.ApplyFrame(next, renderer.FrameNumber() + 1));
     REQUIRE(renderer.Views().Size() == 1);
     CHECK(renderer.Views()[0].postMaterials.IsEmpty());
+}
+
+// view만의 값은 그 view의 상수만 바꾼다. 길이가 다른 값은 머티리얼 자신의 값으로 그린다(51.9.7절
+// PP6d).
+TEST(Renderer_PostMaterialParameters) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::Renderer renderer(allocator, render::RendererDesc{&scheduler, 2});
+    renderer_test::TestMaterialContext context;
+    renderer.SetMaterialContext(&context.context);
+    renderer_test::TestMaterialOptions options;
+    options.domain = MaterialDomain::PostProcess;
+    options.usesParameter = true;
+    renderer_test::TestMaterial tint(allocator, options);
+    REQUIRE(tint.ready);
+    material::MaterialPostProcessTraits traits;
+    render::RenderMaterialAdd adds[] = {{Material(0), tint.Desc()}};
+    adds[0].desc.postProcess = &traits;
+    // 맞는 값과, 길이가 다른 값이다.
+    const Vec4d values[] = {Vec4d(2.0, 0.0, 0.0, -3.0)};
+    const Vec4d longer[] = {Vec4d(), Vec4d()};
+    const render::ViewPostMaterial list[] = {
+        {Material(0), {}}, {Material(0), values}, {Material(0), longer}};
+    render::ViewDesc views[] = {PostView(0)};
+    views[0].postMaterials = list;
+    render::RendererFramePacket packet;
+    packet.scene = render::RenderSceneId{7, 1, 0};
+    packet.views = views;
+    packet.changes.materialAdds = adds;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    REQUIRE(renderer.Views().Size() == 1);
+    const render::RenderViewResult& result = renderer.Views()[0];
+    REQUIRE(result.postMaterials.Size() == 3);
+    CHECK(result.postMaterials[0].constantCount == 0);
+    REQUIRE(result.postMaterials[1].constantCount == 4);
+    CHECK(result.postMaterials[2].constantCount == 0);
+    REQUIRE(result.postMaterialConstants.Size() == 4);
+    const float* constants =
+        result.postMaterialConstants.Data() + result.postMaterials[1].constantOffset;
+    CHECK(constants[0] == 2.0f && constants[1] == 0.0f && constants[2] == 0.0f &&
+          constants[3] == -3.0f);
+    // 공유하는 머티리얼은 그대로다.
+    const render::RenderMaterial* shared = renderer.Materials().Find(Material(0));
+    REQUIRE(shared != nullptr && shared->constants.Size() == 4);
+    CHECK(shared->constants[0] == 0.25f && shared->constants[3] == 1.0f);
 }
 
 } // namespace post_material_tests_file

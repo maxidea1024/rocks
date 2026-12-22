@@ -1901,6 +1901,13 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         block->Release(device);
     }
 
+    for (graphics::ConstantBufferHandle& buffer : scene.postMaterialOverrides) {
+        if (!buffer.IsNull()) {
+            device.Retire(buffer);
+            buffer = {};
+        }
+    }
+
     for (UniquePtr<ConstantBlock>& block : scene.fogConstants) {
         block->Release(device);
     }

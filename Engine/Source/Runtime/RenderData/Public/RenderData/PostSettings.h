@@ -393,6 +393,9 @@ struct PostSettings {
     static constexpr uint32 MaxAmbientCubemaps = 4;
     PostAmbientCubemap ambientCubemaps[MaxAmbientCubemaps];
     uint32 ambientCubemapCount = 0;
+
+    // 머티리얼 노드 PostProcessVolumeFlagTest가 읽는 32 bit다(51.9.7절 PP6d — UE UserFlags).
+    uint32 userFlags = 0;
 };
 
 // ambient cubemap 하나를 목록에 섞는다(52.9절 TLV4b — UE FFinalPostProcessSettings::UpdateEntry).

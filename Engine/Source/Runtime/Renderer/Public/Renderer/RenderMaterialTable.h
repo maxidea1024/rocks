@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <MaterialRuntime/MaterialConstantWorkspace.h>
@@ -227,6 +228,14 @@ public:
     // 살아 있는 머티리얼이다(없으면 nullptr).
     const RenderMaterial* Find(RenderMaterialId id) const noexcept;
 
+    // id 머티리얼의 상수를 values(파라미터마다 숫자 값)로 다시 평가해 out 끝에 더한다(51.9.7절
+    // PP6d — view만의 값으로 그리는 후처리 머티리얼). values는 머티리얼의 파라미터 표와 같은
+    // 순서·길이다. 텍스처 크기와 profile 행은 머티리얼의 것이다. 머티리얼은 바뀌지 않는다.
+    // 오류(out은 그대로): StaleHandle(살아 있지 않은 id), InvalidArgument(판정이 Draw가 아님,
+    // 길이가 다름), CorruptData(평가 실패), 할당 실패.
+    Result<void> EvaluateConstants(RenderMaterialId id, Span<const Vec4d> values,
+                                   Array<float>& out) noexcept;
+
     bool Contains(RenderMaterialId id) const noexcept {
         return Find(id) != nullptr;
     }
@@ -278,6 +287,12 @@ private:
     // texturesChanged면 판정·상수가 같아도 revision을 올린다(텍스처 교체 — GPU 자원이 새 텍스처를
     // 묶어야 한다).
     void Evaluate(uint32 row, bool texturesChanged = false) noexcept;
+    // slot의 텍스처 크기다(대상이 없으면 0).
+    material::MaterialTextureExtent TextureExtentOf(const RenderMaterial& material,
+                                                    const material::MaterialArtifact& artifact,
+                                                    usize slot) const noexcept;
+    // 상수 평가의 profile 행(profileRows_)을 채우고 기본 칸의 행을 준다. 오류: 할당 실패.
+    Result<uint32> FillProfileRows(const RenderMaterial& material) noexcept;
     void SetVerdict(uint32 row, RenderMaterialVerdict verdict,
                     RenderMaterialReason reason) noexcept;
     Result<void> CopyTextures(RenderMaterial& material,
