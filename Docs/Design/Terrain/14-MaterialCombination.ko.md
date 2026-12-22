@@ -427,8 +427,8 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 **Unreal 교환(TN5c2).** 노드 8개가 교환의 번역 대상이 된다. 일반 칸은 이름 규칙으로 옮겨지고, 다음은 새 규칙이다.
 
-- `Layers`·`GrassTypes`·`Inputs` 배열은 원소의 일반 칸만 옮긴다. 원소 안의 입력(`LayerInput`, `HeightInput`, `Input`)은 연결 목록이 따로 옮기므로 버린다. 원소 `id`는 노드 id와 원소 번호의 해시다. 다시 가져와도 같다.
-- 입력 이름은 표시 이름으로 맞춘다("Layer <이름>", "Height <이름>"). 이름이 겹칠 수 있으므로 이 세 클래스는 입력 번호로 먼저 맞춘다.
+- `Layers`·`GrassTypes`·`Inputs` 배열은 원소의 일반 칸만 옮긴다. 원소 안의 입력(`LayerInput`, `HeightInput`, `Input`)은 덤프에 없고 연결 목록이 따로 옮긴다. 원소 `id`는 에셋 경로, 노드 이름, 원소 번호의 해시다. 다시 가져와도 같다.
+- 입력은 번호로 맞춘다. 두 쪽의 순서가 같고 이름은 겹칠 수 있다. 수가 다르면 손상된 묶음이다. 자세한 규칙은 UnrealExchange 8.7절 15번에 있다.
 - 구멍 layer의 UE 이름은 `__LANDSCAPE_VISIBILITY__`이고 Rocks는 `Hole`이다. VisibilityMask는 이름 속성이 없어 저절로 맞는다. 다른 노드의 layer 이름이 `__LANDSCAPE_VISIBILITY__`면 `Hole`로 바꾼다.
 - `GrassType`은 TN11까지 UnsupportedSetting 경고다.
 

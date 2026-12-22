@@ -198,6 +198,13 @@ UX4a(UE 쪽 머티리얼 계열 추출, `FRocksMaterialExtractor`) 중 8.1·8.2�
        8. 머티리얼 번역기가 `Graph.Collapsed`를 평탄하게 펴므로(MaterialSystem 6.12절) 결과는 평탄 번역과 같다 — 접기는 편집 구조만 살린다.
        9. 시험: 경로 편집 그래프로 Composite 하나(입력 둘·출력 하나, `Pin 1` 충돌 → `Pin 1_2`·이미 있으면 `Pin 1_3`, 하위 그래프 안 곱셈·주석·mask 간선, Composite layout 부가 값, 같은 입력의 같은 구조), 연결 없는 경계 입력의 UE 상수(`ConstB`), 입력 → 출력 통과, 중첩 둘(제목), null PinBase(빈 경계 노드), 하위 그래프 안 custom output 도달, 구조 오류(다른 그래프 간선 둘 — detail = 받는 노드, 임포터 노드면 내는 노드·Reroute 아닌 핀 식·방향 반대·Composite 아닌 소속·문자열 아닌 핀 이름·소속 순환·쓰이지 않는 PinBase) → `CorruptBundle`, 접은 그래프가 머티리얼 스키마 진단(임포터가 쓰기 뒤에 하는 검사)을 통과.
 
+15. **지형 노드(TN5c2 — 2026-12-23, 개정 63).** 지형 문서 14.6.3절의 노드 8개(`Terrain.*`, 모듈 `TerrainMaterial`)를 옮긴다. 노드 찾기는 1번 그대로다. 모듈을 올리지 않은 프로그램에서는 번역 못 한 노드다.
+    1. **원소가 핀을 만드는 배열.** LayerBlend의 `Layers`, GrassOutput의 `GrassTypes`, PhysicalMaterialOutput의 `Inputs`는 원소마다 입력 핀을 만든다. Rocks 원소에는 핀 키를 만드는 `id`가 있고 UE에는 없으므로 임포터가 넣는다: 2번 규칙의 결정적 id, 종류 `element:`, 이름 `<노드 이름>:<원소 번호>`. 다시 가져와도 같다.
+    2. **원소의 칸.** 원소마다 4번의 공통 규칙(이름, enum 접두, 참조, `None`)을 쓴다. Rocks 원소에 없는 칸이나 이번 임포트에 없는 참조는 그 칸만 버리고 `UnsupportedSetting`(detail = 노드 번호, key = 칸 이름)이다. 값이 null이면 경고 없이 넘어간다. `GrassType`은 지형 TN11이 칸을 만들 때까지 이 경고다. 원소 안의 입력 구조체(`LayerInput` 등)는 덤프에 없다(덤퍼가 모든 `FExpressionInput`을 뺀다).
+    3. **핀 맞추기.** 세 클래스는 3번의 이름 맞춤 대신 번호로 맞춘다. 두 쪽의 핀 순서가 같고(layer마다 layer 핀, HeightBlend면 height 핀), 이름은 겹칠 수 있다. 입력 수가 배열이 만든 핀 수와 다르면 `CorruptBundle`이다. 원소를 하나라도 읽지 못해 배열을 버린 경우도 여기에 걸린다. 연결이 엉뚱한 layer로 가는 일을 막는다.
+    4. **구멍 layer.** layer 이름 칸(`LayerName`, 나머지 셋의 `ParameterName`)의 값이 `__LANDSCAPE_VISIBILITY__`면 `Hole`이다. `FName`이므로 대소문자를 가리지 않는다. VisibilityMask는 이름 칸이 없다.
+    5. **시험.** 합성 덤프로 8개 노드의 속성과 연결, 같은 이름의 layer 둘, 구멍 이름, `GrassType`·없는 물리 재질의 경고, 입력 수가 다른 덤프의 오류, 두 번 번역한 결과가 같은 byte인지, 모듈이 없을 때 번역 못 한 노드인지를 확인한다. golden 대조는 지형 머티리얼 golden을 UE에서 내보낼 때 더한다.
+
 ### 8.8 Substrate 번역 설계(UX5 — 명세만)
 
 설계일 2026-11-27(사용자 결정: 선행 UX4b1·MaterialSystem MS3·MS6 전이라 명세만 먼저). 교차 검증(리뷰어 1명 — 8.8·8.9절 합쳐 14건 반영) 뒤 확정했다. Rocks 그래프 모델이 이미 Substrate형이고(MaterialSystem 10.3절 결정 MD1) Substrate 노드 25개가 카탈로그에 있으므로(19.6.22절 — Toon만 TODO) 노드 번역은 8.7절 1–5번 그대로다. UX5가 따로 정하는 것은 모드 판정·출력 핀·설정이다. 모두 권장안이다.

@@ -109,6 +109,9 @@ constexpr StringView MaskRole = "mask:";
 constexpr StringView ConstRole = "const:";
 constexpr StringView OutputMaskTarget = "output";
 constexpr StringView ParameterRole = "param:";
+// 핀을 만드는 배열 원소의 id와 그 칸 이름이다(8.7절 15번).
+constexpr StringView ElementRole = "element:";
+constexpr StringView ElementIdKey = "id";
 // 하위 그래프와 PinBase가 없는 Composite의 경계 노드다(UX4b1b4a 2).
 constexpr StringView SubgraphRole = "subgraph:";
 constexpr StringView BoundaryInputRole = "input:";
@@ -405,6 +408,28 @@ const KeyRule* FindKeyRule(StringView ueClass, StringView key) noexcept {
     }
 
     return nullptr;
+}
+
+// 배열 원소마다 입력 핀을 만드는 클래스인가. 이 클래스의 입력은 번호로 맞춘다(8.7절 15번).
+bool HasPinElements(StringView ueClass) noexcept {
+    for (const KeyRule& rule : KeyRules) {
+        if (rule.kind == KeyRuleKind::PinElements && rule.ueClass == ueClass) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// key가 칠 layer 이름 칸이고 value가 UE의 구멍 layer인가(FName이라 대소문자를 가리지 않는다).
+bool IsHoleLayerName(StringView ueClass, StringView key, StringView value) noexcept {
+    for (const PaintLayerNameKey& entry : PaintLayerNameKeys) {
+        if (entry.ueClass == ueClass && entry.ueKey == key) {
+            return SameIgnoreCase(value, UnrealHoleLayerName);
+        }
+    }
+
+    return false;
 }
 
 const ConstInput* FindConstInput(StringView ueClass, StringView key) noexcept {
@@ -1987,7 +2012,8 @@ struct ExchangeMaterialGraphBuilder {
             StringBuilder<> text(allocator);
             JsonWriter writer(text);
             bool skip = false;
-            auto written = WriteProperty(node, rule, *field, key, rocksKey, source, writer, skip);
+            auto written =
+                WriteProperty(index, rule, lease, *field, key, rocksKey, source, writer, skip);
             if (!written && written.Error() != ErrorCode::CorruptData) {
                 return written;
             }
@@ -2033,11 +2059,12 @@ struct ExchangeMaterialGraphBuilder {
 
     // `{rocksKey: 값}` 하나를 쓴다. 받지 못하는 값은 CorruptData 또는 skip(둘 다 경고로
     // 바뀐다)이다.
-    Result<void> WriteProperty(const exchange_material_graph::SourceNode& node,
-                               const exchange_material_graph::KeyRule* rule,
-                               const FieldSchema& field, StringView key, StringView rocksKey,
-                               JsonValue source, JsonWriter& writer, bool& skip) noexcept {
+    Result<void> WriteProperty(usize index, const exchange_material_graph::KeyRule* rule,
+                               const TypeLease& lease, const FieldSchema& field, StringView key,
+                               StringView rocksKey, JsonValue source, JsonWriter& writer,
+                               bool& skip) noexcept {
         using namespace exchange_material_graph;
+        const SourceNode& node = nodes[index];
         if (auto begun = writer.BeginObject(); !begun) {
             return begun;
         }
@@ -2081,46 +2108,163 @@ struct ExchangeMaterialGraphBuilder {
                                        rule->kind == KeyRuleKind::FunctionOutputs)) {
             written =
                 WriteCallPins(node, rule->kind == KeyRuleKind::FunctionInputs, source, writer);
-        } else if (source.IsString() && field.value.kind == ValueKind::Enum) {
-            const StringView alias = FindEnumValueAlias(node.ueClass, key, source.GetString());
-            written = writer.String(
-                !alias.IsEmpty() ? alias : exchange_settings::EnumName(source.GetString()));
-        } else if (source.IsString() && source.GetString() == NoneName) {
-            written = writer.String(StringView());
-        } else if (source.IsObject() && exchange_detail::Member(source, ObjectPathKey).IsString()) {
-            const AssetId* id =
-                input.references != nullptr
-                    ? input.references->Find(
-                          exchange_detail::Member(source, ObjectPathKey).GetString())
-                    : nullptr;
-            if (id == nullptr) {
-                skip = true;
-                return Result<void>::Success();
-            }
-
-            if (auto formatted = text.TryAppendFormat("{}", *id); !formatted) {
-                return formatted;
-            }
-
-            if (auto begun = writer.BeginObject(); !begun) {
-                return begun;
-            }
-
-            if (auto keyed = writer.Key(AssetIdKey); !keyed) {
-                return keyed;
-            }
-
-            if (auto value = writer.String(text.View()); !value) {
-                return value;
-            }
-
-            written = writer.EndObject();
+        } else if (rule != nullptr && rule->kind == KeyRuleKind::PinElements) {
+            const usize at = static_cast<usize>(&field - lease.Struct().Schema().fields.Data());
+            written = WritePinElements(index, lease.FieldStruct(at).Schema(), source, writer);
+        } else if (MissingReference(source)) {
+            skip = true;
+            return Result<void>::Success();
         } else {
-            written = exchange_settings::CopyValue(writer, source);
+            written = WriteFieldValue(node.ueClass, field, key, source, writer);
         }
 
         if (!written) {
             return written;
+        }
+
+        return writer.EndObject();
+    }
+
+    // `{objectPath}` 참조인데 대상이 이번 임포트에 없는가.
+    bool MissingReference(JsonValue source) const noexcept {
+        const JsonValue path =
+            exchange_detail::Member(source, exchange_material_graph::ObjectPathKey);
+        return source.IsObject() && path.IsString() &&
+               (input.references == nullptr || input.references->Find(path.GetString()) == nullptr);
+    }
+
+    // 공통 규칙으로 값 하나를 쓴다(enum 접두, 구멍 layer 이름, None, 참조, 그 밖은 그대로). 대상이
+    // 없는 참조는 부르는 쪽이 MissingReference로 먼저 거른다.
+    Result<void> WriteFieldValue(StringView ueClass, const FieldSchema& field, StringView key,
+                                 JsonValue source, JsonWriter& writer) noexcept {
+        using namespace exchange_material_graph;
+        if (source.IsString() && field.value.kind == ValueKind::Enum) {
+            const StringView alias = FindEnumValueAlias(ueClass, key, source.GetString());
+            return writer.String(
+                !alias.IsEmpty() ? alias : exchange_settings::EnumName(source.GetString()));
+        }
+
+        if (source.IsString() && IsHoleLayerName(ueClass, key, source.GetString())) {
+            return writer.String(RocksHoleLayerName);
+        }
+
+        if (source.IsString() && source.GetString() == NoneName) {
+            return writer.String(StringView());
+        }
+
+        const JsonValue path = exchange_detail::Member(source, ObjectPathKey);
+        if (!source.IsObject() || !path.IsString()) {
+            return exchange_settings::CopyValue(writer, source);
+        }
+
+        const AssetId* id =
+            input.references != nullptr ? input.references->Find(path.GetString()) : nullptr;
+        if (id == nullptr) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        StringBuilder<64> text(allocator);
+        if (auto formatted = text.TryAppendFormat("{}", *id); !formatted) {
+            return formatted;
+        }
+
+        if (auto begun = writer.BeginObject(); !begun) {
+            return begun;
+        }
+
+        if (auto keyed = writer.Key(AssetIdKey); !keyed) {
+            return keyed;
+        }
+
+        if (auto value = writer.String(text.View()); !value) {
+            return value;
+        }
+
+        return writer.EndObject();
+    }
+
+    // 원소마다 입력 핀을 만드는 struct 배열이다(8.7절 15번). 원소에 결정적 id를 넣는다. Rocks
+    // 원소에 없는 칸과 대상이 없는 참조는 그 칸만 버리고 경고한다.
+    Result<void> WritePinElements(usize index, const TypeSchema& element, JsonValue source,
+                                  JsonWriter& writer) noexcept {
+        using namespace exchange_material_graph;
+        const SourceNode& node = nodes[index];
+        if (!source.IsArray()) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        if (auto begun = writer.BeginArray(); !begun) {
+            return begun;
+        }
+
+        for (usize at = 0; at < source.Size(); ++at) {
+            if (auto written = WritePinElement(index, node, element, at, source.At(at), writer);
+                !written) {
+                return written;
+            }
+        }
+
+        return writer.EndArray();
+    }
+
+    Result<void> WritePinElement(usize index, const exchange_material_graph::SourceNode& node,
+                                 const TypeSchema& element, usize at, JsonValue item,
+                                 JsonWriter& writer) noexcept {
+        using namespace exchange_material_graph;
+        if (!item.IsObject()) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        StringBuilder<256> name(allocator);
+        if (auto built = name.TryAppendFormat("{}:{}", node.name, at); !built) {
+            return built;
+        }
+
+        StringBuilder<64> id(allocator);
+        if (auto built = id.TryAppendFormat("{}", ContentGuid(owner, ElementRole, name.View()));
+            !built) {
+            return built;
+        }
+
+        if (auto begun = writer.BeginObject(); !begun) {
+            return begun;
+        }
+
+        if (auto keyed = writer.Key(ElementIdKey); !keyed) {
+            return keyed;
+        }
+
+        if (auto written = writer.String(id.View()); !written) {
+            return written;
+        }
+
+        for (usize slot = 0; slot < item.Size(); ++slot) {
+            const StringView key = item.KeyAt(slot);
+            const JsonValue value = item.ValueAt(slot);
+            // UE null(참조 없음 등)은 Rocks 기본값과 같다.
+            if (value.IsNull()) {
+                continue;
+            }
+
+            const StringView rocksKey = exchange_settings::RocksKey(key);
+            const FieldSchema* field = FindField(element, rocksKey);
+            if (field == nullptr || MissingReference(value)) {
+                if (auto warned = Warn(AssetDiagnosticCode::UnsupportedSetting, index, key);
+                    !warned) {
+                    return warned;
+                }
+
+                continue;
+            }
+
+            if (auto keyed = writer.Key(rocksKey); !keyed) {
+                return keyed;
+            }
+
+            if (auto written = WriteFieldValue(node.ueClass, *field, key, value, writer);
+                !written) {
+                return written;
+            }
         }
 
         return writer.EndObject();
@@ -2334,8 +2478,9 @@ struct ExchangeMaterialGraphBuilder {
                      const exchange_material_graph::NodePins& pins,
                      const Array<bool>& used) const noexcept {
         using namespace exchange_material_graph;
-        // 함수 호출은 번호로 맞춘다(입력 i ↔ inputs[i]의 P_<id> — UX4b1b3a 1).
-        if (node.ueClass == FunctionCallClass) {
+        // 함수 호출은 번호로 맞춘다(입력 i ↔ inputs[i]의 P_<id> — UX4b1b3a 1). 배열 원소가 핀을
+        // 만드는 노드도 같다: 핀 순서가 UE와 같고 이름은 겹칠 수 있다(8.7절 15번).
+        if (node.ueClass == FunctionCallClass || HasPinElements(node.ueClass)) {
             return at < pins.inputs.Size() && !used[at] ? at : NoIndex;
         }
 
@@ -2555,6 +2700,12 @@ struct ExchangeMaterialGraphBuilder {
         using namespace exchange_material_graph;
         const SourceNode& node = nodes[index];
         const NodePins& nodePins = pins[index];
+        // 번호로 맞추는 배열 핀은 수가 다르면 연결이 다른 원소로 갈 수 있다(8.7절 15번).
+        if (node.translatable && HasPinElements(node.ueClass) &&
+            node.inputs.Size() != nodePins.inputs.Size()) {
+            return Corrupt(index);
+        }
+
         Array<bool> used(allocator);
         Array<bool> connected(allocator);
         if (auto sized = used.TryResize(nodePins.inputs.Size()); !sized) {
