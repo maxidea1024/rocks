@@ -206,6 +206,14 @@ TEST(InspectorView_TargetsAndMessages) {
     REQUIRE(speed.Set(Int32Value(fixture.allocator, 6)).IsOk());
     CHECK(ProbeSpeed(fixture, probe) == 6);
 
+    // 보통 Actor는 스트리밍 필드를 보인다(WorldSettings는 이 범주를 숨긴다 —
+    // WorldSettingsPanel_FollowsLevel).
+    auto plain = fixture.world->SpawnActor<InspectorActor>();
+    REQUIRE(plain);
+    const ObjectHandle actors[] = {plain.Value()};
+    REQUIRE(view.SetTargets(fixture.Targets(actors)).IsOk());
+    CHECK(view.FindField("InspectorActor/Actor Streaming/spatiallyLoaded").IsValid());
+
     // 빈 선택은 대상 없음 안내, ShowMessage는 대상을 비우고 그 글이다.
     REQUIRE(view.SetTargets(fixture.Targets({})).IsOk());
     CHECK(!view.IsShowingGrid());

@@ -15,7 +15,9 @@ class ROCKS_WORLD_API LocalFogVolume : public Actor {
     ROCKS_GENERATED_BODY()
 
 public:
+    // 기본은 늘 읽는다(Docs/Design/WorldStreaming 2.3절 표 — 바꿀 수 있다).
     explicit LocalFogVolume(Allocator& allocator) noexcept : Actor(allocator) {
+        SetDefaultSpatiallyLoaded(false);
     }
 
     // 선언 root LocalFogVolumeComponent다(Docs/Design/Prefab 10.7절 — SpawnActor부터 있다.

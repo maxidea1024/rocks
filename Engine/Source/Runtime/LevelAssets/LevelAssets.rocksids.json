@@ -122,6 +122,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelAsset::streaming",
+      "id": "d39616ca911b41009e3f2e6b100a9643",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelAsset::streamingDescriptors",
+      "id": "8560c0ba10fe4410b975a6f10de0185a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelComponentData::codec",
       "id": "9cf808038ff84fb9b80d87b93962e8e0",
       "aliases": [],
@@ -233,6 +247,83 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::StreamingActorDescriptor::boundsMax",
+      "id": "423f8b08a8f843d3a0a659d1db791ee8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingActorDescriptor::boundsMin",
+      "id": "6fd08322947c44adb4584fdeaa34f0b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingActorDescriptor::entity",
+      "id": "31cc9f00ba6c49f385258899e617b813",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingActorDescriptor::kind",
+      "id": "4ef1199602c448888d5d0cfc5045874b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingActorDescriptor::references",
+      "id": "08c9ec9744984b458810f2a8d5488308",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingActorDescriptor::runtimeGrid",
+      "id": "8eb5905759ae476fbf09264d1c362f7e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingActorDescriptor::spatiallyLoaded",
+      "id": "014dae1048db4188bb9b8ebf63a6a918",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingActorDescriptor::type",
+      "id": "9c99b5cee6d7445d960b283848a7b505",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingActorDescriptor::worldLayers",
+      "id": "bdf9de7bf2c54991a4531965be529391",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldLayerAsset::debugColor",
+      "id": "b25330e4875c4cfcaf38cb3e384c21c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldLayerAsset::layerType",
+      "id": "afe02f3840ed4ad6a7aff62ed529c86a",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "subobject",
       "name": "rocks::LevelInstanceActor::sceneRoot",
       "id": "ee7f0cd9a7fa4f6db036d9becec1c1f1",
@@ -271,6 +362,34 @@
       "kind": "type",
       "name": "rocks::MapsSettings",
       "id": "1b113df24cac4655b9bee6ef9b46a1bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StreamingActorDescriptor",
+      "id": "14c4782549fb43329b26c03bb0d6525b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StreamingDescriptorKind",
+      "id": "b0565d0938b4468ca9da2627ff25f8df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WorldLayerAsset",
+      "id": "ba0e94bd26bb4eae92dd2e4ae02839b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WorldLayerType",
+      "id": "a881df8053d542a78e0612e73adadd30",
       "aliases": [],
       "retired": false
     }

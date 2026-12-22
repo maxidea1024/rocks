@@ -959,6 +959,16 @@ void LevelLoader::StartRead(Request& request) noexcept {
         }
 
         const LevelAsset& level = *value.Value();
+        // 스트리밍 레벨은 주 Level로만 읽는다(Docs/Design/WorldStreaming 2.1절 규칙 1).
+        if (level.streaming && !request.options.main) {
+            Log::Error(LogLevelLoader,
+                       "Level {Level} uses world streaming and can only be loaded as the main "
+                       "level",
+                       request.asset.value);
+            error = ErrorCode::Unsupported;
+            return;
+        }
+
         request.body = level.body;
         request.codec = level.bodyCodec;
         request.rawBytes = level.bodyRawBytes;

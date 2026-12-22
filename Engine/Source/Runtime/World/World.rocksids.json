@@ -80,6 +80,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Actor::runtimeGrid_",
+      "id": "976eb0453bb947ba92e921c9a9f6aa90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Actor::spatiallyLoaded_",
+      "id": "6ca137fd2e9f41b5b92257b400b53be0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Actor::tags_",
       "id": "ba077f6157b34155a17182b814cb49ad",
       "aliases": [],
@@ -89,6 +103,13 @@
       "kind": "field",
       "name": "rocks::Actor::tickSettings_",
       "id": "5103c0c5088547639a54f60302e0455a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Actor::worldLayers_",
+      "id": "7e7b70c097ed49a582d6e3d9d1e7be48",
       "aliases": [],
       "retired": false
     },
@@ -4560,6 +4581,62 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StreamingGrid::blockOnSlowStreaming",
+      "id": "3044881fa0dd47ad8fef924f72a3d975",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingGrid::cellSize",
+      "id": "7b1a16924c594c40964b55c01b868249",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingGrid::clientOnlyVisible",
+      "id": "91b66d92fb324d5abfdc04379305edf6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingGrid::is2D",
+      "id": "9c862b4f65ed4622a90040bdbbad45a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingGrid::loadingRange",
+      "id": "4bfca57371744fca89bab7053f13be74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingGrid::name",
+      "id": "a82296ad13a84b3da150d1f93afc852d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingGrid::origin",
+      "id": "18d33d7bdd37464e9bd39f3ed2228e4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingGrid::priority",
+      "id": "ffab916f0f7942fb99898e61cb3b27b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TickSettings::fixedTick",
       "id": "8dc9c02164294221a66e238638a27b04",
       "aliases": [],
@@ -4798,6 +4875,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::WorldLayerEntry::initialState",
+      "id": "c646a5ba774741c6936fc9949ae88ae7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldLayerEntry::layer",
+      "id": "1c29562d757340f586e0e1528a6da91c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldLayerEntry::parent",
+      "id": "67e8e1038e5d466abad4732ae26507c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldLayerEntry::priority",
+      "id": "67de7f3cbd8e45319c8dea6b9a221987",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::WorldSettings::directorOverride",
       "id": "2e82d290ab294a5db6e726b3e71f5da4",
       "aliases": [],
@@ -4877,6 +4982,48 @@
       "kind": "field",
       "name": "rocks::WorldSettings::overrideWorldGravity",
       "id": "6f5a1d4951c64cc0bf32f030e5696c41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldSettings::streaming",
+      "id": "0fcef490eb61477c97a44e1ad1c69739",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldStreamingSettings::additionalGrids",
+      "id": "7a39b11d73ab4398ac211f046d3ec0c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldStreamingSettings::enabled",
+      "id": "5fed6d71c9da47008575c4726734ebf4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldStreamingSettings::layerOperator",
+      "id": "8430bcfe443c4199801070e1566fded1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldStreamingSettings::layers",
+      "id": "05cb46e959514879ae358571309ce04b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldStreamingSettings::mainGrid",
+      "id": "8747db42fd7646eeb24c3d950ff9bba2",
       "aliases": [],
       "retired": false
     },
@@ -5953,6 +6100,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::StreamingGrid",
+      "id": "6c208ecb282a4dfb88c2d92ad5095295",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TeleportMode",
       "id": "afa9875902ea4aefb69807369ceafe09",
       "aliases": [],
@@ -6065,8 +6219,36 @@
     },
     {
       "kind": "type",
+      "name": "rocks::WorldLayerEntry",
+      "id": "b8f00592440a4a318305bba44345c00b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WorldLayerOperator",
+      "id": "726e7c76515c4b2e83c110a567868e0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WorldLayerState",
+      "id": "9335387f3c8b45fda9fb7848c426ccad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::WorldSettings",
       "id": "fe5c3c5ab99f42be9774283e7827d796",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WorldStreamingSettings",
+      "id": "96ccfdfb6dbc4d31b1b8349b4fefe302",
       "aliases": [],
       "retired": false
     }

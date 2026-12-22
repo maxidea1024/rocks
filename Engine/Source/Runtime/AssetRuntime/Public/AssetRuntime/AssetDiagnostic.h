@@ -367,7 +367,11 @@ enum class AssetDiagnosticCode : uint16 {
     // EnforceStaticMeshLightmapRestrictions가 lightMapResolution·lightMapCoordinateIndex를 고쳤다
     // (바뀐 필드마다 하나, detail = StaticMeshLightmapField — 옛 값·새 값은 담지 않는다). 임포트·
     // 쿠킹·굽기 추출이 낸다.
-    LightmapSettingAdjusted
+    LightmapSettingAdjusted,
+    // 레벨 저장 검증의 스트리밍 설정 규칙(Docs/Design/WorldStreaming 2.1절 — World
+    // LevelDiagnosticCode의 같은 이름 값, 오류): 켠 WorldSettings::streaming의 격자·층 값이 규칙에
+    // 어긋난다. 편집기 저장·쿠킹이 낸다.
+    InvalidStreamingSettings
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

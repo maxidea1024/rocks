@@ -1,4 +1,7 @@
+#include "LevelStreamingChecks.h"
+
 #include <World/Actor.generated.h>
+#include <World/ActorReferences.h>
 #include <World/Level.generated.h>
 #include <World/LevelMembership.h>
 #include <World/LevelSaveChecks.h>
@@ -336,6 +339,8 @@ struct LevelActorScan {
     // levelScript 필드 값과 그것이 actors에 있는지다.
     ObjectHandle named;
     bool listed = false;
+    // actors의 첫 WorldSettings다(없으면 null).
+    ObjectHandle settings;
 };
 
 // Level actors를 한 번 훑어(출시 빌드 로드마다 도는 검사라 순회는 하나다) 두 규칙을 본다. 위반을
@@ -384,6 +389,10 @@ Result<void> CheckLevelActors(ObjectRegistry& registry, const ObjectAccessContex
                                                  ? LevelDiagnosticCode::WorldSettingsNotFirst
                                                  : LevelDiagnosticCode::MissingWorldSettings;
             const bool violation = found || index != 0;
+            if (!found) {
+                scan.settings = actor;
+            }
+
             found = true;
             if (violation) {
                 if (auto added = AddWorldSettingsDiagnostic(code, actor, &index, out); !added) {
@@ -1046,6 +1055,16 @@ Result<void> ValidateLevelForSave(ObjectRegistry& registry, TypeRegistry& types,
                                     : Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 켠 스트리밍 설정의 값 규칙이다(Docs/Design/WorldStreaming 2.1절). WorldSettings가 없으면 이미
+    // 위반이다.
+    if (!scan.settings.IsNull()) {
+        if (auto checked =
+                detail::CheckWorldStreamingSettings(registry, access, scan.settings, out);
+            !checked) {
+            return checked;
+        }
+    }
+
     auto fields = FindOwnershipFields(types);
     if (!fields) {
         return Result<void>::Failure(fields.Error());
@@ -1156,6 +1175,62 @@ Result<void> ValidateEditorOnlyObjects(ObjectRegistry& registry, TypeRegistry& t
                                 : Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
+Result<void> CollectActorReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    ObjectHandle actor, Array<ObjectHandle>& out) noexcept {
+    ObjectAccessScope scope(access);
+    Allocator& allocator = out.GetAllocator();
+    auto type = registry.AcquireType(access, actor);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    if (!type.Value().IsA(ObjectTypeIdOf<Actor>())) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    LevelNodes nodes(allocator);
+    HashSet<ObjectHandle> seen(allocator);
+    if (auto added = AddSubtree(registry, access, actor, allocator, nodes, seen); !added) {
+        return added;
+    }
+
+    // 쿠킹에서 사라지는 Actor(EditorOnly 클래스·저장하지 않는 객체)는 남기는 참조가 없다.
+    if (nodes.cookedNodes.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    OutsideReferenceCollector collector(allocator);
+    if (auto collected = CollectOutsideReferences(registry, access, nodes.cookedNodes.View(), true,
+                                                  allocator, collector);
+        !collected) {
+        return collected;
+    }
+
+    HashSet<ObjectHandle> known(allocator);
+    for (const ObjectHandle earlier : out) {
+        if (auto added = known.Add(earlier); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    for (const OutsideReference& reference : collector.references) {
+        auto added = known.Add(reference.target);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        if (added.Value() == InsertOutcome::AlreadyPresent) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(reference.target); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 StringView LevelDiagnosticCodeName(LevelDiagnosticCode code) noexcept {
     switch (code) {
     case LevelDiagnosticCode::CrossLevelReference:
@@ -1180,6 +1255,8 @@ StringView LevelDiagnosticCodeName(LevelDiagnosticCode code) noexcept {
         return "WorldSettingsNotFirst";
     case LevelDiagnosticCode::LevelScriptCollider:
         return "LevelScriptCollider";
+    case LevelDiagnosticCode::InvalidStreamingSettings:
+        return "InvalidStreamingSettings";
     }
 
     return "Unknown";

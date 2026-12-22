@@ -7,6 +7,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Text/String.h>
+#include <LevelAssets/StreamingActorDescriptor.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/SoftObjectRef.h>
 #include <StaticLighting/LevelLightingData.h>
@@ -72,6 +73,7 @@ public:
         : bodyTypes(allocator), bodySubobjects(allocator), assetReferences(allocator),
 #if ROCKS_WITH_EDITOR_DATA
           editorAssetReferences(allocator), placementTypes(allocator),
+          streamingDescriptors(allocator),
 #endif
           softReferences(allocator), entityLevels(allocator), componentData(allocator),
           lightingData(allocator) {
@@ -97,7 +99,15 @@ public:
     // hook으로 채운다, Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B5). 색인 태그
     // Level.BodyType이 bodyTypes에 없는 것을 함께 내 레벨 쿠킹 키가 그 타입 기본값을 본다.
     ROCKS_PROPERTY(ReadOnly, EditorOnly) Array<Guid> placementTypes;
+    // 저장 Actor·배치마다의 스트리밍 기술자다(Docs/Design/WorldStreaming 2.5절 —
+    // StreamingDescriptorLess 순·중복 없음). 스트리밍을 켜지 않은 레벨도 적는다(다른 스트리밍
+    // 레벨의 셀에 구워질 수 있다 — 3.8절). 쿠킹 패키지에는 없다.
+    ROCKS_PROPERTY(ReadOnly, EditorOnly) Array<StreamingActorDescriptor> streamingDescriptors;
 #endif
+    // 스트리밍 레벨인지다(본문 WorldSettings::streaming.enabled를 저장이 옮겨 적는다 —
+    // Docs/Design/WorldStreaming 2.1절 규칙 1). 로더가 본문을 해석하기 전에 본다: 스트리밍 레벨은
+    // 주 Level로만 읽는다.
+    ROCKS_PROPERTY(ReadOnly) bool streaming = false;
     // 함께 읽지 않는 대상(다른 레벨, LazyLoad 필드 값 — 2.4절) — Soft 의존이다.
     ROCKS_PROPERTY(ReadOnly) Array<SoftObjectRef<>> softReferences;
     // 다른 Level을 가리키는 SoftEntityId 값의 대상 레벨 표(4.4절 — entity 정렬).

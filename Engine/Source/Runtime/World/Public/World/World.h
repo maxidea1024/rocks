@@ -359,6 +359,15 @@ struct ActorLedgerRetag {
     uint32 ledgerInstance = 0;
 };
 
+// 펼친 Actor가 속한 배치 원소다(LevelPlacementHooks::memberOf·World::GetPlacementMember).
+struct LevelPlacementMember {
+    // 원소의 인스턴스 Guid(배치 기록이 저장하는 값)다. 빈 Guid면 배치에서 온 Actor가 아니다.
+    Guid instance{};
+    // 그 인스턴스의 첫 Actor(원형 순서로 처음 살아 있고 클래스가 EditorOnly가 아닌 것)인지다.
+    // 배치 하나를 나타내는 값이 필요한 곳(스트리밍 격자·층)이 이 Actor의 값을 쓴다.
+    bool first = false;
+};
+
 // 배치 기록 원소 타입 하나의 hook이다(World::BindLevelPlacementHooks — Docs/Design/Prefab/
 // 11-Pf5Placement.ko.md 14.7절). Level::Placements의 원소 타입은 World가 모르므로 타입을 아는
 // 모듈(Prefab)이 묶는다. Game 스레드에서 hook 밖으로(World 구조를 바꿔도 된다) 부른다. 배치 hook
@@ -380,6 +389,11 @@ struct LevelPlacementHooks {
     // (SyncLevelPlacements DependencyFailed — SetLevelPlacements가 기록을 통째로 정하면 풀린다).
     Result<void> (*sync)(World& world, ObjectHandle level, LevelPlacementSyncPurpose purpose,
                          Array<InstancedStruct<>>& out, void* user) noexcept = nullptr;
+    // actor가 이 hook이 펼친 Actor면 어느 원소의 것인지 답한다(아니면 빈 값 —
+    // World::GetPlacementMember, 레벨 저장이 펼친 Actor를 배치 원소에 잇는다). null이면 이 타입의
+    // 펼친 Actor를 찾지 못한다. World 구조를 바꾸지 않는다.
+    LevelPlacementMember (*memberOf)(World& world, ObjectHandle actor,
+                                     void* user) noexcept = nullptr;
     // 묶음을 풀 때까지 살아야 한다.
     void* user = nullptr;
 };
@@ -2045,6 +2059,13 @@ public:
     // elementType의 묶음을 푼다. World hook 안·종료 뒤에도 부를 수 있다. 오류: 배치 hook 안 Busy,
     // 묶이지 않음 NotFound.
     Result<void> UnbindLevelPlacementHooks(TypeId elementType) noexcept;
+
+    // actor가 속한 배치 원소다(LevelPlacementHooks::memberOf — 묶인 순서로 처음 답한 값). 배치에서
+    // 온 Actor가 아니면 instance가 빈 Guid다. 게임 실행 중 spawn한 인스턴스도 값을 가질 수
+    // 있으므로, 저장하는 배치인지는 Level::Placements의 원소와 맞춰 본다. 예:
+    //   const LevelPlacementMember member = world.GetPlacementMember(actor);
+    //   if (member.instance != Guid{}) { /* 같은 instance의 배치 원소에 속한다 */ }
+    LevelPlacementMember GetPlacementMember(ObjectHandle actor) noexcept;
 
     // level의 배치 기록을 원소 타입별로 나눠 묶인 spawn hook에 넘기고 펼치지 못한 원소 수의 합을
     // 돌려준다(레벨 편입 뒤 — LevelAssets AdoptLevelBody가 부른다). 묶인 hook이 없는 타입의 원소와

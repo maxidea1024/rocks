@@ -73,6 +73,8 @@ struct LevelFields {
     Span<const LevelComponentData> componentData{};
     // lightingData 대상이다(비면 없음 — Docs/Design/Ignis 14.6.7절).
     AssetId lighting{};
+    // LevelAsset::streaming과 기술자 행 하나다(Docs/Design/WorldStreaming 2.5절).
+    bool streaming = false;
 };
 
 Result<void> WriteFields(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -117,6 +119,18 @@ Result<void> WriteFields(ObjectRegistry& registry, const ObjectAccessContext& ac
             return pushed;
         }
     }
+
+    level.streaming = fields.streaming;
+#if ROCKS_WITH_EDITOR_DATA
+    level.streamingDescriptors.Clear();
+    if (fields.streaming) {
+        StreamingActorDescriptor row(level.streamingDescriptors.GetAllocator());
+        row.entity = Guid{1, 1};
+        if (auto pushed = level.streamingDescriptors.TryPushBack(Move(row)); !pushed) {
+            return pushed;
+        }
+    }
+#endif
 
     if (!fields.lighting.IsNull()) {
         if (auto assigned = level.lightingData.TryAssign(fields.lighting, ""); !assigned) {
@@ -205,6 +219,8 @@ struct CookSetup {
     bool editorNoteSettings = false;
     // 비지 않으면 LevelAsset.lightingData 대상이다(Docs/Design/Ignis 14.6.7절).
     AssetId lightingData{};
+    // 참이면 스트리밍 레벨이다(LevelAsset::streaming·기술자 행 하나).
+    bool streaming = false;
 };
 
 constexpr int32 EditorNoteValue = 7;
@@ -458,6 +474,7 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
     auto staged = set.StageBulk(FixedId(LevelId), Move(editor.bytes));
     LevelFields fields{staged ? staged.Value() : BulkDataRef{}, &editor, base};
     fields.lighting = setup.lightingData;
+    fields.streaming = setup.streaming;
     if (!setup.navigation.IsEmpty()) {
         Array<uint8> navigation(env.allocator);
         if (!navigation.TryAppend(setup.navigation)) {
@@ -2041,6 +2058,51 @@ TEST(LevelPackage_WorldSettingsCookDropsEditorOnlyFields) {
         });
     CHECK(values && values.Value());
     CHECK(scene.loader->UnloadLevel(Move(record.level)));
+}
+
+// 스트리밍 레벨(Docs/Design/WorldStreaming 2.1절 규칙 1): 쿠킹 LevelAsset은 표시만 남고 기술자가
+// 없다. 주 Level이 아닌 요청은 두 길 모두 Unsupported이고 아무것도 편입하지 않으며, 주 Level이면
+// 읽는다.
+TEST(LevelLoader_StreamingLevelLoadsOnlyAsMain) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LevelLoadScene scene(env);
+    CookSetup setup{CookBulkCodec::Zstd, true};
+    setup.streaming = true;
+    REQUIRE(scene.Start(setup));
+    const usize levels = LevelCountOf(*scene.world);
+    LoadRecord record;
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    REQUIRE(scene.Run());
+    CHECK(record.calls == 1 && record.error == ErrorCode::Unsupported);
+    CHECK(scene.loader->PrepareLevelNow(MapRef(env, LevelId), {}).Error() ==
+          ErrorCode::Unsupported);
+    CHECK(LevelCountOf(*scene.world) == levels);
+    CHECK(scene.world->ExternalCreationPermits() == 0);
+
+    AssetRequest request;
+    request.id = FixedId(LevelId);
+    auto lease = scene.rig.manager->LoadBlocking(request, "LevelLoaderTests");
+    REQUIRE(lease);
+    bool cookedFields = false;
+    REQUIRE(scene.rig.manager->With(lease.Value(), [&](ObjectHandle object) noexcept {
+        (void)WithBorrow<LevelAsset>(
+            scene.rig.manager->Registry(), object, [&](LevelAsset& asset) noexcept {
+                cookedFields = asset.streaming;
+#if ROCKS_WITH_EDITOR_DATA
+                cookedFields = cookedFields && asset.streamingDescriptors.IsEmpty();
+#endif
+                return true;
+            });
+    }));
+    CHECK(cookedFields);
+
+    LevelLoadOptions options;
+    options.main = true;
+    auto prepared = scene.loader->PrepareLevelNow(MapRef(env, LevelId), options);
+    REQUIRE(prepared);
+    CHECK(prepared.Value().IsMain());
 }
 
 // 동기 준비(LevelLoader::PrepareLevelNow — Docs/Design/WorldSettings 4.4절 1, WT2): Advance 없이 한

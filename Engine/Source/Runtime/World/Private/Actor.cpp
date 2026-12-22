@@ -1,8 +1,10 @@
+#include "ActorLabelEdit.h"
 #include "WorldTags.h"
 
 #include <Base/Compiler.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Object/NameField.h>
 #include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -540,6 +542,70 @@ Result<void> Actor::SetLabel(StringView label) noexcept {
     }
 
     return label_.TryAssign(label);
+}
+
+Result<void> Actor::SetRuntimeGrid(Name grid) noexcept {
+    if (!HasWorld()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (GetState() == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    if (auto valid =
+            ValidateNameFieldToken(GetWorld().Objects().Names(), grid, worldLayers_.GetAllocator());
+        !valid) {
+        return valid;
+    }
+
+    runtimeGrid_ = grid;
+    return Result<void>::Success();
+}
+
+Result<void> Actor::SetSpatiallyLoaded(bool spatial) noexcept {
+    if (HasWorld() && GetState() == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    if (spatial && !CanBeSpatiallyLoaded()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    spatiallyLoaded_ = spatial;
+    return Result<void>::Success();
+}
+
+Result<void> Actor::SetWorldLayers(Span<const SoftObjectRef<Object>> layers) noexcept {
+    if (HasWorld() && GetState() == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    Array<SoftObjectRef<Object>> copy(worldLayers_.GetAllocator());
+    if (auto reserved = copy.TryReserve(layers.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const SoftObjectRef<Object>& layer : layers) {
+        SoftObjectRef<Object> value(copy.GetAllocator());
+        if (auto assigned = value.TryAssign(layer); !assigned) {
+            return assigned;
+        }
+
+        (void)copy.TryPushBack(Move(value));
+    }
+
+    worldLayers_ = Move(copy);
+    return Result<void>::Success();
+}
+
+bool Actor::CanEdit(const EditQuery& query) const noexcept {
+    if (query.origin != EditOrigin::User && query.origin != EditOrigin::Tool) {
+        return true;
+    }
+
+    static const Guid spatialField = detail::FindActorFieldId(SpatiallyLoadedFieldName);
+    return query.memberField != spatialField || CanBeSpatiallyLoaded();
 }
 #endif
 

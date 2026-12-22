@@ -47,6 +47,8 @@ AssetDiagnosticCode LevelDiagnosticAssetCode(LevelDiagnosticCode code) noexcept 
         return AssetDiagnosticCode::WorldSettingsNotFirst;
     case LevelDiagnosticCode::LevelScriptCollider:
         return AssetDiagnosticCode::LevelScriptCollider;
+    case LevelDiagnosticCode::InvalidStreamingSettings:
+        return AssetDiagnosticCode::InvalidStreamingSettings;
     }
 
     return AssetDiagnosticCode::None;

@@ -8,16 +8,19 @@
 2. 기술자 표 대조는 종류마다 한다(2.5절). 다르면 `CorruptData`, 진단 `StreamingDescriptorsStale`(asset = 레벨, 첫 어긋난 entity). 쿠킹은 표를 고쳐 쓰지 않는다.
    - `Actor` 행의 `entity` 집합 = EditorOnly를 뺀 본문 저장 Actor 집합. 행마다 `type`이 Actor 클래스와 같다.
    - `Placement` 행의 `entity` 집합 = 본문 배치 기록의 instanceGuid 집합.
-   - 본문에 있는 Actor 사이 강한·weak 참조와 펼친 노드 참조 행은 모두 표의 `references`에 있어야 한다(표에만 있는 것은 괜찮다 — 묶음이 커질 뿐이다). 펼친 노드에서 나가는 참조는 본문에 없어 표만 믿는다.
-   - 배치의 prefab이 레벨 저장 뒤에 바뀌면 bounds와 나가는 참조가 낡을 수 있다. 배치 기록의 `baseRevision`이 지금 원형과 다르면 Warning `StreamingPlacementStale`이다(쿠킹은 계속한다 — prefab 하나를 고칠 때마다 모든 레벨을 다시 저장하게 하지 않는다).
+   - `LevelAsset::streaming` = 본문 `WorldSettings::streaming.enabled`.
+   - 본문에 있는 Actor 사이 강한·weak 참조는 모두 표의 `references`에 있어야 한다(표에만 있는 것은 괜찮다 — 묶음이 커질 뿐이다). 펼친 노드에서 나가는 참조는 본문에 없어 표만 믿는다.
+   - 펼친 노드 참조 행이 있는 Actor는 표의 `references`에 `Placement` 행이 하나는 있어야 한다. 행의 대상은 펼친 Actor의 entity라서 쿠킹이 배치를 펼치지 않고는 어느 배치인지 알 수 없다.
+   - 인스턴스 Guid를 읽는 hook이 없거나 Guid가 빈 배치 원소는 행이 없고 주 본문에 남는다.
+   - 배치의 prefab이 레벨 저장 뒤에 바뀌면 bounds와 나가는 참조가 낡을 수 있다. 배치 기록의 `baseRevision`이 지금 원형과 다르면 Warning `StreamingPlacementStale`이다 — 레벨마다 한 줄이고 수와 첫 배치를 적는다. 배치 쿠커의 `LevelPlacementCooker::IsPlacementStale`이 답한다(쿠킹은 계속한다 — prefab 하나를 고칠 때마다 모든 레벨을 다시 저장하게 하지 않는다).
 3. 배치는 묶음·셀 규칙에서 Actor와 같게 다룬다.
 4. 같은 Level 안이라 지형 이웃 조회(LP-D24)는 스트리밍 레벨이면 레벨 하나 안에서 끝난다 — 쿠커가 행을 셀로 나누는 것은 행 쿠킹 뒤다(3.7절).
 
 ## 3.2 묶음(cluster)
 
-UE `GenerateObjectsClusters`(1.2.6절)와 같다.
+UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)는 `WorldStreamingEditor`의 순수 함수 `BuildStreamingPartition`이 한다. 로그를 쓰지 않고 경고를 `StreamingPartitionIssue` 목록으로 돌려주며, 쿠킹이 그것을 Warning으로 적는다. 셀 하나의 자리는 `PlaceInStreamingGrid`, 칸 상자는 `StreamingCellBounds`다.
 
-1. 기술자 행을 꼭짓점으로, `references`를 무향 간선으로 본 연결 요소가 묶음이다. 같은 Level에 없는 entity를 가리키는 참조는 무시한다(정의상 생기지 않는다 — 진단 없음).
+1. 기술자 행을 꼭짓점으로, `references`를 무향 간선으로 본 연결 요소가 묶음이다. 같은 Level에 없는 entity를 가리키는 참조는 무시한다(정의상 생기지 않는다 — 진단 없음). 종류가 다른 두 행이 같은 entity를 쓰면 그것을 가리키는 행은 둘 다와 묶는다.
 2. 묶음 안 어긋남을 고친다(UE `WorldPartitionStreamingGeneration.cpp:1693-1750`). 고침은 묶음 단위이고, 고칠 때마다 Warning 한 줄(묶음의 첫 entity·고친 칸):
    - `spatiallyLoaded`가 섞이면 묶음 전부 거짓.
    - 런타임 층 집합이 다르면 묶음 전부 층 없음.
@@ -30,13 +33,13 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다.
 
 1. 공간 로드 묶음: bounds(2D면 Z를 0으로)에서 단계 `L = ceil(max(log2(maxLength / cellSize), 0))`, L > 0이고 단계 L−1 셀 밖으로 나간 최대 길이 < `cellSize / 4`면 L−1. 셀 좌표 = `floor((중심 − origin) / (cellSize × 2^L))`(2D면 Z 좌표 0). `maxLength` = bounds 축 길이 최댓값.
 2. 공간 밖 묶음: 공간 밖 셀(좌표 없음).
-3. 셀 열쇠 = (격자 번호, 공간 여부, L, x, y, z, 층 번호 정렬 목록). 같은 열쇠의 묶음은 한 셀이다 — **층 조합마다 다른 셀**(UE `...HashSetStreamingGeneration.cpp:83-107`).
-4. 단계 상한 `MaxStreamingCellLevel = 40`(2^40 × cellSize가 좌표 범위를 넘는다). 넘으면 `InvalidArgument`(묶음이 지나치게 크다).
-5. 셀 bounds = 셀 좌표 칸(2D면 Z 무한). 내용 bounds = 묶음 bounds 합. **소스 교차와 정렬은 내용 bounds를 쓴다**. UE 새 맵의 기본 `UseContent`와 같다(`SetDefaultValues` — `RuntimePartition.cpp:20-28`. 생성자의 `UseMinContentCellBounds`는 옛 자료 호환용이다). bounds 방식을 고르는 칸은 두지 않는다.
+3. 셀 열쇠 = (격자 번호, 공간 여부, L, x, y, z, 층 번호 정렬 목록). 같은 열쇠의 묶음은 한 셀이다 — **층 조합마다 다른 셀**(UE `...HashSetStreamingGeneration.cpp:83-107`). 셀 표도 이 순서로 정렬하고, 같은 격자 안에서는 공간 셀이 먼저다.
+4. 단계 상한 `MaxStreamingCellLevel = 40`(2^40 × cellSize가 좌표 범위를 넘는다). 넘으면 `InvalidArgument`(묶음이 지나치게 크다). 칸 번호가 2^53을 넘거나, 행의 bounds가 유효하지 않거나, 같은 (종류, entity) 행이 둘이어도 `InvalidArgument`이고 어느 행인지 issue로 남긴다.
+5. 셀 bounds = 셀 좌표 칸(2D면 Z는 ±`HalfWorldMax` — UE와 같다). 공간 밖 셀은 내용 bounds와 같다. 내용 bounds = 묶음 bounds 합. **소스 교차와 정렬은 내용 bounds를 쓴다**. UE 새 맵의 기본 `UseContent`와 같다(`SetDefaultValues` — `RuntimePartition.cpp:20-28`. 생성자의 `UseMinContentCellBounds`는 옛 자료 호환용이다). bounds 방식을 고르는 칸은 두지 않는다.
 
 ## 3.4 격자 고르기와 다른 기능의 격자
 
-- Actor의 `runtimeGrid`가 격자를 고른다(2.3절). 지형 region은 지형이 정한 격자 이름을 `runtimeGrid`로 적는다(지형 격자 크기는 region 크기 — Terrain 9장, 셀 크기와 따로). 지형이 자기 격자를 쓰려면 맵 `grids`에 그 이름이 있어야 한다(없으면 기본 격자 + Warning — 2.3절).
+- Actor의 `runtimeGrid`가 격자를 고른다(2.3절). 지형 region은 지형이 정한 격자 이름을 `runtimeGrid`로 적는다(지형 격자 크기는 region 크기 — Terrain 9장, 셀 크기와 따로). 지형이 자기 격자를 쓰려면 맵 `additionalGrids`에 그 이름이 있어야 한다(없으면 기본 격자 + Warning — 2.3절).
 - HLOD 격자(UE HLOD partition)는 CR36이 더한다. 지금 셀 표의 `hlod`는 늘 거짓이다.
 
 ## 3.5 항상 로드
@@ -58,12 +61,12 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다.
 | 칸 | 형 | 뜻 |
 | --- | --- | --- |
 | `name` | `String` | 진단 이름 `<격자>_L<L>_X<x>_Y<y>[_Z<z>]` 또는 `<격자>_NonSpatial`, 층이 있으면 `_` + 층 번호들 |
-| `grid` | `uint16` | `streaming.grids` 번호 |
+| `grid` | `uint16` | 격자 번호(`WorldStreamingSettings::Grid` — 0이 주 격자) |
 | `spatial` | `bool` | |
 | `hierarchyLevel` | `uint8` | L. 공간 밖 셀은 `NonSpatialHierarchyLevel`(255 — UE도 최댓값, `...HashSetStreamingGeneration.cpp:166`) |
-| `coordinates` | `Array<int64>`(3) | x·y·z(공간 밖이면 0) |
+| `x`·`y`·`z` | `int64` | 칸 번호(공간 밖이면 0) |
 | `layers` | `Array<uint16>` | `streaming.layers` 번호(정렬) |
-| `cellBounds`·`contentBounds` | `Box3d` | 3.3절. 스트리밍 판정은 `contentBounds`를 쓴다 |
+| `cellMin`·`cellMax`·`contentMin`·`contentMax` | `Vec3d` | 3.3절 칸 상자와 내용 상자(cm). 스트리밍 판정은 내용 상자를 쓴다 |
 | `priority` | `int32` | 격자 `priority` + 셀 층 `priority` 합 |
 | `blockOnSlowStreaming`·`clientOnlyVisible` | `bool` | 격자 값 |
 | `hlod` | `bool` | 늘 거짓(CR36 자리) |
@@ -74,23 +77,23 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다.
 
 배치 기록과 펼친 노드 참조 행은 에셋 칸이 아니라 본문 graph 안 `Level` 객체의 필드다(`Level.h` — `placements`·`expandedReferences`). 셀 본문의 `Level` 객체가 자기 셀 몫을 가진다.
 
-셀 본문을 만드는 법: 쿠킹의 임시 Registry에서 EditorOnly를 뺀 뒤, 원래 `Level`의 `actors`·배치·참조 행을 셀별 새 `Level` 객체로 옮기고 하나씩 `EncodeLevelBody`한다. 원래 `Level`에는 주 본문 몫만 남는다. 지금은 본문 하나만 인코딩하므로, 나누는 World API(`SplitLevelForCells` — 편입하지 않은 `Level` 전용, `LevelStrip`과 같은 접근 자리)를 WS3에서 더한다.
+셀 본문을 만드는 법: 쿠킹의 임시 Registry에서 EditorOnly를 뺀 뒤, 원래 `Level`의 `actors`·배치·참조 행을 셀별 새 `Level` 객체로 옮기고 하나씩 `EncodeLevelBody`한다. 원래 `Level`에는 주 본문 몫만 남는다. 나누기는 World API `SplitLevelForCells`(편입하지 않은 `Level` 전용)가 하고, 순서는 Strip → 배치 쿠커 → 나누기 → 본문마다 인코딩 → componentData 쿠킹이다. WorldSettings와 레벨 스크립트는 셀에 넣을 수 없다(저장이 두 Actor의 층을 적지 않는다).
 
 규칙:
 
 1. **셀 의존은 Soft로 적는다.** 주 패키지의 Hard 의존(`assetReferences`)은 주 본문의 것만이다. 셀의 Hard 에셋은 `assets`(Soft)에 두어 주 레벨과 함께 상주하지 않게 한다. 쿠커는 원천 간선(편집기 레벨의 Hard)을 따라 그 에셋을 쿠킹 대상에 넣는다. 매니페스트 검증은 대상 밖 Soft를 오류로 잡지 않으므로(로드 때 `NotFound`), 레벨 처리기가 셀 `assets`마다 쿠킹 대상인지 따로 검사하고 아니면 `MissingDependency`로 실패한다.
 2. 셀 본문 bulk는 주 본문과 같은 배치(sidecar가 있으면 sidecar)·같은 codec을 쓴다. 셀마다 범위 읽기 한 번이다(LevelLoader 본문 읽기와 같은 길).
-3. 셀 표는 entity가 셀 하나에만 든다(셀 사이 중복 없음). 주 본문 entity와도 겹치지 않는다. 본문 인코딩은 강한 참조로 닿는 객체를 모두 담으므로, 인코딩 뒤 본문 노드의 Actor 집합이 그 셀(또는 주 본문)의 소속과 정확히 같은지 검사한다. 다르면 `CorruptData`(`StreamingDescriptorsStale`)다.
+3. 셀 표는 entity가 셀 하나에만 든다(셀 사이 중복 없음). 주 본문 entity와도 겹치지 않는다. 본문 인코딩은 강한 참조로 닿는 객체를 모두 담으므로, 인코딩 뒤 본문 노드의 Actor 집합이 그 셀(또는 주 본문)의 소속과 정확히 같은지 검사한다. 다르면 `CorruptData`(`StreamingDescriptorsStale`)다. 셀 Actor가 자기 `Level` 객체를 강한 참조로 가리켜도 같다(셀마다 `Level`이 다르다). weak로 가리키면 본문에서 null이 되므로 Warning이다.
 4. `entityLevels`(SoftEntityId가 가리키는 레벨 — Prefab 14.8절)는 주 Level 것 그대로다(셀은 같은 레벨 에셋의 일부다 — 4.8절).
 5. navigation 자료·`lightingData`는 이번 개정에서 주 Level에 그대로 둔다(셀별 나누기는 Navigation·Ignis 요청 — 5.4절 WS8).
 6. 쿠킹 키: 본문·기술자 표·WorldSettings 값은 이미 패키지 콘텐츠 해시에 든다. 처리기 버전 Guid를 올린다(출력 모양이 바뀜).
 
-셀 본문의 로드 검증: 지금 쿠킹 로드 검증(`CheckLevelActors`)은 모든 `Level`에 WorldSettings 하나를 요구한다. 셀 본문용 검증 지점을 더해 WorldSettings 0개·레벨 스크립트 0개를 요구한다(하나라도 있으면 `CorruptData`). 쿠킹도 셀 본문을 쓴 뒤 같은 검증을 돌린다. 편입 쪽은 주가 아닌 `Level`의 WorldSettings 0개를 이미 받는다.
+셀 본문의 로드 검증: 지금 쿠킹 로드 검증(`CheckLevelActors`)은 모든 `Level`에 WorldSettings 하나를 요구한다. 셀 본문용 검증 지점 `LevelCheckPoint::CookedCell`을 더해 WorldSettings 0개·레벨 스크립트 0개를 요구한다(하나라도 있으면 진단 `DuplicateWorldSettings`·`DuplicateLevelScript` — 주 본문에 이미 있다 — 이고 로드는 `CorruptData`). 쿠킹도 셀 본문을 쓰기 전에 같은 검증을 돌린다. 편입 쪽은 주가 아닌 `Level`의 WorldSettings 0개를 이미 받는다.
 
 ## 3.7 행 나누기
 
-- componentData 행(LevelPackage 7장)은 행 `entity`가 든 셀로 간다. 쿠킹 행 키·이웃 가장자리 hash는 나누기 전에 계산한다(같은 레벨 안 조회 — 3.1절 4).
-- 펼친 노드 참조 행(Prefab 14.8절)은 referrer가 든 셀로 간다. 행은 weak 참조라 대상도 묶음 규칙(2.5절 `references`)으로 같은 셀이다. 대상이 다른 셀이면 기술자 표와 본문이 어긋난 것이라 `CorruptData`다(4.8절).
+- componentData 행(LevelPackage 7장)은 행 `entity`가 든 셀로 간다. 행은 레벨 전체의 행 표를 보는 쿠커가 한꺼번에 쿠킹한 뒤 나누므로, 쿠킹 행 키와 이웃 가장자리 hash는 나누기와 무관하다(3.1절 4).
+- 펼친 노드 참조 행(Prefab 14.8절)은 referrer가 든 셀로 간다. 행은 weak 참조라 대상도 묶음 규칙(2.5절 `references`)으로 같은 셀이다. 그 참조가 표에 있는지는 3.1절 2가 본다(4.8절).
 - 배치 기록은 기술자 행(3.1절 3)이 든 셀로 간다.
 
 ## 3.8 레벨 인스턴스 굽기(Prefab PF9d)

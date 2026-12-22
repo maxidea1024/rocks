@@ -134,6 +134,8 @@ Result<void> GameplayWorldSubsystem::StartPlay(World& world) noexcept {
 // --- PlayerStart ---
 
 PlayerStart::PlayerStart(Allocator& allocator) noexcept : Actor(allocator), tag_(allocator) {
+    // 로그인이 셀 스트리밍보다 앞서 찾는다(Docs/Design/WorldStreaming 2.3절 — 바꿀 수 있다).
+    SetDefaultSpatiallyLoaded(false);
 }
 
 PlayerStart::~PlayerStart() noexcept = default;

@@ -151,6 +151,7 @@ PrefabLevelPlacements::Create(Allocator& allocator, PrefabWorld& prefabs,
     LevelPlacementHooks hooks;
     hooks.spawn = &PrefabLevelPlacements::OnSpawn;
     hooks.sync = &PrefabLevelPlacements::OnSync;
+    hooks.memberOf = &PrefabLevelPlacements::OnMemberOf;
     hooks.user = made.Value().Get();
     if (auto bound = prefabs.GetWorld().BindLevelPlacementHooks(
             prefab_level_placements::PlacementType(), hooks);
@@ -190,6 +191,34 @@ PrefabLevelPlacements::~PrefabLevelPlacements() {
                    ErrorCodeName(unbound.Error()));
         platform::Fatal("PrefabLevelPlacements destroyed while its placement hooks stay bound");
     }
+}
+
+LevelPlacementMember PrefabLevelPlacements::OnMemberOf(World& world, ObjectHandle actor,
+                                                       void* user) noexcept {
+    PrefabWorld& prefabs = *static_cast<PrefabLevelPlacements*>(user)->prefabs_;
+    const PrefabInstanceId id = prefabs.InstanceOf(actor);
+    const PrefabInstanceRecord* record = prefabs.FindInstance(id);
+    if (record == nullptr) {
+        return LevelPlacementMember{};
+    }
+
+    LevelPlacementMember member;
+    member.instance = record->instanceGuid;
+    // 원형 순서로 처음 살아 있고 쿠킹에 남는 Actor다(지운 Actor는 추적 표에 없다 — 보통 첫
+    // 원소에서 멈춘다).
+    for (const ObjectHandle candidate : record->actors) {
+        if (candidate.IsNull() || !(prefabs.InstanceOf(candidate) == id)) {
+            continue;
+        }
+
+        auto type = world.Objects().AcquireType(world.Access(), candidate);
+        if (type && !HasFlag(type.Value().Schema().flags, TypeFlags::EditorOnly)) {
+            member.first = candidate == actor;
+            break;
+        }
+    }
+
+    return member;
 }
 
 Result<void> PrefabLevelPlacements::SetSync(const PrefabPlacementSyncHook& hook) noexcept {

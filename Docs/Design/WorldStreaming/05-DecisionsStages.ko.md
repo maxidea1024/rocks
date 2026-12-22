@@ -76,7 +76,7 @@
 | Terrain | TN12b region을 공간 로드 Actor로, 지형 격자 이름을 `runtimeGrid`에(WS3 뒤). 공유 속성을 가진 `Terrain`은 `CanBeSpatiallyLoaded()` 거짓 | 아니오 |
 | Navigation | 셀별 tile 자료를 셀 표에 둘지, 주 Level 자료를 셀 편입에 맞춰 붙일지 정하기(ND22·WS8). 그때까지 주 Level 자료를 한꺼번에 붙인다 | 아니오 |
 | Ignis·렌더 | 셀 Level의 구움 조회가 주 Level 자료를 보게(4.10절 — `GetLevelStreamingCell`), 셀별 자료 나누기(WS8). 그때까지 셀 Actor는 구움 자료를 못 찾는다. Ignis가 `LevelLightingRegistry`에서 고친다(볼륨 조회 포함) — WS4 push 커밋을 알린다 | WS5 전에 필요 |
-| Physics | region 격자가 `World::WithWorldSettings`로 `streaming.grids`의 셀 크기를 읽기(2.2절) | 아니오 |
+| Physics | region 격자가 `World::WithWorldSettings`로 `streaming.mainGrid`·`additionalGrids`의 셀 크기를 읽기(2.2절) | 아니오 |
 | Sparks | reload 대상을 모으기 앞에 `World::NotifyRegenerationPrepare()`와 회수(4.6절)는 WS5에서 이 세션이 `ScriptSession::ApplyPendingReload`에 넣는다(자리는 Sparks와 정함). EI4e: `Teleport` prefetch(4.7.1절), 층 API(4.4.4절), 셀 사이 참조(4.8절) — WS6 뒤 | 아니오 |
 | Strata | `streaming` 설정·Actor 칸은 Inspector에 그대로 나온다. 층 창·셀 보기는 후속 | 아니오 |
 
@@ -86,7 +86,7 @@
 
 | 단계 | 시험 |
 | --- | --- |
-| WS1 | 설정·칸 저장 왕복, 저장 검사 위반마다(빈 격자 이름·중복·0 크기·층 중복·부모 순환·앞 원소 아님), 기술자 표(bounds 합집합·bounds 없는 Actor·root 없는 Actor·강한/weak/EditorOnly 참조·펼친 노드 참조·EditorOnly Actor 빠짐·`Placement` 행의 합·스트리밍을 끈 레벨에도 적힘), 클래스별 공간 로드 기본값(`PlayerStart` 포함), `LevelAsset::streaming`이 설정을 따름, 쿠킹 패키지에 기술자가 남지 않음, 주 아닌 요청 `Unsupported` |
+| WS1 | 설정·칸 저장 왕복, 저장 검사 위반마다(빈 격자 이름·중복·0 크기·층 중복·부모 순환·앞 원소 아님), 기술자 표(bounds 합집합·bounds 없는 Actor·root 없는 Actor·강한/weak/EditorOnly 참조·펼친 노드 참조·EditorOnly Actor 빠짐·`Placement` 행의 합·스트리밍을 끈 레벨에도 적힘·옮겨 편입한 레벨), 사본 저장 되돌리기, 복제의 다시 매기기(평범한 복제·층과 함께 묶음), 층 에셋 타입 검사, 공간 로드 편집 잠금, 클래스별 공간 로드 기본값(`PlayerStart` 포함), `LevelAsset::streaming`이 설정을 따름, 쿠킹 패키지에 기술자가 남지 않음, 주 아닌 요청 `Unsupported` |
 | WS2 | 묶음(무향·사슬·자기 참조·없는 대상), 어긋남 셋과 Warning, 단계 계산 경계값(크기 = 셀·바로 위·1/4 넘침 규칙 양쪽), 음수 좌표, 원점 이동, 3D 격자, 층 조합, 단계 상한, 입력 순서를 섞어도 같은 결과 |
 | WS3 | 모든 Actor가 주 본문이나 셀 하나에 정확히 한 번, 셀 의존이 주 Hard 의존에 없음, 행 나누기, 낡은 기술자 `CorruptData`(Actor·배치·참조·`streaming` 칸마다), 셀 밖 Actor가 본문에 딸려 들어가면 실패, 셀 본문 검증(WorldSettings·레벨 스크립트가 있으면 거절), 셀 `assets`가 쿠킹 대상 밖이면 실패, 모르는 격자·층 Warning, 두 번 쿠킹 byte 동일, sidecar·패키지 안 bulk 두 프로필, 의존 에셋이 쿠킹 대상에 듦 |
 | WS4 | 맵 이동 재현(프레임 안 `OpenWorld` + 레벨 패키지 맵), 동기 구간 겹침·World Tick 안 거절, 구간 안 `IsInFrame()` 그대로, 편입 hook의 `OpenWorld`(미뤄짐)·`LoadBlocking`(`WrongContext`), 셀 본문이 WorldSettings 없이 준비됨, 우선순위 바꾸기(단계마다·끝난 요청), 준비 시간 한도(한 프레임에 여러 셀이 끝남·적어도 하나·`main` 제외), 준비만 하기·취소(단계마다)·동기로 끝내기, 셀 의존 하나 실패, 번호 밖, 함께 쓸 수 없는 옵션, lease가 셀 Level과 함께 놓임 |
@@ -100,3 +100,6 @@
 
 - 개정 1(2026-12-22): 첫 설계.
 - 개정 2(2026-12-22): 설계 리뷰 반영. 셀 본문 검증 지점(3.6절), 기술자 표를 모든 레벨에(WSD18)·행 종류 둘, 굽는 레벨의 색인 태그·의존·키(3.8절 7), 구운 Entity ID와 prefab 배치(WSD20), 동기 구간이 `IsInFrame()`을 바꾸지 않음(WSD12), 셀 본문 나누기를 `Level` 객체에서, `LevelAsset::streaming` 칸, 준비 시간 한도와 우선순위 API, 막고 기다리기의 `Settle`, 격자 상속·내용 bounds(WSD19)·느린 판정 비율 둘·클래스별 공간 로드 기본값을 UE와 맞춤, 재생성 준비 알림.
+- 개정 3(2026-12-22): WS1 구현에 맞춤. `grids`를 `mainGrid` + `additionalGrids`로(2.1절), 설정 검사를 저장·쿠킹 검증에(`InvalidStreamingSettings`)·층 에셋 타입 검사, 클래스 기본값 표를 Rocks 클래스로 채우고 편집 잠금(2.3절), 기술자 bounds를 `Bounds()` 크기로 고르고 두 모서리로 저장·격자 이름은 문자열·위치 없는 행을 한 줄로 알림·옮겨 편입한 레벨(2.5절), 사본 저장과 복제의 행 규칙.
+- 개정 4(2026-12-22): WS2 구현에 맞춤. 묶음·셀 배치 함수 이름과 issue 목록(3.2절), 셀 칸 상자의 2D Z 범위·셀 표 순서·칸 번호 2^53 상한·잘못된 행의 오류(3.3절)를 적었다. 단계는 로그 대신 두 배씩 늘려 정하고 넘침 한도는 정수 나눗셈 `cellSize / 4`다(부동소수점 log 반올림에 기대지 않는다).
+- 개정 5(2026-12-22): WS3 구현에 맞춤. 대조 규칙을 쿠킹이 볼 수 있는 것으로 정함(3.1절 2 — 펼친 노드 참조는 배치 행이 있는지만), 셀 표 칸을 저장할 수 있는 형으로(3.6절 — 칸 번호 셋·상자 모서리 넷), 나누는 순서와 셀에 넣지 않는 Actor, 셀 본문 검증 지점 `CookedCell`, componentData 행을 쿠킹 뒤에 나눔(3.7절).

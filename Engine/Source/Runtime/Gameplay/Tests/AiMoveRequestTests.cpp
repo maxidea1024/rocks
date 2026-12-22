@@ -281,6 +281,15 @@ ObjectHandle BuildFloor(World& world, NavigationWorldSubsystem& navigation) noex
         return {};
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 기본은 늘 읽는 Actor이고 바꿀 수 있다(Docs/Design/WorldStreaming 2.3절 표).
+    auto streaming =
+        world.With<NavMeshBoundsVolume>(volume.Value(), [](NavMeshBoundsVolume& value) noexcept {
+            return !value.IsSpatiallyLoaded() && value.CanBeSpatiallyLoaded();
+        });
+    CHECK(streaming && streaming.Value());
+#endif
+
     return box.Value();
 }
 

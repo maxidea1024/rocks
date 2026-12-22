@@ -4,20 +4,24 @@
 
 ## 2.1 스트리밍 설정(`WorldStreamingSettings`)
 
-`WorldSettings`에 `ROCKS_PROPERTY(Edit, ScriptReadOnly, Category = "World Streaming") WorldStreamingSettings streaming`을 더한다(UE는 `AWorldSettings`의 `UWorldPartition` 객체 — WorldSettings 3장 표 88행이 이 칸을 가리킨다).
+`WorldSettings`에 `ROCKS_PROPERTY(Edit, Category = "World Streaming") WorldStreamingSettings streaming`을 더한다(UE는 `AWorldSettings`의 `UWorldPartition` 객체 — WorldSettings 3장 표 88행이 이 칸을 가리킨다).
 
 | 칸 | 형 | 기본 | 뜻 |
 | --- | --- | --- | --- |
 | `enabled` | `bool` | 거짓 | 참이면 스트리밍 레벨이다. 쿠킹이 셀로 나누고(3장) 게임 World가 셀을 스트리밍한다(4장) |
-| `grids` | `Array<StreamingGrid>` | 격자 하나 `"Main"`(2.2절 기본값) | 이름 있는 격자. 첫 원소가 기본 격자다 |
+| `mainGrid` | `StreamingGrid` | 2.2절 기본값, 이름 빈 값 | 주 격자. Actor가 격자를 고르지 않으면 쓴다. 이름이 비면 `"Main"`(`DefaultStreamingGridName`)이다 |
+| `additionalGrids` | `Array<StreamingGrid>` | 빈 목록 | 이름으로 고르는 격자들 |
 | `layers` | `Array<WorldLayerEntry>` | 빈 목록 | 이 맵의 월드 층(2.4절) |
 | `layerOperator` | `WorldLayerOperator` | `Or` | 층이 여럿인 셀의 원하는 상태를 합치는 법(UE `EWorldPartitionDataLayersLogicOperator` — `WPH/WorldPartition.h:89-93`) |
+
+격자 번호는 0이 `mainGrid`, i + 1이 `additionalGrids[i]`다(`GridCount()`·`Grid(index)`). 주 격자를 배열 밖에 둔 까닭: 배열 기본값에 원소를 두면 지운 배열과 기본 배열을 구분하는 규칙이 따로 필요하고, 격자가 0개인 상태를 검사해야 한다. 따로 두면 주 격자는 늘 하나다.
 
 규칙:
 
 1. **주 Level만**(LevelScript LD11과 같다). 스트리밍 레벨을 주가 아닌 Level로 요청하면(레벨 인스턴스·`main` 거짓) `LevelLoader::RequestLevel`·`PrepareLevelNow`가 `Unsupported`다. 셀 요청(4.3.1절)은 예외다. 바깥 셀에 넣는 길은 쿠킹 굽기(3.8절)다.
    - 로더는 본문을 해석하기 전에 이것을 알아야 한다. 그래서 `LevelAsset`에 `ROCKS_PROPERTY(ReadOnly) bool streaming`을 두고 저장이 WorldSettings 값을 옮겨 적는다(편집·쿠킹 패키지 모두). 쿠킹은 두 값이 다르면 `StreamingDescriptorsStale`로 실패한다. 셀 표가 빈 스트리밍 레벨도 이 칸으로 구분된다.
-2. 저장 검사(LevelEditing 저장): `enabled`면 격자 이름이 비지 않고 서로 다르며, `cellSize`·`loadingRange` > 0, `layers`의 에셋이 서로 다르고 부모 번호가 앞 원소를 가리킨다(순환 없음). 어기면 저장 `InvalidArgument`(진단 칸 이름).
+2. 저장·쿠킹 검사(`ValidateLevelForSave`의 `EditorSave`·`Cook`): `enabled`면 더한 격자의 이름이 비지 않고 주 격자(이름이 비면 `"Main"`)를 포함해 서로 다르며, `cellSize`·`loadingRange` > 0, `origin`이 유한하고, `layers`의 에셋이 비지 않고 서로 다르며 부모 번호가 앞 원소를 가리킨다(순환 없음). 어기면 `InvalidArgument`이고 위반마다 진단 `InvalidStreamingSettings`(칸 경로 — 예 `streaming.additionalGrids[1].name`)다.
+   - 맵과 Actor의 층 칸이 가리키는 에셋이 `WorldLayerAsset`이 아니면 저장이 `TypeMismatch`다(`enabled`와 무관). 색인에 없는 에셋은 막지 않는다(의존 표의 없는 대상 경고).
 3. `enabled`를 바꾸는 것은 맵의 쿠킹 모양을 바꾼다 — 쿠킹 키에 든다(본문 해시가 담는다).
 
 ## 2.2 격자(`StreamingGrid`)
@@ -26,7 +30,7 @@ UE `URuntimePartitionLHGrid`에 해당한다(1.2.1·1.2.2절).
 
 | 칸 | 형 | 기본 | 뜻 |
 | --- | --- | --- | --- |
-| `name` | `Name` | `"Main"` | Actor `runtimeGrid`가 고르는 이름 |
+| `name` | `Name` | 빈 값 | Actor `runtimeGrid`가 고르는 이름. 주 격자만 비울 수 있다(그때 `"Main"`) |
 | `cellSize` | `int32`(cm) | 12800 | 단계 0 셀 한 변 |
 | `loadingRange` | `int32`(cm) | 25600 | 소스 모양이 격자 범위를 쓸 때의 반지름 |
 | `origin` | `Vec3d` | 0 | 격자 원점 |
@@ -43,21 +47,26 @@ UE `URuntimePartitionLHGrid`에 해당한다(1.2.1·1.2.2절).
 
 | 칸 | 형 | 기본 | 뜻 |
 | --- | --- | --- | --- |
-| `runtimeGrid` | `Name` | 빈 값 | 격자 이름. 빈 값은 기본 격자(`grids[0]`) |
+| `runtimeGrid` | `Name` | 빈 값 | 격자 이름. 빈 값은 주 격자(`mainGrid`) |
 | `spatiallyLoaded` | `bool` | 참 | 거짓이면 공간 밖 셀(층이 없으면 항상 로드 — 3.5절) |
 | `worldLayers` | `Array<SoftObjectRef<WorldLayerAsset>>` | 빈 목록 | 이 Actor가 든 월드 층 |
 
-- 클래스가 공간 로드를 막을 수 있다: `virtual bool CanBeSpatiallyLoaded() const noexcept`(기본 참, UE `CanChangeIsSpatiallyLoadedFlag`). 거짓인 클래스의 `spatiallyLoaded`는 저장이 거짓으로 적는다(진단 없음 — 클래스 규칙).
+- 클래스가 공간 로드를 막을 수 있다: `virtual bool CanBeSpatiallyLoaded() const noexcept`(기본 참, UE `CanChangeIsSpatiallyLoadedFlag`). 거짓인 클래스의 `spatiallyLoaded`는 저장이 거짓으로 적는다(진단 없음 — 클래스 규칙). `Actor::CanEdit`이 그 칸을 사용자·도구 편집에서 잠근다(파생이 자기 `CanEdit`을 두면 `Actor::CanEdit`도 함께 본다). 클래스 기본값은 생성자의 `SetDefaultSpatiallyLoaded(false)`다.
+- 세 칸의 Inspector 범주는 "Actor Streaming"이고, 늘 읽는 `WorldSettings`·`LevelScript`는 그 범주를 숨긴다.
 - 클래스별 기본값(UE와 같다. 표에 없는 클래스는 참·바꿀 수 있음):
 
 | 클래스 | `spatiallyLoaded` 기본 | 바꿀 수 있나 | UE |
 | --- | --- | --- | --- |
-| `WorldSettings`·레벨 스크립트·그 밖의 정보 Actor(UE Info 파생) | 거짓 | 아니오 | `Info.cpp:40`, `Info.h:48` |
-| directional light Actor | 거짓 | 아니오 | `Light.cpp:266`, `DirectionalLight.h:40` |
-| 범위 없는 후처리 볼륨 | 거짓 | 범위가 없는 동안 아니오 | `PostProcessVolume.cpp:172`, `.h:85` |
+| `WorldSettings`·`LevelScript` | 거짓 | 아니오 | `Info.cpp:40`, `Info.h:48` |
+| `HeightFog`·`SkyAtmosphere`·`VolumetricCloud`·`HeterogeneousVolume`·`SkyLight`(UE Info 파생) | 거짓 | 아니오 | 위와 같음 |
+| `DirectionalLight` | 거짓 | 아니오 | `Light.cpp:266`, `DirectionalLight.h:40` |
+| `LocalFogVolume` | 거짓 | 예 | `Info.cpp:40`, `LocalFogVolume.h:36` |
 | `PlayerStart` | 거짓 | 예 | `PlayerStart.cpp:68` |
+| `NavMeshBoundsVolume` | 거짓 | 예 | `NavMeshBoundsVolume.cpp:49` |
+| 범위 없는 후처리 볼륨 Actor(아직 없다 — 만들 때) | 거짓 | 범위가 없는 동안 아니오 | `PostProcessVolume.cpp:172`, `.h:85` |
+| 지형 공유 Actor(Terrain 세션 — 5.4절) | 거짓 | 아니오 | — |
 
-  `PlayerStart`는 로그인 때 World의 Actor에서 찾는다(`FindPlayerStart`). 셀에 두면 첫 막고 기다리기(4.7.3절) 앞이라 찾지 못한다. 그래서 기본이 항상 로드다. WS1에서 Rocks에 있는 클래스를 모두 훑어 이 표를 채운다.
+  `PlayerStart`는 로그인 때 World의 Actor에서 찾는다(`FindPlayerStart`). 셀에 두면 첫 막고 기다리기(4.7.3절) 앞이라 찾지 못한다. 그래서 기본이 항상 로드다. `GameDirector`·`GameState`·`PlayerState`는 레벨에 놓지 않고 저장하지 않으므로 표에 없다. 새 Actor 클래스가 맵 전체에 하나인 것이면 이 표와 함께 더한다.
 - 없는 격자 이름은 기본 격자로 보고 쿠킹 Warning 한 줄(격자마다)을 낸다.
 - 맵 `layers`에 없는 층이나 `Editor` 종류 층(2.4절)은 런타임 층 목록에서 뺀다(Editor 층은 Warning 없음, 맵에 없는 층은 Warning).
 
@@ -70,7 +79,7 @@ UE `URuntimePartitionLHGrid`에 해당한다(1.2.1·1.2.2절).
 | 칸 | 형 | 기본 | 뜻 |
 | --- | --- | --- | --- |
 | `layerType` | `WorldLayerType` | `Runtime` | `Runtime`(실행 중 상태가 있다) · `Editor`(편집 정리용 — 쿠킹이 무시) |
-| `debugColor` | `Color` | 회색 | 편집기·디버그 그리기 색(EditorOnly) |
+| `debugColor` | `LinearColor` | 회색 | 편집기·디버그 그리기 색(EditorOnly) |
 
 ### 2.4.2 맵의 층(`WorldLayerEntry`)
 
@@ -99,17 +108,26 @@ UE `URuntimePartitionLHGrid`에 해당한다(1.2.1·1.2.2절).
 | `kind` | `StreamingDescriptorKind` | `Actor` · `Placement` |
 | `entity` | `Guid` | `Actor`는 저장 entityGuid(레벨 지역 값), `Placement`는 배치 instanceGuid |
 | `type` | `TypeId` | Actor 클래스(`Placement`는 배치 원소 타입) |
-| `bounds` | `Box3d` | 레벨 좌표 런타임 bounds(`Placement`는 펼친 Actor bounds의 합) |
-| `runtimeGrid` | `Name` | 2.3절 값 그대로(`Placement`는 첫 root Actor의 값 — 층도 같다) |
+| `boundsMin`·`boundsMax` | `Vec3d` | 레벨 좌표 런타임 bounds 상자의 두 모서리(`Placement`는 펼친 Actor bounds의 합) |
+| `runtimeGrid` | `String` | 2.3절 값(`Placement`는 EditorOnly가 아닌 원형 순서 첫 Actor의 값 — 층도 같다). 저장과 쿠킹의 NamePool이 다를 수 있어 `Name`이 아니라 문자열이다 |
 | `spatiallyLoaded` | `bool` | `spatiallyLoaded && CanBeSpatiallyLoaded()`(`Placement`는 펼친 Actor 모두의 AND) |
 | `worldLayers` | `Array<AssetId>` | 2.3절 값의 에셋 id(정렬, 중복 없음) |
 | `references` | `Array<Guid>` | 이 Actor와 그 Component가 강한·weak 객체 참조로 가리키는 같은 Level 다른 행의 `entity`(정렬, 중복 없음). `Placement`는 펼친 Actor들이 가리키는 바깥 행이다. 펼친 prefab 노드를 가리키는 weak 값(Prefab 14.8절 행으로 저장하는 것)도 넣는다 — 대상은 그 노드가 든 배치의 instanceGuid다. EditorOnly 필드를 통한 참조는 넣지 않는다 |
 
 bounds 규칙:
 
-1. Actor의 `SceneComponent` 가운데 `TryLocalBounds`가 참인 것의 `CalcBounds(월드 Transform)` 합집합이다(Component의 편집 World 월드 Transform — 레벨 좌표).
+1. Actor의 `SceneComponent` 가운데 `Bounds()`의 크기가 0이 아닌 것의 합집합이다. EditorOnly 클래스 Component(그 아래 포함)는 뺀다. `TryLocalBounds`로 고르지 않는다 — instanced mesh처럼 local 상자 하나로 답하지 못하는 Component가 빠진다. 크기 0인 Component(위치만 있는 것)는 상자를 넓히지 않는다.
 2. 그런 Component가 없으면 root Component 위치의 크기 0 상자다.
-3. root Component도 없으면 `spatiallyLoaded`를 거짓으로 적는다(위치가 없다 — 저장 Warning 한 줄).
+3. root Component도 없거나 위치가 유한하지 않으면 `spatiallyLoaded`를 거짓으로 적는다(위치가 없다). 펼친 Actor가 없는 배치(원형을 못 찾음)나 펼친 Actor가 모두 EditorOnly인 배치도 같다. 저장마다 한 줄로 모아 알린다(Actor 수와 첫 Actor, 배치 수). 스트리밍을 켠 레벨은 Warning, 끈 레벨은 Info다.
+4. 다른 Transform으로 편입한 레벨(편집 중인 레벨 인스턴스)은 Component의 월드 Transform에서 레벨 Transform을 뺀 값으로 `CalcBounds`를 부른다(회전한 월드 상자를 다시 돌려 넓어지지 않게).
+
+`Standalone` 레벨 인스턴스의 `LevelInstanceActor`는 편집 World에서 안쪽 레벨이 다른 Level이라 자기 root 위치의 점만 가진다. `Embedded` 인스턴스는 쿠킹이 안쪽 행으로 바꾸므로(3.8절) 이 점을 쓰지 않는다. `Standalone` 인스턴스는 쿠킹이 이 행의 bounds를 안쪽 레벨 행 bounds의 합(인스턴스 Transform 적용)으로 바꾼다(WS7).
+
+펼친 Actor를 배치에 잇는 길은 `World::GetPlacementMember`(배치 hook `memberOf`)다. 참조는 `CollectActorReferences`(World — 저장 검사와 같은 수집기)가 모은다. Actor마다 그래프를 한 번 더 인코딩하므로 아주 큰 레벨의 저장 시간에 든다 — LevelBench로 재고(WS5 측정), 크면 저장 검사와 한 번에 모은다.
+
+저장을 거치지 않은 새 레벨(`NewLevelAsset`·`FillNewLevelAsset`)도 WorldSettings 행 하나를 적는다(쿠킹 대조가 막지 않게).
+
+레벨 사본 저장(자동 저장·Tryout)은 사본에만 새 표를 쓴다. 레벨 복제는 행의 `entity`·`references`를 본문과 같은 유도로 바꾸고(`Actor`는 `DuplicatedEntityDomain`, `Placement`는 `DuplicatedPlacementDomain`) 다시 정렬한다. 층을 함께 복제한 묶음이면 `worldLayers`도 사본 id로 바꾼다.
 
 쿠킹은 표를 본문과 대조한다(3.1절). 표가 본문과 다르면(빠진 Actor·배치, 남는 행, 클래스나 참조 다름) 쿠킹은 `CorruptData`로 실패하고 "레벨을 다시 저장하라"는 진단을 낸다. 표를 쿠킹이 다시 계산하지 않는다(조용한 대체 금지 — 쿠킹 World에는 등록된 Component가 없다).
 

@@ -70,6 +70,8 @@ struct LevelLoadOptions {
     Guid levelInstanceGuid{};
     LoadPriority priority = LoadPriority::Normal;
     // 주 Level로 편입한다(LevelAdoptOptions::main — Docs/Design/WorldSettings 2.4절, 맵 열기).
+    // 스트리밍 레벨(LevelAsset::streaming)은 주 Level로만 읽는다(Docs/Design/WorldStreaming 2.1절)
+    // — 거짓이면 요청이 Unsupported로 실패한다(Error 로그).
     bool main = false;
     // 편입할 때 레벨 전체에 적용하는 Transform이다(LevelAdoptOptions::levelTransform — Docs/Design/
     // Prefab 16.42절 T1). 기본은 항등이다. 유효하지 않은 값·0 scale, main과 항등 아닌 값을 함께
@@ -243,7 +245,8 @@ public:
     // 부르지 않는다): null·객체 경로 있음·빈 callback InvalidArgument, 묶인 manager 없음
     // Unsupported, World 종료 뒤 ShuttingDown, AssetManager RequestAsset·OnReady의
     // 오류(매니페스트에 없는 id NotFound 등), 할당 실패. 그 뒤 실패는 callback으로 온다: 에셋 로드
-    // 오류(타입이 LevelAsset이 아님 TypeMismatch 포함), 본문 읽기 오류, 본문 손상 CorruptData, 지문
+    // 오류(타입이 LevelAsset이 아님 TypeMismatch 포함), 주 Level이 아닌 스트리밍 레벨 Unsupported
+    // (LevelLoadOptions::main), 본문 읽기 오류, 본문 손상 CorruptData, 지문
     // 다름 UnsupportedVersion·모르는 타입 NotFound(BeginLevelBody), 쿠킹 componentData 오류(표
     // 위반· 노드 없음·형 다름·hook 없음 CorruptData, 행 읽기·풀기 오류, hook 오류 — 편입하지
     // 않는다), 편입 오류(같은 Entity ID AlreadyExists 등), World·loader 종료 ShuttingDown.
@@ -259,9 +262,9 @@ public:
     // 실행·AssetManager callback 밖에서 부른다(LoadBlocking 계약). 오류: null·객체 경로 있음
     // InvalidArgument, 묶인 manager 없음 Unsupported, World 종료 뒤 ShuttingDown, LoadBlocking의
     // 오류(프레임 실행 중 WrongContext, 에셋 로드 오류 — 타입이 LevelAsset이 아님 TypeMismatch
-    // 포함), 본문 읽기 오류, 본문 손상 CorruptData, 지문 다름 UnsupportedVersion·모르는 타입
-    // NotFound, 쿠킹 componentData 오류, PrepareLevelBody의 오류(쿠킹 검사 위반 CorruptData 등),
-    // 할당 실패. 실패는 Error 로그를 남긴다.
+    // 포함), 주 Level이 아닌 스트리밍 레벨 Unsupported, 본문 읽기 오류, 본문 손상 CorruptData, 지문
+    // 다름 UnsupportedVersion·모르는 타입 NotFound, 쿠킹 componentData 오류, PrepareLevelBody의
+    // 오류(쿠킹 검사 위반 CorruptData 등), 할당 실패. 실패는 Error 로그를 남긴다.
     //
     // 사용 예(맵 열기):
     //   LevelLoadOptions options;

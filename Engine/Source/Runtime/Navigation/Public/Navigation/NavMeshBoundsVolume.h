@@ -30,7 +30,9 @@ public:
     // 상자 충돌 profile이다(UE UCollisionProfile::NoCollision_ProfileName).
     static constexpr const char* BoundsCollisionProfileName = "NoCollision";
 
+    // 기본은 늘 읽는다(Docs/Design/WorldStreaming 2.3절 표 — 바꿀 수 있다).
     explicit NavMeshBoundsVolume(Allocator& allocator) noexcept : Volume(allocator) {
+        SetDefaultSpatiallyLoaded(false);
     }
 
     // 선언 root BoxComponent다(SpawnActor부터 있다. 파괴되면 null).

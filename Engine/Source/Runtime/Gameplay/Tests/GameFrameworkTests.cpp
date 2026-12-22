@@ -566,6 +566,14 @@ TEST(GameFramework_FindPlayerStartRule) {
     const ObjectHandle s2 = SpawnPlayerStart(world, "b", Transform::Identity());
     const ObjectHandle s3 = SpawnPlayerStart(world, "b", Transform::Identity());
     REQUIRE(!s1.IsNull() && !s2.IsNull() && !s3.IsNull());
+#if ROCKS_WITH_EDITOR_DATA
+    // 기본은 늘 읽는 Actor이고 바꿀 수 있다(Docs/Design/WorldStreaming 2.3절 표).
+    auto streaming = world.With<PlayerStart>(s1, [](PlayerStart& value) noexcept {
+        return !value.IsSpatiallyLoaded() && value.CanBeSpatiallyLoaded();
+    });
+    CHECK(streaming && streaming.Value());
+#endif
+
     REQUIRE(world.DestroyActor(dummy.Value()));
     REQUIRE(fixture.engine->RunFrame());
     CHECK(find("a") == s1);

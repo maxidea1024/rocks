@@ -60,6 +60,10 @@ enum class LevelDiagnosticCode : uint16 {
     // LD18 — 레벨 스크립트의 Component가 PrimitiveComponent다(그 Component마다 하나 — object는 레벨
     // 스크립트, target은 그 Component, fieldPath는 "components[i]").
     LevelScriptCollider,
+    // 켠 스트리밍 설정(WorldSettings::streaming)의 값이 규칙에 어긋난다(위반마다 하나 — object는 그
+    // WorldSettings, fieldPath는 "streaming.additionalGrids[1].name" 꼴. 편집기 저장·쿠킹 —
+    // Docs/Design/WorldStreaming 2.1절 규칙 2).
+    InvalidStreamingSettings,
 };
 
 // 위반 하나다.
@@ -95,6 +99,7 @@ struct LevelDiagnostic {
 // (DuplicateLevelScript·LevelScriptNotInLevel)·LD18(LevelScriptCollider)을 본다. 레벨 스크립트와 그
 // Component의 SoftEntityId 값이 이 Level Actor의 entity가 아니면 편집기 저장·쿠킹의
 // CrossLevelReference다(Docs/Design/LevelScript 11.8절 LS2-D1 — 지운 같은 Level Actor 값도).
+// 편집기 저장·쿠킹은 켠 스트리밍 설정의 값도 본다(InvalidStreamingSettings).
 //
 // 펼친 노드 참조 행(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절): EditorSave이고 references가
 // 있으면 references를 비우고 편집 구성 훑기가 모은 집합 밖 weak 가운데 대상이 ExpandedPrefab 소속인
