@@ -72,6 +72,11 @@ Result<void> AudioComponent::Play(uint32 startFrame) noexcept {
     }
 
     options.occlusionCheckInterval = occlusionCheckInterval;
+    options.suppressSubtitles = suppressSubtitles;
+    if (overrideSubtitlePriority) {
+        options.subtitlePriority = subtitlePriority;
+    }
+
     // UE bAutoDestroy: 재생 끝 결과로 파괴한다(콜백은 scene이 끝나면 오지 않는다 — World·handle을
     // 잡아도 된다, 3.35.4절).
     if (autoDestroy) {

@@ -15,6 +15,7 @@
 #include <Config/ConfigDump.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
+#include <DialogueTools/DialogueScriptCommandlets.h>
 #include <HostConfig/HostSettings.h>
 #include <LocalizationTools/TextAcceptCommandlet.h>
 #include <LocalizationTools/TextCheckCommandlet.h>
@@ -454,6 +455,21 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     if (!registered) {
         return 1;
     }
+
+    registered = registry.Register({DialogueScriptExportName,
+                                    "Write the dialogue recording script of a culture as CSV.",
+                                    &RunDialogueScriptExportCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
+    registered = registry.Register({DialogueScriptImportName,
+                                    "Import recorded dialogue files as sound clips of the lines.",
+                                    &RunDialogueScriptImportCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
     registered = registry.Register({"asset-orphans-delete", "Delete an orphaned import output.",
                                     &RunAssetOrphansDeleteCommand, &assetContext});
     if (!registered) {

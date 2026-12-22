@@ -235,6 +235,13 @@ constinit cvar::CVar<int32> ConcurrencyIncludeVolumeModulationVar =
             "one-shots only, 2 all sounds. Read every frame.")
         .Range(0, 2);
 
+// 자막(3.59.3절, UE bSubtitlesEnabled)이다.
+constinit cvar::CVar<int32> SubtitlesEnabledVar =
+    cvar::Var("audio.subtitles.enabled", 1)
+        .Help("1 shows subtitles, closed captions and audio descriptions; 0 hides them. Read "
+              "every frame.")
+        .Range(0, 1);
+
 // 가상화(3.41.3절, UE au.VirtualLoops.* — AudioVirtualLoop.cpp:9–42, au.MaxWorldDistance).
 constinit cvar::CVar<int32> VirtualEnabledVar =
     cvar::Var("audio.virtual.enabled", 1)
@@ -341,8 +348,8 @@ Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcep
         VirtualAllowPlayWhenSilentVar, VirtualUpdateMinVar, VirtualUpdateMaxVar,
         VirtualPerfDistanceVar, VirtualForceUpdateDistanceVar, VirtualMaxWorldDistanceVar,
         ModulationEnabledVar, ModulationForceClampVar, ConcurrencyIncludeVolumeModulationVar,
-        GraphSeedVar, GraphBudgetPercentVar, GraphBudgetBlocksVar, AudioGraphsCommand,
-        AudioInputsCommand);
+        GraphSeedVar, GraphBudgetPercentVar, GraphBudgetBlocksVar, SubtitlesEnabledVar,
+        AudioGraphsCommand, AudioInputsCommand);
 }
 
 uint32 ComputeEffectiveVoiceLimit(uint32 maxVoices, int32 count, float scale) noexcept {
