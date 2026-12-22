@@ -53,8 +53,9 @@ public:
     // 셰이퍼다(준비 전·글꼴 없는 빌드면 null).
     SharedPtr<ui::TextShaper> Shaper() const noexcept;
 
-    // app의 글꼴 언어를 지금 텍스트 문맥(--culture)에 맞추고 밀린 글리프 생성을 진행한다. 그 앱을
-    // 기록하기 앞에서 프레임마다 부른다. 준비 전이면 아무것도 하지 않는다. 오류: FontText의 오류.
+    // app의 글꼴 언어를 지금 텍스트 문맥(--culture)에, 글자 설정을 ui.font.*·ui.text.* 값에 맞추고
+    // 밀린 글리프 생성을 진행한다. 그 앱을 기록하기 앞에서, 설정 문맥이 묶인 스레드에서 프레임마다
+    // 부른다. 준비 전이면 아무것도 하지 않는다. 오류: FontText의 오류.
     Result<void> BeginFrame(ui::Application& app) noexcept;
 
     // 기록하며 새로 래스터한 글리프를 GPU에 올린다. 기록 뒤, 프레임을 제출하기 앞에서 부른다.

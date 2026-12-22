@@ -12,6 +12,7 @@
 #include <UiCore/Rendering/UiRenderer.h>
 #include <UiWindowHost/Text/FontText.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
+#include <UiWindowHost/Text/UiFontSettings.h>
 #endif
 
 namespace sandbox {
@@ -88,15 +89,19 @@ Result<void> SandboxFonts::BeginFrame(ui::Application& app) noexcept {
     }
 
     ui::FontText& text = state_->text;
+    // 글자 설정(ui.font.*·ui.text.* — 콘솔에서 바꾼 값)과 글꼴 언어를 맞추고, 바뀌었으면 다시
+    // 셰이핑하게 한다(UiWindowSet과 같은 규칙).
+    const uint64 generation = text.ShapingGeneration();
+    text.SetRasterPolicy(ui::ReadUiFontRasterPolicy());
+    text.SetHangulWrapping(ui::ReadUiHangulWrapping());
     if (TextContextProvider* provider = DefaultTextContextProvider(); provider != nullptr) {
-        const uint64 generation = text.ShapingGeneration();
         if (auto set = text.SetCulture(provider->Acquire().Culture()); !set) {
             return set;
         }
+    }
 
-        if (text.ShapingGeneration() != generation) {
-            app.InvalidateTextShaping();
-        }
+    if (text.ShapingGeneration() != generation) {
+        app.InvalidateTextShaping();
     }
 
     // 게임 UI는 프레임마다 다시 그리므로 반영한 글리프가 있는지는 볼 필요가 없다.

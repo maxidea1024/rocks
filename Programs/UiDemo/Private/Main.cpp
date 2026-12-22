@@ -15,6 +15,7 @@
 #include "Gallery/MainMenu.h"
 #include "Gallery/OutputLog/OutputLogView.h"
 #include "GameHud.h"
+#include "BlendSpaceSelfTest.h"
 #include "BoxShadowSelfTest.h"
 #include "LineSelfTest.h"
 #include "PixelCheck/PixelCheck.h"
@@ -609,6 +610,11 @@ int Run(launch::ApplicationContext& context) noexcept {
             return lines;
         }
 
+        // 감마·선형 혼합 공간(Docs/Design/UiToolkit 53.8절 7항)이다.
+        if (const int blended = VerifyBlendSpaces(allocator, renderer); blended != 0) {
+            return SelfTestExitCode(blended);
+        }
+
         // 상자 그림자 픽셀(Docs/Design/UiToolkit 45.3절 9항)이다.
         if (const int shadows = VerifyBoxShadowPixels(allocator, renderer); shadows != 0) {
             return shadows;
@@ -1101,6 +1107,8 @@ int Run(launch::ApplicationContext& context) noexcept {
         // 글꼴 래스터 정책(ui.font.distance_field_*)을 창마다 그리기 앞에서 읽는다(49.2절 UO1b1).
         windows.SetFontRasterPolicySource(
             Delegate<text::FontRasterPolicy()>::CreateStatic(&ReadUiFontRasterPolicy));
+        windows.SetHangulWrappingSource(
+            Delegate<text::HangulWrapping()>::CreateStatic(&ReadUiHangulWrapping));
         // 개발 빌드는 모든 창에 키 보기(Ctrl+Alt+K — Docs/Design/Localization 7.8절)를 건다.
         if constexpr (!IsReleaseBuild) {
             if (auto attached = windows.SetTextKeyViewer(shaper); !attached) {

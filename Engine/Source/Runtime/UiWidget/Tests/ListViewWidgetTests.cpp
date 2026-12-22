@@ -1,7 +1,6 @@
 #include "../Private/Core/ObjectArrayField.h"
 #include "WarningCapture.h"
 
-#include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/ConstructionContext.h>
 #include <Object/PropertyPath.h>
@@ -14,6 +13,7 @@
 #include <UiWidget/Lists/TileViewWidget.generated.h>
 #include <UiWidget/Lists/WidgetListRowHeightMode.generated.h>
 #include <UiFramework/Controls/Button.h>
+#include <stdio.h>
 
 namespace rocks::ui {
 
@@ -69,7 +69,6 @@ TEST(UiWidget_ObjectListKeepsSelectedObjectWhenInsertingBeforeIt) {
 
 namespace {
 
-constexpr LogCategory LogObjectArrayRead{"UiWidgetTests"};
 // 객체 배열 읽기 비용을 재는 원소 수와 반복 수다(UH3e4 — 견본 inventory와 같은 1만 항목).
 constexpr usize ObjectArrayReadItems = 10000;
 constexpr uint32 ObjectArrayReadPasses = 8;
@@ -141,8 +140,10 @@ TEST(UiWidget_ObjectArrayReadOfTenThousandItems) {
     }
 
     CHECK(same);
-    Log::Info(LogObjectArrayRead, "Reading {Count} object array items took {Microseconds} us",
-              ObjectArrayReadItems, best / 1000);
+    // EngineTests에는 로그 출력이 없어 측정값은 표준 출력에 남긴다(판정에는 쓰지 않는다).
+    printf("  reading %llu object array items took %llu us\n",
+           static_cast<unsigned long long>(ObjectArrayReadItems),
+           static_cast<unsigned long long>(best / 1000));
 }
 
 // 목록 막대 속성(38장)은 만든 목록에 가고 살아 있는 목록에도 바로 간다. 흐려짐 정책·잘못된

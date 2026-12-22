@@ -217,6 +217,23 @@ void UiWindowSet::SyncFontRasterPolicy() noexcept {
     }
 }
 
+void UiWindowSet::SetHangulWrappingSource(Delegate<text::HangulWrapping()>&& source) noexcept {
+    hangulWrapping_ = Move(source);
+    SyncHangulWrapping();
+}
+
+void UiWindowSet::SyncHangulWrapping() noexcept {
+    if (font_ == nullptr || !hangulWrapping_.IsBound()) {
+        return;
+    }
+
+    const uint64 generation = font_->ShapingGeneration();
+    font_->SetHangulWrapping(hangulWrapping_.Execute());
+    if (font_->ShapingGeneration() != generation) {
+        InvalidateAllTextShaping();
+    }
+}
+
 void UiWindowSet::PumpFontDistanceFields() noexcept {
     if (font_ == nullptr) {
         return;
@@ -853,6 +870,7 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     // 자리에서 맞춘다(49.2절 UO1b1).
     SyncFontCulture();
     SyncFontRasterPolicy();
+    SyncHangulWrapping();
     uint32 width = 0, height = 0;
     // 값만 바뀐 머티리얼 갱신도 그린다(batch가 같아도 — Docs/Design/UiToolkit 41.12절 5항). 어느
     // 창이 그 머티리얼을 쓰는지는 렌더 lane만 알아 모든 창을 다시 그린다.
