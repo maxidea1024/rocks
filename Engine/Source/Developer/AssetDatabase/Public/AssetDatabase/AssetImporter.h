@@ -8,6 +8,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Guid.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectRegistry.h>
@@ -72,6 +73,9 @@ struct AssetImporterInfo {
     // 옵션 struct(등록 ROCKS_STRUCT)다. 0이면 옵션 없음. 필드 이름은 outputType의 노출 속성
     // 이름·ImportReservedNames와 겹칠 수 없다(대소문자 무시 — 옵션과 설정을 첫 이름으로 나눈다).
     TypeId optionsType{};
+    // 서비스가 임포트를 판정할 때 Inspect를 부르는지다(Docs/Design/MeshEditor 10.12절 3). 고정
+    // 역할이 정확히 하나여야 한다(아니면 등록 InvalidArgument).
+    bool inspectsSource = false;
 };
 
 // 임포트 원본 하나다(문맥이 준다 — 수명은 Import 호출 동안). path는 표시용 OS 경로다.
@@ -79,6 +83,38 @@ struct AssetImportSource {
     StringView role{};
     StringView path{};
     Span<const uint8> bytes{};
+};
+
+// 주 원본이 가리키는 다른 원본 하나다(AssetImportInspection::AddSource).
+struct AssetImportFoundSource {
+    explicit AssetImportFoundSource(Allocator& allocator) noexcept
+        : role(allocator), path(allocator) {
+    }
+
+    AssetImportFoundSource(AssetImportFoundSource&&) noexcept = default;
+    AssetImportFoundSource& operator=(AssetImportFoundSource&&) noexcept = default;
+
+    // rolePrefixes로 시작하는 역할이다.
+    String role;
+    // 주 원본 폴더 기준 상대 경로 또는 절대 OS 경로다.
+    String path;
+    // 거짓이면 파일이 없어도 그 역할 없이 임포트한다(MissingSourceIgnored 경고).
+    bool required = true;
+};
+
+// 원본 미리 보기의 답이다(AssetImporter::Inspect — Docs/Design/MeshEditor 10.12절 3). 서비스가 비운
+// 채로 준다.
+struct ROCKS_ASSETDATABASE_API AssetImportInspection {
+    explicit AssetImportInspection(Allocator& allocator) noexcept : sources(allocator) {
+    }
+
+    // 함께 읽을 원본 하나를 더한다. 같은 역할을 두 번 더하면 InvalidArgument다. 오류: 할당 실패.
+    Result<void> AddSource(StringView role, StringView path, bool required) noexcept;
+
+    // 확장자로 고른 임포터 대신 이 원본을 맡을 임포터 이름이다(비면 그대로). 등록 동안 바뀌지 않는
+    // 문자열이어야 한다. 이름으로 고른 임포터와 재임포트는 이 값을 쓰지 않는다.
+    StringView importer{};
+    Array<AssetImportFoundSource> sources;
 };
 
 // 임포터가 받는 문맥이다(서비스가 구현한다 — AssetService::Import·Reimport). 소유 스레드에서
@@ -197,6 +233,22 @@ public:
 
     virtual const AssetImporterInfo& Info() const noexcept = 0;
     virtual Result<void> Import(AssetImportContext& context) noexcept = 0;
+    // 임포트 전에 주 원본(고정 역할)을 보고 맡을 임포터와 함께 읽을 원본을 답한다(Info()의
+    // inspectsSource가 참일 때만 불린다). 기본 구현은 아무것도 답하지 않는다. 지원하지 않는 형식은
+    // Unsupported, 읽지 못하는 원본은 CorruptData다.
+    //
+    // 사용 예(메시 파일이 텍스처를 가리킨다):
+    //   Result<void> Inspect(const AssetImportSource& source,
+    //                        AssetImportInspection& out) noexcept override {
+    //       if (HasSkin(source.bytes)) { out.importer = "my_skeletal_mesh"; }
+    //       return out.AddSource("image:0", "Textures/Wood.png", false);
+    //   }
+    virtual Result<void> Inspect(const AssetImportSource& source,
+                                 AssetImportInspection& out) noexcept {
+        (void)source;
+        (void)out;
+        return Result<void>::Success();
+    }
 };
 
 class AssetImporterTable;

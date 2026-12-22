@@ -173,6 +173,25 @@ def verify(commandlet, project, cook):
             run("asset-cook", "--profile=Windows")
             for target in [asset, *slots, *refs]:
                 run("asset-load-cooked", "--profile=Windows", target)
+        # 역할을 주지 않으면 문서 옆의 그림을 찾는다. 그림이 없으면 텍스처 없는 머티리얼과 경고다.
+        automatic = "/Game/Auto" + name
+        run("asset-import", automatic, str(source))
+        found = info(automatic + "_Material_0")
+        assert len(found["referencedTextures"]) == len(refs), found["referencedTextures"]
+        texture.unlink()
+        bare = "/Game/Bare" + name
+        printed = run("asset-import", bare, str(source))
+        assert "MissingSourceIgnored" in printed, printed
+        plain = info(bare + "_Material_0")
+        assert not plain["referencedTextures"], plain["referencedTextures"]
+        assert "Material.TextureSample" not in {n["type"] for n in plain["graph"]["graphs"][0]["nodes"]}
+        # 이미 있는 머티리얼과 텍스처는 그림 없이 다시 임포트해도 그대로다(MXD19).
+        kept = sorted((project / "Content").glob("Auto" + name + "_*.rasset"))
+        contents = [p.read_bytes() for p in kept]
+        run("asset-reimport", automatic)
+        assert info(automatic + "_Material_0") == found
+        assert contents == [p.read_bytes() for p in kept]
+        texture.write_bytes(image())
         print(name, "PASS", len(packages), "packages", flush=True)
 
 

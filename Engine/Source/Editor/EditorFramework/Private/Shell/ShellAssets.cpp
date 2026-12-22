@@ -2,7 +2,10 @@
 
 #include <EditorFramework/EditorFrameworkLog.h>
 
+#include <AssetDatabase/AssetImporterSetRegistry.h>
 #include <Core/Diagnostics/Log.h>
+#include <ModuleLoader/HostServices.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <ProductAssetHooks/ProductAssetHooks.h>
 #include <TextureTools/TextureImport.h>
 
@@ -10,8 +13,9 @@ namespace rocks::editor {
 
 ShellAssets::ShellAssets(Allocator& allocator, ModuleLoader& modules,
                          NamePool* sharedNames) noexcept
-    : types_(allocator, modules, {}, sharedNames), hooks_(allocator, types_.Types()),
-      hookTokens_(allocator), importers_(allocator, types_.Types()), importerTokens_(allocator),
+    : modules_(&modules), types_(allocator, modules, {}, sharedNames),
+      hooks_(allocator, types_.Types()), hookTokens_(allocator),
+      importers_(allocator, types_.Types()), importerTokens_(allocator),
       worldSettingsClass_(allocator), session_(allocator), events_(allocator) {
 }
 
@@ -36,6 +40,12 @@ Result<void> ShellAssets::Open(StringView projectDirectory,
                    "The product asset importers could not be registered ({Error})",
                    ErrorCodeName(registered.Error()));
         return registered;
+    }
+
+    // 적재된 플러그인의 임포터다(Docs/Design/MeshEditor 10.12절 2 — glTF·USD). 한 묶음이 실패해도
+    // 편집기는 연다(실패한 묶음은 등록부가 Error로 남긴다).
+    if (const auto* sets = modules_->Services().Find<AssetImporterSetRegistry>(); sets != nullptr) {
+        (void)sets->RegisterAll(importers_, importerTokens_);
     }
 
     EditorAssetSessionConfig config;

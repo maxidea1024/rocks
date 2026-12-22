@@ -3030,6 +3030,17 @@ TypeId PickSparksDirector(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
     return picked;
 }
 
+// 플러그인 임포터 검사다(MeshEditor 10.12절 8): 켠 glTF·USD 플러그인의 임포터가 세션 표에 있다(파일
+// 열기 대화상자의 형식 필터가 이 표에서 나온다).
+void CheckPluginImporters(ShellAssets& assets, const auto& expect) noexcept {
+    const AssetImporterTable* importers = assets.Session().Importers();
+    constexpr StringView Extensions[] = {"gltf", "glb", "usda", "usd"};
+    for (const StringView extension : Extensions) {
+        expect(importers != nullptr && importers->FindByExtension(extension) != nullptr,
+               "the importer plugins add the glTF and USD importers to the session");
+    }
+}
+
 // Import Content 검사다(36장 36.4절 — PA3a): Add 메뉴의 Import Content가 켜져 있고, 누르면 폴더
 // 방식 경로 대화상자가 모달로 열리며(캡처 ImportContentDialog.ppm) Escape가 Cancel로 닫는다(임포트
 // 파일 대화상자는 열지 않는다).
@@ -3894,6 +3905,7 @@ int32 RunShellSelfTest(
 
     CheckOpenLevelDialog(allocator, windows, primary, levels, expect);
     CheckNewLevelDialog(allocator, windows, primary, levels, expect);
+    CheckPluginImporters(assets, expect);
     CheckImportContentDialog(allocator, windows, primary, toolBar, expect);
     if (saveContent != nullptr) {
         CheckSaveContent(allocator, windows, assets, exits, *saveContent, materialCopy, expect);

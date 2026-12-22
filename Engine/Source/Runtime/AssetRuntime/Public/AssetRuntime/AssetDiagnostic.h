@@ -372,7 +372,11 @@ enum class AssetDiagnosticCode : uint16 {
     // LOD 번호): 따로 넣은 LOD가 파일이 준 같은 번호의 LOD로 바뀌었다(ImportedLodReplaced), 남길
     // 스킨 LOD의 정점이 묶인 본이 새 메시에 없어 그 LOD를 뺐다(KeptLodDropped).
     ImportedLodReplaced,
-    KeptLodDropped
+    KeptLodDropped,
+    // 임포트 문서가 가리키는, 없어도 되는 원본 파일이 없어 그것 없이
+    // 임포트했다(Docs/Design/MeshEditor 10.12절 5 — detail = 문서가 가리킨 순서의 번호, 경로는
+    // 로그).
+    MissingSourceIgnored
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

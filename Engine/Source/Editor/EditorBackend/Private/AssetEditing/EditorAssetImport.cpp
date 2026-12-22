@@ -92,19 +92,7 @@ Result<void> EditorAssetSession::ChooseImporter(StringView sourceFile,
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (!translation.importer.IsEmpty()) {
-            importer = translation.importer;
-            return Result<void>::Success();
-        }
-    }
-
-    const StringView extension = FileExtension(sourceFile);
-    if (extension.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    if (const AssetImporter* found = importers_->FindByExtension(extension); found != nullptr) {
-        importer = found->Info().name;
+        importer = translation.importer;
     }
 
     return Result<void>::Success();
@@ -123,7 +111,8 @@ const AssetImporter* EditorAssetSession::FindImporter(StringView sourceFile) noe
         return nullptr;
     }
 
-    return importer.IsEmpty() ? nullptr : importers_->FindByName(importer);
+    return importer.IsEmpty() ? service_->FindImporter(sourceFile)
+                              : importers_->FindByName(importer);
 }
 
 Result<void> EditorAssetSession::Import(StringView sourceFile, StringView targetPath,
@@ -149,7 +138,11 @@ Result<void> EditorAssetSession::Import(StringView sourceFile, StringView target
         return chosen;
     }
 
-    if (importer.IsEmpty()) {
+    // 번역기가 고르지 않으면 이름을 주지 않는다 — 서비스가 확장자와 파일 내용으로 고른다
+    // (Docs/Design/MeshEditor 10.12절 7).
+    if (const StringView extension = FileExtension(sourceFile);
+        importer.IsEmpty() &&
+        (extension.IsEmpty() || importers_->FindByExtension(extension) == nullptr)) {
         report.diagnostic.code = AssetDiagnosticCode::UnsupportedSourceFormat;
         return Result<void>::Failure(ErrorCode::Unsupported);
     }

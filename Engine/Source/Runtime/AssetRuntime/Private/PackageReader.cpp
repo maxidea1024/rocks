@@ -1243,6 +1243,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "ImportedLodReplaced";
     case AssetDiagnosticCode::KeptLodDropped:
         return "KeptLodDropped";
+    case AssetDiagnosticCode::MissingSourceIgnored:
+        return "MissingSourceIgnored";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1457,6 +1459,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::LightmapSettingAdjusted:
     case AssetDiagnosticCode::ImportedLodReplaced:
     case AssetDiagnosticCode::KeptLodDropped:
+    case AssetDiagnosticCode::MissingSourceIgnored:
         return true;
     default:
         return false;

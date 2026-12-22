@@ -629,6 +629,16 @@ public:
                              Array<EditorWarning>* warnings = nullptr,
                              AssetDiagnostic* failure = nullptr) noexcept;
 
+    // 원본 파일 하나(절대 OS 경로)를 이름 없이 임포트하면 맡을 임포터다(Docs/Design/MeshEditor
+    // 10.12절 7 — 확장자 기본 임포터가 파일 내용을 보고 다른 임포터를 고를 수 있다). 임포터 표나
+    // 맞는 확장자가 없으면 null이다. 파일을 읽지 못하거나 미리 보기가 실패하면 확장자 기본 임포터를
+    // 준다 (원인은 Import가 알린다). 파일 전체를 읽을 수 있으므로 프레임마다 부르지 않는다.
+    //
+    // 사용 예:
+    //   const AssetImporter* importer = service.FindImporter("C:/Art/Hero.glb");
+    //   if (importer != nullptr && importer->Info().outputType == TypeIdOf<SkeletalMesh>()) { ... }
+    AssetImporter* FindImporter(StringView sourceFile) noexcept;
+
     // asset-info <path|AssetId> --import(7.1절 18 A2f2b): 대상의 ImportRecord를 디스크에서 읽어
     // 임포트 상태를 out에 쓴다. 패키지를 열지 않는다(파일의 ImportRecord 칸만 부분 읽기 — 상태는
     // 디스크 기준이고 열린 패키지를 남기지 않는다). 잠금을 잡지 않는다. 대상 경로는 별칭으로도
@@ -840,6 +850,11 @@ private:
                                       AssetImporter*& importer, AssetDiagnostic* failure) noexcept;
     Result<void> PrepareReimport(ImportRun& run, Span<const AssetId> before, bool open,
                                  Array<EditorWarning>* warnings, AssetDiagnostic* failure) noexcept;
+    // 임포터가 원하면 주 원본(run.ordered의 처음)을 읽어 보이고, 맡을 임포터와 외부 원본을 정해
+    // run.ordered를 다시 만든다(Docs/Design/MeshEditor 10.12절 3·5). given은 부르는 쪽이 역할을 준
+    // 원본이다. chooseImporter면 임포터를 바꿀 수 있다.
+    Result<void> InspectSources(ImportRun& run, Span<const AssetImportSourceInput> given,
+                                bool chooseImporter, AssetDiagnostic* failure) noexcept;
     Result<void> StageImport(ImportRun& run,
                              Span<const asset_database_detail::ImportGroupMember> members,
                              usize memberIndex, Span<const AssetId> before,

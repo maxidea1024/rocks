@@ -43,6 +43,19 @@ Result<void> GltfDocument::Parse(Span<const uint8> bytes) noexcept {
                                                                           : ErrorCode::CorruptData);
     }
 
+    // cgltf는 JSON 문자열의 escape(`\/`·`\uXXXX`)를 풀지 않는다. 파일을 찾는 경로만 여기서 푼다.
+    for (cgltf_size index = 0; index < parsed->buffers_count; ++index) {
+        if (parsed->buffers[index].uri != nullptr) {
+            cgltf_decode_string(parsed->buffers[index].uri);
+        }
+    }
+
+    for (cgltf_size index = 0; index < parsed->images_count; ++index) {
+        if (parsed->images[index].uri != nullptr) {
+            cgltf_decode_string(parsed->images[index].uri);
+        }
+    }
+
     data_ = parsed;
     return Result<void>::Success();
 }

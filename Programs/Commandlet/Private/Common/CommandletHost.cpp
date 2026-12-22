@@ -36,8 +36,8 @@
 #include <TraceAnalysis/TraceReport.h>
 #include <UiAssetTools/UiValidateCommandlet.h>
 #include <UiSampleContent/UiSampleContentCommandlet.h>
-#include <GltfImporter/GltfMeshImporter.h>
-#include <UsdImporter/UsdMeshImporter.h>
+#include <GltfImporter/GltfImporterSet.h>
+#include <UsdImporter/UsdImporterSet.h>
 #include <UnrealExchange/ExchangeCommand.h>
 #include <UnrealExchange/ExchangeServiceKind.h>
 #include <UnrealExchange/UnrealExchangeImporterSet.h>
@@ -57,10 +57,8 @@ constexpr StringView UnrealExchangeModuleName = "UnrealExchange";
 // 타입이 UnrealExchange 모듈에 있어 그 모듈이 시작했을 때만 건다.
 struct HostImporters {
     ProductImporterSet product;
-    GltfMeshImporter gltf;
-    UsdMeshImporter usd;
-    GltfMeshImporter gltfSkin{true};
-    UsdMeshImporter usdSkin{true};
+    GltfImporterSet gltf;
+    UsdImporterSet usd;
     UnrealExchangeImporterSet unrealImporters;
     bool unrealExchange = false;
 };
@@ -76,17 +74,12 @@ Result<void> RegisterHostImporters(void* state, AssetImporterTable& table,
         return product;
     }
 
-    AssetImporter* meshes[] = {&importers.gltf, &importers.usd, &importers.gltfSkin,
-                               &importers.usdSkin};
-    for (AssetImporter* mesh : meshes) {
-        auto token = table.Register(*mesh);
-        if (!token) {
-            return Result<void>::Failure(token.Error());
-        }
+    if (auto gltf = RegisterGltfImporters(&importers.gltf, table, tokens); !gltf) {
+        return gltf;
+    }
 
-        if (auto added = tokens.TryPushBack(Move(token.Value())); !added) {
-            return added;
-        }
+    if (auto usd = RegisterUsdImporters(&importers.usd, table, tokens); !usd) {
+        return usd;
     }
 
     return importers.unrealExchange
