@@ -210,7 +210,8 @@ def verify(commandlet, project, cook):
             assert "BaseColor" in linked and not {"Normal", "EmissiveColor"} & set(linked), linked
         else:
             # 그림이 없으면 셰이더의 fallback 값이다.
-            assert ".625" in json.dumps(linked["BaseColor"]), linked["BaseColor"]
+            constant = base64.b64decode(linked["BaseColor"]["properties"]["bytes"])
+            assert all(struct.pack("<f", value) in constant for value in (.625, .125, .25)), linked["BaseColor"]
         # 이미 있는 머티리얼과 텍스처는 그림 없이 다시 임포트해도 그대로고(MXD19), 기록도 남는다.
         kept = sorted((project / "Content").glob("Auto" + name + "_*.rasset"))
         contents = [p.read_bytes() for p in kept]

@@ -499,6 +499,9 @@ TEST(UndoStruct_AllocationFailures) {
     }
 
     REQUIRE(attempt > 1 && attempt <= MaxAttempts);
+    // 기록이 든 참조다(차례는 스키마의 필드 id 순서 — 실패한 적용이 바꾸지 않는지만 본다).
+    Array<ObjectHandle> recorded(fixture.allocator);
+    REQUIRE(record.AppendHandles(recorded) && recorded.Size() == PartHandleCount);
     REQUIRE(fixture.Clear());
     for (attempt = 1; attempt <= MaxAttempts; ++attempt) {
         fixture.failing.FailOnAttempt(attempt);
@@ -511,8 +514,10 @@ TEST(UndoStruct_AllocationFailures) {
         REQUIRE(fixture.SoloIsDefault());
         Array<ObjectHandle> handles(fixture.allocator);
         REQUIRE(record.AppendHandles(handles));
-        REQUIRE(handles.Size() == PartHandleCount);
-        REQUIRE(handles[0] == t[0]);
+        REQUIRE(handles.Size() == recorded.Size());
+        for (usize index = 0; index < handles.Size(); ++index) {
+            REQUIRE(handles[index] == recorded[index]);
+        }
     }
 
     REQUIRE(attempt > 1 && attempt <= MaxAttempts);
