@@ -56,6 +56,10 @@
       "source": "Trace Complex on Move",
       "context": "rocks::PrimitiveComponent::traceComplexOnMove_ DisplayName"
     },
+    "01d5a6bc-34bc-ed41-6cc9-48e21b329858": {
+      "source": "Volume material that defines the medium.",
+      "context": "rocks::HeterogeneousVolumeComponent::material_ Help"
+    },
     "01ddd9b8-4afd-bf96-27eb-2f51152ea41d": {
       "source": "Use physically based inverse squared falloff instead of the falloff exponent.",
       "context": "rocks::PointLightComponent::useInverseSquaredFalloff_ Help"
@@ -144,6 +148,10 @@
       "source": "Right Side Bias",
       "context": "rocks::NavCrowdAvoidanceConfig::rightSideBias DisplayName"
     },
+    "05e2e197-079c-ddd3-b033-98a9fe7ae9a3": {
+      "source": "Use the emissive of the material as a light source in the bake.",
+      "context": "rocks::LightBakePrimitiveSettings::useEmissiveForStaticLighting Help"
+    },
     "06354bad-52c2-a1d9-8d06-ccfdf5f438dc": {
       "source": "Primitive Component",
       "context": "rocks::PrimitiveComponent DisplayName"
@@ -220,6 +228,10 @@
       "source": "Movement Capabilities",
       "context": "rocks::NavMovementComponent::navAgentProperties_ DisplayName"
     },
+    "09b3694b-298b-ce07-45d5-bf0181cd0ebe": {
+      "source": "Force Volumetric",
+      "context": "rocks::LightmapType::ForceVolumetric DisplayName"
+    },
     "09b685d9-ef20-5a7b-7f9b-e97fc3173504": {
       "source": "Cast Shadows",
       "context": "rocks::LightComponentBase::castShadows_ DisplayName"
@@ -247,6 +259,10 @@
     "0ab5cf6f-5031-5843-7555-6a61b6e9bdac": {
       "source": "Filmback Presets",
       "context": "rocks::CinematicCameraSettings::filmbackPresets DisplayName"
+    },
+    "0af3d950-7d0b-13ee-ea92-0e88ed419aab": {
+      "source": "Shadow Step Factor",
+      "context": "rocks::HeterogeneousVolumeComponent::shadowStepFactor_ DisplayName"
     },
     "0afb7d41-c2ba-2a3d-9bc7-d773892edfcc": {
       "source": "Multi Body Overlap",
@@ -283,6 +299,10 @@
     "0ca0c626-8cac-2954-f54d-cfbce72be581": {
       "source": "Check if Still in World",
       "context": "rocks::PathMoverComponent::checkIfStillInWorld_ DisplayName"
+    },
+    "0ccd4f7c-c98f-e07f-b1a0-ec213c8d85b0": {
+      "source": "Diffuse Boost",
+      "context": "rocks::LightBakePrimitiveSettings::diffuseBoost DisplayName"
     },
     "0ce3b98e-c7d4-c187-31ac-afd196b4c8b9": {
       "source": "Name of the preset.",
@@ -388,6 +408,10 @@
       "source": "Extra rotation of the parent frame.",
       "context": "rocks::PhysicsConstraintComponent::angularRotationOffset_ Help"
     },
+    "129477e3-eae0-a31a-f280-b9d8e89d89e4": {
+      "source": "Use Emissive for Static Lighting",
+      "context": "rocks::LightBakePrimitiveSettings::useEmissiveForStaticLighting DisplayName"
+    },
     "12a29f0e-ee5a-c2c7-c806-3fe464d5be4f": {
       "source": "Use Pawn Control Rotation",
       "context": "rocks::CameraComponent::usePawnControlRotation_ DisplayName"
@@ -432,6 +456,10 @@
       "source": "Evaluate the atmospheric light transmittance at every sample.",
       "context": "rocks::VolumetricCloudComponent::usePerSampleAtmosphericLightTransmittance_ Help"
     },
+    "14c53fac-0f59-abfe-213a-abbdc9139aa8": {
+      "source": "Volume Resolution",
+      "context": "rocks::HeterogeneousVolumeComponent::volumeResolution_ DisplayName"
+    },
     "14e69122-6c91-7b63-1b24-c5d5b3dc396b": {
       "source": "Shape Component",
       "context": "rocks::ShapeComponent DisplayName"
@@ -471,6 +499,10 @@
     "164a59cc-b2fb-5f7e-c740-7d54ee01b894": {
       "source": "Up direction used when a point has no rotation.",
       "context": "rocks::SplineComponent::defaultUpVector_ Help"
+    },
+    "166394d5-f8a8-13c7-02b0-38fc84efa1df": {
+      "source": "Sparse Volume Texture Streaming",
+      "context": "Category Sparse Volume Texture Streaming"
     },
     "16adc93b-e07a-a3b7-8d5f-4f394a04bea7": {
       "source": "Longest frame time the game clock advances by.",
@@ -576,6 +608,10 @@
       "source": "Min Brightness",
       "context": "rocks::PostProcessSettings::autoExposureMinBrightness DisplayName"
     },
+    "1a062b02-412a-8179-2178-7d71d755569b": {
+      "source": "Lightmap Type",
+      "context": "rocks::PrimitiveComponent::lightmapType_ DisplayName"
+    },
     "1a092636-5f54-aed0-b37c-1dd3bb4fba29": {
       "source": "Horizontal offset of the filmback, in mm.",
       "context": "rocks::CameraFilmbackSettings::sensorHorizontalOffset Help"
@@ -632,6 +668,10 @@
       "source": "Tick",
       "context": "Category Tick"
     },
+    "1d2e493f-f740-37a9-f21c-3a48ce0e2d3f": {
+      "source": "Level Script",
+      "context": "rocks::Level::levelScript_ DisplayName"
+    },
     "1dab46e8-fdca-c597-ae70-99c13c11e9be": {
       "source": "Offset from the tracked actor, or a world point without an actor (cm).",
       "context": "rocks::CameraTrackingFocusSettings::relativeOffset Help"
@@ -663,6 +703,10 @@
     "1eed786e-66b6-d484-f76c-b42dcf326e60": {
       "source": "Barn Door Angle",
       "context": "rocks::RectLightComponent::barnDoorAngle_ DisplayName"
+    },
+    "1ef29b2b-dd58-4472-4921-39b6d7c4a7ee": {
+      "source": "End Frame",
+      "context": "rocks::HeterogeneousVolumeComponent::endFrame_ DisplayName"
     },
     "1ef7b4c9-f10f-ce73-beec-b1c366dba5b0": {
       "source": "Layer Bottom Altitude",
@@ -699,6 +743,10 @@
     "1fe7ed09-ea3f-1e29-5448-3a895d6c1172": {
       "source": "Radius of the planet the cloud layer surrounds.",
       "context": "rocks::VolumetricCloudComponent::planetRadius_ Help"
+    },
+    "1fee35ae-86b6-5f5a-90dd-fe06fff94426": {
+      "source": "Cloud Ambient Occlusion Map Resolution Scale",
+      "context": "rocks::SkyLightComponent::cloudAmbientOcclusionMapResolutionScale_ DisplayName"
     },
     "200cb7ba-194f-cfac-5977-f3e27df9fb37": {
       "source": "Disabled Brightness",
@@ -800,6 +848,10 @@
       "source": "Receive CSM Shadows",
       "context": "rocks::PrimitiveComponent::receiveMobileCsmShadows_ DisplayName"
     },
+    "232a72ca-d7b7-d1cc-dcd8-907d1c1d2bbb": {
+      "source": "How the primitive receives precomputed lighting.",
+      "context": "rocks::PrimitiveComponent::lightmapType_ Help"
+    },
     "236a2da0-0077-eadc-8dc6-c2ba93187937": {
       "source": "Camera Filmback Settings",
       "context": "rocks::CameraFilmbackSettings DisplayName"
@@ -843,6 +895,10 @@
     "25164bbe-419b-48c5-8e9c-56d564c8a3dc": {
       "source": "IES Intensity Scale",
       "context": "rocks::LightComponent::iesBrightnessScale_ DisplayName"
+    },
+    "25270c5d-6222-c373-21c2-1cbaf1c5b82a": {
+      "source": "Radius of the cloud ambient occlusion map around the camera.",
+      "context": "rocks::SkyLightComponent::cloudAmbientOcclusionExtent_ Help"
     },
     "254f9663-5890-caff-67fa-b058a906a602": {
       "source": "Sky Light",
@@ -948,6 +1004,10 @@
       "source": "Tick Phase",
       "context": "rocks::TickSettings::phase DisplayName"
     },
+    "29b7c308-32bc-ec32-1759-d47e40701b43": {
+      "source": "Last frame of the animation.",
+      "context": "rocks::HeterogeneousVolumeComponent::endFrame_ Help"
+    },
     "29d2d256-8ca9-d1c2-1c01-2059acee03ae": {
       "source": "Trace Sample Count Scale",
       "context": "rocks::SkyAtmosphereSettings::traceSampleCountScale DisplayName"
@@ -1008,9 +1068,17 @@
       "source": "Light Units",
       "context": "rocks::LightUnits DisplayName"
     },
+    "2c96ff98-2257-7907-816d-5a10322843ee": {
+      "source": "Scale of the ray march step relative to the voxel size.",
+      "context": "rocks::HeterogeneousVolumeComponent::stepFactor_ Help"
+    },
     "2cb5531f-6865-5e64-813c-a723fcaf5993": {
       "source": "Component Physics State Changed",
       "context": "rocks::PrimitiveComponent::componentPhysicsStateChanged DisplayName"
+    },
+    "2cc4bc0e-9217-8135-ca05-566873dea2bf": {
+      "source": "Lighting Downsample Factor",
+      "context": "rocks::HeterogeneousVolumeComponent::lightingDownsampleFactor_ DisplayName"
     },
     "2ce532a1-89ec-4d60-dc7c-59cfbedc45c6": {
       "source": "Lighting Channels",
@@ -1032,6 +1100,10 @@
       "source": "Min FStop",
       "context": "rocks::CameraLensSettings::minFStop DisplayName"
     },
+    "2d43943c-95f4-2d7f-ae64-9ce0805f3538": {
+      "source": "Scales the cloud ambient occlusion map resolution. The base resolution is 512.",
+      "context": "rocks::SkyLightComponent::cloudAmbientOcclusionMapResolutionScale_ Help"
+    },
     "2d517284-7d96-9511-a72b-b8240aa1646d": {
       "source": "Fixed Path Braking Distance",
       "context": "rocks::NavMovementProperties::fixedPathBrakingDistance DisplayName"
@@ -1039,6 +1111,10 @@
     "2d6ffd84-6f16-302c-9a87-cbef3ad6ea00": {
       "source": "Sensitivity of the camera sensor.",
       "context": "rocks::PostProcessSettings::cameraIso Help"
+    },
+    "2dcd959a-5d1e-fab1-3bdb-867930dc428b": {
+      "source": "Default",
+      "context": "rocks::LightmapType::Default DisplayName"
     },
     "2dd6a906-2ada-341b-a2aa-40ca89524d35": {
       "source": "Linear and angular break thresholds of the constraint.",
@@ -1060,6 +1136,10 @@
       "source": "Tracking",
       "context": "rocks::CameraFocusMethod::Tracking DisplayName"
     },
+    "2efb29b2-931e-72c4-94c2-654b34c1c507": {
+      "source": "Occlude the sky lighting of the atmosphere with the volumetric clouds above.",
+      "context": "rocks::SkyLightComponent::cloudAmbientOcclusion_ Help"
+    },
     "2f4ac866-d4f5-877e-ce9c-d90706bf6855": {
       "source": "Sensor Width",
       "context": "rocks::CameraFilmbackSettings::sensorWidth DisplayName"
@@ -1076,6 +1156,10 @@
       "source": "Manual",
       "context": "rocks::AutoExposureMethod::Manual DisplayName"
     },
+    "2fe09745-7e05-3e96-bb76-cb228a040439": {
+      "source": "Frame Transform",
+      "context": "rocks::HeterogeneousVolumeComponent::frameTransform_ DisplayName"
+    },
     "2fee744a-c340-67b9-4a81-c3acdff7433a": {
       "source": "Default",
       "context": "rocks::RendererStencilMask::Default DisplayName"
@@ -1087,6 +1171,10 @@
     "307fe555-bba5-6fc7-c92c-67f3a51d8f8b": {
       "source": "Offset added to the camera distance used to sort translucency.",
       "context": "rocks::PrimitiveComponent::translucencySortDistanceOffset_ Help"
+    },
+    "30ce20ec-e0e9-b12a-0ba0-e8dcfd53ef2b": {
+      "source": "Multiplier of the material emissive in the bake.",
+      "context": "rocks::LightBakePrimitiveSettings::emissiveBoost Help"
     },
     "30ef1718-a7dc-ea6f-75b6-403b67e1d801": {
       "source": "Reflection Source Type",
@@ -1156,6 +1244,10 @@
       "source": "Shadow Two Sided",
       "context": "rocks::PrimitiveComponent::castShadowAsTwoSided_ DisplayName"
     },
+    "34073f91-5d23-f23e-edca-5a0c9f01000e": {
+      "source": "Saturation of the baked indirect lighting. 0 is gray.",
+      "context": "rocks::LightBakeLightSettings::indirectLightingSaturation Help"
+    },
     "34578a02-6d7f-2660-93c5-f1f819b264ee": {
       "source": "Sky Light Capture In-Scattering Strength",
       "context": "rocks::HeightFogSettings::skyLightCaptureAffectsHeightFogStrength DisplayName"
@@ -1180,6 +1272,10 @@
       "source": "Behaviour Type",
       "context": "rocks::PathMoverComponent::behaviour_ DisplayName"
     },
+    "35973aea-faaa-8a51-1fa2-cd1fa8d718dc": {
+      "source": "Pivot at Centroid",
+      "context": "rocks::HeterogeneousVolumeComponent::pivotAtCentroid_ DisplayName"
+    },
     "359bf5c8-f2e6-012e-4c2e-9caf49bd6094": {
       "source": "Nav Avoidance Mask",
       "context": "rocks::NavAvoidanceMask DisplayName"
@@ -1195,6 +1291,10 @@
     "35d532fc-923f-55f3-0bed-9d5210035720": {
       "source": "Occlusion of contact shadows from surfaces that do not cast shadows.",
       "context": "rocks::LightComponent::contactShadowNonCastingIntensity_ Help"
+    },
+    "363f3af4-c64b-a667-6644-4fdc478ace1a": {
+      "source": "Restart the animation after the last frame.",
+      "context": "rocks::HeterogeneousVolumeComponent::looping_ Help"
     },
     "368d583e-807e-48eb-d0f6-14ef14385866": {
       "source": "Capture only emissive materials.",
@@ -1244,6 +1344,10 @@
       "source": "Scale applied to world gravity.",
       "context": "rocks::ProjectileMovementComponent::projectileGravityScale_ Help"
     },
+    "3767df29-c4d5-00f4-d197-d68d5d76f9f9": {
+      "source": "Voxel resolution of the volume; one voxel is one unit.",
+      "context": "rocks::HeterogeneousVolumeComponent::volumeResolution_ Help"
+    },
     "3782aa89-cc06-6f8e-31b4-6b4233843e9d": {
       "source": "Tick Settings",
       "context": "rocks::Actor::tickSettings_ DisplayName"
@@ -1268,9 +1372,17 @@
       "source": "Radial Fog Distribution",
       "context": "Category Radial Fog Distribution"
     },
+    "3842a170-1d59-2d4d-3f73-1506a2c21338": {
+      "source": "Use Area Shadows for Stationary Light",
+      "context": "rocks::LightBakeLightSettings::useAreaShadowsForStationaryLight DisplayName"
+    },
     "38804cb6-8a4f-824e-2c23-8ba26ff13a22": {
       "source": "Cinematic Camera",
       "context": "rocks::CinematicCameraSettings DisplayName"
+    },
+    "39273d0a-f652-b5fd-e5cb-6b7ccb3f1652": {
+      "source": "Wait for the requested mip levels before rendering.",
+      "context": "rocks::HeterogeneousVolumeComponent::issueBlockingRequests_ Help"
     },
     "3936591f-011d-9e07-1eed-60fd351fe5d9": {
       "source": "Constraint Drives",
@@ -1299,6 +1411,10 @@
     "3a7ba647-5636-2a74-b4fa-7ecb358922e9": {
       "source": "Camera Focus Method",
       "context": "rocks::CameraFocusMethod DisplayName"
+    },
+    "3add57b0-e9dd-2829-10ba-6d5cdffcf474": {
+      "source": "Volume Lightmap Density Volume",
+      "context": "rocks::VolumeLightmapDensityVolume DisplayName"
     },
     "3aeac9bf-4366-4376-6dfb-3e593a369fbe": {
       "source": "Cloud Shadow Map Resolution Scale",
@@ -1432,6 +1548,10 @@
       "source": "Sky Atmosphere Transform Mode",
       "context": "rocks::SkyAtmosphereTransformMode DisplayName"
     },
+    "4032b45e-b57f-4099-66c3-47eecc0278e5": {
+      "source": "First frame of the animation.",
+      "context": "rocks::HeterogeneousVolumeComponent::startFrame_ Help"
+    },
     "403ba5b4-6f22-be66-b5cf-af68d709a2f0": {
       "source": "Art Direction",
       "context": "Category Art Direction"
@@ -1499,6 +1619,10 @@
     "427944c0-2290-c4a2-fe2d-bd93a1b4e35a": {
       "source": "Horizontal field of view in perspective mode.",
       "context": "rocks::CameraComponent::fieldOfView_ Help"
+    },
+    "4286ea57-bbf9-42ce-fd2c-73a05b3c8a6e": {
+      "source": "Cloud Ambient Occlusion Aperture Scale",
+      "context": "rocks::SkyLightComponent::cloudAmbientOcclusionApertureScale_ DisplayName"
     },
     "42bf4df3-300b-0c23-80f9-9a7469445aa9": {
       "source": "Focus distance for manual focus, in cm.",
@@ -1588,6 +1712,10 @@
       "source": "Distance from Cloud Layer Entry Point",
       "context": "rocks::VolumetricCloudTracingMaxDistanceMode::DistanceFromCloudLayerEntryPoint DisplayName"
     },
+    "468dae69-597d-a7ce-2cb2-6ae14bc10464": {
+      "source": "Force Volumetric Lightmaps Only",
+      "context": "rocks::WorldSettings::forceVolumeLightmapsOnly DisplayName"
+    },
     "469290e8-78d3-07da-929f-338180bdf2b2": {
       "source": "Ignore radial impulses.",
       "context": "rocks::PrimitiveComponent::ignoreRadialImpulse_ Help"
@@ -1631,6 +1759,10 @@
     "49851ef0-1e12-4a78-6e5e-8a1a1385e39a": {
       "source": "Follow paths with acceleration instead of setting velocity.",
       "context": "rocks::NavMovementProperties::useAccelerationForPaths Help"
+    },
+    "49aad416-6ae2-1b90-399e-59d1dd9b4741": {
+      "source": "Heterogeneous Volume",
+      "context": "rocks::HeterogeneousVolume DisplayName"
     },
     "49da416c-02a7-beec-048a-5912b5424316": {
       "source": "Source Texture Offset",
@@ -1752,6 +1884,10 @@
       "source": "Cast shadows from translucent materials using volume lighting.",
       "context": "rocks::PrimitiveComponent::castVolumetricTranslucentShadow_ Help"
     },
+    "4e959ec4-8a58-38c0-67eb-0f68c99e12c7": {
+      "source": "INav Crowd Agent",
+      "context": "rocks::INavCrowdAgent DisplayName"
+    },
     "4e9b1e61-7b43-5682-f153-c5eba7e260e4": {
       "source": "Spline Coordinate Space",
       "context": "rocks::SplineCoordinateSpace DisplayName"
@@ -1783,6 +1919,10 @@
     "4f2ed663-9acd-ea39-97b7-c6bc99bb0c0e": {
       "source": "Treat the impulse strength as a velocity change.",
       "context": "rocks::RadialForceComponent::impulseVelocityChange_ Help"
+    },
+    "4f71095b-ceea-014c-def1-abb733976f9a": {
+      "source": "Playing",
+      "context": "rocks::HeterogeneousVolumeComponent::playing_ DisplayName"
     },
     "4fa58c2c-ea43-5422-dfb5-0f68dd395eb7": {
       "source": "Spring Length at Rest",
@@ -1892,6 +2032,10 @@
       "source": "Amount of shadowing. Zero removes shadows.",
       "context": "rocks::DirectionalLightComponent::shadowAmount_ Help"
     },
+    "547890ee-10d7-67cf-6596-0f7dc5df2cd0": {
+      "source": "Advance the animation every frame.",
+      "context": "rocks::HeterogeneousVolumeComponent::playing_ Help"
+    },
     "54c1c586-312c-9296-83af-51245927cd27": {
       "source": "Default Lens Preset Name",
       "context": "rocks::CinematicCameraSettings::defaultLensPresetName DisplayName"
@@ -1915,6 +2059,10 @@
     "557067b5-bf07-34f3-4a53-e650560cb09e": {
       "source": "Sky Atmosphere Settings",
       "context": "rocks::SkyAtmosphereSettings DisplayName"
+    },
+    "55a8e241-cae6-1b73-5145-6a8c28206ab7": {
+      "source": "Settings of the light bake of this map.",
+      "context": "rocks::WorldSettings::lightBakeSettings Help"
     },
     "55fea541-0e32-dc29-e966-16c20b390555": {
       "source": "Fade Distance",
@@ -1972,6 +2120,10 @@
       "source": "Radial Force Component",
       "context": "rocks::RadialForceComponent DisplayName"
     },
+    "57e26a13-7ad8-385b-8394-fc134e42b35c": {
+      "source": "Cloud Ambient Occlusion",
+      "context": "rocks::SkyLightComponent::cloudAmbientOcclusion_ DisplayName"
+    },
     "589a1a9a-17f1-a84e-2cf1-05f2a4f9fd14": {
       "source": "Occlusion Mask Darkness",
       "context": "rocks::DirectionalLightComponent::occlusionMaskDarkness_ DisplayName"
@@ -1980,9 +2132,17 @@
       "source": "Focus Settings",
       "context": "Category Focus Settings"
     },
+    "591cb6ea-2e65-982a-f505-c4fd17b091ae": {
+      "source": "Cast shadows only from indirect lighting, not from direct light.",
+      "context": "rocks::LightBakePrimitiveSettings::shadowIndirectOnly Help"
+    },
     "59376373-24ff-c10b-3d9b-84ac7c80f62d": {
       "source": "Angular Stiffness",
       "context": "rocks::PhysicsHandleComponent::angularStiffness_ DisplayName"
+    },
+    "5939f726-8574-a3a5-9435-fe897e71500f": {
+      "source": "Cloud Ambient Occlusion Extent",
+      "context": "rocks::SkyLightComponent::cloudAmbientOcclusionExtent_ DisplayName"
     },
     "59f93f5d-5f45-73f4-8b38-f8bbf287f0b0": {
       "source": "Threshold",
@@ -1992,9 +2152,17 @@
       "source": "Nav Query Filter",
       "context": "rocks::NavQueryFilter DisplayName"
     },
+    "5a220df6-d05b-ad78-03a0-d56ae57c93d7": {
+      "source": "Center the volume on the component origin instead of a corner.",
+      "context": "rocks::HeterogeneousVolumeComponent::pivotAtCentroid_ Help"
+    },
     "5a36eeef-553e-53ec-0df7-5b6b4c2bf337": {
       "source": "Avoidance",
       "context": "rocks::AvoidanceSettings DisplayName"
+    },
+    "5a8631a1-6ea1-fc0b-cba3-8e711ace92ef": {
+      "source": "The map uses no precomputed lighting. The bake is refused.",
+      "context": "rocks::WorldSettings::forceNoPrecomputedLighting Help"
     },
     "5a8f4894-364d-a301-7c1d-b055436ca67a": {
       "source": "Can Ever Affect Navigation",
@@ -2092,6 +2260,10 @@
       "source": "Enabled",
       "context": "rocks::CameraExposureMethod::Enabled DisplayName"
     },
+    "5e604404-9fdc-7a8c-68bf-87761d89ec4e": {
+      "source": "Light Bake Primitive Settings",
+      "context": "rocks::LightBakePrimitiveSettings DisplayName"
+    },
     "5e67389c-25e2-b781-f9cc-1acdaf0ffdf3": {
       "source": "Defer transform propagation, overlap and some impact events until the simulation update of a tick completes. Use with caution: important events arrive later.",
       "context": "rocks::ProjectileMovementComponent::simulationUseScopedMovement_ Help"
@@ -2104,6 +2276,10 @@
       "source": "Destroyed",
       "context": "rocks::ComponentPhysicsStateChange::Destroyed DisplayName"
     },
+    "5f24655e-c93b-e0b1-058d-114c106b0d9e": {
+      "source": "Coarsest volumetric lightmap brick level allowed here.",
+      "context": "rocks::VolumeLightmapDensityVolumeComponent::allowedMipLevelMax_ Help"
+    },
     "5f2ee52c-610f-ebd3-12b0-29b8dc14efad": {
       "source": "Inscattering Color Cubemap Angle",
       "context": "rocks::HeightFogSettings::inscatteringColorCubemapAngle DisplayName"
@@ -2115,6 +2291,10 @@
     "5fd73983-a1fd-4e3e-aebd-fe24feec4d3f": {
       "source": "Lag",
       "context": "Category Lag"
+    },
+    "602464fb-4109-91a2-565f-fa2f2a1a0b59": {
+      "source": "Light Bake Settings",
+      "context": "rocks::LightComponent::lightBakeSettings_ DisplayName"
     },
     "602fab9a-ede6-8289-28cc-5fc960fb99af": {
       "source": "Actors",
@@ -2139,6 +2319,10 @@
     "60d797ab-3b8b-8fc7-c903-835abb57c29c": {
       "source": "Render in Main Pass",
       "context": "rocks::PrimitiveComponent::renderInMainPass_ DisplayName"
+    },
+    "61babd30-e095-90c6-2d73-7ecb5d2e8da4": {
+      "source": "Portal",
+      "context": "rocks::LightBakePortal::portal DisplayName"
     },
     "61c1b97d-f19c-27df-f032-73f2ea69bf97": {
       "source": "Atmosphere Sun Light Index",
@@ -2312,6 +2496,10 @@
       "source": "Component Tick",
       "context": "Category Component Tick"
     },
+    "6823950d-2d83-4e39-72c3-b10a37c36f40": {
+      "source": "Settings of the light bake.",
+      "context": "rocks::PrimitiveComponent::lightBakeSettings_ Help"
+    },
     "682e45e6-9e1c-f3cf-497b-ab1ae0ea7e3c": {
       "source": "Custom Pattern Index",
       "context": "rocks::NavCrowdAvoidanceConfig::customPatternIndex DisplayName"
@@ -2355,6 +2543,10 @@
     "69c7138e-3c63-49b3-5c36-9e7c408b22e9": {
       "source": "Min Global Time Dilation",
       "context": "rocks::WorldSettings::minGlobalTimeDilation DisplayName"
+    },
+    "6a09e207-415c-0166-d051-8fe0ef26c63a": {
+      "source": "Force Surface",
+      "context": "rocks::LightmapType::ForceSurface DisplayName"
     },
     "6a30eaaa-3244-9a47-d745-81ac30273edd": {
       "source": "Second fog layer.",
@@ -2439,6 +2631,10 @@
     "6e69ceea-7ec5-25cb-ef49-2bac0a4105a8": {
       "source": "Override Travel Cost",
       "context": "rocks::NavFilterArea::overrideTravelCost DisplayName"
+    },
+    "6e6aa473-253e-2855-b8d8-442a53e57481": {
+      "source": "Light Bake Settings",
+      "context": "rocks::WorldSettings::lightBakeSettings DisplayName"
     },
     "6e7a5efc-347f-11a9-e69e-cd14e7d81b64": {
       "source": "Camera Focus Settings",
@@ -2560,6 +2756,10 @@
       "source": "Seconds the actor lives after it starts. Zero or less lives forever.",
       "context": "rocks::Actor::initialLifeSpan_ Help"
     },
+    "73509dac-4245-1e60-6faa-cc14838c3e70": {
+      "source": "Multiplier of the material diffuse in the bake.",
+      "context": "rocks::LightBakePrimitiveSettings::diffuseBoost Help"
+    },
     "73a0e7bd-6aca-03fe-ec00-0b6d3c0e60cc": {
       "source": "Delta Time to Predict",
       "context": "rocks::AvoidanceSettings::deltaTimeToPredict DisplayName"
@@ -2575,6 +2775,10 @@
     "7441da2f-d908-4ce1-ae4e-d356b8eac972": {
       "source": "Cast shadows from both faces of each triangle.",
       "context": "rocks::PrimitiveComponent::castShadowAsTwoSided_ Help"
+    },
+    "74da081f-7fb2-0c85-36f7-eeed247857a6": {
+      "source": "Bias added to the mip level the volume streams at.",
+      "context": "rocks::HeterogeneousVolumeComponent::streamingMipBias_ Help"
     },
     "74ecc3ea-9f7e-84db-fefe-453d0ef9cac1": {
       "source": "Holdout",
@@ -2656,6 +2860,14 @@
       "source": "Source Angle",
       "context": "rocks::DirectionalLightComponent::lightSourceAngle_ DisplayName"
     },
+    "79153390-02cb-a68e-fa56-2d397c8ebac7": {
+      "source": "Frame Rate",
+      "context": "rocks::HeterogeneousVolumeComponent::frameRate_ DisplayName"
+    },
+    "791ce5ca-cd3b-71ea-ae23-30e765e1ffb6": {
+      "source": "Shadow Bias Factor",
+      "context": "rocks::HeterogeneousVolumeComponent::shadowBiasFactor_ DisplayName"
+    },
     "79a03130-df97-ddf4-602e-afb155fdf5ba": {
       "source": "Ignore radial forces.",
       "context": "rocks::PrimitiveComponent::ignoreRadialForce_ Help"
@@ -2667,6 +2879,10 @@
     "79be7249-69e5-d792-f61e-ad9a6bc759cd": {
       "source": "Extinction Scale",
       "context": "rocks::HeightFogSettings::volumetricFogExtinctionScale DisplayName"
+    },
+    "7a64168e-ecac-83f1-7f5c-488ad63d6a83": {
+      "source": "Heterogeneous Volume Component",
+      "context": "rocks::HeterogeneousVolume::heterogeneousVolumeComponent DisplayName"
     },
     "7adc6e8f-e1bc-a65a-a206-88f5ec3ffbd9": {
       "source": "Volumetric Cloud",
@@ -2680,6 +2896,10 @@
       "source": "Control Points",
       "context": "rocks::PathMoverComponent::controlPoints_ DisplayName"
     },
+    "7b48a9de-26d7-43a0-51d0-7912f25b99d4": {
+      "source": "Current frame of the sparse volume texture animation.",
+      "context": "rocks::HeterogeneousVolumeComponent::frame_ Help"
+    },
     "7b9fe5ef-6730-c1e7-1edd-71fa014c8ae8": {
       "source": "Camera Lag Max Distance",
       "context": "rocks::SpringArmComponent::cameraLagMaxDistance_ DisplayName"
@@ -2687,6 +2907,10 @@
     "7bce739b-252f-b33c-9acd-c3aff3d6d722": {
       "source": "Rotation Rate",
       "context": "rocks::RotatingMovementComponent::rotationRate_ DisplayName"
+    },
+    "7be85c66-7b76-a795-66e3-de54013ab4a4": {
+      "source": "Light Bake Importance Volume Component",
+      "context": "rocks::LightBakeImportanceVolumeComponent DisplayName"
     },
     "7bfa4221-9d6f-ecb8-edfd-ac85f0ea8e44": {
       "source": "Scale of the specular contribution.",
@@ -2703,6 +2927,10 @@
     "7c09532b-7873-6243-3192-cd457ed3b9b6": {
       "source": "Should Update Physics Volume",
       "context": "rocks::SceneComponent::shouldUpdatePhysicsVolume_ DisplayName"
+    },
+    "7c739bdd-11a9-ad29-1184-ef766ab450cf": {
+      "source": "All meshes receive the volumetric lightmap instead of lightmaps.",
+      "context": "rocks::WorldSettings::forceVolumeLightmapsOnly Help"
     },
     "7cb62d36-cdc2-5671-cab8-eb436f427b25": {
       "source": "Runtime Skylight Scale",
@@ -2796,6 +3024,10 @@
       "source": "Side Bias Threshold",
       "context": "rocks::NavCrowdAvoidanceConfig::sideBiasThreshold DisplayName"
     },
+    "7fbcf351-bf9c-bec4-c8e3-e13bdf7e29ae": {
+      "source": "Lightmap Type",
+      "context": "rocks::LightmapType DisplayName"
+    },
     "7ff8005c-e39f-ab01-e38a-1ad82f682ac1": {
       "source": "Stop when the component leaves the world bounds.",
       "context": "rocks::PathMoverComponent::checkIfStillInWorld_ Help"
@@ -2811,6 +3043,10 @@
     "8046cf58-c12b-4eec-6f79-f0f9765906ae": {
       "source": "Start Penetrating",
       "context": "rocks::HitResult::startPenetrating DisplayName"
+    },
+    "807ea991-50da-52c7-e613-da3d29d6a625": {
+      "source": "Heterogeneous Volume Component",
+      "context": "rocks::HeterogeneousVolumeComponent DisplayName"
     },
     "807edbea-1f89-b818-02cc-0bcc57204ed8": {
       "source": "Decal Size",
@@ -2872,6 +3108,10 @@
       "source": "Intensity",
       "context": "rocks::PostProcessSettings::ambientOcclusionIntensity DisplayName"
     },
+    "82999b5b-9b62-560a-a53c-4c5724351d3b": {
+      "source": "Use Two Sided Lighting",
+      "context": "rocks::LightBakePrimitiveSettings::useTwoSidedLighting DisplayName"
+    },
     "82a5a882-b102-e2dd-7962-d6d216d90526": {
       "source": "Sweep when moving.",
       "context": "rocks::PathMoverComponent::sweep_ Help"
@@ -2879,6 +3119,10 @@
     "82be4ed5-b452-f605-8de8-a1ed30b24e4c": {
       "source": "Point Light Component",
       "context": "rocks::PointLightComponent DisplayName"
+    },
+    "83265c51-4ecb-bf0a-f50c-ade3c4dfb088": {
+      "source": "Frame",
+      "context": "rocks::HeterogeneousVolumeComponent::frame_ DisplayName"
     },
     "8371b24c-8fb8-67b1-a9ee-1d69f6e3143f": {
       "source": "Add black bars when the view does not match the aspect ratio.",
@@ -2895,6 +3139,10 @@
     "8439738d-4262-d50a-47b0-077b36e77840": {
       "source": "Affect the whole world instead of only the volume.",
       "context": "rocks::PostProcessComponent::unbound_ Help"
+    },
+    "8473618f-dec5-800b-48e0-c2d744a792e4": {
+      "source": "Downsample factor of the lighting cache.",
+      "context": "rocks::HeterogeneousVolumeComponent::lightingDownsampleFactor_ Help"
     },
     "84830089-63cd-ee60-bc02-f1694a85abb5": {
       "source": "Cast Shadows on Clouds",
@@ -3100,6 +3348,10 @@
       "source": "Area name from the navigation area table.",
       "context": "rocks::NavFilterArea::area Help"
     },
+    "8cc483a4-ecf3-5b81-a92b-ccb2b84658c3": {
+      "source": "Frames per second of the animation.",
+      "context": "rocks::HeterogeneousVolumeComponent::frameRate_ Help"
+    },
     "8d0c937b-3bb3-4eb0-cb4b-a64ddfa1f76d": {
       "source": "Custom Depth Stencil Write Mask",
       "context": "rocks::PrimitiveComponent::customDepthStencilWriteMask_ DisplayName"
@@ -3232,6 +3484,10 @@
       "source": "Treat the initial velocity as local to the component.",
       "context": "rocks::ProjectileMovementComponent::initialVelocityInLocalSpace_ Help"
     },
+    "9152b80e-d594-8377-b506-e515d6b42a58": {
+      "source": "Issue Blocking Requests",
+      "context": "rocks::HeterogeneousVolumeComponent::issueBlockingRequests_ DisplayName"
+    },
     "9163e933-0811-688e-4be5-0a025841ff71": {
       "source": "Where the sky light gets its lighting.",
       "context": "rocks::SkyLightComponent::sourceType_ Help"
@@ -3255,6 +3511,10 @@
     "9284be0e-e653-97e2-7032-dbd0f28618a5": {
       "source": "Render in Main Pass",
       "context": "rocks::SkyAtmosphereSettings::renderInMainPass DisplayName"
+    },
+    "92d675ef-cb3c-66ef-fabb-65d1cbed7d13": {
+      "source": "Force No Precomputed Lighting",
+      "context": "rocks::WorldSettings::forceNoPrecomputedLighting DisplayName"
     },
     "92dad19b-f64d-951b-1235-4e23c677b9ab": {
       "source": "Camera Projection",
@@ -3283,6 +3543,10 @@
     "93b582d3-89ea-170b-5ca5-3b1cb91f29cc": {
       "source": "Override Light Colors with Fog Inscattering Colors",
       "context": "rocks::HeightFogSettings::overrideLightColorsWithFogInscatteringColors DisplayName"
+    },
+    "93b605c9-aa1b-65e5-c127-f81d69e267ea": {
+      "source": "Step Factor",
+      "context": "rocks::HeterogeneousVolumeComponent::stepFactor_ DisplayName"
     },
     "93bada0d-bb26-8160-7b85-c40dea537e4b": {
       "source": "IES Texture",
@@ -3352,6 +3616,10 @@
       "source": "Do Collision Test",
       "context": "rocks::SpringArmComponent::doCollisionTest_ DisplayName"
     },
+    "9660eb8e-8852-84ea-82d5-ecfa0003ac09": {
+      "source": "Scale of the shadow ray march step relative to the voxel size.",
+      "context": "rocks::HeterogeneousVolumeComponent::shadowStepFactor_ Help"
+    },
     "967618b9-baf2-ea41-c7ac-2f36de466471": {
       "source": "Component Wake",
       "context": "rocks::PrimitiveComponent::componentWake DisplayName"
@@ -3387,6 +3655,10 @@
     "98246674-b1de-3034-7113-a4ad798513de": {
       "source": "Do Not Override",
       "context": "rocks::CameraFocusMethod::DoNotOverride DisplayName"
+    },
+    "985365a3-d1af-8f70-83ca-02734823e9ea": {
+      "source": "Looping",
+      "context": "rocks::HeterogeneousVolumeComponent::looping_ DisplayName"
     },
     "985c9071-ec2d-8c7e-2a7d-46386f3e5b27": {
       "source": "Nav Agent Properties",
@@ -3468,9 +3740,21 @@
       "source": "Point positions in local space.",
       "context": "rocks::SplineComponent::position_ Help"
     },
+    "9c35d91b-15e1-a73c-f329-8cd4c299fdb3": {
+      "source": "Shadow Indirect Only",
+      "context": "rocks::LightBakePrimitiveSettings::shadowIndirectOnly DisplayName"
+    },
     "9c5514a4-7189-24bc-e68c-ebd3d2147d53": {
       "source": "Component Hit",
       "context": "rocks::PrimitiveComponent::componentHit DisplayName"
+    },
+    "9ca62fea-448f-447c-9735-08e1ccf9af91": {
+      "source": "Bias of shadow rays in lighting cache voxels.",
+      "context": "rocks::HeterogeneousVolumeComponent::shadowBiasFactor_ Help"
+    },
+    "9d07b1bb-c5cd-d97d-f63e-bc40e911368c": {
+      "source": "Level Script",
+      "context": "rocks::LevelScript DisplayName"
     },
     "9d4f6472-96a5-7a5a-8764-a1bd477ce966": {
       "source": "Linear and angular limits of the constraint.",
@@ -3607,6 +3891,10 @@
     "a3476f55-6e2c-a9fd-dae4-aa3efdaedf63": {
       "source": "Far Shadow",
       "context": "rocks::PrimitiveComponent::castFarShadow_ DisplayName"
+    },
+    "a34bfb7f-635b-2369-b175-c952d05834a6": {
+      "source": "Light Bake Portal",
+      "context": "rocks::LightBakePortal DisplayName"
     },
     "a354b877-ee64-6ac2-ae56-41856fa46e5b": {
       "source": "Source Height",
@@ -3880,6 +4168,10 @@
       "source": "Atmosphere Sun Disk Color Scale",
       "context": "rocks::DirectionalLightComponent::atmosphereSunDiskColorScale_ DisplayName"
     },
+    "ade904ee-4264-4b63-e681-4eb86325906b": {
+      "source": "Material",
+      "context": "rocks::HeterogeneousVolumeComponent::material_ DisplayName"
+    },
     "adfafa90-b1d6-272f-9aee-5d4e4864cb7c": {
       "source": "Transition Fraction",
       "context": "rocks::DirectionalLightComponent::cascadeTransitionFraction_ DisplayName"
@@ -3912,6 +4204,10 @@
       "source": "Height offset of the layer.",
       "context": "rocks::HeightFogData::fogHeightOffset Help"
     },
+    "af842251-f52a-7ebf-961c-9749b3221aec": {
+      "source": "Settings of the light bake.",
+      "context": "rocks::LightComponent::lightBakeSettings_ Help"
+    },
     "af9b4cc8-fe0e-bd4c-d7c1-83012dc6399e": {
       "source": "Physics Volume",
       "context": "rocks::PhysicsVolume DisplayName"
@@ -3935,6 +4231,10 @@
     "b07b0a8c-ab49-7613-8b26-bf232f294599": {
       "source": "How quickly the camera reaches the target position.",
       "context": "rocks::SpringArmComponent::cameraLagSpeed_ Help"
+    },
+    "b0877eec-9652-0130-131c-c6e8d7cb2985": {
+      "source": "Both sides of the surface receive baked lighting.",
+      "context": "rocks::LightBakePrimitiveSettings::useTwoSidedLighting Help"
     },
     "b09e130f-fed3-3584-5420-3508d024fee9": {
       "source": "Shadow Slope Bias",
@@ -4188,6 +4488,10 @@
       "source": "Treat the relative rotation as a world rotation.",
       "context": "rocks::SceneComponent::absoluteRotation_ Help"
     },
+    "bb6d1410-cb90-1659-19ee-b067ce77085f": {
+      "source": "Light Bake Portal Component",
+      "context": "rocks::LightBakePortalComponent DisplayName"
+    },
     "bc07e549-371c-e238-cc43-c3ca7c5148af": {
       "source": "Metering Mode",
       "context": "rocks::PostProcessSettings::autoExposureMethod DisplayName"
@@ -4224,9 +4528,17 @@
       "source": "Name",
       "context": "rocks::NamedLensPreset::name DisplayName"
     },
+    "bdc68251-9655-62e0-3e32-28d5aa376433": {
+      "source": "Finest volumetric lightmap brick level allowed here.",
+      "context": "rocks::VolumeLightmapDensityVolumeComponent::allowedMipLevelMin_ Help"
+    },
     "bdc75535-2ee8-82c9-f46c-b4f197e8a04f": {
       "source": "Scale the linear limit by the component scale.",
       "context": "rocks::PhysicsConstraintComponent::scaleLinearLimits_ Help"
+    },
+    "bdccc7fb-c28d-6fae-8070-cf2738b185e4": {
+      "source": "Density Volume",
+      "context": "rocks::VolumeLightmapDensityVolume::densityVolume DisplayName"
     },
     "bdd1c425-d2c6-c588-0102-9c4229340a10": {
       "source": "Supported agent name to use; empty picks by size.",
@@ -4312,6 +4624,10 @@
       "source": "Friction applied to character movement through this volume.",
       "context": "rocks::PhysicsVolume::fluidFriction_ Help"
     },
+    "c179c290-30af-9fba-9711-865a739c9e76": {
+      "source": "Cheat Set",
+      "context": "rocks::CheatSet DisplayName"
+    },
     "c2099035-5012-0ae1-b976-5e0b47f06252": {
       "source": "Camera Tracking Focus Settings",
       "context": "rocks::CameraTrackingFocusSettings DisplayName"
@@ -4355,6 +4671,10 @@
     "c41c54e2-5aed-ba8f-147f-42692c60cff0": {
       "source": "Sort Order",
       "context": "rocks::DecalComponent::sortOrder_ DisplayName"
+    },
+    "c44a3298-df44-237a-bb97-f36b1adeaff7": {
+      "source": "Bounds",
+      "context": "rocks::VolumeLightmapDensityVolume::bounds DisplayName"
     },
     "c45057fc-05b2-7af2-2da5-6bb39413166f": {
       "source": "Artificial Radius Expansion",
@@ -4419,6 +4739,10 @@
     "c70c5ec9-eccd-8070-3722-beb5c22ca8dd": {
       "source": "Focal length a new cinematic camera starts with, in mm.",
       "context": "rocks::CinematicCameraSettings::defaultLensFocalLength Help"
+    },
+    "c71cf0a9-ffa1-7cba-655e-ac935f7cb380": {
+      "source": "Start Frame",
+      "context": "rocks::HeterogeneousVolumeComponent::startFrame_ DisplayName"
     },
     "c728b9b9-66e8-656f-a9c8-0cbd425bfac4": {
       "source": "Shadow Amount",
@@ -4531,6 +4855,10 @@
     "ccf7b4cc-ee7b-fe0c-396a-d7b6264c369e": {
       "source": "Crop applied to the sensor.",
       "context": "rocks::CinematicCameraComponent::cropSettings_ Help"
+    },
+    "cd0290a1-7e42-e607-1a94-6dbf6a6c52b8": {
+      "source": "Allowed Mip Level Max",
+      "context": "rocks::VolumeLightmapDensityVolumeComponent::allowedMipLevelMax_ DisplayName"
     },
     "cd0f911b-d853-629e-1538-0eea2c64b686": {
       "source": "Path Reversed",
@@ -4647,6 +4975,10 @@
     "d0c94f61-2b83-c20d-ca31-06b9da354e6e": {
       "source": "Scale applied to the source texture coordinates.",
       "context": "rocks::RectLightComponent::sourceTextureScale_ Help"
+    },
+    "d0ed3dc2-6896-a9ba-2494-9fad6fe6efe6": {
+      "source": "Allowed Mip Level Min",
+      "context": "rocks::VolumeLightmapDensityVolumeComponent::allowedMipLevelMin_ DisplayName"
     },
     "d11cb418-9ede-136b-0fa0-7e2551a34eb3": {
       "source": "Distance Fadeout Fraction",
@@ -4844,6 +5176,10 @@
       "source": "Reflection Capture",
       "context": "Category Reflection Capture"
     },
+    "d8f61a21-f3b8-1106-457f-d0410fa7bfc2": {
+      "source": "Volume Lightmap Density Volume Component",
+      "context": "rocks::VolumeLightmapDensityVolumeComponent DisplayName"
+    },
     "d910364c-acfb-d52e-8ee7-b3f77ec6ba2c": {
       "source": "Adaptation speed toward darker scenes, in stops per second.",
       "context": "rocks::PostProcessSettings::autoExposureSpeedDown Help"
@@ -4851,6 +5187,10 @@
     "d910eec5-c2cd-0563-d6ea-f71a863935f6": {
       "source": "Use Fixed Braking Distance for Paths",
       "context": "rocks::NavMovementProperties::useFixedBrakingDistanceForPaths DisplayName"
+    },
+    "d9265d26-725e-c335-bbe2-91534a929ceb": {
+      "source": "Transform from the voxel grid to the component.",
+      "context": "rocks::HeterogeneousVolumeComponent::frameTransform_ Help"
     },
     "d96194db-0d0e-f460-ddf4-d34dbd8b5330": {
       "source": "Desired Velocity Weight",
@@ -4891,6 +5231,10 @@
     "dbdb16d7-717b-1faf-184b-e29381e3c31b": {
       "source": "Component",
       "context": "rocks::Component DisplayName"
+    },
+    "dc1b8e30-95cb-3ffb-fda4-2c7140994267": {
+      "source": "Use area shadows for the baked shadow of a stationary light.",
+      "context": "rocks::LightBakeLightSettings::useAreaShadowsForStationaryLight Help"
     },
     "dc3c4e3d-2d47-4296-f8d5-2cc6aa99b3ab": {
       "source": "Seconds ahead to look for impacts.",
@@ -5004,9 +5348,17 @@
       "source": "Distance covered by cascaded shadows when the light is stationary.",
       "context": "rocks::DirectionalLightComponent::dynamicShadowDistanceStationaryLight_ Help"
     },
+    "e0cb533c-cf3e-ab22-4d9c-53c6df546097": {
+      "source": "Strength of the cloud ambient occlusion.",
+      "context": "rocks::SkyLightComponent::cloudAmbientOcclusionStrength_ Help"
+    },
     "e0ea9ec4-fbd7-6fde-015e-edab92617db1": {
       "source": "Motion Blur",
       "context": "Category Rendering Features|Motion Blur"
+    },
+    "e0f1d402-fba8-18ed-e125-57ec0b336570": {
+      "source": "Light Bake Light Settings",
+      "context": "rocks::LightBakeLightSettings DisplayName"
     },
     "e1558f1f-9a05-0641-cefc-f6d12adfa37e": {
       "source": "Crop Settings",
@@ -5016,6 +5368,10 @@
       "source": "Receive OnTick in the selected phase.",
       "context": "rocks::TickSettings::tick Help"
     },
+    "e18d0c78-6a0e-3926-ed30-69f9a5aa3155": {
+      "source": "Cone size over which the cloud occlusion is gathered: 1 is the whole hemisphere, 0 is straight up.",
+      "context": "rocks::SkyLightComponent::cloudAmbientOcclusionApertureScale_ Help"
+    },
     "e1a28143-b961-8d59-2a56-9214dcfdddd5": {
       "source": "Where the capture gets its reflection.",
       "context": "rocks::ReflectionCaptureComponent::sourceType_ Help"
@@ -5023,6 +5379,10 @@
     "e1fc3fbe-8f5e-fe1d-d5aa-54cde55185e8": {
       "source": "Enabled",
       "context": "rocks::PostProcessComponent::postProcessEnabled_ DisplayName"
+    },
+    "e235e321-9424-495a-cd86-e2e9e71bbb60": {
+      "source": "Light Bake Settings",
+      "context": "rocks::PrimitiveComponent::lightBakeSettings_ DisplayName"
     },
     "e2718176-c786-66d9-2a75-0077a55c86db": {
       "source": "Spring stiffness per unit mass of the attach parent.",
@@ -5067,6 +5427,10 @@
     "e4137b68-39aa-d7e8-bb26-138afc932ca5": {
       "source": "Width of the view in orthographic mode.",
       "context": "rocks::CameraComponent::orthoWidth_ Help"
+    },
+    "e45618ef-4078-c922-d0d9-99d4e5efe3d1": {
+      "source": "Emissive Boost",
+      "context": "rocks::LightBakePrimitiveSettings::emissiveBoost DisplayName"
     },
     "e48bafb3-2c14-b87b-28d8-cbb170829155": {
       "source": "Physical limits of the lens.",
@@ -5256,6 +5620,10 @@
       "source": "Influence Radius Scale",
       "context": "rocks::PlaneReflectionCaptureComponent::influenceRadiusScale_ DisplayName"
     },
+    "ec7f58b0-a45f-6925-6816-b00ce9082285": {
+      "source": "Light Bake Importance Volume",
+      "context": "rocks::LightBakeImportanceVolume DisplayName"
+    },
     "ec82f02c-e7a3-274f-5d47-deba70c943fc": {
       "source": "How depth bias is spread across cascades.",
       "context": "rocks::DirectionalLightComponent::shadowCascadeBiasDistribution_ Help"
@@ -5267,6 +5635,10 @@
     "eceb3bd4-2ef3-d58d-eba7-7ad9f01c9ec4": {
       "source": "Height Fog Falloff",
       "context": "rocks::LocalFogVolumeComponent::heightFogFalloff_ DisplayName"
+    },
+    "ecf67b8a-f4ba-6654-f17a-a9d8a3ee5c05": {
+      "source": "Bounds",
+      "context": "rocks::LightBakeImportanceVolume::bounds DisplayName"
     },
     "ed60bd4e-7c86-b618-81d7-e4eeb1c52d5a": {
       "source": "Point Light Component",
@@ -5283,6 +5655,10 @@
     "ed95939d-196f-2000-3599-7caa30bee465": {
       "source": "Path Wait Ended",
       "context": "rocks::PathMoverComponent::pathWaitEnded DisplayName"
+    },
+    "ed9a7851-08a6-acfb-97d9-417dd891ca18": {
+      "source": "Indirect Lighting Saturation",
+      "context": "rocks::LightBakeLightSettings::indirectLightingSaturation DisplayName"
     },
     "edcdc45a-8c4d-4c96-5976-59a579a4ae3a": {
       "source": "Specified Cubemap",
@@ -5360,6 +5736,10 @@
       "source": "Tracking Focus Settings",
       "context": "rocks::CameraFocusSettings::trackingFocusSettings DisplayName"
     },
+    "f1aa5e9b-501e-ce85-f305-a1441ff6f61e": {
+      "source": "Streaming Mip Bias",
+      "context": "rocks::HeterogeneousVolumeComponent::streamingMipBias_ DisplayName"
+    },
     "f1af51c4-e8ab-b5cc-5015-c05bf44819e9": {
       "source": "Cast shadows from movable objects.",
       "context": "rocks::LightComponentBase::castDynamicShadows_ Help"
@@ -5411,6 +5791,10 @@
     "f357245b-f509-6ff2-1ead-89abf6110916": {
       "source": "Volume material that defines the cloud medium.",
       "context": "rocks::VolumetricCloudComponent::material_ Help"
+    },
+    "f3861786-20fc-7049-9727-0b94f2a5b021": {
+      "source": "Importance Volume",
+      "context": "rocks::LightBakeImportanceVolume::importanceVolume DisplayName"
     },
     "f39315a6-5127-7d71-14c5-2004ea8c6de4": {
       "source": "Cloud Shadow Strength",
@@ -5699,6 +6083,10 @@
     "feece061-f668-403f-4bda-664157997d05": {
       "source": "Normal of the plane when the axis setting is Custom.",
       "context": "rocks::MovementComponent::planeConstraintNormal_ Help"
+    },
+    "ff1c4b37-19c9-8234-c649-254083b1879e": {
+      "source": "Cloud Ambient Occlusion Strength",
+      "context": "rocks::SkyLightComponent::cloudAmbientOcclusionStrength_ DisplayName"
     },
     "ff56af41-cd7f-efea-9111-19751a2fd587": {
       "source": "Tip Altitude",
