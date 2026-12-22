@@ -8,10 +8,10 @@
 #include <Material/MaterialUnknownNodes.h>
 #include <Material/ParameterCollection.generated.h>
 #include <Material/SubsurfaceProfile.generated.h>
+#include <MaterialCompiler/MaterialGraphSnapshot.h>
 #include <MaterialCook/MaterialLayerResolve.h>
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <MaterialCook/MaterialStaticVariant.h>
-#include <MaterialCompiler/MaterialGraphSnapshot.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/Texture.generated.h>
 
