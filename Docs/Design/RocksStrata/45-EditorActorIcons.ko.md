@@ -41,7 +41,7 @@
 - 등록 조건: 유효 아이콘이 null이 아니고, World 종류가 `Editor`다. 게임·Tryout·미리보기 World에는 만들지 않는다.
 - 등록은 `RenderVisualizerSlot::Create(…, RenderVisualizerKind::EditorSprite)`다. 상태가 있는 동안 `RenderVisualizerScene`에 항목 하나가 있다.
 - 루트가 바뀌면 옛 루트와 새 루트의 `EditorSprite` 상태를 다시 만든다(액터가 준 아이콘은 루트를 따라간다).
-- 쿠킹 빌드에는 가상 함수와 항목이 없다. `SystemStateKind`의 값은 남지만 원하는 컴포넌트가 없다.
+- 쿠킹 빌드에는 가상 함수와 항목이 없다. 컴포넌트의 항목 자리(`editorSprite_`)는 모든 빌드에 있고 쿠킹 빌드에서는 늘 비어 있다(리플렉션 선언은 조건 블록 안에 둘 수 없다 — RMC2501). `SystemStateKind`의 값은 남지만 원하는 컴포넌트가 없다.
 
 **첫 판의 대상.**
 
