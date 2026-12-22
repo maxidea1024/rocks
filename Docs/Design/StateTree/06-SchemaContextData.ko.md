@@ -21,7 +21,7 @@ UE 원본:
 | SR2b | property binding: 편집 데이터(대상 노드의 binding 목록 — 소스 id + 경로, 대상 경로), 경로 풀기·호환 판정(UE `GetPropertyCompatibility`)·복사 종류와 승격, 복사 묶음(노드·전환 condition), 실행 복사 시점(들어가기·tick·나가기·condition 평가 — task 마커 `bShouldCopyBoundProperties*`), 출력 binding. Core 경로 쪽 보강(값 자리 찾기)이 선행이다 | 7장 |
 | SR2c | 전역 매개변수(에셋 묶음·Start 초기 매개변수·스키마 `GetGlobalParameterDataType`), 상태 매개변수(자리 기본값·binding·`copyParameterBindingsOnTick`), property ref | 8장 |
 
-- 소스 struct 종류 중 event(`TransitionEvent`·`StateEvent`)는 SR3a(9.4절), 연결 frame의 매개변수(`SubtreeParameterData`)와 property function은 SR4다.
+- 소스 struct 종류 중 event(`TransitionEvent`·`StateEvent`)는 SR3a(9.4절), property function은 SR4b1(10.7절), 연결 frame의 매개변수(`SubtreeParameterData`)는 SR4c2(10.9절)다.
 
 ### 6.2 스키마
 
@@ -36,7 +36,7 @@ UE 원본:
 | `bool IsNodeTypeAllowed(const TypeLease& nodeType)` | `IsStructAllowed`·`IsClassAllowed` | 거짓 | 컴파일: 노드 만들기(3.7절 7) 전에 노드 객체의 클래스로 묻는다. 거짓이면 Error `State Tree ({Asset}) node ({Node}) type {Type} is not allowed by the schema`와 `InvalidArgument`(그 노드는 만들지 않는다) |
 | `bool IsExternalItemAllowed(const TypeLease& type)` | 같음 | 거짓 | linker(6.4절) |
 | `bool IsStateTypeAllowed(StateTreeStateType type)` | 같음 | 참 | 컴파일 상태 만들기: 거짓이면 Error `State Tree ({Asset}) state ({State}): The State '{StateName}' has a restricted type for the schema.`와 `InvalidArgument` |
-| `bool IsStateSelectionAllowed(StateTreeStateSelectionBehavior behavior)` | 같음 | 참 | 위와 같은 자리: Error `... The State '{StateName}' has a restricted selection behavior for the schema.`. Linked·LinkedAsset 상태는 선택 방식이 TryEnterState로 고정이라 묻지 않는다(SR4) |
+| `bool IsStateSelectionAllowed(StateTreeStateSelectionBehavior behavior)` | 같음 | 참 | 위와 같은 자리: Error `... The State '{StateName}' has a restricted selection behavior for the schema.`. Linked·LinkedAsset 상태는 선택 방식이 TryEnterState로 고정이라 묻지 않는다(10.9절) |
 | `bool AllowTasksCompletion()` | 같음(UE `WITH_EDITOR`지만 컴파일이 쓴다) | 참 | 컴파일: 거짓이면 전역 task·상태의 완료 방식을 Any로 둔다(UE `:1100`·`:1383`) |
 | `Span<const StateTreeExternalDataDesc> ContextDataDescs()` | `GetContextDataDescs` | 빈 값 | 컴파일(6.3절). 돌려준 배열은 스키마 객체가 사는 동안 유효해야 한다 |
 | `Result<void> Link(StateTreeLinker& linker)` | `Link` | 성공 | 컴파일: 모든 노드 다음(6.4절) |

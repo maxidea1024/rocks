@@ -22,9 +22,9 @@ UE 5.8 원본을 대조했다. 이 장의 `:줄`은 아래 파일의 줄이다.
 
 이 장에 없는 것:
 
-- Subtree 상태의 매개변수 자리(`SubtreeParameterData`), 연결 상태가 자식 frame에 넘기는 매개변수, 연결 에셋 매개변수 override는 SR4다. 들어가기·나가기 때의 상태 매개변수 복사(`:3298`·`:3786`)도 연결 상태(Linked·LinkedAsset)만 하므로 SR4다.
+- Subtree 상태의 매개변수 자리(`SubtreeParameterData`), 연결 상태가 자식 frame에 넘기는 매개변수, 연결 에셋 매개변수 override는 SR4c2·SR4d다. 들어가기·나가기 때의 상태 매개변수 복사(`:3298`·`:3786`)도 연결 상태(Linked·LinkedAsset)만 하므로 SR4c2다.
 - 외부 전역 매개변수(`ExternalGlobalParameterData`, 스키마 `GetGlobalParameterDataType`)는 넣지 않는다. UE에서 이것을 쓰는 곳은 애니메이션 프레임워크(UAF)뿐이고 Rocks에는 소비자가 없다(SRD56).
-- 상태 매개변수의 편집 칸 `PropertyOverrides`·`bFixedLayout`은 연결 상태가 대상의 매개변수 모양을 따라갈 때만 쓰므로 SR4가 더한다.
+- 상태 매개변수의 편집 칸 `PropertyOverrides`·`bFixedLayout`은 연결 상태가 대상의 매개변수 모양을 따라갈 때만 쓰므로 SR4c2가 더한다(10.9절).
 
 ### 8.2 묶음 멤버의 값 자리(SR2c1)
 

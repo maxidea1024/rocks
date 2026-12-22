@@ -121,7 +121,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
   - `Stop`은 남은 상태를 나가게 하고 전역 task·evaluator를 멈춘다.
 - **선택**(`:6600`):
   - 상태의 enabled 여부, 필요한 event, enter condition을 본 뒤 선택 방식에 따라 자식으로 내려간다.
-  - Linked·LinkedAsset 상태는 새 frame을 올린다(최대 8).
+  - Linked·LinkedAsset 상태는 새 frame을 올린다(최대 8, 이은 경로는 상태 32개까지 — 10.9절).
   - utility 선택은 consideration 점수 × 가중치로 고른다.
 
 ### 1.5 이름 대응
@@ -186,6 +186,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 37(2026-12-22): SR4c1 구현 — 활성 경로와 frame 경계, 연결 풀기, 완료 전파(10.9절). `NextState`가 Subtree 형제를 건너뛰지 않음과 Subtree 전환 Warning 문구를 UE에 맞게 정정. `StateTreeScheduledTick::Sleep`을 `Sleeping`으로 개명(9.13절 — 정책 검사가 OS `Sleep` 호출로 본다). 3–7장 반영.
 - 개정 36(2026-12-22): SR4c 여러 frame·Subtree·Linked 상태 설계(10.9절, SRD81–SRD84) — 활성 경로 하나와 frame 경계, 선택·완료 전파, 연결 상태의 매개변수. SR4c1(실행)과 SR4c2(매개변수)로 나눈다.
 - 개정 35(2026-12-22): SR4b2 실행 runtime data 설계·구현(10.8절) — 상태에 드나들어도 남고 tree가 스스로 끝난 뒤에도 다음 Start·Stop까지 읽히는 노드의 값.
 - 개정 34(2026-12-22): SR4b1 property function 설계·구현(10.7절) — 에셋의 함수 목록과 binding 소스 id, 복사 앞의 함수 실행, 소스 실패의 전파, 결정 SRD77–SRD80. 3·5·7장 반영.

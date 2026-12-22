@@ -375,7 +375,7 @@ weak.Run([&](StateTreeExecutionContext& now) noexcept {
 
 | 만들기 | 뜻 |
 |---|---|
-| `Sleep()` | 밖의 일이 깨울 때까지 돌지 않는다 |
+| `Sleeping()` | 밖의 일이 깨울 때까지 돌지 않는다 |
 | `EveryFrame(reason)` | frame마다 돈다 |
 | `NextFrame(reason)` | 다음 frame에 한 번 돌고 다시 묻는다 |
 | `After(seconds, reason)` | 그 시간 뒤에 돈다. 0은 `NextFrame`이다. 음수나 유한하지 않은 값은 Error 로그 뒤 `NextFrame`이다. UE는 0을 frame마다로 본다 |
@@ -384,7 +384,7 @@ weak.Run([&](StateTreeExecutionContext& now) noexcept {
 
 | 순서 | 조건 | 답 |
 |---|---|---|
-| 1 | 돌고 있지 않다 | `Sleep` |
+| 1 | 돌고 있지 않다 | `Sleeping` |
 | 2 | 미룬 `Stop`이 있다 | `NextFrame(StopRequest)` |
 | 3 | 스키마가 일정 tick을 허락하지 않는다 | `EveryFrame(Forced)` |
 | 4 | 활성 상태의 정한 간격(`customTickRate`) 가운데 가장 작은 것이 0이다 | `EveryFrame(StateCustomTickRate)` |
@@ -395,7 +395,7 @@ weak.Run([&](StateTreeExecutionContext& now) noexcept {
 | 9 | 대기열에 event가 있거나(Tick이 비워야 한다) 판정을 기다리는 알림이 있다 | `NextFrame(Event)`, `NextFrame(Delegate)` |
 | 10 | 전역 task나 활성 상태의 완료가 처리되지 않았거나, 정한 간격이 없고 활성 상태에 켜진 task가 하나도 없다(Tick이 그 상태를 끝낸다 — 4.10절) | `NextFrame(CompletedState)` |
 | 11 | 정한 간격, 노드의 시간 요청, 지연 전환의 남은 시간 가운데 가장 짧은 것 | `After(...)` |
-| 12 | 그 밖 | `Sleep` |
+| 12 | 그 밖 | `Sleeping` |
 
 - 정한 간격이 하나라도 있으면 다른 상태의 Tick 바람보다 앞선다(UE와 같다). 느리게 돌아도 되는 상태를 디자이너가 정하는 칸이기 때문이다.
 - 가진 쪽은 `Tick`에 실제로 지난 시간을 넘긴다. 자는 동안의 시간도 합쳐 지연 전환과 task가 본다.

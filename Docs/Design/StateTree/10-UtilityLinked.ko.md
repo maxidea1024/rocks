@@ -221,14 +221,14 @@ patrolOpen->parameterOverrides = {speedId};      // Speed만 바꾼다. Door는 
 - 첫 차례는 맨 위 상태와 그 자손이다(지금과 같다). 둘째 차례는 위계 전체를 stack으로 돌며 Subtree를 만나면 부모 없는 상태로 번호를 주고 frame을 연다. 일반 상태 아래의 Subtree도, Subtree 아래의 Subtree도 같다. 편집 부모는 그대로 적어 binding의 볼 수 있는 범위와 "다른 subtree" 판정에 쓴다.
 - 연결 상태의 선택 방식은 `TryEnterState`로 고정하고 스키마에 묻지 않는다. 자식이 있으면 Warning `State Tree ({Asset}) state ({State}) is linked and can't have child states, they are ignored`이고 자식은 번호를 받지 않는다. 그 자식 아래의 Subtree는 둘째 차례가 찾는다.
 - 연결 대상 오류: 빈 id나 없는 상태는 Error `State Tree ({Asset}) state ({State}): Failed to resolve linked subtree '{Target}'`, Subtree가 아니면 Error `State Tree ({Asset}) state ({State}) is linked to '{Target}', which is not a subtree`, 자기나 편집 조상이면 Error `State Tree ({Asset}) state ({State}) is linked to its parent subtree '{Target}', which would create an infinite loop`이다.
-- 전환의 대상이 Subtree면 Warning `State Tree ({Asset}) {Where}: Target state '{Target}' is a subtree. Transitions should not target subtrees directly.`다. 막지는 않는다(UE와 같다). `NextState` 계열은 Subtree 형제를 건너뛴다.
+- 전환의 대상이 Subtree면 Warning `State Tree ({Asset}) {Where}: Transitioning directly to a Subtree State '{Target}' is not recommended, as it may have unexpected results. Subtree States should be used with Linked States instead.`다. 막지는 않는다. `NextState` 계열도 Subtree 형제를 건너뛰지 않으므로 같은 Warning을 낸다(UE `GetNextSelectableSiblingState`).
 - 깊이는 frame 뿌리에서 센다.
 
 **선택**
 
 1. 대상의 뿌리를 뿌리로 하는 frame을 소스의 frame에서 위로 찾는다. 찾으면 그 앞 frame들의 상태를 그대로 선택에 넣고 그 frame부터 걷는다. 찾지 못하면 첫 frame의 뿌리를 바꾼다(SRD22). 더 깊은 frame은 찾지 않는다.
 2. 연결 상태가 enter condition을 지나면 자식 대신 연결 대상을 걷는다. 연결 상태가 유지되면(실행 id가 같으면) 아래 frame의 상태도 유지할 수 있고, 새로 들어가면 모두 새로 고른다.
-3. 연결 대상이 이미 선택한 frame의 뿌리면 Error `State Tree ({Asset}) state '{State}' can't recursively enter subtree '{Target}'` 뒤 그 연결 상태는 실패다. 부모는 다음 자식을 시도한다.
+3. 연결 대상이 이미 선택한 frame의 뿌리면 Error `State Tree ({Asset}) state '{State}' can't recursively enter subtree '{Target}'` 뒤 그 연결 상태는 실패다. frame 수를 넘어도 Error `State Tree ({Asset}) state '{State}' can't enter subtree '{Target}': more than {Limit} subtrees would be active` 뒤 실패다. 부모는 다음 자식을 시도한다.
 
 - 새로 여는 frame의 상태는 옛 frame의 instance를 읽지 않는다. 같은 Subtree가 활성이어도 연결 상태를 새로 들어가면 그 안의 condition은 소스가 없는 것으로 본다(UE와 같다).
 - `NextSelectableSibling` fallback은 1에서 frame을 찾았으면 쓴다(SRD83).
@@ -244,7 +244,8 @@ patrolOpen->parameterOverrides = {speedId};      // Speed만 바꾼다. Door는 
 
 - 판정 순서는 경로의 잎에서 뿌리로, 끝에 전역 task다. 완료 전환은 뿌리에서 처음 만난 완료된 상태에서 시작해 위로 올라가며, 부모 frame도 이어서 본다.
 - 대상이 Succeeded·Failed·Stopped인 전환이 둘째 frame부터 나오면 tree를 끝내지 않는다. 그 frame을 부른 연결 상태를 그 결과로 끝내고, 부모 frame까지만 놓고 판정을 다시 한다. 이때 연결 상태의 완료 전환이 돈다. 이 반복 동안 event와 알림은 비우지 않는다. 뿌리 선택이 실패해 tree를 끝낼 때는 하지 않는다.
-- 다시 판정할 때 부모 frame의 전환 task와 전역 task는 한 번 더 불린다(UE와 같다).
+- 다시 판정할 때 부모 frame의 전환 task와 전역 task는 한 번 더 불린다(UE와 같다). 판정 밖에서 넣은 요청(5.4절)은 첫 판정에서만 꺼낸다.
+- 상태가 완료됐는지는 지금 활성인 실행 id로만 본다. 선택 안에서 새로 만든 id는 완료되지 않은 것으로 본다. UE는 같은 자리의 옛 상태 bit를 읽는다.
 
 **매개변수(SR4c2)**
 
@@ -263,6 +264,6 @@ patrolOpen->parameterOverrides = {speedId};      // Speed만 바꾼다. Door는 
 
 **시험**
 
-- 컴파일(`StateTreeLinkedCompile_*`): 번호 순서(둘째 차례의 stack 순), 일반 상태 아래와 Subtree 아래의 Subtree, frame 표, 자식 있는 연결 상태, 연결 오류 셋, Subtree로 가는 전환, `NextState`가 건너뜀, 볼 수 있는 소스, 스키마 제한, 저장 왕복.
+- 컴파일(`StateTreeLinkedCompile_*`): 번호 순서(둘째 차례의 stack 순), 일반 상태 아래와 Subtree 아래의 Subtree, frame 표, 자식 있는 연결 상태, 연결 오류 셋, Subtree로 가는 전환(`NextState` 포함), 볼 수 있는 소스, 스키마 제한. 저장 왕복은 `StateTreeAsset_PackageRoundTrip`.
 - 실행(`StateTreeLinked_*`): 들어가기·나가기 순서와 변화 종류, 연결 상태 유지와 새로 들어가기, 같은 Subtree를 두 상태가 차례로 부름, 세 frame, 재귀, frame·경로 상한, 부모 frame으로 가는 전환과 fallback, 완료 전파(성공·실패·중첩·부모에 완료 전환 없음), 전환 우선순위, 지연·delegate·event·약한 문맥, 태그로 Subtree에서 시작, 새 frame의 condition이 옛 값을 읽지 않음, 할당 실패, 누수.
 - 매개변수(`StateTreeLinkedParameter_*`): 기본값·override·binding, Tick 복사, 고르는 중의 값, 연결 없이 시작, 맞지 않는 override, property ref 연쇄.

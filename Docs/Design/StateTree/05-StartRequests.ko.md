@@ -66,7 +66,7 @@ SR1c는 3.1절 테이블의 SR1c 줄이다. 4장 실행기 위에 다음을 더�
   - 태그가 비었으면 아래 못 찾음과 같다(사전 판정보다 먼저 — 사전 없이도 안다. UE는 무효 태그면 곧바로 못 찾음이다 — 266).
   - Includes인데 사전이 없으면 Error `State Tree ({Asset}) needs a tag dictionary to match the start state tag ({Code})` 뒤 Failed. `{Code}`는 `NotReady`다(SRD6). Start는 run status만 돌려주므로 코드는 이 로그 문구로만 보인다. 시험은 이 Error 줄을 단언한다.
   - 찾지 못하면 Warning `State Tree ({Asset}) start state could not be found. The overriding state tag is either invalid or no state corresponds to that tag.` 뒤 Failed(UE 1522–1529).
-  - 찾으면 대상 = 그 상태, frame 뿌리 = 그 상태에서 압축 부모(template 상태의 `parent`)를 따라 올라간 맨 위 상태다(UE 270–283 — compact `Parent`. 편집 부모가 아니다. SR4의 Subtree 상태는 압축 부모가 없어 그 자신이 frame 뿌리다).
+  - 찾으면 대상 = 그 상태, frame 뿌리 = 그 상태에서 압축 부모(template 상태의 `parent`)를 따라 올라간 맨 위 상태다(UE 270–283 — compact `Parent`. 편집 부모가 아니다. Subtree 상태는 압축 부모가 없어 그 자신이 frame 뿌리다).
 - 4b: frame을 만든다. `rootState` = 위 frame 뿌리. 만들기 실패는 4.5절 4 그대로다.
 - 7의 선택 대상 = 위 대상이다. 들어가기 전환은 `{ targetState = frame 뿌리, currentRunStatus = Unset }`이다(UE 1599 — `InitFrameHandle.GetRootState()`).
 - 그 뒤 실행은 4장 그대로다. 뿌리 되돌림(4.11절 6)은 UE 그대로 frame 뿌리가 아니라 `Root`(첫 맨 위 상태)로 간다(UE 6312·6316). frame 뿌리가 다르면 새 뿌리 전환(4.8절 6)이다.
@@ -175,7 +175,7 @@ UE `CurrentlyProcessedState`(`FCurrentlyProcessedStateScope`): 실행 핵심이 
 - 4.3절 평가 범위 문단과 SRD27: 바로 처리 요청이 condition 콜백에서 막히므로(SRD37) SR1c에서도 평가가 겹치지 않는다. 버퍼 하나를 유지한다.
 - 4.11절: 판정 함수 전체(1–7) 동안 바로 처리 마커(UE 5748). 1: 요청 지우기 뒤 대기열 소비(5.4절 4). 4의 task 처리기 `TriggerTransitions`에서 요청 API를 쓸 수 있다.
 - 4.11절 6 끝과 4.14절 검토 항목: "완료된 상태를 못 찾은 완료 판정"은 `FinishTask`로도 닿지 않는다(5.7절 끝).
-- 3.12절 SR4 시험 예정: 일반 상태 아래 Subtree 상태 태그로 시작하면 그 Subtree가 frame 뿌리다(UE OverrideStartState Tag3 — 압축 부모를 따른다).
+- Subtree 안의 태그로 시작하면 그 Subtree가 frame 뿌리다(UE OverrideStartState Tag3 — 압축 부모를 따른다. `StateTreeLinked_StartInSubtree`).
 - 실행 상태: frame `listed` 마커(5.4절 3), 요청 대기열(SRD38).
 - 4.2절: 문맥 `InstanceData()`(UE `GetMutableInstanceData` — 콜백이 같은 상태로 다른 문맥을 만들 때. 개정 14).
 

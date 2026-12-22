@@ -24,7 +24,7 @@ SR1b가 하지 않는 것과 그 단계:
 | binding 복사(`CopyBatch`·출력 binding·`bShouldCopyBoundProperties*`의 효과), 문맥 data·외부 data 수집 | SR2 |
 | event | SR3a(9장) |
 | delegate, 약한 문맥과 일정 tick(`cachedRequestTick` 소비) | SR3c, SR3d(전환 지연은 SR3b — 9.11절) |
-| 여러 frame(Linked·LinkedAsset·Subtree), 스키마의 선택 규칙 | SR4c–SR4e·SR6 |
+| 여러 frame(Linked·Subtree는 SR4c1 — 10.9절, LinkedAsset은 SR4d), 스키마의 선택 규칙 | SR4c–SR4e·SR6 |
 | utility·무작위 선택 | SR4a(10장) |
 | 기록 전환·debugger trace·실행 확장 | SR5·SR8 |
 
@@ -64,7 +64,7 @@ SR1b가 하지 않는 것과 그 단계:
 - 모두 `const noexcept` virtual이다(실행 노드는 template이 나눠 쓴다 — 바뀌는 값은 instance에만).
 - condition에 UE `bShouldStateChangeOnReselect`(기본 참) 생성자 칸 `shouldStateChangeOnReselect_`를 더한다(protected — task와 같다).
 
-**`StateTreeTransitionResult`**(`StateTree/Execution/StateTreeTransitionResult.h` — UE `FStateTreeTransitionResult`): `sourceStateId`(uint32 — 0은 없음), `targetState`, `currentState`(콜백 중인 상태 — 전역 노드는 무효), `currentRunStatus`(Unset), `changeType`(Changed), `priority`(None). frame id는 SR4가 더한다.
+**`StateTreeTransitionResult`**(`StateTree/Execution/StateTreeTransitionResult.h` — UE `FStateTreeTransitionResult`): `sourceStateId`(uint32 — 0은 없음), `targetState`, `currentState`(콜백 중인 상태 — 전역 노드는 무효), `currentRunStatus`(Unset), `changeType`(Changed), `priority`(None). UE의 frame id는 없다: 상태 실행 id가 모든 frame에서 하나뿐이라 `sourceStateId`로 frame을 찾는다(10.9절).
 
 **`StateTreeActiveStates`**(`StateTree/Execution/StateTreeActiveStates.h` — UE `FStateTreeActiveStates`): 최대 8개의 `{ StateTreeStateHandle state; uint32 id; }`. `Num()`·`operator[]`·`Last()`·`Contains(id)`·`IndexOfReverse(id)`·`Push`(가득이면 거짓)·`Pop`. id는 실행 상태의 0 아닌 순번(UE `GenerateUniqueId` — 0을 건너뛴다)이다. 같은 handle을 새로 들어가면 새 id라 Changed·Sustained를 id로 가른다.
 
@@ -81,11 +81,12 @@ SR1b가 하지 않는 것과 그 단계:
 | `hasPendingCompletedState` | 완료된 상태가 남음(UE `bHasPendingCompletedState`) |
 | `stateChangeCount` | 들어가기 횟수(uint16, 로그용) |
 | `uniqueIdGenerator` | 상태 id 순번 |
-| `frame` | 활성 frame 하나(있음 마커 + 아래 칸) |
+| `hasFrame`·`frameListed`·`rootState` | 실행 중인지, 들어가기가 시작됐는지(5.4절 3), 첫 frame의 뿌리 |
+| `activeStates`·`stateEvents` | 모든 frame을 이은 활성 경로와 상태마다의 event(10.9절) |
 
-frame(`StateTreeExecutionFrame` — UE `FStateTreeExecutionFrame`): `rootState`, `activeStates`, 완료 칸 두 버퍼 `uint32 firstCompletionBits[9]`·`secondCompletionBits[9]`(4.4절), `activeNodeIndex`(`StateTreeIndex16` — 들어가기를 부른 마지막 노드 번호), `haveEntered`(전역 노드 시작됨). 전역 자리(`globals_`)·활성 자리(`slots_`)·평가 범위 버퍼는 `StateTreeInstanceData`가 갖는다(frame이 하나라 frame 밖에 둔다 — SR4가 frame마다로 옮긴다).
+frame(`StateTreeExecutionFrame` — UE `FStateTreeExecutionFrame`, `StateTreeInstanceData::frames_`의 원소): `slotsBegin`(활성 자리의 시작 번호), 완료 칸 두 버퍼 `uint32 firstCompletionBits[9]`·`secondCompletionBits[9]`(4.4절), `activeNodeIndex`(`StateTreeIndex16` — 들어가기를 부른 마지막 노드 번호), `haveEntered`(전역 노드 시작됨). 전역 자리(`globals_`)·활성 자리(`slots_`)·평가 범위 버퍼는 `StateTreeInstanceData`가 갖는다(활성 자리는 모든 frame을 이어 두고 frame은 시작 번호만 가진다 — 10.9절).
 
-- **frame 하나**(SRD22): SR1b는 frame을 하나만 둔다. 다른 맨 위 뿌리로 가는 전환은 frame의 `rootState`를 바꾸고 전역 노드·전역 자리·전역 완료 칸을 그대로 둔다(4.8절 6). SR4가 frame 배열(최대 8)로 넓힌다.
+- **frame 하나**(SRD22): SR1b는 frame을 하나만 둔다. 다른 맨 위 뿌리로 가는 전환은 첫 frame의 뿌리를 바꾸고 전역 노드·전역 자리·전역 완료 칸을 그대로 둔다(4.8절 6). SR4c1이 연결 상태 아래의 frame을 더했다(최대 8 — 10.9절).
 - **`Initialize(templ)`**: template만 쥐고 실행 상태를 초기값으로 둔다(SRD25 — SR1a의 전역 자리 만들기는 Start로 옮긴다). `Reset`은 자리를 모두 소멸하고 template을 놓는다.
 - **전역 매개변수**(`globalParameters_`, SR2c2): Start가 되돌린 뒤 채우고 실행 상태를 되돌릴 때 비운다(8.5절).
 - **전역 자리**: Start가 template 기본값 `[0, GlobalInstanceDataNum)`을 복사해 만들고, frame이 사라질 때(Start 실패·완료 전환·Stop) 소멸한다.

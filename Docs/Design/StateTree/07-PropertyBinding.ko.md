@@ -25,7 +25,7 @@ SR2b를 셋으로 나눈다(SRD47). 단계마다 구현 → 리뷰 → 커밋·p
 SR2b 밖(다른 단계가 같은 틀 위에 더한다):
 - 상태·전역 매개변수 소스와 대상, `BindParameter` 용도, property ref·struct ref는 SR2c(8장)다. 묶음(`PropertyBag`) 멤버 값 자리도 SR2c가 런타임 struct 배치 위에 더한다.
 - event 소스(`TransitionEvent`·`StateEvent`)는 SR3a(9.4절), delegate dispatcher·listener binding은 SR3c다.
-- consideration 대상은 SR4a(10.5절)다. property function은 SR4b1(10.7절 — 묶음의 함수 범위 칸도), 연결 frame 소스(`SubtreeParameterData`)는 SR4c다.
+- consideration 대상은 SR4a(10.5절)다. property function은 SR4b1(10.7절 — 묶음의 함수 범위 칸도), 연결 frame 소스(`SubtreeParameterData`)는 SR4c2다.
 - `FStateTreeAnyEnum`(enum 무관 binding)은 그것을 쓰는 표준 condition과 함께 SR5다.
 - 객체 멤버로 들어가는 소스 경로(문맥 객체의 필드)는 SR6이다(SRD55). SR2b는 객체 통째 소스만 받는다.
 
@@ -188,7 +188,7 @@ UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값
 - 문맥 자동 binding은 합성 binding(소스 = 서술 id, 빈 경로 / 대상 = 그 멤버 한 단계)으로 같은 길을 탄다. 그 binding의 대상 경로도 정렬 키에 들어간다.
 - 정렬 키는 단계마다 `(멤버 스키마 순번 << 32) | (원소 index + 1, 원소 아님은 0)`이고 같은 키는 만든 순서다.
 - `PromoteArray`가 아닌 복사는 끝 값의 원소·길이 칸을 비운다. 객체 소스 끝 값은 단계가 없고 `whole`이다.
-- 시험이 아직 다루지 못하는 것: Subtree에서 멈춤(Subtree 상태 컴파일은 SR4), 복사할 수 없는 끝 값(instance data가 될 수 있는 형식은 copy가 있다 — InstancedStruct 안 경로로는 닿지 않는다), 참조 원소 `PromoteArray`.
+- 시험이 아직 다루지 못하는 것: 복사할 수 없는 끝 값(instance data가 될 수 있는 형식은 copy가 있다 — InstancedStruct 안 경로로는 닿지 않는다), 참조 원소 `PromoteArray`. Subtree에서 멈춤은 `StateTreeLinkedCompile_Visibility`가 본다.
 
 ### 7.8 실행 복사 시점(SR2b3)
 

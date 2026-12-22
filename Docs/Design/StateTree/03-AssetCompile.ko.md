@@ -92,7 +92,7 @@ UE 원본:
 | `bool copyParameterBindingsOnTick` | `bCopyParameterBindingsOnTick` | 거짓. Tick마다 매개변수 binding을 다시 복사(8.6절, SR2c2) |
 
 - 부모는 저장하지 않는다(UE `Parent`는 편집기 편의 칸이다). 컴파일이 `subTrees`·`children`을 따라가며 **편집 부모**를 정하고, 압축 부모(frame 안 부모)와 따로 기록한다. UE의 Parent·Next* 풀기와 다른 subtree 판정은 편집 부모(`SourceState->Parent`·`GetRootState`)를 쓴다. 둘은 중첩 Subtree(SR4)에서만 다르다(압축 부모는 무효, 편집 부모는 있음).
-- 뒤 단계 칸: `linkedSubtree`·`linkedAsset`(SR4c·SR4d), `hasRequiredEventToEnter`·`requiredEventToEnter`(SR3a — 9.3절), `customTickRate`(SR3d), `weight`·`considerations`(SR4a — 10.2절), 에셋 `propertyFunctions`(SR4b1 — 10.7절), 스키마 `SingleTask`(SR2). EditorOnly(`#if ROCKS_WITH_EDITOR_DATA`): `description`·`color`·`expanded`(Strata).
+- 뒤 단계 칸: `linkedSubtree`(SR4c1 — 10.9절), `linkedAsset`(SR4d), `hasRequiredEventToEnter`·`requiredEventToEnter`(SR3a — 9.3절), `customTickRate`(SR3d), `weight`·`considerations`(SR4a — 10.2절), 에셋 `propertyFunctions`(SR4b1 — 10.7절), 스키마 `SingleTask`(SR2). EditorOnly(`#if ROCKS_WITH_EDITOR_DATA`): `description`·`color`·`expanded`(Strata).
 
 `StateTree/StateTreeTransition.h` — `StateTreeTransition : Object`(UE `FStateTreeTransition` struct). condition 목록(`ObjectRefArray`)을 가진 struct는 리플렉션으로 배열 원소가 될 수 없어(`ObjectRefArray`는 복사·이동이 막혀 `Array<S>` 원소가 못 되고, `StructRefArray<S>` 원소는 `ObjectRefArray`를 담지 못한다) 에셋 하위 객체로 둔다(AI `EnvQueryOption`과 같은 해법).
 
@@ -110,7 +110,7 @@ UE 원본:
 - 뒤 단계 칸: `requiredEvent`(SR3a — 9.3절), `delegateListener`(SR3c).
 
 **SR1이 받지 않는 값**(SRD18): 다음은 그 단계 전까지 컴파일 Error `State Tree ({Asset}) {Where} uses {Value}, which is not supported yet`와 `Unsupported`다(조용히 다른 동작으로 바꾸지 않는다).
-- 상태 종류 Linked·LinkedAsset·Subtree(SR4). Subtree는 맨 위 `subTrees`에 있든 일반 상태의 자식이든 상태 둘째 차례(3.7절 1)가 만나는 자리에서 낸다 — 첫 차례는 Subtree 자식을 건너뛰므로 거기서 내지 않으면 조용히 빠진다.
+- 상태 종류 LinkedAsset(SR4d). Linked와 Subtree는 SR4c1이 받는다(10.9절).
 - 모르는 선택 방식 값. 무작위·utility 셋은 SR4a가 받는다(10.4절).
 - 전환 trigger OnDelegate(SR3c), 다른 trigger와 섞인 OnEvent(9.3절).
 
@@ -157,7 +157,7 @@ UE 원본:
 
 1. **상태**(`CreateStates`).
    - 첫 차례: `subTrees` 중 Subtree 종류가 아닌 것마다 전위 깊이 우선으로 번호를 준다. 자식 중 Subtree 종류는 건너뛴다(부모의 자식 범위에 들지 않는다). 꺼진(`enabled` 거짓) 상태도 번호를 받는다.
-   - 둘째 차례(UE 829–846): `subTrees` 항목마다 stack 깊이 우선으로 위계 전체를 돈다. `pop` 뒤 자식을 차례대로 `push`하므로 자식을 **뒤에서부터** 방문한다(형제 Subtree A·B면 B가 먼저). 만난 Subtree 종류 상태는 부모 없는 frame 뿌리로 첫 차례와 같은 전위 번호를 받는다. SR1에서는 Subtree를 만나면 `Unsupported` Error다(3.5절).
+   - 둘째 차례(UE 829–846): `subTrees` 항목마다 stack 깊이 우선으로 위계 전체를 돈다. `pop` 뒤 자식을 차례대로 `push`하므로 자식을 **뒤에서부터** 방문한다(형제 Subtree A·B면 B가 먼저). 만난 Subtree 종류 상태는 부모 없는 frame 뿌리로 첫 차례와 같은 전위 번호를 받는다.
    - 둘째 차례는 방문 집합을 둔다: 상태마다 한 번만 push하고, 다시 만난 상태는 Error `... is reached twice`와 `InvalidArgument` 뒤 push하지 않는다. 첫 차례는 Subtree 자식을 건너뛰므로 Subtree를 거친 순환(일반 A → Subtree S → A)이나 두 부모 아래 Subtree는 첫 차례에서 보이지 않는다 — 방문 집합이 이것을 막아 순회가 늘 끝난다. 첫 차례가 Error면 둘째 차례로 가지 않는다.
    - 상태마다: 압축 상태의 `Parent`(frame 안 부모), `ChildrenBegin`(자기 다음 번호), `ChildrenEnd`(마지막 자손 다음 번호 — 다음 형제), `Depth`, 이름·태그·종류·선택 방식·켜기·선행 검사 마커를 채우고 편집 부모를 기록한다. 부모가 없으면 frame을 하나 더한다(`StateTreeCompactFrame { rootState; numberOfTasksStatusMasks; }`).
    - 빈 참조 자식·`subTrees` 항목은 Warning `State Tree ({Asset}) state ({State}) has a missing child state`(맨 위는 `State Tree ({Asset}) has a missing root state`) 뒤 건너뛴다. UE는 말없이 건너뛴다 — 다른 점이다.
@@ -245,14 +245,14 @@ UE 원본:
 | `StateTreeCompile_CompletionMask` | task 수·완료 제외·꺼진 task·빈 상태(자기 bit가 task bit 위), 전역 task 0개도 bit 0을 쓰고 뿌리가 bit 1에서 시작, 32 bit 넘김(다음 mask·끝 bit), frame mask 수, 전역 task 33개 Error, task 32개 모두 완료 제외(33 bit) Error |
 | `StateTreeCompile_Transitions` | 대상 종류 8개 풀기와 fallback, 맨 위 상태의 Parent·Next* Error, 빈 형제 건너뜀, 완료 trigger 우선순위 None·지연 없음·None 대상 Error, TryFollowTransitions 상태의 완료 전환 지연 Warning(지연 값 0 포함), 꺼진 상태로 GotoState 허용, 선택 방식 None 대상 Error, 다른 subtree Warning, 상태 마커 |
 | `StateTreeCompile_ConditionExpression` | 첫 항 Copy·들여쓰기 자르기·DeltaIndent, 빈 condition Error(enter·전환), Copy·Multiply 편집 값 Error(첫 항 Multiply는 무시), 평가 방식 옮김, `hasStateChangeConditions` |
-| `StateTreeCompile_Unsupported` | SR1이 받지 않는 종류(맨 위·자식 Subtree 포함)·선택 방식·trigger의 `Unsupported` Error(값마다) |
+| `StateTreeCompile_Unsupported` | 받지 않는 종류(LinkedAsset)·모르는 선택 방식·섞인 trigger의 `Unsupported` Error(값마다) |
 | `StateTreeCompile_Failures` | 노드 만들기 실패 전파·빈 포인터·다른 종류, 실패 뒤 실행 노드 누수 없음, 상태·전환·노드 id 빈 값·중복 Error, 읽지 못하는 노드 이름(다른 name pool)은 그 오류로 실패, 모든 자리의 할당 실패 전파·누수 없음 |
 | `StateTreeCompile_Limits` | 상태 수 0xFFFC 받음·넘으면 Error(특별 값 충돌 없음) — 큰 시험은 생성 도우미로 |
 | `StateTreeCompile_Deterministic` | 같은 에셋 두 번 만들기의 번호·테이블이 같음, 패키지 왕복 뒤에도 같음 |
 | `StateTreeInstanceData_GlobalSlots` | Initialize가 전역 자리를 기본값으로 만들고 Reset이 소멸(생존 수), 만들기 실패 뒤 소멸 |
 | `StateTreeAsset_PackageRoundTrip` | 에디터 패키지 왕복(상태·전환·노드 하위 객체·condition 식 칸·instance 필드), 재저장 byte |
 
-SR4 시험 예정(지금 규칙만 정함): 둘째 차례 순서(형제 Subtree 뒤에서부터), 일반 상태 아래 Subtree가 부모 없는 frame 뿌리(태그로 그 Subtree에서 시작하면 그 Subtree가 frame 뿌리 — 5.2절), 중첩 Subtree의 편집 부모와 압축 부모.
+둘째 차례의 순서와 frame 뿌리, 중첩 Subtree는 `StateTreeLinkedCompile_*`(10.9절)가 본다.
 
 ### 3.11 결정
 
