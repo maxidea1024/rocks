@@ -21,11 +21,11 @@ public sealed class EditorMesh : EngineModuleRules
     // and the command sets. ObjectRuntime, Mesh: the mesh types. ToolElements, UiFramework, UiCore: the dock area and the tab labels.
     // TextLayout: the wrapped viewport hint. Localization: the tab and kind names.
     // EditorViewport, World, WorldIntegration: the static mesh preview (Docs/Design/RocksStrata section 48). EditorBackend: the asset document.
-    // Platform: the self-test wait limit.
+    // PlatformBase: the self-test wait limit.
     // The later stages add their own dependencies (section 6.2 item 2).
     protected override string[] PrivateDependencies =>
     [
         "ObjectRuntime", "ModuleLoader", "EditorShellApi", "EditorFramework", "Mesh", "ToolElements", "UiFramework", "UiCore",
-        "TextLayout", "Localization", "EditorViewport", "World", "WorldIntegration", "EditorBackend", "Platform"
+        "TextLayout", "Localization", "EditorViewport", "World", "WorldIntegration", "EditorBackend", "PlatformBase"
     ];
 }
