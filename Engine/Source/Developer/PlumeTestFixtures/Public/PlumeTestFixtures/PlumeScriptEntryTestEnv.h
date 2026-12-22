@@ -59,6 +59,12 @@ inline const PlumeCompiledUniform* EntryUniform(const PlumeCompiledScript& compi
     return nullptr;
 }
 
+// 외부 읽기 name이 있는가다: uniform이나 인스턴스 매개변수(시스템 단계 User.·인스턴스 엔진 이름 —
+// PUD130).
+inline bool EntryExternal(const PlumeCompiledScript& compiled, StringView name) noexcept {
+    return EntryUniform(compiled, name) != nullptr || FindParameter(compiled, name) != nullptr;
+}
+
 // seed가 고정된 SeededRand Float(Max·seed는 User. 입력 — EntryRun이 EntryRandomMax·EntrySeeds로
 // 채운다) 연산이다.
 inline Guid EntryRandom(ScriptDoc& doc) noexcept {
@@ -131,22 +137,22 @@ inline PlumeCompiledScript EntryCompile(ScriptEnv& env, ScriptLibrary& scripts,
 // 알려진 uniform(User.Linked·User.Other·User.Bound·난수 입력)을 채우고 실행한 out 출력 행 0이다.
 inline float EntryRun(const PlumeCompiledScript& compiled, StringView out) noexcept {
     ScriptRun run(compiled, EntryRows);
-    if (EntryUniform(compiled, EntryLinkedName) != nullptr) {
-        run.SetUniform(EntryLinkedName, 0, FloatBits(EntryLinked));
+    if (run.HasExternal(EntryLinkedName)) {
+        run.SetExternal(EntryLinkedName, 0, FloatBits(EntryLinked));
     }
 
-    if (EntryUniform(compiled, EntryOtherLinkedName) != nullptr) {
-        run.SetUniform(EntryOtherLinkedName, 0, FloatBits(EntryOtherLinked));
+    if (run.HasExternal(EntryOtherLinkedName)) {
+        run.SetExternal(EntryOtherLinkedName, 0, FloatBits(EntryOtherLinked));
     }
 
-    if (EntryUniform(compiled, EntryBoundUniform) != nullptr) {
-        run.SetUniform(EntryBoundUniform, 0, FloatBits(EntryBound));
+    if (run.HasExternal(EntryBoundUniform)) {
+        run.SetExternal(EntryBoundUniform, 0, FloatBits(EntryBound));
     }
 
-    if (EntryUniform(compiled, EntryMaxName) != nullptr) {
-        run.SetUniform(EntryMaxName, 0, FloatBits(EntryRandomMax));
+    if (run.HasExternal(EntryMaxName)) {
+        run.SetExternal(EntryMaxName, 0, FloatBits(EntryRandomMax));
         for (usize index = 0; index < 3; ++index) {
-            run.SetUniform(EntrySeedNames[index], 0, static_cast<uint32>(EntrySeeds[index]));
+            run.SetExternal(EntrySeedNames[index], 0, static_cast<uint32>(EntrySeeds[index]));
         }
     }
 

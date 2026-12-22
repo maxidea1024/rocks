@@ -79,8 +79,8 @@ TEST(PlumeCompiler_EntrySkipsUnchosenCase) {
         EntryCompile(env, scripts, PlumeScriptRole::ParticleUpdate, StringView(), statics);
     REQUIRE(compiled.succeeded);
     CHECK(compiled.messages.IsEmpty());
-    CHECK(EntryUniform(compiled, EntryLinkedName) == nullptr);
-    CHECK(EntryUniform(compiled, EntryOtherLinkedName) != nullptr);
+    CHECK(!EntryExternal(compiled, EntryLinkedName));
+    CHECK(EntryExternal(compiled, EntryOtherLinkedName));
     CHECK(EntryRun(compiled, "Particles.Age") == EntryOtherLinked);
 }
 
@@ -109,7 +109,7 @@ TEST(PlumeCompiler_EntrySkipsWrittenFirst) {
         EntryCompile(env, scripts, PlumeScriptRole::ParticleUpdate);
     REQUIRE(compiled.succeeded);
     CHECK(compiled.messages.IsEmpty());
-    CHECK(EntryUniform(compiled, EntryLinkedName) == nullptr);
+    CHECK(!EntryExternal(compiled, EntryLinkedName));
     CHECK(EntryRun(compiled, "Particles.Age") == EntryOther);
 }
 
@@ -204,7 +204,7 @@ TEST(PlumeCompiler_EntrySpawnAttributeBinding) {
                          front ? StringView("Particles.Foo") : StringView());
         REQUIRE(compiled.succeeded);
         CHECK(compiled.messages.IsEmpty());
-        CHECK((EntryUniform(compiled, EntryBoundUniform) != nullptr) == !front);
+        CHECK(EntryExternal(compiled, EntryBoundUniform) == !front);
         CHECK(EntryReads(compiled, env.Intern("Particles.Foo")) == !front);
         // binding 값도 앞 쓰기도 생성 값이라 쓴 속성이다(시스템 합성 layout에 든다).
         CHECK(EntryWrites(compiled, env.Intern("Particles.Foo")));
@@ -228,7 +228,7 @@ TEST(PlumeCompiler_EntryAttributeModes) {
             EntryCompile(env, scripts, PlumeScriptRole::ParticleUpdate);
         REQUIRE(compiled.succeeded);
         CHECK(compiled.messages.IsEmpty());
-        CHECK(EntryUniform(compiled, EntryBoundUniform) == nullptr);
+        CHECK(!EntryExternal(compiled, EntryBoundUniform));
         CHECK(EntryReads(compiled, env.Intern("Particles.Mass")));
     }
 

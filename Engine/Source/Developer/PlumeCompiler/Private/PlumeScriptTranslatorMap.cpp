@@ -1,6 +1,7 @@
 #include "PlumeScriptTranslator.h"
 #include "PlumeTranslatorNames.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Memory.h>
 #include <Plume/PlumeAttributeDefaults.h>
@@ -25,6 +26,11 @@ constexpr StringView MapConstantNamespaces[] = {"Engine.", "User.", "NPC.", "Arr
 // 시스템 틀의 별칭 없는 Emitter.X도 인스턴스 이름공간 이름이다(layout에 없으면 uniform).
 constexpr StringView MapEmitterPrefix = "Emitter.";
 constexpr StringView MapSystemPrefix = "System.";
+// 시스템 단계 인스턴스 매개변수 이름공간(8.15.2절)과 그 열이 놓이는 데이터셋 번호다.
+constexpr StringView MapOwnerNamespace = "Owner";
+constexpr uint16 MapParameterDataSet = 1;
+constexpr StringView MapParameterLimitSubject = "instance parameter components";
+constexpr StringView MapParameterSetSubject = "instance parameter data set";
 
 bool MapStartsWithAny(StringView text, Span<const StringView> prefixes) noexcept {
     for (const StringView prefix : prefixes) {
@@ -318,7 +324,141 @@ uint32 PlumeScriptTranslator::ReadExternal(StringView text, PlumeTypeId type, Gu
         }
     }
 
+    if (IsInstanceParameter(text, type)) {
+        return ParameterValue(text, type, node, pin);
+    }
+
+    // 같은 이름이 이미 매개변수면 이 읽기는 열이 될 수 없는 다른 타입(half 등)이다.
+    for (const PlumeCompiledParameter& parameter : parameters_) {
+        if (NameTextEquals(parameter.name.View(), text)) {
+            Report(PlumeCompileMessageCode::TypeMismatch, node, pin, text);
+            return ErrorValue();
+        }
+    }
+
     return UniformValue(text, type, false, Span<const uint8>(), node, pin);
+}
+
+bool PlumeScriptTranslator::IsInstanceParameter(StringView text, PlumeTypeId type) const noexcept {
+    if (request_.role != PlumeScriptRole::SystemSpawn &&
+        request_.role != PlumeScriptRole::SystemUpdate) {
+        return false;
+    }
+
+    // 데이터셋 열이 될 수 없는 타입(포트·객체 — PU8)과 half 성분 타입은 uniform 그대로다.
+    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
+    if (layout == nullptr || !layout->IsDataSetType() || !layout->halfOffsets.IsEmpty()) {
+        return false;
+    }
+
+    StringView rest;
+    if (TranslatorFirstSegmentIs(text, TranslatorUserNamespace, rest)) {
+        return true;
+    }
+
+    StringView member;
+    StringView tail;
+    if (!TranslatorFirstSegmentIs(text, TranslatorEngineNamespace, rest) ||
+        !rest.Split(TranslatorNameSeparator, member, tail, StringComparison::CaseSensitive)) {
+        return false;
+    }
+
+    if (EqualsIgnoringAsciiCase(member, MapOwnerNamespace) ||
+        EqualsIgnoringAsciiCase(member, TranslatorSystemNamespace) ||
+        EqualsIgnoringAsciiCase(member, TranslatorEmitterNamespace)) {
+        return true;
+    }
+
+    for (const PlumeStageEmitter& emitter : request_.emitters) {
+        if (EqualsIgnoringAsciiCase(member, emitter.name)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+uint32 PlumeScriptTranslator::ParameterValue(StringView text, PlumeTypeId type, Guid node,
+                                             Name pin) noexcept {
+    for (usize index = 0; index < parameters_.Size(); ++index) {
+        if (!NameTextEquals(parameters_[index].name.View(), text)) {
+            continue;
+        }
+
+        if (parameters_[index].type != type) {
+            Report(PlumeCompileMessageCode::TypeMismatch, node, pin, text);
+            return ErrorValue();
+        }
+
+        return parameterValues_[index];
+    }
+
+    // 같은 이름의 외부 uniform(기본값이 빈 것 — 즉시 상수는 기본값이 있다)은 열이 될 수 없는 다른
+    // 타입으로 먼저 읽은 것이다.
+    for (const PlumeCompiledUniform& uniform : uniforms_) {
+        if (uniform.defaultValue.IsEmpty() && NameTextEquals(uniform.name.View(), text)) {
+            Report(PlumeCompileMessageCode::TypeMismatch, node, pin, text);
+            return ErrorValue();
+        }
+    }
+
+    Array<PlumeIrType> types(allocator_);
+    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
+    if (layout == nullptr || !ComponentTypes(type, types)) {
+        ReportType(PlumeCompileMessageCode::UnsupportedType, node, pin, type);
+        return ErrorValue();
+    }
+
+    // 첫 매개변수면 데이터셋 1을 입력 0개로 선언한다(매개변수가 없는 스크립트는 데이터셋 하나).
+    // 데이터셋 0 하나만 앞서 선언하므로 새 번호는 MapParameterDataSet이어야 한다.
+    if (!parameterSetDeclared_) {
+        if (builder_.AddDataSet(PlumeVmDataSetLayout{}) != MapParameterDataSet) {
+            Report(PlumeCompileMessageCode::InternalError, node, pin, MapParameterSetSubject);
+            return ErrorValue();
+        }
+
+        parameterSetDeclared_ = true;
+    }
+
+    const uint16 floats = static_cast<uint16>(layout->floatOffsets.Size());
+    const uint16 ints = static_cast<uint16>(layout->int32Offsets.Size());
+    if (static_cast<uint32>(parameterFloats_) + floats > NumericLimits<uint16>::Max() ||
+        static_cast<uint32>(parameterInts_) + ints > NumericLimits<uint16>::Max()) {
+        Report(PlumeCompileMessageCode::ScriptTooLarge, node, pin, MapParameterLimitSubject);
+        return ErrorValue();
+    }
+
+    builder_.ExtendInputs(MapParameterDataSet, PlumeVmComponentKind::Float, floats);
+    builder_.ExtendInputs(MapParameterDataSet, PlumeVmComponentKind::Int32, ints);
+    Array<PlumeIrValue> components(allocator_);
+    bool ok = true;
+    for (uint16 index = 0; index < floats; ++index) {
+        ok = ok &&
+             components.TryPushBack(builder_.Input(MapParameterDataSet, PlumeVmComponentKind::Float,
+                                                   static_cast<uint16>(parameterFloats_ + index)));
+    }
+
+    for (uint16 index = 0; index < ints; ++index) {
+        const uint16 column = static_cast<uint16>(parameterInts_ + index);
+        ok =
+            ok && components.TryPushBack(types[floats + index] == PlumeIrType::Bool
+                                             ? builder_.InputBool(MapParameterDataSet, column)
+                                             : builder_.Input(MapParameterDataSet,
+                                                              PlumeVmComponentKind::Int32, column));
+    }
+
+    parameterFloats_ = static_cast<uint16>(parameterFloats_ + floats);
+    parameterInts_ = static_cast<uint16>(parameterInts_ + ints);
+    PlumeCompiledParameter parameter(allocator_);
+    parameter.type = type;
+    const uint32 value = ok ? MakeValue(type, components.View()) : FrontNone;
+    if (!ok || !parameter.name.TryAppend(text) || !parameters_.TryPushBack(Move(parameter)) ||
+        !parameterValues_.TryPushBack(value)) {
+        outOfMemory_ = true;
+        return ErrorValue();
+    }
+
+    return value;
 }
 
 uint32 PlumeScriptTranslator::UniformValue(StringView text, PlumeTypeId type, bool rapid,
