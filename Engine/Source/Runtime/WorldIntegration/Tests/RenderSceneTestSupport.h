@@ -55,6 +55,8 @@ public:
 struct FakeResources final : public RenderSceneResources {
     // 항목 하나의 profile 칸 상한이다.
     static constexpr usize MaxProfileSlots = 4;
+    // 머티리얼 항목 하나의 SVT 칸 상한이다.
+    static constexpr usize MaxVolumeSlots = 4;
     // 항목 상한이다(메시·머티리얼·텍스처 합).
     static constexpr usize MaxEntries = 12;
 
@@ -87,6 +89,9 @@ struct FakeResources final : public RenderSceneResources {
         usize profileCount = 0;
         AssetId profileOverride{};
         material::SubsurfaceProfileSettings overrideSettings{};
+        // Ready 머티리얼의 SVT 표 칸이다(MaterialSystem 6.14절 8항).
+        AssetId volumes[MaxVolumeSlots] = {};
+        usize volumeCount = 0;
     };
 
     Result<void> AcquireMesh(const RenderMeshKey& mesh) noexcept override {
@@ -145,6 +150,8 @@ struct FakeResources final : public RenderSceneResources {
         out.subsurfaceProfileOverride = ready ? entry->profileOverride : AssetId{};
         out.subsurfaceProfileOverrideSettings =
             ready && !entry->profileOverride.IsNull() ? &entry->overrideSettings : nullptr;
+        out.sparseVolumeTextureAssets =
+            Span<const AssetId>(entry->volumes, ready ? entry->volumeCount : 0);
         return true;
     }
 
@@ -177,6 +184,10 @@ struct FakeResources final : public RenderSceneResources {
     }
 
     Result<void> AcquireSparseVolumeTexture(AssetId svt) noexcept override {
+        if (!refusedVolume.IsNull() && svt == refusedVolume) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
         return Acquire(svt);
     }
 
@@ -252,6 +263,8 @@ struct FakeResources final : public RenderSceneResources {
 
     Entry entries[MaxEntries];
     usize count = 0;
+    // 요청을 거부할 SVT다(null이면 없음).
+    AssetId refusedVolume{};
     bool meshReady = true;
     uint32 sectionSlots[1] = {0};
     render::RenderMeshDesc meshDesc;

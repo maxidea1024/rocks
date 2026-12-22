@@ -72,6 +72,7 @@
 #include <EditorBackend/SourceCode/SourceCodeAccessSettings.h>
 #include <EditorBackend/WorldEditing/EditorWorldAssetNotices.h>
 #include <EditorFramework/SourceCode/SourceCodeAccess.h>
+#include <ScriptLevelHooks/ScriptAssetIndexLookup.h>
 #include <SourceCodeAccess/SourceCodeLauncher.h>
 #include <Graphics/GraphicsBackendRegistry.h>
 #include <HostConfig/HostSettings.h>
@@ -273,6 +274,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 나중에, 표보다 먼저 부순다(연결 World가 먼저 빠진다). 시작은 원천 Start 바로 뒤다.
     ShellSceneConnection sceneConnection(allocator, *args.modules, assets.Types(), assets.Names(),
                                          scenes, outerSubsystems);
+    // 편집 World Sparks의 에셋 리터럴·필드 값은 저작 색인이 답한다(ScriptRuntime 51장 ea-D5). 편집
+    // session보다 나중에 부순다.
+    const ScriptAssetIndexLookup sparksAssetLookup(allocator, assets.Session().Service().Index());
     ShellSparksEditScripts sparksEditScripts(allocator, outerSubsystems, notifications);
     ShellLevels levels(allocator, assets, shaper.Value(),
                        args.modules->Services().Find<WorldSubsystemCatalog>(), args.settings,
@@ -305,16 +309,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             : ShellTryoutScripts{.projectDirectory = projectDirectory,
                                  .projectName = args.projectName,
                                  .configuration = args.buildConfiguration};
-    // 편집 World의 Sparks 프로그램은 Tryout과 같은 목록이다(32.128절 b-D1). 첫 레벨은 프레임
-    // 루프에서 열린다(시작 레벨·자동 저장 복구). 셸에는 아직 AssetManager가 없다(Strata ST9b4 —
-    // 그때까지 에셋 리터럴을 쓰는 프로그램은 편집 World에 묶이지 않는다, b-D2·EI6f3b3).
-    // 레벨 사본의 임시 Registry는 셸 hook 표의 binder가 같은 프로그램으로 묶는다(32.129절 c-D2 —
-    // 셸 타입·태그 사전·설정 문맥).
-    sparksEditScripts.Start(tryoutScripts, assets.Session().Layout(), nullptr,
-                            {.hooks = &assets.Hooks(),
-                             .types = &assets.Types(),
-                             .tags = shellTags.Dictionary(),
-                             .settings = args.settings});
     ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings,
                        assets.Session().Layout(), &assetSource,
                        {args.bootTryoutSettings, args.bootTryoutState}, tryoutScripts,
@@ -1145,6 +1139,16 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // viewport 장면 재료는 원천 바로 뒤, 레벨이 열리기 전에 선다(37.13절 1 — 시작·복구 레벨은
     // 루프 안에서 열린다).
     sceneConnection.Start(assetSource, levels.Session());
+    // 편집 World의 Sparks 프로그램은 Tryout과 같은 목록이다(32.128절 b-D1). viewport AssetManager가
+    // 선 뒤이고 첫 레벨이 열리기 전이다(시작 레벨·자동 저장 복구는 프레임 루프). 알림 서비스가 붙은
+    // 뒤라 프로그램 읽기 실패도 알림으로 보인다(51장 ea-D5). 레벨 사본의 임시 Registry는 셸 hook
+    // 표의 binder가 같은 프로그램으로 묶는다(32.129절 c-D2 — 셸 타입·태그 사전·설정 문맥).
+    sparksEditScripts.Start(tryoutScripts, assets.Session().Layout(),
+                            {.manager = sceneConnection.Manager(), .lookup = &sparksAssetLookup},
+                            {.hooks = &assets.Hooks(),
+                             .types = &assets.Types(),
+                             .tags = shellTags.Dictionary(),
+                             .settings = args.settings});
     shellTags.NotifyIfFailed(notifications);
     assets.WorldSettingsClass().NotifyIfFailed(notifications);
 

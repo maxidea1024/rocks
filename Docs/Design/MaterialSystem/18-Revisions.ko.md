@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 155 | 2026-12-22 | 6.14절 MS12b 리뷰 반영과 MS12c 구현 정정: b와 c는 함께 push. SVT slot은 자기 샘플러 예산(V9)에서 둘로 세고 텍스처·상수 블록은 컴파일된 셰이더의 수를 본다. 번역 키는 SVT를 참조 위치 목록에만 쓴다(이름 있는 파라미터 기본값은 사실만). 쿠킹 표에 null 기본 SVT 항목은 생기지 않는다(개정 152 정정). 렌더러 SVT id는 render cache가 아니라 장면 연결이 매기고, 머티리얼 추가가 SVT를 기다린다(Failed면 null). UI 머티리얼은 SVT를 그리지 않고 Failed다. DynamicMaterialInstance `SetSparseVolumeTexture` |
 | 154 | 2026-12-22 | 6.14절 MS12b 구현 정정: HLSL 생성(7항)을 MS12c에서 MS12b로 옮김, tile 샘플러는 텍스처마다 하나(`TileASampler`·`TileBSampler` — 셰이더 시스템 7.2절 9항, 렌더와 합의), slot 상한은 텍스처 셋·샘플러 둘·상수 블록 하나, 선행 수 13 → 12, 좌표는 핀 형 Float3 변환(Float2는 V1 — 편차), 샘플러 출처는 셋뿐, 빌더 형 검사와 텍스처 노드의 SVT 거부 문구 |
 | 153 | 2026-12-20 | 6.14절 MS12a2 구현 정정: SVT 파라미터 번호는 텍스처 파라미터처럼 해석(`ResolveMaterialInstanceParameters`·첫 SVT 함수)이 주인 SVT 번호 공간으로 대조한다. 로드 검증은 파라미터 번호를 보지 않는다(개정 152의 로드 검증 문장을 고친다). 쿠킹 표의 SVT 항목은 MS12b부터 생긴다. UnrealExchange는 SVT override를 ObjectRef 경로 값(값 모양 `ObjectReference`)으로 쓴다. 렌더 선행 push(2b80a985f)와 MS12a1(58bdb12dc)을 기록한다 |
 | 152 | 2026-12-20 | 6.14절 신설 MS12 sparse volume texture(Renderer 48.10절 lowering 계약·47.5g절 6 HV8b 요청): 참조 역할 8과 SVT 번호 공간(루트 `referencedSparseVolumeTextures` ++ 레이어 표), 인스턴스 override 형을 Hard `SparseVolumeTextureParameterOverride`로, null 기본값 파라미터는 `NoMaterialReference` 항목, 첫 SVT 파라미터 함수(ParameterKey 순 — UE 삽입 순 편차), IR 연산 넷(UE 코드 조각 1:1), 노드 넷 lowering 순서·오류 문구, 주소 모드 사실·번역 키, 선행 해제 목록, render cache SVT 표(override 덧붙임 — 텍스처 규칙), binding 상한 셈, DynamicMaterialInstance(표 안만 — 편차). 리뷰 반영: override 번호 자리·선행 정리·null 기본값·레이어 번호 공간·상수 블록 셈·None 모드 mip·인용 |

@@ -4,21 +4,73 @@
   "culture": "en",
   "domain": "UiWorld",
   "texts": {
+    "00856ae7-31ea-e701-2ba2-9b2053596a3b": {
+      "source": "Input action whose key icon is shown for the current input device.",
+      "context": "rocks::ActionIconWidget::action_ Help"
+    },
+    "02665a0d-8ef0-76c1-6753-d3f57edcdf27": {
+      "source": "Bound Action Bar Widget",
+      "context": "rocks::BoundActionBarWidget DisplayName"
+    },
+    "0a54d01d-7b43-80cc-4c82-8b5d17d299d0": {
+      "source": "Action Icon Widget",
+      "context": "rocks::ActionIconWidget DisplayName"
+    },
     "127b8be4-5568-4370-2b72-0f662b3985c2": {
       "source": "Draw Size",
       "context": "rocks::ui::WorldWidgetComponent::drawSize_ DisplayName"
+    },
+    "127d5410-73f5-1161-9439-e3f259a67a55": {
+      "source": "Always Hide",
+      "context": "rocks::ActionIconWidget::alwaysHidden_ DisplayName"
     },
     "24de1979-6c67-ed6b-fa62-8330e0e47e77": {
       "source": "Player Id",
       "context": "rocks::ui::WorldWidgetComponent::playerId_ DisplayName"
     },
+    "2f99cab2-750c-da0e-8077-7ea98638d087": {
+      "source": "Default input device and the button icon sets of the platform.",
+      "context": "rocks::InputIconSettings Help"
+    },
     "343dc7e5-af5e-f11c-83d5-907b0dfa64cc": {
       "source": "Widget",
       "context": "rocks::ui::WorldWidgetComponent::widget_ DisplayName"
     },
+    "352ca7dc-1778-aa52-6f67-601cfbef0c3a": {
+      "source": "Input Icons",
+      "context": "rocks::InputIconSettings DisplayName"
+    },
+    "38493cef-5839-fef9-4250-5dd121494f87": {
+      "source": "Supports Gamepad",
+      "context": "rocks::InputIconSettings::supportsGamepad DisplayName"
+    },
+    "57aff4a3-de36-0046-85b0-7392ecd5470f": {
+      "source": "Key name shown in the editor preview (for example SpaceBar).",
+      "context": "rocks::ActionIconWidget::designTimeKey_ Help"
+    },
+    "5c890225-622c-ff66-7f1e-e84dc776b02c": {
+      "source": "Action",
+      "context": "rocks::ActionIconWidget::action_ DisplayName"
+    },
+    "637a8485-031e-8e7f-cb4d-581553981131": {
+      "source": "Default Input Type",
+      "context": "rocks::InputIconSettings::defaultDevice DisplayName"
+    },
     "690b49c1-9fe2-db55-b478-003f62f551b3": {
       "source": "User Interface",
       "context": "Category User Interface"
+    },
+    "70f6c7b6-f481-ab50-c8af-38094004bbd0": {
+      "source": "Display Owning Player Actions Only",
+      "context": "rocks::BoundActionBarWidget::displayOwningPlayerActionsOnly_ DisplayName"
+    },
+    "783bd89f-1777-f0d9-94f8-1d6c5990c596": {
+      "source": "Ignore Duplicate Actions",
+      "context": "rocks::BoundActionBarWidget::ignoreDuplicateActions_ DisplayName"
+    },
+    "7b6df2a2-8db9-8c3b-95c7-2f7b44b5f35f": {
+      "source": "Bound action button class every entry is created from.",
+      "context": "rocks::BoundActionBarWidget::actionButtonClass_ Help"
     },
     "99d5073d-76f4-0cee-43e9-bfa2f23b926b": {
       "source": "World",
@@ -28,6 +80,22 @@
       "source": "Screen",
       "context": "rocks::ui::WidgetSpace::Screen DisplayName"
     },
+    "9b33c048-6e32-4e99-3df5-803737b78c1e": {
+      "source": "Can Change Gamepad Type",
+      "context": "rocks::InputIconSettings::canChangeGamepadType DisplayName"
+    },
+    "a80a8676-a713-b3ae-7307-860ef64df70c": {
+      "source": "Supports Touch",
+      "context": "rocks::InputIconSettings::supportsTouch DisplayName"
+    },
+    "abde3dad-9844-bb88-e0e7-4b3e7f2b8382": {
+      "source": "Supports Mouse And Keyboard",
+      "context": "rocks::InputIconSettings::supportsKeyboardMouse DisplayName"
+    },
+    "acf90f18-4b14-eb29-07d9-481137c0aa15": {
+      "source": "Action Button Class",
+      "context": "rocks::BoundActionBarWidget::actionButtonClass_ DisplayName"
+    },
     "adcf1687-0568-f8cd-9348-986ba981e835": {
       "source": "Pivot",
       "context": "rocks::ui::WorldWidgetComponent::pivot_ DisplayName"
@@ -35,6 +103,14 @@
     "afd07eff-977a-4a50-efcc-fe027f5c7aec": {
       "source": "World Widget Component",
       "context": "rocks::ui::WorldWidgetComponent DisplayName"
+    },
+    "b544a662-264a-fbca-35d0-7ea0aded06dc": {
+      "source": "Design Time Key",
+      "context": "rocks::ActionIconWidget::designTimeKey_ DisplayName"
+    },
+    "cade768e-343e-dc5c-1db3-565e827a5513": {
+      "source": "Default Gamepad Name",
+      "context": "rocks::InputIconSettings::defaultGamepadName DisplayName"
     },
     "d2b9bed6-f492-49ab-0b65-11ffa6b76fbb": {
       "source": "Space",
@@ -44,9 +120,17 @@
       "source": "Local player whose screen draws the widget in screen space.",
       "context": "rocks::ui::WorldWidgetComponent::playerId_ Help"
     },
+    "e2b23f0e-a326-3a0e-fd80-3a15364c4274": {
+      "source": "Bound Action Button Widget",
+      "context": "rocks::BoundActionButtonWidget DisplayName"
+    },
     "e84c208a-e1cc-9645-8a95-c178148da8ff": {
       "source": "Widget Space",
       "context": "rocks::ui::WidgetSpace DisplayName"
+    },
+    "efa73bc8-f4b8-00d3-ae5c-ae547b24aa24": {
+      "source": "Controller Data",
+      "context": "rocks::InputIconSettings::iconSets DisplayName"
     }
   }
 }

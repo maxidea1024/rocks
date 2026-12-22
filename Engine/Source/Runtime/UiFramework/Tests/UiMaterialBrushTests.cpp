@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -223,6 +224,28 @@ TEST(UiFramework_MaterialBrushRuntimeTextures) {
     auto range = owner.SetTexture(SlotCount, first);
     REQUIRE(!range);
     CHECK(range.Error() == ErrorCode::InvalidArgument);
+}
+
+// sparse volume texture 파라미터에는 UI 텍스처를 넣지 못한다(MaterialSystem 6.14절 8항 — 번호
+// 공간이 다르다). 값과 런타임 칸은 그대로다.
+TEST(UiFramework_MaterialBrushRejectsSparseVolumeSlot) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    fixture.parameters[MaskSlot].type = material::MaterialParameterType::SparseVolumeTexture;
+    fixture.desc.referencedSparseVolumeTextureCount = 1;
+    auto brush = MaterialBrush::TryCreate(fixture.renderer, fixture.desc, fixture.allocator);
+    REQUIRE(brush);
+    MaterialBrush& owner = *brush.Value();
+    CHECK(owner.Instance().SparseVolumeTextureCount() == 1);
+    for (const UiTextureId texture : {UiTextureId{1, 1}, NoUiTexture}) {
+        auto rejected = owner.SetTexture(MaskSlot, texture);
+        REQUIRE(!rejected);
+        CHECK(rejected.Error() == ErrorCode::TypeMismatch);
+    }
+
+    CHECK(owner.Textures().Size() == 1);
+    CHECK(owner.Instance().Parameters()[MaskSlot].texture == 0);
+    CHECK(fixture.renderer.updates == 0);
 }
 
 // desc가 이미 런타임 칸을 가진 채 오면 새 칸은 그 뒤부터다(41.12절 6항, 리뷰 10).
