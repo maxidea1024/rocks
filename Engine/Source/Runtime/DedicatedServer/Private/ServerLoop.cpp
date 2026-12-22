@@ -4,6 +4,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Clock.h>
+#include <World/WorldSettingsValues.h>
 
 namespace rocks {
 namespace {
@@ -11,6 +12,8 @@ namespace {
 constexpr uint64 LoopSecond = 1'000'000'000;
 // 밀린 서버가 tick마다 경고를 쏟지 않게 하는 간격이다.
 constexpr uint64 DropReportInterval = 10 * LoopSecond;
+// 배율을 끝까지 올려도 한 frame에 필요한 고정 스텝이 잘리지 않는 상한이다.
+constexpr uint32 MinServerSubsteps = static_cast<uint32>(DefaultMaxGlobalTimeDilation);
 
 } // namespace
 
@@ -57,15 +60,18 @@ void ServerLoop::Configure(EngineConfig& engine, TimeStepPolicy& timeStep) noexc
     engine.hooks = this;
     engine.fixedFrameDeltaSeconds = interval;
     timeStep.fixedStepSeconds = interval;
-    // 시간 배율이 1이면 frame마다 한 번이다. 상한은 배율을 올렸을 때만 닿는다.
-    timeStep.maxSubsteps = desc_.maxCatchUpTicks;
+    if (timeStep.maxSubsteps < MinServerSubsteps) {
+        timeStep.maxSubsteps = MinServerSubsteps;
+    }
+
+    if (timeStep.maxFrameDeltaSeconds < interval) {
+        timeStep.maxFrameDeltaSeconds = interval;
+    }
 }
 
 void ServerLoop::PumpEvents(Engine& engine) noexcept {
     uint64 now = clock_->NowNanoseconds();
-    if (stats_.ticks != 0) {
-        FinishTick(now);
-    }
+    FinishTick(now);
 
     const bool exiting = engine.IsExitRequested() || desc_.isExitRequested();
     if (exiting) {
@@ -83,13 +89,28 @@ void ServerLoop::PumpEvents(Engine& engine) noexcept {
     }
 
     tickStart_ = now;
+    tickOpen_ = true;
     MeasureTickRate(now);
     ++stats_.ticks;
 }
 
+void ServerLoop::BeginShutdown(Engine&) noexcept {
+    // 마지막 tick 뒤에는 PumpEvents가 없다.
+    FinishTick(clock_->NowNanoseconds());
+}
+
 void ServerLoop::FinishTick(uint64 now) noexcept {
+    if (!tickOpen_) {
+        return;
+    }
+
+    tickOpen_ = false;
     const uint64 busy = now - tickStart_;
     stats_.lastTickNanoseconds = busy;
+    if (busy > maxTickSinceReport_) {
+        maxTickSinceReport_ = busy;
+    }
+
     if (busy > stats_.maxTickNanoseconds) {
         stats_.maxTickNanoseconds = busy;
     }
@@ -125,10 +146,11 @@ void ServerLoop::ReportDropped(uint64 now, uint64 dropped) noexcept {
     Log::Warning(LogDedicatedServer,
                  "The server fell behind and dropped {Dropped} ticks; the slowest tick took "
                  "{Milliseconds} ms of {Budget} ms",
-                 unreportedDrops_, static_cast<double>(stats_.maxTickNanoseconds) * 1.0e-6,
+                 unreportedDrops_, static_cast<double>(maxTickSinceReport_) * 1.0e-6,
                  1000.0 / static_cast<double>(desc_.tickRate));
     lastDropReport_ = now;
     unreportedDrops_ = 0;
+    maxTickSinceReport_ = 0;
     dropReported_ = true;
 }
 

@@ -11,6 +11,9 @@
 // 전용 서버 실행 파일의 부트다(Docs/Design/BuildTargets 3.7절 BS7c). 창·그래픽 장치·오디오 출력·
 // 입력이 없다. 게임의 서버 실행 모듈은 자기 게임을 설명하고 RunDedicatedServer를 부른다.
 //
+// 프로젝트의 Engine.json5에 섹션이 있는 모듈은 서버 실행 모듈도 링크해야 한다. 등록되지 않은
+// 섹션은 설정 오류라 서버가 시작하지 않는다.
+//
 // 사용 예(서버 실행 모듈의 Main.cpp):
 //   #include <DedicatedServer/DedicatedServerHost.h>
 //   #include <Launch/EntryPoint.h>
@@ -67,7 +70,8 @@ struct DedicatedServerDesc {
     Result<void> (*registerTypes)(TypeRegistry&) noexcept = nullptr;
     // 게임 시작 설명을 고친다(선택). game은 프로젝트 설정으로 채워져 있다: 서버 기본 맵 이름, 서버
     // Director, 모듈 Subsystem. 여기서 맵을 채우는 prepare·populate와 추가 Subsystem을 넣는다. 고정
-    // 스텝은 부른 뒤에 tick 간격으로 정해진다. 실패하면 서버가 시작하지 않는다.
+    // 스텝은 부른 뒤에 tick 간격으로 정해진다(ServerLoop::Configure). 실패하면 서버가 시작하지
+    // 않는다.
     Result<void> (*configureGame)(GameInstanceConfig& game, void* context) noexcept = nullptr;
     void* configureContext = nullptr;
 };

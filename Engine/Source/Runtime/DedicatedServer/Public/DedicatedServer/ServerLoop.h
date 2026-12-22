@@ -72,7 +72,10 @@ public:
     Result<void> TryInitialize(const ServerLoopDesc& desc) noexcept;
 
     // 이 루프를 engine의 hook으로 넣고, frame 시간과 World의 고정 스텝을 둘 다 tick 간격으로
-    // 맞춘다. timeStep은 서버가 여는 World의 정책이다(보통 GameInstanceConfig::timeStep).
+    // 맞춘다. timeStep은 서버가 여는 World의 정책이다(보통 GameInstanceConfig::timeStep). 그
+    // maxSubsteps와 maxFrameDeltaSeconds가 tick 하나를 다 돌기에 모자라면 올린다(시간 배율의 기본
+    // 상한까지). 레벨 WorldSettings의 maxUndilatedFrameTime이 tick 간격보다 짧으면 게임 시간이
+    // 느려진다.
     void Configure(EngineConfig& engine, TimeStepPolicy& timeStep) noexcept;
 
     const ServerLoopStats& Stats() const noexcept {
@@ -84,6 +87,7 @@ public:
     }
 
     void PumpEvents(Engine& engine) noexcept override;
+    void BeginShutdown(Engine& engine) noexcept override;
 
 private:
     class PlatformClock final : public ServerLoopClock {
@@ -96,7 +100,7 @@ private:
         platform::PreciseSleeper sleeper_;
     };
 
-    // 앞 tick의 작업 시간을 통계에 넣는다.
+    // 도는 중인 tick이 있으면 끝내고 작업 시간을 통계에 넣는다.
     void FinishTick(uint64 now) noexcept;
     void MeasureTickRate(uint64 now) noexcept;
     void ReportDropped(uint64 now, uint64 dropped) noexcept;
@@ -108,10 +112,12 @@ private:
     ServerLoopStats stats_;
     // 지금 tick의 작업을 시작한 시각이다.
     uint64 tickStart_ = 0;
+    bool tickOpen_ = false;
     uint64 rateWindowStart_ = 0;
     uint64 rateWindowTicks_ = 0;
-    // 버린 tick 경고를 마지막으로 남긴 시각과 그 뒤에 모인 수다.
+    // 버린 tick 경고를 마지막으로 남긴 시각, 그 뒤에 모인 수와 가장 긴 tick이다.
     uint64 lastDropReport_ = 0;
+    uint64 maxTickSinceReport_ = 0;
     uint64 unreportedDrops_ = 0;
     bool dropReported_ = false;
 };

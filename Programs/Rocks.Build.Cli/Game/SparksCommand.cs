@@ -94,6 +94,17 @@ internal static class SparksCommand
         return entries;
     }
 
+    /// <summary>
+    /// 엔진 schema 변형이다. Editor 타깃(<c>&lt;프로젝트&gt;Editor</c> — game이 이름을 강제한다)이면 Editor, 게임 타깃이면 Game이다. 이 명령은 규칙을
+    /// 컴파일하지 않아 다른 타깃의 종류를 모르므로 인자 오류로 거부한다(Client·Server 출력을 다시 컴파일하면 뺀 코드가 되살아난다 —
+    /// Docs/Design/BuildTargets 3.7절).
+    /// </summary>
+    public static SdkVariant Variant(string target, string gameTarget, string editorTarget) =>
+        string.Equals(target, editorTarget, StringComparison.Ordinal) ? SdkVariant.Editor
+        : string.Equals(target, gameTarget, StringComparison.Ordinal) ? SdkVariant.Game
+        : throw new ArgumentException($"The {Name} command compiles for the game target {gameTarget} or the editor target {editorTarget}, not {target}. " +
+            "Build other targets with the game command.");
+
     private static async Task<int> RunBodyAsync(Dictionary<string, string> options, bool json, CancellationToken cancellationToken)
     {
         IReadOnlyList<string> retireIds = RetireIds(options);
@@ -104,10 +115,7 @@ internal static class SparksCommand
         NativeConfiguration configuration = BuildCommand.Configuration(options);
         string target = options.GetValueOrDefault("target") ?? GameProjectLayout.DefaultTarget(project);
         string output = Path.GetFullPath(GameProjectLayout.DefaultOutput(project, target, configuration));
-        // 엔진 schema 변형은 Editor 타깃(<프로젝트>Editor — game이 이름을 강제한다)이면 Editor다.
-        SdkVariant variant = string.Equals(target, GamePlanning.EditorTargetName(ReadDescriptor(project)), StringComparison.Ordinal)
-            ? SdkVariant.Editor
-            : SdkVariant.Game;
+        SdkVariant variant = Variant(target, GameProjectLayout.DefaultTarget(project), GamePlanning.EditorTargetName(ReadDescriptor(project)));
         // 같은 출력을 쓰는 다른 호출(game 빌드의 메타 게시, clean)과 겹치지 않게 출력 호출 잠금을 잡는다. 기다리지 않는다: 잡혀 있으면 이번 저장은
         // 실패하고 다음 저장이 다시 돈다(32.88절). 은퇴도 같은 잠금 안에서 compile 앞에 돈다(b-D4).
         SparksCompileRunner.RequireGameSchema(output);

@@ -78,6 +78,16 @@ struct ServerBed {
         clock.now += busyNanoseconds;
     }
 
+    template <class Function>
+    void WithWorld(Function&& function) noexcept {
+        auto used = client.WithInstance([&](GameInstance& instance) noexcept {
+            World* world = instance.CurrentWorld();
+            REQUIRE(world != nullptr);
+            function(*world);
+        });
+        REQUIRE(used);
+    }
+
     uint64 FixedSteps() noexcept {
         auto steps = client.WithInstance([](GameInstance& instance) noexcept {
             World* world = instance.CurrentWorld();
@@ -116,6 +126,56 @@ TEST(ServerLoop_EveryFrameIsOneFixedStep) {
         CHECK(stats.lastTickNanoseconds == Millisecond && stats.maxTickNanoseconds == Millisecond);
         CHECK(stats.measuredTickRate > rate - 0.01 && stats.measuredTickRate < rate + 0.01);
     }
+}
+
+TEST(ServerLoop_TimeDilationAndPauseChangeTheSteps) {
+    ServerBed bed;
+    REQUIRE(bed.Start(60, 1));
+    bed.RunTick(Millisecond);
+    REQUIRE(bed.FixedSteps() == 1);
+    // 따라잡기 상한(1)은 배율이 만드는 스텝 수를 자르지 않는다.
+    bed.WithWorld([](World& world) noexcept { REQUIRE(world.SetTimeDilation(20.0)); });
+    bed.RunTick(Millisecond);
+    CHECK(bed.FixedSteps() == 21);
+    bed.WithWorld([](World& world) noexcept {
+        REQUIRE(world.SetTimeDilation(1.0));
+        world.SetPaused(true);
+    });
+    bed.RunTick(Millisecond);
+    CHECK(bed.FixedSteps() == 21);
+    bed.WithWorld([](World& world) noexcept { world.SetPaused(false); });
+    bed.RunTick(Millisecond);
+    CHECK(bed.FixedSteps() == 22);
+    CHECK(bed.loop.Stats().ticks == 4 && bed.loop.Stats().droppedTicks == 0);
+}
+
+TEST(ServerLoop_RaisesLimitsBelowOneTick) {
+    ServerBed bed;
+    bed.game.timeStep.maxFrameDeltaSeconds = 0.01;
+    bed.game.timeStep.maxSubsteps = 1;
+    REQUIRE(bed.Start(10));
+    for (uint32 tick = 0; tick < 5; ++tick) {
+        bed.RunTick(Millisecond);
+    }
+
+    CHECK(bed.FixedSteps() == 5);
+    // 넉넉한 값은 그대로 둔다.
+    TimeStepPolicy generous;
+    generous.maxFrameDeltaSeconds = 1.0;
+    generous.maxSubsteps = 100;
+    EngineConfig config;
+    bed.loop.Configure(config, generous);
+    CHECK(generous.maxFrameDeltaSeconds == 1.0 && generous.maxSubsteps == 100);
+}
+
+TEST(ServerLoop_ShutdownCountsTheLastTick) {
+    ServerBed bed;
+    REQUIRE(bed.Start(10));
+    bed.RunTick(150 * Millisecond);
+    CHECK(bed.loop.Stats().maxTickNanoseconds == 0);
+    REQUIRE(bed.engine.Shutdown());
+    const ServerLoopStats& stats = bed.loop.Stats();
+    CHECK(stats.lastTickNanoseconds == 150 * Millisecond && stats.overrunTicks == 1);
 }
 
 TEST(ServerLoop_HasNoLocalPlayer) {

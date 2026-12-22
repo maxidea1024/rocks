@@ -105,8 +105,18 @@ Result<void> FindServerDirectories(ServerDirectories& directories) noexcept {
     if (!project) {
         directories.project.Clear();
         directories.projectName.Clear();
-        // 프로젝트 밖에서 도는 서버(엔진 샘플)는 엔진 설정만 쓴다.
-        return project.Error() == ErrorCode::NotFound ? Result<void>::Success() : Move(project);
+        if (project.Error() == ErrorCode::OutOfMemory) {
+            return project;
+        }
+
+        // 프로젝트 밖에서 도는 서버(엔진 샘플)는 엔진 설정만 쓴다. 서비스 계정이 위쪽 폴더를 읽지
+        // 못하는 기계에서도 그렇게 시작하고 이유를 남긴다.
+        if (project.Error() != ErrorCode::NotFound) {
+            Log::Warning(LogDedicatedServer,
+                         "The project directory could not be searched; only engine settings are "
+                         "used: {Error}",
+                         ErrorCodeName(project.Error()));
+        }
     }
 
     return Result<void>::Success();

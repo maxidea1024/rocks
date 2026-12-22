@@ -201,6 +201,10 @@ internal static class SparksCompileRunnerTests
         // sparks 명령 옵션 검사다(b-D1).
         Require(!SparksCommand.Format(new Dictionary<string, string>()) && SparksCommand.Format(new Dictionary<string, string> { ["format"] = "json" }) &&
             !SparksCommand.Format(new Dictionary<string, string> { ["format"] = "text" }), "format values");
+        Require(SparksCommand.Variant("Sample", "Sample", "SampleEditor") == SdkVariant.Game &&
+            SparksCommand.Variant("SampleEditor", "Sample", "SampleEditor") == SdkVariant.Editor, "sparks schema variants");
+        // Server 출력은 클라이언트 코드를 뺀 것이라 편집기 저장이 다시 컴파일하지 않는다.
+        Throws<ArgumentException>(() => SparksCommand.Variant("SampleServer", "Sample", "SampleEditor"), "not SampleServer");
         Throws<ArgumentException>(() => SparksCommand.Format(new Dictionary<string, string> { ["format"] = "xml" }),
             "Option --format takes text or json, not 'xml'.");
         Require(SparksCommand.RetireIds(new Dictionary<string, string>()).Count == 0, "no retire option is no entry");
