@@ -886,14 +886,19 @@ Result<void> DecodeNode(Allocator& allocator, TypeRegistry& types, LoadNode& nod
         }
 
         // 이벤트 필드는 바인딩 기록이다(Docs/Design/EventReflection.ko.md ED21). Transient 이벤트는
-        // 쓰지 않으므로 레코드에 있으면 읽은 byte의 손상이다.
+        // 쓰지 않으므로 레코드에 있으면 읽은 byte의 손상이다(건너뛰는 정책이면 저장한 뒤에 표시가
+        // 바뀐 것으로 본다).
         const bool event = IsEventField(schema.fields[schemaIndex]);
-        if (event && HasFlag(schema.fields[schemaIndex].flags, FieldFlags::Transient)) {
-            return Result<void>::Failure(ErrorCode::CorruptData);
-        }
-
         if (HasFlag(schema.fields[schemaIndex].flags, FieldFlags::Transient)) {
-            return Result<void>::Failure(ErrorCode::Unsupported);
+            if (event && context.Policy().transientField == TransientFieldPolicy::Reject) {
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            if (auto skipped = detail::SkipTransientField(context, field.Value().id); !skipped) {
+                return skipped;
+            }
+
+            continue;
         }
 
         // 이 데이터에 없어야 하는 플래그(쿠킹 로드의 EditorOnly)의 필드와 포함 필터(includeFlags —
@@ -1019,7 +1024,8 @@ Result<void> CheckLoadOptions(const ObjectGraphLoadOptions& options) noexcept {
     if ((!options.hooks &&
          (options.policy.undeclaredEnum == UndeclaredEnumPolicy::ReportAndDefault ||
           options.policy.newerVersion == NewerVersionPolicy::LoadNewerSkippingUnknown ||
-          options.policy.retypedField == RetypedFieldPolicy::SkipAndReport)) ||
+          options.policy.retypedField == RetypedFieldPolicy::SkipAndReport ||
+          options.policy.transientField == TransientFieldPolicy::SkipAndReport)) ||
         options.limits.maxObjects > MaxNodeCount ||
         options.limits.maxExternalReferences > MaxExternalCount) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
