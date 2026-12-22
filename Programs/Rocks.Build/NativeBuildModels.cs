@@ -460,6 +460,12 @@ public sealed record NativeModuleInput
     // (LinkTypes.SharedLibraryDirectory). 엔진·프로젝트 모듈은 null이다.
     public ModulePlugin? Plugin { get; init; }
 
+    // 생성 셰이더 파라미터의 가상 경로(/Engine/Generated/<이름>/<구조체>.rsh)에 쓰는 이름이다. null이면 모듈 이름이다(Docs/Design/ShaderSystem
+    // 13절 "생성물"). 소스와 셰이더 폴더를 나눠 쓰는 모듈(Sandbox와 SandboxSource)만 채운다: 셰이더의 include는 하나뿐이라 두 모듈의 생성
+    // 경로가 같아야 한다. 이런 두 모듈을 실행 파일 하나에 함께 링크하면 경로가 겹치므로 링크하지 않는다.
+    // 예: Name = "SandboxSource", ShaderParameterModule = "Sandbox"
+    public string? ShaderParameterModule { get; init; }
+
     // 설치 SDK 모듈 전용: 미리 생성된 descriptor와 identity 명세다. 다시 생성하지 않고 import만 한다.
     // 이 모듈은 리플렉션 헤더를 찾지 않는다(미리 생성된 descriptor를 쓴다).
     public ImportedMetadata? ImportedMetadata { get; init; }

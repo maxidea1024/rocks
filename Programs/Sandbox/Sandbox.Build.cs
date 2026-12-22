@@ -69,6 +69,8 @@ public sealed class SandboxProgram : ModuleRules
         return new()
         {
             Name = sourceTarget ? "SandboxSource" : "Sandbox",
+            // Both modules compile the same Shaders folder, whose files include /Engine/Generated/Sandbox/<struct>.rsh.
+            ShaderParameterModule = "Sandbox",
             ModuleDirectory = "Programs/Sandbox",
             Kind = NativeModuleKind.Executable,
             // Android builds Sandbox as an APK program (lib Sandbox .so loaded by NativeActivity — Docs/Design/AndroidPlatform.ko.md).
