@@ -23,6 +23,8 @@ struct StateTreeCompactState {
     // 매개변수 자리(StateParameterData)와 그 기본값 테이블 번호다.
     StateTreeDataHandle parameterDataHandle;
     StateTreeIndex16 parameterTemplateIndex;
+    // 매개변수가 대상인 입력 복사 묶음이다(없으면 무효 — UE ParameterBindingsBatch).
+    StateTreeIndex16 parameterBindingsBatch;
     // 완료 mask(시작 bit만큼 민 값)·mask 번호(uint32 배열)·mask 안 첫 bit다.
     uint32 completionTasksMask = 0;
     uint8 completionTasksMaskBufferIndex = 0;
@@ -40,6 +42,8 @@ struct StateTreeCompactState {
         StateTreeStateSelectionBehavior::TrySelectChildrenInOrder;
     bool enabled = true;
     bool checkPrerequisitesWhenActivatingChildDirectly = true;
+    // Tick마다 그 상태 task 앞에서 매개변수 묶음을 다시 복사한다(UE bCopyParameterBindingsOnTick).
+    bool copyParameterBindingsOnTick = false;
     // enter condition 중 상태 변화 event를 받는 것이 있다.
     bool hasStateChangeConditions = false;
     // 켜진 전환의 trigger 마커다.

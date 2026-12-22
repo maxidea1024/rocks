@@ -130,41 +130,43 @@ inline constexpr const char* BindingTargetNotFoundTemplate =
     "State Tree ({Asset}) binding target ({Id}) not found";
 inline constexpr const char* BindingTargetNoDataTemplate =
     "State Tree ({Asset}) binding target ({Id}) has no data";
+inline constexpr const char* BindingTargetGlobalTemplate =
+    "State Tree ({Asset}) binding target ({Id}) is the global parameters, which can not be bound";
 inline constexpr const char* BoundTwiceTemplate =
-    "State Tree ({Asset}) node ({Node}): property {Path} is bound twice";
+    "State Tree ({Asset}) {Owner}: property {Path} is bound twice";
 inline constexpr const char* BoundDirectlyTemplate =
-    "State Tree ({Asset}) node ({Node}): target struct can not be bound directly";
+    "State Tree ({Asset}) {Owner}: target struct can not be bound directly";
 inline constexpr const char* SourceNotUpdatedTemplate =
-    "State Tree ({Asset}) node ({Node}): property {Target} cannot be bound to {Source} because the "
-    "binding source is not updated before the node";
+    "State Tree ({Asset}) {Owner}: property {Target} cannot be bound to {Source} because the "
+    "binding source is not updated before the {Kind}";
 inline constexpr const char* ObjectMembersTemplate =
-    "State Tree ({Asset}) node ({Node}): binding into object members is not supported yet "
+    "State Tree ({Asset}) {Owner}: binding into object members is not supported yet "
     "({Source})";
 inline constexpr const char* OutputOnConditionTemplate =
-    "State Tree ({Asset}) node ({Node}): output binding on condition is not supported";
+    "State Tree ({Asset}) {Owner}: output binding on condition is not supported";
 inline constexpr const char* OutputToObjectTemplate =
-    "State Tree ({Asset}) node ({Node}): output property {Target} cannot be bound to object "
+    "State Tree ({Asset}) {Owner}: output property {Target} cannot be bound to object "
     "{Source}";
 inline constexpr const char* ObjectToSoftTemplate =
-    "State Tree ({Asset}) node ({Node}): binding object {Source} to the soft reference {Target} is "
+    "State Tree ({Asset}) {Owner}: binding object {Source} to the soft reference {Target} is "
     "not supported yet";
 inline constexpr const char* IncompatibleTemplate =
-    "State Tree ({Asset}) node ({Node}): cannot copy properties between {Source} and {Target}, "
+    "State Tree ({Asset}) {Owner}: cannot copy properties between {Source} and {Target}, "
     "properties are incompatible";
 inline constexpr const char* CantBeCopiedTemplate =
-    "State Tree ({Asset}) node ({Node}): property {Path} can't be copied";
+    "State Tree ({Asset}) {Owner}: property {Path} can't be copied";
 inline constexpr const char* SourceNotFoundTemplate =
-    "State Tree ({Asset}) node ({Node}): could not find binding source ({Id})";
+    "State Tree ({Asset}) {Owner}: could not find binding source ({Id})";
 inline constexpr const char* SourceNoDataTemplate =
-    "State Tree ({Asset}) node ({Node}): binding source ({Id}) has no data";
+    "State Tree ({Asset}) {Owner}: binding source ({Id}) has no data";
 inline constexpr const char* PathTooLongTemplate =
-    "State Tree ({Asset}) node ({Node}): failed to resolve binding path of {Count} segments: "
+    "State Tree ({Asset}) {Owner}: failed to resolve binding path of {Count} segments: "
     "{Reason}";
 inline constexpr const char* NegativeIndexTemplate =
-    "State Tree ({Asset}) node ({Node}): failed to resolve binding path: array index {Index} is "
+    "State Tree ({Asset}) {Owner}: failed to resolve binding path: array index {Index} is "
     "negative";
 inline constexpr const char* PathFailedTemplate =
-    "State Tree ({Asset}) node ({Node}): failed to resolve binding path {Path}: {Reason}";
+    "State Tree ({Asset}) {Owner}: failed to resolve binding path {Path}: {Reason}";
 inline constexpr const char* InputExpectedTemplate =
     "State Tree ({Asset}): input property '{Property}' on {Node} is expected to have a binding";
 inline constexpr const char* ContextTypeTemplate =

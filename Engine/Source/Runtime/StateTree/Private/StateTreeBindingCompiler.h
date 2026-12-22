@@ -9,6 +9,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Meta/PropertyPathSchema.h>
+#include <Object/PropertyBag.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeLease.h>
 #include <Object/ValueLocation.h>
@@ -21,8 +22,8 @@ namespace rocks {
 // GetAndValidateBindings — Docs/Design/StateTree 7.4–7.7절). StateTreeCompiler::Compile이 id 검사
 // 뒤 스택에 하나 만들어 Compile을 한 번 부른다. 컴파일러·template·실행 노드의 friend다.
 //
-// 대상 노드 번호 순으로 그 노드의 binding을 풀고(소스 접근 규칙·경로·호환·출력 판정), 용도 검사
-// (Input 필수·Context 자동 binding)를 한 뒤 입력·출력 복사 묶음을 template에 붙인다.
+// 대상 순(노드 번호 → 상태 매개변수)으로 binding을 풀고(소스 접근 규칙·경로·호환·출력 판정),
+// 용도 검사(Input 필수·Context 자동 binding)를 한 뒤 입력·출력 복사 묶음을 template에 붙인다.
 //
 // 오류 규칙은 컴파일러와 같다: 데이터 오류는 로그하고 Fail로 첫 코드를 기억한 뒤 이어 가고(Compile
 // 끝이 실패로 바꾼다), 할당 실패만 Failure로 돌려준다.
@@ -76,50 +77,101 @@ private:
         usize count_;
     };
 
-    // 노드 하나의 binding을 풀고 묶음을 붙인다. bindings는 그 노드를 대상으로 하는 에셋 binding
+    // 지금 푸는 binding 대상이다: 노드 instance 또는 상태 매개변수(8.4절).
+    struct Target {
+        explicit Target(Allocator& allocator) noexcept : label(allocator) {
+        }
+
+        // 노드 번호다(상태 매개변수면 무효 값).
+        uint16 node = StateTreeIndex16::InvalidValue;
+        // 대상이 속한 상태다(전역 노드는 NoEditorParent).
+        uint16 state = StateTreeCompiler::NoEditorParent;
+        // 대상 struct의 형식과 기본값이다(template 기본값 표가 가진다).
+        const TypeLease* type = nullptr;
+        const void* value = nullptr;
+        // 진단 글자다: "node (이름)" 또는 "state (이름) parameters".
+        String label;
+
+        bool IsParameters() const noexcept {
+            return node == StateTreeIndex16::InvalidValue;
+        }
+    };
+
+    enum class SourceKind : uint8 {
+        Context,
+        Node,
+        GlobalParameters,
+        StateParameters
+    };
+
+    // 찾은 binding 소스다.
+    struct Source {
+        explicit Source(Allocator& allocator) noexcept : name(allocator) {
+        }
+
+        SourceKind kind = SourceKind::Context;
+        // Node는 노드 번호, StateParameters는 상태 번호다.
+        uint16 index = 0;
+        StateTreeDataHandle handle;
+        // InstancedStruct 단계 형식을 맞출 기본값이다(문맥 data는 nullptr).
+        const void* value = nullptr;
+        String name;
+    };
+
+    // id의 대상 순번(노드 번호, 그 뒤 상태 번호)이다. 없거나 대상이 될 수 없으면 로그·Fail 뒤
+    // 거짓이다.
+    bool FindTarget(const Guid& id, usize& target) noexcept;
+    // 순번의 대상을 target_에 연다. 데이터가 없는 노드·빈 매개변수는 거짓이다.
+    bool OpenTarget(usize index) noexcept;
+    const PropertyBag& StateParameters(uint16 state) const noexcept;
+
+    // target_의 binding을 풀고 묶음을 붙인다. bindings는 그것을 대상으로 하는 에셋 binding
     // 번호다(에셋 순).
-    Result<void> CompileNode(uint16 nodeIndex, Span<const uint32> bindings) noexcept;
+    Result<void> CompileTarget(Span<const uint32> bindings) noexcept;
     // binding 하나를 풀어 inputs·outputs에 더한다. 데이터 오류는 로그·Fail 뒤 성공이다.
-    Result<void> CompileBinding(uint16 nodeIndex, const BindingInput& binding,
-                                Array<PendingCopy>& inputs, Array<PendingCopy>& outputs) noexcept;
-    // 소스 id를 문맥 data·노드로 찾아 root lease와 자리를 정한다(sourceNode는 노드 소스의 번호 —
-    // 문맥이면 무효 값). 데이터 오류는 거짓이다.
-    Result<bool> OpenSource(uint16 targetNode, const BindingInput& binding, Side& source,
-                            StateTreeDataHandle& handle, String& sourceName,
-                            uint16& sourceNode) noexcept;
+    Result<void> CompileBinding(const BindingInput& binding, Array<PendingCopy>& inputs,
+                                Array<PendingCopy>& outputs) noexcept;
+    // 소스 id를 문맥 data·매개변수·노드로 찾아 root lease와 자리를 정한다. 데이터 오류는 거짓이다.
+    Result<bool> OpenSource(const BindingInput& binding, Side& side, Source& source) noexcept;
+    // state가 NoEditorParent면 전역 매개변수다.
+    Result<bool> OpenParameterSource(uint16 state, const BindingInput& binding, Side& side,
+                                     Source& source) noexcept;
     // 세그먼트를 Core 경로로 바꾸고 InstancedStruct 단계 형식을 채운다(value가 있으면 값에서 —
     // 7.6절 0). 데이터 오류는 거짓이다.
-    bool ConvertPath(uint16 targetNode, Span<const StateTreeBindingSegment> segments,
-                     const void* value, Side& side) noexcept;
+    bool ConvertPath(Span<const StateTreeBindingSegment> segments, const void* value,
+                     Side& side) noexcept;
     void FillInstancedFromValue(Side& side, const void* value) noexcept;
     // 경로를 푼다. 데이터 실패는 로그·Fail 뒤 거짓, 할당 실패만 Failure다.
-    Result<bool> ResolveSide(uint16 targetNode, Side& side) noexcept;
+    Result<bool> ResolveSide(Side& side) noexcept;
     // Input 필수·Context 자동 binding이다(대상 instance 형식의 최상위 멤버 — 7.6절).
-    Result<void> CheckUsage(uint16 nodeIndex, const TypeLease& instanceType,
-                            Span<const uint32> bindings, Array<PendingCopy>& inputs,
-                            Array<PendingCopy>& outputs) noexcept;
-    Result<void> BindContext(uint16 nodeIndex, const FieldSchema& field, Array<PendingCopy>& inputs,
+    Result<void> CheckUsage(const TypeLease& instanceType, Span<const uint32> bindings,
+                            Array<PendingCopy>& inputs, Array<PendingCopy>& outputs) noexcept;
+    Result<void> BindContext(const FieldSchema& field, Array<PendingCopy>& inputs,
                              Array<PendingCopy>& outputs) noexcept;
     // 정렬해 template 복사 표에 붙이고 묶음 번호를 준다(빈 목록은 무효 번호).
-    Result<void> AppendBatch(uint16 nodeIndex, Array<PendingCopy>& copies,
-                             StateTreeIndex16& batch) noexcept;
+    Result<void> AppendBatch(Array<PendingCopy>& copies, StateTreeIndex16& batch) noexcept;
     // 값 자리 단계를 template pool에 붙이고 끝 값을 채운다. 데이터 오류(pool 상한)는 거짓이다.
-    Result<bool> AppendEnd(uint16 nodeIndex, Side& side, StateTreeCopyEnd& end) noexcept;
+    Result<bool> AppendEnd(Side& side, StateTreeCopyEnd& end) noexcept;
     Result<void> AppendSortKeys(Side& target, PendingCopy& pending) noexcept;
 
-    // 소스 노드가 대상 노드보다 먼저 갱신되는지다(UE GetBindableStructs — 7.5절).
-    bool IsVisible(uint16 sourceNode, uint16 targetNode) const noexcept;
+    bool IsConditionTarget() const noexcept;
+    // 소스가 target_보다 먼저 갱신되는지다(UE GetBindableStructs — 7.5·8.4절).
+    bool IsVisible(const Source& source) const noexcept;
+    bool IsNodeVisible(uint16 sourceNode) const noexcept;
+    // ancestor가 target_ 상태의 조상인지다(자기 자신은 아니다).
+    bool IsBelowState(uint16 ancestor) const noexcept;
 
     // 진단 글자다(할당이 실패하면 짧아진다).
     String PathText(const Side& side) noexcept;
     String SideText(StringView owner, const Side& side) noexcept;
     StringView NodeName(uint16 nodeIndex) const noexcept;
-    void ReportTooManyCopies(uint16 nodeIndex) noexcept;
+    void ReportTooManyCopies() noexcept;
 
     StateTreeCompiler& compiler_;
     StateTreeTemplate& template_;
     TypeRegistry& types_;
     Allocator& allocator_;
+    Target target_;
     // 대상 경로 정렬 키다(멤버 스키마 순번 << 32 | 원소 index + 1 — 원소 아님은 0).
     Array<uint64> sortKeys_;
     uint32 nextOrder_ = 0;

@@ -175,6 +175,30 @@ Result<void> StateTreeCompiler::CreateGlobalTasks() noexcept {
     return EndStage();
 }
 
+Result<void> StateTreeCompiler::CreateGlobalParameters() noexcept {
+    const StateTree& tree = *tree_.object;
+    auto copied = CopyParameters(tree.parameters, tree.parametersId, NoEditorParent);
+    if (!copied) {
+        return Result<void>::Failure(copied.Error());
+    }
+
+    template_->defaultParameters_ = Move(copied.Value());
+    return Result<void>::Success();
+}
+
+Result<PropertyBag> StateTreeCompiler::CopyParameters(const PropertyBag& parameters, const Guid& id,
+                                                      uint16 owner) noexcept {
+    // 빈 묶음은 id가 없어도 된다(8.3절). 그 밖의 빈 id·겹친 id는 CheckIds가 알린다.
+    if (!parameters.IsEmpty() || id != Guid{}) {
+        auto pushed = parameterIds_.TryPushBack(StateTreeTemplate::IdEntry{id, owner});
+        if (!pushed) {
+            return Result<PropertyBag>::Failure(pushed.Error());
+        }
+    }
+
+    return parameters.TryClone(allocator_);
+}
+
 Result<void> StateTreeCompiler::CreateStateTasksAndParameters() noexcept {
     for (usize index = 0; index < stateBuilds_.Size(); ++index) {
         auto created = CreateStateTasks(static_cast<uint16>(index));
@@ -216,6 +240,14 @@ Result<void> StateTreeCompiler::CreateStateTasks(uint16 stateIndex) noexcept {
         return Result<void>::Failure(parameters.Error());
     }
 
+    auto copied = CopyParameters(state.parameters, state.parametersId, stateIndex);
+    if (!copied) {
+        return Result<void>::Failure(copied.Error());
+    }
+
+    static_cast<StateTreeCompactParameters*>(parameters.Value().Data())->parameters =
+        Move(copied.Value());
+    compact.copyParameterBindingsOnTick = state.copyParameterBindingsOnTick;
     auto parameterTemplate = AddInstanceTemplate(Move(parameters.Value()));
     if (!parameterTemplate) {
         return Result<void>::Failure(parameterTemplate.Error());

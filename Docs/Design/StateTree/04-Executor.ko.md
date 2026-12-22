@@ -20,7 +20,7 @@ SR1b가 하지 않는 것과 그 단계:
 |---|---|
 | 시작 인자(태그 시작 상태), 나눠 부르는 Tick, `RequestTransition`·`FinishTask` | SR1c(5장) |
 | `RandomSeed`(SRD35) | SR3 |
-| 초기 전역 매개변수 | SR2 |
+| 초기 전역 매개변수 | SR2c2(8.5절) |
 | binding 복사(`CopyBatch`·출력 binding·`bShouldCopyBoundProperties*`의 효과), 문맥 data·외부 data 수집 | SR2 |
 | event·delegate·전환 지연·일정 tick(`cachedRequestTick` 소비)·약한 문맥 | SR3 |
 | 여러 frame(Linked·LinkedAsset·Subtree), utility·무작위 선택, 스키마의 선택 규칙 | SR4·SR6 |
@@ -85,8 +85,9 @@ frame(`StateTreeExecutionFrame` — UE `FStateTreeExecutionFrame`): `rootState`,
 
 - **frame 하나**(SRD22): SR1b는 frame을 하나만 둔다. 다른 맨 위 뿌리로 가는 전환은 frame의 `rootState`를 바꾸고 전역 노드·전역 자리·전역 완료 칸을 그대로 둔다(4.8절 6). SR4가 frame 배열(최대 8)로 넓힌다.
 - **`Initialize(templ)`**: template만 쥐고 실행 상태를 초기값으로 둔다(SRD25 — SR1a의 전역 자리 만들기는 Start로 옮긴다). `Reset`은 자리를 모두 소멸하고 template을 놓는다.
+- **전역 매개변수**(`globalParameters_`, SR2c2): Start가 되돌린 뒤 채우고 실행 상태를 되돌릴 때 비운다(8.5절).
 - **전역 자리**: Start가 template 기본값 `[0, GlobalInstanceDataNum)`을 복사해 만들고, frame이 사라질 때(Start 실패·완료 전환·Stop) 소멸한다.
-- **활성 자리**: `slots[i]`가 활성 자리 번호 i다(3.8절 — 활성 경로 자리는 0부터 연속). 상태를 넣을 때 그 상태의 `instanceDataNum`개를 뒤에 더하고(매개변수 자리 = `StateTreeCompactParameters` 기본값, task 자리 = 기본값 복사, instance 없는 task 자리는 빈 값), 뺄 때 뒤에서 소멸한다. UE `UpdateInstanceData`(공통 앞부분을 두고 나머지를 새로)와 같은 결과다 — 나간 상태의 instance는 UE에서도 다시 읽히지 않는다.
+- **활성 자리**: `slots[i]`가 활성 자리 번호 i다(3.8절 — 활성 경로 자리는 0부터 연속). 상태를 넣을 때 그 상태의 `instanceDataNum`개를 뒤에 더하고(매개변수 자리 = 선택이 만든 임시 자리를 옮긴 값, 없으면 `StateTreeCompactParameters` 기본값 — 8.6절, task 자리 = 기본값 복사, instance 없는 task 자리는 빈 값), 뺄 때 뒤에서 소멸한다. UE `UpdateInstanceData`(공통 앞부분을 두고 나머지를 새로)와 같은 결과다 — 나간 상태의 instance는 UE에서도 다시 읽히지 않는다.
 - **평가 범위 자리**: condition instance는 한 condition 목록을 평가하는 동안만 산다(4.12절). 버퍼 하나를 Start가 template 최대 요구(4.12절)만큼 만든다(SRD27). 버퍼를 쓰는 동안(목록 하나의 평가나 상태 변화 event 묶음 하나) 사용 중 마커를 두고, 쓰는 중에 다시 쓰려 하면 Fatal `StateTree evaluation scope buffer is already in use`다 — 평가는 겹치지 않는다는 계약이다(UE는 평가마다 `alloca`라 겹쳐도 되지만, 콜백 안 요청 API가 생기는 SR1c·SR3에서 겹침이 생기면 instance가 조용히 덮어써지므로 막는다. SR1c는 condition 안 바로 처리 요청을 막아 겹치지 않는다 — 5장 SRD37).
 - `GetMutable(handle)`·`TypeOf(handle)`(3.8절)는 `GlobalInstanceData`(frame 전역)·`ActiveInstanceData`·`StateParameterData`(활성 자리 — 범위 밖은 nullptr)를 읽는다. `EvaluationScopeInstanceData`는 평가 중 문맥 `InstanceDataOf`로만 읽는다.
 - 노드 `InstanceDataOf`의 자리 종류 판정은 handle 종류다. 실행기는 노드를 부르기 전에 문맥에 "지금 노드"(노드·handle·평가 범위 offset — UE `FNodeInstanceDataScope`)를 두고 부른 뒤 되돌린다. 다른 노드의 자리를 읽으면 Fatal이다.
@@ -161,9 +162,10 @@ UE 1754–2000:
      - S가 하나(다음 상태가 전환 소스 자신)이고 그 상태가 완료(`IsCompleted`)면 아래 보통 길로 간다(새 상태).
      - 아니면 활성 상태(같은 id)를 enter condition 없이 선택에 넣고 P·A·S를 하나씩 줄여 걷는다. S가 둘 이상이고 그 상태가 완료였으면, 걷기가 성공했는데 그 상태가 선택에 그대로 남았을 때 Trace `Selection fails because state '{State}' is completed` 뒤 실패(UE `CompletedStateBeforeTransitionSourceFailsTransition`).
    - **보통 길**: 대상 = |P| ≤ 1(대상이고 `target`이 아직 없으면 이 상태로 정한다). 새 상태인지 = 활성에 없음(A가 비었거나 A[0]이 다른 handle이거나 새 뿌리) 또는 그 활성 상태가 완료. `ReselectedStateCreatesNewStates`면 대상도 새 상태다. 새 상태면 새 id, 아니면 활성 id로 선택에 넣는다.
+   - 매개변수(SR2c2): 상태를 선택에 넣은 뒤 그 매개변수 자리를 준비하고 binding을 복사한다(8.6절). 할당 실패만 이 걷기를 실패시킨다.
    - enter condition: 대상이거나 `checkPrerequisitesWhenActivatingChildDirectly`이면 평가(4.12절)하고 거짓이면 실패(넣은 것을 되돌린다).
    - 다음 단계: 새 상태면 A = 빈 값, 아니면 A[1:]. 대상이 아니면 P[1:]로 걷는다. 대상이면 선택 방식으로 내려간다 — TryEnterState: 성공. TrySelectChildrenInOrder: 자식이 없으면 성공(이 상태를 고름), 있으면 자식 순서대로(다음 형제 = 자식의 `childrenEnd`) P = [자식]으로 걸어 첫 성공. TryFollowTransitions: 5.
-   - 실패하면 이 단계가 선택에 넣은 것과 정한 `target`을 모두 되돌린다(UE `FCleanUpOnExit` — SRD32).
+   - 실패하면 이 단계가 선택에 넣은 것과 정한 `target`, 만든 임시 매개변수 자리를 모두 되돌린다(UE `FCleanUpOnExit` — SRD32).
 4. **fallback**(UE 6858–6885): 걷기가 실패하고 fallback이 NextSelectableSibling이고 대상 경로가 둘 이상이고 같은 뿌리면, 대상의 다음 형제들을 차례로 대상으로 바꿔 다시 걷는다(꺼진 형제도 후보 — 걷기가 거부한다).
 5. **TryFollowTransitions**(UE 8150–8285): 상태 전환을 순서대로 본다. 꺼짐·완료 계열 trigger·우선순위 ≤ 지금 고른 우선순위(처음 None)·대상 무효·대상 완료 handle은 건너뛴다(UE가 건너뛰는 지연 전환은 SR1b에 없다 — 3.7절 5). 대상 handle이 이미 선택에 있거나 지금 펼치는 따라가기 사슬(바깥 TryFollowTransitions 상태들 — SRD33)에 있으면 Warning `State Tree ({Asset}) loop detected when trying to select state '{Target}' from '{State}'. Prior states: {Path}.` 뒤 건너뛴다. 사슬이 `StateTreeMaxFollowDepth`(16)만큼 차 있으면 Warning `State Tree ({Asset}) follow transitions from '{State}' are nested deeper than {Limit}.` 뒤 그 상태의 전환을 보지 않고 실패한다. 전환 condition(4.12절)이 참이면 지금 선택을 복사해 두고, 그 선택을 활성으로 보고 소스 = 마지막 선택 상태로 대상을 고른다(2–4, fallback은 전환 값). 성공하면 고른 우선순위를 그 전환 우선순위로 올리고 계속 본다(더 높은 우선순위가 그 결과 위에서 다시 고를 수 있다). 실패하면 복사본으로 되돌린다. 하나라도 성공하면 성공.
 6. **새 뿌리**(SRD22): 대상 경로 뿌리가 활성 frame 뿌리와 다르면 선택은 새 뿌리 경로만 담는다(활성 상태는 모두 Changed로 나간다). 적용할 때 frame `rootState`를 바꾸고 전역은 그대로 둔다(UE 시험 `Transition.BetweenDifferentRoot.GlobalTasksShouldStay`).
@@ -208,7 +210,7 @@ UE 1754–2000:
    - 노드 번호가 evaluator → 전역 task → 상태 task라(3.7절) `activeNodeIndex` 하나로 "어디까지 시작했나"를 판정한다. 상태 task 번호가 들어 있으면 전역은 모두 시작된 것이다.
 3. **task tick**(UE `TickTasks` 4747–4921): `hasPendingCompletedState` = 거짓. frame이 없으면 Failed.
    - evaluator를 순서대로 Trace `  Tick: '{Node}'` 뒤 `Tick(ctx, dt)`. 전역 칸에 Failed가 없고 template `hasGlobalTickTasks`이면 전역 task 범위를 tick한다(아래 범위 tick). 전역 칸 결과가 Running이 아니면 `requestedStop` = 우선순위(`requestedStop`, 결과)이고 상태 tick을 하지 않는다.
-   - 아니면 tick 여부 = 참으로 활성 상태를 뿌리부터: task가 있으면 Trace `{Indent}State '{State}'`. 상태 `hasTickTasks`이면 범위 tick(tick 여부를 넘김) → tick 여부 = 범위 결과 && 상태 칸에 Failed 없음, 범위 결과가 거짓이면 이 상태의 켜진 task 수를 더한 뒤 상태 반복을 끝낸다. 켜진 task 수(`enabledTasksNum`)는 `hasTickTasks`와 상관없이 모은다.
+   - 아니면 tick 여부 = 참으로 활성 상태를 뿌리부터: task가 있으면 Trace `{Indent}State '{State}'`. `copyParameterBindingsOnTick`이면 그 상태의 매개변수 binding을 복사한다(tick할 task가 없어도 — 8.6절, SR2c2). 상태 `hasTickTasks`이면 범위 tick(tick 여부를 넘김) → tick 여부 = 범위 결과 && 상태 칸에 Failed 없음, 범위 결과가 거짓이면 이 상태의 켜진 task 수를 더한 뒤 상태 반복을 끝낸다. 켜진 task 수(`enabledTasksNum`)는 `hasTickTasks`와 상관없이 모은다.
    - **범위 tick**(UE 4923–5037): task를 순서대로 — 꺼진 것 Trace `Skipped 'Tick'`. 번호 > `activeNodeIndex`면 Trace `{Indent}  Skipped 'Tick' for task that didn't get the EnterState: '{Node}'`, tick 여부 거짓, 끝. 들어가기를 받은 켜진 task마다 Trace `{Indent}  Tick: '{Node}'`(tick하지 않으면 뒤에 ` [not ticked]` — UE 4966–4968). 칸이 Running이고 tick 여부이고 `ShouldCallTick()`이면 `Tick(ctx, dt)` → `SetStatusWithPriority`의 남은 값. 완료에 들고 Failed면 tick 여부 거짓, 끝. tick하지 않는 task는 칸이 Running이 아니고 tick 여부이고 칸에 Failed가 있으면 tick 여부 거짓(계속은 한다). 결과는 tick 여부.
    - 실행 중 frame의 활성 상태가 비어 있으면 Fatal `StateTree has no active states while running`이다. 들어가기 실패는 `requestedStop`으로 다음 task tick 전에 멈추므로 닿지 않는 내부 오류다(UE는 ensure 뒤 Succeeded로 끝낸다 — 4893–4913. 닿으면 조용히 다른 결과가 되므로 Rocks는 Fatal로 드러낸다).
    - **결과 모으기**(모든 tick 뒤): 전역 결과 = 전역 칸 `CompletionStatus`, 상태 결과 = 활성 상태 칸의 우선순위(Failed면 멈춤).

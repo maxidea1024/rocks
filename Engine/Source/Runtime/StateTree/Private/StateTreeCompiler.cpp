@@ -20,6 +20,8 @@ constexpr StringView StateTreeUnnamedAssetLabel = "(unnamed state tree)";
 constexpr StringView StateTreeUnnamedStateLabel = "(unnamed state)";
 constexpr StringView StateTreeUnnamedTransitionLabel = "(unnamed transition)";
 constexpr StringView StateTreeUnknownNameLabel = "(unknown name)";
+// 전역 매개변수 id 진단의 주인 이름이다.
+constexpr StringView StateTreeGlobalParametersOwner = "global";
 
 StringView StateTreeTransitionTypeName(StateTreeTransitionType type) noexcept {
     switch (type) {
@@ -90,8 +92,9 @@ void SortStateTreeIds(Array<StateTreeTemplate::IdEntry>& table) noexcept {
     });
 }
 
-// id 순 테이블에 id가 있는지다.
-bool ContainsStateTreeId(Span<const StateTreeTemplate::IdEntry> table, const Guid& id) noexcept {
+// id 순 테이블에서 id를 찾는다(없으면 nullptr).
+const StateTreeTemplate::IdEntry* FindStateTreeId(Span<const StateTreeTemplate::IdEntry> table,
+                                                  const Guid& id) noexcept {
     usize low = 0;
     usize high = table.Size();
     while (low < high) {
@@ -103,7 +106,7 @@ bool ContainsStateTreeId(Span<const StateTreeTemplate::IdEntry> table, const Gui
         }
     }
 
-    return low < table.Size() && table[low].id == id;
+    return low < table.Size() && table[low].id == id ? &table[low] : nullptr;
 }
 
 } // namespace
@@ -112,8 +115,9 @@ StateTreeCompiler::StateTreeCompiler(ObjectRegistry& assets, const ObjectAccessC
                                      Allocator& allocator) noexcept
     : assets_(assets), access_(access), allocator_(allocator), context_(assets, access, allocator),
       linker_(*this), contextDataTexts_(allocator), contextDataIds_(allocator),
-      stateBuilds_(allocator), stateIndices_(allocator), usedObjects_(allocator),
-      nodeTexts_(allocator), transitionHandles_(allocator), nodeBuilds_(allocator) {
+      parameterIds_(allocator), stateBuilds_(allocator), stateIndices_(allocator),
+      usedObjects_(allocator), nodeTexts_(allocator), transitionHandles_(allocator),
+      nodeBuilds_(allocator) {
     context_.linker_ = &linker_;
 }
 
@@ -156,6 +160,7 @@ Result<SharedPtr<const StateTreeTemplate>> StateTreeCompiler::Compile(ObjectHand
     using Stage = Result<void> (StateTreeCompiler::*)() noexcept;
     constexpr Stage Stages[] = {
         &StateTreeCompiler::CreateContextData,
+        &StateTreeCompiler::CreateGlobalParameters,
         &StateTreeCompiler::CreateStates,
         &StateTreeCompiler::CreateEvaluators,
         &StateTreeCompiler::CreateGlobalTasks,
@@ -485,21 +490,22 @@ Result<void> StateTreeCompiler::BuildStateIds() noexcept {
 }
 
 // id는 종류 사이에서도 겹치지 않는다(binding 소스 id — 6.3절). 종류 순서 상태 → 노드 → 전환 →
-// 문맥 data로 보고, 앞 종류에 이미 있는 id는 뒤 종류 쪽 이름으로 알린다.
+// 문맥 data → 매개변수로 보고, 앞 종류에 이미 있는 id는 뒤 종류 쪽 이름으로 알린다.
 void StateTreeCompiler::CheckIds() noexcept {
     SortStateTreeIds(template_->nodeIds_);
     SortStateTreeIds(template_->transitionIds_);
     SortStateTreeIds(contextDataIds_);
+    SortStateTreeIds(parameterIds_);
     const Span<const StateTreeTemplate::IdEntry> tables[] = {
         template_->stateIds_.View(), template_->nodeIds_.View(), template_->transitionIds_.View(),
-        contextDataIds_.View()};
+        contextDataIds_.View(), parameterIds_.View()};
     const auto check = [this, &tables](usize kindIndex, StringView kind, auto&& label) noexcept {
         const Span<const StateTreeTemplate::IdEntry> table = tables[kindIndex];
         for (usize at = 0; at < table.Size(); ++at) {
             const StateTreeTemplate::IdEntry& entry = table[at];
             bool usedBefore = at > 0 && table[at - 1].id == entry.id;
             for (usize earlier = 0; earlier < kindIndex && !usedBefore; ++earlier) {
-                usedBefore = ContainsStateTreeId(tables[earlier], entry.id);
+                usedBefore = FindStateTreeId(tables[earlier], entry.id) != nullptr;
             }
 
             if (entry.id == Guid{}) {
@@ -531,6 +537,19 @@ void StateTreeCompiler::CheckIds() noexcept {
         static_cast<void>(name.TryAppend(ContextDataNameView(index)));
         return name;
     });
+    check(4, "parameters", [this](uint16 index) noexcept {
+        if (index != NoEditorParent) {
+            return StateLabel(index);
+        }
+
+        String name(allocator_);
+        static_cast<void>(name.TryAppend(StateTreeGlobalParametersOwner));
+        return name;
+    });
+}
+
+const StateTreeTemplate::IdEntry* StateTreeCompiler::FindParameters(const Guid& id) const noexcept {
+    return FindStateTreeId(parameterIds_.View(), id);
 }
 
 // text_가 더 자라지 않는 지금 노드·문맥 data 이름 view를 확정한다.

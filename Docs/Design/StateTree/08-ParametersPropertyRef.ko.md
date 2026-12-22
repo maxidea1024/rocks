@@ -141,7 +141,7 @@ binding 컴파일의 소스 찾기(7.5절)에 매개변수 둘을 더한다. roo
 - 조상 task를 받는 것은 UE 기본(`StateTree.Compiler.EnableBindingSelectionNodeToInstanceData` 참)과 7.5절의 condition 규칙을 따른 것이다. 그 조상이 같은 전환에서 함께 들어가면 task instance가 아직 없어 그 복사만 빠지고, 매개변수는 기본값을 갖는다(8.6절).
 - 묶음 멤버에는 용도 플래그가 없으므로 출력 대상이 될 수 없고, Input 필수·Context 자동 binding도 없다(UE와 같다).
 - 전역 매개변수를 대상으로 한 binding은 Error다. UE는 CVar `EnableParameterDelegateDispatcherBinding`(기본 거짓)이 켜졌을 때만 Warning을 내고 컴파일이 실패하며, 기본으로는 검사하지 않아 binding이 조용히 쓰이지 않는다.
-- 진단의 "node ({Node})" 자리에는 `Parameters of state '{State}'` 글을 쓴다.
+- 진단의 "node ({Node})" 자리에는 `state ({State}) parameters` 글을 쓴다. "not updated before" 문장의 끝도 `the node` 대신 `the parameters`다.
 - binding 컴파일러의 대상 식별을 노드 번호에서 `{노드 번호 | 상태 번호}` 값 하나로 넓힌다. 묶음을 만드는 순서는 노드 번호 순 뒤 상태 번호 순이다(결정적).
 
 ### 8.5 실행: 전역 매개변수(SR2c2)
@@ -160,7 +160,7 @@ binding 컴파일의 소스 찾기(7.5절)에 매개변수 둘을 더한다. roo
 UE는 상태를 고르는 동안, enter condition을 평가하기 전에 그 상태의 매개변수를 만들고 binding을 복사한다(`:7162-7203`). enter condition과 자손 상태의 매개변수가 그 값을 읽기 때문이다. Rocks는 이렇게 한다.
 
 1. 걷기의 보통 길(4.8절 3)에서 상태를 선택에 넣은 뒤, enter condition 앞에서 한다. 공통 조상 길(소스 경로를 그대로 두는 길)에서는 하지 않는다(UE `SelectStateFromSourceInternal`과 같다).
-2. 복사할 자리는 선택에 넣은 활성 상태 id로 정한다: 그 id의 임시 자리가 있으면 그것, 없고 활성 상태 가운데 id가 같은 것이 있으면 활성 자리, 둘 다 없으면 기본값 사본으로 임시 자리를 새로 만든다. 그 자리에 입력 묶음을 복사한다. `createNew`로 정하지 않는다. follow 전환의 안쪽 걷기는 아직 들어가지 않은 선택을 활성으로 보므로, `createNew`가 거짓이어도 임시 자리만 있는 id가 나온다(NextSelectableSibling으로 follow 상태를 다시 고를 때).
+2. 복사할 자리는 선택에 넣은 활성 상태 id로 정한다: 그 id의 임시 자리가 있으면 그것, 없고 활성 상태 가운데 id가 같은 것이 있으면 활성 자리, 둘 다 없으면 기본값 사본으로 임시 자리를 새로 만든다. 그 자리에 입력 묶음을 복사한다. `createNew`로 정하지 않는다. follow 전환의 안쪽 걷기는 아직 들어가지 않은 선택을 활성으로 보므로, `createNew`가 거짓인 것이 활성 자리가 있다는 뜻은 아니기 때문이다. 지금 에셋으로는 그런 id가 나오지 않는다. fallback은 `NextSelectableState`에만 붙고 그 대상과 후보는 늘 뒤 형제라, 펼치는 중인 상태로 돌아가지 않는다. id로 찾으면 이 사실에 기대지 않아도 된다.
 3. 활성 자리에 복사한 값은 선택이 나중에 실패해도 남는다(UE와 같다).
 4. 소스 자리가 무효라 빠진 복사는 선택에 영향을 주지 않는다(UE `:7201` "The copy can fail"). 할당 실패만 걷기를 실패시킨다. 둘을 가리도록 `CopyBatch`의 결과를 `StateTreeCopyBatchResult`(`Copied`·`Skipped`·`Failed`)로 바꾼다. 지금 부르는 곳의 동작은 그대로다.
 5. 매개변수 묶음이 비어 있으면 임시 자리를 만들지 않는다. 읽을 멤버가 없어 결과가 같고 할당을 피한다(UE의 `@todo`).
@@ -178,6 +178,16 @@ UE는 상태를 고르는 동안, enter condition을 평가하기 전에 그 상
 **Tick**: `copyParameterBindingsOnTick`이면 상태마다 task tick 앞에서 복사한다(`:4820`). 그 상태에 tick할 task가 없어도 복사한다. 상태 반복이 그 상태에 이르면 늘 복사하고, 앞 상태에서 완료 판정에 드는 task가 실패해 반복이 끝나면(`:5030`) 뒤 상태는 복사하지 않는다.
 
 **자리 접근**: 소스 root와 복사 대상은 `StateTreeCompactParameters`가 아니라 그 안 묶음 값이다. 형식 검사도 묶음 배치 id로 한다.
+
+**SR2c2 구현 결정**
+
+- 매개변수 실행 몫은 `StateTreeExecutionCore`의 새 파일 `StateTreeExecutionParameters.cpp`다. 임시 자리 목록은 `StateTreeExecutionCore`가 가진다(호출 하나 동안만 산다). 할당은 instance data의 allocator다.
+- 걷기의 되돌리기는 임시 자리 수를 기억했다가 그 수로 줄인다. 자리는 만든 순서로 뒤에 붙으므로 그 걷기가 만든 것만 지워진다.
+- 같은 id의 자리가 이미 있으면 새로 만들지 않고 다시 복사한다. 그래서 한 id의 임시 자리는 하나다.
+- 매개변수 소스 root는 묶음의 `Data()`다. 실행 중 배치 id가 컴파일 때와 다르면 Fatal `StateTree binding parameter layout changed`(내부 오류)다. 자리는 늘 template 기본값의 사본이고, 밖에서 받는 묶음은 배치 주소로 이미 확인했다.
+- 빈 매개변수가 대상인 binding은 Error `... binding target ({Id}) has no data`다. 전역 매개변수가 대상이면 Error `... binding target ({Id}) is the global parameters, which can not be bound`다.
+- 매개변수 id 테이블은 빈 묶음이라도 id가 있으면 넣는다. 그래서 빈 묶음의 id도 겹침 검사를 받는다.
+- 시작 실패(시작 상태를 못 찾음 등) 뒤에는 `GlobalParameters()`에 이 Start가 채운 값이 남는다. 다음 Start나 Stop이 되돌린다. frame이 없으므로 `SetGlobalParameters`는 `NotReady`다.
 
 ### 8.7 property ref(SR2c3)
 
@@ -197,7 +207,11 @@ UE는 상태를 고르는 동안, enter condition을 평가하기 전에 그 상
 | `StateTreeCopyValues_Bag*`(SR2c1) | 복사 함수를 바로 부른다(묶음이 binding root가 되는 것은 SR2c2부터다). 묶음 → C++ 멤버, C++ 멤버 → 묶음, 묶음 → 묶음의 복사 종류 전부(승격·강등 포화·weak·Soft·Class·Array·Map·Set), enum 배열의 길이와 이웃 원소 보존, Map·Set ↔ C++ Error, 할당 실패 때 대상 그대로 |
 | `StateTreeParameters_Compile*`(SR2c2) | id 규칙(빈 묶음 0 허용·0 Error·겹침), 접근 규칙 표의 줄마다 양성·음성(조상 상태의 매개변수·task, 형제 상태, 자기 상태의 task, 자기 자신), 전역 대상 Error, 출력 binding, 결정적 결과(같은 에셋 두 번) |
 | `StateTreeParameters_Global*`(SR2c2) | 기본값, Start 인자, 배치가 다른 인자(Error 뒤 기본값 — 같은 id의 옛 revision 포함), 자기 `GlobalParameters()`로 다시 시작, `SetGlobalParameters`(다음 복사부터·형식 다름·시작 전·멈춘 뒤·`TreeStart`와 전역 `EnterState` 안에서 바꾼 값을 첫 선택이 읽음), 노드 출력으로 쓰기, Stop 뒤 다시 Start하면 기본값 |
-| `StateTreeParameters_State*`(SR2c2) | enter condition이 새 값을 읽음, 자식 매개변수가 부모 임시 자리를 읽음, 실패한 후보의 임시 자리가 다음 후보에 보이지 않음, 유지되는 상태는 활성 자리 갱신, 완료된 상태를 다시 고르거나 `ForceChanged`로 다시 고르면 새 값(나가는 task와 나가는 동안의 condition은 옛 값), 조상 task 소스가 아직 없으면 기본값으로 들어감, Tick 마커 켬·끔(tick할 task가 없는 상태, 앞 상태의 완료 판정에 드는 실패·들지 않는 실패), TryFollowTransitions(NextSelectableSibling으로 같은 상태가 다시 나오는 경우 포함), 할당 실패 |
+| `StateTreeParameters_State*`(SR2c2) | enter condition이 새 값을 읽음, 자식 매개변수가 부모 임시 자리를 읽음, 실패한 후보의 임시 자리가 다음 후보에 보이지 않음, 유지되는 상태는 활성 자리 갱신, 완료된 상태를 다시 고르거나 `ForceChanged`로 다시 고르면 새 값(나가는 task와 나가는 동안의 condition은 옛 값), 조상 task 소스가 아직 없으면 기본값으로 들어감, Tick 마커 켬·끔(tick할 task가 없는 상태, 앞 상태의 완료 판정에 드는 실패·들지 않는 실패), TryFollowTransitions(따라간 자식이 follow 상태의 임시 자리를 읽음, 사슬에서 같은 상태가 새 id로 다시 후보가 되고 선택 도중 바뀐 전역 값을 받음), 다시 고르기가 실패해도 활성 자리에 복사한 값은 남음 |
+| `StateTreeParameters_Failure*`(SR2c2) | 전역 사본·상태마다 임시 자리 만들기 실패, 선택 때 문자열 복사의 할당 하나만 실패(enter condition을 부르지 않고 뒤 형제로 감, tree는 Failed), Tick 복사 실패 |
+| `StateTreeCompile_Deterministic`·`StateTreeAsset_PackageRoundTrip`(SR2c2) | 표본 트리에 전역·상태 매개변수, 그 사이 binding, Tick 복사 마커를 넣어 결정적 결과와 저장·복원을 본다 |
+
+걷기가 실패할 때 임시 자리를 지우는 것(8.6절)은 시험으로 가리지 않는다. id가 겹치지 않아 남아도 값이 달라지지 않고, 호출이 끝나면 함께 사라진다. 코드 검토로 확인한다.
 
 ### 8.9 앞 장 변경
 

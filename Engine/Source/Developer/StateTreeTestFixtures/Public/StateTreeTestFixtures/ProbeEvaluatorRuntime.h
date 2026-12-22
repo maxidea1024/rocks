@@ -4,12 +4,18 @@
 #include <StateTree/Runtime/StateTreeRuntimeEvaluator.h>
 #include <StateTreeTestFixtures/TestCallLog.h>
 
+namespace rocks {
+class PropertyBag;
+} // namespace rocks
+
 namespace rocks::state_tree_fixture {
+
+class ProbeEvaluator;
 
 // ProbeEvaluator 실행 노드다. TreeStart·TreeStop·Tick을 기록한다.
 class ProbeEvaluatorRuntime final : public StateTreeRuntimeEvaluator {
 public:
-    ProbeEvaluatorRuntime(TestCallLog* log, int32* live) noexcept;
+    explicit ProbeEvaluatorRuntime(const ProbeEvaluator& source) noexcept;
     ~ProbeEvaluatorRuntime() noexcept override;
 
     void TreeStart(StateTreeExecutionContext& context) const noexcept override;
@@ -19,6 +25,7 @@ public:
 private:
     TestCallLog* log_;
     int32* live_;
+    const PropertyBag* newGlobalParameters_;
 };
 
 } // namespace rocks::state_tree_fixture

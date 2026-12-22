@@ -8,6 +8,7 @@
 #include <StateTreeTestFixtures/TestTaskInstanceData.h>
 
 namespace rocks {
+class PropertyBag;
 class StateTreeRuntimeTask;
 } // namespace rocks
 
@@ -82,6 +83,8 @@ public:
     ROCKS_NATIVE() const StateTreeRuntimeTask** publishSelf = nullptr;
     // 있으면 FinishTask에 자기 대신 이 칸의 task를 넘긴다(지금 노드가 아닌 task 끝내기 — SRD39).
     ROCKS_NATIVE() const StateTreeRuntimeTask* const* finishOther = nullptr;
+    // 있으면 EnterState에서 이 묶음으로 SetGlobalParameters를 부른다(8.8절).
+    ROCKS_NATIVE() const PropertyBag* newGlobalParameters = nullptr;
 };
 
 } // namespace rocks::state_tree_fixture

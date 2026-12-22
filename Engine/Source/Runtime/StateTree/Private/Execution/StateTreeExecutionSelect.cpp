@@ -60,6 +60,8 @@ bool StateTreeExecutionCore::SelectState(const SelectArgs& args,
 
     out = StateTreeSelectionResult{};
     out.rootState = path[0];
+    const SelectionPathScope pathScope{selectionPath_, selectionPath_};
+    selectionPath_ = &out.states;
     const bool sameRoot = path[0] == args.activeRoot;
     // 새 뿌리는 활성 상태와 소스를 보지 않는다(모두 Changed로 나간다 — 4.8절 6).
     WalkArgs walk;
@@ -112,6 +114,7 @@ bool StateTreeExecutionCore::SelectWalk(const SelectArgs& args, const WalkArgs& 
     }
 
     const StateTreeSelectionMark mark = StateTreeMarkSelection(out);
+    const usize parametersMark = selectedParameters_.Size();
 
     // 4.8절 3 소스 공통 조상(UE SelectStateFromSourceInternal — 선택 규칙 Default 고정, SRD23).
     if (!walk.source.IsEmpty() && walk.path.Size() > 1 && next == walk.source[0].state) {
@@ -144,6 +147,7 @@ bool StateTreeExecutionCore::SelectWalk(const SelectArgs& args, const WalkArgs& 
 
             if (!selected) {
                 StateTreeRestoreSelection(out, mark);
+                TruncateSelectedParameters(parametersMark);
             }
 
             return selected;
@@ -171,9 +175,17 @@ bool StateTreeExecutionCore::SelectWalk(const SelectArgs& args, const WalkArgs& 
         out.target = selectedState;
     }
 
+    // 8.6절: enter condition과 자손의 매개변수가 새 값을 읽도록 먼저 복사한다(UE 7162–7203).
+    if (!PrepareSelectedParameters(selectedState)) {
+        StateTreeRestoreSelection(out, mark);
+        TruncateSelectedParameters(parametersMark);
+        return false;
+    }
+
     if (isTarget || state.checkPrerequisitesWhenActivatingChildDirectly) {
         if (!TestConditions(next, state.enterConditionsBegin, state.enterConditionsNum)) {
             StateTreeRestoreSelection(out, mark);
+            TruncateSelectedParameters(parametersMark);
             return false;
         }
     }
@@ -204,6 +216,7 @@ bool StateTreeExecutionCore::SelectWalk(const SelectArgs& args, const WalkArgs& 
 
     if (!selected) {
         StateTreeRestoreSelection(out, mark);
+        TruncateSelectedParameters(parametersMark);
     }
 
     return selected;

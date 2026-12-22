@@ -1,5 +1,8 @@
+#include "StateTreeBagTestSupport.h"
+#include "StateTreeBindingTestSupport.h"
 #include "StateTreeTestSupport.h"
 
+#include <StateTree/StateTreeCompactParameters.h>
 #include <StateTree/StateTreeInstanceData.h>
 
 // StateTree 에셋·template 시험이다(Docs/Design/StateTree 3.10절, SR1a): 같은 에셋의 template
@@ -23,9 +26,61 @@ constexpr int32 GlobalTaskValue = 5;
 constexpr int32 TaskValue = 7;
 constexpr float DelayDuration = 1.5f;
 constexpr uint8 ConditionIndent = 2;
+// 전역·상태 매개변수의 int32 멤버 이름과 기본값이다.
+constexpr StringView ParameterName = "Value";
+constexpr int32 GlobalParameterValue = 11;
+constexpr int32 StateParameterValue = 13;
+
+// int32 멤버 하나짜리 매개변수 묶음을 만든다.
+bool MakeParameters(state_tree_test::TreeScene& scene, int32 value, PropertyBag& out) noexcept {
+    const state_tree_parameter_test::BagMember members[] = {
+        {"Value", PropertyBagPropertyType::Int32}};
+    return state_tree_parameter_test::MakeBag(scene.registry.Types(), scene.env.allocator, members,
+                                              out) &&
+           out.SetInt64(ParameterName, value).IsOk();
+}
+
+// 전역 매개변수, root 상태 매개변수와 그 사이 binding·Tick 복사 마커를 채운다.
+bool FillParameters(state_tree_test::TreeScene& scene, ObjectHandle tree,
+                    ObjectHandle root) noexcept {
+    StateTree* treeData = scene.Get<StateTree>(tree);
+    StateTreeState* rootData = scene.Get<StateTreeState>(root);
+    if (!MakeParameters(scene, GlobalParameterValue, treeData->parameters) ||
+        !MakeParameters(scene, StateParameterValue, rootData->parameters)) {
+        return false;
+    }
+
+    treeData->parametersId = scene.NextId();
+    rootData->parametersId = scene.NextId();
+    rootData->copyParameterBindingsOnTick = true;
+    const StateTreeBindingSegment value[] = {
+        state_tree_binding_test::Segment(state_tree_parameter_test::BagField(0))};
+    return state_tree_binding_test::Bind(
+        scene, tree, treeData->parametersId, Span<const StateTreeBindingSegment>(value),
+        rootData->parametersId, Span<const StateTreeBindingSegment>(value));
+}
+
+// 두 묶음이 같은 서술과 같은 Value인가(둘 다 비어 있어도 같다).
+bool SameParameters(const PropertyBag& a, const PropertyBag& b) noexcept {
+    if (a.IsEmpty() || b.IsEmpty()) {
+        return a.IsEmpty() && b.IsEmpty();
+    }
+
+    auto left = a.GetInt64(ParameterName);
+    auto right = b.GetInt64(ParameterName);
+    return a.StructType().Id() == b.StructType().Id() && left && right &&
+           left.Value() == right.Value();
+}
+
+// template의 index 상태 매개변수 기본값이다.
+const PropertyBag& StateDefaults(const StateTreeTemplate& templ, usize index) noexcept {
+    const StateTreeInstanceValue& value =
+        templ.InstanceTemplates()[templ.States()[index].parameterTemplateIndex.value];
+    return static_cast<const StateTreeCompactParameters*>(value.Data())->parameters;
+}
 
 // 표본 트리를 채운다: evaluator 둘(instance 없음·있음), 전역 task, 뿌리 R[task·enter condition 둘·
-// 전환(condition 하나)] 아래 K.
+// 전환(condition 하나)·매개변수] 아래 K. 전역 매개변수가 R 매개변수에 묶여 있다.
 bool FillSampleTree(state_tree_test::TreeScene& scene, ObjectHandle tree) noexcept {
     const ObjectHandle plain = scene.Node<TestEvaluatorNoInstance>(tree, "Plain");
     const ObjectHandle evaluator = scene.Node<TestEvaluator>(tree, "Eval");
@@ -66,7 +121,8 @@ bool FillSampleTree(state_tree_test::TreeScene& scene, ObjectHandle tree) noexce
            scene.Add(tree, &StateTree::globalTasks, global) && scene.AddRoot(tree, root) &&
            scene.AddChild(root, child) && scene.AddTask(root, task) &&
            scene.AddEnterCondition(root, first) && scene.AddEnterCondition(root, second) &&
-           scene.AddCondition(transition, guard) && scene.AddTransition(root, transition);
+           scene.AddCondition(transition, guard) && scene.AddTransition(root, transition) &&
+           FillParameters(scene, tree, root);
 }
 
 bool SameState(const StateTreeCompactState& a, const StateTreeCompactState& b) noexcept {
@@ -76,6 +132,8 @@ bool SameState(const StateTreeCompactState& a, const StateTreeCompactState& b) n
            a.transitionsBegin == b.transitionsBegin && a.tasksBegin == b.tasksBegin &&
            a.parameterDataHandle == b.parameterDataHandle &&
            a.parameterTemplateIndex == b.parameterTemplateIndex &&
+           a.parameterBindingsBatch == b.parameterBindingsBatch &&
+           a.copyParameterBindingsOnTick == b.copyParameterBindingsOnTick &&
            a.completionTasksMask == b.completionTasksMask &&
            a.completionTasksMaskBufferIndex == b.completionTasksMaskBufferIndex &&
            a.completionTasksMaskBitsOffset == b.completionTasksMaskBitsOffset &&
@@ -120,12 +178,14 @@ bool SameTemplates(const StateTreeTemplate& a, const StateTreeTemplate& b) noexc
         a.GlobalTasksBegin() != b.GlobalTasksBegin() || a.GlobalTasksNum() != b.GlobalTasksNum() ||
         a.CompletionGlobalTasksMask() != b.CompletionGlobalTasksMask() ||
         a.CompletionGlobalTasksControl() != b.CompletionGlobalTasksControl() ||
-        a.GlobalInstanceDataNum() != b.GlobalInstanceDataNum()) {
+        a.GlobalInstanceDataNum() != b.GlobalInstanceDataNum() ||
+        !SameParameters(a.DefaultParameters(), b.DefaultParameters())) {
         return false;
     }
 
     for (usize index = 0; index < a.States().Size(); ++index) {
-        if (!SameState(a.States()[index], b.States()[index])) {
+        if (!SameState(a.States()[index], b.States()[index]) ||
+            !SameParameters(StateDefaults(a, index), StateDefaults(b, index))) {
             return false;
         }
     }
@@ -173,8 +233,11 @@ TEST(StateTreeCompile_Deterministic) {
     REQUIRE(first && second);
     CHECK(first.Value().Get() != second.Value().Get());
     CHECK(SameTemplates(*first.Value(), *second.Value()));
-    // 이름 테이블이 같은 번호를 준다.
     const StateTreeTemplate& templ = *first.Value();
+    CHECK(!templ.DefaultParameters().IsEmpty() && !StateDefaults(templ, 0).IsEmpty());
+    CHECK(templ.States()[0].parameterBindingsBatch.IsValid());
+    CHECK(templ.States()[0].copyParameterBindingsOnTick);
+    // 이름 테이블이 같은 번호를 준다.
     for (usize index = 0; index < templ.NodeCount(); ++index) {
         CHECK(second.Value()->FindNode(templ.Node(index).NodeId()).value == index);
     }
@@ -276,6 +339,14 @@ TEST(StateTreeAsset_PackageRoundTrip) {
     CHECK(root->id == source->id && root->name == scene.N("R"));
     CHECK(root->tasksCompletion == StateTreeTaskCompletionType::All);
     CHECK(!root->checkPrerequisitesWhenActivatingChildDirectly);
+    const StateTree* sourceTree = scene.Get<StateTree>(tree);
+    CHECK(loadedTree->parametersId == sourceTree->parametersId);
+    CHECK(!loadedTree->parameters.IsEmpty());
+    CHECK(SameParameters(loadedTree->parameters, sourceTree->parameters));
+    CHECK(root->parametersId == source->parametersId);
+    CHECK(!root->parameters.IsEmpty() && SameParameters(root->parameters, source->parameters));
+    CHECK(root->copyParameterBindingsOnTick);
+    CHECK(loadedTree->bindings.Size() == 1);
     REQUIRE(root->children.Size() == 1 && root->tasks.Size() == 1);
     REQUIRE(root->enterConditions.Size() == 2 && root->transitions.Size() == 1);
     const TestTask* task = asset_test::Pointer<TestTask>(target, root->tasks[0]);

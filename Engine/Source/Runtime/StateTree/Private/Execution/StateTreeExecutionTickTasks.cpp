@@ -44,6 +44,8 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
                            StateNameOf(handle));
             }
 
+            // 8.6절: 이 상태의 task보다 먼저다. tick할 task가 없어도 복사한다(UE 4820).
+            CopyParametersOnTick(handle);
             enabledTasks += state.enabledTasksNum;
             if (state.hasTickTasks) {
                 StateTreeTasksCompletionStatus status = StateTasksStatus(handle);

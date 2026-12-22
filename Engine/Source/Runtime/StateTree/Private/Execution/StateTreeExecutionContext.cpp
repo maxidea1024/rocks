@@ -1,6 +1,7 @@
 #include "StateTreeExecutionCore.h"
 #include "../StateTreeLog.h"
 
+#include <Core/Move.h>
 #include <Platform/Fatal.h>
 #include <StateTree/Execution/StateTreeExecutionContext.h>
 #include <StateTree/StateTreeInstanceData.h>
@@ -69,6 +70,28 @@ StateTreeRunStatus StateTreeExecutionContext::Stop(StateTreeRunStatus completion
     StateTreeExecutionCore core(*this);
     const StateTreeActiveCoreScope scope(core_, core);
     return core.Stop(completion);
+}
+
+Result<void>
+StateTreeExecutionContext::SetGlobalParameters(const PropertyBag& parameters) noexcept {
+    const StateTreeTemplate* templ = data_.Template();
+    // 실행 상태가 아니라 frame으로 본다: 전역 노드 시작 중에는 아직 Running이 아니지만 그때 바꾼
+    // 값을 첫 선택이 쓴다(8.5절).
+    if (templ == nullptr || !data_.ExecutionState().hasFrame) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (parameters.Layout() != templ->DefaultParameters().Layout()) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    auto copy = parameters.TryClone(data_.allocator_);
+    if (!copy) {
+        return Result<void>::Failure(copy.Error());
+    }
+
+    data_.globalParameters_ = Move(copy.Value());
+    return Result<void>::Success();
 }
 
 StateTreeRunStatus StateTreeExecutionContext::Tick(float deltaTime) noexcept {

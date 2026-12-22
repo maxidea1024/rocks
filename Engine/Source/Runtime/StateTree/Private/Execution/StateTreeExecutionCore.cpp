@@ -1,6 +1,7 @@
 #include "StateTreeExecutionCore.h"
 #include "../StateTreeLog.h"
 
+#include <Core/Move.h>
 #include <Platform/Fatal.h>
 #include <StateTree/Execution/StateTreeExecutionTypes.h>
 #include <StateTree/Runtime/StateTreeRuntimeCondition.h>
@@ -26,7 +27,7 @@ static_assert(sizeof(StateTreeLogIndentText) - 1 >=
 
 StateTreeExecutionCore::StateTreeExecutionCore(StateTreeExecutionContext& context) noexcept
     : context_(context), data_(context.data_), templ_(*context.data_.Template()),
-      state_(context.data_.state_) {
+      state_(context.data_.state_), selectedParameters_(context.data_.allocator_) {
 }
 
 StateTreeRunStatus
@@ -42,6 +43,9 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
         return StateTreeRunStatus::Failed;
     }
 
+    // 8.5절: 멈추기·되돌리기 앞에 사본을 만든다. 인자가 이 data의 GlobalParameters()여도(지금
+    // 값으로 다시 시작) 값을 잃지 않는다.
+    auto globalParameters = StartGlobalParameters(parameters);
     if (state_.treeRunStatus == StateTreeRunStatus::Running) {
         Stop(StateTreeRunStatus::Stopped);
     }
@@ -49,6 +53,13 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
     // 4.5절 4a: 실행 상태를 초기값으로 되돌린다(요청 대기열 포함). 시작 대상 찾기가 실패해도
     // 실행 상태는 시작 전이다(UE InstanceData.Reset 1493 뒤 GetSelectStartStateInfo 1520).
     data_.ResetExecution();
+    if (!globalParameters) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) can't be started: {Code}",
+                   templ_.AssetName(), ErrorCodeName(globalParameters.Error()));
+        return StateTreeRunStatus::Failed;
+    }
+
+    data_.globalParameters_ = Move(globalParameters.Value());
     StateTreeStateHandle startTarget;
     StateTreeStateHandle frameRoot;
     if (!FindStartState(parameters, startTarget, frameRoot)) {
@@ -135,6 +146,25 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
     }
 
     return result;
+}
+
+Result<PropertyBag>
+StateTreeExecutionCore::StartGlobalParameters(const StateTreeStartParameters& parameters) noexcept {
+    const PropertyBag& defaults = templ_.DefaultParameters();
+    const PropertyBag* source = &defaults;
+    if (parameters.globalParameters != nullptr) {
+        // 같은 id라도 멤버 형식 revision이 바뀐 배치가 있으므로 배치 주소로 비교한다(8.2절).
+        if (parameters.globalParameters->Layout() == defaults.Layout()) {
+            source = parameters.globalParameters;
+        } else {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) start parameters don't match the layout of the tree's "
+                       "parameters. The default values are used",
+                       templ_.AssetName());
+        }
+    }
+
+    return source->TryClone(data_.allocator_);
 }
 
 StateTreeRunStatus StateTreeExecutionCore::Stop(StateTreeRunStatus completion) noexcept {

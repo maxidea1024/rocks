@@ -29,7 +29,7 @@ SR1c는 3.1절 테이블의 SR1c 줄이다. 4장 실행기 위에 다음을 더�
 | 빠지는 것 | 단계 |
 |---|---|
 | `RandomSeed`와 실행 난수 stream | SR3 — 첫 소비자(전환 지연의 무작위 편차)와 함께 넣는다(SRD35) |
-| 초기 전역 매개변수(`InitialGlobalParameters`) | SR2(매개변수) |
+| 초기 전역 매개변수(`InitialGlobalParameters`) | SR2c2(8.5절) |
 | 실행 확장(`ExecutionExtension`), 요청 소스 종류 `ExternalRequest`의 trace | SR8 |
 | 공유 event 대기열(`SharedEventQueue`), 다음 Tick 예약(`ScheduleNextTick`), task 완료 dispatcher, 약한 문맥의 비동기 요청·끝내기 | SR3 |
 
@@ -42,6 +42,7 @@ SR1c는 3.1절 테이블의 SR1c 줄이다. 4장 실행기 위에 다음을 더�
 | `StateTreeStateTagMatch`(enum) | `Includes`·`MatchesExact` | UE `EStateGameplayTagQueryMethod`. Includes는 상태 태그가 찾는 태그와 같거나 그 하위 태그면 맞는다. MatchesExact는 같은 태그만 맞는다 |
 | `StateTreeStartStateOverride` | `tags::Tag tag`, `StateTreeStateTagMatch match = MatchesExact` | UE `FStateToSelectOverrideArgs` |
 | `StateTreeStartParameters` | `Optional<StateTreeStartStateOverride> startState` | 비면 Root에서 시작한다 |
+| | `const PropertyBag* globalParameters = nullptr`(SR2c2) | 이 실행의 전역 매개변수. 비면 template 기본값이다(8.5절) |
 
 리플렉션 struct가 아니다. 실행 인자일 뿐 저장하지 않는다.
 

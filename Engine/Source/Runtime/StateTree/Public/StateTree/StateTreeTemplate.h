@@ -8,6 +8,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Object/ObjectHandle.h>
+#include <Object/PropertyBag.h>
 #include <Object/TypeLease.h>
 #include <Object/ValueLocation.h>
 #include <StateTree/Runtime/StateTreeRuntimeNode.h>
@@ -100,6 +101,12 @@ public:
 
     uint16 GlobalInstanceDataNum() const noexcept {
         return globalInstanceDataNum_;
+    }
+
+    // 전역 매개변수의 기본값이다(에셋 parameters의 사본 — Docs/Design/StateTree 8.3절). 없으면 빈
+    // 묶음이다.
+    const PropertyBag& DefaultParameters() const noexcept {
+        return defaultParameters_;
     }
 
     // 상태 이름이다(에셋 name, 비면 객체 이름 — 로그용). state가 상태 번호가 아니면 Fatal이다.
@@ -201,6 +208,7 @@ private:
     Array<StateTreeCompactFrame> frames_;
     Array<UniquePtr<StateTreeRuntimeNode>> nodes_;
     Array<StateTreeInstanceValue> instanceTemplates_;
+    PropertyBag defaultParameters_;
     Array<IdEntry> stateIds_;
     Array<IdEntry> nodeIds_;
     Array<IdEntry> transitionIds_;

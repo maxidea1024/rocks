@@ -1,12 +1,17 @@
 #pragma once
 
-#include "StateTreeSelectionResult.h"
+#include "StateTreeCopyBatchResult.h"
 #include "StateTreeRequestedTransition.h"
+#include "StateTreeSelectedParameters.h"
+#include "StateTreeSelectionResult.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Result.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
+#include <Object/PropertyBag.h>
 #include <StateTree/Execution/StateTreeExecutionContext.h>
 #include <StateTree/Execution/StateTreeExecutionState.h>
 #include <StateTree/Execution/StateTreeTasksCompletionStatus.h>
@@ -106,6 +111,17 @@ private:
         }
     };
 
+    // SelectState 동안 선택 경로를 정하고 나갈 때 앞 값으로 되돌린다(follow 전환이 안에서 다시
+    // 부른다 — 8.6절).
+    struct SelectionPathScope {
+        const StateTreeActiveStates*& path;
+        const StateTreeActiveStates* previous;
+
+        ~SelectionPathScope() noexcept {
+            path = previous;
+        }
+    };
+
     // 평가 범위 버퍼를 목록 하나가 쓰는 동안 잡는다. 이미 쓰는 중이면 Fatal이다(4.3절 — 평가는
     // 겹치지 않는다는 계약). 구현은 StateTreeExecutionConditions.cpp다.
     class EvaluationScopeLease {
@@ -139,6 +155,10 @@ private:
     // 4.7절 2·3.
     void TickUpdateTasksInternal(float deltaTime) noexcept;
     void TickTriggerTransitionsInternal() noexcept;
+
+    // 8.5절: 이 실행이 쓸 전역 매개변수의 사본이다(인자 배치가 다르면 Error 뒤 기본값). 할당 실패는
+    // 그 오류다.
+    Result<PropertyBag> StartGlobalParameters(const StateTreeStartParameters& parameters) noexcept;
 
     // 5.2절: 시작 대상과 frame 뿌리를 정한다. 실패면 로그 뒤 거짓이다.
     bool FindStartState(const StateTreeStartParameters& parameters, StateTreeStateHandle& target,
@@ -192,7 +212,8 @@ private:
     void StateCompleted() noexcept;
     StateTreeRunStatus StartGlobals(StateTreeTransitionResult transition) noexcept;
     void StopGlobals(StateTreeTransitionResult transition) noexcept;
-    Result<void> PushStateSlots(StateTreeStateHandle state) noexcept;
+    // 매개변수 자리는 선택이 만든 임시 값이 있으면 옮겨 오고 없으면 기본값이다(8.6절).
+    Result<void> PushStateSlots(const StateTreeActiveState& entering) noexcept;
     void PopStateSlots(StateTreeStateHandle state) noexcept;
 
     // ---- StateTreeExecutionTickTasks.cpp (4.10절 3)
@@ -234,12 +255,27 @@ private:
     void CopyOutputs(const StateTreeRuntimeNode& node) noexcept;
     // 나가기 처음의 전체 복사다(UE CopyAllBindingsOnActiveInstances(ExitState) — 7.8절).
     void CopyAllBindingsOnExit() noexcept;
-    bool CopyBatch(StateTreeIndex16 batch, void* target) noexcept;
+    StateTreeCopyBatchResult CopyBatch(StateTreeIndex16 batch, void* target) noexcept;
     // copy 소스 root 값 주소(객체 소스면 object)를 찾는다. 거짓은 소스 자리 무효다(7.9절).
     bool FindSourceRoot(const StateTreePropertyCopy& copy, void*& memory,
                         ObjectHandle& object) noexcept;
     // node의 instance 값 주소다(없으면 Fatal — 묶음이 있는 노드는 데이터가 있다).
     void* BindingTarget(const StateTreeRuntimeNode& node) noexcept;
+
+    // ---- StateTreeExecutionParameters.cpp (8.6절)
+    // 선택에 넣은 selected의 매개변수 자리를 준비하고(없으면 기본값으로 임시 자리를 만든다) 입력
+    // 묶음을 복사한다. 거짓은 할당 실패다(Error·requestedStop 뒤). 무효 소스로 빠진 복사는 참이다.
+    bool PrepareSelectedParameters(const StateTreeActiveState& selected) noexcept;
+    // selected의 묶음이다: 그 id의 임시 자리 → id가 같은 활성 자리 → nullptr. 같은 상태의 다른
+    // id(옛 instance)는 보지 않는다.
+    PropertyBag* SelectedParameters(const StateTreeActiveState& selected) noexcept;
+    // binding 소스 state의 묶음이다: 선택 경로에 있으면 SelectedParameters, 그 밖에는 활성 자리다.
+    PropertyBag* FindStateParameters(StateTreeStateHandle state) noexcept;
+    PropertyBag* ActiveParameters(StateTreeStateHandle state) noexcept;
+    // copyParameterBindingsOnTick 상태의 입력 묶음을 활성 자리에 복사한다(4.10절 3).
+    void CopyParametersOnTick(StateTreeStateHandle state) noexcept;
+    // 임시 자리를 count개만 남긴다(실패한 걷기가 만든 것 되돌리기).
+    void TruncateSelectedParameters(usize count) noexcept;
 
     StateTreeExecutionContext& context_;
     StateTreeInstanceData& data_;
@@ -252,6 +288,10 @@ private:
     // 지금 펼치는 TryFollowTransitions 상태들이다(바깥부터 — SRD33).
     StateTreeStateHandle followChain_[StateTreeMaxFollowDepth];
     uint32 followDepth_ = 0;
+    // 지금 걷는 선택의 경로다(SelectState 밖이면 nullptr — 상태 매개변수 소스가 본다, 8.6절).
+    const StateTreeActiveStates* selectionPath_ = nullptr;
+    // 고르는 동안 만든 상태 매개변수 임시 자리다(만든 순 — 들어가기가 옮겨 간다, 8.6절).
+    Array<StateTreeSelectedParameters> selectedParameters_;
 };
 
 } // namespace rocks

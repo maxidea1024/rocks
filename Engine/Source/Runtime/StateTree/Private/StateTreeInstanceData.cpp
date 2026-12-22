@@ -102,6 +102,7 @@ void StateTreeInstanceData::DestroyFrame() noexcept {
 
 void StateTreeInstanceData::ResetExecution() noexcept {
     DestroyFrame();
+    globalParameters_.Reset();
     state_ = StateTreeExecutionState{};
 }
 

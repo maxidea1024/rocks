@@ -14,6 +14,7 @@
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PropertyBag.h>
 #include <StateTree/StateTree.h>
 #include <StateTree/StateTreeBuildContext.h>
 #include <StateTree/StateTreeExternalDataHandle.h>
@@ -119,6 +120,13 @@ private:
     // TypeMismatch다(로그는 부른 쪽).
     Result<TypeLease> AcquireDataType(TypeId type) noexcept;
     void ReportDataLimit() noexcept;
+
+    // 매개변수(8.3절): 전역 묶음 사본과 매개변수 id 테이블. owner는 상태 번호(전역은
+    // NoEditorParent)다.
+    Result<void> CreateGlobalParameters() noexcept;
+    Result<PropertyBag> CopyParameters(const PropertyBag& parameters, const Guid& id,
+                                       uint16 owner) noexcept;
+    const StateTreeTemplate::IdEntry* FindParameters(const Guid& id) const noexcept;
 
     // 외부 data 연결(StateTreeLinker가 부른다 — 6.4절)과 모든 노드 뒤 스키마 연결.
     Result<StateTreeExternalDataHandle>
@@ -264,6 +272,8 @@ private:
     // 문맥 data 이름 위치와 id 테이블이다(contextDataDescs_와 같은 번호 — 이름 view는 끝에 확정).
     Array<NodeText> contextDataTexts_;
     Array<StateTreeTemplate::IdEntry> contextDataIds_;
+    // 매개변수 id 테이블이다(번호 = 상태, 전역은 NoEditorParent — 비고 id도 0인 묶음은 없다).
+    Array<StateTreeTemplate::IdEntry> parameterIds_;
     // 지금 노드(또는 스키마 Link) 안 첫 연결 오류다(노드마다 비운다).
     ErrorCode linkError_ = ErrorCode::None;
     // 이어 갈 수 없는 연결 오류다(형식 열기의 NotFound·TypeMismatch 밖 실패·할당 실패 — 6.4절).

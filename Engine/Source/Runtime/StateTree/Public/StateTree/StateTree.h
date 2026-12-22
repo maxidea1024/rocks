@@ -46,6 +46,12 @@ public:
     // 전역 task 완료 방식이다(UE GlobalTasksCompletion).
     ROCKS_PROPERTY(Edit, Category = "StateTree")
     StateTreeTaskCompletionType globalTasksCompletion = StateTreeTaskCompletionType::Any;
+    // 전역 매개변수의 binding id다(UE RootParametersGuid). 매개변수가 있으면 비지 않고 겹치지
+    // 않아야 한다.
+    ROCKS_PROPERTY(Edit, Category = "StateTree") Guid parametersId;
+    // 전역 매개변수의 서술과 기본값이다(UE RootParameterPropertyBag). 모든 노드와 상태 매개변수가
+    // binding 소스로 쓰고, StateTreeStartParameters::globalParameters가 실행마다 바꾼다.
+    ROCKS_PROPERTY(Edit, Category = "StateTree") PropertyBag parameters;
     // property binding 목록이다(UE EditorData->EditorBindings — Docs/Design/StateTree 7.4절).
     // 같은 대상 경로가 둘 이상이면 컴파일 Error다.
     ROCKS_PROPERTY(Edit, Category = "StateTree") Array<StateTreePropertyBinding> bindings;

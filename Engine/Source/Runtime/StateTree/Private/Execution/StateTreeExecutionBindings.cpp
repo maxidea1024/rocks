@@ -2,6 +2,7 @@
 #include "../StateTreeCopyValues.h"
 #include "../StateTreeLog.h"
 
+#include <Object/PropertyBag.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/ValueLocation.h>
 #include <Platform/Fatal.h>
@@ -26,11 +27,27 @@ StringView StateTreeMissName(ValueLocationMissReason reason) noexcept {
     }
 }
 
+// 매개변수 묶음 소스의 root 값(배치 struct 값)이다. 묶음 자리가 없으면 거짓이다. 자리는 늘 template
+// 기본값과 같은 배치라 형식이 다르면 내부 오류다.
+bool OpenParameterSource(PropertyBag* parameters, TypeId type, void*& memory) noexcept {
+    if (parameters == nullptr || parameters->IsEmpty()) {
+        return false;
+    }
+
+    if (parameters->StructType().Id() != type) {
+        platform::Fatal("StateTree binding parameter layout changed");
+    }
+
+    memory = parameters->Data();
+    return true;
+}
+
 } // namespace
 
 bool StateTreeExecutionCore::CopyInputs(const StateTreeRuntimeNode& node) noexcept {
     const StateTreeIndex16 batch = node.BindingsBatch();
-    return !batch.IsValid() || CopyBatch(batch, BindingTarget(node));
+    return !batch.IsValid() ||
+           CopyBatch(batch, BindingTarget(node)) == StateTreeCopyBatchResult::Copied;
 }
 
 void StateTreeExecutionCore::CopyOutputs(const StateTreeRuntimeNode& node) noexcept {
@@ -72,7 +89,8 @@ void StateTreeExecutionCore::CopyAllBindingsOnExit() noexcept {
     }
 }
 
-bool StateTreeExecutionCore::CopyBatch(StateTreeIndex16 batch, void* target) noexcept {
+StateTreeCopyBatchResult StateTreeExecutionCore::CopyBatch(StateTreeIndex16 batch,
+                                                           void* target) noexcept {
     const Span<const StateTreeCopyBatch> batches = templ_.CopyBatches();
     if (batch.value >= batches.Size()) {
         platform::Fatal("StateTree copy batch is out of range");
@@ -81,7 +99,7 @@ bool StateTreeExecutionCore::CopyBatch(StateTreeIndex16 batch, void* target) noe
     const Span<const StateTreePropertyCopy> copies = templ_.Copies();
     const Span<const ValueLocationStep> steps = templ_.CopySteps();
     const StateTreeCopyBatch& range = batches[batch.value];
-    bool copied = true;
+    StateTreeCopyBatchResult result = StateTreeCopyBatchResult::Copied;
     for (uint32 index = range.begin; index < range.end; ++index) {
         const StateTreePropertyCopy& copy = copies[index];
         void* sourceRoot = nullptr;
@@ -89,7 +107,7 @@ bool StateTreeExecutionCore::CopyBatch(StateTreeIndex16 batch, void* target) noe
         // 7.9절: 소스 자리가 무효면 그 복사만 빼고 나머지는 계속한다(UE 활성 경로 — 빈 선택 문맥
         // data 하나가 같은 노드의 다른 입력을 막지 않는다).
         if (!FindSourceRoot(copy, sourceRoot, object)) {
-            copied = false;
+            result = StateTreeCopyBatchResult::Skipped;
             continue;
         }
 
@@ -116,7 +134,7 @@ bool StateTreeExecutionCore::CopyBatch(StateTreeIndex16 batch, void* target) noe
         if (toValue == nullptr) {
             Log::Debug(LogStateTree, "State Tree ({Asset}) copy {Index} skipped: {Reason}",
                        templ_.AssetName(), index, StateTreeMissName(miss.reason));
-            copied = false;
+            result = StateTreeCopyBatchResult::Skipped;
             continue;
         }
 
@@ -132,11 +150,11 @@ bool StateTreeExecutionCore::CopyBatch(StateTreeIndex16 batch, void* target) noe
             Log::Error(LogStateTree, "State Tree ({Asset}) copy {Index} failed: {Code}",
                        templ_.AssetName(), index, ErrorCodeName(written.Error()));
             RequestStop(StateTreeRunStatus::Failed);
-            return false;
+            return StateTreeCopyBatchResult::Failed;
         }
     }
 
-    return copied;
+    return result;
 }
 
 bool StateTreeExecutionCore::FindSourceRoot(const StateTreePropertyCopy& copy, void*& memory,
@@ -163,9 +181,12 @@ bool StateTreeExecutionCore::FindSourceRoot(const StateTreePropertyCopy& copy, v
 
         return memory != nullptr;
     }
+    case StateTreeDataSourceType::GlobalParameterData:
+        return OpenParameterSource(&data_.globalParameters_, copy.sourceType, memory);
+    case StateTreeDataSourceType::StateParameterData:
+        return OpenParameterSource(FindStateParameters(handle.state), copy.sourceType, memory);
     case StateTreeDataSourceType::GlobalInstanceData:
-    case StateTreeDataSourceType::ActiveInstanceData:
-    case StateTreeDataSourceType::StateParameterData: {
+    case StateTreeDataSourceType::ActiveInstanceData: {
         // 전역 자리는 frame이 있으면, 활성 자리는 그 상태가 활성이면 있다(UE IsHandleSourceValid).
         const StateTreeInstanceValue* slot = data_.Slot(handle);
         if (slot == nullptr || slot->IsEmpty()) {

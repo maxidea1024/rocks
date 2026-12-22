@@ -103,7 +103,7 @@ UE는 instance data 필드의 용도를 편집 메타 `Category`(Input·Output·
 | struct | UE | 칸 |
 |---|---|---|
 | `StateTreePropertyBinding` | `FStateTreePropertyPathBinding` | `StateTreeBindingPath source`, `StateTreeBindingPath target` |
-| `StateTreeBindingPath` | `FPropertyBindingPath` | `Guid structId`(binding 소스·대상 id — 노드 id·문맥 data id. 매개변수 id는 SR2c), `Array<StateTreeBindingSegment> segments` |
+| `StateTreeBindingPath` | `FPropertyBindingPath` | `Guid structId`(binding 소스·대상 id — 노드 id·문맥 data id·매개변수 id(8.4절)), `Array<StateTreeBindingSegment> segments` |
 | `StateTreeBindingSegment` | `FPropertyBindingPathSegment` | `Guid field`(필드 id — 리플렉션 안정 id), `int32 arrayIndex`(`StateTreeBindingNoIndex`(−1) = 원소 아님, 그 밖의 음수는 컴파일 Error), `Guid instancedType`(InstancedStruct 멤버 단계의 담긴 struct 형식 id, 그 밖은 빈 값 — `TypeId`는 `Guid`다) |
 
 - 세그먼트는 이름이 아니라 필드 id다. UE는 이름과 redirect로 옛 경로를 고치지만 Rocks 필드 id는 이름을 바꿔도 같다.
@@ -122,6 +122,10 @@ UE는 instance data 필드의 용도를 편집 메타 `Category`(Input·Output·
 | GlobalTask | 전역 task instance struct | `GlobalInstanceData` |
 | Task | 상태 task instance struct | `ActiveInstanceData` |
 | Condition | condition instance struct(대상 전용 — 소스가 아니다) | `EvaluationScopeInstanceData` |
+| 전역 매개변수(SR2c2) | 전역 묶음의 배치 struct(소스 전용) | `GlobalParameterData`(번호 없음) |
+| 상태 매개변수(SR2c2) | 상태 묶음의 배치 struct | `StateParameterData` |
+
+- 매개변수의 접근 규칙과 대상 규칙은 8.4절이다.
 
 - instance data가 없는 노드는 소스도 대상도 아니다. 그 노드 id를 가리키는 binding은 Error `... binding source ({Id}) has no data`(대상이면 `... binding target ({Id}) has no data`)다.
 - **접근 규칙**(UE `GetBindableStructs` — SRD51). 대상 T에 대해 볼 수 있는 소스는 다음 순서로 모은 것이다:
@@ -188,7 +192,7 @@ UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값
 
 ### 7.8 실행 복사 시점(SR2b3)
 
-`CopyBatch(target view, batch) → bool`(UE `CopyBatchInternal`): 묶음의 복사를 차례로 하고 모두 됐는지 돌려준다(소스 자리가 없는 복사는 빼고 계속한다 — 7.9절). 시점은 UE 그대로다(SRD53):
+`CopyBatch(target view, batch) → StateTreeCopyBatchResult`(UE `CopyBatchInternal`): 묶음의 복사를 차례로 한다(소스 자리가 없는 복사는 빼고 계속한다 — 7.9절). 결과는 셋이다(SR2c2): `Copied`(모두 복사), `Skipped`(빠진 복사가 있음), `Failed`(할당 실패로 멈춤). 시점은 UE 그대로다(SRD53):
 
 | 시점 | 입력 묶음 | 출력 묶음 |
 |---|---|---|
@@ -200,6 +204,7 @@ UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값
 | 상태 나가기 | 나가기 처음에 활성 노드 전체(UE `CopyAllBindingsOnActiveInstances(ExitState)`): evaluator 전부, 전역 task·상태 task는 `ShouldCopyBoundPropertiesOnExitState`인 것 — 모두 활성 노드 번호까지 | task `ExitState` 뒤(그 task의 상태 변화 호출을 했을 때만 — UE `bShouldCallStateChange`) |
 | Stop — 전역 노드 멈춤 | 따로 없다 — Stop·완료 전환은 나가기 처음의 전체 복사를 받는다(UE 나가기 안 `StopGlobalsForFrameOnActiveInstances`와 Start 실패의 `StopTemporaryEvaluatorsAndGlobalTasks` 모두 전체 복사가 없다. 전체 복사가 있는 `StopEvaluatorsAndGlobalTasks`는 `ensure` 실패 길뿐이다) | 전역 task `ExitState`·evaluator `TreeStop` 뒤(Start 실패·Sustained 멈춤 포함) |
 | condition 평가 | condition `TestCondition` 앞(평가 범위 instance를 만든 뒤) | — |
+| 상태 매개변수(SR2c2) | 선택이 그 상태의 enter condition을 평가하기 앞, `copyParameterBindingsOnTick`이면 Tick마다 그 상태 task 앞(8.6절) | — |
 | condition 상태 변화 event(4.9절 3·4.12절 3 — `EnterState`·`ExitState`·`StateCompleted`) | 각 호출 앞(평가 범위 instance를 만든 뒤 — UE `RunAllConditionsInternal`) | — |
 
 - 전체 복사는 꺼진 task도 복사한다(UE `:3317-3327` — 켜기 검사 없음). 들어가기·Tick·나가기·TriggerTransitions는 꺼진 task를 부르지 않으므로 복사도 없다.
@@ -211,16 +216,16 @@ UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값
 
 - 소스 handle 종류마다: `ContextData`는 문맥 view(struct 주소 또는 객체 handle), `GlobalInstanceData`·`ActiveInstanceData`는 instance 자리 주소다.
 - **소스 자리 유효 판정**(UE `IsHandleSourceValid`·`IsActiveInstanceHandleSourceValid`): 전역 자리는 frame이 있고 그 자리가 있을 때(UE `GlobalInstanceIndexBase`·`IsValidIndex` — 시작 여부는 보지 않는다. 전역 노드의 소스는 앞 전역 노드뿐이라 늘 먼저 불렸다), 활성 자리는 그 handle의 상태가 지금 활성 상태에 있고 자리가 만들어졌을 때, 문맥 view는 비어 있지 않을 때 유효하다.
-- **소스 자리가 무효**(enter condition이 지금 선택 중인 조상 상태의 task에 묶인 경우, 선택 문맥 data가 비었을 때): 그 복사만 하지 않고 나머지는 계속하며 `CopyBatch`가 거짓이다(UE 활성 경로 `CopyBatchOnActiveInstances` — `CopyProperty`가 무효 view에 거짓만 돌려준다. 빈 선택 문맥 data 하나가 같은 노드의 다른 입력을 막지 않는다. UE는 task 소스에 임시 instance를 만들지 않는다. 임시 instance는 전역 노드·상태 매개변수뿐이다 — SRD51).
-- 실행 중 주소를 못 얻음(`ArrayIndexOutOfRange`·`InstancedTypeMismatch`): Debug(UE Verbose — SRD28) `State Tree ({Asset}) copy {Index} skipped: {Reason}` 뒤 그 복사를 건너뛰고 `CopyBatch`가 거짓이다(UE `PerformCopy` Verbose 뒤 false).
-- **`CopyBatch`가 거짓일 때**: condition 평가면 그 condition 목록이 거짓이고 Warning `State Tree ({Asset}): Evaluation forced to false: source data cannot be accessed (e.g. enter conditions trying to access inactive parent state)`(UE 문구 — `:5100-5118`)이며 남은 condition은 평가하지 않는다(UE `break`). 상태 변화 event는 복사 결과를 보지 않고 condition을 부른다(UE `RunAllConditionsInternal` — 반환값을 버린다). task·evaluator 대상은 결과를 보지 않는다(UE와 같다 — 실패한 복사의 대상 값은 그대로다).
-- 값 연산 copy·배열 길이 바꾸기 실패(할당 실패): Error `State Tree ({Asset}) copy {Index} failed: {Code}` 뒤 묶음을 거기서 멈추고 SRD26 규칙대로 `requestedStop` = 우선순위(·, Failed)이며 `CopyBatch`가 거짓이다. 대상 값은 copy 계약대로 그대로다(배열 승격은 길이를 바꾼 뒤 원소 copy가 실패하면 앞 원소만 바뀐 채다). condition 평가면 목록도 거짓이다. 완료 전환(Succeeded·Failed 대상)의 나가기 중 실패는 Error만 남고 트리 결과는 전환이 정한 완료 결과다(나가기가 이미 전역까지 멈춰 더 멈출 것이 없다 — UE도 끝난 트리의 `Stop`은 그 결과를 돌려준다).
+- **소스 자리가 무효**(enter condition이 지금 선택 중인 조상 상태의 task에 묶인 경우, 선택 문맥 data가 비었을 때): 그 복사만 하지 않고 나머지는 계속하며 `CopyBatch`가 `Skipped`다(UE 활성 경로 `CopyBatchOnActiveInstances` — `CopyProperty`가 무효 view에 거짓만 돌려준다. 빈 선택 문맥 data 하나가 같은 노드의 다른 입력을 막지 않는다. UE는 task 소스에 임시 instance를 만들지 않는다. 임시 instance는 전역 노드·상태 매개변수뿐이다 — SRD51).
+- 실행 중 주소를 못 얻음(`ArrayIndexOutOfRange`·`InstancedTypeMismatch`): Debug(UE Verbose — SRD28) `State Tree ({Asset}) copy {Index} skipped: {Reason}` 뒤 그 복사를 건너뛰고 `CopyBatch`가 `Skipped`다(UE `PerformCopy` Verbose 뒤 false).
+- **`CopyBatch`가 `Copied`가 아닐 때**: condition 평가면 그 condition 목록이 거짓이고 Warning `State Tree ({Asset}): Evaluation forced to false: source data cannot be accessed (e.g. enter conditions trying to access inactive parent state)`(UE 문구 — `:5100-5118`)이며 남은 condition은 평가하지 않는다(UE `break`). 상태 변화 event는 복사 결과를 보지 않고 condition을 부른다(UE `RunAllConditionsInternal` — 반환값을 버린다). task·evaluator 대상은 결과를 보지 않는다(UE와 같다 — 실패한 복사의 대상 값은 그대로다). 선택 때의 매개변수 복사는 `Failed`만 그 걷기를 실패시킨다(8.6절).
+- 값 연산 copy·배열 길이 바꾸기 실패(할당 실패): Error `State Tree ({Asset}) copy {Index} failed: {Code}` 뒤 묶음을 거기서 멈추고 SRD26 규칙대로 `requestedStop` = 우선순위(·, Failed)이며 `CopyBatch`가 `Failed`다. 대상 값은 copy 계약대로 그대로다(배열 승격은 길이를 바꾼 뒤 원소 copy가 실패하면 앞 원소만 바뀐 채다). condition 평가면 목록도 거짓이다. 완료 전환(Succeeded·Failed 대상)의 나가기 중 실패는 Error만 남고 트리 결과는 전환이 정한 완료 결과다(나가기가 이미 전역까지 멈춰 더 멈출 것이 없다 — UE도 끝난 트리의 `Stop`은 그 결과를 돌려준다).
 - **출력 → 문맥 struct의 allocator**: 값 연산 copy는 instance data의 allocator로 대상 값을 만든다. 그래서 할당하는 값(Array·String·InstancedStruct 등)을 문맥 struct 멤버로 내보내면 그 멤버가 그 뒤 instance data의 allocator를 쓴다. 그런 문맥 값은 그 allocator보다 먼저 소멸해야 한다(`SetContextDataByName` 주석의 계약. UE는 전역 allocator라 대응이 없다).
 - 형식 검사: 문맥 소스는 view 형식이 컴파일 때 형식의 파생이면 된다(SRD43 — UE `== || IsChildOf`, 수집 검사가 이미 확인했다). 파생 struct view는 `RuntimeStructOps::reflectedBase`로 컴파일 형식 하위 객체 주소를 얻는다(SR2b1 — offset이 0이 아닐 수 있다. 함수가 없거나 사슬에 없으면 소스 자리가 무효다). 노드 instance 소스는 template이 만든 자리라 형식이 다르면 Fatal `StateTree binding source type changed`(내부 오류)다.
 
 **SR2b3 구현 결정**(개정 21·22):
 - 실행 몫은 `StateTreeExecutionCore`의 새 파일 `StateTreeExecutionBindings.cpp`(묶음 복사·나가기 전체 복사·소스·대상 자리)와 값 변환 `StateTreeCopyValues`(복사 종류별 한 끝 값 복사 — 승격·bit·배열 승격)다.
-- UE 두 길(`CopyBatchOnActiveInstances`·`CopyBatchWithValidation`)을 하나로 합쳐 늘 소스 자리를 검사하고, 무효면 그 복사만 뺀다(활성 경로와 같다). UE `WithValidation` 길은 첫 무효 소스에서 묶음을 멈추는데(`:3388-3396`), 그 차이가 드러나는 곳은 Start의 전역 노드 시작과 선택 앞 evaluator tick뿐이다(condition은 어느 쪽이든 목록이 거짓이다). Rocks는 거기서도 계속한다 — 멈추면 정렬 순서에 따라 어느 입력이 빠질지 달라지고, 같은 묶음이 시작 때와 그 뒤 Tick에서 다르게 동작한다.
+- UE 두 길(`CopyBatchOnActiveInstances`·`CopyBatchWithValidation`)을 하나로 합쳐 늘 소스 자리를 검사하고, 무효면 그 복사만 뺀다(활성 경로와 같다). UE `WithValidation` 길은 첫 무효 소스에서 묶음을 멈추는데(`:3388-3396`), 그 차이가 드러나는 곳은 Start의 전역 노드 시작, 선택 앞 evaluator tick, 선택 때의 상태 매개변수 복사(SR2c2)뿐이다(condition은 어느 쪽이든 목록이 거짓이다). Rocks는 거기서도 계속한다 — 멈추면 정렬 순서에 따라 어느 입력이 빠질지 달라지고, 같은 묶음이 시작 때와 그 뒤 Tick에서 다르게 동작한다.
 - 객체 소스 → weak: 대상 `WeakObjectRef<T>`에 handle을 쓴다(모든 T의 배치가 `ObjectHandle` 하나 — `static_assert`).
 - 배열 승격의 소스 길이는 원소 주소 함수가 null을 줄 때까지 센다(정적 배열·`Array` 모두 범위 밖은 null).
 - Float64 → Float32는 IEEE 변환이다(범위 밖은 ±무한, NaN은 NaN). 정수 → 실수는 가까운 값이다.

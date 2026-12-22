@@ -159,11 +159,18 @@ public:
     void FailFrom(uint64 oneBasedAttempt) noexcept {
         attempts = 0;
         failFrom_ = oneBasedAttempt;
+        failOnce_ = false;
+    }
+
+    // oneBasedAttempt번째 할당 하나만 실패한다(뒤따르는 동작이 그대로 도는지 볼 때).
+    void FailOnce(uint64 oneBasedAttempt) noexcept {
+        FailFrom(oneBasedAttempt);
+        failOnce_ = true;
     }
 
     Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
         ++attempts;
-        if (failFrom_ != 0 && attempts >= failFrom_) {
+        if (failFrom_ != 0 && (failOnce_ ? attempts == failFrom_ : attempts >= failFrom_)) {
             return Result<void*>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -189,6 +196,7 @@ public:
 private:
     Allocator& inner_;
     uint64 failFrom_ = 0;
+    bool failOnce_ = false;
 };
 
 // --- 에셋 만들기 ---

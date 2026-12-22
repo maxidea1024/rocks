@@ -5,6 +5,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Meta/TypeSchema.h>
+#include <Object/PropertyBag.h>
 #include <StateTree/Execution/StateTreeExecutionState.h>
 #include <StateTree/StateTreeInstanceValue.h>
 #include <StateTree/StateTreeTemplate.h>
@@ -46,6 +47,13 @@ public:
         return state_;
     }
 
+    // 이 실행의 전역 매개변수다(Start가 채우고 Stop이 비운다 — Docs/Design/StateTree 8.5절).
+    // 스스로 끝난 tree와 frame을 만들기 전에 실패한 Start의 값은 다음 Start·Stop까지 남는다.
+    // 바꾸기는 StateTreeExecutionContext::SetGlobalParameters다.
+    const PropertyBag& GlobalParameters() const noexcept {
+        return globalParameters_;
+    }
+
     // 전역 자리 수다(frame이 없으면 0).
     usize GlobalSlotCount() const noexcept {
         return globals_.Size();
@@ -64,6 +72,7 @@ public:
     TypeId TypeOf(StateTreeDataHandle handle) const noexcept;
 
 private:
+    friend class StateTreeExecutionContext;
     friend class StateTreeExecutionCore;
 
     const StateTreeInstanceValue* Slot(StateTreeDataHandle handle) const noexcept;
@@ -75,12 +84,13 @@ private:
     // 활성·전역 자리와 평가 범위 버퍼를 소멸하고 frame을 없앤다(실행 상태의 다른 칸은 둔다).
     void DestroyFrame() noexcept;
 
-    // frame을 없애고 실행 상태를 초기값으로 되돌린다(template은 둔다).
+    // frame과 전역 매개변수를 없애고 실행 상태를 초기값으로 되돌린다(template은 둔다).
     void ResetExecution() noexcept;
 
     Allocator& allocator_;
     SharedPtr<const StateTreeTemplate> template_;
     StateTreeExecutionState state_;
+    PropertyBag globalParameters_;
     Array<StateTreeInstanceValue> globals_;
     // 활성 자리다(번호 = 활성 자리 번호 — 활성 경로 자리는 0부터 연속, 3.8절).
     Array<StateTreeInstanceValue> slots_;

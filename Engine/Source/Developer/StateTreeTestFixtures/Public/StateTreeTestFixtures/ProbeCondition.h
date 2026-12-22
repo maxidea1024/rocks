@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Meta/Annotations.h>
+#include <Object/PropertyBag.h>
 #include <StateTree/StateTreeCondition.h>
 #include <StateTreeTestFixtures/ProbeAllocatingInstanceData.h>
 #include <StateTreeTestFixtures/TestCallLog.h>
@@ -45,6 +46,8 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Test") bool requestFresh = false;
     // 요청 대상 칸이다(시험이 빌드 뒤 handle을 넣는다 — 비면 무효 handle).
     ROCKS_NATIVE() const StateTreeStateHandle* requestTarget = nullptr;
+    // 있으면 TestCondition에서 이 묶음으로 SetGlobalParameters를 부른다(선택 도중 바꾸기 — 8.8절).
+    ROCKS_NATIVE() const PropertyBag* newGlobalParameters = nullptr;
 };
 
 } // namespace rocks::state_tree_fixture

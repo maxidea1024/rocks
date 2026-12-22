@@ -185,6 +185,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 25(2026-12-22): SR2c2 구현(8.3–8.6절) — 전역·상태 매개변수의 에셋 칸과 binding, Start 인자와 `SetGlobalParameters`, 선택 때 임시 자리, Tick 복사, `CopyBatch`의 결과 셋. 8.6절 2의 까닭과 8.8절 시험 줄을 정정(같은 id로 다시 고르는 경우는 에셋으로 만들 수 없다). 3·4·5·7장에 반영.
 - 개정 24(2026-12-22): SR2c1 구현(8.2절) — 칸 접근 표, 형식 지움 컨테이너 복사 함수, 복사 종류 `BagContainer`. 리뷰 반영: 복사 연산이 없는 struct는 묶음에 담지 않음(2.3절), 형식 지움 Map·Set ↔ C++는 `TypeMismatch`, `PromoteArray` 실패의 예외. 2·7장에 참조를 더함.
 - 개정 23(2026-12-22): SR2c 설계(8장) — SR2c를 SR2c1–SR2c3으로 나눔, 외부 전역 매개변수 제외(SRD56), 묶음 멤버의 값 자리와 칸 접근 표(SRD57), 선택 때 임시 매개변수 자리(SRD58), property ref의 `TryRead`·`TryWrite`(SRD59).
 - 개정 22(2026-12-22): SR2b3 리뷰 반영(7.8–7.10절) — 소스 자리가 무효면 그 복사만 빼고 묶음을 계속한다(UE 활성 경로와 같다 — 앞 판의 "결과가 같다"는 틀렸다: 빈 선택 문맥 data가 같은 노드의 다른 입력을 막았다), 문맥 struct 출력의 allocator 계약, 완료 전환 나가기 중 할당 실패의 결과, 시험 NodeTargets·FailedOutput·Sustained·OptionalContextTask 추가.

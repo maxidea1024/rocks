@@ -80,6 +80,12 @@ public:
     // 돌려준다. 멈춘 뒤 실행 상태는 시작 전으로 돌아간다(RunStatus Unset).
     StateTreeRunStatus Stop(StateTreeRunStatus completion = StateTreeRunStatus::Stopped) noexcept;
 
+    // 실행 중 전역 매개변수를 parameters의 사본으로 통째로 바꾼다(UE SetGlobalParameters —
+    // Docs/Design/StateTree 8.5절). 새 값은 다음 binding 복사부터 보인다. 노드 콜백 안에서도 부를
+    // 수 있다. 읽기는 InstanceData().GlobalParameters()다. 오류(값은 그대로): 시작 전·멈춘 뒤
+    // NotReady, 배치가 template의 DefaultParameters와 다름 TypeMismatch, 사본 할당 실패는 그 오류.
+    Result<void> SetGlobalParameters(const PropertyBag& parameters) noexcept;
+
     // task tick과 전환을 한 번 처리한다(4.7절). deltaTime은 초(음수는 0). Running이 아니면 그
     // 실행 상태를 그대로 돌려준다.
     StateTreeRunStatus Tick(float deltaTime) noexcept;

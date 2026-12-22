@@ -5,6 +5,10 @@
 #include <StateTreeTestFixtures/TestCallLog.h>
 #include <StateTreeTestFixtures/TestTaskInstanceData.h>
 
+namespace rocks {
+class PropertyBag;
+} // namespace rocks
+
 namespace rocks::state_tree_fixture {
 
 // 실행 시험 evaluator다(Docs/Design/StateTree 4.14절). TreeStart·TreeStop·Tick을 기록하고 instance
@@ -25,6 +29,8 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Test") TestTaskInstanceData instance;
     ROCKS_NATIVE() TestCallLog* log = nullptr;
     ROCKS_NATIVE() int32* liveCounter = nullptr;
+    // 있으면 TreeStart에서 이 묶음으로 SetGlobalParameters를 부른다(8.8절).
+    ROCKS_NATIVE() const PropertyBag* newGlobalParameters = nullptr;
 };
 
 } // namespace rocks::state_tree_fixture

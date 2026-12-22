@@ -6,6 +6,7 @@
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
 #include <Object/ObjectRefArray.h>
+#include <Object/PropertyBag.h>
 #include <StateTree/StateTreeCondition.h>
 #include <StateTree/StateTreeTask.h>
 #include <StateTree/StateTreeTransition.h>
@@ -52,6 +53,15 @@ public:
     // bCheckPrerequisitesWhenActivatingChildDirectly).
     ROCKS_PROPERTY(Edit, Category = "State")
     bool checkPrerequisitesWhenActivatingChildDirectly = true;
+    // 상태 매개변수의 binding id다(UE Parameters.ID). 매개변수가 있으면 비지 않고 겹치지 않아야
+    // 한다.
+    ROCKS_PROPERTY(Edit, Category = "State") Guid parametersId;
+    // 상태 매개변수의 서술과 기본값이다(UE Parameters.Parameters). 이 상태와 자손 상태의 노드가
+    // binding 소스로 쓴다.
+    ROCKS_PROPERTY(Edit, Category = "State") PropertyBag parameters;
+    // Tick마다 그 상태 task 앞에서 매개변수 binding을 다시 복사한다(UE
+    // bCopyParameterBindingsOnTick).
+    ROCKS_PROPERTY(Edit, Category = "State") bool copyParameterBindingsOnTick = false;
     // 들어갈 때 검사하는 condition이다(UE EnterConditions — 목록 순 식).
     ROCKS_PROPERTY(Edit, Category = "State") ObjectRefArray<StateTreeCondition> enterConditions;
     // 상태 task다(UE Tasks).

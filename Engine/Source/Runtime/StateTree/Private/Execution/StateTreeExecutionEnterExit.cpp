@@ -85,7 +85,7 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
                 platform::Fatal("StateTree active path is full");
             }
 
-            if (auto made = PushStateSlots(selected.state); !made) {
+            if (auto made = PushStateSlots(selected); !made) {
                 // SRD26: 만들다 만 자리는 소멸됐다. 그 상태는 활성에 넣지 않는다.
                 Log::Error(
                     LogStateTree,
@@ -162,6 +162,8 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
         }
     }
 
+    // 옮겨 가지 않은 임시 자리는 쓸 데가 없다(8.6절).
+    selectedParameters_.Empty();
     state_.hasPendingCompletedState = result != StateTreeRunStatus::Running;
     return result;
 }
@@ -402,8 +404,8 @@ void StateTreeExecutionCore::StopGlobals(StateTreeTransitionResult transition) n
     frame.haveEntered = false;
 }
 
-Result<void> StateTreeExecutionCore::PushStateSlots(StateTreeStateHandle handle) noexcept {
-    const StateTreeCompactState& state = StateOf(handle);
+Result<void> StateTreeExecutionCore::PushStateSlots(const StateTreeActiveState& entering) noexcept {
+    const StateTreeCompactState& state = StateOf(entering.state);
     Array<StateTreeInstanceValue>& slots = data_.slots_;
     const usize first = slots.Size();
     // 활성 경로 자리는 0부터 연속이다(3.8절 — 상태 첫 자리 = 매개변수 자리).
@@ -426,7 +428,17 @@ Result<void> StateTreeExecutionCore::PushStateSlots(StateTreeStateHandle handle)
         return rollback(Move(resized));
     }
 
-    if (state.parameterTemplateIndex.IsValid()) {
+    StateTreeInstanceValue* selectedValue = nullptr;
+    for (StateTreeSelectedParameters& selected : selectedParameters_) {
+        if (selected.stateId == entering.id) {
+            selectedValue = &selected.value;
+            break;
+        }
+    }
+
+    if (selectedValue != nullptr) {
+        slots[first] = Move(*selectedValue);
+    } else if (state.parameterTemplateIndex.IsValid()) {
         auto parameters = templates[state.parameterTemplateIndex.value].TryClone(data_.allocator_);
         if (!parameters) {
             return rollback(Result<void>::Failure(parameters.Error()));

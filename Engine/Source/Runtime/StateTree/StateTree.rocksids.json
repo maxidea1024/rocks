@@ -31,6 +31,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTree::parameters",
+      "id": "84049ededbff41bea334cd74dd452329",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTree::parametersId",
+      "id": "5845186103b14d6b82d151dc2219817d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTree::schema",
       "id": "ce8583e6d70a4513b043d7d9394cb06f",
       "aliases": [],
@@ -150,6 +164,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeState::copyParameterBindingsOnTick",
+      "id": "dc20d7c794de4c83886a03466a41eeb6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeState::enabled",
       "id": "d32738e09afd40edabcef9a6a83a651e",
       "aliases": [],
@@ -173,6 +194,20 @@
       "kind": "field",
       "name": "rocks::StateTreeState::name",
       "id": "c73946b9118846718b542d06f1ae5e1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeState::parameters",
+      "id": "b908d9a660764938935288422f4edebf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeState::parametersId",
+      "id": "6b1f4a22d04348a6a0705a80ea7d8495",
       "aliases": [],
       "retired": false
     },

@@ -5,6 +5,10 @@
 #include <StateTreeTestFixtures/ProbeStopPoint.h>
 #include <StateTreeTestFixtures/TestCallLog.h>
 
+namespace rocks {
+class PropertyBag;
+} // namespace rocks
+
 namespace rocks::state_tree_fixture {
 
 class ProbeTask;
@@ -52,6 +56,7 @@ private:
     bool freshContext_;
     const StateTreeStateHandle* requestTarget_;
     const StateTreeRuntimeTask* const* finishOther_;
+    const PropertyBag* newGlobalParameters_;
 };
 
 } // namespace rocks::state_tree_fixture

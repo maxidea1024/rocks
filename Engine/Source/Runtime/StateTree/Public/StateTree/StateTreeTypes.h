@@ -248,6 +248,8 @@ enum class StateTreeDataSourceType : uint8 {
     ActiveInstanceData,
     // 상태 매개변수 자리다(StateTreeCompactParameters).
     StateParameterData,
+    // 전역 매개변수 묶음이다(번호 없음 — instance data의 GlobalParameters).
+    GlobalParameterData,
     // condition이 평가하는 동안만 사는 자리다.
     EvaluationScopeInstanceData,
     // 스키마가 정한 문맥 data다(6.3절 — 실행 문맥이 받은 view).

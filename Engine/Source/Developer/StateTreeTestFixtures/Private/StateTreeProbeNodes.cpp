@@ -1,3 +1,4 @@
+#include <Platform/Fatal.h>
 #include <StateTree/Execution/StateTreeExecutionContext.h>
 #include <StateTree/StateTreeBuildContext.h>
 #include <StateTreeTestFixtures/ProbeCondition.h>
@@ -21,6 +22,13 @@ void ProbeRecord(TestCallLog* log, const StateTreeRuntimeNode& node, TestCall ca
                  StateTreeStateHandle target = StateTreeStateHandle{}) noexcept {
     if (log != nullptr) {
         log->Add(node.NodeName(), call, changeType, state, status, value, target);
+    }
+}
+
+// 실행 중 전역 매개변수를 바꾼다(실패는 시험 구성 오류다).
+void ProbeSetGlobals(StateTreeExecutionContext& context, const PropertyBag* parameters) noexcept {
+    if (parameters != nullptr && !context.SetGlobalParameters(*parameters)) {
+        platform::Fatal("Probe node could not set the global parameters");
     }
 }
 
@@ -53,7 +61,7 @@ StateTreeInstanceDefaults ProbeCondition::InstanceDefaults() const noexcept {
 
 Result<UniquePtr<StateTreeRuntimeNode>>
 ProbeEvaluator::CreateRuntimeNode(StateTreeBuildContext& context) const noexcept {
-    return context.MakeNode<ProbeEvaluatorRuntime>(log, liveCounter);
+    return context.MakeNode<ProbeEvaluatorRuntime>(*this);
 }
 
 StateTreeInstanceDefaults ProbeEvaluator::InstanceDefaults() const noexcept {
@@ -69,7 +77,8 @@ ProbeTaskRuntime::ProbeTaskRuntime(const ProbeTask& source) noexcept
       finishSecondType_(source.finishSecondType), requestIn_(source.requestIn),
       requestPriority_(source.requestPriority), requestFallback_(source.requestFallback),
       requestCount_(source.requestCount), freshContext_(source.freshContext),
-      requestTarget_(source.requestTarget), finishOther_(source.finishOther) {
+      requestTarget_(source.requestTarget), finishOther_(source.finishOther),
+      newGlobalParameters_(source.newGlobalParameters) {
     shouldCallTick_ = source.shouldCallTick;
     shouldStateChangeOnReselect_ = source.shouldStateChangeOnReselect;
     shouldAffectTransitions_ = source.shouldAffectTransitions;
@@ -144,6 +153,7 @@ ProbeTaskRuntime::EnterState(StateTreeExecutionContext& context,
     ProbeRecord(log_, *this, TestCall::EnterState, transition.changeType, transition.currentState,
                 transition.currentRunStatus, instance->value, transition.targetState);
     instance->result = instance->value + TestOutputOffset;
+    ProbeSetGlobals(context, newGlobalParameters_);
     ActAt(context, ProbeStopPoint::EnterState);
     return enterResult_;
 }
@@ -191,7 +201,7 @@ ProbeConditionRuntime::ProbeConditionRuntime(const ProbeCondition& source) noexc
     : log_(source.log), live_(source.liveCounter), resultSource_(source.resultSource),
       result_(source.result), allocating_(source.allocatingInstance),
       requestInTest_(source.requestInTest), requestFresh_(source.requestFresh),
-      requestTarget_(source.requestTarget) {
+      requestTarget_(source.requestTarget), newGlobalParameters_(source.newGlobalParameters) {
     shouldCallStateChangeEvents_ = source.stateChangeEvents;
     shouldStateChangeOnReselect_ = source.shouldStateChangeOnReselect;
     ProbeCountLive(live_, 1);
@@ -215,6 +225,7 @@ bool ProbeConditionRuntime::TestCondition(StateTreeExecutionContext& context) co
     ProbeRecord(log_, *this, TestCall::TestCondition, StateTreeStateChangeType::None,
                 StateTreeStateHandle{}, StateTreeRunStatus::Unset, *value);
     *value += 1000;
+    ProbeSetGlobals(context, newGlobalParameters_);
     if (requestInTest_) {
         const StateTreeStateHandle target =
             requestTarget_ != nullptr ? *requestTarget_ : StateTreeStateHandle{};
@@ -252,8 +263,9 @@ void ProbeConditionRuntime::StateCompleted(
                 completionStatus, value);
 }
 
-ProbeEvaluatorRuntime::ProbeEvaluatorRuntime(TestCallLog* log, int32* live) noexcept
-    : log_(log), live_(live) {
+ProbeEvaluatorRuntime::ProbeEvaluatorRuntime(const ProbeEvaluator& source) noexcept
+    : log_(source.log), live_(source.liveCounter),
+      newGlobalParameters_(source.newGlobalParameters) {
     ProbeCountLive(live_, 1);
 }
 
@@ -266,6 +278,7 @@ void ProbeEvaluatorRuntime::TreeStart(StateTreeExecutionContext& context) const 
     ProbeRecord(log_, *this, TestCall::TreeStart, StateTreeStateChangeType::None,
                 StateTreeStateHandle{}, StateTreeRunStatus::Unset, instance->value);
     instance->result = instance->value + TestOutputOffset;
+    ProbeSetGlobals(context, newGlobalParameters_);
 }
 
 void ProbeEvaluatorRuntime::TreeStop(StateTreeExecutionContext& context) const noexcept {
