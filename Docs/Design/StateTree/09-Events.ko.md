@@ -18,7 +18,7 @@ UE 5.8 원본을 대조했다. 이 장의 `:줄`은 아래 파일의 줄이다.
 |---|---|---|
 | SR3a | event: 값과 대기열, `SendEvent`, OnEvent 전환, 상태의 필요 event, 소비, event를 소스로 하는 binding, event가 있을 때만 도는 task Tick | 9.2–9.8 |
 | SR3b | 전환 지연과 실행 난수(`RandomSeed` — SRD35). 지연이 붙잡은 event | 9.11 |
-| SR3c | delegate(dispatcher·listener·OnDelegate 전환) | SR3c 착수 때 |
+| SR3c | delegate(dispatcher·listener·OnDelegate 전환·task 완료 알림) | 9.12 |
 | SR3d | 약한 실행 문맥(비동기 event·전환 요청·끝내기, property ref의 콜백 밖 사용), 일정 tick(`GetNextScheduledTick`·다음 Tick 예약) | SR3d 착수 때 |
 
 SR3a 범위 밖:
@@ -224,3 +224,106 @@ UE 5.8 원본: `StateTreeExecutionContext.cpp`의 `CleanState`(`:226`), `Start`(
 | SRD65 | 지연이 담을 수 있는 범위 밖이면 컴파일 Error다 | UE는 uint16 범위로 말없이 자른다. 편집기 상한이 25초라 드러나지 않지만, 도구나 import가 쓴 큰 값은 다른 시간으로 돌게 된다 |
 | SRD66 | 난수 seed는 부르는 쪽이 주고, 없으면 고정 상수다. SRD35가 적은 "소유자 id 섞기"는 소유자를 아는 SR6 컴포넌트가 한다 | 이 모듈은 World와 소유자를 모른다. instance data의 주소나 생성 순번을 섞으면 실행마다 결과가 달라진다 |
 | SRD67 | 만료된 칸은 따로 옮기지 않고 마커를 달아 판정 끝에 지운다 | UE는 만료 배열을 새로 만든다. 판정 중 칸이 지워질 일이 없으므로 마커로 충분하고 할당 실패 길이 하나 준다 |
+
+### 9.12 SR3c — delegate
+
+task가 "일이 일어났다"고 알리고(dispatcher), 다른 task의 콜백이나 상태의 전환이 듣는다(listener). event와 달리 누가 누구를 듣는지 에셋 binding이 정한다. 그래서 태그 판정도 대기열도 없다. 매 Tick 확인하는 대신 콜백을 기다리는 task에 쓴다.
+
+UE 5.8 원본: `ST/Public/StateTreeDelegate.h`, `StateTreeExecutionContext.cpp`의 `GetTriggerTransitionEvent`(`:170`), `CleanState`(`:226`), `MarkDelegateAsBroadcasted`(`:299`), 반복 조건(`:2028`), `BroadcastDelegate`·`BindDelegate`·`UnbindDelegate`(`:2043-2166`), 판정 중 목록(`:5760-5772`), `StateTreeExecutionTypes.cpp`의 `FStateTreeDelegateActiveListeners`(`:290-406`), `StateTreePropertyBindingCompiler.cpp`의 `CompileDelegateDispatchers`·`CompileTaskCompletionDelegateDispatchers`·`CompileDelegateListeners`(`:148-363`), `StateTreeCompiler.cpp`의 OnDelegate 전환(`:1614-1637`), 시험 `StateTreeDelegateTest.cpp`.
+
+**선언과 사용**
+
+```cpp
+// 알리는 task의 instance
+ROCKS_PROPERTY(Edit) StateTreeDelegateDispatcher onArrived;
+// 듣는 task의 instance
+ROCKS_PROPERTY(Edit) StateTreeDelegateListener arrived;
+
+// 알리는 task의 Tick 안
+context.BroadcastDelegate(instance->onArrived);
+
+// 듣는 task의 EnterState 안. 상태를 나가면 저절로 풀린다.
+auto bound = context.BindDelegate(
+    instance->arrived,
+    Delegate<void(StateTreeExecutionContext&)>::CreateLambda(
+        [this](StateTreeExecutionContext& context) noexcept {
+            context.FinishTask(*this, StateTreeFinishTaskType::Succeeded);
+        }));
+```
+
+- `StateTreeDelegateDispatcher`(UE `FStateTreeDelegateDispatcher`)와 `StateTreeDelegateListener`(UE `FStateTreeDelegateListener`)는 저장하는 멤버가 없는 `final` 리플렉션 struct다. 형식 id가 정확히 같은 멤버만 알아본다. dispatcher는 template 안의 번호를, listener는 듣는 dispatcher 번호와 자기 번호를 가진다. 모두 `ROCKS_NATIVE`이고 컴파일이 instance 기본값에 쓴다(8.7절 property ref와 같은 방식).
+- 번호는 그 template 안에서만 뜻이 있다(SRD68). 묶이지 않은 dispatcher를 알리는 것과 묶이지 않은 listener를 묶는 것은 아무 일도 하지 않는다(UE와 같다).
+
+**에셋**
+
+| 칸 | 뜻 |
+|---|---|
+| `StateTreeTransition::delegateListener`(`StateTreeDelegateListener`) | OnDelegate 전환이 듣는 자리. 대상 경로가 {전환 id, `delegateListener`}인 binding으로 묶는다. 값은 쓰지 않는다 |
+| `StateTreePropertyBinding::completion`(`StateTreeTaskCompletionCondition` — None·Succeeds·Fails·Completes, 기본 None) | None이 아니면 소스는 멤버가 아니라 "소스 task가 끝남"이다. 소스 경로에 세그먼트가 없다(UE `AddTaskCompletionBinding`) |
+
+**컴파일**
+
+처음에 모든 노드 기본값의 dispatcher·listener 번호를 비운다. 안쪽 struct와 배열 원소의 것도 비운다. 에셋 기본값에 실행 중 값을 대입했으면 옛 번호가 들어 있고, 그 번호가 다른 자리의 새 번호와 겹치면 남의 콜백을 부르기 때문이다. `InstancedStruct`·Map·Set·Optional에 든 것은 비우지 않는다. 그 뒤 대상이 listener인 binding은 복사가 아니라 연결로 처리한다.
+
+| 규칙 | 진단(Error) |
+|---|---|
+| listener의 소스는 dispatcher 멤버이거나 `completion` binding이다 | `State Tree ({Asset}) {Owner}: delegate listener {Target} cannot listen to {Source}, it is not a delegate dispatcher` |
+| dispatcher는 evaluator·전역 task·상태 task의 instance에 있다. 매개변수·문맥 data·event의 것은 받지 않는다(UE CVar `EnableParameterDelegateDispatcherBinding`은 기본 거짓이다) | 같은 문구 |
+| listener는 evaluator·전역 task·상태 task의 instance나 전환에 있다. condition의 instance는 평가가 끝나면 사라지고, 매개변수에는 콜백을 묶을 노드가 없다 | `... delegate listener {Target} must be on a task or an evaluator` |
+| `completion`이 있는 binding은 소스가 task이고 소스 경로가 비고 대상이 listener다 | `... task completion binding needs a task with an empty source path and a delegate listener` |
+| 노드의 listener는 앞서 갱신되는 노드만 듣는다(7.5절 접근 규칙 그대로) | 7.5절 "not updated before" |
+| dispatcher·listener와 그것을 담은 struct(배열 원소 포함)는 다른 값으로 복사하거나 다른 값에서 복사할 수 없고 property ref로 가리킬 수도 없다. UE는 경로 끝의 멤버만 본다. `InstancedStruct`에 담긴 것은 보지 않는다 | `... delegate {Path} can only be bound between a dispatcher and a listener` |
+| listener에 BindOutput·BindContext를 둘 수 없다. BindInput은 된다(묶지 않으면 7.6절의 필수 Error) | `... delegate listener {Path} can only have the input binding usage` |
+| OnDelegate 전환에 listener binding이 있다(꺼진 전환도 본다 — UE와 같다) | `State Tree ({Asset}) {Where}: On Delegate transition requires to be bound to some delegate dispatcher` |
+| OnDelegate를 다른 trigger와 섞지 않는다(9.3절 OnEvent와 같은 이유) | `Unsupported` `trigger OnDelegate combined with another trigger` |
+| 전환에서는 `delegateListener`만 이을 수 있다 | `State Tree ({Asset}) {Where}: only the delegate listener of a transition can be bound` |
+| 이을 자리가 기본값에 있다(배열 원소) | `... delegate {Path} is not in the default value` |
+| dispatcher·listener가 각각 65,535개 이하다 | `State Tree ({Asset}) has too many bound delegates` |
+
+- 전환의 listener는 접근 규칙을 보지 않는다. 부모 상태의 전환이 자식 상태의 task를 들을 수 있다(UE 시험 `BroadcastingInTransitionsTick`). 소스가 지금 활성인지는 실행 중에 저절로 정해진다.
+- 같은 자리의 dispatcher는 번호 하나를 나눈다. (task, completion 종류)도 번호 하나다. 번호는 대상 노드 순, 그 뒤 전환 순으로 매겨 같은 에셋이면 늘 같다.
+- trigger가 OnDelegate가 아닌 전환의 listener binding은 쓰지 않는다(소스가 있는지도 보지 않는다 — 9.3절 `requiredEvent`와 같다).
+- template에 더하는 것: 압축 전환의 `requiredDelegate`, 상태 마커 `hasDelegateTriggerTransitions`(켜진 전환만), `CompletionDispatchers()` 표({노드, 종류, dispatcher 번호}), 실행 task의 마커 `hasCompletionDispatcher`, 켜진 OnDelegate 전환 수(알림 목록의 상한).
+
+**듣기**
+
+| 함수 | 뜻 |
+|---|---|
+| `BindDelegate(listener, Delegate<void(StateTreeExecutionContext&)>) → Result<void>` | 지금 콜백 중인 노드로 콜백을 묶는다. 같은 listener가 이미 있으면 바꾼다. 콜백 밖이면 `NotReady`, 할당 실패면 `OutOfMemory`이고 앞의 콜백은 그대로다 |
+| `UnbindDelegate(listener)` | 푼다(없으면 아무 일도 없다) |
+
+- 묶은 콜백은 노드가 속한 상태의 id와 노드 번호를 기억한다. 그 상태가 활성에서 빠질 때 지운다(지연 칸과 같은 때 — 9.11절). 전역 노드의 것은 frame이 없어질 때 지운다. 같은 상태로 다시 들어가는 Sustained 전환은 상태 id가 그대로라 묶은 것도 남는다.
+- 콜백은 문맥을 받는다(SRD69). 부르는 동안 "지금 노드"는 묶은 노드이고 "지금 상태"는 그 상태다. 그래서 콜백 안에서 `InstanceDataAs`, `FinishTask`, `RequestTransition`, property ref를 그 노드의 것으로 쓸 수 있다. 부른 뒤에는 앞의 마커로 되돌린다. 갱신 밖에서 알리면(9.13절) 문맥 data와 외부 data가 없으므로 `IsExternalDataReady()`를 먼저 묻는다.
+- 목록의 항목은 하나씩 따로 할당한다. 콜백 안에서 새로 묶어 배열이 늘어도 실행 중인 콜백의 주소가 바뀌지 않는다. 알리는 동안 푼 항목은 마커만 달고, 가장 바깥 알리기가 끝난 뒤 지운다.
+
+**알리기**: `BroadcastDelegate(dispatcher)`는 노드 콜백 안에서 부른다. 밖이면 Error `State Tree ({Asset}) BroadcastDelegate was called outside a node callback` 뒤 무시한다.
+1. 부르기 시작할 때 있던 항목을 묶은 순서로 본다. dispatcher가 같고, 노드가 들어가기를 받았고(번호 ≤ `activeNodeIndex`), 상태가 활성인 것만 부른다. 그래서 먼저 나간 task는 뒤에 나가는 task의 알림을 받지 않는다(UE 시험 `ListeningToDelegateOnExit`).
+2. 활성 상태 가운데 이 dispatcher를 듣는 켜진 전환이 있으면 dispatcher 번호를 "알려짐" 목록에 한 번 넣는다. 목록은 frame을 만들 때 최대 수만큼 잡아 두므로 넣기는 실패하지 않는다.
+
+**task 완료 알리기**: task의 완료 칸이 바뀌고 그 값이 Running이 아니면, 출력 복사 뒤에 표에서 그 노드의 dispatcher를 표 순서로 알린다. Succeeds는 Succeeded, Fails는 Failed와 Stopped, Completes는 셋 다에 맞는다. 때는 넷이다: 전역 task 시작, 상태 task `EnterState`, `Tick`, `FinishTask`. 전역 task가 시작에서 끝나면 활성 상태가 아직 없으므로 콜백만 듣고 전환은 듣지 못한다(UE와 같다). 먼저 `FinishTask`로 끝낸 task가 뒤이어 같은 결과를 돌려주면 칸이 바뀌지 않으므로 다시 알리지 않는다. 마지막 활성 상태를 통째로 끝내는 길(4.10절 "켜진 task 없음")은 task가 끝난 것이 아니라 알리지 않는다.
+
+**전환 판정**(9.6절에 더함)
+- 판정을 시작할 때 "알려짐" 목록을 판정용 목록으로 옮기고 빈 목록으로 시작한다. 판정이 끝나면 판정용 목록을 비운다. 판정 중 task `TriggerTransitions`가 알린 것은 다음 판정이 본다.
+- 상태 처리기는 판정용 목록이 비지 않았고 `hasDelegateTriggerTransitions`일 때도 넣는다.
+- OnDelegate 전환은 `requiredDelegate`가 판정용 목록에 있으면 event 없이 condition을 평가한다. 지연(9.11절)도 그대로 걸린다. TryFollowTransitions도 같은 목록으로 따라간다. Start의 첫 선택에서는 목록이 비어 있다.
+- 4.7절 3의 반복은 `lastTickStatus`가 Running이어도 "알려짐" 목록이 비지 않았으면 한 번 더 판정한다(UE `:2028`). 들어가기·나가기에서 알린 것이 같은 Tick에 처리된다. 최대 5번은 그대로다.
+- `EnterState`에서 알린 것은 Start 뒤에도 남아 첫 Tick의 판정이 본다. 새 Start와 Stop은 두 목록과 묶은 콜백을 모두 비운다.
+
+**시험**
+
+| 시험 | 내용 |
+|---|---|
+| `StateTreeCompile_Delegate*` | 위 표의 규칙마다 양성·음성, 번호 나누기와 결정성, 완료 표, 옛 번호 비우기, 꺼진 전환·다른 trigger, 배열 원소의 dispatcher |
+| `StateTreeDelegate_Listen*` | UE `ConcurrentListeners`·`MutuallyExclusiveListeners`·`Rebroadcasting`·`SelfRemoval`·`WithoutRemoval`·`GlobalDispatcherAndListener`·`ListeningToDelegateOnExit`·`ManyListeners` 옮김. 콜백 안에서 새로 묶기·다시 묶기, 묶이지 않은 양쪽, 콜백 밖 호출 |
+| `StateTreeDelegate_Callback*` | 콜백 안의 지금 노드·상태와 되돌리기, `FinishTask`·`RequestTransition`·`Stop` |
+| `StateTreeDelegate_Transition*` | UE `Transitions`·`BroadcastingInTransitionsTick`, 판정 중 알림은 다음 판정, 한 판정 뒤 사라짐, 지연, TryFollow, `EnterState`의 알림이 첫 Tick까지 남음, 부모 전환이 자식 task를 들음 |
+| `StateTreeDelegate_Completion*` | UE `TaskCompletionDispatcher` 시험 옮김(종류 셋), 네 때 모두, 한 번만 알림, 출력 복사 뒤, 켜진 task 없음은 알리지 않음 |
+| `StateTreeDelegate_AllocationFailure` | 묶기 실패의 오류와 앞 콜백 유지, frame 만들기 실패 |
+
+**결정**
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| SRD68 | dispatcher는 GUID가 아니라 template 안의 번호로 가린다 | UE는 컴파일마다 GUID를 만들고 앞 컴파일 결과를 에셋에 저장해 같은 값을 다시 준다. Rocks는 컴파일이 결정적이고 다시 컴파일한 template은 처음부터 다시 시작하므로 저장할 것이 없다. template 사이에서 나누지 않는 것은 UE도 같다 |
+| SRD69 | 콜백은 실행 문맥을 인자로 받는다 | UE 콜백은 인자가 없어 묶을 때 약한 문맥을 잡아 둔다. Rocks의 문맥은 호출마다 만드는 값이라 잡아 두면 안 된다. 알리는 쪽이 늘 문맥을 가지므로 넘기는 것이 안전하고 할당도 없다. 콜백 밖에서 쓸 약한 문맥은 SR3d다 |
+| SRD70 | 묶을 수 없는 자리(condition·매개변수)의 listener는 컴파일 Error다 | UE는 condition의 listener를 받지만, 평가마다 묶이고 instance는 바로 사라져 무엇을 부르는지 알 수 없다 |
