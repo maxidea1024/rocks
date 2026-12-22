@@ -4,6 +4,10 @@
 #include <Core/FileError.h>
 #include <Core/Math/MathUtility.h>
 #include <IgnisCore/Backend/BakeResultFile.h>
+#include <IgnisCore/Backend/BakeDepthMapUnitFile.h>
+#include <IgnisCore/Backend/BakeShadowDepthMap.h>
+#include <IgnisCore/Backend/BakeShadowUnitFile.h>
+#include <IgnisCore/Backend/BakeStaticShadow.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
 #include <IgnisCore/Estimate/BakeSampleCounts.h>
 #include <IgnisCore/Scene/BakeSceneFile.h>
@@ -54,6 +58,20 @@ ErrorCode BakeRunner::Split(usize count, const Body& body) noexcept {
         },
         options);
     return done ? ErrorCode::None : done.Error();
+}
+
+ErrorCode BakeRunner::RunPieces(usize count, Piece piece, const void* body) noexcept {
+    return Split(count, [&](usize index) noexcept {
+        const ErrorCode error = piece(body, index);
+        CountWork();
+        return error;
+    });
+}
+
+void BakeRunner::AddProgress(uint64 work) noexcept {
+    if (counter_.IsActive()) {
+        counter_.Add(work);
+    }
 }
 
 BakeWorkerExit BakeRunner::Run() noexcept {
@@ -170,6 +188,7 @@ ErrorCode BakeRunner::ReadScene() noexcept {
     }
 
     targetSamples_ = BakeTargetSamples(scene_.settings);
+    shadowSamples_ = BakeShadowSamples(scene_.settings);
     auto units = ListBakeWorkUnits(scene_, allocator_);
     if (!units) {
         return units.Error();
@@ -185,9 +204,21 @@ BakeUnitFileHeader BakeRunner::HeaderOf(const BakeWorkUnit& unit) const noexcept
     out.backend = backend_->Kind();
     out.backendVersion = backend_->Version();
     out.unit = unit;
-    out.hemispheres =
-        BakeHemispheresOf(scene_.instances[scene_.allocations[unit.allocation].instance]);
-    out.targetSamples = targetSamples_;
+    switch (unit.kind) {
+    case BakeWorkUnitKind::Lightmap:
+        out.hemispheres =
+            BakeHemispheresOf(scene_.instances[scene_.allocations[unit.allocation].instance]);
+        out.targetSamples = targetSamples_;
+        break;
+    case BakeWorkUnitKind::StaticShadow:
+        // 양면 할당도 그림자 값은 한 벌이다.
+        out.targetSamples = shadowSamples_;
+        break;
+    case BakeWorkUnitKind::ShadowDepthMap:
+        out.targetSamples = 1;
+        break;
+    }
+
     return out;
 }
 
@@ -216,13 +247,13 @@ ErrorCode BakeRunner::FindFinishedUnits() noexcept {
         return ErrorCode::OutOfMemory;
     }
 
-    const ErrorCode error = Split(units_.Size(), [&](usize unit) noexcept {
-        const ErrorCode loaded = store_.Load(HeaderOf(units_[unit]), stored_[unit], allocator_);
-        CountWork();
-        return loaded;
-    });
-    if (error != ErrorCode::None) {
-        return error;
+    constexpr BakeWorkUnitKind Kinds[] = {BakeWorkUnitKind::Lightmap,
+                                          BakeWorkUnitKind::StaticShadow,
+                                          BakeWorkUnitKind::ShadowDepthMap};
+    for (const BakeWorkUnitKind kind : Kinds) {
+        if (const ErrorCode error = LoadUnits(kind); error != ErrorCode::None) {
+            return error;
+        }
     }
 
     for (usize unit = 0; unit < stored_.Size(); ++unit) {
@@ -234,17 +265,64 @@ ErrorCode BakeRunner::FindFinishedUnits() noexcept {
     return RecordMismatches();
 }
 
+ErrorCode BakeRunner::LoadUnits(BakeWorkUnitKind kind) noexcept {
+    Array<uint32> units(allocator_);
+    for (const BakeWorkUnit& unit : units_) {
+        if (unit.kind == kind && !units.TryPushBack(uint32{unit.index})) {
+            return ErrorCode::OutOfMemory;
+        }
+    }
+
+    const uint32 lightCount = static_cast<uint32>(scene_.lights.Size());
+    const auto load = [&](usize index) noexcept {
+        const BakeWorkUnit& unit = units_[units[index]];
+        const ErrorCode error =
+            store_.Load(HeaderOf(unit), lightCount, stored_[unit.index], allocator_);
+        CountWork();
+        return error;
+    };
+    if (kind == BakeWorkUnitKind::Lightmap) {
+        return Split(units.Size(), load);
+    }
+
+    // 그림자 단위는 하나가 수백 MB일 수 있어 함께 읽으면 메모리 상한을 넘는다.
+    for (usize index = 0; index < units.Size(); ++index) {
+        if (desc_.cancel.IsCancellationRequested()) {
+            return ErrorCode::Cancelled;
+        }
+
+        if (const ErrorCode error = load(index); error != ErrorCode::None) {
+            return error;
+        }
+    }
+
+    return ErrorCode::None;
+}
+
+uint64 BakeRunner::WorkOf(const BakeWorkUnit& unit) const noexcept {
+    switch (unit.kind) {
+    case BakeWorkUnitKind::Lightmap:
+        return unit.rect.TexelCount() * targetSamples_;
+    case BakeWorkUnitKind::StaticShadow:
+        return MeasureBakeShadowWork(scene_, unit);
+    case BakeWorkUnitKind::ShadowDepthMap:
+        break;
+    }
+
+    return unit.rect.TexelCount();
+}
+
 ErrorCode BakeRunner::StartProgress() noexcept {
     if (desc_.task == nullptr || !desc_.task->IsValid()) {
         return ErrorCode::None;
     }
 
-    uint64 texels = 0;
-    for (const uint32 unit : pending_) {
-        texels += units_[unit].rect.TexelCount();
+    uint64 work = 0;
+    for (const uint32 index : pending_) {
+        work += WorkOf(units_[index]);
     }
 
-    auto counter = ProgressCounter::ForTask(*desc_.task, texels * targetSamples_);
+    auto counter = ProgressCounter::ForTask(*desc_.task, work);
     if (!counter) {
         return counter.Error();
     }
@@ -254,7 +332,6 @@ ErrorCode BakeRunner::StartProgress() noexcept {
 }
 
 ErrorCode BakeRunner::ComputePending() noexcept {
-    using namespace BakeRunner_cpp;
     if (pending_.IsEmpty()) {
         return ErrorCode::None;
     }
@@ -267,18 +344,43 @@ ErrorCode BakeRunner::ComputePending() noexcept {
         return error;
     }
 
+    // 번호가 종류 순서라 라이트맵 단위가 앞에 모여 있다.
+    usize lightmaps = 0;
+    while (lightmaps < pending_.Size() &&
+           units_[pending_[lightmaps]].kind == BakeWorkUnitKind::Lightmap) {
+        ++lightmaps;
+    }
+
+    if (const ErrorCode error = ComputeLightmaps(pending_.View().Slice(0, lightmaps));
+        error != ErrorCode::None) {
+        return error;
+    }
+
+    for (usize index = lightmaps; index < pending_.Size(); ++index) {
+        const uint32 unit = pending_[index];
+        const ErrorCode error = units_[unit].kind == BakeWorkUnitKind::StaticShadow
+                                    ? ComputeShadow(unit)
+                                    : ComputeDepthMap(unit);
+        if (error != ErrorCode::None) {
+            return error;
+        }
+    }
+
+    return ErrorCode::None;
+}
+
+ErrorCode BakeRunner::ComputeLightmaps(Span<const uint32> units) noexcept {
+    using namespace BakeRunner_cpp;
     const usize batchUnits =
         math::Max(MinBatchUnits, static_cast<usize>(threads_) * BatchUnitsPerThread);
-    for (usize first = 0; first < pending_.Size(); first += batchUnits) {
-        const usize count = math::Min(batchUnits, pending_.Size() - first);
-        if (const ErrorCode error =
-                ComputeBatch(Span<const uint32>(pending_.Data() + first, count));
+    for (usize first = 0; first < units.Size(); first += batchUnits) {
+        const usize count = math::Min(batchUnits, units.Size() - first);
+        if (const ErrorCode error = ComputeBatch(units.Slice(first, count));
             error != ErrorCode::None) {
             return error;
         }
 
-        writtenUnits_ += static_cast<uint32>(count);
-        if (const ErrorCode error = RunHooks(); error != ErrorCode::None) {
+        if (const ErrorCode error = FinishUnits(count); error != ErrorCode::None) {
             return error;
         }
     }
@@ -286,6 +388,56 @@ ErrorCode BakeRunner::ComputePending() noexcept {
     // 묶음을 모두 끝냈으므로 남길 것이 없다.
     tiles_.Clear();
     return ErrorCode::None;
+}
+
+ErrorCode BakeRunner::FinishUnits(usize count) noexcept {
+    writtenUnits_ += static_cast<uint32>(count);
+    return RunHooks();
+}
+
+ErrorCode BakeRunner::ComputeShadow(uint32 unit) noexcept {
+    const BakeWorkUnit& target = units_[unit];
+    auto tiles = BakeTileTriangles::TryMake(scene_, target.allocation, allocator_);
+    if (!tiles) {
+        return tiles.Error();
+    }
+
+    CountWork();
+    auto data =
+        BakeStaticShadow(scene_, target, tiles.Value(), *backend_, *this, desc_.cancel, allocator_);
+    if (!data) {
+        return data.Error();
+    }
+
+    Array<uint8> bytes(allocator_);
+    const auto hash = WriteBakeShadowUnitFile(HeaderOf(target), data.Value(), bytes);
+    return FinishWhole(unit, hash, bytes.View());
+}
+
+ErrorCode BakeRunner::ComputeDepthMap(uint32 unit) noexcept {
+    const BakeWorkUnit& target = units_[unit];
+    auto data = BakeShadowDepthMap(scene_, target, *backend_, *this, desc_.cancel, allocator_);
+    if (!data) {
+        return data.Error();
+    }
+
+    Array<uint8> bytes(allocator_);
+    const auto hash = WriteBakeDepthMapUnitFile(HeaderOf(target), data.Value(), bytes);
+    return FinishWhole(unit, hash, bytes.View());
+}
+
+ErrorCode BakeRunner::FinishWhole(uint32 unit, const Result<ContentHash>& hash,
+                                  Span<const uint8> bytes) noexcept {
+    stage_ = BakeWorkerFailure::WriteFailed;
+    const ErrorCode error =
+        hash ? StoreUnit(unit, hash.Value(), BakeSampleTotals{}, bytes) : hash.Error();
+    if (error != ErrorCode::None) {
+        return error;
+    }
+
+    stage_ = BakeWorkerFailure::ComputeFailed;
+    CountWork();
+    return FinishUnits(1);
 }
 
 ErrorCode BakeRunner::ComputeBatch(Span<const uint32> batch) noexcept {
@@ -407,10 +559,7 @@ ErrorCode BakeRunner::AccumulateBatch(Array<Optional<BakeUnitData>>& data) noexc
             return done.Error();
         }
 
-        if (counter_.IsActive()) {
-            counter_.Add(uint64{unit.unit.rect.width} * targetSamples_);
-        }
-
+        AddProgress(uint64{unit.unit.rect.width} * targetSamples_);
         return ErrorCode::None;
     });
 }
@@ -422,11 +571,16 @@ ErrorCode BakeRunner::WriteUnit(const BakeUnitData& data) noexcept {
         return hash.Error();
     }
 
-    StoredBakeUnit& stored = stored_[data.unit.index];
+    return StoreUnit(data.unit.index, hash.Value(), SumBakeSamples(data), bytes.View());
+}
+
+ErrorCode BakeRunner::StoreUnit(uint32 unit, const ContentHash& hash,
+                                const BakeSampleTotals& totals, Span<const uint8> bytes) noexcept {
+    StoredBakeUnit& stored = stored_[unit];
     stored.isUsable = true;
-    stored.hash = hash.Value();
-    stored.totals = SumBakeSamples(data);
-    return store_.WriteUnit(data.unit.index, bytes.View(), system_);
+    stored.hash = hash;
+    stored.totals = totals;
+    return store_.WriteUnit(unit, bytes, system_);
 }
 
 ErrorCode BakeRunner::WriteResult() noexcept {
@@ -438,7 +592,11 @@ ErrorCode BakeRunner::WriteResult() noexcept {
     }
 
     for (usize unit = 0; unit < stored_.Size(); ++unit) {
-        result.allocations[units_[unit].allocation].Add(stored_[unit].totals);
+        // 표본 수는 라이트맵 단위만 센다.
+        if (units_[unit].kind == BakeWorkUnitKind::Lightmap) {
+            result.allocations[units_[unit].allocation].Add(stored_[unit].totals);
+        }
+
         if (!hashes.TryPushBack(stored_[unit].hash)) {
             return ErrorCode::OutOfMemory;
         }

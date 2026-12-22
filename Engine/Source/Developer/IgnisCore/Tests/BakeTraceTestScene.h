@@ -3,6 +3,7 @@
 #include <Core/Math/Float16.h>
 #include <IgnisCore/Scene/BakeScene.h>
 #include <IgnisCore/Scene/BakeSurfaceChannelInfo.h>
+#include <StaticLighting/Lightmap/LightmapConstants.h>
 
 namespace rocks::ignis::test {
 
@@ -115,6 +116,8 @@ public:
         light.type = type;
         light.brightness = 1.0f;
         Check(static_cast<bool>(scene_.lights.TryPushBack(static_cast<BakeLight&&>(light))));
+        // 채널이 필요한 시험은 AssignShadowChannels로 다시 채운다.
+        Check(static_cast<bool>(scene_.shadowChannels.TryPushBack(NoShadowMapChannel)));
         return scene_.lights[scene_.lights.Size() - 1];
     }
 

@@ -199,7 +199,7 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 - LZ5의 에셋 판·쿠킹은 에셋 시스템·쿠킹 담당 세션과 함께 정한다.
 - LZ5의 편집 메타데이터 문구: 리플렉션 CU1a(engine-runtime c64d7c53d)가 표시 문자열 조회를 `Object/EditorDisplayText.h`에 모았다. LZ5a1에서 원문 함수는 `…Source`로 이름을 바꾸고(`FieldDisplayNameSource`·`FieldHelpSource`·`FieldCategorySource` 등) 번역 `Text`를 돌려주는 함수를 더했다(6.2절 "LZ5a1 구현 규칙"). 표시하는 곳을 Text로 바꾸는 것은 LZ5a3이다. TextId 파생(6장 메타데이터 행)은 수집기와 byte 배치가 맞아야 하므로 현지화가 정한다. 키의 TypeId는 선언한 타입이다(상속 필드도 기반 타입 — EditorMetadata 1.3절). 원문은 필드 `editor->help`·`editor->category`, 타입 `TypeSchema::editor`, enum `EnumSchema::editor`에 있다.
 - LZ5 검토 목록에 LP1·LP2 허용 목록의 기준선 항목(LZ2d6 — LP1 238·LP2 70, 이유가 "baseline (LZ2d6)")을 더한다: 표시 문구인 것은 Text로 바꾸고 항목을 지우며, 아닌 것은 범주 이유로 고친다. 그 전에도 해당 API를 고치는 세션은 그 자리를 함께 가른다.
-- LZ6은 Sparks 세션의 EI 진행에 맞춘다(SparksLanguage 3.5절 개정이 먼저).
+- LZ6의 언어 쪽(`Loc` 꼴·컴파일 때 대조 — SparksLanguage 3.5절, ScriptRuntime 23절 EI5b)은 Sparks 세션이 끝냈다. 남은 스크립트 수집은 이 세션이 한다(7.3절 "LZ6 구현 규칙"): LZ6a SparksCompiler 구문 수집 `CollectLocCalls`, LZ6b 도구의 패키지 찾기와 연결.
 
 ### 11.3 후속(이 설계의 단계 밖)
 
