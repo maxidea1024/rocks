@@ -13,7 +13,8 @@ namespace rocks::commandlet_test {
 
 // 시험 프로젝트의 최소 기술자다(필수 fileVersion만 — 프로젝트를 여는 명령이 기술자를 읽어 켠
 // 플러그인을 푼다, Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md 53.7.5절 6항 b).
-inline constexpr StringView MinimalProjectDescriptor = "{ \"fileVersion\": 1 }\n";
+inline constexpr StringView MinimalProjectDescriptor =
+    "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\" }\n";
 
 // 표준 출력·오류를 모은다.
 struct Captured {

@@ -47,7 +47,8 @@ using namespace rocks::inventory_sample;
 namespace {
 
 constexpr StringView InventoryProjectDescriptor =
-    "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"UiInventorySample\", \"enabled\": true } ] "
+    "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ { \"name\": "
+    "\"UiInventorySample\", \"enabled\": true } ] "
     "}\n";
 constexpr StringView InventoryScreenFile = "Content/Ui/W_Inventory.rasset";
 constexpr StringView InventoryUseFile = "Content/Input/IA_InventoryUse.rasset";

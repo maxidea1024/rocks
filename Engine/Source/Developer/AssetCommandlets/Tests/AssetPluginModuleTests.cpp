@@ -85,9 +85,10 @@ TEST(AssetPluginModules_StartsEnabledPlugin) {
     SystemAllocator allocator;
     CommandScene scene("asset-plugin-start");
     REQUIRE(scene.ready);
-    REQUIRE(scene.WriteFile("Scene.rocksproject",
-                            "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": "
-                            "\"UiInventorySample\", \"enabled\": true } ] }\n"));
+    REQUIRE(scene.WriteFile(
+        "Scene.rocksproject",
+        "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ { \"name\": "
+        "\"UiInventorySample\", \"enabled\": true } ] }\n"));
 
     PluginRun run(allocator);
     run.context.typeModule = StringView();
@@ -119,7 +120,8 @@ TEST(AssetPluginModules_NotLinkedModuleWarns) {
     for (const StringView kind : kinds) {
         REQUIRE(WriteGhostPlugin(scene, false, kind));
         REQUIRE(scene.WriteFile("Scene.rocksproject",
-                                "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"Ghost\", "
+                                "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ "
+                                "{ \"name\": \"Ghost\", "
                                 "\"enabled\": true } ] }\n"));
         EditSession session(run.context);
         CHECK(run.Open(scene.root.Root(), session) == 0);
@@ -180,10 +182,11 @@ TEST(AssetPluginModules_ProjectForAnotherPlatformOpens) {
     // 호스트가 targetPlatforms에 없어도 켠 플러그인을 모은다.
     REQUIRE(WriteGhostPlugin(scene, false, "Runtime"));
     FixedStringBuilder foreign{Span<char>(text)};
-    REQUIRE(foreign.TryAppendFormat("{{ \"fileVersion\": 1, \"targetPlatforms\": [ \"{}\" ], "
-                                    "\"plugins\": [ {{ \"name\": \"Ghost\", \"enabled\": true "
-                                    "}} ] }}\n",
-                                    ForeignPlatform));
+    REQUIRE(foreign.TryAppendFormat(
+        "{{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"targetPlatforms\": [ \"{}\" ], "
+        "\"plugins\": [ {{ \"name\": \"Ghost\", \"enabled\": true "
+        "}} ] }}\n",
+        ForeignPlatform));
     REQUIRE(scene.WriteFile("Scene.rocksproject", foreign.View()));
     {
         EditSession session(run.context);
@@ -203,9 +206,10 @@ TEST(AssetPluginModules_ProjectForAnotherPlatformOpens) {
     // 참조의 플랫폼 조건이 호스트와 다르면 뺀다.
     REQUIRE(WriteGhostPlugin(scene, false, "Runtime"));
     FixedStringBuilder conditioned{Span<char>(text)};
-    REQUIRE(conditioned.TryAppendFormat("{{ \"fileVersion\": 1, \"plugins\": [ {{ \"name\": "
-                                        "\"Ghost\", \"enabled\": true{} }} ] }}\n",
-                                        platformsText.View()));
+    REQUIRE(conditioned.TryAppendFormat(
+        "{{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ {{ \"name\": "
+        "\"Ghost\", \"enabled\": true{} }} ] }}\n",
+        platformsText.View()));
     REQUIRE(scene.WriteFile("Scene.rocksproject", conditioned.View()));
     {
         EditSession session(run.context);
@@ -232,9 +236,10 @@ TEST(AssetPluginModules_DisabledAndNonRuntimeNotStarted) {
 
     // 기본 켬이어도 기술자가 끄면 시작하지 않는다.
     REQUIRE(WriteGhostPlugin(scene, true, "Runtime"));
-    REQUIRE(scene.WriteFile("Scene.rocksproject",
-                            "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"Ghost\", "
-                            "\"enabled\": false } ] }\n"));
+    REQUIRE(scene.WriteFile(
+        "Scene.rocksproject",
+        "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ { \"name\": \"Ghost\", "
+        "\"enabled\": false } ] }\n"));
     {
         EditSession session(run.context);
         CHECK(run.Open(scene.root.Root(), session) == 0);
@@ -303,7 +308,8 @@ TEST(AssetPluginModules_DescriptorErrors) {
 
     // 기술자가 모르는 플러그인을 켜면 해석 실패 줄이다.
     REQUIRE(scene.WriteFile("Scene.rocksproject",
-                            "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"NoSuchPlugin\", "
+                            "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ { "
+                            "\"name\": \"NoSuchPlugin\", "
                             "\"enabled\": true } ] }\n"));
     {
         EditSession session(run.context);

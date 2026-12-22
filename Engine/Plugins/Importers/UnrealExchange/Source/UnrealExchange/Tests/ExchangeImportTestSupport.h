@@ -96,7 +96,8 @@ struct Scene {
     explicit Scene(Allocator& allocator, const char* tag) noexcept
         : allocator(allocator), root(tag), project(allocator), bundle(allocator) {
         ready = root.made && project.TryAppendFormat("--project={}", root.Root()) &&
-                WriteText("Scene.rocksproject", "{ \"fileVersion\": 1 }\n") &&
+                WriteText("Scene.rocksproject",
+                          "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\" }\n") &&
                 FixtureSourcePath("Golden.rxbundle", bundle);
     }
 

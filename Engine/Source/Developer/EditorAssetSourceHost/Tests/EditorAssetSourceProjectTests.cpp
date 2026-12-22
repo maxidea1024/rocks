@@ -100,10 +100,11 @@ TEST(EditorAssetSourceProject_StartsProjectPlugins) {
                             "{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"1.0\", "
                             "\"friendlyName\": \"Ghost\", \"modules\": [ { \"name\": "
                             "\"GhostSourceModule\", \"type\": \"Runtime\" } ] }\n"));
-    REQUIRE(scene.WriteFile("Scene.rocksproject",
-                            "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": "
-                            "\"UiInventorySample\", \"enabled\": true }, { \"name\": \"Ghost\", "
-                            "\"enabled\": true } ] }\n"));
+    REQUIRE(scene.WriteFile(
+        "Scene.rocksproject",
+        "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ { \"name\": "
+        "\"UiInventorySample\", \"enabled\": true }, { \"name\": \"Ghost\", "
+        "\"enabled\": true } ] }\n"));
     EditorAssetSourceProject project;
     REQUIRE(project.Open(test::ProcessModules(), scene.root.Root(), ProjectFixtureOptions()));
     const StringView screen = "InventoryScreen";
@@ -113,7 +114,8 @@ TEST(EditorAssetSourceProject_StartsProjectPlugins) {
     project.Close();
 
     REQUIRE(scene.WriteFile("Scene.rocksproject",
-                            "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"NoSuchPlugin\", "
+                            "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ { "
+                            "\"name\": \"NoSuchPlugin\", "
                             "\"enabled\": true } ] }\n"));
     const auto failed =
         project.Open(test::ProcessModules(), scene.root.Root(), ProjectFixtureOptions());

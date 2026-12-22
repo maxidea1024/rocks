@@ -89,21 +89,14 @@ Result<void> InventoryViewModel::Populate(ObjectRegistry& objects,
         }
     }
 
-    {
-        auto owner = objects.ResolveForWrite<InventoryViewModel>(access, inventory);
-        if (!owner) {
-            return Result<void>::Failure(owner.Error());
-        }
-
-        InventoryViewModel& model = *owner.Value().Get().Value();
-        if (auto assigned = objects.AssignReferences(access, inventory, model.items_, next.View());
-            !assigned) {
-            return assigned;
-        }
+    auto owner = objects.ResolveForWrite<InventoryViewModel>(access, inventory);
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
     }
 
-    const Guid items = GeneratedType<InventoryViewModel>::NotifyId<&InventoryViewModel::items_>();
-    return objects.Notify(access, inventory, NotifyTarget{items});
+    // 배열 대입이 Notify 필드 `items`를 한 번 알린다(따로 Notify를 부르면 목록이 두 번 갱신된다).
+    return objects.AssignReferences(access, inventory, owner.Value().Get().Value()->items_,
+                                    next.View());
 }
 
 LinearColor InventoryViewModel::IconColor(uint32 index) noexcept {

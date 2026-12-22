@@ -129,9 +129,10 @@ struct Run {
 struct CommandScene {
     explicit CommandScene(Allocator& allocator, const char* tag) noexcept
         : root(tag), bundle(allocator), project(allocator) {
-        ready = root.made && exchange_test::FixtureSourcePath("Basic.rxbundle", bundle) &&
-                project.TryAppendFormat("--project={}", root.Root()) &&
-                WriteText("Scene.rocksproject", "{ \"fileVersion\": 1 }\n");
+        ready =
+            root.made && exchange_test::FixtureSourcePath("Basic.rxbundle", bundle) &&
+            project.TryAppendFormat("--project={}", root.Root()) &&
+            WriteText("Scene.rocksproject", "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\" }\n");
     }
 
     bool WriteText(StringView relative, StringView text) noexcept {

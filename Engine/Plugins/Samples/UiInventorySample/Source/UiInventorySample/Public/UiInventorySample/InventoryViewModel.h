@@ -37,12 +37,11 @@ public:
 
     explicit InventoryViewModel(Allocator& allocator) noexcept;
 
-    // inventory의 항목을 count개의 새 항목으로 통째로 바꾸고 `items`를 알린다. 항목 n(0부터)은 이름
-    // `Item {n}`, 수량 n % 9 + 1, 색 IconColor(n)이다. 새 항목의 outer는 없다(배열이 GC 경로다).
-    // 항목 만들기나 배열 바꾸기가 실패하면 배열은 그대로다(만든 항목은 GC가 거둔다). 알리기만
-    // 실패하면 배열은 이미 바뀌었다. 오류: inventory가 이 타입이 아니거나
-    // 죽었으면 해석 오류(StaleHandle·TypeMismatch), 할당 실패 OutOfMemory, 그 밖은 Registry 오류
-    // 그대로다.
+    // inventory의 항목을 count개의 새 항목으로 통째로 바꾼다(`items`를 한 번 알린다). 항목
+    // n(0부터)은 이름 `Item {n}`, 수량 n % 9 + 1, 색 IconColor(n)이다. 새 항목의 outer는
+    // 없다(배열이 GC 경로다). 실패하면 배열은 그대로다(만든 항목은 GC가 거둔다). 오류: inventory가
+    // 이 타입이 아니거나 죽었으면 해석 오류(StaleHandle·TypeMismatch), 할당 실패 OutOfMemory, 그
+    // 밖은 Registry 오류 그대로다.
     static Result<void> Populate(ObjectRegistry& objects, const ObjectAccessContext& access,
                                  ObjectHandle inventory, uint32 count) noexcept;
     // 항목 번호 n의 아이콘 색이다(다섯 종류를 돌린다).
