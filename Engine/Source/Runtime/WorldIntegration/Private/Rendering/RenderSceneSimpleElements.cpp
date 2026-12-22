@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Transform.h>
 #include <Core/Math/VectorUtility.h>
 #include <Platform/Memory.h>
 #include <RenderData/EditorPicking.h>
@@ -18,6 +19,7 @@
 #include <World/Primitives/SphereComponent.generated.h>
 #include <World/Primitives/SphereComponent.h>
 #include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/ArrowComponent.generated.h>
 #include <WorldIntegration/Components/ArrowComponent.h>
@@ -56,6 +58,14 @@ constexpr int32 VisualizerCapsuleCylinderLines = 4;
 // 고르지 않은 모양 선의 선형 밝기 배율이다(UE PrimitiveDrawingUtils.cpp ApplySelectionIntensity —
 // BaseIntensity 0.5의 2.2 제곱, 고르면 0.5 + 0.5 = 1이라 그대로다).
 constexpr float VisualizerUnselectedIntensity = 0.2176376f;
+
+#if ROCKS_WITH_EDITOR_DATA
+// 에디터 액터 아이콘 값이다(UE SceneComponent.cpp CreateSpriteComponent — 상대 scale 0.5,
+// ScreenSize 기본 0.0025, OpacityMaskRefVal 0.3).
+constexpr double EditorSpriteScale = 0.5;
+constexpr float EditorSpriteScreenSize = 0.0025f;
+constexpr float EditorSpriteMaskReference = 0.3f;
+#endif
 
 uint32 VisualizerPacked(Color color) noexcept {
     return render::RenderSimpleColor(color.r, color.g, color.b, color.a);
@@ -107,20 +117,27 @@ double VisualizerScreenScale(const render::ViewDesc* view, const Vec3d& origin,
     return radius < 1.0 ? radius : 1.0;
 }
 
+// 화살표 하나의 모양이다(크기 1의 기본 길이는 80 cm).
+struct VisualizerArrow {
+    double size = ArrowComponent::DefaultArrowSize;
+    double length = ArrowComponent::DefaultArrowLength;
+    Color color = ArrowComponent::DefaultArrowColor;
+};
+
 // Arrow 메시(UE BuildConeVerts + BuildCylinderVerts)를 world 삼각형으로 붙인다. 오류: 할당 실패.
-Result<void> VisualizerAppendArrow(const ArrowComponent& arrow, const Mat4d& toWorld,
+Result<void> VisualizerAppendArrow(const VisualizerArrow& arrow, const Mat4d& toWorld,
                                    double viewScale,
                                    Array<render::RenderSimpleTriangle>& out) noexcept {
-    const double size = arrow.ArrowSize();
+    const double size = arrow.size;
     const double headAngle =
         math::Clamp(math::DegreesToRadians(VisualizerArrowHeadAngleDegrees),
                     VisualizerConeAngleMargin, math::Pi<double> - VisualizerConeAngleMargin);
     const double defaultLength = size * VisualizerArrowScale;
-    const double totalLength = size * arrow.ArrowLength();
+    const double totalLength = size * arrow.length;
     const double headLength = defaultLength * VisualizerArrowHeadFactor;
     const double shaftRadius = defaultLength * VisualizerArrowRadiusFactor;
     const double shaftLength = totalLength - headLength * 0.5;
-    const uint32 color = VisualizerPacked(arrow.ArrowColor());
+    const uint32 color = VisualizerPacked(arrow.color);
     const auto world = [&](const Vec3d& local) noexcept {
         return toWorld.TransformPoint(local * viewScale);
     };
@@ -267,6 +284,29 @@ render::RenderSimpleSprite VisualizerBillboardSprite(const BillboardComponent& b
     sprite.maskReference = billboard.OpacityMaskReference();
     return sprite;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 에디터 액터 아이콘이다(Docs/Design/RocksStrata 45.4절 — UE CreateSpriteComponent의 billboard 값):
+// 상대 scale 0.5, 절대 scale(컴포넌트·부모 scale을 쓰지 않는다), 화면 크기 배율, 기준 0.3, 흰색.
+render::RenderSimpleSprite VisualizerEditorSprite(const Vec3d& origin,
+                                                  const TextureRenderInfo& info,
+                                                  const render::ViewDesc* view) noexcept {
+    const double scale = EditorSpriteScale * BillboardComponent::SpriteTexelScale *
+                         VisualizerScreenScale(view, origin, EditorSpriteScreenSize);
+    render::RenderSimpleSprite sprite;
+    sprite.position = origin;
+    sprite.texture = render::RenderTextureRef{info.handle.slot};
+    sprite.u0 = 0.0f;
+    sprite.u1 = 1.0f;
+    sprite.v0 = 0.0f;
+    sprite.v1 = 1.0f;
+    sprite.sizeX = static_cast<float>(scale * info.width);
+    sprite.sizeY = static_cast<float>(scale * info.height);
+    sprite.color = render::RenderSimpleColor(255, 255, 255);
+    sprite.maskReference = EditorSpriteMaskReference;
+    return sprite;
+}
+#endif
 
 // 원·반원 선이다(UE DrawCircle·DrawHalfCircle — PrimitiveDrawingUtils.cpp:1074, 1223). 반원은
 // 변마다 π/sides다.
@@ -491,13 +531,38 @@ void RenderSceneSubsystem::UpdateVisualizerTexture(Visualizer& visualizer,
     if (auto used = connection_->UseTexture(wanted); !used) {
         visualizer.textureReported = true;
         Log::Warning(LogRenderSceneVisualizers,
-                     "Billboard sprite {Asset} could not be requested ({Error}); the billboard is "
-                     "not drawn",
+                     "Sprite texture {Asset} could not be requested ({Error}); the sprite is not "
+                     "drawn",
                      wanted, ErrorCodeName(used.Error()));
         return;
     }
 
     visualizer.textureUsed = true;
+}
+
+bool RenderSceneSubsystem::ResolveVisualizerSprite(Visualizer& visualizer, AssetId sprite,
+                                                   bool visible, TextureRenderInfo& info) noexcept {
+    // 숨어 있어도 텍스처는 미리 잡는다(보이면 바로 그린다).
+    UpdateVisualizerTexture(visualizer, sprite);
+    if (!visible || !visualizer.textureUsed || connection_ == nullptr ||
+        !connection_->FindTexture(visualizer.texture, info)) {
+        return false;
+    }
+
+    if (info.state == TextureRenderState::Failed ||
+        info.state == TextureRenderState::CpuPlaceholder) {
+        if (!visualizer.textureReported) {
+            visualizer.textureReported = true;
+            Log::Warning(
+                LogRenderSceneVisualizers,
+                "Sprite texture {Asset} is not drawable ({State}); the sprite is not drawn",
+                visualizer.texture, TextureRenderStateName(info.state));
+        }
+
+        return false;
+    }
+
+    return info.state == TextureRenderState::Ready;
 }
 
 void RenderSceneSubsystem::ReleaseVisualizers() noexcept {
@@ -562,7 +627,9 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
                             ? VisualizerScreenScale(view, toWorld.TransformPoint(Vec3d()),
                                                     arrow.ScreenSize())
                             : 1.0;
-                    result = VisualizerAppendArrow(arrow, toWorld, scale, visualizerTriangles_);
+                    const VisualizerArrow shape{arrow.ArrowSize(), arrow.ArrowLength(),
+                                                arrow.ArrowColor()};
+                    result = VisualizerAppendArrow(shape, toWorld, scale, visualizerTriangles_);
                 });
         } else if (visualizer.kind == RenderVisualizerKind::DrawFrustum) {
             (void)world_->With<DrawFrustumComponent>(
@@ -581,38 +648,45 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
         } else if (visualizer.kind == RenderVisualizerKind::Billboard) {
             (void)world_->With<BillboardComponent>(
                 visualizer.component, [&](BillboardComponent& billboard) noexcept {
-                    // 숨어 있어도 텍스처는 미리 잡는다(보이면 바로 그린다).
-                    UpdateVisualizerTexture(visualizer, billboard.Sprite().asset);
                     TextureRenderInfo info;
-                    if (!billboard.IsVisible() || !visualizer.textureUsed ||
-                        connection_ == nullptr ||
-                        !connection_->FindTexture(visualizer.texture, info)) {
+                    if (!ResolveVisualizerSprite(visualizer, billboard.Sprite().asset,
+                                                 billboard.IsVisible(), info)) {
                         return;
                     }
 
-                    if (info.state == TextureRenderState::Failed ||
-                        info.state == TextureRenderState::CpuPlaceholder) {
-                        if (!visualizer.textureReported) {
-                            visualizer.textureReported = true;
-                            Log::Warning(LogRenderSceneVisualizers,
-                                         "Billboard sprite {Asset} is not drawable ({State}); the "
-                                         "billboard is not drawn",
-                                         visualizer.texture, TextureRenderStateName(info.state));
-                        }
-
-                        return;
-                    }
-
-                    if (info.state != TextureRenderState::Ready) {
-                        return;
-                    }
-
-                    if (auto pushed = visualizerSprites_.TryPushBack(
-                            VisualizerBillboardSprite(billboard, info, view));
-                        !pushed) {
-                        result = Result<void>::Failure(pushed.Error());
-                    }
+                    result = visualizerSprites_.TryPushBack(
+                        VisualizerBillboardSprite(billboard, info, view));
                 });
+        } else if (visualizer.kind == RenderVisualizerKind::EditorSprite) {
+#if ROCKS_WITH_EDITOR_DATA
+            (void)world_->With<SceneComponent>(
+                visualizer.component, [&](SceneComponent& component) noexcept {
+                    const Vec3d origin = component.WorldMatrix().TransformPoint(Vec3d());
+                    const Optional<Color> arrowColor = component.DisplayedEditorArrowColor();
+                    if (component.IsVisible() && arrowColor.HasValue()) {
+                        // 화살표는 scale을 쓰지 않는다(UE bLightAttachment·절대 scale).
+                        Transform unscaled;
+                        unscaled.translation = origin;
+                        unscaled.rotation = component.WorldQuaternion();
+                        VisualizerArrow shape;
+                        shape.color = arrowColor.Value();
+                        result = VisualizerAppendArrow(
+                            shape, unscaled.ToMatrix(),
+                            VisualizerScreenScale(view, origin, EditorSpriteScreenSize),
+                            visualizerTriangles_);
+                    }
+
+                    TextureRenderInfo info;
+                    if (!ResolveVisualizerSprite(visualizer, component.DisplayedEditorSprite(),
+                                                 component.IsVisible(), info) ||
+                        !result) {
+                        return;
+                    }
+
+                    result =
+                        visualizerSprites_.TryPushBack(VisualizerEditorSprite(origin, info, view));
+                });
+#endif
         }
 
         // 이 칸이 만든 요소의 편집 hit proxy id(칸 + 1 — 49.8절 SP-RN2c)다.

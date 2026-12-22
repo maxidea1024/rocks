@@ -1,4 +1,5 @@
 #include <Core/Math/MathUtility.h>
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Lights/LightComponentBase.generated.h>
@@ -134,5 +135,11 @@ Result<void> SkyLightComponent::SetCloudAmbientOcclusionApertureScale(float scal
     return ChangeLightData(cloudAmbientOcclusionApertureScale_, scale,
                            "cloudAmbientOcclusionApertureScale");
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId SkyLightComponent::EditorSprite() const noexcept {
+    return editor_sprites::SkyLight;
+}
+#endif
 
 } // namespace rocks

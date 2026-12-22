@@ -26,6 +26,15 @@ public:
     explicit PlayerStart(Allocator& allocator) noexcept;
     ~PlayerStart() noexcept override;
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 방향 화살표 색이다(UE PlayerStart.cpp:57).
+    static constexpr Color EditorArrowDefaultColor = Color(150, 200, 255, 255);
+
+    // 뷰포트 아이콘과 방향 화살표다(Docs/Design/RocksStrata 45.3절).
+    AssetId RootEditorSprite() const noexcept override;
+    Optional<Color> RootEditorArrowColor() const noexcept override;
+#endif
+
     // 이름표다(UE PlayerStartTag). FindPlayerStart의 이름 일치에 쓴다.
     StringView PlayerStartTag() const noexcept {
         return tag_.View();

@@ -1,3 +1,4 @@
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Primitives/BoxComponent.generated.h>
@@ -27,5 +28,11 @@ Result<void> TriggerBox::InitSubobjectDefaults(SubobjectDefaultsContext& context
             Vec3d(TriggerBoxHalfExtent, TriggerBoxHalfExtent, TriggerBoxHalfExtent));
     });
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId TriggerBox::RootEditorSprite() const noexcept {
+    return editor_sprites::TriggerBox;
+}
+#endif
 
 } // namespace rocks

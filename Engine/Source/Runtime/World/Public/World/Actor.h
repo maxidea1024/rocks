@@ -3,11 +3,13 @@
 #include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Optional.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 #include <Object/Event.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRefArray.h>
@@ -422,6 +424,25 @@ public:
     // null handle은 대표를 비운다. World 장부 밖 객체는 InvalidArgument다(대표를 바꿀 Registry
     // 문맥이 없다).
     Result<void> SetRootComponent(ObjectHandle component) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 루트 컴포넌트 자리에 두는 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절 — UE 액터 생성자의
+    // EditorOnly billboard). 루트가 자기 아이콘(SceneComponent::EditorSprite)을 가지면 그것이
+    // 먼저다. null이면 없다. 기본은 빈 Actor(타입이 Actor이고 루트가 SceneComponent 그대로)에만
+    // Actor 그림을 준다(UE ActorFactoryEmptyActor).
+    //
+    // 사용 예:
+    //   AssetId RootEditorSprite() const noexcept override {
+    //       return editor_sprites::PlayerStart;
+    //   }
+    virtual AssetId RootEditorSprite() const noexcept;
+
+    // 루트 아이콘과 함께 그릴 방향 화살표(+X)의 색이다. 없으면 화살표가 없다(기본). 루트가 자기
+    // 색(SceneComponent::EditorArrowColor)을 주면 그것이 먼저다.
+    virtual Optional<Color> RootEditorArrowColor() const noexcept {
+        return {};
+    }
+#endif
 
     // Tick 설정이다. OnStart 시점에 한 번 등록한다(이후 변경은 SetTickEnabled만 반영).
     const TickSettings& GetTickSettings() const noexcept {

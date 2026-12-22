@@ -10,6 +10,7 @@
 #include <Gameplay/LocalPlayer.generated.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <stdio.h>
@@ -654,4 +655,26 @@ TEST(GameFramework_FailedDirectorRollsBackGameStateAndDeferredPlayerStateJoinsLa
     REQUIRE(world.FinishSpawning(deferred.Value()));
     CHECK(count() == 1);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 뷰포트 아이콘(Docs/Design/RocksStrata 45.3절): Player Start는 루트에 자기 그림을 준다. 게임
+// World에는 아이콘 상태가 없다.
+TEST(GameFramework_PlayerStartGivesRootEditorSprite) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.Current();
+    const ObjectHandle start = SpawnPlayerStart(world, "Icon", Transform());
+    REQUIRE(!start.IsNull());
+    auto root =
+        world.With<Actor>(start, [](Actor& value) noexcept { return value.RootComponent(); });
+    REQUIRE(root);
+    auto matches = world.With<SceneComponent>(root.Value(), [](SceneComponent& value) noexcept {
+        const Optional<Color> arrow = value.DisplayedEditorArrowColor();
+        return value.DisplayedEditorSprite() == editor_sprites::PlayerStart && arrow.HasValue() &&
+               arrow.Value() == PlayerStart::EditorArrowDefaultColor &&
+               !value.HasSystemState(SystemStateKind::EditorSprite);
+    });
+    CHECK(matches && matches.Value());
+}
+#endif
 } // namespace gameplay_game_framework_tests_file

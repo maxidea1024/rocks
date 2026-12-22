@@ -1,3 +1,4 @@
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Primitives/CapsuleComponent.generated.h>
@@ -26,5 +27,11 @@ Result<void> TriggerCapsule::InitSubobjectDefaults(SubobjectDefaultsContext& con
         return shape.SetCapsuleSize(TriggerCapsuleRadius, TriggerCapsuleHalfHeight);
     });
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId TriggerCapsule::RootEditorSprite() const noexcept {
+    return editor_sprites::TriggerCapsule;
+}
+#endif
 
 } // namespace rocks

@@ -1,4 +1,5 @@
 #include <Core/Math/MathUtility.h>
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Environment/PlaneReflectionCaptureComponent.generated.h>
@@ -27,5 +28,11 @@ double PlaneReflectionCaptureComponent::InfluenceBoundingRadius() const noexcept
     return math::Sqrt(scale.y * scale.y + scale.z * scale.z) *
            static_cast<double>(influenceRadiusScale_);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId PlaneReflectionCaptureComponent::EditorSprite() const noexcept {
+    return editor_sprites::PlaneReflectionCapture;
+}
+#endif
 
 } // namespace rocks

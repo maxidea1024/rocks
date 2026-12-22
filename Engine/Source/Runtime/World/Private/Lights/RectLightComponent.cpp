@@ -1,4 +1,5 @@
 #include <Core/Math/MathUtility.h>
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Lights/LightComponentBase.generated.h>
@@ -122,5 +123,11 @@ Result<void> RectLightComponent::SetSourceTextureOffset(Vec2 offset) noexcept {
 
     return ChangeLightData(sourceTextureOffset_, offset, "sourceTextureOffset");
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId RectLightComponent::EditorSprite() const noexcept {
+    return editor_sprites::RectLight;
+}
+#endif
 
 } // namespace rocks

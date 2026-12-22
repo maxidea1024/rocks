@@ -1,4 +1,5 @@
 #include <Core/Math/MathUtility.h>
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
@@ -254,5 +255,15 @@ DirectionalLightComponent::SetLightShaftOverrideDirection(const Vec3d& direction
 
     return ChangeLightData(lightShaftOverrideDirection_, direction, "lightShaftOverrideDirection");
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId DirectionalLightComponent::EditorSprite() const noexcept {
+    return editor_sprites::DirectionalLight;
+}
+
+Optional<Color> DirectionalLightComponent::EditorArrowColor() const noexcept {
+    return LightColor();
+}
+#endif
 
 } // namespace rocks

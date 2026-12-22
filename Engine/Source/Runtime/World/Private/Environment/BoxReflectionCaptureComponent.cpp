@@ -1,4 +1,5 @@
 #include <Core/Math/MathUtility.h>
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Environment/BoxReflectionCaptureComponent.generated.h>
@@ -25,5 +26,11 @@ double BoxReflectionCaptureComponent::InfluenceBoundingRadius() const noexcept {
     // UE GetInfluenceBoundingRadius(ReflectionCaptureComponent.cpp:1364): 상자 크기가 scale이다.
     return WorldScale3D().Length();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId BoxReflectionCaptureComponent::EditorSprite() const noexcept {
+    return editor_sprites::BoxReflectionCapture;
+}
+#endif
 
 } // namespace rocks

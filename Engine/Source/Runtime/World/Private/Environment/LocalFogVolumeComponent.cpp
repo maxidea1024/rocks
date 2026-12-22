@@ -1,3 +1,4 @@
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Environment/LocalFogVolumeComponent.generated.h>
@@ -196,5 +197,11 @@ void LocalFogVolumeComponent::OnTransformUpdated() noexcept {
     // 중심·회전·반경이 변환에서 온다(UE SendRenderTransform).
     MarkFogValuesDirty();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId LocalFogVolumeComponent::EditorSprite() const noexcept {
+    return editor_sprites::HeightFog;
+}
+#endif
 
 } // namespace rocks

@@ -34,6 +34,12 @@ public:
     explicit SpotLightComponent(Allocator& allocator) noexcept : PointLightComponent(allocator) {
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘과 방향 화살표다(Docs/Design/RocksStrata 45.3절).
+    AssetId EditorSprite() const noexcept override;
+    Optional<Color> EditorArrowColor() const noexcept override;
+#endif
+
     // Lumens는 원뿔 입체각으로 나눈다(UE SpotLightComponent.cpp:79).
     float BrightnessFromIntensity(float intensity) const noexcept override;
 

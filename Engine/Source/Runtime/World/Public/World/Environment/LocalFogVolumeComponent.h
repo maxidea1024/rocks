@@ -35,6 +35,11 @@ public:
     explicit LocalFogVolumeComponent(Allocator& allocator) noexcept : SceneComponent(allocator) {
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절).
+    AssetId EditorSprite() const noexcept override;
+#endif
+
     float RadialFogExtinction() const noexcept {
         return radialFogExtinction_;
     }

@@ -1,3 +1,4 @@
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Environment/HeightFogComponent.generated.h>
@@ -89,5 +90,11 @@ void HeightFogComponent::OnTransformUpdated() noexcept {
         }
     }
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId HeightFogComponent::EditorSprite() const noexcept {
+    return editor_sprites::HeightFog;
+}
+#endif
 
 } // namespace rocks

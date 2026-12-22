@@ -1,4 +1,5 @@
 #include <Core/Math/MathUtility.h>
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Environment/DecalComponent.generated.h>
@@ -129,5 +130,15 @@ bool DecalComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
     local.sphereRadius = decalSize_.Length();
     return true;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId DecalComponent::EditorSprite() const noexcept {
+    return editor_sprites::DecalActor;
+}
+
+Optional<Color> DecalComponent::EditorArrowColor() const noexcept {
+    return EditorArrowDefaultColor;
+}
+#endif
 
 } // namespace rocks

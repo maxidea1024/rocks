@@ -28,6 +28,11 @@ public:
     explicit PointLightComponent(Allocator& allocator) noexcept : LocalLightComponent(allocator) {
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절).
+    AssetId EditorSprite() const noexcept override;
+#endif
+
     // 단위별 배율을 더한 밝기다(1/r²일 때만 — UE PointLightComponent.cpp:127, 24.2.4절).
     float BrightnessFromIntensity(float intensity) const noexcept override;
 

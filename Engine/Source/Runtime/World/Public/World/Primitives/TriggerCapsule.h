@@ -18,6 +18,11 @@ public:
     explicit TriggerCapsule(Allocator& allocator) noexcept : TriggerBase(allocator) {
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절).
+    AssetId RootEditorSprite() const noexcept override;
+#endif
+
     // 선언 root CapsuleComponent다(Docs/Design/Prefab 10.7절 — SpawnActor부터 있다. 파괴되면 null).
     ObjectHandle CollisionComponentHandle() const noexcept override {
         return collisionComponent.Handle();

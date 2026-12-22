@@ -1,4 +1,5 @@
 #include <Core/Math/MathUtility.h>
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Lights/LightComponentBase.generated.h>
@@ -53,5 +54,15 @@ SpotLightComponent::ConeAngles SpotLightComponent::ClampedConeAngles() const noe
 float SpotLightComponent::CosHalfConeAngle() const noexcept {
     return math::Cos(HalfConeAngle());
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId SpotLightComponent::EditorSprite() const noexcept {
+    return editor_sprites::SpotLight;
+}
+
+Optional<Color> SpotLightComponent::EditorArrowColor() const noexcept {
+    return LightColor();
+}
+#endif
 
 } // namespace rocks

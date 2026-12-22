@@ -1,4 +1,5 @@
 #include <Core/Math/MathUtility.h>
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Environment/ReflectionCaptureComponent.generated.h>
@@ -20,5 +21,11 @@ Result<void> SphereReflectionCaptureComponent::SetInfluenceRadius(float radius) 
     MarkRenderStateDirtyIfPresent();
     return Result<void>::Success();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId SphereReflectionCaptureComponent::EditorSprite() const noexcept {
+    return editor_sprites::SphereReflectionCapture;
+}
+#endif
 
 } // namespace rocks

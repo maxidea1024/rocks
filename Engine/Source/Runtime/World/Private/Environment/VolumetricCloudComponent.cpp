@@ -1,3 +1,4 @@
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Environment/VolumetricCloudComponent.generated.h>
@@ -211,5 +212,11 @@ void VolumetricCloudComponent::DestroySystemState(SystemStateKind kind) noexcept
     renderCloudIndex_ = 0;
     renderCloudGeneration_ = 0;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId VolumetricCloudComponent::EditorSprite() const noexcept {
+    return editor_sprites::VolumetricCloud;
+}
+#endif
 
 } // namespace rocks

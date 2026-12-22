@@ -54,6 +54,12 @@ public:
         castVolumetricShadow_ = true;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘과 방향 화살표다(Docs/Design/RocksStrata 45.3절).
+    AssetId EditorSprite() const noexcept override;
+    Optional<Color> EditorArrowColor() const noexcept override;
+#endif
+
     // 태양 각지름(도)이다. 오류: 음수·비유한, Mobility. soft 각도 같다.
     float LightSourceAngle() const noexcept {
         return lightSourceAngle_;

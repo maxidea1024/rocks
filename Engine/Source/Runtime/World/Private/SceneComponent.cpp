@@ -694,6 +694,61 @@ bool SceneComponent::IsVisible() const noexcept {
     return !(gameWorld && (hiddenInGame_ || GetWorld().IsActorHiddenInGame(GetOwner())));
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+AssetId SceneComponent::DisplayedEditorSprite() const noexcept {
+    const AssetId own = EditorSprite();
+    if (!own.IsNull() || !HasWorld()) {
+        return own;
+    }
+
+    const ObjectHandle self = Handle();
+    const auto fromActor = GetWorld().With<Actor>(GetOwner(), [self](Actor& actor) noexcept {
+        return actor.RootComponent() == self ? actor.RootEditorSprite() : AssetId{};
+    });
+    // 소유 Actor가 없거나 파괴 중이면 아이콘도 없다.
+    return fromActor ? fromActor.Value() : AssetId{};
+}
+
+Optional<Color> SceneComponent::DisplayedEditorArrowColor() const noexcept {
+    const Optional<Color> own = EditorArrowColor();
+    if (own.HasValue() || !HasWorld()) {
+        return own;
+    }
+
+    const ObjectHandle self = Handle();
+    const auto fromActor = GetWorld().With<Actor>(GetOwner(), [self](Actor& actor) noexcept {
+        return actor.RootComponent() == self ? actor.RootEditorArrowColor() : Optional<Color>{};
+    });
+    return fromActor ? fromActor.Value() : Optional<Color>{};
+}
+
+bool SceneComponent::WantsSystemState(SystemStateKind kind) const noexcept {
+    if (kind != SystemStateKind::EditorSprite) {
+        return Component::WantsSystemState(kind);
+    }
+
+    return HasWorld() && GetWorld().Kind() == WorldKind::Editor &&
+           !DisplayedEditorSprite().IsNull();
+}
+
+Result<void> SceneComponent::CreateSystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::EditorSprite) {
+        return Component::CreateSystemState(kind);
+    }
+
+    return editorSprite_.Create(GetWorld(), Handle(), RenderVisualizerKind::EditorSprite);
+}
+
+void SceneComponent::DestroySystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::EditorSprite) {
+        Component::DestroySystemState(kind);
+        return;
+    }
+
+    editorSprite_.Destroy(HasWorld() ? &GetWorld() : nullptr);
+}
+#endif
+
 void SceneComponent::SetMobility(ComponentMobility mobility) noexcept {
     if (mobility_ == mobility) {
         return;

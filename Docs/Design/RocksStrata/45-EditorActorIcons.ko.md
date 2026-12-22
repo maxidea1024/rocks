@@ -4,7 +4,7 @@
 
 ## 45. 뷰포트 액터 아이콘
 
-상태: 개정 1(2026-12-22 — 설계).
+상태: 개정 2(2026-12-22 — ST9c1d1·ST9c1d2 구현 세부).
 
 메시가 없는 액터(라이트, 안개, 하늘, Player Start, 트리거 등)는 뷰포트에 보이는 것이 없어 클릭으로 고를 수 없다. UE처럼 그 자리에 아이콘을 그리고, 아이콘을 누르면 액터를 고르게 한다. 고르기와 사각형 선택은 42.9절을 그대로 쓴다. billboard는 이미 편집 요소 id를 갖는다(Renderer 49.8절).
 
@@ -34,6 +34,10 @@
 
 - `SceneComponent::EditorSprite() const noexcept`(가상, 편집 데이터 빌드만)는 아이콘의 `AssetId`를 돌려준다. 기본은 null(아이콘 없음)이다.
 - `Actor::RootEditorSprite() const noexcept`(가상, 편집 데이터 빌드만)는 액터가 루트에 두는 아이콘이다(Player Start, 트리거). 기본은 null이다. 컴포넌트의 아이콘이 있으면 그것이 먼저다.
+- `SceneComponent::DisplayedEditorSprite()`는 위 둘을 합친 유효 아이콘이다(컴포넌트가 먼저, 다음은 루트일 때 액터).
+- 방향 화살표: `SceneComponent::EditorArrowColor()`와 `Actor::RootEditorArrowColor()`(둘 다 가상, `Optional<Color>`, 기본은 없음)가 아이콘과 함께 그릴 화살표의 색을 준다. 합치는 규칙은 아이콘과 같고 `DisplayedEditorArrowColor()`가 답한다. 화살표만 있고 아이콘이 없는 경우는 두지 않는다(상태는 아이콘이 있을 때만 있다).
+  - Directional Light, Spot Light: 라이트 색(색 온도와 세기는 보지 않는다 — UE `GetLightColor`).
+  - 데칼: (80, 80, 200). Player Start: (150, 200, 255).
 - 등록 조건: 유효 아이콘이 null이 아니고, World 종류가 `Editor`다. 게임·Tryout·미리보기 World에는 만들지 않는다.
 - 등록은 `RenderVisualizerSlot::Create(…, RenderVisualizerKind::EditorSprite)`다. 상태가 있는 동안 `RenderVisualizerScene`에 항목 하나가 있다.
 - 루트가 바뀌면 옛 루트와 새 루트의 `EditorSprite` 상태를 다시 만든다(액터가 준 아이콘은 루트를 따라간다).
@@ -52,13 +56,15 @@
 | Player Start | 액터 | PlayerStart |
 | Trigger Box·Sphere·Capsule | 액터 | 종류마다 |
 
-- 루트에 보이는 것이 없는 액터(빈 Actor, Audio, Physics Constraint 등)는 그 컴포넌트를 배치하는 메뉴가 생길 때 같은 함수로 더한다. 빈 Actor는 지금도 배치할 수 있으므로 기본 `SceneComponent` 루트에 `Actor` 그림을 준다(UE `EmptyActor`). 파생 컴포넌트는 물려받지 않는다.
+- 루트에 보이는 것이 없는 액터(빈 Actor, Audio, Physics Constraint 등)는 그 컴포넌트를 배치하는 메뉴가 생길 때 같은 함수로 더한다. 빈 Actor는 지금도 배치할 수 있으므로 `Actor::RootEditorSprite`의 기본 구현이 `Actor` 그림을 준다(UE `ActorFactoryEmptyActor`). 조건은 타입이 `Actor` 그대로이고 루트가 `SceneComponent` 그대로인 것이다. 파생 액터와 파생 컴포넌트 루트는 물려받지 않는다.
 
 ### 45.4 렌더 장면(WorldIntegration)
 
 - `RenderVisualizerKind::EditorSprite`를 더한다. `BuildVisualizerElements`가 이 종류에서 sprite 하나를 만든다.
   - 자리는 컴포넌트의 world 위치, 반 크기는 0.5 × 0.25 × 텍셀 수(128이면 16 cm), 화면 크기 배율은 billboard와 같은 식(`ScreenSize` 0.0025), masked 기준은 0.3, 색은 흰색이다.
   - 컴포넌트와 부모의 scale은 쓰지 않는다(UE 절대 scale).
+- 화살표는 `ArrowComponent`와 같은 기하(크기 1, 길이 80)를 +X 방향으로 그린다. 자리와 회전은 컴포넌트의 world 값이고, scale은 쓰지 않는다. 화면 크기 배율은 아이콘과 같다. 텍스처가 준비되기 전에도 그린다.
+- World가 연결보다 먼저 생긴 경우: `AttachConnection`이 이미 등록된 컴포넌트의 Render 상태를 다시 만들게 표시할 때 `EditorSprite` 상태도 함께 표시한다.
 - 텍스처 사용(`UpdateVisualizerTexture`), 준비 상태 판정, 실패 Warning은 billboard와 같은 함수를 쓴다.
 - 보임: `SceneComponent::IsVisible`이 거짓이면 그리지 않는다. `hiddenInGame`은 보지 않는다(게임 World에는 항목이 없다).
 - 요소 id와 컴포넌트 찾기(`FindVisualizerComponent`)는 다른 시각화와 같다. 결과의 컴포넌트가 라이트 자신이므로 소유 액터로 올리는 길을 고칠 것이 없다.
@@ -72,10 +78,10 @@
 
 ### 45.6 시험
 
-- World: 에디터 World에서 라이트 등록 → 항목 하나, 해제 → 없음. 게임·Tryout·미리보기 World → 없음. 액터가 준 아이콘은 루트에만, 루트를 바꾸면 따라감. 컴포넌트 아이콘이 액터 아이콘보다 먼저. 할당 실패면 등록 전체가 되돌아감.
-- WorldIntegration: Ready 전 sprite 없음, Ready 뒤 하나(자리·반 크기 16·기준 0.3), 부모 scale 무시, 숨기면 없음, 먼 거리와 가까운 거리의 배율, 요소 id → 라이트 컴포넌트.
-- LevelEditor: 아이콘 요소 id → 소유 액터 선택, 사각형에 아이콘과 메시가 함께 있으면 둘 다.
-- 에셋: `EditorSpriteIds.h`의 모든 id가 `/Engine/Editor/Sprites`에 있고 128×128 RGBA다.
+- World: 에디터 World에서 라이트 등록 → 항목 하나, 해제 → 없음. 게임·Tryout·미리보기 World → 없음. 액터가 준 아이콘은 루트에만, 루트를 바꾸면 따라감. 컴포넌트 아이콘이 액터 아이콘보다 먼저. 할당 실패면 등록 전체가 되돌아감. 화살표 색(라이트 색을 따름, 액터가 준 색은 루트에만).
+- WorldIntegration: Ready 전 sprite 없음, Ready 뒤 하나(자리·반 크기 16·기준 0.3), 부모 scale 무시, 숨기면 없음, 먼 거리와 가까운 거리의 배율, 요소 id → 라이트 컴포넌트, 연결 전에 놓은 라이트, 화살표(방향·길이·색·부모 scale 무시·요소 id).
+- LevelEditor: 아이콘은 다른 편집 요소와 같은 id 길을 쓴다. 요소 id → 소유 액터 선택과 사각형은 42.9절 시험이 본다.
+- 에셋: `EditorSpriteIds.h`의 모든 id가 `/Engine/Editor/Sprites`에 있고 원본이 128×128이다. 텍스처 그룹은 UI다(품질 설정이 해상도를 낮추지 않는다). `EngineContent.json5`에 없다.
 - 셸 self-test: Point Light를 놓고 아이콘 가운데를 눌러 고른다(결과 도착으로 gate). undo로 되돌린다.
 - 화면: 실제 에디터에서 대상을 모두 놓고 밝은 배경과 어두운 배경에서 모양을 보고, 하나씩 눌러 고른다. Tryout에서는 보이지 않는지도 본다.
 
@@ -83,10 +89,14 @@
 
 1. 아이콘이 컴포넌트가 아니다(STD282). 화면과 조작은 같다.
 2. 고른 아이콘의 색은 뒤에 잇는다(STD285).
-3. 아이콘 종류별 끄기(Show › Sprites)와 크기 설정(`Billboard Scale`)은 Show 메뉴를 넣을 때 더한다.
+3. Directional Light와 Spot Light의 화살표는 처음부터 라이트 색이다. UE의 Directional Light는 값을 고치거나 다시 열기 전까지 (150, 200, 255)다.
+4. Sky Atmosphere에는 화살표가 없다. UE에는 있지만 회전이 하늘에 영향을 주지 않아 방향이 뜻이 없다.
+5. Player Start 화살표는 액터 scale을 따르지 않는다(UE는 따른다).
+6. 아이콘 종류별 끄기(Show › Sprites)와 크기 설정(`Billboard Scale`)은 Show 메뉴를 넣을 때 더한다.
 
 ### 45.8 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-22 | 설계: UE 확인, STD282–STD285, 단계 ST9c1d1·ST9c1d2 |
+| 2 | 2026-12-22 | 구현 세부: 유효 아이콘 함수, 화살표 색 함수와 그리기, 빈 Actor 조건, 늦은 연결, UE와 다른 점 3–5 |

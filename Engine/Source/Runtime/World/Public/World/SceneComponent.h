@@ -3,13 +3,17 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/BoxSphereBounds.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/Transform.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
+#include <Object/AssetId.h>
 #include <Object/EditChange.h>
 #include <Object/Event.h>
 #include <Object/ObjectRefs.h>
 #include <Meta/Annotations.h>
 #include <World/Component.h>
+#include <World/Primitives/RenderVisualizerSlot.h>
 #include <World/ScopedMovementRecord.h>
 
 namespace rocks {
@@ -420,6 +424,35 @@ public:
     ROCKS_PROPERTY(Category = "Transform", Params = "component")
     Event<WeakObjectRef<SceneComponent>> transformUpdated;
 
+#if ROCKS_WITH_EDITOR_DATA
+    // --- 뷰포트 아이콘(Docs/Design/RocksStrata 45.3절 — UE CreateSpriteComponent) ---
+
+    // 이 컴포넌트의 아이콘 텍스처다. null이면 아이콘이 없다(기본). 그려지는 모양이 없는
+    // 컴포넌트(라이트·안개 등)가 재정의한다. 값은 타입마다 고정이어야 한다.
+    //
+    // 사용 예:
+    //   AssetId EditorSprite() const noexcept override {
+    //       return editor_sprites::PointLight;
+    //   }
+    virtual AssetId EditorSprite() const noexcept {
+        return AssetId{};
+    }
+
+    // 에디터 뷰포트에 그릴 아이콘이다. EditorSprite가 먼저고, 없으면 이 컴포넌트가 루트일 때 소유
+    // Actor의 RootEditorSprite다. 둘 다 없으면 null이다.
+    AssetId DisplayedEditorSprite() const noexcept;
+
+    // 아이콘과 함께 그릴 방향 화살표(+X)의 색이다. 없으면 화살표가 없다(기본). 방향이 뜻을 갖는
+    // 컴포넌트(Directional Light 등)가 재정의한다. 아이콘이 없으면 화살표도 그리지 않는다.
+    virtual Optional<Color> EditorArrowColor() const noexcept {
+        return {};
+    }
+
+    // 에디터 뷰포트에 그릴 화살표 색이다. EditorArrowColor가 먼저고, 없으면 이 컴포넌트가 루트일 때
+    // 소유 Actor의 RootEditorArrowColor다.
+    Optional<Color> DisplayedEditorArrowColor() const noexcept;
+#endif
+
 private:
     friend class World;
     // 편입 시험이 장부 밖 그래프를 손상시킨다(Private/LevelGraphTestAccess.h — Tests/ 전용).
@@ -437,6 +470,14 @@ private:
 protected:
     // 재생성 뒤 native handle 옮기기(ScriptRuntime 31장 32.65절 c5d2-D2 표).
     uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // EditorSprite 상태(에디터 World이고 아이콘이 있을 때만)를 여기서 만들고 지운다. 파생이 자기
+    // 상태를 더하려면 모르는 종류를 이 구현으로 넘긴다.
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
+#endif
 
     // 자신이나 조상의 Transform·부착이 바뀐 뒤 그 변경 호출이 끝날 때 한 번 불린다(UE
     // OnUpdateTransform — 자신 → 자손 순). Render 시스템 상태는 다시 만들지 않는다: Render 상태를
@@ -638,6 +679,10 @@ private:
     // 월드 행렬 캐시다(Component::world_를 가리지 않게 worldMatrix_라 한다).
     ROCKS_NATIVE() mutable Mat4d worldMatrix_;
     ROCKS_NATIVE() mutable bool worldDirty_ = true;
+#if ROCKS_WITH_EDITOR_DATA
+    // EditorSprite 상태의 렌더 장면 항목이다.
+    ROCKS_NATIVE() RenderVisualizerSlot editorSprite_;
+#endif
     // World 앵커 표에 항목이 있다(World::SetComponentAnchor — 월드 행렬 계산이 표를 볼지).
     ROCKS_NATIVE() bool anchored_ = false;
     ROCKS_NATIVE() ObjectHandle parent_;
