@@ -12,7 +12,7 @@ MX2b는 7.3절 방향의 구현이다. UE 근거는 `ED/Persona/Private/PersonaM
 | MX2b4 | 머티리얼 행의 텍스처 메뉴(UE `bShowUsedTextures` — ML 216행 콤보) | MX2b1 | EditorTests |
 
 - Highlight·Isolate 체크(P 5252행 머티리얼, P 5529행 섹션, S 2295행)는 viewport가 있어야 뜻이 있어 MX5에서 더한다. MX2b는 그 칸을 두지 않는다(빈 자리를 미리 그리지 않는다).
-- MX2b4의 세부는 그 단계를 시작할 때 이 장에 채운다(8.7.1절은 방향).
+- MX2b4의 세부는 8.7.1절이다.
 
 ### 8.2 Details 상태 객체
 
@@ -255,9 +255,31 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    - 정적 Screen Size가 Auto Compute에 따라 켜지고 꺼짐.
    - MX2b2 시험은 Custom을 켜고 본다. self-test 스냅샷에 LOD Picker가 보인다.
 
-### 8.7.1 MX2b4 — 방향
+### 8.7.1 MX2b4 — 텍스처 메뉴
 
-텍스처 메뉴는 ML 216행 콤보다. 머티리얼이 참조하는 텍스처 목록을 메뉴로 보이고, 고르면 Asset Browser에서 찾아간다. 머티리얼의 텍스처 참조를 얻는 길(에셋 의존 색인 또는 머티리얼 파라미터)을 MX2b4 시작 때 확인한다.
+UE는 `FMaterialItemView`의 콤보 단추다(ML 216–235행). 스킨 메시와 정적 메시가 모두 `bShowUsedTextures`를 켠다(P 2982행, S 2800행).
+
+1. **자리와 모양.** 슬롯 줄(8.3절 4)의 맨 왼쪽이다. 아이콘은 Texture2D 종류 아이콘이고 아래 화살표가 없는 단추다. 뒤 여백은 3이다.
+2. **켜짐과 툴팁**(ML 369–402행):
+
+   | 상태 | 단추 | 툴팁 |
+   |---|---|---|
+   | 머티리얼 없음 | 꺼짐 | "Find the material's textures in the content browser" |
+   | 텍스처 없음 | 꺼짐 | "Find the material's textures in the content browser (no texture)" |
+   | 텍스처 있음 | 켜짐 | "Find {MaterialName}'s textures in the content browser" |
+
+   화면 문구의 "content browser"는 Rocks 이름인 "Asset Browser"로 쓴다.
+3. **메뉴**(ML 404–426행). 텍스처마다 항목 하나다. 글은 에셋 이름(번역하지 않음), 툴팁은 "Find this texture in the Asset Browser"다. 고르면 Asset Browser에서 그 에셋을 찾아간다. 순서는 이름 순서다(UE는 셰이더 식 순서 — 사용자에게 뜻이 없다).
+4. **쓰는 텍스처 모으기.** UE `GetUsedTextures`는 컴파일된 셰이더의 텍스처 식마다 지금 값을 준다. 인스턴스면 덮어쓴 값이다. Rocks 에디터 패키지에는 쿠킹 파라미터 표가 없으므로 다음으로 모은다.
+   - 함수는 MaterialCook의 `CollectMaterialUsedTextures(const MaterialCookGatherContext&, ObjectHandle material, Array<ObjectHandle>& out)`다. 머티리얼 창과 다른 Details도 쓸 수 있게 EditorMesh에 두지 않는다.
+   - 시작 집합은 `ResolveMaterialReferenceTables`의 텍스처와 sparse volume texture다. 루트 머티리얼이면 이것이 결과다.
+   - 인스턴스에 텍스처 덮어쓰기가 있으면 키마다 잎에 가장 가까운 null 아닌 값을 더한다. 어떤 텍스처가 덮어쓴 파라미터의 기본값으로만 쓰이면 뺀다. 쓰인 자리는 그래프 참조의 `parameterDefault`와 노드의 파라미터 이름으로 가린다.
+   - 레이어 함수 안의 파라미터는 레이어 번호까지 키에 든다. 그 함수를 쓰는 레이어 가운데 하나라도 덮어쓰지 않았으면 기본 텍스처를 남긴다.
+   - 결과에 같은 텍스처는 하나만 둔다.
+5. **언제 모으나.** 켜짐과 툴팁은 슬롯 행을 지을 때와 머티리얼이 바뀔 때 한 번 모은 결과를 쓴다. 메뉴를 펼칠 때는 다시 모은다(인스턴스를 고쳤을 수 있다). 프레임마다 모으지 않는다. 실패하면 단추는 켜 두고, 펼치면 빈 메뉴와 Warning이다.
+6. **시험.**
+   - MaterialCook(EngineTests): 루트, 덮어쓰기 없는 인스턴스, 기본값만 쓰는 자리를 덮어씀, 같은 텍스처를 다른 자리에서도 씀, 두 단계 사슬, null 덮어쓰기, 레이어 일부만 덮어씀, 중복, sparse volume texture, 부모 없음 오류.
+   - EditorMesh(EditorTests): 세 상태의 켜짐과 툴팁, 항목 이름과 순서, 고르면 찾아가기 요청, 머티리얼 바꾸기 뒤 갱신, 모으기 실패.
 
 ### 8.8 UE와 다른 점
 
@@ -271,6 +293,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
 8. **없는 LOD Info 값**: UE `FSkeletalMeshLODInfo`의 `SectionsToPrioritize`·`bAllowMeshDeformer`·`SkinCacheUsage`·`MorphTargetPositionErrorTolerance`·`BakePose`·`BakePoseOverride`와 LOD 설정 에셋(`USkeletalMeshLODSettings`)·`NoRefStreamingLODBias`·Quality Level Min LOD는 Rocks에 데이터가 없다. 쓰는 기능이 생길 때 데이터와 행을 함께 더한다. 빈 행이나 꺼진 행으로 두지 않는다.
 9. **Screen Size 행의 값 칸**: UE는 머리 행에 기본값 칸과 플랫폼 덮어쓰기 더하기 단추를 두고, 덮어쓰기마다 지우기 단추가 있는 행을 둔다(`FPerPlatformPropertyCustomNodeBuilder` — PerPlatformPropertyCustomization.cpp). Rocks는 `PerPlatformFloat`가 보통 struct 행이라 머리 행의 값 칸이 비어 있고, 펼치면 Default와 덮어쓰기 표가 있다. 요청 MXR12(Inspector ST6d8)에서 `PerPlatform*` 값 모두를 UE 모양으로 바꾼다.
 10. **LOD 설정 행의 되돌리기 화살표 없음**: 배열 원소 안의 값(`sourceLods[n].*`)은 저장 차이 단위가 아니라 Inspector의 다른 원소 행처럼 화살표가 없다. 값은 실행 취소로 되돌린다.
+11. **텍스처 메뉴의 목록**: UE는 컴파일된 셰이더가 쓰는 텍스처만 보인다. Rocks는 그래프가 참조하는 텍스처(`referencedTextures`)를 보이므로, 출력에 이어지지 않은 노드의 텍스처도 나온다. 이 표는 저장할 때 맞춰지므로 저장하지 않은 그래프 편집은 저장 뒤에 반영된다. 메뉴 순서는 이름 순서다.
 
 ### 8.9 요청 MXR8 — Inspector 공개 에셋 칸
 
