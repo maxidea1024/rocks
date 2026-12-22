@@ -13,6 +13,7 @@
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/InstanceCullLists.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
@@ -633,6 +634,50 @@ TEST(Renderer_TerrainCullEntries) {
     CHECK(limited[2].row == 2 && limited[3].row == 2 &&
           (candidates[limited[3].listEntry] & render::InstanceCandidateIndexMask) ==
               MeshCandidates + 2);
+}
+
+// 간추리기 항목 범위와 묶음 시작: 앞에 다른 view의 항목이 있고(범위 시작 ≠ 0) 인스턴스 여럿인 메시
+// 묶음 뒤에 지형 항목이 온다. 지형 항목의 시작은 자기 자리다(0이거나 메시 묶음 시작이면 간추린
+// 목록에서 메시 자리를 덮어쓴다). 목록에 넣지 않은 지형 항목(listEntry 없음)은 세지 않는다.
+TEST(Renderer_InstanceCullLists) {
+    constexpr uint32 First = 10;
+    render::InstanceBatch depth;
+    depth.offset = First;
+    depth.count = 3;
+    render::InstanceBatch base;
+    base.offset = First + 3;
+    base.count = 2;
+    const render::InstanceBatch empty;
+    const render::InstanceBatch depthList[] = {depth, empty};
+    const render::InstanceBatch baseList[] = {base};
+    const Span<const render::InstanceBatch> lists[] = {depthList, baseList};
+    TerrainDrawItem terrain[3];
+    terrain[0].listEntry = First + 5;
+    terrain[1].listEntry = First + 6;
+
+    const render::InstanceCullRange range = render::FindInstanceCullRange(lists, terrain);
+    CHECK(range.begin == First && range.count == 7 && range.covered == 7);
+    CHECK(range.IsContiguous());
+    uint32 starts[7] = {};
+    render::FillInstanceCullStarts(range, lists, terrain, starts);
+    const uint32 expected[7] = {First, First, First, First + 3, First + 3, First + 5, First + 6};
+    for (uint32 index = 0; index < 7; ++index) {
+        CHECK(starts[index] == expected[index]);
+    }
+
+    // 사이에 다른 view의 항목이 끼면 이어지지 않는다.
+    terrain[1].listEntry = First + 7;
+    const render::InstanceCullRange broken = render::FindInstanceCullRange(lists, terrain);
+    CHECK(broken.count == 8 && broken.covered == 7 && !broken.IsContiguous());
+
+    // 지형만 있는 view와 빈 view다.
+    const Span<const Span<const render::InstanceBatch>> none;
+    terrain[1].listEntry = First + 6;
+    const render::InstanceCullRange only = render::FindInstanceCullRange(none, terrain);
+    CHECK(only.begin == First + 5 && only.count == 2 && only.IsContiguous());
+    const render::InstanceCullRange nothing =
+        render::FindInstanceCullRange(none, Span<const TerrainDrawItem>());
+    CHECK(nothing.begin == 0 && nothing.count == 0 && nothing.IsContiguous());
 }
 
 // 그림자 caster: castShadow 끔·겹치지 않음은 빠지고 숨은 행(mainPass 끔)은 들어간다. 마스크는

@@ -32,6 +32,7 @@
 #include <Renderer/HeightFog.h>
 #include <Renderer/HeterogeneousVolumeShadow.h>
 #include <Renderer/HeterogeneousVolumeShadowGpu.h>
+#include <Renderer/InstanceCullLists.h>
 #include <Renderer/MaterialVertexLayout.h>
 #include <Renderer/SkinRecords.h>
 #include <Renderer/RenderMeshTable.h>
@@ -8200,37 +8201,26 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         culling.entryCandidates = entryCandidates.Value();
         culling.totalIndices = static_cast<uint32>(renderer_->InstanceIndices().Size());
         {
-            const Array<InstanceBatch>* lists[] = {&view.batches, &view.materialDepthBatches,
-                                                   &view.velocityBatches, &view.baseBatches};
-            uint32 begin = culling.totalIndices;
-            uint32 end = 0;
-            for (const Array<InstanceBatch>* list : lists) {
-                for (const InstanceBatch& batch : *list) {
-                    if (batch.count > 0) {
-                        begin = batch.offset < begin ? batch.offset : begin;
-                        end = batch.offset + batch.count > end ? batch.offset + batch.count : end;
-                    }
-                }
-            }
-
+            const Span<const InstanceBatch> lists[] = {
+                view.batches.View(), view.materialDepthBatches.View(), view.velocityBatches.View(),
+                view.baseBatches.View()};
             // 지형 항목은 네 목록 바로 뒤에 있다(45.2.12절 TNR1d1 — 묶음마다 항목 하나).
             const Span<const TerrainDrawItem> terrainItems = view.terrainDraws.View();
-            uint32 terrainEntries = 0;
-            for (const TerrainDrawItem& item : terrainItems) {
-                if (item.listEntry != NoTerrainListEntry) {
-                    begin = item.listEntry < begin ? item.listEntry : begin;
-                    end = item.listEntry + 1 > end ? item.listEntry + 1 : end;
-                    ++terrainEntries;
-                }
-            }
-
-            if (begin > end) {
-                begin = end;
-            }
-
+            const InstanceCullRange range = FindInstanceCullRange(lists, terrainItems);
             const usize candidateCount = view.visibleRows.Size() + view.terrainCullRows.Size();
-            culling.entryBegin = begin;
-            culling.entryCount = end - begin;
+            culling.entryBegin = range.begin;
+            culling.entryCount = range.count;
+            // view 묶음은 InstanceIndices에 이어 붙는다(Renderer::BuildViews — view마다 네 목록과
+            // 지형 항목을 차례로, 그림자는 모든 view 뒤). 범위 안 항목이 모두 이 view 묶음이어야
+            // 간추리기가 다른 view 후보 번호를 읽지 않는다 — 계약 위반은 크게 알린다.
+            if (!range.IsContiguous()) {
+                Log::Error(LogRenderer,
+                           "Renderer view {View} instance batches are not contiguous ({Covered} of "
+                           "{Count} entries); the view is not drawn",
+                           view.view.id.slot.index, range.covered, range.count);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
             auto starts =
                 graph.Arena().TryNewArray<uint32>(culling.entryCount > 0 ? culling.entryCount : 1u);
             auto rows = graph.Arena().TryNewArray<uint32>(candidateCount > 0 ? candidateCount : 1u);
@@ -8238,42 +8228,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(!starts ? starts.Error() : rows.Error());
             }
 
-            // view 묶음은 InstanceIndices에 이어 붙는다(Renderer::BuildViews — view마다 네 목록과
-            // 지형 항목을 차례로, 그림자는 모든 view 뒤). 범위 안 항목이 모두 이 view 묶음이어야
-            // 간추리기가 다른 view 후보 번호를 읽지 않는다 — 계약 위반은 크게 알린다.
-            uint32 covered = terrainEntries;
-            for (const Array<InstanceBatch>* list : lists) {
-                for (const InstanceBatch& batch : *list) {
-                    covered += batch.count;
-                }
-            }
-
-            if (covered != culling.entryCount) {
-                Log::Error(LogRenderer,
-                           "Renderer view {View} instance batches are not contiguous ({Covered} of "
-                           "{Count} entries); the view is not drawn",
-                           view.view.id.slot.index, covered, culling.entryCount);
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            for (uint32 index = 0; index < culling.entryCount; ++index) {
-                starts.Value()[index] = 0;
-            }
-
-            for (const Array<InstanceBatch>* list : lists) {
-                for (const InstanceBatch& batch : *list) {
-                    for (uint32 index = 0; index < batch.count; ++index) {
-                        starts.Value()[batch.offset - begin + index] = batch.offset;
-                    }
-                }
-            }
-
-            for (const TerrainDrawItem& item : terrainItems) {
-                if (item.listEntry != NoTerrainListEntry) {
-                    starts.Value()[item.listEntry - begin] = item.listEntry;
-                }
-            }
-
+            FillInstanceCullStarts(range, lists, terrainItems,
+                                   Span<uint32>(starts.Value().Data(), culling.entryCount));
             for (usize index = 0; index < view.visibleRows.Size(); ++index) {
                 const uint32 row = view.visibleRows[index];
                 const uint32 gpuRow = gpuScene->GpuRowOf(row);

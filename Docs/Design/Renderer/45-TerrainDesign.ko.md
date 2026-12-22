@@ -344,7 +344,7 @@
 **완료 기준.**
 
 - d1:
-  - 단위 시험 — 후보·항목 배치(메시 뒤, 범위 이어짐, 그룹 비트, WPO 비트), 지형 항목의 `starts`, 상한 초과(depth·base가 함께 빠짐), 간접 template의 묶음 시작.
+  - 단위 시험 — 후보·항목 배치(메시 뒤, 범위 이어짐, 그룹 비트, WPO 비트), 지형 항목의 `starts`, 상한 초과(depth·base가 함께 빠짐). 간접 template의 묶음 시작은 Sandbox의 `instanceCount`로 본다(시작이 틀리면 수가 달라진다).
   - Sandbox — 벽 뒤 지형 component와 산 뒤 지형 component의 P1·P2·F `instanceCount`가 둘째 프레임부터 모두 0이고, 가리던 것을 치운 프레임은 P1 0·P2 1·F 1이다. 가림을 끈 실행과 깊이·장면 색이 bit로 같다(heightmap이 준비된 뒤의 프레임만. 준비 전 대체 평면은 bounds 밖에 놓인다).
   - holdout은 46.5절 기준이다: 지원·전파를 켜면 지형 안쪽 픽셀이 정확히 (0, 0, 0, 1)이고 지형 밖은 byte가 같다. 둘 중 하나라도 끄면 holdout이 없는 그림과 byte가 같다.
   - 장면 TR의 depth 기록 수 단언은 P1만 세도록 바꾼다(P2 기록이 늘어난다).
@@ -402,5 +402,5 @@
 - **TNR1b4(2026-12-22, 지형 개정 103).** Sandbox 장면 TW(`Programs/Sandbox/EditorSource` — 편집 데이터가 있는 `SandboxSource` 타깃)가 World에서 만든 지형을 그린다. 같은 값을 렌더러에 직접 넣은 지형과 깊이가 byte까지 같은지, LOD 0(화면 크기로 고름)과 강제 LOD 2 경계에 틈이 없는지, LOD 그룹을 나누면 같은 자리에 틈이 보이는지(틈 시험이 실제로 틈을 잡는지) 본다. 절차 지형은 장면 TR과 나눠 쓴다(`MaterialSceneTerrainContent.h`).
 - **TNR1c0(2026-12-22, 개정 640).** 45.2.11대로 구현했다(빌드·시험 전). 시험: `RenderMaterialTests.cpp`(값과 구조 나누기, 파라미터 번호·수만 바꾸기, 문맥·칸 재사용), `TerrainDrawsTests.cpp`(마스크 머티리얼 값만 바꾸면 그 caster만 서명이 바뀜, 엔진 기본 교체), `ShadowSetupTests.cpp`. Sandbox 머티리얼 장면은 텍스처 교체 프레임에서 새로 만든 머티리얼 0, 값만 바꾼 머티리얼 1인지 본다(`RendererGpu::MaterialBuildCount`·`MaterialValueUpdateCount`).
 - **TNR1c1·c2(2026-12-22, 개정 641).** 런타임 머티리얼(지형 14.4.1·14.4.2)을 메시 component와 지형 접점이 받는다. 렌더러 쪽 바뀜은 파라미터 값의 사본이다(45.2.11). 빌드·시험 전이다. 시험: `RenderMaterialTests.cpp`(`RenderMaterial_ParameterValuesAreCopied`), `RuntimeMaterialSceneTests.cpp`, `MeshRuntimeMaterialTests.cpp`, `RuntimeMaterialRenderCacheTests.cpp`.
-- **TNR1d1(2026-12-22, 개정 643).** 45.2.12절 d1대로 구현했다(빌드·시험 전). 지형 항목과 후보는 `AppendTerrainCullEntries`(`TerrainDraws.h/.cpp`)가 메시 velocity 묶음 바로 뒤에 붙이고, `RendererGpu`는 메시와 같은 간추리기·간접 인자에 넣는다. 가림 단계는 `TerrainDrawPhase.h`(직접·P1·P2·F)다. 되읽기 출력은 `RendererSceneOutput::depthIndirectArgs`·`baseIndirectArgs`이고, 그리기마다의 인자 번호는 `TerrainDrawRecord::indirectArg`다. holdout은 `TerrainRenderDesc::holdout` → `DrawBatch::alphaHoldout`이다.
+- **TNR1d1(2026-12-22, 개정 643).** 45.2.12절 d1대로 구현했다(빌드·시험 전). 지형 항목과 후보는 `AppendTerrainCullEntries`(`TerrainDraws.h/.cpp`)가 메시 velocity 묶음 바로 뒤에 붙이고, `RendererGpu`는 메시와 같은 간추리기·간접 인자에 넣는다. 가림 단계는 `TerrainDrawPhase.h`(직접·P1·P2·F)다. 되읽기 출력은 `RendererSceneOutput::depthIndirectArgs`·`baseIndirectArgs`이고, 그리기마다의 인자 번호는 `TerrainDrawRecord::indirectArg`다. holdout은 `TerrainRenderDesc::holdout` → `DrawBatch::alphaHoldout`이다. 리뷰 반영: 항목 범위와 묶음 시작을 `InstanceCullLists.h`의 순수 함수로 꺼내 단위 시험으로 본다(시작이 틀려도 간접 인자의 수는 맞아 화면 시험으로는 잡지 못한다). D24 장치의 깊이 비교는 깊이 bit만 본다.
   - 시험: `TerrainDrawsTests.cpp`(`Renderer_TerrainCullEntries` — 메시 항목·후보 뒤 자리, 그룹 비트, WPO 비트, 기다리는 행, 상한 초과. `Renderer_TerrainFrameIntegration` — 이어진 자리와 행 값), Sandbox 장면 TO(`MaterialSceneTerrainOcclusion.h/.cpp` — 벽 뒤·산 뒤 지형의 단계별 instance 수, 가림을 끈 run과 깊이·장면 색 비교, holdout 다섯 조합). 장면 TR의 깊이 수 단언은 P1과 P2를 따로 센다.

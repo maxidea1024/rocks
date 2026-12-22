@@ -62,13 +62,13 @@ using TerrainSceneCheck = void (*)(bool, const char*) noexcept;
 
 // (a) 그리기 값: 모든 지형 그리기의 행은 component 행이고 레코드 시작은 그 프레임 recordOfRow, LOD
 // index 범위는 그 LOD의 공유 기하 범위, LOD 블록 시작은 LOD 칸 수의 배수다. (b) 상한 초과 프레임
-// (1)·(2)는 지형 그리기가 없다. 그 뒤 프레임마다 Lit view 둘은 depth·base에 component 넷씩(블록
-// 시작 = view 번호 × LOD 칸 수), Wireframe view는 Wireframe pass에 넷(채우기가 없으면 base에
-// 넷)이다. (c) heightmap Pending 프레임 (3)·(4)는 모든 그리기가 검정 fallback이고 (5)·(6)은 아니다.
-// (d) 켬 run: (2)–(5)는 덜 그린 캐시 항목 때문에 Refresh view가 있고 (3)–(5)는 캐시 정적 pass에
-// 지형을 그린다. (6)은 모든 view가 Reuse이고 그림자 지형 그리기가 없다. 끔 run: 모든 view가
-// Uncached이고 (3)부터 그림자 지형은 atlas pass에만 그린다. (e) (5)·(6)의 두 run 표시 byte가 같고,
-// (6) 화면은 지형 없는 (1) 화면과 지형 픽셀 하한 이상 다르다.
+// (1)·(2)는 지형 그리기가 없다. 그 뒤 프레임마다 Lit view 둘은 1차 depth·2차 depth·base에
+// component 넷씩(블록 시작 = view 번호 × LOD 칸 수), Wireframe view는 Wireframe pass에 넷(채우기가
+// 없으면 base에 넷)이다. (c) heightmap Pending 프레임 (3)·(4)는 모든 그리기가 검정 fallback이고
+// (5)·(6)은 아니다. (d) 켬 run: (2)–(5)는 덜 그린 캐시 항목 때문에 Refresh view가 있고 (3)–(5)는
+// 캐시 정적 pass에 지형을 그린다. (6)은 모든 view가 Reuse이고 그림자 지형 그리기가 없다. 끔 run:
+// 모든 view가 Uncached이고 (3)부터 그림자 지형은 atlas pass에만 그린다. (e) (5)·(6)의 두 run 표시
+// byte가 같고, (6) 화면은 지형 없는 (1) 화면과 지형 픽셀 하한 이상 다르다.
 void CheckTerrainScene(const TerrainSceneReadback& cached, const TerrainSceneReadback& uncached,
                        TerrainSceneCheck check) noexcept;
 

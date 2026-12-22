@@ -177,7 +177,7 @@ void CheckHoldoutPixels(const char* name, const OcclusionRun::View& empty,
         return;
     }
 
-    const rocks::uint16 expected[4] = {0, 0, 0, rocks::Float16(1.0f).bits};
+    const rocks::uint16 expected[4] = {0, 0, 0, rocks::Float16::FromFloat(1.0f).bits};
     rocks::uint32 inside = 0;
     rocks::uint32 wrongInside = 0;
     rocks::uint32 wrongOutside = 0;

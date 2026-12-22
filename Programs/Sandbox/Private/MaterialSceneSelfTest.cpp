@@ -13547,6 +13547,9 @@ void RunTerrainScene(graphics::Device& device, Allocator& allocator,
 // 장면 TO(지형 HZB 가림과 holdout — 45.2.12절 TNR1d1, MaterialSceneTerrainOcclusion.h)이다. 벽은
 // 엔진 기본 머티리얼 cube이고 지형도 엔진 기본 머티리얼이다. heightmap은 첫 프레임 앞에 잇는다.
 constexpr render::RenderSceneId TerrainOcclusionSceneId{48, 1, 0};
+// D24UnormS8Uint 깊이 plane 되읽기에서 깊이 bit다. 위 8 bit는 정해지지 않은 값이라 비교 전에
+// 지운다.
+constexpr uint32 TerrainOcclusionDepth24Mask = 0x00FF'FFFFu;
 
 void RunTerrainOcclusionScene(graphics::Device& device, Allocator& allocator,
                               render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
@@ -13780,6 +13783,15 @@ void RunTerrainOcclusionScene(graphics::Device& device, Allocator& allocator,
                               view.depth) &&
                  ReadExported(device, handles, exports[index].color,
                               pixelCount * 4 * sizeof(uint16), view.color);
+            if (ok && gpu.SceneDepthFormat() == graphics::PixelFormat::D24UnormS8Uint) {
+                for (usize pixel = 0; pixel < pixelCount; ++pixel) {
+                    uint32 bits = 0;
+                    memcpy(&bits, view.depth.Data() + pixel * sizeof(bits), sizeof(bits));
+                    bits &= TerrainOcclusionDepth24Mask;
+                    memcpy(view.depth.Data() + pixel * sizeof(bits), &bits, sizeof(bits));
+                }
+            }
+
             Array<uint32> values[TerrainOcclusionScenePhases] = {
                 Array<uint32>(allocator), Array<uint32>(allocator), Array<uint32>(allocator)};
             for (uint32 phase = 0; ok && phase < TerrainOcclusionScenePhases; ++phase) {
