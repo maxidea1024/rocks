@@ -2,13 +2,15 @@
 
 #include <Object/PropertyPath.h>
 #include <Object/TypeLease.h>
+#include <Object/ValueSlotAccess.h>
 
 // 값 자리 풀기다(Docs/Design/StateTree/07-PropertyBinding.ko.md 7.2절 — UE property binding의
 // FPropertyBindingPath 풀기와 GetAddress 대응). struct 형식 하나의 경로를 컴파일 때 단계 목록으로
 // 풀고(ResolveValueLocation), 실행 때 그 단계 목록으로 값 주소를 얻는다(ResolveValueSteps). UE는
 // FProperty offset 사슬을 쓰지만 Rocks 리플렉션은 offset을 공개하지 않으므로 단계가 struct 멤버
 // 함수표의 값 자리 thunk(RuntimeStructFieldOps::address·element·instancedContent)를 가리킨다.
-// 클래스 필드 주소는 공개하지 않는다 — root는 struct다.
+// 클래스 필드 주소는 공개하지 않는다 — root는 struct다. root가 묶음(PropertyBag) struct면 첫 단계는
+// 멤버 번호로 칸을 찾는다(Docs/Design/StateTree/08-ParametersPropertyRef.ko.md 8.2절).
 //
 // 사용 예(컴파일 때 풀고 실행 때 주소를 얻는다):
 //   ValueLocation location;
@@ -31,6 +33,20 @@ using ValueElementAddress = void* (*)(void* arrayValue, usize index) noexcept;
 // Array<E> 값의 원소 수를 바꾼다(RuntimeStructFieldOps::resize).
 using ValueArrayResize = Result<void> (*)(void* arrayValue, usize count) noexcept;
 
+// 형식 지움 컨테이너 상자 값을 대상 상자의 형식 그대로 깊은 복사한다(새 상자에 만든 뒤 교환 —
+// 실패하면 대상 그대로). 두 상자의 원소·키·값 종류가 같아야 한다(아니면 InvalidArgument).
+using ValueContainerCopy = Result<void> (*)(void* target, const void* source) noexcept;
+
+// 묶음 멤버 칸(detail::ErasedSlot) 안에서 값이 있는 자리다.
+enum class ValueSlotPart : uint8 {
+    // 칸 자체다 — C++ 형식 값의 주소가 없어 ValueLocation::SlotAccess로 읽고 쓴다.
+    Slot,
+    // String 값이다.
+    Text,
+    // struct 값 또는 상자 값(Name·Text·컨테이너)이다.
+    Structure
+};
+
 // 값 자리 단계의 종류다.
 enum class ValueLocationStepKind : uint8 {
     // struct 값 → 멤버 값(member).
@@ -41,14 +57,19 @@ enum class ValueLocationStepKind : uint8 {
     ArrayElement,
     // InstancedStruct 값 → 담긴 struct 값(instanced — 담긴 형식이 instancedType이나 그 파생이어야
     // 한다, UE IsChildOf).
-    Instanced
+    Instanced,
+    // 묶음 값 → index번 멤버의 칸 안 slotPart 자리(root 단계만). 번호는 그 배치의 것이다 — 단계를
+    // 푼 배치와 같은 배치의 값에만 쓴다(부르는 쪽이 확인한다).
+    RuntimeMember
 };
 
 // 값 자리 단계 하나다. 함수 주소는 등록 사본이 아니라 모듈 정적 thunk(생성 함수표)라 그 모듈이
 // 붙어 있는 동안 유효하다. 쓰는 쪽은 단계를 자기 공용 단계 pool에 복사해 {시작, 수}로 가리킨다.
 struct ValueLocationStep {
     ValueLocationStepKind kind = ValueLocationStepKind::Member;
-    // 원소 단계의 index다(그 밖은 0).
+    // RuntimeMember 단계의 칸 안 자리다(그 밖은 Slot).
+    ValueSlotPart slotPart = ValueSlotPart::Slot;
+    // 원소 단계의 index 또는 RuntimeMember 단계의 멤버 번호다(그 밖은 0).
     uint32 index = 0;
     void* (*member)(void* structValue) noexcept = nullptr;
     void* (*element)(void* arrayValue, usize index) noexcept = nullptr;
@@ -147,8 +168,28 @@ public:
         return elementOps_;
     }
 
-    // 끝 값 형식의 값 연산 표다(정적 수명 — detail::ValueOpsOf). 통째 값·bit 멤버와 깊은
-    // 복사·무할당 교환이 되지 않는 형식은 null이다.
+    // 끝 값이 C++ 형식 값의 주소가 없는 묶음 멤버·원소(수·enum·참조)일 때 접근 표다(정적 수명 —
+    // 그 밖은 null). 그때 단계 목록은 칸 주소까지이고 Ops()는 접근 표의 native다.
+    const ValueSlotAccess* SlotAccess() const noexcept {
+        return slotAccess_;
+    }
+
+    // 끝 값이 묶음의 enum 원소 Array 통째일 때 원소의 접근 표다(ElementAddress가 칸 주소를 준다 —
+    // 그때 ElementOps는 null이다. 그 밖은 null).
+    const ValueSlotAccess* ElementSlotAccess() const noexcept {
+        return elementSlotAccess_;
+    }
+
+    // 끝 값이 묶음의 형식 지움 컨테이너(enum·struct 원소 Array, Name이 아닌 Set, Map) 통째일 때 두
+    // 상자 사이의 복사다(그 밖은 null). 이 값은 같은 형식의 C++ 컨테이너와 배치가 다르다. Ops()의
+    // copy는 원천 상자의 형식을 옮기므로 배치가 다른 묶음 사이에는 이 함수를 쓴다.
+    ValueContainerCopy ErasedCopy() const noexcept {
+        return erasedCopy_;
+    }
+
+    // 끝 값 형식의 값 연산 표다(정적 수명 — detail::ValueOpsOf. 묶음 struct 멤버의 것은 배치가
+    // 소유하므로 root lease를 쥔 동안만 유효하다). 통째 값·bit 멤버와 깊은 복사·무할당 교환이 되지
+    // 않는 형식은 null이다.
     const RuntimeValueOps* Ops() const noexcept {
         return ops_;
     }
@@ -222,6 +263,9 @@ private:
     ValueArrayResize arrayResize_ = nullptr;
     ValueElementAddress elementAddress_ = nullptr;
     const RuntimeValueOps* elementOps_ = nullptr;
+    const ValueSlotAccess* slotAccess_ = nullptr;
+    const ValueSlotAccess* elementSlotAccess_ = nullptr;
+    ValueContainerCopy erasedCopy_ = nullptr;
 };
 
 // root struct 형식의 path를 값 자리로 푼다. instancedTypes는 경로 단계마다 하나(빈 Span 또는 단계
@@ -232,7 +276,9 @@ private:
 // 단계 규칙: 멤버 단계는 스키마 멤버를 찾고(selector None), 원소 단계(selector Index)는 정적 배열
 // (범위를 여기서 본다)·Array<E>(실행 중에 본다)만, key 단계는 받지 않는다. 다음 단계로 내려가는
 // 값은 struct·struct 원소이거나 InstancedStruct(instancedTypes의 형식 — 비지 않은 struct,
-// InstancedStruct Base의 파생)다. bit 멤버는 마지막 단계만이다.
+// InstancedStruct Base의 파생)다. bit 멤버는 마지막 단계만이다. root가 묶음이면 첫 단계의 fieldId는
+// 서술 id이고, struct 멤버와 struct 원소 안으로만 내려간다. 다른 struct의 묶음 멤버 안으로는
+// 내려가지 않는다(NotStruct).
 //
 // 오류(failure에 사유와 단계 번호):
 //   - root가 struct가 아님: TypeMismatch(NotStruct).

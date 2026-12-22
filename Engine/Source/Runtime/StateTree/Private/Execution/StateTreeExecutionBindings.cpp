@@ -121,7 +121,7 @@ bool StateTreeExecutionCore::CopyBatch(StateTreeIndex16 batch, void* target) noe
         }
 
         if (copy.kind == StateTreeCopyKind::ObjectHandle) {
-            StateTreeCopyValues::WriteWeakHandle(toValue, object);
+            StateTreeCopyValues::WriteWeakHandle(to, toValue, object);
             continue;
         }
 

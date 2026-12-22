@@ -55,6 +55,7 @@ bool SameTargetPath(Span<const StateTreeBindingSegment> left,
 void ClearArrayPromotion(StateTreeCopyEnd& end) noexcept {
     end.elementAddress = nullptr;
     end.elementOps = nullptr;
+    end.elementSlotAccess = nullptr;
     end.arrayResize = nullptr;
 }
 
@@ -339,8 +340,10 @@ Result<void> StateTreeBindingCompiler::CompileBinding(uint16 nodeIndex, const Bi
             decision.kind = StateTreeCopyKind::ObjectHandle;
         }
     } else {
-        const StateTreeCopyRules::EndType sourceEnd = EndTypeOf(source);
-        const StateTreeCopyRules::EndType targetEnd = EndTypeOf(target);
+        const StateTreeCopyRules::EndType sourceEnd =
+            StateTreeCopyRules::EndTypeOf(types_, source.location);
+        const StateTreeCopyRules::EndType targetEnd =
+            StateTreeCopyRules::EndTypeOf(types_, target.location);
         decision = output ? StateTreeCopyRules::Decide(types_, targetEnd, sourceEnd)
                           : StateTreeCopyRules::Decide(types_, sourceEnd, targetEnd);
     }
@@ -375,8 +378,9 @@ Result<void> StateTreeBindingCompiler::CompileBinding(uint16 nodeIndex, const Bi
             uncopyable = &from;
         } else if (to.location.ElementAddress() == nullptr ||
                    to.location.ArrayResize() == nullptr ||
-                   (referenceElements && (to.location.ElementOps() == nullptr ||
-                                          to.location.ElementOps()->copy == nullptr))) {
+                   (referenceElements && to.location.ElementSlotAccess() == nullptr &&
+                    (to.location.ElementOps() == nullptr ||
+                     to.location.ElementOps()->copy == nullptr))) {
             uncopyable = &to;
         }
     }
@@ -431,6 +435,12 @@ Result<void> StateTreeBindingCompiler::CompileBinding(uint16 nodeIndex, const Bi
         ClearArrayPromotion(pending.copy.target);
     } else {
         (output ? pending.copy.target : pending.copy.source).arrayResize = nullptr;
+    }
+
+    // 상자 복사 함수는 BagContainer의 복사 방향 대상 것만 남긴다.
+    (output ? pending.copy.target : pending.copy.source).erasedCopy = nullptr;
+    if (decision.kind != StateTreeCopyKind::BagContainer) {
+        (output ? pending.copy.source : pending.copy.target).erasedCopy = nullptr;
     }
 
     return (output ? outputs : inputs).TryPushBack(pending);
@@ -801,6 +811,9 @@ Result<bool> StateTreeBindingCompiler::AppendEnd(uint16 nodeIndex, Side& side,
     end.writeBit = location.WriteBit();
     end.elementAddress = location.ElementAddress();
     end.elementOps = location.ElementOps();
+    end.elementSlotAccess = location.ElementSlotAccess();
+    end.slotAccess = location.SlotAccess();
+    end.erasedCopy = location.ErasedCopy();
     end.arrayResize = location.ArrayResize();
 
     // 단계 thunk와 값 연산 표가 가리키는 등록을 template이 붙잡는다(7.2절 수명).
@@ -897,34 +910,6 @@ bool StateTreeBindingCompiler::IsVisible(uint16 sourceNode, uint16 targetNode) c
     }
 
     return false;
-}
-
-StateTreeCopyRules::EndType StateTreeBindingCompiler::EndTypeOf(const Side& side) noexcept {
-    const ValueLocation& location = side.location;
-    StateTreeCopyRules::EndType type;
-    type.kind = location.Kind();
-    type.target = location.TargetType();
-    type.elementKind = location.ElementKind();
-    type.elementTarget = location.ElementTargetType();
-    type.keyKind = location.KeyKind();
-    type.keyTarget = location.KeyTargetType();
-    type.elementCount = location.ElementCount();
-    type.bit = location.IsBit();
-    type.whole = location.IsWholeValue();
-    if (type.kind == ValueKind::Enum) {
-        type.underlying = EnumUnderlying(type.target);
-    }
-
-    if (type.kind == ValueKind::Array && type.elementKind == ValueKind::Enum) {
-        type.elementUnderlying = EnumUnderlying(type.elementTarget);
-    }
-
-    return type;
-}
-
-ValueKind StateTreeBindingCompiler::EnumUnderlying(TypeId type) noexcept {
-    auto lease = types_.AcquireValueType(type, TypeKind::Enum);
-    return lease ? lease.Value().Enum().underlying : ValueKind::Opaque;
 }
 
 String StateTreeBindingCompiler::PathText(const Side& side) noexcept {

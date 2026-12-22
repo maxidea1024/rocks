@@ -1,5 +1,6 @@
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <ReflectionTestFixtures/AssignFixture.generated.h>
+#include <ReflectionTestFixtures/ClassDefaultsFixture.generated.h>
 #include <ReflectionTestFixtures/InterfaceFixture.generated.h>
 #include <ReflectionTestFixtures/MapFixture.generated.h>
 #include <ReflectionTestFixtures/TextFixture.generated.h>
@@ -24,6 +25,7 @@ using reflection_fixture::AssignInner;
 using reflection_fixture::AssignKindBase;
 using reflection_fixture::AssignKindCurrent;
 using reflection_fixture::AssignMixed;
+using reflection_fixture::DefaultsPair;
 using reflection_fixture::IFixtureReusable;
 using reflection_fixture::IFixtureUsable;
 using reflection_fixture::InterfaceUser;
@@ -172,6 +174,39 @@ TEST(PropertyBag_DescriptorValidation) {
 
     CHECK(layouts.Count() == 0);
     CHECK(fixture.Finish());
+}
+
+// 복사 연산이 없는 struct는 단일 값으로도 컨테이너 원소로도 담지 않는다(묶음은 값으로 복사된다).
+TEST(PropertyBag_RejectsStructWithoutCopy) {
+    SystemAllocator allocator;
+    TypeRegistry types{allocator};
+    RuntimeStructOps ops = GeneratedType<DefaultsPair>::Ops();
+    ops.copy = nullptr;
+    auto token = types.RegisterStruct(GeneratedType<DefaultsPair>::Schema(), ops);
+    REQUIRE(token);
+
+    const PropertyBagContainerType containers[] = {PropertyBagContainerType::None,
+                                                   PropertyBagContainerType::Array,
+                                                   PropertyBagContainerType::Map};
+    for (PropertyBagContainerType container : containers) {
+        PropertyBagPropertyDesc desc =
+            MakeDesc(allocator, SpeedId, "Pair", PropertyBagPropertyType::Struct,
+                     GeneratedType<DefaultsPair>::Id());
+        desc.container = container;
+        if (container == PropertyBagContainerType::Map) {
+            desc.keyType = PropertyBagPropertyType::Int32;
+        }
+
+        PropertyBagError reason = PropertyBagError::None;
+        auto lease =
+            types.PropertyBags().Acquire(Span<const PropertyBagPropertyDesc>(&desc, 1), &reason);
+        CHECK(!lease && lease.Error() == ErrorCode::InvalidArgument);
+        CHECK(reason == PropertyBagError::StructNotContainable);
+    }
+
+    CHECK(types.PropertyBags().Count() == 0);
+    CHECK(types.Unregister(token.Value()));
+    CHECK(types.Shutdown());
 }
 
 // 배치 공유·숨김·회수: 같은 서술은 같은 배치, 순서가 다르면 다른 배치, 숨김(조회·나열), 마지막 묶음

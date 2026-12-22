@@ -23,7 +23,8 @@ struct BindingValues {
     ROCKS_GENERATED_BODY()
 
     explicit BindingValues(Allocator& allocator) noexcept
-        : counts(allocator), ratios(allocator), labels(allocator), softOwner(allocator) {
+        : counts(allocator), ratios(allocator), labels(allocator), softOwner(allocator),
+          modes(allocator) {
     }
 
     ROCKS_PROPERTY() int32 count = 0;
@@ -45,6 +46,8 @@ struct BindingValues {
     ROCKS_PROPERTY() WeakObjectRef<TestContextObject> owner;
     ROCKS_PROPERTY() WeakObjectRef<TestDerivedContextObject> derivedOwner;
     ROCKS_PROPERTY() SoftObjectRef<TestContextObject> softOwner;
+    // 묶음의 형식 지움 enum Array와 주고받는다(Docs/Design/StateTree 8.8절).
+    ROCKS_PROPERTY() Array<TestContextEnum> modes;
 };
 
 } // namespace rocks::state_tree_fixture

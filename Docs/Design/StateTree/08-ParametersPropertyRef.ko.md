@@ -69,20 +69,31 @@ struct ValueSlotAccess {
 - 멤버 표는 값 종류마다 하나다. Enum은 underlying 종류(8종)마다 하나이고, 종류는 `Kind()`가 Enum으로, 대상 형식이 enum id로 그대로 나온다.
 - enum 원소 표는 따로 둔다(underlying 종류마다 하나). `ErasedArray`의 enum 원소는 `ErasedSlot`이 아니라 붙어 있는 int64라, 멤버 표로 쓰면 이웃 원소를 덮어쓴다.
 - `load`·`store`는 `AssignErasedSlot`과 같은 정규형을 쓴다. 변환 함수를 한곳에 두어 두 벌이 되지 않게 한다.
+- `store`는 enum 값이 선언된 열거자인지, 클래스가 Base의 파생인지 보지 않는다. C++ 멤버에 값을 쓰는 것과 같다. 형식 검사는 컴파일(7.7절)이 한다.
 - `Ops()`는 `native`를 돌려준다. `CanCopy()`는 참이다.
 
 **컨테이너**
 
 - 생성 상자 `Array<T>`: 원소 주소·원소 연산·길이 함수를 생성 멤버와 같은 thunk로 준다. 배치가 멤버마다 표 하나를 가리킨다.
 - `ErasedArray`: 원소 주소 함수는 struct 원소면 `StructAt`, enum 원소면 그 int64의 주소를 주고 범위 밖이면 null이다. 원소 수 세기(`StateTreeCopyArray`)가 null까지 세므로 enum 원소도 주소를 주어야 한다. 주지 않으면 길이를 0으로 보고 대상을 비운다. enum 원소의 int64 주소를 주는 공개 함수가 없으므로 `ErasedArray`에 더한다. enum 원소는 `ElementSlotAccess()`가 원소 표를, struct 원소는 `ElementOps()`가 배치의 struct 연산을 준다. 길이 함수는 `Reserve`·`AppendDefault`·`RemoveAt`로 만든다.
-- Map·Set: 통째 끝 값으로만 풀린다. 묶음 ↔ 묶음 복사는 대상 배치의 형식으로 원소마다 옮기는 기존 규칙(`BagCopyMember` — 2.13절: 상자 copy로 옮기면 원천 배치의 struct 연산을 가리킨다)을 쓴다. 묶음의 형식 지움 Map·Set ↔ C++ `Map`·`Set` 멤버는 `Unsupported`다(SRD57).
+- Map·Set: 통째 끝 값으로만 풀린다. 묶음 ↔ 묶음 복사는 대상 배치의 형식으로 원소마다 옮기는 기존 규칙(`BagCopyMember` — 2.13절: 상자 copy로 옮기면 원천 배치의 struct 연산을 가리킨다)을 쓴다. 묶음의 형식 지움 Map·Set ↔ C++ `Map`·`Set` 멤버는 호환되지 않는다(컴파일이 형식이 맞지 않는다는 `TypeMismatch` Error를 낸다 — SRD57).
 
 **복사 종류**(7.7절 표에 더한다)
 
 - 어느 한쪽에 `SlotAccess`가 있으면 지역 값 하나를 거친다: 소스가 칸이면 `load`로 지역 값에 읽고, 원래 복사 종류(Plain·Complex·Promote·ObjectHandle)를 지역 값 사이에서 하고, 대상이 칸이면 `store`로 쓴다. 지역 값 버퍼는 고정 크기(`StateTreeSlotValueBytes`)이고 가장 큰 native 값(`SoftObjectRef`)이 들어가는지 `static_assert`로 확인한다.
 - `Struct`·`Complex`(String·Name·Text·Struct 멤버)는 주소가 있으므로 그대로다.
 - 같은 형식 Array인데 한쪽이 `ErasedArray`면 `PromoteArray` 길(길이를 맞추고 원소마다)을 쓴다. 이때 승격 종류는 Opaque이고 원소 연산이 copy다.
+- 복사가 실패하면 대상은 그대로다. `PromoteArray`만 예외다: 길이를 바꾼 뒤 원소 하나가 실패하면 앞 원소는 이미 바뀌었다(7.7절 배열 승격과 같다).
 - 새 종류 `BagContainer`: 묶음 ↔ 묶음 Map·Set(그리고 두 쪽 모두 형식 지움인 Array).
+
+**SR2c1 구현 결정**
+
+- 끝 값 정보에 `SlotAccess()`·`ElementSlotAccess()`와 `ErasedCopy()`(형식 지움 상자 사이의 복사 함수 — 그 밖은 null)를 더한다. `ErasedCopy()`가 있는지가 "형식 지움 컨테이너" 표시도 겸한다(`EndType::erased`). `BagContainer` 복사는 대상 끝의 이 함수를 부른다.
+- 배치 사이 상자 복사(`CopyErasedArrayValue`·`CopyErasedMapValue`)는 묶음 옮기기(2.13절)의 것을 파일로 떼어 같이 쓴다. 값 자리 쪽은 struct 연산을 배치에서 찾지 않고 대상 상자가 쥔 것(`ErasedArray::Inner()`·`ErasedMapShape::valueInner`)을 넘긴다. 묶음의 상자는 늘 자기 배치의 연산을 쥐므로 같은 것이다.
+- Soft 원소 `Array`(생성 상자)는 길이 함수가 없다. 원소가 allocator 없이 만들어지지 않아서이며 C++ 멤버의 `resize`와 같은 규칙이다. 같은 형식끼리는 상자 복사(`Complex`)라 필요 없고, 파생 대상 Soft 배열 복사는 7.7절에도 없다.
+- 묶음 단계는 첫 단계뿐이다(`ValueLocationBag::ResolveStep`). 그 뒤 struct 안 경로는 보통 길을 탄다. 묶음 필드에는 용도 플래그가 없어 `Flags()`의 시작 값은 0이다.
+- 객체 소스 → 묶음 weak 멤버(`ObjectHandle`)도 칸 접근 표로 쓴다.
+- 끝 값의 형식 정보를 만드는 함수는 `StateTreeCopyRules::EndTypeOf`로 옮겼다(컴파일과 시험이 같은 것을 쓴다).
 
 **수명**
 

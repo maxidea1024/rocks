@@ -15,9 +15,9 @@ class TypeRegistry;
 // 사용 예:
 //   const StateTreeCopyRules::Decision decision = StateTreeCopyRules::Decide(types, from, to);
 //   if (!decision.compatible) { /* Error: properties are incompatible */ }
-class StateTreeCopyRules {
+class ROCKS_STATETREE_API StateTreeCopyRules {
 public:
-    // 끝 값 하나의 형식 정보다(ValueLocation에서 옮긴다 — enum은 underlying을 부르는 쪽이 채운다).
+    // 끝 값 하나의 형식 정보다(EndTypeOf가 ValueLocation에서 옮긴다).
     struct EndType {
         ValueKind kind = ValueKind::Opaque;
         TypeId target{};
@@ -32,6 +32,8 @@ public:
         ValueKind elementUnderlying = ValueKind::Opaque;
         bool bit = false;
         bool whole = false;
+        // 묶음의 형식 지움 컨테이너 통째다(같은 형식의 C++ 컨테이너와 배치가 다르다 — 8.2절).
+        bool erased = false;
     };
 
     struct Decision {
@@ -40,6 +42,9 @@ public:
         ValueKind promoteFrom = ValueKind::Opaque;
         ValueKind promoteTo = ValueKind::Opaque;
     };
+
+    // location 끝 값의 형식 정보다(enum의 underlying은 types에서 연다 — 열지 못하면 Opaque).
+    static EndType EndTypeOf(TypeRegistry& types, const ValueLocation& location) noexcept;
 
     // from → to 복사를 판정한다. 참조 파생(Weak·Soft)은 types에서 형식을 열어 본다(열지 못하면
     // 호환되지 않는다).

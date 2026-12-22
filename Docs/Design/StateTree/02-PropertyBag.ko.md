@@ -129,6 +129,7 @@ XF10 칸 정규형에는 Name 단일 값이 없다(`ErasedExternalMap.cpp:43-66`
 다음을 어긴 서술은 `InvalidArgument`(사유 `StructNotContainable`·`TooDeep`)다.
 
 - 서술의 Struct 값 형식은 InstancedStruct 담기 조건(`detail::CheckInstancedStructContent`)을 지켜야 한다: 강한 참조, Registry 컨테이너, InstancedStruct·PropertyBag, Required, WorldOnly 소유자 요구가 모두 없어야 한다.
+- 서술의 Struct 값 형식은 복사할 수 있어야 한다(복사 연산이 있음 — 단일 값과 컨테이너 원소 모두). 묶음은 값으로 복사되기 때문이다(SR2c1 리뷰).
 - 묶음 struct의 깊이(멤버 struct 깊이 + 1)는 `MaxStructDepth`(16) 이하여야 한다. 놓인 자리의 위치 깊이와의 합은 InstancedStruct와 같은 규칙으로 encode·decode·경로가 본다.
 - 묶음 안 묶음과 InstancedStruct 안 묶음은 놓을 수 없다(`ContainsInstancedStruct` 형질).
   - StateTree 노드 instance data가 매개변수 묶음을 담는 경우(RunParallelStateTree task의 `StateTreeReference` 매개변수)가 있다. 그래서 StateTree instance data의 기본값을 InstancedStruct에 두지 않는다. SR1 세부가 이 저장 자리를 정한다.

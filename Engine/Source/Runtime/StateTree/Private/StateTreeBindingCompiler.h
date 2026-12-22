@@ -109,9 +109,6 @@ private:
 
     // 소스 노드가 대상 노드보다 먼저 갱신되는지다(UE GetBindableStructs — 7.5절).
     bool IsVisible(uint16 sourceNode, uint16 targetNode) const noexcept;
-    // 끝 값의 판정 형식이다(enum은 underlying을 연다).
-    StateTreeCopyRules::EndType EndTypeOf(const Side& side) noexcept;
-    ValueKind EnumUnderlying(TypeId type) noexcept;
 
     // 진단 글자다(할당이 실패하면 짧아진다).
     String PathText(const Side& side) noexcept;

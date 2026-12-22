@@ -122,6 +122,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::modes",
+      "id": "fdc4c746dbb14f41aaa9347b6834923c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::BindingValues::other",
       "id": "1ee9a64b744841eea743ab944db2236e",
       "aliases": [],
