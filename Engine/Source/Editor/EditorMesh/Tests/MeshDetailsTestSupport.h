@@ -772,8 +772,8 @@ struct Sections : Details {
     uint64 KeyOf(uint32 lod, StringView path) noexcept {
         StringBuilder<> persist(allocator);
         CHECK(persist.TryAppendFormat("{}/LOD{}/{}", type, lod, path));
-        const auto field = view->FindField(persist.View());
-        return field.IsValid() ? field.Key() : 0;
+        // 필드 없는 사용자 정의 행은 IsValid가 거짓이라 키만 본다(없는 행이면 0).
+        return view->FindField(persist.View()).Key();
     }
 
     uint64 GroupKey(uint32 lod) noexcept {
@@ -896,11 +896,16 @@ public:
     uint32 warnings = 0;
 };
 
-// 시험 하나 동안 설치하는 Manual LogSystem이다.
+// 시험 하나 동안 설치하는 Manual LogSystem이다. 설치 때 나오는 앞 시험의 버림 알림은 세지 않는다.
 struct WarningCapture {
-    WarningCapture() noexcept : logs(allocator, MakeConfig()) {
-        REQUIRE(logs.AddSink(sink));
-        REQUIRE(logs.Start());
+    WarningCapture() noexcept : logs(allocator, MakeConfig()), installed(Started(logs, sink)) {
+        (void)Take();
+    }
+
+    static LogSystem& Started(LogSystem& logs, WarningSink& sink) noexcept {
+        CHECK(logs.AddSink(sink).IsOk());
+        CHECK(logs.Start().IsOk());
+        return logs;
     }
 
     static LogSystemConfig MakeConfig() noexcept {
@@ -921,6 +926,7 @@ struct WarningCapture {
     SystemAllocator allocator;
     WarningSink sink;
     LogSystem logs;
+    LogInstallScope installed;
 };
 
 } // namespace mesh_details_test

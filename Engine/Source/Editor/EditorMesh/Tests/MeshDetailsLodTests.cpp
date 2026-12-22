@@ -27,8 +27,7 @@ struct Lods : Sections {
     uint64 PickerKey(StringView tag) noexcept {
         StringBuilder<> persist(allocator);
         CHECK(persist.TryAppendFormat("{}/LODCustomMode/{}", type, tag));
-        const auto field = view->FindField(persist.View());
-        return field.IsValid() ? field.Key() : 0;
+        return view->FindField(persist.View()).Key();
     }
 
     SharedPtr<ui::Element> PickerValue(StringView tag) noexcept {

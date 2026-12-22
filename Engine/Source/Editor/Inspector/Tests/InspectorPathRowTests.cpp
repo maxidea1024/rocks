@@ -165,11 +165,16 @@ public:
     uint32 warnings = 0;
 };
 
-// 시험 하나 동안 설치하는 Manual LogSystem이다.
+// 시험 하나 동안 설치하는 Manual LogSystem이다. 설치 때 나오는 앞 시험의 버림 알림은 세지 않는다.
 struct WarningCapture {
-    WarningCapture() noexcept : logs(allocator, MakeConfig()) {
-        REQUIRE(logs.AddSink(sink));
-        REQUIRE(logs.Start());
+    WarningCapture() noexcept : logs(allocator, MakeConfig()), installed(Started(logs, sink)) {
+        (void)Take();
+    }
+
+    static LogSystem& Started(LogSystem& logs, WarningSink& sink) noexcept {
+        CHECK(logs.AddSink(sink).IsOk());
+        CHECK(logs.Start().IsOk());
+        return logs;
     }
 
     static LogSystemConfig MakeConfig() noexcept {
@@ -190,6 +195,7 @@ struct WarningCapture {
     SystemAllocator allocator;
     WarningSink sink;
     LogSystem logs;
+    LogInstallScope installed;
 };
 
 template <class Body>
