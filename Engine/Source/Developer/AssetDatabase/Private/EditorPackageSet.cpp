@@ -495,13 +495,6 @@ Result<void> EditorPackageSet::CloseOpened(Span<const AssetId> before) noexcept 
 }
 
 Result<void> EditorPackageSet::CloseTemporary(Span<const AssetId> before) noexcept {
-    // 편집을 조용히 버리지 않는다.
-    for (const EditorPackageInfo& info : open_) {
-        if (info.dirty && !HoldsAssetId(before, info.id)) {
-            return Result<void>::Failure(ErrorCode::Busy);
-        }
-    }
-
     return CloseNotIn(before, false);
 }
 
