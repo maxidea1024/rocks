@@ -687,13 +687,14 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | `Rock` | `marble_cliff_02` | 6.8 m | HeightBlend, 세 평면 투영 |
 | `Snow` | `snow_02` | 2 m | HeightBlend |
 
-- layer마다 1024² 두 장으로 묶는다. `_BH`는 RGB 색(sRGB)과 A 높이, `_NRA`는 RG 법선 XY(+V 방향이 초록), B 거칠기, A 가림이다. `_NRA`는 선형으로 가져온다. 묶는 스크립트 `make_terrain.py`는 같은 입력에 같은 byte를 낸다. 받은 원본은 저장소에 넣지 않고 URL과 md5만 적는다.
+- layer마다 1024² 두 장으로 묶는다. `_BH`는 RGB 색(sRGB)과 A 높이, `_NRA`는 RG 법선 XY(+V 방향이 초록), B 거칠기, A 가림이다. `_NRA`는 선형으로 가져온다. 묶는 스크립트는 `pack_textures.py`이고 같은 원본에 같은 픽셀을 낸다. 받은 원본은 저장소에 넣지 않고 URL과 md5만 적는다(스크립트가 받아서 확인한다). 머티리얼 소스와 가져오기 명령은 `make_terrain.py`가 만든다. 그래프를 짓는 도구는 쇼케이스 생성기의 것을 함께 쓴다.
 - 높이는 layer마다 가장 낮은 값과 높은 값(1과 99 백분위)을 0과 1로 편다. 그래야 `HeightBlend`가 layer 사이에서 고르게 겨룬다.
+- 법선에서 평균 기울기를 뺀다. 원본 둘(`forrest_ground_01`, `snow_02`)은 평균 법선이 한쪽으로 기울어 있어, 그대로 쓰면 넓은 땅 전체가 기운 것처럼 밝아진다.
 - layer info 넷은 섞기 방식이 `FinalWeightBlending`이다. 물리 재질은 layer마다 하나이고 마찰만 다르다(눈 0.2, 자갈 0.6, 풀 0.7, 바위 0.8).
 - 머티리얼 `M_TerrainMountain`: `Material.MakeAttributes` 넷을 `Terrain.LayerBlend` 하나가 섞고 출력 노드의 Attributes로 나간다. 법선은 world 공간이다(`traits.tangentSpaceNormal` 끔). 투영마다 텍스처의 축이 world의 축과 같으므로, 지형 법선 N에 텍스처 법선 t를 `normalize(N + t.x · U축 + t.y · V축)`으로 더한다.
-- **절벽.** `Rock`은 `Terrain.LayerCoords` XZ와 YZ, 위를 보는 면은 XY로 읽고 |N|의 거듭제곱으로 섞는다. XY로만 읽으면 절벽에서 늘어난다. 나머지 layer는 XY 하나다.
+- **절벽.** `Rock`은 `Terrain.LayerCoords` XZ와 YZ, 위를 보는 면은 XY로 읽고 |N|의 거듭제곱으로 섞는다. XY로만 읽으면 절벽에서 늘어난다. 나머지 layer는 XY 하나다. 옆에서 투영하는 좌표는 높이를 지형 local 단위로 읽으므로(UE와 같다) 지형의 X, Y, Z scale이 같아야 텍스처가 찌그러지지 않는다. 장면은 셋 다 400이다(높이 범위 ±1024 m, 한 단계 3.1 cm).
 - **먼 거리.** 같은 텍스처를 가까운 크기와 그 열 배쯤의 크기로 읽고 카메라 거리로 넘어간다. 색에는 수백 m 주기의 큰 무늬(같은 텍스처의 높이 채널)를 곱한다. 두 크기의 비는 정수가 아니게 해서 무늬가 겹치지 않는다.
-- 색 보정(밝기, 채도, 색조)과 법선 세기는 파라미터다. 다른 지형은 머티리얼 instance로 바꿔 쓴다. sampler는 모두 공유 Wrap이다.
+- 텍스처 크기(m), 지형 칸의 크기, 거리, 색 보정(색조, 채도), 거칠기, 법선 세기는 파라미터다. 다른 지형은 머티리얼 instance로 바꿔 쓴다. sampler는 모두 공유 Wrap이다.
 
 **TN5g3 — 높이와 weight.** `BuildMountainTerrain(seed, size)`는 World를 모르는 순수 함수다. 같은 실행 파일에서 같은 seed와 크기면 byte가 같다(입력을 나누는 순서가 스레드 수와 무관하다).
 
@@ -704,7 +705,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 **TN5g4 — 장면.** 구멍 장면(14.7.4절)과 같은 `SourceShowcase`다. 두 장면이 함께 쓰는 것(해, 고정 노출, component의 조합 머티리얼 모으기, 병합과 렌더 자료 처리)은 `TerrainShowcaseSupport`로 떼어 구멍 장면도 쓴다. 구멍 장면의 테이블 소스는 `TerrainPackageLayers`로 바꾼다.
 
-- **지형.** component 8×8, subsection 63칸 둘(정점 1009²), 칸 400 cm라 한 변 4032 m다. `CreateTerrain`에 높이를 주고, `TerrainWorldEdit::WriteWeights`로 layer마다 weight를 쓴 뒤 병합한다.
+- **지형.** component 8×8, subsection 63칸 둘(정점 1009²), scale이 셋 다 400 cm라 한 변 4032 m다. `CreateTerrain`에 높이를 주고, `TerrainWorldEdit::WriteWeights`로 layer마다 weight를 쓴 뒤 병합한다.
 - **조명.** 낮은 해(고도 약 25°, 능선에 비스듬히), 하늘 대기, 실시간 하늘빛, 높이 안개. 해의 그림자 거리는 지형 전체다. 노출은 고정한다.
 - **카메라.** 셋: 전경(능선 전체와 하늘), 중간(layer 경계가 보이는 비탈), 가까이(사람 눈높이의 지면). 자리는 높이와 weight에서 정한다: 전경은 가장 높은 곳을 바라보고, 중간과 가까이는 네 layer가 모두 있는 비탈을 고른다. seed를 바꿔도 장면이 선다.
 - **크기.** 창 크기를 정하는 호스트 옵션 `--window-size WxH`를 더한다(기본 1280×720). 이 장면은 1920×1080 이상으로 찍는다.
