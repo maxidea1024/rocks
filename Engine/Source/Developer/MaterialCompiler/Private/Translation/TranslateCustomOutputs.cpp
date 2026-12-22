@@ -147,8 +147,8 @@ Result<void> Translator::TranslateCustomOutput(const nodegraph::GraphNode& node,
 
                 value = coordinates.Value();
             } else {
-                // 연결 → 핀 사용자 값 → 정의 기본값(Input), 그것도 없으면 표 기본값이다(UE Const*
-                // 속성 — 6.11절 MS2d3). 연결이 있는데 값이 없으면 위쪽 오류다.
+                // 연결 → 핀 사용자 값 → 정의 기본값(Input), 그것도 없으면 테이블 기본값이다(UE
+                // Const* 속성 — 6.11절 MS2d3). 연결이 있는데 값이 없으면 위쪽 오류다.
                 auto read = context.Input(input.key);
                 if (!read) {
                     return Result<void>::Failure(read.Error());

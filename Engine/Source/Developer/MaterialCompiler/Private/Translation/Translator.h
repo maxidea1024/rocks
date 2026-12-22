@@ -74,7 +74,7 @@ inline constexpr usize MaxExpandedMaterialNodes = 65536;
 // 함수 호출 깊이 상한이다(주 그래프 호출이 1 — 넘으면 V9).
 inline constexpr uint32 MaxFunctionCallDepth = 64;
 
-// ReportInFunction의 "안쪽 함수 없음" 표지다.
+// ReportInFunction의 "안쪽 함수 없음" 마커다.
 inline constexpr uint32 NoInnerFunction = NumericLimits<uint32>::Max();
 
 // 레이어 노드 하나의 레이어 수 상한이다(6.12절 MS2e3 — UE에는 상한이 없다, 넘으면 V14).
@@ -193,7 +193,7 @@ public:
     // 사용자 aggregate 배치다(6.12절 개정 88). 해석한 asset의 배치 번호(없으면
     // NoAggregateLayout)다.
     uint32 FindAggregateLayout(Guid asset) const noexcept;
-    // 배치 하나를 더하고 그 번호를 돌려준다(slots는 번역기 칸 표 밖의 배열이어야 한다).
+    // 배치 하나를 더하고 그 번호를 돌려준다(slots는 번역기 칸 테이블 밖의 배열이어야 한다).
     Result<uint32> AddAggregateLayout(Guid asset, StringView name,
                                       Span<const AggregateSlot> slots) noexcept;
     const AggregateLayout& AggregateLayoutAt(uint32 layout) const noexcept {
@@ -222,7 +222,7 @@ public:
     Result<bool> CopyAggregate(IrValueId value, uint32& layout,
                                Array<IrValueId>& out) const noexcept;
 
-    // 속성 정의다(내장 → 등록 표 순, 없으면 nullptr).
+    // 속성 정의다(내장 → 등록 테이블 순, 없으면 nullptr).
     const MaterialAttributeDefinition* FindAttribute(Guid id) const noexcept;
     const MaterialAttributeDefinition* FindAttributeByName(StringView name) const noexcept;
     // 표면 값의 기록이다. 표면 값이 아니면 nullptr이다.
@@ -325,7 +325,7 @@ private:
     // 이름 있는 재경유 쓰임 노드가 가리키는 선언 노드의 색인이다. 그런 노드가 아니거나 속성을
     // 읽지 못하면 nullptr이다(진단은 lowering이 한다).
     const usize* NamedRerouteDeclaration(const nodegraph::GraphNode& consumer) const noexcept;
-    // lowering 함수 하나를 표에 넣는다. type이 문서에 없는 이름이면 아무 일도 하지 않는다.
+    // lowering 함수 하나를 테이블에 넣는다. type이 문서에 없는 이름이면 아무 일도 하지 않는다.
     Result<void> AddLowering(StringView type, const NodeLowering& lowering, bool lazyInputs,
                              Span<const StringView> eagerInputs) noexcept;
 
@@ -641,7 +641,7 @@ private:
     HashMap<PinKey, bool, PinKeyHash> cutInputs_;
     Name namedRerouteUsage_;
     Array<IrResult> results_;
-    // 참조한 파라미터 컬렉션이다(처음 참조 순 — 상한 검사용, 모듈 표는 asset id 순으로 따로
+    // 참조한 파라미터 컬렉션이다(처음 참조 순 — 상한 검사용, 모듈 테이블은 asset id 순으로 따로
     // 만든다).
     Array<Guid> collections_;
     // 자기 샘플러를 쓰는 텍스처 slot이다(상한 검사용 — 출처 | id).
@@ -676,7 +676,7 @@ private:
     Array<AttributeRange> attributeRanges_;
     // 출력 노드 속성 집합의 픽셀 칸이다(useMaterialAttributes — 표면·custom 출력이 읽는다).
     Array<MaterialAttributeEntry> attributeOutputs_;
-    // 사용자 aggregate 배치와 칸 표다(6.12절 개정 88).
+    // 사용자 aggregate 배치와 칸 테이블이다(6.12절 개정 88).
     Array<AggregateLayout> aggregateLayouts_;
     Array<AggregateSlot> aggregateSlots_;
     // aggregate 기록이다(AggregateRef 즉시값 [0]이 번호 — 칸 값은 aggregateValues_[first, first +

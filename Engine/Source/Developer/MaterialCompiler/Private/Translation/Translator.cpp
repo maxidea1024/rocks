@@ -1151,11 +1151,11 @@ Result<void> Translator::PlanOrder(Span<const usize> starts, Array<usize>& order
 }
 
 Result<void> Translator::CheckParameterNames() noexcept {
-    // V8(6.8절): 파라미터 표지 노드의 parameterName이 대소문자 무시로 같고 종류가 다르면 오류다.
+    // V8(6.8절): 파라미터 마커 노드의 parameterName이 대소문자 무시로 같고 종류가 다르면 오류다.
     // scope별이다(6.12절 MS2e2): 주 그래프와 "공유" 파라미터는 전역 scope(Guid{}) 하나, 공유가 아닌
     // 사본 파라미터는 그 호출 노드 scope다.
     // 종류는 파라미터 값 hook의 MaterialParameterType이다(UE EMaterialParameterType — 개정 58
-    // UXR16). 파라미터 표지 노드는 모두 hook을 가진다(카탈로그 등록 검사).
+    // UXR16). 파라미터 마커 노드는 모두 hook을 가진다(카탈로그 등록 검사).
     struct Seen {
         StringView name;
         MaterialParameterType kind = MaterialParameterType::Scalar;
@@ -1179,7 +1179,7 @@ Result<void> Translator::CheckParameterNames() noexcept {
         }
 
         if (definition->parameterValue == nullptr) {
-            // 카탈로그가 막는다(파라미터 표지 노드는 hook이 있어야 등록된다) — 정의 결함이다.
+            // 카탈로그가 막는다(파라미터 마커 노드는 hook이 있어야 등록된다) — 정의 결함이다.
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
@@ -2417,7 +2417,7 @@ Result<void> Translator::Run() noexcept {
         return defined;
     }
 
-    // 결과가 있는 custom 출력 이름이다(표 순서 — 6.11절 MS2d3).
+    // 결과가 있는 custom 출력 이름이다(테이블 순서 — 6.11절 MS2d3).
     out_.customOutputs.Clear();
     for (const CustomOutputKind& kind : CustomOutputKinds()) {
         for (const IrResult& result : out_.module.Results()) {

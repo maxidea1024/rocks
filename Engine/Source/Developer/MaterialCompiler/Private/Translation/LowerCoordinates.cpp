@@ -9,8 +9,8 @@
 #include "LoweringTable.h"
 #include "Translator.h"
 
-// 좌표·위치·view 값·경계 노드 lowering이다(Docs/Design/MaterialSystem 6.9절 MS2b2a lowering 표).
-// 근거는 UE MaterialExpressions.cpp의 Compile과 HLSLMaterialTranslator.cpp의 번역 함수다.
+// 좌표·위치·view 값·경계 노드 lowering이다(Docs/Design/MaterialSystem 6.9절 MS2b2a lowering
+// 테이블). 근거는 UE MaterialExpressions.cpp의 Compile과 HLSLMaterialTranslator.cpp의 번역 함수다.
 namespace rocks::material::detail {
 
 namespace {

@@ -5,7 +5,7 @@
 #include "MathValues.h"
 #include "PowerValue.h"
 
-// 수학 노드 lowering이다(Docs/Design/MaterialSystem 6.8절 lowering 표). 근거는 UE
+// 수학 노드 lowering이다(Docs/Design/MaterialSystem 6.8절 lowering 테이블). 근거는 UE
 // MaterialExpressions.cpp의 Compile, MaterialExpressionsToMIR.cpp의 Build, 연산 원문은
 // HLSLMaterialTranslator.cpp다.
 namespace rocks::material::detail {

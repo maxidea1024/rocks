@@ -20,7 +20,7 @@ namespace rocks::material::detail {
 
 namespace {
 
-// 설정되지 않은 Displacement 칸의 값이다(UE CompileDefaultValue −1 — "연결 없음" 표지, 6.12절).
+// 설정되지 않은 Displacement 칸의 값이다(UE CompileDefaultValue −1 — "연결 없음" 마커, 6.12절).
 constexpr float LoweringDisplacementUnset = -1.0f;
 
 // 즉시값 bit에서 float다(IR 상수 성분 — 6.8절 "값").
@@ -320,7 +320,7 @@ LoweringContext::FindAttributeByName(StringView name) const noexcept {
 }
 
 Result<const MaterialAttributeDefinition*> LoweringContext::FindAttributeByKey(Name key) noexcept {
-    // 키 = 속성 이름이다(내장 → 등록 표 — 6.12절 MS2e1 Aggregate).
+    // 키 = 속성 이름이다(내장 → 등록 테이블 — 6.12절 MS2e1 Aggregate).
     auto text = translator_.Names().Acquire(key);
     if (!text) {
         return Result<const MaterialAttributeDefinition*>::Failure(text.Error());

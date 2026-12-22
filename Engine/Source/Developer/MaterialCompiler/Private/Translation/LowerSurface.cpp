@@ -370,7 +370,7 @@ Result<void> LowerShadingModel(LoweringContext& context) noexcept {
     return context.Output("Result", value.Value());
 }
 
-// 고전 입력의 원천이다(6.12절 MS2e1 — 핀 연결 또는 속성 칸). attributes면 entries의 칸이 입력이고
+// 고전 입력의 소스이다(6.12절 MS2e1 — 핀 연결 또는 속성 칸). attributes면 entries의 칸이 입력이고
 // 없는 칸은 연결 없음과 같다. waterPins면 물 계수를 노드 핀에서 읽고, 아니면 기본값이다.
 struct ClassicSource {
     LoweringContext* context = nullptr;
@@ -626,7 +626,7 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
     }
 
     bool foliage = false;
-    // 기능 표지에 쓰는 shading model 집합과 입력으로 정하는가다(6.11절 LS-G3).
+    // 기능 마커에 쓰는 shading model 집합과 입력으로 정하는가다(6.11절 LS-G3).
     uint32 modelSet = 0;
     if (present) {
         if (modelInput.Value() == NoIrValue) {
