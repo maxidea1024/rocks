@@ -42,6 +42,24 @@ bool BindSourceIs(const PlumeCompiledScript& script, StringView name, PlumeUnifo
     return false;
 }
 
+// script의 인스턴스 매개변수 name 근원이 {kind, index, emitter}인가(시스템 단계 — PU5a 8.15절).
+bool BindParameterIs(const PlumeCompiledScript& script, StringView name,
+                     PlumeUniformSourceKind kind, int32 index, int32 emitter) noexcept {
+    if (script.parameterSources.Size() != script.parameters.Size() ||
+        StageUniform(script, name) != nullptr) {
+        return false;
+    }
+
+    for (usize parameter = 0; parameter < script.parameters.Size(); ++parameter) {
+        if (script.parameters[parameter].name.View() == name) {
+            const PlumeUniformSource& source = script.parameterSources[parameter];
+            return source.kind == kind && source.index == index && source.emitter == emitter;
+        }
+    }
+
+    return false;
+}
+
 // 메시지 code·subject가 있는가.
 bool BindHas(const PlumeCompiledSystem& compiled, PlumeCompileMessageCode code,
              StringView subject) noexcept {
@@ -97,13 +115,16 @@ TEST(PlumeCompiler_SystemUniformSources) {
     const PlumeCompiledScript& spawn = compiled.systemSpawn;
     CHECK(BindSourceIs(spawn, "Engine.DeltaTime", Kind::Engine, BindEngineIndex("Engine.DeltaTime"),
                        -1));
-    CHECK(BindSourceIs(spawn, "Engine.A.NumParticles", Kind::Engine,
-                       BindEngineIndex("Engine.Emitter.NumParticles"), 0));
+    // 시스템 단계의 Engine.<f>.·User.·Engine.Emitter. 읽기는 인스턴스 매개변수다(PU5a — 전역
+    // 엔진 값 Engine.DeltaTime과 <f>.X는 uniform 그대로).
+    CHECK(BindParameterIs(spawn, "Engine.A.NumParticles", Kind::Engine,
+                          BindEngineIndex("Engine.Emitter.NumParticles"), 0));
     CHECK(BindSourceIs(spawn, "A.Age", Kind::Engine, BindEngineIndex("Emitter.Age"), 0));
-    CHECK(BindSourceIs(spawn, "User.Scale", Kind::User, 0, -1));
-    CHECK(BindSourceIs(spawn, "User.Missing", Kind::Unbound, -1, -1));
-    CHECK(BindSourceIs(spawn, "Engine.Emitter.SpawnCountScale", Kind::Unbound, -1, -1));
+    CHECK(BindParameterIs(spawn, "User.Scale", Kind::User, 0, -1));
+    CHECK(BindParameterIs(spawn, "User.Missing", Kind::Unbound, -1, -1));
+    CHECK(BindParameterIs(spawn, "Engine.Emitter.SpawnCountScale", Kind::Unbound, -1, -1));
     CHECK(compiled.systemUpdate.uniformSources.Size() == compiled.systemUpdate.uniforms.Size());
+    CHECK(compiled.systemUpdate.parameterSources.Size() == compiled.systemUpdate.parameters.Size());
 
     const PlumeCompiledEmitter& a = compiled.emitters[0];
     CHECK(BindSourceIs(a.particleSpawn, "Engine.DeltaTime", Kind::Engine,
@@ -136,8 +157,8 @@ TEST(PlumeCompiler_SystemUniformTypeMismatch) {
     CHECK(compiled.messages.Size() == 2);
     CHECK(BindHas(compiled, PlumeCompileMessageCode::TypeMismatch, "User.Typed"));
     CHECK(BindHas(compiled, PlumeCompileMessageCode::TypeMismatch, "A.P1"));
-    CHECK(
-        BindSourceIs(compiled.systemSpawn, "User.Typed", PlumeUniformSourceKind::Unbound, -1, -1));
+    CHECK(BindParameterIs(compiled.systemSpawn, "User.Typed", PlumeUniformSourceKind::Unbound, -1,
+                          -1));
 }
 
 TEST(PlumeCompiler_SystemLiveConstants) {
