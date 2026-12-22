@@ -82,6 +82,7 @@
   1. **대기·안개**(IG6d1): 렌더러의 CPU 참조 함수(`Renderer/SkyAtmosphere.h`·`Renderer/HeightFog.h`)로 cube texel마다 계산한다.
   2. **먼 기하**(IG6d2): sky light에서 `skyDistanceThreshold`보다 먼 표면을 경로 추적한다(발광 + 직접광 + 간접광, diffuse). Static sky light면 정적 장면만, Stationary면 Mobility와 관계없이 넣는다. 하늘에만 보이는 물체는 라이트맵을 받지 않고, cube를 만든 뒤 장면에서 떼므로 굽기의 가림에도 들지 않는다(IGD87).
   3. **볼륨 구름**(IG6d3): 구름 머티리얼(볼륨 도메인)을 `BakeMaterialEvaluator`로 3D 점에서 평가하고(6.4절) 렌더러 CPU 참조식(`Renderer/VolumetricCloud.h`)으로 ray march한다. 세부는 14.13절이다.
+     sky 재질의 표면은 광선이 닿은 점마다 재질을 평가하고 안개와 구름을 덮는다(IG6d4 — 14.14절).
   4. 먼 표면의 specular는 넣지 않는다(굽기는 diffuse만 계산 — 6.2절, 15.2절).
 - 하늘 cube에서 중요도 표본용 등면적 맵과 밉 사슬을 만든다(14.10.7절). 하반구를 섞은 cube로 만든다. 두 백엔드가 같은 표를 쓴다.
 

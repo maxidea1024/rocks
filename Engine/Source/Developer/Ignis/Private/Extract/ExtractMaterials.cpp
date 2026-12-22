@@ -2,6 +2,7 @@
 #include "../Material/BakeMaterialScan.h"
 #include "../Material/BakeMaterialUse.h"
 #include "../Material/BakeMaterialValueBuild.h"
+#include "../Material/BakeSkyProgram.h"
 #include "ExtractState.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
@@ -54,6 +55,7 @@ struct SectionUse {
     ObjectHandle component{};
     bool vertex = false;
     bool skyOnly = false;
+    bool inSkyCapture = false;
 };
 
 bool UseLess(const SectionUse& left, const SectionUse& right) noexcept {
@@ -83,6 +85,8 @@ Result<void> CollectMaterials(ExtractState& state) noexcept {
             use.component = component.component;
             use.vertex = instance.resolution == 0;
             use.skyOnly = component.skyOnly;
+            use.inSkyCapture =
+                (instance.flags & BakeInstanceFlagBit(BakeInstanceFlags::SkyCapture)) != 0;
             if (auto pushed = uses.TryPushBack(use); !pushed) {
                 return pushed;
             }
@@ -98,6 +102,7 @@ Result<void> CollectMaterials(ExtractState& state) noexcept {
             // 하늘 전용은 뒤에 오므로, 첫 사용자가 굽는 물체면 여기서 걸러진다.
             last.vertexUser =
                 last.vertexUser || (use.vertex && (!use.skyOnly || isSkyOnlyMaterial));
+            last.inSkyCapture = last.inSkyCapture || use.inSkyCapture;
             continue;
         }
 
@@ -106,6 +111,7 @@ Result<void> CollectMaterials(ExtractState& state) noexcept {
         record.firstUser = use.component;
         record.firstUserKey = use.key;
         record.vertexUser = use.vertex;
+        record.inSkyCapture = use.inSkyCapture;
         isSkyOnlyMaterial = use.skyOnly;
         if (auto pushed = state.materials.TryPushBack(Move(record)); !pushed) {
             return pushed;
@@ -137,7 +143,8 @@ const shader::ShaderFormatFacts* HostFormatFacts(const ExtractState& state) noex
 }
 
 // 굽기 번역 대상이다: 품질 None, 프로젝트 셰이더 설정은 쿠킹과 같이 프로필에서. lightBake는
-// 표면만 참이다. 구름은 하늘에 보이는 그대로 찍으므로 보통 셰이더의 갈래를 쓴다(14.13.3절).
+// 표면만 참이다. 구름과 하늘에 찍는 sky 재질은 보이는 그대로 찍으므로 보통 셰이더의 갈래를
+// 쓴다(14.13.3·14.14.4절).
 material::MaterialTranslationTarget BakeTarget(const ExtractState& state,
                                                const shader::ShaderFormatFacts& facts,
                                                BakeMaterialUse use) noexcept {
@@ -407,18 +414,37 @@ Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcep
     return BuildValues(pass, representative.Value(), record);
 }
 
-// 조합의 공간과 근사 진단이다(IGN021 — 조합마다 한 번, 위치는 BakeMaterialScan::ApproximateSite).
-Result<void> FinishRecord(ExtractState& state, MaterialRecord& record) noexcept {
+// 조합의 공간, sky 재질인지, 근사 진단이다(IGN021 — 조합마다 한 번, 위치는
+// BakeMaterialScan::ApproximateSite).
+Result<void> FinishRecord(MaterialPass& pass, MaterialRecord& record) noexcept {
     if (record.translation == NoMaterialTranslation) {
         return Result<void>::Success();
     }
 
-    const bake_material::BakeMaterialScan& scan = state.translations[record.translation]->scan;
-    record.space = scan.space;
+    ExtractState& state = pass.state;
+    const MaterialTranslationRecord& made = *state.translations[record.translation];
+    const material::IrModule& module = made.translation.module;
+    record.space = made.scan.space;
+    record.isSky = bake_material::IsBakeSkyMaterial(record.traits, module);
     const bool overridesProfile = record.values && record.values->overridesProfile;
     const bool vertexEvaluated = record.space == BakeMaterialSpace::Instance && record.vertexUser;
-    const bake_material::BakeScanSite* site =
-        scan.ApproximateSite(overridesProfile, vertexEvaluated);
+    bake_material::BakeMaterialScan clip(state.allocator);
+    const bake_material::BakeScanSite* site = nullptr;
+    if (pass.use == BakeMaterialUse::Sky) {
+        site = made.scan.SkyApproximateSite();
+    } else if (record.isSky && record.inSkyCapture && made.usable) {
+        // 하늘에 찍는 값은 하늘 용도의 기록이 알린다. 구운 값에서는 clip만 하늘에 닿는다.
+        if (auto scanned = bake_material::ScanBakeMaterial(module, record.traits, pass.table, clip,
+                                                           bake_material::BakeScanRoots::Clip);
+            !scanned) {
+            return scanned;
+        }
+
+        site = clip.ApproximateSite(overridesProfile, vertexEvaluated);
+    } else {
+        site = made.scan.ApproximateSite(overridesProfile, vertexEvaluated);
+    }
+
     if (site == nullptr) {
         return Result<void>::Success();
     }
@@ -433,8 +459,30 @@ Result<void> TranslateRecords(MaterialPass& pass, Span<MaterialRecord> records) 
             return translated;
         }
 
-        if (auto finished = FinishRecord(pass.state, record); !finished) {
+        if (auto finished = FinishRecord(pass, record); !finished) {
             return finished;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 하늘에 찍는 sky 재질마다 하늘 용도의 기록을 만든다. 표면 번역을 못 쓰면 진단이 이미 있어 만들지
+// 않는다.
+Result<void> AddSkyMaterials(ExtractState& state) noexcept {
+    for (MaterialRecord& material : state.materials) {
+        if (!material.isSky || !material.inSkyCapture || !material.values) {
+            continue;
+        }
+
+        MaterialRecord record;
+        record.material = material.material;
+        record.firstUser = material.firstUser;
+        record.firstUserKey = material.firstUserKey;
+        record.inSkyCapture = true;
+        material.skyMaterial = static_cast<uint32>(state.skyMaterials.Size());
+        if (auto pushed = state.skyMaterials.TryPushBack(Move(record)); !pushed) {
+            return pushed;
         }
     }
 
@@ -499,8 +547,11 @@ Result<void> ResolveMaterials(ExtractState& state) noexcept {
             return Result<void>::Success();
         }
 
+        // Static sky light의 하늘은 시간이 0이라 시간을 읽는 재질도 정확하다.
+        const bool isStaticSky =
+            state.CapturesSky() && state.skies[0].sky.mobility == BakeLightMobility::Static;
         bake_material::BakeContextTable table(state.allocator);
-        if (auto built = table.Build(use); !built) {
+        if (auto built = table.Build(use, isStaticSky); !built) {
             return built;
         }
 
@@ -514,6 +565,16 @@ Result<void> ResolveMaterials(ExtractState& state) noexcept {
     };
     if (auto translated =
             translate(extract_materials::BakeMaterialUse::Surface, state.materials.View());
+        !translated) {
+        return translated;
+    }
+
+    if (auto added = extract_materials::AddSkyMaterials(state); !added) {
+        return added;
+    }
+
+    if (auto translated =
+            translate(extract_materials::BakeMaterialUse::Sky, state.skyMaterials.View());
         !translated) {
         return translated;
     }

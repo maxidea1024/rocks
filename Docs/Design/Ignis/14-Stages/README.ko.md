@@ -19,6 +19,7 @@
 - [14.11 IG6 세부](14.11-IG6Details.ko.md)
 - [14.12 IG6d 세부 — CapturedScene 하늘](14.12-IG6dDetails.ko.md)
 - [14.13 IG6d3 세부 — 하늘의 볼륨 구름](14.13-IG6d3Details.ko.md)
+- [14.14 IG6d4 세부 — 하늘의 sky 재질](14.14-IG6d4Details.ko.md)
 
 ### 14.1 선행 WT: WorldSettings 정식 구현
 

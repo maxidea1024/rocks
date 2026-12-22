@@ -1,7 +1,7 @@
 // CapturedScene 하늘의 먼 기하 시험이다(Docs/Design/Ignis 14.12.5·14.12.6·14.12.8절): 문턱, 덮은
 // 비율, 빛을 받는 벽, 대상 고르기, 하늘 전용 물체 떼어 내기, 대기·안개 너머의 표면, 레벨 지문,
 // 취소, 스케줄러와 무관함.
-#include "IgnisSkyCaptureFixture.h"
+#include "IgnisSkyDomeFixture.h"
 
 #include <Base/InitializerList.h>
 #include <Core/CancelToken.h>
@@ -371,10 +371,8 @@ TEST(BakeSkyGeometry_Medium) {
     constexpr double VolumeTolerance = 0.1;
     for (const bool hasFog : {false, true}) {
         SkyFixture fixture;
-        REQUIRE(
-            (fixture.ready && MakeGlow(fixture) &&
-             MakeSkyMaterial(fixture, OtherId, "/Game/Ignis/M_SkyDome", LinearColor::Black(), Glow,
-                             [](Material& material) noexcept { material.traits.isSky = true; })));
+        REQUIRE((fixture.ready && MakeGlow(fixture) &&
+                 MakeConstantDome(fixture, OtherId, "/Game/Ignis/M_SkyDome", Glow)));
         const ObjectHandle atmosphere = fixture.AddAtmosphere();
         const ObjectHandle sun = fixture.AddSun(ComponentMobility::Static, 0);
         const ObjectHandle fog = hasFog ? fixture.AddFog(FogHeight,
@@ -610,7 +608,11 @@ TEST(BakeSkyGeometry_UnusedSun) {
 // 들어간다. isSky도 들어간다.
 TEST(BakeSkyGeometry_StaticFingerprint) {
     SkyFixture fixture;
-    REQUIRE((fixture.ready && MakeGlow(fixture)));
+    REQUIRE((fixture.ready && MakeDomeMaterial(fixture, GlowId, "/Game/Ignis/M_SkyGlow",
+                                               [](DomeGraph& dome, Material& material) noexcept {
+                                                   material.traits.isSky = false;
+                                                   dome.Emit(dome.Color(Glow));
+                                               })));
     const ObjectHandle movable = fixture.AddFarWall(GlowId, ComponentMobility::Movable);
     const ObjectHandle wall = fixture.AddFarWall(GlowId);
     REQUIRE((!movable.IsNull() && !wall.IsNull()));
