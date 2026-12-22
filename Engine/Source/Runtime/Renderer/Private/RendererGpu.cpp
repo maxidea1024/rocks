@@ -1057,6 +1057,34 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 여러 겹 화소의 조명(8.7절)은 해독과 같은 렌더 경로라 함께 쿠킹된다.
+    DeferredLightingShaders layeredClosureLighting;
+    DeferredLightingShaders layeredClosureReflection;
+    if (layeredGBufferResolve.IsOpen()) {
+        auto opened = OpenDeferredLighting(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
+                                           desc_.irisNormal, layeredClosureLighting,
+                                           LayeredClosureLightingPixelType);
+        if (opened) {
+            opened = OpenDeferredLighting(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
+                                          desc_.irisNormal, layeredClosureReflection,
+                                          LayeredClosureReflectionPixelType);
+        }
+
+        if (!opened) {
+            if (opened.Error() != ErrorCode::NotFound) {
+                return opened;
+            }
+
+            Log::Error(
+                LogRenderer,
+                "Renderer has {Resolve} but no {Direct} or {Reflection} in the engine shader "
+                "set (recook the engine shaders)",
+                LayeredGBufferResolvePixelType.name, LayeredClosureLightingPixelType.name,
+                LayeredClosureReflectionPixelType.name);
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+    }
+
     // rect light atlas 채우기·필터(32.14.5절 RS9e2c): NotFound(옛 쿠킹)면 texture 있는 rect를 만날
     // 때 Error 한 번이다.
     // 광원 profile atlas 채우기(32.14.6절 RS9e3): NotFound(옛 쿠킹)면 IES 광원을 만날 때 Error 한
@@ -1553,6 +1581,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     ambientCubemapComposite_ = Move(ambientCubemapComposite);
     ambientCubemapCompositeMissingReported_ = false;
     layeredGBufferResolve_ = Move(layeredGBufferResolve);
+    layeredClosureLighting_ = Move(layeredClosureLighting);
+    layeredClosureReflection_ = Move(layeredClosureReflection);
     layeredGBufferResolveMissingReported_ = false;
     rectAtlas_ = Move(rectAtlas);
     rectAtlasOpen_ = rectAtlasOpen;
@@ -2780,6 +2810,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     waterCompositeOpen_ = false;
     ambientCubemapComposite_ = AmbientCubemapCompositeShaders{};
     layeredGBufferResolve_ = LayeredGBufferResolveShaders{};
+    layeredClosureLighting_ = DeferredLightingShaders{};
+    layeredClosureReflection_ = DeferredLightingShaders{};
     rectAtlas_ = RectLightAtlasShaders{};
     rectAtlasOpen_ = false;
     voxelize_ = VoxelizeShaders{};
@@ -10929,6 +10961,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return added;
                 }
 
+                // 여러 겹 화소는 단어에서 closure마다 조명한다(LayeredSurface 8.7절).
+                if (layeredView) {
+                    DeferredLightingInputs closures = lighting;
+                    closures.layeredSurface = output.layeredSurface;
+                    if (auto added = AddDeferredLightingPass(graph, cache, *shaders_,
+                                                             layeredClosureLighting_, closures);
+                        !added) {
+                        return added;
+                    }
+                }
+
                 // 반투명 조명 볼륨 광원 주입(52.6절 TLV2 — UE InjectTranslucencyLightingVolume,
                 // 직접광 뒤)이다. 항목이 없는 cascade는 dispatch가 없다.
                 if (!output.translucencyLightingVolume.ambient[0].IsNull()) {
@@ -11367,6 +11410,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                      reflectionEnvironment_, lighting, true);
                 !added) {
                 return added;
+            }
+
+            if (layeredView) {
+                DeferredLightingInputs closures = lighting;
+                closures.layeredSurface = output.layeredSurface;
+                if (auto added = AddDeferredLightingPass(graph, cache, *shaders_,
+                                                         layeredClosureReflection_, closures, true);
+                    !added) {
+                    return added;
+                }
             }
 
             // ambient cubemap 합성(52.9절 TLV4b — UE AddPostProcessingAmbientCubemap, 간접광 합성

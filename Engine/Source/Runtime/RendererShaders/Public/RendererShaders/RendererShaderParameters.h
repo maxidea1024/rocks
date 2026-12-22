@@ -1061,6 +1061,9 @@ struct alignas(16) DeferredLightingParameters {
     // 물체별 반투명 그림자 atlas(Renderer 52.12절 TLV6c4 — 직접광 PS가 그림자 광원의 표면 그림자에
     // 건다, 짝 샘플러 bilinear clamp, 그림자가 없는 프레임은 빈 atlas)다.
     TranslucentShadowResources translucentShadow;
+    // 다층 표면 화소 데이터의 단어 배열(LayeredSurface 8.7절)이다. closure 조명 PS
+    // (LayeredClosureLightingPixel·LayeredClosureReflectionPixel)만 읽고, 다른 진입점에서는 비운다.
+    GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> layeredSurface;
 };
 
 // 물 반사 합성 pass 파라미터 구조체다(Renderer 32.13절 RS9d3c — 엔진 타입

@@ -2651,6 +2651,9 @@ private:
     // 다층 표면 화소 데이터 해독이다(LayeredSurface 8.7절 — DeferredLayered와 같이 쿠킹된다).
     // 열리지 않았는데 Project가 DeferredLayered를 쿠킹했으면 Error 한 번이다.
     LayeredGBufferResolveShaders layeredGBufferResolve_;
+    // 여러 겹 화소의 직접광과 sky·반사 PS(LayeredSurface 8.7절)다. 해독 PS와 같이 열린다.
+    DeferredLightingShaders layeredClosureLighting_;
+    DeferredLightingShaders layeredClosureReflection_;
     bool layeredGBufferResolveMissingReported_ = false;
     bool ambientCubemapCompositeMissingReported_ = false;
     RenderTextureRef ambientCubemapReported_[PostSettings::MaxAmbientCubemaps];

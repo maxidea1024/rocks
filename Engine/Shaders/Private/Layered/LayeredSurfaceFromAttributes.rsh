@@ -17,9 +17,6 @@
 #include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 
-// 기존 모델의 fuzz 거칠기 = 0.5 + 0.5 × 거칠기다(fuzz 반응이 달라 좁힌 범위 — UE CreateLegacySlab).
-static const float LayeredLegacyFuzzRoughnessBias = 0.5;
-
 // 표면 말고 pass가 주는 값이다.
 struct LayeredSurfaceFrame {
     // world 픽셀 법선(양면 부호를 적용한 값)이다.
@@ -74,7 +71,7 @@ LayeredSlab LayeredSlabFromSurface(SurfaceAttributes surface, float3 normal) {
         slab.state |= surface.customData0 > 0.0 ? LayeredStateFuzz : 0u;
         slab.fuzzColor = surface.subsurfaceColor;
         slab.fuzzAmount = surface.customData0;
-        slab.fuzzRoughness = LayeredLegacyFuzzRoughnessBias + (1.0 - LayeredLegacyFuzzRoughnessBias) * slab.roughness;
+        slab.fuzzRoughness = LayeredLegacyFuzzRoughness(slab.roughness);
     }
 
     return slab;

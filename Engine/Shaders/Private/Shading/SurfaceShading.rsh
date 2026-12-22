@@ -12,6 +12,15 @@
 #include "/Engine/Private/Shading/MicrofacetTerms.rsh"
 #include "/Engine/Private/Shading/SurfaceAttributes.rsh"
 
+// 다층 표면 closure를 평가하는가다(Docs/Design/LayeredSurface 8.7절 — Layered/LayeredClosureLighting.rsf만 1).
+#ifndef LAYERED_SLAB_SHADING
+#define LAYERED_SLAB_SHADING 0
+#endif
+
+#if LAYERED_SLAB_SHADING
+#include "/Engine/Private/Layered/LayeredSurfaceTypes.rsh"
+#endif
+
 // 비금속 F0 배율(specular 1 → 8%)이다.
 static const float DielectricSpecularScale = 0.08;
 // ClearCoat 바닥층 roughness 상한(UE — 여러 층의 SphereSinAlpha 역함수를 위해 254/255로 자른다,
@@ -68,6 +77,11 @@ struct ShadingParameters {
     // 해독한다.
     float2 irisPlaneNormalCode;
     float2 irisCausticCode;
+#if LAYERED_SLAB_SHADING
+    // 다층 표면 closure와 그 접선(Docs/Design/LayeredSurface 8.7절)이다. closure 조명 pass만 채우고 읽는다.
+    LayeredSlab slab;
+    float3 tangent;
+#endif
 };
 
 bool IsShadingModelSupported(uint shadingModel) {
@@ -138,6 +152,10 @@ ShadingParameters MakeShadingParameters(SurfaceAttributes surface) {
     shading.clearCoatBottomNormal = surface.clearCoatBottomNormal;
     shading.irisPlaneNormalCode = surface.irisPlaneNormalCode;
     shading.irisCausticCode = surface.irisCausticCode;
+#if LAYERED_SLAB_SHADING
+    shading.slab = DefaultLayeredSlab();
+    shading.tangent = float3(1.0, 0.0, 0.0);
+#endif
     if (surface.shadingModel == ShadingModelHair) {
         // Hair BSDF는 roughness를 [1/255, 1]로 자른다(UE HairShading ClampedRoughness — GGX 하한이 아니다, 32.11절 RS9c).
         shading.roughness = max(saturate(surface.roughness), 1.0 / 255.0);

@@ -345,6 +345,19 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(layeredResolve->permutation.dimensions[2].defineName ==
           StringView("LAYERED_RESOLVE_CUSTOM_DATA"));
     CHECK(render::LayeredGBufferResolveCustomData == 4);
+    // 여러 겹 화소의 조명 PS 둘(8.7절)은 GBuffer 조명과 자원·퍼뮤테이션이 같다.
+    for (const StringView name :
+         {StringView("LayeredClosureLightingPixel"), StringView("LayeredClosureReflectionPixel")}) {
+        const shader::ShaderTypeDesc* closure = FindType(name);
+        REQUIRE(closure != nullptr);
+        CHECK(closure->renderPaths == shader::ShaderRenderPathDeferredLayered);
+        CHECK(closure->requiredFeatures == shader::ShaderFeatureAdaptiveSurface);
+        CHECK(closure->entryPoint == name);
+        CHECK(closure->sourcePath != deferredLighting->sourcePath);
+        CHECK(closure->parameterLayouts.Size() == deferredLighting->parameterLayouts.Size());
+        CHECK(closure->permutation.dimensions.Size() == 2);
+    }
+
     // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b, 산란 모드 32.8.5절 RS9b3c — 파라미터 셋(View·
     // SubsurfaceRecombine 상수·자원), 퍼뮤테이션 없음 — 모드는 draw 상수)다.
     const shader::ShaderTypeDesc* recombine = FindType("SubsurfaceRecombinePixel");
@@ -403,7 +416,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             type->name == StringView("TranslucencyLightingVolumeDebugCompute") ||
             type->name == StringView("ExposureIlluminanceCompute") ||
             type->name == StringView("AmbientCubemapCompositePixel") ||
-            type->name == StringView("LayeredGBufferResolvePixel")) {
+            type->name == StringView("LayeredGBufferResolvePixel") ||
+            type->name == StringView("LayeredClosureLightingPixel") ||
+            type->name == StringView("LayeredClosureReflectionPixel")) {
             return true;
         }
 

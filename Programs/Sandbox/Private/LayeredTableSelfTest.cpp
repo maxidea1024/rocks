@@ -3,9 +3,9 @@
 
 #include <Core/Math/MathUtility.h>
 
-// 미리 푼 표와 대조하는 다층 표면 probe의 CPU 쪽이다(Docs/Design/LayeredSurface 8.5·8.6절 LS2b·
-// LS2c1). 기대값은 셰이더 식을 옮기지 않고 따로 푼 값이다. 연산 트리는 위층과 아래층이 덮거나 덮지
-// 않는 네 조각의 빛을 하나씩 더했고, 모델 변환은 모델 정의에서 바로 냈다.
+// 미리 푼 표와 대조하는 다층 표면 probe의 CPU 쪽이다(Docs/Design/LayeredSurface 8.5–8.7절 LS2b·
+// LS2c1·LS2f). 기대값은 셰이더 식을 옮기지 않고 따로 푼 값이다. 연산 트리는 위층과 아래층이 덮거나
+// 덮지 않는 네 조각의 빛을 하나씩 더했고, 모델 변환은 모델 정의에서 바로 냈다.
 namespace sandbox::engine_shaders {
 
 namespace {
@@ -19,6 +19,8 @@ constexpr uint32 TableRecordWords = 4;
 struct TableGroup {
     const char* name;
     uint32 end;
+    // 0이면 표의 허용 오차를 쓴다.
+    float tolerance = 0.0f;
 };
 
 // CS 한 그룹이 채우는 기록 표 하나다.
@@ -148,10 +150,44 @@ constexpr TableGroup ConversionGroups[] = {
     {"Eye", ConversionRecords},
 };
 
+// fuzz 알베도와 부피 반사율은 맞춘 식이라 오차가 크다. 기대값은 fuzz lobe의 수치 적분과, 두께 1 m
+// 등방 산란 slab의 Monte Carlo 추적(광자 20만 개)이다.
+constexpr float FuzzAlbedoTolerance = 0.055f;
+constexpr float VolumeAlbedoTolerance = 0.11f;
+constexpr float FuzzLobeTolerance = 0.005f;
+
+constexpr float ExpectedClosures[][TableRecordWords] = {
+    {0.2415f, 0.1605f, 0.3687f, 0.5769f},
+    {0.9382f, 0.7208f, 0.4478f, 0.1495f},
+    {0.0651f, 0.9293f, 0.0f, 0.0f},
+    {1.0f, 1.0f, 0.5f, 0.0f},
+    {5.0f, 1.0f, 0.5f, 0.0f},
+    {1.0f, 1.0f, 0.2f, 0.0f},
+    {0.5f, 0.3f, 0.1f, 0.6f},
+    {0.3f, 0.3f, 0.0f, 0.6f},
+    {0.8f, 0.0f, 0.4f, 0.6f},
+    {0.04f, 0.04f, 0.04f, 0.0f},
+    {0.04f, 0.04f, 0.04f, 0.2f},
+    {0.04f, 0.04f, 0.04f, 0.0f},
+};
+
+constexpr uint32 ClosureRecords =
+    static_cast<uint32>(sizeof(ExpectedClosures) / sizeof(ExpectedClosures[0]));
+
+constexpr TableGroup ClosureGroups[] = {
+    {"fuzz albedo", 1, FuzzAlbedoTolerance},
+    {"volume albedo", 2, VolumeAlbedoTolerance},
+    {"fuzz lobe", 3, FuzzLobeTolerance},
+    {"model and marker", 6},
+    {"approximate diffuse", 9},
+    {"approximate F0", ClosureRecords},
+};
+
 void CheckTable(ProbeContext& context, const ProbeTable& table,
                 const Array<uint32>& words) noexcept {
     uint32 record = 0;
     for (const TableGroup& group : table.groups) {
+        const float tolerance = group.tolerance > 0.0f ? group.tolerance : table.tolerance;
         float worst = 0.0f;
         uint32 worstRecord = record;
         uint32 worstLane = 0;
@@ -178,8 +214,8 @@ void CheckTable(ProbeContext& context, const ProbeTable& table,
                  static_cast<double>(worst), worstRecord, worstLane,
                  static_cast<double>(BitsToFloat(words[worstWord])),
                  static_cast<double>(table.expected[worstRecord][worstLane]),
-                 static_cast<double>(table.tolerance));
-        ReportProbe(context, label, worst <= table.tolerance, detail);
+                 static_cast<double>(tolerance));
+        ReportProbe(context, label, worst <= tolerance, detail);
     }
 }
 
@@ -231,7 +267,9 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
         {"LayeredSurface.Operators", &shaders::LayeredOperatorProbe, ExpectedOperators,
          OperatorRecords, Span<const TableGroup>(OperatorGroups), OperatorTolerance},
         {"LayeredSurface.Conversion", &shaders::LayeredConversionProbe, ExpectedConversions,
-         ConversionRecords, Span<const TableGroup>(ConversionGroups), ConversionTolerance}};
+         ConversionRecords, Span<const TableGroup>(ConversionGroups), ConversionTolerance},
+        {"LayeredSurface.Closure", &shaders::LayeredClosureProbe, ExpectedClosures, ClosureRecords,
+         Span<const TableGroup>(ClosureGroups), ConversionTolerance}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);
     }

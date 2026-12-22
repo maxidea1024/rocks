@@ -9,72 +9,48 @@
 #pragma once
 
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Layered/LayeredClosureSurface.rsh"
 #include "/Engine/Private/Layered/LayeredSurfaceUnpack.rsh"
-#include "/Engine/Private/Layered/LayeredSubsurface.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 
-// 비금속 F0의 최댓값(specular 1)이다. 이보다 크면 금속이 섞인 표면이다.
-static const float LayeredDielectricF0Limit = DielectricSpecularScale;
-// 금속이 섞인 표면을 풀 때 가정하는 비금속 F0(specular 0.5)다.
-static const float LayeredAssumedDielectricF0 = 0.5 * DielectricSpecularScale;
-// GBuffer B의 shading model 칸(4 bit) 위 bit다. 켜진 화소는 closure를 따로 평가하는 pass가 조명한다.
-static const uint GBufferLayeredPixelBit = 0x10u;
-
-float LayeredLargestComponent(float3 color) {
-    return max(color.r, max(color.g, color.b));
-}
-
-// 확산색과 F0를 base color·metallic·specular로 바꾼다. MakeShadingParameters가 같은 확산색과 F0를 되찾는다. 비금속은
-// 그대로 풀리고, 금속이 섞이면 가장 밝은 성분으로 metallic을 푼다(d = 0.04일 때
-// d·m² + (D + F − 2d)·m + (d − F) = 0의 양의 근).
-void LayeredMetallicFromSlab(float3 diffuse, float3 f0, inout SurfaceAttributes surface) {
-    const float largestF0 = LayeredLargestComponent(f0);
-    surface.baseColor = diffuse;
-    surface.metallic = 0.0;
-    surface.specular = saturate(largestF0 / LayeredDielectricF0Limit);
-    if (largestF0 > LayeredDielectricF0Limit) {
-        const float dielectric = LayeredAssumedDielectricF0;
-        const float b = LayeredLargestComponent(diffuse) + largestF0 - 2.0 * dielectric;
-        const float discriminant = max(b * b - 4.0 * dielectric * (dielectric - largestF0), 0.0);
-        const float metallic = saturate((sqrt(discriminant) - b) / (2.0 * dielectric));
-        const float3 fromDiffuse = diffuse / max(1.0 - metallic, 1.0e-4);
-        const float3 fromF0 = saturate((f0 - dielectric * (1.0 - metallic)) / max(metallic, 1.0e-4));
-        surface.metallic = metallic;
-        surface.specular = 0.5;
-        surface.baseColor = saturate(lerp(fromDiffuse, fromF0, metallic * metallic));
+// closure 여럿을 시선 무게로 합친 근사 표면이다. AO·SSR·장면 텍스처·decal이 읽고, 조명은 closure마다 따로 한다.
+// 산란 profile closure가 있으면(바닥층 하나뿐이다) 화면 공간 산란이 이 화소를 찾도록 SubsurfaceProfile로 두고 base
+// color에 그 closure의 무게를 곱한 확산색을 둔다. 산란한 확산광에 나중에 곱하는 색이다.
+SurfaceAttributes LayeredApproximateSurface(inout LayeredReader reader, LayeredPixel layered, float topRoughness) {
+    float3 diffuse = float3(0.0, 0.0, 0.0);
+    float3 f0 = float3(0.0, 0.0, 0.0);
+    float3 scatterColor = float3(0.0, 0.0, 0.0);
+    float3 total = float3(0.0, 0.0, 0.0);
+    float profile = -1.0;
+    float radius = 0.0;
+    [loop]
+    for (uint index = 0u; index < layered.header.closureCount; ++index) {
+        const LayeredSlab slab = ReadLayeredSlab(reader, layered, topRoughness);
+        diffuse += slab.weight * slab.diffuseAlbedo;
+        f0 += slab.weight * slab.f0;
+        total += slab.weight;
+        if (LayeredScatterKind(slab.state) == LayeredScatterProfile) {
+            scatterColor = slab.weight * slab.diffuseAlbedo;
+            profile = float(slab.scatterProfile) / 255.0;
+            radius = slab.scatterRadius;
+        }
     }
-}
 
-// slab 하나를 가장 가까운 shading model의 표면으로 바꾼다. bottomNormalCode는 ClearCoat 아래 법선 부호다.
-SurfaceAttributes LayeredSurfaceFromSlab(LayeredSlab slab, out float2 bottomNormalCode) {
+    // 무게 합이 1보다 크면(더하기 연산) 색이 1을 넘지 않게 나눈다.
+    const float3 normalization = 1.0 / max(total, float3(1.0, 1.0, 1.0));
     SurfaceAttributes surface = DefaultSurfaceAttributes();
-    bottomNormalCode = slab.clearCoatBottomNormal;
     surface.shadingModel = ShadingModelDefaultLit;
-    surface.roughness = slab.roughness;
-    const uint scatter = LayeredScatterKind(slab.state);
-    float3 f0 = slab.f0;
-    if (scatter == LayeredScatterProfile) {
+    surface.roughness = topRoughness;
+    if (profile >= 0.0) {
         surface.shadingModel = ShadingModelSubsurfaceProfile;
-        surface.subsurfaceProfile = float(slab.scatterProfile) / 255.0;
-        surface.opacity = slab.scatterRadius;
-    } else if (scatter == LayeredScatterWrap || scatter == LayeredScatterTwoSidedWrap) {
-        surface.shadingModel =
-            scatter == LayeredScatterTwoSidedWrap ? ShadingModelTwoSidedFoliage : ShadingModelSubsurface;
-        surface.subsurfaceColor = LayeredSubsurfaceColor(slab.meanFreePath);
-        surface.opacity = LayeredWrapOpacity(slab.phaseAnisotropy);
-    } else if (HasLayeredState(slab.state, LayeredStateHaze) && slab.simpleClearCoat) {
-        surface.shadingModel = ShadingModelClearCoat;
-        surface.customData0 = slab.hazeWeight;
-        surface.customData1 = slab.hazeRoughness;
-    } else if (HasLayeredState(slab.state, LayeredStateFuzz)) {
-        surface.shadingModel = ShadingModelCloth;
-        surface.subsurfaceColor = slab.fuzzColor;
-        surface.customData0 = slab.fuzzAmount;
-        // 묶을 때 F0에 곱한 fuzz 아래 몫을 되돌린다. fuzz가 전부면 F0는 쓰이지 않는다.
-        f0 = saturate(f0 / max(1.0 - slab.fuzzAmount, 1.0 / 255.0));
+        surface.subsurfaceProfile = profile;
+        surface.opacity = radius;
+        surface.baseColor = saturate(scatterColor);
+        surface.specular = saturate(LayeredLargestComponent(f0 * normalization) / LayeredDielectricF0Limit);
+    } else {
+        LayeredMetallicFromSlab(diffuse * normalization, f0 * normalization, surface);
     }
 
-    LayeredMetallicFromSlab(slab.diffuseAlbedo, f0, surface);
     return surface;
 }
 
@@ -91,10 +67,12 @@ GBufferTargets LayeredGBufferFromPixel(uint2 pixel, LayeredTopLayer topLayer, ui
     data.customData = float4(0.0, 0.0, 0.0, 0.0);
     data.metallic = 0.0;
     data.specular = 0.0;
+    bool closureLighting = false;
     if (layered.header.kind == LayeredKindSimple || layered.header.kind == LayeredKindSingle) {
         float2 bottomNormalCode = float2(128.0 / 255.0, 128.0 / 255.0);
         const LayeredSlab slab = ReadLayeredSlab(reader, layered, topLayer.roughness);
         surface = LayeredSurfaceFromSlab(slab, bottomNormalCode);
+        closureLighting = LayeredSlabNeedsClosureLighting(slab);
         data.customData = EncodeGBufferCustomData(surface, topLayer.normal);
 #if CLEAR_COAT_BOTTOM_NORMAL
         if (surface.shadingModel == ShadingModelClearCoat) {
@@ -102,6 +80,12 @@ GBufferTargets LayeredGBufferFromPixel(uint2 pixel, LayeredTopLayer topLayer, ui
             data.customData.zw = bottomNormalCode.yx;
         }
 #endif
+        data.metallic = surface.metallic;
+        data.specular = surface.specular;
+    } else if (layered.header.kind == LayeredKindComplex) {
+        surface = LayeredApproximateSurface(reader, layered, topLayer.roughness);
+        closureLighting = true;
+        data.customData = EncodeGBufferCustomData(surface, topLayer.normal);
         data.metallic = surface.metallic;
         data.specular = surface.specular;
     } else if (layered.header.kind == LayeredKindHair) {
@@ -139,5 +123,10 @@ GBufferTargets LayeredGBufferFromPixel(uint2 pixel, LayeredTopLayer topLayer, ui
     data.shadingModel = layered.header.kind == LayeredKindNone ? ShadingModelUnlit : surface.shadingModel;
     data.baseColor = surface.baseColor;
     data.roughness = surface.roughness;
-    return EncodeGBuffer(data);
+    GBufferTargets targets = EncodeGBuffer(data);
+    if (closureLighting) {
+        targets.b.w = MarkGBufferLayeredPixel(targets.b.w);
+    }
+
+    return targets;
 }

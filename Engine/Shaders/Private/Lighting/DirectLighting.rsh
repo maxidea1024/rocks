@@ -586,9 +586,16 @@ float3 ForwardDiffuseBurley2012(float3 diffuseColor, float roughness, float NoV,
     return diffuseColor * (InversePi * fdV * fdL);
 }
 
-// UE DefaultLitBxDF(등방·rough diffuse 없음)의 확산·반사다.
+#if LAYERED_SLAB_SHADING
+#include "/Engine/Private/Layered/LayeredSlabShading.rsh"
+#endif
+
+// UE DefaultLitBxDF(등방·rough diffuse 없음)의 확산·반사다. closure 조명 pass에서는 slab의 바닥 lobe다.
 void ForwardDefaultLitBxDF(ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area,
                            out float3 diffuse, out float3 specular) {
+#if LAYERED_SLAB_SHADING
+    LayeredSlabBxDF(shading, N, V, area, diffuse, specular);
+#else
     diffuse = float3(0.0, 0.0, 0.0);
     specular = float3(0.0, 0.0, 0.0);
     if (area.NoL > 0.0) {
@@ -601,6 +608,7 @@ void ForwardDefaultLitBxDF(ShadingParameters shading, float3 N, float3 V, Forwar
         specular = area.isRect ? RectGgxApproxLtc(shading.roughness, shading.f0, N, V, area.rect)
                                : weight * ForwardSpecularGgx(shading.roughness, shading.f0, context, area);
     }
+#endif
 }
 
 // 광원 하나의 BxDF 결과다(UE FDirectLighting — 광원 색·mask·그림자를 곱하기 전, 투과는 TransmissionShadow를
@@ -1472,6 +1480,8 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
                                              shadow.y);
     } else if (shading.shadingModel == ShadingModelTwoSidedFoliage) {
         terms = ForwardTwoSidedBxDF(bxdfShading, N, V, area);
+#if !LAYERED_SLAB_SHADING
+    // slab closure에는 이 모델들이 없다(천은 fuzz로 얹고 Hair·Eye는 GBuffer로 푼다).
     } else if (shading.shadingModel == ShadingModelCloth) {
         terms = ForwardClothBxDF(bxdfShading, N, V, area);
     } else if (shading.shadingModel == ShadingModelEye) {
@@ -1481,9 +1491,14 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
         terms.diffuse = float3(0.0, 0.0, 0.0);
         terms.specular = float3(0.0, 0.0, 0.0);
         terms.transmission = area.falloff * HairShading(bxdfShading, area.diffuseL, V, N, transmissionShadow, 1.0, 0.0);
+#endif
     } else {
         terms = ForwardDefaultLitTerms(bxdfShading, N, V, area);
     }
+
+#if LAYERED_SLAB_SHADING
+    ApplyLayeredSlabCover(bxdfShading, N, V, area, terms.diffuse, terms.specular, terms.transmission);
+#endif
 
     const float3 scale = light.color * mask;
     // 확산·투과 몫은 FalloffColor를 곱한다(UE BxDF마다 AreaLight.FalloffColor — rect source texture).

@@ -134,6 +134,8 @@ constexpr char TranslucencyVolumeMarkIndirectArgsSource[] =
 constexpr char TranslucencyVolumeMarkCopySource[] =
     "/Engine/Private/Lighting/TranslucencyVolumeMarkCopy.rsf";
 constexpr char LayeredGBufferResolveSource[] = "/Engine/Private/Layered/LayeredGBufferResolve.rsf";
+constexpr char LayeredClosureLightingSource[] =
+    "/Engine/Private/Layered/LayeredClosureLighting.rsf";
 constexpr char AmbientCubemapCompositeSource[] =
     "/Engine/Private/Deferred/AmbientCubemapComposite.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
@@ -2209,6 +2211,22 @@ constexpr shader::ShaderTypeDesc MakeLayeredGBufferResolvePixel() noexcept {
 
 constexpr shader::ShaderTypeDesc LayeredGBufferResolvePixelDesc = MakeLayeredGBufferResolvePixel();
 
+// 여러 겹 화소의 조명 PS 둘이다(LayeredSurface 8.7절 — DeferredLayered만). 자원과 퍼뮤테이션은
+// GBuffer 조명과 같다.
+constexpr shader::ShaderTypeDesc
+MakeLayeredClosureLightingPixel(shader::ShaderTypeName name) noexcept {
+    shader::ShaderTypeDesc desc = MakeDeferredLightingPixel(name);
+    desc.sourcePath = LayeredClosureLightingSource;
+    desc.renderPaths = shader::ShaderRenderPathDeferredLayered;
+    desc.requiredFeatures = shader::ShaderFeatureAdaptiveSurface;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LayeredClosureLightingPixelDesc =
+    MakeLayeredClosureLightingPixel(LayeredClosureLightingPixelType);
+constexpr shader::ShaderTypeDesc LayeredClosureReflectionPixelDesc =
+    MakeLayeredClosureLightingPixel(LayeredClosureReflectionPixelType);
+
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
 constexpr shader::ShaderParameterLayout VolumetricCloudShadowLayouts[] = {
@@ -2974,6 +2992,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &DebugPrintTextPixelDesc,
     &AmbientCubemapCompositePixelDesc,
     &LayeredGBufferResolvePixelDesc,
+    &LayeredClosureLightingPixelDesc,
+    &LayeredClosureReflectionPixelDesc,
     &TranslucencyVolumeMarkVertexDesc,
     &TranslucencyVolumeMarkPixelDesc,
     &TranslucentShadowDepthVertexDesc,

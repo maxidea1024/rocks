@@ -27,6 +27,8 @@ namespace {
 
 TraceScopeName DeferredLightingPassName("Renderer.DeferredLighting");
 TraceScopeName ReflectionEnvironmentPassName("Renderer.ReflectionEnvironment");
+TraceScopeName LayeredClosureLightingPassName("Renderer.LayeredClosureLighting");
+TraceScopeName LayeredClosureReflectionPassName("Renderer.LayeredClosureReflection");
 // 광원 자원의 버퍼 view 이름 자리다(Forward+ base pass와 같은 HLSL 이름 — 24.5절).
 constexpr uint32 DeferredLightDataSlot = 0;
 constexpr uint32 DeferredLightGridSlot = 1;
@@ -232,6 +234,11 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
             SamplerOverride::Of(TranslucentShadowAtlasSampler());
     }
 
+    const bool layered = !inputs.layeredSurface.IsNull();
+    if (layered) {
+        parameters->layeredSurface.texture = inputs.layeredSurface;
+    }
+
     GraphColorTarget color;
     color.texture = inputs.sceneColor;
     color.load = GraphLoadAction::Load;
@@ -269,6 +276,14 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
             .Texture(inputs.translucentShadowAtlas, graphics::ResourceAccess::SrvGraphics);
     }
 
+    if (layered) {
+        accesses.Texture(inputs.layeredSurface, graphics::ResourceAccess::SrvGraphics);
+    }
+
+    TraceScopeName& directName =
+        layered ? LayeredClosureLightingPassName : DeferredLightingPassName;
+    TraceScopeName& reflectionName =
+        layered ? LayeredClosureReflectionPassName : ReflectionEnvironmentPassName;
     DeferredLightingRecord record{
         *inputs.bindings,
         opened.slotMap,
@@ -284,9 +299,8 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         handle.Value(),
         failures.Value()};
     auto added = graph.AddPass(
-        reflection ? ReflectionEnvironmentPassName : DeferredLightingPassName,
-        GraphPassKind::Raster, GraphPassFlags::None, accesses,
-        [record](GraphPassContext& pass) noexcept {
+        reflection ? reflectionName : directName, GraphPassKind::Raster, GraphPassFlags::None,
+        accesses, [record](GraphPassContext& pass) noexcept {
             graphics::CommandContext& commands = pass.Commands();
             commands.SetPipeline(record.pipeline);
             commands.SetViewport(record.viewport);

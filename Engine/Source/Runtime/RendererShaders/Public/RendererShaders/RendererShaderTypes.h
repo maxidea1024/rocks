@@ -572,6 +572,12 @@ ROCKS_SHADER_TYPE_NAME(TranslucentShadowDepthPixelType, "TranslucentShadowDepthP
 // DeferredLightingClearCoatBottomNormal·DeferredLightingIrisNormal과 아래 비트를 OR한다.
 ROCKS_SHADER_TYPE_NAME(LayeredGBufferResolvePixelType, "LayeredGBufferResolvePixel");
 inline constexpr uint32 LayeredGBufferResolveCustomData = 4;
+// 여러 겹 화소의 조명 PS 둘이다(LayeredSurface 8.7절, 원문
+// /Engine/Private/Layered/LayeredClosureLighting.rsf — 렌더 경로 DeferredLayered만). 화소
+// 데이터에서 closure마다 직접광, sky light·반사를 평가한다. 파라미터·퍼뮤테이션은
+// DeferredLightingPixel과 같다.
+ROCKS_SHADER_TYPE_NAME(LayeredClosureLightingPixelType, "LayeredClosureLightingPixel");
+ROCKS_SHADER_TYPE_NAME(LayeredClosureReflectionPixelType, "LayeredClosureReflectionPixel");
 // LayeredGBufferPixel의 저장 이미지 이름이다(LayeredSurface 8.6절 — 쓰기 텍스처 slot 0, R32Uint
 // 배열).
 inline constexpr char LayeredStorageName[] = "LayeredStorage";

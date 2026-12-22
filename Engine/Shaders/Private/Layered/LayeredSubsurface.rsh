@@ -20,3 +20,11 @@ float3 LayeredSubsurfaceMeanFreePath(float3 color) {
 float3 LayeredSubsurfaceColor(float3 meanFreePath) {
     return exp(-LayeredSubsurfaceThicknessCm / max(meanFreePath, 1.0e-6));
 }
+
+// Cloth 모델의 fuzz 거칠기 = 0.5 + 0.5 × 거칠기다(fuzz 반응이 달라 좁힌 범위 — UE CreateLegacySlab). 묶기와 Cloth로
+// 되돌릴 수 있는지의 판정이 같이 쓴다.
+static const float LayeredLegacyFuzzRoughnessBias = 0.5;
+
+float LayeredLegacyFuzzRoughness(float roughness) {
+    return LayeredLegacyFuzzRoughnessBias + (1.0 - LayeredLegacyFuzzRoughnessBias) * roughness;
+}
