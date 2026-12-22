@@ -188,7 +188,7 @@ public:
 | `net.sim.duplicate` | 중복 % |
 | `net.sim.corrupt` | bit를 뒤집는 % (열기 실패 경로 시험) |
 | `net.sim.rate_limit` | byte/s 상한(넘치면 버림) |
-| `net.sim.direction` | `in`·`out`·`both` |
+| `net.sim.direction` | `In`·`Out`·`Both` |
 | `net.sim.seed` | 난수 seed. 같은 seed와 같은 송신 순서면 같은 결과 |
 | `net.sim.preset` | 묶음: `Good`(20±2 ms, 0%), `Average`(60±10, 1%), `Poor`(120±30, 3%, burst 2), `Mobile`(90±40, 2%, burst 4, reorder 1%), `Terrible`(250±80, 10%, burst 4, dup 1%). 출발값이고 프로젝트 설정으로 바꾼다 |
 

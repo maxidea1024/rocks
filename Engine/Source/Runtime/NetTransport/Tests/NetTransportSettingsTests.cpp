@@ -88,9 +88,9 @@ TEST(NetTransportSettings_SimulationStartsFromThePreset) {
     ConfigFixture fixture(DevelopmentRules());
     config::ConfigContext& settings = fixture.Context();
     REQUIRE(RegisterNetTransportSettings(settings));
-    REQUIRE(Set(settings, "net.sim.preset", "\"Poor\""));
+    REQUIRE(Set(settings, "net.sim.preset", "Poor"));
     REQUIRE(Set(settings, "net.sim.delay", "250"));
-    REQUIRE(Set(settings, "net.sim.direction", "\"Out\""));
+    REQUIRE(Set(settings, "net.sim.direction", "Out"));
     REQUIRE(Set(settings, "net.sim.seed", "42"));
     REQUIRE(settings.Sync());
     NetSimulationConditions expected = NetSimulationPresetConditions(NetSimulationPreset::Poor);

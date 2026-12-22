@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <TestSupport/Test.h>
 #include <NetSocket/NetConditionSimulator.h>
 #include <NetTestFixtures/NetConnectionBed.h>
