@@ -249,6 +249,10 @@ void InspectorSource::DescribeCustom(const InspectorNode& node,
             out.filterText = node.displayName.View();
         }
 
+        if (field.toolTip.IsValid()) {
+            out.toolTip = field.toolTip.Clone();
+        }
+
         if (field.valueWidth) {
             out.valueWidth = field.valueWidth;
         }
@@ -273,6 +277,7 @@ void InspectorSource::DescribeCustom(const InspectorNode& node,
     }
 
     out.valueWidth = row.valueWidth;
+    out.toolTip = row.toolTip.Clone();
     // 되돌리기 화살표는 reset이 있고 resetVisible(비면 참)일 때다(29장 ST6d5 — UE
     // OverrideResetToDefault).
     out.customResetVisible = false;

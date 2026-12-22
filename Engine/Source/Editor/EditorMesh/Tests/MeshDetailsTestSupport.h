@@ -518,7 +518,9 @@ struct Scene {
 
 // 메시 문서 하나의 Details다(창 자리 — 배치 상태·인스턴스 배치·보기). 소멸: 보기 → 배치.
 struct Details {
-    Details(Scene& scene, MeshEditorKind kind, AssetDocument* document, ObjectHandle mesh) noexcept
+    // reduction은 메시 축소기가 있는 것처럼 짓는지다(축소 묶음이 보인다).
+    Details(Scene& scene, MeshEditorKind kind, AssetDocument* document, ObjectHandle mesh,
+            bool reduction = true) noexcept
         : editors(scene.allocator) {
         auto state = SharedPtr<MeshDetailsLayout>::TryMake(scene.allocator, scene.allocator);
         if (!state) {
@@ -526,12 +528,14 @@ struct Details {
         }
 
         layout = state.Value();
-        ready =
-            layout
-                ->Start(
-                    {.kind = kind, .document = document, .commands = &scene.commands, .mesh = mesh})
-                .IsOk() &&
-            editor::RegisterDefaultValueEditors(editors).IsOk();
+        ready = layout
+                    ->Start({.kind = kind,
+                             .document = document,
+                             .commands = &scene.commands,
+                             .mesh = mesh,
+                             .reductionAvailable = reduction})
+                    .IsOk() &&
+                editor::RegisterDefaultValueEditors(editors).IsOk();
         if (!ready) {
             return;
         }
@@ -759,9 +763,9 @@ inline bool TypeNumber(ui::NumericEntryBox& box, StringView text) noexcept {
 // 메시 문서 하나의 LOD 범주다. allLods면 LOD Picker의 Custom을 켜 모든 LOD를 보인다(창 없는 보기는
 // 바로 다시 짓는다).
 struct Sections : Details {
-    Sections(Scene& scene, MeshEditorKind kind, bool allLods = true) noexcept
+    Sections(Scene& scene, MeshEditorKind kind, bool allLods = true, bool reduction = true) noexcept
         : Details(scene, kind, kind == MeshEditorKind::Skeletal ? scene.bodyDoc : scene.boxDoc,
-                  kind == MeshEditorKind::Skeletal ? scene.body : scene.box),
+                  kind == MeshEditorKind::Skeletal ? scene.body : scene.box, reduction),
           allocator(scene.allocator),
           type(kind == MeshEditorKind::Skeletal ? "SkeletalMesh" : "StaticMesh") {
         if (ready && allLods) {

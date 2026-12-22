@@ -101,7 +101,8 @@ bool MeshDetailsLayout::Shape::SameRows(const Shape& other) const noexcept {
 
 MeshDetailsLayout::MeshDetailsLayout(Allocator& allocator) noexcept
     : allocator_(allocator), shape_(allocator), lodNames_(allocator), slotWidgets_(allocator),
-      sectionWidgets_(allocator), lodUnchecked_(allocator) {
+      sectionWidgets_(allocator), buildWidgets_(allocator), stagedBuilds_(allocator),
+      lodUnchecked_(allocator) {
 }
 
 MeshDetailsLayout::~MeshDetailsLayout() noexcept {
@@ -125,6 +126,7 @@ Result<void> MeshDetailsLayout::Start(const StartArgs& args) noexcept {
     document_ = args.document;
     commands_ = args.commands;
     mesh_ = args.mesh;
+    reductionAvailable_ = args.reductionAvailable;
     started_ = true;
     return Result<void>::Success();
 }
@@ -141,6 +143,11 @@ void MeshDetailsLayout::Release() noexcept {
     refresh_ = InspectorRefreshRequest();
     slotWidgets_.Clear();
     sectionWidgets_.Clear();
+    buildWidgets_.Clear();
+    applyButton_ = {};
+    autoScreenSizeCheck_ = {};
+    lodCountBox_ = {};
+    stagedBuilds_.Clear();
     // 열린 동안에는 창이 대화상자를 쥐므로 참조만 놓으면 닫히지 않는다.
     if (const SharedPtr<ui::MessageDialog> dialog = Move(dialog_); dialog && dialog->IsOpen()) {
         if (auto closed = dialog->Close(); !closed) {
@@ -160,10 +167,13 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
     rowUi_ = layout.RowUi();
     assets_ = rowUi_.assets;
     refresh_ = layout.RefreshRequest();
-    if (auto read = ReadShape(shape_, nullptr); !read) {
+    Shape next(allocator_);
+    if (auto read = ReadShape(next, nullptr); !read) {
         return read;
     }
 
+    DropStaleBuilds(next);
+    shape_ = Move(next);
     DropMissingLod();
     slotWidgets_.Clear();
     if (!slotWidgets_.TryResize(shape_.slots)) {
@@ -179,6 +189,14 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
         }
     }
 
+    buildWidgets_.Clear();
+    applyButton_ = {};
+    autoScreenSizeCheck_ = {};
+    lodCountBox_ = {};
+    if (!buildWidgets_.TryResize(shape_.lods.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     // 슬롯 행·섹션 행이 대신 보이는 필드다.
     for (const StringView field : {StringView("materialSlots"), StringView("sectionInfo")}) {
         if (auto hidden = layout.HideField(field); !hidden) {
@@ -187,7 +205,7 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
     }
 
     // 스킨 메시 LOD 설정은 LOD 범주의 경로 행이 보인다(UE HideProperty(LODInfoProperty)). 정적
-    // 메시는 축소·빌드 묶음이 생길 때까지 기본 행을 남긴다(8.7절 6).
+    // 메시는 AddLodSettingsCategory가 숨긴다.
     if (kind_ == MeshEditorKind::Skeletal) {
         if (auto hidden = layout.HideField("sourceLods"); !hidden) {
             return hidden;
@@ -250,6 +268,12 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
         return added;
     }
 
+    if (kind_ == MeshEditorKind::Static) {
+        if (auto added = AddLodSettingsCategory(layout, rowsLeft); !added) {
+            return added;
+        }
+    }
+
     // 보이는 LOD마다 섹션 자리(적어도 알림 행 하나)와 설정 행을 남겨 둔다.
     usize reserved = 0;
     for (uint32 lod = 0; lod < shape_.lods.Size(); ++lod) {
@@ -303,9 +327,16 @@ void MeshDetailsLayout::OnRevisionChanged(const EditDocument& document, uint64 r
     // 행 구성이 바뀌면 다시 짓는다(UE OnMaterialListDirty·ForceRefreshDetails). 그대로면 값만
     // 맞춘다.
     const bool sameRows = next.SameRows(shape_);
+    DropStaleBuilds(next);
     shape_ = Move(next);
     DropMissingLod();
     if (!sameRows) {
+        // 다시 짓기는 다음 프레임일 수 있다. 그동안 초점을 잃은 옛 칸이 다른 LOD에 모으지 않게
+        // 살아 있는 칸 목록을 비운다.
+        for (BuildWidgets& widgets : buildWidgets_) {
+            widgets = BuildWidgets{};
+        }
+
         refresh_.Request();
         return;
     }
@@ -470,6 +501,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
         bool hasSource = false;
         bool showsReduction = false;
         bool showsBuild = false;
+        MeshBuildSettings build{};
     };
 
     struct SourceSlot {
@@ -479,6 +511,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
     };
 
     int32 collisionLod = 0;
+    bool autoScreenSize = false;
     Array<SourceLod> lods(allocator_);
     Array<MeshSectionInfoEntry> table(allocator_);
     Array<SourceSlot> sourceSlots(allocator_);
@@ -502,6 +535,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
 
                 if constexpr (requires { mesh.lodForCollision; }) {
                     collisionLod = mesh.lodForCollision;
+                    autoScreenSize = mesh.autoComputeLodScreenSize;
                 }
 
                 for (uint32 lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
@@ -516,7 +550,8 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                         // LOD에만 있다.
                         const bool inlineReduced =
                             mesh.sourceLods[lod].reduction.baseLod == static_cast<int32>(lod);
-                        entry.showsReduction = entry.hasSource || !inlineReduced;
+                        entry.showsReduction =
+                            reductionAvailable_ && (entry.hasSource || !inlineReduced);
                         entry.showsBuild = entry.hasSource && (!entry.generated || inlineReduced);
                         if (!entry.map.TryAppend(mesh.sourceLods[lod].lodMaterialMap.View())) {
                             return Result<bool>::Failure(ErrorCode::OutOfMemory);
@@ -527,6 +562,10 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                                 return Result<bool>::Failure(ErrorCode::OutOfMemory);
                             }
                         }
+                    } else {
+                        // UE는 원본(mesh description)이 있는 LOD에만 빌드 묶음을 둔다(S 3968행).
+                        entry.showsBuild = entry.hasSource;
+                        entry.build = mesh.sourceLods[lod].build;
                     }
 
                     if (!lods.TryPushBack(Move(entry))) {
@@ -566,6 +605,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
     out.slots = slotCount;
     out.usageKnown = true;
     out.collisionLod = collisionLod;
+    out.autoScreenSize = autoScreenSize;
     out.used.Clear();
     out.overlay.Clear();
     out.lods.Clear();
@@ -598,6 +638,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
         state.hasSource = lods[lod].hasSource;
         state.showsReduction = lods[lod].showsReduction;
         state.showsBuild = lods[lod].showsBuild;
+        state.build = lods[lod].build;
         if (lods[lod].data != nullptr) {
             auto names = GroupNames(lod, *lods[lod].data);
             if (!names) {
@@ -681,10 +722,10 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
     return Result<void>::Success();
 }
 
-void MeshDetailsLayout::Edit(Span<const StringView> fields, StringView title,
+bool MeshDetailsLayout::Edit(Span<const StringView> fields, StringView title,
                              const MeshVisitor& apply) noexcept {
     if (!started_) {
-        return;
+        return false;
     }
 
     ObjectRegistry& registry = document_->History().Registry();
@@ -692,7 +733,7 @@ void MeshDetailsLayout::Edit(Span<const StringView> fields, StringView title,
     Guid ids[MeshDetailsMaxFields] = {};
     if (fields.Size() > MeshDetailsMaxFields) {
         Warn(title, ErrorCode::InvalidArgument);
-        return;
+        return false;
     }
 
     for (usize index = 0; index < fields.Size(); ++index) {
@@ -700,7 +741,7 @@ void MeshDetailsLayout::Edit(Span<const StringView> fields, StringView title,
         if (auto parsed = ParsePropertyPath(registry, access, mesh_, fields[index], path);
             !parsed) {
             Warn(title, parsed.Error());
-            return;
+            return false;
         }
 
         ids[index] = path.View().steps[0].fieldId;
@@ -718,6 +759,8 @@ void MeshDetailsLayout::Edit(Span<const StringView> fields, StringView title,
         Log::Warning(LogEditorMesh, "The mesh edit \"{Title}\" did not apply: {Status} ({Error})",
                      title, CommandStatusName(result.status), ErrorCodeName(result.error));
     }
+
+    return result.IsSuccess();
 }
 
 StringView MeshDetailsLayout::Title(StringView skeletal, StringView staticMesh) const noexcept {
@@ -731,6 +774,7 @@ void MeshDetailsLayout::Warn(StringView action, ErrorCode error) const noexcept 
 
 void MeshDetailsLayout::SyncWidgets() noexcept {
     SyncSlots();
+    SyncLodSettings();
     for (uint32 lod = 0; lod < shape_.lods.Size(); ++lod) {
         for (uint32 section = 0; section < shape_.lods[lod].sections.Size(); ++section) {
             SyncSection(lod, section);

@@ -75,6 +75,8 @@ struct InspectorRowMenuItem {
 // 그 묶음) 안에서 유일한 행 이름(UE RowTag — persistId "{기준 타입}/{범주}/{tag}", '/' 없음, 같은
 // 범주 필드 도구 이름과 겹치면 짓기가 Warning)이다. name은 표시·검색·접근성 이름(필수 — 한 행
 // 전체 행도), filterText는 검색 글자다(둘 다 Loc — 번역되는 표시 문구, 검색은 filterText 원문).
+// toolTip은 이름 칸 툴팁이다(비면 없음 — 격자가 이름 칸 요소의 툴팁을 서술로 다시 달므로 makeName이
+// 만든 요소에 직접 단 툴팁은 남지 않는다. 필드 경로 행은 비면 필드 도움말이다).
 // makeWholeRow가 있으면 이름·값 칸 대신 한 행 전체다. 없으면 makeValue가 필수이고 makeName이 비면
 // 기본 이름 칸 (name)이다. visible·enabled(비면 참)는 짓기와 다시 읽기(revision 통지)마다 묻는다 —
 // 보임이 바뀌면 다시 짓고 활성만 바뀌면 행 상태만 고친다. copy·paste(비면 메뉴 없음)·canPaste(비면
@@ -113,6 +115,7 @@ struct InspectorCustomRow {
     StringView field{};
     Text name{};
     Text filterText{};
+    Text toolTip{};
     bool advanced = false;
     Optional<ui::PropertyGridValueWidth> valueWidth{};
     InspectorRowFactory makeName{};

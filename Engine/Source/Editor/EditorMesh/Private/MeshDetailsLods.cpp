@@ -207,11 +207,7 @@ Result<void> MeshDetailsLayout::AddLodPicker(InspectorLayoutBuilder& layout,
     InspectorCustomRow custom;
     custom.tag = "LODCustomMode";
     custom.name = Text(LodPickerCustomText);
-    custom.makeName = InspectorRowFactory::CreateLambda([weak](Allocator& allocator) noexcept {
-        const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
-        return layout ? layout->MakeCustomLodsName(allocator)
-                      : Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
-    });
+    custom.toolTip = Text(LodPickerCustomToolTipText);
     custom.makeValue = InspectorRowFactory::CreateLambda([weak](Allocator& allocator) noexcept {
         const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
         if (!layout) {
@@ -335,20 +331,6 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeLodMenu(ui::ComboButton& c
 }
 
 Result<SharedPtr<ui::Element>>
-MeshDetailsLayout::MakeCustomLodsName(Allocator& allocator) noexcept {
-    using ElementResult = Result<SharedPtr<ui::Element>>;
-    auto label =
-        ui::MakePlainLabel(allocator, rowUi_.shaper, Text(LodPickerCustomText), rowUi_.fontSize);
-    if (!label) {
-        return ElementResult::Failure(label.Error());
-    }
-
-    auto tip = ui::SetTextToolTip(*label.Value(), allocator, rowUi_.shaper,
-                                  Text(LodPickerCustomToolTipText));
-    return tip ? ElementResult::Success(label.Value()) : ElementResult::Failure(tip.Error());
-}
-
-Result<SharedPtr<ui::Element>>
 MeshDetailsLayout::MakeLodCheck(Allocator& allocator, bool checked, const Text& toolTip,
                                 Delegate<void(ui::CheckState)>&& onChanged) noexcept {
     using ElementResult = Result<SharedPtr<ui::Element>>;
@@ -374,12 +356,12 @@ MeshDetailsLayout::MakeLodCheck(Allocator& allocator, bool checked, const Text& 
 // ---- LOD 설정 행 ----
 
 usize MeshDetailsLayout::LodSettingRows(uint32 lod) const noexcept {
-    // 정적 메시는 Screen Size 하나다.
+    const LodState& state = shape_.lods[lod];
+    // 정적 메시는 Screen Size와, 원본이 있으면 빌드 묶음의 설정 행·Apply Changes다.
     if (kind_ == MeshEditorKind::Static) {
-        return 1;
+        return 1 + (state.showsBuild ? BuildRowCount + 1 : 0);
     }
 
-    const LodState& state = shape_.lods[lod];
     return LodInfoRowCount + (state.showsReduction ? 1 : 0) + (state.showsBuild ? 1 : 0);
 }
 
@@ -407,25 +389,30 @@ Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, S
     if (kind_ == MeshEditorKind::Static) {
         // 자동 계산이면 저장된 값을 쓰지 않는다(UE CanChangeLODScreenSize). 다시 읽기 차례와
         // 무관하게 지금 메시를 읽는다.
-        return addField("ScreenSize", "screenSize", nullptr,
-                        Delegate<bool()>::CreateLambda([weak = WeakFromThis()]() noexcept {
-                            const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
-                            if (!layout || !layout->started_) {
-                                return false;
-                            }
+        auto added = addField(
+            "ScreenSize", "screenSize", nullptr,
+            Delegate<bool()>::CreateLambda([weak = WeakFromThis()]() noexcept {
+                const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
+                if (!layout || !layout->started_) {
+                    return false;
+                }
 
-                            const auto manual = layout->VisitMesh(
-                                false, MeshVisitor::CreateLambda([](const MeshView& view) noexcept {
-                                    return Result<bool>::Success(
-                                        !view.staticMesh->autoComputeLodScreenSize);
-                                }));
-                            if (!manual) {
-                                layout->Warn("read Auto Compute LOD Distances", manual.Error());
-                                return false;
-                            }
+                const auto manual = layout->VisitMesh(
+                    false, MeshVisitor::CreateLambda([](const MeshView& view) noexcept {
+                        return Result<bool>::Success(!view.staticMesh->autoComputeLodScreenSize);
+                    }));
+                if (!manual) {
+                    layout->Warn("read Auto Compute LOD Distances", manual.Error());
+                    return false;
+                }
 
-                            return manual.Value();
-                        }));
+                return manual.Value();
+            }));
+        if (!added || !shape_.lods[lod].showsBuild) {
+            return added;
+        }
+
+        return AddBuildGroup(layout, category, lod);
     }
 
     // 행이 경로 글을 빌리므로 자리를 미리 잡아 옮겨지지 않게 한다.

@@ -137,6 +137,16 @@ TEST(MeshDetails_StaticCategoryAndRows) {
     }
 
     CHECK(present >= 2u);
+    // LOD Settings는 필드 행이 없어도 다른 기본 범주보다 앞이다(MeshEditor 9.4절).
+    const usize settings = details.RootIndex("LOD Settings");
+    REQUIRE(settings != IndexNone);
+    for (const StringView name :
+         {StringView("Level Of Detail"), StringView("Polyte Settings"), StringView("Collision"),
+          StringView("Build Settings"), StringView("General Settings")}) {
+        const usize at = details.RootIndex(name);
+        CHECK(at == IndexNone || settings < at);
+    }
+
     CHECK(details.CategoryRows() == 5u);
     CHECK(details.RowKey("NoMaterials") == 0u);
     CHECK(details.HeaderShows(scene.allocator, "4 Material Slots"));

@@ -19,6 +19,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
+#include <MeshTools/MeshLodEditing.h>
 #include <Object/NativeClass.h>
 #include <TextLayout/TextLayoutModel.h>
 #include <ToolElements/Docking/DockManager.h>
@@ -143,7 +144,8 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
     if (auto started = layout.Value()->Start({.kind = args.kind,
                                               .document = editor.details.document,
                                               .commands = editor.details.commands,
-                                              .mesh = editor.details.object});
+                                              .mesh = editor.details.object,
+                                              .reductionAvailable = IsMeshReductionAvailable()});
         !started) {
         return started;
     }

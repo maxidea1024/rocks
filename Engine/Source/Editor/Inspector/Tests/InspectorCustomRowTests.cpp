@@ -116,6 +116,7 @@ struct LayoutState {
 
         InspectorCustomRow counted = BlankRow("Counted");
         counted.filterText = Text::FromValue("Material Slot");
+        counted.toolTip = Text::FromValue("Counted tip");
         counted.makeValue = InspectorRowFactory::CreateRaw(this, &LayoutState::MakeCountedValue);
         counted.enabled = Delegate<bool()>::CreateRaw(this, &LayoutState::Enabled);
         counted.copy = Delegate<void()>::CreateRaw(this, &LayoutState::Copy);
@@ -649,6 +650,8 @@ TEST(InspectorCustomRow_CategoriesGroupsAndOrder) {
     CHECK(counted.kind == ui::PropertyGridItemKind::Property);
     CHECK(counted.persistId == StringView("InspectorProbeComponent/LOD0/Counted"));
     CHECK(counted.filterText == StringView("Material Slot"));
+    CHECK(counted.toolTip.text.SourcePattern() == StringView("Counted tip"));
+    CHECK(Describe(source, source.ChildKey(lod, 1)).toolTip.text.SourcePattern().IsEmpty());
     CHECK(counted.enabled);
     CHECK(!counted.readOnly);
     const uint64 group = source.ChildKey(lod, 3);
