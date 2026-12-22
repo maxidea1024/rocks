@@ -186,6 +186,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 55(2026-12-23): SR6e — 12.9절(behavior tree task 둘, `StateTreeTickScheduler::OnExternalRunFinished` — SRD124·SRD125), 시험 테이블.
 - 개정 54(2026-12-23): SR6d — 12.8절(MoveTo·RunEnvQuery task, `StateTreeBuildContext::HasBinding`, `World::FindComponent`의 interface 형식 — SRD122·SRD123), 시험 테이블.
 - 개정 53(2026-12-23): SR6c — 12.7절(에셋 참조, 로드와 시작 미루기, 매개변수, 바꾸기 표 — SRD120·SRD121), 시험 테이블.
 - 개정 52(2026-12-23): SR6b 구현 — 12.6절(스키마 기반 `SchemaType`, 갱신 밖 알림, 문맥 없는 멈춤, 첫 시작 안의 멈춤, 나가는 동안의 객체 — SRD116–SRD119), 시험 테이블.

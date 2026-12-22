@@ -3,6 +3,34 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::BtTaskRunDynamicStateTree::injectionTag",
+      "id": "7095459207dd415a8d1fdadaf6b8f394",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskRunStateTree::interval",
+      "id": "6f45748037a14570866173f9900b83f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskRunStateTree::randomDeviation",
+      "id": "1ce0531dddc34d4ca88139e0d262306b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskRunStateTree::stateTree",
+      "id": "8c49b2bd12944645a6219739e686c8f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeAiComponentSchema::aiControllerClass",
       "id": "e5a494edccf74a9a831f483d058e124e",
       "aliases": [],
@@ -250,6 +278,20 @@
       "kind": "field",
       "name": "rocks::StateTreeSoftReferenceOverride::stateTag",
       "id": "c7d7fb9716bf464293039c7a333a39cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtTaskRunDynamicStateTree",
+      "id": "f941edbee3014c3aa11127377cfd216c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtTaskRunStateTree",
+      "id": "d81dd95b5806462fa7823b9c4ef517ab",
       "aliases": [],
       "retired": false
     },

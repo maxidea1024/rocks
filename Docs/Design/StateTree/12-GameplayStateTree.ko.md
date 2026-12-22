@@ -16,7 +16,7 @@ UE 5.8 원본: `GST/`(`GameplayStateTreeModule`)의 `Components/StateTreeCompone
 | SR6b | `StateTreeComponent`·`StateTreeAiComponent`: 시작·멈춤·일시정지, 일정 tick, event, gameplay task owner. template은 코드로 넣는다 | 12.6 |
 | SR6c | 컴포넌트의 에셋 참조와 override, 연결 에셋 template 모으기, 공유 값, 쿠킹한 레벨 왕복 | 12.7 |
 | SR6d | AI task·condition 기반, MoveTo task, RunEnvQuery task | 12.8 |
-| SR6e | behavior tree task 둘 | SR6e 착수 때 |
+| SR6e | behavior tree task 둘 | 12.9 |
 | SR6f | 문맥 객체의 멤버로 들어가는 binding 소스와 객체 통째 → Soft 참조(SRD55) | SR6f 착수 때 |
 
 하지 않는 것: DebugText task(CR23), 스크립트 함수 `RunStateTree`(SR7), gameplay debugger 글(SR8).
@@ -273,3 +273,58 @@ component.AddLinkedStateTreeOverride(combatTag, archer);
 | `StateTreeRunEnvQueryTask_WritesTheBestLocation`·`_WritesAllLocations`·`_WritesActors`·`_LocationsAreNotActors` | 결과 형식 넷과 맞지 않는 형식 |
 | `StateTreeRunEnvQueryTask_FindsNothing`·`_PassesParameters` | 결과·질의·EQS가 없음과 남는 앞의 값, 매개변수와 key Warning |
 | `StateTreeRunEnvQueryTask_ExitStopsTheQuery`·`_Reenters` | 나가면 바로 멈추기, 유지 전환 뒤 늦은 결과 버리기 |
+
+### 12.9 behavior tree task 둘(SR6e)
+
+behavior tree의 task 하나가 StateTree를 돌리고, tree의 결과로 끝난다. 예: 순찰은 behavior tree로 두고 전투 가지의 task만 "전투" StateTree를 돌린다. 무기마다 전투 방식이 다르면 `BtTaskRunDynamicStateTree`를 두고 무기를 들 때 tree를 갈아 끼운다.
+
+| UE 5.8 | Rocks |
+|---|---|
+| `UBTTask_RunStateTree` | `BtTaskRunStateTree`(에셋) |
+| `UBTTask_RunDynamicStateTree` | `BtTaskRunDynamicStateTree`(에셋) |
+| `SetDynamicStateTree`의 인자(tree, 문맥 delegate, 간격, 편차) | `BtStateTreeSetup` 하나. 만든 뒤 바꾸지 않고 여러 AI가 나눈다 |
+| `FSetContextDataDelegate` | `BtStateTreeContextDelegate` |
+| 노드 객체(`bCreateNodeInstance`)의 `InstanceData` | `BtStateTreeRun`. component가 맡는 노드 실행 객체다([AiRuntime](../AiRuntime/04-BehaviorTreeExecution.ko.md) 4.7절, AID101) |
+| `StateTreeRunStatusToBTNodeResult` | 같다: Running은 InProgress, Succeeded는 Succeeded, 나머지는 Failed |
+
+**실행**
+
+- 실행: tree를 처음부터 시작한다. 시작하면서 끝나면 task도 바로 끝난다.
+- Tick: `interval` ± `randomDeviation`초마다 돈다. 그동안 지난 시간을 모두 넘긴다. 도는 동안 필수 문맥 data가 없어지면(예: Pawn을 놓음) Warning 뒤 실패다. 다른 Pawn으로 바뀐 것은 알리지 않고 다음 Tick부터 새 Pawn을 준다(UE는 `ensure`로 막는다).
+- 끝: 결과와 상관없이 tree를 멈춘다. 이미 끝난 tree는 그대로 둔다. Pawn을 놓은 뒤 멈춰도 마지막에 움직이던 Pawn으로 나간다(12.2절).
+- 문맥 data와 외부 data는 `StateTreeAiComponent`와 같다. AI Controller가 아닌 Actor의 behavior tree에서도 돈다.
+- tree가 없으면 Warning 뒤 실패한다.
+
+**에셋 task**: behavior tree를 만들 때 tree와 거기 연결된 에셋을 template으로 만들고 전역 매개변수도 정한다. 실행은 에셋을 읽지 않는다. 만들지 못하면 behavior tree 만들기가 실패한다(SRD125). template은 task마다 따로 만든다. 한 behavior tree의 여러 task가 같은 에셋을 쓰면 그만큼 만드는 시간과 memory가 든다.
+
+**동적 task**
+
+- `SetDynamicStateTree(owner, tag, setup, startingNode)`가 `injectionTag`가 `tag`와 정확히 같은 task의 tree를 바꾼다. 지금 쌓은 트리들만 본다. `startingNode`가 있으면 그 아래만 본다. 하나라도 바꾸면 참이다.
+- 활성 task는 다시 실행한다. 병렬 composite의 main task로 도는 중이면 배경 가지는 두고 다음 Tick에 tree만 바꾼다. 같은 Tick에서 그 task보다 뒤에 도는 노드가 불렀으면 늦어도 `interval` 뒤다. 나머지는 다음에 실행할 때 새것을 쓴다(SRD124).
+- 하위 트리의 task에 정한 tree는 그 트리를 내렸다가 다시 올려도 남는다. behavior tree를 멈추면 사라진다.
+- 스키마를 가리지 않는다. `StateTreeActorContext`가 아는 문맥 data를 먼저 넣고, 나머지는 `setContextData`가 넣는다. 시작, Tick, 멈춤 때마다 부른다.
+
+**노드가 일하는 중의 멈춤**: tree의 노드가 behavior tree를 멈출 수 있다. 예: 죽음을 알리는 콜백이 `StopTree`를 부른다.
+
+- behavior tree의 task를 Tick하거나 실행하거나 중단하는 중이면 behavior tree가 멈춤과 바꾸기를 그 일이 끝날 때까지 미룬다. 중단 중에도 미루는 것은 AiRuntime AID102다.
+- 노드가 `OnTaskFinished`로 자기 task를 끝내면 tree는 그 갱신이 끝날 때 나간다. 결과는 노드가 정한 것이다.
+- 약한 문맥의 일 안이면 task는 끝나고 tree는 그 일이 끝날 때 나간다. 이때를 `StateTreeTickScheduler::OnExternalRunFinished`가 알린다. 겹친 일은 가장 바깥 것이 끝날 때 한 번 알린다. 컴포넌트는 다음 Tick에 멈추므로(12.6절) 쓰지 않는다.
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| SRD124 | 동적 tree를 바꿔도 도는 것은 그대로 두고, task를 중단할 때 멈춘다 | UE는 부르는 자리에서 멈춘다. 그 tree의 노드가 불렀으면 자기 실행을 콜백 안에서 부순다. 다시 실행하는 요청이 어차피 task를 중단하므로 순서만 다르다 |
+| SRD125 | 깨진 tree와 컴포넌트 스키마가 아닌 tree는 behavior tree 만들기를 실패시킨다 | UE는 실행할 때 조용히 실패한다. 콘텐츠의 잘못은 만들 때 알린다. 스키마는 `StateTreeAiComponentSchema`가 아니어도 된다 |
+
+시험:
+
+| 시험 | 보는 것 |
+|---|---|
+| `BtRunStateTree_FinishesWithTheTree`·`_StoppedTreeFails`·`_FinishFromOutside` | 결과 옮기기, 시작하면서 끝나기, 약한 문맥으로 끝내기 |
+| `BtRunStateTree_TicksAtTheInterval`·`_IntervalDeviation` | 간격, 넘기는 시간, 편차의 폭 |
+| `BtRunStateTree_AbortStopsTheTree`·`_RunsAgain`·`_StopWhileANodeWorks`·`_FinishedByItsNode` | 중단과 다시 시작, 되풀이, 일하는 중의 멈춤, 노드가 끝낸 task |
+| `BtRunStateTree_Parameters`·`_ContextActors`·`_MissingContext`·`_LosesContext` | 매개변수 덮어쓰기, 문맥 Actor와 놓은 Pawn, 도는 동안 잃은 문맥 |
+| `BtRunStateTree_NothingToRun`·`_BadTreeFailsTheBuild` | 빈 tree, 스키마와 깨진 tree |
+| `BtRunDynamicStateTree_Replaces`·`_NeedsAMatchingTag`·`_StartingNode` | 도는 중 바꾸기와 비우기, 태그, 범위 |
+| `BtRunDynamicStateTree_ReplacesInParallel`·`_ReplacedByItsNode`·`_ExitChangesTheBehaviorTree` | 병렬 main task, 자기 노드가 바꾸기, 나가는 노드가 behavior tree를 멈추거나 바꾸기 |
+| `BtRunDynamicStateTree_ContextFunction`·`_KeptBySubtree` | 문맥 함수를 부르는 때, 하위 트리를 다시 올린 뒤 |
+| `StateTreeExternalRun_NotifiesOnce`·`_ParallelTreeNotifiesTheRoot` | 겹친 일과 갱신 안의 일, 받는 자리에서 비우기, 나란히 도는 tree |

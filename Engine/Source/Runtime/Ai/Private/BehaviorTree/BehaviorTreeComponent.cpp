@@ -69,7 +69,7 @@ BehaviorTreeComponent::BehaviorTreeComponent(Allocator& allocator) noexcept
       knownInstances_(allocator), searchState_(allocator), detachedSearch_(allocator),
       spareUpdates_(allocator), pendingBranchActions_(allocator), taskMessageObservers_(allocator),
       gameplayTasks_(allocator), dynamicSubtrees_(allocator), tagCooldowns_(allocator),
-      random_(DefaultBehaviorTreeRandomSeed) {
+      nodeInstances_(allocator), random_(DefaultBehaviorTreeRandomSeed) {
     // Tick은 ScheduleNextTick이 켜고 끈다(4.3절).
     PrimaryTick().tick = true;
     (void)SetTickEnabled(false);

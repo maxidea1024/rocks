@@ -1,4 +1,5 @@
 #include "GameplayStateTreeLog.h"
+#include "StateTreeTemplateCollect.h"
 #include "StateTreeTemplateLoad.h"
 
 #include <AssetRuntime/AssetManager.h>
@@ -51,55 +52,6 @@ Result<SharedPtr<const StateTreeTemplate>> FindOrBuild(const ComponentAssetReady
     return Output::Success(TemplateOf(shared.Value()));
 }
 
-bool Contains(const Array<SharedPtr<const StateTreeTemplate>>& templates,
-              ObjectHandle asset) noexcept {
-    for (const SharedPtr<const StateTreeTemplate>& item : templates) {
-        if (item->Asset() == asset) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-// root와, 거기서 닿는 에셋들을 넓이 우선으로 모은다. 서로 부르는 에셋이 있어도 하나씩이다.
-Result<void> Collect(const ComponentAssetReady& ready, ObjectHandle root,
-                     Array<SharedPtr<const StateTreeTemplate>>& templates) noexcept {
-    auto first = FindOrBuild(ready, root);
-    if (!first) {
-        return Result<void>::Failure(first.Error());
-    }
-
-    if (auto pushed = templates.TryPushBack(Move(first.Value())); !pushed) {
-        return pushed;
-    }
-
-    for (usize index = 0; index < templates.Size(); ++index) {
-        // templates가 자라도 template은 제자리다.
-        const StateTreeTemplate& caller = *templates[index];
-        for (const ObjectHandle asset : caller.LinkedAssets()) {
-            if (Contains(templates, asset)) {
-                continue;
-            }
-
-            auto linked = FindOrBuild(ready, asset);
-            if (!linked) {
-                Log::Warning(LogGameplayStateTree,
-                             "State Tree ({Asset}) can't prepare one of its linked state trees: "
-                             "{Error}",
-                             caller.AssetName(), ErrorCodeName(linked.Error()));
-                continue;
-            }
-
-            if (auto pushed = templates.TryPushBack(Move(linked.Value())); !pushed) {
-                return pushed;
-            }
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 } // namespace
 
 Result<SharedPtr<const StateTreeTemplateSetShared>>
@@ -116,7 +68,9 @@ ReadStateTreeTemplates(const ComponentAssetReady& ready) noexcept {
 
     Result<void> collected = Result<void>::Success();
     auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
-        collected = Collect(ready, object, made.Value()->templates);
+        collected = CollectStateTreeTemplates(
+            object, made.Value()->templates,
+            [&](ObjectHandle asset) noexcept { return FindOrBuild(ready, asset); });
     });
     if (!opened) {
         return Output::Failure(opened.Error());

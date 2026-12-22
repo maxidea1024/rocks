@@ -671,10 +671,18 @@ void BehaviorTreeComponent::ProcessExecutionRequest() noexcept {
 
     if (searchValid) {
         if (instanceStack_[instanceStack_.Size() - 1].activeNodeType == BtActiveNode::ActiveTask) {
+            // task가 자기 중단 안에서 트리를 멈추거나 바꿔도 중단이 끝난 뒤에 한다(AID102).
+            SuspendScope suspend(*this, BtBranchAction::ChangingTopologyActions);
+
             // 중단한 task가 비활성 가지 안에서 하는 요청을 막는다.
             searchState_.filterOutRequestFromDeactivatedBranch = true;
             AbortCurrentTask();
             searchState_.filterOutRequestFromDeactivatedBranch = false;
+        }
+
+        // 그 중단이 트리를 멈췄으면 이을 것이 없다.
+        if (instanceStack_.IsEmpty()) {
+            return;
         }
 
         // 모두 되돌렸으면 잠겨 있다.

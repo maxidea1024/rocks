@@ -6,6 +6,7 @@
 #include <Ai/BehaviorTree/Runtime/BtInstance.h>
 #include <Ai/BehaviorTree/Runtime/BtInstanceId.h>
 #include <Ai/BehaviorTree/Runtime/BtNodeIndex.h>
+#include <Ai/BehaviorTree/Runtime/BtNodeInstance.h>
 #include <Ai/BehaviorTree/Runtime/BtSearchData.h>
 #include <Base/TypeTraits.h>
 #include <Core/Containers/Array.h>
@@ -114,6 +115,23 @@ public:
     Result<bool> SetDynamicSubtree(tags::TagId injectTag,
                                    SharedPtr<const BehaviorTreeTemplateSet> subtree,
                                    const BtRuntimeComposite* startingNode = nullptr) noexcept;
+
+    // stack의 task마다 visitor(const BtRuntimeTask& task, int32 instanceIndex)를 부른다(UE
+    // ForEachChildTask). 실행 순번 순이고, startingNode가 있으면 그 composite 아래만 본다. 부르는
+    // 동안 stack을 바꾸면 안 된다(실행 요청은 다음 Tick에 처리하므로 된다).
+    //
+    // 사용 예:
+    //   owner.ForEachChildTask([&](const BtRuntimeTask& task, int32) noexcept { ++count; });
+    template <class Visitor>
+    void ForEachChildTask(Visitor&& visitor,
+                          const BtRuntimeComposite* startingNode = nullptr) const noexcept {
+        using Target = RemoveReferenceT<Visitor>;
+        VisitChildTasks(
+            [](void* target, const BtRuntimeTask& task, int32 instanceIndex) noexcept {
+                (*static_cast<Target*>(target))(task, instanceIndex);
+            },
+            const_cast<void*>(static_cast<const void*>(&visitor)), startingNode);
+    }
 
     // instance의 동적 하위 트리 task가 지금 쓸 트리다: 할당이 있으면 그 묶음 0번(null 묶음은 없음),
     // 없으면 자기 묶음의 기본 번호다. 쓸 트리가 없으면 templates가 null이거나 index가 범위 밖이다.
@@ -355,6 +373,18 @@ public:
         return scriptNodeObjects_.View();
     }
 
+    // --- 노드 실행 객체(4.7절 — UE NodeInstances) ---
+
+    // 노드의 실행 객체를 맡고 번호를 준다. 노드가 CleanupMemory(Destroy)에서 뺀다. 오류: 빈 객체
+    // InvalidArgument, 할당 실패 OutOfMemory.
+    Result<BtNodeInstanceKey> AddNodeInstance(SharedPtr<BtNodeInstance> instance) noexcept;
+
+    // 번호의 객체다(없으면 null). 부르는 동안 노드가 빠질 수 있으면 받은 것을 쥐고 부른다.
+    SharedPtr<BtNodeInstance> FindNodeInstance(BtNodeInstanceKey key) const noexcept;
+
+    // 번호의 객체를 놓는다. 있었으면 참이다 — 보관한 memory 사본이 같은 번호를 가질 수 있다.
+    bool RemoveNodeInstance(BtNodeInstanceKey key) noexcept;
+
     // 활성 보조 노드인지다(UE IsAuxNodeActive).
     bool IsAuxNodeActive(const BtRuntimeAuxiliary& node) const noexcept;
     bool IsAuxNodeActive(const BtRuntimeAuxiliary& node, int32 instanceIndex) const noexcept;
@@ -531,6 +561,17 @@ private:
         double endTime = 0.0;
     };
 
+    // 노드가 맡긴 실행 객체 한 칸이다(4.7절).
+    struct NodeInstanceEntry {
+        BtNodeInstanceKey key = InvalidBtNodeInstanceKey;
+        SharedPtr<BtNodeInstance> instance;
+    };
+
+    using TaskVisitor = void (*)(void* target, const BtRuntimeTask& task,
+                                 int32 instanceIndex) noexcept;
+    void VisitChildTasks(TaskVisitor visitor, void* target,
+                         const BtRuntimeComposite* startingNode) const noexcept;
+
     // 남은 task를 모두 TaskOwnerEnded로 끝내고 표를 비운다(instance stack이 빌 때).
     void EndAllGameplayTasks() noexcept;
     // AI controller의 GameplayTasksComponent handle이다(없으면 null).
@@ -646,6 +687,8 @@ private:
     ROCKS_NATIVE() Array<GameplayTaskEntry> gameplayTasks_;
     ROCKS_NATIVE() Array<DynamicSubtreeEntry> dynamicSubtrees_;
     ROCKS_NATIVE() Array<TagCooldownEntry> tagCooldowns_;
+    ROCKS_NATIVE() Array<NodeInstanceEntry> nodeInstances_;
+    ROCKS_NATIVE() BtNodeInstanceKey lastNodeInstanceKey_ = InvalidBtNodeInstanceKey;
     // InstanceTemplates의 범위 밖 결과다(빈 묶음 — 참조를 돌려주려고 둔다).
     ROCKS_NATIVE() SharedPtr<const BehaviorTreeTemplateSet> noTemplates_;
     ROCKS_NATIVE() RandomStream random_;
