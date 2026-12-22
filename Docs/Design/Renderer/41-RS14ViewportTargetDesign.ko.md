@@ -93,6 +93,7 @@
   - `Close(context)`: `OnLaneStop`에서 부른다. 캐시 → 장면(회수 handle은 lane Retire) → 풀 순서다(Sandbox `ScreenRenderer`와 같다).
   - `Render(context, packet)`: 장면 프레임 함수 본문이다. 자기 그래프(`MakeRenderGraphDesc(context, pool)`)에 `Record`(display 없음 — view 출력 대상만)를 하고 실행한 뒤, 회수 handle을 lane Retire한다. 그래프 실패는 Log Error와 `context.ReportFailure`다. 장면 하나의 Record 실패는 `RendererLaneScenes`처럼 Error를 남기고 나머지를 그린다.
   - 프레임 설정(subsurface 표본 채널·이방성)은 packet에서 받아 `Record` 전에 적용한다.
+  - **후처리 사슬 설정(개정 606).** 51장의 렌더러 전역 CVar 아홉(bloom 지역 노출 적용, 처리 해상도, 축소 품질 둘, exposure fusion 둘, 지역 노출 가시화 방식, HDR 가시화 debug type·휘도 배율)도 이 길로 온다. 게임 lane이 `PostChainSettingsFromCVars()`로 `PostChainSettings`를 만들어 `SceneFrameSettings::postChain`(Sandbox는 `ScreenPacket::postChain`)에 싣고, `RendererGpu`는 `Renderer::GetPostChainSettings()`만 본다. 처음 구현은 `RendererGpu::AddScenePasses`가 CVar를 직접 읽어 threaded lane 호스트(에디터)가 첫 프레임에서 Fatal이었다. `SceneLaneSelfTest`는 Inline lane이라 호출 스레드의 snapshot으로 읽혀 드러나지 않았다. 렌더 lane 코드(`RendererGpu`·`RendererLaneScenes`·pass)는 `*Setting()`·`*FromCVars()`를 부르지 않는다.
   - 통계: 그린 프레임 수, 실패 수, 마지막 프레임 출력 view 수.
 - **`render::SceneFramePacket`(lane 전송).** 렌더 lane 객체 주소, `Span<const RendererFramePacket>` 장면, `Span<const RenderSceneId>` 제거 장면, `SceneFrameSettings`(표본 채널·이방성)를 담는다. span은 그 lane 프레임 arena 안이다(UI `UiFramePacket`과 같은 규칙).
 - **`render::LaneSceneRenderer`(게임 lane 객체).**

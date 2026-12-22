@@ -37,6 +37,12 @@ from pathlib import Path
 
 ZERO_GUID = "00000000-0000-0000-0000-000000000000"
 NAMESPACE = uuid.UUID("7d0c6f1e-4b8a-4c52-9a51-3f3a2c1e5b70")
+# int32 range of a UE int pin default.
+INT_MIN = -(2 ** 31)
+INT_MAX = 2 ** 31 - 1
+# C iswspace set that UE Atoi and TChar::IsWhitespace skip, and the Atoi prefix (whitespace, sign, ASCII digits).
+UE_WHITESPACE = " \t\n\v\f\r"
+UE_INT_PREFIX = re.compile(r"[ \t\n\v\f\r]*([+-]?)([0-9]*)")
 
 UE_TYPES = {
     "NiagaraFloat": "float", "NiagaraInt32": "int", "NiagaraBool": "bool", "Vector3f": "vec3",
@@ -112,6 +118,9 @@ DEFERRED_DATA_INTERFACE_DEFAULTS = {
     ("Modules/Update/SubUV/V2/SubUVAnimation", "DefaultScaleCurve"),
 }
 ROCKS_ENUM_SOURCES = ("Runtime/Plume/Private/PlumeLibraryEnums.cpp", "Runtime/Plume/Private/PlumeEngineConstants.cpp")
+# UE 구조체 → Rocks 엔진 구조체(06.12.23 PU4f5a — RegisterPlumeEngineTypes)와 값 byte 수.
+UE_STRUCTS = {"NiagaraSpawnInfo": "PlumeSpawnInfo", "NiagaraRandInfo": "PlumeRandInfo"}
+STRUCT_BYTES = {"PlumeSpawnInfo": 16, "PlumeRandInfo": 12}
 FLOAT_WIDTH = {"float": 1, "vec2": 2, "vec3": 3, "vec4": 4, "color": 4, "quat": 4, "position": 3, "matrix": 16}
 # static 타입 핀 category다(UEdGraphSchema_Niagara PinCategoryStaticType·PinCategoryStaticEnum — 06.12.20 PUD117).
 STATIC_PIN_CATEGORIES = ("StaticType", "StaticEnum")
@@ -139,6 +148,8 @@ def rocks_type(ref):
         return UE_TYPES[name]
     if name in UE_ENUMS:
         return UE_ENUMS[name]
+    if name in UE_STRUCTS:
+        return UE_STRUCTS[name]
     if name.startswith(DATA_INTERFACE_PREFIX):
         # 데이터 인터페이스는 포트 class가 PU8에서 정해질 때까지 dataPort다(06.12.17 Mesh 분기 전례).
         return "dataPort"
@@ -153,9 +164,38 @@ def pin_type(pin):
 
 
 def zero_bytes(type_name):
+    if type_name in STRUCT_BYTES:
+        return b"\0" * STRUCT_BYTES[type_name]
     if type_name in FLOAT_WIDTH:
         return b"\0" * (4 * FLOAT_WIDTH[type_name])
     return b"\0" * 4
+
+
+def parse_int_default(text):
+    """UE int pin default text → int, as FNiagaraEditorIntegerTypeUtilities::SetValueFromPinDefaultString reads it.
+
+    LexTryParseString(int32) is Atoi (leading C whitespace, a sign, then ASCII digits up to the first other character,
+    so "0.000000" and "3.5" read 0 and 3), and a 0 result counts only when a '0' comes before a '.' or a whitespace
+    after the leading signs and whitespace. UE takes a failed text silently as 0 (the pin variable is unallocated) and
+    an out-of-range text saturated (_wtoi); both stop the conversion here instead.
+    """
+    match = UE_INT_PREFIX.match(text)
+    digits = match.group(2)
+    value = int(match.group(1) + digits) if digits else 0
+    if value == 0:
+        rest = text.lstrip("+-" + UE_WHITESPACE)
+        saw_zero = False
+        for char in rest:
+            if char in UE_WHITESPACE or char == ".":
+                break
+            saw_zero = saw_zero or char == "0"
+            if not saw_zero:
+                raise ConvertError(f"int default {text!r}")
+        if not saw_zero:
+            raise ConvertError(f"int default {text!r}")
+    if not INT_MIN <= value <= INT_MAX:
+        raise ConvertError(f"int default {text!r} out of range")
+    return value
 
 
 def parse_default(text, type_name, enum_value=None):
@@ -167,7 +207,10 @@ def parse_default(text, type_name, enum_value=None):
             raise ConvertError(f"bool default {text!r}")
         return struct.pack("<i", -1 if text.lower() == "true" else 0)
     if type_name == "int":
-        return struct.pack("<i", int(text))
+        return struct.pack("<i", parse_int_default(text))
+    if type_name in STRUCT_BYTES:
+        # 구조체 핀 기본값 글은 그래프에 아직 없다(빈 글 = 타입 0). 나오면 꼴을 정할 때까지 멈춘다.
+        raise ConvertError(f"struct default {text!r} for {type_name}")
     if type_name.startswith("Plume"):
         if enum_value is None:
             raise ConvertError(f"enum default {text!r} without its UE enum")
@@ -879,9 +922,11 @@ def convert(spec):
                 "outputs": [pin_record(pin["name"], pin_type(pin)) for pin in outs],
                 "connections": connections}, export, defaults or None)
             wire_inputs(name, export)
-        elif cls == "NiagaraNodeIf":
+        elif cls in ("NiagaraNodeIf", "NiagaraNodeUsageSelector"):
+            # 둘 다 고정 경우 입력(UE "<이름> if <경우>" — True·False, Particle·Emitter·System)이다.
+            node_type = "Plume.If" if cls == "NiagaraNodeIf" else "Plume.UsageSelect"
             defaults, _ = literal_defaults(export, typed=False)
-            add(name, "Plume.If", "PlumePinListProperties", {"outputs": var_outputs(props)}, export, defaults or None)
+            add(name, node_type, "PlumePinListProperties", {"outputs": var_outputs(props)}, export, defaults or None)
             wire_inputs(name, export)
         elif cls == "NiagaraNodeSelect":
             # SelectorPinType을 읽지 못한 노드(네이티브 직렬화 — reader error 칸)는 Selector 핀 타입이다.

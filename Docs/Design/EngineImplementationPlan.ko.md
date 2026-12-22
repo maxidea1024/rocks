@@ -952,6 +952,8 @@ reparent는 cycle 검사·world transform 유지 옵션·하위 dirty 전파를 
 
 ### 10.2 셀 스트리밍과 큰 월드
 
+구체 설계는 [WorldStreaming](WorldStreaming/README.ko.md)이다. 아래와 다르면 그 문서가 이긴다: 초기 셀 크기(WSD4 — UE 기본값), hysteresis 없음(WSD5), 상태 이름(4.4.1절).
+
 World Partition은 actor descriptor, grid cell, data layer, streaming source, HLOD, persistent actor로 구성한다. 초기 cell edge 25,600 cm(256 m)를 제안하되 실제 geometry·collision·AI·IO 비용으로 조정한다. actor는 stable GUID와 canonical owning cell을 갖고, 여러 cell에 걸친 bounds는 검색 인덱스에 등록한다. 큰 landmark와 전역 시스템은 별도 persistent layer를 사용한다.
 
 셀 상태는 Unloaded → Requested → CPUReady → SystemsReady → Activated → Deactivating → Unloaded이다. activation은 render·collision·navigation의 필수 준비 mask를 만족한 tick 경계에서 수행한다. collision이 준비되지 않은 공간으로 캐릭터가 진입하면 이동 제한·선행 로드·loading gate 중 프로젝트가 선택한 정책을 적용한다. 화면에 보인다는 이유만으로 gameplay ready를 선언하지 않는다.

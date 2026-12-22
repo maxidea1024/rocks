@@ -55,7 +55,7 @@ SE-R8의 파서 확장(새 kind와 Sparks 이름 키)은 LC4d에서 함께 했�
 | SE-W4 | `ScriptableComponent`, `WorldService` 호스트(World마다 하나인 subsystem), `LevelScript` 타입 | 없음 | World 공개 헤더에 없다 | EI3 | SL 3.4절, LevelScript |
 | SE-W5 | 시작 뒤 Tick 설정 변경(reload 때 `TickSettings` 재등록) | 일부 | `Actor::SetTickEnabled`는 있다. 설정은 `OnStart` 때 한 번 등록한다 | EI6 | SL 12.4절 |
 | SE-W6 | UI 시계(`Clock.UI`) | 있음 | UI 시계는 World `GameClock`의 unscaled 시간이다(`UnscaledTimeSeconds()` — pause·배율 무관, ScriptRuntime 22장 26.2절 e-D5). 별도 타입은 두지 않는다 | EI5 | SL 6.1절 |
-| SE-W7 | 스트리밍 셀, `Teleport`의 prefetch, data layer, 셀 사이 영속 Actor 참조(SoftEntityId) | 없음 | World 공개 헤더에 없다 | EI4 | 전체 계획 10절, SL 7.6절 |
+| SE-W7 | 스트리밍 셀, `Teleport`의 prefetch, data layer, 셀 사이 영속 Actor 참조(SoftEntityId) | 설계 | [WorldStreaming](WorldStreaming/README.ko.md) — 완료 질의 4.7절, 층 4.4.4절, 셀 사이 참조 4.8절(WS6 뒤 쓸 수 있음) | EI4 | WorldStreaming, SL 7.6절 |
 | SE-W8 | 이벤트 slot 표: 이벤트 필드가 없는 확장 이벤트·native `Changed`·World 이벤트·Actor 물리 이벤트를 발행자 객체에 지연 할당해 저장 | 일부 | 표 자체와 native `Changed` 몫은 있다([변경 통지](ChangeNotification.ko.md) CN-D4 — CN1a, 객체별 지연 구독 상태). 확장·World·물리 이벤트 칸은 EI3 | EI3 | SL 5.5절 |
 
 ### 2.4 에셋·Prefab

@@ -1,6 +1,7 @@
 #include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
+#include <Platform/Thread.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/PostChainGpu.h>
 #include <Renderer/Renderer.h>
@@ -312,9 +313,9 @@ TEST(RendererSettings_PostProcessingResolutionDefaultsAndRange) {
               render::PostProcessingResolution::Eighth);
         CHECK(render::PostDownsampleQualitySetting() == render::BloomDownsampleMode::High);
         CHECK(render::PostDownsampleChainQualitySetting() == render::BloomDownsampleMode::Bilinear);
-        // 렌더러가 view마다 부르는 사슬 입력 채우기가 같은 값을 넘긴다(PP1f3 리뷰 S2-2).
+        // 게임 lane이 싣는 설정을 렌더러가 view마다 사슬 입력에 그대로 넘긴다(PP1f3 리뷰 S2-2).
         render::PostChainInputs inputs;
-        render::FillPostChainSettings(inputs);
+        render::FillPostChainSettings(render::PostChainSettingsFromCVars(), inputs);
         CHECK(inputs.processingResolution == render::PostProcessingResolution::Eighth);
         CHECK(inputs.downsampleQuality == render::BloomDownsampleMode::High);
         CHECK(inputs.downsampleChainQuality == render::BloomDownsampleMode::Bilinear);
@@ -338,6 +339,71 @@ TEST(RendererSettings_PostProcessingResolutionDefaultsAndRange) {
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
     CHECK(render::PostProcessingResolutionSetting() == render::PostProcessingResolution::Half);
+}
+
+// 후처리 사슬 설정의 기본값은 CVar 기본값과 같다(41.6c절 개정 606 — 설정을 넘기지 않는 호스트).
+TEST(RendererSettings_PostChainSettingsDefaultsMatchCVars) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    const render::PostChainSettings expected;
+    const render::PostChainSettings read = render::PostChainSettingsFromCVars();
+    CHECK(read.applyLocalExposureToBloom == expected.applyLocalExposureToBloom);
+    CHECK(read.processingResolution == expected.processingResolution);
+    CHECK(read.downsampleQuality == expected.downsampleQuality);
+    CHECK(read.downsampleChainQuality == expected.downsampleChainQuality);
+    CHECK(read.exposureFusionTargetLuminance == expected.exposureFusionTargetLuminance);
+    CHECK(read.exposureFusionLevels == expected.exposureFusionLevels);
+    CHECK(read.localExposureVisualizationMode == expected.localExposureVisualizationMode);
+    CHECK(read.eyeAdaptationVisualizeDebugType == expected.eyeAdaptationVisualizeDebugType);
+    CHECK(read.visualizeLuminanceScale == expected.visualizeLuminanceScale);
+}
+
+// 렌더 lane 자리의 스레드가 채우는 사슬 입력이다.
+struct LaneFill {
+    render::PostChainSettings given;
+    render::PostChainInputs inputs;
+};
+
+void FillOnLane(void* raw) noexcept {
+    auto& fill = *static_cast<LaneFill*>(raw);
+    render::FillPostChainSettings(fill.given, fill.inputs);
+}
+
+// 사슬 입력 채우기는 받은 설정 아홉 칸만 쓴다. CVar snapshot이 묶이지 않은 스레드(렌더 lane)에서도
+// 부를 수 있다(41.6c절 개정 606).
+TEST(RendererSettings_FillPostChainSettingsWorksWithoutASnapshot) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    render::PostChainSettings given;
+    given.applyLocalExposureToBloom = false;
+    given.processingResolution = render::PostProcessingResolution::Eighth;
+    given.downsampleQuality = render::BloomDownsampleMode::High;
+    given.downsampleChainQuality = render::BloomDownsampleMode::Bilinear;
+    given.exposureFusionTargetLuminance = 0.25f;
+    given.exposureFusionLevels = 5;
+    given.localExposureVisualizationMode = 3;
+    given.eyeAdaptationVisualizeDebugType = 2;
+    given.visualizeLuminanceScale = 4.0f;
+    LaneFill fill{given, {}};
+    platform::Thread lane;
+    REQUIRE(lane.Start(&FillOnLane, &fill) == platform::ThreadStatus::Success);
+    REQUIRE(lane.Join() == platform::ThreadStatus::Success);
+    const render::PostChainInputs& inputs = fill.inputs;
+    CHECK(!inputs.applyLocalExposureToBloom);
+    CHECK(inputs.processingResolution == render::PostProcessingResolution::Eighth);
+    CHECK(inputs.downsampleQuality == render::BloomDownsampleMode::High);
+    CHECK(inputs.downsampleChainQuality == render::BloomDownsampleMode::Bilinear);
+    CHECK(inputs.exposureFusionTargetLuminance == 0.25f);
+    CHECK(inputs.exposureFusionLevels == 5);
+    CHECK(inputs.localExposureVisualizationMode == 3);
+    CHECK(inputs.eyeAdaptationVisualizeDebugType == 2);
+    CHECK(inputs.visualizeLuminanceScale == 4.0f);
 }
 
 // exposure fusion 목표 휘도·단 수는 기본 0.5·16이고 int 전체를 받는다(51.4.4절 PP1d — UE는 쓸 때
