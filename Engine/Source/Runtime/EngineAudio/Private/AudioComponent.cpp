@@ -411,12 +411,12 @@ void AudioComponent::OnDisable() noexcept {
 }
 
 bool AudioComponent::WantsSystemState(SystemStateKind kind) const noexcept {
-    return kind == SystemStateKind::Audio;
+    return kind == SystemStateKind::Audio || SceneComponent::WantsSystemState(kind);
 }
 
 Result<void> AudioComponent::CreateSystemState(SystemStateKind kind) noexcept {
     if (kind != SystemStateKind::Audio) {
-        return Result<void>::Success();
+        return SceneComponent::CreateSystemState(kind);
     }
 
     // World에 오디오가 없거나 scene이 끝났으면 emitter 없이 등록한다(재생은 PlayAt·Ignored).
@@ -430,6 +430,7 @@ Result<void> AudioComponent::CreateSystemState(SystemStateKind kind) noexcept {
 
 void AudioComponent::DestroySystemState(SystemStateKind kind) noexcept {
     if (kind != SystemStateKind::Audio) {
+        SceneComponent::DestroySystemState(kind);
         return;
     }
 

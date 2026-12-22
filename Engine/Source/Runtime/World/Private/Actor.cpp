@@ -462,7 +462,8 @@ Result<void> Actor::SetRootComponent(ObjectHandle component) noexcept {
     // Actor가 준 아이콘은 루트를 따라간다(45.3절). 실패는 RecreateSystemStateNow가 Warning으로
     // 남긴다(루트 변경은 유지 — SetMobility와 같다).
     if (previous != component && world.Kind() == WorldKind::Editor) {
-        for (const ObjectHandle changed : {previous, component}) {
+        const ObjectHandle changedRoots[] = {previous, component};
+        for (const ObjectHandle changed : changedRoots) {
             (void)world.With<SceneComponent>(changed, [](SceneComponent& scene) noexcept {
                 (void)scene.RecreateSystemStateNow(SystemStateKind::EditorSprite);
             });

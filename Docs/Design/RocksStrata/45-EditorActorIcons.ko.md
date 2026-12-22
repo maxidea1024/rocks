@@ -4,7 +4,7 @@
 
 ## 45. 뷰포트 액터 아이콘
 
-상태: 개정 2(2026-12-22 — ST9c1d1·ST9c1d2 구현 세부).
+상태: 개정 3(2026-12-22 — 구현 리뷰 반영: 라이트 색 아이콘, 오디오 컴포넌트의 상태 전달).
 
 메시가 없는 액터(라이트, 안개, 하늘, Player Start, 트리거 등)는 뷰포트에 보이는 것이 없어 클릭으로 고를 수 없다. UE처럼 그 자리에 아이콘을 그리고, 아이콘을 누르면 액터를 고르게 한다. 고르기와 사각형 선택은 42.9절을 그대로 쓴다. billboard는 이미 편집 요소 id를 갖는다(Renderer 49.8절).
 
@@ -15,10 +15,10 @@
 1. **만드는 자리.** `USceneComponent::OnRegister`가 `CreateSpriteComponent`를 부른다(UEn/Components/SceneComponent.cpp 880–925행).
    - 조건은 `bVisualizeComponent`이고 소유 액터가 있고 World가 게임 World가 아닌 것이다.
    - `UBillboardComponent`를 Transient로 만들어 그 컴포넌트에 붙인다. 저장·복제·실행 취소 대상이 아니고 Details의 컴포넌트 목록에도 나오지 않는다(`SetIsVisualizationComponent`).
-2. **값.** 상대 scale 0.5, 화면 크기 배율 켬(`ScreenSize` 0.0025), masked 기준 0.3이다. 반 크기는 scale × 0.25 × 텍셀 수다(BillboardComponent.cpp 111–145행). billboard의 scale은 절대 값이라 부모를 키워도 아이콘은 커지지 않는다.
+2. **값.** 상대 scale 0.5(Sky Light만 1.0 — SkyLightComponent.cpp 302행), 화면 크기 배율 켬(`ScreenSize` 0.0025), masked 기준 0.3이다. 반 크기는 scale × 0.25 × 텍셀 수다(BillboardComponent.cpp 111–145행). billboard의 scale은 절대 값이라 부모를 키워도 아이콘은 커지지 않는다.
 3. **액터가 직접 두는 것.** Player Start(PlayerStart.cpp 42–50행), 트리거(TriggerBase.cpp 27–53행), 데칼(DecalActor.cpp 71행), `AInfo` 계열은 액터 생성자가 EditorOnly billboard를 둔다. 값은 위와 같고, masked 기준만 billboard 기본값 0.5다.
 4. **그림.** `/Engine/EditorResources`의 텍스처다. 라이트는 종류마다 그림이 다르다(`LightIcons/`). 스태틱 메시, 스켈레탈 메시, 볼륨에는 아이콘이 없다.
-5. **색.** 고르지 않으면 흰색(그림 그대로), 고르면 흰색 + 선택색 × 2.5다. 1을 넘는 배율이라 렌더 sprite의 8비트 색에 담기지 않는다(42.9절 5의 남은 일).
+5. **색.** 고르지 않으면 흰색(그림 그대로)이고, 소유 액터가 `ALight`(Directional·Point·Spot·Rect)면 라이트 색이다(BillboardComponent.cpp 83–96행 — `LightColor`의 8비트 값을 선형 값으로 읽는다. Sky Light는 `ALight`가 아니라 흰색이다). 고르면 그 색에 선택색 × 2.5를 더한다. 1을 넘는 배율이라 렌더 sprite의 8비트 색에 담기지 않는다(42.9절 5의 남은 일).
 6. **방향 화살표.** Directional Light, Spot Light, Player Start, 데칼은 아이콘과 함께 화살표를 그린다. Directional Light는 (150, 200, 255) 색으로 시작해 라이트 색을 따른다.
 
 ### 45.2 결정
@@ -61,7 +61,7 @@
 ### 45.4 렌더 장면(WorldIntegration)
 
 - `RenderVisualizerKind::EditorSprite`를 더한다. `BuildVisualizerElements`가 이 종류에서 sprite 하나를 만든다.
-  - 자리는 컴포넌트의 world 위치, 반 크기는 0.5 × 0.25 × 텍셀 수(128이면 16 cm), 화면 크기 배율은 billboard와 같은 식(`ScreenSize` 0.0025), masked 기준은 0.3, 색은 흰색이다.
+  - 자리는 컴포넌트의 world 위치, 반 크기는 0.5 × 0.25 × 텍셀 수(128이면 16 cm), 화면 크기 배율은 billboard와 같은 식(`ScreenSize` 0.0025), masked 기준은 0.3이다. 색은 `SceneComponent::EditorSpriteTint()`(가상, 기본 흰색)이고 `LightComponent`가 라이트 색으로 재정의한다(8비트 값을 선형 값으로 읽어 sRGB로 옮긴다).
   - 컴포넌트와 부모의 scale은 쓰지 않는다(UE 절대 scale).
 - 화살표는 `ArrowComponent`와 같은 기하(크기 1, 길이 80)를 +X 방향으로 그린다. 자리와 회전은 컴포넌트의 world 값이고, scale은 쓰지 않는다. 화면 크기 배율은 아이콘과 같다. 텍스처가 준비되기 전에도 그린다.
 - World가 연결보다 먼저 생긴 경우: `AttachConnection`이 이미 등록된 컴포넌트의 Render 상태를 다시 만들게 표시할 때 `EditorSprite` 상태도 함께 표시한다.
@@ -92,7 +92,8 @@
 3. Directional Light와 Spot Light의 화살표는 처음부터 라이트 색이다. UE의 Directional Light는 값을 고치거나 다시 열기 전까지 (150, 200, 255)다.
 4. Sky Atmosphere에는 화살표가 없다. UE에는 있지만 회전이 하늘에 영향을 주지 않아 방향이 뜻이 없다.
 5. Player Start 화살표는 액터 scale을 따르지 않는다(UE는 따른다).
-6. 아이콘 종류별 끄기(Show › Sprites)와 크기 설정(`Billboard Scale`)은 Show 메뉴를 넣을 때 더한다.
+6. Sky Light 아이콘도 다른 아이콘과 크기가 같다(UE는 scale 1.0). 그림이 모두 128×128이라 한 크기로 맞춘다.
+7. 아이콘 종류별 끄기(Show › Sprites)와 크기 설정(`Billboard Scale`)은 Show 메뉴를 넣을 때 더한다.
 
 ### 45.8 개정 이력
 
@@ -100,3 +101,4 @@
 |---|---|---|
 | 1 | 2026-12-22 | 설계: UE 확인, STD282–STD285, 단계 ST9c1d1·ST9c1d2 |
 | 2 | 2026-12-22 | 구현 세부: 유효 아이콘 함수, 화살표 색 함수와 그리기, 빈 Actor 조건, 늦은 연결, UE와 다른 점 3–5 |
+| 3 | 2026-12-22 | 구현 리뷰 반영: 라이트 아이콘은 라이트 색을 띤다(45.1절 5·45.4절), Sky Light 크기 차이, `AudioComponent`와 `ReverbZoneComponent`가 모르는 상태 종류를 부모로 넘긴다 |

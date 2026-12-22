@@ -442,6 +442,11 @@ public:
     // Actor의 RootEditorSprite다. 둘 다 없으면 null이다.
     AssetId DisplayedEditorSprite() const noexcept;
 
+    // 아이콘에 곱할 색(sRGB)이다. 기본은 흰색(그림 그대로)이다. 라이트가 자기 색으로 재정의한다.
+    virtual Color EditorSpriteTint() const noexcept {
+        return Color::White();
+    }
+
     // 아이콘과 함께 그릴 방향 화살표(+X)의 색이다. 없으면 화살표가 없다(기본). 방향이 뜻을 갖는
     // 컴포넌트(Directional Light 등)가 재정의한다. 아이콘이 없으면 화살표도 그리지 않는다.
     virtual Optional<Color> EditorArrowColor() const noexcept {

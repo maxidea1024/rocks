@@ -74,6 +74,7 @@ public:
             return Result<SlotHandle>::Failure(ErrorCode::OutOfMemory);
         }
 
+        boxesAdded += kind == RenderVisualizerKind::Box ? 1u : 0u;
         entries[count] = {component, kind, true};
         return Result<SlotHandle>::Success(SlotHandle{count++, 1});
     }
@@ -106,6 +107,8 @@ public:
 
     Entry entries[MaxEntries];
     uint32 count = 0;
+    // 지금까지 만든 상자 항목 수다(지운 것 포함).
+    uint32 boxesAdded = 0;
     bool failSprites = false;
 };
 
@@ -324,6 +327,10 @@ TEST(EditorSprite_ArrowColors) {
     REQUIRE(world.With<DirectionalLightComponent>(
         directional.Value(),
         [&](DirectionalLightComponent& value) noexcept { return value.SetLightColor(Orange); }));
+    constexpr Color Sky(40, 160, 255, 255);
+    REQUIRE(world.With<SpotLightComponent>(spot.Value(), [&](SpotLightComponent& value) noexcept {
+        return value.SetLightColor(Sky);
+    }));
     const auto color = [&world](ObjectHandle component) noexcept {
         return world
             .With<SceneComponent>(
@@ -332,7 +339,7 @@ TEST(EditorSprite_ArrowColors) {
             .Value();
     };
     CHECK(color(directional.Value()).HasValue() && color(directional.Value()).Value() == Orange);
-    CHECK(color(spot.Value()).HasValue());
+    CHECK(color(spot.Value()).HasValue() && color(spot.Value()).Value() == Sky);
     CHECK(!color(point.Value()).HasValue());
     CHECK(color(decal.Value()).HasValue() &&
           color(decal.Value()).Value() == DecalComponent::EditorArrowDefaultColor);
@@ -355,6 +362,11 @@ TEST(EditorSprite_FailureRollsBackRegistration) {
     CHECK(fixture.scene.Live(RenderVisualizerKind::EditorSprite) == 0);
     REQUIRE(world.AddComponent<PointLightComponent>(actor.Value()));
     CHECK(fixture.scene.Live(RenderVisualizerKind::EditorSprite) == 1);
+
+    // 트리거 루트는 Render 상태(상자 선)를 아이콘보다 먼저 만든다. 아이콘이 실패하면 그것도 지운다.
+    fixture.scene.failSprites = true;
+    CHECK(!world.SpawnActor<TriggerBox>());
+    CHECK(fixture.scene.boxesAdded == 1 && fixture.scene.Live(RenderVisualizerKind::Box) == 0);
     REQUIRE(world.Shutdown());
 }
 

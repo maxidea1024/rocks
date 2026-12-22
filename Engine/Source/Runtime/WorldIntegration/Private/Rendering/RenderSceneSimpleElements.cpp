@@ -287,8 +287,8 @@ render::RenderSimpleSprite VisualizerBillboardSprite(const BillboardComponent& b
 
 #if ROCKS_WITH_EDITOR_DATA
 // 에디터 액터 아이콘이다(Docs/Design/RocksStrata 45.4절 — UE CreateSpriteComponent의 billboard 값):
-// 상대 scale 0.5, 절대 scale(컴포넌트·부모 scale을 쓰지 않는다), 화면 크기 배율, 기준 0.3, 흰색.
-render::RenderSimpleSprite VisualizerEditorSprite(const Vec3d& origin,
+// 상대 scale 0.5, 절대 scale(컴포넌트·부모 scale을 쓰지 않는다), 화면 크기 배율, 기준 0.3, 색 tint.
+render::RenderSimpleSprite VisualizerEditorSprite(const Vec3d& origin, Color tint,
                                                   const TextureRenderInfo& info,
                                                   const render::ViewDesc* view) noexcept {
     const double scale = EditorSpriteScale * BillboardComponent::SpriteTexelScale *
@@ -302,7 +302,7 @@ render::RenderSimpleSprite VisualizerEditorSprite(const Vec3d& origin,
     sprite.v1 = 1.0f;
     sprite.sizeX = static_cast<float>(scale * info.width);
     sprite.sizeY = static_cast<float>(scale * info.height);
-    sprite.color = render::RenderSimpleColor(255, 255, 255);
+    sprite.color = render::RenderSimpleColor(tint.r, tint.g, tint.b);
     sprite.maskReference = EditorSpriteMaskReference;
     return sprite;
 }
@@ -683,8 +683,8 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
                         return;
                     }
 
-                    result =
-                        visualizerSprites_.TryPushBack(VisualizerEditorSprite(origin, info, view));
+                    result = visualizerSprites_.TryPushBack(
+                        VisualizerEditorSprite(origin, component.EditorSpriteTint(), info, view));
                 });
 #endif
         }

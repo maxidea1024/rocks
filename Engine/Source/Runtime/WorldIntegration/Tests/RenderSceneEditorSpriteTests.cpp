@@ -146,6 +146,15 @@ TEST(EditorSprite_RenderSceneDrawsLightIcon) {
         sprites.scene->FindVisualizerComponent(7, sprite.hitProxy);
     CHECK(picked.HasValue() && picked.Value() == root.Value());
 
+    // 아이콘은 라이트 색을 띤다(8비트 값을 선형 값으로 읽은 색).
+    constexpr Color Orange(255, 128, 0, 255);
+    REQUIRE(world.With<PointLightComponent>(root.Value(), [&](PointLightComponent& value) noexcept {
+        return value.SetLightColor(Orange);
+    }));
+    REQUIRE(sprites.Frame(count, sprite));
+    const Color tint = Orange.ReinterpretAsLinear().ToSRGB();
+    CHECK(count == 1 && sprite.color == render::RenderSimpleColor(tint.r, tint.g, tint.b));
+
     // 액터를 키워도 아이콘은 그대로다(UE 절대 scale).
     REQUIRE(world.With<SceneComponent>(root.Value(), [](SceneComponent& value) noexcept {
         Transform scaled = value.RelativeTransform();
