@@ -102,6 +102,7 @@ ROCKS_CLASS(WorldOnly), `Component` + `IGameplayTaskOwner`(owner 함수: compone
 
 Ai `Ai/Tasks/AiTask.h`(UE `UAITask`, abstract). 기본 우선순위 `AutonomousAi`.
 
+- `GameplayTask::AsAiTask()`(기본 nullptr)를 재정의해 자신을 준다. UE `Cast<UAITask>` 자리다. task가 리플렉션 형식이 아니어서 둔다. StateTree 컴포넌트가 owner로 답할 때 쓴다(StateTree 12.6절).
 - `ownerController_`(`ObjectHandle`). `AiController()`(UE `GetAIController`).
 - `static AiControllerForActor(World&, ObjectHandle actor) → ObjectHandle`(UE: AiController면 그것, Pawn이면 그 Controller가 AiController일 때 그것).
 - `InitAiTask(World&, ObjectHandle aiController, ObjectHandle taskOwner, uint8 priority) → Result<void>`(UE): controller를 두고 `InitTask`, 성공했고 우선순위가 `AutonomousAi`면 필요 자원에 `AiResourceLogic`(주장이 아니다 — `InitTask` 뒤라 주장에 들어가지 않는다, UE 그대로). 우선순위 없는 판은 owner의 `GameplayTaskDefaultPriority`.

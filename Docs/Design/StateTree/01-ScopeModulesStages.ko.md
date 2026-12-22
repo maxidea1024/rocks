@@ -186,6 +186,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 52(2026-12-23): SR6b 구현 — 12.6절(스키마 기반 `SchemaType`, 갱신 밖 알림, 문맥 없는 멈춤, 첫 시작 안의 멈춤, 나가는 동안의 객체 — SRD116–SRD119), 시험 테이블.
 - 개정 51(2026-12-22): SR6 설계(12장) — SR6a–SR6f 나눔, World를 보는 객체 접근, 컴포넌트 스키마 둘, 외부 data 수집기, Actor property function, 컴포넌트(SRD111–SRD115).
 - 개정 50(2026-12-22): SR5c 리뷰 반영 — 옛 배치의 묶음을 지나는 binding은 컴파일 오류, property ref 번호는 묶음 배치까지 같을 때만 공유(8.2절), 나란히 도는 tree는 event 때문에 부모를 더 깨우지 않는다(11.17절), `copyParametersOnTick`과 자는 부모(11.18절).
 - 개정 49(2026-12-22): SR5c3 — binding 경로가 struct의 `PropertyBag` 멤버 안으로 내려간다(8.2절), RunParallel task의 `copyParametersOnTick`·`copyParametersOnExitState`(11.18절).

@@ -33,9 +33,20 @@ Result<void> StateTreeWorldAccess::Require(StateTreeBuildContext& context) noexc
 
 StateTreeObjectState StateTreeWorldAccess::Inspect(ObjectHandle object) const noexcept {
     const StateTreeObjectState state = StateTreeObjectAccess::Inspect(object);
-    return state == StateTreeObjectState::Alive && world_.IsPendingDestroy(object)
-               ? StateTreeObjectState::Missing
-               : state;
+    if (state != StateTreeObjectState::Alive || !world_.IsPendingDestroy(object)) {
+        return state;
+    }
+
+    return IsLeaving(object) ? StateTreeObjectState::Alive : StateTreeObjectState::Missing;
+}
+
+bool StateTreeWorldAccess::IsLeaving(ObjectHandle object) const noexcept {
+    if (!exiting_) {
+        return false;
+    }
+
+    const ObjectHandle actor = world_.GetOwningActor(object);
+    return !actor.IsNull() && (actor == owner_ || actor == exitActor_);
 }
 
 Vec3d StateTreeWorldAccess::ActorLocation(ObjectHandle actor) const noexcept {

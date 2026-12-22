@@ -51,7 +51,25 @@ public:
         return owner_;
     }
 
-    // 파괴를 기다리는 Actor와 Component도 없는 것이다(UE IsValid).
+    // tree를 멈추는 동안, 파괴를 기다리는 주인과 actor(tree가 움직이던 Actor)와 그 컴포넌트를 아직
+    // 있는 것으로 본다. 나가는 노드가 정리할 대상이다(Docs/Design/StateTree 12.2절). EndExit로
+    // 끝낸다.
+    void BeginExit(ObjectHandle actor) noexcept {
+        exiting_ = true;
+        exitActor_ = actor;
+    }
+
+    void EndExit() noexcept {
+        exiting_ = false;
+        exitActor_ = {};
+    }
+
+    // BeginExit가 준 Actor다. 멈추는 중이 아니면 빈 handle이다.
+    ObjectHandle ExitActor() const noexcept {
+        return exitActor_;
+    }
+
+    // 파괴를 기다리는 Actor와 Component도 없는 것이다(UE IsValid). BeginExit 안에서는 예외가 있다.
     StateTreeObjectState Inspect(ObjectHandle object) const noexcept override;
 
     // Actor의 위치다. 없거나 Actor가 아니면 0이다.
@@ -60,8 +78,12 @@ public:
     const void* FindServiceByKey(const void* key) const noexcept override;
 
 private:
+    bool IsLeaving(ObjectHandle object) const noexcept;
+
     World& world_;
     ObjectHandle owner_;
+    ObjectHandle exitActor_;
+    bool exiting_ = false;
 };
 
 } // namespace rocks

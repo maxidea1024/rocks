@@ -15,6 +15,7 @@
 
 namespace rocks {
 
+class AiTask;
 class GameplayTasksComponent;
 class NamePool;
 class IGameplayTaskOwner;
@@ -199,6 +200,12 @@ public:
 
     // 붙은 World다(HasWorld가 거짓이면 Fatal).
     World& GetWorld() const noexcept;
+
+    // AI task면 그것이고 아니면 nullptr이다(UE Cast<UAITask> — task는 리플렉션 형식이 아니다).
+    // owner가 task의 AI Controller를 알아야 할 때 쓴다.
+    virtual const AiTask* AsAiTask() const noexcept {
+        return nullptr;
+    }
 
     // 로그·설명의 이름이다(UE GetName — 파생이 덮는다).
     virtual StringView DebugName() const noexcept {

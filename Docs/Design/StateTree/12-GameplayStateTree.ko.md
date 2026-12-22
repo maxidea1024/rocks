@@ -34,6 +34,7 @@ world.GetWorld().With<AiController>(controller, [](AiController& ai) noexcept { 
 
 - `StateTreeWorldAccess(World&, ObjectHandle owner)`. `Inspect`는 파괴를 기다리는 Actor·Component를 Missing으로 본다(UE `IsValid`).
 - `Owner()`는 tree를 돌리는 Actor다(UE `GetOwner`).
+- `BeginExit(actor)`와 `EndExit()` 사이에는 파괴를 기다리는 주인·`actor`와 그 컴포넌트를 있는 것으로 본다. 컴포넌트가 멈출 때 쓴다(SRD119).
 - `Of(context)`는 문맥의 객체 접근이 World 것인지 확인한다. 아니면 Fatal이다. 노드는 만들 때 `StateTreeWorldAccess::Require(buildContext)`를 부른다. 그 tree를 World가 없는 문맥이 시작하면 다른 요구와 같은 오류로 거부한다.
 - 확인은 기반 클래스의 `FindService<T>()`로 한다. 파생 클래스는 `virtual const void* FindServiceByKey(const void* key) const`(기본 nullptr)를 재정의한다. 열쇠는 Subsystem과 같은 `TypeKeyOf<T>()`다. 리플렉션하지 않는 형식을 내려 받는 데 RTTI를 쓰지 않는다.
 - `Require`는 `StateTreeBuildContext::RequireObjectService<T>(이름)`을 부른다. 목록에 넣는 할당이 실패할 수 있어 `Result<void>`다. template이 열쇠와 이름을 겹치지 않게 들고, 시작·Tick·Stop·에셋 부르기·약한 문맥이 `NeedsObjectAccess`와 같은 자리에서 본다. 없으면 Error `State Tree ({Asset}) needs {Service} from its object access ({Code})`(`NotReady`)다.
@@ -88,23 +89,29 @@ if (actor.Apply(context, true)) { context.Tick(deltaTime); }
 
 ### 12.6 컴포넌트(SR6b)
 
-`StateTreeComponent : BrainComponent, IGameplayTaskOwner, StateTreeTickScheduler`. `StateTreeAiComponent`는 스키마 기본만 다르다.
+`StateTreeComponent : BrainComponent, IGameplayTaskOwner`. 할 일이 생긴 tree가 깨우는 `StateTreeTickScheduler`는 안쪽 `TickWaker`가 구현한다(리플렉션 class의 기반은 리플렉션 형식만 된다). `StateTreeAiComponent`는 스키마 기본만 다르다.
 
 | 함수 | 하는 일 |
 |---|---|
-| `SetStateTree(SharedPtr<const StateTreeTemplate>, linked)` | 돌릴 template과 그것이 부를 template들을 둔다. 도는 중이면 Warning 뒤 거부한다(UE) |
+| `SetStateTree(SharedPtr<const StateTreeTemplate>, linked)` | 돌릴 template과 그것이 부를 template들을 둔다. 도는 중이면 Warning 뒤 `Busy`, 스키마가 `StateTreeComponentSchema`의 파생이 아니면 Error 뒤 `InvalidArgument`다. 실행 data는 시작할 때 준비한다 |
+| `SchemaType()` | 편집기가 고르게 할 스키마 기반이다(UE `GetSchema`). AI 컴포넌트는 `StateTreeAiComponentSchema`다. 실행은 가르지 않는다(UE) |
 | `StartLogic`·`RestartLogic` | 처음부터 시작한다. 도는 중이면 먼저 나간다(실행기의 Start) |
-| `StopLogic(reason)`·`Cleanup` | 멈춘다. 갱신 중이면 도는 문맥으로 Stop을 불러 그 갱신 끝으로 미룬다 |
+| `StopLogic(reason)`·`Cleanup` | 멈춘다. 갱신 중이면 그 갱신 끝으로, 약한 문맥이 일하는 중이면 다음 Tick으로 미룬다. 미룬 멈춤은 일시정지 중에도 처리한다 |
 | `PauseLogic`·`ResumeLogic` | Tick을 끄고 켠다. 일시정지 중 온 event는 대기열에 남는다 |
 | `SendStateTreeEvent(tag, payload, origin)` | 도는 중이 아니면 Warning 뒤 버린다 |
 | `RunStatus()`, `runStatusChanged` | 상태와, 바뀌었을 때의 알림 |
-| `startLogicAutomatically` | 참이면 시작할 때 스스로 시작한다 |
+| `startLogicAutomatically` | 참이면 시작할 때 스스로 시작한다. 그 전에 직접 시작했으면 그대로 둔다 |
 
-- 갱신마다 스택에 문맥을 만들고 12.4절로 채운다. 채우지 못하면 Warning 뒤 Tick을 끈다.
+- 갱신마다 스택에 문맥을 만들고 12.4절로 채운다. 채우지 못하면 Warning 뒤 Tick을 끈다. 필수 외부 data가 사라져 실행기가 갱신을 거부해도 같다. 어느 쪽이든 실행은 남아서, 멈출 수 있고 다시 깨우면 이어 돈다.
+- 멈출 때는 `StateTreeWorldAccess::BeginExit`로 나간다(SRD119). 파괴를 기다리는 주인도, 이미 놓은 Pawn도 나가는 노드에는 있는 것이다. 그래도 문맥 data를 채우지 못하면 `ExitState` 없이 실행을 버리고 Warning을 남긴다(SRD117).
+- 월드에서 빠지는 컴포넌트는 알림을 받은 쪽이 시작하라고 해도 Warning 뒤 시작하지 않는다.
+- 스스로 끝난 tree는 `IsRunning()`이 거짓이고 `RunStatus()`에 결과가 남는다. UE는 `IsRunning()`이 계속 참이다.
+- 상태 알림은 갱신을 모두 끝내고 보낸다. 받은 쪽이 바로 `StartLogic`이나 `SetStateTree`를 불러도 된다(SRD116). 그러면 나중에 등록한 쪽은 새 알림을 먼저 받는다. 지금 상태는 `RunStatus()`로 본다.
+- AI 메시지가 오면 깨워 다음 Tick에 관찰자에게 보낸다. 노드 콜백 안이나 일시정지 중에 온 것도 그 뒤 첫 frame에 보낸다. 도는 중이 아니면 듣는 노드가 없으므로 버린다. UE는 자는 tree와 멈춘 tree의 메시지를 쌓아 둔다.
 - 콜백 안에서 `StartLogic`을 부르면 Error 뒤 무시한다(UE). `ScheduleNextTick`(깨우기)은 Tick만 예약한다.
 - 다음 Tick은 `NextScheduledTick`대로다: 자면 Tick을 끄고, 시간이면 간격을 둔다. CVar `state_tree.component.scheduled_tick_enabled`(기본 1)를 끄면 매 frame 돈다.
 - `Tick`에 넘기는 시간은 시작이나 지난 Tick부터 흐른 게임 시간이다. 컴포넌트가 `World::Clock()`의 시각으로 잰다. World의 간격 Tick이 주는 값은 쓰지 않는다. 간격을 바꾸면 모은 시간이 사라져, 2초 지연을 기다리다 1초에 event로 깬 tree가 그 1초를 잃는다.
-- 자거나 일시정지했다 깬 첫 Tick은 그 frame의 시간만 준다(UE와 같다). 잔 동안 셀 것이 없었고, 긴 시간을 한 번에 받는 task가 튀지 않는다.
+- Tick이 꺼진 동안의 시간은 세지 않는다: 잠, 일시정지, 끈 컴포넌트와 Actor가 모두 같다. 긴 시간을 한 번에 받는 task가 튀지 않는다. 끄기 전에 흐른 시간은 남겨 두었다가 다시 켤 때 잇는다. UE는 이것을 버려서, 짧은 일시정지를 되풀이하면 지연이 끝나지 않는다.
 - 난수 seed는 주인 Actor의 Entity GUID, 컴포넌트 이름, 시작 횟수를 섞는다(SRD66). 같은 레벨을 다시 돌리면 같은 순서다.
 - gameplay task owner의 답은 UE와 같다: AI task면 그 AI Controller, 아니면 task의 컴포넌트가 정한다. 기본 우선순위는 `AutonomousAi`다.
 - World에서 빠질 때(`OnUnregister`·EndPlay) `StopLogic`을 부른다. 그 뒤 instance data를 `Reset`해 약한 문맥을 모두 끊는다.
@@ -116,3 +123,16 @@ if (actor.Apply(context, true)) { context.Tick(deltaTime); }
 | SRD113 | World Subsystem은 외부 data가 아니다 | Subsystem은 리플렉션 형식이 아니다. World에서 바로 얻는 값이라 미리 모을 까닭이 없다 |
 | SRD114 | 못 찾은 선택 외부 data는 실패가 아니다 | UE는 모든 못 찾음을 실패로 센다. 그러면 Optional로 선언한 노드가 시작하지 못한다 |
 | SRD115 | 문맥 채우기는 스키마의 함수가 아니라 `StateTreeActorContext`다 | template은 스키마 형식만 남긴다. 실행이 에셋 객체를 붙잡지 않는다. 채우는 규칙은 template의 문맥 서술만으로 정해진다 |
+| SRD116 | 상태 알림을 갱신 밖에서 보낸다 | UE는 문맥이 살아 있는 동안 알려, 끝난 tree를 받은 쪽이 다시 시작하면 재진입 오류로 거부된다. 끝나면 다시 시작하기는 가장 흔한 쓰임이다 |
+| SRD117 | 문맥 data가 사라져 멈추지 못하면 실행을 버린다 | UE는 Warning만 남기고 `IsRunning()`이 참인 채로 둔다. 멈추라고 한 tree가 남고, 다음 시작이 옛 상태를 나가려 한다. 문맥 없는 `ExitState`는 노드가 없는 객체를 읽는다 |
+| SRD118 | `StopLogic`은 첫 `StartLogic`의 `EnterState` 안에서도 듣는다 | UE는 `Start`가 돌아온 뒤에야 도는 중으로 표시해 그 부르기를 무시한다. 다시 시작하느라 나가는 `ExitState` 안에서 부른 것도 새로 들어간 뒤 듣는다 |
+| SRD119 | 멈추는 동안은 파괴를 기다리는 주인과, 마지막 갱신이 움직이던 Actor로 나간다 | World는 파괴를 정하고 나서 컴포넌트에 알리고, `AiController`는 Pawn을 놓고 나서 brain을 정리한다. 둘 다 가장 흔한 끝인데, 있는 객체만 보면 노드가 시작한 일을 거두지 못한다. UE도 Pawn을 놓을 때는 나가기 콜백을 부르지 못한다 |
+
+시험:
+
+| 시험 | 보는 것 |
+|---|---|
+| `StateTreeComponent_*` | 자동 시작과 EndPlay, 다시 시작, tree 바꾸기와 거부, 알림 안의 다시 시작, 노드 콜백 안의 부르기, 문맥 data 없음, seed |
+| `StateTreeComponentTick_*` | 자기와 깨우기, CVar, 지연 시간 보존, 일시정지, 꺼 둔 시간, 자원 잠금 뒤 다시 시작, 약한 문맥 안의 멈춤 |
+| `StateTreeComponentLifetime_*` | 파괴와 `UnPossess`의 나가기, 다시 시작 중의 멈춤, 빠지는 중의 다시 시작, 콜백 안과 일시정지 중의 메시지, 외부 data 사라짐 |
+| `StateTreeComponentGameplayTask_*` | AI task와 다른 task의 owner 답, AI Controller 없는 task |
