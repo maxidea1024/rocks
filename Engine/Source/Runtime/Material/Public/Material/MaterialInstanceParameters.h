@@ -25,15 +25,15 @@ inline constexpr usize MaxMaterialInstanceChain = 64;
 //   것의 값이 defaults에 들어간다(Scalar·Vector·DoubleVector·DynamicBool) —
 //   MaterialConstantInputs.parameters에 그대로 넣는다.
 // - textures: parameters와 같은 길이다. Texture 파라미터면 가장 가까운 override 텍스처 또는 표의
-//   texture 번호(주인 번호 공간 — ResolveMaterialReferenceTables, 12.10절 MS7a 5항)의 텍스처,
+//   texture 번호(주인 텍스처 번호 공간 — ResolveMaterialReferenceTables, 12.10절 MS7a 5항)의
+//   텍스처, SparseVolumeTexture 파라미터면 같은 규칙의 SVT(주인 SVT 번호 공간 — 6.14절 3항),
 //   아니면 null이다. 렌더는 텍스처 slot의 parameter 번호로 이 표를 본다 — parameters[i].texture는
-//   번호 그대로라 override를 담지 않는다. 값이 null인 텍스처 override는 건너뛴다(UE
-//   IsValidParameterValue). override 텍스처
-//   종류가 slot kind와 맞는지는 렌더가 대조한다(UE ValidateTextureOverrides — 이 함수는 slot을
-//   모른다).
+//   번호 그대로라 override를 담지 않는다. 값이 null인 override는 건너뛴다(UE
+//   IsValidParameterValue). override 텍스처 종류가 slot kind와 맞는지는 렌더가 대조한다(UE
+//   ValidateTextureOverrides — 이 함수는 slot을 모른다).
 // 종류가 다른 같은 키 override와 아직 적용하지 않는 종류(TextureCollection·Font·
-// RuntimeVirtualTexture·SparseVolumeTexture·ParameterCollection)의 override는 Warning을 남기고
-// 기본값을 둔다. 쿠킹 안 된 패키지에서 static override(값·변형 trait·레이어 스택 —
+// RuntimeVirtualTexture·ParameterCollection)의 override는 Warning을 남기고 기본값을 둔다. 쿠킹
+// 안 된 패키지에서 static override(값·변형 trait·레이어 스택 —
 // HasMaterialStaticVariantOverrides)를 가진 인스턴스가 주인보다 잎 쪽이면 Warning이다(쿠킹 패키지는
 // 쿠커가 판정했다). 주인 표에 없는 키의 override는 무시한다(UE와 같다). 에셋 Registry 접근 범위
 // 안에서 부른다(부모·텍스처는 hard 참조라 함께 상주한다).
@@ -51,7 +51,7 @@ inline constexpr usize MaxMaterialInstanceChain = 64;
 //
 // 오류: material이 null이면 InvalidArgument, Material·MaterialInstance가 아니면 TypeMismatch,
 // 부모가 없는 인스턴스는 NotFound, 사슬이 MaxMaterialInstanceChain을 넘거나 주인 표가 정렬·유일이
-// 아니거나 그 텍스처 번호가 루트 참조 텍스처 범위 밖이면 CorruptData(Error Log), 객체를 열지 못함
+// 아니거나 그 텍스처·SVT 번호가 주인 번호 공간 밖이면 CorruptData(Error Log), 객체를 열지 못함
 // (Resolve의 오류), 할당 실패. 실패하면 out 내용은 정해지지 않는다.
 ROCKS_MATERIAL_API Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
     ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle material,

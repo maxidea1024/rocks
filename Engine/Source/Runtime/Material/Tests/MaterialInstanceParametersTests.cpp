@@ -9,18 +9,23 @@
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
 #include <Material/MaterialModule.h>
+#include <Material/MaterialPrerequisiteCheck.h>
 #include <Material/MaterialReferenceTables.h>
+#include <Material/MaterialSparseVolumeTextureParameter.h>
 #include <Material/MaterialStaticPermutation.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
 #include <TestSupport/Test.h>
+#include <Texture/SparseVolumeTexture.generated.h>
+#include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 
 // 인스턴스 파라미터 해석 시험이다(Docs/Design/MaterialSystem 12.9절 MS6a·MS6b3): 루트 사본, 잎에
 // 가까운 override가 이김(Scalar·Vector·DoubleVector·DynamicBool·Texture), 종류가 다른 같은 키·아직
 // 적용하지 않는 종류는 기본값, 루트 표에 없는 키는 무시, 오류(null·종류·부모 없음·순환·텍스처
-// 번호), 가장 가까운 static 변형이 artifact 주인이고 그 표가 사본이다.
+// 번호), 가장 가까운 static 변형이 artifact 주인이고 그 표가 사본이다. SVT 파라미터(6.14절 3항)는
+// 같은 규칙으로 SVT 번호 공간을 쓰고 첫 SVT 파라미터 함수가 같은 값을 고른다.
 using namespace rocks;
 namespace material_instance_parameters_tests_file {
 
@@ -492,6 +497,170 @@ TEST(MaterialInstance_ResolvesStaticPermutationOwner) {
         }));
     CHECK(resolve(leaf).Error() == ErrorCode::CorruptData);
     CHECK(warnings.Take() >= 1);
+}
+
+// MS12a2(6.14절 3항): SVT 파라미터는 텍스처와 같은 규칙이다 — 잎에 가까운 null 아닌 override가
+// 이기고(한 인스턴스 안에서는 처음 것), 없으면 주인 SVT 번호 공간(루트
+// referencedSparseVolumeTextures
+// ++ 사슬 layerSparseVolumeTextures)의 기본값, null 기본값은 null이다. SVT override는 더는
+// "적용하지 않음" Warning·선행 검사 대상이 아니다. FindFirstSparseVolumeTextureParameter는 주인
+// 표의 ParameterKey 순 처음 SVT 항목의 같은 값을 돌려주고, SVT 파라미터가 없거나 값이 null이면
+// null, 번호가 번호 공간 밖이면 CorruptData다.
+TEST(MaterialInstance_ResolvesSparseVolumeTextureParameters) {
+    constexpr Guid FirstVolumeId{0x6e, 1};
+    constexpr Guid SecondVolumeId{0x6e, 2};
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    InstanceWarnings warnings;
+    REQUIRE(warnings.started);
+    RootRef<Package> packages[8];
+    const ObjectHandle root = MakeAsset<Material>(env, 0x6e0, packages[0]);
+    const ObjectHandle mid = MakeAsset<MaterialInstance>(env, 0x6e1, packages[1]);
+    const ObjectHandle leaf = MakeAsset<MaterialInstance>(env, 0x6e2, packages[2]);
+    const ObjectHandle variant = MakeAsset<MaterialInstance>(env, 0x6e3, packages[3]);
+    const ObjectHandle rootVolume = MakeAsset<StaticSparseVolumeTexture>(env, 0x6e4, packages[4]);
+    const ObjectHandle overrideVolume =
+        MakeAsset<AnimatedSparseVolumeTexture>(env, 0x6e5, packages[5]);
+    const ObjectHandle layerVolume = MakeAsset<StaticSparseVolumeTexture>(env, 0x6e6, packages[6]);
+    const ObjectHandle plain = MakeAsset<Material>(env, 0x6e7, packages[7]);
+    REQUIRE(!root.IsNull() && !mid.IsNull() && !leaf.IsNull() && !variant.IsNull() &&
+            !rootVolume.IsNull() && !overrideVolume.IsNull() && !layerVolume.IsNull() &&
+            !plain.IsNull());
+
+    // 루트 표(키 순): Scalar, 첫 SVT(기본 0번), 둘째 SVT(기본 null).
+    REQUIRE(asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
+        using material::MaterialParameterType;
+        return source.AddReference(access, root, value.referencedSparseVolumeTextures, rootVolume)
+                   .IsOk() &&
+               AddParameter(value, ScalarId, MaterialParameterType::Scalar, RootScalar) &&
+               AddParameter(value, FirstVolumeId, MaterialParameterType::SparseVolumeTexture, 0.0,
+                            0) &&
+               AddParameter(value, SecondVolumeId, MaterialParameterType::SparseVolumeTexture, 0.0);
+    }));
+
+    Array<material::MaterialParameterInfo> parameters(env.allocator);
+    Array<ObjectHandle> textures(env.allocator);
+    const auto resolve = [&](ObjectHandle material) noexcept {
+        return ResolveMaterialInstanceParameters(source, access, material, parameters, textures);
+    };
+
+    REQUIRE(resolve(root));
+    REQUIRE(textures.Size() == 3);
+    CHECK(textures[0].IsNull());
+    CHECK(textures[1] == rootVolume);
+    CHECK(textures[2].IsNull());
+    CHECK(parameters[1].texture == 0);
+    auto rootFirst = FindFirstSparseVolumeTextureParameter(source, access, root);
+    REQUIRE(rootFirst);
+    CHECK(rootFirst.Value() == rootVolume);
+
+    // mid: 첫 SVT에 null override(건너뜀)·override·나중 override(처음 것이 이긴다), 둘째 SVT에 다른
+    // override. leaf: override 없음.
+    const auto addVolumeOverride = [&](MaterialInstance& value, ObjectHandle owner, Guid id,
+                                       ObjectHandle volume) noexcept {
+        auto index = source.AddElement(access, owner, value.sparseVolumeTextureOverrides);
+        if (!index) {
+            return false;
+        }
+
+        SetKey(value.sparseVolumeTextureOverrides[index.Value()].key, id);
+        return volume.IsNull() ||
+               source
+                   .SetElementReference(
+                       access, owner, value.sparseVolumeTextureOverrides, index.Value(),
+                       value.sparseVolumeTextureOverrides[index.Value()].value, volume)
+                   .IsOk();
+    };
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, mid, [&](MaterialInstance& value) noexcept {
+            return source.SetReference(access, mid, value.parent, root).IsOk() &&
+                   addVolumeOverride(value, mid, FirstVolumeId, ObjectHandle{}) &&
+                   addVolumeOverride(value, mid, FirstVolumeId, overrideVolume) &&
+                   addVolumeOverride(value, mid, FirstVolumeId, layerVolume) &&
+                   addVolumeOverride(value, mid, SecondVolumeId, layerVolume);
+        }));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, leaf, [&](MaterialInstance& value) noexcept {
+            return source.SetReference(access, leaf, value.parent, mid).IsOk();
+        }));
+
+    REQUIRE(resolve(leaf));
+    REQUIRE(textures.Size() == 3);
+    CHECK(textures[1] == overrideVolume);
+    CHECK(textures[2] == layerVolume);
+    // 번호는 그대로다(override는 textures에만 든다).
+    CHECK(parameters[1].texture == 0);
+    CHECK(parameters[2].texture == material::NoMaterialReference);
+    auto leafFirst = FindFirstSparseVolumeTextureParameter(source, access, leaf);
+    REQUIRE(leafFirst);
+    CHECK(leafFirst.Value() == overrideVolume);
+    CHECK(warnings.Take() == 0);
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, mid, [&](MaterialInstance& value) noexcept {
+            Array<MaterialPrerequisiteUse> uses(env.allocator);
+            return CollectUsedPrerequisites(value, uses).IsOk() && uses.IsEmpty();
+        }));
+
+    // SVT 파라미터가 없으면 null, 첫 SVT의 기본값이 null이고 override가 없으면 null이다.
+    auto none = FindFirstSparseVolumeTextureParameter(source, access, plain);
+    REQUIRE(none);
+    CHECK(none.Value().IsNull());
+    REQUIRE(asset_test::WithBorrow<Material>(source, plain, [&](Material& value) noexcept {
+        return AddParameter(value, FirstVolumeId,
+                            material::MaterialParameterType::SparseVolumeTexture, 0.0);
+    }));
+    auto empty = FindFirstSparseVolumeTextureParameter(source, access, plain);
+    REQUIRE(empty);
+    CHECK(empty.Value().IsNull());
+
+    // 레이어 번호 공간: 변형 주인의 SVT 번호 1은 루트 표(1개) 뒤 layerSparseVolumeTextures[0]이다.
+    const auto fillVariant = [&](uint32 number) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            source, variant, [&](MaterialInstance& value) noexcept {
+                MaterialStaticPermutation& permutation = value.staticPermutation;
+                permutation.parameters.Clear();
+                permutation.artifacts.Clear();
+                material::MaterialParameterInfo info(permutation.parameters.GetAllocator());
+                SetKey(info.key, FirstVolumeId);
+                info.type = material::MaterialParameterType::SparseVolumeTexture;
+                info.texture = number;
+                material::MaterialArtifact made(permutation.artifacts.GetAllocator());
+                return permutation.parameters.TryPushBack(Move(info)).IsOk() &&
+                       permutation.artifacts.TryPushBack(Move(made)).IsOk();
+            });
+    };
+    REQUIRE(fillVariant(1));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, variant, [&](MaterialInstance& value) noexcept {
+            return source.SetReference(access, variant, value.parent, root).IsOk() &&
+                   source
+                       .AddReference(access, variant, value.layerSparseVolumeTextures, layerVolume)
+                       .IsOk();
+        }));
+    MaterialReferenceTables tables(env.allocator);
+    REQUIRE(ResolveMaterialReferenceTables(source, access, variant, tables));
+    REQUIRE(tables.sparseVolumeTextures.Size() == 2);
+    CHECK(tables.sparseVolumeTextures[0] == rootVolume);
+    CHECK(tables.sparseVolumeTextures[1] == layerVolume);
+    auto layered = resolve(variant);
+    REQUIRE(layered && layered.Value().artifactOwner == variant);
+    REQUIRE(textures.Size() == 1);
+    CHECK(textures[0] == layerVolume);
+    auto variantFirst = FindFirstSparseVolumeTextureParameter(source, access, variant);
+    REQUIRE(variantFirst);
+    CHECK(variantFirst.Value() == layerVolume);
+
+    // 번호가 번호 공간 밖이면 손상이다(해석과 첫 SVT 모두).
+    REQUIRE(fillVariant(2));
+    CHECK(resolve(variant).Error() == ErrorCode::CorruptData);
+    CHECK(FindFirstSparseVolumeTextureParameter(source, access, variant).Error() ==
+          ErrorCode::CorruptData);
+    CHECK(warnings.Take() >= 2);
+    CHECK(FindFirstSparseVolumeTextureParameter(source, access, ObjectHandle{}).Error() ==
+          ErrorCode::InvalidArgument);
 }
 
 } // namespace material_instance_parameters_tests_file

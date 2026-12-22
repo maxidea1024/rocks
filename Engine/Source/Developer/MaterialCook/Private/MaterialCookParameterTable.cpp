@@ -185,7 +185,7 @@ Result<bool> ParameterTable::Merge(
     const ParameterTableInputs& inputs, const NodeValue& node, AssetId owner,
     material::ParameterScopeKind kind, Guid layer, Span<const Guid> callPath,
     const material::MaterialFunctionParameterOverride* functionOverride) noexcept {
-    // 함수 인스턴스 override면 그 값이 기본값이다(텍스처는 대상 AssetId).
+    // 함수 인스턴스 override면 그 값이 기본값이다(텍스처·SVT는 대상 AssetId).
     double defaults[material::MaterialParameterComponents];
     Guid texture = node.texture;
     for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
@@ -193,7 +193,8 @@ Result<bool> ParameterTable::Merge(
     }
 
     if (functionOverride != nullptr) {
-        if (node.type == material::MaterialParameterType::Texture) {
+        if (node.type == material::MaterialParameterType::Texture ||
+            node.type == material::MaterialParameterType::SparseVolumeTexture) {
             texture = functionOverride->texture;
         } else {
             for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
