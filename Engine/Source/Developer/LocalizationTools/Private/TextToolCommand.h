@@ -21,6 +21,13 @@
 // 인자를 읽고 이 객체를 쓴다. 모듈 안에서만 쓴다(내보내지 않는다).
 namespace rocks {
 
+struct CodeTextValues;
+
+namespace sparks {
+class DiagnosticList;
+class SourceSet;
+} // namespace sparks
+
 // 종료 코드다(모든 text-* 명령이 같다).
 inline constexpr int32 TextToolExitSuccess = 0;
 inline constexpr int32 TextToolExitFailed = 1;
@@ -105,8 +112,9 @@ public:
     // `--project` 폴더가 있는지 본다. 사용법 오류면 TextToolExitUsage다.
     Result<int32> ResolveRoots() noexcept;
 
-    // 모든 루트의 코드 문구를 모은다(엔진, 엔진 플러그인, 프로젝트, 프로젝트 플러그인 순). lexer
-    // 오류·깊이 초과·틀린 기술자는 표준 오류에 쓰고 ScanErrors()로 센다. invariants면 `Invariant`
+    // 모든 루트의 코드 문구를 모은다(엔진, 엔진 플러그인, 프로젝트, 프로젝트 플러그인 순 — 그 뒤
+    // 프로젝트의 Sparks 패키지, 7.3절 "LZ6 구현 규칙"). lexer 오류·깊이 초과·틀린 기술자·스크립트
+    // 진단은 표준 오류에 쓰고 ScanErrors()로 센다. invariants면 `Invariant`
     // 자리도 모은다. 오류: IO 실패(FailedAt으로 경로를 기억한다)·할당 실패·출력 실패.
     Result<void> Collect(bool invariants) noexcept;
 
@@ -269,6 +277,17 @@ private:
     // 출력 줄·경로 조립 버퍼의 처음 크기다(넘치면 allocator로 자란다).
     static constexpr usize LineBytes = 512;
 
+    // 폴더를 내려가는 깊이 상한이다(폴더 link 순환을 끝없이 따라가지 않는다).
+    static constexpr usize MaxFolderDepth = 32;
+
+    // 걷는 폴더를 담는 Sparks 패키지다(TextToolScripts.cpp). inside가 거짓이면 패키지 밖이고,
+    // 패키지인데 domain이 IndexNone이면 manifest를 읽지 못한 패키지다.
+    struct ScriptPackage {
+        bool inside = false;
+        usize root = IndexNone;
+        usize domain = IndexNone;
+    };
+
     Result<void> JoinPath(StringView directory, StringView name, String& out) const noexcept;
     // 루트를 찾고 walkCode_면 코드 문구도 모은다(Collect·CollectRoots).
     Result<void> Gather() noexcept;
@@ -288,6 +307,30 @@ private:
     TextDomainUse ModuleUse(StringView relative, StringView name, bool programs) const noexcept;
     Result<void> ScanFile(StringView path, StringView shown, usize domain) noexcept;
     Result<void> ReadIdsFile(StringView path, StringView shown, StringView module) noexcept;
+    // 모은 코드 문구 하나를 domain에 더하고 센다. shown은 진단에 적을 경로다.
+    Result<void> AddText(TextSyncDomain& domain, const CodeTextValues& values, StringView shown,
+                         uint32 line, uint32 column) noexcept;
+
+    // ---- Sparks 스크립트(TextToolScripts.cpp — 7.3절 "LZ6 구현 규칙") ----
+    // 프로젝트(base_) 아래 Sparks 패키지의 문구를 모은다(프로젝트 루트를 더한 뒤).
+    Result<void> CollectScripts() noexcept;
+    // relative(base_ 기준 — 비면 base_ 자신) 폴더를 걷는다. outer는 바깥 패키지다.
+    Result<void> WalkScripts(StringView relative, const ScriptPackage& outer, usize depth) noexcept;
+    // relative 폴더의 manifest를 읽어 domain을 더하고 package를 채운다.
+    Result<void> AddScriptPackage(StringView relative, StringView full,
+                                  ScriptPackage& package) noexcept;
+    // `.spark` 파일 하나의 문구를 package의 domain에 더한다.
+    Result<void> ScanScript(StringView path, StringView shown,
+                            const ScriptPackage& package) noexcept;
+    // 파일을 읽어 sources에 더한다(첫 파일). usable은 뒤 단계를 돌려도 되는지다.
+    Result<void> ReadScriptFile(StringView path, StringView shown, sparks::SourceSet& sources,
+                                sparks::DiagnosticList& diagnostics, bool& usable) noexcept;
+    // 진단을 `<경로>:<행>:<열>: error: <코드>: <메시지>`로 쓰고 ScanErrors()로 센다.
+    Result<void> PrintScriptDiagnostics(const sparks::SourceSet& sources,
+                                        const sparks::DiagnosticList& diagnostics) noexcept;
+    // 패키지 폴더(base_를 붙인 경로)가 속한 roots_ 자리다: 그 폴더를 담는 프로젝트 플러그인, 없으면
+    // 프로젝트 루트.
+    usize ScriptRoot(StringView package) const noexcept;
     // 에셋 하나를 모아 root의 domain에 붙인다(GatherAssets — TextToolAssets.cpp).
     Result<int32> GatherAssetEntry(TextSyncAssetSource& source, const TextSyncAssetEntry& entry,
                                    StringView prefix, bool engine, TextSyncRoot& root,
