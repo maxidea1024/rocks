@@ -1,0 +1,200 @@
+#include "DepthOfFieldTestImages.h"
+
+#include <Core/Memory/FrameArena.h>
+#include <Platform/PlatformMath.h>
+#include <RenderBase/RenderLane.h>
+#include <RenderGraph/GraphResourcePool.h>
+#include <stdio.h>
+#include <string.h>
+
+namespace sandbox::dof_test {
+
+namespace {
+
+using namespace rocks;
+using platform::PlatformMath;
+
+usize TexelBytes(bool color) noexcept {
+    return color ? 4 * sizeof(uint16) : sizeof(float);
+}
+
+usize TexelCount(IntVec2 size) noexcept {
+    return static_cast<usize>(size.x) * static_cast<usize>(size.y);
+}
+
+// readback한 byte를 이미지에 푼다.
+void Unpack(const uint8* bytes, Image& image) noexcept {
+    const IntVec2 size = image.Size();
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            if (!image.IsColor()) {
+                float value = 0.0f;
+                memcpy(&value, bytes, sizeof(value));
+                bytes += sizeof(value);
+                image.Set(x, y, 0, value);
+                continue;
+            }
+
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                uint16 half = 0;
+                memcpy(&half, bytes, sizeof(half));
+                bytes += sizeof(half);
+                image.Set(x, y, channel, PlatformMath::HalfToFloat(half));
+            }
+        }
+    }
+}
+
+} // namespace
+
+bool Image::Resize(IntVec2 size, bool color) noexcept {
+    size_ = size;
+    color_ = color;
+    return values_.TryResize(TexelCount(size) * 4).IsOk();
+}
+
+bool Upload(render::RenderGraph& graph, Allocator& allocator, const Image& image, const char* name,
+            render::GraphTexture& out) noexcept {
+    const IntVec2 size = image.Size();
+    Array<uint8> bytes(allocator);
+    if (!bytes.TryResize(TexelCount(size) * TexelBytes(image.IsColor()))) {
+        return false;
+    }
+
+    uint8* target = bytes.Data();
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            const float* texel = image.Texel(x, y);
+            if (!image.IsColor()) {
+                memcpy(target, texel, sizeof(float));
+                target += sizeof(float);
+                continue;
+            }
+
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                const uint16 half = PlatformMath::FloatToHalf(texel[channel]);
+                memcpy(target, &half, sizeof(half));
+                target += sizeof(half);
+            }
+        }
+    }
+
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(size.x);
+    desc.height = static_cast<uint32>(size.y);
+    desc.format =
+        image.IsColor() ? graphics::PixelFormat::RGBA16Float : graphics::PixelFormat::R32Float;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, name);
+    if (!texture ||
+        !graph.UploadTexture(texture.Value(), 0, Span<const uint8>(bytes.Data(), bytes.Size()))
+             .IsOk()) {
+        return false;
+    }
+
+    out = texture.Value();
+    return true;
+}
+
+bool Captures::Add(render::GraphTexture texture, Image& image, IntVec2 size, bool color,
+                   uint32 mip) noexcept {
+    if (texture.IsNull()) {
+        return true;
+    }
+
+    if (count_ == Capacity) {
+        return false;
+    }
+
+    Item& item = items_[count_++];
+    item.texture = texture;
+    item.image = &image;
+    item.size = size;
+    item.color = color;
+    item.mip = mip;
+    return true;
+}
+
+bool RunGraph(graphics::Device& device, Allocator& allocator,
+              bool (*addPasses)(void*, render::RenderGraph&, render::PipelineCache&,
+                                Captures&) noexcept,
+              void* user, Captures& captures, void (*check)(bool, const char*) noexcept) noexcept {
+    render::RenderHandleTable handles(allocator);
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    bool ok = false;
+    {
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = 1;
+        render::RenderGraph graph(graphDesc);
+        ok = addPasses(user, graph, cache, captures);
+        check(ok, "the depth of field passes are added");
+        // 같은 텍스처의 밉 여럿은 한 번만 내보내고 handle을 같이 쓴다.
+        for (uint32 index = 0; ok && index < captures.count_; ++index) {
+            Captures::Item& item = captures.items_[index];
+            uint32 first = 0;
+            while (!(captures.items_[first].texture == item.texture)) {
+                ++first;
+            }
+
+            if (first == index) {
+                auto handle = graph.ExportTexture(item.texture);
+                ok = handle.IsOk();
+                item.handle = handle ? handle.Value() : render::RenderHandle{};
+            }
+        }
+
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        check(executed.IsOk(), "the depth of field graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    check(device.WaitIdle().IsOk(), "the device finishes the depth of field graph");
+    Array<uint8> bytes(allocator);
+    for (uint32 index = 0; ok && index < captures.count_; ++index) {
+        const Captures::Item& item = captures.items_[index];
+        uint32 first = 0;
+        while (!(captures.items_[first].texture == item.texture)) {
+            ++first;
+        }
+
+        auto texture = handles.Texture(captures.items_[first].handle);
+        ok = texture && item.image->Resize(item.size, item.color) &&
+             bytes.TryResize(TexelCount(item.size) * TexelBytes(item.color)).IsOk() &&
+             device
+                 .ReadTexture(texture.Value(), item.mip, 0, Span<uint8>(bytes.Data(), bytes.Size()))
+                 .IsOk();
+        if (ok) {
+            Unpack(bytes.Data(), *item.image);
+        }
+    }
+
+    check(ok, "the depth of field textures read back");
+    for (uint32 index = 0; index < captures.count_; ++index) {
+        const render::RenderHandle handle = captures.items_[index].handle;
+        if (handle.IsNull()) {
+            continue;
+        }
+
+        if (auto begun = handles.BeginRetire(handle)) {
+            render::ReleaseRetiredResource(device, handle, begun.Value());
+            check(device.WaitIdle().IsOk(), "the device finishes the depth of field cleanup");
+            check(handles.Remove(handle).IsOk(), "the exported depth of field texture is removed");
+        }
+    }
+
+    check(handles.Count() == 0, "the handle table is empty after the depth of field graph");
+    return ok;
+}
+
+} // namespace sandbox::dof_test

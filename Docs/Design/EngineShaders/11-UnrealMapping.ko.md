@@ -142,6 +142,7 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `PostProcess/ExposureCommon.rsh` | `EyeAdaptationCommon.ush`, `PostProcessExposureMaterial.ush` |
 | `PostProcess/LuminanceHistogram.rsf` | `PostProcessHistogram.usf`, `PostProcessHistogramReduce.usf`, `PostProcessHistogramCommon.ush`, `Histogram.usf` |
 | `PostProcess/AutoExposure.rsf` | `PostProcessEyeAdaptation.usf`, `PostProcessEyeAdaptationUtils.usf` |
+| `PostProcess/DepthOfField/DepthOfFieldBokehLut.rsf`·`DepthOfFieldTileGather.rsh`·`DepthOfFieldGather.rsf`·`DepthOfFieldPostfilter.rsf` | `DiaphragmDOF/DOFBokehLUT.usf`, `DOFGatherTileSuggest.ush`, `DOFGatherPass.usf`·`DOFGatherKernel.ush`·`DOFGatherAccumulator.ush`·`DOFGatherCommon.ush`, `DOFPostfiltering.usf` |
 | `PostProcess/TemporalAACommon.rsh`·`DepthOfField/DepthOfFieldTemporal.rsf` | `TemporalAA.usf`(TAA_PASS_CONFIG 5·6) |
 | `PostProcess/DepthOfField/DepthOfFieldCommon.rsh`·`DepthOfFieldSetup.rsf`·`DepthOfFieldCocFlatten.rsf`·`DepthOfFieldCocDilate.rsf`·`DepthOfFieldDownsample.rsf`·`DepthOfFieldReduce.rsf` | `DiaphragmDOF/DOFCommon.ush`·`DOFDownsample.ush`, `DOFSetup.usf`·`DOFCocTileFlatten.usf`·`DOFCocTileDilate.usf`·`DOFDownsample.usf`·`DOFReduce.usf` |
 | `PostProcess/ExposureIlluminanceCommon.rsh`·`ExposureIlluminanceSetup.rsf`·`ExposureIlluminance.rsf` | `PostProcessEyeAdaptation.usf`(`SetupExposureIlluminance`·`CalculateExposureIlluminance`), `PostProcessExposureMaterial.ush` |

@@ -329,6 +329,84 @@ TEST(Renderer_PostDepthOfFieldTemporalPermutation) {
           render::DepthOfFieldTemporalPermutationCount);
 }
 
+// gather 층과 품질 판은 설정이 정한다. 배경은 흩뿌리기가 가림을 비교할 때만 높은 품질이다.
+TEST(Renderer_PostDepthOfFieldPlanGatherLayers) {
+    using Kind = render::DepthOfFieldGatherKind;
+    render::DepthOfFieldPlan plan = PlanOf(ShallowView());
+    CHECK(plan.gatherHoleFilling && plan.gatherSlightOutOfFocus);
+    CHECK(plan.foregroundKind == Kind::Foreground && plan.backgroundKind == Kind::Background);
+    CHECK(plan.postfilter == render::DepthOfFieldPostfilter::Median);
+    CHECK(plan.gatherBokeh && plan.scatterBokeh && plan.recombineBokeh);
+
+    struct Rule {
+        int32 accumulatorQuality;
+        int32 backgroundCompositing;
+        Kind foreground;
+        Kind background;
+    };
+
+    const Rule rules[] = {{0, 2, Kind::ForegroundLow, Kind::Background},
+                          {2, 2, Kind::Foreground, Kind::BackgroundCinematic},
+                          {2, 1, Kind::Foreground, Kind::BackgroundLow},
+                          {1, 0, Kind::Foreground, Kind::BackgroundLow}};
+    for (const Rule& rule : rules) {
+        render::ViewDesc desc = ShallowView();
+        desc.depthOfFieldSettings.gatherAccumulatorQuality = rule.accumulatorQuality;
+        desc.depthOfFieldSettings.scatterBackgroundCompositing = rule.backgroundCompositing;
+        plan = PlanOf(desc);
+        CHECK(plan.foregroundKind == rule.foreground && plan.backgroundKind == rule.background);
+    }
+
+    // recombine 품질 0은 약한 흐림과 구멍 메움이 없고, 전경이 없으면 메울 구멍도 없다.
+    render::ViewDesc desc = ShallowView();
+    desc.depthOfFieldSettings.recombineQuality = 0;
+    desc.depthOfFieldSettings.gatherPostfilterMethod = 2;
+    desc.depthOfFieldSettings.gatherBokeh = false;
+    desc.depthOfFieldSettings.scatterBokeh = false;
+    plan = PlanOf(desc);
+    CHECK(!plan.gatherHoleFilling && !plan.gatherSlightOutOfFocus && !plan.recombineBokeh);
+    CHECK(!plan.gatherBokeh && !plan.scatterBokeh);
+    CHECK(plan.postfilter == render::DepthOfFieldPostfilter::Maximum);
+    desc = ShallowView();
+    desc.depthOfFieldSettings.maxForegroundRadius = 0.0f;
+    desc.depthOfFieldSettings.gatherPostfilterMethod = 0;
+    plan = PlanOf(desc);
+    CHECK(!plan.gatherForeground && !plan.gatherHoleFilling && plan.gatherSlightOutOfFocus);
+    CHECK(plan.gatherBackground && plan.gatherBokeh);
+    CHECK(plan.postfilter == render::DepthOfFieldPostfilter::None);
+}
+
+// gather·postfilter 퍼뮤테이션 번호는 차원 순서와 같고, 구멍 메움 × 조리개 모양만 컴파일하지
+// 않는다.
+TEST(Renderer_PostDepthOfFieldGatherPermutation) {
+    using Kind = render::DepthOfFieldGatherKind;
+    CHECK(render::DepthOfFieldGatherPermutation(Kind::ForegroundLow, false, false) == 0u);
+    CHECK(render::DepthOfFieldGatherPermutation(Kind::BackgroundCinematic, false, false) == 6u);
+    CHECK(render::DepthOfFieldGatherPermutation(Kind::ForegroundLow, true, false) == 7u);
+    CHECK(render::DepthOfFieldGatherPermutation(Kind::ForegroundLow, false, true) == 14u);
+    CHECK(render::DepthOfFieldGatherPermutation(Kind::BackgroundCinematic, true, true) + 1u ==
+          render::DepthOfFieldGatherPermutationCount);
+    uint32 compiled = 0;
+    for (uint32 index = 0; index < render::DepthOfFieldGatherPermutationCount; ++index) {
+        compiled += render::DepthOfFieldGatherPermutationCompiled(index) ? 1u : 0u;
+    }
+
+    CHECK(compiled == 26u);
+    const Kind holes = Kind::ForegroundHoleFilling;
+    CHECK(render::DepthOfFieldGatherPermutationCompiled(
+        render::DepthOfFieldGatherPermutation(holes, false, true)));
+    CHECK(!render::DepthOfFieldGatherPermutationCompiled(
+        render::DepthOfFieldGatherPermutation(holes, true, false)));
+    CHECK(!render::DepthOfFieldGatherPermutationCompiled(
+        render::DepthOfFieldGatherPermutation(holes, true, true)));
+    CHECK(
+        !render::DepthOfFieldGatherPermutationCompiled(render::DepthOfFieldGatherPermutationCount));
+    CHECK(render::DepthOfFieldPostfilterPermutation(true, false) == 1u);
+    CHECK(render::DepthOfFieldPostfilterPermutation(false, true) == 2u);
+    CHECK(render::DepthOfFieldPostfilterPermutation(true, true) + 1u ==
+          render::DepthOfFieldPostfilterPermutationCount);
+}
+
 // 설정·렌즈 값의 범위 검사다.
 TEST(Renderer_PostDepthOfFieldValidation) {
     const render::PostDepthOfFieldSettings lens;

@@ -6,6 +6,8 @@
 // 닿지 않는 CoC 반경의 표지 값(DepthOfFieldUnreachableRadius)과 타일 한 변(DepthOfFieldTileSize)이다.
 static const float DepthOfFieldUnreachable = 16384.0;
 static const int DepthOfFieldTileSide = 8;
+// 조리개 모양 LUT 한 변(C++ DepthOfFieldBokehLutSize)이다.
+static const int DepthOfFieldBokehLutSide = 32;
 
 // 2 × 2의 index번째 자리다: (0, 0)·(1, 0)·(0, 1)·(1, 1). 모든 축소가 이 순서로 읽는다.
 int2 DepthOfFieldSquare(uint index) {

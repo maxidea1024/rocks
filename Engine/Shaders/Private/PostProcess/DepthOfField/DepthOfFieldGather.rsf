@@ -1,0 +1,623 @@
+// 흐린 층 하나를 픽셀 둘레 표본에서 모으는 CS다(엔진 셰이더 타입 DepthOfFieldGatherCompute — Docs/Design/Renderer
+// 51.5.7절 PP2b, UE DOFGatherPass.usf·DOFGatherKernel.ush·DOFGatherAccumulator.ush). group 하나가 CoC 타일 하나다.
+// 모든 거리와 CoC는 입력(preprocess) 픽셀이다. 퍼뮤테이션:
+//   DEPTH_OF_FIELD_GATHER_KIND(C++ DepthOfFieldGatherKind): 0 전경 낮은 품질, 1 전경, 2 전경 뒤 구멍 메움, 3 약한 흐림,
+//     4 배경 낮은 품질, 5 배경(가림 출력), 6 배경 cinematic(가림 출력)
+//   DEPTH_OF_FIELD_GATHER_BOKEH: 1이면 조리개 모양이 원이 아니다(LUT — 약한 흐림은 모서리 배율, 나머지는 표본 위치).
+//   DEPTH_OF_FIELD_ALPHA: 1이면 색 rgba·CoC가 다른 텍스처이고 층 알파도 다른 대상에 쓴다(약한 흐림은 색의 알파).
+// root 상수는 DepthOfFieldGatherRoot(C++ DepthOfFieldGatherConstants)다. CPU 짝은 Sandbox DepthOfFieldGatherSelfTest다 —
+// 식을 바꾸면 둘 다 바꾼다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldGatherParameters.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldGatherConstants.rsh"
+#include "/Engine/Private/Lighting/ScreenRayNoise.rsh"
+#include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldTileGather.rsh"
+
+#define DEPTH_OF_FIELD_GATHER_FOREGROUND (DEPTH_OF_FIELD_GATHER_KIND <= 1)
+#define DEPTH_OF_FIELD_GATHER_HOLES (DEPTH_OF_FIELD_GATHER_KIND == 2)
+#define DEPTH_OF_FIELD_GATHER_SLIGHT (DEPTH_OF_FIELD_GATHER_KIND == 3)
+#define DEPTH_OF_FIELD_GATHER_BACKGROUND (DEPTH_OF_FIELD_GATHER_KIND >= 4)
+#define DEPTH_OF_FIELD_GATHER_OCCLUSION (DEPTH_OF_FIELD_GATHER_KIND >= 5)
+#define DEPTH_OF_FIELD_GATHER_LOW (DEPTH_OF_FIELD_GATHER_KIND == 0 || DEPTH_OF_FIELD_GATHER_KIND == 4)
+
+static const float DepthOfFieldPi = 3.14159265359;
+// LUT 한 변의 반(중심 texel)과, 모서리 배율을 읽는 원의 반경(UV — 가장자리 texel 하나를 남긴다)이다.
+static const int DepthOfFieldLutCenter = DepthOfFieldBokehLutSide / 2;
+static const float DepthOfFieldLutRadius = 0.5 - 1.0 / float(DepthOfFieldBokehLutSide);
+// 배경 커널을 줄이는 최대 횟수다.
+static const int DepthOfFieldMaxDensityChanges = 3;
+
+// 커널 하나다: 중심(난수 이동 포함), 고리 간격, 입력 밉과 그 texel 폭, 읽을 수 있는 가장 먼 자리다.
+struct DepthOfFieldKernel {
+    float2 center;
+    float spacing;
+    float texelWidth;
+    int mip;
+    float2 farthest;
+};
+
+struct DepthOfFieldSample {
+    float4 color;
+    float coc;
+    // 이 표본의 흐림 원이 중심에 닿는 정도다.
+    float intersection;
+};
+
+float DepthOfFieldSafeRcp(float value) {
+    return value > 0.0 ? 1.0 / value : 0.0;
+}
+
+// 표본 하나의 빛이 흐림 원 넓이에 퍼진 몫이다(반경은 전체 해상도 픽셀의 반보다 작지 않다).
+float DepthOfFieldSampleWeight(float coc) {
+#if DEPTH_OF_FIELD_GATHER_LOW
+    return 1.0;
+#else
+    return 1.0 / (DepthOfFieldPi * max(coc * coc, 0.0625));
+#endif
+}
+
+float DepthOfFieldSoftStep(float value) {
+#if DEPTH_OF_FIELD_GATHER_LOW
+    return value;
+#else
+    return value * value * (3.0 - 2.0 * value);
+#endif
+}
+
+// 고리 수가 ringCount이고 반경이 radius인 커널이다. center는 난수 이동 전 중심이고, filtered는 bilinear로 읽는 빠른
+// 갈래다(난수 범위가 좁다).
+DepthOfFieldKernel DepthOfFieldMakeKernel(float2 center, float2 noise, float radius, float ringCount, bool filtered) {
+    DepthOfFieldKernel kernel;
+    const float2 inputSize = float2(DepthOfFieldGatherRoot.gatherSizes.xy);
+#if DEPTH_OF_FIELD_GATHER_SLIGHT
+    // 모든 입력 픽셀을 하나씩 읽는다.
+    kernel.center = center;
+    kernel.spacing = 1.0;
+    kernel.texelWidth = 1.0;
+    kernel.mip = 0;
+#else
+    kernel.spacing = radius / (ringCount + 0.5);
+    const float level = max(floor(0.5 + log2(kernel.spacing)), 0.0);
+    kernel.texelWidth = exp2(level);
+    kernel.mip = int(min(level, DepthOfFieldGatherRoot.gatherKernel.y - 1.0));
+    const float range =
+        filtered ? max(radius - ringCount - kernel.texelWidth, 0.0) / (ringCount + 0.5) : kernel.spacing;
+    kernel.center = center + noise * range;
+#endif
+    kernel.farthest = inputSize - 0.5 * kernel.texelWidth;
+    return kernel;
+}
+
+// 화면 밖 자리를 안으로 옮긴다: 거울처럼 접고(낮은 품질은 접지 않는다) 끝에서 자른다.
+float2 DepthOfFieldInside(DepthOfFieldKernel kernel, float2 position) {
+#if !DEPTH_OF_FIELD_GATHER_LOW
+    position = abs(position);
+    position = min(position, 2.0 * kernel.farthest - position);
+#endif
+    return max(min(position, kernel.farthest), 0.0);
+}
+
+// 자리의 표본 하나다(intersection은 1로 둔다).
+DepthOfFieldSample DepthOfFieldFetch(DepthOfFieldKernel kernel, float2 position) {
+    const float2 inside = DepthOfFieldInside(kernel, position);
+    const int3 texel = int3(int2(inside * exp2(-float(kernel.mip))), kernel.mip);
+    const float4 value = dofGatherColor.Load(texel);
+    DepthOfFieldSample result;
+#if DEPTH_OF_FIELD_ALPHA
+    result.color = value;
+    result.coc = dofGatherCoc.Load(texel);
+#else
+    result.color = float4(value.rgb, 1.0);
+    result.coc = value.a;
+#endif
+    result.intersection = 1.0;
+    return result;
+}
+
+float DepthOfFieldIntersection(DepthOfFieldKernel kernel, float coc, float reach) {
+#if DEPTH_OF_FIELD_GATHER_SLIGHT
+    return saturate((abs(coc) - reach) * 4.0 + 0.5);
+#else
+    return saturate((abs(coc) - reach) / kernel.texelWidth + 0.5);
+#endif
+}
+
+// 고리 ring(1부터)의 정사각 자리 가운데 앞 절반의 index번째(0–4 × ring)다. 뒤 절반은 부호를 뒤집은 것이다.
+float2 DepthOfFieldSquareOffset(float ring, float index) {
+    float2 offset = float2(-ring, 4.0 * ring - index);
+    if (index < ring) {
+        offset = float2(ring, index);
+    } else if (index < 3.0 * ring) {
+        offset = float2(2.0 * ring - index, ring);
+    }
+
+    return offset;
+}
+
+float2 DepthOfFieldBokehOffset(float2 square) {
+#if DEPTH_OF_FIELD_GATHER_BOKEH
+    return dofGatherBokehLut.Load(int3(int2(DepthOfFieldLutCenter, DepthOfFieldLutCenter) + int2(square), 0)).xy;
+#else
+    return square;
+#endif
+}
+
+// 고리 ring의 index번째 표본 쌍의 자리(중심 기준 — xy와 zw)다. pairCount는 그 고리의 쌍 수다.
+float4 DepthOfFieldPairOffsets(DepthOfFieldKernel kernel, int ring, int index, int pairCount) {
+    const float ringNumber = float(ring);
+#if DEPTH_OF_FIELD_GATHER_SLIGHT
+    const float2 square = DepthOfFieldSquareOffset(ringNumber, float(index));
+    return float4(square, -square);
+#elif DEPTH_OF_FIELD_GATHER_BOKEH
+    // 쌍 수가 정사각 자리 수(4 × ring)보다 적으면 둘레를 고르게 나누고 이웃 두 자리를 잇는다.
+    const float place = float(index) * 4.0 * ringNumber / float(pairCount);
+    const float lower = floor(place + 0.001);
+    const float2 near = DepthOfFieldSquareOffset(ringNumber, lower);
+    float4 offsets = float4(DepthOfFieldBokehOffset(near), DepthOfFieldBokehOffset(-near));
+    if (pairCount < 4 * ring) {
+        const float2 next = DepthOfFieldSquareOffset(ringNumber, lower + 1.0);
+        offsets = lerp(offsets, float4(DepthOfFieldBokehOffset(next), DepthOfFieldBokehOffset(-next)),
+                       saturate(place - lower));
+    }
+
+    return offsets * kernel.spacing;
+#else
+    // 고리마다 조금씩 돌려 표본이 한 줄에 서지 않게 한다.
+    float turn = float(index) + 1.0 + ((ring & 1) == 0 ? 0.5 : 0.0);
+#if DEPTH_OF_FIELD_GATHER_LOW
+    turn += 0.2 * ringNumber;
+#endif
+    const float angle = DepthOfFieldPi * turn / float(pairCount);
+    const float2 circle = float2(cos(angle) * DepthOfFieldGatherRoot.gatherKernel.w, sin(angle));
+    return float4(circle, -circle) * (ringNumber * kernel.spacing);
+#endif
+}
+
+// 고리 ring의 index번째 표본 쌍이다.
+void DepthOfFieldFetchPair(DepthOfFieldKernel kernel, int ring, int index, out DepthOfFieldSample a,
+                           out DepthOfFieldSample b) {
+    const float4 offsets = DepthOfFieldPairOffsets(kernel, ring, index, 4 * ring);
+    a = DepthOfFieldFetch(kernel, kernel.center + offsets.xy);
+    b = DepthOfFieldFetch(kernel, kernel.center + offsets.zw);
+#if DEPTH_OF_FIELD_GATHER_SLIGHT
+    const float2 toSample = float2(offsets.x * DepthOfFieldGatherRoot.gatherKernel.z, offsets.y);
+    const float reach = length(toSample);
+#if DEPTH_OF_FIELD_GATHER_BOKEH
+    // 흐림 모양은 표본에서 중심을 보는 방향으로 넓어진다.
+    const float2 lookup = toSample * (DepthOfFieldLutRadius / reach);
+    a.coc *= dofGatherBokehLut.SampleLevel(dofGatherBokehLutSampler, -lookup, 0.0).x;
+    b.coc *= dofGatherBokehLut.SampleLevel(dofGatherBokehLutSampler, lookup, 0.0).x;
+#endif
+#else
+    const float reach = float(ring) * kernel.spacing;
+#endif
+    a.intersection = DepthOfFieldIntersection(kernel, a.coc, reach);
+    b.intersection = DepthOfFieldIntersection(kernel, b.coc, reach);
+}
+
+// 층 하나의 출력이다.
+struct DepthOfFieldLayer {
+    float4 color;
+    float alpha;
+    // 배경 가림: 평균 CoC와 그 분산이다.
+    float2 occlusion;
+};
+
+#if DEPTH_OF_FIELD_GATHER_FOREGROUND || DEPTH_OF_FIELD_GATHER_BACKGROUND
+// CoC가 모두 거의 같은 타일의 색 평균이다.
+float4 DepthOfFieldGatherFast(float2 center, float2 noise, float radius) {
+    int ringCount = int(DepthOfFieldGatherRoot.gatherKernel.x);
+    int pairsPerRing = 4;
+#if DEPTH_OF_FIELD_GATHER_LOW
+    ringCount -= 1;
+    pairsPerRing = 3;
+#endif
+    const DepthOfFieldKernel kernel = DepthOfFieldMakeKernel(center, noise, radius, float(ringCount), true);
+    const float2 toUv = DepthOfFieldGatherRoot.gatherReduced.zw;
+    const float level = float(kernel.mip);
+    float4 sum =
+        dofGatherColor.SampleLevel(dofGatherColorSampler, DepthOfFieldInside(kernel, kernel.center) * toUv, level);
+    [loop] for (int ring = 1; ring <= ringCount; ++ring) {
+        const int pairCount = pairsPerRing * ring;
+        [loop] for (int index = 0; index < pairCount; ++index) {
+            const float4 offsets = DepthOfFieldPairOffsets(kernel, ring, index, pairCount);
+            sum += dofGatherColor.SampleLevel(
+                dofGatherColorSampler, DepthOfFieldInside(kernel, kernel.center + offsets.xy) * toUv, level);
+            sum += dofGatherColor.SampleLevel(
+                dofGatherColorSampler, DepthOfFieldInside(kernel, kernel.center + offsets.zw) * toUv, level);
+        }
+    }
+
+    return sum / float(1 + pairsPerRing * ringCount * (ringCount + 1));
+}
+#endif
+
+#if DEPTH_OF_FIELD_GATHER_FOREGROUND
+// 카메라에 가까운 순서로 두 층이다(Jimenez 2014).
+struct DepthOfFieldForegroundSum {
+    float4 front;
+    float4 back;
+    float frontWeight;
+    float backWeight;
+    // 전경 표본 수(약한 흐림은 조금만 센다)다.
+    float covered;
+};
+
+float DepthOfFieldForegroundFade(float coc) {
+    return saturate(-coc - (DepthOfFieldSlightRadius - 1.0));
+}
+
+void DepthOfFieldAddForeground(inout DepthOfFieldForegroundSum sum, float4 color, float coc, float intersection,
+                               float closest) {
+    const float fade = DepthOfFieldForegroundFade(coc);
+    const float weight = intersection * fade * fade * DepthOfFieldSampleWeight(coc);
+    const float behind = DepthOfFieldSoftStep(saturate((coc - closest) * 0.5));
+    sum.back += color * (behind * weight);
+    sum.backWeight += behind * weight;
+    sum.front += color * ((1.0 - behind) * weight);
+    sum.frontWeight += (1.0 - behind) * weight;
+    sum.covered += fade;
+}
+
+DepthOfFieldLayer DepthOfFieldGatherLayer(DepthOfFieldTileGather tile, float2 center, float2 noise) {
+    const int ringCount = int(DepthOfFieldGatherRoot.gatherKernel.x);
+    const DepthOfFieldKernel kernel =
+        DepthOfFieldMakeKernel(center, noise, tile.radius, float(ringCount), false);
+    DepthOfFieldForegroundSum sum = (DepthOfFieldForegroundSum)0;
+    const DepthOfFieldSample middle = DepthOfFieldFetch(kernel, kernel.center);
+    DepthOfFieldAddForeground(sum, middle.color, middle.coc, 1.0, tile.closest);
+    [loop] for (int ring = 1; ring <= ringCount; ++ring) {
+        [loop] for (int index = 0; index < 4 * ring; ++index) {
+            DepthOfFieldSample a;
+            DepthOfFieldSample b;
+            DepthOfFieldFetchPair(kernel, ring, index, a, b);
+            // 뒤쪽 표본은 마주 본 앞쪽 표본의 흐림을 같이 쓴다. 가려진 배경이 전경의 색으로 채워지지 않는다.
+            const bool aCloser = b.coc > a.coc;
+            const float coc = aCloser ? a.coc : b.coc;
+            const float intersection = aCloser ? a.intersection : b.intersection;
+            DepthOfFieldAddForeground(sum, a.color, coc, intersection, tile.closest);
+            DepthOfFieldAddForeground(sum, b.color, coc, intersection, tile.closest);
+        }
+    }
+
+    const float rings = float(ringCount);
+    const float sampleCount = 1.0 + 4.0 * rings * (rings + 1.0);
+    const float fullWeight = DepthOfFieldSampleWeight(tile.radius * ((rings + 0.5) / rings));
+    const float opacity =
+        sum.backWeight > 0.0 ? saturate(sum.frontWeight / (sampleCount * fullWeight)) : 1.0;
+    DepthOfFieldLayer layer;
+    layer.alpha = sum.frontWeight + sum.backWeight > 0.0 ? sum.covered / sampleCount : 0.0;
+    layer.color = lerp(sum.back * DepthOfFieldSafeRcp(sum.backWeight),
+                       sum.front * DepthOfFieldSafeRcp(sum.frontWeight), opacity) *
+                  layer.alpha;
+    layer.occlusion = float2(0.0, 0.0);
+    return layer;
+}
+#endif
+
+#if DEPTH_OF_FIELD_GATHER_HOLES
+struct DepthOfFieldHoleSum {
+    float4 color;
+    float weight;
+    // 가장 가까운 전경 표본까지의 거리다.
+    float nearest;
+};
+
+void DepthOfFieldAddHole(inout DepthOfFieldHoleSum sum, DepthOfFieldSample value, float reach) {
+    if (value.coc < -(DepthOfFieldSlightRadius - 1.0)) {
+        sum.nearest = min(sum.nearest, reach);
+    } else {
+        sum.color += value.color * value.intersection;
+        sum.weight += value.intersection;
+    }
+}
+
+DepthOfFieldLayer DepthOfFieldGatherLayer(DepthOfFieldTileGather tile, float2 center, float2 noise) {
+    const int ringCount = int(DepthOfFieldGatherRoot.gatherKernel.x);
+    const DepthOfFieldKernel kernel =
+        DepthOfFieldMakeKernel(center, noise, tile.radius, float(ringCount), false);
+    DepthOfFieldHoleSum sum = (DepthOfFieldHoleSum)0;
+    sum.nearest = DepthOfFieldUnreachable;
+    DepthOfFieldAddHole(sum, DepthOfFieldFetch(kernel, kernel.center), 0.0);
+    [loop] for (int ring = 1; ring <= ringCount; ++ring) {
+        const float reach = float(ring) * kernel.spacing;
+        [loop] for (int index = 0; index < 4 * ring; ++index) {
+            DepthOfFieldSample a;
+            DepthOfFieldSample b;
+            DepthOfFieldFetchPair(kernel, ring, index, a, b);
+            // 전경과 마주 본 뒤쪽 표본은 전경이 닿는 만큼 센다.
+            const float widest = max(a.intersection, b.intersection);
+            if (a.coc < 0.0 && b.coc > a.coc) {
+                b.intersection = widest;
+            } else if (b.coc < 0.0 && a.coc > b.coc) {
+                a.intersection = widest;
+            }
+
+            DepthOfFieldAddHole(sum, a, reach);
+            DepthOfFieldAddHole(sum, b, reach);
+        }
+    }
+
+    DepthOfFieldLayer layer;
+    layer.color = 0.0;
+    layer.alpha = 1.0;
+    layer.occlusion = float2(0.0, 0.0);
+    if (sum.nearest < DepthOfFieldUnreachable && sum.weight > 0.0) {
+        layer.alpha = sum.nearest / tile.radius;
+        layer.color = sum.color / sum.weight * (1.0 - layer.alpha);
+    }
+
+    return layer;
+}
+#endif
+
+#if DEPTH_OF_FIELD_GATHER_SLIGHT
+struct DepthOfFieldSlightSum {
+    float4 color;
+    float colorWeight;
+    float opacity;
+    float opacityWeight;
+};
+
+void DepthOfFieldAddSlight(inout DepthOfFieldSlightSum sum, DepthOfFieldSample value, float intersection,
+                           float weight) {
+    const float colorWeight = intersection * weight * saturate(DepthOfFieldSlightRadius - abs(value.coc));
+    sum.color += value.color * colorWeight;
+    sum.colorWeight += colorWeight;
+    sum.opacity += intersection * saturate(DepthOfFieldSlightRadius - value.coc);
+    sum.opacityWeight += intersection;
+}
+
+DepthOfFieldLayer DepthOfFieldGatherLayer(DepthOfFieldTileGather tile, float2 center, float2 noise) {
+    const DepthOfFieldKernel kernel = DepthOfFieldMakeKernel(center, noise, tile.radius, 0.0, false);
+    const int ringCount = int(min(tile.radius, DepthOfFieldSlightRadius) + 0.5);
+    const float edge = float(ringCount) + 0.5;
+    DepthOfFieldSlightSum sum = (DepthOfFieldSlightSum)0;
+    const DepthOfFieldSample middle = DepthOfFieldFetch(kernel, kernel.center);
+    DepthOfFieldAddSlight(sum, middle, 1.0, DepthOfFieldSampleWeight(middle.coc));
+    [loop] for (int ring = 1; ring <= ringCount; ++ring) {
+        [loop] for (int index = 0; index < 4 * ring; ++index) {
+            const float2 square = DepthOfFieldSquareOffset(float(ring), float(index));
+            if (dot(square, square) <= edge * edge) {
+                DepthOfFieldSample a;
+                DepthOfFieldSample b;
+                DepthOfFieldFetchPair(kernel, ring, index, a, b);
+                const bool aCloser = b.coc > a.coc;
+                const float intersection = aCloser ? a.intersection : b.intersection;
+                const float weight = DepthOfFieldSampleWeight(aCloser ? a.coc : b.coc);
+                DepthOfFieldAddSlight(sum, a, intersection, weight);
+                DepthOfFieldAddSlight(sum, b, intersection, weight);
+            }
+        }
+    }
+
+    DepthOfFieldLayer layer;
+    layer.alpha = sum.opacity * DepthOfFieldSafeRcp(sum.opacityWeight);
+    layer.color = float4(sum.color.rgb * DepthOfFieldSafeRcp(sum.colorWeight), layer.alpha);
+    layer.occlusion = float2(0.0, 0.0);
+    return layer;
+}
+#endif
+
+#if DEPTH_OF_FIELD_GATHER_BACKGROUND
+// 표본 묶음 하나다: 색, CoC, CoC², 가중의 합이다.
+struct DepthOfFieldBucket {
+    float4 color;
+    float coc;
+    float cocSquare;
+    float weight;
+};
+
+// 바깥 고리부터 쌓는다: previous는 지금까지 센 더 큰 흐림, current는 지금 고리와 비슷한 흐림이다. current는 다 센 뒤
+// 가린 만큼 previous를 지우고 합친다.
+struct DepthOfFieldBackgroundSum {
+    DepthOfFieldBucket previous;
+    DepthOfFieldBucket current;
+    // current에서 경계보다 크게 흐린(뒤에 있는) 표본의 수다.
+    float translucency;
+};
+
+// 고리 묶음 하나를 어떻게 나눌지다: 두 묶음의 경계 CoC, 세지 않는 작은·큰 CoC, 첫 고리인가다.
+struct DepthOfFieldRingBorder {
+    float border;
+    float closeLimit;
+    float farLimit;
+    bool first;
+};
+
+void DepthOfFieldAddToBucket(inout DepthOfFieldBucket bucket, DepthOfFieldSample value, float weight) {
+    bucket.color += value.color * weight;
+    bucket.coc += value.coc * weight;
+    bucket.cocSquare += value.coc * value.coc * weight;
+    bucket.weight += weight;
+}
+
+DepthOfFieldBucket DepthOfFieldScaleBucket(DepthOfFieldBucket bucket, float scale) {
+    bucket.color *= scale;
+    bucket.coc *= scale;
+    bucket.cocSquare *= scale;
+    bucket.weight *= scale;
+    return bucket;
+}
+
+void DepthOfFieldAddBackground(inout DepthOfFieldBackgroundSum sum, DepthOfFieldSample value,
+                               DepthOfFieldRingBorder ring) {
+    // 전경과 약한 흐림은 다른 층이 맡는다.
+    const float weight =
+        value.intersection * saturate(value.coc - 1.0) * DepthOfFieldSampleWeight(value.coc);
+    float toPrevious = 0.0;
+    float toCurrent = 1.0;
+    if (!ring.first) {
+        toPrevious = DepthOfFieldSoftStep(saturate(value.coc - ring.border + 0.5));
+        toCurrent = (1.0 - toPrevious) * saturate(value.coc - ring.closeLimit + 0.5);
+        toPrevious *= 1.0 - saturate(value.coc - ring.farLimit + 0.5);
+    }
+
+    DepthOfFieldAddToBucket(sum.current, value, weight * toCurrent);
+    DepthOfFieldAddToBucket(sum.previous, value, weight * toPrevious);
+    sum.translucency += saturate(value.coc - ring.border);
+}
+
+// 다 센 current를 previous에 합치고 비운다.
+void DepthOfFieldMergeBuckets(inout DepthOfFieldBackgroundSum sum, float sampleCount) {
+    if (sum.current.weight > 0.0) {
+        const float opacity = saturate(1.0 - sum.translucency / sampleCount);
+        const float occluding = saturate(sum.previous.coc * DepthOfFieldSafeRcp(sum.previous.weight) -
+                                         sum.current.coc / sum.current.weight);
+        const float kept = 1.0 - opacity * occluding;
+        sum.previous.color = sum.previous.color * kept + sum.current.color;
+        sum.previous.coc = sum.previous.coc * kept + sum.current.coc;
+        sum.previous.cocSquare = sum.previous.cocSquare * kept + sum.current.cocSquare;
+        sum.previous.weight = sum.previous.weight * kept + sum.current.weight;
+    }
+
+    sum.current = (DepthOfFieldBucket)0;
+    sum.translucency = 0.0;
+}
+
+void DepthOfFieldAddRing(inout DepthOfFieldBackgroundSum sum, DepthOfFieldKernel kernel, int ringIndex,
+                         DepthOfFieldRingBorder ring) {
+    [loop] for (int index = 0; index < 4 * ringIndex; ++index) {
+        DepthOfFieldSample a;
+        DepthOfFieldSample b;
+        DepthOfFieldFetchPair(kernel, ringIndex, index, a, b);
+        DepthOfFieldAddBackground(sum, a, ring);
+        DepthOfFieldAddBackground(sum, b, ring);
+    }
+}
+
+DepthOfFieldLayer DepthOfFieldGatherLayer(DepthOfFieldTileGather tile, float2 center, float2 noise) {
+    const int ringCount = int(DepthOfFieldGatherRoot.gatherKernel.x);
+    const float rings = float(ringCount);
+    // 커널을 줄이면 안쪽 고리 remaining개가 있던 자리를 고리 ringCount개가 다시 촘촘히 센다.
+    const int remaining = ringCount - int(uint(ringCount) / 2u);
+    const float shrink = (1.0 + 2.0 * float(remaining)) / (1.0 + 2.0 * rings);
+    float radius = tile.radius;
+    DepthOfFieldKernel kernel = DepthOfFieldMakeKernel(center, noise, radius, rings, false);
+    DepthOfFieldBackgroundSum sum = (DepthOfFieldBackgroundSum)0;
+    DepthOfFieldRingBorder border;
+    border.border = 0.0;
+    border.closeLimit = -DepthOfFieldUnreachable;
+    border.farLimit = 2.0 * DepthOfFieldUnreachable;
+    border.first = true;
+#if DEPTH_OF_FIELD_GATHER_KIND == 6
+    bool more = true;
+    [loop] for (int disk = 0; disk <= DepthOfFieldMaxDensityChanges && more; ++disk) {
+        const float shrunk = radius * shrink;
+        more = disk < DepthOfFieldMaxDensityChanges && shrunk > rings &&
+               tile.intersectable < shrunk + kernel.texelWidth;
+        border.closeLimit = more ? shrunk : -DepthOfFieldUnreachable;
+        // 바깥 고리 하나, 이어 나머지 원반 전체를 한 묶음으로 센다.
+        border.border = (rings + 1.5) * kernel.spacing;
+        DepthOfFieldAddRing(sum, kernel, ringCount, border);
+        DepthOfFieldMergeBuckets(sum, 8.0 * rings);
+        border.first = false;
+        border.border = (rings + 0.5) * kernel.spacing;
+        [loop] for (int ring = 1; ring < ringCount; ++ring) {
+            DepthOfFieldAddRing(sum, kernel, ring, border);
+        }
+
+        DepthOfFieldAddBackground(sum, DepthOfFieldFetch(kernel, kernel.center), border);
+        DepthOfFieldMergeBuckets(sum, 1.0 + 4.0 * (rings - 1.0) * rings);
+        if (more) {
+            // 앞 커널이 센 표본 하나는 줄인 커널의 표본 여럿 몫이다.
+            sum.previous = DepthOfFieldScaleBucket(sum.previous, 1.0 / (shrink * shrink));
+            radius = shrunk;
+            border.farLimit = radius;
+            kernel = DepthOfFieldMakeKernel(center, noise, radius, rings, false);
+        }
+    }
+#else
+    int changes = 0;
+    [loop] for (int ring = ringCount; ring > 0; --ring) {
+        const float shrunk = radius * shrink;
+        if (ring == remaining && changes < DepthOfFieldMaxDensityChanges && shrunk > rings &&
+            tile.intersectable < shrunk + kernel.texelWidth) {
+            // 앞 커널이 센 표본 하나는 줄인 커널의 표본 여럿 몫이다.
+            sum.previous = DepthOfFieldScaleBucket(sum.previous, 1.0 / (shrink * shrink));
+            radius = shrunk;
+            kernel = DepthOfFieldMakeKernel(center, noise, radius, rings, false);
+            ring = ringCount;
+            ++changes;
+        }
+
+        border.border = (float(ring) + 1.5) * kernel.spacing;
+        DepthOfFieldAddRing(sum, kernel, ring, border);
+        DepthOfFieldMergeBuckets(sum, 8.0 * float(ring));
+        border.first = false;
+    }
+
+    border.border = 1.5 * kernel.spacing;
+    DepthOfFieldAddBackground(sum, DepthOfFieldFetch(kernel, kernel.center), border);
+    DepthOfFieldMergeBuckets(sum, 1.0);
+#endif
+
+    const float inverse = DepthOfFieldSafeRcp(sum.previous.weight);
+    const float mean = sum.previous.coc * inverse;
+    DepthOfFieldLayer layer;
+    layer.color = sum.previous.color * inverse;
+    layer.alpha = sum.previous.weight > 0.0 ? 1.0 : 0.0;
+    layer.occlusion = float2(mean, sum.previous.cocSquare * inverse - mean * mean);
+    return layer;
+}
+#endif
+
+[numthreads(8, 8, 1)]
+void DepthOfFieldGatherCompute(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID) {
+    const int2 gatherSize = DepthOfFieldGatherRoot.gatherSizes.zw;
+    const int2 pixel = int2(id.xy);
+    if (all(pixel < gatherSize)) {
+#if DEPTH_OF_FIELD_GATHER_FOREGROUND
+        const int layerIndex = DepthOfFieldLayerForeground;
+#elif DEPTH_OF_FIELD_GATHER_HOLES
+        const int layerIndex = DepthOfFieldLayerHoleFilling;
+#elif DEPTH_OF_FIELD_GATHER_SLIGHT
+        const int layerIndex = DepthOfFieldLayerSlightOutOfFocus;
+#else
+        const int layerIndex = DepthOfFieldLayerBackground;
+#endif
+        const int3 tileTexel = int3(int2(group.xy), 0);
+        const DepthOfFieldTileGather tile = DepthOfFieldPlanTile(layerIndex, dofGatherTileForeground.Load(tileTexel),
+                                                                 dofGatherTileBackground.Load(tileTexel));
+        const float2 center =
+            (float2(pixel) + 0.5) * (float2(DepthOfFieldGatherRoot.gatherSizes.xy) / float2(gatherSize));
+        // 지름 0.96인 원 안의 고른 자리다(프레임마다 같다 — 움직이면 시간 필터가 입력 쪽에서 이미 끝났다).
+        const float turn = 2.0 * DepthOfFieldPi * ScreenRayInterleavedGradientNoise(float2(pixel), 1u);
+        const float2 noise =
+            0.48 * sqrt(ScreenRayInterleavedGradientNoise(float2(pixel), 0u)) * float2(cos(turn), sin(turn));
+
+        DepthOfFieldLayer layer;
+        layer.color = 0.0;
+        layer.alpha = DEPTH_OF_FIELD_GATHER_HOLES ? 1.0 : 0.0;
+        layer.occlusion = float2(0.0, 0.0);
+        [branch] if (tile.gathers) {
+#if DEPTH_OF_FIELD_GATHER_FOREGROUND || DEPTH_OF_FIELD_GATHER_BACKGROUND
+            [branch] if (tile.sameCoc) {
+                layer.color = DepthOfFieldGatherFast(center, noise, tile.radius);
+#if DEPTH_OF_FIELD_GATHER_FOREGROUND
+                layer.alpha = saturate(tile.radius - (DepthOfFieldSlightRadius - 1.0));
+                layer.color *= layer.alpha;
+#else
+                layer.alpha = 1.0;
+                layer.occlusion = float2(tile.radius, 0.0);
+#endif
+            } else {
+                layer = DepthOfFieldGatherLayer(tile, center, noise);
+            }
+#else
+            layer = DepthOfFieldGatherLayer(tile, center, noise);
+#endif
+        }
+
+#if DEPTH_OF_FIELD_ALPHA && !DEPTH_OF_FIELD_GATHER_SLIGHT
+        dofGatherTarget[pixel] = layer.color;
+        dofGatherAlphaTarget[pixel] = float4(layer.alpha, layer.alpha, layer.alpha, layer.alpha);
+#else
+        dofGatherTarget[pixel] = float4(layer.color.rgb, layer.alpha);
+#endif
+#if DEPTH_OF_FIELD_GATHER_OCCLUSION
+        // 분산은 1 이상이다(가림을 비교하는 쪽이 이 값으로 나눈다).
+        dofGatherOcclusionTarget[pixel] = float4(layer.occlusion.x, max(layer.occlusion.y, 1.0), 0.0, 0.0);
+#endif
+    }
+}

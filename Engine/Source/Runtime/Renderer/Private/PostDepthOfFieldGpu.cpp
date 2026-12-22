@@ -1,15 +1,14 @@
 #include <Renderer/PostDepthOfFieldGpu.h>
 
 #include "ComputeParametersPass.h"
+#include "PostDepthOfFieldPass.h"
 
-#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderGraph/GraphParameterCollector.h>
 #include <RenderGraph/GraphPassAccesses.h>
 #include <Renderer/RenderView.h>
-#include <Renderer/RendererLog.h>
 #include <RendererShaders/DepthOfFieldShaderParameters.h>
 #include <RendererShaders/DepthOfFieldShaderParameters.shaderparams.h>
 
@@ -17,6 +16,14 @@
 namespace rocks::render {
 
 namespace {
+
+using depth_of_field::CreateMipView;
+using depth_of_field::CreateTarget;
+using depth_of_field::CreateTexture;
+using depth_of_field::DepthOfFieldTarget;
+using depth_of_field::GroupsOf;
+using depth_of_field::OpenPass;
+using depth_of_field::OpenPasses;
 
 TraceScopeName DepthOfFieldSetupPassName("Renderer.DepthOfFieldSetup");
 TraceScopeName DepthOfFieldTemporalPassName("Renderer.DepthOfFieldTemporal");
@@ -65,108 +72,6 @@ graphics::PipelineBindingNames ReduceBindingNames() noexcept {
     names.writableTextures[0] = "dofReduceColorTarget";
     names.writableTextures[1] = "dofReduceCocTarget";
     return names;
-}
-
-Result<DepthOfFieldShaders::Pass> OpenPass(Allocator& allocator, ShaderSet& shaders,
-                                           const shader::ShaderTypeName& type, uint32 permutation,
-                                           const shader::ShaderParameterLayout& layout,
-                                           const graphics::PipelineBindingNames& names) noexcept {
-    using ResultType = Result<DepthOfFieldShaders::Pass>;
-    auto entry = shaders.FindEntry(type.hash, shader::NoVertexInputType, permutation);
-    if (!entry) {
-        return ResultType::Failure(entry.Error());
-    }
-
-    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry.Value())};
-    const char* reason = nullptr;
-    auto built = ShaderResourceMap::Build(allocator, layout, stages, names, &reason);
-    if (!built) {
-        Log::Error(LogRenderer, "Renderer depth of field {Type} resource map failed: {Reason}",
-                   type.name, reason != nullptr ? reason : "no reason");
-        return ResultType::Failure(built.Error());
-    }
-
-    auto owned = UniquePtr<ShaderResourceMap>::TryMake(allocator, Move(built.Value()));
-    if (!owned) {
-        return ResultType::Failure(owned.Error());
-    }
-
-    DepthOfFieldShaders::Pass pass;
-    pass.entry = entry.Value();
-    pass.map = Move(owned.Value());
-    return ResultType::Success(Move(pass));
-}
-
-template <usize Count>
-Result<void>
-OpenPasses(Allocator& allocator, ShaderSet& shaders, const shader::ShaderTypeName& type,
-           const shader::ShaderParameterLayout& layout, const graphics::PipelineBindingNames& names,
-           DepthOfFieldShaders::Pass (&passes)[Count]) noexcept {
-    for (usize permutation = 0; permutation < Count; ++permutation) {
-        auto pass =
-            OpenPass(allocator, shaders, type, static_cast<uint32>(permutation), layout, names);
-        if (!pass) {
-            return Result<void>::Failure(pass.Error());
-        }
-
-        passes[permutation] = Move(pass.Value());
-    }
-
-    return Result<void>::Success();
-}
-
-struct DepthOfFieldTarget {
-    GraphTexture texture;
-    GraphTextureView write;
-};
-
-Result<GraphTextureView> CreateMipView(RenderGraph& graph, GraphTexture texture, uint32 mip,
-                                       graphics::ViewAccess access) noexcept {
-    graphics::TextureViewDesc desc;
-    desc.firstMip = mip;
-    desc.mipCount = 1;
-    desc.access = access;
-    return graph.CreateTextureView(texture, desc);
-}
-
-Result<GraphTexture> CreateTexture(RenderGraph& graph, IntVec2 size, uint32 mips,
-                                   graphics::PixelFormat format, const char* name) noexcept {
-    graphics::TextureDesc desc;
-    desc.width = static_cast<uint32>(size.x);
-    desc.height = static_cast<uint32>(size.y);
-    desc.mipLevels = mips;
-    desc.format = format;
-    desc.usage = graphics::TextureUsage::Storage;
-    return graph.CreateTexture(desc, name);
-}
-
-// wanted가 거짓이면 빈 대상이다(그 퍼뮤테이션이 쓰지 않는 slot).
-Result<DepthOfFieldTarget> CreateTarget(RenderGraph& graph, bool wanted, IntVec2 size,
-                                        graphics::PixelFormat format, const char* name) noexcept {
-    using ResultType = Result<DepthOfFieldTarget>;
-    DepthOfFieldTarget target;
-    if (!wanted) {
-        return ResultType::Success(target);
-    }
-
-    auto texture = CreateTexture(graph, size, 1, format, name);
-    if (!texture) {
-        return ResultType::Failure(texture.Error());
-    }
-
-    auto view = CreateMipView(graph, texture.Value(), 0, graphics::ViewAccess::ReadWrite);
-    if (!view) {
-        return ResultType::Failure(view.Error());
-    }
-
-    target.texture = texture.Value();
-    target.write = view.Value();
-    return ResultType::Success(target);
-}
-
-ComputeGroupCount GroupsOf(IntVec2 size) noexcept {
-    return GroupCountFor(static_cast<uint32>(size.x), static_cast<uint32>(size.y),
-                         DepthOfFieldGroupSide, DepthOfFieldGroupSide);
 }
 
 bool ValidPreprocess(const DepthOfFieldShaders& opened, const DepthOfFieldPlan& plan,
@@ -276,6 +181,10 @@ Result<void> OpenDepthOfField(Allocator& allocator, ShaderSet& shaders,
                                  ReduceBindingNames(), opened.reduce);
         !reduce) {
         return reduce;
+    }
+
+    if (auto gather = depth_of_field::OpenGather(allocator, shaders, opened); !gather) {
+        return gather;
     }
 
     out = Move(opened);

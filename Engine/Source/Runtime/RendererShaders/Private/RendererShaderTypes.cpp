@@ -2945,13 +2945,16 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &SimpleElementVertexDesc,
     &SimpleElementPixelDesc,
     &SimpleElementCompositePixelDesc,
-    // DOF(51.5절 PP2a1)다.
+    // DOF(51.5절 PP2)다.
     &depth_of_field::SetupComputeDesc,
     &depth_of_field::TemporalComputeDesc,
     &depth_of_field::CocFlattenComputeDesc,
     &depth_of_field::CocDilateComputeDesc,
     &depth_of_field::DownsampleComputeDesc,
     &depth_of_field::ReduceComputeDesc,
+    &depth_of_field::BokehLutComputeDesc,
+    &depth_of_field::GatherComputeDesc,
+    &depth_of_field::PostfilterComputeDesc,
     // FSR 3.1 업스케일러(50.6절 UP2b)다.
     &fsr::PrepareMotionComputeDesc,
     &fsr::PrepareInputsComputeDesc,

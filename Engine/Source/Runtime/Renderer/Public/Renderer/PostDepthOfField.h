@@ -5,6 +5,7 @@
 #include <RenderData/PostDepthOfFieldSettings.h>
 #include <RenderData/ViewDepthOfFieldSettings.h>
 #include <Renderer/RenderView.h>
+#include <RendererShaders/DepthOfFieldShaderTypes.h>
 
 // 피사계 심도(DOF)의 켜는 조건, 렌즈·조리개 모델, pass 계획이다(Docs/Design/Renderer 51.5절 PP2 —
 // UE DiaphragmDOF FPhysicalCocModel·FBokehModel·AddPasses의 CPU 쪽). GPU pass는
@@ -129,6 +130,13 @@ enum class DepthOfFieldSetupOutput : uint8 {
     Half = 2,
 };
 
+// 모은 층의 잡음을 3 × 3 이웃으로 지우는 방식이다(설정 gather.postfilter_method 순서).
+enum class DepthOfFieldPostfilter : uint8 {
+    None = 0,
+    Median = 1,
+    Maximum = 2,
+};
+
 // 타일 dilate pass 계획이다(UE AddCocDilatePass 반복): pass i는 표본 반경 radius[i]개를
 // multiplier[i] 타일 간격으로 본다. count가 1이면 한 pass가 모든 값을 정하고, 여럿이면 최댓값을
 // 먼저 다 넓힌 뒤 나머지를 넓힌다.
@@ -174,6 +182,19 @@ struct DepthOfFieldPlan {
     bool gatherBackground = false;
     bool scatterForeground = false;
     bool scatterBackground = false;
+    // gather 층이다(51.5.7절). 구멍 메움과 약한 흐림은 recombine이 전체 해상도에서 섞는다.
+    bool gatherHoleFilling = false;
+    bool gatherSlightOutOfFocus = false;
+    // 전경·배경 gather의 품질 판과 그 결과의 잡음 지우기다. 배경은 흩뿌리기가 가림을 비교할 때만
+    // 높은 품질이다(UE).
+    DepthOfFieldGatherKind foregroundKind = DepthOfFieldGatherKind::Foreground;
+    DepthOfFieldGatherKind backgroundKind = DepthOfFieldGatherKind::BackgroundLow;
+    DepthOfFieldPostfilter postfilter = DepthOfFieldPostfilter::None;
+    // 조리개 모양을 따르는 pass다: 전경·배경 gather, 밝은 점 흩뿌리기, 약한 흐림(gather와
+    // recombine). 조리개가 원이면 뜻이 없다.
+    bool gatherBokeh = false;
+    bool scatterBokeh = false;
+    bool recombineBokeh = false;
     DepthOfFieldSetupOutput setupOutput = DepthOfFieldSetupOutput::Half;
     DepthOfFieldDilatePlan dilate;
 

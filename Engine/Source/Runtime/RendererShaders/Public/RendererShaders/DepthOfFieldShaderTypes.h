@@ -23,6 +23,10 @@ ROCKS_SHADER_TYPE_NAME(DepthOfFieldCocDilateComputeType, "DepthOfFieldCocDilateC
 // 이웃 비교용 축소 CS와 gather 입력 밉 CS다.
 ROCKS_SHADER_TYPE_NAME(DepthOfFieldDownsampleComputeType, "DepthOfFieldDownsampleCompute");
 ROCKS_SHADER_TYPE_NAME(DepthOfFieldReduceComputeType, "DepthOfFieldReduceCompute");
+// 조리개 모양 LUT, 흐린 층 모으기, 모은 결과의 잡음 지우기 CS다.
+ROCKS_SHADER_TYPE_NAME(DepthOfFieldBokehLutComputeType, "DepthOfFieldBokehLutCompute");
+ROCKS_SHADER_TYPE_NAME(DepthOfFieldGatherComputeType, "DepthOfFieldGatherCompute");
+ROCKS_SHADER_TYPE_NAME(DepthOfFieldPostfilterComputeType, "DepthOfFieldPostfilterCompute");
 
 // 알파 view(색 rgba와 CoC가 다른 텍스처) 차원이다(Bool — setup은 출력 조합에 들어 있다).
 inline constexpr char DepthOfFieldAlphaDimension[] = "DEPTH_OF_FIELD_ALPHA";
@@ -74,6 +78,58 @@ inline constexpr char DepthOfFieldReduceFirstDimension[] = "DEPTH_OF_FIELD_REDUC
 // reduce 퍼뮤테이션 번호다(차원 순서 REDUCE_FIRST, ALPHA).
 constexpr uint32 DepthOfFieldReducePermutation(bool firstMip, bool alpha) noexcept {
     return (firstMip ? 1u : 0u) | (alpha ? 2u : 0u);
+}
+
+// 조리개 모양 LUT의 형식(DepthOfFieldBokehLutConstants::lutOptions.x)과 한 변이다.
+enum class DepthOfFieldBokehLutFormat : uint8 {
+    // 방향 → CoC 반경 1이 닿는 거리다. 중심이 UV (0, 0)이다.
+    EdgeFactor = 0,
+    // 전체 해상도 픽셀 offset → 그 자리에 닿는 데 드는 CoC 반경이다. 중심이 texel (16, 16)이다.
+    PixelToCoc = 1,
+    // 정사각 고리의 자리 → gather 표본 위치(고리 간격 1)다. 중심이 texel (16, 16)이다.
+    GatherOffset = 2,
+};
+inline constexpr uint32 DepthOfFieldBokehLutSize = 32;
+
+// gather 차원이다: 층과 품질, 조리개 모양이 원이 아닌가, 알파다.
+inline constexpr char DepthOfFieldGatherKindDimension[] = "DEPTH_OF_FIELD_GATHER_KIND";
+inline constexpr char DepthOfFieldGatherBokehDimension[] = "DEPTH_OF_FIELD_GATHER_BOKEH";
+enum class DepthOfFieldGatherKind : uint8 {
+    ForegroundLow = 0,
+    Foreground = 1,
+    // 전경 뒤에 가려진 자리를 채울 색이다. 조리개 모양은 쓰지 않는다.
+    ForegroundHoleFilling = 2,
+    SlightOutOfFocus = 3,
+    BackgroundLow = 4,
+    // 밝은 점 흩뿌리기가 비교할 가림도 쓴다.
+    Background = 5,
+    BackgroundCinematic = 6,
+};
+inline constexpr uint32 DepthOfFieldGatherKindCount = 7;
+inline constexpr uint32 DepthOfFieldGatherPermutationCount = DepthOfFieldGatherKindCount * 4;
+
+// gather 퍼뮤테이션 번호다(차원 순서 KIND, BOKEH, ALPHA).
+constexpr uint32 DepthOfFieldGatherPermutation(DepthOfFieldGatherKind kind, bool bokeh,
+                                               bool alpha) noexcept {
+    return static_cast<uint32>(kind) +
+           DepthOfFieldGatherKindCount * ((bokeh ? 1u : 0u) | (alpha ? 2u : 0u));
+}
+
+// 컴파일하는 gather 퍼뮤테이션인가다(구멍 메움 × 조리개 모양은 없다 — 스물여섯 개다).
+constexpr bool DepthOfFieldGatherPermutationCompiled(uint32 permutation) noexcept {
+    const uint32 kind = permutation % DepthOfFieldGatherKindCount;
+    const bool bokeh = (permutation / DepthOfFieldGatherKindCount & 1u) != 0;
+    return permutation < DepthOfFieldGatherPermutationCount &&
+           !(bokeh && kind == static_cast<uint32>(DepthOfFieldGatherKind::ForegroundHoleFilling));
+}
+
+// postfilter 차원이다: 최댓값인가(거짓이면 중앙값). 둘째는 알파다.
+inline constexpr char DepthOfFieldPostfilterMaxDimension[] = "DEPTH_OF_FIELD_POSTFILTER_MAX";
+inline constexpr uint32 DepthOfFieldPostfilterPermutationCount = 4;
+
+// postfilter 퍼뮤테이션 번호다(차원 순서 POSTFILTER_MAX, ALPHA).
+constexpr uint32 DepthOfFieldPostfilterPermutation(bool maximum, bool alpha) noexcept {
+    return (maximum ? 1u : 0u) | (alpha ? 2u : 0u);
 }
 
 // 모든 DOF CS의 thread group 한 변이다.

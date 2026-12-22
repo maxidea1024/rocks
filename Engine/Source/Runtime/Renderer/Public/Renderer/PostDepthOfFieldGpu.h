@@ -19,8 +19,9 @@
 
 // 피사계 심도(DOF) pass의 그래프 쪽이다(Docs/Design/Renderer 51.5절 PP2 — UE DiaphragmDOF
 // AddPasses). 켜는 조건과 크기는 Renderer/PostDepthOfField.h의 계획이 정하고, 여기서는 계획대로
-// pass를 넣는다. 지금은 입력 준비까지다(51.5.5·51.5.6절 PP2a): setup → (temporal AA view) 이전
-// 프레임과 섞기 → 타일(flatten·dilate) → 이웃 비교용 축소 → gather 입력 밉.
+// pass를 넣는다. 이 헤더는 입력 준비다(51.5.5·51.5.6절 PP2a): setup → (temporal AA view) 이전
+// 프레임과 섞기 → 타일(flatten·dilate) → 이웃 비교용 축소 → gather 입력 밉. 그 결과로 흐린 층을
+// 모으는 pass는 Renderer/PostDepthOfFieldGather.h다.
 //
 // 사용 예(DOF를 그리는 view마다):
 //   render::DepthOfFieldInputs inputs;  // 장면 색·깊이, 계획, 렌즈 모델
@@ -54,6 +55,10 @@ struct DepthOfFieldShaders {
     // 알파 view가 아닌 판, 알파 view 판이다.
     Pass downsample[2];
     Pass reduce[4];
+    // 조리개 모양 LUT, 층 모으기(컴파일하지 않는 퍼뮤테이션 자리는 비어 있다), 잡음 지우기다.
+    Pass bokehLut;
+    Pass gather[DepthOfFieldGatherPermutationCount];
+    Pass postfilter[DepthOfFieldPostfilterPermutationCount];
 
     bool IsOpen() const noexcept {
         return reduce[3].map != nullptr;

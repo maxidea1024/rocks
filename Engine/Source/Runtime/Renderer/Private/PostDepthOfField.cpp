@@ -22,6 +22,8 @@ constexpr int32 MaxBladeCount = 16;
 constexpr float MinGatherRadius = 1.0f;
 // 전체 해상도 픽셀 → half 해상도 픽셀(최소 흐림 설정의 단위 변환)이다.
 constexpr float FullResolutionToHalf = 0.5f;
+// 배경 흩뿌리기가 gather의 가림을 비교하는 합성 방식이다(scatter.background_compositing).
+constexpr int32 ScatterCompositingOcclusion = 2;
 
 int32 DivideRoundUp(int32 value, int32 divisor) noexcept {
     return (value + divisor - 1) / divisor;
@@ -302,6 +304,24 @@ DepthOfFieldPlan PlanDepthOfField(const RenderView& view,
                              plan.maxForegroundRadius > minScatter;
     plan.scatterBackground = scatters && settings.scatterBackgroundCompositing != 0 &&
                              plan.maxBackgroundRadius > minScatter;
+    // 전경이 없으면 메울 구멍도 없다(UE는 pass를 만들고 타일마다 건너뛴다).
+    plan.gatherHoleFilling = slightOutOfFocus && plan.gatherForeground;
+    plan.gatherSlightOutOfFocus = slightOutOfFocus;
+    plan.foregroundKind = settings.gatherAccumulatorQuality == 0
+                              ? DepthOfFieldGatherKind::ForegroundLow
+                              : DepthOfFieldGatherKind::Foreground;
+    if (plan.scatterBackground &&
+        settings.scatterBackgroundCompositing == ScatterCompositingOcclusion) {
+        plan.backgroundKind = settings.gatherAccumulatorQuality == MaxDepthOfFieldAccumulatorQuality
+                                  ? DepthOfFieldGatherKind::BackgroundCinematic
+                                  : DepthOfFieldGatherKind::Background;
+    }
+
+    plan.postfilter = static_cast<DepthOfFieldPostfilter>(
+        math::Clamp(settings.gatherPostfilterMethod, 0, MaxDepthOfFieldPostfilterMethod));
+    plan.gatherBokeh = settings.gatherBokeh && (plan.gatherForeground || plan.gatherBackground);
+    plan.scatterBokeh = settings.scatterBokeh && (plan.scatterForeground || plan.scatterBackground);
+    plan.recombineBokeh = settings.recombineBokeh && slightOutOfFocus;
     if (plan.divisor == 1) {
         plan.setupOutput = DepthOfFieldSetupOutput::Full;
     } else {

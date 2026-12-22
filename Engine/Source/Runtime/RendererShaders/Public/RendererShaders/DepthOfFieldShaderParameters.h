@@ -171,4 +171,80 @@ struct alignas(16) DepthOfFieldReduceConstants {
     shader::ShaderFloat4 reduceScale;
 };
 
+// 조리개 모양 LUT CS의 자원이다(51.5.7절 PP2b — 엔진 타입 DepthOfFieldBokehLutCompute): 32 × 32
+// LUT 하나다.
+ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldBokehLut")
+struct alignas(16) DepthOfFieldBokehLutParameters {
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        dofBokehLutTarget;
+};
+
+// LUT CS의 dispatch별 상수다(48 byte — 셰이더는 DepthOfFieldBokehLutRoot.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldBokehLutRoot", RootConstants)
+struct alignas(16) DepthOfFieldBokehLutConstants {
+    // 형식(DepthOfFieldBokehLutFormat), 모양(1 곧은 날, 2 둥근 날), 날 수, 0이다.
+    shader::ShaderInt4 lutOptions;
+    // 회전(라디안), CoC 반경 → 외접원·내접원 배율, squeeze다.
+    shader::ShaderFloat4 lutShape;
+    // 둥근 날의 원 반경과 그 중심이 bokeh 중심에서 떨어진 거리(나머지 0)다.
+    shader::ShaderFloat4 lutBlade;
+};
+
+// gather CS의 자원이다(51.5.7절 PP2b — 엔진 타입 DepthOfFieldGatherCompute): gather 입력 밉(색,
+// 알파 view CoC), 넓힌 CoC 타일 둘, 조리개 모양 LUT(약한 흐림은 EdgeFactor, 나머지는
+// GatherOffset), 층 색·층 알파(알파 view)·배경 가림 대상이다. 퍼뮤테이션이 쓰지 않는 자리는 비워
+// 둔다. 색은 bilinear clamp, LUT는 bilinear wrap 샘플러다.
+ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldGather")
+struct alignas(16) DepthOfFieldGatherParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofGatherColor;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> dofGatherCoc;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofGatherTileForeground;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofGatherTileBackground;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofGatherBokehLut;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        dofGatherTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        dofGatherAlphaTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        dofGatherOcclusionTarget;
+};
+
+// gather CS의 dispatch별 상수다(48 byte — 셰이더는 DepthOfFieldGatherRoot.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldGatherRoot", RootConstants)
+struct alignas(16) DepthOfFieldGatherConstants {
+    // 입력(preprocess) 크기와 gather 크기다.
+    shader::ShaderInt4 gatherSizes;
+    // 고리 수(3–5), 입력 밉 수, squeeze, 1 ÷ squeeze다.
+    shader::ShaderFloat4 gatherKernel;
+    // 입력 텍스처의 밉 0 크기와 그 역이다.
+    shader::ShaderFloat4 gatherReduced;
+};
+
+// postfilter CS의 자원이다(51.5.7절 PP2b — 엔진 타입 DepthOfFieldPostfilterCompute): 모은 층의
+// 색·알파(알파 view), 넓힌 CoC 타일 둘(최댓값 판만), 결과다.
+ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldPostfilter")
+struct alignas(16) DepthOfFieldPostfilterParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofPostfilterColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofPostfilterAlpha;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofPostfilterTileForeground;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofPostfilterTileBackground;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        dofPostfilterTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        dofPostfilterAlphaTarget;
+};
+
+// postfilter CS의 dispatch별 상수다(16 byte — 셰이더는 DepthOfFieldPostfilterRoot.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldPostfilterRoot", RootConstants)
+struct alignas(16) DepthOfFieldPostfilterConstants {
+    // gather 크기, 층(0 전경, 3 배경 — DepthOfFieldTileGather.rsh), 0이다.
+    shader::ShaderInt4 postfilterOptions;
+};
+
 } // namespace rocks::render
