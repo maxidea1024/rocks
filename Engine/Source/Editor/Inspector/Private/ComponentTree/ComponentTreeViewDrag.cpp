@@ -56,38 +56,54 @@ constexpr TextLiteral ComponentDropStationaryText =
     Loc("Inspector.ComponentTree.Drop.Stationary",
         "Cannot attach Stationary components to movable ones.");
 
+// 판정 글과 그 글이 쓰는 이름이다. 글이 쓰지 않는 이름을 Text::Format에 주면 오류다.
+struct ComponentDropText {
+    TextLiteral text;
+    bool usesName = false;
+    bool usesTarget = false;
+};
+
 // 판정의 글이다(글이 없는 판정 — 사라진 것 — 은 빈 Optional).
-Optional<TextLiteral> ComponentDropTextOf(ComponentAttachAction action) noexcept {
+Optional<ComponentDropText> ComponentDropTextOf(ComponentAttachAction action) noexcept {
     switch (action) {
     case ComponentAttachAction::Attach:
-        return ComponentDropAttachText;
+        return ComponentDropText{ComponentDropAttachText, true, true};
     case ComponentAttachAction::Detach:
-        return ComponentDropDetachText;
+        return ComponentDropText{ComponentDropDetachText, true, true};
     case ComponentAttachAction::NotSceneComponent:
-        return ComponentDropNotSceneText;
+        return ComponentDropText{ComponentDropNotSceneText};
     case ComponentAttachAction::ClassComponent:
-        return ComponentDropClassText;
+        return ComponentDropText{ComponentDropClassText};
     case ComponentAttachAction::SomeNotMovable:
-        return ComponentDropSomeText;
+        return ComponentDropText{ComponentDropSomeText};
     case ComponentAttachAction::Self:
-        return ComponentDropSelfText;
+        return ComponentDropText{ComponentDropSelfText, true};
     case ComponentAttachAction::Descendant:
-        return ComponentDropChildText;
+        return ComponentDropText{ComponentDropChildText, true};
     case ComponentAttachAction::TargetNotSceneComponent:
-        return ComponentDropTargetText;
+        return ComponentDropText{ComponentDropTargetText};
     case ComponentAttachAction::AlreadyAttached:
-        return ComponentDropAttachedText;
+        return ComponentDropText{ComponentDropAttachedText, true, true};
     case ComponentAttachAction::EditorOnlyTarget:
-        return ComponentDropEditorOnlyText;
+        return ComponentDropText{ComponentDropEditorOnlyText};
     case ComponentAttachAction::StaticOnMovable:
-        return ComponentDropStaticText;
+        return ComponentDropText{ComponentDropStaticText};
     case ComponentAttachAction::StationaryOnMovable:
-        return ComponentDropStationaryText;
+        return ComponentDropText{ComponentDropStationaryText};
     case ComponentAttachAction::Invalid:
         break;
     }
 
     return {};
+}
+
+// 글에 이름을 넣는다(쓰는 것만 준다).
+Text FormatComponentDropText(const ComponentDropText& drop, Text&& name, Text&& target) noexcept {
+    if (drop.usesTarget) {
+        return Text::Format(drop.text, {{"Name", Move(name)}, {"Target", Move(target)}});
+    }
+
+    return drop.usesName ? Text::Format(drop.text, {{"Name", Move(name)}}) : Text(drop.text);
 }
 
 } // namespace
@@ -141,16 +157,16 @@ ui::DragOverReply ComponentTreeView::DragOverRow(uint64 key, const ui::DragEvent
     const ui::DragOverReply reply =
         verdict.IsAllowed() ? ui::DragOverReply::Accept : ui::DragOverReply::Reject;
     Optional<Text> reason;
-    if (const Optional<TextLiteral> text = ComponentDropTextOf(verdict.action)) {
+    if (const Optional<ComponentDropText> text = ComponentDropTextOf(verdict.action)) {
         const uint32 moved = model_.FindByObject(verdict.component);
         const uint32 onto = model_.FindByObject(verdict.target);
         // 받는 글은 여럿이면 묶어 부른다. 거부는 그 이유가 된 컴포넌트를 부른다.
         const bool many = verdict.IsAllowed() && operation->Components().Size() > 1;
-        reason = Text::Format(
+        reason = FormatComponentDropText(
             *text,
-            {{"Name", many || moved == ComponentTreeNoItem ? Text(ComponentDragManyText)
-                                                           : model_.Item(moved).name.Clone()},
-             {"Target", model_.Item(onto == ComponentTreeNoItem ? index : onto).name.Clone()}});
+            many || moved == ComponentTreeNoItem ? Text(ComponentDragManyText)
+                                                 : model_.Item(moved).name.Clone(),
+            model_.Item(onto == ComponentTreeNoItem ? index : onto).name.Clone());
     }
 
     operation->SetVerdict(reply, Move(reason));

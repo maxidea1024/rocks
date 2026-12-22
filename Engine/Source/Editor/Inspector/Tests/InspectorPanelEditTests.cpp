@@ -22,6 +22,7 @@
 #include <UiCore/DragEvent.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -103,7 +104,13 @@ struct PanelEditScene {
             return false;
         }
 
-        app.SetRoot(setup.panel);
+        // 메뉴 층을 받는 것은 창의 Overlay다.
+        auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+        if (!overlay || !overlay.Value()->TryAddChild(setup.panel)) {
+            return false;
+        }
+
+        app.SetRoot(overlay.Value());
         Frame();
         return true;
     }
@@ -111,7 +118,8 @@ struct PanelEditScene {
     void Frame() noexcept {
         clock.Advance(PanelEditFrameSeconds);
         app.BeginFrame();
-        CHECK(app.PrepareLayout(ui::Geometry::Root(PanelEditViewSize, {}), 1).IsOk());
+        // 끌기 경로를 찾는 hit 표는 그리기 갱신이 만든다.
+        CHECK(app.UpdatePaintCache(ui::Geometry::Root(PanelEditViewSize, {}), 1).IsOk());
     }
 
     ComponentTreeView& Tree() noexcept {
@@ -398,7 +406,7 @@ TEST(InspectorPanelEdit_DragAttachesAndExplains) {
         return item != editor::ComponentTreeNoItem ? tree.Model().Item(item).key : uint64{0};
     };
 
-    // 자기·자손 위는 거부하고 아무것도 바꾸지 않는다.
+    // 자기 위는 거부하고 아무것도 바꾸지 않는다.
     editor::TransactionHistory& history = scene.setup.Document().History();
     const usize records = history.UndoCount();
     const ui::DragEvent moving = drag(second);
@@ -412,6 +420,16 @@ TEST(InspectorPanelEdit_DragAttachesAndExplains) {
     CHECK(scene.Tree().DropOnRow(keyOf(first), moving));
     CHECK(scene.ParentOf(second) == first);
     CHECK(history.UndoCount() == records + 1);
+
+    // 자손 위는 거부한다.
+    const ui::DragEvent parent = drag(first);
+    CHECK(scene.Tree().DragOverRow(keyOf(second), parent) == ui::DragOverReply::Reject);
+    CHECK(scene.Tree().DropOnRow(keyOf(second), parent));
+    CHECK(history.UndoCount() == records + 1);
+
+    // 루트는 자기 자손 아래로 가지 못한다.
+    const ui::DragEvent declared = drag(scene.setup.root);
+    CHECK(scene.Tree().DragOverRow(keyOf(first), declared) == ui::DragOverReply::Reject);
 
     // 지금 부모에 놓으면 떨어져 루트 아래로 간다.
     const ui::DragEvent back = drag(second);
