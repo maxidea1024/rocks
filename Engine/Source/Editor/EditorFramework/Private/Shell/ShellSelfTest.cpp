@@ -2471,6 +2471,11 @@ void CheckMeshCloseQuestion(Allocator& allocator, ui::UiWindowSet& windows,
                continued == 1 && assetEditors.FindWindow(id) == &window &&
                assetEditors.HasUnapplied(),
            "Don't Save finishes the exit chain and the window keeps its changes");
+    // 앞 검사가 실패해 Save Content가 남았으면 닫는다(물음이 이 함수의 continued를 가리킨다).
+    if (ui::CustomDialog* left = saveContent.Dialog(); left != nullptr) {
+        (void)choose(left, static_cast<usize>(SaveContentButton::Cancel));
+    }
+
     window.NativeWindow().RequestClose();
     dialog = question();
     expect(dialog != nullptr && assetEditors.FindWindow(id) == &window,

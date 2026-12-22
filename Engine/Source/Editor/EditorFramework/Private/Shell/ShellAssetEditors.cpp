@@ -882,6 +882,12 @@ Result<void> ShellAssetEditors::OnWindowClosing(ui::UiWindow& window,
     // 저장은 묻지 않는다(UE 에셋 편집기 — 패키지는 dirty로 남고 나가기 물음이 묻는다). 적용하지
     // 않은 값만 묻는다(Strata 33.15절 2). 이미 닫기로 한 창과 셸 끝은 묻지 않는다.
     if (closeRequested && CommitAndCheckUnapplied(*entry)) {
+        // 앱 전체 끝내기(WM_QUIT·Mac Quit)는 모든 창에 닫기를 요청한다. 여기서 이 창만 물으면 주
+        // 창의 끝내기가 "이미 묻는 중"으로 버려지므로 주 창 guard의 사슬에 맡긴다(33.15절 2).
+        if (primary_ != nullptr && primary_->NativeWindow().IsCloseRequested()) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+
         if (IsPrompting()) {
             Log::Info(LogEditorFramework,
                       "A close question is already open; the window close request is ignored");

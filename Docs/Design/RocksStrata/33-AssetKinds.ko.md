@@ -434,6 +434,8 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - 답이 참이면 `closing`을 켠다(다음 Step에 닫힌다). 거짓이면 창이 그대로 남는다.
    - 묻지 않는 길: 이미 `closing`인 창(`RequestClose`·패키지 닫힘·등록 해제), `closeRequested`가 거짓인 셸 끝, `confirmClose`가 없는 내용이다.
    - 물음은 셸에 하나다. 다른 창 물음이나 끝내기 사슬이 열려 있으면 Info를 남기고 닫기를 취소한다.
+   - 주 창도 닫기 요청을 받은 상태면(앱 전체 끝내기 — `WM_QUIT`·Mac Quit은 모든 창에 요청한다) 이 창에서 묻지 않고 닫기만 취소한다. 바로 뒤 주 창 guard의 사슬이 묻는다. 여기서 먼저 물으면 끝내기가 "이미 묻는 중"으로 버려진다.
+   - `UiWindowSet::Step`은 listener가 닫기를 막으면 참을 돌려준다. 그 자리에서 연 물음 창이 다음 입력을 기다리지 않고 보인다.
 3. **끝내기 사슬**(`ShellExitPrompts`): 에셋 창 → 레벨 → Save Content 순서다. 에셋 창이 먼저여야 Yes로 적용한 값이 Save Content 목록에 나온다.
    - `SetAssetEditors(ShellAssetEditors*)`로 단다(host가 사슬보다 나중에 생긴다). host가 먼저 부서지므로 그 앞에 null로 뗀다.
    - `RequestExit()`는 `ShellAssetEditors::HasUnapplied()`도 본다. 이 함수는 연결점이 있는 창마다 초점을 비운 뒤 본다. 치던 값이 확정돼 문서가 dirty가 될 수 있으므로 레벨·패키지의 dirty 검사보다 먼저 부른다.
@@ -448,5 +450,5 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - 창 닫기: 물을 것 없음 → 바로 닫힘, 있음 → 닫히지 않고 한 번 물음, 바로 참 → 닫힘, 나중에 참 → 닫힘, 거짓 → 남고 다시 닫으면 다시 물음, `confirmClose` 실패 → Warning과 남음, 연결점 하나만 → 열기 InvalidArgument.
    - 치던 칸: 초점 비우기로 확정된 값이 `hasUnapplied`에 들어간다.
    - 묻지 않는 길: `RequestClose`, 패키지 닫힘, 등록 해제, Detach.
-   - 사슬: 창 둘을 차례로 물음, 둘째 거짓 → `next` 없음, 두 번째 요청은 첫 창부터 다시 물음, 기다리던 창이 없어짐 → 멈춤과 다음 요청 가능, 열린 동안 온 요청은 무시, 적용으로 dirty가 된 패키지가 Save Content 행에 나옴, `ConfirmSave`는 에셋 창을 묻지 않음. self-test는 메시 창으로 에셋 창 물음 → Save Content와 창 닫기 요청을 본다(MeshEditor 9.11절 — 그때 열린 레벨은 없다).
+   - 사슬: 창 둘을 차례로 물음, 둘째 거짓 → `next` 없음, 두 번째 요청은 첫 창부터 다시 물음, 기다리던 창이 없어짐 → 멈춤과 다음 요청 가능, 열린 동안 온 요청은 무시, 적용으로 dirty가 된 패키지가 Save Content 행에 나옴, `ConfirmSave`는 에셋 창을 묻지 않음, dirty 없이 적용하지 않은 값만 있어도 끝내기가 물음, 치던 칸의 확정으로 dirty가 된 문서를 그 끝내기에서 물음, 앱 전체 끝내기는 사슬이 물음(`ShellExitPrompts_*`). self-test는 메시 창으로 에셋 창 물음 → Save Content와 창 닫기 요청을 본다(MeshEditor 9.11절 — 그때 열린 레벨은 없다).
 7. **UE와 다른 점:** UE `UAssetEditorSubsystem::CloseAllAssetEditors`(`AssetEditorSubsystem.cpp` 466행)는 편집기마다 물으며 바로 닫고, 하나가 거절해도 나머지를 계속 닫는다. Rocks는 모두 물은 뒤에 닫으므로 취소하면 창이 모두 남는다.
