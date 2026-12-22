@@ -90,6 +90,8 @@ public:
 
     // 상수 블록 float다(floatVectors × 4개).
     Span<const float> constants;
+    // 텍스처 slot마다의 자료다(밖은 null).
+    Span<const bake_texture::BakeTexture* const> textures;
     // 인자 있는 마지막 Extern 호출의 인자 수와 첫 인자 칸 0의 첫 word다.
     uint32 lastArgumentCount = 0;
     uint32 lastArgumentWord = 0;
@@ -131,6 +133,10 @@ public:
 
     Span<const float> Constants() const noexcept override {
         return constants;
+    }
+
+    const bake_texture::BakeTexture* Texture(uint32 slot) const noexcept override {
+        return slot < textures.Size() ? textures[slot] : nullptr;
     }
 
     Result<void> Collection(const material::IrValue& value,

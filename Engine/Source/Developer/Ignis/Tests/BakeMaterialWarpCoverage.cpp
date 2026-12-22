@@ -106,6 +106,9 @@ constexpr WarpCoverage RequiredCoverage[] = {
     {IrOp::Parameter, IrScalar::Float},
     {IrOp::CollectionValue, IrScalar::Float},
     {IrOp::SubsurfaceProfile, IrScalar::Float},
+    {IrOp::Texture, IrScalar::Float},
+    {IrOp::TextureSample, IrScalar::Float},
+    {IrOp::TextureSize, IrScalar::Float},
     // Int·UInt다.
     IGNIS_WARP_INTEGER_PAIRS(IrScalar::Int),
     {IrOp::Negate, IrScalar::Int},

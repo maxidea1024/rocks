@@ -14,6 +14,7 @@
 //   (k, k), 정점 색 = (u, v, 1 − u, 1), world 위치 0, 행렬은 cbuffer 값이다.
 // - 상수 블록은 하네스가 계산한 float이고(GPU의 materialFloats와 같은 배열), 컬렉션 벡터는
 //   WarpCollectionValue다(GPU의 MaterialCollection<k> 칸도 같은 함수로 채운다).
+// - 텍스처는 경우의 자료 하나다(SetTexture — GPU 텍스처와 같은 texel).
 // 그 밖의 문맥 값은 Unsupported다(경우가 쓰지 않는다).
 //
 // 사용 예:
@@ -43,6 +44,16 @@ public:
         triangle_ = triangle;
     }
 
+    // 모든 텍스처 slot이 읽는 자료다(없으면 null).
+    void SetTexture(const bake_texture::BakeTexture* texture) noexcept {
+        texture_ = texture;
+    }
+
+    const bake_texture::BakeTexture* Texture(uint32 slot) const noexcept override {
+        (void)slot;
+        return texture_;
+    }
+
     Result<void> Extern(const material::IrValue& value,
                         Span<const bake_material::BakeMaterialSlot> arguments,
                         const bake_material::BakeMaterialBatch& batch,
@@ -61,6 +72,7 @@ private:
 
     const WarpInputs& inputs_;
     Span<const float> constants_;
+    const bake_texture::BakeTexture* texture_ = nullptr;
     uint32 texCoord_ = 0;
     uint32 vertexColor_ = 0;
     uint32 worldPosition_ = 0;

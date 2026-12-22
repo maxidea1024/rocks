@@ -3,11 +3,13 @@
 #include "BakeMaterialWarpClassDifference.h"
 #include "BakeMaterialWarpCoverage.h"
 #include "BakeMaterialWarpInputs.h"
+#include "BakeMaterialWarpTexture.h"
 #include "BakeMaterialWarpTolerance.h"
 
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <MaterialCompiler/MaterialIrTextureSample.h>
 #include <MaterialCompiler/MaterialIrValue.h>
 
 // WARP 대조 경우 서술이다(Docs/Design/Ignis 14.9.2절 IG4a2c "파일"·"시험 목록"). 경우 하나가
@@ -73,6 +75,9 @@ struct WarpCase {
     uint64 parameter2 = 0;
     // 상수 프로그램의 subsurface profile 행이다(CPU·GPU가 같은 상수 블록을 읽는다).
     uint32 profileRow = 0;
+    // 텍스처 경우의 텍스처와 표본 방식이다. 모듈의 모든 텍스처 slot이 이 텍스처를 읽는다.
+    const WarpTexture* texture = nullptr;
+    material::IrTextureSampleDesc sample;
 };
 
 // 묶음마다의 경우 표다(BakeMaterialWarp<묶음>Cases.cpp).
@@ -84,6 +89,7 @@ Span<const WarpCase> WarpMatrixCases() noexcept;
 Span<const WarpCase> WarpDoubleCases() noexcept;
 Span<const WarpCase> WarpLibraryCases() noexcept;
 Span<const WarpCase> WarpConstantCases() noexcept;
+Span<const WarpCase> WarpTextureCases() noexcept;
 
 // 덮어야 할 (연산, 스칼라 종류) 쌍 표다(BakeMaterialWarpCoverage.cpp — 14.9.2절 IG4a2c "덮기").
 Span<const WarpCoverage> WarpRequiredCoverage() noexcept;

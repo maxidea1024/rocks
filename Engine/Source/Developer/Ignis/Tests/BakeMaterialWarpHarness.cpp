@@ -6,6 +6,7 @@
 #include "BakeMaterialTestInputs.h"
 #include "BakeMaterialWarpCaseBuilder.h"
 #include "BakeMaterialWarpSupply.h"
+#include "BakeMaterialWarpTexture.h"
 
 #include <Core/Move.h>
 #include <D3D12Graphics/D3D12Device.h>
@@ -81,6 +82,15 @@ constexpr float RoundingHalf = 0.5f;
 constexpr usize MaterialBlockNameBytes = 48;
 // 그리는 셰이더 단계 수(정점·픽셀)다.
 constexpr uint32 StageCount = 2;
+// 머티리얼 텍스처 샘플러 slot의 공유 이름과 주소 방식이다.
+struct SharedSamplerName {
+    StringView name;
+    graphics::AddressMode address = graphics::AddressMode::Wrap;
+};
+
+constexpr SharedSamplerName SharedSamplers[] = {
+    {material::SharedWrapSamplerName, graphics::AddressMode::Wrap},
+    {material::SharedClampSamplerName, graphics::AddressMode::Clamp}};
 // 의사 난수 섞기 상수다(32 bit 정수 hash — splitmix 계열).
 constexpr uint32 HashPixelPrime = 0x9E3779B1u;
 constexpr uint32 HashSlotPrime = 0x85EBCA77u;
@@ -351,7 +361,7 @@ bool MakeMaterialBlocks(Allocator& allocator, graphics::Device& device,
 
 struct BakeMaterialWarpHarness::Entry {
     explicit Entry(Allocator& allocator) noexcept
-        : module(allocator), constants(allocator), source(allocator) {
+        : module(allocator), constants(allocator), texels(allocator), source(allocator) {
     }
 
     const WarpCase* item = nullptr;
@@ -360,6 +370,8 @@ struct BakeMaterialWarpHarness::Entry {
     WarpInputs inputs;
     // 상수 블록 float다(CPU 공급과 GPU cbuffer가 같은 배열을 읽는다).
     Array<float> constants;
+    // 경우의 텍스처 자료다(item->texture가 있을 때).
+    bake_texture::BakeTexture texels;
     // 공급 stub + 생성 원문이다(/Engine/Generated/Material.rsh).
     String source;
     // 모드마다의 CPU Preview 값이다([픽셀][성분]).
@@ -440,6 +452,7 @@ bool BakeMaterialWarpHarness::EvaluateCpu(Entry& entry, uint32 mode) noexcept {
     }
 
     BakeMaterialWarpSupply supply(entry.inputs, entry.constants.View());
+    supply.SetTexture(entry.item->texture != nullptr ? &entry.texels : nullptr);
     float barycentrics[bake_material::BakeMaterialLanes * 2] = {};
     for (uint32 triangle = 0; triangle < WarpTriangles; ++triangle) {
         uint64 owned = 0;
@@ -543,9 +556,35 @@ uint32 BakeMaterialWarpHarness::Prepare(Span<const WarpCase> cases) noexcept {
             }
         }
 
+        // 텍스처와 그 크기다(모든 slot이 같은 텍스처다).
+        Array<material::MaterialTextureExtent> extents(allocator_);
+        Array<uint32> sizedTextures(allocator_);
+        if (item.texture != nullptr) {
+            Result<void> prepared =
+                MakeWarpBakeTexture(*item.texture, NameSeed(item.name), entry.texels);
+            const bool array = item.texture->kind == material::IrTextureKind::Texture2DArray;
+            const material::MaterialTextureExtent extent{item.texture->sizeX, item.texture->sizeY,
+                                                         array ? item.texture->layers
+                                                               : item.texture->depth};
+            for (usize slot = 0; prepared && slot < entry.module.Textures().Size(); ++slot) {
+                prepared = extents.TryPushBack(extent);
+                if (prepared) {
+                    prepared = sizedTextures.TryPushBack(static_cast<uint32>(slot));
+                }
+            }
+
+            if (!prepared) {
+                report("texture preparation failed", prepared.Error());
+                ++failures;
+                continue;
+            }
+        }
+
         // 상수 블록이다(굽기와 같은 함수 — 파라미터는 모듈 기본값).
         bake_material_test::TestConstantOptions constantOptions;
         constantOptions.profileRow = item.profileRow;
+        constantOptions.textures = extents.View();
+        constantOptions.sizedTextures = sizedTextures.View();
         if (auto evaluated = bake_material_test::EvaluateTestConstants(
                 allocator_, entry.module, constantOptions, entry.constants);
             !evaluated) {
@@ -883,7 +922,22 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
         const bool blocksMade =
             MakeMaterialBlocks(allocator_, device, entry.module, entry.constants.View(), blocks);
 
+        // 경우의 텍스처다.
+        graphics::TextureHandle materialTexture;
+        bool textureMade = true;
+        if (item.texture != nullptr) {
+            auto created = CreateWarpTexture(allocator_, device, *item.texture, entry.texels);
+            textureMade = created.IsOk();
+            if (created) {
+                materialTexture = created.Value();
+            }
+        }
+
         const auto retire = [&]() noexcept {
+            if (item.texture != nullptr && textureMade) {
+                device.Retire(materialTexture);
+            }
+
             for (const graphics::ShaderHandle shader : shaders) {
                 device.Retire(shader);
             }
@@ -909,7 +963,7 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
             }
         };
 
-        if (!pipeline || !view || !constantBuffer || !blocksMade) {
+        if (!pipeline || !view || !constantBuffer || !blocksMade || !textureMade) {
             fail(!made ? "shader creation failed" : "pipeline or input creation failed");
             DumpFailure(name, entry.source.View());
             retire();
@@ -935,6 +989,7 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
         graphics::CommandContext& commands = *begun.Value();
         commands.SetPipeline(pipeline.Value());
         commands.SetBufferView(0, view.Value());
+        bool samplersSet = true;
         for (uint32 stage = 0; stage < StageCount; ++stage) {
             const shader::ShaderBindingLayout& layout = layouts[stage];
             if (auto slot = graphics::FindConstantBufferSlot(layout, ConstantsName)) {
@@ -945,6 +1000,23 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
             for (const MaterialBlock& block : blocks) {
                 if (auto slot = graphics::FindConstantBufferSlot(layout, StringView(block.name))) {
                     commands.SetConstantBuffer(deviceStages[stage], slot.Value(), block.buffer);
+                }
+            }
+
+            for (uint32 index = 0; index < entry.module.Textures().Size(); ++index) {
+                char textureName[material::MaterialTextureNameBytes];
+                if (auto slot = graphics::FindTextureSlot(
+                        layout, material::MaterialTextureName(index, textureName))) {
+                    commands.SetTexture(deviceStages[stage], slot.Value(), materialTexture);
+                }
+            }
+
+            for (const SharedSamplerName& shared : SharedSamplers) {
+                if (auto slot = graphics::FindSamplerSlot(layout, shared.name)) {
+                    const graphics::SamplerDesc sampler = WarpSharedSampler(shared.address);
+                    samplersSet =
+                        commands.SetSampler(deviceStages[stage], slot.Value(), &sampler).IsOk() &&
+                        samplersSet;
                 }
             }
 
@@ -959,7 +1031,7 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
 
         commands.Draw(CanvasVertices);
         const bool ended = device.EndFrame().IsOk();
-        const bool read = ended &&
+        const bool read = ended && samplersSet &&
                           device
                               .ReadTexture(targets[ResultTarget], 0, 0,
                                            Span<uint8>(resultBytes.Data(), resultBytes.Size()))
