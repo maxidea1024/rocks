@@ -145,6 +145,7 @@ Strata가 동의한 세 가지(10.4절 2, MXD14)의 구현 규칙이다. 화면�
 
 1. **단일 struct 안의 강한 참조 기록**(ObjectRuntime — RocksStrata 17.11절 ST4c3a의 넓히기).
    - `UndoReferenceShape::Struct`를 더한다. 최상위 필드가 강한 참조를 담은 struct 값 하나이고 멤버를 모두 복사할 수 있으면(`CanRecordStructElement`) 이 모양이다. weak 참조나 Registry 컨테이너를 담은 struct는 지금처럼 받지 않는다. 세부 규칙은 RocksStrata 17.11절 ST4c3a3이다.
+   - 그래서 `MaterialInstance`는 아직 기록하지 못한다(`layerStack`이 `StructRefArray`를 담은 struct다). `RecordObject`가 Unsupported로 거부하고 필드 이름을 로그에 남긴다. glTF·USD의 메시 임포트는 인스턴스를 만들지 않으므로 메시 재임포트는 막히지 않는다. 인스턴스를 만드는 것은 UnrealExchange의 머티리얼 인스턴스 임포터뿐이다. 레이어 스택 편집의 실행 취소를 넣을 때(머티리얼 에디터) 중첩 컨테이너까지 넓힌다.
    - 기록은 struct 사본 하나다. 만들기·복사·handle 방문은 원소 struct 배열(ST4c3a2)의 함수를 같이 쓴다.
    - 적용은 멤버마다 한다. 값 멤버는 `RuntimeValueOps::swap`으로, bit 멤버는 읽고 써서 맞바꾼다. 강한 참조 멤버는 같은 게시 묶음의 간선 교체로 바꾸고 옛 handle을 기록에 넣는다. 같은 자리에 그대로 남는 대상은 죽어 있어도 받고, 새로 들어오는 대상만 생존과 형을 본다.
    - 참조자 찾기(`CollectStrongReferrers`)와 참조 교체·끊기도 이 모양을 받는다. 그래서 지금은 "끊을 수 없다"로 거부되던 삭제와 교체가 된다.
@@ -156,10 +157,43 @@ Strata가 동의한 세 가지(10.4절 2, MXD14)의 구현 규칙이다. 화면�
    - 코어 편집 진입점을 거치지 않으므로 관찰자(Details·창)는 부르지 않는다. 다시 읽게 하는 통지는 세션이 끝에 한 번 낸다(10.4절 3).
    - 하위 객체는 따라가지 않는다. 임포터가 고치는 객체는 하위 객체를 만들지 않는다(10.7절 2).
 3. **`EditorPackageSet::CloseTemporary`**(AssetDatabase).
-   - 닫을 패키지 가운데 dirty인 것이 있으면 아무것도 닫지 않고 Busy를 돌려준다. 파일이 아직 없는 새 패키지는 늘 dirty이므로 이 검사에서 뺀다. 그런 패키지는 같은 호출이 방금 만든 것이다.
+   - 닫을 패키지 가운데 연 뒤에 바뀌어 dirty인 것이 있으면 아무것도 닫지 않고 Busy를 돌려준다. 여는 동안의 원본 재구성(AssetSystem 12.14절)만으로 dirty인 패키지는 다시 열면 같은 값이 되므로 닫는다(`EditorPackageInfo::openGeneration`이 가른다). 파일이 아직 없는 새 패키지는 늘 dirty이므로 이 검사에서 뺀다. 그런 패키지는 같은 호출이 방금 만든 것이다.
    - Ignis의 두 호출(굽기 장면 추출, 유효성 검사)은 읽기만 하므로 결과가 바뀌지 않는다.
 4. **시험.**
-   - 실제 에셋 형(정적·스킨 메시, Skeleton, 애니메이션, 머티리얼과 인스턴스, 2D 텍스처)은 EditorMesh의 `MeshRecordObjectTests.cpp`가 모든 필드의 기록을 확인한다. 기록할 수 없는 필드를 더하면 그 시험이 먼저 깨진다.
-   - ObjectRuntime: struct 모양의 왕복과 간선 장부, 죽은 대상(그대로 남는 것과 새로 들어오는 것), 형이 다른 대상, weak를 담은 struct의 거부, 참조자 찾기·교체·끊기, 형을 다시 등록한 뒤 다시 묶기.
-   - EditorBackend: 정적·스킨 메시·애니메이션·머티리얼·텍스처의 `RecordObject` 왕복, 받지 않는 필드가 있을 때 아무것도 바뀌지 않음, 앞선 기록이 있는 단계, Transaction 밖·편집 중 거부, Cancel 뒤 값과 dirty.
+   - 실제 에셋 형(정적·스킨 메시, Skeleton, 애니메이션, 머티리얼, 2D 텍스처)은 EditorMesh의 `MeshRecordObjectTests.cpp`가 모든 필드의 기록을 확인한다. 기록할 수 없는 필드를 더하면 그 시험이 먼저 깨진다.
+   - ObjectRuntime: struct 모양의 왕복과 간선 장부, 죽은 대상(그대로 남는 것과 새로 들어오는 것), 형이 다른 대상, weak를 담은 struct의 거부, 스키마에 없는 멤버와 ReadOnly 필드, 다른 Registry의 기록, 참조자 찾기·교체, 형을 다시 등록한 뒤 다시 묶기.
+   - EditorMesh: 정적 메시·애니메이션·머티리얼·텍스처의 `RecordObject` 왕복, 앞선 기록이 있는 단계.
+   - EditorBackend: struct 멤버의 참조 끊기, 받지 않는 필드가 있을 때와 할당 실패마다 아무것도 바뀌지 않음, Transaction 밖·편집 중 거부, Cancel 뒤 값과 dirty.
    - AssetDatabase: dirty 패키지 거부, 새 패키지는 닫힘.
+
+### 10.10 MX2d2c 세부
+
+서비스의 열린 채 재임포트와 저장 순서다. 화면은 바뀌지 않는다. 세션 진입점·실행 취소 단계·통지는 MX2d2d다.
+
+1. **`AssetService::ReimportOpen(lock, path, overrides, assignments, observer, diagnostics, result, warnings, failure, replaceSources)`.** `Reimport`와 본문(`RunImportGroup`)을 같이 쓴다. 구성원은 늘 하나다.
+   - `assignments`는 임포트 옵션만 받는다. 출력의 설정 이름이면 `UnknownProperty` / InvalidArgument다. 설정은 Details가 실행 취소되는 편집으로 고친다.
+   - 부르는 쪽은 `EditorPackageSet::CollectOpen(before)`로 지금 열린 id를 먼저 적는다. 서비스는 아무것도 닫지 않으므로, 실패하면 부르는 쪽이 값을 되돌린 뒤 `CloseTemporary(before)`를 부른다. 결과에 적지 않는 까닭은, 그 목록을 만들다 할당이 실패하면 빈 목록으로 모두 닫을 수 있기 때문이다.
+2. **판정.** 주 출력은 색인에서 경로로 찾아 연다. 그 뒤로는 연 패키지를 본다.
+   - 임포트 기록·임포터·기록 버전은 연 패키지의 기록에서 읽는다. 색인 요약과 견주지 않는다.
+   - 기록 출력은 열린 패키지 → 색인 차례로 찾는다. 저장하지 않은 새 출력도 여기서 나온다. 열린 비주 출력은 `ImportOwner`가 이 주 출력이어야 하고, 대표 에셋의 타입이 기록과 같아야 한다.
+   - 고아 입양은 색인의 후보에 더해, 저장하지 않은 열린 패키지 가운데 `ImportOwner`가 이 주 출력이고 경로가 `<주 경로>_<key>`인 것도 본다. 실행 취소로 기록에서 빠진 새 출력이 이 길로 다시 쓰인다.
+   - 쓸 수 있는지는 `CheckOpenWritable(id)`로 본다: 더 새 형식 `NewerVersion` / Unsupported, 쓰기 보호 PermissionDenied, 미해결 참조 `MissingDependency` / InvalidArgument, 파일이 밖에서 바뀜·사라짐 `ExternalModification` / StaleHandle, OS 읽기 전용 파일 PermissionDenied. 저장하지 않은 새 패키지는 파일을 보지 않는다. 사라졌다고 이미 표시한 패키지(`missing`)는 파일이 없는 것이 맞다.
+   - 기존 출력은 임포터를 부르기 전에 모두 본다. `EditAsset` 대상과 전파 대상은 처음 쓰기 직전에 본다.
+3. **쓰기 직전 알림.** `AssetReimportObserver::OnBeforeWrite(package, object)`는 객체마다 한 번이다.
+   - 기존 출력은 임포터가 `Output`으로 받을 때, 다른 에셋은 `EditAsset`이 처음 줄 때다. 이번에 만든 출력은 알리지 않는다(되돌릴 옛 값이 없다).
+   - 전파 대상은 hook이 실제로 다시 쓸 때만 알린다. 그래서 `AssetSourceRebuildSink::BeforeWrite()`를 두고, hook이 대상 객체를 처음 쓰기 직전에 부른다. 부르지 않고 `MarkRebuilt`만 하면 Error를 남기고 재임포트가 실패한다(기록하지 않은 쓰기를 막는다).
+   - `EditAsset`·`OpenAsset`도 열린 패키지를 색인보다 먼저 본다. 앞선 재임포트가 만든, 아직 저장하지 않은 스켈레톤 등을 쓰기 위해서다.
+   - 전파 대상 후보는 디스크 색인의 참조자와 열린 패키지의 참조자를 합친 것이다.
+4. **임포트 상태.** 기록 byte·`ImportOwner`·`saveFirst`(아래 5)를 묶어 `EditorImportState`라 한다. `EditorPackageSet`에 `CopyImportState`와 `SetImportState`를 둔다. `SetImportState`는 할당하지 않고 dirty도 바꾸지 않는다. 실행 취소 단계(MX2d2d)가 이것으로 되돌린다.
+   - 서비스는 새 상태와 옛 상태를 모두 만든 뒤 한꺼번에 넣고 `MarkDirty`한다. 이 뒤로는 실패하지 않는다. 결과의 `states`에 옛것과 새것을 담아 준다. 이번에 만든 출력의 상태는 담지 않는다(실행 취소해도 남는 패키지다).
+   - 두 상태를 모두 주는 까닭: 되돌리기와 다시 하기 사이에 저장하면 집합의 `saveFirst`가 비므로, 맞바꾸기만 하면 다시 한 뒤 저장 순서를 잃는다.
+5. **저장 순서(MXD20).** `saveFirst`는 이 패키지보다 먼저 저장해야 하는 패키지의 id 목록이다. 재임포트가 주 출력에 넣고, 주 출력의 저장이 성공하면 비운다.
+   - 순서는 새 비주 출력 → 고친 다른 에셋 → 기존 비주 출력 → 전파한 에셋이다. 전파한 에셋도 넣는다. 주 출력만 저장되면 묶음 텍스처가 낡은 채 다시 갱신될 계기가 없다.
+   - 앞선 재임포트의 목록이 아직 남아 있으면 그 뒤에 잇는다.
+   - `EditorPackageSet::PendingSaves(id, out)`가 지금 실제로 먼저 저장할 것을 순서대로 준다. 열려 있고 dirty인 것만이며, 목록의 패키지가 또 자기 목록을 가지면 그것이 앞선다. 서로 가리키면 한 번씩만 넣는다.
+   - `EditorPackageSet::Save`는 `PendingSaves`가 비지 않으면 Busy로 거부한다(`related` = 첫 패키지). 어느 저장 경로든 주 출력만 먼저 저장하지 못한다.
+   - `AssetEditing::Save`가 그 순서로 저장한다. 앞검사(열린 Transaction, 문서의 끌기)는 모든 대상에 먼저 하고, 하나라도 실패하면 거기서 멈춘다. 이미 저장한 것은 저장된 채다. 함께 저장한 id는 `alsoSaved`로 준다(알림은 MX2d2d).
+   - 자동 저장은 `WriteCopy`라 이 규칙과 관계없다.
+   - 한계: 목록의 패키지를 편집을 버리고 닫으면 순서에서 빠진다. 그 뒤 주 출력을 저장하면 버린 출력은 옛 내용인 채 최신으로 보인다. 다시 재임포트하면 맞는다.
+6. **실패.** 이번 호출이 만들거나 연 패키지, 이미 쓴 객체는 그대로 두고 돌아온다. 임포트 상태는 끝에 한꺼번에 넣으므로 실패했을 때는 바뀐 것이 없다. 기존 출력에 더한 bulk는 값을 되돌리면 참조가 없어져 다음 저장이 버린다.
+7. **시험.** 10.8절 "서비스" 줄에 더해: 색인에 없는 새 출력의 재사용(기록에 있을 때와 입양), `EditAsset` 대상이 저장하지 않은 패키지, 알림 순서와 횟수, 알림이 거부하면 그 객체가 그대로임, 상태를 되돌렸다가 다시 넣은 뒤의 저장 순서, 서로 가리키는 `saveFirst`, 할당 실패마다 임포트 상태가 그대로.
