@@ -38,6 +38,10 @@ render::SceneFrameSettings EditorSceneFrameSettings() noexcept {
     render::SceneFrameSettings settings;
     settings.subsurfaceSamplingChannel = render::SubsurfaceSamplingChannelSetting();
     settings.maxAnisotropy = render::MaxAnisotropySetting();
+    settings.sparseVolumeTextures = render::SparseVolumeTextureSetting();
+    settings.sparseVolumeTextureStreaming = render::SparseVolumeTextureStreamingSetting();
+    settings.terrain = render::TerrainRenderSettingsFromCVars();
+    settings.postChain = render::PostChainSettingsFromCVars();
     return settings;
 }
 

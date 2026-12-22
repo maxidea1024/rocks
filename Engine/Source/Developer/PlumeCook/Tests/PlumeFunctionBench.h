@@ -3,6 +3,7 @@
 #include "PlumeModuleBench.h"
 
 #include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Hash/Fnv1a.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
@@ -50,8 +51,8 @@ inline constexpr float VmTwoPi = VmPi * 2.0f;
 inline constexpr usize VmVector2 = 2;
 inline constexpr usize VmVector3 = 3;
 inline constexpr usize VmVector4 = 4;
-// bool 참의 int 값이다.
-inline constexpr int32 VmTrue = -1;
+// VM f2i 범위 끝(2³¹)이다: |x| < 이 값이면 0 쪽 자름, 넘으면 포화.
+inline constexpr float VmF2iLimit = 2147483648.0f;
 
 struct VmVec3 {
     float v[VmVector3] = {};
@@ -85,6 +86,20 @@ inline float VmFloor(float value) noexcept {
 inline float VmCeil(float value) noexcept {
     const float truncated = static_cast<float>(static_cast<int64>(value));
     return truncated < value ? truncated + 1.0f : truncated;
+}
+
+// VM `f2i`다(PlumeVmKernelBody FloatToInt — 0 쪽 자름, NaN → 0, 범위 밖은 int32 끝으로 포화).
+inline int32 VmF2i(float value) noexcept {
+    if (VmF2iLimit <= value) {
+        return NumericLimits<int32>::Max();
+    }
+
+    if (value <= -VmF2iLimit) {
+        return NumericLimits<int32>::Min();
+    }
+
+    const float magnitude = value < 0.0f ? -value : value;
+    return magnitude < VmF2iLimit ? static_cast<int32>(value) : 0;
 }
 
 // GuardedDiv: |b| > ε이면 a ÷ b, 아니면 0.

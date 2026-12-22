@@ -32,14 +32,10 @@ namespace rocks::editor {
 
 namespace {
 
-// 알림 글이다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.128절 b-D7·S1).
+// 알림 글이다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.128절 b-D7).
 constexpr TextLiteral SparksEditLoadFailedText =
     Loc("Shell.Sparks.EditLoadFailed",
         "Sparks scripts failed to load in the level editor — fix the errors and reopen the level");
-constexpr TextLiteral SparksEditAssetsUnavailableText =
-    Loc("Shell.Sparks.EditAssetsUnavailable",
-        "Sparks scripts that use assets cannot load in the level editor yet — the level opens "
-        "read-only");
 constexpr TextLiteral SparksEditReopenText =
     Loc("Shell.Sparks.EditReopen", "Reopen the level to apply the Sparks changes");
 constexpr TextLiteral SparksEditReloadFailedText =
@@ -108,7 +104,7 @@ EditorWorldEndHook ShellSparksEditScripts::WorldEndHook() noexcept {
 }
 
 void ShellSparksEditScripts::Start(const ShellTryoutScripts& scripts, const ProjectLayout& layout,
-                                   AssetManager* assets,
+                                   const ShellSparksEditAssets& assets,
                                    const ShellSparksLevelContext& level) noexcept {
     if (started_) {
         Log::Warning(LogSparksEdit,
@@ -144,7 +140,7 @@ void ShellSparksEditScripts::Start(const ShellTryoutScripts& scripts, const Proj
 }
 
 void ShellSparksEditScripts::StartProgram(StringView programFile, const ProjectLayout& layout,
-                                          AssetManager* assets,
+                                          const ShellSparksEditAssets& assets,
                                           const ShellSparksLevelContext& level) noexcept {
     if (started_) {
         Log::Warning(LogSparksEdit,
@@ -235,12 +231,6 @@ void ShellSparksEditScripts::OnCompileFinished(ProjectRebuildState result,
 
     // 끝낼 레벨 World가 없으면 표지의 다시 세우기를 hook까지 미루지 않는다(32.128절 S2).
     const bool levelOpen = level != nullptr && level->GetWorld() != nullptr;
-    // 에셋 리터럴 거부는 묶기 실패 때 표지를 세우지 않는다(고칠 수 없는 원인 — ST9b4 전).
-    // 프로그램이 바뀌었으니 이제 다시 세워 본다(그 리터럴을 뺐을 수 있다 — 32.128절 리뷰 N1).
-    if (host_ && host_->RefusedAssetsWithoutManager()) {
-        rebuild_ = true;
-    }
-
     if (rebuild_ && !levelOpen && !closing_) {
         Rebuild();
         return;
@@ -334,8 +324,10 @@ bool ShellSparksEditScripts::OpenHost() noexcept {
         actions.Value() = Move(empty.Value());
     }
 
-    const ScriptProgramBridges bridges{
-        .assets = assets_, .actions = actions.Value().Get(), .windowActions = false};
+    const ScriptProgramBridges bridges{.assets = assets_.manager,
+                                       .editAssets = assets_.lookup,
+                                       .actions = actions.Value().Get(),
+                                       .windowActions = false};
     if (auto opened = host.Value()->Open(programFile_.View(), bridges, ScriptProgramMissing::Empty);
         !opened) {
         // 깨진 목록을 빈 프로그램으로 바꾸지 않는다 — 그 Actor가 조용히 모르는 형이 된다(b-D3).
@@ -587,12 +579,7 @@ void ShellSparksEditScripts::CheckBinding(EditorLevelSession* level) noexcept {
     }
 
     reportedWorld_ = world;
-    // 에셋 리터럴 거부는 셸 AssetManager가 생기기 전에는 다시 세워도 같다 — 다음 저장 compile이
-    // 표지를 세운다(OnCompileFinished — 32.128절 리뷰 N1).
-    if (!host_->RefusedAssetsWithoutManager()) {
-        rebuild_ = true;
-    }
-
+    rebuild_ = true;
     ReportLoadFailure();
 }
 
@@ -602,15 +589,8 @@ void ShellSparksEditScripts::ReportLoadFailure() noexcept {
         return;
     }
 
-    const bool assets = host_ && host_->RefusedAssetsWithoutManager();
-    if (assets) {
-        Log::Info(LogSparksEdit,
-                  "Sparks scripts that use assets need the level editor asset manager, which is "
-                  "not available yet; levels with Sparks actors open read-only");
-    }
-
     ui::NotificationInfo info(allocator_);
-    info.text = Text(assets ? SparksEditAssetsUnavailableText : SparksEditLoadFailedText);
+    info.text = Text(SparksEditLoadFailedText);
     info.defaultState = ui::NotificationCompletionState::Fail;
     info.expireDuration = SparksEditNoticeExpire;
     (void)notifications_.AddShowLogLink(info);
