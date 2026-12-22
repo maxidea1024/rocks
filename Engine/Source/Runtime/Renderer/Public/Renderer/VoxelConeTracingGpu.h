@@ -19,6 +19,7 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/TerrainVoxelTracker.h>
 #include <Renderer/VoxelConeTracing.h>
 #include <Renderer/VoxelRelightQueue.h>
 
@@ -101,7 +102,8 @@ struct VoxelConeTracingViewState {
     explicit VoxelConeTracingViewState(Allocator& allocator) noexcept
         : clipmap(allocator), moving(allocator), rows(allocator), updates(allocator),
           movingUpdates(allocator), occupied(allocator), movingOccupied(allocator),
-          sections(allocator), origins(allocator), injectedLights(allocator), relight(allocator) {
+          sections(allocator), origins(allocator), injectedLights(allocator), relight(allocator),
+          terrain(allocator), terrainReady(allocator) {
     }
 
     ViewId view;
@@ -174,6 +176,10 @@ struct VoxelConeTracingViewState {
     bool sunActive = false;
     uint64 sunInvalidation = 0;
     VoxelSunLevel sunWorld[VoxelMaxLevels];
+    // 지형의 점유·바뀜(45.2.12절 TNR1d3b)과 행마다 그릴 자료가 준비됐는가(레코드가 있고 heightmap이
+    // Ready)다.
+    TerrainVoxelTracker terrain;
+    Array<uint8> terrainReady;
 };
 
 // 열린 재질 모으기 CS다(36.4b절 VC4a).

@@ -14,6 +14,9 @@
 #include <Renderer/RenderScene.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/RenderTerrainTable.h>
+#include <Renderer/TerrainFrame.h>
+#include <Renderer/TerrainVoxelTracker.h>
 #include <Renderer/VoxelConeTracingGpu.h>
 
 // VoxelConeTracing voxel 자원의 렌더러 쪽이다(Docs/Design/Renderer 36.5절 VC2b): view마다 clipmap
@@ -328,6 +331,7 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
     state.settings = settings;
     if (rebuild) {
         state.rows.Clear();
+        state.terrain.Clear();
     }
 
     // 행 경계를 모아 점유를 정한다.
@@ -349,7 +353,33 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         }
     }
 
-    state.clipmap.Update(camera, state.occupied.View());
+    // 지형은 표면이 지나는 페이지만 점유한다(45.2.12절 TNR1d3b — 늘 정적 층). 레코드가 없거나
+    // heightmap이 준비되지 않은 행은 뺀다. 준비되면 새로 들어온 행과 같이 dirty가 된다.
+    const RenderTerrainTable& terrains = scene.Terrains();
+    const TerrainFrame& terrainFrame = renderer_->Terrain();
+    if (auto sized = state.terrainReady.TryResize(terrainFrame.recordOfRow.Size()); !sized) {
+        return sized;
+    }
+
+    for (usize row = 0; row < state.terrainReady.Size(); ++row) {
+        bool ready = terrainFrame.recordOfRow[row] != NoTerrainRecord;
+        if (ready) {
+            const auto status =
+                handles.State(RenderHandle{terrains.Desc(static_cast<uint32>(row)).heightmap.slot});
+            ready = status && status.Value() == RenderResourceState::Ready;
+        }
+
+        state.terrainReady[row] = ready ? 1 : 0;
+    }
+
+    if (auto updated =
+            state.terrain.Update(terrains, renderer_->Materials(), settings,
+                                 renderer_->TerrainVoxelLods(), state.terrainReady.View(), camera);
+        !updated) {
+        return updated;
+    }
+
+    state.clipmap.Update(camera, state.occupied.View(), state.terrain.Pages());
     state.moving.Update(camera, state.movingOccupied.View());
     // 바뀐 행(추가·이동·삭제·재질로 voxel화 section이 바뀜)의 옛·새 상자를 dirty로 둔다. 다시 만든
     // clipmap은 점유 페이지가 이미 모두 dirty다.
@@ -386,6 +416,11 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         }
 
         remembered = current;
+    }
+
+    for (const TerrainVoxelChange& change : state.terrain.Changes()) {
+        state.clipmap.MarkDirty(change.dirtyLevels, change.bounds.min, change.bounds.max);
+        state.clipmap.MarkStale(change.staleLevels, change.bounds.min, change.bounds.max);
     }
 
     state.seenSceneFrame = scene.LastFrame();

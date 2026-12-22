@@ -242,12 +242,12 @@ struct ShadowViewBatches {
     // 이 view의 정적 시전 서명(ShadowFrame::staticCasters 안의 범위)이다.
     uint32 staticCasterOffset = 0;
     uint32 staticCasterCount = 0;
-    // 지형 caster(ShadowFrame::terrainDraws 안의 범위 — 45.2.9절 TNR1b3)와 그 LOD 블록의 view
-    // 번호(cascade는 그 view, local은 view 0)다. 지형은 정적 caster다: 나누는 view는 캐시
+    // 지형 caster(ShadowFrame::terrainDraws 안의 범위 — 45.2.9절 TNR1b3)와 그 LOD 블록
+    // 번호(cascade는 그 view, local은 view 0의 블록)다. 지형은 정적 caster다: 나누는 view는 캐시
     // Refresh에만, 나누지 않는 view는 매 프레임 그린다.
     uint32 terrainOffset = 0;
     uint32 terrainCount = 0;
-    uint32 terrainLodView = 0;
+    uint32 terrainLodBlock = 0;
 };
 
 // 그림자 캐시에서 자주 움직이는 물체인가다(43.5c절 BW3a — UE often moving: Mobility Movable ∨ 캐시
@@ -702,6 +702,20 @@ public:
         return terrain_;
     }
 
+    // 마지막 ApplyFrame의 voxel 단계 LOD 블록이다(45.2.12절 TNR1d3b — 단계 순으로 이은
+    // LodCellCount 칸씩). VoxelConeTracing을 요청한 view가 없거나, 지형이 없거나, 설정이
+    // 잘못됐거나, 블록까지 넣으면 자료 상한을 넘으면 비었다(그 프레임은 지형을 voxel에 넣지
+    // 않는다).
+    Span<const float> TerrainVoxelLods() const noexcept {
+        return terrainVoxelLods_.View();
+    }
+
+    // voxel 단계의 LOD 블록 번호다(view 블록 뒤 — TerrainFrame LOD 영역). TerrainVoxelLods가 비지
+    // 않았을 때만 뜻이 있다.
+    uint32 TerrainVoxelLodBlock(uint32 level) const noexcept {
+        return static_cast<uint32>(viewCount_) + level;
+    }
+
     // 마지막 ApplyFrame 장면의 sky light 값이다(30.2절 RS7a2 — 다음 ApplyFrame 전까지 유효).
     const SkyLightFrame& SkyLight() const noexcept {
         return skyLight_;
@@ -885,6 +899,8 @@ private:
     Result<void> BuildHeterogeneousVolumeShadows(const RenderScene& scene) noexcept;
     // view 하나의 지형 가시성·LOD 블록·그리기 항목을 만든다(45.2.9절 TNR1b3 — RendererTerrain.cpp).
     Result<void> AddViewTerrain(const RenderScene& scene, RenderViewResult& result) noexcept;
+    // voxel 단계마다 지형 LOD 블록을 만든다(45.2.12절 TNR1d3b — BuildViews 뒤, BuildShadows 앞).
+    Result<void> BuildTerrainVoxelLods(const RenderScene& scene) noexcept;
     // 그림자 view 하나의 지형 caster를 붙인다(45.2.9절 — BuildShadows가 정적 서명 끝에서 부른다).
     Result<void> AddShadowTerrain(const RenderScene& scene, const ShadowViewSetup& setup,
                                   bool split, ShadowViewBatches& range) noexcept;
@@ -1025,6 +1041,10 @@ private:
     TerrainFrame terrain_;
     // 지형 자료가 typed buffer 상한을 넘은 Error를 냈다(넘는 동안 한 번).
     bool terrainOverLimitLogged_ = false;
+    // voxel 단계 LOD 블록이다(TerrainVoxelLods).
+    Array<float> terrainVoxelLods_;
+    // voxel 블록만 상한에 걸린 Error를 냈다(걸리는 동안 한 번).
+    bool terrainVoxelOverLimitLogged_ = false;
     SkyLightFrame skyLight_;
     ReflectionCapturePlan capturePlan_;
     ReflectionCaptureFrame reflectionCaptures_;

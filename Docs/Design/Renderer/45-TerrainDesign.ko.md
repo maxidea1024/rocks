@@ -192,7 +192,7 @@
 - **그림자.** caster는 `castShadow` ∧ `terrain.allow_shadows` ∧ `ShadowCasterOverlaps(setup, bounds.origin, bounds.sphereRadius)`다(숨은 caster도 — 메시처럼 Visible은 보지 않는다). 목록은 `ShadowFrame::terrainDraws`, 범위는 `ShadowViewBatches::terrainOffset`·`terrainCount`다.
   - LOD 블록은 그 그림자 view의 주 view 것이다: cascade는 `setup.viewIndex`, local 광원(spot·point 면)은 view 0(UE `FindViewForShadow`가 처음 관련 view를 고른다 — `ShadowDepthRendering.cpp:1361–1398`). caster의 그리는 LOD와 서명도 같은 블록에서 구한다. VoxelSun 그림자는 지형을 넣지 않는다(TNR1d — VoxelConeTracing 몫).
   - 지형은 정적 caster다. 나누는 view(local, 캐시 켠 CSM — `RendererShadows.cpp` split)에서는 정적 몫이라 캐시 Refresh pass에만 그리고 Reuse면 그리지 않는다. 나누지 않는 view(캐시 끈 CSM)에서는 매 프레임 그린다.
-  - 구현: `ShadowViewBatches::terrainLodView`가 그 caster의 LOD 블록 view 번호다(GPU 기록이 블록 시작 = view × `LodCellCount`로 쓴다). 머티리얼 Wait로 뺀 caster는 서명에 넣지 않는다(준비되면 서명이 바뀌어 다시 그린다).
+  - 구현: `ShadowViewBatches::terrainLodBlock`이 그 caster의 LOD 블록 번호다(개정 646 전 이름은 `terrainLodView`)(GPU 기록이 블록 시작 = view × `LodCellCount`로 쓴다). 머티리얼 Wait로 뺀 caster는 서명에 넣지 않는다(준비되면 서명이 바뀌어 다시 그린다).
   - 그림자 캐시 서명: 나누는 view마다 지형 caster를 `ShadowStaticCaster{TerrainShadowCasterRowBit | 행, shapeFrame}`으로 그 view 정적 서명 끝에 붙인다(`TerrainShadowCasterRowBit = 0x8000'0000` — 캐시는 서명을 같음으로만 비교하고 행 번호로 장면을 색인하지 않는다, `RendererShadowCache.cpp`). shapeFrame = (행 값 revision << 40) | (heightmap 내용 revision << 8) | 그리는 LOD다. 행 값 revision은 테이블이 추가·갱신마다 올린다(제거·재추가에도 0으로 돌아가지 않는다 — 테이블 전체 counter).
   - 이 서명은 Rocks 결정이다. UE `LandscapeRender.cpp:1078–1091`·`ShouldInvalidateShadows`(`:4566–4610`)는 VSM 전용이고 `MipToMipMaxDeltas` 높이 오차가 문턱을 넘을 때 무효화한다. Rocks에는 VSM이 없고 캐시 그림자(43.5c절)는 UE 일반 캐시 그림자 맵처럼 같은 서명이면 재사용한다. 그리는 LOD(floor)가 바뀌면 다시 그리고 같은 LOD 안의 morph 변화는 다시 그리지 않는다(UE 일반 캐시 그림자는 지형 LOD로 무효화하지 않는다).
   - heightmap이 Ready가 아닌 채(fallback)로 정적 몫을 그린 캐시는 TNR1b3b가 다음 프레임에 다시 그리게 표시한다(fallback 높이가 굳지 않게).
@@ -324,20 +324,26 @@
 **d3 — VoxelConeTracing.** UE에는 대응이 없다(UE는 Lumen heightfield). CRYENGINE SVOTI는 지형을 voxel화한다. 36장의 메시 voxel화와 같은 결과를 heightmap에서 만든다. 세 조각으로 나눈다: d3a(높이 묶음 자료와 component별 내용 번호), d3b(voxel LOD·LOD 블록·점유·바뀜 추적), d3c(불투명도 compute·재질 묶음·VoxelSun).
 
 - **voxel LOD.** clipmap 단계와 LOD 그룹마다 지형 LOD를 하나로 정한다: `clamp(floor(log2(voxel 한 변 / 지형 칸 한 변)), 0, 마지막 LOD)`. 칸 한 변은 그룹 첫 행 변환의 x·y scale 가운데 작은 값이고, 마지막 LOD는 그룹 안 최솟값이다. component 강제 LOD는 보지 않는다. 카메라에 따라 바뀌지 않으므로 brick을 다시 만들 이유가 생기지 않는다.
-- **LOD 블록.** voxel 단계마다 LOD 블록 하나를 둔다(VoxelConeTracing을 요청한 view가 있을 때만). 그림자가 블록을 읽으므로 `Renderer`가 `BuildViews` 뒤, `BuildShadows` 앞에서 계산해 갖는다. 블록 번호는 view 수 + 단계이고, `ShadowViewBatches::terrainLodView`는 블록 번호로 바꾼다. 한 그룹의 값이 모두 같은 정수라 morph도 이웃 사이 어긋남도 없다. 그룹이 다른 지형 사이는 화면에서도 이어 주지 않는다.
-- **블록 상한.** 레코드와 view 블록만으로는 들어가는데 voxel 블록 때문에 버퍼 상한을 넘으면 voxel 블록만 뺀다. 그 프레임은 지형 voxel화와 VoxelSun 지형을 건너뛰고(페이지는 dirty로 남는다) Error를 한 번 남긴다. 화면 지형은 그대로 그린다.
+- **LOD 블록.** voxel 단계마다 LOD 블록 하나를 둔다(VoxelConeTracing을 요청한 view가 있을 때만). 그림자가 블록을 읽으므로 `Renderer::BuildTerrainVoxelLods`가 `BuildViews` 뒤, `BuildShadows` 앞에서 계산해 갖는다. 블록 번호는 view 수 + 단계이고, `ShadowViewBatches::terrainLodView`는 블록 번호(`terrainLodBlock`)로 바꾼다. 한 그룹의 값이 모두 같은 정수라 morph도 이웃 사이 어긋남도 없다. 그룹이 다른 지형 사이는 화면에서도 이어 주지 않는다.
+- **블록 상한.** voxel 블록까지 넣으면 버퍼 상한을 넘고 빼면 들어가는 프레임은 처음부터 voxel 블록을 만들지 않는다. 그 프레임의 지형은 voxel에서 빠지고 VoxelSun에도 그리지 않으며, 넘는 동안 Error를 한 번 남긴다. 화면 지형은 그대로 그린다. 상한 안으로 돌아오면 새로 들어온 행과 같이 dirty가 된다.
 - **점유.** 지형은 component 상자가 아니라 표면이 지나는 페이지만 점유한다. 상자로 점유하면 가파른 component 하나가 단계 0의 512페이지를 거의 다 차지해 정적 brick 384개를 쓰고, 거친 단계와 메시가 brick을 받지 못한다.
   - `TerrainRenderDesc::heightBlocks`를 더한다. component를 한 변 8칸 묶음으로 나누고 묶음마다 local 최소·최대 높이를 둔다(가장자리 정점 포함, 배치는 `RenderData/TerrainHeightBlocks.h`). `TerrainRenderData::ComputeHeightBlocks`가 `localBox`·`mipToMipMaxDeltas`와 같은 자리에서 mip 사슬로 계산해 `TerrainHeightmapSlot::heightBlocks`에 두고, Tryout 복제에도 싣는다. 편집하면 바뀐 component의 묶음을 모두 다시 계산한다(그 component의 mip 사슬과 LOD 오차를 이미 통째로 다시 만든다). component는 묶음 수가 맞지 않는 자리를 거부한다. `TerrainRenderDesc`에서 비어 있으면 component 상자 전체를 표면으로 본다. 이것이 d3의 선행이다(d3a).
-  - 묶음마다 world 상자를 `occupied`에 넣는다. 그 단계 LOD가 묶음보다 거칠면(LOD ≥ 4) 상위 묶음으로 합친 상자를 쓴다. 거친 LOD의 표면은 묶음 최소·최대 안에 있지 않을 수 있으므로 `mipToMipMaxDeltas`의 그 LOD까지 합만큼 위아래로 넓힌다.
+  - 묶음마다 world 상자를 만들고 그 상자가 지나는 페이지를 단계마다 점유로 표시한다(`AppendTerrainVoxelBounds`·`MarkTerrainVoxelPages`). 단계마다 LOD와 넣는 행이 다르므로 clipmap은 메시 상자와 따로 단계별 페이지 표시를 받는다. 창이나 지형 행이 바뀐 단계만 다시 만든다.
+  - 거친 LOD의 표면은 자기 묶음의 최소·최대 안에 있지 않다. LOD L의 정점 높이는 LOD 0 texel 2^L개 구간의 평균이고, 정점 자리는 subsection에 맞춰 늘어나 그 구간과 최대 2^L − 1칸 어긋난다. 그래서 한 점의 높이는 그 점에서 2^(L+1) − 1칸 안의 texel만으로 정해진다. 상자의 높이 범위는 그 거리까지의 이웃 묶음을 합친 것이다(LOD 0은 자기 묶음만). 평균과 정수 반올림은 범위를 넘지 않으므로 여유 값이 필요 없고 `mipToMipMaxDeltas`도 쓰지 않는다. LOD ≥ 4는 묶음 2^L ÷ 8개를 한 상자로 합친다.
 - **불투명도.** 새 엔진 compute `VoxelizeTerrainOpacityCompute`(`VoxelConeTracing/VoxelizeTerrain.rsf`)가 heightmap을 읽어 칸마다 삼각형 둘을 voxel화한다. 삼각형과 상자의 겹침 판정은 `Voxelize.rsf`의 함수를 공용 파일로 꺼내 같이 쓴다. 칸의 대각선과 정점 texel은 공유 기하·`ComputeTerrainVertex`와 같다. 셰이더는 heightmap mip 하나를 정수 좌표 `Load`로 읽는다. 정점 단계의 `lodValue − mipBias` point 읽기와 같은 texel이어야 하고, GL ES의 BGRA 채널 순서도 정점 경로와 같은 함수로 푼다. CPU가 페이지 상자를 component local로 되돌려 겹치는 칸 범위만 보낸다(subsection마다 dispatch 하나). 칸 범위가 비면 dispatch가 없다.
 - **구멍·마스크.** 불투명도 compute는 머티리얼을 평가하지 않는다. 마스크 메시와 같이 뚫린 자리도 막힌 voxel이 된다. 동굴 입구 같은 큰 구멍은 간접광이 막히는 제한이 있다.
 - **재질.** 겹친 지형 행을 `BuildVoxelMaterialBatches`가 지형 묶음으로 붙이고 `MeshPass::VoxelMaterial`(이미 `Terrain`으로 컴파일된다)이 그린다. LOD 블록은 그 갱신의 단계 것이다. 지금 코드는 메시 번호가 하나도 없으면 재질 pass를 통째로 건너뛰므로(`voxelIndices` 검사), 조건을 "묶음이 있으면"으로 바꾸고 번호가 없으면 한 칸짜리 버퍼를 묶는다.
-- **바뀜 추적.** `VoxelConeTracingViewState`에 지형 행 상태를 둔다. voxel 결과를 바꾸는 값만 비교한다: 변환, 배치, heightmap 참조와 내용 번호, 단계마다 고른 머티리얼과 그 구조·값 번호, 넣는 행인지. 행 revision은 그림자 설정처럼 voxel과 무관한 값에도 오르므로 쓰지 않는다. 달라지면 옛 상자와 새 상자를 dirty로 둔다. 지형은 늘 정적 층이다.
+- **바뀜 추적.** `VoxelConeTracingViewState`에 지형 행 상태(`TerrainVoxelRow`)를 둔다. voxel 결과를 바꾸는 값만 비교한다: 변환, 배치, heightmap 참조와 내용 번호, 단계마다 고른 LOD·머티리얼과 그 구조·값 번호, 넣는 단계인지. 행 revision은 그림자 설정처럼 voxel과 무관한 값에도 오르므로 쓰지 않는다. 달라지면 바뀐 단계에서만 옛 상자와 새 상자를 dirty로 둔다(머티리얼만 바뀌면 그 머티리얼을 쓰는 단계뿐이다). 지형은 늘 정적 층이다.
+  - **값만 바뀐 머티리얼.** 젖음처럼 프레임마다 값이 변하는 머티리얼은 지형 페이지 전부를 매 프레임 dirty로 만들어, 가까운 페이지가 예산(기본 8개)을 독차지하고 먼 페이지는 한 번도 만들어지지 않는다. 그래서 값 번호만 다르면 dirty가 아니라 `VoxelClipmap::MarkStale`로 둔다. stale 페이지는 dirty 페이지를 모두 고른 뒤 남는 예산으로 오래된 것부터 돈다.
   - **내용 번호.** `heightmapRevision`의 뜻을 "이 component가 읽는 texel이 바뀐 번호"로 좁힌다. WorldIntegration의 사각형 갱신은 갱신 사각형이 그 component의 heightmap 영역(scale·bias와 크기로 정한다)과 겹치는 것만 올리고 다시 보낸다. 거친 mip의 사각형은 그 mip에서 겹침을 본다. 같은 영역을 읽는 값 교체는 번호를 지키고, 새 component와 영역이 바뀐 component는 텍스처 번호에서 시작한다. 그림자 캐시도 덜 버린다.
   - **weightmap.** 칠하기로 바뀐 재질 색은 TN5e2가 같은 방식의 `weightmapRevision`을 더할 때 이 비교에 넣는다.
 - **heightmap이 준비되지 않은 행.** 점유에서 뺀다. 넣어 두고 dirty로 되돌리면 가까운 페이지가 매 프레임 갱신 예산을 먹는다. 준비되면 새로 들어온 행과 같이 dirty가 된다. VoxelSun에도 그리지 않는다. 준비되는 순간에는 장면 패킷이 없으므로 이 전환이 태양 radiance를 모든 단계에서 다시 주입하게 한다.
-- **넣는 행.** 살아 있고 보이며(`visibleInMainPass`), GPU Scene 행·LOD 격자 칸·레코드가 있고, 그 단계 LOD의 머티리얼(`lodToMaterial`)이 불투명·마스크인 행이다. 단계마다 판정한다. 고르기가 "기다림"이면 그 단계 페이지는 dirty로 남고, 기다림이 끝나는 것도 바뀜으로 친다.
+- **넣는 행.** 살아 있고 보이며(`visibleInMainPass`), GPU Scene 행·LOD 격자 칸·레코드가 있고, 그 단계 LOD의 머티리얼(`lodToMaterial`)이 불투명·마스크인 행이다. 단계마다 판정한다. 고르기가 "기다림"이면 화면에도 그리지 않으므로 그 단계에서 뺀다. 기다림이 끝나면 새로 들어온 행과 같이 dirty가 된다.
 - **VoxelSun 그림자.** `AddShadowTerrain`이 `ShadowViewKind::VoxelSun`을 받는다. LOD 블록은 그 그림자 view의 단계(`setup.index`)의 voxel 블록이다. 캐시하지 않는다(메시와 같다).
+- **brick이 모자랄 때.** 기본 설정의 정적 brick은 384개다. 평지는 네 단계에 256페이지면 되지만, 기울기 평균 31도인 산맥은 표면이 지나는 페이지만 약 400개라 상자를 조여도 넘친다(2026-12-22 계산). 지금 `VoxelClipmap::TakeUpdates`는 brick이 없는 페이지를 만나면 그 프레임을 멈춰서, brick이 있는 뒤쪽 페이지까지 갱신되지 못하고 늦게 들어온 가까운 페이지가 먼 페이지에 밀린다. 규칙을 둘로 바꾼다.
+  - 순서(단계, 카메라 페이지까지의 거리)가 가장 뒤인 brick 보유 페이지가 후보보다 뒤면 그 brick을 후보에게 옮긴다. 빼앗긴 페이지는 dirty가 되고 그 단계는 바뀐 단계로 센다. 순서가 정해져 있으므로 되풀이해 빼앗지 않는다.
+  - 옮길 brick이 없으면 brick 없는 페이지만 건너뛰고 나머지를 계속 갱신한다.
+  - 결과로 가장 넓은 단계의 바깥 페이지부터 빠진다. 큰 산맥 장면은 `render.voxel_gi.brick_pool`을 256으로 올린다.
 
 **넣지 않는 것.** custom depth는 Rocks에 pass가 없다(생길 때 그 pass가 지형을 넣는다). 편집 picking과 선택 외곽선(49장)의 지형은 TNR1e로 나눈다: 결과가 인스턴스 id라 지형 id를 담는 결과 형식이 먼저다. 편집 도구(지형 TN6)의 선행이다.
 
@@ -352,8 +358,8 @@
   - 단위 시험 — 네 종류의 항목 테이블, 섞은 정렬(우선순위·거리·동률), 그림자 유무, `Terrain` 셰이더가 없는 투명 머티리얼이 엔진 기본의 depth·base 항목으로 바뀜, 반투명 볼륨 그림자 항목.
   - Sandbox — 우선순위 0인 지형이 투명 메시 둘 사이에 거리 순으로 그려짐, 우선순위 −1이면 카메라에 더 가까워도 먼저 그려짐(두 경우 모두 순서를 바꾸면 색이 달라지는 배치), 물 지형의 두 경로, Volume 지형이 안개에 더해짐, 투명·물 지형의 holdout(46.7·46.8절 기준).
 - d3:
-  - 단위 시험 — LOD 고르기(그룹마다 하나), 칸 범위, CPU 참조 voxel화(같은 칸을 메시 삼각형으로 만든 `ComputeVoxelizeReference`)와 같은 집합, 묶음 최소·최대가 모든 LOD의 표면을 담음, 바뀜 추적(부분 갱신은 그 사각형과 겹치는 component만 dirty, 그림자 설정 변경은 dirty 0), 블록 상한 초과에서 화면 지형 유지.
-  - 단위 시험 — 가파른 component가 점유하는 페이지 수 ≤ 표면이 지나는 페이지 수의 2배. 기본 설정의 산맥 배치에서 모든 단계의 점유 페이지가 brick을 받는다(`brickOverflow` 0).
+  - 단위 시험 — LOD 고르기(그룹마다 하나), 칸 범위, CPU 참조 voxel화(같은 칸을 메시 삼각형으로 만든 `ComputeVoxelizeReference`)와 같은 집합, 상자가 모든 LOD의 표면을 담음, 바뀜 추적(부분 갱신은 그 사각형과 겹치는 component만 dirty, 그림자 설정 변경은 dirty 0), 블록 상한 초과에서 화면 지형 유지.
+  - 단위 시험 — 가파른 component가 점유하는 페이지 수 ≤ 표면이 지나는 페이지 수의 2배. brick이 모자라면 가까운 페이지가 모두 brick을 갖고 먼 페이지만 빠지며, brick이 있는 페이지의 갱신은 멈추지 않는다.
   - Sandbox(네 backend) — GPU voxel = CPU 참조, 메시가 하나도 없는 장면에서 지형 voxel의 재질 색, 지형이 다른 물체에 주는 voxel 태양 그림자. 재질 pass의 GPU 시간을 재서 기록한다.
 - 세 단계 모두 기존 self-test 결과가 그대로다(d1에서 바꾸는 TR 단언 하나는 예외).
 
@@ -413,3 +419,8 @@
   - Sandbox: 장면 TB(`MaterialSceneTerrainBlend.h/.cpp` — 판 열둘. 한 층만 그린 판에서 섞인 색을 계산해 순서를 본다. 투명·IOR 굴절·물 지형의 holdout), 장면 VV의 지형 판(local bounds가 같은 상자인 지형이 메시 상자와 같은 그림). 시험 머티리얼 `M_Translucent`·`M_RefractionIor`·`M_Water`의 사용 대상에 `Terrain`을 더했다(TestContent를 다시 쿠킹해야 한다).
   - 리뷰 반영(2026-12-22): 반투명 볼륨 그림자 시험의 화면을 512로 키웠다(64에서는 그림자가 최소 해상도 아래라 빠진다). 장면 TB의 굴절 holdout은 AfterDepthOfField 묶음만 지난다. BeforeDepthOfField를 따로 합치는 길은 메시 장면 TH와 마찬가지로 시험하지 않는다.
 - **TNR1d3a(2026-12-22, 개정 645).** 45.2.12절 d3의 자료 몫을 구현했다(빌드·시험 전). 높이 묶음 배치 `RenderData/TerrainHeightBlocks.h`, 계산 `TerrainRenderData::ComputeHeightBlocks`, 보관 `TerrainHeightmapSlot::heightBlocks`(Tryout 복제 형식 2), 전달 `TerrainRenderDesc::heightBlocks`. `heightmapRevision`은 자기 영역이 바뀐 component만 오른다(`RenderSceneTerrain.cpp`). 시험: `TerrainRenderDataTests.cpp`(`TerrainTools_HeightBlocksMatchVertices`), `TerrainWorldRenderDataTests.cpp`, `TerrainTryoutCopyTests.cpp`, `TerrainRenderSendTests.cpp`, `RenderTerrainTableTests.cpp`, `RenderSceneTerrainTests.cpp`(`WorldIntegration_RenderSceneTerrainHeightmapAreas`).
+- **TNR1d3b(2026-12-22, 개정 646).** 45.2.12절 d3의 LOD 블록·점유·바뀜 추적을 구현했다(빌드·시험 전). 이 단계만으로는 지형 페이지가 빈 voxel이다(불투명도·재질·VoxelSun은 d3c).
+  - 새 파일: Renderer `TerrainVoxels.h/.cpp`(`TerrainVoxelLod`·`FillTerrainVoxelLods`·`AppendTerrainVoxelBounds`·`MarkTerrainVoxelPages`), `TerrainVoxelTracker.h/.cpp`(view마다의 행 상태와 단계별 점유), `TerrainVoxelRow.h`, `TerrainVoxelChange.h`.
+  - `VoxelClipmap`: 단계별 페이지 점유를 받는 `Update`, 단계를 고르는 `MarkDirty`, `MarkStale`, brick이 모자랄 때 먼 페이지에서 옮기기. 메시만 있는 장면에도 적용된다. brick이 모자라지 않으면 결과가 전과 같다.
+  - `Renderer`: `BuildTerrainVoxelLods`(view 뒤, 그림자 앞), `TerrainVoxelLods`, `TerrainVoxelLodBlock`. `TerrainFrameElementCount`가 상한 판정과 `BuildTerrainFrame`에 같은 식을 쓴다.
+  - 시험: `TerrainVoxelsTests.cpp`(새), `VoxelConeTracingTests.cpp`(`VoxelConeTracing_BrickMovesToNearerPages`·`VoxelConeTracing_BrickShortageKeepsUpdating`·`VoxelConeTracing_StalePagesTakeTurns`).

@@ -96,7 +96,7 @@
 **VC1(2026-12-13, 개정 298).**
 
 - **설정**: `Renderer/VoxelConeTracing.h` `VoxelConeTracingSettings`·`ValidateVoxelConeTracingSettings`(단계 1–8, 페이지 2–32 짝수, pool 128·256, 크기·길이 양수, 모드 0–2, bounce 0–3), CVar `render.voxel_gi.*` 14개(`VoxelConeTracingSettingsFromCVars`), `VoxelBrickCapacity`·`VoxelSizeOfLevel`·`VoxelPageSizeOfLevel`·`VoxelPageOf`.
-- **clipmap**: `VoxelClipmap` — 단계마다 카메라 페이지 중심 P³ 창(toroidal 슬롯), 점유 경계와 겹친 페이지만 점유(새 점유는 dirty, 점유가 풀리면 brick 반환), 창을 떠난 페이지는 brick 반환, `MarkDirty`(인스턴스 변경 영역), `TakeUpdates`(단계·체비셰프 거리·좌표 순, brick free list — 모자라면 `BrickOverflow`).
+- **clipmap**: `VoxelClipmap` — 단계마다 카메라 페이지 중심 P³ 창(toroidal 슬롯), 점유 경계와 겹친 페이지만 점유(새 점유는 dirty, 점유가 풀리면 brick 반환), 창을 떠난 페이지는 brick 반환, `MarkDirty`(인스턴스 변경 영역), `TakeUpdates`(단계·체비셰프 거리·좌표 순, brick free list — 모자라면 순서가 가장 뒤인 페이지의 brick을 옮겨 받고, 옮길 것도 없는 페이지는 건너뛰며 `BrickOverflow`가 오른다 — 45.2.12절 TNR1d3b).
 - **방식 결정**: `IndirectLightingCaps`에 `voxelConeTracingImplemented`(VC3부터 참)·`voxelConeTracingDevice`, 사유 `NoDeviceSupport`, GI 낮춤이 계획 14.3절 순서(RayTraced → Radia → VoxelConeTracing → None)를 따른다(지금은 구현 전이라 결과가 RS11a와 같다).
 - **시험**: `VoxelConeTracingTests` 5(설정·크기, 점유·예산 순서·MarkDirty·점유 해제, scroll, brick 부족, 낮춤 순서), `IndirectLighting` 5·`RendererSettings` 11·`CVar` 88 그대로. GPU 변경 없음(self-test 없음).
 

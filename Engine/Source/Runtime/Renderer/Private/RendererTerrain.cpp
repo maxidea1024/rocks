@@ -1,12 +1,15 @@
 #include <Core/Diagnostics/Log.h>
+#include <Renderer/IndirectLighting.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneVisibility.h>
 #include <Renderer/TerrainDraws.h>
 #include <Renderer/TerrainLod.h>
+#include <Renderer/TerrainVoxels.h>
+#include <Renderer/VoxelConeTracing.h>
 
 // 렌더러의 지형 프레임 몫이다(Docs/Design/Renderer 45.2.9절 TNR1b3 — view 가시성·LOD 블록·그리기
-// 항목, 그림자 caster, 프레임 자료).
+// 항목, 그림자 caster, 프레임 자료 — 45.2.12절 TNR1d3b voxel LOD 블록).
 namespace rocks::render {
 
 Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult& result) noexcept {
@@ -59,6 +62,44 @@ Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult
     return Result<void>::Success();
 }
 
+Result<void> Renderer::BuildTerrainVoxelLods(const RenderScene& scene) noexcept {
+    terrainVoxelLods_.Clear();
+    const RenderTerrainTable& table = scene.Terrains();
+    bool requested = false;
+    for (usize view = 0; view < viewCount_; ++view) {
+        requested =
+            requested ||
+            ResolveIndirectLightingMethods(views_[view].view.post, indirectLightingCaps_).gi ==
+                DynamicGiMethod::VoxelConeTracing;
+    }
+
+    // 설정 오류는 voxel pass가 알린다(RendererGpu::AddVoxelConeTracingPasses).
+    if (!requested || table.LiveCount() == 0 ||
+        ValidateVoxelConeTracingSettings(voxelConeTracing_) != nullptr) {
+        terrainVoxelOverLimitLogged_ = false;
+        return Result<void>::Success();
+    }
+
+    // voxel 블록 때문에만 상한을 넘으면 voxel만 뺀다(화면 지형은 그대로 그린다). view 블록만으로도
+    // 넘으면 지형 전체를 그리지 않고 BuildTerrain이 알린다.
+    if (TerrainFrameElementCount(table, viewCount_ + voxelConeTracing_.levels) >
+        maxTerrainDataElements_) {
+        if (!terrainVoxelOverLimitLogged_ &&
+            TerrainFrameElementCount(table, viewCount_) <= maxTerrainDataElements_) {
+            terrainVoxelOverLimitLogged_ = true;
+            Log::Error(LogRenderer,
+                       "Terrain data with voxel LOD blocks exceeds the device typed buffer limit "
+                       "of {Limit} elements; terrain is left out of voxel cone tracing",
+                       maxTerrainDataElements_);
+        }
+
+        return Result<void>::Success();
+    }
+
+    terrainVoxelOverLimitLogged_ = false;
+    return FillTerrainVoxelLods(table, voxelConeTracing_, *allocator_, terrainVoxelLods_);
+}
+
 Result<void> Renderer::AddShadowTerrain(const RenderScene& scene, const ShadowViewSetup& setup,
                                         bool split, ShadowViewBatches& range) noexcept {
     range.terrainOffset = static_cast<uint32>(shadows_.terrainDraws.Size());
@@ -76,7 +117,7 @@ Result<void> Renderer::AddShadowTerrain(const RenderScene& scene, const ShadowVi
         return Result<void>::Success();
     }
 
-    range.terrainLodView = lodView;
+    range.terrainLodBlock = lodView;
     if (auto appended = AppendTerrainShadowDraws(scene.Terrains(), materials_, setup,
                                                  views_[lodView].terrainLods.View(), split,
                                                  shadows_.terrainDraws, shadows_.staticCasters);
@@ -97,13 +138,19 @@ Result<void> Renderer::BuildTerrain(const RenderScene& scene) noexcept {
     }
 
     Array<Span<const float>> blocks(*allocator_);
-    if (auto reserved = blocks.TryReserve(viewCount_); !reserved) {
+    const usize cells = table.LodCellCount();
+    const usize voxelBlocks = cells == 0 ? 0 : terrainVoxelLods_.Size() / cells;
+    if (auto reserved = blocks.TryReserve(viewCount_ + voxelBlocks); !reserved) {
         terrain_.Clear();
         return reserved;
     }
 
     for (usize view = 0; view < viewCount_; ++view) {
         (void)blocks.TryPushBack(views_[view].terrainLods.View());
+    }
+
+    for (usize level = 0; level < voxelBlocks; ++level) {
+        (void)blocks.TryPushBack(terrainVoxelLods_.View().Slice(level * cells, cells));
     }
 
     if (auto built = BuildTerrainFrame(table, blocks.View(), maxTerrainDataElements_, terrain_);

@@ -47,13 +47,13 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       heterogeneousVolumeGrid_(allocator), shadowSettings_(desc.shadows),
       occlusion_(desc.occlusion), supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator),
-      translucentShadows_(allocator), terrain_(allocator), capturePlan_(allocator),
-      reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
-      rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
-      lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
-      lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
-      lightFunctionReported_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
-      reflectionCaptureResolution_(0),
+      translucentShadows_(allocator), terrain_(allocator), terrainVoxelLods_(allocator),
+      capturePlan_(allocator), reflectionCaptures_(allocator), rectLightAtlasSources_(allocator),
+      rectLightAtlas_(allocator), rectLightAtlasSlotOfRow_(allocator),
+      lightProfileAtlas_(allocator), lightProfileSliceOfRow_(allocator),
+      lightFunctionSlots_(allocator), lightFunctionSlotOfRow_(allocator),
+      lightFunctionCandidates_(allocator), lightFunctionReported_(allocator),
+      maxReflectionCaptures_(desc.maxReflectionCaptures), reflectionCaptureResolution_(0),
       reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
     materials_.SetSparseVolumeTextures(&sparseVolumeTextures_);
@@ -288,7 +288,12 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     }
 
     BuildSimpleElements(packet);
-    auto shadows = BuildShadows(scene, gpuScene);
+    // 그림자가 voxel 단계의 LOD 블록을 읽으므로 먼저 만든다(45.2.12절 TNR1d3b).
+    auto shadows = BuildTerrainVoxelLods(scene);
+    if (shadows) {
+        shadows = BuildShadows(scene, gpuScene);
+    }
+
     if (shadows) {
         shadows = BuildTranslucentShadows(scene);
     }

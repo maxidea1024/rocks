@@ -29,9 +29,9 @@
 
 // TNR1b3a 시험이다(Docs/Design/Renderer 45.2.9절): 머티리얼 고르기(own·null·대기·기본 없음·구멍·
 // Volume·투명·Terrain 셰이더 없음·로그 한 번), heightmap 크기 검사·행 값 revision, LOD 블록(행
-// 범위·나눔 같은 결과·그리는 LOD 자르기), 가시성(frustum·거리·mainPass 끔·GPU 행 없음), view 그리기 항목(pass
-// 판정·cull·Wireframe), 그림자 caster(castShadow·겹침·서명), 프레임 자료 배치(LOD 영역·남는 칸 −1·
-// 레코드 시작·GPU 행 bit·typed 상한), view 강제 LOD 검사.
+// 범위·나눔 같은 결과·그리는 LOD 자르기), 가시성(frustum·거리·mainPass 끔·GPU 행 없음), view 그리기
+// 항목(pass 판정·cull·Wireframe), 그림자 caster(castShadow·겹침·서명), 프레임 자료 배치(LOD
+// 영역·남는 칸 −1· 레코드 시작·GPU 행 bit·typed 상한), view 강제 LOD 검사.
 using namespace rocks;
 
 namespace terrain_draws_tests_file {
@@ -1074,7 +1074,7 @@ TEST(Renderer_TerrainFrameIntegration) {
     for (usize index = 0; index < shadows.ranges.Size(); ++index) {
         const render::ShadowViewBatches& range = shadows.ranges[index];
         casters += range.terrainCount;
-        CHECK(range.terrainLodView == 0);
+        CHECK(range.terrainLodBlock == 0);
         CHECK(range.terrainOffset + range.terrainCount <= shadows.terrainDraws.Size());
     }
 

@@ -200,6 +200,149 @@ TEST(VoxelConeTracing_BrickOverflow) {
     CHECK(clipmap.BrickOverflow() == 1);
 }
 
+// brick이 모자라면 뒤 순서 페이지의 brick이 앞 순서 페이지로 옮겨 간다: 가까운 단계가 늦게 점유돼도
+// 모두 brick을 받고, 거친 단계의 먼 페이지부터 잃는다. 잃은 페이지는 dirty이고 그 단계가 바뀐
+// 단계로 선다. 옮긴 뒤에는 다시 부르더라도 더 옮기지 않는다.
+TEST(VoxelConeTracing_BrickMovesToNearerPages) {
+    SystemAllocator allocator;
+    render::VoxelConeTracingSettings settings = SmallSettings();
+    settings.pagesPerAxis = 8;
+    render::VoxelClipmap clipmap(allocator);
+    // brick 80개: 단계 1 판(8 × 8)이 64개를 쓰고 단계 0 판(64개)이 뒤에 온다.
+    constexpr uint32 Bricks = 80;
+    REQUIRE(clipmap.Configure(settings, 0, Bricks));
+    const Vec3d camera(0.0, 0.0, 0.0);
+    // 단계 0(페이지 160 cm)·단계 1(페이지 320 cm)의 창을 z 페이지 0에서 덮는 표시다.
+    constexpr uint32 Side = 8;
+    constexpr usize LevelPages = static_cast<usize>(Side) * Side * Side;
+    constexpr usize ZeroPlane = static_cast<usize>(Side / 2) * Side * Side;
+    uint8 pages[LevelPages * 2] = {};
+    for (usize index = 0; index < static_cast<usize>(Side) * Side; ++index) {
+        pages[LevelPages + ZeroPlane + index] = 1;
+    }
+
+    clipmap.Update(camera, {}, pages);
+    Array<render::VoxelPageUpdate> updates(allocator);
+    clipmap.TakeUpdates(Bricks, updates);
+    REQUIRE(updates.Size() == 64 && clipmap.FreeBrickCount() == Bricks - 64);
+    CHECK(clipmap.BrickOverflow() == 0);
+
+    for (usize index = 0; index < static_cast<usize>(Side) * Side; ++index) {
+        pages[ZeroPlane + index] = 1;
+    }
+
+    clipmap.Update(camera, {}, pages);
+    CHECK(clipmap.ChangedLevels() == 0);
+    clipmap.TakeUpdates(Bricks, updates);
+    CHECK(clipmap.ChangedLevels() == 2u);
+    CHECK(updates.Size() == 64 && clipmap.FreeBrickCount() == 0 && clipmap.BrickOverflow() == 1);
+    // 이번에 고른 페이지끼리 brick이 겹치지 않는다.
+    for (usize a = 0; a < updates.Size(); ++a) {
+        CHECK(updates[a].level == 0 && updates[a].brick != render::VoxelNoBrick);
+        for (usize b = a + 1; b < updates.Size(); ++b) {
+            CHECK(updates[a].brick != updates[b].brick);
+        }
+    }
+
+    // 단계 1은 카메라에 가까운 16페이지만 남는다(체비셰프 거리 순 — 거리 0 하나, 1 여덟, 2 일곱).
+    uint32 kept = 0;
+    int32 farthestKept = 0;
+    int32 nearestLost = Side;
+    for (int32 y = -4; y < 4; ++y) {
+        for (int32 x = -4; x < 4; ++x) {
+            const IntVec3 page(x, y, 0);
+            CHECK(clipmap.BrickOf(0, page) != render::VoxelNoBrick);
+            const int32 distance = math::Max(math::Abs(x), math::Abs(y));
+            if (clipmap.BrickOf(1, page) != render::VoxelNoBrick) {
+                ++kept;
+                farthestKept = math::Max(farthestKept, distance);
+                CHECK(!clipmap.IsDirty(1, page));
+            } else {
+                nearestLost = math::Min(nearestLost, distance);
+                CHECK(clipmap.IsDirty(1, page));
+            }
+        }
+    }
+
+    CHECK(kept == Bricks - 64 && farthestKept <= nearestLost);
+
+    clipmap.Update(camera, {}, pages);
+    clipmap.TakeUpdates(Bricks, updates);
+    CHECK(updates.IsEmpty() && clipmap.ChangedLevels() == 0);
+}
+
+// brick이 없는 페이지가 앞에 있어도 brick이 있는 뒤 페이지의 갱신은 멈추지 않는다.
+TEST(VoxelConeTracing_BrickShortageKeepsUpdating) {
+    SystemAllocator allocator;
+    render::VoxelConeTracingSettings settings = SmallSettings();
+    settings.levels = 1;
+    render::VoxelClipmap clipmap(allocator);
+    REQUIRE(clipmap.Configure(settings, 0, 2));
+    // 카메라 페이지는 0이다. 페이지 −1·0·1(거리 1·0·1)이 점유이고 brick은 둘이다.
+    const render::VoxelBounds occupied[] = {Box(-150.0, 10.0, 10.0, 310.0, 20.0, 20.0)};
+    const Vec3d camera(0.0, 0.0, 0.0);
+    clipmap.Update(camera, occupied);
+    Array<render::VoxelPageUpdate> updates(allocator);
+    clipmap.TakeUpdates(8, updates);
+    REQUIRE(updates.Size() == 2);
+    CHECK(updates[0].page == IntVec3(0, 0, 0) && updates[1].page == IntVec3(-1, 0, 0));
+
+    // 같은 순서(거리 1)인 페이지 1은 −1의 brick을 빼앗지 않고, 모두 dirty로 둬도 둘은 다시 만든다.
+    clipmap.Update(camera, occupied);
+    clipmap.MarkDirty(Vec3d(-150.0, 10.0, 10.0), Vec3d(310.0, 20.0, 20.0));
+    clipmap.TakeUpdates(8, updates);
+    CHECK(updates.Size() == 2 && clipmap.BrickOverflow() == 2);
+    CHECK(clipmap.BrickOf(0, IntVec3(1, 0, 0)) == render::VoxelNoBrick &&
+          clipmap.IsDirty(0, IntVec3(1, 0, 0)));
+
+    // 단계 비트가 없는 dirty는 아무것도 바꾸지 않는다.
+    clipmap.MarkDirty(2u, Vec3d(-150.0, 10.0, 10.0), Vec3d(310.0, 20.0, 20.0));
+    CHECK(!clipmap.IsDirty(0, IntVec3(0, 0, 0)) && !clipmap.IsDirty(0, IntVec3(-1, 0, 0)));
+}
+
+// 값만 바뀐 페이지(MarkStale)는 dirty 페이지 뒤에 오래된 순으로 돈다: 프레임마다 모두 stale로 둬도
+// 새로 점유된 먼 페이지가 먼저 만들어지고, 여러 프레임이면 모든 페이지가 한 번씩 갱신된다.
+TEST(VoxelConeTracing_StalePagesTakeTurns) {
+    SystemAllocator allocator;
+    render::VoxelConeTracingSettings settings = SmallSettings();
+    settings.levels = 1;
+    render::VoxelClipmap clipmap(allocator);
+    REQUIRE(clipmap.Configure(settings));
+    const Vec3d camera(0.0, 0.0, 0.0);
+    const Vec3d min(-150.0, 10.0, 10.0);
+    const Vec3d max(150.0, 20.0, 20.0);
+    const render::VoxelBounds near[] = {render::VoxelBounds{min, max}};
+    clipmap.Update(camera, near);
+    Array<render::VoxelPageUpdate> updates(allocator);
+    clipmap.TakeUpdates(8, updates);
+    REQUIRE(updates.Size() == 2);
+
+    // 페이지 1이 새로 점유됐다. 예산 1이면 stale인 가까운 페이지보다 먼저다.
+    const render::VoxelBounds wider[] = {Box(-150.0, 10.0, 10.0, 310.0, 20.0, 20.0)};
+    clipmap.Update(camera, wider);
+    clipmap.MarkStale(render::VoxelAllLevels, min, max);
+    CHECK(clipmap.IsStale(0, IntVec3(0, 0, 0)) && !clipmap.IsDirty(0, IntVec3(0, 0, 0)));
+    clipmap.TakeUpdates(1, updates);
+    REQUIRE(updates.Size() == 1);
+    CHECK(updates[0].page == IntVec3(1, 0, 0));
+
+    // 프레임마다 셋 모두 stale이고 예산이 1이면 세 프레임에 하나씩 돈다.
+    const IntVec3 expected[] = {IntVec3(0, 0, 0), IntVec3(-1, 0, 0), IntVec3(1, 0, 0),
+                                IntVec3(0, 0, 0)};
+    for (const IntVec3& page : expected) {
+        clipmap.Update(camera, wider);
+        clipmap.MarkStale(render::VoxelAllLevels, min, Vec3d(310.0, 20.0, 20.0));
+        clipmap.TakeUpdates(1, updates);
+        REQUIRE(updates.Size() == 1);
+        CHECK(updates[0].page == page && !clipmap.IsStale(0, page));
+    }
+
+    // dirty는 stale로 약해지지 않고, dirty로 두면 stale이 풀린다.
+    clipmap.MarkDirty(min, max);
+    clipmap.MarkStale(render::VoxelAllLevels, min, max);
+    CHECK(clipmap.IsDirty(0, IntVec3(0, 0, 0)) && !clipmap.IsStale(0, IntVec3(0, 0, 0)));
+}
+
 // 분리축 판정: 상자를 지나는 삼각형은 겹치고, 평면이 상자 밖이거나 모서리 축으로 떨어진 삼각형은
 // 겹치지 않으며, 면에 닿는 삼각형은 겹침이지만 경계 표지가 선다.
 TEST(VoxelConeTracing_TriangleBoxOverlap) {

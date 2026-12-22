@@ -1052,6 +1052,13 @@ Vec3d BounceVoxelRadianceReference(const VoxelOpacitySource& source,
                     static_cast<double>(settings.injectionMultiplier);
 }
 
+IntVec3 VoxelWindowOriginAt(const VoxelConeTracingSettings& settings, uint32 level,
+                            const Vec3d& position) noexcept {
+    const IntVec3 center = VoxelPageOf(settings, level, position);
+    const int32 half = static_cast<int32>(settings.pagesPerAxis) / 2;
+    return IntVec3(center.x - half, center.y - half, center.z - half);
+}
+
 VoxelClipmap::VoxelClipmap(Allocator& allocator) noexcept
     : pages_(allocator), origins_(allocator), freeBricks_(allocator), occupiedScratch_(allocator) {
 }
@@ -1115,13 +1122,49 @@ bool VoxelClipmap::InWindow(uint32 level, const IntVec3& page) const noexcept {
 
 void VoxelClipmap::ReleasePage(Page& page) noexcept {
     page.lastUpdate = 0;
+    page.stale = false;
     if (page.brick != VoxelNoBrick) {
         (void)freeBricks_.TryPushBack(page.brick);
         page.brick = VoxelNoBrick;
     }
 }
 
+void VoxelClipmap::PageRank(usize slot, uint32& level, int32& distance) const noexcept {
+    const usize perLevel = static_cast<usize>(settings_.pagesPerAxis) * settings_.pagesPerAxis *
+                           settings_.pagesPerAxis;
+    level = static_cast<uint32>(slot / perLevel);
+    distance = VoxelChebyshev(pages_[slot].page, VoxelPageOf(settings_, level, camera_));
+}
+
+VoxelClipmap::Page* VoxelClipmap::FindBrickDonor(uint64 firstSerial, uint32& level,
+                                                 int32& distance) noexcept {
+    Page* donor = nullptr;
+    for (usize slot = 0; slot < pages_.Size(); ++slot) {
+        Page& page = pages_[slot];
+        if (page.brick == VoxelNoBrick || page.lastUpdate > firstSerial) {
+            continue;
+        }
+
+        uint32 pageLevel = 0;
+        int32 pageDistance = 0;
+        PageRank(slot, pageLevel, pageDistance);
+        if (donor == nullptr || pageLevel > level ||
+            (pageLevel == level && pageDistance >= distance)) {
+            donor = &page;
+            level = pageLevel;
+            distance = pageDistance;
+        }
+    }
+
+    return donor;
+}
+
 void VoxelClipmap::Update(const Vec3d& camera, Span<const VoxelBounds> occupied) noexcept {
+    Update(camera, occupied, {});
+}
+
+void VoxelClipmap::Update(const Vec3d& camera, Span<const VoxelBounds> occupied,
+                          Span<const uint8> windowPages) noexcept {
     changedLevels_ = 0;
     if (!configured_) {
         return;
@@ -1129,13 +1172,14 @@ void VoxelClipmap::Update(const Vec3d& camera, Span<const VoxelBounds> occupied)
 
     camera_ = camera;
     const int32 n = static_cast<int32>(settings_.pagesPerAxis);
+    const bool hasWindowPages = windowPages.Size() == pages_.Size();
+    usize windowPage = 0;
     for (uint8& value : occupiedScratch_) {
         value = 0;
     }
 
     for (uint32 level = 0; level < settings_.levels; ++level) {
-        const IntVec3 center = VoxelPageOf(settings_, level, camera);
-        const IntVec3 nextOrigin(center.x - n / 2, center.y - n / 2, center.z - n / 2);
+        const IntVec3 nextOrigin = VoxelWindowOriginAt(settings_, level, camera);
         if (origins_[level] != nextOrigin) {
             changedLevels_ |= 1u << level;
             origins_[level] = nextOrigin;
@@ -1153,6 +1197,17 @@ void VoxelClipmap::Update(const Vec3d& camera, Span<const VoxelBounds> occupied)
                 for (int32 y = y0; y <= y1; ++y) {
                     for (int32 x = x0; x <= x1; ++x) {
                         occupiedScratch_[SlotOf(level, IntVec3(x, y, z))] = 1;
+                    }
+                }
+            }
+        }
+
+        for (int32 z = 0; hasWindowPages && z < n; ++z) {
+            for (int32 y = 0; y < n; ++y) {
+                for (int32 x = 0; x < n; ++x) {
+                    if (windowPages[windowPage++] != 0) {
+                        occupiedScratch_[SlotOf(
+                            level, IntVec3(origin.x + x, origin.y + y, origin.z + z))] = 1;
                     }
                 }
             }
@@ -1194,12 +1249,33 @@ void VoxelClipmap::Update(const Vec3d& camera, Span<const VoxelBounds> occupied)
 }
 
 void VoxelClipmap::MarkDirty(const Vec3d& min, const Vec3d& max) noexcept {
+    MarkDirty(VoxelAllLevels, min, max);
+}
+
+void VoxelClipmap::MarkDirty(uint32 levels, const Vec3d& min, const Vec3d& max) noexcept {
+    ForEachOccupied(levels, min, max, [](Page& page) noexcept {
+        page.dirty = true;
+        page.stale = false;
+    });
+}
+
+void VoxelClipmap::MarkStale(uint32 levels, const Vec3d& min, const Vec3d& max) noexcept {
+    ForEachOccupied(levels, min, max, [](Page& page) noexcept { page.stale = !page.dirty; });
+}
+
+template <class Mark>
+void VoxelClipmap::ForEachOccupied(uint32 levels, const Vec3d& min, const Vec3d& max,
+                                   Mark mark) noexcept {
     if (!configured_) {
         return;
     }
 
     const int32 n = static_cast<int32>(settings_.pagesPerAxis);
     for (uint32 level = 0; level < settings_.levels; ++level) {
+        if ((levels & (1u << level)) == 0) {
+            continue;
+        }
+
         const double size = VoxelPageSizeOfLevel(settings_, level);
         const IntVec3& origin = origins_[level];
         const int32 x0 = math::Max(VoxelFloorDiv(min.x, size), origin.x);
@@ -1213,7 +1289,7 @@ void VoxelClipmap::MarkDirty(const Vec3d& min, const Vec3d& max) noexcept {
                 for (int32 x = x0; x <= x1; ++x) {
                     Page& page = pages_[SlotOf(level, IntVec3(x, y, z))];
                     if (page.live && page.occupied) {
-                        page.dirty = true;
+                        mark(page);
                     }
                 }
             }
@@ -1228,23 +1304,50 @@ void VoxelClipmap::TakeUpdates(uint32 budget, Array<VoxelPageUpdate>& out) noexc
     }
 
     // 후보를 (단계, 체비셰프 거리, z, y, x) 순으로 예산만큼 고른다(선택 정렬 — 페이지 수가 작다).
-    const usize perLevel = static_cast<usize>(settings_.pagesPerAxis) * settings_.pagesPerAxis *
-                           settings_.pagesPerAxis;
+    const uint64 firstSerial = updateSerial_;
+    bool overflowed = false;
     while (out.Size() < budget) {
+        // free list가 비면 더 뒤 순서의 페이지가 가진 brick을 옮겨 받을 수 있는 후보만 고른다.
+        Page* donor = nullptr;
+        uint32 donorLevel = 0;
+        int32 donorDistance = 0;
+        const bool exhausted = freeBricks_.IsEmpty();
+        if (exhausted) {
+            donor = FindBrickDonor(firstSerial, donorLevel, donorDistance);
+        }
+
         Page* best = nullptr;
         uint32 bestLevel = 0;
         int32 bestDistance = 0;
         for (usize slot = 0; slot < pages_.Size(); ++slot) {
             Page& page = pages_[slot];
-            if (!page.live || !page.occupied || !page.dirty) {
+            if (!page.live || !page.occupied || (!page.dirty && !page.stale)) {
                 continue;
             }
 
-            const uint32 level = static_cast<uint32>(slot / perLevel);
-            const int32 distance =
-                VoxelChebyshev(page.page, VoxelPageOf(settings_, level, camera_));
-            // 시간 분할 재조명이면 오래 voxel화하지 않은 페이지가 먼저다(36.6b절 BW5b).
-            const bool byAge = settings_.relightBudget != 0 && best != nullptr &&
+            uint32 level = 0;
+            int32 distance = 0;
+            PageRank(slot, level, distance);
+            if (page.brick == VoxelNoBrick && exhausted &&
+                (donor == nullptr || level > donorLevel ||
+                 (level == donorLevel && distance >= donorDistance))) {
+                overflowed = true;
+                continue;
+            }
+
+            // dirty 페이지가 stale 페이지보다 먼저다(45.2.12절 TNR1d3b).
+            if (best != nullptr && page.dirty != best->dirty) {
+                if (page.dirty) {
+                    best = &page;
+                    bestLevel = level;
+                    bestDistance = distance;
+                }
+
+                continue;
+            }
+
+            // 시간 분할 재조명(36.6b절 BW5b)과 stale 페이지는 오래 voxel화하지 않은 것이 먼저다.
+            const bool byAge = (settings_.relightBudget != 0 || !page.dirty) && best != nullptr &&
                                page.lastUpdate != best->lastUpdate;
             const bool better =
                 byAge ? page.lastUpdate < best->lastUpdate
@@ -1264,28 +1367,31 @@ void VoxelClipmap::TakeUpdates(uint32 budget, Array<VoxelPageUpdate>& out) noexc
         }
 
         if (best == nullptr) {
-            return;
+            break;
+        }
+
+        // 목록 자리를 먼저 잡는다(실패하면 brick을 옮기지 않는다).
+        if (!out.TryPushBack(VoxelPageUpdate{bestLevel, best->page, best->brick})) {
+            break;
         }
 
         if (best->brick == VoxelNoBrick) {
-            if (freeBricks_.IsEmpty()) {
-                // brick이 모자라면 이번 프레임은 멈춘다(dirty는 남는다 — 다른 페이지가 brick을
-                // 돌려주면 다음 프레임에 그린다).
-                ++brickOverflow_;
-                return;
+            if (donor != nullptr) {
+                ReleasePage(*donor);
+                donor->dirty = true;
+                changedLevels_ |= 1u << donorLevel;
             }
 
             best->brick = freeBricks_.TryPopBack().Value();
+            out[out.Size() - 1].brick = best->brick;
         }
 
         best->dirty = false;
-        if (!out.TryPushBack(VoxelPageUpdate{bestLevel, best->page, best->brick})) {
-            best->dirty = true;
-            return;
-        }
-
+        best->stale = false;
         best->lastUpdate = ++updateSerial_;
     }
+
+    brickOverflow_ += overflowed ? 1u : 0u;
 }
 
 IntVec3 VoxelClipmap::WindowOrigin(uint32 level) const noexcept {
@@ -1319,6 +1425,15 @@ bool VoxelClipmap::IsDirty(uint32 level, const IntVec3& page) const noexcept {
     return entry.live && entry.page == page && entry.dirty;
 }
 
+bool VoxelClipmap::IsStale(uint32 level, const IntVec3& page) const noexcept {
+    if (!configured_ || level >= settings_.levels || !InWindow(level, page)) {
+        return false;
+    }
+
+    const Page& entry = pages_[SlotOf(level, page)];
+    return entry.live && entry.page == page && entry.stale;
+}
+
 uint32 VoxelClipmap::FreeBrickCount() const noexcept {
     return static_cast<uint32>(freeBricks_.Size());
 }
@@ -1331,6 +1446,7 @@ void VoxelClipmap::MarkPageDirty(uint32 level, const IntVec3& page) noexcept {
     Page& entry = pages_[SlotOf(level, page)];
     if (entry.live && entry.page == page && entry.occupied) {
         entry.dirty = true;
+        entry.stale = false;
     }
 }
 

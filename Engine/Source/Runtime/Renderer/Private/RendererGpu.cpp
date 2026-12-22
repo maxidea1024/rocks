@@ -6863,7 +6863,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 staticTerrainRequest.group = TerrainPassGroup::Shadow;
                 staticTerrainRequest.items =
                     shadowFrame.terrainDraws.View().Slice(range.terrainOffset, range.terrainCount);
-                staticTerrainRequest.blockStart = range.terrainLodView * terrainLodCells;
+                staticTerrainRequest.blockStart = range.terrainLodBlock * terrainLodCells;
                 staticTerrainRequest.shadowCache = true;
                 bool terrainIncomplete = false;
                 auto staticTerrain =
@@ -6972,7 +6972,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 terrainRequest.group = TerrainPassGroup::Shadow;
                 terrainRequest.items =
                     shadowFrame.terrainDraws.View().Slice(range.terrainOffset, range.terrainCount);
-                terrainRequest.blockStart = range.terrainLodView * terrainLodCells;
+                terrainRequest.blockStart = range.terrainLodBlock * terrainLodCells;
                 auto made = recordTerrain(terrainRequest, shadowAccesses);
                 if (!made) {
                     return Result<void>::Failure(made.Error());
