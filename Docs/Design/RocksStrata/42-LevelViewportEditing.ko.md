@@ -1,6 +1,6 @@
 ## 42. 레벨 viewport 편집(ST9c 상세 설계)
 
-상태: 개정 11(2026-12-22 — ST9c2b 끌기 가이드 42.8절 8, STD286·STD287). 개정 10(2026-12-22 — ST9c1b·c 구현: 42.9절 3–6 세부, 편집 요소(트리거 볼륨·화살표·billboard) 고르기와 모양 선 선택색, 셸 self-test가 실제 렌더로 클릭·사각형을 봄). 개정 9(2026-12-19 — Select 모드(Q) 42.8절 5·STD277, 사용자 보고 "선택 모드가 없다"). 개정 8(2026-12-19 — 42.9절 2 포인터 좌표는 물리 픽셀로 바로잡음). 개정 7(2026-12-19 — ST9c1 클릭·사각형 선택 상세 42.9절, STD255–STD258. 개정 6: 사각형 선택 STD254·SP-RN2a 사각형 요청. 개정 5: 42.8절 시작 크기 0 축 Offset·변환 불가 actor 시작 때 뺌·최소 크기 부호·창 자리 모르는 누름 삼킴. 개정 4: 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 12(2026-12-22 — ST9c2c Parent 좌표계 42.8절 9, STD296·STD297). 개정 11(2026-12-22 — ST9c2b 끌기 가이드 42.8절 8, STD286·STD287). 개정 10(2026-12-22 — ST9c1b·c 구현: 42.9절 3–6 세부, 편집 요소(트리거 볼륨·화살표·billboard) 고르기와 모양 선 선택색, 셸 self-test가 실제 렌더로 클릭·사각형을 봄). 개정 9(2026-12-19 — Select 모드(Q) 42.8절 5·STD277, 사용자 보고 "선택 모드가 없다"). 개정 8(2026-12-19 — 42.9절 2 포인터 좌표는 물리 픽셀로 바로잡음). 개정 7(2026-12-19 — ST9c1 클릭·사각형 선택 상세 42.9절, STD255–STD258. 개정 6: 사각형 선택 STD254·SP-RN2a 사각형 요청. 개정 5: 42.8절 시작 크기 0 축 Offset·변환 불가 actor 시작 때 뺌·최소 크기 부호·창 자리 모르는 누름 삼킴. 개정 4: 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
 
 이 장은 [37장](37-LevelViewport.ko.md)(ST9b — 장면 화면·카메라·툴바)에 이어 레벨 viewport에서 **편집**을 한다. 사용자 보고(2026-12-18·19)가 범위를 정했다: "선택한 오브젝트 아웃라인도 없다", "viewport에서 클릭해도 선택이 안 된다", "기본 프리미티브 액터 만드는 메뉴도 없다"(Add 메뉴는 36장 PA2로 풀림). 범위는 다음과 같다.
 
@@ -92,6 +92,7 @@
 | ST9c1d | 메시가 없는 액터(라이트·안개·Player Start·트리거 등)의 아이콘([45장](45-EditorActorIcons.ko.md)) | ST9c1 |
 | ST9c2 | gizmo(STD244·STD245·42.8절 — 이동·회전·크기, W·E·R·Space·Ctrl+\`, World·Local, 끌기 Transaction, 툴바 Transform 묶음) | — (편집 단순 요소 삼각형) |
 | ST9c2b | gizmo 끌기 가이드(42.8절 8 — 이동 점선·시작 표시·거리, 회전 부채꼴·각도, 크기 점선·배율, arcball 채움) | ST9c2 |
+| ST9c2c | gizmo 좌표계 Parent와 좌표계 고르기 메뉴(42.8절 9) | ST9c2 |
 | ST9c3 | 편집 명령(Delete·Duplicate·Copy·Cut·Paste·Select All·Esc 해제 — STD246), 문맥 메뉴(STD247 — 빈 곳 Add 자리는 SP-RN2a 깊이, 없으면 배치 거리) | ST9c2(Alt 복제 끌기) |
 | ST9c4 | Asset Browser 끌어 놓기(STD248) | SP-RN2a 깊이 |
 | ST9c5 | Snapping 툴바·격자 맞춤(STD249) | ST9c2 |
@@ -212,6 +213,34 @@
 
 시험: 이동 축 가이드(시작 표시·점선 끝이 지금 원점·값이 이동 거리·글 자리), 평면·화면 이동은 글 없음, 회전 부채꼴(점이 고리 위, 첫 점이 잡은 방향·마지막 점이 커서 방향, 360° 자름, Z·X 부호가 Rotator와 같음, 화면 고리 시계 방향 양), 옆으로 선 고리는 커서 점선 없음, 크기 늘림·줄임·음수의 점선과 머리 자리, 평면 크기 끌기의 축 둘, arcball hover 채움, 거리·각도·배율 글 표, 글 상자 가장자리 당김, 레벨 gizmo 끌기 시작 → 보임·놓기 → 사라짐. self-test: 세 모드 끌기 도중 캡처.
 
+**9. Parent 좌표계(ST9c2c — 개정 12).** 사용자 요청(2026-12-22): "축 모드가 world/local 밖에 없는데 UE 5.8에는 parent 스페이스가 하나 더 추가되었음". 부모에 붙인 것을 부모의 축대로 옮기고 돌린다. 회전한 문틀에 붙인 손잡이를 문틀 방향으로 미는 일처럼, World와 Local 어느 축도 맞지 않을 때 쓴다.
+
+UE 5.8 확인 사실(UnrealEd/Private):
+
+| 동작 | 근거 |
+|---|---|
+| 축은 마지막으로 고른 원소의 부모 회전이다. 원소의 상대 Transform 역 × world Transform에서 회전만 쓴다. 원점은 그대로 원소 위치다 | `EditorModeManager.cpp` `GetParentSpaceCoordinateSystem`·`GetCustomCoordinateSystem` |
+| 부모가 없으면 상대 값이 곧 world 값이라 World와 같은 축이 된다 | 같은 식 |
+| 크기 모드는 고른 좌표계와 상관없이 Local이다. 고른 값은 남아 이동·회전으로 돌아오면 다시 쓴다 | 같은 파일 `GetCoordSystem` |
+| 순환은 World → Local → Parent → World다 | `SEditorViewport.cpp` `OnCycleCoordinateSystem` |
+| 툴바 단추는 누르면 순환하고 옆 화살표가 메뉴를 연다. 메뉴는 World Space·Local Space·Parent Space 라디오다. 아이콘은 지금 좌표계다 | `ViewportToolbar/UnrealEdViewportToolbar.cpp` 1160–1307행 |
+| 메뉴 툴팁: "Move and rotate objects relative to the cardinal world axes", "… relative to the object's local axes", "… relative to the parent's axes". 단축키는 없다 | `EditorViewportCommands.cpp` 165–184행 |
+| 넷째 Explicit(이동은 부모 축, 회전은 짐벌 축)은 설정으로 켜야 보이고 기본은 꺼짐이다 | `TransformGizmo.h` `bEnableExplicit` |
+
+- `EditorViewportGizmoSpace::Parent`를 셋째 값으로 더한다. `LevelViewportGizmo::Frame`이 Parent이고 크기 모드가 아니면 축을 `WorldQuaternion() × 상대 회전의 역`으로 준다. 이 식은 붙인 socket과 앵커 회전을 포함하고, 절대 회전을 켠 것은 World 축이 된다(UE와 같은 결과).
+- 끌기 수학, 가이드, 잡기는 틀의 축만 읽으므로 고치지 않는다. 여러 actor를 고르면 모두 마지막 것의 부모 축을 쓴다(UE와 같다).
+- 명령 셋을 더한다: World Space·Local Space·Parent Space(`EditorViewport` 도메인 23–25, 라디오, 단축키 없음, 글과 툴팁은 UE). `CycleSpace`는 셋을 돈다.
+- 툴바 좌표계 단추를 나뉜 단추로 바꾼다. 왼쪽은 지금처럼 순환이고, 툴팁에 지금 좌표계 이름과 단축키를 보인다. 오른쪽 화살표는 라디오 셋의 메뉴다. `ToolBarBuilder`에 나뉜 단추가 없으므로 `AddSplitButton`을 더한다.
+- Parent 아이콘은 자체 SVG(`Viewport/Parent` — 위 상자와 아래 상자를 잇는 계층 모양)다. World·Local과 같은 선 굵기로 그린다.
+- 컴포넌트 트리(47장 CT1)에서 컴포넌트를 고르면 그 컴포넌트의 부모 축을 쓴다. 같은 식이라 따로 할 일이 없다.
+
+| ID | 결정 | 버린 안 | 상태 |
+|---|---|---|---|
+| STD296 | 좌표계는 World·Local·Parent 셋이다. Explicit은 회전 값을 축마다 따로 쓰는 짐벌 고리가 필요하고 UE도 기본이 꺼짐이라 두지 않는다 | 넷 모두 | 확정(권장안) |
+| STD297 | 부모가 없는 것을 골라도 Parent를 고를 수 있고 World 축으로 보인다. 고른 값은 바꾸지 않는다 | 부모가 없으면 메뉴에서 끔(여러 개를 오갈 때 값이 흔들린다) | 확정(UE) |
+
+시험: 회전한 부모에 붙인 actor의 이동 축이 부모 축과 같음(자기 회전과 무관), 부모 없음은 World 축, 절대 회전은 World 축, 크기 모드는 Local이고 돌아오면 Parent, 순환 순서 셋, 메뉴 라디오와 아이콘, 화면(회전한 부모와 자식 큐브를 세 좌표계로 캡처).
+
 ### 42.9 ST9c1 클릭·사각형 선택 상세(개정 7·10)
 
 렌더 계약은 Renderer 문서 49장(개정 494 — SP-RN2)이다. 이름은 그 장의 것을 그대로 쓴다. `RenderSceneSubsystem::FindComponent`·`SetEditorSelection`은 렌더 세션이 SP-RN2와 함께 더한다(WorldIntegration — push 알림 뒤 구현).
@@ -309,3 +338,4 @@
 | 9 | 2026-12-19 | 사용자 보고("선택 모드가 없다 — 이동·회전·크기만 있다"): 42.8절 5에 Select 모드(UE `SelectMode` Q — `WM_None`, gizmo 없음·순환 안 함), 툴바 모드 버튼 넷, STD277 |
 | 10 | 2026-12-22 | ST9c1b 구현 반영(42.9절): `CollectEditorPicks`는 `Result<void>`, 버린 결과 로그는 Debug, 대기 중 다시 그리기, 사각형 집합은 Spawn 순서, 외곽선은 문서 revision마다 차이만 다시 맞춤, self-test 길(`RunSelfCheck`·`drawFrames`). ST9c1c: 편집 요소 고르기(`NotePickFrame`·`FindVisualizerComponent`)와 모양 선 선택색. 리뷰 반영: 잃은 결과 알림(`OnEditorPickResultLost`), 싣기 실패한 프레임이 원소를 보냄으로 적지 않음, 외곽선·사각형 집합을 정렬로 |
 | 11 | 2026-12-22 | 사용자 보고("기즈모에 UE 가이드가 하나도 없다"): 42.8절 8 끌기 가이드(ST9c2b) — UE 5.8 값, UI 층 그리기 STD286(STD252를 대신함), 크기 머리 이동·평면·균일의 축 표시 STD287, 거리 단위·소수 규칙 |
+| 12 | 2026-12-22 | 사용자 요청("UE 5.8에는 parent 스페이스가 있다"): 42.8절 9 Parent 좌표계(ST9c2c) — UE 5.8 확인, 좌표계 셋 STD296, 부모 없음 STD297, 좌표계 메뉴 |
