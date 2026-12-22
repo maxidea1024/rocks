@@ -26,6 +26,8 @@
 // 스레드: World 소유 스레드(Game) 전용이다.
 namespace rocks {
 
+struct LevelPlacementMember;
+
 // 배치 하나의 원형 공급 결과다(14.7절 PF5e3).
 struct PrefabPlacementSource {
     // PrefabWorld와 같은 구성의 해석된 원형이다.
@@ -167,6 +169,8 @@ private:
                                   void* user) noexcept;
     static Result<void> OnSync(World& world, ObjectHandle level, LevelPlacementSyncPurpose purpose,
                                Array<InstancedStruct<>>& out, void* user) noexcept;
+    // actor를 펼친 추적 인스턴스다(instanceGuid — 배치 기록 값). 추적 Actor가 아니면 빈 값이다.
+    static LevelPlacementMember OnMemberOf(World& world, ObjectHandle actor, void* user) noexcept;
     // level이 이 World의 Level인지다(레코드가 있음).
     bool LevelAlive(ObjectHandle level) const noexcept;
     // Level 레코드가 없어진 보관 항목을 지운다(World에 Level 파괴 통지가 없다 — 16.6a절).

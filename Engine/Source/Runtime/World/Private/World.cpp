@@ -158,12 +158,13 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       componentNameCounters_(allocator), pendingStart_(allocator),
       pendingComponentStart_(allocator), destroyActors_(allocator), destroyComponents_(allocator),
       regenerationSlots_(allocator), regenerationEnded_(allocator),
-      regenerationListeners_(allocator),
+      regenerationListeners_(allocator), regenerationPrepareListeners_(allocator),
       worldSettingsType_(desc.worldSettingsType != TypeId{} ? desc.worldSettingsType
                                                             : ObjectTypeIdOf<WorldSettings>()),
-      worldSettingsListeners_(allocator), levelListeners_(allocator), gcBudget_(desc.gcBudget),
-      gcScheduler_(desc.gcScheduler), settings_(desc.settings), tags_(desc.tags),
-      collisionProfiles_(allocator), gcSchedule_(desc.gcSchedule) {
+      worldSettingsListeners_(allocator), levelListeners_(allocator),
+      streamingProviders_(allocator), gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler),
+      settings_(desc.settings), tags_(desc.tags), collisionProfiles_(allocator),
+      gcSchedule_(desc.gcSchedule) {
     kind_ = desc.kind;
     outer_ = desc.outerSubsystems;
     registryPolicyConflict_ = desc.objects.policy.worldOnlyCreationKey != nullptr;
@@ -727,6 +728,25 @@ World::ComponentSlot World::ComponentSlotAt(ObjectHandle actor, usize index) noe
         return slot;
     });
     return found ? found.Value() : ComponentSlot{};
+}
+
+ObjectHandle World::FindComponent(ObjectHandle actor, TypeId type) noexcept {
+    ObjectAccessScope scope(Access());
+    for (usize index = 0;; ++index) {
+        const ComponentSlot slot = ComponentSlotAt(actor, index);
+        if (index >= slot.count) {
+            return {};
+        }
+
+        if (slot.component.IsNull() || IsPendingDestroy(slot.component)) {
+            continue;
+        }
+
+        const auto lease = objects_.AcquireType(Access(), slot.component);
+        if (lease && lease.Value().IsA(type)) {
+            return slot.component;
+        }
+    }
 }
 
 ObjectHandle World::ComponentAt(ObjectHandle actor, usize index) noexcept {

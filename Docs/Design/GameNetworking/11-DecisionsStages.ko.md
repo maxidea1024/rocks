@@ -67,6 +67,8 @@
 | NWD57 | 클라이언트 World에서 `HasAuthority()`는 로컬 묶음(복제로 받지 않았고 루트 Actor와 그 component에 복제 클래스가 없는 묶음)만 참이다. 복제 클래스의 instance는 언제나 거짓이다(복제가 끊겨 남은 객체 포함). UE `TearOff`와 다르다 | 권한 구역을 클래스 단위로 뺀 빌드와 빼지 않은 빌드의 동작이 같아야 한다(6.14·8.6절) |
 | NWD58 | 예측 입력은 구성원 자리 번호가 붙은 조각의 목록이다. 묶음 구성이 바뀌어도 남은 구성원의 입력은 그대로 쓰인다 | 구성 전체를 번호 하나로 묶으면 무기를 바꿀 때마다 이동 입력까지 버려진다(9.2절) |
 | NWD59 | 접속 검증에 빌드 ID를 쓰지 않는다. 빈도 제한 값은 schema 해시에 넣지 않는다. schema 묶음은 안정 타입 ID 순으로 모은다 | 서버만 고친 빌드와 플랫폼별 빌드가 붙어야 한다. 호환은 해시가 정한다(5.2·6.2절) |
+| NWD60 | 접속·검증·승인은 엔진을 모르는 `NetSession`에 두고 `NetHost`가 World와 잇는다 | 봇과 시험이 엔진 없이 접속한다. 접속 규칙이 World 수명과 섞이지 않는다 |
+| NWD61 | 상태 질의 하나가 운영 감시·서버 목록·LAN 찾기·개발용 키 받기를 겸하고 서버는 게임 소켓으로 답한다 | 형식과 한도가 하나다. 찾기 전용 port를 여러 서버가 나눠 받는 문제가 없다(5.9절) |
 
 ## 11.2 UE와 다른 점
 
@@ -103,7 +105,7 @@
 | NW1 | `NetBase`(bit reader·writer, tick 타입), `NetSocket`(Win64·Posix·메모리) | 통계 등록부, `socket.*`, 조건 시뮬레이터, `NetTestBed` 뼈대(가상 시각) |
 | NW2 | 연결: handshake(보안 채널 4절), 패킷 번호·ACK·RTT, frame, keep-alive·timeout·`Close`, 방어(3.12절) | `handshake.*`·`packet.*`·`conn.*`, 연결 이벤트 이력, 캡처 ring과 `net-report` 기본, `net.conns` |
 | NW3 | 신뢰 메시지·조각, 대역 예산과 적응, 주소 이동·경로 확인 | `reliable.*`·`rate.*`·`budget.*`, overlay 1 |
-| NW4 | 세션: `NetHost`, 접속 검증·승인, `NetMode::Client` 경로, `open`·`disconnect`, LAN 찾기, 상태 질의, Server 타깃 실행(BuildTargets BS7) | `session.*`, 종료 사유, `net.status`, 접속 요약 로그 |
+| NW4 | 세션: `NetHost`, 접속 검증·승인, `NetMode::Client` 경로, `open`·`disconnect`, LAN 찾기, 상태 질의, Server 타깃 실행(BuildTargets BS7). 넷으로 나눈다: NW4a 세션 핵심(`NetSession`), NW4b 상태 질의·LAN 찾기, NW4c 엔진 연결(`NetGame`, 엔진 런타임 44.2·44.4·44.5절), NW4d Server 타깃 | `session.*`, 종료 사유, `net.status`, 접속 요약 로그 |
 | NW5 | schema(메타 컴파일러 지정자), 직렬화기, 양자화, 변경 통지, 상태 저장소 | `net.schema`, `verify_dirty`, `quantize.clamped` |
 | NW6 | 복제 핵심: 등록부, `LevelBlock`, 생성·파괴, subobject, 참조·토큰, 조건·그룹, 역할, `State` frame, 확정·손실, 프레임워크 객체 복제, 초기 동기화. 필터는 `Always`·`OwnerOnly` | `net.object`, `record_guards`, `checksum`, 타입별 byte, `net.top` |
 | NW7 | RPC(8장), 치트 전달 | `rpc.*`, `net.rpcs` |

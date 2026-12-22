@@ -30,7 +30,7 @@ namespace rocks {
 // - instanceSurfaces: (instance, section). 인스턴스 공간 조합을 쓰는 section마다 정확히 하나다
 // 같은 정렬 키는 둘 있을 수 없다. 검사는 ValidateBakeScene이다.
 //
-// stationaryChannels(IG6)는 그 단계가 더한다. 지금 파일에는 빈 chunk로만 있다.
+// - shadowChannels: lights와 같은 번호(길이도 같다). AssignShadowChannels가 만든다
 //
 // 예:
 //   BakeScene scene(allocator);
@@ -42,8 +42,8 @@ struct BakeScene {
     explicit BakeScene(Allocator& allocator) noexcept
         : meshes(allocator), instances(allocator), instanceMaterials(allocator),
           allocations(allocator), materialCombos(allocator), materialSurfaces(allocator),
-          instanceSurfaces(allocator), lights(allocator), importanceVolumes(allocator),
-          densityVolumes(allocator), portals(allocator) {
+          instanceSurfaces(allocator), lights(allocator), shadowChannels(allocator),
+          importanceVolumes(allocator), densityVolumes(allocator), portals(allocator) {
     }
 
     BakeSceneSettings settings;
@@ -57,6 +57,8 @@ struct BakeScene {
     Array<BakeMaterialSurface> materialSurfaces;
     Array<BakeInstanceSurface> instanceSurfaces;
     Array<BakeLight> lights;
+    // 광원마다 정적 그림자 채널(0–3)이다. NoShadowMapChannel(−1)이면 채널이 없다.
+    Array<int32> shadowChannels;
     Optional<BakeSky> sky;
     Array<BakeImportanceVolume> importanceVolumes;
     Array<BakeDensityVolume> densityVolumes;

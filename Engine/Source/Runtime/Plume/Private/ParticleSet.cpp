@@ -11,6 +11,24 @@ namespace {
 
 constexpr int32 InitialBuffers = 2;
 
+// source의 from행을 destination의 to행으로 복사한다(모든 성분 종류).
+void CopyParticleRow(const PlumeDataSetLayout& layout, const ParticleBuffer& source, int32 from,
+                     ParticleBuffer& destination, int32 to) noexcept {
+    const usize fromRow = static_cast<usize>(from);
+    const usize toRow = static_cast<usize>(to);
+    for (uint32 component = 0; component < layout.FloatComponentCount(); ++component) {
+        destination.FloatComponent(component)[toRow] = source.FloatComponent(component)[fromRow];
+    }
+
+    for (uint32 component = 0; component < layout.Int32ComponentCount(); ++component) {
+        destination.Int32Component(component)[toRow] = source.Int32Component(component)[fromRow];
+    }
+
+    for (uint32 component = 0; component < layout.HalfComponentCount(); ++component) {
+        destination.HalfComponent(component)[toRow] = source.HalfComponent(component)[fromRow];
+    }
+}
+
 } // namespace
 
 ParticleSet::ParticleSet() noexcept
@@ -174,12 +192,24 @@ int32 ParticleSet::BufferCount() const noexcept {
 }
 
 PlumeVmDataSetBinding ParticleSet::MakeVmBinding(int32 outputOffset, bool readCurrent) noexcept {
+    return MakeVmBinding(0, outputOffset,
+                         readCurrent ? ParticleBindingInput::Current : ParticleBindingInput::None);
+}
+
+PlumeVmDataSetBinding ParticleSet::MakeVmBinding(int32 inputOffset, int32 outputOffset,
+                                                 ParticleBindingInput input) noexcept {
     PlumeVmDataSetBinding binding;
-    if (readCurrent && current_ != nullptr) {
-        binding.inputFloat = current_->FloatColumns();
-        binding.inputInt32 = current_->Int32Columns();
-        binding.inputHalf = current_->HalfColumns();
-        binding.inputRowCount = current_->InstanceCount();
+    const ParticleBuffer* source = input == ParticleBindingInput::Current       ? current_
+                                   : input == ParticleBindingInput::Destination ? destination_
+                                                                                : nullptr;
+    if (source != nullptr) {
+        binding.inputFloat = source->FloatColumns();
+        binding.inputInt32 = source->Int32Columns();
+        binding.inputHalf = source->HalfColumns();
+        binding.inputOffset = inputOffset;
+        binding.inputRowCount = input == ParticleBindingInput::Destination
+                                    ? source->AllocatedCount()
+                                    : source->InstanceCount();
     }
 
     binding.outputFloat = destination_->FloatColumns();
@@ -192,6 +222,87 @@ PlumeVmDataSetBinding ParticleSet::MakeVmBinding(int32 outputOffset, bool readCu
     }
 
     return binding;
+}
+
+Result<void> ParticleSet::RemoveRowSwap(int32 row) noexcept {
+    if (layout_ == nullptr || destination_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (layout_->RequiresPersistentIds()) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (current_ == nullptr || row < 0 || row >= current_->InstanceCount()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const int32 last = current_->InstanceCount() - 1;
+    if (!current_->IsBeingRead()) {
+        CopyParticleRow(*layout_, *current_, last, *current_, row);
+        current_->SetInstanceCount(last);
+        return Result<void>::Success();
+    }
+
+    // 읽는 쪽이 있는 버퍼는 바꾸지 않는다: 앞 last행을 새 버퍼에 복사하고 지운 자리에 마지막 행을
+    // 둔다.
+    ParticleBuffer* source = current_;
+    if (auto begun = BeginSimulate(); !begun) {
+        return Result<void>::Failure(begun.Error());
+    }
+
+    if (auto allocated = Allocate(last, true); !allocated) {
+        EndSimulate(false);
+        return allocated;
+    }
+
+    if (row < last) {
+        CopyParticleRow(*layout_, *source, last, *destination_, row);
+    }
+
+    SetDestinationCount(last);
+    EndSimulate();
+    return Result<void>::Success();
+}
+
+Result<int32> ParticleSet::AppendRow(const ParticleBuffer& source, int32 row) noexcept {
+    using RowResult = Result<int32>;
+    if (layout_ == nullptr || destination_ != nullptr) {
+        return RowResult::Failure(ErrorCode::WrongContext);
+    }
+
+    if (layout_->RequiresPersistentIds()) {
+        return RowResult::Failure(ErrorCode::Unsupported);
+    }
+
+    if (source.layout_ != layout_ || row < 0 || row >= source.InstanceCount()) {
+        return RowResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // source가 현재 버퍼여도 된다(쓰기 버퍼는 늘 다른 버퍼다). 이 셋의 현재 아닌 버퍼는 쓰기 버퍼로
+    // 다시 쓰일 수 있어 막는다.
+    if (&source != current_) {
+        for (const ParticleBuffer* buffer : buffers_) {
+            if (buffer == &source) {
+                return RowResult::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+    }
+
+    const int32 count = current_ != nullptr ? current_->InstanceCount() : 0;
+    if (auto begun = BeginSimulate(); !begun) {
+        return RowResult::Failure(begun.Error());
+    }
+
+    if (auto allocated = Allocate(count + 1, true); !allocated) {
+        EndSimulate(false);
+        return RowResult::Failure(allocated.Error());
+    }
+
+    CopyParticleRow(*layout_, source, row, *destination_, count);
+    SetDestinationCount(count + 1);
+    EndSimulate();
+    return RowResult::Success(count);
 }
 
 Result<void> ParticleSet::BeginIdUpdate(int32 spawnRows) noexcept {

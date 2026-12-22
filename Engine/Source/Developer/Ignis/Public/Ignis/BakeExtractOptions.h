@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/CancelToken.h>
 #include <Core/Containers/Span.h>
 #include <Object/ObjectHandle.h>
 
@@ -42,6 +43,8 @@ inline constexpr uint64 BakeSurfaceWorkingBytes = 512ull << 20;
 // - evaluateSurfaces: 거짓이면 머티리얼 표면을 평가하지 않는다. 지문만 필요할 때(구운 결과가
 //   최신인지 확인) 쓴다. 지문은 같고, scene.materialSurfaces·instanceSurfaces의 채널이 비어
 //   굽기에 넘길 수 없다.
+// - cancel: 단계 사이와 하늘 capture의 texel 줄마다 본다. 취소하면 추출은 Cancelled 오류이고 결과는
+//   빈다.
 //
 // 예:
 //   BakeExtractOptions options;
@@ -60,6 +63,7 @@ struct BakeExtractOptions {
     uint64 surfaceWorkingBytes = BakeSurfaceWorkingBytes;
     NuggetCache* nuggets = nullptr;
     bool evaluateSurfaces = true;
+    CancelToken cancel;
 };
 
 } // namespace rocks

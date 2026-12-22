@@ -289,6 +289,42 @@ TEST(AssetManagerPrepare_PreparedThenLoads) {
     CHECK(prepare.preparer.pathKeyMisses > 0);
 }
 
+// 준비 중에 바꾼 우선순위는 준비가 끝나 로더에 요청할 때 쓴다(Docs/Design/WorldStreaming 4.3.1절).
+TEST(AssetManagerPrepare_SetPriorityWhilePreparing) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PrepareRig prepare(env);
+    REQUIRE(StartChain(prepare));
+    ReadyRecord ready(env.allocator);
+    LoadTicket ticket = prepare.Watch(2, ready);
+    REQUIRE(ticket.IsValid());
+    REQUIRE(prepare.Snapshot().preparingTickets == 1);
+    // 준비자가 거절하면 그 오류이고 로더에 넘길 값도 그대로다(다음 성공이 정한다).
+    prepare.preparer.priorityError = ErrorCode::WrongContext;
+    CHECK(prepare.rig.manager->SetPriority(ticket, LoadPriority::Critical).Error() ==
+          ErrorCode::WrongContext);
+    prepare.preparer.priorityError = ErrorCode::None;
+    REQUIRE(prepare.rig.manager->SetPriority(ticket, LoadPriority::High));
+    CHECK(prepare.preparer.priorityChanges == 1 &&
+          prepare.preparer.lastPriority == LoadPriority::High);
+    prepare.rig.io.hold = true;
+    REQUIRE(prepare.preparer.Cook(2));
+    AssetManagerSnapshot snapshot = prepare.Snapshot();
+    for (uint32 round = 0; round < 8 && snapshot.loader.units.IsEmpty(); ++round) {
+        REQUIRE(prepare.rig.Pump());
+        snapshot = prepare.Snapshot();
+    }
+
+    REQUIRE(!snapshot.loader.units.IsEmpty());
+    for (const AssetLoaderUnitInfo& unit : snapshot.loader.units) {
+        CHECK(unit.priority == LoadPriority::High);
+    }
+
+    prepare.rig.io.hold = false;
+    REQUIRE(prepare.SettleUntil(ready));
+    CHECK(ready.error == ErrorCode::None);
+}
+
 // 로드한 에셋의 Hard 의존(AppendLoadedHardDependencies)은 준비자(에디터 소스) 모드에서도 쿠킹
 // 매니페스트 모드와 같은 목록이다.
 TEST(AssetManagerPrepare_LoadedHardDependenciesMatchManifest) {

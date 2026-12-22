@@ -256,6 +256,15 @@ Result<AssetId> World::GetLevelAsset(ObjectHandle level) const noexcept {
     return Result<AssetId>::Success(record->levelAsset);
 }
 
+Result<int32> World::GetLevelStreamingCell(ObjectHandle level) const noexcept {
+    const LevelRecord* record = FindLevelRecord(level);
+    if (record == nullptr) {
+        return Result<int32>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Result<int32>::Success(record->streamingCell);
+}
+
 Result<Transform> World::GetLevelTransform(ObjectHandle level) const noexcept {
     const LevelRecord* record = FindLevelRecord(level);
     if (record == nullptr) {

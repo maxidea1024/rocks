@@ -47,7 +47,12 @@ UE 5.8 원본을 대조했다. 이 장의 `:줄`은 아래 파일의 줄이다.
 - 단계 종류 `ValueLocationStepKind::RuntimeMember`를 더한다. `index`는 멤버 번호이고, 결과는 그 칸 안의 값 주소(위 표에서 주소가 있는 멤버) 또는 칸 주소(없는 멤버)다. 어느 쪽인지는 단계 칸 `slotPart`(`Slot`·`Text`·`Structure`)가 정한다.
 - 배치는 멤버 번호로만 찾는다. 단계를 푼 배치와 실행 중 값의 배치가 같은지는 쓰는 쪽이 확인한다. id만으로는 모자란다. 묶음 TypeId는 서술 해시라 id가 같으면 멤버 번호는 같지만, 멤버 struct가 `RegisterRevision`으로 바뀌면 같은 id의 새 배치가 등록되고 옛 배치는 retired로 남는다. 그래서 밖에서 받는 묶음(8.5절)은 배치 주소(`PropertyBag::Layout()`)로 비교한다. template 기본값의 사본인 자리는 늘 같은 배치다.
 - Struct 멤버 다음 단계는 보통 struct처럼 내려간다.
-- 묶음 값 자체(클래스·struct의 `PropertyBag` 멤버) 안으로는 여전히 내려가지 않는다(`NotStruct`). 묶음은 root로만 연다. UE도 binding 소스·대상은 매개변수 struct이고 노드 instance 안 묶음 멤버로 내려가는 경로는 없다.
+- struct의 `PropertyBag` 멤버 안으로도 내려간다(SR5c3). UE도 노드 instance 안 묶음 멤버를 잇는다(`StateTree.Parameters.Value.X`).
+  - `instancedTypes`의 그 단계 항목은 묶음 struct 형식(`PropertyBag::StructType`)이다. 비면 `NotFound(InstancedEmpty)`, 등록된 묶음 struct가 아니면 `NotFound(NotStruct)`다. 형식은 `PropertyBagLayouts::AcquireById`로 열고 lease는 `InstancedLeases`에 든다.
+  - 단계 종류 `Bag`이 배치(`bagLayout`)를 들고, 그다음 단계가 `RuntimeMember`다. 실행 중 묶음이 비었거나 배치가 바뀌었으면 `BagLayoutMismatch`다. 끝 값의 `Flags()`는 묶음에 이르기까지의 경로 것이다.
+  - 묶음 안 struct 멤버에 다시 묶음이 있어도 같은 규칙으로 내려간다. binding 컴파일은 노드 instance 기본값에 담긴 묶음의 배치를 쓴다. 소스와 대상 모두 된다.
+  - `AcquireById`는 지금 revision을 연다. 기본값의 묶음이 그 배치가 아니면(멤버 struct가 `RegisterRevision`으로 바뀌기 전의 값) Error `State Tree ({Asset}) {Owner}: property bag in binding path {Path} has an outdated layout`(`TypeMismatch`)로 컴파일이 실패한다. 그대로 두면 실행이 늘 `BagLayoutMismatch`로 멈춘다.
+  - property ref는 묶음 배치까지 같은 자리만 번호를 나눠 쓴다(8.7절).
 
 **칸 값의 읽기·쓰기**
 
@@ -91,7 +96,7 @@ struct ValueSlotAccess {
 - 끝 값 정보에 `SlotAccess()`·`ElementSlotAccess()`와 `ErasedCopy()`(형식 지움 상자 사이의 복사 함수 — 그 밖은 null)를 더한다. `ErasedCopy()`가 있는지가 "형식 지움 컨테이너" 표시도 겸한다(`EndType::erased`). `BagContainer` 복사는 대상 끝의 이 함수를 부른다.
 - 배치 사이 상자 복사(`CopyErasedArrayValue`·`CopyErasedMapValue`)는 묶음 옮기기(2.13절)의 것을 파일로 떼어 같이 쓴다. 값 자리 쪽은 struct 연산을 배치에서 찾지 않고 대상 상자가 쥔 것(`ErasedArray::Inner()`·`ErasedMapShape::valueInner`)을 넘긴다. 묶음의 상자는 늘 자기 배치의 연산을 쥐므로 같은 것이다.
 - `String`·Soft 원소 `Array`(생성 상자)는 길이 함수가 없다. 원소가 allocator 없이 만들어지지 않아서이며 C++ 멤버의 `resize`와 같은 규칙이다. 같은 형식끼리는 상자 복사(`Complex`)라 필요 없고, 파생 대상 Soft 배열 복사는 7.7절에도 없다.
-- 묶음 단계는 첫 단계뿐이다(`ValueLocationBag::ResolveStep`). 그 뒤 struct 안 경로는 보통 길을 탄다. 묶음 필드에는 용도 플래그가 없어 `Flags()`의 시작 값은 0이다.
+- 묶음 멤버를 고르는 단계는 root가 묶음일 때의 첫 단계와 `Bag` 단계 다음이다(`ValueLocationBag::ResolveStep`). 그 뒤 struct 안 경로는 보통 길을 탄다. 묶음 필드에는 용도 플래그가 없어 root가 묶음이면 `Flags()`의 시작 값은 0이다.
 - 객체 소스 → 묶음 weak 멤버(`ObjectHandle`)도 칸 접근 표로 쓴다.
 - 끝 값의 형식 정보를 만드는 함수는 `StateTreeCopyRules::EndTypeOf`로 옮겼다(컴파일과 시험이 같은 것을 쓴다).
 
@@ -262,7 +267,7 @@ StateTreeParameterRef health = StateTreeParameterRef::To<float>();
 
 - `StateTreeParameterRef`(UE `FStateTreeBlueprintPropertyRef`)는 가리킬 형식을 값으로 저장한다: `valueType`(`StateTreeRefValueType` — 묶음 값 종류와 같은 목록), `typeId`(enum·struct·대상 클래스), `isArray`, `optional`. 번호는 저장하지 않는다. 형식은 하나뿐이다. 여러 형식을 받는 것은 노드의 `StateTreePropertyRef`만 한다(UE와 같다).
 - 매개변수 묶음에만 둔다(struct 멤버 안에 있어도 된다. 묶였는지는 최상위 멤버만 본다 — 노드 ref와 같다). 노드 instance에 두고 묶으면 Error `... parameter reference {Path} can only be used in parameters`다. 묶음에 `StateTreePropertyRef`를 두면 형식이 저장되지 않으므로 지금처럼 Unsupported Error다.
-- 전역 매개변수에 든 ref는 채울 부모가 없다. 소스로 쓰면 Unsupported Error다. 연결 에셋(SR4d)이 푼다.
+- 전역 매개변수에 든 ref는 이 에셋을 부르는 LinkedAsset 상태가 채운다(SR4d2 — 10.11절). 직접 시작한 tree에서는 묶이지 않은 것이다.
 
 | 대상 | 소스 | 결과 |
 |---|---|---|
@@ -303,7 +308,7 @@ StateTreeParameterRef health = StateTreeParameterRef::To<float>();
 - 쓴 값은 바로 소스 자리에 있다. 그 자리를 소스로 하는 뒤 노드의 입력 복사가 새 값을 읽는다.
 - 노드 콜백 밖에서 쓰는 것(UE `GetPtrFromStrongExecutionContext`)은 약한 실행 문맥과 함께 SR3d다.
 
-- struct 값을 통째로 복사하면 그 안의 ref도 번호까지 복사된다(UE와 같다). 번호는 template의 것이라 같은 template의 instance 안에서는 뜻이 같다. 다른 template의 instance로 옮기지 않는다(막지 않는다 — 번호가 범위 밖이면 Fatal이고 안이면 다른 자리를 가리킨다).
+- struct 값을 통째로 복사하면 그 안의 ref도 번호까지 복사된다(UE와 같다). 번호는 template의 것이라 같은 template의 instance 안에서는 뜻이 같다. 다른 template의 instance로 옮기지 않는다(전역 매개변수에서 통째로 복사하는 것만 막는다 — SRD93. 그 밖에는 번호가 범위 밖이면 Fatal이고 안이면 다른 자리를 가리킨다).
 - C++ 쪽 배열을 늘릴 때 원소는 `MakeAllocatedValue`로 만든다. allocator로만 만드는 struct의 배열도 `TryRead`한다.
 
 **결정적 결과**: 참조 번호는 (대상 노드 번호, 에셋 binding 순번) 순으로 매긴다.
@@ -312,7 +317,8 @@ StateTreeParameterRef health = StateTreeParameterRef::To<float>();
 
 | 시험 | 내용 |
 |---|---|
-| Core `ValueLocation_Bag*`(SR2c1) | 종류마다 load·store와 정규형(음수 좁은 정수·enum을 쓴 뒤 묶음 `GetInt64`·`PropertyBagIdentical`이 같은 값), struct 멤버 안 경로, 생성 상자 Array·`ErasedArray` 원소와 길이, 범위 밖 miss, 묶음 멤버 안으로 내려가기 거부, 없는 서술 id |
+| Core `ValueLocation_Bag*`(SR2c1) | 종류마다 load·store와 정규형(음수 좁은 정수·enum을 쓴 뒤 묶음 `GetInt64`·`PropertyBagIdentical`이 같은 값), struct 멤버 안 경로, 생성 상자 Array·`ErasedArray` 원소와 길이, 범위 밖 miss, 없는 서술 id. SR5c3: struct 멤버인 묶음 안으로 내려가기(단계·lease), 배치가 바뀌거나 빈 묶음의 miss, 실패 사유. 플래그는 용도 플래그가 있는 묶음 필드가 생길 때 시험한다 |
+| `StateTreeParameters_CompileOutdatedInstanceBag`, `StateTreeEvents_CompileRejectsBagPayload`, `StateTreeRunParallelBinding_ReadsFromParameters`(SR5c3) | 옛 배치의 묶음은 컴파일 오류이고 지금 배치면 통과, 묶음이 든 struct는 event의 payload가 될 수 없음, 묶음 안의 값을 소스로 읽음 |
 | `StateTreeCopyValues_Bag*`(SR2c1) | 복사 함수를 바로 부른다(묶음이 binding root가 되는 것은 SR2c2부터다). 묶음 → C++ 멤버, C++ 멤버 → 묶음, 묶음 → 묶음의 복사 종류 전부(승격·강등 포화·weak·Soft·Class·Array·Map·Set), enum 배열의 길이와 이웃 원소 보존, Map·Set ↔ C++ Error, 할당 실패 때 대상 그대로 |
 | `StateTreeParameters_Compile*`(SR2c2) | id 규칙(빈 묶음 0 허용·0 Error·겹침), 접근 규칙 표의 줄마다 양성·음성(조상 상태의 매개변수·task, 형제 상태, 자기 상태의 task, 자기 자신), 전역 대상 Error, 출력 binding, 결정적 결과(같은 에셋 두 번) |
 | `StateTreeParameters_Global*`(SR2c2) | 기본값, Start 인자, 배치가 다른 인자(Error 뒤 기본값 — 같은 id의 옛 revision 포함), 자기 `GlobalParameters()`로 다시 시작, `SetGlobalParameters`(다음 복사부터·형식 다름·시작 전·멈춘 뒤·`TreeStart`와 전역 `EnterState` 안에서 바꾼 값을 첫 선택이 읽음), 노드 출력으로 쓰기, Stop 뒤 다시 Start하면 기본값 |

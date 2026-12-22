@@ -19,21 +19,22 @@ struct BakeSurfaceChannelUse {
 // blend mode와 castShadowAsMasked(유효 MaterialLightBakeSettings)로 있는 채널을 정한다.
 // 평가(채우기)와 장면 검사가 이 함수 하나를 쓴다.
 // - albedo·normal: Opaque·Masked
-// - opacity: Masked, 또는 Translucent 계열이고 castShadowAsMasked(직접 그림자 광선이 alpha test를
-//   한다)
+// - opacity: Masked와 Modulate가 아닌 Translucent 계열이다. castShadowAsMasked의 alpha test와 하늘
+//   capture의 합성(14.12.5절)이 읽는다. Modulate는 castShadowAsMasked일 때만 있다.
 // - transmission: Translucent 계열(castShadowAsMasked여도 있다. 직접 그림자가 아닌 광선은 투과색을
 //   곱한다 — 결정 IGD81)
 // - emissive: 언제나
 //
-// 예: BakeChannelsOf(BakeBlendMode::Translucent, false) → transmission·emissive만 참.
+// 예: BakeChannelsOf(BakeBlendMode::Translucent, false) → opacity·transmission·emissive만 참.
 constexpr BakeSurfaceChannelUse BakeChannelsOf(BakeBlendMode blendMode,
                                                bool castShadowAsMasked) noexcept {
     const bool masked = blendMode == BakeBlendMode::Masked;
-    const bool translucent = !masked && blendMode != BakeBlendMode::Opaque;
+    const bool translucent = IsTranslucentBakeBlend(blendMode);
 
     BakeSurfaceChannelUse use;
     use.albedo = !translucent;
-    use.opacity = masked || (translucent && castShadowAsMasked);
+    use.opacity =
+        masked || (translucent && (blendMode != BakeBlendMode::Modulate || castShadowAsMasked));
     use.transmission = translucent;
     use.emissive = true;
     use.normal = !translucent;

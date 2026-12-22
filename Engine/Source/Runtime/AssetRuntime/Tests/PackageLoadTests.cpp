@@ -426,8 +426,8 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 라이트맵 설정 제약 경고다(Docs/Design/Ignis 14.7.3절 IG2b).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::LightmapSettingAdjusted);
+    // 마지막 값은 맵에 없는 층 경고다(Docs/Design/WorldStreaming 3.9절).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::StreamingUnknownLayer);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -445,5 +445,12 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::LocalizedVariantTypeNotSupported));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapUvPackFailed));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapSettingAdjusted));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidStreamingSettings));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingDescriptorsStale));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingCellTooLarge));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingClusterFixed));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingPlacementStale));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingUnknownGrid));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingUnknownLayer));
 }
 } // namespace package_load_tests_file

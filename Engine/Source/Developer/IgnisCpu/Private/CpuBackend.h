@@ -27,6 +27,18 @@ public:
     Result<void> Accumulate(BakeRowRange rows, uint32 firstSample, uint32 sampleCount,
                             BakeUnitData& data, const CancelToken& cancel) noexcept override;
 
+    const BakeTraceScene& TraceScene() const noexcept override {
+        return trace_.Value();
+    }
+
+    Result<void> TraceOccluders(Span<const BakeRay> rays, Span<float> distances,
+                                const CancelToken& cancel) noexcept override;
+    Result<void> FindBuriedPoints(Span<const BakeBuriedProbe> probes, Span<uint8> isBuried,
+                                  const CancelToken& cancel) noexcept override;
+    Result<void> CaptureSky(Span<const BakeSkyRay> rays, const BakeSkyMedium& medium,
+                            Span<BakeSkySample> samples,
+                            const CancelToken& cancel) noexcept override;
+
 private:
     ErrorCode PrepareTables(const BakeScene& scene, const CancelToken& cancel) noexcept;
     ErrorCode AccumulateRows(BakeRowRange rows, uint32 firstSample, uint32 sampleCount,

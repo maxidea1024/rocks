@@ -4,17 +4,18 @@
 
 ## 2.1 모듈
 
-모두 `Engine/Source/Runtime/`에 둔다. 아래로 갈수록 위 모듈에 의존한다. `NetBase`–`NetTransport`는 Core 계층 모듈에만 의존해서 엔진 없이 도구 프로그램(relay 서버)이 쓸 수 있다.
+모두 `Engine/Source/Runtime/`에 둔다. 아래로 갈수록 위 모듈에 의존한다. `NetBase`–`NetSession`은 Core 계층 모듈에만 의존해서 엔진 없이 도구 프로그램(relay 서버)이 쓸 수 있다.
 
 | 모듈 | 내용 | 의존 |
 | --- | --- | --- |
 | `NetBase` | `NetAddress`, bit 단위 reader·writer, tick 타입, 통계 등록부 `NetStats`(10.2절), 캡처 레코드 타입 | Base, Core, TraceCapture |
 | `NetSocket` | UDP 소켓 backend(Win64·Posix·메모리), 일괄 송수신, 조건 시뮬레이터, 호스트 이름 풀기. CVar를 모른다(설정은 구조체로 받고, `net.socket.*`·`net.sim.*` CVar는 소켓을 여는 `NetTransport`가 등록한다) | NetBase, PlatformBase |
 | `NetTransport` | 연결, 패킷 번호·ACK, frame, 신뢰 메시지, 조각, 대역 예산, 경로, rendezvous·relay 프로토콜, 캡처 ring | NetSocket, Crypto, Task, Config |
+| `NetSession` | 접속 메시지와 검증·승인, 참가 전 한도, 세션 정보, 상태 질의와 LAN 찾기(5장). 엔진 타입을 모른다(`NetBot`의 `store` 방식과 시험이 엔진 없이 접속한다) | NetTransport, Crypto, Config |
 | `NetMatchClient` | 매치메이킹 메시지, 연결을 구동하는 `MatchClient`·`MatchHostAgent`, 승인 토큰 검증 함수(12장). 엔진 타입을 모른다 | NetTransport, Crypto |
-| `NetReplication` | 복제 객체 등록부, schema, 상태 저장소, 변경 통지, 필터, 우선순위, delta, RPC 전달 | NetTransport, ObjectRuntime, MetaSchema, SpatialIndex |
+| `NetReplication` | 복제 객체 등록부, schema, 상태 저장소, 변경 통지, 필터, 우선순위, delta, RPC 전달 | NetSession, ObjectRuntime, MetaSchema, SpatialIndex |
 | `NetPrediction` | tick 시계, 입력 stream, 예측 상태 이력, 보정·재실행, 보간 버퍼, 되감기 이력 | NetReplication, DeterministicMath |
-| `NetGame` | `NetHost`, 세션 흐름, GameInstance·GameDirector·Controller 연결, 관심 시점, 월드 스트리밍 연동, 캐릭터 이동 연동, 매치메이킹 연결(`NetAuthMatch`·`NetSessionMatch`·GameInstance hook — 13.6절) | NetPrediction, NetMatchClient, Engine, Gameplay, LevelAssets |
+| `NetGame` | `NetHost`, 세션과 GameInstance·GameDirector·Controller 연결, 관심 시점, 월드 스트리밍 연동, 캐릭터 이동 연동, 매치메이킹 연결(`NetAuthMatch`·`NetSessionMatch`·GameInstance hook — 13.6절) | NetPrediction, NetMatchClient, Engine, Gameplay, LevelAssets |
 | `NetDiagnostics` | 콘솔 명령, overlay 데이터, 질의 도구, 캡처 dump, 지표 내보내기, 예측 디버거 데이터. NW2에는 `NetTransport`에만 의존하고 `NetGame`은 NW4에서 더한다 | NetGame |
 | `ScriptNet` | Sparks `@net`·`@rpc` 실행부 | NetGame, ScriptRuntime |
 
@@ -23,7 +24,7 @@
 | 모듈 | 내용 |
 | --- | --- |
 | `NetTestFixtures` | `NetTestBed`(프로세스 안 서버 + 클라이언트 N, 메모리 소켓, tick 수동 진행 — 11.4절) |
-| `NetCommandlets` | `net-report`(캡처 분석, 10.10절), `match-sim`(대기열 정의 모의 실행, 13.5절), `match-cert`(host 인증서 발급, 12.7절) |
+| `NetCommandlets` | `net-report`(캡처 분석, 10.10절), `net-query`(서버 상태 질의와 LAN 찾기, 10.10절), `match-sim`(대기열 정의 모의 실행, 13.5절), `match-cert`(host 인증서 발급, 12.7절) |
 | `NetMatchService` | 매치메이킹 서버 로직(12·13장). `NetMatchClient`(메시지)까지만 의존한다. 시험·Tryout·봇이 프로세스 안에 띄울 수 있다 |
 
 `Programs/`:
@@ -152,3 +153,9 @@ GameInstance
 - 자기 쪽 프로그래밍 오류(등록하지 않은 객체 복제, 권한 없는 쪽의 상태 쓰기)는 개발 빌드에서 진단 로그와 assert, 배포 빌드에서 무시와 카운터다.
 - API는 엔진의 `Result<T>`를 쓴다. 메시지는 영어다.
 - 할당: tick마다의 임시 메모리는 연결 작업별 scratch arena에서 쓰고 tick 끝에 되돌린다. 정상 상태(접속·해제 없음)의 `NetSend`는 heap 할당이 0이어야 하고 통계(`net.mem.tick_allocs`)로 본다.
+
+## 2.9 시간 단위
+
+- 설정 구조체의 시간은 모두 ms다(`uint32 timeoutMs`). CVar는 사람이 읽기 좋은 초나 ms로 받고, 단위를 Help에 적는다.
+- 재는 값(시각, 도착 시각, RTT, 암호화 시간)은 ns다. LAN의 RTT처럼 1 ms보다 짧은 값이 있다.
+- 둘은 `NetBase/NetTime.h`의 `NetMsToNs`·`NetSecondsToMs`로만 잇는다.

@@ -4,6 +4,7 @@
 #include <Meta/Annotations.h>
 #include <Object/ClassRef.h>
 #include <World/Actor.h>
+#include <World/Streaming/WorldStreamingSettings.h>
 #include <World/WorldSettingsValues.h>
 #include <StaticLightingTypes/LightBakeWorldSettings.h>
 
@@ -31,12 +32,19 @@ namespace rocks {
 //       [](MyWorldSettings& settings) noexcept { return settings.killZ; });
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS(WorldOnly, ScriptExtensible, NotPlaceable, HideCategories = "Actor;Activation")
+ROCKS_CLASS(WorldOnly, ScriptExtensible, NotPlaceable,
+            HideCategories = "Actor;Activation;Actor Streaming")
 class ROCKS_WORLD_API WorldSettings : public Actor {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit WorldSettings(Allocator& allocator) noexcept : Actor(allocator) {
+    explicit WorldSettings(Allocator& allocator) noexcept : Actor(allocator), streaming(allocator) {
+        SetDefaultSpatiallyLoaded(false);
+    }
+
+    // 맵 전체 설정이라 늘 읽는다(UE AInfo).
+    bool CanBeSpatiallyLoaded() const noexcept override {
+        return false;
     }
 
     // 이 맵을 열 때 쓸 GameDirector 클래스다(UE DefaultGameMode — WorldSettings 3장·4.4절). 비면
@@ -111,6 +119,14 @@ public:
                    DisplayName = "Force Volumetric Lightmaps Only",
                    Help = "All meshes receive the volumetric lightmap instead of lightmaps.")
     bool forceVolumeLightmapsOnly = false;
+
+    // --- 월드 스트리밍(Docs/Design/WorldStreaming 2.1절 — UE AWorldSettings의 UWorldPartition) ---
+
+    // 이 맵의 격자와 월드 층이다. enabled면 맵을 셀로 나눠 읽는다. 저장·쿠킹 검증이 값을
+    // 검사한다(LevelDiagnosticCode::InvalidStreamingSettings).
+    ROCKS_PROPERTY(Edit, Category = "World Streaming",
+                   Help = "Splits the map into cells that load around the players.")
+    WorldStreamingSettings streaming;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 이 맵의 굽기 설정이다(EditorOnly — UE LightmassSettings, Ignis 4.2절 테이블). 굽기 추출이

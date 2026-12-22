@@ -31,6 +31,13 @@ public:
         return writer_.Reserve(bytes);
     }
 
+    void U16(uint16 value) noexcept {
+        // 낮은 byte가 먼저다.
+        constexpr uint32 ByteBits = 8;
+        const uint8 bytes[] = {static_cast<uint8>(value), static_cast<uint8>(value >> ByteBits)};
+        Raw(Span<const uint8>(bytes));
+    }
+
     void U32(uint32 value) noexcept {
         Record(writer_.WriteU32(value));
     }
@@ -41,6 +48,10 @@ public:
 
     void F32(float value) noexcept {
         Record(writer_.WriteF32(value));
+    }
+
+    void F64(double value) noexcept {
+        Record(writer_.WriteF64(value));
     }
 
     void Vector(const Vec3& value) noexcept {
@@ -87,6 +98,12 @@ public:
         : reader_(ArchiveReader::Create(bytes, UnboundedBakeFileLimits())), failed_(!reader_) {
     }
 
+    uint16 U16() noexcept {
+        constexpr uint32 ByteBits = 8;
+        const Span<const uint8> bytes = Raw(sizeof(uint16));
+        return bytes.IsEmpty() ? uint16{0} : static_cast<uint16>(bytes[0] | (bytes[1] << ByteBits));
+    }
+
     uint32 U32() noexcept {
         return Take(&ArchiveReader::ReadU32);
     }
@@ -97,6 +114,10 @@ public:
 
     float F32() noexcept {
         return Take(&ArchiveReader::ReadF32);
+    }
+
+    double F64() noexcept {
+        return Take(&ArchiveReader::ReadF64);
     }
 
     Vec3 Vector() noexcept {

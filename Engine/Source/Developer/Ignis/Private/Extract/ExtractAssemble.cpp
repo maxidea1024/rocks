@@ -4,7 +4,9 @@
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
+#include <IgnisCore/Scene/BakeShadowChannels.h>
 #include <Material/EngineMaterialIds.h>
+#include <StaticLighting/Lightmap/LightmapConstants.h>
 #include <World/World.h>
 
 // 조립 단계다(Docs/Design/Ignis 14.8.3·14.8.4절): 장면 원점을 정하고, 14.8.3절 순서로 정렬해
@@ -32,18 +34,21 @@ BakeTransform TransformOf(const Mat4d& world, const Vec3d& origin) noexcept {
     return transform;
 }
 
-// 메시 인스턴스(가림 포함) world 경계 상자 중심을 cm 정수로 내린 값이다. 없으면 0이다(4.4절).
+// 메시 인스턴스(가림 포함) world 경계 상자 중심을 cm 정수로 내린 값이다. 없으면 0이다(4.4절). 하늘
+// 전용은 뺀다: Movable 물체를 옮겨도 굽는 물체의 결과가 바뀌지 않아야 한다.
 Vec3d OriginOf(const ExtractState& state) noexcept {
-    if (state.instances.IsEmpty()) {
-        return Vec3d(0.0, 0.0, 0.0);
-    }
-
     Vec3d low(NumericLimits<double>::Max(), NumericLimits<double>::Max(),
               NumericLimits<double>::Max());
     Vec3d high(-NumericLimits<double>::Max(), -NumericLimits<double>::Max(),
                -NumericLimits<double>::Max());
+    bool isEmpty = true;
     for (const InstanceRecord& instance : state.instances) {
         const MeshComponent& component = state.meshComponents[instance.component];
+        if (component.skyOnly) {
+            continue;
+        }
+
+        isEmpty = false;
         const MeshBuildBounds& bounds = state.meshes[component.mesh].lods[instance.lod].bounds;
         for (uint32 corner = 0; corner < 8; ++corner) {
             const Vec3d local((corner & 1) != 0 ? bounds.boxMax.x : bounds.boxMin.x,
@@ -55,6 +60,10 @@ Vec3d OriginOf(const ExtractState& state) noexcept {
             high = Vec3d(math::Max(high.x, point.x), math::Max(high.y, point.y),
                          math::Max(high.z, point.z));
         }
+    }
+
+    if (isEmpty) {
+        return Vec3d(0.0, 0.0, 0.0);
     }
 
     return Vec3d(math::Floor((low.x + high.x) * 0.5), math::Floor((low.y + high.y) * 0.5),
@@ -128,6 +137,27 @@ void SortByKey(Array<T>& values, KeyOf keyOf) noexcept {
     algo::Sort(values.View(), [&](const T& left, const T& right) noexcept {
         return LightBakeKeyLess(keyOf(left), keyOf(right));
     });
+}
+
+// bakedObjects에 아직 없는 컴포넌트다.
+constexpr uint32 NoObject = NumericLimits<uint32>::Max();
+
+// 방금 더한 할당의 객체를 적는다. object는 그 컴포넌트의 bakedObjects 번호이고, 처음이면 만든다.
+Result<void> AddAllocationObject(ExtractState& state, ObjectHandle component, uint32& object,
+                                 BakeExtractResult& out) noexcept {
+    if (object == NoObject) {
+        auto reference = state.world.MakeEntityRef(out.bakedObjects.GetAllocator(), component);
+        if (!reference) {
+            return Result<void>::Failure(reference.Error());
+        }
+
+        object = static_cast<uint32>(out.bakedObjects.Size());
+        if (auto pushed = out.bakedObjects.TryPushBack(Move(reference.Value())); !pushed) {
+            return pushed;
+        }
+    }
+
+    return out.allocationObjects.TryPushBack(object);
 }
 
 // 메시·인스턴스·할당·머티리얼 조합을 채운다.
@@ -249,9 +279,16 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
             }));
     };
 
+    // 컴포넌트마다 out.bakedObjects 번호다.
+    Array<uint32> componentObjects(state.allocator);
     if (!scene.instances.TryReserve(order.Size()) || !out.instanceLevels.TryReserve(order.Size()) ||
-        !out.instanceFingerprints.TryReserve(order.Size())) {
+        !out.instanceFingerprints.TryReserve(order.Size()) ||
+        !componentObjects.TryResize(state.meshComponents.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32& object : componentObjects) {
+        object = NoObject;
     }
 
     for (const uint32 recordNumber : order) {
@@ -294,11 +331,43 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
             if (auto pushed = scene.allocations.TryPushBack(allocation); !pushed) {
                 return pushed;
             }
+
+            if (auto added = AddAllocationObject(state, component.component,
+                                                 componentObjects[record.component], out);
+                !added) {
+                return added;
+            }
         }
 
         (void)scene.instances.TryPushBack(instance);
         (void)out.instanceLevels.TryPushBack(component.level);
         (void)out.instanceFingerprints.TryPushBack(fingerprint);
+    }
+
+    return Result<void>::Success();
+}
+
+// 정적 그림자 채널을 정하고 채널이 모자란 광원마다 IGN007을 낸다(14.11.2절). state.lights와
+// scene.lights는 같은 순서다.
+Result<void> AssembleShadowChannels(ExtractState& state, BakeScene& scene) noexcept {
+    auto channels = AssignShadowChannels(scene, scene.GetAllocator());
+    if (!channels) {
+        return Result<void>::Failure(channels.Error());
+    }
+
+    scene.shadowChannels = Move(channels.Value());
+    for (usize index = 0; index < scene.lights.Size(); ++index) {
+        const BakeLight& light = scene.lights[index];
+        if (scene.shadowChannels[index] != NoShadowMapChannel || !IsShadowChannelCandidate(light)) {
+            continue;
+        }
+
+        if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::StationaryChannelOverflow,
+                                       IgnisDiagnosticSeverity::Warning,
+                                       state.lights[index].component, light.key, 0);
+            !added) {
+            return added;
+        }
     }
 
     return Result<void>::Success();
@@ -319,6 +388,16 @@ Result<void> AssembleLights(ExtractState& state, BakeExtractResult& out) noexcep
         (void)scene.lights.TryPushBack(Move(record.light));
         (void)out.lightLevels.TryPushBack(record.level);
         (void)out.lightFingerprints.TryPushBack(record.fingerprint);
+    }
+
+    SortByKey(state.skyOnlyLights,
+              [](const LightRecord& value) noexcept { return value.light.key; });
+    for (LightRecord& record : state.skyOnlyLights) {
+        record.light.position = ToFloat(record.worldPosition - scene.origin);
+    }
+
+    if (auto channels = AssembleShadowChannels(state, scene); !channels) {
+        return channels;
     }
 
     if (!state.skies.IsEmpty() && state.skies[0].usable && state.skies[0].sky.resolution > 0) {
@@ -362,10 +441,11 @@ Result<void> AssembleLights(ExtractState& state, BakeExtractResult& out) noexcep
 // 장면 단위 진단이다: IGN001(광원·하늘·emissive 인스턴스 없음), IGN006(중요도 볼륨 없음).
 Result<void> AddSceneDiagnostics(ExtractState& state, const BakeScene& scene) noexcept {
     bool emissive = false;
-    for (const BakeInstance& instance : scene.instances) {
-        emissive =
-            emissive || (instance.flags &
-                         BakeInstanceFlagBit(BakeInstanceFlags::UseEmissiveForStaticLighting)) != 0;
+    for (const InstanceRecord& instance : state.instances) {
+        const bool isEmissive =
+            (instance.flags &
+             BakeInstanceFlagBit(BakeInstanceFlags::UseEmissiveForStaticLighting)) != 0;
+        emissive = emissive || (isEmissive && !state.meshComponents[instance.component].skyOnly);
     }
 
     if (scene.lights.IsEmpty() && state.skies.IsEmpty() && !emissive) {

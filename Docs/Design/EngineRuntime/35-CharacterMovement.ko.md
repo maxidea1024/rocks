@@ -80,6 +80,7 @@ UE와 같다: `FindFloor`(`CMC` — 캐시 바닥은 `alwaysCheckFloor` 거짓�
 
 - root motion(애니메이션·root motion source, `RestorePreAdditiveRootMotionVelocity`·`ApplyRootMotionToVelocity`) — CR19. 관련 분기는 "root motion 없음"으로 읽는다.
 - 네트워크(`FSavedMove`·`ServerMove`·`ClientAdjustPosition`·smoothing·proxy capsule 축소·`Pack/UnpackNetworkMovementMode`) — CR28.
+  - CR28에서 이동은 단독 실행까지 고정 스텝 한 경로로 옮긴다([44.8절](44-NetworkWorld.ko.md), NW12). 저장 이동과 `ServerMove` RPC 쌍은 들이지 않고 [게임 네트워킹](../GameNetworking/09-Prediction.ko.md) 9장의 입력 stream과 보정이 그 일을 한다.
 - NavWalking(`PhysNavWalking`·navmesh 투영) — CR30. 회피(RVO) — CR31.
 - 비동기 캐릭터 이동(CVar `AsyncCharacterMovement`), 지연 이동 갱신(`FScopedMovementUpdate`·`bEnableScopedMovementUpdates`).
 - `HandleImpact`의 알림(`MoveBlockedBy`·`NotifyBumpedPawn`)과 물리 밀기는 CM13b, 경로 추종 알림(`OnMoveBlockedBy`·`OnLanded`·`OnStartedFalling`)은 CR30이다.

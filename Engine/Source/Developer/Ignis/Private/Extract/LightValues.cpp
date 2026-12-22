@@ -136,9 +136,12 @@ Result<void> ReadLightValues(World& world, ObjectHandle component, LightValues& 
         light.useAreaShadowsForStationaryLight =
             value.LightBakeSettings().useAreaShadowsForStationaryLight;
         light.castShadow = value.CastsShadows() && value.CastsStaticShadows();
+        out.castsRealTimeShadow = value.CastsShadows() && value.CastsDynamicShadows();
         out.useIesBrightness = value.UsesIesBrightness();
         out.iesBrightnessScale = value.IesBrightnessScale();
         out.lightFunction = !value.LightFunctionMaterial().asset.IsNull();
+        light.usesShadowChannel =
+            value.CastsStaticShadows() && (value.CastsShadows() || out.lightFunction);
         // Directional은 IES를 쓰지 않는다(런타임 RenderLightReader와 같다).
         out.ies = kind != LightKind::Directional ? value.IesTexture().asset : AssetId{};
     });
@@ -187,6 +190,7 @@ Result<void> ReadLightValues(World& world, ObjectHandle component, LightValues& 
             component, [&](DirectionalLightComponent& value) noexcept {
                 light.lightSourceAngle = value.LightSourceAngle();
                 light.lightSourceSoftAngle = value.LightSourceSoftAngle();
+                out.forwardShadingPriority = value.ForwardShadingPriority();
                 out.atmosphereSunIndex =
                     value.IsAtmosphereSunLight() ? value.AtmosphereSunLightIndex() : -1;
             });

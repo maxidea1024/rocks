@@ -44,6 +44,10 @@ constinit NetStat StatHandshakeDroppedHalfOpenFull{
     NetStatAlways,
     NetStatUnit::Count,
     "Hellos dropped because the half-open table was full"};
+constinit NetStat StatHandshakeDroppedFull{
+    "net.handshake.dropped.full", NetStatKind::Counter,
+    NetStatScope::Host,           NetStatAlways,
+    NetStatUnit::Count,           "Connections refused because the endpoint is full"};
 constinit NetStat StatHandshakeDroppedBadKey{
     "net.handshake.dropped.bad_key",
     NetStatKind::Counter,
@@ -312,6 +316,7 @@ Result<void> TryRegisterNetTransportStats() noexcept {
                               &StatHandshakeDroppedFormat,
                               &StatHandshakeDroppedHalfOpenFull,
                               &StatHandshakeDroppedBadKey,
+                              &StatHandshakeDroppedFull,
                               &StatHandshakeTimeMs,
                               &StatSocketUnknownType,
                               &StatSocketUnknownIndex,

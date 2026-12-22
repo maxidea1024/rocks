@@ -135,3 +135,4 @@ GPU 경로는 Renderer의 compute·간접 dispatch·async compute 규칙을 따�
 - [8.14 PU5 세부 단계](08-Simulation/08.14-Pu5Plan.ko.md)
 - [8.15 시스템 단계 인스턴스 매개변수 데이터셋(PU5a)](08-Simulation/08.15-Pu5aInstanceParameters.ko.md)
 - [8.16 시뮬레이션 핵심(PU5b)](08-Simulation/08.16-Pu5bSimulationCore.ko.md)
+- [8.17 인스턴스 상태 기계(PU5c)](08-Simulation/08.17-Pu5cInstanceStateMachine.ko.md)

@@ -1,6 +1,7 @@
 #include "StateTreeEventTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <StateTree/Execution/StateTreeWeakExecutionContext.h>
 
 // event와 Tick·Start 실행 시험이다(Docs/Design/StateTree 9.3·9.5·9.8·9.9절, SR3a): event가 있을
 // 때만 도는 task, 노드의 event 순회와 소비, 태그 사전 확인, 대기열을 비우는 때, 보내기 실패.
@@ -17,7 +18,7 @@ using Loop = StateTreeLoopEvents;
 
 constexpr uint32 Ticks = state_tree_exec_test::Calls(TestCall::Tick);
 constexpr const char* NoDictionaryError =
-    "State Tree ({Asset}) needs a tag dictionary to match event tags ({Code})";
+    "State Tree ({Asset}) needs a tag dictionary to match tags ({Code})";
 constexpr const char* EmptyEventError =
     "State Tree ({Asset}) an event with an invalid tag and payload has been sent, this is not "
     "allowed";
@@ -182,8 +183,17 @@ TEST(StateTreeEvents_StartNeedsDictionary) {
         CHECK(run.data.Events().Size() == 1);
         CHECK(run.context.Tick(0.1f) == Status::Running);
         CHECK(run.ActiveIs("Root.B"));
-        // 사전 없는 문맥도 멈출 수 있다.
-        CHECK(bare.Stop() == Status::Stopped);
+        // 멈추기와 다시 시작하기도 나가기 콜백을 부르므로 사전이 있어야 한다.
+        CHECK(bare.Stop() == Status::Failed && bare.Start() == Status::Failed);
+        CHECK(logs.Count(LogLevel::Error, NoDictionaryError) == 4);
+        CHECK(bare.RunStatus() == Status::Running && run.ActiveIs("Root.B"));
+        // 약한 문맥은 만든 문맥의 것을 쓴다.
+        CHECK(!bare.MakeWeakExecutionContext().Run([](StateTreeExecutionContext&) noexcept {}));
+        CHECK(logs.Count(LogLevel::Error, NoDictionaryError) == 5);
+        CHECK(run.context.Stop() == Status::Stopped);
+        // 멈춘 뒤에는 부를 콜백이 없다.
+        CHECK(bare.Stop() == Status::Unset);
+        CHECK(bare.MakeWeakExecutionContext().Run([](StateTreeExecutionContext&) noexcept {}));
     }
 
     // payload 형식만 보는 서술은 사전이 필요 없다.
@@ -195,7 +205,7 @@ TEST(StateTreeEvents_StartNeedsDictionary) {
     REQUIRE(Send(exec, run.context, exec.mode, 1));
     CHECK(run.context.Tick(0.1f) == Status::Running);
     CHECK(run.ActiveIs("Root.B"));
-    CHECK(logs.Count(LogLevel::Error, NoDictionaryError) == 2);
+    CHECK(logs.Count(LogLevel::Error, NoDictionaryError) == 5);
     CHECK(run.context.Stop() == Status::Stopped);
 }
 

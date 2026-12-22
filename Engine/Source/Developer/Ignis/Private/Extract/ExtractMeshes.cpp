@@ -1,5 +1,6 @@
 #include "ExtractParallel.h"
 #include "ExtractState.h"
+#include "SkyTargets.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetRuntime/Package.generated.h>
@@ -38,6 +39,8 @@ constexpr uint64 MissingResolution = 1;
 constexpr uint64 MissingChannel = 2;
 // IGN010 detail이다: 1 ISM(IG3e1).
 constexpr uint64 InstancedTarget = 1;
+// IGN036 detail이다: 2 하늘 전용 메시를 열거나 빌드할 수 없음.
+constexpr uint64 SkyMeshUnavailable = 2;
 
 // 진단이 아니라 실패로 돌려줄 오류다(할당 실패). 나머지 열기·빌드 오류는 IGN032로 바꾼다.
 bool IsHardFailure(ErrorCode error) noexcept {
@@ -166,7 +169,7 @@ int32 ResolutionOf(const ExtractState& state, const MeshComponent& component) no
 
 // 컴포넌트가 라이트맵을 받을 수 있는지다(ISM 아님, 굽기 집합, 볼륨 강제 아님, 해상도 1–4096).
 bool MayReceiveLightmap(const ExtractState& state, const MeshComponent& component) noexcept {
-    if (component.instanced || !component.inBuildSet ||
+    if (component.skyOnly || component.instanced || !component.inBuildSet ||
         component.lightmapType == LightmapType::ForceVolumetric ||
         state.settings.forceVolumeLightmapsOnly) {
         return false;
@@ -245,6 +248,11 @@ uint32 LodCountOf(const MeshAsset& mesh) noexcept {
 Result<void> AddMeshDiagnostics(ExtractState& state) noexcept {
     for (const MeshAsset& mesh : state.meshes) {
         if (!mesh.usable) {
+            // 하늘 전용이면 컴포넌트마다 IGN036이다(DecideComponent).
+            if (mesh.skyOnly) {
+                continue;
+            }
+
             if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::MeshSourceUnavailable,
                                            IgnisDiagnosticSeverity::Error, mesh.firstUser,
                                            mesh.firstUserKey, mesh.failure);
@@ -285,6 +293,44 @@ Result<void> AddMeshDiagnostics(ExtractState& state) noexcept {
     return Result<void>::Success();
 }
 
+// 하늘 capture가 찍는 인스턴스의 플래그다(아니면 0). 하늘은 LOD 0만 찍는다.
+uint32 SkyCaptureFlag(const ExtractState& state, const MeshComponent& component,
+                      uint32 subIndex) noexcept {
+    return IsSkyCaptureTarget(state, component, subIndex)
+               ? BakeInstanceFlagBit(BakeInstanceFlags::SkyCapture)
+               : 0u;
+}
+
+// 하늘 전용 컴포넌트다(14.12.5절). 찍는 인스턴스만 LOD 0으로 넣는다. 라이트맵 판정과 진단은 없다.
+Result<void> DecideSkyOnly(ExtractState& state, uint32 componentNumber) noexcept {
+    const MeshComponent& component = state.meshComponents[componentNumber];
+    const uint32 negative = BakeInstanceFlagBit(BakeInstanceFlags::NegativeDeterminant);
+    const uint32 base =
+        (component.flags & ~negative) | BakeInstanceFlagBit(BakeInstanceFlags::OccluderOnly);
+    const usize count = component.instanced ? component.instanceWorlds.Size() : 1;
+    for (uint32 instance = 0; instance < count; ++instance) {
+        const uint32 sky = SkyCaptureFlag(state, component, instance);
+        if (sky == 0) {
+            continue;
+        }
+
+        InstanceRecord record;
+        record.key = component.key;
+        record.subIndex = instance;
+        record.component = componentNumber;
+        record.flags = base | sky;
+        if (InstanceWorld(component, instance).Determinant() < 0.0) {
+            record.flags |= negative;
+        }
+
+        if (auto pushed = state.instances.TryPushBack(record); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // ISM 컴포넌트의 가림 인스턴스와 IGN010이다(14.8.4절 IG3e1): 인스턴스마다 LOD 0 OccluderOnly
 // 인스턴스 하나(할당 없음 — UE ISM은 정적 조명에 LOD 0만 쓴다). NegativeDeterminant는 인스턴스
 // 행렬로 정한다. 라이트맵 진단은 내지 않는다.
@@ -300,7 +346,8 @@ Result<void> DecideInstanced(ExtractState& state, uint32 componentNumber) noexce
         record.subIndex = instance;
         record.component = componentNumber;
         record.lod = 0;
-        record.flags = mirrored ? base | negative : base;
+        record.flags =
+            (mirrored ? base | negative : base) | SkyCaptureFlag(state, component, instance);
         if (auto pushed = state.instances.TryPushBack(record); !pushed) {
             return pushed;
         }
@@ -324,7 +371,15 @@ Result<void> DecideComponent(ExtractState& state, uint32 componentNumber, Array<
     const MeshComponent& component = state.meshComponents[componentNumber];
     const MeshAsset& mesh = state.meshes[component.mesh];
     if (!mesh.usable) {
-        return Result<void>::Success();
+        // 굽는 사용자도 있으면 메시의 Error가 이미 있다.
+        return mesh.skyOnly ? AddDiagnostic(state, IgnisDiagnosticCode::SkyCapturePrimitiveSkipped,
+                                            IgnisDiagnosticSeverity::Warning, component.component,
+                                            component.key, SkyMeshUnavailable)
+                            : Result<void>::Success();
+    }
+
+    if (component.skyOnly) {
+        return DecideSkyOnly(state, componentNumber);
     }
 
     if (component.instanced) {
@@ -383,7 +438,7 @@ Result<void> DecideComponent(ExtractState& state, uint32 componentNumber, Array<
         record.key = component.key;
         record.component = componentNumber;
         record.lod = lod;
-        record.flags = flags;
+        record.flags = lod == 0 ? flags | SkyCaptureFlag(state, component, 0) : flags;
         if (receives) {
             // 5) 좌표 번호 채널이 없는 LOD는 가림·반사만이다. 7) 겹침·범위 밖은 굽고 알린다.
             const LightmapUvCheck& check = mesh.checks[lod];
