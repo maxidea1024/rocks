@@ -376,7 +376,10 @@ enum class AssetDiagnosticCode : uint16 {
     // 임포트 문서가 가리키는, 없어도 되는 원본 파일이 없어 그것 없이
     // 임포트했다(Docs/Design/MeshEditor 10.12절 5 — detail = 문서가 가리킨 순서의 번호, 경로는
     // 로그).
-    MissingSourceIgnored
+    MissingSourceIgnored,
+    // 임포트 문서가 가리키는 파일이 없어, 이름이 다른 옛 기록의 파일을 썼다(Docs/Design/MeshEditor
+    // 10.12절 5 — detail = 문서가 가리킨 순서의 번호, 두 경로는 로그).
+    RecordedSourceUsed
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

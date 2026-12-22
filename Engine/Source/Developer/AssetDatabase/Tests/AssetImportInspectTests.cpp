@@ -1,3 +1,4 @@
+#include "AssetImportInspectTestSupport.h"
 #include "AssetImportSceneTestSupport.h"
 
 #include <AssetDatabase/ImportRecord.h>
@@ -14,84 +15,6 @@ using reflection_text::TextDiagnostics;
 namespace {
 
 constexpr StringView SceneFile = "SourceArt/House.tscene";
-constexpr StringView SceneExtensions[] = {"tscene"};
-constexpr StringView PartPrefixes[] = {"part:"};
-constexpr uint64 SceneImporterGroup = 0x494d50540002ull;
-
-AssetImporterInfo SceneInfo(bool rig) noexcept {
-    AssetImporterInfo info = TestImporterInfo();
-    info.id = Guid{SceneImporterGroup, rig ? 2u : 1u};
-    info.name = rig ? "RigImporter" : "SceneImporter";
-    info.extensions = rig ? Span<const StringView>() : Span<const StringView>(SceneExtensions);
-    info.optionsType = TypeId{};
-    info.rolePrefixes = PartPrefixes;
-    info.inspectsSource = true;
-    return info;
-}
-
-// 다른 파일을 가리키는 문서의 시험 임포터다. TestImporter의 줄에 더해:
-//   rig=1              스킨 문서 대역 — RigImporter로 돌린다
-//   importer=<이름>    그 이름으로 돌린다
-//   parts=<경로>,…     part:<번호> 원본(경로 앞 `?`는 없어도 됨)
-//   broken=<코드>      1이면 CorruptData, 2면 Unsupported로 미리 보기가 실패한다
-class SceneImporter final : public AssetImporter {
-public:
-    explicit SceneImporter(bool rig) noexcept : inner(SceneInfo(rig)) {
-    }
-
-    const AssetImporterInfo& Info() const noexcept override {
-        return inner.Info();
-    }
-
-    Result<void> Import(AssetImportContext& context) noexcept override {
-        return inner.Import(context);
-    }
-
-    Result<void> Inspect(const AssetImportSource& source,
-                         AssetImportInspection& out) noexcept override {
-        ++inspections;
-        CHECK(source.role == DefaultImportSourceRole && !source.path.IsEmpty());
-        StringView value;
-        if (FindLine(source.bytes, "broken", value)) {
-            return Result<void>::Failure(value == "2" ? ErrorCode::Unsupported
-                                                      : ErrorCode::CorruptData);
-        }
-
-        if (FindLine(source.bytes, "rig", value)) {
-            out.importer = "RigImporter";
-        } else if (FindLine(source.bytes, "importer", value)) {
-            out.importer = value;
-        }
-
-        if (!FindLine(source.bytes, "parts", value)) {
-            return Result<void>::Success();
-        }
-
-        usize start = 0;
-        usize number = 0;
-        for (usize index = 0; index <= value.ByteCount(); ++index) {
-            if (index < value.ByteCount() && value.Data()[index] != ',') {
-                continue;
-            }
-
-            StringView path = value.SliceBytes(start, index - start);
-            start = index + 1;
-            const bool optional = path.StartsWith("?");
-            path = optional ? path.SliceBytes(1, path.ByteCount() - 1) : path;
-            const char role[] = {'p', 'a', 'r', 't', ':', static_cast<char>('0' + number)};
-            ++number;
-            if (auto added = out.AddSource(StringView(role, sizeof(role)), path, !optional);
-                !added) {
-                return added;
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-    TestImporter inner;
-    uint32 inspections = 0;
-};
 
 // 문서 임포터 둘을 등록한 장면이다. 원본의 value 합이 어느 파일을 읽었는지 알린다.
 struct InspectScene {
@@ -262,11 +185,26 @@ TEST(AssetImportInspect_ExternalSources) {
           scene.failure.code == AssetDiagnosticCode::MissingSource && scene.failure.detail == 1);
     CHECK(scene.scene.inner.calls == calls && !scene.base.files.Has("Content/Required.rasset"));
 
-    // 문서가 가리키지 않는 역할을 주면 임포터에 그대로 간다(거부는 임포터 몫).
+    // 있는지 확인할 수 없는 파일(꺼진 서버 등)은 없는 파일과 같다. 꼭 있어야 하면 원인을 알린다.
+    scene.base.files.faults.exists = MemoryError;
+    scene.base.files.faults.existsSuffix = "Parts/B.tpart";
+    REQUIRE(scene.base.PutSource(SceneFile, "value=1\nparts=Parts/A.tpart,?Parts/B.tpart"));
+    REQUIRE(scene.Import(service, "/Game/Offline"));
+    CHECK(scene.scene.inner.LastRoles() == "source,part:0," && scene.Missing() == 1);
+    REQUIRE(scene.base.PutSource(SceneFile, "value=1\nparts=Parts/A.tpart,Parts/B.tpart"));
+    auto offline = scene.Import(service, "/Game/OfflineRequired");
+    CHECK(!offline && offline.Error() == FileErrorCode(MemoryError) &&
+          scene.failure.code == AssetDiagnosticCode::InvalidSource && scene.failure.detail == 1);
+    scene.base.files.faults.exists = {};
+
+    // 문서가 가리키지 않는 역할을 주면 거부한다. 읽지 않을 파일을 조용히 받지 않는다.
+    const uint32 before = scene.scene.inner.calls;
     REQUIRE(scene.base.PutSource(SceneFile, "value=1"));
     const AssetImportSourceInput stray[] = {{"part:7", other.View()}};
-    REQUIRE(scene.Import(service, "/Game/Stray", {}, stray));
-    CHECK(scene.scene.inner.LastRoles() == "source,part:7,");
+    auto refused = scene.Import(service, "/Game/Stray", {}, stray);
+    CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument &&
+          scene.failure.code == AssetDiagnosticCode::InvalidImportOption &&
+          scene.failure.detail == 1 && scene.scene.inner.calls == before);
     CHECK(Matches(env, scene.base, service.Index()));
 }
 
@@ -286,8 +224,12 @@ TEST(AssetImportInspect_Reimport) {
     REQUIRE(scene.base.PutSource(SceneFile, "value=1\nparts=Elsewhere.tpart"));
     const AssetImportSourceInput given[] = {{"part:0", other.View()}};
     REQUIRE(scene.Import(service, "/Game/House", {}, given));
+    // 이름이 다른 파일을 대신 쓴 것은 알린다.
     REQUIRE(scene.Reimport(service, "/Game/House"));
     CHECK(scene.scene.inner.LastRoles() == "source,part:0," && scene.Value(service) == 3001);
+    REQUIRE(scene.warnings.Size() == 1);
+    CHECK(scene.warnings[0].diagnostic.code == AssetDiagnosticCode::RecordedSourceUsed &&
+          scene.warnings[0].diagnostic.detail == 0);
 
     // 문서가 옆 파일을 가리키게 바뀌면 기록보다 앞선다. 새 참조도 읽는다.
     REQUIRE(scene.base.PutSource(SceneFile, "value=1\nparts=Parts/A.tpart,Parts/B.tpart"));
@@ -301,7 +243,27 @@ TEST(AssetImportInspect_Reimport) {
 
     // 역할을 주면 그것이 앞선다.
     REQUIRE(scene.Reimport(service, "/Game/House", given));
-    CHECK(scene.Value(service) == 3001);
+    CHECK(scene.Value(service) == 3001 && scene.warnings.IsEmpty());
+
+    // 기록에 없는 역할도 문서가 가리키면 받는다. 문서가 가리키지 않으면 거부한다.
+    REQUIRE(scene.base.PutSource(SceneFile, "value=1\nparts=Parts/B.tpart,?Gone.tpart"));
+    const AssetImportSourceInput fresher[] = {{"part:1", other.View()}};
+    REQUIRE(scene.Reimport(service, "/Game/House", fresher));
+    CHECK(scene.scene.inner.LastRoles() == "source,part:0,part:1," && scene.Value(service) == 3201);
+    const AssetImportSourceInput stray[] = {{"part:7", other.View()}};
+    auto refused = scene.Reimport(service, "/Game/House", stray);
+    CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument &&
+          scene.failure.code == AssetDiagnosticCode::InvalidImportOption &&
+          scene.failure.detail == 0);
+
+    // 역할 없는 원본 하나는 주 원본만 바꾼다. 외부 파일은 새 문서 옆 → 기록 순서다.
+    REQUIRE(
+        scene.base.PutSource("SourceArt/Other/Moved.tscene", "value=7\nparts=B.tpart,./A.tpart"));
+    const String moved = scene.base.Absolute(env.allocator, "SourceArt/Other/Moved.tscene");
+    const AssetImportSourceInput mainOnly[] = {{{}, moved.View()}};
+    REQUIRE(scene.Reimport(service, "/Game/House", mainOnly));
+    CHECK(scene.scene.inner.LastRoles() == "source,part:0,part:1," &&
+          scene.Value(service) == 3207 && scene.warnings.IsEmpty());
 
     // 새 파일로 바꾸면 새 파일 옆에서 찾고 옛 기록은 쓰지 않는다.
     REQUIRE(scene.base.PutSource("SourceArt/Other/New.tscene", "value=5\nparts=A.tpart,?B.tpart"));
@@ -324,6 +286,67 @@ TEST(AssetImportInspect_Reimport) {
           scene.failure.code == AssetDiagnosticCode::UnsupportedSourceFormat);
     CHECK(SameBytes(scene.base.files.Bytes("Content/House.rasset"), before.View()) &&
           Matches(env, scene.base, service.Index()));
+}
+
+// 없어도 되는 원본이 잠시 없는 재임포트는 그 원본과, 그래서 만들지 못한 출력을 기록에 남긴다.
+// 파일이 돌아오면 다시 쓴다. 문서가 더는 가리키지 않으면 그때 정리한다.
+TEST(AssetImportInspect_KeepsMissingRecords) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    InspectScene scene(env, sources, "inspect-keep");
+    REQUIRE(scene.ready);
+    AssetService service(env.allocator, scene.base.layout, scene.base.Config(env));
+    REQUIRE(service.Initialize());
+    const String other = scene.base.Absolute(env.allocator, "SourceArt/Other/A.tpart");
+    // 저장된 소유 기록의 원본·출력 수를 본다. 읽은 기록은 kept에 둔다.
+    ImportRecord kept(env.allocator);
+    auto expectRecord = [&](usize sourceCount, usize outputCount) noexcept {
+        auto package = ReadFile(env, scene.base, "Content/House.rasset");
+        REQUIRE(package);
+        auto read = ReadImportRecord(env.allocator, scene.result.id, package.Value().importRecord);
+        REQUIRE(read);
+        CHECK(read.Value().sources.Size() == sourceCount &&
+              read.Value().outputs.Size() == outputCount);
+        kept = rocks::Move(read.Value());
+    };
+    auto orphans = [&]() noexcept {
+        usize count = 0;
+        for (const EditorWarning& warning : scene.warnings) {
+            count += warning.kind == EditorWarningKind::OrphanedOutput ? 1 : 0;
+        }
+
+        return count;
+    };
+
+    // 다른 자리의 파일을 준 임포트다. outputs 줄은 그 원본에서 나온 출력의 대역이다.
+    REQUIRE(scene.base.PutSource(SceneFile, "value=1\nparts=?Elsewhere.tpart\noutputs=skin"));
+    const AssetImportSourceInput given[] = {{"part:0", other.View()}};
+    REQUIRE(scene.Import(service, "/Game/House", {}, given));
+    expectRecord(2, 2);
+
+    scene.base.files.Remove("SourceArt/Other/A.tpart");
+    REQUIRE(scene.base.PutSource(SceneFile, "value=1\nparts=?Elsewhere.tpart"));
+    REQUIRE(scene.Reimport(service, "/Game/House"));
+    CHECK(scene.scene.inner.LastRoles() == "source," && scene.Missing() == 1 && orphans() == 0);
+    expectRecord(2, 2);
+    REQUIRE(kept.sources.Size() == 2);
+    CHECK(kept.sources[1].role.View() == "part:0" &&
+          kept.sources[1].relativePath.View() == "SourceArt/Other/A.tpart" &&
+          kept.sources[1].bytes == 10);
+
+    REQUIRE(scene.base.PutSource("SourceArt/Other/A.tpart", "value=4000"));
+    REQUIRE(scene.base.PutSource(SceneFile, "value=1\nparts=?Elsewhere.tpart\noutputs=skin"));
+    REQUIRE(scene.Reimport(service, "/Game/House"));
+    CHECK(scene.scene.inner.LastRoles() == "source,part:0," && scene.Value(service) == 4001 &&
+          scene.Missing() == 0 && scene.result.outputs.Size() == 1);
+
+    REQUIRE(scene.base.PutSource(SceneFile, "value=1"));
+    REQUIRE(scene.Reimport(service, "/Game/House"));
+    CHECK(orphans() == 1);
+    expectRecord(1, 1);
+    CHECK(Matches(env, scene.base, service.Index()));
 }
 
 // 고정 역할이 하나가 아니면 등록하지 않는다. 같은 역할을 두 번 더할 수 없다.

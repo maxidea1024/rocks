@@ -511,13 +511,14 @@ public:
     // MaxImportOutputs - 1) InvalidImportOption / InvalidArgument(detail = 항목 번호), 지정 id 점유
     // DuplicateAssetId / AlreadyExists(related = 그 id), 지정 출력 키를 임포터가 만들지 않음
     // InvalidImportOption / InvalidArgument(detail = 항목 번호), 임포터 없음(이름·확장자·표
-    // 없음)·원본 확장자의 기본이 다름 UnsupportedSourceFormat / NotFound·Unsupported, 역할이 임포터
-    // roles와 다름·옵션 대입 오류 InvalidImportOption / InvalidArgument, 원본 루트 표·원본
-    // 위치(상대 경로 등)·읽기 오류 InvalidSource / 그 오류, 원본 없음 MissingSource / NotFound,
-    // 원본 합 상한 InvalidSource / CapacityExceeded, 옵션도 설정도 아닌 이름 UnknownProperty /
-    // InvalidArgument(detail = 대입 번호), 임포터 실패(Fail로 남긴 진단 또는 None), 주 출력을
-    // 만들지 않음 InvalidArgument, 설정 대입 오류 InvalidArgument(진단 None — diagnostics), 기록
-    // 쓰기·저장의 오류, 할당 실패.
+    // 없음)·원본 확장자의 기본이 다름(미리 보는 임포터는 고정 역할 원본의 확장자만 본다)
+    // UnsupportedSourceFormat / NotFound·Unsupported, 역할이 임포터 roles와 다름·미리 보는 임포터의
+    // 문서가 그 역할을 가리키지 않음·옵션 대입 오류 InvalidImportOption / InvalidArgument, 원본
+    // 루트 표·원본 위치(상대 경로 등)·읽기 오류 InvalidSource / 그 오류, 원본 없음 MissingSource /
+    // NotFound, 원본 합 상한 InvalidSource / CapacityExceeded, 옵션도 설정도 아닌 이름
+    // UnknownProperty / InvalidArgument(detail = 대입 번호), 임포터 실패(Fail로 남긴 진단 또는
+    // None), 주 출력을 만들지 않음 InvalidArgument, 설정 대입 오류 InvalidArgument(진단 None —
+    // diagnostics), 기록 쓰기·저장의 오류, 할당 실패.
     //
     // 사용 예:
     //   const AssetImportSourceInput sources[] = {{DefaultImportSourceRole, "C:/Art/Rock.png"}};

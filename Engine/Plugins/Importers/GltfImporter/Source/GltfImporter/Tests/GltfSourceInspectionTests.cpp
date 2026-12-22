@@ -1,3 +1,4 @@
+#include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
 #include <GltfImporter/GltfMeshImporter.h>
@@ -27,7 +28,8 @@ constexpr StringView GltfExternalDocument = R"fixture({
         {"uri": "Textures\/Wood%2.png"},
         {"uri": "\uc7ac\uc9c8/%EB%82%98%EB%AC%B4.png"},
         {"uri": "%FF.png"},
-        {"mimeType": "image/png"}
+        {"mimeType": "image/png"},
+        {"uri": "\ud83e\udea8\ud83d\ude00.png"}
     ]
 })fixture";
 
@@ -44,7 +46,7 @@ TEST(GltfSourceInspection_ExternalFiles) {
         // data: 원본과 URI 없는 image는 빠지고 번호는 문서 배열의 번호다. 잘못된 '%'와 UTF-8이 아닌
         // 결과는 적힌 그대로다.
         const auto& sources = inspection.sources;
-        REQUIRE(sources.Size() == 4);
+        REQUIRE(sources.Size() == 5);
         CHECK(sources[0].role.View() == "buffer:1" && sources[0].path.View() == "My Model.bin" &&
               sources[0].required);
         CHECK(sources[1].role.View() == "image:1" &&
@@ -52,6 +54,8 @@ TEST(GltfSourceInspection_ExternalFiles) {
         CHECK(sources[2].role.View() == "image:2" && sources[2].path.View() == "재질/나무.png" &&
               !sources[2].required);
         CHECK(sources[3].role.View() == "image:3" && sources[3].path.View() == "%FF.png");
+        // UTF-16 짝으로 적은 글자는 한 글자다.
+        CHECK(sources[4].role.View() == "image:5" && sources[4].path.View() == "🪨😀.png");
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
@@ -82,6 +86,43 @@ TEST(GltfSourceInspection_ChoosesSkeletalImporter) {
     CHECK(importer.Info().inspectsSource && GltfMeshImporter(true).Info().inspectsSource);
 }
 
+// GLB는 안에 든 buffer와 그림을 빼고 밖의 파일만 답한다.
+TEST(GltfSourceInspection_BinaryContainer) {
+    SystemAllocator allocator;
+    GltfMeshImporter importer;
+    String json(allocator);
+    REQUIRE(json.TryAppend(R"({"asset": {"version": "2.0"}, "buffers": [{"byteLength": 4}],)"
+                           R"( "bufferViews": [{"buffer": 0, "byteLength": 4}],)"
+                           R"( "images": [{"bufferView": 0, "mimeType": "image/png"},)"
+                           R"( {"uri": "Wood.png"}]})"));
+    while (json.ByteCount() % 4 != 0) {
+        REQUIRE(json.TryAppend(" "));
+    }
+
+    Array<uint8> bytes(allocator);
+    auto word = [&bytes](uint32 value) noexcept {
+        for (uint32 shift = 0; shift < 32; shift += 8) {
+            CHECK(bytes.TryPushBack(static_cast<uint8>(value >> shift)));
+        }
+    };
+    const uint32 jsonBytes = static_cast<uint32>(json.ByteCount());
+    word(0x46546C67);
+    word(2);
+    word(12 + 8 + jsonBytes + 8 + 4);
+    word(jsonBytes);
+    word(0x4E4F534A);
+    REQUIRE(bytes.TryAppend(
+        Span<const uint8>(reinterpret_cast<const uint8*>(json.View().Data()), json.ByteCount())));
+    word(4);
+    word(0x004E4942);
+    word(0);
+    AssetImportInspection inspection(allocator);
+    REQUIRE(importer.Inspect({"source", "C:/Art/Model.glb", bytes.View()}, inspection));
+    REQUIRE(inspection.sources.Size() == 1);
+    CHECK(inspection.importer.IsEmpty() && inspection.sources[0].role.View() == "image:1" &&
+          inspection.sources[0].path.View() == "Wood.png" && !inspection.sources[0].required);
+}
+
 TEST(GltfSourceInspection_AllocationFailures) {
     SystemAllocator allocator;
     GltfMeshImporter importer;
@@ -94,7 +135,7 @@ TEST(GltfSourceInspection_AllocationFailures) {
         const bool triggered = failing.Attempts() >= attempt;
         failing.DisableFailure();
         if (!triggered) {
-            CHECK(inspected && inspection.sources.Size() == 4);
+            CHECK(inspected && inspection.sources.Size() == 5);
             break;
         }
 

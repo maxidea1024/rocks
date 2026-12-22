@@ -49,7 +49,8 @@ struct AssetImporterInfo {
     // 주 출력 타입(추상 아닌 등록 에셋 클래스)이다. 설정 대입의 대상이다.
     TypeId outputType{};
     // 이 임포터가 기본이 되는 원본 확장자(점 없음, 1–MaxImporterExtensionBytes byte의
-    // `[a-z0-9]`)다. 비면 `--importer=`로만 고른다.
+    // `[a-z0-9]`)다. 비면 `--importer=`나 다른 임포터의 미리 보기 답
+    // (AssetImportInspection::importer)으로만 고른다.
     Span<const StringView> extensions{};
     // 원본 역할 목록(ImportRecord 역할 규칙, 유일)이다. 비면 원본 하나 DefaultImportSourceRole.
     // 고정 역할은 임포트마다 정확히 한 번씩이다.

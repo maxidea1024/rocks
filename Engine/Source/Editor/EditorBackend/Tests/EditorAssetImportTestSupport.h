@@ -90,6 +90,13 @@ struct ImportSessionScene {
         return static_cast<bool>(file.Close()) && written;
     }
 
+    // SourceArt/name을 지운다.
+    bool RemoveSource(StringView name) noexcept {
+        const String path = SourcePath(name);
+        return static_cast<bool>(
+            platform::PhysicalFileSystem().Delete(path.View().Data(), path.View().ByteCount()));
+    }
+
     // id 패키지를 열어 대표 TestAsset의 value다(못 열면 -1).
     int32 ValueOf(AssetId id) noexcept {
         EditorPackageSet& set = scene.session.Packages();

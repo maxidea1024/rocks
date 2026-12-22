@@ -405,6 +405,14 @@ Result<void> EditorAssetSession::CheckReimportable(const AssetIndexEntry& main,
             continue;
         }
 
+        // 미리 보는 임포터는 문서가 가리키는 파일을 지금 문서로 다시 찾는다(MeshEditor 10.12절 5).
+        // 기록의 옛 파일이 없는 것은 거부할 까닭이 아니다.
+        const Span<const StringView> roles = importer->Info().roles;
+        if (importer->Info().inspectsSource &&
+            source.role.View() != (roles.IsEmpty() ? DefaultImportSourceRole : roles[0])) {
+            continue;
+        }
+
         const ErrorCode error =
             source.error != ErrorCode::None ? source.error : ErrorCode::NotFound;
         auto refused = refuse(source.state, error);

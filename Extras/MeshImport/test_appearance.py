@@ -99,18 +99,31 @@ def gltf():
     return document
 
 
+def without_images(fmt, original):
+    """그림이 없을 때만 다르게 읽히는 입력을 더한다: glTF 법선·발광, USD fallback."""
+    if fmt == "usd":
+        changed = original.replace("asset inputs:file = @paint.png@",
+                                   "asset inputs:file = @paint.png@\n        float4 inputs:fallback = (.625,.25,.125,1)")
+        assert changed != original
+        return changed
+    document = json.loads(original)
+    view = {"index": 0, "texCoord": 1}
+    document["materials"][0].update(normalTexture=view, emissiveTexture=view, emissiveFactor=[1, 1, 1])
+    return json.dumps(document)
+
+
 def verify(commandlet, project, cook):
     (project / "Content").mkdir(exist_ok=True)
     (project / "Appearance.rocksproject").write_text('{"fileVersion":1,"engineVersion":"0.1","modules":[]}')
     texture = project / "paint.png"
     texture.write_bytes(image())
 
-    def run(*args, success=True):
+    def run(*args, success=True, errors=False):
         result = subprocess.run([commandlet, *args, "--project=" + str(project)], cwd=project,
                                 capture_output=True, encoding="utf-8", errors="replace")
         if (result.returncode == 0) != success:
             raise AssertionError((args, result.stdout, result.stderr))
-        return result.stdout
+        return result.stdout + result.stderr if errors else result.stdout
 
     def info(asset):
         return json.loads(run("asset-info", asset, "--all", "--json"))
@@ -175,23 +188,40 @@ def verify(commandlet, project, cook):
                 run("asset-load-cooked", "--profile=Windows", target)
         # 역할을 주지 않으면 문서 옆의 그림을 찾는다. 그림이 없으면 텍스처 없는 머티리얼과 경고다.
         automatic = "/Game/Auto" + name
-        run("asset-import", automatic, str(source))
+        run("asset-import", automatic, "--source.source=" + str(source), "--source.image:0=" + str(texture))
         found = info(automatic + "_Material_0")
         assert len(found["referencedTextures"]) == len(refs), found["referencedTextures"]
+        run("asset-reimport", automatic, "--source.image:7=" + str(texture), success=False)
         texture.unlink()
         bare = "/Game/Bare" + name
-        printed = run("asset-import", bare, str(source))
+        lit = project / ("lit." + ("usda" if fmt == "usd" else fmt))
+        lit.write_text(without_images(fmt, original))
+        printed = run("asset-import", bare, str(lit), errors=True)
         assert "MissingSourceIgnored" in printed, printed
         plain = info(bare + "_Material_0")
         assert not plain["referencedTextures"], plain["referencedTextures"]
-        assert "Material.TextureSample" not in {n["type"] for n in plain["graph"]["graphs"][0]["nodes"]}
-        # 이미 있는 머티리얼과 텍스처는 그림 없이 다시 임포트해도 그대로다(MXD19).
+        plain = plain["graph"]["graphs"][0]
+        nodes = {node["id"]: node for node in plain["nodes"]}
+        assert "Material.TextureSample" not in {node["type"] for node in nodes.values()}
+        linked = {edge["toPin"]: nodes[edge["fromNode"]] for edge in plain["edges"]
+                  if nodes[edge["toNode"]]["type"] == "Material.SurfaceFromShadingModel"}
+        if fmt == "gltf":
+            # 곱할 그림이 없는 법선·발광 계수는 뺀다.
+            assert "BaseColor" in linked and not {"Normal", "EmissiveColor"} & set(linked), linked
+        else:
+            # 그림이 없으면 셰이더의 fallback 값이다.
+            assert ".625" in json.dumps(linked["BaseColor"]), linked["BaseColor"]
+        # 이미 있는 머티리얼과 텍스처는 그림 없이 다시 임포트해도 그대로고(MXD19), 기록도 남는다.
         kept = sorted((project / "Content").glob("Auto" + name + "_*.rasset"))
         contents = [p.read_bytes() for p in kept]
-        run("asset-reimport", automatic)
+        printed = run("asset-reimport", automatic, errors=True)
+        assert "MissingSourceIgnored" in printed and "OrphanedOutput" not in printed, printed
         assert info(automatic + "_Material_0") == found
         assert contents == [p.read_bytes() for p in kept]
         texture.write_bytes(image())
+        printed = run("asset-reimport", automatic, errors=True)
+        assert "MissingSourceIgnored" not in printed and "OrphanedOutput" not in printed, printed
+        assert info(automatic + "_Material_0") == found
         print(name, "PASS", len(packages), "packages", flush=True)
 
 

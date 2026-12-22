@@ -10,7 +10,7 @@ RocksCommandlet asset-import /Game/Actors/Hero Sources/Hero.glb
 RocksCommandlet asset-reimport /Game/Actors/Hero
 ```
 
-문서가 가리키는 외부 파일(glTF buffer·image, USD 텍스처)은 문서 옆에서 자동으로 찾는다. buffer가 없으면 임포트가 실패하고, 그림이 없으면 텍스처 없는 머티리얼을 만들고 `MissingSourceIgnored` 경고를 남긴다. 다른 자리의 파일을 쓰려면 소스 역할로 지정한다. glTF의 번호는 문서의 buffers와 images 배열 인덱스다. USDA의 image 번호는 지원하는 셰이더에서 처음 등장하는 고유 파일 경로 순서로 0부터 부여한다. 재임포트는 문서가 지금 가리키는 파일을 먼저 쓰고, 문서 옆에 없으면 기록한 파일을 쓴다. 새 파일로 바꾸는 재임포트는 새 파일 옆에서만 찾는다.
+문서가 가리키는 외부 파일(glTF buffer·image, USD 텍스처)은 문서 옆에서 자동으로 찾는다. buffer가 없으면 임포트가 실패하고, 그림이 없으면 텍스처 없는 머티리얼을 만들고 `MissingSourceIgnored` 경고를 남긴다. 다른 자리의 파일을 쓰려면 소스 역할로 지정한다. glTF의 번호는 문서의 buffers와 images 배열 인덱스다. USDA의 image 번호는 지원하는 셰이더에서 처음 등장하는 고유 파일 경로 순서로 0부터 부여한다. 문서가 가리키지 않는 역할을 주면 거부한다. 재임포트는 문서가 지금 가리키는 파일을 먼저 쓰고, 문서 옆에 없으면 기록한 파일을 쓴다. 그 파일의 이름이 문서와 다르면 `RecordedSourceUsed` 경고를 남긴다. 재임포트 때 그림이 잠시 없으면 기록과 텍스처는 그대로 두므로, 파일을 되돌리고 다시 재임포트하면 된다. 새 파일로 바꾸는 재임포트는 새 파일 옆에서만 찾는다.
 
 ```text
 RocksCommandlet asset-import /Game/Props/Lamp --importer=gltf_static_mesh --source.source=Sources/Lamp.gltf --source.buffer:0=Sources/Lamp.bin --source.image:0=Sources/Albedo.png

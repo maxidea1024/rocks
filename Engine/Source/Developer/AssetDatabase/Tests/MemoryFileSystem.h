@@ -55,6 +55,9 @@ struct MemoryFaults {
     // 다시 열 때).
     platform::FileStatus openRead{};
     const char* readSuffix = nullptr;
+    // FileExists의 실패다 — 경로가 existsSuffix로 끝날 때만(예: 꺼진 서버·권한 없는 파일).
+    platform::FileStatus exists{};
+    const char* existsSuffix = nullptr;
     // 읽기가 이 위치(byte)를 넘어 읽으려 하면 실패한다(MemoryNoReadLimit은 끔) — 앞쪽(머리·표)은
     // 읽히고 뒤쪽(값 byte)만 실패하는 파일. 모든 핸들에 적용된다.
     uint64 readFailFrom = MemoryNoReadLimit;
@@ -347,7 +350,13 @@ public:
 
     platform::FileStatus FileExists(const char* path, usize pathBytes,
                                     bool& exists) noexcept override {
-        exists = Find(StringView(path, pathBytes)) != nullptr;
+        const StringView target(path, pathBytes);
+        if (!faults.exists && faults.existsSuffix != nullptr &&
+            target.EndsWith(StringView(faults.existsSuffix), StringComparison::CaseSensitive)) {
+            return faults.exists;
+        }
+
+        exists = Find(target) != nullptr;
         return {};
     }
 

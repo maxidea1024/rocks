@@ -39,6 +39,12 @@ struct AppearanceReader {
 
             return Out::Success({{}, {}, {bytes, image.buffer_view->size}});
         }
+
+        // uri도 bufferView도 없는 그림은 잘못된 문서다(없는 파일이 아니다).
+        if (image.uri == nullptr) {
+            return Out::Failure(ErrorCode::CorruptData);
+        }
+
         StringView uri(image.uri);
         if (uri.StartsWith("data:")) {
             const auto comma = uri.Find(",");
