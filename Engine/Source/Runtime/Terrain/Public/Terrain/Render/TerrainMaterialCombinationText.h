@@ -22,9 +22,11 @@ inline constexpr StringView TerrainMaterialGeneratorName = "TerrainMaterial";
 // 사용 예:
 //   const TerrainCombinationLayer layers[] = {{"Rock", 1}, {"Grass", 0}};
 //   String value(allocator);
-//   if (auto made = EncodeTerrainMaterialCombination(allocator, layers, value); !made) { return
-//   made; } const DerivedAssetRecipeView recipe{TerrainMaterialGeneratorName, materialId,
-//   value.View()};
+//   if (auto made = EncodeTerrainMaterialCombination(allocator, layers, value); !made) {
+//       return made;
+//   }
+//
+//   const DerivedAssetRecipeView recipe{TerrainMaterialGeneratorName, materialId, value.View()};
 //
 // 오류: 빈 이름, 유효한 UTF-8이 아닌 이름, 대소문자만 다른 것을 포함해 같은 이름이 둘
 // InvalidArgument, 할당 실패.

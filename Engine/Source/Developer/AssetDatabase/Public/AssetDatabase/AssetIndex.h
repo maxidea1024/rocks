@@ -10,7 +10,7 @@
 #include <Platform/File.h>
 
 // 에디터 패키지 색인이다(Docs/Design/AssetSystem 7절, 7.1절 11·13 — A2b, UE AssetRegistry
-// 대응). 패키지 파일이 유일한 진실이고 색인은 `Content/` 아래 `.rasset`의 헤더·섹션 표·Summary·
+// 대응). 패키지 파일이 유일한 진실이고 색인은 `Content/` 아래 `.rasset`의 헤더·섹션 테이블·Summary·
 // Exports·Dependencies·ImportRecord·Tags만 부분 읽기로 읽은 요약이다. 전체 검색(Rebuild — 캐시
 // 재사용 A2d1)과 부분 갱신(Refresh·RefreshPaths — 저장·감시 A2d3)이 바꾼다.
 //
@@ -99,7 +99,7 @@ struct AssetIndexEntry {
     uint64 fileBytes = 0;
     int64 modifiedTicks = 0;
     Array<PackageDependencyEntry> dependencies;
-    // export 객체의 서로 다른 클래스다(TypeId 오름차순 — Summary 타입 표 = export 타입 집합).
+    // export 객체의 서로 다른 클래스다(TypeId 오름차순 — Summary 타입 테이블 = export 타입 집합).
     // 쿠커의 cookKey가 클래스 기본값 지문을 넣는 데 쓴다(A5c — RuntimeClassMetadata 'A5c 지문
     // 연결').
     Array<TypeId> exportTypes;
@@ -255,8 +255,8 @@ private:
     // 자리를 잡아 둔 결과 배열이다(확정은 할당 없이 옮긴다).
     Array<AssetIndexEntry> entries_;
     Array<AssetIndexDiagnostic> diagnostics_;
-    // 검색이 찾은 폴더와 확정할 폴더 표(비교 키 순)다. hasFolders_가 거짓이면 확정이 폴더 표를
-    // 그대로 둔다(한 파일 Refresh).
+    // 검색이 찾은 폴더와 확정할 폴더 테이블(비교 키 순)다. hasFolders_가 거짓이면 확정이 폴더
+    // 테이블을 그대로 둔다(한 파일 Refresh).
     Array<AssetIndexFolder> foundFolders_;
     Array<AssetIndexFolder> folders_;
     bool hasFolders_ = false;
@@ -341,6 +341,11 @@ public:
     // — 파일이 진실이다, 열린 패키지는 그대로, 다른 마운트는 그대로). 오류: 할당 실패(색인 그대로).
     Result<void> MarkRootLost(AssetMount mount) noexcept;
 
+    // 색인의 모든 것을 할당하는 allocator다.
+    Allocator& GetAllocator() const noexcept {
+        return *allocator_;
+    }
+
     // 색인이 쓰는 배치다.
     const ProjectLayout& Layout() const noexcept {
         return *layout_;
@@ -386,7 +391,7 @@ public:
     Result<const AssetIndexEntry*> FindById(AssetId id) const noexcept;
     Result<const AssetIndexEntry*> FindByPath(const LogicalPath& path) const noexcept;
     // 참조 기록(ImportRecord owner ≠ 자신)의 owner가 owner인 항목을 경로 순으로 out에 붙인다
-    // (Docs/Design/AssetSystem 7.1절 19 A2f3d — 재임포트의 고아 출력 입양). owner 순 표의 이진
+    // (Docs/Design/AssetSystem 7.1절 19 A2f3d — 재임포트의 고아 출력 입양). owner 순 테이블의 이진
     // 검색이라 O(log N + 찾은 수)다. 같은 id 둘인 항목도 그대로 준다(호출자가 거른다). 오류: 할당
     // 실패(out은 그대로).
     Result<void> FindByOwner(AssetId owner, Array<const AssetIndexEntry*>& out) const noexcept;
@@ -410,7 +415,7 @@ public:
     }
 
     // 가상 항목(id 순), 그 레시피(같은 순서), 선언 간선(declarer 순)을 바꾼다. 지금과 같으면
-    // 아무것도 하지 않는다. ResolveDerivedAssets만 부른다.
+    // 아무것도 하지 않는다. 배열은 GetAllocator()로 만든 것이다. ResolveDerivedAssets만 부른다.
     void SetDerivedAssets(Array<AssetIndexEntry>&& entries, Array<DerivedAssetRecipe>&& recipes,
                           Array<DerivedAssetEdge>&& edges) noexcept;
 
@@ -429,8 +434,8 @@ public:
     //   if (hash) { writer.WriteDigest(hash.Value()); }
     Result<ContentHash> ContentDigest(platform::FileSystem& files, AssetId id) noexcept;
 
-    // 이 색인 전체를 out에 깊게 복사한다(Docs/Design/AssetSystem 22.4.2절 4 AS5f1 — 에디터 원천
-    // 준비 스레드의 색인 스냅숏). 항목(내용 해시 캐시 포함)·조회 표·진단·폴더·Revision이 같아져
+    // 이 색인 전체를 out에 깊게 복사한다(Docs/Design/AssetSystem 22.4.2절 4 AS5f1 — 에디터 소스
+    // 준비 스레드의 색인 스냅숏). 항목(내용 해시 캐시 포함)·조회 테이블·진단·폴더·Revision이 같아져
     // 복사본의 모든 조회가 원본과 같은 답을 낸다. 복사본은 out의 allocator를 쓰고, 복사 뒤 원본을
     // 바꿔도 복사본은 그대로다. out은 같은 ProjectLayout 객체로 만든 색인이다(scheduler는 out
     // 것을 그대로 둔다). 새 배열에 모두 만든 뒤 바꿔 끼우므로 실패하면 out은 그대로다.
@@ -525,7 +530,7 @@ public:
     // 그 모두) 가운데 하나라도 entry를 적으면 None이다. 그 밖에 읽지 못한 기록·패키지가 있어
     // owner를 확정할 수 없으면 Undetermined, owner가 없으면 OwnerMissing, 소유 기록이 하나라도
     // 있으면 NotListed, 없으면 OwnerNotImporter다. 할당하지 않는다(진단을 한 번 훑는다 — 여러
-    // 항목은 Orphans가 표를 한 번 만든다).
+    // 항목은 Orphans가 테이블을 한 번 만든다).
     AssetOrphanReason OrphanReason(const AssetIndexEntry& entry) const noexcept;
 
     // 의존 대조 진단을 out에 붙인다(7.1절 13·14): 색인에 없는 Hard·Soft 의존 MissingDependency.
@@ -609,8 +614,8 @@ private:
     // 파일 이름 fileName("A/B/Name.rasset")의 조상 디렉터리("A", "A/B")를 폴더로 더한다.
     Result<void> RecordAncestorFolders(AssetMount mount, StringView fileName,
                                        Array<AssetIndexFolder>& folders) const noexcept;
-    // 남길 폴더(kept)와 찾은 폴더(found)를 복사해 확정할 폴더 표를 준비한다(마운트 → 비교 키 순,
-    // 같은 키는 앞의 것 하나). 오류: 할당 실패.
+    // 남길 폴더(kept)와 찾은 폴더(found)를 복사해 확정할 폴더 테이블을 준비한다(마운트 → 비교 키
+    // 순, 같은 키는 앞의 것 하나). 오류: 할당 실패.
     Result<void> PlanFolders(Span<const AssetIndexFolder* const> kept,
                              Span<const AssetIndexFolder> found,
                              AssetIndexRefresh& plan) const noexcept;
@@ -642,12 +647,12 @@ private:
     const ProjectLayout* layout_;
     WorkerScheduler* scheduler_;
     Array<AssetIndexEntry> entries_;
-    // 항목 index를 id 순으로 둔 표다(FindById 이진 검색).
+    // 항목 index를 id 순으로 둔 테이블이다(FindById 이진 검색).
     Array<usize> byId_;
-    // 참조 기록 항목 index를 owner → 경로 순으로 둔 표다(FindByOwner 이진 검색).
+    // 참조 기록 항목 index를 owner → 경로 순으로 둔 테이블이다(FindByOwner 이진 검색).
     Array<usize> byOwner_;
     Array<AssetIndexDiagnostic> diagnostics_;
-    // 폴더 표다(마운트 → 비교 키 순 — 7.1절 25).
+    // 폴더 테이블이다(마운트 → 비교 키 순 — 7.1절 25).
     Array<AssetIndexFolder> folders_;
     // 게시마다 오르는 세대다(AssetIndexRefresh 대조).
     uint64 revision_ = 0;

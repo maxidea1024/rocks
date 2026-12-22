@@ -162,10 +162,9 @@ Result<DerivedAssetProblem> DescribeRecipe(Allocator& allocator, const AssetInde
 // 풀기 한 번의 상태다.
 class DerivedAssetResolver {
 public:
-    DerivedAssetResolver(Allocator& allocator, AssetIndex& index,
-                         const DerivedAssetGeneratorTable& generators) noexcept
-        : allocator_(allocator), index_(index), generators_(generators), resolved_(allocator),
-          edges_(allocator) {
+    DerivedAssetResolver(AssetIndex& index, const DerivedAssetGeneratorTable& generators) noexcept
+        : allocator_(index.GetAllocator()), index_(index), generators_(generators),
+          resolved_(allocator_), edges_(allocator_) {
     }
 
     Result<void> AddDeclarations(const AssetIndexEntry& entry) noexcept {
@@ -325,10 +324,9 @@ private:
 
 } // namespace
 
-Result<void> ResolveDerivedAssets(Allocator& allocator, AssetIndex& index,
-                                  const DerivedAssetGeneratorTable& generators,
+Result<void> ResolveDerivedAssets(AssetIndex& index, const DerivedAssetGeneratorTable& generators,
                                   Span<const DerivedAssetRecipeView> extra) noexcept {
-    DerivedAssetResolver resolver(allocator, index, generators);
+    DerivedAssetResolver resolver(index, generators);
     for (usize at = 0; at < index.Count(); ++at) {
         // 같은 id 둘은 어느 쪽도 쿠킹 대상이 아니다(DuplicateAssetId).
         if (index.At(at).duplicateId) {
@@ -349,7 +347,7 @@ Result<void> ResolveDerivedAssets(Allocator& allocator, AssetIndex& index,
     return resolver.Publish();
 }
 
-Result<void> CheckDerivedAsset(Allocator& allocator, const AssetIndex& index,
+Result<void> CheckDerivedAsset(const AssetIndex& index,
                                const DerivedAssetGeneratorTable& generators,
                                const DerivedAssetRecipeView& recipe) noexcept {
     auto id = DerivedAssetId(recipe);
@@ -357,6 +355,7 @@ Result<void> CheckDerivedAsset(Allocator& allocator, const AssetIndex& index,
         return Result<void>::Failure(id.Error());
     }
 
+    Allocator& allocator = index.GetAllocator();
     AssetIndexEntry entry(allocator);
     auto problem = DescribeRecipe(allocator, index, generators, recipe, id.Value(), entry);
     if (!problem) {

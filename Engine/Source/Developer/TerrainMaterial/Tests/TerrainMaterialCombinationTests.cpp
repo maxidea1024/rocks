@@ -1,0 +1,214 @@
+#include "../../MaterialCook/Tests/MaterialLayerWeightSceneTestSupport.h"
+
+#include <AssetDatabase/DerivedAssetGeneratorTable.h>
+#include <AssetDatabase/DerivedAssetResolve.h>
+#include <AssetRuntime/AssetTypeHooks.h>
+#include <AssetRuntime/DerivedAsset.h>
+#include <AssetRuntime/PackageReader.h>
+#include <Base/Compiler.h>
+#include <Base/InitializerList.h>
+#include <Material/MaterialAssetHooks.h>
+#include <MaterialSchema/VertexInputUsage.h>
+#include <Terrain/Render/TerrainMaterialCombinationText.h>
+#include <TerrainMaterial/TerrainMaterialCombination.h>
+#include <TerrainMaterial/TerrainMaterialNodes.h>
+
+// 지형 조합 생성기의 시험이다(Docs/Design/Terrain 14.5.1절): 레시피 값의 검사, 색인 항목과 실제
+// 패키지의 대조, 만든 instance의 값, 원본이 틀렸을 때의 오류.
+namespace rocks::material_cook_test {
+
+#if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+constexpr usize CombinationPackageCount = 3;
+constexpr StringView CombinationFiles[CombinationPackageCount] = {"Terrain.rasset", "Brick.rasset",
+                                                                  "EmptyWeightmap.rasset"};
+
+// 원본 머티리얼, 텍스처, 빈 weightmap(선택)이 디스크에 있고 생성기를 건 패키지 집합이다.
+struct CombinationScene {
+    explicit CombinationScene(bool hasEmptyWeightmap = true) noexcept
+        : source(TerrainMaterialNodes(), hasEmptyWeightmap), project(Memory()),
+          generators(Memory()), set(Memory(), editor_set_test::Config(Env(), project)) {
+        ready = source.ready && project.ready && project.files.Ready() && generators.Add(generator);
+        for (usize slot = 0; ready && slot < (hasEmptyWeightmap ? CombinationPackageCount
+                                                                : CombinationPackageCount - 1);
+             ++slot) {
+            const Array<uint8> bytes = asset_test::Write(
+                Memory(), source.Registry(), source.variants.scene.packages[slot].Handle(),
+                asset_test::EditorOptions());
+            ready = !bytes.IsEmpty() && project.files.AddFile(CombinationFiles[slot], bytes.View());
+        }
+
+        ready = ready && project.Rebuild() && set.Initialize();
+        (void)set.SetDerivedGenerators(&generators);
+    }
+
+    asset_test::AssetEnv& Env() noexcept {
+        return source.variants.scene.env;
+    }
+
+    Allocator& Memory() noexcept {
+        return Env().allocator;
+    }
+
+    // 원본 sourceId와 값 value의 조합 하나를 색인에 두고 그 id를 돌려준다. 실패하면 null이다.
+    AssetId Resolve(uint64 sourceId, StringView value) noexcept {
+        const DerivedAssetRecipeView recipes[] = {
+            {TerrainMaterialGeneratorName, asset_test::FixedId(sourceId), value}};
+        auto id = DerivedAssetId(recipes[0]);
+        return id && CheckDerivedAsset(project.index, generators, recipes[0]) &&
+                       ResolveDerivedAssets(project.index, generators, recipes)
+                   ? id.Value()
+                   : AssetId{};
+    }
+
+    WeightedMaterialScene source;
+    editor_set_test::Project project;
+    TerrainMaterialCombination generator;
+    DerivedAssetGeneratorTable generators;
+    EditorPackageSet set;
+    bool ready = false;
+};
+
+bool HasEntryDependency(const AssetIndexEntry& entry, AssetId id,
+                        PackageDependencyKind kind) noexcept {
+    for (const PackageDependencyEntry& dependency : entry.dependencies) {
+        if (dependency.asset == id && dependency.kind == kind) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
+// 인코더가 냈을 글만 받는다. 받은 글의 항목 내용은 layer가 있는지에 따라 다르다.
+TEST(TerrainMaterialCombination_DescribesOnlyCanonicalValues) {
+    CombinationScene scene;
+    REQUIRE(scene.ready);
+    const AssetId material = asset_test::FixedId(MaterialIdValue);
+    const StringView invalid[] = {
+        "grass",    "0:",       ":grass",         "0:Grass",        "00:grass",
+        "0:grass,", ",0:grass", "1:rock,0:grass", "0:rock,1:grass", "0:grass,1:grass",
+        "0:a%2cb",  "0:a%2",    "0:a%41b",        "-1:grass",       "4294967296:grass",
+        "0 :grass", "0:a%GGb"};
+    for (const StringView value : invalid) {
+        DerivedAssetDescription description(scene.Memory());
+        const Result<void> described =
+            scene.generator.Describe({TerrainMaterialGeneratorName, material, value}, description);
+        CHECK(!described && described.Error() == ErrorCode::InvalidArgument);
+    }
+
+    for (const StringView value : {StringView("0:a%2Cb,3:rock"), StringView()}) {
+        DerivedAssetDescription description(scene.Memory());
+        REQUIRE(
+            scene.generator.Describe({TerrainMaterialGeneratorName, material, value}, description));
+        CHECK(description.type == GeneratedType<MaterialInstance>::Id());
+        CHECK(description.dependencies.Size() == (value.IsEmpty() ? 2u : 3u));
+        CHECK(description.exportTypes.IsEmpty() && description.tags.Size() == 1);
+    }
+}
+
+// 만든 instance는 원본을 부모로 하고 layer 자리와 지형 정점 입력을 갖는다. 색인 항목은 저장 hook과
+// 실제 패키지가 내는 태그와 의존을 모두 담는다.
+TEST(TerrainMaterialCombination_BuildsMatchingInstance) {
+    CombinationScene scene;
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.Memory();
+    const TerrainCombinationLayer layers[] = {{"Rock", 1}, {"Grass", 0}};
+    String painted(allocator);
+    REQUIRE(EncodeTerrainMaterialCombination(allocator, layers, painted));
+    AssetTypeHookTable hooks(allocator, scene.Env().types);
+    Array<AssetTypeHookRegistration> registrations(allocator);
+    REQUIRE(RegisterMaterialAssetHooks(hooks, registrations));
+    ObjectRegistry& registry = scene.set.Registry();
+    for (const StringView value : {painted.View(), StringView()}) {
+        const AssetId id = scene.Resolve(MaterialIdValue, value);
+        REQUIRE(!id.IsNull());
+        AssetDiagnostic failure;
+        auto package = scene.set.Open(id, nullptr, &failure);
+        REQUIRE(package);
+        const ObjectHandle material = editor_set_test::RepresentativeOf(scene.set, MaterialIdValue);
+        auto instance = registry.FindChild(scene.set.Access(), package.Value(), "");
+        REQUIRE(instance && !material.IsNull());
+        const bool matched = asset_test::WithBorrow<MaterialInstance>(
+            registry, instance.Value(), [&](MaterialInstance& made) noexcept {
+                NamePool& names = *registry.Names();
+                CHECK(made.parent.Handle() == material);
+                const usize count = value.IsEmpty() ? 0 : 2;
+                CHECK(made.staticLayerWeights.Size() == count);
+                CHECK(made.layerTextures.Size() == (value.IsEmpty() ? 0u : 1u));
+                if (made.staticLayerWeights.Size() == count && count != 0) {
+                    CHECK(made.staticLayerWeights[0].layerName ==
+                              names.TryIntern("grass").Value() &&
+                          made.staticLayerWeights[0].weightmapIndex == 0);
+                    CHECK(made.staticLayerWeights[1].layerName == names.TryIntern("rock").Value() &&
+                          made.staticLayerWeights[1].weightmapIndex == 1);
+                }
+
+                const auto& traits = made.traitOverrides;
+                CHECK(traits.addedVertexInputs.Size() == 1 &&
+                      traits.addedVertexInputs[0] ==
+                          names.TryIntern(material::TerrainVertexInputName).Value());
+                CHECK(traits.removedVertexInputs.Size() ==
+                      Span<const StringView>(material::MeshVertexInputNames).Size());
+                return true;
+            });
+        CHECK(matched);
+
+        auto entry = scene.project.index.FindById(id);
+        REQUIRE(entry);
+        AssetTagSink tags(allocator);
+        AssetDependencySink builds(allocator);
+        const TypeId type = GeneratedType<MaterialInstance>::Id();
+        REQUIRE(hooks.CollectTags(registry, scene.set.Access(), instance.Value(), type, id, tags));
+        REQUIRE(hooks.CollectBuildDependencies(registry, scene.set.Access(), instance.Value(), type,
+                                               id, builds));
+        REQUIRE(tags.Tags().Size() == entry.Value()->tags.Size());
+        for (usize index = 0; index < tags.Tags().Size(); ++index) {
+            CHECK(tags.Tags()[index].key.View() == entry.Value()->tags[index].key.View());
+            CHECK(tags.Tags()[index].value.View() == entry.Value()->tags[index].value.View());
+        }
+
+        for (const PackageDependencyEntry& dependency : builds.Dependencies()) {
+            CHECK(HasEntryDependency(*entry.Value(), dependency.asset, dependency.kind));
+        }
+
+        const Array<uint8> bytes =
+            asset_test::Write(allocator, registry, package.Value(), asset_test::EditorOptions());
+        auto contents = ReadPackage(allocator, bytes.View(), PackageReadOptions{});
+        REQUIRE(contents);
+        CHECK(!contents.Value().dependencies.IsEmpty());
+        for (const PackageDependencyEntry& dependency : contents.Value().dependencies) {
+            CHECK(HasEntryDependency(*entry.Value(), dependency.asset, dependency.kind));
+        }
+
+        REQUIRE(scene.set.CloseOpened({}));
+    }
+}
+
+// 원본이 머티리얼이 아니면 TypeMismatch다. 빈 weightmap이 없으면 layer가 있는 조합만 막힌다.
+TEST(TerrainMaterialCombination_ReportsBadInputs) {
+    CombinationScene scene;
+    REQUIRE(scene.ready);
+    const AssetId wrong = scene.Resolve(BrickIdValue, "0:grass");
+    REQUIRE(!wrong.IsNull());
+    CHECK(scene.set.Open(wrong).Error() == ErrorCode::TypeMismatch);
+    CHECK(scene.set.Count() == 0);
+
+    CombinationScene missing(false);
+    REQUIRE(missing.ready);
+    const AssetId painted = missing.Resolve(MaterialIdValue, "0:grass");
+    REQUIRE(!painted.IsNull());
+    AssetDiagnostic failure;
+    CHECK(!missing.set.Open(painted, nullptr, &failure));
+    CHECK(failure.code == AssetDiagnosticCode::MissingDependency &&
+          failure.asset == material::EmptyWeightmapTextureId && failure.related == painted);
+    const AssetId unpainted = missing.Resolve(MaterialIdValue, "");
+    REQUIRE(!unpainted.IsNull());
+    CHECK(missing.set.Open(unpainted));
+}
+#endif
+
+} // namespace rocks::material_cook_test

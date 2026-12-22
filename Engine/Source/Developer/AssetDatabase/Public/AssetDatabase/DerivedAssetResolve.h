@@ -4,7 +4,6 @@
 #include <AssetDatabase/DerivedAssetGeneratorTable.h>
 #include <AssetRuntime/DerivedAssetRecipeView.h>
 #include <Core/Containers/Span.h>
-#include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 
 // 색인의 파생 에셋을 푼다(Docs/Design/AssetSystem 23.4절).
@@ -18,21 +17,19 @@ namespace rocks {
 // 으로 먼저 검사한 것이다. 그 뒤 풀리지 않게 된 것은 빼고 Error 로그를 남긴다.
 //
 // 사용 예:
-//   if (auto resolved = ResolveDerivedAssets(allocator, index, table.DerivedGenerators(), {});
+//   if (auto resolved = ResolveDerivedAssets(index, table.DerivedGenerators(), {});
 //       !resolved) { return resolved; }
 //   for (const DerivedAssetEdge& edge : index.DerivedAssetsOf(level)) { ... }
 //
-// 오류: 할당 실패(index는 그대로다). index의 소유 스레드에서 부른다.
+// index의 allocator로 할당한다. 오류: 할당 실패(index는 그대로다). index의 소유 스레드에서 부른다.
 ROCKS_ASSETDATABASE_API Result<void>
-ResolveDerivedAssets(Allocator& allocator, AssetIndex& index,
-                     const DerivedAssetGeneratorTable& generators,
+ResolveDerivedAssets(AssetIndex& index, const DerivedAssetGeneratorTable& generators,
                      Span<const DerivedAssetRecipeView> extra) noexcept;
 
 // 레시피 하나가 풀리는지 본다. 오류: 레시피 규칙 위반이나 생성기의 값 거부 InvalidArgument,
 // 등록되지 않은 생성기 NotFound, 디스크의 에셋과 같은 id AlreadyExists, 할당 실패.
 ROCKS_ASSETDATABASE_API Result<void>
-CheckDerivedAsset(Allocator& allocator, const AssetIndex& index,
-                  const DerivedAssetGeneratorTable& generators,
+CheckDerivedAsset(const AssetIndex& index, const DerivedAssetGeneratorTable& generators,
                   const DerivedAssetRecipeView& recipe) noexcept;
 
 } // namespace rocks

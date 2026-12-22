@@ -23,13 +23,13 @@
 #include <UiAssetTools/WidgetAssetCook.h>
 
 // 제품 에셋 쿠킹 처리기 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1, RocksStrata 39장
-// STD212). 명령 실행 파일(asset-cook)과 에디터 에셋 원천 호스트(EditorAssetSourceHost)가 같은
+// STD212). 명령 실행 파일(asset-cook)과 에디터 에셋 소스 호스트(EditorAssetSourceHost)가 같은
 // 처리기 목록으로 쿠킹한다. 쿠킹 등록 칸(AssetCookProcessorSetup)은 함수 하나 + state라 처리기를
 // 이 묶음 하나로 건다. 타입 hook 묶음은 ProductAssetHooks 모듈에 있다(RocksStrata 22장 STD42).
 //
-// 머티리얼 셰이더 묶음의 프로세스 전역 원천(MaterialCookShaderBundles — 쿠킹 산출물 단계가 쓴다)
+// 머티리얼 셰이더 묶음의 프로세스 전역 소스(MaterialCookShaderBundles — 쿠킹 산출물 단계가 쓴다)
 // 연결은 이 묶음에 없다. 산출물 단계를 돌리는 명령 실행 파일이 등록 뒤 MaterialCookRunBinding으로
-// 건다(원천 쿠킹에는 산출물 단계가 없고, 걸면 같은 프로세스의 다른 쿠킹이 Busy가 된다).
+// 건다(소스 쿠킹에는 산출물 단계가 없고, 걸면 같은 프로세스의 다른 쿠킹이 Busy가 된다).
 //
 // 사용 예:
 //   ProductCookProcessors cook(allocator);
@@ -38,10 +38,11 @@
 //   CookProcessorTable table(allocator, types, fallback);
 //   if (auto registered = RegisterProductCookProcessors(&cook, table); !registered) { ... }
 //
-// 수명: 묶음은 그것을 등록한 표보다 오래 산다. 등록한 표를 쓰는 동안 옮기거나 파괴하지 않는다.
+// 수명: 묶음은 그것을 등록한 테이블보다 오래 산다. 등록한 테이블을 쓰는 동안 옮기거나 파괴하지
+// 않는다.
 namespace rocks {
 
-// 제품 쿠킹 처리기다. 머티리얼 처리기는 등록 때 형식 정의 사실을 읽고 실행 안 셰이더 묶음 표를
+// 제품 쿠킹 처리기다. 머티리얼 처리기는 등록 때 형식 정의 사실을 읽고 실행 안 셰이더 묶음 테이블을
 // 건다(MaterialSystem 12.8절 MS3d4).
 struct ProductCookProcessors {
     explicit ProductCookProcessors(Allocator& allocator) noexcept
@@ -60,41 +61,42 @@ struct ProductCookProcessors {
     AnimationClipCookProcessor animationClip;
     SoundClipCookProcessor soundClip;
     SoundGraphCookProcessor soundGraph;
-    // WaveTable bank(AudioSystem 3.57.47절 f10b — 곡선·원본을 표로 굽는다).
+    // WaveTable bank(AudioSystem 3.57.47절 f10b — 곡선·원본을 테이블로 굽는다).
     WaveTableBankCookProcessor waveTableBank;
     CurveTableCookProcessor curveTable;
     // WidgetAsset(Docs/Design/UiToolkit/51-Ut5Completion/51.09-Ug5Design.ko.md — 컴파일 검증 뒤
     // 기본 쓰기).
     WidgetAssetCookProcessor widgetAsset;
-    // 레벨(LevelPackage 4.1절 — 등록이 처리기 표의 TypeRegistry를 건다).
+    // 레벨(LevelPackage 4.1절 — 등록이 처리기 테이블의 TypeRegistry를 건다).
     LevelCookProcessor level;
-    // 프리팹(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37절 — 쿠킹 평탄화, 등록이 처리기 표의
+    // 프리팹(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37절 — 쿠킹 평탄화, 등록이 처리기 테이블의
     // TypeRegistry를 건다). 레벨 처리기의 PrefabPlacement 배치 쿠커이기도 하다(16.37.3절 B1).
     PrefabCookProcessor prefab;
     // 레벨 조명 자료(Docs/Design/Ignis 14.6.9절 IG1c2 — 프로파일이 쓰지 않는 라이트맵 텍스처를
     // 뺀다).
     LevelLightingDataCookProcessor levelLightingData;
     MaterialCookProcessor material;
-    // 실행 안 표·너겟에 Record가 없는 재사용 머티리얼의 묶음을 에디터 패키지로 다시 만든다(MS3d4b).
+    // 실행 안 테이블·너겟에 Record가 없는 재사용 머티리얼의 묶음을 에디터 패키지로 다시
+    // 만든다(MS3d4b).
     MaterialEditorShaderSetRebuilder rebuilder{material};
     // 변형 인스턴스 쿠킹은 머티리얼 처리기를 빌린다(MaterialSystem 12.9절 MS6b2).
     MaterialInstanceCookProcessor materialInstance{material};
     // 지형 조합 머티리얼을 만드는 파생 에셋 생성기다(Docs/Design/Terrain 14.5.1절).
     TerrainMaterialCombination terrainCombination;
-    // 머티리얼 처리기가 빌리는 형식 사실과 실행 안 셰이더 묶음 표다.
+    // 머티리얼 처리기가 빌리는 형식 사실과 실행 안 셰이더 묶음 테이블이다.
     Array<shader::ShaderFormatFacts> formats;
     MaterialShaderBundleTable bundles;
-    // 등록했는지다(묶음 하나는 표 하나에 한 번만 등록한다 — RegisterProductCookProcessors).
+    // 등록했는지다(묶음 하나는 테이블 하나에 한 번만 등록한다 — RegisterProductCookProcessors).
     bool registered = false;
 };
 
 // state(ProductCookProcessors*)의 처리기를 table에 차례로 등록한다(머티리얼은 형식 정의를 읽고
-// 실행 안 셰이더 묶음 표를 건다, 정적 메시·physics asset은 settings의 PhysicsSettings를 받는다 —
-// PhysicsModule 7.1.30절 PH6e3c·9.9.3절 PH9e4). 오류: null state InvalidArgument,
+// 실행 안 셰이더 묶음 테이블을 건다, 정적 메시·physics asset은 settings의 PhysicsSettings를 받는다
+// — PhysicsModule 7.1.30절 PH6e3c·9.9.3절 PH9e4). 오류: null state InvalidArgument,
 // ConfigureStaticMeshCookPhysics·ConfigurePhysicsAssetCookPhysics의 오류(settings null
 // InvalidArgument·PhysicsSettings 미등록 NotFound·검증 거부 InvalidArgument — Error 로그), 형식
 // 정의 읽기 오류, 처음 실패한 등록의 오류. 한 state는 한 번만 등록한다. 다시 부르면(실패한 뒤도)
-// InvalidArgument다 — 형식 표를 다시 읽으면 앞 등록에 건 형식 view·전역 binding이 낡는다.
+// InvalidArgument다 — 형식 테이블을 다시 읽으면 앞 등록에 건 형식 view·전역 binding이 낡는다.
 ROCKS_PRODUCTCOOKPROCESSORS_API Result<void>
 RegisterProductCookProcessors(void* state, CookProcessorTable& table) noexcept;
 

@@ -176,6 +176,7 @@ TEST(LevelCook_CooksLevelPackage) {
     Project project(env.allocator, root.Root());
     REQUIRE(project.ready && project.files.Ready());
     REQUIRE(project.files.AddFile("Base.rasset", sources.base.View()));
+    REQUIRE(project.files.AddFile("Leaf.rasset", sources.leaf.View()));
     REQUIRE(project.Rebuild());
     AssetTypeHookTable hooks(env.allocator, env.types);
     auto registration = RegisterLevelAssetHooks(hooks);
@@ -280,6 +281,8 @@ TEST(LevelCook_CooksLevelPackage) {
         NoIndex,
         NoHooks
     };
+    // 저장 태그가 선언한 파생 에셋이다(실행기가 채운다).
+    Span<const AssetId> declared;
     auto cookLevel = [&](uint64 id, ObjectHandle levelPackage, CookOutput& out, PackageSink* sink,
                          Setup setup) noexcept {
         const EditorPackageInfo* info = set.Find(FixedId(id));
@@ -300,6 +303,7 @@ TEST(LevelCook_CooksLevelPackage) {
         context.failure = &out.failure;
         context.dependencies = &opener;
         context.warnings = &out.warnings;
+        context.derivedAssets = declared;
         return processor.Cook(context);
     };
     auto cook = [&](CookOutput& out, bool complete) noexcept {
@@ -363,6 +367,31 @@ TEST(LevelCook_CooksLevelPackage) {
         CookOutput noHooks(env.allocator);
         CHECK(cookLevel(LevelId, package.Value(), noHooks, nullptr, Setup::NoHooks).Error() ==
               ErrorCode::InvalidArgument);
+    }
+
+    // 선언한 파생 에셋(여기서는 보통 에셋 Leaf)은 본문에 없어도 import와 Hard 의존이 된다. 열지
+    // 못하면 그 에셋의 오류이고, 에디터 객체의 참조는 그대로다.
+    {
+        const AssetId leafIds[] = {FixedId(LeafId)};
+        declared = leafIds;
+        CookOutput derived(env.allocator);
+        REQUIRE(cook(derived, true));
+        auto derivedContents = ReadPackage(env.allocator, derived.sink.Bytes(), read);
+        REQUIRE(derivedContents);
+        CHECK(HasImport(derivedContents.Value(), LeafId) &&
+              HasImport(derivedContents.Value(), BaseId));
+        CHECK(HasDependency(derivedContents.Value(), LeafId, PackageDependencyKind::Hard));
+
+        const AssetId missingIds[] = {FixedId(MissingId)};
+        declared = missingIds;
+        CookOutput missing(env.allocator);
+        CHECK(!cook(missing, true));
+        CHECK(missing.failure.asset == FixedId(LevelId) &&
+              missing.failure.related == FixedId(MissingId));
+        declared = {};
+        asset = Pointer<LevelAsset>(registry, representative.Value());
+        REQUIRE(asset != nullptr);
+        CHECK(asset->assetReferences.Size() == 1 && asset->assetReferences[0] == baseAsset.Value());
     }
 
     // 다시 쿠킹하면 같은 byte다.

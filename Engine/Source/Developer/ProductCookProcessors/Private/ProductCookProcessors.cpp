@@ -105,7 +105,8 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return linked;
     }
 
-    // 머티리얼: 형식 정의 사실(처리기는 프로필 형식을 이 표에서 고른다)과 실행 안 셰이더 묶음 표다.
+    // 머티리얼: 형식 정의 사실(처리기는 프로필 형식을 이 테이블에서 고른다)과 실행 안 셰이더 묶음
+    // 테이블이다.
     if (auto loaded =
             LoadMaterialCookFormats(processors.formats.GetAllocator(), processors.formats);
         !loaded) {
