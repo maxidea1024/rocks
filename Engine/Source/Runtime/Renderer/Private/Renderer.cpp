@@ -12,6 +12,7 @@
 #include <Renderer/HeightFog.h>
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/PostExposure.h>
+#include <Renderer/PostVisualizeMotion.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneVisibility.h>
@@ -1293,6 +1294,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.view = view;
     result.historyReset = historyReset;
     result.motionBlurTime = MotionBlurTimeState{};
+    result.previousViewHash =
+        MotionBlurVisualized(view) ? VisualizedViewHash(historyReset ? view : previous) : 0u;
     result.editorHitProxy = false;
     if (!reflectionCapture) {
         ResolveEditorPicks(result, static_cast<uint32>(viewCount_ - 1));
@@ -1518,8 +1521,9 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.lightShaftFirstPassDistance = lightShaft_.firstPassDistance;
     result.lightShaftTemporal = lightShaft_.allowTemporalAntiAliasing &&
                                 result.view.post.antiAliasing == AntiAliasingMethod::TemporalAA;
-    // 이 표시를 켠 view는 가시화를 가리지 않게 그리지 않는다(51.5.11절 PP2f).
-    const bool visualizing = result.view.visualizeDepthOfField || result.view.visualizeHdr;
+    // 이 표시를 켠 view는 가시화를 가리지 않게 그리지 않는다(51.5.11절 PP2f, 51.6.8절 PP3d).
+    const bool visualizing = result.view.visualizeDepthOfField || result.view.visualizeHdr ||
+                             result.view.visualizeMotionBlur;
     if (lightShaft_.enabled && result.view.lighting && !visualizing) {
         const RenderLightTable& shaftLights = scene.Lights();
         for (uint32 row = 0; row < shaftLights.RowCount(); ++row) {

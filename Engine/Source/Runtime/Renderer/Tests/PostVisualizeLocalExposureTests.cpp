@@ -117,8 +117,8 @@ TEST(Renderer_VisualizeBufferBorder) {
           DistanceTolerance);
     CHECK(math::Abs(render::VisualizeBufferBorderDistance(IntVec2(70, 20), tile) - 6.0) <=
           DistanceTolerance);
-    CHECK(math::Abs(render::VisualizeBufferBorderDistance(IntVec2(0, 0), tile) * render::
-                        VisualizeBufferBorderDistance(IntVec2(0, 0), tile) -
+    CHECK(math::Abs(render::VisualizeBufferBorderDistance(IntVec2(0, 0), tile) *
+                        render::VisualizeBufferBorderDistance(IntVec2(0, 0), tile) -
                     200.0) <= 1e-9);
 
     double colorScale = 0.0;
@@ -146,11 +146,13 @@ TEST(Renderer_LocalExposureVisualizeForcesLocalExposure) {
         render::ComputeLocalExposureParameters(settings, eye, half, 0.0, true);
     CHECK(fused.fusion && !fused.enabled);
 
-    CHECK(render::PostChainLastStage(true, false, true) ==
-          render::PostChainStage::VisualizeLocalExposure);
-    CHECK(render::PostChainLastStage(false, false, true) ==
-          render::PostChainStage::VisualizeLocalExposure);
-    CHECK(render::PostChainLastStage(true, true, true) == render::PostChainStage::Upscale);
+    render::PostChainStages stages;
+    stages.visualizeLocalExposure = true;
+    CHECK(render::PostChainLastStage(stages) == render::PostChainStage::VisualizeLocalExposure);
+    stages.fxaa = true;
+    CHECK(render::PostChainLastStage(stages) == render::PostChainStage::VisualizeLocalExposure);
+    stages.upscale = true;
+    CHECK(render::PostChainLastStage(stages) == render::PostChainStage::Upscale);
 
     render::ViewDesc desc;
     CHECK(!desc.visualizeLocalExposure);

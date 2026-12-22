@@ -1,0 +1,99 @@
+// motion blur 가시화 PS다(엔진 셰이더 타입 VisualizeMotionBlurPixel — Docs/Design/Renderer 51.6.8절 PP3d, UE
+// MotionBlurVisualize.usf). FullscreenTriangleVertex와 짝을 이루어 LDR 중간(원점 사각형)을 덮는다: 48 픽셀 타일마다
+// 움직이는 방향의 화살표를, 바탕에 월드에 붙은 격자를 그린다. velocity pass가 쓴 픽셀은 노랑, 카메라 움직임으로 구한
+// 픽셀은 회색이다. 방식 1은 방향·크기를, 2는 크기를 색으로 칠한다. 글자 줄은 뒤 canvas pass가 한다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Color/ColorMaps.rsh"
+#include "/Engine/Private/PostProcess/VisualizeMotion.rsh"
+
+static const float MotionArrowTile = 48.0;
+// 색 눈금 막대의 왼쪽 위 여백과 높이(픽셀)다.
+static const float MotionMeterOffset = 5.0;
+static const float MotionMeterHeight = 20.0;
+static const float MotionMeterGamma = 1.0 / 2.2;
+static const float MotionTwoPi = 6.28318530717959;
+// 격자 무늬가 되풀이되는 길이(cm)와 그릴 수 있는 가장 먼 곳의 device Z다(하늘은 0이라 자리가 없다).
+static const float MotionCheckerPeriod = 4096.0;
+static const float MotionMinDeviceZ = 1.0e-6;
+
+float MotionChecker(float3 position) {
+    const float3 upper = step(0.5, frac(position));
+    return fmod(upper.x + upper.y + upper.z, 2.0);
+}
+
+float3 MotionCheckerboard(float2 uv, float deviceZ) {
+    const float4 clip = VisualizeMotionClip(uv, max(deviceZ, MotionMinDeviceZ));
+    const float4 world = mul(clip, VisualizeMotion.clipToTranslatedWorld);
+    const float3 position = frac((world.xyz / world.w + VisualizeMotion.worldOrigin.xyz) / MotionCheckerPeriod);
+    const float checker =
+        MotionChecker(position) * 0.1 + MotionChecker(position * 8.0) * 0.3 + MotionChecker(position * 64.0) * 0.6;
+    return float3(checker, checker, checker) * 0.3;
+}
+
+// 크기([0, 1])를 눈에 고르게 보이는 값으로 바꾼다.
+float MotionMeterValue(float magnitude) {
+    return pow(max(saturate(magnitude), 1.0e-8), MotionMeterGamma);
+}
+
+// 방향(y 위쪽)과 크기의 색이다. 크기가 0이면 검정이다.
+float3 MotionDirectionColor(float2 direction, float magnitude) {
+    const bool moving = magnitude > 0.0;
+    const float2 safeDirection = moving ? direction : float2(1.0, 0.0);
+    const float hue = frac(atan2(safeDirection.y, safeDirection.x) / MotionTwoPi + 1.0);
+    return HsvToRgbSmooth(float3(hue, 1.0, moving ? MotionMeterValue(magnitude) : 0.0));
+}
+
+float3 MotionEncodedColor(float3 color, float2 position, float2 pixels) {
+    const float reach = length(pixels);
+    const bool byDirection = VisualizeMotion.options.x == 1;
+    const float magnitude = reach / MotionArrowTile;
+    const float3 encoded =
+        byDirection ? MotionDirectionColor(pixels, magnitude) : PlasmaColorMapSrgb(MotionMeterValue(magnitude));
+    const float3 shown = reach > 0.0 ? encoded : color;
+
+    // 왼쪽 위 눈금이다: 방향·크기는 원, 크기는 막대다.
+    const float2 wheel = position - (MotionArrowTile + MotionMeterOffset);
+    const float2 bar = position - MotionMeterOffset;
+    const float3 wheelColor = MotionDirectionColor(float2(wheel.x, -wheel.y), length(wheel) / MotionArrowTile);
+    const float3 barColor = PlasmaColorMapSrgb(MotionMeterValue(bar.x / MotionArrowTile));
+    const bool inWheel = length(wheel) < MotionArrowTile;
+    const bool inBar = all(bar >= 0.0) && bar.x < MotionArrowTile && bar.y < MotionMeterHeight;
+    return byDirection ? (inWheel ? wheelColor : shown) : (inBar ? barColor : shown);
+}
+
+// 타일 가운데에서 움직이는 방향으로 그린 화살표가 이 픽셀을 덮는 정도다.
+float MotionArrowMask(float2 offset, float2 direction) {
+    const float reach = length(direction);
+    const float2 unit = reach > 0.0 ? direction / reach : float2(1.0, 0.0);
+    const float along = reach - dot(unit, offset);
+    const float thickness = 1.0 + frac(along / 8.0) * 2.0;
+    const float across = abs(dot(float2(unit.y, -unit.x), offset));
+    return reach > 0.0 ? saturate(thickness - across) * saturate(reach - length(offset)) : 0.0;
+}
+
+float4 VisualizeMotionBlurPixel(float4 position : SV_Position, float2 texcoord : TEXCOORD0) : SV_Target0 {
+    // 화살표와 타일의 단위는 velocity 픽셀이다.
+    const float2 size = float2(VisualizeMotion.depthRect.zw);
+    const float2 uv = position.xy / VisualizeMotion.target.xy;
+    const float2 pixel = uv * size;
+    const float2 center = (floor(pixel / MotionArrowTile) + 0.5) * MotionArrowTile;
+    const VisualizedMotion here = LoadVisualizedMotion(uv);
+    const VisualizedMotion tile = LoadVisualizedMotion(center / size);
+
+    const float3 checker = MotionCheckerboard(uv, here.deviceZ);
+    float3 color = VisualizeMotion.options.y != 0 ? checker : float3(0.0, 0.0, 0.0);
+    color = lerp(color, here.written ? float3(0.5, 0.5, 0.2) : float3(0.5, 0.5, 0.5), 0.45);
+    const float2 pixels = float2(here.delta.x, -here.delta.y) * 2.0 * size;
+    color = VisualizeMotion.options.x != 0 ? MotionEncodedColor(color, position.xy, pixels) : color;
+
+    const float2 offset = pixel - center;
+    const float2 direction = tile.delta * size;
+    const float3 arrowColor = tile.written ? float3(1.0, 1.0, 0.0) : float3(0.7, 0.7, 0.7);
+    color *= lerp(1.0, 0.3, saturate(3.0 - length(offset)));
+    color = lerp(color, arrowColor, MotionArrowMask(offset, direction));
+    // 이전 자리는 테두리 있는 검은 점이다.
+    const float previousDistance = length(offset + direction);
+    color = lerp(color, arrowColor, saturate(4.0 - previousDistance));
+    color = lerp(color, float3(0.0, 0.0, 0.0), saturate(2.5 - previousDistance));
+    return float4(color, 1.0);
+}

@@ -69,6 +69,7 @@
 #include "SampleRenderer.h"
 #include "SandboxShaders.h"
 #include "SelfTestEnvironment.h"
+#include "VisualizeMotionSelfTest.h"
 #include <stdio.h>
 #include <Platform/Memory.h>
 
@@ -629,6 +630,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunDepthOfFieldRecombineChecks(name, device, result.triangle.GetAllocator());
         failures += RunMotionBlurChecks(name, device, result.triangle.GetAllocator());
         failures += RunPostChainMotionBlurChecks(name, device, result.triangle.GetAllocator());
+        failures += RunVisualizeMotionChecks(name, device, result.triangle.GetAllocator());
         failures += RunPostChainChecks(name, device, result.triangle.GetAllocator());
         failures += RunTemporalAAChecks(name, device, result.triangle.GetAllocator());
         failures += RunSubsurfaceScatterChecks(name, device, result.triangle.GetAllocator());

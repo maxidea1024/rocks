@@ -330,6 +330,9 @@ struct RenderViewResult {
     // motion blur 흐림 길이를 목표 프레임 시간에 맞추는 상태다(51.6.3절 PP3 — view 이력에서
     // 잇는다).
     MotionBlurTimeState motionBlurTime;
+    // motion blur 가시화 글자에 보일 이전 프레임 view 행렬의 VisualizedViewHash다(51.6.8절 PP3d —
+    // historyReset이면 지금 값, MotionBlurVisualized가 아닌 view는 0).
+    uint32 previousViewHash = 0;
     // CPU가 아는 occlusion 허용 조건(27.5절 — 설정 켬 ∧ historyReset 아님 ∧ 직전 renderSize가
     // 같음)이다. GPU 쪽이 depth prepass·직전 HZB 있음을 더 본다.
     bool occlusionFromHistory = false;

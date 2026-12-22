@@ -1983,6 +1983,17 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestDepthOfFieldHistory.Clear();
     scene.previousDepthOfFieldHistory.Clear();
+    for (const ReprojectionColorEntry& entry : scene.latestReprojectionColor) {
+        if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
+            Log::Error(LogRenderer,
+                       "Reprojection color handle {Index} could not be handed back for retire: "
+                       "{Error}",
+                       entry.handle.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.latestReprojectionColor.Clear();
+    scene.previousReprojectionColor.Clear();
     for (const SubsurfaceHistoryEntry& entry : scene.latestSubsurfaceHistory) {
         if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
             Log::Error(LogRenderer,
@@ -5414,8 +5425,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             retired.Size() + buffers.latestExposure.Size() + buffers.latestExposureReadback.Size() +
             buffers.latestTemporal.Size() + buffers.latestGtaoHistory.Size() +
             buffers.latestSsrHistory.Size() + buffers.latestSubsurfaceHistory.Size() +
-            2 * buffers.latestDepthOfFieldHistory.Size() + 2 * buffers.latestVolumetricFog.Size() +
-            buffers.latestLightShaft.Size() + 3 * buffers.latestVolumetricCloud.Size() +
+            2 * buffers.latestDepthOfFieldHistory.Size() + buffers.latestReprojectionColor.Size() +
+            2 * buffers.latestVolumetricFog.Size() + buffers.latestLightShaft.Size() +
+            3 * buffers.latestVolumetricCloud.Size() +
             2 * buffers.latestVolumetricCloudShadow.Size() +
             3 * TranslucencyLightingVolumeCascadeCount *
                 buffers.latestTranslucencyLightingVolume.Size() +
@@ -5617,6 +5629,27 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     buffers.latestDepthOfFieldHistory.Clear();
+    // 직전 재투영 가시화 색(51.6.8절 PP3e)도 같은 규칙이다.
+    buffers.previousReprojectionColor.Clear();
+    for (const ReprojectionColorEntry& entry : buffers.latestReprojectionColor) {
+        auto state = handles.State(entry.handle);
+        const bool ready = state && state.Value() == RenderResourceState::Ready;
+        for (const RenderViewResult& view : frameViews) {
+            if (ready && view.view.id == entry.view && !view.historyReset) {
+                if (auto pushed = buffers.previousReprojectionColor.TryPushBack(entry); !pushed) {
+                    Log::Error(LogRenderer,
+                               "Reprojection color of view {Index} dropped (the list could not "
+                               "grow): {Error}",
+                               entry.view.slot.index, ErrorCodeName(pushed.Error()));
+                }
+            }
+        }
+
+        // 위에서 자리를 확보했다.
+        (void)retired.TryPushBack(entry.handle);
+    }
+
+    buffers.latestReprojectionColor.Clear();
     // 직전 Burley 품질 history(32.9.5절 RS9b4b2): 이번 프레임에도 있고 handle이 Ready인 view만.
     // UE처럼 historyReset에도 남긴다(OffScreen 판정이 막는다). extent는 import 때 본다.
     buffers.previousSubsurfaceHistory.Clear();
@@ -13760,6 +13793,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 post.sceneDepth = output.depth;
             }
 
+            // 움직임 가시화(51.6.8절 PP3d·PP3e — UE show flag VisualizeMotionBlur·
+            // VisualizeReprojection)다. 값은 사슬을 넣는 동안만 읽힌다.
+            MotionBlurVisualization motionBlurVisualization;
+            PostMotionVisualizationInputs motionVisualization;
+            if (auto prepared =
+                    PrepareMotionVisualization(graph, buffers, view, output,
+                                               motionBlurVisualization, motionVisualization, post);
+                !prepared) {
+                return prepared;
+            }
+
             post.deltaTime = view.view.deltaTime;
             post.forceTarget = view.historyReset;
             post.outputRectMin = view.view.outputRectMin;
@@ -14031,6 +14075,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             auto chain = AddPostChainPasses(graph, cache, post_, post);
             if (!chain) {
                 return Result<void>::Failure(chain.Error());
+            }
+
+            if (auto kept =
+                    KeepReprojectionColor(graph, buffers, retired, view.view.id, chain.Value());
+                !kept) {
+                return kept;
             }
 
             if (outline) {

@@ -153,11 +153,12 @@ TEST(Renderer_SpatialUpscalerCapsAndConfigure) {
 // 사슬 마지막 단(29.8절 — 알파 반전 단, 46.4절 HO1): upscale이 있으면 upscale, 아니면 FXAA,
 // 둘 다 없으면 tone map이다.
 TEST(Renderer_PostChainLastStage) {
-    CHECK(render::PostChainLastStage(false, false) == render::PostChainStage::Tonemap);
-    CHECK(render::PostChainLastStage(true, false) == render::PostChainStage::Fxaa);
-    CHECK(render::PostChainLastStage(false, true) == render::PostChainStage::Upscale);
-    CHECK(render::PostChainLastStage(true, true) == render::PostChainStage::Upscale);
-    static_assert(render::PostChainLastStage(true, false) == render::PostChainStage::Fxaa);
+    CHECK(render::PostChainLastStage({}) == render::PostChainStage::Tonemap);
+    CHECK(render::PostChainLastStage({.fxaa = true}) == render::PostChainStage::Fxaa);
+    CHECK(render::PostChainLastStage({.upscale = true}) == render::PostChainStage::Upscale);
+    CHECK(render::PostChainLastStage({.fxaa = true, .upscale = true}) ==
+          render::PostChainStage::Upscale);
+    static_assert(render::PostChainLastStage({.fxaa = true}) == render::PostChainStage::Fxaa);
 }
 
 } // namespace post_upscale_tests_file

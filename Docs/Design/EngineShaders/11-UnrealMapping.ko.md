@@ -149,6 +149,7 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `PostProcess/MotionBlur/MotionBlurFlatten.rsf`·`MotionBlurTileReduce.rsf` | `MotionBlur/MotionBlurVelocityFlatten.usf`·`.ush` |
 | `PostProcess/MotionBlur/MotionBlurTileGather.rsf`·`MotionBlurTileScatter.rsf`(`MotionBlurTileSweep.rsh`) | `MotionBlur/MotionBlurTileGather.usf`, `MotionBlurTileScatter.usf` |
 | `PostProcess/MotionBlur/MotionBlurFilter.rsf`, `MotionBlurCommon.rsh` | `MotionBlur/MotionBlurApply.usf`, `MotionBlurFilterTileClassify.usf`, `MotionBlurCommon.ush` |
+| `PostProcess/VisualizeMotionBlur.rsf`, `VisualizeReprojection.rsf`(`VisualizeMotion.rsh`) | `MotionBlur/MotionBlurVisualize.usf`, `VisualizeMotionVectors.usf`(`ReprojectionAlignment`) |
 | `PostProcess/VisualizeDepthOfField.rsf` | `PostProcessVisualizeDOF.usf` |
 | `PostProcess/TemporalAACommon.rsh`·`DepthOfField/DepthOfFieldTemporal.rsf` | `TemporalAA.usf`(TAA_PASS_CONFIG 5·6) |
 | `PostProcess/DepthOfField/DepthOfFieldCommon.rsh`·`DepthOfFieldSetup.rsf`·`DepthOfFieldCocFlatten.rsf`·`DepthOfFieldCocDilate.rsf`·`DepthOfFieldDownsample.rsf`·`DepthOfFieldReduce.rsf` | `DiaphragmDOF/DOFCommon.ush`·`DOFDownsample.ush`, `DOFSetup.usf`·`DOFCocTileFlatten.usf`·`DOFCocTileDilate.usf`·`DOFDownsample.usf`·`DOFReduce.usf` |

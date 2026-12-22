@@ -187,11 +187,17 @@ TEST(Renderer_VisualizeHdrViewAndStages) {
     CHECK(!wireframe.Value().visualizeHdr);
 
     using Stage = render::PostChainStage;
-    CHECK(render::PostChainLastStage(true, false, false, true) == Stage::VisualizeHdr);
-    CHECK(render::PostChainLastStage(false, false, false, true) == Stage::VisualizeHdr);
-    CHECK(render::PostChainLastStage(true, false, true, true) == Stage::VisualizeLocalExposure);
-    CHECK(render::PostChainLastStage(true, true, true, true) == Stage::Upscale);
-    CHECK(render::PostChainLastStage(true, false) == Stage::Fxaa);
+    render::PostChainStages stages;
+    stages.fxaa = true;
+    CHECK(render::PostChainLastStage(stages) == Stage::Fxaa);
+    stages.visualizeHdr = true;
+    CHECK(render::PostChainLastStage(stages) == Stage::VisualizeHdr);
+    stages.fxaa = false;
+    CHECK(render::PostChainLastStage(stages) == Stage::VisualizeHdr);
+    stages.visualizeLocalExposure = true;
+    CHECK(render::PostChainLastStage(stages) == Stage::VisualizeLocalExposure);
+    stages.upscale = true;
+    CHECK(render::PostChainLastStage(stages) == Stage::Upscale);
 }
 
 // PP1e4 illuminance 계 stamp 자리(UE DebugProbes.usf — 가운데 위 100 px, 반변 10, 경계 제외).

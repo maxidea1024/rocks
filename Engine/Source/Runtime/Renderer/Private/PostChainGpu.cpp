@@ -1274,6 +1274,11 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
         return visualizeDof;
     }
 
+    if (auto visualizeMotion = OpenVisualizeMotion(shaders, out.visualizeMotion);
+        !visualizeMotion) {
+        return visualizeMotion;
+    }
+
     out.canvasRequest = canvasDisplay.Value();
     out.canvasRequest.state.drawConstantBytes = sizeof(PostCanvasTextConstants);
     out.canvasLdrRequest = canvasLdr.Value();
@@ -1570,6 +1575,12 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     if (inputs.depthOfFieldVisualization != nullptr && inputs.sceneDepth.IsNull()) {
         Log::Error(LogRenderer, "Renderer post chain depth of field visualization has no scene "
                                 "depth; the view is not displayed");
+        return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (inputs.motionVisualization != nullptr && inputs.motionVisualization->depth.IsNull()) {
+        Log::Error(LogRenderer, "Renderer post chain motion visualization has no scene depth; the "
+                                "view is not displayed");
         return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -2500,15 +2511,27 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
 
     // tone map(PC8) → FXAA(PC9) → spatial upscale(PC10)(29.8절). 마지막 pass만 표시 대상의 출력
     // 사각형에 쓰고 앞 pass는 render 크기 LDR 중간(원점 사각형, 부호화 값)에 쓴다.
-    // DOF 가시화는 FXAA를 끈다(51.5.11절 PP2f — UE PostProcessing.cpp:770). gamma만 사슬은
-    // 가시화하지 않는다.
+    // DOF·motion blur 가시화는 FXAA를 끈다(51.5.11절 PP2f, 51.6.8절 PP3d — UE
+    // PostProcessing.cpp:770). gamma만 사슬은 둘을 하지 않는다.
+    const PostMotionVisualizationInputs* const motionView = chain.motionVisualization;
+    const bool visualizeMotionBlur =
+        motionView != nullptr && motionView->motionBlur != nullptr && !chain.gammaOnly;
+    const bool visualizeReprojection = motionView != nullptr && motionView->reprojection;
     const bool visualizeDof = chain.depthOfFieldVisualization != nullptr && !chain.gammaOnly;
-    const bool fxaa = settings.antiAliasing == AntiAliasingMethod::Fxaa && !visualizeDof;
+    const bool fxaa =
+        settings.antiAliasing == AntiAliasingMethod::Fxaa && !visualizeDof && !visualizeMotionBlur;
     const bool upscale = outputSize.x != chain.renderSize.x || outputSize.y != chain.renderSize.y;
     // 알파 전파와 반전(46.4절 HO1): 반전은 마지막 단만 한다.
     const bool propagateAlpha = settings.propagateAlpha;
-    const PostChainStage lastStage =
-        PostChainLastStage(fxaa, upscale, visualize, visualizeHdr, visualizeDof);
+    PostChainStages stages;
+    stages.fxaa = fxaa;
+    stages.visualizeMotionBlur = visualizeMotionBlur;
+    stages.visualizeDepthOfField = visualizeDof;
+    stages.visualizeHdr = visualizeHdr;
+    stages.visualizeLocalExposure = visualize;
+    stages.visualizeReprojection = visualizeReprojection;
+    stages.upscale = upscale;
+    const PostChainStage lastStage = PostChainLastStage(stages);
     const bool invertAlpha = propagateAlpha && chain.alphaInvert;
     PostStageTarget display;
     display.display = true;
@@ -2516,7 +2539,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     display.size = chain.renderSize;
     display.load = chain.clearOutput ? GraphLoadAction::Clear : GraphLoadAction::Load;
     PostStageTarget tonemapTarget = display;
-    if (fxaa || upscale || visualize || visualizeHdr || visualizeDof) {
+    if (lastStage != PostChainStage::Tonemap) {
         auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostTonemapLdr");
         if (!ldr) {
             return Result<PostChainOutputs>::Failure(ldr.Error());
@@ -2633,7 +2656,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     GraphTexture current = tonemapTarget.texture;
     if (fxaa) {
         PostStageTarget fxaaTarget = display;
-        if (upscale || visualize || visualizeHdr) {
+        if (lastStage != PostChainStage::Fxaa) {
             auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostFxaaLdr");
             if (!ldr) {
                 return Result<PostChainOutputs>::Failure(ldr.Error());
@@ -2664,7 +2687,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         visualize && ClampLocalExposureVisualizationMode(chain.localExposureVisualizationMode) ==
                          LocalExposureVisualizationMode::Overview;
     GraphTexture miniFont{};
-    if (visualizeHdr || visualizeDof || overview) {
+    if (visualizeHdr || visualizeDof || visualizeMotionBlur || visualizeReprojection || overview) {
         auto font = AddMiniFontTexture(graph);
         if (!font) {
             return Result<PostChainOutputs>::Failure(font.Error());
@@ -2691,11 +2714,58 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         return AddPostCanvasTextPass(graph, cache, opened, pass, labels);
     };
 
+    VisualizeMotionSource motionSource;
+    if (motionView != nullptr) {
+        motionSource.depth = motionView->depth;
+        motionSource.velocity = motionView->velocity;
+        motionSource.rectMin = inputs.viewRectMin;
+        motionSource.rectSize = inputs.renderSize;
+        motionSource.clipToPrevClip = motionView->clipToPrevClip;
+        motionSource.orthographic = motionView->orthographic;
+    }
+
+    // motion blur 가시화(51.6.8절 PP3d — UE PostProcessing.cpp:1687 AddVisualizeMotionBlurPass)다.
+    if (visualizeMotionBlur) {
+        PostStageTarget motionTarget = display;
+        if (lastStage != PostChainStage::VisualizeMotionBlur) {
+            auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeMotionBlurLdr");
+            if (!ldr) {
+                return Result<PostChainOutputs>::Failure(ldr.Error());
+            }
+
+            motionTarget = ldr.Value();
+            outputs.visualizeMotionBlurLdr = motionTarget.texture;
+        }
+
+        auto pixels = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeMotionBlurPixels");
+        if (!pixels) {
+            return Result<PostChainOutputs>::Failure(pixels.Error());
+        }
+
+        outputs.visualizeMotionBlurPixels = pixels.Value().texture;
+        if (auto pass = AddVisualizeMotionBlurPass(
+                graph, cache, opened.visualizeMotion, motionSource, *motionView->motionBlur,
+                outputs.visualizeMotionBlurPixels, chain.renderSize);
+            !pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        PostCanvasText labels;
+        (void)AddVisualizeMotionBlurLabels(labels, *motionView->motionBlur);
+        const bool invert = invertAlpha && lastStage == PostChainStage::VisualizeMotionBlur;
+        if (auto pass = addLabels(outputs.visualizeMotionBlurPixels, motionTarget, labels, invert);
+            !pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        current = motionTarget.texture;
+    }
+
     // DOF 가시화(51.5.11절 PP2f — UE PostProcessing.cpp:1697 AddVisualizeDOFPass)도 HDR 가시화처럼
     // PS 중간과 canvas 글자 pass 둘이다. 깊이는 TAA 앞 view 사각형이다.
     if (visualizeDof) {
         PostStageTarget dofTarget = display;
-        if (upscale || visualize || visualizeHdr) {
+        if (lastStage != PostChainStage::VisualizeDepthOfField) {
             auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeDepthOfFieldLdr");
             if (!ldr) {
                 return Result<PostChainOutputs>::Failure(ldr.Error());
@@ -2740,7 +2810,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // 얹는다.
     if (visualizeHdr) {
         PostStageTarget hdrTarget = display;
-        if (upscale || visualize) {
+        if (lastStage != PostChainStage::VisualizeHdr) {
             auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeHdrLdr");
             if (!ldr) {
                 return Result<PostChainOutputs>::Failure(ldr.Error());
@@ -2856,7 +2926,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // 지역 노출 가시화(51.4.5절 PP1e2 — UE PostProcessing.cpp:2069, PrimaryUpscale 앞).
     if (visualize) {
         PostStageTarget visualizeTarget = display;
-        if (upscale) {
+        if (lastStage != PostChainStage::VisualizeLocalExposure) {
             auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeLdr");
             if (!ldr) {
                 return Result<PostChainOutputs>::Failure(ldr.Error());
@@ -2997,6 +3067,52 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         }
 
         current = visualizeTarget.texture;
+    }
+
+    // 이전 프레임 재투영 가시화(51.6.8절 PP3e — UE PostProcessing.cpp:2111)다. 글자가 없어 canvas
+    // pass는 복사만 한다.
+    if (visualizeReprojection) {
+        PostStageTarget reprojectionTarget = display;
+        if (lastStage != PostChainStage::VisualizeReprojection) {
+            auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeReprojectionLdr");
+            if (!ldr) {
+                return Result<PostChainOutputs>::Failure(ldr.Error());
+            }
+
+            reprojectionTarget = ldr.Value();
+            outputs.visualizeReprojectionLdr = reprojectionTarget.texture;
+        }
+
+        auto pixels = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeReprojectionPixels");
+        if (!pixels) {
+            return Result<PostChainOutputs>::Failure(pixels.Error());
+        }
+
+        outputs.visualizeReprojectionPixels = pixels.Value().texture;
+        outputs.reprojectionColor = current;
+        outputs.reprojectionColorSize = chain.renderSize;
+        const bool hasPrevious = !motionView->previousColor.IsNull();
+        VisualizeReprojectionInputs reprojectionInputs;
+        reprojectionInputs.color = current;
+        reprojectionInputs.previous = hasPrevious ? motionView->previousColor : current;
+        reprojectionInputs.previousSize =
+            hasPrevious ? motionView->previousColorSize : chain.renderSize;
+        if (auto pass = AddVisualizeReprojectionPass(
+                graph, cache, opened.visualizeMotion, motionSource, reprojectionInputs,
+                outputs.visualizeReprojectionPixels, chain.renderSize);
+            !pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        const PostCanvasText labels;
+        const bool invert = invertAlpha && lastStage == PostChainStage::VisualizeReprojection;
+        if (auto pass =
+                addLabels(outputs.visualizeReprojectionPixels, reprojectionTarget, labels, invert);
+            !pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        current = reprojectionTarget.texture;
     }
 
     if (upscale) {

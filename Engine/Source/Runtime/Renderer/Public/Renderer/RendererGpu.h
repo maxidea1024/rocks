@@ -1156,6 +1156,14 @@ private:
         float preExposure = 1.0f;
     };
 
+    // view 하나의 export한 재투영 가시화 색이다(51.6.8절 PP3e — 다음 프레임의 이전 색, SSR 시간
+    // 필터 출력과 같은 수명).
+    struct ReprojectionColorEntry {
+        ViewId view;
+        RenderHandle handle;
+        IntVec2 size;
+    };
+
     // view 하나의 export한 볼륨 안개 history다(40.5c절 VF3 — 산란 볼륨·보수 깊이(없으면 null)와 그
     // 프레임 격자·Z 분포·노출 전 배율. historyReset이면 버리고, 격자·Z가 바뀌면 쓰지 않는다).
     // view 하나의 export한 광선 축 TAA 결과다(40.5h절 LS1c — 가림은 광원 id가 null, bloom은 광원
@@ -1262,7 +1270,8 @@ private:
               temporalUpscalerViews(allocator), latestGtaoHistory(allocator),
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
               previousSsrHistory(allocator), latestDepthOfFieldHistory(allocator),
-              previousDepthOfFieldHistory(allocator), latestSubsurfaceHistory(allocator),
+              previousDepthOfFieldHistory(allocator), latestReprojectionColor(allocator),
+              previousReprojectionColor(allocator), latestSubsurfaceHistory(allocator),
               previousSubsurfaceHistory(allocator), latestVolumetricFog(allocator),
               previousVolumetricFog(allocator), latestLightShaft(allocator),
               previousLightShaft(allocator), latestVolumetricCloud(allocator),
@@ -1345,6 +1354,9 @@ private:
         // 마지막 AddScenePasses가 export한 DOF 입력 TAA 결과와 이어 쓸 직전 결과다(51.5.9절 PP2d).
         Array<DepthOfFieldHistoryEntry> latestDepthOfFieldHistory;
         Array<DepthOfFieldHistoryEntry> previousDepthOfFieldHistory;
+        // 마지막 AddScenePasses가 export한 재투영 가시화 색과 이어 쓸 직전 색이다(51.6.8절 PP3e).
+        Array<ReprojectionColorEntry> latestReprojectionColor;
+        Array<ReprojectionColorEntry> previousReprojectionColor;
         // 마지막 AddScenePasses가 export한 Burley 품질 history와 이어 쓸 직전 history다(32.9.5절).
         Array<SubsurfaceHistoryEntry> latestSubsurfaceHistory;
         Array<SubsurfaceHistoryEntry> previousSubsurfaceHistory;
@@ -1657,6 +1669,19 @@ private:
     // 이 view에 motion blur를 그리는가다(51.6.7절 PP3c). 이력이 끊긴 프레임·capture view·velocity가
     // 없는 view는 거짓이다. 켜진 view인데 셰이더가 없으면 Error 한 번이고 거짓이다.
     bool DrawsMotionBlur(const RenderViewResult& view, const RendererSceneOutput& output) noexcept;
+    // 움직임 가시화(51.6.8절 PP3d·PP3e)를 하는 view면 post에 입력을 잇고 직전 재투영 색을
+    // import한다. motionBlur와 inputs는 사슬을 넣을 때까지 살아 있어야 한다. capture view는 하지
+    // 않는다.
+    Result<void> PrepareMotionVisualization(RenderGraph& graph, const SceneBuffers& buffers,
+                                            const RenderViewResult& view,
+                                            const RendererSceneOutput& output,
+                                            MotionBlurVisualization& motionBlur,
+                                            PostMotionVisualizationInputs& inputs,
+                                            PostChainInputs& post) noexcept;
+    // 사슬이 준 재투영 색을 export해 다음 프레임에 남긴다. 색이 없으면 아무것도 하지 않는다.
+    Result<void> KeepReprojectionColor(RenderGraph& graph, SceneBuffers& buffers,
+                                       Array<RenderHandle>& retired, ViewId view,
+                                       const PostChainOutputs& outputs) noexcept;
     // view의 장면 색(1표본)에 DOF를 얹고 결과로 바꾼다. 이력을 import·export한다. exposure와
     // exposureHandle은 그 view가 이미 import한 직전 노출이다(없으면 import하고 채운다).
     Result<void> AddViewDepthOfField(const graphics::Device& device, RenderGraph& graph,

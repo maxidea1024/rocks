@@ -2932,6 +2932,23 @@ struct alignas(16) VisualizeDepthOfFieldConstants {
     shader::ShaderFloat4 focus;
 };
 
+// 움직임 가시화 PS 둘(motion blur·재투영)의 상수 블록이다(Renderer 51.6.8절 PP3d — 셰이더는
+// VisualizeMotion.<멤버>, 원문 /Engine/Private/PostProcess/VisualizeMotion.rsh).
+ROCKS_SHADER_PARAMETERS(Name = "VisualizeMotion")
+struct alignas(16) VisualizeMotionConstants {
+    // 깊이·velocity 텍스처의 view 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 depthRect;
+    // 출력(원점 사각형 — LDR 입력과 같은 크기) 폭·높이, 이전 프레임 색 텍스처의 폭·높이다.
+    shader::ShaderFloat4 target;
+    // motion blur 가시화 방식(0–2), 월드 격자를 그리는가, 직교 view인가, velocity가 있는가다.
+    shader::ShaderInt4 options;
+    // 카메라 월드 위치를 격자 주기(4096 cm)로 나눈 나머지(w 0)다.
+    shader::ShaderFloat4 worldOrigin;
+    // 현재 → 이전 clip 행렬과 clip → 카메라 상대 월드 행렬(둘 다 jitter 없음)이다.
+    shader::ShaderFloat4x4 clipToPrevClip;
+    shader::ShaderFloat4x4 clipToTranslatedWorld;
+};
+
 // histogram 행 축소 CS의 dispatch별 상수다(16 byte, Renderer 51.4.5절 PP1e3 — 셰이더는
 // PostHistogramReduce.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "PostHistogramReduce", RootConstants)

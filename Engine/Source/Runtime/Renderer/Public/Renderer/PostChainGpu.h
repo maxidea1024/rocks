@@ -17,6 +17,7 @@
 #include <Renderer/PostLocalExposure.h>
 #include <Renderer/PostMotionBlurGpu.h>
 #include <Renderer/PostVisualizeDepthOfFieldGpu.h>
+#include <Renderer/PostVisualizeMotionGpu.h>
 #include <Renderer/PostVisualizeLocalExposure.h>
 #include <Renderer/Upscaler.h>
 
@@ -168,6 +169,8 @@ struct PostChainShaders {
     uint32 histogramReduceInputSlot = 0;
     // DOF 가시화 PS(51.5.11절 PP2f — LDR 중간에만 쓴다)다.
     VisualizeDepthOfFieldShaders visualizeDepthOfField;
+    // 움직임 가시화 PS 둘(51.6.8절 PP3d·PP3e)이다.
+    VisualizeMotionShaders visualizeMotion;
     // TAA MainUpsampling(RS6d1)과 Main(RS6d2 — PostSettings::temporalUpsampling 거짓)이다.
     TemporalUpscalerShaders temporal;
     TemporalUpscalerShaders temporalMain;
@@ -229,6 +232,23 @@ struct PostMotionBlurInputs {
 
 // view 하나의 사슬 입력이다(그래프 자원은 같은 그래프의 것).
 class TemporalUpscalerAdapter;
+
+// 움직임 가시화 입력(51.6.8절 PP3d·PP3e)이다.
+struct PostMotionVisualizationInputs {
+    // MotionBlurVisualized인 view만(아니면 null)이다. 켜면 FXAA를 하지 않고, gamma만 사슬은 그리지
+    // 않는다.
+    const MotionBlurVisualization* motionBlur = nullptr;
+    // RenderView::visualizeReprojection이다. gamma만 사슬도 그린다(UE는 후처리 분기 밖이다).
+    bool reprojection = false;
+    // sceneColor와 같은 view 사각형의 1표본 device Z와 velocity(없으면 null)다.
+    GraphTexture depth{};
+    GraphTexture velocity{};
+    Mat4d clipToPrevClip = Mat4d::Identity();
+    bool orthographic = false;
+    // 이전 프레임의 PostChainOutputs::reprojectionColor와 그 크기다. null이면 지금 색을 쓴다.
+    GraphTexture previousColor{};
+    IntVec2 previousColorSize;
+};
 
 struct PostChainInputs {
     GraphTexture sceneColor;
@@ -339,38 +359,50 @@ struct PostChainInputs {
     GraphTexture afterMotionBlurTranslucency{};
     // TAA 뒤 motion blur다(51.6.7절 PP3c). null이면 하지 않는다.
     const PostMotionBlurInputs* motionBlur = nullptr;
+    // 움직임 가시화(51.6.8절 PP3d·PP3e)다. null이면 둘 다 하지 않는다.
+    const PostMotionVisualizationInputs* motionVisualization = nullptr;
     // AfterMotionBlur 합성이 장면 색 alpha를 그대로 두는가다(46.8절 HO5 — primitive alpha holdout
     // view, UE bPassthroughAlpha).
     bool passthroughTranslucencyAlpha = false;
 };
 
-// 표시 대상에 쓰는 사슬 단이다(29.8절 — tone map → FXAA → DOF 가시화(51.5.11절 PP2f) → HDR
-// 가시화(51.4.5절 PP1e3) → 지역 노출 가시화(PP1e2) → spatial upscale — UE PostProcessing.cpp:1697·
-// 2055·2069 순서).
+// 표시 대상에 쓰는 사슬 단이다. 값 순서가 도는 순서다(29.8절 — UE PostProcessing.cpp:1687·1697·
+// 2055·2069·2111).
 enum class PostChainStage : uint8 {
     Tonemap,
     Fxaa,
+    VisualizeMotionBlur,
     VisualizeDepthOfField,
     VisualizeHdr,
     VisualizeLocalExposure,
+    VisualizeReprojection,
     Upscale,
 };
 
-// 사슬의 마지막 단(표시 대상에 쓰는 pass)이다: upscale > 지역 노출 가시화 > HDR 가시화 > DOF 가시화
-// > FXAA > tone map 중 있는 첫 단이다. 알파 반전(46.4절 HO1)은 이 단 하나만 한다(UE는 upscale이 늘
-// 마지막이고 AlphaInvert pass가 가시화 뒤에 돈다).
-//   PostChainLastStage(true, false) == PostChainStage::Fxaa
-//   PostChainLastStage(true, false, true) == PostChainStage::VisualizeLocalExposure
-//   PostChainLastStage(true, false, false, true) == PostChainStage::VisualizeHdr
-constexpr PostChainStage PostChainLastStage(bool fxaa, bool upscale, bool visualize = false,
-                                            bool visualizeHdr = false,
-                                            bool visualizeDepthOfField = false) noexcept {
-    return upscale                 ? PostChainStage::Upscale
-           : visualize             ? PostChainStage::VisualizeLocalExposure
-           : visualizeHdr          ? PostChainStage::VisualizeHdr
-           : visualizeDepthOfField ? PostChainStage::VisualizeDepthOfField
-           : fxaa                  ? PostChainStage::Fxaa
-                                   : PostChainStage::Tonemap;
+// tone map 뒤에 도는 단이다(tone map은 늘 돈다).
+struct PostChainStages {
+    bool fxaa = false;
+    bool visualizeMotionBlur = false;
+    bool visualizeDepthOfField = false;
+    bool visualizeHdr = false;
+    bool visualizeLocalExposure = false;
+    bool visualizeReprojection = false;
+    bool upscale = false;
+};
+
+// 사슬의 마지막 단(표시 대상에 쓰는 pass)이다. 알파 반전(46.4절 HO1)은 이 단 하나만 한다(UE는
+// upscale이 늘 마지막이고 AlphaInvert pass가 가시화 뒤에 돈다).
+//   PostChainLastStage({}) == PostChainStage::Tonemap
+//   PostChainLastStage({.fxaa = true, .visualizeHdr = true}) == PostChainStage::VisualizeHdr
+constexpr PostChainStage PostChainLastStage(const PostChainStages& stages) noexcept {
+    return stages.upscale                  ? PostChainStage::Upscale
+           : stages.visualizeReprojection  ? PostChainStage::VisualizeReprojection
+           : stages.visualizeLocalExposure ? PostChainStage::VisualizeLocalExposure
+           : stages.visualizeHdr           ? PostChainStage::VisualizeHdr
+           : stages.visualizeDepthOfField  ? PostChainStage::VisualizeDepthOfField
+           : stages.visualizeMotionBlur    ? PostChainStage::VisualizeMotionBlur
+           : stages.fxaa                   ? PostChainStage::Fxaa
+                                           : PostChainStage::Tonemap;
 }
 
 // 사슬이 만든 중간 결과다(시험·진단 readback, 노출은 다음 프레임 이력으로 export한다).
@@ -447,6 +479,15 @@ struct PostChainOutputs {
     // 있을 때 — 아니면 null)이다. 꺼져 있으면 null이다.
     GraphTexture visualizeDepthOfFieldPixels;
     GraphTexture visualizeDepthOfFieldLdr;
+    // motion blur 가시화·재투영 가시화(51.6.8절 PP3d·PP3e)도 같은 두 중간이다.
+    GraphTexture visualizeMotionBlurPixels;
+    GraphTexture visualizeMotionBlurLdr;
+    GraphTexture visualizeReprojectionPixels;
+    GraphTexture visualizeReprojectionLdr;
+    // 재투영 가시화가 읽은 지금 프레임 LDR(PostLdrFormat, reprojectionColorSize 원점 사각형)이다.
+    // 호출자가 다음 프레임 previousColor로 export한다. 꺼져 있으면 null이다.
+    GraphTexture reprojectionColor;
+    IntVec2 reprojectionColorSize;
     // TAA 출력(새 history — TemporalAAHistoryFormat, 원점 사각형)과 그 크기(MainUpsampling은 출력
     // 크기, Main은 render 크기)다. TAA가 아니면 null이다. 호출자가 다음 프레임 history로
     // export한다.

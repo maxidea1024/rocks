@@ -23,6 +23,17 @@ usize TexelCount(IntVec2 size) noexcept {
     return static_cast<usize>(size.x) * static_cast<usize>(size.y);
 }
 
+void UnpackLdr(const uint8* bytes, Image& image) noexcept {
+    const IntVec2 size = image.Size();
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                image.Set(x, y, channel, static_cast<float>(*bytes++) / 255.0f);
+            }
+        }
+    }
+}
+
 // readback한 byte를 이미지에 푼다.
 void Unpack(const uint8* bytes, Image& image) noexcept {
     const IntVec2 size = image.Size();
@@ -132,6 +143,19 @@ bool Captures::Add(render::GraphTexture texture, Image& image, IntVec2 size, boo
     return true;
 }
 
+bool Captures::AddLdr(render::GraphTexture texture, Image& image, IntVec2 size) noexcept {
+    const uint32 before = count_;
+    if (!Add(texture, image, size, true)) {
+        return false;
+    }
+
+    if (count_ != before) {
+        items_[before].ldr = true;
+    }
+
+    return true;
+}
+
 bool RunGraph(graphics::Device& device, Allocator& allocator,
               bool (*addPasses)(void*, render::RenderGraph&, render::PipelineCache&,
                                 Captures&) noexcept,
@@ -187,11 +211,14 @@ bool RunGraph(graphics::Device& device, Allocator& allocator,
 
         auto texture = handles.Texture(captures.items_[first].handle);
         ok = texture && item.image->Resize(item.size, item.color) &&
-             bytes.TryResize(TexelCount(item.size) * TexelBytes(item.color)).IsOk() &&
+             bytes.TryResize(TexelCount(item.size) * (item.ldr ? 4 : TexelBytes(item.color)))
+                 .IsOk() &&
              device
                  .ReadTexture(texture.Value(), item.mip, 0, Span<uint8>(bytes.Data(), bytes.Size()))
                  .IsOk();
-        if (ok) {
+        if (ok && item.ldr) {
+            UnpackLdr(bytes.Data(), *item.image);
+        } else if (ok) {
             Unpack(bytes.Data(), *item.image);
         }
     }

@@ -1,0 +1,25 @@
+// 이전 프레임 재투영 가시화 PS다(엔진 셰이더 타입 VisualizeReprojectionPixel — Docs/Design/Renderer 51.6.8절 PP3e, UE
+// VisualizeMotionVectors.usf ReprojectionAlignment). FullscreenTriangleVertex와 짝을 이루어 LDR 중간(원점 사각형)을
+// 덮는다. velocity pass가 쓴 픽셀은 이전 프레임 색을 그 velocity로 옮겨 겹치고 색 차이를 더한다 — velocity가 맞으면
+// 회색 그대로고 틀리면 색이 남는다. 나머지 픽셀은 16 픽셀 무늬로 어둡게 보인다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+#include "/Engine/Private/PostProcess/VisualizeMotion.rsh"
+
+Texture2D<float4> SceneColorTexture;
+Texture2D<float4> PreviousColorTexture;
+
+float4 VisualizeReprojectionPixel(float4 position : SV_Position, float2 texcoord : TEXCOORD0) : SV_Target0 {
+    const int2 pixel = int2(position.xy);
+    const float2 uv = position.xy / VisualizeMotion.target.xy;
+    const VisualizedMotion motion = LoadVisualizedMotion(uv);
+    const float4 color = SceneColorTexture.Load(int3(pixel, 0));
+    const float4 previous = PostSampleClamped(PreviousColorTexture, VisualizeMotion.target.zw, uv - motion.delta);
+    const float luminance = dot(color.rgb, PostLuminanceWeights);
+    const float previousLuminance = dot(previous.rgb, PostLuminanceWeights);
+    const float average = (luminance + previousLuminance) * 0.5;
+    const float3 overlap = float3(average, average, average) + abs(color.rgb - previous.rgb);
+    const int2 tile = (pixel >> 4) & 1;
+    const float dimmed = luminance * (tile.x == tile.y ? 0.5 : 0.25);
+    return motion.written ? float4(overlap, min(color.a, previous.a)) : float4(dimmed, dimmed, dimmed, color.a);
+}

@@ -79,6 +79,9 @@ public:
     bool Add(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size, bool color,
              rocks::uint32 mip = 0) noexcept;
 
+    // RGBA8Unorm 텍스처를 [0, 1] 색으로 읽는다.
+    bool AddLdr(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size) noexcept;
+
 private:
     friend bool RunGraph(rocks::graphics::Device&, rocks::Allocator&,
                          bool (*)(void*, rocks::render::RenderGraph&, rocks::render::PipelineCache&,
@@ -90,6 +93,7 @@ private:
         Image* image = nullptr;
         rocks::IntVec2 size;
         bool color = true;
+        bool ldr = false;
         rocks::uint32 mip = 0;
         rocks::render::RenderHandle handle;
     };

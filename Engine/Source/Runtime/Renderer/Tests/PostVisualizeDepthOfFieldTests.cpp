@@ -140,21 +140,29 @@ TEST(Renderer_VisualizeDepthOfFieldLabels) {
 
 TEST(Renderer_VisualizeDepthOfFieldStageOrder) {
     using Stage = render::PostChainStage;
-    CHECK(render::PostChainLastStage(false, false, false, false, true) ==
-          Stage::VisualizeDepthOfField);
-    CHECK(render::PostChainLastStage(false, false, false, true, true) == Stage::VisualizeHdr);
-    CHECK(render::PostChainLastStage(false, false, true, false, true) ==
-          Stage::VisualizeLocalExposure);
-    CHECK(render::PostChainLastStage(false, true, false, false, true) == Stage::Upscale);
+    render::PostChainStages stages;
+    stages.visualizeDepthOfField = true;
+    CHECK(render::PostChainLastStage(stages) == Stage::VisualizeDepthOfField);
+    stages.visualizeHdr = true;
+    CHECK(render::PostChainLastStage(stages) == Stage::VisualizeHdr);
+    stages.visualizeHdr = false;
+    stages.visualizeLocalExposure = true;
+    CHECK(render::PostChainLastStage(stages) == Stage::VisualizeLocalExposure);
+    stages.visualizeLocalExposure = false;
+    stages.upscale = true;
+    CHECK(render::PostChainLastStage(stages) == Stage::Upscale);
 }
 
-// 광선 축은 DOF·HDR 가시화 표시를 켠 view에서 그리지 않는다(UE ShouldRenderLightShafts).
+// 광선 축은 DOF·HDR·motion blur 가시화 표시를 켠 view에서 그리지 않는다(UE
+// ShouldRenderLightShafts).
 TEST(Renderer_VisualizationSkipsLightShafts) {
-    render::ViewDesc views[3] = {VisualizedView(), VisualizedView(), VisualizedView()};
-    for (uint32 index = 0; index < 3; ++index) {
+    render::ViewDesc views[4] = {VisualizedView(), VisualizedView(), VisualizedView(),
+                                 VisualizedView()};
+    for (uint32 index = 0; index < 4; ++index) {
         views[index].id = render::ViewId{SlotHandle{index, 1}};
         views[index].visualizeDepthOfField = index == 1;
         views[index].visualizeHdr = index == 2;
+        views[index].visualizeMotionBlur = index == 3;
     }
 
     // 표시만 보고 정한다: 이 view는 DOF 품질이 0이라 가시화도 하지 않는다.
@@ -176,8 +184,8 @@ TEST(Renderer_VisualizationSkipsLightShafts) {
     packet.views = views;
     packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
     REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
-    REQUIRE(renderer.Views().Size() == 3);
-    for (uint32 index = 0; index < 3; ++index) {
+    REQUIRE(renderer.Views().Size() == 4);
+    for (uint32 index = 0; index < 4; ++index) {
         const render::RenderViewResult& view = renderer.Views()[index];
         CHECK(view.lightShaftOcclusion.visible == (index == 0));
         CHECK(view.lightShaftBlooms.Size() == (index == 0 ? 1u : 0u));

@@ -780,6 +780,13 @@ inline constexpr char VisualizeHdrIlluminanceName[] = "IlluminanceTexture";
 // SceneDepthTexture)다.
 ROCKS_SHADER_TYPE_NAME(VisualizeDepthOfFieldPixelType, "VisualizeDepthOfFieldPixel");
 inline constexpr char VisualizeSceneDepthName[] = "SceneDepthTexture";
+// 움직임 가시화 PS 둘(51.6.8절 PP3d·PP3e — 상수 블록 VisualizeMotion, 읽기 SceneDepthTexture·
+// SceneVelocityTexture, 재투영은 SceneColorTexture·PreviousColorTexture도)이다.
+ROCKS_SHADER_TYPE_NAME(VisualizeMotionBlurPixelType, "VisualizeMotionBlurPixel");
+ROCKS_SHADER_TYPE_NAME(VisualizeReprojectionPixelType, "VisualizeReprojectionPixel");
+inline constexpr char VisualizeMotionBlockName[] = "VisualizeMotion";
+inline constexpr char VisualizeSceneVelocityName[] = "SceneVelocityTexture";
+inline constexpr char VisualizePreviousColorName[] = "PreviousColorTexture";
 // TAA 뒤 AfterMotionBlur 합성 CS(28.4.2절 RS5c3 — PostTranslucencyComposeConstants, 읽기
 // SceneColorInput·TranslucencyColor, 쓰기 slot 0 ComposeTarget RGBA16Float)다.
 ROCKS_SHADER_TYPE_NAME(PostTranslucencyComposeComputeType, "PostTranslucencyComposeCompute");

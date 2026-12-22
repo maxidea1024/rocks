@@ -5,6 +5,7 @@
 #include "MaterialSceneCoverage.h"
 #include "MaterialSceneDecals.h"
 #include "MaterialSceneDepthOfField.h"
+#include "MaterialSceneMotionBlur.h"
 #include "MaterialSceneMsaa.h"
 #include "MaterialSceneNoise.h"
 #include "MaterialSceneShadingModels.h"
@@ -10665,6 +10666,176 @@ void RunDepthOfFieldScene(graphics::Device& device, Allocator& allocator,
             }
 
             CheckDepthOfFieldScene(captures, samples, &Check);
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
+// 장면 MB(motion blur·움직임 가시화 — 51.6.7·51.6.8절)다: 옆으로 가는 상자 하나를 view 다섯으로 세
+// 프레임 그리고 마지막 프레임의 표시 색을 읽는다. 재투영 가시화의 이전 색 이력이 닫을 때 남지
+// 않는가도 본다(남은 handle은 self-test 끝의 누수 검사가 잡는다). MSAA 판은 Forward+ view만 표본이
+// 여럿이다.
+constexpr render::RenderSceneId MotionBlurSceneId{52, 1, 0};
+
+void RunMotionBlurScene(graphics::Device& device, Allocator& allocator,
+                        render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                        render::ShaderSet& projectShaders,
+                        const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                        const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                        uint32 samples) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.msaaSampleCount = samples;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene MB renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId material = MaterialIdOf(TestMaterial::UnlitConstant);
+    render::RenderInstanceTransform transforms[MotionBlurSceneFrames];
+    for (uint32 step = 0; step < MotionBlurSceneFrames; ++step) {
+        const Vec3d center =
+            MotionBlurSceneBoxFront(step) + Vec3d(MotionBlurSceneBoxHalf, 0.0, 0.0);
+        const double scale = MotionBlurSceneBoxHalf / SimpleSceneCubeHalf;
+        render::RenderInstanceTransform& transform = transforms[step];
+        transform.id = render::RenderInstanceId{SlotHandle{0, 1}};
+        transform.localToWorld =
+            Mat4d::Scale(Vec3d(scale, scale, scale)) * Mat4d::Translation(center);
+        transform.actorWorldPosition = center;
+    }
+
+    render::RenderInstanceAdd instance;
+    instance.id = transforms[0].id;
+    instance.desc.mesh = meshAdds[0].id;
+    instance.desc.localToWorld = transforms[0].localToWorld;
+    instance.desc.actorWorldPosition = transforms[0].actorWorldPosition;
+    instance.desc.flags = render::RenderInstanceVisible;
+    instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
+    render::ViewDesc views[MotionBlurSceneViewCount];
+    for (uint32 index = 0; index < MotionBlurSceneViewCount; ++index) {
+        views[index] = MakeMotionBlurSceneView(static_cast<MotionBlurSceneView>(index));
+    }
+
+    for (uint32 step = 0; step < MotionBlurSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererFramePacket packet;
+        packet.scene = MotionBlurSceneId;
+        packet.views = Span<const render::ViewDesc>(views, MotionBlurSceneViewCount);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
+        } else {
+            packet.changes.transforms =
+                Span<const render::RenderInstanceTransform>(&transforms[step], 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[MotionBlurSceneViewCount] = {};
+        const bool last = step + 1 == MotionBlurSceneFrames;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, MotionBlurSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, MotionBlurSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == MotionBlurSceneViewCount;
+            Check(ok, "scene MB applies, uploads and adds the scene passes of its views");
+            for (uint32 index = 0; ok && index < MotionBlurSceneViewCount; ++index) {
+                // 이력이 없는 첫 프레임은 흐리지 않는다.
+                const auto kind = static_cast<MotionBlurSceneView>(index);
+                const bool blurs = step > 0 && (kind == MotionBlurSceneView::Blur ||
+                                                kind == MotionBlurSceneView::ForwardBlur);
+                Check(outputs[index].postMotionBlurred.IsNull() != blurs,
+                      "scene MB blurs only the motion blur views after their first frame");
+            }
+
+            for (uint32 index = 0; ok && last && index < MotionBlurSceneViewCount; ++index) {
+                auto handle = graph.ExportTexture(outputs[index].displayColor);
+                ok = handle.IsOk();
+                exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene MB display color exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene MB graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene MB frame");
+        if (ok && last) {
+            Array<uint8> images[MotionBlurSceneViewCount] = {
+                Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+                Array<uint8>(allocator), Array<uint8>(allocator)};
+            static_assert(MotionBlurSceneViewCount == 5,
+                          "RunMotionBlurScene initializes one image per view");
+            const usize bytes = static_cast<usize>(MotionBlurSceneSize.x) *
+                                static_cast<usize>(MotionBlurSceneSize.y) * 4;
+            for (uint32 index = 0; index < MotionBlurSceneViewCount; ++index) {
+                Check(ReadExported(device, handles, exported[index], bytes, images[index]),
+                      "scene MB display color reads back");
+            }
+
+            CheckMotionBlurScene(images, samples, &Check);
         }
 
         for (const render::RenderHandle handle : exported) {
@@ -23991,6 +24162,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                          *resources.ProjectShaders(),
                                          cooked.Host().SharedConstantSlots(), content, cube,
                                          removals, samples);
+                }
+
+                // 장면 MB(motion blur·움직임 가시화 — 51.6.7·51.6.8절): 1표본, MSAA 4(Forward+
+                // view만).
+                const uint32 motionBlurSamples[] = {1, 4};
+                for (const uint32 samples : motionBlurSamples) {
+                    RunMotionBlurScene(device, allocator, handles, *resources.Shaders(),
+                                       *resources.ProjectShaders(),
+                                       cooked.Host().SharedConstantSlots(), content, cube, removals,
+                                       samples);
                 }
 
                 // 장면 TL(반투명 조명 볼륨 temporal·ambient cubemap — 52.10절 TLV5a).

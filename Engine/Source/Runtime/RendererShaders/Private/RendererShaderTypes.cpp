@@ -184,6 +184,9 @@ constexpr char VisualizeLocalExposureSource[] =
     "/Engine/Private/PostProcess/VisualizeLocalExposure.rsf";
 constexpr char VisualizeBufferSource[] = "/Engine/Private/PostProcess/VisualizeBuffer.rsf";
 constexpr char VisualizeHdrSource[] = "/Engine/Private/PostProcess/VisualizeHdr.rsf";
+constexpr char VisualizeMotionBlurSource[] = "/Engine/Private/PostProcess/VisualizeMotionBlur.rsf";
+constexpr char VisualizeReprojectionSource[] =
+    "/Engine/Private/PostProcess/VisualizeReprojection.rsf";
 constexpr char VisualizeDepthOfFieldSource[] =
     "/Engine/Private/PostProcess/VisualizeDepthOfField.rsf";
 constexpr char PostHistogramReduceSource[] = "/Engine/Private/PostProcess/PostHistogramReduce.rsf";
@@ -2604,6 +2607,8 @@ constexpr shader::ShaderParameterLayout VisualizeHdrLayouts[] = {
     shader::ShaderParameterLayoutOf<VisualizeHdrConstants>()};
 constexpr shader::ShaderParameterLayout VisualizeDepthOfFieldLayouts[] = {
     shader::ShaderParameterLayoutOf<VisualizeDepthOfFieldConstants>()};
+constexpr shader::ShaderParameterLayout VisualizeMotionLayouts[] = {
+    shader::ShaderParameterLayoutOf<VisualizeMotionConstants>()};
 constexpr shader::ShaderParameterLayout PostHistogramReduceLayouts[] = {
     shader::ShaderParameterLayoutOf<PostHistogramReduceConstants>()};
 constexpr shader::ShaderParameterLayout PostTemporalAALayouts[] = {
@@ -2704,6 +2709,12 @@ constexpr shader::ShaderTypeDesc VisualizeBufferPixelDesc =
 constexpr shader::ShaderTypeDesc VisualizeHdrPixelDesc =
     MakePostChainType(VisualizeHdrPixelType, VisualizeHdrSource, "VisualizeHdrPixel",
                       shader::ShaderStagePixel, VisualizeHdrLayouts);
+constexpr shader::ShaderTypeDesc VisualizeMotionBlurPixelDesc =
+    MakePostChainType(VisualizeMotionBlurPixelType, VisualizeMotionBlurSource,
+                      "VisualizeMotionBlurPixel", shader::ShaderStagePixel, VisualizeMotionLayouts);
+constexpr shader::ShaderTypeDesc VisualizeReprojectionPixelDesc = MakePostChainType(
+    VisualizeReprojectionPixelType, VisualizeReprojectionSource, "VisualizeReprojectionPixel",
+    shader::ShaderStagePixel, VisualizeMotionLayouts);
 constexpr shader::ShaderTypeDesc VisualizeDepthOfFieldPixelDesc = MakePostChainType(
     VisualizeDepthOfFieldPixelType, VisualizeDepthOfFieldSource, "VisualizeDepthOfFieldPixel",
     shader::ShaderStagePixel, VisualizeDepthOfFieldLayouts);
@@ -2927,6 +2938,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &VisualizeBufferPixelDesc,
     &VisualizeHdrPixelDesc,
     &VisualizeDepthOfFieldPixelDesc,
+    &VisualizeMotionBlurPixelDesc,
+    &VisualizeReprojectionPixelDesc,
     &PostHistogramReduceComputeDesc,
     &PostTemporalAAUpsampleComputeDesc,
     &PostTemporalAAMainComputeDesc,
