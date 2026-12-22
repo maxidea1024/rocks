@@ -318,6 +318,19 @@ ROCKS_RENDERER_API SkyAtmospherePixel EvaluateSkyAtmosphereRayMarch(
     const Vec3d& direction, const SkyCloudShadowSampler* cloudShadow = nullptr,
     const SkyAtmosphereRayMarchOptions& options = {}) noexcept;
 
+// 카메라에서 direction(world 단위 벡터)으로 distanceKm에 있는 표면을 덮는 공중 원근이다. 카메라 AP
+// 볼륨과 같은 구간(시작 거리, 지평선 아래 보정, 대기 진입)을 격자 없이 적분한다. 결과는 휘도(노출과
+// skyLuminanceFactor 전)와 회색 transmittance이고, 표면이 시작 거리 안이거나 구간이 대기를 지나지
+// 않으면 휘도 0·transmittance 1이다. 굽기처럼 GPU 볼륨 없이 정확한 값이 필요한 곳이 쓴다.
+// 예: const SkyAtmospherePixel air = EvaluateSkyAerialPerspective(sky, view, lights, luts,
+// ray, 12.0);
+//     const Vec3d seen = air.luminance + surface * air.transmittance;
+ROCKS_RENDERER_API SkyAtmospherePixel EvaluateSkyAerialPerspective(
+    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
+    const Vec3d& direction, double distanceKm,
+    const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
+
 // 카메라 AP 볼륨 조회다(UE GetAerialPerspectiveLuminanceTransmittance — 셰이더
 // SkyAerialPerspectiveWithStart와 같은 식, 출력 상한 없음). volume은 AP 볼륨 texel(RGBA float —
 // SkyAerialPerspectiveLutSize² × SkyAerialPerspectiveLutDepth), translatedPosition은 표본
