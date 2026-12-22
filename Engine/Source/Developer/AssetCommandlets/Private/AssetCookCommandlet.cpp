@@ -237,6 +237,12 @@ Result<void> AppendConfigField(StringBuilderBase& out, const CookConfigFailure& 
                    ? out.TryAppendFormat("invalid audioCook.{}", AudioCookFieldNames[failure.index])
                    : out.TryAppend("invalid audioCook");
     }
+    case CookConfigField::LayeredBudget:
+        return failure.index == 0
+                   ? out.TryAppendFormat("invalid shaderSettings.layeredBytesPerPixel ({} to {})",
+                                         LayeredMinBytesPerPixel, LayeredMaxBytesPerPixel)
+                   : out.TryAppendFormat("invalid shaderSettings.layeredClosuresPerPixel (1 to {})",
+                                         LayeredMaxClosuresPerPixel);
     case CookConfigField::RequiredAsset: {
         // item은 EngineRequiredAssetField다(10.4절 결정 1).
         constexpr const char* RequiredAssetFieldNames[] = {"path", "id", "type"};
@@ -755,6 +761,7 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
 
     DefaultCookProcessor processor;
     CookProcessorTable processors(allocator, session.types.Types(), processor);
+    processors.SetSettings(&settings);
     if (command.cookProcessors.registerProcessors != nullptr) {
         if (auto registered =
                 command.cookProcessors.registerProcessors(command.cookProcessors.state, processors);

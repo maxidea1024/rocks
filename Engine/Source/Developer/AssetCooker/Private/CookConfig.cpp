@@ -148,6 +148,8 @@ CookConfigField ToCookConfigField(TargetProfileField field) noexcept {
         return CookConfigField::AudioCook;
     case TargetProfileField::PreviewGraphicsBackends:
         return CookConfigField::PreviewGraphicsBackends;
+    case TargetProfileField::LayeredBudget:
+        return CookConfigField::LayeredBudget;
     }
 
     return CookConfigField::None;

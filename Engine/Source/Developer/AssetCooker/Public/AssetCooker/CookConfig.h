@@ -180,7 +180,9 @@ enum class CookConfigField : uint8 {
     PreviewGraphicsBackends,
     // 쿠킹할 언어(index = 순번, item = CheckLocalizedAssetCulture 판정 값 — 앞 원소와 같으면 0
     // Valid, Localization 6.5절 LZ5d2b).
-    Cultures
+    Cultures,
+    // 다층 표면 예산(TargetProfileField와 같은 뜻 — LayeredSurface 8.4절).
+    LayeredBudget
 };
 
 // TargetProfiles 실패 칸·파일의 대응이다(같은 이름 값 1:1 — 10.3.1절).

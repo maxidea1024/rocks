@@ -2,6 +2,8 @@
 
 #include <Base/Compiler.h>
 
+#include <MaterialCook/MaterialCookTarget.h>
+
 // Material 쿠킹 처리기 시험이다(Docs/Design/MaterialSystem 12.8절 MS3d3): 파라미터 하나·텍스처
 // 샘플 하나인 머티리얼을 사실이 같은 형식 둘로 쿠킹해 쿠킹 로드로 파라미터 표·artifact(두 형식이 한
 // artifact를 공유)·(형식, 품질) 표·구조 검증을 보고, 에디터 객체가 그대로인지, 너겟 적중·미적중이
@@ -1168,6 +1170,93 @@ TEST(MaterialCook_ProcessorSettingsKey) {
     REQUIRE(leftKey);
     REQUIRE(rightKey);
     CHECK(!(leftKey.Value() == rightKey.Value()));
+}
+
+// 표면 저장 방식(LayeredSurface 8.4절 LS2g2): 렌더 경로에 DeferredLayered가 있고 형식이
+// adaptiveSurface를 가질 때만 Adaptive이고 예산은 프로필 값이다. 설정 키도 그때만 바뀐다.
+TEST(MaterialCook_LayeredSurfaceTarget) {
+    constexpr uint32 Layered =
+        shader::ShaderRenderPathDeferred | shader::ShaderRenderPathDeferredLayered;
+    SystemAllocator allocator;
+    shader::ShaderFormatFacts plain[] = {Facts("TEST_PC", shader::ShaderPlatformClassPc)};
+    shader::ShaderFormatFacts adaptive[] = {Facts("TEST_PC", shader::ShaderPlatformClassPc)};
+    adaptive[0].features |= shader::ShaderFeatureAdaptiveSurface;
+    ShaderSettings settings;
+    settings.irisNormal = true;
+    settings.layeredBytesPerPixel = 128;
+    settings.layeredClosuresPerPixel = 6;
+    const auto target = [&settings](const shader::ShaderFormatFacts& facts, uint32 paths) noexcept {
+        return MakeMaterialCookTarget(material::MaterialQualityLevel::None, facts, settings, paths);
+    };
+    const material::MaterialTranslationTarget layered = target(adaptive[0], Layered);
+    CHECK(layered.surfaceStorage == material::MaterialSurfaceStorage::Adaptive);
+    CHECK(layered.surfaceBytesPerPixel == 128);
+    CHECK(layered.surfaceClosuresPerPixel == 6);
+    CHECK(layered.irisNormal);
+    CHECK(target(adaptive[0], shader::ShaderRenderPathDeferred).surfaceStorage ==
+          material::MaterialSurfaceStorage::Blendable);
+    CHECK(target(plain[0], Layered).surfaceStorage == material::MaterialSurfaceStorage::Blendable);
+
+    const auto key = [&allocator](Span<const shader::ShaderFormatFacts> formats,
+                                  uint32 paths) noexcept {
+        MaterialCookProcessor processor(allocator, formats, nullptr);
+        processor.SetRenderPaths(paths);
+        AssetIndexEntry entry(allocator);
+        NuggetKeyWriter writer;
+        processor.WriteSettingsKey(writer, entry);
+        return writer.Finish();
+    };
+    auto deferred = key(adaptive, shader::ShaderRenderPathDeferred);
+    auto withLayered = key(adaptive, Layered);
+    auto plainDeferred = key(plain, shader::ShaderRenderPathDeferred);
+    auto plainLayered = key(plain, Layered);
+    REQUIRE(deferred);
+    REQUIRE(withLayered);
+    REQUIRE(plainDeferred);
+    REQUIRE(plainLayered);
+    CHECK(!(deferred.Value() == withLayered.Value()));
+    CHECK(plainDeferred.Value() == plainLayered.Value());
+}
+
+// 등록이 표의 쿠킹 규칙에서 렌더 경로를 읽는다. 규칙이 없으면 기본(ForwardPlus)이고, 모르는
+// 이름이면 등록이 실패한다.
+TEST(MaterialCook_RegistrationReadsRenderPaths) {
+    asset_test::AssetEnv env;
+    DefaultCookProcessor fallback;
+    const auto registerWith = [&](const char* path, NuggetKeyWriter& writer) noexcept {
+        shader::ShaderFormatFacts formats[] = {Facts("TEST_PC", shader::ShaderPlatformClassPc)};
+        formats[0].features |= shader::ShaderFeatureAdaptiveSurface;
+        MaterialCookProcessor processor(env.allocator, formats, nullptr);
+        CookSettings settings(env.allocator);
+        String name(env.allocator);
+        if (path != nullptr &&
+            (!name.TryAssign(path) || !settings.renderPaths.TryPushBack(Move(name)))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        CookProcessorTable table(env.allocator, env.types, fallback);
+        table.SetSettings(path != nullptr ? &settings : nullptr);
+        auto registered = RegisterMaterialCookProcessor(&processor, table);
+        AssetIndexEntry entry(env.allocator);
+        processor.WriteSettingsKey(writer, entry);
+        return registered;
+    };
+    NuggetKeyWriter none;
+    NuggetKeyWriter forward;
+    NuggetKeyWriter layered;
+    NuggetKeyWriter unknown;
+    REQUIRE(registerWith(nullptr, none));
+    REQUIRE(registerWith("ForwardPlus", forward));
+    REQUIRE(registerWith("DeferredLayered", layered));
+    CHECK(registerWith("Layered", unknown).Error() == ErrorCode::InvalidArgument);
+    auto noneKey = none.Finish();
+    auto forwardKey = forward.Finish();
+    auto layeredKey = layered.Finish();
+    REQUIRE(noneKey);
+    REQUIRE(forwardKey);
+    REQUIRE(layeredKey);
+    CHECK(noneKey.Value() == forwardKey.Value());
+    CHECK(!(layeredKey.Value() == forwardKey.Value()));
 }
 
 #if ROCKS_WITH_EDITOR_DATA

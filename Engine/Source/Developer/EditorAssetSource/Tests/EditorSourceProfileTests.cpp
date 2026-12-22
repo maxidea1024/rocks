@@ -109,6 +109,21 @@ TEST(EditorSourceProfile_ShippedDevice) {
     CHECK(!table[0].preview);
 }
 
+// 프로젝트가 다층 저장을 쿠킹하면 원천도 그 경로를 더한다(LayeredSurface 8.4절).
+TEST(EditorSourceProfile_LayeredRenderPath) {
+    SystemAllocator allocator;
+    HostProfile host(allocator);
+    REQUIRE(host.ready);
+    REQUIRE(HostProfile::AddName(allocator, host.settings.renderPaths, "DeferredLayered"));
+    TargetProfile profile(allocator);
+    CookSettings settings(allocator);
+    const StringView formats[] = {"SM6"};
+    REQUIRE(
+        MakeEditorSourceProfile(host.profile, host.settings, "D3D12", formats, profile, settings));
+    const StringView paths[] = {"ForwardPlus", "Deferred", "DeferredLayered"};
+    CHECK(NamesAre(settings.renderPaths, paths));
+}
+
 TEST(EditorSourceProfile_PreviewDevice) {
     SystemAllocator allocator;
     HostProfile host(allocator);

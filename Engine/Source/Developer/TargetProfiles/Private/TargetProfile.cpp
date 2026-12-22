@@ -126,6 +126,23 @@ Result<void> CheckAudioCook(const TargetProfile& profile, TargetProfileFailure* 
     return Result<void>::Success();
 }
 
+// 다층 표면 예산 검증이다(LayeredSurface 8.4절). 번역기는 범위로 자르지만(UE와 같다) 설정 실수는
+// 여기서 알린다.
+Result<void> CheckLayeredBudget(const TargetProfile& profile,
+                                TargetProfileFailure* failure) noexcept {
+    const ShaderSettings& settings = profile.shaderSettings;
+    const bool bytes = settings.layeredBytesPerPixel >= LayeredMinBytesPerPixel &&
+                       settings.layeredBytesPerPixel <= LayeredMaxBytesPerPixel;
+    const bool closures = settings.layeredClosuresPerPixel >= 1 &&
+                          settings.layeredClosuresPerPixel <= LayeredMaxClosuresPerPixel;
+    if (!bytes || !closures) {
+        return ProfileFail(failure, TargetProfileFile::None, TargetProfileField::LayeredBudget,
+                           ErrorCode::InvalidArgument, bytes ? 1u : 0u);
+    }
+
+    return Result<void>::Success();
+}
+
 // 셰이더 칸 구조 검증이다(10.3절 1항 — 형식 정의 대조는 비에셋 산출물 단계가 한다). backend
 // 번호는 graphicsBackends 뒤 previewGraphicsBackends로 이어 센다(Renderer 31.10절 RS8c2).
 Result<void> CheckShaderFields(const TargetProfile& profile,
@@ -447,6 +464,10 @@ Result<void> ReadTargetProfile(const TargetProfileContext& context, StringView i
     }
 
     if (auto checked = CheckAudioCook(out, failure); !checked) {
+        return checked;
+    }
+
+    if (auto checked = CheckLayeredBudget(out, failure); !checked) {
         return checked;
     }
 

@@ -1038,6 +1038,9 @@ void MaterialCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
         writer.WriteString(facts.FormatId());
         WriteMaterialTranslationTarget(
             writer, MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, facts));
+        // 이 형식에 다층 저장을 쿠킹하는지다(예산과 셰이더 설정은 프로필 해시가 담는다).
+        writer.WriteBool((shader::ShaderRenderPathsForFormat(renderPaths_, facts.features) &
+                          shader::ShaderRenderPathDeferredLayered) != 0);
     }
 }
 
@@ -1061,7 +1064,7 @@ namespace {
 // 미리보기 — Renderer 31.10절 RS8c2) 각 backend의 형식 순이다. 형식이 없으면(전용 서버) 번역하지
 // 않는다.
 Result<void> AddProfileTargets(CookContext& context, Span<const shader::ShaderFormatFacts> formats,
-                               MaterialCookRun& run) noexcept {
+                               uint32 renderPaths, MaterialCookRun& run) noexcept {
     const TargetProfile& profile = *context.profile;
     for (usize index = 0; index < ShaderCookBackendCount(profile); ++index) {
         const String& backend = ShaderCookBackendAt(profile, index);
@@ -1082,13 +1085,9 @@ Result<void> AddProfileTargets(CookContext& context, Span<const shader::ShaderFo
                 return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
             }
 
-            material::MaterialTranslationTarget target =
-                MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, *facts);
-            // 프로젝트 셰이더 설정이다(Renderer 32.4절 RS9a2 — 편집기 재빌드도 이 함수를 지난다).
-            target.clearCoatBottomNormal = profile.shaderSettings.clearCoatBottomNormal;
-            target.irisNormal = profile.shaderSettings.irisNormal;
-            target.forwardScreenSpaceReflections =
-                profile.shaderSettings.forwardScreenSpaceReflections;
+            // 프로젝트 셰이더 설정도 들어간다(편집기 재빌드도 이 함수를 지난다).
+            const material::MaterialTranslationTarget target = MakeMaterialCookTarget(
+                material::MaterialQualityLevel::None, *facts, profile.shaderSettings, renderPaths);
             if (auto added = run.AddTarget(format.View(), target); !added) {
                 return CookFail(context, AssetDiagnosticCode::None, added.Error());
             }
@@ -1164,7 +1163,7 @@ MaterialCookProcessor::RunInstance(CookContext& context, ObjectHandle asset,
 
     MaterialStaticVariantInputs inputs(*context.allocator);
     MaterialCookRun run(context, catalog, attributes_, *objectAllocator);
-    if (auto added = AddProfileTargets(context, formats_, run); !added) {
+    if (auto added = AddProfileTargets(context, formats_, renderPaths_, run); !added) {
         return added;
     }
 
@@ -1333,7 +1332,7 @@ Result<void> MaterialCookProcessor::Run(CookContext& context,
     }
 
     MaterialCookRun run(context, *catalog.Value(), attributes_, *objectAllocator);
-    if (auto added = AddProfileTargets(context, formats_, run); !added) {
+    if (auto added = AddProfileTargets(context, formats_, renderPaths_, run); !added) {
         return added;
     }
 
@@ -1428,7 +1427,20 @@ Result<void> RegisterMaterialCookProcessor(void* state, CookProcessorTable& tabl
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return table.Register(TypeIdOf<Material>(), *static_cast<const MaterialCookProcessor*>(state));
+    MaterialCookProcessor& processor = *static_cast<MaterialCookProcessor*>(state);
+    if (table.Settings() != nullptr) {
+        uint32 renderPaths = 0;
+        uint32 failedIndex = 0;
+        if (!CookRenderPathBits(*table.Settings(), renderPaths, failedIndex)) {
+            Log::Error(LogMaterialCook, "Cook settings renderPaths[{Index}] is invalid",
+                       failedIndex);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        processor.SetRenderPaths(renderPaths);
+    }
+
+    return table.Register(TypeIdOf<Material>(), processor);
 }
 
 } // namespace rocks

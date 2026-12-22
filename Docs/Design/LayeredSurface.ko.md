@@ -146,7 +146,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 | LS2e(구현, 빌드·시험 전) | 해독 pass(8.7절): 한 겹 화소의 단어를 GBuffer A–D로 푼다. 조명·AO·SSR·산란·물·decal·장면 텍스처는 그대로 쓴다 | GPU 시험: 모델마다 표면 → 단어 → GBuffer 값이 직접 묶은 값과 같음(`LayeredSurface.Conversion`). 화면 시험: 셰이딩 모델마다 두 저장 방식의 화면 비교(LS2g4) |
 | LS2f(구현, 빌드·시험 전) | 여러 겹 화소의 조명: closure마다 단어에서 평가하는 직접광·간접광 pass(8.7절) | GPU 시험 `LayeredSurface.Closure`: GBuffer 근사와 표지, fuzz 알베도(수치 적분), 부피 반사율(Monte Carlo). 화면 비교와 층 재질 화면은 여러 겹 화소를 내는 LS2g4가 본다 |
 | LS2g1(구현, 빌드·시험 전) | 번역기의 closure 여럿 내보내기(8.9절)와 그것을 묶는 base pass, 렌더러의 저장 크기·조명 pass 켜기 | 번역 시험(closure 수·연산·기저·예산으로 접힌 트리), 생성 원문의 dxc·fxc 컴파일, GPU 시험 `LayeredSurface.Export` |
-| LS2g2 | 쿠킹 설정(`layeredBytesPerPixel`·`layeredClosuresPerPixel`)과 번역 대상 값 | 쿠킹 설정 시험, 번역 키 시험 |
+| LS2g2(구현, 빌드·시험 전) | 프로필 설정(`layeredBytesPerPixel`·`layeredClosuresPerPixel`)과 번역 대상 값(8.4절) | 프로필 설정 시험, 쿠킹 대상과 키 시험 |
 | LS2g3 | base pass의 DBuffer decal. 다층 저장 view는 decal을 모두 DBuffer로 받는다 | 화면 비교 |
 | LS2g4 | 시험 프로젝트 `TestContentLayered`와 화면 시험(LS2e·LS2f의 화면 비교 포함) | Sandbox self-test |
 | LS2d(마지막) | 타일 분류(8×8)와 간접 인자(UE `SubstrateMaterialClassification.usf`). 화면은 같고 비용만 준다 | CPU 대조 |
@@ -213,14 +213,16 @@ glint(2 bit 경로와 4 uint)는 LS-F1, specular profile(1 uint)은 LS-F2, Toon�
 - 그 기능이 없는 형식을 쿠킹할 때 `DeferredLayered`는 `Deferred`로 바뀐다(UE도 Blendable로 간다). 쿠킹 로그에 적는다.
 - 기능이 있는 형식인데 장치가 PS 저장 이미지를 못 쓰면(Vulkan `fragmentStoresAndAtomics` 없음) 함께 쿠킹한 Blendable을 쓰고, 없으면 Deferred view를 오류로 보고한다.
 
-단어 예산은 번역기가 closure 여럿을 낼 때 쓴다(LS2g2). 모두 쿠킹 설정이고 형식별로 다르게 둘 수 있다.
+단어 예산은 번역기가 closure 여럿을 낼 때 쓴다(LS2g2). 플랫폼마다 다르게 둘 수 있도록 대상 프로필의 `shaderSettings`(`Config/TargetProfiles/<이름>.json5`)에 둔다. 범위 밖 값은 프로필 읽기가 거부한다.
 
-| 쿠킹 설정 | 기본 | UE |
+| 프로필 설정 | 기본 | UE |
 |---|---|---|
 | `layeredBytesPerPixel` | 80(20–256, 4의 배수로 올림) | `r.Substrate.BytesPerPixel` |
 | `layeredClosuresPerPixel` | 4(1–8) | `r.Substrate.ProjectClosuresPerPixel` |
 
-closure 수는 플랫폼 상한과 프로젝트 값의 작은 쪽이다. 품질 등급별 상한은 플랫폼 상한을 더 낮추기만 한다.
+UE는 플랫폼 상한(`MaxSubstrateClosuresPerPixel`)과 프로젝트 값의 작은 쪽을 쓴다. Rocks 프로필은 플랫폼마다 있으므로 값 하나로 충분하다. 품질 등급별 상한은 품질별 쿠킹이 생길 때 더한다.
+
+머티리얼 쿠킹은 형식마다 저장 방식을 정한다. `renderPaths`에 `DeferredLayered`가 있고 형식에 `adaptiveSurface`가 있으면 Adaptive다. 처리기는 등록할 때 쿠킹 규칙(`CookProcessorTable::Settings`)에서 렌더 경로를 읽고 설정 키에 넣는다. 에디터 원천은 프로젝트가 `DeferredLayered`를 쓸 때만 그 경로를 더한다.
 
 ### 8.5 연산 트리
 
@@ -388,3 +390,4 @@ closure를 단어로 묶는 반복문은 펼치지 않는다. 펼치면 closure 
 - 개정 8(2026-12-23): LS2e를 소비처마다의 갈래에서 base pass 뒤 해독 pass 하나로 바꿨다(8.7절, LSD17). 여러 겹 화소의 조명을 LS2f로 나누고, 타일 분류 LS2d를 마지막으로 옮겼다. LSD16을 더했다.
 - 개정 9(2026-12-23): LS2f 여러 겹 화소의 조명(8.7절)과 결정 LSD18–LSD20을 더했다. 산란 profile closure의 근사 규칙과 표지를 켜는 특성을 적었다.
 - 개정 10(2026-12-23): LS2g를 넷으로 나누고 closure 내보내기(8.9절)와 결정 LSD21·LSD22를 더했다. LSD20의 UE 에너지 보존 표 설명을 바로잡았다(Adaptive는 켠다).
+- 개정 11(2026-12-23): LS2g2의 단어 예산을 쿠킹 설정에서 대상 프로필 `shaderSettings`로 옮겼다(플랫폼마다 다른 값). 에디터 원천의 렌더 경로 규칙을 적었다.
