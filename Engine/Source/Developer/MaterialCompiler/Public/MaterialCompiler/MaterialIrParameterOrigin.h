@@ -5,6 +5,8 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <MaterialCompiler/MaterialIrType.h>
+#include <MaterialSchema/MaterialParameterType.h>
 #include <MaterialSchema/ParameterKey.h>
 
 // 번역의 파라미터 출처 하나다(Docs/Design/MaterialSystem 12.8절 MS3d1, 9.2절 ParameterKey). 수
@@ -43,12 +45,21 @@ struct IrParameterOrigin {
     // 파라미터 이름(노드 parameterName)이다.
     String name;
     // 기본값을 덮은 함수 인스턴스 AssetId 값이다(12.9절 MS6c 3항 — 없으면 null). 값은 담지 않는다:
-    // 쿠킹이 그 snapshot override 표에서 (parameterId, callPath 끝 overrideCalls개, 종류)로 다시
-    // 읽는다(값 너겟은 기본값을 담지 않는다).
+    // 쿠킹이 그 snapshot override 테이블에서 (parameterId, callPath 끝 overrideCalls개, 종류)로
+    // 다시 읽는다(값 너겟은 기본값을 담지 않는다).
     Guid overrideFunction;
     // 그 함수 인스턴스 호출부터 노드까지의 호출 수다(callPath 끝 몇 개가 상대 callPath인가 — 공유
     // 파라미터는 0).
     uint32 overrideCalls = 0;
+
+    // 그래프에 노드가 없이 번역이 만든 파라미터인가다(Docs/Design/Terrain 14.6.2절 — 칠 layer
+    // weight). 참이면 owner는 GeneratedMaterialParameterOwner, scope는 Global이고, 노드에서 읽을
+    // 값이 없으므로 아래 칸이 종류와 기본값을 준다. 거짓이면 아래 칸은 쓰지 않는다.
+    bool generated = false;
+    MaterialParameterType type = MaterialParameterType::Scalar;
+    double defaults[MaxIrComponents] = {0.0, 0.0, 0.0, 0.0};
+    // Texture 종류의 기본 텍스처 에셋이다(그 밖은 null).
+    Guid texture;
 };
 
 // source를 out에 복사한다. 오류: 할당 실패.
@@ -66,6 +77,13 @@ inline Result<void> CopyIrParameterOrigin(const IrParameterOrigin& source,
 
     out.overrideFunction = source.overrideFunction;
     out.overrideCalls = source.overrideCalls;
+    out.generated = source.generated;
+    out.type = source.type;
+    for (usize index = 0; index < MaxIrComponents; ++index) {
+        out.defaults[index] = source.defaults[index];
+    }
+
+    out.texture = source.texture;
     return out.name.TryAssign(source.name.View());
 }
 

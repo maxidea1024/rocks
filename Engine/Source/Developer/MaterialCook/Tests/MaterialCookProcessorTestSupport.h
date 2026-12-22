@@ -240,15 +240,19 @@ struct ProcessorScene {
 
     template <typename T>
     ObjectHandle MakeAsset(uint64 id, usize slot) noexcept {
+        return MakeAsset<T>(asset_test::FixedId(id), slot);
+    }
+
+    template <typename T>
+    ObjectHandle MakeAsset(AssetId id, usize slot) noexcept {
         ObjectRegistry& registry = *env.source;
-        auto made = NewPackage(registry, registry.OwnerAccess(), asset_test::FixedId(id),
-                               PackageKind::Editor);
+        auto made = NewPackage(registry, registry.OwnerAccess(), id, PackageKind::Editor);
         if (!made) {
             return ObjectHandle{};
         }
 
         packages[slot] = Move(made.Value());
-        if (!opener.Add(asset_test::FixedId(id), packages[slot].Handle())) {
+        if (!opener.Add(id, packages[slot].Handle())) {
             return ObjectHandle{};
         }
 

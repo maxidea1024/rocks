@@ -190,6 +190,12 @@ public:
                                  : Span<const material::MaterialLayerOverride>();
     }
 
+    // 변형의 유효 칠 layer weight다(지형 14.6.2절).
+    Span<const material::MaterialStaticLayerWeight> LayerWeights() const noexcept {
+        return variant_ != nullptr ? variant_->layerWeights.View()
+                                   : Span<const material::MaterialStaticLayerWeight>();
+    }
+
     bool OverridesLayers() const noexcept {
         return variant_ != nullptr && variant_->overridesLayers;
     }
@@ -217,21 +223,10 @@ public:
     Result<void> Gather(ObjectHandle asset, const Material& material) noexcept {
         const MaterialCookGatherContext gather{context_.registry, context_.access,
                                                context_.dependencies, &catalog_.Nodes()};
-        // 변형 유효 레이어 스택의 함수도 연다(12.10절 MS7a 4항).
+        // 그래프에 나오지 않는 변형의 참조도 연다(12.10절 MS7a 4항, 지형 14.6.2절).
         Array<MaterialCookReference> extra(allocator_);
-        for (const material::MaterialLayerOverride& layer : Layers()) {
-            const Guid functions[] = {layer.layer, layer.blend};
-            for (const Guid function : functions) {
-                if (function == Guid{}) {
-                    continue;
-                }
-
-                if (auto pushed = extra.TryPushBack(MaterialCookReference{
-                        material::MaterialAssetReferenceRole::Function, AssetId{function}, {}});
-                    !pushed) {
-                    return CookFail(context_, AssetDiagnosticCode::None, pushed.Error());
-                }
-            }
+        if (auto added = AddMaterialVariantReferences(Layers(), LayerWeights(), extra); !added) {
+            return CookFail(context_, AssetDiagnosticCode::None, added.Error());
         }
 
         if (auto gathered = sources_.Gather(gather, material.graph, extra.View()); !gathered) {
@@ -321,7 +316,7 @@ public:
             return CookFail(context_, AssetDiagnosticCode::None, primitive.Error());
         }
 
-        if (conflict || primitive.Value()) {
+        if (conflict || primitive.Value() || table.HasReservedName(inputs)) {
             return CookFail(
                 context_, AssetDiagnosticCode::MaterialTranslationFailed,
                 ErrorCode::InvalidArgument, {},
@@ -571,6 +566,7 @@ private:
         desc.statics = statics_.View();
         desc.layers = Layers();
         desc.overridesLayers = OverridesLayers();
+        desc.layerWeights = LayerWeights();
         desc.target = target.target;
         desc.sources = &sources_;
         desc.attributes = attributes_;
@@ -754,6 +750,7 @@ private:
                                                  &sources_};
         input.layers = Layers();
         input.overridesLayers = OverridesLayers();
+        input.layerWeights = LayerWeights();
         input.sparseVolumeTextures = sources_.SparseVolumeTextures();
         input.nodes = &catalog_.Nodes();
         material::MaterialTranslation translation(allocator_);

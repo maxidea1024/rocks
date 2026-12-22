@@ -2,6 +2,7 @@
 #include <MaterialSchema/MaterialPrerequisite.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
 
+#include "LayerWeightValue.h"
 #include "LoweringContext.h"
 #include "LoweringTable.h"
 #include "ParameterValues.h"
@@ -746,7 +747,7 @@ Result<IrValueId> UnsupportedSamplerType(LoweringContext& context, uint8 sampler
 
     if (IsVirtualSamplerType(samplerType) &&
         context.Target(MaterialTargetField::VirtualTexturing).virtualTexturing) {
-        // TODO(MPQ-VirtualTexture): 가상 텍스처 샘플(페이지 표 조회)이 생기면 낸다.
+        // TODO(MPQ-VirtualTexture): 가상 텍스처 샘플(페이지 테이블 조회)이 생기면 낸다.
         return PrerequisiteSample(context, MaterialPrerequisite::VirtualTexture);
     }
 
@@ -971,7 +972,7 @@ Result<void> LowerParameterSample(LoweringContext& context,
         }
     } else {
         settings.gather = TextureGatherMode::None;
-        // UE TextureSampleParameter::Compile — 이름이 있는 표본의 Coordinates 연결은 texcoord 조작
+        // UE TextureSampleParameter::Compile — 이름이 있는 샘플의 Coordinates 연결은 texcoord 조작
         // 표시다(MaterialExpressions.cpp:4027–4030, 광원 함수 atlas 호환 판정).
         auto coordinates = context.IsConnected("Coordinates");
         if (!coordinates) {
@@ -1764,6 +1765,20 @@ Result<void> LowerCurveAtlasRowParameter(LoweringContext& context) noexcept {
 
     return Result<void>::Success();
 }
+
+} // namespace
+
+Result<IrValueId> SampleWeightmap(LoweringContext& context, IrValueId texture,
+                                  IrValueId uv) noexcept {
+    constexpr uint8 WeightmapSamplerType = static_cast<uint8>(SamplerType::Masks);
+    SampleSettings settings;
+    settings.samplerType = WeightmapSamplerType;
+    settings.samplerSource = SamplerSourceMode::ClampWorldGroupSettings;
+    settings.constMipValue = 0;
+    return SampleAt(context, texture, uv, settings, WeightmapSamplerType, true);
+}
+
+namespace {
 
 constexpr LoweringEntry TextureEntries[] = {
     {"Material.TextureObject", &LowerTextureObject},

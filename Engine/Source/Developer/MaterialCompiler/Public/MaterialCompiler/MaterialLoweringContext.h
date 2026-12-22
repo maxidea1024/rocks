@@ -143,6 +143,22 @@ public:
     // 진단한다.
     Result<IrValueId> TextureCoordinate(int64 index) noexcept;
 
+    // 칠 layer의 weight(Float 스칼라)를 out에 담는다. 칠한 weight는 지형 컴포넌트의 weightmap에서
+    // 읽는다(MaterialInstance::staticLayerWeights가 layer마다 몇 번 weightmap인지를 준다).
+    //
+    // 거짓이면 이 변형에 그 layer가 없다. 노드는 weight 0으로 계산하는 대신 그 layer의 입력을 아예
+    // 번역하지 않아야 쓰지 않는 텍스처가 셰이더에 남지 않는다(늦은 입력). 진단한 오류는 참이고
+    // out은 NoIrValue다. 미리보기에서는 previewWeight가 없는 layer의 weight를 대신한다(비었으면
+    // 거짓). layerName은 대소문자를 구분하지 않고, 비면 InvalidProperty를 진단한다.
+    //
+    // 사용 예:
+    //   IrValueId weight = NoIrValue;
+    //   auto found = context.StaticLayerWeight(layer, previewWeight, weight);
+    //   if (!found) { return Result<void>::Failure(found.Error()); }
+    //   if (!found.Value()) { return context.Output("Result", base); } // layer가 없다
+    Result<bool> StaticLayerWeight(StringView layerName, Optional<float> previewWeight,
+                                   IrValueId& out) noexcept;
+
     // Material Attributes. 속성 정의다(엔진 속성과 등록한 custom 속성, 없으면 nullptr).
     const MaterialAttributeDefinition* FindAttribute(Guid id) const noexcept;
     // 이미 번역한 value가 속성 집합인가다(NoIrValue는 거짓).

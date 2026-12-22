@@ -208,6 +208,14 @@ bool LoweringContext::AllStaticBranches() const noexcept {
     return translator_.Input().allStaticBranches;
 }
 
+Span<const MaterialStaticLayerWeight> LoweringContext::LayerWeights() const noexcept {
+    return translator_.Input().layerWeights;
+}
+
+bool LoweringContext::Preview() const noexcept {
+    return translator_.Input().preview;
+}
+
 Result<void> LoweringContext::KeepStaticAlternative(IrValueId chosen,
                                                     IrValueId alternative) noexcept {
     return translator_.AddStaticAlternative(chosen, alternative);
@@ -644,6 +652,10 @@ IrBuilder& LoweringContext::Builder() noexcept {
     IrBuilder& builder = translator_.Builder();
     builder.SetSite(IrSite{node_.id, StringView()});
     return builder;
+}
+
+Allocator& LoweringContext::GetAllocator() noexcept {
+    return translator_.GetAllocator();
 }
 
 NamePool& LoweringContext::Names() noexcept {

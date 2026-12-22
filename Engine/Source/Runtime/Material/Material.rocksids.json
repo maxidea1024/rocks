@@ -493,6 +493,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MaterialInstance::staticLayerWeights",
+      "id": "888cc943b27348f09ee2416c136923ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MaterialInstance::staticPermutation",
       "id": "0f68134f193f4e3787e94058c497375f",
       "aliases": [],

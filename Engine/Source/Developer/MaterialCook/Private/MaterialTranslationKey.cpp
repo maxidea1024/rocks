@@ -9,6 +9,7 @@
 #include <MaterialSchema/MaterialSchemaModule.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <MaterialSchema/MaterialTraitsDesc.generated.h>
+#include <MaterialSchema/StaticLayerWeightParameters.h>
 #include <NodeGraph/GraphSemantic.h>
 
 // 머티리얼 번역 너겟 키다(Docs/Design/MaterialSystem 12.2절 테이블·12.8절 MS3c).
@@ -473,6 +474,56 @@ void WriteMaterialNodeSignature(NuggetKeyWriter& writer,
     }
 }
 
+namespace {
+
+// static 값 하나를 종류의 정규형으로 쓴다: Bool은 값만, ComponentMask는 mask만이다. 오류: 모르는
+// 종류 InvalidArgument(다른 종류의 정규형으로 쓰면 값이 바뀌어도 키가 같을 수 있다).
+Result<void> WriteStaticValue(NuggetKeyWriter& writer,
+                              const material::MaterialStaticParameterValue& value) noexcept {
+    switch (value.kind) {
+    case material::MaterialStaticParameterKind::Bool:
+        writer.WriteBool(value.value);
+        return Result<void>::Success();
+    case material::MaterialStaticParameterKind::ComponentMask:
+        for (bool channel : value.mask) {
+            writer.WriteBool(channel);
+        }
+
+        return Result<void>::Success();
+    }
+
+    Log::Error(LogMaterialCook,
+               "Material translation key: static parameter {Parameter} has the unknown kind {Kind}",
+               value.parameterId, static_cast<uint32>(value.kind));
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+// 칠 layer weight와 미리보기 여부다(지형 14.6.2절). 빈 weightmap 텍스처는 가리키는 노드가 없어
+// 텍스처 위치 목록에 나오지 않으므로 사실을 여기서 쓴다.
+void WriteLayerWeights(NuggetKeyWriter& writer, const MaterialTranslationKeyDesc& desc) noexcept {
+    writer.WriteBool(desc.preview);
+    writer.WriteList(desc.layerWeights.Size());
+    for (const material::MaterialStaticLayerWeight& weight : desc.layerWeights) {
+        writer.WriteString(weight.layerName.View());
+        writer.WriteU32(weight.weightmapIndex);
+    }
+
+    if (desc.layerWeights.IsEmpty()) {
+        return;
+    }
+
+    const material::MaterialTextureFacts* facts =
+        desc.sources->FindTexture(material::EmptyWeightmapTextureId.value);
+    if (facts == nullptr) {
+        writer.WriteNone();
+        return;
+    }
+
+    WriteFacts(writer, *facts);
+}
+
+} // namespace
+
 Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept {
     // 키·모으기·hook은 같은 NamePool을 쓴다(다르면 노드 종류·참조 위치가 조용히 빈다).
     if (desc.catalog == nullptr || desc.registry == nullptr || desc.root == nullptr ||
@@ -563,12 +614,8 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
             const bool layered = material::IsLayerStaticScope(value->scope);
             writer.WriteU32(layered ? static_cast<uint32>(value->scope) : 0u);
             writer.WriteGuid(layered ? value->layer : Guid{});
-            if (value->kind == material::MaterialStaticParameterKind::Bool) {
-                writer.WriteBool(value->value);
-            } else {
-                for (bool channel : value->mask) {
-                    writer.WriteBool(channel);
-                }
+            if (auto written = WriteStaticValue(writer, *value); !written) {
+                return Result<ContentHash>::Failure(written.Error());
             }
         }
     }
@@ -585,6 +632,7 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
         }
     }
 
+    WriteLayerWeights(writer, desc);
     WriteMaterialTranslationTarget(writer, desc.target);
     if (auto attributes = WriteMaterialAttributeSignature(writer, desc.attributes); !attributes) {
         return Result<ContentHash>::Failure(attributes.Error());

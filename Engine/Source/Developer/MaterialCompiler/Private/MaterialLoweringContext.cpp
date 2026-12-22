@@ -3,6 +3,7 @@
 #include <MaterialCompiler/MaterialLoweringContext.h>
 
 #include "Translation/CoordinateValues.h"
+#include "Translation/LayerWeightValue.h"
 #include "Translation/LoweringContext.h"
 #include "Translation/MathValues.h"
 #include "Translation/ShadingModelBlend.h"
@@ -224,6 +225,12 @@ Result<IrValueId> MaterialLoweringContext::Select(IrValueId condition, IrValueId
 
 Result<IrValueId> MaterialLoweringContext::TextureCoordinate(int64 index) noexcept {
     return detail::TextureCoordinateValue(context_, index);
+}
+
+Result<bool> MaterialLoweringContext::StaticLayerWeight(StringView layerName,
+                                                        Optional<float> previewWeight,
+                                                        IrValueId& out) noexcept {
+    return detail::StaticLayerWeightValue(context_, layerName, previewWeight, out);
 }
 
 const MaterialAttributeDefinition* MaterialLoweringContext::FindAttribute(Guid id) const noexcept {

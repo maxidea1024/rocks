@@ -17,4 +17,6 @@ public sealed class MaterialSchema : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     protected override string[] PublicDependencies => ["NodeGraph", "RenderData", "CoreTypeBindings"];
+
+    protected override string[] PrivateDependencies => ["ContentHashing"];
 }

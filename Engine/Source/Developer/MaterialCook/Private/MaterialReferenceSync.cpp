@@ -12,6 +12,7 @@
 #include <MaterialCook/MaterialLayerResolve.h>
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <MaterialCook/MaterialStaticVariant.h>
+#include <MaterialSchema/StaticLayerWeightParameters.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/Texture.generated.h>
 
@@ -192,6 +193,33 @@ Result<void> SyncField(const MaterialCookGatherContext& context, ObjectHandle ow
 
 } // namespace
 
+Result<void>
+AddMaterialVariantReferences(Span<const material::MaterialLayerOverride> layers,
+                             Span<const material::MaterialStaticLayerWeight> layerWeights,
+                             Array<MaterialCookReference>& out) noexcept {
+    for (const material::MaterialLayerOverride& layer : layers) {
+        const Guid functions[] = {layer.layer, layer.blend};
+        for (const Guid function : functions) {
+            if (function == Guid{}) {
+                continue;
+            }
+
+            if (auto pushed = out.TryPushBack(MaterialCookReference{
+                    MaterialAssetReferenceRole::Function, AssetId{function}, {}});
+                !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    if (layerWeights.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    return out.TryPushBack(MaterialCookReference{
+        MaterialAssetReferenceRole::Texture, material::EmptyWeightmapTextureId, {}});
+}
+
 Result<void> SyncMaterialReferences(const MaterialCookGatherContext& context, ObjectHandle material,
                                     bool& changed) noexcept {
     changed = false;
@@ -361,7 +389,7 @@ Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& con
     ObjectRegistry& registry = *context.registry;
     Allocator& allocator = registry.ObjectAllocator();
     ObjectHandle parent{};
-    bool layered = false;
+    bool variant = false;
     bool addOnly = false;
     {
         auto borrow = registry.Resolve<MaterialInstance>(context.access, instance);
@@ -372,13 +400,14 @@ Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& con
         }
 
         parent = pointer.Value()->parent.Handle();
-        layered = pointer.Value()->overridesLayerStack;
+        variant =
+            pointer.Value()->overridesLayerStack || !pointer.Value()->staticLayerWeights.IsEmpty();
     }
 
     MaterialReferenceTables wanted(allocator);
-    // 유효 입력(레이어 스택·루트)은 한 번 푼다(덮지 않으면 테이블을 비운다).
+    // 유효 입력(레이어 스택·칠 layer weight·루트)은 한 번 푼다(덮지 않으면 테이블을 비운다).
     MaterialStaticVariantInputs inputs(allocator);
-    if (layered) {
+    if (variant) {
         if (auto resolved =
                 ResolveMaterialStaticVariantInputs(registry, context.access, instance, inputs);
             !resolved) {
@@ -386,7 +415,7 @@ Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& con
         }
     }
 
-    if (!inputs.layers.IsEmpty()) {
+    if (!inputs.layers.IsEmpty() || !inputs.layerWeights.IsEmpty()) {
         // 조상 번호 공간(루트 테이블 ++ 부모까지의 레이어 테이블)이다.
         MaterialReferenceTables ancestor(allocator);
         if (auto tables =
@@ -396,17 +425,10 @@ Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& con
         }
 
         Array<MaterialCookReference> extra(allocator);
-        for (const material::MaterialLayerOverride& layer : inputs.layers) {
-            const Guid functions[] = {layer.layer, layer.blend};
-            for (const Guid function : functions) {
-                if (!(function == Guid{})) {
-                    if (auto pushed = extra.TryPushBack(MaterialCookReference{
-                            material::MaterialAssetReferenceRole::Function, AssetId{function}, {}});
-                        !pushed) {
-                        return pushed;
-                    }
-                }
-            }
+        if (auto added = AddMaterialVariantReferences(inputs.layers.View(),
+                                                      inputs.layerWeights.View(), extra);
+            !added) {
+            return added;
         }
 
         MaterialCookSources sources(allocator);

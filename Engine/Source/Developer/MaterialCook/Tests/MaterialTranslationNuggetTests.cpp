@@ -1,10 +1,13 @@
 #include "../../MaterialCompiler/Tests/MaterialGraphFixture.h"
+#include "../../MaterialCompiler/Tests/MaterialLayerWeightTestNodes.h"
 #include "../../MaterialCompiler/Tests/MaterialMathGraph.h"
 #include "../../MaterialCompiler/Tests/MaterialNodeTestSupport.h"
+#include "../../MaterialCompiler/Tests/MaterialRegisteredEnv.h"
 
 #include <MaterialCompiler/MaterialConstants.h>
 #include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
 #include <MaterialCompiler/MaterialSourceWriter.h>
+#include <MaterialCompiler/MaterialStaticLayerWeight.h>
 #include <MaterialCook/MaterialArtifactBuild.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialCook/MaterialCookSources.h>
@@ -12,6 +15,7 @@
 #include <MaterialCook/MaterialTranslationNugget.h>
 #include <MaterialSchema/MaterialArtifactValidation.h>
 #include <MaterialSchema/MaterialAttributeTable.h>
+#include <MaterialSchema/StaticLayerWeightParameters.h>
 #include <Base/InitializerList.h>
 #include <ShaderCore/ShaderLibrary.h>
 
@@ -787,6 +791,89 @@ TEST(MaterialCook_ParameterKeyOrder) {
     REQUIRE(repeated.TryPushBack(make(1, 1, ParameterScopeKind::Global, {})));
     REQUIRE(repeated.TryPushBack(make(1, 1, ParameterScopeKind::Global, {})));
     CHECK(ValidateMaterialParameterTable(repeated.View()).Error() == ErrorCode::CorruptData);
+}
+
+// 노드 없이 만들어진 출처(지형 14.6.2절)의 왕복이다. 이름·키·종류가 정해진 모양과 다르거나, 그
+// 종류가 쓰지 않는 칸이 차 있으면 손상이다.
+TEST(MaterialCook_TranslationValueGeneratedOrigins) {
+    using namespace material_node_test_support;
+    RegisteredEnv scene(TestLayerWeightModule());
+    REQUIRE(scene.ready);
+    TranslatorEnv& env = scene.env;
+    GraphFixture fixture(env);
+    const Guid weight = fixture.Add(LayerWeightType, env.Save(LayerWeightProperties(GrassLayer)));
+    fixture.Connect(weight, "Result", OutputNodeId, "PixelDepthOffset");
+    Array<MaterialStaticLayerWeight> weights(env.allocator);
+    REQUIRE(AddStaticLayerWeight("Grass", 0, weights));
+    REQUIRE(NormalizeStaticLayerWeights(weights));
+    MaterialTextureFacts facts;
+    facts.asset = EmptyWeightmapTextureId.value;
+    const MaterialTraitsDesc traits = Traits();
+    MaterialTranslationInput input = scene.InputOf(fixture, traits);
+    input.layerWeights = weights.View();
+    input.textures = Span<const MaterialTextureFacts>(&facts, 1);
+    MaterialTranslation translation(env.allocator);
+    REQUIRE(TranslateMaterial(env.allocator, input, translation));
+    REQUIRE(translation.succeeded);
+    MaterialGeneratedSource source(env.allocator);
+    REQUIRE(WriteMaterialSource(env.allocator, translation.module, traits, TestAssetId, MainGraphId,
+                                source));
+    MaterialConstants constants(env.allocator);
+    REQUIRE(BuildMaterialConstants(translation.module, constants));
+    MaterialShaderTraits shaderTraits(env.allocator);
+    REQUIRE(
+        MakeMaterialShaderTraits(translation, traits, MaterialQualityLevel::None, shaderTraits));
+    MaterialTranslationValue value(env.allocator);
+    REQUIRE(MakeMaterialTranslationValue(env.names, translation, source, constants,
+                                         Move(shaderTraits), TestAssetId, value));
+    Array<NuggetValue> parts(env.allocator);
+    REQUIRE(WriteMaterialTranslationNugget(value, parts));
+    MaterialTranslationValue read(env.allocator);
+    REQUIRE(ReadMaterialTranslationNugget(parts.View(), read));
+    REQUIRE(read.origins.Size() == 2);
+    usize mask = read.origins.Size();
+    usize texture = read.origins.Size();
+    for (usize index = 0; index < read.origins.Size(); ++index) {
+        const IrParameterOrigin& origin = read.origins[index];
+        CHECK(origin.generated);
+        CHECK(origin.owner == GeneratedMaterialParameterOwner.value);
+        CHECK(origin.name.View() == value.origins[index].name.View());
+        usize& slot = origin.type == MaterialParameterType::Vector ? mask : texture;
+        slot = index;
+    }
+
+    REQUIRE(mask < read.origins.Size() && texture < read.origins.Size());
+    CHECK(read.origins[mask].defaults[0] == 1.0 && read.origins[mask].defaults[1] == 0.0);
+    CHECK(read.origins[mask].texture == Guid{});
+    CHECK(read.origins[texture].type == MaterialParameterType::Texture);
+    CHECK(read.origins[texture].texture == EmptyWeightmapTextureId.value);
+
+    const auto edited = [&](usize index, void (*change)(IrParameterOrigin&) noexcept) noexcept {
+        return ReadEdited(env, parts.View(), [&](MaterialTranslationValue& probe) noexcept {
+            change(probe.origins[index]);
+        });
+    };
+    CHECK(edited(mask, [](IrParameterOrigin&) noexcept {}) == ErrorCode::None);
+    CHECK(edited(mask, [](IrParameterOrigin& origin) noexcept { origin.owner = Guid{1, 1}; }) ==
+          ErrorCode::CorruptData);
+    CHECK(edited(mask, [](IrParameterOrigin& origin) noexcept { origin.generated = false; }) ==
+          ErrorCode::CorruptData);
+    CHECK(edited(mask, [](IrParameterOrigin& origin) noexcept {
+              origin.type = MaterialParameterType::Scalar;
+          }) == ErrorCode::CorruptData);
+    CHECK(edited(mask, [](IrParameterOrigin& origin) noexcept { origin.texture = Guid{1, 1}; }) ==
+          ErrorCode::CorruptData);
+    CHECK(edited(mask, [](IrParameterOrigin& origin) noexcept {
+              (void)origin.name.TryAssign("LayerMask_rock");
+          }) == ErrorCode::CorruptData);
+    CHECK(edited(texture, [](IrParameterOrigin& origin) noexcept { origin.defaults[2] = 1.0; }) ==
+          ErrorCode::CorruptData);
+    CHECK(edited(texture, [](IrParameterOrigin& origin) noexcept { origin.texture = Guid{}; }) ==
+          ErrorCode::CorruptData);
+    CHECK(edited(texture, [](IrParameterOrigin& origin) noexcept {
+              origin.scope = ParameterScopeKind::FunctionCall;
+              (void)origin.callPath.TryPushBack(Guid{1, 1});
+          }) == ErrorCode::CorruptData);
 }
 
 } // namespace material_translation_nugget_tests_file

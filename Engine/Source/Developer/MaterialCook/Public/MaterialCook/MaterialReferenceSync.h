@@ -1,7 +1,12 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <MaterialCompiler/MaterialLayerOverride.h>
+#include <MaterialCompiler/MaterialStaticLayerWeight.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
+#include <MaterialCook/MaterialCookReference.h>
 #include <MaterialCook/MaterialCookSources.h>
 
 // 참조 동기화다(Docs/Design/MaterialSystem 12.8절 MS3c "참조 동기화" — UE
@@ -53,5 +58,13 @@ SyncMaterialInstanceReferences(const MaterialCookGatherContext& context, ObjectH
 ROCKS_MATERIALCOOK_API Result<bool>
 MaterialInstanceReferencesInSync(const MaterialCookGatherContext& context, ObjectHandle instance,
                                  const MaterialCookSources& sources, AssetId& missing) noexcept;
+
+// 그래프의 노드가 가리키지 않지만 변형의 번역에 필요한 참조를 out 끝에 더한다: 유효 레이어 스택의
+// 함수와, layerWeights가 비지 않으면 빈 weightmap 텍스처(Docs/Design/Terrain 14.6.2절). 쿠킹과 참조
+// 동기화가 같은 목록을 MaterialCookSources::Gather에 넘긴다. 오류: 할당 실패.
+ROCKS_MATERIALCOOK_API Result<void>
+AddMaterialVariantReferences(Span<const material::MaterialLayerOverride> layers,
+                             Span<const material::MaterialStaticLayerWeight> layerWeights,
+                             Array<MaterialCookReference>& out) noexcept;
 
 } // namespace rocks

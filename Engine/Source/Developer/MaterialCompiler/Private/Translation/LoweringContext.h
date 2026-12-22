@@ -12,6 +12,7 @@
 #include <MaterialCompiler/MaterialColorCurveSnapshot.h>
 #include <MaterialCompiler/MaterialSourceProvider.h>
 #include <MaterialCompiler/MaterialIrBuilder.h>
+#include <MaterialCompiler/MaterialStaticLayerWeight.h>
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialCompiler/MaterialSparseVolumeTextureFacts.h>
 #include <MaterialCompiler/MaterialTextureFacts.h>
@@ -79,6 +80,8 @@ public:
     }
 
     IrBuilder& Builder() noexcept;
+    // 번역 결과를 담는 allocator다.
+    Allocator& GetAllocator() noexcept;
 
     // 번역 입력의 이름 pool이다(동적 핀 키 원문 등).
     NamePool& Names() noexcept;
@@ -106,6 +109,9 @@ public:
 
     // 도달 판정 모드인가다(MaterialTranslationInput::allStaticBranches — 5.4절 V12 개정 65).
     bool AllStaticBranches() const noexcept;
+    // 번역 입력의 칠 layer weight와 미리보기 여부다(지형 14.6.2절).
+    Span<const MaterialStaticLayerWeight> LayerWeights() const noexcept;
+    bool Preview() const noexcept;
     // 도달 판정 모드에서 고르지 않은 값 alternative를 고른 값 chosen에 묶는다(Translator
     // AddStaticAlternative — 타입과 무관하게 alternative 위쪽이 조건부로 닿는다).
     Result<void> KeepStaticAlternative(IrValueId chosen, IrValueId alternative) noexcept;
@@ -247,8 +253,8 @@ public:
     // 진단).
     Result<bool> ReadRawParameterId(Guid& out) noexcept;
 
-    // 이 노드가 MaterialSample로 펼친 표본 머티리얼(이나 그 안 함수)의 사본인가(머티리얼 인스턴스
-    // static 값은 표본 안에 걸지 않는다 — 12.9절 MS6c 10항).
+    // 이 노드가 MaterialSample로 펼친 샘플 머티리얼(이나 그 안 함수)의 사본인가(머티리얼 인스턴스
+    // static 값은 샘플 안에 걸지 않는다 — 12.9절 MS6c 10항).
     bool SampledCopy() const noexcept;
 
     // 이 파라미터 노드의 출처를 기록한다(identity는 ReadGuid("parameterId")가 준 정체 — 공유

@@ -21,6 +21,7 @@
 #include <MaterialSchema/ScalarParameterOverride.h>
 #include <MaterialSchema/StaticComponentMaskOverride.h>
 #include <MaterialSchema/StaticEnumOverride.h>
+#include <MaterialSchema/StaticLayerWeightOverride.h>
 #include <MaterialSchema/StaticSwitchOverride.h>
 #include <MaterialSchema/VectorParameterOverride.h>
 #include <Object/ObjectRefs.h>
@@ -55,9 +56,9 @@ public:
           sparseVolumeTextureOverrides(allocator), fontOverrides(allocator),
           userSceneTextureOverrides(allocator), staticSwitchOverrides(allocator),
           staticComponentMaskOverrides(allocator), staticEnumOverrides(allocator),
-          traitOverrides(allocator), layerTextures(allocator), layerCollections(allocator),
-          layerSubsurfaceProfiles(allocator), layerSparseVolumeTextures(allocator),
-          staticPermutation(allocator)
+          staticLayerWeights(allocator), traitOverrides(allocator), layerTextures(allocator),
+          layerCollections(allocator), layerSubsurfaceProfiles(allocator),
+          layerSparseVolumeTextures(allocator), staticPermutation(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           layerStack(allocator)
@@ -89,23 +90,29 @@ public:
     ROCKS_PROPERTY() Array<material::StaticSwitchOverride> staticSwitchOverrides;
     ROCKS_PROPERTY() Array<material::StaticComponentMaskOverride> staticComponentMaskOverrides;
     ROCKS_PROPERTY() Array<material::StaticEnumOverride> staticEnumOverrides;
+    // 칠 layer weight다(Docs/Design/Terrain 14.6.2절). layer 이름마다 weight가 든 weightmap
+    // 번호이고, 목록에 없는 layer는 이 변형에 없다. 비지 않으면 부모의 목록을 통째로
+    // 대신한다(이름마다 합치지 않는다). 비면 부모의 목록을 쓴다.
+    ROCKS_PROPERTY() Array<material::StaticLayerWeightOverride> staticLayerWeights;
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides", FlattenStruct)
     material::MaterialTraitOverrides traitOverrides;
     ROCKS_PROPERTY(Edit, Category = "General|Light Bake Settings", FlattenStruct)
     MaterialLightBakeOverrides lightBakeOverrides;
-    // 레이어 스택 override로만 닿는 텍스처·컬렉션이다(12.10절 MS7a 5항 — Hard, 레이어 함수는 Build
-    // 의존이라 쿠킹 대상·실행 참조가 되려면 인스턴스가 쥔다). overridesLayerStack인 인스턴스만
-    // 채운다: 자기 유효 스택으로 모은 참조 가운데 루트 referencedTextures·parameterCollections와
-    // 조상의 레이어 표에 없는 것(SyncMaterialInstanceReferences). 변형 artifact의 번호 공간은 루트
-    // 표 뒤에 사슬(루트 쪽 → 주인)의 이 표를 차례로 이은 것이다(ResolveMaterialReferenceTables).
+    // 레이어 스택 override나 칠 layer weight로만 닿는 텍스처·컬렉션이다(12.10절 MS7a 5항 — Hard,
+    // 레이어 함수는 Build 의존이라 쿠킹 대상·실행 참조가 되려면 인스턴스가 쥔다). layer weight가
+    // 쓰는 것은 빈 weightmap 텍스처 하나다. overridesLayerStack이거나 staticLayerWeights가 있는
+    // 인스턴스만 채운다: 자기 유효 값으로 모은 참조 가운데 루트
+    // referencedTextures·parameterCollections와 조상의 레이어 테이블에 없는
+    // 것(SyncMaterialInstanceReferences). 변형 artifact의 번호 공간은 루트 테이블 뒤에 사슬(루트 쪽
+    // → 주인)의 이 테이블을 차례로 이은 것이다(ResolveMaterialReferenceTables).
     ROCKS_PROPERTY() ObjectRefArray<Texture> layerTextures;
     ROCKS_PROPERTY() ObjectRefArray<ParameterCollection> layerCollections;
-    // 같은 규칙의 subsurface profile 표다(Renderer 32.6.5절 — 루트 subsurfaceProfiles와 조상의
-    // 레이어 표에 없는 것). UE는 이 경우 profile 이름이 맞지 않아 기본값이 되는데 Rocks는 번호를
-    // 준다.
+    // 같은 규칙의 subsurface profile 테이블이다(Renderer 32.6.5절 — 루트 subsurfaceProfiles와
+    // 조상의 레이어 테이블에 없는 것). UE는 이 경우 profile 이름이 맞지 않아 기본값이 되는데
+    // Rocks는 번호를 준다.
     ROCKS_PROPERTY() ObjectRefArray<SubsurfaceProfile> layerSubsurfaceProfiles;
-    // 같은 규칙의 sparse volume texture 표다(6.14절 1항 — 루트 referencedSparseVolumeTextures와
-    // 조상의 레이어 표에 없는 것).
+    // 같은 규칙의 sparse volume texture 테이블이다(6.14절 1항 — 루트
+    // referencedSparseVolumeTextures와 조상의 레이어 테이블에 없는 것).
     ROCKS_PROPERTY() ObjectRefArray<SparseVolumeTexture> layerSparseVolumeTextures;
 
     // static 변형의 쿠킹 데이터다(12.9절 MS6b2 — 에디터 패키지에서는 빈다, 변형이 아니면 쿠킹
