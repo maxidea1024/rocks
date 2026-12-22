@@ -37,6 +37,31 @@ ROCKS_RENDERER_API Result<uint32> AppendTerrainViewDraws(const RenderTerrainTabl
                                                          Span<const float> lodBlock, bool wireframe,
                                                          Array<TerrainDrawItem>& out) noexcept;
 
+// view 하나의 depth·base 항목을 GPU 간추리기에 넣는다(HZB 가림 — 45.2.12절 TNR1d1). 메시의 네
+// 목록을 붙인 바로 뒤에 부른다(view 항목 범위가 이어져야 한다).
+//
+// - 후보: visibleTerrain의 행마다 하나를 cullRows에 넣는다(GPU Scene 행, base 머티리얼이 WPO를 쓰면
+//   InstanceCullAlwaysVisibleBit도). 후보 번호는 firstCandidate(그 view 메시 후보 수) + 목록 안
+//   번호다.
+// - 항목: draws의 항목마다 indices(GPU Scene 행)와 candidates(후보 번호 | 간추리기 묶음 — depth는
+//   DepthGroup, base는 FinalGroup)에 하나를 붙이고 그 자리를 listEntry에 적는다.
+// - indices가 maxIndices를 넘으면 그 행의 항목을 모두 draws에서 뺀다(depth와 base 하나만 남으면
+//   깊이만 있거나 깊이 없이 그려진다).
+//
+// draws는 AppendTerrainViewDraws(visibleTerrain, wireframe = false) 결과여야 한다. cullRows는
+// 비우고 채운다. 반환: 뺀 항목 수. 오류: 할당 실패.
+//
+// 사용 예:
+//   auto skipped = AppendTerrainCullEntries(table, materials, result.visibleTerrain.View(),
+//                                           static_cast<uint32>(result.visibleRows.Size()), limit,
+//                                           result.terrainDraws, indices, candidates,
+//                                           result.terrainCullRows);
+ROCKS_RENDERER_API Result<uint32>
+AppendTerrainCullEntries(const RenderTerrainTable& table, const RenderMaterialTable& materials,
+                         Span<const uint32> visibleTerrain, uint32 firstCandidate,
+                         uint32 maxIndices, Array<TerrainDrawItem>& draws, Array<uint32>& indices,
+                         Array<uint32>& candidates, Array<uint32>& cullRows) noexcept;
+
 // 그림자 view 하나의 지형 caster 항목을 out 끝에 붙인다(45.2.9절). caster는 살아 있고 GPU 행·LOD
 // 칸이 있고 castShadow이며 ShadowCasterOverlaps(setup, bounds.origin, bounds.sphereRadius)인
 // 행이다(숨은 행도 — 메시처럼 visibleInMainPass를 보지 않는다). 항목은 ShadowDepthMaterialNeeded면

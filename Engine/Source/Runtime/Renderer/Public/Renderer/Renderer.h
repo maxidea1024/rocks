@@ -304,7 +304,8 @@ struct RenderViewResult {
           volumetricFogVoxelizeBatches(allocator), hitProxyBatches(allocator),
           selectionBatches(allocator), lights(allocator), lightGrid(allocator),
           translucencyLights(allocator), simpleElements(allocator), hitProxyElements(allocator),
-          visibleTerrain(allocator), terrainLods(allocator), terrainDraws(allocator) {
+          visibleTerrain(allocator), terrainCullRows(allocator), terrainLods(allocator),
+          terrainDraws(allocator) {
     }
 
     RenderView view;
@@ -437,6 +438,9 @@ struct RenderViewResult {
     // 지형이 없으면 비었다), 그리기 항목(보이는 행 순서로 depth·base, Wireframe view는
     // Wireframe만)과 머티리얼 Wait로 뺀 행 수(capture view는 다시 찍는다)다.
     Array<uint32> visibleTerrain;
+    // 보이는 지형 행마다 GPU 간추리기 후보 하나다(visibleTerrain 순 — GPU Scene 행 | 늘 보임 bit).
+    // 후보 번호는 visibleRows 다음부터다. Wireframe view는 비었다(45.2.12절 TNR1d1).
+    Array<uint32> terrainCullRows;
     Array<float> terrainLods;
     Array<TerrainDrawItem> terrainDraws;
     uint32 terrainWaiting = 0;

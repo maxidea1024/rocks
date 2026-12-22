@@ -7,9 +7,13 @@
 
 namespace rocks::render {
 
+// 간추리지 않고 직접 그리는 항목의 listEntry 값이다(그림자·Wireframe).
+inline constexpr uint32 NoTerrainListEntry = 0xFFFF'FFFFu;
+
 // 지형 그리기 하나다(Docs/Design/Renderer 45.2.9절 TNR1b3). 지형 component(테이블 행) 하나를 한
-// LOD로 한 pass에 직접 그린다(instance 1 — instance 목록을 쓰지 않는다). GPU 기록(TNR1b3b)이 레코드
-// 시작·LOD 블록 시작·LOD index 범위로 그리기를 만든다.
+// LOD로 한 pass에 그린다(instance 1 — 셰이더는 instance 목록을 읽지 않는다). GPU 기록(TNR1b3b)이
+// 레코드 시작·LOD 블록 시작·LOD index 범위로 그리기를 만든다. listEntry가 있으면 GPU 간추리기가
+// 그릴지 정한다(HZB 가림 — 45.2.12절 TNR1d1).
 //
 // 사용 예:
 //   for (const TerrainDrawItem& item : result.terrainDraws) {
@@ -28,6 +32,9 @@ struct TerrainDrawItem {
     // 양면 머티리얼이면 None, local → world 행렬식이 음수면 Front, 아니면 Back이다(위치 전용
     // Wireframe은 None — 메시와 같다).
     graphics::CullMode cull = graphics::CullMode::Back;
+    // InstanceIndices 안 이 항목의 자리다(view의 depth·base 항목 — AppendTerrainCullEntries가
+    // 정한다). 간접 인자의 instance 수가 이 자리의 간추린 결과(0 또는 1)다.
+    uint32 listEntry = NoTerrainListEntry;
 };
 
 } // namespace rocks::render

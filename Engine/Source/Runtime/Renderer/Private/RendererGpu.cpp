@@ -4560,7 +4560,7 @@ const char* RendererGpu::FillMaterialValues(graphics::Device& device,
 
     for (uint32 slot = 0; slot < textureCount; ++slot) {
         const uint32 reference =
-            material::MaterialTextureReference(artifact, material.parameters, slot);
+            material::MaterialTextureReference(artifact, material.parameters.View(), slot);
         // SVT slot은 텍스처 handle이 없고 SVT id를 둔다(48.10절 4 — null id는 없음 binding).
         if (artifact.textures[slot].kind == material::MaterialTextureKind::SparseVolumeTexture) {
             if (reference == material::NoMaterialReference ||
@@ -8321,24 +8321,35 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
+            // 지형 항목은 네 목록 바로 뒤에 있다(45.2.12절 TNR1d1 — 묶음마다 항목 하나).
+            const Span<const TerrainDrawItem> terrainItems = view.terrainDraws.View();
+            uint32 terrainEntries = 0;
+            for (const TerrainDrawItem& item : terrainItems) {
+                if (item.listEntry != NoTerrainListEntry) {
+                    begin = item.listEntry < begin ? item.listEntry : begin;
+                    end = item.listEntry + 1 > end ? item.listEntry + 1 : end;
+                    ++terrainEntries;
+                }
+            }
+
             if (begin > end) {
                 begin = end;
             }
 
+            const usize candidateCount = view.visibleRows.Size() + view.terrainCullRows.Size();
             culling.entryBegin = begin;
             culling.entryCount = end - begin;
             auto starts =
                 graph.Arena().TryNewArray<uint32>(culling.entryCount > 0 ? culling.entryCount : 1u);
-            auto rows = graph.Arena().TryNewArray<uint32>(
-                view.visibleRows.Size() > 0 ? view.visibleRows.Size() : 1u);
+            auto rows = graph.Arena().TryNewArray<uint32>(candidateCount > 0 ? candidateCount : 1u);
             if (!starts || !rows) {
                 return Result<void>::Failure(!starts ? starts.Error() : rows.Error());
             }
 
-            // view 묶음은 InstanceIndices에 이어 붙는다(Renderer::BuildViews — view마다 네 목록을
-            // 차례로, 그림자는 모든 view 뒤). 범위 안 항목이 모두 이 view 묶음이어야 간추리기가
-            // 다른 view 후보 번호를 읽지 않는다 — 계약 위반은 크게 알린다.
-            uint32 covered = 0;
+            // view 묶음은 InstanceIndices에 이어 붙는다(Renderer::BuildViews — view마다 네 목록과
+            // 지형 항목을 차례로, 그림자는 모든 view 뒤). 범위 안 항목이 모두 이 view 묶음이어야
+            // 간추리기가 다른 view 후보 번호를 읽지 않는다 — 계약 위반은 크게 알린다.
+            uint32 covered = terrainEntries;
             for (const Array<InstanceBatch>* list : lists) {
                 for (const InstanceBatch& batch : *list) {
                     covered += batch.count;
@@ -8365,6 +8376,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
+            for (const TerrainDrawItem& item : terrainItems) {
+                if (item.listEntry != NoTerrainListEntry) {
+                    starts.Value()[item.listEntry - begin] = item.listEntry;
+                }
+            }
+
             for (usize index = 0; index < view.visibleRows.Size(); ++index) {
                 const uint32 row = view.visibleRows[index];
                 const uint32 gpuRow = gpuScene->GpuRowOf(row);
@@ -8373,13 +8390,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                       (always ? InstanceCullAlwaysVisibleBit : 0u);
             }
 
+            for (usize index = 0; index < view.terrainCullRows.Size(); ++index) {
+                rows.Value()[view.visibleRows.Size() + index] = view.terrainCullRows[index];
+            }
+
             auto startsView = UploadUintBuffer(
                 graph, Span<const uint32>(starts.Value().Data(), culling.entryCount),
                 "InstanceBatchStarts");
-            auto rowsView = UploadUintBuffer(
-                graph, Span<const uint32>(rows.Value().Data(), view.visibleRows.Size()),
-                "InstanceCullCandidates");
-            culling.candidateCount = static_cast<uint32>(view.visibleRows.Size());
+            auto rowsView =
+                UploadUintBuffer(graph, Span<const uint32>(rows.Value().Data(), candidateCount),
+                                 "InstanceCullCandidates");
+            culling.candidateCount = static_cast<uint32>(candidateCount);
             auto flags = CreateUintBuffer(graph, culling.candidateCount, "InstanceCullFlags");
             if (!startsView || !rowsView || !flags) {
                 return Result<void>::Failure(!startsView ? startsView.Error()
@@ -8497,7 +8518,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 for (uint32 section = 0; section < draw.sectionCount; ++section) {
                     templates.Value()[at++] = draw.sections[section].indexCount;
                     templates.Value()[at++] = draw.sections[section].firstIndex;
-                    templates.Value()[at++] = draw.instanceOffset;
+                    templates.Value()[at++] =
+                        draw.listEntry == NoDrawListEntry ? draw.instanceOffset : draw.listEntry;
                     templates.Value()[at++] = draw.instanceCount;
                 }
             }
@@ -8529,7 +8551,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             return args;
         };
-        // extra는 뒤에 덧붙일 그리기 칸 수다(지형 직접 그리기 — 45.2.10절 TNR1b3b2).
+        // extra는 뒤에 덧붙일 그리기 칸 수다(지형 그리기 — 45.2.10절 TNR1b3b2).
         const auto copyDraws = [&](Span<const DrawBatch> source,
                                    usize extra = 0) noexcept -> Result<DrawBatch*> {
             const usize size = source.Size() + extra;
@@ -8546,9 +8568,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         };
 
         // depth prepass(23.5절): 위치 전용 묶음, 그다음 머티리얼 depth 묶음(마스크·WPO·PDO)이다.
-        // list는 그 단계 간추린 목록이고 load면 앞 단계 깊이에 이어 그린다(27.4절 P2).
-        const auto addDepthPrepass = [&](const InstanceList& list,
-                                         bool load) noexcept -> Result<void> {
+        // list는 그 단계 간추린 목록이고 load면 앞 단계 깊이에 이어 그린다(27.4절 P2). 그 단계의
+        // 간접 인자를 args에 준다(진단).
+        const auto addDepthPrepass = [&](const InstanceList& list, bool load,
+                                         GraphBuffer& argsOut) noexcept -> Result<void> {
             GraphPassAccesses depthAccesses(graph);
             auto positionDraws =
                 recordDraws(MeshPass::PositionDepth, view.batches.View(), depthAccesses, deferred);
@@ -8568,27 +8591,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 materialDepthDraws = made.Value();
             }
 
-            // 지형은 P1에만 직접 그리기로 덧붙인다(45.2.10절 TNR1b3b2 — HZB occluder에 들어가고 두
-            // 번 그리지 않는다).
-            Span<const DrawBatch> terrainDepthDraws;
-            if (!load) {
-                TerrainDrawRequest terrainRequest;
-                terrainRequest.group = TerrainPassGroup::Depth;
-                terrainRequest.items = view.terrainDraws.View();
-                terrainRequest.blockStart = static_cast<uint32>(viewIndex) * terrainLodCells;
-                terrainRequest.sampleCount = viewSamples;
-                terrainRequest.viewConstantSamples = viewConstantSamples;
-                terrainRequest.gbuffer = deferred;
-                auto made = recordTerrain(terrainRequest, depthAccesses);
-                if (!made) {
-                    return Result<void>::Failure(made.Error());
-                }
-
-                terrainDepthDraws = made.Value();
+            // 지형도 P1과 P2에 간접으로 그린다(45.2.12절 TNR1d1 — 1차에서 보인 지형은 HZB
+            // occluder가 되고, 가려졌다가 2차에서 보인 지형은 P2가 그린다).
+            TerrainDrawRequest terrainRequest;
+            terrainRequest.group = TerrainPassGroup::Depth;
+            terrainRequest.items = view.terrainDraws.View();
+            terrainRequest.blockStart = static_cast<uint32>(viewIndex) * terrainLodCells;
+            terrainRequest.sampleCount = viewSamples;
+            terrainRequest.viewConstantSamples = viewConstantSamples;
+            terrainRequest.gbuffer = deferred;
+            terrainRequest.phase =
+                load ? TerrainDrawPhase::DepthSecond : TerrainDrawPhase::DepthFirst;
+            auto terrainMade = recordTerrain(terrainRequest, depthAccesses);
+            if (!terrainMade) {
+                return Result<void>::Failure(terrainMade.Error());
             }
 
-            const usize count = positionDraws.Value().Size() + materialDepthDraws.Size();
-            const usize total = count + terrainDepthDraws.Size();
+            const Span<const DrawBatch> terrainDepthDraws = terrainMade.Value();
+            const usize meshCount = positionDraws.Value().Size() + materialDepthDraws.Size();
+            const usize total = meshCount + terrainDepthDraws.Size();
             auto combined = graph.Arena().TryNewArray<DrawBatch>(total > 0 ? total : 1u);
             if (!combined) {
                 return Result<void>::Failure(combined.Error());
@@ -8603,15 +8624,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 combined.Value()[at++] = draw;
             }
 
-            auto args = makeIndirect(combined.Value().Data(), count, list);
+            for (const DrawBatch& draw : terrainDepthDraws) {
+                combined.Value()[at++] = draw;
+            }
+
+            auto args = makeIndirect(combined.Value().Data(), total, list);
             MeshPassParameters* depthParameters = graph.AllocateParameters<MeshPassParameters>();
             if (!args || depthParameters == nullptr) {
                 return Result<void>::Failure(!args ? args.Error() : ErrorCode::OutOfMemory);
             }
 
-            for (const DrawBatch& draw : terrainDepthDraws) {
-                combined.Value()[at++] = draw;
-            }
+            NoteTerrainIndirect(Span<const DrawBatch>(combined.Value().Data() + meshCount,
+                                                      terrainDepthDraws.Size()));
+            argsOut = args.Value();
 
             *depthParameters = *parameters;
             depthParameters->sceneResources.instanceIndices.view = list.listRead;
@@ -8650,6 +8675,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Success();
         };
 
+        GraphBuffer depthIndirectArgs[2] = {};
         if (prepass) {
             // P1: 1차 보임(occlusion이 없으면 모두)이다. 깊이를 0(reversed-Z 먼 평면)으로 지운다.
             auto p1 = AddInstanceListPasses(graph, instanceCulling_, lightGrid_, culling, 1u,
@@ -8658,7 +8684,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(p1.Error());
             }
 
-            if (auto added = addDepthPrepass(p1.Value(), false); !added) {
+            if (auto added = addDepthPrepass(p1.Value(), false, depthIndirectArgs[0]); !added) {
                 return added;
             }
         }
@@ -8703,7 +8729,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(p2.Error());
             }
 
-            if (auto added = addDepthPrepass(p2.Value(), true); !added) {
+            if (auto added = addDepthPrepass(p2.Value(), true, depthIndirectArgs[1]); !added) {
                 return added;
             }
         }
@@ -8724,6 +8750,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         output.cullingFlags = culling.flags.buffer;
+        output.depthIndirectArgs[0] = depthIndirectArgs[0];
+        output.depthIndirectArgs[1] = depthIndirectArgs[1];
         output.occlusion = occlusion;
         output.occlusionHzb = occlusionHzb;
         // light grid(24.4절 RS1c2): 광원 데이터 업로드와 셀 목록 CS다(base pass가 읽는다 — RS1d).
@@ -9115,7 +9143,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(baseDraws.Error());
             }
 
-            // 지형 base 그리기(45.2.10절 TNR1b3b2 — 직접 그리기, indirect 변환 뒤에 덧붙인다)다.
+            // 지형 base 그리기(45.2.10절 TNR1b3b2, 간접은 45.2.12절 TNR1d1)다.
             TerrainDrawRequest terrainRequest;
             terrainRequest.group = TerrainPassGroup::Base;
             terrainRequest.items = view.terrainDraws.View();
@@ -9125,6 +9153,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             terrainRequest.gbuffer = deferred;
             terrainRequest.gbufferD = gbufferD;
             terrainRequest.prepass = prepass;
+            terrainRequest.phase = TerrainDrawPhase::Final;
             auto terrainBase = recordTerrain(terrainRequest, baseAccesses);
             if (!terrainBase) {
                 return Result<void>::Failure(terrainBase.Error());
@@ -9136,14 +9165,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(baseCopy.Error());
             }
 
-            auto baseArgs = makeIndirect(baseCopy.Value(), baseCount, finalList.Value());
+            const usize terrainCount = terrainBase.Value().Size();
+            for (usize index = 0; index < terrainCount; ++index) {
+                baseCopy.Value()[baseCount + index] = terrainBase.Value()[index];
+            }
+
+            auto baseArgs =
+                makeIndirect(baseCopy.Value(), baseCount + terrainCount, finalList.Value());
             if (!baseArgs) {
                 return Result<void>::Failure(baseArgs.Error());
             }
 
-            for (usize index = 0; index < terrainBase.Value().Size(); ++index) {
-                baseCopy.Value()[baseCount + index] = terrainBase.Value()[index];
-            }
+            NoteTerrainIndirect(Span<const DrawBatch>(baseCopy.Value() + baseCount, terrainCount));
+            output.baseIndirectArgs = baseArgs.Value();
 
             graphics::TextureDesc colorDesc;
             colorDesc.width = depthDesc.width;

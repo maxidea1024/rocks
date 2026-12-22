@@ -17,6 +17,7 @@
 #include <Renderer/SceneVisibility.h>
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/TemporalUpscalerSelection.h>
+#include <Renderer/TerrainDraws.h>
 #include <Shared/AlphaHoldoutDefinitions.h>
 
 namespace rocks::render {
@@ -1758,6 +1759,17 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
 
         skipped += velocity.Value();
     }
+
+    // 지형 depth·base 항목이다(45.2.12절 TNR1d1 — 간추리기 항목의 마지막, 투명 묶음 앞).
+    auto terrainEntries = AppendTerrainCullEntries(
+        scene.Terrains(), materials_, result.visibleTerrain.View(),
+        static_cast<uint32>(result.visibleRows.Size()), maxInstanceIndices_, result.terrainDraws,
+        instanceIndices_, instanceCandidates_, result.terrainCullRows);
+    if (!terrainEntries) {
+        return Result<void>::Failure(terrainEntries.Error());
+    }
+
+    skipped += terrainEntries.Value();
 
     // 투명(28.3절)은 view마다 뒤 → 앞이다.
     auto translucent =

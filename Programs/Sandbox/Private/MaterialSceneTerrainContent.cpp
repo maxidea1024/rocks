@@ -47,6 +47,25 @@ Vec3d TerrainSceneNormal(double x, double y) noexcept {
     return Vec3d(-dx, -dy, 1.0).TryNormalize().Value();
 }
 
+// 산마루의 local 높이와 법선이다(y는 읽지 않는다).
+double TerrainSceneRidge(double x, double) noexcept {
+    const double half = static_cast<double>(TerrainSceneSubsectionQuads);
+    return TerrainSceneRidgeHeight * (1.0 - math::Abs(x - half) / half);
+}
+
+Vec3d TerrainSceneRidgeNormal(double x, double) noexcept {
+    const double half = static_cast<double>(TerrainSceneSubsectionQuads);
+    const double slope = TerrainSceneRidgeHeight / half;
+    const double dx = x < half ? slope : x > half ? -slope : 0.0;
+    return Vec3d(-dx, 0.0, 1.0).TryNormalize().Value();
+}
+
+uint16 PackTerrainSceneHeight(double height) noexcept {
+    return static_cast<uint16>(
+        math::Clamp(math::Round(height * TerrainSceneHeightPerUnit + TerrainSceneHeightZero), 0.0,
+                    TerrainSceneHeightMax));
+}
+
 uint8 TerrainSceneByte(double value) noexcept {
     const double clamped = math::Clamp(math::Round(value), 0.0, 255.0);
     return static_cast<uint8>(clamped);
@@ -68,12 +87,45 @@ double TerrainSceneMipCoord(uint32 texel, uint32 subsectionVerts) noexcept {
                static_cast<double>(subsectionVerts - 1);
 }
 
+// 높이·법선 식 하나로 component (cx, cy)의 heightmap mip 사슬을 채운다.
+bool FillHeightmapOf(double (*heightAt)(double, double) noexcept,
+                     Vec3d (*normalAt)(double, double) noexcept, uint32 cx, uint32 cy,
+                     Array<uint8>& out) noexcept {
+    const graphics::TextureDesc desc = TerrainSceneHeightmapDesc();
+    if (!out.TryResize(graphics::TextureDataBytes(desc))) {
+        return false;
+    }
+
+    usize at = 0;
+    for (uint32 mip = 0; mip < TerrainSceneHeightmapMips; ++mip) {
+        const uint32 size = TerrainSceneHeightmapTexels >> mip;
+        const uint32 subsectionVerts = size / TerrainSceneSubsections;
+        for (uint32 ty = 0; ty < size; ++ty) {
+            for (uint32 tx = 0; tx < size; ++tx) {
+                const double x = static_cast<double>(cx * TerrainSceneComponentQuads) +
+                                 TerrainSceneMipCoord(tx, subsectionVerts);
+                const double y = static_cast<double>(cy * TerrainSceneComponentQuads) +
+                                 TerrainSceneMipCoord(ty, subsectionVerts);
+                const uint32 height = PackTerrainSceneHeight(heightAt(x, y));
+                const Vec3d normal = normalAt(x, y);
+                out[at + 0] = TerrainSceneByte(normal.x * TerrainSceneNormalHalfRange +
+                                               TerrainSceneNormalHalfRange);
+                out[at + 1] = static_cast<uint8>(height & TerrainSceneHeightLowMask);
+                out[at + 2] = static_cast<uint8>(height >> TerrainSceneHeightHighShift);
+                out[at + 3] = TerrainSceneByte(normal.y * TerrainSceneNormalHalfRange +
+                                               TerrainSceneNormalHalfRange);
+                at += TerrainSceneHeightmapTexelBytes;
+            }
+        }
+    }
+
+    return at == out.Size();
+}
+
 } // namespace
 
 uint16 TerrainScenePackedHeight(double x, double y) noexcept {
-    return static_cast<uint16>(math::Clamp(
-        math::Round(TerrainSceneHeight(x, y) * TerrainSceneHeightPerUnit + TerrainSceneHeightZero),
-        0.0, TerrainSceneHeightMax));
+    return PackTerrainSceneHeight(TerrainSceneHeight(x, y));
 }
 
 graphics::TextureDesc TerrainSceneHeightmapDesc() noexcept {
@@ -90,35 +142,11 @@ graphics::TextureDesc TerrainSceneHeightmapDesc() noexcept {
 }
 
 bool FillTerrainSceneHeightmap(uint32 cx, uint32 cy, Array<uint8>& out) noexcept {
-    const graphics::TextureDesc desc = TerrainSceneHeightmapDesc();
-    if (!out.TryResize(graphics::TextureDataBytes(desc))) {
-        return false;
-    }
+    return FillHeightmapOf(&TerrainSceneHeight, &TerrainSceneNormal, cx, cy, out);
+}
 
-    usize at = 0;
-    for (uint32 mip = 0; mip < TerrainSceneHeightmapMips; ++mip) {
-        const uint32 size = TerrainSceneHeightmapTexels >> mip;
-        const uint32 subsectionVerts = size / TerrainSceneSubsections;
-        for (uint32 ty = 0; ty < size; ++ty) {
-            for (uint32 tx = 0; tx < size; ++tx) {
-                const double x = static_cast<double>(cx * TerrainSceneComponentQuads) +
-                                 TerrainSceneMipCoord(tx, subsectionVerts);
-                const double y = static_cast<double>(cy * TerrainSceneComponentQuads) +
-                                 TerrainSceneMipCoord(ty, subsectionVerts);
-                const uint32 height = TerrainScenePackedHeight(x, y);
-                const Vec3d normal = TerrainSceneNormal(x, y);
-                out[at + 0] = TerrainSceneByte(normal.x * TerrainSceneNormalHalfRange +
-                                               TerrainSceneNormalHalfRange);
-                out[at + 1] = static_cast<uint8>(height & TerrainSceneHeightLowMask);
-                out[at + 2] = static_cast<uint8>(height >> TerrainSceneHeightHighShift);
-                out[at + 3] = TerrainSceneByte(normal.y * TerrainSceneNormalHalfRange +
-                                               TerrainSceneNormalHalfRange);
-                at += TerrainSceneHeightmapTexelBytes;
-            }
-        }
-    }
-
-    return at == out.Size();
+bool FillTerrainSceneRidgeHeightmap(Array<uint8>& out) noexcept {
+    return FillHeightmapOf(&TerrainSceneRidge, &TerrainSceneRidgeNormal, 0, 0, out);
 }
 
 render::TerrainRenderDesc TerrainSceneDesc(uint32 cx, uint32 cy, render::RenderHandle heightmap,

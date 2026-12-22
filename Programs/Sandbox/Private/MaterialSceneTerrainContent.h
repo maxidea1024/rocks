@@ -26,6 +26,8 @@ inline constexpr rocks::uint32 TerrainSceneComponentGrid = 2;
 inline constexpr rocks::int32 TerrainSceneLastLod = 2;
 // local → world 배율이다(칸 하나와 높이 1 단위의 cm).
 inline constexpr double TerrainSceneQuadSize = 50.0;
+// 산마루 heightmap(FillTerrainSceneRidgeHeightmap)의 가운데 높이(local 단위)다.
+inline constexpr double TerrainSceneRidgeHeight = 10.0;
 // 지형 원점(격자 (0, 0) 꼭짓점의 높이 0)이다(카메라 앞 아래 — 화면 아래쪽).
 inline const rocks::Vec3d TerrainSceneOrigin(200.0, -700.0, -350.0);
 
@@ -40,6 +42,11 @@ rocks::graphics::TextureDesc TerrainSceneHeightmapDesc() noexcept;
 // 실패: 할당 실패면 거짓이다.
 bool FillTerrainSceneHeightmap(rocks::uint32 cx, rocks::uint32 cy,
                                rocks::Array<rocks::uint8>& out) noexcept;
+
+// 산마루 component heightmap의 mip 사슬이다(장면 TO). local 높이는 양 끝(x = 0, 14)이 0이고
+// 가운데(x = 7)가 TerrainSceneRidgeHeight인 곧은 지붕이다. 꺾임이 subsection 경계라 LOD가 바뀌어도
+// 마루가 낮아지지 않는다. 실패: 할당 실패면 거짓이다.
+bool FillTerrainSceneRidgeHeightmap(rocks::Array<rocks::uint8>& out) noexcept;
 
 // component (cx, cy)의 렌더 값이다(component마다 제 heightmap). materials·lodToMaterial은 빌린다
 // (packet을 적용할 때까지 산다).

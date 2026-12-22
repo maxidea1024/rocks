@@ -14,6 +14,7 @@ namespace {
 
 using rocks::render::MeshPass;
 using rocks::render::ShadowCacheMode;
+using rocks::render::TerrainDrawPhase;
 using rocks::render::TerrainDrawRecord;
 
 // 지형 없는 화면과 다른 픽셀 하한이다(256² 화면의 아래쪽 — 지형이 화면 아래 절반 가까이를 덮는다).
@@ -73,7 +74,11 @@ void CheckTerrainSceneDraws(const char* label, const TerrainSceneReadback& run,
 
         const rocks::uint32 cells = frame.lodCellCount;
         const auto depth = [](const TerrainDrawRecord& draw) noexcept {
-            return IsDepthPass(draw.pass);
+            return IsDepthPass(draw.pass) && draw.phase == TerrainDrawPhase::DepthFirst;
+        };
+        // 가림 2차(P2) 그리기는 앞 프레임 HZB가 있을 때만 기록된다(45.2.12절 TNR1d1).
+        const auto depthSecond = [](const TerrainDrawRecord& draw) noexcept {
+            return IsDepthPass(draw.pass) && draw.phase == TerrainDrawPhase::DepthSecond;
         };
         const auto base = [](const TerrainDrawRecord& draw) noexcept {
             return draw.pass == MeshPass::BasePass;
@@ -85,6 +90,7 @@ void CheckTerrainSceneDraws(const char* label, const TerrainSceneReadback& run,
         bool counts = true;
         for (const rocks::uint32 view : litViews) {
             counts = counts && CountDraws(frame, depth, view * cells) == TerrainSceneComponents &&
+                     CountDraws(frame, depthSecond, view * cells) == TerrainSceneComponents &&
                      CountDraws(frame, base, view * cells) == TerrainSceneComponents;
         }
 
@@ -93,8 +99,8 @@ void CheckTerrainSceneDraws(const char* label, const TerrainSceneReadback& run,
                  (run.wireframeFill ? CountDraws(frame, wire, wireStart) == TerrainSceneComponents
                                     : CountDraws(frame, base, wireStart) == TerrainSceneComponents);
         snprintf(message, sizeof(message),
-                 "scene TR %s frame %u draws each terrain component once per view in depth, base "
-                 "and wireframe",
+                 "scene TR %s frame %u draws each terrain component once per view in both depth "
+                 "phases, base and wireframe",
                  label, index + 1);
         check(counts, message);
         const bool pending = index < TerrainSceneHeightmapFrame;

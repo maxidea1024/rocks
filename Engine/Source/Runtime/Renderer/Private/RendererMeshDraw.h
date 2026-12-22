@@ -18,6 +18,9 @@
 
 namespace rocks::render {
 
+// 메시 묶음의 listEntry 값이다(묶음 시작이 instanceOffset과 같다).
+inline constexpr uint32 NoDrawListEntry = 0xFFFF'FFFFu;
+
 // pass 실행 때 그리기 하나다. 메시 값은 그래프 arena에 복사한다(실행은 기록 뒤 — 메시 테이블이 그
 // 사이 다른 장면 적용으로 바뀌어도 된다). 머티리얼 pass는 material이 있고 정점 stream이 여럿일 수
 // 있다.
@@ -34,6 +37,9 @@ struct DrawBatch {
     uint32 sectionCount = 0;
     uint32 instanceOffset = 0;
     uint32 instanceCount = 0;
+    // 간접 인자가 읽는 InstanceIndices 묶음 시작이다. NoDrawListEntry면 instanceOffset이다. 지형은
+    // instanceOffset이 LOD 블록 시작이라 따로 둔다(45.2.12절 TNR1d1).
+    uint32 listEntry = NoDrawListEntry;
     const MaterialDraw* material = nullptr;
     // 그리기마다 다른 viewport·scissor·공유 상수 묶음(그림자 atlas 타일 — 26.6절)이다. null이면
     // pass 값이다.

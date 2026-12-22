@@ -2,6 +2,8 @@
 
 #include <Base/Types.h>
 #include <Renderer/DrawItemKey.h>
+#include <Renderer/TerrainDrawItem.h>
+#include <Renderer/TerrainDrawPhase.h>
 
 namespace rocks::render {
 
@@ -29,6 +31,12 @@ struct TerrainDrawRecord {
     // 그 LOD의 공유 index 범위다.
     uint32 firstIndex = 0;
     uint32 indexCount = 0;
+    // 가림 단계와, 간접 그리기면 InstanceIndices 안 자리(TerrainDrawItem::listEntry)와 그 단계 인자
+    // 버퍼(RendererSceneOutput::depthIndirectArgs·baseIndirectArgs) 안 인자 번호다. 인자의 instance
+    // 수가 1이면 그렸고 0이면 가려졌다(지형은 instance 목록을 읽지 않아 그림만으로는 알 수 없다).
+    TerrainDrawPhase phase = TerrainDrawPhase::Direct;
+    uint32 listEntry = NoTerrainListEntry;
+    uint32 indirectArg = 0;
     // heightmap이 Ready가 아니어서 검정 fallback을 묶었는가다.
     bool fallbackHeightmap = false;
 };

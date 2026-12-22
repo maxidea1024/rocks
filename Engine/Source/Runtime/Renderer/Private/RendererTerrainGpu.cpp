@@ -491,6 +491,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     draw.sectionCount = 1;
     draw.instanceOffset = request.blockStart;
     draw.instanceCount = 1;
+    draw.listEntry = request.phase == TerrainDrawPhase::Direct ? NoDrawListEntry : item.listEntry;
     draw.material = bound;
     draw.stencilReference =
         item.pass == MeshPass::BasePass && desc.receivesDecals ? RendererStencilReceiveDecal : 0u;
@@ -509,6 +510,8 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     TerrainDrawRecord diagnostic;
     diagnostic.pass = item.pass;
     diagnostic.shadowCache = request.shadowCache;
+    diagnostic.phase = request.phase;
+    diagnostic.listEntry = item.listEntry;
     diagnostic.row = item.row;
     diagnostic.record = record;
     diagnostic.lod = item.lod;
@@ -521,6 +524,14 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     }
 
     return Result<bool>::Success(true);
+}
+
+void RendererGpu::NoteTerrainIndirect(Span<const DrawBatch> draws) noexcept {
+    // 그리기마다 진단 기록이 하나씩 같은 순서로 끝에 있다(RecordTerrainDraw).
+    const usize first = lastFrameTerrainDraws_.Size() - draws.Size();
+    for (usize index = 0; index < draws.Size(); ++index) {
+        lastFrameTerrainDraws_[first + index].indirectArg = draws[index].firstArg;
+    }
 }
 
 Result<Span<const DrawBatch>>

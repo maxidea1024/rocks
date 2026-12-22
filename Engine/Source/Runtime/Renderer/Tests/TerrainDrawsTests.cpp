@@ -63,6 +63,7 @@ constexpr RenderMaterialId MaskedMaterialId{SlotHandle{2, 1}};
 constexpr RenderMaterialId TranslucentMaterialId{SlotHandle{3, 1}};
 constexpr RenderMaterialId VolumeMaterialId{SlotHandle{4, 1}};
 constexpr RenderMaterialId TextureMaterialId{SlotHandle{5, 1}};
+constexpr RenderMaterialId WpoMaterialId{SlotHandle{6, 1}};
 constexpr RenderMaterialId MaskedTextureMaterialId{SlotHandle{20, 1}};
 
 constexpr const char* VolumeTemplate =
@@ -178,16 +179,17 @@ struct DrawBench {
     explicit DrawBench(uint32 capacity = 16) noexcept
         : twoSided(allocator, TwoSidedOptions()), masked(allocator, MaskedOptions()),
           translucent(allocator, TranslucentOptions()), volume(allocator, VolumeOptions()),
-          textured(allocator, TexturedOptions()), meshes(allocator), materials(allocator),
-          scene(allocator, Scene), table(allocator),
+          textured(allocator, TexturedOptions()), wpo(allocator, WpoOptions()), meshes(allocator),
+          materials(allocator), scene(allocator, Scene), table(allocator),
           gpu(allocator, GpuSceneDesc{capacity, FrameSlots}), scheduler(allocator) {
         ready = materials.ready && twoSided.ready && masked.ready && translucent.ready &&
-                volume.ready && textured.ready &&
+                volume.ready && textured.ready && wpo.ready &&
                 materials.table.Add(TwoSidedMaterialId, twoSided.Desc()).IsOk() &&
                 materials.table.Add(MaskedMaterialId, masked.Desc()).IsOk() &&
                 materials.table.Add(TranslucentMaterialId, translucent.Desc()).IsOk() &&
                 materials.table.Add(VolumeMaterialId, volume.Desc()).IsOk() &&
-                materials.table.Add(TextureMaterialId, textured.Desc()).IsOk();
+                materials.table.Add(TextureMaterialId, textured.Desc()).IsOk() &&
+                materials.table.Add(WpoMaterialId, wpo.Desc()).IsOk();
     }
 
     ~DrawBench() {
@@ -225,6 +227,12 @@ struct DrawBench {
         return options;
     }
 
+    static renderer_test::TestMaterialOptions WpoOptions() noexcept {
+        renderer_test::TestMaterialOptions options;
+        options.usesWpo = true;
+        return options;
+    }
+
     bool Apply(const SceneChangeList& changes) noexcept {
         ++frame;
         if (!table.Reserve(changes)) {
@@ -256,6 +264,7 @@ struct DrawBench {
     renderer_test::TestMaterial translucent;
     renderer_test::TestMaterial volume;
     renderer_test::TestMaterial textured;
+    renderer_test::TestMaterial wpo;
     render::RenderMeshTable meshes;
     renderer_test::ReadyMaterials materials;
     render::RenderScene scene;
@@ -541,6 +550,91 @@ TEST(Renderer_TerrainViewDraws) {
     }
 }
 
+// GPU 간추리기 항목(45.2.12절 TNR1d1): 항목은 기존 목록 뒤에 이어 붙고 값은 GPU Scene 행이다. 후보
+// 번호는 메시 후보 다음부터 보이는 행 순서이고(기다리는 행도 자리를 차지한다) depth는 DepthGroup,
+// base는 FinalGroup이다. 정점을 옮기는 머티리얼의 후보만 늘 보임 bit를 갖는다.
+TEST(Renderer_TerrainCullEntries) {
+    DrawBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId wpo[1] = {WpoMaterialId};
+    const RenderMaterialId textured[1] = {TextureMaterialId};
+    TerrainRenderDesc waiting = TerrainAt(200.0);
+    waiting.materials = textured;
+    TerrainRenderDesc moving = TerrainAt(400.0);
+    moving.materials = wpo;
+    const RenderTerrainAdd adds[] = {{Terrain(0), TerrainAt(0.0)},
+                                     {Terrain(1), waiting},
+                                     {Terrain(2), moving},
+                                     {Terrain(3), TerrainAt(600.0)}};
+    REQUIRE(bench.Add(adds));
+    bench.materials.context.texture = render::RenderResourceState::Pending;
+    bench.materials.table.SetContext(&bench.materials.context.context);
+    Array<float> block(bench.allocator);
+    REQUIRE(block.TryResize(bench.table.LodCellCount()));
+    const uint32 rows[] = {0, 1, 2, 3};
+    Array<TerrainDrawItem> items(bench.allocator);
+    REQUIRE(render::AppendTerrainViewDraws(bench.table, bench.materials.table, rows, block.View(),
+                                           false, items));
+    REQUIRE(items.Size() == 6);
+    for (const TerrainDrawItem& item : items) {
+        CHECK(item.listEntry == render::NoTerrainListEntry);
+    }
+
+    // 앞에 메시 항목 셋과 메시 후보 일곱이 있다.
+    constexpr uint32 MeshEntries = 3;
+    constexpr uint32 MeshCandidates = 7;
+    Array<uint32> indices(bench.allocator);
+    Array<uint32> candidates(bench.allocator);
+    Array<uint32> cullRows(bench.allocator);
+    REQUIRE(indices.TryResize(MeshEntries) && candidates.TryResize(MeshEntries));
+    REQUIRE(cullRows.TryPushBack(99));
+    Array<TerrainDrawItem> all(bench.allocator);
+    for (const TerrainDrawItem& item : items) {
+        REQUIRE(all.TryPushBack(item));
+    }
+
+    auto skipped =
+        render::AppendTerrainCullEntries(bench.table, bench.materials.table, rows, MeshCandidates,
+                                         100, all, indices, candidates, cullRows);
+    REQUIRE(skipped);
+    CHECK(skipped.Value() == 0);
+    REQUIRE(all.Size() == 6 && indices.Size() == MeshEntries + 6 &&
+            candidates.Size() == MeshEntries + 6);
+    REQUIRE(cullRows.Size() == 4);
+    for (uint32 row = 0; row < 4; ++row) {
+        const uint32 always = row == 2 ? render::InstanceCullAlwaysVisibleBit : 0u;
+        CHECK(cullRows[row] == (bench.table.GpuRow(row) | always));
+    }
+
+    for (uint32 index = 0; index < all.Size(); ++index) {
+        const TerrainDrawItem& item = all[index];
+        const uint32 group = item.pass == MeshPass::BasePass ? render::InstanceCandidateFinalGroup
+                                                             : render::InstanceCandidateDepthGroup;
+        CHECK(item.listEntry == MeshEntries + index);
+        CHECK(indices[item.listEntry] == bench.table.GpuRow(item.row));
+        CHECK(candidates[item.listEntry] == ((MeshCandidates + item.row) | group));
+        CHECK(SameItem(item, items[index].row, items[index].pass, items[index].material,
+                       items[index].cull));
+    }
+
+    // 상한이 depth 하나까지만 허용하면 그 행은 depth와 base를 함께 뺀다. 후보 번호는 밀리지 않는다.
+    Array<TerrainDrawItem> limited(bench.allocator);
+    for (const TerrainDrawItem& item : items) {
+        REQUIRE(limited.TryPushBack(item));
+    }
+
+    REQUIRE(indices.TryResize(MeshEntries) && candidates.TryResize(MeshEntries));
+    auto dropped =
+        render::AppendTerrainCullEntries(bench.table, bench.materials.table, rows, MeshCandidates,
+                                         MeshEntries + 5, limited, indices, candidates, cullRows);
+    REQUIRE(dropped);
+    CHECK(dropped.Value() == 2);
+    REQUIRE(limited.Size() == 4 && indices.Size() == MeshEntries + 4 && cullRows.Size() == 4);
+    CHECK(limited[2].row == 2 && limited[3].row == 2 &&
+          (candidates[limited[3].listEntry] & render::InstanceCandidateIndexMask) ==
+              MeshCandidates + 2);
+}
+
 // 그림자 caster: castShadow 끔·겹치지 않음은 빠지고 숨은 행(mainPass 끔)은 들어간다. 마스크는
 // ShadowMaterial, 나머지는 ShadowDepth다. split이면 서명(행 bit | 행, revision·heightmap revision·
 // LOD)을 붙이고 아니면 붙이지 않는다. LOD·heightmap revision·값이 바뀌면 서명이 바뀐다.
@@ -757,6 +851,15 @@ TEST(Renderer_TerrainFrameIntegration) {
                    graphics::CullMode::Back) &&
           SameItem(result.terrainDraws[1], 0, MeshPass::BasePass, renderer_test::DrawMaterialId,
                    graphics::CullMode::Back));
+    // 간추리기 항목(45.2.12절): 메시가 없으므로 view의 항목은 지형 둘이고 후보는 하나다.
+    REQUIRE(result.terrainCullRows.Size() == 1);
+    REQUIRE(renderer.InstanceIndices().Size() >= 2 && renderer.InstanceCandidates().Size() >= 2);
+    for (uint32 index = 0; index < 2; ++index) {
+        CHECK(result.terrainDraws[index].listEntry == index);
+        CHECK(renderer.InstanceIndices()[index] == result.terrainCullRows[0]);
+        CHECK((renderer.InstanceCandidates()[index] & render::InstanceCandidateIndexMask) == 0);
+    }
+
     const render::TerrainFrame& frame = renderer.Terrain();
     CHECK(!frame.overLimit && frame.lodCellCount == result.terrainLods.Size());
     REQUIRE(frame.recordOfRow.Size() == 2);
@@ -776,7 +879,7 @@ TEST(Renderer_TerrainFrameIntegration) {
 
     CHECK(casters > 0 && casters == shadows.terrainDraws.Size());
     for (const TerrainDrawItem& item : shadows.terrainDraws) {
-        CHECK(item.pass == MeshPass::ShadowDepth);
+        CHECK(item.pass == MeshPass::ShadowDepth && item.listEntry == render::NoTerrainListEntry);
     }
 
     // 그림자 끔·강제 LOD 3이다.

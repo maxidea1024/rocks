@@ -1,6 +1,7 @@
 #include <Renderer/TerrainDraws.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Renderer/InstanceBatches.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/TerrainLod.h>
@@ -83,6 +84,71 @@ Result<uint32> AppendTerrainViewDraws(const RenderTerrainTable& table,
     }
 
     return Result<uint32>::Success(waiting);
+}
+
+Result<uint32> AppendTerrainCullEntries(const RenderTerrainTable& table,
+                                        const RenderMaterialTable& materials,
+                                        Span<const uint32> visibleTerrain, uint32 firstCandidate,
+                                        uint32 maxIndices, Array<TerrainDrawItem>& draws,
+                                        Array<uint32>& indices, Array<uint32>& candidates,
+                                        Array<uint32>& cullRows) noexcept {
+    cullRows.Clear();
+    if (auto reserved = cullRows.TryReserve(visibleTerrain.Size()); !reserved) {
+        return Result<uint32>::Failure(reserved.Error());
+    }
+
+    if (auto reserved = indices.TryEnsureCapacity(indices.Size() + draws.Size()); !reserved) {
+        return Result<uint32>::Failure(reserved.Error());
+    }
+
+    if (auto reserved = candidates.TryEnsureCapacity(candidates.Size() + draws.Size()); !reserved) {
+        return Result<uint32>::Failure(reserved.Error());
+    }
+
+    // 항목은 visibleTerrain 순서이고 한 행의 항목은 이어져 있다(머티리얼을 기다리는 행은 항목이
+    // 없다).
+    uint32 skipped = 0;
+    usize read = 0;
+    usize kept = 0;
+    for (usize position = 0; position < visibleTerrain.Size(); ++position) {
+        const uint32 row = visibleTerrain[position];
+        const uint32 gpuRow = table.GpuRow(row);
+        usize end = read;
+        bool movesVertices = false;
+        while (end < draws.Size() && draws[end].row == row) {
+            // 위치 전용 depth 항목에는 머티리얼이 없으므로 base 항목의 머티리얼로 본다.
+            const RenderMaterial* material =
+                draws[end].material.IsNull() ? nullptr : materials.Find(draws[end].material);
+            movesVertices = movesVertices || (material != nullptr && material->traits.usesWpo);
+            ++end;
+        }
+
+        // 정점을 옮기는 머티리얼은 bounds 밖으로 나갈 수 있어 판정에서 뺀다(27.3절).
+        (void)cullRows.TryPushBack(gpuRow | (movesVertices ? InstanceCullAlwaysVisibleBit : 0u));
+        const usize count = end - read;
+        if (indices.Size() + count > maxIndices) {
+            skipped += static_cast<uint32>(count);
+            read = end;
+            continue;
+        }
+
+        const uint32 candidate = firstCandidate + static_cast<uint32>(position);
+        for (; read < end; ++read) {
+            TerrainDrawItem item = draws[read];
+            item.listEntry = static_cast<uint32>(indices.Size());
+            const uint32 group = item.pass == MeshPass::BasePass ? InstanceCandidateFinalGroup
+                                                                 : InstanceCandidateDepthGroup;
+            (void)indices.TryPushBack(gpuRow);
+            (void)candidates.TryPushBack((candidate & InstanceCandidateIndexMask) | group);
+            draws[kept++] = item;
+        }
+    }
+
+    if (auto trimmed = draws.TryResize(kept); !trimmed) {
+        return Result<uint32>::Failure(trimmed.Error());
+    }
+
+    return Result<uint32>::Success(skipped);
 }
 
 Result<void> AppendTerrainShadowDraws(const RenderTerrainTable& table,

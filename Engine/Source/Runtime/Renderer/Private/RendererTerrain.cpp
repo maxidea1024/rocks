@@ -13,6 +13,7 @@ Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult
     result.visibleTerrain.Clear();
     result.terrainLods.Clear();
     result.terrainDraws.Clear();
+    result.terrainCullRows.Clear();
     result.terrainWaiting = 0;
     const RenderTerrainTable& table = scene.Terrains();
     if (table.LiveCount() == 0) {

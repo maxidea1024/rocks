@@ -347,9 +347,13 @@ struct RendererSceneOutput {
     // 장면 그림자 atlas(26.6절 RS3b — 장면의 view들이 같은 텍스처, 그림자가 없으면 비어 있다)다.
     GraphTexture shadowAtlas{};
     // GPU 인스턴스 culling 결과(27.8절 — 시험·진단이 export해 읽는다): 후보 마커(R32Uint, 그 view
-    // RenderViewResult::visibleRows 순 — 비트 0 1차 보임, 비트 1 2차 보임), occlusion을 했는가, 1차
+    // RenderViewResult::visibleRows 다음 terrainCullRows 순 — 비트 0 1차 보임, 비트 1 2차 보임),
+    // depth prepass P1·P2와 base pass의 간접 인자(DrawIndexedIndirectArguments 배열 — 그리기가
+    // 없으면 null, 지형 그리기의 자리는 TerrainDrawRecord::indirectArg), occlusion을 했는가, 1차
     // 깊이의 현재 HZB furthest(V3 — occlusion일 때만)다.
     GraphBuffer cullingFlags{};
+    GraphBuffer depthIndirectArgs[2] = {};
+    GraphBuffer baseIndirectArgs{};
     bool occlusion = false;
     GraphTexture occlusionHzb{};
     // sky atmosphere LUT(28.5절 RS5d2 — 시험·진단이 export해 읽는다, 대기가 없거나 머티리얼 pass가
@@ -2070,7 +2074,8 @@ private:
     // 수(그림자는 1), viewConstantSamples는 묶인 View 블록의 표본 수다. gbuffer는 Deferred
     // view(base는 GBuffer pass, depth는 GBuffer가 거부하는 머티리얼을 뺀다), gbufferD는 그 base
     // pass에 GBuffer D가 붙었는가, prepass는 깊이를 prepass가 만들었는가(base 깊이 상태)다.
-    // shadowCache는 그림자 캐시 정적 pass에 그리는가다(진단 값).
+    // shadowCache는 그림자 캐시 정적 pass에 그리는가다(진단 값). phase는 가림 단계다(Direct가
+    // 아니면 부르는 쪽이 그 단계의 간접 인자를 만든다 — NoteTerrainIndirect).
     struct TerrainDrawRequest {
         TerrainPassGroup group = TerrainPassGroup::Base;
         Span<const TerrainDrawItem> items;
@@ -2081,6 +2086,7 @@ private:
         bool gbufferD = false;
         bool prepass = false;
         bool shadowCache = false;
+        TerrainDrawPhase phase = TerrainDrawPhase::Direct;
     };
 
     // 기록 결과다. incomplete는 그려야 할 항목을 하나라도 제대로 그리지 못했는가(heightmap Pending
@@ -2104,6 +2110,9 @@ private:
                                                      const TerrainDrawRequest& request,
                                                      GraphPassAccesses& accesses,
                                                      TerrainDrawOutcome& outcome) noexcept;
+    // 간접으로 바꾼 지형 그리기(draws — RecordTerrainDraws가 방금 만든 것과 같은 순서)의 인자
+    // 번호를 진단 기록에 적는다.
+    void NoteTerrainIndirect(Span<const DrawBatch> draws) noexcept;
     // 항목 하나를 draw·section에 만든다(그렸으면 참).
     Result<bool> RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest& request,
                                    const TerrainDrawItem& item, GraphPassAccesses& accesses,
