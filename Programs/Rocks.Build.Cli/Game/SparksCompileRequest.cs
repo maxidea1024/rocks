@@ -1,3 +1,5 @@
+using Rocks.Build.Rules;
+
 namespace Rocks.Build.Cli;
 
 /// <summary>
@@ -12,7 +14,9 @@ namespace Rocks.Build.Cli;
 /// <item><c>IssueIds</c>: 발급 대기 ID를 발급하는가(Release가 아닌 구성 — e2-D6).</item>
 /// <item><c>Json</c>: 표준 출력을 JSON Lines로 쓰는가(<c>--format json</c> — 36-EI6f4.ko.md 32.114절 b-D3).</item>
 /// <item><c>RetireIds</c>: compile 앞에 은퇴할 <c>&lt;kind&gt;:&lt;키&gt;</c> 항목(b-D4). 비었거나 null이면 은퇴하지 않는다.</item>
+/// <item><c>Kind</c>: 게임 타깃의 종류. Client·Server면 그 실행 파일이 돌리지 않는 코드를 뺀다(<see cref="SparksCompileRunner.StripSide"/>).
+/// 편집기 저장 경로는 Game·Editor 타깃만 다룬다(빼지 않는다).</item>
 /// </list>
 /// </summary>
 internal sealed record SparksCompileRequest(string Project, string Output, string Sdk, string Tool, string EngineSchema, bool EditorSave, bool IssueIds,
-    bool Json = false, IReadOnlyList<string>? RetireIds = null);
+    bool Json = false, IReadOnlyList<string>? RetireIds = null, TargetType Kind = TargetType.Game);

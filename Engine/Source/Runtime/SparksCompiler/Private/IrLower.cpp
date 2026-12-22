@@ -742,6 +742,11 @@ uint32 IrBuilder::LowerLogical(uint32 node) noexcept {
 void IrBuilder::LowerCondition(uint32 node, uint32 onTrue, uint32 onFalse) noexcept {
     // 분기 자리의 조건은 값을 만들지 않고 단락 분기로 내린다: `!`는 갈래를 바꾸고, `&&`·`||`는 같은
     // 연산자의 왼쪽 척추를 모아 항마다 분기한다(깊은 사슬에서 재귀하지 않는다).
+    if (node != NoNode && checker_.IsStripped(module_, node)) {
+        LowerStripped(node); // 권한 시험 뒤의 항(SL 14.7절)
+        return;
+    }
+
     while (node != NoNode && !Failed()) {
         const SyntaxNode& entry = tree_->Node(node);
         if (entry.kind == SyntaxKind::Parenthesized) {

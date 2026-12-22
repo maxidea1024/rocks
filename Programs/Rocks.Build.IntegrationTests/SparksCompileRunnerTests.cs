@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Rocks.Build;
 using Rocks.Build.Cli;
+using Rocks.Build.Rules;
 
 namespace Rocks.Build.IntegrationTests;
 
@@ -119,6 +120,16 @@ internal static class SparksCompileRunnerTests
         Require(!SparksCompileRunner.Arguments(output, schemas, false, roots).Contains("--issue-ids"), "--issue-ids only when issuing");
         Require(SparksCompileRunner.Arguments(output, [], false, []).SequenceEqual(["build", "--out", expected[6], "--program", expected[8]]),
             "an empty program passes no schema and no path");
+        // 타깃 종류의 뺄 코드다(SparksLanguage 14.7절). 빈 프로그램도 같은 값을 적는다.
+        Require(SparksCompileRunner.Arguments(output, schemas, true, roots, strip: SparksCompileRunner.StripSide(TargetType.Client)).SequenceEqual(
+            [.. expected[..9], "--strip", "server", .. expected[9..]]), "a Client target leaves out server code");
+        Require(SparksCompileRunner.Arguments(output, [], false, [], strip: SparksCompileRunner.StripSide(TargetType.Server)).SequenceEqual(
+            ["build", "--out", expected[6], "--program", expected[8], "--strip", "client"]), "a Server target leaves out client code");
+        foreach (TargetType kind in (TargetType[])[TargetType.Game, TargetType.Editor, TargetType.Program])
+        {
+            Require(SparksCompileRunner.StripSide(kind) is null, $"{kind} leaves out nothing");
+        }
+
         foreach (NativeConfiguration configuration in Enum.GetValues<NativeConfiguration>())
         {
             Require(SparksCompileRunner.IssuesIds(configuration) == (configuration != NativeConfiguration.Release), $"{configuration} issue rule");

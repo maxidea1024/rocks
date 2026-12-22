@@ -47,6 +47,45 @@
     "Inspector.Combo.None": {
       "source": "None"
     },
+    "Inspector.ComponentTree.ActorName": {
+      "source": "{Name} (Instance)"
+    },
+    "Inspector.ComponentTree.ActorToolTip": {
+      "source": "Class: {Class}"
+    },
+    "Inspector.ComponentTree.DeclaredName": {
+      "source": "{Type} ({Field})"
+    },
+    "Inspector.ComponentTree.False": {
+      "source": "False"
+    },
+    "Inspector.ComponentTree.Mobility.Movable": {
+      "source": "Movable"
+    },
+    "Inspector.ComponentTree.Mobility.Static": {
+      "source": "Static"
+    },
+    "Inspector.ComponentTree.Mobility.Stationary": {
+      "source": "Stationary"
+    },
+    "Inspector.ComponentTree.SceneToolTip": {
+      "source": "Class: {Class}\nSource: {Source}\nMobility: {Mobility}\nEditor Only: {EditorOnly}"
+    },
+    "Inspector.ComponentTree.Source.Class": {
+      "source": "Inherited"
+    },
+    "Inspector.ComponentTree.Source.Instance": {
+      "source": "This actor instance"
+    },
+    "Inspector.ComponentTree.Source.Prefab": {
+      "source": "Prefab"
+    },
+    "Inspector.ComponentTree.ToolTip": {
+      "source": "Class: {Class}\nSource: {Source}\nEditor Only: {EditorOnly}"
+    },
+    "Inspector.ComponentTree.True": {
+      "source": "True"
+    },
     "Inspector.Gallery.GlowName": {
       "source": "Glow"
     },

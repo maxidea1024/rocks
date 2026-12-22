@@ -346,6 +346,8 @@ private:
     void CheckBodyContext(uint32 bodyIndex) noexcept;
     // `@rpc`의 `Validate:` 함수(S1009 — 모양과 효과)다. 효과 분석 뒤에 부른다.
     void CheckRpcValidation(uint32 bodyIndex) noexcept;
+    // interface 함수를 구현한 RPC(재정의·상속한 구현 포함)는 S0621이다.
+    void CheckRpcImplementation(uint32 bodyIndex) noexcept;
     // 이 본문(class 메서드)이 대신하는 기반·interface 함수를 dispatchPairs_에 더한다.
     void AddDispatch(uint32 body) noexcept;
     void AddInheritedImplementations() noexcept;
@@ -421,6 +423,22 @@ private:
     bool ReadIdManifest(uint32 package, JsonDocument& document,
                         Array<ManifestIdName>& names) noexcept;
     bool AddPendingId(uint8 kind, StringView name, StringView former) noexcept;
+
+    // ---- 빌드별 본문 제거(StripCode.cpp, 14.7절 — 진단 없는 컴파일의 내림 직전) ----
+    // 뺄 자리를 stripMarks_에 표시한다(codeStrip_이 None이 아닐 때만 부른다).
+    void PlanStrip() noexcept;
+    // `@net` 필드나 `@rpc` 함수가 있는 Sparks class 사슬인지다.
+    bool IsReplicatedClass(uint32 symbol) const noexcept;
+    // 뺀 자리의 뿌리 노드인지다(그 아래 노드는 표시하지 않는다). 내림이 그 자리에 `FAULT 5`를 낸다.
+    bool IsStripped(uint32 module, uint32 node) const noexcept;
+    void MarkStripped(uint32 module, uint32 node) noexcept;
+    // 권한 시험(negated면 부정 권한 시험)인 조건식에서 그 시험 뒤의 항을 뺀다.
+    void StripConditionTail(uint32 module, uint32 expression, bool negated) noexcept;
+    void StripAuthorityZones(uint32 module, uint32 block) noexcept;
+    // 엔진·도구가 직접 부를 수 있는 본문인지다(도달 판정의 뿌리).
+    bool IsStripRoot(uint32 bodyIndex) const noexcept;
+    template <typename Visit>
+    void ForEachReference(uint32 module, uint32 start, Visit&& visit) noexcept;
 
     // ---- typed IR 내림(IrDump.cpp, LC4 — Codegen 단계, 진단 없는 컴파일에서만) ----
     void LowerProgram() noexcept;
@@ -711,10 +729,34 @@ private:
     Array<uint64> resourceWaits_;
     // 권한 이벤트(`@authorityOnly`·server 발행) handler((모듈 << 32) | 노드)다(3.15절).
     Array<uint64> authorityHandlers_;
+    // 그 가운데 발행자가 복제 클래스인 것이다(14.7절 — 서버 코드를 뺄 때 본문을 뺀다).
+    Array<uint64> replicatedAuthorityHandlers_;
+    // 뺀 자리(nodeBase_[모듈] + 노드 → 0·1)다. 빼지 않는 컴파일은 비어 있다.
+    Array<uint8> stripMarks_;
     // IsStorableType 기억 표(타입 × 객체 허용 여부 → StorableState).
     Array<uint8> storable_;
     Array<uint32> dispatchFirst_;
     Array<uint32> dispatchBodies_;
 };
+
+template <typename Visit>
+void TypeChecker::ForEachCallTarget(uint32 callee, bool dispatch, Visit&& visit) const noexcept {
+    if (callee == NoSymbol) {
+        return;
+    }
+
+    const uint32 own = effectOfSymbol_[callee];
+    if (own != NoLocalIndex) {
+        visit(own);
+    }
+
+    if (!dispatch) {
+        return; // `base.F(...)`는 기반 구현 본문만이다
+    }
+
+    for (uint32 index = dispatchFirst_[callee]; index < dispatchFirst_[callee + 1]; ++index) {
+        visit(dispatchBodies_[index]);
+    }
+}
 
 } // namespace rocks::sparks::detail

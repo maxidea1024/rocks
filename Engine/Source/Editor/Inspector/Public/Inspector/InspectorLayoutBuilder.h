@@ -10,6 +10,7 @@
 #include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorTargets.h>
 #include <Localization/Loc.h>
+#include <Meta/TypeSchema.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <ToolElements/PropertyGrid/PropertyGridValueWidth.h>
@@ -44,6 +45,10 @@ inline constexpr usize InspectorMaxLayoutEdits = 256;
 // 3).
 inline constexpr usize InspectorMaxObjectSections = 8;
 inline constexpr usize InspectorMaxSectionRows = 16;
+
+// 짓기 한 번의 객체 필드 묶음 수 상한이다(클래스 하나의 선언 subobject 수 상한과 같다 — 넘으면
+// CapacityExceeded, 47장 CT2).
+inline constexpr usize InspectorMaxObjectFields = MaxClassSubobjects;
 
 // 짓기 한 번의 사용자 정의 행 수(묶음 자식 포함)·묶음 수 상한이다(29장 ST6d 세부 6 ST6d4 — 넘으면
 // CapacityExceeded). 행 상한은 LOD 8 × 섹션 64를 넘는다.
@@ -180,6 +185,15 @@ struct InspectorObjectSection {
     Span<const InspectorSectionRow> rows{};
 };
 
+// 다른 객체의 필드 전부를 이 보기에 넣는 묶음이다(Docs/Design/RocksStrata 47.5절 CT2 — UE가 읽기
+// 전용 EditInline 컴포넌트 필드 안으로 들어가 그 속성을 각자의 범주에 넣는 것). field는 objects를
+// 담은 기준 타입 필드의 도구 이름이다(대상마다 그 필드의 객체 하나). objects의 필드는 자기 범주에
+// 놓이고 같은 이름의 범주는 하나로 합쳐진다. 읽기·쓰기·기본값은 objects를 대상으로 한다.
+struct InspectorObjectFields {
+    StringView field{};
+    Span<const ObjectHandle> objects{};
+};
+
 // 배치 함수가 받는 작성기다(짓기 동안만 산다 — 함수 밖에 두지 않는다). 기준 타입·대상을 읽고 범주
 // 우선순위·숨김·표시 이름을 기록한다. 같은 범주에 우선순위를 여러 번 주면 마지막 것이고, 표시
 // 이름은 비지 않은 이름을 준 마지막 기록이다(파생 배치가 부모 뒤에 불리므로 파생이 이긴다). 실패한
@@ -198,7 +212,7 @@ class ROCKS_INSPECTOR_API InspectorLayoutBuilder {
 public:
     InspectorLayoutBuilder(Allocator& allocator, const TypeLease& base,
                            Span<const ObjectHandle> targets, ObjectRegistry& registry,
-                           const ObjectAccessContext& access) noexcept;
+                           const ObjectAccessContext& access, StringView instance = {}) noexcept;
 
     InspectorLayoutBuilder(const InspectorLayoutBuilder&) = delete;
     InspectorLayoutBuilder& operator=(const InspectorLayoutBuilder&) = delete;
@@ -236,6 +250,22 @@ public:
     // InvalidArgument, objects가 InspectorMaxTargets 넘음·구획 수·행 수 상한 CapacityExceeded,
     // 할당 실패.
     Result<void> AddObjectSection(const InspectorObjectSection& section) noexcept;
+    // 다른 객체의 필드 전부를 넣는다(복사한다 — 객체 거르기는 짓는 쪽이 하고 남은 객체가 없으면
+    // Warning 뒤 뺀다). 범주 순서와 묶음 행 규칙은 47.5.1절이다. 그 객체 타입의 배치 함수가 자기
+    // 작성기로 한 번 불리고, 거기서는 Instance()가 field다. 오류: 빈 field·objects
+    // InvalidArgument, 기준 타입에 없는 필드 NotFound, 같은 필드를 두 번 AlreadyExists, 안쪽
+    // 작성기(Instance()가 비지 않음)에서 부르면 Unsupported, 객체·묶음 수 상한 CapacityExceeded,
+    // 할당 실패.
+    //
+    // 사용 예(Actor의 선언 컴포넌트):
+    //   layout.AddObjectFields({.field = "pointLightComponent", .objects = lights.View()});
+    Result<void> AddObjectFields(const InspectorObjectFields& fields) noexcept;
+    // 이 작성기가 다른 객체의 필드 묶음을 위한 것이면 그 필드 이름이다(보기 대상의 작성기면 빈
+    // 글자). 같은 타입의 배치가 "직접 골랐을 때"와 "Actor 속성 안"을 가른다.
+    StringView Instance() const noexcept {
+        return instance_;
+    }
+
     // 맨 위 범주 순서를 정한다(UE SortCategories — 29장 ST6d4): 나열한 범주를 그 순서로 맨 앞에,
     // 나머지는 지금 규칙(우선순위 → 처음 나온 순서)대로 뒤에 둔다. 없는 이름은 무시한다. 여러
     // 번이면 마지막 기록이 이긴다. 오류: 빈 이름 InvalidArgument, 기록 상한 CapacityExceeded, 할당
@@ -304,6 +334,8 @@ public:
 
     // 짓는 쪽 읽기다: 범주 우선순위(지정 없으면 Default), 숨긴 범주·필드인지.
     InspectorCategoryPriority PriorityOf(StringView category) const noexcept;
+    // 마지막 EditCategory가 준 우선순위다(기록이 없으면 빈 값 — 여러 작성기를 합칠 때 쓴다).
+    Optional<InspectorCategoryPriority> FindPriority(StringView category) const noexcept;
     // 비지 않은 표시 이름을 준 마지막 EditCategory의 Text다(없으면 null). 다음 기록·Rollback까지
     // 유효하다.
     const Text* CategoryDisplayNameOf(StringView category) const noexcept;
@@ -328,6 +360,16 @@ public:
 
     Span<const Section> Sections() const noexcept {
         return sections_.View();
+    }
+
+    // 기록한 객체 필드 묶음이다(짓는 쪽 읽기 — 기록 순서). field는 기준 타입 필드 번호다.
+    struct ObjectFields {
+        usize field = 0;
+        Array<ObjectHandle> objects;
+    };
+
+    Span<const ObjectFields> ObjectFieldSets() const noexcept {
+        return objectFields_.View();
     }
 
     // 기록한 사용자 정의 행·묶음이다(짓는 쪽 읽기 — 기록 순서, 묶음 바로 뒤에 그 자식이 parent로
@@ -361,11 +403,14 @@ public:
         usize edits = 0;
         usize sections = 0;
         usize customs = 0;
+        usize objectFields = 0;
     };
 
     Marker Mark() const noexcept {
-        return Marker{
-            .edits = edits_.Size(), .sections = sections_.Size(), .customs = customs_.Size()};
+        return Marker{.edits = edits_.Size(),
+                      .sections = sections_.Size(),
+                      .customs = customs_.Size(),
+                      .objectFields = objectFields_.Size()};
     }
 
     void Rollback(Marker mark) noexcept;
@@ -407,8 +452,10 @@ private:
     Span<const ObjectHandle> targets_;
     ObjectRegistry& registry_;
     const ObjectAccessContext& access_;
+    StringView instance_;
     Array<Edit> edits_;
     Array<Section> sections_;
+    Array<ObjectFields> objectFields_;
     Array<Custom> customs_;
     WeakPtr<InspectorRefreshSignal> refreshSignal_;
     InspectorRowUi rowUi_{};

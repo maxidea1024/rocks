@@ -2,7 +2,7 @@
 
 Sparks 클래스의 복제 필드와 RPC다. 전송·범위·우선순위·예측의 구조는 [게임 네트워킹](../GameNetworking/README.ko.md)(이하 GN)이 정본이고, 이 장은 언어 쪽 표기·판정·실행 시점을 정한다. 실행부는 `ScriptNet` 모듈이다(GN NW15). C++와 같은 schema와 같은 직렬화기를 쓴다.
 
-개정 2026-12-22: GN 8.8절·11.5절의 요청을 반영하였다(조건·RPC 인자·`RpcTime`·표준 타입·예측 문맥·빌드별 본문 제거·schema 생성). 결정은 SD79–SD87이다. 2026-12-22: EI7a(컴파일러의 진단과 언어 서버)를 구현하였다. 표준 복제 타입·예측·본문 제거·실행부는 미구현이다(§14.9).
+개정 2026-12-22: GN 8.8절·11.5절의 요청을 반영하였다(조건·RPC 인자·`RpcTime`·표준 타입·예측 문맥·빌드별 본문 제거·schema 생성). 결정은 SD79–SD87이다. 2026-12-22: EI7a(컴파일러의 진단과 언어 서버)와 EI7c(빌드별 본문 제거)를 구현하였다. 표준 복제 타입·예측·실행부는 미구현이다(§14.9).
 
 ### 14.1 예시
 
@@ -195,19 +195,22 @@ class Dash : ScriptableComponent, NetSteppable {
 
 ### 14.7 빌드별 본문 제거
 
-클라이언트 실행 파일에 서버 판정식이 실리지 않게 한다(GN 8.6절, SD86). 컴파일 설정 `StripCode: None | Server | Client`가 정하고 쿠킹 대상에서 온다.
+클라이언트 실행 파일에 서버 판정식이 실리지 않게 한다(GN 8.6절, SD86·SD89). 컴파일 설정 `CodeStrip: None | Server | Client`가 정하고 게임 타깃의 종류에서 온다(`.sparkc`는 쿠킹이 아니라 게임 타깃을 빌드할 때 만든다 — ScriptRuntime 33장): Client 타깃은 `Server`, Server 타깃은 `Client`, 나머지는 `None`이다. `sparks build --strip server|client`이고 프로그램 목록이 그 값을 적는다(SparksTools 7.5절).
 
-| 쿠킹 | 빼는 것 |
+| 타깃 | 빼는 것 |
 |---|---|
-| 클라이언트 전용(`Server`를 뺌) | 서버 RPC 본문, 그 `Validate:` 함수(다른 곳에서 쓰지 않을 때), `@authorityOnly` 이벤트의 handler 본문, 복제 클래스의 권한 구역 |
+| 클라이언트 전용(`Server`를 뺌) | 서버 RPC 본문, 그 `Validate:` 함수(다른 곳에서 쓰지 않을 때), 복제 클래스의 권한 이벤트 handler 본문(아래), 복제 클래스의 권한 구역 |
 | 전용 서버(`Client`를 뺌) | `AllClients`·`OwnerClient` RPC 본문 |
 | 그 밖(에디터, Tryout, 개발 실행, 플레이어 호스팅이나 클라이언트 실행 파일의 단독 플레이를 지원하는 게임) | 없음 |
 
 - **때:** 타입 검사와 모든 진단이 끝난 뒤, bytecode를 만들기 전이다. 그래서 진단은 대상과 무관하게 같다. 뺀 구역에서만 쓰는 import·상수·함수에 미사용 오류를 내지 않는다.
 - **남는 것:** 호출하는 쪽, 필드, RPC 표, FunctionId·RpcId. schema 해시는 본문과 무관하므로 양쪽 빌드의 schema가 맞는다(GN 6.2절). 접속은 정적 토큰 표의 해시도 보므로, 그 표는 제거 전의 에셋 목록으로 만든다(GN 6.9절).
-- 뺀 본문만 참조하던 함수·상수·에셋 리터럴은 도달 불가로 함께 지운다. 클라이언트 패키지에 서버만 쓰는 에셋이 하드 의존으로 딸려 가지 않는다.
-- **권한 구역의 범위:** `@net` 필드나 `@rpc` 함수가 있는 클래스 사슬에서만 뺀다. `HasAuthority`는 루트 Actor 묶음 단위로 정해진다(GN 6.14절, NWD57): 클라이언트에서는 복제로 받은 것이 아니고 Actor와 그 component·소유 객체 어디에도 복제 클래스가 없는 묶음만 참이다. 그런 묶음의 구역은 클라이언트에서도 돌아야 하므로 복제 클래스가 아닌 곳은 빼지 않는다. 복제 클래스의 instance는 클라이언트에서 언제나 거짓이므로(복제를 끊고 남긴 객체, 클라이언트가 직접 만든 것, 로컬 Actor에 붙인 component도) 빼도 동작이 같다. component가 물은 `Owner.HasAuthority`도 자기와 같은 답이다. 조건식은 권한 시험까지만 남긴다. `&&`에서 권한 시험 뒤의 항은 함께 뺀다(`HasAuthority && Roll < DropRate()`의 판정식이 실리지 않게). 남은 조건이 참이면 뺀 자리에 도달한다. 조기 반환 관용구(§3.15) 뒤의 나머지 블록도 같은 구역이다.
-- **뺀 자리에 도달하면** 실행하지 않고 지나가며 위치별 1회 보고한다(fault 아님 — 권한 없는 쓰기와 같은 처리, §8.4). 위 규칙에서는 도달할 수 없으므로 엔진 구현의 오류를 드러내는 안전망이다. 복제되지 않는 Actor에 복제 component를 붙인 경우도 여기에 오지 않으며, 엔진이 개발 빌드에서 따로 경고한다(`net.repl.local_replicated_class`). 다만 뺀 구역에 `return`·`break`·`continue`가 있거나 구역 밖 지역 이름에 대입하는 문장이 있으면, 지나갈 때의 값과 흐름을 정할 수 없으므로 보고한 뒤 **그 실행을 끝낸다**(처리되지 않은 `try` 실패와 같은 처리, §8.2).
+- 뺀 본문만 참조하던 함수·상수·에셋 리터럴은 도달 불가로 함께 지운다. 클라이언트 패키지에 서버만 쓰는 에셋이 하드 의존으로 딸려 가지 않는다. 함수는 번호와 시그니처를 남기고 본문만 뺀다(함수 표의 번호와 interface hash가 대상마다 같게).
+- **도달 불가 판정:** 뿌리는 handler, 진입 본문(§3.15), attribute가 있는 함수(`@pure`·`@worker`·`@deterministic`만 있으면 뿌리가 아니다), 아무 데서도 부르지 않는 함수, 본문 밖(필드 초기값·const)에서 부르는 함수(지금은 상수식이라 없다)다. 에셋이나 엔진이 이름으로 부르는 `@pure fn`(UI binding 변환 함수, StateTree 조건 — §6.2·§10)은 아직 없다. 그 연결을 만드는 단계가 그런 함수를 뿌리에 더한다. 호출은 재정의와 interface 구현 모두로 간다. 빼기 전에는 뿌리에서 닿고 뺀 뒤에는 닿지 않는 함수의 본문을 뺀다. 원래부터 닿지 않던 함수(서로만 부르는 묶음)는 건드리지 않고, 그 함수가 부르는 것도 남긴다.
+- **권한 이벤트의 handler:** `@authorityOnly` 이벤트와 schema `publisher: "server"` 이벤트의 handler는 발행자가 복제 클래스일 때만 뺀다. 발행자의 정적 타입이 복제 클래스이거나, 발행자가 자기 묶음(`this`, component의 `Owner`)이고 handler를 담은 클래스가 복제 클래스인 경우다. 그 밖의 발행자는 클라이언트의 로컬 객체일 수 있어(권한이 참이라 발행한다) 남긴다.
+- **권한 구역의 범위:** `@net` 필드나 `@rpc` 함수가 있는 Sparks 클래스 사슬에서만 뺀다(엔진 기반 클래스의 복제 여부는 binding schema에 실리는 EI7b부터 함께 본다. 그때까지는 빼지 않는 쪽이다). `HasAuthority`는 루트 Actor 묶음 단위로 정해진다(GN 6.14절, NWD57): 클라이언트에서는 복제로 받은 것이 아니고 Actor와 그 component·소유 객체 어디에도 복제 클래스가 없는 묶음만 참이다. 그런 묶음의 구역은 클라이언트에서도 돌아야 하므로 복제 클래스가 아닌 곳은 빼지 않는다. 복제 클래스의 instance는 클라이언트에서 언제나 거짓이므로(복제를 끊고 남긴 객체, 클라이언트가 직접 만든 것, 로컬 Actor에 붙인 component도) 빼도 동작이 같다. component가 물은 `Owner.HasAuthority`도 자기와 같은 답이다. 조건식은 권한 시험까지만 남긴다. `&&`에서 권한 시험 뒤의 항은 함께 뺀다(`HasAuthority && Roll < DropRate()`의 판정식이 실리지 않게). 뺀 항도 뺀 자리다: 권한 시험이 참이라 그 항을 평가하게 되면 아래의 fault다. 조기 반환 관용구(§3.15) 뒤의 나머지 블록도 같은 구역이다.
+- **뺀 자리에 도달하면** fault `StrippedCode`(`FAULT 5`)다(SD89). 위 규칙에서는 도달할 수 없으므로 엔진 구현의 오류를 드러내는 안전망이다. 지나가면 뺀 구역의 `return`·대입이 정하던 흐름과 값이 조용히 달라진다. 복제되지 않는 Actor에 복제 component를 붙인 경우도 여기에 오지 않으며, 엔진이 개발 빌드에서 따로 경고한다(`net.repl.local_replicated_class`).
+- **맞지 않는 실행 파일:** 서버 코드를 뺀 프로그램을 서버 코드가 있는 실행 파일(Game·Editor·Server)에서, 클라이언트 코드를 뺀 프로그램을 클라이언트 코드가 있는 실행 파일에서 시작하면 게임 session이 거부한다(`Unsupported`). 빼지 않은 프로그램은 어디서나 돈다. 쿠킹(`asset-cook --sparks-program`)은 실행하지 않으므로 뺀 프로그램도 받는다. 뺀 값이 다른 목록으로 reload하는 것도 거부한다.
 - AOT(§12.5)도 같은 typed IR에서 생성하므로 같은 규칙이다.
 
 ### 14.8 복제 schema
@@ -224,7 +227,7 @@ class Dash : ScriptableComponent, NetSteppable {
 |---|---|---|
 | EI7a (완료 — 2026-12-22) | 컴파일러의 진단: `@net`·`@rpc` 인자(S0623, 인자 `Predicted`의 S1113), S1009, 재정의의 `@rpc` 금지와 `Caller`, `RpcTime`·`FromNetwork`의 이름·타입 판정(시험 schema), `?` 없는 `@net` 객체 필드의 S1002, `on Disable`·`on Destroy`의 RPC 금지, 진입 본문에 엔진 interface 구현 추가, 언어 서버 완성·hover | 없음. `RpcTime`·`FromNetwork`의 코드 생성은 EI7d다. 그때까지 읽는 자리에서 `ContractViolation`으로 멈춘다. 엔진 schema에 `SessionPlayer`·`NetRpcTime`이 생기기 전에는 `Caller`·`RpcTime`이 S0321이다(지금 문맥 이름은 객체 참조만 낼 수 있고 `NetRpcTime`은 값 struct다) |
 | EI7b | 컴파일러: 표준 복제 타입(S1011), `NetSteppable`·예측 필드(S1010), schema 절과 S1012 | GN NW5(schema·직렬화기)·NW11(`NetSteppable`)의 형식 확정 |
-| EI7c | 컴파일러·쿠킹: `StripCode` | BuildTargets의 `ROCKS_WITH_SERVER_CODE` |
+| EI7c (완료 — 2026-12-22) | 컴파일러·도구·적재: `CodeStrip`(§14.7) | BuildTargets의 `ROCKS_WITH_SERVER_CODE`(있음). 설치 SDK로 하는 게임 빌드는 아직 Game·Editor 타깃만 받으므로(`GamePlanning`), 실제 Client·Server 게임 빌드는 SDK가 그 변형을 실을 때부터다 |
 | EI7d | 실행부 `ScriptNet`: 복제·RPC·수신 단계·`RpcTime`·R4(GN NW15의 몫) | GN NW5–NW7 |
 | EI7e | 실행부: 예측(장부·난수·`Changed` 묶기) | EI7d, GN NW11 |
 
