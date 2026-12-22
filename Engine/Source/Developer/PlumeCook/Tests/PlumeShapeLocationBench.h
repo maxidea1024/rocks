@@ -124,14 +124,6 @@ inline void SlWrite(BenchChain& chain, StringView name, StringView type, const f
     chain.Write(name, type, bytes);
 }
 
-// 정수형(int·bool·enum) 입력을 기본값과 다를 때 쓴다.
-inline void SlWriteInt(BenchChain& chain, StringView name, StringView type, int32 value,
-                       int32 base) noexcept {
-    if (value != base) {
-        chain.Write(name, type, plume_compiler_test::IntBytes({value}));
-    }
-}
-
 // 앞 모듈의 Particles.Position 쓰기다(Shape Origin 기본값).
 inline void SlWriteOrigin(BenchChain& chain, const VmVec3& origin) noexcept {
     chain.Write(SlPositionName, "position",
@@ -165,7 +157,7 @@ inline void SlFinishCall(BenchFunctionEmitter& function, Guid call) noexcept {
 // 행 row의 bool 속성 name이 flag인가(참은 정규 mask −1).
 inline bool SlFlagIs(plume_compiler_test::DataRun& data, StringView name, usize row,
                      bool flag) noexcept {
-    return data.OutInt(name, 0, row) == (flag ? VmTrue : 0);
+    return data.OutInt(name, 0, row) == BenchBool(flag);
 }
 
 inline bool SlFlagIs(BenchExecution& run, StringView name, usize row, bool flag) noexcept {

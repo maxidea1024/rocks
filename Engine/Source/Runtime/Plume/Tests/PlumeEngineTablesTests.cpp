@@ -5,6 +5,8 @@
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeExecutionState.h>
+#include <Plume/PlumeExecutionStateManagement.h>
+#include <Plume/PlumeExecutionStateSource.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <TestSupport/Test.h>
 
@@ -141,6 +143,39 @@ TEST(Plume_EngineTypes) {
     CHECK(members[0].name == "ID");
     CHECK(members[0].type == PlumeTypes::Int);
     CHECK(!PlumeTypeRegistry::ClearsEachFrame(emitterId.Value()));
+}
+
+// 실행 상태 출처·관리 enum이다(06.12.24절 PUD126 — UE ENiagaraExecutionStateSource·
+// ENiagaraExecutionStateManagement 이름·값 그대로, Management의 숨긴 Num은 없다). 관리 앞의 넷은
+// 실행 상태와 값이 같다(UE static_assert).
+TEST(Plume_EngineExecutionStateEnums) {
+    REQUIRE(RegisterPlumeEngineTypes());
+    const StringView sources[] = {"Scalability", "Internal", "Owner", "InternalCompletion"};
+    const StringView managements[] = {"Awaken", "SleepAndLetParticlesFinish",
+                                      "SleepAndClearParticles", "KillImmediately",
+                                      "KillAfterParticlesFinish"};
+    const struct {
+        StringView typeName;
+        Span<const StringView> names;
+    } tables[] = {{PlumeExecutionStateSourceTypeName, Span<const StringView>(sources)},
+                  {PlumeExecutionStateManagementTypeName, Span<const StringView>(managements)}};
+    for (const auto& table : tables) {
+        auto type = PlumeTypeRegistry::Find(table.typeName);
+        REQUIRE(type);
+        const Span<const PlumeEnumValue> values = PlumeTypeRegistry::EnumValues(type.Value());
+        REQUIRE(values.Size() == table.names.Size());
+        for (usize entry = 0; entry < values.Size(); ++entry) {
+            CHECK(values[entry].name == table.names[entry]);
+            CHECK(values[entry].value == static_cast<int32>(entry));
+            CHECK(!values[entry].hidden);
+        }
+    }
+
+    CHECK(static_cast<int32>(PlumeExecutionStateSource::InternalCompletion) == 3);
+    CHECK(static_cast<int32>(PlumeExecutionStateManagement::KillImmediately) ==
+          static_cast<int32>(PlumeExecutionState::Complete));
+    CHECK(static_cast<int32>(PlumeExecutionStateManagement::SleepAndClearParticles) ==
+          static_cast<int32>(PlumeExecutionState::InactiveClear));
 }
 
 TEST(Plume_EngineSpawnTypes) {
