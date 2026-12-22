@@ -135,9 +135,14 @@ Result<void> SaveGameSubsystem::SubmitSave(ObjectRegistry& registry, ObjectHandl
 
     Array<uint8> content(allocator_);
     SaveDescription description;
-    if (auto encoded = EncodeSaveData(registry, registry.OwnerAccess(), data, content, description);
-        !encoded) {
-        return encoded;
+    {
+        // 다른 Registry의 문맥 안에서 불러도 된다(결과 콜백은 엔진 객체의 문맥에서 온다).
+        ObjectAccessScope scope(registry.OwnerAccess());
+        if (auto encoded =
+                EncodeSaveData(registry, registry.OwnerAccess(), data, content, description);
+            !encoded) {
+            return encoded;
+        }
     }
 
     description.savedAt = DateTime::UtcNow();

@@ -109,7 +109,8 @@ using SaveListCallback = Function<void(Result<Array<SaveSlotInfo>>&&)>;
 // 종료: 엔진이 끝날 때 받아 둔 저장과 지우기를 모두 끝낸다. EndPlay나 OnEngineShutdown에서 한
 // 마지막 저장도 파일에 남는다. 결과를 전하지 못한 읽기는 이미 읽었더라도 Cancelled다.
 //
-// 스레드: 게임 스레드 전용이다. 콜백 안에서 새 요청을 해도 된다.
+// 스레드: 게임 스레드 전용이다. 콜백 안에서 새 요청을 해도 된다. Load의 콜백은 객체를 만든
+// Registry의 접근 문맥 안에서 부르므로 받은 객체를 바로 쓸 수 있다.
 class ROCKS_SAVEGAME_API SaveGameSubsystem final : public EngineSubsystem {
 public:
     static EngineSubsystemType Type() noexcept;

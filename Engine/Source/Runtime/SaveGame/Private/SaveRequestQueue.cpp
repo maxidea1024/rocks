@@ -101,7 +101,7 @@ Result<void> SaveRequestQueue::Close() noexcept {
     }
 
     // 남은 작업을 모두 실행한 뒤 스레드를 끝낸다.
-    const Result<void> stopped = lane_.Shutdown();
+    Result<void> stopped = lane_.Shutdown();
     if (!stopped) {
         platform::Fatal("The save thread could not be stopped");
     }

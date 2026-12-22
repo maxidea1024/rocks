@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Function.h>
 #include <Core/Result.h>
+#include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <SaveGame/SaveGameSubsystem.h>
 #include <SaveGame/SaveSlotStore.h>

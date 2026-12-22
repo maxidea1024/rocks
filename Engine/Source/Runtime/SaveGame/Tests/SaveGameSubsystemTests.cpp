@@ -459,7 +459,50 @@ TEST(SaveGame_SubsystemRefusesLoadsIntoEndingWorld) {
     CHECK(again.calls == 0);
 }
 
-// 결과를 전하는 콜백이 World를 파괴해도 된다. 파괴는 프레임 끝으로 미뤄지고 뒤의 결과도 전한다.
+// 콜백 안에서 받은 객체를 바로 쓰고, 다른 요청의 콜백 안에서 World 객체를 저장할 수 있다. 엔진은
+// 콜백을 엔진 객체의 접근 문맥에서 부른다.
+TEST(SaveGame_CallbacksUseWorldObjects) {
+    SaveScratchDirectory folder;
+    REQUIRE(folder.created);
+    SaveEngine scene(folder.View());
+    REQUIRE(scene.configured);
+    REQUIRE(scene.Start());
+    World* world = scene.MakeWorld();
+    REQUIRE(world != nullptr);
+    ObjectRegistry* objects = &world->Objects();
+    RootRef<HeroSave> hero = scene.MakeHero(*objects, 75);
+    REQUIRE(hero.IsValid());
+    ErrorCode saved = ErrorCode::NotFound;
+    auto onFound = SaveFoundCallback::TryCreate(
+        scene.allocator,
+        [&scene, &saved, objects, handle = hero.Handle()](Result<bool>&&) noexcept {
+            const auto result = scene.Saves().Save(*objects, handle, SaveSlot{"Main"});
+            saved = result ? ErrorCode::None : result.Error();
+        });
+    REQUIRE(onFound);
+    auto exists = scene.Saves().Exists(SaveSlot{"Main"}, Move(onFound.Value()));
+    REQUIRE(exists);
+    REQUIRE(scene.Settle());
+    CHECK(saved == ErrorCode::None);
+
+    uint32 coins = 0;
+    auto onLoaded = SaveLoadedCallback::TryCreate(
+        scene.allocator, [&coins, objects](Result<LoadedSave>&& loaded) noexcept {
+            if (loaded) {
+                HeroSave* copy = SaveEngine::Hero(*objects, loaded.Value().data.Handle());
+                coins = copy != nullptr ? copy->coins : 0;
+            }
+        });
+    REQUIRE(onLoaded);
+    auto loading = scene.Saves().Load(*objects, SaveSlot{"Main"}, {}, Move(onLoaded.Value()));
+    REQUIRE(loading);
+    REQUIRE(scene.Settle());
+    CHECK(coins == 75);
+    hero.Reset();
+}
+
+// 결과를 전하는 콜백이 World를 파괴해도 된다. 프레임 시작의 파괴는 그 자리에서 끝나므로, 그 World에
+// 객체를 만들 뒤의 읽기는 Cancelled를 한 번 받는다.
 TEST(SaveGame_CallbackMayDestroyWorld) {
     SaveScratchDirectory folder;
     REQUIRE(folder.created);
@@ -482,7 +525,7 @@ TEST(SaveGame_CallbackMayDestroyWorld) {
     REQUIRE(scene.Settle());
     CHECK(destroyed);
     CHECK(loaded.calls == 1);
-    CHECK(loaded.error == ErrorCode::NotFound);
+    CHECK(loaded.error == ErrorCode::Cancelled);
 }
 
 // 저장 Subsystem 뒤에 초기화되는 게임 Subsystem이다. 정리될 때 저장 Subsystem은 아직 있지만 요청은

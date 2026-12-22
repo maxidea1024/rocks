@@ -141,6 +141,9 @@ void SaveReadRequest::Publish() noexcept {
         return;
     }
 
+    // 엔진은 프레임 시작 작업을 엔진 객체의 문맥에서 부른다. 객체를 만들 Registry의 문맥으로
+    // 바꾸고, 콜백도 그 안에서 불러 받은 객체를 바로 쓸 수 있게 한다.
+    ObjectAccessScope scope(registry_.OwnerAccess());
     if (!outcome_) {
         Send(Result<LoadedSave>::Failure(outcome_.Error()));
         return;
