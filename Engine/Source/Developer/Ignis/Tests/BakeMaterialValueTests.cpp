@@ -133,7 +133,9 @@ struct ValueScene {
         return SyncMaterialReferences(Gather(), Representative(id), changed).IsOk();
     }
 
-    bool Build(AssetId id, BuiltValues& out) noexcept {
+    // id 조합을 번역하고 값을 만든다. shared가 있으면 값은 그 모듈로 만든다(추출이 variantHash가
+    // 같은 조합의 번역을 나눠 쓰는 길).
+    bool Build(AssetId id, BuiltValues& out, const BuiltValues* shared = nullptr) noexcept {
         Allocator& allocator = fixture.env.allocator;
         const ObjectHandle representative = Representative(id);
         MaterialTranslationPrepared prepared(allocator);
@@ -161,7 +163,7 @@ struct ValueScene {
         inputs.access = fixture.set.Access();
         inputs.catalog = &catalog;
         inputs.prepared = &prepared;
-        inputs.module = &out.translation.module;
+        inputs.module = shared != nullptr ? &shared->translation.module : &out.translation.module;
         inputs.representative = representative;
         inputs.asset = id;
         auto status = BuildBakeMaterialValues(allocator, inputs, out.values);
@@ -244,7 +246,7 @@ Result<void> BuildParameterGraph(ValueScene& scene, TestMaterialGraph& graph) no
         graph.ToSurface(sums[2], "BaseColor")};
     for (const Result<void>& step : steps) {
         if (!step) {
-            return step;
+            return Result<void>::Failure(step.Error());
         }
     }
 
@@ -345,7 +347,7 @@ TEST(BakeMaterialValues_InstanceChainOverrides) {
     BuiltValues middle(allocator);
     BuiltValues leaf(allocator);
     REQUIRE(scene.Build(RootId, root) && scene.Build(MiddleId, middle) &&
-            scene.Build(LeafId, leaf));
+            scene.Build(LeafId, leaf, &root));
     CHECK(root.status == BakeMaterialValueStatus::Ready);
     CHECK(middle.status == BakeMaterialValueStatus::Ready);
     CHECK(leaf.status == BakeMaterialValueStatus::Ready);
@@ -384,6 +386,51 @@ TEST(BakeMaterialValues_InstanceChainOverrides) {
     CHECK(root.values.slotTextures[0] == scene.Representative(BrickId));
     CHECK(middle.values.slotTextures[0] == stone);
     CHECK(leaf.values.slotTextures[0] == stone);
+}
+
+// 그래프가 같고 파라미터 기본값만 다른 두 루트는 번역을 나누고 값은 각자 것이다. 다른 그래프의
+// 모듈을 주면 연결할 수 없다(LinkFailed — 추출은 IGN033 detail 3으로 낸다).
+TEST(BakeMaterialValues_SharedModule) {
+    ValueScene scene;
+    REQUIRE(scene.ready);
+    const auto makeGloss = [&](AssetId id, StringView path, Guid parameter, float value) noexcept {
+        return MakeTestMaterial(
+            scene.fixture.set, id, path, [&](TestMaterialGraph& graph, Material&) noexcept {
+                material::ScalarParameterProperties gloss;
+                gloss.parameterName = scene.Intern("Gloss");
+                gloss.parameterId = parameter;
+                gloss.defaultValue = value;
+                if (auto added = graph.Add(TestMaterialNode(1), "Material.ScalarParameter", gloss);
+                    !added) {
+                    return added;
+                }
+
+                return graph.ToSurface(TestMaterialNode(1), "BaseColor");
+            });
+    };
+    REQUIRE(makeGloss(RootId, "/Game/Ignis/M_GlossA", GlossId, RootGloss));
+    REQUIRE(makeGloss(MiddleId, "/Game/Ignis/M_GlossB", GlossId, MiddleGloss));
+    REQUIRE(makeGloss(LeafId, "/Game/Ignis/M_Other", TintId, LeafGloss));
+    Allocator& allocator = scene.fixture.env.allocator;
+    BuiltValues first(allocator);
+    BuiltValues second(allocator);
+    BuiltValues other(allocator);
+    REQUIRE(scene.Build(RootId, first) && scene.Build(MiddleId, second, &first) &&
+            scene.Build(LeafId, other, &first));
+    CHECK(second.variantHash == first.variantHash);
+    CHECK(first.status == BakeMaterialValueStatus::Ready);
+    CHECK(second.status == BakeMaterialValueStatus::Ready);
+    CHECK(other.status == BakeMaterialValueStatus::LinkFailed);
+
+    SupplyFixture f;
+    BakeMaterialSupply firstSupply(f.table, first.values, f.view);
+    BakeMaterialSupply secondSupply(f.table, second.values, f.view);
+    const material::IrModule& module = first.translation.module;
+    const SuppliedWords firstGloss = SupplyParameter(firstSupply, module, GlossId);
+    const SuppliedWords secondGloss = SupplyParameter(secondSupply, module, GlossId);
+    REQUIRE(firstGloss.result && secondGloss.result);
+    CHECK(FloatOf(firstGloss.words[0]) == RootGloss);
+    CHECK(FloatOf(secondGloss.words[0]) == MiddleGloss);
 }
 
 // 같은 함수를 두 번 부르면 같은 parameterId가 호출 scope마다 다른 파라미터다. 한 호출의 override는
@@ -548,7 +595,7 @@ TEST(BakeMaterialValues_Collection) {
                                           graph.ToSurface(sum, "BaseColor")};
             for (const Result<void>& step : steps) {
                 if (!step) {
-                    return step;
+                    return Result<void>::Failure(step.Error());
                 }
             }
 
@@ -651,6 +698,27 @@ TEST(BakeMaterialValues_ProfileApproximation) {
         CHECK(scan.ProfileApproximate(false) == item.approximate);
         CHECK(scan.ProfileApproximate(true) == item.approximateOverridden);
     }
+}
+
+// 근사 진단 위치의 순서: 근사 값 → profile → 정점 평가 조합의 미분이다.
+TEST(BakeMaterialValues_ApproximateSiteOrder) {
+    BakeScanSite time;
+    time.op = material::IrOp::Extern;
+    BakeScanSite profile;
+    profile.op = material::IrOp::SubsurfaceProfile;
+    BakeScanSite derivative;
+    derivative.op = material::IrOp::Ddx;
+    EvalFixture f;
+    BakeMaterialScan scan(f.allocator);
+    CHECK(scan.ApproximateSite(true, true) == nullptr);
+    scan.derivative = derivative;
+    CHECK(scan.ApproximateSite(true, false) == nullptr);
+    CHECK(scan.ApproximateSite(true, true) == &scan.derivative.Value());
+    scan.profile = profile;
+    CHECK(scan.ApproximateSite(false, true) == &scan.derivative.Value());
+    CHECK(scan.ApproximateSite(true, true) == &scan.profile.Value());
+    scan.approximate = time;
+    CHECK(scan.ApproximateSite(true, true) == &scan.approximate.Value());
 }
 
 // 인스턴스 사슬의 profile override는 조합 값에 남는다(번역 키는 같다).

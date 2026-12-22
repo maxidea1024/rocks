@@ -79,6 +79,21 @@ struct BakeMaterialScan {
     bool ProfileApproximate(bool overridden) const noexcept {
         return profile.HasValue() && (assignsProfile || overridden);
     }
+
+    // 조합의 근사 진단 위치다(IGN021은 조합마다 하나): 처음 닿은 근사 값, 없으면 런타임 행과 다를
+    // 수 있는 profile, 없으면 정점 평가 조합(vertexEvaluated)의 미분이다. 근사가 없으면 null이다.
+    const BakeScanSite* ApproximateSite(bool overridesProfile,
+                                        bool vertexEvaluated) const noexcept {
+        if (approximate.HasValue()) {
+            return &approximate.Value();
+        }
+
+        if (ProfileApproximate(overridesProfile)) {
+            return &profile.Value();
+        }
+
+        return vertexEvaluated && derivative.HasValue() ? &derivative.Value() : nullptr;
+    }
 };
 
 // module을 훑어 out을 채운다(앞 값을 비운다). traits는 그 번역의 유효 traits다(world 노멀

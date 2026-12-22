@@ -337,8 +337,7 @@ Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcep
     return BuildValues(pass, representative.Value(), record);
 }
 
-// 조합의 공간과 근사 진단이다(IGN021 — 조합마다 한 번: 처음 닿은 근사 값, 없으면 기본 행과 다를 수
-// 있는 subsurface profile, 없으면 정점 평가 조합의 미분).
+// 조합의 공간과 근사 진단이다(IGN021 — 조합마다 한 번, 위치는 BakeMaterialScan::ApproximateSite).
 Result<void> FinishRecord(ExtractState& state, MaterialRecord& record) noexcept {
     if (record.translation == NoMaterialTranslation) {
         return Result<void>::Success();
@@ -348,15 +347,8 @@ Result<void> FinishRecord(ExtractState& state, MaterialRecord& record) noexcept 
     record.space = scan.space;
     const bool overridesProfile = record.values && record.values->overridesProfile;
     const bool vertexEvaluated = record.space == BakeMaterialSpace::Instance && record.vertexUser;
-    const bake_material::BakeScanSite* site = nullptr;
-    if (scan.approximate.HasValue()) {
-        site = &scan.approximate.Value();
-    } else if (scan.ProfileApproximate(overridesProfile)) {
-        site = &scan.profile.Value();
-    } else if (vertexEvaluated && scan.derivative.HasValue()) {
-        site = &scan.derivative.Value();
-    }
-
+    const bake_material::BakeScanSite* site =
+        scan.ApproximateSite(overridesProfile, vertexEvaluated);
     if (site == nullptr) {
         return Result<void>::Success();
     }

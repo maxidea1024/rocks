@@ -959,8 +959,12 @@ Result<void> MaterialCookSources::AddCollection(const MaterialCookGatherContext&
     FlattenedParameterCollection flat(*allocator_);
     auto flattened = FlattenParameterCollection(*context.registry, context.access, object, flat);
     if (!flattened) {
-        // base 순환·너무 깊은 사슬은 열지 못한 참조다(번역이 컬렉션 없음으로 진단한다).
-        return flattened.Error() == ErrorCode::CorruptData ? Result<void>::Success() : flattened;
+        // base 순환·너무 깊은 사슬·손상된 참조는 열지 못한 참조다(번역이 컬렉션 없음으로 진단한다).
+        if (flattened.Error() == ErrorCode::CorruptData) {
+            return Result<void>::Success();
+        }
+
+        return flattened;
     }
 
     auto owned = UniquePtr<OwnedCollection>::TryMake(*allocator_, *allocator_);

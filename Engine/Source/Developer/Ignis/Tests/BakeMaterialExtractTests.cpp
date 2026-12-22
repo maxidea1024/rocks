@@ -400,7 +400,7 @@ TEST(BakeMaterialExtract_StatusScan) {
                                      graph.ToSurface(pass, "BaseColor")};
                                  for (const Result<void>& step : steps) {
                                      if (!step) {
-                                         return step;
+                                         return Result<void>::Failure(step.Error());
                                      }
                                  }
 
@@ -411,6 +411,54 @@ TEST(BakeMaterialExtract_StatusScan) {
     PrintDiagnostics(passed);
     CHECK(passed.status == BakeExtractStatus::Ok);
     CHECK(CountMaterialDiagnostics(passed) == 0);
+}
+
+// SubsurfaceProfile 모델이어도 저장 결과는 profile 행을 읽지 않으므로 인스턴스 profile override가
+// 있어도 근사 진단이 없다(결정 IGD53).
+TEST(BakeMaterialExtract_ProfileNotReached) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    const AssetId root = TestMaterialId(65);
+    const AssetId child = TestMaterialId(66);
+    REQUIRE(MakeTestMaterial(
+        fixture.set, root, "/Game/Ignis/M_Skin", [](TestMaterialGraph& graph, Material&) noexcept {
+            const Guid color = TestMaterialNode(1);
+            const Guid skin = TestMaterialNode(2);
+            material::SurfaceFromShadingModelProperties surface;
+            surface.shadingModelOverride = material::ShadingModelPreset::SubsurfaceProfile;
+            Array<nodegraph::GraphEdge>& edges = graph.document.graphs[0].edges;
+            const Result<void> steps[] = {
+                graph.Add(color, "Material.Constant3"),
+                graph.Add(skin, "Material.SurfaceFromShadingModel", surface),
+                graph.Connect(color, "Result", skin, "BaseColor")};
+            for (const Result<void>& step : steps) {
+                if (!step) {
+                    return Result<void>::Failure(step.Error());
+                }
+            }
+
+            // 출력의 표면을 skin 노드로 바꾼다(첫 간선은 시험 그래프의 표면 → 출력이다).
+            edges[0].fromNode = skin;
+            return Result<void>::Success();
+        }));
+    REQUIRE(MakeTestInstance(fixture.set, child, "/Game/Ignis/MI_Skin", root,
+                             [](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
+                                MaterialInstance& value) noexcept {
+                                 value.overrideSubsurfaceProfile = true;
+                                 return Result<void>::Success();
+                             }));
+    REQUIRE(UseMaterial(fixture, CornellPart::Floor, root));
+    REQUIRE(UseMaterial(fixture, CornellPart::Ceiling, child));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    CHECK(result.status == BakeExtractStatus::Ok);
+    CHECK(CountMaterialDiagnostics(result) == 0);
+    const BakeMaterialCombo* rootCombo = FindCombo(result, root);
+    const BakeMaterialCombo* childCombo = FindCombo(result, child);
+    REQUIRE(rootCombo != nullptr && childCombo != nullptr);
+    CHECK(rootCombo->variantHash == childCombo->variantHash);
 }
 
 // 공간 판정: 인스턴스 값을 읽으면 인스턴스 공간이다(14.9.1절).
