@@ -54,7 +54,7 @@
 | IGD44 | 라이트맵 할당이 없는 인스턴스(가림 전용)의 인스턴스 공간 머티리얼은 정점에서 평가하고 hit에서 보간한다(14.9.5절, IGN021) | 재질 공간 값으로: 정점 색·world 값이 조용히 빠진다. 할당 없는 인스턴스에 임시 UV 배치: 가림 메시마다 IG2 배치를 돌려야 하고 해상도 근거가 없다 |
 | IGD45 | Grayscale 수동 감마 근사(`MATERIAL_MANUAL_GRAYSCALE_SRGB`)는 굽기에 적용하지 않는다(14.9.4절) | 호스트 형식대로 적용: 빌드 값은 이미 정확히 선형화되어 두 번 바뀐다 |
 | IGD46 | 표면 채널 다섯을 모두 `lightBake` 번역 하나로 평가한다(14.9.5절) | UE처럼 Translucent·Modulate 색만 Lightmass 상수 없는 번역: 그 값은 내보내기 view의 시점 값에 기대 뜻이 없고 번역이 둘로 는다 |
-| IGD47 | 재질 공간 한 변을 2의 거듭제곱으로 올리고, 이방성 filter는 Trilinear로 평가한다(14.9.4·14.9.5절) | UE `TruncToInt` 크기: GPU 백엔드 배열 층이 크기 등급마다 하나라 층이 크기 수만큼 는다. 이방성 재현: GPU마다 표본 방식이 달라 기준이 없다 |
+| IGD47 | 재질 공간 한 변을 2의 거듭제곱으로 올리고, 이방성 filter는 mip filter가 같은 등방 filter로 평가한다(점 mip → Bilinear, 선형 mip → Trilinear — 14.9.4·14.9.5절, 개정 50) | UE `TruncToInt` 크기: GPU 백엔드 배열 층이 크기 등급마다 하나라 층이 크기 수만큼 는다. 이방성 재현: 표본 수와 자리를 구현이 정해 대조할 기준이 없다. 둘 다 Trilinear(개정 49까지): 기본 그룹의 점 mip을 섞어 화면과 다르다 |
 | IGD48 | 해석기의 초월 함수는 float 피연산자를 double DeterministicMath로 계산해 한 번 반올림한 값이다. DXC가 펼치는 함수(`exp`·`log`·`log10`·`pow`·`atan2`)는 특수값만 전개식의 IEEE 결과, 드라이버가 정하는 DXIL 연산(`tan`·`asin`·`acos`·`atan`·`sinh`·`cosh`·`tanh`)은 수학 극한을 따른다(14.9.2절 — 개정 32 고침) | GPU 전개식 재현(`exp2(y·log2 x)` 등을 float로 그대로): GPU마다 근사 오차가 달라 재현할 기준이 없고 정확도만 떨어진다. CRT 함수: 기계마다 값이 다르다 |
 | IGD49 | WARP 대조는 생성 원문 전체를 8 × 8 렌더 타깃 픽셀 셰이더로 그려 Preview 결과를 읽는다(14.9.7절) | 연산마다 손으로 쓴 compute 셰이더: 생성 원문을 거치지 않아 원문 식과의 차이를 못 잡고, compute 미분은 SM6.6 quad 규칙에 기대야 한다 |
 | IGD50 | 해석기는 비정규 수를 IEEE 그대로 보존하고, WARP 대조는 비정규 수와 ±0을 같은 분류로 본다 | FTZ로 평가: DXC에 `-denorm`을 주지 않아 GPU 처리가 정해지지 않으므로 기준이 없고, CPU 결정성은 보존으로도 같다. 비정규 수를 대조에서 뺌: 곱하기·`Convert` 경계 시험이 없어진다 |
@@ -64,7 +64,7 @@
 | IGD54 | 컬렉션 기본값 펼치기(base 사슬·override·UE 배치)는 Material 모듈 공용 함수 `FlattenParameterCollection` 하나이고 쿠킹 layout 계산도 이 함수를 쓴다 | 굽기에 따로 두기: 같은 배치를 두 곳에서 계산한다(공용 유틸리티 중복 금지). 런타임 렌더러가 컬렉션 버퍼를 채울 때도 같은 함수다 |
 | IGD55 | 굽기의 파라미터 표·연결은 쿠킹 처리기에서 뺀 공용 클래스 `MaterialTranslationLinker`(MaterialCook)와 `ApplyMaterialInstanceOverrides`(Material)로 만든다. 연결 실패는 오류(IGN033)다(개정 42) | `ResolveMaterialInstanceParameters`만 부르기: 에디터 패키지의 쿠킹 표가 비어 인스턴스 override가 조용히 빠진다. 굽기 전에 머티리얼을 쿠킹하기: 셰이더 묶음까지 만들어야 하고 쿠킹 대상에는 `lightBake` 번역이 없다. IR 기본값으로 대신하기: 틀린 값을 조용히 굽는다 |
 | IGD56 | 파라미터에 기대는 Uniform 식 가운데 상수 프로그램이 접는 부분은 해석기가 계산하지 않고, 런타임 함수 `EvaluateMaterialConstants`가 만든 상수 블록 칸을 읽는다. 그 함수의 초월 함수는 DeterministicMath로 바꾼다(개정 46) | 셰이더 규칙으로 계산하고 오차 줄로 대조(개정 41–45): 0 제수·반올림·나머지의 뜻이 달라 구운 값이 화면과 다르다. 해석기에 preshader 규칙을 한 벌 더 두기: 같은 규칙이 두 곳에 생긴다. CRT를 그대로 두기: 구운 결과가 기계마다 다르다 |
-| IGD57 | 머티리얼 텍스처 값에는 쿠킹 view swizzle을 적용하지 않는다(Normalmap만 적용 — 14.9.4절) | 적용한 값: 런타임 view는 항등이라 LOD 그룹이 데이터인 단일 채널 텍스처의 Data 표본이 런타임과 다르다. Normalmap까지 뺌: ASTC 노멀의 Y를 읽지 못한다 |
+| IGD57 | 머티리얼 텍스처 값에는 쿠킹 view swizzle을 적용하지 않는다. ASTC 노멀 배치만 A를 G로 옮긴다(14.9.4절 — 개정 50) | 적용한 값: 런타임 view는 항등이라 LOD 그룹이 데이터인 단일 채널 텍스처의 Data 표본이 런타임과 다르다. Normalmap만 적용(개정 49): 비압축으로 대체된 노멀의 B·A를 잃는다. 아무것도 하지 않음: ASTC 노멀의 Y를 읽지 못한다 |
 | IGD58 | 텍스처 검사(크기·샘플러·진단)와 texel 빌드를 나누고, texel은 캐시에 없는 표면이 쓰는 것만 byte 상한 묶음으로 만든다(14.9.4절) | 장면 텍스처를 모두 풀어 둠: 4096² 사슬 한 장이 약 341 MB라 메모리가 텍스처 수에 비례한다. float16으로 줄여 모두 둠: 값이 바뀌고 비례는 그대로다 |
 
 ### 15.2 UE와 다른 점
@@ -96,7 +96,7 @@
 | Grayscale 수동 감마(단일 채널 sRGB 없는 형식) | 그 형식 렌더면 적용 | 적용 안 함(빌드 값이 이미 선형) | IGD45 |
 | Translucent·Modulate 색 내보내기 | Lightmass 상수 없는 컴파일러(내보내기 view 값) | `lightBake` 번역 하나 | IGD46 |
 | 재질 공간 표면 크기 | 기본 크기 × 배율 `TruncToInt` | 2의 거듭제곱으로 올림 | IGD47 |
-| 이방성 filter | GPU 이방성 표본 | Trilinear | IGD47 |
+| 이방성 filter | GPU 이방성 표본(짧은 축으로 mip을 고름) | mip filter가 같은 등방 표본(긴 축으로 mip을 고름 — 두 축 비율이 다르면 더 흐림) | IGD47 |
 | `StaticLightingLevelScale` | CPU Lightmass 표본 간격·반경 배율 | 두지 않음(GPU Lightmass도 쓰지 않음) | 5.4절 |
 | 반사 capture | 굽기 때 capture를 찍어 결과에 저장 | 실행 중 capture가 라이트맵을 표본 | 11.7절 |
 | `Float3Packed` 아주 작은 값 | 2⁻⁴⁶ 미만(0·float32 비정규 포함)에서 비정규 shift가 32 이상(정의되지 않은 동작 — x86은 shift & 31이라 2⁻⁴⁷이 3.05e−5) | 0(수학적 결과) | 결정성(IG1a 리뷰) |
@@ -121,6 +121,7 @@
 
 ### 15.3 개정 기록
 
+- 개정 50(2026-12-22): IG4a4 설계 리뷰 반영(15.4절 리뷰 9) — `OnlyFirstMip` 판정을 쿠킹과 공유, 이방성은 mip filter가 같은 등방 filter로(IGD47), 캐시 키에 합성 원본·저장된 mip·`OnlyFirstMip`, 채널은 늘 `Stored`(IGD57), Border 색 성분, 유한하지 않은 좌표, cube 면 순서 Z·Y·X, `DescribeTextureLinear`과 빌드의 설정 검사 공유, 상수 블록 평가 시점, 합성 참조 검사, WARP 조건
 - 개정 49(2026-12-22): IG4a4 세부 — `BuildTextureLinear`은 이미 mip 전부를 냄(선택 항목 삭제), 머티리얼 값은 swizzle 없이(IGD57), 검사와 빌드 나눔·byte 상한 묶음(IGD58), 공급은 `Texture(slot)`만, 표본 식·고정값, 닿은 slot만 검사, Bias 표본도 미분, IGN034 원인 코드, WARP 텍스처 경우
 - 개정 48(2026-12-22): IG4a3c 구현 — 상수 블록 만들기·평가 두 함수와 파일, 시험 공급은 float 배열, WARP 경우 11개(덮는 연산 89개)
 - 개정 47(2026-12-22): IG4a3b·IG4a3c 리뷰 반영 — 상수 블록을 만들기(번역 직후)와 평가(텍스처 크기를 안 뒤)로 나눔, 닿은 `TextureSize`만 크기 요구, profile 연결은 기본 행 하나, NaN bit 고정, 캐시 키에 닿은 멤버의 배치와 값, 손상 모듈 범위 검사, 시험 보충
@@ -169,6 +170,27 @@
 - 개정 1(2026-12-16): 초안. IG0 범위 전부(1–15장). 사용자 결정 반영: 이름 Ignis·서술형 이름 유지(1.4절), WorldSettings 정식 구현 선행(IGD14), 없는 기반을 임시안으로 메우지 않음(하늘 capture 전부 계산 — 4.3절, 볼륨 라이트맵 레벨 나누기 — 9.5.2절).
 
 ### 15.4 리뷰
+
+리뷰 9(2026-12-22, IG4a4 텍스처 설계 — 14.9.4절 개정 49, 서브에이전트 하나, 읽기 전용, 코드·D3D11.3 명세 대조). 지적 18건, 모두 반영했다(개정 50). 높음 셋과 M2·M7·M9는 코드로 다시 확인했다. D3D 명세에 대한 지적(M1·M4–M6)은 명세 원문을 다시 대조하지 않았다. 그 가운데 Border 색과 면 순서는 WARP 시험이 확인한다.
+
+| 지적 | 반영 |
+| --- | --- |
+| H1 `OnlyFirstMip`이면 늘 mip 0 하나 — 쿠킹은 조건이 더 있음 | 공용 함수 `TextureKeepsOnlyFirstMip` |
+| H2 `AnisotropicPoint`를 Trilinear로 — 기본 그룹이 모두 점 mip | 점 mip → Bilinear, IGD47 고침 |
+| H3 캐시 키에 합성 원본·저장된 mip·mip 옵션이 없음 | 키 항목 보충(14.9.5절) |
+| M1 Border 색의 없는 성분 | 형식의 성분 수로 G·B = 0, A = 1 |
+| M2 정점 단계 gather가 계약 위반이 됨 | gather 제외 |
+| M3 `Normalmap` 전부 `Swizzled`면 비압축 노멀의 B·A를 잃음 | 늘 `Stored`, ASTC 노멀만 A → G(IGD57 고침) |
+| M4 무한대 좌표를 모두 0으로 | 주소 방식마다 |
+| M5 NaN λ의 근거 | 우리 고정값이라고 적고 대조에서 뺌 |
+| M6 cube 면 같은 절댓값 순서 | Z, Y, X |
+| M7 `DescribeTextureLinear`의 크기·오류가 빌드와 갈릴 수 있음 | 편향 없는 크기, 설정 검사 공유, `fitZ` 대조 |
+| M8 상수 블록 평가 시점이 두 절에서 다름 | 14.9.5절 순서 4 하나 |
+| M9 검사가 합성 참조를 열지 않음 | `DescribeTextureComposite`까지 |
+| L1 WARP 오차, L2 미분 타원 변환 | 조건·처음 오차, 하지 않음을 기록 |
+| L3 빌드 중 메모리 | 3배로 셈 |
+| L4 없는 override 에셋 | UE 규칙(부모 값) 기록 |
+| L5 External 시험, L6 문구 | 손으로 만든 IR, 문구 고침 |
 
 리뷰 8(2026-12-19, IG4 설계 — 14.9절, 서브에이전트 하나, 읽기 전용, 코드·UE 5.8 대조). 지적 15건, 모두 반영했다.
 
