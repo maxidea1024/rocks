@@ -230,7 +230,7 @@ UE 5.8 확인 사실(UnrealEd/Private):
 - `EditorViewportGizmoSpace::Parent`를 셋째 값으로 더한다. `LevelViewportGizmo::Frame`이 Parent이고 크기 모드가 아니면 축을 `WorldQuaternion() × 상대 회전의 역`으로 준다. 이 식은 붙인 socket과 앵커 회전을 포함하고, 절대 회전을 켠 것은 World 축이 된다(UE와 같은 결과).
 - 끌기 수학, 가이드, 잡기는 틀의 축만 읽으므로 고치지 않는다. 여러 actor를 고르면 모두 마지막 것의 부모 축을 쓴다(UE와 같다).
 - 명령 셋을 더한다: World Space·Local Space·Parent Space(`EditorViewport` 도메인 23–25, 라디오, 단축키 없음, 글과 툴팁은 UE). `CycleSpace`는 셋을 돈다.
-- 툴바 좌표계 단추를 나뉜 단추로 바꾼다. 왼쪽은 지금처럼 순환이고, 툴팁에 지금 좌표계 이름과 단축키를 보인다. 오른쪽 화살표는 라디오 셋의 메뉴다. `ToolBarBuilder`에 나뉜 단추가 없으므로 `AddSplitButton`을 더한다.
+- 툴바 좌표계는 단추 둘을 붙여 놓는다. 앞 단추는 지금처럼 순환이고, 툴팁에 지금 좌표계 이름과 단축키를 보인다. 뒤에 붙은 좁은 세로 말줄임 단추는 라디오 셋의 메뉴를 연다(UE `SlimToolBarSettingsComboButton`). `ToolBarBuilder::AddSettingsComboButton`과 `ToolBarStyle::settingsComboButton`·`settingsComboButtonPadding`(앞 단추 칸 여백만큼 당김)을 더하고, `AddIconCommand`는 툴팁을 덮어쓸 수 있게 한다.
 - Parent 아이콘은 자체 SVG(`Viewport/Parent` — 위 상자와 아래 상자를 잇는 계층 모양)다. World·Local과 같은 선 굵기로 그린다.
 - 컴포넌트 트리(47장 CT1)에서 컴포넌트를 고르면 그 컴포넌트의 부모 축을 쓴다. 같은 식이라 따로 할 일이 없다.
 

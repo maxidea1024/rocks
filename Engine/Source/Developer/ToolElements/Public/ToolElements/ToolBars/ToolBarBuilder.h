@@ -48,9 +48,10 @@ public:
                     VectorImageKey icon = {}, const Text& labelOverride = {}) noexcept;
     // 아이콘만 있는 commands 목록의 명령 버튼이다(UE LabelOverride 빈 글 — 새 viewport 툴바
     // Transform 묶음처럼 글 없이 아이콘·툴팁만 둔다). 넘침 메뉴에서는 명령 이름이 보인다. 나머지는
-    // 위 AddCommand와 같다.
+    // 위 AddCommand와 같다. toolTip을 주면 명령 설명 대신 보인다(단축키는 그대로 붙는다 — 지금
+    // 값을 함께 알리는 순환 단추).
     void AddIconCommand(Guid id, const CommandList& commands, MenuCheckKind check,
-                        VectorImageKey icon) noexcept;
+                        VectorImageKey icon, const Text& toolTip = {}) noexcept;
     // 동작 버튼이다(action의 execute·canExecute·isChecked·check를 쓴다 — check가 None이 아니면
     // 토글). toolTip이 비면 action의 툴팁 문구를 쓴다.
     void AddButton(const Text& label, VectorImageKey icon, MenuAction action,
@@ -62,6 +63,15 @@ public:
     // 블록의 FUIAction CanExecute — 넘침 메뉴의 하위 메뉴 항목도 같다).
     void AddComboButton(const Text& label, VectorImageKey icon, MenuFill fill,
                         const Text& toolTip = {}, Delegate<bool()> canExecute = {}) noexcept;
+    // 바로 앞 단추의 선택지를 여는 좁은 콤보다(UE split button의 오른쪽 — settingsComboButton).
+    // 툴바에서는 앞 단추에 맞닿은 세로 말줄임만 보이고, label은 접근 이름과 넘침 메뉴의 하위 메뉴
+    // 이름이다. label이 비면 원인 로그와 함께 뺀다.
+    //
+    // 사용 예(누르면 순환, 옆을 누르면 고르기):
+    //   bar.AddIconCommand(CycleId, commands, MenuCheckKind::None, icon);
+    //   bar.AddSettingsComboButton(Loc("View.Space", "Coordinate System"), fillSpaces);
+    void AddSettingsComboButton(const Text& label, MenuFill fill,
+                                const Text& toolTip = {}) noexcept;
     // 위젯 칸이다(factory는 툴바용·넘침 메뉴용으로 부른다). noIndent면 blockPadding, 아니면
     // indentedBlockPadding이다(UE AddWidget bNoIndent).
     void AddWidget(const Text& label, ToolBarWidgetFactory factory, bool noIndent = false) noexcept;
@@ -89,7 +99,11 @@ public:
 private:
     // commands(null이면 NotFound) 목록의 명령 버튼이다(iconOnly면 글이 없다).
     void AddCommandFrom(Guid id, const CommandList* commands, MenuCheckKind check, bool iconOnly,
-                        VectorImageKey icon, const Text& labelOverride) noexcept;
+                        VectorImageKey icon, const Text& labelOverride,
+                        const Text& toolTip) noexcept;
+    // 콤보 블록을 만들어 넣는다(settings면 선택지 콤보).
+    void AddComboBlock(const Text& label, VectorImageKey icon, MenuFill fill, const Text& toolTip,
+                       Delegate<bool()> canExecute, bool settings) noexcept;
     // 새 블록을 만든다(실패하면 상태에 남기고 null).
     SharedPtr<ToolBarBlock> NewBlock(ToolBarBlockKind kind, const Text& label, VectorImageKey icon,
                                      const Text& toolTip) noexcept;

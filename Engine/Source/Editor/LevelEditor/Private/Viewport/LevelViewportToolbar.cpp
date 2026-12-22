@@ -44,10 +44,33 @@ constexpr ui::VectorImageKey LevelViewportGizmoModeIcons[] = {
 };
 static_assert(sizeof(LevelViewportGizmoModeIcons) / sizeof(LevelViewportGizmoModeIcons[0]) ==
               static_cast<size_t>(EditorViewportGizmoMode::Scale) + 1);
-constexpr ui::VectorImageKey LevelViewportWorldSpaceIcon =
-    ui::VectorImageKey::FromPath("Viewport/World");
-constexpr ui::VectorImageKey LevelViewportLocalSpaceIcon =
-    ui::VectorImageKey::FromPath("Viewport/Local");
+
+// 좌표계마다 순환 버튼의 아이콘과 툴팁이다(42.8절 9 — UE GetIconFromCoordSystem,
+// CoordinateSystemTooltipSingleChord. 단축키는 툴바가 붙인다). 순서는 EditorViewportGizmoSpace 값
+// 순서다.
+struct LevelViewportGizmoSpaceLook {
+    ui::VectorImageKey icon;
+    TextLiteral toolTip;
+};
+
+constexpr LevelViewportGizmoSpaceLook LevelViewportGizmoSpaceLooks[] = {
+    {ui::VectorImageKey::FromPath("Viewport/World"),
+     Loc("LevelEditor.ViewportToolbar.WorldSpaceToolTip",
+         "World Space. Click to cycle between coordinate systems.")},
+    {ui::VectorImageKey::FromPath("Viewport/Local"),
+     Loc("LevelEditor.ViewportToolbar.LocalSpaceToolTip",
+         "Local Space. Click to cycle between coordinate systems.")},
+    {ui::VectorImageKey::FromPath("Viewport/Parent"),
+     Loc("LevelEditor.ViewportToolbar.ParentSpaceToolTip",
+         "Parent Space. Click to cycle between coordinate systems.")},
+};
+static_assert(sizeof(LevelViewportGizmoSpaceLooks) / sizeof(LevelViewportGizmoSpaceLooks[0]) ==
+              static_cast<size_t>(EditorViewportGizmoSpace::Parent) + 1);
+
+constexpr TextLiteral LevelViewportGizmoSpaceLabel =
+    Loc("LevelEditor.ViewportToolbar.CoordinateSystem", "Coordinate System");
+constexpr TextLiteral LevelViewportGizmoSpaceToolTip =
+    Loc("LevelEditor.ViewportToolbar.CoordinateSystemToolTip", "Select between coordinate systems");
 
 // 콤보 툴팁이다(UE UnrealEdViewportToolbar — Camera·View Modes는 글이 지금 값이다).
 constexpr TextLiteral LevelViewportCameraToolTip =
@@ -184,17 +207,35 @@ Result<void> LevelViewportToolbar::FillLeft(ui::ToolBarBuilder& bar,
     }
 
     // Transform 묶음이다(UE 새 viewport 툴바 왼쪽 — 모드 버튼은 아이콘만, 고른 것이 눌린 모양,
-    // 좌표계 버튼 아이콘은 지금 좌표계다 — 바뀌면 패널이 다시 짓기를 요청한다).
-    bar.BeginSection(LevelViewportToolbarLeftSection, false);
+    // 좌표계 버튼 아이콘은 지금 좌표계다 — 바뀌면 패널이 다시 짓기를 요청한다). 묶음마다 세로
+    // 구분선이 선다: 모드 | 좌표계 | 카메라·보기 모드 | 표시·성능·설정(44장 STD298).
+    bar.BeginSection(LevelViewportToolbarLeftSection);
     for (const EditorViewportGizmoModeCommand& command : EditorViewportGizmoModeCommands) {
         bar.AddIconCommand(command.id, *commands, ui::MenuCheckKind::Radio,
                            LevelViewportGizmoModeIcons[static_cast<usize>(command.mode)]);
     }
 
-    bar.AddIconCommand(
-        EditorViewportCycleCoordinateSystemCommand, *commands, ui::MenuCheckKind::None,
-        gizmo->Space() == EditorViewportGizmoSpace::World ? LevelViewportWorldSpaceIcon
-                                                          : LevelViewportLocalSpaceIcon);
+    auto spaces = MakeFill(panel, &LevelViewportToolbar::FillGizmoSpaces);
+    if (!spaces) {
+        return Result<void>::Failure(spaces.Error());
+    }
+
+    bar.AddSeparator();
+    const LevelViewportGizmoSpaceLook& look =
+        LevelViewportGizmoSpaceLooks[static_cast<usize>(gizmo->Space())];
+    bar.AddIconCommand(EditorViewportCycleCoordinateSystemCommand, *commands,
+                       ui::MenuCheckKind::None, look.icon, Text(look.toolTip));
+    bar.AddSettingsComboButton(Text(LevelViewportGizmoSpaceLabel), Move(spaces.Value()),
+                               Text(LevelViewportGizmoSpaceToolTip));
+    return Result<void>::Success();
+}
+
+Result<void> LevelViewportToolbar::FillGizmoSpaces(ui::MenuBuilder& menu,
+                                                   LevelViewportPanel& panel) noexcept {
+    for (const EditorViewportGizmoSpaceCommand& command : EditorViewportGizmoSpaceCommands) {
+        AddLevelViewportCommand(menu, panel, command.id, ui::MenuCheckKind::Radio);
+    }
+
     return Result<void>::Success();
 }
 
@@ -221,13 +262,14 @@ Result<void> LevelViewportToolbar::FillRight(ui::ToolBarBuilder& bar,
     // 바뀌면 패널이 다시 짓기를 요청한다). Show·Performance and Scalability·Settings는 아이콘만이다
     // (UE CreateShowSubmenu LabelOverride 빈 글).
     const EditorViewportView& viewport = panel.Viewport();
-    bar.BeginSection(LevelViewportToolbarRightSection, false);
+    bar.BeginSection(LevelViewportToolbarRightSection);
     bar.AddComboButton(Text(EditorViewportTypeCommandOf(viewport.ViewportType()).label),
                        LevelViewportCameraIcon, Move(camera.Value()),
                        Text(LevelViewportCameraToolTip));
     bar.AddComboButton(Text(EditorViewportViewModeCommandOf(viewport.ViewMode()).name),
                        LevelViewportViewModeIcon, Move(modes.Value()),
                        Text(LevelViewportViewModesToolTip));
+    bar.AddSeparator();
     bar.AddComboButton(Text(), LevelViewportShowIcon, Move(show.Value()),
                        Text(LevelViewportShowToolTip));
     bar.AddComboButton(Text(), LevelViewportPerformanceIcon, Move(performance.Value()),

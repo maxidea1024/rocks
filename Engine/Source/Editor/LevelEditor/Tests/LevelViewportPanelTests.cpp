@@ -80,6 +80,8 @@ ui::KeyReply PressViewportPanelFrameKey(LevelViewportPanel& panel) noexcept {
 constexpr double ViewportPanelGizmoParentX = -200.0;
 constexpr double ViewportPanelGizmoParentY = 50.0;
 constexpr double ViewportPanelGizmoParentYaw = 90.0;
+// Parent 좌표계 시험의 자식 자기 회전(도)이다 — 부모 축과 달라야 Local과 가려진다.
+constexpr double ViewportPanelGizmoChildYaw = 30.0;
 constexpr double ViewportPanelGizmoParentScale = 2.0;
 constexpr double ViewportPanelGizmoChildX = 100.0;
 // 이동 축 손잡이 가운데(gizmo 단위 — 축 시작 20 + 길이 49 + 화살표 절반 10)다.
@@ -478,7 +480,19 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     CHECK(commands->Execute(EditorViewportCycleCoordinateSystemCommand));
     CHECK(gizmo->Space() == EditorViewportGizmoSpace::Local);
     CHECK(commands->Execute(EditorViewportCycleCoordinateSystemCommand));
+    CHECK(gizmo->Space() == EditorViewportGizmoSpace::Parent);
+    CHECK(commands->Execute(EditorViewportCycleCoordinateSystemCommand));
     CHECK(gizmo->Space() == EditorViewportGizmoSpace::World);
+    // 고르기 명령은 라디오다(42.8절 9).
+    for (const EditorViewportGizmoSpaceCommand& command : EditorViewportGizmoSpaceCommands) {
+        CHECK(commands->Execute(command.id));
+        CHECK(gizmo->Space() == command.space);
+        for (const EditorViewportGizmoSpaceCommand& other : EditorViewportGizmoSpaceCommands) {
+            CHECK(commands->IsChecked(other.id) == (other.id == command.id));
+        }
+    }
+
+    CHECK(commands->Execute(EditorViewportWorldSpaceCommand));
     // 키 E는 패널 명령 목록으로 Rotate Mode다(UE 단축키).
     CHECK(panel
               .OnKeyEvent(ui::KeyEvent{.input = input::InputEvent::KeyDown(input::Key::E),
@@ -752,6 +766,65 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
         });
     REQUIRE(restored);
     REQUIRE(restored.Value());
+    world->FlushDeferredEditEffects();
+
+    // Parent 좌표계(42.8절 9): 자식이 따로 돌아 있어도 X 손잡이는 부모의 X 축이다. 그 축으로 끌면
+    // 상대 위치가 X만 바뀐다.
+    auto spun =
+        world->With<SceneComponent>(childRoot, [&childStart](SceneComponent& scene) noexcept {
+            Transform value = childStart;
+            value.rotation = Quatd::FromUnitAxisAngle(
+                Vec3d::UnitZ(), math::DegreesToRadians(ViewportPanelGizmoChildYaw));
+            return scene.SetRelativeTransform(value).IsOk();
+        });
+    REQUIRE(spun);
+    REQUIRE(spun.Value());
+    world->FlushDeferredEditEffects();
+    CHECK(commands->Execute(EditorViewportTranslateModeCommand));
+    CHECK(commands->Execute(EditorViewportParentSpaceCommand));
+    const Vec3d parentX = parentFrame.rotation.GetAxisX();
+    const Optional<Vec2d> parentAxis = ViewportPanelGizmoPixel(
+        *projection, childWorld, parentX, ViewportPanelTranslateHandleUnits, pointer.dpiScale);
+    REQUIRE(parentAxis);
+    pointer.pixel = *parentAxis;
+    gizmo->OnHover(Optional<EditorViewportPointer>(pointer));
+    REQUIRE(gizmo->Hovered() == EditorViewportGizmoPart::TranslateX);
+    REQUIRE(gizmo->OnLeftDown(pointer));
+    pointer.pixel += (*parentAxis - *originPixel);
+    gizmo->OnLeftDrag(pointer);
+    gizmo->OnLeftUp(pointer);
+    world->FlushDeferredEditEffects();
+    const Vec3d alongParent = ViewportPanelRelative(*world, childRoot).translation;
+    CHECK(alongParent.x > childStart.translation.x + ViewportPanelGizmoTolerance);
+    CHECK(math::Abs(alongParent.y - childStart.translation.y) <= ViewportPanelGizmoTolerance);
+    CHECK(math::Abs(alongParent.z - childStart.translation.z) <= ViewportPanelGizmoTolerance);
+    REQUIRE(scene.levels->Commands().Undo(header).IsSuccess());
+    world->FlushDeferredEditEffects();
+
+    // 크기 모드는 Local이지만 고른 좌표계는 남는다.
+    CHECK(commands->Execute(EditorViewportScaleModeCommand));
+    CHECK(gizmo->Space() == EditorViewportGizmoSpace::Parent);
+    CHECK(commands->Execute(EditorViewportTranslateModeCommand));
+
+    // 부모가 없는 actor는 Parent에서 자기 회전과 무관하게 World 축이다.
+    const ObjectHandle rootOnly[] = {parent.created};
+    REQUIRE(OutlinerActions::Select(target, rootOnly).IsSuccess());
+    const Optional<Vec2d> rootHandle =
+        ViewportPanelGizmoPixel(*projection, parentFrame.translation, Vec3d::UnitX(),
+                                ViewportPanelTranslateHandleUnits, pointer.dpiScale);
+    REQUIRE(rootHandle);
+    pointer.pixel = *rootHandle;
+    gizmo->OnHover(Optional<EditorViewportPointer>(pointer));
+    CHECK(gizmo->Hovered() == EditorViewportGizmoPart::TranslateX);
+    gizmo->OnHover(Optional<EditorViewportPointer>());
+    CHECK(commands->Execute(EditorViewportWorldSpaceCommand));
+    REQUIRE(OutlinerActions::Select(target, dragged).IsSuccess());
+    auto unspun =
+        world->With<SceneComponent>(childRoot, [&childStart](SceneComponent& scene) noexcept {
+            return scene.SetRelativeTransform(childStart).IsOk();
+        });
+    REQUIRE(unspun);
+    REQUIRE(unspun.Value());
     world->FlushDeferredEditEffects();
 
     // 절대 위치 자식: 상대 위치가 곧 world 위치다 — 부모 틀을 거치지 않고 X만 바뀐다.

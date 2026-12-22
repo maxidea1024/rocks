@@ -162,13 +162,17 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
             return ElementResult::Failure(combo.Error());
         }
 
-        auto made = combo.Value()->Initialize({.block = block,
-                                               .kind = kind_,
-                                               .style = &style,
-                                               .showLabel = showLabel,
-                                               .focusable = kind_ == ToolBarKind::Normal});
+        auto made = combo.Value()->Initialize(
+            {.block = block,
+             .kind = kind_,
+             .style = &style,
+             .comboStyle = block->settings ? &style.settingsComboButton : nullptr,
+             .showLabel = showLabel && !block->settings,
+             .focusable = kind_ == ToolBarKind::Normal});
         if (made) {
-            made = combo.Value()->SetSlotPlacement({.padding = style.comboButtonPadding});
+            made = combo.Value()->SetSlotPlacement(
+                {.padding = block->settings ? style.settingsComboButtonPadding
+                                            : style.comboButtonPadding});
         }
 
         return made ? ElementResult::Success(combo.Value()) : ElementResult::Failure(made.Error());

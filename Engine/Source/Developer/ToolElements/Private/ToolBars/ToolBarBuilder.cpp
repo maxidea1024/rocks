@@ -97,22 +97,22 @@ void ToolBarBuilder::Push(SharedPtr<ToolBarBlock> block, bool noIndent) noexcept
 
 void ToolBarBuilder::AddCommand(Guid id, MenuCheckKind check, VectorImageKey icon,
                                 const Text& labelOverride) noexcept {
-    AddCommandFrom(id, commands_.Get(), check, false, icon, labelOverride);
+    AddCommandFrom(id, commands_.Get(), check, false, icon, labelOverride, Text());
 }
 
 void ToolBarBuilder::AddCommand(Guid id, const CommandList& commands, MenuCheckKind check,
                                 VectorImageKey icon, const Text& labelOverride) noexcept {
-    AddCommandFrom(id, &commands, check, false, icon, labelOverride);
+    AddCommandFrom(id, &commands, check, false, icon, labelOverride, Text());
 }
 
 void ToolBarBuilder::AddIconCommand(Guid id, const CommandList& commands, MenuCheckKind check,
-                                    VectorImageKey icon) noexcept {
-    AddCommandFrom(id, &commands, check, true, icon, Text());
+                                    VectorImageKey icon, const Text& toolTip) noexcept {
+    AddCommandFrom(id, &commands, check, true, icon, Text(), toolTip);
 }
 
 void ToolBarBuilder::AddCommandFrom(Guid id, const CommandList* commands, MenuCheckKind check,
-                                    bool iconOnly, VectorImageKey icon,
-                                    const Text& labelOverride) noexcept {
+                                    bool iconOnly, VectorImageKey icon, const Text& labelOverride,
+                                    const Text& toolTip) noexcept {
     if (!status_) {
         return;
     }
@@ -129,7 +129,8 @@ void ToolBarBuilder::AddCommandFrom(Guid id, const CommandList* commands, MenuCh
     const Text noLabel;
     const Text& commandLabel = labelOverride.IsEmpty() ? info->label : labelOverride;
     auto block = NewBlock(checkable ? ToolBarBlockKind::Toggle : ToolBarBlockKind::Button,
-                          iconOnly ? noLabel : commandLabel, icon, info->description);
+                          iconOnly ? noLabel : commandLabel, icon,
+                          toolTip.IsEmpty() ? info->description.Clone() : toolTip.Clone());
     if (!block) {
         return;
     }
@@ -206,6 +207,23 @@ void ToolBarBuilder::AddToggle(const Text& label, VectorImageKey icon, Delegate<
 
 void ToolBarBuilder::AddComboButton(const Text& label, VectorImageKey icon, MenuFill fill,
                                     const Text& toolTip, Delegate<bool()> canExecute) noexcept {
+    AddComboBlock(label, icon, Move(fill), toolTip, Move(canExecute), false);
+}
+
+void ToolBarBuilder::AddSettingsComboButton(const Text& label, MenuFill fill,
+                                            const Text& toolTip) noexcept {
+    if (status_ && label.IsEmpty()) {
+        Log::Warning(LogToolBarBuilder, "Toolbar settings combo skipped: it has no label");
+        DropNextBlockLook();
+        return;
+    }
+
+    AddComboBlock(label, {}, Move(fill), toolTip, {}, true);
+}
+
+void ToolBarBuilder::AddComboBlock(const Text& label, VectorImageKey icon, MenuFill fill,
+                                   const Text& toolTip, Delegate<bool()> canExecute,
+                                   bool settings) noexcept {
     if (!status_) {
         return;
     }
@@ -222,6 +240,7 @@ void ToolBarBuilder::AddComboButton(const Text& label, VectorImageKey icon, Menu
     }
 
     block->fill = shared.Value();
+    block->settings = settings;
     block->canExecute = Move(canExecute);
     Push(Move(block));
 }

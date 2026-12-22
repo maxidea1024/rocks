@@ -499,6 +499,64 @@ TEST(ToolElements_ToolBarOverflowMenuMapsBlockKinds) {
     CHECK(widgets == 2);
 }
 
+TEST(ToolElements_ToolBarSettingsComboAttachesToButton) {
+    // 선택지 콤보(Docs/Design/RocksStrata 42.8절 9): 앞 단추에 맞닿은 세로 말줄임이고 글자는 보이지
+    // 않는다. 누르면 메뉴가 열리고 넘침 메뉴에서는 label 하위 메뉴다. label 없는 것은 빠진다.
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    const auto fill = []() noexcept {
+        return MenuFill::CreateLambda([](MenuBuilder& menu) noexcept {
+            menu.AddEntry(Text::FromValue("Inner"), {});
+            return Result<void>::Success();
+        });
+    };
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    builder.AddIconCommand(SaveId, *fixture.commands, MenuCheckKind::None, icons::Plus,
+                           Invariant("Now saving"));
+    builder.AddSettingsComboButton(Invariant("Choices"), fill());
+    builder.AddSettingsComboButton({}, fill());
+    auto made = builder.MakeToolBar();
+    auto box = SharedPtr<SizeBox>::TryMake(fixture.bench.allocator, fixture.bench.allocator);
+    REQUIRE(made && box);
+    fixture.toolbar = made.Value();
+    REQUIRE(box.Value()->SetWidthOverride(200.0f));
+    REQUIRE(box.Value()->SetSlotPlacement({.horizontal = StackAlignment::Start}));
+    REQUIRE(box.Value()->TryAddChild(fixture.toolbar));
+    REQUIRE(fixture.bench.Make(box.Value()));
+    REQUIRE(fixture.bench.Frame());
+    ToolBar& toolbar = *fixture.toolbar;
+    REQUIRE(toolbar.BlockCount() == 2 && !toolbar.IsOverflowing());
+    CHECK(toolbar.BlockAt(0)->toolTip.IsIdentical(Invariant("Now saving")));
+    CHECK(toolbar.BlockAt(1)->settings);
+    auto* combo = ElementCast<ToolBarComboButton>(toolbar.BlockElement(1));
+    REQUIRE(combo && toolbar.BlockElement(0));
+    CHECK(combo->DefaultAccessibleText().IsIdentical(Invariant("Choices")));
+    // 그려지는 폭은 말줄임과 여백뿐이고, 높이는 단추와 같다.
+    const ComboButtonStyle& look = toolbar.Style().settingsComboButton;
+    CHECK(combo->GetDesiredSize().x == look.downArrow.imageSize.x + look.downArrowPadding.x +
+                                           look.downArrowPadding.z + look.button.normalPadding.x +
+                                           look.button.normalPadding.z);
+    CHECK(combo->GetDesiredSize().y == toolbar.BlockElement(0)->GetDesiredSize().y);
+    REQUIRE(fixture.Click(*combo));
+    REQUIRE(fixture.bench.Frame());
+    CHECK(combo->IsOpen());
+    combo->Close();
+
+    REQUIRE(box.Value()->SetWidthOverride(4.0f));
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(toolbar.IsBlockClipped(1));
+    REQUIRE(fixture.bench.Frame());
+    ToolBarComboButton* overflow = toolbar.OverflowButton();
+    REQUIRE(overflow && fixture.Click(*overflow));
+    REQUIRE(fixture.bench.Frame());
+    auto* panel = StaticElementCast<MenuPanel>(overflow->MenuContent());
+    REQUIRE(panel && panel->ChildCount() > 0);
+    auto* row = panel->FindRow(panel->ChildAt(panel->ChildCount() - 1));
+    REQUIRE(row);
+    CHECK(row->HasSubMenu() && row->LabelText() == "Choices");
+}
+
 TEST(ToolElements_ToolBarClosesClippedMenus) {
     ToolBarFixture fixture;
     REQUIRE(fixture.MakeCommands());
@@ -516,7 +574,7 @@ TEST(ToolElements_ToolBarClosesClippedMenus) {
     auto box = SharedPtr<SizeBox>::TryMake(fixture.bench.allocator, fixture.bench.allocator);
     REQUIRE(made && box);
     fixture.toolbar = made.Value();
-    REQUIRE(box.Value()->SetWidthOverride(100.0f));
+    REQUIRE(box.Value()->SetWidthOverride(140.0f));
     // 시험대 Overlay가 폭 상자를 늘리지 않게 왼쪽에 둔다.
     REQUIRE(box.Value()->SetSlotPlacement({.horizontal = StackAlignment::Start}));
     REQUIRE(box.Value()->TryAddChild(fixture.toolbar));
@@ -542,7 +600,7 @@ TEST(ToolElements_ToolBarClosesClippedMenus) {
     REQUIRE(overflow && fixture.Click(*overflow));
     REQUIRE(fixture.bench.Frame());
     REQUIRE(overflow->IsOpen());
-    REQUIRE(box.Value()->SetWidthOverride(100.0f));
+    REQUIRE(box.Value()->SetWidthOverride(140.0f));
     REQUIRE(fixture.bench.Frame());
     REQUIRE(!toolbar.IsOverflowing());
     REQUIRE(fixture.bench.Frame());

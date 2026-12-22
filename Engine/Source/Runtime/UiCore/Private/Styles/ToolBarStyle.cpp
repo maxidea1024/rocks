@@ -53,6 +53,23 @@ Vec4 Horizontal(float value) noexcept {
     return {value, 0.0f, value, 0.0f};
 }
 
+// 앞 단추의 선택지 콤보다(UE SlimToolBarSettingsComboButton — StarshipCoreStyle.cpp 2439–2449행:
+// 가로 여백 4, 내용 여백 0, 세로 말줄임, 화살표 여백 (1, 0)). 말줄임 그림이 아이콘보다 4 크므로(24
+// 대 20) 세로 여백을 2로 두어 옆 단추와 높이를 맞춘다. bar의 button·comboButton·buttonPadding을
+// 정한 뒤 부른다.
+void SetSettingsCombo(ToolBarStyle& bar, const StyleSpacing& space) noexcept {
+    ComboButtonStyle& combo = bar.settingsComboButton;
+    combo = bar.comboButton;
+    combo.button = bar.button;
+    combo.button.normalPadding = {space.small, space.xxSmall, space.small, space.xxSmall};
+    combo.button.pressedPadding = Pressed(combo.button.normalPadding);
+    combo.contentPadding = {};
+    combo.downArrow =
+        StyleBrush::SvgForeground(icons::EllipsisVerticalNarrow, icons::EllipsisVerticalNarrowSize);
+    combo.downArrowPadding = {space.hairline, 0.0f, space.hairline, 0.0f};
+    bar.settingsComboButtonPadding = {-bar.buttonPadding.z, 0.0f, bar.buttonPadding.z, 0.0f};
+}
+
 } // namespace
 
 namespace detail {
@@ -115,7 +132,6 @@ ToolBarStyle MakeSlimToolBarStyle(const StyleMetrics& metrics) noexcept {
     bar.background = StyleBrush::Color(ThemeSlot::Panel);
     bar.backgroundPadding = {space.small, SlimToolBarBackgroundPaddingY, space.small,
                              SlimToolBarBackgroundPaddingY};
-    bar.comboButtonPadding = {};
     bar.buttonPadding = Horizontal(space.small);
     bar.checkBoxPadding = Horizontal(space.medium);
     bar.separator = StyleBrush::Color(ThemeSlot::Recessed);
@@ -138,6 +154,11 @@ ToolBarStyle MakeSlimToolBarStyle(const StyleMetrics& metrics) noexcept {
     button.normalPadding = {space.medium, space.small, space.medium, space.small};
     button.pressedPadding = Pressed(button.normalPadding);
     bar.button = button;
+    // 콤보도 옆 단추와 같은 여백이다(Docs/Design/RocksStrata 44장 STD298). UE는 단추 여백 (2, 1)·칸
+    // 여백 0이라 올림 바탕이 아이콘과 화살표에 붙어 답답하다.
+    bar.comboButton.button = button;
+    bar.comboButtonPadding = bar.buttonPadding;
+    SetSettingsCombo(bar, space);
 
     // 토글: ToggleButtonCheckbox + 여백 (8, 4, 8, 4)(UE 2416–2417행).
     bar.toggleButton = MakeToggleButtonCheckBoxStyle(metrics);

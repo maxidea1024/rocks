@@ -84,6 +84,14 @@ Result<void> DefineEditorViewportCommands(ui::CommandSet& set) noexcept {
         return added;
     }
 
+    for (const EditorViewportGizmoSpaceCommand& command : EditorViewportGizmoSpaceCommands) {
+        if (auto added = AddViewportCommand(set, command.id, command.label, command.description,
+                                            ui::KeyChord{});
+            !added) {
+            return added;
+        }
+    }
+
     return AddViewportCommand(set, EditorViewportCycleCoordinateSystemCommand,
                               EditorViewportCycleCoordinateSystemLabelText,
                               EditorViewportCycleCoordinateSystemDescriptionText,

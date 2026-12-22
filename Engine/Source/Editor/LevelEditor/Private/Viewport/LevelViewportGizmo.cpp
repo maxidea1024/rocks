@@ -186,8 +186,17 @@ void LevelViewportGizmo::SetSpace(EditorViewportGizmoSpace space) noexcept {
 }
 
 void LevelViewportGizmo::CycleSpace() noexcept {
-    SetSpace(space_ == EditorViewportGizmoSpace::World ? EditorViewportGizmoSpace::Local
-                                                       : EditorViewportGizmoSpace::World);
+    switch (space_) {
+    case EditorViewportGizmoSpace::World:
+        SetSpace(EditorViewportGizmoSpace::Local);
+        return;
+    case EditorViewportGizmoSpace::Local:
+        SetSpace(EditorViewportGizmoSpace::Parent);
+        return;
+    case EditorViewportGizmoSpace::Parent:
+        SetSpace(EditorViewportGizmoSpace::World);
+        return;
+    }
 }
 
 Result<void> LevelViewportGizmo::Append(SceneViewElements& out) noexcept {
@@ -414,13 +423,21 @@ Optional<EditorViewportGizmoFrame> LevelViewportGizmo::Frame() const noexcept {
             continue;
         }
 
-        const bool local =
-            space_ == EditorViewportGizmoSpace::Local || mode_ == EditorViewportGizmoMode::Scale;
-        auto frame = world->With<SceneComponent>(root, [local](SceneComponent& scene) noexcept {
+        // 크기 모드는 고른 좌표계와 상관없이 Local이다(고른 값은 남는다 — UE GetCoordSystem).
+        const EditorViewportGizmoSpace space =
+            mode_ == EditorViewportGizmoMode::Scale ? EditorViewportGizmoSpace::Local : space_;
+        auto frame = world->With<SceneComponent>(root, [space](SceneComponent& scene) noexcept {
             EditorViewportGizmoFrame value;
             value.origin = scene.WorldLocation();
-            if (local) {
-                const Quatd rotation = scene.WorldQuaternion();
+            if (space != EditorViewportGizmoSpace::World) {
+                Quatd rotation = scene.WorldQuaternion();
+                if (space == EditorViewportGizmoSpace::Parent) {
+                    // world = 부모 × 상대이므로 상대의 역을 뒤에 곱하면 부모 회전이다(UE
+                    // GetParentSpaceCoordinateSystem). 부모가 없거나 절대 회전이면 단위(World
+                    // 축)다.
+                    rotation = rotation * scene.RelativeTransform().rotation.Conjugate();
+                }
+
                 value.axisX = rotation.GetAxisX();
                 value.axisY = rotation.GetAxisY();
                 value.axisZ = rotation.GetAxisZ();

@@ -55,8 +55,14 @@ struct ToolBarStyle {
     ButtonStyle button{};
     CheckBoxStyle toggleButton{};
     ComboButtonStyle comboButton{};
+    // 앞 단추의 선택지를 여는 좁은 콤보다(UE SettingsComboButton — 세로 말줄임 그림만,
+    // ToolBarBuilder::AddSettingsComboButton).
+    ComboButtonStyle settingsComboButton{};
     Vec4 buttonPadding{};
     Vec4 comboButtonPadding{};
+    // 선택지 콤보의 칸 여백이다. 왼쪽 음수가 앞 단추의 buttonPadding을 지워 둘이 맞닿는다(UE는 한
+    // 블록 안에 둘을 붙인다 — SToolBarComboButtonBlock bIsSplitButton).
+    Vec4 settingsComboButtonPadding{};
     Vec4 checkBoxPadding{};
     Vec4 blockPadding{};
     Vec4 indentedBlockPadding{};

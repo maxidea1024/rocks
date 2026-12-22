@@ -23,11 +23,12 @@ enum class EditorViewportGizmoMode : uint8 {
     Scale
 };
 
-// gizmo 좌표계다(UE COORD_World·COORD_Local — Ctrl+`). 크기 모드는 늘 Local이다(쓰는 쪽이 틀을
-// actor 축으로 준다).
+// gizmo 좌표계다(UE COORD_World·COORD_Local·COORD_Parent — Ctrl+`). Parent는 붙은 부모의 축이고
+// 부모가 없으면 World와 같다(42.8절 9). 크기 모드는 늘 Local이다(쓰는 쪽이 틀을 actor 축으로 준다).
 enum class EditorViewportGizmoSpace : uint8 {
     World,
-    Local
+    Local,
+    Parent
 };
 
 // gizmo 부위다(UE ETransformGizmoPartIdentifier의 축·평면·화면·arcball·균일).

@@ -85,7 +85,7 @@ public:
 
     // 좌표계를 바꾼다(끄는 중이면 무시).
     void SetSpace(EditorViewportGizmoSpace space) noexcept;
-    // World ↔ Local이다(UE CycleTransformGizmoCoordSystem).
+    // World → Local → Parent → World다(UE OnCycleCoordinateSystem).
     void CycleSpace() noexcept;
 
     // 지금 viewport 카메라로 gizmo를 out에 더한다(선택이 없으면 아무것도 없다). 오류는

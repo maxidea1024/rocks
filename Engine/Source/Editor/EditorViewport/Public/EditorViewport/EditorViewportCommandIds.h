@@ -47,5 +47,9 @@ inline constexpr Guid EditorViewportCycleGizmoModeCommand{EditorViewportCommandD
 inline constexpr Guid EditorViewportCycleCoordinateSystemCommand{EditorViewportCommandDomain, 21};
 // Select 모드다(42.8절 5 개정 9 — UE SelectMode, gizmo 없음).
 inline constexpr Guid EditorViewportSelectModeCommand{EditorViewportCommandDomain, 22};
+// 좌표계 고르기다(42.8절 9 — UE RelativeCoordinateSystem_World·_Local·_Parent).
+inline constexpr Guid EditorViewportWorldSpaceCommand{EditorViewportCommandDomain, 23};
+inline constexpr Guid EditorViewportLocalSpaceCommand{EditorViewportCommandDomain, 24};
+inline constexpr Guid EditorViewportParentSpaceCommand{EditorViewportCommandDomain, 25};
 
 } // namespace rocks::editor

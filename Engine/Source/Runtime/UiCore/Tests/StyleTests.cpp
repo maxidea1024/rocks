@@ -197,6 +197,18 @@ TEST(UiCore_BackplateToolBarStylesMatchUe) {
           ColorRef::FromThemeScaled(ThemeSlot::AccentRed, 0.5f, 1.0f).Value());
     CHECK(stop->button.pressedForeground ==
           ColorRef::FromThemeScaled(ThemeSlot::AccentRed, 1.0f, 0.5f).Value());
+    // 선택지 콤보(UE SettingsComboButton)는 단추에 맞닿고(왼쪽 음수 여백) 단추와 높이가 같다.
+    const ToolBarStyle& slim = DefaultSlimToolBarStyle();
+    const ComboButtonStyle& settings = slim.settingsComboButton;
+    CHECK(settings.downArrow.vectorImage == icons::EllipsisVerticalNarrow);
+    CHECK(settings.contentPadding == Vec4{});
+    // 콤보는 옆 단추와 여백이 같다(44장 STD298).
+    CHECK(slim.comboButton.button == slim.button);
+    CHECK(slim.comboButtonPadding == slim.buttonPadding);
+    CHECK(slim.settingsComboButtonPadding == Vec4(-4, 0, 4, 0));
+    CHECK(settings.downArrow.imageSize.y + settings.button.normalPadding.y +
+              settings.button.normalPadding.w ==
+          slim.iconSize + slim.button.normalPadding.y + slim.button.normalPadding.w);
     // 다른 칸은 SlimToolBar 전경 그대로다.
     CHECK(left->button.normalForeground == ColorRef::FromTheme(ThemeSlot::Foreground));
 

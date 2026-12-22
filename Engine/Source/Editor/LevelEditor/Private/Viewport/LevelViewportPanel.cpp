@@ -593,6 +593,21 @@ Result<void> LevelViewportPanel::BuildCommands() noexcept {
                                     })});
     }
 
+    for (const EditorViewportGizmoSpaceCommand& command : EditorViewportGizmoSpaceCommands) {
+        if (!mapped) {
+            break;
+        }
+
+        const EditorViewportGizmoSpace space = command.space;
+        mapped = list.Value()->Map(
+            command.id, {.execute = Delegate<void()>::CreateLambda([self, space]() noexcept {
+                             self->gizmo_->SetSpace(space);
+                             self->OnGizmoChanged();
+                         }),
+                         .isChecked = Delegate<bool()>::CreateLambda(
+                             [self, space]() noexcept { return self->gizmo_->Space() == space; })});
+    }
+
     if (mapped) {
         mapped = list.Value()->Map(EditorViewportCycleCoordinateSystemCommand,
                                    {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
