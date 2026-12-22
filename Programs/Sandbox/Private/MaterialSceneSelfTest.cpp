@@ -8548,7 +8548,19 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                                      Mat4d::Translation(VolumetricCloudSceneCasterCenter);
     instances[1].desc.actorWorldPosition = VolumetricCloudSceneCasterCenter;
     instances[1].desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
-    usize instanceCount = VolumetricCloudSceneOpaqueCaster(mode) ? 2 : 1;
+    const render::RenderMaterialId backingMaterial = MaterialIdOf(TestMaterial::UnlitConstant);
+    if (cloudOnTranslucent) {
+        // 판 뒤 화면 반쪽을 막는 불투명 상자다(그림자는 드리우지 않는다).
+        instances[1].desc.localToWorld =
+            Mat4d::Scale(VolumetricCloudSceneCloudBackingHalf * (1.0 / SimpleSceneCubeHalf)) *
+            Mat4d::Translation(VolumetricCloudSceneCloudBackingCenter);
+        instances[1].desc.actorWorldPosition = VolumetricCloudSceneCloudBackingCenter;
+        instances[1].desc.flags = render::RenderInstanceVisible;
+        instances[1].desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(&backingMaterial, 1);
+    }
+
+    usize instanceCount = VolumetricCloudSceneOpaqueCaster(mode) || cloudOnTranslucent ? 2 : 1;
     instanceCount = atmosphere ? 0 : instanceCount;
     // local 광원 run(44.5h절 VC7b)은 층 아래 point light를 더한다.
     render::RenderLightDesc localLight;

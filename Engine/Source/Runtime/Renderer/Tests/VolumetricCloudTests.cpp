@@ -1,12 +1,19 @@
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Platform/PlatformMath.h>
+#include <RenderBase/RenderLane.h>
+#include <RenderData/RendererFramePacket.h>
 #include <Renderer/HeightFog.h>
 #include <Renderer/RenderLightTable.h>
+#include <Renderer/RenderView.h>
+#include <Renderer/Renderer.h>
 #include <Renderer/RendererSettings.h>
 #include <Renderer/VolumetricCloud.h>
 #include <Renderer/VolumetricFog.h>
+#include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
 // VC1 시험이다(Docs/Design/Renderer 44.5a절): 층 기하(대기 있음·없음), 추적 구간(UE
@@ -1272,39 +1279,82 @@ TEST(Renderer_VolumetricCloudOnTranslucentConstants) {
     CHECK(render::NoHeightFogConstants().cloudOnTranslucent.x == 0.0f);
 }
 
+// 네 텍셀이 같은 구름이면(가중 합 1) 텍셀 하나와 같다.
+Vec4d CoverFog(const Vec4d& fog, const Vec4d& cloud, double frontKm, double traceKm,
+               double distanceKm, double softKm) noexcept {
+    const render::VolumetricCloudOnTranslucentTexel texel{cloud, frontKm, traceKm, 1.0};
+    return render::VolumetricCloudOverTranslucentFog(
+        fog, Span<const render::VolumetricCloudOnTranslucentTexel>(&texel, 1), distanceKm, softKm);
+}
+
 // 반투명 위 구름 CPU 식(44.5f절 VC6h2 — UE GetCloudLuminanceTransmittanceOverFog): 표면이 구름 앞
 // 깊이보다 앞이면 안개 그대로, 뒤면 lerp((0, 0, 0, 1), 구름, 안쪽 거리 ÷ soft)를 안개 위에 덮는다.
 TEST(Renderer_VolumetricCloudOverTranslucentFog) {
     const Vec4d fog(0.1, 0.2, 0.3, 0.5);
     const Vec4d cloud(0.4, 0.6, 0.8, 0.25);
     // 앞이거나 같은 깊이다.
-    const Vec4d front = render::VolumetricCloudOverTranslucentFog(fog, cloud, 2.0, 40.0, 1.5, 0.5);
+    const Vec4d front = CoverFog(fog, cloud, 2.0, 40.0, 1.5, 0.5);
     CHECK(front.x == fog.x && front.y == fog.y && front.z == fog.z && front.w == fog.w);
-    const Vec4d same = render::VolumetricCloudOverTranslucentFog(fog, cloud, 2.0, 40.0, 2.0, 0.5);
+    const Vec4d same = CoverFog(fog, cloud, 2.0, 40.0, 2.0, 0.5);
     CHECK(same.w == fog.w && same.x == fog.x);
     // 다 덮음(안쪽 1 km ≥ soft 0.5): rgb = 구름 + 안개 × 구름 T, T = 구름 T × 안개 T다.
-    const Vec4d full = render::VolumetricCloudOverTranslucentFog(fog, cloud, 2.0, 40.0, 3.0, 0.5);
+    const Vec4d full = CoverFog(fog, cloud, 2.0, 40.0, 3.0, 0.5);
     CHECK(CloudNear(full.x, 0.4 + 0.1 * 0.25) && CloudNear(full.y, 0.6 + 0.2 * 0.25) &&
           CloudNear(full.z, 0.8 + 0.3 * 0.25) && CloudNear(full.w, 0.25 * 0.5));
     // 반 덮음(안쪽 0.25 km): 위 = (구름 rgb / 2, 1 − (1 − 0.25) / 2)다.
-    const Vec4d half = render::VolumetricCloudOverTranslucentFog(fog, cloud, 2.0, 40.0, 2.25, 0.5);
+    const Vec4d half = CoverFog(fog, cloud, 2.0, 40.0, 2.25, 0.5);
     const double overT = 1.0 - 0.75 * 0.5;
     CHECK(CloudNear(half.x, 0.2 + 0.1 * overT) && CloudNear(half.z, 0.4 + 0.3 * overT) &&
           CloudNear(half.w, overT * 0.5));
     // 구름 없는 버퍼(0, 0, 0, 1)는 덮어도 그대로다(dummy).
-    const Vec4d empty = render::VolumetricCloudOverTranslucentFog(fog, Vec4d(0.0, 0.0, 0.0, 1.0),
-                                                                  0.0, 40.0, 3.0, 0.5);
+    const Vec4d empty = CoverFog(fog, Vec4d(0.0, 0.0, 0.0, 1.0), 0.0, 40.0, 3.0, 0.5);
     CHECK(CloudNear(empty.x, fog.x) && CloudNear(empty.w, fog.w));
     // 구름 속 100 m 앞 유리다. 바로 뒤가 불투명(추적 끝 = 표면)이면 soft가 0.5 km여도 다 덮고, 추적
     // 끝이 표면보다 가까운 이웃 텍셀이어도 같다. 추적 구간의 절반이면 반만 덮는다.
-    const Vec4d backed = render::VolumetricCloudOverTranslucentFog(fog, cloud, 0.04, 0.1, 0.1, 0.5);
+    const Vec4d backed = CoverFog(fog, cloud, 0.04, 0.1, 0.1, 0.5);
     CHECK(CloudNear(backed.x, full.x) && CloudNear(backed.w, full.w));
-    const Vec4d nearer =
-        render::VolumetricCloudOverTranslucentFog(fog, cloud, 0.04, 0.07, 0.1, 0.5);
+    const Vec4d nearer = CoverFog(fog, cloud, 0.04, 0.07, 0.1, 0.5);
     CHECK(CloudNear(nearer.x, full.x) && CloudNear(nearer.w, full.w));
-    const Vec4d middle =
-        render::VolumetricCloudOverTranslucentFog(fog, cloud, 0.04, 0.16, 0.1, 0.5);
+    const Vec4d middle = CoverFog(fog, cloud, 0.04, 0.16, 0.1, 0.5);
     CHECK(CloudNear(middle.x, half.x) && CloudNear(middle.w, half.w));
+    // 물체 윤곽이다: 한 텍셀은 바로 뒤 불투명(옅은 구름), 다른 텍셀은 하늘(짙은 구름, 추적 끝이
+    // 멀다). 텍셀마다 자기 깊이로 덮어 섞으므로 하늘 텍셀의 짙은 구름은 soft 거리만큼만 든다.
+    const Vec4d thin(0.05, 0.05, 0.05, 0.8);
+    const Vec4d thick(0.9, 0.9, 0.9, 0.05);
+    const render::VolumetricCloudOnTranslucentTexel edge[] = {{thin, 0.06, 0.12, 0.5},
+                                                              {thick, 0.06, 65504.0, 0.5}};
+    const Vec4d none(0.0, 0.0, 0.0, 1.0);
+    const Vec4d mixed = render::VolumetricCloudOverTranslucentFog(
+        none, Span<const render::VolumetricCloudOnTranslucentTexel>(edge, 2), 0.12, 0.6);
+    CHECK(CloudNear(mixed.w, 0.5 * 0.8 + 0.5 * (1.0 - 0.95 * 0.1)));
+    CHECK(CloudNear(mixed.x, 0.5 * 0.05 + 0.5 * 0.9 * 0.1));
+}
+
+// 호스트가 프레임마다 준 구름 설정이 다음 ApplyFrame의 view 결과에 실린다(44.5f절 VC6h2 설정 전달).
+// 주지 않으면 RendererDesc 값이다.
+TEST(Renderer_VolumetricCloudSettingsReachViews) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.renderSize = IntVec2(32, 32);
+    view.bufferSize = IntVec2(32, 32);
+    render::RendererFramePacket packet;
+    packet.scene = render::RenderSceneId{4, 1, 0};
+    packet.views = Span<const render::ViewDesc>(&view, 1);
+    REQUIRE(renderer.ApplyFrame(packet, 1));
+    REQUIRE(renderer.Views().Size() == 1);
+    CHECK(renderer.Views()[0].volumetricCloudSettings.softBlendingDistanceOnTranslucentKm == 0.5f);
+
+    render::VolumetricCloudSettings settings;
+    settings.softBlendingDistanceOnTranslucentKm = 0.06f;
+    settings.renderTargetMode = 3;
+    renderer.SetVolumetricCloudSettings(settings);
+    REQUIRE(renderer.ApplyFrame(packet, 2));
+    REQUIRE(renderer.Views().Size() == 1);
+    CHECK(renderer.Views()[0].volumetricCloudSettings.softBlendingDistanceOnTranslucentKm == 0.06f);
+    CHECK(renderer.Views()[0].volumetricCloudSettings.renderTargetMode == 3);
 }
 
 // 늦은 안개의 반투명 위 구름 조건(44.5f절 VC6h3 — UE

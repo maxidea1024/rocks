@@ -151,6 +151,35 @@ TEST(Renderer_LightShaftDownsampleTaps) {
     }
 }
 
+// 다운샘플 표본의 무게중심은 배율·크기와 상관없이 출력 texel 중심이다: 깊이가 가로로 고르게 느는
+// 장면이면 가림 mask가 그 texel 중심의 깊이다(어느 쪽으로 치우치면 반 픽셀만큼 다르다).
+TEST(Renderer_LightShaftDownsampleCentered) {
+    SystemAllocator allocator;
+    RenderLightDesc light = MakeSun(Vec3d(1.0, 0.0, 0.0));
+    light.occlusionDepthRange = 6400.0f;
+    for (const int32 size : {64, 63}) {
+        const RenderView view = MakeShaftView(size, size);
+        Array<double> depths(allocator);
+        REQUIRE(depths.TryResize(static_cast<usize>(size * size)));
+        for (int32 y = 0; y < size; ++y) {
+            for (int32 x = 0; x < size; ++x) {
+                depths[static_cast<usize>(y * size + x)] = (x + 0.5) * 100.0;
+            }
+        }
+
+        for (const uint32 factor : {2u, 3u, 4u, 8u}) {
+            const LightShaftParameters parameters =
+                render::ComputeLightShaftParameters(view, light, factor);
+            LightShaftImage low(allocator);
+            REQUIRE(render::LightShaftDownsampleOcclusion(parameters, depths.View(),
+                                                          view.renderSize, low));
+            const int32 center = low.size.x / 2;
+            const double expected = (center + 0.5) / low.size.x * size * 100.0 / 6400.0;
+            CHECK(ShaftNear(ShaftTexel(low, center, center).x, expected));
+        }
+    }
+}
+
 // 다운샘플(가림): 깊이 × 역범위를 0–1로 자른 값과 edge mask 중 큰 값이다. 가운데 texel은 깊이
 // 값, 모서리는 edge(≈ 1)다. 장면 크기가 맞지 않으면 InvalidArgument다.
 TEST(Renderer_LightShaftDownsampleOcclusion) {

@@ -1,5 +1,6 @@
 #include "MaterialSceneVolumetricCloud.h"
 
+#include <Core/Containers/Span.h>
 #include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector3.h>
@@ -13,8 +14,8 @@
 // 다르다. 판 뒤 장면(구름 합성)이 같으므로 장면 색의 차는 반투명 출력의 차 α × (E × 노출 × (위A.a −
 // 위B.a) + 위A.rgb − 위B.rgb)다(Translucent 출력 = (색 × 안개.a + 안개.rgb) × α + 뒤 × (1 − α), 판
 // 아래 안개는 없다 — (0, 0, 0, 1)). 위는 CPU 덮기 식(VolumetricCloudOverTranslucentFog)이고 구름
-// 표본은 셰이더와 같다: UV = min(픽셀 중심 ÷ 크기, (n − 0.51) / n), 추적 텍셀 bilinear(clamp), 앞
-// 깊이는 같은 텍셀 넷의 최소(Gather)다.
+// 표본은 셰이더와 같다: UV = min(픽셀 중심 ÷ 크기, (n − 0.51) / n), 둘레 추적 텍셀 넷(clamp)과
+// bilinear 가중이다. 판 뒤 화면 반쪽은 불투명 상자가 막아 그쪽 추적 깊이가 판 바로 뒤다.
 namespace sandbox {
 
 namespace {
@@ -29,6 +30,10 @@ constexpr double OnTranslucentHalfRounding = 1.0 / 1024.0;
 constexpr double OnTranslucentEffect = 0.01;
 constexpr rocks::uint32 OnTranslucentMinimumCovered = 40;
 constexpr double OnTranslucentUvMargin = 0.51;
+// 판 뒤 상자가 막은 텍셀로 볼 추적 깊이의 위 끝(km — 하늘은 65504)과 그런 텍셀에서 soft run도 판을
+// 덮은 픽셀의 최소 수다.
+constexpr double OnTranslucentBackedKm = 1000.0;
+constexpr rocks::uint32 OnTranslucentMinimumBacked = 40;
 constexpr double OnTranslucentCmToKm = 0.00001;
 
 double OnTranslucentHalf(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
@@ -45,14 +50,18 @@ rocks::Vec4d OnTranslucentRgba(const rocks::Array<rocks::uint8>& bytes, rocks::i
         OnTranslucentHalf(bytes, pixel * 4 + 2), OnTranslucentHalf(bytes, pixel * 4 + 3));
 }
 
-// 구름 버퍼 표본이다(휘도는 저장 값 — 노출 배율이 곱해진 값, 앞 깊이 km).
+constexpr int OnTranslucentTexelCount = 4;
+
+// 구름 버퍼 텍셀 넷이다(휘도는 저장 값 — 노출 배율이 곱해진 값).
 struct OnTranslucentCloud {
-    rocks::Vec4d color;
-    double frontKm = 0.0;
-    double traceKm = 0.0;
+    rocks::render::VolumetricCloudOnTranslucentTexel texels[OnTranslucentTexelCount];
+
+    rocks::Span<const rocks::render::VolumetricCloudOnTranslucentTexel> View() const noexcept {
+        return {texels, OnTranslucentTexelCount};
+    }
 };
 
-// 장면 UV(u, v)의 구름 표본이다(셰이더 CloudOverTranslucentFog와 같다 — 설명은 파일 주석).
+// 장면 UV(u, v)의 구름 텍셀이다(셰이더 CloudOverTranslucentFog와 같다 — 설명은 파일 주석).
 OnTranslucentCloud OnTranslucentSample(const VolumetricCloudSceneReadback& run, double u,
                                        double v) noexcept {
     const rocks::int32 width = run.traceSize.x;
@@ -63,41 +72,24 @@ OnTranslucentCloud OnTranslucentSample(const VolumetricCloudSceneReadback& run, 
     const double ty = rocks::math::Min(v, maxV) * height - 0.5;
     const double fx = rocks::math::Floor(tx);
     const double fy = rocks::math::Floor(ty);
-    const double ax = tx - fx;
-    const double ay = ty - fy;
-    const auto clampX = [width](rocks::int32 x) noexcept {
-        return rocks::math::Clamp(x, 0, width - 1);
-    };
-    const auto clampY = [height](rocks::int32 y) noexcept {
-        return rocks::math::Clamp(y, 0, height - 1);
-    };
-    const rocks::int32 x0 = clampX(static_cast<rocks::int32>(fx));
-    const rocks::int32 x1 = clampX(static_cast<rocks::int32>(fx) + 1);
-    const rocks::int32 y0 = clampY(static_cast<rocks::int32>(fy));
-    const rocks::int32 y1 = clampY(static_cast<rocks::int32>(fy) + 1);
-    const rocks::Vec4d c00 = OnTranslucentRgba(run.cloudColor, width, x0, y0);
-    const rocks::Vec4d c10 = OnTranslucentRgba(run.cloudColor, width, x1, y0);
-    const rocks::Vec4d c01 = OnTranslucentRgba(run.cloudColor, width, x0, y1);
-    const rocks::Vec4d c11 = OnTranslucentRgba(run.cloudColor, width, x1, y1);
-    const auto lerp = [](const rocks::Vec4d& a, const rocks::Vec4d& b, double t) noexcept {
-        return rocks::Vec4d(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t,
-                            a.w + (b.w - a.w) * t);
-    };
     OnTranslucentCloud out;
-    out.color = lerp(lerp(c00, c10, ax), lerp(c01, c11, ax), ay);
-    // 깊이 버퍼는 RG16Float이고 r이 앞 깊이다.
-    const auto front = [&](rocks::int32 x, rocks::int32 y) noexcept {
-        return OnTranslucentHalf(run.cloudDepth, (static_cast<rocks::usize>(y) * width + x) * 2);
-    };
-    out.frontKm = rocks::math::Min(rocks::math::Min(front(x0, y0), front(x1, y0)),
-                                   rocks::math::Min(front(x0, y1), front(x1, y1)));
-    // g는 추적 깊이다. 판 뒤는 하늘이라 넷의 최소가 판 거리보다 멀다.
-    const auto trace = [&](rocks::int32 x, rocks::int32 y) noexcept {
-        return OnTranslucentHalf(run.cloudDepth,
-                                 (static_cast<rocks::usize>(y) * width + x) * 2 + 1);
-    };
-    out.traceKm = rocks::math::Min(rocks::math::Min(trace(x0, y0), trace(x1, y0)),
-                                   rocks::math::Min(trace(x0, y1), trace(x1, y1)));
+    for (int corner = 0; corner < OnTranslucentTexelCount; ++corner) {
+        const int right = corner % 2;
+        const int down = corner / 2;
+        const rocks::int32 x =
+            rocks::math::Clamp(static_cast<rocks::int32>(fx) + right, 0, width - 1);
+        const rocks::int32 y =
+            rocks::math::Clamp(static_cast<rocks::int32>(fy) + down, 0, height - 1);
+        // 깊이 버퍼는 RG16Float이고 r이 앞 깊이, g가 추적 깊이다.
+        const rocks::usize depth = (static_cast<rocks::usize>(y) * width + x) * 2;
+        rocks::render::VolumetricCloudOnTranslucentTexel& texel = out.texels[corner];
+        texel.cloud = OnTranslucentRgba(run.cloudColor, width, x, y);
+        texel.frontKm = OnTranslucentHalf(run.cloudDepth, depth);
+        texel.traceKm = OnTranslucentHalf(run.cloudDepth, depth + 1);
+        texel.weight =
+            (right != 0 ? tx - fx : 1.0 - (tx - fx)) * (down != 0 ? ty - fy : 1.0 - (ty - fy));
+    }
+
     return out;
 }
 
@@ -156,6 +148,7 @@ void CheckVolumetricCloudOnTranslucentScene(
     const double alpha = VolumetricCloudOnTranslucentOpacity;
     rocks::uint32 compared = 0;
     rocks::uint32 coveredPixels = 0;
+    rocks::uint32 backedPixels = 0;
     rocks::uint32 mismatches = 0;
     double worst = 0.0;
     for (rocks::int32 y = 0; y < covered.size.y; ++y) {
@@ -172,9 +165,9 @@ void CheckVolumetricCloudOnTranslucentScene(
             const OnTranslucentCloud cloud =
                 OnTranslucentSample(covered, pixelX / covered.size.x, pixelY / covered.size.y);
             const rocks::Vec4d overA = rocks::render::VolumetricCloudOverTranslucentFog(
-                noFog, cloud.color, cloud.frontKm, cloud.traceKm, distanceKm, coveredSoftKm);
+                noFog, cloud.View(), distanceKm, coveredSoftKm);
             const rocks::Vec4d overB = rocks::render::VolumetricCloudOverTranslucentFog(
-                noFog, cloud.color, cloud.frontKm, cloud.traceKm, distanceKm, softSoftKm);
+                noFog, cloud.View(), distanceKm, softSoftKm);
             const rocks::Vec4d a = OnTranslucentRgba(covered.color, covered.size.x, x, y);
             const rocks::Vec4d b = OnTranslucentRgba(soft.color, soft.size.x, x, y);
             const double overDelta[3] = {overA.x - overB.x, overA.y - overB.y, overA.z - overB.z};
@@ -200,18 +193,24 @@ void CheckVolumetricCloudOnTranslucentScene(
             }
 
             ++compared;
+            backedPixels += cloud.texels[0].traceKm < OnTranslucentBackedKm &&
+                                    softSoftKm > OnTranslucentBackedKm && overB.w < 0.9
+                                ? 1u
+                                : 0u;
             coveredPixels += effect ? 1u : 0u;
             if (!match) {
                 if (mismatches < 4) {
-                    printf("    scene CL cloud-on-translucent (%d, %d): expected difference "
-                           "(%.5f, %.5f, %.5f) got (%.5f, %.5f, %.5f), cloud (%.5f, %.5f, %.5f, "
-                           "%.5f) front %.4f km, plate %.4f km\n",
-                           x, y,
-                           alpha * (emissive[0] * exposure * (overA.w - overB.w) + overDelta[0]),
-                           alpha * (emissive[1] * exposure * (overA.w - overB.w) + overDelta[1]),
-                           alpha * (emissive[2] * exposure * (overA.w - overB.w) + overDelta[2]),
-                           actual[0], actual[1], actual[2], cloud.color.x, cloud.color.y,
-                           cloud.color.z, cloud.color.w, cloud.frontKm, distanceKm);
+                    printf(
+                        "    scene CL cloud-on-translucent (%d, %d): expected difference "
+                        "(%.5f, %.5f, %.5f) got (%.5f, %.5f, %.5f), first cloud texel "
+                        "(%.5f, %.5f, %.5f, %.5f) front %.4f km traced %.4f km, plate %.4f "
+                        "km\n",
+                        x, y, alpha * (emissive[0] * exposure * (overA.w - overB.w) + overDelta[0]),
+                        alpha * (emissive[1] * exposure * (overA.w - overB.w) + overDelta[1]),
+                        alpha * (emissive[2] * exposure * (overA.w - overB.w) + overDelta[2]),
+                        actual[0], actual[1], actual[2], cloud.texels[0].cloud.x,
+                        cloud.texels[0].cloud.y, cloud.texels[0].cloud.z, cloud.texels[0].cloud.w,
+                        cloud.texels[0].frontKm, cloud.texels[0].traceKm, distanceKm);
                 }
 
                 ++mismatches;
@@ -229,6 +228,8 @@ void CheckVolumetricCloudOnTranslucentScene(
           "(CPU soft blending reference)");
     check(coveredPixels >= OnTranslucentMinimumCovered,
           "scene CL clouds visibly cover the translucent plate behind them");
+    check(backedPixels >= OnTranslucentMinimumBacked,
+          "scene CL clouds cover the plate in front of the opaque box at any soft distance");
 }
 
 } // namespace sandbox

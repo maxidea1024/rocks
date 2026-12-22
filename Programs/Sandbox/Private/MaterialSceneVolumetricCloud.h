@@ -320,6 +320,10 @@ inline constexpr float VolumetricCloudOnTranslucentSoftKm = 100000.0f;
 // 쪽)과 판 머티리얼(M_TranslucentCloudFogging 원본)의 발광·opacity다.
 inline const rocks::Vec3d VolumetricCloudSceneCloudPlateCenter(0.0, 0.0, 500000.0);
 inline const rocks::Vec3d VolumetricCloudSceneCloudPlateHalf(2000000.0, 2000000.0, 1000.0);
+// 판 바로 뒤(중심 높이 5.2 km) 화면 반쪽(+X)을 막는 불투명 상자다: 상자 앞 판은 soft 거리와
+// 상관없이 상자와 같은 양의 구름을 받는다.
+inline const rocks::Vec3d VolumetricCloudSceneCloudBackingCenter(2000000.0, 0.0, 520000.0);
+inline const rocks::Vec3d VolumetricCloudSceneCloudBackingHalf(2000000.0, 2000000.0, 5000.0);
 inline const rocks::Vec3d VolumetricCloudOnTranslucentEmissive(0.2, 0.3, 0.4);
 inline constexpr double VolumetricCloudOnTranslucentOpacity = 0.5;
 // 장면 CL 안개 run 수다(44.5f절 VC6b).
@@ -827,7 +831,8 @@ void CheckVolumetricCloudHighQualityScene(
 // 장면 CL 반투명 위 구름 run 둘(44.5f절 VC6h2 — CloudOnTranslucent·CloudOnTranslucentSoft)을
 // 대조한다: 두 run의 추적 결과가 byte 같고, 장면 픽셀마다 두 run 색의 차가 α × (발광 × 노출 ×
 // (위A.a − 위B.a) + 위A.rgb − 위B.rgb)다(위는 CPU 덮기 식 — 판까지 거리 = 판 아랫면 높이 ÷ 광선 z,
-// 추적 텍셀 bilinear·Gather 최소, run마다 soft). 구름이 분명히 덮은 픽셀이 충분하다.
+// 추적 텍셀 넷과 bilinear 가중, run마다 soft). 구름이 분명히 덮은 픽셀이 충분하다. 판 뒤 상자가
+// 막은 텍셀도 있어 덮는 거리가 추적 깊이에서 끊기는 것까지 본다.
 void CheckVolumetricCloudOnTranslucentScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudOnTranslucentSceneRunCount],
     VolumetricCloudSceneCheck check) noexcept;

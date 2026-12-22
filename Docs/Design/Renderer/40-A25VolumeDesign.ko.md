@@ -397,7 +397,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - UE는 늘 jitter 포함이다. 광선 축 TAA의 결과는 jitter가 빠진 자리에 있으므로 원점만 jitter를 따라가면 둘이 최대 반 픽셀 어긋난다. 방사 흐림은 그 어긋남을 (빛무리 반지름 ÷ 해 원반 반지름)배로 키워, 해 둘레 빛무리가 프레임마다 몇 픽셀씩 튄다(개정 642, 2026-12-23 — SkyCarrier 데모 1280 × 720에서 이웃 프레임 사이 최대 7 픽셀을 쟀다).
 - **자원.** 다운샘플 크기 = ceil(view 크기 / downsample_factor)다. 형식은 RG11B10Ufloat다(UE `PF_FloatRGB`). 가림 결과 없음은 1×1 흰색이다(UE `GetWhiteDummy`).
 - **셰이더(UE 식 — `Lighting/LightShaft.rsf`, 다운샘플 표본만 다르다).**
-  - 다운샘플 표본은 출력 texel 중심에서 ±1/4 texel인 장면 texel 넷이다. 가림 mask·bloom(거리 mask 포함)을 표본마다 구해 평균하고, edge·원점 mask는 texel 중심에서 한 번 곱한다. UE는 점 표본 하나다. 배율이 짝수면 texel 중심이 장면 texel 경계라 표본 하나는 늘 한쪽으로 장면 반 픽셀 치우치고, 방사 흐림이 그것을 키워 빛무리가 해에서 약 10 픽셀 어긋난다(2026-12-23 모의 계산 — 넷이면 약 1.5 픽셀).
+  - 다운샘플 표본은 출력 texel 중심(장면 좌표 uv × 장면 크기)을 둘러싼 장면 texel 넷이고 bilinear 가중으로 섞는다(개정 642). 배율 2·짝수 크기면 넷의 평균이고, 다른 배율·홀수 크기에서도 무게중심이 texel 중심이다. 가림 mask·bloom(거리 mask 포함)을 표본마다 구해 섞고, edge·원점 mask는 texel 중심에서 한 번 곱한다. UE는 점 표본 하나다. 배율이 짝수면 texel 중심이 장면 texel 경계라 표본 하나는 늘 한쪽으로 장면 반 픽셀 치우치고, 방사 흐림이 그것을 키워 빛무리가 해에서 약 10 픽셀 어긋난다(2026-12-23 모의 계산 — 넷이면 약 1.5 픽셀).
   - 매개변수: 흐림 원점(텍스처 공간 — UE `TextureSpaceBlurOrigin`), 종횡비와 역수, UV 최소·최대(bilinear 안전 — UE `UVViewportBilinearMin·Max`), (1/깊이 범위, bloom 배율, 1, 가림 어둡기), (tint, 문턱), 최대 밝기, 흐림 (표본 수, 첫 pass 거리, pass 번호)다.
   - 다운샘플(가림): 장면 view 깊이 d로 mask = saturate(d / 깊이 범위)다. edge = (1 − 8·u(1 − u)·v(1 − v))⁴(정규화 view UV)이고, 출력 x = max(mask, edge)다.
   - 다운샘플(bloom): 휘도 L = max(dot(C, (0.3, 0.59, 0.11)), 6.10352e-5), 조정 = clamp(L − 문턱, 0, 최대 밝기), bloom = 배율 × C / L × 조정 × 2다. 거리 mask = saturate((d − 0.5·범위) / 범위), 원점 mask = 1 − saturate(2·|원점 − uv·역종횡비|)다. 출력 rgb = bloom × tint × 거리 mask × (1 − edge) × 원점 mask²다. C는 pre-exposure가 곱해진 장면 색이다(UE와 같다).

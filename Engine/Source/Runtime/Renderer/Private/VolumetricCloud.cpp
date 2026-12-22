@@ -495,21 +495,27 @@ void ApplyVolumetricCloudOnTranslucent(HeightFogConstants& constants,
     constants.cloudOnTranslucent = CloudFloat4(1.0, soft, uvMax(size.x), uvMax(size.y));
 }
 
-Vec4d VolumetricCloudOverTranslucentFog(const Vec4d& fog, const Vec4d& cloud, double cloudFrontKm,
-                                        double cloudTraceKm, double distanceKm,
-                                        double softKm) noexcept {
-    const double inside = distanceKm - cloudFrontKm;
-    if (!(inside > 0.0)) {
-        return fog;
+Vec4d VolumetricCloudOverTranslucentFog(const Vec4d& fog,
+                                        Span<const VolumetricCloudOnTranslucentTexel> texels,
+                                        double distanceKm, double softKm) noexcept {
+    Vec4d over(0.0, 0.0, 0.0, 0.0);
+    for (const VolumetricCloudOnTranslucentTexel& texel : texels) {
+        const double inside = distanceKm - texel.frontKm;
+        double blend = 0.0;
+        if (inside > 0.0) {
+            // 구름 버퍼는 추적 깊이까지 쌓은 값이다. 표면이 그 끝에 가까우면 거의 다 덮는다.
+            const double span = math::Max(texel.traceKm, distanceKm) - texel.frontKm;
+            blend = math::Clamp(inside / math::Min(softKm, span), 0.0, 1.0);
+        }
+
+        // 텍셀의 위 = lerp((0, 0, 0, 1), 구름, 섞음)이다.
+        over.x += texel.cloud.x * blend * texel.weight;
+        over.y += texel.cloud.y * blend * texel.weight;
+        over.z += texel.cloud.z * blend * texel.weight;
+        over.w += (1.0 + (texel.cloud.w - 1.0) * blend) * texel.weight;
     }
 
-    // 구름 버퍼는 추적 깊이까지 쌓은 값이다. 표면이 그 끝에 가까우면 거의 다 덮는다.
-    const double span = math::Max(cloudTraceKm, distanceKm) - cloudFrontKm;
-    const double blend = math::Clamp(inside / math::Min(softKm, span), 0.0, 1.0);
-    // 위 = lerp((0, 0, 0, 1), 구름, 섞음)이고, 다른 안개는 구름 아래에 둔다(구름 버퍼에는 이미
-    // 안개·AP가 들었다 — UE 근사).
-    const Vec4d over(cloud.x * blend, cloud.y * blend, cloud.z * blend,
-                     1.0 + (cloud.w - 1.0) * blend);
+    // 다른 안개는 구름 아래에 둔다(구름 버퍼에는 이미 안개·AP가 들었다 — UE 근사).
     return Vec4d(over.x + fog.x * over.w, over.y + fog.y * over.w, over.z + fog.z * over.w,
                  over.w * fog.w);
 }
