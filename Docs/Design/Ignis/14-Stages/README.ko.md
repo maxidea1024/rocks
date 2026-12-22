@@ -17,6 +17,7 @@
 - [14.9.10 IG4b 입력 지문·유효성](14.9.10-IG4bFingerprints.ko.md)
 - [14.10 IG5 세부](14.10-IG5Details.ko.md)
 - [14.11 IG6 세부](14.11-IG6Details.ko.md)
+- [14.12 IG6d 세부 — CapturedScene 하늘](14.12-IG6dDetails.ko.md)
 
 ### 14.1 선행 WT: WorldSettings 정식 구현
 
@@ -85,7 +86,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | IG3 | `BakeScene` 추출·형식·revision·진단(4장), 볼륨·portal 컴포넌트, primitive·광원 설정 필드, 가림 전용 대상(ISM — IG3e1, Terrain은 IG3e2로 따로 — RQ-IG9). 세부 IG3a–IG3e2는 14.8절 | WT1·WT2, IG1, IG2 | 13.2절 직렬화, Cornell box 장면 함수(13.3.1절). 지문 시험(13.8절 첫 항)은 IG4b로 옮김(14.8절) |
 | IG4 | `BakeMaterialProfile` 평가기(6장), 표면 데이터 캐시. 세부 IG4a1–IG4a5는 14.9절. IG4b: 입력 지문(11.3.1절)·유효성 hook 등록·광원 키 테이블(IG3에서 옮김 — 머티리얼 굽기 캐시 키가 지문에 들어가서) | IG3 | 13.2절 머티리얼 시험 전 연산, 지문 시험(13.8절 첫 항) |
 | IG5 | IgnisCore 추정식(7장) + CPU 백엔드(Embree) + `IgnisWorker` 프로세스·진행·취소, 라이트맵 직접·간접. 세부 IG5a–IG5f는 14.10절 | IG4, Embree | 13.3절 해석 장면, 13.5절 항 분리(라이트맵 몫) |
-| IG6 | Stationary 정적 그림자 SDF·채널 배정, 하늘 가림, 하늘 CapturedScene(4.3절). 세부 IG6a–IG6d는 14.11절 | IG5 | 13.3절 그림자 장면, 13.5절 |
+| IG6 | Stationary 정적 그림자 SDF·채널 배정, 하늘 가림, 하늘 CapturedScene(4.3절). 세부 IG6a–IG6c는 14.11절, IG6d는 14.12절 | IG5 | 13.3절 그림자 장면, 13.5절 |
 | IG7 | 후처리(10장), atlas 배치, 원자 게시, `bake-lighting` commandlet, Strata Build 메뉴·stale·시각화(12장) | IG6, OIDN | 13.8·13.10절 |
 | IG8 | 볼륨 라이트맵(9.5절) + 레벨 나누기 | IG5 | 13.7절 |
 | IG9 | GPU 백엔드(8.3절) | IG-RT, IG7 | 13.4절 |

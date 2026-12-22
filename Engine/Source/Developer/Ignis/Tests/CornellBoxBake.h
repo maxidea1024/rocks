@@ -4,9 +4,13 @@
 #include "IgnisExtractFixture.h"
 
 #include <ContentHashing/ContentHasher.h>
+#include <Core/Math/MathUtility.h>
 #include <Ignis/RunBakeWorker.h>
+#include <IgnisCore/Backend/BakeDepthMapUnitFile.h>
+#include <IgnisCore/Backend/BakeShadowUnitFile.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
 #include <IgnisCore/Backend/BakeWorkUnit.h>
+#include <IgnisCore/Estimate/BakeGeometry.h>
 #include <IgnisCore/Estimate/BakeTexelPoints.h>
 #include <IgnisCore/Estimate/DeterministicBody.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
@@ -42,7 +46,8 @@ class CornellBoxBake {
 public:
     CornellBoxBake() noexcept
         : folder_(fixture_.env.allocator), units_(fixture_.env.allocator),
-          files_(fixture_.env.allocator) {
+          files_(fixture_.env.allocator), shadows_(fixture_.env.allocator),
+          depthMaps_(fixture_.env.allocator) {
     }
 
     // 장면을 만들고 추출해 장면 파일을 쓴다.
@@ -103,9 +108,64 @@ public:
         return units_.View();
     }
 
-    // Units()와 같은 순서의 결과다.
+    // 라이트맵 단위의 결과다. 라이트맵 단위는 Units()의 앞에 모여 있으므로 번호가 같다.
     Span<const ignis::BakeUnitFile> Files() const noexcept {
         return files_.View();
+    }
+
+    // 정적 그림자 단위의 결과다. 광원이 Stationary일 때만 있다.
+    Span<const ignis::BakeShadowUnitFile> Shadows() const noexcept {
+        return shadows_.View();
+    }
+
+    // 정적 그림자 깊이 맵 단위의 결과다. Stationary 광원마다 하나다.
+    Span<const ignis::BakeDepthMapUnitFile> DepthMaps() const noexcept {
+        return depthMaps_.View();
+    }
+
+    // 정적 그림자의 광원 상태와 texel 값만의 해시다.
+    ContentHash HashShadows() const noexcept {
+        static_assert(sizeof(ignis::BakeShadowState) == 1);
+        ContentHasher hasher;
+        for (const ignis::BakeShadowUnitFile& file : shadows_) {
+            for (const ignis::BakeShadowLight& light : file.data.lights) {
+                const uint8 values[] = {static_cast<uint8>(light.light),
+                                        static_cast<uint8>(light.channel),
+                                        static_cast<uint8>(light.state)};
+                hasher.Update(Span<const uint8>(values));
+            }
+
+            for (const Array<float>& channel : file.data.channels) {
+                hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(channel.Data()),
+                                                channel.Size() * sizeof(float)));
+            }
+        }
+
+        return hasher.Finish();
+    }
+
+    // 정적 그림자 단위의 texel마다 visit(Span<const BakeTexelPoint>, 값, texel의 반대각선 cm)을
+    // 부른다. 표본점이 없는 texel은 지나간다.
+    template <class Visit>
+    bool ForEachShadowTexel(uint32 channel, Visit&& visit) noexcept {
+        for (const ignis::BakeShadowUnitFile& file : shadows_) {
+            const Array<float>& values = file.data.channels[channel];
+            Optional<ignis::BakeTexelPoints> points;
+            if (!BuildPoints(file.header.unit, points)) {
+                return false;
+            }
+
+            for (usize texel = 0; texel < values.Size(); ++texel) {
+                const Span<const ignis::BakeTexelPoint> own =
+                    points.Value().PointsOf(static_cast<uint32>(texel));
+                if (!own.IsEmpty()) {
+                    visit(own, values[texel],
+                          TexelReachOf(file.header.unit.allocation, own[0].triangle));
+                }
+            }
+        }
+
+        return true;
     }
 
     // 누적 값만의 해시다. 단위 파일의 해시와 달리 장면 형식의 판이 올라도 바뀌지 않는다.
@@ -131,7 +191,7 @@ public:
     // visit(CornellPart, Span<const BakeTexelPoint>, 조도)를 부른다.
     template <class Visit>
     bool ForEachVisibleTexel(Visit&& visit) noexcept {
-        for (usize index = 0; index < units_.Size(); ++index) {
+        for (usize index = 0; index < files_.Size(); ++index) {
             const ignis::BakeWorkUnit& unit = units_[index];
             CornellPart part = CornellPart::Divider;
             Optional<ignis::BakeTexelPoints> points;
@@ -226,6 +286,9 @@ private:
     bool ReadUnits() noexcept {
         Allocator& allocator = fixture_.env.allocator;
         files_.Clear();
+        shadows_.Clear();
+        depthMaps_.Clear();
+        const uint32 lightCount = static_cast<uint32>(Scene().lights.Size());
         for (const ignis::BakeWorkUnit& unit : units_) {
             auto name = ignis::BakeUnitFileName(unit.index, allocator);
             auto path =
@@ -236,14 +299,33 @@ private:
                 return false;
             }
 
-            auto file = ignis::ReadBakeUnitFile(bytes.View(), allocator);
-            if (!file || file.Value().header.unit != unit ||
-                !files_.TryPushBack(Move(file.Value()))) {
+            bool isRead = false;
+            switch (unit.kind) {
+            case ignis::BakeWorkUnitKind::Lightmap:
+                isRead = Keep(ignis::ReadBakeUnitFile(bytes.View(), allocator), unit, files_);
+                break;
+            case ignis::BakeWorkUnitKind::StaticShadow:
+                isRead = Keep(ignis::ReadBakeShadowUnitFile(bytes.View(), lightCount, allocator),
+                              unit, shadows_);
+                break;
+            case ignis::BakeWorkUnitKind::ShadowDepthMap:
+                isRead = Keep(ignis::ReadBakeDepthMapUnitFile(bytes.View(), allocator), unit,
+                              depthMaps_);
+                break;
+            }
+
+            if (!isRead) {
                 return false;
             }
         }
 
         return !files_.IsEmpty();
+    }
+
+    template <class File>
+    static bool Keep(Result<File> file, const ignis::BakeWorkUnit& unit,
+                     Array<File>& out) noexcept {
+        return file && file.Value().header.unit == unit && out.TryPushBack(Move(file.Value()));
     }
 
     bool FindPart(uint32 allocation, CornellPart& part) noexcept {
@@ -256,6 +338,28 @@ private:
         }
 
         return false;
+    }
+
+    // 삼각형 위에서 texel 하나가 차지하는 평행사변형의 긴 대각선 절반(cm)이다.
+    float TexelReachOf(uint32 allocation, uint32 triangle) const noexcept {
+        // 할당의 바깥 한 줄은 여백이라 UV가 닿지 않는다.
+        constexpr uint32 MarginTexels = 2;
+        const BakeAllocation& target = Scene().allocations[allocation];
+        const BakeInstance& instance = Scene().instances[target.instance];
+        const BakeMesh& mesh = Scene().meshes[instance.mesh];
+        const uint32* corners = mesh.indices.Data() + static_cast<usize>(triangle) * 3;
+        const auto edgeTo = [&](uint32 corner) noexcept {
+            return ignis::TransformBakePoint(instance.localToWorld,
+                                             mesh.positions[corners[corner]]) -
+                   ignis::TransformBakePoint(instance.localToWorld, mesh.positions[corners[0]]);
+        };
+        const Vec2 uvB = mesh.lightmapUvs[corners[1]] - mesh.lightmapUvs[corners[0]];
+        const Vec2 uvC = mesh.lightmapUvs[corners[2]] - mesh.lightmapUvs[corners[0]];
+        const float texels = static_cast<float>(target.resolution - MarginTexels);
+        const float scale = 1.0f / ((uvB.x * uvC.y - uvB.y * uvC.x) * texels);
+        const Vec3 alongU = (edgeTo(1) * uvC.y - edgeTo(2) * uvB.y) * scale;
+        const Vec3 alongV = (edgeTo(2) * uvB.x - edgeTo(1) * uvC.x) * scale;
+        return math::Max((alongU + alongV).Length(), (alongU - alongV).Length()) * 0.5f;
     }
 
     bool BuildPoints(const ignis::BakeWorkUnit& unit,
@@ -275,6 +379,8 @@ private:
     ignis::test::BakeRunFolder folder_;
     Array<ignis::BakeWorkUnit> units_;
     Array<ignis::BakeUnitFile> files_;
+    Array<ignis::BakeShadowUnitFile> shadows_;
+    Array<ignis::BakeDepthMapUnitFile> depthMaps_;
 };
 
 } // namespace rocks::ignis_extract_test

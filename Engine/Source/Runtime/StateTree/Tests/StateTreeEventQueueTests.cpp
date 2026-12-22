@@ -104,6 +104,47 @@ TEST(StateTreeEventQueue_Limits) {
     CHECK(queue.Size() == StateTreeMaxQueuedEvents);
 }
 
+// 남기기 범위에서 넣은 것만 판정 끝을 한 번 넘긴다. 순서는 그대로다.
+TEST(StateTreeEventQueue_Hold) {
+    SystemAllocator allocator;
+    StateTreeEventQueue queue(allocator);
+    REQUIRE(queue.Push(MakeEvent(allocator, 1)));
+    queue.BeginHold();
+    REQUIRE(queue.Push(MakeEvent(allocator, 2)));
+    queue.BeginHold();
+    REQUIRE(queue.Push(MakeEvent(allocator, 3)));
+    queue.EndHold();
+    // 바깥 범위가 아직 있다.
+    REQUIRE(queue.Push(MakeEvent(allocator, 4)));
+    queue.EndHold();
+    REQUIRE(queue.Push(MakeEvent(allocator, 5)));
+    CHECK(Holds(queue, 1, 2, 3, 4, 5));
+    queue.FinishProcessing();
+    CHECK(Holds(queue, 2, 3, 4));
+    REQUIRE(queue.Push(MakeEvent(allocator, 6)));
+    queue.FinishProcessing();
+    CHECK(Holds(queue));
+    CHECK(queue.LastSequence() == 6);
+}
+
+// 남긴 event도 상한에 든다.
+TEST(StateTreeEventQueue_HoldCountsTowardLimit) {
+    SystemAllocator allocator;
+    StateTreeEventQueue queue(allocator);
+    queue.BeginHold();
+    for (uint32 number = 1; number <= StateTreeMaxQueuedEvents; ++number) {
+        REQUIRE(queue.Push(MakeEvent(allocator, number)));
+    }
+
+    queue.EndHold();
+    queue.FinishProcessing();
+    CHECK(queue.Size() == StateTreeMaxQueuedEvents);
+    CHECK(!queue.Push(MakeEvent(allocator, 0)));
+    queue.FinishProcessing();
+    CHECK(queue.Push(MakeEvent(allocator, 0)));
+    CHECK(Holds(queue, 0));
+}
+
 // 순회는 시작할 때의 마지막 순번까지만 본다. 도는 동안 뺀 것은 건너뛰고 넣은 것은 보지 않는다.
 TEST(StateTreeEventQueue_ChangeWhileVisiting) {
     SystemAllocator allocator;

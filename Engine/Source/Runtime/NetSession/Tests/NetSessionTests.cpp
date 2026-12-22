@@ -1,0 +1,1051 @@
+#include <TestSupport/Test.h>
+#include <NetSession/NetServerBrowser.h>
+#include <NetSession/NetSessionStats.h>
+#include <NetTestFixtures/NetSessionBed.h>
+#include <NetTransport/NetTransportStats.h>
+
+namespace rocks::net::test {
+namespace net_session_tests_file {
+namespace {
+
+constexpr uint64 SessionSecond = 1'000'000'000;
+constexpr uint32 SessionTicksPerSecond = 60;
+constexpr uint8 GameMessageKind = NetFirstClientMessageKind;
+
+struct ServerGame final : public NetSessionServerHandler {
+    Result<void> ApproveJoin(NetSessionPlayer& player,
+                             StringBuilderBase& reason) noexcept override {
+        ++approvals;
+        if (closeInApprove) {
+            player.Connection().Close(NetCloseReason::Kicked);
+        }
+
+        if (refusal.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        CHECK(reason.TryAppend(refusal));
+        return Result<void>::Failure(ErrorCode::PermissionDenied);
+    }
+
+    void OnPlayerReady(NetSessionPlayer& player) noexcept override {
+        ++ready;
+        if (startPlayers) {
+            CHECK(session->TryStartPlayer(player));
+        }
+    }
+
+    void OnPlayerLeft(NetSessionPlayer& player) noexcept override {
+        ++left;
+        leftReason = player.Connection().CloseReason();
+        CHECK(player.UserData() == userData);
+    }
+
+    bool OnFrame(NetSessionPlayer&, NetFrameKind kind, NetBitReader& reader) noexcept override {
+        ++frames;
+        (void)reader.ReadBits(8);
+        return kind == NetFrameKind::Datagram;
+    }
+
+    void OnStabilityChanged(NetSessionPlayer&, bool unstable) noexcept override {
+        (unstable ? unstableCount : stableCount) += 1;
+    }
+
+    void DescribeServer(NetServerStatus& status) noexcept override {
+        ++described;
+        status.name = name.IsEmpty() ? status.name : name;
+        CHECK(status.attributes.TryAdd("mode", "ctf"));
+    }
+
+    bool OnMessage(NetSessionPlayer&, Span<const uint8> message) noexcept override {
+        ++messages;
+        return message[0] == GameMessageKind;
+    }
+
+    NetSessionServer* session = nullptr;
+    void* userData = nullptr;
+    StringView refusal;
+    NetCloseReason leftReason = NetCloseReason::None;
+    uint32 approvals = 0;
+    uint32 ready = 0;
+    uint32 left = 0;
+    uint32 messages = 0;
+    uint32 frames = 0;
+    uint32 unstableCount = 0;
+    uint32 stableCount = 0;
+    uint32 described = 0;
+    StringView name;
+    bool startPlayers = true;
+    bool closeInApprove = false;
+};
+
+struct ClientGame final : public NetSessionClientHandler {
+    void OnJoinAccepted(const NetJoinAccepted& message) noexcept override {
+        ++accepted;
+        CHECK(session->Accepted() == &message);
+        if (reportReady) {
+            CHECK(session->TryReportWorldReady());
+        }
+    }
+
+    void OnPlayerStart() noexcept override {
+        ++started;
+    }
+
+    void OnSessionClosed(const NetSessionEnd& end) noexcept override {
+        ++closed;
+        reason = end.reason;
+        byServer = end.byServer;
+        beforeJoin = end.beforeJoin;
+        CHECK(text.TryAssign(end.text));
+        CHECK(detail.TryAssign(end.detail));
+    }
+
+    // 입력처럼 tick마다 frame 하나를 보낸다.
+    bool WriteFrames(NetConnection&, NetPacketWriter& packet) noexcept override {
+        if (sendFrames) {
+            NetBitWriter& bits = packet.BeginFrame(NetFrameKind::Datagram);
+            bits.WriteBits(1, 8);
+            framesWritten += packet.EndFrame() ? 1 : 0;
+        }
+
+        return false;
+    }
+
+    bool OnMessage(NetConnection&, Span<const uint8>) noexcept override {
+        ++messages;
+        return true;
+    }
+
+    NetSessionClient* session = nullptr;
+    String text{NetAllocator()};
+    String detail{NetAllocator()};
+    NetCloseReason reason = NetCloseReason::None;
+    uint32 accepted = 0;
+    uint32 started = 0;
+    uint32 closed = 0;
+    uint32 messages = 0;
+    uint32 framesWritten = 0;
+    bool sendFrames = false;
+    bool reportReady = true;
+    bool byServer = false;
+    bool beforeJoin = false;
+};
+
+// 결과를 시험이 정한 때에 준다.
+struct DelayedAuth final : public NetAuthProvider {
+    void BeginVerify(uint64 number, Span<const uint8> token, const NetAuthContext& context,
+                     NetAuthSink& target) noexcept override {
+        ++begun;
+        request = number;
+        tokenBytes = token.Size();
+        hasContext = context.handshakeHash.Size() != 0 && !context.playerName.IsEmpty();
+        sink = &target;
+    }
+
+    void CancelVerify(uint64 number) noexcept override {
+        ++cancelled;
+        CHECK(number == request);
+    }
+
+    void Finish(StringView account, StringView displayName, uint32 flags) noexcept {
+        NetAuthResult result;
+        REQUIRE(result.account.TryAssign(account));
+        REQUIRE(result.displayName.TryAssign(displayName));
+        result.flags = flags;
+        sink->OnVerified(request, Result<NetAuthResult>::Success(Move(result)));
+    }
+
+    NetAuthSink* sink = nullptr;
+    uint64 request = 0;
+    usize tokenBytes = 0;
+    uint32 begun = 0;
+    uint32 cancelled = 0;
+    bool hasContext = false;
+};
+
+// 서버 하나와 접속하는 쪽 최대 넷이다. 시험은 desc를 고치고 Start한다.
+struct Table {
+    Table() noexcept {
+        desc.server.auth = &openAuth;
+        desc.server.worldName = "/Game/Maps/Arena";
+        desc.server.worldOptions = "mode=ctf";
+        desc.server.describeMismatch = true;
+        desc.seed = rocks::test::CurrentSeed();
+    }
+
+    void Start() noexcept {
+        REQUIRE(bed.TryInitialize(Move(desc), game));
+        game.session = &bed.Server();
+    }
+
+    // 실패하면 시험이 실패하고 null이다.
+    NetSessionClient* Join(uint32 index, NetSessionClientDesc client = {}) noexcept {
+        if (client.request.playerName.IsEmpty()) {
+            client.request.playerName = "Kim";
+        }
+
+        auto joined = bed.TryJoin(Move(client), clients[index]);
+        CHECK(joined);
+        clients[index].session = joined ? joined.Value() : nullptr;
+        return clients[index].session;
+    }
+
+    bool RunUntilPlaying(uint32 index, uint32 seconds = 2) noexcept {
+        return bed.RunUntil([&]() noexcept { return clients[index].started == 1; },
+                            seconds * SessionTicksPerSecond);
+    }
+
+    bool RunUntilClosed(uint32 index, uint32 seconds = 2) noexcept {
+        return bed.RunUntil([&]() noexcept { return clients[index].closed == 1; },
+                            seconds * SessionTicksPerSecond);
+    }
+
+    // 접속이 이 사유로 거절되고 서버에 아무것도 남지 않는다.
+    void CheckRejected(uint32 index, NetCloseReason reason) noexcept {
+        REQUIRE(RunUntilClosed(index));
+        CHECK(clients[index].reason == reason && clients[index].accepted == 0);
+        CHECK(clients[index].byServer && clients[index].beforeJoin);
+        CHECK(HostTotal(NetSessionRejectedStat(reason)) == 1);
+        bed.Run(3 * SessionTicksPerSecond);
+        CHECK(PlayerCount() == 0 && game.left == 0);
+    }
+
+    uint64 HostTotal(const NetStat& stat) noexcept {
+        return bed.Server().Endpoint().Stats().Host().Total(stat);
+    }
+
+    uint32 PlayerCount() noexcept {
+        uint32 count = 0;
+        bed.Server().ForEachPlayer([&](NetSessionPlayer&) noexcept { ++count; });
+        return count;
+    }
+
+    // 없으면 null이다.
+    NetSessionPlayer* OnlyPlayer() noexcept {
+        NetSessionPlayer* found = nullptr;
+        bed.Server().ForEachPlayer([&](NetSessionPlayer& player) noexcept {
+            CHECK(found == nullptr);
+            found = &player;
+        });
+        return found;
+    }
+
+    NetAuthNone openAuth;
+    DelayedAuth delayedAuth;
+    NetSessionBedDesc desc;
+    ServerGame game;
+    ClientGame clients[4];
+    NetSessionBed bed; // 위의 것들보다 먼저 없어진다
+};
+
+// 서버를 찾는 쪽이다. 마지막으로 찾은 것을 적어 둔다.
+struct Search final : public NetServerBrowserHandler {
+    bool Start(Table& table, uint16 port = NetDefaultGamePort, uint16 portCount = 1) noexcept {
+        NetServerBrowserDesc desc;
+        desc.memoryNetwork = &table.bed.Network();
+        desc.lanPort = port;
+        desc.lanPortCount = portCount;
+        return static_cast<bool>(browser.TryInitialize(desc, *this));
+    }
+
+    void Run(Table& table, uint32 ticks) noexcept {
+        for (uint32 tick = 0; tick < ticks; ++tick) {
+            CHECK(browser.Update());
+            table.bed.Step();
+        }
+    }
+
+    bool RunUntilFinished(Table& table) noexcept {
+        for (uint32 tick = 0; tick < 3 * SessionTicksPerSecond && finishedCount == 0; ++tick) {
+            Run(table, 1);
+        }
+
+        return finishedCount == 1;
+    }
+
+    void OnServerFound(uint32, const NetFoundServer& server) noexcept override {
+        ++found;
+        status = server.status;
+        address = server.address;
+        rttNs = server.rttNs;
+        CHECK(name.TryAssign(server.status.name));
+        CHECK(world.TryAssign(server.status.worldName));
+        CHECK(mode.TryAssign(server.status.attributes.Find("mode")));
+    }
+
+    void OnQueryFinished(uint32 query, uint32 serverCount) noexcept override {
+        ++finishedCount;
+        finishedQuery = query;
+        finishedServers = serverCount;
+    }
+
+    NetServerStatus status; // 글은 콜백 뒤에 쓰지 않는다
+    String name{NetAllocator()};
+    String world{NetAllocator()};
+    String mode{NetAllocator()};
+    NetAddress address;
+    uint64 rttNs = 0;
+    uint32 found = 0;
+    uint32 finishedCount = 0;
+    uint32 finishedQuery = 0;
+    uint32 finishedServers = 0;
+    NetServerBrowser browser;
+};
+
+void SendByte(NetConnection& connection, uint8 kind) noexcept {
+    CHECK(connection.TrySendMessage(Span<const uint8>(&kind, 1)));
+}
+
+} // namespace
+
+TEST(NetSession_JoinsAndStartsPlaying) {
+    Table table;
+    table.desc.server.limits.maxPlayers = 4;
+    table.desc.server.tickRate = SessionTicksPerSecond;
+    table.desc.server.sendInterval = 2;
+    table.Start();
+    NetSessionClientDesc desc;
+    desc.request.buildId = "test-build";
+    desc.request.platform = NetPlatform::Linux;
+    REQUIRE(desc.request.options.TryAdd("team", "blue"));
+    NetSessionClient* client = table.Join(0, Move(desc));
+    REQUIRE(client != nullptr);
+    CHECK(client->State() == NetSessionClientState::Connecting && client->Accepted() == nullptr);
+    CHECK(client->TryReportWorldReady().Error() == ErrorCode::NotReady);
+    REQUIRE(table.RunUntilPlaying(0));
+
+    CHECK(client->State() == NetSessionClientState::Playing);
+    REQUIRE(client->Accepted() != nullptr);
+    const NetJoinAccepted& accepted = *client->Accepted();
+    NetSessionPlayer* player = table.OnlyPlayer();
+    REQUIRE(player != nullptr);
+    CHECK(accepted.playerId == player->Id() && accepted.worldNumber == 1);
+    CHECK(accepted.worldName == StringView("/Game/Maps/Arena"));
+    CHECK(accepted.worldOptions == StringView("mode=ctf"));
+    CHECK(accepted.tickRate == SessionTicksPerSecond && accepted.sendInterval == 2);
+    CHECK(accepted.serverTick != 0 && accepted.resumeToken.Size() == NetResumeTokenBytes);
+    CHECK(player->State() == NetPlayerState::Playing && player->HasJoined());
+    CHECK(player->Name() == StringView("Kim") && player->Account().IsEmpty());
+    CHECK(player->Request().options.Find("team") == StringView("blue"));
+    CHECK(player->Request().buildId == StringView("test-build"));
+    CHECK(table.bed.Server().FindPlayer(player->Id()) == player);
+    CHECK(table.bed.Server().FindPlayer(player->Id() + 100) == nullptr);
+    CHECK(table.bed.Server().SeatCount() == 1);
+    CHECK(table.game.approvals == 1 && table.game.ready == 1);
+    CHECK(table.HostTotal(StatSessionJoinAccepted) == 1);
+    CHECK(client->TryReportWorldReady().Error() == ErrorCode::NotReady);
+    CHECK(table.bed.Server().TryStartPlayer(*player).Error() == ErrorCode::NotReady);
+
+    // 게임 메시지가 양쪽으로 간다.
+    SendByte(*client->Connection(), GameMessageKind);
+    SendByte(player->Connection(), GameMessageKind);
+    table.bed.Run(10);
+    CHECK(table.game.messages == 1 && table.clients[0].messages == 1);
+
+    // 나가면 서버가 바로 안다.
+    int marker = 0;
+    table.game.userData = &marker;
+    player->SetUserData(&marker);
+    client->Disconnect();
+    REQUIRE(table.RunUntilClosed(0));
+    table.bed.Run(10);
+    CHECK(table.clients[0].reason == NetCloseReason::Quit && !table.clients[0].byServer);
+    CHECK(!table.clients[0].beforeJoin && client->Connection() == nullptr);
+    CHECK(table.game.left == 1 && table.game.leftReason == NetCloseReason::Quit);
+    CHECK(table.PlayerCount() == 0 && table.bed.Server().SeatCount() == 0);
+    client->Disconnect();
+}
+
+TEST(NetSession_ServerWaitsBeforeStartingAPlayer) {
+    Table table;
+    table.Start();
+    table.game.startPlayers = false;
+    table.clients[0].reportReady = false;
+    NetSessionClient* client = table.Join(0);
+    REQUIRE(client != nullptr);
+    REQUIRE(table.bed.RunUntil(
+        [&]() noexcept { return client->State() == NetSessionClientState::Loading; }, 60));
+    NetSessionPlayer* player = table.OnlyPlayer();
+    REQUIRE(player != nullptr);
+    CHECK(player->State() == NetPlayerState::Loading);
+    CHECK(table.bed.Server().TryStartPlayer(*player).Error() == ErrorCode::NotReady);
+    CHECK(client->TryReportWorldReady());
+    table.bed.Run(30);
+    CHECK(player->State() == NetPlayerState::Ready && table.game.ready == 1);
+    CHECK(client->State() == NetSessionClientState::Syncing && table.clients[0].started == 0);
+    CHECK(table.bed.Server().TryStartPlayer(*player));
+    CHECK(table.RunUntilPlaying(0));
+}
+
+TEST(NetSession_RejectsDifferentBuildsWithAnExplanation) {
+    for (uint32 round = 0; round < 2; ++round) {
+        const bool described = round == 0;
+        Table table;
+        table.desc.server.describeMismatch = described;
+        table.desc.server.schemaHash.bytes[0] = 0xAB;
+        table.Start();
+        table.Join(0);
+        table.CheckRejected(0, NetCloseReason::SchemaMismatch);
+        const StringView detail = table.clients[0].detail.View();
+        CHECK(detail.IsEmpty() == !described);
+        CHECK(!described || detail == StringView("server ab00000000000000, client "
+                                                 "0000000000000000"));
+        CHECK(table.game.approvals == 0);
+    }
+
+    Table table;
+    table.desc.server.contentHash.bytes[0] = 1;
+    table.Start();
+    table.Join(0);
+    table.CheckRejected(0, NetCloseReason::ContentMismatch);
+}
+
+TEST(NetSession_FullServerTurnsPlayersAway) {
+    Table table;
+    table.desc.server.limits.maxPlayers = 1;
+    table.Start();
+    NetSessionClient* first = table.Join(0);
+    REQUIRE(first != nullptr);
+    REQUIRE(table.RunUntilPlaying(0));
+    table.Join(1);
+    REQUIRE(table.RunUntilClosed(1));
+    CHECK(table.clients[1].reason == NetCloseReason::ServerFull);
+    CHECK(table.clients[0].closed == 0 && table.bed.Server().SeatCount() == 1);
+
+    // 자리가 나면 들어온다.
+    first->Disconnect();
+    REQUIRE(table.RunUntilClosed(0));
+    table.bed.Run(10);
+    table.Join(2);
+    CHECK(table.RunUntilPlaying(2));
+}
+
+// 승인을 기다리는 접속도 자리를 차지한다. 그렇지 않으면 승인이 한꺼번에 끝날 때 정원을 넘는다.
+TEST(NetSession_PlayersBeingVerifiedHoldASeat) {
+    Table table;
+    table.desc.server.auth = &table.delayedAuth;
+    table.desc.server.limits.maxPlayers = 1;
+    table.Start();
+    table.Join(0);
+    REQUIRE(table.bed.RunUntil([&]() noexcept { return table.delayedAuth.begun == 1; }, 60));
+    CHECK(table.bed.Server().SeatCount() == 1);
+    table.Join(1);
+    REQUIRE(table.RunUntilClosed(1));
+    CHECK(table.clients[1].reason == NetCloseReason::ServerFull);
+    CHECK(table.delayedAuth.begun == 1);
+    table.delayedAuth.Finish("steam:1", "", 0);
+    CHECK(table.RunUntilPlaying(0));
+}
+
+TEST(NetSession_VerifiedIdentityReplacesTheRequestedName) {
+    Table table;
+    table.desc.server.auth = &table.delayedAuth;
+    table.Start();
+    const uint8 token[] = {1, 2, 3};
+    NetSessionClientDesc desc;
+    desc.request.token = Span<const uint8>(token);
+    table.Join(0, Move(desc));
+    REQUIRE(table.bed.RunUntil([&]() noexcept { return table.delayedAuth.begun == 1; }, 60));
+    CHECK(table.delayedAuth.tokenBytes == 3 && table.delayedAuth.hasContext);
+    REQUIRE(table.OnlyPlayer() != nullptr);
+    CHECK(table.OnlyPlayer()->State() == NetPlayerState::Verifying);
+    table.bed.Run(30);
+    CHECK(table.clients[0].accepted == 0);
+    table.delayedAuth.Finish("steam:76561", "Lee", NetAuthAdmin);
+    // 같은 요청의 두 번째 결과는 버린다.
+    table.delayedAuth.Finish("steam:0", "Nobody", 0);
+    REQUIRE(table.RunUntilPlaying(0));
+    NetSessionPlayer* player = table.OnlyPlayer();
+    REQUIRE(player != nullptr);
+    CHECK(player->Name() == StringView("Lee") && player->Account() == StringView("steam:76561"));
+    CHECK(player->AuthFlags() == NetAuthAdmin && player->Request().token.IsEmpty());
+    CHECK(player->Request().playerName == StringView("Kim"));
+    CHECK(table.game.approvals == 1 && table.delayedAuth.cancelled == 0);
+}
+
+TEST(NetSession_FailedVerificationsAreRejected) {
+    for (uint32 round = 0; round < 2; ++round) {
+        Table table;
+        table.desc.server.auth = &table.delayedAuth;
+        table.Start();
+        table.Join(0);
+        REQUIRE(table.bed.RunUntil([&]() noexcept { return table.delayedAuth.begun == 1; }, 60));
+        if (round == 0) {
+            table.delayedAuth.sink->OnVerified(
+                table.delayedAuth.request,
+                Result<NetAuthResult>::Failure(ErrorCode::PermissionDenied));
+        } else {
+            // 서비스가 준 이름도 그대로 믿지 않는다.
+            table.delayedAuth.Finish("steam:1", "bad\nname", 0);
+        }
+
+        table.CheckRejected(0, NetCloseReason::AuthFailed);
+        CHECK(table.game.approvals == 0 && table.delayedAuth.cancelled == 0);
+    }
+}
+
+TEST(NetSession_VerificationHasADeadline) {
+    Table table;
+    table.desc.server.auth = &table.delayedAuth;
+    table.desc.server.limits.authTimeoutMs = 1'000;
+    table.Start();
+    table.Join(0);
+    table.CheckRejected(0, NetCloseReason::AuthTimeout);
+    CHECK(table.delayedAuth.cancelled == 1);
+    // 늦은 답은 아무 일도 하지 않는다.
+    table.delayedAuth.Finish("steam:1", "", 0);
+    CHECK(table.game.approvals == 0);
+}
+
+TEST(NetSession_LeavingWhileBeingVerifiedCancelsIt) {
+    Table table;
+    table.desc.server.auth = &table.delayedAuth;
+    table.Start();
+    NetSessionClient* client = table.Join(0);
+    REQUIRE(client != nullptr);
+    REQUIRE(table.bed.RunUntil([&]() noexcept { return table.delayedAuth.begun == 1; }, 60));
+    client->Disconnect();
+    table.bed.Run(20);
+    CHECK(table.delayedAuth.cancelled == 1 && table.PlayerCount() == 0);
+    CHECK(table.bed.Server().SeatCount() == 0 && table.game.left == 0);
+    table.delayedAuth.Finish("steam:1", "", 0);
+    CHECK(table.game.approvals == 0);
+}
+
+TEST(NetSession_DestroyingTheServerCancelsVerifications) {
+    DelayedAuth auth;
+    {
+        Table table;
+        table.desc.server.auth = &auth;
+        table.Start();
+        table.Join(0);
+        REQUIRE(table.bed.RunUntil([&]() noexcept { return auth.begun == 1; }, 60));
+    }
+
+    CHECK(auth.cancelled == 1);
+}
+
+TEST(NetSession_GameRulesRefuseWithAReason) {
+    Table table;
+    table.Start();
+    table.game.refusal = "이 방은 닫혔습니다";
+    table.Join(0);
+    table.CheckRejected(0, NetCloseReason::Rejected);
+    CHECK(table.clients[0].text.View() == StringView("이 방은 닫혔습니다"));
+    CHECK(table.game.approvals == 1);
+}
+
+// 결과를 준 요청은 다시 취소하지 않는다. provider는 결과를 주면서 요청을 지울 수 있다.
+TEST(NetSession_ClosingInsideTheApprovalWins) {
+    Table table;
+    table.desc.server.auth = &table.delayedAuth;
+    table.Start();
+    table.game.closeInApprove = true;
+    table.Join(0);
+    REQUIRE(table.bed.RunUntil([&]() noexcept { return table.delayedAuth.begun == 1; }, 60));
+    table.delayedAuth.Finish("steam:1", "", 0);
+    REQUIRE(table.RunUntilClosed(0));
+    CHECK(table.clients[0].reason == NetCloseReason::Kicked && table.clients[0].accepted == 0);
+    table.bed.Run(10);
+    CHECK(table.game.approvals == 1 && table.game.left == 0 && table.PlayerCount() == 0);
+    CHECK(table.delayedAuth.cancelled == 0);
+}
+
+// 거절을 듣지 않는 상대가 자리를 차지하고 남지 못한다.
+TEST(NetSession_RejectedConnectionsDoNotPileUp) {
+    Table table;
+    table.desc.server.limits.maxPending = 2;
+    table.Start();
+    for (uint32 index = 0; index < 3; ++index) {
+        NetSessionClientDesc desc;
+        desc.request.schemaHash.bytes[0] = 1;
+        NetSessionClient* client = table.Join(index, Move(desc));
+        REQUIRE(client != nullptr);
+        const uint64 before =
+            table.HostTotal(NetSessionRejectedStat(NetCloseReason::SchemaMismatch));
+        REQUIRE(table.bed.RunUntil(
+            [&]() noexcept {
+                return table.HostTotal(NetSessionRejectedStat(NetCloseReason::SchemaMismatch)) >
+                       before;
+            },
+            60));
+        // 거절을 받은 그 자리에서 사라진다.
+        table.bed.SetStalled(*client, true);
+    }
+
+    // 1초 안이라 CloseAfterMessages의 시한(2초)은 아직 오지 않았다.
+    uint32 waiting = 0;
+    table.bed.Server().ForEachPlayer([&](NetSessionPlayer& player) noexcept {
+        waiting += player.Connection().State() == NetConnectionState::Open ? 1 : 0;
+    });
+    CHECK(waiting <= 2);
+    table.Join(3);
+    CHECK(table.RunUntilPlaying(3));
+}
+
+// 한꺼번에 몰려온 정상 접속은 기다리는 연결의 한도에 걸리지 않는다. 요청이 이미 와 있다.
+TEST(NetSession_BurstOfJoinsIsNotEvicted) {
+    Table table;
+    table.desc.server.limits.maxPending = 1;
+    table.Start();
+    for (uint32 index = 0; index < 4; ++index) {
+        table.Join(index);
+    }
+
+    for (uint32 index = 0; index < 4; ++index) {
+        CHECK(table.RunUntilPlaying(index));
+    }
+
+    CHECK(table.HostTotal(StatSessionJoinPendingTimeout) == 0);
+}
+
+TEST(NetSession_ClientCannotForgeTheCloseReason) {
+    Table table;
+    table.Start();
+    NetSessionClient* client = table.Join(0);
+    REQUIRE(client != nullptr);
+    REQUIRE(table.RunUntilPlaying(0));
+    client->Disconnect(NetCloseReason::Banned);
+    table.bed.Run(10);
+    CHECK(table.game.left == 1);
+    CHECK(table.HostTotal(StatSessionClosedByPeer) == 1);
+    CHECK(table.HostTotal(NetSessionClosedStat(NetCloseReason::Banned)) == 0);
+}
+
+TEST(NetSession_RequestedRateIsApplied) {
+    Table table;
+    table.Start();
+    NetSessionClientDesc desc;
+    desc.request.rate = 12'000;
+    NetSessionClient* client = table.Join(0, Move(desc));
+    REQUIRE(client != nullptr);
+    REQUIRE(table.RunUntilPlaying(0));
+    NetSessionPlayer* player = table.OnlyPlayer();
+    REQUIRE(player != nullptr);
+    CHECK(client->Accepted()->rate == 12'000 && player->Connection().MaxSendRate() == 12'000);
+}
+
+TEST(NetSession_PasswordAdmitsOnlyThoseWhoKnowIt) {
+    auto keyId = crypto::TryNewKeyId();
+    REQUIRE(keyId);
+    auto serverSecret = NetSharedSecret::TryDerive("open sesame", keyId.Value());
+    auto rightSecret = NetSharedSecret::TryDerive("open sesame", keyId.Value());
+    auto wrongSecret = NetSharedSecret::TryDerive("let me in", keyId.Value());
+    REQUIRE(serverSecret && rightSecret && wrongSecret);
+    NetAuthSharedSecret auth(Move(serverSecret.Value()));
+    Table table;
+    table.desc.server.auth = &auth;
+    table.Start();
+    NetSessionClientDesc right;
+    right.secret = Move(rightSecret.Value());
+    right.request.playerName = "Park";
+    table.Join(0, Move(right));
+    REQUIRE(table.RunUntilPlaying(0));
+    REQUIRE(table.OnlyPlayer() != nullptr);
+    CHECK(table.OnlyPlayer()->Name() == StringView("Park"));
+
+    NetSessionClientDesc wrong;
+    wrong.secret = Move(wrongSecret.Value());
+    table.Join(1, Move(wrong));
+    table.Join(2);
+    REQUIRE(table.RunUntilClosed(1) && table.RunUntilClosed(2));
+    CHECK(table.clients[1].reason == NetCloseReason::AuthFailed);
+    CHECK(table.clients[2].reason == NetCloseReason::AuthFailed);
+}
+
+// 한도를 넘겨 바로 닫는 연결도 까닭과 문구를 듣는다.
+TEST(NetSession_ManyRejectionsAtOnceKeepTheirReasons) {
+    Table table;
+    table.desc.server.limits.maxPending = 1;
+    table.Start();
+    table.game.refusal = "banned";
+    for (uint32 index = 0; index < 4; ++index) {
+        table.Join(index);
+    }
+
+    for (uint32 index = 0; index < 4; ++index) {
+        REQUIRE(table.RunUntilClosed(index));
+        CHECK(table.clients[index].reason == NetCloseReason::Rejected);
+        CHECK(table.clients[index].text.View() == StringView("banned"));
+        CHECK(table.clients[index].byServer);
+    }
+}
+
+// 열어만 두고 아무것도 요청하지 않는 연결은 기다려 주지 않는다.
+TEST(NetSession_SilentConnectionsAreClosed) {
+    Table table;
+    table.desc.server.limits.maxPending = 2;
+    table.desc.server.limits.joinTimeoutMs = 1'000;
+    table.Start();
+    struct Silent final : public NetConnectionClient {
+        void OnStateChanged(NetConnection& connection, NetConnectionState state) noexcept override {
+            opened += state == NetConnectionState::Open ? 1 : 0;
+            closed += state == NetConnectionState::Closed ? 1 : 0;
+            reason = connection.CloseReason();
+        }
+
+        uint32 opened = 0;
+        uint32 closed = 0;
+        NetCloseReason reason = NetCloseReason::None;
+    };
+    Silent silent[3];
+    NetEndpoint endpoints[3];
+    const auto step = [&]() noexcept {
+        for (NetEndpoint& endpoint : endpoints) {
+            (void)endpoint.Receive(table.bed.Tick());
+            (void)endpoint.Send(table.bed.Tick());
+        }
+
+        table.bed.Step();
+    };
+    for (uint32 index = 0; index < 3; ++index) {
+        NetEndpointDesc desc;
+        desc.socket.memoryNetwork = &table.bed.Network();
+        REQUIRE(endpoints[index].TryInitialize(Move(desc), silent[index]));
+    }
+
+    NetEndpoint& server = table.bed.Server().Endpoint();
+    for (uint32 index = 0; index < 3; ++index) {
+        REQUIRE(endpoints[index].TryConnect(server.LocalAddress(), server.PublicKey()));
+        for (uint32 count = 0; count < 10; ++count) {
+            step();
+        }
+    }
+
+    // 셋째가 열리면서 첫째를 밀어냈다.
+    CHECK(silent[0].opened == 1 && silent[1].opened == 1 && silent[2].opened == 1);
+    CHECK(silent[0].closed == 1 && silent[0].reason == NetCloseReason::JoinTimeout);
+    CHECK(silent[1].closed == 0 && silent[2].closed == 0);
+    CHECK(table.HostTotal(StatSessionJoinPendingTimeout) == 1);
+    CHECK(table.bed.Server().SeatCount() == 0);
+    for (uint32 count = 0; count < 90; ++count) {
+        step();
+    }
+
+    CHECK(silent[1].closed == 1 && silent[1].reason == NetCloseReason::JoinTimeout);
+    CHECK(silent[2].closed == 1 && silent[2].reason == NetCloseReason::JoinTimeout);
+    CHECK(table.HostTotal(StatSessionJoinPendingTimeout) == 3 && table.PlayerCount() == 0);
+}
+
+TEST(NetSession_MessagesOutOfOrderAreViolations) {
+    Table table;
+    table.desc.server.auth = &table.delayedAuth;
+    table.Start();
+    table.clients[0].reportReady = false;
+    NetSessionClient* client = table.Join(0);
+    REQUIRE(client != nullptr);
+    REQUIRE(table.bed.RunUntil([&]() noexcept { return table.delayedAuth.begun == 1; }, 60));
+    NetSessionPlayer* player = table.OnlyPlayer();
+    REQUIRE(player != nullptr);
+    const auto violations = [&]() noexcept {
+        return player->Connection().Stats().Total(StatConnViolations);
+    };
+    const auto send = [&](Span<const uint8> message) noexcept {
+        CHECK(client->Connection()->TrySendMessage(message));
+        table.bed.Run(10);
+    };
+
+    // 승인 전의 게임 메시지, 월드 준비, 두 번째 요청은 모두 받지 않는다.
+    uint8 buffer[NetMaxSessionMessageBytes];
+    buffer[0] = GameMessageKind;
+    send(Span<const uint8>(buffer, 1));
+    CHECK(violations() == 1 && table.game.messages == 0);
+    auto ready = TryWriteWorldMessage(NetSessionMessageKind::WorldReady, 1, Span<uint8>(buffer));
+    REQUIRE(ready);
+    send(Span<const uint8>(buffer, ready.Value()));
+    CHECK(violations() == 2 && player->State() == NetPlayerState::Verifying);
+    auto request = TryWriteJoinRequest(NetJoinRequest{}, Span<uint8>(buffer));
+    REQUIRE(request);
+    send(Span<const uint8>(buffer, request.Value()));
+    CHECK(violations() == 3 && table.delayedAuth.begun == 1);
+
+    // 다른 월드를 로드했다는 말과 서버만 보내는 메시지도 받지 않는다.
+    table.delayedAuth.Finish("", "", 0);
+    table.bed.Run(10);
+    CHECK(client->State() == NetSessionClientState::Loading);
+    ready = TryWriteWorldMessage(NetSessionMessageKind::WorldReady, 2, Span<uint8>(buffer));
+    REQUIRE(ready);
+    send(Span<const uint8>(buffer, ready.Value()));
+    CHECK(violations() == 4 && player->State() == NetPlayerState::Loading);
+    auto start = TryWriteWorldMessage(NetSessionMessageKind::PlayerStart, 1, Span<uint8>(buffer));
+    REQUIRE(start);
+    send(Span<const uint8>(buffer, start.Value()));
+    CHECK(violations() == 5);
+
+    // 그래도 연결은 살아 있고 제대로 이어 갈 수 있다.
+    CHECK(client->TryReportWorldReady());
+    CHECK(table.RunUntilPlaying(0));
+}
+
+TEST(NetSession_LoadingPlayersGetMoreTime) {
+    Table table;
+    table.desc.server.endpoint.connection.timeoutMs = 2'000;
+    table.desc.server.limits.loadTimeoutMs = 6'000;
+    table.Start();
+    table.clients[0].reportReady = false;
+    NetSessionClient* client = table.Join(0);
+    REQUIRE(client != nullptr);
+    REQUIRE(table.bed.RunUntil(
+        [&]() noexcept { return client->State() == NetSessionClientState::Loading; }, 60));
+
+    // 로드하느라 4초 동안 아무것도 하지 못해도 남아 있다.
+    table.bed.SetStalled(*client, true);
+    table.bed.Run(4 * SessionTicksPerSecond);
+    CHECK(table.game.left == 0);
+    table.bed.SetStalled(*client, false);
+    CHECK(client->TryReportWorldReady());
+    REQUIRE(table.RunUntilPlaying(0));
+
+    // 게임을 시작한 뒤에는 보통 timeout이다.
+    table.bed.SetStalled(*client, true);
+    table.bed.Run(3 * SessionTicksPerSecond);
+    CHECK(table.game.left == 1 && table.game.leftReason == NetCloseReason::Timeout);
+    CHECK(table.game.unstableCount == 1 && table.game.stableCount == 0);
+}
+
+TEST(NetSession_JoinsOverABadNetwork) {
+    Table table;
+    table.desc.conditions = NetSimulationPresetConditions(NetSimulationPreset::Poor);
+    table.desc.conditions.duplicatePercent = 5.0F;
+    table.desc.conditions.reorderPercent = 5.0F;
+    table.Start();
+    for (uint32 index = 0; index < 4; ++index) {
+        // WorldReady보다 먼저 닿은 frame이 위반이 되지 않는지 함께 본다.
+        table.clients[index].sendFrames = true;
+        table.Join(index);
+    }
+
+    for (uint32 index = 0; index < 4; ++index) {
+        CHECK(table.RunUntilPlaying(index, 15));
+        CHECK(table.clients[index].accepted == 1 && table.clients[index].closed == 0);
+    }
+
+    table.bed.Run(2 * SessionTicksPerSecond);
+    CHECK(table.game.ready == 4 && table.bed.Server().SeatCount() == 4);
+    CHECK(table.game.frames > 100 && table.clients[0].framesWritten > 60);
+    table.bed.Server().ForEachPlayer([](NetSessionPlayer& player) noexcept {
+        CHECK(player.Connection().Stats().Total(StatConnViolations) == 0);
+    });
+}
+
+TEST(NetSession_WorldChangesOnlyWhileEmpty) {
+    Table table;
+    table.Start();
+    NetSessionServer& server = table.bed.Server();
+    CHECK(server.WorldNumber() == 1);
+    CHECK(server.TrySetWorld("bad\nname", "").Error() == ErrorCode::InvalidArgument);
+    CHECK(server.TrySetWorld("/Game/Maps/Next", "") && server.WorldNumber() == 2);
+    NetSessionClient* client = table.Join(0);
+    REQUIRE(client != nullptr);
+    REQUIRE(table.RunUntilPlaying(0));
+    CHECK(client->Accepted()->worldName == StringView("/Game/Maps/Next"));
+    CHECK(client->Accepted()->worldNumber == 2);
+    CHECK(server.TrySetWorld("/Game/Maps/Other", "").Error() == ErrorCode::Busy);
+    CHECK(server.WorldNumber() == 2);
+
+    server.CloseAll(NetCloseReason::ServerShutdown, "bye");
+    REQUIRE(table.RunUntilClosed(0));
+    CHECK(table.clients[0].reason == NetCloseReason::ServerShutdown && table.clients[0].byServer);
+    CHECK(table.clients[0].text.View() == StringView("bye") && !table.clients[0].beforeJoin);
+    // 서버는 Close를 세 번 보낸 뒤에 연결을 놓는다.
+    table.bed.Run(3);
+    CHECK(server.TrySetWorld("/Game/Maps/Other", ""));
+}
+
+TEST(NetServerBrowser_AsksOneServer) {
+    auto keyId = crypto::TryNewKeyId();
+    REQUIRE(keyId);
+    auto secret = NetSharedSecret::TryDerive("open sesame", keyId.Value());
+    REQUIRE(secret);
+    NetAuthSharedSecret auth(Move(secret.Value()));
+    Table table;
+    table.desc.server.auth = &auth;
+    table.desc.server.serverName = "Friday";
+    table.desc.server.buildId = "test-build";
+    table.desc.server.schemaHash.bytes[0] = 7;
+    table.desc.server.limits.maxPlayers = 4;
+    table.Start();
+    Search search;
+    REQUIRE(search.Start(table));
+    auto query = search.browser.TryQuery(table.bed.Server().Endpoint().LocalAddress());
+    REQUIRE(query && query.Value() != 0);
+    REQUIRE(search.RunUntilFinished(table));
+    CHECK(search.found == 1 && search.finishedCount == 1 && search.finishedQuery == query.Value());
+    CHECK(search.name.View() == StringView("Friday"));
+    CHECK(search.world.View() == StringView("/Game/Maps/Arena"));
+    CHECK(search.mode.View() == StringView("ctf"));
+    CHECK(search.status.publicKey == table.bed.Server().Endpoint().PublicKey());
+    CHECK(search.status.schemaHash.bytes[0] == 7 && search.status.requiresPassword);
+    CHECK(search.status.players == 0 && search.status.maxPlayers == 4);
+    CHECK(search.status.tickRate == 60 && search.status.protocolVersion == NetProtocolVersion);
+    CHECK(search.address == table.bed.Server().Endpoint().LocalAddress());
+    CHECK(search.rttNs < SessionSecond / 10);
+    CHECK(search.browser.PendingCount() == 0);
+    CHECK(table.HostTotal(StatQueryRecv) == 1 && table.HostTotal(StatQueryAnswered) == 1);
+}
+
+TEST(NetServerBrowser_FindsEveryServerOnce) {
+    Table first;
+    first.Start();
+    ServerGame otherGame;
+    NetAuthNone otherAuth;
+    NetSessionServer other;
+    auto keyId = crypto::TryNewKeyId();
+    REQUIRE(keyId);
+    auto key = crypto::ChannelServerKey::TryGenerate(keyId.Value());
+    REQUIRE(key);
+    NetSessionServerDesc desc;
+    desc.endpoint.serverKey = Move(key.Value());
+    desc.endpoint.socket.memoryNetwork = &first.bed.Network();
+    desc.auth = &otherAuth;
+    REQUIRE(other.TryInitialize(Move(desc), otherGame));
+
+    Search search;
+    REQUIRE(search.Start(first, 1, 8));
+    REQUIRE(search.browser.TrySearchLan());
+    for (uint32 tick = 0; tick < 3 * SessionTicksPerSecond; ++tick) {
+        (void)search.browser.Update();
+        (void)other.Receive(first.bed.Tick());
+        (void)other.Send(first.bed.Tick());
+        first.bed.Step();
+    }
+
+    // 네 번 물었지만 서버마다 한 번만 알린다.
+    CHECK(search.found == 2 && search.finishedCount == 1 && search.finishedServers == 2);
+    CHECK(first.HostTotal(StatQueryRecv) == 4);
+}
+
+TEST(NetServerBrowser_GivesUpAndCancels) {
+    Table table;
+    table.desc.server.answersStatusQueries = false;
+    table.Start();
+    Search search;
+    REQUIRE(search.Start(table));
+    const NetAddress address = table.bed.Server().Endpoint().LocalAddress();
+    REQUIRE(search.browser.TryQuery(address));
+    REQUIRE(search.RunUntilFinished(table));
+    CHECK(search.found == 0 && search.finishedServers == 0);
+    CHECK(table.HostTotal(StatQueryRecv) == 0 && table.game.described == 0);
+
+    auto cancelled = search.browser.TryQuery(address);
+    REQUIRE(cancelled);
+    search.browser.Cancel(cancelled.Value());
+    search.browser.Cancel(cancelled.Value() + 100);
+    CHECK(search.browser.PendingCount() == 0);
+    search.Run(table, 3 * SessionTicksPerSecond);
+    CHECK(search.finishedCount == 1);
+}
+
+TEST(NetServerBrowser_ChecksItsArguments) {
+    Table table; // 소켓보다 오래 산다
+    Search search;
+    CHECK(search.browser.TryQuery(NetAddress::Memory(1)).Error() == ErrorCode::InvalidArgument);
+    CHECK(search.browser.TrySearchLan().Error() == ErrorCode::InvalidArgument);
+    CHECK(search.browser.Update().Error() == ErrorCode::InvalidArgument);
+    NetServerBrowserDesc desc;
+    desc.lanPort = 65'530;
+    CHECK(search.browser.TryInitialize(desc, search).Error() == ErrorCode::InvalidArgument);
+    desc.lanPort = 0;
+    CHECK(search.browser.TryInitialize(desc, search).Error() == ErrorCode::InvalidArgument);
+    table.Start();
+    REQUIRE(search.Start(table));
+    CHECK(search.browser.TryQuery(NetAddress()).Error() == ErrorCode::InvalidArgument);
+    CHECK(search.browser.TryQuery(NetAddress::Ipv4Loopback(1)).Error() == ErrorCode::Unsupported);
+}
+
+// 질의가 몰려도 정한 만큼만 답하고, 질의보다 긴 답은 없다.
+TEST(NetSession_StatusQueriesAreLimited) {
+    Table table;
+    table.desc.server.queryLimits = {.prefixPerSecond = 5, .prefixBurst = 10, .perSecond = 12};
+    table.Start();
+    NetStatBlock stats;
+    REQUIRE(stats.TryInitialize(NetStatScope::Lane));
+    NetSocketDesc socketDesc;
+    socketDesc.memoryNetwork = &table.bed.Network();
+    auto one = NetSocket::TryOpen(socketDesc);
+    auto two = NetSocket::TryOpen(socketDesc);
+    auto three = NetSocket::TryOpen(socketDesc);
+    auto four = NetSocket::TryOpen(socketDesc);
+    REQUIRE(one && two && three && four);
+    uint8 query[NetStatusQueryBytes];
+    REQUIRE(TryWriteStatusQuery(77, Span<uint8>(query)));
+    const NetAddress server = table.bed.Server().Endpoint().LocalAddress();
+    const auto send = [&](NetSocket& socket, uint32 count, usize bytes) noexcept {
+        const NetSendDatagram datagram{server, Span<const uint8>(query, bytes)};
+        for (uint32 index = 0; index < count; ++index) {
+            REQUIRE(socket.TrySend(Span<const NetSendDatagram>(&datagram, 1), stats));
+        }
+    };
+    send(one.Value(), 15, NetStatusQueryBytes);
+    // 주소가 한도의 자리를 나눠 쓸 수 있어(드묾) 여럿이 보낸다. 전체 한도가 나머지를 막는다.
+    send(two.Value(), 5, NetStatusQueryBytes);
+    send(three.Value(), 5, NetStatusQueryBytes);
+    send(four.Value(), 5, NetStatusQueryBytes);
+    // 짧은 질의는 질의가 아니다.
+    send(two.Value(), 3, NetStatusQueryBytes - 1);
+    table.bed.Step();
+    CHECK(table.HostTotal(StatQueryRecv) == 30);
+    CHECK(table.HostTotal(StatQueryAnswered) == 12 && table.HostTotal(StatQueryLimited) == 18);
+
+    uint8 buffer[NetMaxDatagramBytes];
+    NetReceiveSlot slot;
+    slot.buffer = Span<uint8>(buffer);
+    auto received = one.Value().TryReceive(Span<NetReceiveSlot>(&slot, 1), stats);
+    REQUIRE(received && received.Value() == 1);
+    CHECK(slot.byteCount < NetStatusQueryBytes);
+    uint64 nonce = 0;
+    NetServerStatus status;
+    CHECK(ReadStatusReply(Span<const uint8>(slot.buffer.Data(), slot.byteCount), nonce, status));
+    CHECK(nonce == 77);
+
+    // 시간이 지나면 다시 답한다. 게임이 규칙에 어긋난 이름을 넣으면 답하지 않는다.
+    table.bed.Run(2 * SessionTicksPerSecond);
+    send(two.Value(), 1, NetStatusQueryBytes);
+    table.bed.Step();
+    CHECK(table.HostTotal(StatQueryAnswered) == 13);
+    table.game.name = "bad\nname";
+    send(two.Value(), 1, NetStatusQueryBytes);
+    table.bed.Step();
+    CHECK(table.game.described == 14 && table.HostTotal(StatQueryAnswered) == 13);
+}
+
+TEST(NetSession_ChecksItsArguments) {
+    ServerGame game;
+    NetAuthNone auth;
+    NetSessionBed noAuth;
+    CHECK(noAuth.TryInitialize({}, game).Error() == ErrorCode::InvalidArgument);
+    NetSessionBedDesc badWorld;
+    badWorld.server.auth = &auth;
+    badWorld.server.worldOptions = "a\nb";
+    NetSessionBed noWorld;
+    CHECK(noWorld.TryInitialize(Move(badWorld), game).Error() == ErrorCode::InvalidArgument);
+    NetSessionBedDesc noSeats;
+    noSeats.server.auth = &auth;
+    noSeats.server.limits.maxPlayers = 0;
+    NetSessionBed noPlayers;
+    CHECK(noPlayers.TryInitialize(Move(noSeats), game).Error() == ErrorCode::InvalidArgument);
+
+    Table table;
+    table.Start();
+    ClientGame client;
+    NetSessionClientDesc badName;
+    badName.request.playerName = "a\nb";
+    CHECK(table.bed.TryJoin(Move(badName), client).Error() == ErrorCode::InvalidArgument);
+    auto keyId = crypto::TryNewKeyId();
+    REQUIRE(keyId);
+    auto secret = NetSharedSecret::TryDerive("x", keyId.Value());
+    REQUIRE(secret);
+    const uint8 token = 1;
+    NetSessionClientDesc both;
+    both.secret = Move(secret.Value());
+    both.request.token = Span<const uint8>(&token, 1);
+    CHECK(table.bed.TryJoin(Move(both), client).Error() == ErrorCode::InvalidArgument);
+    NetSessionClient* joined = table.Join(0);
+    REQUIRE(joined != nullptr);
+    CHECK(joined->TryConnect({}, client).Error() == ErrorCode::AlreadyExists);
+    CHECK(client.closed == 0);
+}
+
+} // namespace net_session_tests_file
+} // namespace rocks::net::test

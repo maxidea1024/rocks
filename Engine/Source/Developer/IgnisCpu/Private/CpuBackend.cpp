@@ -11,7 +11,7 @@ namespace CpuBackend_cpp {
 
 // 같은 장면의 결과 bit가 달라지는 변경마다 올린다. 단위 파일이 담으므로, 올리면 옛 파일을 이어 쓰지
 // 않는다.
-constexpr uint32 BackendVersion = 2;
+constexpr uint32 BackendVersion = 4;
 
 // 표본 수가 아주 많으면 texel 하나가 오래 걸린다. 멈춘 것으로 보이지 않게 이만큼마다 일을 센다.
 constexpr uint32 SamplesPerWork = 1024;
@@ -177,6 +177,55 @@ ErrorCode CpuBackend::AccumulateRows(BakeRowRange rows, uint32 firstSample, uint
     }
 
     return ErrorCode::None;
+}
+
+Result<void> CpuBackend::TraceOccluders(Span<const BakeRay> rays, Span<float> distances,
+                                        const CancelToken& cancel) noexcept {
+    if (!rays_.HasValue()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (rays.Size() != distances.Size() || rays.Size() > BakeMaxRayBatch) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (cancel.IsCancellationRequested()) {
+        return Result<void>::Failure(ErrorCode::Cancelled);
+    }
+
+    RunDeterministicBody([&]() noexcept {
+        for (usize index = 0; index < rays.Size(); ++index) {
+            distances[index] = rays_.Value().TraceOccluder(rays[index]);
+        }
+    });
+    CpuBackend_cpp::CountWork(options_);
+    return Result<void>::Success();
+}
+
+Result<void> CpuBackend::FindBuriedPoints(Span<const BakeBuriedProbe> probes, Span<uint8> isBuried,
+                                          const CancelToken& cancel) noexcept {
+    if (!rays_.HasValue()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (probes.Size() != isBuried.Size() || probes.Size() > BakeMaxProbeBatch) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (cancel.IsCancellationRequested()) {
+        return Result<void>::Failure(ErrorCode::Cancelled);
+    }
+
+    RunDeterministicBody([&]() noexcept {
+        for (usize index = 0; index < probes.Size(); ++index) {
+            isBuried[index] = IsBakePointBuried(trace_.Value(), rays_.Value(), probes[index].start,
+                                                probes[index].seed)
+                                  ? 1
+                                  : 0;
+        }
+    });
+    CpuBackend_cpp::CountWork(options_);
+    return Result<void>::Success();
 }
 
 Result<UniquePtr<BakeBackend>> MakeCpuBackend(const CpuBackendOptions& options,

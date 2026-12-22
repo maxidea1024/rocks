@@ -71,7 +71,7 @@ public sealed class CommandletHost : ModuleRules
         // UiWidget is also an asset type module (WidgetAsset). UiSampleContent (Developer): the ui-sample-content command that writes the
         // Sandbox HUD widget asset.
         // WorldStreaming comes from the Sandbox game (Docs/Design/WorldStreaming section 4.1); it registers no shader types.
-        // NetCommandlets (Developer): the net-report command (Docs/Design/GameNetworking section 10.10).
+        // NetCommandlets (Developer): the net-report and net-query commands (Docs/Design/GameNetworking section 10.10).
         PublicDependencies = ["Core", "Launch", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation",
             "Texture", "UnrealExchange", "UsdImporter", "GltfImporter", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
             "Engine", "Gameplay", "Physics", "Navigation", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics", "MetalGraphics",

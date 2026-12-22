@@ -76,7 +76,7 @@ UE 5.8 `StateTreeModule`과 `GameplayStateTreeModule`의 런타임 몫이다. �
 
 | 모듈 | 위치 | 공개 의존 | 내용 |
 |---|---|---|---|
-| `StateTree` | `Engine/Source/Runtime/StateTree/` | `ObjectRuntime`·`AssetRuntime`·`Tags`(태그 사전 `tags::TagDictionary` — Core·ObjectRuntime만 의존). private: `EngineAssets`·`ObjectSerialization` | 에셋, 노드 기반, 컴파일(template), instance data, 실행기, binding·매개변수, event·delegate, 표준 노드(Gameplay가 필요 없는 것) |
+| `StateTree` | `Engine/Source/Runtime/StateTree/` | `ObjectRuntime`·`CoreTypeBindings`·`AssetRuntime`·`CurveAssets`(consideration 응답 곡선)·`Tags`(태그 사전 `tags::TagDictionary` — Core·ObjectRuntime만 의존). private: `EngineAssets`·`ObjectSerialization` | 에셋, 노드 기반, 컴파일(template), instance data, 실행기, binding·매개변수, event·delegate, 표준 노드(Gameplay가 필요 없는 것) |
 | `GameplayStateTree` | `Engine/Source/Runtime/GameplayStateTree/` | `StateTree`·`World`·`Gameplay`·`Ai`·`GameplayTasks`. `Navigation`은 의존하지 않는다 — MoveTo task는 AiController `MoveTo`(Gameplay — 경로 추종)를 부르고 navmesh 질의는 그 뒤에 있다(UE는 `NavigationSystem` public이지만 쓰는 곳이 `AITask_MoveTo` 경유다) | `StateTreeComponent`·스키마 둘·`StateTreeAiComponent`, AI task·condition, behavior tree task 둘, World 객체를 쓰는 표준 노드(Actor property function, World 객체 handle을 보는 Object condition, DebugText — 나눔은 SR5 세부) |
 
 - 나눔은 Rocks 몫이다. UE `StateTreeModule`은 Engine·AIModule을 public 의존하고 DebugText task와 Object condition을 담지만, Rocks `StateTree`는 World를 모르고 World 객체를 쓰는 노드를 `GameplayStateTree`로 옮긴다. 시간은 Tick 인자로 받고, 문맥 객체와 태그 사전(`const tags::TagDictionary*` — 컴포넌트가 `World::Tags()`를 넘긴다)은 실행기 밖(스키마·컴포넌트)이 넣는다.
@@ -186,6 +186,15 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 51(2026-12-22): SR6 설계(12장) — SR6a–SR6f 나눔, World를 보는 객체 접근, 컴포넌트 스키마 둘, 외부 data 수집기, Actor property function, 컴포넌트(SRD111–SRD115).
+- 개정 50(2026-12-22): SR5c 리뷰 반영 — 옛 배치의 묶음을 지나는 binding은 컴파일 오류, property ref 번호는 묶음 배치까지 같을 때만 공유(8.2절), 나란히 도는 tree는 event 때문에 부모를 더 깨우지 않는다(11.17절), `copyParametersOnTick`과 자는 부모(11.18절).
+- 개정 49(2026-12-22): SR5c3 — binding 경로가 struct의 `PropertyBag` 멤버 안으로 내려간다(8.2절), RunParallel task의 `copyParametersOnTick`·`copyParametersOnExitState`(11.18절).
+- 개정 48(2026-12-22): SR5c 설계(11.14–11.18절, SRD105–SRD110) — Delay task, 다른 실행을 host로 두는 instance data, RunParallelStateTree task와 `StateTreeReference`. SR5c1·SR5c2 구현. 8.2절의 UE 설명 정정.
+- 개정 47(2026-12-22): SR5b 설계(11.8–11.13절, SRD101–SRD104) — `StateTreeAnyEnum`과 binding 규칙, enum 비교·점수, 태그 condition 넷, 객체 condition 셋과 `StateTreeObjectAccess`. 7.7절 표에 두 줄.
+- 개정 46(2026-12-22): SR5 나눔과 SR5a 설계(11장, SRD96–SRD99) — 비교·난수 condition, consideration 둘, property function 열아홉.
+- 개정 45(2026-12-22): SR4e 스키마의 선택 규칙 설계(10.12절, SRD94·SRD95·SRD100).
+- 개정 44(2026-12-22): SR4d2 연결 에셋 바꾸기와 전역 매개변수의 ref 설계(10.11절, SRD91–SRD93).
+- 개정 43(2026-12-22): SR4d1b LinkedAsset 상태 구현(10.10절) — 외부 data 묶음 상한과 문구, 활성 상태가 없는 tree의 전환 요청, 전환이 속한 tree에서 frame 찾기, 먼저 끝난 연결 상태의 결과, `TemplateOf`. 3장(받는 상태 종류)·6장(문맥 안 view 자리) 반영.
 - 개정 42(2026-12-22): SR4c2 리뷰 반영(8.7절) — 돌아오는 매개변수 ref는 Error와 `NotReady`, ref를 담은 struct의 override는 Warning 뒤 Subtree의 값, 시험 목록 보강(8.8·10.9절).
 - 개정 41(2026-12-22): SR4d LinkedAsset 상태 설계(10.10절, SRD86–SRD90) — 에셋마다의 실행 tree, 넣어 둔 template 표, 고르는 동안의 전역 시작·정리, 전역 완료 전파, 외부 data 자리. SR4d1a(실행 tree로 정리)·SR4d1b(연결 에셋)·SR4d2(override)로 나눈다.
 - 개정 40(2026-12-22): SR4c2b 세부 확정(8.7절) — ref는 매개변수 묶음에만 두고 실행 runtime data에는 두지 않음, 시험 목록.

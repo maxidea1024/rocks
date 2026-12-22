@@ -2300,6 +2300,14 @@ public:
         }
     }
 
+    // 형식을 실행 중에 아는 위의 것이다(UE AActor::FindComponentByClass): actor의 Component 중
+    // type(또는 파생)인 첫 번째다. 파괴 대기 Component는 뺀다. 없거나 이 World의 Actor가 아니면
+    // null이다.
+    //
+    // 사용 예:
+    //   const ObjectHandle found = world.FindComponent(actor, descs[index].type);
+    ObjectHandle FindComponent(ObjectHandle actor, TypeId type) noexcept;
+
     // --- 태그 찾기(Docs/Design/EngineRuntime 31.5절) ---
 
     // tag를 가진 Actor를 out에 담는다(UE UGameplayStatics::GetAllActorsWithTag — 선형). out을 먼저

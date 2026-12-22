@@ -5,9 +5,11 @@
 #include <Core/Guid.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <Object/TypeLease.h>
 #include <StateTree/StateTree.generated.h>
 #include <StateTree/StateTreeCompiler.h>
 #include <StateTree/StateTreeEventSource.h>
+#include <StateTree/StateTreeSchema.generated.h>
 #include <StateTree/StateTreeState.generated.h>
 
 // StateTree 컴파일의 순서·상태 번호·id 표다(UE FStateTreeCompiler::CompileInternalImpl·CreateStates
@@ -49,16 +51,15 @@ StringView StateTreeTransitionTypeName(StateTreeTransitionType type) noexcept {
     return "Unknown";
 }
 
-// SR4d 전까지 받지 않는 상태 종류의 이름이다(받는 종류는 빈 글자).
+// 받지 않는 상태 종류의 이름이다(받는 종류는 빈 글자).
 StringView StateTreeUnsupportedStateType(StateTreeStateType type) noexcept {
     switch (type) {
     case StateTreeStateType::State:
     case StateTreeStateType::Group:
     case StateTreeStateType::Linked:
+    case StateTreeStateType::LinkedAsset:
     case StateTreeStateType::Subtree:
         return StringView();
-    case StateTreeStateType::LinkedAsset:
-        return "state type LinkedAsset";
     }
 
     return "an unknown state type";
@@ -135,8 +136,11 @@ Result<SharedPtr<const StateTreeTemplate>> StateTreeCompiler::Compile(ObjectHand
     owned_ = Move(made.Value());
     template_ = owned_.Get();
     template_->asset_ = tree;
-    template_->assetName_ = ObjectLabel(tree, StateTreeUnnamedAssetLabel);
+    template_->assetName_ = AssetLabel(tree);
     context_.treeName_ = AssetName();
+    context_.needsTagDictionary_ = false;
+    context_.needsObjectAccess_ = false;
+    context_.objectServices_ = &template_->objectServices_;
 
     auto opened = Open<StateTree>(tree);
     if (!opened) {
@@ -250,7 +254,11 @@ Result<void> StateTreeCompiler::CreateStates() noexcept {
         return ids;
     }
 
-    LinkStates();
+    auto linked = LinkStates();
+    if (!linked) {
+        return linked;
+    }
+
     return EndStage();
 }
 
@@ -453,11 +461,16 @@ Result<void> StateTreeCompiler::CreateSubtrees() noexcept {
 
     // 활성 경로에 같은 Subtree는 한 번만 들 수 있다.
     bool hasLinked = false;
+    bool hasLinkedAsset = false;
     for (const StateTreeCompactState& state : template_->states_.View()) {
         hasLinked = hasLinked || state.type == StateTreeStateType::Linked;
+        hasLinkedAsset = hasLinkedAsset || state.type == StateTreeStateType::LinkedAsset;
     }
 
-    if (hasLinked) {
+    if (hasLinkedAsset) {
+        // 부른 에셋이 무엇을 더 부르는지는 모른다.
+        template_->maxActiveFrames_ = StateTreeMaxActiveFrames;
+    } else if (hasLinked) {
         const usize frames = subtrees.Size() + 1;
         template_->maxActiveFrames_ = frames < StateTreeMaxActiveFrames
                                           ? static_cast<uint32>(frames)
@@ -540,12 +553,19 @@ Result<void> StateTreeCompiler::VisitSubtreeCandidate(const SubtreeCandidate& ca
     return stack.TryPushBack(candidate);
 }
 
-void StateTreeCompiler::LinkStates() noexcept {
+Result<void> StateTreeCompiler::LinkStates() noexcept {
     for (usize index = 0; index < stateBuilds_.Size(); ++index) {
-        if (template_->states_[index].type == StateTreeStateType::Linked) {
+        const StateTreeStateType type = template_->states_[index].type;
+        if (type == StateTreeStateType::Linked) {
             LinkState(static_cast<uint16>(index));
+        } else if (type == StateTreeStateType::LinkedAsset) {
+            if (auto linked = LinkAsset(static_cast<uint16>(index)); !linked) {
+                return linked;
+            }
         }
     }
+
+    return Result<void>::Success();
 }
 
 void StateTreeCompiler::LinkState(uint16 stateIndex) noexcept {
@@ -584,6 +604,111 @@ void StateTreeCompiler::LinkState(uint16 stateIndex) noexcept {
     }
 
     template_->states_[stateIndex].linkedState = target;
+}
+
+Result<void> StateTreeCompiler::LinkAsset(uint16 stateIndex) noexcept {
+    const StateTreeState& state = *stateBuilds_[stateIndex].source.object;
+    const ObjectHandle target = state.linkedAsset.Handle();
+    const bool tagged = state.tag.id != Guid{};
+    const bool bound = AreParametersBound(state);
+    // 매개변수의 binding은 이 상태가 부르는 에셋의 배치로 컴파일된다.
+    template_->states_[stateIndex].canOverrideLinkedAsset = tagged && !bound;
+    if (target.IsNull()) {
+        if (!tagged) {
+            Log::Warning(LogStateTree,
+                         "State Tree ({Asset}) state ({State}) has no linked asset and no tag to "
+                         "override it, it can never be entered",
+                         AssetName(), StateLabel(stateIndex).View());
+        } else if (bound) {
+            Log::Warning(LogStateTree,
+                         "State Tree ({Asset}) state ({State}) has no linked asset and can't be "
+                         "overridden because its parameters have bindings, it can never be entered",
+                         AssetName(), StateLabel(stateIndex).View());
+        }
+
+        return Result<void>::Success();
+    }
+
+    auto added = AddLinkedAsset(target, DiagnosticPlace{stateIndex, {}, {}});
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    template_->states_[stateIndex].linkedAssetIndex = added.Value();
+    return Result<void>::Success();
+}
+
+Result<StateTreeIndex16> StateTreeCompiler::AddLinkedAsset(ObjectHandle target,
+                                                           const DiagnosticPlace& where) noexcept {
+    using Added = Result<StateTreeIndex16>;
+    if (target == template_->asset_) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) {Where} is linked to its own asset, which would create an "
+                   "infinite loop",
+                   AssetName(), WhereText(where).View());
+        Fail(ErrorCode::InvalidArgument);
+        return Added::Success(StateTreeIndex16{});
+    }
+
+    auto opened = Open<StateTree>(target);
+    if (!opened) {
+        return Added::Failure(opened.Error());
+    }
+
+    const ObjectHandle schemaHandle = opened.Value().object->schema.Handle();
+    if (schemaHandle.IsNull()) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) {Where}: linked asset '{Target}' has no schema",
+                   AssetName(), WhereText(where).View(), AssetLabel(target).View());
+        Fail(ErrorCode::InvalidArgument);
+        return Added::Success(StateTreeIndex16{});
+    }
+
+    auto schema = Open<StateTreeSchema>(schemaHandle);
+    if (!schema) {
+        return Added::Failure(schema.Error());
+    }
+
+    const TypeLease targetSchema = schema.Value().object->GetType();
+    if (targetSchema.Id() != template_->schemaType_) {
+        const TypeLease ownSchema = schema_.object->GetType();
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) {Where}: linked asset '{Target}' has schema "
+                   "{TargetSchema}, expected {Schema}",
+                   AssetName(), WhereText(where).View(), AssetLabel(target).View(),
+                   targetSchema.Name(), ownSchema.Name());
+        Fail(ErrorCode::TypeMismatch);
+        return Added::Success(StateTreeIndex16{});
+    }
+
+    Array<ObjectHandle>& assets = template_->linkedAssets_;
+    usize index = 0;
+    while (index < assets.Size() && assets[index] != target) {
+        ++index;
+    }
+
+    if (index == assets.Size()) {
+        if (auto pushed = assets.TryPushBack(target); !pushed) {
+            return Added::Failure(pushed.Error());
+        }
+    }
+
+    return Added::Success(StateTreeIndex16{static_cast<uint16>(index)});
+}
+
+bool StateTreeCompiler::AreParametersBound(const StateTreeState& state) const noexcept {
+    if (state.parametersId == Guid{}) {
+        return false;
+    }
+
+    for (const StateTreePropertyBinding& binding : tree_.object->bindings.View()) {
+        if (binding.source.structId == state.parametersId ||
+            binding.target.structId == state.parametersId) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // 상태 id 표다. 전환 대상 풀기(GotoState)가 쓰므로 상태 단계 끝에 만든다. 빈 값·중복 진단은
@@ -778,6 +903,10 @@ String StateTreeCompiler::ObjectLabel(ObjectHandle handle, StringView unnamed) c
     return label;
 }
 
+String StateTreeCompiler::AssetLabel(ObjectHandle asset) const noexcept {
+    return ObjectLabel(asset, StateTreeUnnamedAssetLabel);
+}
+
 String StateTreeCompiler::StateLabel(ObjectHandle handle,
                                      const StateTreeState& state) const noexcept {
     if (state.name.IsNone()) {
@@ -804,8 +933,17 @@ String StateTreeCompiler::StateWhere(ObjectHandle handle,
     return where;
 }
 
-// 진단 자리 글자다: `global tasks`·`state (이름)`·`state (이름) transition (객체 이름)`.
+// 진단 자리 글자다: `node (이름)`·`global tasks`·`state (이름)`·`state (이름) transition (객체
+// 이름)`.
 String StateTreeCompiler::WhereText(const DiagnosticPlace& where) const noexcept {
+    if (!where.node.IsEmpty()) {
+        String text(allocator_);
+        static_cast<void>(text.TryAppend("node ("));
+        static_cast<void>(text.TryAppend(where.node));
+        static_cast<void>(text.TryAppend(")"));
+        return text;
+    }
+
     if (where.state == NoEditorParent) {
         String text(allocator_);
         static_cast<void>(text.TryAppend("global tasks"));
@@ -836,7 +974,7 @@ String StateTreeCompiler::TransitionLabel(uint16 transitionIndex) const noexcept
         }
     }
 
-    return WhereText(DiagnosticPlace{owner, transitionHandles_[transitionIndex]});
+    return WhereText(DiagnosticPlace{owner, transitionHandles_[transitionIndex], {}});
 }
 
 // 전환 대상 글자다: GotoState는 대상 상태 이름(못 찾으면 id), 나머지는 종류 이름.

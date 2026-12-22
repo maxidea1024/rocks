@@ -16,10 +16,10 @@
 
 | 채널 | 형식(BakeScene) | 뜻 | 출처 |
 | --- | --- | --- | --- |
-| albedo | RGB float16 | diffuse 반사율 = saturate(BaseColor) × `diffuseBoost`(Opaque·Masked만, 그 밖은 0) | UE `LightmassRender.cpp:417–423` |
-| opacity | float16 | Masked(또는 Translucent + `castShadowAsMasked`): OpacityMask(또는 Opacity) — clip 값과 비교는 표본 때 | `:442–447` |
+| albedo | RGB float16 | diffuse 반사율 = saturate(BaseColor)(Opaque·Masked만, 그 밖은 0). `diffuseBoost`는 표본할 때 곱한다(IGD89) | UE `LightmassRender.cpp:417–423` |
+| opacity | float16 | Masked: OpacityMask, Modulate가 아닌 Translucent 계열: Opacity — clip 값과 비교는 표본 때 | `:442–447` |
 | transmission | RGB float16 | 6.6절 표 | `:448–473` |
-| emissive | RGB float16 | max(0, EmissiveColor) × `emissiveBoost` | `:414–416` |
+| emissive | RGB float16 | max(0, EmissiveColor). `emissiveBoost`는 표본할 때 곱한다(IGD89) | `:414–416` |
 | normal | 접선 공간 xyz float16 | 표면 법선(Opaque·Masked만) | `:434–439` |
 
 - UE와 같이 albedo에 Metallic을 반영하지 않는다(UE는 BaseColor를 그대로 diffuse로 쓴다). 굽기는 diffuse 상호 반사만 계산한다(specular 상호 반사 없음 — UE와 같다).
@@ -40,7 +40,7 @@
 - 컴파일: 머티리얼을 `lightBake` 대상으로 IR까지 컴파일한다(HLSL 생성은 하지 않는다). static switch·함수·layer는 IR 단계에서 이미 펼쳐져 있다.
 - 실행: `BakeMaterialEvaluator`가 IR 연산을 표본점 묶음(64개)에 대해 차례로 평가하는 해석기다. 별도 코드 생성은 하지 않는다. 표본점마다 입력(UV 채널, 정점 색, world 위치·법선·접선, 인스턴스 값)을 채운다.
 - 텍스처: 굽기 추출과 같은 빌드 값을 쓴다(14.8.4절 "텍스처 풀기" — TextureTools `BuildTextureLinear`, 쿠킹과 같은 프로필 규칙에서 손실 부호화만 뺀 RGBA32F 선형 값, 결정 IGD41). 표본은 표본 노드의 샘플러(주소 방식·filter)대로이고, mip은 빌드 결과의 mip 사슬에서 mip 방식대로 고른다(Implicit는 평가 격자 quad 미분 — 14.9.4절, IGD43. 쿠킹 LOD 편향 없음 — UE 에디터 자원과 같다). 원본이 없는 텍스처(쿠킹만 있음)는 쿠킹 데이터를 풀고, 손실 압축 값으로 평가했음을 IGN023(Warning, 텍스처 경로)으로 알린다.
-- 볼륨 도메인: 볼륨 구름 머티리얼(4.3절 하늘 capture)은 같은 해석기로 3D 점에서 평가한다(출력: 소멸 계수·albedo·emissive — 런타임 구름 셰이더가 읽는 출력과 같다). 표면 데이터로 굽지 않고 capture 단계가 직접 부른다.
+- 볼륨 도메인: 볼륨 구름 머티리얼(4.3절 하늘 capture — IG6d3)은 같은 해석기로 3D 점에서 평가한다(출력: 소멸 계수·albedo·emissive — 런타임 구름 셰이더가 읽는 출력과 같다). 표면 데이터로 굽지 않고 capture 단계가 직접 부른다.
 - 캐시: 표면 데이터는 에셋 너겟에 둔다. 키는 (IR 해시, static 파라미터, 파라미터 값, 텍스처마다 (콘텐츠 해시, 유효 빌드 설정 해시 — 보정·LOD 그룹·형식 범위·프로필, `TextureBuildVersion`), 공간·크기, 평가기 판)이다. 인스턴스 공간 데이터는 인스턴스 기하 해시도 키에 넣는다.
 
 ### 6.5 연산별 상태

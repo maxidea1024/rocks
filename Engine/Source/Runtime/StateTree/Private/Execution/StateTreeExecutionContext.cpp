@@ -128,7 +128,17 @@ void StateTreeExecutionContext::FinishTask(const StateTreeRuntimeTask& task,
         return;
     }
 
+    // 지금 tree는 콜백을 부른 핵심만 안다. 콜백 밖이면 임시 핵심이 Error를 알린다.
+    if (StateTreeExecutionCore* const core = CallbackCore(); core != nullptr) {
+        core->FinishTask(task, type);
+        return;
+    }
+
     StateTreeExecutionCore(*this).FinishTask(task, type);
+}
+
+RandomStream& StateTreeExecutionContext::Random() noexcept {
+    return data_.state_.random;
 }
 
 StateTreeRunStatus StateTreeExecutionContext::RunStatus() const noexcept {
@@ -176,19 +186,21 @@ void* StateTreeExecutionContext::InstanceDataOfType(const StateTreeRuntimeNode& 
 }
 
 void* StateTreeExecutionContext::ExecutionRuntimeDataOf(const StateTreeRuntimeNode& node) noexcept {
-    if (currentNode_ != &node) {
+    StateTreeExecutionCore* const core = CallbackCore();
+    if (core == nullptr || currentNode_ != &node) {
         platform::Fatal("StateTreeExecutionContext::ExecutionRuntimeDataOf outside of that node's "
                         "callback");
     }
 
-    return data_.GetMutableExecutionRuntime(node.ExecutionRuntimeIndex());
+    StateTreeInstanceValue* const value = core->ExecutionRuntime(node.ExecutionRuntimeIndex());
+    return value != nullptr ? value->Data() : nullptr;
 }
 
 void* StateTreeExecutionContext::ExecutionRuntimeDataOfType(const StateTreeRuntimeNode& node,
                                                             TypeId type) noexcept {
     void* const value = ExecutionRuntimeDataOf(node);
     if (value == nullptr ||
-        data_.executionRuntime_[node.ExecutionRuntimeIndex().value].Type().Id() != type) {
+        core_->ExecutionRuntime(node.ExecutionRuntimeIndex())->Type().Id() != type) {
         platform::Fatal("StateTreeExecutionContext::ExecutionRuntimeDataAs type does not match the "
                         "node execution runtime data");
     }
