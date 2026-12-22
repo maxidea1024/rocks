@@ -275,7 +275,7 @@ UE는 `FMaterialItemView`의 콤보 단추다(ML 216–235행). 스킨 메시와
    - 함수는 MaterialCook의 `CollectMaterialUsedTextures(context, catalog, material, out, attributes = nullptr) → Result<bool>`이다. 머티리얼 창과 다른 Details도 쓸 수 있게 EditorMesh에 두지 않는다.
    - 인스턴스면 사슬의 static 값·기본 속성·레이어 스택을 `ResolveMaterialStaticVariantInputs`로 푼다. 그다음 `MaterialCookSources`로 함수와 텍스처를 모으고 `TranslateMaterial`로 번역한다. 결과는 번역한 모듈의 텍스처 slot이다.
    - 출력에 이어지지 않은 노드, static 스위치가 고르지 않은 가지, 숨긴 레이어의 텍스처는 빠진다.
-   - 파라미터 slot은 키(소유 에셋·파라미터 ID·scope·레이어·호출 경로)로 잎에서 루트 쪽으로 덮어쓴 값을 찾는다. null 덮어쓰기는 건너뛴다(런타임 `ResolveMaterialInstanceParameters`와 같은 규칙). 없으면 slot의 기본 텍스처다.
+   - 파라미터 slot은 키(소유 에셋·파라미터 ID·scope·레이어·호출 경로)로 잎에서 루트 쪽으로 덮어쓴 값을 찾는다. null 덮어쓰기는 건너뛴다(런타임 `ResolveMaterialInstanceParameters`와 같은 규칙). 없으면 slot의 기본 텍스처다. 루트의 소유 에셋은 쿠킹과 같은 `MaterialPackageAssetId`(패키지의 id)로 얻는다. `Asset::Id()`는 불러온 에셋에만 채워져서, 방금 만든 머티리얼에서는 덮어쓴 값을 찾지 못한다.
    - 결과에 같은 텍스처는 하나만 둔다.
    - 그래프 오류가 있거나 출력 노드가 없으면 false를 돌려주고 목록은 빈다. 열지 못하는(지워진) 텍스처를 쓰는 그래프도 번역 오류라 목록 전체가 빈다. UE도 컴파일하지 못한 머티리얼은 텍스처가 없다.
    - 모으며 연 함수·텍스처 패키지는 닫지 않는다. 닫으면 공용 에셋 실행 취소 기록이 모두 비워진다(Strata 19.5절 `AssetEditing::OnClosed`). 저장 전 hook과 같은 규칙이고, UE도 올린 텍스처를 그대로 둔다.

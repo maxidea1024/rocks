@@ -1,4 +1,5 @@
 #include "MaterialCookLog.h"
+#include "MaterialTranslationGather.h"
 
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
@@ -180,6 +181,12 @@ Result<bool> Collect(const MaterialCookGatherContext& context,
         return Result<bool>::Failure(root.Error());
     }
 
+    // Asset::Id()는 불러온 에셋에만 있다. 방금 만든 머티리얼도 맞도록 쿠킹처럼 패키지에 묻는다.
+    auto rootAsset = detail::MaterialPackageAssetId(registry, context.access, inputs.root);
+    if (!rootAsset) {
+        return Result<bool>::Failure(rootAsset.Error());
+    }
+
     const Material& value = *root.Value();
     if (!HasMaterialOutput(value.graph, *registry.Names())) {
         return Result<bool>::Success(false);
@@ -192,7 +199,7 @@ Result<bool> Collect(const MaterialCookGatherContext& context,
 
     material::MaterialTranslationInput input{value.graph, catalog, *registry.Names(),
                                              instance ? inputs.traits : value.traits,
-                                             value.Id().value};
+                                             rootAsset.Value().value};
     input.staticParameters = inputs.statics.View();
     input.collections = sources.Collections();
     input.textures = sources.Textures();
@@ -214,7 +221,7 @@ Result<bool> Collect(const MaterialCookGatherContext& context,
         Log::Debug(LogMaterialCook,
                    "The textures of material {Asset} are not listed: its graph has {Count} "
                    "translation diagnostics",
-                   value.Id(), static_cast<uint64>(translation.diagnostics.items.Size()));
+                   rootAsset.Value(), static_cast<uint64>(translation.diagnostics.items.Size()));
         return Result<bool>::Success(false);
     }
 
@@ -224,7 +231,7 @@ Result<bool> Collect(const MaterialCookGatherContext& context,
             if (const material::IrParameterOrigin* origin =
                     translation.module.FindParameterOrigin(slot.id)) {
                 auto found =
-                    ChainOverride(context, material, inputs.root, value.Id(), *origin,
+                    ChainOverride(context, material, inputs.root, rootAsset.Value(), *origin,
                                   slot.kind == material::IrTextureKind::SparseVolumeTexture);
                 if (!found) {
                     return Result<bool>::Failure(found.Error());
