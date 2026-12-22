@@ -95,8 +95,10 @@ public:
 - ACK는 보내는 패킷마다 싣는다. 보낼 것이 없어도 **ACK를 부르는 패킷**을 2개 받았거나 하나를 받고 25 ms가 지나면 ACK만 든 패킷을 보낸다.
 - `Ack`·`Close`·padding 말고 다른 frame이 하나라도 든 패킷이 ACK를 부르는 패킷이다. 이 구분이 없으면 ACK만 든 패킷끼리 끝없이 ACK를 주고받는다. ACK를 부르지 않는 패킷도 번호를 쓰고 상대의 mask에 들며 송신 기록 머리를 남기지만, 손실 시한이 지나면 손실로 세지 않고 지운다. RTT 표본은 새로 확정된 `largest`가 ACK를 부르는 패킷일 때만 뜬다.
 - 보낸 쪽은 패킷마다 **송신 기록**을 둔다: 번호, 보낸 시각, 크기, 실린 것의 목록(신뢰 메시지 조각, 객체 레코드의 (객체, from 순번, to 순번), 신뢰 RPC, 토큰 정의, 경로 probe). 패킷 머리는 연결별 ring(1,024개)에, 목록 항목은 연결별 pool(`net.packet.record_pool`, 기본 8,192개 × 12 byte)에 둔다. 둘 다 접속 때 한 번 잡는다(연결당 약 110 KiB — 11.4절 메모리 목표에 든다). 이 크기와 제어 흐름 창·수신 queue 크기, keep-alive 간격·timeout·ACK 지연·수신 한도·신뢰 대기 상한·이벤트 이력 크기는 끝점을 만들 때 주는 **연결 설정**의 값이다. 복제를 싣지 않는 끝점(매치메이킹)은 작은 값을 쓴다(13.4절의 표). ring이나 pool이 차면 그 tick의 그 연결에는 기록이 필요한 내용(신뢰 조각, 객체 레코드)을 더 쓰지 않는다(`net.packet.record_pool_full`).
-- 확정: ACK mask에 든 번호의 기록은 "도착"으로 처리한다. 한 ACK frame이 확정하는 기록들은 번호 오름차순으로 처리한다(7.10절이 이 순서에 기댄다). 손실: 번호가 `largest`보다 3 이상 작은데 ACK되지 않았거나, 보낸 지 `max(1.25 × RTT, 지연 하한 20 ms) + 4 × RTT 편차 + 상대의 ACK 지연 상한(25 ms)`이 지난 기록은 "손실"로 처리한다. 두 사건은 기록의 항목마다 해당 계층에 통지된다(신뢰 메시지 3.6절, 복제 7.10절).
-- 손실로 처리한 기록은 그때 지운다. 그 뒤에 온 그 번호의 ACK는 무시한다(`net.packet.ack_unknown`) — 내용은 이미 다시 보냈고 받는 쪽은 중복을 거른다(3.6·7.11절). 송신 lane이 직접 보낸 keep-alive(3.9절)는 기록이 없으므로 그 번호의 ACK도 같은 길로 무시된다.
+- 확정: ACK mask에 든 번호의 기록은 "도착"으로 처리한다. 한 ACK frame이 확정하는 기록들은 번호 오름차순으로 처리한다(7.10절이 이 순서에 기댄다). 손실: 번호가 `largest`보다 3 이상 작은데 ACK되지 않았거나, 보낸 지 `max(1.25 × RTT, 지연 하한 20 ms) + 4 × RTT 편차 + 상대의 ACK 지연`이 지난 기록은 "손실"로 처리한다. 두 사건은 기록의 항목마다 해당 계층에 통지된다(신뢰 메시지 3.6절, 복제 7.10절).
+- 손실 시한의 "상대의 ACK 지연"은 약속한 상한(25 ms)과 최근 10–20 s에 상대가 알린 `delayUs`의 최댓값(125 ms까지) 가운데 큰 쪽이다. 상대는 자기 tick에만 보내므로 20 Hz 서버의 ACK는 50 ms까지 밀린다. 이것을 넣지 않으면 한가한 연결의 keep-alive가 거듭 손실로 보인다.
+- 연결을 닫으며 놓는 기록은 항목에 손실로 통지하되 손실 통계에는 넣지 않는다.
+- 손실로 처리한 기록은 그때 지운다. 그 뒤에 온 그 번호의 ACK는 무시한다(`net.packet.ack_unknown`, 손실률에서는 뺀다) — 내용은 이미 다시 보냈고 받는 쪽은 중복을 거른다(3.6·7.11절). 송신 lane이 직접 보낸 keep-alive(3.9절)는 기록이 없으므로 그 번호의 ACK도 같은 길로 무시된다.
 - RTT: ACK의 `largest`가 새로 확정될 때 `받은 시각 − 보낸 시각 − delayUs`를 표본으로 삼아 평활 RTT와 편차를 갱신한다(RFC 6298의 계수). 최솟값(최근 10 s)도 함께 둔다.
 - 통계: 연결마다 RTT·편차·최솟값, 손실률(1 s·10 s 창), 늦게 온 패킷, 중복, ACK 지연을 항상 센다. 손실률에서는 상대가 `late`로 알린 수를 뺀다(순서 바뀜은 혼잡 신호가 아니다. 3.8절의 조절이 이 값을 쓴다).
 
@@ -120,7 +122,7 @@ Transport 패킷의 평문 본문은 frame의 나열이다. frame은 byte 경계
 | 13 | `Rpc` | 클라이언트 → 서버 RPC(8.3절) | 신뢰 RPC는 재전송, 비신뢰는 버린다 |
 
 - frame 안은 bit 단위로 채운다(`NetBitWriter`). 모르는 종류를 만나면 패킷의 나머지를 버리고 위반으로 센다(프로토콜 번호가 같으면 모르는 종류가 올 수 없다).
-- frame 길이: `Message`·`State`·`Input`·`Datagram`·`Tokens`·`Debug`·`Rpc`는 종류 뒤에 byte 길이(가변 길이 정수)를 싣는다. 받는 쪽이 내용을 쓰지 않기로 해도(아래 월드 번호) 그 frame만 건너뛸 수 있다. 나머지는 종류가 길이를 정한다.
+- frame 길이: 종류 6 이상(연결이 직접 처리하지 않는 것)은 모두 종류 뒤에 byte 길이(16 bit)를 싣는다. 길이는 내용을 쓴 뒤에 채우므로 고정 폭이다. 받는 쪽이 내용을 쓰지 않기로 해도(아래 월드 번호) 그 frame만 건너뛸 수 있고, 연결과 `net-report`가 내용을 몰라도 frame을 나눌 수 있다. 1–5는 종류가 길이를 정한다.
 - `State`·`Input`·`Rpc` frame은 **월드 번호**(월드 전환 횟수의 하위 4 bit — 5.5절)를 싣는다. 받는 쪽의 지금 월드와 다르면 그 frame을 건너뛰고 센다(`net.repl.epoch_skipped`). 전환 중에 엇갈린 패킷이므로 위반이 아니다.
 - 방향별 운반 자리는 하나씩이다:
 
@@ -188,13 +190,15 @@ Transport 패킷의 평문 본문은 frame의 나열이다. frame은 byte 경계
 
 - 메모리 소켓은 `NetSocket` backend 하나다. 주소는 프로세스 안 번호이고 datagram은 queue로 전달된다. 시간은 호출자가 넣는 가상 시각이며 실제 시계를 보지 않는다.
 - 시험(`NetTestBed`)은 암호화를 켠 채 메모리 소켓을 쓴다. wire 형식 전체가 시험 대상이다.
-- 프로세스 안 연결(플레이어 호스팅의 호스트 자신, 2.7절)은 연결 종류 `InProcess`로 만든다: handshake와 봉인·열기를 건너뛰고 패킷 번호만 센다. 이 종류는 메모리 소켓에서만 만들 수 있다(다른 backend에서는 `InvalidArgument`). 예산 상한은 두지 않되 통계는 같게 센다.
+- 프로세스 안 연결(플레이어 호스팅의 호스트 자신, 2.7절)은 연결 종류 `InProcess`로 만든다: handshake와 봉인·열기를 건너뛰고 패킷 번호만 센다. 이 종류는 메모리 소켓에서만 만들 수 있다(다른 backend에서는 `InvalidArgument`). 예산 상한은 두지 않되 통계는 같게 센다. 플레이어 호스팅과 함께 NW14에서 만든다. 그전의 시험은 모두 암호화한 연결을 쓴다.
 
 ## 3.12 방어
 
-- handshake: 고정 길이 Hello, 쿠키, 쿠키로 확인된 주소의 prefix별 token bucket, half-open 상한(`net.handshake.max_half_open`, 기본 1,024), 같은 e의 응답 캐시(보안 채널 4.2절). 쿠키를 요구하기 시작하는 부하 기준은 `net.handshake.cookie_threshold`(기본: half-open 256개 또는 초당 Hello 200개)다.
-- 인증 전 수신 예산: 수신 lane은 한 번의 일괄 수신에서 handshake 패킷에 쓰는 시간을 제한한다(`net.handshake.max_per_second`, 기본 2,000). 넘친 것은 버리고 센다. Transport 패킷 처리가 handshake 홍수에 굶지 않는다.
-- 연결별: 초당 수신 패킷·byte 상한(`net.conn.max_recv_packets` 기본 tick rate × 4, `net.conn.max_recv_bytes` 기본 `net.rate.client_max` × 4). 넘치면 버리고(`net.conn.recv_limit_dropped`), 지속되면 `Flood`로 닫는다. 이 집계는 열기에 성공한 패킷만 센다(위조 패킷으로 남의 한도를 채우지 못한다).
+- handshake: 고정 길이 Hello, 쿠키, 쿠키로 확인된 주소의 prefix별 token bucket, half-open 상한(`net.handshake.max_half_open`, 기본 1,024 — 연결로 오른 뒤 시한까지 남는 항목도 센다), 같은 e의 응답 캐시(보안 채널 4.2절). 쿠키를 요구하기 시작하는 부하 기준은 끝나지 않은 handshake 256개(`net.handshake.cookie_threshold`) 또는 초당 Hello 200개(`net.handshake.cookie_rate`)다. prefix 한도는 초당 20개(`net.handshake.prefix_rate`), 한꺼번에 40개(`net.handshake.prefix_burst`)다.
+- 인증 전 수신 예산: 비싼 것은 키 합의(X25519)이므로 그 수를 초당 `net.handshake.max_per_second`(기본 2,000)로 제한한다. 넘친 것은 버리고 센다. 그 앞의 형식 검사, 저장한 응답 조회, 쿠키 응답은 싸므로 세기만 하고 버리지 않는다. 쿠키로 확인되기 전에 버리면 위조한 Hello로 예산을 채워 남의 접속을 막을 수 있다. 확인되지 않은 Hello는 부하 기준(초당 200개)에서 쿠키로 넘어가므로 키 합의 예산을 다 쓰지 못한다. 한 번의 수신이 읽는 datagram 수에도 상한이 있어 Transport 패킷 처리가 굶지 않는다.
+- 클라이언트는 한 번의 수신에서 Welcome을 32개까지만 읽어 본다(서버 주소로 위조한 것이 키 합의를 거듭 시키지 못하게).
+- 연결별: 초당 수신 패킷·byte 상한(`net.conn.max_recv_packets` 기본 tick rate × 4, `net.conn.max_recv_bytes` 기본 `net.rate.client_max` × 4). 넘치면 버리고(`net.conn.recv_limit_dropped`), 이어진 3초 동안 계속 넘치면 `Flood`로 닫는다. 이 집계는 열기에 성공한 패킷만 센다(위조 패킷으로 남의 한도를 채우지 못한다). 서버가 받아들인 연결에만 건다(클라이언트가 자기 서버의 상태 전송을 버릴 까닭이 없다).
+- 정원(`NetEndpointDesc::maxConnections`)이 찼으면 half-open이 첫 유효 패킷을 보낸 순간에 봉인한 `Close`(`ServerFull`)로 답한다. half-open은 시한까지 남겨 그 뒤의 패킷에도 다시 답한다(`Close`가 사라져도 클라이언트가 까닭을 안다). 메모리가 모자라 연결을 만들지 못하면 사유는 `InternalError`다. 평문 거절이 아니므로 위조할 수 없다.
 - **주소 차단은 하지 않는다.** 출발 주소는 위조할 수 있으므로 "이 prefix에서 쓰레기가 많이 왔다"로 prefix를 버리면 공격자가 남의 주소를 차단시킬 수 있다(같은 CGNAT 뒤의 다른 사용자, relay 주소 전체 포함). 모르는 `receiverIndex`는 조회 한 번으로 버리고 센다. 살아 있는 연결의 열기 실패는 버리고 연결별로 세기만 한다(`net.conn.open_failed`). 한 prefix의 Hello가 한도를 넘으면 그 prefix에는 부하 상태가 아니어도 쿠키를 요구한다(`net.handshake.cookie_forced`). 쿠키는 주소를 증명하므로 위조 주소로는 남의 접속을 막지 못한다.
 - relay를 거친 연결의 한도와 위반은 relay 주소가 아니라 (relay, 세션, slot) 단위로 센다(4.7절).
 - relay 경유(4.7절)는 전용 서버의 주소를 숨기는 수단이다. 이 절의 방어는 주소가 드러난 서버의 기본선이다.
