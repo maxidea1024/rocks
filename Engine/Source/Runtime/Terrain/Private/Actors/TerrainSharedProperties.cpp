@@ -73,6 +73,7 @@ namespace {
     X(terrainMaterial, Overridable)                                                                \
     X(terrainHoleMaterial, Overridable)                                                            \
     X(perLodOverrideMaterials, Overridable)                                                        \
+    X(useDynamicMaterialInstance, Overridable)                                                     \
     X(defaultPhysicalMaterial, Overridable)                                                        \
     X(collisionMipLevel, Overridable)                                                              \
     X(simpleCollisionMipLevel, Overridable)                                                        \

@@ -118,6 +118,22 @@ TEST(Terrain_RenderTextureKeepsFailedRectangles) {
     rig.texture->Release(&rig.scene, rig.scene.ConnectionSerial());
 }
 
+// 두 영역의 사각형이 합쳐져 텍스처 폭 전체가 되면 사슬의 행을 그대로 올린다.
+TEST(Terrain_RenderTextureUploadsFullRows) {
+    TextureScene rig;
+    REQUIRE(rig.ready);
+    rig.Texel(0, 0, 2) = 3;
+    rig.Texel(0, TextureRegionTexels - 1, 4) = 5;
+    rig.scene.failRegionMip = 0;
+    CHECK(rig.Update(0).Error() == ErrorCode::OutOfMemory);
+    rig.scene.failRegionMip = -1;
+    REQUIRE(rig.Update(1));
+    CHECK(rig.scene.Count(SendCall::UpdateRegion) == 2);
+    CHECK(rig.scene.uploadedTexels == static_cast<usize>(TextureRegionTexels) * 2 * 3);
+    CHECK(rig.scene.HasContentOf(*rig.texture) && rig.scene.badRegions == 0);
+    rig.texture->Release(&rig.scene, rig.scene.ConnectionSerial());
+}
+
 // 아무 데나 바꾸고 아무 mip이나 실패해도, 성공한 갱신 뒤에는 렌더 쪽이 CPU 사슬과 같다.
 TEST(Terrain_RenderTextureRandomUpdatesMatch) {
     TextureScene rig;

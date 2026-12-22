@@ -563,6 +563,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainProxy::useDynamicMaterialInstance",
+      "id": "269a11ab471f44d3840946bca7597050",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainProxy::useScalableLodSettings",
       "id": "2394f5ac31d04ccabbc55214c83d86df",
       "aliases": [],

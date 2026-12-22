@@ -178,7 +178,7 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
   - 렌더 자료 실패는 로그로만 남고 `ProcessPending`의 결과(병합 결과)에는 넣지 않는다.
   - 실패로 되돌린 예약은 번호를 올리지 않는다. 프레임마다 다시 하지 않고 다음 편집·Transaction 닫기·저장 전이 다시 한다(병합과 같은 규칙).
   - 렌더 자료는 필드를 쓰지 않으므로 기록하지 않는 편집 구간이 필요 없다. 게임 스레드의 Tick에서 하므로 렌더 연결의 BuildFrame과 Commit 사이에 들지 않는다.
-- **부분 갱신**(`TerrainComponent::UpdateHeightmap`). 단위는 component 영역 전체이고 mip마다 사각형 하나다(UE GPU 병합도 component·mip 단위로 복사한다 — `LandscapeEditLayers.cpp:4690–4728`). 더 작은 사각형은 붓 비용을 잰 뒤 판단한다.
+- **부분 갱신**(`TerrainComponent::UpdateHeightmap`). 값을 넘기고 mip을 만드는 단위는 component 영역 전체다. 올리는 것은 mip마다 달라진 사각형 하나다(14.7.3절. UE GPU 병합은 component·mip 단위로 복사한다 — `LandscapeEditLayers.cpp:4690–4728`). mip을 사각형만 만드는 것은 붓 비용을 잰 뒤 판단한다.
   1. 넘어온 mip 사슬의 크기를 검사한다. 2. CPU 사슬에 복사한다(할당 없음 — 실패하지 않는다). 3. handle이 있으면 달라진 mip마다 `UpdateTextureRegion`으로 달라진 사각형을 올린다(14.7.3절). 4. 상자나 LOD 오차가 마지막에 보낸 값과 다르면 `UpdateComponent`를 부른다.
   - 3이 실패하면 CPU는 새 값이고 lane은 섞인 상태다. Error를 남기고 그 component의 Heightmap 예약을 되돌린다(다시 처리하면 올리지 못한 mip부터 올린다).
 - **Tryout.** Tryout World에는 병합 처리기가 없다(편집 World 서비스 전용). 렌더 자료는 `TerrainProxy`의 native 편집 데이터 hook 짝이 복제한다: 용도 Tryout일 때만 heightmap과 weightmap(크기·mip 사슬), component 자리(`sectionBase`로 찾는다)와 weightmap 배치를 쓰고, 읽는 쪽이 component에 넣는다. 다른 용도에서는 아무것도 쓰지 않는다(편집 World가 예약으로 다시 만든다).

@@ -6,6 +6,7 @@
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Containers/Span.h>
 #include <Core/Guid.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Optional.h>
@@ -24,6 +25,7 @@
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
 #include <Terrain/Query/TerrainHeightfieldSource.h>
 #include <Terrain/Render/TerrainLodInput.h>
+#include <Terrain/Render/TerrainMaterialParameterValue.h>
 #include <Terrain/Render/TerrainPendingRenderData.h>
 #include <Terrain/Render/TerrainPerLodMaterial.h>
 #include <Terrain/Render/TerrainPerQualityFloat.h>
@@ -260,6 +262,12 @@ public:
                    Help = "Materials that replace the terrain material at specific LOD levels.")
     Array<TerrainPerLodMaterial> perLodOverrideMaterials;
 
+    // 실행 중에 머티리얼 값을 바꿀 수 있게 한다(UE bUseDynamicMaterialInstance — 덮어쓰기 가능).
+    // 끄면 SetTerrainMaterial…ParameterValue가 값을 받지 않는다. 그리는 방식은 같다(14장 TND-M3).
+    ROCKS_PROPERTY(Edit, Category = "Terrain", Advanced,
+                   Help = "Whether the terrain material parameters can be changed at run time.")
+    bool useDynamicMaterialInstance = false;
+
     // 칠 layer에 물리 재질이 없을 때 칸 재질이다(UE DefaultPhysMaterial — 덮어쓰기 가능, 비면 엔진
     // 기본 재질). 바뀌면 충돌 데이터를 다시 만든다(4.6절 5).
     ROCKS_PROPERTY(Edit, Category = "Terrain",
@@ -367,6 +375,42 @@ public:
     // SetRenderData와 같다.
     Result<void> SetWeightmaps(Span<TerrainWeightmapsAssignment> assignments) noexcept;
 
+    // 이 proxy의 모든 component가 그리는 머티리얼의 파라미터 값을 바꾼다(Docs/Design/Terrain
+    // 14.7.4절 — UE SetLandscapeMaterialScalarParameterValue 등). 다른 proxy(region)에는 따로
+    // 부른다. 그 이름이 없거나 종류가 다른 머티리얼은 건너뛴다. 값은 proxy가 갖고 있어 나중에
+    // 등록한 component와 새 조합에도 들어간다. 저장하지 않고 undo와 Tryout 복제에도 없다. 같은
+    // 이름을 다시 주면 종류가 달라도 새 값으로 바뀐다. 셰이더를 컴파일하지 않고 component를 다시
+    // 보내지 않는다. 이 Actor의 Borrow 범위에서 부른다.
+    //
+    // 오류(값 그대로): useDynamicMaterialInstance가 꺼짐 Unsupported, 빈 이름이나 World에 붙지 않음
+    // InvalidArgument, TerrainComponents의 오류, 할당 실패. 값을 받아 둔 뒤 어느 component에 넣지
+    // 못하면 그 component를 다시 보낸다(그것도 실패하면 Error 로그).
+    //
+    // 사용 예:
+    //   proxy.useDynamicMaterialInstance = true;   // 보통 에디터에서 켠다
+    //   (void)proxy.SetTerrainMaterialScalarParameterValue(wetness, 0.6f);
+    //   (void)proxy.ClearTerrainMaterialParameterValues();   // 머티리얼 에셋의 값으로
+    Result<void> SetTerrainMaterialScalarParameterValue(Name parameter, float value) noexcept;
+    Result<void> SetTerrainMaterialVectorParameterValue(Name parameter,
+                                                        const LinearColor& value) noexcept;
+    // texture가 null이면 텍스처 없음이다(RenderMaterialScene::SetTexture).
+    Result<void> SetTerrainMaterialTextureParameterValue(Name parameter, AssetId texture) noexcept;
+
+    // 위 함수로 준 값을 모두 지운다. 준 값이 없으면 아무것도 하지 않는다. 오류(값 그대로):
+    // TerrainComponents의 오류.
+    Result<void> ClearTerrainMaterialParameterValues() noexcept;
+
+    // component의 머티리얼에 넣을 값과 그 번호다. 값이 바뀔 때마다 번호가 오른다.
+    // useDynamicMaterialInstance가 꺼졌으면 값이 없고 번호가 0이다. 다음 값 바꾸기까지 유효하다.
+    Span<const TerrainMaterialParameterValue> MaterialParameterValues() const noexcept {
+        return useDynamicMaterialInstance ? materialParameters_.View()
+                                          : Span<const TerrainMaterialParameterValue>();
+    }
+
+    uint64 MaterialParameterRevision() const noexcept {
+        return useDynamicMaterialInstance ? materialParameterRevision_ : 0;
+    }
+
     // 모든 TerrainComponent의 렌더 값을 다시 보낸다(TerrainComponent::ResendRenderValues). LOD·
     // 머티리얼·bounds 필드를 코드로 직접 바꾼 뒤 부른다(편집·undo·region 맞춤은 스스로 부른다).
     // 이 Actor의 Borrow 범위에서 부른다. 오류: TerrainComponents의 오류.
@@ -428,6 +472,9 @@ protected:
     void OnFrameworkComponentsUnregistering() noexcept final;
 
 private:
+    // 값 하나를 받아 두고 component들에 넣는다.
+    Result<void> SetMaterialParameter(const TerrainMaterialParameterValue& value) noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
     // 편집(취소 포함)·undo 뒤 렌더 값을 component에 다시 넣는다(component 값은 Transaction이
     // 기록하지 않는다). 충돌 값이 바뀌었으면 Collision을 예약한다(진행 중 미리보기 제외).
@@ -456,6 +503,10 @@ private:
 
     // 아직 등록되지 않은 component에 줄 heightmap 자리다(Tryout 복제 — ReadNativeEditData).
     ROCKS_NATIVE() Array<TerrainPendingRenderData> pendingRenderData_;
+
+    // 실행 중에 준 머티리얼 값과 그 번호다(14.7.4절 — 저장하지 않는다).
+    ROCKS_NATIVE() Array<TerrainMaterialParameterValue> materialParameters_;
+    ROCKS_NATIVE() uint64 materialParameterRevision_ = 0;
 };
 
 } // namespace rocks

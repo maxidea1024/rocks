@@ -212,6 +212,12 @@ Result<void> FillMaterialInstances(World& world, const TerrainMaterialValues& va
         if (auto applied = ApplySharedValues(*scene, target.material, shared); !applied) {
             return applied;
         }
+
+        for (const TerrainMaterialParameterValue& parameter : values.parameters) {
+            if (auto set = SetMaterialParameter(*scene, target.material, parameter); !set) {
+                return set;
+            }
+        }
     }
 
     return Result<void>::Success();
@@ -242,6 +248,26 @@ Result<void> CreateMaterialInstances(World& world, const TerrainMaterialValues& 
     }
 
     return filled;
+}
+
+Result<void> SetMaterialParameter(RenderMaterialScene& scene, RuntimeMaterialId material,
+                                  const TerrainMaterialParameterValue& value) noexcept {
+    switch (value.kind) {
+    case RuntimeMaterialValueKind::Scalar:
+        return scene.SetScalar(material, value.parameter, value.scalar,
+                               RuntimeMaterialMissing::Ignore);
+    case RuntimeMaterialValueKind::Vector:
+        return scene.SetVector(material, value.parameter, value.vector,
+                               RuntimeMaterialMissing::Ignore);
+    case RuntimeMaterialValueKind::Texture:
+        return scene.SetTexture(material, value.parameter, value.texture,
+                                RuntimeMaterialMissing::Ignore);
+    case RuntimeMaterialValueKind::DoubleVector:
+    case RuntimeMaterialValueKind::Bool:
+        break;
+    }
+
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
 void ReleaseMaterialInstances(World& world, Array<TerrainMaterialInstance>& instances) noexcept {

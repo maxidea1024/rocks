@@ -492,7 +492,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | 예, 없음, Opaque인 엔진 기본 머티리얼 | instance 없음, 사용자에게 알림 | 원본, 마커. 생성기가 덮지 않고 Warning |
 
 - 원본이 Opaque인지는 머티리얼을 열어야 안다. 고르는 쪽은 id만 알므로 판단을 생성기가 한다. 원본의 blend mode를 바꾸면 조합의 키가 바뀌어(원본이 Hard·Build 의존) 다시 만들어진다. blend mode는 부모 사슬을 따라 정해진 값으로 본다.
-- 사용자에게 알리는 화면은 구멍을 그리는 TN5f가 더한다.
+- 사용자에게 알리는 화면은 TN5f2가 더한다(14.7.4절).
 
 **태그.** 지형 태그 hook은 component마다 쓰는 조합의 레시피를 낸다(`LevelNodeTagSink::AddDerivedAsset`). 원본 머티리얼은 그 함수가 레벨의 Hard 의존으로 적는다. proxy의 hook은 없앤다. component가 쓰지 않는 머티리얼은 그려지지 않으므로 조합을 만들지 않는다. 원본 머티리얼 자신은 proxy와 component의 필드가 참조하므로 쓰지 않아도 레벨과 함께 실린다.
 
@@ -569,7 +569,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 **Tryout.** 복제 형식의 판을 3으로 올린다. weightmap 텍스처를 heightmap과 같은 목록에 쓰고, 자리마다 배치(layer info, 이름 글, 텍스처, 채널)를 쓴다. 읽을 때는 이름 pool이 없으므로 이름은 글로 들고 있다가 component가 등록될 때 넣는다.
 
-**없애는 것.** "구멍을 아직 그리지 않는다"는 안내(`TakeUndrawnHolesNotice`)를 없앤다. 구멍을 칠한 component는 이제 구멍이 뚫리는 조합으로 그린다. 구멍과 충돌이 맞는지, 그림자도 뚫리는지는 TN5f가 확인한다.
+**없애는 것.** "구멍을 아직 그리지 않는다"는 안내(`TakeUndrawnHolesNotice`)를 없앤다. 구멍을 칠한 component는 이제 구멍이 뚫리는 조합으로 그린다. 구멍과 충돌이 맞는지, 그림자도 뚫리는지는 TN5f3이 확인한다.
 
 **시험.**
 
@@ -584,7 +584,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | 내용 revision | 머티리얼 테이블: 값이 오르면 revision이 오르고 Masked만 그림자 revision이 오름. 런타임 머티리얼 사본: 읽는 머티리얼만 다시 보냄 |
 | Tryout | 텍스처 byte, 나눈 모양, 배치와 이름이 같음, 손상된 입력 거부 |
 | 할당 실패 | 만들기와 보내기의 모든 할당 자리에서 앞 상태 유지, 새는 사용 0 |
-| 편집기 | 새 layer를 칠하면 텍스처를 더하고 `RemoveComponent`가 불리지 않음, 같은 layer를 더 칠하면 mip 수만큼 올리기만 함, 올리기 실패 뒤 다음 처리가 이어 감 |
+| 편집기 | 새 layer를 칠하면 텍스처를 더하고 `RemoveComponent`가 불리지 않음, 같은 layer를 더 칠하면 바뀐 mip만 올림, 올리기 실패 뒤 다음 처리가 이어 감 |
 
 ### 14.7.3 TN5e3 세부(2026-12-23, 개정 132)
 
@@ -606,6 +606,56 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | 무작위 | 아무 texel이나 바꾸고 아무 mip이나 실패해도, 성공한 갱신 뒤 렌더 쪽 내용이 CPU 사슬과 같은 byte |
 | 편집기 | 붓 뒤 렌더 쪽 heightmap과 weightmap이 CPU 사슬과 같음. 부분 갱신 = 전체 만들기는 TN4c와 TN5e2 시험이 본다 |
 
+### 14.7.4 TN5f 세부(2026-12-23, 개정 133)
+
+셋으로 나눈다. 칠 layer 썸네일은 TN6으로 옮긴다. 썸네일을 보여 줄 화면(TargetLayers 패널)이 TN6에 생기고, 머티리얼 미리보기 그림을 만드는 기능은 아직 Strata에 없다(Strata 에셋 미리보기 단계의 몫). UE도 썸네일용 조합(`CreateLandscapeLayerThumbnailMIC`, `LandscapeUtils.cpp:524`)을 칠 도구 패널만 쓴다.
+
+| 단계 | 내용 |
+| --- | --- |
+| TN5f1 | `useDynamicMaterialInstance`와 머티리얼 값 API |
+| TN5f2 | 구멍을 칠했지만 뚫리지 않는 지형을 에디터가 알림 |
+| TN5f3 | 구멍 장면: 픽셀 = 충돌 구멍, 캐시된 그림자도 뚫림 |
+
+**TN5f1 — 값 API.** UE `SetLandscapeMaterial…ParameterValue`(`LandscapeBlueprintSupport.cpp:47–97`)에 대응한다.
+
+| 이름 | 자리 | UE |
+| --- | --- | --- |
+| `useDynamicMaterialInstance`(기본 끔) | `TerrainProxy` 공유 속성, 덮어쓰기 가능 | `bUseDynamicMaterialInstance`(`LandscapeProxy.h:945`) |
+| `SetTerrainMaterialScalarParameterValue`·`…Vector…`·`…Texture…` | `TerrainProxy` | 같은 이름의 `SetLandscapeMaterial…` |
+| `ClearTerrainMaterialParameterValues` | `TerrainProxy` | 없음(UE는 MID를 다시 만들어야 되돌아간다) |
+| `RuntimeMaterial(index)` | `TerrainComponent` | `GetMaterialInstanceDynamic(InIndex)`(`Landscape.cpp:405`) |
+
+- **대상.** 그 proxy의 component만이다(UE와 같다). region은 따로 부른다. 그 이름이 없거나 종류가 다른 머티리얼은 건너뛴다(`RuntimeMaterialMissing::Ignore`).
+- **끔.** 마커가 꺼져 있으면 값을 받지 않고 `Unsupported`다. UE는 아무 말 없이 무시한다.
+- **값의 자리.** proxy가 이름마다 값 하나를 갖는다. 같은 이름을 다시 주면 종류가 달라도 바꾼다. 저장하지 않고, undo에 기록하지 않고, Tryout 복제에 넣지 않는다(UE MID와 같다). UE는 값을 MID에만 두어 나중에 만든 component(다시 등록, 새 조합)가 값을 잃는다. Rocks는 instance를 만들 때마다 다시 넣는다.
+- **순서.** component 값(`Heightmap`, `Weightmap<i>`, `LayerMask_<이름>`) 다음에 넣는다. 그 이름을 주면 그림이 틀어지지만 막지 않는다(UE와 같다).
+- **번호.** proxy는 값이 바뀔 때마다 번호를 올린다. component의 보낸 상태는 넣은 번호를 적는다. 이미 그리는 component에는 바뀐 값 하나만 넣고 번호를 맞춘다. 넣지 못했으면 번호가 어긋난 채로 두고 다시 보낸다. 다시 보내기는 번호가 다르면 instance를 새로 만든다. 마커가 꺼져 있으면 번호를 0으로 본다. 그래서 마커를 켜고 끄는 것과 값 지우기도 같은 길로 처리된다.
+- **실패.** 값 목록에 넣지 못하면 아무것도 바뀌지 않는다. 목록에 넣은 뒤에는 성공이다. 어느 component가 그 값을 받지 못하면 위 규칙대로 다시 보내고, 그것도 실패하면 보내기의 Error가 남는다.
+- **`RuntimeMaterial(index)`.** 원본 머티리얼 목록의 번호다. 마커가 꺼졌거나 그리지 않거나 번호가 밖이면 null이다. 받은 번호에 직접 넣은 값은 조합이나 텍스처가 바뀌면 사라진다. 남아야 할 값은 proxy에 준다.
+
+**TN5f2 — 뚫리지 않는 구멍의 알림.** 구멍을 칠했는데 구멍 머티리얼이 없고 지형 머티리얼이 엔진 기본(비어 있음 포함)이거나 그것을 부모로 하는 Opaque 머티리얼이면 구멍이 보이지 않는다(14.7.1절 테이블의 마지막 줄). UE는 조합을 만들 때 알림 하나를 5초 띄운다(`LandscapeEdit.cpp:589–607`).
+
+- **판단.** 생성기가 쓰는 판단(`MaskOpaqueParent`)을 함수로 떼어 생성기와 에디터가 함께 쓴다. 원본이 null이면 머티리얼을 열지 않고 보이지 않는 것으로 본다. 에디터는 편집 중인 패키지에서 원본을 읽는다.
+- **때.** 렌더 자료를 처리한 뒤와, 지형 proxy나 component를 편집·취소·undo한 뒤의 Tick이다. 머티리얼 에셋이 바뀐 알림(`packagesChanged`) 뒤에도 본다. 끄는 동안에는 보지 않는다.
+- **한 번.** 보이지 않는 구멍이 새로 생긴 component가 있을 때만 알린다. component가 그 상태에서 벗어나면 잊는다. 알림이 떠 있는 동안에는 하나만 둔다(UE `ExistingNotification`).
+- **나누기.** 상태와 판단은 `TerrainEditorHoleCheck`(UI를 모른다)가 갖고, 알림은 모듈이 셸의 `EditorNotifications`로 띄운다. 문구는 UE와 같은 뜻이다: "Assign a regular, non-engine material to the terrain to see holes created with the visibility tool."
+
+**TN5f3 — 구멍 장면.** SandboxSource 전용 쇼케이스 `--showcase terrain-holes`다. 엔진 호스트의 실제 World, 에디터 에셋 소스, 파생 조합, 공개 지형 API만 쓴다. 장면 전용 렌더 길은 없다. 산맥 장면(TN5g)이 같은 자리에 선다.
+
+- **장면.** 바닥 메시 위에 떠 있는 평평한 지형, 바로 위의 해. 카메라는 위에서 수직으로 본다. 지형 머티리얼 `M_TerrainHoles`는 Opaque이고 `Terrain.VisibilityMask`를 opacity mask에 잇는다. 구멍 머티리얼을 주지 않아 생성기의 Masked 덮기까지 지난다.
+- **순서.** 구멍 없이 그려 그림자를 캐시한 뒤, 정해 둔 프레임에 구멍을 칠하고(`TerrainWorldEdit`의 weight 쓰기 → 병합 → 렌더 자료) 이어 그린다.
+- **픽셀 = 충돌.** 칸마다 지형 색인의 충돌 질의로 구멍 여부를 얻는다. 네 정점의 구멍 weight가 모두 문턱 위이거나 모두 아래인 칸의 가운데 픽셀을 본다. 충돌은 칸 단위이고 렌더는 픽셀 단위라 경계 칸은 원래 다르다(3.5절).
+- **그림자.** 구멍으로 보이는 바닥은 햇빛을 받아야 한다. 그림자가 낡으면 그 자리가 어둡다. 구멍 밖 지형을 치운 같은 장면의 바닥 밝기와 견준다.
+
+**시험.**
+
+| 항목 | 단언 |
+| --- | --- |
+| 값 API | 마커가 꺼지면 `Unsupported`, 켜면 모든 component의 모든 instance, 새로 등록한 component와 새 조합에도 적용, 같은 이름의 새 값, 종류 바꾸기, 지우기, 마커 끄고 켜기, 값만 바꾸면 instance를 다시 만들지 않음, 할당 실패 뒤 다음 보내기가 맞춤 |
+| 공유 속성 | `useDynamicMaterialInstance`의 주인 → region 복사와 덮어쓰기 |
+| 알림 | null 머티리얼, 엔진 기본의 자식 instance, Masked 자식은 알리지 않음, 구멍 머티리얼을 주면 잊음, 다시 생기면 다시 알림, 끄는 동안 보지 않음 |
+| 장면 | 구멍 칸과 지형 칸의 픽셀 = 충돌 질의, 구멍 아래 바닥의 밝기 |
+
 ## 14.8 단계
 
 순서대로 하고 단계마다 시험과 리뷰를 둔다.
@@ -626,7 +676,9 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | TN5e1 | 조합 고르기(구멍 규칙 포함), 사용 대상, 태그 | 고르기 테이블 UE 대조, undo·redo로 같은 id, 저장·다시 열기로 같은 id |
 | TN5e2 | weightmap 올리기, component instance, 바꾸는 순간 | 14.7.2절 시험. 칠하는 동안 기본 머티리얼이 보이지 않음. Tryout과 편집 World가 같은 화면(쿠킹 게임과 스트리밍 셀은 TN12) |
 | TN5e3 | LOD별 머티리얼, 부분 갱신 | 부분 갱신 = 전체 만들기(byte 비교) |
-| TN5f | 구멍 렌더, 값 API, 칠 layer 썸네일 | 구멍 픽셀과 충돌 구멍이 맞음. 그림자가 캐시된 상태에서 구멍을 칠하면 그림자도 뚫림. 값 API가 새 component에도 적용됨 |
+| TN5f1 | 머티리얼 값 API(14.7.4절) | 값이 새 component와 새 조합에도 적용됨 |
+| TN5f2 | 뚫리지 않는 구멍의 에디터 알림 | 14.7.4절 시험 |
+| TN5f3 | 구멍 장면 | 구멍 픽셀과 충돌 구멍이 맞음. 그림자가 캐시된 상태에서 구멍을 칠하면 그림자도 뚫림 |
 | TN5g | 산맥 장면으로 최종 확인 | 3.11절 |
 
 ## 14.9 단계 세부에서 확인할 것

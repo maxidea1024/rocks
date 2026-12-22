@@ -7,10 +7,12 @@
 #include <Core/Result.h>
 #include <Terrain/Render/TerrainCombinations.h>
 #include <Terrain/Render/TerrainMaterialInstance.h>
+#include <Terrain/Render/TerrainMaterialParameterValue.h>
 #include <Terrain/Render/TerrainWeightmaps.h>
 
 namespace rocks {
 
+class RenderMaterialScene;
 class World;
 
 } // namespace rocks
@@ -27,6 +29,8 @@ struct TerrainMaterialValues {
     // 그리는 weightmap 묶음이다(null이면 칠 layer 없음). 텍스처는 지금 연결에 올라가 있어야 한다.
     const TerrainWeightmaps* weightmaps = nullptr;
     SlotHandle heightmap{};
+    // 위 값 다음에 넣는 proxy의 값이다(TerrainProxy::MaterialParameterValues).
+    Span<const TerrainMaterialParameterValue> parameters;
     // 로그에 적는 component 자리다.
     IntVec2 sectionBase{};
     // 조합을 얻지 못했을 때 Error를 남긴다. 같은 실패를 이미 알렸으면 거짓이다.
@@ -42,6 +46,11 @@ bool HasSameSources(const TerrainCombinations& combinations, usize count,
 // 오류. 오류면 만든 것을 모두 놓고 out을 비운다.
 Result<void> CreateMaterialInstances(World& world, const TerrainMaterialValues& values,
                                      Array<TerrainMaterialInstance>& out) noexcept;
+
+// 값 하나를 material에 넣는다. 그 이름이 없거나 종류가 다르면 아무것도 하지 않고 성공이다. 오류:
+// 할당 실패, 모르는 material.
+Result<void> SetMaterialParameter(RenderMaterialScene& scene, RuntimeMaterialId material,
+                                  const TerrainMaterialParameterValue& value) noexcept;
 
 // 런타임 머티리얼의 사용자와 조합의 사용을 놓고 비운다. World가 내려가며 접점이 먼저 떼어졌으면
 // 런타임 머티리얼은 이미 사라졌다.

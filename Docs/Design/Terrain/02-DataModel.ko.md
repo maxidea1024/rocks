@@ -187,7 +187,7 @@ UE 공유 속성 중 들이는 것(근거 `LandscapeProxy.h` 줄 번호, 기본�
 | `useScalableLodSettings`·품질별 세 값 | (561–573) | 상속 | 끔 |
 | `lodBlendRange` | `LODBlendRange`(577) | 상속 | 0.1(0.01–1) |
 | `terrainMaterial`·`terrainHoleMaterial` | (603·607) | 덮어쓰기 가능 | 비움(새 지형을 만들 때 `TerrainSettings::defaultTerrainMaterial`로 채운다 — UE `DefaultLandscapeMaterial`은 새 지형 화면에 미리 채우는 값)·비움(비면 지형 머티리얼을 쓰고 Opaque면 Masked로 바꿔 쓴다 — UE 주석 `:606`) |
-| `useDynamicMaterialInstance` | `bUseDynamicMaterialInstance`(945) | 덮어쓰기 가능 | 끔(켜면 component마다 런타임 머티리얼 instance — 3.4절) |
+| `useDynamicMaterialInstance` | `bUseDynamicMaterialInstance`(945) | 덮어쓰기 가능 | 끔(켜면 실행 중에 머티리얼 값을 바꾸는 API를 쓸 수 있다 — 14.7.4절) |
 | `perLodOverrideMaterials` | (494) | 덮어쓰기 가능 | 비움 |
 | `negativeZBoundsExtension`·`positiveZBoundsExtension` | (671·677) | 덮어쓰기 가능 | 0 |
 | 그림자 마커(`castShadow`·`castDynamicShadow`·`castStaticShadow`·`castContactShadow`·`castFarShadow`·`castHiddenShadow`·`castShadowAsTwoSided`) | (742–771) | 덮어쓰기 가능 | 켬·켬·켬·켬·켬·끔·끔(UE 생성자 — `L/Private/Landscape.cpp:1750–1767`) |

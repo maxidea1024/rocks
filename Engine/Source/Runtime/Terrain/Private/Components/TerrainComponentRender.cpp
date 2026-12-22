@@ -47,6 +47,10 @@ struct TerrainComponentRenderValues {
     // proxy의 LOD 그룹 키(0이면 그룹 없음)와 그 그룹에 들어갈 배치다.
     uint32 lodGroupKey = 0;
     TerrainLodGroupPlacement placement;
+    // proxy가 머티리얼에 주는 값과 그 번호다. 이 보내기 동안만 빌린다(proxy 값은 게임 스레드의
+    // TerrainProxy 함수만 바꾼다).
+    Span<const TerrainMaterialParameterValue> materialParameters;
+    uint64 materialParameterRevision = 0;
 };
 
 render::RenderLocalBounds
@@ -92,6 +96,8 @@ Result<void> BuildTerrainComponentRenderValues(const TerrainComponent& component
                     proxy.positiveZBoundsExtension);
             desc.actorWorldPosition = proxy.ActorLocation();
             out.lodGroupKey = proxy.lodGroupKey;
+            out.materialParameters = proxy.MaterialParameterValues();
+            out.materialParameterRevision = proxy.MaterialParameterRevision();
             desc.lodGroupKey = proxy.lodGroupKey != 0
                                    ? uint64{proxy.lodGroupKey}
                                    : Hash<Guid>{}(proxy.terrainGuid) | TerrainRenderGuidKeyBit;
@@ -359,6 +365,41 @@ void TerrainComponent::ResendRenderValues() noexcept {
     MarkRenderStateDirtyIfPresent();
 }
 
+RuntimeMaterialId TerrainComponent::RuntimeMaterial(int32 index) const noexcept {
+    if (index < 0 || static_cast<usize>(index) >= renderState_.materials.Size() || !HasWorld()) {
+        return RuntimeMaterialId{};
+    }
+
+    // 주인을 빌리지 못하면(파괴 중) null이다.
+    auto dynamic = GetWorld().With<TerrainProxy>(
+        GetOwner(), [](TerrainProxy& proxy) noexcept { return proxy.useDynamicMaterialInstance; });
+    return dynamic && dynamic.Value() ? renderState_.materials[static_cast<usize>(index)].material
+                                      : RuntimeMaterialId{};
+}
+
+void TerrainComponent::ApplyMaterialParameter(const TerrainMaterialParameterValue& value,
+                                              uint64 previousRevision, uint64 revision) noexcept {
+    // 보내지 않은 component는 보낼 때 모든 값을 넣는다.
+    if (!renderState_.IsSent()) {
+        return;
+    }
+
+    RenderMaterialScene* scene = GetWorld().GetRenderMaterialScene();
+    bool applied = scene != nullptr && renderState_.materialParameterRevision == previousRevision;
+    for (usize index = 0; applied && index < renderState_.materials.Size(); ++index) {
+        const RuntimeMaterialId material = renderState_.materials[index].material;
+        applied = material.IsNull() || terrain::SetMaterialParameter(*scene, material, value);
+    }
+
+    if (applied) {
+        renderState_.materialParameterRevision = revision;
+        return;
+    }
+
+    // 번호가 어긋나 있으므로 instance를 새로 만든다.
+    ResendRenderValues();
+}
+
 ComponentBounds TerrainComponent::CalcBounds(const Transform& world) const noexcept {
     double negativeZ = negativeZBoundsExtension;
     double positiveZ = positiveZBoundsExtension;
@@ -454,7 +495,8 @@ Result<void> TerrainComponent::TrySendRenderValues(RenderTerrainScene& scene,
         missing = missing || instance.IsMissing();
     }
 
-    const bool reuses = sameCombinations && !takesHeightmap && !takesWeightmaps && !missing;
+    const bool reuses = sameCombinations && !takesHeightmap && !takesWeightmaps && !missing &&
+                        renderState_.materialParameterRevision == values.materialParameterRevision;
     auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>();
 
     TerrainRenderState next;
@@ -463,6 +505,7 @@ Result<void> TerrainComponent::TrySendRenderValues(RenderTerrainScene& scene,
     next.component = renderState_.component;
     next.connectionSerial = serial;
     next.lodGroupKey = values.lodGroupKey;
+    next.materialParameterRevision = values.materialParameterRevision;
     // 그룹 격자 좌표는 들어갈 때 정하고 transform만 바뀌면 그대로 둔다(3.10.2절 — UE도 만들 때만
     // 정한다).
     next.gridCoord = renderState_.gridCoord;
@@ -524,6 +567,7 @@ Result<void> TerrainComponent::TrySendRenderValues(RenderTerrainScene& scene,
             .count = values.materialCount,
             .weightmaps = next.weightmaps.Get(),
             .heightmap = next.heightmap->RenderTexture(),
+            .parameters = values.materialParameters,
             .sectionBase = sectionBase,
             .reportMissing = !(sameCombinations && missing),
         };

@@ -21,10 +21,12 @@ struct TerrainRenderState {
     SharedPtr<TerrainRenderTexture> heightmap;
     // 그리고 있는 weightmap 묶음이다(없으면 null). 보낸 동안 그 텍스처를 모두 잡고 있다.
     SharedPtr<const TerrainWeightmaps> weightmaps;
-    // 보낸 머티리얼이다(원본 목록 순). combination은 그 조합의 값 글이다. 둘과 위 텍스처가 그대로면
-    // 다음 보내기가 instance를 다시 쓴다.
+    // 보낸 머티리얼이다(원본 목록 순). combination은 그 조합의 값 글이다. 둘과 위 텍스처,
+    // 아래 번호가 그대로면 다음 보내기가 instance를 다시 쓴다.
     Array<TerrainMaterialInstance> materials{TerrainAllocator()};
     String combination{TerrainAllocator()};
+    // 그 머티리얼에 넣은 proxy 값의 번호다(TerrainProxy::MaterialParameterRevision).
+    uint64 materialParameterRevision = 0;
     // 렌더 장면의 component handle이다(보내지 않았으면 null).
     SlotHandle component{};
     // 보낸 렌더 연결 번호다(RenderTerrainScene::ConnectionSerial).

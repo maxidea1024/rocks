@@ -31,6 +31,17 @@ public:
         SlotHandle texture{};
     };
 
+    struct ScalarValue {
+        Name parameter;
+        float value = 0.0f;
+    };
+
+    // 텍스처 에셋 값이다(지형 proxy의 값 API).
+    struct AssetValue {
+        Name parameter;
+        AssetId texture;
+    };
+
     struct Material {
         RuntimeMaterialId id;
         AssetId parent;
@@ -39,6 +50,10 @@ public:
         usize vectorCount = 0;
         TextureValue textures[MaxValues];
         usize textureCount = 0;
+        ScalarValue scalars[MaxValues];
+        usize scalarCount = 0;
+        AssetValue assets[MaxValues];
+        usize assetCount = 0;
     };
 
     explicit SendFakeMaterials(SendFakeScene& scene) noexcept : scene_(scene) {
@@ -91,16 +106,13 @@ public:
                            RuntimeMaterialMissing missing) noexcept override {
         CHECK(missing == RuntimeMaterialMissing::Ignore);
         Material* material = Edit(id);
-        if (material == nullptr || material->vectorCount == MaxValues) {
-            return Result<void>::Failure(ErrorCode::NotFound);
-        }
-
         if (failSetVector) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        material->vectors[material->vectorCount++] = VectorValue{parameter, value};
-        return Result<void>::Success();
+        return material != nullptr
+                   ? Put(material->vectors, material->vectorCount, VectorValue{parameter, value})
+                   : Result<void>::Failure(ErrorCode::NotFound);
     }
 
     Result<void> SetInsertedTexture(RuntimeMaterialId id, Name parameter, SlotHandle texture,
@@ -123,23 +135,36 @@ public:
         return Result<void>::Success();
     }
 
-    // 지형 송신이 쓰지 않는 함수들이다.
-    Result<void> SetScalar(RuntimeMaterialId, Name, float,
-                           RuntimeMaterialMissing) noexcept override {
-        return Unused();
+    Result<void> SetScalar(RuntimeMaterialId id, Name parameter, float value,
+                           RuntimeMaterialMissing missing) noexcept override {
+        CHECK(missing == RuntimeMaterialMissing::Ignore);
+        ++scalarCalls;
+        Material* material = Edit(id);
+        if (scalarCalls == failScalarCall) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return material != nullptr
+                   ? Put(material->scalars, material->scalarCount, ScalarValue{parameter, value})
+                   : Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    Result<void> SetTexture(RuntimeMaterialId id, Name parameter, AssetId texture,
+                            RuntimeMaterialMissing missing) noexcept override {
+        CHECK(missing == RuntimeMaterialMissing::Ignore);
+        Material* material = Edit(id);
+        return material != nullptr
+                   ? Put(material->assets, material->assetCount, AssetValue{parameter, texture})
+                   : Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 지형 송신이 쓰지 않는 함수들이다.
     Result<void> SetDoubleVector(RuntimeMaterialId, Name, const Vec4d&,
                                  RuntimeMaterialMissing) noexcept override {
         return Unused();
     }
 
     Result<void> SetBool(RuntimeMaterialId, Name, bool, RuntimeMaterialMissing) noexcept override {
-        return Unused();
-    }
-
-    Result<void> SetTexture(RuntimeMaterialId, Name, AssetId,
-                            RuntimeMaterialMissing) noexcept override {
         return Unused();
     }
 
@@ -196,6 +221,9 @@ public:
     bool failCreate = false;
     bool failSetVector = false;
     bool failSetTexture = false;
+    // 이 번째 SetScalar가 실패한다(0이면 실패하지 않는다).
+    usize failScalarCall = 0;
+    usize scalarCalls = 0;
     Material materials[MaxMaterials];
     // 만든 누적 수다(번호를 다시 쓰지 않는다).
     usize createdCount = 0;
@@ -203,6 +231,24 @@ public:
 private:
     Material* Edit(RuntimeMaterialId id) noexcept {
         return const_cast<Material*>(Find(id));
+    }
+
+    // 같은 이름의 값을 바꾸거나 새로 적는다.
+    template <class Value>
+    static Result<void> Put(Value (&values)[MaxValues], usize& count, const Value& value) noexcept {
+        for (usize index = 0; index < count; ++index) {
+            if (values[index].parameter == value.parameter) {
+                values[index] = value;
+                return Result<void>::Success();
+            }
+        }
+
+        if (count == MaxValues) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        values[count++] = value;
+        return Result<void>::Success();
     }
 
     static Result<void> Unused() noexcept {
