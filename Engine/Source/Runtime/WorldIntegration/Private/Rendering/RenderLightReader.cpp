@@ -42,6 +42,7 @@
 #include <World/World.h>
 #include <WorldIntegration/Rendering/RenderHeightFogReader.h>
 #include <WorldIntegration/Rendering/RenderSkyAtmosphereReader.h>
+#include <WorldIntegration/Rendering/RenderVolumetricCloudReader.h>
 
 namespace rocks {
 
@@ -250,52 +251,14 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
         return read;
     }
 
-    // 볼륨 구름(Renderer 44.5a절 VC1 — UE FVolumetricCloudSceneProxy: 거리는 km 그대로, 지면
-    // albedo는 sRGB 8비트 → 선형). 숨겼으면 없음으로 보낸다(UE는 보이지 않으면 장면에 넣지 않는다).
-    if (TryRead<VolumetricCloudComponent>(
-            world, component, [&](VolumetricCloudComponent& cloud) noexcept {
-                read.role = RenderLightRole::VolumetricCloud;
-                render::RenderVolumetricCloudDesc& desc = read.cloud;
-                desc.present = cloud.IsVisible();
-                desc.layerBottomAltitudeKm = cloud.LayerBottomAltitude();
-                desc.layerHeightKm = cloud.LayerHeight();
-                desc.tracingStartMaxDistanceKm = cloud.TracingStartMaxDistance();
-                desc.tracingStartDistanceFromCameraKm = cloud.TracingStartDistanceFromCamera();
-                desc.tracingMaxDistanceMode =
-                    cloud.TracingMaxDistanceMode() ==
-                            VolumetricCloudTracingMaxDistanceMode::DistanceFromPointOfView
-                        ? render::RenderVolumetricCloudTracingMaxDistanceMode::
-                              DistanceFromPointOfView
-                        : render::RenderVolumetricCloudTracingMaxDistanceMode::
-                              DistanceFromCloudLayerEntryPoint;
-                desc.tracingMaxDistanceKm = cloud.TracingMaxDistance();
-                desc.planetRadiusKm = cloud.PlanetRadius();
-                const LinearColor albedo = LinearColor::FromSRGB(cloud.GroundAlbedo());
-                desc.groundAlbedo = Vec3d(albedo.r, albedo.g, albedo.b);
-                desc.usePerSampleAtmosphericLightTransmittance =
-                    cloud.UsesPerSampleAtmosphericLightTransmittance();
-                desc.skyLightCloudBottomOcclusion = cloud.SkyLightCloudBottomOcclusion();
-                desc.viewSampleCountScale = cloud.ViewSampleCountScale();
-                desc.reflectionViewSampleCountScale = cloud.ReflectionViewSampleCountScale();
-                desc.shadowViewSampleCountScale = cloud.ShadowViewSampleCountScale();
-                desc.shadowReflectionViewSampleCountScale =
-                    cloud.ShadowReflectionViewSampleCountScale();
-                desc.shadowTracingDistanceKm = cloud.ShadowTracingDistance();
-                desc.stopTracingTransmittanceThreshold = cloud.StopTracingTransmittanceThreshold();
-                desc.aerialPerspectiveRayleighScatteringStartDistanceKm =
-                    cloud.AerialPerspectiveRayleighScatteringStartDistance();
-                desc.aerialPerspectiveRayleighScatteringFadeDistanceKm =
-                    cloud.AerialPerspectiveRayleighScatteringFadeDistance();
-                desc.aerialPerspectiveMieScatteringStartDistanceKm =
-                    cloud.AerialPerspectiveMieScatteringStartDistance();
-                desc.aerialPerspectiveMieScatteringFadeDistanceKm =
-                    cloud.AerialPerspectiveMieScatteringFadeDistance();
-                desc.holdout = cloud.IsHoldout();
-                desc.renderInMainPass = cloud.RendersInMainPass();
-                desc.visibleInRealTimeSkyCaptures = cloud.IsVisibleInRealTimeSkyCaptures();
-                // 머티리얼 handle은 장면 연결이 채운다.
-                read.material = cloud.Material().asset;
-            })) {
+    // 볼륨 구름(Renderer 44.5a절 VC1)이다.
+    if (TryRead<VolumetricCloudComponent>(world, component,
+                                          [&](VolumetricCloudComponent& cloud) noexcept {
+                                              read.role = RenderLightRole::VolumetricCloud;
+                                              read.cloud = MakeRenderVolumetricCloudDesc(cloud);
+                                              // 머티리얼 handle은 장면 연결이 채운다.
+                                              read.material = cloud.Material().asset;
+                                          })) {
         return read;
     }
 
@@ -308,13 +271,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             read.sky.lowerHemisphereIsBlack = sky.IsLowerHemisphereBlack();
             read.sky.lowerHemisphereColor = ToVector(sky.LowerHemisphereColor());
             read.sky.lowerHemisphereCoverage = sky.LowerHemisphereColor().a;
-            // 구름 sky AO(Renderer 44.5e절 VC5)다.
-            read.sky.cloudAmbientOcclusion = sky.UsesCloudAmbientOcclusion();
-            read.sky.cloudAmbientOcclusionStrength = sky.CloudAmbientOcclusionStrength();
-            read.sky.cloudAmbientOcclusionExtentKm = sky.CloudAmbientOcclusionExtent();
-            read.sky.cloudAmbientOcclusionMapResolutionScale =
-                sky.CloudAmbientOcclusionMapResolutionScale();
-            read.sky.cloudAmbientOcclusionApertureScale = sky.CloudAmbientOcclusionApertureScale();
+            FillRenderCloudAmbientOcclusion(sky, read.sky);
             // capture 위치·방식(30.2절 RS7a — UE CapturePosition, real-time은 Static이 아닐
             // 때만)다.
             read.sky.capturePosition = sky.WorldLocation();
@@ -456,17 +413,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
                                                      ? sun.AtmosphereSunLightIndex()
                                                      : render::RenderNoAtmosphereSunLight;
             read.light.atmosphereSunDiskColorScale = ToVector(sun.AtmosphereSunDiskColorScale());
-            read.light.cloudScatteredLuminanceScale = ToVector(sun.CloudScatteredLuminanceScale());
-            // 구름 그림자(Renderer 44.5d절 VC4) — 값 그대로(km), 쓰는 조건은 렌더러가 본다.
-            read.light.castCloudShadows = sun.CastsCloudShadows();
-            read.light.cloudShadowStrength = sun.CloudShadowStrength();
-            read.light.cloudShadowOnAtmosphereStrength = sun.CloudShadowOnAtmosphereStrength();
-            read.light.cloudShadowOnSurfaceStrength = sun.CloudShadowOnSurfaceStrength();
-            read.light.cloudShadowDepthBias = sun.CloudShadowDepthBias();
-            read.light.cloudShadowExtent = sun.CloudShadowExtent();
-            read.light.cloudShadowMapResolutionScale = sun.CloudShadowMapResolutionScale();
-            read.light.cloudShadowRaySampleCountScale = sun.CloudShadowRaySampleCountScale();
-            read.light.castShadowsOnClouds = sun.CastsShadowsOnClouds();
+            FillRenderCloudLight(sun, read.light);
             // 광선 축 가림(Renderer 40.5g절 LS1). 덮어쓰기 방향은 빛이 나가는 쪽이라 뒤집는다(UE
             // GetLightPositionForLightShafts — 원점 − 방향 × WORLD_MAX).
             read.light.lightShaftOcclusion = sun.IsLightShaftOcclusionEnabled();

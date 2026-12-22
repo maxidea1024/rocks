@@ -4,6 +4,8 @@
 #include "../Texture/BakeTextureInput.h"
 #include "ExtractParallel.h"
 
+#include <Core/Algorithms.h>
+
 namespace rocks::bake_extract {
 
 namespace {
@@ -107,6 +109,73 @@ Result<void> SurfaceTextures::Load(Span<const uint32> wanted) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> ListMaterialTextures(const ExtractState& state, const MaterialRecord& record,
+                                  Array<uint32>& out) noexcept {
+    out.Clear();
+    for (const bake_material::BakeScanTexture& texture :
+         state.translations[record.translation]->scan.textures) {
+        const uint32 source = record.values->slotSources[texture.slot];
+        if (!texture.sampled || out.Contains(source)) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(source); !pushed) {
+            return pushed;
+        }
+    }
+
+    algo::Sort(out.View());
+    return Result<void>::Success();
+}
+
+Result<bool> BindMaterialTextures(ExtractState& state, const MaterialRecord& record,
+                                  const SurfaceTextures& textures,
+                                  Span<const bake_texture::BakeTexture*> out) noexcept {
+    const Array<uint32>& slotSources = record.values->slotSources;
+    const Array<bake_material::BakeScanTexture>& scanned =
+        state.translations[record.translation]->scan.textures;
+    // 같은 텍스처를 읽는 slot이 여럿이어도 진단은 텍스처마다 하나다.
+    const auto seenBefore = [&](usize at, uint32 source) noexcept {
+        for (usize index = 0; index < at; ++index) {
+            if (scanned[index].sampled && slotSources[scanned[index].slot] == source) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    bool isUsable = true;
+    for (usize index = 0; index < scanned.Size(); ++index) {
+        const bake_material::BakeScanTexture& texture = scanned[index];
+        if (!texture.sampled) {
+            continue;
+        }
+
+        const uint32 source = slotSources[texture.slot];
+        out[texture.slot] = textures.Find(source);
+        const bake_texture::BakeTextureFailure& failure = textures.Failure(source);
+        if (!failure.failed) {
+            continue;
+        }
+
+        isUsable = false;
+        if (seenBefore(index, source)) {
+            continue;
+        }
+
+        if (auto added = AddMaterialDiagnostic(
+                state, record, IgnisDiagnosticCode::MaterialTextureMissing,
+                IgnisDiagnosticSeverity::Error,
+                MaterialTextureFailureDetail(MaterialTextureCannotBuild, failure.cause),
+                texture.node);
+            !added) {
+            return Result<bool>::Failure(added.Error());
+        }
+    }
+
+    return Result<bool>::Success(isUsable);
 }
 
 } // namespace rocks::bake_extract

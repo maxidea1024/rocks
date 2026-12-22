@@ -39,9 +39,9 @@ TEST(BakeMaterialSupply_SourceTable) {
     SystemAllocator allocator;
     BakeContextTable table(allocator);
     CHECK(table.Size() == 0);
-    REQUIRE(table.Build().IsOk());
+    REQUIRE(table.Build(BakeMaterialUse::Surface).IsOk());
     REQUIRE(table.Size() == values.Size());
-    uint32 counts[static_cast<usize>(BakeContextSource::Unsupported) + 1] = {};
+    uint32 counts[static_cast<usize>(BakeContextSource::Cloud) + 1] = {};
     for (usize index = 0; index < values.Size(); ++index) {
         const BakeContextRule& rule = table.Rule(index);
         const MaterialContextValue& value = values[index];

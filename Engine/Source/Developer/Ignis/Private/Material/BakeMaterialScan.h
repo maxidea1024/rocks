@@ -19,16 +19,20 @@ struct MaterialTraitsDesc;
 } // namespace rocks::material
 
 // 번역 모듈 훑기다(Docs/Design/Ignis 14.9.1절 "연산 상태 검사"·"공간 판정"). 굽기가 쓰는 진입점
-// 결과(Surface의 BaseColor·Emissive·Normal·ShadingModel, Opacity, OpacityMask,
-// Normal, Vertex의 CustomizedUv 칸)에서 닿는 값만 본다. 평가 전에 조합(번역)마다 한 번 한다.
+// 결과(표면 용도는 Surface의 BaseColor·Emissive·Normal·ShadingModel, Opacity, OpacityMask,
+// Normal, Vertex의 CustomizedUv 칸. 구름 용도는 소멸·albedo·발광·AO와 고급 볼륨 출력 0–6 —
+// 14.13.3절)에서 닿는 값만 본다. 용도와 문맥 값 규칙은 테이블에서 온다. 평가 전에 조합(번역)마다 한
+// 번 한다.
 //
 // 사용 예:
 //   BakeMaterialScan scan(allocator);
-//   if (auto scanned = ScanBakeMaterial(translation.module, traits, scan); !scanned) { ... }
+//   if (auto scanned = ScanBakeMaterial(translation.module, traits, table, scan); !scanned) { ... }
 //   for (const BakeScanSite& site : scan.unsupported) { /* Error IGN005 detail site.Detail() */ }
 //
 // 스레드: 값만 읽는다(모듈을 바꾸지 않는다).
 namespace rocks::bake_material {
+
+class BakeContextTable;
 
 inline constexpr uint32 NoContextValue = NumericLimits<uint32>::Max();
 // 진단 detail에서 문맥 값 번호의 bit 위치다(연산 번호는 하위 8 bit).
@@ -106,9 +110,9 @@ struct BakeMaterialScan {
 };
 
 // module을 훑어 out을 채운다(앞 값을 비운다). traits는 그 번역의 유효 traits다(world 노멀
-// 공간 판정). 오류: 할당 실패.
+// 공간 판정). table은 쓰는 용도로 채운 규칙이다. 오류: table이 비었음(InvalidArgument), 할당 실패.
 Result<void> ScanBakeMaterial(const material::IrModule& module,
                               const material::MaterialTraitsDesc& traits,
-                              BakeMaterialScan& out) noexcept;
+                              const BakeContextTable& table, BakeMaterialScan& out) noexcept;
 
 } // namespace rocks::bake_material

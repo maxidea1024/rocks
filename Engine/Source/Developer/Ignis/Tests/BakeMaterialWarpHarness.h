@@ -57,6 +57,8 @@ private:
     static void FillInputs(const WarpCase& item, WarpInputs& inputs) noexcept;
     // 모드 mode의 CPU 값을 entry.cpu[mode]에 둔다.
     bool EvaluateCpu(Entry& entry, uint32 mode) noexcept;
+    // 구름 경우의 CPU 값을 버퍼 모드 칸에 둔다.
+    bool EvaluateCloudCpu(Entry& entry) noexcept;
 
     Allocator& allocator_;
     Array<UniquePtr<Entry>> entries_;

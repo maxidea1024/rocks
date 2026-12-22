@@ -17,7 +17,7 @@
 #include <Platform/Atomics.h>
 #include <StaticLighting/Lightmap/LightmapConstants.h>
 
-// CapturedScene 하늘 cube 계산이다(Docs/Design/Ignis 14.12.4·14.12.5절).
+// CapturedScene 하늘 cube 계산이다(Docs/Design/Ignis 14.12.4·14.12.5·14.13절).
 namespace rocks::bake_extract {
 
 namespace extract_sky_capture {
@@ -26,6 +26,8 @@ namespace {
 
 // cube texel 값의 상한이다(half float의 가장 큰 값 — UE의 scratch cube).
 constexpr float MaxTexel = 65504.0f;
+// IGN038 detail이다(1은 ExtractMaterials.cpp).
+constexpr uint64 CloudIgnoresOpaqueShadow = 2;
 // 표본열 seed의 몫이다: texel 안의 위치와 먼 표면의 반사광.
 constexpr uint32 JitterStream = 0;
 constexpr uint32 ReflectionStream = 1;
@@ -128,9 +130,9 @@ private:
 class SkyCapture {
 public:
     SkyCapture(ExtractState& state, BakeScene& scene) noexcept
-        : state_(state), scene_(scene), record_(state.skies[0]), medium_(state),
-          resolution_(record_.sky.resolution), side_(SampleSide(resolution_)),
-          position_(record_.position - scene.origin) {
+        : state_(state), scene_(scene), record_(state.skies[0]),
+          resolution_(record_.sky.resolution), medium_(state, resolution_),
+          side_(SampleSide(resolution_)), position_(record_.position - scene.origin) {
     }
 
     Result<void> Run(bool hasTargets) noexcept {
@@ -141,11 +143,19 @@ public:
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        if (auto prepared = medium_.Prepare(); !prepared) {
+        const uint64 limit =
+            ignis::ResolveBakeMemoryBudget(static_cast<uint64>(state_.cpuMemoryBudgetMiB) << 20);
+        const uint64 cloudBytes = medium_.WorkingBytes(hasTargets);
+        if (cloudBytes > limit) {
+            return ReportBudget(cloudBytes);
+        }
+
+        backendBytes_ = limit - cloudBytes;
+        if (auto prepared = medium_.Prepare(); !prepared || HasError(state_)) {
             return prepared;
         }
 
-        auto computed = hasTargets ? ComputeWithTargets(faces) : ComputeRows(faces, nullptr);
+        auto computed = hasTargets ? ComputeWithTargets(faces) : ComputeFaces(faces, nullptr);
         if (!computed || HasError(state_)) {
             return computed;
         }
@@ -155,14 +165,22 @@ public:
     }
 
 private:
+    // 메모리가 모자란다(IGN019). bytes는 쓰고 있거나 필요한 양이다.
+    Result<void> ReportBudget(uint64 bytes) noexcept {
+        return AddDiagnostic(state_, IgnisDiagnosticCode::CpuMemoryBudgetExceeded,
+                             IgnisDiagnosticSeverity::Error, record_.component, record_.sky.key,
+                             bytes);
+    }
+
     Result<void> ComputeWithTargets(Array<LinearColor>& faces) noexcept {
-        const uint64 requested = static_cast<uint64>(state_.cpuMemoryBudgetMiB) << 20;
-        ignis::BakeMemoryBudget budget(ignis::ResolveBakeMemoryBudget(requested));
+        ignis::BakeMemoryBudget budget(backendBytes_);
         ignis::BakeBudgetAllocator allocator(state_.allocator, budget);
         CaptureScene capture(state_, scene_);
         if (auto applied = capture.Apply(); !applied) {
             return applied;
         }
+
+        medium_.BindLights(scene_.lights.View(), scene_.origin);
 
         Result<void> computed = Result<void>::Success();
         {
@@ -171,7 +189,7 @@ private:
             computed = backend ? backend.Value()->Prepare(scene_, state_.cancel)
                                : Result<void>::Failure(backend.Error());
             if (computed) {
-                computed = ComputeRows(faces, backend.Value().Get());
+                computed = ComputeFaces(faces, backend.Value().Get());
             }
         }
 
@@ -179,17 +197,28 @@ private:
             return computed;
         }
 
-        return AddDiagnostic(state_, IgnisDiagnosticCode::CpuMemoryBudgetExceeded,
-                             IgnisDiagnosticSeverity::Error, record_.component, record_.sky.key,
-                             budget.RefusedUsedBytes());
+        return ReportBudget(budget.RefusedUsedBytes());
     }
 
-    Result<void> ComputeRows(Array<LinearColor>& faces, ignis::BakeBackend* backend) noexcept {
-        const usize rows = static_cast<usize>(resolution_) * bake_texture::BakeCubeFaces;
-        return RunExtractTasks(state_, rows, [&](usize row) noexcept {
-            const Span<LinearColor> texels(faces.Data() + row * resolution_, resolution_);
-            return ComputeRow(static_cast<uint32>(row), texels, backend);
-        });
+    // 구름 기둥이 한 면의 것만 있으므로 면을 차례로 한다.
+    Result<void> ComputeFaces(Array<LinearColor>& faces, ignis::BakeBackend* backend) noexcept {
+        for (uint32 face = 0; face < bake_texture::BakeCubeFaces; ++face) {
+            if (auto begun = medium_.BeginFace(face, backend != nullptr);
+                !begun || HasError(state_)) {
+                return begun;
+            }
+
+            auto computed = RunExtractTasks(state_, resolution_, [&](usize y) noexcept {
+                const usize row = static_cast<usize>(face) * resolution_ + y;
+                const Span<LinearColor> texels(faces.Data() + row * resolution_, resolution_);
+                return ComputeRow(static_cast<uint32>(row), texels, backend);
+            });
+            if (!computed) {
+                return computed;
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     // 면 안의 자리((x + offset) / 한 변)가 가리키는 방향이다.
@@ -367,14 +396,37 @@ private:
     ExtractState& state_;
     BakeScene& scene_;
     const SkyRecord& record_;
-    SkyMedium medium_;
     uint32 resolution_;
+    SkyMedium medium_;
     uint32 side_;
+    // 백엔드가 쓸 수 있는 byte다(구름의 몫을 뺀 것).
+    uint64 backendBytes_ = 0;
     // 장면 원점 기준의 sky light 위치다.
     Vec3d position_;
     platform::Atomic<uint64> overflowRays_{0};
     platform::Atomic<uint64> rejectedSamples_{0};
 };
+
+// 구름의 상수 블록을 평가하고(지문도 읽는다), 다르게 보이는 설정을 알린다.
+Result<void> PrepareCloud(ExtractState& state) noexcept {
+    if (auto evaluated = EvaluateMaterialConstants(state, state.cloudMaterial); !evaluated) {
+        return evaluated.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(evaluated.Error())
+                   : AddMaterialDiagnostic(
+                         state, state.cloudMaterial, IgnisDiagnosticCode::MaterialTranslationFailed,
+                         IgnisDiagnosticSeverity::Error, MaterialContractViolation, Guid{});
+    }
+
+    // 렌더러는 대기 광원 0의 불투명 그림자만 구름에 드리운다(결정 IGD92).
+    const DirectionalRecord* sun = state.atmosphereSuns[0];
+    if (sun == nullptr || !sun->desc.castShadows || !sun->desc.castShadowsOnClouds) {
+        return Result<void>::Success();
+    }
+
+    return AddDiagnostic(state, IgnisDiagnosticCode::SkyCloudPartlyIgnored,
+                         IgnisDiagnosticSeverity::Warning, sun->component, sun->key,
+                         CloudIgnoresOpaqueShadow);
+}
 
 } // namespace
 
@@ -385,6 +437,13 @@ Result<void> CaptureSky(ExtractState& state, BakeScene& scene) noexcept {
         return Result<void>::Success();
     }
 
+    // Error가 있으면 구름의 값이 없을 수 있다.
+    if (state.cloud.present && !HasError(state)) {
+        if (auto prepared = extract_sky_capture::PrepareCloud(state); !prepared) {
+            return prepared;
+        }
+    }
+
     bool hasTargets = false;
     for (const BakeInstance& instance : scene.instances) {
         hasTargets =
@@ -392,7 +451,7 @@ Result<void> CaptureSky(ExtractState& state, BakeScene& scene) noexcept {
     }
 
     const SkyRecord& record = state.skies[0];
-    if (!hasTargets && !state.atmosphere.present && !state.fog.present) {
+    if (!hasTargets && !state.atmosphere.present && !state.fog.present && !state.cloud.present) {
         if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::SkyCaptureEmpty,
                                        IgnisDiagnosticSeverity::Warning, record.component,
                                        record.sky.key, 0);
