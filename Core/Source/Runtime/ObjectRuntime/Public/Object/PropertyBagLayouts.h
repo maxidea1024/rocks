@@ -58,7 +58,9 @@ public:
                               PropertyBagError* reason = nullptr) noexcept;
 
     // 이미 등록된 묶음 struct를 id로 연다(PropertyBag::StructType의 Id — 서술 목록을 모르는 쪽이
-    // 쓴다). 어느 스레드에서나 부른다. 등록되지 않았거나 묶음 struct가 아니면 NotFound다.
+    // 쓴다). 어느 스레드에서나 부른다. 등록되지 않았거나 묶음 struct가 아니면 NotFound다. 지금
+    // revision을 준다 — 멤버 형식이 바뀌기 전에 만든 묶음의 배치와 다를 수 있으므로, 값과 함께
+    // 쓰려면 PropertyBagLayoutOf(lease)를 bag.Layout()과 견준다.
     //
     // 사용 예:
     //   auto lease = types.PropertyBags().AcquireById(bag.StructType().Id());

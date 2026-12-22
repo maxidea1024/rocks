@@ -213,6 +213,8 @@ inline constexpr const char* NegativeIndexTemplate =
     "negative";
 inline constexpr const char* PathFailedTemplate =
     "State Tree ({Asset}) {Owner}: failed to resolve binding path {Path}: {Reason}";
+inline constexpr const char* BagOutdatedTemplate =
+    "State Tree ({Asset}) {Owner}: property bag in binding path {Path} has an outdated layout";
 inline constexpr const char* InputExpectedTemplate =
     "State Tree ({Asset}): input property '{Property}' on {Node} is expected to have a binding";
 inline constexpr const char* ContextTypeTemplate =

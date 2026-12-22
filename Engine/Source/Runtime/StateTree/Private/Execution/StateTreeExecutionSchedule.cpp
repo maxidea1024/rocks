@@ -36,7 +36,9 @@ StateTreeScheduledTick StateTreeExecutionContext::NextScheduledTick() const noex
         return StateTreeScheduledTick::EveryFrame(StateTreeTickReason::Forced);
     }
 
-    const bool hasEvents = data_.Root().events_.HasEvents();
+    // 대기열을 비우는 것은 그 주인이다. host가 있는 실행은 event 때문에 깨지 않는다 — 주인이
+    // 깨면 함께 돈다.
+    const bool hasEvents = data_.host_ == nullptr && data_.events_.HasEvents();
     const bool hasBroadcasts = data_.broadcasts_.Size() != 0;
     bool wantsTasks = false;
     bool wantsTransitions = false;
@@ -98,8 +100,7 @@ StateTreeScheduledTick StateTreeExecutionContext::NextScheduledTick() const noex
         return StateTreeScheduledTick::NextFrame(StateTreeTickReason::TransitionRequest);
     }
 
-    // 대기열을 비우는 것은 그 주인이다. host가 있는 실행은 event만으로는 깨지 않는다.
-    if (hasEvents && data_.host_ == nullptr) {
+    if (hasEvents) {
         return StateTreeScheduledTick::NextFrame(StateTreeTickReason::Event);
     }
 

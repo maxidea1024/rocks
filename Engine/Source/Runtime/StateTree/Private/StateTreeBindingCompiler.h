@@ -196,7 +196,8 @@ private:
     // 7.6절 0). 데이터 오류는 거짓이다.
     bool ConvertPath(Span<const StateTreeBindingSegment> segments, const void* value,
                      Side& side) noexcept;
-    void FillInstancedFromValue(Side& side, const void* value) noexcept;
+    // 값에 담긴 묶음의 배치가 지금 등록된 것이 아니면 거짓이다(로그·Fail).
+    bool FillInstancedFromValue(Side& side, const void* value) noexcept;
     // 경로를 푼다. 데이터 실패는 로그·Fail 뒤 거짓, 할당 실패만 Failure다.
     Result<bool> ResolveSide(Side& side) noexcept;
     // Input 필수·Context 자동 binding이다(대상 instance 형식의 최상위 멤버 — 7.6절).

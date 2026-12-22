@@ -332,11 +332,17 @@ TEST(StateTreeRunParallel_Sleeps) {
     CHECK(run.Stops());
 }
 
-// 아무도 쓰지 않은 event는 한 번만 깨운다.
+// 아무도 쓰지 않은 event는 한 번만 깨운다. 나란히 도는 tree가 다른 event를 기다려도 같다.
 TEST(StateTreeRunParallel_SleepsAfterUnusedEvent) {
     ParallelTree tree;
     REQUIRE(tree.ready);
     tree.Sleepy();
+    tree.Use(tree.asset);
+    tree.Get<ProbeTask>(tree.xt)->shouldCallTickOnlyOnEvents = true;
+    REQUIRE(!state_tree_event_test::OnEvent(tree, tree.x, tree.y,
+                                            state_tree_event_test::EventDesc(tree.other))
+                 .IsNull());
+    tree.Use(tree.host);
     AssetRun run(tree);
     REQUIRE(run.started && run.context.NextScheduledTick().IsSleep());
     REQUIRE(run.context.SendEvent(state_tree_event_test::TagOf(tree.mode)));

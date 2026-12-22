@@ -260,7 +260,7 @@ data.AddLinkedTemplate(aimTemplate);             // LinkedAssets()에 들어 있
   - 할당 실패: `… can't run parallel tree '{Target}': {Code}`
 - 전역 매개변수는 부른 template의 기본값에 남긴 override를 얹은 것이다. 부른 에셋만 다시 컴파일했어도 id로 맞춘다. 맞지 않는 id는 Warning `… parameter {Id} does not match parallel tree '{Target}'. The default value is used` 뒤 기본값이다.
 - 난수 seed는 부모 실행의 난수에서 뽑는다(SRD108).
-- 병렬 tree의 다음 tick 때를 Start·Tick·전환 판정 뒤마다 부모의 요청에 옮긴다. 병렬 tree가 갱신 밖에서 깨면(약한 문맥의 event·`FinishTask` 등) scheduler가 같은 일을 하고, 그래서 부모도 깬다.
+- 병렬 tree의 다음 tick 때를 Start·Tick·전환 판정 뒤마다 부모의 요청에 옮긴다. 병렬 tree가 갱신 밖에서 깨면(약한 문맥의 event·`FinishTask` 등) scheduler가 같은 일을 하고, 그래서 부모도 깬다. 대기열의 event는 이 요청에 넣지 않는다. 대기열의 주인인 부모가 스스로 깨고, 넣으면 아무도 쓰지 않은 event로 한 번 더 깬다.
 - 병렬 tree는 부모 instance의 자리 안에 산다. 부모를 Stop 없이 Reset하면 병렬 tree의 노드도 ExitState를 받지 않고 사라진다. 부모 자신의 노드와 같다.
 - 문맥 data·태그 사전·객체 접근·외부 data 수집기는 부모 문맥에서 받는다(6.5절). 외부 data는 병렬 tree의 문맥이 따로 모은다.
 
@@ -269,6 +269,7 @@ data.AddLinkedTemplate(aimTemplate);             // LinkedAssets()에 들어 있
 - instance의 `parameters` 안의 멤버는 binding의 대상이다. 컴파일이 남긴 서술, 곧 `parameterOverrides`에 든 것만 걸 수 있다. 없는 서술은 7장의 경로 오류다. UE도 override하지 않은 값은 기본값으로 되돌린다.
 - 이를 위해 경로가 struct의 `PropertyBag` 멤버 안으로 내려간다(8.2절). 배치는 컴파일한 instance 기본값의 것이다. 병렬 tree에만 두는 규칙이 아니라 모든 노드 instance에 같다.
 - 들어갈 때는 늘 반영한다. `copyParametersOnTick`·`copyParametersOnExitState`를 켜면 Tick 앞과 나가기 앞에도 binding을 복사해 병렬 tree의 전역 매개변수로 옮긴다. 값만 제자리에 쓰므로 배치 할당은 없다. 문자열 같은 값의 복사가 실패하면 Error `State Tree ({Asset}) node ({Node}) can't update the parameters of parallel tree '{Target}': {Code}` 뒤, Tick이면 task가 Failed이고 나가기면 그대로 멈춘다.
+- `copyParametersOnTick`은 자는 부모를 깨우지 않는다(UE와 같다). 부모가 자는 동안 바뀐 값은 부모가 다음에 깰 때 옮긴다.
 - override로 부른 tree에는 옮기지 않는다(SRD109).
 
 | 번호 | 결정 | 까닭 |

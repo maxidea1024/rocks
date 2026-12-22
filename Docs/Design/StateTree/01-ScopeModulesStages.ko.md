@@ -186,6 +186,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 50(2026-12-22): SR5c 리뷰 반영 — 옛 배치의 묶음을 지나는 binding은 컴파일 오류, property ref 번호는 묶음 배치까지 같을 때만 공유(8.2절), 나란히 도는 tree는 event 때문에 부모를 더 깨우지 않는다(11.17절), `copyParametersOnTick`과 자는 부모(11.18절).
 - 개정 49(2026-12-22): SR5c3 — binding 경로가 struct의 `PropertyBag` 멤버 안으로 내려간다(8.2절), RunParallel task의 `copyParametersOnTick`·`copyParametersOnExitState`(11.18절).
 - 개정 48(2026-12-22): SR5c 설계(11.14–11.18절, SRD105–SRD110) — Delay task, 다른 실행을 host로 두는 instance data, RunParallelStateTree task와 `StateTreeReference`. SR5c1·SR5c2 구현. 8.2절의 UE 설명 정정.
 - 개정 47(2026-12-22): SR5b 설계(11.8–11.13절, SRD101–SRD104) — `StateTreeAnyEnum`과 binding 규칙, enum 비교·점수, 태그 condition 넷, 객체 condition 셋과 `StateTreeObjectAccess`. 7.7절 표에 두 줄.

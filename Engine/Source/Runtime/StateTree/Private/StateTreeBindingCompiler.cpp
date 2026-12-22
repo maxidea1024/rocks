@@ -6,6 +6,9 @@
 #include <Core/Move.h>
 #include <Core/Text/EditDistance.h>
 #include <Core/Text/StringBuilder.h>
+#include <Object/PropertyBag.h>
+#include <Object/PropertyBagLayout.h>
+#include <Object/PropertyBagLayouts.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
@@ -893,17 +896,13 @@ bool StateTreeBindingCompiler::ConvertPath(Span<const StateTreeBindingSegment> s
         side.instanced[index] = segment.instancedType;
     }
 
-    if (value != nullptr) {
-        FillInstancedFromValue(side, value);
-    }
-
-    return true;
+    return value == nullptr || FillInstancedFromValue(side, value);
 }
 
 // 노드 instance 기본값을 경로대로 따라가 InstancedStruct·PropertyBag에 지금 담긴 형식을 쓴다(UE
 // UpdateSegmentsFromValue — 저장된 형식은 쓰지 않는다). 따라갈 수 없으면 그 단계 형식을 비워 둔다
 // (풀기가 InstancedEmpty 등으로 알린다).
-void StateTreeBindingCompiler::FillInstancedFromValue(Side& side, const void* value) noexcept {
+bool StateTreeBindingCompiler::FillInstancedFromValue(Side& side, const void* value) noexcept {
     for (usize index = 0; index < side.stepCount; ++index) {
         side.instanced[index] = TypeId{};
     }
@@ -914,7 +913,7 @@ void StateTreeBindingCompiler::FillInstancedFromValue(Side& side, const void* va
         auto resolved = ResolveValueLocation(types_, side.root, path,
                                              Span<const TypeId>(side.instanced, index + 1), prefix);
         if (!resolved) {
-            return;
+            return true;
         }
 
         const bool bag = prefix.Kind() == ValueKind::PropertyBag;
@@ -926,12 +925,29 @@ void StateTreeBindingCompiler::FillInstancedFromValue(Side& side, const void* va
         // 읽기만 한다(값 자리 단계는 쓰기 가능한 주소를 받는다).
         void* at = ResolveValueSteps(prefix.Steps(), const_cast<void*>(value));
         if (at == nullptr) {
-            return;
+            return true;
         }
 
         if (bag) {
             const PropertyBag& content = *static_cast<const PropertyBag*>(at);
-            side.instanced[index] = content.IsEmpty() ? TypeId{} : content.StructType().Id();
+            if (content.IsEmpty()) {
+                continue;
+            }
+
+            side.instanced[index] = content.StructType().Id();
+
+            // 경로는 id로 지금 배치를 연다. 멤버 형식이 바뀌기 전의 값이면 자리가 어긋난다.
+            auto current = types_.PropertyBags().AcquireById(side.instanced[index]);
+            if (!current || PropertyBagLayoutOf(current.Value()) != content.Layout()) {
+                const String text = PathText(side);
+                Log::Error(LogStateTree,
+                           "State Tree ({Asset}) {Owner}: property bag in binding path {Path} has "
+                           "an outdated layout",
+                           compiler_.AssetName(), target_.label.View(), text.View());
+                compiler_.Fail(ErrorCode::TypeMismatch);
+                return false;
+            }
+
             continue;
         }
 
@@ -940,6 +956,8 @@ void StateTreeBindingCompiler::FillInstancedFromValue(Side& side, const void* va
             side.instanced[index] = type->Id();
         }
     }
+
+    return true;
 }
 
 Result<bool> StateTreeBindingCompiler::ResolveSide(Side& side) noexcept {

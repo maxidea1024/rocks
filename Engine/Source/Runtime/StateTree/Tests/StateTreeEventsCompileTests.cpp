@@ -6,6 +6,8 @@
 #include <StateTree/StateTreeCompactTransition.h>
 #include <StateTree/StateTreePropertyCopy.h>
 #include <StateTree/StateTreeTemplate.h>
+#include <StateTree/Tasks/StateTreeRunParallelStateTreeTaskInstanceData.generated.h>
+#include <StateTree/Tasks/StateTreeRunParallelStateTreeTaskInstanceData.h>
 
 // event 컴파일 시험이다(Docs/Design/StateTree 9.3·9.4·9.9절, SR3a): 서술 검사와 압축 값, 전환과
 // 대상 상태의 서술 맞춤, trigger와 실행 마커, event 소스 접근 규칙, payload 형식 보장, 읽기 전용,
@@ -471,6 +473,51 @@ TEST(StateTreeEvents_CompileAccess) {
     REQUIRE(!built);
     CHECK(built.Error() == ErrorCode::Unsupported);
     CHECK(logs.Count(LogLevel::Error, ReferenceInParametersTemplate) == 1);
+}
+
+// payload의 묶음 안을 가리키는 ref는 배치가 같을 때만 번호를 나눠 쓴다.
+TEST(StateTreeEvents_CompileReferencesThroughBags) {
+    SourceTree tree;
+    REQUIRE(tree.ready);
+    ExecScene& exec = tree.exec;
+    TypeRegistry& types = exec.scene.registry.Types();
+    const Guid payload = GeneratedType<StateTreeRunParallelStateTreeTaskInstanceData>::Id();
+    exec.Get<StateTreeState>(tree.pState)->requiredEventToEnter.payloadType = payload;
+
+    // 두 묶음의 Value는 서술 id·종류·자리가 모두 같다.
+    const BagMember narrowMembers[] = {{"Value", PropertyBagPropertyType::Int32}};
+    const BagMember wideMembers[] = {{"Value", PropertyBagPropertyType::Int32},
+                                     {"Extra", PropertyBagPropertyType::Int32}};
+    PropertyBag narrow;
+    PropertyBag wide;
+    REQUIRE(MakeBag(types, exec.scene.env.allocator, narrowMembers, narrow));
+    REQUIRE(MakeBag(types, exec.scene.env.allocator, wideMembers, wide));
+    const PropertyRefData values;
+    const StateTreeBindingSegment to[] = {FieldSegment<PropertyRefData>(exec, "count")};
+    const PropertyBag* const bags[] = {&narrow, &wide, &narrow};
+    const StringView names[] = {"First", "Second", "Third"};
+    Guid references[3];
+    for (usize index = 0; index < 3; ++index) {
+        references[index] = AddRefTask(exec, tree.pState, names[index], values);
+        const StateTreeBindingSegment from[] = {
+            PayloadSegment(exec, payload),
+            state_tree_binding_test::Segment(
+                state_tree_binding_test::FieldOf(exec.scene, payload, "parameters"),
+                StateTreeBindingNoIndex, bags[index]->StructType().Id()),
+            BagValue()};
+        REQUIRE(references[index] != Guid{});
+        REQUIRE(BindPath(exec, StateTreeEventSourceId(tree.state), Segments(from),
+                         references[index], Segments(to)));
+    }
+
+    const SharedPtr<const StateTreeTemplate> templ = exec.Build();
+    REQUIRE(templ.Get() != nullptr);
+    CHECK(templ->PropertyReferences().Size() == 2);
+    const auto indexOf = [&](usize index) noexcept {
+        return DefaultsOf<PropertyRefData>(*templ, references[index]).count.index.value;
+    };
+    CHECK(indexOf(0) != indexOf(1));
+    CHECK(indexOf(0) == indexOf(2));
 }
 
 // 같은 에셋을 다시 빌드하면 event 소스의 복사도 같은 순서와 같은 자리다.

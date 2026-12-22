@@ -24,7 +24,7 @@ bool SameStep(const ValueLocationStep& left, const ValueLocationStep& right) noe
     return left.kind == right.kind && left.slotPart == right.slotPart &&
            left.index == right.index && left.member == right.member &&
            left.element == right.element && left.instanced == right.instanced &&
-           left.instancedType == right.instancedType;
+           left.instancedType == right.instancedType && left.bagLayout == right.bagLayout;
 }
 
 bool Accepts(Span<const StateTreePropertyRefType> types,

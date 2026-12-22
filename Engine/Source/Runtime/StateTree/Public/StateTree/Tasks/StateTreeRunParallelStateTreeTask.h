@@ -49,7 +49,8 @@ public:
     // 있으면 stateTree 대신 그 항목의 에셋과 매개변수를 쓴다.
     ROCKS_PROPERTY(Edit, Category = "Parameter") tags::Tag stateTreeOverrideTag;
     // 매개변수 binding을 Tick마다 다시 복사해 도는 tree의 전역 매개변수로 옮긴다. 끄면 들어갈 때의
-    // 값 그대로다. override로 부른 tree에는 옮기지 않는다(UE bShouldCopyParametersOnTick).
+    // 값 그대로다. 자는 부모를 깨우지는 않는다. override로 부른 tree에는 옮기지 않는다(UE
+    // bShouldCopyParametersOnTick).
     ROCKS_PROPERTY(Edit, Category = "Parameter") bool copyParametersOnTick = false;
     // 같은 일을 나가기 바로 앞에 한 번 한다(UE bShouldCopyParametersOnExitState).
     ROCKS_PROPERTY(Edit, Category = "Parameter") bool copyParametersOnExitState = false;
