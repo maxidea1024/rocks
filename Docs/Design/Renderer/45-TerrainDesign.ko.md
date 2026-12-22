@@ -277,27 +277,33 @@
 - **값의 주인(개정 641).** `RenderMaterialTable`이 파라미터 테이블의 사본을 갖는다. 추가와 갱신에 넘긴 값은 적용이 끝나면 놓아도 된다. 전에는 빌린 채라, 갱신 도중 할당에 실패하면 행이 옛 테이블을 계속 가리키고 보낸 쪽은 받아들여진 줄 알고 그것을 놓았다. 판정 문맥을 다시 걸 때 그 메모리를 읽는다. 순서와 키가 같은 갱신은 수만 제자리에 옮겨 할당하지 않는다. artifact와 셰이더 형식은 부모 에셋이 살아 있는 동안 그대로 빌린다.
 - **weightmap 내용(지형 14.4의 `weightmapRevision` 대신).** 칸을 더하지 않는다. 지형 값 교체는 늘 행 revision을 올려 그림자 서명을 바꾼다. 그래서 WorldIntegration이 weightmap을 고칠 때, 고른 조합이 `ShadowDepthMaterialNeeded`인 component만 값을 다시 보내면 된다(TN5e2). 불투명 조합은 보내지 않아 그림자 캐시가 남는다.
 
-### 45.2.12 TNR1d 세부 — 가림·투명·물·볼륨·voxel(2026-12-22, 개정 642)
+### 45.2.12 TNR1d 세부 — 가림·투명·물·볼륨·voxel(2026-12-22, 개정 642, 리뷰 반영 643)
 
 지형만의 그리기 길을 새로 만들지 않는다. 메시가 쓰는 목록·간추리기·pass에 지형 항목을 넣는다. 세 단계로 나눈다: d1(HZB 가림·holdout), d2(투명·굴절·물·Volume 영역), d3(VoxelConeTracing·VoxelSun 그림자).
 
-**공통: `InstanceBatch`의 지형 변형.** `InstanceBatch`에 `terrainRow`(기본 `NoTerrainRow`)와 `terrainLod`를 더한다. `terrainRow`가 있으면 `mesh`·`section`·`skinRow`를 읽지 않는다. `RendererGpu::recordMaterialDraws`는 그런 묶음을 `RecordTerrainDraw`로 넘기고, 결과를 메시 그리기와 같은 배열에 순서대로 넣는다. pass마다의 색 대상·블렌드·깊이·표본 수는 함수 하나(`SetMaterialPassState`)로 꺼내 메시와 `TerrainMaterialPipelineFor`가 같이 쓴다(지금은 두 곳에 같은 규칙이 있다). 셰이더 고르기(`MaterialGpu` → `MaterialPassShaders`)도 함수 하나로 꺼낸다.
+**공통(d2의 첫 항목): `InstanceBatch`의 지형 변형.** d1에는 필요 없다.
+
+- `InstanceBatch`에 `terrainRow`(기본 `NoTerrainRow`), `terrainLod`, `terrainLodBlock`(LOD 블록 번호)을 더한다. `terrainRow`가 있으면 `mesh`·`section`·`skinRow`를 읽지 않는다. 셰이더는 `instanceOffset`부터 LOD 칸을 읽으므로 지형 그리기의 `instanceOffset`은 `offset`이 아니라 `terrainLodBlock`에서 나온다. Volume 묶음만 예외로 `offset`이 실제 목록 자리다(값은 GPU Scene 행).
+- `RendererGpu::recordMaterialDraws`는 지형 묶음을 `RecordTerrainDraw`로 넘기고, 결과를 메시 그리기와 같은 배열에 순서대로 넣는다. `TerrainDrawOutcome`(기다림·불완전)은 부른 쪽에 돌려준다. capture view는 투명·물·굴절에서도 이 값으로 다시 찍기를 표시한다.
+- pass마다의 색 대상·블렌드·깊이·표본 수는 함수 하나(`SetMaterialPassState`)로 꺼내 메시와 `TerrainMaterialPipelineFor`가 같이 쓴다(지금은 두 곳에 같은 규칙이 있다). 표본 수 검사에서 빼는 pass도 같다(ShadowMaterial·VoxelMaterial).
+- 셰이더 고르기(`MaterialGpu` → `MaterialPassShaders`)도 함수 하나로 꺼낸다.
 
 **d1 — HZB 가림.** UE는 `ULandscapeComponent`마다 가림을 판정한다(proxy가 component마다 하나). Rocks 지형 행은 GPU Scene 바깥 행을 이미 갖고 있고, 그 항목에 local bounds와 현재·이전 변환이 있다. 그래서 27.4절 간추리기의 후보로 그대로 넣는다. 셰이더는 바꾸지 않는다.
 
-- **후보.** view 후보 목록은 `visibleRows` 다음에 `visibleTerrain`을 잇는다. 후보 번호는 `visibleRows 수 + 지형 목록 안 번호`이고 값은 GPU Scene 행이다. 고른 머티리얼이 WPO를 쓰면 늘 보임 비트를 켠다(27.3절과 같은 규칙).
-- **항목.** 지형 그리기 항목(depth·base)마다 `InstanceIndices`에 항목 하나를 붙인다. 값은 GPU Scene 행이고, depth 항목은 `InstanceCandidateDepthGroup`, base 항목은 `InstanceCandidateFinalGroup`이다. velocity 묶음 바로 뒤, 투명 묶음 앞이라 view 범위가 이어진다. `TerrainDrawItem::listEntry`가 그 자리를 갖는다(그림자·Wireframe은 `NoTerrainListEntry` — 간추리지 않고 직접 그린다).
-- **목록 상한.** `maxInstanceIndices`를 넘으면 그 항목을 그리지 않고 메시와 같은 수로 센다(기존 Error).
+- **후보.** view 후보 목록은 `visibleRows` 다음에 `visibleTerrain`을 잇는다. 후보 번호는 `visibleRows 수 + 지형 목록 안 번호`이고 값은 GPU Scene 행이다. 후보 수, 후보 행 배열, 마커 버퍼, 가림을 끈 경로의 "모두 1" 마커가 모두 이 합을 쓴다. 그 view에서 base 항목이 고른 머티리얼이 WPO를 쓰면 늘 보임 비트를 켠다(27.3절과 같은 규칙. 머티리얼은 LOD마다 다를 수 있고 위치 전용 depth 항목에는 머티리얼이 없다).
+- **항목.** 지형 그리기 항목(depth·base)마다 `InstanceIndices`에 항목 하나를 붙인다. 값은 GPU Scene 행이고, depth 항목은 `InstanceCandidateDepthGroup`, base 항목은 `InstanceCandidateFinalGroup`이다. velocity 묶음 바로 뒤, 투명 묶음 앞이라 view 범위가 이어진다. `TerrainDrawItem::listEntry`가 그 자리를 갖는다. `NoTerrainListEntry`는 "간추리지 않고 직접 그린다"는 뜻 하나로만 쓴다(그림자·Wireframe). 간추리기는 항목마다 묶음 시작을 읽으므로 지형 항목도 `starts[listEntry − begin] = listEntry`를 채우고 `begin`·`end`에 든다.
+- **목록 상한.** `maxInstanceIndices`를 넘으면 그 component의 depth와 base 항목을 함께 `terrainDraws`에서 빼고 메시와 같은 수로 센다(기존 Error). 하나만 빼면 깊이만 있거나 깊이 없이 그려진다.
 - **간접 그리기.** `DrawBatch::listEntry`를 더한다. 인자 template의 묶음 시작은 지형이면 `listEntry`이고 메시는 지금처럼 `instanceOffset`이다. 지형의 `instanceOffset`은 LOD 블록 시작이라 목록 자리로 쓸 수 없다. instance 수는 0 또는 1이 된다.
 - **P1·P2.** 지형 depth는 P1과 P2에 모두 간접으로 기록한다. 지금은 P1에만 직접 그린다. 1차에서 보인 지형은 P1에서 HZB occluder가 되고, 가려졌다가 2차에서 보인 지형은 P2가 그린다. base는 F를 읽는다.
 - **범위 검사.** view 항목 범위의 계약 검사(항목 수 = 묶음 수 합)에 지형 항목을 더한다.
-- **진단.** `TerrainDrawRecord`에 `listEntry`를 더한다. culling 마커 읽기는 기존 `RendererSceneOutput::cullingFlags`를 쓴다.
+- **진단.** `TerrainDrawRecord`에 `listEntry`와 가림 단계(직접·P1·P2·F)를 더한다. culling 마커 읽기는 기존 `RendererSceneOutput::cullingFlags`를 쓴다. 지형 그리기의 간접 인자 `instanceCount`를 단계별로 되읽는 시험용 출력을 더한다. 지형은 instance 목록을 읽지 않아서, 인자가 틀려도 깊이 판정이 가려 주어 그림에는 나타나지 않는다.
 
-**d1 — holdout.** `TerrainRenderDesc::holdout`(UE `ALandscapeProxy::bHoldout` — `LandscapeProxy.h:817`)을 더한다. `DrawBatch::alphaHoldout`은 메시와 같은 pass(base·투명·물)에서 이 값이다. 지형 공유 속성 `holdout`(기본 거짓)은 이미 component까지 간다. 렌더 값에 싣는 것만 남았다. 켜는 조건(`ViewFlagPrimitiveAlphaHoldout`)은 46.5절 그대로다.
+**d1 — holdout.** `TerrainRenderDesc::holdout`(UE `ALandscapeProxy::bHoldout` — `LandscapeProxy.h:819`)을 더한다. `DrawBatch::alphaHoldout`은 d1에서 base, d2에서 투명·물 pass까지 이 값이다(메시와 같은 pass). 지형 공유 속성 `holdout`(기본 거짓)은 이미 component까지 간다. 렌더 값에 싣는 것만 남았다. 켜는 조건(`ViewFlagPrimitiveAlphaHoldout`)은 46.5절 그대로다.
 
 **d2 — 투명·굴절·물.**
 
 - **고르기.** `ChooseMaterial`은 투명·물·Volume 머티리얼을 더는 거부하지 않는다. `TerrainMaterialPick`을 받은 쪽이 traits로 나눈다. 메시의 항목 만들기(`RenderScene`)와 같은 테이블이다.
+- **`Terrain` 셰이더가 없는 머티리얼.** 고르기 단계에서 엔진 기본 머티리얼로 바꾼다(UE도 proxy를 만들 때 사용 대상을 보고 기본 머티리얼 전체로 바꾼다). 엔진 기본은 불투명이므로 depth·base 항목이 생긴다. 지금처럼 그리기 단계에서 셰이더만 바꾸면 투명·물 pass에는 엔진 기본의 셰이더가 없어 아무것도 그려지지 않는다. 판정은 머티리얼 문맥의 묶음 상태 hook에 `Terrain` 정점 입력을 더해 읽는다. Warning은 고르기의 "엔진 기본으로 그린다" 하나로 모으고, `TerrainPassesOf`의 대체는 엔진 기본에도 셰이더가 없을 때의 Error만 남긴다.
 
 | 머티리얼 | view 항목 | 그림자 항목 |
 |---|---|---|
@@ -306,33 +312,50 @@
 | SingleLayerWater | SingleLayerWater | 있음 |
 | Volume 영역 | VolumetricFogVoxelize | 없음 |
 
-- **정렬.** 투명·굴절·물은 `AppendTranslucentBatches`가 메시와 지형을 한 목록에 섞어 정렬한다. 순서는 UE 정렬 키와 같다: `translucencySortPriority` 오름차순 → 거리 내림차순 → 메시 먼저 → 행·항목. 거리는 world bounds 중심까지다. 지형 값은 `TerrainRenderDesc::translucencySortPriority`이고 지형 모듈은 −1을 보낸다(UE `ULandscapeComponent` 생성자, `Landscape.cpp:347` — 같은 거리의 물·유리보다 먼저 그린다). 메시에는 아직 이 속성이 없어 0이다. 메시 속성이 생기면 같은 비교 함수에 값만 넣는다.
-- **소비하는 pass.** 표준 투명·깊이 없는 투명·holdout 투명·`TranslucentVolume`·`TranslucencyVolumeMark`·Distortion·물(Forward+·GBuffer)은 모두 이 목록을 읽으므로 `recordMaterialDraws`의 지형 갈래 하나로 모두 그린다. 볼륨 방식 셰이더가 없는 Deferred view의 Error와 usage 마커 없는 머티리얼의 Warning도 메시와 같은 조건이다.
+- **정렬.** 투명·굴절·물은 `AppendTranslucentBatches`가 메시와 지형을 한 목록에 섞어 정렬한다. 순서는 UE 정렬 키와 같다: `translucencySortPriority` 오름차순 → 거리 내림차순 → 메시 먼저 → 행·항목. 거리는 world bounds 중심까지다. 지형 값은 `TerrainRenderDesc::translucencySortPriority`이고 지형 모듈은 −1을 보낸다(UE `ULandscapeComponent` 생성자, `Landscape.cpp:347`). 우선순위가 첫 키라서 지형은 거리와 무관하게 우선순위 0인 투명 전부보다 먼저 그려진다. UE도 같다. 메시에는 아직 이 속성이 없어 0이다. 메시 속성이 생기면 같은 비교 함수에 값만 넣는다.
+- **소비하는 pass.** 표준 투명·깊이 없는 투명·holdout 투명·`TranslucentVolume`·`TranslucencyVolumeMark`·Distortion·물(Forward+·GBuffer)은 모두 이 목록을 읽으므로 `recordMaterialDraws`의 지형 갈래 하나로 모두 그린다. 볼륨 방식 셰이더가 없는 Deferred view의 Error도 메시와 같은 조건이다.
 - **LOD.** view의 LOD 블록을 그대로 쓴다. 이웃과의 morph도 불투명과 같다.
 - **간추리지 않는다.** 투명·물은 메시처럼 후보 그룹 0이다.
 - **Volume 영역.** UE는 어떤 정점 팩토리든 primitive의 local bounds 상자를 사각형으로 voxel화한다(`VolumetricFogVoxelization.cpp:656` — 원래 메시를 `GQuadMeshVertexFactory`로 바꾼다). Rocks의 pass도 GPU Scene 행만 읽는다. 그래서 지형 행마다 `volumetricFogVoxelizeBatches`에 묶음 하나(값은 GPU Scene 행)를 붙이면 끝이고 셰이더는 같다.
+- **반투명 볼륨 그림자.** `BuildTranslucentShadows`가 `visibleTerrain`도 돈다. 조건은 메시와 같다: component의 `castVolumetricTranslucentShadow`(기본 거짓)와 투명 항목. `TerrainRenderDesc`에 같은 이름의 값을 싣고, `TranslucentShadowSetup`은 instance 행 대신 지형 행을 가질 수 있다(UE `LandscapeRender.cpp:2023`).
 - **Wireframe.** 투명·물도 불투명과 같은 규칙으로 그린다(메시 `WireframeItem`). Volume은 그리지 않는다.
 - **용어 정정.** "투명 지형은 Error 한 번"(45.2.9절)은 d2부터 없어진다.
 
 **d3 — VoxelConeTracing.** UE에는 대응이 없다(UE는 Lumen heightfield). CRYENGINE SVOTI는 지형을 voxel화한다. 36장의 메시 voxel화와 같은 결과를 heightmap에서 만든다.
 
-- **voxel LOD.** clipmap 단계마다 지형 LOD를 하나로 정한다: `clamp(floor(log2(voxel 한 변 / 지형 칸 한 변)), 0, 마지막 LOD)`. 칸 한 변은 component 변환의 x·y scale 가운데 작은 값이다. 카메라에 따라 바뀌지 않으므로 brick을 다시 만들 이유가 생기지 않는다.
-- **LOD 블록.** voxel 단계마다 LOD 블록 하나를 `TerrainFrame`의 view 블록 뒤에 잇는다(VoxelConeTracing을 요청한 view가 있을 때만). 블록 안 값이 정수라 morph가 없다. 이웃의 값이 다르면(칸 크기가 다른 그룹) 경계는 기존 이웃 섞기가 맞춘다.
-- **불투명도.** 새 엔진 compute `VoxelizeTerrainOpacityCompute`(`VoxelConeTracing/VoxelizeTerrain.rsf`)가 heightmap을 읽어 칸마다 삼각형 둘을 voxel화한다. 삼각형과 상자의 겹침 판정은 `Voxelize.rsf`의 함수를 공용 파일로 꺼내 같이 쓴다. 칸의 대각선과 정점 texel은 공유 기하·`ComputeTerrainVertex`와 같다. CPU가 페이지 상자를 component local로 되돌려 겹치는 칸 범위만 보낸다(subsection마다 dispatch 하나). 칸 범위가 비면 dispatch가 없다.
-- **경계 LOD.** compute는 이웃 섞기를 하지 않는다. LOD가 다른 이웃과의 어긋남은 그 단계 voxel 한 칸보다 작다.
-- **재질.** 겹친 지형 행을 `BuildVoxelMaterialBatches`가 지형 묶음으로 붙이고 `MeshPass::VoxelMaterial`(이미 `Terrain`으로 컴파일된다)이 그린다. LOD 블록은 그 갱신의 단계 것이다.
-- **바뀜 추적.** `VoxelConeTracingViewState`에 지형 행 상태(bounds·변환·행 revision·heightmap 내용 revision·머티리얼 구조)를 둔다. 달라지면 옛 상자와 새 상자를 dirty로 둔다. 지형은 늘 정적 층이다. heightmap이 Pending이면 메시처럼 그 페이지를 다시 dirty로 둔다. 대체 heightmap으로는 voxel화하지 않는다.
-- **넣는 행.** 살아 있고 보이며(`visibleInMainPass`) 고른 머티리얼이 불투명·마스크인 행이다.
+- **voxel LOD.** clipmap 단계와 LOD 그룹마다 지형 LOD를 하나로 정한다: `clamp(floor(log2(voxel 한 변 / 지형 칸 한 변)), 0, 마지막 LOD)`. 칸 한 변은 그룹 첫 행 변환의 x·y scale 가운데 작은 값이고, 마지막 LOD는 그룹 안 최솟값이다. component 강제 LOD는 보지 않는다. 카메라에 따라 바뀌지 않으므로 brick을 다시 만들 이유가 생기지 않는다.
+- **LOD 블록.** voxel 단계마다 LOD 블록 하나를 둔다(VoxelConeTracing을 요청한 view가 있을 때만). 그림자가 블록을 읽으므로 `Renderer`가 `BuildViews` 뒤, `BuildShadows` 앞에서 계산해 갖는다. 블록 번호는 view 수 + 단계이고, `ShadowViewBatches::terrainLodView`는 블록 번호로 바꾼다. 한 그룹의 값이 모두 같은 정수라 morph도 이웃 사이 어긋남도 없다. 그룹이 다른 지형 사이는 화면에서도 이어 주지 않는다.
+- **블록 상한.** 레코드와 view 블록만으로는 들어가는데 voxel 블록 때문에 버퍼 상한을 넘으면 voxel 블록만 뺀다. 그 프레임은 지형 voxel화와 VoxelSun 지형을 건너뛰고(페이지는 dirty로 남는다) Error를 한 번 남긴다. 화면 지형은 그대로 그린다.
+- **점유.** 지형은 component 상자가 아니라 표면이 지나는 페이지만 점유한다. 상자로 점유하면 가파른 component 하나가 단계 0의 512페이지를 거의 다 차지해 정적 brick 384개를 쓰고, 거친 단계와 메시가 brick을 받지 못한다.
+  - `TerrainRenderDesc::heightBlocks`를 더한다. component를 한 변 8칸 묶음으로 나누고 묶음마다 local 최소·최대 높이를 둔다(가장자리 정점 포함). 지형 모듈이 `localBox`·`mipToMipMaxDeltas`와 같은 자리에서 계산해 `TerrainProxyRenderData`에 저장하고, 편집하면 바뀐 묶음만 다시 계산한다. 이것이 d3의 선행이다.
+  - 묶음마다 world 상자를 `occupied`에 넣는다. 그 단계 LOD가 묶음보다 거칠면(LOD ≥ 4) 상위 묶음으로 합친 상자를 쓴다. 거친 LOD의 표면은 묶음 최소·최대 안에 있지 않을 수 있으므로 `mipToMipMaxDeltas`의 그 LOD까지 합만큼 위아래로 넓힌다.
+- **불투명도.** 새 엔진 compute `VoxelizeTerrainOpacityCompute`(`VoxelConeTracing/VoxelizeTerrain.rsf`)가 heightmap을 읽어 칸마다 삼각형 둘을 voxel화한다. 삼각형과 상자의 겹침 판정은 `Voxelize.rsf`의 함수를 공용 파일로 꺼내 같이 쓴다. 칸의 대각선과 정점 texel은 공유 기하·`ComputeTerrainVertex`와 같다. 셰이더는 heightmap mip 하나를 정수 좌표 `Load`로 읽는다. 정점 단계의 `lodValue − mipBias` point 읽기와 같은 texel이어야 하고, GL ES의 BGRA 채널 순서도 정점 경로와 같은 함수로 푼다. CPU가 페이지 상자를 component local로 되돌려 겹치는 칸 범위만 보낸다(subsection마다 dispatch 하나). 칸 범위가 비면 dispatch가 없다.
+- **구멍·마스크.** 불투명도 compute는 머티리얼을 평가하지 않는다. 마스크 메시와 같이 뚫린 자리도 막힌 voxel이 된다. 동굴 입구 같은 큰 구멍은 간접광이 막히는 제한이 있다.
+- **재질.** 겹친 지형 행을 `BuildVoxelMaterialBatches`가 지형 묶음으로 붙이고 `MeshPass::VoxelMaterial`(이미 `Terrain`으로 컴파일된다)이 그린다. LOD 블록은 그 갱신의 단계 것이다. 지금 코드는 메시 번호가 하나도 없으면 재질 pass를 통째로 건너뛰므로(`voxelIndices` 검사), 조건을 "묶음이 있으면"으로 바꾸고 번호가 없으면 한 칸짜리 버퍼를 묶는다.
+- **바뀜 추적.** `VoxelConeTracingViewState`에 지형 행 상태를 둔다. voxel 결과를 바꾸는 값만 비교한다: 변환, 배치, heightmap 참조와 내용 번호, 단계마다 고른 머티리얼과 그 구조·값 번호, 넣는 행인지. 행 revision은 그림자 설정처럼 voxel과 무관한 값에도 오르므로 쓰지 않는다. 달라지면 옛 상자와 새 상자를 dirty로 둔다. 지형은 늘 정적 층이다.
+  - **내용 번호.** `heightmapRevision`의 뜻을 "이 component가 읽는 texel이 바뀐 번호"로 좁힌다. WorldIntegration의 사각형 갱신은 갱신 사각형이 그 component의 heightmap 영역(scale·bias와 크기로 정한다)과 겹치는 것만 올리고 다시 보낸다. 그림자 캐시도 덜 버린다.
+  - **weightmap.** 칠하기로 바뀐 재질 색은 TN5e2가 같은 방식의 `weightmapRevision`을 더할 때 이 비교에 넣는다.
+- **heightmap이 준비되지 않은 행.** 점유에서 뺀다. 넣어 두고 dirty로 되돌리면 가까운 페이지가 매 프레임 갱신 예산을 먹는다. 준비되면 새로 들어온 행과 같이 dirty가 된다. VoxelSun에도 그리지 않는다. 준비되는 순간에는 장면 패킷이 없으므로 이 전환이 태양 radiance를 모든 단계에서 다시 주입하게 한다.
+- **넣는 행.** 살아 있고 보이며(`visibleInMainPass`), GPU Scene 행·LOD 격자 칸·레코드가 있고, 그 단계 LOD의 머티리얼(`lodToMaterial`)이 불투명·마스크인 행이다. 단계마다 판정한다. 고르기가 "기다림"이면 그 단계 페이지는 dirty로 남고, 기다림이 끝나는 것도 바뀜으로 친다.
 - **VoxelSun 그림자.** `AddShadowTerrain`이 `ShadowViewKind::VoxelSun`을 받는다. LOD 블록은 그 그림자 view의 단계(`setup.index`)의 voxel 블록이다. 캐시하지 않는다(메시와 같다).
 
 **넣지 않는 것.** custom depth는 Rocks에 pass가 없다(생길 때 그 pass가 지형을 넣는다). 편집 picking과 선택 외곽선(49장)의 지형은 TNR1e로 나눈다: 결과가 인스턴스 id라 지형 id를 담는 결과 형식이 먼저다. 편집 도구(지형 TN6)의 선행이다.
 
 **완료 기준.**
 
-- d1: 단위 시험 — 후보·항목 배치(메시 뒤, 범위 이어짐, 그룹 비트, WPO 비트), 상한 초과, 간접 template의 묶음 시작. Sandbox — 벽 뒤 지형 component와 산 뒤 지형 component가 둘째 프레임부터 F에 없고(개수 > 0), 가림을 끈 실행과 깊이·장면 색이 bit로 같고, 가리던 것을 치우면 2차가 되살린다. holdout은 알파가 0인 픽셀 수로 본다.
-- d2: 단위 시험 — 네 종류의 항목 테이블, 섞은 정렬(우선순위·거리·동률), 그림자 유무. Sandbox — 투명 지형이 투명 메시와 섞인 순서대로 그려짐(순서를 바꾸면 색이 달라지는 배치), 물 지형의 두 경로, Volume 지형이 안개에 더해짐.
-- d3: 단위 시험 — LOD 고르기, 칸 범위, CPU 참조 voxel화(같은 칸을 메시 삼각형으로 만든 `ComputeVoxelizeReference`)와 같은 집합, 바뀜 추적(부분 갱신은 그 component의 상자만 dirty). Sandbox — GPU voxel = CPU 참조, 지형 voxel의 재질 색, 지형이 다른 물체에 주는 voxel 태양 그림자.
-- 세 단계 모두 기존 self-test 결과가 그대로다.
+- d1:
+  - 단위 시험 — 후보·항목 배치(메시 뒤, 범위 이어짐, 그룹 비트, WPO 비트), 지형 항목의 `starts`, 상한 초과(depth·base가 함께 빠짐), 간접 template의 묶음 시작.
+  - Sandbox — 벽 뒤 지형 component와 산 뒤 지형 component의 P1·P2·F `instanceCount`가 둘째 프레임부터 모두 0이고, 가리던 것을 치운 프레임은 P1 0·P2 1·F 1이다. 가림을 끈 실행과 깊이·장면 색이 bit로 같다(heightmap이 준비된 뒤의 프레임만. 준비 전 대체 평면은 bounds 밖에 놓인다).
+  - holdout은 46.5절 기준이다: 지원·전파를 켜면 지형 안쪽 픽셀이 정확히 (0, 0, 0, 1)이고 지형 밖은 byte가 같다. 둘 중 하나라도 끄면 holdout이 없는 그림과 byte가 같다.
+  - 장면 TR의 depth 기록 수 단언은 P1만 세도록 바꾼다(P2 기록이 늘어난다).
+- d2:
+  - 단위 시험 — 네 종류의 항목 테이블, 섞은 정렬(우선순위·거리·동률), 그림자 유무, `Terrain` 셰이더가 없는 투명 머티리얼이 엔진 기본의 depth·base 항목으로 바뀜, 반투명 볼륨 그림자 항목.
+  - Sandbox — 우선순위 0인 지형이 투명 메시 둘 사이에 거리 순으로 그려짐, 우선순위 −1이면 카메라에 더 가까워도 먼저 그려짐(두 경우 모두 순서를 바꾸면 색이 달라지는 배치), 물 지형의 두 경로, Volume 지형이 안개에 더해짐, 투명·물 지형의 holdout(46.7·46.8절 기준).
+- d3:
+  - 단위 시험 — LOD 고르기(그룹마다 하나), 칸 범위, CPU 참조 voxel화(같은 칸을 메시 삼각형으로 만든 `ComputeVoxelizeReference`)와 같은 집합, 묶음 최소·최대가 모든 LOD의 표면을 담음, 바뀜 추적(부분 갱신은 그 사각형과 겹치는 component만 dirty, 그림자 설정 변경은 dirty 0), 블록 상한 초과에서 화면 지형 유지.
+  - 단위 시험 — 가파른 component가 점유하는 페이지 수 ≤ 표면이 지나는 페이지 수의 2배. 기본 설정의 산맥 배치에서 모든 단계의 점유 페이지가 brick을 받는다(`brickOverflow` 0).
+  - Sandbox(네 backend) — GPU voxel = CPU 참조, 메시가 하나도 없는 장면에서 지형 voxel의 재질 색, 지형이 다른 물체에 주는 voxel 태양 그림자. 재질 pass의 GPU 시간을 재서 기록한다.
+- 세 단계 모두 기존 self-test 결과가 그대로다(d1에서 바꾸는 TR 단언 하나는 예외).
 
 ### 45.3 나눔
 
@@ -350,8 +373,8 @@
 | TNR1c0 | 머티리얼 바뀜 나누기(45.2.11): 구조·값·그림자 번호, caster마다 머티리얼 번호, GPU 자원 slot 찾기와 값만 바꾸기 | TNR1b |
 | TNR1c | 레벨 패키지 하위 객체 머티리얼(지형 조합 instance)·런타임 동적 instance의 렌더 머티리얼 경로(`AssetId` 없는 머티리얼 — 45.2.1) | TNR1a, 지형 TN5 스펙 |
 | TNR1d1 | HZB 가림, holdout(45.2.12) | TNR1b3, TNR1c0 |
-| TNR1d2 | 투명·굴절·물·Volume 영역 지형(45.2.12) | TNR1d1 |
-| TNR1d3 | VoxelConeTracing voxel화·VoxelSun 그림자(45.2.12) | TNR1d2 |
+| TNR1d2 | 공통 묶음 변형, 투명·굴절·물·Volume 영역 지형, 반투명 볼륨 그림자(45.2.12) | TNR1d1(차례만) |
+| TNR1d3 | 지형 모듈의 묶음 최소·최대 높이, VoxelConeTracing voxel화·VoxelSun 그림자(45.2.12) | TNR1d2 |
 | TNR1e | 편집 picking·선택 외곽선(49장)의 지형: 결과에 지형 id, hit proxy·선택 깊이 항목 | TNR1d2, 지형 TN6 전에 |
 
 ### 45.4 완료 기준
