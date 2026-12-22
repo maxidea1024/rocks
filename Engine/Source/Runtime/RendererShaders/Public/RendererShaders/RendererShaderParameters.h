@@ -94,8 +94,8 @@ struct alignas(16) ViewConstants {
     float nearPlane = 0.0f;
     // 머티리얼 노드 DepthOfFieldFunction의 초점 거리(cm)다(Renderer 51.5.9절 PP2d — UE
     // DepthOfFieldFocalDistance). 나머지 여섯 값은
-    // depthOfFieldFocalRegionBits·depthOfFieldNearTransitionBits와 간접광 배율 셋·lightGridZParams의 w다. GLES compute uniform
-    // 상한 때문에 View를 늘리지 않고 빈 칸을 쓴다.
+    // depthOfFieldFocalRegionBits·depthOfFieldNearTransitionBits와 간접광 배율
+    // 셋·lightGridZParams의 w다. GLES compute uniform 상한 때문에 View를 늘리지 않고 빈 칸을 쓴다.
     float depthOfFieldFocalDistance = 0.0f;
     // 노출 전 배율과 그 역수다(RS6 노출 전에는 1).
     float preExposure = 1.0f;
@@ -126,8 +126,8 @@ struct alignas(16) ViewConstants {
     // ViewFlagPropagateAlpha와 환경 holdout ViewFlag*Holdout이다(46.6절 HO3). bit 128·256은
     // ViewFlagDeferred·ViewFlagMirrored다(51.5.9절 PP2d).
     uint32 viewFlags = 0;
-    // 초점 구간(cm — 초점 뒤로 선명한 길이, UE DepthOfFieldFocalRegion)의 float bit다(상수 칸 하나에
-    // 형을 섞지 못한다 — 셰이더는 asfloat).
+    // 초점 구간(cm — 초점 뒤로 선명한 길이, UE DepthOfFieldFocalRegion)의 float bit다(상수 칸
+    // 하나에 형을 섞지 못한다 — 셰이더는 asfloat).
     uint32 depthOfFieldFocalRegionBits = 0;
     // 편집 보기 모드(RenderViewMode 값 — Renderer 42.5a절 RN6a)다. 스칼라 묶음 끝의 빈 칸이라 벡터
     // 수가 늘지 않는다(GLES uniform 상한).
@@ -1746,6 +1746,15 @@ struct alignas(16) AmbientCubemapCompositeParameters {
 ROCKS_SHADER_PARAMETERS(Name = "AmbientCubemapCompositeRoot", RootConstants)
 struct alignas(16) AmbientCubemapCompositeConstants {
     shader::ShaderFloat4 tintMulScale;
+};
+
+// 다층 표면 화소 데이터 해독 PS의 자원이다(LayeredSurface 8.7절 — 엔진 타입
+// LayeredGBufferResolvePixel). 단어 배열(R32Uint, 장 배치는 Shared/LayeredSurfaceLayout.h)과 최상층
+// 데이터(R32Uint)를 Load로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "LayeredGBufferResolve")
+struct alignas(16) LayeredGBufferResolveParameters {
+    GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> layeredSurface;
+    GraphTextureParameter<shader::ShaderTexture2D<uint32>> layeredTopLayer;
 };
 
 // 반투명 조명 볼륨 temporal CS의 자원이다(Renderer 52.10절 TLV5a — 엔진 타입

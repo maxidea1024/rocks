@@ -133,13 +133,26 @@ bool RendererGpu::ViewNeedsGBufferD(graphics::Device& device,
     return false;
 }
 
+bool RendererGpu::LayeredStorageNeedsDepthCopy(graphics::Device& device,
+                                               Span<const InstanceBatch> batches) noexcept {
+    for (const InstanceBatch& batch : batches) {
+        const MaterialGpu* material = PrepareMaterial(device, batch.material);
+        if (material != nullptr && material->layeredDepthCompare) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 uint32 RendererGpu::ViewShadingModelMask(graphics::Device& device,
-                                         Span<const InstanceBatch> batches) noexcept {
+                                         Span<const InstanceBatch> batches, bool layered) noexcept {
     const graphics::DeviceFeatures& features = device.Caps().features;
     uint32 mask = 0;
     for (const InstanceBatch& batch : batches) {
         const MaterialGpu* material = PrepareMaterial(device, batch.material);
-        if (material != nullptr && GBufferDrawFailure(*material, true, features) == 0) {
+        if (material != nullptr &&
+            (layered || GBufferDrawFailure(*material, true, features) == 0)) {
             mask |= material->shadingModels;
         }
     }

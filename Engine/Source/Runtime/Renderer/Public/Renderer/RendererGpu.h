@@ -23,6 +23,8 @@
 #include <Renderer/AmbientCubemapGpu.h>
 #include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/ClothRecords.h>
+#include <Renderer/LayeredGBufferResolveGpu.h>
+#include <Renderer/LayeredSurfaceTargets.h>
 #include <Renderer/CustomDepth.h>
 #include <Renderer/CustomDepthGpu.h>
 #include <Renderer/DebugPrintGpu.h>
@@ -288,6 +290,12 @@ struct RendererSceneOutput {
     // Deferred view의 GBuffer D다(32.3절 RS9a1 — 그 view의 GBuffer PS 가운데 D를 쓰는 것이 있을
     // 때만, 아니면 비어 있다).
     GraphTexture gbufferD{};
+    // Deferred view의 표면 저장 방식과 다층 저장일 때의 화소 데이터(R32Uint 배열)·최상층
+    // 데이터(R32Uint)다(LayeredSurface 8.6절 — GBuffer 저장이면 비어 있다). 다층 저장이면 base pass
+    // 바로 뒤의 해독 pass가 GBuffer A–D를 채운다(8.7절).
+    DeferredStorage deferredStorage = DeferredStorage::None;
+    GraphTexture layeredSurface{};
+    GraphTexture layeredTopLayer{};
     // view shading model mask다(32.6.13절 RS9b2b — UE ShadingModelMaskInView): Deferred view에서
     // GBuffer base pass가 그리는 머티리얼의 shading model 비트 OR, Forward+ view·머티리얼 pass가
     // 없으면 0이다.
@@ -466,6 +474,10 @@ struct RendererGpuDesc {
     // ShouldForceFullDepthPass — 정적 결정). 끄면 Forward+ view의 BeforeBasePass decal을 그리지
     // 않는다(Warning 한 번). Deferred(GBuffer decal)와 Emissive decal은 이 값과 무관하다.
     bool dbufferDecals = true;
+    // Deferred view의 표면을 다층 화소 데이터로 저장하는가다(render.layered.storage —
+    // LayeredSurfaceStorageSetting(), UE r.Substrate.GBufferFormat). 프로젝트 셰이더가 두 저장을
+    // 모두 쿠킹했을 때만 고르고, 하나만 쿠킹했으면 그것을 쓴다(SelectDeferredStorage).
+    bool layeredSurfaceStorage = true;
     // Forward+ 주 view의 MSAA 표본 수다(render.msaa_count — MsaaCountSetting(), 1·2·4, 31.2절 결정
     // RS8-1). 장치가 낮출 수 있다(SelectMsaaSampleCount).
     uint32 msaaSampleCount = 1;
@@ -1888,14 +1900,14 @@ private:
     // 머티리얼 하나의 GPU 자원이다(23.5절).
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
-            : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
-              wireframe(allocator), hitProxy(allocator), editorSelection(allocator),
-              voxel(allocator), translucent(allocator), translucentVolume(allocator),
-              translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
-              distortion(allocator), water(allocator), waterGBuffer(allocator),
-              decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
-              decalAmbientOcclusion(allocator), lightFunction(allocator), postMaterial(allocator),
-              volumetricFogVoxelize(allocator), volumetricCloud(allocator),
+            : base(allocator), gbuffer(allocator), layeredGBuffer(allocator), depth(allocator),
+              shadow(allocator), wireframe(allocator), hitProxy(allocator),
+              editorSelection(allocator), voxel(allocator), translucent(allocator),
+              translucentVolume(allocator), translucencyVolumeMark(allocator),
+              translucentShadowDepth(allocator), distortion(allocator), water(allocator),
+              waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
+              decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
+              postMaterial(allocator), volumetricFogVoxelize(allocator), volumetricCloud(allocator),
               volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
               volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
@@ -1919,6 +1931,12 @@ private:
         // GBuffer pass가 쿠킹 형식에 없다(32.3절 RS9a1 — GBuffer D 모델 머티리얼 × MRT 4 형식, 결정
         // RN4: Forward+ view에서만 그린다, Deferred view는 Error 한 번과 함께 뺀다).
         bool gbufferUnsupported = false;
+        // 다층 저장 base pass다(LayeredSurface 8.6절 — 경로 DeferredLayered를 쿠킹했고 장치가 PS
+        // 저장 이미지를 쓸 때만).
+        MaterialPassShaders layeredGBuffer;
+        // 다층 저장 base pass가 prepass 깊이 사본과 직접 비교하는가다(저장 이미지에 쓰는 PDO
+        // 머티리얼 — 깊이 시험을 앞당길 수 없다).
+        bool layeredDepthCompare = false;
         MaterialPassShaders depth;
         bool hasDepth = false;
         // 머티리얼 그림자 depth(26.5절 — WPO·마스크, 엔진 기본 머티리얼)다.
@@ -2394,11 +2412,15 @@ private:
     // view의 base pass에 GBuffer D가 필요한가(그 view 묶음의 GBuffer PS 가운데 그릴 수 있고 D를
     // 쓰는 것이 있다)다. 머티리얼을 준비하므로 recordMaterialDraws 전에 부른다.
     bool ViewNeedsGBufferD(graphics::Device& device, Span<const InstanceBatch> batches) noexcept;
+    // view의 다층 저장 base pass에 prepass 깊이 사본이 필요한가다(LayeredSurface 8.6절).
+    bool LayeredStorageNeedsDepthCopy(graphics::Device& device,
+                                      Span<const InstanceBatch> batches) noexcept;
     // view의 GBuffer base pass가 그리는 머티리얼의 shading model 비트 OR다(32.6.13절 RS9b2b — UE
     // ShadingModelMaskInView). Deferred view에서 거부되는 머티리얼은 빼고, 열리지 않은 머티리얼은
     // 그리지 않으므로 뺀다. 불변식: GBuffer를 쓰는 그리기 전부(불투명·masked 목록)의 상위 집합이다.
-    uint32 ViewShadingModelMask(graphics::Device& device,
-                                Span<const InstanceBatch> batches) noexcept;
+    // layered면 다층 저장 view라 GBuffer 거부 규칙이 없다.
+    uint32 ViewShadingModelMask(graphics::Device& device, Span<const InstanceBatch> batches,
+                                bool layered) noexcept;
     // view의 decal stage 하나를 그래프에 넣는다(30.5절 RS7d2 — 정렬·대상 모드 구간마다 pass 하나).
     // 그릴 decal이 없으면 아무것도 하지 않는다. 오류: 할당 실패·그래프 기록 실패.
     struct DecalStageInputs {
@@ -2626,6 +2648,10 @@ private:
     // 있는 Deferred view를 만나면 Error 한 번이다. 쓸 수 없는 cube ref는 항목 칸마다 Warning 한 번
     // 표지다.
     AmbientCubemapCompositeShaders ambientCubemapComposite_;
+    // 다층 표면 화소 데이터 해독이다(LayeredSurface 8.7절 — DeferredLayered와 같이 쿠킹된다).
+    // 열리지 않았는데 Project가 DeferredLayered를 쿠킹했으면 Error 한 번이다.
+    LayeredGBufferResolveShaders layeredGBufferResolve_;
+    bool layeredGBufferResolveMissingReported_ = false;
     bool ambientCubemapCompositeMissingReported_ = false;
     RenderTextureRef ambientCubemapReported_[PostSettings::MaxAmbientCubemaps];
     // rect light source texture atlas 채우기·필터(32.14.5절 RS9e2c)와 알림 마커다.

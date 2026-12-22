@@ -245,6 +245,10 @@ ROCKS_RENDERER_API bool DepthPrepassSetting() noexcept;
 // RendererGpuDesc::dbufferDecals에 준다.
 ROCKS_RENDERER_API bool DBufferDecalsSetting() noexcept;
 
+// 설정 render.layered.storage 값이다(등록 전이면 기본값 — 켬, UE r.Substrate.GBufferFormat).
+// RendererGpuDesc::layeredSurfaceStorage에 준다.
+ROCKS_RENDERER_API bool LayeredSurfaceStorageSetting() noexcept;
+
 // 설정 render.deferred.support_primitive_alpha_holdout 값이다(등록 전이면 기본값 — 끔, 46.5절
 // HO2). 호스트가 RendererDesc::supportPrimitiveAlphaHoldout에 준다.
 ROCKS_RENDERER_API bool SupportPrimitiveAlphaHoldoutSetting() noexcept;

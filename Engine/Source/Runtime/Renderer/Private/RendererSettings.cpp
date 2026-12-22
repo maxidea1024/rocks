@@ -43,6 +43,13 @@ constinit cvar::BootCVar<int32> DBufferDecalsVar =
               "those decals out of Forward+ views (UE r.DBuffer).")
         .Range(0, 1);
 
+constinit cvar::BootCVar<int32> LayeredSurfaceStorageVar =
+    cvar::Boot("render.layered.storage", 1)
+        .Help("How Deferred views store surfaces when the cooked shaders have both forms: 1 keeps "
+              "layered surface data of varying size per pixel, 0 keeps the GBuffer. When only one "
+              "form was cooked that form is used (UE r.Substrate.GBufferFormat).")
+        .Range(0, 1);
+
 constinit cvar::BootCVar<int32> SupportPrimitiveAlphaHoldoutVar =
     cvar::Boot("render.deferred.support_primitive_alpha_holdout", 0)
         .Help("Let primitives marked as holdout cut out the scene (1): in views that propagate "
@@ -1908,6 +1915,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
 
     return context.Register(
         renderer_settings_detail::DepthPrepassVar, renderer_settings_detail::DBufferDecalsVar,
+        renderer_settings_detail::LayeredSurfaceStorageVar,
         renderer_settings_detail::SupportPrimitiveAlphaHoldoutVar,
         renderer_settings_detail::MsaaCountVar, renderer_settings_detail::RenderPathVar,
         renderer_settings_detail::ScreenPercentageVar,
@@ -2509,6 +2517,10 @@ bool DepthPrepassSetting() noexcept {
 
 bool DBufferDecalsSetting() noexcept {
     return renderer_settings_detail::DBufferDecalsVar.Get() != 0;
+}
+
+bool LayeredSurfaceStorageSetting() noexcept {
+    return renderer_settings_detail::LayeredSurfaceStorageVar.Get() != 0;
 }
 
 bool SupportPrimitiveAlphaHoldoutSetting() noexcept {

@@ -12,14 +12,11 @@
 //   word0 = data.words.values[0];
 #pragma once
 
+#include "/Engine/Private/Layered/LayeredSubsurface.rsh"
 #include "/Engine/Private/Layered/LayeredSurfacePack.rsh"
 #include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 
-// 부피 계산 두께(cm)와 색 0·1에서 MFP가 형식 밖으로 나가지 않게 막는 값이다(최댓값은 10 bit float의 상한).
-static const float LayeredSubsurfaceThicknessCm = 100.0;
-static const float LayeredSubsurfaceMinimumColor = 1.0e-12;
-static const float LayeredMaximumMeanFreePathCm = 64512.0;
 // 기존 모델의 fuzz 거칠기 = 0.5 + 0.5 × 거칠기다(fuzz 반응이 달라 좁힌 범위 — UE CreateLegacySlab).
 static const float LayeredLegacyFuzzRoughnessBias = 0.5;
 
@@ -43,17 +40,6 @@ struct LayeredPixelData {
     // 산란 데이터다. 전용 배치는 단어에서 되돌리므로 0이다.
     uint2 scatter;
 };
-
-// 두께 1 m를 지난 빛의 색 → MFP(cm)다. LayeredSubsurfaceColor가 역이다.
-float3 LayeredSubsurfaceMeanFreePath(float3 color) {
-    const float3 extinction = -log(clamp(color, LayeredSubsurfaceMinimumColor, 1.0));
-    return LayeredSubsurfaceThicknessCm /
-           max(extinction, LayeredSubsurfaceThicknessCm / LayeredMaximumMeanFreePathCm);
-}
-
-float3 LayeredSubsurfaceColor(float3 meanFreePath) {
-    return exp(-LayeredSubsurfaceThicknessCm / max(meanFreePath, 1.0e-6));
-}
 
 // slab 모델의 slab이다. Unlit·Hair·Eye는 부르지 않는다.
 LayeredSlab LayeredSlabFromSurface(SurfaceAttributes surface, float3 normal) {

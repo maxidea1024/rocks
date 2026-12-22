@@ -130,7 +130,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 - **EngineShaders 4.24절 A29 행:** 이 문서를 잇는다(이번 개정).
 - **Renderer:** GBuffer 절(14.1절)에 Adaptive 저장 후속을 잇는다. RS 단계가 진행될 때 렌더 세션이 함께 고친다.
 
-## 8. LS2 세부(개정 5–7)
+## 8. LS2 세부(개정 5–8)
 
 근거는 UE 5.8 `SH/Private/Substrate/Substrate.ush`(머리·상태 비트 325–620행, 색·법선 묶기 4100–4380행, 풀기 4455–5145행), `SubstrateExport.ush`(묶기 100–1010행), `SH/Shared/SubstrateDefinitions.h`, `Substrate.cpp`, `RenderCore/Private/RenderUtils.cpp:2085–2390`이다.
 
@@ -142,11 +142,11 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 | LS2b(구현, 빌드·시험 전) | 연산 트리(8.5절): closure마다 coverage·위층 투과·시선 무게를 셰이더에서 계산(UE `SubstrateTree.ush`) | GPU 시험: 연산 다섯의 손 계산 값 |
 | LS2c0(끝남) | 픽셀 단계 storage image 쓰기. 반투명 조명 볼륨의 표지 pass가 이미 넣었다([렌더러](Renderer/52-TranslucencyLightingVolumeDesign.ko.md) 52.11절 TLV5b1 — 형식 기능 `pixelStorage`, 그래프 접근 `UavGraphics`, 배열 텍스처의 장마다 상태 추적). 더할 것이 없다 | Sandbox self-test `pixel storage` |
 | LS2c1(구현, 빌드·시험 전) | 쿠킹과 셰이더(8.4·8.6절): 렌더 경로 `DeferredLayered`, 형식 기능 `adaptiveSurface`, 표면 → 화소 데이터 변환, base pass 셰이더 타입 | 형식·쿠킹 설정·타입 거르기 단위 시험, 변환 GPU 시험(셰이딩 모델마다 — Sandbox `LayeredSurface.Conversion`) |
-| LS2c2 | 렌더러(8.6절): 화소 데이터 배열 텍스처, 렌더 타깃과 저장 이미지 묶기, 저장 방식 고르기 | 화면 시험: 셰이딩 모델마다 단어를 되읽음 |
-| LS2d | 타일 분류(8×8)와 간접 인자(UE `SubstrateMaterialClassification.usf`) | CPU 대조 |
-| LS2e | closure별 deferred 직접광·간접광. 타일 종류마다 다른 셰이더 | Blendable 경로와 단일 slab 화면 비교, 층 재질 화면 |
-| LS2f | 다른 GBuffer 읽기(SSR·AO·접촉 그림자·시각화·SSS)를 최상층 데이터와 산란 데이터로 | 기능마다 Adaptive 화면 시험 |
-| LS2g | 번역기의 closure 여럿 내보내기와 쿠킹 대상 값(플랫폼·품질별) | 번역 golden, 쿠킹 뒤 화면 |
+| LS2c2(구현, 빌드·시험 전) | 렌더러(8.6절): 화소 데이터 배열 텍스처, 렌더 타깃과 저장 이미지 묶기, 저장 방식 고르기 | 단위 시험 `LayeredSurface_*`. 화면은 LS2e의 비교 시험이 함께 본다 |
+| LS2e(구현, 빌드·시험 전) | 해독 pass(8.7절): 한 겹 화소의 단어를 GBuffer A–D로 푼다. 조명·AO·SSR·산란·물·decal·장면 텍스처는 그대로 쓴다 | GPU 시험: 모델마다 표면 → 단어 → GBuffer 값이 직접 묶은 값과 같음(`LayeredSurface.Conversion`). 화면 시험: 셰이딩 모델마다 두 저장 방식의 화면 비교 |
+| LS2f | 여러 겹 화소의 조명: closure마다 단어에서 평가하는 직접광·간접광 pass(8.7절) | 손 계산 closure와 화면 비교, 층 재질 화면 |
+| LS2g | 번역기의 closure 여럿 내보내기와 쿠킹 대상 값(플랫폼·품질별). base pass의 DBuffer decal | 번역 golden, 쿠킹 뒤 화면 |
+| LS2d(마지막) | 타일 분류(8×8)와 간접 인자(UE `SubstrateMaterialClassification.usf`). 화면은 같고 비용만 준다 | CPU 대조 |
 
 glint(2 bit 경로와 4 uint)는 LS-F1, specular profile(1 uint)은 LS-F2, Toon은 LS-F4에서 채운다. 상태 비트와 순서는 지금 자리를 잡아 둔다.
 
@@ -272,9 +272,31 @@ Var(r) = a ÷ (1 − a), a = r^1.1이다(Belcour 2018 식 6). 바닥이 아닌 s
 | Hair | 색·거칠기·산란(metallic)·specular·backlit | Hair 3 |
 | Eye | 색·거칠기·홍채 mask·거리·홍채 법선·홍채 평면 법선 | Eye 3 + 산란 데이터 |
 
-최상층 데이터의 법선은 픽셀 법선이다. 거칠기는 slab 거칠기이고, clear coat면 clear coat 거칠기와 양만큼 섞는다. 전용 clear coat 배치는 clear coat 거칠기를 이 값에서 되읽으므로, 양이 1보다 작으면 두 거칠기가 섞인 값이 된다(UE와 같다). SingleLayerWater는 자기 pass가 쓴다(LS2f).
+최상층 데이터의 법선은 픽셀 법선이다. 거칠기는 slab 거칠기이고, clear coat면 clear coat 거칠기와 양만큼 섞는다. 전용 clear coat 배치는 clear coat 거칠기를 이 값에서 되읽으므로, 양이 1보다 작으면 두 거칠기가 섞인 값이 된다(UE와 같다). SingleLayerWater는 자기 pass가 해독한 GBuffer에 쓴다(8.7절).
 
-### 8.7 결정
+### 8.7 해독과 조명
+
+UE는 GBuffer를 읽는 pass마다 Substrate 갈래를 두고(`SUBSTRATE_ENABLED`) 단어를 직접 읽는다. Rocks는 base pass 바로 뒤에서 한 번 풀어 GBuffer A–D를 만든다(LSD17). 뒤의 pass는 저장 방식을 모른다.
+
+**해독 pass.** `LayeredGBufferResolvePixel`이 view 사각형을 전체 화면 삼각형으로 그린다. 입력은 `LayeredSurface`와 `LayeredTopLayer`, 출력은 GBuffer A·B·C다. GBuffer D를 쓰는 모델이 view에 있으면(view shading model mask) D도 쓴다. 화소 종류마다 다음과 같이 푼다(`LayeredGBufferFromPixel.rsh`).
+
+| 화소 | GBuffer |
+|---|---|
+| 없음 | Unlit. 나머지 값 0 |
+| 단순, 특성 없는 단일 | DefaultLit |
+| 산란 profile | SubsurfaceProfile: 번호, opacity = 반경 |
+| wrap, 양면 wrap | Subsurface, TwoSidedFoliage: MFP를 subsurface 색으로, 위상 이방성을 opacity로 되돌린다 |
+| 단순 clear coat 흐린 광택 | ClearCoat: 양 = 무게, 거칠기는 최상층 데이터 |
+| fuzz | Cloth: 색·양. F0를 (1 − 양)으로 나눠 되돌린다 |
+| Hair, Eye | 같은 모델. Eye의 산란 profile 번호는 산란 데이터에서 읽는다 |
+
+- 확산색 D와 F0 F는 base color·metallic·specular로 바꾼다. F가 0.08 이하면 metallic 0, specular = F ÷ 0.08이다. 넘으면 specular를 0.5로 두고 가장 밝은 성분으로 0.04m² + (D + F − 0.08)m + (0.04 − F) = 0을 풀어 metallic m을 얻는다. 되풀어 얻은 확산색과 F0는 묶은 값과 같다.
+- AO는 머리의 AO 칸, 접촉 그림자 표지는 머리 bit 5에서 얻는다.
+- 물 pass, Deferred decal, 조도계 표지는 해독한 GBuffer에 쓴다. 저장 이미지는 base pass 뒤에 바뀌지 않는다.
+
+**여러 겹 화소(LS2f).** closure가 둘 이상이거나 한 겹이어도 위 표에 없는 특성(F90, 이방성, fuzz와 산란을 함께 가짐)이 있으면 GBuffer로 옮길 수 없다. 해독 pass는 그런 화소의 GBuffer B shading model 칸 위 bit(`GBufferLayeredPixelBit`, 0x10)를 켜고, closure를 시선 무게로 합친 DefaultLit 근사를 쓴다. AO·SSR·장면 텍스처는 그 근사를 읽는다. 조명 pass는 표지 화소를 건너뛰고, 따로 도는 pass가 단어에서 closure마다 평가해 더한다. decal은 근사에만 쓰이므로 그런 머티리얼은 base pass에서 DBuffer decal을 받는다.
+
+### 8.8 결정
 
 | ID | 결정 |
 |---|---|
@@ -288,6 +310,8 @@ Var(r) = a ÷ (1 − a), a = r^1.1이다(Belcour 2018 식 6). 바닥이 아닌 s
 | LSD13 | 저장 방식을 CVar가 아니라 쿠킹 렌더 경로로 정한다. 어떤 base pass를 쿠킹했는지와 실행 설정이 어긋날 수 없고, 형식 사실·라이브러리·개발 셰이더 공급자의 통로를 그대로 쓴다 |
 | LSD14 | 산란 데이터를 배열의 정해진 장(3–4)에 둔다. UE는 배열 끝에 두고 자리를 상수로 넘긴다 |
 | LSD15 | SubsurfaceProfile의 이중 반사 lobe는 base pass가 흐린 광택으로 굽지 않고 조명이 profile에서 읽는다. Blendable 경로와 같은 식을 쓴다 |
+| LSD16 | Eye의 F0는 0.028로 고정하고 해독할 때 specular 0.35로 되돌린다. 머티리얼의 specular 입력은 Blendable 경로만 쓴다(UE도 `SUBSTRATE_EYE_DEFAULT_F0`로 고정한다) |
+| LSD17 | GBuffer를 읽는 pass를 저장 방식마다 나누지 않고 해독 pass 하나로 GBuffer A–D를 만든다. 셰이더 퍼뮤테이션이 늘지 않고 한 겹 화소의 화면이 Blendable 경로와 같은 식을 거친다. 대신 색과 F0가 두 번 양자화되고(20 bit 색 → 8 bit sRGB) 화면당 화소 24 byte 안팎의 GBuffer 메모리와 pass 하나가 더 든다. UE와 이름 붙인 차이다 |
 
 ## 9. 개정 기록
 
@@ -297,4 +321,5 @@ Var(r) = a ÷ (1 − a), a = r^1.1이다(Belcour 2018 식 6). 바닥이 아닌 s
 - 개정 4(2026-12-04): LS0 Adaptive byte 배치를 UE 5.8 그대로로 기록했다(렌더 rocks-23 결정). 번역기 Adaptive 예산 루프를 끝냈다(MaterialSystem 개정 84).
 - 개정 5(2026-12-23): LS2를 하위 단계 여덟으로 나누고(8.1절) 화소 데이터의 비트 자리·단어 수·저장 설정을 적었다. LSD3을 확정했다(형식 정의로 켬). 결정 LSD6–LSD10을 더했다.
 - 개정 6(2026-12-23): LS2b 연산 트리의 식(8.5절)과 결정 LSD11·LSD12를 더했다.
-- 개정 7(2026-12-23): LS2c0이 이미 있음을 확인하고 LS2c를 둘로 나눴다. 저장 방식을 CVar에서 쿠킹 렌더 경로 `DeferredLayered`로 바꾸고(8.4절, LSD13), base pass 출력(8.6절)과 LSD14·LSD15를 더했다. 결정 표는 8.7절이다.
+- 개정 7(2026-12-23): LS2c0이 이미 있음을 확인하고 LS2c를 둘로 나눴다. 저장 방식을 CVar에서 쿠킹 렌더 경로 `DeferredLayered`로 바꾸고(8.4절, LSD13), base pass 출력(8.6절)과 LSD14·LSD15를 더했다. 결정 표는 8.7절이다(개정 8부터 8.8절).
+- 개정 8(2026-12-23): LS2e를 소비처마다의 갈래에서 base pass 뒤 해독 pass 하나로 바꿨다(8.7절, LSD17). 여러 겹 화소의 조명을 LS2f로 나누고, 타일 분류 LS2d를 마지막으로 옮겼다. LSD16을 더했다.

@@ -2,7 +2,7 @@
 // 하나를 base pass와 같은 함수로 묶고 다시 풀어 기록하면 CPU(Sandbox LayeredTableSelfTest.cpp)가 미리 푼 값과
 // 대조한다.
 //
-// 사례마다 기록 여섯이다.
+// 사례마다 기록 일곱이다.
 // 0: 종류, 단어 수, 표지, AO
 // 1: 확산 색(Hair·Eye는 기본색), 거칠기
 // 2: F0(Hair는 산란·specular·backlit, Eye는 홍채 mask·거리·0), 최상층 거칠기
@@ -10,6 +10,7 @@
 //    아래 법선 x·y, cloth: 양 · 거칠기 · fuzz 색 r·b, Eye: 홍채 법선 · 홍채 평면 법선 y)
 // 4: 최상층 법선, 최상층 종류
 // 5: 산란 데이터의 종류, 반경, profile 번호, 기본색 g
+// 6: GBuffer로 푼 shading model, 원래 표면을 바로 GBuffer에 담은 것과의 최대 차이(확산 색 · F0 · 거칠기와 D 칸)
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
 
@@ -24,11 +25,11 @@ uint LoadLayeredWord(uint2 pixel, uint index) {
     return ProbeWords[min(index + pixel.x, ROCKS_LAYERED_SURFACE_WORDS - 1u)];
 }
 
-#include "/Engine/Private/Layered/LayeredSurfaceUnpack.rsh"
+#include "/Engine/Private/Layered/LayeredGBufferFromPixel.rsh"
 
 RWStructuredBuffer<uint4> ProbeRecords;
 
-static const uint ConversionRecordsPerCase = 6u;
+static const uint ConversionRecordsPerCase = 7u;
 static const float3 ConversionNormal = float3(0.36, 0.48, 0.8);
 
 SurfaceAttributes ConversionSurface(uint testCase, float one) {
@@ -101,6 +102,29 @@ float4 ConversionSlabValues(LayeredSlab slab, float3 topNormal) {
     return values;
 }
 
+// 기록 6이다. 겹이 없는 ClearCoat와 fuzz가 없는 Cloth는 DefaultLit으로 풀린다.
+float4 ConversionGBufferValues(SurfaceAttributes original, LayeredSurfaceFrame frame, LayeredTopLayer topLayer,
+                               uint2 scatterWords) {
+    if (original.customData0 == 0.0 &&
+        (original.shadingModel == ShadingModelClearCoat || original.shadingModel == ShadingModelCloth)) {
+        original.shadingModel = ShadingModelDefaultLit;
+    }
+
+    original.irisPlaneNormalCode = EncodeOctahedral(frame.irisPlaneNormal) * 0.5 + 0.5;
+    const GBufferTargets targets = LayeredGBufferFromPixel(uint2(0u, 0u), topLayer, scatterWords);
+    const GBufferData decoded = DecodeGBuffer(targets.a, targets.b, targets.c, targets.d);
+    const ShadingParameters expected = MakeShadingParameters(original);
+    const ShadingParameters actual = MakeShadingParameters(GBufferSurfaceAttributes(decoded));
+    const float4 customData = EncodeGBufferCustomData(original, frame.normal);
+    const float4 customError = abs(decoded.customData - customData);
+    const float dataError = max(max(customError.x, customError.y), max(customError.z, customError.w));
+    return float4(float(decoded.shadingModel), LayeredLargestComponent(abs(expected.diffuseColor - actual.diffuseColor)),
+                  LayeredLargestComponent(abs(expected.f0 - actual.f0)),
+                  original.shadingModel == ShadingModelUnlit
+                      ? 0.0
+                      : max(dataError, abs(original.roughness - decoded.roughness)));
+}
+
 [numthreads(11, 1, 1)]
 void LayeredConversionProbe(uint3 thread : SV_DispatchThreadID) {
     const uint testCase = thread.x;
@@ -111,7 +135,8 @@ void LayeredConversionProbe(uint3 thread : SV_DispatchThreadID) {
     frame.flags = LayeredFlagContactShadow;
     frame.ambientOcclusion = 0.6;
     frame.noise = 0.5;
-    const LayeredPixelData data = LayeredPixelFromSurface(ConversionSurface(testCase, Probe.parameters.x), frame);
+    const SurfaceAttributes original = ConversionSurface(testCase, Probe.parameters.x);
+    const LayeredPixelData data = LayeredPixelFromSurface(original, frame);
     ProbeWords[0] = data.words.values[0];
     ProbeWords[1] = data.words.values[1];
     ProbeWords[2] = data.words.values[2];
@@ -155,4 +180,5 @@ void LayeredConversionProbe(uint3 thread : SV_DispatchThreadID) {
     ProbeRecords[first + 5u] = asuint(data.scatter.x == 0u ? float4(0.0, 0.0, 0.0, 0.0)
                                                            : float4(float(scatter.kind), scatter.radius,
                                                                     float(scatter.profile), scatter.baseColor.g));
+    ProbeRecords[first + 6u] = asuint(ConversionGBufferValues(original, frame, topLayer, data.scatter));
 }

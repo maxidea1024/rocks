@@ -299,7 +299,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // DefaultLit 전용 조명 PS(43.5b절 BW2)는 조명 PS와 같은 경로·퍼뮤테이션이다.
     const shader::ShaderTypeDesc* defaultLitLighting = FindType("DeferredDefaultLitPixel");
     REQUIRE(defaultLitLighting != nullptr);
-    CHECK(defaultLitLighting->renderPaths == shader::ShaderRenderPathDeferred);
+    CHECK(defaultLitLighting->renderPaths == shader::DeferredShaderRenderPaths);
     CHECK(defaultLitLighting->permutation.dimensions.Size() ==
           deferredLighting->permutation.dimensions.Size());
     // 반사 합성 PS(34.2절 RS10a)는 조명 PS와 같은 경로·퍼뮤테이션이다.
@@ -307,17 +307,17 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // SSR PS(34.2절 RS10b)는 Deferred 전용, 품질 퍼뮤테이션 넷이다.
     const shader::ShaderTypeDesc* screenSpaceReflections = FindType("ScreenSpaceReflectionsPixel");
     REQUIRE(screenSpaceReflections != nullptr);
-    CHECK(screenSpaceReflections->renderPaths == shader::ShaderRenderPathDeferred);
+    CHECK(screenSpaceReflections->renderPaths == shader::DeferredShaderRenderPaths);
     // SSR 시간 필터 PS(34.2절 RS10c)도 Deferred 전용, 퍼뮤테이션 없음이다.
     const shader::ShaderTypeDesc* ssrTemporal = FindType("ScreenSpaceReflectionsTemporalPixel");
     REQUIRE(ssrTemporal != nullptr);
     CHECK(ssrTemporal->renderPaths == shader::DeferredShaderRenderPaths);
     CHECK(ssrTemporal->permutation.dimensions.Size() == 0);
     REQUIRE(reflectionEnvironment != nullptr);
-    CHECK(reflectionEnvironment->renderPaths == shader::ShaderRenderPathDeferred);
+    CHECK(reflectionEnvironment->renderPaths == shader::DeferredShaderRenderPaths);
     CHECK(reflectionEnvironment->permutation.dimensions.Size() == 2);
     REQUIRE(deferredLighting != nullptr);
-    CHECK(deferredLighting->renderPaths == shader::ShaderRenderPathDeferred);
+    CHECK(deferredLighting->renderPaths == shader::DeferredShaderRenderPaths);
     CHECK(deferredLighting->stage == shader::ShaderStagePixel && deferredLighting->flags == 0);
     // View·DeferredLighting·SkyLight·CloudShadowSampling(44.5d절 VC4b3 — 표면 구름 그림자)이다.
     CHECK(deferredLighting->parameterLayouts.Size() == 4);
@@ -333,11 +333,23 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
           !deferredLighting->permutation.dimensions[1].developmentOnly);
     CHECK(render::DeferredLightingClearCoatBottomNormal == 1);
     CHECK(render::DeferredLightingIrisNormal == 2);
+    // 다층 표면 화소 데이터 해독 PS(LayeredSurface 8.7절 — DeferredLayered만, 자원 하나, 퍼뮤테이션
+    // 셋)다.
+    const shader::ShaderTypeDesc* layeredResolve = FindType("LayeredGBufferResolvePixel");
+    REQUIRE(layeredResolve != nullptr);
+    CHECK(layeredResolve->renderPaths == shader::ShaderRenderPathDeferredLayered);
+    CHECK(layeredResolve->requiredFeatures == shader::ShaderFeatureAdaptiveSurface);
+    CHECK(layeredResolve->stage == shader::ShaderStagePixel && layeredResolve->flags == 0);
+    CHECK(layeredResolve->parameterLayouts.Size() == 1);
+    REQUIRE(layeredResolve->permutation.dimensions.Size() == 3);
+    CHECK(layeredResolve->permutation.dimensions[2].defineName ==
+          StringView("LAYERED_RESOLVE_CUSTOM_DATA"));
+    CHECK(render::LayeredGBufferResolveCustomData == 4);
     // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b, 산란 모드 32.8.5절 RS9b3c — 파라미터 셋(View·
     // SubsurfaceRecombine 상수·자원), 퍼뮤테이션 없음 — 모드는 draw 상수)다.
     const shader::ShaderTypeDesc* recombine = FindType("SubsurfaceRecombinePixel");
     REQUIRE(recombine != nullptr);
-    CHECK(recombine->renderPaths == shader::ShaderRenderPathDeferred);
+    CHECK(recombine->renderPaths == shader::DeferredShaderRenderPaths);
     CHECK(recombine->stage == shader::ShaderStagePixel && recombine->flags == 0);
     CHECK(recombine->parameterLayouts.Size() == 3);
     CHECK(recombine->permutation.dimensions.Size() == 0);
@@ -345,7 +357,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 없음)다.
     const shader::ShaderTypeDesc* waterComposite = FindType("SingleLayerWaterCompositePixel");
     REQUIRE(waterComposite != nullptr);
-    CHECK(waterComposite->renderPaths == shader::ShaderRenderPathDeferred);
+    CHECK(waterComposite->renderPaths == shader::DeferredShaderRenderPaths);
     CHECK(waterComposite->stage == shader::ShaderStagePixel && waterComposite->flags == 0);
     CHECK(waterComposite->parameterLayouts.Size() == 3);
     CHECK(waterComposite->permutation.dimensions.Size() == 0);
@@ -390,7 +402,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             type->name == StringView("TranslucencyVolumeFrustumCullCompute") ||
             type->name == StringView("TranslucencyLightingVolumeDebugCompute") ||
             type->name == StringView("ExposureIlluminanceCompute") ||
-            type->name == StringView("AmbientCubemapCompositePixel")) {
+            type->name == StringView("AmbientCubemapCompositePixel") ||
+            type->name == StringView("LayeredGBufferResolvePixel")) {
             return true;
         }
 
@@ -441,7 +454,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     for (const StringView name : ambientOcclusionTypes) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);
-        CHECK(type->renderPaths == shader::ShaderRenderPathDeferred);
+        CHECK(type->renderPaths == shader::DeferredShaderRenderPaths);
         CHECK(type->stage == shader::ShaderStageCompute && type->flags == 0);
         CHECK(type->permutation.dimensions.Size() == 0);
         CHECK(type->parameterLayouts.Size() == 3);
@@ -1879,11 +1892,11 @@ TEST(RendererShaders_DecalTypes) {
         uint32 renderPaths;
         bool (*needed)(const material::MaterialShaderTraitsFixed&);
     } pixels[] = {
-        {"DeferredDecalPixel", shader::ShaderRenderPathDeferred, &render::DeferredDecalPassNeeded},
+        {"DeferredDecalPixel", shader::DeferredShaderRenderPaths, &render::DeferredDecalPassNeeded},
         {"DBufferDecalPixel", shader::ShaderRenderPathForwardPlus, &render::DBufferDecalPassNeeded},
         {"DeferredDecalEmissivePixel", shader::ShaderRenderPathForwardPlus,
          &render::DecalEmissivePassNeeded},
-        {"DeferredDecalAmbientOcclusionPixel", shader::ShaderRenderPathDeferred,
+        {"DeferredDecalAmbientOcclusionPixel", shader::DeferredShaderRenderPaths,
          &render::DecalAmbientOcclusionPassNeeded},
     };
     const shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");

@@ -55,6 +55,7 @@
 #include <Shared/GpuSceneLayout.h>
 #include <Shared/SubsurfaceSeparableLayout.h>
 #include <Shared/VelocityLayout.h>
+#include <Shared/LayeredSurfaceLayout.h>
 
 namespace rocks::render {
 
@@ -1047,6 +1048,15 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 다층 표면 화소 데이터 해독(LayeredSurface 8.7절): DeferredLayered와 같이 쿠킹된다(NotFound면
+    // Project가 DeferredLayered를 쿠킹한 Deferred view에서 알린다).
+    LayeredGBufferResolveShaders layeredGBufferResolve;
+    if (auto opened = OpenLayeredGBufferResolve(*allocator_, shaders, desc_.clearCoatBottomNormal,
+                                                desc_.irisNormal, layeredGBufferResolve);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // rect light atlas 채우기·필터(32.14.5절 RS9e2c): NotFound(옛 쿠킹)면 texture 있는 rect를 만날
     // 때 Error 한 번이다.
     // 광원 profile atlas 채우기(32.14.6절 RS9e3): NotFound(옛 쿠킹)면 IES 광원을 만날 때 Error 한
@@ -1542,6 +1552,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     waterCompositeMissingReported_ = false;
     ambientCubemapComposite_ = Move(ambientCubemapComposite);
     ambientCubemapCompositeMissingReported_ = false;
+    layeredGBufferResolve_ = Move(layeredGBufferResolve);
+    layeredGBufferResolveMissingReported_ = false;
     rectAtlas_ = Move(rectAtlas);
     rectAtlasOpen_ = rectAtlasOpen;
     rectAtlasMissingReported_ = false;
@@ -2767,6 +2779,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     waterComposite_ = SingleLayerWaterCompositeShaders{};
     waterCompositeOpen_ = false;
     ambientCubemapComposite_ = AmbientCubemapCompositeShaders{};
+    layeredGBufferResolve_ = LayeredGBufferResolveShaders{};
     rectAtlas_ = RectLightAtlasShaders{};
     rectAtlasOpen_ = false;
     voxelize_ = VoxelizeShaders{};
@@ -4435,7 +4448,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             // pass)다. 없으면 hasTranslucentVolume 거짓이고 Deferred view가 그리기를 뺀다(Error).
             target->translucentVolumeLighting = TranslucentVolumePassNeeded(found->traits);
             if (target->translucentVolumeLighting &&
-                (renderPaths & shader::ShaderRenderPathDeferred) != 0) {
+                (renderPaths & shader::DeferredShaderRenderPaths) != 0) {
                 auto volumeVertex = project_->FindMaterialEntry(
                     found->bundleId, TranslucentVolumeVertexType.hash, meshInput);
                 auto volumePixel = project_->FindMaterialEntry(
@@ -4509,7 +4522,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 }
             }
 
-            if ((renderPaths & shader::ShaderRenderPathDeferred) != 0) {
+            if ((renderPaths & shader::DeferredShaderRenderPaths) != 0) {
                 if (const char* reason =
                         openBase(SingleLayerWaterVertexType, SingleLayerWaterGBufferPixelType,
                                  target->waterGBuffer)) {
@@ -4526,6 +4539,20 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                     openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType, target->base)) {
                 return reason;
             }
+        }
+
+        // 다층 저장 base pass(LayeredSurface 8.6절)다. 장치가 PS 저장 이미지를 못 쓰면 그 저장을
+        // 고르지 않으므로(SelectDeferredStorage) 열지 않는다.
+        if (!meshless && !translucent && !water &&
+            (renderPaths & shader::ShaderRenderPathDeferredLayered) != 0 &&
+            device.Caps().features.pixelStores) {
+            if (const char* reason = openBase(LayeredGBufferVertexType, LayeredGBufferPixelType,
+                                              target->layeredGBuffer)) {
+                return reason;
+            }
+
+            target->layeredDepthCompare =
+                found->traits.usesPdo && WritesLayeredStorage(found->traits.shadingModels);
         }
 
         if (!meshless && !translucent && !water &&
@@ -6245,6 +6272,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     bool prepass = desc_.depthPrepass || !materials;
     // view MSAA 표본 수다(view마다 정한다 — 31.9절 RS8b2, 그림자 pass는 늘 1).
     uint32 viewSamples = 1;
+    // 지금 기록하는 view가 다층 저장 Deferred view인가다(LayeredSurface 8.6절 — view마다 정한다).
+    bool layeredView = false;
     // 지금 묶인 View 블록의 msaaSampleCount다(31.10절 RS8c1 — coverage를 내는 머티리얼 pass의 대상
     // 표본 수와 같아야 한다, 14장 계약).
     uint32 viewConstantSamples = 1;
@@ -6255,16 +6284,26 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     struct ViewMaterialSupport {
         bool pathCooked = false;
         bool deferredSupported = true;
+        // Deferred view의 표면 저장 방식이다(LayeredSurface 8.6절).
+        DeferredStorage storage = DeferredStorage::None;
     };
 
     const auto viewMaterialSupport = [&](const RenderViewResult& view) noexcept {
         ViewMaterialSupport support;
         const bool deferred = view.view.renderPath == RenderPath::Deferred;
-        const uint32 pathBit =
-            deferred ? shader::ShaderRenderPathDeferred : shader::ShaderRenderPathForwardPlus;
-        support.pathCooked = materials &&
-                             (project_->Library().Facts().renderPaths & pathBit) != 0 &&
-                             (!deferred || deferredLightingOpen_);
+        const uint32 renderPaths = materials ? project_->Library().Facts().renderPaths : 0u;
+        if (deferred) {
+            const uint32 usablePaths =
+                layeredGBufferResolve_.IsOpen()
+                    ? renderPaths
+                    : renderPaths & ~static_cast<uint32>(shader::ShaderRenderPathDeferredLayered);
+            support.storage = SelectDeferredStorage(usablePaths, device.Caps().features.pixelStores,
+                                                    desc_.layeredSurfaceStorage);
+            support.pathCooked = support.storage != DeferredStorage::None && deferredLightingOpen_;
+        } else {
+            support.pathCooked = (renderPaths & shader::ShaderRenderPathForwardPlus) != 0;
+        }
+
         support.deferredSupported =
             !deferred ||
             graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(RendererSceneColorFormat),
@@ -6306,7 +6345,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         const MaterialGpu* material = PrepareMaterial(device, id);
-        return material != nullptr &&
+        return material != nullptr && !layeredView &&
                GBufferDrawFailure(*material, true, device.Caps().features) != 0;
     };
     const auto recordDraws =
@@ -6733,12 +6772,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // GBuffer D 그리기 거부(32.3절 RS9a1 — 조용히 대체하지 않는다, 원인마다 revision마다
             // Error 한 번). Deferred view의 머티리얼 depth(gbuffer = Deferred view)도 같이 뺀다.
             bool writesGBufferD = false;
-            if (pass == MeshPass::MaterialDepth && gbuffer &&
+            const bool layered = gbuffer && layeredView;
+            if (pass == MeshPass::MaterialDepth && gbuffer && !layered &&
                 GBufferDrawFailure(*passes, true, device.Caps().features) != 0) {
                 continue;
             }
 
-            if (pass == MeshPass::BasePass && gbuffer) {
+            if (pass == MeshPass::BasePass && gbuffer && !layered) {
                 const uint8 failure = GBufferDrawFailure(*passes, gbufferD, device.Caps().features);
                 writesGBufferD = WritesGBufferD(passes->gbuffer);
                 if (failure != 0) {
@@ -6761,6 +6801,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 : pass == MeshPass::EditorSelection        ? passes->editorSelection
                 : IsEditorMeshPass(pass)                   ? passes->hitProxy
                 : pass != MeshPass::BasePass               ? passes->depth
+                : layered                                  ? passes->layeredGBuffer
                 : gbuffer                                  ? passes->gbuffer
                                                            : passes->base;
             MaterialVertexLayout layout;
@@ -6840,7 +6881,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             request.state.layout.streams =
                 Span<const graphics::VertexStream>(layout.streams, layout.streamCount);
             if (pass == MeshPass::BasePass) {
-                SetBasePassColorTargets(request.state, gbuffer, gbufferD, writesGBufferD);
+                if (layered) {
+                    SetLayeredBasePassColorTargets(request.state);
+                } else {
+                    SetBasePassColorTargets(request.state, gbuffer, gbufferD, writesGBufferD);
+                }
+
                 // prepass 켬: 깊이 쓰기 없이 GreaterEqual, early pass에서 마스크한 머티리얼만
                 // Equal(UE MaskedInEarlyPass — 결정 RB3). 끔: 쓰기와 함께 GreaterEqual.
                 graphics::DepthStencilState depth = prepass ? DepthRead() : DepthReadWrite();
@@ -6973,6 +7019,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (pass == MeshPass::TranslucencyVolumeMark) {
                 request.state.bindings.writableTextures[0] = TranslucencyVolumeMarkInnerName;
                 request.state.bindings.writableTextures[1] = TranslucencyVolumeMarkOuterName;
+            } else if (pass == MeshPass::BasePass && layered) {
+                request.state.bindings.writableTextures[0] = LayeredStorageName;
             }
 
             auto pipeline = cache.FindOrCreate(request);
@@ -8286,11 +8334,32 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const bool deferred = !wireframeView && view.view.renderPath == RenderPath::Deferred;
         const ViewMaterialSupport support = viewMaterialSupport(view);
         const bool pathCooked = support.pathCooked;
+        if (deferred && materials && !layeredGBufferResolve_.IsOpen() &&
+            !layeredGBufferResolveMissingReported_ && device.Caps().features.pixelStores &&
+            (project_->Library().Facts().renderPaths & shader::ShaderRenderPathDeferredLayered) !=
+                0) {
+            Log::Error(LogRenderer,
+                       "The project shaders have the DeferredLayered render path, but the engine "
+                       "shader set has no {Type} shader (recook the engine shaders with that "
+                       "path); Deferred views cannot use the layered surface storage",
+                       LayeredGBufferResolvePixelType.name);
+            layeredGBufferResolveMissingReported_ = true;
+        }
+
         if (materials && !pathCooked && !renderPathMissingReported_[deferred ? 1 : 0]) {
             Log::Error(LogRenderer,
                        "A view uses the {Path} render path, but the cooked shaders do not include "
                        "it (cook settings renderPaths); its material passes are not drawn",
                        deferred ? StringView("Deferred") : StringView("ForwardPlus"));
+            if (deferred && support.storage == DeferredStorage::None &&
+                (project_->Library().Facts().renderPaths &
+                 shader::ShaderRenderPathDeferredLayered) != 0) {
+                Log::Error(LogRenderer,
+                           "The cooked shaders have only the DeferredLayered render path, which "
+                           "needs storage image writes in pixel shaders; this device does not "
+                           "have them (cook the Deferred render path for it)");
+            }
+
             renderPathMissingReported_[deferred ? 1 : 0] = true;
         }
 
@@ -8306,6 +8375,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         const bool drawMaterials = materials && pathCooked && deferredSupported;
+        const DeferredStorage deferredStorage =
+            deferred && drawMaterials ? support.storage : DeferredStorage::None;
+        layeredView = deferredStorage == DeferredStorage::LayeredSurface;
         // 구름 그림자 맵(44.5d절 VC4 — UE InitVolumetricCloudsForViews: 불투명 조명·볼륨 안개·하늘
         // LUT 앞)이다. 결과는 VC4b가 쓴다. 맵 공간 주인 view는 sky light 준비 앞에서 만들었다
         // (VC4b5b). 반사·sky capture view(44.5f절 VC6c2)는 그 job의 첫 face view가 만든 맵을
@@ -8562,8 +8634,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             msaaDeferredReported_ = true;
         }
 
-        prepass = !wireframeView &&
-                  (desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass || viewSamples > 1);
+        prepass = !wireframeView && (desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass ||
+                                     viewSamples > 1 || layeredView);
 
         // view 사각형만 그린다(텍스처는 bufferSize, 투영은 renderSize — 22.4절).
         MeshPassRecord record{{},
@@ -9120,6 +9192,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         RendererSceneOutput output{view.view.id,   depth.Value(),  GraphTexture{},
                                    GraphTexture{}, GraphTexture{}, GraphTexture{}};
+        output.deferredStorage = deferredStorage;
         output.shadowAtlas = shadowAtlas;
         output.sampleCount = viewSamples;
         if (viewSamples > 1) {
@@ -9501,13 +9574,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // base pass(23.5절): 장면 색을 지우고 Draw section 전부를 머티리얼 셰이더로 그린다. prepass
         // 켬이면 깊이를 읽기만 하고(Load), 끔이면 깊이를 지우고 쓴다.
         // Deferred면 GBuffer base pass다(25.4절 — 색 타깃 SceneColor·A·B·C를 모두 0으로 지운다).
+        // 다층 저장 view는 화소 데이터 단어 셋과 최상층 데이터를 색 타깃으로, 나머지를 저장
+        // 이미지로 쓴다(LayeredSurface 8.6절). 저장 이미지 쓰기는 앞당긴 깊이 시험으로 거르므로
+        // 그 view는 늘 prepass다. GBuffer A–D는 바로 뒤 해독 pass가 채운다(8.7절).
         const auto addBasePass = [&]() noexcept -> Result<void> {
             GraphPassAccesses baseAccesses(graph);
             // GBuffer D는 이 view의 GBuffer PS 가운데 D를 쓰는 것이 있을 때만 붙인다(32.3절 RS9a1).
-            const bool gbufferD = deferred && ViewNeedsGBufferD(device, view.baseBatches.View());
+            // 다층 저장 view는 D 모델이 있을 때 해독 pass가 D를 쓴다.
             // view shading model mask(32.6.13절 RS9b2b — 재합성 pass 요구)다.
             output.shadingModelMask =
-                deferred ? ViewShadingModelMask(device, view.baseBatches.View()) : 0u;
+                deferred ? ViewShadingModelMask(device, view.baseBatches.View(), layeredView) : 0u;
+            const bool gbufferD =
+                layeredView ? (output.shadingModelMask & GBufferCustomDataShadingModels) != 0
+                            : deferred && ViewNeedsGBufferD(device, view.baseBatches.View());
             // Deferred view에는 DBuffer가 없어(Deferred decal은 GBuffer에 쓴다 — 30.5절) 머티리얼
             // DBuffer 조회가 (0, 0, 0, 1)이다(28.7.2절 RS5f2b — UE r.DBuffer 0과 같다). 조용히 그
             // 값이 되지 않게 처음 하나를 알린다.
@@ -9560,6 +9639,53 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             colorTarget.texture = sceneColor.Value();
             colorTarget.clear = RendererSceneColorClear;
             baseAccesses.ColorTarget(colorTarget);
+            LayeredSurfaceTargets layeredTargets;
+            GraphTexture layeredDepthCopy{};
+            if (layeredView) {
+                auto created =
+                    CreateLayeredSurfaceTargets(graph,
+                                                IntVec2(static_cast<int32>(depthDesc.width),
+                                                        static_cast<int32>(depthDesc.height)),
+                                                LayeredSurfaceWords(output.shadingModelMask));
+                if (!created) {
+                    return Result<void>::Failure(created.Error());
+                }
+
+                layeredTargets = created.Value();
+                output.layeredSurface = layeredTargets.surface;
+                output.layeredTopLayer = layeredTargets.topLayer;
+                // 머리 단어와 최상층 데이터만 지운다. 나머지 단어는 머리가 있다고 할 때만 읽는다.
+                for (uint32 word = 0; word < LayeredTargetWords; ++word) {
+                    GraphColorTarget target;
+                    target.texture = layeredTargets.surface;
+                    target.slice = word;
+                    target.load = word == 0 ? GraphLoadAction::Clear : GraphLoadAction::DontCare;
+                    target.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
+                    baseAccesses.ColorTarget(target);
+                }
+
+                GraphColorTarget topTarget;
+                topTarget.texture = layeredTargets.topLayer;
+                topTarget.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
+                baseAccesses.ColorTarget(topTarget);
+                baseAccesses.TextureView(layeredTargets.storage,
+                                         graphics::ResourceAccess::UavGraphics);
+                // PDO 머티리얼은 깊이 시험을 앞당길 수 없어 prepass 깊이 사본과 직접 비교한다.
+                if (LayeredStorageNeedsDepthCopy(device, view.baseBatches.View())) {
+                    auto copied = AddDepthToColorCopyPass(
+                        graph, cache, *shaders_, msaaResolve_, depthAttachment,
+                        IntVec2(static_cast<int32>(depthDesc.width),
+                                static_cast<int32>(depthDesc.height)),
+                        "LayeredPrepassDepth");
+                    if (!copied) {
+                        return Result<void>::Failure(copied.Error());
+                    }
+
+                    layeredDepthCopy = copied.Value();
+                    baseAccesses.Texture(layeredDepthCopy, graphics::ResourceAccess::SrvGraphics);
+                }
+            }
+
             if (deferred) {
                 const graphics::PixelFormat formats[] = {
                     RendererGBufferAFormat, RendererGBufferBFormat, RendererGBufferCFormat,
@@ -9576,11 +9702,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         return Result<void>::Failure(texture.Error());
                     }
 
+                    *outputsOf[index] = texture.Value();
+                    if (layeredView) {
+                        continue;
+                    }
+
                     GraphColorTarget target;
                     target.texture = texture.Value();
                     target.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
                     baseAccesses.ColorTarget(target);
-                    *outputsOf[index] = texture.Value();
                 }
             }
 
@@ -9603,6 +9733,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             *baseParameters = *parameters;
+            if (!layeredDepthCopy.IsNull()) {
+                baseParameters->sceneDepth.texture = layeredDepthCopy;
+            }
+
             baseParameters->sceneResources.instanceIndices.view = finalList.Value().listRead;
             baseParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
             baseParameters->forwardLight.lightGrid.view = lightGridOutput.gridView;
@@ -9681,6 +9815,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             baseRecord.draws = Span<const DrawBatch>(baseCopy.Value(), baseDraws.Value().Size());
             baseRecord.failures = baseFailures.Value();
             baseRecord.passLabel = "base pass";
+            if (layeredView) {
+                baseRecord.writableTextures[0] = layeredTargets.storage;
+                baseRecord.writableTextureCount = 1;
+            }
+
             if (forwardSsrBlock != nullptr &&
                 !baseRecord.bindings.Bind("ForwardScreenSpaceReflections", forwardSsrBlock)) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -9693,6 +9832,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                            });
                 !added) {
                 return Result<void>::Failure(added.Error());
+            }
+
+            if (layeredView) {
+                const LayeredGBufferResolveInputs resolveInputs{
+                    output.layeredSurface, output.layeredTopLayer, output.gbufferA,
+                    output.gbufferB,       output.gbufferC,        output.gbufferD,
+                    view.view.viewRectMin, view.view.renderSize};
+                if (auto resolved = AddLayeredGBufferResolvePass(
+                        graph, cache, *shaders_, layeredGBufferResolve_, resolveInputs);
+                    !resolved) {
+                    return resolved;
+                }
             }
 
             output.sceneColor = sceneColor.Value();

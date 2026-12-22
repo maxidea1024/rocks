@@ -234,13 +234,13 @@ const char* RendererGpu::PrepareDecalPasses(const RenderMaterial& material, uint
         bool needed;
     } passes[] = {
         {DecalRenderStage::BeforeLighting, &DeferredDecalPixelType,
-         shader::ShaderRenderPathDeferred, DeferredDecalPassNeeded(material.traits)},
+         shader::DeferredShaderRenderPaths, DeferredDecalPassNeeded(material.traits)},
         {DecalRenderStage::BeforeBasePass, &DBufferDecalPixelType,
          shader::ShaderRenderPathForwardPlus, DBufferDecalPassNeeded(material.traits)},
         {DecalRenderStage::Emissive, &DeferredDecalEmissivePixelType,
          shader::ShaderRenderPathForwardPlus, DecalEmissivePassNeeded(material.traits)},
         {DecalRenderStage::AmbientOcclusion, &DeferredDecalAmbientOcclusionPixelType,
-         shader::ShaderRenderPathDeferred, DecalAmbientOcclusionPassNeeded(material.traits)},
+         shader::DeferredShaderRenderPaths, DecalAmbientOcclusionPassNeeded(material.traits)},
     };
     for (const auto& pass : passes) {
         if (!pass.needed || (renderPaths & pass.path) == 0) {

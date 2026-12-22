@@ -143,6 +143,28 @@ TEST(RendererSettings_DBufferDecalsDefaultOnAndCanBeTurnedOff) {
     CHECK(!render::DBufferDecalsSetting());
 }
 
+// 다층 표면 저장은 기본 켬이고 0을 주면 GBuffer 저장이다(LayeredSurface 8.6절).
+TEST(RendererSettings_LayeredSurfaceStorageDefaultOnAndCanBeTurnedOff) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::LayeredSurfaceStorageSetting());
+        CHECK(render::RendererGpuDesc{}.layeredSurfaceStorage);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(
+        context.AddAssignment(config::ConfigLayer::Session, "test", "render.layered.storage", "0"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(!render::LayeredSurfaceStorageSetting());
+}
+
 // Subsurface 투과 기준 거리는 기본 0.15 m이고 [0.05, 1] 밖 값은 받지 않는다(32.3절 RS9a1).
 TEST(RendererSettings_SubsurfaceTransmittanceDistanceDefaultAndRange) {
     {

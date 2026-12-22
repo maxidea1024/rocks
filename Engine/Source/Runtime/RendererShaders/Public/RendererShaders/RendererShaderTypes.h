@@ -565,6 +565,16 @@ ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkPixelType, "TranslucencyVolumeMarkP
 // 계수)에 덧셈으로 쓴다.
 ROCKS_SHADER_TYPE_NAME(TranslucentShadowDepthVertexType, "TranslucentShadowDepthVertex");
 ROCKS_SHADER_TYPE_NAME(TranslucentShadowDepthPixelType, "TranslucentShadowDepthPixel");
+// 다층 표면 화소 데이터 해독 PS다(LayeredSurface 8.7절, 원문
+// /Engine/Private/Layered/LayeredGBufferResolve.rsf — 렌더 경로 DeferredLayered만,
+// FullscreenTriangleVertex와 짝, 파라미터 LayeredGBufferResolve). 색 타깃은 GBuffer A·B·C이고
+// 퍼뮤테이션 LAYERED_RESOLVE_CUSTOM_DATA면 D까지다. 퍼뮤테이션 id는
+// DeferredLightingClearCoatBottomNormal·DeferredLightingIrisNormal과 아래 비트를 OR한다.
+ROCKS_SHADER_TYPE_NAME(LayeredGBufferResolvePixelType, "LayeredGBufferResolvePixel");
+inline constexpr uint32 LayeredGBufferResolveCustomData = 4;
+// LayeredGBufferPixel의 저장 이미지 이름이다(LayeredSurface 8.6절 — 쓰기 텍스처 slot 0, R32Uint
+// 배열).
+inline constexpr char LayeredStorageName[] = "LayeredStorage";
 inline constexpr char TranslucencyVolumeMarkInnerName[] = "TranslucencyVolumeMarkInner";
 inline constexpr char TranslucencyVolumeMarkOuterName[] = "TranslucencyVolumeMarkOuter";
 inline constexpr char SparseVolumeUploadDstCoordsName[] = "sparseVolumeUploadDstCoords";
