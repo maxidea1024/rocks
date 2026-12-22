@@ -14,6 +14,10 @@ namespace rocks::net {
 
 using SocketAddressLength = int;
 
+// getaddrinfo가 이름은 있으나 주소가 없을 때 내는 오류다. SDK는 EAI_NODATA를 EAI_NONAME과 같게 두고
+// 이 값을 따로 낸다.
+inline constexpr int ResolveNoAddressError = WSANO_DATA;
+
 // 이 객체가 있는 동안 winsock을 쓸 수 있다. 프로세스 안에서 여럿이 겹쳐도 된다(winsock이 센다).
 class SocketApiScope {
 public:

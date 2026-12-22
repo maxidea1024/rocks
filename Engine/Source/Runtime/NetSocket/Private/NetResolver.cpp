@@ -18,21 +18,11 @@ bool IsAsciiHostName(StringView host) noexcept {
 }
 
 ErrorCode ResolveErrorCode(int error) noexcept {
-    switch (error) {
-    case EAI_NONAME:
-#if defined(EAI_NODATA) && EAI_NODATA != EAI_NONAME
-    case EAI_NODATA:
-#endif
-#if ROCKS_PLATFORM_WINDOWS
-    // 이름은 있으나 주소가 없다. SDK는 EAI_NODATA를 EAI_NONAME과 같게 두고 이 값을 따로 낸다.
-    case WSANO_DATA:
-#endif
+    if (error == EAI_NONAME || error == ResolveNoAddressError) {
         return ErrorCode::NotFound;
-    case EAI_MEMORY:
-        return ErrorCode::OutOfMemory;
-    default:
-        return ErrorCode::IoError;
     }
+
+    return error == EAI_MEMORY ? ErrorCode::OutOfMemory : ErrorCode::IoError;
 }
 
 } // namespace

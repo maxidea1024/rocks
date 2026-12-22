@@ -22,6 +22,14 @@ namespace rocks::net {
 
 using SocketAddressLength = socklen_t;
 
+// getaddrinfo가 이름은 있으나 주소가 없을 때 내는 오류다. POSIX 표준에서 빠진 값이라 없는 libc가
+// 있다.
+#if defined(EAI_NODATA)
+inline constexpr int ResolveNoAddressError = EAI_NODATA;
+#else
+inline constexpr int ResolveNoAddressError = EAI_NONAME;
+#endif
+
 // Windows의 WSAStartup 자리다. POSIX는 준비할 것이 없다.
 class SocketApiScope {
 public:

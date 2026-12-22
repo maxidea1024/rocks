@@ -1,5 +1,6 @@
 #include <NetTestFixtures/NetTestBed.h>
 
+#include <Base/Compiler.h>
 #include <NetBase/NetMemory.h>
 #include <NetSocket/NetConditionSimulator.h>
 #include <NetSocket/NetSocketStats.h>

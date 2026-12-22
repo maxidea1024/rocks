@@ -1,5 +1,6 @@
 #include <NetSocket/NetConditionSimulator.h>
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Math/RandomStream.h>

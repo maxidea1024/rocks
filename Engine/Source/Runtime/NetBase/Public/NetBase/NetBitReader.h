@@ -99,7 +99,8 @@ public:
 
     int64 ReadVarInt() noexcept {
         const uint64 bits = ReadVarUInt();
-        return static_cast<int64>((bits >> 1) ^ ((bits & 1) != 0 ? NumericLimits<uint64>::Max() : 0));
+        return static_cast<int64>((bits >> 1) ^
+                                  ((bits & 1) != 0 ? NumericLimits<uint64>::Max() : 0));
     }
 
     // bit 표현 그대로다. NaN·무한대도 나올 수 있으므로 게임 값으로 쓰기 전에 유한한지 검사한다.

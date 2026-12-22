@@ -1,5 +1,6 @@
 #include <NetSocket/NetSocket.h>
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <NetBase/NetMemory.h>
 #include <NetSocket/NetConditionSimulator.h>
