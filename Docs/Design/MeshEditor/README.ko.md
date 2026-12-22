@@ -1,12 +1,12 @@
 # 메시 편집기(MeshEditor) 설계
 
-기준일: 2026-12-22, 개정 14. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
+기준일: 2026-12-22, 개정 16. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
 
 기준은 UE 5.8 `ED/StaticMeshEditor`·`ED/SkeletalMeshEditor`(Persona 위)·`ED/ClothPainter`다. 목표는 UE와 같은 수준으로 메시를 살펴보고 고칠 수 있는 편집기다. 축소하지 않고 단계로 나눈다. 천 패널(천 시뮬레이션 CX9d — 요청 CXR4)이 이 문서의 첫 구현 목표다. 맡을 세션이 없어 물리 세션이 쓴다(2026-12-18 사용자).
 
-UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
+UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **설계(개정 15)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1·MX2b2(Details — 슬롯·LOD 섹션 행)는 구현했다. 다음은 MX2b3이다.
+상태: **설계(개정 16)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1·MX2b2·MX2b3(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행)은 구현했다. 다음은 MXR12(플랫폼별 값 칸)와 MX2b4다.
 
 ## 장
 
@@ -41,6 +41,7 @@ UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 16 | 2026-12-22 | MX2b3 구현 맞춤: LOD가 하나면 LOD 고르기 행 전체를 끔, 행 상한은 LOD Picker·설정 행 자리를 먼저 뗌(8.7절 1·2), UE와 다른 점에 Screen Size 값 칸·LOD 설정 행 되돌리기(8.8절 9·10), 요청 MXR12(플랫폼별 값 행 — 29장 ST6d8) |
 | 15 | 2026-12-22 | MX2b3 세부(8.7절): LOD Picker 범주와 보이는 LOD 범주, 스킨 메시 LOD Info·축소·빌드 묶음, 정적 메시 Screen Size. 정적 메시 축소·빌드 묶음은 UE처럼 모아 쓰므로 MX2c로 옮김. 요청 MXR9는 Strata 29장 ST6d7(개정 51)로 적음 |
 | 14 | 2026-12-22 | MX2b2b 구현 맞춤(8.6절 8): `sectionInfo` 필드 행 숨김, 읽지 못한 원본의 모르는 슬롯 "Unknown"·콤보 툴팁·복사에서 뺌, 원본 자료 없는 LOD는 Triangles 없음, 범위 밖 `generateUpToLodIndex`·맞는 섹션 없는 목록 붙여넣기는 Warning |
 | 13 | 2026-12-22 | MX2b2 세부(8.6절): MX2b2a(섹션 값 `generateUpToLodIndex`·`recomputeTangent`·채널 — MeshAnimationAssets 개정 36, Inspector 보강 MXR10 — 29장 ST6d6)와 MX2b2b(LOD 범주 머리 글, 섹션 행의 UE 글·툴팁·제목·쓰기, 복사·붙여넣기, UE와 다른 점, 시험)로 나눔. 요청 MXR10·MXR11 |

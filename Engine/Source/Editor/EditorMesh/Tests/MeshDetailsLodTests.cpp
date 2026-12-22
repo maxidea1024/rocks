@@ -151,8 +151,9 @@ TEST(MeshDetailsLods_SingleLod) {
     SharedPtr<ui::Element> value = details.PickerValue("SelectLOD");
     ui::ComboButton* combo = FindCombo(value.Get(), "Auto (LOD 0)");
     REQUIRE(combo != nullptr);
-    CHECK(!combo->IsEnabled());
-    CHECK(details.PickerKey("LODCustomMode") != 0u);
+    // 격자가 값 칸의 켜짐을 행의 켜짐으로 맞추므로 행이 꺼져 있어야 한다.
+    CHECK(!details.RowEnabled(details.PickerKey("SelectLOD")));
+    CHECK(details.RowEnabled(details.PickerKey("LODCustomMode")));
     CHECK(details.PickerKey("LOD0") != 0u);
     CHECK(details.PickerKey("LOD1") == 0u);
     CHECK(details.CategoryOf("LOD 0") != 0u);

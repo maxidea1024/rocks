@@ -223,7 +223,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
 
 1. **LOD Picker 범주**(P 2992행, S 3895행): 이름 `LODCustomMode`, 표시 "LOD Picker", Important다. Material Slots 뒤, LOD 범주 앞이다.
    - 행 "LOD"(tag `SelectLOD`, 검색 글 "Select LOD"): 콤보다. 글은 "Auto (LOD 0)" 또는 "LOD {n}"이고 Auto일 때 툴팁은 "With Auto LOD selected, LOD 0's properties are shown by default"다(P 6004·6026행).
-     - 메뉴는 "Auto (LOD 0)"(툴팁 "With Auto LOD selected, LOD 0's properties are visible for editing.")와 LOD마다 "LOD {n}"이다. LOD가 하나면 메뉴가 비므로(P 6083행) 콤보를 끈다.
+     - 메뉴는 "Auto (LOD 0)"(툴팁 "With Auto LOD selected, LOD 0's properties are visible for editing.")와 LOD마다 "LOD {n}"이다. LOD가 하나면 메뉴가 비므로(P 6083행) 행(이름과 콤보)을 끈다. 격자가 값 칸의 켜짐을 행의 켜짐으로 덮으므로 콤보만 따로 끄지 않는다.
      - Custom을 켜면 이름과 콤보가 꺼진다(P 6061행).
    - 행 "Custom"(tag `LODCustomMode`): 체크다. 툴팁 "Custom Mode shows multiple LOD's properties at the same time for easier editing."
    - LOD마다 행 "LOD {n}"(고급, tag `LOD{n}`): 체크다. Custom이 꺼져 있으면 꺼진다. 처음 값은 모두 켜짐이다. UE는 tag가 모두 `LODCheckBoxRowName`이지만 Rocks tag는 범주 안에서 유일해야 한다.
@@ -232,7 +232,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    - Custom이 꺼져 있으면 고른 LOD 하나만 보인다(Auto는 LOD 0). 켜면 체크한 LOD를 모두 보인다. Custom을 켜거나 끌 때 고른 LOD는 켜면 Auto로 돌아가고(P 3297행) 끄면 그대로다.
    - 상태(고른 LOD·Custom·LOD별 체크)는 `MeshDetailsLayout`이 창 수명 동안 쥔다(UE toolkit `CustomData` — 창을 닫으면 사라짐). 실행 취소 대상이 아니다. viewport가 생기면(MX5) 고른 LOD가 미리보기 LOD(MXD9)가 된다.
    - LOD 수가 줄어 고른 LOD가 없어지면 Auto다.
-   - 보이지 않는 LOD 범주는 배치에 넣지 않고, 상태가 바뀌면 다시 짓는다(`Request`). 그래서 8.6절 8의 행 상한은 보이는 LOD만 센다.
+   - 보이지 않는 LOD 범주는 배치에 넣지 않고, 상태가 바뀌면 다시 짓는다(`Request`). 그래서 8.6절 8의 행 상한은 보이는 LOD만 센다. LOD Picker 행과 보이는 LOD마다의 머리 글·설정 행 자리를 먼저 떼어 두고, 남은 자리를 섹션 행이 쓴다.
 3. **스킨 메시 LOD Info 묶음**(P 2791행): 이름 "LOD Info", 섹션 목록 뒤, 처음에는 접혀 있다. 필드 경로 행이고 순서는 다음과 같다.
    - `sourceLods[n].screenSize`, `lodHysteresis`, `bonesToPrioritize`, `weightOfPrioritization`, `bonesToRemove`.
    - UE의 켜짐 조건 `IsLODInfoEditingEnabled`는 LOD 설정 에셋이 그 LOD를 덮을 때만 거짓이다. Rocks에는 그 에셋이 없으므로 늘 켜짐이다.
@@ -269,6 +269,8 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
 6. **붙여넣기 실패**: UE는 조용히 무시한다. Rocks는 Warning 로그를 남긴다(조용한 실패 금지).
 7. **슬롯 수 글**: UE 정적 메시는 복수형 없이 "{N} Material Slots"다(S 2939행). Rocks는 두 종류 모두 스킨 메시 글(복수형 — "1 Material Slot")을 쓴다.
 8. **없는 LOD Info 값**: UE `FSkeletalMeshLODInfo`의 `SectionsToPrioritize`·`bAllowMeshDeformer`·`SkinCacheUsage`·`MorphTargetPositionErrorTolerance`·`BakePose`·`BakePoseOverride`와 LOD 설정 에셋(`USkeletalMeshLODSettings`)·`NoRefStreamingLODBias`·Quality Level Min LOD는 Rocks에 데이터가 없다. 쓰는 기능이 생길 때 데이터와 행을 함께 더한다. 빈 행이나 꺼진 행으로 두지 않는다.
+9. **Screen Size 행의 값 칸**: UE는 머리 행에 기본값 칸과 플랫폼 덮어쓰기 더하기 단추를 두고, 덮어쓰기마다 지우기 단추가 있는 행을 둔다(`FPerPlatformPropertyCustomNodeBuilder` — PerPlatformPropertyCustomization.cpp). Rocks는 `PerPlatformFloat`가 보통 struct 행이라 머리 행의 값 칸이 비어 있고, 펼치면 Default와 덮어쓰기 표가 있다. 요청 MXR12(Inspector ST6d8)에서 `PerPlatform*` 값 모두를 UE 모양으로 바꾼다.
+10. **LOD 설정 행의 되돌리기 화살표 없음**: 배열 원소 안의 값(`sourceLods[n].*`)은 저장 차이 단위가 아니라 Inspector의 다른 원소 행처럼 화살표가 없다. 값은 실행 취소로 되돌린다.
 
 ### 8.9 요청 MXR8 — Inspector 공개 에셋 칸
 

@@ -189,9 +189,11 @@ Result<void> MeshDetailsLayout::AddLodPicker(InspectorLayoutBuilder& layout,
     select.tag = "SelectLOD";
     select.name = Text(LodPickerNameText);
     select.filterText = Text(LodPickerFilterText);
+    // LOD가 하나면 고를 것이 없다(UE는 빈 메뉴 — P 6083행). 격자가 값 칸의 켜짐을 행의 켜짐으로
+    // 덮으므로 콤보가 아니라 행이 정한다.
     select.enabled = Delegate<bool()>::CreateLambda([weak]() noexcept {
         const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
-        return layout && !layout->customLods_;
+        return layout && !layout->customLods_ && layout->LodCount() > 1;
     });
     select.makeValue = InspectorRowFactory::CreateLambda([weak](Allocator& allocator) noexcept {
         const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
@@ -301,8 +303,6 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeLodCombo(Allocator& alloca
         return ElementResult::Failure(built.Error());
     }
 
-    // LOD가 하나면 고를 것이 없다(UE는 빈 메뉴 — P 6083행).
-    combo->SetEnabled(!customLods_ && LodCount() > 1);
     return ElementResult::Success(made.Value());
 }
 
@@ -410,7 +410,7 @@ Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, S
         return addField("ScreenSize", "screenSize", nullptr,
                         Delegate<bool()>::CreateLambda([weak = WeakFromThis()]() noexcept {
                             const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
-                            if (!layout) {
+                            if (!layout || !layout->started_) {
                                 return false;
                             }
 
@@ -419,7 +419,12 @@ Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, S
                                     return Result<bool>::Success(
                                         !view.staticMesh->autoComputeLodScreenSize);
                                 }));
-                            return manual && manual.Value();
+                            if (!manual) {
+                                layout->Warn("read Auto Compute LOD Distances", manual.Error());
+                                return false;
+                            }
+
+                            return manual.Value();
                         }));
     }
 
