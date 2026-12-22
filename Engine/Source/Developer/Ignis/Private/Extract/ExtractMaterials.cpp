@@ -129,22 +129,6 @@ material::MaterialTranslationTarget BakeTarget(const ExtractState& state,
     return target;
 }
 
-// 조합 진단이다(object = 조합의 첫 사용자, asset = 조합 머티리얼 — 14.9.8절).
-Result<void> AddMaterialDiagnostic(ExtractState& state, const MaterialRecord& record,
-                                   IgnisDiagnosticCode code, IgnisDiagnosticSeverity severity,
-                                   uint64 detail, Guid node) noexcept {
-    PendingDiagnostic diagnostic;
-    diagnostic.code = code;
-    diagnostic.severity = severity;
-    diagnostic.object = record.firstUser;
-    diagnostic.objectKey = record.firstUser.IsNull() ? LightBakeKey{} : record.firstUserKey;
-    diagnostic.hasObject = !record.firstUser.IsNull();
-    diagnostic.detail = detail;
-    diagnostic.asset = record.material;
-    diagnostic.node = node;
-    return state.diagnostics.TryPushBack(diagnostic);
-}
-
 Result<void> TranslationFailed(ExtractState& state, const MaterialRecord& record, uint64 detail,
                                Guid node = Guid{}) noexcept {
     return AddMaterialDiagnostic(state, record, IgnisDiagnosticCode::MaterialTranslationFailed,
@@ -360,6 +344,21 @@ Result<void> FinishRecord(ExtractState& state, MaterialRecord& record) noexcept 
 } // namespace
 
 } // namespace extract_materials
+
+Result<void> AddMaterialDiagnostic(ExtractState& state, const MaterialRecord& record,
+                                   IgnisDiagnosticCode code, IgnisDiagnosticSeverity severity,
+                                   uint64 detail, Guid node) noexcept {
+    PendingDiagnostic diagnostic;
+    diagnostic.code = code;
+    diagnostic.severity = severity;
+    diagnostic.object = record.firstUser;
+    diagnostic.objectKey = record.firstUser.IsNull() ? LightBakeKey{} : record.firstUserKey;
+    diagnostic.hasObject = !record.firstUser.IsNull();
+    diagnostic.detail = detail;
+    diagnostic.asset = record.material;
+    diagnostic.node = node;
+    return state.diagnostics.TryPushBack(diagnostic);
+}
 
 Result<void> ResolveMaterials(ExtractState& state) noexcept {
     if (auto collected = extract_materials::CollectMaterials(state); !collected) {

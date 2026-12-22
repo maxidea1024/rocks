@@ -28,6 +28,15 @@ BakeMaterialSupply::BakeMaterialSupply(const BakeContextTable& table,
     state_.view = &view;
 }
 
+void BakeMaterialSupply::SetTextures(
+    Span<const bake_texture::BakeTexture* const> textures) noexcept {
+    textures_ = textures;
+}
+
+const bake_texture::BakeTexture* BakeMaterialSupply::Texture(uint32 slot) const noexcept {
+    return slot < textures_.Size() ? textures_[slot] : nullptr;
+}
+
 bool BakeMaterialSupply::ValidMesh() const noexcept {
     const BakeSupplyMesh& mesh = *state_.mesh;
     const usize count = mesh.positions.Size();

@@ -3,6 +3,7 @@
 #include "BakeMaterialContextValues.h"
 #include "BakeMaterialOperations.h"
 #include "BakeMaterialStageReach.h"
+#include "BakeMaterialTextureSlot.h"
 
 #include <MaterialCompiler/MaterialIrModule.h>
 #include <MaterialCompiler/MaterialIrTextureSample.h>
@@ -163,29 +164,70 @@ Result<void> ReachStages(const material::IrModule& module, bool normalChannel, S
     return Result<void>::Success();
 }
 
-// TextureSize가 읽는 slot을 남긴다. 피연산자가 텍스처가 아니면 계약 위반이다.
-void AddSizedTexture(Span<const IrValue> values, const IrValue& value,
-                     BakeMaterialScan& out) noexcept {
-    // 텍스처 slot 번호의 즉시값 자리다(IrModule::Textures 순).
-    constexpr usize SlotImmediate = 3;
+// 텍스처를 읽는 값(TextureSample·TextureSize)의 slot을 남긴다. 피연산자가 텍스처가 아니면 계약
+// 위반이고(slots 밖 번호도), 외부(미디어) 텍스처는 미지원이라 slot을 남기지 않는다(Texture 값이
+// IGN005를 낸다).
+void AddTexture(Span<const IrValue> values, usize slots, const IrValue& value,
+                BakeMaterialScan& out) noexcept {
     if (value.operandCount == 0 || value.operands[0] >= values.Size() ||
         values[value.operands[0]].op != IrOp::Texture) {
         Remember(out.contract, SiteOf(value));
         return;
     }
 
-    const uint32 slot = static_cast<uint32>(values[value.operands[0]].immediate[SlotImmediate]);
+    const IrValue& texture = values[value.operands[0]];
+    if (texture.type.texture == material::IrTextureKind::External) {
+        return;
+    }
+
+    if (bake_material::BakeTextureSlotOf(texture) >= slots) {
+        Remember(out.contract, SiteOf(value));
+        return;
+    }
+
+    const bool sampled = value.op == IrOp::TextureSample;
+    const uint32 slot = bake_material::BakeTextureSlotOf(texture);
+    // 배열 둘의 자리는 ScanBakeMaterial이 미리 잡는다.
+    bake_material::BakeScanTexture* found = nullptr;
+    for (bake_material::BakeScanTexture& existing : out.textures) {
+        if (existing.slot == slot) {
+            found = &existing;
+            break;
+        }
+    }
+
+    if (found == nullptr) {
+        (void)out.textures.TryPushBack(
+            bake_material::BakeScanTexture{slot, false, value.site.node});
+        found = &out.textures[out.textures.Size() - 1];
+    }
+
+    if (sampled) {
+        found->sampled = true;
+        return;
+    }
+
     for (const uint32 existing : out.sizedTextures) {
         if (existing == slot) {
             return;
         }
     }
 
-    // 자리는 ScanBakeMaterial이 미리 잡는다.
     (void)out.sizedTextures.TryPushBack(slot);
 }
 
-void Classify(Span<const IrValue> values, IrValueId id, uint32 texCoord,
+// quad 미분을 쓰는 표본인지다(gather는 mip 0을 읽는다). Bias도 quad 미분의 수준에 더한다.
+bool SamplesWithDerivative(const IrValue& value) noexcept {
+    if (value.op != IrOp::TextureSample ||
+        (value.immediate[3] & material::IrTextureGatherMask) != 0) {
+        return false;
+    }
+
+    return value.immediate[1] == static_cast<uint64>(material::IrTextureMipMode::Implicit) ||
+           value.immediate[1] == static_cast<uint64>(material::IrTextureMipMode::Bias);
+}
+
+void Classify(Span<const IrValue> values, usize slots, IrValueId id, uint32 texCoord,
               BakeMaterialScan& out) noexcept {
     const IrValue& value = values[id];
     const BakeScanSite site = SiteOf(value);
@@ -204,14 +246,22 @@ void Classify(Span<const IrValue> values, IrValueId id, uint32 texCoord,
         Remember(out.profile, site);
     }
 
-    if (value.op == IrOp::TextureSize) {
-        AddSizedTexture(values, value, out);
+    // 미디어 텍스처는 굽기 시점에 프레임이 없다. 번역이 이미 거부하므로 손으로 만든 IR에서만 온다.
+    if (value.op == IrOp::Texture && value.type.texture == material::IrTextureKind::External) {
+        status = BakeMaterialStatus::Unsupported;
     }
 
-    const bool implicitSample =
-        value.op == IrOp::TextureSample &&
-        value.immediate[1] == static_cast<uint64>(material::IrTextureMipMode::Implicit);
-    if (value.op == IrOp::Ddx || value.op == IrOp::Ddy || implicitSample) {
+    if (value.op == IrOp::TextureSize || value.op == IrOp::TextureSample) {
+        AddTexture(values, slots, value, out);
+    }
+
+    // decal 표본은 굽지 않는 decal 머티리얼에만 있다.
+    if (value.op == IrOp::TextureSample &&
+        ((value.immediate[3] >> material::IrTextureDecalShift) & 1u) != 0) {
+        Remember(out.contract, site);
+    }
+
+    if (value.op == IrOp::Ddx || value.op == IrOp::Ddy || SamplesWithDerivative(value)) {
         Remember(out.derivative, site);
     }
 
@@ -248,6 +298,7 @@ Result<void> ScanBakeMaterial(const material::IrModule& module,
                               BakeMaterialScan& out) noexcept {
     out.space = BakeMaterialSpace::Material;
     out.unsupported.Clear();
+    out.textures.Clear();
     out.sizedTextures.Clear();
     out.approximate.Reset();
     out.derivative.Reset();
@@ -269,7 +320,12 @@ Result<void> ScanBakeMaterial(const material::IrModule& module,
         return reserved;
     }
 
-    if (auto reserved = out.sizedTextures.TryReserve(values.Size()); !reserved) {
+    const usize slots = module.Textures().Size();
+    if (auto reserved = out.textures.TryReserve(slots); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = out.sizedTextures.TryReserve(slots); !reserved) {
         return reserved;
     }
 
@@ -293,8 +349,8 @@ Result<void> ScanBakeMaterial(const material::IrModule& module,
     const uint32 texCoord = TexCoordContextIndex();
     for (usize index = 0; index < values.Size(); ++index) {
         if (reached[index] != 0) {
-            bake_material_scan::Classify(values, static_cast<material::IrValueId>(index), texCoord,
-                                         out);
+            bake_material_scan::Classify(values, slots, static_cast<material::IrValueId>(index),
+                                         texCoord, out);
         }
     }
 

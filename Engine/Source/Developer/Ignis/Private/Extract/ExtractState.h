@@ -2,6 +2,7 @@
 
 #include "../Material/BakeMaterialScan.h"
 #include "../Material/BakeMaterialValues.h"
+#include "../Texture/BakeTextureSource.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
@@ -230,8 +231,8 @@ struct ExtractState {
           instances(extractAllocator), lights(extractAllocator),
           importanceVolumes(extractAllocator), densityVolumes(extractAllocator),
           portals(extractAllocator), skies(extractAllocator), materials(extractAllocator),
-          translations(extractAllocator), diagnostics(extractAllocator),
-          formats(extractOptions.formats) {
+          translations(extractAllocator), materialTextures(extractAllocator),
+          diagnostics(extractAllocator), formats(extractOptions.formats) {
     }
 
     World& world;
@@ -253,6 +254,9 @@ struct ExtractState {
     // 머티리얼 조합(material 순)과 번역(처음 만든 순)이다.
     Array<MaterialRecord> materials;
     Array<UniquePtr<MaterialTranslationRecord>> translations;
+    // 머티리얼이 읽는 텍스처의 검사 결과다(처음 닿은 순 — 텍스처마다 하나). byte는 없다: 표본이
+    // 필요한 표면을 굽을 때 빌드한다(결정 IGD58).
+    Array<bake_texture::BakeTextureSource> materialTextures;
     Array<PendingDiagnostic> diagnostics;
     // 셰이더 형식 정의 사실 표다(추출 인자).
     Span<const shader::ShaderFormatFacts> formats;
@@ -267,6 +271,12 @@ AssetId SectionMaterial(const MeshComponent& component, const MeshAsset& mesh,
 Result<void> AddDiagnostic(ExtractState& state, IgnisDiagnosticCode code,
                            IgnisDiagnosticSeverity severity, ObjectHandle object,
                            const LightBakeKey& objectKey, uint64 detail) noexcept;
+
+// 조합 진단을 더한다(object = 조합의 첫 사용자, asset = 조합 머티리얼 — 14.9.8절,
+// ExtractMaterials.cpp). node는 원인 그래프 노드다(없으면 빈 값).
+Result<void> AddMaterialDiagnostic(ExtractState& state, const MaterialRecord& record,
+                                   IgnisDiagnosticCode code, IgnisDiagnosticSeverity severity,
+                                   uint64 detail, Guid node) noexcept;
 
 // World의 모든 Level(파괴 대기 제외)을 훑어 메시 컴포넌트·광원·하늘·볼륨·portal snapshot을
 // 모은다(ExtractWorld.cpp). buildLevels는 굽기 집합이다(비면 전부).
@@ -285,6 +295,11 @@ Result<void> ResolveTextures(ExtractState& state) noexcept;
 // 인스턴스가 쓰는 머티리얼 조합을 모아 lightBake 대상으로 번역하고 상태 검사·공간 판정을 한다
 // (ExtractMaterials.cpp — 14.9.1절). 실패는 IGN033·IGN005, 근사는 IGN021이다.
 Result<void> ResolveMaterials(ExtractState& state) noexcept;
+
+// 조합마다 굽기가 닿는 텍스처를 검사해 slot의 검사 결과 번호와 크기를
+// 채운다(ExtractMaterialTextures.cpp — 14.9.4절 "검사"). 텍스처마다 한 번 열고 빌드하지 않는다. 쓸
+// 수 없는 텍스처는 IGN034, 원본 없음은 IGN023이다.
+Result<void> ResolveMaterialTextures(ExtractState& state) noexcept;
 
 // 원점을 정하고 정렬·번호를 매겨 out을 채운다(ExtractAssemble.cpp).
 Result<void> Assemble(ExtractState& state, BakeExtractResult& out) noexcept;

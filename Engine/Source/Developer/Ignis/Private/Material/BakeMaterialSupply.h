@@ -11,17 +11,19 @@
 
 // 해석기의 실제 입력 공급이다(Docs/Design/Ignis 14.9.3절 IG4a3). 문맥 값은 규칙 테이블의
 // 출처(상수·통과·기하·인스턴스·격자)대로, 상수 블록과 컬렉션은 조합 값(BakeMaterialValues)에서
-// 채운다. 텍스처는 IG4a4가 더한다.
+// 채운다. 텍스처는 SetTextures로 받은 빌드 결과다(14.9.4절).
 //
 // 사용 예:
 //   BakeMaterialSupply supply(table, values, mesh, instance, view);   // 인스턴스 공간
+//   supply.SetTextures(textures);   // slot 순, 표본하지 않는 slot은 null
 //   for (each batch) {
 //       if (auto placed = supply.SetPlace(place); !placed) { ... }
 //       if (auto done = evaluator.Evaluate(batch, supply); !done) { ... }
 //   }
 //
-// 수명: 생성자가 받은 자료와 SetPlace의 배열은 마지막 Evaluate까지 살아 있어야 한다(복사하지
-// 않는다). 스레드: 평가 작업마다 하나를 만든다(자리가 묶음마다 바뀐다). 빌린 자료는 나눠 써도 된다.
+// 수명: 생성자가 받은 자료와 SetTextures·SetPlace의 배열은 마지막 Evaluate까지 살아 있어야
+// 한다(복사하지 않는다). 스레드: 평가 작업마다 하나를 만든다(자리가 묶음마다 바뀐다). 빌린 자료는
+// 나눠 써도 된다.
 namespace rocks::bake_material {
 
 class BakeMaterialSupply final : public BakeMaterialInputs {
@@ -33,6 +35,9 @@ public:
     BakeMaterialSupply(const BakeContextTable& table, const BakeMaterialValues& values,
                        const BakeSupplyMesh& mesh, const BakeSupplyInstance& instance,
                        const BakeSupplyView& view) noexcept;
+
+    // 번역 텍스처 slot(IrModule::Textures 순)마다의 자료를 둔다(표본하지 않는 slot은 null).
+    void SetTextures(Span<const bake_texture::BakeTexture* const> textures) noexcept;
 
     // 다음 묶음의 자리를 둔다. quads와 vertices 가운데 하나만 채운다.
     // 오류(InvalidArgument — 자리는 비워진다): 둘 다 비거나 참, quad 수가 16이 아님, 홀수 texel
@@ -51,6 +56,8 @@ public:
     // 컬렉션 기본값이다. 오류: 조합 값에 없는 컬렉션·범위 밖 벡터 InvalidArgument, 칸 폭
     // TypeMismatch.
     Result<void> Collection(const material::IrValue& value, BakeMaterialSlot out) noexcept override;
+    // SetTextures로 받은 자료다(없으면 null).
+    const bake_texture::BakeTexture* Texture(uint32 slot) const noexcept override;
 
 private:
     bool ValidMesh() const noexcept;
@@ -58,6 +65,7 @@ private:
 
     const BakeContextTable& table_;
     const BakeMaterialValues& values_;
+    Span<const bake_texture::BakeTexture* const> textures_;
     BakeSupplyState state_;
 };
 

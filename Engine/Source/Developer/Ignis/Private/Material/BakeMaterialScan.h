@@ -1,5 +1,7 @@
 #pragma once
 
+#include "BakeScanTexture.h"
+
 #include <Base/Guid.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
@@ -53,7 +55,7 @@ struct BakeScanSite {
 
 struct BakeMaterialScan {
     explicit BakeMaterialScan(Allocator& allocator) noexcept
-        : unsupported(allocator), sizedTextures(allocator) {
+        : unsupported(allocator), textures(allocator), sizedTextures(allocator) {
     }
 
     // 표면 데이터 공간이다(인스턴스 값이 하나라도 닿으면 Instance).
@@ -62,8 +64,8 @@ struct BakeMaterialScan {
     Array<BakeScanSite> unsupported;
     // 처음 닿은 근사 값이다(값 번호 순 — Info IGN021 조합마다 한 번).
     Optional<BakeScanSite> approximate;
-    // 처음 닿은 미분 값(Ddx·Ddy·Implicit mip 텍스처 표본)이다. 정점 평가를 쓰는 조합이면
-    // 근사다(14.9.2절 — 부르는 쪽이 평가 방식을 보고 IGN021로 낸다).
+    // 처음 닿은 미분 값(Ddx·Ddy, gather가 아닌 Implicit·Bias mip 텍스처 표본)이다. 정점 평가를 쓰는
+    // 조합이면 근사다(14.9.2절 — 부르는 쪽이 평가 방식을 보고 IGN021로 낸다).
     Optional<BakeScanSite> derivative;
     // 처음 닿은 SubsurfaceProfile 연산이다. 굽기는 늘 기본 행을 쓰므로(결정 IGD53) 런타임 행이 다를
     // 수 있으면 근사다(ProfileApproximate).
@@ -71,11 +73,14 @@ struct BakeMaterialScan {
     // 번역에 null 아닌 SubsurfaceProfile 연산이 있다(닿지 않은 것도 본다 — null 연산은 단계 순 첫
     // profile을 쓰므로 연산 하나만 보고 정할 수 없다).
     bool assignsProfile = false;
+    // 닿은 텍스처 slot이다(읽는 값의 번호 순으로 처음 닿은 순, 겹치지 않음 — 14.9.4절 "훑기").
+    Array<BakeScanTexture> textures;
     // 닿은 TextureSize가 크기를 읽는 텍스처 slot이다(처음 닿은 순, 겹치지 않음). 상수 블록 평가가
     // 이 slot의 크기만 요구한다(EvaluateBakeMaterialConstants).
     Array<uint32> sizedTextures;
     // 처음 만난 계약 위반(모듈에 남은 SurfaceRef·AttributesRef·AggregateRef·WorldPositionTile, 범위
-    // 밖 피연산자·문맥 값 번호, 텍스처가 아닌 TextureSize 피연산자)이다(Error IGN033 detail 3).
+    // 밖 피연산자·문맥 값 번호, 텍스처가 아닌 TextureSize·TextureSample 피연산자, decal 표본)이다
+    // (Error IGN033 detail 3).
     Optional<BakeScanSite> contract;
 
     // profile 행이 조합의 런타임 행과 다를 수 있는지다(IGN021). overridden은 그 조합의 인스턴스

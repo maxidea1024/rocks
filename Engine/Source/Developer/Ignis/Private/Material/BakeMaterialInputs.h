@@ -12,11 +12,16 @@ struct IrValue;
 
 } // namespace rocks::material
 
+namespace rocks::bake_texture {
+
+struct BakeTexture;
+
+} // namespace rocks::bake_texture
+
 // 해석기의 입력 공급이다(Docs/Design/Ignis 14.9.2절 "입력 공급"). 평가기는 registry도 문맥 값
-// 테이블의 굽기 값도 모르고, 값의 출처는 이 interface 하나다. 실제 구현은 IG4a3(문맥 값·상수
-// 블록·컬렉션)·IG4a4(텍스처)가 만들고, IG4a2 시험은 시험 공급(표본점마다 정한 값)으로 평가기를
-// 돈다. 텍스처 Fetch는 IG4a4가 더한다. 픽셀 TexCoord·PixelNormal은 평가기가 채우므로
-// Extern으로 오지 않는다(14.9.2절 IG4a2b "평가기가 채우는 문맥 값").
+// 테이블의 굽기 값도 모르고, 값의 출처는 이 interface 하나다. 실제 구현은 BakeMaterialSupply고,
+// 해석기 시험은 시험 공급(표본점마다 정한 값)으로 평가기를 돈다. 픽셀 TexCoord·PixelNormal은
+// 평가기가 채우므로 Extern으로 오지 않는다(14.9.2절 IG4a2b "평가기가 채우는 문맥 값").
 //
 // 스레드: 평가 작업의 스레드에서 부른다(공급은 그 작업 동안 바뀌지 않는 값만 읽는다).
 namespace rocks::bake_material {
@@ -43,6 +48,10 @@ public:
     // 벡터 번호)를 out 한 칸(Float4)에 채운다. 오류: 값을 낼 수 없음.
     virtual Result<void> Collection(const material::IrValue& value,
                                     BakeMaterialSlot out) noexcept = 0;
+
+    // 텍스처 slot(IrModule::Textures 순)의 표본 자료다. 좌표·주소·filter·샘플 종류 처리는 평가기가
+    // 한다(14.9.4절). 이 조합이 빌드하지 않은 slot이면 null이다(평가는 InvalidArgument).
+    virtual const bake_texture::BakeTexture* Texture(uint32 slot) const noexcept = 0;
 };
 
 } // namespace rocks::bake_material

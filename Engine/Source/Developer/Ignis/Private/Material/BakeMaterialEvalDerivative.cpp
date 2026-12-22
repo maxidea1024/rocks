@@ -1,5 +1,6 @@
 #include "BakeMaterialEvalCommon.h"
 #include "BakeMaterialEvalFunctions.h"
+#include "BakeMaterialEvalQuad.h"
 
 // quad 미분이다(Docs/Design/Ignis 14.9.2절 "미분", IG4a2b — 결정 IGD43). 격자 묶음의 칸 (x, y)에서
 // Ddx = v(x | 1, y) − v(x & ~1, y), Ddy = v(x, y | 1) − v(x, y & ~1)이다(HLSL ddx_fine·ddy_fine).
@@ -30,15 +31,9 @@ Result<void> OpDerivative(const BakeMaterialEvalContext& context, const material
             continue;
         }
 
-        // quad 안의 두 칸이다(행 우선 8 × 8 — x는 bit 0, y는 bit 3).
-        const uint32 x = lane % BakeMaterialGridSide;
-        const uint32 y = lane / BakeMaterialGridSide;
-        const uint32 firstX = horizontal ? (x & ~1u) : x;
-        const uint32 secondX = horizontal ? (x | 1u) : x;
-        const uint32 firstY = horizontal ? y : (y & ~1u);
-        const uint32 secondY = horizontal ? y : (y | 1u);
-        const uint32* first = source.Lane(firstY * BakeMaterialGridSide + firstX);
-        const uint32* second = source.Lane(secondY * BakeMaterialGridSide + secondX);
+        const EvalQuadPair pair = EvalQuadPairOf(lane, horizontal);
+        const uint32* first = source.Lane(pair.first);
+        const uint32* second = source.Lane(pair.second);
         for (uint32 component = 0; component < components; ++component) {
             result[component] =
                 EvalBits(EvalFloat(second[component]) - EvalFloat(first[component]));

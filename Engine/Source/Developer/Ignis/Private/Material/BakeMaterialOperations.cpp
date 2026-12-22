@@ -14,8 +14,7 @@ struct OperationRow {
     IrOp op;
     BakeMaterialStatus status;
     // 평가 함수다. null은 상수 프로그램 전용 셋(Parameter·SubsurfaceProfile·TextureSize — 상수
-    // 블록이 값을 준다, 결정 IGD56), IG4a4가 채울 텍스처 둘(Texture·TextureSample)과 미지원 Custom
-    // 셋이다.
+    // 블록이 값을 준다, 결정 IGD56)과 미지원 Custom 셋이다.
     BakeMaterialEvalFunction evaluate;
 };
 
@@ -113,8 +112,8 @@ constexpr OperationRow Operations[] = {
     {IrOp::Pending, Exact, bake_material::OpPending},
     {IrOp::Parameter, Exact, nullptr},
     {IrOp::CollectionValue, Exact, bake_material::OpCollectionValue},
-    {IrOp::Texture, Exact, nullptr},
-    {IrOp::TextureSample, Exact, nullptr},
+    {IrOp::Texture, Exact, bake_material::OpTexture},
+    {IrOp::TextureSample, Exact, bake_material::OpTextureSample},
     {IrOp::AddressDemote, Exact, bake_material::OpAddressDemote},
     {IrOp::TextureSize, Exact, nullptr},
     {IrOp::SurfaceRef, Contract, bake_material::OpContract},

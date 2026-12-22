@@ -105,6 +105,8 @@ Result<BakeMaterialValueStatus> BuildBakeMaterialValues(Allocator& allocator,
     out.program.textures.Clear();
     out.constants.Clear();
     out.slotTextures.Clear();
+    out.slotSources.Clear();
+    out.slotExtents.Clear();
     out.collections.Clear();
     out.collectionVectors.Clear();
     out.overridesProfile = false;
