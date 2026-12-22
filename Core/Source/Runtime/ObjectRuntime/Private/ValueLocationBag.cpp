@@ -72,7 +72,7 @@ BagArrayAccess GeneratedArrayAccess() noexcept {
         return index < array.Size() ? &array[index] : nullptr;
     };
     // 원소가 예외 없이 기본 생성되는 배열만 길이 함수를 준다(생성 멤버의 resize와 같은 조건 —
-    // SoftObjectRef 원소는 allocator가 있어야 만들어진다).
+    // String·SoftObjectRef 원소는 allocator가 있어야 만들어진다).
     if constexpr (IsNothrowConstructibleV<T>) {
         access.resize = [](void* arrayValue, usize count) noexcept -> Result<void> {
             return static_cast<Array<T>*>(arrayValue)->TryResize(count);

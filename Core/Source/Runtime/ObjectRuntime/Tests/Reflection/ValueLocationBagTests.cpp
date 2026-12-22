@@ -494,8 +494,8 @@ TEST(ValueLocation_BagNegativeEnum) {
     CHECK(fixture.Finish());
 }
 
-// 생성 상자 Array의 원소 종류 전부: 원소 연산의 크기, 원소 간격, 범위 밖, 길이 함수. Soft 원소만
-// 길이 함수가 없다. 생성 상자 Set<Name>은 형식 지움 복사 함수 없이 값 연산으로 복사된다.
+// 생성 상자 Array의 원소 종류 전부: 원소 연산의 크기, 원소 간격, 범위 밖, 길이 함수. String·Soft
+// 원소만 길이 함수가 없다. 생성 상자 Set<Name>은 형식 지움 복사 함수 없이 값 연산으로 복사된다.
 TEST(ValueLocation_BagGeneratedContainerKinds) {
     struct Case {
         PropertyBagPropertyType type;
@@ -508,26 +508,27 @@ TEST(ValueLocation_BagGeneratedContainerKinds) {
     Fixture fixture;
     REQUIRE(fixture.Start());
     Allocator& allocator = fixture.allocator;
-    const Case cases[] = {{PropertyBagPropertyType::Bool, ValueKind::Bool, sizeof(bool)},
-                          {PropertyBagPropertyType::Int8, ValueKind::Int8, sizeof(int8)},
-                          {PropertyBagPropertyType::Int16, ValueKind::Int16, sizeof(int16)},
-                          {PropertyBagPropertyType::Int32, ValueKind::Int32, sizeof(int32)},
-                          {PropertyBagPropertyType::Int64, ValueKind::Int64, sizeof(int64)},
-                          {PropertyBagPropertyType::UInt8, ValueKind::UInt8, sizeof(uint8)},
-                          {PropertyBagPropertyType::UInt16, ValueKind::UInt16, sizeof(uint16)},
-                          {PropertyBagPropertyType::UInt32, ValueKind::UInt32, sizeof(uint32)},
-                          {PropertyBagPropertyType::UInt64, ValueKind::UInt64, sizeof(uint64)},
-                          {PropertyBagPropertyType::Float32, ValueKind::Float32, sizeof(float)},
-                          {PropertyBagPropertyType::Float64, ValueKind::Float64, sizeof(double)},
-                          {PropertyBagPropertyType::String, ValueKind::Utf8String, sizeof(String)},
-                          {PropertyBagPropertyType::Name, ValueKind::Name, sizeof(Name)},
-                          {PropertyBagPropertyType::Text, ValueKind::Text, sizeof(Text)},
-                          {PropertyBagPropertyType::Object, ValueKind::WeakObjectReference,
-                           sizeof(WeakObjectRef<Object>), true},
-                          {PropertyBagPropertyType::SoftObject, ValueKind::SoftObjectReference,
-                           sizeof(SoftObjectRef<Object>), true, false},
-                          {PropertyBagPropertyType::Class, ValueKind::ClassReference,
-                           sizeof(ClassRef<Object>), true}};
+    const Case cases[] = {
+        {PropertyBagPropertyType::Bool, ValueKind::Bool, sizeof(bool)},
+        {PropertyBagPropertyType::Int8, ValueKind::Int8, sizeof(int8)},
+        {PropertyBagPropertyType::Int16, ValueKind::Int16, sizeof(int16)},
+        {PropertyBagPropertyType::Int32, ValueKind::Int32, sizeof(int32)},
+        {PropertyBagPropertyType::Int64, ValueKind::Int64, sizeof(int64)},
+        {PropertyBagPropertyType::UInt8, ValueKind::UInt8, sizeof(uint8)},
+        {PropertyBagPropertyType::UInt16, ValueKind::UInt16, sizeof(uint16)},
+        {PropertyBagPropertyType::UInt32, ValueKind::UInt32, sizeof(uint32)},
+        {PropertyBagPropertyType::UInt64, ValueKind::UInt64, sizeof(uint64)},
+        {PropertyBagPropertyType::Float32, ValueKind::Float32, sizeof(float)},
+        {PropertyBagPropertyType::Float64, ValueKind::Float64, sizeof(double)},
+        {PropertyBagPropertyType::String, ValueKind::Utf8String, sizeof(String), false, false},
+        {PropertyBagPropertyType::Name, ValueKind::Name, sizeof(Name)},
+        {PropertyBagPropertyType::Text, ValueKind::Text, sizeof(Text)},
+        {PropertyBagPropertyType::Object, ValueKind::WeakObjectReference,
+         sizeof(WeakObjectRef<Object>), true},
+        {PropertyBagPropertyType::SoftObject, ValueKind::SoftObjectReference,
+         sizeof(SoftObjectRef<Object>), true, false},
+        {PropertyBagPropertyType::Class, ValueKind::ClassReference, sizeof(ClassRef<Object>),
+         true}};
     for (const Case& item : cases) {
         const PropertyBagPropertyDesc descs[] = {
             ArrayDesc(allocator, NumbersId, "Values", item.type,
