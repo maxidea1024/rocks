@@ -139,6 +139,12 @@ struct ObjectScene {
         }
 
         scene.Schema(made.tree)->contextDescs = Span<const StateTreeExternalDataDesc>(descs);
+        auto type = scene.registry.Types().Acquire(GeneratedType<TestLinkedObject>::Id());
+        if (!type) {
+            return false;
+        }
+
+        linkedType = Move(type.Value());
         first = NewObject<TestLinkedObject>("First");
         second = NewObject<TestLinkedObject>("Second");
         return !first.IsNull() && !second.IsNull();
@@ -176,6 +182,8 @@ struct ObjectScene {
     TestObjects objects;
     StateTreeExternalDataDesc descs[1];
     ValuesTree made;
+    // 문맥 객체의 형식이다. view가 빌리므로 실행보다 오래 산다.
+    TypeLease linkedType;
     ObjectHandle first;
     ObjectHandle second;
 };
@@ -185,10 +193,8 @@ struct ObjectRun : ExecRun {
     ObjectRun(ObjectScene& tree, SharedPtr<const StateTreeTemplate> templ,
               Allocator& allocator) noexcept
         : ExecRun(Move(templ), allocator), task(tree.made.task) {
-        auto type = tree.scene.registry.Types().Acquire(GeneratedType<TestLinkedObject>::Id());
-        ready = ready && type &&
-                context.SetContextDataByName("Object",
-                                             StateTreeDataView::Object(type.Value(), tree.first));
+        ready = ready && context.SetContextDataByName(
+                             "Object", StateTreeDataView::Object(tree.linkedType, tree.first));
         context.SetObjectAccess(&tree.objects);
     }
 

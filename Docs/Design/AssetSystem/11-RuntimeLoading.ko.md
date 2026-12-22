@@ -134,6 +134,10 @@ A1d(`Engine/Source/Runtime/AssetRuntime` — `AssetManager.h`, 상태: 구현)�
    - 판 id 조회: `Result<AssetId> ResolveLocalizedAsset(AssetId) const`(지금 표로 판 또는 그대로, 로드 없음 — 캐시가 원본 키와 판 키를 맞춘다, LZ5d3c). 원본 id 조회: `Result<AssetId> SourceAssetOf(AssetId) const`(판이면 그 원본, 아니면 그대로 — 매니페스트 짝 전체, Initialize가 판 순 색인을 짓는다). 오류(둘 다): 시작 전 InvalidArgument, WrongThread.
    - 오류: 시작 전 InvalidArgument, WrongThread, callback 안 WrongContext, Shutdown 뒤 ShuttingDown, 준비자(22장)·`AddEntries`가 성공한 적이 있음 Unsupported, 해석 표 `Build` 오류(앞 표 그대로). 판 표가 비어 있지 않으면 `AddEntries`가 Unsupported다(판 짝이 매니페스트 항목에 묶여 있다).
    - 시험: `AssetManagerLocalized_RequestAndDependencies`·`_SwitchCulture`·`_InFlightKeepsCulture`·`_Errors`·`_AllocationFailures`, `AssetManager_PrimaryAssetLocalized`, `AssetManagerPrepare_AssetCultureUnsupported`.
+18. **상주 객체 찾기(2026-12-23, [StateTree](../StateTree/12-GameplayStateTree.ko.md) 12.10절)**: `Result<ObjectHandle> AssetManager::FindLoadedObject(AssetId asset, StringView objectPath) const`는 이미 상주(Resident·Closing)인 에셋 안의 객체를 찾는다(UE `FSoftObjectPtr::Get`). 경로가 비었으면 대표 객체다. 로드를 시작하지 않고 lease도 만들지 않는다. Closing 단위를 되살리지도 않는다. 매 Tick 묻는 쪽이 에셋을 붙잡지 않게 하려는 것이다.
+   - 언어별 판은 17과 같이 지금 표로 바꿔 찾는다.
+   - 오류: 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 매니페스트나 패키지에 없음 NotFound, 상주가 아님 NotReady(Discarding 포함), `ObjectRegistry::FindObject`의 오류. callback·관찰자 안에서도 된다.
+   - 시험: `AssetManager_FindLoadedObject`, `AssetManagerLocalized_RequestAndDependencies`(판).
 
 ### 11.8 구현에서 정한 점(A1e — EngineAssets)
 

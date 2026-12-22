@@ -123,7 +123,7 @@ TEST(ObjectFieldView_ReadsValuesInPlace) {
     holder->inner.point.y = 3;
     holder->limit.Emplace(11);
 
-    ObjectFieldView view(fixture.registry, fixture.access);
+    ObjectFieldView view(fixture.allocator);
     CHECK(view.Value() == nullptr);
 
     ValueLocation location;
@@ -132,21 +132,25 @@ TEST(ObjectFieldView_ReadsValuesInPlace) {
     CHECK(location.Steps().IsEmpty());
     CHECK(location.CanCopy());
     CHECK(!location.IsWholeValue());
-    REQUIRE(view.Open(root.Handle(), TypeIdOf<AssignHolder>(), FieldOf<AssignHolder>("count")));
+    REQUIRE(view.Open(fixture.registry, fixture.access, root.Handle(), TypeIdOf<AssignHolder>(),
+                      FieldOf<AssignHolder>("count")));
     CHECK(view.Value() == &holder->count);
 
     REQUIRE(fixture.Resolve<AssignHolder>("label", location));
     CHECK(location.Kind() == ValueKind::Utf8String);
-    REQUIRE(view.Open(root.Handle(), TypeIdOf<AssignHolder>(), FieldOf<AssignHolder>("label")));
+    REQUIRE(view.Open(fixture.registry, fixture.access, root.Handle(), TypeIdOf<AssignHolder>(),
+                      FieldOf<AssignHolder>("label")));
     CHECK(At<String>(view, location) == &holder->label);
 
     REQUIRE(fixture.Resolve<AssignHolder>("inner.point.y", location));
     CHECK(location.Steps().Size() == 2);
-    REQUIRE(view.Open(root.Handle(), TypeIdOf<AssignHolder>(), FieldOf<AssignHolder>("inner")));
+    REQUIRE(view.Open(fixture.registry, fixture.access, root.Handle(), TypeIdOf<AssignHolder>(),
+                      FieldOf<AssignHolder>("inner")));
     CHECK(At<int32>(view, location) == &holder->inner.point.y);
 
     REQUIRE(fixture.Resolve<AssignHolder>("points[1].y", location));
-    REQUIRE(view.Open(root.Handle(), TypeIdOf<AssignHolder>(), FieldOf<AssignHolder>("points")));
+    REQUIRE(view.Open(fixture.registry, fixture.access, root.Handle(), TypeIdOf<AssignHolder>(),
+                      FieldOf<AssignHolder>("points")));
     CHECK(At<int32>(view, location) == &holder->points[1].y);
     REQUIRE(fixture.Resolve<AssignHolder>("points[2].y", location));
     CHECK(At<int32>(view, location) == nullptr);
@@ -155,12 +159,14 @@ TEST(ObjectFieldView_ReadsValuesInPlace) {
     CHECK(location.ElementAddress() != nullptr);
 
     REQUIRE(fixture.Resolve<AssignHolder>("pair[1].x", location));
-    REQUIRE(view.Open(root.Handle(), TypeIdOf<AssignHolder>(), FieldOf<AssignHolder>("pair")));
+    REQUIRE(view.Open(fixture.registry, fixture.access, root.Handle(), TypeIdOf<AssignHolder>(),
+                      FieldOf<AssignHolder>("pair")));
     CHECK(At<int32>(view, location) == &holder->pair[1].x);
 
     REQUIRE(fixture.Resolve<AssignHolder>("limit", location));
     CHECK(location.Kind() == ValueKind::Optional);
-    REQUIRE(view.Open(root.Handle(), TypeIdOf<AssignHolder>(), FieldOf<AssignHolder>("limit")));
+    REQUIRE(view.Open(fixture.registry, fixture.access, root.Handle(), TypeIdOf<AssignHolder>(),
+                      FieldOf<AssignHolder>("limit")));
     CHECK(At<Optional<int32>>(view, location) == &holder->limit);
 
     view.Close();
@@ -179,14 +185,16 @@ TEST(ObjectFieldView_ReadsReferences) {
     CHECK(location.Kind() == ValueKind::WeakObjectReference);
     CHECK(location.TargetType() == TypeIdOf<AssignTarget>());
 
-    ObjectFieldView view(fixture.registry, fixture.access);
-    REQUIRE(view.Open(root.Handle(), TypeIdOf<AssignHolder>(), FieldOf<AssignHolder>("peer")));
+    ObjectFieldView view(fixture.allocator);
+    REQUIRE(view.Open(fixture.registry, fixture.access, root.Handle(), TypeIdOf<AssignHolder>(),
+                      FieldOf<AssignHolder>("peer")));
     CHECK(view.Value() == &holder->peer);
 
     REQUIRE(fixture.Resolve<AssignHolder>("next", location));
     CHECK(location.Kind() == ValueKind::ObjectReference);
     CHECK(location.TargetType() == TypeIdOf<AssignTarget>());
-    REQUIRE(view.Open(root.Handle(), TypeIdOf<AssignHolder>(), FieldOf<AssignHolder>("next")));
+    REQUIRE(view.Open(fixture.registry, fixture.access, root.Handle(), TypeIdOf<AssignHolder>(),
+                      FieldOf<AssignHolder>("next")));
     CHECK(view.Value() == &holder->next);
 }
 
@@ -199,22 +207,25 @@ TEST(ObjectFieldView_ReadsBits) {
     child->off = 1;
     child->flags.second = 1;
 
-    ObjectFieldView view(fixture.registry, fixture.access);
+    ObjectFieldView view(fixture.allocator);
     ValueLocation location;
     // 기반 클래스로 푼 필드를 파생 객체에서 읽는다.
     REQUIRE(fixture.Resolve<BitfieldHolder>("off", location));
     REQUIRE(location.IsBit());
     CHECK(location.Kind() == ValueKind::Bool);
     CHECK(location.Steps().IsEmpty());
-    REQUIRE(view.Open(root.Handle(), TypeIdOf<BitfieldHolder>(), FieldOf<BitfieldHolder>("off")));
+    REQUIRE(view.Open(fixture.registry, fixture.access, root.Handle(), TypeIdOf<BitfieldHolder>(),
+                      FieldOf<BitfieldHolder>("off")));
     CHECK(location.ReadBit()(view.Value()));
     REQUIRE(fixture.Resolve<BitfieldHolder>("on", location));
-    REQUIRE(view.Open(root.Handle(), TypeIdOf<BitfieldHolder>(), FieldOf<BitfieldHolder>("on")));
+    REQUIRE(view.Open(fixture.registry, fixture.access, root.Handle(), TypeIdOf<BitfieldHolder>(),
+                      FieldOf<BitfieldHolder>("on")));
     CHECK(!location.ReadBit()(view.Value()));
 
     REQUIRE(fixture.Resolve<BitfieldHolder>("flags.second", location));
     REQUIRE(location.IsBit());
-    REQUIRE(view.Open(root.Handle(), TypeIdOf<BitfieldHolder>(), FieldOf<BitfieldHolder>("flags")));
+    REQUIRE(view.Open(fixture.registry, fixture.access, root.Handle(), TypeIdOf<BitfieldHolder>(),
+                      FieldOf<BitfieldHolder>("flags")));
     CHECK(location.ReadBit()(At<void>(view, location)));
 }
 
@@ -232,25 +243,28 @@ TEST(ObjectFieldView_ReadsThroughGetter) {
     uint32 calls = 0;
     widget->counter = &calls;
 
-    ObjectFieldView view(fixture.registry, fixture.access);
+    ObjectFieldView view(fixture.allocator);
     ValueLocation location;
     REQUIRE(fixture.Resolve<GetterWidgetChild>("level", location));
-    REQUIRE(view.Open(root.Handle(), TypeIdOf<GetterWidget>(), FieldOf<GetterWidget>("level")));
+    REQUIRE(view.Open(fixture.registry, fixture.access, root.Handle(), TypeIdOf<GetterWidget>(),
+                      FieldOf<GetterWidget>("level")));
     const int32* const level = At<int32>(view, location);
     REQUIRE(level);
     CHECK(*level == 7);
     CHECK(calls == 1);
 
     REQUIRE(fixture.Resolve<GetterWidgetChild>("items[1]", location));
-    REQUIRE(view.Open(root.Handle(), TypeIdOf<GetterWidget>(), FieldOf<GetterWidget>("items")));
+    REQUIRE(view.Open(fixture.registry, fixture.access, root.Handle(), TypeIdOf<GetterWidget>(),
+                      FieldOf<GetterWidget>("items")));
     const int32* const item = At<int32>(view, location);
     REQUIRE(item);
     CHECK(*item == 20);
     CHECK(calls == 2);
 
     widget->failFill = true;
-    CHECK(ErrorOf(view.Open(root.Handle(), TypeIdOf<GetterWidget>(),
-                            FieldOf<GetterWidget>("doubled"))) == ErrorCode::OutOfMemory);
+    CHECK(ErrorOf(view.Open(fixture.registry, fixture.access, root.Handle(),
+                            TypeIdOf<GetterWidget>(), FieldOf<GetterWidget>("doubled"))) ==
+          ErrorCode::OutOfMemory);
     CHECK(view.Value() == nullptr);
 }
 
@@ -265,8 +279,9 @@ TEST(ObjectFieldView_BlocksWritesWhileOpen) {
     value.kind = ValueKind::Int32;
     value.signedInteger = 4;
 
-    ObjectFieldView view(fixture.registry, fixture.access);
-    REQUIRE(view.Open(root.Handle(), TypeIdOf<AssignHolder>(), count));
+    ObjectFieldView view(fixture.allocator);
+    REQUIRE(view.Open(fixture.registry, fixture.access, root.Handle(), TypeIdOf<AssignHolder>(),
+                      count));
     CHECK(ErrorOf(PathWrite(fixture.registry, fixture.access, root.Handle(), path, value)) ==
           ErrorCode::Busy);
     view.Close();
@@ -278,19 +293,21 @@ TEST(ObjectFieldView_ReportsFailures) {
     REQUIRE(fixture.Start());
     auto root = fixture.Make<AssignHolder>();
     const Guid count = FieldOf<AssignHolder>("count");
-    ObjectFieldView view(fixture.registry, fixture.access);
-    REQUIRE(view.Open(root.Handle(), TypeIdOf<AssignHolder>(), count));
+    ObjectFieldView view(fixture.allocator);
+    REQUIRE(view.Open(fixture.registry, fixture.access, root.Handle(), TypeIdOf<AssignHolder>(),
+                      count));
 
     // 실패하면 앞에 연 것도 닫힌다.
-    CHECK(ErrorOf(view.Open(root.Handle(), TypeIdOf<BitfieldHolder>(), count)) ==
-          ErrorCode::TypeMismatch);
+    CHECK(ErrorOf(view.Open(fixture.registry, fixture.access, root.Handle(),
+                            TypeIdOf<BitfieldHolder>(), count)) == ErrorCode::TypeMismatch);
     CHECK(view.Value() == nullptr);
-    CHECK(ErrorOf(view.Open(root.Handle(), TypeIdOf<AssignHolder>(),
-                            FieldOf<BitfieldHolder>("on"))) == ErrorCode::NotFound);
-    CHECK(!view.Open({}, TypeIdOf<AssignHolder>(), count));
+    CHECK(ErrorOf(view.Open(fixture.registry, fixture.access, root.Handle(),
+                            TypeIdOf<AssignHolder>(), FieldOf<BitfieldHolder>("on"))) ==
+          ErrorCode::NotFound);
+    CHECK(!view.Open(fixture.registry, fixture.access, {}, TypeIdOf<AssignHolder>(), count));
 
     auto holderType = fixture.types.Acquire(TypeIdOf<AssignHolder>());
-    auto pointType = fixture.types.Acquire(TypeIdOf<AssignPoint>());
+    auto pointType = fixture.types.AcquireValueType(TypeIdOf<AssignPoint>(), TypeKind::Struct);
     REQUIRE(holderType && pointType);
     ValueLocation location;
     PropertyPathFailure failure;
@@ -312,7 +329,41 @@ TEST(ObjectFieldView_ReportsFailures) {
     const ObjectHandle dead = root.Handle();
     root.Reset();
     REQUIRE(fixture.registry.Collect(fixture.access));
-    CHECK(!view.Open(dead, TypeIdOf<AssignHolder>(), count));
+    CHECK(!view.Open(fixture.registry, fixture.access, dead, TypeIdOf<AssignHolder>(), count));
+}
+
+// 다른 registry의 실행 문맥 안에서도 연다(World Tick 안에서 에셋 읽기). getter도 그 객체의
+// 문맥에서 돈다. 같은 view로 다른 registry의 객체를 이어서 연다.
+TEST(ObjectFieldView_OpensInsideAnotherContext) {
+    Fixture assets;
+    REQUIRE(assets.Start());
+    ObjectRegistry world(assets.allocator, assets.types, {0x4f464c46, 1});
+    const ObjectAccessContext worldAccess = world.OwnerAccess();
+    auto near = world.NewObject<AssignHolder>(worldAccess, TypeIdOf<AssignHolder>(), {}, {});
+    REQUIRE(near);
+    auto plain = assets.Make<AssignHolder>();
+    AssignHolder* const holder = assets.Get(plain);
+    REQUIRE(holder != nullptr);
+    auto widget = assets.Make<GetterWidget>();
+    const Guid count = FieldOf<AssignHolder>("count");
+
+    ObjectAccessScope scope(worldAccess);
+    ObjectFieldView view(assets.allocator);
+    REQUIRE(view.Open(world, worldAccess, near.Value().Handle(), TypeIdOf<AssignHolder>(), count));
+    const void* const first = view.Value();
+    REQUIRE(
+        view.Open(assets.registry, assets.access, plain.Handle(), TypeIdOf<AssignHolder>(), count));
+    CHECK(view.Value() == &holder->count && view.Value() != first);
+    CHECK(view.Open(assets.registry, assets.access, widget.Handle(), TypeIdOf<GetterWidget>(),
+                    FieldOf<GetterWidget>("level")));
+    // 다른 registry의 객체는 없는 객체다.
+    CHECK(ErrorOf(view.Open(world, worldAccess, plain.Handle(), TypeIdOf<AssignHolder>(), count)) ==
+          ErrorCode::StaleHandle);
+    CHECK(view.Value() == nullptr);
+
+    auto current = ObjectAccessScope::Current();
+    REQUIRE(current);
+    CHECK(current.Value().context == worldAccess.context);
 }
 
 // 경로 thunk가 없는 필드는 값 자리를 주지 못한다.
@@ -337,11 +388,11 @@ TEST(ObjectFieldView_NeedsPathAccess) {
     const ObjectAccessContext access = registry.OwnerAccess();
     auto root = registry.NewObject<BitfieldHolder>(access, TypeIdOf<BitfieldHolder>(), {}, {});
     REQUIRE(root);
-    ObjectFieldView view(registry, access);
-    CHECK(ErrorOf(view.Open(root.Value().Handle(), TypeIdOf<BitfieldHolder>(), on)) ==
-          ErrorCode::Unsupported);
+    ObjectFieldView view(allocator);
+    CHECK(ErrorOf(view.Open(registry, access, root.Value().Handle(), TypeIdOf<BitfieldHolder>(),
+                            on)) == ErrorCode::Unsupported);
     CHECK(view.Value() == nullptr);
-    CHECK(view.Open(root.Value().Handle(), TypeIdOf<BitfieldHolder>(),
+    CHECK(view.Open(registry, access, root.Value().Handle(), TypeIdOf<BitfieldHolder>(),
                     FieldOf<BitfieldHolder>("off")));
 
     auto lease = types.Acquire(TypeIdOf<BitfieldHolder>());

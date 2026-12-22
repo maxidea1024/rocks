@@ -25,8 +25,12 @@ constexpr const char* NoRootError = "State Tree ({Asset}) has no root state";
 constexpr const char* LinkedWarning =
     "State Tree ({Asset}) can't prepare one of its linked state trees: {Error}";
 
-// 쌓인 읽기 가운데 첫 것만 끝내고, slot의 통지가 올 때까지 돌린다.
+// 요청한 읽기를 시작시킨 뒤 첫 것만 끝내고, slot의 통지가 올 때까지 돌린다.
 bool FinishFirst(AssetBrainScene& scene, uint32 slot) noexcept {
+    if (!scene.trees.cooked.manager->Pump()) {
+        return false;
+    }
+
     scene.trees.cooked.io.Complete(1);
     for (uint32 round = 0; round < PumpRounds && scene.Waits(slot); ++round) {
         scene.trees.cooked.worker.RunAll();

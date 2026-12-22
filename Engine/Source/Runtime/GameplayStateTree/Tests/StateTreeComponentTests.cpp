@@ -233,7 +233,9 @@ TEST(StateTreeComponent_ContextIsNeeded) {
     scene.Start();
     CHECK(scene.Running() && log.Count("T", TestCall::EnterState) == 2);
 
-    // Pawn이 사라졌으면 나가지 못하고 버린다.
+    // 놓은 Pawn이 사라졌으면 나가지 못하고 버린다. 맡은 채로 없애면 controller도 사라진다.
+    CHECK(scene.game.Current().With<Controller>(
+        controller, [](Controller& value) noexcept { value.UnPossess(); }));
     REQUIRE(scene.game.Current().DestroyActor(pawn));
     scene.Frames(2);
     CHECK(scene.Running());

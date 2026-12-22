@@ -313,7 +313,7 @@ TEST(StateTreeMoveToTask_FindsTheTaskOwner) {
     REQUIRE(scene.Open());
     World& world = scene.fixture.Current();
     const TypeId owner = GeneratedType<IGameplayTaskOwner>::Id();
-    CHECK(!world.FindComponent(scene.agent.ai, owner).IsNull());
+    CHECK(world.FindComponent(scene.agent.pawn, owner) == scene.agent.tasks);
     CHECK(world.FindComponent(SpawnMarker(world, Goal), owner).IsNull());
 }
 

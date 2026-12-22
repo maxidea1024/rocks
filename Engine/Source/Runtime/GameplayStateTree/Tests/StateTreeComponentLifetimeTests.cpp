@@ -86,6 +86,10 @@ TEST(StateTreeComponentLifetime_UnPossessExits) {
     REQUIRE(scene.game.Start());
     const ObjectHandle pawn = scene.game.Spawn<Pawn>();
     REQUIRE(scene.Open(scene.game.SpawnController(pawn)) && scene.Set());
+    // controller가 시작한 뒤에 붙인 컴포넌트라 brain으로 정해 준다.
+    auto chosen = scene.game.Current().With<AiController>(
+        scene.actor, [&](AiController& value) noexcept { return value.SetBrain(scene.brain); });
+    REQUIRE(chosen);
     scene.Frames(1);
     REQUIRE(scene.Running());
     CHECK(scene.game.Current().With<Controller>(

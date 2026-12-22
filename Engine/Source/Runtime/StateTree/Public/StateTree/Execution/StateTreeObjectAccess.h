@@ -7,6 +7,7 @@
 #include <Object/ObjectFieldView.h>
 #include <Object/ObjectHandle.h>
 #include <Object/SoftObjectRef.h>
+#include <StateTree/Execution/StateTreeObjectHome.h>
 #include <StateTree/Execution/StateTreeObjectState.h>
 
 namespace rocks {
@@ -59,17 +60,17 @@ public:
 
     // object를 가리키는 Soft 참조를 out에 쓴다. 빈 handle이면 null 참조다. 오류: 패키지 밖 객체면
     // NotFound, 접근의 오류, 할당 실패. 실패하면 out은 그대로다.
-    Result<void> MakeSoftReference(ObjectHandle object, SoftObjectRef<Object>& out) const noexcept;
+    virtual Result<void> MakeSoftReference(ObjectHandle object,
+                                           SoftObjectRef<Object>& out) const noexcept;
 
-    // 객체 필드를 빌려 읽는 닫힌 view다. 객체가 없는 것으로 볼지는 부르는 쪽이 IsValid로 먼저
-    // 묻는다.
+    // object의 필드를 view로 빌린다. 객체가 없는 것으로 볼지는 부르는 쪽이 IsValid로 먼저 묻는다.
+    // 오류는 ObjectFieldView::Open과 같다.
     //
     // 사용 예:
-    //   ObjectFieldView view = objects.MakeFieldView();
-    //   if (objects.IsValid(actor) && view.Open(actor, classType, field)) { ... }
-    ObjectFieldView MakeFieldView() const noexcept {
-        return ObjectFieldView(registry_, access_);
-    }
+    //   ObjectFieldView view(allocator);
+    //   if (objects.IsValid(actor) && objects.OpenField(view, actor, classType, field)) { ... }
+    Result<void> OpenField(ObjectFieldView& view, ObjectHandle object, TypeId classType,
+                           const Guid& field) const noexcept;
 
     // 파생 클래스가 더 주는 것이다(없으면 nullptr — Docs/Design/StateTree 12.2절). 노드가
     // StateTreeBuildContext::RequireObjectService<T>로 바라면 그것이 없는 실행은 시작하지 못한다.
@@ -85,6 +86,14 @@ public:
     virtual const void* FindServiceByKey(const void* key) const noexcept {
         static_cast<void>(key);
         return nullptr;
+    }
+
+protected:
+    // object가 든 registry다. 기본은 생성자가 받은 것이다. 다른 registry의 객체도 다루는 파생
+    // 클래스가 바꾼다. 어느 registry의 것도 아니면 기본을 준다(그 뒤의 접근이 없는 객체로 본다).
+    virtual StateTreeObjectHome HomeOf(ObjectHandle object) const noexcept {
+        static_cast<void>(object);
+        return {&registry_, access_};
     }
 
 private:

@@ -33,7 +33,7 @@ StateTreeCopyBatchResult StateTreeExecutionCore::CopyFromObject(uint32 index, vo
     }
 
     // 다음 객체를 찾을 때까지 앞 필드를 빌려 둔다. 다시 열면 앞의 것은 닫힌다.
-    ObjectFieldView view = objects->MakeFieldView();
+    ObjectFieldView view(data_.allocator_);
     void* value = sourceRoot;
     ErrorCode code = ErrorCode::None;
     for (const StateTreeObjectHop& hop :
@@ -53,7 +53,7 @@ StateTreeCopyBatchResult StateTreeExecutionCore::CopyFromObject(uint32 index, vo
             break;
         }
 
-        if (auto opened = view.Open(object, hop.classType, hop.field); !opened) {
+        if (auto opened = objects->OpenField(view, object, hop.classType, hop.field); !opened) {
             code = opened.Error();
             break;
         }

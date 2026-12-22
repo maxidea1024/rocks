@@ -1,6 +1,8 @@
 #include "StateTreeComponentAssetTestSupport.h"
 
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
+#include <Object/ObjectAccessContext.h>
+#include <Object/ObjectFieldView.h>
 #include <Platform/Fatal.h>
 #include <StateTree/Conditions/StateTreeCompareDistanceCondition.generated.h>
 #include <StateTree/Conditions/StateTreeCompareDistanceCondition.h>
@@ -82,7 +84,8 @@ TEST(StateTreeObjectBinding_ReadsTheRootComponent) {
     CHECK(bare.Start() == StateTreeRunStatus::Running && bare.run.ActiveIs("Root.Far"));
 }
 
-// Soft 참조는 이미 로드된 에셋만 찾고 로드를 시작하지 않는다.
+// Soft 참조는 이미 로드된 에셋만 찾고 로드를 시작하지 않는다. 에셋은 World의 것이 아닌 registry에
+// 있다.
 TEST(StateTreeObjectBinding_FindsLoadedAssets) {
     AssetBrainScene scene;
     REQUIRE(scene.Open());
@@ -109,6 +112,19 @@ TEST(StateTreeObjectBinding_FindsLoadedAssets) {
     CHECK(Loaded(access, other).IsNull());
     REQUIRE(other.TryAssign(TreeAsset(MissingTree), StringView()));
     CHECK(Loaded(access, other).IsNull());
+
+    // World의 실행 문맥 안에서도 에셋의 필드를 읽고 참조를 만든다. World 객체도 전처럼 읽는다.
+    ObjectAccessScope scope(scene.world.Current().Access());
+    REQUIRE(made.TryAssign(AssetId{}, StringView()));
+    REQUIRE(access.MakeSoftReference(loaded, made));
+    CHECK(made == guard);
+    ObjectFieldView view(scene.world.allocator);
+    REQUIRE(access.OpenField(view, loaded, TypeIdOf<StateTree>(),
+                             ClassSegment<StateTree>("subTrees").field));
+    CHECK(static_cast<const ObjectRefArray<StateTreeState>*>(view.Value())->Size() != 0);
+    CHECK(access.OpenField(view, scene.actor, TypeIdOf<Actor>(),
+                           ClassSegment<Actor>("rootComponent").field));
+    CHECK(access.IsA(scene.actor, TypeIdOf<Actor>()));
 }
 
 } // namespace state_tree_object_binding_tests_file

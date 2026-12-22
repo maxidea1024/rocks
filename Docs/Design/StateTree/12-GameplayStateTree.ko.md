@@ -369,9 +369,10 @@ binding 소스 경로가 객체 안으로 들어간다. 예: 문맥 Actor의 `ro
 - 할당에 실패하면 Error 뒤 tree가 실패한다.
 - 객체 접근이 없으면 Start·Tick이 Error `State Tree ({Asset}) needs object access ({Code})` 뒤 실패한다.
 - 객체 → Soft는 객체가 든 패키지의 `AssetId`와 객체 경로다. 에셋에 들지 않은 객체면 건너뛴다. 모든 Actor와 그 컴포넌트가 그렇다. 레벨에 배치한 Actor도 Outer가 없어 패키지를 알 수 없다(LP-W1). Actor는 `WeakObjectRef`에 묶는다. 빈 참조는 빈 참조가 된다.
-- `StateTreeWorldAccess::FindLoaded`는 World의 `ComponentAssetLoader`가 쓰는 `AssetManager`에 이미 로드된 패키지에서 찾는다.
+- `StateTreeWorldAccess::FindLoaded`는 World의 `ComponentAssetLoader`가 쓰는 `AssetManager`의 `FindLoadedObject`([AssetSystem](../AssetSystem/11-RuntimeLoading.ko.md) 11.7절 18)로 찾는다. 언어별 판이 있으면 지금 언어의 판이다. 그 판의 객체를 Soft 참조로 만들면 원본 에셋을 가리킨다. 이렇게 하면 에셋에 적어 둔 참조와 같다.
+- World의 객체와 로드된 에셋은 서로 다른 `ObjectRegistry`에 있다(SRD120). 접근은 객체마다 그 객체가 든 registry와 문맥을 고른다(`StateTreeObjectAccess::HomeOf`). 유효한지, 클래스가 무엇인지, 필드 값, Soft 참조 만들기가 모두 그렇다. 그래서 한 경로가 World의 객체에서 에셋으로 이어질 수 있다.
 
-**Core `ObjectFieldView`**: 객체 필드 하나를 열어 그 값의 주소를 주는 읽기 전용 view다. 경로를 문자열로 찾지 않고 클래스 id와 필드 id로 연다. 컴파일의 `ResolveObjectValueLocation`이 같은 필드 id로 필드 안의 자리를 미리 푼다. 필드의 형식과 자리는 생성 코드의 경로 연산 `PathOperation::Locate`가 알려 준다.
+**Core `ObjectFieldView`**: 객체 필드 하나를 열어 그 값의 주소를 주는 읽기 전용 view다. 경로를 문자열로 찾지 않고 클래스 id와 필드 id로 연다. 열 때마다 registry를 받고, 여는 동안 그 registry의 문맥을 실행 문맥으로 쓴다. 그래서 World Tick 안에서도 에셋의 필드를 읽는다. 컴파일의 `ResolveObjectValueLocation`이 같은 필드 id로 필드 안의 자리를 미리 푼다. 필드의 형식과 자리는 생성 코드의 경로 연산 `PathOperation::Locate`가 알려 준다.
 
 | 번호 | 결정 | 까닭 |
 |---|---|---|
@@ -383,9 +384,9 @@ binding 소스 경로가 객체 안으로 들어간다. 예: 문맥 Actor의 `ro
 
 | 시험 | 보는 것 |
 |---|---|
-| `ObjectFieldView_ReadsValuesInPlace`·`_ReadsReferences`·`_ReadsBits`·`_ReadsThroughGetter`·`_BlocksWritesWhileOpen`·`_ReportsFailures`·`_NeedsPathAccess` | Core view: 값의 자리, 참조, bit, getter 복사본, 여는 동안의 쓰기 거부, 오류, 경로 thunk 없는 필드 |
+| `ObjectFieldView_ReadsValuesInPlace`·`_ReadsReferences`·`_ReadsBits`·`_ReadsThroughGetter`·`_BlocksWritesWhileOpen`·`_ReportsFailures`·`_NeedsPathAccess`·`_OpensInsideAnotherContext` | Core view: 값의 자리, 참조, bit, getter 복사본, 여는 동안의 쓰기 거부, 오류, 경로 thunk 없는 필드, 다른 registry의 문맥 안 |
 | `StateTreeBindingObject_ReadsFields`·`_FollowsReferences`·`_StartsFromNodeValues`·`_StartsFromParameters` | 필드 종류와 변환, 참조 셋과 다시 따라가기, 노드 값의 참조와 파생 클래스, 매개변수 묶음의 참조와 짧은 배열 |
 | `StateTreeBindingObject_WritesReferences` | 객체와 `ObjectRef` → weak·Soft, 빈 참조 |
 | `StateTreeBindingObject_SkipsOnlyThatCopy`·`_NeedsObjectAccess`·`_AllocationFailure` | 건너뛰기, 객체 접근 요구, 할당 실패 |
 | `StateTreeBindingObject_CompileErrors`·`_RejectsWritesAndReferences`·`_RejectsOutputToStrongReferences` | 못 푸는 경로와 클래스, 출력·property ref·ref가 든 필드, 문맥 struct의 `ObjectRef`에 쓰는 출력 |
-| `StateTreeObjectBinding_ReadsTheRootComponent`·`_FindsLoadedAssets` | 문맥 Actor의 뿌리 컴포넌트 위치, World의 로드된 에셋 |
+| `StateTreeObjectBinding_ReadsTheRootComponent`·`_FindsLoadedAssets` | 문맥 Actor의 뿌리 컴포넌트 위치, World의 로드된 에셋(찾기, 클래스, World 문맥 안의 필드 읽기, 다시 참조로) |

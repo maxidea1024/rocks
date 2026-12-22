@@ -8,6 +8,7 @@
 
 namespace rocks {
 
+class AssetManager;
 class StateTreeBuildContext;
 class StateTreeExecutionContext;
 class World;
@@ -72,15 +73,27 @@ public:
     // 파괴를 기다리는 Actor와 Component도 없는 것이다(UE IsValid). BeginExit 안에서는 예외가 있다.
     StateTreeObjectState Inspect(ObjectHandle object) const noexcept override;
 
-    // World가 쓰는 AssetManager가 이미 로드한 객체다(Docs/Design/StateTree 12.10절).
+    // World가 쓰는 AssetManager가 이미 로드한 객체다(Docs/Design/StateTree 12.10절). 언어별 판이
+    // 있으면 지금 언어의 판이다.
     Result<ObjectHandle> FindLoaded(const SoftObjectRef<Object>& reference) const noexcept override;
+
+    // 언어별 판의 객체는 원본 에셋을 가리키는 참조가 된다(UE의 패키지 이름은 언어와 무관하다).
+    Result<void> MakeSoftReference(ObjectHandle object,
+                                   SoftObjectRef<Object>& out) const noexcept override;
 
     // Actor의 위치다. 없거나 Actor가 아니면 0이다.
     Vec3d ActorLocation(ObjectHandle actor) const noexcept;
 
     const void* FindServiceByKey(const void* key) const noexcept override;
 
+protected:
+    // 로드된 에셋은 AssetManager의 registry에 있다.
+    StateTreeObjectHome HomeOf(ObjectHandle object) const noexcept override;
+
 private:
+    // World가 쓰는 AssetManager다. 없으면 null이다.
+    AssetManager* Assets() const noexcept;
+
     bool IsLeaving(ObjectHandle object) const noexcept;
 
     World& world_;

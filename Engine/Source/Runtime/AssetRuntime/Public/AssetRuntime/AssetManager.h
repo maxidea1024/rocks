@@ -436,6 +436,19 @@ public:
     //   if (!lease) { return lease.Error(); }
     Result<AssetLease> AcquireResidentLease(AssetId asset) noexcept;
 
+    // 이미 상주(Resident·Closing)인 asset 안의 객체다(11.7절 18 — UE FSoftObjectPtr::Get). 로드를
+    // 시작하지 않고 상주를 붙잡지도 않는다. objectPath가 비었으면 대표 객체다. 받은 handle은
+    // Registry()의 것이고 다음 Pump 뒤에는 회수되었을 수 있다. 오래 쥐려면 AcquireResidentLease를
+    // 쓴다. Game 스레드.
+    //
+    // 사용 예:
+    //   auto found = manager.FindLoadedObject(reference.asset, reference.objectPath.View());
+    //   if (!found) { return; }  // 아직 로드되지 않았다
+    //
+    // 오류: 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 매니페스트나 패키지에
+    // 없음 NotFound, 상주가 아님 NotReady, ObjectRegistry::FindObject의 오류.
+    Result<ObjectHandle> FindLoadedObject(AssetId asset, StringView objectPath) const noexcept;
+
     // lease의 에셋이 직접 Hard로 기대는 상주 에셋의 lease(scope 없음)를 매니페스트 순서로 out
     // 뒤에 붙인다(로드를 시작하지 않는다). 언어별 판은 lease의 에셋을 로드할 때 실제로 이은
     // 것이다 — 그 뒤 SetAssetCulture로 언어가 바뀌면 AcquireResidentLease(원본)는 다른 판을
@@ -542,7 +555,8 @@ public:
 
     // 에셋 언어를 정한다(Localization 6.5절 LZ5d3b, UE 현재 언어의 LocalizedPackages). 매니페스트의
     // 언어별 판 짝 테이블과 culture로 해석 표를 다시 짓고, 다음 요청부터 원본 AssetId를 그 언어의
-    // 판으로 바꾼다 — RequestAsset·LoadBlocking·RunWhenReady·AcquireResidentLease·LoadPrimaryAsset·
+    // 판으로 바꾼다 —
+    // RequestAsset·LoadBlocking·RunWhenReady·AcquireResidentLease·FindLoadedObject·LoadPrimaryAsset·
     // EstimatePrimaryAsset의 대상과 로드하는 Hard 의존·import(티켓·lease의 Asset()은 판이다).
     // FindByPath·AssetType·lease를 받는 API·AddEntries는 바꾸지 않는다. 처음은 원본(빈 표)이고,
     // 원문 언어(en)는 en 계열 지역 판(en-US 등)이 없는 한 원본이고 pseudo 언어는 언제나 원본이다.

@@ -19,6 +19,7 @@ using namespace gameplay_state_tree_test;
 
 constexpr int32 GivenValue = 30;
 constexpr Guid InstanceId{0x5354435900000001ull, 1};
+constexpr ContextId SourceContext{0x5354435900000002ull, 1};
 
 constexpr const char* WaitsInfo = "State Tree start of actor {Owner} waits for its assets";
 constexpr const char* RequestWarning = "State Tree {Asset} could not be requested: {Error}";
@@ -46,16 +47,71 @@ bool Watch(AssetBrainScene& scene, ObjectHandle level) noexcept {
     world.ForEachActor([&](ObjectHandle actor) noexcept {
         auto owner =
             world.With<Actor>(actor, [](Actor& value) noexcept { return value.GetLevel(); });
-        if (owner && owner.Value() == level) {
+        const ObjectHandle brain = world.FindComponent<StateTreeComponent>(actor);
+        if (owner && owner.Value() == level && !brain.IsNull()) {
             scene.actor = actor;
+            scene.brain = brain;
         }
     });
-    if (scene.actor.IsNull()) {
+    return !scene.actor.IsNull();
+}
+
+// Caller를 돌리고 태그 Game.Mode.Fight를 Archer로 바꾸는 Actor 하나가 있는 레벨을 body로 만든다.
+// 게임 World에서 만든 Actor는 저장 대상이 아니므로 따로 연 편집 World에서 만든다.
+bool EncodeStored(AssetBrainScene& scene, LevelBodyEncodeResult& body) noexcept {
+    Allocator& allocator = scene.world.allocator;
+    TypeRegistry& types = scene.world.engine->Types();
+    WorldDesc desc;
+    desc.name = "Source";
+    desc.context = SourceContext;
+    desc.kind = WorldKind::Editor;
+    auto made = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+    if (!made) {
         return false;
     }
 
-    scene.brain = world.FindComponent<StateTreeComponent>(scene.actor);
-    return !scene.brain.IsNull();
+    World& source = *made.Value();
+    ObjectAccessScope access(source.Access());
+    if (!source.Initialize()) {
+        return false;
+    }
+
+    const auto encode = [&]() noexcept {
+        auto level = source.CreateLevel("Stored");
+        if (!level) {
+            return false;
+        }
+
+        SpawnParams params;
+        params.level = level.Value();
+        auto stored = source.SpawnActor<Actor>(params);
+        if (!stored) {
+            return false;
+        }
+
+        auto added = source.AddComponent<StateTreeComponent>(stored.Value());
+        if (!added) {
+            return false;
+        }
+
+        auto set = source.With<StateTreeComponent>(
+            added.Value(), [&](StateTreeComponent& component) noexcept {
+                StateTreeSoftReference caller(allocator);
+                StateTreeSoftReference archer(allocator);
+                return scene.Refer(CallerTree, caller) &&
+                       scene.Refer(ArcherTree, archer, &GivenValue) &&
+                       component.SetStateTreeReference(caller).IsOk() &&
+                       component
+                           .AddLinkedStateTreeOverride(scene.tags.Of("Game.Mode.Fight"), archer)
+                           .IsOk();
+            });
+        return set && set.Value() &&
+               EncodeLevelBody(allocator, source.Objects(), types, source.Access(), level.Value(),
+                               LevelSaveConfig::Cooked, body)
+                   .IsOk();
+    };
+    const bool encoded = encode();
+    return source.Shutdown().IsOk() && encoded;
 }
 
 } // namespace
@@ -298,27 +354,10 @@ TEST(StateTreeComponentAsset_CookedLevel) {
     AssetBrainScene scene;
     REQUIRE(scene.Open());
     World& world = scene.world.Current();
-    auto level = world.CreateLevel("Stored");
-    REQUIRE(level);
-    SpawnParams params;
-    params.level = level.Value();
-    auto stored = world.SpawnActorDeferred<Actor>(params);
-    REQUIRE(stored);
-    auto added = world.AddComponent<StateTreeComponent>(stored.Value());
-    REQUIRE(added);
-    scene.brain = added.Value();
-    CHECK(scene.On([&](StateTreeComponent& component) noexcept {
-        StateTreeSoftReference reference(scene.world.allocator);
-        return scene.Refer(CallerTree, reference) &&
-               component.SetStateTreeReference(reference).IsOk();
-    }));
-    REQUIRE(scene.Override("Game.Mode.Fight", ArcherTree, &GivenValue));
-
     Allocator& allocator = scene.world.allocator;
     TypeRegistry& types = world.Objects().Types();
     LevelBodyEncodeResult body(allocator);
-    REQUIRE(EncodeLevelBody(allocator, world.Objects(), types, world.Access(), level.Value(),
-                            LevelSaveConfig::Cooked, body));
+    REQUIRE(EncodeStored(scene, body));
     auto stage = BeginLevelBody(
         allocator, world.Objects(), types, world.Access(), body.bytes.View(),
         WorldBodyTables{body.description.types.View(), body.description.subobjects.View()}, {});
@@ -327,7 +366,6 @@ TEST(StateTreeComponentAsset_CookedLevel) {
                                   LevelAdoptOptions{InstanceId, AssetId{}, {}});
     REQUIRE(adopted);
     REQUIRE(Watch(scene, adopted.Value().level));
-    CHECK(scene.brain != added.Value());
     REQUIRE(scene.Settle());
     CHECK(scene.PathIs("Root.Call.Bow.High"));
 }

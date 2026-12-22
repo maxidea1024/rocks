@@ -17,22 +17,28 @@ class ObjectRegistry;
 // 쓰기는 Busy다. 그래서 오래 쥐지 않는다.
 //
 // 사용 예:
-//   ObjectFieldView view(registry, access);
-//   if (auto opened = view.Open(actor, characterType, HealthField); !opened) { return opened; }
+//   ObjectFieldView view(allocator);
+//   auto opened = view.Open(registry, access, actor, characterType, HealthField);
+//   if (!opened) { return opened; }
 //   const float health = *static_cast<const float*>(view.Value());
 //
-// 수명: registry와 access는 이 값보다 오래 산다. 스레드: registry를 가진 쪽 스레드 전용이다.
+// 수명: allocator와 연 registry는 이 값보다 오래 산다. 스레드: registry를 가진 쪽 스레드 전용이다.
 class ROCKS_OBJECTRUNTIME_API ObjectFieldView {
 public:
-    ObjectFieldView(ObjectRegistry& registry, const ObjectAccessContext& access) noexcept;
+    // allocator는 getter가 준 값의 사본에 쓴다.
+    explicit ObjectFieldView(Allocator& allocator) noexcept : box_(allocator) {
+    }
 
     ObjectFieldView(const ObjectFieldView&) = delete;
     ObjectFieldView& operator=(const ObjectFieldView&) = delete;
 
-    // object의 field를 연다. 앞에 연 것은 닫는다. classType은 field를 찾은 클래스다. 오류(닫힌
+    // registry에 든 object의 field를 연다. 앞에 연 것은 닫는다. 열 때마다 registry가 달라도 된다.
+    // 여는 동안 access를 실행 문맥으로 쓰므로 다른 registry의 문맥 안에서 불러도 된다(World Tick
+    // 안에서 에셋 읽기). classType은 field를 찾은 클래스다. 오류(닫힌
     // 채로): 객체가 없으면 StaleHandle·Destroyed, classType이나 그 파생이 아니면 TypeMismatch, 없는
     // 필드면 NotFound, 값 자리를 주지 않는 필드면 Unsupported, getter·할당의 오류.
-    Result<void> Open(ObjectHandle object, TypeId classType, const Guid& field) noexcept;
+    Result<void> Open(ObjectRegistry& registry, const ObjectAccessContext& access,
+                      ObjectHandle object, TypeId classType, const Guid& field) noexcept;
 
     void Close() noexcept;
 
@@ -42,8 +48,6 @@ public:
     }
 
 private:
-    ObjectRegistry& registry_;
-    const ObjectAccessContext& access_;
     Borrow<Object> borrow_;
     EncodePin pin_;
     DetachedValue box_;

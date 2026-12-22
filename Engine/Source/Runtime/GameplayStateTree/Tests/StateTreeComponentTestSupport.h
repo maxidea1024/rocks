@@ -148,11 +148,12 @@ struct BrainScene {
         Do([](T& value) noexcept { value.StopLogic("test"); });
     }
 
-    // value가 든 event를 보낸다.
+    // value가 든 event를 보낸다. payload 타입은 World보다 오래 사는 tree의 등록부에 있다(시험
+    // 모듈이라 게임의 등록부에는 없다).
     bool Send(int32 number = 1) noexcept {
         return On([&](T& value) noexcept {
             InstancedStruct<> payload;
-            if (!payload.template Emplace<TestContextValue>(game.Current().Objects().Types(),
+            if (!payload.template Emplace<TestContextValue>(tree.scene.registry.Types(),
                                                             game.allocator)) {
                 return false;
             }
