@@ -597,6 +597,11 @@ TEST(RenderLightTable_AtmosphereLightTransmittance) {
     CHECK(expected.z < expected.x && expected.x < 1.0);
     const Vec3d lit = table.LightingColor(1);
     CHECK(lit.x == 3.0 * expected.x && lit.z == 3.0 * expected.z);
+    // 대기 밖 조도(44.5f절 VC6f — UE GetOuterSpaceIlluminance)는 색 그대로, 지면 조도는 조명 색이다.
+    CHECK(table.AtmosphereLightIlluminanceOuterSpace(0).x == 3.0 &&
+          table.AtmosphereLightIlluminanceOnGround(0).x == lit.x);
+    CHECK(table.AtmosphereLightIlluminanceOuterSpace(1).y == 1.0);
+    CHECK(table.AtmosphereLightIlluminanceOuterSpace(2).x == 0.0);
     const Vec3d secondLit = table.LightingColor(3);
     const Vec3d secondExpected = render::ComputeSkyTransmittanceAtGround(atmosphere, dim.direction);
     CHECK(secondLit.y == secondExpected.y);
@@ -775,6 +780,213 @@ TEST(RenderLightTable_RealTimeSkyCaptureFog) {
     CHECK(renderer.SkyLight().fogConstants.fogDistances.w == 0.0f);
     REQUIRE(apply(true, true));
     CHECK(renderer.SkyLight().fog);
+}
+
+// 시험 14(44.5f절 VC6d1·개정 454): 실시간 sky light capture 구름 face 값이다. 구름이 실시간 capture에
+// 보이고 머티리얼이 있으면 face 여섯이 cube 크기 ÷ 나눔(128 ÷ 2 = 64) 정사각 90° view이고, capture
+// 노출·반사 표본 수·emissive 상한 64512·공중 원근 설정 그대로·추적 안 height fog(안개 표시 마커를
+// 보지 않는다)다. 나눔은 [1, 8]로 자르고, 표시 끔·머티리얼 없음·실시간 아님은 구름 없음이다. 대기가
+// 있으면 capture 대기 상수에 360 AP 마커가 켜지고(VC6d2 — 분리 표지는 꺼짐), 구름이 없으면 꺼진다.
+TEST(RenderLightTable_RealTimeSkyCaptureCloud) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    const auto run = [&](uint32 divider, bool visible, bool material, bool realTime,
+                         render::SkyLightFrame& out, bool atmosphere = false) {
+        render::RendererDesc desc;
+        desc.scheduler = &scheduler;
+        desc.frameSlots = render::DefaultFrameSlots;
+        desc.volumetricCloud.skyCaptureResolutionDivider = divider;
+        Renderer renderer(allocator, desc);
+        RendererFramePacket packet;
+        packet.scene = Scene;
+        packet.changes.skyLightChanged = true;
+        packet.changes.skyLight.present = true;
+        packet.changes.skyLight.realTimeCapture = realTime;
+        packet.changes.fogChanged = true;
+        packet.changes.fog.present = true;
+        packet.changes.fog.visibleInRealTimeSkyCaptures = false;
+        packet.changes.volumetricCloudChanged = true;
+        packet.changes.volumetricCloud.present = true;
+        packet.changes.volumetricCloud.visibleInRealTimeSkyCaptures = visible;
+        packet.changes.skyAtmosphereChanged = atmosphere;
+        packet.changes.skyAtmosphere.present = atmosphere;
+        if (material) {
+            packet.changes.volumetricCloud.material = render::RenderMaterialId{SlotHandle{5, 1}};
+        }
+
+        const bool applied = renderer.ApplyFrame(packet, renderer.FrameNumber() + 1).IsOk();
+        out = renderer.SkyLight();
+        return applied;
+    };
+
+    render::SkyLightFrame frame;
+    REQUIRE(run(render::VolumetricCloudSkyCaptureDefaultResolutionDivider, true, true, true, frame));
+    REQUIRE(frame.present && frame.desc.realTimeCapture);
+    CHECK(frame.cloud);
+    CHECK(frame.cloudMaterial.slot == (SlotHandle{5, 1}));
+    // 안개 표시 마커가 꺼져도 추적 안 height fog는 켜진다(UE :744).
+    CHECK(!frame.fog);
+    const render::VolumetricCloudSettings defaults;
+    const double reflectionSamples =
+        render::VolumetricCloudSampleCountMax(defaults, render::RenderVolumetricCloudDesc{}, true);
+    for (uint32 face = 0; face < render::ReflectionCaptureFaceCount; ++face) {
+        const render::SkyCloudCaptureFace& values = frame.cloudFaces[face];
+        CHECK(values.view.renderSize == IntVec2(64, 64));
+        CHECK(values.view.preExposure == frame.exposure);
+        CHECK(values.view.nearPlane == render::ReflectionCaptureNearPlane);
+        CHECK(values.constants.msaaSampleCount == 1);
+        CHECK(values.cloudConstants.cloudFog.x == 1.0f);
+        CHECK(values.cloudConstants.cloudFog.y == 0.0f && values.cloudConstants.cloudFog.z == 0.0f);
+        CHECK(values.cloudConstants.cloudFog.w ==
+              static_cast<float>(render::VolumetricCloudSkyCaptureMaxEmissive));
+        CHECK(values.cloudConstants.cloudAerialPerspective.x ==
+              (defaults.aerialPerspectiveSampling ? 1.0f : 0.0f));
+        CHECK(values.cloudConstants.cloudTracing.y == static_cast<float>(reflectionSamples));
+    }
+
+    const uint32 dividers[] = {1, 8, 0, 9};
+    const int32 sizes[] = {128, 16, 128, 16};
+    for (usize index = 0; index < 4; ++index) {
+        REQUIRE(run(dividers[index], true, true, true, frame));
+        CHECK(frame.cloud);
+        CHECK(frame.cloudFaces[5].view.renderSize == IntVec2(sizes[index], sizes[index]));
+    }
+
+    REQUIRE(run(2, false, true, true, frame));
+    CHECK(frame.present && !frame.cloud);
+    REQUIRE(run(2, true, false, true, frame));
+    CHECK(frame.present && !frame.cloud);
+    REQUIRE(run(2, true, true, false, frame));
+    CHECK(frame.present && !frame.cloud);
+    CHECK((frame.atmosphereConstants.atmosphereFlags.x &
+           render::SkyAtmosphereFlag360AerialPerspective) == 0u);
+
+    // 대기(VC6d2): 구름이 있으면 360 마커, 분리 표지 없음, 표면 AP 표지는 그대로다.
+    REQUIRE(run(2, true, true, true, frame, true));
+    REQUIRE(frame.cloud && frame.atmosphere);
+    const uint32 flags = frame.atmosphereConstants.atmosphereFlags.x;
+    CHECK((flags & render::SkyAtmosphereFlag360AerialPerspective) != 0u);
+    CHECK((flags & render::SkyAtmosphereFlagSeparatedAerialPerspective) == 0u);
+    CHECK((flags & render::SkyAtmosphereFlagAerialPerspectiveOnSurfaces) != 0u);
+    REQUIRE(run(2, false, true, true, frame, true));
+    REQUIRE(!frame.cloud && frame.atmosphere);
+    CHECK((frame.atmosphereConstants.atmosphereFlags.x &
+           render::SkyAtmosphereFlag360AerialPerspective) == 0u);
+}
+
+// 시험 15(44.5f절 VC6e·개정 455): 직교 view 구름은 직접 배치(추적 크기 = view 크기)·주 view 표본
+// 수이고 구름 상수 투영 칸이 (1, 먼 평면)이다. 원근 view는 Mode 0 추적 크기·투영 0이다. 대기가 있는
+// 직교 view는 대기가 원근 식임을 렌더러마다 한 번 알린다(RS-T13).
+TEST(RenderLightTable_VolumetricCloudOrthographicView) {
+    CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    ViewDesc views[2];
+    views[0].id = ViewId{SlotHandle{0, 1}};
+    views[0].renderSize = IntVec2(199, 100);
+    views[0].bufferSize = views[0].renderSize;
+    views[1] = views[0];
+    views[1].id = ViewId{SlotHandle{1, 1}};
+    views[1].projection = render::ViewProjection::Orthographic;
+    views[1].orthoWidth = 1000.0;
+    views[1].orthoFarPlane = 123456.0;
+    RendererFramePacket packet;
+    packet.scene = Scene;
+    packet.views = views;
+    packet.changes.volumetricCloudChanged = true;
+    packet.changes.volumetricCloud.present = true;
+    packet.changes.volumetricCloud.material = render::RenderMaterialId{SlotHandle{5, 1}};
+    packet.changes.skyAtmosphereChanged = true;
+    packet.changes.skyAtmosphere.present = true;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    REQUIRE(renderer.Views().Size() == 2);
+    const render::RenderViewResult& perspective = renderer.Views()[0];
+    const render::RenderViewResult& orthographic = renderer.Views()[1];
+    REQUIRE(perspective.volumetricCloud && orthographic.volumetricCloud);
+    CHECK(perspective.volumetricCloudTraceSize == IntVec2(50, 25));
+    CHECK(perspective.volumetricCloudConstants.cloudProjection.x == 0.0f);
+    CHECK(orthographic.view.orthoFarPlane == 123456.0);
+    CHECK(orthographic.volumetricCloudTraceSize == IntVec2(199, 100));
+    CHECK(orthographic.volumetricCloudConstants.cloudProjection.x == 1.0f &&
+          orthographic.volumetricCloudConstants.cloudProjection.y == 123456.0f);
+    const double mainSamples = render::VolumetricCloudSampleCountMax(
+        render::VolumetricCloudSettings{}, render::RenderVolumetricCloudDesc{}, false);
+    CHECK(orthographic.volumetricCloudConstants.cloudTracing.y == static_cast<float>(mainSamples));
+    const char* warning = "Sky atmosphere is not corrected for orthographic views yet "
+                          "(Renderer RS-T13)";
+    CHECK(logs.Count(LogLevel::Warning, warning) == 1);
+    RendererFramePacket next;
+    next.scene = Scene;
+    next.views = views;
+    REQUIRE(renderer.ApplyFrame(next, renderer.FrameNumber() + 1));
+    CHECK(logs.Count(LogLevel::Warning, warning) == 1);
+}
+
+// 구름 표본마다 대기 투과율(44.5f절 VC6f — UE :644–663·ShouldUsePerSampleAtmosphereTransmittance):
+// 켬 + 대기면 raw 조도 = 대기 밖 조도(칸 w 1), 구름 조도 = raw × 산란 배율이다. 끄면 raw = 지면
+// 조도(w 0)이고, 대기가 없으면 켜져 있어도 w 0이다.
+TEST(RenderLightTable_VolumetricCloudPerSampleTransmittance) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    ViewDesc views[1];
+    views[0].id = ViewId{SlotHandle{0, 1}};
+    views[0].renderSize = IntVec2(64, 64);
+    views[0].bufferSize = views[0].renderSize;
+    RenderLightDesc sun = DirectionalLight(0);
+    sun.color = Vec3d(3.0, 3.0, 3.0);
+    sun.direction = Vec3d(0.6, 0.0, 0.8);
+    sun.tangent = Vec3d(0.8, 0.0, -0.6);
+    sun.atmosphereSunLightIndex = 0;
+    sun.cloudScatteredLuminanceScale = Vec3d(0.5, 0.5, 0.5);
+    const RenderLightAdd adds[] = {{Light(0), sun}};
+    RendererFramePacket packet;
+    packet.scene = Scene;
+    packet.views = views;
+    packet.changes.lightAdds = adds;
+    packet.changes.volumetricCloudChanged = true;
+    packet.changes.volumetricCloud.present = true;
+    packet.changes.volumetricCloud.material = render::RenderMaterialId{SlotHandle{5, 1}};
+    packet.changes.volumetricCloud.usePerSampleAtmosphericLightTransmittance = true;
+    packet.changes.skyAtmosphereChanged = true;
+    packet.changes.skyAtmosphere.present = true;
+    packet.changes.skyAtmosphere.rayleighScattering = Vec3d(0.005802, 0.013558, 0.0331);
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    REQUIRE(renderer.Views().Size() == 1 && renderer.Views()[0].volumetricCloud);
+    const render::VolumetricCloudConstants& perSample =
+        renderer.Views()[0].volumetricCloudConstants;
+    CHECK(perSample.cloudLight0RawIlluminance.x == 3.0f &&
+          perSample.cloudLight0RawIlluminance.w == 1.0f);
+    CHECK(perSample.cloudLight0Illuminance.x == 1.5f);
+    CHECK(perSample.cloudLight1RawIlluminance.x == 0.0f &&
+          perSample.cloudLight1RawIlluminance.w == 0.0f);
+
+    RendererFramePacket groundPacket;
+    groundPacket.scene = Scene;
+    groundPacket.views = views;
+    groundPacket.changes.volumetricCloudChanged = true;
+    groundPacket.changes.volumetricCloud = packet.changes.volumetricCloud;
+    groundPacket.changes.volumetricCloud.usePerSampleAtmosphericLightTransmittance = false;
+    REQUIRE(renderer.ApplyFrame(groundPacket, renderer.FrameNumber() + 1));
+    const render::RenderLightTable& lights = renderer.FindScene(Scene)->Lights();
+    const float ground = static_cast<float>(lights.AtmosphereLightIlluminanceOnGround(0).x);
+    const render::VolumetricCloudConstants& onGround = renderer.Views()[0].volumetricCloudConstants;
+    CHECK(ground < 3.0f && onGround.cloudLight0RawIlluminance.x == ground &&
+          onGround.cloudLight0RawIlluminance.w == 0.0f);
+    CHECK(onGround.cloudLight0Illuminance.x ==
+          static_cast<float>(lights.AtmosphereLightIlluminanceOnGround(0).x * 0.5));
+
+    RendererFramePacket noAtmosphere;
+    noAtmosphere.scene = Scene;
+    noAtmosphere.views = views;
+    noAtmosphere.changes.volumetricCloudChanged = true;
+    noAtmosphere.changes.volumetricCloud = packet.changes.volumetricCloud;
+    noAtmosphere.changes.skyAtmosphereChanged = true;
+    REQUIRE(renderer.ApplyFrame(noAtmosphere, renderer.FrameNumber() + 1));
+    const render::VolumetricCloudConstants& plain = renderer.Views()[0].volumetricCloudConstants;
+    CHECK(plain.cloudLight0RawIlluminance.x == 3.0f && plain.cloudLight0RawIlluminance.w == 0.0f);
 }
 
 } // namespace render_light_table_tests_file

@@ -1,0 +1,103 @@
+// Renderer VC6h2 self-test material (Docs/Design/Renderer 44.5f): Unlit, Translucent, one-sided, emissive = constant (0.2, 0.3, 0.4), opacity = constant 0.5, cloud fogging on (MATERIAL_CLOUD_FOGGING - the clouds in front of the surface cover it). Translucency pass Before DOF.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.translucency.pass": "BeforeDepthOfField",
+    "traits.blendMode": "Translucent",
+    "traits.applyCloudFogging": true,
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0e4a-0009-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-0e4a-0009-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-0e4a-0009-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0e4a-0009-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0e4a-0009-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.2,
+                  "g": 0.3,
+                  "b": 0.4,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0e4a-0009-000000000004",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-0e4a-0009-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0e4a-0009-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0e4a-0009-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0e4a-0009-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0e4a-0009-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0e4a-0009-000000000002",
+              "Opacity"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

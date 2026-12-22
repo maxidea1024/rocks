@@ -34,6 +34,10 @@ DeviceCaps QueryDeviceCaps(ID3D11Device* device, IDXGIAdapter1* adapter) noexcep
     // FL 11.0의 VS에는 UAV가 없다.
     limits.vertex.storageImages = level11_1 ? uavs : 0;
     limits.pixel = stage;
+    // PS UAV는 OM slot(render target 뒤)에 묶이고 장치가 묶는 OM UAV 배열은
+    // MaxBoundUnorderedViews다 (색 대상 하나 이상 — slot 0은 늘 render target).
+    const uint32 pixelUavs = MaxBoundUnorderedViews - 1;
+    limits.pixel.storageImages = uavs < pixelUavs ? uavs : pixelUavs;
     limits.compute = stage;
     // 그래픽 파이프라인은 VS·PS가 각자 slot을 가진다.
     limits.pipelineSampledTextures = stage.sampledTextures * 2;
@@ -76,6 +80,9 @@ DeviceCaps QueryDeviceCaps(ID3D11Device* device, IDXGIAdapter1* adapter) noexcep
     limits.textureArrayLayers = D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION;
     limits.samplerAnisotropy = D3D11_MAX_MAXANISOTROPY;
 
+    D3D11_FEATURE_DATA_D3D11_OPTIONS2 options2 = {};
+    const bool options2Known = SUCCEEDED(
+        device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS2, &options2, sizeof(options2)));
     D3D11_FEATURE_DATA_D3D11_OPTIONS3 options3 = {};
     const bool options3Known = SUCCEEDED(
         device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS3, &options3, sizeof(options3)));
@@ -99,10 +106,15 @@ DeviceCaps QueryDeviceCaps(ID3D11Device* device, IDXGIAdapter1* adapter) noexcep
     // D3D11 SRV에는 성분 대응이 없고 이방성 필터의 mip은 늘 선형이다(D3D11_FILTER_ANISOTROPIC).
     features.textureViewSwizzle = false;
     features.textureViewRanges = true;
+    features.nativeInterop = true;
     features.anisotropicPointFilter = false;
     features.srgbPairView = true;
     features.vertexStores = level11_1;
     features.pixelStores = true;
+    // FL 11.0 typed UAV 저장 필수 형식이다. 읽기는 OPTIONS2다.
+    features.storageImageExtendedFormats = true;
+    features.typedUavLoadAdditionalFormats =
+        options2Known && options2.TypedUAVLoadAdditionalFormats;
     features.hdrOutput = dxgi::AdapterHasHdrOutput(adapter);
     features.resourceBindingTier = 0;
     features.shaderModel = 50;

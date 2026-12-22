@@ -1,5 +1,7 @@
 #include <Renderer/TerrainSharedGeometry.h>
 
+#include <RenderData/RenderMeshDesc.h>
+
 namespace rocks::render {
 
 namespace {
@@ -117,6 +119,16 @@ Result<void> BuildTerrainSharedGeometry(uint32 subsectionSizeQuads, uint32 numSu
     out.use32BitIndices = use32Bit;
     out.lodCount = lodCount;
     return Result<void>::Success();
+}
+
+void BuildTerrainVertexLayout(MaterialVertexLayout& out) noexcept {
+    out = MaterialVertexLayout{};
+    out.attributes[0] =
+        graphics::VertexAttribute{RenderMeshPositionLocation, graphics::VertexFormat::UByte4, 0, 0};
+    out.attributeCount = 1;
+    out.streams[0] = graphics::VertexStream{TerrainVertexStride, graphics::VertexStepRate::Vertex};
+    out.sources[0] = 0;
+    out.streamCount = 1;
 }
 
 } // namespace rocks::render

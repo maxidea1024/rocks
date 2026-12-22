@@ -48,7 +48,34 @@ struct BloomKernel {
     double weights[PostBloomMaxSamples] = {};
 };
 
-// 단 하나의 계획이다. 단 0이 1/2 해상도(UE Bloom1)다.
+// 축소 CS 갈래다(51.4.2절 PP1b1 — BloomDownsample.control.x): bilinear 하나(UE
+// DOWNSAMPLE_QUALITY_LOW), 넷 평균(HIGH), 같은 크기 Load(bloom setup).
+enum class BloomDownsampleMode : uint32 {
+    Bilinear = 0,
+    High = 1,
+    Setup = 2,
+};
+
+// 장면 축소 사슬 단 수(UE FTextureDownsampleChain StageCount 6 — 단 0은 처리 해상도 장면 색)다.
+inline constexpr uint32 PostSceneChainStageCount = 6;
+
+// 처리 해상도(51.4.6절 PP1f3 — UE r.PostProcessing.QuarterResolutionDownsample 0·1·2)다:
+// histogram·지역 노출 grid·장면 사슬·bloom 사슬의 입력 해상도이고 지수(view 크기 ÷ 2^지수)는 값
+// + 1이다.
+enum class PostProcessingResolution : uint32 {
+    Half = 0,
+    Quarter = 1,
+    Eighth = 2,
+};
+
+inline constexpr uint32 LastPostProcessingResolution =
+    static_cast<uint32>(PostProcessingResolution::Eighth);
+
+constexpr uint32 PostProcessingResolutionExponent(PostProcessingResolution resolution) noexcept {
+    return static_cast<uint32>(resolution) + 1;
+}
+
+// 단 하나의 계획이다. 단 0이 처리 해상도(기본 1/2 — UE Bloom1, 51.4.6절 PP1f3)다.
 struct BloomStagePlan {
     // 단 텍스처 크기(원점 사각형)다.
     IntVec2 size;
@@ -82,9 +109,32 @@ ROCKS_RENDERER_API void ComputeBloomKernel(double radius, BloomKernel& out) noex
 // 크기를 divisor로 올림 나눔(최소 1)이다(UE GetDownscaledExtent).
 ROCKS_RENDERER_API IntVec2 BloomDownscaledExtent(IntVec2 extent, IntVec2 divisor) noexcept;
 
+// view 사각형에 UE GetDownscaledRect(min ÷ 2 내림, max ÷ 2 올림, 크기 최소 1)를 exponent번 건
+// 크기다(51.4.6절 PP1f3). exponent 0이면 renderSize이고, 크기가 0 이하면 (0, 0)이다.
+//   PostDownscaledSize(IntVec2(1, 1), IntVec2(61, 45), 2) == IntVec2(16, 12)
+ROCKS_RENDERER_API IntVec2 PostDownscaledSize(IntVec2 viewRectMin, IntVec2 renderSize,
+                                              uint32 exponent) noexcept;
+
+// view 사각형의 half-res 장면 색 크기(PostDownscaledSize 지수 1)다.
+ROCKS_RENDERER_API IntVec2 PostHalfResolutionSize(IntVec2 viewRectMin, IntVec2 renderSize) noexcept;
+
+// 장면 축소 사슬 단마다의 크기다(51.4.2절 PP1b1 — UE FTextureDownsampleChain: 단마다 view 사각형에
+// GetDownscaledRect를 다시 건다 — min ÷ 2 버림, max ÷ 2 올림(최소 1), 크기 = max − min, 최소 1).
+// 단 i는 PostDownscaledSize 지수 exponent + i다(exponent = 처리 해상도 지수 — 51.4.6절 PP1f3, 기본
+// 1이면 단 0이 PostHalfResolutionSize). 텍스처는 원점 사각형이지만 사각형끼리의 UV 대응이라 크기만
+// 맞으면 UE와 같은 texel 값이다. view 시작이 홀수면 앞 단 크기의 올림 ÷ 2와 다르다. renderSize가 0
+// 이하면 모두 (0, 0)이다.
+//   IntVec2 sizes[PostSceneChainStageCount];
+//   PostSceneChainSizes(IntVec2(4, 2), IntVec2(390, 236), sizes);   // 195×118, 98×60, 50×30 …
+ROCKS_RENDERER_API void PostSceneChainSizes(IntVec2 viewRectMin, IntVec2 renderSize,
+                                            IntVec2 (&out)[PostSceneChainStageCount],
+                                            uint32 exponent = 1) noexcept;
+
 // view 사각형의 bloom 계획이다. bloomIntensity × bloomGaussianIntensity가 0 이하면 거짓(bloom
-// 없음)이다.
+// 없음)이다. 단 크기는 장면 사슬 크기(exponent = 처리 해상도 지수 — 51.4.6절 PP1f3)이고 반경은 그
+// 단 폭으로 계산한다(UE GetBlurRadius — UV 범위는 해상도와 무관하다).
 ROCKS_RENDERER_API bool PlanBloom(IntVec2 viewRectMin, IntVec2 renderSize,
-                                  const PostSettings& settings, BloomPlan& out) noexcept;
+                                  const PostSettings& settings, BloomPlan& out,
+                                  uint32 exponent = 1) noexcept;
 
 } // namespace rocks::render

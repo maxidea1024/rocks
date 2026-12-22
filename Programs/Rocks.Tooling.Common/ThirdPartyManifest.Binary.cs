@@ -1,4 +1,7 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -13,15 +16,19 @@ namespace Rocks.Tooling.Common;
 /// 설치기라 다시 게시하지 않는다.</item>
 /// <item>System: 저장소로 받지 않는 시스템 도구다(manifest <c>status: "system"</c>, 예: Xcode Metal 도구). 최소 버전만 고정하고 파일
 /// SHA는 고정하지 않는다(도구가 갱신될 때마다 바뀐다). 실제 지문은 워커가 잰다.</item>
+/// <item>Download: 재배포 조건 때문에 저장소에 둘 수 없는 SDK 파일을 upstream commit 고정 https URL에서 파일마다 받는다(manifest
+/// <c>download</c>, 예: NVIDIA DLSS SDK — Docs/Design/BuildTargets 3.5절 개정 45). 헤더(<see cref="ThirdPartyFileRole.Header"/>)·링크
+/// 라이브러리(<see cref="ThirdPartyFileRole.Link"/>)를 소비 모듈이 쓴다.</item>
 /// </list>
 /// </summary>
-public enum ThirdPartyBinaryOrigin { Build, Sdk, System }
+public enum ThirdPartyBinaryOrigin { Build, Sdk, System, Download }
 
 /// <summary>
-/// binary 파일의 역할이다(manifest <c>role</c>). Runtime은 워커가 여는 공유 라이브러리, Redist는 Runtime 실행 파일 옆에 복사만
-/// 하는 재배포 파일, Symbols는 PDB·dSYM, Tool은 실행 파일, Notice는 라이선스 고지다. 링크하지 않으므로 import library는 없다.
+/// binary 파일의 역할이다(manifest <c>role</c>). Runtime은 워커가 여는 공유 라이브러리, Redist는 그 모듈을 링크한 실행 파일의 출력 폴더에
+/// 복사만 하는 재배포 파일, Symbols는 PDB·dSYM, Tool은 실행 파일, Notice는 라이선스 고지다. Header(소비 모듈 include)·Link(정적·import
+/// 라이브러리 — 소비 모듈이 링크)는 download 출처만 쓴다.
 /// </summary>
-public enum ThirdPartyFileRole { Runtime, Redist, Symbols, Tool, Notice }
+public enum ThirdPartyFileRole { Runtime, Redist, Symbols, Tool, Notice, Header, Link }
 
 /// <summary>게시한 archive 하나다. <see cref="Url"/>의 마지막 조각이 asset 이름이며 미러 디렉터리에서도 같은 이름으로 찾는다.</summary>
 public sealed record ThirdPartyArchive(string Url, string Sha256, long Size)
@@ -58,27 +65,54 @@ public sealed record ThirdPartyToolBuild(string Tag, int Revision, ThirdPartyBui
 public sealed record ThirdPartySdk(string Name, string Version);
 
 /// <summary>
+/// download 출처다(manifest <c>download</c>). <see cref="Repository"/>는 upstream 저장소(https), <see cref="Commit"/>은 고정한 git 커밋(파일 URL은
+/// 이 커밋을 경로 조각으로 담는다), <see cref="IncludeDirectories"/>는 저장소 디렉터리 기준 include 디렉터리다(소비 모듈의 public include).
+/// </summary>
+public sealed record ThirdPartyDownload(string Repository, string Commit, IReadOnlyList<string> IncludeDirectories);
+
+/// <summary>
 /// 호스트별 파일 하나다. <see cref="Path"/>는 저장소 디렉터리(archive를 푼 위치) 기준 경로다. system 출처는 <see cref="Sha256"/>·
 /// <see cref="Size"/>·<see cref="Blake3"/>가 null이고 <see cref="Path"/>는 실행 파일 이름이다. sdk 출처는 <see cref="SdkPath"/>가 SDK 루트
 /// 기준 원본 경로다. <see cref="Blake3"/>는 파일 byte의 BLAKE3-256(64자 소문자 hex)이고, 엔진 도구 적재 검사가 쓴다(ContentHash 4.1.3절 —
-/// <c>record-blake3</c>가 기록하므로 아직 기록하지 않은 manifest는 null).
+/// <c>record-blake3</c>가 기록하므로 아직 기록하지 않은 manifest는 null). download 출처는 <see cref="Url"/>이 그 파일을 받는 commit 고정
+/// https URL이다. <see cref="DebugRuntime"/>은 link 파일이 기대하는 C runtime이다(manifest <c>runtimeLibrary</c>: <c>"debug"</c>는 true —
+/// Windows Debug 구성의 <c>/MDd</c>, <c>"release"</c>는 false — 그 밖 구성의 <c>/MD</c>, 없으면 null — 모든 구성). 규칙이 구성에 맞는 것만
+/// 링크한다(섞으면 LNK2038 RuntimeLibrary·_ITERATOR_DEBUG_LEVEL 불일치).
 /// </summary>
 public sealed record ThirdPartyHostFile(string Path, ThirdPartyFileRole Role, string? Sha256, long? Size, string? SdkPath,
-    string? Blake3 = null);
+    string? Blake3 = null, string? Url = null, bool? DebugRuntime = null);
 
-/// <summary>호스트 하나의 파일 목록이다. build 출처만 <see cref="Archive"/>가 있다.</summary>
-public sealed record ThirdPartyHost(string Key, ThirdPartyArchive? Archive, IReadOnlyList<ThirdPartyHostFile> Files)
+/// <summary>
+/// 호스트 하나의 파일 목록이다. build 출처만 <see cref="Archive"/>가 있고, download 출처만 <see cref="DownloadKey"/>(파일 목록 지문)가 있다.
+/// </summary>
+public sealed record ThirdPartyHost(string Key, ThirdPartyArchive? Archive, IReadOnlyList<ThirdPartyHostFile> Files, string? DownloadKey = null)
 {
     /// <summary>
-    /// 사용자 저장소의 디렉터리 이름(내용 주소)이다. build는 archive SHA-256, sdk는 유일한 파일의 SHA-256이다. system은 저장소에
-    /// 두지 않으므로 null이다.
+    /// 사용자 저장소의 디렉터리 이름(내용 주소)이다. build는 archive SHA-256, download는 파일 목록 지문(<see cref="ListDigest"/>), sdk는
+    /// 유일한 파일의 SHA-256이다. system은 저장소에 두지 않으므로 null이다.
     /// </summary>
-    public string? StoreKey => Archive?.Sha256 ?? (Files.Count == 1 ? Files[0].Sha256 : null);
+    public string? StoreKey => Archive?.Sha256 ?? DownloadKey ?? (Files.Count == 1 ? Files[0].Sha256 : null);
+
+    /// <summary>
+    /// 파일 목록 지문이다: 경로 순(ordinal)으로 <c>경로\n SHA-256\n 크기\n</c>을 이은 UTF-8의 SHA-256(64자 소문자 hex). 파일 하나라도
+    /// 바뀌면 저장소 디렉터리가 바뀐다.
+    /// </summary>
+    public static string ListDigest(IEnumerable<ThirdPartyHostFile> files)
+    {
+        var text = new StringBuilder();
+        foreach (ThirdPartyHostFile file in files.OrderBy(file => file.Path, StringComparer.Ordinal))
+        {
+            text.Append(file.Path).Append('\n').Append(file.Sha256).Append('\n')
+                .Append((file.Size ?? 0).ToString(CultureInfo.InvariantCulture)).Append('\n');
+        }
+
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())));
+    }
 }
 
 /// <summary>binary 종류 manifest의 출처와 호스트별 파일 목록이다(<see cref="ThirdPartyManifest.Binary"/>).</summary>
 public sealed record ThirdPartyBinary(string Name, ThirdPartyBinaryOrigin Origin, ThirdPartyToolBuild? Build, ThirdPartySdk? Sdk,
-    string? MinimumVersion, IReadOnlyDictionary<string, ThirdPartyHost> Hosts)
+    string? MinimumVersion, IReadOnlyDictionary<string, ThirdPartyHost> Hosts, ThirdPartyDownload? Download = null)
 {
     /// <summary>
     /// 호스트 키(<see cref="ThirdPartyManifest.HostKeys"/>)의 파일 목록을 돌려준다. 사용 예:
@@ -125,7 +159,7 @@ public sealed partial record ThirdPartyManifest
 
     private static readonly string[] BinaryFields = ["schema", "kind", "name", "hosts", "notes"];
 
-    private static readonly string[] OptionalBinaryFields = ["status", "version", "minimumVersion", "build", "sdk", .. BinaryHeaderFields];
+    private static readonly string[] OptionalBinaryFields = ["status", "version", "minimumVersion", "build", "sdk", "download", .. BinaryHeaderFields];
 
     private static readonly string[] SupportedSdks = ["Windows SDK"];
 
@@ -164,15 +198,16 @@ public sealed partial record ThirdPartyManifest
         }
 
         ThirdPartyBinaryOrigin origin = system ? ThirdPartyBinaryOrigin.System
-            : (fields.ContainsKey("build"), fields.ContainsKey("sdk")) switch
+            : (fields.ContainsKey("build"), fields.ContainsKey("sdk"), fields.ContainsKey("download")) switch
             {
-                (true, false) => ThirdPartyBinaryOrigin.Build,
-                (false, true) => ThirdPartyBinaryOrigin.Sdk,
-                _ => throw new FormatException("binary: declare exactly one of build, sdk or status \"system\"")
+                (true, false, false) => ThirdPartyBinaryOrigin.Build,
+                (false, true, false) => ThirdPartyBinaryOrigin.Sdk,
+                (false, false, true) => ThirdPartyBinaryOrigin.Download,
+                _ => throw new FormatException("binary: declare exactly one of build, sdk, download or status \"system\"")
             };
-        if (system && (fields.ContainsKey("build") || fields.ContainsKey("sdk")))
+        if (system && (fields.ContainsKey("build") || fields.ContainsKey("sdk") || fields.ContainsKey("download")))
         {
-            throw new FormatException("binary: a system tool declares neither build nor sdk");
+            throw new FormatException("binary: a system tool declares neither build, sdk nor download");
         }
 
         // 버전: system은 최소 버전만, 나머지는 고정 버전만 적는다.
@@ -205,7 +240,7 @@ public sealed partial record ThirdPartyManifest
             {
                 throw new FormatException(hasHeaders
                     ? $"{field}: a built binary commits its public headers and license (missing field)"
-                    : $"{field}: an SDK or system binary has no committed files");
+                    : $"{field}: an SDK, download or system binary has no committed files");
             }
         }
 
@@ -246,6 +281,8 @@ public sealed partial record ThirdPartyManifest
             sdk = new(sdkName, VersionField(sdkFields, "version", "sdk.version"));
         }
 
+        ThirdPartyDownload? download = origin == ThirdPartyBinaryOrigin.Download ? DownloadSource(fields["download"]) : null;
+
         Dictionary<string, JsonElement> hostFields = Object(fields["hosts"], "hosts", HostKeys, optional: true);
         if (hostFields.Count == 0)
         {
@@ -255,7 +292,7 @@ public sealed partial record ThirdPartyManifest
         var hosts = new SortedDictionary<string, ThirdPartyHost>(StringComparer.Ordinal);
         foreach ((string key, JsonElement value) in hostFields)
         {
-            hosts.Add(key, Host(key, value, origin, name, version, build));
+            hosts.Add(key, Host(key, value, origin, name, version, build, download));
         }
 
         return new(name, version, upstream, null, licenses, [], includeDirectories, [],
@@ -263,8 +300,21 @@ public sealed partial record ThirdPartyManifest
             Strings(fields["notes"], "notes"))
         {
             Kind = ThirdPartyKind.Binary,
-            Binary = new(name, origin, build, sdk, minimumVersion, hosts)
+            Binary = new(name, origin, build, sdk, minimumVersion, hosts, download)
         };
+    }
+
+    private static ThirdPartyDownload DownloadSource(JsonElement element)
+    {
+        Dictionary<string, JsonElement> fields = Object(element, "download", ["repository", "commit", "includeDirectories"]);
+        string repository = Https(fields["repository"], "download.repository");
+        string commit = Text(fields["commit"], "download.commit");
+        if (!CommitText.IsMatch(commit))
+        {
+            throw new FormatException("download.commit: must be 40 lowercase hex digits (a pinned git commit)");
+        }
+
+        return new(repository, commit, Paths(fields["includeDirectories"], "download.includeDirectories", nonEmpty: true));
     }
 
     private static string VersionField(Dictionary<string, JsonElement> fields, string field, string? label = null)
@@ -353,7 +403,7 @@ public sealed partial record ThirdPartyManifest
     }
 
     private static ThirdPartyHost Host(string key, JsonElement element, ThirdPartyBinaryOrigin origin, string name, string version,
-        ThirdPartyToolBuild? build)
+        ThirdPartyToolBuild? build, ThirdPartyDownload? download)
     {
         string label = "hosts." + key;
         Dictionary<string, JsonElement> fields = origin == ThirdPartyBinaryOrigin.Build
@@ -394,6 +444,8 @@ public sealed partial record ThirdPartyManifest
                 ThirdPartyBinaryOrigin.Build => Object(entry, item, ["path", "sha256", "size", "role"], optionalFields: ["blake3"]),
                 ThirdPartyBinaryOrigin.Sdk => Object(entry, item, ["path", "sdkPath", "sha256", "size", "role"],
                     optionalFields: ["blake3"]),
+                ThirdPartyBinaryOrigin.Download => Object(entry, item, ["path", "url", "sha256", "size", "role"],
+                    optionalFields: ["blake3", "runtimeLibrary"]),
                 _ => Object(entry, item, ["path", "role"])
             };
             string path = RelativePath(Text(fileFields["path"], item + ".path"), item + ".path");
@@ -409,8 +461,15 @@ public sealed partial record ThirdPartyManifest
                 "symbols" => ThirdPartyFileRole.Symbols,
                 "tool" => ThirdPartyFileRole.Tool,
                 "notice" => ThirdPartyFileRole.Notice,
-                string other => throw new FormatException($"{item}.role: '{other}' must be runtime, redist, symbols, tool or notice")
+                "header" => ThirdPartyFileRole.Header,
+                "link" => ThirdPartyFileRole.Link,
+                string other => throw new FormatException(
+                    $"{item}.role: '{other}' must be runtime, redist, symbols, tool, notice, header or link")
             };
+            if (role is ThirdPartyFileRole.Header or ThirdPartyFileRole.Link && origin != ThirdPartyBinaryOrigin.Download)
+            {
+                throw new FormatException($"{item}.role: only a download binary has header and link files ('{path}')");
+            }
             if (origin == ThirdPartyBinaryOrigin.System)
             {
                 if (role != ThirdPartyFileRole.Tool || path.Contains('/'))
@@ -441,7 +500,34 @@ public sealed partial record ThirdPartyManifest
             string? sdkPath = origin == ThirdPartyBinaryOrigin.Sdk
                 ? RelativePath(Text(fileFields["sdkPath"], item + ".sdkPath"), item + ".sdkPath")
                 : null;
-            files.Add(new(path, role, sha256, Size(fileFields["size"], item + ".size"), sdkPath, blake3));
+            string? fileUrl = null;
+            if (download is not null)
+            {
+                // commit 고정 경로만 받는다: 브랜치·태그 URL은 같은 이름으로 다른 byte를 낼 수 있다(SHA 검사가 잡지만 원인이 흐려진다).
+                fileUrl = Https(fileFields["url"], item + ".url");
+                if (!fileUrl.Contains("/" + download.Commit + "/", StringComparison.Ordinal))
+                {
+                    throw new FormatException($"{item}.url: '{path}' must contain the pinned commit {download.Commit} as a path segment");
+                }
+            }
+
+            bool? debugRuntime = null;
+            if (fileFields.TryGetValue("runtimeLibrary", out JsonElement runtimeElement))
+            {
+                if (role != ThirdPartyFileRole.Link)
+                {
+                    throw new FormatException($"{item}.runtimeLibrary: only a link file names its C runtime ('{path}')");
+                }
+
+                debugRuntime = Text(runtimeElement, item + ".runtimeLibrary") switch
+                {
+                    "debug" => true,
+                    "release" => false,
+                    string other => throw new FormatException($"{item}.runtimeLibrary: '{other}' must be debug or release")
+                };
+            }
+
+            files.Add(new(path, role, sha256, Size(fileFields["size"], item + ".size"), sdkPath, blake3, fileUrl, debugRuntime));
         }
 
         if (files.Count == 0)
@@ -455,7 +541,21 @@ public sealed partial record ThirdPartyManifest
             throw new FormatException($"{label}.files: an SDK binary copies exactly one file");
         }
 
-        return new(key, archive, files);
+        if (download is null)
+        {
+            return new(key, archive, files);
+        }
+
+        // include 디렉터리마다 그 아래 header 파일이 있어야 한다(빈 include는 오타다).
+        foreach (string include in download.IncludeDirectories)
+        {
+            if (!files.Any(file => file.Role == ThirdPartyFileRole.Header && file.Path.StartsWith(include + "/", StringComparison.Ordinal)))
+            {
+                throw new FormatException($"{label}.files: no header file under download.includeDirectories '{include}'");
+            }
+        }
+
+        return new(key, null, files, ThirdPartyHost.ListDigest(files));
     }
 
     private static string Https(JsonElement element, string name)

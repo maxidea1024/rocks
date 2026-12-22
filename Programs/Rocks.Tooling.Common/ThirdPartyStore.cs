@@ -22,11 +22,11 @@ public enum ThirdPartyStoreStatus { Installed, Present, System }
 /// <list type="bullet">
 /// <item><see cref="StoreRoot"/>: 저장소 루트. 기본은 <see cref="ThirdPartyStore.DefaultRoot"/>.</item>
 /// <item><see cref="Mirror"/>: asset 이름(<see cref="ThirdPartyArchive.FileName"/>)으로 archive를 찾는 로컬·공유 디렉터리. 있으면 네트워크 대신
-/// 쓴다(브라우저로 받은 파일 포함).</item>
+/// 쓴다(브라우저로 받은 파일 포함). download 출처 파일도 URL의 마지막 조각 이름으로 찾는다.</item>
 /// <item><see cref="Offline"/>: 받지 않는다. 저장소에 이미 있고 검사를 통과한 것만 쓰고, 없으면 오류다.</item>
 /// <item><see cref="WindowsSdkRoot"/>: Windows SDK 루트(<c>Windows Kits\10</c>). 없으면 환경(<c>WindowsSdkDir</c>)·레지스트리·기본 위치에서 찾는다.</item>
 /// <item><see cref="Fetch"/>: archive를 받는 함수(시험 주입용). 없으면 HTTPS로 받고, GitHub Release asset이 인증 없이 받아지지 않으면(비공개
-/// 저장소) <c>gh release download</c>로 받는다.</item>
+/// 저장소) <c>gh release download</c>로 받는다. download 출처는 파일마다 같은 함수로 받는다(URL·SHA-256·크기를 archive 값으로 넘긴다).</item>
 /// </list>
 /// </summary>
 public sealed record ThirdPartyStoreOptions
@@ -46,8 +46,9 @@ public sealed record ThirdPartyStoreOptions
 /// 미리 빌드한 바이너리(manifest <c>kind: binary</c>)의 사용자 단위 내용 주소 저장소다(Docs/Design/ShaderSystem 8절 2항).
 /// <list type="bullet">
 /// <item>위치: Windows <c>%LOCALAPPDATA%\Rocks\ThirdParty\&lt;키&gt;\</c>, macOS <c>~/Library/Application Support/Rocks/ThirdParty/&lt;키&gt;/</c>. 키는
-/// archive SHA-256(build 출처) 또는 파일 SHA-256(sdk 출처)이다(<see cref="ThirdPartyHost.StoreKey"/>). archive 단위로 풀어 두므로 한
-/// 도구의 공유 라이브러리가 같은 디렉터리의 다른 라이브러리를 찾는다.</item>
+/// archive SHA-256(build 출처), 파일 목록 지문(download 출처) 또는 파일 SHA-256(sdk 출처)이다(<see cref="ThirdPartyHost.StoreKey"/>).
+/// archive 단위로 풀어 두므로 한 도구의 공유 라이브러리가 같은 디렉터리의 다른 라이브러리를 찾는다. download 출처는 파일마다 받아 SHA-256·크기를
+/// 검사한 뒤 manifest 경로에 둔다.</item>
 /// <item>명시적인 bootstrap 명령에서만 받는다(UE GitDependencies와 같은 역할, SHA-256 검사). 빌드 action과 워커는 받지 않고
 /// <see cref="Verify"/>로 확인만 한다.</item>
 /// <item>순서: 저장소 아래 임시 디렉터리(<c>.partial-*</c>)에 받기 → archive SHA-256·크기 검사 → 풀기 → 파일 집합·SHA-256·크기 검사 →
@@ -230,6 +231,10 @@ public static class ThirdPartyStore
                 await AcquireAsync(archive, downloaded, options, cancellationToken);
                 CheckDigest(manifest.Name, archive.FileName, downloaded, archive.Sha256, archive.Size);
                 Extract(manifest.Name, downloaded, content);
+            }
+            else if (binary.Origin == ThirdPartyBinaryOrigin.Download)
+            {
+                await DownloadFilesAsync(manifest, host, partial, content, options, cancellationToken);
             }
             else
             {
@@ -458,6 +463,25 @@ public static class ThirdPartyStore
                 default:
                     throw new InvalidOperationException($"{library}: archive entry '{entry.Name}' is a {entry.EntryType} (only regular files are allowed)");
             }
+        }
+    }
+
+    // download 출처: 파일마다 임시 이름으로 받아 SHA-256·크기를 검사한 뒤 content 아래 manifest 경로로 옮긴다(하나라도 틀리면 설치하지 않는다).
+    private static async Task DownloadFilesAsync(ThirdPartyManifest manifest, ThirdPartyHost host, string partial, string content,
+        ThirdPartyStoreOptions options, CancellationToken cancellationToken)
+    {
+        string downloads = Path.Combine(partial, "downloads");
+        Directory.CreateDirectory(downloads);
+        for (int index = 0; index < host.Files.Count; ++index)
+        {
+            ThirdPartyHostFile file = host.Files[index];
+            var source = new ThirdPartyArchive(file.Url!, file.Sha256!, file.Size!.Value);
+            string downloaded = Path.Combine(downloads, index.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            await AcquireAsync(source, downloaded, options, cancellationToken);
+            CheckDigest(manifest.Name, file.Path, downloaded, source.Sha256, source.Size);
+            string target = Path.Combine(content, file.Path);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Move(downloaded, target);
         }
     }
 

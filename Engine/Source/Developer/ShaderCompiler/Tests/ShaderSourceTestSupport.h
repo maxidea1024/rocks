@@ -162,6 +162,28 @@ inline void PrintStatus(const char* what, const shader::ShaderSourceStatus& stat
     }
 }
 
+// 저장소의 엔진 셰이더 원문(/Engine과 /ThirdParty 루트 — MountEngineShaderSources)을 mount한다.
+// 엔진 셰이더 타입을 컴파일하는 시험이 쓴다(FSR pass는 /ThirdParty/FidelityFX를 include한다).
+inline bool MountRepositoryEngineShaders(shader::ShaderSourceTree& tree) noexcept {
+    char working[FixturePathBytes];
+    char engine[FixturePathBytes];
+    usize bytes = 0;
+    if (!platform::GetStandardDirectory(platform::StandardDirectory::Working, working,
+                                        sizeof(working), bytes)) {
+        return false;
+    }
+
+    const int count = snprintf(engine, sizeof(engine), "%s/Engine", working);
+    if (count <= 0 || static_cast<usize>(count) >= sizeof(engine)) {
+        return false;
+    }
+
+    const shader::ShaderSourceStatus mounted =
+        shader::MountEngineShaderSources(tree, StringView(engine));
+    PrintStatus("MountEngineShaderSources", mounted);
+    return static_cast<bool>(mounted);
+}
+
 // 전처리 시험의 엔트리다.
 inline constexpr char Entry[] = "/Plugin/Test/Main.rsf";
 // fixture 하나와 그 트리다.

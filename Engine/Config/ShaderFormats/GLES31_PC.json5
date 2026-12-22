@@ -31,7 +31,7 @@
     "rootConstantBytes": 128,
     "uniformVectors": { "vertex": 256, "pixel": 224, "compute": 128 }
   },
-  "features": ["compute", "sampleRateShading"],
+  "features": ["compute", "sampleRateShading", "pixelStorage"],
   "deviceRequirements": ["OPENGL_ES_3_2", "GL_clip_control", "GL_blend_func_extended"],
   "platformClass": ["Pc", "Mobile"],
   "capabilityTier": "Mobile",

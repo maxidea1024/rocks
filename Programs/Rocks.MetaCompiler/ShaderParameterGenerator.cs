@@ -79,6 +79,9 @@ internal static class ShaderParameterGenerator
         ["rocks::shader::ShaderRWTexture2D"] = new(Category.TextureUav, "Texture2D", "RWTexture2D", true, false),
         ["rocks::shader::ShaderRWTexture2DArray"] = new(Category.TextureUav, "Texture2DArray", "RWTexture2DArray", true, false),
         ["rocks::shader::ShaderRWTexture3D"] = new(Category.TextureUav, "Texture3D", "RWTexture3D", true, false),
+        // 한정자는 형식 지정 뒤에 온다(ROCKS_IMAGE_FORMAT(rg16f) globallycoherent RWTexture2D<float2> — ShaderSystem 개정 85).
+        ["rocks::shader::ShaderGloballyCoherentRWTexture2D"] =
+            new(Category.TextureUav, "Texture2D", "globallycoherent RWTexture2D", true, false),
         ["rocks::shader::ShaderRWBuffer"] = new(Category.BufferUav, "TypedBuffer", "RWBuffer", true, false),
         ["rocks::shader::ShaderRWStructuredBuffer"] = new(Category.BufferUav, "StructuredBuffer", "RWStructuredBuffer", false, false),
         ["rocks::shader::ShaderRWByteAddressBuffer"] = new(Category.BufferUav, "RawBuffer", "RWByteAddressBuffer", false, false),
@@ -105,6 +108,7 @@ internal static class ShaderParameterGenerator
         ["rocks::shader::ShaderImageR32ui"] = ("r32ui", Base.Uint, 1),
         ["rocks::shader::ShaderImageR32i"] = ("r32i", Base.Int, 1),
         ["rocks::shader::ShaderImageRgba32ui"] = ("rgba32ui", Base.Uint, 4),
+        ["rocks::shader::ShaderImageR8"] = ("r8", Base.Float, 1),
     };
 
     // 표지 뒤 구조체 이름(어휘)이다. 헤더마다 어느 구조체가 그 헤더에 있는지 정한다(AST 위치는 파일이 바뀔 때만 실려 있다).

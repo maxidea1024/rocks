@@ -2,6 +2,7 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Memory.h>
+#include <RenderData/EditorPicking.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/SimpleElementVertices.h>
 #include <TestSupport/Test.h>
@@ -326,6 +327,91 @@ TEST(Renderer_SimpleElementSpritesAndRuns) {
         invalid.sprites = Span<const render::RenderSimpleSprite>(&sprite, 1);
         CHECK(!render::IsValidSimpleElementSet(invalid));
     }
+}
+
+// 편집 hit proxy 정점(49.8절 SP-RN2c): hitProxy 0은 빼고, 색은 id | 요소 표지(bit 31)이며,
+// 수집·깊이 그룹별 목록·sprite run·masked 기준은 화면 그림과 같다. 범위 밖 id는 세어 빼고 최대 id를
+// 센다.
+TEST(Renderer_SimpleElementHitProxyVertices) {
+    SystemAllocator allocator;
+    constexpr uint32 Marker = 1u << 31;
+    const uint32 maxId = render::EditorPickMaxElementProxies;
+    const render::RenderView view = IdentityView();
+    RenderSimpleLine lines[3] = {{Vec3d(0.0, 0.0, 0.5), Vec3d(0.5, 0.0, 0.5), Red, 0.0f},
+                                 {Vec3d(0.0, 0.0, 0.5), Vec3d(0.5, 0.0, 0.5), Red, 0.0f},
+                                 {Vec3d(0.0, 0.0, 0.5), Vec3d(0.5, 0.0, 0.5), Red, 4.0f}};
+    lines[1].hitProxy = 3;
+    lines[2].hitProxy = 7;
+    render::RenderSimpleTriangle triangles[1] = {
+        {Vec3d(0.0, 0.0, 0.5), Vec3d(0.5, 0.0, 0.5), Vec3d(0.0, 0.5, 0.5), Red}};
+    triangles[0].hitProxy = 2;
+    RenderSimplePoint points[2] = {{Vec3d(0.0, 0.0, 0.5), Red, 2.0f},
+                                   {Vec3d(0.0, 0.0, 0.5), Red, 2.0f}};
+    points[0].hitProxy = maxId + 1;
+    points[1].hitProxy = maxId;
+    render::RenderSimpleSprite sprites[1];
+    sprites[0].position = Vec3d(0.0, 0.0, 0.5);
+    sprites[0].texture = render::RenderTextureRef{SlotHandle{4, 1}};
+    sprites[0].sizeX = 0.1f;
+    sprites[0].sizeY = 0.1f;
+    sprites[0].maskReference = 0.25f;
+    sprites[0].hitProxy = 5;
+    RenderSimpleLine foreground[1] = {{Vec3d(0.0, 0.0, 0.5), Vec3d(0.5, 0.0, 0.5), Red, 0.0f}};
+    foreground[0].hitProxy = 9;
+    RenderSimpleElementSet sets[2];
+    sets[0].lines = lines;
+    sets[0].triangles = triangles;
+    sets[0].points = points;
+    sets[0].sprites = sprites;
+    sets[1].collection = RenderSimpleElementCollection::Editor;
+    sets[1].group = RenderDepthGroup::Foreground;
+    sets[1].lines = foreground;
+
+    SimpleElementViewVertices out(allocator);
+    const render::SimpleElementHitProxyBuild built = render::BuildSimpleElementHitProxyVertices(
+        view, sets, view.renderSize, AllCollections, 1u << 10, out);
+    CHECK(built.dropped == 0 && built.outOfRange == 1 && built.maxElementId == maxId);
+    const render::SimpleElementBatch& world = WorldNormal(out);
+    REQUIRE(world.lines.Size() == 2);
+    CHECK(world.lines[0].color == (3u | Marker) && world.lines[1].color == (3u | Marker));
+    // 두꺼운 선 사각형 6, 점(최대 id) 사각형 6, 삼각형 3 순이다.
+    REQUIRE(world.triangles.Size() == 15);
+    CHECK(world.triangles[0].color == (7u | Marker) &&
+          world.triangles[6].color == (maxId | Marker) &&
+          world.triangles[12].color == (2u | Marker));
+    REQUIRE(world.sprites.Size() == 6 && world.spriteRuns.Size() == 1);
+    CHECK(world.sprites[0].color == (5u | Marker) && Near(world.sprites[0].texcoord[2], 0.25));
+    const render::SimpleElementBatch& editor =
+        out.At(RenderSimpleElementCollection::Editor, RenderDepthGroup::Foreground);
+    REQUIRE(editor.lines.Size() == 2);
+    CHECK(editor.lines[0].color == (9u | Marker));
+
+    // 화면 그림은 hitProxy와 무관하게 그 색이다.
+    CHECK(BuildAll(view, sets, 1u << 10, out) == 0);
+    CHECK(WorldNormal(out).lines.Size() == 4 && WorldNormal(out).lines[0].color == Red);
+
+    // 수집 mask 밖은 빼고, 상한을 넘는 요소는 dropped다(최대 id는 받은 요소 기준).
+    out.Clear();
+    const render::SimpleElementHitProxyBuild editorOnly =
+        render::BuildSimpleElementHitProxyVertices(
+            view, sets, view.renderSize,
+            render::SimpleElementCollectionBit(RenderSimpleElementCollection::Editor), 1u << 10,
+            out);
+    CHECK(editorOnly.maxElementId == 9 && editorOnly.outOfRange == 0 && out.VertexCount() == 2);
+    out.Clear();
+    const render::SimpleElementHitProxyBuild limited = render::BuildSimpleElementHitProxyVertices(
+        view, sets, view.renderSize, AllCollections, 2, out);
+    CHECK(limited.dropped == 5 && out.VertexCount() == 2);
+
+    // 요소가 없으면 최대 id 0이다.
+    out.Clear();
+    const RenderSimpleLine plain[] = {{Vec3d(0.0, 0.0, 0.5), Vec3d(0.5, 0.0, 0.5), Red, 0.0f}};
+    RenderSimpleElementSet none;
+    none.lines = plain;
+    const render::SimpleElementHitProxyBuild empty = render::BuildSimpleElementHitProxyVertices(
+        view, Span<const RenderSimpleElementSet>(&none, 1), view.renderSize, AllCollections,
+        1u << 10, out);
+    CHECK(empty.maxElementId == 0 && empty.dropped == 0 && out.IsEmpty());
 }
 
 } // namespace rocks::test::simple_element_tests_file

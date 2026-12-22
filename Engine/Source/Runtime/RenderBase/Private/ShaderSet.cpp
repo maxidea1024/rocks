@@ -442,6 +442,11 @@ bool ShaderSet::RuntimeFeaturesSupported(uint32 features) const noexcept {
         return false;
     }
 
+    // PS storage image 쓰기는 PS 저장 쓰기가 되는 장치만 받는다(ShaderSystem 7.2절 13항 개정 88).
+    if ((features & shader::ShaderFeaturePixelStorage) != 0 && !device.pixelStores) {
+        return false;
+    }
+
     // PS 진단 버퍼는 그 자리를 묶는 장치만 받는다(RenderBase 9.11절 6항 — 읽기·비우기는 엔진 셰이더
     // SL2).
     return (features & shader::ShaderFeatureDebugPixelUav) == 0 || device.pixelDebugBuffer;

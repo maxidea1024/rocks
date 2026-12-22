@@ -507,7 +507,7 @@ Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
 bool World::RegenerationPlaceAllowed() const noexcept {
     // 스크립트 프레임 끝 단계(그 단계의 hook 깊이 — 안의 hook은 더 깊다)는 Tick 안이어도 된다
     // (프레임의 파괴 정리 뒤 hook 밖 — hot reload 적용 자리, ScriptRuntime 30장 32.40절).
-    const bool frameEnd = frameEndHookDepth_ != NoFrameEndStage && hookDepth_ == frameEndHookDepth_;
+    const bool frameEnd = frameEndHookDepth_ != NoEngineStageDepth && hookDepth_ == frameEndHookDepth_;
     return frameEnd || (!inTick_ && hookDepth_ == 0);
 }
 

@@ -60,6 +60,7 @@ Result<CommandContext*> D3D11Device::BeginFrame(const SwapChainPassDesc& desc) n
 void D3D11Device::BeginRecording(const Target& target, const PassDesc& pass) noexcept {
     target_ = target;
     recording_ = true;
+    nativeOpen_ = false;
     markerDepth_ = 0;
     boundPipeline_ = {};
     for (BoundVertexBuffer& bound : boundVertex_) {
@@ -85,6 +86,7 @@ void D3D11Device::BeginRecording(const Target& target, const PassDesc& pass) noe
             boundSamplers_[stage][slot] = nullptr;
         }
     }
+
     for (auto& stage : boundConstants_) {
         for (BoundConstant& bound : stage) {
             bound = {};
@@ -95,7 +97,23 @@ void D3D11Device::BeginRecording(const Target& target, const PassDesc& pass) noe
     inputsDirty_ = false;
     targetsUnbound_ = false;
     ID3D11DeviceContext* context = deferred_.Get();
-    context->OMSetRenderTargets(target_.colorCount, target_.rtvs, target_.dsv);
+    // 앞 패스가 묶은 VS·PS SRV를 푼다(RenderBase 개정 94 — 이 패스의 render target·OM UAV가 같은
+    // 자원이면 런타임이 그 입력을 null로 바꾸며 경고한다; 그리기마다 ApplySlots가 다시 묶는다).
+    ID3D11ShaderResourceView* noViews[MaxBoundShaderResources] = {};
+    context->VSSetShaderResources(0, MaxBoundShaderResources, noViews);
+    context->PSSetShaderResources(0, MaxBoundShaderResources, noViews);
+    // 앞 패스가 묶은 PS storage image(OM UAV)는 새 render target과 한 호출로 푼다(RenderBase 개정
+    // 93 — 새 RTV가 아직 묶인 UAV slot과 잠시라도 겹치지 않게).
+    if (pixelUavsBound_) {
+        ID3D11UnorderedAccessView* none[MaxBoundUnorderedViews] = {};
+        context->OMSetRenderTargetsAndUnorderedAccessViews(
+            target_.colorCount, target_.rtvs, target_.dsv, target_.colorCount,
+            MaxBoundUnorderedViews - target_.colorCount, none, nullptr);
+        pixelUavsBound_ = false;
+    } else {
+        context->OMSetRenderTargets(target_.colorCount, target_.rtvs, target_.dsv);
+    }
+
     for (uint32 index = 0; index < target_.colorCount; ++index) {
         if (pass.colors[index].load == LoadAction::Clear) {
             const ClearColor& clear = pass.colors[index].clear;
@@ -189,6 +207,7 @@ Result<GpuFencePoint> D3D11Device::EndFrame() noexcept {
     // 이 프레임 전에 쌓인 업로드(내용 갱신·staging 업로드)를 먼저 실행한다.
     auto uploads = FlushUploadsLocked();
     if (!uploads) {
+        CloseOpenDisjoint();
         AssignPendingRetires(fenceValue_);
         timestamps_.Close(fenceValue_, false);
         return Result<GpuFencePoint>::Failure(uploads.Error());
@@ -196,6 +215,7 @@ Result<GpuFencePoint> D3D11Device::EndFrame() noexcept {
 
     if (FAILED(finished)) {
         // 아무것도 제출하지 않았다. 이 기록만 참조하던 자원은 지금까지의 제출 뒤에 놓아도 된다.
+        CloseOpenDisjoint();
         AssignPendingRetires(fenceValue_);
         timestamps_.Close(fenceValue_, false);
         return FailWith<GpuFencePoint>("ID3D11DeviceContext::FinishCommandList", finished);
@@ -204,10 +224,15 @@ Result<GpuFencePoint> D3D11Device::EndFrame() noexcept {
     // 이 프레임의 timestamp를 slot의 disjoint query로 감싼다(D3D11 timestamp는 disjoint 구간
     // 안에서만 의미가 있다).
     ID3D11Query* disjoint = nullptr;
+    // 외부 기록(BeginNativeCommands)이 이미 열었으면 그 구간을 이어 쓴다.
     if (stamps.count != 0) {
         disjoint = disjointQueries_[stamps.first / MaxTimestampsPerFrame].Get();
-        immediate_->Begin(disjoint);
+        if (openDisjoint_ == nullptr) {
+            immediate_->Begin(disjoint);
+        }
     }
+
+    openDisjoint_ = nullptr;
 
     immediate_->ExecuteCommandList(commands.Get(), FALSE);
     if (disjoint != nullptr) {

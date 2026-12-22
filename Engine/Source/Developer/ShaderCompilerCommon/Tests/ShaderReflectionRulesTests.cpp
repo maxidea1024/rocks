@@ -315,6 +315,22 @@ TEST(ShaderBindingRules_LimitsUseTheJobFormat) {
     pixelUav.Out("SV_Target");
     pixelUav.Resource(ShaderResourceKind::StorageBufferReadWrite, "Output", 0);
     CHECK(Expect(formats.d3d12, pixelUav, "uavStages"));
+    // PS storage image(7.2절 13항 개정 88): pixelStorage를 요구한 PS job만 텍스처 storage image를
+    // 받는다(형식 기능도 있어야 한다). 요구가 있어도 PS RW 버퍼는 그대로 오류다.
+    Case pixelImage(ShaderStagePixel);
+    pixelImage.Out("SV_Target");
+    pixelImage.Resource(ShaderResourceKind::StorageImage, "Marks", 1);
+    CHECK(Expect(formats.d3d12, pixelImage, "pixelStorage"));
+    pixelImage.reflection.requiredFeatures = ShaderFeaturePixelStorage;
+    CHECK(Expect(formats.d3d12, pixelImage, nullptr));
+    CHECK(Expect(formats.d3d11, pixelImage, nullptr));
+    CHECK(Expect(formats.vulkan, pixelImage, nullptr));
+    CHECK(Expect(formats.gles, pixelImage, nullptr));
+    ShaderFormatDefinition withoutStorage = formats.d3d12;
+    withoutStorage.features &= ~ShaderFeaturePixelStorage;
+    CHECK(Expect(withoutStorage, pixelImage, "pixelStorage"));
+    pixelUav.reflection.requiredFeatures = ShaderFeaturePixelStorage;
+    CHECK(Expect(formats.d3d12, pixelUav, "uavStages"));
     Case computeUav(ShaderStageCompute);
     computeUav.In("SV_DispatchThreadID");
     computeUav.Resource(ShaderResourceKind::StorageBufferReadWrite, "Output", 0);
@@ -656,6 +672,12 @@ TEST(ShaderBindingRules_MetalIndicesAndImageFormats) {
         "[[vk::binding(0, 0)]] [[vk::ext_decorate_string(5635, \"RocksTextureCube\")]] "
         "RWTexture2DArray<float> Sky;",
         errors));
+    // 형식 지정 뒤 globallycoherent 한정자(개정 85)는 건너뛰고, 형식 지정이 없으면 여전히 오류다.
+    CHECK(CheckStorageImageFormats(
+        "[[vk::image_format(\"rg16f\")]] globallycoherent RWTexture2D<float2> Mip;", errors));
+    CHECK(!CheckStorageImageFormats("globallycoherent RWTexture2D<float2> Mip;", errors));
+    CHECK(!CheckStorageImageFormats(
+        "[[vk::image_format(\"r32ui\")]] notgloballycoherent RWTexture2D<uint> Counter;", errors));
 }
 
 } // namespace shader_reflection_rules_tests_file

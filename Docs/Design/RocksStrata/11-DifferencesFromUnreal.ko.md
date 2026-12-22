@@ -14,5 +14,11 @@
 | 갤러리 | `SStarshipGallery`가 `AppFramework`(런타임) 안에 있고 에디터 Debug 메뉴에서 연다 | 별도 프로그램 UiDemo + Strata 안 부품 갤러리 패널 | 게임 조합과 에디터 조합을 각각 확인한다 |
 | 배치 저장 | 프로젝트 `Saved/Config/<플랫폼>Editor/EditorLayout.ini`(또는 JSON), 판은 배치 이름에(`LevelEditor_Layout_v1.8`), 바뀔 때마다 저장 요청 | 사용자 폴더 `<UserData>/RocksStrata/Config/Layouts/<이름>.json`(프로젝트 무관), 판은 파일 안, 종료·메뉴 저장, 거부한 원본은 `.rejected.json`으로 남김 | 배치가 사람을 따라가고 옛 판 파일이 쌓이지 않는다(20장 STD32–STD35) |
 | Outliner 초점의 viewport 키 | Q·W·E·R·Space는 viewport 목록에만 있어 Outliner에 초점이 있으면 듣지 않는다(F만 레벨 에디터 범위) | F·Q·W·E·R·Space·Ctrl+`를 지금 viewport가 받는다(37.17절 STD276) | 사용자 요청: 더블클릭 포커스 뒤 viewport를 다시 누르지 않고 바로 변환 |
+| 홈 화면 웹 구획 | News·Getting Started·Sample Projects·Resources & Community·소셜 링크와 구획 체크 행 | 없다. 오른쪽 아래는 빈 바탕, 오른쪽은 늘 Recent Projects(43장 STD260) | Epic 웹 콘텐츠이고 Rocks에는 웹 보기·사이트가 없다 |
+| 홈 타일 그림자·기본 그림 | `ProjectTile.DropShadow` 그림, 기본 그림 `UnrealDefaultThumbnailRounded` 래스터 | 그림자 자리만 비운다. 기본 그림은 `#474747` 칸 가운데 Rocks 로고 SVG 64×64(43.4.1절 6) | 그림자 그림이 없다. 벡터 로고라 크기를 정한다 |
+| 홈 타일 없는 경로 | 없는 프로젝트는 나열하지 않는다 | 흐리게 나열하고 열지 않는다(Remove from List로 정리 — STD261) | 최근 목록 규칙(STD125) |
+| 홈 타일 툴팁 | 검정 바탕·GroupBorder 두 칸(이름 / Description·Path·Engine·플랫폼 아이콘) | 공용 툴팁 모양(제목 이름, 설명 Description·Path·Engine 줄), 플랫폼 줄 없음(43.4.1절 6) | 모든 툴팁은 한 모양(UI 통일), 기술자에 대상 플랫폼이 없다 |
+| 새 판 프로젝트 열기 | 메시지 대화상자 | Warning과 실패 알림(43.4.1절 5) | 홈 창 흐름을 막지 않는다 |
+| 홈 New Project | 만들기 Project Browser를 연다 | ST7f3까지 꺼짐(엔진 꺼짐 효과 알파 0.45, 툴팁 "Creating a project is not available yet") | 만들기 단계 전 — ST7f3에서 지운다 |
 
 같은 점: `Runtime`·`Developer`·`Editor` 그룹과 폴더가 곧 규칙이라는 점, 타깃 규칙 위치(`Engine/Source/<이름>.Target.cs`), Editor 타깃의 Modular 링크와 공유 빌드 환경, 플러그인·게임의 `<이름>Editor` 모듈, 에디터 전용 콘텐츠·설정 폴더, 에디터 전용 엔진 루프를 두지 않는 점.

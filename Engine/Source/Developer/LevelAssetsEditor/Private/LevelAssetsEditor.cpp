@@ -989,10 +989,11 @@ Result<AssetTypeHookRegistration> RegisterLevelAssetHooks(AssetTypeHookTable& ta
     return table.Register(GeneratedType<LevelAsset>::Id(), hooks);
 }
 
-WorldBodyReferenceRules LevelReferenceRules() noexcept {
+WorldBodyReferenceRules LevelReferenceRules(AssetId self) noexcept {
     static const TypeId representatives[] = {GeneratedType<LevelAsset>::Id()};
     WorldBodyReferenceRules rules;
     rules.softRepresentatives = representatives;
+    rules.self = self;
     return rules;
 }
 

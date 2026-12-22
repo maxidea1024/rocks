@@ -6,7 +6,7 @@ RenderSceneCaches::RenderSceneCaches(Allocator& allocator, AssetManager& manager
                                      render::RenderLane& lane,
                                      TextureRenderCache& textures) noexcept
     : meshes_(allocator, manager, lane), materials_(allocator, manager, textures),
-      textures_(textures) {
+      sparseVolumeTextures_(allocator, manager), textures_(textures) {
 }
 
 Result<void> RenderSceneCaches::AcquireMesh(const RenderMeshKey& mesh) noexcept {
@@ -45,6 +45,27 @@ bool RenderSceneCaches::FindTexture(AssetId texture, TextureRenderInfo& out) con
     return textures_.Find(texture, out);
 }
 
+Result<void> RenderSceneCaches::AcquireSparseVolumeTexture(AssetId svt) noexcept {
+    return sparseVolumeTextures_.Acquire(svt);
+}
+
+void RenderSceneCaches::ReleaseSparseVolumeTexture(AssetId svt) noexcept {
+    (void)sparseVolumeTextures_.Release(svt);
+}
+
+bool RenderSceneCaches::FindSparseVolumeTexture(AssetId svt,
+                                                SparseVolumeTextureRenderInfo& out) const noexcept {
+    return sparseVolumeTextures_.Find(svt, out);
+}
+
+void RenderSceneCaches::NoteSparseVolumeTextureAddSent(AssetId svt) noexcept {
+    sparseVolumeTextures_.NoteAddSent(svt);
+}
+
+void RenderSceneCaches::NoteSparseVolumeTextureAddUnsent(AssetId svt) noexcept {
+    sparseVolumeTextures_.NoteAddUnsent(svt);
+}
+
 uint32 RenderSceneCaches::HandleNotices(Span<const render::RenderNotice> notices) noexcept {
     return meshes_.HandleNotices(notices);
 }
@@ -52,11 +73,13 @@ uint32 RenderSceneCaches::HandleNotices(Span<const render::RenderNotice> notices
 void RenderSceneCaches::Update() noexcept {
     (void)meshes_.Update();
     (void)materials_.Update();
+    (void)sparseVolumeTextures_.Update();
 }
 
 void RenderSceneCaches::Shutdown() noexcept {
     materials_.Shutdown();
     meshes_.Shutdown();
+    sparseVolumeTextures_.Shutdown();
 }
 
 } // namespace rocks

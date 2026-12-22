@@ -361,6 +361,24 @@ bool AssignHlslRegisters(const SpirvCrossFunctions& cross, spvc_compiler compile
 
     unsigned next[Spaces] = {};
     const SpvExecutionModel model = ExecutionModel(stage);
+    if (model == SpvExecutionModelFragment) {
+        // PS u register는 render target 출력과 같은 공간이라 가장 큰 SV_Target + 1부터다
+        // (ShaderSystem 7.2절 13항 개정 88 — PS storage image).
+        const spvc_reflected_resource* outputs = nullptr;
+        size_t outputCount = 0;
+        if (listFor(resources, SPVC_RESOURCE_TYPE_STAGE_OUTPUT, &outputs, &outputCount) !=
+            SPVC_SUCCESS) {
+            return false;
+        }
+
+        for (size_t index = 0; index < outputCount; ++index) {
+            const unsigned location = decoration(compiler, outputs[index].id,
+                                                 static_cast<SpvDecoration>(DecorationLocation));
+            next[UnorderedSpace] =
+                location + 1 > next[UnorderedSpace] ? location + 1 : next[UnorderedSpace];
+        }
+    }
+
     for (usize index = 0; index < count; ++index) {
         const Item& item = items[index];
         const unsigned reg = item.root ? RootConstantsRegister : next[item.space]++;

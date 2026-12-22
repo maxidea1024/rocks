@@ -3,6 +3,7 @@
   "format": "rocks.material-source",
   "formatVersion": 1,
   "properties": {
+    "traits.translucency.lightingMode": "SurfacePerPixelLighting",
     "traits.translucency.pass": "BeforeDepthOfField",
     "traits.blendMode": "Additive",
     "traits.contactShadows": false,

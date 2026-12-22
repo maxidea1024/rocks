@@ -68,6 +68,10 @@ void MipAxisFootprint(uint destination, uint sourceSize, uint destinationSize, o
 #define MIPS_IMAGE_FORMAT r11g11b10f
 #define MIPS_ELEMENT float3
 #define MIPS_STORE(v) (v).xyz
+#elif MIPS_FORMAT == 12
+#define MIPS_IMAGE_FORMAT r8
+#define MIPS_ELEMENT float
+#define MIPS_STORE(v) (v).x
 #else
 #error "GenerateMipsCompute takes float storage image formats only"
 #endif

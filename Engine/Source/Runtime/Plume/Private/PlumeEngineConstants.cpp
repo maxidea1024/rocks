@@ -83,6 +83,15 @@ constexpr PlumeEnumValue ExecutionStateValues[] = {
 // UE FNiagaraEmitterID 속성 이름 그대로(PUD55 성분 이름).
 constexpr PlumeStructMember EmitterIdMembers[] = {{"ID", PlumeTypes::Int}};
 
+// UE FNiagaraSpawnInfo·FNiagaraRandInfo 속성 이름·차례 그대로다(06.12.23절 — SpawnInfo는
+// NiagaraClearEachFrame, PUD124).
+constexpr PlumeStructMember SpawnInfoMembers[] = {{"Count", PlumeTypes::Int},
+                                                  {"InterpStartDt", PlumeTypes::Float},
+                                                  {"IntervalDt", PlumeTypes::Float},
+                                                  {"SpawnGroup", PlumeTypes::Int}};
+constexpr PlumeStructMember RandInfoMembers[] = {
+    {"Seed1", PlumeTypes::Int}, {"Seed2", PlumeTypes::Int}, {"Seed3", PlumeTypes::Int}};
+
 // 컴파일 상수 enum이다(UE 열거 이름·값 그대로 — 06.12.11절 컴파일 상수).
 constexpr PlumeEnumValue SimTargetValues[] = {
     {"CPUSim", static_cast<int32>(PlumeSimTarget::Cpu)},
@@ -133,7 +142,9 @@ bool IsPlumeEngineTypeName(StringView name) noexcept {
         }
     }
 
-    return EqualsIgnoringAsciiCase(PlumeEmitterIdTypeName, name);
+    return EqualsIgnoringAsciiCase(PlumeEmitterIdTypeName, name) ||
+           EqualsIgnoringAsciiCase(PlumeSpawnInfoTypeName, name) ||
+           EqualsIgnoringAsciiCase(PlumeRandInfoTypeName, name);
 }
 
 } // namespace detail
@@ -169,6 +180,21 @@ Result<void> RegisterPlumeEngineTypes() noexcept {
 
     if (auto id = PlumeTypeRegistry::RegisterStruct(
             PlumeEmitterIdTypeName, Span<const PlumeStructMember>(EmitterIdMembers));
+        !id) {
+        return Result<void>::Failure(id.Error());
+    }
+
+    PlumeStructOptions clearEachFrame;
+    clearEachFrame.clearEachFrame = true;
+    if (auto id = PlumeTypeRegistry::RegisterStruct(PlumeSpawnInfoTypeName,
+                                                    Span<const PlumeStructMember>(SpawnInfoMembers),
+                                                    clearEachFrame);
+        !id) {
+        return Result<void>::Failure(id.Error());
+    }
+
+    if (auto id = PlumeTypeRegistry::RegisterStruct(PlumeRandInfoTypeName,
+                                                    Span<const PlumeStructMember>(RandInfoMembers));
         !id) {
         return Result<void>::Failure(id.Error());
     }

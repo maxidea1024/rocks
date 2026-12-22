@@ -158,6 +158,28 @@ public:
                                                  GraphIdSource& ids,
                                                  GraphCommandList& out) const noexcept;
 
+    // 메뉴로 새로 만드는 type 노드의 속성 Record 바이트를 out에 쓴다(Docs/Design/NodeGraph 7장
+    // 개정 40 — UE 노드 생성자 기본값과 편집기 생성 초기화, 예: 머티리얼 파라미터 Guid·이름 겹침
+    // 피하기). view는 노드를 넣을 문서다(이름 겹침 판정용). ids는 노드 안 식별자를 새로 받는다.
+    // 문서에 넣지 않는 시험 노드(메뉴 거르기)는 null이고, 그때는 식별자 칸과 문서 판정을 쓰지
+    // 않는다. 쓴 Record의 schema는 type.propertiesStruct와 같아야 한다(부르는 쪽이 확인한다).
+    // 기본: 속성 struct가 없는 종류는 빈 바이트, 있는 종류는 Unsupported(조용히 빈 속성을 넣지
+    // 않는다).
+    //
+    // 사용 예(도메인 재정의):
+    //   NodePropertyWriter writer(allocator, GeneratedType<MyProperties>::Schema());
+    //   if (auto named = writer.WriteText("label", "Value"); !named) { return named; }
+    //   auto bytes = writer.Finish();
+    //   if (!bytes) { return Result<void>::Failure(bytes.Error()); }
+    //   out = Move(bytes.Value());
+    //
+    // 오류: 속성 struct가 있는데 재정의가 없으면 Unsupported, 도메인이 모르는 종류 NotFound,
+    // Record 쓰기·할당 오류. 실패하면 out 내용은 정해지지 않는다(부르는 쪽이 버린다).
+    virtual Result<void> WriteNewNodeProperties(const GraphReadView& view,
+                                                const NodeTypeDescriptor& type, GraphIdSource* ids,
+                                                Allocator& allocator,
+                                                Array<uint8>& out) const noexcept;
+
     // CanConnect가 준 거부·경고 사유(reasonCode)의 영어 문구다(11.4절 NG5e 세부 GD-V50 — 연결 drag
     // 피드백). 모르는 코드면 빈 문구다(화면은 공통 근사 문구를 쓴다). 문구 data는 schema 등록
     // 동안 산다. 기본은 늘 빈 문구다.

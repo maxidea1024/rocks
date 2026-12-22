@@ -16,6 +16,7 @@ namespace rocks::render {
 namespace {
 
 TraceScopeName SimpleElementsPassName("Renderer.SimpleElements");
+TraceScopeName HitProxyElementsPassName("Renderer.EditorHitProxyElements");
 TraceScopeName EditorPrimitivesPassName("Renderer.CompositeEditorPrimitives");
 TraceScopeName DebugPrimitivesPassName("Renderer.CompositeDebugPrimitives");
 // 정점 속성 location(clip·색·texcoord)과 수다(offset은 SimpleElementVertices.h).
@@ -241,12 +242,13 @@ Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, Shad
         return Result<void>::Success();
     }
 
+    // 장면 색은 선형 출력, hit proxy는 id byte 그대로다(49.8절 SP-RN2c).
+    const uint32 output = inputs.hitProxy ? SimpleElementHitProxyPermutationBit
+                                          : SimpleElementLinearOutputPermutation;
     auto vertex = shaders.FindEntry(SimpleElementVertexType.hash, shader::NoVertexInputType, 0);
-    auto pixel = shaders.FindEntry(SimpleElementPixelType.hash, shader::NoVertexInputType,
-                                   SimpleElementLinearOutputPermutation);
+    auto pixel = shaders.FindEntry(SimpleElementPixelType.hash, shader::NoVertexInputType, output);
     auto texturedPixel = shaders.FindEntry(SimpleElementPixelType.hash, shader::NoVertexInputType,
-                                           SimpleElementLinearOutputPermutation |
-                                               SimpleElementTexturedPermutationBit);
+                                           output | SimpleElementTexturedPermutationBit);
     if (!vertex || !pixel || !texturedPixel) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
@@ -270,7 +272,8 @@ Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, Shad
         request.state.layout.streams = Span<const graphics::VertexStream>(&stream, 1);
         request.state.topology = topology;
         request.state.colorTargetCount = 1;
-        request.state.colorFormats[0] = RendererSceneColorFormat;
+        request.state.colorFormats[0] =
+            inputs.hitProxy ? graphics::PixelFormat::RGBA8Unorm : RendererSceneColorFormat;
         request.state.depthFormat = inputs.depthFormat;
         request.state.depthStencil = DepthReadWrite();
         if (mode == SimpleDepthMode::Always) {
@@ -393,6 +396,12 @@ Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, Shad
                                       SimpleDepthMode::Test};
     const uint32 groups[3] = {world, foreground, foreground};
     for (uint32 step = 0; step < 3; ++step) {
+        // hit proxy pass는 UE 수집기 단순 요소처럼 Foreground도 깊이 시험만 한다
+        // (SceneHitProxyRendering.cpp:478–482 — 덮어 그리기는 view의 Top 요소만이다, 49.8절 2).
+        if (inputs.hitProxy && modes[step] == SimpleDepthMode::Always) {
+            continue;
+        }
+
         for (uint32 collection = 0; collection < RenderSimpleElementCollectionCount; ++collection) {
             if ((inputs.collectionMask & (1u << collection)) == 0) {
                 continue;
@@ -454,8 +463,8 @@ Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, Shad
                                                           graphics::ResourceAccess::VertexOrIndex);
     const SimpleElementRecord* captured = record.Value();
     auto added = graph.AddPass(
-        SimpleElementsPassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
-        [captured](GraphPassContext& pass) noexcept {
+        inputs.hitProxy ? HitProxyElementsPassName : SimpleElementsPassName, GraphPassKind::Raster,
+        GraphPassFlags::None, accesses, [captured](GraphPassContext& pass) noexcept {
             graphics::CommandContext& commands = pass.Commands();
             commands.SetViewport(captured->viewport);
             commands.SetScissor(captured->scissor);

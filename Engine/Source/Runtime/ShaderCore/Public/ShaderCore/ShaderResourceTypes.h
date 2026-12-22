@@ -44,6 +44,8 @@ struct ShaderImageRg32f {};
 struct ShaderImageR32ui {};
 struct ShaderImageR32i {};
 struct ShaderImageRgba32ui {};
+// unorm 8 bit 한 채널이다(원소 float — ShaderSystem 개정 85).
+struct ShaderImageR8 {};
 
 // SRV 텍스처 서술자다(HLSL Texture1D … TextureCubeArray).
 template <class Element = ShaderFloat4, class Sampler = ShaderFilterSampler>
@@ -93,6 +95,11 @@ struct ShaderRWTexture2DArray {};
 
 template <class Element, class Format>
 struct ShaderRWTexture3D {};
+
+// 다른 thread group이 같은 dispatch 안에서 쓴 값을 읽는 2D UAV다(HLSL globallycoherent RWTexture2D
+// — ShaderSystem 7.2절 1항 개정 85). 예: 단일 pass mip 사슬의 마지막 group이 읽는 mip과 원자 계수.
+template <class Element, class Format>
+struct ShaderGloballyCoherentRWTexture2D {};
 
 template <class Element, class Format>
 struct ShaderRWBuffer {};

@@ -705,6 +705,11 @@ Result<PipelineHandle> VulkanDevice::CreatePipeline(const PipelineDesc& desc) no
         return Result<PipelineHandle>::Failure(failed.Error());
     }
 
+    if (!CheckPixelWriteTextures(caps_, slots, error)) {
+        auto failed = FailCode("CreatePipeline", ErrorCode::Unsupported, error);
+        return Result<PipelineHandle>::Failure(failed.Error());
+    }
+
     auto renderPass = RenderPassFor(passKey);
     if (!renderPass) {
         return Result<PipelineHandle>::Failure(renderPass.Error());

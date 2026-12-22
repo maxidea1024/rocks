@@ -25,6 +25,7 @@ TraceScopeName SkyTransmittanceLutPassName("Renderer.SkyTransmittanceLut");
 TraceScopeName SkyMultiScatteringLutPassName("Renderer.SkyMultiScatteringLut");
 TraceScopeName SkyViewLutPassName("Renderer.SkyViewLut");
 TraceScopeName SkyAerialPerspectivePassName("Renderer.SkyAerialPerspective");
+TraceScopeName SkyAerialPerspective360PassName("Renderer.SkyAerialPerspective360");
 TraceScopeName SkyDistantLightLutPassName("Renderer.SkyDistantLightLut");
 TraceScopeName SkyAtmospherePassName("Renderer.SkyAtmosphere");
 TraceScopeName SkyEmptyVolumePassName("Renderer.SkyEmptyVolume");
@@ -39,19 +40,6 @@ constexpr shader::ShaderTypeName SkyLutTypes[SkyAtmosphereLutCount] = {
 
 constexpr const char* SkyLutTargets[SkyAtmosphereLutCount] = {
     SkyLutTargetName, SkyLutTargetName, SkyLutTargetName, SkyVolumeTargetName, SkyLutTargetName};
-
-// UE 하늘 블렌드다(TStaticBlendState<CW_RGB, BO_Add, BF_One, BF_SourceAlpha> — 안개와 같다).
-constexpr graphics::ColorTargetBlend SkyAtmosphereBlend() noexcept {
-    graphics::ColorTargetBlend blend;
-    blend.enable = true;
-    blend.sourceColor = graphics::BlendFactor::One;
-    blend.destinationColor = graphics::BlendFactor::SourceAlpha;
-    blend.sourceAlpha = graphics::BlendFactor::Zero;
-    blend.destinationAlpha = graphics::BlendFactor::One;
-    blend.writeMask = graphics::ColorWriteMask::Red | graphics::ColorWriteMask::Green |
-                      graphics::ColorWriteMask::Blue;
-    return blend;
-}
 
 // 구름 그림자 표본 값 buffer view 이름 자리다(44.5d절 VC4b5 — sky view LUT·AP 볼륨만).
 constexpr uint32 SkyLutCloudShadowSamplingSlot = 0;
@@ -397,6 +385,41 @@ Result<SkyAtmosphereViewLuts> AddSkyAtmosphereViewLutPasses(
     return Result<SkyAtmosphereViewLuts>::Success(luts);
 }
 
+Result<GraphTexture> AddSkyAtmosphereAerialPerspective360Pass(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+    const SkyAtmosphereShaders& opened, const SkyAtmosphereSceneLuts& sceneLuts,
+    const SharedConstantBindings& bindings, const SkyAtmosphereCloudShadow& cloudShadow) noexcept {
+    if (cloudShadow.maps[0].IsNull() || cloudShadow.maps[1].IsNull() ||
+        cloudShadow.skyAo.IsNull() || cloudShadow.sampling.IsNull()) {
+        Log::Error(LogRenderer, "Renderer 360 aerial perspective volume needs both cloud shadow "
+                                "maps and the cloud sky AO map (black when absent) and the cloud "
+                                "shadow sampling buffer; the volume is not built");
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto volume = CreateSkyLut(graph, SkyAerialPerspectiveLutSize, SkyAerialPerspectiveLutSize,
+                               SkyAerialPerspectiveLutDepth, "SkyAerialPerspective360Volume");
+    // 분리는 없다(UE :1725) — CS가 묶는 분리 출력 자리다.
+    auto unused = CreateSkyLut(graph, 1, 1, SkyAerialPerspectiveSeparatedUnusedDepth,
+                               "SkyAerialPerspective360SeparatedUnused");
+    if (!volume || !unused) {
+        return Result<GraphTexture>::Failure(!volume ? volume.Error() : unused.Error());
+    }
+
+    if (auto added = AddSkyLutPass(
+            graph, cache, shaders, opened, SkyAtmosphereLut::AerialPerspective, bindings, sceneLuts,
+            &cloudShadow, volume.Value(), unused.Value(),
+            GroupCountFor(SkyAerialPerspectiveLutSize, SkyAerialPerspectiveLutSize,
+                          SkyAerialPerspectiveLutDepth, SkyAerialPerspectiveGroupSide,
+                          SkyAerialPerspectiveGroupSide, SkyAerialPerspectiveGroupSide),
+            SkyAerialPerspective360PassName, "360 aerial perspective volume");
+        !added) {
+        return Result<GraphTexture>::Failure(added.Error());
+    }
+
+    return volume;
+}
+
 Result<GraphTexture> AddSkyAtmosphereEmptyVolume(RenderGraph& graph) noexcept {
     graphics::TextureDesc desc;
     desc.dimension = graphics::TextureDimension::Texture3D;
@@ -485,7 +508,9 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
     pipeline.state.sampleCount = inputs.sampleCount;
-    SetBlend(pipeline.state, SkyAtmosphereBlend());
+    // UE 하늘 blend(SkyAtmosphereRendering.cpp:2093–2113 — 전파·holdout에 따라 셋, 46.6절
+    // HO3)다.
+    SetBlend(pipeline.state, EnvironmentAlphaBlendState(inputs.alphaBlend));
     auto handle = cache.FindOrCreate(pipeline);
     if (!handle) {
         Log::Error(LogRenderer, "Renderer sky atmosphere pipeline could not be created: {Error}",

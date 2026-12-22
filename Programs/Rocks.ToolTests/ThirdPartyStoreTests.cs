@@ -69,6 +69,110 @@ internal static class ThirdPartyStoreTests
         suite.Add("ThirdPartyStore.BootstrapRepository", () => BootstrapRepository());
         suite.Add("ThirdPartyStore.QuarantineAttribute", QuarantineAttribute);
         suite.Add("ThirdPartyStore.RecordBlake3", () => RecordBlake3());
+        suite.Add("ThirdPartyStore.DownloadOrigin", () => DownloadOrigin());
+    }
+
+    // download 출처(BuildTargets 3.5절 개정 45): 파일마다 받아 SHA-256·크기를 검사하고 manifest 경로에 둔다. 저장소 디렉터리 이름은
+    // 파일 목록 지문이다. 하나라도 틀리면 아무것도 설치하지 않는다. 받기 함수가 URL로 내용을 고른다(네트워크 없음).
+    private static async Task DownloadOrigin()
+    {
+        const string commit = "0123456789abcdef0123456789abcdef01234567";
+        (string Path, string Text, string Role)[] files =
+        [
+            ("include/fake_dl.h", "#pragma once\n", "header"),
+            ("lib/fake_dl.lib", "fake link library\n", "link"),
+            ("bin/fake_dl.dll", "fake redist\n", "redist"),
+            ("LICENSE.txt", "Fake SDK license\n", "notice")
+        ];
+        string Url(string path) => $"https://example.invalid/sdk/{commit}/{path}";
+        var contents = files.ToDictionary(file => Url(file.Path), file => Encoding.UTF8.GetBytes(file.Text), StringComparer.Ordinal);
+        string json = JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["schema"] = 1,
+            ["kind"] = "binary",
+            ["name"] = "FakeDownload",
+            ["version"] = "1.0",
+            ["download"] = new { repository = "https://example.invalid/sdk", commit, includeDirectories = new[] { "include" } },
+            ["hosts"] = new Dictionary<string, object>
+            {
+                [Host] = new
+                {
+                    files = files.Select(file => new
+                    {
+                        path = file.Path,
+                        url = Url(file.Path),
+                        sha256 = Convert.ToHexStringLower(SHA256.HashData(contents[Url(file.Path)])),
+                        size = contents[Url(file.Path)].Length,
+                        role = file.Role
+                    }).ToArray()
+                }
+            },
+            ["notes"] = new[] { "fixture" }
+        });
+
+        using (TemporaryDirectory fixture = new())
+        {
+            ThirdPartyManifest manifest = Parse(fixture, "FakeDownload", json);
+            ThirdPartyHost host = manifest.Binary!.Host(Host);
+            string store = fixture.FilePath("store");
+            var fetched = new List<string>();
+            ThirdPartyStoreEntry? installed = await ThirdPartyStore.InstallAsync(manifest, Host, new()
+            {
+                StoreRoot = store,
+                Fetch = (source, destination, _) =>
+                {
+                    fetched.Add(source.Url);
+                    File.WriteAllBytes(destination, contents[source.Url]);
+                    return Task.CompletedTask;
+                }
+            });
+            string directory = Path.Combine(store, host.StoreKey!);
+            Verify.That(host.StoreKey == ThirdPartyHost.ListDigest(host.Files) && host.Archive is null,
+                "a download host is keyed by its file list digest");
+            Verify.That(installed == new ThirdPartyStoreEntry("FakeDownload", ThirdPartyStoreStatus.Installed, directory), "download install result");
+            Verify.That(fetched.SequenceEqual(files.Select(file => Url(file.Path))), "each file is fetched once by its pinned URL, in manifest order");
+            foreach ((string path, string text, _) in files)
+            {
+                Verify.Equal(text, File.ReadAllText(Path.Combine(directory, path)), "downloaded file " + path);
+            }
+
+            Verify.Equal(0, ThirdPartyStore.Verify(store, manifest, host).Count, "downloaded store must verify");
+            Verify.That(!Directory.EnumerateDirectories(store, ThirdPartyStore.PartialPrefix + "*").Any(), "temporary directory left behind");
+
+            // 같은 이름의 미러 파일로도 받는다(URL 마지막 조각).
+            string mirror = fixture.FilePath("mirror");
+            Directory.CreateDirectory(mirror);
+            foreach ((string path, string text, _) in files)
+            {
+                File.WriteAllText(Path.Combine(mirror, Path.GetFileName(path)), text);
+            }
+
+            string mirrored = fixture.FilePath("mirrored");
+            Verify.Equal(ThirdPartyStoreStatus.Installed,
+                (await ThirdPartyStore.InstallAsync(manifest, Host, new() { StoreRoot = mirrored, Mirror = mirror }))!.Status, "mirror install");
+        }
+
+        // 파일 하나의 byte가 다르다: 그 파일 검사에서 멈추고 아무것도 남기지 않는다.
+        using (TemporaryDirectory fixture = new())
+        {
+            ThirdPartyManifest manifest = Parse(fixture, "FakeDownload", json);
+            string store = fixture.FilePath("store");
+            await ExpectNothingInstalled(manifest, store, new()
+            {
+                StoreRoot = store,
+                Fetch = (source, destination, _) =>
+                {
+                    byte[] bytes = (byte[])contents[source.Url].Clone();
+                    if (source.Url.EndsWith(".lib", StringComparison.Ordinal))
+                    {
+                        bytes[0] ^= 1;
+                    }
+
+                    File.WriteAllBytes(destination, bytes);
+                    return Task.CompletedTask;
+                }
+            });
+        }
     }
 
     private static async Task InstallVerifyAndOffline()

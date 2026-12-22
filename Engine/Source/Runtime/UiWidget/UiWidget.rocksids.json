@@ -2445,6 +2445,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::TileViewWidget::wrapHorizontalNavigation_",
+      "id": "7031fc45bd934c63856f54600ce02563",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::TreeViewWidget::childrenField_",
       "id": "7b2f5f0ddf0e47a2a5714f0eb60db075",
       "aliases": [],

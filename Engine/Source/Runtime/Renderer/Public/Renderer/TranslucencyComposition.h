@@ -52,7 +52,10 @@ enum class TranslucentBlendPass : uint8 {
     // AfterDOF·AfterMotionBlur 분리 색 — dual은 색 (One, Src1Color)·α 그대로(Zero, One).
     Separated = 1,
     // StandardModulate·AfterDOFModulate 투과 — dual은 색 (Zero, Src1Color)·α 그대로.
-    Modulate = 2
+    Modulate = 2,
+    // 반투명 holdout 누적(46.7절 HO4 — UE TPT_TranslucencyHoldout): 모든 블렌드 모드·ThinTranslucent가
+    // 색 (One, SrcAlpha)·α (Zero, SrcAlpha)다(rgb 배경 가시도, α 경로 투과 — UE와 달리 Additive도).
+    Holdout = 3
 };
 
 // 머티리얼 shading model 집합(1u << ShadingModel)과 셰이더 형식 사실 dualSourceBlending으로
@@ -61,9 +64,10 @@ enum class TranslucentBlendPass : uint8 {
 ROCKS_RENDERER_API ThinTranslucentBlend
 ThinTranslucentBlendOf(uint32 shadingModels, bool formatDualSourceBlending) noexcept;
 
-// 투명 batch의 블렌드다(28.3절 — UE GetTranslucentBlendState). thin이 None이면 블렌드 모드의 블렌드
-// (pass와 무관 — Modulate는 RGB만 쓰는 DestColor 곱), DualSource면 pass별 dual 블렌드,
-// GreyTransmittance면 premultiplied (One, InvSrcAlpha)·α (Zero, InvSrcAlpha)다.
+// 투명 batch의 블렌드다(28.3절 — UE GetTranslucentBlendState). pass가 Holdout이면 늘 누적
+// 블렌드다(46.7절 HO4). 그 밖에 thin이 None이면 블렌드 모드의 블렌드(pass와 무관 — Modulate는 RGB만
+// 쓰는 DestColor 곱, AlphaHoldout은 색 (Zero, InvSrcAlpha)·α (One, InvSrcAlpha)), DualSource면
+// pass별 dual 블렌드, GreyTransmittance면 premultiplied (One, InvSrcAlpha)·α (Zero, InvSrcAlpha)다.
 ROCKS_RENDERER_API graphics::ColorTargetBlend
 TranslucentBlendFor(BlendMode mode, ThinTranslucentBlend thin, TranslucentBlendPass pass) noexcept;
 

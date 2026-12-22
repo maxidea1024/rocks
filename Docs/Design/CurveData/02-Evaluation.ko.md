@@ -167,6 +167,10 @@ Cbrt(x) = x > 0 ? pow(x, 1.0/3.0) : x < 0 ? -pow(-x, 1.0/3.0) : 0
 - 부동소수점 환경: 결정성은 기본 환경(nearest, 비정규 수 보존)을 전제한다(CoreDataFoundations 2.1절). 쿠킹 호출자가 `platform::RunWithDeterministicFloatingPoint` 안에서 부른다(atlas 굽기 `BakeColorCurveAtlas`·커브 표 쿠킹이 그렇게 한다).
 - 쓰는 곳: 색 커브 atlas 굽기(CurveAssets 4.3절), 커브 표 쿠킹의 중복 키 제거(CurveAssets 5.3절), 머티리얼 ColorRamp 상수(MaterialSystem 6.13절 MS2f4). atlas와 ColorRamp는 CurveAssets의 결정적 색 평가(`ColorCurveAsset::EvaluateDeterministic` — 조정의 pow도 결정적, CurveAssets 2.4.5절)를 거친다.
 
+### 5.10 키 span 평가(개정 15)
+
+- 공개 함수 `EvaluateTangentCurveKeys(defaultValue, preExtrapolation, postExtrapolation, Span<const TangentCurveKey> keys, time, fallback = 0)` — `TangentCurve::Evaluate`와 같은 틀·같은 구간 평가(`Evaluate`가 이 함수를 부른다 — 결과가 비트까지 같다). 커브 객체(키 `Array`) 없이 고정 용량 키 배열을 평가하는 쓰는 곳(Renderer 51.3절 `PostCurve` — lane packet으로 값 복사되는 후처리 커브)이 쓴다. 키는 `Validate` 규칙(유한·오름차순 시간)을 호출자가 지킨다. 할당하지 않는다.
+
 ## 6. 접선 자동 계산 — `TangentCurve::AutoSetTangents(float tension = 0)`(RC 680–755)
 
 키마다 다음을 한다(가중치는 건드리지 않는다).

@@ -549,6 +549,7 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
             (void)value.SetCloudShadowRaySampleCountScale(0.5f);
             (void)value.SetCastShadowsOnClouds(true);
             (void)value.SetShadowDistanceFadeoutFraction(0.3f);
+            (void)value.SetAffectTranslucentLighting(false);
         }));
     REQUIRE(rig.world->With<PointLightComponent>(
         hidden, [](PointLightComponent& value) noexcept { value.SetVisibility(false); }));
@@ -611,6 +612,8 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
               render::RenderLightDefaultShadowDistanceFadeoutFraction);
     CHECK(!spotDesc->castCloudShadows && spotDesc->cloudShadowExtent == 150.0f);
     CHECK(Near(sunDesc->color.x, DirectionalLightComponent::DefaultDirectionalIntensity));
+    // 반투명 조명 볼륨 주입(Renderer 52.6절 TLV2)은 값 그대로다(기본 참).
+    CHECK(!sunDesc->affectTranslucentLighting && spotDesc->affectTranslucentLighting);
     rig.connection->Commit(true);
 
     REQUIRE(rig.world->With<PointLightComponent>(
@@ -769,6 +772,7 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
     rig.connection->Commit(true);
 
     // 주 pass·반사 capture·실시간 capture 표시(Renderer 44.5f절 VC6c1·개정 451)는 하나씩 끈다.
+    // holdout(Renderer 46.6절 HO3)은 셋째 판에서 켠다.
     for (uint32 hidden = 0; hidden < 3; ++hidden) {
         REQUIRE(
             rig.world->With<HeightFogComponent>(fog, [hidden](HeightFogComponent& value) noexcept {
@@ -776,6 +780,7 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
                 settings.renderInMainPass = hidden != 0;
                 settings.visibleInReflectionCaptures = hidden != 1;
                 settings.visibleInRealTimeSkyCaptures = hidden != 2;
+                settings.holdout = hidden == 2;
                 return value.SetSettings(settings).IsOk();
             }));
         REQUIRE(rig.Frame(frame));
@@ -784,6 +789,7 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
         CHECK(marked.renderInMainPass == (hidden != 0));
         CHECK(marked.visibleInReflectionCaptures == (hidden != 1));
         CHECK(marked.visibleInRealTimeSkyCaptures == (hidden != 2));
+        CHECK(marked.holdout == (hidden == 2));
         rig.connection->Commit(true);
     }
 

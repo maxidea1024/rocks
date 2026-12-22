@@ -98,6 +98,7 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     traits.lightFunctionAtlasCompatible = true;
     traits.forwardScreenSpaceReflections = ForwardScreenSpaceReflectionUse::On;
     traits.contactShadows = true;
+    traits.translucencyLightingMode = TranslucencyLightingMode::Surface;
     String bent(env.allocator);
     REQUIRE(bent.TryAssign("BentNormal"));
     REQUIRE(traits.customOutputs.TryPushBack(Move(bent)));
@@ -148,13 +149,15 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     CHECK(fixed.forwardScreenSpaceReflections == ForwardScreenSpaceReflectionUse::On &&
           read.forwardScreenSpaceReflections == ForwardScreenSpaceReflectionUse::On);
     CHECK(fixed.contactShadows && read.contactShadows);
+    CHECK(fixed.translucencyLightingMode == TranslucencyLightingMode::Surface &&
+          read.translucencyLightingMode == TranslucencyLightingMode::Surface);
 
     // 버전(0번 byte)·domain(4번)·불 값(9번)·decal 쓰기(37번)·decal 응답(38번 — 버전 4)·ClearCoat
     // 아래 법선(39번 — 버전 5, Renderer 32.4절 RS9a2)·Eye 홍채 법선(40번 — 버전 7, 32.10.4절
     // RS9b5b)·DBuffer 조회(45번 — 버전 6, scene texture 집합 41–44번 뒤)·광원 함수 atlas 호환(46번
     // — 버전 8, 32.14.7절 RS9e4)·Forward+ SSR 사용(47번 — 버전 9, 34.2절 RS10d, 3 이상)·반투명
-    // contact shadow(48번 — 버전 10, 34.2절 RS10f)를
-    // 망가뜨리면 CorruptData, 잘린 바이트도 같다.
+    // contact shadow(48번 — 버전 10, 34.2절 RS10f)·반투명 조명 방식(49번 — 버전 11, 52.12절
+    // TLV6a, 6 이상)을 망가뜨리면 CorruptData, 잘린 바이트도 같다.
     REQUIRE(bytes[37] == traits.decalWrites);
     REQUIRE(bytes[38] == static_cast<uint8>(traits.decalResponse));
     REQUIRE(bytes[39] == 1);
@@ -165,7 +168,8 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     REQUIRE(bytes[46] == 1);
     REQUIRE(bytes[47] == static_cast<uint8>(ForwardScreenSpaceReflectionUse::On));
     REQUIRE(bytes[48] == 1);
-    const usize corruptAt[] = {0, 4, 9, 37, 38, 39, 40, 45, 46, 47, 48};
+    REQUIRE(bytes[49] == static_cast<uint8>(TranslucencyLightingMode::Surface));
+    const usize corruptAt[] = {0, 4, 9, 37, 38, 39, 40, 45, 46, 47, 48, 49};
     for (usize at : corruptAt) {
         Array<uint8> broken(env.allocator);
         REQUIRE(broken.TryAppend(bytes.View()));

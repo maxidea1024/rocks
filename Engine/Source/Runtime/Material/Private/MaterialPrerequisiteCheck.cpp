@@ -65,11 +65,10 @@ bool SameLightBake(const MaterialLightBakeSettings& left,
            left.exportResolutionScale == right.exportResolutionScale;
 }
 
-// 블렌드 모드 값의 선행이다(Renderer 14.2절 후속 값).
+// 블렌드 모드 값의 선행이다(Renderer 14.2절 후속 값 — AlphaHoldout은 46.7절 HO4부터 렌더러가
+// 그린다).
 MaterialPrerequisite BlendModePrerequisite(BlendMode mode) noexcept {
     switch (mode) {
-    case BlendMode::AlphaHoldout:
-        return MaterialPrerequisite::AlphaHoldout;
     case BlendMode::TranslucentColoredTransmittance:
         return MaterialPrerequisite::ColoredTransmittance;
     default:

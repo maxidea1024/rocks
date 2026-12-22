@@ -13,6 +13,7 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/FullscreenPixelShader.h>
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/SkyLight.h>
 
@@ -65,6 +66,8 @@ struct SkyLightShaders {
                              NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
     SharedConstantSlotMap slotMaps[Count];
     UniquePtr<ShaderResourceMap> resources[Count];
+    // 실시간 capture 구름 합성 PS(44.5f절 VC6d1 — FullscreenTriangleVertex와 짝)다.
+    FullscreenPixelShader cloudCompose;
 };
 
 // capture 입력이다(그래프 자원 — 같은 그래프의 것).
@@ -100,6 +103,20 @@ struct SkyLightCaptureInputs {
     uint32 faceCount = CubeFaceCount;
 };
 
+// 실시간 capture 구름 합성 입력이다(44.5f절 VC6d1 — UE ApplyLowerHemisphereColor pass). capture는
+// capture cube(RenderTarget | Storage — AddSkyCapturePass가 만든 것)이고 face의 mip 0에 그린다.
+// cloud는 그 face의 저해상도 구름(휘도, 투과율 — null이면 구름 없음)이다. 아래 반구는
+// SkyLightCaptureInputs와 같다(w 음수면 덮지 않음).
+struct SkyCloudComposeInputs {
+    const SharedConstantBindings* bindings = nullptr;
+    GraphTexture capture{};
+    uint32 face = 0;
+    uint32 size = 0;
+    float exposure = 1.0f;
+    Vec4 lowerHemisphere{0.0f, 0.0f, 0.0f, -1.0f};
+    GraphTexture cloud{};
+};
+
 // capture 결과다: capture cube(원본 + 축소 mip), convolved cube(필터 — 셰이딩이 읽는다),
 // irradiance 텍스처(8×1 — SH 7 + 평균 밝기). 호출자가 export한다.
 struct SkyLightCaptureOutputs {
@@ -114,11 +131,26 @@ ROCKS_RENDERER_API Result<void> OpenSkyLight(Allocator& allocator, ShaderSet& sh
                                              const SharedConstantSlotTable& slots,
                                              SkyLightShaders& out) noexcept;
 
-// capture CS 하나를 넣는다(capture cube를 만들고 mip 0을 쓴다). 실패: bindings null·크기 범위 밖·
+// capture CS 하나를 넣는다(capture cube를 만들고 mip 0을 쓴다 — 하늘·안개만, 아래 반구는
+// AddSkyCloudComposePass 몫). 실패: bindings null·크기 범위 밖·
 // 구름 그림자 맵 둘 또는 표본 buffer 없음 InvalidArgument(Log Error), 그래프·파이프라인 오류.
 ROCKS_RENDERER_API Result<GraphTexture>
 AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                   const SkyLightShaders& opened, const SkyLightCaptureInputs& inputs) noexcept;
+
+// 실시간 capture 구름 합성 PS 하나를 넣는다(44.5f절 VC6d1): capture cube face mip 0에 rgb = out.rgb +
+// dst × out.a(UE ApplyLowerHemisphereColorPS — 알파는 쓰지 않는다). 구름도 아래 반구도 없으면 넣지
+// 않는다(UE :976). 실패: bindings null·capture null·face 6 이상·크기 범위 밖 InvalidArgument(Log
+// Error), 그래프·파이프라인 오류.
+//
+// 사용 예(face마다 — 구름 추적 결과를 합성):
+//   render::SkyCloudComposeInputs compose;
+//   compose.bindings = &bindings; compose.capture = capture; compose.face = face;
+//   compose.size = 128; compose.exposure = 1.0f / 16.0f; compose.cloud = cloudColor;
+//   render::AddSkyCloudComposePass(graph, cache, engineSet, opened, compose);
+ROCKS_RENDERER_API Result<void>
+AddSkyCloudComposePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                       const SkyLightShaders& opened, const SkyCloudComposeInputs& inputs) noexcept;
 
 // 지정 cube 복사 CS 하나를 넣는다(capture cube를 만들고 mip 0을 쓴다 — UE
 // CopyCubemapToCubeFaceColorPS, 30.3절 RS7b5b). inputs.specifiedCubemap이 원본이다. 실패: bindings
@@ -161,13 +193,16 @@ AddSkyIrradiancePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shader
                      const SkyLightShaders& opened, const SharedConstantBindings& bindings,
                      GraphTexture convolved, uint32 size) noexcept;
 
-// 네 단계를 차례로 넣는다.
+// 네 단계를 차례로 넣는다. 지정 cube가 아니고 아래 반구를 덮으면(w ≥ 0) capture CS 뒤 face마다
+// 구름 없는 합성 PS가 덮는다(44.5f절 VC6d1 — 구름까지 합성하려면 AddSkyCapturePass·
+// AddSkyCloudComposePass·AddSkyLightFilterPasses를 따로 부른다).
 ROCKS_RENDERER_API Result<SkyLightCaptureOutputs>
 AddSkyLightCapturePasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                          const SkyLightShaders& opened,
                          const SkyLightCaptureInputs& inputs) noexcept;
 
-// sky capture cube(TextureCube, mip 사슬, Storage)를 만든다. 장면 capture sky(30.3절 RS7b5c2)는
+// sky capture cube(TextureCube, mip 사슬, RenderTarget | Storage — 구름 합성 PS가 face에 그린다)를
+// 만든다. 장면 capture sky(30.3절 RS7b5c2)는
 // capture view의 face 옮기기(AddReflectionCaptureFacePass)가 mip 0을 채운다.
 // 실패: 크기 범위 밖 InvalidArgument(Log Error), 그래프 오류.
 ROCKS_RENDERER_API Result<GraphTexture> CreateSkyLightCaptureCube(RenderGraph& graph,

@@ -802,7 +802,7 @@ Result<void> RenderLane::UpdateTextureRegion(RenderHandle texture, uint32 mipLev
     return PostResource(Move(update), &ApplyContentUpdate);
 }
 
-Result<uint64> RenderLane::RequestReadback(RenderHandle texture) noexcept {
+Result<uint64> RenderLane::RequestReadback(RenderHandle texture, uint64 tag) noexcept {
     auto state = handles_.State(texture);
     if (!state) {
         return Result<uint64>::Failure(state.Error());
@@ -814,6 +814,7 @@ Result<uint64> RenderLane::RequestReadback(RenderHandle texture) noexcept {
         ReadbackEntry entry;
         entry.id = nextReadback_++;
         entry.texture = texture;
+        entry.tag = tag;
         auto pushed = readbacks_.TryPushBack(Move(entry));
         if (!pushed) {
             return Result<uint64>::Failure(pushed.Error());
@@ -902,6 +903,7 @@ void RenderLane::FinishReadback(uint64 id, ErrorCode error) noexcept {
     graphics::ReadbackHandle device;
     uint64 bytes = 0;
     RenderHandle texture;
+    uint64 tag = 0;
     {
         platform::LockGuard lock(readbackGate_);
         for (ReadbackEntry& entry : readbacks_) {
@@ -909,6 +911,7 @@ void RenderLane::FinishReadback(uint64 id, ErrorCode error) noexcept {
                 device = entry.device;
                 bytes = entry.bytes;
                 texture = entry.texture;
+                tag = entry.tag;
             }
         }
     }
@@ -959,7 +962,34 @@ void RenderLane::FinishReadback(uint64 id, ErrorCode error) noexcept {
     notice.error = error;
     notice.frame = id;
     notice.handle = texture;
+    notice.value = tag;
     notices_.Push(notice);
+}
+
+Result<uint64> RenderLane::PostReadbackResult(RenderBlob&& result, uint64 tag) noexcept {
+    uint64 id = 0;
+    {
+        platform::LockGuard lock(readbackGate_);
+        ReadbackEntry entry;
+        entry.id = nextReadback_++;
+        entry.tag = tag;
+        entry.result = Move(result);
+        entry.ready = true;
+        auto pushed = readbacks_.TryPushBack(Move(entry));
+        if (!pushed) {
+            return Result<uint64>::Failure(pushed.Error());
+        }
+
+        id = readbacks_[readbacks_.Size() - 1].id;
+    }
+
+    RenderNotice notice;
+    notice.kind = RenderNoticeKind::ReadbackReady;
+    notice.error = ErrorCode::None;
+    notice.frame = id;
+    notice.value = tag;
+    notices_.Push(notice);
+    return Result<uint64>::Success(id);
 }
 
 Result<RenderBlob> RenderLane::TakeReadback(uint64 readback) noexcept {

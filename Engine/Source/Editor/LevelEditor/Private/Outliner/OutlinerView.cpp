@@ -386,11 +386,7 @@ void OutlinerView::RunFrameWork() noexcept {
         Rebuild();
     }
 
-    if (pendingReveal_) {
-        const uint64 key = *pendingReveal_;
-        pendingReveal_.Reset();
-        RevealKey(key);
-    }
+    RunPendingExpand();
 
     RunSelectionReveal();
 
@@ -408,7 +404,8 @@ void OutlinerView::RunFrameWork() noexcept {
     }
 
     // 타이머 콜백 안에서 토큰을 놓아도 된다(다음 프레임부터 멈춘다).
-    if (!rebuildPending_ && !pendingReveal_ && !pendingRename_ && !revealSelectionPending_) {
+    if (!rebuildPending_ && !pendingReveal_ && !pendingExpand_ && !pendingRename_ &&
+        !revealSelectionPending_) {
         frameTimer_.Reset();
     }
 }
@@ -436,6 +433,7 @@ void OutlinerView::FlushRebuild() noexcept {
         Rebuild();
     }
 
+    RunPendingExpand();
     RunSelectionReveal();
 }
 

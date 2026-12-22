@@ -19,8 +19,8 @@
 
 ### 10.2 Rocks 구조
 
-- **투명 pass 종류.** `TranslucentStandard`(DOF 전), `TranslucentAfterDof`, `TranslucentAfterMotionBlur` 셋이다. `Modulate` 블렌드 모드는 이 세 pass 안에서 그린다(RS5). UE의 Modulate 짝 pass(`…Modulate`, 분리 투명의 modulate를 따로 합성)는 Standard 짝만 분리 반투명(28.4.1절 RS5c2)에서 그리고 AfterDof 짝은 후속이며, Holdout pass는 `AlphaHoldout` 블렌드 모드와 함께 후속이다(14.2절). 머티리얼이 어느 pass에 들어갈지는 머티리얼 설정(`MaterialShaderTraits`의 투명 pass 종류)이다(14.5절).
-- **조명.** 투명은 Forward+ base pass와 같은 조명 함수(8.3절)로 표면 조명을 평가한다. 반투명 조명 볼륨(UE `RenderTranslucencyLightingVolume`, `DSR:3479`)은 후속이다.
+- **투명 pass 종류.** `TranslucentStandard`(DOF 전), `TranslucentAfterDof`, `TranslucentAfterMotionBlur` 셋이다. `Modulate` 블렌드 모드는 이 세 pass 안에서 그린다(RS5). UE의 Modulate 짝 pass(`…Modulate`, 분리 투명의 modulate를 따로 합성)는 Standard 짝만 분리 반투명(28.4.1절 RS5c2)에서 그리고 AfterDof 짝은 후속이며, Holdout pass는 `AlphaHoldout` 블렌드 모드와 함께 46.7절 HO4다. 머티리얼이 어느 pass에 들어갈지는 머티리얼 설정(`MaterialShaderTraits`의 투명 pass 종류)이다(14.5절).
+- **조명.** 투명은 Forward+ base pass와 같은 조명 함수(8.3절)로 표면 조명을 평가한다. 반투명 조명 볼륨(UE `RenderTranslucencyLightingVolume`, `DSR:3479`)은 52장(TLV1–TLV7)이 들인다.
 - **정렬.** 인스턴스 bounds 중심의 view 깊이로 뒤 → 앞 정렬, 같은 깊이는 `RenderInstanceId` 순서로 결정적이다. 인스턴스 안 삼각형 정렬과 OIT는 후속(계획 14.4절 "OIT는 선택 후속").
 - **깊이.** 투명은 깊이 쓰기 없음·깊이 `GreaterEqual` 읽기다. velocity는 머티리얼 설정이 켠 경우에만 별도 pass로 쓴다(계획 14.4절 "velocity/DOF 정책").
 - **안개 적용.** 투명은 자기 셰이더에서 height fog·aerial perspective를 적용한다(불투명 전체 화면 안개를 덮어쓰지 않으므로).

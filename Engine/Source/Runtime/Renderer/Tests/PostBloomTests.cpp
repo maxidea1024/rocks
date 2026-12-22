@@ -1,6 +1,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/PostBloom.h>
+#include <Renderer/PostLocalExposure.h>
 #include <TestSupport/Test.h>
 
 // RS6b bloom 계획·커널 CPU 참조 시험이다(Docs/Design/Renderer 29.7절 — UE GetBlurRadius·
@@ -111,6 +112,81 @@ TEST(Renderer_PostBloomPlanEdges) {
     settings = render::PostSettings{};
     settings.bloomGaussianIntensity = 0.0f;
     CHECK(!render::PlanBloom(IntVec2(0, 0), IntVec2(64, 64), settings, plan));
+}
+
+// half-res 장면 색 크기는 bloom 1단 크기와 같고(51.4.2절 PP1b1), bloom이 꺼져도 정해진다.
+TEST(Renderer_PostSceneChainSizes) {
+    // view 시작이 홀수 단을 만들면 UE GetDownscaledRect 반복(앞 단 크기 올림 ÷ 2가 아니다)이다.
+    IntVec2 sizes[render::PostSceneChainStageCount];
+    render::PostSceneChainSizes(IntVec2(4, 2), IntVec2(390, 236), sizes);
+    CHECK(SizeIs(sizes[0], 195, 118));
+    CHECK(SizeIs(sizes[1], 98, 60));
+    CHECK(SizeIs(sizes[2], 50, 30));
+    CHECK(SizeIs(sizes[3], 25, 15));
+    CHECK(SizeIs(sizes[4], 13, 8));
+    CHECK(SizeIs(sizes[5], 7, 4));
+
+    // 원점이면 앞 단 크기 올림 ÷ 2와 같다.
+    render::PostSceneChainSizes(IntVec2(0, 0), IntVec2(64, 33), sizes);
+    CHECK(SizeIs(sizes[0], 32, 17));
+    CHECK(SizeIs(sizes[1], 16, 9));
+    CHECK(SizeIs(sizes[5], 1, 1));
+
+    render::PostSceneChainSizes(IntVec2(0, 0), IntVec2(0, 4), sizes);
+    CHECK(SizeIs(sizes[0], 0, 0));
+    CHECK(SizeIs(sizes[5], 0, 0));
+}
+
+TEST(Renderer_PostHalfResolutionSize) {
+    CHECK(SizeIs(render::PostHalfResolutionSize(IntVec2(1, 1), IntVec2(61, 45)), 31, 23));
+    CHECK(SizeIs(render::PostHalfResolutionSize(IntVec2(3, 5), IntVec2(10, 10)), 6, 6));
+    CHECK(SizeIs(render::PostHalfResolutionSize(IntVec2(0, 0), IntVec2(1, 1)), 1, 1));
+    CHECK(SizeIs(render::PostHalfResolutionSize(IntVec2(0, 0), IntVec2(0, 4)), 0, 0));
+    render::PostSettings settings;
+    settings.bloomIntensity = 0.0f;
+    render::BloomPlan plan;
+    CHECK(!render::PlanBloom(IntVec2(0, 0), IntVec2(64, 64), settings, plan));
+    CHECK(SizeIs(render::PostHalfResolutionSize(IntVec2(0, 0), IntVec2(64, 64)), 32, 32));
+}
+
+// 51.4.6절 PP1f3: GetDownscaledRect 반복 크기, 지수 사슬, 처리 해상도 bloom 계획.
+TEST(Renderer_PostDownscaledSize) {
+    const IntVec2 min(4, 2);
+    const IntVec2 size(390, 236);
+    CHECK(SizeIs(render::PostDownscaledSize(min, size, 0), 390, 236));
+    CHECK(SizeIs(render::PostDownscaledSize(min, size, 1), 195, 118));
+    CHECK(SizeIs(render::PostDownscaledSize(min, size, 2), 98, 60));
+    CHECK(SizeIs(render::PostDownscaledSize(min, size, 3), 50, 30));
+    CHECK(SizeIs(render::PostDownscaledSize(min, size, 7), 4, 2));
+    CHECK(SizeIs(render::PostDownscaledSize(min, size, 8), 2, 1));
+    CHECK(SizeIs(render::PostDownscaledSize(IntVec2(1, 1), IntVec2(61, 45), 2), 16, 12));
+    CHECK(SizeIs(render::PostDownscaledSize(IntVec2(0, 0), IntVec2(1, 1), 3), 1, 1));
+    CHECK(SizeIs(render::PostDownscaledSize(IntVec2(0, 0), IntVec2(0, 4), 2), 0, 0));
+    CHECK(render::PostProcessingResolutionExponent(render::PostProcessingResolution::Half) == 1);
+    CHECK(render::PostProcessingResolutionExponent(render::PostProcessingResolution::Eighth) == 3);
+
+    // 사슬 단 i = 지수 e + i(1/4이면 단 0 = 98 × 60, 1/8이면 단 5 = 지수 8).
+    IntVec2 sizes[render::PostSceneChainStageCount];
+    render::PostSceneChainSizes(min, size, sizes, 2);
+    CHECK(SizeIs(sizes[0], 98, 60) && SizeIs(sizes[1], 50, 30) && SizeIs(sizes[5], 4, 2));
+    render::PostSceneChainSizes(min, size, sizes, 3);
+    CHECK(SizeIs(sizes[0], 50, 30) && SizeIs(sizes[5], 2, 1));
+    // blurred 입력 단은 늘 1/32이다(UE BlurredLumMip 4·3·2).
+    CHECK(render::LocalExposureBlurredStageFor(1) == 4);
+    CHECK(render::LocalExposureBlurredStageFor(2) == 3);
+    CHECK(render::LocalExposureBlurredStageFor(3) == 2);
+
+    // 1/4 bloom: 단 크기가 한 지수 작고 반경도 단 폭을 따라 반이다(UV 범위 같음).
+    render::BloomPlan plan;
+    REQUIRE(render::PlanBloom(IntVec2(0, 0), IntVec2(1280, 720), render::PostSettings{}, plan, 2));
+    CHECK(SizeIs(plan.stages[0].size, 320, 180) && SizeIs(plan.stages[5].size, 10, 6));
+    CHECK(Near(plan.stages[0].radius, 1.92, RadiusTolerance) && !plan.stages[0].fast);
+    CHECK(Near(plan.stages[3].radius, 8.0, RadiusTolerance) && plan.stages[3].fast);
+    CHECK(SizeIs(plan.stages[3].horizontalSize, 20, 23));
+    // 1/8: 단 0 = 160 × 90.
+    REQUIRE(render::PlanBloom(IntVec2(0, 0), IntVec2(1280, 720), render::PostSettings{}, plan, 3));
+    CHECK(SizeIs(plan.stages[0].size, 160, 90) && SizeIs(plan.stages[5].size, 5, 3));
+    CHECK(Near(plan.stages[0].radius, 0.96, RadiusTolerance));
 }
 
 } // namespace post_bloom_tests_file

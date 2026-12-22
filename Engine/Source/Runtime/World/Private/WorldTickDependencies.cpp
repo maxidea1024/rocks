@@ -101,6 +101,8 @@ const char* EngineStageName(EngineStage stage) noexcept {
         return "ScriptFrameEnd";
     case EngineStage::CrowdUpdate:
         return "CrowdUpdate";
+    case EngineStage::LevelStreaming:
+        return "LevelStreaming";
     case EngineStage::Count:
         break;
     }
@@ -803,6 +805,8 @@ const char* StagePlace(EngineStage stage, bool atStart) noexcept {
         return "after each fixed step";
     case EngineStage::ScriptFrameEnd:
         return "after destroy cleanup";
+    case EngineStage::LevelStreaming:
+        return "after script frame end";
     default:
         return atStart ? "at start" : "at end";
     }
@@ -827,6 +831,7 @@ bool StageBelongsTo(EngineStage stage, TickPhase phase) noexcept {
     case EngineStage::ScriptResume:
         return phase == TickPhase::PostPhysics;
     case EngineStage::ScriptFrameEnd:
+    case EngineStage::LevelStreaming:
         return phase == TickPhase::PreRender;
     case EngineStage::Count:
         break;
