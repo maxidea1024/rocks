@@ -48,7 +48,9 @@ Result<void> OrderProgram(Allocator& allocator, const Compilation& compilation,
 // `package`·`path`·`file`·`fileHash`·`contentHash`·`interfaceHash`(소문자 hex 64자)와 순환 묶음이면
 // `cycle`, 들여쓰기 2칸·LF·끝 LF(Core JsonWriter 기본 형식). `file`은 목록 폴더 기준이다:
 // moduleFolder(`--out`의 목록 폴더 기준 상대 경로, `/` 구분, 같으면 빈 값) + `/` + 모듈의 `--out`
-// 기준 경로(SparksTools 7.5절 개정 24). 실패: 할당 실패, 잘못된 UTF-8(InvalidArgument).
+// 기준 경로(SparksTools 7.5절 개정 24). 코드를 뺀 컴파일(Compilation::Strip)이면 `format` 다음에
+// `"strip": "server"|"client"`를 적는다(SparksLanguage 14.7절). 실패: 할당 실패, 잘못된
+// UTF-8(InvalidArgument).
 Result<void> AppendProgramList(StringBuilderBase& out, const Compilation& compilation,
                                Span<const ProgramModule> modules, Span<const uint32> order,
                                Span<const uint32> cycles, StringView moduleFolder) noexcept;

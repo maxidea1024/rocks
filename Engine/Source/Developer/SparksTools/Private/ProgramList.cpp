@@ -283,8 +283,13 @@ Result<void> AppendProgramList(StringBuilderBase& out, const Compilation& compil
     char hex[ContentHash::HexBytes + 1];
     String file(out.GetAllocator());
     JsonWriter writer(out);
-    bool ok = writer.BeginObject() && writer.Key("format") && writer.Int64(ProgramListFormat) &&
-              writer.Key("modules") && writer.BeginArray();
+    const StringView strip = CodeStripName(compilation.Strip());
+    bool ok = writer.BeginObject() && writer.Key("format") && writer.Int64(ProgramListFormat);
+    if (ok && !strip.IsEmpty()) {
+        ok = writer.Key("strip") && writer.String(strip);
+    }
+
+    ok = ok && writer.Key("modules") && writer.BeginArray();
     for (usize at = 0; ok && at < order.Size(); ++at) {
         const ProgramModule& entry = modules[order[at]];
         const uint32 module = entry.module;

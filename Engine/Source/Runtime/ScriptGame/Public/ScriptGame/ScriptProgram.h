@@ -12,6 +12,7 @@
 #include <Core/Text/StringView.h>
 #include <Platform/File.h>
 #include <SparksVm/Bytecode.h>
+#include <SparksVm/CodeStrip.h>
 
 namespace rocks {
 
@@ -44,7 +45,8 @@ public:
     // 실패(reason에 영어 한 줄 — 경로 포함):
     //   - 목록 없음 NotFound, 읽기 실패는 그 원인(FileErrorCode).
     //   - 목록 16 MiB 초과·JSON 아님·형식 위반(항목 키·`fileHash` 소문자 hex 64자·`file` 상대
-    //     경로·같은 `path` 둘·떨어진 `cycle`) CorruptData, `format`이 1이 아니면 Unsupported.
+    //     경로·같은 `path` 둘·떨어진 `cycle`·모르는 `strip`) CorruptData, `format`이 1이 아니면
+    //     Unsupported.
     //   - 모듈 파일 없음(섞인 읽기이거나 덜 복사된 출력)·`fileHash`와 다른 byte(섞인 읽기) Busy, 64
     //   MiB 초과·`.sparkc` 거부·
     //     목록 `path`와 다른 모듈 경로 CorruptData, 읽기 실패는 그 원인.
@@ -57,6 +59,12 @@ public:
 
     ScriptProgram(const ScriptProgram&) = delete;
     ScriptProgram& operator=(const ScriptProgram&) = delete;
+
+    // 이 프로그램에서 뺀 코드다(목록의 `strip`, 없으면 None — SparksLanguage 14.7절). 실행 파일과
+    // 맞는지는 실행하는 쪽이 본다(ScriptGameSubsystem). 쿠킹은 실행하지 않으므로 보지 않는다.
+    sparks::CodeStrip Strip() const noexcept {
+        return strip_;
+    }
 
     // 모듈 수와 index번(목록 순 = 적재 순) 모듈이다. index는 ModuleCount() 미만이다.
     usize ModuleCount() const noexcept {
@@ -100,6 +108,7 @@ private:
     Array<SharedPtr<sparks::BytecodeModule>> modules_;
     Array<const sparks::BytecodeModule*> pointers_; // modules_와 같은 순서(묶음 span)
     Array<String> files_;
+    sparks::CodeStrip strip_ = sparks::CodeStrip::None;
     Array<usize> groupEnds_; // 묶음마다 끝 모듈 번호(다음 묶음의 시작)
 };
 

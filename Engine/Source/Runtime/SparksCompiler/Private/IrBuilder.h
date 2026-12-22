@@ -137,6 +137,8 @@ private:
     // ---- 문장(IrStatements.cpp) ----
     void LowerStatement(uint32 node) noexcept;
     void LowerBlock(uint32 node) noexcept;
+    // 이 빌드에서 뺀 자리(SL 14.7절)다: 노드를 내리지 않고 `FAULT 5` 하나를 낸다.
+    void LowerStripped(uint32 node) noexcept;
     void LowerLocal(uint32 node) noexcept;
     void LowerAssignment(uint32 node) noexcept;
     // 값 경로의 한 단계다(대입 대상·값을 바꾸는 메서드의 수신자). 객체·key는 한 번만 평가한다.

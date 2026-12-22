@@ -184,6 +184,10 @@ TEST(SparksTools_UsageErrors) {
     const StringView programValue[] = {"build", "--out", "o", "x", "--program"};
     const StringView checkIssue[] = {"check", "--issue-ids", "x"};
     const StringView twoIssues[] = {"build", "--out", "o", "--issue-ids", "--issue-ids", "x"};
+    const StringView checkStrip[] = {"check", "--strip", "server", "x"};
+    const StringView twoStrips[] = {"dump", "--ir", "--strip", "server", "--strip", "client", "x"};
+    const StringView stripValue[] = {"build", "--out", "o", "x", "--strip"};
+    const StringView stripWord[] = {"build", "--out", "o", "--strip", "none", "x"};
     const Case cases[] = {
         {{}, "sparks: no command given\n"},
         {none, "sparks: no path given\n"},
@@ -211,6 +215,10 @@ TEST(SparksTools_UsageErrors) {
         {programValue, "sparks: '--program' needs a file\n"},
         {checkIssue, "sparks: '--issue-ids' is only for 'build'\n"},
         {twoIssues, "sparks: '--issue-ids' is given twice\n"},
+        {checkStrip, "sparks: '--strip' is only for 'build' and 'dump'\n"},
+        {twoStrips, "sparks: '--strip' is given twice\n"},
+        {stripValue, "sparks: '--strip' needs 'server' or 'client'\n"},
+        {stripWord, "sparks: '--strip' needs 'server' or 'client'\n"},
     };
     for (const Case& entry : cases) {
         BufferOutput output(allocator);
@@ -383,7 +391,9 @@ bool ExpectedLines(StringView expect, Array<String>& lines, Allocator& allocator
             line = StringView(line.Data(), line.ByteCount() - 1);
         }
 
-        if (line.IsEmpty() || line.StartsWith("#") || line == "clean") {
+        // `strip`은 진단과 무관하다(SparksLanguage 14.7절).
+        if (line.IsEmpty() || line.StartsWith("#") || line == "clean" ||
+            line.StartsWith("strip ")) {
             continue;
         }
 

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Rocks.Build.Rules;
 using Rocks.Tooling.Common;
 
 namespace Rocks.Build.Cli;
@@ -74,6 +75,17 @@ internal static class SparksCompileRunner
     public static bool IssuesIds(NativeConfiguration configuration) => configuration != NativeConfiguration.Release;
 
     /// <summary>
+    /// 타깃 종류에서 뺄 코드다(<c>--strip</c> 값 — Docs/Design/SparksLanguage 14.7절). Client는 서버 코드, Server는 클라이언트 코드를 빼고
+    /// 나머지는 빼지 않는다(null).
+    /// </summary>
+    public static string? StripSide(TargetType kind) => kind switch
+    {
+        TargetType.Client => "server",
+        TargetType.Server => "client",
+        _ => null
+    };
+
+    /// <summary>
     /// 프로젝트 아래 Sparks 패키지 뿌리(<c>SparksPackage.json5</c>가 있는 폴더)다. 빼는 곳(<see cref="GameProjectLayout.IsExcluded"/>)과 출력·SDK
     /// 아래로는 내려가지 않고, 뿌리 아래로도 내려가지 않는다(패키지 안은 도구가 훑는다). 링크는 따라가지 않고 거부한다. 프로젝트 뿌리 자체가
     /// 패키지면 오류다. 서수 순으로 정렬해 돌려준다.
@@ -125,11 +137,11 @@ internal static class SparksCompileRunner
     }
 
     /// <summary>
-    /// SparksCli 인자다: <c>build</c>, (json이면) <c>--json</c>, schema 폴더마다 <c>--schema</c>, <c>--out</c>, <c>--program</c>, (issueIds면)
-    /// <c>--issue-ids</c>, 패키지 뿌리.
+    /// SparksCli 인자다: <c>build</c>, (json이면) <c>--json</c>, schema 폴더마다 <c>--schema</c>, <c>--out</c>, <c>--program</c>, (뺄 코드가
+    /// 있으면) <c>--strip</c>, (issueIds면) <c>--issue-ids</c>, 패키지 뿌리.
     /// </summary>
     public static IReadOnlyList<string> Arguments(string output, IReadOnlyList<string> schemas, bool issueIds, IReadOnlyList<string> roots,
-        bool json = false)
+        bool json = false, string? strip = null)
     {
         var arguments = new List<string> { "build" };
         if (json)
@@ -143,6 +155,11 @@ internal static class SparksCompileRunner
         }
 
         arguments.AddRange(["--out", ModulesFolder(output), "--program", ProgramFile(output)]);
+        if (strip is not null)
+        {
+            arguments.AddRange(["--strip", strip]);
+        }
+
         if (issueIds)
         {
             arguments.Add("--issue-ids");
@@ -213,7 +230,8 @@ internal static class SparksCompileRunner
             }
 
             RequireTool(request.Tool);
-            return await RunToolAsync(request, output, Arguments(request.Output, schemas, false, roots, request.Json), discovery, cancellationToken);
+            return await RunToolAsync(request, output, Arguments(request.Output, schemas, false, roots, request.Json, StripSide(request.Kind)),
+                discovery, cancellationToken);
         }
 
         RequireTool(request.Tool);
@@ -242,8 +260,8 @@ internal static class SparksCompileRunner
 
         bool retired = retireIds.Count == 0 || await RetireAsync(request, output, RetireArguments(schemas, retireIds, roots), retireIds.Count,
             cancellationToken);
-        int compiled = await RunToolAsync(request, output, Arguments(request.Output, schemas, request.IssueIds, roots, request.Json), discovery,
-            cancellationToken);
+        int compiled = await RunToolAsync(request, output, Arguments(request.Output, schemas, request.IssueIds, roots, request.Json,
+            StripSide(request.Kind)), discovery, cancellationToken);
         return retired ? compiled : 1;
     }
 
