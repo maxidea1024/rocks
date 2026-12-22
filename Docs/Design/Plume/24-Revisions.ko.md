@@ -99,6 +99,7 @@
 | 96 | 2026-12-22 | PU5a 구현·구현 리뷰 반영(24.76절): 시스템 단계 인스턴스 매개변수(데이터셋 1 입력 열 — 컴파일러 버전 15, 결과 형식 버전 4), 읽기는 바이트 코드를 보지 않고 프로그램 일치 검사는 PU5b로(8.15.4절), half 성분 타입은 uniform 그대로·half와 섞인 같은 이름은 `TypeMismatch`(8.15.2절), 데이터셋 1 번호 확인, 이름 표 해석 메시지 중립 문구, 바뀐 시험 기대 목록, 배포 모듈 여러 행 증명 시험 |
 | 97 | 2026-12-22 | PU5b 시뮬레이션 핵심 설계(8.16절): 세부 PU5b1–b3(PUD132), 실행 설정 구조체(PUD133), 엔진 값 공급 테이블 51개, 시드 규칙(PUD134·PUD135), 스크립트 입력 채우기 계획, 시스템 묶음·이미터 인스턴스·호스트 tick 차례, CPU·NoInterpolation만(PUD136). 설계 리뷰 반영(24.77절 — 공급 테이블 51개, Disabled 고정, 입자 VM seed에 InstanceSeed, User 선언 설정, 최소 완료 처리, dt < 1e-8, 바인딩 inputOffset) |
 | 98 | 2026-12-22 | PU5b1 구현(8.16.2–8.16.5절): 실행 설정 구조체, 엔진 값 공급(`PlumeEngineFrame`·`PlumeEngineValue` 51개·Owner 변환), 시드 규칙(`PlumeSimSeeds`), 스크립트 입력 채우기 계획(`PlumeScriptInputPlan`). `InternalError` 대신 `TypeMismatch`·`Unsupported`·`CorruptData`(Core에 없음). 활성 이미터가 없으면 인스턴스 시드를 뽑지 않음(8.16.4절). 8.16.9절 PU5b1 시험 칸의 설정·프레임 값 시험을 PU5b2로. 구현 리뷰 반영(24.78절) |
+| 99 | 2026-12-22 | PU5b2 구현(8.16.6절): 시스템 묶음 `PlumeSystemBatch`(만들기 검사·인스턴스 추가·제거·`Tick` — 생성·갱신·짧은 갱신·결과 옮기기·완료 처리), `PlumeSystemInstance`·`PlumeEmitterInstance`·`PlumeParameterColumns`, `ParticleSet` 입력 버퍼 선택·`RemoveRowSwap`. 이미터가 모두 끝나면 시스템 Complete(UE `HandleCompletion`), 완료 처리는 이미터 tick 뒤·앞 행부터(UE 차례), enum 밖 실행 상태·묶음 Disabled 마무리·Disabled 이미터 프레임 값·dt 계약을 구현 세부에 적음. 시험 기대 쪽은 독립 묶음 모델(8.16.9절), 할당 추정 지우기는 PU5b3로. 구현 리뷰 반영(24.79절) |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 테이블): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 테이블): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
@@ -182,3 +183,4 @@
 - [24.76 PU5a 인스턴스 매개변수 구현 리뷰](24-Revisions/24.76-Pu5aImplementationReview.ko.md)
 - [24.77 PU5b 시뮬레이션 핵심 설계 리뷰](24-Revisions/24.77-Pu5bDesignReview.ko.md)
 - [24.78 PU5b1 엔진 값·시드·입력 계획 구현 리뷰](24-Revisions/24.78-Pu5b1ImplementationReview.ko.md)
+- [24.79 PU5b2 시스템 묶음 구현 리뷰](24-Revisions/24.79-Pu5b2ImplementationReview.ko.md)
