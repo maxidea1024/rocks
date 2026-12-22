@@ -4,7 +4,9 @@
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
+#include <IgnisCore/Scene/BakeShadowChannels.h>
 #include <Material/EngineMaterialIds.h>
+#include <StaticLighting/Lightmap/LightmapConstants.h>
 #include <World/World.h>
 
 // 조립 단계다(Docs/Design/Ignis 14.8.3·14.8.4절): 장면 원점을 정하고, 14.8.3절 순서로 정렬해
@@ -338,6 +340,32 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
     return Result<void>::Success();
 }
 
+// 정적 그림자 채널을 정하고 채널이 모자란 광원마다 IGN007을 낸다(14.11.2절). state.lights와
+// scene.lights는 같은 순서다.
+Result<void> AssembleShadowChannels(ExtractState& state, BakeScene& scene) noexcept {
+    auto channels = AssignShadowChannels(scene, scene.GetAllocator());
+    if (!channels) {
+        return Result<void>::Failure(channels.Error());
+    }
+
+    scene.shadowChannels = Move(channels.Value());
+    for (usize index = 0; index < scene.lights.Size(); ++index) {
+        const BakeLight& light = scene.lights[index];
+        if (scene.shadowChannels[index] != NoShadowMapChannel || !IsShadowChannelCandidate(light)) {
+            continue;
+        }
+
+        if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::StationaryChannelOverflow,
+                                       IgnisDiagnosticSeverity::Warning,
+                                       state.lights[index].component, light.key, 0);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 광원·하늘·볼륨·portal을 채운다(키 순, 원점 기준).
 Result<void> AssembleLights(ExtractState& state, BakeExtractResult& out) noexcept {
     BakeScene& scene = out.scene;
@@ -353,6 +381,10 @@ Result<void> AssembleLights(ExtractState& state, BakeExtractResult& out) noexcep
         (void)scene.lights.TryPushBack(Move(record.light));
         (void)out.lightLevels.TryPushBack(record.level);
         (void)out.lightFingerprints.TryPushBack(record.fingerprint);
+    }
+
+    if (auto channels = AssembleShadowChannels(state, scene); !channels) {
+        return channels;
     }
 
     if (!state.skies.IsEmpty() && state.skies[0].usable && state.skies[0].sky.resolution > 0) {

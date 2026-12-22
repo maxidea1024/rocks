@@ -5,33 +5,17 @@
 #include <IgnisCore/Estimate/BakeGeometry.h>
 #include <IgnisCore/Scene/BakeSurfaceSample.h>
 
+#include "../Scene/BakeBox.h"
+
 namespace rocks::ignis {
 
 namespace BakeTraceScene_cpp {
 
 constexpr usize Corners = 3;
-constexpr uint32 BoxCorners = 8;
 
 bool IsTranslucent(BakeBlendMode mode) noexcept {
     return mode != BakeBlendMode::Opaque && mode != BakeBlendMode::Masked;
 }
-
-// 장면을 감싸는 상자다.
-struct Bounds {
-    void Add(const Vec3d& point) noexcept {
-        low = isEmpty ? point
-                      : Vec3d(math::Min(low.x, point.x), math::Min(low.y, point.y),
-                              math::Min(low.z, point.z));
-        high = isEmpty ? point
-                       : Vec3d(math::Max(high.x, point.x), math::Max(high.y, point.y),
-                               math::Max(high.z, point.z));
-        isEmpty = false;
-    }
-
-    Vec3d low;
-    Vec3d high;
-    bool isEmpty = true;
-};
 
 // 무게중심 좌표가 이보다 작으면 그 꼭짓점의 맞은편 변 위다. 변을 정확히 지난 교차는 0이거나
 // 나눗셈 반올림(몇 ulp)만큼 벗어난다.
@@ -119,19 +103,13 @@ Result<void> BakeTraceScene::BuildSurfaces() noexcept {
 }
 
 float BakeTraceScene::MeasureDiagonal() const noexcept {
-    using namespace BakeTraceScene_cpp;
-    Bounds scene;
+    BakeBox scene;
     for (const BakeInstance& instance : scene_->instances) {
-        Bounds mesh;
-        for (const Vec3& position : scene_->meshes[instance.mesh].positions) {
-            mesh.Add(Vec3d(position));
-        }
-
-        for (uint32 corner = 0; corner < BoxCorners && !mesh.isEmpty; ++corner) {
-            const Vec3 local(static_cast<float>((corner & 1u) != 0 ? mesh.high.x : mesh.low.x),
-                             static_cast<float>((corner & 2u) != 0 ? mesh.high.y : mesh.low.y),
-                             static_cast<float>((corner & 4u) != 0 ? mesh.high.z : mesh.low.z));
-            scene.Add(Vec3d(TransformBakePoint(instance.localToWorld, local)));
+        const BakeBox box =
+            TransformBakeBox(instance.localToWorld, BakeMeshBox(scene_->meshes[instance.mesh]));
+        if (!box.isEmpty) {
+            scene.Add(box.low);
+            scene.Add(box.high);
         }
     }
 
@@ -152,6 +130,13 @@ BakeTraceScene::Surface BakeTraceScene::SurfaceOf(uint32 instance, uint32 triang
     }
 
     return Surface{};
+}
+
+bool BakeTraceScene::IsTwoSided(uint32 instance, uint32 triangle) const noexcept {
+    const Surface surface = SurfaceOf(instance, triangle);
+    return HasBakeInstanceFlag(scene_->instances[instance],
+                               BakeInstanceFlags::UseTwoSidedLighting) ||
+           (surface.material != nullptr && surface.material->twoSided);
 }
 
 Vec3d BakeTraceScene::FrontOf(uint32 instance, uint32 triangle) const noexcept {
@@ -214,12 +199,12 @@ BakeRayAction BakeTraceScene::Classify(const BakeRay& ray, const BakeRayCandidat
         }
 
         // 한면 표면은 앞면이 빛을 볼 때만 가린다. 광선이 표본점에서 빛으로 가므로 뒷면으로 들어온
-        // 광선이 막히고 앞면으로 들어온 광선이 지나간다.
+        // 광선이 막히고 앞면으로 들어온 광선이 지나간다. 빛에서 출발한 광선은 반대다.
         const bool isTwoSided =
             surface.material->twoSided ||
             HasBakeInstanceFlag(instance, BakeInstanceFlags::CastShadowAsTwoSided);
-        if (!isTwoSided &&
-            Dot(FrontOf(candidate.instance, candidate.triangle), Vec3d(ray.direction)) < 0.0) {
+        const Vec3d toLight(ray.isFromLight ? -ray.direction : ray.direction);
+        if (!isTwoSided && Dot(FrontOf(candidate.instance, candidate.triangle), toLight) < 0.0) {
             return BakeRayAction::Pass;
         }
     }

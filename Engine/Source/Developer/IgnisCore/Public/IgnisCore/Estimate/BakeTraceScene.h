@@ -58,6 +58,10 @@ public:
     ROCKS_IGNISCORE_API BakeSurfacePoint EvaluateHit(const BakeRayHit& hit,
                                                      const Vec3& direction) const noexcept;
 
+    // 그림자 계산에서 양면으로 보는 삼각형인지다: 양면 머티리얼이거나 인스턴스가 양면 조명을
+    // 받는다(UE LightingMesh.h IsTwoSided).
+    ROCKS_IGNISCORE_API bool IsTwoSided(uint32 instance, uint32 triangle) const noexcept;
+
     // 장면 공간의 앞면 쪽 벡터다(길이는 삼각형 넓이의 두 배).
     ROCKS_IGNISCORE_API Vec3d FrontOf(uint32 instance, uint32 triangle) const noexcept;
 

@@ -35,8 +35,13 @@ public:
     ROCKS_IGNISCPU_API BakeRayHit TraceClosest(const BakeRay& ray) const noexcept override;
     ROCKS_IGNISCPU_API BakeShadow TraceShadow(const BakeRay& ray,
                                               BakeRayKind kind) const noexcept override;
+    ROCKS_IGNISCPU_API float TraceOccluder(const BakeRay& ray) const noexcept override;
 
 private:
+    // 가까운 표면을 찾는 질의다. Collector는 BakeClosestCollector나 BakeOccluderCollector다.
+    template <class Collector>
+    void FindNearest(const BakeRay& ray, Collector& collector) const noexcept;
+
     // 두 핸들의 소유권을 받는다.
     CpuRayScene(const BakeTraceScene& trace, RTCDeviceTy* device, RTCSceneTy* scene) noexcept;
 

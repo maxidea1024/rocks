@@ -8,6 +8,7 @@
 #include <IgnisCore/Backend/BakeBudgetAllocator.h>
 #include <IgnisCore/Backend/BakeMemoryBudget.h>
 #include <IgnisCore/Backend/BakeUnitData.h>
+#include <IgnisCore/Backend/BakeWorkSplitter.h>
 #include <IgnisCore/Backend/BakeWorkUnit.h>
 #include <IgnisCore/Estimate/BakeTileTriangles.h>
 #include <IgnisCore/Scene/BakeScene.h>
@@ -22,8 +23,9 @@
 
 namespace rocks::ignis {
 
-// 굽기 한 번의 상태다(RunBake의 본체 — Docs/Design/Ignis 14.10.12절). 한 번만 돌린다.
-class BakeRunner {
+// 굽기 한 번의 상태다(RunBake의 본체 — Docs/Design/Ignis 14.10.12·14.11.4절). 한 번만 돌린다.
+// 정적 그림자의 조각은 자신이 나눈다(BakeWorkSplitter).
+class BakeRunner final : private BakeWorkSplitter {
 public:
     BakeRunner(const BakeRunDesc& desc, uint32 threads, uint64 budgetBytes,
                Allocator& allocator) noexcept
@@ -48,11 +50,26 @@ private:
     ErrorCode ReadScene() noexcept;
     ErrorCode ReadSceneFile(Array<uint8>& bytes) noexcept;
     ErrorCode FindFinishedUnits() noexcept;
+    // kind인 단위의 앞선 결과를 stored_에 읽는다.
+    ErrorCode LoadUnits(BakeWorkUnitKind kind) noexcept;
     ErrorCode ComputePending() noexcept;
+    ErrorCode ComputeLightmaps(Span<const uint32> units) noexcept;
+    ErrorCode ComputeShadow(uint32 unit) noexcept;
+    ErrorCode ComputeDepthMap(uint32 unit) noexcept;
+    // 진행률에 쓰는 단위 하나의 일이다.
+    uint64 WorkOf(const BakeWorkUnit& unit) const noexcept;
     ErrorCode ComputeBatch(Span<const uint32> batch) noexcept;
     ErrorCode PrepareTiles(Span<const uint32> batch) noexcept;
     ErrorCode AccumulateBatch(Array<Optional<BakeUnitData>>& data) noexcept;
     ErrorCode WriteUnit(const BakeUnitData& data) noexcept;
+    // 그림자·깊이 맵 단위 하나를 쓰고 끝낸다. hash는 bytes를 만든 결과다.
+    ErrorCode FinishWhole(uint32 unit, const Result<ContentHash>& hash,
+                          Span<const uint8> bytes) noexcept;
+    // 단위 파일을 쓰고 해시와 표본 수를 적는다.
+    ErrorCode StoreUnit(uint32 unit, const ContentHash& hash, const BakeSampleTotals& totals,
+                        Span<const uint8> bytes) noexcept;
+    // 단위 count개를 쓴 뒤 진행을 세고 시험 고리를 본다.
+    ErrorCode FinishUnits(usize count) noexcept;
     ErrorCode WriteResult() noexcept;
 
     ErrorCode StartProgress() noexcept;
@@ -64,6 +81,9 @@ private:
     void RecordFailure(ErrorCode error) noexcept;
     ErrorCode RecordMismatches() noexcept;
     ErrorCode RecordSamples(Span<const BakeSampleTotals> allocations) noexcept;
+
+    ErrorCode RunPieces(usize count, Piece piece, const void* body) noexcept override;
+    void AddProgress(uint64 work) noexcept override;
 
     // body(번호)를 나눠 부른다. body는 ErrorCode를 돌려준다.
     template <typename Body>
@@ -88,12 +108,13 @@ private:
     Array<BakeWorkUnit> units_;
     // units_마다의 해시와 표본 수다.
     Array<StoredBakeUnit> stored_;
-    // 계산할 단위의 번호다(오름차순).
+    // 계산할 단위의 번호다(오름차순이라 라이트맵 단위가 먼저다).
     Array<uint32> pending_;
     // 지금 묶음이 쓰는 할당의 삼각형 목록이다.
     Array<BakeTileTriangles> tiles_;
     ProgressCounter counter_;
     uint32 targetSamples_ = 0;
+    uint32 shadowSamples_ = 0;
     uint32 writtenUnits_ = 0;
 };
 

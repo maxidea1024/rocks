@@ -139,6 +139,8 @@ Result<void> ReadLightValues(World& world, ObjectHandle component, LightValues& 
         out.useIesBrightness = value.UsesIesBrightness();
         out.iesBrightnessScale = value.IesBrightnessScale();
         out.lightFunction = !value.LightFunctionMaterial().asset.IsNull();
+        light.usesShadowChannel =
+            value.CastsStaticShadows() && (value.CastsShadows() || out.lightFunction);
         // Directional은 IES를 쓰지 않는다(런타임 RenderLightReader와 같다).
         out.ies = kind != LightKind::Directional ? value.IesTexture().asset : AssetId{};
     });

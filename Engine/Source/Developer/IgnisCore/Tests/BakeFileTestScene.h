@@ -1,5 +1,6 @@
 #pragma once
 
+#include <IgnisCore/Scene/BakeShadowChannels.h>
 #include <IgnisCore/Scene/BakeSurfaceSize.h>
 
 #include "BakeTraceTestScene.h"
@@ -78,6 +79,32 @@ public:
         allocation.instance = instance;
         allocation.resolution = resolution;
         Check(static_cast<bool>(scene.allocations.TryPushBack(allocation)));
+    }
+
+    // 광원을 면적 그림자를 쓰는 Stationary rect로 바꾸고 채널을 배정한다. 판마다 그림자 단위가 하나
+    // 생긴다. 표본이 적어 값에 잡음이 많다.
+    void UseStationaryPanel(bool hasAreaShadow = true) noexcept {
+        BakeScene& scene = builder_.Scene();
+        BakeLight& light = scene.lights[0];
+        light.type = BakeLightType::Rect;
+        light.mobility = BakeLightMobility::Stationary;
+        light.direction = -Vec3::UnitZ();
+        light.tangent = Vec3::UnitX();
+        light.sourceWidth = 60.0f;
+        light.sourceHeight = 40.0f;
+        light.useAreaShadowsForStationaryLight = hasAreaShadow;
+        scene.settings.stationaryLightShadowSamples = 7;
+        auto channels = AssignShadowChannels(scene, scene.lights.GetAllocator());
+        Check(static_cast<bool>(channels));
+        if (channels) {
+            scene.shadowChannels = static_cast<Array<int32>&&>(channels.Value());
+        }
+    }
+
+    // 판과 광원 사이를 반쯤 덮는 불투명한 판이다. 유리는 정적 그림자를 만들지 않는다.
+    void AddBlocker(float height) noexcept {
+        (void)builder_.AddQuad(Vec3(0.0f, 0.0f, height), Vec3::UnitX() * 15.0f,
+                               Vec3::UnitY() * 15.0f, wallMaterial_);
     }
 
     BakeScene& Scene() noexcept {
