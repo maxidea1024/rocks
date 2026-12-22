@@ -116,6 +116,9 @@ struct RenderView {
     ViewMotionBlurSettings motionBlurSettings;
     // custom depth 설정(51.9.5절 PP6b — ViewDesc 값 그대로)이다.
     ViewCustomDepthSettings customDepthSettings;
+    // 후처리 머티리얼 설정(51.9.6절 PP6c — ViewDesc 값 그대로)이다. 그릴 목록은
+    // RenderViewResult::postMaterials다.
+    ViewPostMaterialSettings postMaterialSettings;
     // 렌즈 품질과 왜곡 설정(ViewDesc 값 그대로 — 51.7.2절 PP4)이다. show flag와 품질은 post.lens와
     // post.vignetteIntensity에 이미 적용했다(ResolveLensSettings).
     bool lensDistortion = true;

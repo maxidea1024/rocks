@@ -27,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 12;
+inline constexpr uint32 MaterialShaderTraitsVersion = 13;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -103,6 +103,9 @@ struct MaterialShaderTraits {
     // 반투명 blend 머티리얼이 custom depth에 그려진다(Renderer 51.9.5절 PP6b — UE
     // IsTranslucencyWritingCustomDepth, 버전 12). 다른 블렌드는 false다.
     bool translucentCustomDepthWrites = false;
+    // 후처리 머티리얼의 emissive에 렌더러가 pre-exposure를 곱한다(Renderer 51.9.6절 PP6c, 버전 13).
+    // 자리가 tone map 앞이고 배율을 끄지 않았고 Modulate가 아닌 PostProcess 영역만 true다.
+    bool postPreExposedOutput = false;
 };
 
 // traits의 정규 바이트를 out 끝에 덧붙인다(8.3절 배치 — little-endian). 오류: 이름이 u32 길이를

@@ -152,8 +152,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // VS·PS(51.5.8절 PP2c)가 더해졌다. DOF 합치기 CS(51.5.9절 PP2d)가 더해졌다. DOF 가시화 PS
     // (PP2f), motion blur 타입 여섯(51.6절 PP3b)과 움직임 가시화 PS 둘(PP3d·PP3e), 렌즈·필름 타입
     // 일곱(51.7절 PP4), ACES 출력 변환 LUT CS 둘(51.8절 PP5a), custom stencil 복사 PS(51.9.5절
-    // PP6b)가 더해졌다.
-    REQUIRE(types.Size() == 288);
+    // PP6b)와 후처리 머티리얼 PS·입력 복사 PS(51.9.6절 PP6c)가 더해졌다.
+    REQUIRE(types.Size() == 290);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -1803,6 +1803,46 @@ TEST(RendererShaders_LightFunctionAtlasType) {
     CHECK(!compiles(MaterialDomain::LightFunction, false));
     CHECK(!compiles(MaterialDomain::Surface, true));
     CHECK(!compiles(MaterialDomain::DeferredDecal, true));
+}
+
+// 후처리 머티리얼 타입(51.9.6절 PP6c): PostProcess 영역 전용 머티리얼 PS(정점 입력 축 없음, 경로
+// 무관)이고 블렌드와 상관없이 컴파일한다. 다른 영역과 엔진 기본 머티리얼은 빠진다. 입력 복사 PS는
+// 엔진 타입이다.
+TEST(RendererShaders_PostMaterialType) {
+    const shader::ShaderTypeDesc* type = FindType("PostMaterialPixel");
+    REQUIRE(type != nullptr);
+    CHECK(type->stage == shader::ShaderStagePixel);
+    CHECK(type->flags == (shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific));
+    CHECK(type->renderPaths == 0);
+    CHECK(type->parameterLayouts.Size() == 5);
+    const shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+    const auto compiles = [&](MaterialDomain domain, BlendMode blend) noexcept {
+        MaterialShaderTraits traits(manager_test::TestAllocator());
+        traits.domain = domain;
+        traits.blendMode = blend;
+        const Array<uint8> bytes = TraitsBytes(traits);
+        return type->materialShouldCompile(bytes.View(), shader::NoVertexInputType, 0, facts);
+    };
+    const BlendMode blends[] = {BlendMode::Opaque,      BlendMode::Masked,
+                                BlendMode::Additive,    BlendMode::Translucent,
+                                BlendMode::Modulate,    BlendMode::AlphaComposite,
+                                BlendMode::AlphaHoldout};
+    for (const BlendMode blend : blends) {
+        CHECK(compiles(MaterialDomain::PostProcess, blend));
+        CHECK(!compiles(MaterialDomain::Surface, blend));
+        CHECK(!compiles(MaterialDomain::DeferredDecal, blend));
+        CHECK(!compiles(MaterialDomain::Volume, blend));
+    }
+
+    material::MaterialShaderTraitsFixed traits;
+    traits.domain = MaterialDomain::PostProcess;
+    traits.blendMode = BlendMode::Modulate;
+    CHECK(render::PostMaterialPassNeeded(traits));
+    CHECK(render::RendererSupportsMaterial(traits, facts));
+    const shader::ShaderTypeDesc* copy = FindType("PostMaterialCopyPixel");
+    REQUIRE(copy != nullptr);
+    CHECK(copy->stage == shader::ShaderStagePixel && copy->flags == 0);
+    CHECK(copy->parameterLayouts.Size() == 1 && copy->permutation.dimensions.Size() == 0);
 }
 
 // deferred decal 타입(30.5절 개정 136): PS 넷은 DeferredDecal 영역 전용 머티리얼 타입(정점 입력 축

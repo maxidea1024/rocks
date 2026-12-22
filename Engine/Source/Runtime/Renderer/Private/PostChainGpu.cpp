@@ -1768,6 +1768,38 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         chain.renderSize = temporalSize;
     }
 
+    // 후처리 머티리얼(51.9.6절 PP6c)이다. gamma만 사슬은 하나도 그리지 않는다. 노출 pass 앞의
+    // 자리는 이전 프레임 노출을 읽는다.
+    PostMaterialSource* const materials = inputs.gammaOnly ? nullptr : inputs.materials;
+    const auto hasMaterials = [materials](material::BlendableLocation location) noexcept {
+        return materials != nullptr && materials->Has(location);
+    };
+    const auto sceneColorImage = [&chain]() noexcept {
+        return PostMaterialImage{
+            chain.sceneColor,
+            PostMaterialRect{chain.viewRectMin, chain.renderSize, chain.sceneColorExtent}};
+    };
+    const GraphTexture earlierExposure =
+        inputs.previousExposure.IsNull() ? inputs.temporal.exposure : inputs.previousExposure;
+    // 다음 프레임 SSR이 추적하는 색이다. 이번 사슬의 장면 색은 그대로다(UE PostProcessing.cpp
+    // BL_SSRInput).
+    if (hasMaterials(material::BlendableLocation::ScreenSpaceReflectionInput)) {
+        PostMaterialStage stage;
+        stage.location = material::BlendableLocation::ScreenSpaceReflectionInput;
+        stage.inputs[0] = sceneColorImage();
+        stage.exposure = earlierExposure;
+        stage.format = PostBloomFormat;
+        auto drawn = materials->AddPasses(stage);
+        if (!drawn) {
+            return Result<PostChainOutputs>::Failure(drawn.Error());
+        }
+
+        if (drawn.Value().drawn) {
+            outputs.screenSpaceReflectionInput = drawn.Value().image.texture;
+            outputs.screenSpaceReflectionInputRect = drawn.Value().image.rect;
+        }
+    }
+
     // motion blur(51.6.7절 PP3c — UE PostProcessing.cpp:1190–1273 자리): TAA history를 덮지 않게 새
     // 텍스처에 쓰고 뒤 사슬은 그것을 읽는다.
     if (inputs.motionBlur != nullptr) {
@@ -1801,6 +1833,20 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
 
         outputs.translucencyComposed = composed.Value();
         chain.sceneColor = composed.Value();
+    }
+
+    if (hasMaterials(material::BlendableLocation::SceneColorBeforeBloom)) {
+        PostMaterialStage stage;
+        stage.location = material::BlendableLocation::SceneColorBeforeBloom;
+        stage.inputs[0] = sceneColorImage();
+        stage.exposure = earlierExposure;
+        stage.format = PostBloomFormat;
+        auto drawn = materials->AddPasses(stage);
+        if (!drawn) {
+            return Result<PostChainOutputs>::Failure(drawn.Error());
+        }
+
+        chain.sceneColor = drawn.Value().image.texture;
     }
 
     // half-res 장면 색과 장면 축소 사슬(PC5a — 51.4.2절 PP1b1, UE PostProcessing.cpp:1318–1427):
@@ -2647,14 +2693,36 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // 톤 매핑 LUT(51.8절 PP5a)다. 입력이 없으면 기본 view 설정이다.
     const PostColorInputs defaultColor;
     const PostColorInputs& colorInputs = chain.color != nullptr ? *chain.color : defaultColor;
-    auto colorLut = AddColorLutPasses(graph, cache, opened.color, settings, colorInputs);
-    if (!colorLut) {
-        return Result<PostChainOutputs>::Failure(colorLut.Error());
-    }
+    // 표시 대상과 그 앞 중간의 형식이다(51.8.15절 PP5d1).
+    const ViewDisplayOutput& output = colorInputs.output;
+    const bool floatOutput = IsFloatDisplayOutput(output);
+    const graphics::PixelFormat ldrFormat = IntermediateOutputFormat(output);
+    // tone map을 대신하는 머티리얼(51.9.6절 PP6c)이다. 그렸으면 LUT와 tone map을 하지 않는다.
+    // 그리지 못했으면 내장 tone map이 돈다.
+    GraphTexture replacedTonemap{};
+    const bool replacesTonemap = hasMaterials(material::BlendableLocation::ReplacingTonemapper);
+    if (replacesTonemap) {
+        PostMaterialStage stage;
+        stage.location = material::BlendableLocation::ReplacingTonemapper;
+        stage.inputs[0] = sceneColorImage();
+        if (hasBloom) {
+            stage.inputs[2] =
+                PostMaterialImage{outputs.bloom, PostMaterialRect{IntVec2(0, 0), outputs.bloomSize,
+                                                                  outputs.bloomSize}};
+        }
 
-    outputs.lut = colorLut.Value().lut;
-    outputs.acesLut = colorLut.Value().acesLut;
-    const uint32 lutSize = colorLut.Value().size;
+        stage.exposure = outputs.exposure;
+        stage.format = ldrFormat;
+        stage.output = PostMaterialRect{IntVec2(0, 0), chain.renderSize, chain.renderSize};
+        auto drawn = materials->AddPasses(stage);
+        if (!drawn) {
+            return Result<PostChainOutputs>::Failure(drawn.Error());
+        }
+
+        if (drawn.Value().drawn) {
+            replacedTonemap = drawn.Value().image.texture;
+        }
+    }
 
     // tone map(PC8) → FXAA(PC9) → spatial upscale(PC10)(29.8절). 마지막 pass만 표시 대상의 출력
     // 사각형에 쓰고 앞 pass는 render 크기 LDR 중간(원점 사각형, 부호화 값)에 쓴다.
@@ -2668,7 +2736,12 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const bool visualizeColorGrading = chain.visualizeColorGrading && !chain.gammaOnly;
     const bool fxaa =
         settings.antiAliasing == AntiAliasingMethod::Fxaa && !visualizeDof && !visualizeMotionBlur;
-    const bool upscale = outputSize.x != chain.renderSize.x || outputSize.y != chain.renderSize.y;
+    // 후처리 머티리얼은 표시 대상에 쓰지 않는다. 표시 부호화와 알파 반전은 마지막 upscale 단이
+    // 하고, 크기가 같으면 texel을 그대로 옮긴다.
+    const bool resized = outputSize.x != chain.renderSize.x || outputSize.y != chain.renderSize.y;
+    const bool afterTonemapping =
+        hasMaterials(material::BlendableLocation::SceneColorAfterTonemapping);
+    const bool upscale = resized || replacesTonemap || afterTonemapping;
     // 알파 전파와 반전(46.4절 HO1): 반전은 마지막 단만 한다.
     const bool propagateAlpha = settings.propagateAlpha;
     PostChainStages stages;
@@ -2682,10 +2755,6 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     stages.upscale = upscale;
     const PostChainStage lastStage = PostChainLastStage(stages);
     const bool invertAlpha = propagateAlpha && chain.alphaInvert;
-    // 표시 대상과 그 앞 중간의 형식이다(51.8.15절 PP5d1).
-    const ViewDisplayOutput& output = colorInputs.output;
-    const bool floatOutput = IsFloatDisplayOutput(output);
-    const graphics::PixelFormat ldrFormat = IntermediateOutputFormat(output);
     PostStageTarget display;
     display.display = true;
     display.format = DisplayOutputFormat(output);
@@ -2693,7 +2762,13 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     display.size = chain.renderSize;
     display.load = chain.clearOutput ? GraphLoadAction::Clear : GraphLoadAction::Load;
     PostStageTarget tonemapTarget = display;
-    if (lastStage != PostChainStage::Tonemap) {
+    if (!replacedTonemap.IsNull()) {
+        tonemapTarget.display = false;
+        tonemapTarget.texture = replacedTonemap;
+        tonemapTarget.format = ldrFormat;
+        tonemapTarget.min = IntVec2(0, 0);
+        outputs.tonemapLdr = replacedTonemap;
+    } else if (lastStage != PostChainStage::Tonemap) {
         auto ldr = CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostTonemapLdr");
         if (!ldr) {
             return Result<PostChainOutputs>::Failure(ldr.Error());
@@ -2703,61 +2778,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         outputs.tonemapLdr = tonemapTarget.texture;
     }
 
-    PostTonemapConstants constants;
-    constants.rect = {chain.viewRectMin.x, chain.viewRectMin.y, tonemapTarget.min.x,
-                      tonemapTarget.min.y};
     const float width = static_cast<float>(chain.renderSize.x);
     const float height = static_cast<float>(chain.renderSize.y);
-    // 렌즈·필름 효과(51.7.3절 PP4a)다. gamma만 tone map은 하나도 쓰지 않는다.
-    auto lensEmpty = AddEmptyTexture(graph, 1, PostBloomFormat, "PostLensEmpty");
-    if (!lensEmpty) {
-        return Result<PostChainOutputs>::Failure(lensEmpty.Error());
-    }
-
-    PostLensPlan lensPlan;
-    lensPlan.viewSize = chain.renderSize;
-    lensPlan.frameIndex = chain.frameIndex;
-    lensPlan.hasBloom = hasBloom;
-    auto preparedLens =
-        PrepareTonemapLens(graph, cache, settings, chain.gammaOnly ? nullptr : chain.lens, lensPlan,
-                           lensEmpty.Value());
-    if (!preparedLens) {
-        return Result<PostChainOutputs>::Failure(preparedLens.Error());
-    }
-
-    const TonemapLens lens = preparedLens.Value();
-    const VignetteSpace vignette =
-        ComputeVignetteSpace(settings.lens.vignetteType, chain.renderSize);
-    constants.outputScale = {1.0f / width, 1.0f / height,
-                             lens.vignette ? settings.vignetteIntensity : 0.0f, oneOverPreExposure};
-    constants.vignette = {vignette.scaleX, vignette.scaleY, static_cast<float>(lutSize),
-                          tonemapTarget.display ? 0.0f : 1.0f};
-    constants.bloom = {hasBloom ? static_cast<float>(outputs.bloomSize.x) : 1.0f,
-                       hasBloom ? static_cast<float>(outputs.bloomSize.y) : 1.0f,
-                       hasBloom ? 1.0f : 0.0f, chain.gammaOnly ? 1.0f : 0.0f};
-    // sharpen은 UE GetSharpenSetting처럼 [0, 10]으로 자른다(NaN·음수는 끔).
-    const float sharpen = settings.sharpen > 0.0f ? (settings.sharpen < PostSettings::MaxSharpen
-                                                         ? settings.sharpen
-                                                         : PostSettings::MaxSharpen)
-                                                  : 0.0f;
-    double grainX = 0.0;
-    double grainY = 0.0;
-    PostGrainOffset(chain.frameIndex, grainX, grainY);
-    constants.finish = {sharpen / PostSharpenDivisor,
-                        settings.quantizationDither && !floatOutput ? PostQuantizationDither : 0.0f,
-                        static_cast<float>(grainX), static_cast<float>(grainY)};
-    constants.grain = {1.0f / static_cast<float>(chain.sceneColorExtent.x),
-                       1.0f / static_cast<float>(chain.sceneColorExtent.y), width, height};
-    constants.alpha = {propagateAlpha ? 1.0f : 0.0f,
-                       invertAlpha && lastStage == PostChainStage::Tonemap ? 1.0f : 0.0f,
-                       colorLut.Value().pqShaper ? 1.0f : 0.0f,
-                       outputs.bloomApply.IsNull() ? 0.0f : 1.0f};
-    // float 출력의 LUT는 PQ 신호다. HDR는 paper white를, 선형 출력은 100 nit을 1로 본다.
-    const bool hdrOutput = output.encoding == DisplayEncoding::Hdr;
-    constants.display = {
-        floatOutput ? 1.0f : 0.0f,
-        1.0f / (hdrOutput ? output.paperWhiteNits : static_cast<float>(AcesReferenceNits)),
-        hdrOutput ? 1.0f : 0.0f, 1.0f / output.displayGamma};
     // 지역 노출(51.4.3절 PP1c2): gamma만 tone map에는 쓰지 않는다(UE #error 조합 — 0 블록).
     const bool tonemapLocal = (local.enabled || local.fusion) && !chain.gammaOnly;
     if (!tonemapLocal || !local.fusion) {
@@ -2769,102 +2791,172 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         fusionTexture = empty.Value();
     }
 
-    const LocalExposureReads tonemapReads = tonemapLocal ? localReads : emptyLocal;
-    const LocalExposureConstants tonemapBlock =
-        tonemapLocal ? localBlock : LocalExposureConstants{};
-    GraphPassAccesses accesses(graph);
-    accesses.Texture(chain.sceneColor, graphics::ResourceAccess::SrvGraphics)
-        .Texture(outputs.exposure, graphics::ResourceAccess::SrvGraphics)
-        .Texture(outputs.lut, graphics::ResourceAccess::SrvGraphics)
-        .Texture(bloomTexture, graphics::ResourceAccess::SrvGraphics)
-        .Texture(bloomApply, graphics::ResourceAccess::SrvGraphics)
-        .Texture(tonemapReads.grid, graphics::ResourceAccess::SrvGraphics)
-        .Texture(tonemapReads.blurred, graphics::ResourceAccess::SrvGraphics)
-        .Texture(fusionTexture, graphics::ResourceAccess::SrvGraphics);
-    for (uint32 index = 0; index < PostLensTextureCount; ++index) {
-        // 같은 텍스처를 두 번 선언하지 않는다(쓰지 않는 자리는 모두 같은 빈 텍스처다).
-        bool declared = false;
-        for (uint32 before = 0; before < index; ++before) {
-            declared = declared || lens.textures[before] == lens.textures[index];
+    if (replacedTonemap.IsNull()) {
+        auto colorLut = AddColorLutPasses(graph, cache, opened.color, settings, colorInputs);
+        if (!colorLut) {
+            return Result<PostChainOutputs>::Failure(colorLut.Error());
         }
 
-        if (!declared) {
-            accesses.Texture(lens.textures[index], graphics::ResourceAccess::SrvGraphics);
+        outputs.lut = colorLut.Value().lut;
+        outputs.acesLut = colorLut.Value().acesLut;
+        const uint32 lutSize = colorLut.Value().size;
+
+        PostTonemapConstants constants;
+        constants.rect = {chain.viewRectMin.x, chain.viewRectMin.y, tonemapTarget.min.x,
+                          tonemapTarget.min.y};
+        // 렌즈·필름 효과(51.7.3절 PP4a)다. gamma만 tone map은 하나도 쓰지 않는다.
+        auto lensEmpty = AddEmptyTexture(graph, 1, PostBloomFormat, "PostLensEmpty");
+        if (!lensEmpty) {
+            return Result<PostChainOutputs>::Failure(lensEmpty.Error());
         }
-    }
 
-    AddStageTarget(accesses, inputs, tonemapTarget);
-    const graphics::Viewport viewport = StageViewport(tonemapTarget);
-    const graphics::ScissorRect scissor = StageScissor(tonemapTarget);
-    const GraphTexture sceneColor = chain.sceneColor;
-    const GraphTexture exposureTexture = outputs.exposure;
-    const GraphTexture lutTexture = outputs.lut;
-    const uint32 sceneSlot = opened.tonemapSceneColorSlot;
-    const uint32 exposureSlot = opened.tonemapExposureSlot;
-    const uint32 lutSlot = opened.tonemapLutSlot;
-    const uint32 bloomSlot = opened.tonemapBloomSlot;
-    const uint32 bloomApplySlot = opened.tonemapBloomApplySlot;
-    const uint32 gridSlot = opened.tonemapGridSlot;
-    const uint32 blurredSlot = opened.tonemapBlurredSlot;
-    const uint32 blockSlot = opened.tonemapLocalExposureSlot;
-    const uint32 fusionSlot = opened.tonemapFusionSlot;
-    const uint32 lensSlot = opened.tonemapLensSlot;
-    const uint32 dirtSlot = opened.tonemapLensTextureSlots[0];
-    const uint32 vignetteSlot = opened.tonemapLensTextureSlots[1];
-    const uint32 grainSlot = opened.tonemapLensTextureSlots[2];
-    const uint32 grainSumSlot = opened.tonemapLensTextureSlots[3];
-    auto added = graph.AddFullscreenPass(
-        PostTonemapPassName, GraphPassFlags::None, accesses, cache,
-        WithColorFormat(opened.tonemapRequest, tonemapTarget.format),
-        [=](GraphPassContext& pass) noexcept {
-            graphics::CommandContext& commands = pass.Commands();
-            commands.SetViewport(viewport);
-            commands.SetScissor(scissor);
-            commands.SetTexture(graphics::ShaderStage::Pixel, sceneSlot, pass.Texture(sceneColor));
-            commands.SetTexture(graphics::ShaderStage::Pixel, exposureSlot,
-                                pass.Texture(exposureTexture));
-            commands.SetTexture(graphics::ShaderStage::Pixel, lutSlot, pass.Texture(lutTexture));
-            commands.SetTexture(graphics::ShaderStage::Pixel, bloomSlot,
-                                pass.Texture(bloomTexture));
-            commands.SetTexture(graphics::ShaderStage::Pixel, bloomApplySlot,
-                                pass.Texture(bloomApply));
-            commands.SetTexture(graphics::ShaderStage::Pixel, gridSlot,
-                                pass.Texture(tonemapReads.grid));
-            commands.SetTexture(graphics::ShaderStage::Pixel, blurredSlot,
-                                pass.Texture(tonemapReads.blurred));
-            commands.SetTexture(graphics::ShaderStage::Pixel, fusionSlot,
-                                pass.Texture(fusionTexture));
-            commands.SetTexture(graphics::ShaderStage::Pixel, dirtSlot,
-                                pass.Texture(lens.textures[0]));
-            commands.SetTexture(graphics::ShaderStage::Pixel, vignetteSlot,
-                                pass.Texture(lens.textures[1]));
-            commands.SetTexture(graphics::ShaderStage::Pixel, grainSlot,
-                                pass.Texture(lens.textures[2]));
-            commands.SetTexture(graphics::ShaderStage::Pixel, grainSumSlot,
-                                pass.Texture(lens.textures[3]));
-            if (!commands.SetConstantData(
-                    graphics::ShaderStage::Pixel, lensSlot,
-                    Span<const uint8>(reinterpret_cast<const uint8*>(&lens.constants),
-                                      sizeof(lens.constants)))) {
-                Log::Error(LogRenderer, "Renderer post tone map lens constants could not be set; "
-                                        "the tone map draws with unset lens constants");
+        PostLensPlan lensPlan;
+        lensPlan.viewSize = chain.renderSize;
+        lensPlan.frameIndex = chain.frameIndex;
+        lensPlan.hasBloom = hasBloom;
+        auto preparedLens =
+            PrepareTonemapLens(graph, cache, settings, chain.gammaOnly ? nullptr : chain.lens,
+                               lensPlan, lensEmpty.Value());
+        if (!preparedLens) {
+            return Result<PostChainOutputs>::Failure(preparedLens.Error());
+        }
+
+        const TonemapLens lens = preparedLens.Value();
+        const VignetteSpace vignette =
+            ComputeVignetteSpace(settings.lens.vignetteType, chain.renderSize);
+        constants.outputScale = {1.0f / width, 1.0f / height,
+                                 lens.vignette ? settings.vignetteIntensity : 0.0f,
+                                 oneOverPreExposure};
+        constants.vignette = {vignette.scaleX, vignette.scaleY, static_cast<float>(lutSize),
+                              tonemapTarget.display ? 0.0f : 1.0f};
+        constants.bloom = {hasBloom ? static_cast<float>(outputs.bloomSize.x) : 1.0f,
+                           hasBloom ? static_cast<float>(outputs.bloomSize.y) : 1.0f,
+                           hasBloom ? 1.0f : 0.0f, chain.gammaOnly ? 1.0f : 0.0f};
+        // sharpen은 UE GetSharpenSetting처럼 [0, 10]으로 자른다(NaN·음수는 끔).
+        const float sharpen = settings.sharpen > 0.0f ? (settings.sharpen < PostSettings::MaxSharpen
+                                                             ? settings.sharpen
+                                                             : PostSettings::MaxSharpen)
+                                                      : 0.0f;
+        double grainX = 0.0;
+        double grainY = 0.0;
+        PostGrainOffset(chain.frameIndex, grainX, grainY);
+        constants.finish = {sharpen / PostSharpenDivisor,
+                            settings.quantizationDither && !floatOutput ? PostQuantizationDither
+                                                                        : 0.0f,
+                            static_cast<float>(grainX), static_cast<float>(grainY)};
+        constants.grain = {1.0f / static_cast<float>(chain.sceneColorExtent.x),
+                           1.0f / static_cast<float>(chain.sceneColorExtent.y), width, height};
+        constants.alpha = {propagateAlpha ? 1.0f : 0.0f,
+                           invertAlpha && lastStage == PostChainStage::Tonemap ? 1.0f : 0.0f,
+                           colorLut.Value().pqShaper ? 1.0f : 0.0f,
+                           outputs.bloomApply.IsNull() ? 0.0f : 1.0f};
+        // float 출력의 LUT는 PQ 신호다. HDR는 paper white를, 선형 출력은 100 nit을 1로 본다.
+        const bool hdrOutput = output.encoding == DisplayEncoding::Hdr;
+        constants.display = {
+            floatOutput ? 1.0f : 0.0f,
+            1.0f / (hdrOutput ? output.paperWhiteNits : static_cast<float>(AcesReferenceNits)),
+            hdrOutput ? 1.0f : 0.0f, 1.0f / output.displayGamma};
+        const LocalExposureReads tonemapReads = tonemapLocal ? localReads : emptyLocal;
+        const LocalExposureConstants tonemapBlock =
+            tonemapLocal ? localBlock : LocalExposureConstants{};
+        GraphPassAccesses accesses(graph);
+        accesses.Texture(chain.sceneColor, graphics::ResourceAccess::SrvGraphics)
+            .Texture(outputs.exposure, graphics::ResourceAccess::SrvGraphics)
+            .Texture(outputs.lut, graphics::ResourceAccess::SrvGraphics)
+            .Texture(bloomTexture, graphics::ResourceAccess::SrvGraphics)
+            .Texture(bloomApply, graphics::ResourceAccess::SrvGraphics)
+            .Texture(tonemapReads.grid, graphics::ResourceAccess::SrvGraphics)
+            .Texture(tonemapReads.blurred, graphics::ResourceAccess::SrvGraphics)
+            .Texture(fusionTexture, graphics::ResourceAccess::SrvGraphics);
+        for (uint32 index = 0; index < PostLensTextureCount; ++index) {
+            // 같은 텍스처를 두 번 선언하지 않는다(쓰지 않는 자리는 모두 같은 빈 텍스처다).
+            bool declared = false;
+            for (uint32 before = 0; before < index; ++before) {
+                declared = declared || lens.textures[before] == lens.textures[index];
             }
 
-            if (!commands.SetConstantData(
-                    graphics::ShaderStage::Pixel, blockSlot,
-                    Span<const uint8>(reinterpret_cast<const uint8*>(&tonemapBlock),
-                                      sizeof(tonemapBlock)))) {
-                Log::Error(LogRenderer,
-                           "Renderer post tone map local exposure constants could not be set; the "
-                           "tone map draws with unset local exposure constants");
+            if (!declared) {
+                accesses.Texture(lens.textures[index], graphics::ResourceAccess::SrvGraphics);
             }
+        }
 
-            if (!commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {
-                Log::Error(LogRenderer, "Renderer post tone map constants could not be set");
-            }
-        });
-    if (!added) {
-        return Result<PostChainOutputs>::Failure(added.Error());
+        AddStageTarget(accesses, inputs, tonemapTarget);
+        const graphics::Viewport viewport = StageViewport(tonemapTarget);
+        const graphics::ScissorRect scissor = StageScissor(tonemapTarget);
+        const GraphTexture sceneColor = chain.sceneColor;
+        const GraphTexture exposureTexture = outputs.exposure;
+        const GraphTexture lutTexture = outputs.lut;
+        const uint32 sceneSlot = opened.tonemapSceneColorSlot;
+        const uint32 exposureSlot = opened.tonemapExposureSlot;
+        const uint32 lutSlot = opened.tonemapLutSlot;
+        const uint32 bloomSlot = opened.tonemapBloomSlot;
+        const uint32 bloomApplySlot = opened.tonemapBloomApplySlot;
+        const uint32 gridSlot = opened.tonemapGridSlot;
+        const uint32 blurredSlot = opened.tonemapBlurredSlot;
+        const uint32 blockSlot = opened.tonemapLocalExposureSlot;
+        const uint32 fusionSlot = opened.tonemapFusionSlot;
+        const uint32 lensSlot = opened.tonemapLensSlot;
+        const uint32 dirtSlot = opened.tonemapLensTextureSlots[0];
+        const uint32 vignetteSlot = opened.tonemapLensTextureSlots[1];
+        const uint32 grainSlot = opened.tonemapLensTextureSlots[2];
+        const uint32 grainSumSlot = opened.tonemapLensTextureSlots[3];
+        auto added = graph.AddFullscreenPass(
+            PostTonemapPassName, GraphPassFlags::None, accesses, cache,
+            WithColorFormat(opened.tonemapRequest, tonemapTarget.format),
+            [=](GraphPassContext& pass) noexcept {
+                graphics::CommandContext& commands = pass.Commands();
+                commands.SetViewport(viewport);
+                commands.SetScissor(scissor);
+                commands.SetTexture(graphics::ShaderStage::Pixel, sceneSlot,
+                                    pass.Texture(sceneColor));
+                commands.SetTexture(graphics::ShaderStage::Pixel, exposureSlot,
+                                    pass.Texture(exposureTexture));
+                commands.SetTexture(graphics::ShaderStage::Pixel, lutSlot,
+                                    pass.Texture(lutTexture));
+                commands.SetTexture(graphics::ShaderStage::Pixel, bloomSlot,
+                                    pass.Texture(bloomTexture));
+                commands.SetTexture(graphics::ShaderStage::Pixel, bloomApplySlot,
+                                    pass.Texture(bloomApply));
+                commands.SetTexture(graphics::ShaderStage::Pixel, gridSlot,
+                                    pass.Texture(tonemapReads.grid));
+                commands.SetTexture(graphics::ShaderStage::Pixel, blurredSlot,
+                                    pass.Texture(tonemapReads.blurred));
+                commands.SetTexture(graphics::ShaderStage::Pixel, fusionSlot,
+                                    pass.Texture(fusionTexture));
+                commands.SetTexture(graphics::ShaderStage::Pixel, dirtSlot,
+                                    pass.Texture(lens.textures[0]));
+                commands.SetTexture(graphics::ShaderStage::Pixel, vignetteSlot,
+                                    pass.Texture(lens.textures[1]));
+                commands.SetTexture(graphics::ShaderStage::Pixel, grainSlot,
+                                    pass.Texture(lens.textures[2]));
+                commands.SetTexture(graphics::ShaderStage::Pixel, grainSumSlot,
+                                    pass.Texture(lens.textures[3]));
+                if (!commands.SetConstantData(
+                        graphics::ShaderStage::Pixel, lensSlot,
+                        Span<const uint8>(reinterpret_cast<const uint8*>(&lens.constants),
+                                          sizeof(lens.constants)))) {
+                    Log::Error(LogRenderer,
+                               "Renderer post tone map lens constants could not be set; "
+                               "the tone map draws with unset lens constants");
+                }
+
+                if (!commands.SetConstantData(
+                        graphics::ShaderStage::Pixel, blockSlot,
+                        Span<const uint8>(reinterpret_cast<const uint8*>(&tonemapBlock),
+                                          sizeof(tonemapBlock)))) {
+                    Log::Error(
+                        LogRenderer,
+                        "Renderer post tone map local exposure constants could not be set; the "
+                        "tone map draws with unset local exposure constants");
+                }
+
+                if (!commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {
+                    Log::Error(LogRenderer, "Renderer post tone map constants could not be set");
+                }
+            });
+        if (!added) {
+            return Result<PostChainOutputs>::Failure(added.Error());
+        }
     }
 
     GraphTexture current = tonemapTarget.texture;
@@ -2893,6 +2985,23 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         }
 
         current = fxaaTarget.texture;
+    }
+
+    if (afterTonemapping) {
+        const PostMaterialRect rect{IntVec2(0, 0), chain.renderSize, chain.renderSize};
+        PostMaterialStage stage;
+        stage.location = material::BlendableLocation::SceneColorAfterTonemapping;
+        stage.inputs[0] = PostMaterialImage{current, rect};
+        stage.inputs[2] = sceneColorImage();
+        stage.inputs[3] = PostMaterialImage{tonemapTarget.texture, rect};
+        stage.exposure = outputs.exposure;
+        stage.format = ldrFormat;
+        auto drawn = materials->AddPasses(stage);
+        if (!drawn) {
+            return Result<PostChainOutputs>::Failure(drawn.Error());
+        }
+
+        current = drawn.Value().image.texture;
     }
 
     // mini font는 사슬(view)마다 한 번 올려 가시화 단들이 같이 쓴다(51.4.5절 PP1e1·개정 539).
@@ -3375,7 +3484,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     if (upscale) {
         // 내장 spatial(29.8절 — UE AddDefaultUpscalePass)이 출력 사각형에 쓴다.
         SpatialUpscaler upscaler(WithColorFormat(opened.upscaleRequest, display.format),
-                                 opened.upscaleInputSlot, settings.upscaleMethod);
+                                 opened.upscaleInputSlot,
+                                 resized ? settings.upscaleMethod : UpscaleMethod::Nearest);
         UpscaleInputs upscaleInputs;
         upscaleInputs.color = current;
         upscaleInputs.renderSize = chain.renderSize;

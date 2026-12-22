@@ -7,6 +7,7 @@
 #include "PostLensCVars.h"
 #include "PostMotionBlurCVars.h"
 #include "CustomDepthCVars.h"
+#include "PostMaterialCVars.h"
 
 #include <Base/NumericLimits.h>
 #include <Config/CVar.h>
@@ -1882,6 +1883,10 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
     }
 
     if (auto registered = RegisterCustomDepthCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterPostMaterialCVars(context); !registered) {
         return registered;
     }
 

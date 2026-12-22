@@ -172,6 +172,13 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     out.translucencyLightingMode = translation.translucencyLightingMode;
     // UE FMaterialResource::IsTranslucencyWritingCustomDepth다.
     out.translucentCustomDepthWrites = translucent && desc.translucentCustomDepthWrites;
+    // UE PostProcessMaterialShaders.usf: tone map 뒤 자리와 tone map 대체의 출력은 장치 색이다.
+    const BlendableLocation location = desc.postProcess.location;
+    out.postPreExposedOutput = desc.domain == MaterialDomain::PostProcess &&
+                               location != BlendableLocation::SceneColorAfterTonemapping &&
+                               location != BlendableLocation::ReplacingTonemapper &&
+                               desc.blendMode != BlendMode::Modulate &&
+                               !desc.postProcess.disablePreExposureScale;
     if (auto collected = CollectSceneUse(module, out); !collected) {
         return collected;
     }

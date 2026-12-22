@@ -30,6 +30,19 @@ bool SameState(const material::MaterialRenderState& left,
            left.floatVectors == right.floatVectors && left.textureSlots == right.textureSlots;
 }
 
+bool SamePostProcess(const material::MaterialPostProcessTraits& left,
+                     const material::MaterialPostProcessTraits& right) noexcept {
+    return left.location == right.location && left.priority == right.priority &&
+           left.blendable == right.blendable && left.outputAlpha == right.outputAlpha &&
+           left.userSceneTexture == right.userSceneTexture &&
+           left.userTextureDivisorX == right.userTextureDivisorX &&
+           left.userTextureDivisorY == right.userTextureDivisorY &&
+           left.resolutionRelativeToInput == right.resolutionRelativeToInput &&
+           left.disablePreExposureScale == right.disablePreExposureScale &&
+           left.stencilTest == right.stencilTest && left.stencilCompare == right.stencilCompare &&
+           left.stencilRef == right.stencilRef;
+}
+
 bool SameFloats(Span<const float> left, Span<const float> right) noexcept {
     if (left.Size() != right.Size()) {
         return false;
@@ -233,6 +246,14 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
         return copied;
     }
 
+    bool postProcessChanged = false;
+    if (auto replaced = ReplacePostProcess(material, desc.postProcess,
+                                           desc.userSceneTextureOverrides, postProcessChanged);
+        !replaced) {
+        return replaced;
+    }
+
+    material.sceneColorTextureName = desc.sceneColorTextureName;
     material.sparseVolumeTextures.Clear();
     (void)material.sparseVolumeTextures.TryAppend(desc.sparseVolumeTextures);
     material.referencedSparseVolumeTextureCount = desc.referencedSparseVolumeTextureCount;
@@ -322,6 +343,17 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
                                                update.sparseVolumeTextures[index]);
     }
 
+    // 후처리 속성도 revision을 올린다(그리는 자리와 상태가 바뀐다).
+    if (auto replaced = ReplacePostProcess(material, update.postProcess,
+                                           update.userSceneTextureOverrides, texturesChanged);
+        !replaced) {
+        return replaced;
+    }
+
+    texturesChanged =
+        texturesChanged || !(material.sceneColorTextureName == update.sceneColorTextureName);
+    material.sceneColorTextureName = update.sceneColorTextureName;
+
     if (auto copied = CopyTextures(material, update.textures); !copied) {
         return copied;
     }
@@ -363,6 +395,9 @@ Result<void> RenderMaterialTable::Remove(RenderMaterialId id) noexcept {
     material.textures.Clear();
     material.sparseVolumeTextures.Clear();
     material.referencedSparseVolumeTextureCount = 0;
+    material.hasPostProcess = false;
+    material.postProcess = material::MaterialPostProcessTraits{};
+    material.userSceneTextureOverrides.Clear();
     material.constants.Clear();
     --liveCount_;
     return Result<void>::Success();
@@ -444,6 +479,30 @@ Result<void> RenderMaterialTable::CopyTextures(RenderMaterial& material,
 
     material.textures.Clear();
     (void)material.textures.TryAppend(textures);
+    return Result<void>::Success();
+}
+
+Result<void> RenderMaterialTable::ReplacePostProcess(
+    RenderMaterial& material, const material::MaterialPostProcessTraits* postProcess,
+    Span<const RenderUserSceneTextureOverride> overrides, bool& changed) noexcept {
+    if (auto reserved = material.userSceneTextureOverrides.TryEnsureCapacity(overrides.Size());
+        !reserved) {
+        return reserved;
+    }
+
+    const material::MaterialPostProcessTraits value =
+        postProcess != nullptr ? *postProcess : material::MaterialPostProcessTraits{};
+    changed = changed || material.hasPostProcess != (postProcess != nullptr) ||
+              !SamePostProcess(material.postProcess, value) ||
+              material.userSceneTextureOverrides.Size() != overrides.Size();
+    for (usize index = 0; !changed && index < overrides.Size(); ++index) {
+        changed = !(material.userSceneTextureOverrides[index] == overrides[index]);
+    }
+
+    material.hasPostProcess = postProcess != nullptr;
+    material.postProcess = value;
+    material.userSceneTextureOverrides.Clear();
+    (void)material.userSceneTextureOverrides.TryAppend(overrides);
     return Result<void>::Success();
 }
 

@@ -367,6 +367,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.cameraMotionBlur = desc.cameraMotionBlur;
     view.motionBlurSettings = desc.motionBlurSettings;
     view.customDepthSettings = desc.customDepthSettings;
+    view.postMaterialSettings = desc.postMaterialSettings;
     view.post.motionBlur = ResolveMotionBlurSettings(desc.motionBlurSettings, desc.post.motionBlur);
     view.lensDistortion = desc.lensDistortion;
     view.lensSettings = desc.lensSettings;

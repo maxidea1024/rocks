@@ -129,6 +129,10 @@
 //   base pass 앞뒤, TAA jitter다(51.9.5절 PP6b — UE r.CustomDepth*, 이름·기본·범위는
 //   Private/CustomDepthCVars.cpp). 호스트가 FillViewCustomDepthSettings로
 //   ViewDesc::customDepthSettings에 준다.
+// - render.post_materials·.stencil_test·.blend_modes(실행 중 변경): 후처리 머티리얼을 그리는가,
+//   스텐실 시험과 blend mode를 쓰는가다(51.9.6절 PP6c — UE r.PostProcessing.DisableMaterials 등,
+//   Private/PostMaterialCVars.cpp). 호스트가 FillViewPostMaterialSettings로
+//   ViewDesc::postMaterialSettings에 준다.
 // - render.scene_color_fringe.*·film_grain.*·lens_flare.*·lens_distortion.*(실행 중 변경): 렌즈·
 //   필름 효과의 품질과 Panini 왜곡 열이다(51.7.2절 PP4 — UE r.SceneColorFringe*·r.FilmGrain*·
 //   r.LensFlareQuality·r.LensDistortion.*, 이름·기본·범위는 Private/PostLensCVars.cpp). 호스트가
@@ -347,6 +351,10 @@ ROCKS_RENDERER_API void FillViewMotionBlurSettings(ViewMotionBlurSettings& out) 
 // 설정 render.custom_depth* 값을 view custom depth 설정에 담는다(51.9.5절 PP6b — 호스트가
 // ViewDesc::customDepthSettings를 채운다. 등록 전이면 기본값이다).
 ROCKS_RENDERER_API void FillViewCustomDepthSettings(ViewCustomDepthSettings& out) noexcept;
+
+// 설정 render.post_materials* 값을 view 후처리 머티리얼 설정에 담는다(51.9.6절 PP6c — 호스트가
+// ViewDesc::postMaterialSettings를 채운다. 등록 전이면 기본값이다).
+ROCKS_RENDERER_API void FillViewPostMaterialSettings(ViewPostMaterialSettings& out) noexcept;
 
 // 설정 render.scene_color_fringe.*·film_grain.*·lens_flare.*·lens_distortion.* 값을 view 렌즈
 // 설정에 담는다(51.7.2절 PP4 — 호스트가 ViewDesc::lensSettings를 채운다. 등록 전이면 기본값이다).

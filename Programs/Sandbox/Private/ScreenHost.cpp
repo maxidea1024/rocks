@@ -624,8 +624,7 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     // 내장 큐브 장면은 게임 월드가 없는 화면 시험만 그린다. 월드가 있으면 Renderer 장면이 준비될
     // 때까지 검은 화면이다(RenderBase 18.5절 1항).
     const bool builtinScene = !hudOnly_ && scenes_ == nullptr;
-    const Span<const SceneObject> scene =
-        builtinScene ? SandboxScene() : Span<const SceneObject>();
+    const Span<const SceneObject> scene = builtinScene ? SandboxScene() : Span<const SceneObject>();
     FrameArena& arena = lane_.Arena(ticket.Value());
     auto items = arena.TryNewArray<ScreenItem>(scene.Size());
     if (!view || !items) {
@@ -906,6 +905,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     // 게임 화면은 매 프레임 이어서 갱신되므로 motion blur를 그린다(51.6.2절 PP3).
     render::FillViewMotionBlurSettings(out.motionBlurSettings);
     render::FillViewCustomDepthSettings(out.customDepthSettings);
+    render::FillViewPostMaterialSettings(out.postMaterialSettings);
     out.realtimeUpdate = true;
     // 산란 해상도·passthrough 문턱은 설정
     // render.subsurface.half_res·subpixel_threshold다(32.8.3절).

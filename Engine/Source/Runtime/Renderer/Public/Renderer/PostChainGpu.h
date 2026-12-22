@@ -18,6 +18,7 @@
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostLocalExposure.h>
 #include <Renderer/PostLensGpu.h>
+#include <Renderer/PostMaterialSource.h>
 #include <Renderer/PostMotionBlurGpu.h>
 #include <Renderer/PostVisualizeColorGradingGpu.h>
 #include <Renderer/PostVisualizeDepthOfFieldGpu.h>
@@ -370,6 +371,10 @@ struct PostChainInputs {
     const PostConvolutionBloomInputs* convolutionBloom = nullptr;
     // 톤 매핑 LUT 입력(51.8절 PP5a)이다. null이면 기본 view 설정이고 LUT 텍스처가 없다.
     const PostColorInputs* color = nullptr;
+    // 후처리 머티리얼(51.9.6절 PP6c)이다. null이면 없다. 사슬이 부르는 자리는 SSR 입력(TAA 뒤),
+    // bloom 앞, tone map 대신, tone map 뒤 넷이다. gamma만 사슬은 부르지 않는다. tone map 자리의
+    // 머티리얼이 있으면 크기가 같아도 마지막 단은 upscale이다.
+    PostMaterialSource* materials = nullptr;
     // AfterMotionBlur 합성이 장면 색 alpha를 그대로 두는가다(46.8절 HO5 — primitive alpha holdout
     // view, UE bPassthroughAlpha).
     bool passthroughTranslucencyAlpha = false;
@@ -479,9 +484,9 @@ struct PostChainOutputs {
     // lens flare가 bloom을 받기 전의 bloom과 보케를 그린 그림이다. lens flare가 없으면 null이다.
     GraphTexture bloomBeforeLensFlare;
     GraphTexture lensFlareBlur;
-    // tone map·FXAA·지역 노출 가시화의 LDR 중간(render 크기 PostLdrFormat, 원점 사각형 — 29.8절,
-    // 51.4.5절 PP1e2)이다. 그 단이 마지막 pass면(표시 대상에 직접 쓰면) 또는 그 단이 없으면
-    // null이다.
+    // tone map(또는 그것을 대신한 머티리얼)·FXAA·지역 노출 가시화의 LDR 중간(render 크기
+    // PostLdrFormat, 원점 사각형 — 29.8절, 51.4.5절 PP1e2)이다. 그 단이 마지막 pass면(표시 대상에
+    // 직접 쓰면) 또는 그 단이 없으면 null이다.
     GraphTexture tonemapLdr;
     GraphTexture fxaaLdr;
     GraphTexture visualizeLdr;
@@ -524,6 +529,10 @@ struct PostChainOutputs {
     // TAA·motion blur 뒤 AfterMotionBlur 합성 결과(그 앞 장면 색과 같은 크기 — 28.4.2절 RS5c3)다.
     // 합성이 없으면 null이다.
     GraphTexture translucencyComposed;
+    // SSR 입력 자리의 머티리얼이 만든 색과 그 사각형이다(51.9.6절 PP6c). 없으면 null이다. 호출자가
+    // 다음 프레임 SSR이 추적하는 색으로 export한다.
+    GraphTexture screenSpaceReflectionInput;
+    PostMaterialRect screenSpaceReflectionInputRect;
 };
 
 // 엔진 집합에서 사슬 셰이더를 열고 compute 파이프라인을 만든다. 실패: 타입이 없음(엔진 셰이더

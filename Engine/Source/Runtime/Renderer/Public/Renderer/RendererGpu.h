@@ -908,6 +908,12 @@ public:
         return lastFrameDebugComposites_;
     }
 
+    // 마지막 AddScenePasses가 사슬에 그린 후처리 머티리얼 수다(51.9.6절 PP6c — 사용자 장면
+    // 텍스처에만 쓴 것은 세지 않는다, 시험·진단).
+    uint32 LastFramePostMaterials() const noexcept {
+        return lastFramePostMaterials_;
+    }
+
     // 마지막 AddScenePasses의 선택 외곽선 pass 수다(49.5절 SP-RN2b — 선택이 있는 에디터 view마다
     // 하나, 시험·진단).
     uint32 LastFrameSelectionOutlinePasses() const noexcept {
@@ -1275,11 +1281,11 @@ private:
             : viewConstants(allocator), editorViewConstants(allocator),
               customDepthViewConstants(allocator), shadowConstants(allocator),
               translucentShadowConstants(allocator), shadowCache(allocator),
-              voxelMaterialConstants(allocator), fogConstants(allocator),
-              skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
-              volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
-              latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
-              cloudSkyAoSamplingConstants(allocator),
+              voxelMaterialConstants(allocator), postMaterialConstants(allocator),
+              fogConstants(allocator), skyAtmosphereConstants(allocator),
+              forwardSsrConstants(allocator), volumetricCloudConstants(allocator),
+              volumetricCloudShadowConstants(allocator), latestVolumetricCloudShadow(allocator),
+              cloudShadowSamplingConstants(allocator), cloudSkyAoSamplingConstants(allocator),
               translucencyLightingVolumeConstants(allocator),
               translucencyVolumeMarkViewConstants(allocator),
               translucencyVolumeMarkConstants(allocator),
@@ -1289,6 +1295,7 @@ private:
               previousHzb(allocator), latestExposure(allocator), previousExposure(allocator),
               temporalExposure(allocator), latestExposureReadback(allocator),
               exposureReadbacks(allocator), latestTemporal(allocator), previousTemporal(allocator),
+              latestSsrInput(allocator), previousSsrInput(allocator),
               temporalUpscalerViews(allocator), latestGtaoHistory(allocator),
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
               previousSsrHistory(allocator), latestDepthOfFieldHistory(allocator),
@@ -1323,6 +1330,8 @@ private:
         Array<UniquePtr<ShadowCacheEntry>> shadowCache;
         // 재질 voxel화 slice마다 VoxelMaterial 상수 블록이다(36.4b절 VC4a).
         Array<UniquePtr<ConstantBlock>> voxelMaterialConstants;
+        // 후처리 머티리얼 pass마다 PostMaterial 상수 블록이다(51.9.6절 PP6c).
+        Array<UniquePtr<ConstantBlock>> postMaterialConstants;
         // view 순번마다 Fog 상수 블록이다(28.2절 — 안개가 있는 view만 채운다).
         Array<UniquePtr<ConstantBlock>> fogConstants;
         // view 순번마다 SkyAtmosphere 상수 블록이다(28.5절 — 대기가 있는 view만 채운다).
@@ -1367,6 +1376,10 @@ private:
         // 마지막 AddScenePasses가 export한 TAA history와 이어 쓸 직전 history다.
         Array<TemporalHistoryEntry> latestTemporal;
         Array<TemporalHistoryEntry> previousTemporal;
+        // view의 SSR 입력 자리 머티리얼이 만든 색이다(51.9.6절 PP6c — 있으면 SSR이 TAA history
+        // 대신 추적한다). temporalAA·method는 쓰지 않는다.
+        Array<TemporalHistoryEntry> latestSsrInput;
+        Array<TemporalHistoryEntry> previousSsrInput;
         // view마다 지난 프레임 TemporalAA 자리 방식과 알린 Warning이다(50.5절 UP1 3·6).
         TemporalUpscalerViewStates temporalUpscalerViews;
         // 마지막 AddScenePasses가 export한 GTAO 이력과 이어 쓸 직전 이력이다(30.4절 RS7c3b).
@@ -1877,7 +1890,7 @@ private:
               translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
               distortion(allocator), water(allocator), waterGBuffer(allocator),
               decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
-              decalAmbientOcclusion(allocator), lightFunction(allocator),
+              decalAmbientOcclusion(allocator), lightFunction(allocator), postMaterial(allocator),
               volumetricFogVoxelize(allocator), volumetricCloud(allocator),
               volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
               volumetricCloudComputeLocalLights(allocator),
@@ -1961,6 +1974,9 @@ private:
         MaterialPassShaders lightFunction;
         bool hasLightFunction = false;
         bool lightFunctionFailureReported = false;
+        // 후처리 머티리얼 PS(51.9.6절 PP6c — PostProcess 영역만)다.
+        MaterialPassShaders postMaterial;
+        bool hasPostMaterial = false;
         // 볼륨 머티리얼 voxel화(40.5i절 VF5 — Volume 영역만)와 없다고 알렸는가(revision마다 한
         // 번)다.
         MaterialPassShaders volumetricFogVoxelize;
@@ -2074,6 +2090,11 @@ private:
     static constexpr uint8 DecalDrawFailureNoBlendState = 1u << 1;
     static constexpr uint8 DecalDrawFailureNoIndependentBlend = 1u << 2;
 
+    // view 하나의 후처리 머티리얼을 그리는 구현과 그 문맥이다(51.9.6절 PP6c —
+    // Private/RendererPostMaterials.h).
+    struct PostMaterialContext;
+    class PostMaterialPasses;
+
     // 놓을 머티리얼 GPU 자원이다(revision이 바뀌었거나 테이블에서 빠졌다). 같은 lane 프레임의
     // 그래프에 그 자원을 가리키는 그리기가 기록됐을 수 있으므로(장면 여럿이 한 그래프 — 앞 장면
     // 기록 뒤 다음 장면 packet이 머티리얼을 바꿈) Renderer 프레임 번호가 넘어간 뒤에 놓는다(그
@@ -2154,6 +2175,10 @@ private:
     // RendererLightFunctionAtlas.cpp, 호환 아닌 머티리얼은 열지 않는다). 실패면 영어 이유다.
     const char* PrepareLightFunctionPass(const RenderMaterial& material, uint32 textureCount,
                                          MaterialGpu& entry) noexcept;
+    // PostProcess 머티리얼의 전체 화면 PS를 연다(51.9.6절 PP6c — RendererPostMaterials.cpp).
+    // 실패면 영어 이유다.
+    const char* PreparePostMaterialPass(const RenderMaterial& material, uint32 textureCount,
+                                        MaterialGpu& entry) noexcept;
     // Volume 머티리얼의 voxel화 PS를 연다(40.5i절 VF5 — RendererVolumetricFogVoxelize.cpp). 실패면
     // 영어 이유다.
     const char* PrepareVolumetricFogVoxelizePass(const RenderMaterial& material,
@@ -2436,6 +2461,7 @@ private:
     Result<ConstantBlock*> TranslucentShadowConstantBlock(SceneBuffers& scene,
                                                           usize index) noexcept;
     Result<ConstantBlock*> VoxelMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> PostMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // view 상태의 이번 프레임 갱신 brick마다 겹친 행의 BasePass 묶음을 만든다(36.4b절 VC4a).
     // ranges는 갱신마다 batches 안 [시작, 끝)이다. indices는 그 묶음의 인스턴스 목록(그래프 버퍼로
     // 올린다)이다.
@@ -2550,6 +2576,8 @@ private:
     uint32 lastFrameDebugComposites_ = 0;
     // 마지막 장면 기록의 선택 외곽선 pass 수다(49.5절 SP-RN2b — 시험용).
     uint32 lastFrameSelectionOutlines_ = 0;
+    // 마지막 장면 기록에서 사슬에 그린 후처리 머티리얼 수다(51.9.6절 PP6c).
+    uint32 lastFramePostMaterials_ = 0;
     // 마지막 AddScenePasses의 노출 readback 요청·회수 수다(51.4.1절 PP1a — 시험·진단).
     uint32 lastFrameExposureReadbackRequests_ = 0;
     uint32 lastFrameExposureReadbacksCollected_ = 0;
@@ -2878,6 +2906,10 @@ private:
     // texture view가 없는 장치의 custom stencil 복사(51.9.5절 PP6b)와 셰이더 없음을 알렸는가다.
     CustomStencilCopyShaders customStencilCopy_;
     bool customStencilCopyMissingReported_ = false;
+    // 후처리 머티리얼(51.9.6절 PP6c)의 복사 셰이더 없음과, custom stencil 없는 스텐실 시험을
+    // 알렸는가다.
+    bool postMaterialCopyMissingReported_ = false;
+    bool postMaterialStencilReported_ = false;
     // 분리 반투명 합성(28.4.2절 RS5c3)이다.
     TranslucencyComposeShaders translucencyCompose_;
     // 반투명 holdout 초기화·합성(46.7절 HO4)이다.

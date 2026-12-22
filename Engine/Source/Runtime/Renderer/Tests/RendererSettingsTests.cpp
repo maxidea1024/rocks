@@ -550,8 +550,44 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
     }
 }
 
-// motion blur 설정 열하나는 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 범위를 지킨다(51.6.2절
-// PP3).
+// 후처리 머티리얼 설정 셋은 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 0·1만 받는다(51.9.6절
+// PP6c).
+TEST(RendererSettings_PostMaterialDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewPostMaterialSettings filled;
+        filled.enabled = false;
+        filled.stencilTest = false;
+        filled.blendModes = false;
+        render::FillViewPostMaterialSettings(filled);
+        CHECK(filled == render::ViewPostMaterialSettings{});
+        CHECK(filled.enabled && filled.stencilTest && filled.blendModes);
+    }
+
+    const char* const names[] = {"render.post_materials", "render.post_materials.stencil_test",
+                                 "render.post_materials.blend_modes"};
+    for (uint32 off = 0; off < 3; ++off) {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", names[off], "0"));
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", names[off], "2"));
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", names[off], "-1"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewPostMaterialSettings filled;
+        render::FillViewPostMaterialSettings(filled);
+        CHECK(filled.enabled == (off != 0));
+        CHECK(filled.stencilTest == (off != 1));
+        CHECK(filled.blendModes == (off != 2));
+    }
+}
+
+// custom depth 설정 셋은 ViewDesc 기본과 같고, 범위를 지킨다(51.9.5절 PP6b).
 TEST(RendererSettings_CustomDepthDefaultsAndRange) {
     {
         test::config::ConfigFixture settings(test::config::DevelopmentRules());
@@ -599,6 +635,8 @@ TEST(RendererSettings_CustomDepthDefaultsAndRange) {
     }
 }
 
+// motion blur 설정 열하나는 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 범위를 지킨다(51.6.2절
+// PP3).
 TEST(RendererSettings_MotionBlurDefaultsAndRange) {
     {
         test::config::ConfigFixture settings(test::config::DevelopmentRules());

@@ -8,6 +8,7 @@
 #include <MaterialRuntime/MaterialConstantWorkspace.h>
 #include <MaterialRuntime/MaterialRenderState.h>
 #include <MaterialRuntime/MaterialTextureExtent.h>
+#include <MaterialSchema/MaterialPostProcessTraits.h>
 #include <MaterialSchema/MaterialQualityLevel.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <RenderBase/RenderHandle.h>
@@ -129,7 +130,7 @@ struct RendererMaterialContext {
 struct RenderMaterial {
     explicit RenderMaterial(Allocator& allocator) noexcept
         : textures(allocator), subsurfaceProfiles(allocator), sparseVolumeTextures(allocator),
-          constants(allocator) {
+          userSceneTextureOverrides(allocator), constants(allocator) {
     }
 
     Span<const material::MaterialParameterInfo> parameters;
@@ -148,6 +149,12 @@ struct RenderMaterial {
     // 크기다(48.10절 3).
     Array<RenderSparseVolumeTextureId> sparseVolumeTextures;
     uint32 referencedSparseVolumeTextureCount = 0;
+    // 후처리 속성(복사본 — 51.9.6절 PP6c, hasPostProcess가 거짓이면 기본값)과 사용자 장면 텍스처
+    // 이름 바꾸기다.
+    bool hasPostProcess = false;
+    material::MaterialPostProcessTraits postProcess;
+    Array<RenderUserSceneTextureOverride> userSceneTextureOverrides;
+    Name sceneColorTextureName;
     // 고른 artifact(formatArtifacts가 가리키는 artifacts 번호 — 판정 문맥이 없거나 없으면
     // nullptr)다.
     const material::MaterialArtifact* artifact = nullptr;
@@ -281,6 +288,12 @@ private:
                       RenderSubsurfaceProfileId override) const noexcept;
     // null이 아닌 SVT가 모두 살아 있는가다(SVT 표가 없으면 모두 null일 때만 참).
     bool SparseVolumeTexturesLive(Span<const RenderSparseVolumeTextureId> ids) const noexcept;
+    // material의 후처리 속성과 이름 바꾸기를 바꾼다. changed는 값이 달라졌는가다. 오류: 할당
+    // 실패(그대로).
+    Result<void> ReplacePostProcess(RenderMaterial& material,
+                                    const material::MaterialPostProcessTraits* postProcess,
+                                    Span<const RenderUserSceneTextureOverride> overrides,
+                                    bool& changed) noexcept;
     // material의 profile 표·override를 바꾸고 사용자 수를 옮긴다(ProfilesLive 전제). 오류: 할당
     // 실패(그대로).
     Result<void> ReplaceProfiles(RenderMaterial& material,

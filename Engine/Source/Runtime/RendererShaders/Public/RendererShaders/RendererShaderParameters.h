@@ -326,6 +326,27 @@ struct alignas(16) VoxelMaterialConstants {
     shader::ShaderFloat4x4 voxelTranslatedWorldToClip;
 };
 
+// 후처리 머티리얼 상수 slot `PostMaterial`이다(Renderer 51.9.6절 PP6c — pass마다 블록 하나, 수명
+// PerFrame). Renderer/PostMaterials.h가 채운다. 입력 칸 열은 PostProcessInput0–4와 사용자 텍스처
+// 0–4다. 셰이더 /Engine/Private/PostProcess/PostMaterialSupply.rsh.
+ROCKS_SHADER_PARAMETERS(Name = "PostMaterial")
+struct alignas(16) PostMaterialConstants {
+    // 출력 사각형의 (왼쪽 위 x·y, 1 ÷ 크기 x·y)다.
+    shader::ShaderFloat4 postMaterialOutput;
+    // (emissive 배율, 알파가 opacity면 1·이어 받는 입력의 알파면 0, 0, 0)이다.
+    shader::ShaderFloat4 postMaterialScale;
+    // 스텐실 시험의 (기준 값, 통과 관계 mask — 1 같음·2 기준이 작음·4 기준이 큼, 켬, 0)이다.
+    shader::ShaderUint4 postMaterialStencil;
+    // (velocity 텍스처 있음, 노출 텍스처 있음, 이어 받는 입력 칸, 0)이다. 이어 받는 입력은 앞
+    // 머티리얼의 결과가 들어오는 칸이다(보통 0, TranslucencyAfterDof는 1).
+    shader::ShaderUint4 postMaterialFlags;
+    // 현재 → 이전 jitter 없는 clip(행 벡터 p·M)이다.
+    shader::ShaderFloat4x4 postMaterialClipToPrevClip;
+    // 칸마다 (사각형 왼쪽 위 x·y, 크기 x·y)와 (텍스처 크기 x·y, 역수 x·y)다.
+    shader::ShaderFloat4 postMaterialRegions[10];
+    shader::ShaderFloat4 postMaterialExtents[10];
+};
+
 // 볼륨 구름 상수 slot `VolumetricCloud`다(Renderer 44.5b절 VC2 — view마다 블록 하나, 수명 PerFrame,
 // UE FVolumetricCloudCommonShaderParameters·FRenderVolumetricCloudGlobalParameters). Renderer/
 // VolumetricCloud.h ComputeVolumetricCloudConstants가 채운다. 거리는 이름의 단위다(km·cm). 셰이더
@@ -851,6 +872,25 @@ struct alignas(16) CloudShadowMapResources {
     GraphTextureParameter<shader::ShaderTexture2D<>> map1;
 };
 
+// 후처리 머티리얼 입력이다(Renderer 51.9.6절 PP6c). 입력과 사용자 텍스처는 bilinear clamp로 읽고,
+// 없는 입력은 1×1 검정이다. velocity와 노출은 정수 Load다(있는지는 PostMaterial 상수). 파라미터
+// 구조체가 멤버 이름 postMaterial로 포함하면 HLSL 이름은 postMaterial_input0 등이다.
+ROCKS_SHADER_PARAMETERS()
+struct alignas(16) PostMaterialResources {
+    GraphTextureParameter<shader::ShaderTexture2D<>> input0;
+    GraphTextureParameter<shader::ShaderTexture2D<>> input1;
+    GraphTextureParameter<shader::ShaderTexture2D<>> input2;
+    GraphTextureParameter<shader::ShaderTexture2D<>> input3;
+    GraphTextureParameter<shader::ShaderTexture2D<>> input4;
+    GraphTextureParameter<shader::ShaderTexture2D<>> user0;
+    GraphTextureParameter<shader::ShaderTexture2D<>> user1;
+    GraphTextureParameter<shader::ShaderTexture2D<>> user2;
+    GraphTextureParameter<shader::ShaderTexture2D<>> user3;
+    GraphTextureParameter<shader::ShaderTexture2D<>> user4;
+    GraphTextureParameter<shader::ShaderTexture2D<>> velocity;
+    GraphTextureParameter<shader::ShaderTexture2D<>> exposure;
+};
+
 // 메시 pass 파라미터 구조체다: 장면 자원을 표준 이름으로 포함한다.
 ROCKS_SHADER_PARAMETERS(Name = "MeshPass")
 struct alignas(16) MeshPassParameters {
@@ -963,6 +1003,8 @@ struct alignas(16) MeshPassParameters {
     // Forward+ 불투명 pass(불투명 받기 — D3D11·OpenGL ES 형식 밖)가 묶어 읽는다(HLSL 이름
     // translucentShadow_atlas).
     TranslucentShadowResources translucentShadow;
+    // 후처리 머티리얼 입력(Renderer 51.9.6절 PP6c — PostMaterialPixel만 묶어 읽는다)이다.
+    PostMaterialResources postMaterial;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE
@@ -2212,6 +2254,14 @@ struct alignas(16) DistortionApplyMsaaParameters {
 ROCKS_SHADER_PARAMETERS(Name = "SceneColorCopy")
 struct alignas(16) SceneColorCopyParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorInput;
+};
+
+// 후처리 머티리얼 앞에 입력을 출력에 옮기는 PS의 그리기별 상수다(16 byte, Renderer 51.9.6절 PP6c —
+// 셰이더는 PostMaterialCopy.<멤버>, 입력은 PostMaterialCopySource).
+ROCKS_SHADER_PARAMETERS(Name = "PostMaterialCopy", RootConstants)
+struct alignas(16) PostMaterialCopyConstants {
+    // 출력 픽셀 중심 → 입력 texel의 (배율 x·y, 더하기 x·y)다. 크기가 같으면 배율이 1이다.
+    shader::ShaderFloat4 transform;
 };
 
 // custom stencil 복사 PS 파라미터 구조체다(Renderer 51.9.5절 PP6b — 엔진 타입

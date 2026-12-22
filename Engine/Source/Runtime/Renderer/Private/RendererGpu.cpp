@@ -1,6 +1,7 @@
 #include <Renderer/RendererGpu.h>
 
 #include "RendererMaterialDraw.h"
+#include "RendererPostMaterials.h"
 #include "RendererSimpleElements.h"
 
 #include <Base/InitializerList.h>
@@ -1523,6 +1524,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     sceneColorCopy_ = Move(sceneColorCopy);
     customStencilCopy_ = Move(customStencilCopy);
     customStencilCopyMissingReported_ = false;
+    postMaterialCopyMissingReported_ = false;
     shadowCacheCopy_ = Move(shadowCacheCopy);
     shadowCacheCopyVertex_ = shadowCacheCopyVertex;
     translucencyCompose_ = Move(translucencyCompose);
@@ -1895,6 +1897,10 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         block->Release(device);
     }
 
+    for (UniquePtr<ConstantBlock>& block : scene.postMaterialConstants) {
+        block->Release(device);
+    }
+
     for (UniquePtr<ConstantBlock>& block : scene.fogConstants) {
         block->Release(device);
     }
@@ -1983,6 +1989,17 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestTemporal.Clear();
     scene.previousTemporal.Clear();
+    for (const TemporalHistoryEntry& entry : scene.latestSsrInput) {
+        if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
+            Log::Error(LogRenderer,
+                       "Screen space reflection input handle {Index} could not be handed back for "
+                       "retire: {Error}",
+                       entry.handle.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.latestSsrInput.Clear();
+    scene.previousSsrInput.Clear();
     // 장면의 모든 view가 사라진다 — 어댑터 history도 놓는다(50.5절 UP1 6).
     scene.temporalUpscalerViews.BeginFrame();
     if (auto ended = scene.temporalUpscalerViews.EndFrame(temporalUpscalerRetired_); !ended) {
@@ -4384,8 +4401,16 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
     }
 
+    // PostProcess 머티리얼은 전체 화면 PS만 연다(51.9.6절 PP6c — 메시 pass 타입이 없다).
+    const bool postProcess = found->traits.domain == MaterialDomain::PostProcess;
+    if (postProcess) {
+        if (const char* reason = PreparePostMaterialPass(*found, textureCount, *entry)) {
+            return fail(reason);
+        }
+    }
+
     // 메시 pass가 없는 영역이다.
-    const bool meshless = decal || lightFunction || volume;
+    const bool meshless = decal || lightFunction || volume || postProcess;
 
     // 메시 pass(투명·물·base·GBuffer·머티리얼 depth·그림자·voxel)를 meshInput으로 target에 연다.
     // 실패 원인 또는 nullptr이다.
@@ -5417,6 +5442,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     lastFrameEditorComposites_ = 0;
     lastFrameDebugComposites_ = 0;
     lastFrameSelectionOutlines_ = 0;
+    lastFramePostMaterials_ = 0;
     lastFrameVolumetricFogHistoryViews_ = 0;
     lastFrameLightShaftHistories_ = 0;
     lastFrameShadowCacheModes_.Clear();
@@ -5509,9 +5535,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 다시 retire되거나 import된다.
     if (auto reserved = retired.TryReserve(
             retired.Size() + buffers.latestExposure.Size() + buffers.latestExposureReadback.Size() +
-            buffers.latestTemporal.Size() + buffers.latestGtaoHistory.Size() +
-            buffers.latestSsrHistory.Size() + buffers.latestSubsurfaceHistory.Size() +
-            2 * buffers.latestDepthOfFieldHistory.Size() + buffers.latestReprojectionColor.Size() +
+            buffers.latestTemporal.Size() + buffers.latestSsrInput.Size() +
+            buffers.latestGtaoHistory.Size() + buffers.latestSsrHistory.Size() +
+            buffers.latestSubsurfaceHistory.Size() + 2 * buffers.latestDepthOfFieldHistory.Size() +
+            buffers.latestReprojectionColor.Size() +
             BloomKernelTextureCount * buffers.bloomKernels.Size() +
             2 * buffers.latestVolumetricFog.Size() + buffers.latestLightShaft.Size() +
             3 * buffers.latestVolumetricCloud.Size() +
@@ -5644,6 +5671,27 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     buffers.latestTemporal.Clear();
+    // 직전 SSR 입력(51.9.6절 PP6c)이다. 이어지는 view만 쓴다.
+    buffers.previousSsrInput.Clear();
+    for (const TemporalHistoryEntry& entry : buffers.latestSsrInput) {
+        auto state = handles.State(entry.handle);
+        const bool ready = state && state.Value() == RenderResourceState::Ready;
+        for (const RenderViewResult& view : frameViews) {
+            if (ready && view.view.id == entry.view && !view.historyReset) {
+                if (auto pushed = buffers.previousSsrInput.TryPushBack(entry); !pushed) {
+                    Log::Error(LogRenderer,
+                               "Screen space reflection input of view {Index} dropped (the list "
+                               "could not grow): {Error}",
+                               entry.view.slot.index, ErrorCodeName(pushed.Error()));
+                }
+            }
+        }
+
+        // 위에서 자리를 확보했다.
+        (void)retired.TryPushBack(entry.handle);
+    }
+
+    buffers.latestSsrInput.Clear();
     // 직전 GTAO 이력(30.4절 RS7c3b): 이번 프레임에도 있고 이어지며(historyReset 아님) handle이
     // Ready인 view만. 크기가 바뀌어도 이어 쓴다(자기 extent·사각형으로 읽는다).
     buffers.previousGtaoHistory.Clear();
@@ -7733,6 +7781,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // viewport) 모으기 CS가 재질 atlas에 쓴다. 재질 atlas가 있으면 그리기가 없어도 모으기는 돈다(새
     // atlas를 채운다 — 회색 albedo).
     usize voxelBlockIndex = 0;
+    // 이 장면의 모든 view에서 쓴 후처리 머티리얼 상수 블록 수다(51.9.6절 PP6c).
+    usize postMaterialBlockIndex = 0;
     for (UniquePtr<VoxelConeTracingViewState>& voxelEntry : buffers.voxelViews) {
         VoxelConeTracingViewState& voxelState = *voxelEntry;
         if (voxelState.updates.IsEmpty() || voxelState.frameAtlas.IsNull() ||
@@ -9342,6 +9392,24 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     }
 
                     forwardSsrColor = importedTemporalHistory;
+                    setupInputs.historyExtent = entry.size;
+                    setupInputs.historyRectMin = entry.rectMin;
+                    setupInputs.historyRectSize = entry.rectSize;
+                    setupInputs.historyPreExposure = entry.preExposure;
+                }
+
+                // SSR 입력 자리의 머티리얼이 만든 색(51.9.6절 PP6c)이 있으면 그것이 먼저다.
+                for (const TemporalHistoryEntry& entry : buffers.previousSsrInput) {
+                    if (!(entry.view == view.view.id)) {
+                        continue;
+                    }
+
+                    auto custom = graph.ImportTexture(entry.handle, "ScreenSpaceReflectionInput");
+                    if (!custom) {
+                        return Result<void>::Failure(custom.Error());
+                    }
+
+                    forwardSsrColor = custom.Value();
                     setupInputs.historyExtent = entry.size;
                     setupInputs.historyRectMin = entry.rectMin;
                     setupInputs.historyRectSize = entry.rectSize;
@@ -10962,7 +11030,29 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 IntVec2 historyRectSize = view.view.renderSize;
                 float correction = 1.0f;
                 GraphTexture traced = output.sceneColor;
-                if (!view.historyReset) {
+                // SSR 입력 자리의 머티리얼이 만든 색(51.9.6절 PP6c)이 있으면 TAA history 대신
+                // 그것을 추적한다(UE CustomSSRInput).
+                bool customInput = false;
+                for (const TemporalHistoryEntry& entry : buffers.previousSsrInput) {
+                    if (!(entry.view == view.view.id) || view.historyReset) {
+                        continue;
+                    }
+
+                    auto custom = graph.ImportTexture(entry.handle, "ScreenSpaceReflectionInput");
+                    if (!custom) {
+                        return Result<void>::Failure(custom.Error());
+                    }
+
+                    customInput = true;
+                    traced = custom.Value();
+                    historySize = entry.size;
+                    historyRectMin = entry.rectMin;
+                    historyRectSize = entry.rectSize;
+                    correction =
+                        entry.preExposure > 0.0f ? view.view.preExposure / entry.preExposure : 1.0f;
+                }
+
+                if (!view.historyReset && !customInput) {
                     for (const TemporalHistoryEntry& entry : buffers.previousTemporal) {
                         // 장면 색 추출(RS10d3 — Forward+ SSR 전용)은 읽지 않는다(UE 데스크톱 SSR은
                         // TAA history만, 없으면 현재 장면 색).
@@ -13594,10 +13684,90 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Success();
         };
 
-        // DOF(51.5.9절 PP2d — UE PostProcessing.cpp DiaphragmDOF::AddPasses)는 1표본을 흐리므로
-        // MSAA view는 여기서 먼저 resolve한다. 뒤에 합성할 분리 반투명은 표본 평균으로
-        // 줄인다(합성이 선형이다).
-        if (drawsDepthOfField && !output.sceneColor.IsNull()) {
+        // 후처리 머티리얼(51.9.6절 PP6c)이다. 여기서 DOF 앞뒤와 분리 반투명 자리를 그리고, 나머지
+        // 자리는 후처리 사슬이 부른다. capture view와 후처리를 끈 view의 목록은 비어 있다.
+        PostMaterialContext postMaterialContext;
+        postMaterialContext.renderer = this;
+        postMaterialContext.device = &device;
+        postMaterialContext.handles = &handles;
+        postMaterialContext.graph = &graph;
+        postMaterialContext.cache = &cache;
+        postMaterialContext.importedTextures = &importedTextures;
+        postMaterialContext.buffers = &buffers;
+        postMaterialContext.bindings = &bindings;
+        postMaterialContext.view = &view;
+        postMaterialContext.blockIndex = &postMaterialBlockIndex;
+        PostMaterialPasses postMaterials(*allocator_, postMaterialContext);
+        if (drawMaterials && !view.postMaterials.IsEmpty() && !output.sceneColor.IsNull()) {
+            if (auto prepared = postMaterials.Prepare(); !prepared) {
+                return prepared;
+            }
+        }
+
+        const PostMaterialRect viewColorRect{
+            view.view.viewRectMin, view.view.renderSize,
+            IntVec2(static_cast<int32>(depthDesc.width), static_cast<int32>(depthDesc.height))};
+        const bool drawsPostMaterials = !postMaterials.IsEmpty();
+        if (drawsPostMaterials) {
+            if (auto black = sceneColorCopyBlackOf(); !black) {
+                return black;
+            }
+
+            MeshPassParameters* postParameters = graph.AllocateParameters<MeshPassParameters>();
+            if (postParameters == nullptr) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            // SceneColor id는 0이다(후처리 머티리얼은 PostProcessInput0을 읽는다 — UE와 같다).
+            *postParameters = *parameters;
+            postParameters->sceneDepth.texture = output.depth;
+            postParameters->sceneColorCopy.texture = sceneColorCopyBlack;
+            postParameters->sceneColorCopy.sampler = SamplerOverride::Of(SceneColorCopySampler());
+            // 접근 선언은 pass마다 따로 한다. 여기서는 자원만 고른다.
+            GraphPassAccesses chosen(graph);
+            const uint32 used = postMaterials.UsedSceneTextures();
+            if (auto bound =
+                    bindSceneTextures(*postParameters, chosen, SceneTexturesReadGBuffer(used),
+                                      SceneTexturesReadAmbientOcclusion(used), used);
+                !bound) {
+                return bound;
+            }
+
+            postMaterials.SetScene(postParameters, sceneColorCopyBlack);
+            if (!output.velocity.IsNull()) {
+                postMaterials.SetVelocity(PostMaterialImage{output.velocity, viewColorRect});
+            }
+
+            // 노출 pass 앞의 자리가 읽는 직전 노출이다(DOF·SSR 시간 필터와 같은 항목이다).
+            for (const ExposureEntry& entry : buffers.temporalExposure) {
+                if (!(entry.view == view.view.id) || !importedExposure.IsNull()) {
+                    continue;
+                }
+
+                auto exposure = graph.ImportTexture(entry.handle, "PostMaterialExposure");
+                if (!exposure) {
+                    return Result<void>::Failure(exposure.Error());
+                }
+
+                importedExposure = exposure.Value();
+                importedExposureHandle = entry.handle;
+            }
+        }
+
+        const auto addScenePostMaterials =
+            [&](material::BlendableLocation location) noexcept -> Result<PostMaterialResult> {
+            PostMaterialStage stage;
+            stage.location = location;
+            stage.inputs[0] = PostMaterialImage{output.sceneColor, viewColorRect};
+            stage.exposure = importedExposure;
+            stage.format = RendererSceneColorFormat;
+            return postMaterials.AddPasses(stage);
+        };
+
+        // DOF(51.5.9절 PP2d — UE PostProcessing.cpp DiaphragmDOF::AddPasses)와 후처리 머티리얼은
+        // 1표본을 읽으므로 MSAA view는 여기서 먼저 resolve한다. 뒤에 합성할 분리 반투명은 표본
+        // 평균으로 줄인다(합성이 선형이다).
+        if ((drawsDepthOfField || drawsPostMaterials) && !output.sceneColor.IsNull()) {
             if (viewSamples > 1) {
                 if (auto resolved = resolveSceneColor(); !resolved) {
                     return resolved;
@@ -13633,13 +13803,50 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            const IntVec2 bufferSize(static_cast<int32>(depthDesc.width),
-                                     static_cast<int32>(depthDesc.height));
-            if (auto added =
-                    AddViewDepthOfField(device, graph, cache, buffers, retired, view, output,
-                                        bufferSize, importedExposure, importedExposureHandle);
-                !added) {
-                return added;
+            if (!afterDofColor.IsNull()) {
+                postMaterials.SetTranslucency(PostMaterialImage{afterDofColor, viewColorRect});
+            }
+
+            if (postMaterials.Has(material::BlendableLocation::SceneColorBeforeDepthOfField)) {
+                auto drawn = addScenePostMaterials(
+                    material::BlendableLocation::SceneColorBeforeDepthOfField);
+                if (!drawn) {
+                    return Result<void>::Failure(drawn.Error());
+                }
+
+                output.sceneColor = drawn.Value().image.texture;
+            }
+
+            if (drawsDepthOfField) {
+                if (auto added = AddViewDepthOfField(device, graph, cache, buffers, retired, view,
+                                                     output, viewColorRect.extent, importedExposure,
+                                                     importedExposureHandle);
+                    !added) {
+                    return added;
+                }
+            }
+
+            if (postMaterials.Has(material::BlendableLocation::SceneColorAfterDepthOfField)) {
+                auto drawn =
+                    addScenePostMaterials(material::BlendableLocation::SceneColorAfterDepthOfField);
+                if (!drawn) {
+                    return Result<void>::Failure(drawn.Error());
+                }
+
+                output.sceneColor = drawn.Value().image.texture;
+            }
+
+            // 분리 반투명 자체를 바꾸는 자리다(그 반투명이 있는 프레임만 — UE와 같다).
+            if (!afterDofColor.IsNull() &&
+                postMaterials.Has(material::BlendableLocation::TranslucencyAfterDepthOfField)) {
+                auto drawn = addScenePostMaterials(
+                    material::BlendableLocation::TranslucencyAfterDepthOfField);
+                if (!drawn) {
+                    return Result<void>::Failure(drawn.Error());
+                }
+
+                afterDofColor = drawn.Value().image.texture;
+                postMaterials.SetTranslucency(drawn.Value().image);
             }
         }
 
@@ -14457,6 +14664,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 post.clearOutput = true;
             }
 
+            // 나머지 자리의 후처리 머티리얼(51.9.6절 PP6c)이다.
+            if (drawsPostMaterials) {
+                post.materials = &postMaterials;
+            }
+
             auto chain = AddPostChainPasses(graph, cache, post_, post);
             if (!chain) {
                 return Result<void>::Failure(chain.Error());
@@ -14700,6 +14912,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         view.view.preExposure, view.view.viewRectMin, view.view.renderSize, false});
                     !pushed) {
                     (void)retired.TryPushBack(historyHandle.Value());
+                    return pushed;
+                }
+            }
+
+            // SSR 입력 자리의 머티리얼이 만든 색(51.9.6절 PP6c)은 다음 프레임 SSR이 추적한다.
+            if (!chain.Value().screenSpaceReflectionInput.IsNull()) {
+                auto inputHandle = graph.ExportTexture(chain.Value().screenSpaceReflectionInput);
+                if (!inputHandle) {
+                    return Result<void>::Failure(inputHandle.Error());
+                }
+
+                const PostMaterialRect& rect = chain.Value().screenSpaceReflectionInputRect;
+                if (auto pushed = buffers.latestSsrInput.TryPushBack(TemporalHistoryEntry{
+                        view.view.id, inputHandle.Value(), rect.extent, view.view.preExposure,
+                        rect.min, rect.size, view.view.temporalAA});
+                    !pushed) {
+                    (void)retired.TryPushBack(inputHandle.Value());
                     return pushed;
                 }
             }

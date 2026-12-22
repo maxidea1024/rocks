@@ -32,6 +32,7 @@
 #include <Renderer/VolumetricFog.h>
 #include <Renderer/LightProfileAtlas.h>
 #include <Renderer/PostExposureReadback.h>
+#include <Renderer/PostMaterials.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
@@ -320,7 +321,7 @@ struct RenderViewResult {
           hitProxyBatches(allocator), selectionBatches(allocator), lights(allocator),
           lightGrid(allocator), translucencyLights(allocator), simpleElements(allocator),
           hitProxyElements(allocator), visibleTerrain(allocator), terrainLods(allocator),
-          terrainDraws(allocator) {
+          terrainDraws(allocator), postMaterials(allocator) {
     }
 
     RenderView view;
@@ -465,6 +466,9 @@ struct RenderViewResult {
     Array<float> terrainLods;
     Array<TerrainDrawItem> terrainDraws;
     uint32 terrainWaiting = 0;
+    // 그릴 후처리 머티리얼(51.9.6절 PP6c — SortPostMaterials 순)이다. 후처리를 끈 view, gamma만
+    // 하는 view, capture view는 비었다.
+    Array<PostMaterialItem> postMaterials;
 };
 
 // 렌더러에 적용하지 못한 packet(lane이 열리지 않음·장면 기록 전 실패 — ApplyFrame을 부르지 않은
@@ -933,6 +937,8 @@ private:
     // 거리 순, 같은 머티리얼 공유, 호환 아닌·그릴 수 없는 머티리얼은 머티리얼마다 Warning 한 번).
     Result<void> BuildLightFunctionAtlas(const RendererFramePacket& packet,
                                          const RenderScene& scene) noexcept;
+    // view의 후처리 머티리얼을 모아 정렬한다(51.9.6절 PP6c). 그릴 수 없는 것은 한 번 알리고 뺀다.
+    Result<void> GatherPostMaterials(const ViewDesc& desc, RenderViewResult& result) noexcept;
     // 머티리얼 id를 한 번만 알린다(이미 알렸으면 false).
     bool FirstLightFunctionReport(RenderMaterialId material) noexcept;
     // 계획의 capture마다 face view 6개를 덧붙인다.
@@ -1072,6 +1078,7 @@ private:
     Array<uint32> lightFunctionSlotOfRow_;
     Array<LightFunctionCandidate> lightFunctionCandidates_;
     Array<RenderMaterialId> lightFunctionReported_;
+    Array<RenderMaterialId> postMaterialReported_;
     bool lightFunctionOverflowReported_ = false;
     bool lightFunctionOverLimitReported_ = false;
     uint32 maxReflectionCaptures_;

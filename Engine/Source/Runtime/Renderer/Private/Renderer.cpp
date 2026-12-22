@@ -57,8 +57,8 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
       lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
       lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
-      lightFunctionReported_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
-      reflectionCaptureResolution_(0),
+      lightFunctionReported_(allocator), postMaterialReported_(allocator),
+      maxReflectionCaptures_(desc.maxReflectionCaptures), reflectionCaptureResolution_(0),
       reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
     materials_.SetSparseVolumeTextures(&sparseVolumeTextures_);
@@ -1235,6 +1235,10 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             return added;
         }
 
+        if (auto gathered = GatherPostMaterials(desc, views_[viewCount_ - 1]); !gathered) {
+            return gathered;
+        }
+
         // motion blur 시간 배율은 cut에도 이어진다(51.6.3절 PP3 — UE ViewState).
         views_[viewCount_ - 1].motionBlurTime =
             NextMotionBlurTime(entry != nullptr ? entry->motionBlurTime : MotionBlurTimeState{},
@@ -1298,6 +1302,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
 
     RenderViewResult& result = *next.Value();
     result.view = view;
+    result.postMaterials.Clear();
     result.historyReset = historyReset;
     result.motionBlurTime = MotionBlurTimeState{};
     result.previousViewHash =
@@ -2155,6 +2160,69 @@ Result<void> Renderer::BuildLightProfileAtlas(const RenderScene& scene) noexcept
                      LightProfileAtlasMaxProfiles, overflow);
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> Renderer::GatherPostMaterials(const ViewDesc& desc,
+                                           RenderViewResult& result) noexcept {
+    const RenderView& view = result.view;
+    if (!view.postProcessing || !view.postMaterialSettings.enabled) {
+        return Result<void>::Success();
+    }
+
+    if (auto reserved = result.postMaterials.TryReserve(desc.postMaterials.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < desc.postMaterials.Size(); ++index) {
+        const RenderMaterialId id = desc.postMaterials[index];
+        if (id.IsNull()) {
+            continue;
+        }
+
+        // 아직 준비되지 않은 머티리얼은 이번 프레임에만 뺀다(알리지 않는다).
+        const RenderMaterial* material = materials_.Find(id);
+        const char* reason = nullptr;
+        if (material == nullptr) {
+            reason = "the material is not in the renderer";
+        } else if (material->verdict == RenderMaterialVerdict::Wait) {
+            continue;
+        } else if (material->verdict != RenderMaterialVerdict::Draw) {
+            reason = "the material cannot be drawn";
+        } else if (material->traits.domain != MaterialDomain::PostProcess) {
+            reason = "the material domain is not PostProcess";
+        } else if (!material->hasPostProcess) {
+            reason = "the host did not send its post process settings";
+        }
+
+        if (reason != nullptr) {
+            bool reported = false;
+            for (const RenderMaterialId& earlier : postMaterialReported_) {
+                reported = reported || earlier == id;
+            }
+
+            if (!reported) {
+                // 기록하지 못하면 다시 알릴 수 있다(로그가 늘 뿐 값은 같다).
+                (void)postMaterialReported_.TryPushBack(id);
+                Log::Warning(LogRenderer,
+                             "Post process material {Index}:{Generation} is not drawn: {Reason}",
+                             id.slot.index, id.slot.generation, reason);
+            }
+
+            continue;
+        }
+
+        PostMaterialItem item;
+        item.material = id;
+        item.location = material->postProcess.location;
+        item.priority = material->postProcess.priority;
+        item.order = static_cast<uint32>(index);
+        if (auto pushed = result.postMaterials.TryPushBack(item); !pushed) {
+            return pushed;
+        }
+    }
+
+    SortPostMaterials(result.postMaterials.View());
     return Result<void>::Success();
 }
 

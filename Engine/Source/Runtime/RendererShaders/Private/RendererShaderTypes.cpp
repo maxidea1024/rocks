@@ -61,6 +61,8 @@ constexpr char DistortionApplyCompositeSource[] =
     "/Engine/Private/Distortion/DistortionApplyComposite.rsf";
 constexpr char SceneColorCopySource[] = "/Engine/Private/Translucency/SceneColorCopy.rsf";
 constexpr char CustomStencilCopySource[] = "/Engine/Private/Utility/CustomStencilCopy.rsf";
+constexpr char PostMaterialSource[] = "/Engine/Private/PostProcess/PostMaterial.rsf";
+constexpr char PostMaterialCopySource[] = "/Engine/Private/PostProcess/PostMaterialCopy.rsf";
 constexpr char TranslucencyComposeSource[] = "/Engine/Private/Translucency/TranslucencyCompose.rsf";
 constexpr char TranslucentHoldoutSource[] = "/Engine/Private/Translucency/TranslucentHoldout.rsf";
 constexpr char DeferredDecalVertexSource[] = "/Engine/Private/Decal/DeferredDecalVertex.rsf";
@@ -1391,6 +1393,49 @@ constexpr shader::ShaderTypeDesc MakeLightFunctionAtlasPixel() noexcept {
 }
 
 constexpr shader::ShaderTypeDesc LightFunctionAtlasPixelDesc = MakeLightFunctionAtlasPixel();
+
+// 후처리 머티리얼 PS(51.9.6절 PP6c)다: PostProcess 영역 전용 머티리얼 타입(정점 입력 축 없음, 경로
+// 무관), 파라미터는 메시 pass 넷과 pass별 상수다.
+constexpr shader::ShaderParameterLayout PostMaterialLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<PostMaterialConstants>()};
+constexpr shader::ShaderParameterLayout PostMaterialCopyLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostMaterialCopyConstants>()};
+
+bool PostMaterialPassShouldCompile(Span<const uint8> traitsBytes, shader::VertexInputTypeId, uint32,
+                                   const shader::ShaderFormatFacts& format) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    if (!ReadTraits(traitsBytes, traits) || !PostMaterialPassNeeded(traits)) {
+        return false;
+    }
+
+    return static_cast<uint8>(material::MaterialCapabilityTierOf(format)) >=
+           static_cast<uint8>(traits.minimumTier);
+}
+
+constexpr shader::ShaderTypeDesc MakePostMaterialPixel() noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(PostMaterialPixelType, PostMaterialSource, "PostMaterialPixel",
+                                   shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &PostMaterialPassShouldCompile;
+    desc.parameterLayouts = PostMaterialLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc MakePostMaterialCopyPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        PostMaterialCopyPixelType, PostMaterialCopySource, "PostMaterialCopyPixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = PostMaterialCopyLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc PostMaterialPixelDesc = MakePostMaterialPixel();
+constexpr shader::ShaderTypeDesc PostMaterialCopyPixelDesc = MakePostMaterialCopyPixel();
 
 // 볼륨 머티리얼 voxel화(40.5i절 VF5)다: 엔진 VS와 Volume 영역 전용 머티리얼 PS(정점 입력 축 없음,
 // 경로 무관), 파라미터는 메시 pass 넷과 Fog(격자 — HeightFogConstants)다.
@@ -2825,6 +2870,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &DeferredDecalEmissivePixelDesc,
     &DeferredDecalAmbientOcclusionPixelDesc,
     &LightFunctionAtlasPixelDesc,
+    &PostMaterialPixelDesc,
+    &PostMaterialCopyPixelDesc,
     &VolumetricFogVoxelizeVertexDesc,
     &VolumetricFogVoxelizePixelDesc,
     &VolumetricCloudTracePixelDesc,
@@ -3063,6 +3110,11 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
         return formatFits;
     }
 
+    // 후처리 머티리얼은 emissive와 opacity만 쓴다(51.9.6절 PP6c — 섞기는 pass가 정한다).
+    if (traits.domain == MaterialDomain::PostProcess) {
+        return formatFits;
+    }
+
     // Volume은 볼륨 안개 voxel화만 쓴다(40.5i절 VF5 — albedo·extinction·emissive, shading model
     // 무관).
     if (traits.domain == MaterialDomain::Volume) {
@@ -3085,6 +3137,10 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
 
 bool LightFunctionAtlasPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::LightFunction && traits.lightFunctionAtlasCompatible;
+}
+
+bool PostMaterialPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::PostProcess;
 }
 
 bool VolumetricFogVoxelizePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
@@ -3242,6 +3298,15 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
     }
 
+    // 후처리 영역은 전체 화면 PS가 있어야 한다(51.9.6절 PP6c — 정점 입력 축 없음).
+    if (traits.domain == MaterialDomain::PostProcess) {
+        const bool complete = !shader::ShaderTypeAvailableInFormat(PostMaterialPixelDesc, facts) ||
+                              set.FindMaterialEntry(bundleId, PostMaterialPixelDesc.nameHash,
+                                                    shader::NoVertexInputType)
+                                  .IsOk();
+        return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
+    }
+
     // Volume 영역은 볼륨 안개 voxel화 PS가 있어야 한다(40.5i절 VF5 — 정점 입력 축 없음).
     if (traits.domain == MaterialDomain::Volume) {
         const bool complete =
@@ -3330,6 +3395,8 @@ Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
          ConstantBlockLifetime::PerFrame},
         {"TranslucentShadowDepth",
          &shader::ShaderParameterLayoutOf<TranslucentShadowDepthConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"PostMaterial", &shader::ShaderParameterLayoutOf<PostMaterialConstants>(),
          ConstantBlockLifetime::PerFrame}};
     return Span<const SharedConstantSlotDesc>(Slots);
 }
