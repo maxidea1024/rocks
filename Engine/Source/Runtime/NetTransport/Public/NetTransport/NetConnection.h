@@ -168,6 +168,11 @@ public:
     // 도착하지 않으면 그대로 닫는다. 부른 뒤에는 TrySendMessage가 NotReady다.
     void CloseAfterMessages(NetCloseReason reason, StringView text = {}) noexcept;
 
+    // 이 연결에만 있는 값이다. 양쪽이 같다. 열리기 전에는 0이다. 승인 토큰을 연결에 묶을 때 쓴다.
+    Span<const uint8> HandshakeHash() const noexcept {
+        return Span<const uint8>(session_.handshakeHash);
+    }
+
     NetCloseReason CloseReason() const noexcept {
         return closeReason_;
     }

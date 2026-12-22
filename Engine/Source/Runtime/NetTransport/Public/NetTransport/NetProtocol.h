@@ -85,9 +85,10 @@ enum class NetCloseReason : uint8 {
     PathLost = 19,
     Superseded = 20,
     InternalError = 21,
+    JoinTimeout = 22,
 };
 
-inline constexpr uint8 NetCloseReasonCount = 22;
+inline constexpr uint8 NetCloseReasonCount = 23;
 
 // 로그와 통계에 쓰는 snake_case 이름이다. 모르는 값은 "unknown"이다.
 ROCKS_NETTRANSPORT_API const char* NetCloseReasonName(NetCloseReason reason) noexcept;
