@@ -64,8 +64,8 @@ TerrainComponent ─ TerrainRenderDesc(값) ─▶ RenderTerrainScene ───�
 | `UMaterialExpressionLandscapePhysicalMaterialOutput` | `Terrain.PhysicalMaterialOutput` | GPU 물리 머티리얼(후속 TN15 — 그 전에는 노드를 받되 쿠킹 Warning) |
 
 - **정적 파라미터.** 조합 instance가 칠 layer마다 (이름, weightmap 번호)를 정적 파라미터로 갖는다. Rocks 머티리얼 정적 파라미터 테이블(머티리얼 [9장](../MaterialSystem/09-Parameters.ko.md) 9.3절)에는 "지형 layer weight" 종류가 없다(UE 테이블 9.1절에만 있다 — `FStaticTerrainLayerWeightParameter`). 요청 TNR4.
-- **조합 instance 수명.** 에디터: `TerrainComponent` 병합 결과의 weightmap 배치가 바뀌면 열쇠(3.1절 6)로 찾아 없으면 만든다. 같은 Terrain 안에서 공유한다. 쿠킹: 쓰인 조합만 쿠킹한다. 조합 instance는 레벨 패키지의 하위 객체다(UE와 같다).
-- **런타임 머티리얼 instance.** `useDynamicMaterialInstance`면 component마다 조합 instance를 부모로 런타임 instance를 만들고, `TerrainProxy::SetTerrainMaterialScalarParameterValue`·`…VectorParameterValue`·`…TextureParameterValue`가 그 proxy의 모든 component instance에 값을 준다(UE와 같다). 머티리얼 시스템의 런타임 instance 기능을 쓴다.
+- **조합 instance 수명.** 에디터: `TerrainComponent` 병합 결과의 weightmap 배치가 바뀌면 열쇠(3.1절 6)로 찾아 없으면 만든다. 같은 Terrain 안에서 공유한다. 쿠킹: 쓰인 조합만 쿠킹한다. 조합 instance는 파생 에셋이다(14장 TND-M1 — UE는 레벨 패키지의 하위 객체).
+- **런타임 머티리얼 instance.** component마다 조합 instance를 부모로 런타임 instance를 만든다(14장 TND-M2). `useDynamicMaterialInstance`면 `TerrainProxy::SetTerrainMaterialScalarParameterValue`·`…VectorParameterValue`·`…TextureParameterValue`가 그 proxy의 모든 component instance에 값을 준다(UE와 같다). 머티리얼 시스템의 런타임 instance 기능을 쓴다.
 - **머티리얼 사용 마커 "지형".** UE `bIsUsedWithLandscape`와 같은 뜻이다(3.1절 7): `TerrainVertexInput` 셰이더는 이 마커가 선 머티리얼만 컴파일한다. 조합 instance를 만들 때 마커를 세운다. 이 마커가 없으면 TN4가 한 장도 그리지 못하므로 TNR4의 "사용 마커" 부분은 TN4 선행이다(10.3절).
 
 ### 3.5 구멍

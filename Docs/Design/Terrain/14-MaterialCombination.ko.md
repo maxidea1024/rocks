@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-상태: 초안(2026-12-22, 개정 105 — 리뷰 전). 구현 전에 단계마다 세부를 확정한다.
+상태: 설계 리뷰 반영(2026-12-22, 개정 106). 단계마다 착수할 때 세부를 확정한다.
 
 ## 14.1 목표와 범위
 
@@ -18,58 +18,89 @@
 ## 14.2 UE 5.8 근거
 
 - 조합 키: 머티리얼 경로 + 내림차순으로 정렬한 `_<layer 이름><weightmap 번호>`, 모바일이면 `M`(`L/Private/LandscapeEdit.cpp` `GetLayerAllocationKey`). 이름이 없는 layer는 뺀다.
-- 조합 instance: 부모 = 지형 머티리얼(구멍을 칠한 component는 구멍 머티리얼, 없으면 지형 머티리얼이고 Opaque면 Masked로 덮는다), 정적 파라미터 = (layer 이름, weightmap 번호)(`GetCombinationMaterial`). 특수 엔진 머티리얼이면 Masked로 덮지 못하고 instance를 만들지 않는다.
-- component instance: `LayerMask_<이름>`(vector — channel 하나만 1), `Weightmap<i>`, `Heightmap`(`UpdateMaterialInstances_Internal`).
-- weight 번역: 정적 목록에서 이름이 같은 항목마다 `dot(Sample(Weightmap<i>, UV 3), LayerMask_<이름>)`을 더한다. 항목이 없으면 노드가 준 기본값이다. sampler는 지형 weightmap 전용 공유 sampler다(`HLSLMaterialTranslator.cpp:9032` `StaticTerrainLayerWeight`).
-- 노드 식은 `L/Private/Materials/MaterialExpressionLandscape*.cpp`를 그대로 따른다. LayerBlend는 weight·높이 섞기를 먼저 모으고(높이 섞기가 하나라도 있으면 합으로 다시 나눈다) alpha 섞기를 마지막에 순서대로 얹는다.
+- 조합 instance(`GetCombinationMaterial`): 부모는 지형 머티리얼이고, 구멍을 칠한 component는 구멍 머티리얼이다. 구멍이 있는데 구멍 머티리얼이 없고 지형 머티리얼이 Opaque면 Masked로 덮는다. **이 경우에만** 특수 엔진 머티리얼이면 instance를 만들지 않고 사용자에게 알린다(`:589–607`). 정적 파라미터는 (layer 이름, weightmap 번호)다.
+- component instance(`UpdateMaterialInstances_Internal`): `LayerMask_<이름>`(vector — channel 하나만 1), `Weightmap<i>`, `Heightmap`.
+- LOD별 머티리얼: LOD 0 덮어쓰기는 기본과 같은 모든 LOD에 적용되고, `LODIndexToMaterialIndex`는 앞 번호로 되돌아가지 않는다(`:659–790`). Rocks 3.10.1절 규칙과 같다.
+- weight 번역(`HLSLMaterialTranslator.cpp:9032–9103` `StaticTerrainLayerWeight`): 이름이 같은 항목마다 `dot(Sample(Weightmap<i>, UV 3), LayerMask_<이름>)`을 더하고, 항목이 둘 이상이면 0..1로 자른다. **항목이 없으면 "layer 없음"이다.** 노드가 준 기본값은 항목이 없고 미리보기 머티리얼(`IsPreview`)일 때만 쓴다. 두 파라미터는 전역 owner를 쓴다.
+- 조합의 머티리얼 resource가 스스로 지형 사용 마커를 세우고, 스켈레탈·입자·스플라인 등 다른 정점 입력은 끈다(`LandscapeRender.cpp:3926–3965`).
 
 ## 14.3 결정
 
 | 번호 | 결정 | 버린 안과 까닭 |
 | --- | --- | --- |
-| TND-M1 | **조합 머티리얼은 파생 에셋이다.** id는 (생성기 이름, 부모 id, 정규형 조합 값)의 해시라 어디서 만들어도 같다. 쿠킹·셰이더 묶음·렌더 캐시·로드가 지금의 `AssetId` 길을 그대로 쓴다. 레벨과 스트리밍 셀이 조합을 공유한다 | UE처럼 레벨 하위 객체: Rocks 쿠킹·셰이더 묶음·에디터 원천의 키가 모두 에셋 단위라 네 곳에 하위 객체 길을 새로 두어야 하고, 레벨마다 같은 셰이더 데이터를 따로 싣는다. 부모 머티리얼이 모든 조합을 갖기: 한 레벨만 열어도 모든 레벨의 조합이 상주하고, 조합이 하나 늘 때마다 부모와 그 사용자가 모두 바뀐다 |
+| TND-M1 | **조합 머티리얼은 파생 에셋이다.** id는 (생성기 이름, 부모 id, 정규형 조합 값)의 해시라 어디서 만들어도 같다. 쿠킹·셰이더 묶음·렌더 캐시·로드가 지금의 `AssetId` 길을 쓴다. 레벨과 스트리밍 셀이 조합을 공유한다 | UE처럼 레벨 하위 객체: 쿠킹·셰이더 묶음·에디터 원천의 키가 모두 에셋 단위라 네 곳에 하위 객체 길을 새로 두어야 하고, 레벨마다 같은 셰이더 데이터를 따로 싣는다. 부모 머티리얼이 모든 조합을 갖기: 한 레벨만 열어도 모든 레벨의 조합이 상주하고, 조합이 하나 늘 때마다 부모와 그 사용자가 모두 바뀐다 |
 | TND-M2 | **component 값은 런타임 instance다**(저장하지 않는다). 조합 에셋을 부모로 `DynamicMaterialInstance`를 만들고 weightmap 텍스처와 channel mask를 넣는다 | 에셋 instance: weightmap은 에셋이 아닌 삽입 텍스처라(9.4절) 에셋이 가리킬 수 없다 |
 | TND-M3 | `useDynamicMaterialInstance`는 값 바꾸기 API를 여는 마커로 둔다. 만드는 instance는 같다 | UE는 끄면 상수 instance를 쓴다. Rocks는 어느 쪽이든 런타임 instance라 한 단계가 준다 |
 | TND-M4 | 지형 노드는 Developer 모듈 `TerrainMaterial`이 등록한다. layer weight 번역은 컴파일러의 공용 함수로 둔다 | 컴파일러에 지형 노드를 넣기: 엔진 층에는 핵심만 둔다(머티리얼 MD14) |
+| TND-M5 | 구멍 규칙은 조합을 고를 때 적용하고, 렌더 값의 `holeMaterial` 칸은 없앤다 | 칸 유지: 렌더러가 그 칸이 있으면 모든 LOD에 하나만 쓰므로(`RenderTerrainTable::ChooseMaterial`) LOD별 구멍 조합을 만드는 UE와 다르다 |
+| TND-M6 | 부모 머티리얼에는 `Terrain` 사용 대상을 유도하지 않는다. 직접 그려지는 것은 조합이다 | 부모에도 유도: 그리지 않는 셰이더를 컴파일한다. 조합이 하나도 없는(칠하지 않은) component도 빈 조합을 쓴다 |
 
-UE와 다른 점은 TND-M1–M3의 저장 위치뿐이다. 조합 키, 정적 파라미터, 섞는 식, 구멍 규칙은 같다.
+UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐이다. 조합 키, 정적 파라미터, 섞는 식, 구멍 규칙은 같다.
 
 ## 14.4 런타임 머티리얼 instance(TNR1c)
 
-- **등록.** `RenderSceneConnection`에 `CreateRuntimeMaterial(AssetId parent)` → `RuntimeMaterialHandle`, `UpdateRuntimeMaterial(handle, 값, 런타임 텍스처)`, `ReleaseRuntimeMaterial(handle)`을 둔다. 부모는 지금의 캐시로 요청하고, 부모가 Ready가 되면 평탄화한 파라미터 테이블로 `DynamicMaterialInstance`를 만든다.
-- **머티리얼을 가리키는 값.** 메시·데칼·지형 접점이 받는 머티리얼을 `AssetId` 하나에서 "에셋 또는 런타임 instance"인 값 `SceneMaterialRef`로 넓힌다. 기존 호출은 에셋을 넣은 값이라 결과가 같다.
-- **런타임 텍스처.** 부모 테이블 뒤에 칸을 붙인다(머티리얼 9.6절). 칸에는 텍스처 에셋이나 삽입 텍스처(`RenderHandle`)를 넣는다. 삽입 텍스처는 그것을 가리키는 값이 렌더러에서 빠진 뒤에 회수한다(45.2.1절 늦은 회수와 같은 규칙).
-- **값 갱신.** 값만 바뀌면 렌더러의 머티리얼 상수만 바꾼다. 셰이더 컴파일도, 컴포넌트를 다시 보내는 일도 없다. `Version()`이 바뀐 것만 프레임 끝에 한 번 보낸다.
-- **부모가 바뀔 때.** 다시 불러온 부모의 파라미터 테이블이 달라지면 `ParameterKey`로 값을 옮긴다(머티리얼 9.6절 layout이 바뀔 때).
-- **오류.** 부모 로드 실패는 Warning과 엔진 기본 머티리얼이다(지금 규칙). 없는 파라미터 이름은 그 함수가 `NotFound`를 돌려준다. 조용히 무시하지 않는다.
-- **World API.** `MeshComponent`에 UE `CreateDynamicMaterialInstance`·`SetScalarParameterValueOnMaterials`·`SetVectorParameterValueOnMaterials`에 대응하는 함수를 둔다. 지형만 되는 길이 아님을 메시 시험으로 확인한다.
+- **등록.** `RenderSceneConnection`에 만들기·갱신·해제를 둔다. 부모는 지금의 캐시로 요청하고, 부모가 Ready가 되면 평탄화한 파라미터 테이블로 `DynamicMaterialInstance`를 만든다. 렌더 연결이 없으면(전용 서버) null handle과 성공이다.
+- **머티리얼을 가리키는 값.** 메시·데칼·지형 접점이 받는 머티리얼을 `AssetId` 하나에서 "에셋 또는 런타임 instance"인 값 `SceneMaterialRef`로 넓힌다. packet은 이미 `RenderMaterialId`를 쓰므로 늘지 않는다.
+- **텍스처 칸.** 만들 때 부모의 텍스처 파라미터마다 런타임 칸 하나를 예약하고, 그 뒤 수는 바꾸지 않는다(`RenderMaterialTable::Update`는 수가 다르면 거부한다). 칸에는 텍스처 에셋이나 삽입 텍스처를 넣는다.
+- **값 사본.** 렌더러는 `parameters`를 빌려 읽는다(`RenderMaterialDesc.h`). `DynamicMaterialInstance`를 제자리에서 고치면 두 스레드가 같은 메모리를 읽고 쓰므로, 보내는 값은 판마다 바꾸지 않는 사본이다. 사본은 다음 판이 적용되고 GPU가 끝난 뒤 놓는다. packet이 거부되면 그 판은 보내지 않은 것으로 되돌린다.
+- **수명.** instance는 자기 제거가 렌더러에서 끝날 때까지 부모 머티리얼, 텍스처, subsurface profile, SVT의 사용자다. 삽입 텍스처의 회수 판정(`IsTerrainTextureSent`)은 런타임 머티리얼이 보낸 참조까지 본다.
+- **부모 Ready 전의 값.** 이름과 함께 보관했다가 Ready 때 넣는다. 없는 이름은 그때 Warning이다. Ready 뒤에는 바로 `NotFound`를 돌려준다.
+- **부모가 바뀔 때.** 부모의 판이 바뀐 것을 instance에 알린다. artifact나 칸 수가 달라지면 새 렌더 머티리얼 id를 만들고 쓰는 컴포넌트를 다시 보낸다. 값은 `ParameterKey`로 옮긴다(머티리얼 9.6절).
+- **World API.** `MeshComponent`에 UE `CreateDynamicMaterialInstance`·`SetScalarParameterValueOnMaterials`·`SetVectorParameterValueOnMaterials`에 대응하는 함수를 둔다.
+
+**렌더러의 머티리얼 갱신 비용(TNR1c0 — 먼저 한다).** 지금은 머티리얼 하나의 값만 바뀌어도 전역 `materialRevision_`이 올라 모든 장면의 행을 다시 만들고(`Renderer::ApplyMaterialChanges`) 그림자 캐시가 모두 무효가 된다. component마다 instance를 두면 견딜 수 없다.
+- revision을 **구조**(artifact, 그리기 판정)와 **값**으로 나눈다. 값만 바뀐 머티리얼은 상수 버퍼와 묶기만 갱신한다.
+- 그림자는 그 머티리얼이 Masked이거나 정점을 옮길 때만 값 변화를 본다. 그런 머티리얼을 쓰는 그림자 항목만 무효로 만든다.
+- 머티리얼의 GPU 자원은 slot 번호로 찾는다(지금은 선형 검색).
+- 지형 렌더 값에 `weightmapRevision`을 더하고, 위와 같은 조건에서 그림자 모양 값에 넣는다. 구멍을 칠하면 그림자도 뚫려야 한다.
 
 ## 14.5 파생 에셋(에셋 시스템)
 
-- **레시피** `DerivedAssetRecipe{ generator(Name), source(AssetId), value(정규형 byte) }`. `DerivedAssetId(recipe)`는 콘텐츠 해시(BLAKE3) 앞 128 bit로 만든 `AssetId`다. 디스크 에셋과 id가 겹치면 오류로 멈춘다.
+- **레시피** `DerivedAssetRecipe{ generator, source(AssetId), value(정규형 byte) }`. 파생 id는 콘텐츠 해시(BLAKE3) 앞 128 bit로 만든다. 디스크 에셋과 id가 겹치면 오류로 멈춘다.
 - **생성기** `DerivedAssetGenerator`는 Developer 모듈이 등록한다. 레시피에서 편집용 패키지를 메모리에 만든다. 파일은 쓰지 않는다. 결과는 레시피와 원본에만 기댄다.
-- **선언.** 패키지는 자기가 쓰는 레시피를 저장 태그로 낸다. 레벨은 노드 태그 hook(3.10.4절)을 쓴다.
-- **쿠킹.** 대상 폐포를 만들 때 태그의 레시피를 풀어 파생 에셋을 대상에 넣고, 레벨에서 파생 에셋으로 가는 Hard 의존을 매니페스트에 적는다. 파생 에셋의 cookKey에는 레시피, 생성기 판, 원본 의존이 들어간다. 쓰이지 않는 조합은 쿠킹되지 않는다.
-- **에디터.** 저장하지 않은 편집도 바로 그려야 한다. 그래서 살아 있는 World가 레시피를 에디터 원천에 등록하고 그 id를 요청한다. 원천은 디스크 패키지와 같은 길로 쿠킹해 넘긴다. 참조가 없어진 레시피는 원천이 거둔다.
-- **게임.** 쿠킹한 게임은 매니페스트에 있는 id만 쓴다. 없으면 Error와 엔진 기본 머티리얼이다.
+- **가상 색인 항목.** 쿠커와 에디터 원천은 여러 자리에서 색인 항목과 파일을 본다: 대상 폐포(`CookTargets.cpp:820`), 기존 항목 판정(`:931`), 키와 digest(`CookKeys.cpp:123·172`), 순서와 패키지 열기(`CookRun.cpp:130–187`), 원천의 준비·client·기록 거르기(`EditorPrepareTable.cpp`, `EditorPrepareCook.cpp`, `EditorAssetSourceClient.cpp`, `EditorAssetSource.cpp:112`). 자리마다 예외를 두지 않고, 파생 에셋을 색인의 가상 항목으로 둔다.
+  - 항목은 id, 타입, 원본으로 가는 Hard 의존, export 타입, 태그(`Material.StaticVariant` 포함), 콘텐츠 digest(레시피 + 생성기 판), 패키지를 만드는 공급자를 갖는다.
+  - 찾기·digest·참조자·패키지 열기가 디스크 항목과 같은 함수로 돌려준다. 색인 캐시 파일, 경로 목록, 콘텐츠 브라우저에는 나오지 않고 Refresh 뒤에도 남는다.
+- **선언.** 패키지는 쓰는 레시피를 저장 태그로 낸다. 태그의 `source`는 에셋 참조 칸(`AddAsset`)이고 `value`는 글 칸이다. 묶음 복제가 `source`를 사본으로 바꾸고, 파생 id는 읽을 때 계산한다(태그에 저장하지 않는다). 레벨은 노드 태그 hook(3.10.4절)을 쓴다.
+- **쿠킹.** 레시피를 선언한 레벨 항목은 파생 id로 가는 Hard 의존을 함께 갖는다. 매니페스트 의존은 쿠킹한 패키지 안의 의존을 옮긴 것이므로(`CookRun.cpp:285–338`), 레벨 쿠킹이 그 의존을 패키지에 쓴다.
+  - 부분 쿠킹은 기존 항목을 판정하기 전에 기존 레벨과 대상 레벨의 레시피를 모두 푼다. 어느 레벨도 선언하지 않은 파생 id만 사라진 항목이다.
+  - 부모가 없거나 NeverCook이면 선언한 레벨의 쿠킹 오류다.
+- **에디터.** 저장하지 않은 편집도 바로 그려야 한다. Runtime에 레시피 등록 interface를 두고 에디터 원천이 구현한다. World마다 사용자 수를 센다. 준비 스레드는 색인 스냅숏을 뜨는 자리에서 레시피 테이블도 복사해 읽으므로 잠금이 늘지 않는다. 스냅숏은 색인과 레시피 revision을 함께 비교한다. 에디터를 다시 켜도 쿠킹 기록을 재사용한다.
+  - 저장하지 않은 **머티리얼** 편집은 저장한 뒤 보인다. 지금 메시와 같은 규칙이다.
+- **게임.** 쿠킹한 component가 파생 id를 갖는다. 게임에는 레시피와 생성기 코드가 없다. 매니페스트에 없는 id면 Error와 엔진 기본 머티리얼이다.
 
 ## 14.6 노드 등록과 layer weight(머티리얼 시스템)
 
-- **등록 API.** `RegisterMaterialNode(정의 묶음, lowering 테이블, module lease)`를 구현한다(머티리얼 19.7절). 등록한 정의와 lowering 판은 번역 키에 들어간다. 모듈이 내려가면 그 노드는 모르는 노드가 되고 속성은 보존된다.
-- **공개 lowering 문맥.** 지금 `LoweringContext`는 컴파일러 비공개다. 외부 노드에 필요한 연산(입력·속성 읽기, 산술, UV, 텍스처·vector 파라미터, 진단)만 공개 interface로 낸다.
-- **정적 값.** `MaterialStaticLayerWeight{ layerName, weightmapIndex }` 목록을 번역 입력, `MaterialInstance`의 정적 override, 번역 키에 더한다. 이름은 Name이 아니라 문자열 byte로 키에 쓴다. 하나라도 있으면 static 변형이다.
-- **번역 함수** `LowerStaticLayerWeight(이름, 기본값)`은 14.2절 식을 낸다. 만드는 파라미터 `Weightmap<i>`·`LayerMask_<이름>`의 `parameterId`는 이름에서 정해지는 고정 Guid다. 그래서 여러 노드가 같은 layer를 써도 파라미터는 하나다.
-- **머티리얼 미리보기.** 정적 목록이 비면 노드의 미리보기 weight를 쓴다(UE `PreviewWeight`와 같다).
+- **등록 테이블 하나.** `RegisterMaterialNode(정의 묶음, lowering 테이블, module lease)`를 구현한다(머티리얼 19.7절). 내장 노드도 같은 테이블에 등록한다. 번역 키, 설정 키, 에셋 참조 수집, 쿠킹 catalog, 에디터 catalog가 모두 이 테이블을 읽는다. 지금은 `MaterialTranslationKey.cpp:198`, `MaterialCookProcessor.cpp:1232`, `MaterialGraphReferences.cpp:150`이 내장 묶음만 돌아서, 그대로 두면 외부 노드의 lowering을 고쳐도 옛 셰이더를 다시 쓴다.
+- **해제.** 등록이 바뀌면 revision이 오르고 만들어 둔 catalog를 버린다. 순서는 새 번역 막기 → 준비 스레드와 쿠킹 작업 비우기 → catalog 버리기 → lease 놓기다. 모듈이 없으면 그 노드는 모르는 노드이고 속성은 보존된다.
+- **공개 lowering 문맥.** 외부 노드에 필요한 연산만 공개 interface로 낸다: 입력·속성 읽기, 산술, UV, 텍스처·vector 파라미터, 진단, 개수가 변하는 핀(LayerBlend), Material Attributes 만들기·기본값·섞기와 ShadingModel 섞기, 고르지 않은 입력을 번역하지 않는 늦은 입력(LayerSwitch), 사용자 출력(GrassOutput·PhysicalMaterialOutput).
+- **정적 값.** `MaterialStaticLayerWeight{ layerName, weightmapIndex }` 목록을 번역 입력, `MaterialInstance` 정적 override, 번역 키에 더한다. 이름이 키인 별도 목록이고, 상속은 가장 가까운 instance의 목록 전체가 이긴다. 하나라도 있으면 static 변형이고 `Material.StaticVariant` 태그도 이 목록을 센다. 정적 값은 종류마다 자기 정규형으로 키에 쓰고 모르는 종류는 오류다(지금은 Bool이 아니면 모두 mask로 쓴다).
+- **이름.** layer 이름은 대소문자를 구분하지 않는다(NamePool·UE FName과 같다). 키·레시피·파라미터 id에는 같은 규칙으로 소문자화한 byte를 쓴다.
+- **번역 함수** `LowerStaticLayerWeight(이름, 기본값)`의 결과는 "식" 또는 "layer 없음"이고 14.2절 규칙을 따른다. 미리보기 마커는 번역 입력이며 키에 들어간다.
+- **만들어지는 파라미터.** `Weightmap<i>`·`LayerMask_<이름>`은 전역 scope이고 owner는 정해진 상수, `parameterId`는 이름에서 정해지는 고정 Guid다. 함수 호출 경로를 섞지 않는다. 그래서 머티리얼 함수 여럿이 같은 layer를 써도 파라미터는 하나다. `Weightmap<i>`의 기본값은 전용 빈 weightmap 텍스처다(UE `WeightMapPlaceholderTexture`. 엔진 기본 흰색을 쓰면 weight가 1이 된다). `LayerMask_*`의 기본값은 (1, 0, 0, 0)이다.
+- **노드별 "layer 없음".**
+
+| 노드 | 결과 |
+| --- | --- |
+| `Terrain.LayerSample` | 0 |
+| `Terrain.LayerWeight` | Base 입력 |
+| `Terrain.LayerSwitch` | LayerNotUsed 입력 |
+| `Terrain.VisibilityMask` | 1 |
+| `Terrain.LayerBlend` | 그 layer를 뺀다 |
+
+- **LayerBlend.** 높이 섞기 weight는 `clamp(lerp(-1, 1, w) + h, 0.0001, 1)`이다. 합으로 다시 나누는 것은 weight가 있는 높이 섞기 layer가 하나라도 있을 때만이다. alpha 섞기 layer는 마지막에 순서대로 얹는다. Material Attributes는 기본값과의 차이를 더한다.
+- **sampler.** `MaterialSamplerSource`에 weightmap용 공유 sampler를 더한다(Clamp, 필터는 지형 weightmap 텍스처 설정). GL ES는 텍스처마다 결합 sampler를 쓰므로 slot이 줄지 않는다. 넘으면 쿠킹 오류다.
 
 ## 14.7 지형 쪽(TN5)
 
-- `TerrainComponent`는 병합이 끝나 `weightmapLayerAllocations`가 바뀌면 조합을 다시 고른다. LOD마다 다른 머티리얼은 머티리얼마다 조합 하나다(3.10.1절 LOD 머티리얼 번호).
-- weightmap은 heightmap과 같은 삽입 텍스처다. 붓으로 바꾼 사각형만 올린다.
-- 구멍: `terrainHoleMaterial`·`overrideHoleMaterial`을 더하고 14.2절 규칙으로 조합을 고른다. 렌더러의 `holeMaterial` 칸을 채운다.
-- 값 API: `SetTerrainMaterialScalarParameterValue`·`…Vector…`·`…Texture…`가 그 proxy의 모든 component instance에 넣는다. 나중에 만들어지는 component에도 같은 값을 넣는다.
-- `TerrainLayerInfo`가 없거나 이름이 빈 칠 layer는 조합에서 뺀다(UE와 같다).
-- 태그: 지형은 `TerrainMaterial` 태그에 더해 쓰는 조합의 레시피를 낸다.
-- 물리 머티리얼 출력 노드는 TN15, grass 출력의 소비는 TN11이다. 두 노드의 정의·속성·핀은 여기서 등록하고, 소비자가 없는 동안 쿠킹 Warning을 낸다.
+- **조합 고르기.** 병합이 끝나 `weightmapLayerAllocations`, 머티리얼, 구멍 여부가 바뀌면 조합을 다시 고른다. LOD 머티리얼마다 조합 하나다. 이름이 빈 칠 layer는 뺀다. 구멍 layer는 정해진 이름이 있으므로 조합에 들어간다.
+- **사용 대상.** 생성기는 조합의 `traitOverrides`에 정점 입력 `Terrain`을 더하고 다른 정점 입력을 뺀다. 지금의 유도는 참조자를 보므로 파생 에셋에는 붙지 않는다(`MaterialUsageDerivation.cpp:80`).
+- **바꾸는 순간.** 새 조합이 그릴 수 있게 될 때까지 component는 옛 조합과 **옛 weightmap 배치**로 그리고, 둘을 한 번에 바꾼다. 하나만 바꾸면 옛 조합이 새 채널을 읽어 다른 layer가 보인다. 실패하면 Error와 엔진 기본 머티리얼이다.
+- **weightmap**은 heightmap과 같은 삽입 텍스처다. 붓으로 바꾼 사각형만 올린다.
+- **구멍.** `terrainHoleMaterial`·`overrideHoleMaterial`을 더한다. 특수 엔진 머티리얼이라 Masked로 덮지 못하면 UE처럼 사용자에게 알린다.
+- **값 API.** `SetTerrainMaterialScalarParameterValue`·`…Vector…`·`…Texture…`가 그 proxy의 모든 component instance에 넣는다. 나중에 만들어지는 component에도 같은 값을 넣는다.
+- **태그.** 지형은 `TerrainMaterial` 태그 대신 쓰는 조합의 레시피를 낸다(TND-M6).
+- 물리 머티리얼 출력의 소비는 TN15, grass 출력의 소비는 TN11이다. 두 노드의 정의·속성·핀은 여기서 등록하고, 소비자가 없는 동안 쿠킹 Warning을 낸다.
 
 ## 14.8 단계
 
@@ -77,24 +108,27 @@ UE와 다른 점은 TND-M1–M3의 저장 위치뿐이다. 조합 키, 정적 �
 
 | 단계 | 내용 | 완료 조건 |
 | --- | --- | --- |
-| TNR1c1 | 런타임 머티리얼 instance 등록·갱신·해제, `SceneMaterialRef`, 렌더러 상수 갱신 | 단위: 값 갱신, 늦은 회수, 부모 교체, 실패. 같은 부모의 instance 둘이 다른 색으로 그려짐 |
-| TNR1c2 | `MeshComponent`·지형 접점 연결, World API | 메시와 지형이 같은 길을 씀. 값만 바꾸면 컴파일 0·컴포넌트 재전송 0 |
+| TNR1c0 | 렌더러 머티리얼 revision 나누기, GPU 자원 slot 찾기 | 값만 바꾸면 그림자 캐시가 유지됨(Masked·정점 이동 머티리얼은 그 항목만 다시). instance 1024개에서 하나를 바꾼 프레임의 CPU 시간과 만든 GPU 자원 수 기록 |
+| TNR1c1 | 런타임 머티리얼 instance, `SceneMaterialRef`, 값 사본·수명·부모 교체 | 단위: 갱신, packet 거부, 늦은 회수, 부모 교체·실패, 렌더 연결 없음 |
+| TNR1c2 | `MeshComponent`·지형 접점 연결, World API | 메시와 지형이 같은 길을 씀. 같은 부모의 instance 둘이 다른 색. 값만 바꾸면 컴파일 0·컴포넌트 재전송 0 |
 | TNR1d | 후속 그리기(렌더러 45.3절 표) | 렌더러 45장 기준 |
-| TN5a | 노드·lowering 등록 API, 공개 lowering 문맥 | 시험 모듈의 노드 등록·번역·해제, 키 변화 |
-| TN5b | layer weight 정적 값과 번역 함수 | 형식 넷 컴파일, 조합마다 다른 키, UE 식 대조 |
-| TN5c | 파생 에셋: 레시피·생성기·쿠킹 | 같은 레시피는 같은 id와 byte, 쓰는 조합만 쿠킹, 의존 바뀌면 다시 쿠킹 |
-| TN5d | 파생 에셋의 에디터 원천 | 저장하지 않은 칠이 바로 그려짐, 안 쓰는 레시피 회수 |
-| TN5e | `TerrainMaterial` 노드 8개와 이름 바꿈(10.4절) | 노드마다 UE 식 대조, 옛 이름 문서 읽기 |
-| TN5f | component 조합·weightmap 올리기·부분 갱신·LOD별 머티리얼 | 칠·undo·다시 열기·Tryout·쿠킹 게임에서 같은 화면 |
-| TN5g | 구멍 렌더, 값 API, 칠 layer 썸네일 | 구멍 픽셀과 충돌 구멍이 맞음. 값 API가 새 component에도 적용됨 |
-| TN5h | 산맥 장면으로 최종 확인 | 3.11절 |
+| TN5a | 노드 등록 테이블, 공개 lowering 문맥 | 변하는 핀·Material Attributes·늦은 입력·사용자 출력을 쓰는 시험 노드. lowering 판을 올리면 키가 바뀜. 모듈 내리기 |
+| TN5b | layer weight 정적 값과 번역 함수, 공유 sampler, 빈 weightmap | 형식 넷 컴파일, 조합마다 다른 키, 대소문자만 다른 이름은 같은 키, 함수 둘에서 같은 layer, GL ES slot 측정 |
+| TN5c | `TerrainMaterial` 노드 8개와 이름 바꿈(10.4절) | 노드마다 UE 식 대조("layer 없음"과 미리보기 포함), 옛 이름 문서 읽기 |
+| TN5d1 | 파생 에셋: 레시피·생성기·가상 색인 항목·키·전체 쿠킹 | 같은 레시피는 같은 id와 byte. 쓰는 조합만 쿠킹. 원본이나 생성기 판이 바뀌면 다시 쿠킹 |
+| TN5d2 | 부분 쿠킹, 사라진 조합, 묶음 복제, 게임 로드 | 기존 조합이 있는 부분 쿠킹, 부모 없음·NeverCook 오류, 복제한 레벨이 복제한 머티리얼의 조합을 씀 |
+| TN5d3 | 에디터 원천 | 저장하지 않은 레시피 쿠킹, 다시 켰을 때 재쿠킹 0, World 둘이 같은 레시피를 쓰다 하나만 닫기 |
+| TN5e1 | 조합 고르기(구멍 규칙 포함), 사용 대상, 태그 | 고르기 테이블 UE 대조, undo·redo로 같은 id, 저장·다시 열기로 같은 id |
+| TN5e2 | weightmap 올리기, component instance, 바꾸는 순간 | 칠하는 동안 기본 머티리얼이 보이지 않음. Tryout·쿠킹 게임·스트리밍 셀 내리기에서 같은 화면 |
+| TN5e3 | LOD별 머티리얼, 부분 갱신 | 부분 갱신 = 전체 만들기(byte 비교) |
+| TN5f | 구멍 렌더, 값 API, 칠 layer 썸네일 | 구멍 픽셀과 충돌 구멍이 맞음. 그림자가 캐시된 상태에서 구멍을 칠하면 그림자도 뚫림. 값 API가 새 component에도 적용됨 |
+| TN5g | 산맥 장면으로 최종 확인 | 3.11절 |
 
-## 14.9 확인할 것
+## 14.9 단계 세부에서 확인할 것
 
-리뷰와 단계별 세부에서 정한다.
-
-1. 쿠커가 색인에 없는 대상을 받는 자리(대상 폐포, cookKey, 매니페스트 항목)와 증분 쿠킹에서 사라진 조합을 지우는 규칙.
-2. 에디터 원천의 준비 스레드가 레시피 테이블을 읽는 동기화.
-3. `SceneMaterialRef`로 넓힐 때 render packet과 상한에 드는 비용.
-4. GL ES 픽셀 셰이더 텍스처 slot 수(3.7절)와 weightmap 텍스처 배열이 필요한 시점.
-5. 공유 sampler: weightmap 전용 sampler를 지금의 `MaterialSamplerSource`에 더하는 방식.
+1. 메모리에 만든 패키지가 쿠킹의 "저장하지 않은 패키지" 검사(`CookRun.cpp:44`)에 걸리는지(TN5d1).
+2. 파라미터 노드 없이 만든 파라미터를 쿠킹 파라미터 테이블이 받는지(TN5b).
+3. 머티리얼 에디터가 자기 catalog를 만드는 자리(TN5a).
+4. 에셋을 다시 불러온 것이 `MaterialRenderCache`에 닿는 길. 없으면 TNR1c1에서 만든다.
+5. LayerCoords·GrassOutput·PhysicalMaterialOutput의 UE 식 대조(TN5c).
+6. 함께 고칠 문서: 머티리얼 8.4절·12.8절(사용 대상), 9.3절(정적 종류), 19장(노드 테이블), 에셋 시스템 10장·22장(가상 항목), 렌더러 45장(`holeMaterial`, revision). 그 단계의 스펙 커밋에서 고친다.
