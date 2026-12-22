@@ -40,13 +40,14 @@ struct AssetPreviewProfile {
                    DisplayName = "Directional Light Yaw")
     float directionalLightYaw = -67.5f;
 
-    // 하늘빛 세기와 하늘 회전(도 — 배경과 하늘빛이 함께 돈다)이다.
+    // 하늘빛 세기와 하늘 회전(도 — 배경과 하늘빛이 함께 돈다)이다. 0도에서 배경 그림의 주 조명이
+    // 기본 directional이 비추는 쪽에 있다.
     ROCKS_PROPERTY(Edit, Category = "Lighting", Min = 0, SliderMax = 20,
                    DisplayName = "Sky Light Intensity")
     float skyLightIntensity = 0.88f;
     ROCKS_PROPERTY(Edit, Category = "Lighting", SliderMin = 0, SliderMax = 360,
                    DisplayName = "Sky Rotation")
-    float skyRotation = 109.389f;
+    float skyRotation = 0.0f;
 
     // 노출 보정(stop)이다. 노출은 고정이라(EV100 1) 물체 밝기에 따라 화면이 변하지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Lighting", SliderMin = -4, SliderMax = 4,
