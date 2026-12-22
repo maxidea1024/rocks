@@ -1,6 +1,6 @@
 # 게임 네트워킹
 
-기준일: 2026-12-22 · 개정 9 · 상태: **구현 중(NW2 끝, NW3)**
+기준일: 2026-12-22 · 개정 9 · 상태: **구현 중(NW3 끝, 다음 NW4)**
 
 서버 권한 멀티플레이를 위한 전송·복제·RPC·예측·매치메이킹과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
 
@@ -86,4 +86,4 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 
 | 6 | 2026-12-22 | NW1 구현에서 정한 것: 소켓 API(받는 칸과 보내는 datagram의 형을 나눔, 통계 블록을 호출마다 받음, 처리한 개수, `Wake`·`TryRebind`), 네트워크 모듈의 할당기, `NetStat` 등록과 `NetStatPublisher`, 소켓 통계 세 개 추가, 조건 시뮬레이터의 손실·흔들림·순서 규칙과 난수 stream |
 | 7 | 2026-12-22 | NW2를 구현하기 전에 정한 것: ACK를 부르는 패킷의 구분, ACK frame 배치, 손실 시한의 여유, 난수 0인 `Ping`, 끝점과 연결 상태, Reject 처리, 쿠키 계산, `NetConnectionClient`, 수신 lane을 NW9로 나눔, `NetDiagnostics`와 `net-report`의 NW2 범위 |
 | 8 | 2026-12-22 | NW2 구현을 반영: 종류 6 이상은 모두 길이를 실음, prefix 한도와 handshake CVar, 정원 초과는 봉인한 `Close`, 수신 한도는 받아들인 연결에만, 진단 목록은 소유자가 두는 객체, 연결 지정 글, 캡처 ring·dump·연속 캡처의 한도, NW3·NW14로 미룬 것의 자리. 리뷰 반영: 키 합의만 세는 handshake 예산(위조로 막히지 않게), 손실 시한이 상대의 tick을 따름, 배포 클라이언트에서 캡처를 뺌 |
-| 9 | 2026-12-22 | NW3을 구현하기 전에 정한 것: 연결이 `Message`를 직접 처리, `Message` 배치와 1,024 byte 고정 조각, 512 KiB 크기 창과 위반 조건, 빚을 허용하는 예산, 손실률을 믿는 최소 표본, 경로 후보의 조건과 `Ping` 횟수, `net.sim.rebind`·`fail_path`, overlay 1의 범위. 8.6절을 Sparks SD89에 맞춤(타깃 종류로 본문 제거, `StrippedCode`) |
+| 9 | 2026-12-22 | NW3을 구현하기 전에 정한 것: 연결이 `Message`를 직접 처리, `Message` 배치와 1,024 byte 고정 조각, 512 KiB 크기 창과 위반 조건, 빚을 허용하는 예산, 손실률을 믿는 최소 표본, 경로 후보의 조건과 `Ping` 횟수, `net.sim.rebind`·`fail_path`, overlay 1의 범위. 8.6절을 Sparks SD89에 맞춤(타깃 종류로 본문 제거, `StrippedCode`). 구현 리뷰 반영: 옮기기 전 패킷은 새 경로의 손실·RTT에서 뺌, 경로 확인 1 s 시한, 빚의 한도, 참가 전 수신 제한, `CloseAfterMessages` |
