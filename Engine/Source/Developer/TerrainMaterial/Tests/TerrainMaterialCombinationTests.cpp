@@ -69,7 +69,7 @@ struct CombinationScene {
         const DerivedAssetRecipeView recipes[] = {
             {TerrainMaterialGeneratorName, asset_test::FixedId(sourceId), value}};
         auto id = DerivedAssetId(recipes[0]);
-        return id && CheckDerivedAsset(project.index, generators, recipes[0]) &&
+        return id && AddDerivedAsset(project.index, generators, recipes[0]) &&
                        ResolveDerivedAssets(project.index, generators, recipes)
                    ? id.Value()
                    : AssetId{};
