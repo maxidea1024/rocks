@@ -50,7 +50,7 @@ class PhysicsScene;
 class NavigationSystem;
 class BodyMaterialResolver;
 class ScriptObjectHost;
-class StreamingSourceProvider;
+class IStreamingSourceProvider;
 struct ScriptObjectPrepare;
 struct StreamingSource;
 class RenderLightScene;
@@ -1605,8 +1605,8 @@ public:
     //
     // 사용 예(컴포넌트 등록 hook):
     //   (void)GetWorld().AddStreamingSourceProvider(*this);
-    Result<void> AddStreamingSourceProvider(StreamingSourceProvider& provider) noexcept;
-    Result<void> RemoveStreamingSourceProvider(StreamingSourceProvider& provider) noexcept;
+    Result<void> AddStreamingSourceProvider(IStreamingSourceProvider& provider) noexcept;
+    Result<void> RemoveStreamingSourceProvider(IStreamingSourceProvider& provider) noexcept;
 
     // 등록된 제공자의 지금 소스를 등록 순으로 out 끝에 더한다. 오류: 제공자의 오류(이번에 더한
     // 것은 모두 뺀다), 모으는 중이면 Busy.
@@ -3256,7 +3256,7 @@ private:
     void NotifyLevelListeners(ObjectHandle level, LevelChange change) noexcept;
 
     struct StreamingProviderEntry {
-        StreamingSourceProvider* provider = nullptr;
+        IStreamingSourceProvider* provider = nullptr;
         ObjectHandle owner;
     };
     // 제공자의 주인 객체가 살아 있는지다(주인이 없으면 참).

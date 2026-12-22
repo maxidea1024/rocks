@@ -78,7 +78,8 @@ struct LevelLoadOptions {
     LoadPriority priority = LoadPriority::Normal;
     // 주 Level로 편입한다(LevelAdoptOptions::main — Docs/Design/WorldSettings 2.4절, 맵 열기).
     // 스트리밍 레벨(LevelAsset::streaming)은 주 Level로만 읽는다(Docs/Design/WorldStreaming 2.1절)
-    // — 거짓이면 요청이 Unsupported로 실패한다(Error 로그).
+    // — 거짓이면 요청이 Unsupported로 실패한다(Error 로그). 셀이 있는 레벨은 World에 스트리밍
+    // driver(SetStreamingDriver — WorldStreamingSubsystem)가 있어야 한다. 없으면 Unsupported다.
     bool main = false;
     // 편입할 때 레벨 전체에 적용하는 Transform이다(LevelAdoptOptions::levelTransform — Docs/Design/
     // Prefab 16.42절 T1). 기본은 항등이다. 유효하지 않은 값·0 scale, main과 항등 아닌 값을 함께
@@ -417,8 +418,8 @@ private:
     bool Step(Request& request) noexcept;
     // LevelAsset에서 주 본문이나 셀 본문의 정보를 옮기고 셀 에셋 요청이나 읽기를 시작한다.
     void OpenBody(Request& request) noexcept;
-    static ErrorCode CopyMainBody(Request& request, const LevelAsset& level,
-                                  ObjectRegistry& registry) noexcept;
+    ErrorCode CopyMainBody(Request& request, const LevelAsset& level,
+                           ObjectRegistry& registry) const noexcept;
     static ErrorCode CopyCellBody(Request& request, const LevelAsset& level) noexcept;
     // 셀이 쓰는 에셋을 모두 요청한다(WaitingCellAssets가 된다).
     void StartCellAssets(Request& request) noexcept;

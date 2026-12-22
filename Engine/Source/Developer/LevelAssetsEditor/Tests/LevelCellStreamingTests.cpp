@@ -1,7 +1,7 @@
 #include "LevelCellLoadTestSupport.h"
 
 #include <World/Streaming/StreamingSource.h>
-#include <World/Streaming/StreamingSourceProvider.h>
+#include <World/Streaming/IStreamingSourceProvider.h>
 #include <WorldStreaming/WorldStreamingSubsystem.h>
 
 // 쿠킹한 맵의 셀을 WorldStreamingSubsystem이 읽고 내리는 시험이다(Docs/Design/WorldStreaming
@@ -16,7 +16,7 @@ namespace {
 constexpr int32 NearRange = 500;
 constexpr uint32 CellCount = 3;
 
-class PointSource final : public StreamingSourceProvider {
+class PointSource final : public IStreamingSourceProvider {
 public:
     Result<void> AppendStreamingSources(Array<StreamingSource>& out) const noexcept override {
         StreamingSource source(out.GetAllocator());

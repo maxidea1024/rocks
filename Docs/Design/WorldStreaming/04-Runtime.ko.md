@@ -60,8 +60,8 @@ public:
 //
 // 사용 예(컴포넌트 등록 hook):
 //   (void)GetWorld()->AddStreamingSourceProvider(*this);
-Result<void> World::AddStreamingSourceProvider(StreamingSourceProvider& provider) noexcept;
-Result<void> World::RemoveStreamingSourceProvider(StreamingSourceProvider& provider) noexcept;
+Result<void> World::AddStreamingSourceProvider(IStreamingSourceProvider& provider) noexcept;
+Result<void> World::RemoveStreamingSourceProvider(IStreamingSourceProvider& provider) noexcept;
 // 등록된 제공자의 지금 소스를 등록 순으로 out 끝에 더한다. 하나가 실패하면 이번에 더한 것을 모두
 // 뺀다. 모으는 중에 부르면 Busy다.
 Result<void> World::CollectStreamingSources(Array<StreamingSource>& out) noexcept;
@@ -91,6 +91,7 @@ Result<void> LevelLoader::FinishRequest(const LevelLoadTicket& ticket) noexcept;
 - 셀 요청은 조명 자료·navigation 자료를 읽지 않는다(3.6절 규칙 5 — 주 Level이 가진다).
 - `RequestLevel`은 `RequestPreparedLevel`의 준비 결과를 그 자리에서 편입하는 것과 같게 다시 짠다(길 하나).
 - 스트리밍 레벨을 `main` 없이 요청하면 `Unsupported`다(2.1절 규칙 1 — `LevelAsset::streaming` 칸으로 안다). 셀 요청은 예외다.
+- 셀이 있는 레벨을 스트리밍 driver(4.3.2절)가 없는 World에서 `main`으로 요청하면 `Unsupported`다. 셀을 읽을 쪽이 없어 셀 Actor가 조용히 빠진 맵이 열리기 때문이다. 호스트는 World Subsystem 목록에 `WorldStreamingSubsystem::Type()`을 넣는다. 셀 요청은 driver 없이도 된다(셀을 직접 다루는 도구).
 - 셀 본문은 셀용 검증(3.6절 — WorldSettings 0개·레벨 스크립트 0개)을 쓴다(`LevelBodyAdoptChecks::cell`).
 - `LevelAdoptOptions::streamingCell`도 같은 조건을 편입에서 다시 본다. 셀은 `levelAsset`이 있어야 한다.
 - `FinishRequest`는 시작하기 전에 자리를 본다: `World::CanAdoptLevelNow()`와 `AssetManager::CheckBlocking()`(지금 `LoadBlocking`을 부를 수 있는지). 거절하면 `WrongContext`이고 요청은 그대로 걸려 있다. 결과는 요청의 callback으로 온다 — 요청이 실패해도 `FinishRequest`는 성공이다. 결과 callback 안에서 다른 요청에 불러도 된다. 시작하면 요청의 우선순위를 `Critical`로 올린다(남은 읽기가 큐의 다른 읽기를 기다리지 않게). 레벨 준비 중에 부른 hook(`ReadCookedLevelData` 등) 안에서도 `WrongContext`다 — 같은 요청을 두 번 준비하지 않는다. 같은 자리의 `Advance`는 아무것도 하지 않는다.
@@ -224,7 +225,7 @@ Result<WorldLayerState> GetEffectiveLayerState(AssetId layer) const noexcept;
 
 - World에 재생성 준비 listener(`World::AddRegenerationPrepareListener`)를 더한다. `ScriptSession::ApplyPendingReload`가 `ReloadModules` 호출 바로 앞에서(요청 검사와 `@cvar` 등록 뒤, 묶인 World가 있을 때) `World::NotifyRegenerationPrepare()`를 부른다. listener가 놓은 것이 있다고 돌려주면 World가 그 자리에서 전체 수집과 회수를 끝낸다. 실패하면 reload를 거부한다. 앞의 검사에서 거부된 reload는 셀을 버리지 않는다. `ReloadModules` 안에서 거부되거나 제자리 교체뿐인 reload는 셀을 버린 뒤에 알게 되지만, 다음 판정이 다시 거므로 동작은 맞다. 지금 있는 `AddRegenerationHandleListener`는 다시 매기기 끝에 불려 늦다.
 - Subsystem은 그 알림에서 걸린 준비를 취소하고 `PreparedLevel`을 놓는다. 놓은 객체는 회수되기 전까지 살아 있는 객체 목록에 남으므로 회수까지 끝내야 한다. 게임 World의 적용은 `ScriptWorldSubsystem::RunFrameEnd`(World Tick 단계 안)에서 돌지만, 그 자리에서도 회수할 수 있다(reload의 기본값 탐침이 이미 같은 자리에서 `Collect`를 부른다).
-- 다음 판정에서 다시 건다. `Activated` 셀은 보통 Level처럼 재생성된다.
+- 다음 판정에서 다시 건다. 셀 진행(`EngineStage::LevelStreaming`)은 `ScriptFrameEnd` 뒤라, 게임 World에서는 reload를 적용한 바로 그 프레임이다. `Activated` 셀은 보통 Level처럼 재생성된다.
 
 셀 Level의 편입 옵션은 `levelAsset` = 주 레벨 AssetId, `main` = 거짓, 인스턴스 Guid 없음, 항등 Transform이다. 어느 셀인지는 새 옵션 `LevelAdoptOptions::streamingCell`(기본 −1)로 Level 레코드에 적고 `World::GetLevelStreamingCell(level)`로 읽는다.
 

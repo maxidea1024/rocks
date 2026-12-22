@@ -1359,7 +1359,7 @@ void LevelLoader::FinishReads(Request& request) noexcept {
 }
 
 ErrorCode LevelLoader::CopyMainBody(Request& request, const LevelAsset& level,
-                                    ObjectRegistry& registry) noexcept {
+                                    ObjectRegistry& registry) const noexcept {
     // 스트리밍 레벨은 주 Level로만 읽는다(Docs/Design/WorldStreaming 2.1절 규칙 1).
     if (level.streaming && !request.options.main) {
         Log::Error(LogLevelLoader,
@@ -1368,11 +1368,11 @@ ErrorCode LevelLoader::CopyMainBody(Request& request, const LevelAsset& level,
         return ErrorCode::Unsupported;
     }
 
-    // 셀을 스트리밍하는 기능이 아직 없다(WS5). 셀 Actor가 조용히 빠진 맵을 열지 않는다.
-    if (!level.streamingCells.IsEmpty()) {
+    // 셀을 읽을 driver가 없는 World다. 셀 Actor가 조용히 빠진 맵을 열지 않는다(4.3.1절).
+    if (!level.streamingCells.IsEmpty() && driver_ == nullptr) {
         Log::Error(LogLevelLoader,
-                   "Level {Level} was cooked with {Cells} streaming cells, which this build "
-                   "cannot stream yet",
+                   "Level {Level} was cooked with {Cells} streaming cells, but its World has no "
+                   "world streaming subsystem to load them",
                    request.asset.value, level.streamingCells.Size());
         return ErrorCode::Unsupported;
     }

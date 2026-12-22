@@ -318,7 +318,8 @@ TEST(LevelCellLoad_ReleaseWhileAdopting) {
 }
 
 // 셀과 함께 쓸 수 없는 옵션·음수 번호·빈 callback은 바로 InvalidArgument이고, 표 밖 번호는
-// 결과로 InvalidArgument다. 셀을 주지 않고 주 Level도 아니면 스트리밍 레벨은 Unsupported다.
+// 결과로 InvalidArgument다. 셀을 주지 않은 스트리밍 레벨은 주 Level이 아니면 Unsupported이고, 주
+// Level이어도 이 World처럼 스트리밍 Subsystem이 없으면 Unsupported다.
 TEST(LevelCellLoad_Refusals) {
     CellLoadScene scene("level-cell-refusals", {});
     REQUIRE(scene.ready);
@@ -353,12 +354,15 @@ TEST(LevelCellLoad_Refusals) {
 
     const struct {
         int32 cell;
+        bool main;
         ErrorCode error;
-    } late[] = {{OutsideCell, ErrorCode::InvalidArgument},
-                {NoStreamingCell, ErrorCode::Unsupported}};
+    } late[] = {{OutsideCell, false, ErrorCode::InvalidArgument},
+                {NoStreamingCell, false, ErrorCode::Unsupported},
+                {NoStreamingCell, true, ErrorCode::Unsupported}};
     for (const auto& each : late) {
         LevelLoadOptions options;
         options.streamingCell = each.cell;
+        options.main = each.main;
         PrepareRecord result;
         auto ticket = scene.loader->RequestPreparedLevel(
             scene.Map(), options, RecordPrepared(scene.source.env.allocator, result));

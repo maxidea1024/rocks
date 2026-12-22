@@ -4,6 +4,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <WorldStreaming/StreamingSourceChange.h>
 
 // WorldStreamingSubsystem 시험이다(Docs/Design/WorldStreaming 4.1.2·4.4–4.6·4.11절, 5.5절 WS5).
 namespace rocks::world_streaming_subsystem_tests_file {

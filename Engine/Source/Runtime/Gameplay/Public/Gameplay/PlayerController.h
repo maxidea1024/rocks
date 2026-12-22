@@ -12,7 +12,7 @@
 #include <InputActions/InputActionBindings.h>
 #include <InputActions/PlayerActionInput.h>
 #include <World/Streaming/StreamingSourcePriority.h>
-#include <World/Streaming/StreamingSourceProvider.h>
+#include <World/Streaming/IStreamingSourceProvider.h>
 #include <World/Streaming/StreamingSourceShape.h>
 
 namespace rocks {
@@ -31,7 +31,7 @@ namespace rocks {
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS(WorldOnly)
-class ROCKS_GAMEPLAY_API PlayerController : public Controller, public StreamingSourceProvider {
+class ROCKS_GAMEPLAY_API PlayerController : public Controller, public IStreamingSourceProvider {
     ROCKS_GENERATED_BODY()
 
 public:

@@ -24,7 +24,7 @@
 | 월드 층(`WorldLayer`) | data layer(`UDataLayerAsset`·`UDataLayerInstance`) | 실행 중 켜고 끄는 Actor 무리(2.4절) |
 | 층 상태(`WorldLayerState`) | `EDataLayerRuntimeState` | Unloaded·Loaded·Activated |
 | 스트리밍 소스(`StreamingSource`) | `FWorldPartitionStreamingSource` | 둘레 셀을 원하는 위치 하나(2.6절) |
-| 소스 제공자(`StreamingSourceProvider`) | `IWorldPartitionStreamingSourceProvider` | 소스를 내는 객체(PlayerController·`StreamingSourceComponent`) |
+| 소스 제공자(`IStreamingSourceProvider`) | `IWorldPartitionStreamingSourceProvider` | 소스를 내는 객체(PlayerController·`StreamingSourceComponent`) |
 | 항상 로드 Actor | non-spatially loaded·always loaded actor | 공간 로드하지 않고 층도 없는 Actor — 주 Level 본문에 남는다(3.5절) |
 | Actor 기술자 표 | `FWorldPartitionActorDesc` 모음 | 저장 때 적는 Actor별 bounds·격자·층·참조(2.5절) |
 | 셀 표 | runtime hash의 셀 목록(cook 결과) | 쿠킹 주 Level 패키지에 담는 셀 목록(3.6절) |

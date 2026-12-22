@@ -167,7 +167,8 @@ bounds 규칙:
 
 ```cpp
 // 셀 스트리밍 소스를 내는 객체다(UE IWorldPartitionStreamingSourceProvider).
-class StreamingSourceProvider {
+ROCKS_INTERFACE(NativeOnly)
+class IStreamingSourceProvider {
 public:
     // 이번 프레임의 소스를 out 끝에 더한다. 낼 것이 없으면 아무것도 더하지 않는다.
     // 오류: 할당 실패(OutOfMemory) — 정책이 이번 판정을 버리고 다음 프레임에 다시 한다.
@@ -175,9 +176,11 @@ public:
     // 진단 이름의 주인이다(소스 name이 비면 이 객체 이름을 쓴다).
     virtual ObjectHandle StreamingSourceOwner() const noexcept = 0;
 protected:
-    ~StreamingSourceProvider() = default;
+    ~IStreamingSourceProvider() = default;
 };
 ```
+
+제공자는 리플렉션 interface다. 리플렉션 클래스인 PlayerController가 두 번째 base로 가질 수 있는 것은 리플렉션 interface뿐이다(UE도 UInterface).
 
 두 형은 World 모듈에 둔다(Gameplay·컴포넌트 모듈이 `WorldStreaming`에 의존하지 않게). 등록은 `World::AddStreamingSourceProvider`·`RemoveStreamingSourceProvider`다(4.2절). Game 스레드에서, 소스를 모으는 중(`AppendStreamingSources` 안)이 아닐 때 부른다.
 

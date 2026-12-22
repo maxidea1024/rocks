@@ -9,7 +9,7 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
-#include <World/Streaming/StreamingSourceProvider.h>
+#include <World/Streaming/IStreamingSourceProvider.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
@@ -35,7 +35,7 @@ inline uint64 StoppedClock(void*) noexcept {
 }
 
 // 주는 소스를 그대로 내는 제공자다.
-class TestSources final : public StreamingSourceProvider {
+class TestSources final : public IStreamingSourceProvider {
 public:
     explicit TestSources(Allocator& sourceAllocator) noexcept : allocator(sourceAllocator) {
     }

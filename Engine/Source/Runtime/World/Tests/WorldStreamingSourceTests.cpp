@@ -4,7 +4,7 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Streaming/StreamingSource.h>
-#include <World/Streaming/StreamingSourceProvider.h>
+#include <World/Streaming/IStreamingSourceProvider.h>
 #include <World/World.h>
 
 // 셀 스트리밍 소스 제공자 목록 시험이다(Docs/Design/WorldStreaming 4.2절): 등록 순서대로 모으고,
@@ -15,7 +15,7 @@ namespace world_streaming_source_tests_file {
 namespace {
 
 // x 자리에 소스 하나를 내는 제공자다.
-class PointProvider final : public StreamingSourceProvider {
+class PointProvider final : public IStreamingSourceProvider {
 public:
     explicit PointProvider(double x) noexcept : x_(x) {
     }

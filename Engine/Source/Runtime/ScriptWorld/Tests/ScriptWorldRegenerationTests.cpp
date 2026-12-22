@@ -6,7 +6,6 @@
 #include <LevelAssets/LevelLoader.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/PropertyPath.h>
-#include <ObjectSerialization/ObjectGraph.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptRuntime/Tests/ScriptRuntimeTestSupport.h>
 #include <ScriptWorld/ScriptSession.h>
@@ -19,7 +18,7 @@
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/Streaming/StreamingSource.h>
-#include <World/Streaming/StreamingSourceProvider.h>
+#include <World/Streaming/IStreamingSourceProvider.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
@@ -233,6 +232,52 @@ struct Fixture {
     }
 
     bool OpenWith(Span<const WorldSubsystemType> subsystems) noexcept {
+        return MakeWorld(subsystems) && Begin();
+    }
+
+    // Walker 하나가 든 Level을 body에 인코딩한 뒤 시작한다. 시작한 World에서 만든 Actor는 저장하지
+    // 않는 실행 중 목록에 들어가고, 스크립트 클래스는 session이 묶인 이 World에서만 만들 수 있다.
+    bool OpenWithBody(Span<const WorldSubsystemType> subsystems,
+                      LevelBodyEncodeResult& body) noexcept {
+        return MakeWorld(subsystems) && (EncodeWalker(body) || FailWith("world", "encode")) &&
+               Begin();
+    }
+
+    bool EncodeWalker(LevelBodyEncodeResult& body) noexcept {
+        auto level = world->CreateLevel("Source");
+        if (!level) {
+            return false;
+        }
+
+        SpawnParams params;
+        params.level = level.Value();
+        return world->SpawnActor(WalkerType, params) &&
+               EncodeLevelBody(allocator, world->Objects(), types, world->Access(), level.Value(),
+                               LevelSaveConfig::Editor, body) &&
+               body.actorCount == 1 && world->DestroyLevel(level.Value()) && world->Settle();
+    }
+
+    // body를 읽어 편입할 수 있게 준비한다.
+    Result<PreparedLevel> PrepareBody(const LevelBodyEncodeResult& body,
+                                      LevelAdoptOptions&& adopt) noexcept {
+        WorldBodyLoadOptions load;
+        load.configuration = ClassDefaultsConfiguration::Editor;
+        auto stage = BeginLevelBody(
+            allocator, world->Objects(), types, world->Access(), body.bytes.View(),
+            WorldBodyTables{body.description.types.View(), body.description.subobjects.View()},
+            load);
+        if (!stage) {
+            return Result<PreparedLevel>::Failure(stage.Error());
+        }
+
+        if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
+            return Result<PreparedLevel>::Failure(valid.Error());
+        }
+
+        return PrepareLevelBody(allocator, *world, *stage.Value(), Move(adopt));
+    }
+
+    bool MakeWorld(Span<const WorldSubsystemType> subsystems) noexcept {
         WorldDesc desc;
         desc.name = "Regeneration";
         desc.context = {0x5245474eull, 1};
@@ -245,7 +290,11 @@ struct Fixture {
         }
 
         world = Move(created.Value());
-        return (world->Initialize() && world->BeginPlay()) || FailWith("world", "start");
+        return static_cast<bool>(world->Initialize()) || FailWith("world", "initialize");
+    }
+
+    bool Begin() noexcept {
+        return static_cast<bool>(world->BeginPlay()) || FailWith("world", "start");
     }
 
     bool Tick() noexcept {
@@ -489,59 +538,42 @@ namespace {
 
 // World 장부 밖에서 준비만 한 Level이다. release면 재생성 준비 알림에서 놓는다.
 struct UnadoptedLevel {
+    explicit UnadoptedLevel(Allocator& allocator) noexcept : prepared(allocator) {
+    }
+
     static bool Release(void* owner, World&) noexcept {
         UnadoptedLevel& self = *static_cast<UnadoptedLevel*>(owner);
         ++self.calls;
-        if (!self.release || !self.root) {
+        if (!self.release || !self.prepared.IsValid()) {
             return false;
         }
 
-        self.root.Reset();
+        self.Drop();
         return true;
     }
 
-    // Walker 하나가 든 Level을 저장했다가 편입 없이 읽는다.
-    bool Load(SystemAllocator& allocator, World& world) noexcept {
-        auto source = world.CreateLevel("Source");
-        if (!source) {
-            return false;
-        }
-
-        SpawnParams params;
-        params.level = source.Value();
-        if (!world.SpawnActor(WalkerType, params)) {
-            return false;
-        }
-
-        auto bytes = SaveObjectGraph(allocator, world.Objects(), world.Access(), source.Value());
-        if (!bytes || !world.DestroyLevel(source.Value()) || !world.Settle()) {
-            return false;
-        }
-
-        auto permit = world.BeginExternalCreation();
-        if (!permit) {
-            return false;
-        }
-
-        ObjectGraphLoadOptions options;
-        options.worldOnlyCreationKey = permit.Value().CreationKey();
-        auto loaded = LoadObjectGraph(allocator, world.Objects(), world.Objects().Types(),
-                                      world.Access(), bytes.Value().View(), options);
+    // body(Fixture::OpenWithBody)를 편입 없이 읽는다.
+    bool Load(Fixture& fixture, const LevelBodyEncodeResult& body) noexcept {
+        auto loaded = fixture.PrepareBody(body, LevelAdoptOptions{});
         if (!loaded) {
             return false;
         }
 
-        root = Move(loaded.Value());
-        return true;
+        prepared = Move(loaded.Value());
+        return prepared.IsValid();
     }
 
-    RootRef<Object> root;
+    void Drop() noexcept {
+        [[maybe_unused]] const PreparedLevel dropped(Move(prepared));
+    }
+
+    PreparedLevel prepared;
     bool release = false;
     uint32 calls = 0;
 };
 
 // Walker 하나가 든 셀 하나를 스트리밍하는 맵이다. 제공자와 셀 공급을 함께 맡는다.
-struct ScriptCellMap final : public StreamingSourceProvider {
+struct ScriptCellMap final : public IStreamingSourceProvider {
     static constexpr AssetId Map{Guid{0x53574d4150ull, 1}};
 
     // 준비를 건 그 프레임에 셀 본문을 새로 읽어 준다.
@@ -588,7 +620,7 @@ struct ScriptCellMap final : public StreamingSourceProvider {
             LevelAdoptOptions adopt;
             adopt.levelAsset = Map;
             adopt.streamingCell = static_cast<int32>(cell);
-            out = map_.Prepare(map_.cellBody, Move(adopt));
+            out = map_.fixture.PrepareBody(map_.cellBody, Move(adopt));
             return true;
         }
 
@@ -604,14 +636,14 @@ struct ScriptCellMap final : public StreamingSourceProvider {
         bool pending_ = false;
     };
 
-    explicit ScriptCellMap(Fixture& owner) noexcept
-        : fixture(owner), mapBody(owner.allocator), cellBody(owner.allocator) {
+    ScriptCellMap(Fixture& owner, const LevelBodyEncodeResult& cell) noexcept
+        : fixture(owner), mapBody(owner.allocator), cellBody(cell) {
     }
 
-    // 맵과 셀을 인코딩하고 맵을 주 Level로 연다.
+    // 맵을 인코딩해 주 Level로 연다.
     bool Open() noexcept {
         streaming = fixture.world->GetSubsystem<WorldStreamingSubsystem>();
-        if (streaming == nullptr || !EncodeMap() || !EncodeCell() ||
+        if (streaming == nullptr || !EncodeMap() ||
             !fixture.world->AddStreamingSourceProvider(*this)) {
             return false;
         }
@@ -625,7 +657,7 @@ struct ScriptCellMap final : public StreamingSourceProvider {
         LevelAdoptOptions adopt;
         adopt.levelAsset = Map;
         adopt.main = true;
-        auto prepared = Prepare(mapBody, Move(adopt));
+        auto prepared = fixture.PrepareBody(mapBody, Move(adopt));
         return prepared && AdoptPreparedLevel(*fixture.world, Move(prepared.Value())).IsOk();
     }
 
@@ -654,41 +686,6 @@ struct ScriptCellMap final : public StreamingSourceProvider {
         return editor.Shutdown().IsOk() && encoded;
     }
 
-    bool EncodeCell() noexcept {
-        World& world = *fixture.world;
-        auto level = world.CreateLevel("Source");
-        if (!level) {
-            return false;
-        }
-
-        SpawnParams params;
-        params.level = level.Value();
-        return world.SpawnActor(WalkerType, params) &&
-               EncodeLevelBody(fixture.allocator, world.Objects(), fixture.types, world.Access(),
-                               level.Value(), LevelSaveConfig::Editor, cellBody) &&
-               world.DestroyLevel(level.Value()) && world.Settle();
-    }
-
-    Result<PreparedLevel> Prepare(const LevelBodyEncodeResult& body,
-                                  LevelAdoptOptions&& adopt) noexcept {
-        World& world = *fixture.world;
-        WorldBodyLoadOptions load;
-        load.configuration = ClassDefaultsConfiguration::Editor;
-        auto stage = BeginLevelBody(
-            fixture.allocator, world.Objects(), fixture.types, world.Access(), body.bytes.View(),
-            WorldBodyTables{body.description.types.View(), body.description.subobjects.View()},
-            load);
-        if (!stage) {
-            return Result<PreparedLevel>::Failure(stage.Error());
-        }
-
-        if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
-            return Result<PreparedLevel>::Failure(valid.Error());
-        }
-
-        return PrepareLevelBody(fixture.allocator, world, *stage.Value(), Move(adopt));
-    }
-
     Result<void> AppendStreamingSources(Array<StreamingSource>& out) const noexcept override {
         StreamingSource source(out.GetAllocator());
         source.targetState = targetState;
@@ -712,7 +709,7 @@ struct ScriptCellMap final : public StreamingSourceProvider {
 
     Fixture& fixture;
     LevelBodyEncodeResult mapBody;
-    LevelBodyEncodeResult cellBody;
+    const LevelBodyEncodeResult& cellBody;
     WorldStreamingSubsystem* streaming = nullptr;
     StreamingSourceTargetState targetState = StreamingSourceTargetState::Loaded;
     uint32 starts = 0;
@@ -727,13 +724,14 @@ TEST(ScriptWorld_RegenerationReleasesPreparedObjects) {
         Logs logs;
         Fixture fixture;
         REQUIRE(fixture.prepared);
-        REQUIRE(fixture.Open());
+        LevelBodyEncodeResult body(fixture.allocator);
+        REQUIRE(fixture.OpenWithBody(ScriptOnly, body));
         World& world = *fixture.world;
         auto walker = world.SpawnActor(WalkerType);
         REQUIRE(walker);
-        UnadoptedLevel level;
+        UnadoptedLevel level(fixture.allocator);
         level.release = release;
-        REQUIRE(level.Load(fixture.allocator, world));
+        REQUIRE(level.Load(fixture, body));
         REQUIRE(world.AddRegenerationPrepareListener(&UnadoptedLevel::Release, &level));
         REQUIRE(fixture.RequestRebase());
         REQUIRE(fixture.Tick());
@@ -742,7 +740,7 @@ TEST(ScriptWorld_RegenerationReleasesPreparedObjects) {
         CHECK(result.error == (release ? ErrorCode::None : ErrorCode::Unsupported));
         CHECK(result.report.regenerated == (release ? 1u : 0u));
         REQUIRE(world.RemoveRegenerationPrepareListener(&UnadoptedLevel::Release, &level));
-        level.root.Reset();
+        CHECK(level.prepared.IsValid() == !release);
     }
 }
 
@@ -756,13 +754,14 @@ TEST(ScriptWorld_RegenerationReloadsStreamedCell) {
         REQUIRE(fixture.prepared);
         const WorldSubsystemType subsystems[] = {ScriptWorldSubsystem::Type(), LevelLoader::Type(),
                                                  WorldStreamingSubsystem::Type()};
-        REQUIRE(fixture.OpenWith(subsystems));
+        LevelBodyEncodeResult cell(fixture.allocator);
+        REQUIRE(fixture.OpenWithBody(subsystems, cell));
         World& world = *fixture.world;
         auto walker = world.SpawnActor(WalkerType);
         REQUIRE(walker);
-        UnadoptedLevel blocker;
-        REQUIRE(!rejected || blocker.Load(fixture.allocator, world));
-        ScriptCellMap map(fixture);
+        UnadoptedLevel blocker(fixture.allocator);
+        REQUIRE(!rejected || blocker.Load(fixture, cell));
+        ScriptCellMap map(fixture, cell);
         REQUIRE(map.Open());
         REQUIRE(fixture.Tick());
         REQUIRE(map.streaming->CellState(0) == StreamingCellState::Loaded);
@@ -773,7 +772,10 @@ TEST(ScriptWorld_RegenerationReloadsStreamedCell) {
         const ScriptSessionReload& result = fixture.session.LastReload();
         CHECK(result.error == (rejected ? ErrorCode::Unsupported : ErrorCode::None));
         CHECK(result.report.regenerated == (rejected ? 0u : 1u));
-        CHECK(map.streaming->CellState(0) == StreamingCellState::Unloaded);
+        // 셀 진행은 같은 프레임의 reload 뒤라 버린 셀을 그 프레임에 다시 준비한다.
+        CHECK(map.streaming->Stats().droppedCells == 1);
+        CHECK(map.starts == 2);
+        CHECK(map.streaming->CellState(0) == StreamingCellState::Loaded);
 
         REQUIRE(fixture.Tick());
         CHECK(map.streaming->CellState(0) == StreamingCellState::Loaded);
@@ -786,7 +788,6 @@ TEST(ScriptWorld_RegenerationReloadsStreamedCell) {
         // 새 revision의 Base.Level이다. 거부됐으면 그 필드가 없다.
         CHECK(fixture.Int(actor, LevelId) == (rejected ? -1 : 7));
         REQUIRE(world.RemoveStreamingSourceProvider(map));
-        blocker.root.Reset();
     }
 }
 

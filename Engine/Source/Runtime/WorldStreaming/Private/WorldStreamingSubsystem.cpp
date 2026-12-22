@@ -330,8 +330,13 @@ void WorldStreamingSubsystem::SelectCells(World& world) noexcept {
         return;
     }
 
-    Swap(selection_, nextSelection_);
-    Swap(usedSources_, sources_);
+    // 앞 판정의 버퍼는 다음 판정이 다시 쓴다.
+    StreamingCellSelection lastSelection = Move(selection_);
+    selection_ = Move(nextSelection_);
+    nextSelection_ = Move(lastSelection);
+    Array<StreamingSource> lastSources = Move(usedSources_);
+    usedSources_ = Move(sources_);
+    sources_ = Move(lastSources);
     selected_ = true;
     selectionFailed_ = false;
     ++stats_.selections;

@@ -15,7 +15,8 @@
 namespace rocks {
 
 // 스트리밍 셀을 고르는 소스 하나의 이번 프레임 값이다(UE FWorldPartitionStreamingSource —
-// Docs/Design/WorldStreaming 2.6.1절). 보통 플레이어의 눈 위치이고, StreamingSourceProvider가 낸다.
+// Docs/Design/WorldStreaming 2.6.1절). 보통 플레이어의 눈 위치이고, IStreamingSourceProvider가
+// 낸다.
 //
 // 사용 예(순간 이동할 자리를 미리 읽기):
 //   StreamingSource target(allocator);

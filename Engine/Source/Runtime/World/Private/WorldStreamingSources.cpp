@@ -1,6 +1,6 @@
 #include <Core/ScopeExit.h>
 #include <World/Streaming/StreamingSource.h>
-#include <World/Streaming/StreamingSourceProvider.h>
+#include <World/Streaming/IStreamingSourceProvider.h>
 #include <World/World.h>
 
 // 셀 스트리밍 소스 제공자 목록이다(Docs/Design/WorldStreaming 4.2절).
@@ -11,7 +11,7 @@ bool World::IsStreamingSourceProviderAlive(const StreamingProviderEntry& entry) 
     return entry.owner.IsNull() || With<Object>(entry.owner, [](Object&) noexcept {}).IsOk();
 }
 
-Result<void> World::AddStreamingSourceProvider(StreamingSourceProvider& provider) noexcept {
+Result<void> World::AddStreamingSourceProvider(IStreamingSourceProvider& provider) noexcept {
     if (collectingStreamingSources_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
@@ -35,7 +35,7 @@ Result<void> World::AddStreamingSourceProvider(StreamingSourceProvider& provider
                                                   : Result<void>::Failure(ErrorCode::OutOfMemory);
 }
 
-Result<void> World::RemoveStreamingSourceProvider(StreamingSourceProvider& provider) noexcept {
+Result<void> World::RemoveStreamingSourceProvider(IStreamingSourceProvider& provider) noexcept {
     if (collectingStreamingSources_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }

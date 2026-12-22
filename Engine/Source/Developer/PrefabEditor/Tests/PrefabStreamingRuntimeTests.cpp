@@ -9,7 +9,7 @@
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/Streaming/StreamingSource.h>
-#include <World/Streaming/StreamingSourceProvider.h>
+#include <World/Streaming/IStreamingSourceProvider.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 #include <WorldStreaming/WorldStreamingSubsystem.h>
@@ -44,7 +44,7 @@ bool SavePlacedCells(PlacementScene& scene) noexcept {
     return close && distant && enabled && side.Save().IsOk();
 }
 
-class PointSource final : public StreamingSourceProvider {
+class PointSource final : public IStreamingSourceProvider {
 public:
     Result<void> AppendStreamingSources(Array<StreamingSource>& out) const noexcept override {
         StreamingSource source(out.GetAllocator());

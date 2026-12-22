@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Error.h>
+#include <Meta/Annotations.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -18,7 +19,10 @@ struct StreamingSource;
 //       source.location = position_;
 //       return out.TryPushBack(Move(source));
 //   }
-class StreamingSourceProvider {
+ROCKS_INTERFACE(NativeOnly)
+class ROCKS_WORLD_API IStreamingSourceProvider {
+    ROCKS_GENERATED_BODY()
+
 public:
     // 이번 프레임의 소스를 out 끝에 더한다. 낼 것이 없으면 아무것도 더하지 않고 성공이다. World
     // 구조(Spawn·파괴·제공자 등록)를 바꾸지 않는다. 오류(할당 실패)면 이번 판정을 건너뛴다.
@@ -29,7 +33,7 @@ public:
     virtual ObjectHandle StreamingSourceOwner() const noexcept = 0;
 
 protected:
-    ~StreamingSourceProvider() = default;
+    ~IStreamingSourceProvider() = default;
 };
 
 } // namespace rocks
