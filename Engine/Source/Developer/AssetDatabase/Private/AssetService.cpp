@@ -772,6 +772,12 @@ Result<void> AssetService::DeletePackage(const AssetDatabaseLock& lock, StringVi
         }
 
         auto found = index_.FindById(parsed.Value());
+        if (found && found.Value()->derived) {
+            // 파일이 없는 파생 에셋이다. 패키지 집합의 저장·이동과 같은 거부다(23.6절).
+            return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::PermissionDenied,
+                                   parsed.Value());
+        }
+
         if (found) {
             entry = found.Value();
         } else if (found.Error() == ErrorCode::AlreadyExists) {

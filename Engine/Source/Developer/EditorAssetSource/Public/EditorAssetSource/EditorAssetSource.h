@@ -95,7 +95,8 @@ struct EditorAssetSourceConfig {
     NamePool* names = nullptr;
     platform::FileSystem* files = nullptr;
     const ProjectLayout* layout = nullptr;
-    // 셸 색인이다(원천은 읽기만 한다 — 갱신은 셸이 한다).
+    // 셸 색인이다(갱신은 셸이 한다. 소스는 읽고, 파생 에셋의 가상 항목만
+    // 바꾼다 — AssetSystem 23.7절).
     AssetIndex* index = nullptr;
     // Initialize 동안 쥔 에셋 DB 잠금이다(IsHeldFor(layout)이 아니면 InvalidArgument). Initialize
     // 동안만 빌리고 저장하지 않는다(호스트는 Initialize 뒤 바로 놓는다 — RocksStrata 39장 개정 4).
@@ -146,6 +147,9 @@ struct EditorAssetSourceStats {
     // 살아 있는 client·handle 수다.
     usize clients = 0;
     usize handles = 0;
+    // 쥐고 있는 저장하지 않은 파생 에셋 레시피 수와 그 사용 수다(AssetSystem 23.7절).
+    usize derivedRecipes = 0;
+    usize derivedUses = 0;
     // 상태별 준비 기록 수다.
     usize pendingRecords = 0;
     usize cookedRecords = 0;
@@ -196,8 +200,9 @@ public:
     // 쿠킹 루트 잠금을 풀고 원천 패키지 집합을 파괴한다. Thread 방식이면 진행 중 일에 취소를
     // 요청하고 준비 스레드를 join한다(남은 결과는 거두지 않고 버린다). Initialize한 원천을 다른
     // 스레드에서 파괴하거나 client가 남았거나("EditorAssetSource destroyed while {Count} clients
-    // remain") listener가 남았으면("EditorAssetSource destroyed while {Count} listeners remain")
-    // platform::Fatal이다.
+    // remain") listener가 남았거나("EditorAssetSource destroyed while {Count} listeners remain")
+    // DerivedAssetUse가 남았으면("EditorAssetSource destroyed while {Count} derived asset uses
+    // remain") platform::Fatal이다.
     ~EditorAssetSource();
     EditorAssetSource(const EditorAssetSource&) = delete;
     EditorAssetSource& operator=(const EditorAssetSource&) = delete;

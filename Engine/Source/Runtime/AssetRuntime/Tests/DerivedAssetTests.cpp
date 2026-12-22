@@ -2,6 +2,7 @@
 
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/DerivedAsset.h>
+#include <AssetRuntime/DerivedAssetRecipes.h>
 #include <AssetRuntime/PackageAssetRemap.h>
 #include <Base/InitializerList.h>
 #include <TestSupport/NFailAllocator.h>
@@ -125,6 +126,8 @@ TEST(DerivedAsset_ReadsOnlyItsTags) {
         {DerivedTestKey, "01020304-0506-0708-090a-0b0c0d0e0f10"},
         {DerivedTestKey, "01020304-0506-0708-090a-0b0c0d0e0f10,0:grass"},
         {DerivedTestKey, "0102030405060708090a0b0c0d0e0f1000000|0:grass"},
+        {DerivedTestKey, "01020304-0506-0708-090a-0b0c0d0e0f1g|0:grass"},
+        {DerivedTestKey, "010203040-506-0708-090a-0b0c0d0e0f10|0:grass"},
         {DerivedTestKey, "00000000-0000-0000-0000-000000000000|0:grass"},
     };
     for (const Tag& tag : corrupt) {
@@ -199,6 +202,50 @@ TEST(DerivedAsset_AddFailsWithoutMemory) {
     }
 
     CHECK(failures > 0);
+}
+
+// 놓은 id를 세는 창구다.
+class CountingRecipes final : public DerivedAssetRecipes {
+public:
+    Result<DerivedAssetUse> Acquire(const DerivedAssetRecipeView& recipe) noexcept override {
+        auto id = DerivedAssetId(recipe);
+        return id ? Result<DerivedAssetUse>::Success(MakeUse(*this, id.Value()))
+                  : Result<DerivedAssetUse>::Failure(id.Error());
+    }
+
+    uint32 releases = 0;
+    AssetId last{};
+
+private:
+    void Release(AssetId id) noexcept override {
+        ++releases;
+        last = id;
+    }
+};
+
+// 사용 하나는 이동과 대입을 거쳐도 정확히 한 번 놓인다.
+TEST(DerivedAsset_UseReleasesOnce) {
+    CountingRecipes recipes;
+    auto first = recipes.Acquire(DerivedTestRecipe());
+    auto second = recipes.Acquire(DerivedTestRecipe(""));
+    REQUIRE(first && second);
+    const AssetId firstId = first.Value().Id();
+    const AssetId secondId = second.Value().Id();
+    {
+        DerivedAssetUse held = Move(first.Value());
+        CHECK(held.IsValid() && held.Id() == firstId && !first.Value().IsValid());
+        CHECK(recipes.releases == 0);
+        held = Move(second.Value());
+        CHECK(recipes.releases == 1 && recipes.last == firstId && held.Id() == secondId);
+        first.Value().Reset();
+        second.Value().Reset();
+        CHECK(recipes.releases == 1);
+    }
+
+    CHECK(recipes.releases == 2 && recipes.last == secondId);
+    DerivedAssetUse empty;
+    empty.Reset();
+    CHECK(!empty.IsValid() && empty.Id().IsNull() && recipes.releases == 2);
 }
 
 } // namespace derived_asset_tests_file

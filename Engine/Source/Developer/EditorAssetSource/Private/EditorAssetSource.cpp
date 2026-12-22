@@ -228,6 +228,11 @@ Result<void> InitializeEditorAssetSource(EditorAssetSource::Impl& impl) noexcept
         return built;
     }
 
+    // 저장된 패키지가 선언한 파생 에셋을 색인에 넣는다(스냅숏과 기록 거르기보다 먼저 — 23.7절).
+    if (auto resolved = impl.derived.Refresh(); !resolved) {
+        return resolved;
+    }
+
     if (detail::EditorPrepareThreaded(impl)) {
         // 셸 색인을 스냅숏으로 복사하고 준비 스레드가 원천 집합·머리를 만들기를
         // 기다린다(22.4.2 3 — 1·2·3단계).
@@ -359,6 +364,11 @@ EditorAssetSource::~EditorAssetSource() {
         Log::Fatal(detail::LogEditorAssetSource,
                    "EditorAssetSource destroyed while {Count} listeners remain",
                    impl_->listenerOrder.Size());
+    }
+
+    if (const usize uses = impl_->derived.UseCount(); uses != 0) {
+        Log::Fatal(detail::LogEditorAssetSource,
+                   "EditorAssetSource destroyed while {Count} derived asset uses remain", uses);
     }
 
     // 진행 중 일에 취소를 요청한다. impl_ 파괴가 준비 스레드를 멈추고 join하며(worker가 마지막

@@ -77,9 +77,10 @@ Result<ObjectHandle> EditorPackageSet::OpenDerived(const AssetIndexEntry& entry,
     auto abandon = [&](const AssetDiagnostic& diagnostic) noexcept {
         Log::Error(LogDerivedPackages,
                    "The derived asset {Id} (generator {Generator}, source {Source}) cannot be "
-                   "built: {Error}",
+                   "built: {Error} ({Code} {Asset})",
                    id.value, recipe.generator.View(), recipe.source.value,
-                   ErrorCodeName(diagnostic.error));
+                   ErrorCodeName(diagnostic.error), AssetDiagnosticName(diagnostic.code),
+                   diagnostic.asset);
         // 닫기가 실패하면 그 오류가 우선이다(남은 패키지가 열린 채다 — CloseOpened 설명).
         if (auto closed = CloseNotIn(before.View(), false); !closed) {
             return fail(AssetDiagnosticCode::None, closed.Error());

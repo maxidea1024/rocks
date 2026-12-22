@@ -1,6 +1,7 @@
 #include <AssetCooker/CookRun.h>
 #include <AssetCooker/CookHardEdges.h>
 #include <AssetCooker/EditorDependencyOpener.h>
+#include <AssetDatabase/DerivedGeneratorScope.h>
 #include <AssetDatabase/WorldObjectSoftReferenceCheck.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Base/NumericLimits.h>
@@ -193,7 +194,11 @@ private:
                     return Result<void>::Failure(opened.Error());
                 }
 
-                Diagnose(failure.code, target.id, failure.related, opened.Error());
+                // 파생 에셋은 실패한 의존을 asset에, 자신을 related에 적는다(23.6절). 진단에는 그
+                // 의존을 가리킨다.
+                const AssetId related =
+                    failure.related == target.id ? failure.asset : failure.related;
+                Diagnose(failure.code, target.id, related, opened.Error());
                 return Result<void>::Success();
             }
         }
@@ -440,12 +445,10 @@ Result<void> CookPackages(Allocator& allocator, const CookRunRequest& request,
 
     // 패키지를 만드는 생성기는 색인을 푼 것과 같은 테이블이어야 한다. 끝나면 이번에 연 패키지가
     // 닫히므로 집합에 파생 에셋이 남지 않는다.
-    const DerivedAssetGeneratorTable* previous =
-        request.packages->SetDerivedGenerators(&request.processors->DerivedGenerators());
+    const DerivedGeneratorScope generators(*request.packages,
+                                           request.processors->DerivedGenerators());
     CookWalk walk(allocator, request, result);
-    Result<void> run = walk.Run();
-    (void)request.packages->SetDerivedGenerators(previous);
-    return run;
+    return walk.Run();
 }
 
 } // namespace rocks

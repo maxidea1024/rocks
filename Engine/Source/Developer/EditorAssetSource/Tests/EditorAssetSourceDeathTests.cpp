@@ -1,3 +1,4 @@
+#include "../../AssetDatabase/Tests/DerivedTestGenerator.h"
 #include "EditorAssetSourceDeathSupport.h"
 #include "EditorAssetSourceThreadSupport.h"
 
@@ -27,6 +28,8 @@ constexpr const char* UnknownHandle = "EditorAssetSourceClient got an unknown pr
 constexpr const char* HandlesRemain = "prepare handles remain";
 constexpr const char* ForeignClient = "does not belong to this EditorAssetSource";
 constexpr const char* ClientsRemain = "EditorAssetSource destroyed while 1 clients remain";
+constexpr const char* DerivedUsesRemain =
+    "EditorAssetSource destroyed while 1 derived asset uses remain";
 constexpr const char* OtherThread = OtherThreadFatal;
 constexpr const char* UnknownToken = "EditorAssetSource got an unknown listener token";
 constexpr const char* BeforeInitialize = "EditorAssetSource used before Initialize";
@@ -341,6 +344,25 @@ int RunScenario(SourceScene& scene, StringView scenario) noexcept {
         source.DestroyClient(one);
         // two가 남은 채 source가 파괴된다.
         return 6;
+    } else if (scenario == StringView("source-derived-use")) {
+        editor_set_test::DerivedTestGenerator generator;
+        if (!scene.project.processors.AddDerivedGenerator(generator)) {
+            return 4;
+        }
+
+        auto use =
+            one.DerivedRecipes()->Acquire({editor_set_test::DerivedTestName, FixedId(LeafId), "1"});
+        if (!use) {
+            return 4;
+        }
+
+        // 소스보다 오래 남긴다.
+        static DerivedAssetUse leaked;
+        leaked = Move(use.Value());
+        one.Release(handle);
+        source.DestroyClient(one);
+        source.DestroyClient(two);
+        return 6;
     } else {
         OffThreadCall call;
         call.source = &source;
@@ -411,7 +433,7 @@ TEST(EditorAssetSource_UnknownHandleIsFatal) {
 }
 
 // 수명 위반은 Fatal이다: handle이 남은 client 파괴, 다른 원천·이미 파괴한 client 파괴, client가
-// 남은 원천 파괴.
+// 남은 원천 파괴, 저장하지 않은 파생 에셋의 사용이 남은 원천 파괴.
 TEST(EditorAssetSource_LifetimeViolationIsFatal) {
     if (!rocks::test::ProcessSpawnExpected()) {
         return;
@@ -422,6 +444,7 @@ TEST(EditorAssetSource_LifetimeViolationIsFatal) {
     CHECK(SourceProbeFails("destroy-foreign", ForeignClient));
     CHECK(SourceProbeFails("destroy-twice", ForeignClient));
     CHECK(SourceProbeFails("source-clients", ClientsRemain));
+    CHECK(SourceProbeFails("source-derived-use", DerivedUsesRemain));
 }
 
 // 값을 돌려주지 않는 함수·접근자·Initialize한 원천의 파괴를 다른 스레드에서 하면 Fatal이다.

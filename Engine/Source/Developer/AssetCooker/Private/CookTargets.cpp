@@ -733,6 +733,9 @@ private:
                      false, asset);
         } else if (IsNever(*found.Value())) {
             Diagnose(AssetDiagnosticCode::NeverCookReferenced, false, asset);
+        } else if (found.Value()->duplicatePath) {
+            // 경로 뿌리와 같다: 같은 경로 파일이 둘 이상이면 어느 것도 고를 수 없다.
+            Diagnose(AssetDiagnosticCode::DuplicatePath, false, asset);
         } else {
             Enqueue(*found.Value());
         }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "EditorAssetSourceInternal.h"
+#include "EditorDerivedRecipes.h"
 #include "EditorPrepareWorker.h"
 
 #include <AssetCooker/CookKeys.h>
@@ -65,17 +66,17 @@ struct EditorPrepareRecord {
 // 하나다(한 번에 일 하나).
 struct EditorPrepareJob {
     explicit EditorPrepareJob(Allocator& allocator) noexcept
-        : rootPaths(allocator), listeners(allocator), entries(allocator), prepared(allocator),
+        : rootIds(allocator), listeners(allocator), entries(allocator), prepared(allocator),
           targetIds(allocator) {
     }
 
     // 넘겼고 아직 거두지 않았다(Game 상태).
     bool active = false;
-    // 넘기는 값: 기록 번호·뿌리, 쿠킹 1단계가 모은 뿌리 경로 복사, listener 목록 복사(용량은
+    // 넘기는 값: 기록 번호·뿌리, 쿠킹 1단계가 모은 뿌리 id, listener 목록 복사(용량은
     // AddListener가 잡는다), 취소 표지, 시작 시각(설정 시계), 타입 표 지문.
     uint32 record = 0;
     AssetId root{};
-    Array<String> rootPaths;
+    Array<AssetId> rootIds;
     Array<EditorAssetSourceListener*> listeners;
     platform::Atomic<bool> cancel{false};
     uint64 started = 0;
@@ -131,7 +132,7 @@ struct EditorAssetSource::Impl {
         : allocator(owner), profile(owner), settings(owner), header(owner), record(owner),
           root(owner), verified(owner), classDefaults(owner), judge(owner), handles(owner),
           freeHandles(owner), records(owner), freeRecords(owner), job(owner), listeners(owner),
-          listenerOrder(owner), clients(owner) {
+          listenerOrder(owner), derived(*this), clients(owner) {
     }
 
     Allocator& allocator;
@@ -165,6 +166,8 @@ struct EditorAssetSource::Impl {
     // listener 칸과 부르는 순서(더한 순서의 칸 번호)다(AS5e1).
     Array<EditorListenerSlot> listeners;
     Array<uint32> listenerOrder;
+    // 저장하지 않은 파생 에셋 레시피다(AssetSystem 23.7절 — client들이 함께 쓴다).
+    EditorDerivedRecipes derived;
     // 성공한 CreateClient가 한 번이라도 있었는지다(그 뒤 AddListener 거부).
     bool clientCreated = false;
     // listener를 부르는 중인지다(재진입 — 중첩 없음).

@@ -188,15 +188,19 @@ TEST(TerrainMaterialCombination_BuildsMatchingInstance) {
     }
 }
 
-// 원본이 머티리얼이 아니면 TypeMismatch다. 빈 weightmap이 없으면 layer가 있는 조합만 막힌다.
-TEST(TerrainMaterialCombination_ReportsBadInputs) {
+// 원본이 머티리얼이 아니면 TypeMismatch다.
+TEST(TerrainMaterialCombination_RejectsWrongSource) {
     CombinationScene scene;
     REQUIRE(scene.ready);
     const AssetId wrong = scene.Resolve(BrickIdValue, "0:grass");
     REQUIRE(!wrong.IsNull());
     CHECK(scene.set.Open(wrong).Error() == ErrorCode::TypeMismatch);
     CHECK(scene.set.Count() == 0);
+}
 
+// 빈 weightmap이 없으면 layer가 있는 조합만 막힌다. 장면은 프로세스의 노드 목록에 지형 노드를
+// 등록하므로 시험 하나에 하나만 만든다.
+TEST(TerrainMaterialCombination_NeedsEmptyWeightmap) {
     CombinationScene missing(false);
     REQUIRE(missing.ready);
     const AssetId painted = missing.Resolve(MaterialIdValue, "0:grass");

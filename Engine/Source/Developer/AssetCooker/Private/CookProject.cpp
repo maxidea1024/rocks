@@ -3,6 +3,7 @@
 #include <AssetCooker/CookPassScope.h>
 #include <AssetCooker/CookProject.h>
 #include <AssetDatabase/DerivedAssetResolve.h>
+#include <AssetDatabase/DerivedGeneratorScope.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/Algorithms.h>
 #include <Core/Build/BuildInfo.h>
@@ -693,6 +694,10 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
     if (auto begun = pass.Begin(); !begun) {
         return begun;
     }
+
+    // 산출물 단계도 파생 에셋의 패키지를 연다(셰이더 묶음 다시 만들기).
+    const DerivedGeneratorScope generators(*request.packages,
+                                           request.processors->DerivedGenerators());
 
     // 두 잠금(에셋 DB → 쿠킹 루트)을 모두 쥐었는지 본다(10.3.1절 A4f4 2번).
     const StringView saved = request.layout->SavedDirectory();

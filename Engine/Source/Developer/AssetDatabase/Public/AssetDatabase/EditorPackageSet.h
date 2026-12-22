@@ -397,7 +397,7 @@ public:
 
     // 색인의 가상 항목(파생 에셋)을 만드는 생성기를 정하고 앞의 것을 돌려준다(빌림 —
     // Docs/Design/AssetSystem 23.6절). null이면 가상 항목의 Open은 PermissionDenied이고, 처음 값이
-    // null이다. CookPackages가 도는 동안 처리기 테이블의 생성기를 걸고 끝나면 되돌린다.
+    // null이다. 쿠킹은 DerivedGeneratorScope로 처리기 테이블의 생성기를 걸고 끝나면 되돌린다.
     const DerivedAssetGeneratorTable*
     SetDerivedGenerators(const DerivedAssetGeneratorTable* generators) noexcept {
         const DerivedAssetGeneratorTable* previous = derivedGenerators_;

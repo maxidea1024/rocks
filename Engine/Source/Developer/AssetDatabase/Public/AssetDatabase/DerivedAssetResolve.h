@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/DerivedAssetDeclarations.h>
 #include <AssetDatabase/DerivedAssetGeneratorTable.h>
 #include <AssetRuntime/DerivedAssetRecipeView.h>
 #include <Core/Containers/Span.h>
@@ -25,6 +26,12 @@ namespace rocks {
 ROCKS_ASSETDATABASE_API Result<void>
 ResolveDerivedAssets(AssetIndex& index, const DerivedAssetGeneratorTable& generators,
                      Span<const DerivedAssetRecipeView> extra) noexcept;
+
+// 위와 같다. 선언을 declarations에 모아 두고 다음에 다시 쓴다. 같은 색인을 자주 푸는 쪽이 쓴다.
+ROCKS_ASSETDATABASE_API Result<void>
+ResolveDerivedAssets(AssetIndex& index, const DerivedAssetGeneratorTable& generators,
+                     Span<const DerivedAssetRecipeView> extra,
+                     DerivedAssetDeclarations& declarations) noexcept;
 
 // 레시피 하나가 풀리는지 본다. 오류: 레시피 규칙 위반이나 생성기의 값 거부 InvalidArgument,
 // 등록되지 않은 생성기 NotFound, 디스크의 에셋과 같은 id AlreadyExists, 할당 실패.

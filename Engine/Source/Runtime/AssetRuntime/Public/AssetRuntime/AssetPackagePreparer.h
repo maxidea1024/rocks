@@ -9,6 +9,8 @@
 // AssetManager 표로 넘긴 뒤 로더가 지금처럼 읽는다.
 namespace rocks {
 
+class DerivedAssetRecipes;
+
 // 준비 handle이다(Begin이 주고 Release로 돌려준다).
 struct AssetPrepareHandle {
     uint32 index = 0;
@@ -95,6 +97,11 @@ public:
     // PrimaryAsset 판정과 bundle을 out에 채운다(out은 호출자 allocator — 실패하면 비운다). 오류:
     // 색인에 없으면 NotFound, 할당 실패.
     virtual Result<void> PrimaryInfo(AssetId asset, AssetPrimaryInfo& out) const noexcept = 0;
+
+    // 저장하지 않은 파생 에셋 레시피의 창구다(23.7절). 파생 에셋을 만들지 못하는 준비자는 null이다.
+    virtual DerivedAssetRecipes* DerivedRecipes() noexcept {
+        return nullptr;
+    }
 
 protected:
     ~AssetPackagePreparer() = default;

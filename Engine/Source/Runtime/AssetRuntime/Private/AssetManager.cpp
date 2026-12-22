@@ -223,6 +223,14 @@ Result<TypeId> AssetManager::AssetType(AssetId asset) const noexcept {
                                     : impl.loader->AssetType(asset);
 }
 
+DerivedAssetRecipes* AssetManager::DerivedRecipes() noexcept {
+    if (impl_ == nullptr || impl_->shutDown || impl_->preparer == nullptr) {
+        return nullptr;
+    }
+
+    return impl_->preparer->DerivedRecipes();
+}
+
 Result<AssetScope> AssetManager::CreateScope() noexcept {
     if (impl_ == nullptr) {
         return Result<AssetScope>::Failure(ErrorCode::InvalidArgument);

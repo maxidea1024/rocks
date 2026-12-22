@@ -477,4 +477,43 @@ TEST(AssetIndexDerived_GeneratorTable) {
     CHECK(table.Find("ALPHA") == nullptr);
 }
 
+// 모아 둔 선언은 색인의 Revision이 바뀔 때만 다시 읽는다. 레시피가 아닌 태그는 글만 남는다.
+TEST(AssetIndexDerived_DeclarationsFollowRevision) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DerivedIndexScene scene(env);
+    REQUIRE(scene.ready);
+    AssetIndex& index = scene.project.index;
+    DerivedAssetDeclarations declarations(env.allocator);
+    REQUIRE(ResolveDerivedAssets(index, scene.generators, {}, declarations));
+    const Span<const DerivedAssetDeclarations::Declaration> rows = declarations.Rows();
+    REQUIRE(rows.Size() == 3);
+    CHECK(index.DerivedCount() == 2);
+    const uint64 revision = index.DerivedRevision();
+    REQUIRE(ResolveDerivedAssets(index, scene.generators, {}, declarations));
+    CHECK(declarations.Rows().Data() == rows.Data() && index.DerivedRevision() == revision);
+    REQUIRE(scene.Resolve());
+    CHECK(index.DerivedRevision() == revision);
+
+    constexpr uint64 BrokenLevelId = 2832;
+    const PackageTagInput broken[] = {{DerivedTestTagKey, "not-a-recipe"}};
+    REQUIRE(scene.AddLevel("Broken.rasset", FixedId(BrokenLevelId), broken));
+    REQUIRE(scene.project.Rebuild());
+    REQUIRE(ResolveDerivedAssets(index, scene.generators, {}, declarations));
+    REQUIRE(declarations.Rows().Size() == 4);
+    usize unread = 0;
+    for (const DerivedAssetDeclarations::Declaration& row : declarations.Rows()) {
+        if (row.derived.IsNull()) {
+            ++unread;
+            CHECK(row.declarer == FixedId(BrokenLevelId));
+            CHECK(row.tag.View() == "DerivedAsset.TestCombination=not-a-recipe");
+        }
+    }
+
+    CHECK(unread == 1);
+    const Span<const DerivedAssetEdge> edges = index.DerivedAssetsOf(FixedId(BrokenLevelId));
+    REQUIRE(edges.Size() == 1);
+    CHECK(edges[0].problem == DerivedAssetProblem::InvalidTag);
+}
+
 } // namespace asset_index_derived_tests_file

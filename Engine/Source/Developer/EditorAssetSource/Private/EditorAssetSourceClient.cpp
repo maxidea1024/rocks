@@ -90,6 +90,10 @@ void EditorAssetSourceClient::Release(AssetPrepareHandle handle) noexcept {
     detail::ReleaseEditorPrepare(*source_, *this, handle);
 }
 
+DerivedAssetRecipes* EditorAssetSourceClient::DerivedRecipes() noexcept {
+    return &source_->derived;
+}
+
 Result<AssetId> EditorAssetSourceClient::FindByPath(StringView path) const noexcept {
     if (!detail::OnEditorSourceThread(*source_)) {
         return Result<AssetId>::Failure(ErrorCode::WrongThread);

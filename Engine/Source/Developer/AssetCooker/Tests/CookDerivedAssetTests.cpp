@@ -2,7 +2,9 @@
 #include "CookProjectTestSupport.h"
 #include "CookRunScene.h"
 #include "CookTestSupport.h"
+#include "DeclaredReferenceProcessor.h"
 
+#include <AssetCooker/CookArtifacts.h>
 #include <AssetDatabase/DerivedAssetResolve.h>
 #include <AssetRuntime/CookedManifest.h>
 #include <Base/InitializerList.h>
@@ -15,6 +17,7 @@ namespace cook_derived_asset_tests_file {
 using namespace rocks::editor_set_test;
 using cook_project_test::ProjectScene;
 using cook_test::CookScene;
+using cook_test::DeclaredReferenceProcessor;
 using cook_test::Dep;
 using cook_test::Node;
 
@@ -24,52 +27,6 @@ constexpr uint64 LevelId = 2830;
 constexpr uint64 UnusedLevelId = 2831;
 constexpr uint64 OtherLevelId = 2832;
 constexpr int32 ChangedLeafValue = 40;
-
-// 선언한 파생 에셋을 hardList로 참조하게 하고 기본 쿠킹을 하는 처리기다. 참조는 쿠킹 뒤 비운다.
-class DeclaredReferenceProcessor final : public CookProcessor {
-public:
-    NuggetProcessorId Identity() const noexcept override {
-        return NuggetProcessorId{Guid{0xDE21, 1}, Guid{0xDE21, 2}};
-    }
-
-    Result<void> Cook(CookContext& context) const noexcept override {
-        if (context.derivedAssets.IsEmpty() || drop) {
-            return CookProcessor::Cook(context);
-        }
-
-        ObjectRegistry& registry = *context.registry;
-        auto level = registry.FindChild(context.access, context.package, "");
-        TestAsset* asset = level ? Pointer<TestAsset>(registry, level.Value()) : nullptr;
-        if (asset == nullptr) {
-            return Result<void>::Failure(ErrorCode::TypeMismatch);
-        }
-
-        for (AssetId derived : context.derivedAssets) {
-            auto package = context.dependencies->Open(derived, context.failure);
-            if (!package) {
-                return Result<void>::Failure(package.Error());
-            }
-
-            auto target = registry.FindChild(context.access, package.Value(), "");
-            if (!target) {
-                return Result<void>::Failure(target.Error());
-            }
-
-            if (auto added = registry.AddReference(context.access, level.Value(), asset->hardList,
-                                                   target.Value());
-                !added) {
-                return added;
-            }
-        }
-
-        Result<void> cooked = CookProcessor::Cook(context);
-        auto cleared = registry.ClearReferences(context.access, level.Value(), asset->hardList);
-        return cooked ? Move(cleared) : Move(cooked);
-    }
-
-    // 참이면 선언한 파생 에셋을 참조하지 않는다(계약 위반).
-    bool drop = false;
-};
 
 usize RecordPosition(const CookRunOutput& output, AssetId id) noexcept {
     for (usize index = 0; index < output.records.Size(); ++index) {
@@ -411,6 +368,19 @@ TEST(CookDerived_ContractAndBuildFailures) {
 
     CHECK(reported && scene.run.set.Count() == 0);
     CHECK(RecordPosition(output, FixedId(LeafId)) < output.records.Size());
+
+    // 만들 때 여는 의존이 실패하면 진단이 그 의존을 가리킨다.
+    scene.generator.buildError = ErrorCode::None;
+    scene.run.project.files.Remove("Leaf.rasset");
+    CookRunOutput lost(env.allocator);
+    CookRunResult lostResult(env.allocator);
+    REQUIRE(CookPackages(env.allocator, scene.run.Request(lost), lostResult));
+    bool named = false;
+    for (const CookDiagnostic& diagnostic : lostResult.diagnostics) {
+        named = named || (diagnostic.asset == derived && diagnostic.related == FixedId(LeafId));
+    }
+
+    CHECK(named && scene.run.set.Count() == 0);
 }
 
 // 풀리지 않은 선언은 쿠킹하는 에셋에서만 오류다.
@@ -542,6 +512,70 @@ TEST(CookDerived_SourceAssetRoots) {
     request.assets = roots;
     CHECK(ComputeCookTargets(env.allocator, request, targets).Error() ==
           ErrorCode::InvalidArgument);
+}
+
+// 산출물 단계도 파생 에셋의 패키지를 연다(머티리얼 셰이더 묶음을 다시 만드는 hook과 같은 길).
+class DerivedOpeningStage final : public CookArtifactStage {
+public:
+    CookArtifactKind Kind() const noexcept override {
+        return CookArtifactKind::ShaderLibrary;
+    }
+
+    NuggetProcessorId Identity() const noexcept override {
+        return NuggetProcessorId{Guid{0xDE22, 1}, Guid{0xDE22, 2}};
+    }
+
+    Result<void> Run(const CookArtifactRequest& request, CookArtifactSink&) noexcept override {
+        opened = request.editorPackages->Open(asset).IsOk();
+        return request.editorPackages->CloseOpened({});
+    }
+
+    AssetId asset{};
+    bool opened = false;
+};
+
+TEST(CookDerived_ArtifactStageOpensDerived) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DerivedProjectScene scene(env, "cook-derived-stage");
+    REQUIRE(scene.ready);
+    DerivedOpeningStage stage;
+    stage.asset = DerivedTestId(LeafId, "1");
+    CookArtifactStageTable stages;
+    REQUIRE(stages.Register(stage));
+    // 두 번째는 파생 에셋을 재사용한다(쿠킹이 열지 않은 패키지를 단계가 연다).
+    for (const uint64 reused : {uint64{0}, uint64{3}}) {
+        stage.opened = false;
+        CookProjectRequest request = scene.project.Request();
+        request.processors = &scene.table;
+        request.stages = &stages;
+        CookProjectResult result(env.allocator);
+        REQUIRE(CookProject(env.allocator, request, result));
+        CHECK(result.published && result.reused == reused && stage.opened);
+    }
+
+    CHECK(scene.project.set.Count() == 0);
+    CHECK(scene.project.set.SetDerivedGenerators(nullptr) == nullptr);
+}
+
+// id 뿌리도 경로 뿌리처럼 같은 경로 파일이 둘이면 고르지 않는다.
+TEST(CookDerived_IdRootRejectsDuplicatePath) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    constexpr uint64 UpperId = 2840;
+    constexpr uint64 LowerId = 2841;
+    const Node nodes[] = {{"Case/P.rasset", UpperId}, {"Case/p.RASSET", LowerId}};
+    CookScene scene(env);
+    REQUIRE(scene.Build(nodes));
+    const AssetId roots[] = {FixedId(UpperId)};
+    CookTargetRequest request = scene.Request();
+    request.mode = CookTargetMode::EditorSource;
+    request.assets = roots;
+    CookTargetSet targets(env.allocator);
+    REQUIRE(ComputeCookTargets(env.allocator, request, targets));
+    CHECK(targets.targets.IsEmpty() && targets.diagnostics.Size() == 1);
+    CHECK(HasDiagnostic(targets.diagnostics, AssetDiagnosticCode::DuplicatePath, FixedId(UpperId),
+                        AssetId{}));
 }
 
 } // namespace cook_derived_asset_tests_file

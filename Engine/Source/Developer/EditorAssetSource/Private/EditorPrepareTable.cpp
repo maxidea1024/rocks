@@ -67,6 +67,17 @@ public:
                 }
             }
 
+            // 선언한 파생 에셋은 Hard 의존과 같다(23.5절). 풀리지 않은 것은 쿠킹 진단이 답한다.
+            for (const DerivedAssetEdge& edge : impl_.config.index->DerivedAssetsOf(entry.id)) {
+                if (edge.problem != DerivedAssetProblem::None) {
+                    continue;
+                }
+
+                if (auto visited = Visit(edge.derived); !visited) {
+                    return visited;
+                }
+            }
+
             if (auto followed = FollowBundles(entry); !followed) {
                 return followed;
             }
@@ -232,6 +243,10 @@ Result<AssetPrepareHandle> BeginEditorPrepare(EditorAssetSource::Impl& impl,
         return Result<AssetPrepareHandle>::Failure(impl.broken);
     }
 
+    if (auto refreshed = impl.derived.Refresh(); !refreshed) {
+        return Result<AssetPrepareHandle>::Failure(refreshed.Error());
+    }
+
     auto found = impl.config.index->FindById(asset);
     if (!found) {
         return Result<AssetPrepareHandle>::Failure(found.Error());
@@ -371,6 +386,8 @@ void DescribeEditorPrepareTables(const EditorAssetSource::Impl& impl,
     out.clients = impl.clients.Size();
     out.listeners = impl.listenerOrder.Size();
     out.preparing = impl.job.active;
+    out.derivedRecipes = impl.derived.RecipeCount();
+    out.derivedUses = impl.derived.UseCount();
     out.handles = 0;
     out.pendingRecords = 0;
     out.cookedRecords = 0;

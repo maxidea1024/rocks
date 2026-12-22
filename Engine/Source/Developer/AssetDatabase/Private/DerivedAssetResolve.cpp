@@ -167,18 +167,28 @@ public:
           resolved_(allocator_), edges_(allocator_) {
     }
 
-    Result<void> AddDeclarations(const AssetIndexEntry& entry) noexcept {
-        for (const PackageTag& tag : entry.tags) {
-            if (!IsDerivedAssetTagKey(tag.key.View())) {
-                continue;
+    Result<void> AddDeclaration(const DerivedAssetDeclarations::Declaration& row) noexcept {
+        DerivedAssetEdge edge(allocator_);
+        edge.declarer = row.declarer;
+        if (row.derived.IsNull()) {
+            edge.problem = DerivedAssetProblem::InvalidTag;
+        } else {
+            auto problem = Add(row.recipe.View(), row.derived);
+            if (!problem) {
+                return Result<void>::Failure(problem.Error());
             }
 
-            if (auto added = AddDeclaration(entry, tag); !added) {
-                return added;
+            edge.derived = row.derived;
+            edge.problem = problem.Value();
+        }
+
+        if (edge.problem != DerivedAssetProblem::None) {
+            if (auto assigned = edge.tag.TryAssign(row.tag.View()); !assigned) {
+                return assigned;
             }
         }
 
-        return Result<void>::Success();
+        return edges_.TryPushBack(Move(edge));
     }
 
     Result<void> AddUnsaved(const DerivedAssetRecipeView& recipe) noexcept {
@@ -246,47 +256,6 @@ private:
         DerivedAssetRecipe recipe;
     };
 
-    Result<void> AddDeclaration(const AssetIndexEntry& entry, const PackageTag& tag) noexcept {
-        DerivedAssetEdge edge(allocator_);
-        edge.declarer = entry.id;
-        DerivedAssetRecipe recipe(allocator_);
-        auto read = ReadDerivedAssetTag(tag.key.View(), tag.value.View(), recipe);
-        if (!read && read.Error() != ErrorCode::CorruptData) {
-            return Result<void>::Failure(read.Error());
-        }
-
-        if (!read) {
-            edge.problem = DerivedAssetProblem::InvalidTag;
-        } else {
-            auto id = DerivedAssetId(recipe.View());
-            if (!id) {
-                return Result<void>::Failure(id.Error());
-            }
-
-            auto problem = Add(recipe.View(), id.Value());
-            if (!problem) {
-                return Result<void>::Failure(problem.Error());
-            }
-
-            edge.derived = id.Value();
-            edge.problem = problem.Value();
-        }
-
-        if (edge.problem != DerivedAssetProblem::None) {
-            StringBuilder<DerivedPathInlineBytes> text(allocator_);
-            if (auto written = text.TryAppendFormat("{}={}", tag.key.View(), tag.value.View());
-                !written) {
-                return written;
-            }
-
-            if (auto assigned = edge.tag.TryAssign(text.View()); !assigned) {
-                return assigned;
-            }
-        }
-
-        return edges_.TryPushBack(Move(edge));
-    }
-
     Result<DerivedAssetProblem> Add(const DerivedAssetRecipeView& recipe, AssetId id) noexcept {
         const usize at =
             algo::LowerBound(resolved_.View(), id, [](const Resolved& item, AssetId key) noexcept {
@@ -326,14 +295,20 @@ private:
 
 Result<void> ResolveDerivedAssets(AssetIndex& index, const DerivedAssetGeneratorTable& generators,
                                   Span<const DerivedAssetRecipeView> extra) noexcept {
-    DerivedAssetResolver resolver(index, generators);
-    for (usize at = 0; at < index.Count(); ++at) {
-        // 같은 id 둘은 어느 쪽도 쿠킹 대상이 아니다(DuplicateAssetId).
-        if (index.At(at).duplicateId) {
-            continue;
-        }
+    DerivedAssetDeclarations declarations(index.GetAllocator());
+    return ResolveDerivedAssets(index, generators, extra, declarations);
+}
 
-        if (auto added = resolver.AddDeclarations(index.At(at)); !added) {
+Result<void> ResolveDerivedAssets(AssetIndex& index, const DerivedAssetGeneratorTable& generators,
+                                  Span<const DerivedAssetRecipeView> extra,
+                                  DerivedAssetDeclarations& declarations) noexcept {
+    if (auto refreshed = declarations.Refresh(index); !refreshed) {
+        return refreshed;
+    }
+
+    DerivedAssetResolver resolver(index, generators);
+    for (const DerivedAssetDeclarations::Declaration& row : declarations.Rows()) {
+        if (auto added = resolver.AddDeclaration(row); !added) {
             return added;
         }
     }

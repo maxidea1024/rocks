@@ -1,10 +1,12 @@
 #include "../../../Runtime/AssetRuntime/Tests/AssetFixtureValues.h"
 #include "AssetDatabaseTestSupport.h"
 #include "AssetIndexCompare.h"
+#include "DerivedTestGenerator.h"
 #include "EditorPackageSetTestSupport.h"
 
 #include <AssetDatabase/AssetAliasTable.h>
 #include <AssetDatabase/AssetService.h>
+#include <AssetDatabase/DerivedAssetResolve.h>
 #include <AssetDatabase/ImportRecord.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetTypeHooks.h>
@@ -1220,6 +1222,36 @@ TEST(AssetDelete_ToTrashAndRestore) {
     auto aliases = service.Aliases(AssetMount::Game);
     REQUIRE(aliases);
     CHECK(aliases.Value()->Count() == 1 && aliases.Value()->At(0).asset == FixedId(BaseId));
+}
+
+// 파생 에셋은 파일이 없다: id로 지우거나 임포트 상태를 물으면 거부하고 디스크는 그대로다.
+TEST(AssetDelete_RefusesDerivedAsset) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    DeleteScene scene(env, sources, "delete-derived");
+    REQUIRE(scene.ready);
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    DerivedTestGenerator generator;
+    DerivedAssetGeneratorTable generators(env.allocator);
+    const DerivedAssetRecipeView recipe[] = {{DerivedTestName, FixedId(LeafId), "1"}};
+    REQUIRE(generators.Add(generator));
+    REQUIRE(ResolveDerivedAssets(service.Index(), generators, recipe));
+    auto target = TryFormat(env.allocator, "{}", DerivedTestId(LeafId, "1"));
+    REQUIRE(target);
+    for (const bool force : {false, true}) {
+        AssetDeleteResult result(env.allocator);
+        CHECK(service.Delete(scene.lock, target.Value().View(), force, result).Error() ==
+              ErrorCode::PermissionDenied);
+    }
+
+    AssetImportStatus status(env.allocator);
+    CHECK(service.ImportStatus(target.Value().View(), status).Error() ==
+          ErrorCode::PermissionDenied);
+    CHECK(scene.files.Has("Content") && scene.files.Has("Content/Leaf.rasset"));
+    CHECK(service.Index().FindById(DerivedTestId(LeafId, "1")));
 }
 
 } // namespace asset_delete_tests_file

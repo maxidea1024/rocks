@@ -87,6 +87,12 @@ Result<void> AssetService::ImportStatus(StringView target, AssetImportStatus& ou
             return FailLookup(failure, found.Error(), true, parsed.Value());
         }
 
+        if (found.Value()->derived) {
+            // 파일이 없는 파생 에셋이다. 패키지 집합의 저장·이동과 같은 거부다(23.6절).
+            return FailStatus<void>(failure, AssetDiagnosticCode::None, ErrorCode::PermissionDenied,
+                                    parsed.Value());
+        }
+
         entry = found.Value();
     }
 

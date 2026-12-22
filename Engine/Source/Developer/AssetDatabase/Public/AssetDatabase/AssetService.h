@@ -411,7 +411,8 @@ public:
     // 담는다.
     //
     // 오류(failure 진단): Initialize 전·잠금 아님 InvalidArgument, 대상 텍스트 형식 InvalidPath /
-    // InvalidArgument, 없음 NotFound(진단 None), 같은 경로 키 둘 DuplicatePath / AlreadyExists,
+    // InvalidArgument, 없음 NotFound(진단 None), 파일이 없는 파생 에셋의 id PermissionDenied(진단
+    // None), 같은 경로 키 둘 DuplicatePath / AlreadyExists,
     // 같은 id 파일 둘 DuplicateAssetId / AlreadyExists, 디스크 참조자가 있고 force가 아님
     // ReferencedBy / InvalidArgument(related = 첫 참조자), 다른 열린 패키지가 메모리에서 참조함
     // ReferencedBy / Busy(force여도), 별칭 표의 오류(Aliases·Write), 색인 준비·닫기·파일 지우기의
@@ -574,7 +575,8 @@ public:
     // 원본의 상태(없음·바뀜·읽기 오류)는 실패가 아니라 out의 상태다.
     //
     // 오류(failure 진단): Initialize 전 InvalidArgument, 대상 텍스트 형식 InvalidPath /
-    // InvalidArgument, 없음 NotFound(진단 None), 같은 경로 키 둘 DuplicatePath / AlreadyExists,
+    // InvalidArgument, 없음 NotFound(진단 None), 파일이 없는 파생 에셋의 id PermissionDenied(진단
+    // None), 같은 경로 키 둘 DuplicatePath / AlreadyExists,
     // 같은 id 둘 DuplicateAssetId / AlreadyExists, 파일 읽기 실패(열기 — 사라졌으면 MissingFile /
     // NotFound, 부분 읽기의 진단), 헤더 id가 색인과 다름 ExternalModification / StaleHandle, 기록
     // 없음 InvalidArgument(진단 None), 읽지 못하는 기록(다른 스키마·더 새 버전) NewerVersion /
