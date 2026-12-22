@@ -258,6 +258,7 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
     material.state = material::MaterialRenderState{};
     material.traits = material::MaterialShaderTraitsFixed{};
     material.bundleId = 0;
+    material.textureReferences.Clear();
     material.constants.Clear();
     material.verdict = RenderMaterialVerdict::Wait;
     material.reason = RenderMaterialReason::NoContext;
@@ -358,6 +359,7 @@ Result<void> RenderMaterialTable::Remove(RenderMaterialId id) noexcept {
     material.textures.Clear();
     material.sparseVolumeTextures.Clear();
     material.referencedSparseVolumeTextureCount = 0;
+    material.textureReferences.Clear();
     material.constants.Clear();
     material.cookedDataValid = false;
     --liveCount_;
@@ -391,6 +393,8 @@ Result<void> RenderMaterialTable::SetEngineDefault(RenderMaterialId id) noexcept
     }
 
     engineDefault_ = id;
+    // 대체로 이 머티리얼을 그리는 그림자 caster가 바뀐 것을 알아보게 새 번호를 준다.
+    materials_[id.slot.index].shadowRevision = ++shadowRevisionCounter_;
     MarkChanged(id.slot.index, RenderMaterialChange::Structure);
     return Result<void>::Success();
 }
@@ -542,12 +546,13 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
     // 상수가 바뀌었는지 보려고 옛 값을 잠시 둔다(작은 블록 — float4 몇 개).
     Array<float> oldConstants(*allocator_);
     const bool keptOld = static_cast<bool>(oldConstants.TryAppend(material.constants.View()));
+    bool referencesChanged = false;
 
     const auto finish = [&]() noexcept {
         const bool structure = cause == EvaluateCause::Context ||
                                material.artifact != oldArtifact || material.verdict != oldVerdict ||
                                material.reason != oldReason || !SameState(material.state, oldState);
-        const bool values = cause == EvaluateCause::Textures || !keptOld ||
+        const bool values = cause == EvaluateCause::Textures || referencesChanged || !keptOld ||
                             !SameFloats(material.constants.View(), oldConstants.View());
         if (!structure && !values) {
             return;
@@ -634,10 +639,21 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
         return;
     }
 
+    // artifact가 바뀌면 slot 수가 다를 수 있다(그때는 구조 변화다).
+    if (material.textureReferences.Size() != artifact.textures.Size()) {
+        referencesChanged = true;
+        if (!material.textureReferences.TryResize(artifact.textures.Size())) {
+            fail("texture reference table could not grow");
+            return;
+        }
+    }
+
     for (usize slot = 0; slot < artifact.textures.Size(); ++slot) {
         extents_[slot] = material::MaterialTextureExtent{};
         const uint32 reference =
             material::MaterialTextureReference(artifact, material.parameters, slot);
+        referencesChanged = referencesChanged || material.textureReferences[slot] != reference;
+        material.textureReferences[slot] = reference;
         // SVT slot은 상태에 들지 않는다(아직 GPU 자원이 없으면 0 표본 — UE와 같다, 48.10절 4).
         // 크기는 SVT 가상 해상도다.
         if (artifact.textures[slot].kind == material::MaterialTextureKind::SparseVolumeTexture) {

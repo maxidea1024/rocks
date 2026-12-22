@@ -944,6 +944,79 @@ TEST(RenderMaterial_ValueChangesKeepStructure) {
     CHECK(bench.scene.MaterialRevision(0) == sceneOpaque);
 }
 
+// 텍스처 목록은 그대로이고 파라미터가 가리키는 번호나 수만 바뀐 갱신도 값 변화다(렌더러가 텍스처와
+// 상수를 다시 묶는다). 값이 옛 것과 같은 다른 파라미터 배열은 바뀜이 아니다.
+TEST(RenderMaterial_ParameterOnlyChangesRaiseRevision) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions options;
+    options.usesTexture = true;
+    options.blendMode = BlendMode::Masked;
+    options.usesOpacityMask = true;
+    renderer_test::TestMaterial material(bench.allocator, options);
+    REQUIRE(material.ready);
+    // 파라미터 0은 텍스처(목록의 두 칸 가운데 하나), 파라미터 1은 상수 벡터 0을 채우는 수다.
+    REQUIRE(material.textures.TryPushBack(render::RenderTextureRef{SlotHandle{8, 1}}));
+    material.referencedTextureCount = 2;
+    material::MaterialArtifact& artifact = material.artifacts[0];
+    artifact.textures[0].source = material::MaterialTextureSource::Parameter;
+    artifact.textures[0].parameter = 0;
+    REQUIRE(artifact.parameters.TryPushBack(0));
+    REQUIRE(artifact.parameters.TryPushBack(1));
+    artifact.program[0] = material::MaterialConstantInstruction{};
+    artifact.program[0].op = material::MaterialConstantOp::Parameter;
+    artifact.program[0].components = 4;
+    artifact.program[0].immediates[material::MaterialConstantTableImmediate] = 1;
+    const auto fill = [&](Array<material::MaterialParameterInfo>& out, uint32 texture,
+                          double value) noexcept {
+        if (!out.TryEmplaceBack(bench.allocator) || !out.TryEmplaceBack(bench.allocator)) {
+            return false;
+        }
+
+        out[0].key.parameterId = Guid{1, 0};
+        out[0].type = material::MaterialParameterType::Texture;
+        out[0].texture = texture;
+        out[1].key.parameterId = Guid{2, 0};
+        out[1].type = material::MaterialParameterType::Vector;
+        out[1].defaults[0] = value;
+        return true;
+    };
+    Array<material::MaterialParameterInfo> same(bench.allocator);
+    Array<material::MaterialParameterInfo> otherTexture(bench.allocator);
+    Array<material::MaterialParameterInfo> otherValue(bench.allocator);
+    REQUIRE((fill(material.parameters, 0, 0.5) && fill(same, 0, 0.5) &&
+             fill(otherTexture, 1, 0.5) && fill(otherValue, 1, 0.75)));
+    REQUIRE(bench.AddMaterial(Material(0), material));
+    const render::RenderMaterial& row = *bench.materials.Find(Material(0));
+    REQUIRE(row.verdict == RenderMaterialVerdict::Draw);
+    REQUIRE((row.textureReferences.Size() == 1 && row.constants.Size() == 4));
+    CHECK(row.textureReferences[0] == 0 && row.constants[0] == 0.5f);
+    bench.materials.ClearChanged();
+
+    render::RenderMaterialUpdate update;
+    update.id = Material(0);
+    update.textures = material.textures.View();
+    update.parameters = same.View();
+    const uint64 structure = row.structureRevision;
+    uint64 revision = row.revision;
+    uint64 shadow = row.shadowRevision;
+    REQUIRE(bench.materials.Update(update));
+    CHECK(row.revision == revision && row.shadowRevision == shadow);
+
+    update.parameters = otherTexture.View();
+    REQUIRE(bench.materials.Update(update));
+    CHECK(row.textureReferences[0] == 1 && row.revision == revision + 1 &&
+          row.shadowRevision > shadow);
+
+    revision = row.revision;
+    shadow = row.shadowRevision;
+    update.parameters = otherValue.View();
+    REQUIRE(bench.materials.Update(update));
+    CHECK(row.constants[0] == 0.75f && row.revision == revision + 1 && row.shadowRevision > shadow);
+    CHECK(row.structureRevision == structure);
+    CHECK(bench.materials.ChangeOf(Material(0)) == render::RenderMaterialChange::ShadowValues);
+}
+
 // 판정 문맥을 다시 걸면 판정이 같아도 모든 머티리얼의 구조 번호와 모든 행의 번호가 오른다(셰이더
 // 집합이 바뀌었을 수 있다). 파라미터 수가 다른 갱신은 거부한다. 한 packet에서 지우고 같은 칸에
 // 다시 넣으면 목록에는 새 id만 있다.

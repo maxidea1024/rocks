@@ -143,7 +143,7 @@ struct RendererMaterialContext {
 struct RenderMaterial {
     explicit RenderMaterial(Allocator& allocator) noexcept
         : textures(allocator), subsurfaceProfiles(allocator), sparseVolumeTextures(allocator),
-          constants(allocator) {
+          textureReferences(allocator), constants(allocator) {
     }
 
     Span<const material::MaterialParameterInfo> parameters;
@@ -169,6 +169,10 @@ struct RenderMaterial {
     material::MaterialRenderState state;
     // 셰이더 묶음 id(MaterialShaderBundleId(artifact.shaderSetId))다.
     uint64 bundleId = 0;
+    // artifact 텍스처 slot마다 지금 읽는 textures·sparseVolumeTextures 번호다
+    // (MaterialTextureReference). 목록은 그대로 두고 파라미터가 가리키는 번호만 바꾼 갱신을
+    // 알아본다.
+    Array<uint32> textureReferences;
     // 상수 블록 float(floatVectors × 4 — 상수 블록 byte 그대로)다.
     Array<float> constants;
     RenderMaterialVerdict verdict = RenderMaterialVerdict::Wait;

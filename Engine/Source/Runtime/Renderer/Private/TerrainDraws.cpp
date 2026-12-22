@@ -1,5 +1,6 @@
 #include <Renderer/TerrainDraws.h>
 
+#include <Core/Math/MathUtility.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/TerrainLod.h>
@@ -117,10 +118,19 @@ Result<void> AppendTerrainShadowDraws(const RenderTerrainTable& table,
         }
 
         if (split) {
+            // 머티리얼 셰이더로 그리는데 Terrain 셰이더가 없으면 GPU 쪽이 엔진 기본으로 바꿔
+            // 그린다(TerrainPassesOf). 여기서는 알 수 없으므로 둘 중 늦은 번호를 쓴다(번호는 표
+            // 전체에서 커지기만 하므로 어느 쪽이 바뀌어도 달라진다).
+            uint64 materialRevision = pick.material->shadowRevision;
+            const RenderMaterial* engineDefault = materials.FindEngineDefault();
+            if (item.pass == MeshPass::ShadowMaterial && engineDefault != nullptr) {
+                materialRevision = math::Max(materialRevision, engineDefault->shadowRevision);
+            }
+
             const ShadowStaticCaster caster{
                 TerrainShadowCasterRowBit | row,
                 TerrainShadowShapeFrame(table.Revision(row), desc.heightmapRevision, lod),
-                pick.material->shadowRevision};
+                materialRevision};
             if (auto pushed = staticCasters.TryPushBack(caster); !pushed) {
                 return pushed;
             }

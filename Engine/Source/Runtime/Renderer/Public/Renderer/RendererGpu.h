@@ -1773,7 +1773,7 @@ private:
         // (45.2.11절 TNR1c0 — 구조가 같으면 상수·텍스처만 바꾼다).
         uint64 revision = 0;
         uint64 structureRevision = 0;
-        // 자원·셰이더를 갖췄는가(아니면 그리지 않는다 — 실패는 revision마다 한 번 로그).
+        // 자원·셰이더를 갖췄는가(아니면 그리지 않는다 — 실패는 구조가 바뀔 때마다 한 번 로그).
         bool ready = false;
         graphics::ConstantBufferHandle constants;
         // 경로별 base pass다(25.4절 RS2b): base는 ForwardOpaque(Project 라이브러리 경로에
@@ -1831,16 +1831,17 @@ private:
         ShaderBindingMap decalConstants[DecalPassCount];
         bool hasDecal[DecalPassCount] = {};
         // 광원 함수 atlas slot PS(32.14.7절 RS9e4 — atlas 호환 LightFunction 영역만)와 없다고
-        // 알렸는가(revision마다 한 번)다.
+        // 알렸는가(구조가 바뀔 때마다 한 번)다.
         MaterialPassShaders lightFunction;
         bool hasLightFunction = false;
         bool lightFunctionFailureReported = false;
-        // 볼륨 머티리얼 voxel화(40.5i절 VF5 — Volume 영역만)와 없다고 알렸는가(revision마다 한
-        // 번)다.
+        // 볼륨 머티리얼 voxel화(40.5i절 VF5 — Volume 영역만)와 없다고 알렸는가(구조가 바뀔 때마다
+        // 한 번)다.
         MaterialPassShaders volumetricFogVoxelize;
         bool hasVolumetricFogVoxelize = false;
         bool volumetricFogVoxelizeFailureReported = false;
-        // 볼륨 구름 추적 PS(44.5b절 VC2 — Volume 영역만)와 없다고 알렸는가(revision마다 한 번)다.
+        // 볼륨 구름 추적 PS(44.5b절 VC2 — Volume 영역만)와 없다고 알렸는가(구조가 바뀔 때마다 한
+        // 번)다.
         MaterialPassShaders volumetricCloud;
         bool hasVolumetricCloud = false;
         bool volumetricCloudFailureReported = false;
@@ -1860,7 +1861,8 @@ private:
         MaterialPassShaders volumetricCloudShadow;
         bool hasVolumetricCloudShadow = false;
         // 이종 볼륨 단일 산란 CS(47.5b절 HV2 — Volume 영역, 형식이 compute·typed UAV load를
-        // 컴파일했을 때만)와 HeterogeneousVolume 상수 지도, 없다고 알렸는가(revision마다 한 번)다.
+        // 컴파일했을 때만)와 HeterogeneousVolume 상수 지도, 없다고 알렸는가(구조가 바뀔 때마다 한
+        // 번)다.
         MaterialPassShaders heterogeneousVolume;
         ShaderBindingMap heterogeneousVolumeConstants;
         // 조명 캐시 CS와 그 상수 지도(47.5c절 HV3 — 단일 산란 CS와 같은 형식 조건, 둘이 함께 있어야
@@ -1870,7 +1872,7 @@ private:
         bool hasHeterogeneousVolume = false;
         bool heterogeneousVolumeFailureReported = false;
         // Beer 그림자 맵 CS와 그 상수 지도(47.5e절 HV6a — 같은 형식 조건, 옛 쿠킹이면 없다), 없다고
-        // 알렸는가(revision마다 한 번)다.
+        // 알렸는가(구조가 바뀔 때마다 한 번)다.
         MaterialPassShaders heterogeneousVolumeShadow;
         ShaderBindingMap heterogeneousVolumeShadowConstants;
         bool hasHeterogeneousVolumeShadow = false;
@@ -1881,14 +1883,14 @@ private:
         bool hasHeterogeneousVolumeAvsmShadow = false;
         bool heterogeneousVolumeShadowFailureReported = false;
         // voxel 격자 래스터 CS와 그 상수 지도(47.5f절 HV7b1 — 같은 형식 조건, 옛 쿠킹이면 없다),
-        // 없다고 알렸는가(revision마다 한 번)다.
+        // 없다고 알렸는가(구조가 바뀔 때마다 한 번)다.
         MaterialPassShaders heterogeneousVolumeGridRasterize;
         ShaderBindingMap heterogeneousVolumeGridRasterizeConstants;
         bool hasHeterogeneousVolumeGridRasterize = false;
         bool heterogeneousVolumeGridFailureReported = false;
         // preshading 굽기 CS(47.5f절 HV7a — 형식 퍼뮤테이션마다, HeterogeneousVolumeBakeFormat
         // 순서, 같은 형식 조건)와 상수 지도, 연 형식 bit(옛 쿠킹이면 0), preshading으로 그리지
-        // 못한다고 알렸는가(revision마다 한 번)다.
+        // 못한다고 알렸는가(구조가 바뀔 때마다 한 번)다.
         MaterialPassShaders heterogeneousVolumeBakeR16;
         MaterialPassShaders heterogeneousVolumeBakeR11G11B10;
         MaterialPassShaders heterogeneousVolumeBakeRgba16;
@@ -1899,13 +1901,13 @@ private:
         // slot은 null이고 sparseVolumeSlots에 있다(48.10절 4).
         Array<RenderHandle> textures;
         Array<MaterialSparseVolumeSlot> sparseVolumeSlots;
-        // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
+        // 그리기 기록 실패(텍스처 import 등)를 알렸는가(값이나 구조가 바뀔 때마다 한 번).
         bool recordFailureReported = false;
-        // decal을 그리지 못한다고 알린 원인 bit다(DecalDrawFailure* — 원인마다 revision마다 한 번,
-        // 30.5절 RS7d2·RS7d3).
+        // decal을 그리지 못한다고 알린 원인 bit다(DecalDrawFailure* — 원인마다 구조가 바뀔 때마다
+        // 한 번, 30.5절 RS7d2·RS7d3).
         uint8 decalFailuresReported = 0;
-        // GBuffer D 그리기를 뺀다고 알린 원인 bit다(GBufferDrawFailure* — 원인마다 revision마다 한
-        // 번, 32.3절 RS9a1).
+        // GBuffer D 그리기를 뺀다고 알린 원인 bit다(GBufferDrawFailure* — 원인마다 구조가 바뀔
+        // 때마다 한 번, 32.3절 RS9a1).
         uint8 gbufferFailuresReported = 0;
         // 머티리얼 shading model 비트 집합이다(MaterialShaderTraitsFixed::shadingModels — view
         // shading model mask, 32.6.13절 RS9b2b).
@@ -1913,7 +1915,7 @@ private:
         // SkinnedMesh 정점 입력의 메시 pass다(38.5a절 RS12a — 메시 pass 셰이더만 채운다,
         // 텍스처·상수는 이 항목 것). 묶음에 SkinnedMesh pass가 없으면 null이다.
         UniquePtr<MaterialGpu> skinned;
-        // skinned 그리기를 엔진 기본 머티리얼로 대체한다고 알렸는가(revision마다 한 번)다.
+        // skinned 그리기를 엔진 기본 머티리얼로 대체한다고 알렸는가(구조가 바뀔 때마다 한 번)다.
         bool skinnedFallbackReported = false;
         // SkinnedMeshMorph 정점 입력의 메시 pass와 대체 알림이다(38.5c절 RS12c — skinned와 같은
         // 규칙).

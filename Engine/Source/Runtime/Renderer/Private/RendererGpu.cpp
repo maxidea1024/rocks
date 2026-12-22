@@ -4066,18 +4066,36 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         return current->ready ? current : nullptr;
     }
 
+    // 자리를 잡지 못한 것은 이 revision의 실패로 적지 않는다(다음 프레임에 다시 한다).
+    const auto outOfMemory = [this, &id]() noexcept -> MaterialGpu* {
+        if (!materialAllocationReported_) {
+            Log::Error(LogRenderer,
+                       "Render material {Index}:{Generation} GPU state could not be "
+                       "allocated; its sections are not drawn",
+                       id.slot.index, id.slot.generation);
+            materialAllocationReported_ = true;
+        }
+
+        return nullptr;
+    };
+
     // 구조가 같으면 연 셰이더를 그대로 두고 값만 바꾼다(45.2.11절 TNR1c0). 옛 상수 버퍼는 같은
     // 그래프의 앞 장면 그리기가 가리킬 수 있어 놓을 목록에 둔다. 준비하지 못한 머티리얼은 까닭이
     // 값이었을 수 있어 아래에서 처음부터 다시 만든다.
     if (current != nullptr && current->ready &&
         current->structureRevision == found->structureRevision) {
+        if (!retiringMaterials_.TryEnsureCapacity(retiringMaterials_.Size() + 1)) {
+            return outOfMemory();
+        }
+
+        materialAllocationReported_ = false;
         current->revision = found->revision;
+        // 새 값(텍스처)의 기록 실패는 앞 값의 실패와 다른 일이므로 다시 알린다.
+        current->recordFailureReported = false;
         ++materialValueUpdates_;
         graphics::ConstantBufferHandle replaced;
-        const char* reason = retiringMaterials_.TryEnsureCapacity(retiringMaterials_.Size() + 1)
-                                 ? FillMaterialValues(device, *found, *current, replaced)
-                                 : "out of memory";
-        if (reason != nullptr) {
+        if (const char* reason = FillMaterialValues(device, *found, *current, replaced);
+            reason != nullptr) {
             current->ready = false;
             return fail(reason);
         }
@@ -4095,15 +4113,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     auto made = UniquePtr<MaterialGpu>::TryMake(*allocator_, *allocator_);
     if (!made || (row >= materials_.Size() && !materials_.TryResize(row + 1)) ||
         !retiringMaterials_.TryEnsureCapacity(retiringMaterials_.Size() + 1)) {
-        if (!materialAllocationReported_) {
-            Log::Error(LogRenderer,
-                       "Render material {Index}:{Generation} GPU state could not be "
-                       "allocated; its sections are not drawn",
-                       id.slot.index, id.slot.generation);
-            materialAllocationReported_ = true;
-        }
-
-        return nullptr;
+        return outOfMemory();
     }
 
     materialAllocationReported_ = false;
@@ -6035,7 +6045,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 건너뛰었는가다 (30.3절 RS7b4 — 건너뛰었으면 그 capture를 다시 찍게 렌더러에 되돌린다).
     bool recordingCaptureView = false;
     bool captureDrawsPending = false;
+    // 다음 프레임에 다시 하면 그려질 수 있는 메시 그리기를 뺐는가다(버퍼 Pending, 자리 잡기·기록
+    // 실패). 그림자 캐시가 읽는다: 그리기를 뺀 채 구운 항목을 완전하다고 두면, 버퍼가 준비돼도
+    // caster 서명이 그대로라 그 메시 그림자가 빠진 채 남는다. 셰이더 없음·Failed처럼 되풀이해도
+    // 같은 것은 넣지 않는다(매 프레임 다시 굽지 않게).
+    bool drawsRetryable = false;
+    const auto noteRetryable = [&drawsRetryable]() noexcept { drawsRetryable = true; };
     const auto notePending = [&](RenderResourceState state) noexcept {
+        if (state == RenderResourceState::Pending) {
+            noteRetryable();
+        }
+
         if (recordingCaptureView && state == RenderResourceState::Pending) {
             captureDrawsPending = true;
         }
@@ -6222,6 +6242,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 ReportMeshState(batch.mesh, skinnedState);
                 if (!streamsReady || skinnedState != RenderResourceState::Ready) {
                     notePending(streamsReady ? skinnedState : RenderResourceState::Failed);
+                    if (!streamsReady) {
+                        noteRetryable();
+                    }
+
                     continue;
                 }
 
@@ -6235,6 +6259,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                "Render mesh {Index}:{Generation} skinned draw could not be "
                                "recorded; skipped",
                                batch.mesh.slot.index, batch.mesh.slot.generation);
+                    noteRetryable();
                     continue;
                 }
 
@@ -6259,6 +6284,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                "Render mesh {Index}:{Generation} skinned vertex streams could not "
                                "be imported; skipped",
                                batch.mesh.slot.index, batch.mesh.slot.generation);
+                    noteRetryable();
                     continue;
                 }
 
@@ -6311,6 +6337,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 Log::Error(LogRenderer,
                            "Render mesh {Index}:{Generation} draw could not be recorded; skipped",
                            batch.mesh.slot.index, batch.mesh.slot.generation);
+                noteRetryable();
                 continue;
             }
 
@@ -6459,6 +6486,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
+            // 머티리얼 자원 자리를 잡지 못했다(그 밖의 준비 실패는 다음 revision까지 같다).
+            if (material == nullptr && materialAllocationReported_) {
+                noteRetryable();
+            }
+
             if (mesh == nullptr || material == nullptr || passes == nullptr ||
                 (pass == MeshPass::MaterialDepth && !passes->hasDepth) ||
                 (pass == MeshPass::ShadowMaterial && !passes->hasShadow) ||
@@ -6570,6 +6602,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             ReportMeshState(batch.mesh, state);
             if (!streamsReady || state != RenderResourceState::Ready) {
                 notePending(state);
+                if (!streamsReady) {
+                    noteRetryable();
+                }
+
                 continue;
             }
 
@@ -6765,6 +6801,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     material->recordFailureReported = true;
                 }
 
+                noteRetryable();
                 continue;
             }
 
@@ -6929,6 +6966,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (cacheMode == ShadowCacheMode::Refresh) {
                 // 정적 몫을 캐시 텍스처(타일 크기, 지우기 1)에 그린다.
                 GraphPassAccesses staticAccesses(graph);
+                drawsRetryable = false;
                 auto staticDepth = recordDraws(
                     MeshPass::ShadowDepth, batches.Slice(range.depthOffset, range.depthStaticCount),
                     staticAccesses);
@@ -6949,6 +6987,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     staticMaterial = made.Value();
                 }
 
+                const bool meshesIncomplete = drawsRetryable;
                 // 지형은 정적 caster라 Refresh 정적 pass에 그린다(45.2.10절 TNR1b3b2 — Reuse면
                 // 캐시가 갖고 있다). 덜 그리면 항목을 불완전으로 두어 다음 프레임에 다시 그린다.
                 TerrainDrawRequest staticTerrainRequest;
@@ -7018,8 +7057,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return Result<void>::Failure(added.Error());
                 }
 
-                if (auto exported = ExportShadowCacheEntry(graph, buffers, shadowFrame, cachePlan,
-                                                           index, !terrainIncomplete);
+                if (auto exported =
+                        ExportShadowCacheEntry(graph, buffers, shadowFrame, cachePlan, index,
+                                               !terrainIncomplete && !meshesIncomplete);
                     !exported) {
                     return exported;
                 }

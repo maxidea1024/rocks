@@ -606,6 +606,17 @@ TEST(Renderer_TerrainShadowCasters) {
     CHECK(casters[0] == kept[0]);
     CHECK(casters[1].shapeFrame == kept[1].shapeFrame && !(casters[1] == kept[1]));
 
+    // 엔진 기본을 바꾸면 머티리얼 셰이더로 그리는 caster의 서명이 바뀐다(Terrain 셰이더가 없는
+    // 머티리얼은 GPU 쪽이 엔진 기본으로 바꿔 그린다). 위치 전용 caster는 그대로다.
+    const render::ShadowStaticCaster beforeDefault = casters[1];
+    REQUIRE(bench.materials.table.SetEngineDefault(TwoSidedMaterialId));
+    items.Clear();
+    casters.Clear();
+    REQUIRE(render::AppendTerrainShadowDraws(bench.table, bench.materials.table, Cascade(1000.0),
+                                             block.View(), true, items, casters));
+    REQUIRE(casters.Size() == 2);
+    CHECK(casters[0] == kept[0] && !(casters[1] == beforeDefault));
+
     // 나누지 않는 view는 서명이 없다.
     items.Clear();
     casters.Clear();
