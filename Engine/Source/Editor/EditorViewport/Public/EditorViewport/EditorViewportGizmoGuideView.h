@@ -24,9 +24,11 @@ namespace rocks::editor {
 // 자식이다.
 //
 // 사용 예(레벨 viewport 패널):
-//   guide_ = SharedPtr<EditorViewportGizmoGuideView>::TryMake(allocator, allocator,
-//   shaper).Value(); (void)guide_->Initialize(); (void)TryAddChild(guide_);                 //
-//   viewport 다음 guide_->SetGuide(guide, viewport_->DpiScale());
+//   auto made = SharedPtr<EditorViewportGizmoGuideView>::TryMake(allocator, allocator, shaper);
+//   guide_ = made.Value();
+//   (void)guide_->Initialize();
+//   (void)TryAddChild(guide_); // viewport 다음
+//   guide_->SetGuide(guide, viewport_->DpiScale());
 //
 // 수명: allocator는 요소보다 오래 산다. UI 스레드 전용이다.
 class ROCKS_EDITORVIEWPORT_API EditorViewportGizmoGuideView final : public ui::Element {
@@ -39,8 +41,8 @@ public:
     Result<void> Initialize() noexcept;
 
     // 보일 가이드를 바꾼다(빈 값이면 지운다). dpiScale은 논리 픽셀당 물리 픽셀이다(가이드는 물리
-    // 픽셀이다). 같은 값이면 아무 일도 없고, 글은 바뀐 때만 다시 셰이핑한다. 글을 만들지 못하면
-    // Warning을 남기고 글 없이 그린다.
+    // 픽셀이다). 같은 값이면 아무 일도 없고, 글은 바뀐 때만 다시 셰이핑한다. 글을 만들거나 놓지
+    // 못하면 Warning을 남기고 다음에 바뀔 때까지 글 없이 그린다.
     void SetGuide(const Optional<EditorViewportGizmoGuide>& guide, float dpiScale) noexcept;
 
     const Optional<EditorViewportGizmoGuide>& Guide() const noexcept {
@@ -58,6 +60,8 @@ private:
     bool IsLabelShown() const noexcept;
     // 가이드의 값 글을 레이블에 묶는다(글이 같으면 그대로).
     Result<void> BindLabel() noexcept;
+    // 값 글을 이 가이드 동안 그리지 않는다(Warning).
+    void DropLabel(ErrorCode error) noexcept;
     Result<void> PlaceLabel(const ui::Geometry& geometry) noexcept;
     // 물리 픽셀 → 이 요소의 로컬 좌표다.
     Vec2 ToLocal(const Vec2d& pixel) const noexcept;
@@ -72,6 +76,8 @@ private:
     // 레이블에 묶인 글이다.
     String text_;
     float dpiScale_ = 1.0f;
+    // 지금 가이드의 값 글을 만들거나 놓지 못했다.
+    bool labelFailed_ = false;
 };
 
 } // namespace rocks::editor

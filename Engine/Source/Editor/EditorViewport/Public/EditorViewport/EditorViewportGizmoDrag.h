@@ -15,7 +15,7 @@ struct EditorViewportGizmoDelta {
     Vec3d translation{};
     // world 회전(틀 원점 둘레)이다.
     Quatd rotation = Quatd::Identity();
-    // 틀 축(X·Y·Z)별 크기 비다(잡지 않은 축은 1, 0 이상).
+    // 틀 축(X·Y·Z)별 크기 비다(잡지 않은 축은 1, 원점을 지나 끌면 음수).
     Vec3d scale{1.0, 1.0, 1.0};
 };
 

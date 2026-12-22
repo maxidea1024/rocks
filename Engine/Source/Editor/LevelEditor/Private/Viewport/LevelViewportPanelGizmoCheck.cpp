@@ -149,6 +149,7 @@ bool LevelViewportPanel::CheckGizmoGuides(const PanelSelfCheckContext& context) 
             continue;
         }
 
+        const usize undoStart = document->History().UndoCount();
         pointer.pixel += drag.moved * dpi;
         gizmo_->OnLeftDrag(pointer);
         expect(context.drawFrames.Execute(), "the shell draws while the gizmo is dragged");
@@ -162,6 +163,11 @@ bool LevelViewportPanel::CheckGizmoGuides(const PanelSelfCheckContext& context) 
         gizmo_->OnLeftUp(pointer);
         gizmo_->OnHover(Optional<EditorViewportPointer>());
         expect(!guide_->Guide().HasValue(), "releasing the gizmo hides its guide");
+        if (!expect(document->History().UndoCount() == undoStart + 1,
+                    "a gizmo drag records one transaction")) {
+            continue;
+        }
+
         // 다음 끌기는 큐브의 처음 자리·회전에서 시작한다.
         CommandHeader header;
         header.document = document->Id();

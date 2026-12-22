@@ -31,7 +31,7 @@ constexpr float GuideOutlineSaturation = 0.5f;
 constexpr float GuideOutlineValue = 2.0f;
 // arcball 채움 알파다.
 constexpr float GuideArcballAlpha = 0.1f;
-// 값 글 상자의 반 크기(최소 폭 80·높이 28)다. 폭이 넓은 글은 화면에 두는 쪽이 다시 맞춘다.
+// 값 글 상자의 반 크기(최소 폭 80·높이 28)다. 폭이 넓은 글은 그만큼 틈이 준다.
 constexpr double GuideLabelHalfWidth = 40.0;
 constexpr double GuideLabelHalfHeight = 14.0;
 // 상자와 축·고리 사이 틈이다.

@@ -10,6 +10,7 @@
 #include <UiCore/ColorRef.h>
 #include <UiCore/LineStyle.h>
 #include <UiCore/PaintList.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -92,14 +93,10 @@ void EditorViewportGizmoGuideView::SetGuide(const Optional<EditorViewportGizmoGu
 
     guide_ = guide;
     dpiScale_ = dpiScale;
+    labelFailed_ = false;
     if (box_) {
         if (auto bound = BindLabel(); !bound) {
-            Log::Warning(LogEditorViewport,
-                         "The gizmo value could not be shown ({Error}); the guide is drawn without "
-                         "it",
-                         ErrorCodeName(bound.Error()));
-            text_.Clear();
-            guide_->label = EditorViewportGizmoGuideLabel{};
+            DropLabel(bound.Error());
         }
 
         box_->SetVisibility(IsLabelShown() ? ui::Visibility::HitTestInvisible
@@ -111,7 +108,16 @@ void EditorViewportGizmoGuideView::SetGuide(const Optional<EditorViewportGizmoGu
 }
 
 bool EditorViewportGizmoGuideView::IsLabelShown() const noexcept {
-    return guide_ && guide_->label.kind != EditorViewportGizmoGuideValue::None;
+    return !labelFailed_ && guide_ && guide_->label.kind != EditorViewportGizmoGuideValue::None;
+}
+
+void EditorViewportGizmoGuideView::DropLabel(ErrorCode error) noexcept {
+    Log::Warning(LogEditorViewport,
+                 "The gizmo value could not be shown ({Error}); the guide is drawn without it",
+                 ErrorCodeName(error));
+    // guide_는 받은 그대로 둔다(같은 가이드가 다시 오면 다시 시도하지 않는다).
+    text_.Clear();
+    labelFailed_ = true;
 }
 
 StringView EditorViewportGizmoGuideView::LabelText() const noexcept {
@@ -148,7 +154,15 @@ Vec2 EditorViewportGizmoGuideView::ComputeDesiredSize(float) const noexcept {
 
 Result<void> EditorViewportGizmoGuideView::Arrange(const ui::Geometry& geometry) noexcept {
     SetGeometry(geometry);
-    return IsLabelShown() && box_ ? PlaceLabel(geometry) : Result<void>::Success();
+    if (IsLabelShown() && box_) {
+        // 보조 그림이라 값 글의 실패가 창 배치를 막지 않는다.
+        if (auto placed = PlaceLabel(geometry); !placed) {
+            DropLabel(placed.Error());
+            box_->SetVisibility(ui::Visibility::Collapsed);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> EditorViewportGizmoGuideView::PlaceLabel(const ui::Geometry& geometry) noexcept {

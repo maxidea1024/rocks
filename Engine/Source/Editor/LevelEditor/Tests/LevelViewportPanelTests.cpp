@@ -622,10 +622,11 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     REQUIRE(guide->Guide());
     CHECK(guide->Guide()->lineCount == 1);
     CHECK(guide->LabelText() != "0.0 cm");
-    // 값 글 상자까지 배치·그리기가 된다.
+    // 값 글 상자까지 배치된다(그리기는 셸 self-check가 본다).
     clock.Advance(ViewportPanelFrameSeconds);
     app.BeginFrame();
     REQUIRE(app.PrepareLayout(ui::Geometry::Root(ViewportPanelFrameSize, {}), 1));
+    CHECK(!guide->LabelText().IsEmpty());
     gizmo->OnLeftUp(pointer);
     CHECK(!guide->Guide());
     CHECK(guide->LabelText().IsEmpty());
