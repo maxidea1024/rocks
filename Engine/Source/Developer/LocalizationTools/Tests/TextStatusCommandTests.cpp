@@ -249,7 +249,7 @@ TEST(TextStatus_CultureOptionAndNoCultures) {
 TEST(TextStatus_SourceMergeFailure) {
     CommandScratch scratch;
     const String root = RootArgument(scratch);
-    scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", "{}\n");
+    scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", PluginDescriptorText);
     MakeCleanRepository(scratch);
     Sync(root);
     scratch.Write("Engine/Plugins/Tools/Zed/Content/Localization/en/Zed.json5",

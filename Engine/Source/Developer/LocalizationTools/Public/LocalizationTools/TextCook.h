@@ -23,8 +23,12 @@ struct TextCookDesc {
     // 먼저).
     Span<const StringView> roots;
     // 넣을 domain(번역 파일 이름)이다(TextCatalogReadScope::domains 규칙 — byte 순 엄격 증가). 비면
-    // 모든 domain이다. 메타데이터(Meta)는 언제나 넣지 않는다.
+    // 모든 domain이다. 메타데이터(Meta)는 언제나 넣지 않고, 도구 모듈의 문구는 toolTexts도 참이어야
+    // 넣는다(domain을 골라도 같다).
     Span<const StringView> domains;
+    // 참이면 도구 모듈의 코드 문구도 넣는다. 게임 쿠킹은 거짓이다(TextCatalogReadScope::toolTexts —
+    // 7.6절 "LZ5b2b 구현 규칙").
+    bool toolTexts = false;
     // 쿠킹할 언어다(정규화 태그, 원문 언어 en·pseudo 아님, 같은 언어 두 번 아님). 순서는 상관없다
     // (태그 byte 순으로 읽고 쓴다). 비어도 en.textcat은 쓴다.
     Span<const CultureTag> cultures;

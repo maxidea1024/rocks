@@ -697,6 +697,86 @@ TEST(TextSync_KeyMovedToAnotherModuleFollowsInLanguageFiles) {
     CHECK(removed == 2);
 }
 
+// 도구 domain의 파일 머리에만 use가 있고, 같은 키는 이름이 뒤인 게임 domain이 갖는다. 언어 항목은
+// 게임 domain 파일로 따라간다(LZ5b2b).
+TEST(TextSync_GameModulesOwnKeysSharedWithTools) {
+    SyncScratch scratch;
+    TextSyncRoot first = MakeRoot(scratch, "Loc");
+    TextSyncDomain& onlyTool = AddDomain(first, "AEditor");
+    onlyTool.use = TextDomainUse::Tools;
+    AddText(onlyTool, "Common.Ok", "OK");
+    AddText(onlyTool, "Editor.Title", "Editor");
+    scratch.MakeFolder("Loc/fr");
+    (void)Sync(first);
+    CHECK(scratch.Read("Loc/en/AEditor.json5")
+              .View()
+              .Contains("\"domain\": \"AEditor\",\n  \"use\": \"tools\",\n  \"texts\": {"));
+    CHECK(!scratch.Read("Loc/fr/AEditor.json5").View().Contains("\"use\""));
+    scratch.Write("Loc/fr/AEditor.json5",
+                  "{format: 1, culture: 'fr', domain: 'AEditor', texts: {"
+                  "'Common.Ok': {text: 'Bien', translatedFrom: 'OK', state: 'reviewed'}}}");
+
+    TextSyncRoot second = MakeRoot(scratch, "Loc");
+    TextSyncDomain& tool = AddDomain(second, "AEditor");
+    tool.use = TextDomainUse::Tools;
+    AddText(tool, "Common.Ok", "OK");
+    AddText(tool, "Editor.Title", "Editor");
+    AddText(AddDomain(second, "ZRuntime"), "Common.Ok", "OK");
+    const TextSyncResult result = Sync(second);
+    CHECK(result.errorCount == 0);
+    const String game = scratch.Read("Loc/en/ZRuntime.json5");
+    CHECK(game.View().Contains("Common.Ok"));
+    CHECK(!game.View().Contains("\"use\""));
+    CHECK(!scratch.Read("Loc/en/AEditor.json5").View().Contains("Common.Ok"));
+    CHECK(scratch.Read("Loc/fr/ZRuntime.json5").View().Contains("\"text\": \"Bien\""));
+}
+
+// 앞 루트의 도구 키를 뒤 루트의 게임 모듈이 쓰면 그 자리 오류이고, 뒤 루트의 도구 모듈이 쓰면
+// 오류가 아니다. 메타데이터·에셋 domain에는 쓰임이 없다(LZ5b2b).
+TEST(TextSync_GameModuleCannotUseAnEarlierRootsToolKey) {
+    SyncScratch scratch;
+    TextSyncRoot roots[2] = {MakeRoot(scratch, "Engine"), MakeRoot(scratch, "Project")};
+    TextSyncDomain& editor = AddDomain(roots[0], "Inspector");
+    editor.use = TextDomainUse::Tools;
+    AddText(editor, "Inspector.None", "None");
+    TextSyncDomain& projectEditor = AddDomain(roots[1], "GameEditor");
+    projectEditor.use = TextDomainUse::Tools;
+    AddText(projectEditor, "Inspector.None", "None");
+    TextSyncResult allowed;
+    CHECK(SyncTextFiles(platform::PhysicalFileSystem(), Span<const TextSyncRoot>(roots), Today,
+                        allowed));
+    CHECK(allowed.errorCount == 0);
+
+    AddText(AddDomain(roots[1], "Game"), "Inspector.None", "None");
+    TextSyncResult rejected;
+    CHECK(SyncTextFiles(platform::PhysicalFileSystem(), Span<const TextSyncRoot>(roots), Today,
+                        rejected));
+    REQUIRE(rejected.errorCount == 1);
+    CHECK(rejected.changes.IsEmpty());
+    CHECK(rejected.diagnostics[0].line == 1);
+    CHECK(rejected.diagnostics[0].message.View() ==
+          "text key 'Inspector.None' belongs to a tool module of an earlier root, so a cooked game "
+          "would not have its translation; use a key of this module");
+
+    TextSyncRoot scoped = MakeRoot(scratch, "Scoped");
+    TextSyncDomain metadata;
+    CHECK(metadata.name.TryAssign("Alpha"));
+    metadata.use = TextDomainUse::Tools;
+    CHECK(scoped.metadataDomains.TryPushBack(Move(metadata)));
+    TextSyncResult contract;
+    CHECK(SyncTextFiles(platform::PhysicalFileSystem(), Span<const TextSyncRoot>(&scoped, 1), Today,
+                        contract, TextSyncMode::Write, TextSyncMetadata::Sync)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(scoped.metadataDomains.TryRemoveAt(0));
+    TextSyncDomain asset;
+    CHECK(asset.name.TryAssign("Heroes"));
+    asset.use = TextDomainUse::Tools;
+    CHECK(scoped.assetDomains.TryPushBack(Move(asset)));
+    CHECK(SyncTextFiles(platform::PhysicalFileSystem(), Span<const TextSyncRoot>(&scoped, 1), Today,
+                        contract, TextSyncMode::Write, TextSyncMetadata::Keep, TextSyncAssets::Sync)
+              .Error() == ErrorCode::InvalidArgument);
+}
+
 TEST(TextSync_ConflictingSourcesWriteNothing) {
     SyncScratch scratch;
     TextSyncRoot root = MakeRoot(scratch, "Loc");

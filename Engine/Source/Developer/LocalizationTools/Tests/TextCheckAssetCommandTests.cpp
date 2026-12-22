@@ -64,11 +64,11 @@ void MakeCheckAssetRepository(const CommandScratch& scratch) {
 // 엔진 플러그인 Zed(Zed.Name)와 프로젝트 플러그인 Pp(Pp.Buy)를 더한다.
 void AddCheckAssetPlugins(const CommandScratch& scratch) {
     const StringView rules = "// rules\n";
-    scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", "{}\n");
+    scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", PluginDescriptorText);
     scratch.Write("Engine/Plugins/Tools/Zed/Source/ZedMod/ZedMod.Build.cs", rules);
     scratch.Write("Engine/Plugins/Tools/Zed/Source/ZedMod/Zed.cpp",
                   "auto z = Loc(\"Zed.Name\", \"Zed\");\n");
-    scratch.Write("Proj/Plugins/Pp/Pp.rocksplugin", "{}\n");
+    scratch.Write("Proj/Plugins/Pp/Pp.rocksplugin", PluginDescriptorText);
     scratch.Write("Proj/Plugins/Pp/Source/PpMod/PpMod.Build.cs", rules);
     scratch.Write("Proj/Plugins/Pp/Source/PpMod/Pp.cpp", "auto p = Loc(\"Pp.Buy\", \"Buy\");\n");
 }

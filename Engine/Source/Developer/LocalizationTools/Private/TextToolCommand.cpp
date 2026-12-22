@@ -13,7 +13,11 @@
 #include <LocalizationTools/TextSync.h>
 #include <Platform/Fatal.h>
 #include <Platform/Path.h>
+#include <Projects/DescriptorValues.h>
 #include <Projects/EngineDirectory.h>
+#include <Projects/PluginDescriptor.h>
+#include <Projects/ProjectDescriptor.h>
+#include <Projects/ProjectLocation.h>
 #include <TextCatalog/CatalogFiles.h>
 
 namespace rocks {
@@ -23,9 +27,8 @@ namespace {
 constexpr StringView ToolRootOption = "--root=";
 constexpr StringView ToolProjectOption = "--project=";
 
-// 모듈 폴더 표시(`<폴더>.Build.cs`)와 플러그인 기술자 확장자다(7.3절 "루트와 모듈 찾기").
+// 모듈 폴더 표시(`<폴더>.Build.cs`)다(7.3절 "루트와 모듈 찾기").
 constexpr StringView ToolBuildRulesSuffix = ".Build.cs";
-constexpr StringView ToolPluginExtension = ".rocksplugin";
 
 // 모듈 폴더의 안정 ID 등록 파일 이름 끝이다(`<폴더>.rocksids.json` — 7.3절 "LZ5a2d2a 구현 규칙").
 constexpr StringView ToolStableIdsSuffix = ".rocksids.json";
@@ -53,6 +56,11 @@ constexpr char ToolPathSeparator = '/';
 // 저장소·프로젝트 안의 자리다.
 constexpr StringView ToolEngineFolder = "Engine";
 constexpr StringView ToolEngineSourceFolders[] = {"Core/Source", "Engine/Source", "Programs"};
+// 엔진 소스에서 도구 모듈(종류 Developer·Editor)의 폴더다(7.6절 "LZ5b2b 구현 규칙" — 폴더와 모듈
+// 종류가 같음은 정책 module-type-group이 지킨다).
+constexpr StringView ToolEngineToolFolders[] = {"Core/Source/Developer/", "Core/Source/Editor/",
+                                                "Engine/Source/Developer/",
+                                                "Engine/Source/Editor/"};
 constexpr StringView ToolEnginePluginsFolder = "Engine/Plugins";
 constexpr StringView ToolEngineLocalizationFolder = "Engine/Content/Localization";
 constexpr StringView ToolSourceFolder = "Source";
@@ -146,9 +154,10 @@ TextToolCommand::TextToolCommand(StringView name, StringView usage,
 TextToolCommand::TextToolCommand(StringView name, StringView usage, CommandletOutput& output,
                                  platform::FileSystem& files) noexcept
     : allocator_(TextAllocator()), files_(files), output_(output), name_(name), usage_(usage),
-      repository_(allocator_), project_(allocator_), failedPath_(allocator_), roots_(allocator_),
-      metadataModules_(allocator_), pluginNames_(allocator_), invariants_(allocator_),
-      shownDiagnostics_(allocator_), bytes_(allocator_) {
+      repository_(allocator_), project_(allocator_), failedPath_(allocator_),
+      toolModules_(allocator_), roots_(allocator_), metadataModules_(allocator_),
+      pluginNames_(allocator_), invariants_(allocator_), shownDiagnostics_(allocator_),
+      bytes_(allocator_) {
 }
 
 Result<int32> TextToolCommand::Failed(ErrorCode error) noexcept {
@@ -366,6 +375,10 @@ Result<void> TextToolCommand::Gather() noexcept {
         }
 
         if (walkCode_) {
+            if (auto read = ReadProjectModules(); !read) {
+                return read;
+            }
+
             if (auto walked = Walk(ToolSourceFolder, false, IndexNone, 0); !walked) {
                 return walked;
             }
@@ -440,6 +453,23 @@ Result<void> TextToolCommand::CollectPlugins(StringView folder) noexcept {
             continue;
         }
 
+        // 플러그인 기술자(FindPlugins가 찾은 `<폴더 이름>.rocksplugin`)다.
+        StringBuilder<ToolPathBytes> descriptor(allocator_);
+        descriptor.AppendFormat("{}/{}{}", plugin.View(), ToolLastName(plugin.View()),
+                                PluginDescriptorExtension);
+        String descriptorPath(allocator_);
+        if (auto built = descriptor.Status(); !built) {
+            return built;
+        }
+
+        if (auto joined = JoinPath(base_, descriptor.View(), descriptorPath); !joined) {
+            return joined;
+        }
+
+        if (auto read = ReadToolModules<PluginDescriptor>(descriptorPath.View()); !read) {
+            return read;
+        }
+
         String source(allocator_);
         if (auto joined = JoinPath(plugin.View(), ToolSourceFolder, source); !joined) {
             return joined;
@@ -451,6 +481,97 @@ Result<void> TextToolCommand::CollectPlugins(StringView folder) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+// 기술자는 Projects가 물리 파일 시스템에서 읽는다(files_는 쓰기 추적용 wrapper라 같은 파일이다).
+template <typename Descriptor>
+Result<void> TextToolCommand::ReadToolModules(StringView path) noexcept {
+    toolModules_.Clear();
+    Descriptor descriptor;
+    if (auto read = descriptor.TryRead(path); !read) {
+        if (read.Error() == ErrorCode::OutOfMemory) {
+            return read;
+        }
+
+        // 이유 문구는 `<경로>: <이유>`다. 경로는 진단 꼴로 다시 적는다.
+        StringView reason = descriptor.ErrorText();
+        constexpr StringView separator = ": ";
+        if (reason.StartsWith(path, StringComparison::CaseSensitive) &&
+            reason.ByteCount() > path.ByteCount() + separator.ByteCount()) {
+            const usize start = path.ByteCount() + separator.ByteCount();
+            reason = reason.SliceBytes(start, reason.ByteCount() - start);
+        }
+
+        ++scanErrors_;
+        return PrintDiagnostic(true, path, 0, 0, reason);
+    }
+
+    for (usize index = 0; index < descriptor.ModuleCount(); ++index) {
+        const ModuleDescriptor& module = descriptor.Module(index);
+        if (module.type != DescriptorModuleType::Developer &&
+            module.type != DescriptorModuleType::Editor) {
+            continue;
+        }
+
+        String name(allocator_);
+        if (auto assigned = name.TryAssign(module.name); !assigned) {
+            return assigned;
+        }
+
+        if (auto pushed = toolModules_.TryPushBack(Move(name)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TextToolCommand::ReadProjectModules() noexcept {
+    toolModules_.Clear();
+    String directory(allocator_);
+    String name(allocator_);
+    if (auto resolved = ResolveProjectArgument(project_.View(), directory, name); !resolved) {
+        // 기술자가 없는 프로젝트 폴더다: 모든 모듈을 게임 모듈로 본다(7.6절 "LZ5b2b 구현 규칙").
+        return resolved.Error() == ErrorCode::NotFound
+                   ? Result<void>::Success()
+                   : FailedAt(project_.View(), resolved.Error());
+    }
+
+    if (auto appended = name.TryAppend(ProjectDescriptorExtension); !appended) {
+        return appended;
+    }
+
+    String path(allocator_);
+    if (auto joined = JoinPath(project_.View(), name.View(), path); !joined) {
+        return joined;
+    }
+
+    return ReadToolModules<ProjectDescriptor>(path.View());
+}
+
+TextDomainUse TextToolCommand::ModuleUse(StringView relative, StringView name,
+                                         bool programs) const noexcept {
+    if (roots_.Size() - 1 == EngineRoot) {
+        if (programs) {
+            return TextDomainUse::Tools;
+        }
+
+        for (const StringView folder : ToolEngineToolFolders) {
+            if (relative.StartsWith(folder, StringComparison::CaseSensitive)) {
+                return TextDomainUse::Tools;
+            }
+        }
+
+        return TextDomainUse::Game;
+    }
+
+    for (const String& module : toolModules_) {
+        if (module.View() == name) {
+            return TextDomainUse::Tools;
+        }
+    }
+
+    return TextDomainUse::Game;
 }
 
 Result<void> TextToolCommand::TooDeep(StringView relative) noexcept {
@@ -476,7 +597,8 @@ Result<void> TextToolCommand::FindPlugins(StringView relative, Array<String>& pl
 
     Array<String> files(allocator_);
     bool exists = false;
-    if (auto listed = ListDirectoryFiles(files_, full.View(), ToolPluginExtension, files, exists);
+    if (auto listed =
+            ListDirectoryFiles(files_, full.View(), PluginDescriptorExtension, files, exists);
         !listed) {
         return FailedAt(full.View(), listed.Error());
     }
@@ -488,7 +610,7 @@ Result<void> TextToolCommand::FindPlugins(StringView relative, Array<String>& pl
     const StringView name = ToolLastName(relative);
     for (const String& file : files) {
         const StringView fileName = ToolLastName(file.View());
-        if (fileName.ByteCount() == name.ByteCount() + ToolPluginExtension.ByteCount() &&
+        if (fileName.ByteCount() == name.ByteCount() + PluginDescriptorExtension.ByteCount() &&
             fileName.StartsWith(name, StringComparison::CaseSensitive)) {
             String plugin(allocator_);
             if (auto assigned = plugin.TryAssign(relative); !assigned) {
@@ -564,6 +686,7 @@ Result<void> TextToolCommand::Walk(StringView relative, bool programs, usize dom
         ++modules_;
 
         TextSyncDomain added;
+        added.use = ModuleUse(relative, name, programs);
         if (auto assigned = added.name.TryAssign(name); !assigned) {
             return assigned;
         }

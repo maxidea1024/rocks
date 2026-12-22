@@ -346,7 +346,7 @@ TEST(TextAccept_FindingErrorsRefuseWarningsPass) {
 TEST(TextAccept_AllUnacceptedAcrossFilesAndRoots) {
     CommandScratch scratch;
     const String root = RootArgument(scratch);
-    scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", "{}\n");
+    scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", PluginDescriptorText);
     scratch.Write("Engine/Plugins/Tools/Zed/Source/ZedMod/ZedMod.Build.cs", "// rules\n");
     scratch.Write("Engine/Plugins/Tools/Zed/Source/ZedMod/Zed.cpp",
                   "auto z = Loc(\"Zed.Name\", \"Zed\");\n");
@@ -421,7 +421,7 @@ TEST(TextAccept_ChangedAfterCheckIsRefused) {
 TEST(TextAccept_SourceMergeFailureAcceptsNothing) {
     CommandScratch scratch;
     const String root = RootArgument(scratch);
-    scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", "{}\n");
+    scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", PluginDescriptorText);
     MakeUnacceptedRepository(scratch, root);
     scratch.Write("Engine/Plugins/Tools/Zed/Content/Localization/en/Zed.json5",
                   "{\n  format: 1,\n  culture: \"en\",\n  domain: \"Zed\",\n  texts: {\n"

@@ -21,10 +21,12 @@ namespace {
 constexpr StringView TextCookName = "text-cook";
 constexpr StringView TextCookUsageText =
     "usage: text-cook --out=<folder> [--root=<repository folder>] [--project=<project folder>] "
-    "[--cultures=<tag>,<tag>...] [--domains=<name>,<name>...]\n";
+    "[--cultures=<tag>,<tag>...] [--domains=<name>,<name>...] [--tool-texts]\n";
 constexpr StringView TextCookOutOption = "--out=";
 constexpr StringView TextCookCulturesOption = "--cultures=";
 constexpr StringView TextCookDomainsOption = "--domains=";
+// 도구 모듈의 문구도 넣는다(기본은 게임 문구만 — 7.6절 "LZ5b2b 구현 규칙").
+constexpr StringView TextCookToolTextsOption = "--tool-texts";
 constexpr char TextCookListSeparator = ',';
 
 // 명령 한 번의 실행이다.
@@ -65,6 +67,7 @@ public:
         desc.files = &tool_.Files();
         desc.roots = roots.View();
         desc.domains = domains_.View();
+        desc.toolTexts = toolTexts_;
         desc.cultures = cultures_.View();
         desc.outputFolder = output_;
         TextCookResult result;
@@ -133,6 +136,15 @@ private:
             }
 
             if (taken) {
+                continue;
+            }
+
+            if (arg == TextCookToolTextsOption) {
+                if (toolTexts_) {
+                    return tool_.Usage("an option is given twice");
+                }
+
+                toolTexts_ = true;
                 continue;
             }
 
@@ -304,6 +316,7 @@ private:
     Array<CultureTag> cultures_;
     Array<StringView> domains_;
     bool culturesGiven_ = false;
+    bool toolTexts_ = false;
     usize listingWarnings_ = 0;
 };
 

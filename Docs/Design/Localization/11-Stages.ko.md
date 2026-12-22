@@ -117,9 +117,9 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5b1a | 형식 판 1(헤더·id·칸·번역 묶음, BLAKE3 내용 해시)과 `WriteCatalogBinary`·`CatalogSnapshot::FromBinary`(검사·한도, 결정적 쓰기) |
 | LZ5b1b | 코드 키 테이블(`HasCodeKeys`)와 원문 언어 catalog로 코드 문구 등록부 채우기(7.6절 "LZ5b1b 구현 규칙": 키 테이블 `WriteCatalogBinary` overload, 읽기 키 검사, `SetCodeTextRegistryFromCatalog`) |
 | LZ5b1c | TextService가 쿠킹한 catalog 폴더를 읽음(7.6절 "LZ5b1c 구현 규칙": `TextServiceDesc::cookedFolder`, 언어 사슬 순 `FromBinary`, `en.textcat`으로 등록부, 손상은 SetCulture 실패, 감시 없음 — 출시 빌드 강제·호스트 연결은 LZ5b2) |
-| LZ5b2 | 쿠킹: 대상 타깃 링크 폐포의 코드 문구·에셋 문구로 언어별 `.textcat`, 에디터 `<언어>.editor.textcat`, 쿠킹 결정성(쿠킹 세션과 맞춤 — 7.6절 "LZ5b2 나눔") |
+| LZ5b2 | 쿠킹: 게임 모듈의 코드 문구와 에셋 문구로 언어별 `.textcat`, 에디터 `<언어>.editor.textcat`, 쿠킹 결정성(쿠킹 세션과 맞춤 — 7.6절 "LZ5b2 나눔") |
 | LZ5b2a | 읽기 범위(`TextCatalogReadScope` — Meta 빼기·domain 고르기·지금 원문의 번역만)와 `CookTextCatalogs`·`text-cook` 명령(7.6절 "LZ5b2a 구현 규칙") |
-| LZ5b2b | 대상 타깃 domain 집합: 링크 폐포 모듈 이름을 쿠킹에 넘김, 여러 모듈이 쓰는 키를 Runtime 모듈 domain에 두는 text-sync 규칙(빌드 세션과 맞춤) |
+| LZ5b2b | 게임·도구 문구 나누기(7.6절 "LZ5b2b 구현 규칙" — 링크 폐포를 넘기는 처음 계획을 UE처럼 모듈 종류로 바꿈): 원문 언어 파일 머리 `use`, 같은 키는 게임 모듈 domain 먼저, `TextCatalogReadScope::toolTexts`, `text-cook --tool-texts` |
 | LZ5b2c | asset-cook이 쿠킹 루트 `Localization/`에 `.textcat`을 둠, 호스트의 `cookedFolder`, 출시 빌드의 `roots` 거부(쿠킹·에셋 세션과 맞춤) |
 | LZ5b2d | 설치형 에디터의 `<언어>.editor.textcat`(후속 — 설치형 배포 때) |
 | LZ5c1 | 인스펙터 Text 편집기(6.4절 "LZ5c1 구현 규칙"): 원문 편집(번역은 메뉴·툴팁에 읽기 전용), 코드 문구 고르기·Unlink·번역하지 않음, 확정 때 서식 검사와 무작위 id 발급, 같은 에셋 안 같은 id 원문 편집의 새 id — 편집 명령 `SetText`(EditorBackend)·값 칸(Inspector)·`CopyCodeTextRegistry`(Strata 세션과 맞춤) |

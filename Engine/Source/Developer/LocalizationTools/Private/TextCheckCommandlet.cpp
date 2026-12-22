@@ -86,6 +86,14 @@ bool TextCheckShips(TextCatalogScope scope) noexcept {
     return scope != TextCatalogScope::Metadata;
 }
 
+// 언어 항목이 출시 문의 언어 몫 규칙을 받는지다. 도구 모듈만 쓰는 코드 문구도 게임에 쿠킹되지 않아
+// 뺀다(7.6절 "LZ5b2b 구현 규칙"). 원문을 찾지 못한 항목은 범위로만 본다(이미 오류다).
+bool TextCheckEntryShips(const TextCatalogInspection& inspection,
+                         const TextEntryInspection& entry) noexcept {
+    return TextCheckShips(entry.scope) &&
+           (entry.source == IndexNone || !inspection.sources[entry.source].toolOnly);
+}
+
 // 범위의 하위 폴더 이름(TextCatalogScopeFolder) 앞에 붙일 구분 글자다(개수 줄은 공백, Waivers
 // 경로는 `/`). 코드 문구는 하위 폴더가 없어 빈 값이다.
 StringView TextCheckFolderSeparator(TextCatalogScope scope, StringView separator) noexcept {
@@ -188,8 +196,8 @@ public:
             }
         } else if (auto printed = tool_.Print(CommandletStream::Error,
                                               "text-check: the translation files were not "
-                                              "compared with the code because of the code text "
-                                              "errors above\n");
+                                              "compared with the code because of the errors "
+                                              "above\n");
                    !printed) {
             return Result<int32>::Failure(printed.Error());
         }
@@ -653,42 +661,14 @@ private:
         return Result<void>::Success();
     }
 
-    // 플러그인 루트의 키는 첫 segment가 플러그인 이름이어야 한다(4.3절). 플러그인 이름이 키
-    // segment 문법 밖이면(`My-Plugin`) 맞출 수 없으므로 자리마다가 아니라 플러그인마다 한 번(첫
-    // 자리에) 오류를 낸다.
+    // 플러그인 루트의 키는 첫 segment가 플러그인 이름이어야 한다(4.3절). 플러그인 이름은 기술자
+    // 읽기가 식별자로 확인했다(모듈 찾기 — 키 segment 문법보다 좁다).
     Result<void> CheckPluginPrefixes() noexcept {
         const Span<const String> plugins = tool_.PluginNames();
-        Array<bool> named(tool_.TextMemory());
-        if (auto sized = named.TryResize(plugins.Size()); !sized) {
-            return sized;
-        }
-
-        for (usize index = 0; index < named.Size(); ++index) {
-            named[index] = false;
-        }
-
         for (const TextCheckUse& use : uses_) {
             const StringView plugin = plugins[use.root].View();
             const TextSyncText& text = TextOf(use);
             if (plugin.IsEmpty() || TextKeyArea(text.key.View()) == plugin) {
-                continue;
-            }
-
-            if (TextKeyArea(plugin) != plugin || !IsValidTextKey(plugin)) {
-                if (named[use.root]) {
-                    continue;
-                }
-
-                named[use.root] = true;
-                if (auto reported = Report(true, text.file.View(), text.line, text.column,
-                                           "the plugin name '{}' is not a text key segment "
-                                           "(letters, digits and '_'), so its text keys cannot "
-                                           "start with it; rename the plugin folder",
-                                           plugin);
-                    !reported) {
-                    return reported;
-                }
-
                 continue;
             }
 
@@ -824,7 +804,7 @@ private:
             // 건너뛰었으면(lexer 오류) 동기화 진단이 없으므로 다시 돌리라고 안내한다.
             ++errors_;
             const StringView hint = compared_ ? StringView("see the errors above")
-                                              : StringView("fix the code text errors above and run "
+                                              : StringView("fix the errors above and run "
                                                            "text-check again to see the "
                                                            "conflicting texts");
             if (auto printed = tool_.Print(CommandletStream::Error,
@@ -1121,7 +1101,7 @@ private:
 
             const StringView file = inspection.files[entry.file].View();
             if (finding.severity == TextCatalogSeverity::Error || !strict_ ||
-                !TextCheckShips(entry.scope)) {
+                !TextCheckEntryShips(inspection, entry)) {
                 if (auto reported =
                         Report(finding.severity == TextCatalogSeverity::Error, file, entry.textLine,
                                entry.textColumn, "{}", finding.message.View());
@@ -1151,7 +1131,7 @@ private:
 
         for (const TextEntryInspection& entry : inspection.entries) {
             const StringView file = inspection.files[entry.file].View();
-            const bool strict = strict_ && TextCheckShips(entry.scope);
+            const bool strict = strict_ && TextCheckEntryShips(inspection, entry);
             // 출시 문의 "needs-review 0": text-sync가 붙인 확인 요청은 확정 항목이어도 오류다.
             if (strict && entry.status == TextEntryStatus::Current &&
                 entry.state == TextCatalogStateNeedsReview) {
@@ -1196,7 +1176,8 @@ private:
 
     // 범위 하나(scope)의 개수 줄을 낸다(7.7절 text-check 개수 줄, "LZ5a2c1 구현 규칙"·"LZ5c3b2 구현
     // 규칙"). 메타데이터·에셋 줄은 그 범위의 원문이나 항목이 있을 때만이다. --strict면 코드·에셋
-    // 문구의 new·stale이 있을 때 범위마다 오류 한 줄씩이다(메타데이터는 출시 문 밖).
+    // 문구의 new·stale이 있을 때 범위마다 오류 한 줄씩이다(메타데이터와 도구 문구는 출시 문 밖 —
+    // 개수 줄에는 도구 문구도 세고, 오류 줄은 게임에 쿠킹되는 것만 센다).
     Result<void> PrintCounts(const CultureTag& culture, const TextCatalogInspection& inspection,
                              usize waived, TextCatalogScope scope) noexcept {
         Array<bool> translated(tool_.TextMemory());
@@ -1244,6 +1225,7 @@ private:
 
         usize current = 0;
         usize stale = 0;
+        usize shippedStale = 0;
         usize unaccepted = 0;
         usize rejected = duplicateKeys;
         for (const TextEntryInspection& entry : entries) {
@@ -1274,13 +1256,23 @@ private:
             }
 
             current += entry.status == TextEntryStatus::Current ? 1 : 0;
-            stale += entry.status == TextEntryStatus::Stale ? 1 : 0;
+            if (entry.status == TextEntryStatus::Stale) {
+                ++stale;
+                shippedStale += TextCheckEntryShips(inspection, entry) ? 1 : 0;
+            }
+
             unaccepted += entry.status == TextEntryStatus::Unaccepted ? 1 : 0;
         }
 
         usize fresh = 0;
-        for (const bool done : translated) {
-            fresh += done ? 0 : 1;
+        usize shippedFresh = 0;
+        for (usize index = 0; index < translated.Size(); ++index) {
+            if (translated[index]) {
+                continue;
+            }
+
+            ++fresh;
+            shippedFresh += inspection.sources[index].toolOnly ? 0 : 1;
         }
 
         if (scope != TextCatalogScope::Code && texts == 0 && scopeEntries == 0) {
@@ -1306,22 +1298,22 @@ private:
         }
 
         const bool strict = strict_ && TextCheckShips(scope);
-        if (strict && fresh != 0) {
+        if (strict && shippedFresh != 0) {
             ++errors_;
             if (auto printed =
                     tool_.Print(CommandletStream::Error,
                                 "text-check {}{}: error: {} texts have no {} translation\n",
-                                culture.View(), label, fresh, culture.View());
+                                culture.View(), label, shippedFresh, culture.View());
                 !printed) {
                 return printed;
             }
         }
 
-        if (strict && stale != 0) {
+        if (strict && shippedStale != 0) {
             ++errors_;
             if (auto printed = tool_.Print(CommandletStream::Error,
                                            "text-check {}{}: error: {} {} translations are stale\n",
-                                           culture.View(), label, stale, culture.View());
+                                           culture.View(), label, shippedStale, culture.View());
                 !printed) {
                 return printed;
             }

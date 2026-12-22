@@ -90,7 +90,7 @@ TEST(TextCheckCommand_ProjectRootRules) {
     Sync(root);
     scratch.Write("Proj/Source/Game/Game.Build.cs", "// rules\n");
     scratch.Write("Proj/Source/Game/Game.cpp", "auto g = Loc(\"Alpha.Bye\", \"Goodbye\");\n");
-    scratch.Write("Proj/Plugins/Pp/Pp.rocksplugin", "{}\n");
+    scratch.Write("Proj/Plugins/Pp/Pp.rocksplugin", PluginDescriptorText);
     scratch.Write("Proj/Plugins/Pp/Source/PpMod/PpMod.Build.cs", "// rules\n");
     scratch.Write("Proj/Plugins/Pp/Source/PpMod/Pp.cpp",
                   "auto p = Loc(\"Pp.X\", \"X\");\nauto q = Loc(\"Qq.X\", \"Q\");\n");
@@ -134,7 +134,7 @@ TEST(TextCheckCommand_ReportsCodeAndCultureProblems) {
                   "auto h = Loc(\"Alpha.Okay\", \"OK\");\n"
                   "auto j = Loc(\"Alpha.Label\", \"{Count} items: \");\n"
                   "auto k = Loc(\"Alpha.Brace\", \"'{'1'}'\");\n");
-    scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", "{}\n");
+    scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", PluginDescriptorText);
     scratch.Write("Engine/Plugins/Tools/Zed/Source/ZedMod/ZedMod.Build.cs", "// rules\n");
     scratch.Write("Engine/Plugins/Tools/Zed/Source/ZedMod/Zed.cpp",
                   "auto z = Loc(\"Zed.Name\", \"Zed\");\n"
@@ -213,8 +213,8 @@ TEST(TextCheckCommand_ScanErrorsSkipTheComparison) {
     constexpr StringView skipped =
         "Core/Source/Runtime/Alpha/Private/Alpha.cpp:1:14: error: argument 1 (key) of Loc is not "
         "a string literal\n"
-        "text-check: the translation files were not compared with the code because of the code "
-        "text errors above\n"
+        "text-check: the translation files were not compared with the code because of the "
+        "errors above\n"
         "Engine/Content/Localization/ko_KR: warning: the folder name is not a normalized culture "
         "tag; it is not checked (and not read at run time)\n"
         "Engine/Content/Localization/en-XA: warning: the folder is a pseudo culture; pseudo text "
@@ -339,8 +339,8 @@ TEST(TextCheckCommand_SourceFilesThatCannotMerge) {
     CapturedOutput scanned;
     CHECK(RunCheck(Span<const StringView>(args), scanned) == TextCheckCommandFailed);
     CHECK(scanned.err.View().EndsWith(
-        "text-check: error: the source language files could not be merged; fix the code text "
-        "errors above and run text-check again to see the conflicting texts\n"
+        "text-check: error: the source language files could not be merged; fix the errors "
+        "above and run text-check again to see the conflicting texts\n"
         "text-check: 2 errors, 0 warnings\n",
         StringComparison::CaseSensitive));
 }
@@ -388,24 +388,23 @@ TEST(TextCheckCommand_OmittedDiagnosticsAreCounted) {
                                  "rejected 1030, waived 0\n");
 }
 
-// 플러그인 이름이 키 segment 문법 밖이면 자리마다가 아니라 플러그인마다 한 번 오류다.
-TEST(TextCheckCommand_PluginNameOutsideKeyGrammar) {
+// 플러그인 기술자가 틀리면(식별자가 아닌 이름) 이유와 함께 오류다.
+TEST(TextCheckCommand_BrokenPluginDescriptorIsAnError) {
     CommandScratch scratch;
     MakeCleanRepository(scratch);
-    scratch.Write("Engine/Plugins/Tools/My-Plugin/My-Plugin.rocksplugin", "{}\n");
+    Sync(RootArgument(scratch));
+    scratch.Write("Engine/Plugins/Tools/My-Plugin/My-Plugin.rocksplugin", PluginDescriptorText);
     scratch.Write("Engine/Plugins/Tools/My-Plugin/Source/MyMod/MyMod.Build.cs", "// rules\n");
     scratch.Write("Engine/Plugins/Tools/My-Plugin/Source/MyMod/My.cpp",
                   "auto a = Loc(\"Mine.A\", \"A\");\nauto b = Loc(\"Mine.B\", \"B\");\n");
     const String root = RootArgument(scratch);
-    Sync(root);
     const StringView args[] = {root.View(), "--cultures=ko"};
     CapturedOutput captured;
     CHECK(RunCheck(Span<const StringView>(args), captured) == TextCheckCommandFailed);
-    CHECK(captured.err.View() ==
-          "Engine/Plugins/Tools/My-Plugin/Source/MyMod/My.cpp:1:10: error: the plugin name "
-          "'My-Plugin' is not a text key segment (letters, digits and '_'), so its text keys "
-          "cannot start with it; rename the plugin folder\n"
-          "text-check: 1 errors, 0 warnings\n");
+    CHECK(captured.err.View().StartsWith(
+        "Engine/Plugins/Tools/My-Plugin/My-Plugin.rocksplugin: error: descriptor name "
+        "'My-Plugin' must be an identifier (letters, digits, '_').\n",
+        StringComparison::CaseSensitive));
 }
 
 TEST(TextCheckCommand_UsageErrors) {

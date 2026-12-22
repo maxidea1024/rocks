@@ -230,6 +230,7 @@ Result<void> CookTextCatalogs(const TextCookDesc& desc, TextCookResult& out) noe
     TextCatalogReadScope scope;
     scope.metadata = false;
     scope.currentOnly = true;
+    scope.toolTexts = desc.toolTexts;
     scope.domains = desc.domains;
 
     // 원문 언어 catalog를 먼저 만든다(읽기 함수가 domains 규칙을 본다).

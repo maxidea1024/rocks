@@ -106,8 +106,8 @@ public:
     Result<int32> ResolveRoots() noexcept;
 
     // 모든 루트의 코드 문구를 모은다(엔진, 엔진 플러그인, 프로젝트, 프로젝트 플러그인 순). lexer
-    // 오류·깊이 초과는 표준 오류에 쓰고 ScanErrors()로 센다. invariants면 `Invariant` 자리도
-    // 모은다. 오류: IO 실패(FailedAt으로 경로를 기억한다)·할당 실패·출력 실패.
+    // 오류·깊이 초과·틀린 기술자는 표준 오류에 쓰고 ScanErrors()로 센다. invariants면 `Invariant`
+    // 자리도 모은다. 오류: IO 실패(FailedAt으로 경로를 기억한다)·할당 실패·출력 실패.
     Result<void> Collect(bool invariants) noexcept;
 
     // Collect 전에 부르면 걷는 모듈 폴더의 안정 ID 등록 파일(`<모듈>.rocksids.json`)도 읽어
@@ -264,6 +264,15 @@ private:
     Result<void> TooDeep(StringView relative) noexcept;
     Result<void> FindPlugins(StringView relative, Array<String>& plugins, usize depth) noexcept;
     Result<void> Walk(StringView relative, bool programs, usize domain, usize depth) noexcept;
+    // 플러그인·프로젝트 기술자(path)에서 도구 모듈(종류 Developer·Editor)의 이름을 toolModules_에
+    // 담는다(전의 이름은 비운다). 틀린 기술자는 진단 뒤 ScanErrors()로 센다.
+    template <typename Descriptor>
+    Result<void> ReadToolModules(StringView path) noexcept;
+    // 프로젝트 폴더의 기술자로 ReadToolModules를 부른다(기술자가 없으면 모두 게임 모듈이다).
+    Result<void> ReadProjectModules() noexcept;
+    // 지금 걷는 루트의 모듈(relative — 모듈 폴더, name — 모듈 이름)의 쓰임이다(7.6절 "LZ5b2b 구현
+    // 규칙").
+    TextDomainUse ModuleUse(StringView relative, StringView name, bool programs) const noexcept;
     Result<void> ScanFile(StringView path, StringView shown, usize domain) noexcept;
     Result<void> ReadIdsFile(StringView path, StringView shown, StringView module) noexcept;
     // 에셋 하나를 모아 root의 domain에 붙인다(GatherAssets — TextToolAssets.cpp).
@@ -285,6 +294,8 @@ private:
     String failedPath_;
     // 지금 걷는 루트의 기준 폴더(저장소 또는 프로젝트)다.
     StringView base_;
+    // 지금 걷는 플러그인·프로젝트의 도구 모듈 이름이다(ReadToolModules).
+    Array<String> toolModules_;
     bool collectInvariants_ = false;
     // 루트를 찾으며 코드도 걷는지다(CollectRoots는 걷지 않는다).
     bool walkCode_ = true;
