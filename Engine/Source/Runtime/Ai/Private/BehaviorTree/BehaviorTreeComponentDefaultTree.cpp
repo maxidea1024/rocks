@@ -8,6 +8,7 @@
 #include <Core/Move.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/ComponentAssetSlots.h>
+#include <EngineAudio/AudioEngineSubsystem.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Atomics.h>
@@ -34,6 +35,13 @@ ReadSharedBehaviorTreeTemplates(const ComponentAssetReady& ready) noexcept {
     if (SharedPtr<const BehaviorTreeTemplateSetShared> found =
             ready.loader->FindShared<BehaviorTreeTemplateSetShared>(ready)) {
         return Output::Success(found->templates);
+    }
+
+    // 트리가 Hard로 가리키는 사운드의 데이터를 template이 재생 스냅숏을 만들기 전에 올린다
+    // (Docs/Design/AudioSystem 3.60.4절). 실패해도 트리는 만든다 — 원인은 Subsystem이 남기고 그
+    // 재생 노드만 실패한다.
+    if (auto* audio = GetEngineSubsystem<AudioEngineSubsystem>(*ready.world)) {
+        (void)audio->PrepareAudioData(*ready.manager, *ready.lease);
     }
 
     ErrorCode failure = ErrorCode::None;

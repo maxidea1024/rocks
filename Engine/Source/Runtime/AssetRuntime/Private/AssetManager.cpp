@@ -988,6 +988,67 @@ Result<AssetLease> AssetManager::AcquireResidentLease(AssetId asset) noexcept {
     return impl.MakeLease(package, ManagerNoIndex);
 }
 
+Result<void> AssetManager::AppendLoadedHardDependencies(const AssetLease& lease,
+                                                        Array<AssetLease>& out) noexcept {
+    if (impl_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (lease.manager_ != this ||
+        !impl.ValidSlot(lease.slot_, lease.generation_, ManagerSlotKind::Lease) ||
+        impl.Slot(lease.slot_).revoked) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    impl.RequireEntryTableInSync();
+    Array<AssetId> direct(impl.allocator);
+    if (auto listed =
+            impl.loader->AppendLoadedHardDependencies(impl.Slot(lease.slot_).asset, direct);
+        !listed) {
+        return listed;
+    }
+
+    const usize before = out.Size();
+    const auto undo = [&out, before](ErrorCode error) noexcept {
+        while (out.Size() > before) {
+            (void)out.TryPopBack();
+        }
+
+        return Result<void>::Failure(error);
+    };
+    if (auto reserved = out.TryReserve(before + direct.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const AssetId asset : direct) {
+        // lease가 주인 단위를 상주로 두므로 Hard 의존은 모두 패키지 칸이 있다.
+        const uint32 index = impl.loader->FindEntryIndex(asset);
+        const uint32 package =
+            index == AssetLoaderNoEntry ? ManagerNoIndex : impl.entryPackage[index];
+        if (package == ManagerNoIndex) {
+            return undo(ErrorCode::NotReady);
+        }
+
+        auto held = impl.MakeLease(package, ManagerNoIndex);
+        if (!held) {
+            return undo(held.Error());
+        }
+
+        (void)out.TryPushBack(Move(held.Value()));
+    }
+
+    return Result<void>::Success();
+}
+
 Result<AssetDiscardObserverId> AssetManager::AddDiscardObserver(AssetDiscardObserver observer,
                                                                 void* user) noexcept {
     using Out = AssetDiscardObserverId;

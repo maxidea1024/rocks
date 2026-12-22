@@ -436,6 +436,22 @@ public:
     //   if (!lease) { return lease.Error(); }
     Result<AssetLease> AcquireResidentLease(AssetId asset) noexcept;
 
+    // lease의 에셋이 직접 Hard로 기대는 상주 에셋의 lease(scope 없음)를 매니페스트 순서로 out
+    // 뒤에 붙인다(로드를 시작하지 않는다). 언어별 판은 lease의 에셋을 로드할 때 실제로 이은
+    // 것이다 — 그 뒤 SetAssetCulture로 언어가 바뀌면 AcquireResidentLease(원본)는 다른 판을
+    // 찾지만 이 함수는 그렇지 않다. 로드한 에셋이 닿는 데이터를 올리는 데 쓴다(오디오 준비 —
+    // Docs/Design/AudioSystem 3.60.4절). Pump callback 안에서도 부를 수 있다. Game 스레드.
+    //
+    // 사용 예:
+    //   Array<AssetLease> direct(allocator);
+    //   auto listed = manager.AppendLoadedHardDependencies(lease, direct);
+    //   if (!listed) { return listed; }
+    //
+    // 오류: 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 회수·무효 lease
+    // StaleHandle, 할당 실패. 실패하면 out은 부르기 전과 같다.
+    Result<void> AppendLoadedHardDependencies(const AssetLease& lease,
+                                              Array<AssetLease>& out) noexcept;
+
     // 대상이 준비되면 run을, 실패하면 fail을 Pump에서 정확히 한 번 부른다(11.7절 9).
     // 오류: Fail 정책이고 상주가 아니면 NotReady(run·fail 모두 부르지 않는다), Revoke된 scope
     // ScopeClosed, 보류 큐 상한 CapacityExceeded, RequestAsset의 오류, 빈 함수 InvalidArgument.

@@ -1,0 +1,222 @@
+#include "AudioEngineSettingsInternal.h"
+
+#include <AssetRuntime/AssetManager.h>
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/Package.h>
+#include <AudioAssets/ImpulseResponse.generated.h>
+#include <AudioAssets/ImpulseResponse.h>
+#include <AudioAssets/SoundClip.generated.h>
+#include <AudioAssets/SoundClip.h>
+#include <AudioAssets/SoundSource.generated.h>
+#include <AudioAssets/SoundSource.h>
+#include <AudioAssets/WaveTableBank.generated.h>
+#include <AudioAssets/WaveTableBank.h>
+#include <Core/Containers/HashSet.h>
+#include <Core/Diagnostics/Log.h>
+#include <EngineAudio/AudioEngineSubsystem.h>
+#include <Object/ObjectRegistry.h>
+#include <SoundGraph/SoundGraph.generated.h>
+#include <SoundGraph/SoundGraph.h>
+
+// 로드한 사운드 에셋을 재생할 수 있게 준비한다(Docs/Design/AudioSystem 3.60.4절).
+namespace rocks {
+
+namespace {
+
+// handle이 T(파생 포함)면 그 객체, 다른 형식이면 null이다. 읽기로만 빌려 변경 표지를 올리지 않는다.
+// 부르는 쪽이 lease로 객체를 살려 둔다. 오류: 형식과 상관없는 조회 실패(그대로 — 다른 형식으로
+// 보지 않는다).
+template <class T>
+Result<T*> LoadedAssetAs(ObjectRegistry& registry, ObjectHandle handle) noexcept {
+    auto borrowed = registry.Resolve<T>(registry.OwnerAccess(), handle);
+    if (!borrowed) {
+        return borrowed.Error() == ErrorCode::TypeMismatch ? Result<T*>::Success(nullptr)
+                                                           : Result<T*>::Failure(borrowed.Error());
+    }
+
+    return borrowed.Value().Get();
+}
+
+// 데이터를 올릴 객체를 쓰기로 빌린다(encode 고정 중이면 Busy).
+template <class T>
+Result<T*> WritableAsset(ObjectRegistry& registry, ObjectHandle handle) noexcept {
+    auto borrowed = registry.ResolveForWrite<T>(registry.OwnerAccess(), handle);
+    return borrowed ? borrowed.Value().Get() : Result<T*>::Failure(borrowed.Error());
+}
+
+Result<Span<const uint8>> ReadPackageBulk(void* context, const BulkDataRef& ref) noexcept {
+    return static_cast<const Package*>(context)->BulkBytes(ref);
+}
+
+} // namespace
+
+Result<void> AudioEngineSubsystem::PrepareLoadedAsset(AssetManager& assets,
+                                                      const AssetLease& lease) noexcept {
+    // bulk는 이 에셋의 패키지에서 읽는다(대표 에셋의 패키지가 아니다).
+    auto found = assets.Loader().FindPackage(lease.Asset());
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    SoundClip* clip = nullptr;
+    Package* package = nullptr;
+    auto loaded = Result<void>::Success();
+    auto opened = assets.With(lease, [&](ObjectHandle object) noexcept {
+        ObjectRegistry& registry = assets.Registry();
+        auto owner = LoadedAssetAs<Package>(registry, found.Value());
+        if (!owner || owner.Value() == nullptr) {
+            loaded = Result<void>::Failure(owner ? ErrorCode::StaleHandle : owner.Error());
+            return;
+        }
+
+        package = owner.Value();
+
+        // 쿠킹 데이터가 없는 에셋은 지나간다(코드로 채운 에셋일 수 있다). 정말 비었으면 재생
+        // 스냅숏이 NotReady다.
+        const auto load = [&]<class T>(BulkDataRef T::* data, auto&& run) noexcept {
+            auto asset = LoadedAssetAs<T>(registry, object);
+            if (!asset) {
+                loaded = Result<void>::Failure(asset.Error());
+                return true;
+            }
+
+            if (asset.Value() == nullptr) {
+                return false;
+            }
+
+            if (!(asset.Value()->*data).IsEmpty()) {
+                auto writable = WritableAsset<T>(registry, object);
+                loaded =
+                    writable ? run(*writable.Value()) : Result<void>::Failure(writable.Error());
+            }
+
+            return true;
+        };
+        // LoadCookedClip은 With를 스스로 열므로 범위 밖에서 부른다.
+        (void)(load(&SoundClip::platformData,
+                    [&](SoundClip& asset) noexcept {
+                        clip = &asset;
+                        return Result<void>::Success();
+                    }) ||
+               load(&SoundGraph::program,
+                    [&](SoundGraph& asset) noexcept {
+                        return asset.LoadProgram(allocator_, &ReadPackageBulk, package);
+                    }) ||
+               load(&WaveTableBank::tables,
+                    [&](WaveTableBank& asset) noexcept {
+                        return asset.LoadTables(allocator_, &ReadPackageBulk, package);
+                    }) ||
+               load(&ImpulseResponse::samples, [&](ImpulseResponse& asset) noexcept {
+                   return asset.LoadSamples(allocator_, &ReadPackageBulk, package);
+               }));
+    });
+    if (!opened) {
+        return opened;
+    }
+
+    if (clip == nullptr) {
+        return loaded;
+    }
+
+    return LoadCookedClip(*clip, *package, assets, lease);
+}
+
+Result<void> AudioEngineSubsystem::PrepareAudioData(AssetManager& assets,
+                                                    const AssetLease& lease) noexcept {
+    const AssetId root = lease.Asset();
+    // 실패는 모두 여기서 남긴다(부르는 쪽이 결과를 버려도 원인이 보인다).
+    const auto fail = [root](AssetId asset, ErrorCode error) noexcept {
+        Log::Warning(LogEngineAudio,
+                     "The audio data of {Asset}, needed by {Root}, could not be prepared ({Error})",
+                     asset, root, ErrorCodeName(error));
+        return Result<void>::Failure(error);
+    };
+    auto own = assets.DuplicateLease(lease);
+    if (!own) {
+        return fail(root, own.Error());
+    }
+
+    const ObjectHandle object = lease.Object();
+    const PreparedAudioData* prepared = preparedAssets_.Find(root);
+    if (prepared != nullptr && prepared->manager == &assets && prepared->object == object) {
+        return Result<void>::Success();
+    }
+
+    // 닿는 에셋을 먼저 모두 모은다(너비 우선, 에셋마다 한 번 — 순환이 있어도 끝난다).
+    HashSet<AssetId, SeededHash<AssetId>> seen(allocator_);
+    Array<AssetLease> reached(allocator_);
+    if (auto added = seen.Add(root); !added) {
+        return fail(root, added.Error());
+    }
+
+    if (auto pushed = reached.TryPushBack(Move(own.Value())); !pushed) {
+        return fail(root, pushed.Error());
+    }
+
+    for (usize next = 0; next < reached.Size(); ++next) {
+        Array<AssetLease> direct(allocator_);
+        if (auto listed = assets.AppendLoadedHardDependencies(reached[next], direct); !listed) {
+            return fail(reached[next].Asset(), listed.Error());
+        }
+
+        for (AssetLease& dependency : direct) {
+            const AssetId asset = dependency.Asset();
+            auto added = seen.Add(asset);
+            if (!added) {
+                return fail(asset, added.Error());
+            }
+
+            if (added.Value() == InsertOutcome::AlreadyPresent) {
+                continue;
+            }
+
+            if (auto pushed = reached.TryPushBack(Move(dependency)); !pushed) {
+                return fail(asset, pushed.Error());
+            }
+        }
+    }
+
+    for (const AssetLease& asset : reached) {
+        if (auto loaded = PrepareLoadedAsset(assets, asset); !loaded) {
+            return fail(asset.Asset(), loaded.Error());
+        }
+    }
+
+    // 기록하지 못해도 준비는 끝났다. 다음에 의존을 다시 찾을 뿐이다.
+    (void)preparedAssets_.InsertOrAssign(root, PreparedAudioData{&assets, object});
+    return Result<void>::Success();
+}
+
+Result<SoundSourceRef> AudioEngineSubsystem::MakeLoadedPlayable(AssetManager& assets,
+                                                                const AssetLease& lease,
+                                                                Allocator& allocator) noexcept {
+    using Output = Result<SoundSourceRef>;
+    auto source = Result<SoundSource*>::Success(nullptr);
+    auto opened = assets.With(lease, [&](ObjectHandle object) noexcept {
+        source = LoadedAssetAs<SoundSource>(assets.Registry(), object);
+    });
+    if (!opened || !source) {
+        return Output::Failure(opened ? source.Error() : opened.Error());
+    }
+
+    if (source.Value() == nullptr) {
+        return Output::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (auto ready = PrepareAudioData(assets, lease); !ready) {
+        return Output::Failure(ready.Error());
+    }
+
+    Output made = Output::Failure(ErrorCode::NotFound);
+    opened = assets.With(lease, [&](ObjectHandle) noexcept {
+        ObjectRegistry& registry = assets.Registry();
+        made = source.Value()->MakePlayable(allocator, registry, registry.OwnerAccess());
+    });
+    if (!opened) {
+        return Output::Failure(opened.Error());
+    }
+
+    return made;
+}
+
+} // namespace rocks

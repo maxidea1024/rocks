@@ -90,12 +90,12 @@ struct AudioEngineSubsystem::Control {
 };
 
 AudioEngineSubsystem::AudioEngineSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), graphWatches_(allocator), playbacks_(allocator), freeSlots_(allocator),
-      ignored_(allocator), delivering_(allocator), scenes_(allocator), sceneEpochs_(allocator),
-      emitters_(allocator), readyTickets_(allocator), freeReadyTickets_(allocator),
-      busModifiers_(allocator), manualSignalBuses_(allocator), reverbZones_(allocator),
-      busMeters_(allocator), capturePath_(allocator), activeReverbs_(allocator),
-      deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
+    : allocator_(allocator), preparedAssets_(allocator), graphWatches_(allocator),
+      playbacks_(allocator), freeSlots_(allocator), ignored_(allocator), delivering_(allocator),
+      scenes_(allocator), sceneEpochs_(allocator), emitters_(allocator), readyTickets_(allocator),
+      freeReadyTickets_(allocator), busModifiers_(allocator), manualSignalBuses_(allocator),
+      reverbZones_(allocator), busMeters_(allocator), capturePath_(allocator),
+      activeReverbs_(allocator), deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
       pendingSceneRemovals_(allocator), freeBatches_(allocator), captures_(allocator) {
 }
 
@@ -716,6 +716,7 @@ void AudioEngineSubsystem::Deinitialize(Engine& engine) noexcept {
         boundSettings_ = nullptr;
     }
 
+    preparedAssets_.Clear();
     // 게임이 쥔 stream이 backend 모듈보다 오래 살아도 backend를 부르지 않게 먼저 닫는다.
     ShutdownCaptures();
     captureRegistry_ = nullptr;

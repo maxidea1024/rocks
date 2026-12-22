@@ -42,15 +42,17 @@ public:
     AiCookedScene(asset_test::AssetEnv& env, uint64 contextHigh) noexcept
         : manifest(env.allocator), io(env.allocator), worker(env.allocator), env_(env),
           contextHigh_(contextHigh), packages_(env.allocator), ids_(env.allocator),
-          files_(env.allocator) {
+          bulks_(env.allocator), files_(env.allocator) {
     }
 
     AiCookedScene(const AiCookedScene&) = delete;
     AiCookedScene& operator=(const AiCookedScene&) = delete;
 
-    // 쿠킹 패키지를 넣는다(id 오름차순 — 매니페스트 순서).
-    bool Add(RootRef<Package> package, uint64 id) noexcept {
-        return packages_.TryPushBack(Move(package)).IsOk() && ids_.TryPushBack(id).IsOk();
+    // 쿠킹 패키지를 넣는다(id 오름차순 — 매니페스트 순서). bulk 필드가 있는 에셋이면 bulk가 그
+    // byte를 준다(Publish가 끝날 때까지 살아야 한다).
+    bool Add(RootRef<Package> package, uint64 id, PackageBulkSource* bulk = nullptr) noexcept {
+        return packages_.TryPushBack(Move(package)).IsOk() && ids_.TryPushBack(id).IsOk() &&
+               bulks_.TryPushBack(bulk).IsOk();
     }
 
     // 패키지를 쿠킹 byte로 써서 매니페스트·io에 넣고 AssetManager를 띄운다.
@@ -58,8 +60,10 @@ public:
         ObjectRegistry& source = *env_.source;
         asset_test::FillManifestHeader(manifest);
         for (usize index = 0; index < packages_.Size(); ++index) {
-            Array<uint8> file = asset_test::Write(env_.allocator, source, packages_[index].Handle(),
-                                                  asset_test::CookedOptions());
+            PackageWriteOptions options = asset_test::CookedOptions();
+            options.bulkSource = bulks_[index];
+            Array<uint8> file =
+                asset_test::Write(env_.allocator, source, packages_[index].Handle(), options);
             if (file.IsEmpty()) {
                 return false;
             }
@@ -139,6 +143,7 @@ private:
     uint64 contextHigh_ = 0;
     Array<RootRef<Package>> packages_;
     Array<uint64> ids_;
+    Array<PackageBulkSource*> bulks_;
     Array<Array<uint8>> files_;
 
 public:
@@ -148,8 +153,12 @@ public:
 
 // ComponentAssetLoader와 AiSystem을 가진 Game World의 엔진이다. Start가 loader를 장면 manager에
 // 묶는다.
+//
+// engineMemory가 있으면 엔진이 그것으로 할당한다(엔진 Subsystem이 만든 데이터가 엔진보다 오래 사는
+// 에셋에 남는 시험 — 예: 준비한 사운드).
 struct AiAssetWorld {
-    AiAssetWorld() noexcept {
+    explicit AiAssetWorld(Allocator* engineMemory = nullptr) noexcept
+        : engineAllocator(engineMemory != nullptr ? *engineMemory : allocator) {
         game.timeStep = {FrameSeconds, 0.25, 8};
         game.defaultMap.name = "Field";
         subsystems[0] = ComponentAssetLoader::Type();
@@ -167,7 +176,7 @@ struct AiAssetWorld {
 
         client = Move(madeClient.Value());
         config.client = client.Get();
-        auto madeEngine = UniquePtr<Engine>::TryMake(allocator, allocator);
+        auto madeEngine = UniquePtr<Engine>::TryMake(allocator, engineAllocator);
         if (!madeEngine) {
             return Result<void>::Failure(madeEngine.Error());
         }
@@ -211,6 +220,7 @@ struct AiAssetWorld {
     }
 
     SystemAllocator allocator;
+    Allocator& engineAllocator;
     WorldSubsystemType subsystems[2];
     GameInstanceConfig game;
     EngineConfig config;

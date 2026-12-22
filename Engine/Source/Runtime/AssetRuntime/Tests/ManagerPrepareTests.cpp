@@ -289,6 +289,60 @@ TEST(AssetManagerPrepare_PreparedThenLoads) {
     CHECK(prepare.preparer.pathKeyMisses > 0);
 }
 
+// 로드한 에셋의 Hard 의존(AppendLoadedHardDependencies)은 준비자(에디터 소스) 모드에서도 쿠킹
+// 매니페스트 모드와 같은 목록이다.
+TEST(AssetManagerPrepare_LoadedHardDependenciesMatchManifest) {
+    constexpr uint64 Owner = 2;
+    const auto build = [](LoaderScene& scene) noexcept {
+        for (uint64 id = 1; id <= 4; ++id) {
+            scene.Add(id);
+        }
+
+        scene.Hard(Owner, 4);
+        scene.Hard(Owner, 1);
+        scene.Hard(4, 3);
+    };
+    const auto list = [](AssetManager& manager, const AssetLease& lease,
+                         Array<AssetId>& out) noexcept {
+        Array<AssetLease> direct(out.GetAllocator());
+        CHECK(manager.AppendLoadedHardDependencies(lease, direct));
+        for (const AssetLease& dependency : direct) {
+            CHECK(out.TryPushBack(dependency.Asset()));
+        }
+    };
+    SystemAllocator allocator;
+    Array<AssetId> cooked(allocator);
+    Array<AssetId> prepared(allocator);
+    {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        ManagerRig rig(env);
+        build(rig.scene);
+        REQUIRE(rig.Cook());
+        REQUIRE(rig.Start());
+        auto lease = rig.manager->LoadBlocking(RequestOf(Owner), "ManagerPrepareTests");
+        REQUIRE(lease);
+        list(*rig.manager, lease.Value(), cooked);
+    }
+
+    {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        PrepareRig prepare(env);
+        build(prepare.rig.scene);
+        prepare.preparer.Know({1, 2, 3, 4});
+        prepare.preparer.autoCook = true;
+        REQUIRE(prepare.Start({1}));
+        ReadyRecord ready(env.allocator);
+        REQUIRE(prepare.LoadResident(Owner, ready));
+        REQUIRE(ready.leases.Size() == 1);
+        list(*prepare.rig.manager, ready.leases[0], prepared);
+    }
+
+    REQUIRE(cooked.Size() == 2 && prepared.Size() == 2);
+    CHECK(cooked[0] == prepared[0] && cooked[1] == prepared[1]);
+}
+
 // 에디터 원천 모드는 언어별 판 짝을 모른다(Localization 6.5절 LZ5d3b — LZ5d5): SetAssetCulture는
 // Unsupported다.
 TEST(AssetManagerPrepare_AssetCultureUnsupported) {

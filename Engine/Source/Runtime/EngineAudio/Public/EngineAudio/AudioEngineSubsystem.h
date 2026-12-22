@@ -16,6 +16,7 @@
 #include <EngineAudio/ReverbZone.h>
 #include <AudioAssets/SoundCategory.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Containers/BoundedSpscQueue.h>
@@ -23,6 +24,8 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/TypeKey.h>
+#include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
 #include <Engine/Engine.h>
 #include <EngineAudio/AudioControlStats.h>
 #include <EngineAudio/AudioEngineHostOptions.h>
@@ -680,6 +683,35 @@ public:
     Result<void> LoadCookedClip(SoundClip& clip, const Package& package, AssetManager& assets,
                                 const AssetLease& lease) noexcept;
 
+    // 로드한 에셋을 재생할 수 있게 준비한다(3.60.4절): lease의 에셋과 그것이 Hard로 닿는 모든
+    // 에셋을 찾아 SoundClip은 LoadCookedClip, SoundGraph는 LoadProgram, WaveTableBank는 LoadTables,
+    // ImpulseResponse는 LoadSamples를 부른다. 다른 형식은 지나간다 — 사운드가 아닌 에셋(행동 트리
+    // 등)을 넘기면 그것이 가리키는 사운드가 준비된다. 같은 에셋을 다시 부르면 바로 성공하므로 재생
+    // 때마다 불러도 된다. 로드 뒤 미리 부르면 첫 재생이 기다리지 않는다. Pump callback 안에서도
+    // 부를 수 있다. 게임 스레드 전용이다.
+    //
+    // 사용 예:
+    //   if (auto ready = audio->PrepareAudioData(assets, lease); !ready) { return ready; }
+    //
+    // 오류: 무효 lease StaleHandle, AssetManager 오류, 객체 조회 오류, 위 네 함수의 오류다. 모두 그
+    // 에셋을 Warning으로 남긴다. 첫 오류에서 멈춘다. 이미 올린 것은 두며, 다시 부르면 이어서 한다.
+    // 쿠킹 데이터가 없는 에셋은 오류가 아니다(코드로 채운 에셋 — 데이터가 정말 없으면
+    // MakePlayable이 NotReady다).
+    Result<void> PrepareAudioData(AssetManager& assets, const AssetLease& lease) noexcept;
+
+    // PrepareAudioData 뒤 재생 스냅숏을 만든다(SoundSource::MakePlayable). 에셋으로 재생하는 코드는
+    // 이것을 쓴다. 스냅숏은 lease를 놓은 뒤에도 산다. allocator는 스레드 안전해야 하고 스냅숏보다
+    // 오래 산다. 게임 스레드 전용이다.
+    //
+    // 사용 예:
+    //   auto sound = audio->MakeLoadedPlayable(assets, lease, allocator);
+    //   if (!sound) { return Result<void>::Failure(sound.Error()); }
+    //   auto played = worldAudio->Play2D(sound.Value());
+    //
+    // 오류: SoundSource가 아닌 에셋 TypeMismatch, PrepareAudioData·MakePlayable의 오류.
+    Result<SoundSourceRef> MakeLoadedPlayable(AssetManager& assets, const AssetLease& lease,
+                                              Allocator& allocator) noexcept;
+
     // 로딩 동작의 청크 1 후크를 건다(3.46.5·3.46.10절 — LoadCookedClip이 부르고, 쿠킹 데이터를
     // 다른 길로 올린 호스트도 부를 수 있다). categoryLoading은 분류 사슬의 로딩 동작이다(3.12절 —
     // clip이 Inherited일 때 CVar 기본보다 먼저 본다). 실효 로딩 동작이 RetainOnLoad면 청크 1을
@@ -826,6 +858,8 @@ private:
     // 쿠킹 데이터를 올린다(LoadCookedClip의 sidecar 열기 + SoundClip::LoadCooked).
     Result<void> LoadCookedData(SoundClip& clip, const Package& package, AssetManager& assets,
                                 const AssetLease& lease) noexcept;
+    // 에셋 하나의 오디오 데이터를 올린다(PrepareAudioData — 형식이 다르면 할 일 없음).
+    Result<void> PrepareLoadedAsset(AssetManager& assets, const AssetLease& lease) noexcept;
     Result<void> StartControl() noexcept;
     Result<PlaybackHandle> Accept(const SoundSourceRef& sound, PlayOptions& options,
                                   AudioSceneId scene, const Placement& placement) noexcept;
@@ -892,6 +926,14 @@ private:
     AudioRunTraits traits_;
     AudioEngineHostOptions options_;
     audio::AudioDecoderTable decoders_;
+    // 준비를 마친 대표 에셋이다(PrepareAudioData — 매니저와 객체가 같으면 의존을 다시 찾지
+    // 않는다. 다시 로드한 에셋은 객체가 달라 새로 준비하고 칸을 덮는다).
+    struct PreparedAudioData {
+        const AssetManager* manager = nullptr;
+        ObjectHandle object;
+    };
+
+    HashMap<AssetId, PreparedAudioData, SeededHash<AssetId>> preparedAssets_;
     // 장치보다 먼저 선언한다(믹서가 서비스의 깨우기 신호를 쥐므로 장치가 먼저 파괴된다).
     UniquePtr<audio::AudioStreamService> streams_;
     // sidecar 청크 캐시(3.46.4절)다. 서비스의 깨우기 신호를 쥐므로 서비스 뒤에 선언한다(먼저

@@ -158,7 +158,8 @@ public abstract class TestsModule : ModuleRules
         // The sight tests (Docs/Design/AiRuntime section 9.14) put the PhysicsWorldSubsystem in the game world to block line traces.
         // The script node tests (Docs/Design/AiRuntime section 14.12) compile Sparks classes (test only, SR-D1) with the script runtime and script
         // world test support and run them in a world with the ScriptWorldSubsystem.
-        ["Ai"] = ["AiTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "EngineAssets", "ObjectSerialization", "Navigation", "Physics",
+        // The default tree sound test (Docs/Design/AudioSystem section 3.60.4) cooks its clip data with AudioTools.
+        ["Ai"] = ["AiTestFixtures", "AssetTestFixtures", "AudioTools", "ConfigTestFixtures", "ContentHashing", "EngineAssets", "ObjectSerialization", "Navigation", "Physics",
             "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ReflectionTestFixtures"],
         ["Animation"] = ["AssetTestFixtures", "ContentHashing"],
         // The StateTree compile tests (Docs/Design/StateTree section 3.10) build trees from the fixture nodes and round trip the asset package.
@@ -392,7 +393,7 @@ public abstract class TestsModule : ModuleRules
         // The script audio tests compile Sparks sources (test only, SR-D1), reuse the script runtime, script world, asset manager and engine
         // audio test support (Tests headers) and cook SoundClip packages (Docs/Design/ScriptRuntime/26-EI5f.ko.md section 30.1 f-D9).
         ["ScriptAudio"] = ["ScriptRuntime", "ScriptWorld", "ScriptAssets", "SparksCompiler", "SparksTestHost", "ObjectSerialization",
-            "ReflectionTestFixtures", "AssetTestFixtures", "ContentHashing", "EngineAudio", "AudioAssets", "Engine", "ModuleLoader"],
+            "ReflectionTestFixtures", "AssetTestFixtures", "AudioTools", "ContentHashing", "EngineAudio", "AudioAssets", "Engine", "ModuleLoader"],
         // The script asset tests compile Sparks sources (test only, SR-D1), reuse the script runtime and script world test support and cook
         // fixture asset packages with the asset test scene support (Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md section 29.5).
         ["ScriptAssets"] = ["ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ObjectSerialization", "AssetTestFixtures", "ContentHashing"],
