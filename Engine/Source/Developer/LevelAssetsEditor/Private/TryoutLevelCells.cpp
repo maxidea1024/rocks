@@ -324,7 +324,7 @@ Result<void> EncodeLevelStreamingForTryout(Allocator& allocator, World& edit, Ob
 
     // 읽은 값은 모두 body에 옮겼다. 열어 두면 다음 Tryout이 파일의 새 저장을 보지 못한다.
     if (auto closed = packages.CloseTemporary(opened.View()); !closed && drafted) {
-        drafted = closed;
+        drafted = Move(closed);
     }
 
     if (!drafted) {

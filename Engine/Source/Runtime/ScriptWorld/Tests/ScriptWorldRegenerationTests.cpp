@@ -628,6 +628,11 @@ struct ScriptCellMap final : public IStreamingSourceProvider {
             return true;
         }
 
+        // 본문은 TakePrepared가 읽으므로 걸린 준비는 늘 끝난 것과 같다.
+        Result<void> FinishPrepare(uint32) noexcept override {
+            return pending_ ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotFound);
+        }
+
         void SetPrepareBudget(uint64) noexcept override {
         }
 

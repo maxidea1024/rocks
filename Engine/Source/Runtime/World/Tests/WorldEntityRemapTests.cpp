@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>

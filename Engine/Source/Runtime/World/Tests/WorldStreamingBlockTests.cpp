@@ -41,7 +41,7 @@ struct BlockFixture {
     }
 
     ~BlockFixture() {
-        if (world && world->State() != WorldState::Shutdown) {
+        if (world && world->State() != WorldState::Destroyed) {
             CHECK(world->Shutdown());
         }
 

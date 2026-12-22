@@ -15,6 +15,8 @@ namespace rocks::prefab_level_instance_placement_tests_file {
 
 using namespace prefab_placement_test;
 using namespace prefab_placement_test::one_level_test;
+// 에디터 패키지 시험의 같은 이름과 겹친다.
+using prefab_placement_test::save_test::SaveScene;
 
 namespace {
 

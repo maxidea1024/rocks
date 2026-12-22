@@ -5,6 +5,7 @@
 #include "LevelStreamingTestSupport.h"
 #include "TryoutCellsTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelInstanceActor.generated.h>

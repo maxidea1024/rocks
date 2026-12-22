@@ -364,7 +364,8 @@ Result<ObjectHandle> FindDuplicateAsset(void* user, AssetId asset) noexcept {
 struct LevelCopySource {
     explicit LevelCopySource(Allocator& allocator) noexcept
         : types(allocator), subobjects(allocator), rows(allocator), componentData(allocator),
-          references(allocator), descriptors(allocator) {
+          references(allocator), descriptors(allocator), embeddedLevels(allocator),
+          standaloneLevels(allocator) {
     }
 
     BulkDataRef body{};
