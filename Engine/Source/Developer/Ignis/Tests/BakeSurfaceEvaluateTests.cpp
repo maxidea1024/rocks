@@ -49,7 +49,8 @@ TEST(BakeSurfaceEvaluate_StoredValue) {
     CHECK(StoredBakeChannelValue(Float16::FromBits(0x7e00).ToFloat()) == 0);
 }
 
-// lit Opaque: albedo는 saturate 뒤 boost, emissive는 max(0) 뒤 boost, 노멀은 그대로다.
+// lit Opaque: albedo는 saturate, emissive는 max(0), 노멀은 그대로다. 굽기 배율은 채널에 들지
+// 않는다.
 TEST(BakeSurfaceEvaluate_OpaqueLit) {
     SurfaceFixture f;
     f.Output(IrEntry::Surface, "BaseColor", f.Color(0.5f, 2.0f, -1.0f));
@@ -61,8 +62,8 @@ TEST(BakeSurfaceEvaluate_OpaqueLit) {
     REQUIRE(f.Build(BakeMaterialSpace::Material));
     REQUIRE(f.EvaluateCanvas());
     CHECK(f.channels.albedo.size == ColorSide && f.channels.normal.size == ColorSide * 2);
-    CHECK(SurfaceFixture::AllAre(f.channels.albedo, Vec3(1.0f, 2.0f, 0.0f)));
-    CHECK(SurfaceFixture::AllAre(f.channels.emissive, Vec3(0.0f, 2.0f, 65504.0f)));
+    CHECK(SurfaceFixture::AllAre(f.channels.albedo, Vec3(0.5f, 1.0f, 0.0f)));
+    CHECK(SurfaceFixture::AllAre(f.channels.emissive, Vec3(0.0f, 0.5f, 65504.0f)));
     CHECK(SurfaceFixture::AllAre(f.channels.normal, Vec3(-0.5f, 0.25f, 2.0f)));
     CHECK(!f.channels.opacity.IsPresent() && !f.channels.transmission.IsPresent());
 }
@@ -113,13 +114,20 @@ TEST(BakeSurfaceEvaluate_Transmission) {
         f.traits.blendMode = item.blendMode;
         f.shadingModels = item.shadingModels;
         f.settings.exportResolutionScale = SmallScale;
-        // boost는 투과색에 들어가지 않는다.
+        // boost는 어느 채널에도 들어가지 않는다.
         f.settings.diffuseBoost = 8.0f;
         f.settings.emissiveBoost = 2.0f;
         REQUIRE(f.Build(BakeMaterialSpace::Material));
         REQUIRE(f.EvaluateCanvas());
         CHECK(SurfaceFixture::AllAre(f.channels.transmission, item.expected));
-        CHECK(SurfaceFixture::AllAre(f.channels.emissive, Vec3(8.0f, 0.0f, 0.5f)));
+        CHECK(SurfaceFixture::AllAre(f.channels.emissive, Vec3(4.0f, 0.0f, 0.25f)));
+        // 하늘 capture가 합성에 쓰는 opacity다. Modulate는 쓰지 않는다.
+        CHECK(f.channels.opacity.IsPresent() == (item.blendMode != BlendMode::Modulate));
+        if (f.channels.opacity.IsPresent()) {
+            const float opacity = math::Clamp(item.opacity, 0.0f, 1.0f);
+            CHECK(SurfaceFixture::AllAre(f.channels.opacity, Vec3(opacity, 0.0f, 0.0f)));
+        }
+
         CHECK(!f.channels.albedo.IsPresent() && !f.channels.normal.IsPresent());
     }
 }

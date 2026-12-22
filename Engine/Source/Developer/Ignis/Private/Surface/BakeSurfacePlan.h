@@ -37,11 +37,12 @@ struct BakeSurfacePlan {
     bool castShadowAsMasked = false;
     float opacityClip = 0.0f;
     BakeSurfaceChannelUse channels;
+    // 채널에 곱하지 않고 표면(BakeMaterialSurface)에 옮겨 적는 배율이다(결정 IGD89).
     float diffuseBoost = 1.0f;
     float emissiveBoost = 1.0f;
     // ShadingModel 결과가 없을 때 표면 전체가 Unlit인지다.
     bool unlit = false;
-    // 평가하지 않는 표면이다(Volume 도메인 — transmission 1, emissive 0).
+    // 평가하지 않는 표면이다(Volume 도메인 — transmission 1, 나머지 0).
     bool constant = false;
     bake_material::BakeMaterialEvaluatorOptions options;
     BakeSurfacePass passes[MaxBakeSurfacePasses];

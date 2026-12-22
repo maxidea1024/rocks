@@ -25,8 +25,6 @@ namespace BakeRunner_cpp {
 // 한 묶음의 최소 단위 수와 스레드마다의 단위 수다.
 constexpr usize MinBatchUnits = 16;
 constexpr usize BatchUnitsPerThread = 2;
-// 버린 표본이 끝낸 표본의 1/100을 넘으면 Warning이다.
-constexpr uint64 RejectedWarningDivisor = 100;
 constexpr int HookExitCode = 3;
 constexpr uint32 HangSleepMilliseconds = 1000;
 constexpr uint32 CancelPollMilliseconds = 1;
@@ -701,10 +699,10 @@ ErrorCode BakeRunner::RecordSamples(Span<const BakeSampleTotals> allocations) no
         out.allocation = static_cast<uint32>(index);
         if (totals.rejectedSamples > 0) {
             out.code = IgnisDiagnosticCode::SamplesDiscarded;
-            out.severity = totals.rejectedSamples >
-                                   totals.finishedSamples / BakeRunner_cpp::RejectedWarningDivisor
-                               ? IgnisDiagnosticSeverity::Warning
-                               : IgnisDiagnosticSeverity::Info;
+            out.severity =
+                totals.rejectedSamples > totals.finishedSamples / BakeRejectedWarningDivisor
+                    ? IgnisDiagnosticSeverity::Warning
+                    : IgnisDiagnosticSeverity::Info;
             out.detail = totals.rejectedSamples;
             out.values[0] = totals.finishedSamples;
             if (!diagnostics_.TryPushBack(out)) {

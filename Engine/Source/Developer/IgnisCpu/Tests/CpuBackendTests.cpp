@@ -377,7 +377,8 @@ TEST(CpuBackend_RejectsWrongCalls) {
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
     BakeMemoryBudget budget(1024);
-    CHECK(MakeCpuBackend({.budget = &budget}, allocator).Error() == ErrorCode::InvalidArgument);
+    // 스케줄러는 없어도 된다(부른 스레드에서 돈다). 메모리 한도는 있어야 한다.
+    CHECK(static_cast<bool>(MakeCpuBackend({.budget = &budget}, allocator)));
     CHECK(MakeCpuBackend({.scheduler = &scheduler}, allocator).Error() ==
           ErrorCode::InvalidArgument);
 

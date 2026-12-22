@@ -252,6 +252,8 @@ private:
             surface.twoSided = plan.twoSided;
             surface.castShadowAsMasked = plan.castShadowAsMasked;
             surface.opacityClip = plan.opacityClip;
+            surface.diffuseBoost = plan.diffuseBoost;
+            surface.emissiveBoost = plan.emissiveBoost;
             if (plan.constant) {
                 if (auto filled = bake_surface::FillConstantBakeSurface(plan, surface.channels);
                     !filled) {
