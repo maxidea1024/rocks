@@ -40,7 +40,7 @@ Result<void> GameTextCookDropUnmatched(TextToolCommand& tool, StringView command
             continue;
         }
 
-        const Result<void> printed =
+        Result<void> printed =
             form.Error() == ErrorCode::Unsupported
                 ? tool.Print(CommandletStream::Error,
                              "{}: warning: the translation folder '{}' names a culture outside "
