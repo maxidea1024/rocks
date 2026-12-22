@@ -13,9 +13,19 @@ namespace CpuBackend_cpp {
 // 않는다.
 constexpr uint32 BackendVersion = 1;
 
+// 표본 수가 아주 많으면 texel 하나가 오래 걸린다. 멈춘 것으로 보이지 않게 이만큼마다 일을 센다.
+constexpr uint32 SamplesPerWork = 1024;
+
+void CountWork(const CpuBackendOptions& options) noexcept {
+    if (options.workCounter != nullptr) {
+        (void)options.workCounter->FetchAdd<platform::MemoryOrder::Relaxed>(1);
+    }
+}
+
 // texel 하나의 반구 하나에 표본을 더한다.
 struct TexelJob {
     const BakePathEstimator& estimator;
+    const CpuBackendOptions& options;
     Span<const BakeTexelPoint> points;
     BakeOpenPoints open;
     uint32 component = 0;
@@ -34,6 +44,9 @@ struct TexelJob {
                 isFlipped ? FlippedBakePathStart(front) : front, BakeSequence(seed, sample));
             accumulator.Add(path);
             overflowRays += path.overflowRays;
+            if ((offset + 1) % SamplesPerWork == 0) {
+                CountWork(options);
+            }
         }
 
         return overflowRays;
@@ -79,6 +92,7 @@ ErrorCode CpuBackend::PrepareTables(const BakeScene& scene, const CancelToken& c
     }
 
     trace_.Emplace(static_cast<BakeTraceScene&&>(trace.Value()));
+    CpuBackend_cpp::CountWork(options_);
     if (cancel.IsCancellationRequested()) {
         return ErrorCode::Cancelled;
     }
@@ -89,6 +103,7 @@ ErrorCode CpuBackend::PrepareTables(const BakeScene& scene, const CancelToken& c
     }
 
     lighting_.Emplace(static_cast<BakeLighting&&>(lighting.Value()));
+    CpuBackend_cpp::CountWork(options_);
     auto rays = CpuRayScene::TryMake(trace_.Value(), options_, cancel, *allocator_);
     if (!rays) {
         return rays.Error();
@@ -124,6 +139,7 @@ ErrorCode CpuBackend::AccumulateRows(BakeRowRange rows, uint32 firstSample, uint
     const BakeInstance& instance = scene.instances[allocation.instance];
     const BakePathEstimator estimator(trace_.Value(), lighting_.Value(), rays_.Value());
     TexelJob job{.estimator = estimator,
+                 .options = options_,
                  .points = {},
                  .open = {},
                  .component = trace_.Value().ComponentOf(allocation.instance),
@@ -155,6 +171,8 @@ ErrorCode CpuBackend::AccumulateRows(BakeRowRange rows, uint32 firstSample, uint
                                                job.component, job.lod, isFlipped, seed);
                 data.overflowRays[row] += job.Run(seed, isFlipped, data.At(texel, hemisphere));
             }
+
+            CountWork(options_);
         }
     }
 

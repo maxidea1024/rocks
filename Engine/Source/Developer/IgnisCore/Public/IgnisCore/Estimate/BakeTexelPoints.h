@@ -58,4 +58,10 @@ ROCKS_IGNISCORE_API Result<BakeTexelPoints> BuildTexelSamplePoints(const BakeSce
                                                                    const BakeTexelRect& rect,
                                                                    Allocator& allocator) noexcept;
 
+// 위와 같지만 triangles의 삼각형만 본다. triangles는 rect와 겹칠 수 있는 삼각형을 빠짐없이 담은
+// 오름차순 번호다(BakeTileTriangles::In). 결과는 위와 같다.
+ROCKS_IGNISCORE_API Result<BakeTexelPoints>
+BuildTexelSamplePoints(const BakeScene& scene, uint32 allocation, const BakeTexelRect& rect,
+                       Span<const uint32> triangles, Allocator& allocator) noexcept;
+
 } // namespace rocks::ignis
