@@ -1,0 +1,138 @@
+# Rocks Strata — 48. 에셋 미리보기 바탕(AP 상세 설계)
+
+[목차](README.ko.md)
+
+## 48. 에셋 미리보기 바탕(AP 상세 설계)
+
+에셋 편집기(정적 메시·스킨 메시·머티리얼·Plume·Prefab)의 미리보기 viewport가 함께 쓰는 바탕의 기준이다. 미리보기 World와 빛·하늘·바닥, viewport 요소, 고친 에셋을 다시 보이는 길을 정한다. 썸네일(ST8b)도 이 장면을 쓴다. 텍스처 편집기 미리보기는 World가 없으므로 이 장에서는 그리는 길만 정하고(48.6절), 화면은 텍스처 편집기 스펙이 정한다.
+
+상태: 개정 1(2026-12-22 — 첫 판). 사용자 지시(2026-12-22 "매터리얼, 텍스쳐 에디터에서 미리보기가 아직 구현이 안되어 있음", "스테이틱 메시도 없고", "권장안대로 하시오").
+
+순서: AP1(엔진 콘텐츠) → AP2(장면·viewport) → 텍스처 편집기 → AP4(정적 메시) → AP5(머티리얼) → AP3(저장 전 편집본). AP3의 "저장하면 다시 보이기"는 AP4보다 먼저 한다(48.5절).
+
+### 48.1 확인한 UE 5.8 사실
+
+경로는 `Engine/Source` 아래다.
+
+| 사실 | 근거 |
+|---|---|
+| 미리보기 장면은 자기 World(`EWorldType::EditorPreview`)를 갖는다. 내비·AI가 없다. directional light, sky light(지정 cube, Movable, 아래 반구 검게 하지 않음), 선 모으기 컴포넌트를 둔다 | `Runtime/Engine/Private/PreviewScene.cpp` 생성자 |
+| `FAdvancedPreviewScene`이 하늘 구(안쪽을 보는 구 메시, 배율 2000, Unlit), 범위 없는 후처리, 바닥 메시(고를 수 없음)를 더한다 | `Editor/AdvancedPreviewScene/Private/AdvancedPreviewScene.cpp` 생성자 |
+| 바닥 높이는 대상 경계의 아래쪽이다. 편집기가 `SetFloorOffset`으로 준다 | 같은 파일 `SetFloorOffset` |
+| K를 누르고 끌면 하늘이, L을 누르고 끌면 directional light가 돈다 | 같은 파일 `HandleViewportInput`·`HandleInputKey` |
+| 기본 프로필: directional 세기 2.62, 색 (0.99, 0.83985, 0.7326), 회전 (Pitch −40, Yaw −67.5), sky light 세기 0.88, 하늘 회전 109.389069°, 자동 노출 밝기 범위 1–1·보정 0.33, 흰점 6700 K, 필름 곡선 (Slope .88, Toe .55, Shoulder .26, Black 0, White .04), Bloom 0.675, Vignette 0.161468 | `Engine/Config/BaseEditor.ini` `Profiles`(`Engine/Source` 밖) |
+| 프로필은 여러 개고, 고른 것은 사용자 설정이다. 바닥·하늘 보임, 회전, 후처리를 프로필이 가진다 | `AdvancedPreviewScene/Public/AssetViewerSettings.h` |
+| 에셋을 고치면 메모리 객체가 바로 바뀌고, 그 에셋을 쓰는 모든 World의 컴포넌트가 다시 등록된다. 그래서 저장 전에도 레벨 viewport와 미리보기가 새 모습이다 | `Runtime/Engine/Private/StaticMesh.cpp` `PostEditChangeProperty`, `FStaticMeshComponentRecreateRenderStateContext` |
+| 정적 메시를 열면 카메라가 경계 구에 맞춰지고, 처음 방향은 저장된 썸네일 궤도 값이다(기본 Pitch −11.25, Yaw −157.5 — `SceneThumbnailInfo.cpp`) | `Editor/StaticMeshEditor/Private/StaticMeshEditorViewportClient.cpp` `SetPreviewMesh` |
+| 미리보기 viewport는 Realtime이 기본이고, 닫거나 가린 탭은 그리지 않는다 | `Editor/UnrealEd/Private/SEditorViewport.cpp` `IsVisible` |
+
+### 48.2 Rocks 쪽 사실
+
+| 사실 | 근거 |
+|---|---|
+| `WorldKind::Preview`가 있다. 스크립트 World 서비스·내비가 붙지 않고 물리 장면은 걸음 없이 선다 | `World/WorldTypes.h`, `ScriptWorldTests.cpp`, `NavigationSubsystemTests.cpp`, `PhysicsWorldTests.cpp` |
+| 렌더 장면 연결은 World 여러 개를 받는다. World는 바깥 subsystem 표의 두 키(렌더 연결·AssetManager)로 연결을 찾는다 | 37.13절 1, `ShellOuterSubsystems` |
+| view 등록부는 World마다 공급자를 받는다. viewport 요소는 레벨과 무관하다 | `SceneViewRegistry`, `EditorViewportView` |
+| World 연결은 렌더 재료보다 먼저 부서져야 한다 | `ShellSceneConnection` 소멸 계약 |
+| 엔진 콘텐츠에 하늘 cube·바닥 머티리얼이 없다. UE 에셋은 가져올 수 없다 | `Engine/Content` |
+| 로드된 채 붙잡힌 에셋은 저장해도 새 판이 넘어오지 않는다("Held") | AssetSystem 22.4절 |
+| 원천은 저장된 파일만 쿠킹한다 | `EditorPrepareCook.cpp` |
+| 텍스처 표시 셰이더(다섯 차원·mip·층·HDR·노멀)가 있으나 Sandbox만 쓴다 | `Engine/Shaders/Private/Debug/TextureInspector.rsf`, `ScreenRenderer.cpp` |
+
+### 48.3 결정
+
+- **STD302 자리와 소유.** 미리보기 장면 `EditorPreviewScene`과 그 viewport 패널 `EditorPreviewViewport`는 `EditorViewport` 모듈에 둔다(MeshEditor MXR4). 창마다 장면 하나를 갖는다. 편집 레벨의 World와 섞지 않는다.
+- **STD303 World 재료는 셸이 준다.** 셸이 `PreviewWorldHost`를 host 서비스로 내준다. 편집기는 형 등록부·이름 pool·태그·바깥 subsystem 표를 모르고 `host.MakeWorld(name)`만 부른다. 렌더 재료가 서지 않았으면 만들지 않고 `NotReady`이며, viewport는 막힌 까닭을 글로 보인다.
+- **STD304 World 종류와 시간.** `WorldKind::Preview`, `BeginPlay`를 부르지 않는다. 프레임마다 `UpdateEditorFrame`으로 시간과 렌더 상태만 진행한다. 움직임을 틀어야 하는 편집기(스킨 메시·Plume)는 자기 컴포넌트를 직접 진행한다.
+- **STD305 하늘·바닥은 우리 콘텐츠다.** 하늘은 스튜디오 조명 그림을 스크립트로 만든다(HDR, 위·아래로 부드럽게 바뀌는 회색 바탕과 큰 면광원 셋). 사진 HDRI보다 물체 색을 물들이지 않고 반사에 면광원이 또렷하다. 외부 자료를 쓰지 않으므로 라이선스가 걸리지 않는다. 바닥은 격자 텍스처다. 셰이더로 선을 긋지 않고 mip이 있는 텍스처를 써서 멀리서 어른거리지 않는다.
+- **STD306 빛 값.** 48.1절 기본 프로필 값을 그대로 쓴다. 하늘 그림이 다르므로 sky light 세기만 화면으로 맞춰 AP1에서 확정한다. 회색 18% 구의 밝기가 레벨 viewport 기본 조명과 비슷한 것을 기준으로 삼는다.
+- **STD307 저장 전 변경도 보인다.** UE처럼 고친 값이 저장 전에 미리보기와 레벨 viewport에 함께 보인다. 에셋마다 미리보기용 객체를 따로 만들지 않고, 에셋 원천이 저장된 파일 대신 편집본을 쿠킹하게 한다(48.5절). 메시·텍스처·머티리얼·스킨 메시가 한 길을 쓴다. MeshEditor MXR3의 답이다.
+- **STD308 그리는 때.** 창이 보일 때만 그린다. 탭이 가려졌거나 창이 최소화됐으면 view를 내지 않는다. Realtime은 기본 켬이고, 원격 접속이면 끈다(레벨 viewport와 같은 규칙).
+- **STD309 프로필.** `AssetPreviewSettings`(사용자 설정)가 프로필 배열과 고른 번호를 갖는다. 프로필 칸은 directional 세기·색·회전, sky light 세기, 하늘 회전, 하늘 보임, 바닥 보임, 배경색, 노출 보정이다. 값을 고치는 화면(Preview Scene Settings 탭)은 MeshEditor MX5가 만든다. 이 장은 값과 적용까지다.
+
+### 48.4 장면과 viewport
+
+1. **엔진 콘텐츠(AP1).** 원본은 `Engine/SourceArt/Editor/Preview`, 에셋은 `/Engine/Editor/Preview` 아래에 고정 id로 둔다. `EngineContent.json5` `requiredAssets`에 넣어 빠지면 엔진 콘텐츠 검사가 잡는다.
+
+   | 에셋 | 내용 |
+   |---|---|
+   | `T_PreviewStudio` | 1024 × 512 위도·경도 HDR → TextureCube(면 256, HDR 압축). 생성 스크립트와 값을 README에 적는다 |
+   | `M_PreviewSky` | Unlit, `isSky`, 양면. cube를 −CameraVector에 하늘 회전을 더한 방향으로 표본한다. 파라미터는 `Rotation`·`Intensity` |
+   | `T_PreviewGrid` | 512 × 512, 100 cm 칸과 10 cm 보조 칸. sRGB, mip 전부 |
+   | `M_PreviewFloor` | DefaultLit, 거칠기 0.8. World XY로 격자를 표본한다. 바닥을 움직이거나 키워도 칸 크기가 같다 |
+
+2. **`PreviewWorldHost`**(EditorFramework 공개 `Rendering/PreviewWorldHost.h`).
+   - `Result<UniquePtr<World>> MakeWorld(StringView name)`: `WorldKind::Preview` World를 만들고 `Initialize`한다. 렌더 재료가 없으면 `NotReady`다.
+   - `bool IsReady() const`: 렌더 재료가 서 있는가다.
+   - 셸 종료 순서: 에셋 편집기 창을 모두 닫은 뒤 렌더 재료를 부순다. 남은 미리보기 World가 있으면 수를 Error로 남긴다(기존 계약).
+3. **`EditorPreviewScene`.**
+   - `Create(PreviewWorldHost&, const AssetPreviewProfile&)`: World를 만들고 Actor 하나에 directional light, sky light, 하늘 구, 바닥, 범위 없는 후처리를 붙인다. 하나라도 실패하면 World를 놓고 그 오류를 돌려준다. 빛이 빠진 장면을 조용히 쓰지 않는다.
+   - `AddActor(type)`: 편집기가 대상 Actor를 놓는다. 대상 컴포넌트는 편집기가 갖고 고친다.
+   - `SetFloorHeight(z)`: 바닥을 대상 경계의 아래쪽에 맞춘다. 같은 면이 겹쳐 깜박이지 않게 0.1 cm 내린다.
+   - `ApplyProfile(profile)`, `RotateSky(degrees)`, `RotateLight(yaw, pitch)`.
+   - `UpdateFrame(delta)`: 그리기 앞 갱신에서 view를 내기 전에 부른다.
+4. **`EditorPreviewViewport`.** `EditorViewportView`와 등록 토큰, 안내 글을 묶은 요소다.
+   - `Focus(box)`: 대상을 화면에 맞춘다. 처음 열 때는 대상이 준비되면 한 번 맞춘다. 준비는 렌더 상태가 만들어졌다는 통지로 안다(시간으로 기다리지 않는다).
+   - 처음 방향은 UE 썸네일 궤도 기본값(Pitch −11.25°, Yaw −157.5°)이다. 에셋마다 저장하는 궤도 값은 ST8b가 더한다.
+   - 키: 레벨 viewport와 같은 카메라 조작, F(대상 맞추기), K·L 끌기(하늘·빛 회전, 0.22°/픽셀).
+   - 툴바: 레벨 viewport의 부품으로 보기 종류·보기 모드·Realtime·격자를 둔다. 편집기는 메뉴 확장으로 항목을 더한다(LOD 메뉴 등).
+   - 대상이 없거나 재료가 서지 않았으면 가운데에 글을 보인다. 대상 준비 중이면 "Preparing preview"와 진행 표시를 보인다. 실패하면 그 까닭을 보인다.
+5. **고르기.** 이 장의 viewport는 고르기 입구(`CollectEditorPicks`·결과)를 편집기에 넘기기만 한다. 섹션·소켓 고르기는 편집기 몫이다.
+
+### 48.5 고친 에셋을 다시 보이기(AP3)
+
+두 부분이다. 앞부분만으로도 "저장하면 보인다"가 되므로 AP3a로 먼저 한다.
+
+1. **AP3a 새 판으로 바꾸기.** 로드된 에셋의 새 판이 준비되면 옛 판을 쓰는 쪽이 새 판으로 옮긴다.
+   - AssetManager에 `RefreshAssets(ids)`를 둔다. 상주 중인 대상과, 그것을 Hard로 가리키는 상주 패키지를 함께 "지난 판"으로 표시한다. 그 뒤의 요청은 새 판을 로드한다. 이미 준 lease는 놓을 때까지 옛 판이다.
+   - 렌더 캐시(텍스처·머티리얼·메시)와 컴포넌트는 새 판이 준비된 다음에 옛 판을 놓는다. 바뀌는 동안 물체가 사라지거나 기본 머티리얼로 보이지 않는다.
+   - 새 판이 실패하면 옛 판을 그대로 두고 Error를 남긴다.
+   - 부르는 때: 에셋 저장, 재임포트, 편집본 바뀜(AP3b).
+   - 한 id의 두 판이 잠시 함께 상주하는 규칙은 로더의 계약이므로 구현 전에 AssetSystem에 절을 만들어 정한다. 에셋 시스템의 시험 조건을 따른다.
+2. **AP3b 편집본 쿠킹.** 원천에 `SetEditedCopy(id, path)`·`ClearEditedCopy(id)`를 둔다. 편집본이 있으면 쿠킹이 색인 경로 대신 그 파일을 읽고, 재사용 판정도 그 파일의 지문으로 한다.
+   - 편집본은 자동 저장이 쓰는 패키지 사본 쓰기로 `<Saved>/EditorPreview/<에셋 id>.rasset`에 쓴다.
+   - 쓰는 때는 거래가 끝날 때다. 끄는 도중의 값은 쓰지 않는다. 쿠킹이 도는 동안 바뀌면 마지막 상태 하나만 이어서 한다.
+   - 저장하면 편집본을 지운다. 내용이 같으므로 다시 쿠킹하지 않는다. 변경을 버리고 닫으면 편집본을 지우고 저장된 파일로 다시 바꾼다.
+   - 셸을 시작할 때 남은 편집본 폴더를 비운다.
+   - Tryout도 같은 원천을 쓰므로 저장 전 변경이 Tryout에 보인다(UE Play In Editor와 같다).
+   - 머티리얼은 고칠 때마다 셰이더 컴파일이 걸린다. UE처럼 Apply나 Live Update로 부르는 때를 머티리얼 편집기가 정한다.
+
+### 48.6 텍스처 그리기 길
+
+- 텍스처 편집기는 World 없이 렌더 타깃 하나에 텍스처를 그린다. `ShellSceneRendering`에 `ShellTexturePreview`를 나란히 둔다. 요청은 대상 렌더 타깃, 텍스처 handle, mip·층·면, 채널 마스크, 노출, 표본 방식, 화면 안 사각형이다.
+- lane 쪽 `TexturePreviewLaneRenderer`가 `TextureInspector.rsf`로 그린다. 셰이더에 채널 마스크와 알파 출력을 더한다. 바둑판 배경은 UI가 그리고(`PaintCheckerboard`) 텍스처를 그 위에 섞는다.
+- 텍스처는 `TextureRenderCache`로 얻는다. 레벨이 쓰는 텍스처와 GPU 자원을 나눠 쓴다.
+- Sandbox의 텍스처 표시는 이 렌더러를 쓰게 바꾸지 않는다(자기 lane 처리기가 따로다). 상수 채우기 함수만 공용으로 옮긴다.
+
+### 48.7 시험
+
+- AP1: 엔진 콘텐츠 검사, 하늘 cube의 여섯 면·mip, 스크립트를 다시 돌린 결과의 byte 일치.
+- AP2(EditorTests): 재료가 없을 때 `NotReady`, 장면 구성(컴포넌트 다섯·값), 만들기 단계마다 할당 실패 뒤 World가 남지 않음, 바닥 높이, 프로필 적용, K·L 회전, 가린 탭은 view를 내지 않음, 준비 통지에 맞추기 한 번, World가 렌더 재료보다 먼저 부서짐.
+- AP3: 두 판 공존과 교체 순서, Hard로 가리키는 쪽의 함께 바꾸기, 새 판 실패 때 옛 판 유지, 편집본 우선·지우기·지문, 쿠킹 도중 바뀜, 시작 때 폴더 비우기.
+- self-test: 구 하나를 놓은 미리보기 장면을 찍어 바닥·하늘·음영을 눈으로 본다(`PreviewScene.ppm`). 메시 창과 머티리얼 창 캡처는 AP4·AP5가 더한다.
+
+### 48.8 단계
+
+| 단계 | 내용 | 선행 |
+|---|---|---|
+| AP1 | 하늘·바닥 엔진 콘텐츠, sky light 세기 확정 | — |
+| AP2 | `PreviewWorldHost`, `EditorPreviewScene`, `EditorPreviewViewport`, `AssetPreviewSettings` | AP1 |
+| TE | 텍스처 편집기(48.6절 그리기 길 포함). 화면은 새 스펙 `Docs/Design/TextureEditor`가 정한다 | — |
+| AP3a | 저장하면 다시 보이기(AssetSystem 절 먼저) | — |
+| AP4 | 정적 메시 창 viewport: 대상 컴포넌트, 처음 맞추기, 안내 글 교체. LOD 메뉴·섹션 고르기는 MeshEditor MX5가 잇는다 | AP2, 물리 세션의 `EditorMesh` push 알림 |
+| AP5 | 머티리얼 창 미리보기: 도형 넷(Sphere·Cylinder·Plane·Cube)과 고른 메시, 기본 Sphere. 나머지 번역 연결은 MaterialEditor 단계 그대로 | AP2, AP3a |
+| AP3b | 저장 전 변경 보이기 | AP3a |
+
+ShaderBall 도형은 직접 만든 메시가 있어야 하므로 AP5 뒤로 둔다.
+
+### 48.9 UE와 다른 점
+
+1. 하늘 그림이 다르다(STD305). 빛의 방향·색·노출은 같다.
+2. 저장 전 변경이 메모리 객체 공유가 아니라 편집본 쿠킹으로 보인다. 쿠킹 시간만큼 늦고, 그동안 옛 모습을 보인다.
+3. 미리보기 World는 `BeginPlay`하지 않는다(UE도 편집 미리보기는 같다). 움직임은 편집기가 진행한다.
+
+### 48.10 개정 이력
+
+| 개정 | 날짜 | 내용 |
+|---|---|---|
+| 1 | 2026-12-22 | 첫 판: 결정 STD302–STD309, 단계 AP1–AP5 |
