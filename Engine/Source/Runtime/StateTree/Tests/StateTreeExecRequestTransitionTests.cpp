@@ -27,8 +27,9 @@ using Trigger = StateTreeTransitionTrigger;
 
 constexpr uint32 EnterExit = Calls(TestCall::EnterState, TestCall::ExitState);
 
-constexpr const char* ConditionRequestError = "State Tree ({Asset}) can't request a transition "
-                                              "while conditions or considerations are evaluated";
+constexpr const char* ConditionRequestError =
+    "State Tree ({Asset}) can't request a transition while conditions, considerations or property "
+    "functions are evaluated";
 constexpr const char* NoFrameWarning =
     "State Tree ({Asset}) can't request a transition without an active frame. Start() must be "
     "called before requesting a transition.";

@@ -152,22 +152,25 @@ const StateTreeTemplate* StateTreeExecutionContext::Template() const noexcept {
 }
 
 void* StateTreeExecutionContext::InstanceDataOf(const StateTreeRuntimeNode& node) noexcept {
-    if (data_.Template() == nullptr) {
+    // 함수 instance의 자리는 지금 도는 핵심만 안다(10.7절).
+    StateTreeExecutionCore* const core = CallbackCore();
+    if (core == nullptr) {
         platform::Fatal("StateTreeExecutionContext::InstanceDataOf outside of a node callback");
     }
 
     TypeId type;
-    return StateTreeExecutionCore(*this).NodeInstance(node, type);
+    return core->NodeInstance(node, type);
 }
 
 void* StateTreeExecutionContext::InstanceDataOfType(const StateTreeRuntimeNode& node,
                                                     TypeId type) noexcept {
-    if (data_.Template() == nullptr) {
+    StateTreeExecutionCore* const core = CallbackCore();
+    if (core == nullptr) {
         platform::Fatal("StateTreeExecutionContext::InstanceDataAs outside of a node callback");
     }
 
     TypeId actual;
-    void* instance = StateTreeExecutionCore(*this).NodeInstance(node, actual);
+    void* instance = core->NodeInstance(node, actual);
     if (instance == nullptr || actual != type) {
         platform::Fatal("StateTreeExecutionContext::InstanceDataAs type does not match the node "
                         "instance");

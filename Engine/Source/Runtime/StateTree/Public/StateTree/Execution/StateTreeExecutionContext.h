@@ -114,7 +114,7 @@ public:
     // 대기열 요청의 소스는 지금 콜백 중인 상태(없으면 뿌리)이고, 소비 전에 그 상태가 빠지면
     // 무시된다.
     // 오류(로그 뒤 무시): frame 없음·활성 상태 없음 Warning, 대기열 32개 넘침 Error,
-    // condition·consideration 콜백 안 바로 처리 Error(SRD37).
+    // condition·consideration·함수 콜백 안 바로 처리 Error(SRD37).
     void RequestTransition(const StateTreeTransitionRequest& request) noexcept;
 
     void RequestTransition(
@@ -350,8 +350,8 @@ private:
     StateTreeStateHandle currentState_;
     // 약한 문맥이 빌려준 문맥이다. 문맥 data가 없으므로 Stop은 늘 미룬다(9.13절).
     bool lent_ = false;
-    // 지금 노드를 나중에 부른 것이다(delegate 콜백·약한 문맥). condition·consideration의 평가 범위
-    // instance는 이미 없다.
+    // 지금 노드를 나중에 부른 것이다(delegate 콜백·약한 문맥). condition·consideration·함수의 평가
+    // 범위 instance는 이미 없다.
     bool afterEvaluation_ = false;
 };
 

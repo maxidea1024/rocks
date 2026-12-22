@@ -186,6 +186,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 34(2026-12-22): SR4b1 property function 설계·구현(10.7절) — 에셋의 함수 목록과 binding 소스 id, 복사 앞의 함수 실행, 소스 실패의 전파, 결정 SRD77–SRD80. 3·5·7장 반영.
 - 개정 33(2026-12-22): SR4 나눔과 SR4a 설계·구현(10장) — consideration 노드와 점수 식, 상태 `weight`, 무작위·가장 높은 utility·utility 비례 선택, 결정 SRD74–SRD76. 3·4·7장 반영.
 - 개정 32(2026-12-22): SR3d 약한 실행 문맥·일정 tick 설계(9.13절) — `Run`이 빌려주는 문맥, 실행 번호, 미룬 Stop, 다음 tick 표, 깨우기 interface, 결정 SRD71–SRD73.
 - 개정 31(2026-12-22): SR3c delegate 설계(9.12절) — dispatcher·listener와 번호, 전환·task 완료 binding, 콜백이 문맥을 받음, 판정용 목록과 반복 조건, 결정 SRD68–SRD70.

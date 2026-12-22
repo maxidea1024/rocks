@@ -311,6 +311,13 @@ Result<StateTreeIndex16> StateTreeBindingCompiler::FindDispatcher(const BindingI
         return FindCompletionDispatcher(binding, targetText, checkVisible);
     }
 
+    // 전환에만 묶은 함수는 노드가 되지 않아 소스로 열리지 않는다.
+    if (const auto* const function = compiler_.FindFunction(binding.sourceId);
+        function != nullptr) {
+        ReportBadDispatcher(targetText, compiler_.FunctionLabel(*function).View());
+        return Found::Success(StateTreeIndex16{});
+    }
+
     Side source;
     Source info(allocator_);
     auto opened = OpenSource(binding, source, info);

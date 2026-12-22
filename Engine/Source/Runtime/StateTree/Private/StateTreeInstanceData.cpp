@@ -99,6 +99,18 @@ Result<void> StateTreeInstanceData::CreateFrame(StateTreeStateHandle root) noexc
         evaluationScope_ = memory.Value();
     }
 
+    if (templ.MaxFunctionScopeSize() != 0) {
+        auto memory =
+            allocator_.Allocate(templ.MaxFunctionScopeSize(), templ.MaxFunctionScopeAlignment(),
+                                StateTreeEvaluationScopeTag);
+        if (!memory) {
+            DestroyFrame();
+            return Result<void>::Failure(memory.Error());
+        }
+
+        functionScope_ = memory.Value();
+    }
+
     state_.frame = StateTreeExecutionFrame{};
     state_.frame.rootState = root;
     state_.hasFrame = true;
@@ -126,6 +138,14 @@ void StateTreeInstanceData::DestroyFrame() noexcept {
         }
 
         evaluationScope_ = nullptr;
+    }
+
+    if (functionScope_ != nullptr) {
+        if (!allocator_.Deallocate(functionScope_)) {
+            platform::Fatal("StateTreeInstanceData function scope ownership mismatch");
+        }
+
+        functionScope_ = nullptr;
     }
 
     state_.frame = StateTreeExecutionFrame{};

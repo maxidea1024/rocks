@@ -18,9 +18,6 @@ namespace rocks {
 
 namespace {
 
-// template 노드 번호 상한이다(16 bit — 0xFFFF는 무효 번호).
-constexpr usize StateTreeMaxNodes = StateTreeIndex16::InvalidValue;
-
 // instance 기본값 표 번호 상한이다(16 bit — 0xFFFF는 무효 번호).
 constexpr usize StateTreeMaxInstanceTemplates = StateTreeIndex16::InvalidValue;
 
@@ -437,7 +434,9 @@ Result<StateTreeRuntimeNode*> StateTreeCompiler::CreateNode(ObjectHandle handle,
     }
 
     // 전환 condition은 자기 전환이 표에 붙은 바로 뒤에 만든다.
-    NodeBuild build{nodeRole_, nodeState_, StateTreeIndex16{}};
+    NodeBuild build;
+    build.role = nodeRole_;
+    build.state = nodeState_;
     if (nodeRole_ == NodeRole::TransitionCondition) {
         build.transition =
             StateTreeIndex16{static_cast<uint16>(template_->transitions_.Size() - 1)};

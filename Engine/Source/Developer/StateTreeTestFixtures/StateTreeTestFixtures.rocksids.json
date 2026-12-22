@@ -395,6 +395,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeFunction::instance",
+      "id": "fecf7e4f92cd44508f5d2cc3f27c13f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeFunctionInstanceData::left",
+      "id": "2eae69a189b347df981634f04e055646",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeFunctionInstanceData::result",
+      "id": "6add77f436034aa0a8873d829228754b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeFunctionInstanceData::right",
+      "id": "6a9008216ef346ac88fb5d6ffd182393",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::ProbeTask::enterResult",
       "id": "1650ab9bb87d469b8f34b9dee2220892",
       "aliases": [],
@@ -1118,6 +1146,20 @@
       "kind": "type",
       "name": "rocks::state_tree_fixture::ProbeEvaluator",
       "id": "b73aad1b6dc64cf5bf259e12aba39287",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::ProbeFunction",
+      "id": "7810fb7756b84ca8b97b4425aead16b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::ProbeFunctionInstanceData",
+      "id": "13a932c730494692887230698a091f41",
       "aliases": [],
       "retired": false
     },

@@ -147,6 +147,15 @@ public:
         return maxEvaluationScopeAlignment_;
     }
 
+    // 모든 복사 묶음의 함수 범위 요구 최대다(10.7절 — Start가 버퍼를 이만큼 만든다).
+    uint32 MaxFunctionScopeSize() const noexcept {
+        return maxFunctionScopeSize_;
+    }
+
+    uint32 MaxFunctionScopeAlignment() const noexcept {
+        return maxFunctionScopeAlignment_;
+    }
+
     // id로 찾는다(없으면 무효). 컴파일이 id가 비지 않고 겹치지 않음을 보장한다.
     StateTreeStateHandle FindState(const Guid& id) const noexcept;
     StateTreeIndex16 FindNode(const Guid& id) const noexcept;
@@ -265,6 +274,8 @@ private:
     uint32 delegateTransitionCount_ = 0;
     uint32 maxEvaluationScopeSize_ = 0;
     uint32 maxEvaluationScopeAlignment_ = 1;
+    uint32 maxFunctionScopeSize_ = 0;
+    uint32 maxFunctionScopeAlignment_ = 1;
     uint16 evaluatorsBegin_ = 0;
     uint16 evaluatorsNum_ = 0;
     uint16 globalTasksBegin_ = 0;

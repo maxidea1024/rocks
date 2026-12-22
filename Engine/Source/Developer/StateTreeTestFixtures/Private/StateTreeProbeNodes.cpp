@@ -7,13 +7,16 @@
 #include <StateTreeTestFixtures/ProbeConsiderationRuntime.h>
 #include <StateTreeTestFixtures/ProbeEvaluator.h>
 #include <StateTreeTestFixtures/ProbeEvaluatorRuntime.h>
+#include <StateTreeTestFixtures/ProbeFunction.h>
+#include <StateTreeTestFixtures/ProbeFunctionInstanceData.generated.h>
+#include <StateTreeTestFixtures/ProbeFunctionRuntime.h>
 #include <StateTreeTestFixtures/ProbeTask.h>
 #include <StateTreeTestFixtures/ProbeTaskRuntime.h>
 #include <StateTreeTestFixtures/PropertyRefCallback.h>
 #include <StateTreeTestFixtures/ProbeAllocatingInstanceData.generated.h>
 #include <StateTreeTestFixtures/TestTaskInstanceData.generated.h>
 
-// 실행 시험 노드(ProbeTask·ProbeCondition·ProbeConsideration·ProbeEvaluator)의 실행
+// 실행 시험 노드(ProbeTask·ProbeCondition·ProbeConsideration·ProbeEvaluator·ProbeFunction)의 실행
 // 노드다(Docs/Design/StateTree 4.14절). 콜백을 TestCallLog에 기록한다.
 namespace rocks::state_tree_fixture {
 
@@ -83,6 +86,15 @@ ProbeEvaluator::CreateRuntimeNode(StateTreeBuildContext& context) const noexcept
 
 StateTreeInstanceDefaults ProbeEvaluator::InstanceDefaults() const noexcept {
     return StateTreeInstanceDefaults::Of(instance);
+}
+
+Result<UniquePtr<StateTreeRuntimeNode>>
+ProbeFunction::CreateRuntimeNode(StateTreeBuildContext& context) const noexcept {
+    return context.MakeNode<ProbeFunctionRuntime>(*this);
+}
+
+StateTreeInstanceDefaults ProbeFunction::InstanceDefaults() const noexcept {
+    return defaults.IsEmpty() ? StateTreeInstanceDefaults::Of(instance) : defaults;
 }
 
 ProbeTaskRuntime::ProbeTaskRuntime(const ProbeTask& source) noexcept
@@ -320,6 +332,31 @@ float ProbeConsiderationRuntime::Score(StateTreeExecutionContext& context) const
     }
 
     return scoreFromValue_ ? fromValue : score_;
+}
+
+ProbeFunctionRuntime::ProbeFunctionRuntime(const ProbeFunction& source) noexcept
+    : log_(source.log), live_(source.liveCounter), callback_(source.callback),
+      computes_(source.defaults.IsEmpty()) {
+    ProbeCountLive(live_, 1);
+}
+
+ProbeFunctionRuntime::~ProbeFunctionRuntime() noexcept {
+    ProbeCountLive(live_, -1);
+}
+
+void ProbeFunctionRuntime::Execute(StateTreeExecutionContext& context) const noexcept {
+    int32 result = 0;
+    if (computes_) {
+        ProbeFunctionInstanceData& data = *context.InstanceDataAs<ProbeFunctionInstanceData>(*this);
+        data.result += data.left * ProbeFunctionScale + data.right;
+        result = data.result;
+    }
+
+    ProbeRecord(log_, *this, TestCall::Execute, StateTreeStateChangeType::None,
+                StateTreeStateHandle{}, StateTreeRunStatus::Unset, result);
+    if (callback_ != nullptr) {
+        callback_->Call(context, *this, TestCall::Execute);
+    }
 }
 
 ProbeEvaluatorRuntime::ProbeEvaluatorRuntime(const ProbeEvaluator& source) noexcept

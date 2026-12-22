@@ -35,8 +35,9 @@ constexpr const char* InstanceError =
     "State Tree ({Asset}) node ({Node}) instance can't be made: {Code}";
 constexpr const char* CandidateError =
     "State Tree ({Asset}) state ({State}) can't be added to the selection: {Code}";
-constexpr const char* RequestInsideError = "State Tree ({Asset}) can't request a transition while "
-                                           "conditions or considerations are evaluated";
+constexpr const char* RequestInsideError =
+    "State Tree ({Asset}) can't request a transition while conditions, considerations or property "
+    "functions are evaluated";
 
 // 식 항 하나다.
 struct Term {

@@ -6,10 +6,15 @@
 #include <StateTree/Runtime/StateTreeRuntimeCondition.h>
 #include <StateTree/StateTreeCompactParameters.h>
 #include <StateTree/StateTreeInstanceData.h>
+#include <StateTree/StateTreePropertyFunction.generated.h>
 #include <StateTree/StateTreePropertyRef.generated.h>
 #include <StateTree/StateTreePropertyRef.h>
 #include <StateTreeTestFixtures/ProbeConsideration.generated.h>
 #include <StateTreeTestFixtures/ProbeConsideration.h>
+#include <StateTreeTestFixtures/ProbeFunction.generated.h>
+#include <StateTreeTestFixtures/ProbeFunction.h>
+#include <StateTreeTestFixtures/ProbeFunctionInstanceData.generated.h>
+#include <StateTreeTestFixtures/ProbeFunctionInstanceData.h>
 #include <StateTreeTestFixtures/PropertyRefRequiredData.generated.h>
 #include <StateTreeTestFixtures/PropertyRefRequiredData.h>
 #include <StateTreeTestFixtures/PropertyRefTask.generated.h>
@@ -27,6 +32,8 @@ namespace state_tree_asset_tests_file {
 namespace {
 
 using state_tree_fixture::ProbeConsideration;
+using state_tree_fixture::ProbeFunction;
+using state_tree_fixture::ProbeFunctionInstanceData;
 using state_tree_fixture::PropertyRefRequiredData;
 using state_tree_fixture::PropertyRefTask;
 using state_tree_fixture::TestCondition;
@@ -49,6 +56,7 @@ constexpr int32 StateParameterValue = 13;
 constexpr float CustomTickRate = 0.5f;
 constexpr float ChildWeight = 2.5f;
 constexpr float ConsiderationScore = 0.75f;
+constexpr int32 FunctionLeft = 17;
 // event 서술의 태그다.
 constexpr Guid EventTag{0x5352336100000000ull, 1};
 
@@ -143,6 +151,26 @@ bool AddConsiderations(state_tree_test::TreeScene& scene, ObjectHandle tree, Obj
            scene.Add(child, &StateTreeState::considerations, second);
 }
 
+// 결과가 task의 value를 채우는 property function을 더한다.
+bool AddFunction(state_tree_test::TreeScene& scene, ObjectHandle tree, ObjectHandle task) noexcept {
+    const ObjectHandle node = scene.Node<ProbeFunction>(tree, "Scale");
+    ProbeFunction* function = scene.Get<ProbeFunction>(node);
+    if (function == nullptr || !scene.Add(tree, &StateTree::propertyFunctions, node)) {
+        return false;
+    }
+
+    function->instance.left = FunctionLeft;
+    const StateTreeBindingSegment from[] = {
+        state_tree_binding_test::Segment(state_tree_binding_test::FieldOf(
+            scene, GeneratedType<ProbeFunctionInstanceData>::Id(), "result"))};
+    const StateTreeBindingSegment to[] = {
+        state_tree_binding_test::Segment(state_tree_binding_test::FieldOf(
+            scene, GeneratedType<TestTaskInstanceData>::Id(), "value"))};
+    return state_tree_binding_test::Bind(
+        scene, tree, function->id, Span<const StateTreeBindingSegment>(from),
+        scene.Get<TestTask>(task)->id, Span<const StateTreeBindingSegment>(to));
+}
+
 // property ref task의 ref 번호다(그 task가 없으면 무효).
 StateTreeIndex16 ReferenceOf(const StateTreeTemplate& templ) noexcept {
     for (const StateTreeInstanceValue& value : templ.InstanceTemplates()) {
@@ -174,8 +202,8 @@ const PropertyBag& StateDefaults(const StateTreeTemplate& templ, usize index) no
 }
 
 // 표본 트리를 채운다: evaluator 둘(instance 없음·있음), 전역 task, 뿌리 R[task·enter condition 둘·
-// 전환(condition 하나)·매개변수] 아래 K[property ref task·필요 event·OnEvent 전환·consideration
-// 둘]. 전역 매개변수가 R 매개변수에 묶여 있고 K의 ref가 가리킨다.
+// 전환(condition 하나)·매개변수·task의 값을 채우는 함수] 아래 K[property ref task·필요
+// event·OnEvent 전환·consideration 둘]. 전역 매개변수가 R 매개변수에 묶여 있고 K의 ref가 가리킨다.
 bool FillSampleTree(state_tree_test::TreeScene& scene, ObjectHandle tree) noexcept {
     const ObjectHandle plain = scene.Node<TestEvaluatorNoInstance>(tree, "Plain");
     const ObjectHandle evaluator = scene.Node<TestEvaluator>(tree, "Eval");
@@ -211,7 +239,7 @@ bool FillSampleTree(state_tree_test::TreeScene& scene, ObjectHandle tree) noexce
     transitionData->delayDuration = DelayDuration;
     transitionData->reactivateTargetState = StateTreeTransitionChangeTypeRules::ForceSustained;
     scene.Get<StateTree>(tree)->globalTasksCompletion = StateTreeTaskCompletionType::All;
-    return scene.Add(tree, &StateTree::evaluators, plain) &&
+    return AddFunction(scene, tree, task) && scene.Add(tree, &StateTree::evaluators, plain) &&
            scene.Add(tree, &StateTree::evaluators, evaluator) &&
            scene.Add(tree, &StateTree::globalTasks, global) && scene.AddRoot(tree, root) &&
            scene.AddChild(root, child) && scene.AddTask(root, task) &&
@@ -485,8 +513,15 @@ TEST(StateTreeAsset_PackageRoundTrip) {
     CHECK(!root->parameters.IsEmpty() && SameParameters(root->parameters, source->parameters));
     CHECK(root->copyParameterBindingsOnTick);
     CHECK(root->hasCustomTickRate && root->customTickRate == CustomTickRate);
-    // 전역 → R 매개변수 복사와 K의 property ref다.
-    CHECK(loadedTree->bindings.Size() == 2);
+    // 전역 → R 매개변수 복사, K의 property ref, 함수 → Task다.
+    CHECK(loadedTree->bindings.Size() == 3);
+    REQUIRE(loadedTree->propertyFunctions.Size() == 1);
+    const ProbeFunction* function =
+        asset_test::Pointer<ProbeFunction>(target, loadedTree->propertyFunctions[0]);
+    REQUIRE(function != nullptr);
+    CHECK(function->instance.left == FunctionLeft);
+    CHECK(function->id ==
+          scene.Get<StateTreePropertyFunction>(sourceTree->propertyFunctions[0])->id);
     REQUIRE(root->children.Size() == 1 && root->tasks.Size() == 1);
     REQUIRE(root->enterConditions.Size() == 2 && root->transitions.Size() == 1);
     const TestTask* task = asset_test::Pointer<TestTask>(target, root->tasks[0]);

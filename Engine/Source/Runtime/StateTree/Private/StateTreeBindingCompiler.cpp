@@ -159,7 +159,12 @@ StateTreeBindingCompiler::InputOf(const StateTreePropertyBinding& binding) noexc
 }
 
 bool StateTreeBindingCompiler::FindTarget(const Guid& id, usize& target) noexcept {
+    // 노드가 되지 않은 함수(쓰이지 않음)는 컴파일이 이미 알렸다.
     const StateTreeIndex16 node = template_.FindNode(id);
+    if (!node.IsValid() && compiler_.FindFunction(id) != nullptr) {
+        return false;
+    }
+
     if (node.IsValid()) {
         if (!template_.nodes_[node.value]->instanceDataHandle_.IsValid()) {
             Log::Error(LogStateTree, "State Tree ({Asset}) binding target ({Id}) has no data",
@@ -218,7 +223,12 @@ bool StateTreeBindingCompiler::OpenTarget(usize index) noexcept {
         const StateTreeInstanceValue& instance =
             template_.instanceTemplates_[node.instanceTemplateIndex_.value];
         target_.node = static_cast<uint16>(index);
-        target_.state = compiler_.nodeBuilds_[index].state;
+        const StateTreeCompiler::NodeBuild& build = compiler_.nodeBuilds_[index];
+        target_.id = node.nodeId_;
+        target_.scopeNode = build.role == StateTreeCompiler::NodeRole::PropertyFunction
+                                ? build.rootNode.value
+                                : target_.node;
+        target_.state = build.state;
         target_.type = &instance.Type();
         target_.value = instance.Data();
         auto label = TryFormat(allocator_, "node ({})", NodeName(target_.node));
@@ -232,6 +242,7 @@ bool StateTreeBindingCompiler::OpenTarget(usize index) noexcept {
         return false;
     }
 
+    target_.id = compiler_.stateBuilds_[state].source.object->parametersId;
     target_.state = state;
     target_.type = &parameters.StructType();
     target_.value = parameters.Data();
@@ -287,7 +298,13 @@ Result<void> StateTreeBindingCompiler::CompileTarget(Span<const uint32> bindings
 
     // 묶음 멤버에는 용도 플래그가 없다(출력도 없다 — 8.2절).
     if (target_.IsParameters()) {
-        return AppendBatch(inputs, template_.states_[target_.state].parameterBindingsBatch);
+        const StateTreeCompiler::StateBuild& build = compiler_.stateBuilds_[target_.state];
+        StateTreeCopyBatch functions;
+        functions.functionsBegin = build.functionsBegin;
+        functions.functionsEnd = build.functionsEnd;
+        functions.functionState = StateTreeStateHandle{target_.state};
+        return AppendBatch(inputs, functions,
+                           template_.states_[target_.state].parameterBindingsBatch);
     }
 
     auto checked = CheckUsage(*target_.type, bindings, inputs, outputs);
@@ -296,12 +313,17 @@ Result<void> StateTreeBindingCompiler::CompileTarget(Span<const uint32> bindings
     }
 
     StateTreeRuntimeNode& node = *template_.nodes_[target_.node];
-    auto appendedInputs = AppendBatch(inputs, node.bindingsBatch_);
+    const StateTreeCompiler::NodeBuild& build = compiler_.nodeBuilds_[target_.node];
+    StateTreeCopyBatch functions;
+    functions.functionsBegin = build.functionsBegin;
+    functions.functionsEnd = build.functionsEnd;
+    functions.functionState = StateTreeStateHandle{build.state};
+    auto appendedInputs = AppendBatch(inputs, functions, node.bindingsBatch_);
     if (!appendedInputs) {
         return appendedInputs;
     }
 
-    return AppendBatch(outputs, node.outputBindingsBatch_);
+    return AppendBatch(outputs, StateTreeCopyBatch{}, node.outputBindingsBatch_);
 }
 
 Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& binding,
@@ -418,19 +440,27 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
         }
     }
 
+    // 함수의 결과는 복사하는 동안만 산다. 가리키거나 쓸 자리가 아니다(10.7절).
+    const bool output = HasFlag(target.location.RootFieldFlags(), FieldFlags::BindOutput);
+    if (IsFunctionResult(info) && (output || IsReference(target.location))) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) {Owner}: property function ({Function}) can only be bound "
+                   "to a copied input",
+                   compiler_.AssetName(), target_.label.View(), info.name.View());
+        compiler_.Fail(ErrorCode::InvalidArgument);
+        return Result<void>::Success();
+    }
+
     // 대상이 property ref면 복사가 아니라 참조다(8.7절).
     if (IsReference(target.location)) {
         return CompileReference(target, source, info);
     }
 
     // 3. 출력 binding(대상 첫 멤버 BindOutput — 7.6절 3).
-    const bool output = HasFlag(target.location.RootFieldFlags(), FieldFlags::BindOutput);
     if (output && IsEvaluationTarget()) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) {Owner}: output binding on {Kind} is not supported",
-                   compiler_.AssetName(), target_.label.View(),
-                   TargetRole() == StateTreeCompiler::NodeRole::Consideration ? "consideration"
-                                                                              : "condition");
+                   compiler_.AssetName(), target_.label.View(), EvaluationKindName());
         compiler_.Fail(ErrorCode::Unsupported);
         return Result<void>::Success();
     }
@@ -1022,6 +1052,7 @@ Result<void> StateTreeBindingCompiler::BindContext(const FieldSchema& field,
 }
 
 Result<void> StateTreeBindingCompiler::AppendBatch(Array<PendingCopy>& copies,
+                                                   const StateTreeCopyBatch& functions,
                                                    StateTreeIndex16& batch) noexcept {
     if (copies.IsEmpty()) {
         return Result<void>::Success();
@@ -1062,8 +1093,10 @@ Result<void> StateTreeBindingCompiler::AppendBatch(Array<PendingCopy>& copies,
     }
 
     const uint16 index = static_cast<uint16>(template_.copyBatches_.Size());
-    auto pushed = template_.copyBatches_.TryPushBack(
-        StateTreeCopyBatch{begin, static_cast<uint16>(template_.copies_.Size())});
+    StateTreeCopyBatch range = functions;
+    range.begin = begin;
+    range.end = static_cast<uint16>(template_.copies_.Size());
+    auto pushed = template_.copyBatches_.TryPushBack(range);
     if (!pushed) {
         return pushed;
     }
@@ -1135,16 +1168,32 @@ bool StateTreeBindingCompiler::IsEvaluationNode(uint16 node) const noexcept {
     return StateTreeIsEvaluationNode(template_.nodes_[node]->Kind());
 }
 
-StateTreeCompiler::NodeRole StateTreeBindingCompiler::TargetRole() const noexcept {
-    return compiler_.nodeBuilds_[target_.node].role;
+bool StateTreeBindingCompiler::IsFunctionResult(const Source& source) const noexcept {
+    return source.kind == SourceKind::Node &&
+           template_.nodes_[source.index]->Kind() == StateTreeNodeKind::PropertyFunction;
+}
+
+StateTreeCompiler::NodeRole StateTreeBindingCompiler::ScopeRole() const noexcept {
+    return compiler_.nodeBuilds_[target_.scopeNode].role;
+}
+
+StringView StateTreeBindingCompiler::EvaluationKindName() const noexcept {
+    switch (template_.nodes_[target_.node]->Kind()) {
+    case StateTreeNodeKind::Consideration:
+        return "consideration";
+    case StateTreeNodeKind::PropertyFunction:
+        return "property function";
+    default:
+        return "condition";
+    }
 }
 
 void StateTreeBindingCompiler::WarnOwnStateSource(const Source& source) const noexcept {
     const bool ownState =
         (source.kind == SourceKind::StateParameters || source.kind == SourceKind::StateEvent) &&
         source.index == target_.state;
-    if (!ownState || target_.IsParameters() ||
-        TargetRole() != StateTreeCompiler::NodeRole::Consideration) {
+    if (!ownState || target_.InParametersScope() ||
+        ScopeRole() != StateTreeCompiler::NodeRole::Consideration) {
         return;
     }
 
@@ -1152,7 +1201,7 @@ void StateTreeBindingCompiler::WarnOwnStateSource(const Source& source) const no
                  "State Tree ({Asset}) state ({State}) consideration ({Node}) reads {Source} of "
                  "its own state, which is available only while the state is active",
                  compiler_.AssetName(), compiler_.StateLabel(target_.state).View(),
-                 NodeName(target_.node), source.name.View());
+                 NodeName(target_.scopeNode), source.name.View());
 }
 
 bool StateTreeBindingCompiler::IsVisible(const Source& source) const noexcept {
@@ -1164,10 +1213,12 @@ bool StateTreeBindingCompiler::IsVisible(const Source& source) const noexcept {
     case SourceKind::StateEvent:
         // 그 상태의 노드와 자손의 노드·매개변수가 본다. 그 상태의 매개변수는 자기 자신과, 뒤에
         // 고르는 event를 볼 수 없다(9.4절).
-        return target_.state == source.index ? !target_.IsParameters() : IsBelowState(source.index);
+        return target_.state == source.index ? !target_.InParametersScope()
+                                             : IsBelowState(source.index);
     case SourceKind::TransitionEvent:
-        return !target_.IsParameters() &&
-               compiler_.nodeBuilds_[target_.node].transition == StateTreeIndex16{source.index};
+        return !target_.InParametersScope() &&
+               compiler_.nodeBuilds_[target_.scopeNode].transition ==
+                   StateTreeIndex16{source.index};
     case SourceKind::Node:
         return IsNodeVisible(source.index);
     }
@@ -1178,6 +1229,11 @@ bool StateTreeBindingCompiler::IsVisible(const Source& source) const noexcept {
 bool StateTreeBindingCompiler::IsNodeVisible(uint16 sourceNode) const noexcept {
     using Role = StateTreeCompiler::NodeRole;
     const StateTreeCompiler::NodeBuild& source = compiler_.nodeBuilds_[sourceNode];
+    // 함수의 결과는 그것을 쓰는 대상만 본다(10.7절).
+    if (source.role == Role::PropertyFunction) {
+        return source.owner == target_.id;
+    }
+
     // condition·consideration은 소스가 아니다(UE GetBindableStructs는 task만 모은다).
     if (IsEvaluationNode(sourceNode)) {
         return false;
@@ -1186,7 +1242,7 @@ bool StateTreeBindingCompiler::IsNodeVisible(uint16 sourceNode) const noexcept {
     const bool targetGlobal = target_.state == StateTreeCompiler::NoEditorParent;
     if (source.role == Role::Evaluator || source.role == Role::GlobalTask) {
         // 전역 노드는 만든 순서(evaluator → 전역 task)로 앞의 것만 본다.
-        return !targetGlobal || sourceNode < target_.node;
+        return !targetGlobal || sourceNode < target_.scopeNode;
     }
 
     if (targetGlobal) {
@@ -1199,12 +1255,13 @@ bool StateTreeBindingCompiler::IsNodeVisible(uint16 sourceNode) const noexcept {
 
     // 같은 상태: [매개변수·consideration → enter condition → task → 전환 condition] 순으로 대상을
     // 만나면 멈춘다.
-    if (target_.IsParameters()) {
+    if (target_.InParametersScope()) {
         return false;
     }
 
-    const Role role = compiler_.nodeBuilds_[target_.node].role;
-    return role == Role::StateTask ? sourceNode < target_.node : role == Role::TransitionCondition;
+    const Role role = ScopeRole();
+    return role == Role::StateTask ? sourceNode < target_.scopeNode
+                                   : role == Role::TransitionCondition;
 }
 
 bool StateTreeBindingCompiler::IsBelowState(uint16 ancestor) const noexcept {

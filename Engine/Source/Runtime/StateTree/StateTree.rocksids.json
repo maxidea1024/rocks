@@ -45,6 +45,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTree::propertyFunctions",
+      "id": "35dc503e00c74b1c9d29571173d5b045",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTree::schema",
       "id": "ce8583e6d70a4513b043d7d9394cb06f",
       "aliases": [],
@@ -586,6 +593,13 @@
       "kind": "type",
       "name": "rocks::StateTreePropertyBinding",
       "id": "62abda7838914f7f860d9bfe3416a90f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreePropertyFunction",
+      "id": "0bc77767648c49958c86c97212176a80",
       "aliases": [],
       "retired": false
     },

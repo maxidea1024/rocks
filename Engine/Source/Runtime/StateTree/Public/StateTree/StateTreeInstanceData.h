@@ -152,6 +152,10 @@ private:
     void* evaluationScope_ = nullptr;
     // 평가 범위 버퍼를 목록 하나가 쓰는 중이다(겹쳐 쓰면 Fatal — 4.3절).
     bool evaluationScopeInUse_ = false;
+    // property function instance 버퍼다(template 최대 요구 — 10.7절, 요구가 0이면 nullptr).
+    void* functionScope_ = nullptr;
+    // 묶음 하나가 함수를 부르는 중이다(함수의 콜백 안에서 겹치면 안쪽은 따로 할당한다 — SRD79).
+    bool functionScopeInUse_ = false;
     // 외부 data 수집기를 부르는 중이다(그 안에서 이 data로 Start·Stop·Tick을 부르면 Error —
     // Docs/Design/StateTree 6.6절 5).
     bool collectingExternalData_ = false;

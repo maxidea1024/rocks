@@ -3,6 +3,7 @@
 #include <StateTree/Runtime/StateTreeRuntimeCondition.h>
 #include <StateTree/Runtime/StateTreeRuntimeConsideration.h>
 #include <StateTree/Runtime/StateTreeRuntimeEvaluator.h>
+#include <StateTree/Runtime/StateTreeRuntimePropertyFunction.h>
 #include <StateTree/Runtime/StateTreeRuntimeTask.h>
 #include <StateTree/StateTreeBuildContext.h>
 
@@ -45,6 +46,12 @@ StateTreeRunStatus StateTreeRuntimeTask::Tick(StateTreeExecutionContext& context
 }
 
 void StateTreeRuntimeTask::TriggerTransitions(StateTreeExecutionContext& context) const noexcept {
+    static_cast<void>(context);
+}
+
+StateTreeRuntimePropertyFunction::~StateTreeRuntimePropertyFunction() noexcept = default;
+
+void StateTreeRuntimePropertyFunction::Execute(StateTreeExecutionContext& context) const noexcept {
     static_cast<void>(context);
 }
 

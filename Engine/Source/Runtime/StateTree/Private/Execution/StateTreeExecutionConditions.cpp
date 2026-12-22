@@ -42,8 +42,8 @@ bool StateTreeExecutionCore::TestConditions(StateTreeStateHandle owner, uint32 b
 
     const EvaluationScopeLease lease(data_);
     uint32 made = 0;
-    if (!MakeScopeInstances(begin, count, made)) {
-        DestroyScopeInstances(begin, made);
+    if (!MakeScopeInstances(data_.evaluationScope_, begin, count, made)) {
+        DestroyScopeInstances(data_.evaluationScope_, begin, made);
         RequestStop(StateTreeRunStatus::Failed);
         return false;
     }
@@ -76,11 +76,12 @@ bool StateTreeExecutionCore::TestConditions(StateTreeStateHandle owner, uint32 b
                         StateTreeCombineConditions);
     }
 
-    DestroyScopeInstances(begin, count);
+    DestroyScopeInstances(data_.evaluationScope_, begin, count);
     return !forcedFalse && expression.Result();
 }
 
-bool StateTreeExecutionCore::MakeScopeInstances(uint32 begin, uint32 count, uint32& made) noexcept {
+bool StateTreeExecutionCore::MakeScopeInstances(void* scope, uint32 begin, uint32 count,
+                                                uint32& made) noexcept {
     const Span<const StateTreeInstanceValue> templates = templ_.InstanceTemplates();
     for (made = 0; made < count; ++made) {
         const StateTreeRuntimeNode& node = templ_.Node(begin + made);
@@ -91,7 +92,7 @@ bool StateTreeExecutionCore::MakeScopeInstances(uint32 begin, uint32 count, uint
 
         const StateTreeInstanceValue& source = templates[node.InstanceTemplateIndex().value];
         const RuntimeStructOps& ops = source.Type().StructOps();
-        void* memory = static_cast<uint8*>(data_.evaluationScope_) + node.EvaluationScopeOffset();
+        void* memory = static_cast<uint8*>(scope) + node.EvaluationScopeOffset();
         Result<void> built = detail::ConstructValue(ops, memory, data_.allocator_);
         if (built) {
             built = ops.copy != nullptr ? ops.copy(memory, source.Data(), data_.allocator_)
@@ -112,7 +113,8 @@ bool StateTreeExecutionCore::MakeScopeInstances(uint32 begin, uint32 count, uint
     return true;
 }
 
-void StateTreeExecutionCore::DestroyScopeInstances(uint32 begin, uint32 made) noexcept {
+void StateTreeExecutionCore::DestroyScopeInstances(void* scope, uint32 begin,
+                                                   uint32 made) noexcept {
     const Span<const StateTreeInstanceValue> templates = templ_.InstanceTemplates();
     for (uint32 offset = made; offset != 0; --offset) {
         const StateTreeRuntimeNode& node = templ_.Node(begin + offset - 1);
@@ -123,7 +125,7 @@ void StateTreeExecutionCore::DestroyScopeInstances(uint32 begin, uint32 made) no
 
         const RuntimeStructOps& ops =
             templates[node.InstanceTemplateIndex().value].Type().StructOps();
-        ops.destroy(static_cast<uint8*>(data_.evaluationScope_) + node.EvaluationScopeOffset());
+        ops.destroy(static_cast<uint8*>(scope) + node.EvaluationScopeOffset());
     }
 }
 
@@ -135,8 +137,8 @@ bool StateTreeExecutionCore::CallStateChangeConditions(
     const uint32 count = state.enterConditionsNum;
     const EvaluationScopeLease lease(data_);
     uint32 made = 0;
-    if (!MakeScopeInstances(begin, count, made)) {
-        DestroyScopeInstances(begin, made);
+    if (!MakeScopeInstances(data_.evaluationScope_, begin, count, made)) {
+        DestroyScopeInstances(data_.evaluationScope_, begin, made);
         RequestStop(StateTreeRunStatus::Failed);
         return false;
     }
@@ -176,7 +178,7 @@ bool StateTreeExecutionCore::CallStateChangeConditions(
         }
     }
 
-    DestroyScopeInstances(begin, count);
+    DestroyScopeInstances(data_.evaluationScope_, begin, count);
     return true;
 }
 

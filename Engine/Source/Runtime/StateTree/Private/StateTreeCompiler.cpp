@@ -115,7 +115,8 @@ StateTreeCompiler::StateTreeCompiler(ObjectRegistry& assets, const ObjectAccessC
       linker_(*this), contextDataTexts_(allocator), contextDataIds_(allocator),
       parameterIds_(allocator), stateBuilds_(allocator), stateIndices_(allocator),
       usedObjects_(allocator), nodeTexts_(allocator), transitionHandles_(allocator),
-      nodeBuilds_(allocator) {
+      nodeBuilds_(allocator), functionBuilds_(allocator), functionIds_(allocator),
+      functionLinks_(allocator) {
     context_.linker_ = &linker_;
 }
 
@@ -165,6 +166,7 @@ Result<SharedPtr<const StateTreeTemplate>> StateTreeCompiler::Compile(ObjectHand
         &StateTreeCompiler::CreateStateTasksAndParameters,
         &StateTreeCompiler::CreateStateTransitions,
         &StateTreeCompiler::CreateStateConsiderations,
+        &StateTreeCompiler::CreatePropertyFunctions,
         &StateTreeCompiler::LinkSchema,
     };
     for (const Stage stage : Stages) {
@@ -489,7 +491,8 @@ Result<void> StateTreeCompiler::BuildStateIds() noexcept {
 }
 
 // id는 종류 사이에서도 겹치지 않는다(binding 소스 id — 6.3절). 종류 순서 상태 → 노드 → 전환 →
-// 문맥 data → 매개변수로 보고, 앞 종류에 이미 있는 id는 뒤 종류 쪽 이름으로 알린다.
+// 문맥 data → 매개변수로 보고, 앞 종류에 이미 있는 id는 뒤 종류 쪽 이름으로 알린다. 노드가 되지
+// 않은 property function은 그 뒤에 본다.
 void StateTreeCompiler::CheckIds() noexcept {
     SortStateTreeIds(template_->nodeIds_);
     SortStateTreeIds(template_->transitionIds_);
@@ -546,26 +549,32 @@ void StateTreeCompiler::CheckIds() noexcept {
         return name;
     });
 
+    // 만든 함수는 위에서 노드로 보았다.
+    for (const FunctionBuild& build : functionBuilds_.View()) {
+        if (!build.created) {
+            CheckSourceId(build.source.object->id, "property function", FunctionLabel(build));
+        }
+    }
+
     for (usize index = 0; index < stateBuilds_.Size(); ++index) {
         if (template_->states_[index].hasRequiredEvent) {
-            CheckEventSourceId(stateBuilds_[index].source.object->id, "state event",
-                               StateLabel(static_cast<uint16>(index)));
+            CheckSourceId(StateTreeEventSourceId(stateBuilds_[index].source.object->id),
+                          "state event", StateLabel(static_cast<uint16>(index)));
         }
     }
 
     for (const StateTreeTemplate::IdEntry& entry : template_->transitionIds_.View()) {
         if (template_->transitions_[entry.index].trigger == StateTreeTransitionTrigger::OnEvent) {
-            CheckEventSourceId(
-                entry.id, "transition event",
+            CheckSourceId(
+                StateTreeEventSourceId(entry.id), "transition event",
                 ObjectLabel(transitionHandles_[entry.index], StateTreeUnnamedTransitionLabel));
         }
     }
 }
 
 // 상태 event와 전환 event의 소스 id가 같으면 두 owner id도 같다 — 위 검사가 이미 알렸다.
-void StateTreeCompiler::CheckEventSourceId(const Guid& owner, StringView kind,
-                                           const String& name) noexcept {
-    const Guid id = StateTreeEventSourceId(owner);
+void StateTreeCompiler::CheckSourceId(const Guid& id, StringView kind,
+                                      const String& name) noexcept {
     const Span<const StateTreeTemplate::IdEntry> tables[] = {
         template_->stateIds_.View(), template_->nodeIds_.View(), template_->transitionIds_.View(),
         contextDataIds_.View(), parameterIds_.View()};

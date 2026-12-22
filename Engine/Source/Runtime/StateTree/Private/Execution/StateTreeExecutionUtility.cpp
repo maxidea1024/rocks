@@ -65,8 +65,8 @@ bool StateTreeExecutionCore::EvaluateUtility(StateTreeStateHandle handle, float&
 
     const EvaluationScopeLease lease(data_);
     uint32 made = 0;
-    if (!MakeScopeInstances(begin, count, made)) {
-        DestroyScopeInstances(begin, made);
+    if (!MakeScopeInstances(data_.evaluationScope_, begin, count, made)) {
+        DestroyScopeInstances(data_.evaluationScope_, begin, made);
         RequestStop(StateTreeRunStatus::Failed);
         return false;
     }
@@ -101,7 +101,7 @@ bool StateTreeExecutionCore::EvaluateUtility(StateTreeStateHandle handle, float&
                         StateTreeCombineScores);
     }
 
-    DestroyScopeInstances(begin, count);
+    DestroyScopeInstances(data_.evaluationScope_, begin, count);
     if (!forcedZero) {
         score = state.weight * expression.Result();
     }

@@ -176,13 +176,15 @@ enum class StateTreeNodeKind : uint8 {
     Task,
     Condition,
     Evaluator,
-    Consideration
+    Consideration,
+    PropertyFunction
 };
 
-// 상태에 들어가기를 받지 않고 고르는 동안 평가만 하는 노드인지다. 이 노드의 instance는 목록 하나를
-// 평가하는 동안만 산다.
+// 상태에 들어가기를 받지 않고 평가만 하는 노드인지다. 이 노드의 instance는 목록(함수는 복사 묶음)
+// 하나를 평가하는 동안만 산다.
 constexpr bool StateTreeIsEvaluationNode(StateTreeNodeKind kind) noexcept {
-    return kind == StateTreeNodeKind::Condition || kind == StateTreeNodeKind::Consideration;
+    return kind == StateTreeNodeKind::Condition || kind == StateTreeNodeKind::Consideration ||
+           kind == StateTreeNodeKind::PropertyFunction;
 }
 
 // 상태 handle이다(UE FStateTreeStateHandle — template 상태 배열 번호와 특별 값).

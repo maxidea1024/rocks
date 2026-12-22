@@ -87,6 +87,20 @@ inline constexpr const char* WeightTemplate =
 inline constexpr const char* OwnStateSourceTemplate =
     "State Tree ({Asset}) state ({State}) consideration ({Node}) reads {Source} of its own state, "
     "which is available only while the state is active";
+inline constexpr const char* MissingFunctionTemplate =
+    "State Tree ({Asset}) has a missing property function";
+inline constexpr const char* FunctionUnusedTemplate =
+    "State Tree ({Asset}) property function ({Name}) is not used";
+inline constexpr const char* FunctionTargetsTemplate =
+    "State Tree ({Asset}) property function ({Name}) is used by more than one binding target";
+inline constexpr const char* FunctionLoopTemplate =
+    "State Tree ({Asset}) property function ({Name}) uses its own result";
+inline constexpr const char* FunctionsLimitTemplate =
+    "State Tree ({Asset}) property function ({Name}) exceeds the limit of {Limit} functions for "
+    "one binding target";
+inline constexpr const char* FunctionInputOnlyTemplate =
+    "State Tree ({Asset}) {Owner}: property function ({Function}) can only be bound to a copied "
+    "input";
 inline constexpr const char* NodeNameUnreadableTemplate =
     "State Tree ({Asset}) node name can't be read ({Code})";
 

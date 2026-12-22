@@ -11,7 +11,7 @@ SR4를 다섯으로 나눈다. 단계마다 세부 설계 → 구현 → 리뷰�
 | 단계 | 내용 | 절 |
 |---|---|---|
 | SR4a | consideration 노드와 점수 식, 상태 `weight`·`considerations`, 선택 방식 셋(무작위·가장 높은 utility·utility 비례 무작위) | 10.2–10.6 |
-| SR4b | property function과 그 평가 범위 data, 실행 runtime data | 착수 때 |
+| SR4b | property function과 그 평가 범위 data(SR4b1), 실행 runtime data(SR4b2) | 10.7–10.8 |
 | SR4c | 여러 frame, Subtree·Linked 상태, 연결 상태의 매개변수(`SubtreeParameterData`), 부모 frame으로 건너가는 property ref | 착수 때 |
 | SR4d | LinkedAsset 상태, 연결 에셋 override, frame마다 전역 노드·외부 data | 착수 때 |
 | SR4e | 스키마의 선택 규칙(`GetStateSelectionRules` — SRD23이 고정한 값을 스키마가 정한다) | 착수 때 |
@@ -91,3 +91,69 @@ flee->weight = 2.0f;                 // 정규화한 점수에 곱한다
 | SRD74 | NaN 점수는 Error 뒤 식 전체를 0으로 한다 | UE는 `FMath::Clamp`의 비교 방식 때문에 NaN이 1점이 될 수 있어(컴파일러의 부동소수 옵션에 따라 다르다) 고장 난 노드가 가장 잘 뽑힌다. 결과를 하나로 정하고 원인을 로그로 알린다 |
 | SRD75 | 같은 점수는 후보가 실패한 뒤에도 자식 순서를 지킨다 | UE 문서 주석은 "같으면 순서대로"지만 구현은 실패한 후보 자리에 마지막 후보를 옮겨 순서가 섞인다. 주석이 말하는 뜻을 따른다 |
 | SRD76 | 자기 상태의 값을 읽는 consideration은 컴파일하되 Warning을 낸다 | UE는 아무 말 없이 0점을 준다. 활성 상태를 다시 고를 때는 읽히므로 Error로 막지 않는다 |
+
+### 10.7 SR4b1 — property function
+
+SR4b를 둘로 나눈다. SR4b1은 property function, SR4b2(10.8절)는 실행 runtime data다.
+
+property function은 binding 하나의 소스를 계산하는 노드다. 주인(binding 대상 — 노드 instance나 상태 매개변수)의 입력 binding을 복사하기 바로 앞에 불린다.
+
+| UE 5.8 | Rocks |
+|---|---|
+| `FStateTreePropertyFunctionBase`(편집 몫) | `StateTreePropertyFunction`(에셋 노드, `StateTree/StateTreePropertyFunction.h`) |
+| 같은 것(실행 몫 — `Execute`) | `StateTreeRuntimePropertyFunction`(`StateTree/Runtime/StateTreeRuntimePropertyFunction.h`) |
+| `FPropertyBindingBinding::PropertyFunctionNode` | `StateTree::propertyFunctions`(에셋의 함수 목록) + binding의 소스 id(SRD80) |
+| `FPropertyBindingCopyInfoBatch::PropertyFunctionsBegin`·`End`, `PropertyFunctionEvaluationScopeMemoryRequirements` | `StateTreeCopyBatch::functionsBegin`·`functionsEnd`·`functionScopeSize`·`functionScopeAlignment` |
+| `CreatePropertyFunctionsForStruct`·`CreatePropertyFunction` | `StateTreeCompiler::CreatePropertyFunctions` |
+| `EvaluatePropertyFunctions…` | `StateTreeExecutionCore::ExecuteFunctions` |
+
+예: task의 `distance`를 두 값의 곱으로 채운다.
+
+```cpp
+StateTreePropertyBinding binding(allocator);
+// tree.propertyFunctions = [multiply]          // instance: left·right 입력, result 출력
+binding.source = {multiply.id, "result"};       // 소스가 함수이므로 복사 앞에 부른다
+binding.target = {moveTask.id, "distance"};
+// multiply의 left·right는 대상이 multiply.id인 다른 binding이 채운다.
+```
+
+**편집 데이터**
+
+- 함수 노드는 다른 노드처럼 에셋의 하위 객체이고 `propertyFunctions`에 둔다. 배열의 순서는 뜻이 없다. 어느 binding이 쓰는지는 binding의 소스 id가 정한다.
+- 함수 하나는 **대상 하나**만 쓴다. 대상이 둘이면 Error `State Tree ({Asset}) property function ({Name}) is used by more than one binding target`이다. 같은 대상의 binding 여럿은 결과를 나눠 읽고, 함수는 한 번만 부른다.
+- 쓰이지 않는 함수는 Warning `State Tree ({Asset}) property function ({Name}) is not used`이고 컴파일하지 않는다. 그 함수의 입력 binding과, 그 입력만 채우는 함수도 컴파일하지 않는다.
+- 빈 항목은 Error `State Tree ({Asset}) has a missing property function`이다. 빈 id와 겹친 id는 다른 노드와 같은 문구다. 쓰이지 않는 함수의 id도 다른 종류의 id와 겹치면 Error다(그 id가 대상인 binding이 함수의 것으로 보여 조용히 빠지지 않게).
+- 함수의 입력은 대상이 함수 id인 binding이다. 그 소스가 다시 함수여도 된다.
+
+**컴파일**
+
+- 새 단계는 consideration 뒤다. 대상을 노드 번호 순, 그 뒤 상태 매개변수를 상태 번호 순으로 돌며, 그 대상의 binding을 에셋 순으로 본다. 함수의 입력에 달린 함수를 먼저 만들고 자신을 만든다. 그래서 대상 하나의 함수들은 노드 표에서 이어지고, 쓰는 함수보다 쓰이는 함수가 앞이다(UE와 같다).
+- UE는 함수를 노드 묶음마다 그 뒤에 넣는다. Rocks는 모두 마지막에 넣는다. 번호는 밖에서 뜻을 갖지 않고, 다른 노드 목록의 번호 규칙(3.7절)을 건드리지 않는다.
+- 대상 하나의 함수는 64개까지다(SRD78). 넘으면 Error `State Tree ({Asset}) property function ({Name}) exceeds the limit of {Limit} functions for one binding target`을 대상마다 한 번 알린다. 자기 결과로 되돌아오는 함수는 저마다 Error `State Tree ({Asset}) property function ({Name}) uses its own result`다.
+- 볼 수 있는 소스: 함수의 입력은 **뿌리 주인**(함수를 거슬러 올라간 처음 대상)이 보는 것과 같은 것을 본다. 함수 자신은 직접 주인에게만 보인다. SRD76 Warning도 뿌리 주인으로 판단한다.
+- 함수의 결과는 복사하는 입력에만 묶는다. 출력 멤버와 property ref에 묶으면 Error `State Tree ({Asset}) {Owner}: property function ({Function}) can only be bound to a copied input`이다(UE는 조용히 부르거나 버린다). delegate listener·task 완료·전환은 원래의 delegate Error다.
+- 함수 instance의 출력 binding은 condition처럼 Error다(`output binding on {Kind} is not supported`).
+- 함수의 dispatcher는 소스가 되지 않는다(condition과 같은 규칙).
+- 스키마의 노드 형식 제한은 다른 노드와 같이 적용한다.
+
+**실행**
+
+1. 입력 복사 묶음에 함수가 있으면 함수 범위 버퍼에 그 묶음의 함수 instance를 기본값으로 만든다. 만들지 못하면 평가 범위 instance와 같이 tree를 Failed로 끝낸다(SRD26).
+2. 함수를 번호 순으로: 자기 입력을 복사하고 `Execute`를 부른다. "지금 상태"는 뿌리 주인의 상태다.
+3. 묶음의 복사를 한다. 함수가 소스인 복사는 그 instance에서 읽는다.
+4. instance를 역순으로 소멸한다.
+
+- 함수의 입력 소스를 읽지 못하면 그 함수를 부르지 않는다. 그 함수를 소스로 하는 복사와, 그 결과를 입력으로 쓰는 함수도 건너뛴다(SRD77). 나머지 복사는 계속한다. 주인이 condition이면 거짓, consideration이면 0, task면 앞 값이 남는다(7.9절과 같은 결과).
+- 콜백의 규칙은 condition과 같다. 판정 중에 전환을 요청하면 SRD37 Error다. 문구는 `… can't request a transition while conditions, considerations or property functions are evaluated`로 넓힌다.
+- 함수 범위 버퍼는 평가 범위 버퍼와 따로다(condition을 평가하는 동안 그 입력의 함수를 부른다). 함수의 `Execute`가 delegate를 알리고 그 콜백이 함수가 달린 입력을 다시 복사하면 버퍼가 이미 쓰이는 중이다. 이때만 그 묶음 크기의 블록을 따로 할당한다(SRD79).
+- 약한 문맥의 `Run` 안에서도 실행 문맥을 빌리므로 함수가 돈다. UE의 비동기 문맥은 함수를 부를 문맥이 없어 복사 전체가 실패한다.
+- 함수에서 만든 약한 문맥은 condition의 것과 같다: 상태가 살아 있으면 유효하지만 함수 instance는 이미 없다(`InstanceDataOf`가 nullptr).
+
+**시험**: `StateTreeFunctionCompile_*`(순서·범위, 중첩, 볼 수 있는 소스, 오류마다), `StateTreeFunction_*`(대상 종류마다 값, 중첩 순서, 호출 횟수, 기본값으로 시작, 소스 없음 전파, 할당 실패, 요청 거부, 콜백 안 다시 복사, 약한 문맥, delegate로 겹친 범위, event 소스, Tick 복사, instance 누수), 저장 왕복.
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| SRD77 | 함수의 입력을 읽지 못하면 함수를 부르지 않고 그 결과에 기대는 복사를 건너뛴다 | UE는 복사 실패를 버리고 기본값으로 `Execute`를 부른다. 그러면 condition이 읽을 수 없는 값 대신 엉뚱한 값으로 통과할 수 있다. 직접 묶었을 때와 같은 결과를 낸다 |
+| SRD78 | 대상 하나의 함수는 64개까지다 | 건너뛴 함수를 64 bit 하나로 적고, 컴파일의 재귀 깊이도 막는다 |
+| SRD79 | 함수 범위 버퍼를 미리 하나 두고, 겹칠 때만 할당한다 | UE는 `alloca`를 쓴다. 크기가 데이터로 정해지는 stack 할당을 두지 않고, 흔한 경로는 할당이 없다 |
+| SRD80 | 함수를 binding 안이 아니라 에셋의 목록에 두고 id로 가리킨다 | 하위 객체 참조를 담은 struct는 배열 원소가 될 수 없다(리플렉션 규칙). UE의 "함수가 있는데 binding의 소스가 아님" 같은 어긋난 자료도 생기지 않는다. 대신 쓰이지 않는 함수가 생길 수 있어 Warning으로 알린다 |

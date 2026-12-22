@@ -68,6 +68,8 @@ inline StringView CallWord(TestCall call) noexcept {
         return "ReTick";
     case TestCall::Score:
         return "Score";
+    case TestCall::Execute:
+        return "Execute";
     }
 
     return "Unknown";

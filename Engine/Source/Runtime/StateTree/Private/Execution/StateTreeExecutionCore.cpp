@@ -385,7 +385,7 @@ void* StateTreeExecutionCore::NodeInstance(const StateTreeRuntimeNode& node,
         }
 
         type = templ_.InstanceTemplates()[node.InstanceTemplateIndex().value].Type().Id();
-        return static_cast<uint8*>(data_.evaluationScope_) + node.EvaluationScopeOffset();
+        return ScopeOf(node) + node.EvaluationScopeOffset();
     default:
         return nullptr;
     }

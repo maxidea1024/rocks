@@ -30,6 +30,7 @@ inline constexpr uint32 StateTreeMaxFollowDepth = 16;
 class StateTreeRuntimeCondition;
 class StateTreeRuntimeConsideration;
 class StateTreeRuntimeEvaluator;
+class StateTreeRuntimePropertyFunction;
 class StateTreeRuntimeTask;
 
 // 실행기 본체다(UE FStateTreeExecutionContext의 실행 몫 — Docs/Design/StateTree 4장). 공개 문맥
@@ -189,6 +190,40 @@ private:
 
     private:
         StateTreeInstanceData& data_;
+    };
+
+    // 복사 묶음 하나가 property function을 부르는 동안의 자리다(10.7절).
+    struct FunctionFrame {
+        const StateTreeCopyBatch* batch = nullptr;
+        uint8* memory = nullptr;
+        // bit i는 묶음의 i번째 함수가 결과를 냈는지다(입력을 읽지 못하면 부르지 않는다 — SRD77).
+        uint64 ready = 0;
+    };
+
+    // 묶음의 함수 instance를 만들고 functions_를 그 자리로 바꾼다. 나갈 때 instance를 없애고 앞
+    // 자리로 되돌린다. 버퍼가 쓰이는 중이면(함수가 부른 콜백이 다시 복사한다) 따로 할당한다
+    // (SRD79). 구현은 StateTreeExecutionFunctions.cpp다.
+    class FunctionScope {
+    public:
+        FunctionScope(StateTreeExecutionCore& core, const StateTreeCopyBatch& batch) noexcept;
+        ~FunctionScope() noexcept;
+
+        FunctionScope(const FunctionScope&) = delete;
+        FunctionScope& operator=(const FunctionScope&) = delete;
+
+        // 버퍼나 instance를 만들지 못했으면 거짓이다(Error를 남겼다).
+        bool IsReady() const noexcept {
+            return ready_;
+        }
+
+    private:
+        StateTreeExecutionCore& core_;
+        FunctionFrame previous_;
+        // 버퍼를 빌리지 않고 따로 할당한 블록이다.
+        void* owned_ = nullptr;
+        bool leased_ = false;
+        uint32 made_ = 0;
+        bool ready_ = false;
     };
 
     // 선택 하나가 instance data의 후보 배열에 쌓은 몫이다. 나갈 때 쌓기 전 길이로 되돌린다. 안쪽
@@ -421,8 +456,11 @@ private:
     // ---- StateTreeExecutionConditions.cpp (4.12절)
     // owner는 목록을 가진 상태다(지금 상태 마커 — 5.6절).
     bool TestConditions(StateTreeStateHandle owner, uint32 begin, uint32 count) noexcept;
-    bool MakeScopeInstances(uint32 begin, uint32 count, uint32& made) noexcept;
-    void DestroyScopeInstances(uint32 begin, uint32 made) noexcept;
+    // scope 버퍼에 노드 [begin, begin + count)의 instance를 기본값으로 만든다. made는 만든 수다.
+    bool MakeScopeInstances(void* scope, uint32 begin, uint32 count, uint32& made) noexcept;
+    void DestroyScopeInstances(void* scope, uint32 begin, uint32 made) noexcept;
+    // 평가 노드의 instance가 있는 버퍼다(함수는 지금 묶음의 것).
+    uint8* ScopeOf(const StateTreeRuntimeNode& node) const noexcept;
     // 평가 범위 instance 만들기가 실패하면(Error·requestedStop 뒤) 아무 condition도 부르지 않고
     // 거짓이다(4.12절 3).
     bool CallStateChangeConditions(StateTreeStateHandle state, ConditionEvent event,
@@ -437,13 +475,22 @@ private:
     void CopyOutputs(const StateTreeRuntimeNode& node) noexcept;
     // 나가기 처음의 전체 복사다(UE CopyAllBindingsOnActiveInstances(ExitState) — 7.8절).
     void CopyAllBindingsOnExit() noexcept;
+    // 묶음의 함수를 부르고 복사한다.
     StateTreeCopyBatchResult CopyBatch(StateTreeIndex16 batch, void* target) noexcept;
+    StateTreeCopyBatchResult CopyRange(const StateTreeCopyBatch& range, void* target) noexcept;
     // binding 소스 handle의 root 값 주소(객체 소스면 object)를 찾는다. type은 컴파일 때의 root
     // 형식이다. 거짓은 소스 자리 무효다(7.9절).
     bool FindSourceRoot(StateTreeDataHandle handle, TypeId type, void*& memory,
                         ObjectHandle& object) noexcept;
     // node의 instance 값 주소다(없으면 Fatal — 묶음이 있는 노드는 데이터가 있다).
     void* BindingTarget(const StateTreeRuntimeNode& node) noexcept;
+
+    // ---- StateTreeExecutionFunctions.cpp (10.7절)
+    // functions_ 묶음의 함수를 순서대로 부른다. 거짓은 할당 실패다(requestedStop 뒤).
+    bool ExecuteFunctions() noexcept;
+    const StateTreeRuntimePropertyFunction& FunctionAt(uint32 nodeIndex) const noexcept;
+    // 함수 instance를 소스로 찾는다. 거짓은 그 함수가 결과를 내지 못했다.
+    bool FindFunctionResult(StateTreeDataHandle handle, void*& memory) const noexcept;
 
     // ---- StateTreeExecutionReferences.cpp (8.7절)
     // 참조가 가리키는 값(또는 칸·bit를 담은 struct) 주소다. 형식이 다르면 TypeMismatch, 자리가
@@ -485,6 +532,8 @@ private:
     // TryFollowTransitions가 다른 곳으로 가면서 선택에서 빠진 상태의 event 가운데 요청이 성공하면
     // 소비할 것이다(UE는 SelectionEvents에 남긴다 — 9.7절).
     Array<StateTreeSharedEvent> droppedEvents_;
+    // 지금 부르는 함수들의 자리다(함수를 부르지 않으면 비어 있다).
+    FunctionFrame functions_;
 };
 
 } // namespace rocks

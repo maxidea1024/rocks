@@ -93,6 +93,11 @@ private:
 
         // 노드 번호다(상태 매개변수면 무효 값).
         uint16 node = StateTreeIndex16::InvalidValue;
+        // 대상의 binding id다.
+        Guid id;
+        // 볼 수 있는 소스를 정하는 노드다: 대상 노드 자신이고, property function이면 뿌리
+        // 주인이다(상태 매개변수면 무효 값 — 10.7절).
+        uint16 scopeNode = StateTreeIndex16::InvalidValue;
         // 대상이 속한 상태다(전역 노드는 NoEditorParent).
         uint16 state = StateTreeCompiler::NoEditorParent;
         // 대상 struct의 형식과 기본값이다(template 기본값 표가 가진다).
@@ -103,6 +108,11 @@ private:
 
         bool IsParameters() const noexcept {
             return node == StateTreeIndex16::InvalidValue;
+        }
+
+        // 보이는 범위가 상태 매개변수의 것인지다(그것이 쓰는 함수도 참이다).
+        bool InParametersScope() const noexcept {
+            return scopeNode == StateTreeIndex16::InvalidValue;
         }
     };
 
@@ -173,8 +183,10 @@ private:
                             Array<PendingCopy>& inputs, Array<PendingCopy>& outputs) noexcept;
     Result<void> BindContext(const FieldSchema& field, Array<PendingCopy>& inputs,
                              Array<PendingCopy>& outputs) noexcept;
-    // 정렬해 template 복사 표에 붙이고 묶음 번호를 준다(빈 목록은 무효 번호).
-    Result<void> AppendBatch(Array<PendingCopy>& copies, StateTreeIndex16& batch) noexcept;
+    // 정렬해 template 복사 표에 붙이고 묶음 번호를 준다(빈 목록은 무효 번호). functions는 입력
+    // 묶음이 복사 앞에 부를 함수 범위만 채운 것이다.
+    Result<void> AppendBatch(Array<PendingCopy>& copies, const StateTreeCopyBatch& functions,
+                             StateTreeIndex16& batch) noexcept;
     // 값 자리 단계를 template pool에 붙이고 끝 값을 채운다. 데이터 오류(pool 상한)는 거짓이다.
     Result<bool> AppendEnd(Side& side, StateTreeCopyEnd& end) noexcept;
     Result<void> AppendSortKeys(Side& target, PendingCopy& pending) noexcept;
@@ -252,11 +264,15 @@ private:
 
     // ---- StateTreeBindingCompiler.cpp
     void ReportNotVisible(StringView target, StringView source) noexcept;
-    // condition·consideration 노드(대상)인지다.
+    // 소스가 property function의 결과인지다.
+    bool IsFunctionResult(const Source& source) const noexcept;
+    // condition·consideration·property function 노드(대상)인지다.
     bool IsEvaluationNode(uint16 node) const noexcept;
     bool IsEvaluationTarget() const noexcept;
-    // 대상 노드의 자리다. 대상이 매개변수면 부르지 않는다.
-    StateTreeCompiler::NodeRole TargetRole() const noexcept;
+    // target_ 보이는 범위의 자리다. 매개변수의 범위면 부르지 않는다.
+    StateTreeCompiler::NodeRole ScopeRole() const noexcept;
+    // 출력 binding을 받지 않는 대상 노드의 진단 이름이다.
+    StringView EvaluationKindName() const noexcept;
     // consideration이 자기 상태의 매개변수·event를 읽으면 Warning이다(SRD76).
     void WarnOwnStateSource(const Source& source) const noexcept;
     // 소스가 target_보다 먼저 갱신되는지다(UE GetBindableStructs — 7.5·8.4절).

@@ -92,7 +92,7 @@ UE 원본:
 | `bool copyParameterBindingsOnTick` | `bCopyParameterBindingsOnTick` | 거짓. Tick마다 매개변수 binding을 다시 복사(8.6절, SR2c2) |
 
 - 부모는 저장하지 않는다(UE `Parent`는 편집기 편의 칸이다). 컴파일이 `subTrees`·`children`을 따라가며 **편집 부모**를 정하고, 압축 부모(frame 안 부모)와 따로 기록한다. UE의 Parent·Next* 풀기와 다른 subtree 판정은 편집 부모(`SourceState->Parent`·`GetRootState`)를 쓴다. 둘은 중첩 Subtree(SR4)에서만 다르다(압축 부모는 무효, 편집 부모는 있음).
-- 뒤 단계 칸: `linkedSubtree`·`linkedAsset`(SR4c·SR4d), `hasRequiredEventToEnter`·`requiredEventToEnter`(SR3a — 9.3절), `customTickRate`(SR3d), `weight`·`considerations`(SR4a — 10.2절), 스키마 `SingleTask`(SR2). EditorOnly(`#if ROCKS_WITH_EDITOR_DATA`): `description`·`color`·`expanded`(Strata).
+- 뒤 단계 칸: `linkedSubtree`·`linkedAsset`(SR4c·SR4d), `hasRequiredEventToEnter`·`requiredEventToEnter`(SR3a — 9.3절), `customTickRate`(SR3d), `weight`·`considerations`(SR4a — 10.2절), 에셋 `propertyFunctions`(SR4b1 — 10.7절), 스키마 `SingleTask`(SR2). EditorOnly(`#if ROCKS_WITH_EDITOR_DATA`): `description`·`color`·`expanded`(Strata).
 
 `StateTree/StateTreeTransition.h` — `StateTreeTransition : Object`(UE `FStateTreeTransition` struct). condition 목록(`ObjectRefArray`)을 가진 struct는 리플렉션으로 배열 원소가 될 수 없어(`ObjectRefArray`는 복사·이동이 막혀 `Array<S>` 원소가 못 되고, `StructRefArray<S>` 원소는 `ObjectRefArray`를 담지 못한다) 에셋 하위 객체로 둔다(AI `EnvQueryOption`과 같은 해법).
 
@@ -140,7 +140,7 @@ UE 원본:
 
 | 클래스 | 공통 정보 |
 |---|---|
-| `StateTreeRuntimeNode` | `NodeIndex()`(uint16 — template 노드 배열 번호), `NodeId()`(Guid), `NodeName()`, `NodeType()`(에셋 노드 클래스 `TypeId`), `Kind()`(`StateTreeNodeKind` — Task·Condition·Evaluator·Consideration), `InstanceDataHandle()`(3.8절 — instance 없으면 무효), `InstanceTemplateIndex()`(template 기본값 테이블 번호, 없으면 무효), `BindingsBatch()`·`OutputBindingsBatch()`(template 복사 묶음 번호 — 없으면 무효, 7.7절), `EvaluationScopeOffset()`(평가 범위 버퍼 안 offset — condition·consideration만 있다, 4.13절) |
+| `StateTreeRuntimeNode` | `NodeIndex()`(uint16 — template 노드 배열 번호), `NodeId()`(Guid), `NodeName()`, `NodeType()`(에셋 노드 클래스 `TypeId`), `Kind()`(`StateTreeNodeKind` — Task·Condition·Evaluator·Consideration·PropertyFunction), `InstanceDataHandle()`(3.8절 — instance 없으면 무효), `InstanceTemplateIndex()`(template 기본값 테이블 번호, 없으면 무효), `BindingsBatch()`·`OutputBindingsBatch()`(template 복사 묶음 번호 — 없으면 무효, 7.7절), `EvaluationScopeOffset()`(평가 범위 버퍼 안 offset — condition·consideration만 있다, 4.13절) |
 | `StateTreeRuntimeTask` | 에셋에서 옮긴 `TaskEnabled()`·`TransitionHandlingPriority()`, 생성자 마커 7개(위), virtual `EnterState`·`ExitState`·`StateCompleted`·`Tick`·`TriggerTransitions` |
 | `StateTreeRuntimeCondition` | 컴파일이 정한 `Operand()`·`DeltaIndent()`(int8), `EvaluationMode()`, 생성자 마커 `ShouldCallStateChangeEvents()`, virtual `TestCondition` |
 | `StateTreeRuntimeEvaluator` | virtual `TreeStart`·`TreeStop`·`Tick` |

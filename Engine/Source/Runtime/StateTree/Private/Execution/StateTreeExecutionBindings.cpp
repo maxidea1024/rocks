@@ -129,9 +129,24 @@ StateTreeCopyBatchResult StateTreeExecutionCore::CopyBatch(StateTreeIndex16 batc
         platform::Fatal("StateTree copy batch is out of range");
     }
 
+    const StateTreeCopyBatch& range = batches[batch.value];
+    if (!range.HasFunctions()) {
+        return CopyRange(range, target);
+    }
+
+    const FunctionScope scope(*this, range);
+    if (!scope.IsReady()) {
+        RequestStop(StateTreeRunStatus::Failed);
+        return StateTreeCopyBatchResult::Failed;
+    }
+
+    return ExecuteFunctions() ? CopyRange(range, target) : StateTreeCopyBatchResult::Failed;
+}
+
+StateTreeCopyBatchResult StateTreeExecutionCore::CopyRange(const StateTreeCopyBatch& range,
+                                                           void* target) noexcept {
     const Span<const StateTreePropertyCopy> copies = templ_.Copies();
     const Span<const ValueLocationStep> steps = templ_.CopySteps();
-    const StateTreeCopyBatch& range = batches[batch.value];
     StateTreeCopyBatchResult result = StateTreeCopyBatchResult::Copied;
     for (uint32 index = range.begin; index < range.end; ++index) {
         const StateTreePropertyCopy& copy = copies[index];
@@ -241,6 +256,8 @@ bool StateTreeExecutionCore::FindSourceRoot(StateTreeDataHandle handle, TypeId t
         memory = const_cast<StateTreeEvent*>(event);
         return event != nullptr;
     }
+    case StateTreeDataSourceType::EvaluationScopeInstanceData:
+        return FindFunctionResult(handle, memory);
     default:
         platform::Fatal("StateTree binding source kind is not supported");
     }
@@ -251,9 +268,8 @@ void* StateTreeExecutionCore::BindingTarget(const StateTreeRuntimeNode& node) no
     void* memory = nullptr;
     if (handle.source == StateTreeDataSourceType::EvaluationScopeInstanceData) {
         // 평가 범위 instance는 그 목록을 평가하는 동안만 산다(부르는 쪽이 만든 뒤 부른다).
-        if (data_.evaluationScope_ != nullptr) {
-            memory = static_cast<uint8*>(data_.evaluationScope_) + node.EvaluationScopeOffset();
-        }
+        uint8* const scope = ScopeOf(node);
+        memory = scope != nullptr ? scope + node.EvaluationScopeOffset() : nullptr;
     } else {
         const StateTreeInstanceValue* slot = data_.Slot(handle);
         memory = slot != nullptr && !slot->IsEmpty() ? const_cast<void*>(slot->Data()) : nullptr;

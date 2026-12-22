@@ -27,6 +27,9 @@
 
 namespace rocks {
 
+// template 노드 번호 상한이다(16 bit — 0xFFFF는 무효 번호).
+inline constexpr usize StateTreeMaxNodes = StateTreeIndex16::InvalidValue;
+
 // StateTree 에셋 하나를 template으로 컴파일한다(UE FStateTreeCompiler — Docs/Design/StateTree
 // 3.7절). BuildStateTreeTemplate가 스택에 하나 만들어 Compile을 한 번 부른다. template·실행 노드·
 // 빌드 문맥의 friend다.
@@ -70,6 +73,9 @@ private:
         uint16 firstSlot = 0;
         // 완료 mask 다음 bit다(자식의 시작 bit).
         uint32 completionEndBit = 0;
+        // 매개변수 입력이 쓰는 함수 노드 범위다(없으면 둘이 같다).
+        uint16 functionsBegin = 0;
+        uint16 functionsEnd = 0;
     };
 
     // template text_ 안 노드 이름 위치다(nodes_와 같은 번호).
@@ -100,7 +106,8 @@ private:
         StateTask,
         EnterCondition,
         TransitionCondition,
-        Consideration
+        Consideration,
+        PropertyFunction
     };
 
     // 노드 하나의 자리다(template nodes_와 같은 번호). state는 상태 노드의 상태 번호(전역 노드는
@@ -109,6 +116,40 @@ private:
         NodeRole role = NodeRole::Evaluator;
         uint16 state = NoEditorParent;
         StateTreeIndex16 transition;
+        // 이 노드의 입력이 쓰는 함수 노드 범위다(없으면 둘이 같다).
+        uint16 functionsBegin = 0;
+        uint16 functionsEnd = 0;
+        // 함수만 쓴다: 직접 주인(binding 대상)의 id와, 거슬러 올라간 뿌리 주인 노드(상태
+        // 매개변수면 무효)다. state·transition은 뿌리 주인의 것이다.
+        Guid owner;
+        StateTreeIndex16 rootNode;
+    };
+
+    // 에셋 property function 하나의 컴파일 자료다(에셋 배열 순서 — 빈 항목과 빈 id는 알리고 뺀다).
+    struct FunctionBuild {
+        ObjectHandle handle;
+        Opened<StateTreePropertyFunction> source;
+        // 이 함수를 소스로 쓰는 binding의 대상이다(없으면 빈 id).
+        Guid owner;
+        bool created = false;
+    };
+
+    // 함수를 소스로 하는 binding 하나다.
+    struct FunctionLink {
+        Guid owner;
+        // binding의 에셋 순번이다.
+        uint32 order = 0;
+        uint32 function = 0;
+    };
+
+    // 함수들의 뿌리 주인이다. count는 지금까지 만든 함수 수다.
+    struct FunctionRoot {
+        uint16 state = NoEditorParent;
+        StateTreeIndex16 transition;
+        StateTreeIndex16 node;
+        uint32 count = 0;
+        // 상한을 넘어 이미 알렸다.
+        bool exceeded = false;
     };
 
     // 완료 묶음의 task들이다(bit i = i번째 task).
@@ -234,6 +275,21 @@ private:
     // 부모가 utility로 자식을 고르지 않는데 consideration이 있으면 Warning이다.
     void CheckConsiderationsUsed(uint16 stateIndex) const noexcept;
 
+    // 6c단계(SR4b1 — 10.7절): 대상(노드 번호 순, 그 뒤 상태 매개변수)마다 그 binding이 쓰는 함수를
+    // 쓰이는 것부터 만든다.
+    Result<void> CreatePropertyFunctions() noexcept;
+    Result<void> OpenPropertyFunctions() noexcept;
+    // 함수마다 주인을 정한다. 주인이 둘이면 Error다.
+    Result<void> LinkPropertyFunctions() noexcept;
+    // owner의 binding이 쓰는 함수를 만들고 그 노드 범위를 준다.
+    Result<void> CreateFunctionsOf(const Guid& owner, FunctionRoot root, uint16& begin,
+                                   uint16& end) noexcept;
+    Result<void> CreateFunctionInputs(const Guid& owner, FunctionRoot& root) noexcept;
+    // 만들지 않은 함수를 알린다: 쓰이지 않으면 Warning, 자기 입력으로 되돌아오면 Error다.
+    void ReportUncreatedFunctions() noexcept;
+    // id의 에셋 함수다(없으면 nullptr).
+    const FunctionBuild* FindFunction(const Guid& id) const noexcept;
+
     // 7단계: 노드 하나. 데이터 오류(로그·Fail 뒤)는 null 성공이다.
     Result<StateTreeRuntimeNode*> CreateNode(ObjectHandle handle, const StateTreeNode& node,
                                              StateTreeNodeKind kind,
@@ -246,14 +302,17 @@ private:
 
     // 8단계: id 검사(종류 사이 — 6.3절)와 노드·문맥 data 이름 확정.
     void CheckIds() noexcept;
-    // event 소스 id(StateTreeEventSourceId)가 다른 id와 겹치지 않는지다(9.4절).
-    void CheckEventSourceId(const Guid& owner, StringView kind, const String& name) noexcept;
+    // event 소스 id(9.4절)와 노드가 되지 않은 함수의 id(10.7절)가 다른 id와 겹치지 않는지다.
+    void CheckSourceId(const Guid& id, StringView kind, const String& name) noexcept;
     void FinishNodeNames() noexcept;
 
     // 9단계(SR1b): 상태 이름·실행 마커·평가 범위 배치(UE UpdateRuntimeFlags — 4.13절).
     Result<void> FinishRuntimeData() noexcept;
     Result<void> AppendStateName(uint16 stateIndex) noexcept;
-    // condition·consideration 목록의 평가 범위 instance를 배치하고 요구(크기·정렬)를 돌려준다.
+    // 상태·전환의 condition·consideration 목록과 복사 묶음의 함수를 배치한다.
+    Result<void> LayoutEvaluationScopes() noexcept;
+    Result<void> LayoutFunctionScopes() noexcept;
+    // 노드 범위의 평가 범위 instance를 배치하고 요구(크기·정렬)를 돌려준다.
     Result<void> LayoutEvaluationScope(uint16 begin, uint8 count, uint32& size,
                                        uint32& alignment) noexcept;
 
@@ -301,6 +360,7 @@ private:
     // 실행 데이터(노드 이름)용이다: 이름을 읽지 못하거나 할당이 실패하면 그 오류다.
     Result<void> AppendNodeName(Name name, String& out) const noexcept;
     String ObjectLabel(ObjectHandle handle, StringView unnamed) const noexcept;
+    String FunctionLabel(const FunctionBuild& build) const noexcept;
     String StateLabel(ObjectHandle handle, const StateTreeState& state) const noexcept;
     String StateLabel(uint16 stateIndex) const noexcept;
     String StateWhere(ObjectHandle handle, const StateTreeState& state) const noexcept;
@@ -358,6 +418,10 @@ private:
     ErrorCode error_ = ErrorCode::None;
     uint32 globalCompletionEndBit_ = 0;
     uint16 evaluationSlotCount_ = 0;
+    Array<FunctionBuild> functionBuilds_;
+    // functionBuilds_의 id 순 번호와 (주인 id, 에셋 순) 순 연결이다.
+    Array<StateTreeTemplate::IdEntry> functionIds_;
+    Array<FunctionLink> functionLinks_;
 };
 
 } // namespace rocks

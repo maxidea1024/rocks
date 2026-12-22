@@ -92,30 +92,70 @@ Result<void> StateTreeCompiler::FinishRuntimeData() noexcept {
     template_->hasGlobalTickTasksOnlyOnEvents_ = globalFlags.hasTickTasksOnlyOnEvents;
     template_->cachedRequestGlobalTickOnlyOnEvents_ = globalFlags.cachedRequestTickOnlyOnEvents;
 
-    // condition·consideration 목록마다 평가 범위 배치.
+    auto laid = LayoutEvaluationScopes();
+    if (!laid) {
+        return laid;
+    }
+
+    return LayoutFunctionScopes();
+}
+
+Result<void> StateTreeCompiler::LayoutEvaluationScopes() noexcept {
+    const auto layout = [this](uint16 begin, uint8 count, uint32& size,
+                               uint32& alignment) noexcept {
+        auto laid = LayoutEvaluationScope(begin, count, size, alignment);
+        if (laid) {
+            template_->maxEvaluationScopeSize_ =
+                math::Max(template_->maxEvaluationScopeSize_, size);
+            template_->maxEvaluationScopeAlignment_ =
+                math::Max(template_->maxEvaluationScopeAlignment_, alignment);
+        }
+
+        return laid;
+    };
     for (StateTreeCompactState& state : template_->states_.View()) {
-        auto laid = LayoutEvaluationScope(state.enterConditionsBegin, state.enterConditionsNum,
-                                          state.enterConditionScopeSize,
-                                          state.enterConditionScopeAlignment);
+        auto laid = layout(state.enterConditionsBegin, state.enterConditionsNum,
+                           state.enterConditionScopeSize, state.enterConditionScopeAlignment);
         if (!laid) {
             return laid;
         }
 
-        laid =
-            LayoutEvaluationScope(state.considerationsBegin, state.considerationsNum,
-                                  state.considerationScopeSize, state.considerationScopeAlignment);
+        laid = layout(state.considerationsBegin, state.considerationsNum,
+                      state.considerationScopeSize, state.considerationScopeAlignment);
         if (!laid) {
             return laid;
         }
     }
 
     for (StateTreeCompactTransition& transition : template_->transitions_.View()) {
-        auto laid = LayoutEvaluationScope(transition.conditionsBegin, transition.conditionsNum,
-                                          transition.conditionScopeSize,
-                                          transition.conditionScopeAlignment);
+        auto laid = layout(transition.conditionsBegin, transition.conditionsNum,
+                           transition.conditionScopeSize, transition.conditionScopeAlignment);
         if (!laid) {
             return laid;
         }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> StateTreeCompiler::LayoutFunctionScopes() noexcept {
+    for (StateTreeCopyBatch& batch : template_->copyBatches_.View()) {
+        if (!batch.HasFunctions()) {
+            continue;
+        }
+
+        // 대상 하나의 함수 수는 uint8 안이다(SRD78).
+        auto laid = LayoutEvaluationScope(
+            batch.functionsBegin, static_cast<uint8>(batch.functionsEnd - batch.functionsBegin),
+            batch.functionScopeSize, batch.functionScopeAlignment);
+        if (!laid) {
+            return laid;
+        }
+
+        template_->maxFunctionScopeSize_ =
+            math::Max(template_->maxFunctionScopeSize_, batch.functionScopeSize);
+        template_->maxFunctionScopeAlignment_ =
+            math::Max(template_->maxFunctionScopeAlignment_, batch.functionScopeAlignment);
     }
 
     return Result<void>::Success();
@@ -209,14 +249,6 @@ Result<void> StateTreeCompiler::LayoutEvaluationScope(uint16 begin, uint8 count,
 
     size = static_cast<uint32>(cursor);
     alignment = largest;
-    if (size > template_->maxEvaluationScopeSize_) {
-        template_->maxEvaluationScopeSize_ = size;
-    }
-
-    if (alignment > template_->maxEvaluationScopeAlignment_) {
-        template_->maxEvaluationScopeAlignment_ = alignment;
-    }
-
     return Result<void>::Success();
 }
 
