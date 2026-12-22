@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
 #include <GraphicsTypes/PixelFormat.h>
+#include <MaterialSchema/MaterialSurfaceLayout.h>
 #include <RenderGraph/RenderGraph.h>
 
 // 다층 표면(UE Substrate Adaptive GBuffer) 화소 데이터 텍스처다(Docs/Design/LayeredSurface 8.6절).
@@ -37,6 +38,22 @@ ROCKS_RENDERER_API uint32 LayeredSurfaceWords(uint32 shadingModels) noexcept;
 
 // shading model 비트 집합의 머티리얼이 PS 저장 이미지에 쓰는가다(넷째 단어 또는 산란 데이터).
 ROCKS_RENDERER_API bool WritesLayeredStorage(uint32 shadingModels) noexcept;
+
+// 머티리얼 하나가 다층 저장 base pass에서 쓰는 저장이다. closure를 낸 머티리얼
+// (surface.layeredShadingModels가 0이 아님 — LayeredSurface 8.9절)은 번역기가 센 값이고, 그 밖은
+// shading model로 정한다.
+struct LayeredMaterialUse {
+    // 해독 pass가 낼 수 있는 shading model 비트 집합이다.
+    uint32 shadingModels = 0;
+    uint32 words = 0;
+    // PS 저장 이미지에 쓴다.
+    bool writesStorage = false;
+    // 여러 겹 화소를 낼 수 있다.
+    bool closures = false;
+};
+
+ROCKS_RENDERER_API LayeredMaterialUse GetLayeredMaterialUse(
+    uint32 shadingModels, const material::MaterialSurfaceLayout& surface) noexcept;
 
 // 화소당 단어 수에 맞는 배열 텍스처의 장 수다: 단어 0–2, 산란 데이터 두 장, 넷째 단어부터 한
 // 장씩이다.

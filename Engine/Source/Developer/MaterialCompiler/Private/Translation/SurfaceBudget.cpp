@@ -1,5 +1,7 @@
 #include "SurfaceBudget.h"
 
+#include <Base/InitializerList.h>
+
 #include "SurfaceRecord.h"
 #include "Translator.h"
 
@@ -409,7 +411,10 @@ PassResult Count(const BudgetTree& tree, uint32 effectiveClosures, bool blendabl
                 break;
             }
 
-            const bool simpleVolume = !node.isBottom && has(SurfaceFeature::MfpPluggedIn);
+            // 산란 셰이딩 모델을 위층에 놓으면 그 MFP로 얇은 부피가 된다. UE는 연결된 MFP 핀만 세어
+            // 이 단어를 빠뜨린다(이름 붙인 차이 — LayeredSurface 8.9절).
+            const bool simpleVolume =
+                !node.isBottom && (has(SurfaceFeature::MfpPluggedIn) || has(SurfaceFeature::Sss));
             const bool subsurface = node.isBottom && has(SurfaceFeature::Sss);
             if (has(SurfaceFeature::EdgeColor) ||
                 has(SurfaceFeature::SecondRoughnessOrSimpleClearCoat)) {
@@ -547,12 +552,31 @@ uint16 LeafFlows(const BudgetTree& tree) noexcept {
     return flow;
 }
 
+// 마지막 회의 트리를 내보내기 계획으로 옮긴다. 편 순서가 전위라 아래 마디는 바로 뒤에 이어진다.
+uint8 WritePlan(const BudgetTree& tree, int32 index, SurfaceClosurePlan& plan) noexcept {
+    const BudgetNode& node = tree.nodes[index];
+    uint32 below = 0;
+    for (const int32 child : {node.left, node.right}) {
+        if (child != NoBudgetNode) {
+            below += 1u + WritePlan(tree, child, plan);
+        }
+    }
+
+    SurfacePlanNode& out = plan.nodes[index];
+    out.closure = node.IsBsdf() && !node.Discarded();
+    out.top = node.isTop;
+    out.bottom = node.isBottom;
+    out.features = node.features;
+    out.descendants = static_cast<uint8>(below);
+    return out.descendants;
+}
+
 } // namespace
 
 Result<SurfaceBudgetStatus> AnalyzeSurfaceBudget(const Translator& translator, IrValueId root,
                                                  const MaterialTranslationTarget& target,
-                                                 MaterialDomain domain,
-                                                 MaterialSurfaceLayout& out) noexcept {
+                                                 MaterialDomain domain, MaterialSurfaceLayout& out,
+                                                 SurfaceClosurePlan& plan) noexcept {
     BudgetTree tree;
     if (auto expanded = Expand(translator, root, tree); !expanded) {
         return Result<SurfaceBudgetStatus>::Failure(expanded.Error());
@@ -637,6 +661,9 @@ Result<SurfaceBudgetStatus> AnalyzeSurfaceBudget(const Translator& translator, I
         out.simplified = simplified;
     } while (!fits);
 
+    plan = SurfaceClosurePlan();
+    plan.count = tree.count;
+    (void)WritePlan(tree, 0, plan);
     return Result<SurfaceBudgetStatus>::Success(SurfaceBudgetStatus::Fits);
 }
 

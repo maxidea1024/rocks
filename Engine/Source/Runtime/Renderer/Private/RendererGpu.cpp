@@ -4583,8 +4583,9 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 return reason;
             }
 
-            target->layeredDepthCompare =
-                found->traits.usesPdo && WritesLayeredStorage(found->traits.shadingModels);
+            target->layeredUse =
+                GetLayeredMaterialUse(found->traits.shadingModels, found->traits.surface);
+            target->layeredDepthCompare = found->traits.usesPdo && target->layeredUse.writesStorage;
         }
 
         if (!meshless && !translucent && !water &&
@@ -9674,11 +9675,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             LayeredSurfaceTargets layeredTargets;
             GraphTexture layeredDepthCopy{};
             if (layeredView) {
+                const LayeredMaterialUse use = ViewLayeredUse(device, view.baseBatches.View());
+                output.layeredClosures = use.closures;
                 auto created =
                     CreateLayeredSurfaceTargets(graph,
                                                 IntVec2(static_cast<int32>(depthDesc.width),
                                                         static_cast<int32>(depthDesc.height)),
-                                                LayeredSurfaceWords(output.shadingModelMask));
+                                                use.words);
                 if (!created) {
                     return Result<void>::Failure(created.Error());
                 }
@@ -10962,7 +10965,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 // 여러 겹 화소는 단어에서 closure마다 조명한다(LayeredSurface 8.7절).
-                if (layeredView) {
+                if (output.layeredClosures) {
                     DeferredLightingInputs closures = lighting;
                     closures.layeredSurface = output.layeredSurface;
                     if (auto added = AddDeferredLightingPass(graph, cache, *shaders_,
@@ -11412,7 +11415,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return added;
             }
 
-            if (layeredView) {
+            if (output.layeredClosures) {
                 DeferredLightingInputs closures = lighting;
                 closures.layeredSurface = output.layeredSurface;
                 if (auto added = AddDeferredLightingPass(graph, cache, *shaders_,

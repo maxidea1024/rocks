@@ -63,6 +63,35 @@ TEST(LayeredSurface_StorageWriters) {
     CHECK(render::WritesLayeredStorage(Bit(ShadingModel::DefaultLit) | Bit(ShadingModel::Eye)));
 }
 
+TEST(LayeredSurface_MaterialUse) {
+    // closure를 내지 않은 머티리얼은 shading model이 정한다.
+    material::MaterialSurfaceLayout surface;
+    surface.uintPerPixel = 20;
+    const render::LayeredMaterialUse classic =
+        render::GetLayeredMaterialUse(Bit(ShadingModel::Cloth), surface);
+    CHECK(classic.shadingModels == Bit(ShadingModel::Cloth));
+    CHECK(classic.words == 4);
+    CHECK(classic.writesStorage);
+    CHECK(!classic.closures);
+
+    // 낸 머티리얼은 번역기가 센 단어 수와 해독 모델 집합이다.
+    surface.layeredShadingModels = Bit(ShadingModel::DefaultLit) | Bit(ShadingModel::ClearCoat);
+    const render::LayeredMaterialUse layered =
+        render::GetLayeredMaterialUse(Bit(ShadingModel::Cloth), surface);
+    CHECK(layered.shadingModels == surface.layeredShadingModels);
+    CHECK(layered.words == 20);
+    CHECK(layered.writesStorage);
+    CHECK(layered.closures);
+
+    // 두 단어(단순)여도 렌더 타깃 세 장이고 저장 이미지에는 쓰지 않는다.
+    surface.uintPerPixel = 2;
+    const render::LayeredMaterialUse simple =
+        render::GetLayeredMaterialUse(Bit(ShadingModel::DefaultLit), surface);
+    CHECK(simple.words == 3);
+    CHECK(!simple.writesStorage);
+    CHECK(simple.closures);
+}
+
 TEST(LayeredSurface_BasePassColorTargets) {
     graphics::PipelineDesc state;
     render::SetLayeredBasePassColorTargets(state);

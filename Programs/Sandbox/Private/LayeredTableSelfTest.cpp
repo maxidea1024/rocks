@@ -4,8 +4,8 @@
 #include <Core/Math/MathUtility.h>
 
 // 미리 푼 표와 대조하는 다층 표면 probe의 CPU 쪽이다(Docs/Design/LayeredSurface 8.5–8.7절 LS2b·
-// LS2c1·LS2f). 기대값은 셰이더 식을 옮기지 않고 따로 푼 값이다. 연산 트리는 위층과 아래층이 덮거나
-// 덮지 않는 네 조각의 빛을 하나씩 더했고, 모델 변환은 모델 정의에서 바로 냈다.
+// LS2c1·LS2f, 8.9절 LS2g1). 기대값은 셰이더 식을 옮기지 않고 따로 푼 값이다. 연산 트리는 위층과
+// 아래층이 덮거나 덮지 않는 네 조각의 빛을 하나씩 더했고, 모델 변환은 모델 정의에서 바로 냈다.
 namespace sandbox::engine_shaders {
 
 namespace {
@@ -183,6 +183,71 @@ constexpr TableGroup ClosureGroups[] = {
     {"approximate F0", ClosureRecords},
 };
 
+// 두께 1 cm·MFP 1·2·4 cm인 coat의 투과는 두께 1 m로 바꾸면 exp(−1/1), exp(−1/2), exp(−1/4)이다.
+// 사례 0의 무게는 반이 덮인 몫(1/2 + 투과/2)에 섞기 비율을 곱한 값이고, 거칠기는 coat의
+// 퍼짐(분산)을 더한 값이다. 단순 배치는 무게와 위층 투과가 기본값(1, coverage 0)이다.
+constexpr float ExpectedExports[][TableRecordWords] = {
+    {3.0f, 3.0f, 1.0f, 0.0f},
+    {0.51295f, 0.40163f, 0.25f, 0.29422f},
+    {0.0f, 0.31623f, 0.94868f, 1.0f},
+    {0.5f, 0.5f, 0.5f, 0.2f},
+    {0.51295f, 0.60245f, 0.66705f, 0.31616f},
+    {0.17098f, 0.20082f, 0.22235f, 0.60523f},
+    {0.25f, 0.25f, 0.25f, 1.0f},
+    {0.8f, 0.4f, 0.0f, 0.0f},
+    {0.0f, 0.4f, 0.8f, 0.0f},
+    {1.0f, 1.0f, 1.0f, 0.0f},
+    {0.36788f, 0.60653f, 0.77880f, 0.5f},
+    {0.36788f, 0.60653f, 0.77880f, 0.5f},
+    {1.0f, 1.0f, 1.0f, 0.0f},
+    {1.0f, 0.0f, 0.0f, 0.3f},
+    {0.0f, 0.0f, 1.0f, 1.0f},
+    {1.0f, 1.0f, 1.0f, 0.3f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.8f, 0.4f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {1.0f, 1.0f, 1.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {1.0f, 1.0f, 1.0f, 0.0f},
+    {0.0f, 0.0f, 0.5f, 0.2f},
+    {0.0f, 0.6f, 0.8f, 1.0f},
+    {1.0f, 1.0f, 1.0f, 0.2f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.25f, 0.25f, 0.25f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {1.0f, 1.0f, 1.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 1.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+};
+
+constexpr uint32 ExportRecords =
+    static_cast<uint32>(sizeof(ExpectedExports) / sizeof(ExpectedExports[0]));
+
+// 사례마다 기록 열둘이다(LayeredExportProbes.rsf).
+constexpr TableGroup ExportGroups[] = {
+    {"three closures", 12},
+    {"bottom only", 24},
+    {"opaque coat only", 36},
+    {"nothing visible", ExportRecords},
+};
+
 void CheckTable(ProbeContext& context, const ProbeTable& table,
                 const Array<uint32>& words) noexcept {
     uint32 record = 0;
@@ -269,7 +334,9 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
         {"LayeredSurface.Conversion", &shaders::LayeredConversionProbe, ExpectedConversions,
          ConversionRecords, Span<const TableGroup>(ConversionGroups), ConversionTolerance},
         {"LayeredSurface.Closure", &shaders::LayeredClosureProbe, ExpectedClosures, ClosureRecords,
-         Span<const TableGroup>(ClosureGroups), ConversionTolerance}};
+         Span<const TableGroup>(ClosureGroups), ConversionTolerance},
+        {"LayeredSurface.Export", &shaders::LayeredExportProbe, ExpectedExports, ExportRecords,
+         Span<const TableGroup>(ExportGroups), ConversionTolerance}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);
     }

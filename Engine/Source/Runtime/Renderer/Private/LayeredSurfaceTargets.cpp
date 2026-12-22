@@ -33,6 +33,23 @@ bool WritesLayeredStorage(uint32 shadingModels) noexcept {
     return (shadingModels & static_cast<uint32>(SHADINGMODEL_LAYERED_STORAGE_MASK)) != 0;
 }
 
+LayeredMaterialUse GetLayeredMaterialUse(uint32 shadingModels,
+                                         const material::MaterialSurfaceLayout& surface) noexcept {
+    LayeredMaterialUse use;
+    use.closures = surface.layeredShadingModels != 0;
+    if (use.closures) {
+        use.shadingModels = surface.layeredShadingModels;
+        use.words = math::Max(static_cast<uint32>(surface.uintPerPixel), LayeredTargetWords);
+        use.writesStorage = use.words > LayeredTargetWords;
+    } else {
+        use.shadingModels = shadingModels;
+        use.words = LayeredSurfaceWords(shadingModels);
+        use.writesStorage = WritesLayeredStorage(shadingModels);
+    }
+
+    return use;
+}
+
 uint32 LayeredSurfaceSlices(uint32 words) noexcept {
     return LayeredExtraWordSlice + math::Max(words, LayeredTargetWords) - LayeredTargetWords;
 }

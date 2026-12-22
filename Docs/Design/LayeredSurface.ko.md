@@ -1,6 +1,6 @@
 # 다층 표면(UE Substrate 전체 대응) 후속 계획
 
-상태: LS0·LS1 끝, LS2 구현 중(개정 9, 2026-12-23 — 단계는 8.1절). 나머지 LS3–LS7은 계획이다. 담당은 렌더 세션(셰이더·렌더러)과 머티리얼 세션(그래프·번역기)이다.
+상태: LS0·LS1 끝, LS2 구현 중(개정 10, 2026-12-23 — 단계는 8.1절). 나머지 LS3–LS7은 계획이다. 담당은 렌더 세션(셰이더·렌더러)과 머티리얼 세션(그래프·번역기)이다.
 
 ## 1. 목적과 지금 범위
 
@@ -130,7 +130,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 - **EngineShaders 4.24절 A29 행:** 이 문서를 잇는다(이번 개정).
 - **Renderer:** GBuffer 절(14.1절)에 Adaptive 저장 후속을 잇는다. RS 단계가 진행될 때 렌더 세션이 함께 고친다.
 
-## 8. LS2 세부(개정 5–9)
+## 8. LS2 세부(개정 5–10)
 
 근거는 UE 5.8 `SH/Private/Substrate/Substrate.ush`(머리·상태 비트 325–620행, 색·법선 묶기 4100–4380행, 풀기 4455–5145행), `SubstrateExport.ush`(묶기 100–1010행), `SH/Shared/SubstrateDefinitions.h`, `Substrate.cpp`, `RenderCore/Private/RenderUtils.cpp:2085–2390`이다.
 
@@ -143,9 +143,12 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 | LS2c0(끝남) | 픽셀 단계 storage image 쓰기. 반투명 조명 볼륨의 표지 pass가 이미 넣었다([렌더러](Renderer/52-TranslucencyLightingVolumeDesign.ko.md) 52.11절 TLV5b1 — 형식 기능 `pixelStorage`, 그래프 접근 `UavGraphics`, 배열 텍스처의 장마다 상태 추적). 더할 것이 없다 | Sandbox self-test `pixel storage` |
 | LS2c1(구현, 빌드·시험 전) | 쿠킹과 셰이더(8.4·8.6절): 렌더 경로 `DeferredLayered`, 형식 기능 `adaptiveSurface`, 표면 → 화소 데이터 변환, base pass 셰이더 타입 | 형식·쿠킹 설정·타입 거르기 단위 시험, 변환 GPU 시험(셰이딩 모델마다 — Sandbox `LayeredSurface.Conversion`) |
 | LS2c2(구현, 빌드·시험 전) | 렌더러(8.6절): 화소 데이터 배열 텍스처, 렌더 타깃과 저장 이미지 묶기, 저장 방식 고르기 | 단위 시험 `LayeredSurface_*`. 화면은 LS2e의 비교 시험이 함께 본다 |
-| LS2e(구현, 빌드·시험 전) | 해독 pass(8.7절): 한 겹 화소의 단어를 GBuffer A–D로 푼다. 조명·AO·SSR·산란·물·decal·장면 텍스처는 그대로 쓴다 | GPU 시험: 모델마다 표면 → 단어 → GBuffer 값이 직접 묶은 값과 같음(`LayeredSurface.Conversion`). 화면 시험: 셰이딩 모델마다 두 저장 방식의 화면 비교 |
-| LS2f(구현, 빌드·시험 전) | 여러 겹 화소의 조명: closure마다 단어에서 평가하는 직접광·간접광 pass(8.7절) | GPU 시험 `LayeredSurface.Closure`: GBuffer 근사와 표지, fuzz 알베도(수치 적분), 부피 반사율(Monte Carlo). 화면 비교와 층 재질 화면은 여러 겹 화소를 내는 LS2g와 함께 본다 |
-| LS2g | 번역기의 closure 여럿 내보내기와 쿠킹 대상 값(플랫폼·품질별). base pass의 DBuffer decal | 번역 golden, 쿠킹 뒤 화면 |
+| LS2e(구현, 빌드·시험 전) | 해독 pass(8.7절): 한 겹 화소의 단어를 GBuffer A–D로 푼다. 조명·AO·SSR·산란·물·decal·장면 텍스처는 그대로 쓴다 | GPU 시험: 모델마다 표면 → 단어 → GBuffer 값이 직접 묶은 값과 같음(`LayeredSurface.Conversion`). 화면 시험: 셰이딩 모델마다 두 저장 방식의 화면 비교(LS2g4) |
+| LS2f(구현, 빌드·시험 전) | 여러 겹 화소의 조명: closure마다 단어에서 평가하는 직접광·간접광 pass(8.7절) | GPU 시험 `LayeredSurface.Closure`: GBuffer 근사와 표지, fuzz 알베도(수치 적분), 부피 반사율(Monte Carlo). 화면 비교와 층 재질 화면은 여러 겹 화소를 내는 LS2g4가 본다 |
+| LS2g1(구현, 빌드·시험 전) | 번역기의 closure 여럿 내보내기(8.9절)와 그것을 묶는 base pass, 렌더러의 저장 크기·조명 pass 켜기 | 번역 시험(closure 수·연산·기저·예산으로 접힌 트리), 생성 원문의 dxc·fxc 컴파일, GPU 시험 `LayeredSurface.Export` |
+| LS2g2 | 쿠킹 설정(`layeredBytesPerPixel`·`layeredClosuresPerPixel`)과 번역 대상 값 | 쿠킹 설정 시험, 번역 키 시험 |
+| LS2g3 | base pass의 DBuffer decal. 다층 저장 view는 decal을 모두 DBuffer로 받는다 | 화면 비교 |
+| LS2g4 | 시험 프로젝트 `TestContentLayered`와 화면 시험(LS2e·LS2f의 화면 비교 포함) | Sandbox self-test |
 | LS2d(마지막) | 타일 분류(8×8)와 간접 인자(UE `SubstrateMaterialClassification.usf`). 화면은 같고 비용만 준다 | CPU 대조 |
 
 glint(2 bit 경로와 4 uint)는 LS-F1, specular profile(1 uint)은 LS-F2, Toon은 LS-F4에서 채운다. 상태 비트와 순서는 지금 자리를 잡아 둔다.
@@ -210,7 +213,7 @@ glint(2 bit 경로와 4 uint)는 LS-F1, specular profile(1 uint)은 LS-F2, Toon�
 - 그 기능이 없는 형식을 쿠킹할 때 `DeferredLayered`는 `Deferred`로 바뀐다(UE도 Blendable로 간다). 쿠킹 로그에 적는다.
 - 기능이 있는 형식인데 장치가 PS 저장 이미지를 못 쓰면(Vulkan `fragmentStoresAndAtomics` 없음) 함께 쿠킹한 Blendable을 쓰고, 없으면 Deferred view를 오류로 보고한다.
 
-단어 예산은 번역기가 closure 여럿을 낼 때 쓴다(LS2g). 모두 쿠킹 설정이고 형식별로 다르게 둘 수 있다.
+단어 예산은 번역기가 closure 여럿을 낼 때 쓴다(LS2g2). 모두 쿠킹 설정이고 형식별로 다르게 둘 수 있다.
 
 | 쿠킹 설정 | 기본 | UE |
 |---|---|---|
@@ -331,7 +334,47 @@ SSR은 맨 위 closure만 받는다. 흐린 광택 둘째 lobe는 받지 않는�
 | LSD17 | GBuffer를 읽는 pass를 저장 방식마다 나누지 않고 해독 pass 하나로 GBuffer A–D를 만든다. 셰이더 퍼뮤테이션이 늘지 않고 한 겹 화소의 화면이 Blendable 경로와 같은 식을 거친다. 대신 색과 F0가 두 번 양자화되고(20 bit 색 → 8 bit sRGB) 화면당 화소 24 byte 안팎의 GBuffer 메모리와 pass 하나가 더 든다. UE와 이름 붙인 차이다 |
 | LSD18 | 그림자 수신 bias와 NoL 판정은 closure의 법선으로 한다. UE는 그림자 mask를 최상층 법선으로 한 번 만든다. Rocks는 광원 반복 안에서 그림자를 읽어 closure마다 정확한 값을 쓸 수 있다 |
 | LSD19 | fuzz는 Charlie 분포와 Neubelt 가시성을 쓰고, 방향 알베도는 수치 적분에 맞춘 식(최대 오차 0.052)을 쓴다. UE는 sheen LTC 표다. rect light의 fuzz는 대표 방향으로 평가한다 |
-| LSD20 | 얇은 부피의 반사율은 UE의 ALU 맞춤식을 쓴다. UE 데스크톱은 시선·광원 각을 넣은 3D 표를 쓴다. 에너지 보존 표(GGX 다중 산란)는 나머지 조명과 같이 끈다(UE 기본값) |
+| LSD20 | 얇은 부피의 반사율은 UE의 ALU 맞춤식을 쓴다. UE 데스크톱은 시선·광원 각을 넣은 3D 표를 쓴다. 에너지 보존 표(GGX 다중 산란)는 나머지 조명과 같이 끈다. UE는 Adaptive 저장이면 표를 켠다(`ShadingEnergyConservation.ush` 21행). 켜면 같은 재질이 저장 방식에 따라 다르게 보이므로 Rocks는 두 방식에 함께 넣을 때까지 끈다 |
+| LSD21 | 번역기는 단일 표면 함수와 closure 함수를 한 원문에 함께 낸다. 한 쿠킹 대상이 Forward+·`Deferred`·`DeferredLayered`를 모두 컴파일할 수 있고, 앞의 둘은 표면 하나를 읽는다. UE는 프로젝트마다 저장 방식이 하나라 한쪽만 낸다 |
+| LSD22 | 산란 데이터 두 단어는 Eye만 쓴다. slab의 산란은 단어에서 다시 읽을 수 있다. UE는 slab도 따로 쓴다 |
+
+### 8.9 closure 내보내기
+
+**언제 내는가.** 번역 대상의 `surfaceStorage`가 `Adaptive`이고, Surface 영역의 불투명·Masked 머티리얼이며, 표면 트리의 뿌리가 slab이거나 slab만 흐르는 연산일 때다. 셰이딩 모델 노드가 뿌리에 바로 이어진 머티리얼과 Unlit·Hair·Eye·물, 이들이 섞인 Select는 지금처럼 표면 하나를 base pass가 바꾼다(8.6절 표).
+
+**예산 결과.** 예산 루프(`AnalyzeSurfaceBudget`)는 편 트리의 마디마다 결과를 함께 돌려준다(`SurfaceClosurePlan`). 마디는 전위 순서이고, closure면 켜진 기능과 맨 위·맨 아래 표지를 갖는다. parameter blending 뿌리도 closure다. 내보내기는 같은 순서로 기록 트리를 걸으며 closure 마디마다 지금의 접기(`Fold`)를 부른다. 한 겹으로 접히면 Blendable 결과와 같은 값이다. 예산이 끈 기능은 값이 있어도 0으로 둔다. 그래서 셰이더가 쓰는 단어 수는 늘 번역기가 센 수 안이다.
+
+**생성 원문.**
+
+| 정의·함수 | 내용 |
+|---|---|
+| `MATERIAL_LAYERED_CLOSURES` | closure 수. 정의가 없으면 표면 하나를 바꾸는 머티리얼이다 |
+| `MATERIAL_LAYERED_WORDS` | 화소당 단어 수(8.3절) |
+| `MATERIAL_LAYERED_COMPLEX` | 1이면 복합 배치를 쓸 수 있다. 0이면 closure 하나이고 무게가 늘 1이다 |
+| `MATERIAL_LAYERED_BASES`·`MATERIAL_LAYERED_BASIS_TANGENTS` | 공유 기저 수와 접선이 있는 기저의 비트 |
+| `MATERIAL_LAYERED_BASIS_INDICES` | closure마다의 기저 번호(2 bit씩) |
+| `MATERIAL_LAYERED_BOTTOM_MASK`·`MATERIAL_LAYERED_TOP_MASK` | 맨 아래·맨 위 closure 비트 |
+| `MATERIAL_LAYERED_OPERATORS` | 연산 값 배열의 길이 |
+| `EvaluateMaterialLayeredClosures` | closure마다의 slab 입력, 연산 값(가로 비율·무게), 머티리얼 AO |
+| `CombineMaterialLayeredClosures` | `LayeredOperators.rsh` 호출로 편 연산 트리(8.5절). `MATERIAL_LAYERED_COMPLEX`가 1일 때만 낸다 |
+
+두 함수는 다층 저장 base pass만 컴파일한다(`MATERIAL_PASS_LAYERED_SURFACE`).
+
+**UE와 다른 점.** 맨 아래가 아닌 closure도 산란이 있으면 MFP 단어를 센다. 그 closure는 얇은 부피로 저장되기 때문이다. thin 표지는 내보내지 않는다. UE의 raster slab은 이 값을 ray tracing과 반투명에만 쓴다.
+
+**기저.** 법선이 같은 값(IR 번호)이면 기저를 나눠 쓴다. 이방성 closure는 접선까지 같아야 한다. 기저가 넷(`LayeredMaxBases`)을 넘으면 번역 오류다(UE도 오류 — `SubstrateTranslatorCommon.cpp` 2081행). 법선은 world 값이고 접선 공간 머티리얼이면 양면 부호를 곱한다(픽셀 법선과 같다).
+
+**base pass.** `LayeredSurfaceFromClosures.rsh`가 다음 순서로 묶는다.
+
+1. closure마다 slab을 만들고 `PrepareLayeredSlab`으로 부피를 정한다. 위층의 정반사가 남긴 빛은 1 − luma(환경 BRDF 근사)다. 표를 쓰지 않는 것은 머티리얼 PS의 텍스처 자리를 아끼려는 것이다.
+2. 연산 트리를 돌려 무게·위층 투과·coverage·거칠기를 정한다.
+3. 무게가 0인 closure를 뺀다. 남은 수와 무게로 종류를 고른다(단순·단일·복합).
+4. 발광은 closure 발광 × 무게의 합이다. 최상층 데이터는 최상층 무게로 평균한 법선과 거칠기다.
+5. AO의 다중 반사 색은 무게로 평균한 F0다.
+
+closure를 단어로 묶는 반복문은 펼치지 않는다. 펼치면 closure 여덟의 dxc 컴파일이 13초에서 52초로 늘었다.
+
+**렌더러.** traits의 `surface.layeredShadingModels`가 0이 아니면 closure를 낸 머티리얼이다. 값은 해독 pass가 낼 수 있는 셰이딩 모델 집합이고, view의 모델 mask·GBuffer D·산란 pass를 이것으로 정한다. 저장 텍스처의 단어 수는 view 머티리얼의 `uintPerPixel` 최댓값이다. closure 조명 pass 둘은 그런 머티리얼이 view에 있을 때만 돈다.
 
 ## 9. 개정 기록
 
@@ -344,3 +387,4 @@ SSR은 맨 위 closure만 받는다. 흐린 광택 둘째 lobe는 받지 않는�
 - 개정 7(2026-12-23): LS2c0이 이미 있음을 확인하고 LS2c를 둘로 나눴다. 저장 방식을 CVar에서 쿠킹 렌더 경로 `DeferredLayered`로 바꾸고(8.4절, LSD13), base pass 출력(8.6절)과 LSD14·LSD15를 더했다. 결정 표는 8.7절이다(개정 8부터 8.8절).
 - 개정 8(2026-12-23): LS2e를 소비처마다의 갈래에서 base pass 뒤 해독 pass 하나로 바꿨다(8.7절, LSD17). 여러 겹 화소의 조명을 LS2f로 나누고, 타일 분류 LS2d를 마지막으로 옮겼다. LSD16을 더했다.
 - 개정 9(2026-12-23): LS2f 여러 겹 화소의 조명(8.7절)과 결정 LSD18–LSD20을 더했다. 산란 profile closure의 근사 규칙과 표지를 켜는 특성을 적었다.
+- 개정 10(2026-12-23): LS2g를 넷으로 나누고 closure 내보내기(8.9절)와 결정 LSD21·LSD22를 더했다. LSD20의 UE 에너지 보존 표 설명을 바로잡았다(Adaptive는 켠다).

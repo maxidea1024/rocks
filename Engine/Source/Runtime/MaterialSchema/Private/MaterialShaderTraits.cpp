@@ -49,6 +49,7 @@ Result<void> WriteMaterialShaderTraits(const MaterialShaderTraits& traits,
     writer.WriteU8(traits.surface.uintPerPixel);
     writer.WriteLittleEndian<uint16>(traits.surface.features);
     writer.WriteU8(traits.surface.simplified ? 1 : 0);
+    writer.WriteLittleEndian<uint32>(traits.surface.layeredShadingModels);
     writer.WriteU8(traits.decalWrites);
     writer.WriteU8(static_cast<uint8>(traits.decalResponse));
     writer.WriteU8(traits.clearCoatBottomNormal ? 1 : 0);
@@ -110,6 +111,7 @@ bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept 
     out.surface.uintPerPixel = reader.ReadU8();
     out.surface.features = reader.ReadLittleEndian<uint16>();
     const uint8 simplified = reader.ReadU8();
+    out.surface.layeredShadingModels = reader.ReadLittleEndian<uint32>();
     out.decalWrites = reader.ReadU8();
     const uint8 decalResponse = reader.ReadU8();
     const uint8 clearCoatBottomNormal = reader.ReadU8();
@@ -127,9 +129,10 @@ bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept 
         blend > LastBlendMode || pass > LastTranslucencyPass || quality > LastQuality ||
         tier > LastTier || surfaceType > LastSurfaceType || complexity > LastComplexity ||
         out.surface.closureCount == 0 || (out.surface.features & ~SurfaceFeatureMask) != 0 ||
-        simplified > 1 || (out.decalWrites & ~MaterialDecalWriteMask) != 0 ||
-        decalResponse > LastDecalResponse || clearCoatBottomNormal > 1 || irisNormal > 1 ||
-        usesDBufferLookup > 1 || lightFunctionAtlasCompatible > 1 ||
+        simplified > 1 || out.surface.layeredShadingModels >= (1u << MaxShadingModelCount) ||
+        (out.decalWrites & ~MaterialDecalWriteMask) != 0 || decalResponse > LastDecalResponse ||
+        clearCoatBottomNormal > 1 || irisNormal > 1 || usesDBufferLookup > 1 ||
+        lightFunctionAtlasCompatible > 1 ||
         forwardScreenSpaceReflections > LastForwardScreenSpaceReflectionUse || contactShadows > 1 ||
         translucencyLightingMode > LastTranslucencyLightingMode ||
         translucentCustomDepthWrites > 1 || postPreExposedOutput > 1 ||

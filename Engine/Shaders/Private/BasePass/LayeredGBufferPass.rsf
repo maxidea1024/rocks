@@ -6,6 +6,8 @@
 
 #define RENDER_PATH_DEFERRED 1
 #define RENDER_PATH_FORWARD_PLUS 0
+// 생성 원문의 closure 여럿 함수(8.9절)를 켠다.
+#define MATERIAL_PASS_LAYERED_SURFACE 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
 #include "/Engine/Private/Math/ScreenNoise.rsh"
@@ -15,21 +17,31 @@
 #include "/Engine/Shared/DecalDefinitions.h"
 #include "/Engine/Shared/LayeredSurfaceLayout.h"
 
-// 단일 slab은 전용 배치면 3단어, fuzz만 넷째 단어를 쓴다(8.6절 표).
-#if (MATERIAL_SHADING_MODELS & SHADINGMODEL_LAYERED_FOUR_WORD_MASK) != 0
+// closure를 낸 머티리얼은 번역기가 센 단어 수다. 아니면 단일 slab은 전용 배치면 3단어, fuzz만 넷째 단어를
+// 쓴다(8.6절 표).
+#if defined(MATERIAL_LAYERED_CLOSURES) && MATERIAL_LAYERED_WORDS > 3
+#define ROCKS_LAYERED_SURFACE_WORDS MATERIAL_LAYERED_WORDS
+#elif defined(MATERIAL_LAYERED_CLOSURES)
+#define ROCKS_LAYERED_SURFACE_WORDS 3
+#elif (MATERIAL_SHADING_MODELS & SHADINGMODEL_LAYERED_FOUR_WORD_MASK) != 0
 #define ROCKS_LAYERED_SURFACE_WORDS 4
 #else
 #define ROCKS_LAYERED_SURFACE_WORDS 3
 #endif
 
 // 저장 이미지에 쓰는 머티리얼인가다. 그 밖의 머티리얼은 저장 이미지를 선언하지 않는다(파이프라인에 묶기가 없다).
-#if (MATERIAL_SHADING_MODELS & SHADINGMODEL_LAYERED_STORAGE_MASK) != 0
+#if ROCKS_LAYERED_SURFACE_WORDS > 3 ||                                                                                 \
+    (!defined(MATERIAL_LAYERED_CLOSURES) && (MATERIAL_SHADING_MODELS & SHADINGMODEL_LAYERED_STORAGE_MASK) != 0)
 #define LAYERED_PASS_WRITES_STORAGE 1
 #else
 #define LAYERED_PASS_WRITES_STORAGE 0
 #endif
 
+#if defined(MATERIAL_LAYERED_CLOSURES)
+#include "/Engine/Private/Layered/LayeredSurfaceFromClosures.rsh"
+#else
 #include "/Engine/Private/Layered/LayeredSurfaceFromAttributes.rsh"
+#endif
 
 #if LAYERED_PASS_WRITES_STORAGE
 ROCKS_IMAGE_FORMAT(r32ui) RWTexture2DArray<uint> LayeredStorage;
@@ -48,6 +60,55 @@ void WriteLayeredStorage(uint2 pixel, LayeredPixelData data) {
     }
 }
 #endif
+
+// 머티리얼 표면의 화소 데이터를 만든다. color는 발광(보기 모드 색 포함)이다.
+LayeredPixelData EvaluateLayeredPixel(MaterialInputs inputs, uint2 pixel, bool holdout, out float3 color) {
+    const uint flags = (MeshDraw.drawFlags & MESH_DRAW_FLAG_CAST_CONTACT_SHADOW) != 0u ? LayeredFlagContactShadow : 0u;
+    const float noise = InterleavedGradientNoise(float2(pixel), frameIndexMod8);
+#if defined(MATERIAL_LAYERED_CLOSURES)
+    LayeredMaterialClosures closures = (LayeredMaterialClosures)0;
+    closures.ambientOcclusion = 1.0;
+    EvaluateMaterialLayeredClosures(inputs, closures);
+    LayeredClosureFrame frame;
+    frame.cameraVector = inputs.cameraVector;
+#if MATERIAL_TANGENT_SPACE_NORMAL
+    frame.normalSign = inputs.twoSidedSign;
+#else
+    frame.normalSign = 1.0;
+#endif
+    frame.mirror = viewMode == ViewModeReflections;
+    frame.flags = flags;
+    frame.noise = noise;
+    LayeredClosurePixel layered = LayeredPixelFromClosures(closures, frame);
+    color = viewMode == ViewModeLightingOnly ? float3(0.0, 0.0, 0.0) : layered.emissive;
+    color += ViewModeUnlit() ? layered.diffuse + ViewModeUnlitSpecularScale * layered.f0 : float3(0.0, 0.0, 0.0);
+    // holdout은 화소 데이터가 없는 화소다.
+    if (holdout) {
+        layered.data.words = BeginLayeredWords();
+        layered.data.topLayer = 0u;
+    }
+
+    return layered.data;
+#else
+    SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
+    ApplyViewModeOpaqueSurface(surface);
+    surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
+    const ShadingParameters shading = MakeShadingParameters(surface);
+    color = surface.emissive + (ViewModeUnlit() ? ViewModeUnlitColor(shading) : float3(0.0, 0.0, 0.0));
+    LayeredSurfaceFrame frame;
+    frame.normal = inputs.pixelNormal;
+    EvaluateMaterialEyeNormals(inputs, frame.irisNormal, frame.irisPlaneNormal);
+    frame.flags = flags;
+    frame.ambientOcclusion = GBufferAmbientOcclusion(shading.f0, saturate(surface.ambientOcclusion));
+    frame.noise = noise;
+    // holdout은 화소 데이터가 없는 화소(Unlit)로 둔다(GBufferPass.rsf와 같다).
+    if (holdout) {
+        surface.shadingModel = ShadingModelUnlit;
+    }
+
+    return LayeredPixelFromSurface(surface, frame);
+#endif
+}
 
 VertexInputVaryings LayeredGBufferVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
     return MeshPassMaterialVertex(input, instanceId);
@@ -68,29 +129,14 @@ void LayeredGBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsF
 ) {
     MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
     MeshPassClipMask(inputs);
-    SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
-    ApplyViewModeOpaqueSurface(surface);
-    surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
+    const uint2 pixel = uint2(varyings.position.xy);
+    const bool holdout = MeshPassPrimitiveAlphaHoldout();
+    float3 color = float3(0.0, 0.0, 0.0);
+    const LayeredPixelData data = EvaluateLayeredPixel(inputs, pixel, holdout, color);
+    sceneColor = holdout ? float4(0.0, 0.0, 0.0, 1.0) : float4(color * preExposure, 0.0);
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
     depth = MeshPassApplyPixelDepthOffset(inputs);
 #endif
-    const uint2 pixel = uint2(varyings.position.xy);
-    const ShadingParameters shading = MakeShadingParameters(surface);
-    const float3 unlitColor = ViewModeUnlit() ? ViewModeUnlitColor(shading) : float3(0.0, 0.0, 0.0);
-    sceneColor = float4((surface.emissive + unlitColor) * preExposure, 0.0);
-    LayeredSurfaceFrame frame;
-    frame.normal = inputs.pixelNormal;
-    EvaluateMaterialEyeNormals(inputs, frame.irisNormal, frame.irisPlaneNormal);
-    frame.flags = (MeshDraw.drawFlags & MESH_DRAW_FLAG_CAST_CONTACT_SHADOW) != 0u ? LayeredFlagContactShadow : 0u;
-    frame.ambientOcclusion = GBufferAmbientOcclusion(shading.f0, saturate(surface.ambientOcclusion));
-    frame.noise = InterleavedGradientNoise(float2(pixel), frameIndexMod8);
-    // holdout은 화소 데이터가 없는 화소(Unlit)로 두고 SceneColor alpha만 1로 쓴다(GBufferPass.rsf와 같다).
-    if (MeshPassPrimitiveAlphaHoldout()) {
-        sceneColor = float4(0.0, 0.0, 0.0, 1.0);
-        surface.shadingModel = ShadingModelUnlit;
-    }
-
-    const LayeredPixelData data = LayeredPixelFromSurface(surface, frame);
     word0 = data.words.values[0];
     word1 = data.words.values[1];
     word2 = data.words.values[2];

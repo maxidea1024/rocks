@@ -468,7 +468,7 @@ struct Corpus {
     bool Translate(GraphFixture& fixture, const MaterialTraitsDesc& traits, StringView name,
                    MaterialTranslation& out) noexcept {
         MaterialTranslationInput input{fixture.document, env.catalog, env.names,
-                                       traits,           TestAssetId, {}};
+                                       traits,           TestAssetId, target};
         input.textures = CorpusTextures;
         input.sparseVolumeTextures = CorpusVolumes;
         input.sources = &sources;
@@ -587,6 +587,8 @@ struct Corpus {
 
     TranslatorEnv& env;
     const MaterialSourceProvider& sources;
+    // 번역 대상이다(다층 저장 손 모음만 바꾼다).
+    MaterialTranslationTarget target;
     // 공급 전부 퍼뮤테이션 stub 원문이다.
     StringView stubs;
     Array<UniquePtr<CorpusMaterial>> materials;
@@ -984,6 +986,55 @@ bool BuildBentNormal(GraphFixture& fixture, StringView, Guid&, bool&, const void
     return true;
 }
 
+// slab 하나다. features면 단어를 쓰는 기능을 모두 켠다.
+Guid AddCorpusSlab(GraphFixture& fixture, ProbeSource& probes, bool features) noexcept {
+    const Guid slab = fixture.Add("Material.SurfaceSlab");
+    fixture.Connect(probes.Add(3), "Result", slab, "DiffuseAlbedo");
+    fixture.Connect(probes.Add(1), "Result", slab, "Roughness");
+    if (features) {
+        const StringView colors[] = {"F0", "F90", "SSSMFP", "EmissiveColor", "FuzzColor", "Normal"};
+        for (StringView key : colors) {
+            fixture.Connect(probes.Add(3), "Result", slab, key);
+        }
+
+        const StringView scalars[] = {"Anisotropy", "SecondRoughness", "SecondRoughnessWeight",
+                                      "FuzzAmount", "FuzzRoughness"};
+        for (StringView key : scalars) {
+            fixture.Connect(probes.Add(1), "Result", slab, key);
+        }
+    }
+
+    return slab;
+}
+
+// closure 여럿을 연산 넷(가로·세로·더하기·무게)으로 이은 표면이다(LayeredSurface 8.9절).
+bool BuildLayeredClosures(GraphFixture& fixture, StringView, Guid&, bool&, const void*) noexcept {
+    ProbeSource probes(fixture, true);
+    const Guid layer = fixture.Add("Material.SurfaceVerticalLayer");
+    fixture.Connect(AddCorpusSlab(fixture, probes, true), "Result", layer, "Top");
+    fixture.Connect(AddCorpusSlab(fixture, probes, true), "Result", layer, "Base");
+    fixture.Connect(probes.Add(1), "Result", layer, "Thickness");
+    const Guid weight = fixture.Add("Material.SurfaceWeight");
+    fixture.Connect(AddCorpusSlab(fixture, probes, false), "Result", weight, "A");
+    fixture.Connect(probes.Add(1), "Result", weight, "Weight");
+    const Guid sum = fixture.Add("Material.SurfaceAdd");
+    fixture.Connect(layer, "Result", sum, "A");
+    fixture.Connect(weight, "Result", sum, "B");
+    const Guid mix = fixture.Add("Material.SurfaceHorizontalMix");
+    fixture.Connect(sum, "Result", mix, "Background");
+    fixture.Connect(AddCorpusSlab(fixture, probes, false), "Result", mix, "Foreground");
+    fixture.Connect(probes.Add(1), "Result", mix, "Mix");
+    fixture.Connect(mix, "Result", OutputNodeId, "Surface");
+    return true;
+}
+
+// closure 하나라 연산 함수가 없는 표면이다.
+bool BuildLayeredSlab(GraphFixture& fixture, StringView, Guid&, bool&, const void*) noexcept {
+    ProbeSource probes(fixture, true);
+    fixture.Connect(AddCorpusSlab(fixture, probes, false), "Result", OutputNodeId, "Surface");
+    return true;
+}
+
 bool IsHostUnsupported(const shader::ShaderCompileJobResult& result) noexcept {
     return result.status == shader::ShaderCompileStatus::UnsupportedCapability;
 }
@@ -1191,6 +1242,7 @@ TEST(MaterialShaders_CompileCorpus) {
         StringView name;
         HandRecipe recipe;
         MaterialTraitsDesc traits;
+        bool layered = false;
     };
 
     const HandItem hand[] = {
@@ -1204,8 +1256,17 @@ TEST(MaterialShaders_CompileCorpus) {
         {"Operators", HandRecipe(&BuildOperators, &operators), Traits()},
         {"ViewProperties", HandRecipe(&BuildViewProperties), Traits()},
         {"CurveAtlasRow", HandRecipe(&BuildCurveAtlasRow), Traits()},
-        {"BentNormal", HandRecipe(&BuildBentNormal), Traits()}};
+        {"BentNormal", HandRecipe(&BuildBentNormal), Traits()},
+        {"LayeredClosures", HandRecipe(&BuildLayeredClosures), Traits(), true},
+        {"LayeredSlab", HandRecipe(&BuildLayeredSlab), Traits(), true}};
     for (const HandItem& item : hand) {
+        corpus.target = MaterialTranslationTarget{};
+        if (item.layered) {
+            corpus.target.surfaceStorage = MaterialSurfaceStorage::Adaptive;
+            corpus.target.surfaceBytesPerPixel = 256;
+            corpus.target.surfaceClosuresPerPixel = 8;
+        }
+
         const CorpusOutcome outcome =
             corpus.Add(item.recipe, item.name, item.traits, true, nullptr);
         if (outcome != CorpusOutcome::Added) {

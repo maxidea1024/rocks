@@ -153,11 +153,29 @@ uint32 RendererGpu::ViewShadingModelMask(graphics::Device& device,
         const MaterialGpu* material = PrepareMaterial(device, batch.material);
         if (material != nullptr &&
             (layered || GBufferDrawFailure(*material, true, features) == 0)) {
-            mask |= material->shadingModels;
+            mask |= layered ? material->layeredUse.shadingModels : material->shadingModels;
         }
     }
 
     return mask;
+}
+
+LayeredMaterialUse RendererGpu::ViewLayeredUse(graphics::Device& device,
+                                               Span<const InstanceBatch> batches) noexcept {
+    LayeredMaterialUse view;
+    for (const InstanceBatch& batch : batches) {
+        const MaterialGpu* material = PrepareMaterial(device, batch.material);
+        if (material == nullptr) {
+            continue;
+        }
+
+        view.shadingModels |= material->layeredUse.shadingModels;
+        view.words = math::Max(view.words, material->layeredUse.words);
+        view.writesStorage = view.writesStorage || material->layeredUse.writesStorage;
+        view.closures = view.closures || material->layeredUse.closures;
+    }
+
+    return view;
 }
 
 } // namespace rocks::render

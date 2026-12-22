@@ -296,6 +296,8 @@ struct RendererSceneOutput {
     DeferredStorage deferredStorage = DeferredStorage::None;
     GraphTexture layeredSurface{};
     GraphTexture layeredTopLayer{};
+    // 여러 겹 화소를 낼 수 있는 머티리얼이 view에 있는가다. 없으면 closure 조명 pass를 넣지 않는다.
+    bool layeredClosures = false;
     // view shading model mask다(32.6.13절 RS9b2b — UE ShadingModelMaskInView): Deferred view에서
     // GBuffer base pass가 그리는 머티리얼의 shading model 비트 OR, Forward+ view·머티리얼 pass가
     // 없으면 0이다.
@@ -1937,6 +1939,8 @@ private:
         // 다층 저장 base pass가 prepass 깊이 사본과 직접 비교하는가다(저장 이미지에 쓰는 PDO
         // 머티리얼 — 깊이 시험을 앞당길 수 없다).
         bool layeredDepthCompare = false;
+        // 다층 저장에서 쓰는 shading model·단어 수다(layeredGBuffer가 있을 때만).
+        LayeredMaterialUse layeredUse;
         MaterialPassShaders depth;
         bool hasDepth = false;
         // 머티리얼 그림자 depth(26.5절 — WPO·마스크, 엔진 기본 머티리얼)다.
@@ -2421,6 +2425,9 @@ private:
     // layered면 다층 저장 view라 GBuffer 거부 규칙이 없다.
     uint32 ViewShadingModelMask(graphics::Device& device, Span<const InstanceBatch> batches,
                                 bool layered) noexcept;
+    // 다층 저장 view가 그리는 머티리얼의 저장을 합친 값이다(단어 수는 최댓값).
+    LayeredMaterialUse ViewLayeredUse(graphics::Device& device,
+                                      Span<const InstanceBatch> batches) noexcept;
     // view의 decal stage 하나를 그래프에 넣는다(30.5절 RS7d2 — 정렬·대상 모드 구간마다 pass 하나).
     // 그릴 decal이 없으면 아무것도 하지 않는다. 오류: 할당 실패·그래프 기록 실패.
     struct DecalStageInputs {

@@ -306,8 +306,9 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
         (void)Target(MaterialTargetField::SurfaceClosuresPerPixel);
     }
 
+    SurfaceClosurePlan plan;
     auto budget = AnalyzeSurfaceBudget(*this, budgetRoot, budgetTarget, input_.traits.domain,
-                                       out_.surfaceLayout);
+                                       out_.surfaceLayout, plan);
     if (!budget) {
         return Result<void>::Failure(budget.Error());
     }
@@ -321,6 +322,11 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
                           ? StringView("Material could not be simplified to fit in surface per "
                                        "pixel budget.")
                           : StringView("Unknown surface material simplification status."));
+    }
+
+    // 다층 저장이면 closure 여럿으로도 내보낸다(LayeredSurface 8.9절).
+    if (auto layered = TranslateLayeredSurface(context, budgetRoot, budgetTarget, plan); !layered) {
+        return layered;
     }
 
     // DeferredDecal이 쓰는 속성이다(Renderer 30.5절 개정 133 — UE ComputeDecalBlendDesc Substrate
