@@ -72,4 +72,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [46. Actor 폴더(PA7c 상세 설계)](46-ActorFolders.ko.md)
 - [47. Inspector 컴포넌트 트리(CT 상세 설계)](47-ComponentTree.ko.md)
 - [48. 에셋 미리보기 바탕(AP 상세 설계)](48-AssetPreview.ko.md)
-- [49. 편집 모드 틀(TNR11 상세 설계)](49-EditorModes.ko.md)
+- [51. 편집 모드 틀(TNR11 상세 설계)](51-EditorModes.ko.md)

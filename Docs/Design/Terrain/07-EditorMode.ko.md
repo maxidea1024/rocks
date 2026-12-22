@@ -19,7 +19,7 @@
 
 | 필요한 것 | UE | 지금 Rocks | 요청 |
 | --- | --- | --- | --- |
-| 편집 모드 틀(등록·전환·입력 먼저 받기·장면 위 그리기·toolkit 패널) | `FEditorModeRegistry`·`FEdMode`·`UEdMode`·Modes 패널·모드 콤보 | 설계 있음([Strata 49장](../RocksStrata/49-EditorModes.ko.md)) | TNR11 |
+| 편집 모드 틀(등록·전환·입력 먼저 받기·장면 위 그리기·toolkit 패널) | `FEditorModeRegistry`·`FEdMode`·`UEdMode`·Modes 패널·모드 콤보 | 설계 있음([Strata 51장](../RocksStrata/51-EditorModes.ko.md)) | TNR11 |
 | viewport 입력 넘김·포인터 capture | `FEditorViewportClient` | ST9b2 `EditorViewportNavigation`(카메라만) | TNR11 |
 | 장면 위 선·도형(붓 원·spline 선) | `FPrimitiveDrawInterface` | 렌더러 편집 표시(RS13 simple element 묶음) — 지형 표면 칠은 TNR5 | TNR5 |
 | picking·gizmo | hit proxy·`FWidget` | ST9c(SP-RN2) 대기 | ST9c |
@@ -30,7 +30,7 @@
 
 ### 7.3 편집 모드 틀(TNR11 — Strata 새 장의 요구)
 
-틀 자체의 설계는 [Strata 49장](../RocksStrata/49-EditorModes.ko.md)이다. 이름과 세부가 다르면 49장이 맞다. 지형이 요구하는 최소 계약은 이렇다. UE `UEdMode`·`FEdMode`의 뜻을 따른다.
+틀 자체의 설계는 [Strata 51장](../RocksStrata/51-EditorModes.ko.md)이다. 이름과 세부가 다르면 51장이 맞다. 지형이 요구하는 최소 계약은 이렇다. UE `UEdMode`·`FEdMode`의 뜻을 따른다.
 
 - **등록.** 기능 모듈이 `EditorModeManager::Register`(id, 표시 이름, 아이콘, 순서, 만드는 함수)로 모드를 등록하고 모듈 내림 때 뗀다(UE `FEditorModeRegistry`). 기본 모드는 Select(UE `EM_Default`)이고 메인 툴바 모드 콤보(Strata 20장 — "Selection Mode")가 목록을 보인다. 단축키는 UE 규칙이다: 보이는 모드에 순서대로 Shift+1…Shift+9(`Editor/LevelEditor/Private/LevelEditorModesActions.cpp:18–42`).
 - **수명.** 레벨 편집기에 활성 모드 하나(UE는 여러 개가 함께 켜질 수 있으나 지형은 혼자 쓴다 — 첫 판은 하나). `Enter`·`Exit`·`Tick(dt)`.

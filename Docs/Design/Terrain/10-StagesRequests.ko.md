@@ -113,7 +113,7 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | TNR8 | 물리(PhysicsModule·PhysicsJoltAdapter) | 사용자 결정(2026-12-17 "니가 다 해도 되지 않아?")으로 지형 세션이 구현한다 — 설계 [물리 모듈 12장](../PhysicsModule/12-Heightfield.ko.md) PH13a–PH13d(물리 개정 116·117 리뷰 반영, 어댑터 개정 12, 지형 개정 75). PH13a·PH13b 구현 끝(물리 개정 118 — 12.9절, 지형 개정 76), PH13c 구현 끝(물리 개정 119 — 12.10절, 지형 개정 77 — `PhysicsScene::ReplaceHeightfield`), PH13d 구현 끝(물리 개정 120 — 12.11절, 지형 개정 89 — `CookHeightfieldShape`, TN12 선행). PA07 heightfield 형상 원소(정사각 표본·`uint16` 높이·표본 scale(offset은 UE처럼 −32768 고정)·칸 재질 번호, Static body), Jolt 칸 구멍 patch(재질 번호 255 — CastRay·CastShape·CollideShape·삼각형 열거 모두), 칸 물리 재질 테이블(삼각형 메시 재질 테이블과 같은 길), 편집 획의 높이·칸 재질 갱신(물리 12.4절 — 형상 다시 만들기), heightfield 쿠킹 형상. 단순·복잡 형상 거르기는 원소 마커 `simpleQuery`·`complexQuery`가 이미 있어(물리 7.1.29절) heightfield 원소에 같이 쓰기만 하면 된다(4.2절 — 개정 74 확인) | TN3·TN12·TN13 |
 | TNR9 | (지움 — 개정 1) | 요청하던 "사용자 변경 기록 단계"는 기존 `StructuralStep`(EditorBackend)으로 충족한다(5.7절). 번호는 다시 쓰지 않는다 | — |
 | TNR10 | 렌더 세션 | 받는 곳 문서에 적음, 접수 전(개정 74 — 렌더러 17.3절). 고정 LOD 오프스크린 그리기로 머티리얼 `Terrain.GrassOutput` 값 읽기(6.6절) | TN11 |
-| TNR11 | Strata | 편집 모드 틀(7.3절) — [Strata 49장](../RocksStrata/49-EditorModes.ko.md)(설계 끝, 이 세션이 구현), 모드 콤보·Modes 패널·입력 먼저 받기·ray·편집 명령 가로채기 | TN6 |
+| TNR11 | Strata | 편집 모드 틀(7.3절) — [Strata 51장](../RocksStrata/51-EditorModes.ko.md)(설계 끝, 이 세션이 구현), 모드 콤보·Modes 패널·입력 먼저 받기·ray·편집 명령 가로채기 | TN6 |
 | TNR12 | 입력·UI 툴킷 | 펜 압력(뒤로 미룸 — 없으면 1) | TN7 뒤 |
 | TNR13 | 레벨 패키지(LevelAssets·AssetRuntime) | 레벨 안 Actor·component가 쓰는 bulk를 두는 자리: `LevelAsset` 옆 테이블(entity·component 경로 → `BulkDataRef` — `navigationData`와 같은 방식, 레벨 패키지가 (가)로 정함). 에디터 저장 staging·열기, 쿠킹 sidecar 배치, component 단위 증분 쿠킹 hook(이웃 가장자리 해시 키 — 9.3절). 접수: 2026-12-15 레벨 패키지 담당 세션 회신(SP-AS5 나머지·Prefab 요청 뒤 착수, 착수 때 LevelPackage 문서에 먼저 적음) | TN2e·TN12 |
 | TNR14 | Strata·World(편집 World 만들기) | 편집 World(`WorldKind::Editor`)도 모듈 World subsystem catalog의 subsystem을 만든다(지금 `EditorLevelSession.cpp:75–81`은 `WorldDesc::subsystems`를 넣지 않고, catalog를 모으는 곳은 `GameInstance.cpp` `BuildSubsystemLists`뿐이다). 제공하는 쪽이 World 종류를 고를 수 있게(편집 World에만·게임 World에만) | TN6 전(TN2 시험은 subsystem을 넣어 만든 World로 돈다) |
@@ -143,7 +143,7 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | [Plume](../Plume/README.ko.md) 9장 | `LandscapePort` → `TerrainPort`(Plume 세션에 요청) | Plume 세션 |
 | [물리 Jolt 어댑터](../PhysicsJoltAdapter.ko.md) | heightfield 칸 구멍 patch(TNR8 — 질의 마커 거르기는 이미 있다) | TN3 — 구멍 항목에 요청을 적음(개정 74), 본문 개정은 물리 세션이 접수 때 |
 | [내비게이션](../Navigation/README.ko.md) 2.4절 | heightfield 원소·수집 방식(TNR7) | TN13 |
-| [Strata](../RocksStrata/README.ko.md) 20장·49장 | 모드 콤보·편집 모드 틀(TNR11) | TN6 |
+| [Strata](../RocksStrata/README.ko.md) 20장·51장 | 모드 콤보·편집 모드 틀(TNR11) | TN6 |
 | [Strata](../RocksStrata/README.ko.md)·[레벨 패키지](../LevelPackage/README.ko.md) 6장 World | 편집 World의 모듈 subsystem(TNR14) | TN6 전 |
 | [Strata](../RocksStrata/README.ko.md) 17장·ObjectSerialization | 구조 스냅샷·복제·Tryout의 native 부가 byte(TNR15) | NP1·NP2 끝, NP3은 Strata 복제 명령 때 |
 | [에셋 시스템](../AssetSystem/README.ko.md) 13절 | `asset-new --asset-id`(TNR16) | 패키지 형식 판을 올릴 때 |
