@@ -12245,6 +12245,8 @@ void RunTranslucentShadowScene(graphics::Device& device, Allocator& allocator,
     const Vec3d towardLight = TranslucentShadowSceneLight().direction;
     const double transmission =
         1.0 - TranslucentVolumeSceneOpacity * TranslucentShadowSceneDensityScale;
+    // D3D11 Deferred 조명은 반투명 그림자를 받지 않는다(SRV 16장 — 52.12절 개정 596, 벽 비율 1).
+    const bool wallReceives = device.Info().backend != graphics::Backend::D3D11;
     uint32 wallPixels = 0;
     uint32 wallShadowed = 0;
     uint32 wallBad = 0;
@@ -12301,6 +12303,7 @@ void RunTranslucentShadowScene(graphics::Device& device, Allocator& allocator,
 
                 const Vec3d wallPoint = origin + direction * t;
                 double expected = 1.0;
+                bool covers = false;
                 bool ambiguous = false;
                 for (uint32 index = 0; index < TranslucentShadowScenePlanes; ++index) {
                     double planeT = 0.0;
@@ -12317,7 +12320,10 @@ void RunTranslucentShadowScene(graphics::Device& device, Allocator& allocator,
                     ambiguous = ambiguous || covered == 0;
                     if (covered == 1) {
                         const double fade = shadows[index]->fadeAlpha;
-                        expected = math::Min(expected, 1.0 + (transmission - 1.0) * fade);
+                        covers = true;
+                        expected = wallReceives
+                                       ? math::Min(expected, 1.0 + (transmission - 1.0) * fade)
+                                       : expected;
                     }
                 }
 
@@ -12326,7 +12332,7 @@ void RunTranslucentShadowScene(graphics::Device& device, Allocator& allocator,
                 }
 
                 ++wallPixels;
-                wallShadowed += expected < 1.0 ? 1u : 0u;
+                wallShadowed += covers ? 1u : 0u;
                 const double ratio = onColor.x / offColor.x;
                 const double difference = ratio > expected ? ratio - expected : expected - ratio;
                 if (difference > TranslucentShadowSceneAbsoluteTolerance +
