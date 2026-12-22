@@ -532,7 +532,7 @@ void MeshComponent::RequestMaterialSlot(usize index) noexcept {
 }
 
 void MeshComponent::ReleaseMaterialSlot(usize index) noexcept {
-    // OnUnregister에서는 World가 이미 등록 표지를 내렸으므로 World 연결로 판단한다.
+    // OnUnregister에서는 World가 이미 등록 마커를 내렸으므로 World 연결로 판단한다.
     if (!HasWorld()) {
         return;
     }

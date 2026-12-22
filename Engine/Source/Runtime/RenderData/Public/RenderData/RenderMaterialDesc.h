@@ -36,19 +36,21 @@ struct MaterialParameterInfo;
 namespace rocks::render {
 
 struct RenderMaterialDesc {
-    // 파라미터 값 표다(Material::parameters 순 — RS0b는 머티리얼 기본값, 인스턴스 재정의는 MS6).
+    // 파라미터 값 테이블이다(Material::parameters 순 — RS0b는 머티리얼 기본값, 인스턴스 재정의는
+    // MS6).
     Span<const material::MaterialParameterInfo> parameters;
-    // 번역 결과 표다(Material::artifacts). 렌더러가 formatArtifacts에서 (장치 형식, 품질)로 고른다.
+    // 번역 결과 테이블이다(Material::artifacts). 렌더러가 formatArtifacts에서 (장치 형식, 품질)로
+    // 고른다.
     Span<const material::MaterialArtifact> artifacts;
     Span<const material::MaterialFormatArtifact> formatArtifacts;
-    // 쿠킹 데이터 검증의 표 크기다(Material::referencedTextures·parameterCollections 수).
+    // 쿠킹 데이터 검증의 테이블 크기다(Material::referencedTextures·parameterCollections 수).
     uint32 referencedTextureCount = 0;
     uint32 parameterCollectionCount = 0;
     // Material::referencedTextures 순 텍스처다(수가 referencedTextureCount와 같아야 한다 — 없는
     // 텍스처는 null로 둔다).
     Span<const RenderTextureRef> textures;
     // artifact 주인 번호 공간 순 subsurface profile이다(ResolveMaterialReferenceTables의
-    // subsurfaceProfiles — 32.6.5절). 수가 subsurfaceProfileCount(쿠킹 데이터 검증의 profile 표
+    // subsurfaceProfiles — 32.6.5절). 수가 subsurfaceProfileCount(쿠킹 데이터 검증의 profile 테이블
     // 크기)와 같아야 하고, 모두 같은 packet까지 추가된 profile이어야 한다(아니면 그 머티리얼 추가
     // 실패). packet arena이고 렌더러가 복사한다.
     Span<const RenderSubsurfaceProfileId> subsurfaceProfiles;
@@ -70,12 +72,12 @@ struct RenderMaterialAdd {
 };
 
 // 파라미터·텍스처 교체다(artifact가 바뀌면 제거 + 추가). 빈 span은 "바꾸지 않음"이 아니라 그대로
-// 새 값이다(파라미터 표가 비어 있는 머티리얼). 수는 추가 때와 같아야 한다.
+// 새 값이다(파라미터 테이블이 비어 있는 머티리얼). 수는 추가 때와 같아야 한다.
 struct RenderMaterialUpdate {
     RenderMaterialId id;
     Span<const material::MaterialParameterInfo> parameters;
     Span<const RenderTextureRef> textures;
-    // profile 표·override 교체다(RenderMaterialDesc와 같은 규칙 — 수는 추가 때의
+    // profile 테이블·override 교체다(RenderMaterialDesc와 같은 규칙 — 수는 추가 때의
     // subsurfaceProfileCount와 같아야 한다).
     Span<const RenderSubsurfaceProfileId> subsurfaceProfiles;
     RenderSubsurfaceProfileId subsurfaceProfileOverride;

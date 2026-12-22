@@ -1812,7 +1812,7 @@ RenderSceneSubsystem::BuildHeterogeneousVolumeChanges(FrameArena& arena,
             continue;
         }
 
-        // 머티리얼이 올라오는 중이면 값을 아직 보내지 않는다(광원 함수 머티리얼과 같다 — 표지를
+        // 머티리얼이 올라오는 중이면 값을 아직 보내지 않는다(광원 함수 머티리얼과 같다 — 마커를
         // 그대로 둔다).
         render::RenderHeterogeneousVolumeDesc desc = read.heterogeneousVolume;
         const LightTextureState material = ResolveLightMaterial(light, read, desc.material);

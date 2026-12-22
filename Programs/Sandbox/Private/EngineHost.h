@@ -26,7 +26,7 @@ struct EnginePadInjection {
 // `--inject-pad-after-hud-ready`를 받는 횟수다.
 inline constexpr rocks::usize MaxEnginePadInjections = 8;
 
-// 실행 이름이다(모듈 이름 — Game 타깃 `Sandbox`, 원천 모드 Program 타깃 `SandboxSource`).
+// 실행 이름이다(모듈 이름 — Game 타깃 `Sandbox`, 소스 모드 Program 타깃 `SandboxSource`).
 // 충돌 보고 프로그램 이름·로그 호스트 이름·시작 단계 보정 대상 이름이 이것이라 두 실행의 값이
 // 섞이지 않는다(Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md 39.3절 3).
 inline constexpr const char* SandboxProgramName = ROCKS_MODULE_NAME_TEXT;
@@ -105,7 +105,7 @@ struct EngineHostOptions {
     rocks::uint64 captureFrame = 0;
     // 0이 아니면 쇼케이스 머티리얼 셰이더 공급이 가라앉은 프레임 S의 이 수만큼 뒤(S + K)에
     // capture하고 S + K + 1에서 끝낸다(`--capture-after-supply K` — Docs/Design/MaterialSystem
-    // 11.6절 MDS-4). 원천 모드(editorSourceProject)·쇼케이스·capturePath·창·frames가 있어야
+    // 11.6절 MDS-4). 소스 모드(editorSourceProject)·쇼케이스·capturePath·창·frames가 있어야
     // 하고 captureFrame과 같이 쓰지 않는다(Main이 확인한다). frames는 상한이다 — 그 전에 끝나거나
     // 판정할 수 없거나(장면 연결·머티리얼 없음) 실패한 머티리얼이 있으면 실행 실패(1)다.
     rocks::uint64 captureAfterSupply = 0;
@@ -124,10 +124,10 @@ struct EngineHostOptions {
     // GameInstance 액션 이름 사전·호스트 설정 문맥)을 쓰고 엔진을 끝낸다(종료 코드 0, 실패 1).
     // Release에는 내보내기 모듈(Developer)이 없어 실패다.
     const char* exportSparksDictionaryPath = nullptr;
-    // 에디터 에셋 원천 모드의 프로젝트 디렉터리다(`--editor-source=<dir>` —
+    // 에디터 에셋 소스 모드의 프로젝트 디렉터리다(`--editor-source=<dir>` —
     // Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md 39.3절 3, SandboxSource 타깃
-    // 비출시 빌드만). null이 아니면 Engine 전에 프로젝트 세션과 원천 호스트를 열고 EngineAssets가
-    // 원천에서 읽는다(쿠킹 루트를 쓰지 않는다). 시작 실패는 종료 1이다. 문자열은 명령줄 인자
+    // 비출시 빌드만). null이 아니면 Engine 전에 프로젝트 세션과 소스 호스트를 열고 EngineAssets가
+    // 소스에서 읽는다(쿠킹 루트를 쓰지 않는다). 시작 실패는 종료 1이다. 문자열은 명령줄 인자
     // 수명이다.
     const char* editorSourceProject = nullptr;
 };

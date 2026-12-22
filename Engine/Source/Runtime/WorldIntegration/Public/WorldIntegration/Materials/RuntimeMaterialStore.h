@@ -12,7 +12,7 @@
 namespace rocks {
 
 // World 하나의 런타임 머티리얼 값이다(Docs/Design/Terrain 14.4.1절 TNR1c1 — UE
-// UMaterialInstanceDynamic의 값 표). 부모 에셋, 사용자 수와 바꾼 값만 갖고 렌더를 모른다. 렌더
+// UMaterialInstanceDynamic의 값 테이블). 부모 에셋, 사용자 수와 바꾼 값만 갖고 렌더를 모른다. 렌더
 // 연결이 없거나(전용 서버) 늦게 붙거나 다시 붙어도 값이 남는다. 렌더 쪽 사본은 연결의
 // RuntimeMaterialRenderCache가 만든다.
 //

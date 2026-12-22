@@ -19,7 +19,7 @@ struct ComponentAssetReady;
 // 데이터만 있다: 머티리얼 해석(override → 메시 슬롯 머티리얼, overlay 우선순위)은 메시 슬롯 정보를
 // 아는 렌더 proxy(RS1) 몫이다. 머티리얼 참조는 SoftObjectRef다(World 객체 → 에셋 — 30.1절).
 //
-// override 머티리얼 로드(PhysicsModule 7.1.32절 PH7b1b, 엔진 런타임 33장 slot 표): 등록된 동안
+// override 머티리얼 로드(PhysicsModule 7.1.32절 PH7b1b, 엔진 런타임 33장 slot 테이블): 등록된 동안
 // override 슬롯 i의 머티리얼을 ComponentAssetLoader slot ComponentMaterialSlotFirst + i로 요청하고,
 // 준비 통지가 시스템별 몫을 채운다 — 지금은 물리(머티리얼 사슬의 물리 재질 값), 렌더는 RS0b3에서
 // 같은 통지에 붙는다. null이 아닌 override가 ComponentMaterialSlotCount 번호 밖에 있으면 등록을
@@ -212,7 +212,7 @@ protected:
     // 바뀌면 Render 상태를 다시 만든다). 오류: 장면 할당 실패.
     Result<void> CreateRenderPrimitive(bool hasMesh) noexcept;
     void DestroyRenderPrimitive() noexcept;
-    // 프리미티브가 있으면 변환 표지를 세운다.
+    // 프리미티브가 있으면 변환 마커를 세운다.
     void MarkRenderPrimitiveTransformDirty() noexcept;
 
     // 등록 때 낸 override 머티리얼 요청을 기다리는 중인지다(받으면 물리 상태를 만든다). 물리 판정을

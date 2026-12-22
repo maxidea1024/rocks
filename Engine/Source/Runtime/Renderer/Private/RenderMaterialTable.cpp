@@ -236,8 +236,8 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    // profile 표 용량을 텍스처 복사 전에 잡는다(Update와 같은 순서 — ReplaceProfiles는 이 용량이면
-    // 할당하지 않는다).
+    // profile 테이블 용량을 텍스처 복사 전에 잡는다(Update와 같은 순서 — ReplaceProfiles는 이
+    // 용량이면 할당하지 않는다).
     RenderMaterial& material = materials_[row];
     if (auto reserved =
             material.subsurfaceProfiles.TryEnsureCapacity(desc.subsurfaceProfiles.Size());
@@ -321,8 +321,8 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    // profile 표 용량을 먼저 잡는다(텍스처를 바꾼 뒤 실패하지 않게 — ReplaceProfiles는 이 용량이면
-    // 할당하지 않는다).
+    // profile 테이블 용량을 먼저 잡는다(텍스처를 바꾼 뒤 실패하지 않게 — ReplaceProfiles는 이
+    // 용량이면 할당하지 않는다).
     if (auto reserved =
             material.subsurfaceProfiles.TryEnsureCapacity(update.subsurfaceProfiles.Size());
         !reserved) {
@@ -398,7 +398,7 @@ Result<void> RenderMaterialTable::Remove(RenderMaterialId id) noexcept {
     }
 
     RenderMaterial& material = materials_[row];
-    // 잡은 profile 사용자를 놓는다(빈 표로 바꾸는 것은 할당하지 않는다).
+    // 잡은 profile 사용자를 놓는다(빈 테이블로 바꾸는 것은 할당하지 않는다).
     (void)ReplaceProfiles(material, {}, RenderSubsurfaceProfileId{});
     material.subsurfaceProfileCount = 0;
     alive_[row] = false;
@@ -747,7 +747,7 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
 
     // profile 행이다(32.6.5절 — UE Material.cpp:473–505, MaterialInstance.cpp:301–337): override가
     // 있으면 모든 칸과 기본이 override 행, 아니면 칸마다 그 profile 행이고 기본은 기본 행(쿠킹이
-    // null 기본을 첫 profile 칸으로 이미 바꿨다 — 기본 표지는 profile이 없는 머티리얼뿐이다).
+    // null 기본을 첫 profile 칸으로 이미 바꿨다 — 기본 마커는 profile이 없는 머티리얼뿐이다).
     // ProfilesLive가 Add·Update에서 보았고 사용자 수가 제거를 막으므로 모두 살아 있다.
     const bool overridden = !material.subsurfaceProfileOverride.IsNull();
     const uint32 overrideRow =

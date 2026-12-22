@@ -29,13 +29,13 @@ class RenderSceneResources;
 // FMaterialInstanceResource). 장면 연결마다 하나이고, 연결이 MaterialRenderCache와 같은 방식
 // (Acquire·Release·Find)으로 쓴다.
 //
-// - 부모 에셋을 자원(RenderSceneResources)으로 잡고, 부모 파라미터 표에 저장소의 값을 덮은 값
+// - 부모 에셋을 자원(RenderSceneResources)으로 잡고, 부모 파라미터 테이블에 저장소의 값을 덮은 값
 //   사본을 만든다. 렌더 lane이 packet을 적용하며 사본을 읽으므로 사본은 만든 뒤 바뀌지 않는다. 값이
 //   바뀌면 새 사본을 만들고, 받아들여진 옛 사본은 새 것이 받아들여진 뒤의 lane 마커가 도달하면
 //   놓는다(렌더러에 간 텍스처도 그때까지 잡는다).
-// - 부모의 텍스처 파라미터마다 런타임 텍스처 칸 하나를 부모 텍스처 표 뒤에 붙인다(부모 표의 한
-//   칸을 여러 파라미터가 함께 쓸 수 있어 그 칸을 바꾸지 않는다). 값이 없는 칸은 null이고 아무도
-//   가리키지 않는다.
+// - 부모의 텍스처 파라미터마다 런타임 텍스처 칸 하나를 부모 텍스처 테이블 뒤에 붙인다(부모
+//   테이블의 한 칸을 여러 파라미터가 함께 쓸 수 있어 그 칸을 바꾸지 않는다). 값이 없는 칸은
+//   null이고 아무도 가리키지 않는다.
 // - 처음에는 정한 텍스처가 모두 읽힐 때까지 WaitingTextures다. 그 뒤에 바꾼 텍스처는 읽힐 때까지
 //   그 칸만 앞 텍스처를 쓰고 다른 값은 기다리지 않는다. 읽기 실패(Warning)·셰이더와 다른
 //   차원(Error)이면 앞 텍스처를 그대로 쓴다.
@@ -141,7 +141,7 @@ private:
     Entry* FindEntry(RuntimeMaterialId id) noexcept;
     const Entry* FindEntry(RuntimeMaterialId id) const noexcept;
     void UpdateEntry(Entry& entry) noexcept;
-    // 부모가 준비됐다: 부모 표 사본과 텍스처 칸을 만든다.
+    // 부모가 준비됐다: 부모 테이블 사본과 텍스처 칸을 만든다.
     Result<void> Open(Entry& entry, const MaterialRenderInfo& parent) noexcept;
     void Fail(Entry& entry, ErrorCode error) noexcept;
     // 다시 할 실패를 한 번 알린다.

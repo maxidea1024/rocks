@@ -275,7 +275,7 @@ private:
         Texture,
         // 놓을 자원 없음 — 렌더러 제거와 id index 재사용만이다.
         SubsurfaceProfile,
-        // 메시와 같다(렌더러 제거 → 표지 → 자원 Release).
+        // 메시와 같다(렌더러 제거 → 마커 → 자원 Release).
         SparseVolumeTexture
     };
 
@@ -338,8 +338,8 @@ private:
     // 머티리얼 추가 desc 복사본에 기록한 profile의 연결 id를 채운다(arena).
     Result<void> FillProfileIds(FrameArena& arena, const SceneMaterialRef& material,
                                 render::RenderMaterialDesc& desc) const noexcept;
-    // 머티리얼의 SVT 표 칸마다 사용자를 잡고 목록을 기록한다(MaterialSystem 6.14절 8항). 잡지 못한
-    // 칸은 null로 기록하고 Warning을 남긴다(그 SVT 없이 그린다). 오류: 목록 할당 실패(아무
+    // 머티리얼의 SVT 테이블 칸마다 사용자를 잡고 목록을 기록한다(MaterialSystem 6.14절 8항). 잡지
+    // 못한 칸은 null로 기록하고 Warning을 남긴다(그 SVT 없이 그린다). 오류: 목록 할당 실패(아무
     // 사용자도 잡지 않는다).
     Result<void> UseMaterialSparseVolumes(const SceneMaterialRef& material,
                                           const MaterialRenderInfo& info) noexcept;
@@ -374,7 +374,7 @@ private:
     HashMap<AssetId, Shared, AssetIdHash> sparseVolumeTextures_;
     // 머티리얼 → 사용자를 잡은 profile 목록이다.
     HashMap<SceneMaterialRef, MaterialProfiles> materialProfiles_;
-    // 머티리얼 → 사용자를 잡은 SVT 목록이다(SVT 표 순, null이면 없는 칸).
+    // 머티리얼 → 사용자를 잡은 SVT 목록이다(SVT 테이블 순, null이면 없는 칸).
     HashMap<SceneMaterialRef, Array<AssetId>> materialSparseVolumes_;
     SlotPool meshSlots_;
     SlotPool materialSlots_;

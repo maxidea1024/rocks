@@ -83,7 +83,7 @@ render::RenderInstanceDesc InstanceWith(Span<const RenderMaterialId> materials,
     return desc;
 }
 
-// 머티리얼 표·메시 표·장면·GPU Scene 묶음이다(장면을 직접 적용한다).
+// 머티리얼 테이블·메시 테이블·장면·GPU Scene 묶음이다(장면을 직접 적용한다).
 struct Bench {
     Bench() noexcept
         : meshes(allocator), materials(allocator), scene(allocator, Scene),
@@ -788,7 +788,7 @@ TEST(RenderMaterial_ViewDecalList) {
 }
 
 // 시험 12: 엔진 기본 머티리얼 — 머티리얼 없음·Skip section의 항목이 기본 머티리얼 id를 쓰고, 정하기
-// 전에는 MissingDefault로 세며, 표가 붙잡아 지워지지 않는다. 다른 것으로 바꾸면 옛 것은 지울 수
+// 전에는 MissingDefault로 세며, 테이블이 붙잡아 지워지지 않는다. 다른 것으로 바꾸면 옛 것은 지울 수
 // 있다.
 TEST(RenderMaterial_EngineDefaultSubstitutes) {
     Bench bench;
@@ -1240,7 +1240,7 @@ TEST(RenderMaterial_BasePassBatchesSplitByContactShadowCast) {
     }
 
     CHECK(casting > 0 && casting == other);
-    // 위치 depth는 나누지 않고 시전 표지가 없다.
+    // 위치 depth는 나누지 않고 시전 마커가 없다.
     for (const render::InstanceBatch& batch : bench.Batches(MeshPass::PositionDepth)) {
         CHECK(batch.count == 3 && !batch.castContactShadow);
     }

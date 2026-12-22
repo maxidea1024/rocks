@@ -68,7 +68,7 @@ struct RuntimeMaterialRenderCache::Snapshot {
 
 // 부모의 텍스처 파라미터 하나에 붙인 런타임 텍스처 칸이다.
 struct RuntimeMaterialRenderCache::Cell {
-    // 부모 파라미터 표의 번호다.
+    // 부모 파라미터 테이블의 번호다.
     uint32 parameter = 0;
     // 그 파라미터를 읽는 셰이더 텍스처의 종류다(어느 artifact도 읽지 않으면 None).
     material::MaterialTextureKind kind = material::MaterialTextureKind::None;

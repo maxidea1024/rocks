@@ -106,7 +106,7 @@ constexpr const char* TunnelMaterialPath = "/Game/Showcase/Materials/M_ShowcaseT
 constexpr const char* FloorMeshPath = "/Game/Meshes/SM_Plane";
 constexpr const char* CubeMeshPath = "/Game/Meshes/SM_Cube";
 
-// 로직 경로의 에셋 id다(에셋 관리자 — 쿠킹 매니페스트 또는 에디터 원천 색인,
+// 로직 경로의 에셋 id다(에셋 관리자 — 쿠킹 매니페스트 또는 에디터 소스 색인,
 // Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md 39.3절 3). 없으면 Error 로그를
 // 남기고 null id다(그 자리를 비운다).
 rocks::AssetId FindAsset(const rocks::AssetManager& manager, const char* path) noexcept {
@@ -329,7 +329,7 @@ rocks::Result<MaterialShowcaseRide> RideOf(rocks::World& world,
 
 // 카메라 시작점이다: focus가 없으면 코스 밖 위에서 코스 가운데를 내려다보고, 있으면 그 전시물이
 // 바라보는 탑승 자리(showcase_tour::ExhibitFacingLead 앞)에서 구체 중심을 본다(20.23·20.24절). 맵
-// 표에 없는 이름은 Error 로그와 NotFound다.
+// 테이블에 없는 이름은 Error 로그와 NotFound다.
 rocks::Result<rocks::Transform> CameraStart(rocks::World& world, rocks::ObjectHandle track,
                                             const MaterialShowcaseRide& ride,
                                             const char* focus) noexcept {

@@ -19,10 +19,10 @@
 #include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 
-// 렌더 머티리얼 표다(Docs/Design/Renderer 23.4절). 렌더 lane 소유이고 장면들이 같이 쓴다(메시 표와
-// 같다). 행 = RenderMaterialId.slot.index다. 머티리얼마다 artifact를 (장치 형식, 품질)로 고르고,
-// 쿠킹 데이터를 한 번 검증하고(ValidateCookedMaterial — 머티리얼 EC4c), 렌더 상태·상수 바이트(렌더
-// lane에서 EvaluateMaterialConstants)·판정을 만든다.
+// 렌더 머티리얼 테이블이다(Docs/Design/Renderer 23.4절). 렌더 lane 소유이고 장면들이 같이 쓴다(메시
+// 테이블과 같다). 행 = RenderMaterialId.slot.index다. 머티리얼마다 artifact를 (장치 형식, 품질)로
+// 고르고, 쿠킹 데이터를 한 번 검증하고(ValidateCookedMaterial — 머티리얼 EC4c), 렌더 상태·상수
+// 바이트(렌더 lane에서 EvaluateMaterialConstants)·판정을 만든다.
 //
 // 판정(머티리얼 단위 — section 판정의 재료):
 //   - Draw: 지원(RendererSupportsMaterial)·컬렉션 미사용·묶음 완결·자원 Ready.
@@ -65,7 +65,7 @@ enum class RenderMaterialReason : uint8 {
     PendingTexture,
     // 판정 문맥이 없다(장치를 열기 전).
     NoContext,
-    // section에 머티리얼이 없다(section 판정만 — 머티리얼 표에는 없다).
+    // section에 머티리얼이 없다(section 판정만 — 머티리얼 테이블에는 없다).
     NoMaterial,
     // section 머티리얼이 Surface 영역이 아니다(decal 머티리얼 등 — section 판정만, 30.5절 개정
     // 133).
@@ -105,11 +105,11 @@ enum class RenderMaterialChange : uint8 {
 
 struct RenderMaterial;
 
-// section 머티리얼(own — 없거나 표에 없으면 nullptr)과 엔진 기본 머티리얼(없으면 nullptr)로 고른다.
-// own이 Surface 영역이 아니면 Skip처럼 본다(메시는 표면 머티리얼만 그린다 — 30.5절 개정 133).
-// own이 Draw면 Own, Wait면 Wait다. own이 없거나 Skip이면 기본 머티리얼이 Draw일 때 EngineDefault,
-// Wait일 때 Wait, 없거나 Skip이면 판정 문맥이 없을 때(hasContext 거짓 — 장치를 열기 전) Wait, 있을
-// 때 MissingDefault다.
+// section 머티리얼(own — 없거나 테이블에 없으면 nullptr)과 엔진 기본 머티리얼(없으면 nullptr)로
+// 고른다. own이 Surface 영역이 아니면 Skip처럼 본다(메시는 표면 머티리얼만 그린다 — 30.5절 개정
+// 133). own이 Draw면 Own, Wait면 Wait다. own이 없거나 Skip이면 기본 머티리얼이 Draw일 때
+// EngineDefault, Wait일 때 Wait, 없거나 Skip이면 판정 문맥이 없을 때(hasContext 거짓 — 장치를 열기
+// 전) Wait, 있을 때 MissingDefault다.
 ROCKS_RENDERER_API SectionMaterialChoice ChooseSectionMaterial(const RenderMaterial* own,
                                                                const RenderMaterial* engineDefault,
                                                                bool hasContext) noexcept;
@@ -156,11 +156,11 @@ struct RenderMaterial {
     // Material::referencedTextures 순(복사본)이다.
     Array<RenderTextureRef> textures;
     // artifact 주인 번호 공간 순 subsurface profile(복사본 — 살아 있는 profile마다 사용자 하나를
-    // 잡는다)과 검증 표 크기, override(null이면 없음 — 있으면 사용자 하나)다(32.6.5절).
+    // 잡는다)과 검증 테이블 크기, override(null이면 없음 — 있으면 사용자 하나)다(32.6.5절).
     Array<RenderSubsurfaceProfileId> subsurfaceProfiles;
     uint32 subsurfaceProfileCount = 0;
     RenderSubsurfaceProfileId subsurfaceProfileOverride;
-    // Material::referencedSparseVolumeTextures 순 SVT(복사본 — null은 없음 binding)와 검증 표
+    // Material::referencedSparseVolumeTextures 순 SVT(복사본 — null은 없음 binding)와 검증 테이블
     // 크기다(48.10절 3).
     Array<RenderSparseVolumeTextureId> sparseVolumeTextures;
     uint32 referencedSparseVolumeTextureCount = 0;
@@ -184,7 +184,7 @@ struct RenderMaterial {
     uint64 revision = 0;
     // artifact·판정·렌더 상태가 바뀔 때만 오른다(렌더러가 셰이더까지 다시 여는 기준 — 45.2.11절).
     uint64 structureRevision = 0;
-    // 그림자 깊이가 달라질 수 있는 마지막 변화의 번호다(표 전체 counter — 머티리얼끼리 겹치지
+    // 그림자 깊이가 달라질 수 있는 마지막 변화의 번호다(테이블 전체 counter — 머티리얼끼리 겹치지
     // 않는다). 구조가 바뀌거나, ShadowDepthMaterialNeeded인 머티리얼의 값이 바뀌면 새 번호를
     // 받는다.
     uint64 shadowRevision = 0;
@@ -208,18 +208,18 @@ public:
     }
 
     // adds의 머티리얼을 넣을 행 용량을 확보한다(RenderIdIndexLimit를 넘는 index는 세지 않는다).
-    // 오류: 할당 실패(표는 그대로).
+    // 오류: 할당 실패(테이블은 그대로).
     Result<void> Reserve(Span<const RenderMaterialAdd> adds) noexcept;
 
-    // profile 표다(32.6.5절 — 렌더러가 생성 때 준다). 머티리얼이 가리키는 profile의 행을 상수
+    // profile 테이블이다(32.6.5절 — 렌더러가 생성 때 준다). 머티리얼이 가리키는 profile의 행을 상수
     // 입력으로 쓰고 사용자 수를 잡는다. null이면 profile을 가리키는 머티리얼 추가·갱신이
-    // NotFound다. 머티리얼을 넣기 전에 정하고 바꾸지 않는다(잡은 사용자 수가 그 표에 있다).
+    // NotFound다. 머티리얼을 넣기 전에 정하고 바꾸지 않는다(잡은 사용자 수가 그 테이블에 있다).
     void SetSubsurfaceProfiles(RenderSubsurfaceProfileTable* profiles) noexcept {
         profiles_ = profiles;
     }
 
-    // SVT 표다(48.10절 3 — 렌더러가 생성 때 준다). 머티리얼 추가·갱신이 null이 아닌 SVT id가 살아
-    // 있는지 본다(사용자 수는 잡지 않는다 — 나중에 지워진 SVT는 binding 조회가 없음으로 본다).
+    // SVT 테이블이다(48.10절 3 — 렌더러가 생성 때 준다). 머티리얼 추가·갱신이 null이 아닌 SVT id가
+    // 살아 있는지 본다(사용자 수는 잡지 않는다 — 나중에 지워진 SVT는 binding 조회가 없음으로 본다).
     // null이면 SVT를 가리키는 머티리얼 추가·갱신이 NotFound다.
     void SetSparseVolumeTextures(const RenderSparseVolumeTextureTable* table) noexcept {
         sparseVolumeTextureTable_ = table;
@@ -229,8 +229,8 @@ public:
     // textures 수가 referencedTextureCount와 다름, subsurfaceProfiles 수가 subsurfaceProfileCount와
     // 다름, sparseVolumeTextures 수가 referencedSparseVolumeTextureCount와 다름), NotFound(살아
     // 있지 않은 profile·override·SVT), AlreadyExists(같은 index가 살아 있음), StaleHandle(그
-    // index의 지난 generation 이하), 할당 실패(표는 그대로). 쿠킹 데이터 손상은 오류가 아니라 자원
-    // Failed(판정 Skip, Log Error 한 번)다.
+    // index의 지난 generation 이하), 할당 실패(테이블은 그대로). 쿠킹 데이터 손상은 오류가 아니라
+    // 자원 Failed(판정 Skip, Log Error 한 번)다.
     Result<void> Add(RenderMaterialId id, const RenderMaterialDesc& desc) noexcept;
 
     // 파라미터·텍스처·profile·SVT를 바꾸고 다시 판정한다. 오류: StaleHandle(살아 있지 않은 id),
@@ -265,7 +265,7 @@ public:
     }
 
     // 엔진 기본 머티리얼을 정한다(23.6절). 사용자 하나를 잡아 지워지지 않게 하고, 바꾸면 옛 것의
-    // 사용자를 놓는다. 교체만 있고 해제는 없다(렌더러 전역 — 표와 함께 사라진다, 월드를 내려도
+    // 사용자를 놓는다. 교체만 있고 해제는 없다(렌더러 전역 — 테이블과 함께 사라진다, 월드를 내려도
     // 남는다). 정하거나 바꾸면 id를 바뀐 목록에 넣는다(Skip section이 있는 행을 다시 만든다). 오류:
     // StaleHandle(살아 있지 않은 id — 그대로), 할당 실패(그대로).
     Result<void> SetEngineDefault(RenderMaterialId id) noexcept;
@@ -316,13 +316,13 @@ private:
                     RenderMaterialReason reason) noexcept;
     Result<void> CopyTextures(RenderMaterial& material,
                               Span<const RenderTextureRef> textures) noexcept;
-    // profiles·override가 모두 살아 있는가다(빈 표·null override는 참, profile 표가 없으면 빈 것만
-    // 참).
+    // profiles·override가 모두 살아 있는가다(빈 테이블·null override는 참, profile 테이블이 없으면
+    // 빈 것만 참).
     bool ProfilesLive(Span<const RenderSubsurfaceProfileId> profiles,
                       RenderSubsurfaceProfileId override) const noexcept;
-    // null이 아닌 SVT가 모두 살아 있는가다(SVT 표가 없으면 모두 null일 때만 참).
+    // null이 아닌 SVT가 모두 살아 있는가다(SVT 테이블이 없으면 모두 null일 때만 참).
     bool SparseVolumeTexturesLive(Span<const RenderSparseVolumeTextureId> ids) const noexcept;
-    // material의 profile 표·override를 바꾸고 사용자 수를 옮긴다(ProfilesLive 전제). 오류: 할당
+    // material의 profile 테이블·override를 바꾸고 사용자 수를 옮긴다(ProfilesLive 전제). 오류: 할당
     // 실패(그대로).
     Result<void> ReplaceProfiles(RenderMaterial& material,
                                  Span<const RenderSubsurfaceProfileId> profiles,

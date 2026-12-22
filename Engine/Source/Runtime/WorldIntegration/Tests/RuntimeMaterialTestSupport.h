@@ -9,8 +9,8 @@
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <MaterialSchema/MaterialTextureKind.h>
 
-// 런타임 머티리얼 시험의 부모 머티리얼이다(Docs/Design/Terrain 14.4.1절 TNR1c1): 파라미터 표와 가짜
-// 자원의 머티리얼 기술.
+// 런타임 머티리얼 시험의 부모 머티리얼이다(Docs/Design/Terrain 14.4.1절 TNR1c1): 파라미터 테이블과
+// 가짜 자원의 머티리얼 기술.
 namespace rocks::test::runtime_material_test_support {
 
 constexpr AssetId ParentAsset{Guid{0x524d504100000000ull, 1}};
@@ -23,7 +23,7 @@ enum ParentParameter : uint32 {
     TintParameter,
     OffsetParameter,
     SnowParameter,
-    // 2D 텍스처 둘이고 부모 표의 같은 칸(0)을 쓴다.
+    // 2D 텍스처 둘이고 부모 테이블의 같은 칸(0)을 쓴다.
     WeightsParameter,
     DetailParameter,
     // 함수 호출 scope의 Wetness다(키로만 찾는다).
