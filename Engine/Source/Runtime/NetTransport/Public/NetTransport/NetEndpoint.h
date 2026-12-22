@@ -104,6 +104,11 @@ public:
     // 오류는 Receive와 같다.
     Result<uint32> Send(NetTick tick) noexcept;
 
+    // 소켓을 새 포트로 다시 연다. 연결은 그대로 두고, 상대가 새 주소를 확인하면 이어진다. NAT가
+    // 주소를 바꾸거나 망을 옮긴 상황을 만드는 데 쓴다. 실패하면 이전 소켓이 그대로다. 오류:
+    // InvalidArgument(초기화 전), NetSocket::TryRebind의 것.
+    Result<void> TryRebind() noexcept;
+
     // 모든 연결을 닫기 시작한다.
     void CloseAll(NetCloseReason reason, StringView text = {}) noexcept;
 

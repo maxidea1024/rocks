@@ -1,0 +1,280 @@
+#pragma once
+
+#include "../../IgnisRunner/Tests/BakeRunFolder.h"
+#include "IgnisExtractFixture.h"
+
+#include <ContentHashing/ContentHasher.h>
+#include <Ignis/RunBakeWorker.h>
+#include <IgnisCore/Backend/BakeUnitFile.h>
+#include <IgnisCore/Backend/BakeWorkUnit.h>
+#include <IgnisCore/Estimate/BakeTexelPoints.h>
+#include <IgnisCore/Estimate/DeterministicBody.h>
+#include <IgnisCore/Worker/BakeWorkerFiles.h>
+#include <IgnisRunner/RunBake.h>
+
+namespace rocks::ignis_extract_test {
+
+// 굽기 시험의 라이트맵 해상도다. 형태는 그대로 두고 texel 수만 줄여 짧게 끝낸다.
+inline constexpr int32 CornellBakeWallResolution = 32;
+inline constexpr int32 CornellBakeBlockResolution = 16;
+inline constexpr uint32 CornellBakeThreads = 4;
+inline constexpr uint32 CornellBakeMemoryMiB = 1024;
+
+// 거리 감쇠 창과 barn door가 값을 바꾸지 않는 광원 값이다. 둘은 UE 고유의 식이라 물리 렌더러와
+// 대조할 때 뺀다.
+inline constexpr float CornellFarAttenuation = 1.0e6f;
+
+struct CornellBakeDesc {
+    ComponentMobility lightMobility = ComponentMobility::Static;
+    int32 samples = 1;
+    // 참이면 광원을 물리 렌더러와 같은 모양으로 둔다.
+    bool isPhysicalLight = false;
+};
+
+// Cornell box를 만들고 추출해 끝까지 굽는 시험 장면이다(Docs/Design/Ignis 14.10.13절).
+//
+// 예:
+//   CornellBoxBake bake;
+//   REQUIRE(bake.Prepare({.samples = 4}));
+//   REQUIRE(bake.Run());
+//   bake.Files()[0].texels ...
+class CornellBoxBake {
+public:
+    CornellBoxBake() noexcept
+        : folder_(fixture_.env.allocator), units_(fixture_.env.allocator),
+          files_(fixture_.env.allocator) {
+    }
+
+    // 장면을 만들고 추출해 장면 파일을 쓴다.
+    bool Prepare(const CornellBakeDesc& desc) noexcept {
+        CornellBoxOptions options;
+        options.lightMobility = desc.lightMobility;
+        if (!fixture_.ready || !fixture_.Build(options) || !SetResolutions() ||
+            (desc.isPhysicalLight && !MakeLightPhysical())) {
+            return false;
+        }
+
+        const bool isSet = fixture_.EditSettings([&](WorldSettings& settings) noexcept {
+            settings.lightBakeSettings.giSamples = desc.samples;
+        });
+        if (!isSet || !fixture_.Extract(extracted_).IsOk()) {
+            return false;
+        }
+
+        PrintDiagnostics(extracted_);
+        auto units = ignis::ListBakeWorkUnits(Scene(), fixture_.env.allocator);
+        if (extracted_.status != BakeExtractStatus::Ok || !units) {
+            return false;
+        }
+
+        units_ = Move(units.Value());
+        return folder_.WriteScene(Scene());
+    }
+
+    // 이 프로세스에서 굽고 결과를 읽는다.
+    bool Run() noexcept {
+        ignis::BakeRunDesc desc;
+        desc.scenePath = folder_.ScenePath();
+        desc.outDirectory = folder_.Out();
+        desc.threads = CornellBakeThreads;
+        desc.memoryBudgetBytes = uint64{CornellBakeMemoryMiB} << 20;
+        return ignis::RunBake(desc, fixture_.env.allocator) == ignis::BakeWorkerExit::Success &&
+               ReadUnits();
+    }
+
+    // IgnisWorker 프로세스로 굽고 결과를 읽는다.
+    bool RunInWorker() noexcept {
+        BakeWorkerRunDesc desc;
+        desc.scenePath = folder_.ScenePath();
+        desc.sceneRevision = RevisionOf(extracted_);
+        desc.outDirectory = folder_.Out();
+        desc.threads = CornellBakeThreads;
+        desc.memoryBudgetMiB = CornellBakeMemoryMiB;
+        BakeWorkerRunResult result;
+        return RunBakeWorker(desc, result) && result.status == BakeWorkerRunStatus::Ok &&
+               result.diagnostics.IsEmpty() && ReadUnits();
+    }
+
+    const BakeScene& Scene() const noexcept {
+        return extracted_.scene;
+    }
+
+    Span<const ignis::BakeWorkUnit> Units() const noexcept {
+        return units_.View();
+    }
+
+    // Units()와 같은 순서의 결과다.
+    Span<const ignis::BakeUnitFile> Files() const noexcept {
+        return files_.View();
+    }
+
+    // 누적 값만의 해시다. 단위 파일의 해시와 달리 장면 형식의 판이 올라도 바뀌지 않는다.
+    ContentHash HashTexels() const noexcept {
+        using ignis::BakeTexelAccumulator;
+        // 사이에 빈 byte가 없어 그대로 해시할 수 있다.
+        constexpr usize GatheredGroups = 3;
+        constexpr usize SampleCounters = 4;
+        static_assert(sizeof(ignis::GatheredLightmapSample) % sizeof(float) == 0);
+        static_assert(sizeof(BakeTexelAccumulator) ==
+                      GatheredGroups * sizeof(ignis::GatheredLightmapSample) + sizeof(Vec3) +
+                          SampleCounters * sizeof(uint32));
+        ContentHasher hasher;
+        for (const ignis::BakeUnitFile& file : files_) {
+            hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(file.texels.Data()),
+                                            file.texels.Size() * sizeof(BakeTexelAccumulator)));
+        }
+
+        return hasher.Finish();
+    }
+
+    // 벽의 안쪽 면이나 블록의 닿을 수 있는 면에 있는 유효한 texel마다
+    // visit(CornellPart, Span<const BakeTexelPoint>, 조도)를 부른다.
+    template <class Visit>
+    bool ForEachVisibleTexel(Visit&& visit) noexcept {
+        for (usize index = 0; index < units_.Size(); ++index) {
+            const ignis::BakeWorkUnit& unit = units_[index];
+            CornellPart part = CornellPart::Divider;
+            Optional<ignis::BakeTexelPoints> points;
+            if (!FindPart(unit.allocation, part) || !BuildPoints(unit, points)) {
+                return false;
+            }
+
+            for (uint32 texel = 0; texel < unit.rect.width * unit.rect.height; ++texel) {
+                const Span<const ignis::BakeTexelPoint> own = points.Value().PointsOf(texel);
+                const ignis::BakeTexelAccumulator& value = files_[index].texels[texel];
+                if (own.IsEmpty() || value.IsInvalid() || !AreVisible(part, own)) {
+                    continue;
+                }
+
+                visit(part, own, IrradianceOf(value));
+            }
+        }
+
+        return true;
+    }
+
+private:
+    // 직접 항은 표본 수로, 모음은 뒷면에 닿지 않은 표본 수로 나눈다(14.10.10절).
+    static Vec3 IrradianceOf(const ignis::BakeTexelAccumulator& value) noexcept {
+        const auto samples = static_cast<float>(value.sampleCount);
+        const auto open = static_cast<float>(value.sampleCount - value.backfaceCount);
+        return value.direct.incidentLighting * (1.0f / samples) +
+               value.gathered.incidentLighting * (1.0f / open);
+    }
+
+    // 두 면이 한 texel을 나눠 가지면 거짓이다.
+    static bool AreVisible(CornellPart part, Span<const ignis::BakeTexelPoint> points) noexcept {
+        for (const ignis::BakeTexelPoint& point : points) {
+            if (!IsVisible(part, point)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    static bool IsVisible(CornellPart part, const ignis::BakeTexelPoint& point) noexcept {
+        constexpr float SameSide = 0.5f;
+        const Vec3& normal = point.geometricNormal;
+        switch (part) {
+        case CornellPart::Floor:
+            return normal.z > SameSide;
+        case CornellPart::Ceiling:
+            return normal.z < -SameSide;
+        case CornellPart::Back:
+            return normal.x < -SameSide;
+        case CornellPart::Left:
+            return normal.y > SameSide;
+        case CornellPart::Right:
+            return normal.y < -SameSide;
+        case CornellPart::ShortBlock:
+        case CornellPart::TallBlock:
+            return normal.z > -SameSide;
+        case CornellPart::Divider:
+            break;
+        }
+
+        return false;
+    }
+
+    bool SetResolutions() noexcept {
+        for (usize index = 0; index < CornellInstances; ++index) {
+            const auto part = static_cast<CornellPart>(index);
+            const bool isBlock = index >= CornellWallCount;
+            if (!fixture_.EditPart(part, [&](StaticMeshComponent& component) noexcept {
+                    return component.SetOverriddenLightMapRes(isBlock ? CornellBakeBlockResolution
+                                                                      : CornellBakeWallResolution);
+                })) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    bool MakeLightPhysical() noexcept {
+        return fixture_.Edit<RectLightComponent>(
+            fixture_.box.light, [](RectLightComponent& light) noexcept -> Result<void> {
+                if (auto set = light.SetAttenuationRadius(CornellFarAttenuation); !set) {
+                    return set;
+                }
+
+                return light.SetBarnDoorLength(RectLightComponent::MinBarnDoorLength);
+            });
+    }
+
+    bool ReadUnits() noexcept {
+        Allocator& allocator = fixture_.env.allocator;
+        files_.Clear();
+        for (const ignis::BakeWorkUnit& unit : units_) {
+            auto name = ignis::BakeUnitFileName(unit.index, allocator);
+            auto path =
+                name ? TryFormat(allocator, "{}/{}", ignis::BakeUnitFolderName, name.Value().View())
+                     : Result<String>::Failure(name.Error());
+            Array<uint8> bytes(allocator);
+            if (!path || !folder_.Read(path.Value().View(), bytes)) {
+                return false;
+            }
+
+            auto file = ignis::ReadBakeUnitFile(bytes.View(), allocator);
+            if (!file || file.Value().header.unit != unit ||
+                !files_.TryPushBack(Move(file.Value()))) {
+                return false;
+            }
+        }
+
+        return !files_.IsEmpty();
+    }
+
+    bool FindPart(uint32 allocation, CornellPart& part) noexcept {
+        const LightBakeKey& key = Scene().instances[Scene().allocations[allocation].instance].key;
+        for (usize index = 0; index < CornellInstances; ++index) {
+            part = static_cast<CornellPart>(index);
+            if (fixture_.PartKey(part) == key) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool BuildPoints(const ignis::BakeWorkUnit& unit,
+                     Optional<ignis::BakeTexelPoints>& out) noexcept {
+        ignis::RunDeterministicBody([&]() noexcept {
+            auto points = ignis::BuildTexelSamplePoints(Scene(), unit.allocation, unit.rect,
+                                                        fixture_.env.allocator);
+            if (points) {
+                out.Emplace(Move(points.Value()));
+            }
+        });
+        return out.HasValue();
+    }
+
+    Fixture fixture_;
+    BakeExtractResult extracted_;
+    ignis::test::BakeRunFolder folder_;
+    Array<ignis::BakeWorkUnit> units_;
+    Array<ignis::BakeUnitFile> files_;
+};
+
+} // namespace rocks::ignis_extract_test

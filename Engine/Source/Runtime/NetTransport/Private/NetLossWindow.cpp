@@ -35,24 +35,32 @@ void NetLossWindow::Reset() noexcept {
     *this = NetLossWindow();
 }
 
-double NetLossWindow::Percent(uint64 nowNs, uint32 bucketCount) const noexcept {
+NetLossWindow::Bucket NetLossWindow::Sum(uint64 nowNs, uint32 bucketCount) const noexcept {
     ROCKS_ASSERT(bucketCount <= LongBuckets);
     const uint64 newest = nowNs / BucketNs;
-    uint64 delivered = 0;
-    uint64 lost = 0;
-    uint64 late = 0;
+    Bucket sum;
     for (const Bucket& bucket : buckets_) {
         if (bucket.index <= newest && newest - bucket.index < bucketCount) {
-            delivered += bucket.delivered;
-            lost += bucket.lost;
-            late += bucket.late;
+            sum.delivered += bucket.delivered;
+            sum.lost += bucket.lost;
+            sum.late += bucket.late;
         }
     }
 
-    const uint64 total = delivered + lost;
-    const uint64 counted = lost > late ? lost - late : 0;
+    return sum;
+}
+
+double NetLossWindow::Percent(uint64 nowNs, uint32 bucketCount) const noexcept {
+    const Bucket sum = Sum(nowNs, bucketCount);
+    const uint32 total = sum.delivered + sum.lost;
+    const uint32 counted = sum.lost > sum.late ? sum.lost - sum.late : 0;
     return total != 0 ? LossPercentScale * static_cast<double>(counted) / static_cast<double>(total)
                       : 0.0;
+}
+
+uint32 NetLossWindow::SampleCount(uint64 nowNs, uint32 bucketCount) const noexcept {
+    const Bucket sum = Sum(nowNs, bucketCount);
+    return sum.delivered + sum.lost;
 }
 
 } // namespace rocks::net

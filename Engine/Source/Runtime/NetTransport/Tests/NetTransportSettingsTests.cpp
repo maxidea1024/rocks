@@ -38,6 +38,13 @@ TEST(NetTransportSettings_DefaultsMatchTheStructures) {
     CHECK(desc.connection.maxReceiveBytes == connection.maxReceiveBytes);
     CHECK(desc.connection.maxViolations == connection.maxViolations);
     CHECK(desc.connection.maxPacketsPerSend == connection.maxPacketsPerSend);
+    CHECK(desc.connection.reliable.maxMessageBytes == connection.reliable.maxMessageBytes);
+    CHECK(desc.connection.reliable.maxQueuedBytes == connection.reliable.maxQueuedBytes);
+    CHECK(desc.connection.messageSharePercent == connection.messageSharePercent);
+    CHECK(desc.connection.rate.maximum == connection.rate.maximum);
+    CHECK(desc.connection.rate.minimum == connection.rate.minimum);
+    CHECK(desc.connection.rate.intervalNs == connection.rate.intervalNs);
+    CHECK(desc.connection.clientMaximumRate == connection.clientMaximumRate);
     const NetHandshakeLimits handshake;
     CHECK(desc.handshake.maxHalfOpen == handshake.maxHalfOpen);
     CHECK(desc.handshake.maxPerSecond == handshake.maxPerSecond);
