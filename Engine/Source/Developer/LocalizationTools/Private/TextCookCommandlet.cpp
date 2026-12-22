@@ -286,29 +286,7 @@ private:
             return listed;
         }
 
-        for (const String& folder : pseudoFolders) {
-            ++listingWarnings_;
-            if (auto reported = tool_.PrintDiagnostic(
-                    false, folder.View(), 0, 0,
-                    "the folder is a pseudo culture; it is not cooked (pseudo text is generated "
-                    "from the source text at run time)");
-                !reported) {
-                return reported;
-            }
-        }
-
-        for (const String& folder : skipped) {
-            ++listingWarnings_;
-            if (auto reported = tool_.PrintDiagnostic(
-                    false, folder.View(), 0, 0,
-                    "the folder name is not a normalized culture tag; it is not cooked (and not "
-                    "read at run time)");
-                !reported) {
-                return reported;
-            }
-        }
-
-        return Result<void>::Success();
+        return tool_.WarnUncookedFolders(skipped, pseudoFolders, listingWarnings_);
     }
 
     TextToolCommand tool_;

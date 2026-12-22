@@ -122,6 +122,19 @@ public:
     // 않는다 — 번역 파일만 다루는 text-accept·text-status). 오류: IO 실패(FailedAt)·할당 실패.
     Result<void> CollectRoots() noexcept;
 
+    // `--root`·`--project` 대신 폴더를 직접 준다(asset-cook — 7.6절 "LZ5b2c 구현 규칙").
+    // engineDirectory는 엔진 디렉터리(Config·Content·Plugins의 부모 — 이름이 `Engine`이 아니어도
+    // 된다), projectDirectory는 프로젝트 디렉터리(비면 엔진만)다. 뒤에는 CollectRoots만 부른다
+    // (저장소의 코드 폴더를 모른다 — Collect는 계약 위반, Fatal). 엔진 파일의 진단 경로는 엔진
+    // 디렉터리의 부모 기준이다(`Engine/Content/…` — 프로젝트 파일과 구별된다). 오류: 빈
+    // engineDirectory InvalidArgument, 할당 실패.
+    Result<void> UseDirectories(StringView engineDirectory, StringView projectDirectory) noexcept;
+
+    // ListCultures가 담은 pseudo 폴더와 태그가 아닌 폴더를 쿠킹하지 않는다고 하나씩 경고하고
+    // warnings를 늘린다. 오류: 출력·할당 실패.
+    Result<void> WarnUncookedFolders(const Array<String>& skipped,
+                                     const Array<String>& pseudoFolders, usize& warnings) noexcept;
+
     // 진단 한 줄을 표준 오류에 쓴다(`<경로>:<행>:<열>: error|warning: <메시지>`, 행 0이면
     // `<경로>: …`). 경로는 Shown으로 줄인다.
     Result<void> PrintDiagnostic(bool error, StringView file, uint32 line, uint32 column,
@@ -288,6 +301,9 @@ private:
     StringView usage_;
     String repository_;
     String project_;
+    // UseDirectories가 받은 엔진 디렉터리다(비면 repository_의 `Engine`). 있으면 repository_는 그
+    // 부모이고 경로를 줄여 보일 때만 쓴다.
+    String engineDirectory_;
     bool rootGiven_ = false;
     bool projectGiven_ = false;
     // IO 실패한 경로다(Failed가 알린다).

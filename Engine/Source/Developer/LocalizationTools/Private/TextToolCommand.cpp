@@ -141,6 +141,13 @@ StringView ToolTrimSeparators(StringView path) noexcept {
     return path.SliceBytes(0, end);
 }
 
+// path의 부모 폴더다(끝 구분자는 뗀다). 없으면 빈 값이다.
+StringView ToolParentFolder(StringView path) noexcept {
+    const StringView trimmed = ToolTrimSeparators(path);
+    return ToolTrimSeparators(
+        trimmed.SliceBytes(0, trimmed.ByteCount() - ToolLastName(trimmed).ByteCount()));
+}
+
 } // namespace
 
 TextToolInvariant::TextToolInvariant() noexcept : file(TextAllocator()), source(TextAllocator()) {
@@ -154,10 +161,10 @@ TextToolCommand::TextToolCommand(StringView name, StringView usage,
 TextToolCommand::TextToolCommand(StringView name, StringView usage, CommandletOutput& output,
                                  platform::FileSystem& files) noexcept
     : allocator_(TextAllocator()), files_(files), output_(output), name_(name), usage_(usage),
-      repository_(allocator_), project_(allocator_), failedPath_(allocator_),
-      toolModules_(allocator_), roots_(allocator_), metadataModules_(allocator_),
-      pluginNames_(allocator_), invariants_(allocator_), shownDiagnostics_(allocator_),
-      bytes_(allocator_) {
+      repository_(allocator_), project_(allocator_), engineDirectory_(allocator_),
+      failedPath_(allocator_), toolModules_(allocator_), roots_(allocator_),
+      metadataModules_(allocator_), pluginNames_(allocator_), invariants_(allocator_),
+      shownDiagnostics_(allocator_), bytes_(allocator_) {
 }
 
 Result<int32> TextToolCommand::Failed(ErrorCode error) noexcept {
@@ -221,18 +228,12 @@ Result<int32> TextToolCommand::ResolveRoots() noexcept {
             return Usage("cannot find the engine folder; give --root=<repository folder>");
         }
 
-        const StringView path = ToolTrimSeparators(StringView(engine, found.Value()));
-        const StringView name = ToolLastName(path);
-        usize parent = path.ByteCount() - name.ByteCount();
-        while (parent > 0 && ToolIsSeparator(path.Data()[parent - 1])) {
-            --parent;
-        }
-
-        if (parent == 0) {
+        const StringView parent = ToolParentFolder(StringView(engine, found.Value()));
+        if (parent.IsEmpty()) {
             return Usage("the engine folder has no parent folder; give --root");
         }
 
-        if (auto assigned = repository_.TryAssign(path.SliceBytes(0, parent)); !assigned) {
+        if (auto assigned = repository_.TryAssign(parent); !assigned) {
             return Failed(assigned.Error());
         }
     }
@@ -347,9 +348,61 @@ Result<void> TextToolCommand::CollectRoots() noexcept {
     return Gather();
 }
 
+Result<void> TextToolCommand::UseDirectories(StringView engineDirectory,
+                                             StringView projectDirectory) noexcept {
+    if (engineDirectory.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto assigned = engineDirectory_.TryAssign(engineDirectory); !assigned) {
+        return assigned;
+    }
+
+    if (auto assigned = repository_.TryAssign(ToolParentFolder(engineDirectory)); !assigned) {
+        return assigned;
+    }
+
+    return project_.TryAssign(projectDirectory);
+}
+
+Result<void> TextToolCommand::WarnUncookedFolders(const Array<String>& skipped,
+                                                  const Array<String>& pseudoFolders,
+                                                  usize& warnings) noexcept {
+    for (const String& folder : pseudoFolders) {
+        ++warnings;
+        if (auto reported = PrintDiagnostic(
+                false, folder.View(), 0, 0,
+                "the folder is a pseudo culture; it is not cooked (pseudo text is generated from "
+                "the source text at run time)");
+            !reported) {
+            return reported;
+        }
+    }
+
+    for (const String& folder : skipped) {
+        ++warnings;
+        if (auto reported = PrintDiagnostic(
+                false, folder.View(), 0, 0,
+                "the folder name is not a normalized culture tag; it is not cooked (and not read "
+                "at run time)");
+            !reported) {
+            return reported;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> TextToolCommand::Gather() noexcept {
-    base_ = repository_.View();
-    if (auto added = AddRoot(ToolEngineLocalizationFolder, StringView()); !added) {
+    const bool direct = !engineDirectory_.View().IsEmpty();
+    if (direct && walkCode_) {
+        platform::Fatal("The text tool cannot gather code texts without a repository folder");
+    }
+
+    base_ = direct ? engineDirectory_.View() : repository_.View();
+    if (auto added =
+            AddRoot(direct ? ToolLocalizationFolder : ToolEngineLocalizationFolder, StringView());
+        !added) {
         return added;
     }
 
@@ -363,7 +416,8 @@ Result<void> TextToolCommand::Gather() noexcept {
         }
     }
 
-    if (auto plugins = CollectPlugins(ToolEnginePluginsFolder); !plugins) {
+    if (auto plugins = CollectPlugins(direct ? ToolPluginsFolder : ToolEnginePluginsFolder);
+        !plugins) {
         return plugins;
     }
 
@@ -576,10 +630,15 @@ TextDomainUse TextToolCommand::ModuleUse(StringView relative, StringView name,
 
 Result<void> TextToolCommand::TooDeep(StringView relative) noexcept {
     ++scanErrors_;
+    String full(allocator_);
+    if (auto joined = JoinPath(base_, relative, full); !joined) {
+        return joined;
+    }
+
     return Print(CommandletStream::Error,
                  "{}: error: folders are nested deeper than {}; is there a folder link "
                  "cycle?\n",
-                 relative, ToolMaxFolderDepth);
+                 Shown(full.View()), ToolMaxFolderDepth);
 }
 
 // relative(base_ 기준) 아래 플러그인(`<폴더 이름>.rocksplugin`이 있는 폴더 — 런타임 PluginCatalog와

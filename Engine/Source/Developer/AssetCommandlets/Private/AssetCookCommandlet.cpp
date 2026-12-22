@@ -13,6 +13,7 @@
 #include <Core/ScopeExit.h>
 #include <Core/Text/Path.h>
 #include <HostConfig/HostSettings.h>
+#include <LocalizationTools/GameTextCook.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
@@ -818,15 +819,50 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
     }
 
     request.cookLock = &cookLock;
+    // 문구는 먼저 읽고 검사한다(Docs/Design/Localization 7.6절 "LZ5b2c 구현 규칙"): 번역 오류가
+    // 있으면 에셋도 게시하지 않는다. 쓰는 것은 에셋을 게시한 뒤다.
+    GameTextCookDesc textCook;
+    textCook.commandName = CookName;
+    textCook.files = &files;
+    textCook.engineDirectory = session.layout.EngineDirectory();
+    textCook.projectDirectory = parsed.engine ? StringView() : session.layout.Root();
+    textCook.cultures = settings.cultures.View();
+    PreparedTextCatalogs texts;
+    if (auto prepared = PrepareGameTexts(textCook, texts, output);
+        !prepared || prepared.Value() != 0) {
+        return prepared;
+    }
+
     // 처리기 안 병렬(텍스처 블록 압축)은 쿠킹 전용 scheduler로 한다(12.17.9 4 — 잠금을 잡은 뒤에
     // 띄운다). scratch는 명령의 allocator(프로세스 기본 — 여러 스레드 동시 호출 안전)다.
     CookWorkScheduler cookWork(allocator);
     request.scheduler = cookWork.Get();
     request.scratch = &allocator;
     const Result<void> cooked = CookProject(allocator, request, result);
-    return WriteCookOutcome(output, allocator, files, &session.service->Index(),
-                            parsed.paths.View(), root.View(), profile.id.View(), parsed.json,
-                            cooked, result);
+    // 게시하지 못한 쿠킹은 지난 문구를 그대로 둔다. 부분 쿠킹도 언어 파일은 전부 다시 쓴다.
+    int32 textCode = 0;
+    if (cooked && result.published) {
+        StringBuilder<LineBytes> folder(allocator);
+        if (auto made = folder.TryAppendFormat("{}/{}", root.View(), CookedTextFolderName); !made) {
+            return Result<int32>::Failure(made.Error());
+        }
+
+        auto written = WriteGameTexts(CookName, files, texts, folder.View(), output);
+        if (!written) {
+            return written;
+        }
+
+        textCode = written.Value();
+    }
+
+    auto outcome =
+        WriteCookOutcome(output, allocator, files, &session.service->Index(), parsed.paths.View(),
+                         root.View(), profile.id.View(), parsed.json, cooked, result);
+    if (!outcome || outcome.Value() != 0) {
+        return outcome;
+    }
+
+    return Result<int32>::Success(textCode);
 }
 
 } // namespace rocks::commandlet_host

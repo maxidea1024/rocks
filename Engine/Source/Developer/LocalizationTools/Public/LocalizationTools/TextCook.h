@@ -6,13 +6,16 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Localization/CultureTag.h>
+#include <LocalizationTools/PreparedTextCatalogs.h>
 #include <Platform/File.h>
 #include <TextCatalog/CatalogFiles.h>
 
 // 번역 파일(JSON5)에서 쿠킹한 이진 catalog를 만든다(Docs/Design/Localization 7.6절 "LZ5b2a 구현
 // 규칙"). 원문 언어 catalog `en.textcat`(코드 키 표 — 코드 문구 등록부를 채운다)과 언어마다
 // `<언어>.textcat`을 한 폴더에 쓴다. 실행 중에는 TextService의 쿠킹 방식(TextServiceDesc::
-// cookedFolder)이 이 폴더를 읽는다. text-cook 명령과 (LZ5b2c) 쿠킹 단계가 부른다.
+// cookedFolder)이 이 폴더를 읽는다. text-cook 명령은 CookTextCatalogs를,
+// asset-cook(GameTextCook.h)은 에셋 게시 앞뒤로 나눠 PrepareTextCatalogs와 WriteTextCatalogs를
+// 부른다.
 namespace rocks {
 
 // 쿠킹 입력이다(모두 빌림 — 호출 동안 살아 있다).
@@ -32,7 +35,7 @@ struct TextCookDesc {
     // 쿠킹할 언어다(정규화 태그, 원문 언어 en·pseudo 아님, 같은 언어 두 번 아님). 순서는 상관없다
     // (태그 byte 순으로 읽고 쓴다). 비어도 en.textcat은 쓴다.
     Span<const CultureTag> cultures;
-    // 출력 폴더다(없으면 만든다). 바로 아래 `.textcat`만 다룬다.
+    // 출력 폴더다(없으면 만든다). 바로 아래 `.textcat`만 다룬다. PrepareTextCatalogs는 보지 않는다.
     StringView outputFolder;
 };
 
@@ -87,5 +90,34 @@ struct TextCookResult {
 // 수명: desc가 빌린 값은 호출 동안만 쓴다. out의 데이터는 문구 allocator(TextAllocator)에 둔다.
 ROCKS_LOCALIZATIONTOOLS_API Result<void> CookTextCatalogs(const TextCookDesc& desc,
                                                           TextCookResult& out) noexcept;
+
+// CookTextCatalogs의 앞 반이다: 번역 파일을 읽고 검사해 쓸 내용을 prepared에 만들고 진단을 out에
+// 담는다. 파일은 쓰지 않는다. 다른 산출물을 게시하기 전에 번역 오류를 알아야 하는 쿠킹이 쓴다.
+// prepared와 out은 먼저 비운다. out.errorCount가 0이 아니면 prepared는 비어 있다(쓰지 않는다).
+//
+// 오류(Result 실패 — prepared는 비어 있다): CookTextCatalogs의 인자·읽기·catalog 만들기 오류와 같다
+// (outputFolder는 보지 않는다).
+//
+// 사용 예:
+//   PreparedTextCatalogs prepared;
+//   TextCookResult result;
+//   if (auto made = PrepareTextCatalogs(desc, prepared, result); !made) { return made; }
+//   if (result.errorCount != 0) { /* 실패 — 아무것도 게시하지 않는다 */ }
+//   // … 다른 산출물 게시 …
+//   if (auto written = WriteTextCatalogs(files, prepared, folder, result); !written) { … }
+ROCKS_LOCALIZATIONTOOLS_API Result<void> PrepareTextCatalogs(const TextCookDesc& desc,
+                                                             PreparedTextCatalogs& prepared,
+                                                             TextCookResult& out) noexcept;
+
+// CookTextCatalogs의 뒤 반이다: prepared를 outputFolder(없으면 만든다)에 쓰고 폴더의 다른
+// `.textcat`을 지운다. out의 written·removed·notDurable을 새로 채운다(진단은 그대로 둔다). files는
+// 호출 동안만 빌린다.
+//
+// 오류: 빈 outputFolder, 빈 prepared(준비하지 않았거나 오류가 있던 쿠킹) InvalidArgument, 폴더
+// 만들기·쓰기·지우기 IO 오류(그때까지 쓴 파일은 새 것이다 — 다시 쿠킹한다), 할당 실패.
+ROCKS_LOCALIZATIONTOOLS_API Result<void> WriteTextCatalogs(platform::FileSystem& files,
+                                                           const PreparedTextCatalogs& prepared,
+                                                           StringView outputFolder,
+                                                           TextCookResult& out) noexcept;
 
 } // namespace rocks
