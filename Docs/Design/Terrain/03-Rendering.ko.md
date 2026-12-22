@@ -188,7 +188,15 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
 #### 3.10.4 TN4d — 태그와 화면
 
 - 지형이 그릴 수 있는 머티리얼 id마다 레벨 패키지 태그 `TerrainMaterial`(`material::TerrainMaterialTagKey`, AssetId 36자 소문자)을 한 번씩 낸다. 대상은 proxy `terrainMaterial`·`perLodOverrideMaterials`와 component `overrideMaterial`·`perLodOverrideMaterials`다. null은 내지 않는다(null 태그 값은 쿠킹 유도를 멈춘다 — 10.3절 TNR4). 유도는 레벨이 Hard로 참조하는 머티리얼만 따라가므로, 네 필드가 모두 레벨 패키지의 Hard 의존으로 적히는지 시험으로 확인한다.
+- **태그를 내는 길.** 레벨 태그 hook(`LevelTags`)은 `LevelAsset` 필드만 본다(노드는 bulk 안에 있다). 그래서 배치 원소 타입(`placementTypes` — Prefab 16.37.3절 B5)과 같은 꼴로 저장이 노드에서 모아 필드에 둔다.
+  - LevelAssetsEditor에 노드 타입별 확장 `LevelNodeTagsExtension`과 `RegisterLevelNodeTags(table, nodeType, hook)`를 둔다. hook은 `collect(registry, access, node, AssetTagSink&)`이다. 특정 모듈 이름을 레벨 쪽에 넣지 않으려는 것이다(LevelAssetsEditor는 Terrain에 의존하지 않는다). UE도 레벨 저장이 Actor마다 태그를 묻는다(`AActor::GetAssetRegistryTags`).
+  - 레벨 저장은 본문 인코딩이 낸 `encoded.nodes`를 돌며 hook이 있는 노드만 부르고, 결과를 (키, 값) byte 순·중복 없이 `LevelAsset::nodeTags`(EditorOnly)에 쓴다. hook 오류면 저장하지 않는다. 사본 저장의 되돌리기(`LevelCopyFields`)도 이 필드를 옛 값으로 돌린다. 저장이 필드를 통째로 바꾸므로 지형을 지우고 저장하면 태그도 없어진다.
+  - `LevelTags`는 `nodeTags` 행을 그대로 낸다. 예약 접두사 `Level.`로 시작하는 키는 저장이 `InvalidArgument`로 거부한다(레벨 자체 태그와 섞이지 않게).
+  - 지형 hook은 TerrainTools가 두고(`RegisterTerrainLevelTags`) 제품 hook 묶음(ProductAssetHooks)이 등록한다. 에디터·commandlet·쿠킹이 같은 묶음을 쓰므로 어디서 저장해도 태그가 같다.
+  - 이 단계 전에 저장한 레벨은 다시 저장할 때까지 태그가 없다(하위호환을 두지 않는다). 그런 레벨의 지형은 쿠킹에서 `Terrain` 정점 입력을 얻지 못해 엔진 기본 머티리얼과 오류 진단으로 보인다.
+  - 배치(prefab)로 펼친 지형은 태그를 내지 않는다. `encoded.nodes`에 들지 않고, 그 편집 데이터도 레벨에 저장되지 않는다(저장이 Warning을 남긴다 — `WarnExpandedLevelComponentData`). 지형 Actor는 레벨에 직접 놓는다.
 - Sandbox 장면은 두 가지다. 렌더러 장면 TR(desc를 직접 넣음)은 그대로 두고, World 장면은 `CreateTerrain`으로 만든 지형을 병합·렌더 자료 처리까지 거쳐 그린다. 같은 높이면 두 장면의 깊이가 같아야 한다.
+  - World 장면은 편집 데이터와 TerrainTools(Developer)가 있어야 하므로 `SandboxSource`(같은 소스를 에디터 데이터로 빌드하는 Program 타깃)에서만 돈다. Game 타깃 `Sandbox`는 그 장면을 NOT RUN으로 알린다(쿠킹 게임의 렌더 자료는 TN12다).
 - 이음매 시험은 이웃 component `forcedLod` 0과 2에서 경계 틈 픽셀 0이다(렌더러 45.4절).
 
 #### 3.10.5 시험
