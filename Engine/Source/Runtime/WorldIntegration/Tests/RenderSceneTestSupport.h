@@ -89,6 +89,12 @@ struct FakeResources final : public RenderSceneResources {
         usize profileCount = 0;
         AssetId profileOverride{};
         material::SubsurfaceProfileSettings overrideSettings{};
+        // 같은 규칙의 toon profile 칸·값과 override다(Docs/Design/ToonShading 5절).
+        AssetId toonProfiles[MaxProfileSlots] = {};
+        SharedPtr<ToonProfileRenderData> toonData[MaxProfileSlots];
+        usize toonCount = 0;
+        AssetId toonOverride{};
+        SharedPtr<ToonProfileRenderData> toonOverrideData;
         // null이 아니면 Ready일 때 이 정보를 그대로 준다(후처리 머티리얼 — Renderer 51.9.7절).
         const MaterialRenderInfo* materialInfo = nullptr;
         // Ready 머티리얼의 SVT 표 칸이다(MaterialSystem 6.14절 8항).
@@ -160,6 +166,13 @@ struct FakeResources final : public RenderSceneResources {
         out.subsurfaceProfileOverride = ready ? entry->profileOverride : AssetId{};
         out.subsurfaceProfileOverrideSettings =
             ready && !entry->profileOverride.IsNull() ? &entry->overrideSettings : nullptr;
+        out.toonProfileAssets =
+            Span<const AssetId>(entry->toonProfiles, ready ? entry->toonCount : 0);
+        out.toonProfiles = Span<const SharedPtr<ToonProfileRenderData>>(
+            entry->toonData, ready ? entry->toonCount : 0);
+        out.toonProfileOverride = ready ? entry->toonOverride : AssetId{};
+        out.toonProfileOverrideData =
+            ready && !entry->toonOverride.IsNull() ? &entry->toonOverrideData : nullptr;
         out.sparseVolumeTextureAssets =
             Span<const AssetId>(entry->volumes, ready ? entry->volumeCount : 0);
         out.firstSparseVolumeTexture = ready ? entry->firstVolume : AssetId{};
@@ -490,5 +503,27 @@ struct SceneRig {
     UniquePtr<World> secondWorld;
     RenderSceneSubsystem* secondScene = nullptr;
 };
+
+// 기본 머티리얼을 실은 첫 프레임을 받아들인다(뒤 프레임은 시험이 더한 것만 싣는다).
+inline bool Prime(SceneRig& rig) noexcept {
+    RenderSceneFrame frame;
+    if (!rig.Frame(frame)) {
+        return false;
+    }
+
+    rig.connection->Commit(true);
+    return true;
+}
+
+// 받아들인 뒤 lane 표지를 기다려 Retiring 항목을 놓는다.
+inline bool Accept(SceneRig& rig) noexcept {
+    rig.connection->Commit(true);
+    if (!rig.Settle()) {
+        return false;
+    }
+
+    rig.connection->Update();
+    return true;
+}
 
 } // namespace rocks::test::render_scene_test_support

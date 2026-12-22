@@ -594,11 +594,12 @@ uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept {
 RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
                          const RendererGpuDesc& desc) noexcept
     : allocator_(&allocator), renderer_(&renderer), desc_(desc), frameCloth_(allocator),
-      lastFrameShadowCacheModes_(allocator), decalSkipReports_(allocator), aoRandom_(allocator),
-      sparseVolumeTextureGpu_(allocator), sparseVolumeTextureUpdates_(allocator),
-      outputTargetsWritten_(allocator), temporalUpscalerRetired_(allocator),
-      editorPickResults_(allocator), editorPickAnswered_(allocator), preintegratedGf_(allocator),
-      ltcTable_(allocator), subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
+      lastFrameShadowCacheModes_(allocator), toonSources_(allocator), decalSkipReports_(allocator),
+      aoRandom_(allocator), sparseVolumeTextureGpu_(allocator),
+      sparseVolumeTextureUpdates_(allocator), outputTargetsWritten_(allocator),
+      temporalUpscalerRetired_(allocator), editorPickResults_(allocator),
+      editorPickAnswered_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
+      subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
@@ -1083,6 +1084,16 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
                 LayeredClosureReflectionPixelType.name);
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
+    }
+
+    // toon profile atlas 채우기(ToonShading 5절): NotFound(옛 쿠킹)면 패턴 texture를 만날 때 Error
+    // 한 번이다(ramp는 CPU로 올린다).
+    ToonProfileAtlasShaders toonProfileAtlas;
+    bool toonProfileAtlasOpen = false;
+    if (auto opened = OpenToonProfileAtlas(*allocator_, shaders, toonProfileAtlas); opened) {
+        toonProfileAtlasOpen = true;
+    } else if (opened.Error() != ErrorCode::NotFound) {
+        return opened;
     }
 
     // rect light atlas 채우기·필터(32.14.5절 RS9e2c): NotFound(옛 쿠킹)면 texture 있는 rect를 만날
@@ -1611,6 +1622,9 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     voxelDeviceReported_ = false;
     voxelSettingsReported_ = false;
     voxelMeshReported_ = false;
+    toonProfileAtlas_ = Move(toonProfileAtlas);
+    toonProfileAtlasOpen_ = toonProfileAtlasOpen;
+    toonProfileAtlasMissingReported_ = false;
     lightProfileAtlas_ = Move(lightProfileAtlas);
     lightProfileAtlasOpen_ = lightProfileAtlasOpen;
     lightProfileAtlasMissingReported_ = false;
@@ -2300,6 +2314,18 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     scene.subsurfaceAtlas = RenderHandle{};
     scene.subsurfaceAtlasHeight = 0;
     scene.subsurfaceAtlasRevision = 0;
+    // toon profile atlas(ToonShading 5절)다.
+    if (!scene.toonProfileAtlas.IsNull()) {
+        if (auto pushed = retired.TryPushBack(scene.toonProfileAtlas); !pushed) {
+            Log::Error(LogRenderer,
+                       "Toon profile atlas handle {Index} could not be handed back for retire: "
+                       "{Error}",
+                       scene.toonProfileAtlas.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.toonProfileAtlas = RenderHandle{};
+    scene.toonProfileAtlasLayout.Clear();
     // rect light source texture atlas(32.14.5절 RS9e2c)다.
     if (!scene.rectLightAtlas.IsNull()) {
         if (auto pushed = retired.TryPushBack(scene.rectLightAtlas); !pushed) {
@@ -2824,6 +2850,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     voxelReduceOpen_ = false;
     voxelAmbientOcclusionOpen_ = false;
     voxelizeOpen_ = false;
+    toonProfileAtlas_ = ToonProfileAtlasShaders{};
+    toonProfileAtlasOpen_ = false;
     lightProfileAtlas_ = LightProfileAtlasShaders{};
     lightProfileAtlasOpen_ = false;
     ambientOcclusion_ = AmbientOcclusionShaders{};
@@ -8135,6 +8163,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     GraphTexture subsurfaceAtlas{};
     if (auto prepared = PrepareSubsurfaceProfileAtlas(device, handles, graph, buffers, retired,
                                                       subsurfaceAtlas);
+        !prepared) {
+        return prepared;
+    }
+
+    // toon profile atlas(ToonShading 5절)다.
+    GraphTexture toonProfileAtlas{};
+    if (auto prepared =
+            PrepareToonProfileAtlas(handles, graph, cache, buffers, retired, toonProfileAtlas);
         !prepared) {
         return prepared;
     }

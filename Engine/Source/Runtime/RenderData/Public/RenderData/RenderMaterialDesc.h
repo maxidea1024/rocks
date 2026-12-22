@@ -67,6 +67,12 @@ struct RenderMaterialDesc {
     // 인스턴스 profile override다(ResolveMaterialSubsurfaceProfileOverride — null이면 없음). 있으면
     // 머티리얼의 모든 profile 칸과 기본 칸이 이 profile 행이다(UE MaterialInstance.cpp:301–337).
     RenderSubsurfaceProfileId subsurfaceProfileOverride;
+    // artifact 주인 번호 공간 순 toon profile이다(ResolveMaterialReferenceTables의 toonProfiles —
+    // ToonShading 5절). 수·수명·같은 packet 규칙은 subsurfaceProfiles와 같다. override가 있으면
+    // 모든 toon profile 칸이 그 행이고, profile이 없는 노드는 그대로 기본 행이다.
+    Span<const RenderToonProfileId> toonProfiles;
+    uint32 toonProfileCount = 0;
+    RenderToonProfileId toonProfileOverride;
     // Material::referencedSparseVolumeTextures 순 SVT다(48.10절 3 — SparseVolumeTexture slot의
     // texture 번호 공간). 수가 referencedSparseVolumeTextureCount와 같아야 하고, null이 아닌 id는
     // 같은 packet까지 추가된 SVT여야 한다(아니면 그 머티리얼 추가 실패). null은 0 표본(없음
@@ -98,6 +104,8 @@ struct RenderMaterialUpdate {
     // subsurfaceProfileCount와 같아야 한다).
     Span<const RenderSubsurfaceProfileId> subsurfaceProfiles;
     RenderSubsurfaceProfileId subsurfaceProfileOverride;
+    Span<const RenderToonProfileId> toonProfiles;
+    RenderToonProfileId toonProfileOverride;
     // SVT 교체다(RenderMaterialDesc와 같은 규칙 — 수는 추가 때의
     // referencedSparseVolumeTextureCount와 같아야 한다).
     Span<const RenderSparseVolumeTextureId> sparseVolumeTextures;

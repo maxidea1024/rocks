@@ -2,10 +2,12 @@
 
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector4.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <MaterialSchema/SubsurfaceProfileSettings.h>
 #include <Object/AssetId.h>
 #include <RenderData/RenderMaterialDesc.h>
+#include <WorldIntegration/Materials/ToonProfileRenderData.h>
 
 // 머티리얼 렌더 캐시 항목의 상태·표시 값이다(Docs/Design/Renderer 23.7절 RS0b4b —
 // MaterialRenderCache).
@@ -50,6 +52,12 @@ struct MaterialRenderInfo {
     // subsurfaceProfileOverrideSettings는 override가 있을 때만 가리킨다.
     AssetId subsurfaceProfileOverride;
     const material::SubsurfaceProfileSettings* subsurfaceProfileOverrideSettings = nullptr;
+    // 같은 규칙의 toon profile이다(Docs/Design/ToonShading 5절): desc는 toonProfileCount만 채운다.
+    // toonProfileOverrideData는 override가 있을 때만 가리킨다.
+    Span<const AssetId> toonProfileAssets;
+    Span<const SharedPtr<ToonProfileRenderData>> toonProfiles;
+    AssetId toonProfileOverride;
+    const SharedPtr<ToonProfileRenderData>* toonProfileOverrideData = nullptr;
     // 후처리 머티리얼(desc->postProcess가 있을 때)의 섞기 재료다(Docs/Design/Renderer 51.9.7절 —
     // PostProcessMaterialBlender). rootMaterial은 사슬 끝의 Material, isInstance는 이 에셋이
     // 인스턴스인가다. baseValues는 desc->parameters 순서의 기반 머티리얼 값이다(인스턴스 override를

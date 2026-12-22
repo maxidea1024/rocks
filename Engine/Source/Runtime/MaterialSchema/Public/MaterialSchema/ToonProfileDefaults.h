@@ -3,9 +3,9 @@
 #include <Core/Containers/Span.h>
 
 // toon profile의 기본 ramp 키다(Docs/Design/ToonShading 3절, UE FToonProfileStruct 생성자 —
-// EN/Private/Rendering/ToonProfile.cpp). 키 사이는 직선이다. 키가 없는 ramp가 이 값을 쓰고
-// ToonProfile::TrySetDefaultRamps가 새 에셋에 채운다.
-namespace rocks {
+// EN/Private/Rendering/ToonProfile.cpp). 키 사이는 직선이다. 키가 없는 ramp와 렌더러의 기본 행이 이
+// 값을 쓰고 ToonProfile::TrySetDefaultRamps가 새 에셋에 채운다.
+namespace rocks::material {
 
 // ramp 키 하나다. position은 ramp 가로 위치(0–1), value는 그 위치의 밝기(색 ramp는 r·g·b 공통)다.
 struct ToonRampKey {
@@ -50,4 +50,4 @@ inline float EvaluateToonRampKeys(Span<const ToonRampKey> keys, float position) 
     return value;
 }
 
-} // namespace rocks
+} // namespace rocks::material

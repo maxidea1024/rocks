@@ -38,12 +38,12 @@ static_assert(ViewFlagMirrored == VIEW_FLAG_MIRRORED);
 
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
-      meshes_(allocator), subsurfaceProfiles_(allocator), materials_(allocator),
-      sparseVolumeTextures_(allocator), sparseVolumeTextureStreaming_(allocator),
-      scenes_(allocator), gpuScenes_(allocator), instanceIndices_(allocator),
-      instanceCandidates_(allocator), editorPicks_(allocator), editorPickInstanceIds_(allocator),
-      editorSelectedRows_(allocator), gpuSceneCapacity_(desc.gpuSceneCapacity),
-      maxInstanceIndices_(desc.maxInstanceIndices),
+      meshes_(allocator), subsurfaceProfiles_(allocator), toonProfiles_(allocator),
+      materials_(allocator), sparseVolumeTextures_(allocator),
+      sparseVolumeTextureStreaming_(allocator), scenes_(allocator), gpuScenes_(allocator),
+      instanceIndices_(allocator), instanceCandidates_(allocator), editorPicks_(allocator),
+      editorPickInstanceIds_(allocator), editorSelectedRows_(allocator),
+      gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
       localFogVolume_(desc.localFogVolume), heterogeneousVolume_(desc.heterogeneousVolume),
@@ -61,6 +61,7 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       maxReflectionCaptures_(desc.maxReflectionCaptures), reflectionCaptureResolution_(0),
       reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
+    materials_.SetToonProfiles(&toonProfiles_);
     materials_.SetSparseVolumeTextures(&sparseVolumeTextures_);
     // capture cube 크기(30.3절 — sky light와 같은 규칙: 2의 거듭제곱으로 올림, [16, 1024])다.
     bool clamped = false;
@@ -169,6 +170,10 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return reserved;
     }
 
+    if (auto reserved = toonProfiles_.Reserve(packet.changes.toonProfileAdds); !reserved) {
+        return reserved;
+    }
+
     if (auto reserved = sparseVolumeTextures_.Reserve(packet.changes.sparseVolumeTextureAdds);
         !reserved) {
         return reserved;
@@ -178,7 +183,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     // 메시 추가 → 장면(인스턴스 제거·추가·변환·플래그·머티리얼 배정) → 메시 제거 → 머티리얼 제거
     // → SVT 제거 → profile 제거.
     const uint64 frame = frameNumber;
-    if (auto updated = AddAndUpdateSubsurfaceProfiles(packet.changes); !updated) {
+    if (auto updated = AddAndUpdateProfiles(packet.changes); !updated) {
         return updated;
     }
 
@@ -243,7 +248,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     RemoveMeshes(packet.changes);
     RemoveMaterials(packet.changes);
     RemoveSparseVolumeTextures(packet.changes);
-    RemoveSubsurfaceProfiles(packet.changes);
+    RemoveProfiles(packet.changes);
     ApplyMaterialChanges();
     frame_ = frame;
     lastScene_ = packet.scene;
@@ -570,9 +575,15 @@ void Renderer::RemoveSparseVolumeTextures(const SceneChangeList& changes) noexce
     }
 }
 
-Result<void> Renderer::AddAndUpdateSubsurfaceProfiles(const SceneChangeList& changes) noexcept {
-    for (const RenderSubsurfaceProfileAdd& add : changes.subsurfaceProfileAdds) {
-        auto added = subsurfaceProfiles_.Add(add.id, add.desc);
+namespace {
+
+// profile 표 하나(subsurface·toon)에 추가와 값 교체를 적용한다. 계약 위반은 그 change만 무시하고
+// violations를 올린다(Error 로그). 오류: 할당 실패.
+template <typename Table, typename Add, typename Update>
+Result<void> ApplyProfileChanges(Table& table, Span<const Add> adds, Span<const Update> updates,
+                                 const char* kind, uint64& violations) noexcept {
+    for (const Add& add : adds) {
+        auto added = table.Add(add.id, add.desc);
         if (added) {
             continue;
         }
@@ -581,15 +592,14 @@ Result<void> Renderer::AddAndUpdateSubsurfaceProfiles(const SceneChangeList& cha
             return added;
         }
 
-        ++materialContractViolations_;
+        ++violations;
         Log::Error(LogRenderer,
-                   "Render subsurface profile add ignored for profile {Index}:{Generation}: "
-                   "{Error}",
-                   add.id.slot.index, add.id.slot.generation, ErrorCodeName(added.Error()));
+                   "Render {Kind} profile add ignored for profile {Index}:{Generation}: {Error}",
+                   kind, add.id.slot.index, add.id.slot.generation, ErrorCodeName(added.Error()));
     }
 
-    for (const RenderSubsurfaceProfileUpdate& update : changes.subsurfaceProfileUpdates) {
-        auto updated = subsurfaceProfiles_.Update(update.id, update.desc);
+    for (const Update& update : updates) {
+        auto updated = table.Update(update.id, update.desc);
         if (updated) {
             continue;
         }
@@ -598,27 +608,51 @@ Result<void> Renderer::AddAndUpdateSubsurfaceProfiles(const SceneChangeList& cha
             return updated;
         }
 
-        ++materialContractViolations_;
+        ++violations;
         Log::Error(LogRenderer,
-                   "Render subsurface profile update ignored for profile {Index}:{Generation}: "
-                   "{Error}",
-                   update.id.slot.index, update.id.slot.generation, ErrorCodeName(updated.Error()));
+                   "Render {Kind} profile update ignored for profile {Index}:{Generation}: {Error}",
+                   kind, update.id.slot.index, update.id.slot.generation,
+                   ErrorCodeName(updated.Error()));
     }
 
     return Result<void>::Success();
 }
 
-void Renderer::RemoveSubsurfaceProfiles(const SceneChangeList& changes) noexcept {
-    for (const RenderSubsurfaceProfileId id : changes.subsurfaceProfileRemoves) {
-        if (auto removed = subsurfaceProfiles_.Remove(id); !removed) {
+// profile 표 하나에서 지운다(머티리얼 제거 뒤). 못 지운 것은 남고 violations를 올린다.
+template <typename Table, typename Id>
+void RemoveProfileIds(Table& table, Span<const Id> ids, const char* kind,
+                      uint64& violations) noexcept {
+    for (const Id id : ids) {
+        if (auto removed = table.Remove(id); !removed) {
             // Busy = 머티리얼이 쓰는 profile(남는다), StaleHandle = 없는 id.
-            ++materialContractViolations_;
+            ++violations;
             Log::Error(LogRenderer,
-                       "Render subsurface profile remove ignored for profile "
-                       "{Index}:{Generation}: {Error}",
-                       id.slot.index, id.slot.generation, ErrorCodeName(removed.Error()));
+                       "Render {Kind} profile remove ignored for profile {Index}:{Generation}: "
+                       "{Error}",
+                       kind, id.slot.index, id.slot.generation, ErrorCodeName(removed.Error()));
         }
     }
+}
+
+} // namespace
+
+Result<void> Renderer::AddAndUpdateProfiles(const SceneChangeList& changes) noexcept {
+    if (auto applied = ApplyProfileChanges(subsurfaceProfiles_, changes.subsurfaceProfileAdds,
+                                           changes.subsurfaceProfileUpdates, "subsurface",
+                                           materialContractViolations_);
+        !applied) {
+        return applied;
+    }
+
+    return ApplyProfileChanges(toonProfiles_, changes.toonProfileAdds, changes.toonProfileUpdates,
+                               "toon", materialContractViolations_);
+}
+
+void Renderer::RemoveProfiles(const SceneChangeList& changes) noexcept {
+    RemoveProfileIds(subsurfaceProfiles_, changes.subsurfaceProfileRemoves, "subsurface",
+                     materialContractViolations_);
+    RemoveProfileIds(toonProfiles_, changes.toonProfileRemoves, "toon",
+                     materialContractViolations_);
 }
 
 void Renderer::ApplyMaterialChanges() noexcept {

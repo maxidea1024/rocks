@@ -57,6 +57,7 @@
 #include <Renderer/SparseVolumeTextureGpu.h>
 #include <Renderer/SparseVolumeTextureStreaming.h>
 #include <Renderer/SubsurfaceProfileAtlasCache.h>
+#include <Renderer/ToonProfileAtlasGpu.h>
 #include <Renderer/TemporalUpscalerAdapter.h>
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/TemporalUpscalerViewStates.h>
@@ -480,6 +481,9 @@ struct RendererGpuDesc {
     // LayeredSurfaceStorageSetting(), UE r.Substrate.GBufferFormat). 프로젝트 셰이더가 두 저장을
     // 모두 쿠킹했을 때만 고르고, 하나만 쿠킹했으면 그것을 쓴다(SelectDeferredStorage).
     bool layeredSurfaceStorage = true;
+    // toon profile atlas의 폭이다(render.toon.profile_resolution — ToonProfileResolutionSetting(),
+    // 64·128·256으로 올린다). ramp 표본 수이자 패턴 타일 한 변이다.
+    uint32 toonProfileResolution = DefaultToonProfileResolution;
     // Forward+ 주 view의 MSAA 표본 수다(render.msaa_count — MsaaCountSetting(), 1·2·4, 31.2절 결정
     // RS8-1). 장치가 낮출 수 있다(SelectMsaaSampleCount).
     uint32 msaaSampleCount = 1;
@@ -861,6 +865,15 @@ public:
         graphics::PixelFormat format = graphics::PixelFormat::Unknown;
     };
     SubsurfaceAtlasHandles LatestSubsurfaceProfileAtlas(RenderSceneId scene) const noexcept;
+
+    // 장면의 toon profile atlas(ToonProfileAtlasFormat, 시험 readback)와 폭·slice 수다. 아직 없으면
+    // null·0이다.
+    struct ToonProfileAtlasHandles {
+        RenderHandle texture;
+        uint32 resolution = 0;
+        uint32 slices = 0;
+    };
+    ToonProfileAtlasHandles LatestToonProfileAtlas(RenderSceneId scene) const noexcept;
 
     // 마지막 AddScenePasses가 view 하나에 export한 볼륨 구름 재구성 결과(44.5c절 VC3 — Mode 0
     // history, 시험 readback: (휘도, 투과율) RGBA16Float·(앞 깊이 km, 깊이 버퍼 거리 km)
@@ -1320,8 +1333,8 @@ private:
               latestVolumetricFog(allocator), previousVolumetricFog(allocator),
               latestLightShaft(allocator), previousLightShaft(allocator),
               latestVolumetricCloud(allocator), previousVolumetricCloud(allocator),
-              rectLightAtlasLayout(allocator), lightProfileAtlasLayout(allocator),
-              voxelViews(allocator) {
+              toonProfileAtlasLayout(allocator), rectLightAtlasLayout(allocator),
+              lightProfileAtlasLayout(allocator), voxelViews(allocator) {
         }
 
         RenderSceneId scene;
@@ -1472,6 +1485,10 @@ private:
         RenderHandle subsurfaceAtlas;
         uint32 subsurfaceAtlasHeight = 0;
         uint64 subsurfaceAtlasRevision = 0;
+        // toon profile atlas(ToonShading 5절 — export handle과 담은 내용)다. 내용이 같으면
+        // import하고, 바뀌면 새로 만들어 export한다(옛 handle은 retired).
+        RenderHandle toonProfileAtlas;
+        ToonProfileAtlasLayout toonProfileAtlasLayout;
         // rect light source texture atlas(32.14.5절 RS9e2c — export handle과 그 배치)다. 배치가
         // 같으면 import하고, 바뀌면 새로 그려 export한다(옛 handle은 retired).
         RenderHandle rectLightAtlas;
@@ -1672,6 +1689,11 @@ private:
     Result<void>
     UpdateSparseVolumeTextureStreaming(RenderGraph& graph, PipelineCache& cache,
                                        const RenderSparseVolumeTextureTable& table) noexcept;
+    // 장면의 toon profile atlas를 이번 프레임 셰이딩 자원으로 둔다. profile 값·폭·읽을 수 있는 패턴
+    // texture가 그대로면 import하고, 하나라도 바뀌면 전체를 다시 만든다.
+    Result<void> PrepareToonProfileAtlas(const RenderHandleTable& handles, RenderGraph& graph,
+                                         PipelineCache& cache, SceneBuffers& buffers,
+                                         Array<RenderHandle>& retired, GraphTexture& out) noexcept;
     Result<void> PrepareSubsurfaceProfileAtlas(graphics::Device& device,
                                                const RenderHandleTable& handles, RenderGraph& graph,
                                                SceneBuffers& buffers, Array<RenderHandle>& retired,
@@ -2704,6 +2726,11 @@ private:
     LightProfileAtlasShaders lightProfileAtlas_;
     bool lightProfileAtlasOpen_ = false;
     bool lightProfileAtlasMissingReported_ = false;
+    // toon profile atlas 채우기 셰이더와, slice마다 읽을 패턴 texture(프레임마다 다시 채운다)다.
+    ToonProfileAtlasShaders toonProfileAtlas_;
+    bool toonProfileAtlasOpen_ = false;
+    bool toonProfileAtlasMissingReported_ = false;
+    Array<ToonProfileAtlasSource> toonSources_;
     bool waterCompositeMissingReported_ = false;
     // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b — Deferred와 같이 쿠킹, 없으면 열리지 않는다)와
     // 재합성이 필요한 view에서 없음을 알렸는가(한 번)다.

@@ -1,6 +1,9 @@
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
 
+#include "ResolvedAssetId.h"
+
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
@@ -27,27 +30,6 @@ namespace rocks {
 namespace {
 
 inline constexpr LogCategory LogMaterialRenderCache{"WorldIntegration.Materials"};
-
-// T(Texture·SparseVolumeTexture) 객체의 에셋 id다(null handle이면 null id).
-template <class T>
-Result<AssetId> AssetIdOf(ObjectRegistry& registry, const ObjectAccessContext& access,
-                          ObjectHandle object) noexcept {
-    if (object.IsNull()) {
-        return Result<AssetId>::Success(AssetId{});
-    }
-
-    auto resolved = registry.Resolve<T>(access, object);
-    if (!resolved) {
-        return Result<AssetId>::Failure(resolved.Error());
-    }
-
-    auto value = resolved.Value().Get();
-    if (!value) {
-        return Result<AssetId>::Failure(value.Error());
-    }
-
-    return Result<AssetId>::Success(value.Value()->Id());
-}
 
 } // namespace
 
@@ -175,7 +157,8 @@ uint32 MaterialRenderCache::Update() noexcept {
             ++changed;
         }
 
-        if (entry.info.state == MaterialRenderState::WaitingTextures && TexturesSettled(entry)) {
+        if (entry.info.state == MaterialRenderState::WaitingTextures &&
+            TexturesSettled(material, entry)) {
             entry.info.state = MaterialRenderState::Ready;
             entry.info.desc = &entry.storage->desc;
             entry.info.textureAssets = entry.storage->textureAssets.View();
@@ -186,6 +169,11 @@ uint32 MaterialRenderCache::Update() noexcept {
             entry.info.subsurfaceProfileOverride = profiles.overrideProfile;
             entry.info.subsurfaceProfileOverrideSettings =
                 profiles.overrideProfile.IsNull() ? nullptr : &profiles.overrideSettings;
+            entry.info.toonProfileAssets = profiles.toonAssets.View();
+            entry.info.toonProfiles = profiles.toonProfiles.View();
+            entry.info.toonProfileOverride = profiles.toonOverride;
+            entry.info.toonProfileOverrideData =
+                profiles.toonOverride.IsNull() ? nullptr : &profiles.toonOverrideProfile;
             entry.info.sparseVolumeTextureAssets = entry.storage->sparseVolumeTextureAssets.View();
             entry.info.firstSparseVolumeTexture = entry.storage->firstSparseVolumeTexture;
             if (entry.storage->hasPostProcess) {
@@ -279,7 +267,7 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
         }
 
         for (usize index = 0; index < table.Size(); ++index) {
-            auto asset = AssetIdOf<Texture>(registry, access, table[index]);
+            auto asset = detail::ResolvedAssetId<Texture>(registry, access, table[index]);
             if (!asset) {
                 error = asset.Error();
                 return;
@@ -305,7 +293,8 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
         }
 
         for (usize index = 0; index < volumes.Size(); ++index) {
-            auto asset = AssetIdOf<SparseVolumeTexture>(registry, access, volumes[index]);
+            auto asset =
+                detail::ResolvedAssetId<SparseVolumeTexture>(registry, access, volumes[index]);
             if (!asset) {
                 error = asset.Error();
                 return;
@@ -324,7 +313,8 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
             }
 
             if (!first.Value().IsNull()) {
-                auto asset = AssetIdOf<SparseVolumeTexture>(registry, access, first.Value());
+                auto asset =
+                    detail::ResolvedAssetId<SparseVolumeTexture>(registry, access, first.Value());
                 if (!asset) {
                     error = asset.Error();
                     return;
@@ -334,10 +324,11 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
             }
         }
 
-        // subsurface profile 칸과 override다(Renderer 32.6.12절 — 칸 수 = 쿠킹 데이터 검증의
+        // subsurface·toon profile 칸과 override다(Renderer 32.6.12절 — 칸 수 = 쿠킹 데이터 검증의
         // profile 표 크기).
-        if (auto profiles = BuildMaterialProfileTable(
-                registry, access, owner.subsurfaceProfiles.View(), object, storage.profiles);
+        if (auto profiles =
+                BuildMaterialProfileTable(registry, access, owner.subsurfaceProfiles.View(),
+                                          owner.toonProfiles.View(), object, storage.profiles);
             !profiles) {
             error = profiles.Error();
             return;
@@ -353,6 +344,7 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
 
         desc.parameters = storage.parameters.View();
         desc.subsurfaceProfileCount = static_cast<uint32>(storage.profiles.assets.Size());
+        desc.toonProfileCount = static_cast<uint32>(storage.profiles.toonAssets.Size());
         desc.referencedTextureCount = static_cast<uint32>(storage.textureAssets.Size());
         desc.parameterCollectionCount = static_cast<uint32>(owner.collections.Size());
         desc.referencedSparseVolumeTextureCount =
@@ -388,6 +380,7 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
         }
     }
 
+    AcquireToonPatterns(material, storage);
     entry.info.state = MaterialRenderState::WaitingTextures;
 }
 
@@ -445,7 +438,77 @@ Result<void> MaterialRenderCache::ResolvePostProcess(
     return Result<void>::Success();
 }
 
-bool MaterialRenderCache::TexturesSettled(Entry& entry) noexcept {
+template <class Visitor>
+void MaterialRenderCache::ForEachToonProfile(Storage& storage, Visitor visit) noexcept {
+    for (const SharedPtr<ToonProfileRenderData>& profile : storage.profiles.toonProfiles) {
+        visit(*profile);
+    }
+
+    if (storage.profiles.toonOverrideProfile) {
+        visit(*storage.profiles.toonOverrideProfile);
+    }
+}
+
+void MaterialRenderCache::AcquireToonPatterns(AssetId material, Storage& storage) noexcept {
+    ForEachToonProfile(storage, [this, &material](ToonProfileRenderData& profile) noexcept {
+        for (AssetId& texture : profile.patternAssets) {
+            if (texture.IsNull()) {
+                continue;
+            }
+
+            if (auto acquired = textures_.Acquire(texture); !acquired) {
+                Log::Warning(LogMaterialRenderCache,
+                             "Material {Asset} toon pattern texture {Texture} could not be "
+                             "requested: {Error}; it is drawn without that pattern",
+                             material, texture, ErrorCodeName(acquired.Error()));
+                texture = AssetId{};
+            }
+        }
+    });
+}
+
+bool MaterialRenderCache::ToonPatternsSettled(AssetId material, Storage& storage) noexcept {
+    bool settled = true;
+    ForEachToonProfile(storage, [this, &settled](ToonProfileRenderData& profile) noexcept {
+        for (const AssetId texture : profile.patternAssets) {
+            TextureRenderInfo info;
+            settled = settled && (texture.IsNull() || !textures_.Find(texture, info) ||
+                                  info.state != TextureRenderState::Loading);
+        }
+    });
+    if (!settled) {
+        return false;
+    }
+
+    ForEachToonProfile(storage, [this, &material](ToonProfileRenderData& profile) noexcept {
+        for (uint32 pattern = 0; pattern < ToonProfileRenderData::PatternCount; ++pattern) {
+            const AssetId texture = profile.patternAssets[pattern];
+            render::RenderToonProfileTexture& out = profile.patterns[pattern];
+            out = render::RenderToonProfileTexture{};
+            TextureRenderInfo info;
+            if (texture.IsNull() || !textures_.Find(texture, info) || info.handle.IsNull()) {
+                continue;
+            }
+
+            if (info.dimension != graphics::TextureDimension::Texture2D) {
+                Log::Warning(LogMaterialRenderCache,
+                             "Material {Asset} toon pattern texture {Texture} is not a 2D texture; "
+                             "it is drawn without that pattern",
+                             material, texture);
+                continue;
+            }
+
+            // GPU 텍스처의 크기와 mip 수다(건너뛴 선택 mip을 뺀다).
+            out.texture = render::RenderTextureRef{info.handle.slot};
+            out.width = math::Max(info.width >> info.baseMip, 1u);
+            out.height = math::Max(info.height >> info.baseMip, 1u);
+            out.mips = info.mips > info.baseMip ? info.mips - info.baseMip : 1u;
+        }
+    });
+    return true;
+}
+
+bool MaterialRenderCache::TexturesSettled(AssetId material, Entry& entry) noexcept {
     Storage& storage = *entry.storage;
     if (!storage.textures.TryResize(storage.textureAssets.Size())) {
         return false;
@@ -473,7 +536,7 @@ bool MaterialRenderCache::TexturesSettled(Entry& entry) noexcept {
     }
 
     storage.desc.textures = storage.textures.View();
-    return true;
+    return ToonPatternsSettled(material, storage);
 }
 
 void MaterialRenderCache::Fail(AssetId material, Entry& entry, ErrorCode error) noexcept {
@@ -486,6 +549,10 @@ void MaterialRenderCache::Fail(AssetId material, Entry& entry, ErrorCode error) 
     entry.info.subsurfaceProfileSettings = {};
     entry.info.subsurfaceProfileOverride = AssetId{};
     entry.info.subsurfaceProfileOverrideSettings = nullptr;
+    entry.info.toonProfileAssets = {};
+    entry.info.toonProfiles = {};
+    entry.info.toonProfileOverride = AssetId{};
+    entry.info.toonProfileOverrideData = nullptr;
     entry.info.rootMaterial = AssetId{};
     entry.info.isInstance = false;
     entry.info.baseValues = {};
@@ -508,8 +575,17 @@ void MaterialRenderCache::ReleaseTextures(Entry& entry) noexcept {
         }
     }
 
+    ForEachToonProfile(*entry.storage, [this](const ToonProfileRenderData& profile) noexcept {
+        for (const AssetId texture : profile.patternAssets) {
+            if (!texture.IsNull()) {
+                (void)textures_.Release(texture);
+            }
+        }
+    });
+
     entry.storage->textureAssets.Clear();
     entry.storage->textureErrors.Clear();
+    entry.storage->profiles.Clear();
 }
 
 bool MaterialRenderCache::Find(AssetId material, MaterialRenderInfo& out) const noexcept {

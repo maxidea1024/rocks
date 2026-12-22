@@ -249,6 +249,10 @@ ROCKS_RENDERER_API bool DBufferDecalsSetting() noexcept;
 // RendererGpuDesc::layeredSurfaceStorage에 준다.
 ROCKS_RENDERER_API bool LayeredSurfaceStorageSetting() noexcept;
 
+// 설정 render.toon.profile_resolution 값이다(등록 전이면 기본값 64).
+// RendererGpuDesc::toonProfileResolution에 준다.
+ROCKS_RENDERER_API uint32 ToonProfileResolutionSetting() noexcept;
+
 // 설정 render.deferred.support_primitive_alpha_holdout 값이다(등록 전이면 기본값 — 끔, 46.5절
 // HO2). 호스트가 RendererDesc::supportPrimitiveAlphaHoldout에 준다.
 ROCKS_RENDERER_API bool SupportPrimitiveAlphaHoldoutSetting() noexcept;

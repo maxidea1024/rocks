@@ -630,7 +630,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize MsaaPassCombinationCount = 12 * 2;
         // rect light 텍스처 atlas 채움·축소 PS 둘(32.14절 RS9e2c)이다.
         constexpr usize RectLightAtlasTypeCount = 2;
-        constexpr usize LightProfileAtlasTypeCount = 1;
+        // 광원 profile atlas와 toon profile atlas의 채우기 PS 하나씩이다.
+        constexpr usize ProfileAtlasTypeCount = 2;
         // VoxelConeTracing voxel화 CS 둘(36.5절 VC2b)과 voxel AO CS(36.4a절 VC3b — 모든 경로)다.
         // 6방향 축소 CS(36.6d절 BW5d)를 더한다.
         constexpr usize VoxelizeTypeCount = 7;
@@ -675,7 +676,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             HeightFogTypeCount + DistortionApplyTypeCount + SkyAtmosphereTypeCount +
             PostChainTypeCount + SkyLightCaptureTypeCount + DecalVertexTypeCount +
             SceneColorCopyTypeCount + TranslucencyComposeTypeCount + TranslucentHoldoutTypeCount +
-            MsaaPassCombinationCount + RectLightAtlasTypeCount + LightProfileAtlasTypeCount +
+            MsaaPassCombinationCount + RectLightAtlasTypeCount + ProfileAtlasTypeCount +
             VoxelizeTypeCount + LightShaftTypeCount + VolumetricFogVoxelizeTypeCount +
             VolumetricCloudTypeCount + expected.fsrCombinations + SkyCloudComposeTypeCount +
             EditorPickTypeCount + DebugPrintTypeCount + DepthOfFieldTypeCount +

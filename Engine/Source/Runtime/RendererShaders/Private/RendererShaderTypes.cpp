@@ -37,6 +37,7 @@ constexpr char ScreenSpaceReflectionsTemporalSource[] =
     "/Engine/Private/Deferred/ScreenSpaceReflectionsTemporal.rsf";
 constexpr char RectLightAtlasSource[] = "/Engine/Private/Lighting/RectLightAtlas.rsf";
 constexpr char LightProfileAtlasSource[] = "/Engine/Private/Lighting/LightProfileAtlas.rsf";
+constexpr char ToonProfileAtlasSource[] = "/Engine/Private/Lighting/ToonProfileAtlas.rsf";
 constexpr char SingleLayerWaterCompositeSource[] =
     "/Engine/Private/Deferred/SingleLayerWaterComposite.rsf";
 constexpr char SubsurfaceRecombineSource[] = "/Engine/Private/Deferred/SubsurfaceRecombine.rsf";
@@ -988,6 +989,21 @@ constexpr shader::ShaderTypeDesc MakeLightProfileAtlasPixel() noexcept {
 }
 
 constexpr shader::ShaderTypeDesc LightProfileAtlasFillPixelDesc = MakeLightProfileAtlasPixel();
+
+// toon profile atlas 채우기 PS(Docs/Design/ToonShading 5절 — 두 경로, 퍼뮤테이션 없음)다.
+constexpr shader::ShaderParameterLayout ToonProfileAtlasLayouts[] = {
+    shader::ShaderParameterLayoutOf<ToonProfileAtlasConstants>(),
+    shader::ShaderParameterLayoutOf<ToonProfileAtlasParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeToonProfileAtlasPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        ToonProfileAtlasFillPixelType, ToonProfileAtlasSource, "ToonProfileAtlasFillPixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = ToonProfileAtlasLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc ToonProfileAtlasFillPixelDesc = MakeToonProfileAtlasPixel();
 
 // SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b·32.8.5절 RS9b3c — 정점 입력 축·퍼뮤테이션 없음,
 // 모드는 draw 상수, 렌더 경로 Deferred일 때만).
@@ -2891,6 +2907,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &RectLightAtlasFillPixelDesc,
     &RectLightAtlasFilterPixelDesc,
     &LightProfileAtlasFillPixelDesc,
+    &ToonProfileAtlasFillPixelDesc,
     &SubsurfaceRecombinePixelDesc,
     &SubsurfaceTileMarkComputeDesc,
     &SubsurfaceTileListComputeDesc,

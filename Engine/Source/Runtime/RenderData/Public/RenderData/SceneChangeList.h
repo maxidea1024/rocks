@@ -18,6 +18,7 @@
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <RenderData/RenderSkinBone.h>
 #include <RenderData/RenderSubsurfaceProfileDesc.h>
+#include <RenderData/RenderToonProfileDesc.h>
 #include <RenderData/RenderTerrainDesc.h>
 
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
@@ -131,6 +132,10 @@ struct SceneChangeList {
     // 머티리얼 추가·갱신 앞이라 머티리얼이 같은 packet의 새 profile을 가리킬 수 있다.
     Span<const RenderSubsurfaceProfileAdd> subsurfaceProfileAdds;
     Span<const RenderSubsurfaceProfileUpdate> subsurfaceProfileUpdates;
+    // toon profile 추가·갱신이다(Docs/Design/ToonShading 5절 — 순서 규칙은 subsurface profile과
+    // 같다).
+    Span<const RenderToonProfileAdd> toonProfileAdds;
+    Span<const RenderToonProfileUpdate> toonProfileUpdates;
     // sparse volume texture 추가(렌더러 전역 표 — Docs/Design/Renderer 48.8절 2)다. 머티리얼
     // 추가 앞이라 머티리얼이 같은 packet의 새 SVT를 가리킬 수 있다. 값 교체는 없다(제거 + 추가).
     Span<const RenderSparseVolumeTextureAdd> sparseVolumeTextureAdds;
@@ -150,6 +155,7 @@ struct SceneChangeList {
     Span<const RenderMaterialId> materialRemoves;
     // subsurface profile 제거다. 머티리얼 제거 뒤라 지운 머티리얼이 놓은 profile을 지울 수 있다.
     Span<const RenderSubsurfaceProfileId> subsurfaceProfileRemoves;
+    Span<const RenderToonProfileId> toonProfileRemoves;
     // sparse volume texture 제거다(머티리얼 제거 뒤).
     Span<const RenderSparseVolumeTextureId> sparseVolumeTextureRemoves;
     // sparse volume texture 스트리밍 요청이다(48.9절 2 — SVT 추가 뒤 렌더러 전역 스트리밍 관리자에
@@ -227,19 +233,20 @@ struct SceneChangeList {
 inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
     const bool lists =
         !changes.subsurfaceProfileAdds.IsEmpty() || !changes.subsurfaceProfileUpdates.IsEmpty() ||
-        !changes.materialAdds.IsEmpty() || !changes.materialUpdates.IsEmpty() ||
-        !changes.meshAdds.IsEmpty() || !changes.removes.IsEmpty() || !changes.adds.IsEmpty() ||
-        !changes.transforms.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
-        !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
-        !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
-        !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
-        !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
-        !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
-        !changes.reflectionCaptureAdds.IsEmpty() || !changes.reflectionCaptureUpdates.IsEmpty() ||
-        !changes.decalRemoves.IsEmpty() || !changes.decalAdds.IsEmpty() ||
-        !changes.decalUpdates.IsEmpty() || !changes.localFogVolumeRemoves.IsEmpty() ||
-        !changes.localFogVolumeAdds.IsEmpty() || !changes.localFogVolumeUpdates.IsEmpty() ||
-        !changes.heterogeneousVolumeRemoves.IsEmpty() ||
+        !changes.toonProfileAdds.IsEmpty() || !changes.toonProfileUpdates.IsEmpty() ||
+        !changes.toonProfileRemoves.IsEmpty() || !changes.materialAdds.IsEmpty() ||
+        !changes.materialUpdates.IsEmpty() || !changes.meshAdds.IsEmpty() ||
+        !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.transforms.IsEmpty() ||
+        !changes.flagUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
+        !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
+        !changes.materialRemoves.IsEmpty() || !changes.subsurfaceProfileRemoves.IsEmpty() ||
+        !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
+        !changes.lightUpdates.IsEmpty() || !changes.lightTransforms.IsEmpty() ||
+        !changes.reflectionCaptureRemoves.IsEmpty() || !changes.reflectionCaptureAdds.IsEmpty() ||
+        !changes.reflectionCaptureUpdates.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
+        !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
+        !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||
+        !changes.localFogVolumeUpdates.IsEmpty() || !changes.heterogeneousVolumeRemoves.IsEmpty() ||
         !changes.heterogeneousVolumeAdds.IsEmpty() ||
         !changes.heterogeneousVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
         !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||

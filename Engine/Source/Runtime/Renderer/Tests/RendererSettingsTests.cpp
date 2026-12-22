@@ -165,6 +165,29 @@ TEST(RendererSettings_LayeredSurfaceStorageDefaultOnAndCanBeTurnedOff) {
     CHECK(!render::LayeredSurfaceStorageSetting());
 }
 
+// toon profile atlas 폭은 기본 64이고 desc 기본값과 같다(ToonShading 5절).
+TEST(RendererSettings_ToonProfileResolutionDefaultAndOverride) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::ToonProfileResolutionSetting() == render::DefaultToonProfileResolution);
+        CHECK(render::RendererGpuDesc{}.toonProfileResolution ==
+              render::DefaultToonProfileResolution);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.toon.profile_resolution", "256"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::ToonProfileResolutionSetting() == 256);
+}
+
 // Subsurface 투과 기준 거리는 기본 0.15 m이고 [0.05, 1] 밖 값은 받지 않는다(32.3절 RS9a1).
 TEST(RendererSettings_SubsurfaceTransmittanceDistanceDefaultAndRange) {
     {

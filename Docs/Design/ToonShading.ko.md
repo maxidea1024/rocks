@@ -1,6 +1,6 @@
 # Toon 셰이딩(UE Substrate Toon BSDF 대응)
 
-상태: 설계 확정, TO1 구현 중(개정 1, 2026-12-23). 담당은 렌더 세션이다. [다층 표면](LayeredSurface.ko.md)의 LS-F4다.
+상태: TO1·TO2 구현, TO3 진행 중(개정 2, 2026-12-23). 담당은 렌더 세션이다. [다층 표면](LayeredSurface.ko.md)의 LS-F4다.
 
 ## 1. 목적과 범위
 
@@ -94,7 +94,13 @@ profile 번호는 상수 프로그램 연산 `ToonProfile`이 프레임마다 �
 
 패턴 타일은 바깥 1 texel이 반대쪽을 복사한 테두리다. 그래서 선형 필터가 이어진다. 읽는 좌표는 `원점 + 1 + frac(uv × 크기) × (N − 2)`다. ramp는 `(i + 0.5) / N`에서 값을 구한다.
 
-게임 lane이 ramp마다 513개 표본(j / 512)을 만들어 렌더러에 넘긴다. N이 64·128·256이면 `(i + 0.5) / N`이 늘 표본 위에 있어 보간 오차가 없다. 렌더러가 slice마다 삼각형 하나를 그려 atlas를 굽는다. ramp와 숫자 행은 CPU가 만든 버퍼를 읽고, 패턴 타일은 texture를 표본한다. IES profile·rect light atlas와 같은 방식이고 compute가 없는 경로에서도 돈다. profile이나 texture가 바뀐 slice만 다시 굽는다.
+게임 lane이 ramp마다 513개 표본(j / 512)을 만들어 렌더러에 넘긴다. N이 64·128·256이면 `(i + 0.5) / N`이 늘 표본 위에 있어 보간 오차가 없다. 렌더러가 slice마다 삼각형 하나를 그려 atlas를 굽는다. ramp와 숫자 행은 CPU가 만들어 올린 texture에서 옮기고, 패턴 타일은 texture를 표본한다. IES profile·rect light atlas와 같은 방식이고 compute가 없는 경로에서도 돈다.
+
+atlas는 장면마다 하나이고, 담은 내용(N, profile 목록의 변경 번호, slice마다 읽은 패턴 texture)이 달라진 프레임에 통째로 다시 굽는다. UE와 같다. 읽을 패턴 texture가 하나도 없으면 그리지 않고 CPU 값을 그대로 올린다. 패턴 texture가 아직 준비되지 않았으면 그 세기를 0으로 굽고, 준비된 프레임에 다시 굽는다.
+
+패턴 texture가 타일보다 크면 타일 폭(N − 2)에 가장 가까운 밉을 trilinear로 읽는다.
+
+profile 번호 배정과 사용자 수는 subsurface profile 목록과 같은 코드(`RenderProfileRows`)를 쓴다. 게임 lane 쪽 사용자 수와 추가·제거 순서도 `RenderSceneConnection`의 같은 코드가 맡는다([렌더러](Renderer/) 32.6.12절).
 
 profile은 최대 256개다. 넘치면 오류를 한 번 남기고 0번을 쓴다.
 
@@ -167,4 +173,5 @@ GBuffer decal은 색·노멀·거칠기를 바꾼다. DBuffer decal은 base pass
 
 ## 9. 개정
 
+- 개정 2(2026-12-23): TO2를 구현했다. 5절에 다시 굽는 조건, 패턴이 없는 경우, 밉 선택, 목록 코드 공유를 적었다.
 - 개정 1(2026-12-23): 처음 썼다. UE 5.8 조사, profile·머티리얼·atlas·셰이딩 설계, 결정 TOD1–TOD6, 단계 TO1–TO5.

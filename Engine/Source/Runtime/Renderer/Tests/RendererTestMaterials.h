@@ -58,6 +58,9 @@ struct TestMaterialOptions {
     // profile 표 없이 기본 칸 하나만 둔다(subsurfaceProfiles가 0일 때 — 두 번째 float4 성분 0이
     // 기본 표지의 행/255, instance override만 쓰는 머티리얼).
     bool subsurfaceDefaultOnly = false;
+    // toon profile 칸 수다. 같은 배치로 벡터 1에 칸마다의 행과 기본 표지를 담는다(subsurface
+    // profile 옵션과 함께 쓰지 않는다).
+    uint32 toonProfiles = 0;
 };
 
 // 쿠킹 머티리얼 하나(Material의 parameters·artifacts·formatArtifacts)다.
@@ -109,17 +112,21 @@ struct TestMaterial {
         artifact.floatVectors = 1;
         ready = ready && artifact.program.TryPushBack(constant).IsOk() &&
                 artifact.constants.TryPushBack(slot).IsOk();
-        if (options.subsurfaceProfiles != 0 || options.subsurfaceDefaultOnly) {
+        const bool toon = options.toonProfiles != 0;
+        if (options.subsurfaceProfiles != 0 || options.subsurfaceDefaultOnly || toon) {
             artifact.floatVectors = 2;
             subsurfaceProfileCount = options.subsurfaceProfiles;
-            for (uint32 index = 0; index <= options.subsurfaceProfiles; ++index) {
+            toonProfileCount = options.toonProfiles;
+            const uint32 profileCount = toon ? options.toonProfiles : options.subsurfaceProfiles;
+            for (uint32 index = 0; index <= profileCount; ++index) {
                 material::MaterialConstantInstruction profile;
-                profile.op = material::MaterialConstantOp::SubsurfaceProfile;
+                profile.op = toon ? material::MaterialConstantOp::ToonProfile
+                                  : material::MaterialConstantOp::SubsurfaceProfile;
                 profile.components = 1;
                 profile.immediates[material::MaterialConstantTableImmediate] =
-                    index < options.subsurfaceProfiles
-                        ? index
-                        : material::DefaultSubsurfaceProfileReference;
+                    index < profileCount ? index
+                    : toon               ? material::DefaultToonProfileReference
+                                         : material::DefaultSubsurfaceProfileReference;
                 material::MaterialConstantSlot profileSlot;
                 profileSlot.vector = 1;
                 profileSlot.firstComponent = static_cast<uint8>(index);
@@ -160,6 +167,7 @@ struct TestMaterial {
         desc.parameterCollectionCount = collectionCount;
         desc.textures = textures.View();
         desc.subsurfaceProfileCount = subsurfaceProfileCount;
+        desc.toonProfileCount = toonProfileCount;
         return desc;
     }
 
@@ -170,6 +178,7 @@ struct TestMaterial {
     uint32 referencedTextureCount = 0;
     uint32 collectionCount = 0;
     uint32 subsurfaceProfileCount = 0;
+    uint32 toonProfileCount = 0;
     bool ready = false;
 };
 

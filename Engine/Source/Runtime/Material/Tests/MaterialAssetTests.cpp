@@ -30,7 +30,6 @@
 #include <Material/SubsurfaceProfile.h>
 #include <Material/ToonProfile.generated.h>
 #include <Material/ToonProfile.h>
-#include <Material/ToonProfileDefaults.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.generated.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
@@ -45,6 +44,7 @@
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.h>
+#include <MaterialSchema/ToonProfileDefaults.h>
 #include <ObjectSerialization/StructRecord.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
@@ -1730,7 +1730,7 @@ TEST(Material_ToonProfileRoundTrip) {
 // 기본 ramp 값이다(UE ToonProfile.cpp 생성자): 계단의 평평한 곳과 바깥 끝을 본다.
 TEST(Material_ToonDefaultRamps) {
     const auto diffuse = [](float at) noexcept {
-        return EvaluateToonRampKeys(ToonDefaultDiffuseRamp(), at);
+        return material::EvaluateToonRampKeys(material::ToonDefaultDiffuseRamp(), at);
     };
     CHECK(diffuse(-1.0f) == 0.0f);
     CHECK(diffuse(0.1f) == 0.0f);
@@ -1738,9 +1738,9 @@ TEST(Material_ToonDefaultRamps) {
     CHECK(diffuse(0.6f) == 0.5f);
     CHECK(diffuse(0.9f) == 0.75f);
     CHECK(diffuse(2.0f) == 1.0f);
-    CHECK(EvaluateToonRampKeys(ToonDefaultSpecularRamp(), 0.25f) == 0.0f);
-    CHECK(EvaluateToonRampKeys(ToonDefaultSpecularRamp(), 0.75f) == 1.0f);
-    CHECK(EvaluateToonRampKeys(ToonDefaultLinearRamp(), 0.5f) == 0.5f);
+    CHECK(material::EvaluateToonRampKeys(material::ToonDefaultSpecularRamp(), 0.25f) == 0.0f);
+    CHECK(material::EvaluateToonRampKeys(material::ToonDefaultSpecularRamp(), 0.75f) == 1.0f);
+    CHECK(material::EvaluateToonRampKeys(material::ToonDefaultLinearRamp(), 0.5f) == 0.5f);
 }
 
 #if ROCKS_WITH_EDITOR_DATA

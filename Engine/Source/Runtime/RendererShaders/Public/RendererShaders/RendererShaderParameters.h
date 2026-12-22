@@ -279,6 +279,26 @@ struct alignas(16) LightProfileAtlasParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> sourceTexture;
 };
 
+// toon profile atlas 채우기 PS의 draw 상수다(Docs/Design/ToonShading 5절). Renderer
+// ToonProfileAtlasGpu가 채운다.
+ROCKS_SHADER_PARAMETERS(Name = "ToonProfileAtlas", RootConstants)
+struct alignas(16) ToonProfileAtlasConstants {
+    // x = atlas 폭 N, y = 행 texture에서 이 slice의 첫 행이다.
+    shader::ShaderInt4 atlas;
+    // 읽을 밉이다(x = 확산 offset, y = 반사 offset, z = 빗금).
+    shader::ShaderFloat4 patternMips;
+};
+
+// toon profile atlas 채우기 PS의 자원이다(엔진 타입 ToonProfileAtlasFillPixel). 행 texture는 정수
+// Load로, 패턴 셋은 trilinear wrap으로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "ToonProfileAtlasResources")
+struct alignas(16) ToonProfileAtlasParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> diffuseOffsetTexture;
+    GraphTextureParameter<shader::ShaderTexture2D<>> specularOffsetTexture;
+    GraphTextureParameter<shader::ShaderTexture2D<>> hatchingTexture;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<>> profileRows;
+};
+
 // sky light 셰이딩 상수 slot `SkyLight`다(Renderer 30.2절 RS7a2 — 장면마다 블록 하나, HLSL 이름은
 // 멤버 이름 그대로).
 ROCKS_SHADER_PARAMETERS(Name = "SkyLight")

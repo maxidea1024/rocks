@@ -43,6 +43,12 @@ constinit cvar::BootCVar<int32> DBufferDecalsVar =
               "those decals out of Forward+ views (UE r.DBuffer).")
         .Range(0, 1);
 
+constinit cvar::BootCVar<int32> ToonProfileResolutionVar =
+    cvar::Boot("render.toon.profile_resolution", 64)
+        .Help("Width of the toon profile atlas: samples per ramp and size of the ramp offset and "
+              "hatching pattern tiles. Rounded up to 64, 128 or 256.")
+        .Range(64, 256);
+
 constinit cvar::BootCVar<int32> LayeredSurfaceStorageVar =
     cvar::Boot("render.layered.storage", 1)
         .Help("How Deferred views store surfaces when the cooked shaders have both forms: 1 keeps "
@@ -1916,6 +1922,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
     return context.Register(
         renderer_settings_detail::DepthPrepassVar, renderer_settings_detail::DBufferDecalsVar,
         renderer_settings_detail::LayeredSurfaceStorageVar,
+        renderer_settings_detail::ToonProfileResolutionVar,
         renderer_settings_detail::SupportPrimitiveAlphaHoldoutVar,
         renderer_settings_detail::MsaaCountVar, renderer_settings_detail::RenderPathVar,
         renderer_settings_detail::ScreenPercentageVar,
@@ -2517,6 +2524,10 @@ bool DepthPrepassSetting() noexcept {
 
 bool DBufferDecalsSetting() noexcept {
     return renderer_settings_detail::DBufferDecalsVar.Get() != 0;
+}
+
+uint32 ToonProfileResolutionSetting() noexcept {
+    return static_cast<uint32>(renderer_settings_detail::ToonProfileResolutionVar.Get());
 }
 
 bool LayeredSurfaceStorageSetting() noexcept {

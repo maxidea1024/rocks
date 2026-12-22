@@ -37,6 +37,7 @@
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
+#include <Renderer/RenderToonProfileTable.h>
 #include <Renderer/SparseVolumeTextureStreaming.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowSetup.h>
@@ -568,6 +569,11 @@ public:
         return subsurfaceProfiles_;
     }
 
+    // toon profile 표다(Docs/Design/ToonShading 5절 — 렌더러 전역, 머티리얼이 행을 쓴다).
+    const RenderToonProfileTable& ToonProfiles() const noexcept {
+        return toonProfiles_;
+    }
+
     // atlas를 만드는 쪽(RendererGpu — 바뀐 행을 반영한 뒤 비운다)이 쓰는 테이블이다.
     RenderSubsurfaceProfileTable& SubsurfaceProfiles() noexcept {
         return subsurfaceProfiles_;
@@ -889,10 +895,10 @@ private:
     void RemoveMeshes(const SceneChangeList& changes) noexcept;
     Result<void> AddAndUpdateMaterials(const SceneChangeList& changes) noexcept;
     void RemoveMaterials(const SceneChangeList& changes) noexcept;
-    // subsurface profile 추가·갱신(머티리얼 추가 앞)과 제거(머티리얼 제거 뒤)다(32.6.5절). 계약
-    // 위반은 그 change만 무시한다(Error 로그, materialContractViolations_). 오류: 할당 실패.
-    Result<void> AddAndUpdateSubsurfaceProfiles(const SceneChangeList& changes) noexcept;
-    void RemoveSubsurfaceProfiles(const SceneChangeList& changes) noexcept;
+    // subsurface·toon profile 추가·갱신(머티리얼 추가 앞)과 제거(머티리얼 제거 뒤)다(32.6.5절).
+    // 계약 위반은 그 change만 무시한다(Error 로그, materialContractViolations_). 오류: 할당 실패.
+    Result<void> AddAndUpdateProfiles(const SceneChangeList& changes) noexcept;
+    void RemoveProfiles(const SceneChangeList& changes) noexcept;
     // SVT를 표에 넣고 스트리밍 관리자에 Track한다(48.8절 2·48.9절 3). consumed는 처리한 추가 수다
     // (그 소스는 관리자가 갖거나 여기서 놓았다 — 남은 추가의 소스는 ApplyFrame이 놓는다). 오류:
     // 할당 실패.
@@ -969,6 +975,7 @@ private:
     // 머티리얼 테이블이 행을 읽고 사용자 수를 잡으므로 머티리얼 테이블보다 먼저 만들고 나중에
     // 지운다.
     RenderSubsurfaceProfileTable subsurfaceProfiles_;
+    RenderToonProfileTable toonProfiles_;
     SubsurfaceSamplingChannel subsurfaceSamplingChannel_ =
         SubsurfaceSamplingChannel::MaxMeanFreePath;
     uint32 maxAnisotropy_ = 0;
