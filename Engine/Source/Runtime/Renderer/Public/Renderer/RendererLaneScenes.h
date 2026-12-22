@@ -137,6 +137,12 @@ public:
         renderer_.SetPostChainSettings(settings);
     }
 
+    // 볼륨 구름 설정을 준다(44.5f절 VC6h2 — 호스트가 게임 lane에서
+    // VolumetricCloudSettingsFromCVars()로 만들어 lane packet에 싣고 Record 전에 이것을 부른다).
+    void SetVolumetricCloudSettings(const VolumetricCloudSettings& settings) noexcept {
+        renderer_.SetVolumetricCloudSettings(settings);
+    }
+
     const Renderer& GetRenderer() const noexcept {
         return renderer_;
     }

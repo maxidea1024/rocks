@@ -496,13 +496,16 @@ void ApplyVolumetricCloudOnTranslucent(HeightFogConstants& constants,
 }
 
 Vec4d VolumetricCloudOverTranslucentFog(const Vec4d& fog, const Vec4d& cloud, double cloudFrontKm,
-                                        double distanceKm, double softKm) noexcept {
+                                        double cloudTraceKm, double distanceKm,
+                                        double softKm) noexcept {
     const double inside = distanceKm - cloudFrontKm;
     if (!(inside > 0.0)) {
         return fog;
     }
 
-    const double blend = math::Clamp(inside / softKm, 0.0, 1.0);
+    // 구름 버퍼는 추적 깊이까지 쌓은 값이다. 표면이 그 끝에 가까우면 거의 다 덮는다.
+    const double span = math::Max(cloudTraceKm, distanceKm) - cloudFrontKm;
+    const double blend = math::Clamp(inside / math::Min(softKm, span), 0.0, 1.0);
     // 위 = lerp((0, 0, 0, 1), 구름, 섞음)이고, 다른 안개는 구름 아래에 둔다(구름 버퍼에는 이미
     // 안개·AP가 들었다 — UE 근사).
     const Vec4d over(cloud.x * blend, cloud.y * blend, cloud.z * blend,

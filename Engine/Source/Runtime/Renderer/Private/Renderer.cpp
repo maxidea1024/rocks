@@ -1511,8 +1511,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                 continue;
             }
 
-            LightShaftParameters parameters =
-                ComputeLightShaftParameters(result.view, light, lightShaft_.downsampleFactor);
+            LightShaftParameters parameters = ComputeLightShaftParameters(
+                result.view, light, lightShaft_.downsampleFactor, result.lightShaftTemporal);
             parameters.light = shaftLights.IdOf(row);
             if (!parameters.visible) {
                 continue;

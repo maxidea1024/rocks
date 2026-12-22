@@ -40,16 +40,16 @@ double OnTranslucentHalf(const rocks::Array<rocks::uint8>& bytes, rocks::usize i
 rocks::Vec4d OnTranslucentRgba(const rocks::Array<rocks::uint8>& bytes, rocks::int32 width,
                                rocks::int32 x, rocks::int32 y) noexcept {
     const rocks::usize pixel = static_cast<rocks::usize>(y) * width + x;
-    return rocks::Vec4d(OnTranslucentHalf(bytes, pixel * 4),
-                        OnTranslucentHalf(bytes, pixel * 4 + 1),
-                        OnTranslucentHalf(bytes, pixel * 4 + 2),
-                        OnTranslucentHalf(bytes, pixel * 4 + 3));
+    return rocks::Vec4d(
+        OnTranslucentHalf(bytes, pixel * 4), OnTranslucentHalf(bytes, pixel * 4 + 1),
+        OnTranslucentHalf(bytes, pixel * 4 + 2), OnTranslucentHalf(bytes, pixel * 4 + 3));
 }
 
 // 구름 버퍼 표본이다(휘도는 저장 값 — 노출 배율이 곱해진 값, 앞 깊이 km).
 struct OnTranslucentCloud {
     rocks::Vec4d color;
     double frontKm = 0.0;
+    double traceKm = 0.0;
 };
 
 // 장면 UV(u, v)의 구름 표본이다(셰이더 CloudOverTranslucentFog와 같다 — 설명은 파일 주석).
@@ -91,6 +91,13 @@ OnTranslucentCloud OnTranslucentSample(const VolumetricCloudSceneReadback& run, 
     };
     out.frontKm = rocks::math::Min(rocks::math::Min(front(x0, y0), front(x1, y0)),
                                    rocks::math::Min(front(x0, y1), front(x1, y1)));
+    // g는 추적 깊이다. 판 뒤는 하늘이라 넷의 최소가 판 거리보다 멀다.
+    const auto trace = [&](rocks::int32 x, rocks::int32 y) noexcept {
+        return OnTranslucentHalf(run.cloudDepth,
+                                 (static_cast<rocks::usize>(y) * width + x) * 2 + 1);
+    };
+    out.traceKm = rocks::math::Min(rocks::math::Min(trace(x0, y0), trace(x1, y0)),
+                                   rocks::math::Min(trace(x0, y1), trace(x1, y1)));
     return out;
 }
 
@@ -165,9 +172,9 @@ void CheckVolumetricCloudOnTranslucentScene(
             const OnTranslucentCloud cloud =
                 OnTranslucentSample(covered, pixelX / covered.size.x, pixelY / covered.size.y);
             const rocks::Vec4d overA = rocks::render::VolumetricCloudOverTranslucentFog(
-                noFog, cloud.color, cloud.frontKm, distanceKm, coveredSoftKm);
+                noFog, cloud.color, cloud.frontKm, cloud.traceKm, distanceKm, coveredSoftKm);
             const rocks::Vec4d overB = rocks::render::VolumetricCloudOverTranslucentFog(
-                noFog, cloud.color, cloud.frontKm, distanceKm, softSoftKm);
+                noFog, cloud.color, cloud.frontKm, cloud.traceKm, distanceKm, softSoftKm);
             const rocks::Vec4d a = OnTranslucentRgba(covered.color, covered.size.x, x, y);
             const rocks::Vec4d b = OnTranslucentRgba(soft.color, soft.size.x, x, y);
             const double overDelta[3] = {overA.x - overB.x, overA.y - overB.y, overA.z - overB.z};
@@ -179,8 +186,7 @@ void CheckVolumetricCloudOnTranslucentScene(
             bool match = true;
             for (int channel = 0; channel < 3; ++channel) {
                 const double color = emissive[channel] * exposure;
-                const double expected =
-                    alpha * (color * (overA.w - overB.w) + overDelta[channel]);
+                const double expected = alpha * (color * (overA.w - overB.w) + overDelta[channel]);
                 const double tolerance =
                     OnTranslucentRelative * alpha * (overMagnitude[channel] + color) +
                     OnTranslucentAbsolute * exposure +

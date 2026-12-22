@@ -314,7 +314,8 @@ float4 HeterogeneousVolumeOverTranslucentFog(float4 fog, float2 svPosition, floa
 // 안개(rgb 노출 배율 곱하기 전, a 투과율) 위에 자기 앞 구름을 덮는다(44.5f절 VC6h2 — UE
 // GetCloudLuminanceTransmittanceOverFog, VolumetricCloudCommon.ush:76–117). viewUv는 view 안 UV,
 // distanceCm는 카메라 → 표면 거리다. 앞 깊이는 Gather 넷의 최소다(bilinear 재투영 꼬리를 피한다 —
-// UE). 구름 버퍼에는 이미 안개·AP가 들어 있어 다른 안개는 구름 아래에 둔다(UE 근사).
+// UE). 구름 버퍼에는 이미 안개·AP가 들어 있어 다른 안개는 구름 아래에 둔다(UE 근사). 덮는 거리는 구름이 실제로 추적된
+// 구간(앞 깊이 → 추적 깊이)을 넘지 않는다: 바로 뒤에 불투명 물체가 있는 유리는 그 물체와 같은 양을 받는다.
 float4 CloudOverTranslucentFog(float4 fog, float2 viewUv, float distanceCm) {
     const float2 uv = min(viewUv, cloudOnTranslucent.zw);
     const float4 front = cloudOnTranslucentDepth.Gather(cloudOnTranslucentDepthSampler, uv);
@@ -324,7 +325,12 @@ float4 CloudOverTranslucentFog(float4 fog, float2 viewUv, float distanceCm) {
     if (insideKm > 0.0) {
         float4 cloud = cloudOnTranslucentColor.Sample(cloudOnTranslucentColorSampler, uv);
         cloud.rgb /= preExposure;
-        const float4 over = lerp(float4(0.0, 0.0, 0.0, 1.0), cloud, saturate(insideKm / cloudOnTranslucent.y));
+        const float distanceKm = distanceCm * 0.00001;
+        const float4 traced =
+            max(cloudOnTranslucentDepth.GatherGreen(cloudOnTranslucentDepthSampler, uv), distanceKm.xxxx);
+        const float spanKm = min(min(traced.x, traced.y), min(traced.z, traced.w)) - (distanceKm - insideKm);
+        const float4 over =
+            lerp(float4(0.0, 0.0, 0.0, 1.0), cloud, saturate(insideKm / min(cloudOnTranslucent.y, spanKm)));
         result = float4(over.rgb + fog.rgb * over.a, over.a * fog.a);
     }
 

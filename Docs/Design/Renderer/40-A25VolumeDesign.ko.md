@@ -393,9 +393,11 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
 - **렌더 데이터.** `RenderLightDesc`에 같은 값을 둔다(directional만 의미가 있다): 가림 켬·어둡기·깊이 범위, 광원 축 방향(world 단위 벡터 — 덮어쓰기가 없으면 광원 쪽 방향), bloom 켬·배율·문턱·최대 밝기·tint(선형)다. 게임 lane의 광원 읽기가 채운다.
 - **CVar(UE 기본값).** `render.light_shaft.quality`(1, 0/1 — UE `r.LightShaftQuality`), `.allow_taa`(1 — `r.LightShaftAllowTAA`, LS1c), `.downsample_factor`(2, [1, 8]), `.blur_passes`(3, [0, 16] — UE는 상한 없음, 주의), `.first_pass_distance`(0.1, [0, 1])다. 흐림 표본 수 12는 셰이더 상수다(UE `r.LightShaftNumSamples`는 읽기 전용 — 셰이더 define). `r.LightShaftRenderToSeparateTranslucency`(0)는 두지 않는다(주의 — 장면 색에 더한다).
 - **켜는 조건.** 설정이 켜져 있고 view에 조명이 있으며(Unlit·Wireframe 등은 끈다 — UE Lighting show flag), directional 광원이고, 광원 화면 위치의 w > 0이다(광원이 카메라 앞).
-  - 광원 위치는 카메라 + 광원 축 방향 × 2097152 cm(UE `WORLD_MAX`)이다. 화면 위치는 view의 world → clip 행렬(jitter 포함 — UE `View.WorldToScreen`)로 구한다.
+  - 광원 위치는 카메라 + 광원 축 방향 × 2097152 cm(UE `WORLD_MAX`)이다. 화면 위치는 view의 world → clip 행렬로 구한다. 광선 축 TAA(LS1c)를 쓰는 view는 jitter 없는 행렬, 아니면 jitter 포함 행렬(UE `View.WorldToScreen`)이다.
+  - UE는 늘 jitter 포함이다. 광선 축 TAA의 결과는 jitter가 빠진 자리에 있으므로 원점만 jitter를 따라가면 둘이 최대 반 픽셀 어긋난다. 방사 흐림은 그 어긋남을 (빛무리 반지름 ÷ 해 원반 반지름)배로 키워, 해 둘레 빛무리가 프레임마다 몇 픽셀씩 튄다(개정 642, 2026-12-23 — SkyCarrier 데모 1280 × 720에서 이웃 프레임 사이 최대 7 픽셀을 쟀다).
 - **자원.** 다운샘플 크기 = ceil(view 크기 / downsample_factor)다. 형식은 RG11B10Ufloat다(UE `PF_FloatRGB`). 가림 결과 없음은 1×1 흰색이다(UE `GetWhiteDummy`).
-- **셰이더(UE 식 그대로 — `Lighting/LightShaft.rsf`).**
+- **셰이더(UE 식 — `Lighting/LightShaft.rsf`, 다운샘플 표본만 다르다).**
+  - 다운샘플 표본은 출력 texel 중심에서 ±1/4 texel인 장면 texel 넷이다. 가림 mask·bloom(거리 mask 포함)을 표본마다 구해 평균하고, edge·원점 mask는 texel 중심에서 한 번 곱한다. UE는 점 표본 하나다. 배율이 짝수면 texel 중심이 장면 texel 경계라 표본 하나는 늘 한쪽으로 장면 반 픽셀 치우치고, 방사 흐림이 그것을 키워 빛무리가 해에서 약 10 픽셀 어긋난다(2026-12-23 모의 계산 — 넷이면 약 1.5 픽셀).
   - 매개변수: 흐림 원점(텍스처 공간 — UE `TextureSpaceBlurOrigin`), 종횡비와 역수, UV 최소·최대(bilinear 안전 — UE `UVViewportBilinearMin·Max`), (1/깊이 범위, bloom 배율, 1, 가림 어둡기), (tint, 문턱), 최대 밝기, 흐림 (표본 수, 첫 pass 거리, pass 번호)다.
   - 다운샘플(가림): 장면 view 깊이 d로 mask = saturate(d / 깊이 범위)다. edge = (1 − 8·u(1 − u)·v(1 − v))⁴(정규화 view UV)이고, 출력 x = max(mask, edge)다.
   - 다운샘플(bloom): 휘도 L = max(dot(C, (0.3, 0.59, 0.11)), 6.10352e-5), 조정 = clamp(L − 문턱, 0, 최대 밝기), bloom = 배율 × C / L × 조정 × 2다. 거리 mask = saturate((d − 0.5·범위) / 범위), 원점 mask = 1 − saturate(2·|원점 − uv·역종횡비|)다. 출력 rgb = bloom × tint × 거리 mask × (1 − edge) × 원점 mask²다. C는 pre-exposure가 곱해진 장면 색이다(UE와 같다).

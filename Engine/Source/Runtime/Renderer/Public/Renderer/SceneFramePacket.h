@@ -8,6 +8,7 @@
 #include <Renderer/SparseVolumeTextureStreamingSettings.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
 #include <Renderer/TerrainRenderSettings.h>
+#include <Renderer/VolumetricCloud.h>
 
 namespace rocks::render {
 
@@ -28,6 +29,8 @@ struct SceneFrameSettings {
     TerrainRenderSettings terrain;
     // 후처리 사슬 설정이다(PostChainSettingsFromCVars).
     PostChainSettings postChain;
+    // 볼륨 구름 설정이다(VolumetricCloudSettingsFromCVars).
+    VolumetricCloudSettings volumetricCloud;
 };
 
 // 게임 lane이 RenderLane::SubmitFrame으로 넘기는 장면 프레임 packet이다(41.6c절 RS14c). 목록은

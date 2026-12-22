@@ -6,6 +6,7 @@
 #include <RenderData/ViewDesc.h>
 #include <Renderer/LightShaft.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/TemporalAA.h>
 #include <TestSupport/Test.h>
 
 // LS1a 시험이다(Docs/Design/Renderer 40.5g절): 셰이더 값(크기·종횡비·UV 범위·흐림 원점·광원 앞
@@ -94,6 +95,60 @@ TEST(Renderer_LightShaftParameters) {
     sun.direction = Vec3d(1.0, 0.3, 0.2).TryNormalize().Value();
     const LightShaftParameters corner = render::ComputeLightShaftParameters(wide, sun, 2);
     CHECK(corner.visible && corner.blurOrigin.x > 0.5 && corner.blurOrigin.y < 0.25);
+}
+
+// TAA jitter: 광선 축 TAA를 거치면 원점은 jitter와 무관하다(TAA 결과가 jitter 없는 자리에 있다).
+// 거치지 않으면 장면과 함께 jitter만큼 움직인다.
+TEST(Renderer_LightShaftOriginJitter) {
+    RenderView view = MakeShaftView(ShaftWideWidth, ShaftWideHeight);
+    const RenderLightDesc sun = MakeSun(Vec3d(1.0, 0.1, 0.1).TryNormalize().Value());
+    const LightShaftParameters still = render::ComputeLightShaftParameters(view, sun, 2, true);
+    REQUIRE(render::ApplyTemporalJitter(view, Vec2d(0.5, -0.25), 1, 8));
+    const LightShaftParameters temporal = render::ComputeLightShaftParameters(view, sun, 2, true);
+    CHECK(temporal.blurOrigin == still.blurOrigin);
+    const LightShaftParameters plain = render::ComputeLightShaftParameters(view, sun, 2, false);
+    CHECK(math::Abs(plain.blurOrigin.x - still.blurOrigin.x - 0.5 / ShaftWideWidth) < 1.0e-6);
+    CHECK(math::Abs(plain.blurOrigin.y - still.blurOrigin.y + 0.25 / ShaftWideHeight * 0.5) <
+          1.0e-6);
+}
+
+// 다운샘플 표본: 배율 2의 texel 하나는 장면 texel 2 × 2를 같은 몫으로 읽는다. 밝은 texel이 넷 중
+// 어디에 있어도 값이 같아야 한다(한쪽으로 치우치지 않는다).
+TEST(Renderer_LightShaftDownsampleTaps) {
+    SystemAllocator allocator;
+    const RenderView view = MakeShaftView(ShaftSquareSize, ShaftSquareSize);
+    const LightShaftParameters parameters =
+        render::ComputeLightShaftParameters(view, MakeSun(Vec3d(1.0, 0.0, 0.0)), 2);
+    const usize count = static_cast<usize>(ShaftSquareSize * ShaftSquareSize);
+    Array<Vec3d> colors(allocator);
+    Array<double> depths(allocator);
+    REQUIRE(colors.TryResize(count) && depths.TryResize(count));
+    for (double& depth : depths) {
+        depth = 100000.0;
+    }
+
+    LightShaftImage low(allocator);
+    double full = 0.0;
+    for (int32 tap = 0; tap < 5; ++tap) {
+        for (Vec3d& color : colors) {
+            color = tap == 4 ? Vec3d(1.0, 1.0, 1.0) : Vec3d();
+        }
+
+        if (tap < 4) {
+            colors[static_cast<usize>((32 + tap / 2) * ShaftSquareSize + 32 + tap % 2)] =
+                Vec3d(1.0, 1.0, 1.0);
+        }
+
+        REQUIRE(render::LightShaftDownsampleBloom(parameters, colors.View(), depths.View(),
+                                                  view.renderSize, low));
+        const double value = ShaftTexel(low, 16, 16).x;
+        CHECK(value > 0.0);
+        if (tap == 0) {
+            full = value * 4.0;
+        } else {
+            CHECK(ShaftNear(value, tap == 4 ? full : full * 0.25));
+        }
+    }
 }
 
 // 다운샘플(가림): 깊이 × 역범위를 0–1로 자른 값과 edge mask 중 큰 값이다. 가운데 texel은 깊이

@@ -1278,23 +1278,33 @@ TEST(Renderer_VolumetricCloudOverTranslucentFog) {
     const Vec4d fog(0.1, 0.2, 0.3, 0.5);
     const Vec4d cloud(0.4, 0.6, 0.8, 0.25);
     // 앞이거나 같은 깊이다.
-    const Vec4d front = render::VolumetricCloudOverTranslucentFog(fog, cloud, 2.0, 1.5, 0.5);
+    const Vec4d front = render::VolumetricCloudOverTranslucentFog(fog, cloud, 2.0, 40.0, 1.5, 0.5);
     CHECK(front.x == fog.x && front.y == fog.y && front.z == fog.z && front.w == fog.w);
-    const Vec4d same = render::VolumetricCloudOverTranslucentFog(fog, cloud, 2.0, 2.0, 0.5);
+    const Vec4d same = render::VolumetricCloudOverTranslucentFog(fog, cloud, 2.0, 40.0, 2.0, 0.5);
     CHECK(same.w == fog.w && same.x == fog.x);
     // 다 덮음(안쪽 1 km ≥ soft 0.5): rgb = 구름 + 안개 × 구름 T, T = 구름 T × 안개 T다.
-    const Vec4d full = render::VolumetricCloudOverTranslucentFog(fog, cloud, 2.0, 3.0, 0.5);
+    const Vec4d full = render::VolumetricCloudOverTranslucentFog(fog, cloud, 2.0, 40.0, 3.0, 0.5);
     CHECK(CloudNear(full.x, 0.4 + 0.1 * 0.25) && CloudNear(full.y, 0.6 + 0.2 * 0.25) &&
           CloudNear(full.z, 0.8 + 0.3 * 0.25) && CloudNear(full.w, 0.25 * 0.5));
     // 반 덮음(안쪽 0.25 km): 위 = (구름 rgb / 2, 1 − (1 − 0.25) / 2)다.
-    const Vec4d half = render::VolumetricCloudOverTranslucentFog(fog, cloud, 2.0, 2.25, 0.5);
+    const Vec4d half = render::VolumetricCloudOverTranslucentFog(fog, cloud, 2.0, 40.0, 2.25, 0.5);
     const double overT = 1.0 - 0.75 * 0.5;
     CHECK(CloudNear(half.x, 0.2 + 0.1 * overT) && CloudNear(half.z, 0.4 + 0.3 * overT) &&
           CloudNear(half.w, overT * 0.5));
     // 구름 없는 버퍼(0, 0, 0, 1)는 덮어도 그대로다(dummy).
-    const Vec4d empty =
-        render::VolumetricCloudOverTranslucentFog(fog, Vec4d(0.0, 0.0, 0.0, 1.0), 0.0, 3.0, 0.5);
+    const Vec4d empty = render::VolumetricCloudOverTranslucentFog(fog, Vec4d(0.0, 0.0, 0.0, 1.0),
+                                                                  0.0, 40.0, 3.0, 0.5);
     CHECK(CloudNear(empty.x, fog.x) && CloudNear(empty.w, fog.w));
+    // 구름 속 100 m 앞 유리다. 바로 뒤가 불투명(추적 끝 = 표면)이면 soft가 0.5 km여도 다 덮고, 추적
+    // 끝이 표면보다 가까운 이웃 텍셀이어도 같다. 추적 구간의 절반이면 반만 덮는다.
+    const Vec4d backed = render::VolumetricCloudOverTranslucentFog(fog, cloud, 0.04, 0.1, 0.1, 0.5);
+    CHECK(CloudNear(backed.x, full.x) && CloudNear(backed.w, full.w));
+    const Vec4d nearer =
+        render::VolumetricCloudOverTranslucentFog(fog, cloud, 0.04, 0.07, 0.1, 0.5);
+    CHECK(CloudNear(nearer.x, full.x) && CloudNear(nearer.w, full.w));
+    const Vec4d middle =
+        render::VolumetricCloudOverTranslucentFog(fog, cloud, 0.04, 0.16, 0.1, 0.5);
+    CHECK(CloudNear(middle.x, half.x) && CloudNear(middle.w, half.w));
 }
 
 // 늦은 안개의 반투명 위 구름 조건(44.5f절 VC6h3 — UE

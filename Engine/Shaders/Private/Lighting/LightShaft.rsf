@@ -22,6 +22,11 @@ static const float LightShaftBloomOriginScale = 2.0;
 static const float LightShaftOcclusionOriginScale = 0.2;
 static const float LightShaftBloomDepthStart = 0.5;
 static const uint LightShaftBlurSampleCount = 12u;
+// 다운샘플 표본 넷이다(출력 texel 중심 기준, 출력 texel 단위). 짝수 배율의 texel 중심은 장면 texel 경계라 표본 하나면
+// 반 픽셀 치우치고, 방사 흐림이 그 치우침을 키운다(40.5g절 — UE는 점 표본 하나).
+static const float2 LightShaftTaps[4] = {float2(-0.25, -0.25), float2(0.25, -0.25), float2(-0.25, 0.25),
+                                         float2(0.25, 0.25)};
+static const float LightShaftTapWeight = 0.25;
 
 float2 LightShaftOutputUv(float2 svPosition) {
     return (svPosition - LightShaft.outputRect.xy) * LightShaft.outputRect.zw;
@@ -48,24 +53,34 @@ float LightShaftOriginDistance(float2 uv) {
 
 float4 LightShaftDownsampleOcclusionPixel(float4 svPosition : SV_Position) : SV_Target0 {
     const float2 uv = LightShaftOutputUv(svPosition.xy);
-    const float depth = ConvertFromDeviceZ(sceneDepth.Load(LightShaftSceneTexel(uv)));
-    const float mask = saturate(depth * LightShaft.originAndScales.z);
+    float mask = 0.0;
+    [unroll] for (uint tap = 0u; tap < 4u; ++tap) {
+        const float2 tapUv = LightShaftOutputUv(svPosition.xy + LightShaftTaps[tap]);
+        const float depth = ConvertFromDeviceZ(sceneDepth.Load(LightShaftSceneTexel(tapUv)));
+        mask += saturate(depth * LightShaft.originAndScales.z) * LightShaftTapWeight;
+    }
+
     return float4(max(mask, LightShaftEdgeMask(uv)), 1.0, 1.0, 1.0);
 }
 
 float4 LightShaftDownsampleBloomPixel(float4 svPosition : SV_Position) : SV_Target0 {
     const float2 uv = LightShaftOutputUv(svPosition.xy);
-    const int3 texel = LightShaftSceneTexel(uv);
-    const float3 color = sceneColor.Load(texel).rgb;
-    const float depth = ConvertFromDeviceZ(sceneDepth.Load(texel));
-    const float luminance = max(dot(color, LightShaftLuminanceWeights), LightShaftMinLuminance);
-    const float adjusted = clamp(luminance - LightShaft.bloomTintAndThreshold.w, 0.0, LightShaft.controls.x);
-    const float3 bloom = LightShaft.originAndScales.w * color / luminance * adjusted * LightShaftBloomGain;
-    // 깊이 범위 뒤 반의 픽셀만 bloom이 된다(UE BloomDistanceMask).
     const float range = LightShaft.originAndScales.z;
-    const float distanceMask = range > 0.0 ? saturate((depth - LightShaftBloomDepthStart / range) * range) : 0.0;
+    float3 bloom = float3(0.0, 0.0, 0.0);
+    [unroll] for (uint tap = 0u; tap < 4u; ++tap) {
+        const int3 texel = LightShaftSceneTexel(LightShaftOutputUv(svPosition.xy + LightShaftTaps[tap]));
+        const float3 color = sceneColor.Load(texel).rgb;
+        const float depth = ConvertFromDeviceZ(sceneDepth.Load(texel));
+        const float luminance = max(dot(color, LightShaftLuminanceWeights), LightShaftMinLuminance);
+        const float adjusted = clamp(luminance - LightShaft.bloomTintAndThreshold.w, 0.0, LightShaft.controls.x);
+        // 깊이 범위 뒤 반의 픽셀만 bloom이 된다(UE BloomDistanceMask).
+        const float distanceMask = range > 0.0 ? saturate((depth - LightShaftBloomDepthStart / range) * range) : 0.0;
+        bloom += LightShaft.originAndScales.w * color / luminance * adjusted * LightShaftBloomGain * distanceMask *
+                 LightShaftTapWeight;
+    }
+
     const float originMask = 1.0 - saturate(LightShaftOriginDistance(uv) * LightShaftBloomOriginScale);
-    const float masks = distanceMask * (1.0 - LightShaftEdgeMask(uv)) * originMask * originMask;
+    const float masks = (1.0 - LightShaftEdgeMask(uv)) * originMask * originMask;
     return float4(bloom * LightShaft.bloomTintAndThreshold.rgb * masks, 1.0);
 }
 

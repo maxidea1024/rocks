@@ -147,6 +147,9 @@ struct ScreenPacket {
     // 후처리 사슬 설정이다(Renderer 41.6c절 개정 606 — 게임 lane이 PostChainSettingsFromCVars()로
     // 싣는다).
     render::PostChainSettings postChain;
+    // 볼륨 구름 설정이다(Renderer 44.5f절 VC6h2 — 게임 lane이 VolumetricCloudSettingsFromCVars()로
+    // 싣는다).
+    render::VolumetricCloudSettings volumetricCloud;
     graphics::ClearColor clear;
     render::TonemapConstants tonemap;
     // null이 아니면 마지막 pass 뒤 스왑체인 내용(UI 포함)을 이 텍스처(RGBA8UnormSrgb RenderTarget,

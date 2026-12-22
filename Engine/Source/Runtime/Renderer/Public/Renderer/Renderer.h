@@ -656,6 +656,12 @@ public:
         postChainSettings_ = settings;
     }
 
+    // 볼륨 구름 설정을 바꾼다(44.5f절 VC6h2 — 호스트가 프레임마다 준다: RendererLaneScenes::
+    // SetVolumetricCloudSettings). 다음 ApplyFrame부터 쓴다. 주지 않으면 RendererDesc 값이다.
+    void SetVolumetricCloudSettings(const VolumetricCloudSettings& settings) noexcept {
+        volumetricCloud_ = settings;
+    }
+
     const PostChainSettings& GetPostChainSettings() const noexcept {
         return postChainSettings_;
     }
