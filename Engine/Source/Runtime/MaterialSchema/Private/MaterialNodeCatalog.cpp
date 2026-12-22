@@ -1,3 +1,5 @@
+#include "MaterialNodeValidation.h"
+
 #include <Core/Move.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
@@ -13,8 +15,9 @@ char LowerAscii(char value) noexcept {
     return value >= 'A' && value <= 'Z' ? static_cast<char>(value - 'A' + 'a') : value;
 }
 
-// NamePool 비교 규칙(ASCII 대소문자 무시)과 같은 비교다.
-bool SameKey(StringView left, StringView right) noexcept {
+} // namespace
+
+bool detail::SameNodeKey(StringView left, StringView right) noexcept {
     if (left.ByteCount() != right.ByteCount()) {
         return false;
     }
@@ -27,6 +30,8 @@ bool SameKey(StringView left, StringView right) noexcept {
 
     return true;
 }
+
+namespace {
 
 bool SameText(Span<const char> left, StringView right) noexcept {
     if (left.Size() != right.ByteCount()) {
@@ -78,7 +83,7 @@ bool IsAssetReferenceField(const TypeSchema& schema, StringView name) noexcept {
 bool HasPin(Span<const MaterialPinDefinition> pins, StringView key,
             nodegraph::PinDirection direction) noexcept {
     for (const MaterialPinDefinition& pin : pins) {
-        if (pin.direction == direction && SameKey(pin.key, key)) {
+        if (pin.direction == direction && detail::SameNodeKey(pin.key, key)) {
             return true;
         }
     }
@@ -107,7 +112,7 @@ Result<void> ValidatePins(Span<const MaterialPinDefinition> pins) noexcept {
         }
 
         for (usize other = 0; other < index; ++other) {
-            if (SameKey(pins[other].key, pin.key)) {
+            if (detail::SameNodeKey(pins[other].key, pin.key)) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
         }
@@ -116,7 +121,9 @@ Result<void> ValidatePins(Span<const MaterialPinDefinition> pins) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> ValidateDefinition(const MaterialNodeDefinition& definition) noexcept {
+} // namespace
+
+Result<void> detail::ValidateNodeDefinition(const MaterialNodeDefinition& definition) noexcept {
     if (definition.type.IsEmpty() ||
         (static_cast<uint8>(definition.flags) & ~MaterialNodeFlagMask) != 0 ||
         definition.stages == 0 || (definition.stages & ~AllMaterialStages) != 0 ||
@@ -174,7 +181,7 @@ Result<void> ValidateDefinition(const MaterialNodeDefinition& definition) noexce
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 파라미터 노드는 값 hook을 가지고(12.8절 MS3d1 — 쿠킹 파라미터 표), hook은 속성이 있는
+    // 파라미터 노드는 값 hook을 가지고(12.8절 MS3d1 — 쿠킹 파라미터 테이블), hook은 속성이 있는
     // 파라미터 노드만 가진다.
     if (HasNodeFlag(definition.flags, MaterialNodeFlags::Parameter) !=
             (definition.parameterValue != nullptr) ||
@@ -214,6 +221,8 @@ Result<void> ValidateDefinition(const MaterialNodeDefinition& definition) noexce
 
     return ValidatePins(definition.pins);
 }
+
+namespace {
 
 nodegraph::PinValuePolicy ValuePolicyOf(const MaterialPinDefinition& pin) noexcept {
     return HasPinFlag(pin.flags, MaterialPinFlags::HideValue) ? nodegraph::PinValuePolicy::Hidden
@@ -298,7 +307,7 @@ Result<MaterialNodeGroupId> MaterialNodeCatalog::RegisterGroups(
     for (usize groupIndex = 0; groupIndex < groups.Size(); ++groupIndex) {
         const Span<const MaterialNodeDefinition> definitions = groups[groupIndex];
         for (usize index = 0; index < definitions.Size(); ++index) {
-            if (auto valid = ValidateDefinition(definitions[index]); !valid) {
+            if (auto valid = detail::ValidateNodeDefinition(definitions[index]); !valid) {
                 return Outcome::Failure(valid.Error());
             }
 
@@ -306,7 +315,7 @@ Result<MaterialNodeGroupId> MaterialNodeCatalog::RegisterGroups(
                 const Span<const MaterialNodeDefinition> others = groups[otherGroup];
                 const usize end = otherGroup == groupIndex ? index : others.Size();
                 for (usize other = 0; other < end; ++other) {
-                    if (SameKey(others[other].type, definitions[index].type)) {
+                    if (detail::SameNodeKey(others[other].type, definitions[index].type)) {
                         return Outcome::Failure(ErrorCode::InvalidArgument);
                     }
                 }

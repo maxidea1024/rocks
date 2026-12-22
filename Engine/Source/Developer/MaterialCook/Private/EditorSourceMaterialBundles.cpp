@@ -17,7 +17,7 @@
 #include <MaterialCook/MaterialShaderBundles.h>
 #include <Platform/Sync.h>
 
-// 에디터 패키지 원천의 머티리얼 셰이더 묶음 구독자(Docs/Design/MaterialSystem 11.6절 "MDS-2 구현
+// 에디터 패키지 소스의 머티리얼 셰이더 묶음 구독자(Docs/Design/MaterialSystem 11.6절 "MDS-2 구현
 // 세부", 개정 136)다. 규칙은 공개 헤더 주석을 따른다.
 namespace rocks {
 
@@ -114,13 +114,33 @@ struct Hash<SourceBundleKey> {
 
 namespace {
 
-// 잠금 밖에서 읽은 후보 하나다(잠금 안에서 표에 넣는다).
+// 잠금 밖에서 읽은 후보 하나다(잠금 안에서 테이블에 넣는다).
 struct SourceCollectedCandidate {
     explicit SourceCollectedCandidate(Allocator& allocator) noexcept : bundles(allocator) {
     }
 
     SourceBundleKey key;
     Array<SharedPtr<const shader::DevelopmentMaterialBundle>> bundles;
+};
+
+// 노드 번호를 모르는 키다(라이브러리 번호는 1부터다).
+constexpr uint64 UnknownNodeRevision = 0;
+
+// asset의 마지막 준비에 나온 판이다.
+struct SourceLatestVersion {
+    ContentHash cookKey{};
+    // 그 cookKey를 만든 쿠킹 pass의 머티리얼 노드 번호다.
+    uint64 nodeRevision = UnknownNodeRevision;
+};
+
+// 보유 중인데 후보가 없어 다시 읽을 항목이다(asset·type·cookKey 사본).
+struct SourceUnreadEntry {
+    explicit SourceUnreadEntry(Allocator& allocator) noexcept : entry(allocator) {
+    }
+
+    CookedManifestEntry entry;
+    // entry.cookKey를 만든 노드 번호다. 지금 번호와 다르면 다시 만들지 않는다.
+    uint64 nodeRevision = UnknownNodeRevision;
 };
 
 // 잠금 밖에서 센 수다(잠금 안에서 상태에 더한다).
@@ -153,8 +173,11 @@ struct EditorSourceMaterialBundles::State {
 
         Allocator& scratch = *request.allocator;
         Array<const CookedManifestEntry*> fresh(scratch);
-        Array<CookedManifestEntry> rereads(scratch);
-        if (auto chosen = Choose(request, fresh, rereads); !chosen) {
+        Array<SourceUnreadEntry> rereads(scratch);
+        // 준비는 쿠킹 pass 안이라 request의 키는 모두 이 번호로 만들었다(지형 14.6.1절).
+        const uint64 nodeRevision =
+            desc.rebuilder != nullptr ? desc.rebuilder->NodeRevision() : UnknownNodeRevision;
+        if (auto chosen = Choose(request, nodeRevision, fresh, rereads); !chosen) {
             return chosen;
         }
 
@@ -162,14 +185,27 @@ struct EditorSourceMaterialBundles::State {
         SourcePrepareTally tally;
         Result<void> outcome = Result<void>::Success();
         if (!fresh.IsEmpty()) {
-            outcome = CollectFresh(request, fresh.View(), collected, tally);
+            outcome = CollectFresh(request, fresh.View(), desc.rebuilder, collected, tally);
         }
 
         // 다시 읽을 항목은 항목마다 읽는다(같은 asset의 두 판이 한 Collect에 섞이지 않게).
         for (usize index = 0; outcome && index < rereads.Size(); ++index) {
-            const CookedManifestEntry* entry = &rereads[index];
+            const CookedManifestEntry* entry = &rereads[index].entry;
+            // 다른 노드로 만든 키(또는 이미 대체된 키)를 지금 다시 만들면 옛 키 아래에 새 셰이더가
+            // 놓인다. 테이블과 너겟만 보고, 없으면 없는 묶음으로 보고한다. 그 머티리얼은 다음
+            // 준비가 새 키로 쿠킹한다.
+            const bool sameNodes = rereads[index].nodeRevision != UnknownNodeRevision &&
+                                   rereads[index].nodeRevision == nodeRevision;
+            if (!sameNodes && desc.rebuilder != nullptr) {
+                Log::Warning(LogMaterialCook,
+                             "Material {Asset} is loaded with a cook key that was not made with "
+                             "the current material nodes; its shader bundle is not rebuilt for "
+                             "that key and the next preparation cooks it again",
+                             entry->asset);
+            }
+
             outcome = CollectFresh(request, Span<const CookedManifestEntry* const>(&entry, 1),
-                                   collected, tally);
+                                   sameNodes ? desc.rebuilder : nullptr, collected, tally);
         }
 
         platform::LockGuard lock(gate);
@@ -197,16 +233,16 @@ struct EditorSourceMaterialBundles::State {
     }
 
     // 잠금 안에서 최신 판을 고치고 읽을 항목을 고른다(다시 읽을 목록은 사본 — 잠금 밖에서 쓴다).
-    Result<void> Choose(const CookArtifactRequest& request,
+    Result<void> Choose(const CookArtifactRequest& request, uint64 nodeRevision,
                         Array<const CookedManifestEntry*>& fresh,
-                        Array<CookedManifestEntry>& rereads) noexcept {
+                        Array<SourceUnreadEntry>& rereads) noexcept {
         platform::LockGuard lock(gate);
         for (const CookedManifestEntry* entry : request.packages) {
             if (!SourceIsMaterialEntry(*entry)) {
                 continue;
             }
 
-            if (auto updated = UpdateLatest(*entry); !updated) {
+            if (auto updated = UpdateLatest(*entry, nodeRevision); !updated) {
                 return updated;
             }
 
@@ -219,7 +255,8 @@ struct EditorSourceMaterialBundles::State {
             }
         }
 
-        for (const CookedManifestEntry& entry : unread) {
+        for (const SourceUnreadEntry& item : unread) {
+            const CookedManifestEntry& entry = item.entry;
             const SourceBundleKey key = SourceEntryKey(entry);
             if (candidates.Find(key) != nullptr || ChosenFresh(fresh.View(), key)) {
                 continue;
@@ -230,7 +267,8 @@ struct EditorSourceMaterialBundles::State {
                 return Result<void>::Failure(added.Error());
             }
 
-            CookedManifestEntry& copy = *added.Value();
+            added.Value()->nodeRevision = item.nodeRevision;
+            CookedManifestEntry& copy = added.Value()->entry;
             copy.asset = entry.asset;
             copy.type = entry.type;
             copy.cookKey = entry.cookKey;
@@ -252,13 +290,14 @@ struct EditorSourceMaterialBundles::State {
     }
 
     // 최신 판을 고친다(gate 안).
-    Result<void> UpdateLatest(const CookedManifestEntry& entry) noexcept {
-        if (ContentHash* known = latest.Find(entry.asset.value)) {
-            *known = entry.cookKey;
+    Result<void> UpdateLatest(const CookedManifestEntry& entry, uint64 nodeRevision) noexcept {
+        const SourceLatestVersion version{entry.cookKey, nodeRevision};
+        if (SourceLatestVersion* known = latest.Find(entry.asset.value)) {
+            *known = version;
             return Result<void>::Success();
         }
 
-        auto inserted = latest.Insert(entry.asset.value, entry.cookKey);
+        auto inserted = latest.Insert(entry.asset.value, version);
         if (!inserted) {
             return Result<void>::Failure(inserted.Error());
         }
@@ -276,9 +315,9 @@ struct EditorSourceMaterialBundles::State {
 
             // Collect 도중 놓이고 대체된 다시 읽을 항목은 넣지 않는다(보유 1→0 지우기를 다시 거치지
             // 않아 남게 된다).
-            const ContentHash* current = latest.Find(made.key.asset.value);
+            const SourceLatestVersion* current = latest.Find(made.key.asset.value);
             if (holders.Find(made.key) == nullptr && current != nullptr &&
-                !(*current == made.key.cookKey)) {
+                !(current->cookKey == made.key.cookKey)) {
                 continue;
             }
 
@@ -308,6 +347,7 @@ struct EditorSourceMaterialBundles::State {
     // 않는다).
     Result<void> CollectFresh(const CookArtifactRequest& request,
                               Span<const CookedManifestEntry* const> fresh,
+                              MaterialShaderSetRebuilder* rebuilder,
                               Array<SourceCollectedCandidate>& collected,
                               SourcePrepareTally& tally) noexcept {
         Allocator& scratch = *request.allocator;
@@ -323,7 +363,7 @@ struct EditorSourceMaterialBundles::State {
             }
         }
 
-        Result<void> outcome = CollectInto(request, fresh, collected, tally);
+        Result<void> outcome = CollectInto(request, fresh, rebuilder, collected, tally);
         // 요청 단위 오류(설정·프로필 InvalidArgument, 할당 실패)는 항목마다 다시 읽지 않는다.
         const bool itemLevel = !outcome && outcome.Error() != ErrorCode::OutOfMemory &&
                                outcome.Error() != ErrorCode::InvalidArgument;
@@ -344,7 +384,8 @@ struct EditorSourceMaterialBundles::State {
                        static_cast<uint64>(fresh.Size()), ErrorCodeName(outcome.Error()));
             outcome = Result<void>::Success();
             for (usize index = 0; index < fresh.Size(); ++index) {
-                auto single = CollectInto(request, fresh.Slice(index, 1), collected, tally);
+                auto single =
+                    CollectInto(request, fresh.Slice(index, 1), rebuilder, collected, tally);
                 if (single) {
                     continue;
                 }
@@ -378,13 +419,14 @@ struct EditorSourceMaterialBundles::State {
     // packages를 Collect해 성공하면 항목마다 읽은 후보를 collected에 더한다(잠금 밖).
     Result<void> CollectInto(const CookArtifactRequest& request,
                              Span<const CookedManifestEntry* const> packages,
+                             MaterialShaderSetRebuilder* rebuilder,
                              Array<SourceCollectedCandidate>& collected,
                              SourcePrepareTally& tally) noexcept {
         CookArtifactRequest narrowed = request;
         narrowed.packages = packages;
         MaterialShaderBundleBinding binding;
         binding.table = desc.table;
-        binding.rebuilder = desc.rebuilder;
+        binding.rebuilder = rebuilder;
         binding.formats = desc.formats;
         SourceBundleSink sink(detail::MaterialCookAllocator());
         ++tally.collects;
@@ -397,7 +439,8 @@ struct EditorSourceMaterialBundles::State {
         }
 
         // Collect는 packages 순서로 묶음을 낸다: 항목마다 이어진 묶음이 그 항목의 것이다.
-        Span<const SharedPtr<const shader::DevelopmentMaterialBundle>> bundles = sink.bundles.View();
+        Span<const SharedPtr<const shader::DevelopmentMaterialBundle>> bundles =
+            sink.bundles.View();
         usize cursor = 0;
         for (const CookedManifestEntry* entry : packages) {
             const usize first = cursor;
@@ -411,7 +454,8 @@ struct EditorSourceMaterialBundles::State {
             }
 
             added.Value()->key = SourceEntryKey(*entry);
-            if (auto appended = added.Value()->bundles.TryAppend(bundles.Slice(first, cursor - first));
+            if (auto appended =
+                    added.Value()->bundles.TryAppend(bundles.Slice(first, cursor - first));
                 !appended) {
                 return appended;
             }
@@ -431,8 +475,8 @@ struct EditorSourceMaterialBundles::State {
     // 보유 중인데 후보가 없는 항목을 다시 읽을 목록에 둔다(gate 안 — 이미 있으면 그대로).
     Result<void> AddUnread(const CookedManifestEntry& entry) noexcept {
         const SourceBundleKey key = SourceEntryKey(entry);
-        for (const CookedManifestEntry& known : unread) {
-            if (SourceEntryKey(known) == key) {
+        for (const SourceUnreadEntry& known : unread) {
+            if (SourceEntryKey(known.entry) == key) {
                 return Result<void>::Success();
             }
         }
@@ -442,7 +486,12 @@ struct EditorSourceMaterialBundles::State {
             return Result<void>::Failure(added.Error());
         }
 
-        CookedManifestEntry& copy = *added.Value();
+        const SourceLatestVersion* version = latest.Find(key.asset.value);
+        if (version != nullptr && version->cookKey == key.cookKey) {
+            added.Value()->nodeRevision = version->nodeRevision;
+        }
+
+        CookedManifestEntry& copy = added.Value()->entry;
         copy.asset = entry.asset;
         copy.type = entry.type;
         copy.cookKey = entry.cookKey;
@@ -452,7 +501,7 @@ struct EditorSourceMaterialBundles::State {
     // 항목을 다시 읽을 목록에서 뺀다(gate 안).
     void RemoveUnread(const SourceBundleKey& key) noexcept {
         for (usize index = 0; index < unread.Size(); ++index) {
-            if (SourceEntryKey(unread[index]) == key) {
+            if (SourceEntryKey(unread[index].entry) == key) {
                 (void)unread.TryRemoveAt(index);
                 return;
             }
@@ -461,8 +510,8 @@ struct EditorSourceMaterialBundles::State {
 
     // 한 후보(보유 수가 막 0이 된 것)가 대체됐으면 지운다(gate 안).
     void PruneIfSuperseded(const SourceBundleKey& key) noexcept {
-        const ContentHash* current = latest.Find(key.asset.value);
-        if (current != nullptr && *current == key.cookKey) {
+        const SourceLatestVersion* current = latest.Find(key.asset.value);
+        if (current != nullptr && current->cookKey == key.cookKey) {
             return;
         }
 
@@ -554,8 +603,8 @@ struct EditorSourceMaterialBundles::State {
         }
     }
 
-    // 보유 후보의 묶음으로 새 snapshot을 (AssetId, cookKey) 순으로 올린다(gate 안 — 표 Publish는
-    // 짧은 잠금이고 잠금 순서는 구독자 → 표다).
+    // 보유 후보의 묶음으로 새 snapshot을 (AssetId, cookKey) 순으로 올린다(gate 안 — 테이블
+    // Publish는 짧은 잠금이고 잠금 순서는 구독자 → 테이블이다).
     Result<void> Publish() noexcept {
         Allocator& allocator = detail::MaterialCookAllocator();
         Array<const SourceBundleCandidate*> held(allocator);
@@ -569,13 +618,12 @@ struct EditorSourceMaterialBundles::State {
             }
         }
 
-        algo::Sort(held.View(),
-                   [](const SourceBundleCandidate* left,
-                      const SourceBundleCandidate* right) noexcept {
-                       return SourceBundleKeyLess(left->key, right->key);
-                   });
-        auto made = SharedPtr<shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator,
-                                                                                 allocator);
+        algo::Sort(held.View(), [](const SourceBundleCandidate* left,
+                                   const SourceBundleCandidate* right) noexcept {
+            return SourceBundleKeyLess(left->key, right->key);
+        });
+        auto made =
+            SharedPtr<shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator, allocator);
         if (!made) {
             return Result<void>::Failure(made.Error());
         }
@@ -606,10 +654,10 @@ struct EditorSourceMaterialBundles::State {
     HashMap<SourceBundleKey, SourceBundleCandidate> candidates;
     // 항목을 쥔 client 수다(머티리얼 항목만 — 0이면 지운다).
     HashMap<SourceBundleKey, uint32> holders;
-    // asset마다 마지막 준비에 나온 cookKey다(AssetId Guid 키).
-    HashMap<Guid, ContentHash> latest;
-    // 보유 중인데 후보가 없는 항목(asset·type·cookKey 사본)이다 — 다음 준비가 다시 읽는다.
-    Array<CookedManifestEntry> unread;
+    // asset마다 마지막 준비에 나온 판이다(AssetId Guid 키).
+    HashMap<Guid, SourceLatestVersion> latest;
+    // 보유 중인데 후보가 없는 항목이다. 다음 준비가 다시 읽는다.
+    Array<SourceUnreadEntry> unread;
     // 앞선 올리기가 실패해 다음 호출이 다시 올려야 한다.
     bool publishPending = false;
     uint64 collects = 0;
@@ -654,9 +702,9 @@ Result<void> EditorSourceMaterialBundles::Prepared(const CookArtifactRequest& re
     return state_->Prepare(request);
 }
 
-Result<void> EditorSourceMaterialBundles::EntriesChanged(
-    Span<const CookedManifestEntry* const> removed,
-    Span<const CookedManifestEntry* const> added) noexcept {
+Result<void>
+EditorSourceMaterialBundles::EntriesChanged(Span<const CookedManifestEntry* const> removed,
+                                            Span<const CookedManifestEntry* const> added) noexcept {
     return state_->Change(removed, added);
 }
 

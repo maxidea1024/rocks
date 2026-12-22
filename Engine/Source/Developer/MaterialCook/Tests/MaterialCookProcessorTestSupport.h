@@ -47,6 +47,7 @@
 #include <MaterialCook/MaterialSourceImporter.h>
 #include <MaterialCook/MaterialStaticVariant.h>
 #include <MaterialCook/MaterialUsageDerivation.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
@@ -501,8 +502,13 @@ struct ProcessorScene {
     }
 
     bool Sync() noexcept {
-        const MaterialCookGatherContext gather{env.source.Get(), env.source->OwnerAccess(),
-                                               &opener};
+        auto nodes = material::MaterialNodeLibrary::Get().Current();
+        if (!nodes) {
+            return false;
+        }
+
+        const MaterialCookGatherContext gather{env.source.Get(), env.source->OwnerAccess(), &opener,
+                                               nodes.Value().Get()};
         bool changed = false;
         return static_cast<bool>(SyncMaterialReferences(gather, material, changed));
     }
@@ -597,7 +603,7 @@ struct NuggetScene {
     bool ready = false;
 };
 
-// 원천 sink다(넘긴 묶음의 형식·집합 id와 Report 코드를 모은다).
+// 소스 sink다(넘긴 묶음의 형식·집합 id와 Report 코드를 모은다).
 class TestBundleSink final : public shader::MaterialShaderBundleSink {
 public:
     explicit TestBundleSink(Allocator& allocator) noexcept
@@ -631,13 +637,13 @@ public:
     Array<bool> warnings;
 };
 
-// 넘긴 묶음을 그대로 모은다(가리키는 값은 실행 안 표·프로필이 쥔다).
+// 넘긴 묶음을 그대로 모은다(가리키는 값은 실행 안 테이블·프로필이 쥔다).
 class KeepBundleSink final : public shader::MaterialShaderBundleSink {
 public:
     explicit KeepBundleSink(Allocator& allocator) noexcept : bundles(allocator), inputs(allocator) {
     }
 
-    // 정점 입력은 Add 동안만 빌린 값이라 복사한다(계약 — 원문·traits는 실행 안 표가 쥔다).
+    // 정점 입력은 Add 동안만 빌린 값이라 복사한다(계약 — 원문·traits는 실행 안 테이블이 쥔다).
     Result<void> Add(const shader::MaterialShaderBundle& bundle) noexcept override {
         if (auto copied = inputs.TryAppend(bundle.vertexInputTypes); !copied) {
             return copied;
@@ -681,8 +687,13 @@ public:
         return Result<bool>::Success(true);
     }
 
+    uint64 NodeRevision() const noexcept override {
+        return nodeRevision;
+    }
+
     bool differ = false;
     uint32 calls = 0;
+    uint64 nodeRevision = 1;
 
 private:
     const MaterialShaderBundleRecord* source_;

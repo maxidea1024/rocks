@@ -17,6 +17,7 @@
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialStaticVariantRule.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
@@ -100,9 +101,16 @@ Result<void> AddGraphReferences(const AssetTypeHookContext& context,
         return Result<void>::Success();
     }
 
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    if (!nodes) {
+        return Result<void>::Failure(nodes.Error());
+    }
+
     SystemAllocator scratch;
     Array<MaterialGraphReference> references(scratch);
-    if (auto collected = CollectMaterialGraphReferences(*names, document, references); !collected) {
+    if (auto collected =
+            CollectMaterialGraphReferences(*nodes.Value(), *names, document, references);
+        !collected) {
         return collected;
     }
 

@@ -89,7 +89,7 @@ struct BakedWire {
     bool output;
 };
 
-// ExchangeBakedPropertyNames 순이다(Opacity는 출력 칸 표의 "둘 다").
+// ExchangeBakedPropertyNames 순이다(Opacity는 출력 칸 테이블의 "둘 다").
 constexpr BakedWire BakedWires[ExchangeBakedPropertyCount] = {
     {TextureCompressionSettings::Default, ColorOutputPin, true, false},
     {TextureCompressionSettings::Normalmap, ColorOutputPin, true, false},
@@ -344,8 +344,8 @@ bool IsDefaultKey(const ParameterClass& parameter, StringView key) noexcept {
     return false;
 }
 
-// enum 값의 Rocks 이름이다: 클래스 접두가 있으면 떼고, 이름이 다른 값은 표로 바꾼다. 둘 다 아니면
-// 빈 값(공용 접두 떼기를 쓴다).
+// enum 값의 Rocks 이름이다: 클래스 접두가 있으면 떼고, 이름이 다른 값은 테이블로 바꾼다. 둘 다
+// 아니면 빈 값(공용 접두 떼기를 쓴다).
 StringView FindEnumValueAlias(StringView ueClass, StringView key, StringView value) noexcept {
     bool stripped = false;
     for (const EnumValuePrefix& entry : EnumValuePrefixes) {
@@ -366,7 +366,7 @@ StringView FindEnumValueAlias(StringView ueClass, StringView key, StringView val
     return stripped ? value : StringView();
 }
 
-// 함수 호출 입력 이름 "<이름> (<약자>)"을 나눈다(UX4b1b3a 1). 약자가 표에 없으면 거짓이다.
+// 함수 호출 입력 이름 "<이름> (<약자>)"을 나눈다(UX4b1b3a 1). 약자가 테이블에 없으면 거짓이다.
 bool SplitFunctionInputName(StringView text, StringView& name, usize& type) noexcept {
     if (!text.EndsWith(FunctionInputTypeClose, StringComparison::CaseSensitive)) {
         return false;
@@ -646,7 +646,7 @@ struct ExchangeMaterialGraphBuilder {
         return Result<void>::Success();
     }
 
-    // 번역 가능 판정(1): 표 상태 Implemented·Plugin(또는 공용 Reroute), 등록된 정의가
+    // 번역 가능 판정(1): 테이블 상태 Implemented·Plugin(또는 공용 Reroute), 등록된 정의가
     // Implemented, 이 단계 제외 클래스가 아님.
     Result<void> Classify(exchange_material_graph::SourceNode& node) noexcept {
         using namespace exchange_material_graph;
@@ -1310,7 +1310,7 @@ struct ExchangeMaterialGraphBuilder {
 
     // 7. 같은 이름(대소문자 무시)·같은 파라미터 종류를 맞춘다: 첫 노드의 parameterId·기본값, 첫
     // 노드의 그룹이 비었으면 그룹·정렬을 처음으로 채운 노드에서. id가 0이거나 앞 그룹과 같으면
-    // 고정 유도로 바꾼다. 파라미터 표에 없는 노드도 ExpressionGUID가 있으면 그 값을 쓴다.
+    // 고정 유도로 바꾼다. 파라미터 테이블에 없는 노드도 ExpressionGUID가 있으면 그 값을 쓴다.
     Result<void> AlignParameters() noexcept {
         using namespace exchange_material_graph;
         OrderedMap<String, usize> leaders(allocator);
@@ -2618,7 +2618,7 @@ struct ExchangeMaterialGraphBuilder {
         return ConnectConstants(index, nodePins, connected);
     }
 
-    // 미연결 입력의 UE 상수 칸(OverridingInputProperty 표)을 inputDefaults로 둔다(정의 기본값과
+    // 미연결 입력의 UE 상수 칸(OverridingInputProperty 테이블)을 inputDefaults로 둔다(정의 기본값과
     // 같으면 쓰지 않는다 — GD3).
     Result<void> ConnectConstants(usize index, const exchange_material_graph::NodePins& pins,
                                   const Array<bool>& connected) noexcept {
@@ -3598,8 +3598,9 @@ struct ExchangeMaterialGraphBuilder {
             return built;
         }
 
-        const material::MaterialTranslationInput translation{judgeDocument, *input.catalog, names,
-                                                             *input.traits, Guid{}};
+        material::MaterialTranslationInput translation{judgeDocument, *input.catalog, names,
+                                                       *input.traits, Guid{}};
+        translation.nodes = input.nodes;
         return material::FindReachingUnknownNodes(allocator, translation, targets.View(), found);
     }
 

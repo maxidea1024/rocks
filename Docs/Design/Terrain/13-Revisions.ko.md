@@ -126,3 +126,4 @@
 - 개정 112(2026-12-22): 14.6.1 TN5a 세부 — 프로세스에 하나인 노드 라이브러리와 바뀌지 않는 스냅숏, 키 계산과 쿠킹이 같은 스냅숏을 쓰는 쿠킹 pass, 공개 lowering 문맥, 개수가 변하는 사용자 출력. TN5a1–a4로 나눔.
 - 개정 113(2026-12-22): 14.6.1 리뷰 반영 — 에디터 pass가 준비 알림까지 덮음, 노드 없는 파라미터는 TN5b로, LayerBlend·LayerWeight는 늦은 입력, 출력의 연결 없음 규칙과 속성 검사, 출력 정의 서명과 IR 해시 조건, 쉬는 쪽이 lease를 놓는 알림, 모르는 노드가 있을 때 참조를 지우지 않음, 시험 보강.
 - 개정 114(2026-12-22): TNR1d3a — heightmap 자리에 높이 묶음(8칸마다 최소·최대)을 더하고 부분 갱신과 Tryout 복제가 함께 옮김(렌더러 개정 645).
+- 개정 115(2026-12-22): TN5a1 구현 — `MaterialNodeLibrary`·`MaterialNodeSnapshot`·`MaterialNodeLibraryListener`(MaterialSchema), `CookProcessor::BeginPass`/`EndPass`와 `CookPassScope`(AssetCooker), 쿠킹 catalog·키·참조 모으기·임포터가 스냅숏을 읽음(빌드 전). 시험 `MaterialNodeLibraryTests`·`CookPassScopeTests`, 처리기 pass·설정 키, 다시 읽을 묶음의 노드 번호.

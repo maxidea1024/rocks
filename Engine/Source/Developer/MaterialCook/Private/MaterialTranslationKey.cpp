@@ -11,7 +11,7 @@
 #include <MaterialSchema/MaterialTraitsDesc.generated.h>
 #include <NodeGraph/GraphSemantic.h>
 
-// 머티리얼 번역 너겟 키다(Docs/Design/MaterialSystem 12.2절 표·12.8절 MS3c).
+// 머티리얼 번역 너겟 키다(Docs/Design/MaterialSystem 12.2절 테이블·12.8절 MS3c).
 namespace rocks {
 
 namespace {
@@ -23,7 +23,7 @@ bool TextLess(StringView left, StringView right) noexcept {
     return StringView::CompareBytes(left, right) < 0;
 }
 
-// 의존 역할 문자열이다(키에 든다 — 12.2절 표).
+// 의존 역할 문자열이다(키에 든다 — 12.2절 테이블).
 StringView RoleName(MaterialAssetReferenceRole role) noexcept {
     switch (role) {
     case MaterialAssetReferenceRole::Texture:
@@ -173,8 +173,8 @@ Result<void> CollectUsedTypes(const nodegraph::GraphDocument& document, Array<Na
     return Result<void>::Success();
 }
 
-// 노드 종류 목록이다(이름 순 — 엔진 노드 정의, 루트와 모은 그래프 전부에 쓰인 것). 쓰인 Name 집합을
-// 한 번 모으고 정의를 한 번 훑어 고른 뒤 이름 순으로 정렬한다.
+// 노드 종류 목록이다(이름 순 — catalog 스냅숏의 노드 정의, 루트와 모은 그래프 전부에 쓰인 것). 쓰인
+// Name 집합을 한 번 모으고 정의를 한 번 훑어 고른 뒤 이름 순으로 정렬한다.
 Result<void> WriteNodeTypes(NuggetKeyWriter& writer,
                             const MaterialTranslationKeyDesc& desc) noexcept {
     NamePool& names = desc.catalog->Names();
@@ -194,22 +194,23 @@ Result<void> WriteNodeTypes(NuggetKeyWriter& writer,
     }
 
     Array<const material::MaterialNodeDefinition*> picked(scratch);
-    for (const Span<const material::MaterialNodeDefinition> group :
-         material::BuiltinMaterialNodeGroups()) {
-        for (const material::MaterialNodeDefinition& definition : group) {
-            auto type = names.TryFind(definition.type);
-            if (!type) {
-                continue;
-            }
+    for (const material::MaterialNodeGroup& group : desc.catalog->Nodes().Groups()) {
+        for (const Span<const material::MaterialNodeDefinition> list : group.definitions) {
+            for (const material::MaterialNodeDefinition& definition : list) {
+                auto type = names.TryFind(definition.type);
+                if (!type) {
+                    continue;
+                }
 
-            bool inUse = false;
-            for (Name name : used) {
-                inUse = inUse || name == type.Value();
-            }
+                bool inUse = false;
+                for (Name name : used) {
+                    inUse = inUse || name == type.Value();
+                }
 
-            if (inUse) {
-                if (auto pushed = picked.TryPushBack(&definition); !pushed) {
-                    return pushed;
+                if (inUse) {
+                    if (auto pushed = picked.TryPushBack(&definition); !pushed) {
+                        return pushed;
+                    }
                 }
             }
         }
@@ -233,10 +234,10 @@ Result<void> WriteNodeTypes(NuggetKeyWriter& writer,
     return Result<void>::Success();
 }
 
-// 함수 인스턴스 override 표다(12.9절 MS6c 5항 — 표는 이미 정렬·유일이다). static 종류는 값까지,
-// 숫자 종류는 자리만(기본값은 키 밖 — 처리기가 다시 읽는다), 텍스처는 사실(MS3d1 파라미터 기본
-// 텍스처 규칙)이다. 빈 callPath 항목은 숫자 값과 텍스처 AssetId도 쓴다: 공유 파라미터에 걸릴 수
-// 있어, 바깥 override가 다른 두 호출의 충돌(번역 ParameterConflicts)이 적중으로 숨지 않게 한다.
+// 함수 인스턴스 override 테이블이다(12.9절 MS6c 5항 — 테이블은 이미 정렬·유일이다). static 종류는
+// 값까지, 숫자 종류는 자리만(기본값은 키 밖 — 처리기가 다시 읽는다), 텍스처는 사실(MS3d1 파라미터
+// 기본 텍스처 규칙)이다. 빈 callPath 항목은 숫자 값과 텍스처 AssetId도 쓴다: 공유 파라미터에 걸릴
+// 수 있어, 바깥 override가 다른 두 호출의 충돌(번역 ParameterConflicts)이 적중으로 숨지 않게 한다.
 void WriteFunctionOverrides(
     NuggetKeyWriter& writer, const MaterialTranslationKeyDesc& desc,
     Span<const material::MaterialFunctionParameterOverride> overrides) noexcept {
@@ -317,8 +318,8 @@ Result<void> CollectTextureSites(const MaterialTranslationKeyDesc& desc, Guid gr
                                  Array<TextureSite>& out) noexcept {
     SystemAllocator scratch;
     Array<MaterialGraphReference> references(scratch);
-    if (auto collected =
-            CollectMaterialGraphReferences(desc.catalog->Names(), document, references);
+    if (auto collected = CollectMaterialGraphReferences(
+            desc.catalog->Nodes(), desc.catalog->Names(), document, references);
         !collected) {
         return collected;
     }
@@ -344,7 +345,7 @@ Result<void> CollectTextureSites(const MaterialTranslationKeyDesc& desc, Guid gr
 
 // 텍스처 참조 위치 목록이다(루트 그래프는 asset null). 파라미터 기본값 필드(이름 있는 파라미터
 // 노드의 비의미 필드)는 AssetId 없이 사실만, 그 밖은 AssetId와 사실이다 — 이름이 빈 파라미터 샘플은
-// 보통 샘플이라 모듈 텍스처 표가 그 AssetId로 slot을 합치고 정렬하는데 그 필드는 semantic hash
+// 보통 샘플이라 모듈 텍스처 테이블이 그 AssetId로 slot을 합치고 정렬하는데 그 필드는 semantic hash
 // 밖이다(12.8절 MS3d1, UE TextureReferencesHash).
 Result<void> WriteTextureSites(NuggetKeyWriter& writer,
                                const MaterialTranslationKeyDesc& desc) noexcept {

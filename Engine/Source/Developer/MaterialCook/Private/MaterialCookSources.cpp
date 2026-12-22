@@ -49,8 +49,8 @@ struct MaterialCookSources::OwnedGraph {
     bool material = false;
     String name;
     nodegraph::GraphDocument document;
-    // 함수 인스턴스 사슬의 override 표와 그 callPath 저장이다(12.9절 MS6c 1항 — 항목의 callPath는
-    // callPaths 원소를 빌린다, 원소 버퍼는 바깥 배열이 옮겨져도 그대로다).
+    // 함수 인스턴스 사슬의 override 테이블과 그 callPath 저장이다(12.9절 MS6c 1항 — 항목의
+    // callPath는 callPaths 원소를 빌린다, 원소 버퍼는 바깥 배열이 옮겨져도 그대로다).
     Array<material::MaterialFunctionParameterOverride> overrides;
     Array<Array<Guid>> callPaths;
     material::MaterialGraphSnapshot snapshot;
@@ -190,7 +190,7 @@ Result<void> MaterialCookSources::Gather(const MaterialCookGatherContext& contex
                                          Span<const MaterialCookReference> extra) noexcept {
     // opener가 없으면 참조를 열 수 없다(열린 패키지만으로 모으면 참조 동기화가 필드를 지운다).
     if (context.registry == nullptr || context.registry->Names() == nullptr ||
-        context.opener == nullptr) {
+        context.opener == nullptr || context.nodes == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -198,8 +198,8 @@ Result<void> MaterialCookSources::Gather(const MaterialCookGatherContext& contex
     Array<MaterialCookReference> pending(*allocator_);
     {
         Array<MaterialGraphReference> found(*allocator_);
-        if (auto collected =
-                CollectMaterialGraphReferences(*context.registry->Names(), root, found);
+        if (auto collected = CollectMaterialGraphReferences(
+                *context.nodes, *context.registry->Names(), root, found);
             !collected) {
             return collected;
         }
@@ -369,8 +369,8 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
         // profile 내용은 번역에 들지 않는다(IR은 asset id만 — 행은 등록이 정한다,
         // Renderer 32.6.5절).
         if (!type.Value().IsA(TypeIdOf<SubsurfaceProfile>())) {
-            // 표에 넣지 않으므로 쿠킹이 "not in the material's subsurface profiles"로 실패한다 —
-            // 원인(클래스 불일치)을 먼저 남긴다.
+            // 테이블에 넣지 않으므로 쿠킹이 "not in the material's subsurface profiles"로 실패한다
+            // — 원인(클래스 불일치)을 먼저 남긴다.
             Log::Warning(LogMaterialCook,
                          "Subsurface profile reference {Asset} is not a SubsurfaceProfile asset",
                          reference.asset);
@@ -380,7 +380,7 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
         reference.object = object.Value();
         return Result<void>::Success();
     case MaterialAssetReferenceRole::SparseVolumeTexture:
-        // SparseVolumeTexture 파생이 아니면 표에 넣지 않는다(Texture 역할과 같다 — 6.14절 1항).
+        // SparseVolumeTexture 파생이 아니면 테이블에 넣지 않는다(Texture 역할과 같다 — 6.14절 1항).
         if (!type.Value().IsA(TypeIdOf<SparseVolumeTexture>())) {
             return Result<void>::Success();
         }
@@ -625,7 +625,7 @@ Result<void> MaterialCookSources::AddGraph(const MaterialCookGatherContext& cont
                                            ObjectHandle object, bool material,
                                            Array<MaterialCookReference>& pending) noexcept {
     ObjectRegistry& registry = *context.registry;
-    // 함수 인스턴스는 기반 함수 그래프와 사슬의 override 표다(12.9절 MS6c 1항).
+    // 함수 인스턴스는 기반 함수 그래프와 사슬의 override 테이블이다(12.9절 MS6c 1항).
     ObjectHandle source = object;
     ObjectHandle instances[MaxReferenceChain];
     uint32 instanceCount = 0;
@@ -753,7 +753,8 @@ Result<void> MaterialCookSources::AddGraph(const MaterialCookGatherContext& cont
     }
 #endif
     Array<MaterialGraphReference> found(*allocator_);
-    if (auto collected = CollectMaterialGraphReferences(*registry.Names(), graph.document, found);
+    if (auto collected = CollectMaterialGraphReferences(*context.nodes, *registry.Names(),
+                                                        graph.document, found);
         !collected) {
         return collected;
     }

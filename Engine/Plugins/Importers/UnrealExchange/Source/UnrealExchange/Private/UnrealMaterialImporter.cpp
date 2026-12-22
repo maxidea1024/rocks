@@ -52,7 +52,7 @@ constexpr StringView OutputsKey = "outputs";
 constexpr StringView OutputNameKey = "name";
 constexpr StringView OutputFromKey = "from";
 constexpr StringView OutputConstantKey = "constant";
-// 출력 칸 표에 없는 칸 이름의 값이다.
+// 출력 칸 테이블에 없는 칸 이름의 값이다.
 constexpr uint64 UnknownOutputSlot = NumericLimits<uint32>::Max();
 // 교환 머티리얼 임포터의 로그 카테고리다(영어 문구).
 inline constexpr LogCategory LogUnrealMaterialImport{"UnrealMaterialImport"};
@@ -104,7 +104,7 @@ private:
     MaterialImportDependencyOpener& next_;
 };
 
-// 출력 칸 이름의 출력 칸 표 행 번호다(MaterialBakedFallback 종류 2의 값 — 없으면
+// 출력 칸 이름의 출력 칸 테이블 행 번호다(MaterialBakedFallback 종류 2의 값 — 없으면
 // UnknownOutputSlot).
 uint64 OutputSlotRow(StringView name) noexcept {
     uint64 row = 0;
@@ -184,7 +184,8 @@ Result<void> ValidateTranslation(AssetImportContext& context, CookDependencyOpen
                                  uint64& first) noexcept {
     Allocator& allocator = context.Registry().ObjectAllocator();
     first = 0;
-    const MaterialCookGatherContext gather{&context.Registry(), context.Access(), &opener};
+    const MaterialCookGatherContext gather{&context.Registry(), context.Access(), &opener,
+                                           &catalog.Nodes()};
     MaterialCookSources sources(allocator);
     if (auto gathered = sources.Gather(gather, document); !gathered) {
         return gathered;
@@ -203,6 +204,7 @@ Result<void> ValidateTranslation(AssetImportContext& context, CookDependencyOpen
         input.textures = sources.Textures();
         input.sources = &sources;
         input.sparseVolumeTextures = sources.SparseVolumeTextures();
+        input.nodes = &catalog.Nodes();
         material::MaterialTranslation translation(allocator);
         if (auto translated = material::TranslateMaterial(allocator, input, translation);
             !translated) {
@@ -366,6 +368,7 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
     graph.traits = &traits;
     graph.nodeTypes = &catalog.Registry();
     graph.catalog = &catalog.Catalog();
+    graph.nodes = &catalog.Nodes();
     graph.registry = &registry;
     graph.access = context.Access();
     graph.references = &options->references;
@@ -479,7 +482,7 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
             return warned;
         }
 
-        // 원래 그래프 원천 모으기가 열지 못한 참조는 대체 그래프와 상관없다(리뷰 반영 — 대체
+        // 원래 그래프 소스 모으기가 열지 못한 참조는 대체 그래프와 상관없다(리뷰 반영 — 대체
         // 그래프의 모으기·동기화가 새로 기록한다).
         dependencies.missing = AssetId{};
         if (bakedAvailable) {
@@ -615,7 +618,7 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
     }
 
     // 참조 필드 동기화(쓰기 borrow를 놓은 뒤 — 동기화가 참조를 쓴다, 보조 출력은 자기 출력 열기).
-    const MaterialCookGatherContext gather{&registry, context.Access(), &opener};
+    const MaterialCookGatherContext gather{&registry, context.Access(), &opener, &catalog.Nodes()};
     bool changed = false;
     if (auto synced = SyncMaterialReferences(gather, output.Value(), changed); !synced) {
         return synced;

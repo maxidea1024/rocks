@@ -191,10 +191,10 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 **쿠킹 pass.** cookKey를 계산한 뒤 쿠킹하기 전에 등록이 바뀌면 옛 키 아래에 새 결과가 저장된다. 그래서 키 계산과 쿠킹이 같은 스냅숏을 써야 한다.
 
-- `CookProcessor`에 `virtual Result<void> BeginPass() noexcept`와 `virtual void EndPass() noexcept`를 더한다(기본은 아무 일도 하지 않는다). 처리기가 색인 밖의 설정을 pass 동안 고정하는 자리다.
+- `CookProcessor`에 `virtual Result<void> BeginPass() const noexcept`와 `virtual void EndPass() const noexcept`를 더한다(기본은 아무 일도 하지 않는다). 처리기가 색인 밖의 설정을 pass 동안 고정하는 자리다.
 - `CookPassScope`(AssetCooker)가 처리기 테이블을 돌며(`CookProcessorTable`에 순회를 더한다. 기본 처리기도 포함한다) 처리기마다 한 번씩 `BeginPass`를 부르고, 없어질 때 부른 것만 역순으로 `EndPass`를 부른다. 같은 처리기를 여러 타입에 등록했어도 한 번이다. 하나라도 실패하면 pass를 시작하지 않는다. 테이블이 `const CookProcessor*`를 쥐므로 두 함수는 const이고 처리기의 고정 상태는 mutable이다(지금 `catalog_`와 같다).
 - pass의 범위는 키 계산부터 그 키로 저장하는 마지막 일까지다. `CookProject`는 함수 전체다. 에디터는 `PerformEditorJob` 전체다: 쿠킹이 끝난 뒤의 `OnPrepared` 알림이 셰이더 묶음을 옛 `cookKey`로 다시 만들 수 있으므로(`MaterialEditorShaderSetRebuilder`) 알림까지 덮는다.
-- 앞선 준비에서 남은 "아직 읽지 않은" 묶음 항목(`EditorSourceMaterialBundles`)에는 그 키를 만든 노드 revision을 함께 둔다. 지금 pass의 revision과 다르면 다시 만들지 않고 없는 묶음으로 보고한다. 다음 준비가 새 키로 쿠킹한다.
+- 앞선 준비에서 남은 "아직 읽지 않은" 묶음 항목(`EditorSourceMaterialBundles`)에는 그 키를 만든 노드 revision을 함께 둔다. 번호는 `MaterialShaderSetRebuilder::NodeRevision`으로 읽는다. 지금 pass의 revision과 다르면 다시 만들지 않고 없는 묶음으로 보고한다. 이미 새 판으로 대체된 키와 준비에 나온 적이 없는 키도 revision을 모르므로 다시 만들지 않는다. 실행 안 테이블과 너겟에 있으면 그대로 쓴다. 다음 준비가 새 키로 쿠킹한다.
 - 머티리얼 처리기는 `BeginPass`에서 `Current()`를 고정한다. 만들어 둔 catalog의 revision이 다르면 버린다. `EndPass`는 고정을 푼다. 그 사이 revision이 바뀌었으면 catalog도 버리고, 아니면 다음 pass에 다시 쓰도록 남긴다. 쉬는 동안 바뀌면 구독 알림에서 바로 버린다(처리기 mutex 아래. pass 중이면 `EndPass`가 버린다). 머티리얼 instance 처리기는 머티리얼 처리기에 넘긴다. 두 처리기가 함께 등록되므로 고정은 횟수를 센다.
 - pass 밖에서 `WriteSettingsKey`, `Cook`, `BuildBundles`를 부르면 그 호출만 `Current()`를 쓴다(처리기를 직접 부르는 시험).
 - 등록이 0개면 설정 키의 byte는 지금과 같다. 등록이 있으면 묶음 등록 순서와 무관하게 종류 이름 순으로 내장 뒤에 쓴다. 모듈을 올리는 순서가 달라도 재쿠킹하지 않는다.

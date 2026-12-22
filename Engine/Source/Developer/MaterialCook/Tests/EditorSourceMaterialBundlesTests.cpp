@@ -1,5 +1,6 @@
 #include "MaterialCookProcessorTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <AssetCooker/CookConfig.h>
 #include <Base/Compiler.h>
 #include <MaterialCook/EditorSourceMaterialBundles.h>
@@ -8,9 +9,9 @@
 #include <Platform/Thread.h>
 #include <ShaderCompiler/DevelopmentMaterialBundles.h>
 
-// 에디터 원천 머티리얼 묶음 구독자 시험이다(Docs/Design/MaterialSystem 11.6절 "MDS-2 구현 세부"
-// 시험, 개정 136). Collect는 처리기 시험 장면이 쿠킹한 실행 안 표로 진짜 돈다. 원천 대신 구독자
-// 함수(Prepared·EntriesChanged)를 직접 부른다 — 원천이 그 자리에서 부르는 것은 AS5e1 시험이 본다.
+// 에디터 소스 머티리얼 묶음 구독자 시험이다(Docs/Design/MaterialSystem 11.6절 "MDS-2 구현 세부"
+// 시험, 개정 136). Collect는 처리기 시험 장면이 쿠킹한 실행 안 테이블로 진짜 돈다. 소스 대신 구독자
+// 함수(Prepared·EntriesChanged)를 직접 부른다 — 소스가 그 자리에서 부르는 것은 AS5e1 시험이 본다.
 namespace rocks::material_cook_test {
 
 namespace {
@@ -74,8 +75,8 @@ bool SameBundle(const shader::DevelopmentMaterialBundle& left,
         }
     }
 
-    return left.formatId.View() == right.formatId.View() &&
-           left.shaderSetId == right.shaderSetId && left.source.View() == right.source.View() &&
+    return left.formatId.View() == right.formatId.View() && left.shaderSetId == right.shaderSetId &&
+           left.source.View() == right.source.View() &&
            SameBytes(left.traits.View(), right.traits.View()) && left.asset == right.asset;
 }
 
@@ -134,8 +135,30 @@ public:
         return Result<bool>::Success(false);
     }
 
+    uint64 NodeRevision() const noexcept override {
+        return 1;
+    }
+
     platform::ManualResetEvent entered;
     platform::ManualResetEvent release;
+};
+
+// 부른 횟수를 세는 hook이다. fail이면 할당 실패, 아니면 "만들 수 없음"이다.
+class CountingRebuilder final : public MaterialShaderSetRebuilder {
+public:
+    Result<bool> Rebuild(const CookArtifactRequest&, const CookedManifestEntry&,
+                         MaterialShaderBundleRecord&) noexcept override {
+        ++calls;
+        return fail ? Result<bool>::Failure(ErrorCode::OutOfMemory) : Result<bool>::Success(false);
+    }
+
+    uint64 NodeRevision() const noexcept override {
+        return revision;
+    }
+
+    uint64 revision = 1;
+    uint32 calls = 0;
+    bool fail = false;
 };
 
 // 다른 스레드에서 준비 하나를 돌린다.
@@ -188,9 +211,10 @@ struct SourceBundleScene {
         return saved && CookWithKey(scene, table, newKey) && table.Size() == 2;
     }
 
-    // 구독자 하나를 만든다(output은 시험 표).
-    UniquePtr<EditorSourceMaterialBundles> Make(shader::DevelopmentMaterialBundleTable& output,
-                                                MaterialShaderSetRebuilder* rebuilder = nullptr) noexcept {
+    // 구독자 하나를 만든다(output은 시험 테이블).
+    UniquePtr<EditorSourceMaterialBundles>
+    Make(shader::DevelopmentMaterialBundleTable& output,
+         MaterialShaderSetRebuilder* rebuilder = nullptr) noexcept {
         EditorSourceMaterialBundlesDesc desc;
         desc.table = &table;
         desc.rebuilder = rebuilder;
@@ -228,7 +252,7 @@ struct SourceBundleScene {
 // TryCreate 오류, 준비 → 후보(binding Collect와 같은 묶음)·snapshot 없음·머티리얼이 아닌 항목은
 // 후보 아님, 같은 준비는 Collect 없음, added → snapshot, 다른 client의 같은 항목 → 세대 그대로,
 // 저장 뒤 준비 → 한 client만 덮기 → 옛·새 둘((AssetId, cookKey) 순), 다른 client도 덮기 → 옛 빠짐·
-// 대체 후보 지움, client 파괴 둘 → 빈 snapshot·최신 판 후보는 남음. 전역 원천이 다른 binding으로
+// 대체 후보 지움, client 파괴 둘 → 빈 snapshot·최신 판 후보는 남음. 전역 소스가 다른 binding으로
 // Bind된 동안에도 준비가 돈다.
 TEST(MaterialCook_EditorSourceBundlesFollowHeldEntries) {
     SourceBundleScene world;
@@ -281,7 +305,8 @@ TEST(MaterialCook_EditorSourceBundlesFollowHeldEntries) {
         CHECK(sink.reports == 0);
     }
 
-    const auto oldBundles = CandidatesOf(world.allocator, bundles, world.oldEntry.asset, world.oldKey);
+    const auto oldBundles =
+        CandidatesOf(world.allocator, bundles, world.oldEntry.asset, world.oldKey);
     REQUIRE(oldBundles.Size() == TestFormats);
     REQUIRE(expected.Bundles().Size() == TestFormats);
     for (usize index = 0; index < TestFormats; ++index) {
@@ -311,7 +336,8 @@ TEST(MaterialCook_EditorSourceBundlesFollowHeldEntries) {
     CHECK(bundles.Stats().collects == 2);
     CHECK(bundles.Stats().collectedPackages == 2);
     CHECK(output.Generation() == 1);
-    const auto newBundles = CandidatesOf(world.allocator, bundles, world.newEntry.asset, world.newKey);
+    const auto newBundles =
+        CandidatesOf(world.allocator, bundles, world.newEntry.asset, world.newKey);
     REQUIRE(newBundles.Size() == TestFormats);
     const ContentHash newSet = newBundles[0]->shaderSetId;
     CHECK(!(newSet == oldSet));
@@ -326,8 +352,7 @@ TEST(MaterialCook_EditorSourceBundlesFollowHeldEntries) {
     REQUIRE(SnapshotSize(output) == 2 * TestFormats);
     {
         const shader::DevelopmentMaterialBundleCurrent current = output.Current();
-        const ContentHash firstSet =
-            CookKeyBefore(world.oldKey, world.newKey) ? oldSet : newSet;
+        const ContentHash firstSet = CookKeyBefore(world.oldKey, world.newKey) ? oldSet : newSet;
         CHECK(current.snapshot->Bundles()[0]->shaderSetId == firstSet);
     }
 
@@ -367,7 +392,8 @@ TEST(MaterialCook_EditorSourceBundlesKeepHandedOverEntries) {
         REQUIRE(bundles->Prepared(world.Request(EntryList(oldOnly))));
         REQUIRE(bundles->EntriesChanged(EntryList(), EntryList(oldOnly)));
         const ContentHash oldSet =
-            CandidatesOf(world.allocator, *bundles, world.oldEntry.asset, world.oldKey)[0]->shaderSetId;
+            CandidatesOf(world.allocator, *bundles, world.oldEntry.asset, world.oldKey)[0]
+                ->shaderSetId;
         CHECK(SnapshotHolds(output, oldSet));
         // B의 준비는 이미 본 항목이라 Collect가 없다.
         REQUIRE(bundles->Prepared(world.Request(EntryList(oldOnly))));
@@ -395,7 +421,8 @@ TEST(MaterialCook_EditorSourceBundlesKeepHandedOverEntries) {
         REQUIRE(bundles->Prepared(world.Request(EntryList(oldOnly))));
         CHECK(output.Generation() == 1);
         const ContentHash oldSet =
-            CandidatesOf(world.allocator, *bundles, world.oldEntry.asset, world.oldKey)[0]->shaderSetId;
+            CandidatesOf(world.allocator, *bundles, world.oldEntry.asset, world.oldKey)[0]
+                ->shaderSetId;
         CHECK(SnapshotHolds(output, oldSet));
         // B가 받고 A가 놓아도 B가 쥐므로 남는다.
         REQUIRE(bundles->EntriesChanged(EntryList(), EntryList(oldOnly)));
@@ -420,7 +447,8 @@ TEST(MaterialCook_EditorSourceBundlesReportFailures) {
     REQUIRE(bundles->Prepared(world.Request(EntryList(missingOnly))));
     CHECK(bundles->Stats().reports == 1);
     CHECK(bundles->HasCandidate(world.missingEntry.asset, world.oldKey));
-    CHECK(CandidatesOf(world.allocator, *bundles, world.missingEntry.asset, world.oldKey).IsEmpty());
+    CHECK(
+        CandidatesOf(world.allocator, *bundles, world.missingEntry.asset, world.oldKey).IsEmpty());
     REQUIRE(bundles->EntriesChanged(EntryList(), EntryList(missingOnly)));
     CHECK(output.Generation() == 0);
     CHECK(bundles->Stats().failures == 0);
@@ -440,7 +468,8 @@ TEST(MaterialCook_EditorSourceBundlesReportFailures) {
 
     REQUIRE(bundles->Prepared(world.Request(EntryList(oldOnly))));
     CHECK(bundles->Stats().collects == 3);
-    CHECK(CandidatesOf(world.allocator, *bundles, world.oldEntry.asset, world.oldKey).Size() == TestFormats);
+    CHECK(CandidatesOf(world.allocator, *bundles, world.oldEntry.asset, world.oldKey).Size() ==
+          TestFormats);
 }
 
 // 섞인 폐포: Record traits가 깨진 머티리얼 하나는 한꺼번에 읽기를 실패시키지만, 항목마다 다시
@@ -470,7 +499,8 @@ TEST(MaterialCook_EditorSourceBundlesReadEachAfterCorruptRecord) {
     // 한꺼번에 한 번 + 항목마다 둘이다. 실패는 한꺼번에 하나 + 깨진 항목 하나다.
     CHECK(stats.collects == 3);
     CHECK(stats.failures == 2);
-    CHECK(CandidatesOf(world.allocator, *bundles, world.oldEntry.asset, world.oldKey).Size() == TestFormats);
+    CHECK(CandidatesOf(world.allocator, *bundles, world.oldEntry.asset, world.oldKey).Size() ==
+          TestFormats);
     CHECK(!bundles->HasCandidate(corruptEntry.asset, world.oldKey));
 }
 
@@ -491,7 +521,8 @@ TEST(MaterialCook_EditorSourceBundlesKeepPendingAcrossSave) {
         REQUIRE(bundles->Prepared(world.Request(EntryList(oldOnly))));
         REQUIRE(bundles->EntriesChanged(EntryList(), EntryList(oldOnly)));
         const ContentHash oldSet =
-            CandidatesOf(world.allocator, *bundles, world.oldEntry.asset, world.oldKey)[0]->shaderSetId;
+            CandidatesOf(world.allocator, *bundles, world.oldEntry.asset, world.oldKey)[0]
+                ->shaderSetId;
         REQUIRE(bundles->EntriesChanged(EntryList(oldOnly), EntryList()));
         REQUIRE(bundles->Prepared(world.Request(EntryList(oldOnly))));
         REQUIRE(bundles->Prepared(world.Request(EntryList(newOnly))));
@@ -508,7 +539,8 @@ TEST(MaterialCook_EditorSourceBundlesKeepPendingAcrossSave) {
         REQUIRE(bundles->Prepared(world.Request(EntryList(oldOnly))));
         REQUIRE(bundles->EntriesChanged(EntryList(), EntryList(oldOnly)));
         const ContentHash oldSet =
-            CandidatesOf(world.allocator, *bundles, world.oldEntry.asset, world.oldKey)[0]->shaderSetId;
+            CandidatesOf(world.allocator, *bundles, world.oldEntry.asset, world.oldKey)[0]
+                ->shaderSetId;
         REQUIRE(bundles->Prepared(world.Request(EntryList(newOnly))));
         REQUIRE(bundles->EntriesChanged(EntryList(oldOnly), EntryList()));
         CHECK(!bundles->HasCandidate(world.oldEntry.asset, world.oldKey));
@@ -527,9 +559,9 @@ TEST(MaterialCook_EditorSourceBundlesKeepPendingAcrossSave) {
     }
 }
 
-// 스레드(개정 136): 다른 스레드의 준비가 Collect 안(다시 만들기 hook gate)에 멈춘 동안 Game 스레드의
-// EntriesChanged·Stats가 돌아온다(잠금 밖 Collect). gate를 풀면 후보가 들어가고, 그 사이 받은
-// 항목이면 그때 올린다(Record 없는 머티리얼은 묶음이 없으므로 옛 판을 함께 쥔 client로 본다).
+// 스레드(개정 136): 다른 스레드의 준비가 Collect 안(다시 만들기 hook gate)에 멈춘 동안 Game
+// 스레드의 EntriesChanged·Stats가 돌아온다(잠금 밖 Collect). gate를 풀면 후보가 들어가고, 그 사이
+// 받은 항목이면 그때 올린다(Record 없는 머티리얼은 묶음이 없으므로 옛 판을 함께 쥔 client로 본다).
 TEST(MaterialCook_EditorSourceBundlesCollectOutsideLock) {
     SourceBundleScene world;
     REQUIRE(world.ready);
@@ -575,6 +607,46 @@ TEST(MaterialCook_EditorSourceBundlesCollectOutsideLock) {
     const uint64 collects = bundles->Stats().collects;
     REQUIRE(bundles->Prepared(world.Request(EntryList(oldOnly))));
     CHECK(bundles->Stats().collects == collects);
+}
+
+// 다시 읽을 항목은 키를 만든 때와 노드 번호가 같을 때만 다시 만든다(지형 14.6.1절): 번호가 다르면
+// 옛 키 아래에 새 셰이더가 놓이므로 없는 묶음으로 보고하고 끝낸다. 준비에 나온 적이 없는 키도
+// 다시 만들지 않는다.
+TEST(MaterialCook_EditorSourceBundlesRebuildOnlyWithSameNodes) {
+    SourceBundleScene world;
+    REQUIRE(world.ready);
+    const CookedManifestEntry* missingOnly[] = {&world.missingEntry};
+    for (const uint64 later : {uint64{1}, uint64{2}}) {
+        shader::DevelopmentMaterialBundleTable output;
+        CountingRebuilder rebuilder;
+        UniquePtr<EditorSourceMaterialBundles> bundles = world.Make(output, &rebuilder);
+        REQUIRE(bundles);
+        // 할당 실패로 후보가 되지 못한 항목을 client가 받는다.
+        rebuilder.fail = true;
+        CHECK(bundles->Prepared(world.Request(EntryList(missingOnly))).Error() ==
+              ErrorCode::OutOfMemory);
+        CHECK(rebuilder.calls == 1);
+        REQUIRE(bundles->EntriesChanged(EntryList(), EntryList(missingOnly)));
+        rebuilder.fail = false;
+        rebuilder.revision = later;
+        REQUIRE(bundles->Prepared(world.Request(EntryList())));
+        CHECK(rebuilder.calls == (later == 1 ? 2u : 1u));
+        CHECK(bundles->Stats().reports == 1);
+        CHECK(bundles->HasCandidate(world.missingEntry.asset, world.oldKey));
+        // 끝난 항목은 다시 읽지 않는다.
+        const uint64 collects = bundles->Stats().collects;
+        REQUIRE(bundles->Prepared(world.Request(EntryList())));
+        CHECK(bundles->Stats().collects == collects);
+    }
+
+    shader::DevelopmentMaterialBundleTable output;
+    CountingRebuilder rebuilder;
+    UniquePtr<EditorSourceMaterialBundles> bundles = world.Make(output, &rebuilder);
+    REQUIRE(bundles);
+    REQUIRE(bundles->EntriesChanged(EntryList(), EntryList(missingOnly)));
+    REQUIRE(bundles->Prepared(world.Request(EntryList())));
+    CHECK(rebuilder.calls == 0);
+    CHECK(bundles->HasCandidate(world.missingEntry.asset, world.oldKey));
 }
 #endif
 

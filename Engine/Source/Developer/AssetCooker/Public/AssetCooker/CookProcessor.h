@@ -9,7 +9,7 @@
 #include <AssetRuntime/PackageWriter.h>
 #include <Object/TypeRegistry.h>
 
-// 쿠킹 처리기와 처리기 표다(Docs/Design/AssetSystem 10.2절 결정 6, "A4c 구현 세부"). 처리기는
+// 쿠킹 처리기와 처리기 테이블이다(Docs/Design/AssetSystem 10.2절 결정 6, "A4c 구현 세부"). 처리기는
 // 대표 에셋 타입마다 쿠킹 출력을 만든다(기본 처리기는 에디터 객체 그래프를 그대로 쿠킹 패키지로 —
 // A4c2). 정체성(처리기 Guid·버전 Guid)과 설정 키가 build key에 들어간다.
 //
@@ -91,11 +91,12 @@ struct CookContext {
     // 의존 패키지 열기다(MAS7 — null이면 처리기는 Build 의존을 열 수 없다).
     CookDependencyOpener* dependencies = nullptr;
     // 쓰기의 Soft 참조 값 검사다(Docs/Design/LevelPackage 4.3절 — 레벨 패키지 안 객체 경로 거부,
-    // 실행기가 색인과 hook 표로 채운다). null이면 보지 않는다. 기본 쓰기(WriteCookedPackage)가
+    // 실행기가 색인과 hook 테이블로 채운다). null이면 보지 않는다. 기본 쓰기(WriteCookedPackage)가
     // writer 옵션으로 넘긴다.
     PackageSoftReferenceCheck* softReferenceCheck = nullptr;
-    // 에디터 패키지 집합의 타입 hook 표다(실행기가 채운다 — 없으면 null). 값 본문 대표 에셋 표지로
-    // 의존을 다시 분류하는 처리기(레벨 — LevelPackage 4.1절)가 저장·쓰기 검사와 같은 표를 쓴다.
+    // 에디터 패키지 집합의 타입 hook 테이블이다(실행기가 채운다 — 없으면 null). 값 본문 대표 에셋
+    // 마커로 의존을 다시 분류하는 처리기(레벨 — LevelPackage 4.1절)가 저장·쓰기 검사와 같은
+    // 테이블을 쓴다.
     const AssetTypeHookTable* hooks = nullptr;
     // 처리기 경고를 받는 곳이다(null이면 버린다 — 12.14절 10번). 처리기는 warning = true·asset =
     // 대상 id로 넣고, 실행기가 실행 진단으로 옮긴다(게시를 막지 않는다). push의 할당 실패는
@@ -124,6 +125,19 @@ public:
     // 바뀐다).
     virtual NuggetProcessorId Identity() const noexcept = 0;
 
+    // 쿠킹 pass의 시작과 끝이다(CookPassScope가 부른다). pass는 cookKey 계산부터 그 키로 저장하는
+    // 마지막 일까지다. 색인 밖의 설정(예: 등록된 머티리얼 노드)이 pass 도중 바뀌면 옛 키 아래에 새
+    // 결과가 저장되므로, 그런 설정을 읽는 처리기는 BeginPass에서 고정하고 EndPass에서 놓는다.
+    // pass는 겹칠 수 있다(짝을 센다). 테이블이 처리기를 const로 쥐므로 고정 상태는 mutable이다.
+    // BeginPass가 실패하면 그 pass는 시작하지 않고 EndPass도 부르지 않는다. 기본은 아무 일도 하지
+    // 않는다.
+    virtual Result<void> BeginPass() const noexcept {
+        return Result<void>::Success();
+    }
+
+    virtual void EndPass() const noexcept {
+    }
+
     // 처리기 설정 키를 쓴다(색인 정보만 — 패키지 안 설정은 콘텐츠 해시가 이미 담는다). 기본은
     // 아무것도 쓰지 않는다. 실패는 writer 상태로 남긴다(NuggetKeyWriter::Fail).
     virtual void WriteSettingsKey(NuggetKeyWriter& writer,
@@ -146,11 +160,11 @@ public:
 
     // 이 프로파일에서 entry(대상 — 이 처리기의 타입)가 dependency 간선(Hard·Soft만 묻는다)을
     // 어떻게 쓰는지 답한다(Docs/Design/AssetSystem 10.2절 "IG1c1 개정" — 예: 모바일 프로파일의 HQ
-    // 라이트맵 텍스처는 Skip, 레벨의 Soft 조명 자료는 Follow). 대상 계산과 에디터 원천의 준비
+    // 라이트맵 텍스처는 Skip, 레벨의 Soft 조명 자료는 Follow). 대상 계산과 에디터 소스의 준비
     // 폐포가 이 답으로 간선을 따라간다(CookDependencyFollowed). 색인 정보(entry의 태그·의존)와
     // 프로파일만 본다(패키지를 열지 않는다). 같은 입력이면 같은 답이어야 하고, 할당하지 않으며
-    // Registry와 인스턴스의 가변 상태를 건드리지 않는다 — 에디터 원천 Thread 방식에서는 준비
-    // 스레드(대상 계산)와 원천 소유 스레드(Begin의 준비 폐포)가 동시에 부른다. 계약: Skip이라고
+    // Registry와 인스턴스의 가변 상태를 건드리지 않는다 — 에디터 소스 Thread 방식에서는 준비
+    // 스레드(대상 계산)와 소스 소유 스레드(Begin의 준비 폐포)가 동시에 부른다. 계약: Skip이라고
     // 답한 의존을 쿠킹 패키지에 남기지 않는다(남기면 매니페스트 검증이 실패해 쿠킹이 게시되지
     // 않는다). 기본은 Default다.
     virtual CookDependencyRule
@@ -190,7 +204,7 @@ inline constexpr NuggetProcessorId DefaultCookProcessorId{
     Guid{0x524f434b44454643ull, 0x0000000000000001ull},
     Guid{0x524f434b44454656ull, 0x0000000000000001ull}};
 
-// 기본 처리기다(처리기 표의 fallback — Asset 루트).
+// 기본 처리기다(처리기 테이블의 fallback — Asset 루트).
 class DefaultCookProcessor final : public CookProcessor {
 public:
     NuggetProcessorId Identity() const noexcept override {
@@ -198,9 +212,9 @@ public:
     }
 };
 
-// 대표 에셋 타입 → 처리기 표다. 처리기는 빌림이다(표보다 오래 산다). 등록은 한 스레드에서 하고,
-// 등록을 마친 뒤의 Find는 여러 스레드가 동시에 불러도 된다(에디터 원천 Thread 방식 — 준비
-// 스레드와 원천 소유 스레드).
+// 대표 에셋 타입 → 처리기 테이블이다. 처리기는 빌림이다(테이블보다 오래 산다). 등록은 한 스레드에서
+// 하고, 등록을 마친 뒤의 Find는 여러 스레드가 동시에 불러도 된다(에디터 소스 Thread 방식 — 준비
+// 스레드와 소스 소유 스레드).
 class ROCKS_ASSETCOOKER_API CookProcessorTable {
 public:
     // fallback은 base 사슬에 등록 처리기가 없을 때 쓰는 처리기다(보통 기본 처리기).
@@ -223,7 +237,18 @@ public:
         return entries_.Size();
     }
 
-    // 표가 타입을 조회하는 등록소다(처리기 등록 함수가 처리기에 건다 — 생성 때 등록소를 모르는
+    // 처리기를 등록 순서로 도는 길이다. 마지막은 기본 처리기다. 여러 타입에 등록한 처리기는 여러 번
+    // 나온다.
+    usize ProcessorCount() const noexcept {
+        return entries_.Size() + 1;
+    }
+
+    // index는 ProcessorCount보다 작다.
+    const CookProcessor& ProcessorAt(usize index) const noexcept {
+        return index < entries_.Size() ? *entries_[index].processor : *fallback_;
+    }
+
+    // 테이블이 타입을 조회하는 등록소다(처리기 등록 함수가 처리기에 건다 — 생성 때 등록소를 모르는
     // 처리기).
     TypeRegistry& Types() const noexcept {
         return *types_;

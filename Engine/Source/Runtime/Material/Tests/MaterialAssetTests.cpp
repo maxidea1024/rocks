@@ -25,6 +25,7 @@
 #include <Material/MaterialReferenceTables.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.generated.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
@@ -340,7 +341,7 @@ TEST(Material_VertexInputUsageHelpers) {
     CHECK(material::AddVertexInput(usage, Name()).Error() == ErrorCode::InvalidArgument);
 }
 
-// Material 필드 왕복: 그래프(EditorOnly)·traits·사용 대상·물리 재질 표가 저장·로드 뒤에도 같고,
+// Material 필드 왕복: 그래프(EditorOnly)·traits·사용 대상·물리 재질 테이블이 저장·로드 뒤에도 같고,
 // 다시 쓴 byte가 처음과 같다(그래프 저장/재열기 왕복 — 15.2절 MS1a 기준의 이월분).
 TEST(Material_FieldsRoundTrip) {
     asset_test::AssetEnv env;
@@ -451,7 +452,7 @@ TEST(Material_InstanceOverridesRoundTrip) {
         instance.traitOverrides.maxWorldPositionOffset = 12.5f;
         instance.traitOverrides.blendablePriority = -3;
         instance.lightBakeOverrides.diffuseBoost = 2.0f;
-        // 엔진 기본 물리 재질로 덮기(표지 참 + null 참조 — UE bOverridePhysMaterial).
+        // 엔진 기본 물리 재질로 덮기(마커 참 + null 참조 — UE bOverridePhysMaterial).
         instance.overridePhysicalMaterial = true;
 #if ROCKS_WITH_EDITOR_DATA
         // 레이어 스택의 참조 아닌 칸(함수 참조 왕복은 다른 시험이 본다).
@@ -771,9 +772,12 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
     {
         SystemAllocator scratch;
         Array<MaterialGraphReference> references(scratch);
+        auto nodes = material::MaterialNodeLibrary::Get().Current();
+        REQUIRE(nodes);
         REQUIRE(asset_test::WithBorrow<MaterialFunction>(
             source, function, [&](MaterialFunction& value) noexcept {
-                return CollectMaterialGraphReferences(*source.Names(), value.graph, references)
+                return CollectMaterialGraphReferences(*nodes.Value(), *source.Names(), value.graph,
+                                                      references)
                     .IsOk();
             }));
         usize volumes = 0;
@@ -1436,7 +1440,7 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
     }
 #endif
 
-    // 물리 재질 표는 마지막 칸 하나만 채워도 잡힌다(인스턴스).
+    // 물리 재질 테이블은 마지막 칸 하나만 채워도 잡힌다(인스턴스).
     {
         MaterialInstance instance(allocator);
         instance.physicalMaterialMap[MaterialPhysicalMaterialMapSize - 1].assetId =
@@ -1448,7 +1452,7 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
 }
 
 // 물리 재질 사슬(PhysicsModule 7.1.32절 PH7b1a, UE GetPhysicalMaterial): 머티리얼은 자기 값(없으면
-// null = 엔진 기본), 인스턴스는 override 표지가 참이면 자기 값(null이면 엔진 기본), 거짓이면 부모,
+// null = 엔진 기본), 인스턴스는 override 마커가 참이면 자기 값(null이면 엔진 기본), 거짓이면 부모,
 // 부모가 없으면 엔진 기본이다. 순환 사슬은 상한에서 멈춰 엔진 기본이다. 다른 클래스는
 // TypeMismatch, null은 InvalidArgument다. 물리 재질 참조는 Hard 의존이고 저장·로드 왕복이 이어진다.
 TEST(Material_PhysicalMaterialChain) {
