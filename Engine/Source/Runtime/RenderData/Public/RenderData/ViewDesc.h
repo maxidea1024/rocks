@@ -13,6 +13,7 @@
 #include <RenderData/ViewDepthOfFieldSettings.h>
 #include <RenderData/ViewDisplayOutput.h>
 #include <RenderData/ViewLensSettings.h>
+#include <RenderData/ViewCustomDepthSettings.h>
 #include <RenderData/ViewMotionBlurSettings.h>
 
 // view 기술이다(Docs/Design/Renderer 22.2·22.4절, 5.1절). 렌더러가 행렬·View 상수를 만든다(UE 좌표
@@ -272,6 +273,9 @@ struct ViewDesc {
     bool cameraMotionBlur = true;
     // motion blur 품질·방식(CVar 값 — 호스트가 render::FillViewMotionBlurSettings로 채운다)이다.
     ViewMotionBlurSettings motionBlurSettings;
+    // custom depth(CVar 값 — 호스트가 render::FillViewCustomDepthSettings로 채운다, Renderer
+    // 51.9.5절 PP6b)다.
+    ViewCustomDepthSettings customDepthSettings;
     // 렌즈·필름 효과(UE show flag Vignette·SceneColorFringe·Grain·LensFlares·LensDistortion —
     // Renderer 51.7.2절 PP4)다. 끄면 post의 세기와 상관없이 그 효과가 없다.
     bool vignette = true;

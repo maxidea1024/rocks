@@ -23,6 +23,8 @@
 #include <Renderer/AmbientCubemapGpu.h>
 #include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/ClothRecords.h>
+#include <Renderer/CustomDepth.h>
+#include <Renderer/CustomDepthGpu.h>
 #include <Renderer/DebugPrintGpu.h>
 #include <Renderer/DecalRendering.h>
 #include <Renderer/DeferredLightingGpu.h>
@@ -400,6 +402,9 @@ struct RendererSceneOutput {
     // SceneColorCopyFormat 장면 extent)이다. 복사 pass가 있는 view(픽셀 문맥 Scene 투명
     // 머티리얼을 그리는 view)만 있고 나머지는 비어 있다.
     GraphTexture sceneColorCopy{};
+    // custom depth·stencil(51.9.5절 PP6b — 시험·진단이 export해 읽는다, 장면 깊이 형식·장면 크기·
+    // 1표본)이다. 켠 물체를 그린 view만 있고 나머지는 비어 있다.
+    GraphTexture customDepth{};
     // 외부 업스케일러의 반투명 앞 장면 색(50.6절 UP2d — 시험·진단이 export해 읽는다,
     // SceneColorCopyFormat 장면 extent)이다. 고른 어댑터가 읽고(caps needsPreTranslucencyColor)
     // 반투명을 그린 view만 있다. scene 공급 복사본이 있으면 같은 텍스처다.
@@ -1267,7 +1272,8 @@ private:
 
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
-            : viewConstants(allocator), editorViewConstants(allocator), shadowConstants(allocator),
+            : viewConstants(allocator), editorViewConstants(allocator),
+              customDepthViewConstants(allocator), shadowConstants(allocator),
               translucentShadowConstants(allocator), shadowCache(allocator),
               voxelMaterialConstants(allocator), fogConstants(allocator),
               skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
@@ -1307,6 +1313,8 @@ private:
         Array<UniquePtr<ConstantBlock>> viewConstants;
         // view 순번마다 편집 pass(hit proxy·선택 깊이 — 49.4·49.5절 SP-RN2)의 View 상수 블록이다.
         Array<UniquePtr<ConstantBlock>> editorViewConstants;
+        // view 순번마다 custom depth pass(51.9.5절 PP6b)의 View 상수 블록이다.
+        Array<UniquePtr<ConstantBlock>> customDepthViewConstants;
         // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
         Array<UniquePtr<ConstantBlock>> shadowConstants;
         // 반투명 그림자 순번마다 TranslucentShadowDepth 상수 블록이다(52.12절 TLV6c2).
@@ -1788,6 +1796,8 @@ private:
         uint32 stride = 0;
         // view MSAA 표본 수다(31.9절 RS8b2 — 그림자 depth는 늘 1).
         uint32 sampleCount = 1;
+        // custom depth pass의 스텐실 갈래다(51.9.5절 PP6b — 다른 pass는 기본값).
+        CustomDepthStencil customStencil;
         graphics::PipelineHandle pipeline;
     };
 
@@ -2090,7 +2100,8 @@ private:
     Result<graphics::PipelineHandle>
     SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode cull,
                                const MaterialVertexLayout& layout, uint32 sampleCount,
-                               const PassShaders& shaders, const char* input = "skinned") noexcept;
+                               const PassShaders& shaders, const char* input = "skinned",
+                               const CustomDepthStencil& customStencil = {}) noexcept;
     // morph gather pass(38.5c절 RS12c — 작업마다 CS dispatch 하나)를 더하고 더한 pass 수를 준다.
     // 자료가 준비되지 않은 메시·파이프라인 없음이면 그 행의 skinRecords를 NoSkinRecord로
     // 바꾼다(그리지 않음). 오류: 그래프 실패.
@@ -2122,7 +2133,8 @@ private:
     void ApplyMaxAnisotropy(graphics::Device& device) noexcept;
     Result<graphics::PipelineHandle> PipelineFor(PipelineCache& cache, MeshPass pass,
                                                  graphics::CullMode cull, uint32 stride,
-                                                 uint32 sampleCount) noexcept;
+                                                 uint32 sampleCount,
+                                                 const CustomDepthStencil& customStencil) noexcept;
     Result<void> OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSet& pixelSet,
                                   uint32 pixelEntry, uint32 textureCount,
                                   MaterialPassShaders& out) noexcept;
@@ -2405,6 +2417,7 @@ private:
     MeshState* MeshStateOf(RenderMeshId mesh) noexcept;
     Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> EditorViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> CustomDepthViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // 편집 pass(HitProxy·HitProxyTranslucent·EditorSelection)의 정점 입력 input 엔진 셰이더와
     // 열렸는가다.
     const PassShaders& EditorPassShaders(MeshPass pass, uint32 input) const noexcept {
@@ -2862,6 +2875,9 @@ private:
     DistortionShaders distortion_;
     // 반투명 scene 공급의 장면 색 복사(28.7절 RS5f)다.
     SceneColorCopyShaders sceneColorCopy_;
+    // texture view가 없는 장치의 custom stencil 복사(51.9.5절 PP6b)와 셰이더 없음을 알렸는가다.
+    CustomStencilCopyShaders customStencilCopy_;
+    bool customStencilCopyMissingReported_ = false;
     // 분리 반투명 합성(28.4.2절 RS5c3)이다.
     TranslucencyComposeShaders translucencyCompose_;
     // 반투명 holdout 초기화·합성(46.7절 HO4)이다.

@@ -1735,6 +1735,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.distortionBatches.Clear();
     result.waterBatches.Clear();
     result.wireframeBatches.Clear();
+    result.customDepthBatches.Clear();
     result.volumetricFogVoxelizeBatches.Clear();
     // 편집 hit proxy·선택 묶음(49.4·49.5절 SP-RN2 — 간추리지 않는다, Wireframe view에도 있다)이다.
     if (auto editor = AppendEditorBatches(scene, gpuScene, result, reflectionCapture, skipped);
@@ -1833,6 +1834,19 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     skipped += water.Value();
+    // custom depth(51.9.5절 PP6b)는 가려진 물체도 그린다(간추리지 않는다 — UE와 같다).
+    if (result.view.customDepthSettings.mode != 0) {
+        auto customDepth = AppendInstanceBatches(
+            scene, gpuScene, result.visibleRows.View(), MeshPass::CustomDepth, maxInstanceIndices_,
+            *allocator_, instanceIndices_, result.customDepthBatches, false, &instanceCandidates_,
+            InstanceCandidateUnculledGroup);
+        if (!customDepth) {
+            return Result<void>::Failure(customDepth.Error());
+        }
+
+        skipped += customDepth.Value();
+    }
+
     // 볼륨 머티리얼 voxel화(40.5i절 VF5)는 볼륨 안개를 그리는 view만이다(간추리지 않는다).
     if (result.volumetricFog.enabled) {
         auto voxelize = AppendInstanceBatches(

@@ -99,6 +99,7 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     traits.forwardScreenSpaceReflections = ForwardScreenSpaceReflectionUse::On;
     traits.contactShadows = true;
     traits.translucencyLightingMode = TranslucencyLightingMode::Surface;
+    traits.translucentCustomDepthWrites = true;
     String bent(env.allocator);
     REQUIRE(bent.TryAssign("BentNormal"));
     REQUIRE(traits.customOutputs.TryPushBack(Move(bent)));
@@ -151,6 +152,7 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     CHECK(fixed.contactShadows && read.contactShadows);
     CHECK(fixed.translucencyLightingMode == TranslucencyLightingMode::Surface &&
           read.translucencyLightingMode == TranslucencyLightingMode::Surface);
+    CHECK(fixed.translucentCustomDepthWrites && read.translucentCustomDepthWrites);
 
     // 버전(0번 byte)·domain(4번)·불 값(9번)·decal 쓰기(37번)·decal 응답(38번 — 버전 4)·ClearCoat
     // 아래 법선(39번 — 버전 5, Renderer 32.4절 RS9a2)·Eye 홍채 법선(40번 — 버전 7, 32.10.4절

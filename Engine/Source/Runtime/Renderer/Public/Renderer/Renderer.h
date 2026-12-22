@@ -316,10 +316,11 @@ struct RenderViewResult {
           visibleRows(allocator), batches(allocator), velocityBatches(allocator),
           materialDepthBatches(allocator), baseBatches(allocator), translucentBatches(allocator),
           distortionBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
-          volumetricFogVoxelizeBatches(allocator), hitProxyBatches(allocator),
-          selectionBatches(allocator), lights(allocator), lightGrid(allocator),
-          translucencyLights(allocator), simpleElements(allocator), hitProxyElements(allocator),
-          visibleTerrain(allocator), terrainLods(allocator), terrainDraws(allocator) {
+          customDepthBatches(allocator), volumetricFogVoxelizeBatches(allocator),
+          hitProxyBatches(allocator), selectionBatches(allocator), lights(allocator),
+          lightGrid(allocator), translucencyLights(allocator), simpleElements(allocator),
+          hitProxyElements(allocator), visibleTerrain(allocator), terrainLods(allocator),
+          terrainDraws(allocator) {
     }
 
     RenderView view;
@@ -420,6 +421,9 @@ struct RenderViewResult {
     // 편집 Wireframe 묶음(42.5c절 RN6c — Wireframe view만, 간추리기 없음)이다. Wireframe view는
     // 다른 pass 묶음을 만들지 않는다.
     Array<InstanceBatch> wireframeBatches;
+    // custom depth 묶음(51.9.5절 PP6b — 켠 행만, 간추리기 없음)이다. mode 0과 Wireframe view는
+    // 비었다.
+    Array<InstanceBatch> customDepthBatches;
     // 볼륨 머티리얼 voxel화 묶음(40.5i절 VF5 — 볼륨 안개를 그리는 view만)이다.
     Array<InstanceBatch> volumetricFogVoxelizeBatches;
     // 편집 picking(49.4절 SP-RN2a): 이 view에 Ok 요청이 있는가와 hit proxy 묶음(HitProxy·허용이면

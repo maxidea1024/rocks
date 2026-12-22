@@ -170,6 +170,8 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     out.forwardScreenSpaceReflections = translation.forwardScreenSpaceReflections;
     out.contactShadows = translation.contactShadows;
     out.translucencyLightingMode = translation.translucencyLightingMode;
+    // UE FMaterialResource::IsTranslucencyWritingCustomDepth다.
+    out.translucentCustomDepthWrites = translucent && desc.translucentCustomDepthWrites;
     if (auto collected = CollectSceneUse(module, out); !collected) {
         return collected;
     }

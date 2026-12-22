@@ -5,6 +5,7 @@
 #include "MaterialSceneCoverage.h"
 #include "MaterialSceneDecals.h"
 #include "MaterialSceneDepthOfField.h"
+#include "MaterialSceneCustomDepth.h"
 #include "MaterialSceneMotionBlur.h"
 #include "MaterialSceneMsaa.h"
 #include "MaterialSceneNoise.h"
@@ -273,6 +274,10 @@ enum class TestMaterial : uint8 {
     // NonDirectional·Directional, 장면 TV만 쓴다).
     TranslucentVolumePerVertexNonDirectional,
     TranslucentVolumePerVertexDirectional,
+    // custom depth 시험 둘(51.9.5절 PP6b — Unlit Translucent, 장면 CD만 쓴다): SceneTexture
+    // CustomDepth·CustomStencil을 색으로 내는 판, translucentCustomDepthWrites를 켠 판(opacity U).
+    CustomDepthProbe,
+    CustomDepthGlass,
     Count
 };
 
@@ -369,7 +374,9 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_TranslucentVolumeDirectional",
     "/Game/Materials/M_TranslucentVolumeSurface",
     "/Game/Materials/M_TranslucentVolumePerVertexNonDirectional",
-    "/Game/Materials/M_TranslucentVolumePerVertexDirectional"};
+    "/Game/Materials/M_TranslucentVolumePerVertexDirectional",
+    "/Game/Materials/M_CustomDepthProbe",
+    "/Game/Materials/M_CustomDepthGlass"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -395,7 +402,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.002f, 0.0f, 0.0f},
     {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},   {0.9f, 0.2f, 0.1f}, {0.002f, 0.0f, 0.0f},
     {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.1f, 0.4f, 0.9f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1486,9 +1493,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 82, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 84, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -10883,6 +10892,173 @@ void RunMotionBlurScene(graphics::Device& device, Allocator& allocator,
             }
 
             CheckMotionBlurScene(images, samples, &Check);
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
+// 장면 CD(custom depth·stencil — 51.9.5절 PP6b)다: 벽에 가린 상자들의 custom depth를 view 넷으로 세
+// 프레임 그리고, 벽 앞 반투명 판이 읽어 낸 값을 장면 색으로 대조한다. MSAA 판은 Forward+ view만
+// 표본이 여럿이다.
+constexpr render::RenderSceneId CustomDepthSceneId{53, 1, 0};
+
+void RunCustomDepthScene(graphics::Device& device, Allocator& allocator,
+                         render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                         render::ShaderSet& projectShaders,
+                         const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                         const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                         uint32 samples) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.msaaSampleCount = samples;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene CD renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const TestMaterial objectMaterials[CustomDepthSceneObjectCount] = {
+        TestMaterial::CustomDepthProbe, TestMaterial::UnlitConstant, TestMaterial::UnlitConstant,
+        TestMaterial::MaskedCoverage,   TestMaterial::UnlitConstant, TestMaterial::UnlitConstant,
+        TestMaterial::CustomDepthGlass, TestMaterial::Translucent,   TestMaterial::Wpo};
+    render::RenderMaterialId materials[CustomDepthSceneObjectCount];
+    render::RenderInstanceAdd instances[CustomDepthSceneObjectCount];
+    for (uint32 index = 0; index < CustomDepthSceneObjectCount; ++index) {
+        const CustomDepthSceneBox box =
+            CustomDepthSceneBoxOf(static_cast<CustomDepthSceneObject>(index));
+        const Vec3d center = box.front + Vec3d(box.half.x, 0.0, 0.0);
+        materials[index] = MaterialIdOf(objectMaterials[index]);
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld =
+            Mat4d::Scale(box.half * (1.0 / SimpleSceneCubeHalf)) * Mat4d::Translation(center);
+        instance.desc.actorWorldPosition = center;
+        instance.desc.flags = render::RenderInstanceVisible;
+        instance.desc.customDepth = box.customDepth;
+        instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&materials[index], 1);
+    }
+
+    render::ViewDesc views[CustomDepthSceneViewCount];
+    for (uint32 index = 0; index < CustomDepthSceneViewCount; ++index) {
+        views[index] = MakeCustomDepthSceneView(static_cast<CustomDepthSceneView>(index));
+    }
+
+    for (uint32 step = 0; step < CustomDepthSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererFramePacket packet;
+        packet.scene = CustomDepthSceneId;
+        packet.views = Span<const render::ViewDesc>(views, CustomDepthSceneViewCount);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds =
+                Span<const render::RenderInstanceAdd>(instances, CustomDepthSceneObjectCount);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[CustomDepthSceneViewCount] = {};
+        const bool last = step + 1 == CustomDepthSceneFrames;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, CustomDepthSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, CustomDepthSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == CustomDepthSceneViewCount;
+            Check(ok, "scene CD applies, uploads and adds the scene passes of its views");
+            for (uint32 index = 0; ok && index < CustomDepthSceneViewCount; ++index) {
+                const bool off =
+                    static_cast<CustomDepthSceneView>(index) == CustomDepthSceneView::Off;
+                Check(outputs[index].customDepth.IsNull() == off,
+                      "scene CD draws custom depth in every view that turns it on");
+            }
+
+            for (uint32 index = 0; ok && last && index < CustomDepthSceneViewCount; ++index) {
+                auto handle = graph.ExportTexture(outputs[index].sceneColor);
+                ok = handle.IsOk();
+                exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene CD scene color exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene CD graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene CD frame");
+        if (ok && last) {
+            Array<uint8> images[CustomDepthSceneViewCount] = {
+                Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+                Array<uint8>(allocator)};
+            static_assert(CustomDepthSceneViewCount == 4,
+                          "RunCustomDepthScene initializes one image per view");
+            const usize bytes = static_cast<usize>(CustomDepthSceneSize.x) *
+                                static_cast<usize>(CustomDepthSceneSize.y) * 8;
+            for (uint32 index = 0; index < CustomDepthSceneViewCount; ++index) {
+                Check(ReadExported(device, handles, exported[index], bytes, images[index]),
+                      "scene CD scene color reads back");
+            }
+
+            CheckCustomDepthScene(images, samples, &Check);
         }
 
         for (const render::RenderHandle handle : exported) {
@@ -24219,6 +24395,15 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                        *resources.ProjectShaders(),
                                        cooked.Host().SharedConstantSlots(), content, cube, removals,
                                        samples);
+                }
+
+                // 장면 CD(custom depth·stencil — 51.9.5절 PP6b): 1표본, MSAA 4(Forward+ view만).
+                const uint32 customDepthSamples[] = {1, 4};
+                for (const uint32 samples : customDepthSamples) {
+                    RunCustomDepthScene(device, allocator, handles, *resources.Shaders(),
+                                        *resources.ProjectShaders(),
+                                        cooked.Host().SharedConstantSlots(), content, cube,
+                                        removals, samples);
                 }
 
                 // 장면 TL(반투명 조명 볼륨 temporal·ambient cubemap — 52.10절 TLV5a).

@@ -8,6 +8,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <Graphics/PipelineState.h>
+#include <RenderData/RenderCustomDepth.h>
 #include <RenderData/RenderIds.h>
 #include <Renderer/DrawItemKey.h>
 
@@ -70,6 +71,10 @@ struct InstanceBatch {
     // 투명·굴절·물 묶음의 카메라 → world bounds 중심(cm)이다. DOF view가 초점 뒤로 먼 AfterDOF
     // 반투명을 고를 때 읽는다(51.5.9절 PP2d). 다른 pass는 0이다.
     Vec3d cameraToBounds{};
+    // custom depth 묶음의 스텐실 값과 쓰기 방식(51.9.5절 PP6b — 묶음 키에 들어간다)이다. 다른
+    // pass는 기본값이다.
+    uint8 customStencilValue = 0;
+    RenderStencilMask customStencilMask = RenderStencilMask::Default;
 };
 
 // 화면에서 너무 작은 인스턴스를 묶음에서 빼는 한도다(51.6.7절 PP3c — velocity pass, UE

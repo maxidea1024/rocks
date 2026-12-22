@@ -1,0 +1,9 @@
+// custom stencil 복사 PS다(엔진 셰이더 타입 CustomStencilCopyPixel — Docs/Design/Renderer 51.9.5절
+// PP6b). texture view가 없는 GLES 장치에서 깊이·스텐실 텍스처의 스텐실 plane을 RG8Uint로 옮긴다.
+// 읽는 쪽(MaterialPassSceneSupply.rsh)은 어느 장치에서나 G 채널을 읽는다.
+
+#include "/Engine/Generated/RendererShaders/CustomStencilCopyParameters.rsh"
+
+uint2 CustomStencilCopyPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    return customStencilInput.Load(int3(int2(svPosition.xy), 0)).gg;
+}

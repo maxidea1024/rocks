@@ -60,6 +60,7 @@ constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionA
 constexpr char DistortionApplyCompositeSource[] =
     "/Engine/Private/Distortion/DistortionApplyComposite.rsf";
 constexpr char SceneColorCopySource[] = "/Engine/Private/Translucency/SceneColorCopy.rsf";
+constexpr char CustomStencilCopySource[] = "/Engine/Private/Utility/CustomStencilCopy.rsf";
 constexpr char TranslucencyComposeSource[] = "/Engine/Private/Translucency/TranslucencyCompose.rsf";
 constexpr char TranslucentHoldoutSource[] = "/Engine/Private/Translucency/TranslucentHoldout.rsf";
 constexpr char DeferredDecalVertexSource[] = "/Engine/Private/Decal/DeferredDecalVertex.rsf";
@@ -371,10 +372,10 @@ constexpr shader::ShaderTypeDesc MakeEngineMeshPass(shader::ShaderTypeName name,
 
 constexpr shader::ShaderTypeDesc DepthPassVertexDesc = MakeMaterialPass(
     DepthPassVertexType, DepthPassSource, "DepthPassVertex", shader::ShaderStageVertex,
-    &MaterialPassShouldCompile<&DepthPassVertexNeeded>, 0);
+    &MaterialPassShouldCompile<&CustomDepthMaterialNeeded>, 0);
 constexpr shader::ShaderTypeDesc DepthPassPixelDesc = MakeMaterialPass(
     DepthPassPixelType, DepthPassSource, "DepthPassPixel", shader::ShaderStagePixel,
-    &MaterialPassShouldCompile<&DepthPassPixelNeeded>, 0);
+    &MaterialPassShouldCompile<&CustomDepthPixelNeeded>, 0);
 constexpr shader::ShaderTypeDesc ForwardOpaqueVertexDesc = MakeMaterialPass(
     ForwardOpaqueVertexType, ForwardOpaqueSource, "ForwardOpaqueVertex", shader::ShaderStageVertex,
     &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathForwardPlus);
@@ -2343,6 +2344,20 @@ constexpr shader::ShaderTypeDesc MakeSceneColorCopyMsaaPixel() noexcept {
 constexpr shader::ShaderTypeDesc SceneColorCopyPixelDesc = MakeSceneColorCopyPixel();
 constexpr shader::ShaderTypeDesc SceneColorCopyMsaaPixelDesc = MakeSceneColorCopyMsaaPixel();
 
+// custom stencil 복사 PS(51.9.5절 PP6b — 정점 입력 축 없음, 두 렌더 경로)다.
+constexpr shader::ShaderParameterLayout CustomStencilCopyLayouts[] = {
+    shader::ShaderParameterLayoutOf<CustomStencilCopyParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeCustomStencilCopyPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        CustomStencilCopyPixelType, CustomStencilCopySource, "CustomStencilCopyPixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = CustomStencilCopyLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc CustomStencilCopyPixelDesc = MakeCustomStencilCopyPixel();
+
 // sky atmosphere LUT CS 다섯과 하늘 pass PS(28.5절 RS5d2·28.8절 RS5g — 정점 입력 축·퍼뮤테이션
 // 없음, 모든 형식)다. 구름 그림자 표본 값(44.5d절 VC4b5)은 LUT CS가 buffer로(GLES compute uniform
 // 상한), 하늘 PS가 공유 slot CloudShadowSampling으로 읽는다.
@@ -2802,6 +2817,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &DistortionApplyPixelDesc,
     &DistortionApplyCompositePixelDesc,
     &SceneColorCopyPixelDesc,
+    &CustomStencilCopyPixelDesc,
     &SceneColorCopyMsaaPixelDesc,
     &DeferredDecalVertexDesc,
     &DeferredDecalPixelDesc,
@@ -3166,6 +3182,22 @@ bool DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noe
            (traits.usesOpacityMask || traits.usesPdo);
 }
 
+bool CustomDepthPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface &&
+           (!TranslucentPassNeeded(traits) || traits.translucentCustomDepthWrites);
+}
+
+bool CustomDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return CustomDepthPassNeeded(traits) &&
+           (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask ||
+            TranslucentPassNeeded(traits));
+}
+
+bool CustomDepthPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return CustomDepthPassNeeded(traits) &&
+           (traits.usesPdo || traits.usesOpacityMask || TranslucentPassNeeded(traits));
+}
+
 bool ShadowDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return !TranslucentPassNeeded(traits) &&
            (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask);
@@ -3242,8 +3274,8 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         present(TranslucentVolumePixelDesc, TranslucentVolumePassNeeded(traits)) &&
         present(DistortionVertexDesc, DistortionPassNeeded(traits)) &&
         present(DistortionPixelDesc, DistortionPassNeeded(traits)) &&
-        present(DepthPassVertexDesc, all || DepthPassVertexNeeded(traits)) &&
-        present(DepthPassPixelDesc, all || DepthPassPixelNeeded(traits)) &&
+        present(DepthPassVertexDesc, all || CustomDepthMaterialNeeded(traits)) &&
+        present(DepthPassPixelDesc, all || CustomDepthPixelNeeded(traits)) &&
         present(ShadowDepthVertexDesc, all || ShadowDepthMaterialNeeded(traits)) &&
         present(ShadowDepthPixelDesc, all || ShadowDepthMaterialNeeded(traits)) &&
         present(WireframeMaterialVertexDesc, WireframeMaterialNeeded(traits)) &&

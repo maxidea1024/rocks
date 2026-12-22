@@ -242,6 +242,37 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
 }
 
 // 기본 머티리얼이 Ready 전에는 packet을 만들지 않는다(엔진 시작 gate 대용).
+// custom depth 값(Renderer 51.9.5절 PP6b)이 추가에 실리고, 바꾸면 인스턴스를 다시 추가한다.
+TEST(WorldIntegration_RenderSceneSendsCustomDepth) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    rig.resources.meshReady = true;
+    ObjectHandle actor;
+    const ObjectHandle component = rig.AddMesh(actor);
+    REQUIRE(!component.IsNull());
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets.Size() == 1 && frame.packets[0].changes.adds.Size() == 1);
+    CHECK(frame.packets[0].changes.adds[0].desc.customDepth == render::RenderCustomDepthDesc{});
+    rig.connection->Commit(true);
+
+    REQUIRE(
+        rig.world->With<StaticMeshComponent>(component, [](StaticMeshComponent& value) noexcept {
+            value.SetRenderCustomDepth(true);
+            CHECK(value.SetCustomDepthStencilValue(200));
+            CHECK(value.SetCustomDepthStencilWriteMask(RendererStencilMask::Mask8));
+        }));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets.Size() == 1 && frame.packets[0].changes.adds.Size() == 1);
+    render::RenderCustomDepthDesc expected;
+    expected.enabled = true;
+    expected.stencilValue = 200;
+    expected.stencilMask = render::RenderStencilMask::Mask8;
+    CHECK(frame.packets[0].changes.adds[0].desc.customDepth == expected);
+    rig.connection->Commit(true);
+}
+
 TEST(WorldIntegration_RenderSceneWaitsForEngineDefault) {
     SceneRig rig;
     REQUIRE(rig.Begin());

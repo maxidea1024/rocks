@@ -34,6 +34,8 @@ struct TestMaterialOptions {
     bool usesOpacityMask = false;
     bool usesWpo = false;
     bool usesPdo = false;
+    // 반투명이 custom depth에도 그린다(51.9.5절 PP6b).
+    bool translucentCustomDepthWrites = false;
     uint32 shadingModels = 1u << static_cast<uint32>(ShadingModel::Unlit);
     // 파라미터 컬렉션 하나를 쓴다(RS0b 미지원 — Skip Collections).
     bool usesCollection = false;
@@ -70,6 +72,7 @@ struct TestMaterial {
         traits.usesOpacityMask = options.usesOpacityMask;
         traits.usesWpo = options.usesWpo;
         traits.usesPdo = options.usesPdo;
+        traits.translucentCustomDepthWrites = options.translucentCustomDepthWrites;
         ready = artifacts.TryEmplaceBack(allocator).IsOk();
         material::MaterialArtifact& artifact = artifacts[0];
         ready = ready && material::WriteMaterialShaderTraits(traits, artifact.traits).IsOk();
@@ -110,6 +113,7 @@ struct TestMaterial {
                         artifact.constants.TryPushBack(profileSlot).IsOk();
             }
         }
+
         if (options.usesCollection) {
             ready = ready && artifact.collections.TryPushBack(0).IsOk();
             collectionCount = 1;

@@ -125,6 +125,10 @@
 // - render.motion_blur.*(실행 중 변경): motion blur의 품질·방식·덮어쓰기·가시화 열하나다(51.6.2절
 //   PP3 — UE r.MotionBlurQuality·r.MotionBlur.*, 이름·기본·범위는 Private/PostMotionBlurCVars.cpp).
 //   호스트가 FillViewMotionBlurSettings로 ViewDesc::motionBlurSettings에 준다.
+// - render.custom_depth·.order·.temporal_aa_jitter(실행 중 변경): custom depth의 끔·깊이·스텐실,
+//   base pass 앞뒤, TAA jitter다(51.9.5절 PP6b — UE r.CustomDepth*, 이름·기본·범위는
+//   Private/CustomDepthCVars.cpp). 호스트가 FillViewCustomDepthSettings로
+//   ViewDesc::customDepthSettings에 준다.
 // - render.scene_color_fringe.*·film_grain.*·lens_flare.*·lens_distortion.*(실행 중 변경): 렌즈·
 //   필름 효과의 품질과 Panini 왜곡 열이다(51.7.2절 PP4 — UE r.SceneColorFringe*·r.FilmGrain*·
 //   r.LensFlareQuality·r.LensDistortion.*, 이름·기본·범위는 Private/PostLensCVars.cpp). 호스트가
@@ -339,6 +343,10 @@ ROCKS_RENDERER_API void FillViewDepthOfFieldSettings(ViewDepthOfFieldSettings& o
 // 설정 render.motion_blur.* 값을 view motion blur 설정에 담는다(51.6.2절 PP3 — 호스트가
 // ViewDesc::motionBlurSettings를 채운다. 등록 전이면 기본값이다).
 ROCKS_RENDERER_API void FillViewMotionBlurSettings(ViewMotionBlurSettings& out) noexcept;
+
+// 설정 render.custom_depth* 값을 view custom depth 설정에 담는다(51.9.5절 PP6b — 호스트가
+// ViewDesc::customDepthSettings를 채운다. 등록 전이면 기본값이다).
+ROCKS_RENDERER_API void FillViewCustomDepthSettings(ViewCustomDepthSettings& out) noexcept;
 
 // 설정 render.scene_color_fringe.*·film_grain.*·lens_flare.*·lens_distortion.* 값을 view 렌즈
 // 설정에 담는다(51.7.2절 PP4 — 호스트가 ViewDesc::lensSettings를 채운다. 등록 전이면 기본값이다).

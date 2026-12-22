@@ -875,6 +875,11 @@ struct alignas(16) MeshPassParameters {
     // AO가 꺼졌거나 그리지 못한 view는 흰 1×1(UE GetScreenSpaceAOFallback)이다. 투명 조명의
     // forwardLight.indirectOcclusion(흰 자리)과 다른 자원이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneAmbientOcclusion;
+    // SceneTextureLookup CustomDepth·CustomStencil id(Renderer 51.9.5절 PP6b — 투명·굴절·물 pass가
+    // 묶는다, 정수 Load)다. 깊이는 device Z, 스텐실은 정수 값이 G 채널이다. custom depth가 없으면
+    // 0인 1×1이다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneCustomDepth;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderUint2>> sceneCustomStencil;
     // 카메라 AP 볼륨(투명 pass만 묶는다, Renderer 28.5절 RS5d3 — 대기가 없는 view는 셰이더가 읽지
     // 않는 1×1×1 빈 볼륨)이다.
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
@@ -2207,6 +2212,13 @@ struct alignas(16) DistortionApplyMsaaParameters {
 ROCKS_SHADER_PARAMETERS(Name = "SceneColorCopy")
 struct alignas(16) SceneColorCopyParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorInput;
+};
+
+// custom stencil 복사 PS 파라미터 구조체다(Renderer 51.9.5절 PP6b — 엔진 타입
+// CustomStencilCopyPixel). 입력은 custom depth 텍스처의 스텐실 plane view다.
+ROCKS_SHADER_PARAMETERS(Name = "CustomStencilCopy")
+struct alignas(16) CustomStencilCopyParameters {
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderUint2>> customStencilInput;
 };
 
 // 장면 색 복사 PS의 MSAA 판 파라미터 구조체다(Renderer 28.7절 RS5f — 엔진 타입

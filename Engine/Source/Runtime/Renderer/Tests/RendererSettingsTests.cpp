@@ -552,6 +552,53 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
 
 // motion blur 설정 열하나는 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 범위를 지킨다(51.6.2절
 // PP3).
+TEST(RendererSettings_CustomDepthDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewCustomDepthSettings filled;
+        filled.mode = 3;
+        filled.temporalAaJitter = false;
+        render::FillViewCustomDepthSettings(filled);
+        CHECK(filled == render::ViewCustomDepthSettings{});
+        CHECK(filled.mode == 1 && filled.order == 2 && filled.temporalAaJitter);
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {{"render.custom_depth", "3"},
+                                              {"render.custom_depth.order", "0"},
+                                              {"render.custom_depth.temporal_aa_jitter", "0"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewCustomDepthSettings filled;
+        render::FillViewCustomDepthSettings(filled);
+        CHECK(filled.mode == 3 && filled.order == 0 && !filled.temporalAaJitter);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const rejected[][2] = {{"render.custom_depth", "4"},
+                                       {"render.custom_depth", "-1"},
+                                       {"render.custom_depth.order", "3"},
+                                       {"render.custom_depth.temporal_aa_jitter", "2"}};
+    for (const auto& assignment : rejected) {
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+}
+
 TEST(RendererSettings_MotionBlurDefaultsAndRange) {
     {
         test::config::ConfigFixture settings(test::config::DevelopmentRules());

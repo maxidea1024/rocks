@@ -90,6 +90,8 @@ const char* PositionPassLabel(MeshPass pass) noexcept {
         return "hit proxy pass";
     case MeshPass::EditorSelection:
         return "editor selection depth pass";
+    case MeshPass::CustomDepth:
+        return "custom depth pass";
     default:
         return "depth prepass";
     }
@@ -106,6 +108,7 @@ TraceScopeName IlluminanceMeterStampPassName("Renderer.IlluminanceMeterStamp");
 TraceScopeName WireframePassName("Renderer.Wireframe");
 TraceScopeName HitProxyPassName("Renderer.HitProxy");
 TraceScopeName EditorSelectionPassName("Renderer.EditorSelectionDepth");
+TraceScopeName CustomDepthPassName("Renderer.CustomDepth");
 TraceScopeName TranslucentPassName("Renderer.Translucent");
 TraceScopeName SingleLayerWaterPassName("Renderer.SingleLayerWater");
 TraceScopeName SingleLayerWaterCopyPassName("Renderer.SingleLayerWaterCopy");
@@ -231,6 +234,13 @@ graphics::DepthStencilState ShadowDepthState() noexcept {
     return state;
 }
 
+// 색을 쓰지 않는 위치 전용 pass(depth prepass·custom depth)의 깊이 상태다.
+graphics::DepthStencilState DepthOnlyStateFor(MeshPass pass,
+                                              const CustomDepthStencil& customStencil) noexcept {
+    return pass == MeshPass::CustomDepth ? CustomDepthStencilState(customStencil)
+                                         : DepthReadWrite();
+}
+
 graphics::RasterState RasterFor(graphics::CullMode cull) noexcept {
     graphics::RasterState raster;
     raster.cullMode = cull;
@@ -264,7 +274,8 @@ struct DrawBatch {
     bool indirect = false;
     GraphBuffer indirectArgs;
     uint32 firstArg = 0;
-    // 스텐실 기준 값이다(base pass — decal을 받으면 RendererStencilReceiveDecal, 30.5절 RS7d0).
+    // 스텐실 기준 값이다(base pass — decal을 받으면 RendererStencilReceiveDecal, 30.5절 RS7d0.
+    // custom depth pass — 물체의 스텐실 값, 51.9.5절 PP6b).
     // 스텐실을 쓰지 않는 파이프라인은 무시한다.
     uint32 stencilReference = 0;
     // base pass 묶음의 인스턴스가 contact shadow를 드리운다(34.2절 RS10e1 — 그리기 flag).
@@ -453,7 +464,8 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             commands.SetWritableTexture(slot, pass.View(record.writableTextures[slot]));
         }
 
-        // 수신 flag는 base pass 묶음의 스텐실 기준 값과 같은 조건이다(30.5절 RS7d3).
+        // 수신 flag는 base pass 묶음의 스텐실 기준 값과 같은 조건이다(30.5절 RS7d3). custom depth
+        // 묶음은 그 bit가 물체의 값이지만 depth 셰이더가 이 flag를 읽지 않는다.
         const uint32 drawFlags =
             ((draw.stencilReference & RendererStencilReceiveDecal) != 0 ? MeshDrawFlagReceivesDecals
                                                                         : 0u) |
@@ -1392,6 +1404,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // custom stencil 복사(51.9.5절 PP6b)는 texture view가 없는 장치만 쓴다(없으면 쓸 때 알린다).
+    CustomStencilCopyShaders customStencilCopy;
+    if (auto opened = OpenCustomStencilCopy(*allocator_, shaders, slots, customStencilCopy);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // 그림자 캐시 복사 PS(43.5c절 BW3a — 두 경로 엔진 타입)다.
     FullscreenPixelShader shadowCacheCopy;
     uint32 shadowCacheCopyVertex = NoShaderSetEntry;
@@ -1502,6 +1521,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     skyLight_ = Move(skyLight);
     distortion_ = Move(distortion);
     sceneColorCopy_ = Move(sceneColorCopy);
+    customStencilCopy_ = Move(customStencilCopy);
+    customStencilCopyMissingReported_ = false;
     shadowCacheCopy_ = Move(shadowCacheCopy);
     shadowCacheCopyVertex_ = shadowCacheCopyVertex;
     translucencyCompose_ = Move(translucencyCompose);
@@ -1859,6 +1880,10 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     }
 
     for (UniquePtr<ConstantBlock>& block : scene.editorViewConstants) {
+        block->Release(device);
+    }
+
+    for (UniquePtr<ConstantBlock>& block : scene.customDepthViewConstants) {
         block->Release(device);
     }
 
@@ -2777,6 +2802,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     post_ = PostChainShaders{};
     distortion_ = DistortionShaders{};
     sceneColorCopy_ = SceneColorCopyShaders{};
+    customStencilCopy_ = CustomStencilCopyShaders{};
     shadowCacheCopy_ = FullscreenPixelShader{};
     shadowCacheCopyVertex_ = NoShaderSetEntry;
     illuminanceMeterStampEntries_[0] = NoShaderSetEntry;
@@ -3127,6 +3153,21 @@ Result<ConstantBlock*> RendererGpu::EditorViewConstantBlock(SceneBuffers& scene,
     }
 
     return Result<ConstantBlock*>::Success(scene.editorViewConstants[index].Get());
+}
+
+Result<ConstantBlock*> RendererGpu::CustomDepthViewConstantBlock(SceneBuffers& scene,
+                                                                 usize index) noexcept {
+    while (scene.customDepthViewConstants.Size() <= index) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_, shader::ShaderParameterLayoutOf<render::ViewConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() ||
+            !scene.customDepthViewConstants.TryPushBack(Move(block.Value()))) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<ConstantBlock*>::Success(scene.customDepthViewConstants[index].Get());
 }
 
 void RendererGpu::PostEditorPickReadbacks(RenderLane& lane, bool executed,
@@ -3497,12 +3538,13 @@ void RendererGpu::DecideMsaaSampleCount(const graphics::Device& device) noexcept
     }
 }
 
-Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, MeshPass pass,
-                                                          graphics::CullMode cull, uint32 stride,
-                                                          uint32 sampleCount) noexcept {
+Result<graphics::PipelineHandle>
+RendererGpu::PipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode cull,
+                         uint32 stride, uint32 sampleCount,
+                         const CustomDepthStencil& customStencil) noexcept {
     for (const PipelineKey& key : pipelines_) {
         if (key.pass == pass && key.cull == cull && key.stride == stride &&
-            key.sampleCount == sampleCount) {
+            key.sampleCount == sampleCount && key.customStencil == customStencil) {
             return Result<graphics::PipelineHandle>::Success(key.pipeline);
         }
     }
@@ -3552,7 +3594,7 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
         request.state.depthStencil = DepthReadWrite();
     } else {
         request.state.colorTargetCount = 0;
-        request.state.depthStencil = DepthReadWrite();
+        request.state.depthStencil = DepthOnlyStateFor(pass, customStencil);
     }
 
     request.state.depthFormat = shadowDepth ? RendererShadowAtlasFormat : sceneDepthFormat_;
@@ -3571,8 +3613,8 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
         return pipeline;
     }
 
-    if (auto pushed =
-            pipelines_.TryPushBack(PipelineKey{pass, cull, stride, sampleCount, pipeline.Value()});
+    if (auto pushed = pipelines_.TryPushBack(
+            PipelineKey{pass, cull, stride, sampleCount, customStencil, pipeline.Value()});
         !pushed) {
         return Result<graphics::PipelineHandle>::Failure(pushed.Error());
     }
@@ -3580,11 +3622,10 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
     return pipeline;
 }
 
-Result<graphics::PipelineHandle>
-RendererGpu::SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass,
-                                        graphics::CullMode cull, const MaterialVertexLayout& layout,
-                                        uint32 sampleCount, const PassShaders& shaders,
-                                        const char* input) noexcept {
+Result<graphics::PipelineHandle> RendererGpu::SkinnedPositionPipelineFor(
+    PipelineCache& cache, MeshPass pass, graphics::CullMode cull,
+    const MaterialVertexLayout& layout, uint32 sampleCount, const PassShaders& shaders,
+    const char* input, const CustomDepthStencil& customStencil) noexcept {
     const bool velocity = pass == MeshPass::Velocity;
     const bool shadowDepth = pass == MeshPass::ShadowDepth;
     GraphicsPipelineRequest request;
@@ -3617,7 +3658,7 @@ RendererGpu::SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass,
         request.state.depthStencil = DepthReadWrite();
     } else {
         request.state.colorTargetCount = 0;
-        request.state.depthStencil = DepthReadWrite();
+        request.state.depthStencil = DepthOnlyStateFor(pass, customStencil);
     }
 
     request.state.depthFormat = shadowDepth ? RendererShadowAtlasFormat : sceneDepthFormat_;
@@ -4469,10 +4510,11 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
         // 머티리얼 depth(21.4절): WPO·마스크·PDO면 머티리얼 VS, 마스크·PDO면 머티리얼 PS, 아니면
         // 엔진 DepthOnlyPixel(엔진 집합 — 파이프라인 요청의 pixelSet)이다.
-        if (!meshless && DepthPassVertexNeeded(found->traits)) {
+        // custom depth만 쓰는 물·반투명도 같은 셰이더다(51.9.5절 PP6b).
+        if (!meshless && CustomDepthMaterialNeeded(found->traits)) {
             auto depthVertex =
                 project_->FindMaterialEntry(found->bundleId, DepthPassVertexType.hash, meshInput);
-            const bool materialPixel = DepthPassPixelNeeded(found->traits);
+            const bool materialPixel = CustomDepthPixelNeeded(found->traits);
             ShaderSet& pixelSet = materialPixel ? *project_ : *shaders_;
             auto depthPixel =
                 materialPixel
@@ -6151,6 +6193,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 지금 묶인 View 블록의 msaaSampleCount다(31.10절 RS8c1 — coverage를 내는 머티리얼 pass의 대상
     // 표본 수와 같아야 한다, 14장 계약).
     uint32 viewConstantSamples = 1;
+    // 지금 기록하는 custom depth pass가 스텐실도 쓰는가다(51.9.5절 PP6b — view마다 정한다).
+    bool customDepthWritesStencil = false;
     // view의 렌더 경로를 쿠킹했는가와 Deferred 조명 블렌드가 되는가다(25.4절 RS2b — 둘 다 참이고
     // 머티리얼 집합이 있으면 머티리얼 pass를 그린다).
     struct ViewMaterialSupport {
@@ -6219,9 +6263,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         declareSystemTextures(accesses);
-        // 그림자 depth와 편집 pass(49.4·49.5절 SP-RN2 — 출력 크기 1표본 대상)는 1표본이다.
+        // 그림자 depth와 편집 pass(49.4·49.5절 SP-RN2 — 출력 크기 1표본 대상), custom
+        // depth(51.9.5절 PP6b)는 1표본이다.
         const uint32 passSamples =
-            pass == MeshPass::ShadowDepth || IsEditorMeshPass(pass) ? 1u : viewSamples;
+            pass == MeshPass::ShadowDepth || IsEditorMeshPass(pass) || pass == MeshPass::CustomDepth
+                ? 1u
+                : viewSamples;
 
         const RenderMeshTable& meshes = renderer_->Meshes();
         usize drawCount = 0;
@@ -6363,8 +6410,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 auto skinnedIndices =
                     ImportBufferOnce(graph, imported, skinnedIndexHandle, "MeshIndices");
-                auto skinnedPipeline = SkinnedPositionPipelineFor(cache, pass, batch.cull, layout,
-                                                                  passSamples, skinnedShaders);
+                auto skinnedPipeline = SkinnedPositionPipelineFor(
+                    cache, pass, batch.cull, layout, passSamples, skinnedShaders, "skinned",
+                    CustomDepthStencil{customDepthWritesStencil, batch.customStencilMask});
                 auto skinnedSections = graph.Arena().TryNewArray<RenderMeshSection>(1);
                 if (!skinnedIndices || !skinnedPipeline || !skinnedSections) {
                     Log::Error(LogRenderer,
@@ -6410,6 +6458,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 skinnedDraw.sectionCount = 1;
                 skinnedDraw.instanceOffset = batch.offset;
                 skinnedDraw.instanceCount = batch.count;
+                skinnedDraw.stencilReference = batch.customStencilValue;
                 skinnedDraw.vertexInputRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
                 skinnedDraw.slotMap = &skinnedShaders.slotMap;
                 skinnedDraw.resourceMap = skinnedShaders.resourceMap.Get();
@@ -6440,7 +6489,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             auto vertices = ImportBufferOnce(graph, imported, vertexHandle, "MeshVertices");
             auto indexBuffer = ImportBufferOnce(graph, imported, indexHandle, "MeshIndices");
-            auto pipeline = PipelineFor(cache, pass, batch.cull, position->stride, passSamples);
+            auto pipeline =
+                PipelineFor(cache, pass, batch.cull, position->stride, passSamples,
+                            CustomDepthStencil{customDepthWritesStencil, batch.customStencilMask});
             // 묶음은 메시 section 하나다(23.4절 개정 32 — section 단위 항목).
             auto sections = graph.Arena().TryNewArray<RenderMeshSection>(1);
             if (!vertices || !indexBuffer || !pipeline || !sections) {
@@ -6466,6 +6517,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             draw.sectionCount = 1;
             draw.instanceOffset = batch.offset;
             draw.instanceCount = batch.count;
+            draw.stencilReference = batch.customStencilValue;
         }
 
         return Result<Span<const DrawBatch>>::Success(
@@ -6608,7 +6660,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             if (mesh == nullptr || material == nullptr || passes == nullptr ||
                 (pass == MeshPass::TranslucentShadowDepth && !passes->hasTranslucentShadowDepth) ||
-                (pass == MeshPass::MaterialDepth && !passes->hasDepth) ||
+                ((pass == MeshPass::MaterialDepth || pass == MeshPass::CustomDepth) &&
+                 !passes->hasDepth) ||
                 (pass == MeshPass::ShadowMaterial && !passes->hasShadow) ||
                 (pass == MeshPass::VoxelMaterial && !passes->hasVoxel) ||
                 (pass == MeshPass::Translucent && !passes->hasTranslucent) ||
@@ -6828,6 +6881,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 request.state.depthStencil = graphics::DepthStencilState{};
+            } else if (pass == MeshPass::CustomDepth) {
+                // custom depth(51.9.5절 PP6b): 색 없음, 따로 지운 1표본 깊이·스텐실이다.
+                request.state.colorTargetCount = 0;
+                request.state.depthStencil = CustomDepthStencilState(
+                    CustomDepthStencil{customDepthWritesStencil, batch.customStencilMask});
             } else {
                 request.state.colorTargetCount = 0;
                 request.state.depthStencil = DepthReadWrite();
@@ -6844,7 +6902,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             request.state.sampleCount =
                 pass == MeshPass::ShadowMaterial || pass == MeshPass::VoxelMaterial ||
                         pass == MeshPass::TranslucencyVolumeMark ||
-                        pass == MeshPass::TranslucentShadowDepth || IsEditorMeshPass(pass)
+                        pass == MeshPass::TranslucentShadowDepth || IsEditorMeshPass(pass) ||
+                        pass == MeshPass::CustomDepth
                     ? 1u
                     : viewSamples;
             // 재질 voxel화는 양면이다(slice 안 조각은 어느 쪽 면이든 표면이다).
@@ -7007,7 +7066,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             draw.material = drawMaterial.Value();
             draw.stencilReference = pass == MeshPass::BasePass && batch.receivesDecals
                                         ? RendererStencilReceiveDecal
-                                        : 0u;
+                                    : pass == MeshPass::CustomDepth ? batch.customStencilValue
+                                                                    : 0u;
             draw.castContactShadow = pass == MeshPass::BasePass && batch.castContactShadow;
             draw.alphaHoldout = (pass == MeshPass::BasePass || pass == MeshPass::Translucent ||
                                  pass == MeshPass::SingleLayerWater) &&
@@ -8010,6 +8070,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         sceneColorCopyBlack = black.Value();
         return Result<void>::Success();
     };
+    // custom depth가 없는 자리의 스텐실(1×1, 0 — 51.9.5절 PP6b, 처음 쓰는 view가 만든다)이다.
+    GraphTextureView emptyCustomStencil{};
     // 반투명 위 구름(44.5f절 VC6h2)의 구름 없는 버퍼 둘(처음 쓰는 view가 만든다)이다.
     VolumetricCloudTraceTargets cloudOnTranslucentDummy{};
     const auto cloudOnTranslucentDummyOf = [&graph,
@@ -9772,6 +9834,189 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Success();
         };
 
+        // custom depth(51.9.5절 PP6b — UE FCustomDepthPassMeshProcessor): 켠 물체를 장면과 따로 된
+        // 1표본 깊이·스텐실에 그린다. 장면 깊이와 비교하지 않고 간추리지 않으므로 가려진 물체도
+        // 남는다. 켠 물체가 이 view에 없으면 pass가 없다(읽는 쪽은 빈 1×1).
+        const auto addCustomDepthPass = [&]() noexcept -> Result<void> {
+            if (view.customDepthBatches.IsEmpty()) {
+                return Result<void>::Success();
+            }
+
+            auto customBlock = CustomDepthViewConstantBlock(buffers, viewIndex);
+            if (!customBlock) {
+                return Result<void>::Failure(customBlock.Error());
+            }
+
+            ViewConstants customConstants;
+            MakeCustomDepthViewConstants(view.view, view.constants, customConstants);
+            if (auto set = customBlock.Value()->SetStruct(customConstants); !set) {
+                return set;
+            }
+
+            if (auto committed = customBlock.Value()->Commit(device); !committed) {
+                return committed;
+            }
+
+            SharedConstantBindings customBindings(*slots_);
+            if (!customBindings.Bind("View", customBlock.Value()) ||
+                !customBindings.Bind("Scene", buffers.sceneConstants.Get()) ||
+                !customBindings.Bind("SkyLight", sky.constants)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            GraphPassAccesses customAccesses(graph);
+            Array<InstanceBatch> engineBatches(*allocator_);
+            Array<InstanceBatch> materialBatches(*allocator_);
+            for (const InstanceBatch& batch : view.customDepthBatches.View()) {
+                Array<InstanceBatch>& target =
+                    batch.material.IsNull() ? engineBatches : materialBatches;
+                if (auto pushed = target.TryPushBack(batch); !pushed) {
+                    return Result<void>::Failure(pushed.Error());
+                }
+            }
+
+            // 이 pass의 View 블록과 대상은 1표본이다(머티리얼 pass 표본 수 검사 — 31.10절 RS8c1).
+            const uint32 sceneConstantSamples = viewConstantSamples;
+            viewConstantSamples = 1;
+            customDepthWritesStencil = CustomDepthWritesStencil(view.view.customDepthSettings);
+            auto engineDraws =
+                recordDraws(MeshPass::CustomDepth, engineBatches.View(), customAccesses);
+            Span<const DrawBatch> materialDraws;
+            if (engineDraws && materials && !materialBatches.IsEmpty()) {
+                auto recorded = recordMaterialDraws(MeshPass::CustomDepth, materialBatches.View(),
+                                                    customAccesses);
+                if (!recorded) {
+                    return Result<void>::Failure(recorded.Error());
+                }
+
+                materialDraws = recorded.Value();
+            }
+
+            customDepthWritesStencil = false;
+            viewConstantSamples = sceneConstantSamples;
+            if (!engineDraws) {
+                return Result<void>::Failure(engineDraws.Error());
+            }
+
+            const usize engineCount = engineDraws.Value().Size();
+            const usize drawCount = engineCount + materialDraws.Size();
+            auto draws = graph.Arena().TryNewArray<DrawBatch>(drawCount + 1);
+            auto customFailures = graph.Arena().TryNew<PassFailures>();
+            if (!draws || !customFailures) {
+                return Result<void>::Failure(!draws ? draws.Error() : ErrorCode::OutOfMemory);
+            }
+
+            for (usize index = 0; index < engineCount; ++index) {
+                draws.Value()[index] = engineDraws.Value()[index];
+            }
+
+            for (usize index = 0; index < materialDraws.Size(); ++index) {
+                draws.Value()[engineCount + index] = materialDraws[index];
+            }
+
+            auto customDepth = graph.CreateTexture(depthDesc, "CustomDepth");
+            if (!customDepth) {
+                return Result<void>::Failure(customDepth.Error());
+            }
+
+            GraphDepthTarget depthTarget;
+            depthTarget.texture = customDepth.Value();
+            depthTarget.clearDepth = 0.0f;
+            customAccesses.DepthTarget(depthTarget)
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(parameters->sceneResources.instanceIndices.view,
+                            graphics::ResourceAccess::SrvGraphics);
+            MeshPassRecord customRecord = record;
+            customRecord.bindings = customBindings;
+            customRecord.draws = Span<const DrawBatch>(draws.Value().Data(), drawCount);
+            customRecord.failures = customFailures.Value();
+            customRecord.passLabel = PositionPassLabel(MeshPass::CustomDepth);
+            if (auto added = graph.AddPass(CustomDepthPassName, GraphPassKind::Raster,
+                                           GraphPassFlags::None, customAccesses,
+                                           [customRecord](GraphPassContext& pass) noexcept {
+                                               ExecuteMeshPass(pass, customRecord);
+                                           });
+                !added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            output.customDepth = customDepth.Value();
+            return Result<void>::Success();
+        };
+        const bool customDepthBeforeBase =
+            CustomDepthBeforeBasePass(view.view.customDepthSettings, dbufferDecals);
+        // scene 공급 pass(물·투명·굴절 누적)에 custom depth·stencil을 묶는다(51.9.5절 PP6b).
+        // usedSceneTextures는 그 pass 머티리얼들의 id 집합이다 — 읽지 않으면 빈 1×1이다. texture
+        // view가 없는 장치는 처음 읽는 pass 앞에서 스텐실을 한 번 옮긴다.
+        GraphTextureView customStencilView{};
+        const auto bindCustomDepth = [&](MeshPassParameters& target, GraphPassAccesses& accesses,
+                                         uint32 usedSceneTextures) noexcept -> Result<void> {
+            const bool available = !output.customDepth.IsNull();
+            GraphTexture depthTexture = output.customDepth;
+            if (!available || !SceneTexturesReadCustomDepth(usedSceneTextures)) {
+                if (auto black = sceneColorCopyBlackOf(); !black) {
+                    return black;
+                }
+
+                depthTexture = sceneColorCopyBlack;
+            }
+
+            const bool copiesStencil = !device.Caps().features.textureViewRanges;
+            bool readsStencil = available && SceneTexturesReadCustomStencil(usedSceneTextures);
+            if (readsStencil && copiesStencil && !customStencilCopy_.pixel.IsOpen()) {
+                readsStencil = false;
+                if (!customStencilCopyMissingReported_) {
+                    customStencilCopyMissingReported_ = true;
+                    Log::Error(LogRenderer,
+                               "CustomStencilCopyPixel is missing from the engine shader set "
+                               "(recook the engine shaders); materials read custom stencil 0 on "
+                               "this device (reported once)");
+                }
+            }
+
+            if (readsStencil && customStencilView.IsNull()) {
+                auto stencil = CreateCustomStencilView(graph, output.customDepth);
+                if (stencil && copiesStencil) {
+                    stencil = AddCustomStencilCopyPass(
+                        graph, cache, *shaders_, customStencilCopy_, stencil.Value(),
+                        IntVec2(static_cast<int32>(depthDesc.width),
+                                static_cast<int32>(depthDesc.height)));
+                }
+
+                if (!stencil) {
+                    return Result<void>::Failure(stencil.Error());
+                }
+
+                customStencilView = stencil.Value();
+            }
+
+            if (!readsStencil && emptyCustomStencil.IsNull()) {
+                auto empty = CreateEmptyCustomStencil(graph);
+                if (!empty) {
+                    return Result<void>::Failure(empty.Error());
+                }
+
+                emptyCustomStencil = empty.Value();
+            }
+
+            target.sceneCustomDepth.texture = depthTexture;
+            target.sceneCustomStencil.view = readsStencil ? customStencilView : emptyCustomStencil;
+            accesses.Texture(depthTexture, graphics::ResourceAccess::SrvGraphics)
+                .TextureView(target.sceneCustomStencil.view, graphics::ResourceAccess::SrvGraphics);
+            return Result<void>::Success();
+        };
+
+        // prepass가 없는 view의 앞 자리다. prepass가 있으면 DBuffer decal 앞에서 그린다.
+        if (customDepthBeforeBase && !prepass) {
+            if (auto added = addCustomDepthPass(); !added) {
+                return added;
+            }
+        }
+
         // prepass 끔: base pass가 깊이를 만든다(velocity·HZB가 그 깊이를 읽는다). Wireframe view는
         // base pass 대신 Wireframe pass다(42.5c절 RN6c).
         if (wireframeView) {
@@ -9916,6 +10161,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        if (customDepthBeforeBase && prepass) {
+            if (auto added = addCustomDepthPass(); !added) {
+                return added;
+            }
+        }
+
         // Forward+ DBuffer decal(30.5절 RS7d3 — UE ProcessBeforeBasePass: prepass·HZB 뒤, 화면 AO
         // 앞)이다. DBuffer decal이 있으면 prepass가 켜져 있다(위 강제).
         if (dbufferDecals) {
@@ -9980,6 +10231,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         if (!prepass) {
             if (auto added = addFinalHzb(); !added) {
+                return added;
+            }
+        }
+
+        if (!customDepthBeforeBase) {
+            if (auto added = addCustomDepthPass(); !added) {
                 return added;
             }
         }
@@ -11673,6 +11930,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             waterParameters->sceneDepth.texture = depthTarget;
             waterParameters->sceneColorCopy.texture = colorTarget;
             waterParameters->sceneColorCopy.sampler = SamplerOverride::Of(SceneColorCopySampler());
+            uint32 waterSceneTextures = 0;
+            for (const InstanceBatch& batch : view.waterBatches.View()) {
+                if (const RenderMaterial* table = renderer_->Materials().Find(batch.material)) {
+                    waterSceneTextures |= table->traits.usedSceneTextures;
+                }
+            }
+
+            if (auto bound = bindCustomDepth(*waterParameters, waterAccesses, waterSceneTextures);
+                !bound) {
+                return bound;
+            }
+
             GraphColorTarget waterColor;
             waterColor.texture = output.sceneColor;
             waterColor.load = GraphLoadAction::Load;
@@ -12536,6 +12805,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 대체 자원을 묶어 GBuffer·AO 수명을 늘리지 않는다).
         bool translucentGBufferReads = false;
         bool translucentAoReads = false;
+        uint32 translucentSceneTextures = 0;
         if (translucentDraws) {
             for (const InstanceBatch& batch : view.translucentBatches.View()) {
                 const RenderMaterial* table = renderer_->Materials().Find(batch.material);
@@ -12555,6 +12825,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 translucentSceneReads = translucentSceneReads || table->traits.contactShadows;
                 translucentGBufferReads = translucentGBufferReads || table->traits.contactShadows ||
                                           SceneTexturesReadGBuffer(table->traits.usedSceneTextures);
+                translucentSceneTextures |= table->traits.usedSceneTextures;
                 translucentAoReads = translucentAoReads || SceneTexturesReadAmbientOcclusion(
                                                                table->traits.usedSceneTextures);
                 // Forward+ view에는 GBuffer가 없어 GBuffer id가 검정 해독 값이다(28.7.1절 RS5f2a
@@ -12633,8 +12904,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // AO(Deferred는 AO decal 뒤 최종 값), 없으면 흰 1×1이다. 모두 정수 Load다. pass의 어떤
         // 머티리얼도 GBuffer id(AO id)를 읽지 않으면 대체 자원을 묶는다(값은 쓰이지 않는다).
         const auto bindSceneTextures = [&](MeshPassParameters& target, GraphPassAccesses& accesses,
-                                           bool gbufferReads,
-                                           bool aoReads) noexcept -> Result<void> {
+                                           bool gbufferReads, bool aoReads,
+                                           uint32 usedSceneTextures) noexcept -> Result<void> {
             if (auto black = sceneColorCopyBlackOf(); !black) {
                 return black;
             }
@@ -12658,7 +12929,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             accesses.Texture(target.sceneAmbientOcclusion.texture,
                              graphics::ResourceAccess::SrvGraphics);
-            return Result<void>::Success();
+            return bindCustomDepth(target, accesses, usedSceneTextures);
         };
 
         // 분리 반투명 묶음(28.4.2절 RS5c3 — UE r.SeparateTranslucency): 허용이면 투명 batch(뒤 →
@@ -12981,7 +13252,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 translucentAccesses.Texture(depth.Value(), graphics::ResourceAccess::SrvGraphics)
                     .Texture(translucentSceneColorCopy, graphics::ResourceAccess::SrvGraphics);
                 if (auto bound = bindSceneTextures(*translucentParameters, translucentAccesses,
-                                                   translucentGBufferReads, translucentAoReads);
+                                                   translucentGBufferReads, translucentAoReads,
+                                                   translucentSceneTextures);
                     !bound) {
                     return bound;
                 }
@@ -13208,9 +13480,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 굴절 누적 머티리얼의 GBuffer id·AO id 읽기다(투명과 같은 거름).
             bool distortionGBufferReads = false;
             bool distortionAoReads = false;
+            uint32 distortionSceneTextures = 0;
             for (const InstanceBatch& batch : view.distortionBatches.View()) {
                 if (const RenderMaterial* table = renderer_->Materials().Find(batch.material)) {
                     const uint32 used = table->traits.usedSceneTextures;
+                    distortionSceneTextures |= used;
                     distortionGBufferReads =
                         distortionGBufferReads || SceneTexturesReadGBuffer(used);
                     distortionAoReads =
@@ -13219,7 +13493,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (auto bound = bindSceneTextures(*distortionParameters, distortionAccesses,
-                                               distortionGBufferReads, distortionAoReads);
+                                               distortionGBufferReads, distortionAoReads,
+                                               distortionSceneTextures);
                 !bound) {
                 return bound;
             }

@@ -10,8 +10,8 @@ namespace rocks::render {
 namespace {
 
 // 정렬 항목이다(키 = 메시 index·generation·컬 방향·머티리얼 index·generation·section·base pass
-// 표지(BatchFlag* — base pass만: decal 수신 끔 30.5절 RS7d0, contact shadow 시전 34.2절 RS10e1),
-// 같은 키 안은 장면 행 순).
+// 표지(BatchFlag* — base pass만: decal 수신 끔 30.5절 RS7d0, contact shadow 시전 34.2절 RS10e1,
+// custom depth는 스텐실 값·쓰기 방식), 같은 키 안은 장면 행 순).
 struct BatchEntry {
     uint32 meshIndex = 0;
     uint32 meshGeneration = 0;
@@ -19,7 +19,7 @@ struct BatchEntry {
     uint32 materialIndex = 0;
     uint32 materialGeneration = 0;
     uint32 section = 0;
-    uint32 baseFlags = 0;
+    uint32 passKey = 0;
     // skinned 행(38.5a절 RS12a — 정적은 NoSkinRow, 키에 들어가 skinned는 행마다 나뉜다)이다.
     uint32 skinRow = NoSkinRow;
     uint32 sceneRow = 0;
@@ -34,12 +34,15 @@ struct BatchEntry {
 constexpr uint32 BatchFlagNoDecals = 1u << 0;
 constexpr uint32 BatchFlagCastContactShadow = 1u << 1;
 constexpr uint32 BatchFlagAlphaHoldout = 1u << 2;
+// custom depth 묶음의 passKey 배치(51.9.5절 PP6b)다: 아래 8 bit가 스텐실 값, 그 위가 쓰기 방식이다.
+constexpr uint32 BatchStencilValueMask = 0xFFu;
+constexpr uint32 BatchStencilMaskShift = 8;
 
 bool SameKey(const BatchEntry& left, const BatchEntry& right) noexcept {
     return left.meshIndex == right.meshIndex && left.meshGeneration == right.meshGeneration &&
            left.cull == right.cull && left.materialIndex == right.materialIndex &&
            left.materialGeneration == right.materialGeneration && left.section == right.section &&
-           left.baseFlags == right.baseFlags && left.skinRow == right.skinRow;
+           left.passKey == right.passKey && left.skinRow == right.skinRow;
 }
 
 bool Before(const BatchEntry& left, const BatchEntry& right) noexcept {
@@ -49,7 +52,7 @@ bool Before(const BatchEntry& left, const BatchEntry& right) noexcept {
                               left.materialIndex,
                               left.materialGeneration,
                               left.section,
-                              left.baseFlags,
+                              left.passKey,
                               left.skinRow,
                               left.sceneRow};
     const uint32 rightKey[] = {right.meshIndex,
@@ -58,7 +61,7 @@ bool Before(const BatchEntry& left, const BatchEntry& right) noexcept {
                                right.materialIndex,
                                right.materialGeneration,
                                right.section,
-                               right.baseFlags,
+                               right.passKey,
                                right.skinRow,
                                right.sceneRow};
     for (usize index = 0; index < sizeof(leftKey) / sizeof(leftKey[0]); ++index) {
@@ -210,18 +213,25 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             // pass만 나눈다(그리기마다 GBuffer per-object 값 하나). holdout(46.5절 HO2)은 base
             // pass와 물 pass(46.8절 HO5 — UE 물도 불투명 base pass다)만 나눈다(그리기 flag 하나).
             const uint32 instanceFlags = scene.Flags(row);
-            uint32 baseFlags = 0;
+            uint32 passKey = 0;
             if (pass == MeshPass::BasePass) {
-                baseFlags |= (instanceFlags & RenderInstanceNoDecals) != 0 ? BatchFlagNoDecals : 0u;
-                baseFlags |= (instanceFlags & RenderInstanceCastShadow) != 0 &&
-                                     (instanceFlags & RenderInstanceNoContactShadow) == 0
-                                 ? BatchFlagCastContactShadow
-                                 : 0u;
+                passKey |= (instanceFlags & RenderInstanceNoDecals) != 0 ? BatchFlagNoDecals : 0u;
+                passKey |= (instanceFlags & RenderInstanceCastShadow) != 0 &&
+                                   (instanceFlags & RenderInstanceNoContactShadow) == 0
+                               ? BatchFlagCastContactShadow
+                               : 0u;
             }
 
             if (pass == MeshPass::BasePass || pass == MeshPass::SingleLayerWater) {
-                baseFlags |=
+                passKey |=
                     (instanceFlags & RenderInstanceAlphaHoldout) != 0 ? BatchFlagAlphaHoldout : 0u;
+            }
+
+            // 스텐실 기준 값은 그리기마다, 쓰기 방식은 파이프라인마다 하나다(51.9.5절 PP6b).
+            if (pass == MeshPass::CustomDepth) {
+                const RenderCustomDepthDesc& customDepth = scene.CustomDepth(row);
+                passKey = customDepth.stencilValue |
+                          (static_cast<uint32>(customDepth.stencilMask) << BatchStencilMaskShift);
             }
 
             const uint32 skinRow =
@@ -229,7 +239,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             if (auto pushed = entries.TryPushBack(
                     BatchEntry{key.mesh.slot.index, key.mesh.slot.generation,
                                static_cast<uint32>(key.cull), key.material.slot.index,
-                               key.material.slot.generation, key.section, baseFlags, skinRow, row,
+                               key.material.slot.generation, key.section, passKey, skinRow, row,
                                gpuRow, static_cast<uint32>(item), static_cast<uint32>(candidate)});
                 !pushed) {
                 return Result<uint32>::Failure(pushed.Error());
@@ -268,13 +278,26 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
         }
 
         const DrawItemKey& key = scene.DrawItems(entries[begin].sceneRow)[entries[begin].item];
-        if (auto pushed = batches.TryPushBack(InstanceBatch{
-                pass, key.mesh, key.cull, key.material, key.section,
-                static_cast<uint32>(indices.Size()), static_cast<uint32>(count),
-                (entries[begin].baseFlags & BatchFlagNoDecals) == 0,
-                (entries[begin].baseFlags & BatchFlagCastContactShadow) != 0,
-                (entries[begin].baseFlags & BatchFlagAlphaHoldout) != 0, entries[begin].skinRow});
-            !pushed) {
+        const uint32 passKey = entries[begin].passKey;
+        InstanceBatch batch{pass,
+                            key.mesh,
+                            key.cull,
+                            key.material,
+                            key.section,
+                            static_cast<uint32>(indices.Size()),
+                            static_cast<uint32>(count)};
+        batch.skinRow = entries[begin].skinRow;
+        if (pass == MeshPass::CustomDepth) {
+            batch.customStencilValue = static_cast<uint8>(passKey & BatchStencilValueMask);
+            batch.customStencilMask =
+                static_cast<RenderStencilMask>(passKey >> BatchStencilMaskShift);
+        } else {
+            batch.receivesDecals = (passKey & BatchFlagNoDecals) == 0;
+            batch.castContactShadow = (passKey & BatchFlagCastContactShadow) != 0;
+            batch.alphaHoldout = (passKey & BatchFlagAlphaHoldout) != 0;
+        }
+
+        if (auto pushed = batches.TryPushBack(batch); !pushed) {
             return Result<uint32>::Failure(pushed.Error());
         }
 

@@ -11,6 +11,7 @@
 #include <Renderer/PostConvolutionBloom.h>
 #include <Renderer/PostLens.h>
 #include <Renderer/PostMotionBlur.h>
+#include <Renderer/CustomDepth.h>
 #include <Renderer/TemporalAA.h>
 #include <Renderer/ViewResolution.h>
 #include <Shared/SubsurfaceProfileLayout.h>
@@ -200,6 +201,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return reason;
     }
 
+    if (const char* reason = ValidateCustomDepthSettings(desc.customDepthSettings)) {
+        return reason;
+    }
+
     if (const char* reason = ValidateLensSettings(desc.lensSettings, desc.post.lens)) {
         return reason;
     }
@@ -361,6 +366,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.visualizeReprojection = desc.visualizeReprojection;
     view.cameraMotionBlur = desc.cameraMotionBlur;
     view.motionBlurSettings = desc.motionBlurSettings;
+    view.customDepthSettings = desc.customDepthSettings;
     view.post.motionBlur = ResolveMotionBlurSettings(desc.motionBlurSettings, desc.post.motionBlur);
     view.lensDistortion = desc.lensDistortion;
     view.lensSettings = desc.lensSettings;

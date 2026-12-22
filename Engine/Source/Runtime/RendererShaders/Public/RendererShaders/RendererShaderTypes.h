@@ -206,6 +206,10 @@ ROCKS_SHADER_TYPE_NAME(DistortionApplyCompositePixelType, "DistortionApplyCompos
 // resolve — 픽셀 빈도라 요구 기능 없음), Forward+만, 파라미터 SceneColorCopyMsaa다.
 ROCKS_SHADER_TYPE_NAME(SceneColorCopyPixelType, "SceneColorCopyPixel");
 ROCKS_SHADER_TYPE_NAME(SceneColorCopyMsaaPixelType, "SceneColorCopyMsaaPixel");
+// custom stencil 복사 PS(51.9.5절 PP6b, 원문 /Engine/Private/Utility/CustomStencilCopy.rsf — 엔진
+// 타입)다. texture view가 없는 GLES 장치만 쓴다. VS는 FullscreenTriangleVertex, 파라미터는
+// CustomStencilCopy, 출력은 RG8Uint다.
+ROCKS_SHADER_TYPE_NAME(CustomStencilCopyPixelType, "CustomStencilCopyPixel");
 // deferred decal(30.5절 개정 136, 원문 /Engine/Private/Decal/): VS는 엔진 타입(정점 입력 없음 —
 // unit cube, Decal 상수), PS 넷은 DeferredDecal 영역 전용 머티리얼 타입(정점 입력 축 없음,
 // ShaderTypeDomainSpecific)이다. 파라미터는 메시 pass 넷 + Decal이다. PS는 경로·stage마다 하나다:
@@ -1183,6 +1187,19 @@ HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexce
 // DepthPassPixel: 마스크 또는 PDO를 쓴다.
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+
+// custom depth에 그릴 수 있는가다(Renderer 51.9.5절 PP6b — UE FCustomDepthPassMeshProcessor):
+// Surface 영역이고, 반투명 블렌드면 translucentCustomDepthWrites를 켰다.
+ROCKS_RENDERERSHADERS_API bool
+CustomDepthPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// custom depth를 머티리얼 depth 셰이더(DepthPassVertex)로 그리는가다: 그릴 수 있고 WPO·PDO·마스크
+// 가운데 하나를 쓰거나 반투명이다. 거짓이면 엔진 위치 전용 depth다. DepthPassVertexNeeded를
+// 포함한다(물·반투명이 더해진다) — DepthPassVertex 타입의 컴파일 조건이다.
+ROCKS_RENDERERSHADERS_API bool
+CustomDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 그 가운데 픽셀이 머티리얼 값을 읽는가(마스크·PDO·반투명)다 — DepthPassPixel 타입의 컴파일 조건.
+ROCKS_RENDERERSHADERS_API bool
+CustomDepthPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 
 // decal PS 타입마다의 stage 판정이다(30.5절 개정 136 — DeferredDecal 영역이고 그 stage가 블렌드
 // desc에 있을 때: Renderer/DecalRendering.h ComputeDecalBlendDesc와 같은 규칙, 시험이 대조한다).

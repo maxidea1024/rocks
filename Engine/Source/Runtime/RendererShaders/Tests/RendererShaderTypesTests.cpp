@@ -151,8 +151,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // LUT·gather·postfilter CS(51.5.7절 PP2b)가 더해졌다. DOF 밝은 점 고르기·묶기 CS와 흩뿌리기
     // VS·PS(51.5.8절 PP2c)가 더해졌다. DOF 합치기 CS(51.5.9절 PP2d)가 더해졌다. DOF 가시화 PS
     // (PP2f), motion blur 타입 여섯(51.6절 PP3b)과 움직임 가시화 PS 둘(PP3d·PP3e), 렌즈·필름 타입
-    // 일곱(51.7절 PP4), ACES 출력 변환 LUT CS 둘(51.8절 PP5a)이 더해졌다.
-    REQUIRE(types.Size() == 287);
+    // 일곱(51.7절 PP4), ACES 출력 변환 LUT CS 둘(51.8절 PP5a), custom stencil 복사 PS(51.9.5절
+    // PP6b)가 더해졌다.
+    REQUIRE(types.Size() == 288);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -429,6 +430,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(sceneColorCopyMsaa->permutation.dimensions[0].defineName ==
           StringView("MSAA_SAMPLE_COUNT"));
     CHECK(sceneColorCopyMsaa->requiredFeatures == 0);
+    // custom stencil 복사 PS(51.9.5절 PP6b)는 파라미터 하나, 퍼뮤테이션 없음이다.
+    const shader::ShaderTypeDesc* customStencilCopy = FindType("CustomStencilCopyPixel");
+    REQUIRE(customStencilCopy != nullptr);
+    CHECK(customStencilCopy->stage == shader::ShaderStagePixel && customStencilCopy->flags == 0);
+    CHECK(customStencilCopy->parameterLayouts.Size() == 1 &&
+          customStencilCopy->permutation.dimensions.Size() == 0);
     for (const StringView name : ambientOcclusionTypes) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);
@@ -957,7 +964,7 @@ TEST(RendererShaders_MaterialFilterTable) {
             for (const BlendMode blend : blends) {
                 for (const uint32 models : shadingModels) {
                     for (const MaterialCapabilityTier tier : tiers) {
-                        for (uint32 flags = 0; flags < 32; ++flags) {
+                        for (uint32 flags = 0; flags < 64; ++flags) {
                             MaterialShaderTraits traits(manager_test::TestAllocator());
                             traits.domain = domain;
                             traits.blendMode = blend;
@@ -968,6 +975,7 @@ TEST(RendererShaders_MaterialFilterTable) {
                             traits.usesOpacityMask = (flags & 4u) != 0;
                             traits.engineDefaultMaterial = (flags & 8u) != 0;
                             traits.usesDistortion = (flags & 16u) != 0;
+                            traits.translucentCustomDepthWrites = (flags & 32u) != 0;
                             // 반투명 조명 방식 여섯을 flags로 돌린다(52.12절 TLV6a).
                             traits.translucencyLightingMode =
                                 static_cast<TranslucencyLightingMode>(flags % 6u);
@@ -989,15 +997,18 @@ TEST(RendererShaders_MaterialFilterTable) {
                                                models == Bit(ShadingModel::SingleLayerWater);
                             const bool opaque =
                                 supported && (defaultMaterial || (!translucent && !water));
+                            // depth 타입은 물도 포함하고, 반투명은 custom depth 쓰기를 켰을 때만
+                            // 늘 머티리얼 셰이더다(51.9.5절 PP6b).
+                            const bool translucentDepth =
+                                translucent && traits.translucentCustomDepthWrites;
                             const bool expectDepthVertex =
-                                supported &&
-                                (defaultMaterial ||
-                                 (!translucent && !water &&
-                                  (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask)));
+                                supported && (defaultMaterial || translucentDepth ||
+                                              (!translucent && (traits.usesWpo || traits.usesPdo ||
+                                                                traits.usesOpacityMask)));
                             const bool expectDepthPixel =
                                 supported &&
-                                (defaultMaterial || (!translucent && !water &&
-                                                     (traits.usesOpacityMask || traits.usesPdo)));
+                                (defaultMaterial || translucentDepth ||
+                                 (!translucent && (traits.usesOpacityMask || traits.usesPdo)));
                             for (const shader::ShaderTypeDesc* waterType :
                                  {waterVertex, waterForwardPixel, waterGBufferPixel}) {
                                 CHECK(waterType->materialShouldCompile(bytes.View(), staticMesh, 0,
@@ -1017,6 +1028,11 @@ TEST(RendererShaders_MaterialFilterTable) {
                                 static_cast<uint8>(formatTier) >= static_cast<uint8>(tier);
                             CHECK(render::RendererSupportsMaterial(fixed, facts) ==
                                   (supported || decalSupported));
+                            // prepass 판정은 그대로다(물·반투명 없음).
+                            CHECK(render::DepthPassVertexNeeded(fixed) ==
+                                  (domain == MaterialDomain::Surface && !translucent &&
+                                   models != Bit(ShadingModel::SingleLayerWater) &&
+                                   (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask)));
                             CHECK(depthVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                      facts) == expectDepthVertex);
                             CHECK(depthPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
