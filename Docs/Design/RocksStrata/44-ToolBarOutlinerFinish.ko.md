@@ -1,6 +1,6 @@
 ## 44. 툴바·아웃라이너·상태바 마감(UD 상세 설계)
 
-상태: 개정 7(2026-12-22 — 툴바 단추 여백과 viewport 툴바 구분선을 앞당김, STD298). 개정 6(2026-12-22 — 44.4.2 UD2 세부: 렌더 요청 없이 `IsVisible`에서 숨김, 내용 아닌 구조 단계로 기록). 개정 5(2026-12-22 — 툴바·상태바 높이와 묶음 구분선, 사이드바 탭 UD4). 개정 4(UD1 구현 중 정정). 개정 3(44.4.1 UD1 세부). 개정 2(리뷰 반영: UE 사실 정정, 선행 보강, 빠진 기본 조작). 개정 1은 초안(범위·UE 확인·결정 STD267–STD274·단계 UD1–UD3·렌더 요청 SP-RN3)이다. 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 8(2026-12-23 — 44.4.2 UD2 구현 결정: 숨김 통지 경로, 끌어 칠하기의 World 줄, 보이기 명령의 켜짐 조건, viewport가 받는 선택 명령). 개정 7(2026-12-22 — 툴바 단추 여백과 viewport 툴바 구분선을 앞당김, STD298). 개정 6(2026-12-22 — 44.4.2 UD2 세부: 렌더 요청 없이 `IsVisible`에서 숨김, 내용 아닌 구조 단계로 기록). 개정 5(2026-12-22 — 툴바·상태바 높이와 묶음 구분선, 사이드바 탭 UD4). 개정 4(UD1 구현 중 정정). 개정 3(44.4.1 UD1 세부). 개정 2(리뷰 반영: UE 사실 정정, 선행 보강, 빠진 기본 조작). 개정 1은 초안(범위·UE 확인·결정 STD267–STD274·단계 UD1–UD3·렌더 요청 SP-RN3)이다. 단계마다 구현 전에 세부 절을 덧붙인다.
 
 사용자 보고(2026-12-19, UE 5.8 스크린샷과 함께)가 범위를 정했다.
 
@@ -188,7 +188,7 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 
 **6. 확인.** snapshot 주 툴바를 4배로 잘라 UE 5.8 스크린샷과 나란히 본다: 바탕판 모서리·높이, Play 초록·Stop 빨강, 칸 사이 틈(Left 앞 10), ⋮ 화살표, Add 겹침, 잠금·잠금 해제 16픽셀 구분.
 
-#### 44.4.2 UD2 세부(개정 6)
+#### 44.4.2 UD2 세부(개정 6·8)
 
 **1. 숨김 상태(World).** `Actor`에 `ROCKS_NATIVE() bool temporarilyHiddenInEditor_`(`#if ROCKS_WITH_EDITOR_DATA`)와 `IsTemporarilyHiddenInEditor`·`SetTemporarilyHiddenInEditor`를 둔다.
 - 리플렉션 필드가 아니다. 저장·복제·Tryout 복제·Details에 저절로 나오지 않는다(STD272의 "transient"를 가장 좁게 지킨다).
@@ -202,19 +202,25 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 - `ChangesContent` 거짓(문서 revision 그대로), `VisitPackageAnchors` 없음(패키지 깨끗), 객체를 붙잡지 않는다. 담는 것은 바뀐 Actor 목록과 뒤 값이다(앞 값은 그 반대 — 이미 그 값인 Actor는 넣지 않는다).
 - 적용할 때 없는 Actor는 건너뛴다(UE는 지운 Actor를 보이는 것으로 친다).
 - 명령은 `WorldCommands::SetActorsHidden(header, actors, hidden)`이다. 하나도 바뀌지 않으면 기록 없이 성공이다. 열린 Transaction 안이면 그 안의 단계가 된다(끌어 칠하기 하나 = 기록 하나 "Set Item Visibility").
-- 문서는 숨김이 바뀔 때마다 `WorldDocument::VisibilityRevision`을 올린다. Outliner는 이 값도 보고 눈 칸과 정렬을 다시 맞춘다(트리를 다시 짓지 않는다).
+- 문서는 숨김이 바뀔 때마다 `WorldDocument::VisibilityRevision`을 올린다. 바뀜은 `DocumentListener::OnVisibilityChanged`(기본 구현은 빈 함수)로도 알린다. Outliner는 이 통지로 눈 칸과 정렬을 다시 맞추고(트리를 다시 짓지 않는다), 선택 외곽선은 viewport를 다시 그리게 한다.
 
 **4. 눈 열(Outliner).** 열 순서는 [Visibility 24 고정][Item Label][Type]이다.
 - 머리는 아이콘(`HeaderColumnArgs::content` — 16×16 `Icons/Common/Visible.svg`)이고 `label`은 "Visibility"(열 메뉴 이름), 툴팁 "Visibility", 숨길 수 없다(`hideable` 거짓 — UE Gutter는 늘 보임).
 - 칸은 새 요소 `OutlinerVisibilityCell`이다: 16×16 SVG `Visible`·`Hidden`(UE의 올림 아이콘 둘은 같은 그림에 색만 다르게 한다 — Rocks SVG는 색을 입힌다). 색 규칙은 44.1의 `GetForegroundColor`와 같다.
 - 누름은 선택으로 가지 않는다. 누른 행이 선택에 있으면 선택 모두, 아니면 그 항목이다. 값은 누른 항목의 반대다. 부착 자손에게도 준다.
 - 누른 채 지나가는 행에 같은 값을 칠한다. 뗌·capture 잃음에서 기록을 닫는다. 칸이 capture를 쥐고 본체가 포인터 자리의 행을 찾는다(끌어 놓기 기능을 쓰지 않는다 — 놓을 곳 표시가 필요 없다).
-- World 줄은 자식 중 하나라도 보이면 보임이고, 누르면 모든 Actor에 준다.
-- 정렬: 머리를 누르면 보이는 것 먼저(오름차순)다. 같은 값은 이름 순이다.
+- World 줄은 자식 중 하나라도 보이면 보임이고(레벨이 비면 보임), 누르면 모든 Actor에 준다. 다른 행에서 누른 채 지나갈 때는 칠하지 않는다(한 번 스치면 레벨 전체가 바뀐다).
+- 전파와 World 줄은 UE처럼 트리의 자식을 쓴다. 검색으로 걸러진 자식에는 주지 않는다.
+- 빠르게 끌어 건너뛴 행은 지나간 선을 따라 채운다.
+- 정렬: 머리를 누르면 보이는 것 먼저(오름차순)다. 같은 값은 이름 순이다. 끌어 칠하는 동안은 다시 정렬하지 않고 뗀 뒤에 한 번 한다(행이 포인터 밑에서 움직이지 않게).
 
 **5. 명령(레벨 편집 셋 — STD275).** 여덟을 UE 이름·툴팁으로 등록한다. 키는 H(Toggle Selected Hierarchy Visibility), Shift+H(Show Selected Hierarchy), Ctrl+H(Show All)다. viewport·Outliner가 함께 받는다. Outliner 문맥 메뉴와 viewport 문맥 메뉴의 "Visibility" 하위 메뉴에 넣는다(viewport 문맥 메뉴가 없으면 Outliner만 — ST9d).
+- 계산은 `LevelVisibility`(종류 여덟), 키와 메뉴의 매핑은 `MapLevelCommands` 하나다. Outliner와 레벨 viewport가 함께 쓴다. 이로써 viewport에 빠져 있던 선택 명령(Escape·Ctrl+D 계열·Ctrl+Shift+A)과 Ctrl+A도 함께 들어간다.
+- 기록 제목은 명령 이름이다. Hide 둘은 같은 기록에서 선택을 비운다(UE). Toggle은 고른 것이 모두 숨었을 때만 보인다.
+- 켜짐: Hide는 대상에 보이는 것이, Show는 숨긴 것이 있을 때다. Hierarchy는 자손까지 본다. Toggle과 Show Only Selected는 고른 Actor가 있어야 한다. UE의 Show Only는 선택 없이도 켜져 모두를 숨기지만, 실수로 빈 화면이 되므로 막는다. Show All은 늘 켜진다.
+- 메뉴는 Actor Options의 Select Immediate Children과 Attach To 사이 "Visibility"이고, 안은 Selection(여섯)과 World(둘) 두 묶음이다.
 
-**6. 숨긴 Actor의 선택.** 숨겨도 선택은 그대로다. gizmo는 보인다(UE와 같다 — 선택한 것을 옮길 수 있다). 외곽선은 그릴 것이 없어 사라진다. F(Frame Selected)는 숨긴 Actor도 맞춘다.
+**6. 숨긴 Actor의 선택.** 숨겨도 선택은 그대로다. gizmo는 보인다(UE와 같다 — 선택한 것을 옮길 수 있다). 외곽선은 그릴 것이 없어 사라진다. F(Frame Selected)는 숨긴 Actor도 맞춘다. Select All·Invert·Select All of Same Class는 숨긴 Actor를 새로 고르지 않는다(UE). 자식·자손 고르기는 숨김을 보지 않는다.
 
 나눔: UD2a(1–3과 시험), UD2b(4), UD2c(5).
 
