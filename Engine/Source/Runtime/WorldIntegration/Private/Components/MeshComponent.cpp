@@ -71,6 +71,20 @@ const SoftObjectRef<MaterialBase>* MeshComponent::OverrideMaterial(int32 index) 
     return &overrideMaterials_[static_cast<usize>(index)];
 }
 
+Result<void> MeshComponent::CheckLoadableMaterialSlot(usize slot) const noexcept {
+    if (slot < ComponentMaterialSlotCount) {
+        return Result<void>::Success();
+    }
+
+    LogContextScope context("World", GetWorld().Name());
+    Log::Error(LogMaterialLoad,
+               "Mesh component #{Slot} material override {Index} exceeds the {Limit} loadable "
+               "material slots",
+               Handle().slot, static_cast<uint64>(slot),
+               static_cast<uint64>(ComponentMaterialSlotCount));
+    return Result<void>::Failure(ErrorCode::CapacityExceeded);
+}
+
 Result<void> MeshComponent::SetMaterial(int32 index,
                                         const SoftObjectRef<MaterialBase>& material) noexcept {
     if (index < 0 || index >= MaxMaterialSlots) {
@@ -79,14 +93,10 @@ Result<void> MeshComponent::SetMaterial(int32 index,
 
     const usize slot = static_cast<usize>(index);
     const bool registered = IsRegistered();
-    if (registered && slot >= ComponentMaterialSlotCount && !material.IsNull()) {
-        LogContextScope context("World", GetWorld().Name());
-        Log::Error(LogMaterialLoad,
-                   "Mesh component #{Slot} material override {Index} exceeds the {Limit} loadable "
-                   "material slots",
-                   Handle().slot, static_cast<uint64>(slot),
-                   static_cast<uint64>(ComponentMaterialSlotCount));
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    if (registered && !material.IsNull()) {
+        if (auto loadable = CheckLoadableMaterialSlot(slot); !loadable) {
+            return loadable;
+        }
     }
 
     const bool changed =
@@ -166,8 +176,12 @@ Result<void> MeshComponent::SetRuntimeMaterial(int32 index, RuntimeMaterialId ma
         return Result<void>::Success();
     }
 
-    // 새 사용자와 자리를 먼저 갖춘다(실패하면 값은 그대로다).
     const usize slot = static_cast<usize>(index);
+    if (auto loadable = CheckLoadableMaterialSlot(slot); !loadable) {
+        return loadable;
+    }
+
+    // 새 사용자와 자리를 먼저 갖춘다(실패하면 값은 그대로다).
     if (auto added = scene->AddRuntimeMaterialUser(material); !added) {
         return added;
     }
@@ -222,6 +236,10 @@ Result<RuntimeMaterialId> MeshComponent::CreateRuntimeMaterial(int32 index,
         return Created::Failure(ErrorCode::NotFound);
     }
 
+    if (auto loadable = CheckLoadableMaterialSlot(static_cast<usize>(index)); !loadable) {
+        return Created::Failure(loadable.Error());
+    }
+
     auto created = scene->CreateRuntimeMaterial(current.asset);
     if (!created) {
         return created;
@@ -245,7 +263,9 @@ Result<void> MeshComponent::SetOnMaterials(Name parameter, RuntimeMaterialValueK
     const usize meshSlots = NumMaterials();
     const usize slots =
         overrideMaterials_.Size() > meshSlots ? overrideMaterials_.Size() : meshSlots;
-    if (scene == nullptr || slots == 0) {
+    // 메시를 읽기 전에는 override가 있어도 메시 슬롯을 모른다. 일부 슬롯에만 넣고 성공이라 하지
+    // 않는다.
+    if (scene == nullptr || meshSlots == 0) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 

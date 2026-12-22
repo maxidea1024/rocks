@@ -9,26 +9,6 @@ using namespace rocks;
 using namespace rocks::test::render_scene_test_support;
 using namespace rocks::test::runtime_material_test_support;
 
-namespace render_scene_runtime_material_tests_file {
-
-// 이 id의 머티리얼 추가다(없으면 null).
-const render::RenderMaterialAdd* FindAdd(const RenderSceneFrame& frame,
-                                         render::RenderMaterialId id) noexcept {
-    for (const render::RendererFramePacket& packet : frame.packets) {
-        for (const render::RenderMaterialAdd& add : packet.changes.materialAdds) {
-            if (add.id == id) {
-                return &add;
-            }
-        }
-    }
-
-    return nullptr;
-}
-
-} // namespace render_scene_runtime_material_tests_file
-
-using namespace render_scene_runtime_material_tests_file;
-
 // 추가 뒤 값이 바뀌면 다시 추가하지 않고 값 교체만 싣는다. 거부되면 다음 packet에 다시 싣고, 제거가
 // 끝나면 자원을 모두 돌려준다.
 TEST(WorldIntegration_RenderSceneRuntimeMaterialUpdates) {
@@ -140,4 +120,58 @@ TEST(WorldIntegration_RenderSceneRuntimeMaterialReattach) {
     REQUIRE(rig.Settle());
     rig.connection->Update();
     CHECK(rig.resources.Find(ParentAsset)->users == 0);
+}
+
+// 제거는 받아들여졌는데 lane 마커를 걸지 못하면(할당 실패) 자원과 옛 값 사본을 놓지 않는다. 다음
+// Commit이 마커를 다시 걸고, 제거는 다시 싣지 않는다.
+TEST(WorldIntegration_RenderSceneRuntimeMaterialMarkerRetry) {
+    SceneRig rig;
+    ParentMaterial parent(rig.allocator);
+    REQUIRE(parent.ready);
+    parent.Install(rig.resources);
+    rig.resources.Ensure(ParentAsset).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Begin());
+    RuntimeMaterialStore& store = rig.scene->RuntimeMaterials();
+    const RuntimeMaterialRenderCache& cache = rig.connection->RuntimeMaterials();
+    auto made = store.Create(ParentAsset);
+    REQUIRE(made);
+    auto used = rig.connection->UseMaterial(made.Value());
+    REQUIRE(used);
+    const auto commitWithoutMarker = [&]() noexcept {
+        rig.laneGate.FailFromAttempt(1);
+        rig.connection->Commit(true);
+        CHECK(rig.laneGate.Attempts() != 0);
+        rig.laneGate.DisableFailure();
+    };
+
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(FindAdd(frame, used.Value()) != nullptr);
+    rig.connection->Commit(true);
+
+    // 옛 값 사본이다.
+    REQUIRE(store.SetScalar(made.Value(), parent.Named("Wetness"), 0.5f));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.materialUpdates.Size() == 1);
+    commitWithoutMarker();
+    CHECK(cache.HasUnmarkedRetired());
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+    CHECK(!cache.HasUnmarkedRetired());
+
+    // 지운 머티리얼의 자원이다.
+    rig.connection->UnuseMaterial(made.Value());
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.materialRemoves.Size() == 1);
+    commitWithoutMarker();
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(ParentAsset)->users == 1);
+    CHECK(frame.packets[0].changes.materialRemoves.IsEmpty());
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(ParentAsset)->users == 0);
+    rig.connection->Commit(true);
+    REQUIRE(store.Release(made.Value()));
 }

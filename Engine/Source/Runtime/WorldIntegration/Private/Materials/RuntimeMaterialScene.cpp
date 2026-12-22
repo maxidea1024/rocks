@@ -1,6 +1,7 @@
 #include <WorldIntegration/Materials/RuntimeMaterialScene.h>
 
 #include <Core/Optional.h>
+#include <MaterialRuntime/MaterialParameterLookup.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <WorldIntegration/Materials/MaterialRenderInfo.h>
@@ -57,8 +58,12 @@ RuntimeMaterialScene::Admission
 RuntimeMaterialScene::Admit(RuntimeMaterialId id, Name parameter,
                             material::MaterialParameterType type,
                             RuntimeMaterialMissing missing) const noexcept {
-    // 모르는 번호와 빈 이름은 저장소가 거부한다.
+    // 모르는 번호와 빈 이름은 저장소가 거부한다(부모에 묻기 전에 — 빈 이름은 NotFound가 아니다).
     const RenderSceneConnection* connection = scene_.Connection();
+    if (!parameter.IsValid() || parameter.IsNone()) {
+        return Admission{true, ErrorCode::None};
+    }
+
     if (connection == nullptr || scene_.RuntimeMaterials().Find(id) == nullptr) {
         return Admission{true, ErrorCode::None};
     }
@@ -172,28 +177,45 @@ Result<void> RuntimeMaterialScene::CopyValues(RuntimeMaterialId from,
     return scene_.RuntimeMaterials().CopyValues(from, to);
 }
 
+Result<const RuntimeMaterialValue*>
+RuntimeMaterialScene::ReadValue(RuntimeMaterialId id, Name parameter,
+                                material::MaterialParameterType type) const noexcept {
+    using Read = Result<const RuntimeMaterialValue*>;
+    const RuntimeMaterialStore& store = scene_.RuntimeMaterials();
+    if (store.Find(id) == nullptr) {
+        return Read::Failure(ErrorCode::NotFound);
+    }
+
+    // 부모를 알면 실제로 그려지는 값이다. 버린 값(없는 이름·다른 종류)은 읽히지 않는다.
+    if (const RenderSceneConnection* connection = scene_.Connection()) {
+        auto applied = connection->RuntimeMaterials().AppliedValue(id, parameter, type);
+        if (applied || applied.Error() != ErrorCode::NotReady) {
+            return applied;
+        }
+    }
+
+    const RuntimeMaterialValue* value = store.FindValue(id, parameter);
+    if (value == nullptr) {
+        return Read::Failure(ErrorCode::NotReady);
+    }
+
+    return value->type == type ? Read::Success(value) : Read::Failure(ErrorCode::TypeMismatch);
+}
+
 Result<void> RuntimeMaterialScene::ReadNumbers(
     RuntimeMaterialId id, Name parameter, material::MaterialParameterType type,
     double (&out)[material::MaterialParameterComponents]) const noexcept {
-    const RuntimeMaterialStore& store = scene_.RuntimeMaterials();
-    if (store.Find(id) == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotFound);
+    auto value = ReadValue(id, parameter, type);
+    if (!value) {
+        return Result<void>::Failure(value.Error());
     }
 
     const double* numbers = nullptr;
-    if (const RuntimeMaterialValue* value = store.FindValue(id, parameter)) {
-        if (value->type != type) {
-            return Result<void>::Failure(ErrorCode::TypeMismatch);
-        }
-
-        numbers = value->numbers;
+    if (value.Value() != nullptr) {
+        numbers = value.Value()->numbers;
     } else {
-        const RenderSceneConnection* connection = scene_.Connection();
-        if (connection == nullptr) {
-            return Result<void>::Failure(ErrorCode::NotReady);
-        }
-
-        auto parent = connection->RuntimeMaterials().ParentParameter(id, parameter, type);
+        // 바꾼 값이 없다고 알았으면 연결과 부모가 있다.
+        auto parent = scene_.Connection()->RuntimeMaterials().ParentParameter(id, parameter, type);
         if (!parent) {
             return Result<void>::Failure(parent.Error());
         }
@@ -233,23 +255,19 @@ Result<LinearColor> RuntimeMaterialScene::GetVector(RuntimeMaterialId id,
 
 Result<AssetId> RuntimeMaterialScene::GetTexture(RuntimeMaterialId id,
                                                  Name parameter) const noexcept {
-    const RuntimeMaterialStore& store = scene_.RuntimeMaterials();
-    if (store.Find(id) == nullptr) {
-        return Result<AssetId>::Failure(ErrorCode::NotFound);
+    auto value = ReadValue(id, parameter, material::MaterialParameterType::Texture);
+    if (!value) {
+        return Result<AssetId>::Failure(value.Error());
     }
 
-    if (const RuntimeMaterialValue* value = store.FindValue(id, parameter)) {
-        if (value->type != material::MaterialParameterType::Texture) {
-            return Result<AssetId>::Failure(ErrorCode::TypeMismatch);
-        }
-
-        return value->texture.lane.IsNull() ? Result<AssetId>::Success(value->texture.asset)
-                                            : Result<AssetId>::Failure(ErrorCode::Unsupported);
+    if (value.Value() == nullptr) {
+        // 바꾼 값이 없다고 알았으면 연결과 부모가 있다.
+        return scene_.Connection()->RuntimeMaterials().ParentTextureAsset(id, parameter);
     }
 
-    const RenderSceneConnection* connection = scene_.Connection();
-    return connection != nullptr ? connection->RuntimeMaterials().ParentTextureAsset(id, parameter)
-                                 : Result<AssetId>::Failure(ErrorCode::NotReady);
+    const RuntimeMaterialTexture& texture = value.Value()->texture;
+    return texture.lane.IsNull() ? Result<AssetId>::Success(texture.asset)
+                                 : Result<AssetId>::Failure(ErrorCode::Unsupported);
 }
 
 RuntimeMaterialParameterState
@@ -277,14 +295,10 @@ RuntimeMaterialScene::FindParameter(const SceneMaterialRef& material, Name param
         return RuntimeMaterialParameterState::Unknown;
     }
 
-    for (const material::MaterialParameterInfo& candidate : info.desc->parameters) {
-        if (candidate.key.scope.kind == material::ParameterScopeKind::Global &&
-            candidate.name == parameter && candidate.type == type) {
-            return RuntimeMaterialParameterState::Found;
-        }
-    }
-
-    return RuntimeMaterialParameterState::Missing;
+    auto slot = material::FindMaterialParameter(info.desc->parameters, parameter);
+    return slot && info.desc->parameters[slot.Value()].type == type
+               ? RuntimeMaterialParameterState::Found
+               : RuntimeMaterialParameterState::Missing;
 }
 
 } // namespace rocks

@@ -105,4 +105,18 @@ struct ParentMaterial {
     bool ready = false;
 };
 
+// 이 id의 머티리얼 추가다(없으면 null).
+inline const render::RenderMaterialAdd* FindAdd(const RenderSceneFrame& frame,
+                                                render::RenderMaterialId id) noexcept {
+    for (const render::RendererFramePacket& packet : frame.packets) {
+        for (const render::RenderMaterialAdd& add : packet.changes.materialAdds) {
+            if (add.id == id) {
+                return &add;
+            }
+        }
+    }
+
+    return nullptr;
+}
+
 } // namespace rocks::test::runtime_material_test_support

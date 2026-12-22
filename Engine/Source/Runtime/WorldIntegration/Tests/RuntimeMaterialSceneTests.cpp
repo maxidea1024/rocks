@@ -77,10 +77,20 @@ TEST(WorldIntegration_RuntimeMaterialSceneValues) {
     REQUIRE(written);
     CHECK(written.Value() == 0.5f);
 
+    // 부모가 준비됐으면 장면이 그리기 전이어도 안다. 버린 값은 읽히지 않는다.
     rig.resources.Ensure(ParentAsset).state = MaterialRenderState::Ready;
+    CHECK(materials.FindParameter(id, wetness, RuntimeMaterialValueKind::Scalar) ==
+          RuntimeMaterialParameterState::Found);
+    CHECK(materials.SetScalar(id, missing, 1.0f).Error() == ErrorCode::NotFound);
+    CHECK(materials.SetVector(id, wetness, LinearColor()).Error() == ErrorCode::TypeMismatch);
+    CHECK(materials.GetScalar(id, missing).Error() == ErrorCode::NotFound);
+    CHECK(materials.GetVector(id, tint).IsOk());
+    CHECK(materials.GetTexture(id, parent.Named("Detail").name).IsOk());
+
     REQUIRE(rig.connection->UseMaterial(id));
     CHECK(materials.FindParameter(id, wetness, RuntimeMaterialValueKind::Scalar) ==
           RuntimeMaterialParameterState::Found);
+    CHECK(materials.GetScalar(id, missing).Error() == ErrorCode::NotFound);
     CHECK(materials.FindParameter(id, wetness, RuntimeMaterialValueKind::Vector) ==
           RuntimeMaterialParameterState::Missing);
     CHECK(materials.FindParameter(id, missing, RuntimeMaterialValueKind::Scalar) ==
@@ -128,6 +138,49 @@ TEST(WorldIntegration_RuntimeMaterialSceneValues) {
     CHECK(rig.scene->RuntimeMaterials().Count() == 0);
 }
 
+// 이름과 키로 같은 파라미터에 적으면 마지막에 적은 값이 읽힌다. 종류가 달라 그리지 않는 값은 읽히지
+// 않는다.
+TEST(WorldIntegration_RuntimeMaterialSceneReadsAppliedValue) {
+    SceneRig rig;
+    ParentMaterial parent(rig.allocator);
+    REQUIRE(parent.ready);
+    parent.Install(rig.resources);
+    REQUIRE(rig.Begin());
+    const ScenePointers scenes(rig);
+    REQUIRE(scenes.materials != nullptr);
+    RenderMaterialScene& materials = *scenes.materials;
+    RuntimeMaterialStore& store = rig.scene->RuntimeMaterials();
+    const Name wetness = parent.Named("Wetness").name;
+    const Name tint = parent.Named("Tint").name;
+    const RuntimeMaterialParameter wetnessKey(parent.parameters[WetnessParameter].key);
+    auto made = materials.CreateRuntimeMaterial(ParentAsset);
+    REQUIRE(made);
+    const RuntimeMaterialId id = made.Value();
+    const auto wetnessIs = [&](float expected) noexcept {
+        auto value = materials.GetScalar(id, wetness);
+        return value && value.Value() == expected;
+    };
+
+    // 부모를 알기 전에 적은 다른 종류의 값이다.
+    REQUIRE(materials.SetScalar(id, tint, 1.0f));
+    CHECK(materials.GetScalar(id, tint).IsOk());
+    rig.resources.Ensure(ParentAsset).state = MaterialRenderState::Ready;
+    CHECK(materials.GetScalar(id, tint).Error() == ErrorCode::TypeMismatch);
+    CHECK(materials.GetVector(id, tint).IsOk());
+
+    CHECK(wetnessIs(0.25f));
+    REQUIRE(materials.SetScalar(id, wetness, 0.5f));
+    REQUIRE(store.SetScalar(id, wetnessKey, 0.75f));
+    CHECK(wetnessIs(0.75f));
+    REQUIRE(materials.SetScalar(id, wetness, 0.5f));
+    CHECK(wetnessIs(0.5f));
+    REQUIRE(store.SetVector(id, wetnessKey, LinearColor()));
+    CHECK(wetnessIs(0.5f));
+    REQUIRE(materials.ClearValue(id, wetness));
+    CHECK(wetnessIs(0.25f));
+    materials.ReleaseRuntimeMaterial(id);
+}
+
 // 삽입 텍스처: 모르는 handle은 StaleHandle이다. 텍스처를 지워도 값과 렌더러에 간 사본이 놓을 때까지
 // 회수하지 않고, 연결이 떨어지면 그 값만 지워진다.
 TEST(WorldIntegration_RuntimeMaterialSceneInsertedTexture) {
@@ -154,11 +207,13 @@ TEST(WorldIntegration_RuntimeMaterialSceneInsertedTexture) {
     REQUIRE(first);
     REQUIRE(materials.SetInsertedTexture(id, weights, first.Value()));
     CHECK(materials.GetTexture(id, weights).Error() == ErrorCode::Unsupported);
-    REQUIRE(rig.connection->UseMaterial(id));
+    auto used = rig.connection->UseMaterial(id);
+    REQUIRE(used);
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
-    REQUIRE(frame.packets[0].changes.materialAdds.Size() == 1);
-    const render::RenderMaterialDesc& sent = frame.packets[0].changes.materialAdds[0].desc;
+    const render::RenderMaterialAdd* add = FindAdd(frame, used.Value());
+    REQUIRE(add != nullptr);
+    const render::RenderMaterialDesc& sent = add->desc;
     CHECK(sent.textures[sent.parameters[WeightsParameter].texture].slot == first.Value());
     rig.connection->Commit(true);
 
@@ -225,8 +280,8 @@ TEST(WorldIntegration_RuntimeMaterialSceneTerrain) {
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
     const render::SceneChangeList& added = frame.packets[0].changes;
-    REQUIRE((added.terrainAdds.Size() == 1 && added.materialAdds.Size() == 1));
-    CHECK(added.terrainAdds[0].desc.materials[0] == added.materialAdds[0].id);
+    REQUIRE(added.terrainAdds.Size() == 1);
+    CHECK(FindAdd(frame, added.terrainAdds[0].desc.materials[0]) != nullptr);
     rig.connection->Commit(true);
     CHECK(scenes.terrain->UpdateComponent(component.Value(), desc, wrong, SceneMaterialRef{})
               .Error() == ErrorCode::NotFound);

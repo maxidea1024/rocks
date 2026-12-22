@@ -766,6 +766,39 @@ void RenderSceneConnection::ClearAddsInFlight() noexcept {
         [](const AssetId&, Shared& shared) noexcept { shared.addInFlight = false; });
 }
 
+void RenderSceneConnection::MarkRetiring() noexcept {
+    auto marker = lane_.PostMarker();
+    if (!marker && marker.Error() != ErrorCode::ShuttingDown) {
+        return;
+    }
+
+    if (marker) {
+        runtimeMaterials_.MarkRetired(marker.Value());
+    } else {
+        runtimeMaterials_.DropUnmarkedRetired();
+    }
+
+    usize kept = 0;
+    for (usize index = 0; index < releases_.Size(); ++index) {
+        Retiring& entry = releases_[index];
+        if (entry.markerNeeded && !marker) {
+            // lane이 멈췄다(종료). 그 뒤로 렌더 작업이 없으므로 바로 놓는다.
+            ReleaseResource(entry);
+            continue;
+        }
+
+        if (entry.markerNeeded) {
+            entry.markerNeeded = false;
+            entry.marker = marker.Value();
+            entry.markerSet = true;
+        }
+
+        releases_[kept++] = releases_[index];
+    }
+
+    (void)releases_.TryResize(kept);
+}
+
 void RenderSceneConnection::Update() noexcept {
     usize kept = 0;
     for (usize index = 0; index < releases_.Size(); ++index) {
@@ -1299,55 +1332,24 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
     // 텍스처도 이 packet 뒤 마커를 단다(그 handle을 실은 desc는 이 packet까지 바뀌었다). 빈
     // BuildFrame(기본 머티리얼 Ready 전) 뒤의 Commit(true)도 여기 오지만, 그때는 아직 장면 packet을
     // 보낸 적이 없어 렌더러가 쥔 텍스처 handle이 없다(Ready는 되돌아가지 않는다 — Failed는 Fatal).
-    bool anyRemoved = false;
+    bool markerNeeded = runtimeMaterials_.HasUnmarkedRetired();
     for (Retiring& entry : releases_) {
         if (entry.removeInFlight) {
             Free(PoolOf(entry.kind), entry.slot);
-            anyRemoved = true;
+            entry.removeInFlight = false;
+            entry.removeNeeded = false;
+            entry.markerNeeded = true;
         }
 
         if (entry.kind == RetiringKind::Texture && !entry.markerSet) {
-            entry.removeInFlight = true;
-            anyRemoved = true;
+            entry.markerNeeded = true;
         }
+
+        markerNeeded = markerNeeded || entry.markerNeeded;
     }
 
-    if (anyRemoved || runtimeMaterials_.HasUnmarkedRetired()) {
-        auto marker = lane_.PostMarker();
-        if (marker) {
-            runtimeMaterials_.MarkRetired(marker.Value());
-        } else if (marker.Error() == ErrorCode::ShuttingDown) {
-            runtimeMaterials_.DropUnmarkedRetired();
-        }
-
-        // 그 밖의 실패(할당)는 마커 없이 두고 다음 Commit이 다시 단다 — 렌더 lane이 아직 옛 사본을
-        // 읽을 수 있다.
-
-        for (Retiring& entry : releases_) {
-            if (!entry.removeInFlight) {
-                continue;
-            }
-
-            entry.removeInFlight = false;
-            entry.removeNeeded = false;
-            if (marker) {
-                entry.marker = marker.Value();
-                entry.markerSet = true;
-            } else {
-                // lane이 멈췄다(종료) — 그 뒤로 렌더 작업이 없으므로 바로 놓는다.
-                ReleaseResource(entry);
-                entry.released = true;
-            }
-        }
-
-        usize kept = 0;
-        for (usize index = 0; index < releases_.Size(); ++index) {
-            if (!releases_[index].released) {
-                releases_[kept++] = releases_[index];
-            }
-        }
-
-        (void)releases_.TryResize(kept);
+    if (markerNeeded) {
+        MarkRetiring();
     }
 
     // 실은 사라진 장면을 앞에서 지운다.

@@ -5,6 +5,7 @@
 #include <Core/Text/NamePool.h>
 #include <GraphicsTypes/TextureDimension.h>
 #include <MaterialRuntime/DynamicMaterialInstance.h>
+#include <MaterialRuntime/MaterialParameterLookup.h>
 #include <MaterialSchema/MaterialArtifact.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
 #include <MaterialSchema/MaterialTextureKind.h>
@@ -42,6 +43,14 @@ bool RuntimeTextureFits(material::MaterialTextureKind kind,
 
 RuntimeMaterialParameter RuntimeParameterOf(const RuntimeMaterialValue& value) noexcept {
     return value.byKey ? RuntimeMaterialParameter(value.key) : RuntimeMaterialParameter(value.name);
+}
+
+// 부모 테이블에서 parameter의 번호다.
+Result<uint32> FindRuntimeParameter(const MaterialRenderInfo& parent,
+                                    const RuntimeMaterialParameter& parameter) noexcept {
+    return parameter.key != nullptr
+               ? material::FindMaterialParameter(parent.desc->parameters, *parameter.key)
+               : material::FindMaterialParameter(parent.desc->parameters, parameter.name);
 }
 
 } // namespace
@@ -96,9 +105,6 @@ struct RuntimeMaterialRenderCache::Entry {
     MaterialRenderInfo info;
     // 부모가 열렸다(parentInfo와 cells가 찼다).
     bool opened = false;
-    // 첫 사본을 만들기 전에 이름·키를 찾는 부모 그대로의 instance다(그 뒤에는 지금 사본이
-    // 대신한다).
-    UniquePtr<material::DynamicMaterialInstance> lookup;
     Array<Cell> cells;
     // 문제를 알린 값의 번호다(RuntimeMaterialValue::serial).
     Array<uint32> reported;
@@ -310,13 +316,8 @@ void RuntimeMaterialRenderCache::UpdateEntry(Entry& entry) noexcept {
         }
 
         if (auto opened = Open(entry, parent); !opened) {
-            // 할당 실패는 다음 Update에서 다시 한다.
-            if (opened.Error() == ErrorCode::OutOfMemory) {
-                ReportRetry(entry, opened.Error());
-            } else {
-                Fail(entry, opened.Error());
-            }
-
+            // 할당 실패다. 다음 Update에서 다시 한다.
+            ReportRetry(entry, opened.Error());
             return;
         }
     }
@@ -357,6 +358,12 @@ void RuntimeMaterialRenderCache::UpdateEntry(Entry& entry) noexcept {
     }
 
     if (auto built = BuildSnapshot(entry, record); !built) {
+        // 부모 테이블이 손상됐으면 첫 사본부터 만들지 못한다.
+        if (built.Error() == ErrorCode::CorruptData) {
+            Fail(entry, built.Error());
+            return;
+        }
+
         // 할당 실패다. 앞 사본으로 그리고 다음 Update에서 다시 만든다.
         ReportRetry(entry, built.Error());
         return;
@@ -381,13 +388,6 @@ void RuntimeMaterialRenderCache::ReportRetry(Entry& entry, ErrorCode error) noex
 Result<void> RuntimeMaterialRenderCache::Open(Entry& entry,
                                               const MaterialRenderInfo& parent) noexcept {
     const render::RenderMaterialDesc& desc = *parent.desc;
-    auto created = material::DynamicMaterialInstance::TryCreate(
-        desc.parameters, desc.referencedTextureCount, desc.referencedSparseVolumeTextureCount,
-        allocator_);
-    if (!created) {
-        return Result<void>::Failure(created.Error());
-    }
-
     for (usize index = 0; index < desc.parameters.Size(); ++index) {
         if (desc.parameters[index].type != material::MaterialParameterType::Texture) {
             continue;
@@ -410,14 +410,6 @@ Result<void> RuntimeMaterialRenderCache::Open(Entry& entry,
         }
     }
 
-    auto lookup =
-        UniquePtr<material::DynamicMaterialInstance>::TryMake(allocator_, Move(created.Value()));
-    if (!lookup) {
-        entry.cells.Clear();
-        return Result<void>::Failure(lookup.Error());
-    }
-
-    entry.lookup = Move(lookup.Value());
     entry.parentInfo = parent;
     entry.opened = true;
     return Result<void>::Success();
@@ -433,12 +425,19 @@ void RuntimeMaterialRenderCache::Fail(Entry& entry, ErrorCode error) noexcept {
                  entry.parent, ErrorCodeName(error));
 }
 
-Result<uint32> RuntimeMaterialRenderCache::FindParameter(
-    const Entry& entry, const RuntimeMaterialParameter& parameter) const noexcept {
-    const material::DynamicMaterialInstance& values =
-        entry.current ? entry.current->values : *entry.lookup;
-    return parameter.key != nullptr ? values.FindSlot(*parameter.key)
-                                    : values.FindSlot(parameter.name);
+bool RuntimeMaterialRenderCache::FindParent(RuntimeMaterialId id,
+                                            MaterialRenderInfo& out) const noexcept {
+    if (const Entry* entry = FindEntry(id); entry != nullptr && entry->opened) {
+        out = entry->parentInfo;
+        return true;
+    }
+
+    // 장면이 아직 쓰지 않는 머티리얼이다(만든 직후 등). 부모 에셋이 이미 준비됐으면 그 테이블을
+    // 본다.
+    const AttachedStore* attached = StoreOf(id);
+    const RuntimeMaterialStore::Record* record =
+        attached != nullptr ? attached->store->Find(id) : nullptr;
+    return record != nullptr && resources_.FindMaterial(record->parent, out) && out.desc != nullptr;
 }
 
 Result<void>
@@ -454,17 +453,17 @@ RuntimeMaterialRenderCache::ParentParameter(RuntimeMaterialId id,
                                             const RuntimeMaterialParameter& parameter,
                                             material::MaterialParameterType type) const noexcept {
     using Found = Result<const material::MaterialParameterInfo*>;
-    const Entry* entry = FindEntry(id);
-    if (entry == nullptr || !entry->opened) {
+    MaterialRenderInfo parent;
+    if (!FindParent(id, parent)) {
         return Found::Failure(ErrorCode::NotReady);
     }
 
-    auto slot = FindParameter(*entry, parameter);
+    auto slot = FindRuntimeParameter(parent, parameter);
     if (!slot) {
         return Found::Failure(slot.Error());
     }
 
-    const material::MaterialParameterInfo& info = entry->parentInfo.desc->parameters[slot.Value()];
+    const material::MaterialParameterInfo& info = parent.desc->parameters[slot.Value()];
     return info.type == type ? Found::Success(&info) : Found::Failure(ErrorCode::TypeMismatch);
 }
 
@@ -475,10 +474,45 @@ Result<AssetId> RuntimeMaterialRenderCache::ParentTextureAsset(
         return Result<AssetId>::Failure(found.Error());
     }
 
-    // 찾았으면 항목이 있다. 텍스처 없음(NoMaterialReference)은 테이블 밖이다.
+    // 텍스처 없음(NoMaterialReference)은 테이블 밖이다.
+    MaterialRenderInfo parent;
+    (void)FindParent(id, parent);
     const uint32 texture = found.Value()->texture;
-    const Span<const AssetId> assets = FindEntry(id)->parentInfo.textureAssets;
-    return Result<AssetId>::Success(texture < assets.Size() ? assets[texture] : AssetId{});
+    return Result<AssetId>::Success(
+        texture < parent.textureAssets.Size() ? parent.textureAssets[texture] : AssetId{});
+}
+
+Result<const RuntimeMaterialValue*>
+RuntimeMaterialRenderCache::AppliedValue(RuntimeMaterialId id,
+                                         const RuntimeMaterialParameter& parameter,
+                                         material::MaterialParameterType type) const noexcept {
+    using Applied = Result<const RuntimeMaterialValue*>;
+    auto wanted = ParentParameter(id, parameter, type);
+    if (!wanted) {
+        return Applied::Failure(wanted.Error());
+    }
+
+    const AttachedStore* attached = StoreOf(id);
+    const RuntimeMaterialStore::Record* record =
+        attached != nullptr ? attached->store->Find(id) : nullptr;
+    MaterialRenderInfo parent;
+    if (record == nullptr || !FindParent(id, parent)) {
+        return Applied::Success(nullptr);
+    }
+
+    const RuntimeMaterialValue* applied = nullptr;
+    for (const RuntimeMaterialValue& value : record->values) {
+        if (value.type != type) {
+            continue;
+        }
+
+        auto slot = FindRuntimeParameter(parent, RuntimeParameterOf(value));
+        if (slot && &parent.desc->parameters[slot.Value()] == wanted.Value()) {
+            applied = &value;
+        }
+    }
+
+    return Applied::Success(applied);
 }
 
 void RuntimeMaterialRenderCache::ReportIgnored(Entry& entry, const RuntimeMaterialValue& value,
@@ -520,7 +554,7 @@ void RuntimeMaterialRenderCache::SyncCells(Entry& entry,
                 continue;
             }
 
-            auto parameter = FindParameter(entry, RuntimeParameterOf(value));
+            auto parameter = FindRuntimeParameter(entry.parentInfo, RuntimeParameterOf(value));
             if (parameter && parameter.Value() == cell.parameter) {
                 found = &value;
             }
@@ -673,7 +707,7 @@ RuntimeMaterialRenderCache::BuildSnapshot(Entry& entry,
 
     if (record != nullptr) {
         for (const RuntimeMaterialValue& value : record->values) {
-            auto parameter = FindParameter(entry, RuntimeParameterOf(value));
+            auto parameter = FindRuntimeParameter(entry.parentInfo, RuntimeParameterOf(value));
             Result<void> applied = Result<void>::Success();
             if (!parameter) {
                 applied = Result<void>::Failure(parameter.Error());
@@ -738,7 +772,6 @@ RuntimeMaterialRenderCache::BuildSnapshot(Entry& entry,
     }
 
     entry.current = Move(made.Value());
-    entry.lookup.Reset();
     entry.currentSent = false;
     entry.info = entry.parentInfo;
     entry.info.state = MaterialRenderState::Ready;

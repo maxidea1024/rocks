@@ -102,21 +102,23 @@ public:
     // 슬롯 index를 런타임 머티리얼로 그린다(UE SetMaterial(MID)). 사용자를 하나 잡고, override는 그
     // 부모가 된다(물리 재질을 부모에서 읽는다). 여러 컴포넌트가 하나를 함께 쓸 수 있다. 같은 것이면
     // 아무것도 하지 않는다. 오류(값 유지): 등록되지 않았거나 World에 접점이 없음 NotReady, null
-    // 번호 InvalidArgument, 이 World가 모르는 번호 NotFound, 나머지는 SetMaterial과 같다.
+    // 번호 InvalidArgument, 이 World가 모르는 번호 NotFound, index ≥ ComponentMaterialSlotCount
+    // CapacityExceeded, 나머지는 SetMaterial과 같다.
     Result<void> SetRuntimeMaterial(int32 index, RuntimeMaterialId material) noexcept;
 
     // 슬롯 index의 런타임 머티리얼을 만들어 쓴다(UE CreateDynamicMaterialInstance). source가 있으면
     // 먼저 그 에셋으로 SetMaterial한다. 이미 런타임 머티리얼이면 그것을 돌려주고, 아니면 지금
     // 머티리얼(override, 메시 슬롯 순)을 부모로 만든다. 사용자는 이 컴포넌트다(더 오래 쓰려면
     // AddRuntimeMaterialUser). 오류: 머티리얼이 없음(메시를 읽기 전 포함) NotFound, 나머지는
-    // SetRuntimeMaterial과 같다.
+    // SetRuntimeMaterial과 같다. source로 바꾼 override는 그 뒤에 실패해도 남는다(UE와 같다).
     Result<RuntimeMaterialId> CreateRuntimeMaterial(int32 index, AssetId source = {}) noexcept;
 
     // 이름이 parameter인 파라미터가 있는 모든 슬롯에 값을 넣는다(UE
     // SetScalarParameterValueOnMaterials). 에셋으로 그리던 슬롯은 런타임 머티리얼로 바뀐다. 그
     // 이름이 없는 슬롯은 그대로다. 아직 준비되지 않아 모르는 슬롯은 바꾸고 값을 적어 두며, 준비될
-    // 때 없으면 조용히 뺀다. 오류: 등록되지 않았거나 접점이 없거나 슬롯을 모름(메시를 읽기 전)
-    // NotReady, 빈 이름 InvalidArgument, 첫 슬롯 오류(나머지 슬롯에는 넣는다).
+    // 때 없으면 조용히 뺀다. 슬롯 overlay 머티리얼에는 넣지 않는다. 오류: 등록되지 않았거나 접점이
+    // 없거나 슬롯을 모름(메시를 읽기 전 — override가 있어도) NotReady, 빈 이름 InvalidArgument, 첫
+    // 슬롯 오류(나머지 슬롯에는 넣는다. ComponentMaterialSlotCount 밖의 슬롯은 CapacityExceeded).
     Result<void> SetScalarOnMaterials(Name parameter, float value) noexcept;
     // Vector 파라미터다(UE SetVectorParameterValueOnMaterials). 규칙은 위와 같다.
     Result<void> SetVectorOnMaterials(Name parameter, const LinearColor& value) noexcept;
@@ -229,6 +231,8 @@ protected:
 private:
     // 슬롯 index의 런타임 머티리얼을 놓는다(있었으면 참).
     bool ReleaseRuntimeMaterialSlot(usize index) noexcept;
+    // 등록된 동안 머티리얼을 둘 수 있는 슬롯인가다(아니면 오류 로그와 CapacityExceeded).
+    Result<void> CheckLoadableMaterialSlot(usize slot) const noexcept;
     // parameter가 있는 슬롯마다 런타임 머티리얼을 갖추고 set(접점, 번호)을 부른다.
     template <class Set>
     Result<void> SetOnMaterials(Name parameter, RuntimeMaterialValueKind kind,

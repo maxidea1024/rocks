@@ -80,7 +80,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - weightmap 내용이 바뀌면, 고른 조합의 그림자가 머티리얼 셰이더를 쓸 때(Masked·정점 이동)만 그 component 값을 다시 보낸다. 값 교체가 행 revision을 올려 그림자 항목이 무효가 된다. 구멍을 칠하면 그림자도 뚫려야 한다. 따로 revision 칸을 두지 않는다(TN5e2).
 - 세부는 렌더러 45.2.11이다.
 
-### 14.4.2 TNR1c2 세부(2026-12-22, 개정 109)
+### 14.4.2 TNR1c2 세부(2026-12-22, 개정 109, 리뷰 반영 111)
 
 메시 component와 지형 접점이 런타임 머티리얼을 받는다. World 쪽 창구는 하나다.
 
@@ -93,8 +93,9 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 - **값 바꾸기.** `SetScalar`·`SetVector`·`SetDoubleVector`·`SetBool`·`SetTexture`(에셋)·`SetInsertedTexture`(지형 접점이 만든 텍스처)다. 부모가 준비된 뒤 없는 이름은 `NotFound`, 다른 종류는 `TypeMismatch`이고 값을 적지 않는다. UE는 조용히 적어 둔다.
 - **없어도 되는 값.** 한 값을 여러 머티리얼에 뿌리는 쪽은 `RuntimeMaterialMissing::Ignore`로 부른다. 그 이름이 없는 머티리얼에서는 경고 없이 빠진다. `MeshComponent`의 `…OnMaterials`와 지형 값 API(TN5f)가 쓴다.
-- **읽기.** `GetScalar`·`GetVector`·`GetTexture`는 바꾼 값, 없으면 부모 값이다(UE `K2_Get…ParameterValue`). 바꾼 값이 없고 부모가 준비되기 전이거나 장면이 그 머티리얼을 쓰지 않으면 `NotReady`다.
-- **삽입 텍스처의 수명.** `RemoveTexture`한 텍스처는 저장소의 값과 렌더러에 간 사본이 모두 놓을 때까지 회수하지 않는다. 연결이 떨어지면 삽입 텍스처가 모두 사라지므로 그것을 가리키던 값도 지운다(부모 텍스처로 돌아간다). 새 연결에 다시 만든 쪽이 다시 정한다.
+- **읽기.** `GetScalar`·`GetVector`·`GetTexture`는 바꾼 값, 없으면 부모 값이다(UE `K2_Get…ParameterValue`). 부모를 알면 실제로 그려지는 값을 읽는다: 이름과 키로 함께 적었으면 마지막 값이고, 없는 이름이나 다른 종류라 버린 값은 읽히지 않는다. 부모를 모르면 이름으로 적은 값을 그대로 읽고, 그것도 없으면 `NotReady`다.
+- **부모를 아는 때.** 장면이 그 런타임 머티리얼을 아직 그리지 않아도(만든 직후의 첫 프레임) 부모 에셋이 준비됐으면 그 파라미터 테이블로 확인한다. 이름·키로 번호를 찾는 규칙은 `material::FindMaterialParameter` 하나다.
+- **삽입 텍스처의 수명.** `RemoveTexture`한 텍스처는 저장소의 값과 렌더러에 간 사본이 모두 놓을 때까지 회수하지 않는다. 회수할 자리는 `AddTexture`가 미리 두어 `RemoveTexture`가 텍스처를 앞당겨 회수하는 일이 없다. 연결이 떨어지면 삽입 텍스처가 모두 사라지므로 그것을 가리키던 값도 지운다(부모 텍스처로 돌아간다). 새 연결에 다시 만든 쪽이 다시 정한다.
 
 **`MeshComponent`.**
 
@@ -106,12 +107,17 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | `RenderMaterial(slot)` | `GetMaterial` | 런타임 머티리얼 → override → 메시 slot. 정적·skinned가 함께 쓴다(`RenderMaterialAsset` 둘을 대신한다) |
 
 - `SetMaterial`은 그 slot의 런타임 머티리얼을 놓는다(같은 에셋이어도).
+- 런타임 머티리얼을 둘 수 있는 slot은 `ComponentMaterialSlotCount`(64)까지다(`SetMaterial`과 같다). 밖이면 만들지 않고 `CapacityExceeded`다.
+- `CreateRuntimeMaterial`의 source로 바꾼 override는 그 뒤에 실패해도 남는다(UE와 같다).
+- `…OnMaterials`는 메시 slot을 모르면 override가 있어도 `NotReady`다. slot overlay 머티리얼에는 넣지 않는다(UE는 넣는다). overlay가 런타임 머티리얼을 받는 단계에서 더한다.
 - 등록된 동안만 받는다(`NotReady`). 사용자는 등록 해제 때 놓는다. 등록 해제는 component의 끝이라 새지 않는다.
 - 런타임 머티리얼은 저장하지 않는다. 저장, 레벨 복제, 스크립트 재생성 뒤에는 부모 override만 남는다.
 - slot이 가리키는 머티리얼이 바뀌면 Render 상태를 다시 만든다. 값만 바뀌면 아무것도 다시 보내지 않는다.
 - 광원 함수, 구름, 이종 볼륨 component의 머티리얼은 아직 에셋만이다. 연결은 이미 `SceneMaterialRef`를 받으므로 그 component를 고치는 단계에서 더한다.
 
 **지형 접점.** `RenderTerrainScene::AddComponent`·`UpdateComponent`의 머티리얼을 `SceneMaterialRef`로 바꾼다. 지형 component가 런타임 머티리얼을 만드는 것은 TN5e2다.
+
+**마커 할당 실패.** packet은 받아들여졌는데 lane 마커를 걸지 못하면 메시·머티리얼·텍스처·값 사본을 모두 그대로 두고 다음 `Commit`에서 다시 건다(TNR1c2 전에는 메시·머티리얼·텍스처를 바로 놓았다. 렌더 lane이 아직 읽을 수 있다). lane이 멈췄을 때만 바로 놓는다.
 
 **시험.** `MeshComponent`: 만들기·다시 만들기·`SetMaterial`로 놓기·파괴로 놓기·오류. 장면: 같은 부모 둘이 다른 값, 값만 바꾼 프레임의 인스턴스 추가 0·값 교체 1, 삽입 텍스처 회수 순서, 연결을 다시 붙이기, 지형 component가 런타임 머티리얼을 보냄. Sandbox: 머티리얼 쇼케이스를 `--showcase-focus MI_GlossyPlastic --showcase-focus-recolor`로 띄우면 빨강 인스턴스 구체가 런타임 머티리얼로 초록이 된다. 엔진 host 화면 시험이 덮지 않은 빨강과 덮은 초록을 둘 다 잰다. 두 머티리얼의 부모는 같다.
 

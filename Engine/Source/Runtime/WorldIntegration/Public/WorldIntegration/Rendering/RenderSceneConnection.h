@@ -291,11 +291,12 @@ private:
         bool removeNeeded = false;
         // 이번 BuildFrame에 제거를 실었다.
         bool removeInFlight = false;
+        // 렌더러가 놓았다(제거가 받아들여졌거나 뺄 것이 없다). 마커를 걸 차례다. 걸지 못하면 다음
+        // Commit이 다시 건다.
+        bool markerNeeded = false;
         // 제거가 받아들여진 뒤의 lane 마커다(markerSet이 거짓이면 아직).
         render::LaneMarker marker;
         bool markerSet = false;
-        // 자원을 이미 놓았다(목록에서 지울 항목 — lane이 멈춘 종료 경로).
-        bool released = false;
     };
 
     // index 할당기다(index는 제거가 받아들여진 뒤 다시 쓴다 — generation을 올린다).
@@ -325,6 +326,9 @@ private:
     // 로그에 적을 에셋이다(런타임 머티리얼이면 부모).
     AssetId LoggedAssetOf(const SceneMaterialRef& material) const noexcept;
     void ReleaseResource(const Retiring& entry) noexcept;
+    // 마커가 필요한 항목과 런타임 머티리얼 사본에 lane 마커를 하나 건다. lane이 멈췄으면 바로
+    // 놓고, 할당 실패면 그대로 두어 다음 Commit이 다시 건다(lane이 아직 읽을 수 있다).
+    void MarkRetiring() noexcept;
     SlotPool& PoolOf(RetiringKind kind) noexcept;
     // 머티리얼의 profile 칸·override마다 사용자를 잡고 목록을 기록한다. 원자적이다(실패하면 이번에
     // 잡은 것을 되돌린다). 오류: id 한도, 할당 실패.

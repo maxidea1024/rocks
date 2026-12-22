@@ -81,13 +81,14 @@ public:
     bool Find(RuntimeMaterialId id, MaterialRenderInfo& out) const noexcept;
     // 부모 에셋이다(모르는 번호면 null id — 로그용).
     AssetId ParentOf(RuntimeMaterialId id) const noexcept;
-    // parameter를 type 값으로 바꿀 수 있는지다. 부모가 준비되기 전이거나 장면이 쓰지 않는
-    // 머티리얼은 알 수 없어 성공이다. 오류: 없는 파라미터 NotFound, 종류가 다르면 TypeMismatch,
-    // 이름이 둘 이상이면 InvalidArgument, 다른 pool의 이름 WrongContext.
+    // parameter를 type 값으로 바꿀 수 있는지다. 장면이 아직 쓰지 않는 머티리얼은 부모 에셋에
+    // 묻는다. 부모가 준비되기 전이면 알 수 없어 성공이다. 오류: 없는 파라미터 NotFound, 종류가
+    // 다르면 TypeMismatch, 이름이 둘 이상이면 InvalidArgument, 다른 pool의 이름 WrongContext.
     Result<void> Check(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
                        material::MaterialParameterType type) const noexcept;
     // 부모의 그 파라미터다(바꾸지 않은 값을 읽을 때). 다음 Update·Release까지 유효하다. 오류:
-    // 부모가 준비되기 전이거나 장면이 쓰지 않는 머티리얼 NotReady, 나머지는 Check와 같다.
+    // 부모가 준비되기 전이거나 아무도 부모를 요청하지 않았음, 모르는 번호 NotReady, 나머지는
+    // Check와 같다.
     Result<const material::MaterialParameterInfo*>
     ParentParameter(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
                     material::MaterialParameterType type) const noexcept;
@@ -95,6 +96,12 @@ public:
     // 같다.
     Result<AssetId> ParentTextureAsset(RuntimeMaterialId id,
                                        const RuntimeMaterialParameter& parameter) const noexcept;
+    // 그 파라미터에 그려지는 저장소 값이다(바꾼 값이 없으면 null). 이름으로 적은 값과 키로 적은 값
+    // 가운데 마지막에 적은 쪽이고, 종류가 달라 그리지 않는 값은 뺀다. 수명은
+    // RuntimeMaterialStore::Find와 같다. 오류: ParentParameter와 같다.
+    Result<const RuntimeMaterialValue*>
+    AppliedValue(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
+                 material::MaterialParameterType type) const noexcept;
 
     // 지금 사본을 렌더러가 아직 받지 않았는가다.
     bool HasUnsentValues(RuntimeMaterialId id) const noexcept;
@@ -146,8 +153,8 @@ private:
     void Fail(Entry& entry, ErrorCode error) noexcept;
     // 다시 할 실패를 한 번 알린다.
     void ReportRetry(Entry& entry, ErrorCode error) noexcept;
-    Result<uint32> FindParameter(const Entry& entry,
-                                 const RuntimeMaterialParameter& parameter) const noexcept;
+    // 준비된 부모의 정보다(열린 항목의 것, 없으면 부모 에셋의 것). 아직 모르면 거짓이다.
+    bool FindParent(RuntimeMaterialId id, MaterialRenderInfo& out) const noexcept;
     // 저장소의 텍스처 값을 칸에 옮긴다.
     void SyncCells(Entry& entry, const RuntimeMaterialStore::Record& record) noexcept;
     // 칸이 바라는 텍스처를 보이게 할 수 있으면 바꾼다. 아직 읽는 중이면 참이다.

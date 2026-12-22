@@ -67,6 +67,11 @@ private:
     Result<void> StoreTexture(RuntimeMaterialId id, Name parameter,
                               const RuntimeMaterialTexture& texture,
                               RuntimeMaterialMissing missing) noexcept;
+    // 읽을 바꾼 값이다. 부모를 아는데 바꾼 값이 없으면 null(부모 값을 읽는다)이고, 부모를 모르고
+    // 바꾼 값도 없으면 NotReady다.
+    Result<const RuntimeMaterialValue*>
+    ReadValue(RuntimeMaterialId id, Name parameter,
+              material::MaterialParameterType type) const noexcept;
     // 바꾼 값(없으면 부모 값)의 수를 out에 채운다.
     Result<void> ReadNumbers(RuntimeMaterialId id, Name parameter,
                              material::MaterialParameterType type,

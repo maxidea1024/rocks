@@ -1,5 +1,6 @@
 #include "RuntimeMaterialTestSupport.h"
 
+#include <EngineAssets/ComponentAssetSlots.h>
 #include <TestSupport/Test.h>
 #include <World/Materials/RenderMaterialScene.h>
 #include <World/Materials/SceneMaterialRef.h>
@@ -132,6 +133,12 @@ TEST(WorldIntegration_MeshRuntimeMaterialErrors) {
         CHECK(mesh.CreateRuntimeMaterial(-1).Error() == ErrorCode::InvalidArgument);
         CHECK(mesh.CreateRuntimeMaterial(3).Error() == ErrorCode::NotFound);
         CHECK(mesh.SetScalarOnMaterials(Name{}, 1.0f).Error() == ErrorCode::InvalidArgument);
+        // 읽을 수 있는 슬롯 밖이면 만들지 않는다.
+        constexpr int32 beyond = static_cast<int32>(ComponentMaterialSlotCount);
+        CHECK(mesh.CreateRuntimeMaterial(beyond, ParentAsset).Error() ==
+              ErrorCode::CapacityExceeded);
+        CHECK(mesh.SetRuntimeMaterial(beyond, made.Value()).Error() == ErrorCode::CapacityExceeded);
+        CHECK(bench.rig.scene->RuntimeMaterials().Count() == 1);
         CHECK(mesh.RuntimeMaterial(0) == made.Value() && bench.Users(made.Value()) == 1);
     });
     REQUIRE(bench.rig.secondScene->RuntimeMaterials().Release(foreign.Value()));
@@ -162,9 +169,9 @@ TEST(WorldIntegration_MeshRuntimeMaterialShared) {
     RenderSceneFrame frame;
     REQUIRE(bench.rig.Frame(frame));
     const render::SceneChangeList& added = frame.packets[0].changes;
-    REQUIRE((added.adds.Size() == 2 && added.materialAdds.Size() == 1));
-    CHECK(added.adds[0].desc.sectionMaterials[0] == added.materialAdds[0].id &&
-          added.adds[1].desc.sectionMaterials[0] == added.materialAdds[0].id);
+    REQUIRE(added.adds.Size() == 2);
+    CHECK(added.adds[0].desc.sectionMaterials[0] == added.adds[1].desc.sectionMaterials[0]);
+    CHECK(FindAdd(frame, added.adds[0].desc.sectionMaterials[0]) != nullptr);
     bench.rig.connection->Commit(true);
 
     REQUIRE(bench.rig.world->DestroyComponent(first));
@@ -203,10 +210,14 @@ TEST(WorldIntegration_MeshRuntimeMaterialValueOnlyPacket) {
     RenderSceneFrame frame;
     REQUIRE(bench.rig.Frame(frame));
     const render::SceneChangeList& added = frame.packets[0].changes;
-    REQUIRE((added.adds.Size() == 2 && added.materialAdds.Size() == 2));
+    REQUIRE(added.adds.Size() == 2);
     CHECK(!(added.adds[0].desc.sectionMaterials[0] == added.adds[1].desc.sectionMaterials[0]));
-    CHECK(added.materialAdds[0].desc.parameters[WetnessParameter].defaults[0] !=
-          added.materialAdds[1].desc.parameters[WetnessParameter].defaults[0]);
+    const render::RenderMaterialAdd* first = FindAdd(frame, added.adds[0].desc.sectionMaterials[0]);
+    const render::RenderMaterialAdd* second =
+        FindAdd(frame, added.adds[1].desc.sectionMaterials[0]);
+    REQUIRE((first != nullptr && second != nullptr));
+    CHECK(first->desc.parameters[WetnessParameter].defaults[0] !=
+          second->desc.parameters[WetnessParameter].defaults[0]);
     bench.rig.connection->Commit(true);
     REQUIRE(bench.rig.Frame(frame));
     CHECK(frame.packets[0].changes.materialUpdates.IsEmpty());
@@ -247,6 +258,14 @@ TEST(WorldIntegration_MeshRuntimeMaterialOnMaterials) {
     const RuntimeMaterialStore& store = bench.rig.scene->RuntimeMaterials();
     bench.With(added.Value(), [&](StaticMeshComponent& mesh) noexcept {
         CHECK(mesh.SetScalarOnMaterials(wetness, 1.0f).Error() == ErrorCode::NotReady);
+        // override가 있어도 메시 슬롯을 모르면 일부에만 넣지 않는다.
+        SoftObjectRef<MaterialBase> early(bench.rig.allocator);
+        early.asset = MaterialAsset;
+        REQUIRE(mesh.SetMaterial(0, early));
+        CHECK(mesh.SetScalarOnMaterials(wetness, 1.0f).Error() == ErrorCode::NotReady);
+        CHECK(mesh.RuntimeMaterial(0).IsNull() && store.Count() == 0);
+        REQUIRE(mesh.SetMaterial(0, SoftObjectRef<MaterialBase>(bench.rig.allocator)));
+
         SoftObjectRef<StaticMesh> asset(bench.rig.allocator);
         asset.asset = MeshAsset;
         StaticMeshLoadInfo info(bench.rig.allocator);

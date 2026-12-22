@@ -81,6 +81,14 @@ Result<SlotHandle> RenderSceneSubsystem::AddTexture(const render::TerrainTexture
         return Result<SlotHandle>::Failure(reserved.Error());
     }
 
+    // 살아 있는 텍스처를 모두 회수할 자리를 미리 둔다(RemoveTexture는 실패할 수 없다 — 렌더러가
+    // 쓰는 텍스처를 앞당겨 회수하면 안 된다).
+    if (auto reserved = terrainTextureRetires_.TryEnsureCapacity(terrainTextureRetires_.Size() +
+                                                                 terrainTextures_.Count() + 1);
+        !reserved) {
+        return Result<SlotHandle>::Failure(reserved.Error());
+    }
+
     auto created = connection_->CreateLaneTexture(texture, pixels);
     if (!created) {
         return Result<SlotHandle>::Failure(created.Error());
@@ -104,12 +112,9 @@ void RenderSceneSubsystem::RemoveTexture(SlotHandle texture) noexcept {
                    "A terrain texture was removed between BuildFrame and Commit");
     }
 
-    // 다음에 받아들여진 packet 뒤 회수한다(그 텍스처를 가리키던 값의 제거·교체가 먼저 간다).
-    if (!terrainTextureRetires_.TryPushBack(entry->handle)) {
-        // 회수를 미룰 수 없으면 바로 회수한다(렌더러가 대체 텍스처로 그리고 진단을 낸다).
-        connection_->RetireLaneTexture(entry->handle);
-    }
-
+    // 다음에 받아들여진 packet 뒤 회수한다(그 텍스처를 가리키던 값의 제거·교체가 먼저 간다). 자리는
+    // AddTexture가 두었다.
+    (void)terrainTextureRetires_.TryPushBack(entry->handle);
     (void)terrainTextures_.Erase(TerrainTextureKey(texture));
 }
 
