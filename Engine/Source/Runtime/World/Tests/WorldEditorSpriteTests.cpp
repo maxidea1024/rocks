@@ -364,9 +364,11 @@ TEST(EditorSprite_FailureRollsBackRegistration) {
     CHECK(fixture.scene.Live(RenderVisualizerKind::EditorSprite) == 1);
 
     // 트리거 루트는 Render 상태(상자 선)를 아이콘보다 먼저 만든다. 아이콘이 실패하면 그것도 지운다.
+    // 등록에 실패한 컴포넌트만 정리되고 액터는 남는다(World::AwakenActor).
     fixture.scene.failSprites = true;
-    CHECK(!world.SpawnActor<TriggerBox>());
+    CHECK(world.SpawnActor<TriggerBox>());
     CHECK(fixture.scene.boxesAdded == 1 && fixture.scene.Live(RenderVisualizerKind::Box) == 0);
+    CHECK(fixture.scene.Live(RenderVisualizerKind::EditorSprite) == 1);
     REQUIRE(world.Shutdown());
 }
 

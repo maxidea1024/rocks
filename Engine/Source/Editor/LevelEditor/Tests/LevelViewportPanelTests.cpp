@@ -631,6 +631,8 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     for (uint32 step = 0; step < 3; ++step) {
         pointer.pixel.x += 15.0;
         gizmo->OnLeftDrag(pointer);
+        // 에디터처럼 걸음 사이에 편집 World가 새 자리를 반영한다(점선은 지금 자리까지다).
+        world->FlushDeferredEditEffects();
     }
 
     REQUIRE(guide->Guide());

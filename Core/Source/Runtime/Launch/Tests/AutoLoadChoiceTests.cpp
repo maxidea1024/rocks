@@ -21,6 +21,8 @@ using launch::detail::ChooseAutoLoadProject;
 namespace {
 
 constexpr StringView ValidDescriptor = R"({ "fileVersion": 1, "engineVersion": "0.1" })";
+// AutoLoadChoice.cpp의 로그 카테고리 이름이다.
+constexpr StringView AutoLoadLogCategory = "Launch";
 constexpr StringView SkipArguments[] = {"--self-test", "--run="};
 
 // 시험 폴더(현재 폴더 아래 고유 이름 — 끝나면 지운다)다.
@@ -63,11 +65,14 @@ struct ChoiceFolder {
     String descriptor;
 };
 
-// Warning 수를 센다.
+// 자동 로드가 남긴 Warning 수를 센다. 로그 시스템 자신의 Warning(설치 전에 버린 기록 수)은 앞서
+// 돈 시험에 따라 달라지므로 카테고리로 가린다.
 class WarningCountSink final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
-        warnings += event.level == LogLevel::Warning ? 1u : 0u;
+        const bool counted =
+            event.level == LogLevel::Warning && event.category == AutoLoadLogCategory;
+        warnings += counted ? 1u : 0u;
         return Result<void>::Success();
     }
 

@@ -218,14 +218,18 @@ TEST(EditorSprite_RenderSceneDrawsDirectionArrow) {
     }
 
     REQUIRE(set != nullptr && !set->triangles.IsEmpty() && set->sprites.IsEmpty());
+    // 루트의 기본 기울기(DirectionalLight::DefaultPitchDegrees)에 스폰 yaw 90°가 곱해진 방향이다.
+    const Vec3d forward =
+        (lightAt.rotation *
+         Rotator<double>(DirectionalLight::DefaultPitchDegrees, 0.0, 0.0).ToQuaternion())
+            .GetAxisX();
     double farthest = 0.0;
     for (const render::RenderSimpleTriangle& triangle : set->triangles) {
         CHECK(triangle.color == render::RenderSimpleColor(255, 255, 255, 255));
         CHECK(triangle.hitProxy == set->triangles[0].hitProxy && triangle.hitProxy != 0);
-        farthest = math::Max(farthest, triangle.a.y - LightLocation.y);
+        farthest = math::Max(farthest, Dot(triangle.a - LightLocation, forward));
     }
 
-    // yaw 90°면 +Y를 본다.
     CHECK(math::Abs(farthest - ArrowComponent::DefaultArrowLength) <= 1.0e-3);
     sprites.rig.connection->Commit(true);
     REQUIRE(sprites.scene->AttachConnection(nullptr));
