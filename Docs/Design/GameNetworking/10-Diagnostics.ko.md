@@ -26,7 +26,7 @@
 ```cpp
 namespace rocks::net {   // NetBase/NetStats.h
 enum class NetStatKind : uint8 { Counter, Gauge, Histogram };
-enum class NetStatScope : uint8 { Host, Lane, Connection, Path, Schema, Rpc, Filter };
+enum class NetStatScope : uint8 { Host, Lane, Connection, Path, Schema, Rpc, Filter, Queue, Fleet };   // Queue·Fleet은 매치메이킹(13.5절)
 
 struct NetStat { const char* name; NetStatKind kind; NetStatScope scope; uint8 tier; const char* unit; const char* help; };
 inline constexpr NetStat StatPacketSent{"net.packet.sent", NetStatKind::Counter, NetStatScope::Connection, 0, "packets", "Datagrams sent"};
@@ -65,14 +65,14 @@ public:
 | 신뢰 | `reliable.sent`·`resent`·`delivered`, `reliable.queued_bytes`, `reliable.window_full`, `reliable.reorder_depth` | C·0 |
 | 경로·NAT | `path.kind.<종류>`(연결 수), `path.switch.up`·`down`, `path.probe_failed`, `nat.type.<종류>`, `nat.punch.success`·`timeout`·`skipped_symmetric`·`no_candidate`, `nat.punch.time_ms`, `relay.bytes_in`·`bytes_out`, `relay.slot_dropped` | H·0, P·0 |
 | 세션 | `session.join.accepted`·`rejected.<사유>`, `session.join.pending`(gauge)·`pending_timeout`, `session.join.verify_ms`·`auth_ms`·`approve_ms`·`time_ms`, `session.initial_sync.ms`·`bytes`·`objects`, `session.close.<사유>`, `session.reconnect.ok`·`expired`, `session.connections`(gauge) | H·0 |
-| 복제 | `repl.objects`(gauge), `repl.dirty_objects`, `repl.quantized`·`repl.unchanged_after_quantize`, `repl.created`·`destroyed`, `repl.create_replaced`·`destroy_unknown`, `repl.stale_block_records`, `repl.epoch_skipped`, `repl.level_block_pending`(gauge), `repl.asset_waiting`(gauge), `repl.slots_awaiting_reuse`(gauge), `repl.records_sent`, `repl.shared_hits`·`shared_misses`, `repl.oversize`, `repl.resent_records`, `repl.tokens`·`token_bytes`·`tokens_full`, `repl.unresolved_refs`, `quantize.clamped` | H·0, C·0 |
+| 복제 | `repl.objects`(gauge), `repl.dirty_objects`, `repl.quantized`·`repl.unchanged_after_quantize`, `repl.created`·`destroyed`, `repl.create_replaced`·`destroy_unknown`, `repl.stale_block_records`, `repl.epoch_skipped`, `repl.level_block_pending`(gauge), `repl.asset_waiting`(gauge), `repl.slots_awaiting_reuse`(gauge), `repl.records_sent`, `repl.shared_hits`·`shared_misses`, `repl.oversize`, `repl.resent_records`, `repl.tokens`·`token_bytes`·`tokens_full`·`token_unresolved`, `repl.local_replicated_class`, `repl.unresolved_refs`, `quantize.clamped` | H·0, C·0 |
 | 복제(타입) | `schema.<타입>.bytes`·`records`·`creates`·`resent`, `schema.<타입>.field.<필드>.bits`·`count` | S·1, 필드는 2 |
 | 관심 | `interest.scope_size`(gauge), `interest.entered`·`left`·`leave_pending`, `interest.candidates`, `interest.refine_checks`, `interest.cell_moves`, `filter.<이름>.checks`·`ns` | C·0, F·1 |
 | 우선순위 | `priority.pending`(gauge), `priority.starved`(gauge), `priority.max_wait_ticks`, `priority.eval_capped`, `lod.skipped` | C·0 |
 | delta | `delta.baseline_used`·`baseline_miss`, `delta.saved_bits`, `delta.history_bytes` | H·1 |
-| RPC | `rpc.sent`·`executed`·`paused_executed`, `rpc.queue_depth`(gauge), `rpc.dropped.rate`·`.not_owner`·`.no_object`·`.unreliable_expired`·`.out_of_scope`, `rpc.validation_failed`, `rpc.<이름>.calls`·`bytes`·`drops` | C·0, R·1 |
+| RPC | `rpc.sent`·`executed`·`paused_executed`, `rpc.queue_depth`(gauge), `rpc.dropped.rate`·`.not_owner`·`.no_object`·`.unreliable_expired`·`.out_of_scope`·`.arg_unresolved`·`.caller_gone`, `rpc.validation_failed`, `rpc.<이름>.calls`·`bytes`·`drops` | C·0, R·1 |
 | 시계 | `clock.margin_ticks`(최소·평균·히스토그램), `clock.scale`, `clock.resets`, `clock.server_lag_ms`, `interp.delay_ms`, `interp.extrapolated`·`starved` | C·0 |
-| 입력 | `input.sent`·`redundant`, `input.missed`·`late`·`too_early`, `input.queue_depth`(히스토그램), `input.repeat_run` | C·0 |
+| 입력 | `input.sent`·`redundant`, `input.missed`·`late`·`too_early`·`unknown_slot`·`neutral_new`, `input.queue_depth`(히스토그램), `input.repeat_run` | C·0 |
 | 예측 | `predict.matched`·`corrections`·`snaps`·`skipped`, `predict.resim_ticks`(히스토그램), `predict.error_cm`(히스토그램), `predict.resim_ms` | C·0 |
 | 되감기 | `rewind.queries`, `rewind.clamped`·`clamped_ms`, `rewind.candidates`, `rewind.ns`, `rewind.history_bytes` | H·0 |
 | tick | `tick.measured_hz`, `tick.duration_ms`(히스토그램), `tick.dropped`, `tick.overrun`, `tick.stage.<단계>.ms`(2.6·7.9절의 단계마다) | H·0, 단계별은 1 |
@@ -195,6 +195,7 @@ public:
 - **연속 캡처**: `net.capture start [연결]` … `stop`. 단계 2가 켜져 있으면 bit 주석이 함께 들어간다.
 - 파일 내용: 머리(빌드 ID, 프로토콜 번호, tick rate, schema 이름·필드 표, 토큰 표), 레코드(시각, tick, 연결, 방향, 경로 종류, 패킷 번호, datagram 크기, 평문 본문, 주석 목록), 이벤트 이력.
 - 개인정보: 캡처에는 게임 내용 평문이 든다. 배포 클라이언트는 캡처를 켤 수 없다. 배포 서버는 운영자가 켠 때만 쓰고 채팅 같은 표시된 RPC 인자는 가린다(`NetSensitive` 매개변수 지정자).
+- **제어 흐름 메시지의 가림.** 메시지 정의에서 `Sensitive`로 표시한 필드(승인 토큰, 증명, 재접속 토큰, ticket 등 — 5장·12.8절)는 캡처를 쓰는 지점이 길이만 남기고 지운다. 구성과 무관하게 ring, 자동 dump, 연속 캡처 어디에도 남지 않는다.
 
 `net-report` Commandlet(`NetCommandlets`):
 
@@ -258,7 +259,7 @@ Door_12 (id 4821) -> conn 3
 
 ## 10.14 운영 지표
 
-전용 서버와 `NetRelay`가 밖으로 내는 값이다.
+전용 서버, `NetRelay`, `NetMatch`가 밖으로 내는 값이다(`NetMatch`의 통계 표와 경보 값은 13.5절).
 
 - `net.metrics.interval`(기본 10 s)마다 한 묶음: 단계 0 호스트 집계, 연결 사이 분포(RTT·손실·rate·굶음의 p50·p95·최댓값), tick 시간 p50·p99·최댓값과 넘침 수, 네트워크 단계별 CPU, 메모리, 종료 사유별 수, 경로 종류별 연결 수.
 - 내보내는 곳: (a) 로그 한 줄 JSON(`LogNetMetrics`) (b) `--net-metrics-file <경로>` JSON lines (c) `net.metrics.statsd <주소:port>` statsd 형식 UDP. 서버가 HTTP endpoint를 열지는 않는다(수집기 쪽에서 변환한다).
@@ -273,6 +274,7 @@ Door_12 (id 4821) -> conn 3
 - `store` 방식: 전송·세션·복제 수신까지 돌고 받은 상태는 저장소에만 쓴다(게임 객체를 만들지 않는다). 입력은 입력 타입의 범위 안에서 만든 값이나 캡처의 입력이다. 프로세스 하나에 수백–수천 개를 띄운다.
 - `full` 방식: 게임 클라이언트를 화면 없이 돌린다(예측 포함). 게임 프로젝트의 봇 타깃으로 빌드한다. 수는 적다. 클라이언트 타깃이 있는 플랫폼에서만 된다(Linux는 Server·Program 타깃뿐이라 `store` 방식만 쓴다 — BuildTargets 3.7절).
 - 프로세스 안 봇: 서버 인자 `--net-bots N`은 같은 프로세스에 `store` 봇 N개를 메모리 소켓으로 붙인다. 가상 시각으로 돌릴 수 있어 CI의 결정적 규모 시험에 쓴다(11.4절).
+- 매치 방식: `--match <주소> --queue <이름> --party-size <분포>`는 매치메이킹을 거쳐 게임 서버에 붙는다(13.5절).
 - 보고: 봇 쪽 수신 byte·RTT·갱신 간격 분포. 서버 쪽 판단은 10.14절 지표로 한다.
 
 ## 10.16 Strata
