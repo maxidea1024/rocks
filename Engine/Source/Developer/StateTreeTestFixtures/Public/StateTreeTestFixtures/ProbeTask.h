@@ -32,6 +32,9 @@ public:
 
     StateTreeInstanceDefaults InstanceDefaults() const noexcept override;
 
+    Result<void> CompileInstance(StateTreeBuildContext& context,
+                                 void* instance) const noexcept override;
+
     StateTreeInstanceDefaults ExecutionRuntimeDefaults() const noexcept override {
         return runtimeDefaults;
     }
@@ -84,6 +87,14 @@ public:
     // 상태 마커가 없다 — 5.6절).
     ROCKS_PROPERTY(Edit, Category = "Test") bool freshContext = false;
     ROCKS_PROPERTY(Edit, Category = "Test") TestTaskInstanceData instance;
+    // CompileInstance가 돌려줄 오류다(None이면 성공).
+    ROCKS_NATIVE() ErrorCode compileError = ErrorCode::None;
+    // CompileInstance가 instance value에 더한다.
+    ROCKS_NATIVE() int32 compileAdds = 0;
+    // CompileInstance에서 빈 형식을 외부 data로 연결하고 실패를 무시한다.
+    ROCKS_NATIVE() bool compileLinkFails = false;
+    // CompileInstance에서 태그 사전과 객체 접근을 요구한다.
+    ROCKS_NATIVE() bool compileNeedsAccess = false;
     // 있으면 실행 runtime data의 기본값이다(ProbeExecutionRuntimeData — 빌드 동안 살아 있어야
     // 한다).
     ROCKS_NATIVE() StateTreeInstanceDefaults runtimeDefaults;

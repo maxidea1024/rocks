@@ -3,6 +3,20 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::AnyEnumBindingData::items",
+      "id": "b1dbe7a63daa47d4843066ff5646382d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::AnyEnumBindingData::output",
+      "id": "0f177049b8544e26ba37242ddecc96a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::BindingBadContextData::number",
       "id": "fa88eb27721e479bba08419008b136d0",
       "aliases": [],
@@ -1081,6 +1095,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::state_tree_fixture::AnyEnumBindingData",
+      "id": "633b4ea0a7634939bbe7e782620b1675",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::state_tree_fixture::BindingBadContextData",
       "id": "2c28eed1ede54e7e9ab594e045ebeec0",
       "aliases": [],
@@ -1419,6 +1440,13 @@
       "kind": "type",
       "name": "rocks::state_tree_fixture::TestTaskNoInstance",
       "id": "a43f1681f0334deb99a97e327480e0f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestWideEnum",
+      "id": "31bb187d22e9478a96492feaf56c4e81",
       "aliases": [],
       "retired": false
     }

@@ -6,6 +6,7 @@
 #include "../NetSockaddr.h"
 #include "../NetSocketBackend.h"
 #include "../NetSocketLog.h"
+#include "../NetSocketOptions.h"
 #include "SocketApi.h"
 
 namespace rocks::net {
@@ -141,6 +142,7 @@ private:
             return WSAGetLastError();
         }
 
+        ApplyLanOptions(socket_, family, desc);
         readEvent_ = WSACreateEvent();
         if (readEvent_ == WSA_INVALID_EVENT || WSAEventSelect(socket_, readEvent_, FD_READ) != 0) {
             return WSAGetLastError();

@@ -5,6 +5,7 @@
 #include <Platform/Fatal.h>
 #include <Plume/ParticleAllocation.h>
 #include <Plume/ParticleAllocationEstimate.h>
+#include <Plume/ParticleBindingInput.h>
 #include <Plume/ParticleSet.h>
 #include <Plume/PlumeDataSetLayout.h>
 #include <PlumeVm/PlumeVmExecution.h>
@@ -321,6 +322,115 @@ TEST(Plume_ParticleSetBufferRotationAndContextErrors) {
     }
 }
 
+// 행 바꿔 지우기(8.16.6절 — UE RemoveAtSwap): 제자리면 마지막 행이 지운 자리로 오고, 읽기 참조가
+// 있는 버퍼는 그대로 두고 새 버퍼에 남은 행을 둔다. 쓰는 중·초기화 전 WrongContext, 범위 밖
+// InvalidArgument, 영속 ID layout Unsupported.
+TEST(Plume_ParticleSetRemoveRowSwap) {
+    PlumeDataSetLayout layout;
+    REQUIRE(static_cast<bool>(layout.AddVariable("System.Age", PlumeTypes::Float)));
+    REQUIRE(static_cast<bool>(layout.AddVariable("System.Tag", PlumeTypes::Int)));
+    REQUIRE(static_cast<bool>(layout.AddVariable("System.Size", PlumeTypes::Half)));
+    ParticleSet set;
+    CHECK(set.RemoveRowSwap(0).Error() == ErrorCode::WrongContext);
+    REQUIRE(static_cast<bool>(set.Init(layout)));
+    REQUIRE(static_cast<bool>(set.BeginSimulate()));
+    REQUIRE(static_cast<bool>(set.Allocate(5)));
+    ParticleBuffer* buffer = set.DestinationData();
+    for (int32 row = 0; row < 5; ++row) {
+        buffer->FloatComponent(0)[row] = static_cast<float>(row) + 0.25f;
+        buffer->Int32Component(0)[row] = row * 10;
+        buffer->HalfComponent(0)[row] = static_cast<uint16>(row + 200);
+    }
+
+    set.SetDestinationCount(5);
+    CHECK(set.RemoveRowSwap(0).Error() == ErrorCode::WrongContext);
+    set.EndSimulate();
+    CHECK(set.RemoveRowSwap(5).Error() == ErrorCode::InvalidArgument);
+    CHECK(set.RemoveRowSwap(-1).Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(static_cast<bool>(set.RemoveRowSwap(1)));
+    CHECK(set.CurrentData() == buffer);
+    CHECK(buffer->InstanceCount() == 4);
+    CHECK(buffer->FloatComponent(0)[1] == 4.25f);
+    CHECK(buffer->Int32Component(0)[1] == 40);
+    CHECK(buffer->HalfComponent(0)[1] == 204);
+    REQUIRE(static_cast<bool>(set.RemoveRowSwap(3)));
+    CHECK(buffer->InstanceCount() == 3);
+    CHECK(buffer->Int32Component(0)[2] == 20);
+
+    // 읽는 쪽이 있는 버퍼: 행 0을 지우면 새 버퍼에 [행 2, 행 1]이 남는다.
+    buffer->AddReadRef();
+    REQUIRE(static_cast<bool>(set.RemoveRowSwap(0)));
+    const ParticleBuffer* next = set.CurrentData();
+    CHECK(next != buffer);
+    CHECK(buffer->InstanceCount() == 3);
+    CHECK(buffer->Int32Component(0)[0] == 0);
+    CHECK(next->InstanceCount() == 2);
+    CHECK(next->Int32Component(0)[0] == 20);
+    CHECK(next->Int32Component(0)[1] == 40);
+    CHECK(next->FloatComponent(0)[0] == 2.25f);
+    CHECK(next->HalfComponent(0)[1] == 204);
+    buffer->ReleaseReadRef();
+    // 읽는 쪽이 있는 버퍼의 마지막 행 지우기도 새 쓰기 버퍼에 남은 행을 복사해 현재로 바꾼다.
+    set.CurrentData()->AddReadRef();
+    ParticleBuffer* held = set.CurrentData();
+    REQUIRE(static_cast<bool>(set.RemoveRowSwap(1)));
+    CHECK(set.CurrentData() != held);
+    CHECK(set.CurrentData()->InstanceCount() == 1);
+    CHECK(set.CurrentData()->Int32Component(0)[0] == 20);
+    held->ReleaseReadRef();
+
+    PlumeDataSetLayout idLayout;
+    BuildAgeIdLayout(idLayout);
+    ParticleSet ids;
+    REQUIRE(static_cast<bool>(ids.Init(idLayout)));
+    CHECK(ids.RemoveRowSwap(0).Error() == ErrorCode::Unsupported);
+}
+
+// 바인딩 입력(8.16.6절): Current는 현재 버퍼(행 수 = 입자 수), Destination은 쓰기 버퍼(행 수 =
+// 할당 수 — 생성 실행이 기존 행 뒤를 읽는다), None은 입력 없음. 두 인자 꼴은 inputOffset 0이다.
+TEST(Plume_ParticleSetBindingInputs) {
+    PlumeDataSetLayout layout;
+    REQUIRE(static_cast<bool>(layout.AddVariable("System.Age", PlumeTypes::Float)));
+    REQUIRE(static_cast<bool>(layout.AddVariable("System.Tag", PlumeTypes::Int)));
+    ParticleSet set;
+    REQUIRE(static_cast<bool>(set.Init(layout)));
+    REQUIRE(static_cast<bool>(set.BeginSimulate()));
+    REQUIRE(static_cast<bool>(set.Allocate(4)));
+    set.SetDestinationCount(4);
+    set.EndSimulate();
+    ParticleBuffer* current = set.CurrentData();
+    REQUIRE(static_cast<bool>(set.BeginSimulate()));
+    REQUIRE(static_cast<bool>(set.Allocate(6, true)));
+    ParticleBuffer* destination = set.DestinationData();
+
+    const PlumeVmDataSetBinding spawn = set.MakeVmBinding(4, 4, ParticleBindingInput::Destination);
+    CHECK(spawn.inputFloat[0] == destination->FloatComponent(0));
+    CHECK(spawn.inputInt32[0] == destination->Int32Component(0));
+    CHECK(spawn.inputOffset == 4);
+    CHECK(spawn.inputRowCount == destination->AllocatedCount());
+    CHECK(spawn.inputRowCount >= 6);
+    CHECK(spawn.outputOffset == 4);
+    CHECK(spawn.outputFloat[0] == destination->FloatComponent(0));
+
+    const PlumeVmDataSetBinding update = set.MakeVmBinding(2, 1, ParticleBindingInput::Current);
+    CHECK(update.inputFloat[0] == current->FloatComponent(0));
+    CHECK(update.inputOffset == 2);
+    CHECK(update.inputRowCount == 4);
+    CHECK(update.outputOffset == 1);
+
+    const PlumeVmDataSetBinding none = set.MakeVmBinding(0, 0, ParticleBindingInput::None);
+    CHECK(none.inputFloat.IsEmpty());
+    CHECK(none.inputRowCount == 0);
+
+    const PlumeVmDataSetBinding legacy = set.MakeVmBinding(3, true);
+    CHECK(legacy.inputFloat[0] == current->FloatComponent(0));
+    CHECK(legacy.inputOffset == 0);
+    CHECK(legacy.outputOffset == 3);
+    CHECK(set.MakeVmBinding(0, false).inputInt32.IsEmpty());
+    set.EndSimulate(false);
+}
+
 TEST(Plume_ParticleSetBufferOutlivesDestroyedSet) {
     PlumeDataSetLayout layout;
     REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Age", PlumeTypes::Float)));
@@ -515,8 +625,14 @@ TEST(Plume_ParticleAllocationModes) {
         {ParticleAllocationMode::FixedCount, 100, 900, 130, 100, 30, false},
         {ParticleAllocationMode::FixedCount, 100, 0, 60, 100, 0, false},
         {ParticleAllocationMode::FixedCount, -1, 0, 60, 0, 60, false},
+        // 상한 판정은 자르기 전 할당(UE AllocationSize)으로 한다: 추정·preAllocation이 넘으면
+        // 필요 수가 작아도 overLimit이고, FixedCount는 preAllocation 기준이라 burst로는 걸리지
+        // 않는다.
         {ParticleAllocationMode::AutomaticEstimate, 0, 2000000, 10, PlumeMaxCpuParticlesPerEmitter,
-         0, false},
+         0, true},
+        {ParticleAllocationMode::ManualEstimate, 2000000, 0, 10, PlumeMaxCpuParticlesPerEmitter, 0,
+         true},
+        {ParticleAllocationMode::FixedCount, 100, 0, 1200000, 100, 1199900, false},
         {ParticleAllocationMode::ManualEstimate, 0, 0, 1200000, PlumeMaxCpuParticlesPerEmitter,
          200000, true},
         {ParticleAllocationMode::FixedCount, 1500000, 0, 1200000, PlumeMaxCpuParticlesPerEmitter,

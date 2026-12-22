@@ -28,6 +28,7 @@ public:
 - `TrySend`가 돌려주는 것은 **처리한** 개수다. 송신 버퍼가 차면 거기서 멈추고(`socket.send_blocked`) 호출자가 나머지를 다음에 다시 넘긴다. 한 datagram만의 실패(닿을 수 없는 주소, 너무 큰 길이)는 그 하나를 세고(`socket.send_failed`) 넘어간다. 한 목적지의 오류가 같은 묶음의 다른 연결을 막지 않게 하기 위해서다.
 - 받는 buffer보다 긴 datagram은 버리고 센다(`socket.recv_truncated`). 그 자리를 메우느라 slot끼리 buffer가 바뀔 수 있다.
 - 받는 스레드 하나와 보내는 스레드 하나가 동시에 쓴다. `TimedOut`은 제한 시간보다 이를 수 있다(가상 시각이 바뀜). `Readable`은 시뮬레이터가 내보낼 때가 된 것도 뜻한다.
+- LAN 찾기(5.9절)를 위해 `allowBroadcast`(broadcast 주소로 보내기)와 `multicastGroup`(여는 때 켜져 있는 망마다 IPv6 그룹에 든다)이 있다. 이 기계의 망 목록은 `TryListNetInterfaces`(`NetInterfaces.h`)가 준다. NW14의 연결 후보도 이것으로 모은다.
 - `bindAddress`를 주면 그 주소 체계만 쓰는 소켓이다. `reusePort`는 Linux·Android만 된다(그 밖은 `Unsupported`).
 
 - `NetAddress`는 IPv4·IPv6 주소(link-local은 scope 번호 포함)와 port, 메모리 소켓의 번호, 또는 플랫폼 provider의 peer 식별자(불투명 32 byte 이하)다. 종류 tag로 가른다. IPv4-mapped IPv6 주소는 만들 때 IPv4로 바꾼다. 주소 문자열의 해석은 `Core/Text/IpAddressText.h`(URI와 같이 쓴다)다. 같은 상대가 두 값으로 보이지 않게 하기 위해서다.
@@ -81,7 +82,7 @@ public:
 - 쿠키는 `HMAC-SHA-256(비밀, 주소 ‖ e)`의 앞 16 byte다. 시간 창은 비밀의 교체(2분, 직전 비밀까지 받음)가 대신한다.
 - `receiverIndex`는 받는 쪽이 고른 0이 아닌 32 bit 난수 번호다(연결 조회 키). 상대는 그 번호를 헤더에 싣는다. 주소가 아니라 번호로 연결을 찾으므로 주소 이동(3.10절)과 경로 전환(4.6절)이 연결을 유지한다.
 - 재키잉은 없다. counter가 2^63에 닿으면 연결을 닫는다(실제로는 닿지 않는다). 열기(인증) 실패는 버리고 셀 뿐 연결을 닫는 조건으로 쓰지 않는다(위조 패킷으로 남의 연결을 끊지 못하게 — 3.12절).
-- 서버 키: 전용 서버는 시작할 때 `ChannelServerKey`를 만들거나 받는다. 공개키는 세션 정보(5.9절)로 클라이언트에 전달된다. 주소만 치고 들어가는 개발 접속(`net.open <주소>`)은 `net.dev.trust_any_key 1`일 때 Hello 앞에 평문 키 질의(종류 32의 확장)로 공개키를 받아 쓴다. 이 모드는 중간자에 열려 있으므로 배포 빌드 기본값은 0이다. `net.open`과 함께 NW4에서 만든다.
+- 서버 키: 전용 서버는 시작할 때 `ChannelServerKey`를 만들거나 받는다. 공개키는 세션 정보(5.9절)로 클라이언트에 전달된다. 주소만 치고 들어가는 개발 접속(`net.open <주소>`)은 `net.dev.trust_any_key 1`일 때 Hello 앞에 상태 질의(종류 32 — 5.9절)를 보내 응답에 든 공개키를 쓴다. 이 모드는 중간자에 열려 있으므로 배포 빌드 기본값은 0이다. `net.open`과 함께 NW4에서 만든다.
 
 ## 3.4 패킷 번호와 ACK
 

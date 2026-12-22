@@ -1,93 +1,15 @@
 #include <IgnisCore/Backend/BakeUnitFile.h>
 
-#include <Compression/Compression.h>
-#include <ContentHashing/ContentHasher.h>
-
 #include "BakeFileArchive.h"
+#include "BakeUnitBodySize.h"
+#include "BakeUnitFrame.h"
 
 namespace rocks::ignis {
 
 namespace BakeUnitFile_cpp {
 
-constexpr usize HeaderBytes = 96;
-constexpr int32 CompressionLevel = 3;
-// 누적 값 하나의 파일 크기다: float 51개와 uint32 4개.
-constexpr usize TexelBytes = 55 * sizeof(uint32);
-// 손상된 크기로 큰 메모리를 잡지 않게 하는 상한이다.
-constexpr usize MaxTexels =
-    static_cast<usize>(BakeTileSize) * BakeTileSize * BakeTwoSidedHemispheres;
-
-struct Preamble {
-    BakeUnitFileHeader header;
-    uint64 overflowRays = 0;
-    uint64 packedBytes = 0;
-
-    usize TexelCount() const noexcept {
-        return header.unit.rect.TexelCount() * header.hemispheres;
-    }
-};
-
-void WritePreamble(BakeFileWriter& writer, const Preamble& preamble) noexcept {
-    const BakeUnitFileHeader& header = preamble.header;
-    writer.Raw(Span<const uint8>(BakeUnitFileMagic));
-    writer.U32(BakeUnitFileFormatVersion);
-    writer.Hash(header.sceneRevision);
-    writer.U32(static_cast<uint32>(header.backend));
-    writer.U32(header.backendVersion);
-    writer.U32(header.unit.index);
-    writer.U32(header.unit.allocation);
-    writer.U32(header.unit.rect.x);
-    writer.U32(header.unit.rect.y);
-    writer.U32(header.unit.rect.width);
-    writer.U32(header.unit.rect.height);
-    writer.U32(header.hemispheres);
-    writer.U32(header.targetSamples);
-    writer.U64(preamble.overflowRays);
-    writer.U64(preamble.packedBytes);
-}
-
-bool IsValid(const BakeUnitFileHeader& header, uint32 backend) noexcept {
-    const BakeTexelRect& rect = header.unit.rect;
-    return backend <= static_cast<uint32>(BakeBackendKind::Gpu) && rect.width >= 1 &&
-           rect.width <= BakeTileSize && rect.height >= 1 && rect.height <= BakeTileSize &&
-           header.hemispheres >= 1 && header.hemispheres <= BakeTwoSidedHemispheres &&
-           header.targetSamples >= 1;
-}
-
-Result<Preamble> ReadPreamble(Span<const uint8> bytes) noexcept {
-    BakeFileReader reader(bytes);
-    const Span<const uint8> magic = reader.Raw(sizeof(BakeUnitFileMagic));
-    const uint32 version = reader.U32();
-    if (reader.Failed() ||
-        platform::MemoryCompare(magic.Data(), BakeUnitFileMagic, sizeof(BakeUnitFileMagic)) != 0) {
-        return Result<Preamble>::Failure(ErrorCode::CorruptData);
-    }
-
-    if (version != BakeUnitFileFormatVersion) {
-        return Result<Preamble>::Failure(ErrorCode::Unsupported);
-    }
-
-    Preamble out;
-    BakeUnitFileHeader& header = out.header;
-    header.sceneRevision = reader.Hash();
-    const uint32 backend = reader.U32();
-    header.backend = static_cast<BakeBackendKind>(backend);
-    header.backendVersion = reader.U32();
-    header.unit.index = reader.U32();
-    header.unit.allocation = reader.U32();
-    header.unit.rect.x = reader.U32();
-    header.unit.rect.y = reader.U32();
-    header.unit.rect.width = reader.U32();
-    header.unit.rect.height = reader.U32();
-    header.hemispheres = reader.U32();
-    header.targetSamples = reader.U32();
-    out.overflowRays = reader.U64();
-    out.packedBytes = reader.U64();
-    if (reader.Failed() || !IsValid(header, backend)) {
-        return Result<Preamble>::Failure(ErrorCode::CorruptData);
-    }
-
-    return Result<Preamble>::Success(out);
+usize TexelCountOf(const BakeUnitFileHeader& header) noexcept {
+    return header.unit.rect.TexelCount() * header.hemispheres;
 }
 
 void WriteSample(BakeFileWriter& writer, const GatheredLightmapSample& sample) noexcept {
@@ -145,18 +67,6 @@ void AddTexel(BakeSampleTotals& totals, const BakeTexelAccumulator& texel) noexc
     totals.rejectedSamples += texel.rejectedCount;
 }
 
-ContentHash HashOf(Span<const uint8> header, Span<const uint8> body) noexcept {
-    ContentHasher hasher;
-    hasher.Update(header);
-    hasher.Update(body);
-    return hasher.Finish();
-}
-
-// 헤더의 압축 크기는 zstd 판에 따라 달라지므로 해시에서 뺀다.
-Span<const uint8> HashedHeader(Span<const uint8> file) noexcept {
-    return file.Slice(0, HeaderBytes - sizeof(uint64));
-}
-
 Result<ContentHash> FailedWrite(ErrorCode error) noexcept {
     return Result<ContentHash>::Failure(error);
 }
@@ -183,16 +93,14 @@ BakeSampleTotals SumBakeSamples(const BakeUnitData& data) noexcept {
 Result<ContentHash> WriteBakeUnitFile(const BakeUnitFileHeader& header, const BakeUnitData& data,
                                       Array<uint8>& out) noexcept {
     using namespace BakeUnitFile_cpp;
-    Preamble preamble{.header = header, .overflowRays = SumBakeSamples(data).overflowRays};
-    if (header.unit != data.unit || header.hemispheres != data.hemispheres ||
-        !IsValid(header, static_cast<uint32>(header.backend)) ||
-        data.texels.Size() != preamble.TexelCount()) {
+    if (header.unit != data.unit || header.unit.kind != BakeWorkUnitKind::Lightmap ||
+        header.hemispheres != data.hemispheres || !IsValidBakeUnitHeader(header) ||
+        data.texels.Size() != TexelCountOf(header)) {
         return FailedWrite(ErrorCode::InvalidArgument);
     }
 
-    Allocator& allocator = out.GetAllocator();
-    BakeFileWriter body(allocator);
-    if (auto reserved = body.Reserve(data.texels.Size() * TexelBytes); !reserved) {
+    BakeFileWriter body(out.GetAllocator());
+    if (auto reserved = body.Reserve(data.texels.Size() * BakeTexelRecordBytes); !reserved) {
         return FailedWrite(reserved.Error());
     }
 
@@ -208,78 +116,56 @@ Result<ContentHash> WriteBakeUnitFile(const BakeUnitFileHeader& header, const Ba
         return FailedWrite(body.Error());
     }
 
-    auto settings = CompressionSettings::TryMake(CompressionFormat::Zstd, CompressionLevel);
-    if (!settings) {
-        return FailedWrite(settings.Error());
-    }
-
-    Array<uint8> packed(allocator);
-    auto packedBytes = TryCompressAppend(settings.Value(), body.View(), packed);
-    if (!packedBytes) {
-        return FailedWrite(packedBytes.Error());
-    }
-
-    preamble.packedBytes = packedBytes.Value();
-    BakeFileWriter file(allocator);
-    if (auto reserved = file.Reserve(HeaderBytes + packed.Size() + ContentHash::Bytes); !reserved) {
-        return FailedWrite(reserved.Error());
-    }
-
-    WritePreamble(file, preamble);
-    const ContentHash hash = HashOf(HashedHeader(file.View()), body.View());
-    file.Raw(packed.View());
-    file.Hash(hash);
-    if (file.Error() != ErrorCode::None) {
-        return FailedWrite(file.Error());
-    }
-
-    out = file.TakeBytes();
-    return Result<ContentHash>::Success(hash);
+    return WriteBakeUnitFrame(
+        BakeUnitPreamble{.header = header, .overflowRays = SumBakeSamples(data).overflowRays},
+        body.View(), out);
 }
 
 Result<BakeUnitFileHeader> ReadBakeUnitFileHeader(Span<const uint8> bytes) noexcept {
-    auto preamble = BakeUnitFile_cpp::ReadPreamble(bytes);
+    auto preamble = ReadBakeUnitPreamble(bytes);
     return preamble ? Result<BakeUnitFileHeader>::Success(preamble.Value().header)
                     : Result<BakeUnitFileHeader>::Failure(preamble.Error());
 }
 
+Result<ContentHash> ReadBakeUnitFileHash(Span<const uint8> bytes) noexcept {
+    static_assert(BakeUnitFileMinBytes == BakeUnitFrameHeaderBytes + ContentHash::Bytes);
+    if (bytes.Size() < BakeUnitFileMinBytes) {
+        return Result<ContentHash>::Failure(ErrorCode::CorruptData);
+    }
+
+    BakeFileReader reader(bytes.Slice(bytes.Size() - ContentHash::Bytes, ContentHash::Bytes));
+    return Result<ContentHash>::Success(reader.Hash());
+}
+
+uint64 MaxBakeUnitFileBytes(const BakeUnitFileHeader& header, uint32 lightCount) noexcept {
+    return MaxBakeUnitFrameBytes(MaxBakeUnitBodyBytes(header, lightCount));
+}
+
 Result<BakeUnitFile> ReadBakeUnitFile(Span<const uint8> bytes, Allocator& allocator) noexcept {
     using namespace BakeUnitFile_cpp;
-    auto preamble = ReadPreamble(bytes);
+    // 라이트맵 단위의 본문 크기는 광원 수와 관계없다.
+    constexpr uint32 NoLights = 0;
+    auto preamble = ReadBakeUnitPreamble(bytes);
     if (!preamble) {
         return FailedRead(preamble.Error());
     }
 
-    const usize texelCount = preamble.Value().TexelCount();
-    const uint64 packedBytes = preamble.Value().packedBytes;
-    if (bytes.Size() < HeaderBytes + ContentHash::Bytes ||
-        packedBytes != bytes.Size() - HeaderBytes - ContentHash::Bytes || texelCount > MaxTexels) {
-        return FailedRead(ErrorCode::CorruptData);
+    auto body =
+        ReadBakeUnitFrame(bytes, BakeWorkUnitKind::Lightmap,
+                          MaxBakeUnitBodyBytes(preamble.Value().header, NoLights), allocator);
+    if (!body) {
+        return FailedRead(body.Error());
     }
 
-    Array<uint8> body(allocator);
     BakeUnitFile out(allocator);
-    if (!body.TryResize(texelCount * TexelBytes) || !out.texels.TryResize(texelCount)) {
+    out.header = body.Value().preamble.header;
+    out.hash = body.Value().hash;
+    out.totals.overflowRays = body.Value().preamble.overflowRays;
+    if (!out.texels.TryResize(TexelCountOf(out.header))) {
         return FailedRead(ErrorCode::OutOfMemory);
     }
 
-    const Span<const uint8> packed = bytes.Slice(HeaderBytes, static_cast<usize>(packedBytes));
-    auto restored = TryDecompress(CompressionFormat::Zstd, packed,
-                                  Span<uint8>(body.Data(), body.Size()), allocator);
-    if (!restored) {
-        return FailedRead(restored.Error() == ErrorCode::OutOfMemory ? ErrorCode::OutOfMemory
-                                                                     : ErrorCode::CorruptData);
-    }
-
-    BakeFileReader tail(bytes.Slice(bytes.Size() - ContentHash::Bytes, ContentHash::Bytes));
-    out.hash = tail.Hash();
-    if (restored.Value() != body.Size() || HashOf(HashedHeader(bytes), body.View()) != out.hash) {
-        return FailedRead(ErrorCode::CorruptData);
-    }
-
-    out.header = preamble.Value().header;
-    out.totals.overflowRays = preamble.Value().overflowRays;
-    BakeFileReader reader(body.View());
+    BakeFileReader reader(body.Value().bytes.View());
     for (BakeTexelAccumulator& texel : out.texels) {
         texel = ReadTexel(reader);
         if (!IsFinished(texel, out.header.targetSamples)) {

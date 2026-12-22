@@ -5,6 +5,7 @@
 #include <Core/Hash/ContentHash.h>
 #include <Core/Result.h>
 #include <IgnisCore/Scene/BakeScene.h>
+#include <Platform/Atomics.h>
 
 // BakeScene 파일 형식이다(Docs/Design/Ignis 4.5·14.8.3절).
 //
@@ -29,9 +30,10 @@ inline constexpr uint8 BakeSceneMagic[4] = {'R', 'I', 'G', 'B'};
 inline constexpr uint32 BakeSceneFormatVersion = 1;
 // chunk마다 첫 값으로 두는 schema 판이다. 한 chunk의 내용만 늘릴 때 그 chunk의 판을 올린다.
 inline constexpr uint32 BakeSceneChunkSchemaVersion = 1;
-// Lights chunk의 schema 판이다(IG5b — 세기·단위·IES 밝기 대신 계산한 밝기와 rect source
-// texture를 담는다).
-inline constexpr uint32 BakeSceneLightsSchemaVersion = 3;
+// Lights chunk의 schema 판이다(IG6a — usesShadowChannel을 더했다, Docs/Design/Ignis 14.11.2절).
+inline constexpr uint32 BakeSceneLightsSchemaVersion = 4;
+// StationaryChannels chunk의 schema 판이다(IG6a — 광원마다 채널 하나를 담는다).
+inline constexpr uint32 BakeSceneStationaryChannelsSchemaVersion = 2;
 // MaterialCombos chunk의 schema 판이다(IG4a1 — variantHash·space를 더했다, Docs/Design/Ignis
 // 14.9.6절).
 inline constexpr uint32 BakeSceneMaterialCombosSchemaVersion = 2;
@@ -85,8 +87,11 @@ WriteBakeScene(const BakeScene& scene, Array<uint8>& out,
 
 // 파일 byte를 읽어 out에 채운다. 형식·해시·revision·내용 검사 위반은 모두 CorruptData이고, 할당
 // 실패는 OutOfMemory다. 실패하면 out은 빈 장면이다. 배열은 out의 allocator를 쓴다. bytes는 호출
-// 동안만 읽는다.
-ROCKS_IGNISCORE_API Result<void> ReadBakeScene(Span<const uint8> bytes, BakeScene& out) noexcept;
+// 동안만 읽는다. workCounter를 주면 chunk를 풀고, 대조하고, 해석할 때마다 1씩 올린다(부모가 멈춘
+// worker를 가려내는 데 쓴다 — Docs/Design/Ignis 14.10.12절).
+ROCKS_IGNISCORE_API Result<void>
+ReadBakeScene(Span<const uint8> bytes, BakeScene& out,
+              platform::Atomic<uint64>* workCounter = nullptr) noexcept;
 
 // 쓰기와 같은 표기로 revision을 계산한다(압축하지 않는다). 오류는 WriteBakeScene과 같다.
 ROCKS_IGNISCORE_API Result<ContentHash> BakeSceneRevision(const BakeScene& scene) noexcept;

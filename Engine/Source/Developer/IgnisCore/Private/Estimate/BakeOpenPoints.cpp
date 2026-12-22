@@ -14,8 +14,11 @@ constexpr uint32 ProbeCount = 8;
 // 경로 표본과 다른 열을 쓰게 하는 값이다(ASCII "OPEN").
 constexpr uint32 ProbeSalt = 0x4f50454eu;
 
-bool IsBuried(const BakeTraceScene& trace, const BakeRayQuery& query, const BakePathStart& start,
-              uint32 seed) noexcept {
+} // namespace BakeOpenPoints_cpp
+
+bool IsBakePointBuried(const BakeTraceScene& trace, const BakeRayQuery& query,
+                       const BakePathStart& start, uint32 seed) noexcept {
+    using namespace BakeOpenPoints_cpp;
     uint32 backfaces = 0;
     for (uint32 probe = 0; probe < ProbeCount; ++probe) {
         BakeSequence sequence(seed, probe);
@@ -37,20 +40,21 @@ bool IsBuried(const BakeTraceScene& trace, const BakeRayQuery& query, const Bake
     return backfaces * 2 > ProbeCount;
 }
 
-} // namespace BakeOpenPoints_cpp
+uint32 BakeOpenPointSeed(uint32 texelSeed, uint32 index) noexcept {
+    return bake_sequence::HashCombine(
+        bake_sequence::HashCombine(texelSeed, BakeOpenPoints_cpp::ProbeSalt), index);
+}
 
 BakeOpenPoints FindOpenTexelPoints(const BakeTraceScene& trace, const BakeRayQuery& query,
                                    Span<const BakeTexelPoint> points, uint32 component, uint32 lod,
                                    bool isFlipped, uint32 texelSeed) noexcept {
-    using namespace BakeOpenPoints_cpp;
     const uint32 pointCount = static_cast<uint32>(points.Size());
     BakeOpenPoints out;
     // 점이 하나면 묻혔는지와 관계없이 그 점을 쓴다.
     for (uint32 index = 0; index < pointCount && pointCount > 1; ++index) {
         const BakePathStart front = BakePathStartOf(points[index], component, lod);
-        const uint32 seed =
-            bake_sequence::HashCombine(bake_sequence::HashCombine(texelSeed, ProbeSalt), index);
-        if (!IsBuried(trace, query, isFlipped ? FlippedBakePathStart(front) : front, seed)) {
+        if (!IsBakePointBuried(trace, query, isFlipped ? FlippedBakePathStart(front) : front,
+                               BakeOpenPointSeed(texelSeed, index))) {
             out.indices[out.count] = index;
             ++out.count;
         }

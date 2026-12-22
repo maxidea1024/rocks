@@ -13,7 +13,7 @@ Result<void> StateTreeEventQueue::Push(StateTreeSharedEvent event) noexcept {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    auto pushed = entries_.TryPushBack(Entry{Move(event), lastSequence_ + 1});
+    auto pushed = entries_.TryPushBack(Entry{Move(event), lastSequence_ + 1, holds_ != 0});
     if (!pushed) {
         return pushed;
     }
@@ -32,6 +32,18 @@ bool StateTreeEventQueue::Consume(const StateTreeSharedEvent& event) noexcept {
     }
 
     return false;
+}
+
+void StateTreeEventQueue::FinishProcessing() noexcept {
+    usize index = 0;
+    while (index < entries_.Size()) {
+        if (entries_[index].held) {
+            entries_[index].held = false;
+            ++index;
+        } else {
+            static_cast<void>(entries_.TryRemoveAt(index, 1));
+        }
+    }
 }
 
 const StateTreeSharedEvent* StateTreeEventQueue::Next(uint64& sequence,

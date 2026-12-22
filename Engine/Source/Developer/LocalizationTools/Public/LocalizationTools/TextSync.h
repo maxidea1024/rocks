@@ -49,6 +49,10 @@ inline constexpr StringView TextSyncAssetsGeneratedComment =
 // 같은 값이다(TextCatalogAssetsRootStem).
 inline constexpr StringView TextSyncAssetsRootDomain = TextCatalogAssetsRootStem;
 
+// Sparks 패키지 문구의 domain 이름 끝이다(`<패키지>.sparks` — 7.3절 "LZ6 구현 규칙"). C++ 모듈과
+// 이름이 같은 패키지의 원문 언어 파일이 겹치지 않게 한다.
+inline constexpr StringView TextSyncScriptDomainSuffix = ".sparks";
+
 // Retired.json5의 항목 객체 이름이다.
 inline constexpr StringView TextSyncRetiredMember = "retired";
 

@@ -394,6 +394,17 @@ TEST(WorldTags_FindActorsAndComponents) {
     CHECK(fixture.world->FindComponentByTag(first, ObjectTypeIdOf<OtherPart>(), boss).IsNull());
     CHECK(fixture.world->FindComponentByTag(first, partType, Name{}).IsNull());
 
+    // 형식만으로 찾는다(파생 포함, 파괴 대기 제외, 추가한 순서).
+    World& world = *fixture.world;
+    CHECK(world.FindComponent(first, partType) == part);
+    CHECK(world.FindComponent(first, ObjectTypeIdOf<TagPartDerived>()) == derived);
+    CHECK(world.FindComponent(first, ObjectTypeIdOf<OtherPart>()) == other);
+    CHECK(world.FindComponent(plain, partType).IsNull());
+    CHECK(world.FindComponent(part, partType).IsNull());
+    CHECK(world.FindComponent({}, partType).IsNull());
+    REQUIRE(world.DestroyComponent(part));
+    CHECK(world.FindComponent(first, partType) == derived);
+
     // 이 World의 Actor가 아니면 StaleHandle(찾기 하나는 null)이다.
     CHECK(fixture.world->FindComponentsByTag(part, partType, enemy, found).Error() ==
           ErrorCode::StaleHandle);

@@ -26,7 +26,7 @@ GPU Lightmass와 같은 계열의 경로 추적이다(2.2절). photon map·radio
 
 **texel 표본점.** `IgnisCore`가 라이트맵 할당마다 라이트맵 UV 공간에서 삼각형을 래스터해 만든다(GPU Lightmass의 GBuffer pass에 해당 — `GLS/LightmapGBuffer.usf`).
 
-- texel 하나에 부분 표본 위치 4개(2 × 2 칸마다 하나 — 위치는 14.10.6절, IGD72)를 두고, 그 위치를 덮는 삼각형의 점을 표본점으로 쓴다. 아무 부분 위치도 덮이지 않았지만 삼각형이 texel에 걸친 경우(보수 래스터 — 덮음 > 0)는 texel 중심에서 가장 가까운 삼각형 위 점 하나를 쓴다.
+- texel 하나에 부분 표본 위치 4개(2 × 2 칸마다 하나 — 위치는 14.10.6절, IGD72)를 두고, 그 위치를 덮는 삼각형의 점을 표본점으로 쓴다. 아무 부분 위치도 덮이지 않았지만 삼각형이 texel에 걸친 경우(보수 래스터 — 덮음 > 0)는 texel 중심에서 가장 가까운 삼각형 위 점 하나를 쓴다. 변에 너무 가까운 점은 안쪽으로 옮긴다(14.10.6절, IGD84).
 - 표본점마다: world 위치, 기하 법선, shading 법선(정점 법선 보간 — 법선 맵은 넣지 않는다, IGD73), 접선 기저, 인스턴스·삼각형 번호, 덮음 비율.
 - 표본 번호 i는 묻히지 않은 표본점(14.10.9절) 가운데 (i mod 개수)를 쓴다. 그래서 표본 수가 늘면 부분 위치가 고르게 섞인다(GPU Lightmass가 8 pass마다 jitter를 바꾸는 것과 같은 효과).
 - 덮이지 않은 texel은 표본점이 없고 덮음 0으로 끝난다(10.1절 dilation 대상).
@@ -72,10 +72,12 @@ GPU Lightmass와 같은 계열의 경로 추적이다(2.2절). photon map·radio
 
 UE 기본(SDF, `bUseAreaShadowsForStationaryLight` 거짓)을 따른다. CPU Lightmass `CalculateDirectSignedDistanceFieldLightingTextureMappingTextureSpace`(`LM/Lighting/TextureMapping.cpp:1878–2400`)와 같은 단계다.
 
-1. **저해상도 가시성**: texel 표본점마다 광원 **중심**(directional은 방향)으로 그림자 광선 하나. 이웃과 값이 다른 texel을 경계로 표시한다.
-2. **배율**: texel 밀도 ρ = 메시 삼각형마다 (라이트맵 texel 면적 / world 면적)의 평균, s = √(2ρ)(world 1 cm당 texel 수에 해당), T = trunc(50 / (s × `MaxTransitionDistanceWorldSpace`)), `upsample = clamp(T − T mod 2 + 1, 3, 13)` — `ApproximateHighResTexelsPerMaxTransitionDistance` 50, `MaxTransitionDistanceWorldSpace` 50 cm, `MinDistanceFieldUpsampleFactor` 3(`Config/BaseLightmass.ini:134–151`, `TextureMapping.cpp:1898–1934`). texel이 world에서 클수록(밀도가 낮을수록) 배율이 크다.
+단계마다의 규칙은 14.11.7절이 정한다.
+
+1. **저해상도 가시성**: texel마다 광원의 **대표점**(directional은 방향, 크기가 있는 광원은 UE `LightCenterPosition` — 14.11.6절)으로 그림자 광선 하나. 이웃과 값이 다른 texel을 경계로 표시한다.
+2. **배율**: texel 밀도 ρ = Σ(2 × 라이트맵 texel 넓이 / world 넓이) / 메시 삼각형 수, T = trunc(N / (√(2ρ) × `MaxTransitionDistanceWorldSpace`)), `upsample = clamp(T − T mod 2 + 1, 최소, 13)`이다. N은 `ApproximateHighResTexelsPerMaxTransitionDistance` 50에 품질 배율 1·3·6을 곱한 값이고 최소는 품질에 따라 3 또는 5, `MaxTransitionDistanceWorldSpace`는 50 cm다(`TextureMapping.cpp:1888–1935`, `BaseLightmass.ini:143–146·227–268`). texel이 world에서 클수록(밀도가 낮을수록) 배율이 크다. 개정 72 전의 식은 2배와 품질마다의 최솟값이 빠져 있었다.
 3. **고해상도 가시성**: 경계 texel만 upsample² 점에서 광선을 쏜다(표본점 위치는 `IgnisCore`가 만든다).
-4. **거리 탐색**: 고해상도 점마다 `MaxTransitionDistanceWorldSpace`(50 cm) 안에서 가시성이 바뀌는 가장 가까운 점까지의 거리를 찾고, texel 값 = 0.5 + 부호 × 거리 / (2 × 50 cm)로 [0, 1]에 넣는다(0.5 = 경계 — `EN/Public/ShadowMap.h:16`). 이 단계는 백엔드와 무관한 `IgnisCore` 후처리다.
+4. **거리 퍼뜨리기**: 가시성이 바뀌는 고해상도 점마다 주변 저해상도 texel에 거리를 쓰고, 가장 가까운 것을 남긴다. texel 값 = 0.5 + 부호 × 거리 / (2 × 50 cm)로 [0, 1]에 넣는다(0.5 = 경계 — `EN/Public/ShadowMap.h:16`). 이 단계는 백엔드와 무관한 `IgnisCore` 후처리다.
 5. 런타임 반그림자 폭은 광원의 `uniformPenumbraSize`(UE 식: directional `clamp(lightSourceAngle × 0.05, 1e-4, 1)`, point·spot `clamp(sourceRadius == 0 ? 0.05 : sourceRadius × 0.005, 1e-4, 1)`, rect는 √(너비 × 높이)를 반경으로 — `EN/Private/Components/DirectionalLightComponent.cpp:1238–1250`, `PointLightComponent.cpp:202–214`, `RectLightComponent.cpp:302–313`)이고, 그 역수를 인스턴스 표에 넣는다(9.6절).
 
 **면적 그림자(광원 설정 `useAreaShadowsForStationaryLight` 참).** 광원 모양 전체를 표본(`stationaryLightShadowSamples` 기본 128 — GPU Lightmass 기본)한 가시 비율 v를 √v로 저장하고 `uniformPenumbraSize` = 1(UE 같은 설정의 뜻 — "Interpret distance as shadow factor directly"). 런타임 식 `mask²`가 v가 된다.
@@ -91,9 +93,9 @@ UE 기본(SDF, `bUseAreaShadowsForStationaryLight` 거짓)을 따른다. CPU Lig
 | `stationarySky` | Stationary 하늘의 직접 항(같은 형식). LQ에만 더한다 |
 | `skyBentNormal[3]`, `skyVisibility` | Stationary sky light 가림 |
 | `sampleCount`, `backfaceCount`, `laterBackfaceCount`, `rejectedCount` | 누적한 표본 수, 그 가운데 첫 광선이 뒷면·둘째부터 뒷면에 닿은 수, NaN 등으로 버린 수(14.10.9절) |
-| `shadow[ch]`, `shadowCount[ch]` | 면적 그림자일 때 광원 채널별 가시 합 |
 
 - 값은 표본 번호 오름차순으로 더한다(3.5절).
+- Stationary 광원의 그림자는 여기에 두지 않는다. 작업 단위와 형식이 따로다(14.11.9절).
 - 볼륨 표본점은 SH L2 RGB(9개 × 3, GPU Lightmass와 같다 — 9.5절 형식이 L2를 그대로 저장한다: AmbientVector + SHCoefficients0–5, `SH/VolumetricLightmapShared.ush:89`), 하늘 bent normal, directional 가림.
 
 ### 7.7 품질 등급

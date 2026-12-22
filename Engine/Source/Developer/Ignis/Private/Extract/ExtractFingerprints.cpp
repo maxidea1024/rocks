@@ -5,6 +5,7 @@
 #include <AssetNugget/NuggetKey.h>
 #include <Core/Algorithms.h>
 #include <Core/Memory/UniquePtr.h>
+#include <IgnisCore/Scene/BakeShadowChannels.h>
 
 // 레벨 지문이다(Docs/Design/Ignis 14.9.10절 "레벨"). 장면 원점과 굽기 집합에 기대지 않도록 조립한
 // 장면이 아니라 모은 값(world 좌표, 판정 전 플래그)을 쓴다. 순서는 조립이 정한 키 순이다.
@@ -240,7 +241,8 @@ private:
         writer.WriteU32(LightItem);
         WriteKey(writer, light.key);
         writer.WriteU64(record.fingerprint);
-        // 항목 지문에 없는 값이다.
+        // 항목 지문에 없는 값이다. 채널 후보는 광원 함수를 붙이거나 떼면 바뀐다(14.11.2절).
+        writer.WriteBool(IsShadowChannelCandidate(light));
         WriteReals(writer, record.worldPosition);
         WriteReal(writer, record.intensity);
         WriteColor(writer, record.color);

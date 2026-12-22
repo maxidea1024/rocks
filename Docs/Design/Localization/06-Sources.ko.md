@@ -88,8 +88,8 @@ func UpdateHud(hp: int, maxHp: int, coins: int, killer: Text) {
 - 인자가 이름 있는 문법이므로 Sparks 컴파일러는 원문의 인자 이름·형식(숫자·Text)과 넘긴 인자를 **컴파일 때** 대조한다. 틀리면 컴파일 오류다(C++보다 한 단계 빠르다).
 - 지금 문법([Sparks 언어](../SparksLanguage/03-Grammar/03.05-ValidatedLiterals.ko.md) 3.5절)의 `Loc("Hud.Hp", Current: hp)` — 키만 받고 원문은 catalog에서 찾는 꼴 — 을 이 꼴로 바꾼다(LD6). SE-G3의 "컴파일러용 catalog 사전 내보내기"는 필요 없어진다(원문이 코드에 있다).
 - 컴파일러는 `Loc`의 키·원문을 상수로 내고, 스크립트 모듈을 읽을 때 런타임이 그 상수마다 보통 노드(코드 문구·패턴 마커, 참조 계수)를 만들어 모듈의 상수 테이블이 쥔다. intern하지 않는다(reload마다 쌓이지 않게 — 4.4절). Text는 상수 풀의 byte를 가리키지 않으므로, 스크립트를 다시 읽거나 내려도 다른 곳이 쥔 Text는 유효하고 마지막 참조가 사라질 때 노드가 해제된다.
-- 수집은 SparksCompiler의 "스크립트의 Loc 목록" API로 한다(LZ6 — `Compilation::LocTextCount`·`LocTextAt`, ScriptRuntime 23.6절).
-- 구현은 Sparks 세션이 ScriptRuntime 23절(EI5b)로 한다: 컴파일러 꼴·대조(EI5b1), VM Text 버퍼(EI5b2), 패턴 노드 `Text::ScriptCode`·키 조회 `Text::FindCodeText`(4.9절, EI5b3a), 공급자·엔진 경계(EI5b3b–). `text-sync`의 연결은 LZ3에서 현지화 세션이 수집 API로 한다.
+- 수집은 SparksCompiler의 구문 수집 API `CollectLocCalls`로 한다(LZ6 — 7.3절 "LZ6 구현 규칙"). `Loc`은 예약 이름(S0307)이라 스크립트가 다시 선언할 수 없으므로 구문만 읽어도 문구를 빠뜨리지 않는다. 예외로 C++ 기반 클래스가 `Loc`이라는 멤버를 스크립트에 노출하면 파생 클래스 안의 `Loc(...)`은 그 멤버인데도 문구로 모인다(지금 그런 클래스는 없다. 막는 것은 binding schema 검사의 몫이다 — Sparks 세션 후속 후보). 전체 컴파일의 목록 `Compilation::LocTextAt`은 쓰지 않는다: 엔진·게임의 binding schema(빌드 출력)가 있어야 하고, 진단이 있는 `Loc`은 목록에서 빠져 그 번역이 없어진 키로 다뤄질 수 있다.
+- 구현은 Sparks 세션이 ScriptRuntime 23절(EI5b)로 한다: 컴파일러 꼴·대조(EI5b1), VM Text 버퍼(EI5b2), 패턴 노드 `Text::ScriptCode`·키 조회 `Text::FindCodeText`(4.9절, EI5b3a), 공급자·엔진 경계(EI5b3b–). `text-sync`의 연결은 LZ6에서 현지화 세션이 한다.
 - 별도 문구 테이블 에셋(UE StringTable — STR 109–137행)은 두지 않는다.
 
 ### 6.4 에셋의 Text 필드

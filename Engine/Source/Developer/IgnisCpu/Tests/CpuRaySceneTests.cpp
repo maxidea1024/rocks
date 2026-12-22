@@ -186,6 +186,7 @@ TEST(CpuRayScene_MatchesExhaustiveQuery) {
     uint32 hits = 0;
     uint32 layers = 0;
     uint32 blocked = 0;
+    uint32 occluded = 0;
     for (uint32 index = 0; index < RayCount; ++index) {
         const BakeRay ray = RandomRay(random);
         const BakeRayHit hit = rays.Value().TraceClosest(ray);
@@ -198,11 +199,18 @@ TEST(CpuRayScene_MatchesExhaustiveQuery) {
             CHECK(SameShadow(shadow, expected.TraceShadow(ray, kind)));
             blocked += shadow.transmittance.x == 0.0f ? 1 : 0;
         }
+
+        BakeRay occluderRay = ray;
+        occluderRay.isFromLight = index % 2 != 0;
+        const float occluder = rays.Value().TraceOccluder(occluderRay);
+        CHECK(occluder == expected.TraceOccluder(occluderRay));
+        occluded += occluder >= 0.0f ? 1 : 0;
     }
 
     CHECK(hits > EnoughHits);
     CHECK(layers > EnoughHits / 4);
     CHECK(blocked > EnoughHits);
+    CHECK(occluded > 0);
 }
 
 // 같은 자리에 겹친 면은 (인스턴스, 삼각형) 번호가 작은 쪽이 이기고, 뚫린 면은 filter가 지나보낸다.
