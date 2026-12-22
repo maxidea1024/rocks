@@ -60,11 +60,12 @@ public:
     // trigger 파라미터를 한 번 낸다(Trigger 입력만 — 아니면 InvalidArgument).
     Result<void> Trigger(uint32 input) noexcept;
 
-    // 상주 압축 clip의 디코더를 이 인스턴스의 Clip Player마다 준비한다(3.57.34절 — 값으로 넣기
-    // 전에, 같은 clip은 한 번). stream이 없는 clip·Clip Player가 없는 프로그램은 아무것도 하지
-    // 않는다. 오류는 SoundGraphClipStreams::Prepare와 같다.
+    // 압축 clip의 디코더를 이 인스턴스의 Clip Player마다 준비한다(3.57.34절 — 값으로 넣기 전에,
+    // 같은 clip은 한 번). stream이 없는 clip·Clip Player가 없는 프로그램은 아무것도 하지 않는다.
+    // host는 sidecar clip에 필요하다(3.60.4a절). 오류는 SoundGraphClipStreams::Prepare와 같다.
     Result<void> PrepareClipStream(const SoundGraphClip& clip,
-                                   const audio::AudioDecoderTable& decoders) noexcept;
+                                   const audio::AudioDecoderTable& decoders,
+                                   SoundGraphClipStreamingHost* host = nullptr) noexcept;
 
     // --- AudioRT ---
 

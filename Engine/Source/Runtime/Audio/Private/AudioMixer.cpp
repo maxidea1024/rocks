@@ -506,6 +506,21 @@ Result<UniquePtr<AudioGenerator>> AudioMixer::UnregisterGenerator(AudioClipId cl
     return Released::Success(Move(owned));
 }
 
+void AudioMixer::ReleaseGenerators() noexcept {
+    for (usize index = 0; index < clips_.Size(); ++index) {
+        ClipSlot& slot = clips_[index];
+        if (slot.generator == nullptr) {
+            continue;
+        }
+
+        generatorOwners_[index].Reset();
+        generatorFifos_[index] = PlanarBuffer{};
+        const uint32 generation = NextGeneration(slot.generation);
+        slot = ClipSlot{};
+        slot.generation = generation;
+    }
+}
+
 // --- 제어 쪽: voice ---
 
 AudioMixer::ControlVoice* AudioMixer::FindControl(AudioVoiceHandle voice) noexcept {

@@ -492,14 +492,14 @@ Result<void> SoundGraphInstance::SetValue(uint32 input, const SoundValue& value)
     return Result<void>::Success();
 }
 
-Result<void>
-SoundGraphInstance::PrepareClipStream(const SoundGraphClip& clip,
-                                      const audio::AudioDecoderTable& decoders) noexcept {
+Result<void> SoundGraphInstance::PrepareClipStream(const SoundGraphClip& clip,
+                                                   const audio::AudioDecoderTable& decoders,
+                                                   SoundGraphClipStreamingHost* host) noexcept {
     if (!clipStreams_ || !clip.stream) {
         return Result<void>::Success();
     }
 
-    return clipStreams_->Prepare(clip, clipPlayers_.View(), decoders);
+    return clipStreams_->Prepare(clip, clipPlayers_.View(), decoders, host);
 }
 
 Result<void> SoundGraphInstance::Trigger(uint32 input) noexcept {

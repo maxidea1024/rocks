@@ -1281,14 +1281,6 @@ AudioEngineSubsystem::GraphClipOf(const SoundClip* clip) noexcept {
         return Made::Success(soundgraph::SoundGraphClip{});
     }
 
-    // 상주 PCM 또는 상주 압축만 받는다(sidecar 스트리밍은 Unsupported — 3.57.34절).
-    if (!clip->Pcm() && clip->Stream() && !clip->Stream()->HasAllPayload()) {
-        Log::Warning(LogEngineAudio,
-                     "Sound graph clip parameters take resident clips only; a sidecar streaming "
-                     "clip is rejected");
-        return Made::Failure(ErrorCode::Unsupported);
-    }
-
     if (!clip->Pcm() && !clip->Stream()) {
         return Made::Failure(ErrorCode::NotReady);
     }

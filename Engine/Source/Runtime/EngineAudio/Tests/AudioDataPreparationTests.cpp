@@ -27,6 +27,7 @@
 #include <Localization/CultureTag.h>
 #include <SoundGraph/SoundGraph.generated.h>
 #include <SoundGraph/SoundGraph.h>
+#include <SoundGraph/SoundGraphGeneratorFactory.h>
 #include <SoundGraph/SoundGraphModuleTypes.h>
 #include <SoundGraph/SoundGraphProgramFormat.h>
 
@@ -433,6 +434,40 @@ PlayedLevels PlayFrames(AudioEngine& fixture, const SoundSourceRef& sound,
     return levels;
 }
 
+// OnPlay → Clip Player(clip = 입력 "Clip") → mono 출력 그래프의 재생 스냅숏이다(실패면 무효).
+SoundSourceRef ClipParameterSound(Allocator& allocator) noexcept {
+    SoundGraphBuilder builder(allocator);
+    SoundNodeSettings mono;
+    mono.ints[0] = 1;
+    auto player = builder.AddNode("Sound.ClipPlayer", mono);
+    auto clip = builder.AddInput("Clip", SoundPinType::Clip, SoundValue::Of(SoundPinType::Clip));
+    if (!player || !clip) {
+        return SoundSourceRef{};
+    }
+
+    const bool ok = builder.ConnectInput(SoundGraphOnPlayInput, player.Value(), 0).IsOk() &&
+                    builder.ConnectInput(clip.Value(), player.Value(), 2).IsOk() &&
+                    builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
+                    builder.ConnectOutput(0, player.Value(), 10).IsOk() &&
+                    builder.ConnectFinished(player.Value(), 1).IsOk();
+    SoundGraphBuildError error;
+    auto built = builder.Build(allocator, error);
+    if (!ok || !built) {
+        return SoundSourceRef{};
+    }
+
+    auto factory = SharedPtr<SoundGraphGeneratorFactory>::TryMake(
+        allocator, allocator, Move(built.Value()), engine_audio_test::TestRate);
+    if (!factory) {
+        return SoundSourceRef{};
+    }
+
+    SoundPlayable playable;
+    playable.generator = SharedPtr<SoundGeneratorFactory>(Move(factory.Value()));
+    auto sound = SoundSourceRef::TryCreate(allocator, playable);
+    return sound ? sound.Value() : SoundSourceRef{};
+}
+
 } // namespace
 
 // 그래프 하나를 준비하면 그 프로그램과 clip·bank가 함께 올라온다. 준비 전에는 재생 스냅숏이
@@ -607,8 +642,9 @@ TEST(EngineAudio_PrepareStreamedClip) {
     CHECK(stats.reads > 0 && stats.readFailures == 0);
 }
 
-// 스트리밍 clip을 쓰는 그래프: 의존의 sidecar를 그 의존의 lease로 열어 준비는 성공한다. 그래프는
-// 아직 스트리밍 clip을 재생하지 않으므로 스냅숏은 Unsupported다(3.57.34절 — AU10h1b에서 바뀐다).
+// 스트리밍 clip을 쓰는 그래프: 의존의 sidecar를 그 의존의 lease로 열어 준비하고, 청크 0 너머까지
+// 끊기지 않고 소리가 난다(3.60.4a절). 재생 중에 엔진을 내려도 연 sidecar가 남지 않는다(남으면
+// AssetManager가 끝나지 못한다).
 TEST(EngineAudio_PrepareStreamedClipInGraph) {
     AssetEnv env;
     PreparationScene scene(env);
@@ -616,12 +652,60 @@ TEST(EngineAudio_PrepareStreamedClipInGraph) {
     AssetManager& assets = *scene.rig.manager;
     AssetLease lease = scene.Load(StreamGraphAsset);
     REQUIRE(lease.IsValid());
-    REQUIRE(scene.audio.audio->PrepareAudioData(assets, lease));
+    auto sound = scene.audio.audio->MakeLoadedPlayable(assets, lease, env.allocator);
+    REQUIRE(sound);
     SoundClip* clip = scene.Loaded<SoundClip>(StreamClipAsset);
     REQUIRE(clip != nullptr && clip->Stream());
     CHECK(clip->Stream()->Streamed());
-    CHECK(scene.audio.audio->MakeLoadedPlayable(assets, lease, env.allocator).Error() ==
-          ErrorCode::Unsupported);
+    const PlayedLevels levels = PlayFrames(scene.audio, sound.Value(), StreamPlayFrames);
+    CHECK(levels.last > PreparationAudibleLevel);
+    const AudioChunkCacheStats cache = scene.audio.audio->ChunkCacheStats();
+    CHECK(cache.reads > 0 && cache.readFailures == 0);
+    const AudioControlStats stats = scene.audio.audio->ControlStats();
+    CHECK(stats.graphVoices == 1);
+    CHECK(stats.graphClipUnsupported == 0 && stats.graphClipStarvedFrames == 0 &&
+          stats.graphClipStreamFailures == 0);
+}
+
+// 스트리밍 clip을 Clip 파라미터로 넣어도 청크 0 너머까지 소리가 난다. 읽기를 붙잡으면 무음으로
+// 기다리고, 내보내면 이어진다.
+TEST(EngineAudio_PrepareStreamedClipParameter) {
+    AssetEnv env;
+    PreparationScene scene(env);
+    REQUIRE(scene.Prepare());
+    AudioEngineSubsystem& audio = *scene.audio.audio;
+    AssetLease lease = scene.Load(StreamClipAsset);
+    REQUIRE(lease.IsValid());
+    REQUIRE(audio.PrepareAudioData(*scene.rig.manager, lease));
+    SoundClip* clip = scene.Loaded<SoundClip>(StreamClipAsset);
+    const SoundSourceRef sound = ClipParameterSound(env.allocator);
+    REQUIRE(clip != nullptr && sound.IsValid());
+    Array<float> chunk(env.allocator);
+    REQUIRE(chunk.TryResize(static_cast<usize>(engine_audio_test::PumpFrames) * 2));
+
+    scene.io.hold = true;
+    const PlaybackHandle handle = audio.Play2D(sound).Value();
+    REQUIRE(audio.SetClipParameter(handle, "Clip", clip));
+    float first = 0.0f;
+    float last = 0.0f;
+    for (uint32 frame = 0; frame < StreamPlayFrames; ++frame) {
+        last = engine_audio_test::CapturePeak(scene.audio, chunk).left;
+        first = last > first ? last : first;
+    }
+
+    CHECK(first > PreparationAudibleLevel && last == 0.0f);
+    CHECK(audio.ControlStats().graphClipStarvedFrames > 0);
+    CHECK(audio.ControlStats().graphVoices == 1);
+
+    scene.io.hold = false;
+    scene.io.Complete();
+    for (uint32 frame = 0; frame < 4; ++frame) {
+        last = engine_audio_test::CapturePeak(scene.audio, chunk).left;
+    }
+
+    scene.audio.audio->Device()->NullOutput()->CaptureTo(Span<float>());
+    CHECK(last > PreparationAudibleLevel);
+    CHECK(audio.ControlStats().graphClipStreamFailures == 0);
 }
 
 // 대사를 준비하면 문맥의 음성 clip이 올라와 그 대사로 재생 스냅숏을 만들 수 있다.

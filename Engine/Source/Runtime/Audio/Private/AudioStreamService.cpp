@@ -84,7 +84,7 @@ AudioStreamService::TryCreate(Allocator& allocator,
 AudioStreamService::AudioStreamService(Allocator& allocator,
                                        const AudioStreamServiceConfig& config) noexcept
     : config_(config), rings_(allocator), control_(allocator), active_(allocator),
-      returned_(allocator), order_(allocator) {
+      returned_(allocator), order_(allocator), relays_(allocator) {
 }
 
 AudioStreamService::~AudioStreamService() noexcept {
@@ -243,6 +243,48 @@ Result<void> AudioStreamService::ReleaseSlot(uint32 slot) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> AudioStreamService::AddRelay(AudioChunkRelay& relay) noexcept {
+    {
+        platform::LockGuard lock(relayMutex_);
+        for (const AudioChunkRelay* added : relays_) {
+            if (added == &relay) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        if (auto pushed = relays_.TryPushBack(&relay); !pushed) {
+            return pushed;
+        }
+    }
+
+    wake_.Signal();
+    return Result<void>::Success();
+}
+
+void AudioStreamService::RemoveRelay(AudioChunkRelay& relay) noexcept {
+    platform::LockGuard lock(relayMutex_);
+    for (usize index = 0; index < relays_.Size(); ++index) {
+        if (relays_[index] == &relay) {
+            (void)relays_.TryRemoveAt(index);
+            return;
+        }
+    }
+}
+
+uint32 AudioStreamService::RelayCount() const noexcept {
+    platform::LockGuard lock(relayMutex_);
+    return static_cast<uint32>(relays_.Size());
+}
+
+bool AudioStreamService::ServiceRelays() noexcept {
+    platform::LockGuard lock(relayMutex_);
+    for (AudioChunkRelay* relay : relays_) {
+        relay->Service();
+    }
+
+    return !relays_.IsEmpty();
+}
+
 uint32 AudioStreamService::AcquiredSlots() const noexcept {
     uint32 count = 0;
     for (const ControlSlot& record : control_) {
@@ -281,6 +323,8 @@ bool AudioStreamService::ServicePass() noexcept {
         }
     }
 
+    // 전달기는 읽기를 내기만 한다(디코드는 AudioRT가 한다) — 슬롯 디코드보다 먼저 처리한다.
+    const bool relaying = ServiceRelays();
     // 읽을 frame이 적은 슬롯부터 채운다(굶음에 가까운 스트림 먼저).
     order_.Clear();
     for (uint32 slot = 0; slot < active_.Size(); ++slot) {
@@ -301,7 +345,7 @@ bool AudioStreamService::ServicePass() noexcept {
         order_[j] = key;
     }
 
-    bool remaining = false;
+    bool remaining = relaying;
     for (const uint32 slot : order_) {
         ActiveSlot& active = active_[slot];
         active.decoder->Pump(*rings_[slot]);

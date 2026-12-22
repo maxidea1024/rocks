@@ -505,16 +505,18 @@ Result<void> AudioEngineSubsystem::DescribeGraphs(StringBuilderBase& out) const 
     const AudioControlStats& stats = lastControlStats_;
     (void)out.TryAppendFormat(
         "graph voices={} instances={} instanceBytes={} blockUs={} blockMaxUs={} budgetStops={} "
-        "parameterUnknown={} parameterDropped={} clipUnsupported={} logDropped={} "
+        "parameterUnknown={} parameterDropped={} clipUnsupported={} clipStarvedFrames={} "
+        "clipStreamFailures={} logDropped={} "
         "waveTableUnblended={} "
         "transmitRejected={} busPatches={} busUnderruns={} busDropped={} busRejected={} "
         "waveFiles={} waveFrames={} waveDropped={} waveFailures={}\n",
         stats.graphVoices, stats.graphInstances, stats.graphInstanceBytes,
         stats.graphBlockMicroseconds, stats.graphBlockMaxMicroseconds, stats.graphBudgetStops,
         stats.graphParameterUnknown, stats.graphParameterDropped, stats.graphClipUnsupported,
-        stats.graphLogDropped, stats.graphWaveTableUnblended, stats.graphTransmitRejected,
-        stats.graphBusPatches, stats.graphBusUnderruns, stats.graphBusDropped,
-        stats.graphBusRejected, stats.graphWaveFiles, stats.graphWaveFrames, stats.graphWaveDropped,
+        stats.graphClipStarvedFrames, stats.graphClipStreamFailures, stats.graphLogDropped,
+        stats.graphWaveTableUnblended, stats.graphTransmitRejected, stats.graphBusPatches,
+        stats.graphBusUnderruns, stats.graphBusDropped, stats.graphBusRejected,
+        stats.graphWaveFiles, stats.graphWaveFrames, stats.graphWaveDropped,
         stats.graphWaveFailures);
     uint32 count = 0;
     for (usize slot = 0; slot < playbacks_.Size(); ++slot) {

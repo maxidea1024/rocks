@@ -55,7 +55,7 @@ public:
     AudioDeviceContext* device = nullptr;
 };
 
-class AudioDeviceContext {
+class AudioDeviceContext : private soundgraph::SoundGraphClipStreamingHost {
     friend class GraphSignalPatcher;
     friend class GraphWaveWriterHost;
 
@@ -1005,7 +1005,15 @@ private:
     HoldGraphValue(Record& record,
                    const SharedPtr<const soundgraph::SoundGraphParameterValue>& holder) noexcept;
     void ReleaseGraphValueHolds(uint32 clip) noexcept;
-    // 상주 압축 clip의 디코더를 인스턴스에 준비한다(3.57.34절 — 실패는
+    // SoundGraphClipStreamingHost(3.60.4a절): sidecar clip의 청크를 캐시에서 받는다.
+    Result<UniquePtr<audio::AudioChunkSource>>
+    OpenClipChunks(Allocator& allocator,
+                   const SharedPtr<const SoundStreamData>& data) noexcept override;
+    audio::AudioStreamService* ClipStreamService() noexcept override;
+    soundgraph::SoundGraphClipStreamCounters& ClipStreamCounters() noexcept override;
+    // 스트림 재생 실패가 늘었으면 Warning을 남긴다(AudioRT는 로그를 쓰지 않는다).
+    void ReportGraphStreamFailures() noexcept;
+    // 압축 clip의 디코더를 인스턴스에 준비한다(3.57.34절 — 실패는
     // Warning·graphClipUnsupported). value는 Clip·Clip 배열 값이다(그 밖 타입은 아무것도 하지
     // 않는다).
     void PrepareGraphClips(soundgraph::SoundGraphInstance& instance,
@@ -1203,6 +1211,9 @@ private:
     audio::AudioStreamService* streams_ = nullptr;
     const audio::AudioDecoderTable* decoders_ = nullptr;
     SharedPtr<AudioChunkCache> chunkCache_;
+    // 그래프 Clip Player의 스트림 재생 누계(AudioRT가 더한다)와 마지막으로 알린 실패 수다.
+    soundgraph::SoundGraphClipStreamCounters graphStreamCounters_;
+    uint64 reportedGraphStreamFailures_ = 0;
     // 그래프 Send·Receive 채널 표다(3.57.44절 f7b — 인스턴스도 쥐어 표가 인스턴스보다 오래 산다).
     SharedPtr<GraphTransmitTable> graphTransmit_;
     uint32 maxActiveVoices_ = 0;

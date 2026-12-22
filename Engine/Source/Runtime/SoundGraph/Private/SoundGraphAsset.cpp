@@ -78,7 +78,7 @@ Result<void> SoundGraph::FillPlayable(SoundPlayable& playable) const noexcept {
 Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocator& allocator,
                                                 ObjectRegistry& registry,
                                                 const ObjectAccessContext& access) const noexcept {
-    // clip 원본: 상주 PCM 또는 상주 압축(3.57.34절). sidecar 스트리밍은 받지 않는다.
+    // clip 소스: 상주 PCM 또는 압축 데이터(상주·sidecar — 3.57.34·3.60.4a절)다.
     Array<const SoundClip*> sources(allocator);
     if (!sources.TryReserve(clips.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -91,19 +91,11 @@ Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocat
         }
 
         const SoundClip* clip = resolved.Value().Get().Value();
-        if (!clip->Pcm() && clip->Stream() && !clip->Stream()->HasAllPayload()) {
-            Log::Warning(LogSoundGraphAssets,
-                         "Sound graph clip {Index} streams from a sidecar; sound graphs play only "
-                         "resident clips",
-                         index);
-            return Result<void>::Failure(ErrorCode::Unsupported);
-        }
-
         if (!clip->Pcm() && !clip->Stream()) {
             // 로드 전이면 준비되지 않은 것이다.
-            Log::Warning(
-                LogSoundGraphAssets,
-                "Sound graph clip {Index} has no resident data yet; the graph is not ready", index);
+            Log::Warning(LogSoundGraphAssets,
+                         "Sound graph clip {Index} has no loaded data yet; the graph is not ready",
+                         index);
             return Result<void>::Failure(ErrorCode::NotReady);
         }
 

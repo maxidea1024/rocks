@@ -1,3 +1,4 @@
+#include "AudioChunkCache.h"
 #include "AudioDeviceContext.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -180,6 +181,44 @@ SharedPtr<const soundgraph::SoundGraphParameterValue> AudioDeviceContext::HoldGr
     return holder;
 }
 
+Result<UniquePtr<audio::AudioChunkSource>>
+AudioDeviceContext::OpenClipChunks(Allocator& allocator,
+                                   const SharedPtr<const SoundStreamData>& data) noexcept {
+    using Opened = Result<UniquePtr<audio::AudioChunkSource>>;
+    if (chunkCache_ == nullptr) {
+        return Opened::Failure(ErrorCode::Unsupported);
+    }
+
+    auto made = UniquePtr<CachedAudioChunkSource>::TryMake(allocator, chunkCache_, data);
+    if (!made) {
+        return Opened::Failure(made.Error());
+    }
+
+    return Opened::Success(UniquePtr<audio::AudioChunkSource>(Move(made.Value())));
+}
+
+audio::AudioStreamService* AudioDeviceContext::ClipStreamService() noexcept {
+    return streams_;
+}
+
+soundgraph::SoundGraphClipStreamCounters& AudioDeviceContext::ClipStreamCounters() noexcept {
+    return graphStreamCounters_;
+}
+
+void AudioDeviceContext::ReportGraphStreamFailures() noexcept {
+    const uint64 failures =
+        platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&graphStreamCounters_.failures);
+    if (failures == reportedGraphStreamFailures_) {
+        return;
+    }
+
+    Log::Warning(LogAudioSoundGraph,
+                 "{Count} sound graph clip playback(s) ended because their stream could not be "
+                 "read or decoded",
+                 failures - reportedGraphStreamFailures_);
+    reportedGraphStreamFailures_ = failures;
+}
+
 void AudioDeviceContext::PrepareGraphClips(soundgraph::SoundGraphInstance& instance,
                                            const soundgraph::SoundValue& value) noexcept {
     const auto prepare = [&](const soundgraph::SoundGraphClip* clip) noexcept {
@@ -187,7 +226,7 @@ void AudioDeviceContext::PrepareGraphClips(soundgraph::SoundGraphInstance& insta
             return;
         }
 
-        if (auto prepared = instance.PrepareClipStream(*clip, *decoders_); !prepared) {
+        if (auto prepared = instance.PrepareClipStream(*clip, *decoders_, this); !prepared) {
             ++stats_.graphClipUnsupported;
             Log::Warning(LogAudioSoundGraph,
                          "Sound graph clip decoder could not be prepared ({Error}); the clip "

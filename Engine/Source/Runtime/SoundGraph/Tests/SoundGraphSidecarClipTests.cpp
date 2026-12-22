@@ -1,0 +1,428 @@
+#include <Audio/AudioChunkRelay.h>
+#include <Audio/AudioDecoder.h>
+#include <Audio/AudioStreamService.h>
+#include <AudioAssets/SoundStreamData.h>
+#include <AudioTools/AudioEncoder.h>
+#include <AudioTools/AudioPlatformDataWriter.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
+#include <SoundGraph/SoundGraphClipStreams.h>
+#include <SoundGraph/SoundGraphInstance.h>
+#include <SoundGraph/SoundGraphProgram.h>
+#include <SoundGraph/SoundGraphProgramFormat.h>
+#include <TestSupport/Test.h>
+
+// AU10h1b sidecar clip 재생 시험이다(Docs/Design/AudioSystem 3.60.4a절): 청크 0만 상주하는 clip을
+// 쓰는 Clip Player가 청크를 기다리는 동안 무음이고 위치를 멈췄다가 한 frame도 빠뜨리지 않고 이어
+// 내는지, loop 이음매·재생 중 loop 변경·중간 시작·청크 실패·Stop 뒤 청크 놓기, 호스트가 없을 때의
+// 오류를 본다. 청크는 시험이 문을 열어 내보낸다(시간 대기 없음).
+namespace sound_graph_sidecar_clip_tests_file {
+
+using namespace rocks;
+using namespace rocks::soundgraph;
+
+namespace {
+
+constexpr uint32 SidecarFrames = 20000;
+constexpr uint32 SidecarChunkBytes = 4096;
+constexpr uint32 SidecarChunkFrames = SidecarChunkBytes / sizeof(int16);
+constexpr uint32 SidecarMaxChunks = 16;
+// 표본 값이 되풀이하는 길이다. 0인 표본이 없어 무음과 구분한다.
+constexpr uint32 SignalPeriod = 1000;
+constexpr float SignalStep = 0.9e-3f;
+constexpr float SidecarTolerance = 1.0f / 16384.0f;
+constexpr uint32 MaxSidecarBlocks = 200;
+
+float SidecarSignal(uint32 frame) noexcept {
+    return static_cast<float>(frame % SignalPeriod + 1) * SignalStep;
+}
+
+// payload 크기만 아는 읽기 경계다(청크는 호스트의 소스가 준다).
+class SizedPayload final : public SoundStreamedPayload {
+public:
+    explicit SizedPayload(uint64 bytes) noexcept : bytes_(bytes) {
+    }
+
+    uint64 Bytes() const noexcept override {
+        return bytes_;
+    }
+
+    Result<SoundPayloadRead> Read(uint64, Span<uint8>, SoundReadPriority, SoundReadCallback,
+                                  void*) noexcept override {
+        return Result<SoundPayloadRead>::Failure(ErrorCode::Unsupported);
+    }
+
+private:
+    uint64 bytes_ = 0;
+};
+
+// 청크 문과 쥔 수다.
+struct ChunkGate {
+    bool closed = false;
+    uint32 failing = SidecarMaxChunks;
+    int32 pins = 0;
+    uint32 acquires = 0;
+};
+
+class GatedSidecarSource final : public audio::AudioChunkSource {
+public:
+    GatedSidecarSource(const audio::AudioPlatformDataView& view, ChunkGate& gate) noexcept
+        : resident_(view), gate_(gate) {
+    }
+
+    audio::AudioChunkAcquire TryAcquire(uint32 index,
+                                        audio::AudioChunkUrgency urgency) noexcept override {
+        audio::AudioChunkAcquire got;
+        if (index == gate_.failing) {
+            got.error = ErrorCode::CorruptData;
+            return got;
+        }
+
+        ++gate_.acquires;
+        if (!held_[index]) {
+            held_[index] = true;
+            ++gate_.pins;
+        }
+
+        if (gate_.closed) {
+            got.status = audio::AudioChunkStatus::Pending;
+            return got;
+        }
+
+        return resident_.TryAcquire(index, urgency);
+    }
+
+    void Release(uint32 index) noexcept override {
+        if (held_[index]) {
+            held_[index] = false;
+            --gate_.pins;
+        }
+    }
+
+    void Prefetch(uint32) noexcept override {
+    }
+
+    void CancelPrefetch(uint32) noexcept override {
+    }
+
+private:
+    audio::ResidentAudioChunkSource resident_;
+    ChunkGate& gate_;
+    bool held_[SidecarMaxChunks] = {};
+};
+
+// 그래프 인스턴스가 쓰는 스트리밍 호스트와 sidecar clip 한 벌이다.
+class SidecarScene final : public SoundGraphClipStreamingHost {
+public:
+    SidecarScene() noexcept : platform_(allocator) {
+        audio::AudioStreamServiceConfig config;
+        config.maxStreams = 1;
+        config.wideStreams = 0;
+        config.mode = audio::AudioStreamServiceMode::Inline;
+        auto service = audio::AudioStreamService::TryCreate(allocator, config);
+        ready_ = service && Author();
+        if (service) {
+            service_ = Move(service.Value());
+        }
+    }
+
+    Result<UniquePtr<audio::AudioChunkSource>>
+    OpenClipChunks(Allocator& sourceAllocator,
+                   const SharedPtr<const SoundStreamData>&) noexcept override {
+        using Opened = Result<UniquePtr<audio::AudioChunkSource>>;
+        auto made = UniquePtr<GatedSidecarSource>::TryMake(sourceAllocator, view_, gate);
+        return made ? Opened::Success(UniquePtr<audio::AudioChunkSource>(Move(made.Value())))
+                    : Opened::Failure(made.Error());
+    }
+
+    audio::AudioStreamService* ClipStreamService() noexcept override {
+        return service_.Get();
+    }
+
+    SoundGraphClipStreamCounters& ClipStreamCounters() noexcept override {
+        return counters;
+    }
+
+    // OnPlay → Clip Player(시작 시각 startSeconds, loop 구간 loopStart·loopSeconds) → mono
+    // 출력이다. 입력 "Loop"·"Stop"을 둔다.
+    bool Start(bool loop, double startSeconds = 0.0, double loopStart = 0.0,
+               double loopSeconds = -1.0) noexcept {
+        SoundGraphBuilder builder(allocator);
+        SoundNodeSettings mono;
+        mono.ints[0] = 1;
+        auto player = builder.AddNode("Sound.ClipPlayer", mono);
+        auto slot = builder.AddClipSlot();
+        auto loopInput = builder.AddInput("Loop", SoundPinType::Bool, SoundValue::Bool(loop));
+        auto stopInput =
+            builder.AddInput("Stop", SoundPinType::Trigger, SoundValue::Of(SoundPinType::Trigger));
+        if (!ready_ || !player || !slot || !loopInput || !stopInput) {
+            return false;
+        }
+
+        SoundValue clip = SoundValue::Of(SoundPinType::Clip);
+        clip.intValue = static_cast<int32>(slot.Value());
+        const uint32 node = player.Value();
+        const bool ok = builder.ConnectInput(SoundGraphOnPlayInput, node, 0).IsOk() &&
+                        builder.ConnectInput(stopInput.Value(), node, 1).IsOk() &&
+                        builder.SetDefault(node, 2, clip).IsOk() &&
+                        builder.SetDefault(node, 3, SoundValue::Time(startSeconds)).IsOk() &&
+                        builder.ConnectInput(loopInput.Value(), node, 5).IsOk() &&
+                        builder.SetDefault(node, 6, SoundValue::Time(loopStart)).IsOk() &&
+                        builder.SetDefault(node, 7, SoundValue::Time(loopSeconds)).IsOk() &&
+                        builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
+                        builder.ConnectOutput(0, node, 10).IsOk() &&
+                        builder.ConnectFinished(node, 1).IsOk();
+        SoundGraphBuildError error;
+        auto built = builder.Build(allocator, error);
+        Array<uint8> bytes(allocator);
+        if (!ok || !built || !WriteSoundGraphProgram(*built.Value(), bytes)) {
+            return false;
+        }
+
+        const SoundGraphClip table[] = {SoundGraphClip{
+            SharedPtr<const SoundPcm>(), SharedPtr<const SoundGraphClipInfo>(), stream_}};
+        auto read =
+            ReadSoundGraphProgram(bytes.View(), Span<const SoundGraphClip>(table), allocator);
+        if (!read) {
+            return false;
+        }
+
+        auto made = SoundGraphInstance::TryCreate(read.Value(), SoundNodeEnvironment{}, allocator);
+        if (!made) {
+            return false;
+        }
+
+        instance = Move(made.Value());
+        return true;
+    }
+
+    Result<void> PrepareClip(SoundGraphClipStreamingHost* host) noexcept {
+        audio::AudioDecoderTable decoders;
+        if (auto builtIn = audio::RegisterBuiltInAudioDecoders(decoders); !builtIn) {
+            return builtIn;
+        }
+
+        return instance->PrepareClipStream(instance->Program().Clips()[0], decoders, host);
+    }
+
+    // 블록 하나를 내고 소리가 난 표본이 position부터 이어지는지 본다. 무음 표본 수를 더한다. 그 뒤
+    // 서비스를 한 번 돌린다.
+    void Block() noexcept {
+        instance->RenderBlock();
+        const uint32 end = instance->FinishedFrame() != NoSoundSlot ? instance->FinishedFrame()
+                                                                    : SoundGraphBlockFrames;
+        for (uint32 frame = 0; frame < SoundGraphBlockFrames; ++frame) {
+            const float sample = instance->Output(0)[frame];
+            if (sample == 0.0f) {
+                silent += frame < end ? 1u : 0u;
+                continue;
+            }
+
+            wrong += math::Abs(sample - SidecarSignal(position)) <= SidecarTolerance ? 0u : 1u;
+            ++heard;
+            ++position;
+            position = loopEnd != 0 && position == loopEnd ? loopBegin : position;
+        }
+
+        finished = finished || instance->FinishedFrame() != NoSoundSlot;
+        service_->PumpAll();
+    }
+
+    void Blocks(uint32 count) noexcept {
+        for (uint32 block = 0; block < count && !finished; ++block) {
+            Block();
+        }
+    }
+
+    // service_·instance는 allocator보다 먼저 사라진다(선언 순서).
+    SystemAllocator allocator;
+    ChunkGate gate;
+    SoundGraphClipStreamCounters counters;
+    // 다음에 들려야 할 clip frame과 loop 구간(끝 0이면 loop 아님)이다.
+    uint32 position = 0;
+    uint32 loopBegin = 0;
+    uint32 loopEnd = 0;
+    uint32 heard = 0;
+    uint32 silent = 0;
+    uint32 wrong = 0;
+    bool finished = false;
+
+private:
+    bool Author() noexcept {
+        Array<float> samples(allocator);
+        if (!samples.TryResize(SidecarFrames)) {
+            return false;
+        }
+
+        for (uint32 frame = 0; frame < SidecarFrames; ++frame) {
+            samples[frame] = SidecarSignal(frame);
+        }
+
+        audio::PlanarConstView pcm;
+        pcm.channelCount = 1;
+        pcm.frameCount = SidecarFrames;
+        pcm.channels[0] = samples.Data();
+        audio::AudioPlatformDataOptions options;
+        options.targetChunkBytes = SidecarChunkBytes;
+        audio::Pcm16AudioEncoder encoder;
+        audio::EncodedAudio encoded(allocator);
+        if (!encoder.Encode(pcm, audio::DefaultMixSampleRate, audio::DefaultAudioChannelMask(1), {},
+                            encoded) ||
+            !audio::WriteAudioPlatformData(encoded, options, platform_)) {
+            return false;
+        }
+
+        auto view = audio::AudioPlatformDataView::Parse(platform_.View());
+        if (!view || view.Value().Header().chunkCount > SidecarMaxChunks) {
+            return false;
+        }
+
+        view_ = view.Value();
+        const usize meta = view_.MetaBytes();
+        const audio::AudioChunkEntry first = view_.Chunk(0);
+        auto payload = SharedPtr<SizedPayload>::TryMake(allocator, uint64{platform_.Size() - meta});
+        if (!payload) {
+            return false;
+        }
+
+        auto stream = SoundStreamData::TryCreateStreamed(
+            allocator,
+            platform_.View().Slice(0, meta + static_cast<usize>(first.payloadOffset) +
+                                          first.payloadBytes),
+            SharedPtr<SoundStreamedPayload>(Move(payload.Value())));
+        if (!stream) {
+            return false;
+        }
+
+        stream_ = SharedPtr<const SoundStreamData>(Move(stream.Value()));
+        return true;
+    }
+
+    bool ready_ = false;
+    Array<uint8> platform_;
+    audio::AudioPlatformDataView view_;
+    SharedPtr<const SoundStreamData> stream_;
+    UniquePtr<audio::AudioStreamService> service_;
+
+public:
+    // 서비스보다 먼저 부서진다(전달기를 서비스에서 뺀다).
+    UniquePtr<SoundGraphInstance> instance;
+};
+
+} // namespace
+
+// 청크 0은 바로 나고, 다음 청크를 기다리는 동안은 무음이며 끝나지 않는다. 문을 열면 멈춘 frame부터
+// 이어져 clip 전체가 한 frame도 빠지지 않는다.
+TEST(SoundGraph_SidecarClipWaitsForChunks) {
+    SidecarScene scene;
+    REQUIRE(scene.Start(false));
+    REQUIRE(scene.PrepareClip(&scene));
+    scene.gate.closed = true;
+    scene.Blocks(20);
+    CHECK(!scene.finished && scene.wrong == 0);
+    CHECK(scene.heard > 0 && scene.heard <= SidecarChunkFrames);
+    CHECK(scene.silent == 20 * SoundGraphBlockFrames - scene.heard);
+    CHECK(scene.counters.starvedFrames == scene.silent);
+
+    scene.gate.closed = false;
+    scene.Blocks(MaxSidecarBlocks);
+    CHECK(scene.finished && scene.wrong == 0);
+    CHECK(scene.heard == SidecarFrames);
+    CHECK(scene.counters.starvedFrames == scene.silent && scene.counters.failures == 0);
+    // 끝난 뒤 서비스가 한 번 돌면 청크를 하나도 쥐지 않는다.
+    CHECK(scene.gate.pins == 0);
+}
+
+// 청크가 제때 오면 처음부터 끝까지 끊기지 않는다(링이 다음 청크를 앞서 청한다).
+TEST(SoundGraph_SidecarClipPlaysWithoutGap) {
+    SidecarScene scene;
+    REQUIRE(scene.Start(false));
+    REQUIRE(scene.PrepareClip(&scene));
+    scene.Blocks(MaxSidecarBlocks);
+    CHECK(scene.finished && scene.wrong == 0);
+    CHECK(scene.heard == SidecarFrames && scene.silent == 0);
+    CHECK(scene.counters.starvedFrames == 0 && scene.counters.failures == 0);
+}
+
+// 청크 경계와 어긋난 loop 구간도 끊기지 않고 감긴다. 재생 중 loop를 끄면 지금 위치에서 clip 끝까지
+// 간다(다시 받을 청크를 기다리는 무음은 있을 수 있다).
+TEST(SoundGraph_SidecarClipLoops) {
+    constexpr uint32 Begin = 3000;
+    constexpr uint32 Length = 5000;
+    SidecarScene scene;
+    const double rate = static_cast<double>(audio::DefaultMixSampleRate);
+    REQUIRE(scene.Start(true, 0.0, Begin / rate, Length / rate));
+    REQUIRE(scene.PrepareClip(&scene));
+    scene.loopBegin = Begin;
+    scene.loopEnd = Begin + Length;
+    scene.Blocks(100);
+    CHECK(!scene.finished && scene.wrong == 0 && scene.silent == 0);
+
+    const uint32 loopInput = scene.instance->Program().FindInput("Loop");
+    REQUIRE(scene.instance->SetValue(loopInput, SoundValue::Bool(false)));
+    const uint32 before = scene.heard;
+    const uint32 from = scene.position;
+    scene.loopEnd = 0;
+    scene.Blocks(MaxSidecarBlocks);
+    CHECK(scene.finished && scene.wrong == 0);
+    CHECK(scene.heard - before == SidecarFrames - from);
+    CHECK(scene.gate.pins == 0);
+}
+
+// 중간에서 시작하면 그 청크가 올 때까지 무음이고, 온 뒤에는 시작 위치부터 난다.
+TEST(SoundGraph_SidecarClipStartsInMiddle) {
+    constexpr uint32 From = 10000;
+    SidecarScene scene;
+    REQUIRE(scene.Start(false, From / static_cast<double>(audio::DefaultMixSampleRate)));
+    REQUIRE(scene.PrepareClip(&scene));
+    scene.position = From;
+    scene.Block();
+    CHECK(scene.heard == 0 && !scene.finished);
+    scene.Blocks(MaxSidecarBlocks);
+    CHECK(scene.finished && scene.wrong == 0);
+    CHECK(scene.heard == SidecarFrames - From);
+}
+
+// 청크를 읽지 못하면 그 앞까지 모두 내고 On Finished로 끝난다. 실패로 세고 청크를 쥐지 않는다.
+TEST(SoundGraph_SidecarClipFailure) {
+    constexpr uint32 Failing = 6;
+    SidecarScene scene;
+    REQUIRE(scene.Start(false));
+    REQUIRE(scene.PrepareClip(&scene));
+    scene.gate.failing = Failing;
+    scene.Blocks(MaxSidecarBlocks);
+    CHECK(scene.finished && scene.wrong == 0);
+    CHECK(scene.heard > (Failing - 1) * SidecarChunkFrames);
+    CHECK(scene.heard <= Failing * SidecarChunkFrames);
+    CHECK(scene.counters.failures == 1);
+    CHECK(scene.gate.pins == 0);
+}
+
+// 기다리는 중에 Stop하면 끝나고 청크를 놓는다. 인스턴스를 부수면 서비스에 전달기가 남지 않는다.
+TEST(SoundGraph_SidecarClipStopReleasesChunks) {
+    SidecarScene scene;
+    REQUIRE(scene.Start(false));
+    REQUIRE(scene.PrepareClip(&scene));
+    scene.gate.closed = true;
+    scene.Blocks(20);
+    CHECK(!scene.finished && scene.gate.pins > 0);
+    REQUIRE(scene.instance->Trigger(scene.instance->Program().FindInput("Stop")));
+    scene.Block();
+    CHECK(scene.finished);
+    CHECK(scene.gate.pins == 0);
+    CHECK(scene.ClipStreamService()->RelayCount() == 1);
+    scene.instance.Reset();
+    CHECK(scene.ClipStreamService()->RelayCount() == 0);
+}
+
+// 호스트가 없으면 준비가 Unsupported이고 재생은 시작하지 못한다.
+TEST(SoundGraph_SidecarClipNeedsHost) {
+    SidecarScene scene;
+    REQUIRE(scene.Start(false));
+    CHECK(scene.PrepareClip(nullptr).Error() == ErrorCode::Unsupported);
+    scene.Block();
+    CHECK(scene.finished && scene.heard == 0);
+}
+
+} // namespace sound_graph_sidecar_clip_tests_file

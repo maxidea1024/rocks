@@ -113,6 +113,10 @@ public:
     // InvalidArgument다. UnregisterClip은 생성기 칸에 InvalidArgument다.
     Result<UniquePtr<AudioGenerator>> UnregisterGenerator(AudioClipId clip) noexcept;
 
+    // 생성기 칸을 모두 해제하고 생성기를 부순다(묶인 voice가 있어도 — 3.60.4a절 종료). 렌더가 멈춘
+    // 뒤(장치를 닫은 뒤)에만 부르고, 그 뒤에는 이 믹서로 렌더하지 않는다.
+    void ReleaseGenerators() noexcept;
+
     // 빈 voice 슬롯을 Reserved로 잡는다. 없으면 CapacityExceeded.
     Result<AudioVoiceHandle> AcquireVoice() noexcept;
 

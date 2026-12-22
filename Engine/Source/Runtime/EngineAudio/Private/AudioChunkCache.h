@@ -219,6 +219,7 @@ public:
                                         audio::AudioChunkUrgency urgency) noexcept override;
     void Release(uint32 index) noexcept override;
     void Prefetch(uint32 index) noexcept override;
+    void CancelPrefetch(uint32 index) noexcept override;
 
 private:
     // 쥔 pin 기록의 상한이다: 연 청크, 기다리는 다음 청크, 미리 읽기, loop 이음매의 시작 청크.

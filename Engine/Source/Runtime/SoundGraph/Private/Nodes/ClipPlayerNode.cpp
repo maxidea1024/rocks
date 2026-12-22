@@ -2,6 +2,7 @@
 
 #include <Audio/ChannelMap.h>
 #include <Audio/LinearResampler.h>
+#include <Platform/Atomics.h>
 #include <Platform/Memory.h>
 #include <SoundGraph/SoundGraphClipStreams.h>
 #include <Platform/PlatformMath.h>
@@ -51,7 +52,7 @@ constexpr StringView PlayerOutputNames[audio::MaxClipChannels] = {
     "Out 0", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7"};
 
 struct ClipPlayerState {
-    // 원본 모양이다(PCM이면 pcm, 상주 압축이면 stream — 3.57.34절).
+    // 소스 모양이다(PCM이면 pcm, 압축이면 stream — 3.57.34절). stream은 재생하는 동안만 있다.
     const SoundPcm* pcm = nullptr;
     SoundGraphClipStream* stream = nullptr;
     SoundGraphClipShape shape;
@@ -183,12 +184,26 @@ bool RestartPlayerStream(ClipPlayerState& player) noexcept {
         .IsOk();
 }
 
+// 재생이 쓰던 청크를 놓는다(멈췄거나 다른 clip으로 바뀐다 — 3.60.4a절).
+void ReleasePlayerStream(ClipPlayerState& player) noexcept {
+    if (player.stream == nullptr) {
+        return;
+    }
+
+    player.stream->decoder->ReleaseChunk();
+    if (player.stream->relay != nullptr) {
+        player.stream->relay->ReleaseUnused();
+    }
+
+    player.stream = nullptr;
+}
+
 // 재생을 시작한다(clip이 없거나 비면 시작하지 않는다).
 bool StartPlayer(ClipPlayerState& player, const SoundNodeContext& context,
                  uint32 outputs) noexcept {
     const SoundGraphClip* clip = context.ClipIn(PlayerClipPin);
     const SoundGraphClipShape shape = SoundGraphClipShapeOf(clip);
-    // 상주 압축은 제어 쪽이 준비한 이 노드의 디코더가 있어야 한다(3.57.34절).
+    // 압축 clip은 제어 쪽이 준비한 이 노드의 디코더가 있어야 한다(3.57.34절).
     SoundGraphClipStream* stream =
         clip != nullptr && !clip->pcm && clip->stream && player.streams != nullptr
             ? player.streams->Find(clip, player.node)
@@ -204,6 +219,10 @@ bool StartPlayer(ClipPlayerState& player, const SoundNodeContext& context,
     if (!resampler || !audio::Make2DChannelMap(shape.channels, layout, false, player.map)) {
         player.playing = false;
         return false;
+    }
+
+    if (player.stream != stream) {
+        ReleasePlayerStream(player);
     }
 
     player.pcm = clip->pcm.Get();
@@ -270,27 +289,38 @@ void EmitPlayerCues(ClipPlayerState& player, const SoundNodeContext& context, ui
     }
 }
 
-// [from, to) 출력을 그린다. 끝나면 끝 frame을 돌려준다(아니면 to).
-// stream 링에서 needed frame을 input에 채운다(그 자리 Pump — 상주라 청크가 늘 있다). 디코더가 끝
-// (non-loop 끝)이면 모자란 뒤를 0으로 채운다. 실패면 false다.
-bool FillStreamInput(ClipPlayerState& player, uint32 needed, uint32 channels) noexcept {
+// 지금 가진 입력으로 낼 수 있는 출력 frame 수와, 그 뒤가 더 오지 않는지(디코더 실패)다.
+struct PlayerStreamSupply {
+    uint32 frames = 0;
+    bool failed = false;
+};
+
+// 링을 가득 채우고 출력 chunk 가운데 낼 수 있는 만큼을 돌려준다. 청크가 아직 없으면(sidecar)
+// chunk보다 적다. 실패해도 그 앞까지 디코드한 것은 낸다(믹서 스트림 voice와 같다).
+PlayerStreamSupply PumpPlayerStream(ClipPlayerState& player, uint32 chunk) noexcept {
+    // 조각마다 채워 다음 청크를 링 길이만큼 먼저 청한다(3.60.4a절).
     audio::AudioStreamRing& ring = *player.stream->ring;
-    audio::AudioStreamSnapshot snapshot = ring.Snapshot();
-    while (snapshot.readable < needed && snapshot.state == audio::AudioStreamState::Running) {
-        player.stream->decoder->Pump(ring);
-        const audio::AudioStreamSnapshot after = ring.Snapshot();
-        if (after.readable == snapshot.readable && after.state == snapshot.state) {
-            break;
-        }
-
-        snapshot = after;
+    player.stream->decoder->Pump(ring);
+    const audio::AudioStreamSnapshot snapshot = ring.Snapshot();
+    // clip 끝 뒤는 0 꼬리라 링을 기다리지 않는다.
+    const uint32 needed = player.resampler.InputFramesNeeded(chunk).Value();
+    const uint64 left = player.shape.frames - player.cursor;
+    const uint64 wanted = !player.loop && left < needed ? left : needed;
+    PlayerStreamSupply supply;
+    supply.frames = chunk;
+    if (snapshot.readable < wanted) {
+        supply.frames = player.resampler.OutputFramesFor(snapshot.readable, chunk);
+        supply.failed = snapshot.state != audio::AudioStreamState::Running;
     }
 
-    if (snapshot.state == audio::AudioStreamState::Failed) {
-        return false;
-    }
+    return supply;
+}
 
-    const uint32 available = snapshot.readable < needed ? snapshot.readable : needed;
+// stream 링에서 needed frame을 input에 채운다. clip 끝 뒤는 0이다.
+void FillStreamInput(ClipPlayerState& player, uint32 needed, uint32 channels) noexcept {
+    audio::AudioStreamRing& ring = *player.stream->ring;
+    const uint32 readable = ring.ReadableFrames();
+    const uint32 available = readable < needed ? readable : needed;
     audio::PlanarView view;
     view.channelCount = channels;
     view.frameCount = needed;
@@ -307,10 +337,19 @@ bool FillStreamInput(ClipPlayerState& player, uint32 needed, uint32 channels) no
             player.input[channel][frame] = 0.0f;
         }
     }
-
-    return true;
 }
 
+// 스트림 재생 누계를 더한다(호스트가 있을 때).
+void CountPlayerStream(const ClipPlayerState& player, uint32 starvedFrames,
+                       uint32 failures) noexcept {
+    if (SoundGraphClipStreamCounters* counters = player.stream->counters; counters != nullptr) {
+        platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&counters->starvedFrames,
+                                                                 starvedFrames);
+        platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&counters->failures, failures);
+    }
+}
+
+// [from, to) 출력을 그린다. 끝나면 끝 frame을 돌려준다(아니면 to).
 uint32 RenderPlayer(ClipPlayerState& player, const SoundNodeContext& context, uint32 from,
                     uint32 to, uint32 outputs) noexcept {
     const uint32 channels = player.shape.channels;
@@ -348,6 +387,23 @@ uint32 RenderPlayer(ClipPlayerState& player, const SoundNodeContext& context, ui
             finishing = true;
         }
 
+        // 청크를 기다리면 낼 수 있는 만큼만 내고 나머지는 무음이다. 위치는 소비한 만큼만 간다
+        // (UE FSoundWaveProxyReader::PopAudio — 다음 조각에서 다시 읽는다).
+        bool starved = false;
+        if (chunk > 0 && player.stream != nullptr) {
+            const PlayerStreamSupply supply = PumpPlayerStream(player, chunk);
+            if (supply.failed) {
+                CountPlayerStream(player, 0, 1);
+                finishing = true;
+            } else if (supply.frames < chunk) {
+                CountPlayerStream(player, to - from - supply.frames, 0);
+                starved = true;
+                finishing = false;
+            }
+
+            chunk = supply.frames;
+        }
+
         if (chunk > 0) {
             needed = player.resampler.InputFramesNeeded(chunk).Value();
             EmitPlayerCues(player, context, from, chunk, needed);
@@ -356,10 +412,7 @@ uint32 RenderPlayer(ClipPlayerState& player, const SoundNodeContext& context, ui
             input.frameCount = needed;
             const uint32 loopLength = player.loopEnd - player.loopBegin;
             if (player.stream != nullptr) {
-                if (!FillStreamInput(player, needed, channels)) {
-                    player.playing = false;
-                    return from;
-                }
+                FillStreamInput(player, needed, channels);
             }
 
             for (uint32 channel = 0; channel < channels; ++channel) {
@@ -415,6 +468,10 @@ uint32 RenderPlayer(ClipPlayerState& player, const SoundNodeContext& context, ui
 
                 player.cursor = player.loopBegin + (player.cursor - player.loopEnd) % loopLength;
             }
+        }
+
+        if (starved) {
+            return to;
         }
 
         from += chunk;
@@ -509,6 +566,10 @@ void ExecuteClipPlayer(void* state, const SoundNodeContext& context) noexcept {
             player.playing = false;
             FinishPlayer(onFinished, player, next);
         }
+    }
+
+    if (!player.playing) {
+        ReleasePlayerStream(player);
     }
 
     const SoundGraphClipShape& clip = player.shape;
