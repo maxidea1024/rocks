@@ -97,6 +97,8 @@ TEST(StateTreeReopenedAsset_SelectFails) {
 TEST(StateTreeReopenedAsset_Displaced) {
     ReopenTree tree;
     REQUIRE(tree.ready);
+    // 완료 전환은 다른 전환이 없을 때만 보므로 OnTick 전환으로 다시 연다.
+    REQUIRE(!tree.Goto(tree.call, Trigger::OnTick, tree.call).IsNull());
     REQUIRE(
         !tree.Goto(tree.root, Trigger::OnTick, tree.c, StateTreeTransitionPriority::High).IsNull());
     CHECK(tree.Gives("Root.C", "AE.TreeStart AG.Enter+ AG.Exit+ AE.TreeStop XT.Exit+ FT.Exit+ "

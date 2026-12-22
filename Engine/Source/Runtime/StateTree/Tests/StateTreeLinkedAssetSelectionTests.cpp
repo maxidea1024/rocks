@@ -263,7 +263,7 @@ TEST(StateTreeLinkedAsset_SelectTooManyFrames) {
         AssetRun run(tree);
         REQUIRE(run.started);
         CHECK(run.data.Template()->MaxActiveFrames() == StateTreeMaxActiveFrames);
-        CHECK(FrameCount(run) == (fits ? StateTreeMaxActiveFrames : StateTreeMaxActiveFrames - 1));
+        CHECK(FrameCount(run) == StateTreeMaxActiveFrames);
         CHECK(logs.Count(LogLevel::Error, TooManyError) == (fits ? 0u : 1u));
         CHECK(run.Stops());
     }

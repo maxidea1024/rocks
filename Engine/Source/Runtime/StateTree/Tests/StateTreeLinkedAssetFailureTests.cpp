@@ -24,18 +24,21 @@ constexpr const char* TooMuchExternalData =
     "State Tree ({Tree}) can't collect external data: more than {Views} context and external data "
     "values or {Trees} trees would share one execution context";
 
-// EnterState가 두 번째로 불릴 때 자기를 실패로 끝낸다.
+// EnterState가 두 번째로 불릴 때 자기를 실패로 끝내고 pending을 내린다.
 class SecondEnterFails final : public PropertyRefCallback {
 public:
     void Call(StateTreeExecutionContext& context, const StateTreeRuntimeNode& node,
               TestCall call) noexcept override {
         if (call == TestCall::EnterState && ++entered == 2) {
+            pending = false;
             context.FinishTask(static_cast<const StateTreeRuntimeTask&>(node),
                                StateTreeFinishTaskType::Failed);
         }
     }
 
     uint32 entered = 0;
+    // 아직 실패하지 않았다.
+    bool pending = true;
 };
 
 // 부를 때마다 같은 값을 준다. 처음 부를 때 문맥에 전환을 요청할 수 있다.
@@ -106,7 +109,11 @@ TEST(StateTreeLinkedAsset_RestartGlobalsFails) {
     REQUIRE(tree.ready);
     SecondEnterFails callback;
     tree.Get<ProbeTask>(tree.ag)->callback = &callback;
-    REQUIRE(!tree.Goto(tree.root, Trigger::OnTick, tree.call).IsNull());
+    // 완료 전환은 OnTick 전환이 없을 때만 보므로 실패한 뒤에는 막는다.
+    const ObjectHandle again = tree.Goto(tree.root, Trigger::OnTick, tree.call);
+    const ObjectHandle condition = tree.TransitionCondition(again, "TC", true);
+    REQUIRE(!condition.IsNull());
+    tree.Get<ProbeCondition>(condition)->resultSource = &callback.pending;
     REQUIRE(!tree.Goto(tree.call, Trigger::OnStateFailed, tree.c).IsNull());
     AssetRun run(tree);
     REQUIRE(run.started);
@@ -236,7 +243,8 @@ TEST(StateTreeLinkedAsset_ExternalDataLimit) {
     for (uint32 index = 0; index < Called; ++index) {
         assets[index] = tree.scene.Tree(FirstAsset + index);
         tree.Use(assets[index]);
-        REQUIRE(!tree.Root("Fight").IsNull() && NeedExternalData(tree));
+        // task가 없는 상태는 바로 끝나 뿌리로 돌아가므로 하나 둔다.
+        REQUIRE(!tree.Task(tree.Root("Fight"), "FT").IsNull() && NeedExternalData(tree));
         tree.Use(tree.host);
         calls[index] = tree.CallAsset(root, "Call", assets[index]);
         REQUIRE(!calls[index].IsNull());
@@ -271,7 +279,7 @@ TEST(StateTreeLinkedAsset_ExternalDataLimit) {
     CHECK(fresh.Tick(Step) == Status::Running);
     CHECK(fresh.ActiveStates().Frames()[1].tree != last);
     CHECK(logs.Count(LogLevel::Error, TooMuchExternalData) == 1);
-    CHECK(run.context.Stop() == Status::Stopped);
+    CHECK(fresh.Stop() == Status::Stopped);
 }
 
 } // namespace state_tree_linked_asset_failure_tests_file

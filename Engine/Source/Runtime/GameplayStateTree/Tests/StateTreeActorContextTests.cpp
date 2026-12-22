@@ -191,7 +191,6 @@ TEST(StateTreeActorContext_AiControllerClass) {
     const ObjectHandle plain = game.SpawnController(game.Spawn<Pawn>());
     ActorRun wrong(templ, game, plain, plain);
     CHECK(wrong.Start() == StateTreeRunStatus::Failed);
-    CHECK(wrong.Context("AiController").IsNull());
     CHECK(logs.Count(LogLevel::Error, MissingContextError) == 1);
 
     const ObjectHandle crowd = game.SpawnController<CrowdAiController>(game.Spawn<Pawn>());

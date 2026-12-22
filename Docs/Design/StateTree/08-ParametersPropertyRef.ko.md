@@ -318,7 +318,7 @@ StateTreeParameterRef health = StateTreeParameterRef::To<float>();
 | 시험 | 내용 |
 |---|---|
 | Core `ValueLocation_Bag*`(SR2c1) | 종류마다 load·store와 정규형(음수 좁은 정수·enum을 쓴 뒤 묶음 `GetInt64`·`PropertyBagIdentical`이 같은 값), struct 멤버 안 경로, 생성 상자 Array·`ErasedArray` 원소와 길이, 범위 밖 miss, 없는 서술 id. SR5c3: struct 멤버인 묶음 안으로 내려가기(단계·lease), 배치가 바뀌거나 빈 묶음의 miss, 실패 사유. 플래그는 용도 플래그가 있는 묶음 필드가 생길 때 시험한다 |
-| `StateTreeParameters_CompileOutdatedInstanceBag`, `StateTreeEvents_CompileReferencesThroughBags`, `StateTreeRunParallelBinding_ReadsFromParameters`(SR5c3) | 옛 배치의 묶음은 컴파일 오류이고 지금 배치면 통과, 배치가 다른 묶음 안을 가리키는 ref는 번호를 나눠 쓰지 않음, 묶음 안의 값을 소스로 읽음 |
+| `StateTreeParameters_CompileOutdatedInstanceBag`, `StateTreeEvents_CompileRejectsBagPayload`, `StateTreeRunParallelBinding_ReadsFromParameters`(SR5c3) | 옛 배치의 묶음은 컴파일 오류이고 지금 배치면 통과, 묶음이 든 struct는 event의 payload가 될 수 없음, 묶음 안의 값을 소스로 읽음 |
 | `StateTreeCopyValues_Bag*`(SR2c1) | 복사 함수를 바로 부른다(묶음이 binding root가 되는 것은 SR2c2부터다). 묶음 → C++ 멤버, C++ 멤버 → 묶음, 묶음 → 묶음의 복사 종류 전부(승격·강등 포화·weak·Soft·Class·Array·Map·Set), enum 배열의 길이와 이웃 원소 보존, Map·Set ↔ C++ Error, 할당 실패 때 대상 그대로 |
 | `StateTreeParameters_Compile*`(SR2c2) | id 규칙(빈 묶음 0 허용·0 Error·겹침), 접근 규칙 표의 줄마다 양성·음성(조상 상태의 매개변수·task, 형제 상태, 자기 상태의 task, 자기 자신), 전역 대상 Error, 출력 binding, 결정적 결과(같은 에셋 두 번) |
 | `StateTreeParameters_Global*`(SR2c2) | 기본값, Start 인자, 배치가 다른 인자(Error 뒤 기본값 — 같은 id의 옛 revision 포함), 자기 `GlobalParameters()`로 다시 시작, `SetGlobalParameters`(다음 복사부터·형식 다름·시작 전·멈춘 뒤·`TreeStart`와 전역 `EnterState` 안에서 바꾼 값을 첫 선택이 읽음), 노드 출력으로 쓰기, Stop 뒤 다시 Start하면 기본값 |

@@ -175,30 +175,26 @@ TEST(StateTreeSelectionRules_Reselected) {
     }
 }
 
-// 따라가는 전환도 그 전환의 변화 규칙으로 고른다. 새 상태 Follow가 이미 고른 Root로 간다.
+// 따라가는 전환은 지금까지 고른 경로에서 이어 간다. 거기 있는 상태로는 가지 않으므로(순환) 변화
+// 규칙과 상관없이 대상은 새로 들어간다. 활성인 A도 그렇다.
 TEST(StateTreeSelectionRules_Follow) {
-    struct Row {
-        Rules rules;
-        Change change;
-        bool changed;
-    };
-
-    for (const Row row : {Row{Rules::Default, Change::Default, false},
-                          Row{Rules::Default, Change::ForceChanged, true},
-                          Row{Rules::Default | Reselected, Change::Default, true},
-                          Row{Rules::Default | Reselected, Change::ForceSustained, false}}) {
-        RulesTree tree(row.rules);
-        REQUIRE(tree.ready);
-        const ObjectHandle follow = tree.Child(tree.root, "Follow");
-        REQUIRE(!follow.IsNull());
-        tree.Get<StateTreeState>(follow)->selectionBehavior =
-            StateTreeStateSelectionBehavior::TryFollowTransitions;
-        const ObjectHandle toRoot = tree.Goto(follow, Trigger::OnTick, tree.root);
-        REQUIRE(!toRoot.IsNull() && !tree.Goto(tree.a1, Trigger::OnTick, follow).IsNull());
-        tree.Get<StateTreeTransition>(toRoot)->reactivateTargetState = row.change;
-        CHECK(tree.Gives("Root.A.A1",
-                         row.changed ? "A1T.Exit+ AT.Exit+ RT.Exit+ RT.Enter+ AT.Enter+ A1T.Enter+"
-                                     : "A1T.Exit+ AT.Exit+ AT.Enter+ A1T.Enter+"));
+    for (const Change change : {Change::Default, Change::ForceChanged, Change::ForceSustained}) {
+        for (const bool loops : {false, true}) {
+            state_tree_test::TreeLogs logs(LogLevel::Warning);
+            LogInstallScope installed(logs.logs);
+            RulesTree tree(Rules::Default);
+            REQUIRE(tree.ready);
+            const ObjectHandle follow = tree.Child(tree.root, "Follow");
+            REQUIRE(!follow.IsNull());
+            tree.Get<StateTreeState>(follow)->selectionBehavior =
+                StateTreeStateSelectionBehavior::TryFollowTransitions;
+            const ObjectHandle next =
+                tree.Goto(follow, Trigger::OnTick, loops ? tree.root : tree.a);
+            REQUIRE(!next.IsNull() && !tree.Goto(tree.a1, Trigger::OnTick, follow).IsNull());
+            tree.Get<StateTreeTransition>(next)->reactivateTargetState = change;
+            CHECK(tree.Gives("Root.A.A1", loops ? "" : "A1T.Exit+ AT.Exit+ AT.Enter+ A1T.Enter+"));
+            CHECK(logs.CountContaining(LogLevel::Warning, "loop detected") == (loops ? 1u : 0u));
+        }
     }
 }
 
