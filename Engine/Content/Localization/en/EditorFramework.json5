@@ -476,6 +476,9 @@
     "Shell.Home.CurrentVersion": {
       "source": "Current"
     },
+    "Shell.Home.LoadOnStartup": {
+      "source": "Load on Startup"
+    },
     "Shell.Home.MyProjects": {
       "source": "My Projects"
     },
@@ -930,6 +933,21 @@
     },
     "Shell.Sparks.RetiredOne": {
       "source": "Stable ID retired"
+    },
+    "Shell.StartupProject.HomePanel": {
+      "source": "Home Panel"
+    },
+    "Shell.StartupProject.HomePanelToolTip": {
+      "source": "Start with the home panel"
+    },
+    "Shell.StartupProject.MostRecentProject": {
+      "source": "Most Recent Project"
+    },
+    "Shell.StartupProject.MostRecentProjectToolTip": {
+      "source": "Start with the project opened last"
+    },
+    "Shell.StartupProject.SaveFailed": {
+      "source": "The startup setting could not be saved"
     },
     "Shell.Status.Ready": {
       "source": "Ready"
