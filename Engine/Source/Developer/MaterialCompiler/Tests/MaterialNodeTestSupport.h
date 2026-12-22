@@ -3,23 +3,32 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
 #include <MaterialCompiler/MaterialLoweringContext.h>
 #include <MaterialCompiler/MaterialNodeModule.h>
 #include <MaterialSchema/Nodes/Constants/Constant4Properties.generated.h>
 #include <MaterialSchema/Nodes/Constants/Constant4Properties.h>
 #include <MaterialSchema/Nodes/Constants/ConstantProperties.generated.h>
 #include <MaterialSchema/Nodes/Constants/ConstantProperties.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.h>
 #include <MaterialSchema/Nodes/Switches/StaticSwitchProperties.generated.h>
 #include <MaterialSchema/Nodes/Switches/StaticSwitchProperties.h>
 #include <NodeGraph/NodePropertyReader.h>
 
 // 모듈이 등록하는 머티리얼 노드의 시험용 묶음이다(Docs/Design/Terrain 14.6.1절). 공개
-// API(MaterialLoweringContext)만 써서 만든 노드 셋이다. 속성은 엔진 노드의 속성 struct를 빌린다.
+// API(MaterialLoweringContext)만 써서 만든 노드 다섯이다. 속성은 엔진 노드의 속성 struct를 빌린다.
 //
 // - Test.WeightedBlend: layer를 weight로 섞는다. 속성 constant의 r·g·b·a가 layer 0–3의
 //   weight이고, 음수면 그 layer의 핀이 없고 0이면 핀은 있지만 쓰지 않는다. 수와 속성 집합을 받는다.
 // - Test.Choose: 속성 defaultValue가 참이면 First, 아니면 Second를 고른다.
 // - Test.Checker: 텍스처 좌표(속성 r이 채널)로 산술 함수를 모두 지나는 스칼라를 낸다.
+// - Test.WeightsOutput: 입력 수가 변하는 사용자 출력이다. 속성 layers의 원소마다 핀 Weight<번호>가
+//   있고, visible이 거짓인 원소가 있으면 속성 검사가 오류를 낸다.
+// - Test.GlowOutput: 입력이 정해진 사용자 출력이다: Color(필수), Strength(기본 1), Shift(없으면
+//   만들지 않는다).
 namespace material_node_test_support {
 
 using namespace rocks;
@@ -28,6 +37,9 @@ using namespace rocks::material;
 inline constexpr StringView WeightedBlendType = "Test.WeightedBlend";
 inline constexpr StringView ChooseType = "Test.Choose";
 inline constexpr StringView CheckerType = "Test.Checker";
+inline constexpr StringView WeightsOutputType = "Test.WeightsOutput";
+inline constexpr StringView GlowOutputType = "Test.GlowOutput";
+inline constexpr StringView HiddenWeightMessage = "Weight layer is hidden.";
 inline constexpr StringView LayerPinKeys[MaxIrComponents] = {"Layer0", "Layer1", "Layer2",
                                                              "Layer3"};
 
@@ -256,6 +268,73 @@ inline Result<void> LowerChecker(MaterialLoweringContext& context) noexcept {
     return failure ? context.Output("Result", result) : Move(failure);
 }
 
+inline Result<void> WeightsOutputPins(const nodegraph::DynamicPinsInput& input,
+                                      nodegraph::PinList& out) noexcept {
+    SystemAllocator scratch;
+    auto reader = nodegraph::NodePropertyReader::Open(scratch, input.node.properties.bytes.View(),
+                                                      GeneratedType<LayerStackDefaults>::Schema());
+    if (!reader) {
+        return Result<void>::Failure(reader.Error());
+    }
+
+    auto layers =
+        reader.Value().OpenStructArray("layers", GeneratedType<LayerStackLayer>::Schema());
+    if (!layers) {
+        return Result<void>::Failure(layers.Error());
+    }
+
+    for (usize index = 0; index < layers.Value().Count(); ++index) {
+        StringBuilder<> text(scratch);
+        text << "Weight" << static_cast<uint32>(index);
+        if (auto status = text.Status(); !status) {
+            return status;
+        }
+
+        auto key = input.names.TryIntern(text.View());
+        if (!key) {
+            return Result<void>::Failure(key.Error());
+        }
+
+        nodegraph::PinDescriptor pin =
+            nodegraph::InputPin(key.Value(), ToPinTypeId(MaterialPinType::Numeric), "Weight");
+        pin.valuePolicy = nodegraph::PinValuePolicy::Hidden;
+        if (auto added = out.Add(pin); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+inline Result<void> CheckWeightsOutput(MaterialLoweringContext& context) noexcept {
+    auto properties = context.Properties();
+    if (!properties || properties.Value() == nullptr) {
+        return properties ? Result<void>::Success() : Result<void>::Failure(properties.Error());
+    }
+
+    auto layers =
+        properties.Value()->OpenStructArray("layers", GeneratedType<LayerStackLayer>::Schema());
+    if (!layers) {
+        return Result<void>::Failure(layers.Error());
+    }
+
+    for (usize index = 0; index < layers.Value().Count(); ++index) {
+        auto layer = layers.Value().Element(index);
+        auto visible =
+            layer ? layer.Value().ReadBool("visible", true) : Result<bool>::Failure(layer.Error());
+        if (!visible) {
+            return Result<void>::Failure(visible.Error());
+        }
+
+        if (!visible.Value()) {
+            return context.Error(MaterialDiagnosticCode::InvalidProperty, StringView(),
+                                 HiddenWeightMessage);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 inline constexpr MaterialPinDefinition TestResultPins[] = {
     MaterialOutput("Result", MaterialPinType::Any, "Result"),
 };
@@ -282,19 +361,62 @@ inline constexpr MaterialNodeDefinition TestNodes[] = {
         .Pins(TestCheckerPins)
         .Menu("Checker", "Test", "", "Calculates a pattern from a texture coordinate."),
 };
-inline constexpr Span<const MaterialNodeDefinition> TestNodeLists[] = {TestNodes};
+inline constexpr MaterialPinDefinition TestGlowPins[] = {
+    MaterialInput("Color", MaterialPinType::Float3, "Color", {}, MaterialPinFlags::HideValue),
+    MaterialInput("Strength", MaterialPinType::Float1, "Strength", {}, MaterialPinFlags::HideValue),
+    MaterialInput("Shift", MaterialPinType::Float2, "Shift", {}, MaterialPinFlags::HideValue),
+};
+inline constexpr MaterialNodeDefinition TestWeightsNode =
+    MaterialNode(WeightsOutputType)
+        .Properties(&GeneratedType<LayerStackDefaults>::Schema)
+        .DynamicPins(&WeightsOutputPins)
+        .Menu("Weights Output", "Test", "", "Outputs one weight per layer.");
+inline constexpr MaterialNodeDefinition TestGlowNode =
+    MaterialNode(GlowOutputType)
+        .Pins(TestGlowPins)
+        .Menu("Glow Output", "Test", "", "Outputs a glow color.");
+inline constexpr MaterialNodeDefinition TestOutputNodes[] = {TestWeightsNode, TestGlowNode};
+inline constexpr MaterialCustomOutputInput TestGlowInputs[] = {
+    MaterialRequiredOutputInput("Color", 3),
+    MaterialOutputInput("Strength", 1, 1.0f),
+    MaterialOptionalOutputInput("Shift", 2),
+};
+
+// Test.WeightsOutput의 출력 정의다.
+constexpr MaterialCustomOutputKind TestWeightsKind(
+    MaterialCustomOutputMissing missing,
+    MaterialCustomOutputFrequency frequency = MaterialCustomOutputFrequency::Pixel) noexcept {
+    return MaterialDynamicCustomOutput(WeightsOutputType, "TestWeights", "TESTWEIGHTS", 1, missing,
+                                       frequency);
+}
+
+// Test.GlowOutput의 출력 정의다.
+constexpr MaterialCustomOutputKind TestGlowKind(
+    MaterialCustomOutputFrequency frequency = MaterialCustomOutputFrequency::Pixel) noexcept {
+    return MaterialCustomOutput(GlowOutputType, "TestGlow", "TESTGLOW", TestGlowInputs, frequency);
+}
+
+inline constexpr MaterialCustomOutputKind TestOutputs[] = {
+    TestWeightsKind(MaterialCustomOutputMissing::Zero), TestGlowKind()};
+inline constexpr MaterialOutputCheck TestOutputChecks[] = {
+    {WeightsOutputType, &CheckWeightsOutput},
+};
+// 값을 내는 노드만이다(출력 노드가 없는 등록을 보는 시험).
+inline constexpr Span<const MaterialNodeDefinition> TestValueLists[] = {TestNodes};
+inline constexpr Span<const MaterialNodeDefinition> TestNodeLists[] = {TestNodes, TestOutputNodes};
 inline constexpr MaterialLoweringEntry TestLoweringEntries[] = {
     {WeightedBlendType, &LowerWeightedBlend, true},
     {ChooseType, &LowerChoose, true},
     {CheckerType, &LowerChecker},
 };
-inline constexpr MaterialLoweringTable TestLowerings{TestLoweringEntries};
+inline constexpr MaterialLoweringTable TestLowerings{TestLoweringEntries, TestOutputChecks};
 
 // 시험 노드 묶음이다. RegisterMaterialNodes에 넘긴다.
 inline MaterialNodeModuleDesc TestNodeModule(ModuleLease lease = {}) noexcept {
     MaterialNodeModuleDesc desc;
     desc.name = "TestNodes";
     desc.definitions = TestNodeLists;
+    desc.customOutputs = TestOutputs;
     desc.lowerings = &TestLowerings;
     desc.lease = Move(lease);
     return desc;

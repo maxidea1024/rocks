@@ -1,5 +1,6 @@
 #include "../../MaterialCompiler/Tests/MaterialGraphFixture.h"
 #include "../../MaterialCompiler/Tests/MaterialMathGraph.h"
+#include "../../MaterialCompiler/Tests/MaterialNodeTestSupport.h"
 
 #include <MaterialCompiler/MaterialConstants.h>
 #include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
@@ -16,8 +17,8 @@
 
 // 번역 너겟 시험이다(Docs/Design/MaterialSystem 12.8절 MS3c "번역 너겟", MS-T1·MS-T5 번역 부분):
 // 같은 그래프는 같은 키(노드 저장 순서와 무관), 그래프·기본 속성·static 값·번역 대상·custom 속성
-// 표를 바꾸면 다른 키, 파라미터 기본값·static 값의 정규형 밖 칸만 바꾸면 같은 키다. static
-// parameterId가 겹치거나 NamePool이 다르면 InvalidArgument다. 값은 왕복이 같은 byte이고 손상(머리·
+// 테이블을 바꾸면 다른 키, 파라미터 기본값·static 값의 정규형 밖 칸만 바꾸면 같은 키다. static
+// parameterId가 겹치거나 NamePool이 다르면 InvalidArgument다. 값은 왕복이 같은 byte이고 손상(헤더·
 // part id·잘린 part·의미 범위)은 CorruptData, 셰이더 집합 id는 같은 값에서 같고 IR 값 번호에
 // 무관하며 layout 모양에 따라 바뀌고 묶음 id는 0이 아니다.
 using namespace rocks;
@@ -36,7 +37,12 @@ constexpr float SecondDefault = 0.75f;
 
 struct KeyEnv {
     explicit KeyEnv(TranslatorEnv& env) noexcept
-        : catalog(env.allocator, env.names), sources(env.allocator),
+        : KeyEnv(env, SharedPtr<const MaterialNodeSnapshot>()) {
+    }
+
+    // nodes의 노드로 키를 만든다.
+    KeyEnv(TranslatorEnv& env, SharedPtr<const MaterialNodeSnapshot> nodes) noexcept
+        : catalog(env.allocator, env.names, Move(nodes)), sources(env.allocator),
           ready(catalog.Initialize().IsOk()) {
     }
 
@@ -225,7 +231,7 @@ TEST(MaterialCook_TranslationKeyInvalidation) {
         KeyOf(env, keys, first.document, masked, Span<const MaterialStaticParameterValue>(twice, 2))
             .Error() == ErrorCode::InvalidArgument);
 
-    // custom 속성 표: 넘기면 내장 표("builtin")와 다른 키다.
+    // custom 속성 테이블: 넘기면 내장 테이블("builtin")와 다른 키다.
     MaterialAttributeTable attributes(env.allocator);
     MaterialTranslationKeyDesc withTable;
     withTable.catalog = &keys.catalog;
@@ -247,6 +253,62 @@ TEST(MaterialCook_TranslationKeyInvalidation) {
     mismatched.catalog = &foreign;
     mismatched.attributes = nullptr;
     CHECK(ComputeMaterialTranslationKey(mismatched).Error() == ErrorCode::InvalidArgument);
+}
+
+// 등록한 사용자 출력의 정의가 바뀌면 그 노드를 쓰는 그래프의 키만 바뀐다(지형 14.6.1절).
+TEST(MaterialCook_TranslationKeyFollowsOutputDefinition) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture glowing(env);
+    glowing.Add(material_node_test_support::GlowOutputType);
+    GraphFixture other(env);
+    AddConstant(other, 0.5f);
+    REQUIRE(glowing.ready && other.ready);
+    const auto keyWith = [&](const MaterialCustomOutputKind& glow, GraphFixture& fixture) noexcept {
+        const MaterialCustomOutputKind outputs[] = {
+            material_node_test_support::TestWeightsKind(MaterialCustomOutputMissing::Zero), glow};
+        MaterialNodeLibrary library(env.allocator);
+        MaterialNodeModuleDesc desc = material_node_test_support::TestNodeModule();
+        desc.customOutputs = outputs;
+        auto registered = RegisterMaterialNodes(Move(desc), library);
+        auto nodes = library.Current();
+        if (!registered || !nodes) {
+            return ContentHash{};
+        }
+
+        KeyEnv keys(env, nodes.Value());
+        auto key = keys.ready ? KeyOf(env, keys, fixture.document, Traits())
+                              : Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
+        return key ? key.Value() : ContentHash{};
+    };
+    const MaterialCustomOutputKind base = material_node_test_support::TestGlowKind();
+    const ContentHash first = keyWith(base, glowing);
+    CHECK(!(first == ContentHash{}));
+    CHECK(keyWith(base, glowing) == first);
+    const ContentHash unrelated = keyWith(base, other);
+    CHECK(!(unrelated == ContentHash{}));
+
+    MaterialCustomOutputKind variants[] = {base, base, base, base, base};
+    variants[0].name = "TestGlare";
+    variants[1].defineName = "TESTGLARE";
+    variants[2].frequency = MaterialCustomOutputFrequency::Vertex;
+    MaterialCustomOutputInput narrow[3];
+    MaterialCustomOutputInput brighter[3];
+    for (usize index = 0; index < 3; ++index) {
+        narrow[index] = base.inputs[index];
+        brighter[index] = base.inputs[index];
+    }
+
+    narrow[2].width = 1;
+    brighter[1].fallback[0] = 2.0f;
+    variants[3].inputs = narrow;
+    variants[4].inputs = brighter;
+    for (const MaterialCustomOutputKind& variant : variants) {
+        const ContentHash changed = keyWith(variant, glowing);
+        CHECK(!(changed == ContentHash{}));
+        CHECK(!(changed == first));
+        CHECK(keyWith(variant, other) == unrelated);
+    }
 }
 
 // 값 왕복·손상·셰이더 집합 id다.
@@ -374,7 +436,7 @@ TEST(MaterialCook_TranslationValueRoundTrip) {
     CHECK(ReadMaterialTranslationNugget(parts.View(), read).Error() == ErrorCode::CorruptData);
     parts[0].id = 0;
 
-    // 손상: 머리 버전, 잘린 part, part 수.
+    // 손상: 헤더 버전, 잘린 part, part 수.
     parts[0].bytes[0] ^= 0xffu;
     CHECK(ReadMaterialTranslationNugget(parts.View(), read).Error() == ErrorCode::CorruptData);
     parts[0].bytes[0] ^= 0xffu;
@@ -467,7 +529,7 @@ TEST(MaterialCook_TranslationValueOriginsAndArtifact) {
     CHECK(artifact.layoutSignature == layout.Value());
     CHECK(!artifact.traits.IsEmpty());
 
-    // 구조 검증: 표 크기 안이면 통과, 파라미터 표가 작으면 CorruptData다.
+    // 구조 검증: 테이블 크기 안이면 통과, 파라미터 테이블이 작으면 CorruptData다.
     CHECK(ValidateMaterialArtifact(artifact, MaterialArtifactTables{ParameterSlot + 1, 0, 0, 0}));
     CHECK(ValidateMaterialArtifact(artifact, MaterialArtifactTables{ParameterSlot, 0, 0, 0})
               .Error() == ErrorCode::CorruptData);
@@ -479,7 +541,7 @@ TEST(MaterialCook_TranslationValueOriginsAndArtifact) {
               (void)probe.steps.TryPushBack(select);
           }) == ErrorCode::CorruptData);
 
-    // links에 없음 표지가 있으면 InvalidArgument다.
+    // links에 없음 마커가 있으면 InvalidArgument다.
     const uint32 missingLinks[] = {NoMaterialReference};
     MaterialArtifactLinks missing;
     missing.parameters = missingLinks;
@@ -585,7 +647,8 @@ TEST(MaterialCook_ArtifactFromHandValue) {
 
     const MaterialArtifactTables tables{DoubleParameterIndex + 1, MaterialTextureIndex + 1, 0, 0};
     CHECK(ValidateMaterialArtifact(artifact, tables));
-    // 손상: Double 명령의 칸이 Value, TextureSize 아닌 명령이 Texture를 읽음, 텍스처 번호가 표 밖.
+    // 손상: Double 명령의 칸이 Value, TextureSize 아닌 명령이 Texture를 읽음, 텍스처 번호가 테이블
+    // 밖.
     artifact.constants[0].kind = MaterialConstantSlotKind::Value;
     CHECK(ValidateMaterialArtifact(artifact, tables).Error() == ErrorCode::CorruptData);
     artifact.constants[0].kind = MaterialConstantSlotKind::DoubleTile;
@@ -634,7 +697,8 @@ TEST(MaterialCook_ArtifactFromHandValue) {
 }
 
 // 파라미터 키 순서(12.8절 MS3d3 리뷰 반영): 소유 → parameterId → scope 종류 → layer → callPath
-// 사전 순(앞부분이 같으면 짧은 쪽 먼저). 부품 비교는 키 비교와 같고, 표 검증은 정렬·유일을 본다.
+// 사전 순(앞부분이 같으면 짧은 쪽 먼저). 부품 비교는 키 비교와 같고, 테이블 검증은 정렬·유일을
+// 본다.
 TEST(MaterialCook_ParameterKeyOrder) {
     SystemAllocator allocator;
     const auto make = [&](uint8 owner, uint8 parameter, ParameterScopeKind kind,

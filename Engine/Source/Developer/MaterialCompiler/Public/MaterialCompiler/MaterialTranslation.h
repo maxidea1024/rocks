@@ -21,7 +21,7 @@ namespace rocks::material {
 struct MaterialTranslation {
     explicit MaterialTranslation(Allocator& allocator) noexcept
         : module(allocator), diagnostics(allocator), userSceneTextures(allocator),
-          customOutputs(allocator), dependencies(allocator), reachedUnknownNodes(allocator) {
+          dependencies(allocator), reachedUnknownNodes(allocator) {
     }
 
     MaterialTranslation(const MaterialTranslation&) = delete;
@@ -38,9 +38,6 @@ struct MaterialTranslation {
     uint32 shadingModels = 0;
     // 표면 저장 배치다(6.11절 LS-G3 — 예산 루프 결과, traits.surface로 간다).
     MaterialSurfaceLayout surfaceLayout{};
-    // 결과가 있는 custom 출력 이름이다(6.11절 MS2d3 표 순서 — 8.3절 MaterialShaderTraits 거르기).
-    // 정적 원문이다.
-    Array<StringView> customOutputs;
     // RVT 출력 노드의 연결된 속성 비트다(UE RuntimeVirtualTextureOutputAttributeMask —
     // ERuntimeVirtualTextureAttributeType 순서 BaseColor 0·Normal 1·Roughness 2·Specular 3·Mask 4·
     // Mask4 5·WorldHeight 6·Displacement 7, 6.11절 MS2d3). 0이면 RVT 출력이 없다.
@@ -55,7 +52,7 @@ struct MaterialTranslation {
     // false). 생성 원문 IRIS_NORMAL·traits와 같은 값이다.
     bool irisNormal = false;
     // texcoord를 조작할 수 있는 노드를 번역했다(UE bPotentiallyManipulateTexCoords —
-    // TextureCoordinate 노드, Coordinates를 이은 이름 있는 텍스처 parameter 표본. 광원 함수 atlas
+    // TextureCoordinate 노드, Coordinates를 이은 이름 있는 텍스처 parameter 샘플. 광원 함수 atlas
     // 호환 판정 재료 — Renderer 32.14.7절 RS9e4).
     bool manipulatesTexCoords = false;
     // Forward+ screen-space 반사 설정을 읽었는가와 그 값이다(Renderer 34.2절 RS10d — 읽으면 생성

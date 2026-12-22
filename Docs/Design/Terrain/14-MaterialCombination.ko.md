@@ -170,7 +170,8 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - 등록 검사(실패면 아무것도 바뀌지 않는다):
   - 정의마다 `MaterialNodeCatalog::Register`와 같은 검사. 같은 함수를 함께 쓴다.
   - 종류 이름이 이미 있으면 AlreadyExists(대소문자를 구분하지 않는다. 내장도 포함한다).
-  - 상태가 Implemented인 정의에 lowering도 사용자 출력도 없거나, 정의에 없는 종류의 lowering·사용자 출력이 있으면 InvalidArgument.
+  - 상태가 Implemented인 정의에 lowering도 사용자 출력도 없거나, 둘이 함께 있거나, 정의에 없는 종류의 lowering·사용자 출력이 있으면 InvalidArgument.
+  - 사용자 출력은 아래 "사용자 출력"의 규칙을 지킨다. 어기면 InvalidArgument, 이름이 다른 묶음이나 내장 출력과 겹치면 AlreadyExists.
   - 종류 이름의 접두사가 `Material.`이면 InvalidArgument(내장 전용).
   - 같은 종류의 lowering이 둘이거나 함수가 비었거나, `eagerInputs`가 정의의 정적 입력 핀이 아니거나 `lazyInputs` 없이 있으면 InvalidArgument.
 - 모듈은 첫 쿠킹 pass 전에 등록을 끝낸다. 노드를 하나라도 등록하면 모든 머티리얼의 설정 키가 바뀐다. 그래서 머티리얼을 쿠킹하는 프로그램(에디터, Commandlet, `SandboxSource`)은 같은 모듈을 올려야 같은 키를 얻는다. 지형 모듈을 올리는 자리는 TN5c에서 정한다.
@@ -236,23 +237,25 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 **사용자 출력.** 비공개 `CustomOutputKind`·`CustomOutputInput`을 공개 `MaterialCustomOutputKind`·`MaterialCustomOutputInput`(MaterialSchema)으로 옮기고 묶음에 싣는다.
 
 - 입력 개수가 변하는 출력을 더한다: `dynamicInputs = true`면 `inputs`는 비고, 동적 입력 핀의 순서가 출력 번호다. 폭은 `dynamicWidth`다. 연결이 없을 때의 동작은 `dynamicMissing`이 정한다: `Error`("Input missing" — UE PhysicalMaterialOutput), `Zero`(상수 0 — UE GrassOutput), `Skip`(함수를 내지 않는다). UE `GetNumOutputs`가 `Inputs.Num()`인 두 노드가 이 꼴이다.
-- 출력 노드는 lowering 함수를 부르지 않는다. 속성을 검사해야 하는 출력("Physical material not set.")을 위해 `MaterialLoweringTable`에 `outputChecks{ type, fn }`를 둔다. 번역기는 그 출력을 번역하기 전에 한 번 부르고, 함수는 같은 공개 문맥으로 진단만 남긴다.
-- 두 노드는 `{ 에셋, 입력 }` 배열을 갖는다. 그래서 `assetReferences`가 struct 배열 필드의 원소 필드도 가리킬 수 있게 한다(`field = "types[].grass"` 꼴. 등록 검사와 참조 수집이 같은 해석 함수를 쓴다). 새 참조 역할은 그 에셋을 만드는 단계에서 더한다.
+- 출력 노드는 lowering 함수를 부르지 않는다. 속성을 검사해야 하는 출력("Physical material not set.")을 위해 `MaterialLoweringTable`에 `outputChecks{ type, fn }`를 둔다. 번역기는 그 출력을 번역하기 전에 한 번 부르고(정점 빈도여서 문맥이 둘이어도 한 번), 함수는 같은 공개 문맥으로 진단만 남긴다.
+- 정의의 규칙: 노드의 입력 핀 전부를 `inputs`에 한 번씩 적는다. 빠진 핀은 이어도 조용히 버려지기 때문이다. 출력 핀은 둘 수 없다. `dynamicInputs`는 노드에 `dynamicPins`가 있는 것과 같아야 한다. 폭은 1–4다. `normalRoot`(대표 노멀 순환 검사)는 내장 출력만 쓴다.
+- 상태가 PrerequisiteMissing인 등록한 출력 노드는 번역하지 않고 그 노드 위치에 PrerequisiteMissing 오류를 낸다.
+- 두 노드는 `{ 에셋, 입력 }` 배열을 갖는다. 그래서 `assetReferences`가 struct 배열 필드의 원소 필드도 가리킬 수 있게 한다(`field = "types[].grass"` 꼴. 등록 검사와 참조 수집이 같은 해석 함수 `ResolveMaterialAssetReference`를 쓴다). 속성 schema에는 원소 struct의 타입 번호만 있으므로 선언이 `elementSchema`로 원소 schema를 함께 준다. 새 참조 역할은 그 에셋을 만드는 단계에서 더한다.
 - 결과 slot, 출력 이름과 `defineName`, IR 위치의 동적 핀 이름은 IR 모듈이 글을 소유한다. 번역 결과가 스냅숏(모듈 메모리)보다 오래 살 수 있기 때문이다. 동적 출력은 번역 중에 `<이름><번호>`를 만들어야 하므로 정적 문자열로는 부족하다.
-- 번역기는 쓴 출력을 IR 모듈의 `customOutputs`(`{ name, defineName, frequency, count }`)에 적고, 생성 코드는 전체 테이블이 아니라 이 목록을 돈다. 순서는 내장 테이블 순, 그다음 종류 이름 순이다. 그래서 등록이 없으면 생성되는 HLSL byte가 지금과 같다. `MaterialShaderTraitsBuilder`도 이 목록을 읽는다(정의의 `inputs`를 보면 동적 출력이 빠진다). 표면 변환이 `inputs[0]`을 읽는 자리는 내장 출력만 본다.
+- 번역기는 쓴 출력을 IR 모듈의 `customOutputs`(`{ name, defineName, frequency, count }`)에 적고, 생성 코드는 전체 테이블이 아니라 이 목록을 돈다. 번역 결과의 이름 목록 `MaterialTranslation::customOutputs`는 없애고 모두 이 목록을 읽는다. 순서는 내장 테이블 순, 그다음 종류 이름 순이다. 그래서 등록이 없으면 생성되는 HLSL byte가 지금과 같다. `MaterialShaderTraitsBuilder`도 이 목록을 읽는다(정의의 `inputs`를 보면 동적 출력이 빠진다). 표면 변환이 `inputs[0]`을 읽는 자리는 내장 출력만 본다.
 - 등록한 출력이 하나라도 있을 때만 목록을 IR 해시에 넣는다(Custom 함수 테이블과 같은 방식). 내장만 쓰는 머티리얼의 `irHash`는 너겟에 저장된 값과 같아야 한다.
 - 등록한 출력의 정의(이름, define, 빈도, 폭, 필수 여부, 동적 규칙)는 서명으로 만들어 번역 키와 설정 키에 모두 쓴다. 출력 정의만 바뀌어도 옛 결과를 쓰지 않는다.
-- 출력 이름과 `defineName`은 스냅숏 전체에서 하나여야 한다. 동적 출력의 이름은 숫자로 끝날 수 없다(`Foo`의 10번과 `Foo1`의 0번이 겹친다). 둘 다 등록 검사다.
+- 출력 이름과 `defineName`은 스냅숏 전체에서 하나여야 한다(대소문자를 구분하지 않는다). 둘 다 ASCII 식별자이고 숫자로 끝날 수 없다(`Foo`의 10번과 `Foo1`의 0번이 겹친다). 정적 출력에도 같은 규칙을 쓴다. 등록 검사다.
 - 같은 출력 종류의 노드가 둘이면 내장과 같은 진단이다.
 - 표면에서 유도하는 출력(`SurfaceCustomOutputs`)과 속성 집합 칸의 출력(`AttributeCustomOutputs`)은 내장 출력만 본다.
 
 **모듈이 없을 때.** 지금 규칙 그대로다: 속성 byte를 보존하고, 살아 있으면 V12 쿠킹 오류다. 에셋 hook이 모르는 노드를 만나면 그 노드의 에셋 참조를 알 수 없으므로 저장 때 Warning을 낸다(의존이 빠진 채 저장되는 것을 숨기지 않는다). 모르는 노드가 하나라도 있으면 참조 동기화(`SyncMaterialReferences`)는 참조를 더하기만 하고 지우지 않는다. 지우면 모듈 없이 저장한 것만으로 그 노드가 쓰던 텍스처 의존이 사라진다. 모듈이 있을 때 다시 저장하면 정확한 목록이 된다. `Graph.Reroute`처럼 NodeGraph가 정의한 공용 종류는 모르는 노드가 아니다.
 
-**시험.** 시험 노드 네 개(`Test.WeightedBlend` 변하는 핀·속성 집합·늦은 입력, `Test.Choose` 늦은 입력, `Test.Checker` UV와 상수, `Test.WeightsOutput` 동적 사용자 출력)와 등록 도우미를 헤더 하나(`MaterialCompiler/Tests/MaterialNodeTestSupport.h`)에 둔다. 에디터 시험은 다른 실행 파일이라 따로 컴파일하는 소스를 두지 않는다. 키·쿠킹·에디터 시험은 다른 모듈의 시험 지원 헤더처럼 상대 경로로 include한다.
+**시험.** 시험 노드 다섯 개(`Test.WeightedBlend` 변하는 핀·속성 집합·늦은 입력, `Test.Choose` 늦은 입력, `Test.Checker` UV와 상수, `Test.WeightsOutput` 동적 사용자 출력, `Test.GlowOutput` 정적 사용자 출력)와 등록 도우미를 헤더 하나(`MaterialCompiler/Tests/MaterialNodeTestSupport.h`)에 둔다. 에디터 시험은 다른 실행 파일이라 따로 컴파일하는 소스를 두지 않는다. 키·쿠킹·에디터 시험은 다른 모듈의 시험 지원 헤더처럼 상대 경로로 include한다.
 
 | 항목 | 단언 |
 | --- | --- |
-| 등록 | 이름 충돌·`Material.` 접두사·짝 없는 lowering·숫자로 끝나는 동적 출력 이름이 각각 실패하고 revision이 그대로. 성공하면 revision +1, 해제하면 다시 +1. 해제는 할당 실패 allocator에서도 성공 |
+| 등록 | 이름 충돌·`Material.` 접두사·짝 없는 lowering·숫자로 끝나는 출력 이름이 각각 실패하고 revision이 그대로. 성공하면 revision +1, 해제하면 다시 +1. 해제는 할당 실패 allocator에서도 성공 |
 | 스냅숏 | 세는 lease를 쓴다. 해제한 뒤에도 옛 스냅숏으로 번역이 됨. 마지막 사본이 없어질 때 lease 0. 그때 시험이 정의 메모리를 덮어쓰고, 그 전에 만든 번역 결과(slot·출력 이름·진단 위치)를 읽어도 값이 맞음 |
 | 번역 | 네 노드의 IR과 생성 HLSL. 동적 출력 12개 가운데 하나를 연결하지 않아도 번호가 밀리지 않고 `dynamicMissing` 셋이 각각 맞음 |
 | 늦은 입력 | `Test.Choose`에서 고르지 않은 쪽의 오류 노드가 진단되지 않고, 고르는 쪽을 바꾸면 같은 노드가 진단됨. 쓰지 않는 layer의 텍스처가 sampler 수에 들어가지 않음 |

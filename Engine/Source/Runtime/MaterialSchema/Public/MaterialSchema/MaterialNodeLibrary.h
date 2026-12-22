@@ -50,7 +50,11 @@ public:
     // 묶음을 더한다. 실패하면 아무것도 바뀌지 않는다. 오류:
     // - InvalidArgument: 이름이나 정의가 비었음, 정의가 MaterialNodeCatalog::Register의 정의 검사를
     //   지나지 못함, 종류 이름의 접두사가 "Material."임(엔진 노드 전용), 묶음 안 종류 이름 중복.
-    // - AlreadyExists: 다른 묶음에 같은 종류 이름이 있음(ASCII 대소문자를 구분하지 않는다).
+    // - InvalidArgument(사용자 출력): 정의에 없는 종류, 한 종류에 출력 둘, 이름이나 defineName이
+    //   숫자로 끝나지 않는 식별자가 아님, 묶음 안 이름 중복, 노드의 입력 핀과 출력 입력이 하나씩
+    //   맞지 않음, 노드에 출력 핀이 있음, 성분 수가 1–4가 아님, normalRoot(엔진 노드 전용).
+    // - AlreadyExists: 다른 묶음에 같은 종류 이름, 사용자 출력 이름 또는 defineName이 있음(ASCII
+    //   대소문자를 구분하지 않는다).
     // - 할당 실패.
     Result<MaterialNodeRegistration> Register(MaterialNodeGroup group) noexcept;
 

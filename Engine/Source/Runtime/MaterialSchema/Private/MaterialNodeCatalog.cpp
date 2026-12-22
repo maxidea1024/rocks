@@ -1,7 +1,7 @@
 #include "MaterialNodeValidation.h"
 
 #include <Core/Move.h>
-#include <MaterialSchema/MaterialAssetReference.generated.h>
+#include <MaterialSchema/MaterialAssetReferencePath.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <Meta/TypeSchema.h>
@@ -62,18 +62,6 @@ bool IsTextField(const TypeSchema& schema, StringView name) noexcept {
     for (const FieldSchema& field : schema.fields) {
         if (SameText(field.name, name)) {
             return field.value.kind == ValueKind::Utf8String || field.value.kind == ValueKind::Name;
-        }
-    }
-
-    return false;
-}
-
-// 에셋 참조 선언의 대상 필드인가: 최상위 MaterialAssetReference struct 필드다.
-bool IsAssetReferenceField(const TypeSchema& schema, StringView name) noexcept {
-    for (const FieldSchema& field : schema.fields) {
-        if (SameText(field.name, name)) {
-            return field.value.kind == ValueKind::Struct &&
-                   field.value.type == GeneratedType<MaterialAssetReference>::Schema().id;
         }
     }
 
@@ -189,7 +177,8 @@ Result<void> detail::ValidateNodeDefinition(const MaterialNodeDefinition& defini
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 에셋 참조 선언은 속성의 최상위 MaterialAssetReference 필드이고 같은 필드는 한 번이다.
+    // 에셋 참조 선언은 속성(또는 그 struct 배열의 원소)의 MaterialAssetReference 필드이고 같은
+    // 필드는 한 번이다.
     if (!definition.assetReferences.IsEmpty()) {
         if (definition.propertiesSchema == nullptr) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -198,7 +187,7 @@ Result<void> detail::ValidateNodeDefinition(const MaterialNodeDefinition& defini
         const TypeSchema& schema = definition.propertiesSchema();
         const Span<const MaterialAssetReferenceField> references = definition.assetReferences;
         for (usize index = 0; index < references.Size(); ++index) {
-            if (!IsAssetReferenceField(schema, references[index].field) ||
+            if (!ResolveMaterialAssetReference(schema, references[index]) ||
                 static_cast<uint8>(references[index].role) >
                     static_cast<uint8>(LastMaterialAssetReferenceRole)) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);

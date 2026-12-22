@@ -34,6 +34,30 @@ FindInGroup(Span<const Span<const MaterialNodeDefinition>> definitions, StringVi
     return nullptr;
 }
 
+// 이름이나 정의 이름이 kind와 겹치는 첫 출력이다.
+const MaterialCustomOutputKind* FindOutputName(Span<const MaterialCustomOutputKind> outputs,
+                                               const MaterialCustomOutputKind& kind) noexcept {
+    for (const MaterialCustomOutputKind& other : outputs) {
+        if (detail::SameNodeKey(other.name, kind.name) ||
+            detail::SameNodeKey(other.defineName, kind.defineName)) {
+            return &other;
+        }
+    }
+
+    return nullptr;
+}
+
+const MaterialCustomOutputKind* FindOutputType(Span<const MaterialCustomOutputKind> outputs,
+                                               StringView type) noexcept {
+    for (const MaterialCustomOutputKind& kind : outputs) {
+        if (detail::SameNodeKey(kind.type, type)) {
+            return &kind;
+        }
+    }
+
+    return nullptr;
+}
+
 // 묶음 혼자서 볼 수 있는 검사다.
 Result<void> ValidateGroup(const MaterialNodeGroup& group) noexcept {
     usize count = 0;
@@ -52,6 +76,16 @@ Result<void> ValidateGroup(const MaterialNodeGroup& group) noexcept {
         }
     }
 
+    for (const MaterialCustomOutputKind& kind : group.customOutputs) {
+        const MaterialNodeDefinition* definition = FindInGroup(group.definitions, kind.type);
+        // 앞에서 같은 종류나 이름이 먼저 찾아지면 중복이다.
+        if (definition == nullptr || !detail::IsValidCustomOutput(kind, *definition) ||
+            FindOutputType(group.customOutputs, kind.type) != &kind ||
+            FindOutputName(group.customOutputs, kind) != &kind) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     return group.name.IsEmpty() || count == 0 ? Result<void>::Failure(ErrorCode::InvalidArgument)
                                               : Result<void>::Success();
 }
@@ -65,6 +99,17 @@ MaterialNodeSnapshot::MaterialNodeSnapshot(Allocator& allocator, uint64 revision
 const MaterialNodeDefinition* MaterialNodeSnapshot::Find(StringView type) const noexcept {
     for (const MaterialNodeGroup& group : groups_) {
         if (const MaterialNodeDefinition* found = FindInGroup(group.definitions, type)) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+const MaterialCustomOutputKind*
+MaterialNodeSnapshot::FindRegisteredCustomOutput(StringView type) const noexcept {
+    for (const MaterialNodeGroup& group : RegisteredGroups()) {
+        if (const MaterialCustomOutputKind* found = FindOutputType(group.customOutputs, type)) {
             return found;
         }
     }
@@ -160,8 +205,9 @@ Result<SharedPtr<const MaterialNodeSnapshot>> MaterialNodeLibrary::Current() noe
     }
 
     // 용량을 미리 잡았으므로 아래 추가는 실패하지 않는다.
-    (void)groups.TryPushBack(
-        MaterialNodeGroup{BuiltinGroupName, BuiltinMaterialNodeGroups(), nullptr, ModuleLease()});
+    (void)groups.TryPushBack(MaterialNodeGroup{BuiltinGroupName, BuiltinMaterialNodeGroups(),
+                                               BuiltinMaterialCustomOutputs(), nullptr,
+                                               ModuleLease()});
     for (const Entry& entry : entries_) {
         (void)groups.TryPushBack(entry.group);
     }
@@ -196,6 +242,17 @@ Result<MaterialNodeRegistration> MaterialNodeLibrary::Register(MaterialNodeGroup
                 if (taken) {
                     return Outcome::Failure(ErrorCode::AlreadyExists);
                 }
+            }
+        }
+
+        for (const MaterialCustomOutputKind& kind : group.customOutputs) {
+            bool taken = FindOutputName(BuiltinMaterialCustomOutputs(), kind) != nullptr;
+            for (const Entry& entry : entries_) {
+                taken = taken || FindOutputName(entry.group.customOutputs, kind) != nullptr;
+            }
+
+            if (taken) {
+                return Outcome::Failure(ErrorCode::AlreadyExists);
             }
         }
 

@@ -1198,20 +1198,15 @@ Result<void> WriteNodeDefinitions(NuggetKeyWriter& writer,
         count += list.Size();
     }
 
-    const auto write = [&](const material::MaterialNodeDefinition& definition) noexcept {
-        writer.WriteString(definition.type);
-        writer.WriteU32(definition.schemaVersion);
-        writer.WriteU32(definition.loweringVersion);
-    };
     writer.WriteList(count);
     for (const Span<const material::MaterialNodeDefinition> list : builtin) {
         for (const material::MaterialNodeDefinition& definition : list) {
-            write(definition);
+            WriteMaterialNodeSignature(writer, nodes, definition);
         }
     }
 
     for (const material::MaterialNodeDefinition* definition : registered) {
-        write(*definition);
+        WriteMaterialNodeSignature(writer, nodes, *definition);
     }
 
     return Result<void>::Success();

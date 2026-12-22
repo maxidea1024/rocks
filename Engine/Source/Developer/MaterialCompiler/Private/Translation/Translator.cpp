@@ -15,7 +15,6 @@
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <Platform/Memory.h>
 
-#include "CustomOutputTable.h"
 #include "LoweringContext.h"
 #include "LoweringTable.h"
 #include "SurfaceShadingModels.h"
@@ -229,7 +228,8 @@ Translator::Translator(Allocator& allocator, const MaterialTranslationInput& inp
       results_(allocator), collections_(allocator), samplers_(allocator), deferred_(allocator),
       surfaces_(allocator), attributeEntries_(allocator), attributeRanges_(allocator),
       attributeOutputs_(allocator), aggregateLayouts_(allocator), aggregateSlots_(allocator),
-      aggregateRecords_(allocator), aggregateValues_(allocator), defines_(allocator) {
+      aggregateRecords_(allocator), aggregateValues_(allocator), defines_(allocator),
+      customOutputs_(allocator), slotTexts_(allocator) {
 }
 
 const nodegraph::GraphNode* Translator::FindNode(Guid id) const noexcept {
@@ -2153,7 +2153,6 @@ Result<void> Translator::Run() noexcept {
     out_.module.Clear();
     out_.diagnostics.items.Clear();
     out_.userSceneTextures.Clear();
-    out_.customOutputs.Clear();
     out_.virtualTextureOutputMask = 0;
     out_.decalWrites = 0;
     out_.clearCoatBottomNormal = false;
@@ -2417,26 +2416,8 @@ Result<void> Translator::Run() noexcept {
         return defined;
     }
 
-    // 결과가 있는 custom 출력 이름이다(테이블 순서 — 6.11절 MS2d3).
-    out_.customOutputs.Clear();
-    for (const CustomOutputKind& kind : CustomOutputKinds()) {
-        for (const IrResult& result : out_.module.Results()) {
-            const bool custom = result.entry == IrEntry::CustomOutput ||
-                                result.entry == IrEntry::CustomOutputVertex ||
-                                result.entry == IrEntry::CustomOutputVertexPrevious;
-            bool owned = false;
-            for (const CustomOutputInput& input : kind.inputs) {
-                owned = owned || result.slot == input.slot;
-            }
-
-            if (custom && owned) {
-                if (auto added = out_.customOutputs.TryPushBack(kind.name); !added) {
-                    return added;
-                }
-
-                break;
-            }
-        }
+    if (auto recorded = RecordCustomOutputs(); !recorded) {
+        return recorded;
     }
 
     // 규칙은 Surface 영역 고전 모델의 것이다(decal 등 다른 영역은 shading model과 무관하다 — UE도

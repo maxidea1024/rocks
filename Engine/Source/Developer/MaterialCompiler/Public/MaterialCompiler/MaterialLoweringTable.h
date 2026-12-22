@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Span.h>
 #include <MaterialCompiler/MaterialLoweringEntry.h>
+#include <MaterialCompiler/MaterialOutputCheck.h>
 
 namespace rocks::material {
 
@@ -26,6 +27,8 @@ namespace rocks::material {
 // 수명: 배열과 이름은 등록한 모듈의 정적 data다.
 struct MaterialLoweringTable {
     Span<const MaterialLoweringEntry> entries;
+    // 사용자 출력 노드의 속성 검사다(필요한 종류만).
+    Span<const MaterialOutputCheck> outputChecks = {};
 };
 
 } // namespace rocks::material

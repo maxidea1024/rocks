@@ -1,6 +1,9 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
+#include <Core/Optional.h>
 #include <Material/MaterialGraphReferences.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
+#include <MaterialSchema/MaterialAssetReferencePath.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
@@ -24,24 +27,70 @@ Result<void> Add(Array<MaterialGraphReference>& out, MaterialAssetReferenceRole 
         MaterialGraphReference{role, AssetId{id}, node, field, parameterDefault});
 }
 
-// 그래프 노드 하나가 참조하는 에셋 id다(field는 MaterialAssetReference 칸 — 읽지 못하면 null,
-// 번역이 진단한다). 오류: 할당 실패.
-Result<AssetId> NodeAssetReference(const nodegraph::GraphNode& node, const TypeSchema& schema,
-                                   StringView field) noexcept {
+// owner의 MaterialAssetReference 칸 field의 에셋 id다(읽지 못하면 null — 번역이 진단한다). 오류:
+// 할당 실패.
+Result<Guid> ReadReference(nodegraph::NodePropertyReader& owner, StringView field) noexcept {
+    auto reference =
+        owner.OpenStruct(field, GeneratedType<material::MaterialAssetReference>::Schema());
+    auto id = reference ? reference.Value().ReadGuid("assetId", Guid{})
+                        : Result<Guid>::Failure(reference.Error());
+    return id || id.Error() == ErrorCode::OutOfMemory ? Move(id) : Result<Guid>::Success(Guid{});
+}
+
+// 참조 선언 하나가 가리키는 에셋을 out에 더한다. 배열이면 원소마다이고, 읽지 못하는 속성은 건너뛴다
+// (번역이 진단한다). 오류: 할당 실패.
+Result<void> DeclaredReferences(const nodegraph::GraphNode& node, const TypeSchema& schema,
+                                const material::MaterialAssetReferenceField& declared,
+                                bool parameterDefault,
+                                Array<MaterialGraphReference>& out) noexcept {
+    const auto skip = [](ErrorCode error) noexcept {
+        return error == ErrorCode::OutOfMemory ? Result<void>::Failure(error)
+                                               : Result<void>::Success();
+    };
+    // 등록 검사를 지난 선언이라 늘 있다.
+    const Optional<material::MaterialAssetReferencePath> path =
+        material::ResolveMaterialAssetReference(schema, declared);
+    if (!path) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     SystemAllocator scratch;
     auto reader =
         nodegraph::NodePropertyReader::Open(scratch, node.properties.bytes.View(), schema);
-    auto reference = reader ? reader.Value().OpenStruct(
-                                  field, GeneratedType<material::MaterialAssetReference>::Schema())
-                            : Result<nodegraph::NodePropertyReader>::Failure(reader.Error());
-    auto id = reference ? reference.Value().ReadGuid("assetId", Guid{})
-                        : Result<Guid>::Failure(reference.Error());
-    if (!id) {
-        return id.Error() == ErrorCode::OutOfMemory ? Result<AssetId>::Failure(id.Error())
-                                                    : Result<AssetId>::Success(AssetId{});
+    if (!reader) {
+        return skip(reader.Error());
     }
 
-    return Result<AssetId>::Success(AssetId{id.Value()});
+    if (path->list.IsEmpty()) {
+        auto id = ReadReference(reader.Value(), path->field);
+        return id ? Add(out, declared.role, id.Value(), node.id, declared.field, parameterDefault)
+                  : Result<void>::Failure(id.Error());
+    }
+
+    auto list = reader.Value().OpenStructArray(path->list, declared.elementSchema());
+    if (!list) {
+        return skip(list.Error());
+    }
+
+    for (usize index = 0; index < list.Value().Count(); ++index) {
+        auto element = list.Value().Element(index);
+        if (!element) {
+            return skip(element.Error());
+        }
+
+        auto id = ReadReference(element.Value(), path->field);
+        if (!id) {
+            return Result<void>::Failure(id.Error());
+        }
+
+        if (auto added =
+                Add(out, declared.role, id.Value(), node.id, declared.field, parameterDefault);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // 파라미터 노드가 이름(parameterName)을 가졌는가(이름이 빈 파라미터 샘플은 보통 샘플이다 — UE
@@ -191,12 +240,6 @@ Result<void> CollectMaterialGraphReferences(const material::MaterialNodeSnapshot
                 const material::MaterialNodeDefinition& definition = *declared.definition;
                 for (const material::MaterialAssetReferenceField& field :
                      definition.assetReferences) {
-                    auto asset =
-                        NodeAssetReference(node, definition.propertiesSchema(), field.field);
-                    if (!asset) {
-                        return Result<void>::Failure(asset.Error());
-                    }
-
                     bool parameterDefault = false;
                     if (material::HasNodeFlag(definition.flags,
                                               material::MaterialNodeFlags::Parameter)) {
@@ -214,8 +257,8 @@ Result<void> CollectMaterialGraphReferences(const material::MaterialNodeSnapshot
                         parameterDefault = named.Value();
                     }
 
-                    if (auto added = Add(out, field.role, asset.Value().value, node.id, field.field,
-                                         parameterDefault);
+                    if (auto added = DeclaredReferences(node, definition.propertiesSchema(), field,
+                                                        parameterDefault, out);
                         !added) {
                         return added;
                     }

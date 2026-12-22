@@ -20,7 +20,7 @@
 #include <MaterialSchema/MaterialOutputPins.h>
 
 #include "AggregateLayout.h"
-#include "CustomOutputKind.h"
+#include "CustomOutputState.h"
 #include <NodeGraph/GraphFlatten.h>
 #include "FunctionOverrideHit.h"
 #include "FunctionSignature.h"
@@ -448,14 +448,30 @@ private:
     Result<void> TranslateCustomOutputs() noexcept;
     // 노드 하나의 custom 출력 결과다(빈도의 문맥마다 그 입력을 번역한다).
     Result<void> TranslateCustomOutput(const nodegraph::GraphNode& node,
-                                       const CustomOutputKind& kind) noexcept;
+                                       CustomOutputState& state) noexcept;
+    // 문맥 하나에서 정적 입력마다, 동적 입력 핀마다 결과를 낸다.
+    Result<void> TranslateStaticOutputs(LoweringContext& context,
+                                        const CustomOutputState& state) noexcept;
+    Result<void> TranslateDynamicOutputs(LoweringContext& context,
+                                         CustomOutputState& state) noexcept;
+    // 종류마다의 상태를 만든다(엔진 노드, 그다음 등록한 노드).
+    Result<void> PrepareCustomOutputs() noexcept;
+    // 지금 문맥의 결과 하나를 넣는다(float4로 맞춘다). node는 맞추는 값의 원인 위치다.
+    Result<void> AddCustomOutput(const CustomOutputState& state, usize index, IrValueId value,
+                                 Guid node) noexcept;
+    // 번호 index의 결과 slot "<이름><번호>"이다. 번역기가 갖는다.
+    Result<StringView> CustomOutputSlot(const CustomOutputState& state, usize index) noexcept;
+    // 모듈에 결과가 있는 출력의 목록을 모듈에 적는다(BuildIrModule·AddDefines 뒤).
+    Result<void> RecordCustomOutputs() noexcept;
+    // 선행이 없어 번역하지 않는 출력 노드의 진단이다. 뿌리 노드라 자리 값이 결과에 닿지 않는다.
+    Result<void> ReportMissingOutput(Guid node, MaterialPrerequisite prerequisite) noexcept;
     // 출력 노드 속성 집합의 custom 속성 칸이 주는 출력이다(6.12절 MS2e1).
-    Result<void> AttributeCustomOutputs(Span<const bool> present) noexcept;
+    Result<void> AttributeCustomOutputs() noexcept;
     // 노드가 없는 종류에 뿌리 표면이 주는 출력이다.
-    Result<void> SurfaceCustomOutputs(Span<const bool> present) noexcept;
+    Result<void> SurfaceCustomOutputs() noexcept;
     // 노드 속성이 정하는 정의를 모은다(VolumetricAdvanced·EmptySpaceSkipping).
     Result<void> CustomOutputDefines(const nodegraph::GraphNode& node,
-                                     const CustomOutputKind& kind) noexcept;
+                                     const MaterialCustomOutputKind& kind) noexcept;
     // 대표 노멀 경로에 PixelNormal이 닿으면 순환 오류다(6.11절 — UE HT:11784–11787보다 넓다).
     Result<void> CheckNormalCycle() noexcept;
     // 결과에서 닿는 값에 묶인 지연 진단을 낸다(6.10절 MS2c4).
@@ -701,6 +717,9 @@ private:
     bool modelsKnown_ = false;
     // 노드 속성이 정하는 생성 원문 정의다.
     Array<IrDefine> defines_;
+    // 사용자 출력 종류마다의 상태와 결과 slot의 글이다.
+    Array<CustomOutputState> customOutputs_;
+    IrTextPool slotTexts_;
     // 출력 노드다(Run 동안).
     const nodegraph::GraphNode* outputNode_ = nullptr;
     // 출력 노드 Surface 핀이 연결됐는가다(UE FrontMaterial 연결 — 5.6.1절).

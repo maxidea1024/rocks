@@ -1215,7 +1215,7 @@ Result<material::MaterialNodeRegistration>
 RegisterPassNodes(StringView name, Span<const Span<const material::MaterialNodeDefinition>> lists,
                   ModuleLease lease = {}) noexcept {
     return material::MaterialNodeLibrary::Get().Register(
-        material::MaterialNodeGroup{name, lists, nullptr, Move(lease)});
+        material::MaterialNodeGroup{name, lists, {}, nullptr, Move(lease)});
 }
 
 ContentHash SettingsKeyOf(const CookProcessor& processor, Allocator& allocator) noexcept {
@@ -1291,6 +1291,26 @@ TEST(MaterialCook_ProcessorSettingsKeyFollowsNodes) {
         REQUIRE(newer);
         CHECK(!(SettingsKeyOf(processor, allocator) == forward));
     }
+}
+
+// 설정 키는 등록한 사용자 출력의 정의도 담는다: 연결 없는 핀의 규칙만 바뀌어도 다시 쿠킹한다.
+TEST(MaterialCook_ProcessorSettingsKeyFollowsOutputDefinition) {
+    SystemAllocator allocator;
+    const shader::ShaderFormatFacts facts[] = {Facts("TEST_PC", shader::ShaderPlatformClassPc)};
+    const MaterialCookProcessor processor(allocator, facts, nullptr);
+    const auto keyWith = [&](material::MaterialCustomOutputMissing missing) noexcept {
+        const material::MaterialCustomOutputKind outputs[] = {
+            material_node_test_support::TestWeightsKind(missing),
+            material_node_test_support::TestGlowKind()};
+        material::MaterialNodeModuleDesc desc = material_node_test_support::TestNodeModule();
+        desc.customOutputs = outputs;
+        auto registered = material::RegisterMaterialNodes(Move(desc));
+        CHECK(registered.IsOk());
+        return SettingsKeyOf(processor, allocator);
+    };
+    const ContentHash zero = keyWith(material::MaterialCustomOutputMissing::Zero);
+    CHECK(keyWith(material::MaterialCustomOutputMissing::Zero) == zero);
+    CHECK(!(keyWith(material::MaterialCustomOutputMissing::Skip) == zero));
 }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -1402,6 +1422,49 @@ TEST(MaterialCook_ProcessorCooksRegisteredNode) {
     processor.EndPass();
     CHECK(!first.sink.Bytes().IsEmpty());
     CHECK(SameBytes(first.sink.Bytes(), second.sink.Bytes()));
+}
+#endif
+
+#if ROCKS_WITH_EDITOR_DATA
+// 등록한 사용자 출력이 있는 머티리얼의 쿠킹이다(지형 14.6.1절): 출력이 쿠킹 데이터에 들어가고, 출력
+// 정의만 바뀌어도 결과가 달라진다. 같은 정의면 같은 byte다.
+TEST(MaterialCook_ProcessorCooksRegisteredOutput) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    CookOut plain(scene.env.allocator);
+    REQUIRE(scene.Cook(plain));
+    constexpr Guid GlowNodeId{0x474c4f57ull, 1};
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            return scene.AddNode<material::ConstantProperties>(
+                       value.graph, GlowNodeId, material_node_test_support::GlowOutputType,
+                       nullptr) &&
+                   scene.Connect(value.graph, ParameterNodeId, "Result", GlowNodeId, "Color");
+        }));
+    const auto cookWith = [&](const material::MaterialCustomOutputKind& glow,
+                              CookOut& out) noexcept {
+        const material::MaterialCustomOutputKind outputs[] = {
+            material_node_test_support::TestWeightsKind(
+                material::MaterialCustomOutputMissing::Zero),
+            glow};
+        material::MaterialNodeModuleDesc desc = material_node_test_support::TestNodeModule();
+        desc.customOutputs = outputs;
+        auto registered = material::RegisterMaterialNodes(Move(desc));
+        return registered && scene.Cook(out).IsOk() && !out.sink.Bytes().IsEmpty();
+    };
+    const material::MaterialCustomOutputKind glow = material_node_test_support::TestGlowKind();
+    material::MaterialCustomOutputKind renamed = glow;
+    renamed.name = "TestGlare";
+    renamed.defineName = "TESTGLARE";
+    CookOut first(scene.env.allocator);
+    CookOut again(scene.env.allocator);
+    CookOut other(scene.env.allocator);
+    REQUIRE(cookWith(glow, first));
+    REQUIRE(cookWith(glow, again));
+    REQUIRE(cookWith(renamed, other));
+    CHECK(SameBytes(first.sink.Bytes(), again.sink.Bytes()));
+    CHECK(!SameBytes(first.sink.Bytes(), plain.sink.Bytes()));
+    CHECK(!SameBytes(first.sink.Bytes(), other.sink.Bytes()));
 }
 #endif
 

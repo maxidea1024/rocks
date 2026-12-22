@@ -15,6 +15,7 @@
 #include "MaterialGraphFixture.h"
 #include "MaterialMemorySources.h"
 #include "MaterialNodeTestSupport.h"
+#include "MaterialRegisteredEnv.h"
 
 // 모듈이 등록한 노드의 번역 시험이다(Docs/Design/Terrain 14.6.1절): 정의와 lowering의 짝 검사, 공개
 // 문맥의 산술·속성 섞기가 엔진 노드와 같은 IR을 냄, 늦은 입력, 속성 집합 입력 판정, 도달 판정, 동적
@@ -36,53 +37,6 @@ constexpr Guid RegisteredTextureA{0x524547ull, 1};
 constexpr Guid RegisteredTextureB{0x524547ull, 2};
 constexpr Guid RegisteredFunctionId{0x524547ull, 3};
 constexpr Guid RegisteredFunctionOutputId{0x524547ull, 4};
-
-// 시험 노드를 등록한 라이브러리와 그 노드가 든 카탈로그다.
-struct RegisteredEnv {
-    explicit RegisteredEnv(ModuleLease lease = {}) noexcept : library(env.allocator) {
-        auto registered = RegisterMaterialNodes(TestNodeModule(Move(lease)), library);
-        if (!registered) {
-            return;
-        }
-
-        registration = Move(registered.Value());
-        auto current = library.Current();
-        if (!current) {
-            return;
-        }
-
-        nodes = Move(current.Value());
-        ready = env.ready;
-        for (const MaterialNodeGroup& group : nodes->RegisteredGroups()) {
-            ready =
-                ready &&
-                env.catalog.RegisterGroups(env.registry, env.schema, group.definitions, {})
-                    .IsOk() &&
-                env.catalog.RegisterGroups(env.registry, env.functionSchema, group.definitions, {})
-                    .IsOk();
-        }
-    }
-
-    MaterialTranslationInput InputOf(GraphFixture& fixture,
-                                     const MaterialTraitsDesc& traits) noexcept {
-        MaterialTranslationInput input{fixture.document, env.catalog, env.names,
-                                       traits,           TestAssetId, {}};
-        input.nodes = nodes.Get();
-        return input;
-    }
-
-    bool Translate(GraphFixture& fixture, MaterialTranslation& out,
-                   const MaterialTraitsDesc& traits = Traits()) noexcept {
-        return fixture.ready &&
-               TranslateMaterial(env.allocator, InputOf(fixture, traits), out).IsOk();
-    }
-
-    TranslatorEnv env;
-    MaterialNodeLibrary library;
-    MaterialNodeRegistration registration;
-    SharedPtr<const MaterialNodeSnapshot> nodes;
-    bool ready = false;
-};
 
 Guid AddWeighted(GraphFixture& fixture, LinearColor weights) noexcept {
     Constant4Properties properties;
@@ -133,7 +87,7 @@ const nodegraph::GraphDiagnostic* FirstError(const MaterialTranslation& out) noe
 // 등록 실패 하나가 InvalidArgument이고 라이브러리가 그대로인가다.
 bool RejectsLowerings(
     MaterialNodeLibrary& library, Span<const MaterialLoweringEntry> entries,
-    Span<const Span<const MaterialNodeDefinition>> lists = TestNodeLists) noexcept {
+    Span<const Span<const MaterialNodeDefinition>> lists = TestValueLists) noexcept {
     const uint64 before = library.Revision();
     const MaterialLoweringTable table{entries};
     MaterialNodeModuleDesc desc;

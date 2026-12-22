@@ -28,12 +28,12 @@ bool IsTranslucentOnlyBlend(BlendMode mode) noexcept {
 
 // SingleLayerWater shading model 비트다(Renderer 14.2절 번호 — RenderData ShadingModel).
 constexpr uint32 SingleLayerWaterModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
-// first person custom 출력 이름이다(6.11절 MS2d3 표 — UE HasFirstPersonOutput).
+// first person custom 출력 이름이다(6.11절 MS2d3 테이블 — UE HasFirstPersonOutput).
 constexpr StringView FirstPersonOutputName = "FirstPersonOutput";
 // usedSceneTextures 비트 수다(UE UsedSceneTextures u32 — 그 위 id는 사용자 scene texture).
 constexpr uint64 SceneTextureMaskBits = 32;
 
-// 문맥 값 표 번호다(Extern 즉시값 [0]). 없으면 어떤 번호와도 맞지 않는 값이다.
+// 문맥 값 테이블 번호다(Extern 즉시값 [0]). 없으면 어떤 번호와도 맞지 않는 값이다.
 uint64 ContextValueIndex(StringView name) noexcept {
     const MaterialContextValue* value = FindMaterialContextValue(name);
     return value == nullptr ? NumericLimits<uint64>::Max()
@@ -138,8 +138,8 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     // 메시 위치를 바꿀 수 있는가다(UE MaterialMayModifyMeshPosition — WPO·PDO·first person 출력,
     // displacement는 아직 lowering하지 않는다).
     bool firstPerson = false;
-    for (StringView name : translation.customOutputs) {
-        firstPerson = firstPerson || name == FirstPersonOutputName;
+    for (const IrCustomOutput& output : module.CustomOutputs()) {
+        firstPerson = firstPerson || output.name == FirstPersonOutputName;
     }
 
     const bool movesMesh = out.usesWpo || out.usesPdo || firstPerson;
@@ -188,9 +188,9 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
                       ? quality
                       : MaterialQualityLevel::None;
     out.customOutputs.Clear();
-    for (StringView name : translation.customOutputs) {
+    for (const IrCustomOutput& output : module.CustomOutputs()) {
         String text(out.customOutputs.GetAllocator());
-        if (auto assigned = text.TryAssign(name); !assigned) {
+        if (auto assigned = text.TryAssign(output.name); !assigned) {
             return assigned;
         }
 

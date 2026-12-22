@@ -226,9 +226,7 @@ Result<void> WriteNodeTypes(NuggetKeyWriter& writer,
 
     writer.WriteList(picked.Size());
     for (const material::MaterialNodeDefinition* definition : picked) {
-        writer.WriteString(definition->type);
-        writer.WriteU32(definition->schemaVersion);
-        writer.WriteU32(definition->loweringVersion);
+        WriteMaterialNodeSignature(writer, desc.catalog->Nodes(), *definition);
     }
 
     return Result<void>::Success();
@@ -443,6 +441,36 @@ WriteMaterialAttributeSignature(NuggetKeyWriter& writer,
     }
 
     return Result<void>::Success();
+}
+
+void WriteMaterialNodeSignature(NuggetKeyWriter& writer,
+                                const material::MaterialNodeSnapshot& nodes,
+                                const material::MaterialNodeDefinition& definition) noexcept {
+    writer.WriteString(definition.type);
+    writer.WriteU32(definition.schemaVersion);
+    writer.WriteU32(definition.loweringVersion);
+    const material::MaterialCustomOutputKind* output =
+        nodes.FindRegisteredCustomOutput(definition.type);
+    if (output == nullptr) {
+        return;
+    }
+
+    writer.WriteString(output->name);
+    writer.WriteString(output->defineName);
+    writer.WriteU32(static_cast<uint32>(output->frequency));
+    writer.WriteBool(output->dynamicInputs);
+    writer.WriteU32(output->dynamicWidth);
+    writer.WriteU32(static_cast<uint32>(output->dynamicMissing));
+    writer.WriteList(output->inputs.Size());
+    for (const material::MaterialCustomOutputInput& input : output->inputs) {
+        writer.WriteString(input.key);
+        writer.WriteU32(input.width);
+        writer.WriteBool(input.hasDefault);
+        writer.WriteBool(input.required);
+        for (float component : input.fallback) {
+            writer.WriteF32(component);
+        }
+    }
 }
 
 Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept {

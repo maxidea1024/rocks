@@ -39,6 +39,10 @@ public:
     // 종류 이름의 정의다(ASCII 대소문자를 구분하지 않는다 — NamePool 비교 규칙). 없으면 null이다.
     const MaterialNodeDefinition* Find(StringView type) const noexcept;
 
+    // 등록한 묶음(엔진 노드 제외)에 있는 종류 type의 사용자 출력이다. 없으면 null이다. 번역 키와
+    // 설정 키가 출력 정의를 쓸 때 부른다.
+    const MaterialCustomOutputKind* FindRegisteredCustomOutput(StringView type) const noexcept;
+
 private:
     friend class MaterialNodeLibrary;
 

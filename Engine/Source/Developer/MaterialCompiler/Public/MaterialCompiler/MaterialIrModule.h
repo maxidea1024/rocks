@@ -8,8 +8,10 @@
 #include <Core/Text/StringView.h>
 #include <MaterialCompiler/MaterialIrBuilder.h>
 #include <MaterialCompiler/MaterialIrCollection.h>
+#include <MaterialCompiler/MaterialIrCustomOutput.h>
 #include <MaterialCompiler/MaterialIrCustomTable.h>
 #include <MaterialCompiler/MaterialIrDefine.h>
+#include <MaterialCompiler/MaterialIrTextPool.h>
 #include <MaterialSchema/MaterialContextFeature.h>
 #include <MaterialSchema/MaterialContextValue.h>
 
@@ -25,7 +27,7 @@
 //   const ContentHash hash = module.Hash();
 namespace rocks::material {
 
-// 진입점이다(7.3절 함수 표 순서).
+// 진입점이다(7.3절 함수 테이블 순서).
 enum class IrEntry : uint8 {
     Vertex = 0,
     VertexPrevious = 1,
@@ -45,8 +47,9 @@ enum class IrEntry : uint8 {
 // 진입점 수다(마지막 값 + 1).
 inline constexpr uint32 IrEntryCount = 11;
 
-// 진입점 결과 칸 하나다. slot은 출력 핀 키(정적 원문 — 예: "WorldPositionOffset")다. 한 모듈 안에서
-// (entry, slot)은 유일하다.
+// 진입점 결과 칸 하나다. slot은 출력 핀 키(예: "WorldPositionOffset")나 사용자 출력의
+// "<이름><번호>"다. 한 모듈 안에서 (entry, slot)은 유일하다. 모듈의 결과는 모듈이 갖는 글을
+// 가리킨다.
 struct IrResult {
     IrEntry entry = IrEntry::Surface;
     StringView slot;
@@ -57,7 +60,8 @@ class ROCKS_MATERIALCOMPILER_API IrModule {
 public:
     explicit IrModule(Allocator& allocator) noexcept
         : values_(allocator), results_(allocator), parameters_(allocator), textures_(allocator),
-          collections_(allocator), origins_(allocator), defines_(allocator), customs_(allocator) {
+          collections_(allocator), origins_(allocator), defines_(allocator), customs_(allocator),
+          customOutputs_(allocator), texts_(allocator) {
     }
 
     IrModule(const IrModule&) = delete;
@@ -172,6 +176,16 @@ public:
     // 정의를 더하고 IR hash에 섞는다(BuildIrModule 뒤에 부른다). 오류: 할당 실패.
     Result<void> AddDefines(Span<const IrDefine> defines) noexcept;
 
+    // 결과가 있는 사용자 출력이다(엔진 노드는 테이블 순, 그다음 등록한 노드는 종류 이름 순 — 지형
+    // 14.6.1절). 생성 원문의 정의·함수와 셰이더 특성이 이 목록을 읽는다.
+    Span<const IrCustomOutput> CustomOutputs() const noexcept {
+        return customOutputs_.View();
+    }
+
+    // 사용자 출력 목록을 정한다(이름은 복사한다). BuildIrModule과 AddDefines 뒤에 한 번 부른다.
+    // 등록한 노드의 출력이 하나라도 있으면 목록 전체를 IR hash에 섞는다. 오류: 할당 실패.
+    Result<void> SetCustomOutputs(Span<const IrCustomOutput> outputs) noexcept;
+
     // 보간 값(Interpolate) 성분 수의 합이다(6.9절 MS2b4a — 보간 배정).
     uint32 InterpolantComponents() const noexcept {
         return interpolantComponents_;
@@ -192,6 +206,8 @@ public:
         origins_.Clear();
         defines_.Clear();
         customs_.Clear();
+        customOutputs_.Clear();
+        texts_.Clear();
         hash_ = ContentHash{};
         shadingModels_ = 0;
         decalWrites_ = 0;
@@ -215,6 +231,9 @@ private:
     Array<IrParameterOrigin> origins_;
     Array<IrDefine> defines_;
     IrCustomTable customs_;
+    Array<IrCustomOutput> customOutputs_;
+    // 결과 slot, 값 위치의 핀 이름, 사용자 출력 이름의 글이다.
+    IrTextPool texts_;
     ContentHash hash_{};
     uint32 shadingModels_ = 0;
     uint8 decalWrites_ = 0;
@@ -223,9 +242,11 @@ private:
     uint32 interpolantComponents_ = 0;
 };
 
-// builder의 값에서 results가 닿는 값만 골라 out을 채운다. 결과는 진입점 순서로 안정 정렬한다.
+// builder의 값에서 results가 닿는 값만 골라 out을 채운다. slot과 핀 이름은 복사하므로 results와
+// builder가 빌린 글은 이 호출 뒤에 없어도 된다. 결과는 진입점 순서로 안정 정렬한다.
 // 진입점별 사용 기능·필요 기능 등급도 계산한다. 오류: 결과 값 번호가 빌더 밖이거나 (entry, slot)이
-// 겹치거나 Extern의 표 번호가 표 밖이면 InvalidArgument, 할당 실패. 실패하면 out은 비어 있다.
+// 겹치거나 Extern의 테이블 번호가 테이블 밖이면 InvalidArgument, 할당 실패. 실패하면 out은 비어
+// 있다.
 ROCKS_MATERIALCOMPILER_API Result<void>
 BuildIrModule(const IrBuilder& builder, Span<const IrResult> results, IrModule& out) noexcept;
 

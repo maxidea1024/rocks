@@ -34,6 +34,8 @@
 #include <MaterialSchema/Nodes/Functions/MaterialSampleProperties.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.h>
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.generated.h>
@@ -815,6 +817,100 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
     CHECK(functionSink.Dependencies()[1].asset == asset_test::FixedId(0x6a6));
     // CurveAtlasRowParameter는 atlas(행 목록)만이다 — 커브 값은 atlas가 굽는다(6.10절 MS2c5).
     CHECK(functionSink.Dependencies()[2].asset == asset_test::FixedId(0x6a7));
+    registrations.Clear();
+}
+
+// 등록한 노드가 struct 배열의 원소로 선언한 참조다(지형 14.6.1절): 원소마다 하나씩 배열 순서로
+// 모으고 null 원소는 건너뛴다. 역할 규칙(Build 의존)은 최상위 필드와 같다. 등록을 빼면 모르는
+// 노드라 모으지 않는다.
+TEST(Material_ArrayElementReferencesAreCollected) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    RootRef<Package> package;
+    const ObjectHandle material = MakeAsset<Material>(env, 0x6c0, package);
+    REQUIRE(!material.IsNull());
+    constexpr StringView NodeType = "Test.ArrayReferences";
+    constexpr StringView LayerField = "layers[].layer";
+    constexpr StringView BlendField = "layers[].blend";
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        material::LayerStackDefaults properties(source.ObjectAllocator());
+        for (uint64 index = 0; index < 3; ++index) {
+            material::LayerStackLayer layer(source.ObjectAllocator());
+            // 가운데 원소는 layer가 null이다.
+            if (index != 1) {
+                layer.layer.assetId = asset_test::FixedId(0x6c1 + index);
+            }
+
+            layer.blend.assetId = asset_test::FixedId(0x6c8 + index);
+            if (!properties.layers.TryPushBack(Move(layer))) {
+                return false;
+            }
+        }
+
+        value.graph.domain = source.Names()->TryIntern("Material").Value();
+        return AddGraphNode(env, value.graph, Guid{0x21, 1}, NodeType, properties);
+    }));
+
+    const material::MaterialAssetReferenceField fields[] = {
+        {LayerField, material::MaterialAssetReferenceRole::Function,
+         &GeneratedType<material::LayerStackLayer>::Schema},
+        {BlendField, material::MaterialAssetReferenceRole::Texture,
+         &GeneratedType<material::LayerStackLayer>::Schema}};
+    const material::MaterialNodeDefinition nodes[] = {
+        material::MaterialNode(NodeType)
+            .Properties(&GeneratedType<material::LayerStackDefaults>::Schema)
+            .AssetReferences(fields)
+            .Menu("Array References", "Test", "", "A test node.")};
+    const Span<const material::MaterialNodeDefinition> lists[] = {nodes};
+    AssetTypeHookTable table(env.allocator, env.types);
+    Array<AssetTypeHookRegistration> registrations(env.allocator);
+    REQUIRE(RegisterMaterialAssetHooks(table, registrations));
+    const auto collect = [&](AssetDependencySink& sink) noexcept {
+        return table
+            .CollectBuildDependencies(source, access, material, TypeOf<Material>(),
+                                      asset_test::FixedId(0x6c0), sink)
+            .IsOk();
+    };
+    {
+        auto registered = material::MaterialNodeLibrary::Get().Register(
+            material::MaterialNodeGroup{"ArrayReferences", lists, {}, nullptr, {}});
+        REQUIRE(registered);
+        auto snapshot = material::MaterialNodeLibrary::Get().Current();
+        REQUIRE(snapshot);
+        SystemAllocator scratch;
+        Array<MaterialGraphReference> references(scratch);
+        REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+            return CollectMaterialGraphReferences(*snapshot.Value(), *source.Names(), value.graph,
+                                                  references)
+                .IsOk();
+        }));
+        const uint64 expected[] = {0x6c1, 0x6c3, 0x6c8, 0x6c9, 0x6ca};
+        constexpr usize LayerReferences = 2;
+        REQUIRE(references.Size() == sizeof(expected) / sizeof(expected[0]));
+        for (usize index = 0; index < references.Size(); ++index) {
+            const MaterialGraphReference& reference = references[index];
+            CHECK(reference.asset == asset_test::FixedId(expected[index]));
+            CHECK(reference.field == (index < LayerReferences ? LayerField : BlendField));
+            CHECK(reference.node == Guid(0x21, 1));
+            CHECK(!reference.parameterDefault);
+        }
+
+        // 함수 역할만 Build 의존이다(텍스처는 Hard다).
+        AssetDependencySink sink(env.allocator);
+        REQUIRE(collect(sink));
+        REQUIRE(sink.Dependencies().Size() == LayerReferences);
+        for (usize index = 0; index < LayerReferences; ++index) {
+            CHECK(sink.Dependencies()[index].asset == asset_test::FixedId(expected[index]));
+            CHECK(sink.Dependencies()[index].kind == PackageDependencyKind::Build);
+        }
+    }
+
+    AssetDependencySink unknown(env.allocator);
+    REQUIRE(collect(unknown));
+    CHECK(unknown.Dependencies().IsEmpty());
     registrations.Clear();
 }
 

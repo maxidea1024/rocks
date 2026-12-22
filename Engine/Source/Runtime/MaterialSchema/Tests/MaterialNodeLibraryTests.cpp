@@ -1,13 +1,17 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <MaterialSchema/MaterialAssetReferencePath.h>
 #include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialSchema/MaterialNodeLibraryListener.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
+#include <MaterialSchema/Nodes/Texture/TextureSampleProperties.generated.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // 머티리얼 노드 라이브러리 시험이다(Docs/Design/Terrain 14.6.1절): 등록 오류와 번호, 스냅숏의
-// 불변성과 lease, 할당 실패, 구독.
+// 불변성과 lease, 할당 실패, 구독, 사용자 출력 정의의 검사, 에셋 참조 선언의 해석.
 namespace rocks::material::node_library_tests {
 
 namespace {
@@ -31,6 +35,40 @@ constexpr MaterialNodeDefinition RepeatedNodes[] = {LibraryNode("Test.LibraryD")
 // 버전 2에 migrate가 없어 정의 검사를 지나지 못한다.
 constexpr MaterialNodeDefinition BrokenNodes[] = {LibraryNode("Test.LibraryE").Version(2, nullptr)};
 
+// 사용자 출력 시험의 노드다: 입력 핀 A·B, 출력 핀이 있는 노드, 입력 수가 변하는 노드.
+constexpr MaterialPinDefinition OutputPins[] = {
+    MaterialInput("A", MaterialPinType::Numeric, "A"),
+    MaterialInput("B", MaterialPinType::Numeric, "B"),
+};
+
+Result<void> NoDynamicPins(const nodegraph::DynamicPinsInput&, nodegraph::PinList&) noexcept {
+    return Result<void>::Success();
+}
+
+constexpr MaterialNodeDefinition OutputNodes[] = {
+    MaterialNode("Test.StaticOutput").Pins(OutputPins).Menu("Static", "Test", "", "A test node."),
+    LibraryNode("Test.ValueNode"),
+    MaterialNode("Test.DynamicOutput")
+        .DynamicPins(&NoDynamicPins)
+        .Menu("Dynamic", "Test", "", "A test node."),
+};
+constexpr MaterialNodeDefinition OtherOutputNodes[] = {
+    MaterialNode("Test.OtherOutput").Pins(OutputPins).Menu("Other", "Test", "", "A test node."),
+};
+constexpr Span<const MaterialNodeDefinition> OutputLists[] = {OutputNodes};
+constexpr Span<const MaterialNodeDefinition> OtherOutputLists[] = {OtherOutputNodes};
+constexpr MaterialCustomOutputInput OutputInputs[] = {MaterialOutputInput("A", 1, 0.0f),
+                                                      MaterialRequiredOutputInput("b", 3)};
+
+constexpr MaterialCustomOutputKind StaticKind(StringView name, StringView defineName) noexcept {
+    return MaterialCustomOutput("Test.StaticOutput", name, defineName, OutputInputs);
+}
+
+constexpr MaterialCustomOutputKind DynamicKind(StringView name, uint8 width) noexcept {
+    return MaterialDynamicCustomOutput("Test.DynamicOutput", name, "DYNAMIC", width,
+                                       MaterialCustomOutputMissing::Skip);
+}
+
 constexpr Span<const MaterialNodeDefinition> FirstLists[] = {FirstNodes};
 constexpr Span<const MaterialNodeDefinition> SecondLists[] = {SecondNodes};
 constexpr Span<const MaterialNodeDefinition> CaseClashLists[] = {CaseClashNodes};
@@ -52,7 +90,7 @@ struct CountedLease {
 
 MaterialNodeGroup Group(StringView name, Span<const Span<const MaterialNodeDefinition>> lists,
                         ModuleLease lease = {}) noexcept {
-    return MaterialNodeGroup{name, lists, nullptr, Move(lease)};
+    return MaterialNodeGroup{name, lists, {}, nullptr, Move(lease)};
 }
 
 // 알림 수와 알림 안에서 읽은 번호다.
@@ -118,6 +156,155 @@ TEST(MaterialNodeLibrary_RegisterRejects) {
     // 뺀 이름은 다시 쓸 수 있다.
     auto clash = library.Register(Group("Clash", CaseClashLists));
     CHECK(clash.IsOk());
+}
+
+// 사용자 출력 정의의 오류마다 등록이 실패하고 라이브러리가 그대로다.
+TEST(MaterialNodeLibrary_CustomOutputRejects) {
+    SystemAllocator allocator;
+    MaterialNodeLibrary library(allocator);
+    const uint64 start = library.Revision();
+    const auto submit = [&](Span<const MaterialCustomOutputKind> outputs,
+                            Span<const Span<const MaterialNodeDefinition>> lists) noexcept {
+        return library.Register(MaterialNodeGroup{"Outputs", lists, outputs, nullptr, {}});
+    };
+    const auto rejects = [&](const MaterialCustomOutputKind& kind, ErrorCode expected) noexcept {
+        auto registered = submit(Span<const MaterialCustomOutputKind>(&kind, 1), OutputLists);
+        return !registered && registered.Error() == expected && library.Revision() == start;
+    };
+    constexpr ErrorCode Invalid = ErrorCode::InvalidArgument;
+
+    // 이름: 비었거나 숫자로 시작·끝나거나 식별자가 아니다. Foo의 10번과 Foo1의 0번은 같은 함수
+    // 이름이 된다.
+    const StringView names[] = {"", "Foo1", "1Foo", "Foo Bar", "Foo-Bar", "Foo.Bar"};
+    for (const StringView name : names) {
+        CHECK(rejects(StaticKind(name, "FOO"), Invalid));
+        CHECK(rejects(StaticKind("Foo", name), Invalid));
+        CHECK(rejects(DynamicKind(name, 1), Invalid));
+    }
+
+    // 대표 노멀 검사는 엔진 노드만 쓴다.
+    CHECK(rejects(StaticKind("Foo", "FOO").NormalRoot(), Invalid));
+
+    // 입력: 핀마다 한 번씩이고, 없는 핀·겹친 핀·빠진 핀은 받지 않는다.
+    const MaterialCustomOutputInput missingPin[] = {MaterialOutputInput("A", 1, 0.0f)};
+    const MaterialCustomOutputInput repeatedPin[] = {MaterialOutputInput("A", 1, 0.0f),
+                                                     MaterialOutputInput("a", 1, 0.0f)};
+    const MaterialCustomOutputInput unknownPin[] = {MaterialOutputInput("A", 1, 0.0f),
+                                                    MaterialOutputInput("B", 1, 0.0f),
+                                                    MaterialOutputInput("C", 1, 0.0f)};
+    const MaterialCustomOutputInput noWidth[] = {MaterialOutputInput("A", 0, 0.0f),
+                                                 MaterialOutputInput("B", 1, 0.0f)};
+    const MaterialCustomOutputInput wide[] = {MaterialOutputInput("A", 5, 0.0f),
+                                              MaterialOutputInput("B", 1, 0.0f)};
+    MaterialCustomOutputInput both[] = {MaterialOutputInput("A", 1, 0.0f),
+                                        MaterialRequiredOutputInput("B", 1)};
+    both[1].hasDefault = true;
+    const Span<const MaterialCustomOutputInput> inputs[] = {
+        {}, missingPin, repeatedPin, unknownPin, noWidth, wide, both};
+    for (const Span<const MaterialCustomOutputInput> list : inputs) {
+        CHECK(rejects(MaterialCustomOutput("Test.StaticOutput", "Foo", "FOO", list), Invalid));
+    }
+
+    // 노드: 정의가 없거나, 출력 핀이 있거나, 동적 여부가 다르다.
+    CHECK(rejects(MaterialCustomOutput("Test.NoNode", "Foo", "FOO", OutputInputs), Invalid));
+    CHECK(rejects(MaterialCustomOutput("Test.ValueNode", "Foo", "FOO", missingPin), Invalid));
+    CHECK(rejects(MaterialCustomOutput("Test.DynamicOutput", "Foo", "FOO", {}), Invalid));
+    CHECK(rejects(MaterialDynamicCustomOutput("Test.StaticOutput", "Foo", "FOO", 1,
+                                              MaterialCustomOutputMissing::Zero),
+                  Invalid));
+    CHECK(rejects(DynamicKind("Foo", 0), Invalid));
+    CHECK(rejects(DynamicKind("Foo", 5), Invalid));
+    MaterialCustomOutputKind mixed = DynamicKind("Foo", 1);
+    mixed.inputs = OutputInputs;
+    CHECK(rejects(mixed, Invalid));
+
+    // 묶음 안에서 겹친다: 종류, 이름, 정의 이름(대소문자를 구분하지 않는다).
+    const MaterialCustomOutputKind sameType[] = {StaticKind("Foo", "FOO"),
+                                                 StaticKind("Bar", "BAR")};
+    const MaterialCustomOutputKind sameName[] = {StaticKind("Foo", "FOO"), DynamicKind("foo", 1)};
+    const MaterialCustomOutputKind sameDefine[] = {StaticKind("Foo", "dynamic"),
+                                                   DynamicKind("Bar", 1)};
+    CHECK(submit(sameType, OutputLists).Error() == Invalid);
+    CHECK(submit(sameName, OutputLists).Error() == Invalid);
+    CHECK(submit(sameDefine, OutputLists).Error() == Invalid);
+
+    // 엔진 노드의 출력과 겹친다.
+    CHECK(rejects(StaticKind("BentNormal", "FOO"), ErrorCode::AlreadyExists));
+    CHECK(rejects(StaticKind("Foo", "bentnormal"), ErrorCode::AlreadyExists));
+    CHECK(library.Revision() == start);
+
+    // 맞는 정의는 등록되고 종류 이름으로 찾는다. 다른 묶음과 이름이 겹치면 AlreadyExists다.
+    const MaterialCustomOutputKind valid[] = {StaticKind("Foo", "FOO"), DynamicKind("Bar", 4)};
+    auto registered = submit(valid, OutputLists);
+    REQUIRE(registered);
+    const MaterialCustomOutputKind clash[] = {
+        MaterialCustomOutput("Test.OtherOutput", "BAR", "OTHER", OutputInputs)};
+    CHECK(submit(clash, OtherOutputLists).Error() == ErrorCode::AlreadyExists);
+    auto nodes = library.Current();
+    REQUIRE(nodes);
+    CHECK(nodes.Value()->FindRegisteredCustomOutput("test.staticoutput") == &valid[0]);
+    CHECK(nodes.Value()->FindRegisteredCustomOutput("Test.DynamicOutput") == &valid[1]);
+    CHECK(nodes.Value()->FindRegisteredCustomOutput("Test.ValueNode") == nullptr);
+    // 엔진 노드의 출력은 등록한 출력이 아니다.
+    CHECK(nodes.Value()->FindRegisteredCustomOutput("Material.BentNormalOutput") == nullptr);
+    registered.Value().Reset();
+    auto other = submit(clash, OtherOutputLists);
+    CHECK(other.IsOk());
+}
+
+// 에셋 참조 선언은 최상위 필드이거나 struct 배열 원소의 필드다. 둘 다 아니면 노드를 등록하지
+// 않는다.
+TEST(MaterialNodeLibrary_AssetReferencePaths) {
+    constexpr MaterialAssetReferenceRole Role = MaterialAssetReferenceRole::Texture;
+    const TypeSchema& list = GeneratedType<LayerStackDefaults>::Schema();
+    const TypeSchema& (*const element)() noexcept = &GeneratedType<LayerStackLayer>::Schema;
+    const auto path = ResolveMaterialAssetReference(
+        list, MaterialAssetReferenceField{"layers[].blend", Role, element});
+    REQUIRE(path.HasValue());
+    CHECK(path->list == StringView("layers"));
+    CHECK(path->field == StringView("blend"));
+    const auto top = ResolveMaterialAssetReference(GeneratedType<TextureSampleProperties>::Schema(),
+                                                   MaterialAssetReferenceField{"texture", Role});
+    REQUIRE(top.HasValue());
+    CHECK(top->list.IsEmpty());
+    CHECK(top->field == StringView("texture"));
+
+    const MaterialAssetReferenceField wrong[] = {
+        {"layers", Role},                    // 배열 그 자체다.
+        {"layers[].blend", Role},            // 원소 schema가 없다.
+        {"layers[].visible", Role, element}, // 참조가 아니다.
+        {"layers[].none", Role, element},
+        {"none[].blend", Role, element},
+        {"[].blend", Role, element},
+        {"layers[].", Role, element},
+        // 원소 schema가 다르다.
+        {"layers[].texture", Role, &GeneratedType<TextureSampleProperties>::Schema},
+    };
+    SystemAllocator allocator;
+    MaterialNodeLibrary library(allocator);
+    for (const MaterialAssetReferenceField& field : wrong) {
+        CHECK(!ResolveMaterialAssetReference(list, field).HasValue());
+        const MaterialNodeDefinition nodes[] = {
+            LibraryNode("Test.References")
+                .Properties(&GeneratedType<LayerStackDefaults>::Schema)
+                .AssetReferences(Span<const MaterialAssetReferenceField>(&field, 1))};
+        const Span<const MaterialNodeDefinition> lists[] = {nodes};
+        CHECK(library.Register(Group("References", lists)).Error() == ErrorCode::InvalidArgument);
+    }
+
+    // 원소 schema는 배열 선언에만 준다.
+    CHECK(!ResolveMaterialAssetReference(GeneratedType<TextureSampleProperties>::Schema(),
+                                         MaterialAssetReferenceField{"texture", Role, element})
+               .HasValue());
+    const MaterialAssetReferenceField fields[] = {{"layers[].layer", Role, element},
+                                                  {"layers[].blend", Role, element}};
+    const MaterialNodeDefinition nodes[] = {
+        LibraryNode("Test.References")
+            .Properties(&GeneratedType<LayerStackDefaults>::Schema)
+            .AssetReferences(fields)};
+    const Span<const MaterialNodeDefinition> lists[] = {nodes};
+    auto registered = library.Register(Group("References", lists));
+    CHECK(registered.IsOk());
 }
 
 // 등록 순서로 묶음이 나오고, 이동한 등록은 한 번만 뺀다.
