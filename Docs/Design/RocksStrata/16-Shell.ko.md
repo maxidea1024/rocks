@@ -1,6 +1,6 @@
 ## 16. Strata 뼈대(ST3 상세 설계)
 
-ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을 지금 코드에 맞춰 구체화하고, 6장과 어긋나는 곳은 이 장에서 정정한다(16.9절). 상태: 개정 9(2026-12-18 — 셸의 시작 단계 넘기기 16.14절; 개정 8 2026-12-16 — self-test 프레임 돌리기 규칙 16.14절; 개정 7 2026-12-04 — ST3a·ST3b·ST3c 구현, 그래픽 backend 등록부 16.12절, ST3c 16.13절, ST3d 상세 16.14절). 개정 1 초안, 개정 2 교차 검증 반영(16.11절).
+ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을 지금 코드에 맞춰 구체화하고, 6장과 어긋나는 곳은 이 장에서 정정한다(16.9절). 상태: 개정 10(2026-12-22 — self-test가 그래픽 검증을 켜고 창을 하나도 띄우지 않음, `--graphics-validation`·`--gpu-validation`, 16.5·16.6절); 개정 9(2026-12-18 — 셸의 시작 단계 넘기기 16.14절; 개정 8 2026-12-16 — self-test 프레임 돌리기 규칙 16.14절; 개정 7 2026-12-04 — ST3a·ST3b·ST3c 구현, 그래픽 backend 등록부 16.12절, ST3c 16.13절, ST3d 상세 16.14절). 개정 1 초안, 개정 2 교차 검증 반영(16.11절).
 
 ### 16.1 확인한 사실
 
@@ -53,7 +53,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 
 호스트 `Run` 순서다.
 
-1. 명령줄: `--self-test`·`--snapshot`·`--frame-stats`·`--no-splash`·`--graphics=<backend>`(16.12절). `--self-test`와 `--snapshot`은 함께 쓰지 않는다(InvalidArguments). 호스트 `configure`는 `--self-test`·`--snapshot`이면 `suppressSystemErrorDialogs`를 켠다.
+1. 명령줄: `--self-test`·`--snapshot`·`--frame-stats`·`--no-splash`·`--graphics=<backend>`(16.12절)·`--graphics-validation`·`--gpu-validation`(개정 10 — UE `-d3ddebug`·`-gpuvalidation`: 장치를 검증 계층·GPU 기반 검증으로 만든다, 끝날 때 오류 수를 Error로 남긴다). `--self-test`와 `--snapshot`은 함께 쓰지 않는다(InvalidArguments). 호스트 `configure`는 `--self-test`·`--snapshot`이면 `suppressSystemErrorDialogs`를 켠다.
 2. 시작 화면: `FindEngineDirectory`로 엔진 폴더를 찾고 `DecideSplashVisibility`로 정해 `SplashKind::Strata`를 Show한다(self-test·snapshot은 띄우지 않는다).
 3. 셰이더 호스트 1단계: 엔진 셰이더 호스트를 서비스로 붙이고 `StartEngineGroup`(호스트 폐포의 엔진 모듈 — DevelopmentShaderProvider 포함).
 4. `Load("EditorFramework")`: 동적 폐포 중 호스트 폐포 밖 모듈(onRequest 행)이 이때 시작한다. 셰이더 타입을 등록하는 모듈은 여기서 등록한다(ST3a에는 없다 — 16.1절). 실패는 report를 Error로 남기고 종료 코드.
@@ -68,7 +68,8 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 
 ### 16.6 self-test(ST3d)
 
-- `RocksStrata --self-test`: 부트 → 셸 조립 → 패널 둘 열기 → 검사 → 정상 종료. 창을 띄우지 않고 WARP 장치로 한다.
+- `RocksStrata --self-test`: 부트 → 셸 조립 → 패널 둘 열기 → 검사 → 정상 종료. 창을 띄우지 않고 WARP 장치로 한다. 패널 창·대화상자도 띄우지 않는다(개정 10 — UI 툴킷 33.23절 `SetWindowsHidden`. 그 전에는 대화상자가 화면에 떴고, 닫힐 때 숨긴 주 창까지 드러나 검사 화면이 사용자 앞에서 깜박였다).
+- **그래픽 검증(STD300, 개정 10).** self-test는 장치를 늘 검증 계층과 함께 만든다. 렌더 lane과 자원을 모두 닫은 뒤 `Device::ValidationErrorCount()`가 0이 아니면 다른 검사가 통과해도 실패(`SelfTestFailed`)다. 종료 정리에서 GPU가 쓰는 자원을 먼저 놓는 결함도 잡는다. 검증 계층이 없는 기계는 장치가 검증 없이 계속하고(DeviceDesc 계약) 셸이 "검증하지 않았다"는 Warning을 남긴다. 디버그 계층 메시지(D3D와 DXGI)는 종류마다 처음 한 번 원문이 로그에 있고, 끝의 Error에는 장치가 마지막으로 기록한 오류(`LastError`)도 싣는다. 장치 소멸 중 나온 D3D12 메시지는 소멸자가 로그로만 남긴다(이때는 개수를 확인할 호출자가 없고, 이미 남긴 종류는 다시 남기지 않는다).
 - **통과 기준은 구조·픽셀 표본 검사다**(UiDemo `VerifyGallery`와 같다 — `Main.cpp:215-216`): 메뉴 막대·독 영역·상태 표시줄·패널 둘의 배치 영역이 기대 관계이고(겹치지 않음·창 안), 영역 안 표본 픽셀이 바탕색이 아니다(그렸다), 메뉴 항목 수·패널 제목이 맞다. 그림 byte 비교는 하지 않는다(WARP 판·인코더 차이 — 같은 기계 두 빌드 비교만 확인된 근거다).
 - `--snapshot`은 오프스크린 캡처를 PPM으로 쓴다(UiDemo `CaptureGallery`와 같은 경로). 사람 확인 자료이고 통과 기준이 아니다.
 - 종료 코드는 UiDemo `SelfTestExitCode` 규칙(255 넘으면 로그 뒤 255)을 따른다.
@@ -151,3 +152,4 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 | 7 | ST3d 상세(16.14절) — 구현 리뷰(필수 2·권장 6·참고 7) 반영: 보인 뒤 한 프레임 더 그리고 시작 화면 닫기, 탭 머리·메뉴 이름 글자 표본, 캡처 NotReady 조건, 스냅샷 원자 쓰기, 인자 검사, `ShellPixelChecks` 음성 시험, `EncodePpm` 시험, 워커 찾기의 지정 출력 규칙. 처음 내용: 호스트 시작 화면 입력·칸, 셸의 숨긴 주 창 → 첫 프레임·`canHideSplash` 뒤 보이기, 창 그림을 UiWindowHost `WindowRasterImages`로(O2), `UiWindowSet::CaptureWindow`·`EncodePpm`, self-test 픽셀 표본 셋, `--snapshot` PPM |
 | 8 | self-test 프레임 돌리기(16.14절): `DrawShellFrames`는 Step 오류만 실패로 본다 — 다시 그린 창이 없음은 실패가 아니고, 그려졌는지는 캡처(NotReady 재시도)가 본다. 시간에 따라 갈리던 "The shell drew no frame" 실패 여섯 건 해소 |
 | 9 | 셸의 시작 단계 넘기기(16.14절 — 사용자 보고 "스플래시가 5–7%에서 한참 멈춘다"): `EditorShellArgs::enterStartupStage`로 장치 생성 직전 Shaders, lane 시작 뒤 FirstFrame. 셰이더 컴파일이 FirstFrame 첫머리에 문구 없이 묻혀 있었다 |
+| 10 | 16.5절 1·16.6절 STD300(사용자 보고 "자동 시험 끝에 빨강·초록 화면이 잠깐 보인다", 종료 때 사용 중 GPU 자원 해제): self-test가 창을 하나도 띄우지 않음, 그래픽 검증을 늘 켜고 오류가 있으면 실패, `--graphics-validation`·`--gpu-validation` |

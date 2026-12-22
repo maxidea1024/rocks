@@ -160,6 +160,7 @@ int32 RunHome(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontTex
 
     ui::UiWindowSet windows(allocator, renderer, {}, icons,
                             MakeLabelFactory(allocator, labelShaper));
+    windows.SetWindowsHidden(args.selfTest || args.snapshot);
     windows.SetFrameStats(args.frameStats);
     windows.SetFontText(&font);
     if (args.settings != nullptr) {

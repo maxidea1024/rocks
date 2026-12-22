@@ -720,6 +720,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     BackgroundTargets* background = &backgroundTargets;
     ui::UiWindowSet windows(allocator, renderer, {}, icons,
                             MakeLabelFactory(allocator, labelShaper));
+    // 사람 없는 실행은 패널 창·대화상자도 화면에 띄우지 않는다(16.6절).
+    windows.SetWindowsHidden(headless);
     windows.SetFrameStats(args.frameStats);
     windows.SetFontText(&font);
     // 글자 거리장 정책은 ui.font.* 설정이다(Docs/Design/UiToolkit 49.2절 UO1b1 — 콘솔에서 바꾼 값이
@@ -1392,6 +1394,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     return ExitCode(ShellExit::Success);
 }
 
+// 시작 화면에 셸의 시작 단계를 알린다(16.14절 — 시작 화면 없는 실행은 아무것도 하지 않는다).
+void EnterStartupStage(const EditorShellArgs& args, ShellStartupStage stage) noexcept {
+    if (args.splash != nullptr && args.enterStartupStage != nullptr) {
+        args.enterStartupStage(args.splash, stage);
+    }
+}
+
 } // namespace
 
 int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
@@ -1457,14 +1466,14 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
     }
 
     // 장치 생성과 lane 시작 작업(셰이더 컴파일)이 시작 화면 Shaders 단계다(16.14절).
-    const auto enterStage = [&args](ShellStartupStage stage) noexcept {
-        if (args.splash != nullptr && args.enterStartupStage != nullptr) {
-            args.enterStartupStage(args.splash, stage);
-        }
-    };
-
-    enterStage(ShellStartupStage::Shaders);
-    auto created = create(allocator, {.preferSoftware = headless}, nullptr);
+    EnterStartupStage(args, ShellStartupStage::Shaders);
+    // self-test는 늘 검증 계층을 켜고 그 오류를 실패로 본다(16.6절). 사람이 보는 실행은 인자로만
+    // 켠다(느리다 — UE -d3ddebug·-gpuvalidation).
+    auto created = create(allocator,
+                          {.enableValidation = args.selfTest || args.graphicsValidation,
+                           .enableGpuValidation = args.gpuValidation,
+                           .preferSoftware = headless},
+                          nullptr);
     if (!created) {
         Log::Error(LogEditorFramework,
                    "The {Backend} graphics device could not be created ({Error})",
@@ -1472,6 +1481,43 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
                    ErrorCodeName(created.Error()));
         return ExitCode(ShellExit::DeviceFailed);
     }
+
+    // 검증 계층이 설치되지 않은 기계는 장치가 검증 없이 계속한다. 그러면 오류 수가 늘 0이므로
+    // 검증하지 않았음을 눈에 띄게 남긴다(16.6절).
+    const graphics::DeviceInfo& deviceInfo = created.Value()->Info();
+    if ((args.selfTest || args.graphicsValidation) && !deviceInfo.validationEnabled) {
+        Log::Warning(LogEditorFramework,
+                     "Graphics validation was requested but the {Backend} validation layer is not "
+                     "available; graphics errors are not checked in this run",
+                     StringView(graphics::BackendName(args.graphicsBackend)));
+    }
+
+    if (args.gpuValidation && !deviceInfo.gpuValidationEnabled) {
+        Log::Warning(LogEditorFramework,
+                     "GPU-based validation was requested but the {Backend} device runs without it",
+                     StringView(graphics::BackendName(args.graphicsBackend)));
+    }
+
+    // 렌더 lane과 그 자원이 모두 닫힌 뒤(종료 정리까지) 검증 오류를 센다.
+    const int32 exitCode = RunOnDevice(args, *created.Value());
+    const uint64 validationErrors = created.Value()->ValidationErrorCount();
+    if (validationErrors == 0) {
+        return exitCode;
+    }
+
+    Log::Error(LogEditorFramework,
+               "Graphics validation counted {Count} error(s). The log above has the first debug "
+               "layer message of each kind; the last error the device recorded is: {LastError}",
+               validationErrors, created.Value()->LastError());
+    return args.selfTest && exitCode == ExitCode(ShellExit::Success)
+               ? ExitCode(ShellExit::SelfTestFailed)
+               : exitCode;
+}
+
+int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
+                                         graphics::Device& device) noexcept {
+    const bool headless = args.selfTest || args.snapshot;
+    Allocator& allocator = *args.allocator;
 
     // 에디터 lane 처리기는 UI와 장면 렌더러를 한 lane·한 handle 테이블에 연다(37장 STD190). 공유
     // 상수 slot 테이블은 호스트가 서비스로 붙인 엔진 셰이더 호스트의 것이다.
@@ -1483,7 +1529,7 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
     }
 
     EditorLaneProcessor processor(allocator, shaderHost->SharedConstantSlots());
-    render::RenderLane lane(allocator, *created.Value());
+    render::RenderLane lane(allocator, device);
     render::RenderLaneConfig config;
     config.mode = render::RenderLaneMode::Thread;
     config.processor = &processor;
@@ -1513,7 +1559,7 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
     // 기다리면 시작 작업이 끝나 있다 — 처리기(UI·장면 렌더러)가 열리지 않았으면 지금 끝낸다(37.10절
     // 1 — 장면 없이 UI만으로 열지 않는다, 원인은 처리기가 Error로 남겼다).
     const Result<void> flushed = renderer.Flush();
-    enterStage(ShellStartupStage::FirstFrame);
+    EnterStartupStage(args, ShellStartupStage::FirstFrame);
     if (!flushed || !lane.IsReady()) {
         const ErrorCode error = !flushed ? flushed.Error() : lane.Failure();
         Log::Error(LogEditorFramework, "The render lane did not start ({Error})",
@@ -1523,7 +1569,7 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
 
     // 셸 장면 렌더 서비스다(37장 STD201): 패널·레벨·Tryout(RunWindows 안)보다 먼저 만들어 나중에,
     // lane Shutdown 전에 부순다.
-    ShellSceneRendering scenes(allocator, lane, *created.Value(), processor.Scenes(), renderer);
+    ShellSceneRendering scenes(allocator, lane, device, processor.Scenes(), renderer);
     // ICU 데이터(fonts)는 글꼴 backend(font 안)보다 오래 살아야 하므로 먼저 만든다. 구성은 도구
     // 글꼴 묶음, backend 생성(ClientOnly)은 여기다(16.4절).
     if (!fonts_) {

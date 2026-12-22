@@ -314,15 +314,23 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
         CHECK(panel.Viewport().Navigation().Camera().perspective.lookAt ==
               Vec3d(ViewportPanelActorX, 0.0, 0.0));
 
-        // 닫으면 view를 놓고, 다시 열면 새 World에 다시 건다.
+        // 닫으면 view를 놓고, 다시 열면 새 World에 다시 건다. 닫은 레벨의 그림은 남기지 않고 새
+        // World의 첫 장면 프레임까지 배경만 그린다(STD299).
+        CHECK(!panel.Viewport().HasSceneImage());
+        panel.Viewport().NotifySceneFrame();
+        CHECK(panel.Viewport().HasSceneImage());
         REQUIRE(scene.levels->Close(true));
         CHECK(!panel.HasSceneView());
+        CHECK(!panel.Viewport().HasSceneImage());
         CHECK(scene.views.Size() == 0);
         CHECK(ViewportPanelHintSource(panel.HintText(), hintView) ==
               "Open a level to view it here.");
         REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
         CHECK(panel.HasSceneView());
         CHECK(scene.views.Size() == 1);
+        CHECK(!panel.Viewport().HasSceneImage());
+        panel.Viewport().NotifySceneFrame();
+        CHECK(panel.Viewport().HasSceneImage());
     }
 
     // 패널이 부서지면 view 등록·지금 viewport가 빠진다(배치는 원점으로 돌아간다).

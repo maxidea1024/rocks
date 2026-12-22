@@ -687,6 +687,8 @@ void LevelViewportPanel::BuildToolBar() noexcept {
 
 void LevelViewportPanel::ConnectView() noexcept {
     registration_.Reset();
+    // 앞 World의 그림을 새 World나 안내 글 아래 남기지 않는다(37.13절 4 STD299).
+    viewport_->DropSceneImage();
     World* world = session_.GetWorld();
     if (views_ == nullptr || world == nullptr) {
         return;

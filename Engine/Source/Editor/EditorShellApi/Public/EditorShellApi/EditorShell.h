@@ -108,6 +108,13 @@ struct EditorShellArgs {
     StringView startupLevel{};
     // 창마다 단계별 프레임 시간을 로그로 남긴다(UI 툴킷 19.5절).
     bool frameStats = false;
+    // 그래픽 API 검증 계층(D3D12 debug layer 등)을 켠다(`--graphics-validation` — Docs/Design/
+    // RocksStrata 16.5절 1, UE -d3ddebug). 오류는 로그에 남고 끝날 때 개수를 Error로 남긴다.
+    // self-test는 이 값과 관계없이 켜고 오류가 있으면 실패한다(16.6절).
+    bool graphicsValidation = false;
+    // GPU 기반 검증이다(`--gpu-validation` — UE -gpuvalidation). 검증 계층도 켜진다. D3D12만 쓰고
+    // 아주 느리다. self-test와 함께 줄 수 있다.
+    bool gpuValidation = false;
     // 셸이 장치를 만들 그래픽 backend다. 호스트가 그 backend 모듈을 적재해 등록부
     // (graphics::GraphicsBackendRegistry — 모듈 로더 서비스)에 장치 생성 함수가 있다(16.12절).
     graphics::Backend graphicsBackend = graphics::Backend::D3D11;

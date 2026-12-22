@@ -40,6 +40,10 @@ constexpr rocks::StringView SnapshotArgument = "--snapshot";
 constexpr rocks::StringView HomeTestArgument = "--home-test";
 constexpr rocks::StringView FrameStatsArgument = "--frame-stats";
 constexpr rocks::StringView NoSplashArgument = "--no-splash";
+// 그래픽 API 검증 계층과 GPU 기반 검증이다(Docs/Design/RocksStrata 16.5절 1 — UE -d3ddebug·
+// -gpuvalidation, Sandbox --gpu-validation과 같은 이름).
+constexpr rocks::StringView GraphicsValidationArgument = "--graphics-validation";
+constexpr rocks::StringView GpuValidationArgument = "--gpu-validation";
 // 자동 로드 파일을 보지 않고 홈 창으로 시작한다(43장 STD263 — UE -norecentproject).
 constexpr rocks::StringView NoRecentProjectArgument = "--no-recent-project";
 // 자동 로드를 건너뛰는 인자다: 시험·캡처·명령 모드가 사람의 "Load on Startup"에 따라 달라지지
@@ -637,6 +641,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.snapshot = HasArgument(arguments, SnapshotArgument);
     args.homeTest = HasArgument(arguments, HomeTestArgument);
     args.frameStats = HasArgument(arguments, FrameStatsArgument);
+    args.graphicsValidation = HasArgument(arguments, GraphicsValidationArgument);
+    args.gpuValidation = HasArgument(arguments, GpuValidationArgument);
     args.selfTestType = ArgumentValue(arguments, SelfTestTypeArgument);
     // 시작 레벨이다(38장 STD204 — UE 명령줄 맵 토큰).
     args.startupLevel = ArgumentValue(arguments, rocks::editor::StartupLevelArgument);
