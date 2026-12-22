@@ -1,0 +1,41 @@
+#pragma once
+
+#include <IgnisCore/Scene/BakeBlendMode.h>
+
+namespace rocks {
+
+// 표면에 어떤 채널이 있는지다(Docs/Design/Ignis 14.9.5절 "채널" 테이블).
+struct BakeSurfaceChannelUse {
+    bool albedo = false;
+    bool opacity = false;
+    bool transmission = false;
+    bool emissive = false;
+    bool normal = false;
+
+    friend constexpr bool operator==(const BakeSurfaceChannelUse&,
+                                     const BakeSurfaceChannelUse&) noexcept = default;
+};
+
+// blend mode와 castShadowAsMasked(유효 MaterialLightBakeSettings)로 있는 채널을 정한다.
+// 평가(채우기)와 장면 검사가 이 함수 하나를 쓴다.
+// - albedo·normal: Opaque·Masked
+// - opacity: Masked, 또는 Translucent 계열이고 castShadowAsMasked(alpha test로 그림자를 만든다)
+// - transmission: Translucent 계열이고 castShadowAsMasked 거짓
+// - emissive: 언제나
+//
+// 예: BakeChannelsOf(BakeBlendMode::Translucent, false) → transmission·emissive만 참.
+constexpr BakeSurfaceChannelUse BakeChannelsOf(BakeBlendMode blendMode,
+                                               bool castShadowAsMasked) noexcept {
+    const bool masked = blendMode == BakeBlendMode::Masked;
+    const bool translucent = !masked && blendMode != BakeBlendMode::Opaque;
+
+    BakeSurfaceChannelUse use;
+    use.albedo = !translucent;
+    use.opacity = masked || (translucent && castShadowAsMasked);
+    use.transmission = translucent && !castShadowAsMasked;
+    use.emissive = true;
+    use.normal = !translucent;
+    return use;
+}
+
+} // namespace rocks

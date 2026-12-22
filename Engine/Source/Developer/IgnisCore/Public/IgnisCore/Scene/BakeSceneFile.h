@@ -34,6 +34,9 @@ inline constexpr uint32 BakeSceneLightsSchemaVersion = 2;
 // MaterialCombos chunk의 schema 판이다(IG4a1 — variantHash·space를 더했다, Docs/Design/Ignis
 // 14.9.6절).
 inline constexpr uint32 BakeSceneMaterialCombosSchemaVersion = 2;
+// MaterialSurfaces chunk의 schema 판이다(IG4a5 — 조합 표면과 인스턴스 표면을 담는다, Docs/Design/
+// Ignis 14.9.6절).
+inline constexpr uint32 BakeSceneMaterialSurfacesSchemaVersion = 2;
 // 쓰기 zstd 수준이다(단일 스레드 — 같은 입력이면 같은 byte).
 inline constexpr int32 BakeSceneCompressionLevel = 3;
 inline constexpr usize BakeSceneHeaderBytes = 44;
@@ -61,7 +64,15 @@ inline constexpr uint32 BakeSceneChunkCount = 11;
 // 장면 내용을 검사한다: 정렬·중복, 번호 범위(인스턴스의 mesh·allocation, 할당의 instance,
 // section의 조합 번호, 삼각형 index), 할당·인스턴스 상호 참조, 메시 배열 길이, 값 범위(설정 —
 // ValidateLightBakeWorldSettings, 플래그의 모르는 bit, enum 값, 하늘 resolution·faces 개수, IES
-// 크기, 밀도 mip 범위). 위반은 InvalidArgument다.
+// 크기, 밀도 mip 범위), 표면(아래). 위반은 InvalidArgument다.
+//
+// 표면 규칙(14.9.5·14.9.6절):
+// - materialSurfaces 길이는 materialCombos와 같다.
+// - 재질 공간 조합: 있는 채널이 BakeChannelsOf와 같고, 한 변이 [16, 2048]의 2의 거듭제곱이다.
+//   인스턴스 공간 조합: 채널이 모두 없다.
+// - instanceSurfaces는 인스턴스 공간 조합을 쓰는 (인스턴스, section)을 순서대로 빠짐없이 담는다.
+//   할당이 있으면 Grid(한 변 BakeInstanceGridSize), 없으면 Vertex(크기 = 메시 정점 수)다.
+// - 채널마다 성분 수·값 길이가 맞고 값이 모두 유한하다.
 ROCKS_IGNISCORE_API Result<void> ValidateBakeScene(const BakeScene& scene) noexcept;
 
 // scene을 파일 byte로 out에 쓴다(out의 원래 내용은 바꾼다). 오류: 검사 위반 InvalidArgument, 할당

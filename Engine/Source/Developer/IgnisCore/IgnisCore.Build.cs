@@ -6,7 +6,8 @@ using Rocks.Build.Rules;
 // (ConvertToLightSampleHelper, QuantizeLightSamples, the signed distance field shadow quantization, the sky occlusion encoding and the
 // volumetric lightmap brick texel encoding). The decoding is in StaticLighting. Stage IG3c adds the BakeScene format (section 14.8.3):
 // the bake input scene types, their validation and the chunked file with zstd bodies and a BLAKE3 revision, plus the diagnostic codes
-// shared by the extraction and the worker. Later stages add work units, estimator definitions, post processing and the backend
+// shared by the extraction and the worker. Stage IG4a5 adds the baked material surfaces (section 14.9.9): the channel types, their
+// notation and the sampling functions. Later stages add work units, estimator definitions, post processing and the backend
 // interface.
 public sealed class IgnisCore : EngineModuleRules
 {

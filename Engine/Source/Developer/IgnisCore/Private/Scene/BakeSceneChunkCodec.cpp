@@ -93,6 +93,10 @@ public:
         F32(value.a);
     }
 
+    void Channels(const BakeSurfaceChannels& channels) noexcept {
+        Record(WriteBakeSurfaceChannels(writer_, channels));
+    }
+
     void Transform(const BakeTransform& value) noexcept {
         Vector(value.axisX);
         Vector(value.axisY);
@@ -152,7 +156,7 @@ public:
         }
     }
 
-    // 할당 결과를 기록한다.
+    // 할당이나 하위 읽기의 결과를 기록한다.
     void Allocated(const Result<void>& result) noexcept {
         if (!result) {
             Fail(result.Error());
@@ -272,6 +276,12 @@ public:
         return LinearColor(r, g, b, a);
     }
 
+    void Channels(BakeSurfaceSampling sampling, BakeSurfaceChannels& channels) noexcept {
+        if (!Failed()) {
+            Allocated(ReadBakeSurfaceChannels(reader_, sampling, channels));
+        }
+    }
+
     BakeTransform Transform() noexcept {
         BakeTransform transform;
         transform.axisX = Vector3();
@@ -341,6 +351,10 @@ constexpr usize MaterialComboMinBytes = 16 + ContentHash::Bytes + 1;
 constexpr usize LightMinBytes = 16 + 2;
 constexpr usize VolumeShapeMinBytes = 1 + 8 * 12;
 constexpr usize PortalMinBytes = 16 + 12 * 4;
+// 없는 채널도 크기 u32·성분 u8·개수 u64를 쓴다.
+constexpr usize ChannelsMinBytes = 5 * (4 + 1 + 8);
+constexpr usize MaterialSurfaceMinBytes = 3 + 4 + ChannelsMinBytes;
+constexpr usize InstanceSurfaceMinBytes = 4 + 4 + 1 + ChannelsMinBytes;
 
 void EncodeSettings(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
     const BakeSceneSettings& settings = scene.settings;
@@ -522,6 +536,70 @@ void DecodeMaterialCombos(ChunkDecoder& decoder, BakeScene& scene) noexcept {
         combo.space = decoder.Enum(BakeMaterialSpace::Instance);
         return combo;
     });
+}
+
+void EncodeMaterialSurfaces(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
+    encoder.Count(scene.materialSurfaces.Size());
+    for (const BakeMaterialSurface& surface : scene.materialSurfaces) {
+        encoder.U8(static_cast<uint8>(surface.blendMode));
+        encoder.Bool(surface.twoSided);
+        encoder.Bool(surface.castShadowAsMasked);
+        encoder.F32(surface.opacityClip);
+        encoder.Channels(surface.channels);
+    }
+
+    encoder.Count(scene.instanceSurfaces.Size());
+    for (const BakeInstanceSurface& surface : scene.instanceSurfaces) {
+        encoder.U32(surface.instance);
+        encoder.U32(surface.section);
+        encoder.U8(static_cast<uint8>(surface.sampling));
+        encoder.Channels(surface.channels);
+    }
+}
+
+void DecodeMaterialSurfaces(ChunkDecoder& decoder, BakeScene& scene) noexcept {
+    Allocator& allocator = scene.GetAllocator();
+    const usize materialCount = decoder.Count(MaterialSurfaceMinBytes);
+    if (decoder.Failed()) {
+        return;
+    }
+
+    decoder.Allocated(scene.materialSurfaces.TryReserve(materialCount));
+    for (usize index = 0; index < materialCount && !decoder.Failed(); ++index) {
+        auto emplaced = scene.materialSurfaces.TryEmplaceBack(allocator);
+        if (!emplaced) {
+            decoder.Fail(emplaced.Error());
+            return;
+        }
+
+        BakeMaterialSurface& surface = *emplaced.Value();
+        surface.blendMode = decoder.Enum(BakeBlendMode::TranslucentColoredTransmittance);
+        surface.twoSided = decoder.Bool();
+        surface.castShadowAsMasked = decoder.Bool();
+        surface.opacityClip = decoder.F32();
+        // 재질 공간은 늘 격자다(인스턴스 공간 조합은 채널이 없어 방식과 관계없다).
+        decoder.Channels(BakeSurfaceSampling::Grid, surface.channels);
+    }
+
+    const usize instanceCount = decoder.Count(InstanceSurfaceMinBytes);
+    if (decoder.Failed()) {
+        return;
+    }
+
+    decoder.Allocated(scene.instanceSurfaces.TryReserve(instanceCount));
+    for (usize index = 0; index < instanceCount && !decoder.Failed(); ++index) {
+        auto emplaced = scene.instanceSurfaces.TryEmplaceBack(allocator);
+        if (!emplaced) {
+            decoder.Fail(emplaced.Error());
+            return;
+        }
+
+        BakeInstanceSurface& surface = *emplaced.Value();
+        surface.instance = decoder.U32();
+        surface.section = decoder.U32();
+        surface.sampling = decoder.Enum(BakeSurfaceSampling::Vertex);
+        decoder.Channels(surface.sampling, surface.channels);
+    }
 }
 
 void EncodeLights(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
@@ -728,14 +806,18 @@ void DecodePortals(ChunkDecoder& decoder, BakeScene& scene) noexcept {
     });
 }
 
-// chunk의 schema 판이다(Lights 2 — IG3d4, MaterialCombos 2 — IG4a1).
+// chunk의 schema 판이다(Lights 2 — IG3d4, MaterialCombos 2 — IG4a1, MaterialSurfaces 2 — IG4a5).
 uint32 SchemaOf(BakeSceneChunk kind) noexcept {
-    if (kind == BakeSceneChunk::Lights) {
+    switch (kind) {
+    case BakeSceneChunk::Lights:
         return BakeSceneLightsSchemaVersion;
+    case BakeSceneChunk::MaterialCombos:
+        return BakeSceneMaterialCombosSchemaVersion;
+    case BakeSceneChunk::MaterialSurfaces:
+        return BakeSceneMaterialSurfacesSchemaVersion;
+    default:
+        return BakeSceneChunkSchemaVersion;
     }
-
-    return kind == BakeSceneChunk::MaterialCombos ? BakeSceneMaterialCombosSchemaVersion
-                                                  : BakeSceneChunkSchemaVersion;
 }
 
 } // namespace
@@ -773,8 +855,10 @@ Result<void> EncodeChunk(const BakeScene& scene, BakeSceneChunk kind,
         EncodePortals(scene, encoder);
         break;
     case BakeSceneChunk::MaterialSurfaces:
+        EncodeMaterialSurfaces(scene, encoder);
+        break;
     case BakeSceneChunk::StationaryChannels:
-        // IG4·IG6이 채운다. schema 1은 개수 0만 있다.
+        // IG6이 채운다. schema 1은 개수 0만 있다.
         encoder.Count(0);
         break;
     }
@@ -818,6 +902,8 @@ Result<void> DecodeChunk(BakeSceneChunk kind, ArchiveReader& reader, BakeScene& 
         DecodePortals(decoder, scene);
         break;
     case BakeSceneChunk::MaterialSurfaces:
+        DecodeMaterialSurfaces(decoder, scene);
+        break;
     case BakeSceneChunk::StationaryChannels:
         if (decoder.U64() != 0) {
             decoder.Fail(ErrorCode::CorruptData);
