@@ -220,6 +220,9 @@ TEST(Renderer_TerrainTranslucentSortsWithMeshes) {
 TEST(Renderer_TerrainTranslucentShadow) {
     BlendBench bench;
     REQUIRE(bench.ready);
+    // 그림자 해상도는 화면 반지름에서 나온다. 64 픽셀 화면이면 최소 해상도 아래라 켜도 빠진다.
+    bench.view.renderSize = IntVec2(512, 512);
+    bench.view.bufferSize = IntVec2(512, 512);
     render::RenderLightDesc sun;
     sun.kind = render::RenderLightKind::Directional;
     sun.direction = Vec3d(0.0, 0.0, -1.0);
