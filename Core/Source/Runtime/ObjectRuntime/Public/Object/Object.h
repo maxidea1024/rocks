@@ -155,6 +155,16 @@ protected:
         return detail::SetterAccess<decltype(Member)>::template SetAndNotify<Member>(self, value);
     }
 
+    // 통지할 쓰기의 사전 검사다(ObjectRegistry::CheckSelfAccess — Registry가 없으면 Success): 대입
+    // 전에 접근 문맥·스레드·종료를 보아 대입 뒤 실패를 Busy만 남긴다. 만든 setter가 스스로 부르므로
+    // 보통은 부를 일이 없다. 값을 바꾸는 일을 여러 단계로 나눈 함수가 첫 단계 전에 부른다.
+    //
+    // 사용 예:
+    //   if (auto ready = CheckNotifyAccess(); !ready) {
+    //       return ready;   // 아무것도 바꾸지 않았다
+    //   }
+    Result<void> CheckNotifyAccess() const noexcept;
+
 private:
     friend class ObjectRegistry;
     template <class>
@@ -163,10 +173,6 @@ private:
 
     // 이 객체의 통지 진입점이다(ObjectRegistry::NotifySelf — Registry가 없으면 Success).
     Result<void> NotifySelf(Guid id) noexcept;
-
-    // 통지할 쓰기의 사전 검사다(ObjectRegistry::CheckSelfAccess — Registry가 없으면 Success): 대입
-    // 전에 접근 문맥·스레드·종료를 보아 대입 뒤 실패를 Busy만 남긴다.
-    Result<void> CheckNotifyAccess() const noexcept;
 
     // setter 사본의 allocator다: Registry의 객체 allocator, Registry가 없으면(생성자 안) nullptr.
     Allocator* ValueAllocator() const noexcept;
