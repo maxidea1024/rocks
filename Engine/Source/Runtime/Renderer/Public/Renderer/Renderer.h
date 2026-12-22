@@ -209,7 +209,8 @@ struct RendererDesc {
     // UE r.Deferred.SupportPrimitiveAlphaHoldout, 기본 끔)이다.
     bool supportPrimitiveAlphaHoldout = false;
     // 반사 capture(30.3절 RS7b2): 장면 상한(UE 341), cube 크기(2의 거듭제곱으로 올림, [16, 1024] —
-    // 벗어나면 Warning 한 번), 프레임마다 찍는 수(0 = 대기 전부)다.
+    // 벗어나면 Warning 한 번), 프레임마다 찍는 수(0 = 대기 전부 — 첫 적재분은 이 값과 상관없이
+    // 한 프레임에 모두 찍는다, 개정 628)다.
     uint32 maxReflectionCaptures = DefaultMaxReflectionCaptures;
     uint32 reflectionCaptureResolution = DefaultReflectionCaptureResolution;
     uint32 reflectionCapturesPerFrame = DefaultReflectionCapturesPerFrame;
