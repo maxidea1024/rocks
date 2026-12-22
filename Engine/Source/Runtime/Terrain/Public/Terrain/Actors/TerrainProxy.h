@@ -23,11 +23,12 @@
 #include <Terrain/Actors/TerrainSharedRenderSettings.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
 #include <Terrain/Query/TerrainHeightfieldSource.h>
-#include <Terrain/Render/TerrainHeightmapAssignment.h>
 #include <Terrain/Render/TerrainLodInput.h>
-#include <Terrain/Render/TerrainPendingHeightmapSlot.h>
+#include <Terrain/Render/TerrainPendingRenderData.h>
 #include <Terrain/Render/TerrainPerLodMaterial.h>
 #include <Terrain/Render/TerrainPerQualityFloat.h>
+#include <Terrain/Render/TerrainRenderDataAssignment.h>
+#include <Terrain/Render/TerrainWeightmapsAssignment.h>
 #include <Terrain/TerrainSizing.h>
 #include <World/Actor.h>
 #include <World/Lights/LightingChannels.h>
@@ -350,17 +351,21 @@ public:
     // (TerrainSharedRenderSettings::ApplyTo — 나머지 component에도 넣어 본다).
     Result<void> PushSharedRenderSettings() noexcept;
 
-    // 소유 component들의 렌더 자료 자리를 한 번에 바꾼다(Docs/Design/Terrain 3.10.2절 — 지형 도구와
-    // 쿠킹 적재가 부른다). 모두 검사한 뒤 바꾸므로 오류면 아무것도 바뀌지 않고 slots도 그대로다.
-    // 성공하면 slots의 값은 옮겨져 빈다. 넘기지 않은 component는 그대로다. 이 Actor의 Borrow
-    // 범위에서 부른다. 오류: World에 붙지 않음·이 proxy의 TerrainComponent가 아님
-    // InvalidArgument, TerrainComponent::ValidateHeightmapSlot의 오류, component를 빌리지 못한
-    // 오류.
+    // 소유 component들의 heightmap 자리와 weightmap 묶음을 한 번에 바꾼다(Docs/Design/Terrain
+    // 3.10.2절·14.7.2절 — 지형 도구와 쿠킹 적재가 부른다). 모두 검사한 뒤 바꾸므로 오류면 아무것도
+    // 바뀌지 않고 slots도 그대로다. 성공하면 slots의 값은 옮겨져 빈다. 넘기지 않은 component는
+    // 그대로다. 이 Actor의 Borrow 범위에서 부른다. 오류: World에 붙지 않음·이 proxy의
+    // TerrainComponent가 아님 InvalidArgument, TerrainComponent::ValidateHeightmapSlot과
+    // ValidateWeightmaps의 오류, component를 빌리지 못한 오류.
     //
     // 사용 예:
-    //   Array<TerrainHeightmapAssignment> slots(allocator);   // component마다 하나
-    //   if (auto set = proxy.SetHeightmaps(slots.View()); !set) { return set; }
-    Result<void> SetHeightmaps(Span<TerrainHeightmapAssignment> slots) noexcept;
+    //   Array<TerrainRenderDataAssignment> slots(allocator);   // component마다 하나
+    //   if (auto set = proxy.SetRenderData(slots.View()); !set) { return set; }
+    Result<void> SetRenderData(Span<TerrainRenderDataAssignment> slots) noexcept;
+
+    // weightmap 묶음만 바꾼다(칠한 layer가 늘거나 준 뒤). heightmap 자리는 그대로다. 나머지 규칙은
+    // SetRenderData와 같다.
+    Result<void> SetWeightmaps(Span<TerrainWeightmapsAssignment> assignments) noexcept;
 
     // 모든 TerrainComponent의 렌더 값을 다시 보낸다(TerrainComponent::ResendRenderValues). LOD·
     // 머티리얼·bounds 필드를 코드로 직접 바꾼 뒤 부른다(편집·undo·region 맞춤은 스스로 부른다).
@@ -368,7 +373,7 @@ public:
     Result<void> ResendRenderValues() noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
-    // Tryout World 복제가 렌더 자료(공유 heightmap과 component 자리)를 싣는 hook 짝이다
+    // Tryout World 복제가 렌더 자료(공유 텍스처와 component마다의 자리)를 싣는 hook 짝이다
     // (Docs/Design/Terrain 3.10.3절 "Tryout", <Object/NativeEditData.h>). 직접 부르지 않는다 —
     // AppendNativeEditData·ApplyNativeEditData가 부른다.
     //
@@ -376,16 +381,16 @@ public:
     // 결과에서 다시 만든다). 오류: component를 빌리지 못한 오류, 할당 실패.
     Result<void> WriteNativeEditData(NativeEditDataWriter& out) const noexcept;
 
-    // 읽기: 자리를 들고 있다가 component가 등록될 때 TakePendingHeightmapSlot으로 준다. Actor의
-    // component 등록이 끝나면 남은 자리를 버린다(나중에 더한 component가 옛 자료를 받지 않게). 0
-    // byte면 들고 있던 것만 비운다. 오류(들고 있는 자리가 없다): 손상 CorruptData, 할당
+    // 읽기: 자료를 들고 있다가 component가 등록될 때 TakePendingRenderData로 준다. Actor의
+    // component 등록이 끝나면 남은 자료를 버린다(나중에 더한 component가 옛 자료를 받지 않게). 0
+    // byte면 들고 있던 것만 비운다. 오류(들고 있는 자료가 없다): 손상 CorruptData, 할당
     // OutOfMemory.
     Result<void> ReadNativeEditData(NativeEditDataReader& in) noexcept;
 #endif
 
-    // sectionBase component에 주려고 들고 있는 heightmap 자리를 out으로 옮긴다. 있었으면 참이다
-    // (한 번만 준다). TerrainComponent가 등록될 때 부른다.
-    bool TakePendingHeightmapSlot(IntVec2 componentBase, TerrainHeightmapSlot& out) noexcept;
+    // sectionBase component에 주려고 들고 있는 렌더 자료를 out으로 옮긴다. 있었으면 참이다(한 번만
+    // 준다). TerrainComponent가 등록될 때 부른다.
+    bool TakePendingRenderData(IntVec2 componentBase, TerrainPendingRenderData& out) noexcept;
 
     // 충돌 component에 넣을 값이다(bodyCollision 깊은 사본·generateOverlapEvents — 4.6절 1). 오류:
     // 할당 실패 OutOfMemory.
@@ -450,7 +455,7 @@ private:
     ROCKS_NATIVE() bool collisionReserveFailed_ = false;
 
     // 아직 등록되지 않은 component에 줄 heightmap 자리다(Tryout 복제 — ReadNativeEditData).
-    ROCKS_NATIVE() Array<TerrainPendingHeightmapSlot> pendingHeightmapSlots_;
+    ROCKS_NATIVE() Array<TerrainPendingRenderData> pendingRenderData_;
 };
 
 } // namespace rocks

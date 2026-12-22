@@ -6,7 +6,7 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/SharedPtr.h>
-#include <Terrain/Render/TerrainHeightmap.h>
+#include <Terrain/Render/TerrainRenderTexture.h>
 #include <Terrain/TerrainAllocator.h>
 
 namespace rocks {
@@ -25,7 +25,7 @@ namespace rocks {
 //   slot.scaleBias = placement.scaleBias;
 //   slot.localBox = box;
 struct TerrainHeightmapSlot {
-    SharedPtr<TerrainHeightmap> heightmap;
+    SharedPtr<TerrainRenderTexture> heightmap;
     // mip 0에서 component 영역의 왼쪽 위 texel이다.
     IntVec2 texelOffset{};
     // UE HeightmapScaleBias(1 / 너비, 1 / 높이, 오프셋 X / 너비, 오프셋 Y / 높이)다.

@@ -60,10 +60,13 @@ struct RenderMaterialDesc {
     RenderSubsurfaceProfileId subsurfaceProfileOverride;
     // Material::referencedSparseVolumeTextures 순 SVT다(48.10절 3 — SparseVolumeTexture slot의
     // texture 번호 공간). 수가 referencedSparseVolumeTextureCount와 같아야 하고, null이 아닌 id는
-    // 같은 packet까지 추가된 SVT여야 한다(아니면 그 머티리얼 추가 실패). null은 0 표본(없음
+    // 같은 packet까지 추가된 SVT여야 한다(아니면 그 머티리얼 추가 실패). null은 0 샘플(없음
     // binding)이다. packet arena이고 렌더러가 복사한다.
     Span<const RenderSparseVolumeTextureId> sparseVolumeTextures;
     uint32 referencedSparseVolumeTextureCount = 0;
+    // textures가 가리키는 삽입 텍스처의 내용이 바뀐 번호다(45.2.12절 개정 650). 텍스처 id는
+    // 그대로인데 그림이 달라졌음을 알린다. 추가 뒤의 갱신에서 값이 다르면 텍스처를 바꾼 것과 같다.
+    uint64 textureContentRevision = 0;
 };
 
 struct RenderMaterialAdd {
@@ -84,6 +87,8 @@ struct RenderMaterialUpdate {
     // SVT 교체다(RenderMaterialDesc와 같은 규칙 — 수는 추가 때의
     // referencedSparseVolumeTextureCount와 같아야 한다).
     Span<const RenderSparseVolumeTextureId> sparseVolumeTextures;
+    // 삽입 텍스처 내용의 번호다(RenderMaterialDesc와 같다).
+    uint64 textureContentRevision = 0;
 };
 
 // 인스턴스 section의 머티리얼 배정이다(null이면 머티리얼 없음 — section 판정 Skip).

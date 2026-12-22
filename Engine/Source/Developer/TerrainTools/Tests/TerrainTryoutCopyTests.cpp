@@ -34,8 +34,9 @@
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Edit/TerrainEditDataFormat.h>
-#include <Terrain/Render/TerrainHeightmap.h>
+#include <Terrain/Render/TerrainRenderTexture.h>
 #include <Terrain/Render/TerrainHeightmapSlot.h>
+#include <Terrain/Render/TerrainWeightmaps.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainHeightCodec.h>
 #include <Terrain/TerrainModule.h>
@@ -52,6 +53,11 @@
 namespace rocks::test::terrain_tryout_copy_tests_file {
 
 namespace {
+
+// 두 component가 weightmap 한 장의 다른 채널에 칠한 layer와 그 이름이다.
+constexpr AssetId TryoutGrass{Guid{0x5452594f55544752ull, 1}};
+constexpr const char* TryoutGrassName = "Grass";
+constexpr uint8 TryoutGrassWeight = 40;
 
 // 가장 작은 component(7 quad × subsection 1 — 정점 8 × 8)다.
 constexpr int32 TryoutQuads = 7;
@@ -150,6 +156,20 @@ TerrainComponentEditData TryoutEditData(IntVec2 base) noexcept {
         }
     }
 
+    TerrainMergedWeights grass;
+    grass.layerInfo = TryoutGrass;
+    if (!grass.weights.TryResize(static_cast<usize>(TryoutSide) * TryoutSide)) {
+        platform::Fatal("Terrain tryout test weights could not be created");
+    }
+
+    for (usize vertex = 0; vertex < grass.weights.Size(); ++vertex) {
+        grass.weights[vertex] = static_cast<uint8>(TryoutGrassWeight + base.x + vertex);
+    }
+
+    if (!data.merged.weights.TryPushBack(Move(grass))) {
+        platform::Fatal("Terrain tryout test weights could not be added");
+    }
+
     return data;
 }
 
@@ -205,6 +225,11 @@ bool TryoutBuildLevel(World& edit, ObjectHandle& level, Array<ObjectHandle>& com
         return false;
     }
 
+    auto grassName = edit.Objects().Names()->TryIntern(TryoutGrassName);
+    if (!grassName) {
+        return false;
+    }
+
     for (const IntVec2 base : TryoutBases) {
         auto added = edit.AddComponent<TerrainComponent>(actor);
         if (!added) {
@@ -219,6 +244,15 @@ bool TryoutBuildLevel(World& edit, ObjectHandle& level, Array<ObjectHandle>& com
                 value.numSubsections = 1;
                 if (auto data = value.SetEditData(TryoutEditData(base)); !data) {
                     return data;
+                }
+
+                TerrainWeightmapAllocation grass(TerrainAllocator());
+                grass.layerInfo.asset = TryoutGrass;
+                grass.layerName = grassName.Value();
+                grass.channel = base.x / TryoutQuads;
+                if (auto placed = value.weightmapLayerAllocations.TryPushBack(Move(grass));
+                    !placed) {
+                    return placed;
                 }
 
                 // 등록이 맞출 자리에 미리 둔다(맞춤 Warning 없이).
@@ -334,6 +368,21 @@ bool TryoutHeightmapSlot(World& world, IntVec2 base, TerrainHeightmapSlot& out) 
         .IsOk();
 }
 
+// 칸 base component의 weightmap 묶음이다(없으면 null).
+SharedPtr<const TerrainWeightmaps> TryoutWeightmaps(World& world, IntVec2 base) noexcept {
+    SharedPtr<const TerrainWeightmaps> found;
+    TerrainWorldSubsystem* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
+    const TerrainInfo* info = subsystem == nullptr ? nullptr : subsystem->FindInfo(TryoutGuid());
+    if (info != nullptr) {
+        const IntVec2 key{base.x / TryoutQuads, base.y / TryoutQuads};
+        (void)world.With<TerrainComponent>(
+            info->FindComponent(key),
+            [&](TerrainComponent& value) noexcept { found = value.Weightmaps(); });
+    }
+
+    return found;
+}
+
 bool TryoutSameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
     if (left.Size() != right.Size()) {
         return false;
@@ -371,7 +420,7 @@ TEST(TerrainTools_TryoutCopyCarriesEditData) {
     // 렌더 자료를 만든다(셸에서는 병합 처리기의 Tick이 Tryout 시작 앞에서 한다).
     auto built = TerrainWorldRenderData::Process(*edit, TryoutGuid());
     REQUIRE(built);
-    CHECK(built.Value().builtHeightmaps == 1);
+    CHECK(built.Value().builtHeightmaps == 1 && built.Value().builtWeightmaps == 1);
 
     REQUIRE(SyncLevelsForTryout(*edit));
     TryoutLevelBody body(editTypes.allocator);
@@ -403,7 +452,7 @@ TEST(TerrainTools_TryoutCopyCarriesEditData) {
     }
 
     // 렌더 자료도 같다: 두 component가 사본 하나를 나누고 자리와 byte가 편집 World와 같다.
-    SharedPtr<TerrainHeightmap> shared;
+    SharedPtr<TerrainRenderTexture> shared;
     for (const IntVec2 base : TryoutBases) {
         TerrainHeightmapSlot source;
         TerrainHeightmapSlot target;
@@ -425,6 +474,26 @@ TEST(TerrainTools_TryoutCopyCarriesEditData) {
         }
 
         CHECK(TryoutSameBytes(target.heightmap->MipChain(), source.heightmap->MipChain()));
+    }
+
+    // weightmap도 두 component가 사본 한 장을 나눈다. 이름은 Tryout World의 pool에 든다.
+    SharedPtr<TerrainRenderTexture> sharedWeights;
+    for (const IntVec2 base : TryoutBases) {
+        const SharedPtr<const TerrainWeightmaps> source = TryoutWeightmaps(*edit, base);
+        const SharedPtr<const TerrainWeightmaps> target = TryoutWeightmaps(*tryout, base);
+        REQUIRE(source && target);
+        REQUIRE(source->textures.Size() == 1 && target->textures.Size() == 1);
+        CHECK(!(source->textures[0] == target->textures[0]));
+        CHECK(!sharedWeights || sharedWeights == target->textures[0]);
+        sharedWeights = target->textures[0];
+        CHECK(TryoutSameBytes(source->textures[0]->MipChain(), target->textures[0]->MipChain()));
+        REQUIRE(target->allocations.Size() == 1);
+        const TerrainWeightmapAllocation& copy = target->allocations[0];
+        CHECK(copy.layerInfo.asset == TryoutGrass && copy.textureIndex == 0);
+        CHECK(copy.channel == base.x / TryoutQuads);
+        auto name = tryout->Objects().Names()->TryFind(TryoutGrassName);
+        REQUIRE(name);
+        CHECK(copy.layerName == name.Value());
     }
 
     // Tryout World 높이 질의가 편집 World와 같고 평면 식의 값이다(병합 높이가 x·y에 선형이라

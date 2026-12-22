@@ -199,10 +199,10 @@ private:
     Array<ObjectHandle> proxies_{TerrainAllocator()};
     Array<RegionEntry> regions_{TerrainAllocator()};
     HashMap<uint64, ComponentEntry> components_{TerrainAllocator()};
-    // 칸 테이블의 역방향 테이블다(component → 칸 키 — 해제·예약이 칸 테이블을 훑지 않게).
+    // 칸 테이블의 역방향 테이블이다(component → 칸 키 — 해제·예약이 칸 테이블을 훑지 않게).
     // components_와 늘 짝이다.
     HashMap<ObjectHandle, uint64> componentKeys_{TerrainAllocator()};
-    // 충돌 칸 테이블과 그 역방향 테이블다(4.6절 1 — 범위·질의 묶음과 관계없다).
+    // 충돌 칸 테이블과 그 역방향 테이블이다(4.6절 1 — 범위·질의 묶음과 관계없다).
     HashMap<uint64, ComponentEntry> collisionComponents_{TerrainAllocator()};
     HashMap<ObjectHandle, uint64> collisionKeys_{TerrainAllocator()};
     bool hasBounds_ = false;
@@ -214,9 +214,11 @@ private:
     // 병합 예약 테이블이다(component → 종류, 지형 전체 종류 — 2.7절 TN2c2a).
     HashMap<ObjectHandle, TerrainMergeKind> mergeRequests_{TerrainAllocator()};
     TerrainMergeKind fullMerge_ = TerrainMergeKind::None;
-    // 렌더 자료 예약이다(3.10.3절): 모두 다시 만들 proxy와 자기 영역만 갱신할 component.
+    // 렌더 자료 예약이다(3.10.3절): 모두 다시 만들 proxy, heightmap의 자기 영역만 갱신할 component,
+    // weight를 다시 올릴 component(14.7.2절).
     Array<ObjectHandle> renderProxies_{TerrainAllocator()};
     HashSet<ObjectHandle> renderComponents_{TerrainAllocator()};
+    HashSet<ObjectHandle> renderWeights_{TerrainAllocator()};
     // World 질의 묶음이다(2.7절 TN2c2b — 첫 질의 때 만들고 칸 테이블·편집 소스가 바뀌면 버린다).
     // 입력 번호마다 component handle, 병합 높이 사본 (CSQ + 1)²개, 구멍 칸 CSQ²개를 둔다. 질의
     // 객체가 사본 배열을 빌리므로 묶음을 만든 뒤에는 두 배열의 크기를 바꾸지 않는다(값만 고친다).

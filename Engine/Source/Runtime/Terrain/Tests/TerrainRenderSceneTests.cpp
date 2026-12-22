@@ -1,5 +1,8 @@
 // 지형 component가 실제 렌더 장면 subsystem(RenderSceneSubsystem)과 렌더 lane을 지나는 시험이다
 // (Docs/Design/Terrain 3.10.5절 TN4b): 늦은 연결, 떼고 다시 붙임, 부분 갱신, 파괴 뒤 제거.
+#include <AssetRuntime/DerivedAsset.h>
+#include <Terrain/Render/TerrainMaterialCombinationText.h>
+
 #include "../../WorldIntegration/Tests/RenderSceneTestSupport.h"
 #include "TerrainRenderSendTestSupport.h"
 
@@ -28,7 +31,14 @@ struct SceneTerrain {
             return false;
         }
 
-        rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+        // 그리는 것은 MaterialAsset의 지형 조합이다(14.7.2절).
+        auto combination = DerivedAssetId(
+            DerivedAssetRecipeView{TerrainMaterialGeneratorName, MaterialAsset, StringView()});
+        if (!combination) {
+            return false;
+        }
+
+        rig.resources.Ensure(combination.Value()).state = MaterialRenderState::Ready;
         scene = fixture.world->GetSubsystem<RenderSceneSubsystem>();
         return scene != nullptr;
     }
@@ -62,7 +72,7 @@ TEST(Terrain_RenderSceneLateConnectionAndReattach) {
     desc.material = MaterialAsset;
     Array<ObjectHandle> components(TerrainAllocator());
     const ObjectHandle terrain = SendSpawn(world, desc, SceneBases, components);
-    const SharedPtr<TerrainHeightmap> heightmap = SendHeightmap(2);
+    const SharedPtr<TerrainRenderTexture> heightmap = SendHeightmap(2);
     REQUIRE(SendAssignPair(world, terrain, components.View(), heightmap));
     REQUIRE(world.BeginPlay());
     REQUIRE(world.Tick(SendStep));
@@ -85,7 +95,7 @@ TEST(Terrain_RenderSceneLateConnectionAndReattach) {
     // 상자가 같은 부분 갱신은 텍스처만 바꾸고, component가 모두 사라지면 텍스처도 사라진다.
     Array<uint8> mips(TerrainAllocator());
     REQUIRE(mips.TryResize(
-        TerrainHeightmap::MipChainByteSize(IntVec2(SendTexels, SendTexels), SendMips)));
+        TerrainRenderTexture::MipChainByteSize(IntVec2(SendTexels, SendTexels), SendMips)));
     const TerrainHeightmapSlot slot = SendSlot(heightmap, 1);
     REQUIRE(world.With<TerrainComponent>(components[1], [&](TerrainComponent& value) noexcept {
         return value.UpdateHeightmap(mips.View(), slot.localBox, slot.mipToMipMaxDeltas.View(),

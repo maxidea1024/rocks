@@ -282,6 +282,7 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
     material.formatArtifacts = desc.formatArtifacts;
     material.referencedTextureCount = desc.referencedTextureCount;
     material.parameterCollectionCount = desc.parameterCollectionCount;
+    material.textureContentRevision = desc.textureContentRevision;
     material.artifact = nullptr;
     material.state = material::MaterialRenderState{};
     material.traits = material::MaterialShaderTraitsFixed{};
@@ -348,7 +349,8 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
 
     // 텍스처를 바꾸면 판정·상수가 같아도 revision을 올린다(렌더러가 revision으로 텍스처를 다시
     // 묶는다 — 올리지 않으면 옛 텍스처를 계속 묶는다).
-    bool texturesChanged = false;
+    // 내용만 바뀐 삽입 텍스처도 같다: 텍스처 id가 같아서 이 번호로만 안다.
+    bool texturesChanged = update.textureContentRevision != material.textureContentRevision;
     for (usize index = 0; index < update.textures.Size(); ++index) {
         texturesChanged = texturesChanged || !(material.textures[index] == update.textures[index]);
     }
@@ -385,6 +387,7 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
         material.parameters = Move(parameters);
     }
 
+    material.textureContentRevision = update.textureContentRevision;
     Evaluate(update.id.slot.index,
              texturesChanged ? EvaluateCause::Textures : EvaluateCause::Values);
     return Result<void>::Success();
@@ -708,7 +711,7 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
             material::MaterialTextureReference(artifact, material.parameters.View(), slot);
         referencesChanged = referencesChanged || material.textureReferences[slot] != reference;
         material.textureReferences[slot] = reference;
-        // SVT slot은 상태에 들지 않는다(아직 GPU 자원이 없으면 0 표본 — UE와 같다, 48.10절 4).
+        // SVT slot은 상태에 들지 않는다(아직 GPU 자원이 없으면 0 샘플 — UE와 같다, 48.10절 4).
         // 크기는 SVT 가상 해상도다.
         if (artifact.textures[slot].kind == material::MaterialTextureKind::SparseVolumeTexture) {
             const RenderSparseVolumeTexture* svt =

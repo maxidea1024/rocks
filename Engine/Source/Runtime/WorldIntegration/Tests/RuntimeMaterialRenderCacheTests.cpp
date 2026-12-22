@@ -229,7 +229,22 @@ TEST(WorldIntegration_RuntimeMaterialCacheTextures) {
     CHECK(bench.resources.Find(SecondTexture)->users == 0 &&
           bench.resources.Find(FirstTexture)->users == 0);
 
+    // 보이는 삽입 텍스처의 내용이 바뀌면 번호가 오른 사본을 한 번 다시 보낸다. 다른 텍스처의
+    // 내용은 상관없다.
     bench.cache.MarkSent(bench.id);
+    const uint64 content = bench.Info().desc->textureContentRevision;
+    bench.cache.NoteLaneTextureContent(render::RenderHandle{SlotHandle{70, 4}});
+    bench.cache.NoteLaneTextureContent(render::RenderHandle{});
+    bench.cache.Update();
+    CHECK(!bench.cache.HasUnsentValues(bench.id));
+    bench.cache.NoteLaneTextureContent(lane);
+    bench.cache.NoteLaneTextureContent(lane);
+    bench.cache.Update();
+    CHECK(bench.cache.HasUnsentValues(bench.id));
+    CHECK(bench.Info().desc->textureContentRevision == content + 1 && shown() == lane.slot);
+    bench.cache.MarkSent(bench.id);
+    bench.cache.Update();
+    CHECK(!bench.cache.HasUnsentValues(bench.id));
     REQUIRE(bench.store.Clear(bench.id, weights));
     bench.cache.Update();
     CHECK(shown() == ParentTextureSlot);

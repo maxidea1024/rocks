@@ -71,7 +71,7 @@ TerrainProxy::TerrainProxy(Allocator& allocator) noexcept
       scalableLodDistributionSetting(allocator, TerrainLodInput{}.lodDistribution),
       targetLayers(allocator), terrainMaterial(allocator), terrainHoleMaterial(allocator),
       perLodOverrideMaterials(allocator), defaultPhysicalMaterial(allocator),
-      bodyCollision(allocator), pendingHeightmapSlots_(TerrainAllocator()) {
+      bodyCollision(allocator), pendingRenderData_(TerrainAllocator()) {
 }
 
 TerrainProxy::~TerrainProxy() noexcept = default;
@@ -176,18 +176,25 @@ Result<void> TerrainProxy::PushSharedRenderSettings() noexcept {
     return first;
 }
 
-Result<void> TerrainProxy::SetHeightmaps(Span<TerrainHeightmapAssignment> slots) noexcept {
+Result<void> TerrainProxy::SetRenderData(Span<TerrainRenderDataAssignment> slots) noexcept {
     if (!HasWorld()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     World& world = GetWorld();
     const ObjectHandle self = Handle();
-    for (const TerrainHeightmapAssignment& entry : slots) {
+    for (const TerrainRenderDataAssignment& entry : slots) {
         auto valid = world.With<TerrainComponent>(
             entry.component, [&](TerrainComponent& value) noexcept -> Result<void> {
-                return value.GetOwner() == self ? value.ValidateHeightmapSlot(entry.slot)
-                                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+                if (value.GetOwner() != self) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                if (auto slot = value.ValidateHeightmapSlot(entry.slot); !slot) {
+                    return slot;
+                }
+
+                return value.ValidateWeightmaps(entry.weightmaps.Get());
             });
         if (!valid) {
             return Result<void>::Failure(valid.Error() == ErrorCode::TypeMismatch
@@ -197,9 +204,39 @@ Result<void> TerrainProxy::SetHeightmaps(Span<TerrainHeightmapAssignment> slots)
     }
 
     // 위에서 모두 검사했고 넣기는 할당하지 않으므로 여기서는 실패하지 않는다.
-    for (TerrainHeightmapAssignment& entry : slots) {
+    for (TerrainRenderDataAssignment& entry : slots) {
         (void)world.With<TerrainComponent>(entry.component, [&](TerrainComponent& value) noexcept {
-            return value.SetHeightmapSlot(Move(entry.slot));
+            return value.SetRenderData(Move(entry.slot), Move(entry.weightmaps));
+        });
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainProxy::SetWeightmaps(Span<TerrainWeightmapsAssignment> assignments) noexcept {
+    if (!HasWorld()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    World& world = GetWorld();
+    const ObjectHandle self = Handle();
+    for (const TerrainWeightmapsAssignment& entry : assignments) {
+        auto valid = world.With<TerrainComponent>(
+            entry.component, [&](TerrainComponent& value) noexcept -> Result<void> {
+                return value.GetOwner() == self ? value.ValidateWeightmaps(entry.weightmaps.Get())
+                                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+            });
+        if (!valid) {
+            return Result<void>::Failure(valid.Error() == ErrorCode::TypeMismatch
+                                             ? ErrorCode::InvalidArgument
+                                             : valid.Error());
+        }
+    }
+
+    // SetRenderData와 같이 넣기는 실패하지 않는다.
+    for (TerrainWeightmapsAssignment& entry : assignments) {
+        (void)world.With<TerrainComponent>(entry.component, [&](TerrainComponent& value) noexcept {
+            return value.SetWeightmaps(Move(entry.weightmaps));
         });
     }
 
@@ -259,7 +296,7 @@ Result<void> TerrainProxy::PushSharedCollisionSettings() noexcept {
 
 void TerrainProxy::OnFrameworkComponentsRegistered() noexcept {
     // 등록하지 못한 component의 자리가 CPU heightmap을 붙들지 않게 버린다.
-    pendingHeightmapSlots_.Clear();
+    pendingRenderData_.Clear();
     if (!HasWorld()) {
         return;
     }

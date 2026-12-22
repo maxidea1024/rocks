@@ -310,7 +310,8 @@ public abstract class TestsModule : ModuleRules
         // the collision bodies in a World with the physics subsystem. The character walk test (TN3e) runs a game World with the Gameplay
         // character movement test support, which also includes Navigation. The render scene test (TN4b) connects a terrain to the real
         // RenderSceneSubsystem and render lane with the WorldIntegration scene test support, which includes the RenderBase recording device.
-        ["Terrain"] = ["AssetTestFixtures", "ConfigTestFixtures", "Gameplay", "Navigation", "ObjectSerialization", "Physics", "RenderBase", "WorldIntegration"],
+        // The combination tests (TN5e2) load derived materials through the component asset loader of EngineAssets.
+        ["Terrain"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "EngineAssets", "Gameplay", "Navigation", "ObjectSerialization", "Physics", "RenderBase", "WorldIntegration"],
         // The terrain material node tests (Docs/Design/Terrain section 14.6.3, TN5c1) compare the translation of the nodes with graphs of
         // built-in nodes through the translator test fixtures, and cook a terrain material for the real shader formats with the material
         // cook test support, so they use the same modules as the MaterialCook tests (that support header also includes Mesh, MeshTools,

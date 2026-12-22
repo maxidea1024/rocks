@@ -3,14 +3,16 @@
 // L/Private/Landscape.cpp:2308–2320).
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Render/TerrainCombinationSource.h>
+#include <Terrain/Render/TerrainCombinations.h>
 #include <Terrain/Render/TerrainLodConsoleValues.h>
-#include <Terrain/Render/TerrainLodMaterials.h>
 #include <Terrain/Render/TerrainLodSettings.h>
 #include <Terrain/Render/TerrainRenderBounds.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 
 #include "../TerrainLog.h"
+#include "TerrainComponentMaterials.h"
 
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
@@ -30,15 +32,17 @@ namespace {
 // 겹치지 않게 가른다.
 constexpr uint64 TerrainRenderGuidKeyBit = uint64{1} << 63;
 
-// component 하나를 보낼 값이다. desc.lodToMaterial은 materials를 가리킨다.
+// component 하나를 보낼 값이다. desc.lodToMaterial은 combinations를 가리킨다.
 struct TerrainComponentRenderValues {
     explicit TerrainComponentRenderValues(Allocator& allocator) noexcept
-        : materials(allocator), sceneMaterials(allocator) {
+        : combinations(allocator), sceneMaterials(allocator) {
     }
 
     render::TerrainRenderDesc desc;
-    TerrainLodMaterials materials;
-    // materials 순으로 렌더 장면에 보내는 값이다.
+    TerrainCombinations combinations;
+    // 그리는 LOD가 쓰는 원본의 수다(combinations의 앞부분).
+    usize materialCount = 0;
+    // 그 원본 순으로 렌더 장면에 보내는 값이다. instance를 정한 뒤 채운다.
     Array<SceneMaterialRef> sceneMaterials;
     // proxy의 LOD 그룹 키(0이면 그룹 없음)와 그 그룹에 들어갈 배치다.
     uint32 lodGroupKey = 0;
@@ -92,25 +96,23 @@ Result<void> BuildTerrainComponentRenderValues(const TerrainComponent& component
                                    ? uint64{proxy.lodGroupKey}
                                    : Hash<Guid>{}(proxy.terrainGuid) | TerrainRenderGuidKeyBit;
 
-            const TerrainLodMaterialSource componentSource{
-                component.overrideMaterial.asset, component.perLodOverrideMaterials.View()};
-            const TerrainLodMaterialSource proxySource{proxy.terrainMaterial.asset,
-                                                       proxy.perLodOverrideMaterials.View()};
-            return out.materials.Build(componentSource, proxySource, lod.lastLodIndex + 1);
+            // 필드의 배치가 아니라 올린 텍스처의 배치를 쓴다(TerrainWeightmaps.h).
+            TerrainCombinationSource source = TerrainCombinationSource::Of(component, proxy);
+            const TerrainWeightmaps* weightmaps = component.Weightmaps().Get();
+            source.allocations = weightmaps != nullptr ? weightmaps->allocations.View()
+                                                       : Span<const TerrainWeightmapAllocation>();
+            return out.combinations.Build(source, component.subsectionSizeQuads,
+                                          *component.GetWorld().Objects().Names());
         });
     if (!read) {
         return read;
     }
 
-    if (auto reserved = out.sceneMaterials.TryEnsureCapacity(out.materials.materials.Size());
-        !reserved) {
-        return reserved;
-    }
-
-    for (const AssetId material : out.materials.materials) {
-        (void)out.sceneMaterials.TryPushBack(material);
-    }
-
+    // 조합은 subsection 크기가 허락하는 LOD를 모두 고른다. 여기서는 그리는 LOD까지만 쓴다. 번호는
+    // 줄지 않으므로 마지막 LOD의 번호가 쓰는 원본의 끝이다.
+    desc.lodToMaterial = out.combinations.sources.lodToMaterial.View().Left(
+        static_cast<usize>(desc.lastLodIndex) + 1);
+    out.materialCount = usize{desc.lodToMaterial[desc.lodToMaterial.Size() - 1]} + 1;
     desc.sectionBase = component.sectionBase;
     desc.componentSizeQuads = static_cast<uint32>(component.componentSizeQuads);
     desc.subsectionSizeQuads = static_cast<uint32>(component.subsectionSizeQuads);
@@ -119,7 +121,14 @@ Result<void> BuildTerrainComponentRenderValues(const TerrainComponent& component
     desc.localBounds = TerrainRenderLocalBoundsOf(bounds.local);
     desc.bounds = bounds.world;
     desc.heightmapScaleBias = slot.scaleBias;
-    desc.lodToMaterial = out.materials.lodToMaterial.View();
+    // weightmap 한 장은 component 하나의 영역이다(UE LandscapeEdit.cpp:3420).
+    const float weightTexels =
+        static_cast<float>(component.numSubsections * (component.subsectionSizeQuads + 1));
+    desc.weightmapScaleBias =
+        Vec4(1.0f / weightTexels, 1.0f / weightTexels, 0.5f / weightTexels, 0.5f / weightTexels);
+    const float subsectionOffset =
+        static_cast<float>(component.subsectionSizeQuads + 1) / weightTexels;
+    desc.weightmapSubsectionOffset = Vec2(subsectionOffset, subsectionOffset);
     desc.mipToMipMaxDeltas = slot.mipToMipMaxDeltas.View();
     desc.heightBlocks = slot.heightBlocks.View();
     // component의 lodBias 필드는 보내지 않는다: desc.lodBias는 스트리밍으로 빠진 mip 수이고 mip
@@ -178,6 +187,29 @@ bool TerrainRenderSameBlocks(Span<const Vec2> left, Span<const Vec2> right) noex
     return true;
 }
 
+// 묶음의 텍스처를 모두 잡는다. 하나라도 실패하면 앞서 잡은 것을 놓는다.
+Result<void> TerrainRenderAcquireWeightmaps(RenderTerrainScene& scene, uint64 serial,
+                                            const TerrainWeightmaps& weightmaps) noexcept {
+    for (usize index = 0; index < weightmaps.textures.Size(); ++index) {
+        if (auto acquired = weightmaps.textures[index]->Acquire(scene); !acquired) {
+            while (index-- > 0) {
+                weightmaps.textures[index]->Release(&scene, serial);
+            }
+
+            return acquired;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void TerrainRenderReleaseWeightmaps(RenderTerrainScene* scene, uint64 serial,
+                                    const TerrainWeightmaps& weightmaps) noexcept {
+    for (const SharedPtr<TerrainRenderTexture>& texture : weightmaps.textures) {
+        texture->Release(scene, serial);
+    }
+}
+
 } // namespace
 
 Result<void>
@@ -221,6 +253,57 @@ Result<void> TerrainComponent::SetHeightmapSlot(TerrainHeightmapSlot&& slot) noe
     return Result<void>::Success();
 }
 
+Result<void>
+TerrainComponent::ValidateWeightmaps(const TerrainWeightmaps* weightmaps) const noexcept {
+    if (weightmaps == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (!TerrainSizing::IsValidSubsectionSizeQuads(subsectionSizeQuads) ||
+        !TerrainSizing::IsValidNumSubsections(numSubsections)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 배치는 TerrainWeightmaps::Create가 검사했다.
+    const int32 mips = TerrainLodSettings::MaxLodIndex(subsectionSizeQuads) + 2;
+    const int32 texels = numSubsections * (subsectionSizeQuads + 1);
+    for (const SharedPtr<TerrainRenderTexture>& texture : weightmaps->textures) {
+        if (texture->Size() != IntVec2(texels, texels) || texture->MipCount() != mips) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void>
+TerrainComponent::SetWeightmaps(SharedPtr<const TerrainWeightmaps> weightmaps) noexcept {
+    if (auto valid = ValidateWeightmaps(weightmaps.Get()); !valid) {
+        return valid;
+    }
+
+    weightmaps_ = Move(weightmaps);
+    ResendRenderValues();
+    return Result<void>::Success();
+}
+
+Result<void>
+TerrainComponent::SetRenderData(TerrainHeightmapSlot&& slot,
+                                SharedPtr<const TerrainWeightmaps> weightmaps) noexcept {
+    if (auto valid = ValidateHeightmapSlot(slot); !valid) {
+        return valid;
+    }
+
+    if (auto valid = ValidateWeightmaps(weightmaps.Get()); !valid) {
+        return valid;
+    }
+
+    heightmapSlot_ = Move(slot);
+    weightmaps_ = Move(weightmaps);
+    ResendRenderValues();
+    return Result<void>::Success();
+}
+
 Result<void> TerrainComponent::UpdateHeightmap(Span<const uint8> mips, const Box<double>& localBox,
                                                Span<const float> mipToMipMaxDeltas,
                                                Span<const Vec2> heightBlocks) noexcept {
@@ -233,8 +316,8 @@ Result<void> TerrainComponent::UpdateHeightmap(Span<const uint8> mips, const Box
     const int32 texels = numSubsections * (subsectionSizeQuads + 1);
     if (mipToMipMaxDeltas.Size() != slot.mipToMipMaxDeltas.Size() ||
         heightBlocks.Size() != slot.heightBlocks.Size() ||
-        mips.Size() != TerrainHeightmap::MipChainByteSize(IntVec2(texels, texels),
-                                                          slot.heightmap->MipCount())) {
+        mips.Size() != TerrainRenderTexture::MipChainByteSize(IntVec2(texels, texels),
+                                                              slot.heightmap->MipCount())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -351,11 +434,25 @@ Result<void> TerrainComponent::TrySendRenderValues(RenderTerrainScene& scene,
 
     const bool sent = renderState_.IsSent();
     const bool takesHeightmap = !sent || !(renderState_.heightmap == heightmapSlot_.heightmap);
+    const bool takesWeightmaps = !sent || !(renderState_.weightmaps == weightmaps_);
     const bool entersGroup = !sent || renderState_.lodGroupKey != values.lodGroupKey;
+    const TerrainCombinations& combinations = values.combinations;
+    // 같은 조합이면 앞 instance를 그대로 쓴다. 얻지 못한 조합이 있으면 다시 해 보되 같은 실패를 또
+    // 알리지는 않는다.
+    const bool sameCombinations =
+        sent && combinations.layers.View() == renderState_.combination.View() &&
+        terrain::HasSameSources(combinations, values.materialCount, renderState_.materials.View());
+    bool missing = false;
+    for (const TerrainMaterialInstance& instance : renderState_.materials) {
+        missing = missing || instance.IsMissing();
+    }
+
+    const bool reuses = sameCombinations && !takesHeightmap && !takesWeightmaps && !missing;
     auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>();
 
     TerrainRenderState next;
     next.heightmap = heightmapSlot_.heightmap;
+    next.weightmaps = weightmaps_;
     next.component = renderState_.component;
     next.connectionSerial = serial;
     next.lodGroupKey = values.lodGroupKey;
@@ -378,16 +475,67 @@ Result<void> TerrainComponent::TrySendRenderValues(RenderTerrainScene& scene,
         next.gridCoord = joined.Value();
     }
 
-    const auto leaveNewGroup = [&]() noexcept {
+    // 새로 잡은 것만 되돌린다.
+    bool heightmapTaken = false;
+    bool weightmapsTaken = false;
+    const auto undo = [&]() noexcept {
+        terrain::ReleaseMaterialInstances(GetWorld(), next.materials);
+        if (weightmapsTaken) {
+            TerrainRenderReleaseWeightmaps(&scene, serial, *next.weightmaps);
+        }
+
+        if (heightmapTaken) {
+            next.heightmap->Release(&scene, serial);
+        }
+
         if (entersGroup && values.lodGroupKey != 0) {
             subsystem->lodGroups_.Leave(values.lodGroupKey);
         }
     };
     if (takesHeightmap) {
         if (auto acquired = next.heightmap->Acquire(scene); !acquired) {
-            leaveNewGroup();
+            undo();
             return acquired;
         }
+
+        heightmapTaken = true;
+    }
+
+    if (takesWeightmaps && next.weightmaps) {
+        if (auto acquired = TerrainRenderAcquireWeightmaps(scene, serial, *next.weightmaps);
+            !acquired) {
+            undo();
+            return acquired;
+        }
+
+        weightmapsTaken = true;
+    }
+
+    if (!reuses) {
+        const terrain::TerrainMaterialValues inputs{
+            .combinations = combinations,
+            .count = values.materialCount,
+            .weightmaps = next.weightmaps.Get(),
+            .heightmap = next.heightmap->RenderTexture(),
+            .sectionBase = sectionBase,
+            .reportMissing = !(sameCombinations && missing),
+        };
+        auto made = terrain::CreateMaterialInstances(GetWorld(), inputs, next.materials);
+        if (!made) {
+            undo();
+            return made;
+        }
+    }
+
+    const Span<const TerrainMaterialInstance> instances =
+        reuses ? renderState_.materials.View() : next.materials.View();
+    if (auto reserved = values.sceneMaterials.TryReserve(instances.Size()); !reserved) {
+        undo();
+        return reserved;
+    }
+
+    for (const TerrainMaterialInstance& instance : instances) {
+        (void)values.sceneMaterials.TryPushBack(SceneMaterialRef(instance.material));
     }
 
     values.desc.gridCoord = next.gridCoord;
@@ -407,17 +555,27 @@ Result<void> TerrainComponent::TrySendRenderValues(RenderTerrainScene& scene,
     }
 
     if (!written) {
-        if (takesHeightmap) {
-            next.heightmap->Release(&scene, serial);
-        }
-
-        leaveNewGroup();
+        undo();
         return written;
     }
 
-    // 렌더 장면이 새 값을 받은 뒤 옛 heightmap과 옛 그룹을 놓는다.
+    // 렌더 장면이 새 값을 받은 뒤 옛 머티리얼, 옛 텍스처, 옛 그룹을 놓는다. 아직 그려지는 옛
+    // 머티리얼은 렌더 연결이 잡고 있다(RenderTerrainScene::AddComponent).
+    next.combination = Move(values.combinations.layers);
+    if (reuses) {
+        next.materials = Move(renderState_.materials);
+    }
+
     TerrainRenderState previous = Move(renderState_);
     renderState_ = Move(next);
+    if (!reuses) {
+        terrain::ReleaseMaterialInstances(GetWorld(), previous.materials);
+    }
+
+    if (sent && takesWeightmaps && previous.weightmaps) {
+        TerrainRenderReleaseWeightmaps(&scene, previous.connectionSerial, *previous.weightmaps);
+    }
+
     if (sent && takesHeightmap) {
         previous.heightmap->Release(&scene, previous.connectionSerial);
     }
@@ -434,13 +592,18 @@ void TerrainComponent::RemoveRenderValues() noexcept {
         return;
     }
 
-    const TerrainRenderState previous = Move(renderState_);
+    TerrainRenderState previous = Move(renderState_);
     renderState_ = TerrainRenderState{};
     World& world = GetWorld();
     // World가 내려가며 접점이 먼저 떼어졌으면 기억만 지운다.
     RenderTerrainScene* scene = world.GetRenderTerrainScene();
     if (scene != nullptr && scene->ConnectionSerial() == previous.connectionSerial) {
         scene->RemoveComponent(previous.component);
+    }
+
+    terrain::ReleaseMaterialInstances(world, previous.materials);
+    if (previous.weightmaps) {
+        TerrainRenderReleaseWeightmaps(scene, previous.connectionSerial, *previous.weightmaps);
     }
 
     previous.heightmap->Release(scene, previous.connectionSerial);

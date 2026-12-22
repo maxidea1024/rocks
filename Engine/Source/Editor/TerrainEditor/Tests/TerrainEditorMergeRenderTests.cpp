@@ -8,7 +8,7 @@
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeLease.h>
-#include <Terrain/Render/TerrainHeightmap.h>
+#include <Terrain/Render/TerrainRenderTexture.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
 #include <TestSupport/Test.h>
@@ -155,6 +155,63 @@ TEST(TerrainEditor_MergeRenderResendsAfterUndoAndRegionSync) {
     REQUIRE(rig.scene.Find(RenderRegionBase) != nullptr);
     CHECK(rig.scene.Find(RenderRegionBase)->desc.lastLodIndex == 0);
     CHECK(rig.scene.Count(SendCall::RemoveComponent) == 0);
+    merge.Detach();
+    REQUIRE(world.Shutdown());
+}
+
+// 새 layer를 칠하면 배치를 쓰고 weightmap을 만들어 붙인다. 같은 layer를 더 칠하면 텍스처의 내용만
+// 올리고 component는 다시 보내지 않는다(14.7.2절).
+TEST(TerrainEditor_MergeRenderPaintsWeightmaps) {
+    RenderEditor rig;
+    REQUIRE(rig.ready);
+    OpsScene& scene = rig.editor.scene;
+    World& world = rig.editor.GetWorld();
+    OpsPaintTable paint;
+    TerrainEditorMerge merge(world, rig.editor.History(), paint, TerrainTestCollision());
+    REQUIRE(merge.Attach());
+    REQUIRE(rig.Tick(merge));
+    REQUIRE(rig.scene.componentCount == 2 && rig.scene.textureCount == 2);
+
+    TerrainDiscardChangeSink sink;
+    TerrainVertexRect rect;
+    rect.min = IntVec2(OpsQuads + OpsQuads / 2, OpsQuads / 2);
+    rect.max = rect.min;
+    const uint8 strokes[] = {OpsRockWeight, OpsGrassWeight};
+    usize from = 0;
+    for (const uint8 weight : strokes) {
+        from = rig.scene.callCount;
+        REQUIRE(rig.editor.WriteWeights(sink, OpsUpper, OpsGrass, rect, weight));
+        REQUIRE(scene.Subsystem().RequestMerge(OpsTerrainGuid(), scene.regionComponent,
+                                               TerrainMergeKind::Weightmap));
+        auto unrecorded = rig.editor.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        REQUIRE(merge.ProcessPending());
+        if (weight == strokes[0]) {
+            CHECK(rig.scene.Count(SendCall::AddTexture, from) == 1);
+            CHECK(rig.scene.textureCount == 3);
+        }
+    }
+
+    CHECK(rig.scene.Count(SendCall::AddTexture, from) == 0);
+    CHECK(rig.scene.Count(SendCall::UpdateComponent, from) == 0);
+    CHECK(rig.scene.Count(SendCall::RemoveComponent) == 0);
+    REQUIRE(
+        world.With<TerrainComponent>(scene.regionComponent, [&](TerrainComponent& value) noexcept {
+            REQUIRE(value.Weightmaps() && value.Weightmaps()->textures.Size() == 1);
+            CHECK(rig.scene.Count(SendCall::UpdateRegion, from) ==
+                  static_cast<usize>(value.Weightmaps()->textures[0]->MipCount()));
+        }));
+
+    // 올리기가 실패하면 예약이 남고, 다시 처리하면 이어 간다.
+    REQUIRE(rig.Tick(merge));
+    rig.scene.failRegionMip = 1;
+    REQUIRE(scene.Subsystem().RequestRenderWeightmap(OpsTerrainGuid(), scene.regionComponent));
+    REQUIRE(rig.Tick(merge));
+    CHECK(scene.logs.ToolErrors() == 1 && scene.Subsystem().HasRenderRequests(OpsTerrainGuid()));
+    rig.scene.failRegionMip = -1;
+    REQUIRE(rig.EditInt(ObjectTypeIdOf<TerrainComponent>(), scene.component, "forcedLod", 0));
+    CHECK(!scene.Subsystem().HasRenderRequests(OpsTerrainGuid()));
+    CHECK(rig.editor.EditorErrors() == 0 && scene.logs.ToolErrors() == 1);
     merge.Detach();
     REQUIRE(world.Shutdown());
 }

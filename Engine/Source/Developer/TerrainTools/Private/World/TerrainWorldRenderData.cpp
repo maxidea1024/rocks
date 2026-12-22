@@ -1,10 +1,12 @@
-// World 지형의 렌더 자료 만들기와 부분 갱신(Docs/Design/Terrain 3.10.3절 TN4c).
+// World 지형의 렌더 자료 만들기와 heightmap 부분 갱신(Docs/Design/Terrain 3.10.3절 TN4c).
+// weightmap은 TerrainWorldRenderWeightmaps.cpp다.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainToolsLog.h"
 #include "TerrainWorldNames.h"
+#include "TerrainWorldRenderProcess.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
@@ -17,11 +19,9 @@
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
-#include <Terrain/Layers/TerrainHoleWeight.h>
-#include <Terrain/Render/TerrainHeightmap.h>
-#include <Terrain/Render/TerrainHeightmapAssignment.h>
+#include <Terrain/Render/TerrainRenderTexture.h>
+#include <Terrain/Render/TerrainRenderDataAssignment.h>
 #include <Terrain/TerrainAllocator.h>
-#include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainRenderRequests.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
@@ -39,7 +39,6 @@ namespace {
 struct TerrainRenderComponentValue {
     // 편집 소스와 병합 결과가 있었는지다(아니면 나머지는 기본값이다).
     bool present = false;
-    bool hasHoles = false;
     Box<double> box{};
     Array<float> deltas{TerrainAllocator()};
     Array<Vec2> heightBlocks{TerrainAllocator()};
@@ -51,36 +50,6 @@ struct TerrainRenderTextureBuild {
     IntVec2 size{};
     Array<uint8> chain{TerrainAllocator()};
 };
-
-// 처리 한 번이 나누어 쓰는 값이다.
-struct TerrainRenderProcess {
-    World& world;
-    TerrainWorldSubsystem& subsystem;
-    const Guid& guid;
-    TerrainComponentTexels texels;
-    // component 하나의 mip 사슬과 LOD 오차 계산 자리다(다시 쓴다).
-    Array<uint8> chain;
-    Array<double> deltas;
-    TerrainRenderRequests failed;
-    TerrainRenderDataOutcome outcome;
-    ErrorCode first = ErrorCode::None;
-};
-
-bool TerrainRenderHasHoles(const TerrainMergedData& merged) noexcept {
-    for (const TerrainMergedWeights& layer : merged.weights) {
-        if (layer.layerInfo != EngineTerrainHoleLayerId) {
-            continue;
-        }
-
-        for (const uint8 weight : layer.weights) {
-            if (weight > TerrainHoleWeightThreshold) {
-                return true;
-            }
-        }
-    }
-
-    return false;
-}
 
 // component의 병합 결과로 state.chain과 out을 채운다. 병합 결과가 없으면 성공이고 present가
 // 거짓이다. 오류: 할당 실패, TerrainRenderData의 오류.
@@ -127,47 +96,8 @@ Result<void> TerrainRenderReadComponent(TerrainRenderProcess& state,
     }
 
     out.box = box.Value();
-    out.hasHoles = TerrainRenderHasHoles(merged);
     out.present = true;
     return Result<void>::Success();
-}
-
-// component를 건너뛴 Warning이다.
-void TerrainRenderNoteSkipped(TerrainRenderProcess& state, ObjectHandle component) noexcept {
-    ++state.outcome.skippedComponents;
-    Log::Warning(LogTerrainTools,
-                 "Terrain {Terrain} component '{Component}' is not drawn: it has no merged edit "
-                 "data",
-                 state.guid, TerrainWorldObjectName(state.world, component).View());
-}
-
-// 구멍이 있는 component를 구멍 없이 그린다는 Info다(World마다 한 번 — 구멍은 TN5가 그린다).
-void TerrainRenderNoteHoles(TerrainRenderProcess& state) noexcept {
-    if (!state.subsystem.TakeUndrawnHolesNotice()) {
-        return;
-    }
-
-    Log::Info(LogTerrainTools,
-              "Terrain {Terrain} has holes; terrain holes are not drawn yet, so the surface is "
-              "shown without them",
-              state.guid);
-}
-
-// 처리하지 못한 예약을 기억하고 첫 오류를 남긴다.
-void TerrainRenderFail(TerrainRenderProcess& state, Array<ObjectHandle>& list, ObjectHandle object,
-                       StringView what, ErrorCode error) noexcept {
-    if (state.first == ErrorCode::None) {
-        state.first = error;
-    }
-
-    const bool kept = list.TryPushBack(object).IsOk();
-    Log::Error(LogTerrainTools,
-               "Terrain {Terrain}: the render data of {What} '{Name}' could not be made{Kept}: "
-               "{Error}",
-               state.guid, what, TerrainWorldObjectName(state.world, object).View(),
-               kept ? StringView(" and is tried again later")
-                    : StringView("; the request was lost"),
-               ErrorCodeName(error));
 }
 
 // component의 영역만 갱신한다.
@@ -186,7 +116,8 @@ void TerrainRenderUpdateComponent(TerrainRenderProcess& state, ObjectHandle comp
     if (!updated) {
         // World API 밖에서 파괴된 component는 할 일이 없다(색인 정리가 Warning을 남긴다).
         if (updated.Error() != ErrorCode::StaleHandle) {
-            TerrainRenderFail(state, state.failed.components, component, "component",
+            const ObjectHandle one[] = {component};
+            TerrainRenderFail(state, state.failed.components, one, component, "component",
                               updated.Error());
         }
 
@@ -199,9 +130,6 @@ void TerrainRenderUpdateComponent(TerrainRenderProcess& state, ObjectHandle comp
     }
 
     ++state.outcome.updatedComponents;
-    if (value.hasHoles) {
-        TerrainRenderNoteHoles(state);
-    }
 }
 
 // 배치할 component 하나다.
@@ -242,70 +170,56 @@ TerrainRenderFindTexture(TerrainRenderProcess& state, const TerrainHeightmapShar
 // proxy component의 배치와 텍스처를 모두 만들어 넣는다. 오류면 아무것도 바뀌지 않는다.
 Result<void> TerrainRenderBuildProxy(TerrainRenderProcess& state, ObjectHandle proxy) noexcept {
     World& world = state.world;
-    const TerrainInfo* info = state.subsystem.FindInfo(state.guid);
-    if (info == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    Array<ObjectHandle> components(TerrainAllocator());
-    if (auto listed = world.With<TerrainProxy>(
-            proxy,
-            [&](TerrainProxy& value) noexcept { return value.TerrainComponents(components); });
-        !listed) {
-        return listed;
+    Array<TerrainRenderListed> listed(TerrainAllocator());
+    if (auto found = TerrainRenderListProxy(state, proxy, listed); !found) {
+        return found;
     }
 
     // 병합 결과가 있는 component의 칸을 감싸는 사각형이 묶음 격자다.
-    Array<TerrainHeightmapAssignment> assignments(TerrainAllocator());
+    Array<TerrainRenderDataAssignment> assignments(TerrainAllocator());
     Array<TerrainRenderPlaced> placed(TerrainAllocator());
+    Array<TerrainRenderWeightMember> weights(TerrainAllocator());
     Array<ObjectHandle> skipped(TerrainAllocator());
     IntVec2 low{};
     IntVec2 high{};
-    for (const ObjectHandle component : components) {
-        // 색인이 거부한 component(같은 칸 두 번째 등)는 그리지 않는다.
-        const Optional<IntVec2> key = info->ComponentKey(component);
-        if (!key.HasValue()) {
-            continue;
-        }
-
-        auto present =
-            world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
-                const TerrainComponentEditData* data = value.EditData();
-                return data != nullptr && data->merged.heights.Size() == state.texels.VertexCount();
-            });
-        if (!present) {
-            return Result<void>::Failure(present.Error());
-        }
-
-        TerrainHeightmapAssignment assignment;
-        assignment.component = component;
+    for (const TerrainRenderListed& entry : listed) {
+        const IntVec2 key = entry.key;
+        TerrainRenderDataAssignment assignment;
+        assignment.component = entry.component;
         if (auto added = assignments.TryPushBack(Move(assignment)); !added) {
             return added;
         }
 
-        if (!present.Value()) {
-            if (auto added = skipped.TryPushBack(component); !added) {
+        if (!entry.present) {
+            if (auto added = skipped.TryPushBack(entry.component); !added) {
                 return added;
             }
 
             continue;
         }
 
-        if (placed.IsEmpty()) {
-            low = *key;
-            high = *key;
+        TerrainRenderWeightMember weight;
+        weight.component = entry.component;
+        weight.key = key;
+        weight.index = assignments.Size() - 1;
+        if (auto added = weights.TryPushBack(Move(weight)); !added) {
+            return added;
         }
 
-        low = IntVec2(math::Min(low.x, key->x), math::Min(low.y, key->y));
-        high = IntVec2(math::Max(high.x, key->x), math::Max(high.y, key->y));
-        if (auto added = placed.TryPushBack(TerrainRenderPlaced{assignments.Size() - 1, *key, 0});
+        if (placed.IsEmpty()) {
+            low = key;
+            high = key;
+        }
+
+        low = IntVec2(math::Min(low.x, key.x), math::Min(low.y, key.y));
+        high = IntVec2(math::Max(high.x, key.x), math::Max(high.y, key.y));
+        if (auto added = placed.TryPushBack(TerrainRenderPlaced{assignments.Size() - 1, key, 0});
             !added) {
             return added;
         }
     }
 
     Array<TerrainRenderTextureBuild> textures(TerrainAllocator());
-    bool hasHoles = false;
     if (!placed.IsEmpty()) {
         auto sharing =
             TerrainHeightmapSharing::Create(state.texels, high.x - low.x + 1, high.y - low.y + 1);
@@ -320,7 +234,7 @@ Result<void> TerrainRenderBuildProxy(TerrainRenderProcess& state, ObjectHandle p
                 return Result<void>::Failure(placement.Error());
             }
 
-            TerrainHeightmapAssignment& assignment = assignments[entry.assignment];
+            TerrainRenderDataAssignment& assignment = assignments[entry.assignment];
             TerrainRenderComponentValue value;
             if (auto read = world.With<TerrainComponent>(assignment.component,
                                                          [&](TerrainComponent& component) noexcept {
@@ -355,12 +269,11 @@ Result<void> TerrainRenderBuildProxy(TerrainRenderProcess& state, ObjectHandle p
             assignment.slot.localBox = value.box;
             assignment.slot.mipToMipMaxDeltas = Move(value.deltas);
             assignment.slot.heightBlocks = Move(value.heightBlocks);
-            hasHoles = hasHoles || value.hasHoles;
         }
 
         for (TerrainRenderTextureBuild& texture : textures) {
-            auto heightmap = TerrainHeightmap::Create(texture.size, state.texels.MipCount(),
-                                                      Move(texture.chain));
+            auto heightmap = TerrainRenderTexture::Create(texture.size, state.texels.MipCount(),
+                                                          Move(texture.chain));
             if (!heightmap) {
                 return Result<void>::Failure(heightmap.Error());
             }
@@ -373,9 +286,19 @@ Result<void> TerrainRenderBuildProxy(TerrainRenderProcess& state, ObjectHandle p
         }
     }
 
+    // 모두 새로 만든다(TerrainRenderWeightMember::changed의 기본값).
+    uint32 builtWeightmaps = 0;
+    if (auto built = TerrainRenderBuildWeightmaps(state, weights, builtWeightmaps); !built) {
+        return built;
+    }
+
+    for (TerrainRenderWeightMember& weight : weights) {
+        assignments[weight.index].weightmaps = Move(weight.weightmaps);
+    }
+
     if (auto set = world.With<TerrainProxy>(
             proxy,
-            [&](TerrainProxy& value) noexcept { return value.SetHeightmaps(assignments.View()); });
+            [&](TerrainProxy& value) noexcept { return value.SetRenderData(assignments.View()); });
         !set) {
         return set;
     }
@@ -387,19 +310,17 @@ Result<void> TerrainRenderBuildProxy(TerrainRenderProcess& state, ObjectHandle p
     ++state.outcome.builtProxies;
     state.outcome.builtHeightmaps += static_cast<uint32>(textures.Size());
     state.outcome.builtComponents += static_cast<uint32>(placed.Size());
-    if (hasHoles) {
-        TerrainRenderNoteHoles(state);
-    }
+    state.outcome.builtWeightmaps += builtWeightmaps;
 
     return Result<void>::Success();
 }
 
-// 자리가 없는 component의 예약을 그 proxy의 전체 예약으로 바꾸고, 전체로 만들 proxy의 component를
-// requests.components에서 뺀다.
-Result<void> TerrainRenderPromote(World& world, TerrainRenderRequests& requests) noexcept {
-    // 앞의 proxy 전체 예약이 뒤 component의 예약을 대신하므로 주인을 먼저 모두 모은다.
-    Array<ObjectHandle> owners(TerrainAllocator());
-    for (const ObjectHandle component : requests.components) {
+// components의 주인을 owners에 차례로 모으고, heightmap 자리가 없는 component의 주인을 proxies에
+// 더한다.
+Result<void> TerrainRenderReadOwners(World& world, Span<const ObjectHandle> components,
+                                     Array<ObjectHandle>& owners,
+                                     Array<ObjectHandle>& proxies) noexcept {
+    for (const ObjectHandle component : components) {
         ObjectHandle owner{};
         bool needsStructure = false;
         // 읽지 못한 component(파괴됨 등)는 갱신이 같은 오류로 다룬다.
@@ -411,38 +332,128 @@ Result<void> TerrainRenderPromote(World& world, TerrainRenderRequests& requests)
             return added;
         }
 
-        if (!needsStructure) {
-            continue;
-        }
-
-        bool listed = false;
-        for (const ObjectHandle proxy : requests.proxies) {
-            listed = listed || proxy == owner;
-        }
-
-        if (!listed) {
-            if (auto added = requests.proxies.TryPushBack(owner); !added) {
+        if (needsStructure && !proxies.Contains(owner)) {
+            if (auto added = proxies.TryPushBack(owner); !added) {
                 return added;
             }
         }
     }
 
+    return Result<void>::Success();
+}
+
+// 주인이 proxies에 든 component를 뺀다.
+Result<void> TerrainRenderDropRebuilt(Array<ObjectHandle>& components,
+                                      Span<const ObjectHandle> owners,
+                                      const Array<ObjectHandle>& proxies) noexcept {
     usize kept = 0;
     for (usize index = 0; index < owners.Size(); ++index) {
-        bool rebuilt = false;
-        for (const ObjectHandle proxy : requests.proxies) {
-            rebuilt = rebuilt || proxy == owners[index];
-        }
-
-        if (!rebuilt) {
-            requests.components[kept++] = requests.components[index];
+        if (!proxies.Contains(owners[index])) {
+            components[kept++] = components[index];
         }
     }
 
-    return requests.components.TryResize(kept);
+    return components.TryResize(kept);
+}
+
+// 자리가 없는 component의 예약을 그 proxy의 전체 예약으로 바꾸고, 전체로 만들 proxy의 component
+// 예약을 뺀다.
+Result<void> TerrainRenderPromote(World& world, TerrainRenderRequests& requests) noexcept {
+    // 앞의 proxy 전체 예약이 뒤 component의 예약을 대신하므로 주인을 먼저 모두 모은다.
+    Array<ObjectHandle> heightOwners(TerrainAllocator());
+    Array<ObjectHandle> weightOwners(TerrainAllocator());
+    if (auto read = TerrainRenderReadOwners(world, requests.components.View(), heightOwners,
+                                            requests.proxies);
+        !read) {
+        return read;
+    }
+
+    if (auto read = TerrainRenderReadOwners(world, requests.weightComponents.View(), weightOwners,
+                                            requests.proxies);
+        !read) {
+        return read;
+    }
+
+    if (auto dropped =
+            TerrainRenderDropRebuilt(requests.components, heightOwners.View(), requests.proxies);
+        !dropped) {
+        return dropped;
+    }
+
+    return TerrainRenderDropRebuilt(requests.weightComponents, weightOwners.View(),
+                                    requests.proxies);
 }
 
 } // namespace
+
+Result<void> TerrainRenderListProxy(TerrainRenderProcess& state, ObjectHandle proxy,
+                                    Array<TerrainRenderListed>& out) noexcept {
+    const TerrainInfo* info = state.subsystem.FindInfo(state.guid);
+    if (info == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    Array<ObjectHandle> components(TerrainAllocator());
+    if (auto listed = state.world.With<TerrainProxy>(
+            proxy,
+            [&](TerrainProxy& value) noexcept { return value.TerrainComponents(components); });
+        !listed) {
+        return listed;
+    }
+
+    for (const ObjectHandle component : components) {
+        // 색인이 거부한 component(같은 칸 두 번째 등)는 그리지 않는다.
+        const Optional<IntVec2> key = info->ComponentKey(component);
+        if (!key.HasValue()) {
+            continue;
+        }
+
+        auto present =
+            state.world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
+                const TerrainComponentEditData* data = value.EditData();
+                return data != nullptr && data->merged.heights.Size() == state.texels.VertexCount();
+            });
+        if (!present) {
+            return Result<void>::Failure(present.Error());
+        }
+
+        if (auto added = out.TryPushBack(TerrainRenderListed{component, *key, present.Value()});
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void TerrainRenderNoteSkipped(TerrainRenderProcess& state, ObjectHandle component) noexcept {
+    ++state.outcome.skippedComponents;
+    Log::Warning(LogTerrainTools,
+                 "Terrain {Terrain} component '{Component}' is not drawn: it has no merged edit "
+                 "data",
+                 state.guid, TerrainWorldObjectName(state.world, component).View());
+}
+
+void TerrainRenderFail(TerrainRenderProcess& state, Array<ObjectHandle>& list,
+                       Span<const ObjectHandle> components, ObjectHandle object, StringView what,
+                       ErrorCode error) noexcept {
+    if (state.first == ErrorCode::None) {
+        state.first = error;
+    }
+
+    bool kept = true;
+    for (const ObjectHandle component : components) {
+        kept = list.TryPushBack(component).IsOk() && kept;
+    }
+
+    Log::Error(LogTerrainTools,
+               "Terrain {Terrain}: the render data of {What} '{Name}' could not be made{Kept}: "
+               "{Error}",
+               state.guid, what, TerrainWorldObjectName(state.world, object).View(),
+               kept ? StringView(" and is tried again later")
+                    : StringView("; the request was lost"),
+               ErrorCodeName(error));
+}
 
 Result<TerrainRenderDataOutcome> TerrainWorldRenderData::Process(World& world,
                                                                  const Guid& terrainGuid) noexcept {
@@ -469,7 +480,7 @@ Result<TerrainRenderDataOutcome> TerrainWorldRenderData::Process(World& world,
         if (auto restored = subsystem->RestoreRenderRequests(terrainGuid, requests); !restored) {
             Log::Error(LogTerrainTools,
                        "Terrain {Terrain} lost render data requests; parts of the terrain show "
-                       "old heights until they are edited again: {Error}",
+                       "old data until they are edited again: {Error}",
                        terrainGuid, ErrorCodeName(restored.Error()));
         }
 
@@ -490,6 +501,7 @@ Result<TerrainRenderDataOutcome> TerrainWorldRenderData::Process(World& world,
         .texels = texels.Value(),
         .chain = Array<uint8>(TerrainAllocator()),
         .deltas = Array<double>(TerrainAllocator()),
+        .zeroWeights = Array<uint8>(TerrainAllocator()),
         .failed = TerrainRenderRequests{},
         .outcome = TerrainRenderDataOutcome{},
         .first = ErrorCode::None,
@@ -499,6 +511,10 @@ Result<TerrainRenderDataOutcome> TerrainWorldRenderData::Process(World& world,
     }
 
     if (auto resized = state.deltas.TryResize(state.texels.MipToMipMaxDeltaCount()); !resized) {
+        return putBack(resized.Error());
+    }
+
+    if (auto resized = state.zeroWeights.TryResize(state.texels.VertexCount()); !resized) {
         return putBack(resized.Error());
     }
 
@@ -516,7 +532,9 @@ Result<TerrainRenderDataOutcome> TerrainWorldRenderData::Process(World& world,
         // 것이어도 나머지를 다시 만들어야 한다.
         auto alive = world.With<TerrainProxy>(proxy, [](TerrainProxy&) noexcept {});
         if (alive || alive.Error() != ErrorCode::StaleHandle) {
-            TerrainRenderFail(state, state.failed.proxies, proxy, "terrain actor", built.Error());
+            const ObjectHandle one[] = {proxy};
+            TerrainRenderFail(state, state.failed.proxies, one, proxy, "terrain actor",
+                              built.Error());
         }
     }
 
@@ -524,12 +542,14 @@ Result<TerrainRenderDataOutcome> TerrainWorldRenderData::Process(World& world,
         TerrainRenderUpdateComponent(state, component);
     }
 
+    TerrainRenderUpdateWeights(state, requests.weightComponents.View());
+
     if (!state.failed.IsEmpty()) {
         if (auto restored = subsystem->RestoreRenderRequests(terrainGuid, state.failed);
             !restored) {
             Log::Error(LogTerrainTools,
                        "Terrain {Terrain} lost render data requests; parts of the terrain show "
-                       "old heights until they are edited again: {Error}",
+                       "old data until they are edited again: {Error}",
                        terrainGuid, ErrorCodeName(restored.Error()));
         }
     }

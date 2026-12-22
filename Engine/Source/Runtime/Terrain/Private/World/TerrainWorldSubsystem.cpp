@@ -428,6 +428,7 @@ void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noe
 #if ROCKS_WITH_EDITOR_DATA
             (void)info.mergeRequests_.Erase(value.component);
             (void)info.renderComponents_.Erase(value.component);
+            (void)info.renderWeights_.Erase(value.component);
 #endif
             return true;
         });
@@ -524,9 +525,10 @@ bool TerrainWorldSubsystem::PurgeGone(TerrainInfo& info) noexcept {
 #if ROCKS_WITH_EDITOR_DATA
             (void)info.mergeRequests_.Erase(value.component);
             (void)info.renderComponents_.Erase(value.component);
+            (void)info.renderWeights_.Erase(value.component);
             // 남은 component의 배치를 다시 정한다(빠진 자리의 텍스처를 놓는다).
             if (info.IsRegistered(value.proxy)) {
-                ReserveRenderData(info, value.proxy, ObjectHandle{});
+                ReserveRenderData(info, value.proxy);
             }
 #endif
             if (ProxyEntry* entry = proxies_.Find(value.proxy);
@@ -704,7 +706,7 @@ void TerrainWorldSubsystem::AddComponent(TerrainInfo& info, ObjectHandle proxy,
     info.ComponentsChanged();
 #if ROCKS_WITH_EDITOR_DATA
     // 새 component는 그 proxy의 heightmap 배치에 자리가 있어야 한다.
-    ReserveRenderData(info, proxy, ObjectHandle{});
+    ReserveRenderData(info, proxy);
 #endif
     if (!info.hasBounds_) {
         info.boundsMin_ = key;
@@ -744,8 +746,9 @@ void TerrainWorldSubsystem::RemoveComponent(TerrainInfo& info, ObjectHandle comp
 #if ROCKS_WITH_EDITOR_DATA
     (void)info.mergeRequests_.Erase(component);
     (void)info.renderComponents_.Erase(component);
+    (void)info.renderWeights_.Erase(component);
     // 남은 component의 배치를 다시 만든다(빈 텍스처와 자리를 돌려준다).
-    ReserveRenderData(info, proxy, ObjectHandle{});
+    ReserveRenderData(info, proxy);
 #endif
 
     // 칸을 빼면 범위를 다시 구한다(UE와 같다).

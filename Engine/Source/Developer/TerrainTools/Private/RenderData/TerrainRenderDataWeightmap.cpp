@@ -1,5 +1,6 @@
 // weightmap 텍스처 조립(Docs/Design/Terrain 2.4절 렌더 데이터 규칙 5 — UE ChannelOffsets,
 // LandscapeEditInterface.cpp:31, mip은 GenerateMipsPS — LandscapeEditLayersWeightmaps.usf:426–488).
+#include <Platform/Memory.h>
 #include <TerrainTools/RenderData/TerrainRenderData.h>
 
 namespace rocks {
@@ -29,7 +30,35 @@ bool WeightmapIsEmptyOwner(const TerrainWeightmapChannelOwner& owner) noexcept {
            owner.layerIndex == TerrainWeightmapChannelOwner::NoOwner;
 }
 
+// 평면을 규칙 1 배치로 mip 0의 channel에 쓴다.
+void WeightmapWritePlane(const TerrainComponentTexels& texels, int32 channel,
+                         Span<const uint8> weights, uint8* texel) noexcept {
+    const int32 side = texels.ComponentTexels();
+    const usize verticesPerSide = static_cast<usize>(texels.VerticesPerSide());
+    const usize channelByte = TerrainRenderData::WeightChannelByte(channel);
+    for (int32 y = 0; y < side; ++y) {
+        const usize vertexY = static_cast<usize>(texels.TexelVertex(y));
+        for (int32 x = 0; x < side; ++x) {
+            texel[channelByte] =
+                weights[vertexY * verticesPerSide + static_cast<usize>(texels.TexelVertex(x))];
+            texel += TerrainComponentTexels::BytesPerTexel;
+        }
+    }
+}
+
 } // namespace
+
+Result<void> TerrainRenderData::WriteWeightmapChannel(const TerrainComponentTexels& texels,
+                                                      int32 channel, Span<const uint8> weights,
+                                                      Span<uint8> mipChain) noexcept {
+    if (texels.MipCount() < 1 || channel < 0 || channel >= WeightChannelCount ||
+        weights.Size() != texels.VertexCount() || mipChain.Size() != texels.MipChainByteSize()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    WeightmapWritePlane(texels, channel, weights, mipChain.Data());
+    return Result<void>::Success();
+}
 
 Result<void> TerrainRenderData::BuildWeightmapMips(
     const TerrainComponentTexels& texels, const TerrainWeightmapTexture& texture,
@@ -56,22 +85,11 @@ Result<void> TerrainRenderData::BuildWeightmapMips(
         }
     }
 
-    // 규칙 1 배치로 mip 0을 채운다. 쓰지 않는 channel은 0이다.
-    const int32 side = texels.ComponentTexels();
-    const usize verticesPerSide = static_cast<usize>(texels.VerticesPerSide());
-    uint8* texel = mipChain.Data();
-    for (int32 y = 0; y < side; ++y) {
-        const usize vertexY = static_cast<usize>(texels.TexelVertex(y));
-        for (int32 x = 0; x < side; ++x) {
-            const usize vertex =
-                vertexY * verticesPerSide + static_cast<usize>(texels.TexelVertex(x));
-            for (int32 channel = 0; channel < WeightChannelCount; ++channel) {
-                const uint8 weight = channel < texture.channelsInUse ? planes[channel][vertex] : 0;
-                texel[WeightChannelByte(channel)] = weight;
-            }
-
-            texel += TerrainComponentTexels::BytesPerTexel;
-        }
+    // 쓰지 않는 channel은 0이다.
+    const usize side = static_cast<usize>(texels.ComponentTexels());
+    platform::MemoryZero(mipChain.Data(), side * side * TerrainComponentTexels::BytesPerTexel);
+    for (int32 channel = 0; channel < texture.channelsInUse; ++channel) {
+        WeightmapWritePlane(texels, channel, planes[channel], mipChain.Data());
     }
 
     return GenerateMips(texels, TerrainMipKind::Weightmap, mipChain);

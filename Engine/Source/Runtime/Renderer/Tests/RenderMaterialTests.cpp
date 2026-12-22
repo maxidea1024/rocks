@@ -862,6 +862,43 @@ TEST(RenderMaterial_TextureSwapBumpsRevision) {
     CHECK(row->verdict == RenderMaterialVerdict::Draw);
 }
 
+// 텍스처 id는 같고 내용의 번호만 달라진 갱신은 텍스처 교체와 같다(45.2.12절 개정 650): revision이
+// 오르고, 그림자를 자기 셰이더로 그리는 Masked만 그림자 revision이 오른다. 번호가 같으면 아무것도
+// 오르지 않는다.
+TEST(RenderMaterial_TextureContentRevision) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions textured;
+    textured.usesTexture = true;
+    renderer_test::TestMaterialOptions maskedOptions = textured;
+    maskedOptions.blendMode = BlendMode::Masked;
+    maskedOptions.usesOpacityMask = true;
+    renderer_test::TestMaterial opaque(bench.allocator, textured);
+    renderer_test::TestMaterial masked(bench.allocator, maskedOptions);
+    REQUIRE(bench.AddMaterial(Material(0), opaque));
+    REQUIRE(bench.AddMaterial(Material(1), masked));
+    const renderer_test::TestMaterial* sources[] = {&opaque, &masked};
+    for (uint32 index = 0; index < 2; ++index) {
+        const render::RenderMaterial& row = *bench.materials.Find(Material(index));
+        render::RenderMaterialUpdate update;
+        update.id = Material(index);
+        update.parameters = sources[index]->parameters.View();
+        update.textures = sources[index]->textures.View();
+        update.textureContentRevision = 3;
+        uint64 revision = row.revision;
+        const uint64 structure = row.structureRevision;
+        uint64 shadow = row.shadowRevision;
+        REQUIRE(bench.materials.Update(update));
+        CHECK(row.revision == revision + 1 && row.structureRevision == structure);
+        CHECK((row.shadowRevision > shadow) == (index == 1));
+
+        revision = row.revision;
+        shadow = row.shadowRevision;
+        REQUIRE(bench.materials.Update(update));
+        CHECK(row.revision == revision && row.shadowRevision == shadow);
+    }
+}
+
 // 바뀜 나누기(45.2.11절 TNR1c0): 값만 바꾸면 structureRevision이 그대로다. 불투명 머티리얼의 값은
 // 장면이 보지 않고(Changed·shadowRevision 그대로), 마스크 머티리얼의 값은 쓰는 행의
 // MaterialRevision만 올린다. 구조(판정)가 바뀌면 둘 다 오른다. 값이 같은 갱신은 아무것도 올리지

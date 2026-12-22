@@ -6,12 +6,10 @@
 #if ROCKS_WITH_EDITOR_DATA
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>
-#include <Platform/Fatal.h>
-#include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
-#include <Terrain/Render/TerrainHeightmap.h>
+#include <Terrain/Render/TerrainRenderTexture.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainHeightCodec.h>
 #include <Terrain/World/TerrainInfo.h>
@@ -21,154 +19,20 @@
 #include <TestSupport/Test.h>
 #include <World/World.h>
 
-#include "../../../Runtime/Terrain/Tests/TerrainWorldTestSupport.h"
+#include "TerrainWorldRenderTestSupport.h"
 
 namespace rocks::test::terrain_world_render_data_tests_file {
 
+using namespace rocks::test::terrain_world_render;
+
 namespace {
 
-constexpr int32 DataQuads = 7;
-constexpr int32 DataSide = DataQuads + 1;
-constexpr int32 DataTexels = DataQuads + 1;
-constexpr int32 DataMips = 4;
-constexpr usize DataDeltas = 3;
-constexpr Guid DataGuid{0x72656e6465726461ull, 1};
-// 2 × 2 칸이고 칸 (0, 0)이 묶음 격자의 원점이 아니게 옮긴다.
-constexpr IntVec2 DataBases[] = {IntVec2{-7, 7}, IntVec2{0, 7}, IntVec2{-7, 14}, IntVec2{0, 14}};
-constexpr usize DataComponents = 4;
-constexpr uint16 DataRaise = 900;
-constexpr double DataStep = 1.0 / 60.0;
-
-// 칸마다 다른 병합 높이다.
-TerrainComponentEditData DataEditData(IntVec2 base) noexcept {
-    auto created = TerrainComponentEditData::TryCreate(DataQuads);
-    if (!created) {
-        platform::Fatal("Terrain render data test edit data could not be created");
-    }
-
-    TerrainComponentEditData data = Move(created.Value());
-    for (int32 y = 0; y < DataSide; ++y) {
-        for (int32 x = 0; x < DataSide; ++x) {
-            const int32 value = TerrainHeightCodec::DefaultHeight + (base.x + x) * 11 +
-                                (base.y + y) * 23 + (x * y) % 5;
-            data.merged.heights[static_cast<usize>(y * DataSide + x)] = static_cast<uint16>(value);
-        }
-    }
-
-    return data;
-}
-
-struct DataScene {
-    DataScene() noexcept : components(TerrainAllocator()) {
-        ready = fixture.Ready() && Spawn().IsOk();
-    }
-
-    Result<void> Spawn() noexcept {
-        World& world = GetWorld();
-        auto spawned = world.SpawnActorDeferred<Terrain>();
-        if (!spawned) {
-            return Result<void>::Failure(spawned.Error());
-        }
-
-        owner = spawned.Value();
-        if (auto set = world.With<TerrainProxy>(owner,
-                                                [](TerrainProxy& proxy) noexcept {
-                                                    proxy.terrainGuid = DataGuid;
-                                                    proxy.componentSizeQuads = DataQuads;
-                                                    proxy.subsectionSizeQuads = DataQuads;
-                                                    proxy.numSubsections = 1;
-                                                });
-            !set) {
-            return set;
-        }
-
-        for (const IntVec2 base : DataBases) {
-            auto added = world.AddComponent<TerrainComponent>(owner);
-            if (!added) {
-                return Result<void>::Failure(added.Error());
-            }
-
-            auto set = world.With<TerrainComponent>(
-                added.Value(), [&](TerrainComponent& value) noexcept -> Result<void> {
-                    value.sectionBase = base;
-                    value.componentSizeQuads = DataQuads;
-                    value.subsectionSizeQuads = DataQuads;
-                    value.numSubsections = 1;
-                    if (auto placed = value.SetRelativeTransform(Transform(
-                            Quatd::Identity(), TerrainComponent::ExpectedRelativeLocation(base, {}),
-                            Vec3d::One()));
-                        !placed) {
-                        return placed;
-                    }
-
-                    return value.SetEditData(DataEditData(base));
-                });
-            if (!set) {
-                return set;
-            }
-
-            if (auto pushed = components.TryPushBack(added.Value()); !pushed) {
-                return pushed;
-            }
-        }
-
-        return world.FinishSpawning(owner);
-    }
-
-    World& GetWorld() noexcept {
-        return *fixture.world;
-    }
-
-    TerrainWorldSubsystem& Subsystem() noexcept {
-        return *fixture.Subsystem();
-    }
-
-    // component의 heightmap이다(없으면 null).
-    SharedPtr<TerrainHeightmap> HeightmapOf(usize index) noexcept {
-        SharedPtr<TerrainHeightmap> found;
-        CHECK(GetWorld().With<TerrainComponent>(
-            components[index],
-            [&](TerrainComponent& value) noexcept { found = value.HeightmapSlot().heightmap; }));
-        return found;
-    }
-
-    // component의 병합 높이를 모두 올린다(통지는 부르는 쪽 몫).
-    void Raise(usize index) noexcept {
-        CHECK(GetWorld().With<TerrainComponent>(
-            components[index], [](TerrainComponent& value) noexcept {
-                for (uint16& height : value.EditData()->merged.heights) {
-                    height = static_cast<uint16>(height + DataRaise);
-                }
-            }));
-    }
-
-    TerrainTestLogs logs;
-    TerrainTestWorld fixture;
-    Array<ObjectHandle> components;
-    ObjectHandle owner{};
-    bool ready = false;
-};
-
 // 텍스처의 mip 0 texel에서 높이를 읽는다.
-uint16 DataTexelHeight(const TerrainHeightmap& heightmap, IntVec2 texel) noexcept {
+uint16 DataTexelHeight(const TerrainRenderTexture& heightmap, IntVec2 texel) noexcept {
     const usize at = static_cast<usize>(texel.y * heightmap.Size().x + texel.x) *
-                     TerrainHeightmap::BytesPerTexel;
+                     TerrainRenderTexture::BytesPerTexel;
     const Span<const uint8> bytes = heightmap.MipChain();
     return static_cast<uint16>(bytes[at + 1] | (bytes[at + 2] << 8));
-}
-
-bool DataSameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
-    if (left.Size() != right.Size()) {
-        return false;
-    }
-
-    for (usize index = 0; index < left.Size(); ++index) {
-        if (left[index] != right[index]) {
-            return false;
-        }
-    }
-
-    return true;
 }
 
 } // namespace
@@ -188,7 +52,7 @@ TEST(TerrainTools_RenderDataBuildsTheProxy) {
     CHECK(built.Value().updatedComponents == 0 && built.Value().skippedComponents == 0);
     CHECK(!subsystem.HasRenderRequests(DataGuid));
 
-    const SharedPtr<TerrainHeightmap> heightmap = scene.HeightmapOf(0);
+    const SharedPtr<TerrainRenderTexture> heightmap = scene.HeightmapOf(0);
     REQUIRE(heightmap);
     CHECK(heightmap->Size() == IntVec2(DataTexels * 2, DataTexels * 2));
     CHECK(heightmap->MipCount() == DataMips);
@@ -237,13 +101,10 @@ TEST(TerrainTools_RenderDataPartialUpdateMatchesTheFullBuild) {
     REQUIRE(scene.ready);
     TerrainWorldSubsystem& subsystem = scene.Subsystem();
     REQUIRE(TerrainWorldRenderData::Process(scene.GetWorld(), DataGuid));
-    const SharedPtr<TerrainHeightmap> heightmap = scene.HeightmapOf(0);
+    const SharedPtr<TerrainRenderTexture> heightmap = scene.HeightmapOf(0);
     REQUIRE(heightmap);
 
     scene.Raise(1);
-    REQUIRE(subsystem.NotifyMergedDataChanged(DataGuid, scene.components[1],
-                                              TerrainMergeKind::Weightmap));
-    CHECK(!subsystem.HasRenderRequests(DataGuid));
     REQUIRE(subsystem.NotifyMergedDataChanged(DataGuid, scene.components[1],
                                               TerrainMergeKind::Heightmap));
     auto updated = TerrainWorldRenderData::Process(scene.GetWorld(), DataGuid);
@@ -257,7 +118,7 @@ TEST(TerrainTools_RenderDataPartialUpdateMatchesTheFullBuild) {
     auto rebuilt = TerrainWorldRenderData::Process(scene.GetWorld(), DataGuid);
     REQUIRE(rebuilt);
     CHECK(rebuilt.Value().builtProxies == 1 && rebuilt.Value().updatedComponents == 0);
-    const SharedPtr<TerrainHeightmap> full = scene.HeightmapOf(1);
+    const SharedPtr<TerrainRenderTexture> full = scene.HeightmapOf(1);
     REQUIRE(full);
     CHECK(!(full == heightmap));
     CHECK(DataSameBytes(full->MipChain(), heightmap->MipChain()));
@@ -307,25 +168,41 @@ TEST(TerrainTools_RenderDataRequests) {
         REQUIRE(subsystem.RequestRenderHeightmap(DataGuid, scene.components[index]));
     }
 
-    const uint64 serial = subsystem.RenderRequestSerial();
     REQUIRE(subsystem.TakeRenderRequests(DataGuid, taken));
     REQUIRE(taken.components.Size() == DataComponents && taken.proxies.IsEmpty());
     for (usize index = 0; index < DataComponents; ++index) {
         CHECK(taken.components[index] == scene.components[index]);
     }
 
+    // weight 예약은 따로 꺼낸다. 높이와 weight가 함께 바뀌면 둘 다 걸린다.
+    REQUIRE(subsystem.RequestRenderWeightmap(DataGuid, scene.components[3]));
+    REQUIRE(subsystem.NotifyMergedDataChanged(
+        DataGuid, scene.components[1], TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap));
+    TerrainRenderRequests both;
+    REQUIRE(subsystem.TakeRenderRequests(DataGuid, both));
+    REQUIRE(both.components.Size() == 1 && both.weightComponents.Size() == 2);
+    CHECK(both.components[0] == scene.components[1]);
+    CHECK(both.weightComponents[0] == scene.components[1]);
+    CHECK(both.weightComponents[1] == scene.components[3]);
+    CHECK(!both.IsEmpty() && !subsystem.HasRenderRequests(DataGuid));
+    CHECK(subsystem.RequestRenderWeightmap(Guid{1, 2}, scene.components[3]).Error() ==
+          ErrorCode::NotFound);
+    taken.weightComponents = Move(both.weightComponents);
+    const uint64 restoreSerial = subsystem.RenderRequestSerial();
+
     // 되돌리기는 번호를 올리지 않는다. 제거한 component의 예약은 사라지고 proxy 전체 예약이 걸린다.
     REQUIRE(subsystem.RestoreRenderRequests(DataGuid, taken));
-    CHECK(subsystem.HasRenderRequests(DataGuid) && subsystem.RenderRequestSerial() == serial);
+    CHECK(subsystem.HasRenderRequests(DataGuid) &&
+          subsystem.RenderRequestSerial() == restoreSerial);
     REQUIRE(world.DestroyComponent(scene.components[0]));
     REQUIRE(world.Tick(DataStep));
-    CHECK(subsystem.RenderRequestSerial() != serial);
+    CHECK(subsystem.RenderRequestSerial() != restoreSerial);
     TerrainRenderRequests after;
     REQUIRE(subsystem.TakeRenderRequests(DataGuid, after));
     CHECK(after.proxies.Size() == 1 && after.components.IsEmpty());
     REQUIRE(subsystem.RestoreRenderRequests(DataGuid, taken));
     REQUIRE(subsystem.TakeRenderRequests(DataGuid, after));
-    CHECK(after.components.Size() == DataComponents - 1);
+    CHECK(after.components.Size() == DataComponents - 1 && after.weightComponents.Size() == 2);
 
     CHECK(subsystem.RequestRenderHeightmap(DataGuid, scene.components[0]).Error() ==
           ErrorCode::NotFound);

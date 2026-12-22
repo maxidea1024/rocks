@@ -124,6 +124,11 @@ public:
         return laneUsers_.Find(texture.slot) != nullptr;
     }
 
+    // 삽입 텍스처의 내용이 바뀌었다(지형 weightmap에 칠함). 다음 Update가 그 텍스처를 보이는
+    // 머티리얼만 새 사본으로 다시 보내, 렌더러가 캐시한 그림자와 voxel을 다시 만들게 한다. 아무도
+    // 쓰지 않는 텍스처면 무동작이다. 할당하지 않는다.
+    void NoteLaneTextureContent(render::RenderHandle texture) noexcept;
+
     uint32 Count() const noexcept {
         return static_cast<uint32>(entries_.Count());
     }
@@ -144,10 +149,20 @@ private:
         }
     };
 
+    // 삽입 텍스처 하나의 사용이다.
+    struct LaneTexture {
+        // 칸과 사본의 사용 수다.
+        uint32 users = 0;
+        // 지난 Update 뒤에 내용이 바뀌었다.
+        bool contentChanged = false;
+    };
+
     const AttachedStore* StoreOf(RuntimeMaterialId id) const noexcept;
     Entry* FindEntry(RuntimeMaterialId id) noexcept;
     const Entry* FindEntry(RuntimeMaterialId id) const noexcept;
     void UpdateEntry(Entry& entry) noexcept;
+    // 내용이 바뀐 삽입 텍스처를 보이는 항목의 번호를 올린다.
+    void ApplyLaneContentChanges() noexcept;
     // 부모가 준비됐다: 부모 테이블 사본과 텍스처 칸을 만든다.
     Result<void> Open(Entry& entry, const MaterialRenderInfo& parent) noexcept;
     void Fail(Entry& entry, ErrorCode error) noexcept;
@@ -170,8 +185,8 @@ private:
     RenderSceneResources& resources_;
     Array<AttachedStore> stores_;
     HashMap<RuntimeMaterialId, UniquePtr<Entry>> entries_;
-    // 삽입 텍스처마다 칸·사본의 사용 수다.
-    HashMap<SlotHandle, uint32, SlotHandleHash> laneUsers_;
+    HashMap<SlotHandle, LaneTexture, SlotHandleHash> laneUsers_;
+    bool laneContentChanged_ = false;
     uint32 unmarkedRetired_ = 0;
     // 놓을 목록에 있는 사본 수다.
     uint32 retiredCount_ = 0;

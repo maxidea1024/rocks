@@ -1,5 +1,5 @@
 // 지형 heightmap 텍스처의 CPU 사슬과 렌더 텍스처 수명(Docs/Design/Terrain 3.10.2절).
-#include <Terrain/Render/TerrainHeightmap.h>
+#include <Terrain/Render/TerrainRenderTexture.h>
 #include <Terrain/TerrainAllocator.h>
 
 #include <Core/Error.h>
@@ -10,11 +10,12 @@
 
 namespace rocks {
 
-TerrainHeightmap::TerrainHeightmap(IntVec2 size, int32 mipCount, Array<uint8>&& mipChain) noexcept
+TerrainRenderTexture::TerrainRenderTexture(IntVec2 size, int32 mipCount,
+                                           Array<uint8>&& mipChain) noexcept
     : size_(size), mipCount_(mipCount), mipChain_(Move(mipChain)) {
 }
 
-usize TerrainHeightmap::MipChainByteSize(IntVec2 size, int32 mipCount) noexcept {
+usize TerrainRenderTexture::MipChainByteSize(IntVec2 size, int32 mipCount) noexcept {
     usize bytes = 0;
     for (int32 mip = 0; mip < mipCount; ++mip) {
         bytes +=
@@ -24,9 +25,9 @@ usize TerrainHeightmap::MipChainByteSize(IntVec2 size, int32 mipCount) noexcept 
     return bytes;
 }
 
-Result<SharedPtr<TerrainHeightmap>> TerrainHeightmap::Create(IntVec2 size, int32 mipCount,
-                                                             Array<uint8>&& mipChain) noexcept {
-    using CreateResult = Result<SharedPtr<TerrainHeightmap>>;
+Result<SharedPtr<TerrainRenderTexture>>
+TerrainRenderTexture::Create(IntVec2 size, int32 mipCount, Array<uint8>&& mipChain) noexcept {
+    using CreateResult = Result<SharedPtr<TerrainRenderTexture>>;
     // int32 양수의 최상위 bit 자리가 mip 수의 상한이다(아래 shift가 정의된 범위에 머문다).
     constexpr int32 maxMips = 31;
     if (size.x < 1 || size.y < 1 || mipCount < 1 || mipCount > maxMips ||
@@ -35,10 +36,11 @@ Result<SharedPtr<TerrainHeightmap>> TerrainHeightmap::Create(IntVec2 size, int32
         return CreateResult::Failure(ErrorCode::InvalidArgument);
     }
 
-    return SharedPtr<TerrainHeightmap>::TryMake(TerrainAllocator(), size, mipCount, Move(mipChain));
+    return SharedPtr<TerrainRenderTexture>::TryMake(TerrainAllocator(), size, mipCount,
+                                                    Move(mipChain));
 }
 
-Result<void> TerrainHeightmap::Acquire(RenderTerrainScene& scene) noexcept {
+Result<void> TerrainRenderTexture::Acquire(RenderTerrainScene& scene) noexcept {
     const uint64 serial = scene.ConnectionSerial();
     if (serial == 0) {
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -68,7 +70,7 @@ Result<void> TerrainHeightmap::Acquire(RenderTerrainScene& scene) noexcept {
     return Result<void>::Success();
 }
 
-void TerrainHeightmap::Release(RenderTerrainScene* scene, uint64 serial) noexcept {
+void TerrainRenderTexture::Release(RenderTerrainScene* scene, uint64 serial) noexcept {
     if (texture_.IsNull() || serial_ != serial || users_ == 0) {
         return;
     }
@@ -86,8 +88,8 @@ void TerrainHeightmap::Release(RenderTerrainScene* scene, uint64 serial) noexcep
     serial_ = 0;
 }
 
-Result<void> TerrainHeightmap::UpdateRegion(RenderTerrainScene* scene, IntVec2 texelOffset,
-                                            int32 texels, Span<const uint8> mips) noexcept {
+Result<void> TerrainRenderTexture::UpdateRegion(RenderTerrainScene* scene, IntVec2 texelOffset,
+                                                int32 texels, Span<const uint8> mips) noexcept {
     // 마지막 mip에서도 오프셋과 크기가 온전한 texel이어야 한다(component 영역은 늘 그렇다).
     const int32 lastMipMask = (1 << (mipCount_ - 1)) - 1;
     if (texels < 1 || (texels & lastMipMask) != 0 || texelOffset.x < 0 || texelOffset.y < 0 ||

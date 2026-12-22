@@ -169,6 +169,8 @@ struct RenderMaterial {
     // 크기다(48.10절 3).
     Array<RenderSparseVolumeTextureId> sparseVolumeTextures;
     uint32 referencedSparseVolumeTextureCount = 0;
+    // 마지막으로 받은 삽입 텍스처 내용의 번호다(RenderMaterialDesc::textureContentRevision).
+    uint64 textureContentRevision = 0;
     // 고른 artifact(formatArtifacts가 가리키는 artifacts 번호 — 판정 문맥이 없거나 없으면
     // nullptr)다.
     const material::MaterialArtifact* artifact = nullptr;
@@ -308,8 +310,9 @@ public:
 
 private:
     bool IsLive(RenderMaterialId id) const noexcept;
-    // 다시 판정하는 까닭이다. Textures는 판정·상수가 같아도 값 변화로 본다(텍스처 교체 — GPU가 새
-    // 텍스처를 묶어야 한다). Context는 늘 구조 변화로 본다(셰이더 집합이 바뀌었을 수 있다).
+    // 다시 판정하는 까닭이다. Textures는 판정·상수가 같아도 값 변화로 본다(텍스처 교체는 GPU가 새
+    // 텍스처를 묶어야 하고, 내용 변화는 캐시된 그림자와 voxel이 낡는다). Context는 늘 구조 변화로
+    // 본다(셰이더 집합이 바뀌었을 수 있다).
     enum class EvaluateCause : uint8 {
         Values,
         Textures,

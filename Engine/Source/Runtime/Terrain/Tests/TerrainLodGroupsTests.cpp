@@ -3,7 +3,7 @@
 // 검사와 mip 사슬 byte 수.
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>
-#include <Terrain/Render/TerrainHeightmap.h>
+#include <Terrain/Render/TerrainRenderTexture.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainLodGroups.h>
 #include <TestSupport/Test.h>
@@ -73,19 +73,19 @@ TEST(Terrain_LodGroupsRejectInvalidPlacements) {
 }
 
 TEST(Terrain_HeightmapCreateChecksTheChain) {
-    CHECK(TerrainHeightmap::MipChainByteSize(IntVec2(4, 4), 2) == 80);
-    CHECK(TerrainHeightmap::MipChainByteSize(IntVec2(16, 8), 4) == (128 + 32 + 8 + 2) * 4);
+    CHECK(TerrainRenderTexture::MipChainByteSize(IntVec2(4, 4), 2) == 80);
+    CHECK(TerrainRenderTexture::MipChainByteSize(IntVec2(16, 8), 4) == (128 + 32 + 8 + 2) * 4);
     Array<uint8> chain(TerrainAllocator());
     REQUIRE(chain.TryResize(80));
-    CHECK(TerrainHeightmap::Create(IntVec2(4, 4), 1, Move(chain)).Error() ==
+    CHECK(TerrainRenderTexture::Create(IntVec2(4, 4), 1, Move(chain)).Error() ==
           ErrorCode::InvalidArgument);
-    CHECK(TerrainHeightmap::Create(IntVec2(4, 4), 4, Move(chain)).Error() ==
+    CHECK(TerrainRenderTexture::Create(IntVec2(4, 4), 4, Move(chain)).Error() ==
           ErrorCode::InvalidArgument);
-    CHECK(TerrainHeightmap::Create(IntVec2(0, 4), 1, Move(chain)).Error() ==
+    CHECK(TerrainRenderTexture::Create(IntVec2(0, 4), 1, Move(chain)).Error() ==
           ErrorCode::InvalidArgument);
     // 거부한 사슬은 그대로다.
     REQUIRE(chain.Size() == 80);
-    auto made = TerrainHeightmap::Create(IntVec2(4, 4), 2, Move(chain));
+    auto made = TerrainRenderTexture::Create(IntVec2(4, 4), 2, Move(chain));
     REQUIRE(made);
     CHECK(made.Value()->Size() == IntVec2(4, 4) && made.Value()->MipCount() == 2);
     CHECK(made.Value()->UserCount() == 0 && made.Value()->RenderTexture().IsNull());

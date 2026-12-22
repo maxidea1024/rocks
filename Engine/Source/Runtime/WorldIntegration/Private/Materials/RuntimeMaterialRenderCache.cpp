@@ -110,6 +110,8 @@ struct RuntimeMaterialRenderCache::Entry {
     Array<uint32> reported;
     uint64 seenVersion = 0;
     uint64 seenTextureVersion = 0;
+    // 보이는 삽입 텍스처의 내용이 바뀐 번호다(RenderMaterialDesc::textureContentRevision).
+    uint64 textureContentRevision = 0;
     bool seen = false;
     // 새 사본을 만들어야 한다.
     bool dirty = true;
@@ -251,12 +253,12 @@ Result<void> RuntimeMaterialRenderCache::Hold(const RuntimeMaterialTexture& text
     }
 
     if (!texture.lane.IsNull()) {
-        auto users = laneUsers_.FindOrAdd(texture.lane.slot, 0u);
+        auto users = laneUsers_.FindOrAdd(texture.lane.slot, LaneTexture{});
         if (!users) {
             return Result<void>::Failure(users.Error());
         }
 
-        ++*users.Value().value;
+        ++users.Value().value->users;
     }
 
     return Result<void>::Success();
@@ -272,7 +274,8 @@ void RuntimeMaterialRenderCache::Drop(const RuntimeMaterialTexture& texture) noe
         return;
     }
 
-    if (uint32* users = laneUsers_.Find(texture.lane.slot); users != nullptr && --*users == 0) {
+    if (LaneTexture* lane = laneUsers_.Find(texture.lane.slot);
+        lane != nullptr && --lane->users == 0) {
         (void)laneUsers_.Erase(texture.lane.slot);
     }
 }
@@ -289,7 +292,40 @@ void RuntimeMaterialRenderCache::DropSnapshot(UniquePtr<Snapshot>& snapshot) noe
     snapshot.Reset();
 }
 
+void RuntimeMaterialRenderCache::NoteLaneTextureContent(render::RenderHandle texture) noexcept {
+    LaneTexture* lane = texture.IsNull() ? nullptr : laneUsers_.Find(texture.slot);
+    if (lane != nullptr) {
+        lane->contentChanged = true;
+        laneContentChanged_ = true;
+    }
+}
+
+void RuntimeMaterialRenderCache::ApplyLaneContentChanges() noexcept {
+    if (!laneContentChanged_) {
+        return;
+    }
+
+    laneContentChanged_ = false;
+    entries_.ForEach([this](const RuntimeMaterialId&, UniquePtr<Entry>& entry) noexcept {
+        for (const Cell& cell : entry->cells) {
+            if (!cell.hasShown || cell.shown.lane.IsNull()) {
+                continue;
+            }
+
+            const LaneTexture* lane = laneUsers_.Find(cell.shown.lane.slot);
+            if (lane != nullptr && lane->contentChanged) {
+                ++entry->textureContentRevision;
+                entry->dirty = true;
+                break;
+            }
+        }
+    });
+    laneUsers_.ForEach(
+        [](const SlotHandle&, LaneTexture& lane) noexcept { lane.contentChanged = false; });
+}
+
 void RuntimeMaterialRenderCache::Update() noexcept {
+    ApplyLaneContentChanges();
     entries_.ForEach([this](const RuntimeMaterialId&, UniquePtr<Entry>& entry) noexcept {
         UpdateEntry(*entry);
     });
@@ -763,6 +799,7 @@ RuntimeMaterialRenderCache::BuildSnapshot(Entry& entry,
     snapshot.desc.parameters = values.Parameters();
     snapshot.desc.textures = snapshot.textures.View();
     snapshot.desc.referencedTextureCount = static_cast<uint32>(total);
+    snapshot.desc.textureContentRevision = entry.textureContentRevision;
 
     // 받아들여진 사본은 새 것이 받아들여질 때까지 렌더러가 빌린다. 보낸 적 없는 사본은 바로 놓는다.
     if (entry.currentSent) {

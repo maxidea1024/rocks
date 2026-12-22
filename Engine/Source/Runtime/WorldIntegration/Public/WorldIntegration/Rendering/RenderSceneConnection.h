@@ -172,8 +172,9 @@ public:
     // TextureDataBytes와 다름 InvalidArgument, 할당·lane 오류.
     Result<render::RenderHandle> CreateLaneTexture(const graphics::TextureDesc& desc,
                                                    Span<const uint8> pixels) noexcept;
-    // 사각형 하나를 올린다(RenderLane::UpdateTextureRegion — 꽉 찬 행 pixels를 복사한다). 오류:
-    // 할당·lane 오류(사각형 검사는 장치가 한다 — 잘못된 사각형은 lane이 버린다).
+    // 사각형 하나를 올린다(RenderLane::UpdateTextureRegion — 꽉 찬 행 pixels를 복사한다). 그
+    // 텍스처를 보이는 런타임 머티리얼은 다음 packet에 다시 실린다(그림자 캐시와 voxel이 낡는다).
+    // 오류: 할당·lane 오류(사각형 검사는 장치가 한다 — 잘못된 사각형은 lane이 버린다).
     Result<void> UpdateLaneTextureRegion(render::RenderHandle texture, uint32 mipLevel,
                                          const graphics::TextureRegion2D& region,
                                          uint64 sourceRowPitch, Span<const uint8> pixels) noexcept;

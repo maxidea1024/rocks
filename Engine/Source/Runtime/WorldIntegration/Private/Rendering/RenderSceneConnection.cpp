@@ -382,7 +382,13 @@ Result<void> RenderSceneConnection::UpdateLaneTextureRegion(render::RenderHandle
     }
 
     platform::MemoryCopy(blob.Value().MutableView().Data(), pixels.Data(), pixels.Size());
-    return lane_.UpdateTextureRegion(texture, mipLevel, region, sourceRowPitch, Move(blob.Value()));
+    auto updated =
+        lane_.UpdateTextureRegion(texture, mipLevel, region, sourceRowPitch, Move(blob.Value()));
+    if (updated) {
+        runtimeMaterials_.NoteLaneTextureContent(texture);
+    }
+
+    return updated;
 }
 
 void RenderSceneConnection::RetireLaneTexture(render::RenderHandle texture) noexcept {
@@ -742,7 +748,7 @@ RenderSceneConnection::FillSparseVolumeIds(FrameArena& arena, const SceneMateria
     }
 
     for (usize index = 0; index < count; ++index) {
-        // 실을 수 없는 칸(없음·Failed)은 null이다(렌더러의 없음 binding — 0 표본).
+        // 실을 수 없는 칸(없음·Failed)은 null이다(렌더러의 없음 binding — 0 샘플).
         ids.Value()[index] = render::RenderSparseVolumeTextureId{};
         (void)FindSendableSparseVolumeTexture((*slots)[index], ids.Value()[index]);
     }
@@ -1263,6 +1269,7 @@ RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
         update.subsurfaceProfiles = desc.subsurfaceProfiles;
         update.subsurfaceProfileOverride = desc.subsurfaceProfileOverride;
         update.sparseVolumeTextures = desc.sparseVolumeTextures;
+        update.textureContentRevision = desc.textureContentRevision;
     });
     if (!filled) {
         return Built::Failure(filled.Error());

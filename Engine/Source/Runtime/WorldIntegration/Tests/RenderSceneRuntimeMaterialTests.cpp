@@ -1,7 +1,10 @@
 #include "RuntimeMaterialTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Optional.h>
+#include <RenderData/RenderTerrainDesc.h>
 #include <TestSupport/Test.h>
+#include <World/Terrain/RenderTerrainScene.h>
 
 // 장면 연결의 런타임 머티리얼 시험이다(Docs/Design/Terrain 14.4.1절 TNR1c1): 추가, 값 교체 packet,
 // 거부, 늦게 붙은 연결과 다시 붙이기.
@@ -70,6 +73,55 @@ TEST(WorldIntegration_RenderSceneRuntimeMaterialUpdates) {
     rig.connection->Update();
     CHECK(rig.resources.Find(ParentAsset)->users == 0);
     CHECK(rig.connection->RuntimeMaterials().Count() == 0);
+}
+
+// 삽입 텍스처의 사각형을 올리면 그 텍스처를 보이는 런타임 머티리얼만 값 교체로 다시 실린다. 값은
+// 그대로이고 내용의 번호만 오른다.
+TEST(WorldIntegration_RenderSceneRuntimeMaterialTextureContent) {
+    SceneRig rig;
+    ParentMaterial parent(rig.allocator);
+    REQUIRE(parent.ready);
+    parent.Install(rig.resources);
+    rig.resources.Ensure(ParentAsset).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Begin());
+    RenderTerrainScene* terrain = rig.world->GetRenderTerrainScene();
+    REQUIRE(terrain != nullptr);
+    constexpr uint32 side = 2;
+    constexpr usize texelBytes = 4;
+    uint8 pixels[side * side * texelBytes] = {};
+    auto weights = terrain->AddTexture(render::TerrainTextureDesc{side, side, 1}, pixels);
+    REQUIRE((weights && !weights.Value().IsNull()));
+
+    RuntimeMaterialStore& store = rig.scene->RuntimeMaterials();
+    auto reader = store.Create(ParentAsset);
+    auto other = store.Create(ParentAsset);
+    REQUIRE((reader && other));
+    const Optional<render::RenderHandle> handle = rig.scene->FindTerrainTexture(weights.Value());
+    REQUIRE(handle.HasValue());
+    REQUIRE(
+        store.SetTexture(reader.Value(), parent.Named("Weights"), RuntimeMaterialTexture(*handle)));
+    auto usedReader = rig.connection->UseMaterial(reader.Value());
+    auto usedOther = rig.connection->UseMaterial(other.Value());
+    REQUIRE((usedReader && usedOther));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    const render::RenderMaterialAdd* add = FindAdd(frame, usedReader.Value());
+    REQUIRE(add != nullptr);
+    const uint64 content = add->desc.textureContentRevision;
+    rig.connection->Commit(true);
+
+    REQUIRE(terrain->UpdateTextureRegion(weights.Value(), 0, 0, 0, 1, 1,
+                                         Span<const uint8>(pixels, texelBytes)));
+    REQUIRE(rig.Frame(frame));
+    const auto updates = frame.packets[0].changes.materialUpdates;
+    REQUIRE(updates.Size() == 1);
+    CHECK(updates[0].id == usedReader.Value());
+    CHECK(updates[0].textureContentRevision == content + 1);
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.materialUpdates.IsEmpty());
+    rig.connection->Commit(true);
 }
 
 // 값은 연결보다 먼저 정할 수 있고, 연결을 떼었다 다시 붙여도 남는다. 다른 World의 번호는 받지

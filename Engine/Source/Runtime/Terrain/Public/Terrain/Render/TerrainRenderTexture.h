@@ -21,7 +21,7 @@ class RenderTerrainScene;
 // 옛 렌더 텍스처는 이미 사라졌으므로 다음 Acquire가 새 연결에 다시 만든다.
 //
 // 사용 예(지형 도구가 만들고 component가 쓴다):
-//   auto heightmap = TerrainHeightmap::Create(IntVec2(512, 256), 7, Move(mipChain));
+//   auto heightmap = TerrainRenderTexture::Create(IntVec2(512, 256), 7, Move(mipChain));
 //   // component 렌더 상태:
 //   if (heightmap.Value()->Acquire(*scene)) {
 //       desc.heightmap = render::RenderTextureRef{heightmap.Value()->RenderTexture()};
@@ -29,7 +29,7 @@ class RenderTerrainScene;
 //   heightmap.Value()->Release(scene, acquiredSerial);
 //
 // 스레드: World의 게임 스레드 전용이다.
-class ROCKS_TERRAIN_API TerrainHeightmap {
+class ROCKS_TERRAIN_API TerrainRenderTexture {
 public:
     // texel byte 수(BGRA8)다.
     static constexpr usize BytesPerTexel = 4;
@@ -37,14 +37,14 @@ public:
     // 크기 size(mip 0 texel)·mip mipCount개의 텍스처 값을 만든다. mipChain은 mip 0부터 이은
     // 사슬이다(MipChainByteSize byte). 오류: 크기·mip 수(마지막 mip 한 변이 1 이상)나 사슬 byte
     // 수가 맞지 않음 InvalidArgument, 할당 실패 OutOfMemory(둘 다 mipChain은 그대로다).
-    static Result<SharedPtr<TerrainHeightmap>> Create(IntVec2 size, int32 mipCount,
-                                                      Array<uint8>&& mipChain) noexcept;
+    static Result<SharedPtr<TerrainRenderTexture>> Create(IntVec2 size, int32 mipCount,
+                                                          Array<uint8>&& mipChain) noexcept;
 
     // 직접 부르지 않는다(Create가 검사한 값으로 부른다).
-    TerrainHeightmap(IntVec2 size, int32 mipCount, Array<uint8>&& mipChain) noexcept;
+    TerrainRenderTexture(IntVec2 size, int32 mipCount, Array<uint8>&& mipChain) noexcept;
 
-    TerrainHeightmap(const TerrainHeightmap&) = delete;
-    TerrainHeightmap& operator=(const TerrainHeightmap&) = delete;
+    TerrainRenderTexture(const TerrainRenderTexture&) = delete;
+    TerrainRenderTexture& operator=(const TerrainRenderTexture&) = delete;
 
     // mip 사슬의 byte 수다. 예: MipChainByteSize(IntVec2(4, 4), 2) == (16 + 4) * 4.
     static usize MipChainByteSize(IntVec2 size, int32 mipCount) noexcept;

@@ -16,6 +16,7 @@
 #include <Terrain/Render/TerrainHeightmapSlot.h>
 #include <Terrain/Render/TerrainPerLodMaterial.h>
 #include <Terrain/Render/TerrainRenderState.h>
+#include <Terrain/Render/TerrainWeightmaps.h>
 #include <Terrain/TerrainSizing.h>
 #include <World/Primitives/PrimitiveComponent.h>
 
@@ -153,9 +154,28 @@ public:
     Result<void> ValidateHeightmapSlot(const TerrainHeightmapSlot& slot) const noexcept;
 
     // 렌더 자료 자리를 바꾸고 다시 보낸다. 옛 heightmap은 렌더 장면이 새 값을 받은 뒤 놓인다. 여러
-    // component를 함께 바꿀 때는 TerrainProxy::SetHeightmaps를 쓴다. 오류(아무것도 바뀌지 않는다):
+    // component를 함께 바꿀 때는 TerrainProxy::SetRenderData를 쓴다. 오류(아무것도 바뀌지 않는다):
     // ValidateHeightmapSlot의 오류.
     Result<void> SetHeightmapSlot(TerrainHeightmapSlot&& slot) noexcept;
+
+    // 그리는 weightmap 묶음이다(null이면 칠 layer 없이 그린다 — 14.7.2절).
+    const SharedPtr<const TerrainWeightmaps>& Weightmaps() const noexcept {
+        return weightmaps_;
+    }
+
+    // weightmaps를 이 component에 넣을 수 있는지다. 오류 InvalidArgument: 텍스처의 크기나 mip 수가
+    // component의 영역과 다름. null은 늘 성공이다.
+    Result<void> ValidateWeightmaps(const TerrainWeightmaps* weightmaps) const noexcept;
+
+    // weightmap 묶음을 바꾸고 다시 보낸다. 새 조합 머티리얼이 준비될 때까지 옛 묶음으로 그린다.
+    // 여러 component를 함께 바꿀 때는 TerrainProxy::SetWeightmaps를 쓴다. 오류(아무것도 바뀌지
+    // 않는다): ValidateWeightmaps의 오류.
+    Result<void> SetWeightmaps(SharedPtr<const TerrainWeightmaps> weightmaps) noexcept;
+
+    // heightmap 자리와 weightmap 묶음을 함께 바꾸고 한 번만 다시 보낸다. 오류(아무것도 바뀌지
+    // 않는다): 위 두 검사의 오류.
+    Result<void> SetRenderData(TerrainHeightmapSlot&& slot,
+                               SharedPtr<const TerrainWeightmaps> weightmaps) noexcept;
 
     // 이 component 영역의 높이만 바꾼다(편집 붓 — 3.10.3절 부분 갱신). mips는 영역의 mip
     // 사슬(BGRA8, 꽉 찬 행)이고 localBox·mipToMipMaxDeltas·heightBlocks는 그 높이에서 나온 값이다.
@@ -246,7 +266,7 @@ private:
     void SendRenderValues() noexcept;
     // 추가하거나 값을 바꾼다. 실패하면 새로 잡은 것만 되돌린다(보낸 상태는 부른 쪽이 뺀다).
     Result<void> TrySendRenderValues(RenderTerrainScene& scene, uint64 serial) noexcept;
-    // 렌더 장면에서 빼고 heightmap과 LOD 그룹을 놓는다.
+    // 렌더 장면에서 빼고 머티리얼 instance, 텍스처, LOD 그룹을 놓는다.
     void RemoveRenderValues() noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -264,6 +284,7 @@ private:
 
     // 렌더 자료 자리와 렌더 장면에 보낸 상태다(저장하지 않는다).
     ROCKS_NATIVE() TerrainHeightmapSlot heightmapSlot_;
+    ROCKS_NATIVE() SharedPtr<const TerrainWeightmaps> weightmaps_;
     ROCKS_NATIVE() TerrainRenderState renderState_;
 };
 

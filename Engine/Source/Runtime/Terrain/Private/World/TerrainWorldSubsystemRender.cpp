@@ -12,6 +12,7 @@
 #include "TerrainObjectGone.h"
 
 #include <Core/Algorithms.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
@@ -20,26 +21,30 @@
 
 namespace rocks {
 
-Result<void> TerrainWorldSubsystem::AddRenderRequest(TerrainInfo& info, ObjectHandle proxy,
-                                                     ObjectHandle component) noexcept {
-    // proxy 전체 예약은 그 proxy의 component 예약을 대신한다(꺼낼 때 거른다).
-    if (component.IsNull()) {
-        for (const ObjectHandle existing : info.renderProxies_) {
-            if (existing == proxy) {
-                return Result<void>::Success();
-            }
-        }
+namespace {
 
-        return info.renderProxies_.TryPushBack(proxy);
-    }
-
-    auto inserted = info.renderComponents_.Add(component);
+Result<void> TerrainRenderAddComponent(HashSet<ObjectHandle>& requests,
+                                       ObjectHandle component) noexcept {
+    auto inserted = requests.Add(component);
     return inserted ? Result<void>::Success() : Result<void>::Failure(inserted.Error());
 }
 
-void TerrainWorldSubsystem::ReserveRenderData(TerrainInfo& info, ObjectHandle proxy,
-                                              ObjectHandle component) noexcept {
-    if (auto added = AddRenderRequest(info, proxy, component); !added) {
+} // namespace
+
+Result<void> TerrainWorldSubsystem::AddRenderProxy(TerrainInfo& info, ObjectHandle proxy) noexcept {
+    // proxy 전체 예약은 그 proxy의 component 예약을 대신한다(꺼낼 때 거른다).
+    for (const ObjectHandle existing : info.renderProxies_) {
+        if (existing == proxy) {
+            return Result<void>::Success();
+        }
+    }
+
+    return info.renderProxies_.TryPushBack(proxy);
+}
+
+void TerrainWorldSubsystem::FinishRenderReserve(const TerrainInfo& info,
+                                                const Result<void>& added) noexcept {
+    if (!added) {
         Log::Error(terrain::LogTerrain,
                    "Terrain {Terrain}: the render data is out of date: its rebuild could not be "
                    "requested: {Error}",
@@ -50,6 +55,16 @@ void TerrainWorldSubsystem::ReserveRenderData(TerrainInfo& info, ObjectHandle pr
     ++renderRequestSerial_;
 }
 
+void TerrainWorldSubsystem::ReserveRenderData(TerrainInfo& info, ObjectHandle proxy) noexcept {
+    FinishRenderReserve(info, AddRenderProxy(info, proxy));
+}
+
+void TerrainWorldSubsystem::ReserveRenderComponent(TerrainInfo& info,
+                                                   HashSet<ObjectHandle>& requests,
+                                                   ObjectHandle component) noexcept {
+    FinishRenderReserve(info, TerrainRenderAddComponent(requests, component));
+}
+
 Result<void> TerrainWorldSubsystem::RequestRenderData(const Guid& terrainGuid,
                                                       ObjectHandle proxy) noexcept {
     TerrainInfo* info = FindMutableInfo(terrainGuid);
@@ -57,7 +72,23 @@ Result<void> TerrainWorldSubsystem::RequestRenderData(const Guid& terrainGuid,
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (auto added = AddRenderRequest(*info, proxy, ObjectHandle{}); !added) {
+    if (auto added = AddRenderProxy(*info, proxy); !added) {
+        return added;
+    }
+
+    ++renderRequestSerial_;
+    return Result<void>::Success();
+}
+
+Result<void> TerrainWorldSubsystem::RequestRenderComponent(
+    const Guid& terrainGuid, ObjectHandle component,
+    HashSet<ObjectHandle> TerrainInfo::* requests) noexcept {
+    TerrainInfo* info = FindMutableInfo(terrainGuid);
+    if (info == nullptr || component.IsNull() || info->componentKeys_.Find(component) == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto added = TerrainRenderAddComponent(info->*requests, component); !added) {
         return added;
     }
 
@@ -67,23 +98,19 @@ Result<void> TerrainWorldSubsystem::RequestRenderData(const Guid& terrainGuid,
 
 Result<void> TerrainWorldSubsystem::RequestRenderHeightmap(const Guid& terrainGuid,
                                                            ObjectHandle component) noexcept {
-    TerrainInfo* info = FindMutableInfo(terrainGuid);
-    if (info == nullptr || component.IsNull() || info->componentKeys_.Find(component) == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
+    return RequestRenderComponent(terrainGuid, component, &TerrainInfo::renderComponents_);
+}
 
-    if (auto added = AddRenderRequest(*info, ObjectHandle{}, component); !added) {
-        return added;
-    }
-
-    ++renderRequestSerial_;
-    return Result<void>::Success();
+Result<void> TerrainWorldSubsystem::RequestRenderWeightmap(const Guid& terrainGuid,
+                                                           ObjectHandle component) noexcept {
+    return RequestRenderComponent(terrainGuid, component, &TerrainInfo::renderWeights_);
 }
 
 Result<void> TerrainWorldSubsystem::TakeRenderRequests(const Guid& terrainGuid,
                                                        TerrainRenderRequests& out) noexcept {
     out.proxies.Clear();
     out.components.Clear();
+    out.weightComponents.Clear();
     TerrainInfo* info = FindMutableInfo(terrainGuid);
     if (info == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -92,14 +119,22 @@ Result<void> TerrainWorldSubsystem::TakeRenderRequests(const Guid& terrainGuid,
     struct Keyed {
         IntVec2 key{};
         ObjectHandle component{};
+        bool heights = false;
+        bool weights = false;
     };
 
+    const usize heightCount = info->renderComponents_.Count();
+    const usize weightCount = info->renderWeights_.Count();
     Array<Keyed> keyed(TerrainAllocator());
-    if (auto reserved = keyed.TryReserve(info->renderComponents_.Count()); !reserved) {
+    if (auto reserved = keyed.TryReserve(heightCount + weightCount); !reserved) {
         return reserved;
     }
 
-    if (auto reserved = out.components.TryReserve(info->renderComponents_.Count()); !reserved) {
+    if (auto reserved = out.components.TryReserve(heightCount); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = out.weightComponents.TryReserve(weightCount); !reserved) {
         return reserved;
     }
 
@@ -117,27 +152,31 @@ Result<void> TerrainWorldSubsystem::TakeRenderRequests(const Guid& terrainGuid,
 
     info->components_.ForEach(
         [&](const uint64 packed, const TerrainInfo::ComponentEntry& value) noexcept {
-            if (!info->renderComponents_.Contains(value.component)) {
+            const bool heights = info->renderComponents_.Contains(value.component);
+            const bool weights = info->renderWeights_.Contains(value.component);
+            if (!(heights || weights) || out.proxies.Contains(value.proxy)) {
                 return;
             }
 
-            for (const ObjectHandle proxy : out.proxies) {
-                if (proxy == value.proxy) {
-                    return;
-                }
-            }
-
-            (void)keyed.TryPushBack(Keyed{TerrainInfo::UnpackKey(packed), value.component});
+            (void)keyed.TryPushBack(
+                Keyed{TerrainInfo::UnpackKey(packed), value.component, heights, weights});
         });
     algo::Sort(keyed.View(), [](const Keyed& left, const Keyed& right) noexcept {
         return left.key.y != right.key.y ? left.key.y < right.key.y : left.key.x < right.key.x;
     });
     for (const Keyed& entry : keyed) {
-        (void)out.components.TryPushBack(entry.component);
+        if (entry.heights) {
+            (void)out.components.TryPushBack(entry.component);
+        }
+
+        if (entry.weights) {
+            (void)out.weightComponents.TryPushBack(entry.component);
+        }
     }
 
     info->renderProxies_.Clear();
     info->renderComponents_.Clear();
+    info->renderWeights_.Clear();
     return Result<void>::Success();
 }
 
@@ -151,33 +190,35 @@ TerrainWorldSubsystem::RestoreRenderRequests(const Guid& terrainGuid,
 
     // 처리하는 동안 사라진 proxy·component는 되돌리지 않는다.
     Result<void> first = Result<void>::Success();
+    const auto keepFirst = [&first](Result<void>&& added) noexcept {
+        if (!added && first) {
+            first = Move(added);
+        }
+    };
     for (const ObjectHandle proxy : requests.proxies) {
-        if (!info->IsRegistered(proxy)) {
-            continue;
-        }
-
-        if (auto added = AddRenderRequest(*info, proxy, ObjectHandle{}); !added && first) {
-            first = Move(added);
+        if (info->IsRegistered(proxy)) {
+            keepFirst(AddRenderProxy(*info, proxy));
         }
     }
 
-    for (const ObjectHandle component : requests.components) {
-        if (info->componentKeys_.Find(component) == nullptr) {
-            continue;
+    const auto restore = [&](Span<const ObjectHandle> components,
+                             HashSet<ObjectHandle>& target) noexcept {
+        for (const ObjectHandle component : components) {
+            if (info->componentKeys_.Find(component) != nullptr) {
+                keepFirst(TerrainRenderAddComponent(target, component));
+            }
         }
-
-        if (auto added = AddRenderRequest(*info, ObjectHandle{}, component); !added && first) {
-            first = Move(added);
-        }
-    }
-
+    };
+    restore(requests.components.View(), info->renderComponents_);
+    restore(requests.weightComponents.View(), info->renderWeights_);
     return first;
 }
 
 bool TerrainWorldSubsystem::HasRenderRequests(const Guid& terrainGuid) const noexcept {
     const TerrainInfo* info = FindInfo(terrainGuid);
     return info != nullptr &&
-           (!info->renderProxies_.IsEmpty() || info->renderComponents_.Count() != 0);
+           (!info->renderProxies_.IsEmpty() || info->renderComponents_.Count() != 0 ||
+            info->renderWeights_.Count() != 0);
 }
 
 } // namespace rocks

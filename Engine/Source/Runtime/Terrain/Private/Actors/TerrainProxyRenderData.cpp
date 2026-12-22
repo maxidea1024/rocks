@@ -1,7 +1,7 @@
 // 지형 proxy의 렌더 자료 넣기와 Tryout 복제(Docs/Design/Terrain 3.10.3절 "Tryout").
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
-#include <Terrain/Render/TerrainHeightmap.h>
+#include <Terrain/Render/TerrainRenderTexture.h>
 #include <Terrain/TerrainAllocator.h>
 
 #include <Base/Compiler.h>
@@ -9,17 +9,18 @@
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <Object/NativeEditData.h>
 #include <World/World.h>
 
 namespace rocks {
 
-bool TerrainProxy::TakePendingHeightmapSlot(IntVec2 componentBase,
-                                            TerrainHeightmapSlot& out) noexcept {
-    for (usize index = 0; index < pendingHeightmapSlots_.Size(); ++index) {
-        if (pendingHeightmapSlots_[index].sectionBase == componentBase) {
-            out = Move(pendingHeightmapSlots_[index].slot);
-            (void)pendingHeightmapSlots_.TryRemoveAtSwap(index);
+bool TerrainProxy::TakePendingRenderData(IntVec2 componentBase,
+                                         TerrainPendingRenderData& out) noexcept {
+    for (usize index = 0; index < pendingRenderData_.Size(); ++index) {
+        if (pendingRenderData_[index].sectionBase == componentBase) {
+            out = Move(pendingRenderData_[index]);
+            (void)pendingRenderData_.TryRemoveAtSwap(index);
             return true;
         }
     }
@@ -32,11 +33,14 @@ bool TerrainProxy::TakePendingHeightmapSlot(IntVec2 componentBase,
 namespace {
 
 // byte 형식(같은 프로세스 안 복제만 — 판 번호는 짝이 맞는지만 본다):
-//   u8 판, u32 heightmap 수, heightmap마다 {i32 너비, i32 높이, i32 mip 수, mip 사슬 byte},
+//   u8 판, u32 텍스처 수, 텍스처마다 {i32 너비, i32 높이, i32 mip 수, mip 사슬 byte},
 //   u32 자리 수, 자리마다 {i32 sectionBase x·y, u32 heightmap 번호, i32 texelOffset x·y,
 //   f32 scaleBias 넷, f64 상자 최소·최대 여섯, u32 LOD 오차 수, f32 LOD 오차, u32 높이 묶음 수,
-//   묶음마다 f32 최소·최대}
-constexpr uint8 TerrainRenderCopyVersion = 2;
+//   묶음마다 f32 최소·최대, u8 weightmap 묶음 있음, 있으면 {u32 텍스처 수, u32 텍스처 번호,
+//   u32 배치 수, 배치마다 {u64 layer info id 높은 쪽·낮은 쪽, u32 이름 byte 수, 이름, i32 자기
+//   텍스처 번호, i32 channel}}}
+// heightmap과 weightmap은 한 텍스처 목록을 쓴다.
+constexpr uint8 TerrainRenderCopyVersion = 3;
 
 void TerrainRenderCopyWriteInt(ByteWriter& writer, int32 value) noexcept {
     writer.WriteU32LE(static_cast<uint32>(value));
@@ -85,10 +89,136 @@ void TerrainRenderCopyWriteSlot(ByteWriter& writer, IntVec2 sectionBase, uint32 
     }
 }
 
-// heightmap들을 읽는다.
+// component가 쓰는 텍스처 목록이다. 여러 component가 나누는 텍스처는 한 번만 넣는다.
+struct TerrainRenderCopyTextures {
+    Array<SharedPtr<TerrainRenderTexture>> textures{TerrainAllocator()};
+    usize chainBytes = 0;
+
+    Result<uint32> Add(const SharedPtr<TerrainRenderTexture>& texture) noexcept {
+        for (usize index = 0; index < textures.Size(); ++index) {
+            if (textures[index] == texture) {
+                return Result<uint32>::Success(static_cast<uint32>(index));
+            }
+        }
+
+        if (auto added = textures.TryPushBack(texture); !added) {
+            return Result<uint32>::Failure(added.Error());
+        }
+
+        chainBytes += texture->MipChain().Size();
+        return Result<uint32>::Success(static_cast<uint32>(textures.Size() - 1));
+    }
+};
+
+// weightmap 묶음을 쓴다. 이름은 pool 밖에서 읽으므로 글로 쓴다.
+Result<void> TerrainRenderCopyWriteWeightmaps(ByteWriter& writer, NamePool& names,
+                                              const TerrainWeightmaps* weightmaps,
+                                              TerrainRenderCopyTextures& textures) noexcept {
+    writer.WriteU8(weightmaps != nullptr ? 1 : 0);
+    if (weightmaps == nullptr) {
+        return writer.Status();
+    }
+
+    writer.WriteU32LE(static_cast<uint32>(weightmaps->textures.Size()));
+    for (const SharedPtr<TerrainRenderTexture>& texture : weightmaps->textures) {
+        auto index = textures.Add(texture);
+        if (!index) {
+            return Result<void>::Failure(index.Error());
+        }
+
+        writer.WriteU32LE(index.Value());
+    }
+
+    writer.WriteU32LE(static_cast<uint32>(weightmaps->allocations.Size()));
+    for (const TerrainWeightmapAllocation& allocation : weightmaps->allocations) {
+        writer.WriteU64LE(allocation.layerInfo.asset.value.high);
+        writer.WriteU64LE(allocation.layerInfo.asset.value.low);
+        NameLease lease;
+        if (!allocation.layerName.IsNone()) {
+            auto acquired = names.Acquire(allocation.layerName);
+            if (!acquired) {
+                return Result<void>::Failure(acquired.Error());
+            }
+
+            lease = Move(acquired.Value());
+        }
+
+        const StringView text = lease ? lease.View() : StringView();
+        writer.WriteU32LE(static_cast<uint32>(text.ByteCount()));
+        writer.WriteBytes(
+            Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()));
+        TerrainRenderCopyWriteInt(writer, allocation.textureIndex);
+        TerrainRenderCopyWriteInt(writer, allocation.channel);
+    }
+
+    return writer.Status();
+}
+
+// weightmap 묶음을 읽는다. 배치의 범위는 등록할 때 TerrainWeightmaps::Create가 본다.
+Result<void> TerrainRenderCopyReadWeightmaps(ByteReader& reader,
+                                             Span<const SharedPtr<TerrainRenderTexture>> textures,
+                                             TerrainPendingRenderData& out) noexcept {
+    const uint8 present = reader.ReadU8();
+    if (reader.Failed() || present > 1) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    out.hasWeightmaps = present == 1;
+    if (!out.hasWeightmaps) {
+        return Result<void>::Success();
+    }
+
+    const uint32 textureCount = reader.ReadU32LE();
+    for (uint32 index = 0; index < textureCount; ++index) {
+        const uint32 texture = reader.ReadU32LE();
+        if (reader.Failed() || texture >= textures.Size()) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        if (auto added = out.weightmapTextures.TryPushBack(textures[texture]); !added) {
+            return added;
+        }
+    }
+
+    const uint32 allocationCount = reader.ReadU32LE();
+    for (uint32 index = 0; index < allocationCount; ++index) {
+        AssetId layerInfo;
+        layerInfo.value.high = reader.ReadU64LE();
+        layerInfo.value.low = reader.ReadU64LE();
+        const Span<const uint8> name = reader.Take(reader.ReadU32LE());
+        TerrainWeightmapAllocation allocation(TerrainAllocator());
+        allocation.textureIndex = TerrainRenderCopyReadInt(reader);
+        allocation.channel = TerrainRenderCopyReadInt(reader);
+        const StringView text(reinterpret_cast<const char*>(name.Data()), name.Size());
+        if (reader.Failed() || !text.IsValidUtf8()) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        if (auto assigned = allocation.layerInfo.TryAssign(layerInfo, StringView()); !assigned) {
+            return assigned;
+        }
+
+        String layerName(TerrainAllocator());
+        if (auto assigned = layerName.TryAssign(text); !assigned) {
+            return assigned;
+        }
+
+        if (auto added = out.allocations.TryPushBack(Move(allocation)); !added) {
+            return added;
+        }
+
+        if (auto added = out.layerNames.TryPushBack(Move(layerName)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 텍스처들을 읽는다.
 Result<void>
-TerrainRenderCopyReadHeightmaps(ByteReader& reader,
-                                Array<SharedPtr<TerrainHeightmap>>& heightmaps) noexcept {
+TerrainRenderCopyReadTextures(ByteReader& reader,
+                              Array<SharedPtr<TerrainRenderTexture>>& textures) noexcept {
     const uint32 count = reader.ReadU32LE();
     for (uint32 index = 0; index < count && !reader.Failed(); ++index) {
         const int32 width = TerrainRenderCopyReadInt(reader);
@@ -102,12 +232,12 @@ TerrainRenderCopyReadHeightmaps(ByteReader& reader,
 
         // 가장 큰 mip이 남은 byte에 들어야 한다. 그러면 사슬 크기의 합이 usize를 넘지 않는다.
         if (static_cast<usize>(width) * static_cast<usize>(height) >
-            reader.Remaining() / TerrainHeightmap::BytesPerTexel) {
+            reader.Remaining() / TerrainRenderTexture::BytesPerTexel) {
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
         const Span<const uint8> bytes =
-            reader.Take(TerrainHeightmap::MipChainByteSize(IntVec2(width, height), mips));
+            reader.Take(TerrainRenderTexture::MipChainByteSize(IntVec2(width, height), mips));
         if (reader.Failed()) {
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
@@ -117,13 +247,13 @@ TerrainRenderCopyReadHeightmaps(ByteReader& reader,
             return appended;
         }
 
-        auto made = TerrainHeightmap::Create(IntVec2(width, height), mips, Move(chain));
+        auto made = TerrainRenderTexture::Create(IntVec2(width, height), mips, Move(chain));
         if (!made) {
             return Result<void>::Failure(
                 made.Error() == ErrorCode::InvalidArgument ? ErrorCode::CorruptData : made.Error());
         }
 
-        if (auto added = heightmaps.TryPushBack(Move(made.Value())); !added) {
+        if (auto added = textures.TryPushBack(Move(made.Value())); !added) {
             return added;
         }
     }
@@ -133,11 +263,11 @@ TerrainRenderCopyReadHeightmaps(ByteReader& reader,
 
 // 자리들을 읽는다. 모자란 입력은 부르는 쪽이 reader 상태로 안다.
 Result<void> TerrainRenderCopyReadSlots(ByteReader& reader,
-                                        Span<const SharedPtr<TerrainHeightmap>> heightmaps,
-                                        Array<TerrainPendingHeightmapSlot>& out) noexcept {
+                                        Span<const SharedPtr<TerrainRenderTexture>> textures,
+                                        Array<TerrainPendingRenderData>& out) noexcept {
     const uint32 count = reader.ReadU32LE();
     for (uint32 index = 0; index < count && !reader.Failed(); ++index) {
-        TerrainPendingHeightmapSlot pending;
+        TerrainPendingRenderData pending;
         TerrainHeightmapSlot& slot = pending.slot;
         pending.sectionBase.x = TerrainRenderCopyReadInt(reader);
         pending.sectionBase.y = TerrainRenderCopyReadInt(reader);
@@ -151,12 +281,12 @@ Result<void> TerrainRenderCopyReadSlots(ByteReader& reader,
         slot.localBox.min = TerrainRenderCopyReadVec(reader);
         slot.localBox.max = TerrainRenderCopyReadVec(reader);
         const uint32 deltas = reader.ReadU32LE();
-        if (reader.Failed() || heightmap >= heightmaps.Size() ||
+        if (reader.Failed() || heightmap >= textures.Size() ||
             !reader.CanRead(static_cast<usize>(deltas) * sizeof(float))) {
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
-        slot.heightmap = heightmaps[heightmap];
+        slot.heightmap = textures[heightmap];
         if (auto resized = slot.mipToMipMaxDeltas.TryResize(deltas); !resized) {
             return resized;
         }
@@ -179,6 +309,10 @@ Result<void> TerrainRenderCopyReadSlots(ByteReader& reader,
             block.y = reader.ReadF32LE();
         }
 
+        if (auto read = TerrainRenderCopyReadWeightmaps(reader, textures, pending); !read) {
+            return read;
+        }
+
         if (auto added = out.TryPushBack(Move(pending)); !added) {
             return added;
         }
@@ -199,13 +333,13 @@ Result<void> TerrainProxy::WriteNativeEditData(NativeEditDataWriter& out) const 
         return listed;
     }
 
-    // 나누어 쓰는 heightmap은 한 번만 쓴다. 자리는 heightmap 뒤에 붙이므로 따로 모은다.
-    Array<SharedPtr<TerrainHeightmap>> heightmaps(TerrainAllocator());
+    // 자리는 텍스처 뒤에 붙이므로 따로 모은다.
+    TerrainRenderCopyTextures textures;
     Array<uint8> slotBytes(TerrainAllocator());
     ByteWriter slotWriter(slotBytes);
     uint32 slotCount = 0;
-    usize chainBytes = 0;
     World& world = GetWorld();
+    NamePool& names = *world.Objects().Names();
     for (const ObjectHandle component : components) {
         auto read = world.With<TerrainComponent>(
             component, [&](TerrainComponent& value) noexcept -> Result<void> {
@@ -214,35 +348,27 @@ Result<void> TerrainProxy::WriteNativeEditData(NativeEditDataWriter& out) const 
                     return Result<void>::Success();
                 }
 
-                usize index = 0;
-                while (index < heightmaps.Size() && !(heightmaps[index] == slot.heightmap)) {
-                    ++index;
+                auto heightmap = textures.Add(slot.heightmap);
+                if (!heightmap) {
+                    return Result<void>::Failure(heightmap.Error());
                 }
 
-                if (index == heightmaps.Size()) {
-                    if (auto added = heightmaps.TryPushBack(slot.heightmap); !added) {
-                        return added;
-                    }
-
-                    chainBytes += slot.heightmap->MipChain().Size();
-                }
-
-                TerrainRenderCopyWriteSlot(slotWriter, value.sectionBase,
-                                           static_cast<uint32>(index), slot);
+                TerrainRenderCopyWriteSlot(slotWriter, value.sectionBase, heightmap.Value(), slot);
                 ++slotCount;
-                return slotWriter.Status();
+                return TerrainRenderCopyWriteWeightmaps(slotWriter, names, value.Weightmaps().Get(),
+                                                        textures);
             });
         if (!read) {
             return read;
         }
     }
 
-    if (heightmaps.IsEmpty()) {
+    if (textures.textures.IsEmpty()) {
         return Result<void>::Success();
     }
 
     // mip 사슬이 크므로 자리를 먼저 잡고 헤더 값과 사슬을 이어 쓴다(사본을 하나 더 만들지 않는다).
-    if (auto reserved = out.Reserve(chainBytes + slotBytes.Size()); !reserved) {
+    if (auto reserved = out.Reserve(textures.chainBytes + slotBytes.Size()); !reserved) {
         return reserved;
     }
 
@@ -250,18 +376,18 @@ Result<void> TerrainProxy::WriteNativeEditData(NativeEditDataWriter& out) const 
     {
         ByteWriter writer(header);
         writer.WriteU8(TerrainRenderCopyVersion);
-        writer.WriteU32LE(static_cast<uint32>(heightmaps.Size()));
+        writer.WriteU32LE(static_cast<uint32>(textures.textures.Size()));
         if (auto written = writer.Status(); !written) {
             return written;
         }
     }
 
-    for (const SharedPtr<TerrainHeightmap>& heightmap : heightmaps) {
+    for (const SharedPtr<TerrainRenderTexture>& texture : textures.textures) {
         {
             ByteWriter writer(header);
-            TerrainRenderCopyWriteInt(writer, heightmap->Size().x);
-            TerrainRenderCopyWriteInt(writer, heightmap->Size().y);
-            TerrainRenderCopyWriteInt(writer, heightmap->MipCount());
+            TerrainRenderCopyWriteInt(writer, texture->Size().x);
+            TerrainRenderCopyWriteInt(writer, texture->Size().y);
+            TerrainRenderCopyWriteInt(writer, texture->MipCount());
             if (auto written = writer.Status(); !written) {
                 return written;
             }
@@ -272,7 +398,7 @@ Result<void> TerrainProxy::WriteNativeEditData(NativeEditDataWriter& out) const 
         }
 
         header.Clear();
-        if (auto written = out.Write(heightmap->MipChain()); !written) {
+        if (auto written = out.Write(texture->MipChain()); !written) {
             return written;
         }
     }
@@ -291,7 +417,7 @@ Result<void> TerrainProxy::WriteNativeEditData(NativeEditDataWriter& out) const 
 }
 
 Result<void> TerrainProxy::ReadNativeEditData(NativeEditDataReader& in) noexcept {
-    pendingHeightmapSlots_.Clear();
+    pendingRenderData_.Clear();
     if (in.Bytes().Size() == 0) {
         return Result<void>::Success();
     }
@@ -301,13 +427,13 @@ Result<void> TerrainProxy::ReadNativeEditData(NativeEditDataReader& in) noexcept
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
-    Array<SharedPtr<TerrainHeightmap>> heightmaps(TerrainAllocator());
-    if (auto read = TerrainRenderCopyReadHeightmaps(reader, heightmaps); !read) {
+    Array<SharedPtr<TerrainRenderTexture>> textures(TerrainAllocator());
+    if (auto read = TerrainRenderCopyReadTextures(reader, textures); !read) {
         return read;
     }
 
-    Array<TerrainPendingHeightmapSlot> slots(TerrainAllocator());
-    if (auto read = TerrainRenderCopyReadSlots(reader, heightmaps.View(), slots); !read) {
+    Array<TerrainPendingRenderData> slots(TerrainAllocator());
+    if (auto read = TerrainRenderCopyReadSlots(reader, textures.View(), slots); !read) {
         return read;
     }
 
@@ -315,7 +441,7 @@ Result<void> TerrainProxy::ReadNativeEditData(NativeEditDataReader& in) noexcept
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
-    pendingHeightmapSlots_ = Move(slots);
+    pendingRenderData_ = Move(slots);
     return Result<void>::Success();
 }
 

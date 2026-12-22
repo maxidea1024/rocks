@@ -1,10 +1,12 @@
 // 지형 component의 렌더 송신 시험이다(Docs/Design/Terrain 3.10.2절·3.10.5절 TN4b): 나누어 쓰는
 // heightmap의 수명과 교체 순서, 늦은·바뀐 연결, 실패 뒤 상태와 다시 보내기, 숨김과 숨은 그림자,
 // transform·콘솔 변수·필드 편집, 부분 갱신, LOD 그룹 좌표, bounds.
+#include <AssetRuntime/DerivedAsset.h>
 #include <Base/Compiler.h>
 #include <Core/Math/Rotator.h>
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
+#include <Terrain/Render/TerrainMaterialCombinationText.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 
 #include "TerrainRenderSendTestSupport.h"
@@ -40,7 +42,7 @@ struct SendPair {
     SendRig rig;
     Array<ObjectHandle> components;
     ObjectHandle terrain{};
-    SharedPtr<TerrainHeightmap> heightmap;
+    SharedPtr<TerrainRenderTexture> heightmap;
 };
 
 } // namespace
@@ -55,7 +57,7 @@ TEST(Terrain_RenderSendSharesOneHeightmap) {
     REQUIRE(rig.Tick());
     CHECK(rig.scene.callCount == 0 && !rig.IsSent(components[0]));
 
-    const SharedPtr<TerrainHeightmap> heightmap = SendHeightmap(2);
+    const SharedPtr<TerrainRenderTexture> heightmap = SendHeightmap(2);
     REQUIRE(SendAssignPair(rig.GetWorld(), terrain, components.View(), heightmap));
     REQUIRE(rig.Tick());
     CHECK(rig.scene.Count(SendCall::AddTexture) == 1 && rig.scene.textureCount == 1);
@@ -65,7 +67,7 @@ TEST(Terrain_RenderSendSharesOneHeightmap) {
     CHECK(second->desc.gridCoord == IntVec2(1, 0) && second->desc.componentSizeQuads == 7);
     CHECK(second->desc.heightmap.slot == heightmap->RenderTexture());
     CHECK(SendNear(second->desc.localToWorld.At(3, 0), SendQuads));
-    CHECK(second->materialCount == 1 && second->firstMaterial.IsNull());
+    CHECK(second->materialCount == 1 && second->materials[0].IsNull());
     CHECK(second->desc.lastLodIndex == 2 && second->lodCount == 3);
     CHECK(second->deltaCount == SendDeltas && second->desc.lodBias == 0);
     CHECK(second->desc.visibleInMainPass && second->desc.castShadow);
@@ -95,7 +97,7 @@ TEST(Terrain_RenderSendFollowsTheConnection) {
     REQUIRE(rig.Ready());
     Array<ObjectHandle> components(TerrainAllocator());
     const ObjectHandle terrain = rig.Spawn({}, SendPairBases, components);
-    const SharedPtr<TerrainHeightmap> heightmap = SendHeightmap(2);
+    const SharedPtr<TerrainRenderTexture> heightmap = SendHeightmap(2);
     REQUIRE(SendAssignPair(rig.GetWorld(), terrain, components.View(), heightmap));
     REQUIRE(rig.Tick());
     CHECK(rig.scene.callCount == 0);
@@ -128,7 +130,7 @@ TEST(Terrain_RenderSendFollowsTheConnection) {
 TEST(Terrain_RenderSendReleasesTheOldHeightmapLast) {
     SendPair pair;
     SendRig& rig = pair.rig;
-    const SharedPtr<TerrainHeightmap> next = SendHeightmap(1);
+    const SharedPtr<TerrainRenderTexture> next = SendHeightmap(1);
     REQUIRE(rig.On(pair.components[1], [&](TerrainComponent& value) noexcept {
         return value.SetHeightmapSlot(SendSlot(next, 0));
     }));
@@ -163,7 +165,7 @@ TEST(Terrain_RenderSendFailureWaitsForTheNextChange) {
     Array<ObjectHandle> components(TerrainAllocator());
     const IntVec2 bases[] = {IntVec2{0, 0}};
     REQUIRE(!rig.Spawn({}, bases, components).IsNull());
-    const SharedPtr<TerrainHeightmap> heightmap = SendHeightmap(1);
+    const SharedPtr<TerrainRenderTexture> heightmap = SendHeightmap(1);
     const auto resend = [](TerrainComponent& value) noexcept { value.ResendRenderValues(); };
 
     rig.scene.failAddTexture = true;
@@ -276,7 +278,7 @@ TEST(Terrain_RenderSendPartialUpdate) {
     const ObjectHandle second = pair.components[1];
     Array<uint8> mips(TerrainAllocator());
     REQUIRE(mips.TryResize(
-        TerrainHeightmap::MipChainByteSize(IntVec2(SendTexels, SendTexels), SendMips)));
+        TerrainRenderTexture::MipChainByteSize(IntVec2(SendTexels, SendTexels), SendMips)));
     for (uint8& texel : mips) {
         texel = 7;
     }
@@ -296,7 +298,7 @@ TEST(Terrain_RenderSendPartialUpdate) {
     CHECK(rig.scene.callCount == from + SendMips);
     // 둘째 영역의 첫 texel만 새 값이다.
     CHECK(pair.heightmap->MipChain()[0] == 0);
-    CHECK(pair.heightmap->MipChain()[SendTexels * TerrainHeightmap::BytesPerTexel] == 7);
+    CHECK(pair.heightmap->MipChain()[SendTexels * TerrainRenderTexture::BytesPerTexel] == 7);
 
     from = rig.scene.callCount;
     REQUIRE(update(tallBox, mips.View()));
@@ -414,7 +416,7 @@ TEST(Terrain_RenderSendBounds) {
 }
 
 // 여러 자리를 함께 바꾸다 하나라도 맞지 않으면 아무것도 바뀌지 않는다.
-TEST(Terrain_RenderSendSetHeightmapsIsAtomic) {
+TEST(Terrain_RenderSendSetRenderDataIsAtomic) {
     SendPair pair;
     SendRig& rig = pair.rig;
     Array<ObjectHandle> others(TerrainAllocator());
@@ -423,24 +425,24 @@ TEST(Terrain_RenderSendSetHeightmapsIsAtomic) {
     const IntVec2 bases[] = {IntVec2{0, 0}};
     REQUIRE(!rig.Spawn(desc, bases, others).IsNull());
 
-    const SharedPtr<TerrainHeightmap> next = SendHeightmap(2);
+    const SharedPtr<TerrainRenderTexture> next = SendHeightmap(2);
     const usize from = rig.scene.callCount;
     // 둘째 항목이 텍스처 밖이다.
-    TerrainHeightmapAssignment outside[2];
+    TerrainRenderDataAssignment outside[2];
     outside[0].component = pair.components[0];
     outside[0].slot = SendSlot(next, 0);
     outside[1].component = pair.components[1];
     outside[1].slot = SendSlot(next, 2);
     // 둘째 항목이 다른 지형의 component다.
-    TerrainHeightmapAssignment foreign[2];
+    TerrainRenderDataAssignment foreign[2];
     foreign[0].component = pair.components[0];
     foreign[0].slot = SendSlot(next, 0);
     foreign[1].component = others[0];
     foreign[1].slot = SendSlot(next, 1);
     REQUIRE(rig.GetWorld().With<TerrainProxy>(pair.terrain, [&](TerrainProxy& proxy) noexcept {
-        CHECK(proxy.SetHeightmaps(Span<TerrainHeightmapAssignment>(outside)).Error() ==
+        CHECK(proxy.SetRenderData(Span<TerrainRenderDataAssignment>(outside)).Error() ==
               ErrorCode::InvalidArgument);
-        CHECK(proxy.SetHeightmaps(Span<TerrainHeightmapAssignment>(foreign)).Error() ==
+        CHECK(proxy.SetRenderData(Span<TerrainRenderDataAssignment>(foreign)).Error() ==
               ErrorCode::InvalidArgument);
     }));
     // 넘긴 값도 그대로다.
@@ -461,7 +463,7 @@ TEST(Terrain_RenderSendSwapFailureReleasesBoth) {
     desc.lodGroupKey = SendLodGroup;
     SendPair pair(desc);
     SendRig& rig = pair.rig;
-    const SharedPtr<TerrainHeightmap> next = SendHeightmap(1);
+    const SharedPtr<TerrainRenderTexture> next = SendHeightmap(1);
     REQUIRE(rig.GetWorld().With<TerrainProxy>(
         pair.terrain, [](TerrainProxy& proxy) noexcept { proxy.lodGroupKey = SendLodGroup + 1; }));
     rig.scene.failUpdateComponent = true;
@@ -542,7 +544,12 @@ TEST(Terrain_RenderSendAfterFieldEdits) {
         proxy.terrainMaterial.asset = SendMaterial;
         return proxy.ResendRenderValues();
     }));
-    CHECK(rig.scene.Find(SendPairBases[0])->firstMaterial == SendMaterial);
+    // 그리는 것은 그 머티리얼의 지형 조합을 부모로 하는 런타임 머티리얼이다(14.7.2절).
+    auto combination =
+        DerivedAssetId(DerivedAssetRecipeView{TerrainMaterialGeneratorName, SendMaterial, ""});
+    REQUIRE(combination);
+    CHECK(rig.materials.RuntimeMaterialParent(
+              rig.scene.Find(SendPairBases[0])->materials[0].runtime) == combination.Value());
     CHECK(rig.scene.Count(SendCall::RemoveComponent, from) == 0);
     REQUIRE(world.Shutdown());
 }

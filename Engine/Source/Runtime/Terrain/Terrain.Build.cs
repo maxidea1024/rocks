@@ -28,6 +28,7 @@ public sealed class Terrain : EngineModuleRules
     // usage debug color of a new layer info. The console variables of the terrain LOD use Config too. ModuleLoader: the module object offers its World subsystem (TerrainWorldSubsystem) in the
     // World subsystem catalog (Docs/Design/EngineRuntime chapter 40 ERD135). RenderData: the terrain render values the component sends
     // through the World terrain render scene (Docs/Design/Renderer section 45.2.1). MaterialSchema: the layer name rule of the material
-    // combination text (Docs/Design/Terrain section 14.5.1).
-    protected override string[] PrivateDependencies => ["Config", "ContentHashing", "MaterialSchema", "ModuleLoader", "RenderData"];
+    // combination text and the names of the generated layer parameters (Docs/Design/Terrain sections 14.5.1 and 14.7.2). EngineAssets: the
+    // asset manager of the World, which makes paint layer combinations that are not saved yet (section 14.7.2).
+    protected override string[] PrivateDependencies => ["Config", "ContentHashing", "EngineAssets", "MaterialSchema", "ModuleLoader", "RenderData"];
 }

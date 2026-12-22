@@ -24,7 +24,7 @@
 - **함수**(모두 게임 스레드, 실패는 `Result`):
   - `AddTexture(const render::TerrainTextureDesc& desc, Span<const uint8> pixels) → Result<SlotHandle>`: heightmap·weightmap 삽입 텍스처를 만든다(지형 9.4절 — 텍스처 에셋이 아니다). `pixels`는 mip 0부터 꽉 찬 행으로 이은 mip 사슬 전체이고 구현이 `RenderBlob`으로 복사해 lane 생성 초기 데이터로 넘긴다(호출 뒤 호출자가 버퍼를 버려도 된다). 렌더 연결이 없으면 null handle이다(광원과 같다). 오류: 크기 불일치·mip 수 0 `InvalidArgument`, 할당·lane 오류.
   - `RemoveTexture(SlotHandle)`: lane `Retire`(그 텍스처를 쓰는 component는 제거하거나 다른 텍스처로 갱신한다 — 회수 시점은 아래 "해제").
-  - `UpdateTextureRegion(SlotHandle texture, uint32 mipLevel, uint32 x, uint32 y, uint32 width, uint32 height, Span<const uint8> pixels) → Result<void>`: 편집 붓이 바꾼 사각형만 올린다(TNR2 — `RenderLane::UpdateTextureRegion`, RenderBase 6.2절 개정 85). `pixels`는 꽉 찬 행이다.
+  - `UpdateTextureRegion(SlotHandle texture, uint32 mipLevel, uint32 x, uint32 y, uint32 width, uint32 height, Span<const uint8> pixels) → Result<void>`: 그 텍스처를 읽는 런타임 머티리얼은 내용의 번호가 올라 다시 간다(개정 650). 편집 붓이 바꾼 사각형만 올린다(TNR2 — `RenderLane::UpdateTextureRegion`, RenderBase 6.2절 개정 85). `pixels`는 꽉 찬 행이다.
   - `AddComponent(const render::TerrainRenderDesc& desc, Span<const SceneMaterialRef> materials) → Result<SlotHandle>`: 머티리얼은 에셋이거나 런타임 머티리얼이다(개정 641 — 아래 "머티리얼 → 렌더 머티리얼"). `desc.materials`는 무시한다 — 구현이 채운다(45.2.2). 오류: `materials`나 `desc.lodToMaterial`이 비었거나 `lodToMaterial`이 목록 밖 `InvalidArgument`, 이 World가 모르는 런타임 머티리얼 `NotFound`(`UpdateComponent`도), 지형 component 상한(`RenderIdIndexLimit`) `CapacityExceeded`, 할당.
   - `UpdateComponent(SlotHandle, desc, materials) → Result<void>`: 값 전체를 다시 보낸다(변환·LOD 설정·머티리얼·텍스처 참조 — 지형 component는 드물게 바뀌므로 필드별 갱신을 두지 않는다).
   - `RemoveComponent(SlotHandle)`.
@@ -431,6 +431,10 @@
   - 태양 재주입: 준비된 행이 바뀌거나 지형 voxel이 dirty가 되면 `terrainShadowChanged`가 모든 단계의 태양 radiance를 다시 주입하게 한다.
   - 시험: `TerrainVoxelPatchTests.cpp`(조각의 voxel이 정점 셰이더가 그리는 메시의 voxel과 같음, 칸 범위와 mip, VoxelSun의 voxel LOD 블록).
   - Sandbox: 장면 TX(`MaterialSceneTerrainVoxel.h/.cpp`). 지형만 있는 run은 세 단계의 opacity를 CPU 참조와 비교하고 재질 색과 법선을 본다. 바닥이 있는 run은 heightmap이 준비되기 전, 준비된 뒤, 지형 그림자를 끈 뒤의 바닥 radiance를 비교한다. 시험 머티리얼 `M_LitConstant`의 사용 대상에 `Terrain`을 더했다(TestContent를 다시 쿠킹해야 한다). 재질 pass의 GPU 시간은 빌드한 뒤 재서 적는다. 값이 프레임마다 변하는 지형 머티리얼은 stale 페이지가 매 프레임 생겨 그 단계와 더 가까운 단계의 태양 radiance를 다시 주입하므로, 그 경우의 GPU 시간도 함께 잰다.
+- **삽입 텍스처 내용의 번호(2026-12-23, 개정 650).** 지형 TN5e2다. 지형에 칠하면 weightmap의 id는 그대로이고 내용만 바뀐다. 그래서 `RenderMaterialDesc`와 `RenderMaterialUpdate`에 `textureContentRevision`을 더했다. 갱신에서 값이 다르면 `RenderMaterialTable`은 텍스처를 교체한 것과 같이 다룬다.
+  - 값 revision이 오르고, 그림자에 영향을 주는 머티리얼(Masked, 정점 이동)은 `shadowRevision`도 오른다. 간접광 voxel은 그 component를 다시 넣는다. Opaque의 그림자 캐시는 그대로다.
+  - 올리는 쪽은 WorldIntegration이다. `RenderSceneConnection::UpdateLaneTextureRegion`이 `RuntimeMaterialRenderCache::NoteLaneTextureContent`를 부르고, 다음 `Update`가 그 텍스처를 읽는 런타임 머티리얼만 다시 보낸다. 한 프레임에 여러 번 올려도 한 번이다.
+  - 시험: `RenderMaterial_TextureContentRevision`, `WorldIntegration_RuntimeMaterialCacheTextures`, `WorldIntegration_RenderSceneRuntimeMaterialTextureContent`(문법 검사만 함, 빌드 전).
 - **렌더 값 `holeMaterial` 없앰(2026-12-23, 개정 649).** 지형 TND-M5다. `TerrainRenderDesc`, `RenderTerrainScene`, `RenderTerrainTable`에서 칸을 뺐다. 구멍 규칙은 지형이 조합을 고를 때 적용하므로(지형 14.7.1절) 렌더러는 LOD마다 목록에서 하나를 고르기만 한다. LOD별로 다른 구멍 조합도 그릴 수 있다. 시험 `Renderer_TerrainMaterialChoice`는 Masked 머티리얼을 목록으로 넘긴다.
 - **TNR1d3 리뷰 반영(2026-12-22, 개정 648).** 엔진·셰이더 결함은 없었다.
   - `TerrainVoxelLod`가 칸과 voxel 크기의 반올림 차이(상대 1e-9)를 같은 크기로 본다. 돌린 지형이 한 단계 고운 LOD를 고르지 않는다.

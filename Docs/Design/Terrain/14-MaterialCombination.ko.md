@@ -513,6 +513,78 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | 이름 맞추기 | 읽지 못하는 layer가 이웃에 있어도 배치를 씀, 레벨을 열 때 바뀐 이름·빈 이름을 다시 적음, 목록에 없는 layer의 변경도 예약, undo·redo로 같은 레시피 |
 | 공유 속성 | `terrainHoleMaterial`이 region에 복사되고 덮어쓸 수 있음 |
 
+### 14.7.2 TN5e2 세부(2026-12-23, 개정 131)
+
+칠한 weight를 GPU 텍스처로 올리고, component마다 조합 머티리얼의 런타임 instance를 붙인다. 이 단계부터 지형은 원본 머티리얼이 아니라 조합을 그린다.
+
+**텍스처 객체.** `TerrainHeightmap`을 `TerrainRenderTexture`로 바꾼다. mip 사슬, 렌더 텍스처, 쓰는 수의 규칙(3.10.2절)이 weightmap에도 그대로 맞기 때문이다. weightmap 한 장의 크기는 component 하나(`TerrainComponentTexels::ComponentTexels`)이고 mip 수는 heightmap과 같다(2.4절 규칙 5).
+
+**weightmap 묶음** `TerrainWeightmaps`. component가 `SharedPtr<const TerrainWeightmaps>`로 든다. 만든 뒤 바뀌지 않는다.
+
+- `allocations`: 이 텍스처들을 만들 때의 배치 사본. `textures`: component 자기 텍스처 목록(배치의 `textureIndex`가 가리킨다).
+- 그릴 때는 필드가 아니라 이 묶음의 배치만 읽는다. undo나 병합이 필드를 먼저 바꿔도, 텍스처를 다시 만들 때까지 옛 배치와 옛 텍스처가 함께 그려진다. 새 배치로 옛 텍스처를 읽는 순간이 없다.
+- 텍스처의 내용은 바뀔 수 있다(아래 "내용만 갱신"). 바뀌지 않는 것은 배치와 텍스처 목록이다.
+- 묶음이 null이면 아직 만들지 않은 것이고 layer 없이 그린다. 칠한 layer가 없는 component는 빈 묶음이다.
+
+**넣는 API.**
+
+- `TerrainProxy::SetRenderData(assignments)`: heightmap 자리와 weightmap 묶음을 component마다 한 번에 바꾼다(`SetHeightmaps`를 대신한다). component는 한 번만 다시 보낸다.
+- `TerrainProxy::SetWeightmaps(assignments)`: weightmap 묶음만 바꾼다. 둘 다 모두 검사한 뒤 바꾸므로 오류면 아무것도 바뀌지 않는다.
+- 검사: 배치의 `textureIndex`가 목록 안, `channel` 0–3, 텍스처의 크기와 mip 수가 component와 맞음.
+
+**component instance.** component가 보낸 상태(`TerrainRenderState`)에 보낸 묶음과 instance 목록을 더한다. instance 하나는 조합 id(부모), 저장하지 않은 레시피의 사용(`DerivedAssetUse`), 런타임 머티리얼 id다.
+
+1. 묶음의 배치로 `TerrainCombinations`를 고른다. 그릴 LOD는 앞의 `lastLodIndex + 1`개이고, 그 LOD들이 쓰는 원본까지만 instance를 만든다.
+2. 조합마다 `DerivedRecipes()->Acquire`로 부모를 얻는다. 쿠킹한 게임이나 에셋 관리자가 없는 World는 `DerivedAssetId`로 id만 셈한다.
+3. 부모의 런타임 머티리얼을 만들고 값을 넣는다(UE `UpdateMaterialInstances_Internal`, `LandscapeEdit.cpp:659–790`): layer마다 `LayerMask_<이름>`(그 채널만 1), 텍스처마다 `Weightmap<번호>`, 그리고 `Heightmap`. 머티리얼에 없는 이름은 조용히 뺀다.
+4. `desc.weightmapScaleBias`와 `weightmapSubsectionOffset`을 채운다. S = `numSubsections` · (`subsectionSizeQuads` + 1)일 때 (1/S, 1/S, 0.5/S, 0.5/S)와 (`subsectionSizeQuads` + 1)/S다(UE `LandscapeEdit.cpp:3420`).
+5. 원본이 null이면 instance 없이 엔진 기본 머티리얼이다. 조합을 얻지 못하면(생성기가 값을 거부함 등) Error를 남기고 그 자리만 엔진 기본 머티리얼로 그린다. 다음 보내기가 다시 해 본다. 머티리얼 접점이 없는데 조합이 있으면 보내기 실패다(3.10.2절 실패 규칙).
+
+**다시 쓰기.** 같은 연결, 같은 묶음, 같은 heightmap 텍스처, 같은 부모 목록이면 instance를 모두 다시 쓴다. transform이나 그림자 값만 바뀐 보내기는 런타임 머티리얼을 만들지 않는다. 하나라도 다르면 모두 새로 만든다.
+
+**바꾸는 순간.** 순서는 새 텍스처 잡기, 새 instance 만들기, `UpdateComponent`, 옛 instance와 옛 텍스처 놓기다. 렌더 연결은 새 머티리얼이 준비될 때까지 옛 값으로 그리고, 보낸 머티리얼의 사용자를 스스로 잡는다(렌더러 45.2.1절). 그래서 칠하는 동안 기본 머티리얼이 보이지 않는다. 중간에 실패하면 새로 만든 것만 되돌린다.
+
+**텍스처 나누기** `TerrainWeightmapSharing`(TerrainTools). 배치 필드는 component 자기 번호만 알려 준다. 여러 component가 채널이 겹치지 않으면 한 텍스처를 나눈다. 병합이 텍스처를 나누도록 채널을 정했기 때문이다(2.4절 규칙 6).
+
+- component를 행 우선으로 돌며 자기 텍스처마다 쓰는 채널 집합을 구한다. 같은 proxy의 열린 텍스처 가운데 채널이 겹치지 않는 것에 넣는다. 가장 많이 찬 것을 고르고, 없으면 새 텍스처다. 찬 채널 수가 같으면 채널 집합의 값이 작은 쪽, 그것도 같으면 마지막으로 채운 텍스처다.
+- 병합 배치와 장수가 같다. 병합은 텍스처를 채널 0부터 이어 채우므로 텍스처마다 채널 0을 쓰는 집합이 하나씩 있다. 채널 a부터 쓰는 집합을 넣을 때는 a개가 찬 텍스처가 늘 있고, 위 규칙은 그런 텍스처를 고른다.
+- 같은 배치에서는 늘 같은 결과다. 저장하지 않는다. UE는 `WeightmapTextures`를 저장하지만 Rocks의 텍스처는 병합 결과에서 만드는 값이다.
+- 배치가 잘못된 component(채널 겹침, 번호 틈, 범위 밖)는 Error를 남기고 빈 묶음을 받아 layer 없이 그린다. 나머지는 이어서 만든다.
+- 배치에 있는데 병합 결과에 없는 layer의 채널은 0이다.
+
+**weight 예약.** 지형마다 weight를 다시 올릴 component 집합을 더한다. `NotifyMergedDataChanged`의 Weightmap 종류가 건다. 처리(`TerrainWorldRenderData::Process`)는 다음 가운데 하나다.
+
+| 상태 | 처리 |
+| --- | --- |
+| proxy 전체 예약이 있음, 또는 heightmap 자리가 없음 | proxy 전체 만들기(heightmap과 weightmap) |
+| 필드의 배치가 묶음의 배치와 다름, 또는 묶음이 없음 | proxy의 weightmap만 다시 만들기 |
+| 배치가 같음 | 내용만 갱신 |
+
+- **weightmap만 다시 만들기.** 배치가 그대로인 component끼리만 쓰는 텍스처는 그 객체를 다시 쓴다(weight가 바뀐 component가 있으면 내용만 갱신한다). 그 텍스처에 빈 채널이 있어도 다른 component를 넣지 않는다. 다음 전체 만들기가 다시 모은다. 나머지는 새 텍스처에 만든다. 옛 조합이 읽는 채널에 새 layer의 weight를 덮어쓰지 않으려는 것이다. 묶음이 그대로인 component는 다시 보내지 않는다.
+- **내용만 갱신.** 바뀐 component의 채널만 mip 0에 쓰고, mip을 다시 만들어 텍스처 전체를 한 번 올린다. 같은 텍스처를 쓰는 component가 여럿 바뀌어도 한 번이다. component는 다시 보내지 않는다. 올리기에 실패하면 예약을 되돌린다. 사각형만 올리는 것은 TN5e3이다.
+- 끄는 동안(`deferFieldWrites`) 병합은 배치가 바뀌는 weight를 통째로 미룬다. 필드와 병합 결과가 늘 짝이 맞으므로 여기서 따로 볼 것이 없다. 처음 칠하는 layer가 끄는 동안 보이게 하는 것은 칠 도구(TN8)의 몫이다.
+
+**텍스처 내용의 revision**(렌더러 개정 650). 런타임 머티리얼이 읽는 삽입 텍스처의 내용이 바뀌면 그 머티리얼의 `textureContentRevision`을 올린다. 렌더러는 이것을 텍스처 교체처럼 다룬다. Masked와 정점 이동 머티리얼은 캐시된 그림자를 다시 그리고, 간접광 voxel은 그 component를 다시 넣는다. Opaque 머티리얼의 그림자는 그대로다.
+
+**Tryout.** 복제 형식의 판을 3으로 올린다. weightmap 텍스처를 heightmap과 같은 목록에 쓰고, 자리마다 배치(layer info, 이름 글, 텍스처, 채널)를 쓴다. 읽을 때는 이름 pool이 없으므로 이름은 글로 들고 있다가 component가 등록될 때 넣는다.
+
+**없애는 것.** "구멍을 아직 그리지 않는다"는 안내(`TakeUndrawnHolesNotice`)를 없앤다. 구멍을 칠한 component는 이제 구멍이 뚫리는 조합으로 그린다. 구멍과 충돌이 맞는지, 그림자도 뚫리는지는 TN5f가 확인한다.
+
+**시험.**
+
+| 항목 | 단언 |
+| --- | --- |
+| 보내기 | 조합 id가 부모, `LayerMask_`와 `Weightmap`과 `Heightmap` 값, 같은 값이면 instance를 다시 만들지 않음, null 원본은 엔진 기본, 조합 실패는 Error와 엔진 기본, 접점 없음은 실패 |
+| 바꾸는 순간 | 새 값을 받은 뒤 옛 instance와 텍스처를 놓음, `RemoveComponent`가 불리지 않음, 실패하면 새로 만든 것만 되돌림 |
+| 수명 | 숨기기, 해제, 연결 끊김과 다시 연결 뒤 남은 런타임 머티리얼과 텍스처가 0 |
+| 배치와 필드 | 필드의 배치만 바꾸고 다시 보내도 옛 묶음의 조합 |
+| 나누기 | 채널이 겹치지 않는 component끼리 나눔, 병합 배치의 텍스처 수와 같음, 순서와 상관없이 같은 결과, 잘못된 배치 |
+| 갱신 | 내용만 갱신한 텍스처가 전체 만들기와 같은 byte, 배치가 바뀌면 그 component와 텍스처를 나누던 이웃만 새 텍스처, 나머지는 객체가 그대로임 |
+| 내용 revision | 머티리얼 테이블: 값이 오르면 revision이 오르고 Masked만 그림자 revision이 오름. 런타임 머티리얼 사본: 읽는 머티리얼만 다시 보냄 |
+| Tryout | 텍스처 byte, 나눈 모양, 배치와 이름이 같음, 손상된 입력 거부 |
+| 할당 실패 | 만들기와 보내기의 모든 할당 자리에서 앞 상태 유지, 새는 사용 0 |
+| 편집기 | 새 layer를 칠하면 텍스처를 더하고 `RemoveComponent`가 불리지 않음, 같은 layer를 더 칠하면 mip 수만큼 올리기만 함, 올리기 실패 뒤 다음 처리가 이어 감 |
+
 ## 14.8 단계
 
 순서대로 하고 단계마다 시험과 리뷰를 둔다.
@@ -531,7 +603,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | TN5d2 | 부분 쿠킹, 사라진 조합, 묶음 복제, 게임 로드 | 기존 조합이 있는 부분 쿠킹, 부모 없음·NeverCook 오류, 복제한 레벨이 복제한 머티리얼의 조합을 씀 |
 | TN5d3 | 에디터 소스 | 저장하지 않은 레시피 쿠킹, 다시 켰을 때 재쿠킹 0, World 둘이 같은 레시피를 쓰다 하나만 닫기 |
 | TN5e1 | 조합 고르기(구멍 규칙 포함), 사용 대상, 태그 | 고르기 테이블 UE 대조, undo·redo로 같은 id, 저장·다시 열기로 같은 id |
-| TN5e2 | weightmap 올리기, component instance, 바꾸는 순간 | 칠하는 동안 기본 머티리얼이 보이지 않음. Tryout·쿠킹 게임·스트리밍 셀 내리기에서 같은 화면 |
+| TN5e2 | weightmap 올리기, component instance, 바꾸는 순간 | 14.7.2절 시험. 칠하는 동안 기본 머티리얼이 보이지 않음. Tryout과 편집 World가 같은 화면(쿠킹 게임과 스트리밍 셀은 TN12) |
 | TN5e3 | LOD별 머티리얼, 부분 갱신 | 부분 갱신 = 전체 만들기(byte 비교) |
 | TN5f | 구멍 렌더, 값 API, 칠 layer 썸네일 | 구멍 픽셀과 충돌 구멍이 맞음. 그림자가 캐시된 상태에서 구멍을 칠하면 그림자도 뚫림. 값 API가 새 component에도 적용됨 |
 | TN5g | 산맥 장면으로 최종 확인 | 3.11절 |

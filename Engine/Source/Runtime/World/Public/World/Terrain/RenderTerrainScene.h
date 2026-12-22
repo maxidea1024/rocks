@@ -59,18 +59,20 @@ public:
     virtual void RemoveTexture(SlotHandle texture) noexcept = 0;
 
     // 편집 붓이 바꾼 사각형만 올린다(RenderBase 6.2절 TNR2). pixels는 꽉 찬 행(width × 4 byte
-    // 간격)이다. 오류: 모르는 handle StaleHandle, mip·사각형이 텍스처 밖이거나 byte 수 불일치
-    // InvalidArgument, 할당·lane 오류.
+    // 간격)이다. 그 texel을 heightmap으로 읽는 component와 이 텍스처를 보이는 런타임 머티리얼은
+    // 캐시된 그림자와 간접광을 다시 만든다. 오류: 모르는 handle StaleHandle, mip·사각형이 텍스처
+    // 밖이거나 byte 수 불일치 InvalidArgument, 할당·lane 오류.
     virtual Result<void> UpdateTextureRegion(SlotHandle texture, uint32 mipLevel, uint32 x,
                                              uint32 y, uint32 width, uint32 height,
                                              Span<const uint8> pixels) noexcept = 0;
 
     // component 렌더 값을 장면에 넣는다. materials는 LOD 머티리얼 목록 순 머티리얼 에셋이나
     // 런타임 머티리얼(RenderMaterialScene — null은 엔진 기본 머티리얼)이다. 런타임 머티리얼의
-    // 사용자는 부르는 쪽이 RemoveComponent까지 잡는다. desc.materials는 무시한다(구현이 렌더 id로
-    // 채운다). desc의 Span은 호출 동안만 빌린다. 머티리얼이 모두 준비된 프레임에 보낸다. 오류:
-    // materials 또는 desc.lodToMaterial이 비었거나 lodToMaterial이 목록 밖을 가리킴
-    // InvalidArgument, 이 World가 모르는 런타임 머티리얼 NotFound, 할당 실패, id 상한
+    // 사용자는 부르는 쪽이 다른 머티리얼로 바꾼 UpdateComponent나 RemoveComponent까지 잡는다(그
+    // 뒤에는 바로 놓아도 된다 — 아직 그려지는 옛 값은 구현이 잡는다). desc.materials는
+    // 무시한다(구현이 렌더 id로 채운다). desc의 Span은 호출 동안만 빌린다. 머티리얼이 모두 준비된
+    // 프레임에 보낸다. 오류: materials 또는 desc.lodToMaterial이 비었거나 lodToMaterial이 목록 밖을
+    // 가리킴 InvalidArgument, 이 World가 모르는 런타임 머티리얼 NotFound, 할당 실패, id 상한
     // CapacityExceeded.
     virtual Result<SlotHandle> AddComponent(const render::TerrainRenderDesc& desc,
                                             Span<const SceneMaterialRef> materials) noexcept = 0;

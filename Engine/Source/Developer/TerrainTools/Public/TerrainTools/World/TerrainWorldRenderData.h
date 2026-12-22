@@ -12,9 +12,9 @@ namespace rocks {
 
 class World;
 
-// 병합 결과에서 World 지형의 렌더 자료(공유 heightmap·로컬 상자·LOD 오차)를 만들어 component에
-// 넣는다(Docs/Design/Terrain 3.10.3절 TN4c — UE UpdateLayersContent의 heightmap 갱신 뒤 render
-// 갱신 몫). 병합 바로 뒤에 에디터 병합 처리기(TerrainEditorMerge)가 부른다.
+// 병합 결과에서 World 지형의 렌더 자료(공유 heightmap·로컬 상자·LOD 오차·weightmap)를 만들어
+// component에 넣는다(Docs/Design/Terrain 3.10.3절 TN4c·14.7.2절 TN5e2 — UE UpdateLayersContent의
+// 텍스처 갱신 뒤 render 갱신 몫). 병합 바로 뒤에 에디터 병합 처리기(TerrainEditorMerge)가 부른다.
 //
 // 사용 예:
 //   if (subsystem->HasRenderRequests(guid)) {
@@ -28,8 +28,12 @@ struct ROCKS_TERRAINTOOLS_API TerrainWorldRenderData {
     // - component 예약: 그 영역의 mip 사슬을 병합 높이·법선에서 만들어
     //   TerrainComponent::UpdateHeightmap으로 넣는다. 자리가 없는 component는 그 proxy의 전체
     //   예약으로 바꾼다.
+    // - weight 예약: 배치가 그대로면 그 component가 쓰는 텍스처의 채널만 고쳐 올리고, 바뀌었으면 그
+    //   proxy의 weightmap을 다시 만들어 TerrainProxy::SetWeightmaps로 한 번에 바꾼다. 바뀌지 않은
+    //   component끼리만 쓰는 텍스처는 그대로 둔다. 배치가 손상된 component는 Error를 남기고 칠
+    //   layer 없이 그린다.
     // - proxy 예약: component를 공유 텍스처에 놓고(TerrainHeightmapSharing) 텍스처를 모두 새로
-    //   만들어 TerrainProxy::SetHeightmaps로 한 번에 바꾼다.
+    //   만들고 weightmap도 만들어 TerrainProxy::SetRenderData로 한 번에 바꾼다.
     // - 편집 소스나 병합 결과가 없는 component는 건너뛴다(Warning, 다시 예약하지 않는다). proxy
     //   예약이면 그 component의 자리를 비운다.
     //
