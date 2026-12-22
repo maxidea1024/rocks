@@ -534,6 +534,8 @@
     {symbol: "SoundVariableProperties", name: "stringValue", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "SpinBoxWidget", name: "displayUnit_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "SpinBoxWidget", name: "unit_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
+    {symbol: "StreamingActorDescriptor", name: "runtimeGrid", reason: "identifier (id or lookup key), not shown as text"},
+    {symbol: "StreamingCellRecord", name: "name", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "SwitchProperties", name: "description", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "TerrainSettings", name: "defaultLayerInfoObject", reason: "path or URL, not translated"},
     {symbol: "TerrainSettings", name: "defaultTerrainMaterial", reason: "path or URL, not translated"},

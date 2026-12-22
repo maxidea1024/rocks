@@ -22,7 +22,6 @@
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 #include <string.h>
 
 // 스트리밍 레벨 시험이 함께 쓰는 편집 World 장면이다(LevelStreamingDescriptorTests·
@@ -115,14 +114,16 @@ inline bool Done(const Result<bool>& result) noexcept {
     return result && result.Value();
 }
 
+// 시험용 Actor·배치 타입(WorldTestFixtures)을 등록한다. 성공하면 참이다.
+[[nodiscard]] bool RegisterFixtureTypes(ModuleRegistration& modules) noexcept;
+
 // 빈 레벨 Main과 층 에셋 Night·Rain이 있는 프로젝트, 이름 pool을 함께 쓰는 편집 World다.
 struct DescriptorScene {
     explicit DescriptorScene(const char* name) noexcept
         : sources(env.allocator), root(name), project(env.allocator, root.Root()),
           hooks(env.allocator, env.types), set(env.allocator, SaveConfig(env, project, hooks)) {
         ready = env.Ready() && RegisterWorldTypes(env.modules).IsOk() &&
-                RegisterLevelAssetsTypes(env.modules).IsOk() &&
-                generated::WorldTestFixtures::RegisterModuleTypes(env.modules).IsOk() &&
+                RegisterLevelAssetsTypes(env.modules).IsOk() && RegisterFixtureTypes(env.modules) &&
                 MakeSources(env, sources) && root.made && project.ready && project.files.Ready() &&
                 project.files.AddFile("Base.rasset", sources.base.View()) && project.Rebuild();
         if (!ready) {

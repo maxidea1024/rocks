@@ -24,7 +24,6 @@
 #include <World/WorldSettings.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 #include <math.h>
 #include <string.h>
 

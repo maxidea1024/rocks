@@ -1,4 +1,5 @@
 #include <AssetCooker/CookBulkSource.h>
+#include <Base/Compiler.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
