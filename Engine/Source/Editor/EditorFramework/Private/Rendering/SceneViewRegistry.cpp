@@ -137,6 +137,69 @@ Result<void> SceneViewRegistry::DrawViewElements(const render::ViewDesc& view,
     return entry->provider->DrawSceneViewElements(view, out);
 }
 
+Result<void> SceneViewRegistry::CollectPicks(const render::ViewDesc& view,
+                                             Array<render::EditorPickRequest>& out) noexcept {
+    // 요청은 그 프레임의 view 카메라로 판정하므로 이번 프레임에 채운 view만 묻는다(42.9절 3).
+    if (!IsDrawnThisFrame(view.id.slot)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    Entry* entry = entries_.Find(view.id.slot);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const usize before = out.Size();
+    if (auto collected = entry->provider->CollectEditorPicks(view, out); !collected) {
+        // 반쯤 더한 요청을 남기지 않는다(그 view의 요청은 이번 프레임에 모두 빠진다).
+        // 줄이기는 실패하지 않는다.
+        (void)out.TryResize(before);
+        return collected;
+    }
+
+    for (usize index = before; index < out.Size(); ++index) {
+        out[index].view = view.id;
+    }
+
+    return Result<void>::Success();
+}
+
+void SceneViewRegistry::DeliverPickResult(const render::EditorPickResult& result) noexcept {
+    Entry* entry = entries_.Find(result.view.slot);
+    if (entry == nullptr) {
+        // 결과가 오기 전에 viewport가 닫혔거나 레벨이 바뀌어 등록이 풀렸다.
+        Log::Debug(LogEditorFramework,
+                   "A picking result for request {Request} was dropped: its scene view is no "
+                   "longer registered",
+                   result.request);
+        return;
+    }
+
+    entry->provider->OnEditorPickResult(result);
+}
+
+void SceneViewRegistry::NotifyPickResultLost() noexcept {
+    for (const SlotHandle slot : order_) {
+        entries_[slot].provider->OnEditorPickResultLost();
+    }
+}
+
+Result<void> SceneViewRegistry::NotePickFrame(render::RenderSceneId scene, uint64 frame) noexcept {
+    for (const SlotHandle slot : drawn_) {
+        const Entry& entry = entries_[slot];
+        if (!entry.sceneNoted || entry.scene != scene) {
+            continue;
+        }
+
+        if (auto* subsystem = entry.world->GetSubsystem<RenderSceneSubsystem>();
+            subsystem != nullptr) {
+            return subsystem->NoteEditorPickFrame(frame);
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
 void SceneViewRegistry::NoteScene(const World& world, render::RenderSceneId scene) noexcept {
     for (const SlotHandle slot : order_) {
         Entry& entry = entries_[slot];

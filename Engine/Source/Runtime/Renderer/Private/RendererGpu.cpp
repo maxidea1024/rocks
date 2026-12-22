@@ -13162,19 +13162,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     : 0.0f;
             // bloom setup의 지역 노출 적용(51.4.3절 PP1c2 — UE r.Bloom.ApplyLocalExposure), 처리
             // 해상도·축소 품질(51.4.6절 PP1f3 — UE r.PostProcessing.*), exposure fusion 목표
-            // 휘도·단 수(51.4.4절 PP1d — UE r.LocalExposure.ExposureFusion.*)다.
-            FillPostChainSettings(post);
+            // 휘도·단 수(51.4.4절 PP1d — UE r.LocalExposure.ExposureFusion.*), 가시화 방식·debug
+            // type·휘도 배율(51.4.5절)이다. 렌더 lane은 CVar를 읽지 않는다(41.6c절 개정 606 —
+            // 호스트가 프레임 설정으로 준다).
+            FillPostChainSettings(renderer_->GetPostChainSettings(), post);
             // 지역 노출 가시화(51.4.5절 PP1e2 — UE show flag VisualizeLocalExposure,
             // r.LocalExposure.VisualizationMode — 사슬이 [0, 9]로 자른다)다.
             post.visualizeLocalExposure = view.view.visualizeLocalExposure;
-            post.localExposureVisualizationMode = LocalExposureVisualizationModeSetting();
             // HDR 가시화(51.4.5절 PP1e3 — UE show flag VisualizeHDR, r.EyeAdaptation.
             // VisualizeDebugType·VisualizeLuminanceScale)다. illuminance 계(51.4.5절 PP1e4 — UE
             // IsIlluminanceMeterSupportedByView)는 Deferred view이고 base pass 뒤 stamp가 계
             // 사각형을 흰 확산 표면으로 바꾼다.
             post.visualizeHdr = view.view.visualizeHdr;
-            post.eyeAdaptationVisualizeDebugType = EyeAdaptationVisualizeDebugTypeSetting();
-            post.visualizeLuminanceScale = EyeAdaptationVisualizeLuminanceScaleSetting();
             post.eyeAdaptation = view.view.eyeAdaptation;
             post.illuminanceMeter = view.view.renderPath == RenderPath::Deferred;
 

@@ -4,6 +4,7 @@
 #include "../LevelEditorTryoutKeys.h"
 #include "LevelViewportFocus.h"
 #include "LevelViewportGizmo.h"
+#include "LevelViewportInteraction.h"
 #include "LevelViewportPreferences.h"
 #include "LevelViewportToolbar.h"
 #include "LevelViewportTracker.h"
@@ -64,7 +65,7 @@ LevelViewportPanel::LevelViewportPanel(Allocator& allocator, EditorLevelSession&
                                        SharedPtr<ui::TextShaper> shaper,
                                        const LevelViewportPanelArgs& args) noexcept
     : Element(allocator), allocator_(allocator), session_(session), shaper_(Move(shaper)),
-      args_(args), toolbarContext_{this} {
+      args_(args), toolbarContext_{this}, picking_(allocator), outline_(allocator) {
     views_ = args_.views != nullptr ? args_.views
                                     : (args_.scenes != nullptr ? &args_.scenes->Views() : nullptr);
 }
@@ -88,7 +89,12 @@ LevelViewportPanel::~LevelViewportPanel() noexcept {
         viewport_->SetInteraction(nullptr);
     }
 
+    interaction_.Reset();
     gizmo_.Reset();
+    // 외곽선 표시를 거둔다(레벨이 열린 채 패널이 닫힘 — 다시 그리기 처리기는 먼저 푼다).
+    outline_.SetOnChanged({});
+    outline_.Unbind();
+    picking_.Bind(nullptr, nullptr, nullptr);
 
     if (tracked_) {
         args_.tracker->Remove(*this);
@@ -129,7 +135,23 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     }
 
     gizmo_ = Move(gizmo.Value());
-    viewport_->SetInteraction(gizmo_.Get());
+    auto interaction = UniquePtr<LevelViewportInteraction>::TryMake(allocator_, *gizmo_);
+    if (!interaction) {
+        return Result<void>::Failure(interaction.Error());
+    }
+
+    interaction_ = Move(interaction.Value());
+    LevelViewportPanel* picker = this;
+    interaction_->SetOnClick(LevelViewportInteraction::ClickHandler::CreateLambda(
+        [picker](const EditorViewportClick& click) noexcept { picker->RequestClickPick(click); }));
+    interaction_->SetOnMarquee(LevelViewportInteraction::MarqueeHandler::CreateLambda(
+        [picker](const EditorViewportMarquee& marquee) noexcept {
+            picker->RequestMarqueePick(marquee);
+        }));
+    viewport_->SetInteraction(interaction_.Get());
+    // 외곽선 표시가 바뀌면 다음 장면 프레임이 실어야 한다(Realtime이 꺼져도 — 42.9절 5).
+    outline_.SetOnChanged(Delegate<void()>::CreateLambda(
+        [picker]() noexcept { picker->viewport_->RequestRedraw(); }));
     toolBarHost_ = Move(host.Value());
     hint_ = Move(hint.Value());
     hint_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
@@ -197,6 +219,7 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     initialized_ = true;
     ConnectView();
     ConnectGizmo();
+    ConnectSelection();
     UpdateHint();
     return Result<void>::Success();
 }
@@ -353,6 +376,7 @@ void LevelViewportPanel::OnLevelChanged(EditorLevelSession&) noexcept {
     // 새 World로 다시 건다(STD200 — 앞 World는 이미 닫혔다, 등록부는 World를 역참조하지 않는다).
     ConnectView();
     ConnectGizmo();
+    ConnectSelection();
     UpdateHint();
     if (toolBar_) {
         // Frame Selected 켜짐이 바뀐다.
@@ -365,7 +389,13 @@ bool LevelViewportPanel::FillSceneView(render::ViewDesc& view, render::ViewId id
 }
 
 void LevelViewportPanel::OnSceneViewDrawn() noexcept {
+    picking_.NoteDrawn();
     viewport_->NotifySceneFrame();
+    // 결과를 기다리는 동안 프레임을 이어 돌린다(결과 통지는 다음 장면 프레임이 거둔다 — Realtime이
+    // 꺼져도 결과 도착으로 끝난다, 42.9절 3).
+    if (picking_.HasPending()) {
+        viewport_->RequestRedraw();
+    }
 }
 
 void LevelViewportPanel::OnSceneChanged() noexcept {
@@ -385,6 +415,62 @@ Result<void> LevelViewportPanel::DrawSceneViewElements(const render::ViewDesc&,
 
     // 변환 gizmo는 격자 위다(42.8절 3 — Foreground).
     return gizmo_->Append(out);
+}
+
+Result<void>
+LevelViewportPanel::CollectEditorPicks(const render::ViewDesc&,
+                                       Array<render::EditorPickRequest>& out) noexcept {
+    return picking_.Collect(out);
+}
+
+void LevelViewportPanel::OnEditorPickResult(const render::EditorPickResult& result) noexcept {
+    picking_.ApplyResult(result);
+}
+
+void LevelViewportPanel::OnEditorPickResultLost() noexcept {
+    picking_.DropSent();
+}
+
+void LevelViewportPanel::RequestClickPick(const EditorViewportClick& click) noexcept {
+    // 열린 레벨이 없으면 고를 것이 없다(안내 글만 보인다).
+    if (!session_.IsOpen()) {
+        return;
+    }
+
+    if (auto requested = picking_.RequestClick(click, viewport_->PixelSize()); !requested) {
+        Log::Warning(LogLevelEditor, "The viewport click could not be picked ({Error})",
+                     ErrorCodeName(requested.Error()));
+        return;
+    }
+
+    // Realtime이 꺼져도 다음 장면 프레임이 요청을 싣는다(42.9절 3).
+    viewport_->RequestRedraw();
+}
+
+void LevelViewportPanel::RequestMarqueePick(const EditorViewportMarquee& marquee) noexcept {
+    if (!session_.IsOpen()) {
+        return;
+    }
+
+    if (auto requested = picking_.RequestMarquee(marquee); !requested) {
+        Log::Warning(LogLevelEditor, "The viewport marquee could not be picked ({Error})",
+                     ErrorCodeName(requested.Error()));
+        return;
+    }
+
+    viewport_->RequestRedraw();
+}
+
+void LevelViewportPanel::ConnectSelection() noexcept {
+    World* world = session_.GetWorld();
+    WorldDocument* document = session_.Document();
+    picking_.Bind(world, document, document != nullptr ? &session_.Commands() : nullptr);
+    if (auto bound = outline_.Bind(world, document); !bound) {
+        // 구독 없이는 외곽선이 선택을 따라가지 않는다 — 레벨 바뀜에서 다시 한다.
+        Log::Warning(LogLevelEditor,
+                     "The level viewport selection outline could not watch the selection ({Error})",
+                     ErrorCodeName(bound.Error()));
+    }
 }
 
 Result<void> LevelViewportPanel::BuildCommands() noexcept {

@@ -3015,10 +3015,10 @@ void CheckEditorWorldSubsystems(World& world, const config::ConfigContext* setti
 // 레벨을 만들어 연다. 연 편집 World의 subsystem·설정을 보고(CheckEditorWorldSubsystems) 레벨
 // viewport 장면을 본다(RunViewportSceneSelfTest — 37.13절 8, 끝에 레벨을 닫는다). 남아 있으면
 // 닫는다(끝 검사는 열린 레벨이 없음을 본다).
-void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ShellLevels& levels,
-                         PanelRegistry& panels, ShellSceneRendering& scenes,
-                         const config::ConfigContext* settings, const NamePool& names,
-                         const auto& expect) noexcept {
+void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                         ShellLevels& levels, PanelRegistry& panels, ShellExtensions& extensions,
+                         ShellSceneRendering& scenes, const config::ConfigContext* settings,
+                         const NamePool& names, const auto& expect) noexcept {
     const bool opened =
         !levels.Session().IsOpen() && levels.NewLevelDialog().IsOk() && DrawShellFrames(windows);
     ui::UiWindow* modal = opened ? windows.ActiveModalWindow() : nullptr;
@@ -3038,7 +3038,23 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ShellLe
     expect(windows.ActiveModalWindow() == nullptr, "the New Level dialog is closed after OK");
     if (World* world = levels.Session().GetWorld(); world != nullptr) {
         CheckEditorWorldSubsystems(*world, settings, names, expect);
-        expect(RunViewportSceneSelfTest(allocator, windows, panels, levels.Session(), scenes),
+        // 레벨 viewport 패널 검사를 레벨이 열린 채 다시 부른다(42.9절 6 — picking).
+        const auto capture = [&allocator, &windows, &primary](StringView fileName) noexcept {
+            ShellImage image(allocator);
+            return DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image) &&
+                   WriteShellCapture(allocator, image, fileName);
+        };
+        const PanelSelfCheckContext checkContext{
+            .scratchProject = true,
+            .capture = PanelSelfCheckCapture::CreateLambda(capture),
+            .panels = &panels,
+            .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
+                [&windows]() noexcept { return DrawShellFrames(windows); })};
+        const auto checkViewport = [&extensions, &checkContext]() noexcept {
+            return extensions.RunSelfCheck(ShellViewportPanelId, checkContext);
+        };
+        expect(RunViewportSceneSelfTest(allocator, windows, panels, levels.Session(), scenes,
+                                        ViewportPanelCheck::CreateLambda(checkViewport)),
                "the level viewport scene checks pass");
     } else {
         expect(false, "the new self-test level has an editor World");
@@ -3583,7 +3599,9 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
                 .captureModal = PanelSelfCheckCapture::CreateLambda(captureModal),
                 .selfTestType = selfTestType,
                 .assetEditorOpen = PanelSelfCheckAssetEditor::CreateLambda(editorOpen),
-                .closeAssetEditor = PanelSelfCheckAssetEditor::CreateLambda(closeEditor)}),
+                .closeAssetEditor = PanelSelfCheckAssetEditor::CreateLambda(closeEditor),
+                .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
+                    [&windows]() noexcept { return DrawShellFrames(windows); })}),
            "the panel extension checks pass");
     // 부품 갤러리 쪽 검사다(29장 ST6e1): Tool Parts는 기본 배치에서 닫혀 있다(20.9절 STD157 — 개발
     // 도구). Window 메뉴와 같은 길(등록부 Open)로 열어 쪽마다 골라 selfCheck를 부르고 다시 닫는다.
@@ -3791,8 +3809,8 @@ int32 RunShellSelfTest(
         expect(
             RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout, settings, pick),
             "the Tryout checks pass");
-        CheckNewLevelCreate(allocator, windows, levels, panels, scenes, settings, assets.Names(),
-                            expect);
+        CheckNewLevelCreate(allocator, windows, primary, levels, panels, extensions, scenes,
+                            settings, assets.Names(), expect);
     } else {
         Log::Info(LogEditorFramework,
                   "The Open Project window checks are skipped on a user project");
