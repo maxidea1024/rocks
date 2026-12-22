@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
@@ -10,7 +11,7 @@
 namespace rocks::editor {
 
 // 컴포넌트 트리에 없는 항목 번호다.
-inline constexpr uint32 ComponentTreeNoItem = ~0u;
+inline constexpr uint32 ComponentTreeNoItem = NumericLimits<uint32>::Max();
 // Actor 행의 항목 번호다(늘 첫 항목이다).
 inline constexpr uint32 ComponentTreeActorItem = 0;
 

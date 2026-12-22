@@ -212,7 +212,9 @@ TEST(InspectorPanel_TreePickSelectsComponents) {
     CHECK(history.UndoCount() == records + 1);
     CHECK(history.NextUndoTitle() == PanelTreePickTitle);
     CHECK(setup.panel->View()->TargetCount() == 1u);
-    CHECK(setup.panel->View()->FindField("SceneComponent/Transform/relativeTransform").IsValid());
+    CHECK(setup.panel->View()
+              ->FindField("SceneComponent/Transform/relativeTransform.translation")
+              .IsValid());
     // 이름 줄은 소유 Actor 그대로다.
     CHECK(setup.ShownName() == StringView("Main Door"));
 
@@ -243,7 +245,9 @@ TEST(InspectorPanel_LockedTreeKeepsEditorSelection) {
     CHECK(setup.SelectionIs(other));
     CHECK(setup.panel->View()->IsLocked());
     CHECK(setup.panel->View()->TargetCount() == 1u);
-    CHECK(setup.panel->View()->FindField("SceneComponent/Transform/relativeTransform").IsValid());
+    CHECK(setup.panel->View()
+              ->FindField("SceneComponent/Transform/relativeTransform.translation")
+              .IsValid());
 
     // 풀면 지금 선택을 따른다.
     REQUIRE(setup.panel->View()->SetLocked(false));
