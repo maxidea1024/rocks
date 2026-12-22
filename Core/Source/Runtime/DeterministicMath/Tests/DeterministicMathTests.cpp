@@ -99,7 +99,7 @@ constexpr uint64 Atan2DigestValue = 0xB37AD78F444CE3E3ull;
 
 // 머티리얼 해석기 함수 아홉의 출력 비트
 // digest다(DeterministicMath_MaterialFunctionsSpecialValuesAndDigest — Version과 함께 고정).
-constexpr uint64 MaterialFunctionsDigestValue = 0x0000000000000000ull;
+constexpr uint64 MaterialFunctionsDigestValue = 0x72B3C7BC4DEF78E7ull;
 
 // 기본 환경에서의 SubnormalDigest 값이다(Version과 함께 고정 — 비정규 결과 비트도 계약에 든다).
 constexpr uint64 SubnormalDigestValue = 0x05879A39715B3F0Dull;
