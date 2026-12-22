@@ -9,6 +9,7 @@
 #include "MaterialSceneMotionBlur.h"
 #include "MaterialSceneMsaa.h"
 #include "MaterialSceneNoise.h"
+#include "MaterialScenePostMaterials.h"
 #include "MaterialSceneShadingModels.h"
 #include "MaterialSceneSimpleElements.h"
 #include "MaterialSceneSkinned.h"
@@ -278,6 +279,21 @@ enum class TestMaterial : uint8 {
     // CustomDepth·CustomStencil을 색으로 내는 판, translucentCustomDepthWrites를 켠 판(opacity U).
     CustomDepthProbe,
     CustomDepthGlass,
+    // 후처리 머티리얼 열셋(51.9.6절 PP6c — PostProcess 영역, 장면 PM만 쓴다). 순서는
+    // PostMaterialSceneSource와 같다.
+    PostScale,
+    PostShow,
+    PostTranslucency,
+    PostOffset,
+    PostBlendTranslucent,
+    PostBlendAdditive,
+    PostBlendModulate,
+    PostBlendAlphaComposite,
+    PostBlendAlphaHoldout,
+    PostPixel,
+    PostVelocity,
+    PostUserRead,
+    PostGreen,
     Count
 };
 
@@ -376,7 +392,20 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_TranslucentVolumePerVertexNonDirectional",
     "/Game/Materials/M_TranslucentVolumePerVertexDirectional",
     "/Game/Materials/M_CustomDepthProbe",
-    "/Game/Materials/M_CustomDepthGlass"};
+    "/Game/Materials/M_CustomDepthGlass",
+    "/Game/Materials/M_PostScale",
+    "/Game/Materials/M_PostShow",
+    "/Game/Materials/M_PostTranslucency",
+    "/Game/Materials/M_PostOffset",
+    "/Game/Materials/M_PostBlendTranslucent",
+    "/Game/Materials/M_PostBlendAdditive",
+    "/Game/Materials/M_PostBlendModulate",
+    "/Game/Materials/M_PostBlendAlphaComposite",
+    "/Game/Materials/M_PostBlendAlphaHoldout",
+    "/Game/Materials/M_PostPixel",
+    "/Game/Materials/M_PostVelocity",
+    "/Game/Materials/M_PostUserRead",
+    "/Game/Materials/M_PostGreen"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -402,7 +431,11 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.002f, 0.0f, 0.0f},
     {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},   {0.9f, 0.2f, 0.1f}, {0.002f, 0.0f, 0.0f},
     {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.1f, 0.4f, 0.9f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.1f, 0.4f, 0.9f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1495,9 +1528,22 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 84, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 97, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -2524,13 +2570,10 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     const render::RenderSceneId idB{3, 2, 0};
     const render::RenderSceneId idE{3, 3, 0};
     const Material& updated = *content.materials[static_cast<uint32>(TestMaterial::UnlitTexture)];
-    const render::RenderMaterialUpdate update{
-        MaterialIdOf(TestMaterial::UnlitTexture),
-        updated.parameters.View(),
-        Span<const render::RenderTextureRef>(&content.swapTexture, 1),
-        {},
-        {},
-        {}};
+    render::RenderMaterialUpdate update;
+    update.id = MaterialIdOf(TestMaterial::UnlitTexture);
+    update.parameters = updated.parameters.View();
+    update.textures = Span<const render::RenderTextureRef>(&content.swapTexture, 1);
     render::RenderHandle exportedDepth;
     render::RenderHandle exportedColor;
     render::RenderHandle exportedSwapped;
@@ -11059,6 +11102,257 @@ void RunCustomDepthScene(graphics::Device& device, Allocator& allocator,
             }
 
             CheckCustomDepthScene(images, samples, &Check);
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
+// 장면 PM(후처리 머티리얼 — 51.9.6절 PP6c)이다: 자리 일곱, 순서, 섞기, 스텐실, 입력 좌표,
+// velocity와 노출, 사용자 장면 텍스처, SSR 입력을 view 열여섯으로 세 프레임 그리고 표시 색을 CPU
+// 식과 대조한다.
+constexpr render::RenderSceneId PostMaterialSceneId{54, 1, 0};
+
+void RunPostMaterialScene(graphics::Device& device, Allocator& allocator,
+                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                          render::ShaderSet& projectShaders,
+                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                          const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                          render::RenderPath path, uint32 samples) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.msaaSampleCount = samples;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene PM renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    // 시험 머티리얼 뒤에 자리만 바꾼 변형을 더한다(월드에서는 머티리얼 인스턴스가 한다).
+    const Span<const PostMaterialSceneVariant> variants = PostMaterialSceneVariants();
+    render::RenderMaterialAdd testAdds[TestMaterialCount + 1];
+    const uint32 testAddCount = FillMaterialAdds(content, testAdds);
+    const Material* const reader =
+        content.materials[static_cast<uint32>(TestMaterial::PostUserRead)];
+    Array<render::RenderMaterialAdd> materialAdds(allocator);
+    Array<material::MaterialPostProcessTraits> postProcess(allocator);
+    Array<render::RenderMaterialId> variantIds(allocator);
+    bool prepared = reader != nullptr && !reader->artifacts.IsEmpty() &&
+                    reader->artifacts[0].userSceneTextures.Size() == 1 &&
+                    materialAdds.TryResize(testAddCount + variants.Size()) &&
+                    postProcess.TryResize(variants.Size()) && variantIds.TryResize(variants.Size());
+    for (uint32 index = 0; prepared && index < testAddCount; ++index) {
+        materialAdds[index] = testAdds[index];
+    }
+
+    for (usize index = 0; prepared && index < variants.Size(); ++index) {
+        const PostMaterialSceneVariant& variant = variants[index];
+        const render::RenderMaterialId source = MaterialIdOf(static_cast<TestMaterial>(
+            static_cast<uint32>(TestMaterial::PostScale) + static_cast<uint32>(variant.source)));
+        const render::RenderMaterialAdd* found = nullptr;
+        for (uint32 add = 0; add < testAddCount; ++add) {
+            found = testAdds[add].id == source ? &testAdds[add] : found;
+        }
+
+        prepared = found != nullptr;
+        if (!prepared) {
+            break;
+        }
+
+        material::MaterialPostProcessTraits& traits = postProcess[index];
+        traits = content.materials[source.slot.index]->traits.postProcess;
+        traits.location = variant.location;
+        traits.priority = variant.priority;
+        traits.stencilTest = variant.stencil;
+        traits.stencilCompare = material::StencilCompare::Equal;
+        traits.stencilRef = PostMaterialSceneStencil;
+        if (variant.writesUserTexture) {
+            traits.userSceneTexture = reader->artifacts[0].userSceneTextures[0];
+            traits.userTextureDivisorX = 2;
+            traits.userTextureDivisorY = 2;
+        }
+
+        variantIds[index] = render::RenderMaterialId{
+            SlotHandle{TestMaterialCount + 1 + static_cast<uint32>(index), 1}};
+        render::RenderMaterialAdd& add = materialAdds[testAddCount + index];
+        add = *found;
+        add.id = variantIds[index];
+        add.desc.postProcess = &traits;
+    }
+
+    Check(prepared, "scene PM prepares its post process materials");
+    if (!prepared) {
+        close();
+        return;
+    }
+
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const TestMaterial objectMaterials[PostMaterialSceneObjectCount] = {
+        TestMaterial::UnlitConstant, TestMaterial::UnlitConstant, TestMaterial::UnlitConstant,
+        TestMaterial::TranslucentAfterDof, TestMaterial::SsrMirror};
+    render::RenderMaterialId materials[PostMaterialSceneObjectCount];
+    render::RenderInstanceAdd instances[PostMaterialSceneObjectCount];
+    const auto transformOf = [](PostMaterialSceneObject object, uint32 step) noexcept {
+        const PostMaterialSceneBox box = PostMaterialSceneBoxOf(object, step);
+        const Vec3d center = box.front + Vec3d(box.half.x, 0.0, 0.0);
+        render::RenderInstanceTransform transform;
+        transform.id = render::RenderInstanceId{SlotHandle{static_cast<uint32>(object), 1}};
+        transform.localToWorld =
+            Mat4d::Scale(box.half * (1.0 / SimpleSceneCubeHalf)) * Mat4d::Translation(center);
+        transform.actorWorldPosition = center;
+        return transform;
+    };
+    for (uint32 index = 0; index < PostMaterialSceneObjectCount; ++index) {
+        const auto object = static_cast<PostMaterialSceneObject>(index);
+        const render::RenderInstanceTransform transform = transformOf(object, 0);
+        materials[index] = MaterialIdOf(objectMaterials[index]);
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = transform.id;
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld = transform.localToWorld;
+        instance.desc.actorWorldPosition = transform.actorWorldPosition;
+        instance.desc.flags = render::RenderInstanceVisible;
+        instance.desc.customDepth.enabled = object == PostMaterialSceneObject::StencilBox;
+        instance.desc.customDepth.stencilValue = PostMaterialSceneStencil;
+        instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&materials[index], 1);
+    }
+
+    constexpr usize ListCapacity = 8;
+    render::RenderMaterialId lists[PostMaterialSceneViewCount][ListCapacity];
+    render::ViewDesc views[PostMaterialSceneViewCount];
+    for (uint32 index = 0; index < PostMaterialSceneViewCount; ++index) {
+        const auto kind = static_cast<PostMaterialSceneView>(index);
+        views[index] = MakePostMaterialSceneView(kind, path);
+        const Span<const uint32> list = PostMaterialSceneList(kind);
+        ROCKS_ASSERT(list.Size() <= ListCapacity);
+        for (usize item = 0; item < list.Size(); ++item) {
+            lists[index][item] = variantIds[list[item]];
+        }
+
+        views[index].postMaterials =
+            Span<const render::RenderMaterialId>(lists[index], list.Size());
+    }
+
+    for (uint32 step = 0; step < PostMaterialSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererFramePacket packet;
+        packet.scene = PostMaterialSceneId;
+        packet.views = Span<const render::ViewDesc>(views, PostMaterialSceneViewCount);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds.Data(), materialAdds.Size());
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds =
+                Span<const render::RenderInstanceAdd>(instances, PostMaterialSceneObjectCount);
+        }
+
+        const render::RenderInstanceTransform moved =
+            transformOf(PostMaterialSceneObject::MovingBox, step);
+        if (step > 0) {
+            packet.changes.transforms = Span<const render::RenderInstanceTransform>(&moved, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[PostMaterialSceneViewCount] = {};
+        const bool last = step + 1 == PostMaterialSceneFrames;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, PostMaterialSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, PostMaterialSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == PostMaterialSceneViewCount;
+            Check(ok, "scene PM applies, uploads and adds the scene passes of its views");
+            Check(!ok || gpu.LastFramePostMaterials() == PostMaterialSceneDrawCount(),
+                  "scene PM draws every listed post process material");
+            for (uint32 index = 0; ok && last && index < PostMaterialSceneViewCount; ++index) {
+                auto handle = graph.ExportTexture(outputs[index].displayColor);
+                ok = handle.IsOk();
+                exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene PM display color exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene PM graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene PM frame");
+        if (ok && last) {
+            Array<Array<uint8>> images(allocator);
+            for (uint32 index = 0; index < PostMaterialSceneViewCount; ++index) {
+                ok = ok && images.TryPushBack(Array<uint8>(allocator)).IsOk();
+            }
+
+            Check(ok, "scene PM allocates its images");
+            const usize bytes = static_cast<usize>(PostMaterialSceneSize.x) *
+                                static_cast<usize>(PostMaterialSceneSize.y) * 4;
+            for (uint32 index = 0; ok && index < PostMaterialSceneViewCount; ++index) {
+                Check(ReadExported(device, handles, exported[index], bytes, images[index]),
+                      "scene PM display color reads back");
+            }
+
+            const auto constantOf = [](TestMaterial id) noexcept {
+                const float* color = ConstantEmissive[static_cast<uint32>(id)];
+                return Vec3d(color[0], color[1], color[2]);
+            };
+            const bool reflections =
+                path == render::RenderPath::Deferred || content.forwardScreenSpaceReflections;
+            CheckPostMaterialScene(
+                images.View(), path, samples, constantOf(TestMaterial::UnlitConstant),
+                constantOf(TestMaterial::TranslucentAfterDof), 0.35, reflections, &Check);
         }
 
         for (const render::RenderHandle handle : exported) {
@@ -24404,6 +24698,19 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                         *resources.ProjectShaders(),
                                         cooked.Host().SharedConstantSlots(), content, cube,
                                         removals, samples);
+                }
+
+                // 장면 PM(후처리 머티리얼 — 51.9.6절 PP6c): Deferred, Forward+ 1표본, Forward+
+                // MSAA 4.
+                RunPostMaterialScene(device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube, removals,
+                                     render::RenderPath::Deferred, 1);
+                for (const uint32 samples : customDepthSamples) {
+                    RunPostMaterialScene(device, allocator, handles, *resources.Shaders(),
+                                         *resources.ProjectShaders(),
+                                         cooked.Host().SharedConstantSlots(), content, cube,
+                                         removals, render::RenderPath::ForwardPlus, samples);
                 }
 
                 // 장면 TL(반투명 조명 볼륨 temporal·ambient cubemap — 52.10절 TLV5a).
