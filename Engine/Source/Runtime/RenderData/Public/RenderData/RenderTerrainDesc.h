@@ -136,7 +136,8 @@ struct TerrainRenderDesc {
 
     // 높이 묶음마다 local 높이의 (최소, 최대)다(배치는 TerrainHeightBlocks.h — 45.2.12절).
     // voxel 점유가 표면이 지나는 자리만 잡는 데 쓴다. 비우면 component 상자 전체를 표면으로 본다.
-    // 수는 0이거나 TerrainHeightBlockCount(componentSizeQuads)다.
+    // 수는 0이거나 TerrainHeightBlockCount(componentSizeQuads)다. voxel 바뀜 추적은 이 값을
+    // 비교하지 않는다: 높이가 바뀌면 heightmap 내용 번호(heightmapRevision)도 함께 올라야 한다.
     Span<const Vec2> heightBlocks;
 };
 

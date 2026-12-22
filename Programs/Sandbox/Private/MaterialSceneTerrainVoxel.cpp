@@ -14,7 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 
-// 장면 TV(지형 voxel) 대조다(Docs/Design/Renderer 45.2.12절 TNR1d3).
+// 장면 TX(지형 voxel) 대조다(Docs/Design/Renderer 45.2.12절 TNR1d3).
 namespace sandbox {
 
 using namespace rocks;
@@ -31,8 +31,10 @@ constexpr double TerrainVoxelAlbedo[3] = {0.8, 0.5, 0.3};
 constexpr double TerrainVoxelFallbackAlbedo = 0.5;
 constexpr double TerrainVoxelAlbedoTolerance = 3.0 / 255.0;
 // 채워진 voxel 가운데 기본색이어야 하는 비율과, 방향 있는 법선의 z 하한(지형의 가장 가파른 면은
-// 약 0.68)이다.
-constexpr double TerrainVoxelMatchedFraction = 0.5;
+// 약 0.68)이다. 불투명도는 삼각형이 닿기만 한 voxel도 채우고 재질은 voxel 가운데를 덮은 것만
+// 그리므로, 정점이 voxel 경계에 놓인 이 지형은 계산으로 약 0.50이다. 장치의 raster 반올림에
+// 뒤집히지 않게 그보다 낮게 둔다. 틀린 색은 따로 0개여야 한다.
+constexpr double TerrainVoxelMatchedFraction = 0.4;
 constexpr double TerrainVoxelNormalUp = 0.5;
 // 그늘진 바닥 voxel의 밝기 상한(밝을 때의 비율)과 되돌아온 밝기의 허용이다.
 constexpr double TerrainVoxelShadowedFraction = 0.25;
@@ -180,9 +182,9 @@ void CheckTerrainVoxelOpacity(const char* label, const VoxelSceneViewReadback& v
         const uint32 cx = index % TerrainSceneComponentGrid;
         const uint32 cy = index / TerrainSceneComponentGrid;
         ok = components.TryPushBack(TerrainVoxelComponent(allocator)).IsOk() &&
-             FillTerrainSceneHeightmap(cx, cy, components[index].pixels);
+             FillTerrainSceneSharedHeightmap(components[index].pixels);
         if (ok) {
-            components[index].desc = TerrainSceneDesc(cx, cy, render::RenderHandle{}, {}, {});
+            components[index].desc = TerrainSceneSharedDesc(cx, cy, render::RenderHandle{}, {}, {});
         }
     }
 
@@ -239,7 +241,7 @@ void CheckTerrainVoxelOpacity(const char* label, const VoxelSceneViewReadback& v
             const bool filled = voxel.atlas[TerrainVoxelTexel(settings, brick, cell) * 4] != 0;
             if (filled != (opacity[index] != 0)) {
                 if (mismatches < TerrainVoxelPrinted) {
-                    printf("    %s scene TV opacity level %u page (%d, %d, %d) cell (%d, %d, %d): "
+                    printf("    %s scene TX opacity level %u page (%d, %d, %d) cell (%d, %d, %d): "
                            "gpu %d expected %d\n",
                            label, level, page.x, page.y, page.z, cell.x, cell.y, cell.z,
                            filled ? 1 : 0, opacity[index] != 0 ? 1 : 0);
@@ -249,14 +251,14 @@ void CheckTerrainVoxelOpacity(const char* label, const VoxelSceneViewReadback& v
             }
         }
     });
-    check(ok, "scene TV computes its CPU voxel reference");
-    printf("    %s scene TV opacity: solid %u/%u/%u, mismatches %u, solid without a brick %u, "
+    check(ok, "scene TX computes its CPU voxel reference");
+    printf("    %s scene TX opacity: solid %u/%u/%u, mismatches %u, solid without a brick %u, "
            "ambiguous %u\n",
            label, solid[0], solid[1], solid[2], mismatches, missing, skipped);
     check(ok && mismatches == 0 && missing == 0,
-          "scene TV terrain voxels match the CPU reference in every clipmap level");
+          "scene TX terrain voxels match the CPU reference in every clipmap level");
     check(solid[0] > 0 && solid[1] > 0 && solid[2] > 0,
-          "scene TV has terrain voxels in every clipmap level");
+          "scene TX has terrain voxels in every clipmap level");
 }
 
 bool TerrainVoxelNear(const uint8* albedo, const double (&expected)[3]) noexcept {
@@ -304,7 +306,7 @@ void CheckTerrainVoxelMaterial(const char* label, const VoxelSceneViewReadback& 
                 ++fallback;
             } else {
                 if (wrong < TerrainVoxelPrinted) {
-                    printf("    %s scene TV albedo level %u page (%d, %d, %d) cell (%d, %d, %d): "
+                    printf("    %s scene TX albedo level %u page (%d, %d, %d) cell (%d, %d, %d): "
                            "(%u, %u, %u)\n",
                            label, level, page.x, page.y, page.z, cell.x, cell.y, cell.z, albedo[0],
                            albedo[1], albedo[2]);
@@ -320,12 +322,12 @@ void CheckTerrainVoxelMaterial(const char* label, const VoxelSceneViewReadback& 
             }
         }
     });
-    printf("    %s scene TV material: opaque %u, albedo matched %u, gray %u, wrong %u, directed "
+    printf("    %s scene TX material: opaque %u, albedo matched %u, gray %u, wrong %u, directed "
            "normals %u (upward %u)\n",
            label, opaque, matched, fallback, wrong, directed, upward);
     check(wrong == 0 && matched > 0 && matched >= opaque * TerrainVoxelMatchedFraction,
-          "scene TV terrain voxels hold the terrain material color without any mesh");
-    check(directed > 0 && upward == directed, "scene TV terrain voxel normals face up");
+          "scene TX terrain voxels hold the terrain material color without any mesh");
+    check(directed > 0 && upward == directed, "scene TX terrain voxel normals face up");
 }
 
 // FloorShadow 프레임 하나의 요약이다: 지형 높이 범위(바닥 위) voxel 수와 단계 0 바닥 voxel의
@@ -388,12 +390,12 @@ void CheckTerrainVoxelFloor(const char* label, const TerrainVoxelSceneReadback& 
     TerrainVoxelFloorFrame frames[TerrainVoxelSceneFloorFrames];
     for (uint32 frame = 0; frame < TerrainVoxelSceneFloorFrames; ++frame) {
         if (!TerrainVoxelSized(run.frames[frame], settings)) {
-            check(false, "scene TV floor run voxel resources read back");
+            check(false, "scene TX floor run voxel resources read back");
             return;
         }
 
         frames[frame] = MeasureTerrainVoxelFloor(run.frames[frame], settings);
-        printf("    %s scene TV floor frame %u: terrain voxels %u, floor voxels %u, radiance %.4f "
+        printf("    %s scene TX floor frame %u: terrain voxels %u, floor voxels %u, radiance %.4f "
                "to %.4f\n",
                label, frame, frames[frame].terrainVoxels, frames[frame].floorVoxels,
                frames[frame].darkest, frames[frame].brightest);
@@ -404,20 +406,20 @@ void CheckTerrainVoxelFloor(const char* label, const TerrainVoxelSceneReadback& 
     const TerrainVoxelFloorFrame& unshadowed = frames[TerrainVoxelSceneShadowOffFrame];
     check(pending.floorVoxels > 0 && bound.floorVoxels == pending.floorVoxels &&
               unshadowed.floorVoxels == pending.floorVoxels,
-          "scene TV floor voxels stay in every frame");
+          "scene TX floor voxels stay in every frame");
     check(pending.terrainVoxels == 0 && pending.darkest > 0.0,
-          "scene TV pending heightmaps make no terrain voxels and no voxel shadow");
+          "scene TX pending heightmaps make no terrain voxels and no voxel shadow");
     check(bound.terrainVoxels > 0,
-          "scene TV terrain voxels appear when the heightmaps become ready");
+          "scene TX terrain voxels appear when the heightmaps become ready");
     check(bound.brightest <= pending.darkest * TerrainVoxelShadowedFraction,
-          "scene TV terrain shadows the floor voxels when its heightmaps become ready");
+          "scene TX terrain shadows the floor voxels when its heightmaps become ready");
     check(unshadowed.terrainVoxels == bound.terrainVoxels,
-          "scene TV terrain keeps its voxels when it stops casting shadows");
+          "scene TX terrain keeps its voxels when it stops casting shadows");
     check(math::Abs(unshadowed.darkest - pending.darkest) <=
                   pending.darkest * TerrainVoxelRelitTolerance &&
               math::Abs(unshadowed.brightest - pending.brightest) <=
                   pending.brightest * TerrainVoxelRelitTolerance,
-          "scene TV floor voxels are lit again when the terrain stops casting shadows");
+          "scene TX floor voxels are lit again when the terrain stops casting shadows");
 }
 
 } // namespace
@@ -445,7 +447,7 @@ void CheckTerrainVoxelScene(const char* label, const TerrainVoxelSceneReadback& 
     const render::VoxelConeTracingSettings settings = TerrainVoxelSceneSettings();
     const bool present = terrainOnly.present && terrainOnly.frames.Size() == 1 &&
                          TerrainVoxelSized(terrainOnly.frames[0], settings);
-    check(present, "scene TV terrain run draws and reads its voxel resources");
+    check(present, "scene TX terrain run draws and reads its voxel resources");
     if (present) {
         CheckTerrainVoxelOpacity(label, terrainOnly.frames[0], settings, check);
         CheckTerrainVoxelMaterial(label, terrainOnly.frames[0], settings, check);
@@ -453,7 +455,7 @@ void CheckTerrainVoxelScene(const char* label, const TerrainVoxelSceneReadback& 
 
     const bool floorPresent =
         floorShadow.present && floorShadow.frames.Size() == TerrainVoxelSceneFloorFrames;
-    check(floorPresent, "scene TV floor run draws every frame");
+    check(floorPresent, "scene TX floor run draws every frame");
     if (floorPresent) {
         CheckTerrainVoxelFloor(label, floorShadow, settings, check);
     }

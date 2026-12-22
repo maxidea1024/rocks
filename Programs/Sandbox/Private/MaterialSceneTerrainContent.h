@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Graphics/DeviceTypes.h>
 #include <RenderBase/RenderHandle.h>
@@ -54,5 +55,23 @@ rocks::render::TerrainRenderDesc
 TerrainSceneDesc(rocks::uint32 cx, rocks::uint32 cy, rocks::render::RenderHandle heightmap,
                  rocks::Span<const rocks::render::RenderMaterialId> materials,
                  rocks::Span<const rocks::uint8> lodToMaterial) noexcept;
+
+// 네 component가 나눠 읽는 heightmap 텍스처(BGRA8 32 × 32, mip 5)다. component (cx, cy)의 mip
+// 사슬은 mip마다 (cx, cy) 번째 사분면에 있다.
+rocks::graphics::TextureDesc TerrainSceneSharedHeightmapDesc() noexcept;
+
+// 위 텍스처의 mip 사슬이다. 실패: 할당 실패면 거짓이다.
+bool FillTerrainSceneSharedHeightmap(rocks::Array<rocks::uint8>& out) noexcept;
+
+// TerrainSceneDesc와 같고 heightmap만 나눠 읽는 텍스처다(UV bias가 component마다 다르다).
+rocks::render::TerrainRenderDesc
+TerrainSceneSharedDesc(rocks::uint32 cx, rocks::uint32 cy, rocks::render::RenderHandle heightmap,
+                       rocks::Span<const rocks::render::RenderMaterialId> materials,
+                       rocks::Span<const rocks::uint8> lodToMaterial) noexcept;
+
+// component (cx, cy)의 높이 묶음(TerrainRenderDesc::heightBlocks — 배치는
+// TerrainHeightBlocks.h)이다. 그리는 LOD의 정점을 모두 센다. 실패: 할당 실패면 거짓이다.
+bool FillTerrainSceneHeightBlocks(rocks::uint32 cx, rocks::uint32 cy,
+                                  rocks::Array<rocks::Vec2>& out) noexcept;
 
 } // namespace sandbox

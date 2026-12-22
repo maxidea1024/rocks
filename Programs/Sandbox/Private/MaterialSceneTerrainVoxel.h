@@ -8,7 +8,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Renderer/VoxelConeTracing.h>
 
-// 장면 TV(지형 voxel — Docs/Design/Renderer 45.2.12절 TNR1d3)다. 지형 2×2 component를
+// 장면 TX(지형 voxel — Docs/Design/Renderer 45.2.12절 TNR1d3)다. 지형 2×2 component를
 // VoxelConeTracing(모드 1, 단계 셋, voxel 태양 그림자 맵)으로 그리고 프레임마다 voxel 자원을
 // 읽는다. voxel 한 변이 50·100·200 cm라 단계마다 지형 LOD 0·1·2로 voxel화한다.
 //

@@ -18,6 +18,7 @@ namespace rocks::render {
 class RenderTerrainTable;
 
 // voxel 한 변에 맞는 지형 LOD다: 칸 한 변 × 2^LOD ≤ voxel 한 변인 가장 큰 LOD(0 이상 lastLod 이하).
+// 변환 반올림만큼의 차이는 같은 크기로 본다.
 // quadSize가 양수가 아니면 lastLod다.
 ROCKS_RENDERER_API uint32 TerrainVoxelLod(double voxelSize, double quadSize,
                                           uint32 lastLod) noexcept;
@@ -57,9 +58,10 @@ ROCKS_RENDERER_API void MarkTerrainVoxelPages(const VoxelConeTracingSettings& se
 // 전체를 넣는다. 오류: 할당 실패(앞부분만 붙었을 수 있다).
 //
 // 사용 예(갱신 페이지마다 겹친 행에서):
-//   AppendTerrainVoxelPatches(table.Desc(row), rows[row].lods[update.level], settings,
-//   update.level,
-//                             update.page, VoxelBrickOrigin(settings, update.brick), patches);
+//   const uint32 lod = rows[row].lods[update.level];
+//   const IntVec3 origin = VoxelBrickOrigin(settings, update.brick);
+//   AppendTerrainVoxelPatches(table.Desc(row), lod, settings, update.level, update.page, origin,
+//                             patches);
 ROCKS_RENDERER_API Result<void> AppendTerrainVoxelPatches(const TerrainRenderDesc& desc, uint32 lod,
                                                           const VoxelConeTracingSettings& settings,
                                                           uint32 level, const IntVec3& page,

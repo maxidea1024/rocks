@@ -2,6 +2,9 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <RenderData/TerrainHeightBlocks.h>
+#include <string.h>
 
 // 지형 시험 장면의 절차 지형이다(Docs/Design/Renderer 45.2.10절, Docs/Design/Terrain 3.10.4절).
 namespace sandbox {
@@ -185,6 +188,105 @@ render::TerrainRenderDesc TerrainSceneDesc(uint32 cx, uint32 cy, render::RenderH
     desc.lodToMaterial = lodToMaterial;
     desc.lastLodIndex = TerrainSceneLastLod;
     return desc;
+}
+
+graphics::TextureDesc TerrainSceneSharedHeightmapDesc() noexcept {
+    graphics::TextureDesc desc = TerrainSceneHeightmapDesc();
+    desc.width = TerrainSceneHeightmapTexels * TerrainSceneComponentGrid;
+    desc.height = TerrainSceneHeightmapTexels * TerrainSceneComponentGrid;
+    return desc;
+}
+
+bool FillTerrainSceneSharedHeightmap(Array<uint8>& out) noexcept {
+    if (!out.TryResize(graphics::TextureDataBytes(TerrainSceneSharedHeightmapDesc()))) {
+        return false;
+    }
+
+    SystemAllocator allocator;
+    Array<uint8> own(allocator);
+    for (uint32 cy = 0; cy < TerrainSceneComponentGrid; ++cy) {
+        for (uint32 cx = 0; cx < TerrainSceneComponentGrid; ++cx) {
+            if (!FillTerrainSceneHeightmap(cx, cy, own)) {
+                return false;
+            }
+
+            usize ownMip = 0;
+            usize sharedMip = 0;
+            for (uint32 mip = 0; mip < TerrainSceneHeightmapMips; ++mip) {
+                const usize size = TerrainSceneHeightmapTexels >> mip;
+                const usize sharedSize = size * TerrainSceneComponentGrid;
+                const usize rowBytes = size * TerrainSceneHeightmapTexelBytes;
+                for (usize y = 0; y < size; ++y) {
+                    const usize target = sharedMip + ((cy * size + y) * sharedSize + cx * size) *
+                                                         TerrainSceneHeightmapTexelBytes;
+                    memcpy(out.Data() + target, own.Data() + ownMip + y * rowBytes, rowBytes);
+                }
+
+                ownMip += size * rowBytes;
+                sharedMip += sharedSize * sharedSize * TerrainSceneHeightmapTexelBytes;
+            }
+        }
+    }
+
+    return true;
+}
+
+render::TerrainRenderDesc TerrainSceneSharedDesc(uint32 cx, uint32 cy,
+                                                 render::RenderHandle heightmap,
+                                                 Span<const render::RenderMaterialId> materials,
+                                                 Span<const uint8> lodToMaterial) noexcept {
+    render::TerrainRenderDesc desc = TerrainSceneDesc(cx, cy, heightmap, materials, lodToMaterial);
+    const uint32 size = TerrainSceneHeightmapTexels * TerrainSceneComponentGrid;
+    const float texel = 1.0f / static_cast<float>(size);
+    const float share = 1.0f / static_cast<float>(TerrainSceneComponentGrid);
+    desc.heightmapScaleBias =
+        Vec4(texel, texel, static_cast<float>(cx) * share, static_cast<float>(cy) * share);
+    desc.heightmapSize = IntVec2(static_cast<int32>(size), static_cast<int32>(size));
+    return desc;
+}
+
+bool FillTerrainSceneHeightBlocks(uint32 cx, uint32 cy, Array<Vec2>& out) noexcept {
+    const uint32 side = render::TerrainHeightBlocksPerSide(TerrainSceneComponentQuads);
+    if (!out.TryResize(render::TerrainHeightBlockCount(TerrainSceneComponentQuads))) {
+        return false;
+    }
+
+    constexpr float unset = static_cast<float>(TerrainSceneHeightMax);
+    for (Vec2& range : out) {
+        range = Vec2(unset, -unset);
+    }
+
+    for (uint32 mip = 0; mip <= static_cast<uint32>(TerrainSceneLastLod); ++mip) {
+        const uint32 size = TerrainSceneHeightmapTexels >> mip;
+        const uint32 subsectionVerts = size / TerrainSceneSubsections;
+        for (uint32 ty = 0; ty < size; ++ty) {
+            for (uint32 tx = 0; tx < size; ++tx) {
+                const double x = TerrainSceneMipCoord(tx, subsectionVerts);
+                const double y = TerrainSceneMipCoord(ty, subsectionVerts);
+                const double packed = TerrainScenePackedHeight(
+                    static_cast<double>(cx * TerrainSceneComponentQuads) + x,
+                    static_cast<double>(cy * TerrainSceneComponentQuads) + y);
+                const float height = static_cast<float>((packed - TerrainSceneHeightZero) /
+                                                        TerrainSceneHeightPerUnit);
+                // 묶음 가장자리의 정점은 양쪽 묶음이 센다.
+                for (uint32 blockY = 0; blockY < side; ++blockY) {
+                    for (uint32 blockX = 0; blockX < side; ++blockX) {
+                        constexpr double quads = render::TerrainHeightBlockQuads;
+                        if (x < blockX * quads || x > (blockX + 1) * quads || y < blockY * quads ||
+                            y > (blockY + 1) * quads) {
+                            continue;
+                        }
+
+                        Vec2& range = out[static_cast<usize>(blockY) * side + blockX];
+                        range.x = math::Min(range.x, height);
+                        range.y = math::Max(range.y, height);
+                    }
+                }
+            }
+        }
+    }
+
+    return true;
 }
 
 } // namespace sandbox

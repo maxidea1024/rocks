@@ -54,7 +54,7 @@ void ExecuteVoxelizeTerrain(GraphPassContext& pass, const VoxelizeTerrainRecord&
             if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
                 Log::Error(LogRenderer, "Renderer terrain voxelization could not bind its "
                                         "constants or resources; those terrain voxels are "
-                                        "missing this frame");
+                                        "missing until their pages are voxelized again");
             }
 
             continue;

@@ -14564,7 +14564,7 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
-// 장면 TV(지형 voxel — 45.2.12절 TNR1d3, MaterialSceneTerrainVoxel.h)다. TerrainOnly는 heightmap을
+// 장면 TX(지형 voxel — 45.2.12절 TNR1d3, MaterialSceneTerrainVoxel.h)다. TerrainOnly는 heightmap을
 // 이은 지형만 한 프레임 그린다. FloorShadow는 지형 아래 바닥을 두고 heightmap을 나중에
 // 잇는다(시간에 기대지 않는 gate).
 constexpr render::RenderSceneId TerrainVoxelSceneId{50, 1, 0};
@@ -14604,7 +14604,7 @@ void RunTerrainVoxelScene(graphics::Device& device, Allocator& allocator,
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
-    Check(opened, "the scene TV renderer opens with its material context");
+    Check(opened, "the scene TX renderer opens with its material context");
     // 장치의 GI 능력을 알린다(없으면 VoxelConeTracing 요청이 None으로 낮아진다).
     renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
     render::RenderHandle heightmaps[TerrainSceneComponents] = {};
@@ -14616,7 +14616,7 @@ void RunTerrainVoxelScene(graphics::Device& device, Allocator& allocator,
         heightmap = handle ? handle.Value() : render::RenderHandle{};
     }
 
-    Check(reserved, "scene TV reserves its heightmap handles");
+    Check(reserved, "scene TX reserves its heightmap handles");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
@@ -14643,12 +14643,27 @@ void RunTerrainVoxelScene(graphics::Device& device, Allocator& allocator,
     const uint8 lodToMaterial[TerrainSceneLastLod + 1] = {};
     render::RenderTerrainAdd terrainAdds[TerrainSceneComponents];
     render::RenderTerrainUpdate shadowOff[TerrainSceneComponents];
+    Array<Vec2> heightBlocks[TerrainSceneComponents] = {
+        Array<Vec2>(allocator), Array<Vec2>(allocator), Array<Vec2>(allocator),
+        Array<Vec2>(allocator)};
     for (uint32 index = 0; index < TerrainSceneComponents; ++index) {
+        const uint32 cx = index % TerrainSceneComponentGrid;
+        const uint32 cy = index / TerrainSceneComponentGrid;
+        const Span<const render::RenderMaterialId> materials(&litMaterial, 1);
+        const Span<const uint8> lods(lodToMaterial, TerrainSceneLastLod + 1);
         terrainAdds[index].id = render::RenderTerrainId{SlotHandle{index, 1}};
-        terrainAdds[index].desc = TerrainSceneDesc(
-            index % TerrainSceneComponentGrid, index / TerrainSceneComponentGrid, heightmaps[index],
-            Span<const render::RenderMaterialId>(&litMaterial, 1),
-            Span<const uint8>(lodToMaterial, TerrainSceneLastLod + 1));
+        if (floorShadow) {
+            terrainAdds[index].desc = TerrainSceneDesc(cx, cy, heightmaps[index], materials, lods);
+        } else {
+            // 지형만 있는 run은 네 component가 텍스처 하나를 나눠 읽고(UV bias), 높이 묶음으로
+            // 표면이 지나는 페이지만 점유한다.
+            const bool filled = FillTerrainSceneHeightBlocks(cx, cy, heightBlocks[index]);
+            Check(filled, "scene TX computes its terrain height blocks");
+            terrainAdds[index].desc =
+                TerrainSceneSharedDesc(cx, cy, heightmaps[0], materials, lods);
+            terrainAdds[index].desc.heightBlocks = heightBlocks[index].View();
+        }
+
         shadowOff[index].id = terrainAdds[index].id;
         shadowOff[index].desc = terrainAdds[index].desc;
         shadowOff[index].desc.castShadow = false;
@@ -14689,7 +14704,7 @@ void RunTerrainVoxelScene(graphics::Device& device, Allocator& allocator,
     for (uint32 step = 0; step < frameCount; ++step) {
         const uint64 frame = FirstFrame + step;
         if (!out.frames.TryPushBack(VoxelSceneViewReadback(allocator))) {
-            Check(false, "scene TV reserves its frame readbacks");
+            Check(false, "scene TX reserves its frame readbacks");
             break;
         }
 
@@ -14715,12 +14730,17 @@ void RunTerrainVoxelScene(graphics::Device& device, Allocator& allocator,
 
         if (step == bindFrame) {
             // heightmap을 잇는다(Pending → Ready — 장면 변경 목록은 그대로다).
+            const graphics::TextureDesc heightmapDesc =
+                floorShadow ? TerrainSceneHeightmapDesc() : TerrainSceneSharedHeightmapDesc();
+            const uint32 textures = floorShadow ? TerrainSceneComponents : 1u;
             bool created = true;
-            for (uint32 index = 0; created && index < TerrainSceneComponents; ++index) {
-                created = FillTerrainSceneHeightmap(index % TerrainSceneComponentGrid,
-                                                    index / TerrainSceneComponentGrid, pixels);
+            for (uint32 index = 0; created && index < textures; ++index) {
+                created = floorShadow
+                              ? FillTerrainSceneHeightmap(index % TerrainSceneComponentGrid,
+                                                          index / TerrainSceneComponentGrid, pixels)
+                              : FillTerrainSceneSharedHeightmap(pixels);
                 auto texture =
-                    created ? device.CreateTexture(TerrainSceneHeightmapDesc(), pixels.View())
+                    created ? device.CreateTexture(heightmapDesc, pixels.View())
                             : Result<graphics::TextureHandle>::Failure(ErrorCode::InvalidArgument);
                 created = texture.IsOk() && handles.BindTexture(heightmaps[index], texture.Value());
                 if (texture && !created) {
@@ -14730,7 +14750,7 @@ void RunTerrainVoxelScene(graphics::Device& device, Allocator& allocator,
                 bound[index] = created;
             }
 
-            Check(created, "scene TV creates and binds its heightmap textures");
+            Check(created, "scene TX creates and binds its heightmap textures");
             if (!created) {
                 break;
             }
@@ -14752,10 +14772,10 @@ void RunTerrainVoxelScene(graphics::Device& device, Allocator& allocator,
                  gpu.AddScenePasses(device, handles, graph, cache, TerrainVoxelSceneId, outputs,
                                     frameRetired)
                      .IsOk();
-            Check(ok, "scene TV applies, uploads and adds the scene passes");
+            Check(ok, "scene TX applies, uploads and adds the scene passes");
             auto executed =
                 ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
-            Check(executed.IsOk(), "the scene TV graph executes");
+            Check(executed.IsOk(), "the scene TX graph executes");
             if (!executed && ok) {
                 printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
                        graph.LastError().Data());
@@ -14764,12 +14784,12 @@ void RunTerrainVoxelScene(graphics::Device& device, Allocator& allocator,
             ok = executed.IsOk();
         }
 
-        Check(device.WaitIdle().IsOk(), "the device finishes the scene TV frame");
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene TX frame");
         if (ok) {
             ok = ReadVoxelSceneResources(device, handles,
                                          gpu.LatestVoxelConeTracing(TerrainVoxelSceneId, view.id),
                                          settings, out.frames[step]);
-            Check(ok, "scene TV voxel resources read back");
+            Check(ok, "scene TX voxel resources read back");
         }
 
         for (const render::RenderHandle handle : frameRetired) {

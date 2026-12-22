@@ -9,6 +9,9 @@ namespace rocks::render {
 
 namespace {
 
+// voxel 한 변과 지형 칸을 비교할 때의 상대 허용이다(변환 반올림보다 넉넉히 크다).
+constexpr double TerrainVoxelLodTolerance = 1.0e-9;
+
 // LOD 그룹 하나의 voxel LOD 입력이다.
 struct TerrainVoxelGroup {
     double quadSize = 0.0;
@@ -94,9 +97,12 @@ uint32 TerrainVoxelLod(double voxelSize, double quadSize, uint32 lastLod) noexce
         return lastLod;
     }
 
+    // 돌린 지형은 변환에서 구한 칸 한 변이 100.00000000000001처럼 조금 클 수 있다. 칸과 voxel이
+    // 꼭 맞는 흔한 크기에서 회전에 따라 LOD가 갈리지 않게 한다.
+    const double limit = voxelSize * (1.0 + TerrainVoxelLodTolerance);
     uint32 lod = 0;
     double next = quadSize * 2.0;
-    while (lod < lastLod && next <= voxelSize) {
+    while (lod < lastLod && next <= limit) {
         ++lod;
         next *= 2.0;
     }

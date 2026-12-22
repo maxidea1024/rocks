@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 45. 지형 설계(2026-12-19, 개정 460·464·467·476·478·491·600·601·640–647)
+## 45. 지형 설계(2026-12-19, 개정 460·464·467·476·478·491·600·601·640–648)
 
 [지형](../Terrain/README.ko.md) 10.3절이 보낸 요청 TNR1(17.3절)과 머티리얼 사용 대상 요청 TNR4의 사용 대상 몫을 접수한 설계다. 설계 근거는 [지형 3장](../Terrain/03-Rendering.ko.md)이다(UE 식·배치 확인 — 3.1절). 구현은 지형 세션이 한다(사용자 결정 2026-12-17 — 막힌 요청은 지형 세션이 직접 구현한다). 렌더 세션 소관 파일(Renderer·RendererShaders·RenderData·WorldIntegration)을 고치므로, 바꾸는 곳은 이 장에 모두 적고 렌더 세션에 알린다. 개정 번호 454–459는 렌더 세션의 볼륨 구름 단계(44장 VC6d)가 쓰므로 이 장은 460부터 쓴다.
 
@@ -190,7 +190,7 @@
 - **그리기 항목.** `TerrainDrawItem{row, lod, material, pass, cull}`이다. pass 판정은 메시 section과 같다(`RenderScene::RebuildDrawItems`): depth = `DepthPassVertexNeeded` ? MaterialDepth : PositionDepth(material은 MaterialDepth일 때만), base = BasePass, 그림자 = `ShadowDepthMaterialNeeded` ? ShadowMaterial : ShadowDepth, Wireframe = 메시 `WireframeItem`과 같은 판정. cull은 양면 머티리얼이면 None, local → world 행렬식이 음수면 Front, 아니면 Back이다.
   - view 목록 `RenderViewResult::terrainDraws`: 보이는 행 순서로 depth·base 항목(Wireframe view는 Wireframe 항목만 — 메시와 같다). velocity는 없다(45.2.6).
 - **그림자.** caster는 `castShadow` ∧ `terrain.allow_shadows` ∧ `ShadowCasterOverlaps(setup, bounds.origin, bounds.sphereRadius)`다(숨은 caster도 — 메시처럼 Visible은 보지 않는다). 목록은 `ShadowFrame::terrainDraws`, 범위는 `ShadowViewBatches::terrainOffset`·`terrainCount`다.
-  - LOD 블록은 그 그림자 view의 주 view 것이다: cascade는 `setup.viewIndex`, local 광원(spot·point 면)은 view 0(UE `FindViewForShadow`가 처음 관련 view를 고른다 — `ShadowDepthRendering.cpp:1361–1398`). caster의 그리는 LOD와 서명도 같은 블록에서 구한다. VoxelSun 그림자는 지형을 넣지 않는다(TNR1d — VoxelConeTracing 몫).
+  - LOD 블록은 그 그림자 view의 주 view 것이다: cascade는 `setup.viewIndex`, local 광원(spot·point 면)은 view 0(UE `FindViewForShadow`가 처음 관련 view를 고른다 — `ShadowDepthRendering.cpp:1361–1398`). caster의 그리는 LOD와 서명도 같은 블록에서 구한다. VoxelSun 그림자만 다르다: 주 view가 아니라 그 voxel 단계의 LOD 블록을 쓴다(45.2.12절 d3).
   - 지형은 정적 caster다. 나누는 view(local, 캐시 켠 CSM — `RendererShadows.cpp` split)에서는 정적 몫이라 캐시 Refresh pass에만 그리고 Reuse면 그리지 않는다. 나누지 않는 view(캐시 끈 CSM)에서는 매 프레임 그린다.
   - 구현: `ShadowViewBatches::terrainLodBlock`이 그 caster의 LOD 블록 번호다(개정 646 전 이름은 `terrainLodView`)(GPU 기록이 블록 시작 = view × `LodCellCount`로 쓴다). 머티리얼 Wait로 뺀 caster는 서명에 넣지 않는다(준비되면 서명이 바뀌어 다시 그린다).
   - 그림자 캐시 서명: 나누는 view마다 지형 caster를 `ShadowStaticCaster{TerrainShadowCasterRowBit | 행, shapeFrame}`으로 그 view 정적 서명 끝에 붙인다(`TerrainShadowCasterRowBit = 0x8000'0000` — 캐시는 서명을 같음으로만 비교하고 행 번호로 장면을 색인하지 않는다, `RendererShadowCache.cpp`). shapeFrame = (행 값 revision << 40) | (heightmap 내용 revision << 8) | 그리는 LOD다. 행 값 revision은 테이블이 추가·갱신마다 올린다(제거·재추가에도 0으로 돌아가지 않는다 — 테이블 전체 counter).
@@ -331,7 +331,7 @@
   - 묶음마다 world 상자를 만들고 그 상자가 지나는 페이지를 단계마다 점유로 표시한다(`AppendTerrainVoxelBounds`·`MarkTerrainVoxelPages`). 단계마다 LOD와 넣는 행이 다르므로 clipmap은 메시 상자와 따로 단계별 페이지 표시를 받는다. 창이나 지형 행이 바뀐 단계만 다시 만든다.
   - 거친 LOD의 표면은 자기 묶음의 최소·최대 안에 있지 않다. LOD L의 정점 높이는 LOD 0 texel 2^L개 구간의 평균이고, 정점 자리는 subsection에 맞춰 늘어나 그 구간과 최대 2^L − 1칸 어긋난다. 그래서 한 점의 높이는 그 점에서 2^(L+1) − 1칸 안의 texel만으로 정해진다. 상자의 높이 범위는 그 거리까지의 이웃 묶음을 합친 것이다(LOD 0은 자기 묶음만). 평균과 정수 반올림은 범위를 넘지 않으므로 여유 값이 필요 없고 `mipToMipMaxDeltas`도 쓰지 않는다. LOD ≥ 4는 묶음 2^L ÷ 8개를 한 상자로 합친다.
 - **불투명도.** 새 엔진 compute `VoxelizeTerrainOpacityCompute`(`VoxelConeTracing/VoxelizeTerrain.rsf`)가 heightmap을 읽어 칸마다 삼각형 둘을 voxel화한다. 삼각형과 상자의 겹침 판정은 `Voxelize.rsf`의 함수를 공용 파일(`VoxelTriangle.rsh`)로 꺼내 같이 쓴다. 높이 복원 식도 정점 경로와 한 파일(`VertexInput/TerrainHeight.rsh`)이다. 칸의 대각선과 정점 texel은 공유 기하·`ComputeTerrainVertex`와 같다. 셰이더는 heightmap mip 하나를 정수 좌표 `Load`로 읽는다. 정점 단계의 `lodValue − mipBias` point 읽기와 같은 texel이어야 하고, GL ES의 BGRA 채널 순서도 정점 경로와 같은 함수로 푼다. CPU가 페이지 상자를 component local로 되돌려 겹치는 칸 범위만 보낸다(subsection마다 dispatch 하나). 칸 범위가 비면 dispatch가 없다.
-  - 이 셰이더가 없는 오래된 쿠킹이면 메시 voxel은 그대로 만들고 지형은 VoxelSun까지 함께 뺀다. 이유는 Error로 한 번 남긴다. 그림자만 남기면 voxel에 없는 지형이 바닥을 어둡게 하기 때문이다.
+  - 이 셰이더가 없는 오래된 쿠킹이면 메시 voxel은 그대로 만들고 지형은 VoxelSun까지 함께 뺀다. 이유는 Error로 한 번 남긴다. 그림자만 남기면 voxel에 없는 지형이 바닥을 어둡게 하기 때문이다. 주 화면에서 숨겼지만 그림자를 드리우는 지형과 물 지형은 다르다: voxel에는 없어도 VoxelSun에 그린다. 화면 그림자와 맞추는 것이고 메시도 같다.
 - **구멍·마스크.** 불투명도 compute는 머티리얼을 평가하지 않는다. 마스크 메시와 같이 뚫린 자리도 막힌 voxel이 된다. 동굴 입구 같은 큰 구멍은 간접광이 막히는 제한이 있다.
 - **재질.** 겹친 지형 행을 `BuildVoxelMaterialBatches`가 지형 묶음으로 붙이고 `MeshPass::VoxelMaterial`(이미 `Terrain`으로 컴파일된다)이 그린다. LOD 블록은 그 갱신의 단계 것이다. 지금 코드는 메시 번호가 하나도 없으면 재질 pass를 통째로 건너뛰므로(`voxelIndices` 검사), 조건을 "묶음이 있으면"으로 바꾸고 번호가 없으면 한 칸짜리 버퍼를 묶는다.
 - **바뀜 추적.** `VoxelConeTracingViewState`에 지형 행 상태(`TerrainVoxelRow`)를 둔다. voxel 결과를 바꾸는 값만 비교한다: 변환, 배치, heightmap 참조와 내용 번호, 단계마다 고른 LOD·머티리얼과 그 구조·값 번호, 넣는 단계인지. 행 revision은 그림자 설정처럼 voxel과 무관한 값에도 오르므로 쓰지 않는다. 달라지면 바뀐 단계에서만 옛 상자와 새 상자를 dirty로 둔다(머티리얼만 바뀌면 그 머티리얼을 쓰는 단계뿐이다). 지형은 늘 정적 층이다.
@@ -430,4 +430,7 @@
   - Renderer: `AppendTerrainVoxelPatches`(`TerrainVoxels.h`)가 페이지와 겹치는 칸 범위 `TerrainVoxelPatch`를 subsection마다 하나씩 만들고, `TerrainVoxelsGpu.h/.cpp`의 `AddVoxelizeTerrainPass`가 조각마다 dispatch한다. pass 순서는 brick 비우기, 지형, 메시다.
   - 태양 재주입: 준비된 행이 바뀌거나 지형 voxel이 dirty가 되면 `terrainShadowChanged`가 모든 단계의 태양 radiance를 다시 주입하게 한다.
   - 시험: `TerrainVoxelPatchTests.cpp`(조각의 voxel이 정점 셰이더가 그리는 메시의 voxel과 같음, 칸 범위와 mip, VoxelSun의 voxel LOD 블록).
-  - Sandbox: 장면 TV(`MaterialSceneTerrainVoxel.h/.cpp`). 지형만 있는 run은 세 단계의 opacity를 CPU 참조와 비교하고 재질 색과 법선을 본다. 바닥이 있는 run은 heightmap이 준비되기 전, 준비된 뒤, 지형 그림자를 끈 뒤의 바닥 radiance를 비교한다. 시험 머티리얼 `M_LitConstant`의 사용 대상에 `Terrain`을 더했다(TestContent를 다시 쿠킹해야 한다). 재질 pass의 GPU 시간은 빌드한 뒤 재서 적는다.
+  - Sandbox: 장면 TX(`MaterialSceneTerrainVoxel.h/.cpp`). 지형만 있는 run은 세 단계의 opacity를 CPU 참조와 비교하고 재질 색과 법선을 본다. 바닥이 있는 run은 heightmap이 준비되기 전, 준비된 뒤, 지형 그림자를 끈 뒤의 바닥 radiance를 비교한다. 시험 머티리얼 `M_LitConstant`의 사용 대상에 `Terrain`을 더했다(TestContent를 다시 쿠킹해야 한다). 재질 pass의 GPU 시간은 빌드한 뒤 재서 적는다. 값이 프레임마다 변하는 지형 머티리얼은 stale 페이지가 매 프레임 생겨 그 단계와 더 가까운 단계의 태양 radiance를 다시 주입하므로, 그 경우의 GPU 시간도 함께 잰다.
+- **TNR1d3 리뷰 반영(2026-12-22, 개정 648).** 엔진·셰이더 결함은 없었다.
+  - `TerrainVoxelLod`가 칸과 voxel 크기의 반올림 차이(상대 1e-9)를 같은 크기로 본다. 돌린 지형이 한 단계 고운 LOD를 고르지 않는다.
+  - Sandbox 장면 이름을 TV에서 TX로 바꿨다(TV는 52장의 장면이 이미 쓴다). 지형만 있는 run은 네 component가 heightmap 하나를 나눠 읽고 높이 묶음을 채운다. 재질 색 비율의 하한은 0.4다(계산값이 약 0.50이라 0.5로 두면 장치마다 갈린다).

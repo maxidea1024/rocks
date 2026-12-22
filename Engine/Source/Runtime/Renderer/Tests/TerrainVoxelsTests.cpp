@@ -252,6 +252,9 @@ TEST(TerrainVoxels_LodPerGroup) {
     CHECK(render::TerrainVoxelLod(1.0e9, 100.0, 5) == 5);
     CHECK(render::TerrainVoxelLod(400.0, 100.0, 0) == 0);
     CHECK(render::TerrainVoxelLod(400.0, 0.0, 3) == 3);
+    // 회전 변환의 반올림은 LOD를 바꾸지 않고, 실제로 큰 칸은 바꾼다.
+    CHECK(render::TerrainVoxelLod(200.0, 100.00000000000001, 5) == 1);
+    CHECK(render::TerrainVoxelLod(200.0, 100.001, 5) == 0);
 
     VoxelBench bench;
     REQUIRE(bench.ready);
