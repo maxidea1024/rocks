@@ -65,3 +65,4 @@
 - [3.57.D AU10f WaveTable f10(개정 169)](03.57d-Au10fWaveTable.ko.md)
 - [3.58 AU7e3 — 재생별 일시정지(개정 172)](03.58-Au7e3PlaybackPause.ko.md)
 - [3.59 AU10g — 지역화 대사와 자막(개정 184)](03.59-Au10gDialogueSubtitles.ko.md)
+- [3.60 AU10h — 사운드 준비와 에디터 미리듣기(개정 185)](03.60-Au10hEditorPreview.ko.md)
