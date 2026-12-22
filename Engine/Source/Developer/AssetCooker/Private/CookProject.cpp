@@ -2,6 +2,7 @@
 
 #include <AssetCooker/CookPassScope.h>
 #include <AssetCooker/CookProject.h>
+#include <AssetDatabase/DerivedAssetResolve.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/Algorithms.h>
 #include <Core/Build/BuildInfo.h>
@@ -739,6 +740,13 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
 
             return WriteReport(allocator, ReportInputsOf(request), result, root.View());
         }
+    }
+
+    // 저장 태그가 선언한 파생 에셋을 색인에 둔다(23.4절). 부분 쿠킹도 색인 전체를 푼다.
+    if (auto resolved = ResolveDerivedAssets(allocator, *request.index,
+                                             request.processors->DerivedGenerators(), {});
+        !resolved) {
+        return resolved;
     }
 
     CookTargetRequest targetRequest;

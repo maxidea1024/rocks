@@ -65,8 +65,8 @@ struct EditorPackageSetConfig {
     const ProjectLayout* layout = nullptr;
     // 저장이 그 파일 하나를 다시 읽어 갱신한다(Refresh).
     AssetIndex* index = nullptr;
-    // 저장의 Tags·Build 의존을 만드는 타입 hook 표다(빌림 — 저장에는 필수: null이면 Save가
-    // InvalidArgument. 태그가 필요 없는 host도 빈 표를 넘긴다).
+    // 저장의 Tags·Build 의존을 만드는 타입 hook 테이블이다(빌림 — 저장에는 필수: null이면 Save가
+    // InvalidArgument. 태그가 필요 없는 host도 빈 테이블을 넘긴다).
     const AssetTypeHookTable* hooks = nullptr;
     // 저장 Summary의 savedBy다(빈 값이면 build::CurrentEngineVersion() — 시험은 고정 값).
     EngineVersion writeEngineVersion{};
@@ -86,10 +86,6 @@ struct EditorPackageSetConfig {
     // 닫힘·자동 저장 사본 복원·다시 열기)로 열린 엔진 패키지도 저장되지 않는다. 엔진 콘텐츠를 쓰는
     // 도구(CLI 임포트·명령 모드)는 끈다.
     bool protectEngineContent = false;
-    // 색인의 가상 항목(파생 에셋)을 만드는 생성기다(빌림 — 집합보다 오래 산다. Docs/Design/
-    // AssetSystem 23.6절). 쿠킹과 에디터 소스가 준다. null이면 가상 항목의 Open은
-    // PermissionDenied다.
-    const DerivedAssetGeneratorTable* derivedGenerators = nullptr;
 };
 
 // 열기·저장 경고 종류다.
@@ -109,12 +105,12 @@ enum class EditorWarningKind : uint8 {
     // 해석: 색인에 없는 논리 경로를 별칭으로 풀었다(진단 AliasResolved, asset = 대상, text = 옛
     // 경로 — 7.1절 17 A2e1).
     AliasResolved,
-    // 해석: 별칭 표를 읽지 못해 색인에 없는 경로를 풀지 못했다(진단 = 별칭 표 진단 — 대입은 따로
-    // Unresolved로 실패한다).
+    // 해석: 별칭 테이블을 읽지 못해 색인에 없는 경로를 풀지 못했다(진단 = 별칭 테이블 진단 — 대입은
+    // 따로 Unresolved로 실패한다).
     AliasTableUnreadable,
-    // 이동: OS 이동이 실패해 먼저 쓴 별칭 표를 되돌리려 했지만 되돌리지 못했다(진단 None과 그 오류
-    // — 별칭 표에 옮기지 못한 옛 경로가 남는다, 해석은 색인을 먼저 보므로 해롭지 않다 — 7.1절 17
-    // A2e2).
+    // 이동: OS 이동이 실패해 먼저 쓴 별칭 테이블을 되돌리려 했지만 되돌리지 못했다(진단 None과 그
+    // 오류 — 별칭 테이블에 옮기지 못한 옛 경로가 남는다, 해석은 색인을 먼저 보므로 해롭지 않다
+    // — 7.1절 17 A2e2).
     AliasNotRestored,
     // 삭제: 지운 에셋을 가리키던 별칭을 지웠다(진단 None, asset = 지운 에셋, text = 별칭 경로 —
     // 7.1절 17 A2e3).
@@ -180,7 +176,7 @@ struct EditorSaveOptions {
 enum class EditorFileCheck : uint8 {
     // 지문이 열 때(마지막 저장 때)와 같다.
     Same,
-    // 지문이 다르거나 헤더·섹션 표가 깨졌다(저장은 ExternalModification). missing 표지가 있는데
+    // 지문이 다르거나 헤더·섹션 테이블이 깨졌다(저장은 ExternalModification). missing 마커가 있는데
     // 파일이 다시 생긴 것도 여기다.
     Modified,
     // 파일이 없다.
@@ -194,7 +190,7 @@ enum class EditorFileCheck : uint8 {
 //
 // 계약: transaction을 끝내지 않는다(Commit·Rollback은 Create가 한다). 같은 트랜잭션에 하위 객체를
 // 만들 수 있고 같은 집합의 다른 패키지를 열 수 있다(Open — 참조 해석). 그 안의 Create·Save는
-// Busy다(경로·id 판정과 표 자리가 바깥 만들기와 엇갈린다). 실패를 돌려주면 Create가 트랜잭션을
+// Busy다(경로·id 판정과 테이블 자리가 바깥 만들기와 엇갈린다). 실패를 돌려주면 Create가 트랜잭션을
 // 되돌리고 그 오류로 실패한다(자세한 진단은 구현이 따로 남긴다).
 //
 // 사용 예:
@@ -250,7 +246,7 @@ struct EditorPackageInfo {
     // fileName·logicalPath의 마운트다(Docs/Design/AssetSystem 4.7절 — 저장한 패키지는 logicalPath가
     // 비므로 따로 둔다. 열 때 색인 항목, 만들 때 경로, 저장 때 대상의 마운트).
     AssetMount mount = AssetMount::Game;
-    // 열 때 읽은 헤더 + 섹션 표 지문이다(저장의 외부 변경 판정 — 5.5절 1).
+    // 열 때 읽은 헤더 + 섹션 테이블 지문이다(저장의 외부 변경 판정 — 5.5절 1).
     PackageFingerprint fingerprint{};
     // 더 새 타입·커스텀 버전·섹션, 다른 스키마·더 새 버전 ImportRecord로 읽기 전용이다.
     bool readOnly = false;
@@ -323,7 +319,7 @@ private:
     bool ready_ = false;
 };
 
-// 열린 패키지 사이 강한 간선 표의 키다(소유 패키지 → 대상 패키지 — 7.1절 17 A2e3).
+// 열린 패키지 사이 강한 간선 테이블의 키다(소유 패키지 → 대상 패키지 — 7.1절 17 A2e3).
 struct EditorEdgeKey {
     ObjectHandle owner{};
     ObjectHandle target{};
@@ -340,7 +336,7 @@ struct Hash<EditorEdgeKey> {
 
 class ROCKS_ASSETDATABASE_API EditorPackageSet final : public PackageImportResolver {
 public:
-    // allocator는 집합보다 오래 산다(Registry·표·bulk raw byte가 쓴다).
+    // allocator는 집합보다 오래 산다(Registry·테이블·bulk raw byte가 쓴다).
     EditorPackageSet(Allocator& allocator, const EditorPackageSetConfig& config) noexcept;
     // 열린 패키지를 모두 놓고 Registry를 파괴한다(소유 스레드에서).
     ~EditorPackageSet();
@@ -372,9 +368,9 @@ public:
     //
     // id가 색인의 가상 항목(파생 에셋)이면 파일을 읽는 대신 생성기가 만든다(Docs/Design/AssetSystem
     // 23.6절). 의존을 먼저 열고, 어디서 실패하든 이번에 연 패키지를 모두 닫고 이번 호출의 경고를
-    // 되돌린다. 오류: 설정에 생성기 테이블이 없음 PermissionDenied, 테이블에 그 생성기가 없음
-    // UnsupportedVersion / NotFound, 색인에 없는 의존 MissingDependency / NotFound, 그 밖의 의존
-    // 열기 실패는 그 진단, 생성기의 오류(진단 None).
+    // 되돌린다. 오류: 생성기 테이블이 없음(SetDerivedGenerators) PermissionDenied, 테이블에 그
+    // 생성기가 없음 UnsupportedVersion / NotFound, 색인에 없는 의존 MissingDependency / NotFound,
+    // 그 밖의 의존 열기 실패는 그 진단, 생성기의 오류(진단 None).
     Result<ObjectHandle> Open(AssetId id, Array<EditorWarning>* warnings = nullptr,
                               AssetDiagnostic* failure = nullptr) noexcept;
     // 논리 경로로 연다(색인 FindByPath — 같은 경로 키 둘은 DuplicatePath / AlreadyExists, 없음은
@@ -399,6 +395,16 @@ public:
                                 AssetDiagnostic* failure = nullptr,
                                 EditorAssetInitializer* initializer = nullptr) noexcept;
 
+    // 색인의 가상 항목(파생 에셋)을 만드는 생성기를 정하고 앞의 것을 돌려준다(빌림 —
+    // Docs/Design/AssetSystem 23.6절). null이면 가상 항목의 Open은 PermissionDenied이고, 처음 값이
+    // null이다. CookPackages가 도는 동안 처리기 테이블의 생성기를 걸고 끝나면 되돌린다.
+    const DerivedAssetGeneratorTable*
+    SetDerivedGenerators(const DerivedAssetGeneratorTable* generators) noexcept {
+        const DerivedAssetGeneratorTable* previous = derivedGenerators_;
+        derivedGenerators_ = generators;
+        return previous;
+    }
+
     // 열린 패키지가 바뀌었음을 알린다(세대를 올리고 dirty를 켠다). 오류: 열리지 않음 NotFound.
     Result<void> MarkDirty(AssetId id) noexcept;
 
@@ -412,9 +418,9 @@ public:
     Result<void> SetDirty(AssetId id, bool dirty) noexcept;
 
     // 열린 패키지 파일을 디스크와 대조한다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.6절 —
-    // 셸이 창 활성화·저장 앞에 부른다). 헤더 + 섹션 표 지문만 읽고 저장의 외부 변경 판정과 같은
+    // 셸이 창 활성화·저장 앞에 부른다). 헤더 + 섹션 테이블 지문만 읽고 저장의 외부 변경 판정과 같은
     // 비교를 쓴다. 새 패키지는 NotSaved(디스크를 보지 않는다), 파일이 없으면 Missing, 지문이 같으면
-    // Same, 다르거나 헤더가 깨졌으면 Modified, missing 표지가 있는데 파일이 있으면 Modified다.
+    // Same, 다르거나 헤더가 깨졌으면 Modified, missing 마커가 있는데 파일이 있으면 Modified다.
     // 집합과 파일을 바꾸지 않는다. 오류: 열리지 않음 NotFound, 대상 열기·읽기의 IO 실패는 그
     // 오류(판정하지 않는다), 할당 실패 OutOfMemory.
     //
@@ -424,10 +430,10 @@ public:
     //   (void)set.MarkMissing(heroId); }
     Result<EditorFileCheck> CheckFile(AssetId id) const noexcept;
 
-    // 파일이 사라진 패키지를 표시한다(19.6절): missing 표지를 켜고 dirty로 둔다(세대를 올린다).
-    // unsaved로 바꾸지 않는다 — 다음 저장이 같은 파일 이름으로 새로 써서 색인·참조 표가 이어진다.
-    // 파일이 실제로 없는지는 보지 않는다(저장이 대상을 다시 본다). 오류: 열리지 않음 NotFound, 새
-    // 패키지(파일이 원래 없다) InvalidArgument.
+    // 파일이 사라진 패키지를 표시한다(19.6절): missing 마커를 켜고 dirty로 둔다(세대를 올린다).
+    // unsaved로 바꾸지 않는다 — 다음 저장이 같은 파일 이름으로 새로 써서 색인·참조 테이블이
+    // 이어진다. 파일이 실제로 없는지는 보지 않는다(저장이 대상을 다시 본다). 오류: 열리지 않음
+    // NotFound, 새 패키지(파일이 원래 없다) InvalidArgument.
     //
     // 사용 예: 위 CheckFile.
     Result<void> MarkMissing(AssetId id) noexcept;
@@ -471,12 +477,12 @@ public:
     //   (void)set.UnstageBulk(levelId, body.Value());
     Result<void> UnstageBulk(AssetId id, const BulkDataRef& ref) noexcept;
 
-    // 열린 패키지 id의 대표 에셋에 저장 산출물 필드(ReadOnly — 레벨 본문 ref·지문 표·의존 표)를
-    // 쓴다(3.2절 6). write는 Registry·소유 문맥·대표 에셋 handle을 받아 값은 ResolveForWrite로,
-    // 참조 필드는 Registry 참조 API(AssignReferences 등)로 쓴다. 편집 기록·변경 통지를 만들지
-    // 않는다 (저장 산출물이다 — 레벨 편집 undo는 World 쪽 Transaction이다). 성공하면 dirty를 켠다.
-    // 오류: 열리지 않음 NotFound, 대표 에셋 조회 오류, write의 오류(그때 dirty를 켜지 않는다 —
-    // write가 일부를 썼으면 호출자가 되돌린다).
+    // 열린 패키지 id의 대표 에셋에 저장 산출물 필드(ReadOnly — 레벨 본문 ref·지문 테이블·의존
+    // 테이블)를 쓴다(3.2절 6). write는 Registry·소유 문맥·대표 에셋 handle을 받아 값은
+    // ResolveForWrite로, 참조 필드는 Registry 참조 API(AssignReferences 등)로 쓴다. 편집 기록·변경
+    // 통지를 만들지 않는다 (저장 산출물이다 — 레벨 편집 undo는 World 쪽 Transaction이다). 성공하면
+    // dirty를 켠다. 오류: 열리지 않음 NotFound, 대표 에셋 조회 오류, write의 오류(그때 dirty를 켜지
+    // 않는다 — write가 일부를 썼으면 호출자가 되돌린다).
     //
     // 사용 예:
     //   auto written = set.WriteSaveFields(levelId, &WriteLevelFields, &fields);
@@ -488,7 +494,7 @@ public:
     // 열린 패키지를 저장한다(5.5절 1–8, 7.1절 15 A2c2b). lock은 이 프로젝트의 잡은 쓰기 잠금이다.
     // warnings가 있으면 경고를 붙인다(DroppedUnresolvedImport·NotDurable·OrphanNotDeleted).
     //
-    // 오류(failure 진단 — 앞에서 걸리면 아무것도 쓰지 않는다): Initialize 전·hook 표 없음·이
+    // 오류(failure 진단 — 앞에서 걸리면 아무것도 쓰지 않는다): Initialize 전·hook 테이블 없음·이
     // 프로젝트의 잡은 잠금이 아님 InvalidArgument, 열리지 않음 NotFound, 읽기 전용 NewerVersion /
     // Unsupported, 미해결 import가 있는데 dropUnresolved가 아님 MissingDependency /
     // InvalidArgument(related = 첫 대상), 새 패키지의 대상이 이미 있거나 색인에 같은 경로 키
@@ -510,7 +516,7 @@ public:
     // 그대로다. 잠금은 받지 않는다. fields가 있으면 hook·직렬화 전에 대표 에셋에 저장 필드를 쓰고
     // 뒤에 되돌린다(EditorCopyFields). warnings가 있으면 NotDurable·OrphanNotDeleted 경고를 붙인다.
     //
-    // 오류(failure 진단 — 앞에서 걸리면 아무것도 쓰지 않는다): Initialize 전·hook 표 없음
+    // 오류(failure 진단 — 앞에서 걸리면 아무것도 쓰지 않는다): Initialize 전·hook 테이블 없음
     // InvalidArgument, 빈 경로·'/' 없는 경로·어느 마운트든 Content 아래 경로(byte 비교) InvalidPath
     // / InvalidArgument, Create 초기화 안 Busy, 열리지 않음 NotFound, 읽기 전용 NewerVersion /
     // Unsupported, 미해결 import MissingDependency / InvalidArgument(related = 첫 대상), 원래
@@ -559,7 +565,7 @@ public:
     // hook에는 저장할 id로 newId를 준다. 쓰기는 저장과 같은 길(임시 → 재검증 → Replace → 색인
     // Refresh)이다. 별칭 점유는 보지 않는다(서비스가 본다).
     //
-    // 오류(failure 진단 — 앞에서 걸리면 아무것도 쓰지 않는다): Initialize 전·hook 표 없음·잠금
+    // 오류(failure 진단 — 앞에서 걸리면 아무것도 쓰지 않는다): Initialize 전·hook 테이블 없음·잠금
     // 아님·newId null InvalidArgument, Create 초기화 안 Busy, 원본이 열리지 않음 NotFound, newId가
     // 열려 있거나 색인에 있음 DuplicateAssetId / AlreadyExists, 읽기 전용 NewerVersion /
     // Unsupported, 미해결 import MissingDependency / InvalidArgument(related = 첫 대상), 대상
@@ -572,13 +578,13 @@ public:
         return Duplicate(source, target, newId, {}, lock, warnings, failure);
     }
 
-    // 위 Duplicate에 참조 바꾸기 표 remap(7.1절 26 A2k — PackageWriteOptions::referenceRemap 규칙,
-    // 함께 복사한 에셋을 가리키는 import·Soft 값을 사본 id로)을 더한 것이다. remap 규칙 위반은
-    // writer의 InvalidArgument다(진단 None). 다른 검사·오류는 같다.
+    // 위 Duplicate에 참조 바꾸기 테이블 remap(7.1절 26 A2k — PackageWriteOptions::referenceRemap
+    // 규칙, 함께 복사한 에셋을 가리키는 import·Soft 값을 사본 id로)을 더한 것이다. remap 규칙
+    // 위반은 writer의 InvalidArgument다(진단 None). 다른 검사·오류는 같다.
     //
     // group은 묶음 복제 문맥이다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G4 — null이면
-    // 묶음 없음). 복제 hook 문맥에 넘기고(값 그래프 본문·override payload의 Soft 값이 묶음 표를
-    // 따른다), remap은 group 표와 같고 newId는 그 표의 source 사본 id여야 한다(다르면
+    // 묶음 없음). 복제 hook 문맥에 넘기고(값 그래프 본문·override payload의 Soft 값이 묶음 테이블을
+    // 따른다), remap은 group 테이블과 같고 newId는 그 테이블의 source 사본 id여야 한다(다르면
     // InvalidArgument와 Error 로그, 진단 None). 묶음이 없으면 값 그래프 사본이 함께 복사한 에셋을
     // 가리킬 때 Unsupported(진단 related = 그 사본 id)다. 묶음이 있으면 집합은 거부하지 않고
     // 복사하는 대표의 복제 hook이 판정한다(prefab 중첩·레벨 배치·다른 레벨 값은 묶음 기록으로
@@ -606,9 +612,9 @@ public:
     //   auto made = AssetId::TryNew();
     //   if (made) { auto fixed = set.FixDuplicateId("Copies/Hero2.rasset", made.Value(), lock); }
     //
-    // 오류(failure 진단 — 앞에서 걸리면 아무것도 바꾸지 않는다): Initialize 전·hook 표 없음·잠금
-    // 아님·newId null InvalidArgument, Create 초기화 안 Busy, 색인에 그 파일 항목이 없음 NotFound,
-    // 같은 id 둘이 아님 InvalidArgument, 그 id가 열려 있음 Busy, 읽기 전용 NewerVersion /
+    // 오류(failure 진단 — 앞에서 걸리면 아무것도 바꾸지 않는다): Initialize 전·hook 테이블
+    // 없음·잠금 아님·newId null InvalidArgument, Create 초기화 안 Busy, 색인에 그 파일 항목이 없음
+    // NotFound, 같은 id 둘이 아님 InvalidArgument, 그 id가 열려 있음 Busy, 읽기 전용 NewerVersion /
     // Unsupported, newId가 열려 있거나 색인에 있음 DuplicateAssetId / AlreadyExists, 열기의 오류,
     // 미해결 import MissingDependency / InvalidArgument, hook·쓰기·IO·재검증의 오류(저장과 같다),
     // 닫기의 Discard 오류(임시 파일을 지운다), 할당 실패. 열기 뒤 실패면 이번에 연 패키지를 닫는다.
@@ -638,7 +644,7 @@ public:
     // 동안만 쓴다. warnings·failure는 null일 수 있다(warnings가 있으면 저장과 hook의 경고를
     // 붙인다).
     //
-    // 오류(failure 진단 — 앞에서 걸리면 아무것도 쓰지 않는다): Initialize 전·hook 표 없음·잠금
+    // 오류(failure 진단 — 앞에서 걸리면 아무것도 쓰지 않는다): Initialize 전·hook 테이블 없음·잠금
     // 아님·null id·빈·꼴이 아닌 chosen InvalidArgument, Create 초기화 안 Busy, 그 id가 열려 있음
     // Busy(메모리 값이 옛 id로 남아 다음 저장이 되돌린다 — 호스트가 먼저 닫는다), 열기의 오류(같은
     // id 파일이 둘이면 DuplicateAssetId / AlreadyExists), `/Engine` 엔진 쓰기 잠금을 못 잡음(Busy
@@ -655,7 +661,7 @@ public:
     const EditorPackageInfo* Find(AssetId id) const noexcept;
 
     // Package 객체 handle의 열린 패키지 정보다(없으면 null — 다른 객체·닫힌 패키지). 편집마다
-    // 부르므로 handle 표로 찾는다(19장 19.3절 PackageOf). 다음 Open까지 유효하다.
+    // 부르므로 handle 테이블로 찾는다(19장 19.3절 PackageOf). 다음 Open까지 유효하다.
     //
     // 사용 예(객체의 패키지 id):
     //   auto outermost = set.Registry().GetOutermost(set.Access(), object);
@@ -679,20 +685,20 @@ public:
     void RemoveOverridesUnder(ObjectHandle object, const OverrideSet& prefixes) noexcept;
     // object의 override 집합이다(없으면 null — 객체의 패키지가 닫히면 무효).
     const OverrideSet* FindOverrides(ObjectHandle object) const noexcept;
-    // object(열린 패키지 asset의 대표 에셋)의 설정을 정규화한다(타입 hook 표의 정규화 hook —
+    // object(열린 패키지 asset의 대표 에셋)의 설정을 정규화한다(타입 hook 테이블의 정규화 hook —
     // Docs/Design/AssetSystem 12.12절, UE ValidateSettingsAfterImportOrEdit). assignedFields는 이번
-    // 명령이 대입·되돌린 최상위 필드 이름이다. hook 표가 없거나 그 타입에 hook이 없으면 아무것도
-    // 하지 않는다. 오류: 타입 조회 오류, hook의 오류.
+    // 명령이 대입·되돌린 최상위 필드 이름이다. hook 테이블이 없거나 그 타입에 hook이 없으면
+    // 아무것도 하지 않는다. 오류: 타입 조회 오류, hook의 오류.
     Result<void> NormalizeSettings(ObjectHandle object, AssetId asset,
                                    Span<const StringView> assignedFields) noexcept;
-    // object(열린 패키지 asset의 대표 에셋)의 원본을 묶음 필드에서 다시 만든다(타입 hook 표의 원본
-    // 재구성 hook — 12.14절 A5j2, UE UpdateSourceFromSourceTextures). 묶음 원소의 bulk는 그 원소가
-    // 속한 열린 패키지에서 읽고 새 원본은 asset 패키지의 저장 전 bulk로 더한다. 정규화보다 먼저
-    // 부른다. hook 표가 없거나 hook이 없으면 아무것도 하지 않는다. 경고는 warnings(있으면)에
-    // SourceRebuildWarning으로 붙는다. cause·changed는 sink의 Cause·ChangedSource다(changed는
-    // Propagate일 때 재임포트한 원소). rebuilt가 있으면 hook이 원본을 실제로 다시 썼는지를 둔다
-    // (sink MarkRebuilt). 오류: asset이 열려 있지 않음 NotFound, 타입 조회 오류, hook의 오류(진단은
-    // failure).
+    // object(열린 패키지 asset의 대표 에셋)의 원본을 묶음 필드에서 다시 만든다(타입 hook 테이블의
+    // 원본 재구성 hook — 12.14절 A5j2, UE UpdateSourceFromSourceTextures). 묶음 원소의 bulk는 그
+    // 원소가 속한 열린 패키지에서 읽고 새 원본은 asset 패키지의 저장 전 bulk로 더한다. 정규화보다
+    // 먼저 부른다. hook 테이블이 없거나 hook이 없으면 아무것도 하지 않는다. 경고는
+    // warnings(있으면)에 SourceRebuildWarning으로 붙는다. cause·changed는 sink의
+    // Cause·ChangedSource다(changed는 Propagate일 때 재임포트한 원소). rebuilt가 있으면 hook이
+    // 원본을 실제로 다시 썼는지를 둔다 (sink MarkRebuilt). 오류: asset이 열려 있지 않음 NotFound,
+    // 타입 조회 오류, hook의 오류(진단은 failure).
     Result<void> RebuildSource(ObjectHandle object, AssetId asset,
                                Span<const StringView> assignedFields, AssetSourceRebuildCause cause,
                                ObjectHandle changed, Array<EditorWarning>* warnings,
@@ -727,17 +733,17 @@ public:
     Result<void> BeginEngineWrite() noexcept;
     void EndEngineWrite() noexcept;
 
-    // 엔진 쓰기 구간의 잠금이다(구간 밖이면 쥐지 않은 잠금 — 엔진 별칭 표 쓰기의 확인에 쓴다).
+    // 엔진 쓰기 구간의 잠금이다(구간 밖이면 쥐지 않은 잠금 — 엔진 별칭 테이블 쓰기의 확인에 쓴다).
     const AssetDatabaseLock& EngineWriteLock() const noexcept {
         return engineLock_;
     }
 
-    // 관찰자에 쌓인 패키지 사이 강한 간선 변화를 간선 표에 적용한다(7.1절 17 A2e3). 묶음을 쌍별로
-    // 합친 뒤 표 용량을 먼저 잡고 무할당으로 적용한다. Open(새 패키지)·Create·Save·Close가 시작할
-    // 때 부르므로(실패하면 그 호출이 아무것도 바꾸지 않고 그 오류) 관찰자는 그 호출 사이의 편집만
-    // 쌓는다(키 상한 observerMaxKeys) — 편집만 오래 하는 host는 직접 불러도 된다. 오류: Initialize
-    // 전 InvalidArgument, TakeChanges의 오류, 할당 실패(꺼낸 묶음을 쥔 채 다음 호출이 다시 적용한다
-    // — 잃지 않는다).
+    // 관찰자에 쌓인 패키지 사이 강한 간선 변화를 간선 테이블에 적용한다(7.1절 17 A2e3). 묶음을
+    // 쌍별로 합친 뒤 테이블 용량을 먼저 잡고 무할당으로 적용한다. Open(새
+    // 패키지)·Create·Save·Close가 시작할 때 부르므로(실패하면 그 호출이 아무것도 바꾸지 않고 그
+    // 오류) 관찰자는 그 호출 사이의 편집만 쌓는다(키 상한 observerMaxKeys) — 편집만 오래 하는
+    // host는 직접 불러도 된다. 오류: Initialize 전 InvalidArgument, TakeChanges의 오류, 할당
+    // 실패(꺼낸 묶음을 쥔 채 다음 호출이 다시 적용한다 — 잃지 않는다).
     Result<void> SyncReferences() noexcept;
 
     // 다른 열린 패키지에서 id 패키지의 객체로 들어오는 강한 참조 다중도 합이다(SyncReferences
@@ -761,7 +767,7 @@ public:
     Result<void> Referencers(AssetId id, Array<AssetId>& out) noexcept;
 
     // 열린 패키지를 닫는다(7.1절 17 A2e3 — 삭제): 그 패키지를 Discard하고(되돌릴 수 없다 —
-    // 저장하지 않은 편집도 버린다) 파일 캐시 핸들을 닫고 표에서 뺀다. 오류(failure 진단):
+    // 저장하지 않은 편집도 버린다) 파일 캐시 핸들을 닫고 테이블에서 뺀다. 오류(failure 진단):
     // Initialize 전 InvalidArgument, Create의 초기화 안 Busy, 열리지 않음 NotFound(진단 None), 다른
     // 열린 패키지가 참조함 ReferencedBy / Busy(related = 첫 참조자 — 끊긴 참조가 남지 않게, 그
     // 패키지를 먼저 닫거나 참조를 고친다), SyncReferences·Discard의 오류(진단 None — 아무것도
@@ -816,7 +822,8 @@ public:
         return config_.index;
     }
 
-    // 설정의 타입 hook 표다(없으면 null — 쿠킹 실행기가 쓰기 검사를 만든다, LevelPackage 4.3절).
+    // 설정의 타입 hook 테이블이다(없으면 null — 쿠킹 실행기가 쓰기 검사를 만든다,
+    // LevelPackage 4.3절).
     const AssetTypeHookTable* Hooks() const noexcept {
         return config_.hooks;
     }
@@ -848,7 +855,7 @@ public:
 private:
     struct Pending;
 
-    // 사본으로 열기(OpenFromCopy)의 루트 원천이다: 읽을 사본 경로와 정보에 둘 원래 파일
+    // 사본으로 열기(OpenFromCopy)의 루트 소스이다: 읽을 사본 경로와 정보에 둘 원래 파일
     // 이름·마운트· 지문(새 패키지는 unsaved와 논리 경로).
     struct CopySource {
         StringView path;
@@ -868,9 +875,9 @@ private:
     // 색인의 가상 항목 entry를 만들어 연다(Open의 설명 — EditorPackageDerived.cpp).
     Result<ObjectHandle> OpenDerived(const AssetIndexEntry& entry, Array<EditorWarning>* warnings,
                                      AssetDiagnostic* failure) noexcept;
-    // 파일에서 읽지 않은 새 패키지를 공개하고 표에 넣는다(Create·OpenDerived 공용). info.id를 뺀
-    // package·store 칸은 여기서 채운다. 실패하면 아무것도 공개하지 않는다(transaction은 부른 쪽이
-    // 되돌린다).
+    // 파일에서 읽지 않은 새 패키지를 공개하고 테이블에 넣는다(Create·OpenDerived 공용). info.id를
+    // 뺀 package·store 칸은 여기서 채운다. 실패하면 아무것도 공개하지 않는다(transaction은 부른
+    // 쪽이 되돌린다).
     Result<void> PublishNew(ConstructionContext& transaction, ObjectHandle package,
                             EditorPackageInfo&& info) noexcept;
     // 열린 저장된 패키지의 캐시 핸들 경로(Content/fileName — 저장하지 않은 새 패키지는 빈
@@ -879,7 +886,7 @@ private:
     // before에 없는 열린 패키지를 모두 닫는다(CloseOpened 본문). guarded면 닫기 guard에 묻고
     // 알린다(공개 경로) — 한 호출 안의 되돌리기 닫기는 묻지 않는다.
     Result<void> CloseNotIn(Span<const AssetId> before, bool guarded) noexcept;
-    // 열린 패키지 at을 Discard하고 캐시 핸들(cachePath — 비면 없음)을 닫고 표에서 뺀다.
+    // 열린 패키지 at을 Discard하고 캐시 핸들(cachePath — 비면 없음)을 닫고 테이블에서 뺀다.
     Result<void> DiscardOpen(usize at, StringView cachePath) noexcept;
     // before(id 순)에 없는 열린 패키지마다 원본 재구성 hook을 까닭 Open으로 부른다(A5j2c — Open의
     // 설명). 오류: hook·RebuildSource의 오류(진단은 failure — hook이 진단을 남기지 않았으면 None과
@@ -896,9 +903,9 @@ private:
         Span<const uint8> importRecord{};
         bool closeSource = false;
         Span<const AssetId> openedBefore{};
-        // 참조 바꾸기 표다(A2k — 비면 바꾸지 않는다).
+        // 참조 바꾸기 테이블이다(A2k — 비면 바꾸지 않는다).
         Span<const PackageAssetRemap> remap{};
-        // 묶음 복제 문맥이다(null이면 묶음 없음 — remap과 같은 표).
+        // 묶음 복제 문맥이다(null이면 묶음 없음 — remap과 같은 테이블).
         AssetDuplicateGroup* group = nullptr;
     };
     Result<void> PlanSave(EditorPackageInfo& info, const EditorSaveOptions& options, SavePlan& plan,
@@ -907,8 +914,9 @@ private:
     // 대조한다(CheckFile과 저장의 외부 변경 판정 공용). 오류: 대상 열기·지문 읽기의 IO 실패·할당
     // 실패.
     Result<EditorFileCheck> ProbeFile(const EditorPackageInfo& info, String& target) const noexcept;
-    // 절대 경로 path 패키지 파일의 헤더 + 섹션 표 지문을 out에 읽는다: 없으면 Missing, 헤더·표가
-    // 깨졌으면 Modified(out 그대로), 읽었으면 Same. 오류: 열기·읽기의 IO 실패, 할당 실패.
+    // 절대 경로 path 패키지 파일의 헤더 + 섹션 테이블 지문을 out에 읽는다: 없으면 Missing,
+    // 헤더·테이블이 깨졌으면 Modified(out 그대로), 읽었으면 Same. 오류: 열기·읽기의 IO 실패, 할당
+    // 실패.
     Result<EditorFileCheck> ReadFileFingerprint(StringView path,
                                                 PackageFingerprint& out) const noexcept;
     // 파일이 있는 패키지에 아직 읽지 않은 bulk가 있고 파일이 열 때와 다르면(사라짐·바뀜) LostBulk /
@@ -923,7 +931,7 @@ private:
     // 대표 에셋 타입 hook의 Tags·Build 의존과 importOwner를 plan에 모은다(asset은 저장할 id — hook
     // 문맥에 준다). Tags에는 bundle 태그(A4e2b)와, importRecord(이번에 쓸 기록 byte — self =
     // asset)가 소유 기록이면 그 임포터 태그(A2f3a)도 더한다. 에셋 id 값 태그는 info.id를 asset으로,
-    // remap(복제 쓰기의 참조 바꾸기 표 — 복제가 아니면 비운다)의 id를 사본 id로 바꾼다.
+    // remap(복제 쓰기의 참조 바꾸기 테이블 — 복제가 아니면 비운다)의 id를 사본 id로 바꾼다.
     Result<void> PlanHookOutputs(const EditorPackageInfo& info, AssetId asset,
                                  Span<const PackageDependencyEntry> importOwner,
                                  Span<const uint8> importRecord,
@@ -949,18 +957,20 @@ private:
 
     Allocator* allocator_;
     EditorPackageSetConfig config_;
+    // 파생 에셋 생성기다(SetDerivedGenerators — 없으면 null).
+    const DerivedAssetGeneratorTable* derivedGenerators_ = nullptr;
     UniquePtr<ReferenceObserver> observer_;
     UniquePtr<PackageFileCache> cache_;
     UniquePtr<ObjectRegistry> registry_;
     // 열린 패키지 정보(id 순)와 그 RootRef(같은 순서)다.
     Array<EditorPackageInfo> open_;
     Array<RootRef<Object>> roots_;
-    // Package handle → id 표다(FindByPackage — open_과 함께 넣고 뺀다).
+    // Package handle → id 테이블이다(FindByPackage — open_과 함께 넣고 뺀다).
     HashMap<ObjectHandle, AssetId> packageIds_;
     // 엔진 쓰기 구간의 잠금과 깊이다(BeginEngineWrite).
     AssetDatabaseLock engineLock_;
     uint32 engineWriteDepth_ = 0;
-    // 패키지 사이 강한 간선 다중도 표와 꺼냈지만 아직 적용하지 못한 관찰자 묶음이다.
+    // 패키지 사이 강한 간선 다중도 테이블과 꺼냈지만 아직 적용하지 못한 관찰자 묶음이다.
     HashMap<EditorEdgeKey, int64> edges_;
     Array<ReferenceEdgeDelta> pendingEdges_;
     // Create의 초기화나 파생 에셋의 생성기를 부르는 동안이다(그 안의 Create·Save는 Busy).

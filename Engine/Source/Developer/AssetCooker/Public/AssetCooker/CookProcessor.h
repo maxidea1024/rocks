@@ -3,6 +3,7 @@
 #include <AssetCooker/CookConfig.h>
 #include <AssetCooker/CookTargets.h>
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/DerivedAssetGeneratorTable.h>
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetKey.h>
 #include <AssetRuntime/AssetTypeHooks.h>
@@ -90,6 +91,11 @@ struct CookContext {
     Allocator* scratch = nullptr;
     // 의존 패키지 열기다(MAS7 — null이면 처리기는 Build 의존을 열 수 없다).
     CookDependencyOpener* dependencies = nullptr;
+    // 이 대상이 저장 태그로 선언한 파생 에셋의 id다(id 순 — Docs/Design/AssetSystem 23.5절). 선언을
+    // 받는 타입의 처리기는 dependencies->Open으로 열어 그 대표 에셋을 쿠킹 패키지의 참조 필드에
+    // 넣는다. 하나라도 쿠킹 패키지의 Hard 의존이 되지 않으면 실행기가 MissingDependency로
+    // 실패시킨다.
+    Span<const AssetId> derivedAssets{};
     // 쓰기의 Soft 참조 값 검사다(Docs/Design/LevelPackage 4.3절 — 레벨 패키지 안 객체 경로 거부,
     // 실행기가 색인과 hook 테이블로 채운다). null이면 보지 않는다. 기본 쓰기(WriteCookedPackage)가
     // writer 옵션으로 넘긴다.
@@ -248,6 +254,17 @@ public:
         return index < entries_.Size() ? *entries_[index].processor : *fallback_;
     }
 
+    // 파생 에셋 생성기를 등록한다(빌림 — 테이블보다 오래 산다. Docs/Design/AssetSystem 23.3절).
+    // 오류: 이름 규칙 위반 InvalidArgument, 같은 이름 AlreadyExists, 할당 실패.
+    Result<void> AddDerivedGenerator(const DerivedAssetGenerator& generator) noexcept {
+        return derivedGenerators_.Add(generator);
+    }
+
+    // 등록한 파생 에셋 생성기다(색인 풀기 ResolveDerivedAssets와 패키지 집합의 설정에 준다).
+    const DerivedAssetGeneratorTable& DerivedGenerators() const noexcept {
+        return derivedGenerators_;
+    }
+
     // 테이블이 타입을 조회하는 등록소다(처리기 등록 함수가 처리기에 건다 — 생성 때 등록소를 모르는
     // 처리기).
     TypeRegistry& Types() const noexcept {
@@ -263,6 +280,7 @@ private:
     TypeRegistry* types_;
     const CookProcessor* fallback_;
     Array<Entry> entries_;
+    DerivedAssetGeneratorTable derivedGenerators_;
 };
 
 } // namespace rocks

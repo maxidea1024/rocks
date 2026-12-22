@@ -29,7 +29,7 @@ Result<ObjectHandle> EditorPackageSet::OpenDerived(const AssetIndexEntry& entry,
         return editor_package_detail::EditorFail<ObjectHandle>(
             failure, editor_package_detail::EditorDiagnostic(code, error, id));
     };
-    if (config_.derivedGenerators == nullptr) {
+    if (derivedGenerators_ == nullptr) {
         return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
     }
 
@@ -58,8 +58,7 @@ Result<ObjectHandle> EditorPackageSet::OpenDerived(const AssetIndexEntry& entry,
         return fail(AssetDiagnosticCode::None, pushed.Error());
     }
 
-    const DerivedAssetGenerator* generator =
-        config_.derivedGenerators->Find(recipe.generator.View());
+    const DerivedAssetGenerator* generator = derivedGenerators_->Find(recipe.generator.View());
     if (generator == nullptr) {
         return fail(AssetDiagnosticCode::UnsupportedVersion, ErrorCode::NotFound);
     }
