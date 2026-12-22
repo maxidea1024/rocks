@@ -32,6 +32,9 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagFree = 2;
 // 선택 깊이 pass가 선택 코드를 만든다.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagEditorSelected = 4;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagEditorSubdued = 8;
+// 비트 4–8 = 선택 외곽선 묶음 번호(RenderInstanceEditorOutlineMask — Renderer 45.2.13절)다.
+ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceEditorOutlineShift = 4;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceEditorOutlineMask = 31;
 // actor float4 w = 편집 Wireframe 색(sRGB 8bit — Renderer 42.5c절 RN6c) r + g·256 + b·65536을
 // 정수값 float로 담는다(2^24 미만이라 정확하다).
 ROCKS_GPU_SCENE_CONSTANT GpuSceneWireframeGreenScale = 256;

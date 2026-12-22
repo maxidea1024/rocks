@@ -28,6 +28,7 @@ GpuSceneExternalEntry TerrainGpuEntry(const TerrainRenderDesc& desc) noexcept {
     entry.localToWorld = desc.localToWorld;
     entry.actorWorldPosition = desc.actorWorldPosition;
     entry.localBounds = desc.localBounds;
+    entry.editorFlags = desc.editorFlags;
     return entry;
 }
 
@@ -54,6 +55,10 @@ const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noex
         !math::IsFinite(desc.lastLodScreenSizeSquared) || !math::IsFinite(desc.lodBlendRange) ||
         !math::IsFinite(desc.maxDrawDistance)) {
         return "terrain values are not finite";
+    }
+
+    if ((desc.editorFlags & ~RenderInstanceEditorSelectionMask) != 0) {
+        return "terrain editor flags have bits that are not editor selection bits";
     }
 
     for (const float delta : desc.mipToMipMaxDeltas) {
@@ -385,6 +390,24 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         AddUsers(row.desc, materials);
         released.materials = oldMaterials.View();
         RemoveUsers(released, materials);
+        SyncGpuRow(row, gpuScene);
+    }
+
+    for (const RenderTerrainEditorFlagsUpdate& update : changes.terrainEditorFlagUpdates) {
+        if (!IsLive(update.id)) {
+            Violation("editor flags update", update.id, "terrain id is not live");
+            continue;
+        }
+
+        if ((update.editorFlags & ~RenderInstanceEditorSelectionMask) != 0) {
+            Violation("editor flags update", update.id,
+                      "the flags have bits that are not editor selection bits");
+            continue;
+        }
+
+        // revision은 그대로 둔다. 선택은 그림자를 바꾸지 않는다(45.2.13절).
+        Row& row = rows_[update.id.slot.index];
+        row.desc.editorFlags = update.editorFlags;
         SyncGpuRow(row, gpuScene);
     }
 

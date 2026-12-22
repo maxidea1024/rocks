@@ -13,16 +13,17 @@ float4 EditorHitProxyColor(uint instanceIndex) {
 }
 
 // 선택 코드다(UE EditorSelection stencil 식 — SceneHitProxyRendering.cpp:1112–1186): 하위 선택은 색 1·고유 id
-// 행 mod 32, 선택은 색 0·고유 id 행 mod (32 − 4) + 4(예약값 위)다. 둘 다면 하위 선택이다. 고유 id는 GPU Scene
-// 행이다(인스턴스마다 — 49.7절 2). C++ 짝은 Renderer EditorSelectionCode다.
-uint EditorSelectionCode(uint instanceIndex, uint flags) {
+// 번호 mod 32, 선택은 색 0·고유 id 번호 mod (32 − 4) + 4(예약값 위)다. 둘 다면 하위 선택이다. 번호는 표시
+// 비트에 실린 외곽선 묶음 번호다(45.2.13절). C++ 짝은 Renderer EditorSelectionCode다.
+uint EditorSelectionCode(uint flags) {
+    const uint outline = (flags >> GpuSceneInstanceEditorOutlineShift) & GpuSceneInstanceEditorOutlineMask;
     if ((flags & GpuSceneInstanceFlagEditorSubdued) != 0u) {
-        return (EditorSelectionColorSubdued << EditorSelectionColorShift) | (instanceIndex % EditorSelectionUniqueIds);
+        return (EditorSelectionColorSubdued << EditorSelectionColorShift) | (outline % EditorSelectionUniqueIds);
     }
 
     if ((flags & GpuSceneInstanceFlagEditorSelected) != 0u) {
         return (EditorSelectionColorSelected << EditorSelectionColorShift) |
-               (instanceIndex % (EditorSelectionUniqueIds - EditorSelectionReservedIds) + EditorSelectionReservedIds);
+               (outline % (EditorSelectionUniqueIds - EditorSelectionReservedIds) + EditorSelectionReservedIds);
     }
 
     return 0u;
@@ -32,5 +33,5 @@ uint EditorSelectionCode(uint instanceIndex, uint flags) {
 float4 EditorSelectionCodeColor(uint instanceIndex) {
     const uint flags =
         (uint)sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneCurrentPositionFloat4].w;
-    return float4(float(EditorSelectionCode(instanceIndex, flags)) / 255.0, 0.0, 0.0, 0.0);
+    return float4(float(EditorSelectionCode(flags)) / 255.0, 0.0, 0.0, 0.0);
 }

@@ -6,6 +6,7 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Move.h>
+#include <Object/ObjectHandle.h>
 #include <Platform/Memory.h>
 #include <RenderData/RenderTerrainDesc.h>
 #include <Terrain/Render/TerrainRenderTexture.h>
@@ -40,6 +41,8 @@ public:
 
     struct Item {
         SlotHandle handle{};
+        // 넣은 지형 component다.
+        ObjectHandle owner;
         // component의 마지막 값이다(Span은 비운다).
         render::TerrainRenderDesc desc;
         usize materialCount = 0;
@@ -147,7 +150,7 @@ public:
         return Result<void>::Success();
     }
 
-    Result<SlotHandle> AddComponent(const render::TerrainRenderDesc& desc,
+    Result<SlotHandle> AddComponent(ObjectHandle owner, const render::TerrainRenderDesc& desc,
                                     Span<const SceneMaterialRef> materials) noexcept override {
         Record(SendCall::AddComponent);
         if (failAddComponent || componentCount == MaxItems) {
@@ -156,6 +159,7 @@ public:
 
         Item& item = components[componentCount++];
         item.handle = SlotHandle{++lastIndex, 1};
+        item.owner = owner;
         Store(item, desc, materials);
         return Result<SlotHandle>::Success(item.handle);
     }

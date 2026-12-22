@@ -17,6 +17,7 @@
 #include <World/Lights/RenderLightScene.h>
 #include <World/Primitives/RenderVisualizerScene.h>
 #include <World/Terrain/RenderTerrainScene.h>
+#include <WorldIntegration/Rendering/EditorSelectionOutlineIds.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
 #include <WorldIntegration/Materials/RuntimeMaterialScene.h>
@@ -42,12 +43,17 @@ struct RenderPrimitiveId {
 // 편집 요소 picking 고리 칸 수다(49.8절 SP-RN2c — 결과는 보통 2–3 프레임 뒤에 온다).
 inline constexpr uint32 VisualizerPickFrameCount = 8;
 
-// 편집 선택 표시다(Docs/Design/Renderer 49.5절 SP-RN2b — UE 선택 외곽선의 선택·하위 선택).
-// Subdued는 UE IsParentSelected처럼 하위 선택색(ViewDesc::editorSubduedSelectionColor)이다.
+// 편집 선택 표시다(Docs/Design/Renderer 49.5·45.2.13절 — UE FEditorSelectionMeshProcessor). 표시는
+// 외곽선의 색과 묶음을 정한다. 같은 묶음의 컴포넌트 사이에는 외곽선이 없다.
 enum class EditorSelectionMark : uint8 {
     None,
+    // 소유 Actor가 골라졌다(UE IsParentSelected). 선택색이고 소유 Actor마다 한 묶음이다.
     Selected,
-    Subdued
+    // 소유 Actor의 다른 컴포넌트가 골라졌다. 하위 선택색(ViewDesc::editorSubduedSelectionColor)이고
+    // 소유 Actor마다 한 묶음이다.
+    Subdued,
+    // 컴포넌트를 직접 골랐다(UE IsIndividuallySelected). 선택색이고 컴포넌트마다 한 묶음이다.
+    SelectedComponent
 };
 
 // 월드의 렌더 장면이다(Docs/Design/Renderer 23.7절 RS0b4b — UE FScene의 게임 쪽 짝). Render 상태를
@@ -134,13 +140,16 @@ public:
     EditorSelectionMark GetEditorSelection(ObjectHandle component) const noexcept;
     // 렌더 인스턴스 id(편집 picking 결과 — 49.4절 SP-RN2a)의 컴포넌트다. index·generation이 맞는
     // 살아 있는 인스턴스이고 추가가 렌더러에 받아들여진 것만이다(아니면 비어 있다 — 결과를 받기 전
-    // 그 인스턴스가 빠졌거나 다시 만들어졌다).
+    // 그 인스턴스가 빠졌거나 다시 만들어졌다). 지형은 FindTerrainComponent다.
     //
     // 사용 예(picking 결과 처리):
     //   for (const render::RenderInstanceId instance : result.instances) {
     //       if (auto component = scene->FindComponent(instance)) { ... }
     //   }
     Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const noexcept;
+    // 지형 id(EditorPickResult::terrains — 45.2.13절 TNR1e)의 지형 component다. 규칙은
+    // FindComponent와 같다. AddComponent가 null handle로 넣은 지형은 비어 있다.
+    Optional<ObjectHandle> FindTerrainComponent(render::RenderTerrainId terrain) const noexcept;
     // 편집 요소 picking(Docs/Design/Renderer 49.8절 SP-RN2c — UE PDI SetHitProxy(HActor)): 시각화
     // 컴포넌트(화살표·frustum·shape·billboard)의 단순 요소는 hitProxy = 시각화 칸 + 1이다
     // (BuildSimpleElements — 칸 + 1이 EditorPickMaxElementProxies를 넘는 칸은 0, Warning 한 번).
@@ -199,7 +208,7 @@ public:
     Result<void> UpdateTextureRegion(SlotHandle texture, uint32 mipLevel, uint32 x, uint32 y,
                                      uint32 width, uint32 height,
                                      Span<const uint8> pixels) noexcept override;
-    Result<SlotHandle> AddComponent(const render::TerrainRenderDesc& desc,
+    Result<SlotHandle> AddComponent(ObjectHandle owner, const render::TerrainRenderDesc& desc,
                                     Span<const SceneMaterialRef> materials) noexcept override;
     Result<void> UpdateComponent(SlotHandle component, const render::TerrainRenderDesc& desc,
                                  Span<const SceneMaterialRef> materials) noexcept override;
@@ -311,11 +320,18 @@ private:
         bool clothTeleportInFlight = false;
         bool clothInFlight = false;
         bool clothInvalidReported = false;
-        // 편집 선택 표시(49.5절 SP-RN2b): 렌더러가 받아들인 것, 이번 packet에 실은 것, 이번
-        // packet에 플래그 갱신을 실었는가다.
-        EditorSelectionMark markSent = EditorSelectionMark::None;
-        EditorSelectionMark markInFlight = EditorSelectionMark::None;
-        bool markUpdateInFlight = false;
+        // 편집 선택 플래그(RenderInstanceEditorSelectionMask 비트 — 49.5절 SP-RN2b): 렌더러가
+        // 받아들인 것, 이번 packet에 실은 것, 이번 packet에 플래그 갱신을 실었는가다.
+        uint32 selectionSent = 0;
+        uint32 selectionInFlight = 0;
+        bool selectionUpdateInFlight = false;
+    };
+
+    // 편집 선택 표시 하나다. group은 외곽선 묶음(소유 Actor나 컴포넌트), outline은 그 번호다.
+    struct EditorSelection {
+        EditorSelectionMark mark = EditorSelectionMark::None;
+        ObjectHandle group;
+        uint32 outline = 0;
     };
 
     // 광원이 잡는 텍스처 자리다: Primary = 지정 cube(sky·반사 capture — 30.3절 RS7b5a)·rect source
@@ -439,6 +455,8 @@ private:
     Result<render::RenderInstanceId> AllocateInstance() noexcept;
     // component의 지금 선택 표시다(테이블이 비면 찾지 않는다).
     EditorSelectionMark EditorSelectionOf(ObjectHandle component) const noexcept;
+    // 지금 표시의 렌더 플래그다(RenderInstanceEditorSelectionMask 비트, 없으면 0).
+    uint32 EditorSelectionFlagsOf(ObjectHandle component) const noexcept;
 
     // 지형 삽입 텍스처 하나다(키는 handle slot — RenderTextureRef 값과 같다).
     struct TerrainTexture {
@@ -461,6 +479,12 @@ private:
 
         bool live = false;
         uint32 generation = 0;
+        // 지형 component다(선택 표시와 picking — null이면 둘 다 없다).
+        ObjectHandle owner;
+        // 편집 선택 플래그(45.2.13절): 렌더러가 받아들인 것, 이번 packet에 실은 것과 실었는가다.
+        uint32 selectionSent = 0;
+        uint32 selectionInFlight = 0;
+        bool selectionLoaded = false;
         // 마지막으로 받은 값(Span은 비운다 — 아래 배열이 사본)이다.
         render::TerrainRenderDesc desc;
         Array<uint8> lodToMaterial;
@@ -597,7 +621,8 @@ private:
     usize heterogeneousVolumeRemovesInFlight_ = 0;
     // 편집 선택 표시 테이블(49.5절 SP-RN2b — None이 아닌 것만)과 바뀐 번호다. 받아들여진 packet이
     // 본 번호와 다르면 BuildChanges가 보낸 인스턴스의 표시를 다시 본다.
-    HashMap<ObjectHandle, EditorSelectionMark> editorSelections_;
+    HashMap<ObjectHandle, EditorSelection> editorSelections_;
+    EditorSelectionOutlineIds editorOutlines_;
     uint64 selectionSerial_ = 0;
     uint64 selectionSerialInFlight_ = 0;
     uint64 selectionSerialSent_ = 0;

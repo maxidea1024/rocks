@@ -272,10 +272,8 @@ TEST(WorldIntegration_RuntimeMaterialSceneTerrain) {
     const SceneMaterialRef wrong[1] = {SceneMaterialRef(foreign.Value())};
     const SceneMaterialRef own[1] = {SceneMaterialRef(made.Value())};
     const render::TerrainRenderDesc desc = OneLodTerrain(texture.Value());
-    CHECK(scenes.terrain->AddComponent(desc, wrong, SceneMaterialRef{}).Error() ==
-          ErrorCode::NotFound);
-    CHECK(scenes.terrain->AddComponent(desc, own, wrong[0]).Error() == ErrorCode::NotFound);
-    auto component = scenes.terrain->AddComponent(desc, own, SceneMaterialRef{});
+    CHECK(scenes.terrain->AddComponent(ObjectHandle{}, desc, wrong).Error() == ErrorCode::NotFound);
+    auto component = scenes.terrain->AddComponent(ObjectHandle{}, desc, own);
     REQUIRE(component);
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
@@ -283,8 +281,8 @@ TEST(WorldIntegration_RuntimeMaterialSceneTerrain) {
     REQUIRE(added.terrainAdds.Size() == 1);
     CHECK(FindAdd(frame, added.terrainAdds[0].desc.materials[0]) != nullptr);
     rig.connection->Commit(true);
-    CHECK(scenes.terrain->UpdateComponent(component.Value(), desc, wrong, SceneMaterialRef{})
-              .Error() == ErrorCode::NotFound);
+    CHECK(scenes.terrain->UpdateComponent(component.Value(), desc, wrong).Error() ==
+          ErrorCode::NotFound);
 
     REQUIRE(materials.SetScalar(made.Value(), parent.Named("Wetness").name, 0.5f));
     REQUIRE(rig.Frame(frame));

@@ -2562,14 +2562,16 @@ private:
     uint32 illuminanceMeterStampEntries_[2] = {NoShaderSetEntry, NoShaderSetEntry};
     bool illuminanceMeterStampMissingReported_[2] = {false, false};
     // 편집 hit proxy·선택 깊이 pass(49.4·49.5절 SP-RN2 — 엔진 HitProxyVertex와 HitProxyPixel·
-    // EditorSelectionPixel)의 정점 입력마다(Static 0, Skinned 1, Morph 2, Cloth 3) 셰이더와
-    // 열렸는가, 없다고 알렸는가(한 번)다.
-    static constexpr uint32 EditorMeshInputCount = 4;
+    // EditorSelectionPixel)의 정점 입력마다(Static 0, Skinned 1, Morph 2, Cloth 3,
+    // Terrain 4) 셰이더와 열렸는가, 없다고 알렸는가(한 번)다.
+    static constexpr uint32 EditorMeshInputCount = 5;
+    static constexpr uint32 EditorTerrainInput = 4;
     PassShaders hitProxyShaders_[EditorMeshInputCount];
     PassShaders editorSelectionShaders_[EditorMeshInputCount];
     bool hitProxyOpen_[EditorMeshInputCount] = {};
     bool editorSelectionOpen_[EditorMeshInputCount] = {};
     bool hitProxyMissingReported_ = false;
+    bool hitProxyTerrainMissingReported_ = false;
     // morph gather를 못 했다고 알렸는가(파이프라인 없음·자료 상한 — 한 번)다.
     bool morphGatherFailureReported_ = false;
     // 천 변형을 못 했다고 알렸는가(파이프라인 없음 — 한 번)와 천 자료가 장치 상한을 넘었다고

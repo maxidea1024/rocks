@@ -832,7 +832,7 @@ public:
     }
 
     // GPU Scene 행마다 (장면 행, generation) 두 칸이다(Ok 요청이 있는 프레임만 — 아니면 빈다, 빈
-    // 행은 generation 0).
+    // 행은 generation 0). 지형 행은 (지형 테이블 행 | EditorPickTerrainMarker, generation)이다.
     Span<const uint32> EditorPickInstanceIds() const noexcept {
         return editorPickInstanceIds_.View();
     }

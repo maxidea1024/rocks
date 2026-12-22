@@ -255,25 +255,31 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     const MaterialPassShaders* materialShaders = nullptr;
     bool writesGBufferD = false;
     if (!materialPass) {
-        const bool open =
-            item.pass == MeshPass::Wireframe ? wireframeTerrainOpen_ : terrainPositionOpen_;
+        const bool wireframe = item.pass == MeshPass::Wireframe;
+        const bool editor = IsEditorMeshPass(item.pass);
+        const bool open = editor      ? EditorPassOpen(item.pass, EditorTerrainInput)
+                          : wireframe ? wireframeTerrainOpen_
+                                      : terrainPositionOpen_;
         if (!open) {
-            const bool wireframe = item.pass == MeshPass::Wireframe;
-            bool& reported =
-                wireframe ? terrainWireframeMissingReported_ : terrainPositionMissingReported_;
+            bool& reported = editor      ? hitProxyTerrainMissingReported_
+                             : wireframe ? terrainWireframeMissingReported_
+                                         : terrainPositionMissingReported_;
             if (!reported) {
                 reported = true;
                 Log::Error(LogRenderer,
                            "The engine shader set has no Terrain position-only {Pass} shaders (an "
                            "old cook); terrain is not drawn there",
-                           wireframe ? "wireframe" : "depth and shadow");
+                           editor      ? "hit proxy and selection"
+                           : wireframe ? "wireframe"
+                                       : "depth and shadow");
             }
 
             outcome.incomplete = true;
             return Result<bool>::Success(false);
         }
 
-        positionShaders = item.pass == MeshPass::Wireframe     ? &wireframeTerrainShaders_
+        positionShaders = editor      ? &EditorPassShaders(item.pass, EditorTerrainInput)
+                          : wireframe ? &wireframeTerrainShaders_
                           : item.pass == MeshPass::ShadowDepth ? &shadowTerrainShaders_
                                                                : &depthTerrainShaders_;
     } else {
@@ -400,8 +406,9 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
         BuildTerrainVertexLayout(layout);
         pipeline = SkinnedPositionPipelineFor(
             *frame.cache, item.pass, item.cull, layout,
-            item.pass == MeshPass::ShadowDepth ? 1u : request.sampleCount, *positionShaders,
-            nullptr);
+            item.pass == MeshPass::ShadowDepth || IsEditorMeshPass(item.pass) ? 1u
+                                                                              : request.sampleCount,
+            *positionShaders, nullptr);
     }
 
     if (!pipeline) {

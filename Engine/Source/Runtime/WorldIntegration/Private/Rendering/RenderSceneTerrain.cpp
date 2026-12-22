@@ -313,7 +313,7 @@ RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry, const render::Terrai
 }
 
 Result<SlotHandle>
-RenderSceneSubsystem::AddComponent(const render::TerrainRenderDesc& desc,
+RenderSceneSubsystem::AddComponent(ObjectHandle owner, const render::TerrainRenderDesc& desc,
                                    Span<const SceneMaterialRef> materials) noexcept {
     if (connection_ == nullptr) {
         return Result<SlotHandle>::Success(SlotHandle{});
@@ -358,6 +358,10 @@ RenderSceneSubsystem::AddComponent(const render::TerrainRenderDesc& desc,
     // 렌더러 id generation은 제거된 것보다 커야 한다(같은 packet의 제거 → 추가 — 23.4절).
     ++entry.generation;
     entry.live = true;
+    entry.owner = owner;
+    entry.selectionSent = 0;
+    entry.selectionInFlight = 0;
+    entry.selectionLoaded = false;
     entry.addSent = false;
     entry.inFlight = false;
     return Result<SlotHandle>::Success(SlotHandle{index, entry.generation});
@@ -526,13 +530,23 @@ bool RenderSceneSubsystem::PrepareTerrain(TerrainEntry& entry) noexcept {
 
 Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
                                                        render::SceneChangeList& out) noexcept {
+    // 선택 표시가 바뀌었으면 보낸 component마다 다시 본다(메시와 같은 규칙 — 45.2.13절).
+    const bool selectionScan = selectionSerial_ != selectionSerialSent_;
     usize addCount = 0;
     usize updateCount = 0;
+    usize flagCapacity = 0;
     for (const TerrainEntry& entry : terrains_) {
         if (entry.live && entry.dirty) {
             addCount += entry.addSent ? 0u : 1u;
             updateCount += entry.addSent ? 1u : 0u;
         }
+
+        flagCapacity += selectionScan && entry.live && entry.addSent ? 1u : 0u;
+    }
+
+    auto flags = arena.TryNewArray<render::RenderTerrainEditorFlagsUpdate>(flagCapacity);
+    if (!flags) {
+        return Result<void>::Failure(flags.Error());
     }
 
     auto adds = arena.TryNewArray<render::RenderTerrainAdd>(addCount);
@@ -543,10 +557,26 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
 
     usize add = 0;
     usize update = 0;
+    usize flagCount = 0;
     uint32 waiting = 0;
     for (usize index = 0; index < terrains_.Size(); ++index) {
         TerrainEntry& entry = terrains_[index];
-        if (!entry.live || !entry.dirty) {
+        if (!entry.live) {
+            continue;
+        }
+
+        const render::RenderTerrainId id{SlotHandle{static_cast<uint32>(index), entry.generation}};
+        if (selectionScan && entry.addSent) {
+            // 값 교체를 함께 실어도 표시를 따로 싣는다(교체가 머티리얼을 기다릴 수 있다).
+            const uint32 selection = EditorSelectionFlagsOf(entry.owner);
+            if (selection != entry.selectionSent) {
+                flags.Value()[flagCount++] = render::RenderTerrainEditorFlagsUpdate{id, selection};
+                entry.selectionInFlight = selection;
+                entry.selectionLoaded = true;
+            }
+        }
+
+        if (!entry.dirty) {
             continue;
         }
 
@@ -583,7 +613,9 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
         desc.lodToMaterial = lods.Value();
         desc.mipToMipMaxDeltas = deltas.Value();
         desc.heightBlocks = blocks.Value();
-        const render::RenderTerrainId id{SlotHandle{static_cast<uint32>(index), entry.generation}};
+        desc.editorFlags = EditorSelectionFlagsOf(entry.owner);
+        entry.selectionInFlight = desc.editorFlags;
+        entry.selectionLoaded = true;
         if (entry.addSent) {
             updates.Value()[update++] = render::RenderTerrainUpdate{id, desc};
         } else {
@@ -603,12 +635,19 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
     out.terrainRemoves = removes.Value();
     out.terrainAdds = Span<const render::RenderTerrainAdd>(adds.Value().Data(), add);
     out.terrainUpdates = Span<const render::RenderTerrainUpdate>(updates.Value().Data(), update);
+    out.terrainEditorFlagUpdates =
+        Span<const render::RenderTerrainEditorFlagsUpdate>(flags.Value().Data(), flagCount);
     out.pendingLoads += waiting;
     return Result<void>::Success();
 }
 
 void RenderSceneSubsystem::CommitTerrain(bool accepted) noexcept {
     for (TerrainEntry& entry : terrains_) {
+        if (accepted && entry.live && entry.selectionLoaded) {
+            entry.selectionSent = entry.selectionInFlight;
+        }
+
+        entry.selectionLoaded = false;
         if (!entry.inFlight) {
             continue;
         }
@@ -709,6 +748,22 @@ RenderSceneSubsystem::FindTerrainTexture(SlotHandle texture) const noexcept {
         texture.IsNull() ? nullptr : terrainTextures_.Find(TerrainTextureKey(texture));
     return entry != nullptr ? Optional<render::RenderHandle>(entry->handle)
                             : Optional<render::RenderHandle>{};
+}
+
+Optional<ObjectHandle>
+RenderSceneSubsystem::FindTerrainComponent(render::RenderTerrainId terrain) const noexcept {
+    const uint32 index = terrain.slot.index;
+    if (terrain.IsNull() || index >= terrains_.Size()) {
+        return NullOpt;
+    }
+
+    const TerrainEntry& entry = terrains_[index];
+    if (!entry.live || !entry.addSent || entry.generation != terrain.slot.generation ||
+        entry.owner.IsNull()) {
+        return NullOpt;
+    }
+
+    return Optional<ObjectHandle>(entry.owner);
 }
 
 void RenderSceneSubsystem::ClearTerrain() noexcept {

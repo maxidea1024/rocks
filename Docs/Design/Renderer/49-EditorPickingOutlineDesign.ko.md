@@ -81,7 +81,7 @@ inline constexpr uint64 EditorPickReadbackTag = 0x4B434950u; // "PICK"
 - 그리는 것: `MeshPass::HitProxy`(불투명·마스크·물 section)·`MeshPass::HitProxyTranslucent`(반투명 section) 항목 = 보이는(`RenderInstanceVisible`, 거리 cull 통과) 인스턴스의 모든 Draw section(정적·skinned). `HitProxyTranslucent`는 `ViewDesc::editorAllowSelectTranslucent`(기본 참 — UE 기본) ∨ 직교일 때만 묶는다. 숨긴 인스턴스는 그리지 않는다. 묶음은 간추리지 않은 후보 목록(`InstanceCandidateUnculledGroup`)이다.
 - 셰이더(UE `TryAddMeshBatch` 규칙 — `HitProxyMaterialNeeded`): 마스크·양면·WPO(PDO 포함) section은 항목에 머티리얼을 두고 머티리얼 셰이더 `HitProxyMaterialVertex`·`HitProxyMaterialPixel`(마스크 버림, 양면이면 cull 없음 — 그 머티리얼 묶음의 필수 pass), 나머지는 머티리얼 없는 항목으로 엔진 셰이더 `HitProxyVertex`·`HitProxyPixel`(위치만, 정점 입력 넷마다)이다. 엔진 셰이더가 없으면(옛 쿠킹) Error 한 번과 함께 엔진 셰이더 section을 빼고 그린다.
 - 값: 픽셀 색 = GPU Scene 행 + 1을 byte 넷(R = 하위 byte)으로 쓴다(`PackUintUnorm4`).
-- 지형: 지형은 렌더 인스턴스가 아니다 — 지형 hit proxy는 지형 세션 몫(49.7절 1)이다.
+- 지형: component마다 묶음 하나다(45.2.13절 TNR1e).
 
 **모음 CS**(요청마다, hit proxy pass 뒤).
 
@@ -151,7 +151,7 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
 
 - 대상: `EditorSelectionDepth`(장면 깊이 형식)·`EditorSelectionCode` R8Unorm(출력 크기, 둘 다 0으로 지움), 시험 GreaterEqual·쓰기, cull 없음(UE `CM_None`), 1표본이다. view 상수는 hit proxy와 같은 편집 view 상수다.
 - 그리는 것: `MeshPass::EditorSelection` = flag가 켜진 보이는 인스턴스의 `HitProxy`·`HitProxyTranslucent` 항목 전부(반투명 포함 — UE `bUseSelectionOutline` 기본 참)를 pass만 바꿔 묶은 것이다(장면 항목을 따로 두지 않는다). 셰이더는 hit proxy와 같은 머티리얼 규칙의 따로 된 타입 `EditorSelectionPixel`(엔진)·`EditorSelectionMaterialPixel`(머티리얼 — 묶음 필수 pass)이고 VS는 hit proxy VS다.
-- 코드(8 bit, UE stencil 식): Selected면 색 0·고유 id = `행 mod (32 − 4) + 4`, Subdued면 색 1·고유 id = `행 mod 32`, 코드 = 색 << 5 | id. 고유 id는 인스턴스마다다(49.7절 2).
+- 코드(8 bit, UE stencil 식): Selected면 색 0·고유 id = `번호 mod (32 − 4) + 4`, Subdued면 색 1·고유 id = `번호 mod 32`, 코드 = 색 << 5 | id. 번호는 표시 비트에 실린 외곽선 묶음 번호다(49.7절 2, 개정 652 — 전에는 GPU Scene 행).
 - 테두리 지우기: 출력 사각형 가장자리 1 px의 깊이·코드를 0으로 본다(UE :269–306 — Rocks는 외곽선 PS가 읽을 때 가장자리를 0으로 읽는다, pass 하나 줄임).
 
 **외곽선 합성**(`SelectionOutlinePixel` — 전체 화면).
@@ -169,8 +169,8 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
 
 ### 49.7 UE와 다른 점·후속
 
-1. 지형 hit proxy·선택 외곽선은 지형 세션 몫이다(지형 draw는 렌더 인스턴스가 아니다 — Terrain 렌더 경로가 같은 대상·셰이더 규칙으로 더한다). 지형 세션에 요청한다.
-2. 선택 코드의 고유 id가 actor가 아니라 인스턴스마다다 — 한 actor의 여러 컴포넌트가 붙어 있으면 그 사이에도 외곽선이 생긴다. 인스턴스에 소유 묶음 값이 생기면 UE대로 묶는다.
+1. 지형의 hit proxy·선택 외곽선은 45.2.13절(TNR1e — 결과 형식 3)이다.
+2. 선택 코드의 고유 id는 UE와 같다(개정 652): 소유 Actor마다 하나, 직접 고른 컴포넌트는 컴포넌트마다 하나다. 번호는 게임 쪽이 정해 표시 비트로 싣는다(45.2.13절).
 3. 선택 깊이·hit proxy를 jitter 없이 그리고 외곽선 복원 offset을 0.5로 둔다(UE는 `TemporalAAParams.zw` 보정). 장면 깊이와의 차는 `DeviceDepthFade`가 흡수한다.
 4. 클릭 결과는 다음 프레임 이후 readback이다(UE 동기 렌더 — Strata 42.7절 2).
 5. 사각형은 GPU에서 집합으로 모은다(UE는 지도 전체를 CPU로 읽는다 — 결과는 같다).
@@ -198,6 +198,7 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 652 | 2026-12-23 | 지형 picking·선택 외곽선(45.2.13절 TNR1e): 결과 형식 3(`terrains`), 외곽선 고유 id를 소유 Actor·직접 고른 컴포넌트마다로(표시 비트 5개), `EditorSelectionMark::SelectedComponent`. |
 | 519 | 2026-12-21 | SP-RN2c4 GPU self-test(49.8절 9 — 49.6절 Sandbox 항목 포함): 장면 PK(인스턴스 여섯·편집 요소 넷·요청 열여섯·run 셋), 머티리얼 장면 시험의 handle 표를 Inline 렌더 lane 것으로(결과는 lane readback), `LastFrameSelectionOutlinePasses`. SP-RN2c 리뷰 반영: hit proxy의 Foreground도 깊이 시험(UE 수집기), sprite hit proxy 버림 1/255, 시각화 표는 빌드 때 것, id 공간은 `RenderSceneSubsystem` 것, CPU 거부 결과에도 frame, 기본 id generation 상한 2^32 − 2(요소 표지와 겹치지 않게), 용량 함수 기본 인자 없앰. 개정 518은 지형 TNR1b3b2(45장)다. |
 | 514 | 2026-12-20 | 묶음 끝 쿠킹: 셰이더 상수 `point`(HLSL 예약어)를 `clickPoint`로. 같은 개정에 47.5f절 voxel 격자 원문 나누기·48.8절 include 가르기·sampler 둘, 50.6절 D3D11 FSR 거르기, 34.2절 D3D11 지형 PS forward SSR 제외·7.4절 표 밖 자원, sky light capture CS 안개 holdout 제외(GLES uniform 상한). |
 | 513 | 2026-12-20 | 묶음 리뷰 반영: 모든 실패 길에서 요청마다 거부 결과(`FinishFrame`·`PostRejectedEditorPick`·RenderBase `PostReadbackResult`), 결과 텍스처가 장치 2D 상한을 넘으면 거부(49.4절). |

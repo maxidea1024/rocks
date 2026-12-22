@@ -627,7 +627,7 @@ Result<void> TerrainComponent::TrySendRenderValues(RenderTerrainScene& scene,
     if (sent) {
         written = scene.UpdateComponent(next.component, values.desc, values.sceneMaterials.View());
     } else {
-        auto added = scene.AddComponent(values.desc, values.sceneMaterials.View());
+        auto added = scene.AddComponent(Handle(), values.desc, values.sceneMaterials.View());
         if (!added) {
             written = Result<void>::Failure(added.Error());
         } else if (added.Value().IsNull()) {

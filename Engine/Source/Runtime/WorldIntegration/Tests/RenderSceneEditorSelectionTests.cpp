@@ -2,6 +2,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <RenderBase/RenderLane.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -11,6 +12,7 @@
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
+#include <WorldIntegration/Rendering/EditorSelectionOutlineIds.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
@@ -150,6 +152,84 @@ TEST(WorldIntegration_RenderSceneEditorSelectionSurvivesRecreation) {
     // 빈 handle은 무동작이다.
     rig.scene->SetEditorSelection(ObjectHandle{}, EditorSelectionMark::Selected);
     CHECK(rig.scene->GetEditorSelection(ObjectHandle{}) == EditorSelectionMark::None);
+    REQUIRE(rig.Settle());
+}
+
+// 외곽선 묶음 번호(Renderer 45.2.13절): 같은 묶음은 같은 번호, 28개까지 겹치지 않고, 놓은 번호를
+// 먼저 다시 쓰며, 그 뒤로는 쓰는 묶음이 가장 적은 번호다. 마지막 사용자가 놓아야 번호가 빈다.
+TEST(WorldIntegration_EditorSelectionOutlineIds) {
+    SystemAllocator allocator;
+    EditorSelectionOutlineIds ids(allocator);
+    const auto group = [](uint32 index) noexcept { return ObjectHandle{1, index, 1}; };
+    constexpr uint32 Count = render::RenderInstanceEditorOutlineCount;
+    for (uint32 index = 0; index < Count; ++index) {
+        auto outline = ids.Acquire(group(index));
+        REQUIRE(outline);
+        CHECK(outline.Value() == index);
+    }
+
+    auto same = ids.Acquire(group(5));
+    REQUIRE(same);
+    CHECK(same.Value() == 5 && ids.GroupCount() == Count);
+    ids.Release(group(5));
+    CHECK(ids.GroupCount() == Count);
+    ids.Release(group(5));
+    CHECK(ids.GroupCount() == Count - 1);
+    auto reused = ids.Acquire(group(Count));
+    REQUIRE(reused);
+    CHECK(reused.Value() == 5);
+
+    // 모두 쓰이면 가장 적게 쓰는 번호를 나눠 쓴다.
+    auto shared = ids.Acquire(group(Count + 1));
+    auto next = ids.Acquire(group(Count + 2));
+    REQUIRE((shared && next));
+    CHECK(shared.Value() == 0 && next.Value() == 1);
+    ids.Release(ObjectHandle{});
+    CHECK(ids.GroupCount() == Count + 2);
+
+    test::NFailAllocator failing(allocator);
+    EditorSelectionOutlineIds broken(failing);
+    failing.FailOnAttempt(1);
+    CHECK(broken.Acquire(group(0)).Error() == ErrorCode::OutOfMemory);
+    CHECK(broken.GroupCount() == 0);
+    failing.DisableFailure();
+    auto recovered = broken.Acquire(group(0));
+    REQUIRE(recovered);
+    CHECK(recovered.Value() == 0);
+}
+
+// 메시도 같은 규칙이다: 같은 Actor의 두 컴포넌트는 한 번호, 다른 Actor는 다른 번호, 직접 고른
+// 컴포넌트는 자기 번호다.
+TEST(WorldIntegration_RenderSceneEditorSelectionGroupsByActor) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    rig.resources.meshReady = true;
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    ObjectHandle actors[2];
+    const ObjectHandle mesh = rig.AddMesh(actors[0]);
+    const ObjectHandle other = rig.AddMesh(actors[1]);
+    REQUIRE((!mesh.IsNull() && !other.IsNull()));
+    rig.scene->SetEditorSelection(mesh, EditorSelectionMark::Selected);
+    rig.scene->SetEditorSelection(other, EditorSelectionMark::Selected);
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.adds.Size() == 2);
+    const auto outlineOf = [](uint32 flags) noexcept {
+        return flags & render::RenderInstanceEditorOutlineMask;
+    };
+    const uint32 first = outlineOf(frame.packets[0].changes.adds[0].desc.flags);
+    CHECK(first != outlineOf(frame.packets[0].changes.adds[1].desc.flags));
+    rig.connection->Commit(true);
+
+    // Selected → SelectedComponent는 색이 같아도 묶음이 바뀌므로 갱신이 간다. 다른 컴포넌트는
+    // 그대로다.
+    rig.scene->SetEditorSelection(mesh, EditorSelectionMark::SelectedComponent);
+    CHECK(rig.scene->GetEditorSelection(mesh) == EditorSelectionMark::SelectedComponent);
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.flagUpdates.Size() == 1);
+    CHECK((frame.packets[0].changes.flagUpdates[0].flags & SelectionBits) ==
+          render::RenderInstanceEditorSelected);
+    rig.connection->Commit(true);
     REQUIRE(rig.Settle());
 }
 

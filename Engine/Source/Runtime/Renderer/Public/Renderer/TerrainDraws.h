@@ -56,6 +56,33 @@ ROCKS_RENDERER_API Result<uint32> AppendTerrainVolumeBatches(const TerrainBatchS
                                                              Array<InstanceBatch>& batches,
                                                              Array<uint32>& candidates) noexcept;
 
+// 지형 편집 묶음의 종류다(49장, 45.2.13절 TNR1e).
+enum class TerrainEditorBatchKind : uint8 {
+    // hit proxy — 보이는 모든 행. 투명은 view가 허용할 때만이다.
+    HitProxy,
+    // 선택 깊이 — 편집 선택 표시(TerrainRenderDesc::editorFlags)가 있는 행만, cull 없이. 투명은 늘
+    // 넣는다.
+    Selection
+};
+
+// view 하나의 지형 hit proxy·선택 깊이 묶음을 out 끝에 붙인다(45.2.13절 TNR1e). 묶음은 행마다
+// 하나이고 terrainRow·terrainLod·terrainLodBlock만 뜻이 있다(간추리지 않고 직접 그린다 —
+// RendererGpu::RecordTerrainDraw). 머티리얼은 화면과 같게 고르며, 기다리는 행과 Volume 영역은
+// 화면의 표면이 아니라 뺀다. HitProxyMaterialNeeded면 머티리얼 셰이더, 아니면 머티리얼 없는
+// 묶음(엔진 셰이더)이다. visibleRows·lodBlock은 AppendTerrainViewDraws와 같고 lodBlockIndex는 그
+// view의 LOD 블록 번호다. 오류: 할당 실패.
+//
+// 사용 예:
+//   auto added = AppendTerrainEditorBatches(table, materials, result.visibleTerrain.View(),
+//                                           result.terrainLods.View(), viewIndex,
+//                                           TerrainEditorBatchKind::Selection, true,
+//                                           result.selectionBatches);
+ROCKS_RENDERER_API Result<void>
+AppendTerrainEditorBatches(const RenderTerrainTable& table, const RenderMaterialTable& materials,
+                           Span<const uint32> visibleRows, Span<const float> lodBlock,
+                           uint32 lodBlockIndex, TerrainEditorBatchKind kind, bool allowTranslucent,
+                           Array<InstanceBatch>& out) noexcept;
+
 // view 하나의 depth·base 항목을 GPU 간추리기에 넣는다(HZB 가림 — 45.2.12절 TNR1d1). 메시의 네
 // 목록을 붙인 바로 뒤에 부른다(view 항목 범위가 이어져야 한다).
 //

@@ -19,6 +19,7 @@
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/TerrainDraws.h>
 #include <Shared/AlphaHoldoutDefinitions.h>
+#include <Shared/EditorPickLayout.h>
 
 namespace rocks::render {
 
@@ -1919,6 +1920,16 @@ Result<void> Renderer::FinishEditorPicks(const RenderScene& scene,
         }
     }
 
+    // 지형 행은 index에 지형 마커를 더한다(45.2.13절 TNR1e — 해석이 종류를 가른다).
+    const RenderTerrainTable& terrains = scene.Terrains();
+    for (uint32 row = 0; row < terrains.RowCount(); ++row) {
+        const uint32 gpuRow = terrains.IsRowAlive(row) ? terrains.GpuRow(row) : NoTerrainGpuRow;
+        if (gpuRow != NoTerrainGpuRow && gpuRow < gpuRows) {
+            editorPickInstanceIds_[static_cast<usize>(gpuRow) * 2u] = row | EditorPickTerrainMarker;
+            editorPickInstanceIds_[static_cast<usize>(gpuRow) * 2u + 1u] = terrains.Generation(row);
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -1946,6 +1957,15 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
         skipped += appended.Value();
         return Result<void>::Success();
     };
+    // 지형(45.2.13절 TNR1e)은 이 view의 LOD 블록으로 그린다(BuildTerrain이 view 결과 순으로
+    // 잇는다).
+    const auto appendTerrain = [&](TerrainEditorBatchKind kind,
+                                   Array<InstanceBatch>& out) noexcept -> Result<void> {
+        return AppendTerrainEditorBatches(scene.Terrains(), materials_,
+                                          result.visibleTerrain.View(), result.terrainLods.View(),
+                                          static_cast<uint32>(&result - views_.Data()), kind,
+                                          result.view.editorAllowSelectTranslucent, out);
+    };
     if (result.editorHitProxy) {
         if (auto opaque =
                 append(result.visibleRows.View(), MeshPass::HitProxy, result.hitProxyBatches);
@@ -1959,6 +1979,11 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
                 !translucent) {
                 return translucent;
             }
+        }
+
+        if (auto terrain = appendTerrain(TerrainEditorBatchKind::HitProxy, result.hitProxyBatches);
+            !terrain) {
+            return terrain;
         }
     }
 
@@ -1988,9 +2013,14 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
             batch.pass = MeshPass::EditorSelection;
             batch.cull = graphics::CullMode::None;
         }
-
-        result.editorSelection = !result.selectionBatches.IsEmpty();
     }
+
+    if (auto terrain = appendTerrain(TerrainEditorBatchKind::Selection, result.selectionBatches);
+        !terrain) {
+        return terrain;
+    }
+
+    result.editorSelection = !result.selectionBatches.IsEmpty();
 
     if (result.editorHitProxy || result.editorSelection) {
         MakeEditorViewConstants(result.view, result.constants, result.editorConstants);

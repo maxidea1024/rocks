@@ -4,6 +4,7 @@
 #include <Core/Containers/SlotArray.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <Object/ObjectHandle.h>
 #include <World/Materials/SceneMaterialRef.h>
 
 namespace rocks::render {
@@ -26,7 +27,7 @@ namespace rocks {
 //   RenderTerrainScene* scene = GetWorld().GetRenderTerrainScene();
 //   auto heightmap = scene->AddTexture(textureDesc, pixels);          // 삽입 텍스처
 //   desc.heightmap = render::RenderTextureRef{heightmap.Value()};     // 같은 slot 값
-//   auto added = scene->AddComponent(desc, materials);  // CreateSystemState(Render)
+//   auto added = scene->AddComponent(Handle(), desc, materials);  // CreateSystemState(Render)
 //   scene->UpdateTextureRegion(heightmap.Value(), 0, x, y, w, h, rect);  // 편집 붓
 //   // DestroySystemState(Render):
 //   scene->RemoveComponent(added.Value());
@@ -66,15 +67,17 @@ public:
                                              uint32 y, uint32 width, uint32 height,
                                              Span<const uint8> pixels) noexcept = 0;
 
-    // component 렌더 값을 장면에 넣는다. materials는 LOD 머티리얼 목록 순 머티리얼 에셋이나
-    // 런타임 머티리얼(RenderMaterialScene — null은 엔진 기본 머티리얼)이다. 런타임 머티리얼의
-    // 사용자는 부르는 쪽이 다른 머티리얼로 바꾼 UpdateComponent나 RemoveComponent까지 잡는다(그
-    // 뒤에는 바로 놓아도 된다 — 아직 그려지는 옛 값은 구현이 잡는다). desc.materials는
-    // 무시한다(구현이 렌더 id로 채운다). desc의 Span은 호출 동안만 빌린다. 머티리얼이 모두 준비된
-    // 프레임에 보낸다. 오류: materials 또는 desc.lodToMaterial이 비었거나 lodToMaterial이 목록 밖을
-    // 가리킴 InvalidArgument, 이 World가 모르는 런타임 머티리얼 NotFound, 할당 실패, id 상한
-    // CapacityExceeded.
-    virtual Result<SlotHandle> AddComponent(const render::TerrainRenderDesc& desc,
+    // component 렌더 값을 장면에 넣는다. owner는 그 지형 component다. 편집기의 선택 표시와 viewport
+    // picking이 이 handle로 짝을 짓는다(null이면 고를 수 없는 지형이다). materials는 LOD 머티리얼
+    // 목록 순 머티리얼 에셋이나 런타임 머티리얼(RenderMaterialScene — null은 엔진 기본
+    // 머티리얼)이다. 런타임 머티리얼의 사용자는 부르는 쪽이 다른 머티리얼로 바꾼 UpdateComponent나
+    // RemoveComponent까지 잡는다(그 뒤에는 바로 놓아도 된다 — 아직 그려지는 옛 값은 구현이 잡는다).
+    // desc.materials는 무시한다(구현이 렌더 id로 채운다). desc의 Span은 호출 동안만 빌린다.
+    // 머티리얼이 모두 준비된 프레임에 보낸다. 오류: materials 또는 desc.lodToMaterial이 비었거나
+    // lodToMaterial이 목록 밖을 가리킴 InvalidArgument, 이 World가 모르는 런타임 머티리얼 NotFound,
+    // 할당 실패, id 상한 CapacityExceeded.
+    virtual Result<SlotHandle> AddComponent(ObjectHandle owner,
+                                            const render::TerrainRenderDesc& desc,
                                             Span<const SceneMaterialRef> materials) noexcept = 0;
 
     // 값 전체를 다시 보낸다(인자 규칙은 AddComponent와 같다 — 머티리얼이 바뀌면 새 머티리얼이

@@ -4,6 +4,7 @@
 #include <TestSupport/Test.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <World/Terrain/RenderTerrainScene.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 
 // 지형 전달 시험이다(Docs/Design/Renderer 45.2.1절 TNR1a): World의 렌더 지형 장면은 렌더 장면
 // subsystem이고, 텍스처는 lane에 바로 만들고 사각형을 갱신하며 지우면 받아들여진 packet 뒤
@@ -79,7 +80,8 @@ TEST(WorldIntegration_RenderSceneTerrain) {
 
     // component: 머티리얼이 Loading이면 싣지 않고 기다리는 수에 센다.
     const SceneMaterialRef materials[1] = {SceneMaterialRef(MaterialAsset)};
-    auto component = terrain->AddComponent(TerrainValues(texture.Value(), 0.0), materials);
+    auto component =
+        terrain->AddComponent(ObjectHandle{}, TerrainValues(texture.Value(), 0.0), materials);
     REQUIRE(component.IsOk());
     CHECK(rig.scene->LiveTerrainComponents() == 1);
     RenderSceneFrame frame;
@@ -143,13 +145,14 @@ TEST(WorldIntegration_RenderSceneTerrain) {
 
     // 다시 추가한 component는 새 generation으로 간다(heightmap은 등록부에 있어야 한다 — 지운
     // 텍스처·null은 InvalidArgument, Renderer 45.2.9절).
-    CHECK(terrain->AddComponent(TerrainValues(SlotHandle{}, 0.0), materials).Error() ==
-          ErrorCode::InvalidArgument);
-    CHECK(terrain->AddComponent(TerrainValues(texture.Value(), 0.0), materials).Error() ==
-          ErrorCode::InvalidArgument);
+    CHECK(terrain->AddComponent(ObjectHandle{}, TerrainValues(SlotHandle{}, 0.0), materials)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(terrain->AddComponent(ObjectHandle{}, TerrainValues(texture.Value(), 0.0), materials)
+              .Error() == ErrorCode::InvalidArgument);
     auto secondTexture = terrain->AddTexture(textureDesc, pixels);
     REQUIRE(secondTexture.IsOk());
-    auto again = terrain->AddComponent(TerrainValues(secondTexture.Value(), 0.0), materials);
+    auto again =
+        terrain->AddComponent(ObjectHandle{}, TerrainValues(secondTexture.Value(), 0.0), materials);
     REQUIRE(again.IsOk());
     REQUIRE(rig.Frame(frame));
     REQUIRE(frame.packets[0].changes.terrainAdds.Size() == 1);
@@ -180,9 +183,9 @@ TEST(WorldIntegration_RenderSceneTerrainHeightmapValues) {
     render::TerrainRenderDesc first = TerrainValues(shared.Value(), 0.0);
     first.heightmapSize = IntVec2(999, 999);
     first.heightmapRevision = 42;
-    auto a = terrain->AddComponent(first, materials);
-    auto b = terrain->AddComponent(TerrainValues(shared.Value(), 300.0), materials);
-    auto c = terrain->AddComponent(TerrainValues(other.Value(), 600.0), materials);
+    auto a = terrain->AddComponent(ObjectHandle{}, first, materials);
+    auto b = terrain->AddComponent(ObjectHandle{}, TerrainValues(shared.Value(), 300.0), materials);
+    auto c = terrain->AddComponent(ObjectHandle{}, TerrainValues(other.Value(), 600.0), materials);
     REQUIRE(a.IsOk() && b.IsOk() && c.IsOk());
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
@@ -256,9 +259,9 @@ TEST(WorldIntegration_RenderSceneTerrainHeightmapAreas) {
     Vec2 blocks[1] = {Vec2(-1.0f, 2.0f)};
     render::TerrainRenderDesc first = values(0.0, 0.0f, 0.0f);
     first.heightBlocks = blocks;
-    auto a = terrain->AddComponent(first, materials);
-    auto b = terrain->AddComponent(values(300.0, 0.5f, 0.0f), materials);
-    auto c = terrain->AddComponent(values(600.0, 0.0f, 0.5f), materials);
+    auto a = terrain->AddComponent(ObjectHandle{}, first, materials);
+    auto b = terrain->AddComponent(ObjectHandle{}, values(300.0, 0.5f, 0.0f), materials);
+    auto c = terrain->AddComponent(ObjectHandle{}, values(600.0, 0.0f, 0.5f), materials);
     REQUIRE(a.IsOk() && b.IsOk() && c.IsOk());
     blocks[0] = Vec2(9.0f, 9.0f);
     RenderSceneFrame frame;
@@ -413,7 +416,8 @@ TEST(WorldIntegration_RenderSceneTerrainLateRelease) {
     REQUIRE(oldTexture.IsOk() && newTexture.IsOk());
 
     const SceneMaterialRef first[1] = {SceneMaterialRef(MaterialAsset)};
-    auto component = terrain->AddComponent(TerrainValues(oldTexture.Value(), 0.0), first);
+    auto component =
+        terrain->AddComponent(ObjectHandle{}, TerrainValues(oldTexture.Value(), 0.0), first);
     REQUIRE(component.IsOk());
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
@@ -454,6 +458,106 @@ TEST(WorldIntegration_RenderSceneTerrainLateRelease) {
     REQUIRE(rig.Frame(frame));
     rig.connection->Commit(true);
     CHECK(LaneRetires(rig) == retires + 2);
+}
+
+// 선택 표시와 picking(Renderer 45.2.13절 TNR1e): 표시는 추가의 editorFlags에 실리고, 표시만 바뀌면
+// terrainEditorFlagUpdates로 간다(값 교체 없음 — 거부되면 다시). 지형 id는 받아들여진 뒤에만 그
+// component로 돌아가고, null로 넣은 지형은 표시도 찾기도 없다.
+TEST(WorldIntegration_RenderSceneTerrainEditorSelection) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    RenderTerrainScene* terrain = rig.world->GetRenderTerrainScene();
+    REQUIRE(terrain != nullptr);
+    ObjectHandle actor;
+    const ObjectHandle first = rig.AddMesh(actor);
+    REQUIRE(!first.IsNull());
+    auto added = rig.world->AddComponent<StaticMeshComponent>(actor);
+    REQUIRE(added);
+    const ObjectHandle second = added.Value();
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    const uint8 pixels[TextureBytes] = {};
+    auto texture = terrain->AddTexture({TextureSize, TextureSize, TextureMips}, pixels);
+    REQUIRE(texture);
+    const SceneMaterialRef materials[1] = {SceneMaterialRef(MaterialAsset)};
+    rig.scene->SetEditorSelection(first, EditorSelectionMark::Selected);
+    render::TerrainRenderDesc values = TerrainValues(texture.Value(), 0.0);
+    // 공급자가 넣은 표시는 무시한다.
+    values.editorFlags = render::RenderInstanceEditorSubdued;
+    auto a = terrain->AddComponent(first, values, materials);
+    auto b = terrain->AddComponent(second, TerrainValues(texture.Value(), 300.0), materials);
+    auto unowned =
+        terrain->AddComponent(ObjectHandle{}, TerrainValues(texture.Value(), 600.0), materials);
+    REQUIRE((a && b && unowned));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    const Span<const render::RenderTerrainAdd> adds = frame.packets[0].changes.terrainAdds;
+    REQUIRE(adds.Size() == 3);
+    const render::RenderTerrainId ids[3] = {adds[0].id, adds[1].id, adds[2].id};
+    CHECK((adds[0].desc.editorFlags & ~render::RenderInstanceEditorOutlineMask) ==
+          render::RenderInstanceEditorSelected);
+    CHECK(adds[1].desc.editorFlags == 0 && adds[2].desc.editorFlags == 0);
+    const uint32 firstFlags = adds[0].desc.editorFlags;
+    CHECK(!rig.scene->FindTerrainComponent(ids[0]).HasValue());
+    rig.connection->Commit(true);
+    REQUIRE((rig.scene->FindTerrainComponent(ids[0]).HasValue() &&
+             rig.scene->FindTerrainComponent(ids[1]).HasValue()));
+    CHECK(rig.scene->FindTerrainComponent(ids[0]).Value() == first);
+    CHECK(rig.scene->FindTerrainComponent(ids[1]).Value() == second);
+    CHECK(!rig.scene->FindTerrainComponent(ids[2]).HasValue());
+    CHECK(!rig.scene->FindTerrainComponent(render::RenderTerrainId{}).HasValue());
+    CHECK(!rig.scene
+               ->FindTerrainComponent(render::RenderTerrainId{
+                   SlotHandle{ids[0].slot.index, ids[0].slot.generation + 1}})
+               .HasValue());
+
+    // 같은 Actor의 두 component는 같은 묶음 번호다. 값 교체는 없다. 거부된 packet은 다시 싣는다.
+    rig.scene->SetEditorSelection(second, EditorSelectionMark::Selected);
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(rig.Frame(frame));
+        const render::SceneChangeList& changes = frame.packets[0].changes;
+        CHECK(changes.terrainUpdates.IsEmpty() && changes.terrainAdds.IsEmpty());
+        REQUIRE(changes.terrainEditorFlagUpdates.Size() == 1);
+        CHECK(changes.terrainEditorFlagUpdates[0].id == ids[1]);
+        CHECK(changes.terrainEditorFlagUpdates[0].editorFlags == firstFlags);
+        rig.connection->Commit(round == 1);
+    }
+
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.terrainEditorFlagUpdates.IsEmpty());
+    rig.connection->Commit(true);
+
+    // 직접 고른 component는 자기 묶음이고 나머지는 하위 선택이다. 값 교체와 함께여도 표시를 싣는다.
+    rig.scene->SetEditorSelection(first, EditorSelectionMark::Subdued);
+    rig.scene->SetEditorSelection(second, EditorSelectionMark::SelectedComponent);
+    REQUIRE(terrain->UpdateComponent(b.Value(), TerrainValues(texture.Value(), 310.0), materials));
+    REQUIRE(rig.Frame(frame));
+    const render::SceneChangeList& mixed = frame.packets[0].changes;
+    REQUIRE((mixed.terrainEditorFlagUpdates.Size() == 2 && mixed.terrainUpdates.Size() == 1));
+    const uint32 subdued = mixed.terrainEditorFlagUpdates[0].editorFlags;
+    const uint32 direct = mixed.terrainEditorFlagUpdates[1].editorFlags;
+    CHECK((subdued & render::RenderInstanceEditorSubdued) != 0);
+    CHECK((direct & render::RenderInstanceEditorSubdued) == 0 &&
+          (direct & render::RenderInstanceEditorSelected) != 0);
+    CHECK((subdued & render::RenderInstanceEditorOutlineMask) !=
+          (direct & render::RenderInstanceEditorOutlineMask));
+    CHECK(mixed.terrainUpdates[0].id == ids[1] &&
+          mixed.terrainUpdates[0].desc.editorFlags == direct);
+    rig.connection->Commit(true);
+
+    // 표시를 끄면 0이고, 뺀 component의 id는 더 찾지 못한다.
+    rig.scene->SetEditorSelection(first, EditorSelectionMark::None);
+    terrain->RemoveComponent(b.Value());
+    CHECK(!rig.scene->FindTerrainComponent(ids[1]).HasValue());
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.terrainEditorFlagUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.terrainEditorFlagUpdates[0].id == ids[0] &&
+          frame.packets[0].changes.terrainEditorFlagUpdates[0].editorFlags == 0);
+    rig.connection->Commit(true);
+    terrain->RemoveComponent(a.Value());
+    terrain->RemoveComponent(unowned.Value());
+    terrain->RemoveTexture(texture.Value());
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
 }
 
 } // namespace rocks::test

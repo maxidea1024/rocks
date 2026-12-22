@@ -127,6 +127,10 @@ struct TerrainRenderDesc {
     // 투명·굴절·물의 그리기 순서 첫 키다(UE TranslucencySortPriority — 작은 값을 먼저 그린다,
     // 같으면 먼 것부터). 메시는 0이다.
     int32 translucencySortPriority = 0;
+    // 편집 선택 표시다(RenderInstanceEditorSelectionMask 안의 비트 — SceneChangeList.h, 45.2.13절).
+    // WorldIntegration이 채운다(공급자 값은 무시한다). 표시만 바뀌면 terrainEditorFlagUpdates로
+    // 보낸다.
+    uint32 editorFlags = 0;
     // 최대 그리기 거리(cm — 0 = 끝없음)다.
     double maxDrawDistance = 0.0;
 
@@ -149,6 +153,12 @@ struct RenderTerrainAdd {
 struct RenderTerrainUpdate {
     RenderTerrainId id;
     TerrainRenderDesc desc;
+};
+
+// 편집 선택 표시 교체다(TerrainRenderDesc::editorFlags — 다른 값은 그대로다).
+struct RenderTerrainEditorFlagsUpdate {
+    RenderTerrainId id;
+    uint32 editorFlags = 0;
 };
 
 } // namespace rocks::render

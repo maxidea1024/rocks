@@ -364,6 +364,54 @@
   - Sandbox(네 backend) — GPU voxel = CPU 참조, 메시가 하나도 없는 장면에서 지형 voxel의 재질 색, 지형이 다른 물체에 주는 voxel 태양 그림자. 재질 pass의 GPU 시간을 재서 기록한다.
 - 세 단계 모두 기존 self-test 결과가 그대로다(d1에서 바꾸는 TR 단언 하나는 예외).
 
+### 45.2.13 TNR1e 세부 — 편집 picking·선택 외곽선(2026-12-23, 개정 652)
+
+49장의 hit proxy·선택 깊이 pass에 지형을 넣는다. 지형 전용 pass나 셰이더는 만들지 않는다. 지형 component는 GPU Scene 행을 이미 갖고 있고, 두 pass의 엔진 셰이더와 머티리얼 셰이더도 이미 `Terrain` 정점 입력으로 쿠킹된다. 빠진 것은 항목, 결과의 id, 선택 표시, 게임 쪽 찾기다.
+
+**UE.** 지형은 다른 primitive와 같은 pass로 그려진다. 지형 전용 처리는 하나뿐이다: layer가 있는 마스크 머티리얼은 지형 사용 셰이더에 hit proxy 셰이더를 반드시 넣는다(`LandscapeRender.cpp:4042`). 외곽선의 고유 id는 UE `GetStencilValue`(`SceneHitProxyRendering.cpp:1112–1186`)를 따른다: 직접 고른 컴포넌트는 컴포넌트마다 하나, 소유 Actor가 골라진 컴포넌트는 Actor마다 하나다. 그래서 지형 Actor를 고르면 component 격자가 아니라 지형 둘레에만 외곽선이 생긴다.
+
+**결과 형식 3.**
+
+- 모음 CS가 읽는 "GPU Scene 행 → id" 버퍼에 지형 행도 채운다. 지형 행의 index에는 `EditorPickTerrainMarker`(bit 31)를 더한다. 셰이더는 그대로이고 형식 번호만 오른다.
+- 해석은 요소 generation을 먼저 본다. 요소가 아니고 index의 bit 31이 서 있으면 지형이다.
+- `EditorPickResult::terrains`(`Array<RenderTerrainId>`)를 더한다. 규칙은 `elements`와 같다: 점은 `instances`와 같은 칸 수의 지도(비었으면 지형 없음), 사각형은 중복 없는 집합이다. 한 칸에 둘 이상이 차 있으면 `EncodeEditorPickResult`가 거부한다.
+
+**항목.** `AppendTerrainEditorBatches`가 보이는 지형 행마다 `InstanceBatch` 하나를 만든다(`terrainRow`·LOD·LOD 블록). 머티리얼은 화면이 고른 것과 같다(`ChooseMaterial` — 기다리는 행은 화면에도 없으므로 뺀다).
+
+| 머티리얼 | 묶음 |
+|---|---|
+| 불투명·마스크·물 | `HitProxy` |
+| 투명 | `HitProxyTranslucent`(view가 허용할 때만 — 49.4절) |
+| Volume 영역 | 없음(메시와 같다) |
+
+- `HitProxyMaterialNeeded`인 머티리얼은 머티리얼 셰이더로 그린다. 구멍을 뚫은 지형은 구멍 뒤의 물체가 골라진다. 나머지는 엔진 셰이더다.
+- 선택 깊이는 선택 표시가 있는 행만, cull 없이 그린다(메시와 같다).
+- LOD 블록은 그 view의 것이다. 편집 view 상수는 jitter가 없을 뿐 같은 카메라라 화면과 같은 모양이다.
+- `RecordTerrainDraw`는 `HitProxy`·`HitProxyTranslucent`·`EditorSelection`의 엔진 셰이더를 고르고 표본 수를 1로 둔다. `Terrain`용 엔진 셰이더가 없으면(옛 쿠킹) 기존 "위치 전용 셰이더 없음" Error와 같은 규칙으로 한 번 알린다.
+
+**선택 표시와 외곽선 묶음.** 지금 고유 id는 GPU Scene 행이라 인스턴스마다 다르다(49.7절 2). 지형에서는 component마다 줄이 생긴다. UE 규칙으로 고치고 메시에도 같이 적용한다.
+
+- 게임 쪽이 묶음마다 번호(0–27)를 정한다. `EditorSelectionOutlineIds`(WorldIntegration)가 묶음 handle을 번호로 바꾸고 쓰는 수를 센다. 새 묶음은 쓰는 수가 가장 적은 번호를 받는다. 번호 28개까지는 겹치지 않고, 그 뒤에는 UE처럼 겹친다.
+- 묶음은 `EditorSelectionMark`가 정한다. `Selected`·`Subdued`는 소유 Actor, 새 값 `SelectedComponent`(컴포넌트를 직접 고름 — UE `IsIndividuallySelected`)는 컴포넌트 자신이다. 레벨 편집기는 직접 고른 컴포넌트에 이 값을 준다.
+- 번호는 인스턴스 표시 비트로 간다: `RenderInstanceEditorOutlineShift`(9)부터 5 bit. GPU Scene 표시에는 bit 4–8로 싣는다. 새 갱신 통로가 필요 없다. 셰이더와 `EditorSelectionCode`는 행 대신 이 번호로 코드를 만든다(선택 = 번호 + 4, 하위 선택 = 32 + 번호).
+- 지형은 `TerrainRenderDesc::editorFlags`(같은 세 가지 비트)로 받고, 선택만 바뀌면 `SceneChangeList::terrainEditorFlagUpdates`로 보낸다. 값 교체(`terrainUpdates`)로 보내지 않는 이유는 행 revision이다. revision이 오르면 그림자 캐시가 버려져, 지형을 고를 때마다 그림자를 다시 그린다.
+
+**게임 쪽.**
+
+- `RenderTerrainScene::AddComponent`가 component handle을 받는다. 선택 표시를 찾고 결과를 돌려줄 때 쓴다.
+- `RenderSceneSubsystem::FindTerrainComponent(RenderTerrainId)`: `FindComponent`와 같은 규칙이다(generation이 맞고 추가가 받아들여진 것만).
+- `SetEditorSelection`은 지형 component에도 그대로 쓴다.
+- 레벨 편집기 `LevelViewportPicking`은 점과 사각형에서 `terrains`도 본다. 누르면 그 component를 가진 Actor(`Terrain` 또는 `TerrainRegion`)가 골라진다.
+
+**넣지 않는 것.** 편집 모드의 붓 표시·보기 모드·선택 region 색(TNR5)과, 지형 편집 모드에서 선택 외곽선을 끄는 규칙(TN6).
+
+**완료 기준.**
+
+- 단위 시험 — 결과 형식 3 왕복(점에 세 종류가 섞임, 사각형 집합, 형식 2 거부, 한 칸에 둘), 행 → id 버퍼의 지형 칸, 지형 묶음 테이블(마스크·불투명·물·투명 허용과 끔·Volume·기다림, 선택 행만), 선택 코드가 번호를 따름, GPU Scene 비트. 선택만 바뀐 갱신은 행 revision과 그림자 서명을 바꾸지 않는다.
+- WorldIntegration — 번호 나누기(같은 Actor의 두 component는 같은 번호, 직접 고른 component는 다른 번호, 놓은 번호 재사용, 29번째 묶음), 지형 표시가 추가와 갱신에 실림, 받아들여지지 않은 packet 뒤 다시 보냄, `FindTerrainComponent`.
+- 편집기 — 지형 칸을 누르면 소유 Actor가 골라짐, 사각형, 직접 고른 컴포넌트의 표시 값.
+- Sandbox(네 backend) — component 2×2인 지형: 점이 그 component id와 깊이를 준다. 구멍 자리에서는 뒤 물체가 나온다. 지형을 고르면 외곽선이 둘레에만 있고 component 경계에는 없다.
+
 ### 45.3 나눔
 
 | 단계 | 내용 | 선행 |
@@ -382,7 +430,7 @@
 | TNR1d1 | HZB 가림, holdout(45.2.12) | TNR1b3, TNR1c0 |
 | TNR1d2 | 공통 묶음 변형, 투명·굴절·물·Volume 영역 지형, 반투명 볼륨 그림자(45.2.12) | TNR1d1(차례만) |
 | TNR1d3 | 지형 모듈의 묶음 최소·최대 높이, VoxelConeTracing voxel화·VoxelSun 그림자(45.2.12) | TNR1d2 |
-| TNR1e | 편집 picking·선택 외곽선(49장)의 지형: 결과에 지형 id, hit proxy·선택 깊이 항목 | TNR1d2, 지형 TN6 전에 |
+| TNR1e | 편집 picking·선택 외곽선(49장)의 지형: 결과에 지형 id, hit proxy·선택 깊이 항목, 외곽선을 소유 Actor마다 묶기(45.2.13절) | TNR1d2, 지형 TN6 전에 |
 
 ### 45.4 완료 기준
 
@@ -431,6 +479,11 @@
   - 태양 재주입: 준비된 행이 바뀌거나 지형 voxel이 dirty가 되면 `terrainShadowChanged`가 모든 단계의 태양 radiance를 다시 주입하게 한다.
   - 시험: `TerrainVoxelPatchTests.cpp`(조각의 voxel이 정점 셰이더가 그리는 메시의 voxel과 같음, 칸 범위와 mip, VoxelSun의 voxel LOD 블록).
   - Sandbox: 장면 TX(`MaterialSceneTerrainVoxel.h/.cpp`). 지형만 있는 run은 세 단계의 opacity를 CPU 참조와 비교하고 재질 색과 법선을 본다. 바닥이 있는 run은 heightmap이 준비되기 전, 준비된 뒤, 지형 그림자를 끈 뒤의 바닥 radiance를 비교한다. 시험 머티리얼 `M_LitConstant`의 사용 대상에 `Terrain`을 더했다(TestContent를 다시 쿠킹해야 한다). 재질 pass의 GPU 시간은 빌드한 뒤 재서 적는다. 값이 프레임마다 변하는 지형 머티리얼은 stale 페이지가 매 프레임 생겨 그 단계와 더 가까운 단계의 태양 radiance를 다시 주입하므로, 그 경우의 GPU 시간도 함께 잰다.
+- **TNR1e(2026-12-23, 개정 652).** 45.2.13절대로 구현했다(문법 검사만 함, 빌드 전).
+  - 렌더러: `AppendTerrainEditorBatches`(`TerrainDraws.h/.cpp`), `RenderTerrainTable`의 `editorFlags`(행 revision을 올리지 않는다), GPU Scene 표시 bit 4–8의 외곽선 번호, `EditorPickPlan`의 지형 행 id. 결과 형식은 3이다.
+  - 게임 쪽: `EditorSelectionOutlineIds.h/.cpp`(새), `RenderSceneSubsystem`이 메시·편집 요소·지형에 같은 번호표를 쓴다. 레벨 편집기는 `EditorPickResult::terrains`를 component로 바꾸고, 직접 고른 component에 `SelectedComponent`를 준다.
+  - 시험: `EditorPick_CarriesTerrains`, `Renderer_TerrainEditorBatches`, `Renderer_TerrainEditorFlagsKeepRevision`, `WorldIntegration_EditorSelectionOutlineIds`, `WorldIntegration_RenderSceneEditorSelectionGroupsByActor`, `WorldIntegration_RenderSceneTerrainEditorSelection`, `LevelViewportPicking_PicksTerrain`.
+  - Sandbox: 장면 TP(`MaterialSceneTerrainPick.h/.cpp`). 세운 2 × 2 지형 뒤에 벽 메시를 두고 component 하나는 구멍이 있는 `M_Masked`로 그린다. 픽셀마다 기대하는 id는 장면 깊이에서 구한다. 점·사각형 picking, 한 묶음일 때 이음매에 선이 없음, 묶음을 나누면 이음매에 선이 생김을 본다. `M_Masked`의 사용 대상에 `Terrain`을 더했다(TestContent를 다시 가져와 쿠킹해야 한다).
 - **지형 그리기 기록의 접근자(2026-12-23, 개정 651).** 지형 TN5f3이다. 엔진 호스트의 장면이 그림자 캐시에 지형을 다시 그렸는지 볼 수 있도록 `RendererLaneScenes::LastFrameTerrainDraws`가 `RendererGpu`의 기록을 그대로 돌려준다. 그리는 방식은 바뀌지 않는다.
 - **삽입 텍스처 내용의 번호(2026-12-23, 개정 650).** 지형 TN5e2다. 지형에 칠하면 weightmap의 id는 그대로이고 내용만 바뀐다. 그래서 `RenderMaterialDesc`와 `RenderMaterialUpdate`에 `textureContentRevision`을 더했다. 갱신에서 값이 다르면 `RenderMaterialTable`은 텍스처를 교체한 것과 같이 다룬다.
   - 값 revision이 오르고, 그림자에 영향을 주는 머티리얼(Masked, 정점 이동)은 `shadowRevision`도 오른다. 간접광 voxel은 그 component를 다시 넣는다. Opaque의 그림자 캐시는 그대로다.

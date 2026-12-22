@@ -18,6 +18,7 @@
 #include "MaterialSceneTerrainBlend.h"
 #include "MaterialSceneTerrainContent.h"
 #include "MaterialSceneTerrainOcclusion.h"
+#include "MaterialSceneTerrainPick.h"
 #include "MaterialSceneTerrainVoxel.h"
 #include "MaterialSceneTerrainWorld.h"
 #include "MaterialSceneSkyTimeSlice.h"
@@ -6136,6 +6137,50 @@ bool ChooseEditorPickPoints(const render::RenderView& view, IntVec2 size, Alloca
                out.translucent);
 }
 
+// 렌더 lane readback에서 picking 결과를 results 수만큼 받는다. 요청 번호는 차례 + 1이다. 돌려주는
+// 값은 모두 풀렸고 모르는 번호나 겹치는 번호가 없는가이고, count는 받은 수다.
+bool ReceiveEditorPickResults(render::RenderLane& lane, Allocator& allocator,
+                              Span<render::EditorPickResult> results, Span<bool> received,
+                              uint32& count) noexcept {
+    Array<render::RenderNotice> notices(allocator);
+    bool decoded = true;
+    count = 0;
+    for (uint32 attempt = 0; attempt < EditorPickWaitAttempts && count < results.Size();
+         ++attempt) {
+        if (attempt != 0) {
+            platform::SleepFor(EditorPickWaitMilliseconds);
+        }
+
+        notices.Clear();
+        if (!lane.Drain(render::RenderDrainReason::Test) || !lane.Notices().TakeAll(notices)) {
+            return false;
+        }
+
+        for (const render::RenderNotice& notice : notices) {
+            if (notice.kind != render::RenderNoticeKind::ReadbackReady ||
+                notice.value != render::EditorPickReadbackTag) {
+                continue;
+            }
+
+            auto blob = lane.TakeReadback(notice.frame);
+            render::EditorPickResult result(allocator);
+            const bool read = notice.error == ErrorCode::None && blob &&
+                              render::DecodeEditorPickResult(blob.Value().View(), result);
+            const uint64 index = result.request - 1;
+            if (!read || result.request == 0 || index >= results.Size() || received[index]) {
+                decoded = false;
+                continue;
+            }
+
+            results[index] = Move(result);
+            received[index] = true;
+            ++count;
+        }
+    }
+
+    return decoded;
+}
+
 ROCKS_NOINLINE void
 RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::RenderLane& lane,
                    render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
@@ -6384,45 +6429,10 @@ RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::Rende
             lane, executedOk, Span<const render::RendererFramePacket>(&packet, 1), frameRetired);
         Check(device.WaitIdle().IsOk(), "the device finishes the scene PK frame");
         if (frame == EditorPickSceneExportFrame) {
-            Array<render::RenderNotice> notices(allocator);
             uint32 received = 0;
-            bool decoded = true;
-            for (uint32 attempt = 0;
-                 attempt < EditorPickWaitAttempts && received < EditorPickProbeCount; ++attempt) {
-                if (attempt != 0) {
-                    platform::SleepFor(EditorPickWaitMilliseconds);
-                }
-
-                notices.Clear();
-                if (!lane.Drain(render::RenderDrainReason::Test) ||
-                    !lane.Notices().TakeAll(notices)) {
-                    decoded = false;
-                    break;
-                }
-
-                for (const render::RenderNotice& notice : notices) {
-                    if (notice.kind != render::RenderNoticeKind::ReadbackReady ||
-                        notice.value != render::EditorPickReadbackTag) {
-                        continue;
-                    }
-
-                    auto blob = lane.TakeReadback(notice.frame);
-                    render::EditorPickResult result(allocator);
-                    const bool read = notice.error == ErrorCode::None && blob &&
-                                      render::DecodeEditorPickResult(blob.Value().View(), result);
-                    const uint64 index = result.request - 1;
-                    if (!read || result.request == 0 || index >= EditorPickProbeCount ||
-                        out.received[index]) {
-                        decoded = false;
-                        continue;
-                    }
-
-                    out.results[index] = Move(result);
-                    out.received[index] = true;
-                    ++received;
-                }
-            }
-
+            const bool decoded = ReceiveEditorPickResults(
+                lane, allocator, Span<render::EditorPickResult>(out.results, EditorPickProbeCount),
+                Span<bool>(out.received, EditorPickProbeCount), received);
             printf("    scene PK: %u of %u pick results received\n", received,
                    EditorPickProbeCount);
             Check(decoded && received == EditorPickProbeCount,
@@ -14086,6 +14096,249 @@ void RunTerrainBlendScene(graphics::Device& device, Allocator& allocator,
         if (!ok) {
             break;
         }
+    }
+
+    close();
+}
+
+// 장면 TP(지형 picking·선택 외곽선 — 45.2.13절 TNR1e, MaterialSceneTerrainPick.h)다. 렌더러 하나로
+// 프레임 셋을 그린다. 첫 프레임의 깊이로 요청할 픽셀을 고르고 둘째 프레임에 요청을 싣는다.
+constexpr render::RenderSceneId TerrainPickRenderSceneId{51, 1, 0};
+
+void RunTerrainPickScene(graphics::Device& device, Allocator& allocator, render::RenderLane& lane,
+                         render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+                         const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                         const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                         TerrainPickSceneReadback& out) noexcept {
+    render::RenderHandleTable& handles = lane.Handles();
+    out.size = IntVec2(SceneSize, SceneSize);
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene TP renderer opens with its material context");
+    render::RenderHandle heightmaps[TerrainPickSceneComponents] = {};
+    bool bound[TerrainPickSceneComponents] = {};
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (uint32 index = 0; index < TerrainPickSceneComponents; ++index) {
+            if (bound[index]) {
+                RetireHandle(device, handles, heightmaps[index], removals);
+            } else if (!heightmaps[index].IsNull()) {
+                AbandonHandle(handles, heightmaps[index]);
+            }
+        }
+    };
+    bool created = opened;
+    Array<uint8> pixels(allocator);
+    for (uint32 index = 0; created && index < TerrainPickSceneComponents; ++index) {
+        auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+        heightmaps[index] = handle ? handle.Value() : render::RenderHandle{};
+        created =
+            handle.IsOk() && FillTerrainSceneHeightmap(index % TerrainSceneComponentGrid,
+                                                       index / TerrainSceneComponentGrid, pixels);
+        auto texture = created
+                           ? device.CreateTexture(TerrainSceneHeightmapDesc(), pixels.View())
+                           : Result<graphics::TextureHandle>::Failure(ErrorCode::InvalidArgument);
+        created = texture.IsOk() && handles.BindTexture(heightmaps[index], texture.Value());
+        if (texture && !created) {
+            device.Retire(texture.Value());
+        }
+
+        bound[index] = created;
+    }
+
+    Check(created, "scene TP creates and binds its heightmap textures");
+    if (!created) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
+                                        MeshDescOf(cube, false)};
+    const render::RenderMaterialId noMaterial{};
+    const render::RenderMaterialId maskedMaterial = MaterialIdOf(TestMaterial::Masked);
+    render::RenderInstanceAdd wall;
+    wall.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    wall.desc.mesh = meshAdd.id;
+    wall.desc.localToWorld = TerrainPickSceneWallTransform(SimpleSceneCubeHalf);
+    wall.desc.actorWorldPosition = wall.desc.localToWorld.GetTranslation();
+    wall.desc.flags = render::RenderInstanceVisible;
+    wall.desc.sectionMaterials = Span<const render::RenderMaterialId>(&noMaterial, 1);
+    const uint8 lodToMaterial[TerrainSceneLastLod + 1] = {};
+    render::RenderTerrainAdd terrainAdds[TerrainPickSceneComponents];
+    for (uint32 index = 0; index < TerrainPickSceneComponents; ++index) {
+        terrainAdds[index].id = TerrainPickSceneId(index);
+        terrainAdds[index].desc = TerrainPickSceneDesc(
+            index, heightmaps[index],
+            Span<const render::RenderMaterialId>(
+                index == TerrainPickSceneMasked ? &maskedMaterial : &noMaterial, 1),
+            Span<const uint8>(lodToMaterial, TerrainSceneLastLod + 1));
+    }
+
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = out.size;
+    view.bufferSize = out.size;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.post.exposureMethod = render::AutoExposureMethod::Manual;
+    view.post.applyPhysicalCameraExposure = false;
+    view.editorView = true;
+    render::EditorPickRequest picks[TerrainPickSceneProbeCount];
+    for (uint32 step = 0; step < TerrainPickSceneSteps; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererFramePacket packet;
+        packet.scene = TerrainPickRenderSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        render::RenderTerrainEditorFlagsUpdate flags[TerrainPickSceneComponents];
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&wall, 1);
+            packet.changes.terrainAdds =
+                Span<const render::RenderTerrainAdd>(terrainAdds, TerrainPickSceneComponents);
+        } else {
+            for (uint32 index = 0; index < TerrainPickSceneComponents; ++index) {
+                flags[index].id = TerrainPickSceneId(index);
+                flags[index].editorFlags = TerrainPickSceneFlags(step, index);
+            }
+
+            packet.changes.terrainEditorFlagUpdates =
+                Span<const render::RenderTerrainEditorFlagsUpdate>(flags,
+                                                                   TerrainPickSceneComponents);
+        }
+
+        if (step == TerrainPickSceneActorStep) {
+            for (uint32 index = 0; index < TerrainPickSceneProbeCount; ++index) {
+                picks[index].view = view.id;
+                picks[index].request = static_cast<uint64>(index) + 1;
+                picks[index].kind = index < TerrainPickScenePointCount
+                                        ? render::EditorPickKind::Point
+                                        : render::EditorPickKind::Rect;
+                if (index < TerrainPickScenePointCount) {
+                    picks[index].point = out.points[index];
+                }
+            }
+
+            const IntVec2 half(TerrainPickSceneInsideHalf, TerrainPickSceneInsideHalf);
+            picks[TerrainPickSceneAllProbe].rectMax = IntVec2(SceneSize - 1, SceneSize - 1);
+            picks[TerrainPickSceneInsideProbe].rectMin = out.points[0] - half;
+            picks[TerrainPickSceneInsideProbe].rectMax = out.points[0] + half;
+            packet.editorPicks =
+                Span<const render::EditorPickRequest>(picks, TerrainPickSceneProbeCount);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle depth;
+        render::RenderHandle display;
+        bool ok = true;
+        bool executedOk = false;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, TerrainPickRenderSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, TerrainPickRenderSceneId,
+                                    outputs, frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1 && !outputs[0].displayColor.IsNull();
+            Check(ok, "scene TP applies, uploads and adds the scene passes");
+            if (ok) {
+                auto displayExport = graph.ExportTexture(outputs[0].displayColor);
+                display = displayExport ? displayExport.Value() : render::RenderHandle{};
+                ok = displayExport.IsOk();
+                out.outlinePasses[step] = gpu.LastFrameSelectionOutlinePasses();
+            }
+
+            if (ok && step == 0) {
+                out.view = renderer.Views()[0].view;
+                auto depthExport = graph.ExportTexture(outputs[0].depth);
+                depth = depthExport ? depthExport.Value() : render::RenderHandle{};
+                ok = depthExport.IsOk();
+            }
+
+            Check(ok, "scene TP outputs export");
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene TP graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            executedOk = executed.IsOk();
+            ok = executedOk;
+        }
+
+        gpu.PostEditorPickReadbacks(
+            lane, executedOk, Span<const render::RendererFramePacket>(&packet, 1), frameRetired);
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene TP frame");
+        const usize imageBytes = static_cast<usize>(SceneSize) * SceneSize * EditorPickDisplayBytes;
+        ok = ok && ReadExported(device, handles, display, imageBytes, out.displays[step]);
+        if (ok && step == 0) {
+            Array<uint8> depthBytes(allocator);
+            ok = ReadExported(device, handles, depth, imageBytes, depthBytes) &&
+                 FindTerrainPickPoints(
+                     depthBytes.View(),
+                     gpu.SceneDepthFormat() == graphics::PixelFormat::D24UnormS8Uint, out);
+            Check(ok, "scene TP finds a pixel of every terrain component and of a hole");
+        }
+
+        if (step == TerrainPickSceneActorStep) {
+            uint32 received = 0;
+            const bool decoded = ReceiveEditorPickResults(
+                lane, allocator,
+                Span<render::EditorPickResult>(out.picks.results, TerrainPickSceneProbeCount),
+                Span<bool>(out.picks.received, TerrainPickSceneProbeCount), received);
+            Check(decoded && received == TerrainPickSceneProbeCount,
+                  "scene TP pick results arrive through the render lane readback and decode");
+        }
+
+        RetireHandle(device, handles, depth, removals);
+        RetireHandle(device, handles, display, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+
+        out.present = step + 1 == TerrainPickSceneSteps;
     }
 
     close();
@@ -23561,6 +23814,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube, removals, blendRuns);
                 CheckTerrainBlendScene(blendRuns, &Check);
+            }
+
+            // 장면 TP(지형 picking·선택 외곽선 — 45.2.13절 TNR1e): 화면에 보이는 component의 id,
+            // 구멍 뒤 벽, 외곽선은 지형 윤곽에만.
+            if (meshes && testContent) {
+                TerrainPickSceneReadback pickRun(allocator);
+                RunTerrainPickScene(
+                    device, allocator, lane, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, removals, pickRun);
+                CheckTerrainPickScene(pickRun, &Check);
             }
 
             // 장면 TV(지형 voxel — 45.2.12절 TNR1d3): voxel이 CPU 참조와 같고, 메시가 없어도 재질을

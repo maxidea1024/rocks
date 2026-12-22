@@ -82,7 +82,7 @@ struct VisualizerSelectionColors {
 // 하위 선택이면 하위 선택색이다.
 uint32 VisualizerShapeColor(Color base, EditorSelectionMark mark,
                             const VisualizerSelectionColors& colors) noexcept {
-    if (mark == EditorSelectionMark::Selected) {
+    if (mark == EditorSelectionMark::Selected || mark == EditorSelectionMark::SelectedComponent) {
         return VisualizerPacked(colors.selected.ToSRGB());
     }
 

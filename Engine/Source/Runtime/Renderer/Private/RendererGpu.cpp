@@ -1515,7 +1515,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     // 때 Error 한 번이다.
     const shader::VertexInputTypeId editorInputs[EditorMeshInputCount] = {
         StaticMeshVertexInputName.hash, SkinnedMeshVertexInputName.hash,
-        SkinnedMeshMorphVertexInputName.hash, SkinnedMeshClothVertexInputName.hash};
+        SkinnedMeshMorphVertexInputName.hash, SkinnedMeshClothVertexInputName.hash,
+        TerrainVertexInputName.hash};
     for (uint32 input = 0; input < EditorMeshInputCount; ++input) {
         hitProxyOpen_[input] =
             OpenPass(shaders, slots, HitProxyVertexType, HitProxyPixelType, editorInputs[input],
@@ -1528,6 +1529,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     }
 
     hitProxyMissingReported_ = false;
+    hitProxyTerrainMissingReported_ = false;
     morphGatherFailureReported_ = false;
     clothDeformFailureReported_ = false;
     shadowAtlasLimitReported_ = false;
@@ -12904,8 +12906,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 Array<InstanceBatch> engineBatches(*allocator_);
                 Array<InstanceBatch> materialBatches(*allocator_);
                 for (const InstanceBatch& batch : batches) {
+                    // 지형 묶음은 엔진 셰이더로 그려도 지형 기록이 만든다(45.2.13절 TNR1e).
                     Array<InstanceBatch>& target =
-                        batch.material.IsNull() ? engineBatches : materialBatches;
+                        batch.material.IsNull() && batch.terrainRow == NoTerrainRow
+                            ? engineBatches
+                            : materialBatches;
                     if (auto pushed = target.TryPushBack(batch); !pushed) {
                         return Result<void>::Failure(pushed.Error());
                     }

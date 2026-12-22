@@ -65,8 +65,9 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
       visualizerLines_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerPickFrames_(allocator), visualizerBuiltComponents_(allocator),
-      editorSelections_(allocator), terrainTextures_(allocator), terrainTextureRetires_(allocator),
-      terrains_(allocator), freeTerrains_(allocator), terrainRemoves_(allocator) {
+      editorSelections_(allocator), editorOutlines_(allocator), terrainTextures_(allocator),
+      terrainTextureRetires_(allocator), terrains_(allocator), freeTerrains_(allocator),
+      terrainRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -332,24 +333,55 @@ void RenderSceneSubsystem::SetEditorSelection(ObjectHandle component,
         return;
     }
 
-    const EditorSelectionMark* found = editorSelections_.Find(component);
-    const EditorSelectionMark current = found != nullptr ? *found : EditorSelectionMark::None;
-    if (current == mark) {
+    const EditorSelection* found = editorSelections_.Find(component);
+    const EditorSelection current = found != nullptr ? *found : EditorSelection{};
+    if (current.mark == mark) {
         return;
     }
 
     if (mark == EditorSelectionMark::None) {
+        editorOutlines_.Release(current.group);
         (void)editorSelections_.Erase(component);
-    } else if (auto stored = editorSelections_.InsertOrAssign(component, mark); !stored) {
+        ++selectionSerial_;
+        return;
+    }
+
+    // 외곽선 묶음은 소유 Actor이고, 직접 고른 컴포넌트만 자기 자신이다(UE GetStencilValue).
+    EditorSelection next;
+    next.mark = mark;
+    next.group = component;
+    if (mark != EditorSelectionMark::SelectedComponent && world_ != nullptr) {
+        if (const ObjectHandle actor = world_->GetOwningActor(component); !actor.IsNull()) {
+            next.group = actor;
+        }
+    }
+
+    auto outline = editorOutlines_.Acquire(next.group);
+    Result<void> stored = Result<void>::Success();
+    if (outline) {
+        next.outline = outline.Value();
+        if (auto inserted = editorSelections_.InsertOrAssign(component, next); !inserted) {
+            editorOutlines_.Release(next.group);
+            stored = Result<void>::Failure(inserted.Error());
+        }
+    } else {
+        stored = Result<void>::Failure(outline.Error());
+    }
+
+    if (!stored) {
         if (!selectionAllocationReported_) {
             selectionAllocationReported_ = true;
             Log::Error(LogRenderScene,
                        "Render scene could not store an editor selection mark: {Error}; the "
-                       "component is not outlined",
+                       "component keeps its previous outline",
                        ErrorCodeName(stored.Error()));
         }
 
         return;
+    }
+
+    if (current.mark != EditorSelectionMark::None) {
+        editorOutlines_.Release(current.group);
     }
 
     ++selectionSerial_;
@@ -365,8 +397,22 @@ EditorSelectionMark RenderSceneSubsystem::EditorSelectionOf(ObjectHandle compone
         return EditorSelectionMark::None;
     }
 
-    const EditorSelectionMark* found = editorSelections_.Find(component);
-    return found != nullptr ? *found : EditorSelectionMark::None;
+    const EditorSelection* found = editorSelections_.Find(component);
+    return found != nullptr ? found->mark : EditorSelectionMark::None;
+}
+
+uint32 RenderSceneSubsystem::EditorSelectionFlagsOf(ObjectHandle component) const noexcept {
+    const EditorSelection* found =
+        editorSelections_.IsEmpty() ? nullptr : editorSelections_.Find(component);
+    if (found == nullptr) {
+        return 0;
+    }
+
+    // 하위 선택은 선택과 함께 켠다(49.5절 SP-RN2b).
+    return render::RenderInstanceEditorSelected |
+           (found->mark == EditorSelectionMark::Subdued ? render::RenderInstanceEditorSubdued
+                                                        : 0u) |
+           (found->outline << render::RenderInstanceEditorOutlineShift);
 }
 
 Optional<ObjectHandle>
@@ -471,10 +517,15 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     // 섞이지 않지만 테이블이 자라지 않게).
     if (!editorSelections_.IsEmpty()) {
         World& world = *world_;
-        (void)editorSelections_.EraseIf(
-            [&world](const ObjectHandle& component, const EditorSelectionMark&) noexcept {
-                return !world.With<Component>(component, [](Component&) noexcept {});
-            });
+        (void)editorSelections_.EraseIf([this, &world](const ObjectHandle& component,
+                                                       const EditorSelection& selection) noexcept {
+            const bool gone = !world.With<Component>(component, [](Component&) noexcept {});
+            if (gone) {
+                editorOutlines_.Release(selection.group);
+            }
+
+            return gone;
+        });
     }
 
     for (Primitive& primitive : primitives_) {
@@ -714,10 +765,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
         const bool needsAdd = !primitive.addSent && sendable;
         const bool needsMove = primitive.addSent && primitive.transformDirty;
-        const EditorSelectionMark mark = needsAdd || (selectionScan && primitive.addSent)
-                                             ? EditorSelectionOf(primitive.component)
-                                             : primitive.markSent;
-        const bool needsFlags = primitive.addSent && mark != primitive.markSent;
+        const uint32 selection = needsAdd || (selectionScan && primitive.addSent)
+                                     ? EditorSelectionFlagsOf(primitive.component)
+                                     : primitive.selectionSent;
+        const bool needsFlags = primitive.addSent && selection != primitive.selectionSent;
         // skinned pose(38.5d절 RS12d2): 추가가 갔거나 이번에 실리는 인스턴스에 새 skinning frame만
         // 싣는다(pose 목록은 PathTracing 누적을 지운다 — 38.5b절).
         if (primitive.kind == RenderMeshKind::Skinned && (primitive.addSent || needsAdd)) {
@@ -790,16 +841,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     flags |= render::RenderInstanceCastVolumetricTranslucentShadow;
                 }
             });
-        // 편집 선택(Renderer 49.5절 SP-RN2b): 하위 선택은 선택과 함께 켠다.
-        if (mark != EditorSelectionMark::None) {
-            flags |= render::RenderInstanceEditorSelected;
-        }
-
-        if (mark == EditorSelectionMark::Subdued) {
-            flags |= render::RenderInstanceEditorSubdued;
-        }
-
-        primitive.markInFlight = mark;
+        flags |= selection;
+        primitive.selectionInFlight = selection;
         if (needsAdd) {
             auto materials =
                 CopyToArena<render::RenderMaterialId>(arena, primitive.materialIds.View());
@@ -832,7 +875,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 render::RenderInstanceFlagsUpdate& entry = flagUpdates.Value()[flagCount++];
                 entry.id = primitive.instance;
                 entry.flags = flags;
-                primitive.markUpdateInFlight = true;
+                primitive.selectionUpdateInFlight = true;
             }
         }
     }
@@ -1003,11 +1046,11 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
             primitive.clothTeleportPending = false;
         }
 
-        if (accepted && (primitive.addInFlight || primitive.markUpdateInFlight)) {
-            primitive.markSent = primitive.markInFlight;
+        if (accepted && (primitive.addInFlight || primitive.selectionUpdateInFlight)) {
+            primitive.selectionSent = primitive.selectionInFlight;
         }
 
-        primitive.markUpdateInFlight = false;
+        primitive.selectionUpdateInFlight = false;
         primitive.addInFlight = false;
         primitive.transformInFlight = false;
         primitive.poseInFlight = false;

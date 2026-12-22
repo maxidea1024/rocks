@@ -1,3 +1,5 @@
+#include "../../../../Shaders/Shared/EditorPickLayout.h"
+#include "../../../../Shaders/Shared/GpuSceneLayout.h"
 #include "../../../../Shaders/Shared/TerrainRecordLayout.h"
 #include "RendererTestMaterials.h"
 
@@ -708,6 +710,123 @@ TEST(Renderer_TerrainBatchedDraws) {
     CHECK(shadows[0].row == 2 && shadows[1].row == 4);
 }
 
+// 편집 묶음(45.2.13절 TNR1e): hit proxy는 화면에 그리는 표면을 모두 묶고(마스크만 머티리얼 셰이더,
+// 투명은 허용할 때만), 선택 깊이는 표시가 있는 행만 cull 없이 묶는다. Volume 영역과 기다리는 행은
+// 없다.
+TEST(Renderer_TerrainEditorBatches) {
+    DrawBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId kinds[6] = {renderer_test::DrawMaterialId,
+                                       MaskedMaterialId,
+                                       TranslucentMaterialId,
+                                       VolumeMaterialId,
+                                       WaterMaterialId,
+                                       TextureMaterialId};
+    constexpr uint32 Outline = 7u << render::RenderInstanceEditorOutlineShift;
+    RenderTerrainAdd adds[6];
+    for (uint32 index = 0; index < 6; ++index) {
+        adds[index].id = Terrain(index);
+        adds[index].desc = TerrainAt(200.0 * index);
+        adds[index].desc.materials = Span<const RenderMaterialId>(&kinds[index], 1);
+        // 행 0만 표시가 없다. 묶음 번호만 있는 것은 선택이 아니다.
+        adds[index].desc.editorFlags =
+            index == 0 ? Outline : Outline | render::RenderInstanceEditorSelected;
+    }
+
+    REQUIRE(bench.Add(adds));
+    REQUIRE(bench.Pick(5).outcome == TerrainMaterialOutcome::Wait);
+    Array<float> block(bench.allocator);
+    REQUIRE(block.TryResize(bench.table.LodCellCount()));
+    for (float& cell : block) {
+        cell = 1.0f;
+    }
+
+    const uint32 rows[] = {0, 1, 2, 3, 4, 5};
+    const auto same = [](const render::InstanceBatch& batch, uint32 row, MeshPass pass,
+                         RenderMaterialId material, graphics::CullMode cull) noexcept {
+        return batch.terrainRow == row && batch.pass == pass && batch.material == material &&
+               batch.cull == cull && batch.terrainLod == 1 && batch.terrainLodBlock == 2 &&
+               batch.count == 1;
+    };
+    constexpr graphics::CullMode Back = graphics::CullMode::Back;
+    constexpr graphics::CullMode None = graphics::CullMode::None;
+    Array<render::InstanceBatch> proxies(bench.allocator);
+    REQUIRE(render::AppendTerrainEditorBatches(
+        bench.table, bench.materials.table, rows, block.View(), 2,
+        render::TerrainEditorBatchKind::HitProxy, true, proxies));
+    REQUIRE(proxies.Size() == 4);
+    CHECK(same(proxies[0], 0, MeshPass::HitProxy, {}, Back));
+    CHECK(same(proxies[1], 1, MeshPass::HitProxy, MaskedMaterialId, Back));
+    CHECK(same(proxies[2], 2, MeshPass::HitProxyTranslucent, {}, Back));
+    CHECK(same(proxies[3], 4, MeshPass::HitProxy, {}, Back));
+    proxies.Clear();
+    REQUIRE(render::AppendTerrainEditorBatches(
+        bench.table, bench.materials.table, rows, block.View(), 2,
+        render::TerrainEditorBatchKind::HitProxy, false, proxies));
+    REQUIRE(proxies.Size() == 3);
+    CHECK(proxies[2].terrainRow == 4);
+
+    // 선택은 투명을 허용하지 않아도 넣는다.
+    Array<render::InstanceBatch> selection(bench.allocator);
+    REQUIRE(render::AppendTerrainEditorBatches(
+        bench.table, bench.materials.table, rows, block.View(), 2,
+        render::TerrainEditorBatchKind::Selection, false, selection));
+    REQUIRE(selection.Size() == 3);
+    CHECK(same(selection[0], 1, MeshPass::EditorSelection, MaskedMaterialId, None));
+    CHECK(same(selection[1], 2, MeshPass::EditorSelection, {}, None));
+    CHECK(same(selection[2], 4, MeshPass::EditorSelection, {}, None));
+}
+
+// 선택 표시 갱신(45.2.13절 TNR1e): 그 행을 GPU Scene에 다시 올리지만 행 revision과 그림자 서명은
+// 그대로다. 모르는 비트가 있는 값과 살아 있지 않은 id는 받지 않는다.
+TEST(Renderer_TerrainEditorFlagsKeepRevision) {
+    DrawCapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    DrawBench bench;
+    REQUIRE(bench.ready);
+    TerrainRenderDesc unknown = TerrainAt(0.0);
+    unknown.editorFlags = render::RenderInstanceVisible;
+    CHECK(RenderTerrainTable::ValidateDesc(unknown) != nullptr);
+    const RenderTerrainAdd adds[] = {{Terrain(0), TerrainAt(0.0)}, {Terrain(1), TerrainAt(200.0)}};
+    REQUIRE(bench.Add(adds));
+    Array<float> block(bench.allocator);
+    REQUIRE(block.TryResize(bench.table.LodCellCount()));
+    for (float& cell : block) {
+        cell = 0.0f;
+    }
+
+    const auto shadows = [&](Array<render::ShadowStaticCaster>& casters) noexcept {
+        Array<TerrainDrawItem> items(bench.allocator);
+        return render::AppendTerrainShadowDraws(bench.table, bench.materials.table, Cascade(1000.0),
+                                                block.View(), true, items, casters)
+                   .IsOk() &&
+               casters.Size() == 2;
+    };
+    Array<render::ShadowStaticCaster> before(bench.allocator);
+    REQUIRE(shadows(before));
+    const uint64 revision = bench.table.Revision(1);
+    constexpr uint32 Outline = 5;
+    const uint32 selected = render::RenderInstanceEditorSelected |
+                            (Outline << render::RenderInstanceEditorOutlineShift);
+    const render::RenderTerrainEditorFlagsUpdate updates[] = {
+        {Terrain(1), selected}, {Terrain(0), render::RenderInstanceVisible}, {Terrain(1, 9), 0}};
+    SceneChangeList changes;
+    changes.terrainEditorFlagUpdates = updates;
+    CHECK(render::HasSceneChanges(changes));
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.table.Revision(1) == revision);
+    CHECK(bench.table.Desc(1).editorFlags == selected && bench.table.Desc(0).editorFlags == 0);
+    REQUIRE(bench.gpu.UploadRanges().Size() == 1);
+    CHECK(bench.gpu.UploadRanges()[0].firstRow == bench.table.GpuRow(1) &&
+          bench.gpu.UploadRanges()[0].rowCount == 1);
+    CHECK(bench.gpu.UploadData()[render::GpuSceneCurrentPositionFloat4].w ==
+          static_cast<float>(render::GpuSceneInstanceFlagEditorSelected |
+                             (Outline << render::GpuSceneInstanceEditorOutlineShift)));
+    Array<render::ShadowStaticCaster> after(bench.allocator);
+    REQUIRE(shadows(after));
+    CHECK((before[0] == after[0] && before[1] == after[1]));
+}
+
 // GPU 간추리기 항목(45.2.12절 TNR1d1): 항목은 기존 목록 뒤에 이어 붙고 값은 GPU Scene 행이다. 후보
 // 번호는 메시 후보 다음부터 보이는 행 순서이고(기다리는 행도 자리를 차지한다) depth는 DepthGroup,
 // base는 FinalGroup이다. 정점을 옮기는 머티리얼의 후보만 늘 보임 bit를 갖는다.
@@ -1097,6 +1216,43 @@ TEST(Renderer_TerrainFrameIntegration) {
     REQUIRE(renderer.Views()[0].terrainDraws.Size() == 2);
     CHECK(renderer.Views()[0].terrainDraws[0].lod == 3 &&
           renderer.Views()[0].terrainDraws[1].lod == 3);
+
+    // 편집 view(45.2.13절 TNR1e): 보이는 지형만 묶고, "GPU Scene 행 → id" 값은 마커를 더한 index와
+    // generation이다.
+    CHECK(renderer.Views()[0].hitProxyBatches.IsEmpty() && !renderer.Views()[0].editorSelection);
+    render::ViewDesc editorViews[] = {view};
+    editorViews[0].editorView = true;
+    render::EditorPickRequest pick;
+    pick.view = view.id;
+    pick.request = 1;
+    pick.kind = render::EditorPickKind::Point;
+    pick.point = IntVec2(32, 32);
+    const render::RenderTerrainEditorFlagsUpdate flags[] = {
+        {Terrain(0), render::RenderInstanceEditorSelected},
+        {Terrain(1), render::RenderInstanceEditorSelected}};
+    render::RendererFramePacket editor;
+    editor.scene = Scene;
+    editor.views = editorViews;
+    editor.editorPicks = Span<const render::EditorPickRequest>(&pick, 1);
+    editor.changes.terrainEditorFlagUpdates = flags;
+    REQUIRE(renderer.ApplyFrame(editor, renderer.FrameNumber() + 1));
+    const render::RenderViewResult& edited = renderer.Views()[0];
+    REQUIRE((edited.editorHitProxy && edited.editorSelection));
+    REQUIRE((edited.hitProxyBatches.Size() == 1 && edited.selectionBatches.Size() == 1));
+    CHECK(edited.hitProxyBatches[0].terrainRow == 0 && edited.hitProxyBatches[0].terrainLod == 3 &&
+          edited.hitProxyBatches[0].terrainLodBlock == 0);
+    CHECK(edited.selectionBatches[0].terrainRow == 0 &&
+          edited.selectionBatches[0].pass == MeshPass::EditorSelection);
+    uint32 terrainIds = 0;
+    const Span<const uint32> ids = renderer.EditorPickInstanceIds();
+    for (usize at = 0; at + 1 < ids.Size(); at += 2) {
+        if ((ids[at] & render::EditorPickTerrainMarker) != 0 && ids[at + 1] != 0) {
+            ++terrainIds;
+            CHECK((ids[at] & ~render::EditorPickTerrainMarker) < 2 && ids[at + 1] == 1);
+        }
+    }
+
+    CHECK(terrainIds == 2);
 }
 
 } // namespace terrain_draws_tests_file

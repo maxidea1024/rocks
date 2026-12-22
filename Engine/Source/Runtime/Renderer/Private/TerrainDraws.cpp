@@ -1,5 +1,6 @@
 #include <Renderer/TerrainDraws.h>
 
+#include <RenderData/SceneChangeList.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderTerrainTable.h>
@@ -158,6 +159,53 @@ Result<uint32> AppendTerrainVolumeBatches(const TerrainBatchSource& terrain, usi
     }
 
     return Result<uint32>::Success(skipped);
+}
+
+Result<void> AppendTerrainEditorBatches(const RenderTerrainTable& table,
+                                        const RenderMaterialTable& materials,
+                                        Span<const uint32> visibleRows, Span<const float> lodBlock,
+                                        uint32 lodBlockIndex, TerrainEditorBatchKind kind,
+                                        bool allowTranslucent, Array<InstanceBatch>& out) noexcept {
+    const bool selection = kind == TerrainEditorBatchKind::Selection;
+    for (const uint32 row : visibleRows) {
+        const TerrainRenderDesc& desc = table.Desc(row);
+        const uint32 cell = table.LodCell(row);
+        const bool selected =
+            (desc.editorFlags & (RenderInstanceEditorSelected | RenderInstanceEditorSubdued)) != 0;
+        if (cell == NoTerrainLodCell || cell >= lodBlock.Size() || (selection && !selected)) {
+            continue;
+        }
+
+        const uint32 lod = TerrainDrawLod(desc, lodBlock[cell]);
+        const TerrainMaterialPick pick = table.ChooseMaterial(row, lod, materials);
+        if (pick.outcome != TerrainMaterialOutcome::Draw) {
+            continue;
+        }
+
+        const material::MaterialShaderTraitsFixed& traits = pick.material->traits;
+        const bool translucent = TranslucentPassNeeded(traits);
+        if (traits.domain == MaterialDomain::Volume ||
+            (translucent && !selection && !allowTranslucent)) {
+            continue;
+        }
+
+        InstanceBatch batch;
+        batch.pass = selection     ? MeshPass::EditorSelection
+                     : translucent ? MeshPass::HitProxyTranslucent
+                                   : MeshPass::HitProxy;
+        // UE EditorSelectionDepth는 컬하지 않는다(CM_None).
+        batch.cull = selection ? graphics::CullMode::None : TerrainCull(table, row, *pick.material);
+        batch.material = HitProxyMaterialNeeded(traits) ? pick.id : RenderMaterialId{};
+        batch.count = 1;
+        batch.terrainRow = row;
+        batch.terrainLod = lod;
+        batch.terrainLodBlock = lodBlockIndex;
+        if (auto pushed = out.TryPushBack(batch); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<uint32> AppendTerrainCullEntries(const RenderTerrainTable& table,
