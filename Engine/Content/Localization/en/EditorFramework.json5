@@ -868,9 +868,6 @@
     "Shell.Sparks.CompileWritingCount": {
       "source": "Writing {Done}/{Total}"
     },
-    "Shell.Sparks.EditAssetsUnavailable": {
-      "source": "Sparks scripts that use assets cannot load in the level editor yet — the level opens read-only"
-    },
     "Shell.Sparks.EditLoadFailed": {
       "source": "Sparks scripts failed to load in the level editor — fix the errors and reopen the level"
     },
