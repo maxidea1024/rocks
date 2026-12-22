@@ -83,6 +83,7 @@ bool EditorViewportGizmoDrag::Begin(const EditorViewportProjection& projection,
     viewDirection_ = space.viewDirection;
     originPixel_ = space.originPixel;
     startPixel_ = pixel;
+    pixel_ = pixel;
     unitPixels_ = space.unitPixels;
     part_ = part;
 
@@ -150,6 +151,7 @@ bool EditorViewportGizmoDrag::Begin(const EditorViewportProjection& projection,
             tangentPull_ ? Optional<Vec3d>() : HitPlane(pixel, planeNormal_);
         if (hit) {
             startHit_ = *hit;
+            arcStart_ = (startHit_ - origin_).NormalizedOr(axes_[(axis + 1) % 3]);
         } else {
             tangentPull_ = true;
         }
@@ -180,6 +182,7 @@ bool EditorViewportGizmoDrag::Begin(const EditorViewportProjection& projection,
                 if (nearest < 0.0 || distance < nearest) {
                     nearest = distance;
                     screenTangent_ = tangent / tangent.Length();
+                    arcStart_ = radial;
                 }
             }
 
@@ -188,6 +191,8 @@ bool EditorViewportGizmoDrag::Begin(const EditorViewportProjection& projection,
                 return false;
             }
         }
+    } else if (part == Part::RotateScreen) {
+        arcStart_ = ScreenVector(pixel - originPixel_).NormalizedOr(projection.Axes().right);
     }
 
     return true;
@@ -198,6 +203,7 @@ EditorViewportGizmoDelta EditorViewportGizmoDrag::Update(const Vec2d& pixel) noe
         return last_;
     }
 
+    pixel_ = pixel;
     switch (EditorViewportGizmoModeOf(part_)) {
     case EditorViewportGizmoMode::Rotate:
         last_ = Rotate(pixel);
@@ -216,10 +222,39 @@ EditorViewportGizmoDelta EditorViewportGizmoDrag::Update(const Vec2d& pixel) noe
     return last_;
 }
 
+EditorViewportGizmoDragInfo EditorViewportGizmoDrag::Info() const noexcept {
+    EditorViewportGizmoDragInfo info;
+    if (part_ == Part::None) {
+        return info;
+    }
+
+    info.part = part_;
+    info.origin = origin_;
+    for (uint32 axis = 0; axis < 3; ++axis) {
+        info.axes[axis] = axes_[axis];
+    }
+
+    info.pixel = pixel_;
+    info.translation = last_.translation;
+    info.scale = last_.scale;
+    info.scalePixels = (last_.scale - Vec3d(1.0, 1.0, 1.0)) * DragScaleDivisor;
+    if (EditorViewportGizmoModeOf(part_) == EditorViewportGizmoMode::Rotate &&
+        part_ != Part::RotateArcball) {
+        // 화면 고리는 화면 평면에서 돈다(그린 고리와 같은 평면).
+        info.arcAxis = part_ == Part::RotateScreen ? projection_->Axes().forward : planeNormal_;
+        info.arcStart = arcStart_;
+        info.angle = angle_;
+        info.followsCursor = !tangentPull_;
+    }
+
+    return info;
+}
+
 void EditorViewportGizmoDrag::End() noexcept {
     projection_.Reset();
     part_ = Part::None;
     tangentPull_ = false;
+    arcStart_ = Vec3d();
     angle_ = 0.0;
     lastRawAngle_ = 0.0;
     last_ = EditorViewportGizmoDelta{};
@@ -270,7 +305,8 @@ EditorViewportGizmoDelta EditorViewportGizmoDrag::Rotate(const Vec2d& pixel) noe
             return last_;
         }
 
-        const double raw = SignedAngle(from, to, axis);
+        // 두 벡터는 화면 평면에 있다 — 각은 그 법선(앞)으로 잰다(화면에 보이는 각).
+        const double raw = SignedAngle(from, to, projection_->Axes().forward);
         angle_ += WrapAngle(raw - lastRawAngle_);
         lastRawAngle_ = raw;
     } else if (part_ == Part::RotateArcball) {

@@ -9,6 +9,8 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
+#include <EditorViewport/EditorViewportGizmoGuide.h>
+#include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
@@ -120,6 +122,7 @@ Result<void> LevelViewportGizmo::Connect() noexcept {
     written_ = false;
     failed_ = false;
     hovered_ = EditorViewportGizmoPart::None;
+    UpdateGuide();
     WorldDocument* document = session_.Document();
     if (document == nullptr) {
         return Result<void>::Success();
@@ -142,6 +145,7 @@ void LevelViewportGizmo::Disconnect() noexcept {
     }
 
     hovered_ = EditorViewportGizmoPart::None;
+    UpdateGuide();
 }
 
 void LevelViewportGizmo::SetMode(EditorViewportGizmoMode mode) noexcept {
@@ -151,6 +155,7 @@ void LevelViewportGizmo::SetMode(EditorViewportGizmoMode mode) noexcept {
 
     mode_ = mode;
     hovered_ = EditorViewportGizmoPart::None;
+    UpdateGuide();
     viewport_.RequestRedraw();
 }
 
@@ -189,16 +194,55 @@ Result<void> LevelViewportGizmo::Append(SceneViewElements& out) noexcept {
     const Optional<EditorViewportProjection> projection = Projection();
     const Optional<EditorViewportGizmoFrame> frame = Frame();
     if (!projection || !frame) {
+        UpdateGuide();
         return Result<void>::Success();
     }
 
+    // 끄는 중에도 카메라는 바뀐다(휠) — 그릴 때마다 가이드를 맞춘다.
+    const EditorViewportGizmoState state = DrawState(*frame);
+    UpdateGuide(*projection, state);
+    return AppendEditorViewportGizmo(*projection, state, out);
+}
+
+EditorViewportGizmoState
+LevelViewportGizmo::DrawState(const EditorViewportGizmoFrame& frame) const noexcept {
     EditorViewportGizmoState state;
     state.mode = mode_;
-    state.frame = *frame;
+    state.frame = frame;
     state.hovered = drag_.IsActive() ? EditorViewportGizmoPart::None : hovered_;
     state.active = drag_.Part();
+    state.scaleDrag = drag_.Info().scalePixels;
     state.dpiScale = viewport_.DpiScale();
-    return AppendEditorViewportGizmo(*projection, state, out);
+    return state;
+}
+
+void LevelViewportGizmo::UpdateGuide() noexcept {
+    if (guide_ == nullptr) {
+        return;
+    }
+
+    // 보일 것이 없으면 선택·World를 읽지 않는다(레벨이 닫히는 중에도 부른다).
+    if (!drag_.IsActive() && hovered_ == EditorViewportGizmoPart::None) {
+        guide_->SetGuide({}, viewport_.DpiScale());
+        return;
+    }
+
+    const Optional<EditorViewportProjection> projection = Projection();
+    const Optional<EditorViewportGizmoFrame> frame = Frame();
+    if (!projection || !frame) {
+        guide_->SetGuide({}, viewport_.DpiScale());
+        return;
+    }
+
+    UpdateGuide(*projection, DrawState(*frame));
+}
+
+void LevelViewportGizmo::UpdateGuide(const EditorViewportProjection& projection,
+                                     const EditorViewportGizmoState& state) noexcept {
+    if (guide_ != nullptr) {
+        guide_->SetGuide(MakeEditorViewportGizmoGuide(projection, state, drag_.Info()),
+                         state.dpiScale);
+    }
 }
 
 bool LevelViewportGizmo::OnLeftDown(const EditorViewportPointer& pointer) noexcept {
@@ -247,6 +291,7 @@ bool LevelViewportGizmo::OnLeftDown(const EditorViewportPointer& pointer) noexce
     pivot_ = frame->origin;
     written_ = false;
     failed_ = false;
+    UpdateGuide();
     viewport_.RequestRedraw();
     return true;
 }
@@ -261,6 +306,7 @@ void LevelViewportGizmo::StepDrag(const Vec2d& pixel) noexcept {
         failed_ = true;
     }
 
+    UpdateGuide();
     viewport_.RequestRedraw();
 }
 
@@ -305,6 +351,7 @@ void LevelViewportGizmo::OnSelectionChanged(const SelectionSet&, const Selection
     // pivot은 다음 그리기 때 다시 읽는다(42.8절 5). hover는 다음 움직임이 다시 정한다.
     if (!drag_.IsActive()) {
         hovered_ = EditorViewportGizmoPart::None;
+        UpdateGuide();
     }
 
     viewport_.RequestRedraw();
@@ -615,6 +662,7 @@ void LevelViewportGizmo::FinishDrag() noexcept {
     transaction_ = 0;
     written_ = false;
     failed_ = false;
+    UpdateGuide();
     viewport_.RequestRedraw();
 }
 
@@ -624,6 +672,7 @@ void LevelViewportGizmo::SetHovered(EditorViewportGizmoPart part) noexcept {
     }
 
     hovered_ = part;
+    UpdateGuide();
     viewport_.RequestRedraw();
 }
 

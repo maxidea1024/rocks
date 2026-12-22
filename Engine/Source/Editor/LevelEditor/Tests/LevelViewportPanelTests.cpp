@@ -21,6 +21,7 @@
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorViewport/EditorViewportCommands.h>
+#include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportProjection.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
@@ -605,13 +606,29 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     CHECK(history.UndoCount() == undoStart);
 
     // 끌기 하나(걸음 셋)는 undo 하나다. 자식은 world X로만 움직인다(상대 값은 부모 틀로 바뀐다).
+    // 끄는 동안만 가이드가 보인다(42.8절 8).
+    const EditorViewportGizmoGuideView* guide = panel.GizmoGuide();
+    REQUIRE(guide != nullptr);
+    CHECK(!guide->Guide());
     REQUIRE(gizmo->OnLeftDown(pointer));
+    REQUIRE(guide->Guide());
+    CHECK(guide->LabelText() == "0.0 cm");
+    CHECK(guide->Guide()->lineCount == 0);
     for (uint32 step = 0; step < 3; ++step) {
         pointer.pixel.x += 15.0;
         gizmo->OnLeftDrag(pointer);
     }
 
+    REQUIRE(guide->Guide());
+    CHECK(guide->Guide()->lineCount == 1);
+    CHECK(guide->LabelText() != "0.0 cm");
+    // 값 글 상자까지 배치·그리기가 된다.
+    clock.Advance(ViewportPanelFrameSeconds);
+    app.BeginFrame();
+    REQUIRE(app.PrepareLayout(ui::Geometry::Root(ViewportPanelFrameSize, {}), 1));
     gizmo->OnLeftUp(pointer);
+    CHECK(!guide->Guide());
+    CHECK(guide->LabelText().IsEmpty());
     world->FlushDeferredEditEffects();
     CHECK(history.UndoCount() == undoStart + 1);
     CHECK(history.NextUndoTitle() == "Move Actors");

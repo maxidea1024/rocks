@@ -68,8 +68,12 @@ struct EditorViewportGizmoState {
     EditorViewportGizmoFrame frame{};
     // 커서가 올라간 부위다(끄는 중이 아닐 때 주황).
     EditorViewportGizmoPart hovered = EditorViewportGizmoPart::None;
-    // 끄는 부위다(None이 아니면 그 부위만 노랑으로 그린다 — 42.8절 3).
+    // 끄는 부위다(None이 아니면 그 부위만 노랑으로 그린다 — 42.8절 3. 평면·균일 크기는 함께
+    // 움직이는 축도 자기 색으로 그린다 — STD287).
     EditorViewportGizmoPart active = EditorViewportGizmoPart::None;
+    // 크기 끌기에서 축(X·Y·Z)마다 끈 물리 픽셀이다(42.8절 8 — 그 축 머리가 이만큼 옮겨 간다, 음수면
+    // 줄인다). 끌지 않으면 0이다.
+    Vec3d scaleDrag{};
     float dpiScale = 1.0f;
 };
 

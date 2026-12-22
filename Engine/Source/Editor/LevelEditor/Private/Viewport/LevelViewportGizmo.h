@@ -15,6 +15,7 @@ namespace rocks::editor {
 
 class EditDocument;
 class EditorLevelSession;
+class EditorViewportGizmoGuideView;
 class EditorViewportView;
 class SceneViewElements;
 
@@ -56,6 +57,11 @@ public:
 
     LevelViewportGizmo(const LevelViewportGizmo&) = delete;
     LevelViewportGizmo& operator=(const LevelViewportGizmo&) = delete;
+
+    // 끌기 가이드를 그릴 요소다(null이면 가이드가 없다 — 42.8절 8). 이 객체보다 오래 산다.
+    void SetGuideView(EditorViewportGizmoGuideView* view) noexcept {
+        guide_ = view;
+    }
 
     // 지금 레벨 문서의 선택을 구독한다(앞 구독은 놓고 진행 중 끌기는 지금 값으로 닫는다). 열린
     // 레벨이 없으면 구독 없이 성공이다. 오류: 구독 할당 실패.
@@ -125,12 +131,19 @@ private:
     // 끌기를 닫는다(바뀐 것이 있으면 EndTransaction, 없거나 쓰기가 실패했으면 CancelTransaction).
     void FinishDrag() noexcept;
     void SetHovered(EditorViewportGizmoPart part) noexcept;
+    // 그리기·가이드 입력이다(지금 모드·hover·끌기).
+    EditorViewportGizmoState DrawState(const EditorViewportGizmoFrame& frame) const noexcept;
+    // 가이드를 지금 카메라·끌기로 다시 셈한다(그릴 것이 없으면 지운다).
+    void UpdateGuide() noexcept;
+    void UpdateGuide(const EditorViewportProjection& projection,
+                     const EditorViewportGizmoState& state) noexcept;
     // hover를 pointer 자리로 다시 정한다.
     void UpdateHover(const EditorViewportPointer& pointer) noexcept;
 
     Allocator& allocator_;
     EditorLevelSession& session_;
     EditorViewportView& viewport_;
+    EditorViewportGizmoGuideView* guide_ = nullptr;
     // 선택을 구독한 문서다(null이면 구독 없음).
     EditDocument* listened_ = nullptr;
     EditorViewportGizmoMode mode_ = EditorViewportGizmoMode::Translate;

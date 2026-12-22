@@ -19,6 +19,29 @@ struct EditorViewportGizmoDelta {
     Vec3d scale{1.0, 1.0, 1.0};
 };
 
+// 끌기 가이드가 쓰는 끌기 상태다(Docs/Design/RocksStrata 42.8절 8). 끌기가 없으면 part가 None이다.
+struct EditorViewportGizmoDragInfo {
+    EditorViewportGizmoPart part = EditorViewportGizmoPart::None;
+    // 시작 틀 원점(cm)과 세 축(단위)이다.
+    Vec3d origin{};
+    Vec3d axes[3]{};
+    // 마지막 걸음의 커서 자리(물리 픽셀)다.
+    Vec2d pixel{};
+    // 마지막 걸음의 이동(cm)이다.
+    Vec3d translation{};
+    // 회전 부채꼴이다: 잡은 방향(arcStart, 단위)을 arcAxis 둘레로 angle(라디안)만큼 돌린 것이 지금
+    // 방향이다. 고리 끌기가 아니면 0이다.
+    Vec3d arcAxis{};
+    Vec3d arcStart{};
+    double angle = 0.0;
+    // 잡은 고리 점이 커서를 따라가는가다(거짓이면 화면 접선 끌기 — 커서 점선이 없다).
+    bool followsCursor = false;
+    // 마지막 걸음의 축(X·Y·Z)별 크기 비다.
+    Vec3d scale{1.0, 1.0, 1.0};
+    // 축(X·Y·Z)마다 크기 끌기로 끈 물리 픽셀이다.
+    Vec3d scalePixels{};
+};
+
 // gizmo 끌기 수학이다(Docs/Design/RocksStrata 42.8절 4 — UE TRS gizmo: 이동은 상호작용 평면,
 // 회전은 ScreenArc·고리 면이 옆으로 서면 화면 접선, arcball, 크기는 UE FromStart·Directional —
 // 누른 자리에서 화면 축 방향으로 끈 거리 / 고정 길이). 시작 때
@@ -53,6 +76,9 @@ public:
         return part_;
     }
 
+    // 지금 끌기 상태다(가이드 — 끌기가 없으면 part가 None).
+    EditorViewportGizmoDragInfo Info() const noexcept;
+
 private:
     // 원점을 지나는 normal 평면에 pixel 광선을 맞힌 점이다(거의 나란하면 빈 값).
     Optional<Vec3d> HitPlane(const Vec2d& pixel, const Vec3d& normal) const noexcept;
@@ -70,6 +96,8 @@ private:
     Vec3d viewDirection_{};
     Vec2d originPixel_{};
     Vec2d startPixel_{};
+    // 마지막 걸음의 커서 자리다(가이드).
+    Vec2d pixel_{};
     double unitPixels_ = 0.0;
     // 이동·회전 상호작용 평면 법선과 시작 맞힘점이다.
     Vec3d planeNormal_{};
@@ -77,6 +105,8 @@ private:
     // 회전: 화면 접선 끌기를 쓰는가, 화면 접선 방향(단위), 지금까지 각(라디안)·앞 걸음 원시 각이다.
     bool tangentPull_ = false;
     Vec2d screenTangent_{};
+    // 회전: 원점에서 본 잡은 방향(단위)이다.
+    Vec3d arcStart_{};
     double angle_ = 0.0;
     double lastRawAngle_ = 0.0;
     // 크기: 끌 화면 방향(단위, 화면 y 아래)이다.

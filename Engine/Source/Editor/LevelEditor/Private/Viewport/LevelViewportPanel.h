@@ -40,6 +40,7 @@ namespace rocks::editor {
 
 class EditorAssetSession;
 class EditorCommands;
+class EditorViewportGizmoGuideView;
 class EditorLevelSession;
 class LevelViewportGizmo;
 class LevelViewportInteraction;
@@ -150,6 +151,11 @@ public:
         return gizmo_.Get();
     }
 
+    // gizmo 끌기 가이드 덧층이다(Initialize 뒤 늘 있다 — 시험·self-check).
+    const EditorViewportGizmoGuideView* GizmoGuide() const noexcept {
+        return guide_.Get();
+    }
+
     // viewport picking 몫이다(42.9절 3 — 시험·self-check).
     LevelViewportPicking& Picking() noexcept {
         return picking_;
@@ -178,6 +184,8 @@ private:
     // 실제 렌더러로 클릭·사각형 선택을 본다(42.9절 6 — 버려도 되는 프로젝트의 열린 레벨에서만,
     // 놓은 큐브와 선택 기록은 되돌린다).
     bool CheckPicking(const PanelSelfCheckContext& context) noexcept;
+    // gizmo를 끄는 도중의 가이드를 본다(42.8절 8 — CheckPicking과 같은 조건, 기록은 되돌린다).
+    bool CheckGizmoGuides(const PanelSelfCheckContext& context) noexcept;
 
     void OnLevelChanged(EditorLevelSession& session) noexcept override;
     bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept override;
@@ -225,6 +233,8 @@ private:
     // 넘겨 받는 키의 목록이다(같은 셋·바인딩, 동작은 commands_로 잇는다 — 37.17절 2).
     SharedPtr<ui::CommandList> forwardedCommands_;
     SharedPtr<EditorViewportView> viewport_;
+    // gizmo 끌기 가이드 덧층이다(42.8절 8 — viewport와 같은 자리, gizmo가 쓴다).
+    SharedPtr<EditorViewportGizmoGuideView> guide_;
     // 변환 gizmo다(Docs/Design/RocksStrata 42.8절 2 — viewport 입력 hook, 요소보다 먼저 푼다).
     UniquePtr<LevelViewportGizmo> gizmo_;
     // gizmo와 picking을 묶은 viewport 입력 hook이다(42.9절 2 — gizmo보다 먼저 푼다).
