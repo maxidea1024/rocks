@@ -25,7 +25,15 @@
 | 끌어 놓기 문구: "Drop here to attach {0} to {1}.", "Drop here to detach {0} from {1}.", "Drop here to make {0} the new root.", "Cannot attach {0} to itself.", "Cannot attach {0} to one of its children.", "The selected component is not a scene component and cannot be attached to other components.", "Cannot attach Static components to movable ones." | `SubobjectEditor/Private/SSubobjectEditor.cpp` 1004–1263행 |
 | 행 툴팁은 Class·Source·Mobility·Asset·Editor Only다 | 같은 파일 1529–1614행 |
 
-확인할 것: StaticMeshActor처럼 컴포넌트를 필드로 선언한 Actor는, Actor를 골랐을 때 Details에 그 컴포넌트의 범주(Static Mesh·Materials 등)도 나온다. 화면으로 아는 동작이고 코드로 확인하지 않았다. CT2 앞에 실제 UE 화면과 코드로 확인한다.
+Actor를 골랐을 때 컴포넌트의 범주(Static Mesh·Materials 등)도 나오는 까닭은 다음과 같다(코드로 확인).
+
+| 단계 | 근거 |
+|---|---|
+| `UActorComponent`가 `DefaultToInstanced`라서, 컴포넌트 형 필드에는 모두 `EditInline`이 붙는다 | `Components/ActorComponent.h` 159행, UHT `UhtObjectProperty.cs` 78–81행 |
+| `EditInline` 필드는 `EditInlineNew` 노드가 되고 가리키는 객체의 속성을 자식으로 갖는다 | `PropertyEditor/Private/PropertyNode.cpp` 334–343행 |
+| 필드가 읽기 전용(`VisibleAnywhere`)이면 한 줄로 그리지 않고 객체 안으로 들어가, 그 속성들을 각자의 범주에 넣는다 | `SPropertyEditorEditInline::Supports`(`!IsPropertyConst()`), `DetailLayoutHelpers.cpp` `UpdateSinglePropertyMapRecursive` |
+| 필드를 고칠 수 있으면(`EditAnywhere`) 펼칠 수 있는 한 줄이다 | 같은 함수(`bIsEditInlineNew`면 안으로 들어가지 않는다) |
+| 이름이 같은 범주는 하나로 합쳐진다. 어느 필드에서 왔는지는 instance 이름으로만 남는다 | 같은 함수(`DefaultCategory`, `InstanceName`) |
 
 ### 47.2 Rocks 지금
 
@@ -57,7 +65,7 @@
 
 ### 47.5 CT2 — Actor 속성에 컴포넌트 범주
 
-47.1 "확인할 것"이 맞으면 한다. 선언 subobject 컴포넌트의 범주를 Actor 속성에 함께 보인다. 쓰기 대상은 그 컴포넌트다. 지금 Transform 구획(`AddObjectSection`)을 필드 전체를 보이는 구획으로 넓힌다. 같은 타입 Actor 여럿을 고르면 같은 필드의 컴포넌트끼리 묶어 함께 편집한다. 29장 범위라 물리 세션(ST6d8)과 순서를 맞춘다.
+UE와 같다(47.1). 선언 subobject 컴포넌트의 범주를 Actor 속성에 함께 보인다. 이름이 같은 범주는 하나로 합친다. 선언 subobject는 바꿔 낄 수 없으므로 모두 UE의 읽기 전용 필드에 해당하고, 한 줄로 접어 보이는 경우는 없다. 실행 중에 더한 컴포넌트는 필드가 아니므로 Actor 속성에 나오지 않고 트리에서 골라야 보인다. 쓰기 대상은 그 컴포넌트다. 지금 Transform 구획(`AddObjectSection`)을 필드 전체를 보이는 구획으로 넓힌다. 같은 타입 Actor 여럿을 고르면 같은 필드의 컴포넌트끼리 묶어 함께 편집한다. 29장 범위라 물리 세션(ST6d8)과 순서를 맞춘다.
 
 ### 47.6 CT3 — 편집
 
@@ -87,7 +95,7 @@
 | 단계 | 내용 | 완료 조건 |
 |---|---|---|
 | CT1 | 트리·선택·속성 대상·읽는 쪽·gizmo(47.4) | EditorTests, 실제 에디터 캡처 |
-| CT2 | Actor 속성에 컴포넌트 범주(47.5) | UE 확인, EditorTests, 캡처 |
+| CT2 | Actor 속성에 컴포넌트 범주(47.5) | EditorTests, 캡처 |
 | CT3 | 더하기·이름·삭제·부착(47.6). `Component::label`은 Components 세션에 알린다 | EngineTests, EditorTests, 캡처 |
 
 ### 47.9 개정 이력
@@ -95,3 +103,4 @@
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-22 | 초안: UE 5.8 확인 사실, 결정 STD292–STD295, 단계 CT1–CT3 |
+| 2 | 2026-12-22 | CT2의 UE 동작을 코드로 확인(47.1), 범주 합치기와 더한 컴포넌트 규칙(47.5) |
