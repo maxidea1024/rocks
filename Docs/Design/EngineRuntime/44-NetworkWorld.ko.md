@@ -1,0 +1,178 @@
+# 엔진 런타임 — 44. 네트워크 World 연결(NW)
+
+[목차](README.ko.md)
+
+## 44. 네트워크 World 연결(NW)
+
+설계일 2026-12-22. 상태: **설계만, 미구현**. [게임 네트워킹](../GameNetworking/README.ko.md) 11.5절이 엔진 런타임에 요청한 것(5·15·18·19–21·35장)을 한곳에 모은다. 네트워크 모듈이 붙을 자리와 순서만 정하고, 프로토콜·복제·예측은 게임 네트워킹이 정본이다. 각 항목은 표의 NW 단계에서 구현하며 그때까지 앞 장들의 내용이 지금 동작이다.
+
+| 절 | 내용 | 구현 단계 |
+|---|---|---|
+| 44.1 | 고정 누적 속도 | NW11 |
+| 44.2 | 네트워크 엔진 단계 여섯 | NW4(수신·송신), NW11(나머지) |
+| 44.3 | 고정 스텝마다 물리 결과 반영 | NW13 전 |
+| 44.4 | `NetHost` 소유와 World 연결, 한 Engine에 GameInstance 여럿 | NW4(소유·연결), NW14(여럿) |
+| 44.5 | 접속·로그인·끊김 | NW4·NW6, 재접속 NW16 |
+| 44.6 | 클라이언트 World의 시작 | NW6 |
+| 44.7 | 월드 전환 이어받기 | NW16 |
+| 44.8 | 캐릭터 이동의 고정 스텝 경로 | NW12 |
+
+### 44.1 고정 누적 속도(5장)
+
+클라이언트는 서버 tick을 따라가려고 고정 스텝이 쌓이는 속도를 조금 바꾼다. 스텝 길이는 그대로다.
+
+- `GameClock::SetFixedAccumulationScale(double) → Result<void>`, `FixedAccumulationScale()`. 기본 1, 범위 [0.9, 1.1]이고 범위 밖·NaN은 `InvalidArgument`다. `World`에 같은 이름의 전달 API를 둔다.
+- `Advance`는 고정 accumulator에 `게임 delta × 누적 배율`을 더한다. 가변 delta, 게임 시간, unscaled 시간은 바뀌지 않는다. 보간 비율과 `droppedSeconds`는 배율을 곱한 누적에서 구한다. 단일 스텝에는 적용하지 않는다.
+- **멈춤.** `SetFixedAccumulationHeld(bool)`, 기본 거짓. 켜면 가변 Tick은 돌고 고정 accumulator만 쌓이지 않는다. 클라이언트가 `PlayerStart`를 받아 tick을 놓기 전까지 쓴다(게임 네트워킹 9.1절). 서버가 세션을 멈춘 동안은 게임 시간도 멈춰야 하므로 이것이 아니라 `SetPaused`를 쓴다.
+- 요청은 `TimeStepPolicy`의 필드였다. 정책은 세션에 들어갈 때 한 번 정하는 설정이고 배율은 클라이언트 시계가 자주 바꾸는 상태라, 시간 배율(`SetTimeScale`)처럼 정책 밖에 둔다. `SetPolicy`는 배율을 건드리지 않는다.
+- 세션의 스텝 길이(`1 / net.tick.rate`)와 `maxSubsteps`는 지금 있는 `SetPolicy`로 정한다. `OpenWorld`는 새 World를 늘 `GameInstanceConfig::timeStep`으로 만들므로, 월드를 바꿀 때마다 44.4절의 붙이기 hook에서 다시 정한다.
+
+### 44.2 네트워크 엔진 단계(15.4절)
+
+`EngineStage`에 여섯 자리를 더한다. 등록은 다른 자리와 같다(자리마다 하나, `World::SetEngineStage`). 등록 주체는 `NetHost`이고 네트워크 세션이 없는 World에는 등록하지 않는다.
+
+| 자리 | 언제 | 문맥 phase | pause 중 |
+|---|---|---|---|
+| `NetReceive` | 시계 진행 뒤, `ScriptInput` 앞 | PrePhysics | 돈다 |
+| `NetReconcile` | `NetReceive` 바로 뒤 | PrePhysics | 돈다(판단은 콜백) |
+| `NetInterpolate` | `NetReconcile` 바로 뒤 | PrePhysics | 돈다(판단은 콜백) |
+| `NetStepBegin` | 고정 스텝마다 맨 앞, `ScriptFixedResume` 앞 | Physics(그 스텝 문맥) | 고정 스텝이 없어 돌지 않는다 |
+| `NetStepEnd` | 고정 스텝마다 맨 뒤 | Physics(그 스텝 문맥) | 돌지 않는다 |
+| `NetSend` | `LevelStreaming` 뒤, GC 조각 앞 | PreRender | 돈다 |
+
+- 앞의 세 자리는 시작 처리보다 앞이다. 그래서 `NetReceive`가 복제로 만든 Actor는 같은 프레임 시작 처리에서 `OnStart`를 받고, 첫 가변 Tick은 보간된 관찰 객체를 본다.
+- 고정 스텝 하나의 순서: `NetStepBegin` → `ScriptFixedResume` → 사용자 Fixed hook → 미룬 kinematic 반영 → `PhysicsSimulate` → (44.3절을 켠 World만) `PhysicsResults` → `NetStepEnd`.
+- `NetSend`가 `LevelStreaming` 뒤라 그 프레임에 편입한 레벨의 복제 객체도 같은 프레임에 등록하고 보낼 수 있다. `NetSend` 콜백은 게임 객체를 만들거나 파괴하지 않는다. 이 구간에 worker가 게임 객체를 읽는다(게임 네트워킹 2.4절).
+- 여섯 자리 모두 World가 Initialized(BeginPlay 전)인 프레임에도 돈다. 클라이언트 World는 복제로 GameState를 받아야 시작하기 때문이다(44.6절).
+- `NetStepBegin`·`NetStepEnd`와 스텝마다의 `PhysicsResults`도 문맥에 스텝 번호와 스텝 수를 채운다. 지금 `World::RunEngineStage`는 `PhysicsSimulate`·`ScriptFixedResume`에만 채운다.
+- 실패 집계, 진단 시간, 스크립트 변경 지연 창은 15.4절 규칙을 그대로 따른다. 열거 값은 `LevelStreaming` 뒤, `Count` 앞에 더한다.
+
+### 44.3 고정 스텝마다 물리 결과 반영
+
+되감기 이력은 스텝마다의 자세를 기록하므로, 한 프레임에 스텝이 여럿 도는 권한 World에서는 물리 결과도 스텝마다 컴포넌트에 닿아야 한다.
+
+- `World::SetPhysicsResultsPerFixedStep(bool)`, 기본 거짓. `NetHost`가 권한 World에서만 켠다.
+- **물리 모듈의 선행 수정.** 지금 `PhysicsWorldSubsystem::ApplyResults` 하나가 스텝 결과와 프레임 끝 정리를 함께 한다. 그대로 스텝마다 부르면 두 가지가 깨진다. `scene.EndFrame()`이 프레임 힘을 지워 가변 Tick에서 준 힘이 첫 스텝에만 듣고, `stepsThisFrame_`이 0으로 돌아가 Kinematic 목표가 프레임 끝에 닿지 못한다(PMD34). 그래서 둘로 나눈 뒤에 켠다.
+
+| 부분 | 하는 일 | 켠 World | 끈 World |
+|---|---|---|---|
+| 스텝 결과 | constraint 끊김 통지, 자세 반영, 깨움·잠듦, 접촉 시작·끝, hit 발행, KillZ·월드 경계 판정 | 고정 스텝마다 `PhysicsSimulate` 뒤 | Physics 단계 끝에 한 번 |
+| 프레임 끝 | 프레임 힘 비우기, 스텝 수 되돌리기, `OnEndPhysics` 콜백 | Physics 단계 끝에 한 번 | 같음 |
+
+- 켠 World도 Physics 단계 끝에서 스텝 결과를 한 번 더 확인한다. 스텝이 0번인 프레임에도 step 밖에서 생긴 깨움·잠듦 이벤트가 남아 있을 수 있어서다. 남은 것이 없으면 아무 일도 하지 않는다.
+- 켠 World에서 hit·깨움 hook이 준 힘은 고정 스텝 루프 안에서 준 힘이다. Fixed hook에서 준 힘과 같게 다음 스텝 하나에만 듣는다. 끈 World에서는 지금처럼 다음 프레임의 힘이다. 이 차이를 켜는 API의 주석에 적는다.
+- `SkeletalPhysicsFinalize`는 그대로 프레임에 한 번이다. 뼈에 붙은 판정 도형을 스텝마다 맞추는 일은 되감기 단계(NW13)에서 정한다.
+
+### 44.4 NetHost 소유와 GameInstance 여럿(18장)
+
+**소유와 World 연결.** Gameplay는 `NetHost` 타입을 모른다. `NetGame`의 `NetInstanceSubsystem`(GameInstance Subsystem)이 `NetHost`를 소유한다. 그래서 `NetHost`는 GameInstance마다 하나이고 월드 전환을 넘어 산다. `GameInstanceSubsystem`에 hook 셋을 더한다.
+
+| hook | 언제 | `NetInstanceSubsystem`이 하는 일 |
+|---|---|---|
+| `OnWorldOpening(World&) → Result<void>` | `OpenWorld`가 World를 만들고 권한을 정한 뒤, `prepare` 앞 | 세션 World면 시간 정책을 정하고 엔진 단계 여섯을 등록한다. 실패하면 `OpenWorld`가 `NetworkAttach` 단계 실패로 끝난다 |
+| `OnWorldClosing(World&)` | 21.3절 정리와 `EndPlay` 뒤, World 파괴 앞. 열기에 실패해 정리할 때와 게임 코드가 World를 직접 파괴할 때도 부른다 | 등록을 풀고 World 참조를 놓는다 |
+| `OnInstanceTick()` | `OnEngineTick`에서, 미룬 `OpenWorld` 처리 앞 | 붙은 World가 없으면 수신·세션 처리·송신을 직접 한다 |
+
+- 세 번째 hook이 필요한 까닭: 엔진 단계는 World에 있는데, 클라이언트는 세션 World를 열기 전에 접속 승인을 받아야 한다. 메뉴 World가 떠 있어도 그 World에는 `NetHost`가 붙지 않는다. `OpenWorld`가 실패해 World가 없을 때도 이 길로 접속을 닫는다.
+- 동기 `prepare`가 오래 걸리는 동안의 keep-alive는 송신 lane이 한다(게임 네트워킹 3.9절).
+
+**인스턴스 여럿.** 플레이어 호스팅(서버와 클라이언트를 한 프로세스에), Tryout 다중 클라이언트, `NetBot`의 `full` 방식에 쓴다. Engine의 client는 지금처럼 하나이고, `GameInstanceClient`가 인스턴스 목록을 가진다.
+
+- `GameInstanceClient::AddInstance(const GameInstanceConfig&) → Result<ObjectHandle>`, `RemoveInstance(ObjectHandle)`. 생성자에 준 설정의 인스턴스가 주 인스턴스이고 `Instance()`·`WithInstance`는 그대로 주 인스턴스를 뜻한다. 주 인스턴스는 `RemoveInstance`로 없앨 수 없다. 플레이어 호스팅에서 주 인스턴스는 화면을 가진 클라이언트 쪽이고 서버 인스턴스를 나중에 더한다.
+- World Tick 안에서 부른 추가·제거는 `WrongContext`다. 추가는 18.2절 표의 ①–⑦을 그 인스턴스에 대해 실행하고, 실패하면 역순으로 정리한다. 설정은 인스턴스가 복사해 가진다.
+- 인스턴스마다 따로인 것: `NetMode`, 시간 정책, 현재 World와 미룬 `OpenWorld` 요청, LocalPlayer 목록, GameInstance·LocalPlayer Subsystem, World 바깥 조회 창, `NetHost`, CVar의 네트워크 역할. 같이 쓰는 것: Engine과 EngineSubsystem, 엔진 Registry, 이름 pool, 태그 사전, 에셋.
+- 순서: `OnEngineTick`은 인스턴스를 만든 순서, `OnEngineShutdown`은 역순이다. World Tick은 지금처럼 **World를 만든 순서**다. 플레이어 호스팅에서는 클라이언트가 서버의 승인을 받은 뒤 세션 World를 열므로 처음에는 서버 World가 앞이고, 월드 전환 뒤에도 서버가 먼저 연다. 어느 쪽이 앞이든 결과는 맞아야 한다. 바뀌는 것은 프레임 하나의 지연뿐이다.
+- **표시 없는 서버 World.** 설정의 World Subsystem 목록에서 빼는 것으로는 모자란다. `moduleSubsystems`가 켜지면 로드된 모듈이 내놓은 목록(렌더 장면·오디오 포함)이 뒤에 붙는다. `WorldSubsystemType`에 `presentation` 표지를 더해 `RenderSceneSubsystem`·`AudioWorldSubsystem`처럼 화면과 소리만을 위한 형이 스스로 밝히고, `NetMode::DedicatedServer` 인스턴스는 두 목록을 합칠 때 그 형을 뺀다. 설정이 직접 넣은 것도 뺀다. 렌더와 오디오 컴포넌트는 Subsystem이 없으면 상태를 만들지 않는다. 월드 스트리밍은 서버 모드를 쓴다([월드 스트리밍](../WorldStreaming/04-Runtime.ko.md) 4.9절).
+- 콘솔 명령은 주 인스턴스를 대상으로 한다. 다른 인스턴스를 고르는 방법은 NW14에서 정한다.
+- **`NetMode::ListenServer` 삭제(확인 대기).** 한 World가 서버와 클라이언트를 겸하지 않는다는 결정(게임 네트워킹 NWD3)을 따른다. 사용자 확인 항목(게임 네트워킹 11.6절 Q2)이라 확인된 뒤 열거 값과 `NetModeName`에서 지운다. 지금 이 값을 쓰는 실행 경로는 없다.
+
+### 44.5 접속·로그인·끊김(19–21장)
+
+**의존 방향.** 요청의 서명은 `Login(NetPlayer&)`와 `ApproveJoin(const NetJoinInfo&)`다. 두 타입은 `NetGame` 모듈에 있고 `NetGame`이 `Gameplay`에 의존하므로 `GameDirector`(Gameplay)가 이름을 쓸 수 없다. 그래서 Gameplay에 공통 기반과 값 타입을 두고 `NetGame`이 그것을 쓴다.
+
+- `Player : Object`(Gameplay): 현재 World의 PlayerController handle을 가진다. `LocalPlayer`와 `NetPlayer`(NetGame, 연결 하나)가 파생한다. UE의 `UPlayer` 자리다. `NetPlayer`는 엔진 Registry 객체이고 `NetHost`가 `RootRef`로 소유한다.
+- `PlayerJoinInfo`(Gameplay, 값): 계정 ID, 표시 이름, 접속 옵션, 주소 문자열, 관리자·개발자 표시.
+
+| `GameDirector` hook | 언제 | 기본 동작 | UE |
+|---|---|---|---|
+| `ApproveJoin(const PlayerJoinInfo&, String& reason) → Result<void>` | 정원·승인 토큰 검사 뒤 | 허용. 실패하면 `reason`이 거절 문구로 간다 | `PreLogin` |
+| `Login(player) → Result<ObjectHandle>` | LocalPlayer는 `OpenWorld`에서, 원격은 클라이언트가 월드를 다 읽었을 때 | 지금과 같은 흐름. 코드의 서명은 이미 handle(`Login(ObjectHandle)`)이라 받는 대상만 `LocalPlayer`에서 `Player`로 넓힌다 | `Login` |
+| `PostLogin(controller)` | `SetPlayer` 뒤 | 지금과 같다 | `PostLogin` |
+| `OnPlayerDisconnected(controller)` | 연결이 끊겨 재접속을 기다리기 시작할 때 | Pawn을 그대로 두고 입력은 없음 | 없음(UE는 바로 `Logout`) |
+| `OnPlayerReconnected(controller)` | 같은 플레이어가 새 연결로 돌아왔을 때 | 아무것도 하지 않음 | 없음 |
+| `Logout(controller)` | 정상 종료, 또는 재접속 시간이 지났을 때 | 지금과 같다 | `Logout` |
+
+- 정원(`net.session.max_players`)은 `NetHost`가 `ApproveJoin` 전에 본다. GameDirector에 같은 설정을 두지 않는다.
+- 재접속을 기다리는 PlayerController는 `Player` 연결이 비어 있지만 파괴하지 않으므로 Pawn도 남는다.
+- **나갈 때 Pawn.** 20.5절은 `Player` 연결이 없는 PlayerController가 파괴될 때만 Pawn도 파괴한다. 원격 플레이어는 정상 종료든 시간 초과든 `NetHost`가 `Player` 연결을 먼저 끊고 PlayerController를 파괴한다. 그래서 Pawn이 남지 않는다.
+- **비활성 PlayerState**(19.6절이 후속으로 둔 것). 지금 `Controller::OnFrameworkEndPlay`는 `Logout` 뒤 PlayerState를 바로 파괴한다. 원격 플레이어의 `Logout` 뒤에는 `GameDirector::KeepInactivePlayerState(controller) → bool`을 묻는다(기본 참). 참이면 Owner와 Controller 연결을 끊고 GameState의 목록에서 빼서 비활성 목록으로 옮긴다. 거짓이면 지금처럼 파괴한다.
+  - 목록은 GameDirector가 가지고 계정 ID로 찾는다. 수명 300초, 상한 16개이고 넘으면 오래된 것부터 파괴한다(UE `GameMode.cpp:46–47`의 기본값). UE는 복제본을 만들어 두지만 Rocks는 원래 객체를 옮긴다.
+  - 같은 계정이 새로 들어오면 `Login`이 새 PlayerState를 만들지 않고 목록의 것을 잇는다. 목록은 World와 함께 없어진다. 월드 전환은 44.7절의 기록이 맡는다.
+
+### 44.6 클라이언트 World의 시작
+
+지금 `GameplayWorldSubsystem`은 GameDirector가 없으면 `BeginPlay`에서 바로 `DispatchBeginPlay`한다(19.5절). 네트워크 클라이언트에서는 시작 시점을 서버가 정한다.
+
+1. 접속이 승인되면 `NetHost`가 `OpenWorld`를 부른다. `NetMode::Client`인 `OpenWorld`는 Director 생성과 Login을 건너뛰고, `populate` 뒤 `BeginPlay`를 부르지 않은 채 성공으로 끝난다. World는 Initialized로 남는다.
+2. **주 Level과 공간 밖 셀**이 준비되면 `NetHost`가 서버에 준비됐다고 알린다. 공간 셀은 기다리지 않는다. 고를 기준인 스트리밍 소스가 PlayerController인데 아직 없기 때문이다. 그 뒤에 읽은 셀은 셀 보고(게임 네트워킹 7.4절)로 알린다.
+3. 복제로 GameState·PlayerController·PlayerState·Pawn을 받는다. 이 객체들은 `OnAwake`까지만 진행한다.
+4. 복제된 GameState의 `hasBegunPlay`가 참이 되면 `GameplayWorldSubsystem::RequestReplicatedBeginPlay()`로 **요청만 남긴다**. 이 값은 `NetReceive`, 곧 World Tick 안에서 오는데 `World::BeginPlay`는 Tick 안에서 `Busy`다. GameInstance가 다음 `OnEngineTick`에서 `World::BeginPlay`를 부르므로 시작은 한 프레임 뒤다.
+5. 초기 동기화가 끝나 `PlayerStart`를 받으면 LocalPlayer와 받은 PlayerController를 `SetPlayer`로 잇고, `World::RequestStreamingBlock`을 한 번 부른다. 플레이어 둘레의 셀이 없는 채로 이동을 시작해 바닥 아래로 떨어지지 않게 하려는 것이다.
+
+- 요청은 World마다 하나이고 되풀이해도 같다. 이미 시작했으면 무시하고, World가 먼저 닫히면 함께 버린다. `BeginPlay`가 실패하면 Error 한 줄을 남기고 `NetHost`가 `InternalError`로 접속을 닫는다. 자동으로 다시 시도하지 않는다.
+- **권한 없는 Controller.** 지금 `Controller::OnFrameworkPostAwake`는 권한을 보지 않고 PlayerState를 만든다. 클라이언트에서는 복제로 온 것과 둘이 된다. 권한이 없으면 만들지 않고, 정리할 때도 파괴하지 않는다(UE `Controller.cpp:654`·`PlayerController.cpp:1073`의 `NM_Client` 검사).
+- **복제된 연결 되살리기.** Controller의 `playerState`·`pawn`은 복제 필드다. 도착 순서가 정해져 있지 않으므로 어느 쪽이 나중에 와도 `Controller::LinkReplicated()`가 둘 다 있을 때 잇는다: Pawn의 Controller·PlayerState, Pawn Tick이 Controller Tick 뒤라는 간선, 이전 Pawn의 연결 해제. 로컬 PlayerController면 입력 컴포넌트와 카메라 view target도 정한다. `OnPossess`·`OnPossessed`는 권한 쪽 hook이라 부르지 않고 `OnControllerChanged`만 부른다. CameraDirector는 복제하지 않고 양쪽이 각자 만든다.
+- `NetHost` 없이 `NetMode::Client`로 여는 지금의 시험 경로는 요청을 직접 남기게 바꾼다. 조용히 바로 시작하는 경로를 남기지 않는다.
+- NW4에는 GameState 복제가 없다. 그 단계의 클라이언트 World는 1·2번까지 가고 Initialized로 남는다. 3번부터는 NW6이다.
+- 2번은 World가 Initialized일 때도 월드 스트리밍이 공간 밖 셀을 읽고 편입한다는 뜻이다. WS6에서 시험으로 확인한다.
+
+### 44.7 월드 전환 이어받기(21.3절)
+
+- `MapDesc::keepPlayers`(기본 거짓). `NetHost::TravelTo`가 켠다. 꺼져 있으면 21.3절 그대로 `Logout`한다.
+- **정리 대상.** 지금 `GameInstance::CleanupPlayers`는 LocalPlayer만 돈다. 서버에는 LocalPlayer가 없으므로 그대로면 원격 플레이어가 21.3절 순서를 거치지 않는다. `GameplayWorldSubsystem`의 Controller 목록에 있는 PlayerController 전부를 돌게 바꾼다. 재접속을 기다리는 것도 든다. 전환과 종료 모두 같다.
+- 켜져 있으면 PlayerController를 파괴하기 전에 `GameDirector::OnTravelDetach(controller, TravelRecord&)`를 부르고, 그 PlayerController의 `OnFrameworkEndPlay`는 `Logout`을 건너뛴다. 정리 순서(Pawn → PlayerController)는 같다. 접속은 `NetPlayer`가 유지한다.
+- **객체를 복사하지 않고 기록으로 넘긴다.** 요청의 `CopyForTravel`은 UE `CopyProperties`처럼 옛 PlayerState에서 새 PlayerState로 복사하는 모양이다. Rocks `OpenWorld`는 옛 World를 파괴한 뒤 새 World를 만들므로(18.5절) 두 객체가 함께 살아 있는 때가 없다. 그래서 `PlayerState::SaveForTravel(TravelRecord&)`와 `RestoreFromTravel(const TravelRecord&)` 둘로 나눈다.
+- `TravelRecord`는 이름 → 값(수·문자열·에셋 참조·리플렉션 구조체)의 기록이다. World 객체의 handle은 새 World에서 뜻이 없으므로 넣으면 `InvalidArgument`다.
+- 기록은 플레이어마다 하나이고 열쇠는 계정 ID, 계정이 없으면 `Player` handle이다. 재접속을 기다리던 플레이어의 기록도 남은 대기 시간과 함께 넘긴다. 게임 전체의 상태(요청의 "게임이 등록한 이어받기 객체")는 `GameDirector::SaveForTravel`·`RestoreFromTravel`이 쓰는 기록 하나에 담는다.
+- GameInstance가 새 World의 Login까지 기록을 든다. 기본 구현은 `playerName`과 `isSpectator`를 넘긴다. `playerId`는 새 World의 GameDirector가 다시 매긴다. 새 World를 여는 데 실패하면 기록을 버리고 접속을 닫는다.
+
+### 44.8 캐릭터 이동의 고정 스텝 경로(35장)
+
+이동은 단독 실행에서도 고정 스텝 하나로 돈다(게임 네트워킹 NWD31). 지금은 PrePhysics 가변 Tick에서 프레임 delta로 돈다(35.4절).
+
+- **모듈 경계.** `CharacterMovementComponent`(Gameplay)는 네트워크 타입을 모른다. 이동 한 스텝을 `SimulateMovementStep(const CharacterMoveInput&, const MovementStepContext&)`로 내고, 단독 실행은 `OnFixedTick`이, 네트워크 세션은 `NetGame`의 `NetSteppable` 연결부가 부른다. 부르는 쪽만 다르고 이동 코드는 하나다. 연결부가 붙을 때 컴포넌트에 `SetMovementStepDriver(External)`를 불러 `OnFixedTick`의 스텝을 끄고, 떨어질 때 되돌린다. 둘 다 부르면 한 tick에 두 번 움직이므로 개발 빌드는 같은 스텝 번호의 두 번째 호출을 Error로 알리고 무시한다(재실행 표시가 있는 호출은 예외).
+- **입력.** 가변 Tick은 입력을 모으기만 한다. 고정 스텝이 여럿인 프레임은 같은 이동 방향을 스텝마다 쓰고, 점프처럼 눌린 순간이 뜻인 입력은 첫 스텝이 한 번만 쓴다. 스텝이 0번인 프레임의 입력은 다음 스텝까지 남는다.
+- **화면.** 스텝 사이는 보간 비율로 화면용 하위 트리만 보간한다(게임 네트워킹 9.8절). 단독 실행도 같다. 그러지 않으면 화면이 60 Hz보다 빠를 때 이동이 끊겨 보인다.
+- 35장을 고칠 때(NW12) 정할 것:
+  - 애니메이션 순서. 이동이 Physics 단계로 가면 PrePhysics의 애니메이션은 지난 프레임의 이동 상태를 본다. root motion은 반대로 애니메이션이 이동보다 앞서야 한다.
+  - 움직이는 바닥. 가변 Tick에서 움직인 바닥은 프레임의 첫 스텝에서만 위치가 바뀐다. 바닥도 고정 스텝에서 움직일지 정한다.
+  - Tick 간선. 지금 이동은 Controller Tick과 바닥 Tick 뒤로 순서가 걸려 있는데 15.3절은 Fixed hook과 가변 hook 사이의 간선을 받지 않는다. 고정 스텝 안의 새 순서(Controller 입력 → 바닥 → 이동)를 정한다.
+  - 이동의 겹침·hit 이벤트를 재실행에서 한 번만 내는 방법.
+- ERD90(단독 실행 경로만)은 NW12까지 유효하다.
+
+### 44.9 결정
+
+| ID | 결정 | 이유 |
+|---|---|---|
+| ERD170 | 누적 배율과 멈춤은 `TimeStepPolicy`가 아니라 `GameClock` 상태 | 44.1절 |
+| ERD171 | 네트워크 자리 여섯, 등록은 `NetHost`, Initialized World에서도 실행 | 44.2절 |
+| ERD172 | 스텝마다 물리 결과 반영은 World 단위로 켜고 기본은 끔 | 단독 실행의 비용과 이벤트 시점을 바꾸지 않는다 |
+| ERD173 | `GameInstanceClient`가 인스턴스 여럿을 가진다. Engine의 client는 하나 | Engine의 수명 계약(18.2절)을 바꾸지 않는다 |
+| ERD174 | 화면·소리만을 위한 World Subsystem은 스스로 표지를 달고 서버 인스턴스가 뺀다 | 렌더·오디오가 이미 Subsystem 유무로 붙고, 목록은 모듈이 자동으로 더하므로 설정에서 빼는 것으로는 모자란다 |
+| ERD175 | `Player` 기반과 `PlayerJoinInfo`를 Gameplay에 둔다 | Gameplay가 NetGame에 의존할 수 없다 |
+| ERD176 | 네트워크 클라이언트의 `BeginPlay`는 복제된 `hasBegunPlay`가 요청하고 다음 `OnEngineTick`이 부른다 | 서버보다 먼저 시작하지 않고, Tick 안에서는 시작할 수 없다 |
+| ERD177 | 월드 전환은 `TravelRecord`로 넘긴다 | 옛 World와 새 World가 함께 살아 있지 않다 |
+| ERD178 | 이동 스텝 함수는 네트워크 타입 없이 Gameplay에 두고 `NetGame`이 연결한다 | 이동 경로가 하나이고 의존 방향이 유지된다 |
+| ERD179 | `NetHost`는 GameInstance Subsystem이 소유하고 World 열기·닫기 hook으로 붙는다 | 월드 전환과 World 없는 동안에도 접속이 살아야 한다 |
+
+### 44.10 시험(완료 조건)
+
+- 시계: 배율 0.9·1·1.1에서 같은 게임 시간의 스텝 수, 가변 delta와 게임 시간 불변, 범위 밖·NaN 거부, 배율을 바꾼 프레임의 보간 비율, 멈춤 중 가변 delta만 흐름, pause·단일 스텝, `SetPolicy` 뒤 배율 유지.
+- 단계: 여섯 자리와 이웃 자리의 전체 순서를 스텝 0·1·3번 프레임에서 비교. pause 중 도는 자리, Initialized World, 한 자리의 실패가 뒤 자리를 막지 않음, 스텝 문맥의 번호와 수, `NetReceive`에서 Spawn한 Actor가 같은 프레임에 `OnStart`를 받음.
+- 물리: 켠 World에서 스텝마다의 컴포넌트 자세와 이벤트 수, 스텝 0번 프레임의 깨움 이벤트. 스텝 3번 프레임에서 Kinematic 목표가 1/3씩 가서 프레임 끝에 닿고, 가변 Tick에서 준 힘이 세 스텝 모두에 듣고, hit hook에서 준 힘은 다음 스텝에만 듣고, `OnEndPhysics`는 한 번. 끈 World의 결과가 지금과 같음.
+- 연결: World 없이 접속 승인을 받음, `OpenWorld` 성공·단계별 실패·World 직접 파괴에서 열기·닫기 hook의 짝, 월드를 바꾼 뒤에도 tick rate 유지, World가 없을 때 접속 닫기.
+- 인스턴스: 둘을 만들고 한쪽만 월드 전환·제거, 서로의 Subsystem·LocalPlayer가 보이지 않음, Tick·종료 순서, World 만든 순서가 반대여도 같은 결과, 두 번째 인스턴스 시작 실패의 역순 정리, World Tick 안 추가·제거 거부, `moduleSubsystems`를 켠 서버 World에 렌더 장면·오디오 상태가 없음.
+- 접속: 승인 거절과 문구, LocalPlayer·원격 Player의 같은 Login 순서, 끊김 → 재접속과 끊김 → 시간 초과의 hook 순서, 끊긴 동안 Pawn 유지와 나간 뒤 Pawn 없음, 비활성 PlayerState의 이어받기·수명·상한.
+- 클라이언트 시작: `hasBegunPlay`가 오기 전 `OnStart`가 돌지 않음, 온 다음 프레임에 한 번만 시작, 시작 실패와 시작 전 World 닫기. GameState·Controller·PlayerState·Pawn의 도착 순서를 모두 바꿔도 같은 결과이고 PlayerState는 하나.
+- 월드 전환: 원격·로컬·재접속 대기 플레이어 모두 `Logout` 없이 `OnTravelDetach` 한 번, 기록 복원, handle 거부, 새 World 열기 실패 때 기록 폐기, `keepPlayers`가 꺼진 전환은 지금과 같음.
+- 이동: 같은 입력을 30·60·144 Hz 화면에서 돌려 스텝마다의 상태가 같음, 점프 한 번이 스텝 여럿인 프레임에서 한 번, 스텝 0번 프레임의 입력 유지, 연결부를 붙이고 뗀 프레임에서도 스텝마다 한 번만 이동.

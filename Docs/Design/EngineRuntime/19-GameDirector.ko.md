@@ -31,6 +31,7 @@
 
 - 사용자 재정의는 UE와 같은 이름의 `virtual`로 두되, 엔진 순서를 깨지 않도록 각 단계의 기본 구현은 `protected` 도우미로 노출한다(파생이 기본 흐름을 그대로 부를 수 있게).
 - 경기 상태 기계(UE `AGameMode`의 MatchState — WaitingToStart·InProgress·WaitingPostMatch)는 후속이다. GameDirector는 `AGameModeBase` 범위다.
+- 네트워크 접속 승인·원격 플레이어 Login·끊김과 재접속 hook은 [44.5절](44-NetworkWorld.ko.md), 월드 전환 이어받기는 44.7절이다(설계만).
 - **PlayerStart 선택.** `PlayerStart : Actor`(배치 표지, root Transform만). `FindPlayerStart`는 이름 일치(`options`의 `?start=`) → PlayerStart 중 **Spawn 순번**(World가 Actor마다 매기는 단조 증가 번호 — `populate` 순서가 그대로 남는다. Level `actors_`는 순서를 보장하지 않으므로 쓰지 않는다 — 7.2절)이 가장 작은 것 → 원점이다. UE `ChoosePlayerStart`는 겹치지 않은 자리 중 무작위를 쓴다. Rocks는 재현성(결정적 시험)을 위해 첫 번째로 두고(문서화된 차이, 무작위가 필요하면 파생이 재정의), 겹침 판정은 물리 질의(CR16)가 생기기 전에는 하지 않는다.
 
 ### 19.3 클래스 선택과 생성 조건
