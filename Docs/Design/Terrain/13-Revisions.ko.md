@@ -116,3 +116,4 @@
 - 개정 102(2026-12-22): TN2d6 구현(2.7절 TN2d6 세부) — 주인 지형의 공유 속성·transform 편집을 같은 Transaction에서 열린 region에 전파한다. 전파 표시는 Transaction마다 따로이고, 파괴 대기 region은 빼고, 값이 다른 필드만 편집 항목에 넣는다.
 - 개정 103(2026-12-22): TN4d·TNR1b4 구현(3.10.4절) — 노드 타입별 레벨 태그 hook과 `LevelAsset::nodeTags`, 지형 머티리얼 태그 `TerrainMaterial`, 묶음 복제가 태그의 에셋 id를 사본으로 바꾸는 `AssetTagSink::AddAsset`(에셋 시스템 7.1절 — `Bundle.*`·조명 자료 태그도 같은 길), World에서 만든 지형의 Sandbox 장면 TW(`SandboxSource` 타깃). 장면 리뷰 반영: 이음매 시험은 고운 쪽 LOD 0을 강제하지 않고 화면 크기로 고른다(강제하면 마지막 LOD도 0이라 이웃에 맞추지 않는다 — UE와 같다).
 - 개정 104(2026-12-22): 사용자 요구로 산맥·텍스처 스플래팅 장면을 TN5 완료 조건으로 더함(3.11절, 10.1절 TN5 행).
+- 개정 105(2026-12-22): 14장 초안(TNR1c·TN5 세부, 리뷰 전) — 조합 머티리얼을 레벨 하위 객체가 아니라 파생 에셋으로, component 값은 모든 컴포넌트가 쓰는 런타임 머티리얼 instance로, 모듈의 노드·lowering 등록 API와 layer weight 정적 값을 먼저 둠. TN5를 TN5a–TN5h로 나눔.
