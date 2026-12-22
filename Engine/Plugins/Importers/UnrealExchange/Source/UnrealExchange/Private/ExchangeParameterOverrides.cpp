@@ -44,12 +44,13 @@ constexpr NodeFilter DefaultsPasses[] = {CallNodes, ParameterNodes};
 // 함수 인스턴스 부모 사슬 상한이다(머티리얼 인스턴스 사슬과 같은 상한 — 순환 방지).
 constexpr usize MaxParentChain = MaxMaterialInstanceChain;
 
-// UE override 값 모양이다.
+// UE override 값 모양이다. ObjectReference는 Rocks ObjectRef 값(에셋 경로 — 텍스처·SVT, 쿠킹 Hard
+// 간선), AssetReference는 MaterialAssetReference 값(AssetId)이다.
 enum class ValueShape : uint8 {
     Scalar,
     Color,
     Double4,
-    TextureReference,
+    ObjectReference,
     AssetReference,
     Font,
     Switch,
@@ -74,7 +75,7 @@ constexpr OverrideArray OverrideArrays[] = {
     {"DoubleVectorParameterValues", "doubleVectorOverrides",
      material::MaterialParameterType::DoubleVector, ValueShape::Double4, false},
     {"TextureParameterValues", "textureOverrides", material::MaterialParameterType::Texture,
-     ValueShape::TextureReference, false},
+     ValueShape::ObjectReference, false},
     {"TextureCollectionParameterValues", "textureCollectionOverrides",
      material::MaterialParameterType::TextureCollection, ValueShape::AssetReference, false},
     {"ParameterCollectionParameterValues", "collectionOverrides",
@@ -82,7 +83,7 @@ constexpr OverrideArray OverrideArrays[] = {
     {"RuntimeVirtualTextureParameterValues", "virtualTextureOverrides",
      material::MaterialParameterType::RuntimeVirtualTexture, ValueShape::AssetReference, false},
     {"SparseVolumeTextureParameterValues", "sparseVolumeTextureOverrides",
-     material::MaterialParameterType::SparseVolumeTexture, ValueShape::AssetReference, false},
+     material::MaterialParameterType::SparseVolumeTexture, ValueShape::ObjectReference, false},
     {"FontParameterValues", "fontOverrides", material::MaterialParameterType::Font,
      ValueShape::Font, false},
     {"StaticSwitchParameterValues", "staticSwitchOverrides",
@@ -571,7 +572,7 @@ struct OverrideWriter {
             }
 
             return Result<void>::Success();
-        case ValueShape::TextureReference:
+        case ValueShape::ObjectReference:
             return writer.Key(ValueField) && writer.String(assetPath)
                        ? Result<void>::Success()
                        : Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -635,7 +636,7 @@ bool ValidValue(const OverrideArray& array, JsonValue item) noexcept {
         return numbers(value, ColorKeys);
     case ValueShape::Double4:
         return numbers(value, VectorKeys);
-    case ValueShape::TextureReference:
+    case ValueShape::ObjectReference:
     case ValueShape::AssetReference:
         return reference(value);
     case ValueShape::Font:
@@ -866,7 +867,7 @@ Result<void> WriteParameterOverrides(JsonValue settings, Span<const ParameterSit
             }
 
             // 에셋 값: null은 부모로 내려간다(UE IsValid — 이름을 쓰지 않는다).
-            const bool assetValue = array.shape == ValueShape::TextureReference ||
+            const bool assetValue = array.shape == ValueShape::ObjectReference ||
                                     array.shape == ValueShape::AssetReference ||
                                     array.shape == ValueShape::Font;
             const JsonValue assetJson = exchange_detail::Member(

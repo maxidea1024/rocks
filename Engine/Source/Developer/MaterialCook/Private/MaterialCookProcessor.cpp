@@ -325,8 +325,12 @@ public:
                 static_cast<uint64>(material::MaterialDiagnosticCode::ParameterConflict));
         }
 
-        const auto textureIndex = [&](Guid asset) noexcept {
-            return ReferenceIndex(tables_.textures, asset, LinkTable::Textures);
+        // 기본 에셋 번호 공간은 종류가 정한다(SVT는 SVT 표 — 6.14절 2항).
+        const auto textureIndex = [&](material::MaterialParameterType type, Guid asset) noexcept {
+            return type == material::MaterialParameterType::SparseVolumeTexture
+                       ? ReferenceIndex(tables_.sparseVolumeTextures, asset,
+                                        LinkTable::SparseVolumeTextures)
+                       : ReferenceIndex(tables_.textures, asset, LinkTable::Textures);
         };
         if (auto emitted = table.Emit(*context_.registry->Names(), textureIndex, parameters);
             !emitted) {
@@ -881,11 +885,12 @@ private:
     enum class LinkTable : uint8 {
         Textures,
         Collections,
-        SubsurfaceProfiles
+        SubsurfaceProfiles,
+        SparseVolumeTextures
     };
 
     // role이 table의 참조인가(텍스처는 Texture·CurveAtlas, 컬렉션은 Collection, profile은
-    // SubsurfaceProfile 역할).
+    // SubsurfaceProfile, SVT는 SparseVolumeTexture 역할).
     static bool InLinkTable(material::MaterialAssetReferenceRole role, LinkTable table) noexcept {
         switch (table) {
         case LinkTable::Textures:
@@ -895,6 +900,8 @@ private:
             return role == material::MaterialAssetReferenceRole::Collection;
         case LinkTable::SubsurfaceProfiles:
             return role == material::MaterialAssetReferenceRole::SubsurfaceProfile;
+        case LinkTable::SparseVolumeTextures:
+            return role == material::MaterialAssetReferenceRole::SparseVolumeTexture;
         }
 
         return false;

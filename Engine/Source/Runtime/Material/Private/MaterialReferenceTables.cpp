@@ -8,8 +8,8 @@
 #include <Material/MaterialReferenceTables.h>
 #include <Object/ObjectRegistry.h>
 
-// 텍스처·컬렉션·profile 번호 공간과 profile override 사슬이다(Docs/Design/MaterialSystem 12.10절
-// MS7a 5항, Renderer 32.6.5절).
+// 텍스처·컬렉션·profile·SVT 번호 공간과 profile override 사슬이다(Docs/Design/MaterialSystem
+// 12.10절 MS7a 5항·6.14절 1항, Renderer 32.6.5절).
 namespace rocks {
 
 namespace {
@@ -35,6 +35,7 @@ Result<void> ResolveMaterialReferenceTables(ObjectRegistry& registry,
     out.textures.Clear();
     out.collections.Clear();
     out.subsurfaceProfiles.Clear();
+    out.sparseVolumeTextures.Clear();
     if (owner.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -96,6 +97,12 @@ Result<void> ResolveMaterialReferenceTables(ObjectRegistry& registry,
             !appended) {
             return appended;
         }
+
+        if (auto appended = AppendHandles(value.Value()->referencedSparseVolumeTextures,
+                                          out.sparseVolumeTextures);
+            !appended) {
+            return appended;
+        }
     }
 
     // 루트 쪽 → 주인 순이다.
@@ -118,6 +125,12 @@ Result<void> ResolveMaterialReferenceTables(ObjectRegistry& registry,
 
         if (auto appended =
                 AppendHandles(value.Value()->layerSubsurfaceProfiles, out.subsurfaceProfiles);
+            !appended) {
+            return appended;
+        }
+
+        if (auto appended =
+                AppendHandles(value.Value()->layerSparseVolumeTextures, out.sparseVolumeTextures);
             !appended) {
             return appended;
         }
