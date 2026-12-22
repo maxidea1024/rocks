@@ -645,7 +645,8 @@ ExpressionValue TypeChecker::CallFunction(const CheckContext& context, uint32 no
     // `Assets.Find`·`Assets.LoadAll`의 T는 에셋 타입이다(3.10절 "호출").
     if (entry.kind == SymbolKind::LanguageFunction && entry.owner != NoSymbol &&
         compilation_.symbols_[entry.owner].name == "Assets" && typeArguments.Size() == 1 &&
-        typeArguments[0] != NoType && !IsAssetType(typeArguments[0])) {
+        typeArguments[0] != NoType &&
+        (IsOptional(typeArguments[0]) || !IsAssetType(typeArguments[0]))) {
         StringBuilder<CompilationMessageInlineBytes> message(allocator_);
         message.Append("Type argument '");
         AppendDisplayType(message, typeArguments[0]);
@@ -661,6 +662,31 @@ ExpressionValue TypeChecker::CallFunction(const CheckContext& context, uint32 no
         }
 
         return result;
+    }
+
+    // `Saves.New`·`Load`·`LoadOrNew`의 T는 SaveData 파생 class다. 새로 만들 수 있는 두 함수는
+    // SaveData 자신을 받지 않는다(SL 7.6절).
+    if (IsSavesFunction(callee.symbol) && typeArguments.Size() == 1 && typeArguments[0] != NoType) {
+        const bool derived = binder_.saveData_ != NoSymbol && !IsOptional(typeArguments[0]) &&
+                             IsDerived(typeArguments[0], TypeOfSymbol(binder_.saveData_));
+        const bool base = derived && SymbolOf(typeArguments[0]) == binder_.saveData_;
+        if (!derived || (base && entry.name != "Load")) {
+            StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+            message.Append("Type argument '");
+            AppendDisplayType(message, typeArguments[0]);
+            message.Append(base ? "' cannot be created." : "' is not a save class.");
+            if (binder_.Succeeded(message)) {
+                Report(context, DiagnosticCode::TypeArgumentRule, tree.Child(node, 0),
+                       message.View(), "Saves are objects of classes derived from 'SaveData'.",
+                       "Use your save class, as in 'Saves.LoadOrNew<HeroSave>(\"Main\")'.");
+            }
+
+            for (const uint32 argument : arguments) {
+                static_cast<void>(Check(context, tree.Child(argument, 1), UnresolvedType));
+            }
+
+            return result;
+        }
     }
 
     // `World.Service<T>()`의 T는 컴파일 대상 패키지 manifest `services`의 class다(3.4절 —

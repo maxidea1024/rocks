@@ -293,6 +293,27 @@
       "scriptExtensible": true
     },
     {
+      "name": "SaveData",
+      "id": "5a7e00000000000000000000000005a0",
+      "kind": "object",
+      "scriptExtensible": true,
+      "functions": [
+        {
+          "name": "DataVersion",
+          "id": "5a7e00000000000000000000000005a1",
+          "overridable": true,
+          "const": true,
+          "returns": "uint32"
+        },
+        {
+          "name": "OnLoaded",
+          "id": "5a7e00000000000000000000000005a2",
+          "overridable": true,
+          "parameters": [ { "name": "storedVersion", "type": "uint32" } ]
+        }
+      ]
+    },
+    {
       "name": "SoundAsset",
       "id": "5a7e000000000000000000000000000e",
       "kind": "asset"

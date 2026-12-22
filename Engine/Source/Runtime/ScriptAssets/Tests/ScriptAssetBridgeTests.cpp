@@ -1969,7 +1969,8 @@ TEST(ScriptAssets_LoadAllAbandonDropsTickets) {
     CHECK(logs.Warnings() == 0);
 }
 
-// AssetManager가 없으면 `Assets.LoadAll`·`LoadRequest.Progress`를 쓰는 모듈의 링크가 실패한다.
+// AssetManager가 없으면 `Assets.LoadAll`을 쓰는 모듈의 링크가 실패한다(`LoadRequest.Progress`는
+// ScriptHost 내장이라 AssetManager와 관계없이 링크된다).
 TEST(ScriptAssets_LoadAllNeedsAssetManager) {
     Logs logs;
     Fixture fixture(BatchProgram, BatchManifest, false);

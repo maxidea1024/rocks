@@ -551,6 +551,7 @@ Result 7 4Result | type Result<T>
 Rotator 7 4Rotator | type Rotator
 Row 7 4Row | type Row<T>
 RpcTime 6 4RpcTime | RpcTime: NetRpcTime
+Saves 9 4Saves | Saves
 Session 6 4Session | Session: PlaySession
 Set 7 4Set | type Set<T>
 Settings 9 4Settings | Settings
