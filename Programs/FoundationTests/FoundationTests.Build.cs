@@ -525,6 +525,7 @@ public abstract class TestsModule : ModuleRules
         ["SubtitleUi"] = ["AssetRuntime"],
         ["WorldIntegration"] = ["AssetRuntime"],
         ["StaticLightingWorld"] = ["AssetRuntime"],
+        ["Terrain"] = ["AssetRuntime"],
         ["StaticLightingCook"] = ["AssetRuntime"],
         ["Ignis"] = ["AssetRuntime"],
         // LevelGraphTestAccess.h: the level body tests build level graphs the World edit path rejects (Docs/Design/LevelScript section 11.8).
