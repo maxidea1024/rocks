@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 159 | 2026-12-23 | 쇼케이스의 Toon과 Hatching 전시물을 `Surface Toon`으로 바꿨다([ToonShading](../ToonShading.ko.md) 8.1절). profile 에셋 둘과 빗금 texture를 더하고, 빗금의 먼 곳 흐리기 행을 뺐다 |
 | 158 | 2026-12-23 | Toon([ToonShading](../ToonShading.ko.md) TO1): `SurfaceToon` 번역, `ToonProfile` 에셋, IR·상수 프로그램 연산 `ToonProfile`(IR 연산 104개), `Material::toonProfiles`·`MaterialInstance::toonProfileOverride`, 상수 프로그램 판 3, 번역 너겟 판 8. `MPQ-ToonShading`은 충족이다(ID는 번호 보존을 위해 남긴다) |
 | 157 | 2026-12-23 | LayeredSurface LS2g1: Adaptive 대상의 closure 여럿 내보내기. IR 출력 `LayeredSurface`(11), 생성 원문 `EvaluateMaterialLayeredClosures`·`CombineMaterialLayeredClosures`, `MaterialSurfaceLayout::layeredShadingModels`(traits 버전 14), 번역 너겟 판 7. 6.11절 접기 항목을 고쳤다 |
 | 156 | 2026-12-22 | Ignis IG4a3b·IG4a5 접수와 SVT 병합: 파라미터 표·연결은 쿠킹 처리기에서 뺀 공개 클래스 `MaterialTranslationLinker`가 만든다(SVT 번호 공간 포함). `ApplyMaterialInstanceOverrides`는 참조 표 `MaterialReferenceTables`를 받는다. `MPQ-LightBake`는 충족 |

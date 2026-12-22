@@ -222,7 +222,7 @@ SC6b에서 새 노드를 실제 월드 화면에 올리며 찾았다. 전시에�
 | 7 | 금속 마감 | Brushed Steel(한 축으로 늘인 noise 결 — roughness·albedo), Hammered Copper(Voronoi VectorNoise 거리로 움푹한 곳은 어둡고 거칠게, 둘레는 밝고 매끈하게 — 법선은 바꾸지 않음), Rusted Iron(noise mask로 금속 ↔ 녹 — metallic·roughness 섞기), Patina Bronze(녹청 noise mask로 금속 ↔ 비금속 섞기), Anodized Titanium(Fresnel 각도 따라 산화막 색), Gold Leaf(금박 조각 mask — ClearCoat), Damascus Steel(noise로 휜 줄무늬), Galvanized(Cellnoise 결정 칸마다 roughness·밝기) |
 | 8 | 자연·유기 | Moss Stone(VertexNormal 위쪽 mask로 이끼), Sand(잔물결 법선 + 고운 noise), Snow(Subsurface + 발광 반짝임), Ice(굴절 IOR 1.31 + 안쪽 금), Honey(굴절 IOR 1.5, 호박색), Leather(Voronoi 알갱이 — ClearCoat 약하게), Bark(세로로 늘인 turbulence noise 골), Terracotta(거친 진흙 — specular 0.3) |
 | 9 | 직물·부드러운 표면 | Denim(Cloth, 능직 사선), Silk(Cloth, 색 있는 sheen), Knit Wool(Cloth, 뜨개 무늬), Tartan(Cloth, 겹친 띠), Felt(Cloth, 부드러운 fuzz), Leaf Veins(TwoSidedFoliage, 잎맥 — 양면), Peach(Subsurface + Fresnel 솜털), Onyx(Subsurface 줄무늬 돌) |
-| 10 | 스타일·NPR | Toon(Unlit, 고정 광원 방향 N·L 3단 + 윤곽), Gooch(Unlit, 차가움 ↔ 따뜻함 N·L), Hatching(Unlit, Step 빗금), Halftone(Unlit, N·L 따라 점 크기), Rim Light(DefaultLit + Fresnel 발광), Matcap(Unlit, ReflectionVector → 기울기 색), Posterize(Floor 6단 색 띠), Blueprint(Unlit 격자 + Fresnel 윤곽) |
+| 10 | 스타일·NPR | Toon(`Surface Toon`, 기본 ramp + 윤곽), Gooch(Unlit, 차가움 ↔ 따뜻함 N·L), Hatching(`Surface Toon`, 그림자 빗금 texture), Halftone(Unlit, N·L 따라 점 크기), Rim Light(DefaultLit + Fresnel 발광), Matcap(Unlit, ReflectionVector → 기울기 색), Posterize(Floor 6단 색 띠), Blueprint(Unlit 격자 + Fresnel 윤곽) |
 | 11 | 효과·애니메이션 | Force Field(Additive, Voronoi + Fresnel + Time), Fire(Additive, 위로 흐르는 turbulence + Time), Plasma(Unlit, Sine 간섭), Portal(Arctangent2 소용돌이 + Rotator), Caustics(움직이는 Voronoi 빛 무늬), Electric(noise 0 근처 가는 번개 선 + 깜빡임), CRT Screen(주사선 + RGB 삼원색 칸), Pulse Rings(퍼지는 발광 고리 Time) |
 | 12 | 절차 패턴 | Bricks(엇갈린 줄 + Cellnoise 색조), Hex Tiles(Fmod·Step 육각 칸), Truchet(칸마다 무작위 사분원), Polka Dots(Frac·Distance), Chevron(Abs 지그재그 띠), Terrazzo(Voronoi 조각 + Cellnoise), Scales(엇갈린 줄 비늘 + Fresnel 색), Circuit Board(무작위 배선 + 흐르는 빛) |
 
@@ -271,7 +271,6 @@ SC6b에서 새 노드를 실제 월드 화면에 올리며 찾았다. 전시에�
 | Hologram | scan | 월드 Z ÷ 6 cm | 2 | 0.55 |
 | Scanner | grid | UV 24 × 12 | 4 | 0.135 |
 | Brushed Steel | lines(Noise) | v × 900 | 4 | 0.5 |
-| Hatching | 두 방향 선 | UV × 70(대각 위상이라 폭이 두 배) | 2 | 문턱(0.8 × (1 − N·L), 1.2 × (0.55 − N·L)) |
 | Halftone | dots | UV 48 × 24 | 2 | min(1, π r²) |
 | Blueprint | lines | UV 32 × 16 | 4 | 0.135 |
 | CRT Screen | scan·triad | v × 240, u × 220 | 2·3 | 0.637·(0.33, 0.33, 0.34) |

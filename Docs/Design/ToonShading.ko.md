@@ -1,6 +1,6 @@
 # Toon 셰이딩(UE Substrate Toon BSDF 대응)
 
-상태: TO1–TO4 구현(빌드·시험 전), 다음은 TO5(개정 4, 2026-12-23). 담당은 렌더 세션이다. [다층 표면](LayeredSurface.ko.md)의 LS-F4다.
+상태: TO1–TO5 구현(빌드·시험 전)(개정 5, 2026-12-23). 담당은 렌더 세션이다. [다층 표면](LayeredSurface.ko.md)의 LS-F4다.
 
 ## 1. 목적과 범위
 
@@ -181,8 +181,27 @@ GBuffer decal은 색·노멀·거칠기를 바꾼다. DBuffer decal은 base pass
 | TO4 | 확산 합치기, 반사 계단 | 설정·퍼뮤테이션 시험. 광원 둘과 반사 계단의 CPU 대조는 TO5 장면에서 한다 |
 | TO5 | 시험 콘텐츠, Sandbox 장면, 에디터 에셋 종류 | self-test: 계단 수, 그림자 빗금, 두 저장 방식과 Forward+의 화면 비교. 화면 캡처 확인 |
 
+### 8.1 TO5 시험
+
+**장면 TN**(Sandbox `MaterialSceneToon`, 콘텐츠 `TestContentLayered`)은 화면을 채우는 벽 하나다. 머티리얼은 `M_ToonLit`과 `M_ToonMetal`이고 profile은 `TP_Default`다. profile 값은 프레임마다 갱신 명령으로 바꾼다. 같은 프레임 다섯을 GBuffer, GBuffer에 두 설정을 켠 것, 다층 저장, Forward+로 그린다.
+
+| 프레임 | 확인하는 것 |
+|---|---|
+| 하늘빛만, 비금속 | 뒤 프레임에서 빼면 직접광만 남는다 |
+| 하늘빛만, 금속 | 반사 계단: 설정을 켠 색이 끈 색에 CPU 식을 적용한 것과 같다 |
+| 그림자 없는 directional과 point | 직접광과 확산 합치기: CPU 식과 같다. point의 확산이 세 단계 이상 보인다 |
+| 상자의 그림자, 빗금 | 그림자 안이 빗금 texture의 두 진하기만으로 나뉜다. 그림자 밖은 CPU 식과 같다 |
+| 상자의 그림자, `includeShadow` | 두 진하기가 ramp의 다른 단계(0과 0.25)로 보인다 |
+
+다층 저장과 Forward+의 색은 GBuffer와 같아야 한다. 계단 경계의 화소는 2%까지 어긋나도 된다.
+
+**쇼케이스**의 Toon과 Hatching 전시물은 `Surface Toon`이다. `TP_ShowcaseToon`은 기본 ramp만 쓰고, `TP_ShowcaseHatching`은 빗금 texture를 쓴다. 패턴 texture가 `MaterialRenderCache`를 거쳐 atlas에 실리는 길을 화면으로 확인한다.
+
+남은 것: 새 `ToonProfile` 에셋의 ramp 키를 기본값으로 채우는 일(`TrySetDefaultRamps`)은 Strata에 새 에셋 메뉴가 생기면 잇는다. 그 전에는 ramp가 비어 보이지만 기본 ramp로 그린다.
+
 ## 9. 개정
 
+- 개정 5(2026-12-23): TO5를 구현했다. 8.1절에 시험 장면과 쇼케이스 전시물을 적었다.
 - 개정 4(2026-12-23): TO4를 구현했다. 6.2·6.3절에 식, 적용 범위, 퍼뮤테이션을 적고 결정 TOD9를 더했다.
 - 개정 3(2026-12-23): TO3을 구현했다. 6.1절의 빗금 세기와 하이라이트 자리를 UE 원문에 맞게 바로잡았다. 결정 TOD7·TOD8을 더하고, 직접광의 CPU 대조를 TO5로 옮겼다.
 - 개정 2(2026-12-23): TO2를 구현했다. 5절에 다시 굽는 조건, 패턴이 없는 경우, 밉 선택, 목록 코드 공유를 적었다.

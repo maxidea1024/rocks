@@ -7,6 +7,7 @@
 #include "MaterialSceneDepthOfField.h"
 #include "MaterialSceneCustomDepth.h"
 #include "MaterialSceneLayered.h"
+#include "MaterialSceneToon.h"
 #include "MaterialSceneMotionBlur.h"
 #include "MaterialSceneMsaa.h"
 #include "MaterialSceneNoise.h"
@@ -302,6 +303,9 @@ enum class TestMaterial : uint8 {
     LayerB,
     LayerMix,
     LayerCoat,
+    // Toon 재질 둘(ToonShading TO5 — TestContentLayered, 장면 TN만 쓴다): 비금속과 금속이다.
+    ToonLit,
+    ToonMetal,
     Count
 };
 
@@ -318,7 +322,7 @@ constexpr bool IsClearCoatNormalMaterial(uint32 index) noexcept {
 // 다층 표면 콘텐츠(Programs/Sandbox/TestContentLayered)에만 있는 머티리얼인가다.
 constexpr bool IsLayeredMaterial(uint32 index) noexcept {
     return index >= static_cast<uint32>(TestMaterial::LayerA) &&
-           index <= static_cast<uint32>(TestMaterial::LayerCoat);
+           index <= static_cast<uint32>(TestMaterial::ToonMetal);
 }
 
 // 칸 수는 아래 static_assert가 강제한다(병합 때 한 칸이 빠지면 컴파일이 실패한다).
@@ -423,7 +427,9 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_LayerA",
     "/Game/Materials/M_LayerB",
     "/Game/Materials/M_LayerMix",
-    "/Game/Materials/M_LayerCoat"};
+    "/Game/Materials/M_LayerCoat",
+    "/Game/Materials/M_ToonLit",
+    "/Game/Materials/M_ToonMetal"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -454,7 +460,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1564,9 +1570,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
-          profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 101, "LoadedContent initializes one array per material");
+          profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
+        static_assert(TestMaterialCount == 103, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -1592,6 +1600,12 @@ struct LoadedContent {
     // 받아들여진다.
     Array<render::RenderSubsurfaceProfileAdd> profileAdds;
     // 머티리얼의 artifact 주인 번호 공간 순 profile id와 수다(FillMaterialAdds가 desc에 준다).
+    // Toon 재질이 함께 쓰는 toon profile(TP_Default — ToonShading TO5)과 그 추가다. 재질마다 칸이
+    // 하나이고 모두 같은 에셋이다. 추가의 값은 toonProfile을 가리킨다.
+    SharedPtr<ToonProfileRenderData> toonProfile;
+    AssetId toonProfileAsset;
+    Array<render::RenderToonProfileAdd> toonProfileAdds;
+    uint32 toonProfileCounts[TestMaterialCount] = {};
     render::RenderSubsurfaceProfileId profileIds[TestMaterialCount][MaxTestMaterialProfiles] = {};
     uint32 profileCounts[TestMaterialCount] = {};
     // 프로젝트 쿠킹 매니페스트의 ClearCoat 아래 법선 설정이다(Renderer 32.4절 RS9a2 — 렌더러
@@ -1632,6 +1646,9 @@ constexpr render::RenderMaterialId EngineDefaultMaterialId{SlotHandle{TestMateri
 // 두 판 두께 계단).
 constexpr usize TestContentProfileCount = 3;
 
+// LoadedContent::toonProfile의 렌더러 id다.
+constexpr render::RenderToonProfileId TestToonProfileId{SlotHandle{0, 1}};
+
 // LoadedContent::profiles 위치의 렌더러 profile id다.
 render::RenderSubsurfaceProfileId ProfileIdAt(usize position) noexcept {
     return render::RenderSubsurfaceProfileId{SlotHandle{static_cast<uint32>(position), 1}};
@@ -1654,7 +1671,7 @@ bool LoadMaterialProfiles(ObjectRegistry& registry, const ObjectAccessContext& a
     }
 
     if (auto built = BuildMaterialProfileTable(registry, access, tables.subsurfaceProfiles.View(),
-                                               object, table);
+                                               tables.toonProfiles.View(), object, table);
         !built) {
         printf("    material %s profile table failed to build (%s)\n", MaterialPaths[index],
                ErrorCodeName(built.Error()));
@@ -1686,6 +1703,23 @@ bool LoadMaterialProfiles(ObjectRegistry& registry, const ObjectAccessContext& a
     }
 
     content.profileCounts[index] = static_cast<uint32>(table.assets.Size());
+
+    if (!table.toonOverride.IsNull() || table.toonAssets.Size() > 1 ||
+        (!table.toonAssets.IsEmpty() && content.toonProfile &&
+         content.toonProfileAsset != table.toonAssets[0])) {
+        printf("    material %s needs %zu toon profiles (override %s) - the test host takes one "
+               "profile shared by every material and no override\n",
+               MaterialPaths[index], table.toonAssets.Size(),
+               table.toonOverride.IsNull() ? "none" : "set");
+        return false;
+    }
+
+    if (!table.toonAssets.IsEmpty() && !content.toonProfile) {
+        content.toonProfile = table.toonProfiles[0];
+        content.toonProfileAsset = table.toonAssets[0];
+    }
+
+    content.toonProfileCounts[index] = static_cast<uint32>(table.toonAssets.Size());
     return true;
 }
 
@@ -2396,6 +2430,10 @@ uint32 FillMaterialAdds(const LoadedContent& content,
             engineDefault ? Span<const render::RenderSubsurfaceProfileId>{}
                           : Span<const render::RenderSubsurfaceProfileId>(content.profileIds[index],
                                                                           profileCount);
+        const uint32 toonCount = engineDefault ? 0u : content.toonProfileCounts[index];
+        materialDesc.toonProfileCount = toonCount;
+        materialDesc.toonProfiles =
+            Span<const render::RenderToonProfileId>(&TestToonProfileId, toonCount);
     }
 
     return count;
@@ -11261,6 +11299,7 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.toonProfileAdds = content.toonProfileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, InstanceCount);
             packet.changes.lightAdds = lights;
@@ -11369,6 +11408,296 @@ void CheckLayeredStorages(graphics::Device& device, Allocator& allocator,
     if (gbufferDrawn && RunLayeredScene(device, allocator, handles, engineShaders, projectShaders,
                                         slots, content, cube, true, removals, layered)) {
         CheckLayeredScene(gbuffer, layered, &Check);
+    }
+}
+
+// 장면 TN(Toon — ToonShading TO5)을 한 가지 방식으로 그려 프레임마다 장면 색을 읽는다. ramp는
+// profile의 표본이고 hatching은 빗금 texture다.
+constexpr render::RenderSceneId ToonSceneId{56, 1, 0};
+
+bool RunToonScene(graphics::Device& device, Allocator& allocator,
+                  render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                  render::ShaderSet& projectShaders, const render::SharedConstantSlotTable& slots,
+                  LoadedContent& content, const MaterialMesh& cube, ToonSceneRun run,
+                  Span<const render::RenderToonRampSample> ramp, render::RenderHandle hatching,
+                  Array<render::RenderHandle>& removals, ToonSceneImages& images) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.layeredSurfaceStorage = run == ToonSceneRun::Layered;
+    gpuDesc.toonUnifiedDiffuse = run == ToonSceneRun::Options;
+    gpuDesc.toonReflectionQuantization = run == ToonSceneRun::Options;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene TN renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return false;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const auto wallMaterial = [](ToonSceneFrame frame) noexcept {
+        return MaterialIdOf(frame == ToonSceneFrame::SkyMetal ? TestMaterial::ToonMetal
+                                                              : TestMaterial::ToonLit);
+    };
+    const auto toonDesc = [ramp, hatching](ToonSceneFrame frame) noexcept {
+        render::RenderToonProfileDesc profile;
+        profile.ramp = ramp;
+        profile.settings = ToonSceneSettings(frame);
+        profile.hatching = {render::RenderTextureRef{hatching.slot}, ToonSceneHatchingSize,
+                            ToonSceneHatchingSize, 1};
+        return profile;
+    };
+    const render::RenderToonProfileAdd profileAdd{TestToonProfileId,
+                                                  toonDesc(ToonSceneFrame::SkyLit)};
+
+    // 벽 다음이 그림자 프레임에만 있는 상자다.
+    constexpr uint32 WallIndex = 0;
+    constexpr uint32 OccluderIndex = 1;
+    const render::RenderMaterialId wallStart = wallMaterial(ToonSceneFrame::SkyLit);
+    const render::RenderMaterialId occluderMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderInstanceAdd instances[2];
+    for (uint32 index = 0; index < 2; ++index) {
+        const bool wall = index == WallIndex;
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld = wall ? ToonSceneWallTransform() : ToonSceneOccluderTransform();
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        instance.desc.flags =
+            render::RenderInstanceVisible | (wall ? 0u : render::RenderInstanceCastShadow);
+        instance.desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(wall ? &wallStart : &occluderMaterial, 1);
+    }
+
+    render::RenderLightAdd openLights[ToonSceneOpenLightCount];
+    render::RenderLightId openLightIds[ToonSceneOpenLightCount];
+    for (uint32 index = 0; index < ToonSceneOpenLightCount; ++index) {
+        openLightIds[index] = render::RenderLightId{SlotHandle{index, 1}};
+        openLights[index] = {openLightIds[index], ToonSceneLight(index)};
+    }
+
+    const render::RenderLightAdd shadowLight{
+        render::RenderLightId{SlotHandle{ToonSceneShadowLight, 1}},
+        ToonSceneLight(ToonSceneShadowLight)};
+    const render::RenderSkyLightDesc sky = SceneESkyLight();
+    const render::ViewDesc view =
+        MakeToonSceneView(run == ToonSceneRun::ForwardPlus ? render::RenderPath::ForwardPlus
+                                                           : render::RenderPath::Deferred);
+    const render::DeferredStorage expectedStorage =
+        run == ToonSceneRun::ForwardPlus ? render::DeferredStorage::None
+        : run == ToonSceneRun::Layered   ? render::DeferredStorage::LayeredSurface
+                                         : render::DeferredStorage::GBuffer;
+    bool complete = true;
+    for (uint32 step = 0; complete && step < ToonSceneWarmFrames + ToonSceneFrameCount; ++step) {
+        const uint64 frame = FirstFrame + 1 + step;
+        const bool read = step >= ToonSceneWarmFrames;
+        const ToonSceneFrame kind =
+            static_cast<ToonSceneFrame>(read ? step - ToonSceneWarmFrames : 0u);
+        const render::RenderMaterialAssignment assignment{instances[WallIndex].id, 0,
+                                                          wallMaterial(kind)};
+        const render::RenderToonProfileUpdate profileUpdate{TestToonProfileId, toonDesc(kind)};
+        render::RendererFramePacket packet;
+        packet.scene = ToonSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.toonProfileAdds =
+                Span<const render::RenderToonProfileAdd>(&profileAdd, 1);
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&instances[WallIndex], 1);
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = sky;
+        } else {
+            packet.changes.materialAssignments =
+                Span<const render::RenderMaterialAssignment>(&assignment, 1);
+            packet.changes.toonProfileUpdates =
+                Span<const render::RenderToonProfileUpdate>(&profileUpdate, 1);
+        }
+
+        if (kind == ToonSceneFrame::LightsLit) {
+            packet.changes.lightAdds = openLights;
+        } else if (kind == ToonSceneFrame::ShadowHatch) {
+            packet.changes.lightRemoves = openLightIds;
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&shadowLight, 1);
+            packet.changes.adds =
+                Span<const render::RenderInstanceAdd>(&instances[OccluderIndex], 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, ToonSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, ToonSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1;
+            Check(ok, "scene TN applies, uploads and adds the scene passes");
+            if (ok) {
+                Check(outputs[0].deferredStorage == expectedStorage,
+                      "scene TN draws with the requested surface storage");
+                Check(outputs[0].deferredToonLighting == (run != ToonSceneRun::ForwardPlus),
+                      "scene TN lights toon pixels in their own deferred passes");
+            }
+
+            if (ok && read) {
+                auto handle = graph.ExportTexture(outputs[0].sceneColor);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene TN scene color exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene TN graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene TN frame");
+        if (ok && read) {
+            const usize bytes =
+                static_cast<usize>(ToonSceneSize.x) * static_cast<usize>(ToonSceneSize.y) * 8;
+            Check(ReadExported(device, handles, exported, bytes,
+                               images.frames[static_cast<uint32>(kind)]),
+                  "scene TN scene color reads back");
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        complete = ok;
+    }
+
+    close();
+    return complete;
+}
+
+// 장면 TN의 빗금 texture를 올린다. 실패하면 null이다.
+render::RenderHandle UploadToonHatching(graphics::Device& device, Allocator& allocator,
+                                        render::RenderHandleTable& handles) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    Array<uint8> pixels(allocator);
+    render::RenderHandle result;
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &device;
+    graphDesc.handles = &handles;
+    graphDesc.pool = &pool;
+    graphDesc.arena = &arena;
+    graphDesc.frame = FirstFrame;
+    {
+        render::RenderGraph graph(graphDesc);
+        graphics::TextureDesc desc;
+        desc.width = ToonSceneHatchingSize;
+        desc.height = ToonSceneHatchingSize;
+        desc.format = graphics::PixelFormat::RGBA8Unorm;
+        desc.usage = graphics::TextureUsage::Sampled;
+        auto texture = graph.CreateTexture(desc, "ToonSceneHatching");
+        const bool built = texture.IsOk() && BuildToonSceneHatching(pixels) &&
+                           graph.UploadTexture(texture.Value(), 0, pixels.View()).IsOk();
+        auto handle = built ? graph.ExportTexture(texture.Value())
+                            : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+        if (handle && graph.Execute().IsOk()) {
+            result = handle.Value();
+        }
+    }
+
+    Check(device.WaitIdle().IsOk() && !result.IsNull(), "the scene TN hatching texture uploads");
+    return result;
+}
+
+// 네 방식으로 그려 대조한다.
+void CheckToonScenes(graphics::Device& device, Allocator& allocator,
+                     render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                     render::ShaderSet& projectShaders,
+                     const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                     const MaterialMesh& cube, Array<render::RenderHandle>& removals) noexcept {
+    Array<render::RenderToonRampSample> ramp(allocator);
+    const bool prepared =
+        content.toonProfile && BuildToonSceneRamp(content.toonProfile->Desc().ramp, ramp);
+    Check(prepared, "scene TN has the ramps of the cooked toon profile");
+    if (!prepared) {
+        return;
+    }
+
+    const bool layeredSupported =
+        render::SelectDeferredStorage(projectShaders.Library().Facts().renderPaths,
+                                      device.Caps().features.pixelStores,
+                                      true) == render::DeferredStorage::LayeredSurface;
+    if (!layeredSupported) {
+        printf("    scene TN: this device has no layered surface storage\n");
+    }
+
+    const render::RenderHandle hatching = UploadToonHatching(device, allocator, handles);
+    ToonSceneImages gbuffer(allocator);
+    ToonSceneImages options(allocator);
+    ToonSceneImages layered(allocator);
+    ToonSceneImages forward(allocator);
+    ToonSceneImages* const targets[ToonSceneRunCount] = {&gbuffer, &options, &layered, &forward};
+    bool drawn = !hatching.IsNull();
+    for (uint32 index = 0; drawn && index < ToonSceneRunCount; ++index) {
+        const ToonSceneRun run = static_cast<ToonSceneRun>(index);
+        if (run == ToonSceneRun::Layered && !layeredSupported) {
+            continue;
+        }
+
+        drawn = RunToonScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                             content, cube, run, ramp.View(), hatching, removals, *targets[index]);
+    }
+
+    RetireHandle(device, handles, hatching, removals);
+    if (drawn) {
+        const ToonSceneImages* const images[ToonSceneRunCount] = {&gbuffer, &options, &layered,
+                                                                  &forward};
+        CheckToonScene(ramp.View(), images, layeredSupported, &Check);
     }
 }
 
@@ -24470,6 +24799,13 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 loaded = content.profileAdds.TryPushBack(add).IsOk();
             }
 
+            if (loaded && content.toonProfile) {
+                render::RenderToonProfileAdd add;
+                add.id = TestToonProfileId;
+                add.desc = content.toonProfile->Desc();
+                loaded = content.toonProfileAdds.TryPushBack(add).IsOk();
+            }
+
             if (testContent && content.profiles.Size() != TestContentProfileCount) {
                 printf("    the test materials reference %zu subsurface profiles, expected %zu\n",
                        content.profiles.Size(), TestContentProfileCount);
@@ -25524,6 +25860,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckLayeredStorages(device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
                                      cooked.Host().SharedConstantSlots(), content, cube, removals);
+                // 장면 TN(Toon — ToonShading TO5)이다.
+                CheckToonScenes(device, allocator, handles, *resources.Shaders(),
+                                *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                content, cube, removals);
             }
 
             const render::RenderHandle meshHandles[] = {cube.vertices,  cube.basis,  cube.indices,
