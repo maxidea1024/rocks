@@ -19,8 +19,8 @@ class AssetIndex;
 //   ScriptProgramBridges bridges;
 //   bridges.editAssets = &lookup;
 //
-// 수명: index와 allocator는 이 객체보다, 이 객체는 받는 bridge보다 오래 산다. 색인 소유 스레드에서만
-// 부른다.
+// 수명: index와 allocator는 이 객체보다, 이 객체는 받는 bridge보다 오래 산다. 색인 소유
+// 스레드에서만 부른다.
 class ROCKS_SCRIPTLEVELHOOKS_API ScriptAssetIndexLookup final : public ScriptAssetLookup {
 public:
     ScriptAssetIndexLookup(Allocator& allocator, const AssetIndex& index) noexcept;

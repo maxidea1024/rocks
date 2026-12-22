@@ -38,8 +38,8 @@ public:
     Result<void> Build(const ScriptProgram& program, const ScriptAssetLookup* lookup) noexcept;
 
     // type을 정의한 모듈이 있으면 `WriteU32(모듈 수)` 뒤 경로 순으로 모듈마다 `WriteString(경로)`·
-    // `WriteBytes(contentHash)`·`WriteU32(에셋 리터럴 수)`·참조 표 순서의 `WriteGuid(AssetId)`를 쓰고
-    // 참, 없으면(Sparks 클래스 아님·Build 전) 거짓이다. 오류: 할당 실패.
+    // `WriteBytes(contentHash)`·`WriteU32(에셋 리터럴 수)`·참조 표 순서의 `WriteGuid(AssetId)`를
+    // 쓰고 참, 없으면(Sparks 클래스 아님·Build 전) 거짓이다. 오류: 할당 실패.
     Result<bool> WriteClassKey(NuggetKeyWriter& writer, TypeId type) const noexcept override;
 
 private:

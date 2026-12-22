@@ -369,8 +369,7 @@ struct EditBench {
     ObjectHandle SpawnType(TypeId type) noexcept {
         SpawnParams params;
         params.level = scene.levels->Level();
-        auto spawned =
-            scene.levels->StructureCommands().SpawnActor(scene.Header(), type, params);
+        auto spawned = scene.levels->StructureCommands().SpawnActor(scene.Header(), type, params);
         return spawned.IsSuccess() ? spawned.created : ObjectHandle{};
     }
 

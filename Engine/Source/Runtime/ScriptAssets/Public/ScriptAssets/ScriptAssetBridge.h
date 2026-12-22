@@ -59,7 +59,8 @@ inline constexpr uint32 ScriptAssetMaxLoadsPerInstance = 32;
 // - 에셋 타입 Sparks 필드·원소·멤버(`T?`·`Array<T>` 등)의 엔진 칸은 대상 T의 소프트 참조다(25장
 //   29.7절 a2-D2). 엔진 읽기는 그 에셋 id이고, 엔진 쓰기는 이미 상주한 에셋만 받는다(로드를
 //   시작하지 않는다 — 없는·상주가 아닌·타입이 다른 에셋은 Warning 뒤 거부, a2-D4).
-// - 편집 모드(editing을 준 bridge — 51장 ea-D3): 레벨 편집 World·레벨 사본·쿠킹이 쓴다. 경로와 타입은
+// - 편집 모드(editing을 준 bridge — 51장 ea-D3): 레벨 편집 World·레벨 사본·쿠킹이 쓴다. 경로와
+// 타입은
 //   editing이 답하고, 엔진 쓰기는 상주하지 않은 에셋도 받는다(lease 없는 칸 — 로드하지 않는다).
 //   저작 색인에 없는 에셋은 Warning 뒤 참조를 지킨다. AssetManager가 없어도 `Soft.Load`를 쓰는
 //   모듈이 링크되고, 부르면 그 요청은 바로 LoadFailed로 끝난다.
@@ -297,9 +298,9 @@ private:
     void FailRequest(uint32 slot, uint32 element, ErrorCode error,
                      const AssetDiagnostic& diagnostic) noexcept;
     // lease를 에셋 표 칸에 넣고 값을 준다. 칸 키는 lease의 원본 id다(c6-D1 — 판 lease도 원본 칸).
-    // 칸이 미해석이면 새 lease를 넣고, 칸이 옛 언어의 판을 쥐고 새 lease가 지금 언어의 판이면 바꾸고
-    // (c6-D2), 아니면 새 lease는 놓는다. 실패: 할당 OutOfMemory, SourceAssetOf·ResolveLocalizedAsset의
-    // 오류(InvalidArgument·WrongThread).
+    // 칸이 미해석이면 새 lease를 넣고, 칸이 옛 언어의 판을 쥐고 새 lease가 지금 언어의 판이면
+    // 바꾸고 (c6-D2), 아니면 새 lease는 놓는다. 실패: 할당 OutOfMemory,
+    // SourceAssetOf·ResolveLocalizedAsset의 오류(InvalidArgument·WrongThread).
     Result<uint64> AdoptAsset(AssetLease&& lease) noexcept;
     // 칸을 비우고 세대를 올린다.
     void FreeAsset(uint32 slot) noexcept;

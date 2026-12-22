@@ -670,8 +670,7 @@ Result<uint64> ScriptAssetBridge::BindLiteralAsset(const ScriptLiteralRequest& r
     // 경로 조회와 타입 검사는 `Assets.Find`와 같다 — 다른 것은 결과가 null이 아니라 링크 거부다.
     auto found = FindAssetByPath(request.text);
     if (!found) {
-        reason.AppendFormat(found.Error() == ErrorCode::NotFound
-                                ? "no asset has the path '{}'"
+        reason.AppendFormat(found.Error() == ErrorCode::NotFound ? "no asset has the path '{}'"
                             : found.Error() == ErrorCode::InvalidArgument
                                 ? "the path '{}' breaks the asset path rules"
                                 : "the path '{}' could not be looked up",
@@ -1328,8 +1327,7 @@ Result<uint64> ScriptAssetBridge::AdoptAsset(AssetLease&& lease) noexcept {
     // 쥔다), 미해석 칸이면 새 lease가 그 칸을 해석한다(29.32절 c4-D4). 언어를 바꾼 뒤 칸이 옛 판을
     // 쥐고 새 lease가 지금 언어의 판이면 새 lease로 바꾼다(c6-D2 — 그 칸의 모든 값이 새 판이다).
     AssetSlot& slot = assetSlots_[index.Value()];
-    if (!slot.lease.IsValid() ||
-        (slot.lease.Asset() != current && lease.Asset() == current)) {
+    if (!slot.lease.IsValid() || (slot.lease.Asset() != current && lease.Asset() == current)) {
         slot.lease = Move(lease);
     }
 

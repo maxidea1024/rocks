@@ -118,10 +118,12 @@ struct HookProgram {
     bool written = false;
 };
 
-// program을 bridge 없이 연 host다(쿠킹·셸 모양 — 액션 사전도 AssetManager도 없다). 소멸 때 닫는다.
+// program을 bridges(기본은 비움 — 액션 사전도 AssetManager도 없다)로 연 host다. 소멸 때 닫는다.
 struct OpenedHost {
-    OpenedHost(Allocator& allocator, StringView listPath) noexcept : host(allocator) {
-        auto opened = host.Open(listPath, ScriptProgramBridges{}, ScriptProgramMissing::Fail);
+    OpenedHost(Allocator& allocator, StringView listPath,
+               const ScriptProgramBridges& bridges = {}) noexcept
+        : host(allocator) {
+        auto opened = host.Open(listPath, bridges, ScriptProgramMissing::Fail);
         ready = opened.IsOk() || FailWith("open", ErrorCodeName(opened.Error()));
     }
 

@@ -57,10 +57,10 @@ public:
 
     // 사전 → host Open(programFile, 목록 없음은 실패) → anchor 묶기 → binder hook 등록 → 키 공급
     // 순이다. 사전 실패는 Error이고 그 사전 없이 잇는다(그 리터럴을 쓰는 모듈은 링크가 거부된다).
-    // 에셋 리터럴의 경로와 타입은 index가 답한다. host 열기·anchor 묶기 실패는 원인 Error이고 binder는
-    // host 없이 건다 — 그 프로그램의 Sparks 클래스가 든 레벨만 모르는 형으로 쿠킹에 실패한다.
-    // 오류(명령 실패): 두 번째 Start WrongContext, 할당 실패, hook 등록 실패 — 그때는 만든 것을
-    // 되돌린다.
+    // 에셋 리터럴의 경로와 타입은 index가 답한다. host 열기·anchor 묶기 실패는 원인 Error이고
+    // binder는 host 없이 건다 — 그 프로그램의 Sparks 클래스가 든 레벨만 모르는 형으로 쿠킹에
+    // 실패한다. 오류(명령 실패): 두 번째 Start WrongContext, 할당 실패, hook 등록 실패 — 그때는
+    // 만든 것을 되돌린다.
     Result<void> Start(StringView programFile, StringView engineDirectory,
                        StringView projectConfigDirectory, const AssetIndex& index,
                        TypeRegistry& types, config::ConfigContext* settings,

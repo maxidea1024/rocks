@@ -90,9 +90,9 @@ public:
     // 프로젝트 프로그램(Editor 타깃 `Program.sparkprogram.json`)을 읽어 session을 세운다(b-D1).
     // 재료가 비면 Info 뒤 session 없이 끝이다. 목록이 없으면 빈 프로그램 session이다(첫 저장
     // compile이 reload로 더한다). 읽기 실패는 Warning·실패 알림과 다시 세움 표지다(b-D3). assets는
-    // 편집 bridge의 에셋 재료다(51장 ea-D5). 두 번 부르면 아무것도 하지 않는다(Warning). level은 레벨 사본 binder 재료다(hooks·types가 null이면
-    // binder 없음 — 32.129절 c-D2). 재료가 비어도 binder는 건다(host 없는 binder — 레벨의 Sparks
-    // 클래스 노드는 모르는 형).
+    // 편집 bridge의 에셋 재료다(51장 ea-D5). 두 번 부르면 아무것도 하지 않는다(Warning). level은
+    // 레벨 사본 binder 재료다(hooks·types가 null이면 binder 없음 — 32.129절 c-D2). 재료가 비어도
+    // binder는 건다(host 없는 binder — 레벨의 Sparks 클래스 노드는 모르는 형).
     void Start(const ShellTryoutScripts& scripts, const ProjectLayout& layout,
                const ShellSparksEditAssets& assets, const ShellSparksLevelContext& level) noexcept;
 

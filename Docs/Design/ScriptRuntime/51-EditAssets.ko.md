@@ -50,6 +50,7 @@ Strata ST9b4가 셸 viewport AssetManager(`ShellSceneConnection::Manager()`)를 
   - `ScriptAssets_EditLoadsFailWithoutManager`: `Soft.Load`가 링크되고 부르면 `LoadFailed`로 끝난다(fault 없음).
   - `ScriptAssets_SourceModeFindsUnpreparedAssets`: 준비자가 있는 AssetManager에서 로더 표에 없는 에셋의 리터럴이 링크된다(ea-D1 — Tryout 회귀).
 - **ScriptLevelHooks:** `ScriptAssetIndexLookup_Answers`(경로·대소문자·없음·규칙 위반·타입), `ScriptCookScripts_AssetLiterals`(색인에 있는 에셋은 링크, 없으면 Error 하나와 host 없음), `ScriptClassKeys_FollowsLiteralAssets`(같은 프로그램에서 경로의 AssetId가 바뀌면 그 모듈을 닫힘에 둔 클래스만 키가 바뀐다).
+  - `ScriptLevelAssets_HardFieldLoadsInGame`: 저작한 하드 필드(`ScriptPack?`)가 쿠킹 레벨의 Hard 의존이 되어, 게임 World가 레벨을 읽을 때 에셋이 상주하고 필드 값이 그 id다(`T?` 칸에는 `LazyLoad`가 없다 — 25장 c-D2).
 - **EditorFramework:**
   - `ShellSparksEditScripts_AssetFieldsSurviveReopen`: 프로젝트에 ScriptPack 에셋을 두고, 하드 필드(`ScriptPack?`)와 Soft 리터럴 기본값이 있는 Actor를 편집 World에 만든다. 필드에 에셋을 쓰고 저장·닫기·다시 열기 뒤에도 같은 id이며 레벨이 읽기 전용이 아니다.
   - `ShellSparksEditScripts_BindFailureNotifiesOnce`의 에셋 경우를 "없는 경로"로 바꾼다(묶기 실패 글과 표지). 그 경로에 에셋을 만들고 다시 세우면 묶인다.

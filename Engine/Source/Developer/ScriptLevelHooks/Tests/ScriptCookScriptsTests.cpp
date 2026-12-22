@@ -13,8 +13,8 @@
 // 없이 걸린다. 에셋 리터럴은 저작 색인으로 링크된다(51장 ea-D6).
 using namespace rocks;
 using namespace rocks::test::script_level_hooks;
-using reflection_fixture::CallTarget;
 using asset_test::FixedId;
+using reflection_fixture::CallTarget;
 using rocks::test::script_world::Logs;
 
 namespace script_cook_scripts_tests_file {
