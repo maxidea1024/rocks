@@ -19,6 +19,11 @@ constexpr usize AssetTagIdBytes = 40;
 } // namespace
 
 Result<void> AssetTagSink::Add(StringView key, StringView value) noexcept {
+    return IsDerivedAssetTagKey(key) ? Result<void>::Failure(ErrorCode::InvalidArgument)
+                                     : Insert(key, value);
+}
+
+Result<void> AssetTagSink::Insert(StringView key, StringView value) noexcept {
     // 형식 검사는 WritePackageTags와 같은 규칙이다(한 쌍을 써 보아 판정한다 — 규칙을 한 곳에 둔다).
     const PackageTagInput one[] = {{key, value}};
     if (auto written = WritePackageTags(tags_.GetAllocator(), one); !written) {
@@ -54,16 +59,18 @@ Result<void> AssetTagSink::AddAsset(StringView key, AssetId asset) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 원본 자신이 먼저다(writer의 Soft 값 규칙과 같다).
-    const AssetId shown =
-        !source_.IsNull() && asset == source_ ? self_ : RemapPackageAssetId(remap_, asset);
     char storage[AssetTagIdBytes];
     FixedStringBuilder text{Span<char>(storage)};
-    if (auto formatted = text.TryAppendFormat("{}", shown); !formatted) {
+    if (auto formatted = text.TryAppendFormat("{}", Shown(asset)); !formatted) {
         return formatted;
     }
 
     return Add(key, text.View());
+}
+
+AssetId AssetTagSink::Shown(AssetId asset) const noexcept {
+    // 원본 자신이 먼저다(writer의 Soft 값 규칙과 같다).
+    return !source_.IsNull() && asset == source_ ? self_ : RemapPackageAssetId(remap_, asset);
 }
 
 Result<Array<uint8>> AssetTagSink::Write(Allocator& allocator) const noexcept {

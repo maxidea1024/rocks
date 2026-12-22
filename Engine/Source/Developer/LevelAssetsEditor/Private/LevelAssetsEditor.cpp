@@ -1,4 +1,5 @@
 #include <AssetRuntime/AssetDuplicateGroup.h>
+#include <AssetRuntime/DerivedAsset.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Base/Compiler.h>
 #include <Core/Algorithms.h>
@@ -122,9 +123,19 @@ Result<void> LevelTags(const AssetTypeHookContext& context, AssetTagSink& sink) 
 
     for (const LevelNodeTag& tag : value.Value()->nodeTags) {
         // 에셋 값은 sink가 묶음 복제의 사본 id로 바꾼다.
-        const Result<void> added = tag.asset.asset.IsNull()
-                                       ? sink.Add(tag.key.View(), tag.value.View())
-                                       : sink.AddAsset(tag.key.View(), tag.asset.asset);
+        const StringView key = tag.key.View();
+        const AssetId asset = tag.asset.asset;
+        Result<void> added = Result<void>::Success();
+        if (asset.IsNull()) {
+            added = sink.Add(key, tag.value.View());
+        } else if (IsDerivedAssetTagKey(key)) {
+            const usize prefix = DerivedAssetTagPrefix.ByteCount();
+            added = sink.AddDerivedAsset(
+                {key.SliceBytes(prefix, key.ByteCount() - prefix), asset, tag.value.View()});
+        } else {
+            added = sink.AddAsset(key, asset);
+        }
+
         if (!added) {
             return Result<void>::Failure(added.Error());
         }

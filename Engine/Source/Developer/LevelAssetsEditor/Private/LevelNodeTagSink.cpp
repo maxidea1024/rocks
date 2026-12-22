@@ -3,6 +3,7 @@
 #include <Base/Guid.h>
 #include <Core/Algorithms.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 #include <LevelAssetsEditor/LevelNodeTagSink.h>
 
 namespace rocks {
@@ -11,6 +12,8 @@ namespace {
 
 // 에셋 값 태그의 키 검사에 쓰는 값이다(색인 값은 id 글이라 늘 유효하다).
 constexpr StringView NodeTagSinkAssetProbe = "asset";
+// 파생 에셋 태그를 만드는 inline 버퍼다(넘치면 할당한다).
+constexpr usize NodeTagSinkInlineBytes = 256;
 
 struct NodeTagSinkKey {
     StringView key;
@@ -33,21 +36,33 @@ bool NodeTagSinkLess(const LevelNodeTag& tag, const NodeTagSinkKey& input) noexc
 } // namespace
 
 Result<void> LevelNodeTagSink::Add(StringView key, StringView value) noexcept {
-    return Insert(key, value, AssetId{});
+    return IsDerivedAssetTagKey(key) ? Result<void>::Failure(ErrorCode::InvalidArgument)
+                                     : Insert(key, value, AssetId{}, value);
 }
 
 Result<void> LevelNodeTagSink::AddAsset(StringView key, AssetId asset) noexcept {
-    if (asset.IsNull()) {
+    if (asset.IsNull() || IsDerivedAssetTagKey(key)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Insert(key, StringView(), asset);
+    return Insert(key, StringView(), asset, NodeTagSinkAssetProbe);
 }
 
-Result<void> LevelNodeTagSink::Insert(StringView key, StringView value, AssetId asset) noexcept {
+Result<void> LevelNodeTagSink::AddDerivedAsset(const DerivedAssetRecipeView& recipe) noexcept {
+    StringBuilder<NodeTagSinkInlineBytes> key(tags_.GetAllocator());
+    StringBuilder<NodeTagSinkInlineBytes> indexed(tags_.GetAllocator());
+    if (auto written = WriteDerivedAssetTag(recipe, key, indexed); !written) {
+        return written;
+    }
+
+    return Insert(key.View(), recipe.value, recipe.source, indexed.View());
+}
+
+Result<void> LevelNodeTagSink::Insert(StringView key, StringView value, AssetId asset,
+                                      StringView indexed) noexcept {
     // 형식 검사는 WritePackageTags와 같은 규칙이다(한 쌍을 써 보아 판정한다 — AssetTagSink::Add와
     // 같다).
-    const PackageTagInput one[] = {{key, asset.IsNull() ? value : NodeTagSinkAssetProbe}};
+    const PackageTagInput one[] = {{key, indexed}};
     if (auto written = WritePackageTags(tags_.GetAllocator(), one); !written) {
         return Result<void>::Failure(written.Error());
     }

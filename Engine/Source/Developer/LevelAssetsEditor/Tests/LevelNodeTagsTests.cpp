@@ -8,6 +8,8 @@
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetRuntime/AssetDuplicateGroup.h>
+#include <AssetRuntime/DerivedAsset.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <LevelAssets/LevelAsset.generated.h>
@@ -36,6 +38,10 @@ constexpr StringView NodeTagsActorValue = "yes";
 constexpr StringView NodeTagsAssetKey = "Fixture.Asset";
 // 이 글이면 hook이 Leaf 에셋을 값으로 낸다(노드의 필드에는 없는 에셋이다).
 constexpr StringView NodeTagsAssetCaption = "asset";
+// 이 글이면 hook이 Leaf를 원본으로 한 파생 에셋의 레시피를 낸다.
+constexpr StringView NodeTagsDerivedCaption = "derived";
+constexpr StringView NodeTagsDerivedKey = "DerivedAsset.Fixture";
+constexpr StringView NodeTagsDerivedValue = "0:grass";
 // 이 글이면 hook이 예약 키를 내거나 실패한다.
 constexpr StringView NodeTagsReservedCaption = "reserved";
 constexpr StringView NodeTagsFailingCaption = "failing";
@@ -64,6 +70,10 @@ Result<void> NodeTagsOfSaveActor(ObjectRegistry& registry, const ObjectAccessCon
 
     if (caption == NodeTagsAssetCaption) {
         return sink.AddAsset(NodeTagsAssetKey, FixedId(LeafId));
+    }
+
+    if (caption == NodeTagsDerivedCaption) {
+        return sink.AddDerivedAsset({"Fixture", FixedId(LeafId), NodeTagsDerivedValue});
     }
 
     return caption.IsEmpty() ? Result<void>::Success() : sink.Add(NodeTagsKey, caption);
@@ -220,13 +230,42 @@ struct NodeTagsScene {
                 tagged || (tag.key.View() == key && parsed && parsed.Value() == FixedId(asset));
         }
 
-        bool hard = false;
-        for (const PackageDependencyEntry& dependency : entry.Value()->dependencies) {
-            hard = hard || (dependency.asset == FixedId(asset) &&
-                            dependency.kind == PackageDependencyKind::Hard);
+        return tagged && DependsHard(*entry.Value(), asset);
+    }
+
+    // package의 색인 항목에 원본이 asset인 파생 에셋 태그가 하나 있고 그 원본의 Hard 의존이
+    // 있는지다.
+    bool DerivesFrom(uint64 package, uint64 asset) noexcept {
+        auto entry = project.index.FindById(FixedId(package));
+        if (!entry) {
+            return false;
         }
 
-        return tagged && hard;
+        usize count = 0;
+        bool matches = false;
+        for (const PackageTag& tag : entry.Value()->tags) {
+            DerivedAssetRecipe recipe(env.allocator);
+            auto read = ReadDerivedAssetTag(tag.key.View(), tag.value.View(), recipe);
+            CHECK(read);
+            if (read && read.Value()) {
+                ++count;
+                matches = tag.key.View() == NodeTagsDerivedKey && recipe.source == FixedId(asset) &&
+                          recipe.value.View() == NodeTagsDerivedValue;
+            }
+        }
+
+        return count == 1 && matches && DependsHard(*entry.Value(), asset);
+    }
+
+    static bool DependsHard(const AssetIndexEntry& entry, uint64 asset) noexcept {
+        for (const PackageDependencyEntry& dependency : entry.dependencies) {
+            if (dependency.asset == FixedId(asset) &&
+                dependency.kind == PackageDependencyKind::Hard) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     AssetEnv env;
@@ -370,6 +409,63 @@ TEST(LevelNodeTags_AssetValueFollowsGroupCopy) {
                           scene.lock));
     CHECK(scene.TagsAsset(AloneCopyId, NodeTagsAssetKey, LeafId));
     REQUIRE(scene.world->Shutdown());
+}
+
+// 파생 에셋 태그: 색인 글은 AssetTagSink와 같고 원본이 Hard 의존이 된다. 같은 레시피를 내는 노드가
+// 여럿이어도 태그는 하나다. 묶음 복제의 사본은 복제한 원본의 레시피를 낸다.
+TEST(LevelNodeTags_DerivedAssetFollowsGroupCopy) {
+    NodeTagsScene scene;
+    REQUIRE(scene.ready);
+    auto hook =
+        RegisterLevelNodeTags(scene.hooks, GeneratedType<SaveActor>::Id(), NodeTagsSaveActorHook);
+    REQUIRE(hook);
+    scene.Spawn(NodeTagsDerivedCaption);
+    scene.Spawn(NodeTagsDerivedCaption);
+    REQUIRE(scene.Save());
+    CHECK(scene.DerivesFrom(NodeTagsMainId, LeafId));
+
+    EditorPackageSet& set = *scene.set;
+    REQUIRE(set.Open(FixedId(LeafId)));
+    Array<PackageAssetRemap> table(scene.env.allocator);
+    REQUIRE(table.TryPushBack({FixedId(NodeTagsMainId), FixedId(NodeTagsMainCopyId)}) &&
+            table.TryPushBack({FixedId(LeafId), FixedId(NodeTagsLeafCopyId)}));
+    table.Sort([](const PackageAssetRemap& left, const PackageAssetRemap& right) noexcept {
+        return GuidLess(left.from.value, right.from.value);
+    });
+    const ObjectAccessContext access = set.Access();
+    AssetDuplicateGroup group(scene.env.allocator, set.Registry(), access, scene.hooks,
+                              table.View(), &NodeTagsGroupSource, &set, &NodeTagsGroupBulk);
+    auto mainCopy = ParseLogicalPath(scene.env.allocator, "/Game/Kit/Main");
+    auto leafCopy = ParseLogicalPath(scene.env.allocator, "/Game/Kit/Leaf");
+    REQUIRE(mainCopy && leafCopy);
+    REQUIRE(set.Duplicate(FixedId(NodeTagsMainId), mainCopy.Value(), FixedId(NodeTagsMainCopyId),
+                          table.View(), scene.lock, nullptr, nullptr, &group));
+    REQUIRE(set.Duplicate(FixedId(LeafId), leafCopy.Value(), FixedId(NodeTagsLeafCopyId),
+                          table.View(), scene.lock, nullptr, nullptr, &group));
+    CHECK(scene.DerivesFrom(NodeTagsMainCopyId, NodeTagsLeafCopyId));
+    CHECK(scene.DerivesFrom(NodeTagsMainId, LeafId));
+    REQUIRE(scene.world->Shutdown());
+}
+
+// sink의 검사: 접두사는 AddDerivedAsset만 쓰고, 값 상한은 색인에 적힐 글로 잰다.
+TEST(LevelNodeTags_DerivedAssetLimits) {
+    constexpr usize SourceBytes = 37;
+    SystemAllocator allocator;
+    LevelNodeTagSink sink(allocator);
+    CHECK(sink.Add(NodeTagsDerivedKey, "x").Error() == ErrorCode::InvalidArgument);
+    CHECK(sink.AddAsset(NodeTagsDerivedKey, FixedId(LeafId)).Error() == ErrorCode::InvalidArgument);
+    CHECK(sink.AddDerivedAsset({"Fixture", AssetId{}, ""}).Error() == ErrorCode::InvalidArgument);
+    Array<char> text(allocator);
+    REQUIRE(text.TryResize(PackageMaxStringBytes - SourceBytes));
+    for (char& character : text) {
+        character = 'a';
+    }
+
+    CHECK(sink.AddDerivedAsset({"Fixture", FixedId(LeafId), StringView(text.Data(), text.Size())}));
+    REQUIRE(text.TryPushBack('a'));
+    CHECK(sink.AddDerivedAsset({"Fixture", FixedId(LeafId), StringView(text.Data(), text.Size())})
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(sink.Tags().Size() == 1);
 }
 
 // 사본 저장은 사본에 새 태그를 쓰고 LevelAsset::nodeTags를 저장한 값으로 되돌린다.
