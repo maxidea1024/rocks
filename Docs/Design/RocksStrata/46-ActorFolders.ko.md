@@ -97,7 +97,12 @@ EditorBackend `WorldEditing/ActorFolders.h`의 `ActorFolders`가 한다. `EditCo
 - 폴더에 들지 않은 부착 Actor만 맨 위로 옮기면 기록 제목은 전처럼 "Detach actors"다.
 - 새 폴더가 검색에 걸러지면 검색을 지운다. 그러지 않으면 이름을 편집할 행이 보이지 않는다.
 - 너무 긴 폴더 이름의 문구는 Actor 이름과 같다("The name is too long").
-- Move To의 폴더 목록은 전체 경로("Props/Small")를 보이고 경로로 찾는다. 옮기는 폴더와 그 하위 폴더는 빼고, 뿌리로 옮길 수 없으면 Root를 끈다.
+- Move To의 폴더 목록은 전체 경로("Props/Small")를 보이고 경로로 찾는다. 옮기는 폴더와 그 하위 폴더는 빼고, 이미 모두 맨 위면 Root를 끈다. 같은 이름의 폴더가 있는 곳으로 옮기면 번호를 올린다(Root와 목록이 같다). 끌어 놓기는 UE처럼 거부한다.
+- 부모와 함께 고른 자손(부착·하위 폴더)은 판정과 옮기기 모두에서 뺀다. 둘이 같은 `ActorFolderSources`를 쓴다. 폴더와 그 안의 Actor를 함께 골라 옮기면 Actor는 폴더에서 나온다(UE와 같다).
+- Create Folder와 Move To의 Actor는 문서 선택에서 얻는다. 접힌 부모 아래라 행이 없는 Actor도 함께 옮긴다.
+- 폴더와 World 줄의 고름은 문서에서 고른 Actor가 밖에서 바뀔 때만 풀린다. 다시 만들기, 검색, 접기로는 풀리지 않는다.
+- 새 폴더는 펼친 상태로 시작한다(UE와 같다).
+- 폴더 눈은 폴더에 바로 든 Actor(하위 폴더 포함)만 센다. 숨긴 부모에 붙은 보이는 자식은 세지 않는다(UE `FSceneOutlinerVisibilityCache`와 같다).
 - 끄는 것을 접힌 폴더 위에 0.7초 두면 펼친다.
 - Actor 선택기(Attach To)와 폴더 선택기는 같은 바탕(`OutlinerPicker`)을 쓴다.
 
@@ -105,6 +110,18 @@ EditorBackend `WorldEditing/ActorFolders.h`의 `ActorFolders`가 한다. `EditCo
 
 - "Make Current Folder"·"Clear Current Folder": 배치·끌어 넣기로 만든 새 Actor가 그 폴더에 들어간다(Actor 생성과 같은 Transaction). 행에 " (Current)"와 강조색을 쓴다. 레벨을 닫거나 폴더를 지우면 풀린다.
 - Outliner 설정 메뉴에 "Hide Empty Folders"를 둔다(기본 꺼짐, 사용자별 저장).
+
+구현 결정:
+
+- 현재 폴더는 `WorldDocument::CurrentFolder`가 id로 갖는다. 레벨에 저장하지 않고 문서와 함께 사라진다.
+- 바꾸기는 되돌릴 수 있다(UE와 같다). 내용이 아니므로 revision과 dirty는 그대로다. 숨김 기록과 같은 구조 기록(`CurrentFolderStep`)을 쓰고, 구독자는 `DocumentListener::OnCurrentFolderChanged`를 받는다.
+- 현재 폴더를 지우면 현재 폴더가 없는 것으로 읽는다. 지우기를 되돌리면 다시 현재 폴더다.
+- 새 Actor를 폴더에 넣는 자리는 `OutlinerActions::PlaceActorWith` 하나다. 배치 메뉴, 끌어 넣기, viewport 배치가 모두 이 길을 쓴다.
+- 강조색은 이름 뒤의 "(Current)"에만 쓴다. 이름은 다른 행과 같은 색이라 읽기 쉽다. 이름을 편집하는 동안은 표시를 숨긴다.
+- 문맥 메뉴의 맨 끝에 "Current Folder" 묶음을 둔다. "Make Current Folder"는 폴더 하나를 골랐을 때만 나온다.
+- 설정 단추는 Create Folder 오른쪽에 있다. Expand All, Collapse All, Hide Empty Folders를 둔다.
+- 빈 폴더는 하위 폴더까지 Actor가 하나도 없는 폴더다. 방금 만든 폴더 하나는 비어 있어도 보인다. 설정을 바꾸거나 레벨을 바꾸면 이 예외가 끝난다.
+- 설정은 `OutlinerUserSettings`(Editor branch의 Outliner 절)에 저장한다.
 
 ### 46.7 시험
 
@@ -128,6 +145,7 @@ EditorBackend `WorldEditing/ActorFolders.h`의 `ActorFolders`가 한다. `EditCo
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 4 | 2026-12-23 | PA7c1–PA7c3 리뷰 반영: 함께 고른 자손, 문서 선택 기준, 고름 유지, 새 폴더 펼침, 폴더 눈의 범위. PA7c4 구현 결정: 현재 폴더 기록, 넣는 자리, 표시, 설정 단추, 빈 폴더의 뜻 |
 | 3 | 2026-12-23 | PA7c2·PA7c3 구현 결정: 만들기 기록에 선택 비우기, 일부만 옮기기, 떼기 제목, 검색 지우기, Move To 경로, 끌기 중 펼치기, Tryout 규칙의 시점 |
 | 2 | 2026-12-23 | PA7c1 구현 결정: 붙은 Actor의 `Create`·`MoveTo` 차이, 새 폴더 자리, `ActorFolderTree`, 지우는 이름 |
 | 1 | 2026-12-22 | 초안: UE 5.8 확인 사실, 결정 STD288–STD291, 데이터·명령·Outliner·현재 폴더, 단계 PA7c1–PA7c4 |
