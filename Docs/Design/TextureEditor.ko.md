@@ -2,7 +2,7 @@
 
 텍스처 에셋을 더블클릭하면 열리는 편집기 창의 기준이다. 텍스처를 실제 쿠킹 결과로 보이고, 채널·mip·층·면을 골라 살펴보며, 설정을 고친다. 셸 계약은 [Rocks Strata](RocksStrata/README.ko.md) 33장(에셋 종류)·48장(미리보기 바탕)이, 텍스처 설정과 빌드는 [AssetSystem](AssetSystem/README.ko.md) 12장이 정한다.
 
-상태: 개정 1(2026-12-22 — 첫 판, 사용자 지시 "매터리얼, 텍스쳐 에디터에서 미리보기가 아직 구현이 안되어 있음").
+상태: 개정 2(2026-12-22 — TE1·TE2 세부 7장). 개정 1(2026-12-22 — 첫 판, 사용자 지시 "매터리얼, 텍스쳐 에디터에서 미리보기가 아직 구현이 안되어 있음").
 
 ## 1. 확인한 UE 5.8 사실
 
@@ -73,4 +73,51 @@ TE1·TE2가 먼저다. TE3·TE4는 메시·머티리얼 미리보기(48장 AP4·
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 2 | 2026-12-22 | TE1·TE2 세부(7장): 표시 상수 배치, 셸 서비스 `ShellTexturePreview`, lane 렌더러, 모듈 구성, 배율 계산, 저장 뒤 다시 보이기 |
 | 1 | 2026-12-22 | 첫 판: 결정 TXD1–TXD8, 단계 TE1–TE4 |
+
+## 7. TE1·TE2 세부
+
+### 7.1 표시 셰이더(TE1)
+
+`TextureInspectorConstants`는 96 byte에서 112 byte가 된다. 그리기별 상수의 한계는 128 byte다. 기본값이면 지금과 같은 그림이므로 Sandbox는 고치지 않는다.
+
+| 칸 | 뜻 | 기본 |
+|---|---|---|
+| `filmWhite.y` | 켠 채널 비트(R 1, G 2, B 4, A 8) | 7 |
+| `filmWhite.z` | 1이면 가장 가까운 texel을 읽는다 | 0 |
+| `filmWhite.w` | 1이면 회색으로 보인다(Desaturation) | 0 |
+| `integer.w` | 0이면 cube를 십자로 펼친다. 1–6이면 그 면 하나다(+X부터 `CubeFace` 순서) | 0 |
+| `mapping` | 대상 uv를 텍스처 uv로 바꾸는 배율(xy)과 더하는 값(zw) | 1, 1, 0, 0 |
+
+- 텍스처 uv가 [0, 1] 밖이면 투명(0, 0, 0, 0)이다. 텍스처를 놓을 사각형을 viewport로 자르지 않는다. 16배로 키운 8K 텍스처는 장치 viewport 한계(32,767픽셀)를 넘기 때문이다.
+- 출력은 직선 알파다. UI의 `Image` 표본이 직선 알파로 섞는다. 알파 채널이 켜졌으면 텍스처의 알파, 꺼졌으면 1이다. 알파만 켜졌으면 알파를 회색으로 쓰고 불투명하다.
+- 가장 가까운 texel은 표본기를 바꾸지 않고 uv를 texel 가운데로 옮겨 읽는다. cube는 면 안 좌표를 같은 방법으로 옮긴다. mip 크기는 `integer.yz`다.
+
+### 7.2 셸 서비스(TE1)
+
+- `ShellTexturePreview`(EditorFramework 공개 `Rendering/ShellTexturePreview.h`)를 `AssetEditorPreviewArgs::textures`로 준다.
+  - `Acquire(id)`·`Release(id)`·`Find(id, info)`: 셸 장면 연결의 `TextureRenderCache`를 쓴다. 연결이 없으면 `NotReady`다. 레벨이 쓰는 텍스처와 GPU 자원을 나눠 쓴다.
+  - `Draw(target, view)`: 이번 프레임에 그릴 것을 건다. 같은 대상에 다시 걸면 마지막 것만 그린다. 대상은 `ShellSceneRendering::CreateRenderTarget`이 만든 것이다.
+  - `Frame()`: 셸 그리기 앞 갱신이 장면 프레임 다음에 부른다. 건 것이 없으면 프레임 slot을 잡지 않는다. 보낸 대상은 `NoteTargetDrawn`으로 알린다. 보내기에 실패하면 Error를 남기고 건 것을 남겨 다음 프레임에 다시 보낸다.
+- lane 쪽은 `TexturePreviewLaneRenderer`(비공개)다. `EditorLaneProcessor`가 장면 렌더러 다음에 열고 먼저 닫는다. 파이프라인 캐시와 그래프 풀을 따로 갖는다. 차원·성분마다 파이프라인 요청 하나(열한 가지)다.
+- 텍스처가 준비되지 않았으면 그리지 않는다. 대체 텍스처를 보이면 그 그림이 결과로 읽힌다. 준비 상태는 viewport가 글로 보인다.
+
+### 7.3 모듈(TE2)
+
+- `EditorTexture`(Editor 그룹, `PostEngineInit`). `StrataFeatureModules`와 호스트 `DynamicModules`에서 `EditorMesh` 다음이다. 셸 테이블의 텍스처 종류 다섯을 옮겨 온다. Loc 키·아이콘·색·분류는 그대로다.
+- `TextureEditorRegistration`(종류·편집기·명령 셋 `Strata.TextureEditor`), `TextureEditorWindow`(독 영역), `TexturePreviewPanel`(viewport), `TextureEditorSettings`, `TextureViewLayout`(배율·자리 계산 — 요소를 모르는 값 타입)으로 나눈다.
+- 배율은 물리 픽셀 기준이다. 100%면 texel 하나가 화면 픽셀 하나다. 범위는 1/64–16, 휠 한 칸은 2^(1/8)배다. 휠 값은 정수 단계로 쌓아 2의 거듭제곱에 정확히 떨어진다. Scale To Fit·Fill에서 휠을 굴리면 지금 배율에서 가장 가까운 단계로 옮겨 간다.
+- 휠은 포인터 아래 texel을 붙잡는다. 배율이 1 이상이면 텍스처 왼쪽 위를 물리 픽셀에 맞춘다.
+- mip: 고르지 않았으면 `max(0, −log2(배율))`을 GPU 텍스처의 mip 범위로 자른 값이다. 고르면 그 mip을 mip 0 크기로 늘려 보인다. 선택 mip이 건너뛰어졌으면(`baseMip`) 정보 글에 적는다.
+- 배경 바둑판은 화면에 고정이다. 칸 크기는 테마 값이다. `Checkered`는 텍스처 자리에만, `Checkered (Fill)`은 전체에 그린다.
+- 끌기: 오른쪽·가운데 버튼이다. 텍스처가 화면보다 작은 축은 움직이지 않고 가운데에 둔다.
+- 저장하면 viewport가 텍스처를 놓았다가 다시 얻는다. 레벨이 같은 텍스처를 쓰고 있으면 놓아도 상주하므로 새 판이 오지 않는다. 48장 AP3a가 이것을 푼다. AP3a 전에는 저장 뒤에도 옛 그림이면 viewport 아래쪽에 "Reopen the editor to see the saved version"을 보인다.
+
+### 7.4 시험
+
+- lane: 작은 텍스처(2D 4 × 4, 배열, cube, volume, 정수)를 렌더 타깃에 그려 읽은 픽셀을 CPU 식과 비교한다. 채널 비트 16가지, 최근접, 배율·자리, [0, 1] 밖 투명, cube 면 여섯, 기본값이 옛 그림과 같음을 본다.
+- 셸 서비스: 연결 없음 `NotReady`, 같은 대상 두 번 걸기, 준비 전에는 보내지 않음, 놓은 대상은 버림.
+- `TextureViewLayout`: 맞춤 셋, 단계 배율의 정확함, 포인터 고정, 끌기 한계, 픽셀 맞춤, mip 고르기.
+- 창: 종류 다섯의 탭·툴바 칸, 노출은 HDR만, 채널 상태와 Alt 단독 켜기, 준비·실패 글.
+- self-test: `/Engine/Editor/Preview/T_PreviewGrid`와 `T_PreviewStudio`를 열어 `TextureWindow.ppm`·`TextureCubeWindow.ppm`을 찍고 눈으로 본다.
