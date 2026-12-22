@@ -123,7 +123,8 @@ public:
     int32 AcquireTag() const noexcept;
 
     // ID 표를 비우고 빈 현재 버퍼를 둔다(시뮬레이션 처음으로). 읽히는 버퍼는 그대로 두고 다른
-    // 버퍼를 쓴다. 오류: BeginSimulate와 같다.
+    // 버퍼를 쓴다. 오류: BeginSimulate와 같다. 실패해도 ID 표는 비었고 현재 버퍼가 없다(입자 0개 —
+    // CurrentData() nullptr). 다음 BeginSimulate가 빈 버퍼로 시작한다.
     Result<void> ResetBuffers() noexcept;
 
 private:

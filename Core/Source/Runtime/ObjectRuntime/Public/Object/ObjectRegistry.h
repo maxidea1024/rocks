@@ -1057,6 +1057,13 @@ public:
     // 접근 검증/재진입 거부는 닫기 전에 반환한다. 닫은 뒤의 회수 실패는 닫힌 상태를 유지한다.
     // 보유권이 남은 동안 Registry를 먼저 파괴해서는 안 된다.
     Result<void> Shutdown(const ObjectAccessContext&) noexcept;
+    // Shutdown이 시작되어 새 객체·루트·접근권을 받지 않는지다(Shutdown이 Busy로 끝났어도 참이다).
+    // 나중에 이 Registry에 객체를 만들 비동기 작업을 받기 전에 본다. 어느 스레드에서나 부를 수
+    // 있다(잠금 한 번).
+    //
+    // 사용 예:
+    //   if (registry.IsClosed()) { return Result<Ticket>::Failure(ErrorCode::ShuttingDown); }
+    bool IsClosed() const noexcept;
     ObjectStats Stats() const noexcept;
     // 잠금 안에서 호출자 버퍼에 스냅샷을 복사한다. 할당하지 않으며 용량 부족 시 부분 기록하지
     // 않는다.
