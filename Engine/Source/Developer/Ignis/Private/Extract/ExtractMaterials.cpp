@@ -5,6 +5,8 @@
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Algorithms.h>
+#include <Material/EngineMaterialIds.h>
+#include <Material/MaterialLightBakeResolve.h>
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialCompiler/MaterialTranslator.h>
 #include <MaterialCook/MaterialCookCatalog.h>
@@ -13,6 +15,7 @@
 #include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
 #include <Object/ObjectRegistry.h>
+#include <RenderData/MaterialEnums.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <TargetProfiles/TargetProfile.h>
 
@@ -226,7 +229,7 @@ Result<void> BuildValues(MaterialPass& pass, ObjectHandle representative,
     inputs.prepared = &pass.prepared;
     inputs.module = &translation.translation.module;
     inputs.representative = representative;
-    inputs.asset = record.material;
+    inputs.asset = record.evaluated;
     auto status = bake_material::BuildBakeMaterialValues(state.allocator, inputs, *made.Value());
     if (!status) {
         return Result<void>::Failure(status.Error());
@@ -248,28 +251,76 @@ Result<void> BuildValues(MaterialPass& pass, ObjectHandle representative,
     return TranslationFailed(state, record, ContractViolation);
 }
 
-// 조합의 번역을 찾거나 만들고 값을 만든다(record.translation·variantHash·values를 채운다).
-Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcept {
-    ExtractState& state = pass.state;
-    auto opened = pass.opener.Open(record.material, nullptr);
+// asset을 열어 번역 입력을 준비하고 대표 객체를 돌려준다(pass.prepared가 그 머티리얼을 쥔다). 열
+// 수 없으면 조합 진단을 내고 null 핸들이다.
+Result<ObjectHandle> PrepareMaterial(MaterialPass& pass, const MaterialRecord& record,
+                                     AssetId asset) noexcept {
+    const auto unavailable = [&](ErrorCode error) noexcept {
+        if (IsHardFailure(error)) {
+            return Result<ObjectHandle>::Failure(error);
+        }
+
+        const auto added = TranslationFailed(pass.state, record, MaterialUnavailable);
+        return added ? Result<ObjectHandle>::Success(ObjectHandle{})
+                     : Result<ObjectHandle>::Failure(added.Error());
+    };
+
+    auto opened = pass.opener.Open(asset, nullptr);
     if (!opened) {
-        return IsHardFailure(opened.Error())
-                   ? Result<void>::Failure(opened.Error())
-                   : TranslationFailed(state, record, MaterialUnavailable);
+        return unavailable(opened.Error());
     }
 
     auto representative = pass.registry.FindChild(pass.access, opened.Value(), "");
     if (!representative) {
-        return IsHardFailure(representative.Error())
-                   ? Result<void>::Failure(representative.Error())
-                   : TranslationFailed(state, record, MaterialUnavailable);
+        return unavailable(representative.Error());
     }
 
     if (auto prepared = pass.prepared.Prepare(pass.gather, pass.catalog, representative.Value());
         !prepared) {
-        return IsHardFailure(prepared.Error())
-                   ? Result<void>::Failure(prepared.Error())
+        return unavailable(prepared.Error());
+    }
+
+    return Result<ObjectHandle>::Success(representative.Value());
+}
+
+// 메시 섹션에 그릴 수 있는 도메인인지다(렌더러 ChooseSectionMaterial). Volume은 따로 다룬다.
+bool IsMeshDomain(MaterialDomain domain) noexcept {
+    return domain == MaterialDomain::Surface || domain == MaterialDomain::Volume;
+}
+
+// 조합의 번역을 찾거나 만들고 값을 만든다(record의 evaluated부터 values까지 채운다).
+Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcept {
+    ExtractState& state = pass.state;
+    record.evaluated = record.material;
+    auto representative = PrepareMaterial(pass, record, record.evaluated);
+    if (representative && !representative.Value().IsNull() &&
+        !IsMeshDomain(pass.prepared.Traits().domain)) {
+        // 렌더러와 같은 대체다. 빈 slot 대체처럼 진단은 없다.
+        record.evaluated = EngineDefaultSurfaceMaterialId;
+        representative = PrepareMaterial(pass, record, record.evaluated);
+    }
+
+    if (!representative) {
+        return Result<void>::Failure(representative.Error());
+    }
+
+    if (representative.Value().IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto lightBake =
+        ResolveMaterialLightBakeSettings(pass.registry, pass.access, representative.Value());
+    if (!lightBake) {
+        return IsHardFailure(lightBake.Error())
+                   ? Result<void>::Failure(lightBake.Error())
                    : TranslationFailed(state, record, MaterialUnavailable);
+    }
+
+    record.traits = pass.prepared.Traits();
+    record.lightBake = lightBake.Value();
+    if (record.traits.domain == MaterialDomain::Volume) {
+        record.volume = true;
+        return Result<void>::Success();
     }
 
     // 참조 동기화 밖이면 쿠킹처럼 번역하지 않는다(의존 누락 — 저장하면 맞춰진다).

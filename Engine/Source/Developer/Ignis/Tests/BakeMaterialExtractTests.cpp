@@ -530,6 +530,59 @@ TEST(BakeMaterialExtract_SpaceDecision) {
     }
 }
 
+// 도메인: 메시에 그리지 않는 도메인은 엔진 기본 머티리얼로 번역하고(진단 없음, 조합의 material은
+// 그대로), Volume은 번역하지 않는다. 원래 그래프의 미지원 값은 보지 않는다.
+TEST(BakeMaterialExtract_Domains) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    BakeExtractResult standIn;
+    REQUIRE(ExtractWith(fixture, EngineDefaultSurfaceMaterialId, standIn));
+    const BakeMaterialCombo* engineDefault = FindCombo(standIn, EngineDefaultSurfaceMaterialId);
+    REQUIRE(engineDefault != nullptr);
+    REQUIRE(!IsZero(engineDefault->variantHash));
+
+    struct Case {
+        uint64 number;
+        StringView path;
+        MaterialDomain domain;
+    };
+
+    const Case cases[] = {
+        {40, "/Game/Ignis/M_Decal", MaterialDomain::DeferredDecal},
+        {41, "/Game/Ignis/M_LightFunction", MaterialDomain::LightFunction},
+        {42, "/Game/Ignis/M_PostProcess", MaterialDomain::PostProcess},
+        {43, "/Game/Ignis/M_UserInterface", MaterialDomain::UserInterface},
+        {44, "/Game/Ignis/M_Volume", MaterialDomain::Volume},
+    };
+    for (const Case& item : cases) {
+        const AssetId id = TestMaterialId(item.number);
+        REQUIRE(MakeTestMaterial(
+            fixture.set, id, item.path, [&](TestMaterialGraph& graph, Material& value) noexcept {
+                value.traits.domain = item.domain;
+                const Guid node = TestMaterialNode(1);
+                if (auto added = graph.Add(node, "Material.DistanceToNearestSurface"); !added) {
+                    return added;
+                }
+
+                return FirstComponentToBaseColor(graph, node, "Result");
+            }));
+        BakeExtractResult result;
+        REQUIRE(ExtractWith(fixture, id, result));
+        PrintDiagnostics(result);
+        CHECK(result.status == BakeExtractStatus::Ok);
+        CHECK(CountMaterialDiagnostics(result) == 0);
+        const BakeMaterialCombo* combo = FindCombo(result, id);
+        REQUIRE(combo != nullptr);
+        CHECK(combo->space == BakeMaterialSpace::Material);
+        if (item.domain == MaterialDomain::Volume) {
+            CHECK(IsZero(combo->variantHash));
+        } else {
+            CHECK(combo->variantHash == engineDefault->variantHash);
+        }
+    }
+}
+
 // 연산 테이블: Custom 셋만 미지원, 계약 위반 넷(자리 값 셋·WorldPositionTile), Pending은 정확(형별
 // 0), 미분은 정확(정점 평가만 근사 — 부르는 쪽), 범위 밖은 계약 위반.
 TEST(BakeMaterialExtract_OperationTable) {

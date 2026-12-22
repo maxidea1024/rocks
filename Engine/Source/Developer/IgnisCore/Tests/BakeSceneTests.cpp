@@ -807,6 +807,16 @@ TEST(BakeScene_WriteRejectsInvalidSurfaces) {
     CHECK(rejected([](BakeScene& value) noexcept {
         value.materialSurfaces[0].blendMode = static_cast<BakeBlendMode>(8);
     }));
+    // 통과 기준은 유한해야 한다(인스턴스 공간 조합도). 음수는 된다.
+    const auto clipped = [&](usize combo, uint16 bits) noexcept {
+        return errorAfter([combo, bits](BakeScene& value) noexcept {
+            value.materialSurfaces[combo].opacityClip = Float16::FromBits(bits).ToFloat();
+        });
+    };
+    CHECK(clipped(0, 0x7c00) == ErrorCode::InvalidArgument);
+    CHECK(clipped(0, 0xfc00) == ErrorCode::InvalidArgument);
+    CHECK(clipped(1, 0x7e00) == ErrorCode::InvalidArgument);
+    CHECK(clipped(0, 0xbc00) == ErrorCode::None);
     // 채널 있음: 남는 채널, 빠진 채널, 인스턴스 공간 조합의 채널.
     CHECK(rejected([](BakeScene& value) noexcept {
         value.materialSurfaces[0].blendMode = BakeBlendMode::Opaque;

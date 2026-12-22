@@ -12,6 +12,8 @@ namespace rocks {
 // - variantHash: lightBake 대상 번역 너겟 키다(MaterialTranslationPrepared::TranslationKey — 루트
 //   그래프·유효 traits·거른 static 값·레이어 스택·대상·의존 내용). 같으면 같은 IR 모듈이다(번역을
 //   한 번만 한다). 파라미터 값은 들어가지 않는다(표면 평가 입력이다).
+//   decal·UI처럼 메시에 그리지 않는 도메인이면 대신 굽는 엔진 기본 머티리얼의 키이고, Volume
+//   도메인이면 번역이 없어 0이다.
 // - space: 표면 데이터 공간(번역 모듈 훑기 결과)이다.
 struct BakeMaterialCombo {
     AssetId material;

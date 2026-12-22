@@ -67,7 +67,7 @@ inline constexpr uint32 BakeSceneChunkCount = 11;
 // 크기, 밀도 mip 범위), 표면(아래). 위반은 InvalidArgument다.
 //
 // 표면 규칙(14.9.5·14.9.6절):
-// - materialSurfaces 길이는 materialCombos와 같다.
+// - materialSurfaces 길이는 materialCombos와 같고 opacityClip은 유한하다.
 // - 재질 공간 조합: 있는 채널이 BakeChannelsOf와 같고, 한 변이 [16, 2048]의 2의 거듭제곱이다.
 //   인스턴스 공간 조합: 채널이 모두 없다.
 // - instanceSurfaces는 인스턴스 공간 조합을 쓰는 (인스턴스, section)을 순서대로 빠짐없이 담는다.

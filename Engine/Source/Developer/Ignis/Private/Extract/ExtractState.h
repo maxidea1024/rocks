@@ -17,7 +17,9 @@
 #include <Ignis/BakeExtractResult.h>
 #include <Ignis/BakeTargetLevel.h>
 #include <IgnisCore/Scene/BakeScene.h>
+#include <Material/MaterialLightBakeSettings.h>
 #include <MaterialCompiler/MaterialTranslation.h>
+#include <MaterialSchema/MaterialTraitsDesc.h>
 #include <MeshTools/LightmapUvCheck.h>
 #include <MeshTools/StaticMeshBuilder.h>
 #include <Object/AssetId.h>
@@ -208,6 +210,14 @@ inline constexpr uint32 NoMaterialTranslation = 0xffffffffu;
 // 머티리얼 조합 하나다(BakeMaterialCombo — material 순, 14.9.1절).
 struct MaterialRecord {
     AssetId material;
+    // 실제로 번역·평가하는 머티리얼이다. 보통 material이고, 메시에 그릴 수 없는 도메인(decal·UI
+    // 등)이면 엔진 기본 머티리얼이다(렌더러 ChooseSectionMaterial과 같은 대체 — 14.9.9절 "도메인").
+    AssetId evaluated;
+    // evaluated의 유효 속성과 유효 굽기 설정이다(번역 준비 자료는 조합마다 다시 쓰여 사본을 둔다).
+    material::MaterialTraitsDesc traits;
+    MaterialLightBakeSettings lightBake;
+    // Volume 도메인이다: 표면이 없어 번역·평가하지 않는다(transmission 1, emissive 0).
+    bool volume = false;
     ContentHash variantHash;
     BakeMaterialSpace space = BakeMaterialSpace::Material;
     // ExtractState::translations 번호다(NoMaterialTranslation = 열기·조립 실패로 번역 없음).

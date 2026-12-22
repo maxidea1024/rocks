@@ -1,3 +1,4 @@
+#include <Core/Math/MathUtility.h>
 #include <IgnisCore/Scene/BakeSceneFile.h>
 #include <IgnisCore/Scene/BakeSurfaceChannelInfo.h>
 #include <IgnisCore/Scene/BakeSurfaceSize.h>
@@ -124,6 +125,11 @@ Result<void> ValidateMaterialSurface(const BakeMaterialSurface& surface,
                                      BakeMaterialSpace space) noexcept {
     if (static_cast<uint8>(surface.blendMode) >
         static_cast<uint8>(BakeBlendMode::TranslucentColoredTransmittance)) {
+        return Invalid();
+    }
+
+    // 유한하지 않은 기준은 표본 비교의 뜻이 없다.
+    if (!math::IsFinite(surface.opacityClip)) {
         return Invalid();
     }
 
