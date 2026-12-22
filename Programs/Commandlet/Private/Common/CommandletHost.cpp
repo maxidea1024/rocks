@@ -25,6 +25,7 @@
 #include <LocalizationTools/TextStatusCommandlet.h>
 #include <LocalizationTools/TextSyncCommandlet.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <NetCommandlets/NetReportCommandlet.h>
 #include <NodeGraphTools/GraphCommandlets.h>
 #include <Platform/File.h>
 #include <ShaderCompiler/ModuleShaderCookRegistrySource.h>
@@ -382,6 +383,12 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     registered =
         registry.Register({"trace-report", "Write a deterministic JSON report of a .rtrace file.",
                            &TraceReport, &allocator});
+    if (!registered) {
+        return 1;
+    }
+    registered = registry.Register(
+        {"net-report", "Summarize a network packet capture (.rnetcap): traffic, loss, RTT, frames.",
+         &net::RunNetReportCommand, nullptr});
     if (!registered) {
         return 1;
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <Inspector/InspectorUserSettings.h>
 
 namespace rocks::config {
@@ -56,6 +57,10 @@ public:
     // 그대로), 저장 실패(Sync한 메모리 값은 남는다 — 다음 저장이 다시 쓴다).
     Result<void> SetPreserveScaleRatio(bool preserve) noexcept;
 
+    // 컴포넌트 트리 높이의 몫을 바꾼다(47장 47.4.1절 6 — 끌기가 끝날 때 한 번 부른다). 저장과
+    // 오류는 SetPreserveScaleRatio와 같다. 유한수가 아니면 InvalidArgument다.
+    Result<void> SetComponentTreeRatio(float ratio) noexcept;
+
     // config 문맥을 붙인다(참조 수를 센다). config·files는 마지막 Release까지 산다. 오류: 이미 다른
     // 문맥이 붙었으면 InvalidArgument(Error), 문맥에 InspectorUserSettings가 등록되지 않았으면
     // NotFound(Warning) — 둘 다 참조 수를 늘리지 않는다(Release를 부르지 않는다).
@@ -70,6 +75,9 @@ public:
     }
 
 private:
+    // 사용자 층 입력 text를 넣고 Sync한 뒤 저장한다(붙었을 때만 부른다).
+    Result<void> WriteUserLayer(StringView text) noexcept;
+
     // 붙지 않았을 때의 값이다(뗄 때 config의 마지막 값을 받는다).
     InspectorUserSettings own_{};
     config::ConfigContext* config_ = nullptr;

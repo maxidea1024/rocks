@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <EditorBackend/Selection/SelectionListener.h>
+#include <EditorBackend/WorldEditing/LevelSelectionView.h>
 #include <Object/ObjectHandle.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
@@ -24,11 +25,19 @@ class EditDocument;
 // 시험이 가짜를 건다).
 using LevelSelectionMarkSink = Delegate<void(ObjectHandle, EditorSelectionMark)>;
 
+// 컴포넌트 하나의 선택 표시다.
+struct LevelSelectionMark {
+    ObjectHandle component{};
+    EditorSelectionMark mark = EditorSelectionMark::None;
+};
+
 // 레벨 선택 외곽선 표시다(Docs/Design/RocksStrata 42.9절 5 — UE FEditorSelectionMeshProcessor:
 // 선택된 actor의 모든 primitive가 부모 선택 색인 0). 문서 선택을 구독해 선택된 actor의 모든
-// primitive 컴포넌트에 Selected, 빠진 것에 None을 준다. 지난번에 표시한 컴포넌트 집합을 쥐어 차이만
-// 보낸다. 문서 revision이 오를 때도 다시 맞춘다(선택된 actor에 컴포넌트가 더해지거나 빠짐 — 표시는
-// subsystem이 컴포넌트 handle로 기억하므로 렌더 상태 다시 만들기에는 다시 보낼 것이 없다).
+// primitive 컴포넌트에 Selected, 빠진 것에 None을 준다. 컴포넌트를 골랐으면 고른 컴포넌트가
+// Selected이고 그 Actor의 나머지는 Subdued다(47장 47.4절 — UE GetStencilValue). 지난번에 표시한
+// 컴포넌트 집합을 쥐어 차이만 보낸다. 문서 revision이 오를 때도 다시 맞춘다(선택된 actor에
+// 컴포넌트가 더해지거나 빠짐 — 표시는 subsystem이 컴포넌트 handle로 기억하므로 렌더 상태 다시
+// 만들기에는 다시 보낼 것이 없다).
 //
 // 사용 예(레벨 viewport 패널 — 레벨이 바뀔 때):
 //   (void)outline_.Bind(session_.GetWorld(), session_.Document());
@@ -59,8 +68,8 @@ public:
     // 지금 선택으로 다시 맞춘다(차이만 보낸다).
     void Sync() noexcept;
 
-    // 표시한 컴포넌트다(시험).
-    Span<const ObjectHandle> Marked() const noexcept {
+    // 표시한 컴포넌트와 그 표시다(시험).
+    Span<const LevelSelectionMark> Marked() const noexcept {
         return marked_.View();
     }
 
@@ -71,16 +80,17 @@ private:
 
     void Mark(ObjectHandle component, EditorSelectionMark mark) noexcept;
     // 선택된 actor의 primitive 컴포넌트를 out에 모은다(실패는 Warning 뒤 거짓).
-    bool CollectDesired(Array<ObjectHandle>& out) noexcept;
+    bool CollectDesired(Array<LevelSelectionMark>& out) noexcept;
 
     World* world_ = nullptr;
     EditDocument* document_ = nullptr;
     LevelSelectionMarkSink sink_;
     Delegate<void()> changed_;
     // 표시한 컴포넌트다(handle 순).
-    Array<ObjectHandle> marked_;
+    Array<LevelSelectionMark> marked_;
     // Sync가 쓰는 칸이다(호출마다 다시 쓴다).
-    Array<ObjectHandle> desired_;
+    Array<LevelSelectionMark> desired_;
+    LevelSelectionView selected_;
     Array<ObjectHandle> components_;
     bool listening_ = false;
 };
