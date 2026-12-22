@@ -117,7 +117,7 @@
 |---|---|---|
 | AP1 | 하늘·바닥 엔진 콘텐츠, sky light 세기 확정 | — |
 | AP2 | `PreviewWorldHost`, `EditorPreviewScene`, `EditorPreviewViewport`, `AssetPreviewSettings` | AP1 |
-| TE | 텍스처 편집기(48.6절 그리기 길 포함). 화면은 새 스펙 `Docs/Design/TextureEditor`가 정한다 | — |
+| TE | 텍스처 편집기(48.6절 그리기 길 포함). 화면은 [텍스처 편집기](../TextureEditor.ko.md)가 정한다 | — |
 | AP3a | 저장하면 다시 보이기(AssetSystem 절 먼저) | — |
 | AP4 | 정적 메시 창 viewport: 대상 컴포넌트, 처음 맞추기, 안내 글 교체. LOD 메뉴·섹션 고르기는 MeshEditor MX5가 잇는다 | AP2, 물리 세션의 `EditorMesh` push 알림 |
 | AP5 | 머티리얼 창 미리보기: 도형 넷(Sphere·Cylinder·Plane·Cube)과 고른 메시, 기본 Sphere. 나머지 번역 연결은 MaterialEditor 단계 그대로 | AP2, AP3a |
