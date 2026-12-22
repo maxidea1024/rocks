@@ -79,9 +79,10 @@ bool SubtitleWorldSubsystem::Enabled() const noexcept {
         return engine_->SubtitlesEnabled();
     }
 
-    // 오디오가 없는 구성도 CVar를 따른다. 설정 문맥이 없는 World(CVar 범위 Global)는 늘 켜져 있다.
+    // 오디오가 없는 구성도 CVar를 따른다. 오디오 엔진과 같게 World별 값이 아니라 앱 전체 값을
+    // 읽는다. 설정 문맥이 없는 World(CVar 범위 Global)는 늘 켜져 있다.
     return world_ == nullptr || world_->CVarScope().IsGlobal() ||
-           engine_audio_detail::SubtitlesEnabledVar.Get(world_->CVarScope()) != 0;
+           engine_audio_detail::SubtitlesEnabledVar.Get() != 0;
 }
 
 bool SubtitleWorldSubsystem::IsHeld(const Item& item) const noexcept {

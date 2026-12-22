@@ -29,6 +29,9 @@ constexpr LogCategory LogSubtitleUi{"SubtitleUi"};
 constexpr float SubtitleViewportOrder = 1000.0f;
 
 // 늦은 OnReady callback이 Subsystem이 사라진 뒤에 와도 안전하게 버리도록 나눠 쥐는 상자다.
+// 상자와 callback은 World allocator로 만들므로, AssetManager가 더 오래 살면 남은 callback이
+// 놓일 때(다음 Pump나 Manager 파괴)까지 그 allocator도 살아 있어야 한다
+// (GameViewportUiSubsystem::SetInputAssets와 같은 조건이다).
 struct SubtitleWidgetInbox {
     bool closed = false;
     bool arrived = false;
@@ -38,27 +41,32 @@ struct SubtitleWidgetInbox {
 } // namespace
 
 struct SubtitleDisplaySubsystem::State {
-    State(Allocator& allocator, World& world) noexcept
-        : allocator(allocator), world(world), path(allocator) {
-    }
-
-    ObjectRegistry& Objects() noexcept {
-        return world.Objects();
+    State(Allocator& allocator, World& world, ObjectRegistry& objects) noexcept
+        : allocator(allocator), world(world), objects(objects), path(allocator) {
     }
 
     // 설정의 Widget을 요청한다. 요청하지 못하면 Error를 남기고 기본 Widget을 쓴다.
     void RequestConfigured() noexcept;
-    // 도착한 에셋을 읽어 screen에 둔다. 아직이면 거짓이다.
-    bool FinishConfigured() noexcept;
+    // 도착한 에셋을 읽어 screen에 두고 lease를 놓는다. 아직 도착하지 않았으면 아무것도 하지 않는다.
+    void FinishConfigured() noexcept;
     Result<RootRef<SubtitleWidget>> Adopt(Result<AssetLease> lease) noexcept;
+    // 이 World의 화면으로 표시한다. 다른 World가 쥔 화면이면 AlreadyExists다.
+    Result<void> Claim(ObjectHandle widget) noexcept;
+    // 표시를 지우고 강한 참조를 놓는다.
+    void Drop(RootRef<SubtitleWidget>& widget) noexcept;
     Result<void> EnsureScreen() noexcept;
     // 글꼴 서비스를 주고 viewport에 붙인다. 아직 붙일 수 없으면 거짓이다.
     Result<bool> EnsureAttached() noexcept;
     void Detach() noexcept;
+    // 바뀐 것이 있으면 그린다. 실패하면 Error를 남기고, 자막 목록이나 창이 바뀔 때까지 다시 하지
+    // 않는다. 이어지는 실패는 처음 한 번만 남긴다.
     Result<void> Refresh() noexcept;
+    Result<void> Draw() noexcept;
 
     Allocator& allocator;
     World& world;
+    // 엔진 Registry다. viewport에 붙는 Widget은 여기에 산다.
+    ObjectRegistry& objects;
     GameViewportUiSubsystem* viewports = nullptr;
     SubtitleWorldSubsystem* subtitles = nullptr;
 
@@ -71,11 +79,16 @@ struct SubtitleDisplaySubsystem::State {
     // SetWidget이 준 Widget과, 설정·기본으로 만든 Widget이다. 앞이 있으면 앞을 쓴다.
     RootRef<SubtitleWidget> replacement;
     RootRef<SubtitleWidget> screen;
+    // screen이 설정의 Widget인지다(붙이지 못하면 기본 Widget으로 바꾼다).
+    bool configured = false;
     ObjectHandle attached;
     uint64 generation = 0;
-    // 마지막으로 그린 SubtitleWorldSubsystem::Revision이다. dirty면 값과 무관하게 다시 그린다.
+    // 마지막으로 그리려 한 SubtitleWorldSubsystem::Revision이다. dirty면 값과 무관하게 다시
+    // 그린다.
     uint64 revision = 0;
     bool dirty = true;
+    // 글꼴 서비스가 없어 그리지 못했다. 생기면 다시 그린다.
+    bool waitingForShaper = false;
     bool warnedNoShaper = false;
     bool failing = false;
 };
@@ -108,12 +121,13 @@ WorldSubsystemType SubtitleDisplaySubsystem::Type() noexcept {
 Result<void> SubtitleDisplaySubsystem::Initialize(World& world) noexcept {
     auto* viewports = GetEngineSubsystem<GameViewportUiSubsystem>(world);
     auto* subtitles = world.GetSubsystem<SubtitleWorldSubsystem>();
-    if (viewports == nullptr || subtitles == nullptr) {
+    ObjectRegistry* objects = viewports != nullptr ? viewports->Objects() : nullptr;
+    if (objects == nullptr || subtitles == nullptr) {
         // 화면이 없는 구성(서버·헤드리스)이거나 자막 목록이 없는 World다.
         return Result<void>::Success();
     }
 
-    auto state = UniquePtr<State>::TryMake(allocator_, allocator_, world);
+    auto state = UniquePtr<State>::TryMake(allocator_, allocator_, world, *objects);
     if (!state) {
         return Result<void>::Failure(state.Error());
     }
@@ -149,6 +163,8 @@ void SubtitleDisplaySubsystem::Release() noexcept {
     }
 
     state_->Detach();
+    state_->Drop(state_->replacement);
+    state_->Drop(state_->screen);
     state_.Reset();
 }
 
@@ -162,51 +178,42 @@ Result<void> SubtitleDisplaySubsystem::SetWidget(ObjectHandle widget) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    State& state = *state_;
+    // 설정·기본 Widget의 handle은 빈 handle과 같은 뜻이다(그 Widget으로 돌아간다).
+    const bool own = widget.IsNull() || widget == state.screen.Handle();
+    if (own ? state.replacement.Handle().IsNull() : widget == state.replacement.Handle()) {
+        return Result<void>::Success();
+    }
+
     RootRef<SubtitleWidget> replacement;
-    if (!widget.IsNull()) {
-        ObjectRegistry& objects = state_->Objects();
-        const auto access = objects.OwnerAccess();
+    if (!own) {
+        const auto access = state.objects.OwnerAccess();
         ObjectAccessScope scope(access);
-        auto pinned = objects.TryPin<SubtitleWidget>(access, widget);
+        auto pinned = state.objects.TryPin<SubtitleWidget>(access, widget);
         if (!pinned) {
             return Result<void>::Failure(pinned.Error());
         }
 
-        if (widget == state_->replacement.Handle()) {
-            return Result<void>::Success();
-        }
-
-        auto screen = objects.Resolve<SubtitleWidget>(access, widget);
-        if (!screen) {
-            return Result<void>::Failure(screen.Error());
-        }
-
-        if (screen.Value().Get().Value()->IsInViewport()) {
-            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        if (auto claimed = state.Claim(widget); !claimed) {
+            return claimed;
         }
 
         replacement = Move(pinned.Value());
     }
 
-    state_->Detach();
-    state_->replacement = Move(replacement);
-    state_->dirty = true;
-    state_->failing = false;
-    return state_->Refresh();
+    state.Detach();
+    state.Drop(state.replacement);
+    state.replacement = Move(replacement);
+    state.dirty = true;
+    state.waitingForShaper = false;
+    state.failing = false;
+    return state.Refresh();
 }
 
 void SubtitleDisplaySubsystem::OnTick(World&, const TickContext&) noexcept {
-    if (!state_) {
-        return;
-    }
-
-    if (auto refreshed = state_->Refresh(); !refreshed && !state_->failing) {
-        // 같은 실패를 프레임마다 남기지 않는다. 다음 성공 뒤 다시 실패하면 또 남긴다.
-        state_->failing = true;
-        Log::Error(LogSubtitleUi, "Could not show subtitles: {Error}",
-                   ErrorCodeName(refreshed.Error()));
-    } else if (refreshed) {
-        state_->failing = false;
+    if (state_) {
+        // 실패는 Refresh가 남긴다.
+        (void)state_->Refresh();
     }
 }
 
@@ -262,18 +269,15 @@ void SubtitleDisplaySubsystem::State::RequestConfigured() noexcept {
     }
 }
 
-bool SubtitleDisplaySubsystem::State::FinishConfigured() noexcept {
-    if (!inbox) {
-        return true;
-    }
-
-    if (!inbox->arrived) {
-        return false;
+void SubtitleDisplaySubsystem::State::FinishConfigured() noexcept {
+    if (!inbox || !inbox->arrived) {
+        return;
     }
 
     auto adopted = Adopt(Move(inbox->lease));
     if (adopted) {
         screen = Move(adopted.Value());
+        configured = true;
     } else {
         Log::Error(LogSubtitleUi,
                    "Could not use the subtitle widget {Path}: {Error}; the built-in subtitle "
@@ -283,7 +287,6 @@ bool SubtitleDisplaySubsystem::State::FinishConfigured() noexcept {
 
     ticket = LoadTicket{};
     inbox.Reset();
-    return true;
 }
 
 Result<RootRef<SubtitleWidget>>
@@ -309,7 +312,6 @@ SubtitleDisplaySubsystem::State::Adopt(Result<AssetLease> lease) noexcept {
         return Adopted::Failure(compiled.Error());
     }
 
-    ObjectRegistry& objects = Objects();
     const auto access = objects.OwnerAccess();
     ObjectAccessScope scope(access);
     auto made = compiled.Value().Instantiate(objects);
@@ -317,7 +319,48 @@ SubtitleDisplaySubsystem::State::Adopt(Result<AssetLease> lease) noexcept {
         return Adopted::Failure(made.Error());
     }
 
-    return objects.TryPin<SubtitleWidget>(access, made.Value().Handle());
+    auto pinned = objects.TryPin<SubtitleWidget>(access, made.Value().Handle());
+    if (pinned) {
+        if (auto claimed = Claim(pinned.Value().Handle()); !claimed) {
+            return Adopted::Failure(claimed.Error());
+        }
+    }
+
+    return pinned;
+}
+
+Result<void> SubtitleDisplaySubsystem::State::Claim(ObjectHandle widget) noexcept {
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto borrowed = objects.ResolveForWrite<SubtitleWidget>(access, widget);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    SubtitleWidget& target = *borrowed.Value().Get().Value();
+    if (target.IsInViewport() || (target.display_ != nullptr && target.display_ != this)) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    target.display_ = this;
+    return Result<void>::Success();
+}
+
+void SubtitleDisplaySubsystem::State::Drop(RootRef<SubtitleWidget>& widget) noexcept {
+    if (widget.Handle().IsNull()) {
+        return;
+    }
+
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    if (auto borrowed = objects.ResolveForWrite<SubtitleWidget>(access, widget.Handle())) {
+        borrowed.Value().Get().Value()->display_ = nullptr;
+    } else {
+        Log::Warning(LogSubtitleUi, "Could not release the subtitle widget: {Error}",
+                     ErrorCodeName(borrowed.Error()));
+    }
+
+    widget = RootRef<SubtitleWidget>{};
 }
 
 Result<void> SubtitleDisplaySubsystem::State::EnsureScreen() noexcept {
@@ -325,7 +368,6 @@ Result<void> SubtitleDisplaySubsystem::State::EnsureScreen() noexcept {
         return Result<void>::Success();
     }
 
-    ObjectRegistry& objects = Objects();
     const auto access = objects.OwnerAccess();
     ObjectAccessScope scope(access);
     auto made = objects.NewObject<SubtitleWidget>(access, GeneratedType<SubtitleWidget>::Id());
@@ -333,7 +375,12 @@ Result<void> SubtitleDisplaySubsystem::State::EnsureScreen() noexcept {
         return Result<void>::Failure(made.Error());
     }
 
+    if (auto claimed = Claim(made.Value().Handle()); !claimed) {
+        return claimed;
+    }
+
     screen = Move(made.Value());
+    configured = false;
     return Result<void>::Success();
 }
 
@@ -344,7 +391,6 @@ Result<bool> SubtitleDisplaySubsystem::State::EnsureAttached() noexcept {
         return Result<bool>::Success(true);
     }
 
-    ObjectRegistry& objects = Objects();
     const auto access = objects.OwnerAccess();
     ObjectAccessScope scope(access);
     auto widget = objects.ResolveForWrite<SubtitleWidget>(access, target);
@@ -402,6 +448,9 @@ void SubtitleDisplaySubsystem::State::Detach() noexcept {
 }
 
 Result<void> SubtitleDisplaySubsystem::State::Refresh() noexcept {
+    // 그릴 것이 없거나 SetWidget의 화면을 쓰는 동안에도 도착한 에셋은 바로 읽고 lease를 놓는다.
+    FinishConfigured();
+
     // 창이 없으면 그릴 곳이 없다. 다시 붙은 창에는 새로 붙인다(Detach가 앞 창에서 떼었다).
     if (viewports->Viewport() == nullptr) {
         return Result<void>::Success();
@@ -413,16 +462,35 @@ Result<void> SubtitleDisplaySubsystem::State::Refresh() noexcept {
         dirty = true;
     }
 
+    if (waitingForShaper && viewports->TextShaper()) {
+        waitingForShaper = false;
+        dirty = true;
+    }
+
     if (!dirty && revision == subtitles->Revision()) {
         return Result<void>::Success();
     }
 
     // 설정 Widget을 기다리는 동안은 그리지 않는다. 준비되면 그때의 목록을 보인다.
-    if (replacement.Handle().IsNull() && !FinishConfigured()) {
+    if (replacement.Handle().IsNull() && inbox) {
         dirty = true;
         return Result<void>::Success();
     }
 
+    auto drawn = Draw();
+    // 실패해도 이 목록은 다시 그리지 않는다(같은 실패를 프레임마다 되풀이하지 않는다).
+    revision = subtitles->Revision();
+    dirty = false;
+    if (!drawn && !failing) {
+        Log::Error(LogSubtitleUi, "Could not show subtitles: {Error}",
+                   ErrorCodeName(drawn.Error()));
+    }
+
+    failing = !drawn;
+    return drawn;
+}
+
+Result<void> SubtitleDisplaySubsystem::State::Draw() noexcept {
     const ActiveSubtitle* lines[SubtitleTypeCount];
     bool any = false;
     for (usize lane = 0; lane < SubtitleTypeCount; ++lane) {
@@ -437,17 +505,30 @@ Result<void> SubtitleDisplaySubsystem::State::Refresh() noexcept {
         }
 
         auto placed = EnsureAttached();
+        // Busy는 창을 떼는 중이라는 뜻이라 화면 탓이 아니다. 창이 다시 붙으면 다시 해 본다.
+        if (!placed && replacement.Handle().IsNull() && configured &&
+            placed.Error() != ErrorCode::Busy) {
+            Log::Error(LogSubtitleUi,
+                       "Could not show the subtitle widget {Path}: {Error}; the built-in subtitle "
+                       "layout is used",
+                       path.View(), ErrorCodeName(placed.Error()));
+            Drop(screen);
+            if (auto ready = EnsureScreen(); !ready) {
+                return ready;
+            }
+
+            placed = EnsureAttached();
+        }
+
         if (!placed) {
             return Result<void>::Failure(placed.Error());
         }
 
         if (!placed.Value()) {
-            // 글꼴 서비스가 오면 그린다.
-            dirty = true;
+            waitingForShaper = true;
             return Result<void>::Success();
         }
 
-        ObjectRegistry& objects = Objects();
         const auto access = objects.OwnerAccess();
         ObjectAccessScope scope(access);
         auto widget = objects.ResolveForWrite<SubtitleWidget>(access, attached);
@@ -466,8 +547,6 @@ Result<void> SubtitleDisplaySubsystem::State::Refresh() noexcept {
         }
     }
 
-    revision = subtitles->Revision();
-    dirty = false;
     return Result<void>::Success();
 }
 

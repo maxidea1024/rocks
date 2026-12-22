@@ -29,13 +29,14 @@ public:
     // 만든다.
     static WorldSubsystemType Type() noexcept;
 
-    // 쓸 Widget을 바꾼다(UE ReplaceWidget). widget은 이 World Registry의 SubtitleWidget(파생
-    // 포함)이고 viewport에 붙지 않은 것이어야 한다. 이 Subsystem이 강한 참조로 쥔다. 떠 있는
-    // 자막은 새 Widget으로 옮긴다. 빈 handle이면 설정(SubtitleUiSettings::widget)의 Widget으로
-    // 돌아간다. 지금 쓰는 Widget을 다시 주면 아무것도 하지 않는다. 오류: 화면이 없는 구성·World
-    // 종료 중 NotReady, SubtitleWidget이 아니면 TypeMismatch, 이미 다른 곳에 붙은 Widget은
-    // AlreadyExists, 낡은 handle은 Resolve 오류다. 이 오류들은 쓰던 Widget을 그대로 둔다. 바꾼 뒤
-    // 그리다 난 오류도 돌려주지만 그때는 새 Widget을 계속 쓴다.
+    // 쓸 Widget을 바꾼다(UE ReplaceWidget). widget은 엔진 Registry(Engine::Objects — World의
+    // Registry가 아니다)의 SubtitleWidget(파생 포함)이고 viewport에 붙지 않은 것이어야 한다. 이
+    // Subsystem이 강한 참조로 쥔다. 떠 있는 자막은 새 Widget으로 옮긴다. 빈 handle이면 설정
+    // (SubtitleUiSettings::widget)의 Widget으로 돌아간다. 지금 쓰는 Widget을 다시 주면 아무것도
+    // 하지 않는다. 오류: 화면이 없는 구성·World 종료 중 NotReady, SubtitleWidget이 아니면
+    // TypeMismatch, 이미 다른 곳에 붙었거나 다른 World의 자막 화면이면 AlreadyExists, 낡은
+    // handle은 Resolve 오류다. 이 오류들은 쓰던 Widget을 그대로 둔다. 바꾼 뒤 그리다 난 오류도
+    // 돌려주지만 그때는 새 Widget을 계속 쥐고, 자막 목록이나 창이 바뀔 때 다시 해 본다.
     Result<void> SetWidget(ObjectHandle widget) noexcept;
 
     // 지금 viewport에 붙인 Widget이다. 아직 보일 자막이 없었거나 창이 없으면 빈 handle이다.

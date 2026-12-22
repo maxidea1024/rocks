@@ -730,7 +730,8 @@ TEST(EngineAudio_SubtitleGeneratorWithoutVoice) {
     CHECK(scope.Shows(nullptr));
 }
 
-// 멈춘 채 연 대사는 voice를 못 받아도 멈춘 동안 자막이 없고, 풀면 소리 없이 자막이 뜬다.
+// 멈춘 채 연 대사(loop 아님)는 voice를 못 받아도 멈춘 동안 자막이 없고, 풀면 소리 없이 자막이
+// 뜬다. 자막이 있어서 남는 것이다.
 TEST(EngineAudio_SubtitlePausedWithoutVoice) {
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
     REQUIRE(PrepareOneVoice(settings.Context()));
@@ -750,7 +751,7 @@ TEST(EngineAudio_SubtitlePausedWithoutVoice) {
     quiet.startPaused = true;
     quiet.onEvent = log.Callback(fixture.allocator);
     const PlaybackHandle held =
-        scope.Play(Line(fixture.allocator, {{"Held"}}, OneSecond, true), Move(quiet));
+        scope.Play(Line(fixture.allocator, {{"Held"}}, OneSecond), Move(quiet));
     REQUIRE(fixture.Frames(StartFrames));
     CHECK(scope.Shows(nullptr));
     REQUIRE(scope.audio->SetPlaybackPaused(held, false));
@@ -763,7 +764,8 @@ TEST(EngineAudio_SubtitlePausedWithoutVoice) {
     REQUIRE(fixture.RunUntilIdle());
 }
 
-// scene 칸을 다시 쓴 새 World는 옛 재생의 시작·끝을 받지 않는다.
+// scene 칸을 다시 쓴 새 World는 옛 재생의 시작·끝을 받지 않는다: 시작 전에 해제한 재생과, 자막이
+// 뜬 채 해제한 재생 모두다(해제가 재생의 자막을 지운다).
 TEST(EngineAudio_SubtitleReusedScene) {
     AudioEngine fixture(DeterministicOptions(true));
     REQUIRE(fixture.initialized);
@@ -795,7 +797,20 @@ TEST(EngineAudio_SubtitleReusedScene) {
     REQUIRE(fixture.Frames(2));
     CHECK(fresh.started == 1 && fresh.ended == 1);
     CHECK(old.started == 0 && old.ended == 0);
+
+    REQUIRE(fixture.audio->Play2DInScene(second, line));
+    REQUIRE(fixture.Frames(StartFrames));
+    REQUIRE(fresh.started == 2 && fresh.ended == 1);
     fixture.audio->UnregisterScene(second);
+    CountingSubtitleObserver last;
+    const AudioSceneId third = fixture.audio->RegisterScene();
+    REQUIRE(third.index == second.index);
+    fixture.audio->SetSubtitleObserver(third, &last);
+    REQUIRE(fixture.RunUntilIdle());
+    REQUIRE(fixture.Frames(2));
+    CHECK(fresh.started == 2 && fresh.ended == 1);
+    CHECK(last.started == 0 && last.ended == 0);
+    fixture.audio->UnregisterScene(third);
 }
 
 // 오디오 엔진이 없는 World도 코드 자막이 audio.subtitles.enabled를 따른다.

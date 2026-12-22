@@ -58,6 +58,13 @@ public:
     // 라우터)이 붙은 창이 바뀐 것을 알아 그 참조를 버리는 데 쓴다(같은 주소의 새 창도 구분한다).
     uint64 AttachGeneration() const noexcept;
 
+    // 붙이는 Widget이 사는 엔진 Registry(Engine::Objects)다. World Subsystem처럼 Engine을 직접 쥐지
+    // 않는 쪽이 화면을 만들 때 쓴다. Initialize 전·Deinitialize 뒤는 null이다.
+    //
+    // 사용 예:
+    //   ObjectRegistry* objects = viewports->Objects();
+    ObjectRegistry* Objects() const noexcept;
+
     // 화면 mapping context(Screen::InputMapping)를 상주 lease로 쥘 AssetManager다(51.6절 "UG2c
     // 세부"). 호스트가 정한 것, 없으면 엔진의 EngineAssetsSubsystem Manager, 둘 다 없으면 null이다.
     // 호스트 지정은 엔진 밖 AssetManager로 읽은 에셋(시험·도구)을 위한 것이고 assets는 이

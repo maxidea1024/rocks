@@ -220,6 +220,10 @@ GameViewportUi* GameViewportUiSubsystem::Viewport() const noexcept {
     return viewport_;
 }
 
+ObjectRegistry* GameViewportUiSubsystem::Objects() const noexcept {
+    return engine_ != nullptr ? &engine_->Objects() : nullptr;
+}
+
 void GameViewportUiSubsystem::SetInputAssets(AssetManager* assets) noexcept {
     inputAssets_ = assets;
 }

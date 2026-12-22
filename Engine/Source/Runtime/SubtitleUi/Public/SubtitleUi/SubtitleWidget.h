@@ -49,6 +49,8 @@ protected:
     Result<void> OnInitializeTree(ObjectRegistry& objects) noexcept override;
 
 private:
+    friend class SubtitleDisplaySubsystem;
+
     Result<void> BuildDefaultTree(ObjectRegistry& objects, ui::WidgetTree& widgets) noexcept;
     // 하위 Widget을 찾아 모두 접는다(에셋에 적힌 예시 글자가 보이지 않게).
     Result<void> BindParts(ObjectRegistry& objects, const ui::WidgetTree& widgets) noexcept;
@@ -56,6 +58,9 @@ private:
     ROCKS_NATIVE() ObjectHandle texts_[SubtitleTypeCount];
     ROCKS_NATIVE() ObjectHandle borders_[SubtitleTypeCount];
     ROCKS_NATIVE() bool shown_[SubtitleTypeCount] = {};
+    // 이 화면을 쥔 SubtitleDisplaySubsystem의 표식이다(비교에만 쓴다). viewport에 붙지 않은
+    // 동안에도 두 World가 한 화면을 함께 쥐지 못하게 한다.
+    ROCKS_NATIVE() const void* display_ = nullptr;
 };
 
 } // namespace rocks

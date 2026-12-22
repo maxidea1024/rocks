@@ -3,10 +3,12 @@
 #include <AudioAssets/SoundSubtitles.h>
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
+#include <Core/Diagnostics/LogSystem.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Engine/Engine.h>
 #include <EngineAudio/AudioEngineSettings.h>
 #include <EngineAudio/SubtitleWorldSubsystem.h>
+#include <Object/NativeClass.h>
 #include <SubtitleUi/SubtitleDisplaySubsystem.h>
 #include <SubtitleUi/SubtitleUi.module.generated.h>
 #include <SubtitleUi/SubtitleUiSettings.generated.h>
@@ -47,6 +49,7 @@ constexpr uint32 PumpLimit = 64;
 // 쿠킹 장면의 패키지 id다(오름차순 — InputAssetScene 규칙). 경로는 `/Game/P<10진 id>`다.
 constexpr uint64 CustomWidgetLow = 40;
 constexpr uint64 PlainWidgetLow = 41;
+constexpr uint64 RefusingWidgetLow = 42;
 
 class IdleViewportHost final : public GameViewportHost {
 public:
@@ -100,6 +103,51 @@ private:
     Allocator& allocator_;
 };
 
+// 트리를 만들지 못하는 자막 화면이다. attempts는 초기화를 해 본 수다.
+class RefusingSubtitles final : public SubtitleWidget {
+    ROCKS_NATIVE_TYPE(RefusingSubtitles, rocks::SubtitleWidget, 0x7c1e52d94ab3f068ull,
+                      0xa4d0936be27f5c11ull)
+
+public:
+    explicit RefusingSubtitles(Allocator& allocator) noexcept : SubtitleWidget(allocator) {
+    }
+
+    static inline uint32 attempts = 0;
+
+protected:
+    Result<void> OnInitializeTree(ObjectRegistry&) noexcept override {
+        ++attempts;
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+};
+
+Result<void> RegisterRefusingSubtitles(TypeRegistry& types) noexcept {
+    auto registered = RegisterNativeClass<RefusingSubtitles>(types);
+    return registered ? Result<void>::Success() : Result<void>::Failure(registered.Error());
+}
+
+// 자막 표시가 남긴 Error 수다.
+class SubtitleErrorCounter final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        count += event.level == LogLevel::Error && event.category == "SubtitleUi" ? 1u : 0u;
+        return Result<void>::Success();
+    }
+
+    Result<void> Flush() noexcept override {
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+};
+
+LogSystemConfig ManualLogs() noexcept {
+    LogSystemConfig config;
+    config.mode = LogMode::Manual;
+    config.globalMinimum = LogLevel::Warning;
+    return config;
+}
+
 const EngineSubsystemType DisplayEngineSubsystems[] = {
     MakeSubsystemType<EngineSubsystem, GameViewportUiSubsystem>("GameViewportUi")};
 
@@ -110,6 +158,7 @@ struct DisplayEngine {
         config.modules = &test::ProcessModules();
         config.subsystems = DisplayEngineSubsystems;
         config.settings = settings;
+        config.registerTypes = &RegisterRefusingSubtitles;
         config.fixedFrameDeltaSeconds = 1.0 / 60.0;
     }
 
@@ -283,17 +332,17 @@ struct DisplayWorld {
     SubtitleDisplaySubsystem* display = nullptr;
 };
 
-// 아직 붙지 않은 SubtitleWidget(기본 트리)을 만든다.
-Result<RootRef<SubtitleWidget>> MakeWidget(DisplayEngine& fixture) noexcept {
+// 아직 붙지 않은 자막 화면(기본은 SubtitleWidget의 기본 트리)을 엔진 Registry에 만든다.
+template <class T = SubtitleWidget>
+Result<RootRef<T>> MakeWidget(DisplayEngine& fixture) noexcept {
     ObjectRegistry& objects = fixture.engine->Objects();
     ObjectAccessScope scope(objects.OwnerAccess());
-    return objects.NewObject<SubtitleWidget>(objects.OwnerAccess(),
-                                             GeneratedType<SubtitleWidget>::Id());
+    return objects.NewObject<T>(objects.OwnerAccess(), ObjectTypeIdOf<T>());
 }
 
-// id 패키지에 글자 하나를 root로 둔 WidgetAsset을 만든다. controller가 비면 UserWidget이다.
+// id 패키지에 글자 하나를 root로 두고 controller를 쓰는 WidgetAsset을 만든다.
 bool AddWidgetAsset(input_asset_test::InputAssetScene& scene, uint64 id, StringView textName,
-                    bool subtitleController) noexcept {
+                    ClassRef<ui::UserWidget> controller) noexcept {
     const ObjectHandle asset = scene.AddAsset<ui::WidgetAsset>(id);
     ObjectRegistry& source = scene.Source();
     const auto access = source.OwnerAccess();
@@ -304,10 +353,7 @@ bool AddWidgetAsset(input_asset_test::InputAssetScene& scene, uint64 id, StringV
     }
 
     ui::WidgetAsset& value = *design.Value().Get().Value();
-    if (subtitleController) {
-        value.SetController(ClassRef<ui::UserWidget>::Of<SubtitleWidget>());
-    }
-
+    value.SetController(controller);
     if (!value.Initialize(source)) {
         return false;
     }
@@ -535,6 +581,104 @@ TEST(SubtitleUi_SetWidgetMovesLines) {
     CHECK(scope.UsesWidget(original));
 }
 
+// 지금 쓰는 화면을 다시 주면 아무것도 바뀌지 않는다. 바꾼 뒤 기본 화면의 handle을 주면 빈
+// handle과 같게 그 화면으로 돌아간다.
+TEST(SubtitleUi_SetWidgetToCurrent) {
+    DisplayEngine fixture;
+    REQUIRE(fixture.Start());
+    DisplayWorld scope(fixture);
+    REQUIRE(scope.Ready());
+    REQUIRE(scope.Show("Halt!").IsValid());
+    REQUIRE(fixture.Frames());
+    const ObjectHandle original = scope.display->DisplayedWidget();
+    REQUIRE(!original.IsNull());
+    CHECK(scope.display->SetWidget(original));
+    CHECK(scope.UsesWidget(original));
+    CHECK(scope.display->SetWidget({}));
+    CHECK(scope.UsesWidget(original));
+
+    auto other = MakeWidget(fixture);
+    REQUIRE(other);
+    REQUIRE(scope.display->SetWidget(other.Value().Handle()));
+    CHECK(scope.UsesWidget(other.Value().Handle()));
+    REQUIRE(scope.display->SetWidget(original));
+    CHECK(scope.UsesWidget(original));
+    CHECK(scope.Draws("Halt!"));
+    CHECK(fixture.Viewports().WidgetCount() == 1);
+}
+
+// 창이 떨어진 동안에도 화면을 바꿀 수 있고, 다시 붙은 창에는 그 화면을 쓴다. 붙지 않았어도 다른
+// World가 쥔 화면은 가져오지 못하고, 놓으면 쓸 수 있다.
+TEST(SubtitleUi_SetWidgetWhileDetached) {
+    DisplayEngine fixture;
+    REQUIRE(fixture.Start());
+    DisplayWorld first(fixture, "First");
+    DisplayWorld second(fixture, "Second");
+    REQUIRE(first.Ready() && second.Ready());
+    REQUIRE(first.Show("One").IsValid());
+    REQUIRE(second.Show("Two").IsValid());
+    REQUIRE(fixture.Frames());
+    fixture.Viewports().Detach();
+
+    auto made = MakeWidget(fixture);
+    REQUIRE(made);
+    const ObjectHandle shared = made.Value().Handle();
+    REQUIRE(first.display->SetWidget(shared));
+    CHECK(first.display->DisplayedWidget().IsNull());
+    CHECK(second.display->SetWidget(shared).Error() == ErrorCode::AlreadyExists);
+    REQUIRE(fixture.Viewports().Attach(fixture.viewport));
+    REQUIRE(fixture.Frames());
+    CHECK(first.UsesWidget(shared));
+    CHECK(first.Draws("One"));
+    CHECK(!second.UsesWidget(shared));
+    CHECK(second.Draws("Two"));
+
+    REQUIRE(first.display->SetWidget({}));
+    REQUIRE(second.display->SetWidget(shared));
+    CHECK(second.UsesWidget(shared));
+    CHECK(second.Draws("Two"));
+    CHECK(first.Draws("One"));
+
+    // 끝난 World가 쥐었던 화면도 풀린다.
+    REQUIRE(fixture.engine->DestroyWorld(second.world));
+    REQUIRE(first.display->SetWidget(shared));
+    CHECK(first.UsesWidget(shared));
+}
+
+// 그리지 못하는 화면은 오류를 한 번만 남기고, 자막 목록이 바뀔 때만 다시 해 본다. 되돌리면 앞
+// 화면이 다시 그린다.
+TEST(SubtitleUi_FailingWidgetRetriesOnChange) {
+    SubtitleErrorCounter errors;
+    SystemAllocator logAllocator;
+    LogSystem logs(logAllocator, ManualLogs());
+    REQUIRE(logs.AddSink(errors));
+    REQUIRE(logs.Start());
+    LogInstallScope installed(logs);
+    DisplayEngine fixture;
+    REQUIRE(fixture.Start());
+    DisplayWorld scope(fixture);
+    REQUIRE(scope.Ready());
+    REQUIRE(scope.Show("Halt!").IsValid());
+    REQUIRE(fixture.Frames());
+
+    auto broken = MakeWidget<RefusingSubtitles>(fixture);
+    REQUIRE(broken);
+    RefusingSubtitles::attempts = 0;
+    CHECK(scope.display->SetWidget(broken.Value().Handle()).Error() == ErrorCode::Unsupported);
+    CHECK(RefusingSubtitles::attempts == 1);
+    REQUIRE(fixture.Frames(8));
+    CHECK(RefusingSubtitles::attempts == 1);
+    CHECK(scope.display->DisplayedWidget().IsNull());
+    REQUIRE(scope.Show("Again", SubtitleType::Subtitle, 9.0f).IsValid());
+    REQUIRE(fixture.Frames(8));
+    CHECK(RefusingSubtitles::attempts == 2);
+    (void)logs.Pump();
+    CHECK(errors.count == 1);
+
+    REQUIRE(scope.display->SetWidget({}));
+    CHECK(scope.Draws("Again"));
+}
+
 // 설정의 Widget은 막지 않고 읽는다: 준비 전에는 보이지 않고, 준비되면 그때의 자막을 그 화면에
 // 보인다. 에셋에 없는 칸의 종류는 보이지 않는다.
 TEST(SubtitleUi_ConfiguredWidgetLoads) {
@@ -542,7 +686,9 @@ TEST(SubtitleUi_ConfiguredWidgetLoads) {
     input_asset_test::InputAssetScene scene(env);
     REQUIRE(scene.Ready() && ui::RegisterScreenTypes(env.modules).IsOk() &&
             generated::SubtitleUi::RegisterModuleTypes(env.modules).IsOk());
-    REQUIRE(AddWidgetAsset(scene, CustomWidgetLow, "dialogueText", true) && scene.Start());
+    REQUIRE(AddWidgetAsset(scene, CustomWidgetLow, "dialogueText",
+                           ClassRef<ui::UserWidget>::Of<SubtitleWidget>()) &&
+            scene.Start());
     DisplaySettings settings(R"({ "SubtitleUi": { "widget": "/Game/P40" } })");
     REQUIRE(settings.ready);
     {
@@ -578,7 +724,9 @@ TEST(SubtitleUi_ConfiguredWidgetFallsBack) {
         input_asset_test::InputAssetScene scene(env);
         REQUIRE(scene.Ready() && ui::RegisterScreenTypes(env.modules).IsOk() &&
                 generated::SubtitleUi::RegisterModuleTypes(env.modules).IsOk());
-        REQUIRE(AddWidgetAsset(scene, PlainWidgetLow, "dialogueText", false) && scene.Start());
+        REQUIRE(AddWidgetAsset(scene, PlainWidgetLow, "dialogueText",
+                               ClassRef<ui::UserWidget>::Of<ui::UserWidget>()) &&
+                scene.Start());
         DisplaySettings settings(path);
         REQUIRE(settings.ready);
         DisplayEngine fixture(&settings.config.Context());
@@ -594,13 +742,113 @@ TEST(SubtitleUi_ConfiguredWidgetFallsBack) {
     }
 }
 
+// 읽었지만 붙이지 못하는 설정 Widget도 Error 한 번 뒤 기본 화면을 쓴다.
+TEST(SubtitleUi_ConfiguredWidgetFailsToAttach) {
+    SubtitleErrorCounter errors;
+    SystemAllocator logAllocator;
+    LogSystem logs(logAllocator, ManualLogs());
+    REQUIRE(logs.AddSink(errors));
+    REQUIRE(logs.Start());
+    LogInstallScope installed(logs);
+    asset_test::AssetEnv env;
+    // 등록은 모듈 타입에 기대므로 모듈보다 먼저 지운다(scene이 먼저 끝난다).
+    struct NativeScope {
+        explicit NativeScope(TypeRegistry& types) noexcept : types(types) {
+        }
+
+        ~NativeScope() {
+            if (held) {
+                CHECK(types.Unregister(token));
+            }
+        }
+
+        TypeRegistry& types;
+        TypeRegistrationToken token{};
+        bool held = false;
+    } native(env.types);
+    input_asset_test::InputAssetScene scene(env);
+    REQUIRE(scene.Ready() && ui::RegisterScreenTypes(env.modules).IsOk() &&
+            generated::SubtitleUi::RegisterModuleTypes(env.modules).IsOk());
+    auto registered = RegisterNativeClass<RefusingSubtitles>(env.types);
+    REQUIRE(registered);
+    native.token = registered.Value();
+    native.held = true;
+    REQUIRE(AddWidgetAsset(scene, RefusingWidgetLow, "dialogueText",
+                           ClassRef<ui::UserWidget>::Of<RefusingSubtitles>()) &&
+            scene.Start());
+    DisplaySettings settings(R"({ "SubtitleUi": { "widget": "/Game/P42" } })");
+    REQUIRE(settings.ready);
+    DisplayEngine fixture(&settings.config.Context());
+    REQUIRE(fixture.Start());
+    fixture.UseAssets(*scene.manager);
+    DisplayWorld scope(fixture);
+    REQUIRE(scope.Ready());
+    RefusingSubtitles::attempts = 0;
+    REQUIRE(scope.Show("[Wind]", SubtitleType::ClosedCaption).IsValid());
+    REQUIRE(fixture.PumpAssets());
+    REQUIRE(fixture.Frames(4));
+    CHECK(RefusingSubtitles::attempts == 1);
+    CHECK(scope.Draws("[Wind]", "captionText", "captionBorder"));
+    CHECK(!scope.display->DisplayedWidget().IsNull());
+    (void)logs.Pump();
+    CHECK(errors.count == 1);
+}
+
+// 설정 Widget을 읽는 동안 준 화면은 바로 쓴다. 늦게 온 에셋은 읽고 바로 놓으며, 되돌리면 그
+// Widget이 뜬다.
+TEST(SubtitleUi_SetWidgetWhileLoading) {
+    asset_test::AssetEnv env;
+    input_asset_test::InputAssetScene scene(env);
+    REQUIRE(scene.Ready() && ui::RegisterScreenTypes(env.modules).IsOk() &&
+            generated::SubtitleUi::RegisterModuleTypes(env.modules).IsOk());
+    REQUIRE(AddWidgetAsset(scene, CustomWidgetLow, "dialogueText",
+                           ClassRef<ui::UserWidget>::Of<SubtitleWidget>()) &&
+            scene.Start());
+    DisplaySettings settings(R"({ "SubtitleUi": { "widget": "/Game/P40" } })");
+    REQUIRE(settings.ready);
+    DisplayEngine fixture(&settings.config.Context());
+    REQUIRE(fixture.Start());
+    fixture.UseAssets(*scene.manager);
+    DisplayWorld scope(fixture);
+    REQUIRE(scope.Ready());
+    REQUIRE(scope.Show("Halt!").IsValid());
+    REQUIRE(fixture.Frames());
+    CHECK(scope.display->DisplayedWidget().IsNull());
+
+    auto made = MakeWidget(fixture);
+    REQUIRE(made);
+    const ObjectHandle quick = made.Value().Handle();
+    REQUIRE(scope.display->SetWidget(quick));
+    CHECK(scope.UsesWidget(quick));
+    CHECK(scope.Draws("Halt!"));
+    REQUIRE(fixture.PumpAssets());
+    REQUIRE(fixture.Frames());
+    CHECK(scope.UsesWidget(quick));
+    CHECK(scene.LeasesAfterPump(CustomWidgetLow) == 0);
+
+    REQUIRE(scope.display->SetWidget({}));
+    const ObjectHandle configured = scope.display->DisplayedWidget();
+    CHECK(!configured.IsNull() && configured != quick);
+    CHECK(scope.Draws("Halt!"));
+    // 설정 에셋에는 자막 방송 칸이 없다(기본 화면이 아니다).
+    REQUIRE(scope.Show("[Wind]", SubtitleType::ClosedCaption).IsValid());
+    REQUIRE(fixture.Frames());
+    ObjectRegistry& objects = fixture.engine->Objects();
+    ObjectAccessScope access(objects.OwnerAccess());
+    auto screen = objects.Resolve<SubtitleWidget>(objects.OwnerAccess(), configured);
+    REQUIRE(screen);
+    CHECK(!screen.Value().Get().Value()->IsLineShown(SubtitleType::ClosedCaption));
+}
+
 // 준비를 기다리는 World가 먼저 끝나도 늦은 결과를 안전하게 버린다.
 TEST(SubtitleUi_WorldEndsWhileLoading) {
     asset_test::AssetEnv env;
     input_asset_test::InputAssetScene scene(env);
     REQUIRE(scene.Ready() && ui::RegisterScreenTypes(env.modules).IsOk() &&
             generated::SubtitleUi::RegisterModuleTypes(env.modules).IsOk());
-    REQUIRE(AddWidgetAsset(scene, CustomWidgetLow, "dialogueText", true) && scene.Start());
+    REQUIRE(AddWidgetAsset(scene, CustomWidgetLow, "dialogueText",
+                           ClassRef<ui::UserWidget>::Of<SubtitleWidget>()) &&
+            scene.Start());
     DisplaySettings settings(R"({ "SubtitleUi": { "widget": "/Game/P40" } })");
     REQUIRE(settings.ready);
     DisplayEngine fixture(&settings.config.Context());

@@ -1,5 +1,7 @@
 ## 10. 개정 이력
 
+- 개정 182(2026-12-22): 3.59.4절 AU10g3 리뷰 반영 — 자막 Widget은 엔진 Registry에 만듦(`GameViewportUiSubsystem::Objects`), 설정 Widget을 붙이지 못해도 기본 Widget으로, 실패는 목록·창이 바뀔 때만 다시, 다른 World가 쥔 화면은 떨어져 있어도 AlreadyExists, `SetTextShaper`를 부르는 호스트 상태.
+- 개정 181(2026-12-22): 3.59.5절 AU10g4 세부 — 녹음 단위와 12자리 코드, 대본 CSV 열, `dialogue-script-export`·`dialogue-script-import`, 새 clip·판이 걸린 clip의 설정을 물려받음, 바뀐 파일만 재임포트. 3.59.6절 시험, 7장 차이 다섯.
 - 개정 180(2026-12-22): 3.59.4절 AU10g3 세부 — 모듈 `SubtitleUi`, `SubtitleWidget`(이름 있는 자식 여섯·기본 트리), World마다 `SubtitleDisplaySubsystem`, 설정 `SubtitleUiSettings`, 실행 중 교체, viewport 글꼴 서비스 칸.
 - 개정 179(2026-12-22): 3.59절 리뷰 반영 — 대사 문맥을 다시 struct로(목소리는 Soft 참조·에셋 ID 비교, 하위 객체는 Details에서 편집할 수 없어 버림), voice를 받지 못한 재생도 자막을 띄우고 제때 끝냄, UE 근거 정정, 관찰자·의존·정렬 규칙 명시, 7장 차이 다섯 추가, 자막 CVar 이름은 `audio.subtitles.enabled`(콘솔 이름은 등록된 영역으로 시작한다), 항목이 빈 자막 목록은 자막이 없는 것으로 봄, 길이를 모르는 생성기 원본은 자막 때문에 voice 없이 남기지 않음.
 - 개정 178(2026-12-22): 3.59.3절 AU10g2 세부 — 코드 scene 일시정지와 묶인 항목의 시간, 조회 API, `Show`의 빈 handle, 끄고 켤 때, 들리지 않을 때 유지는 관찰자가 있는 scene만.
