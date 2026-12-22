@@ -6,15 +6,18 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <LevelAssetsEditor/LevelNodeTagSink.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRegistry.h>
 
 // 레벨 본문 노드(Actor·Component)가 레벨 패키지의 색인 태그를 내는 hook이다(Docs/Design/Terrain
-// 3.10.4절 TN4d — UE AActor::GetAssetRegistryTags). 레벨 태그 hook은 LevelAsset 필드만 보고 노드는
-// bulk 안에 있으므로, 레벨 저장이 노드에서 태그를 모아 LevelAsset::nodeTags에 두고 태그 hook이
-// 그대로 낸다. 예: 지형은 그릴 머티리얼마다 TerrainMaterial 태그를 내 머티리얼 쿠킹이 정점 입력을
-// 정한다.
+// 3.10.4절 TN4d). UE에서 Actor가 태그를 내는 것은 외부 패키지 Actor뿐이고(AActor::
+// GetAssetRegistryTags), 레벨 하나로 모으는 것은 Rocks 방식이다.
+//
+// 레벨 태그 hook은 LevelAsset 필드만 보고 노드는 bulk 안에 있으므로, 레벨 저장이 노드에서 태그를
+// 모아 LevelAsset::nodeTags에 두고 태그 hook이 그대로 낸다. 예: 지형은 그릴 머티리얼마다
+// TerrainMaterial 태그를 내 머티리얼 쿠킹이 정점 입력을 정한다.
 //
 // 스레드: 편집기 패키지 집합의 소유 스레드 전용이다.
 namespace rocks {
@@ -25,9 +28,10 @@ inline constexpr StringView LevelReservedTagPrefix = "Level.";
 // 노드 태그 수집 hook이다(LevelNodeTagsExtension의 확장 값).
 struct LevelNodeTagsHook {
     // node(등록한 타입이나 그 하위 타입의 본문 노드 — registry는 World Registry)의 태그를 sink에
-    // 더한다. 순서·중복은 자유다(sink가 정렬하고 합친다). 오류는 그대로 저장의 오류가 된다.
+    // 더한다. 값이 에셋이면 AddAsset을 쓴다. 순서·중복은 자유다(sink가 정렬하고 합친다). 오류는
+    // 그대로 저장의 오류가 된다.
     Result<void> (*collect)(ObjectRegistry& registry, const ObjectAccessContext& access,
-                            ObjectHandle node, AssetTagSink& sink) noexcept = nullptr;
+                            ObjectHandle node, LevelNodeTagSink& sink) noexcept = nullptr;
 };
 
 // 레벨 저장이 노드 타입의 태그 hook을 찾는 타입별 확장 종류다(AssetTypeHooks::extensionKind).
@@ -52,7 +56,7 @@ RegisterLevelNodeTags(AssetTypeHookTable& table, TypeId nodeType,
 // 없는 노드는 건너뛴다. 레벨 저장이 부른다.
 //
 // 사용 예:
-//   AssetTagSink tags(allocator);
+//   LevelNodeTagSink tags(allocator);
 //   auto done = CollectLevelNodeTags(allocator, *set.Hooks(), world.Objects(), world.Access(),
 //                                    encoded.nodes.View(), tags);
 //
@@ -62,6 +66,6 @@ RegisterLevelNodeTags(AssetTypeHookTable& table, TypeId nodeType,
 ROCKS_LEVELASSETSEDITOR_API Result<void>
 CollectLevelNodeTags(Allocator& allocator, const AssetTypeHookTable& table,
                      ObjectRegistry& registry, const ObjectAccessContext& access,
-                     Span<const ObjectHandle> nodes, AssetTagSink& sink) noexcept;
+                     Span<const ObjectHandle> nodes, LevelNodeTagSink& sink) noexcept;
 
 } // namespace rocks

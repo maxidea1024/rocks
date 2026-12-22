@@ -128,7 +128,7 @@ Result<void> EditorPackageSet::WriteCopy(AssetId id, StringView absolutePath,
 
     AssetDiagnostic diagnostic;
     if (auto planned = PlanHookOutputs(info, id, info.importOwner.View(), info.importRecord.View(),
-                                       plan, diagnostic);
+                                       {}, plan, diagnostic);
         !planned) {
         return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }

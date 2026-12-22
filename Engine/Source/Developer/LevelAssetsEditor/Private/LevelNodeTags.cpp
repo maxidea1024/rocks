@@ -58,7 +58,7 @@ Result<AssetTypeHookRegistration> RegisterLevelNodeTags(AssetTypeHookTable& tabl
 
 Result<void> CollectLevelNodeTags(Allocator& allocator, const AssetTypeHookTable& table,
                                   ObjectRegistry& registry, const ObjectAccessContext& access,
-                                  Span<const ObjectHandle> nodes, AssetTagSink& sink) noexcept {
+                                  Span<const ObjectHandle> nodes, LevelNodeTagSink& sink) noexcept {
     using level_node_tags::LogLevelNodeTags;
     // 노드는 백만 개를 넘을 수 있으므로 타입마다 한 번만 찾는다.
     HashMap<TypeId, const LevelNodeTagsHook*> found(allocator);
@@ -102,11 +102,12 @@ Result<void> CollectLevelNodeTags(Allocator& allocator, const AssetTypeHookTable
         }
     }
 
-    for (const PackageTag& tag : sink.Tags()) {
+    for (const LevelNodeTag& tag : sink.Tags()) {
         if (level_node_tags::IsReservedNodeTagKey(tag.key.View())) {
             Log::Error(LogLevelNodeTags,
-                       "A level object tag uses the reserved key '{Key}' (value '{Value}')",
-                       tag.key.View(), tag.value.View());
+                       "A level object tag uses the reserved key '{Key}' (value '{Value}', "
+                       "asset {Asset})",
+                       tag.key.View(), tag.value.View(), tag.asset.asset);
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }

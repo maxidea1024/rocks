@@ -46,20 +46,23 @@ Result<ObjectHandle> OpenPackage(EditorPackageSet& set, AssetId id,
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-// 노드 태그 행을 out 끝에 더한다(Tag는 PackageTag이거나 LevelNodeTag다).
-template <typename Tag>
-Result<void> CopyLevelNodeTags(Span<const Tag> tags, Array<LevelNodeTag>& out) noexcept {
+// 노드 태그 행을 out 끝에 더한다.
+Result<void> CopyLevelNodeTags(Span<const LevelNodeTag> tags, Array<LevelNodeTag>& out) noexcept {
     if (auto reserved = out.TryReserve(out.Size() + tags.Size()); !reserved) {
         return reserved;
     }
 
-    for (const Tag& tag : tags) {
+    for (const LevelNodeTag& tag : tags) {
         LevelNodeTag copy(out.GetAllocator());
         if (auto assigned = copy.key.TryAssign(tag.key.View()); !assigned) {
             return assigned;
         }
 
         if (auto assigned = copy.value.TryAssign(tag.value.View()); !assigned) {
+            return assigned;
+        }
+
+        if (auto assigned = copy.asset.TryAssign(tag.asset); !assigned) {
             return assigned;
         }
 
@@ -81,8 +84,8 @@ struct LevelSaveFields {
     // 배치 원소가 더하는 노드 타입이다(TypeId 순 — Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절
     // B5).
     Span<const TypeId> placementTypes;
-    // 본문 노드가 낸 색인 태그다((키, 값) 순 — Docs/Design/Terrain 3.10.4절 TN4d).
-    Span<const PackageTag> nodeTags;
+    // 본문 노드가 낸 색인 태그다(LevelNodeTagSink 순 — Docs/Design/Terrain 3.10.4절 TN4d).
+    Span<const LevelNodeTag> nodeTags;
     // 옛 참조 원소를 받을 자리다(사본 모드의 Restore — null이면 쓰기 안에서만 둔다).
     Array<ObjectHandle>* previousHard = nullptr;
     Array<ObjectHandle>* previousEditorOnly = nullptr;
@@ -244,7 +247,7 @@ struct PreparedLevelSave {
     WorldBodyDependencies dependencies;
     Array<LevelEntityLevel> entities;
     Array<TypeId> placementTypes;
-    AssetTagSink nodeTags;
+    LevelNodeTagSink nodeTags;
     // 이전 저장의 componentData 행과 이번 저장 행(07-ComponentData.ko.md 7.3절)이다.
     Array<LevelComponentData> previousComponentData;
     Array<level_detail::LevelComponentDraft> componentDrafts;
@@ -689,6 +692,23 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
                                            encoded.nodes.View(), out.nodeTags);
         !tagged) {
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, tagged.Error(), asset);
+    }
+
+    // 태그가 가리키는 에셋도 레벨이 쓴다: 클래스 기본값이라 본문에 적히지 않은 값도 Hard 의존이
+    // 되게 plain 쓰임으로 합친다(머티리얼 쿠킹 유도는 Hard 참조자만 본다).
+    {
+        Array<SoftObjectRef<>> tagged(allocator);
+        for (const LevelNodeTag& tag : out.nodeTags.Tags()) {
+            SoftObjectRef<> value(allocator);
+            if (!value.TryAssign(tag.asset) || !tagged.TryPushBack(Move(value))) {
+                return LevelEditFail<Out>(failure, AssetDiagnosticCode::None,
+                                          ErrorCode::OutOfMemory, asset);
+            }
+        }
+
+        if (auto merged = AddWorldBodyPlainSoftUses(tagged.View(), encoded.softUses); !merged) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, merged.Error(), asset);
+        }
     }
 
     // 배치 원소 payload 안 Soft 값(인코딩이 보지 못한다)을 plain 쓰임으로 합친다(Docs/Design/

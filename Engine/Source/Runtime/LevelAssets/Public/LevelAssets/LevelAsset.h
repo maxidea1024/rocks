@@ -35,17 +35,21 @@ struct LevelEntityLevel {
     ROCKS_PROPERTY() SoftObjectRef<LevelAsset> level;
 };
 
-// 본문 노드가 낸 색인 태그 하나다(Docs/Design/Terrain 3.10.4절 TN4d — (key, value) byte 순·중복
-// 없음).
+// 본문 노드가 낸 색인 태그 하나다(Docs/Design/Terrain 3.10.4절 TN4d — (key, value, asset id)
+// 순·중복 없음). 값은 글(value)이거나 에셋(asset)이다.
 ROCKS_STRUCT()
 struct LevelNodeTag {
     ROCKS_GENERATED_BODY()
 
-    explicit LevelNodeTag(Allocator& allocator) noexcept : key(allocator), value(allocator) {
+    explicit LevelNodeTag(Allocator& allocator) noexcept
+        : key(allocator), value(allocator), asset(allocator) {
     }
 
     ROCKS_PROPERTY() String key;
+    // 글 값이다(asset이 있으면 비어 있다).
     ROCKS_PROPERTY() String value;
+    // 에셋 값이다(null이면 value를 쓴다). 참조로 두어 묶음 복제가 사본 id로 바꾼다.
+    ROCKS_PROPERTY() SoftObjectRef<> asset;
 };
 
 // Actor 아래 객체(Actor 자신 포함) 하나의 리플렉션 밖 데이터 행이다(Docs/Design/LevelPackage/

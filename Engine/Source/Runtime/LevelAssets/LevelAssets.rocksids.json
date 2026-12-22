@@ -199,6 +199,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelNodeTag::asset",
+      "id": "3bec646aa0c54cebb3d04f334c2746f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelNodeTag::key",
       "id": "ebb70ead46154e738102311ff9f81ae0",
       "aliases": [],

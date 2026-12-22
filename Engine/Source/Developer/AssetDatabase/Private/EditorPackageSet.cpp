@@ -1870,7 +1870,7 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
         }
     }
 
-    if (auto planned = PlanHookOutputs(info, newId, {}, record.View(), plan, diagnostic);
+    if (auto planned = PlanHookOutputs(info, newId, {}, record.View(), remap, plan, diagnostic);
         !planned) {
         return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
@@ -2081,8 +2081,8 @@ Result<void> EditorPackageSet::FixDuplicateId(StringView fileName, AssetId newId
     }
 
     AssetDiagnostic diagnostic;
-    if (auto planned =
-            PlanHookOutputs(info, newId, info.importOwner.View(), recordBytes, plan, diagnostic);
+    if (auto planned = PlanHookOutputs(info, newId, info.importOwner.View(), recordBytes, {}, plan,
+                                       diagnostic);
         !planned) {
         (void)CloseNotIn(before.View(), false);
         return editor_package_detail::EditorFail<void>(failure, diagnostic);
@@ -2299,8 +2299,8 @@ Result<void> EditorPackageSet::PlanSave(EditorPackageInfo& info, const EditorSav
     }
 
     // extra 의존 = hook의 Build 의존 + 열 때 읽은 ImportOwner.
-    return PlanHookOutputs(info, info.id, info.importOwner.View(), info.importRecord.View(), plan,
-                           diagnostic);
+    return PlanHookOutputs(info, info.id, info.importOwner.View(), info.importRecord.View(), {},
+                           plan, diagnostic);
 }
 
 Result<void> EditorPackageSet::PlanNewTarget(const LogicalPath& path, AssetId id, SavePlan& plan,
@@ -2382,7 +2382,8 @@ Result<AssetId> EditorPackageSet::FindPathOwner(const LogicalPath& path, AssetId
 
 Result<void> EditorPackageSet::PlanHookOutputs(const EditorPackageInfo& info, AssetId asset,
                                                Span<const PackageDependencyEntry> importOwner,
-                                               Span<const uint8> importRecord, SavePlan& plan,
+                                               Span<const uint8> importRecord,
+                                               Span<const PackageAssetRemap> remap, SavePlan& plan,
                                                AssetDiagnostic& diagnostic) noexcept {
     Allocator& allocator = *allocator_;
     const AssetId id = info.id;
@@ -2408,7 +2409,7 @@ Result<void> EditorPackageSet::PlanHookOutputs(const EditorPackageInfo& info, As
         }
 
         const TypeId typeId = type.Value().Id();
-        AssetTagSink tags(allocator);
+        AssetTagSink tags(allocator, id, asset, remap);
         Result<void> step = config_.hooks->CollectTags(*registry_, access, representative.Value(),
                                                        typeId, asset, tags);
         // bundle 태그는 모든 에셋에 쓴다(필드 지정자 AssetBundles — PrimaryAsset 여부는 쿠킹

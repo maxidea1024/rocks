@@ -1,8 +1,6 @@
 // 지형 머티리얼의 레벨 태그 hook이다(Docs/Design/Terrain 3.10.4절 TN4d).
 #include <Core/Containers/Span.h>
 #include <Core/Move.h>
-#include <Core/Text/StringBuilder.h>
-#include <Core/Text/StringView.h>
 #include <LevelAssetsEditor/LevelNodeTags.h>
 #include <Material/MaterialBase.generated.h>
 #include <MaterialSchema/VertexInputUsage.h>
@@ -17,29 +15,17 @@ namespace rocks {
 
 namespace {
 
-// AssetId 표준 문자열(36자)을 담는 칸이다.
-constexpr usize LevelTagsIdBytes = 40;
-
 // material의 태그 하나를 낸다(비면 내지 않는다 — null 태그 값은 쿠킹 유도를 멈춘다).
 Result<void> LevelTagsAdd(const SoftObjectRef<MaterialBase>& material,
-                          AssetTagSink& sink) noexcept {
-    if (material.asset.IsNull()) {
-        return Result<void>::Success();
-    }
-
-    char storage[LevelTagsIdBytes];
-    FixedStringBuilder text{Span<char>(storage)};
-    if (auto formatted = text.TryAppendFormat("{}", material.asset); !formatted) {
-        return formatted;
-    }
-
-    return sink.Add(material::TerrainMaterialTagKey, text.View());
+                          LevelNodeTagSink& sink) noexcept {
+    return material.asset.IsNull() ? Result<void>::Success()
+                                   : sink.AddAsset(material::TerrainMaterialTagKey, material.asset);
 }
 
 // 한 객체의 머티리얼과 LOD별 머티리얼의 태그를 낸다.
 Result<void> LevelTagsAddAll(const SoftObjectRef<MaterialBase>& material,
                              Span<const TerrainPerLodMaterial> perLod,
-                             AssetTagSink& sink) noexcept {
+                             LevelNodeTagSink& sink) noexcept {
     if (auto added = LevelTagsAdd(material, sink); !added) {
         return added;
     }
@@ -54,7 +40,7 @@ Result<void> LevelTagsAddAll(const SoftObjectRef<MaterialBase>& material,
 }
 
 Result<void> LevelTagsOfProxy(ObjectRegistry& registry, const ObjectAccessContext& access,
-                              ObjectHandle node, AssetTagSink& sink) noexcept {
+                              ObjectHandle node, LevelNodeTagSink& sink) noexcept {
     auto borrowed = registry.Resolve<TerrainProxy>(access, node);
     if (!borrowed) {
         return Result<void>::Failure(borrowed.Error());
@@ -70,7 +56,7 @@ Result<void> LevelTagsOfProxy(ObjectRegistry& registry, const ObjectAccessContex
 }
 
 Result<void> LevelTagsOfComponent(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                  ObjectHandle node, AssetTagSink& sink) noexcept {
+                                  ObjectHandle node, LevelNodeTagSink& sink) noexcept {
     auto borrowed = registry.Resolve<TerrainComponent>(access, node);
     if (!borrowed) {
         return Result<void>::Failure(borrowed.Error());

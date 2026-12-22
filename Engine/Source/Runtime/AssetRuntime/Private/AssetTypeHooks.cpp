@@ -2,6 +2,7 @@
 #include <AssetRuntime/DuplicatedTextId.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/StringBuilder.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
 
@@ -11,6 +12,9 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogAssetTypeHooks{"AssetTypeHooks"};
+
+// AssetId 표준 문자열(36자)을 담는 칸이다.
+constexpr usize AssetTagIdBytes = 40;
 
 } // namespace
 
@@ -43,6 +47,23 @@ Result<void> AssetTagSink::Add(StringView key, StringView value) noexcept {
     }
 
     return tags_.TryInsert(Move(tag), at);
+}
+
+Result<void> AssetTagSink::AddAsset(StringView key, AssetId asset) noexcept {
+    if (asset.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 원본 자신이 먼저다(writer의 Soft 값 규칙과 같다).
+    const AssetId shown =
+        !source_.IsNull() && asset == source_ ? self_ : RemapPackageAssetId(remap_, asset);
+    char storage[AssetTagIdBytes];
+    FixedStringBuilder text{Span<char>(storage)};
+    if (auto formatted = text.TryAppendFormat("{}", shown); !formatted) {
+        return formatted;
+    }
+
+    return Add(key, text.View());
 }
 
 Result<Array<uint8>> AssetTagSink::Write(Allocator& allocator) const noexcept {
