@@ -20,6 +20,9 @@ constexpr double BoxStep = 40.0;
 // 원본의 상수다: M_PostOffset, M_PostUserRead, 섞는 머티리얼의 색과 opacity, M_PostPixel의 깊이
 // 나눗수, M_PostVelocity의 노출 배율.
 constexpr double Offset = 0.25;
+// view만의 값으로 준 M_PostOffset의 값이다.
+constexpr double ViewOffset = 0.5;
+constexpr Vec4d ViewOffsetValues[] = {Vec4d(ViewOffset, 0.0, 0.0, 0.0)};
 constexpr double UserOffset = 0.1;
 constexpr double BlendColor[3] = {0.2, 0.4, 0.6};
 constexpr double BlendOpacity = 0.25;
@@ -98,6 +101,7 @@ constexpr uint32 UserTextureList[] = {Show, UserReadUse, ScaleToUser};
 constexpr uint32 UserTextureMissingList[] = {Show, UserReadUse};
 constexpr uint32 SsrInputList[] = {Show, GreenSsr};
 constexpr uint32 PreExposedList[] = {Show, OffsetBeforeBloom};
+constexpr uint32 ParameterValuesList[] = {Show, OffsetBeforeBloom, OffsetAfterDof};
 constexpr uint32 DisabledList[] = {ScaleBeforeBloom, ScaleAfterTonemapping};
 
 constexpr const char* ViewNames[] = {"order",
@@ -114,6 +118,7 @@ constexpr const char* ViewNames[] = {"order",
                                      "missing user scene texture",
                                      "SSR input",
                                      "pre-exposure",
+                                     "view parameter values",
                                      "no materials",
                                      "materials disabled"};
 static_assert(sizeof(ViewNames) / sizeof(ViewNames[0]) == PostMaterialSceneViewCount,
@@ -247,11 +252,19 @@ Span<const uint32> PostMaterialSceneList(PostMaterialSceneView kind) noexcept {
         return SsrInputList;
     case PostMaterialSceneView::PreExposed:
         return PreExposedList;
+    case PostMaterialSceneView::ParameterValues:
+        return ParameterValuesList;
     case PostMaterialSceneView::Disabled:
         return DisabledList;
     default:
         return {};
     }
+}
+
+Span<const Vec4d> PostMaterialSceneValues(PostMaterialSceneView kind, uint32 variant) noexcept {
+    return kind == PostMaterialSceneView::ParameterValues && variant == OffsetAfterDof
+               ? Span<const Vec4d>(ViewOffsetValues)
+               : Span<const Vec4d>();
 }
 
 uint32 PostMaterialSceneDrawCount() noexcept {
@@ -368,6 +381,9 @@ void CheckPostMaterialScene(Span<const Array<uint8>> images, render::RenderPath 
 
     run.Expect(View::PreExposed, "undoes and applies the pre-exposure", wallPixel,
                (wall + Splat(Offset)) * 0.5);
+
+    run.Expect(View::ParameterValues, "draws one material with its own and with view values",
+               wallPixel, (wall + Splat(ViewOffset + Offset)) * 0.5);
 
     run.Expect(View::SsrInput, "keeps the displayed scene color", wallPixel, wall * 0.5);
     if (reflections) {

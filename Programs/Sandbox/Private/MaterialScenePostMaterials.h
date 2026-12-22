@@ -5,6 +5,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
 #include <MaterialSchema/MaterialTraitEnums.h>
 #include <RenderData/ViewDesc.h>
 
@@ -37,6 +38,8 @@ enum class PostMaterialSceneView : rocks::uint8 {
     SsrInput,
     // preExposure가 1이 아닌 view다.
     PreExposed,
+    // 같은 머티리얼을 자기 값과 view만의 값(51.9.7절 PP6d)으로 한 번씩 건다.
+    ParameterValues,
     // 머티리얼 없는 기본 톤 매핑과, 목록은 있지만 설정이 끈 view다. 둘은 같은 그림이다.
     None,
     Disabled,
@@ -84,6 +87,10 @@ rocks::Span<const PostMaterialSceneVariant> PostMaterialSceneVariants() noexcept
 
 // view가 거는 변형 번호 목록이다(그리는 순서와 다르게 섞여 있다).
 rocks::Span<const rocks::uint32> PostMaterialSceneList(PostMaterialSceneView kind) noexcept;
+
+// 그 view에서 variant에 줄 파라미터 값이다(비면 머티리얼 자신의 값).
+rocks::Span<const rocks::Vec4d> PostMaterialSceneValues(PostMaterialSceneView kind,
+                                                        rocks::uint32 variant) noexcept;
 
 // 한 프레임에 사슬 출력을 쓰는 머티리얼 수다(사용자 텍스처만 쓰는 것은 세지 않는다).
 rocks::uint32 PostMaterialSceneDrawCount() noexcept;

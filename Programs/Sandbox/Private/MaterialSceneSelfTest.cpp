@@ -11253,7 +11253,7 @@ void RunPostMaterialScene(graphics::Device& device, Allocator& allocator,
     }
 
     constexpr usize ListCapacity = 8;
-    render::RenderMaterialId lists[PostMaterialSceneViewCount][ListCapacity];
+    render::ViewPostMaterial lists[PostMaterialSceneViewCount][ListCapacity];
     render::ViewDesc views[PostMaterialSceneViewCount];
     for (uint32 index = 0; index < PostMaterialSceneViewCount; ++index) {
         const auto kind = static_cast<PostMaterialSceneView>(index);
@@ -11261,11 +11261,12 @@ void RunPostMaterialScene(graphics::Device& device, Allocator& allocator,
         const Span<const uint32> list = PostMaterialSceneList(kind);
         ROCKS_ASSERT(list.Size() <= ListCapacity);
         for (usize item = 0; item < list.Size(); ++item) {
-            lists[index][item] = variantIds[list[item]];
+            lists[index][item] = {variantIds[list[item]],
+                                  PostMaterialSceneValues(kind, list[item])};
         }
 
         views[index].postMaterials =
-            Span<const render::RenderMaterialId>(lists[index], list.Size());
+            Span<const render::ViewPostMaterial>(lists[index], list.Size());
     }
 
     for (uint32 step = 0; step < PostMaterialSceneFrames; ++step) {

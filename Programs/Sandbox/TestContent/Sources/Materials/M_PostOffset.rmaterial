@@ -1,4 +1,4 @@
-// Renderer PP6c self-test material (Docs/Design/Renderer 51.9.6, scene PM): PostProcess, before bloom, color = PostProcessInput0 + 0.25.
+// Renderer PP6c self-test material (Docs/Design/Renderer 51.9.6, scene PM): PostProcess, before bloom, color = PostProcessInput0 + Offset (scalar parameter, 0.25).
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
@@ -55,12 +55,14 @@
           },
           {
             "id": "00000000-0000-06c4-0001-000000000005",
-            "type": "Material.Constant",
+            "type": "Material.ScalarParameter",
             "typeVersion": 1,
             "properties": {
-              "type": "ConstantProperties",
+              "type": "ScalarParameterProperties",
               "value": {
-                "r": 0.25
+                "parameterName": "Offset",
+                "parameterId": "00000000-0000-06c4-0002-000000000001",
+                "defaultValue": 0.25
               }
             }
           },
