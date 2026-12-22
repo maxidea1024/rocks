@@ -338,6 +338,21 @@ struct VolumetricCloudLight {
     bool enabled = false;
 };
 
+// 구름이 표본마다 대기 투과율을 곱하는가다(44.5f절 VC6f — 구름
+// usePerSampleAtmosphericLightTransmittance ∧ 대기 있음).
+ROCKS_RENDERER_API bool
+VolumetricCloudUsesPerSampleAtmosphere(const RenderVolumetricCloudDesc& cloud,
+                                       const RenderSkyAtmosphereDesc& atmosphere) noexcept;
+
+// 대기 광원 하나의 구름 입력이다(44.5b절 VC2·44.5f절 VC6f — UE :644–663). rawIlluminance는
+// VolumetricCloudUsesPerSampleAtmosphere가 참이면 대기 밖 조도, 아니면 지면 투과율 뒤 조도다. 구름
+// 조도는 그 값 × 광원의 구름 산란 배율이고, 대기 광원 표본을 끄면 0이다.
+//
+// 예: view.lights[i] = MakeVolumetricCloudLight(*light, outerSpaceIlluminance, settings);
+ROCKS_RENDERER_API VolumetricCloudLight
+MakeVolumetricCloudLight(const RenderLightDesc& light, const Vec3d& rawIlluminance,
+                         const VolumetricCloudSettings& settings) noexcept;
+
 // view 하나의 구름 상수 입력이다.
 struct VolumetricCloudViewInputs {
     // 카메라 위치(world cm)다.

@@ -522,6 +522,24 @@ bool VolumetricCloudWantsSeparatedAerialPerspective(
             cloud.aerialPerspectiveRayleighScatteringStartDistanceKm > 0.0f);
 }
 
+bool VolumetricCloudUsesPerSampleAtmosphere(const RenderVolumetricCloudDesc& cloud,
+                                            const RenderSkyAtmosphereDesc& atmosphere) noexcept {
+    return cloud.usePerSampleAtmosphericLightTransmittance && atmosphere.present;
+}
+
+VolumetricCloudLight MakeVolumetricCloudLight(const RenderLightDesc& light,
+                                              const Vec3d& rawIlluminance,
+                                              const VolumetricCloudSettings& settings) noexcept {
+    VolumetricCloudLight out;
+    out.enabled = true;
+    out.toLight = light.direction;
+    out.rawIlluminance = rawIlluminance;
+    out.illuminance = settings.atmosphericLightsSampling
+                          ? rawIlluminance * light.cloudScatteredLuminanceScale
+                          : Vec3d();
+    return out;
+}
+
 VolumetricCloudConstants ComputeVolumetricCloudConstants(
     const RenderVolumetricCloudDesc& cloud, const RenderSkyAtmosphereDesc& atmosphere,
     const VolumetricCloudSettings& settings, const VolumetricCloudViewInputs& view) noexcept {
