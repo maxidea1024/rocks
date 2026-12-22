@@ -324,9 +324,11 @@ void StateTreeExecutionCore::TickEvaluators(float deltaTime) noexcept {
     const uint32 end = static_cast<uint32>(templ_.EvaluatorsBegin()) + templ_.EvaluatorsNum();
     for (uint32 index = templ_.EvaluatorsBegin(); index < end; ++index) {
         const StateTreeRuntimeEvaluator& evaluator = EvaluatorAt(index);
+        static_cast<void>(CopyInputs(evaluator));
         Log::Trace(LogStateTree, "  Tick: '{Node}'", evaluator.NodeName());
         CallNode(StateTreeStateHandle::Invalid(), evaluator,
                  [&]() noexcept { evaluator.Tick(context_, deltaTime); });
+        CopyOutputs(evaluator);
     }
 }
 

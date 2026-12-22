@@ -73,6 +73,8 @@ ProbeTaskRuntime::ProbeTaskRuntime(const ProbeTask& source) noexcept
     shouldCallTick_ = source.shouldCallTick;
     shouldStateChangeOnReselect_ = source.shouldStateChangeOnReselect;
     shouldAffectTransitions_ = source.shouldAffectTransitions;
+    shouldCopyBoundPropertiesOnTick_ = source.shouldCopyBoundPropertiesOnTick;
+    shouldCopyBoundPropertiesOnExitState_ = source.shouldCopyBoundPropertiesOnExitState;
     ProbeCountLive(live_, 1);
     if (source.publishSelf != nullptr) {
         *source.publishSelf = this;
@@ -138,18 +140,20 @@ void ProbeTaskRuntime::ActAt(StateTreeExecutionContext& context,
 StateTreeRunStatus
 ProbeTaskRuntime::EnterState(StateTreeExecutionContext& context,
                              const StateTreeTransitionResult& transition) const noexcept {
-    const auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
+    auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
     ProbeRecord(log_, *this, TestCall::EnterState, transition.changeType, transition.currentState,
                 transition.currentRunStatus, instance->value, transition.targetState);
+    instance->result = instance->value + TestOutputOffset;
     ActAt(context, ProbeStopPoint::EnterState);
     return enterResult_;
 }
 
 void ProbeTaskRuntime::ExitState(StateTreeExecutionContext& context,
                                  const StateTreeTransitionResult& transition) const noexcept {
-    const auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
+    auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
     ProbeRecord(log_, *this, TestCall::ExitState, transition.changeType, transition.currentState,
                 transition.currentRunStatus, instance->value, transition.targetState);
+    instance->result = instance->value + TestOutputOffset;
     ActAt(context, ProbeStopPoint::ExitState);
 }
 
@@ -171,6 +175,7 @@ StateTreeRunStatus ProbeTaskRuntime::Tick(StateTreeExecutionContext& context,
     ++instance->value;
     ProbeRecord(log_, *this, TestCall::Tick, StateTreeStateChangeType::None, StateTreeStateHandle{},
                 StateTreeRunStatus::Unset, instance->value);
+    instance->result = instance->value + TestOutputOffset;
     ActAt(context, ProbeStopPoint::Tick);
     return instance->value > ticksBeforeResult_ ? tickResult_ : StateTreeRunStatus::Running;
 }
@@ -256,15 +261,17 @@ ProbeEvaluatorRuntime::~ProbeEvaluatorRuntime() noexcept {
 }
 
 void ProbeEvaluatorRuntime::TreeStart(StateTreeExecutionContext& context) const noexcept {
-    const auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
+    auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
     ProbeRecord(log_, *this, TestCall::TreeStart, StateTreeStateChangeType::None,
                 StateTreeStateHandle{}, StateTreeRunStatus::Unset, instance->value);
+    instance->result = instance->value + TestOutputOffset;
 }
 
 void ProbeEvaluatorRuntime::TreeStop(StateTreeExecutionContext& context) const noexcept {
-    const auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
+    auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
     ProbeRecord(log_, *this, TestCall::TreeStop, StateTreeStateChangeType::None,
                 StateTreeStateHandle{}, StateTreeRunStatus::Unset, instance->value);
+    instance->result = instance->value + TestOutputOffset;
 }
 
 void ProbeEvaluatorRuntime::Tick(StateTreeExecutionContext& context,
@@ -274,6 +281,7 @@ void ProbeEvaluatorRuntime::Tick(StateTreeExecutionContext& context,
     ++instance->value;
     ProbeRecord(log_, *this, TestCall::Tick, StateTreeStateChangeType::None, StateTreeStateHandle{},
                 StateTreeRunStatus::Unset, instance->value);
+    instance->result = instance->value + TestOutputOffset;
 }
 
 } // namespace rocks::state_tree_fixture

@@ -198,7 +198,7 @@ UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값
 | TriggerTransitions(task) | 늘 앞 | — |
 | 상태 들어가기(task `EnterState`) | 늘 앞 | 뒤(Failed가 아닐 때) |
 | 상태 나가기 | 나가기 처음에 활성 노드 전체(UE `CopyAllBindingsOnActiveInstances(ExitState)`): evaluator 전부, 전역 task·상태 task는 `ShouldCopyBoundPropertiesOnExitState`인 것 — 모두 활성 노드 번호까지 | task `ExitState` 뒤(그 task의 상태 변화 호출을 했을 때만 — UE `bShouldCallStateChange`) |
-| Stop — 전역 노드 멈춤 | 처음에 위와 같은 전체 복사(UE `StopEvaluatorsAndGlobalTasks`) | 전역 task `ExitState`·evaluator `TreeStop` 뒤 |
+| Stop — 전역 노드 멈춤 | 따로 없다 — Stop·완료 전환은 나가기 처음의 전체 복사를 받는다(UE 나가기 안 `StopGlobalsForFrameOnActiveInstances`와 Start 실패의 `StopTemporaryEvaluatorsAndGlobalTasks` 모두 전체 복사가 없다. 전체 복사가 있는 `StopEvaluatorsAndGlobalTasks`는 `ensure` 실패 길뿐이다) | 전역 task `ExitState`·evaluator `TreeStop` 뒤(Start 실패·Sustained 멈춤 포함) |
 | condition 평가 | condition `TestCondition` 앞(평가 범위 instance를 만든 뒤) | — |
 | condition 상태 변화 event(4.9절 3·4.12절 3 — `EnterState`·`ExitState`·`StateCompleted`) | 각 호출 앞(평가 범위 instance를 만든 뒤 — UE `RunAllConditionsInternal`) | — |
 
@@ -210,12 +210,20 @@ UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값
 ### 7.9 소스 view와 실패(SR2b3)
 
 - 소스 handle 종류마다: `ContextData`는 문맥 view(struct 주소 또는 객체 handle), `GlobalInstanceData`·`ActiveInstanceData`는 instance 자리 주소다.
-- **소스 자리 유효 판정**(UE `IsActiveInstanceHandleSourceValid`): 전역 자리는 frame이 있고 전역 노드가 시작됐을 때(활성 노드 번호가 그 노드를 지났을 때), 활성 자리는 그 handle의 상태가 지금 활성 상태에 있고 자리가 만들어졌을 때, 문맥 view는 비어 있지 않을 때 유효하다.
+- **소스 자리 유효 판정**(UE `IsHandleSourceValid`·`IsActiveInstanceHandleSourceValid`): 전역 자리는 frame이 있고 그 자리가 있을 때(UE `GlobalInstanceIndexBase`·`IsValidIndex` — 시작 여부는 보지 않는다. 전역 노드의 소스는 앞 전역 노드뿐이라 늘 먼저 불렸다), 활성 자리는 그 handle의 상태가 지금 활성 상태에 있고 자리가 만들어졌을 때, 문맥 view는 비어 있지 않을 때 유효하다.
 - **소스 자리가 무효**(enter condition이 지금 선택 중인 조상 상태의 task에 묶인 경우, 선택 문맥 data가 비었을 때): 그 복사를 하지 않고 묶음을 거기서 멈추며 `CopyBatch`가 거짓이다(UE `CopyBatchInternal :3388-3396` — UE는 task 소스에 임시 instance를 만들지 않는다. 임시 instance는 전역 노드·상태 매개변수뿐이다 — SRD51).
-- 실행 중 주소를 못 얻음(`ArrayIndexOutOfRange`·`InstancedTypeMismatch`): Verbose `State Tree ({Asset}) copy {Index} skipped: {Reason}` 뒤 그 복사를 건너뛰고 `CopyBatch`가 거짓이다(UE `PerformCopy` Verbose 뒤 false).
-- **`CopyBatch`가 거짓일 때**: 대상이 condition(평가·상태 변화 event 모두)이면 그 condition 목록이 거짓이고 Warning `State Tree ({Asset}): Evaluation forced to false: source data cannot be accessed (e.g. enter conditions trying to access inactive parent state)`(UE 문구 — `:5100-5118`)다. 상태 변화 event는 그 condition을 부르지 않는다. task·evaluator 대상은 결과를 보지 않는다(UE와 같다 — 실패한 복사의 대상 값은 그대로다).
-- 값 연산 copy 실패(할당 실패): 그 복사를 멈추고 SRD26 규칙대로 `requestedStop = Failed`다(실행 중 할당 실패). 대상 값은 copy 계약대로 그대로다. condition 대상이면 목록도 거짓이다.
-- 형식 검사: 문맥 소스는 view 형식이 컴파일 때 형식의 파생이면 된다(SRD43 — UE `== || IsChildOf`, 수집 검사가 이미 확인했다). 노드 instance 소스는 template이 만든 자리라 형식이 다르면 Fatal `StateTree binding source type changed`(내부 오류)다.
+- 실행 중 주소를 못 얻음(`ArrayIndexOutOfRange`·`InstancedTypeMismatch`): Debug(UE Verbose — SRD28) `State Tree ({Asset}) copy {Index} skipped: {Reason}` 뒤 그 복사를 건너뛰고 `CopyBatch`가 거짓이다(UE `PerformCopy` Verbose 뒤 false).
+- **`CopyBatch`가 거짓일 때**: condition 평가면 그 condition 목록이 거짓이고 Warning `State Tree ({Asset}): Evaluation forced to false: source data cannot be accessed (e.g. enter conditions trying to access inactive parent state)`(UE 문구 — `:5100-5118`)이며 남은 condition은 평가하지 않는다(UE `break`). 상태 변화 event는 복사 결과를 보지 않고 condition을 부른다(UE `RunAllConditionsInternal` — 반환값을 버린다). task·evaluator 대상은 결과를 보지 않는다(UE와 같다 — 실패한 복사의 대상 값은 그대로다).
+- 값 연산 copy·배열 길이 바꾸기 실패(할당 실패): Error `State Tree ({Asset}) copy {Index} failed: {Code}` 뒤 묶음을 거기서 멈추고 SRD26 규칙대로 `requestedStop` = 우선순위(·, Failed)이며 `CopyBatch`가 거짓이다. 대상 값은 copy 계약대로 그대로다(배열 승격은 길이를 바꾼 뒤 원소 copy가 실패하면 앞 원소만 바뀐 채다). condition 평가면 목록도 거짓이다.
+- 형식 검사: 문맥 소스는 view 형식이 컴파일 때 형식의 파생이면 된다(SRD43 — UE `== || IsChildOf`, 수집 검사가 이미 확인했다). 파생 struct view는 `RuntimeStructOps::reflectedBase`로 컴파일 형식 하위 객체 주소를 얻는다(SR2b1 — offset이 0이 아닐 수 있다. 함수가 없거나 사슬에 없으면 소스 자리가 무효다). 노드 instance 소스는 template이 만든 자리라 형식이 다르면 Fatal `StateTree binding source type changed`(내부 오류)다.
+
+**SR2b3 구현 결정**(개정 21):
+- 실행 몫은 `StateTreeExecutionCore`의 새 파일 `StateTreeExecutionBindings.cpp`(묶음 복사·나가기 전체 복사·소스·대상 자리)와 값 변환 `StateTreeCopyValues`(복사 종류별 한 끝 값 복사 — 승격·bit·배열 승격)다.
+- UE 두 길(`CopyBatchOnActiveInstances`·`CopyBatchWithValidation`)을 하나로 합쳐 늘 소스 자리를 검사한다. 검사 없는 길에서 소스 자리가 무효면 UE도 잘못된 view로 복사한다 — 그런 자리는 접근 규칙(7.5절)이 활성 경로에서 막으므로 결과가 같다.
+- 객체 소스 → weak: 대상 `WeakObjectRef<T>`에 handle을 쓴다(모든 T의 배치가 `ObjectHandle` 하나 — `static_assert`).
+- 배열 승격의 소스 길이는 원소 주소 함수가 null을 줄 때까지 센다(정적 배열·`Array` 모두 범위 밖은 null).
+- Float64 → Float32는 IEEE 변환이다(범위 밖은 ±무한, NaN은 NaN). 정수 → 실수는 가까운 값이다.
+- 대상 노드 자리가 없으면 Fatal `StateTree binding target instance is missing`(컴파일이 데이터 없는 대상을 막는다 — 내부 오류).
 
 ### 7.10 시험
 
@@ -226,11 +234,11 @@ UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값
 | Core `LevenshteinDistance` | UE 결과와 같은 값(맞바꾸기 2, 빈 문자열, 긴 문자열) |
 | MetaCompiler(ToolTests meta) | 용도 지정자 넷의 플래그, 둘 이상·Optional 단독·EditorOnly Error |
 | `StateTreeBinding_Compile*`(SR2b2 — Copies·References·Outputs·Visibility·Usage·Errors) | 접근 규칙(전역 순서·경로 상태·Subtree에서 멈춤·자기 상태 task 순서·condition 소스 거부·보이지 않는 소스 Error), 없는 소스·대상 id 없음·데이터 없는 노드, 경로 풀기 실패, InstancedStruct 형식은 기본값에서(저장 형식이 낡아도 성공·빈 값 Error), 호환 표 전부(승격 쌍·enum·Array 승격·형식 다름 거부·Rocks 전용 정수·Soft 파생·객체 → Soft Error), 복사할 수 없는 끝 값 Error, 출력 판정(방향 뒤집힌 호환·객체 소스 거부·condition 출력 Error), 같은 대상 둘 Error, Input 필수·Optional, Context 자동(하나·여럿 이름 점수·없음·형식 Error·파생 문맥 struct는 서술 형식이 달라 incompatible), 묶음 정렬, 결정성 |
-| `StateTreeBinding_Exec` | 시점 표의 칸마다 복사가 그 순서로 일어남(task 마커 Tick·ExitState 끔, 전체 복사의 꺼진 task, Stop의 전체 복사 순서 포함), condition 상태 변화 event 앞 복사, 출력 복사(Failed면 없음, 상태 변화 호출이 없으면 없음), enter condition의 아직 없는 소스와 빈 선택 문맥 data는 목록 강제 거짓 Warning, task 대상 실패는 값 그대로, 범위 밖 원소 Verbose 건너뜀, 할당 실패 → Failed(할당 실패 allocator), 파생 문맥 view, 승격 값(bit 소스·포화·NaN) |
+| `StateTreeBinding_Exec*`(SR2b3 — Values·Saturation·Timing·Conditions·OptionalContext·AllocationFailure) | Start·Tick·Stop의 복사 순서와 값(evaluator·전역 task 입력·출력, 상태 task 입력, task 마커 Tick·ExitState 끔, 꺼진 task는 들어가기 복사 없고 나가기 전체 복사는 받음, Stop 출력은 전역 task ExitState 뒤·evaluator TreeStop 앞), condition 평가·상태 변화 event 앞 복사, enter condition의 아직 없는 소스와 빈 선택 문맥 data는 목록 강제 거짓 Warning(condition 안 부름), 범위 밖 원소 Debug 건너뜀(대상 값 그대로), 할당 실패 → Error·Failed·누수 없음(할당 실패 allocator), 파생 문맥 view·객체 문맥 → weak, 값 변환(bit 소스·bit 대상·포화·NaN·Float32 반올림·배열 승격·Complex·InstancedStruct 경로·정적 배열 원소). 다루지 못하는 것: Failed 결과의 출력 생략(나가기 출력이 같은 값을 다시 쓴다 — 밖에서 구분할 수 없다), 상태 변화 호출이 없는 나가기의 출력 생략 |
 
 ### 7.11 앞 장 변경
 
-SR2b2가 1·3장에 반영했다(개정 20 — 4장은 SR2b3이 반영한다).
+SR2b2가 1·3장에 반영했다(개정 20). 4장은 SR2b3이 4.17절로 반영했다(개정 21).
 
 - 1.7절 SRD5: "offset"은 Core 값 자리(멤버 주소 thunk — SRD48)로, 경로 저장 "`PropertyPathBuffer`"는 에셋 struct `StateTreeBindingPath`(필드 id 세그먼트 — SRD50)로 읽는다. 컴파일은 저장 경로를 Core `PropertyPath`로 바꿔 푼다. 1.5절 대응 테이블의 경로 저장 칸도 같이 고친다.
 - 3.4절: 에셋 칸 `bindings`.

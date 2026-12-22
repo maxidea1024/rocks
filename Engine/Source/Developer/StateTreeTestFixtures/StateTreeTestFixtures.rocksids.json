@@ -367,6 +367,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::shouldCopyBoundPropertiesOnExitState",
+      "id": "c87497a951044c79ba041789666f0d20",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::shouldCopyBoundPropertiesOnTick",
+      "id": "67e1a26aba154e0c99553699bfd2759d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::ProbeTask::shouldStateChangeOnReselect",
       "id": "8078690482b54a22a4e7a4828164cb45",
       "aliases": [],
@@ -586,6 +600,13 @@
       "kind": "field",
       "name": "rocks::state_tree_fixture::TestTask::wrongKind",
       "id": "3c1691238fb94e28b3efd7a6a8442c4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestTaskInstanceData::result",
+      "id": "b2f11e1013324f0a84e8b3d57bd76a1d",
       "aliases": [],
       "retired": false
     },

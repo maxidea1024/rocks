@@ -52,22 +52,28 @@ bool StateTreeExecutionCore::TestConditions(StateTreeStateHandle owner, uint32 b
         values[level] = false;
     }
 
-    // 단락 평가가 없다 — 모든 condition을 평가한다(UE 그대로).
+    // 단락 평가가 없다 — 모든 condition을 평가한다(UE 그대로). 단 binding 소스를 읽지 못하면 목록이
+    // 거짓이고 남은 condition은 평가하지 않는다(7.9절 — UE break).
     uint32 level = 0;
+    bool forcedFalse = false;
     for (uint32 offset = 0; offset < count; ++offset) {
         const StateTreeRuntimeCondition& condition = ConditionAt(begin + offset);
         bool value = false;
-        switch (condition.EvaluationMode()) {
-        case StateTreeConditionEvaluationMode::Evaluated:
+        if (condition.EvaluationMode() == StateTreeConditionEvaluationMode::Evaluated) {
+            if (!CopyInputs(condition)) {
+                Log::Warning(LogStateTree,
+                             "State Tree ({Asset}): Evaluation forced to false: source data cannot "
+                             "be accessed (e.g. enter conditions trying to access inactive parent "
+                             "state)",
+                             templ_.AssetName());
+                forcedFalse = true;
+                break;
+            }
+
             value = CallNode(owner, condition,
                              [&]() noexcept { return condition.TestCondition(context_); });
-            break;
-        case StateTreeConditionEvaluationMode::ForcedTrue:
-            value = true;
-            break;
-        default:
-            value = false;
-            break;
+        } else {
+            value = condition.EvaluationMode() == StateTreeConditionEvaluationMode::ForcedTrue;
         }
 
         const int32 delta = condition.DeltaIndent();
@@ -104,7 +110,7 @@ bool StateTreeExecutionCore::TestConditions(StateTreeStateHandle owner, uint32 b
     }
 
     DestroyScopeInstances(begin, count);
-    return values[0];
+    return !forcedFalse && values[0];
 }
 
 bool StateTreeExecutionCore::MakeScopeInstances(uint32 begin, uint32 count, uint32& made) noexcept {
@@ -179,7 +185,9 @@ bool StateTreeExecutionCore::CallStateChangeConditions(
             continue;
         }
 
+        // 7.8절: 각 호출 앞에 복사한다. 결과는 보지 않는다(UE RunAllConditionsInternal).
         if (event == ConditionEvent::StateCompleted) {
+            static_cast<void>(CopyInputs(condition));
             CallNode(handle, condition, [&]() noexcept {
                 condition.StateCompleted(context_, completionStatus, state_.frame.activeStates);
             });
@@ -193,6 +201,7 @@ bool StateTreeExecutionCore::CallStateChangeConditions(
             continue;
         }
 
+        static_cast<void>(CopyInputs(condition));
         if (event == ConditionEvent::EnterState) {
             CallNode(handle, condition,
                      [&]() noexcept { condition.EnterState(context_, transition); });

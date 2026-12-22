@@ -391,24 +391,25 @@ TEST(StateTreeExec_RuntimeFlags) {
     CHECK(!templ->HasGlobalTickTasks() && templ->HasGlobalTransitionTasks() &&
           templ->CachedRequestGlobalTick());
 
-    // ProbeCondition instance는 int32 하나(4 byte)다: enter condition 둘은 8, 전환 condition
-    // 셋은 12.
-    constexpr uint32 InstanceBytes = 4;
+    // ProbeCondition instance는 int32 둘(value·result — 8 byte, 정렬 4)이다: enter condition 둘은
+    // 16, 전환 condition 셋은 24.
+    constexpr uint32 InstanceBytes = sizeof(state_tree_fixture::TestTaskInstanceData);
+    constexpr uint32 InstanceAlignment = alignof(state_tree_fixture::TestTaskInstanceData);
     CHECK(quietState->enterConditionScopeSize == 2 * InstanceBytes);
-    CHECK(quietState->enterConditionScopeAlignment == InstanceBytes);
+    CHECK(quietState->enterConditionScopeAlignment == InstanceAlignment);
     CHECK(tickingState->enterConditionScopeSize == 0);
     bool sawTransition = false;
     for (const StateTreeCompactTransition& compact : templ->Transitions()) {
         if (compact.conditionsNum == 3) {
             sawTransition = true;
             CHECK(compact.conditionScopeSize == 3 * InstanceBytes);
-            CHECK(compact.conditionScopeAlignment == InstanceBytes);
+            CHECK(compact.conditionScopeAlignment == InstanceAlignment);
         }
     }
 
     CHECK(sawTransition);
     CHECK(templ->MaxEvaluationScopeSize() == 3 * InstanceBytes);
-    CHECK(templ->MaxEvaluationScopeAlignment() == InstanceBytes);
+    CHECK(templ->MaxEvaluationScopeAlignment() == InstanceAlignment);
     const uint32 expectedOffsets[] = {0, InstanceBytes, 0, InstanceBytes, 2 * InstanceBytes};
     const StringView names[] = {"E1", "E2", "C1", "C2", "C3"};
     for (uint32 index = 0; index < 5; ++index) {

@@ -108,11 +108,20 @@ bool StateTreeExecutionCore::TickTaskRange(StateTreeStateHandle owner, uint32 be
         const bool running = status.IsRunning(offset);
         const bool callTick = running && shouldTick && task.ShouldCallTick();
         if (callTick) {
+            // 7.8절: tick하는 task만 복사한다(UE CopyBoundPropertiesOnNonTickedTask 거짓).
+            if (task.ShouldCopyBoundPropertiesOnTick()) {
+                static_cast<void>(CopyInputs(task));
+            }
+
             Log::Trace(LogStateTree, "{Indent}  Tick: '{Node}'", Indent(depth), task.NodeName());
             const StateTreeRunStatus ticked =
                 CallNode(owner, task, [&]() noexcept { return task.Tick(context_, deltaTime); });
             const StateTreeTaskStatus kept =
                 status.SetStatusWithPriority(offset, StateTreeToTaskStatus(ticked));
+            if (kept != StateTreeTaskStatus::Failed) {
+                CopyOutputs(task);
+            }
+
             if (status.IsConsideredForCompletion(offset) && kept == StateTreeTaskStatus::Failed) {
                 return false;
             }

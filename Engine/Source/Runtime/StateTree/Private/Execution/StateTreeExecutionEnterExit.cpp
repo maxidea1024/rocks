@@ -133,6 +133,8 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
             }
 
             frame.activeNodeIndex = StateTreeIndex16{static_cast<uint16>(nodeIndex)};
+            // 7.8절: 호출 여부와 상관없이 입력을 복사한다(UE 3833–3837).
+            static_cast<void>(CopyInputs(task));
             if (!sustained || task.ShouldStateChangeOnReselect()) {
                 Log::Debug(LogStateTree, "{Indent}Task '{Node}'.EnterState()", Indent(depth),
                            task.NodeName());
@@ -141,6 +143,10 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
                 });
                 const StateTreeTaskStatus kept =
                     status.SetStatusWithPriority(offset, StateTreeToTaskStatus(entered));
+                if (kept != StateTreeTaskStatus::Failed) {
+                    CopyOutputs(task);
+                }
+
                 // 부르지 않은 task는 결과에 넣지 않는다(UE 3842–3880 — 병합이 호출 블록 안).
                 if (status.IsConsideredForCompletion(offset)) {
                     result = StateTreePriorityRunStatus(result, StateTreeToRunStatus(kept));
@@ -166,6 +172,8 @@ void StateTreeExecutionCore::ExitState(const StateTreeSelectionResult* selection
         return;
     }
 
+    // 7.8절: 나가기 처음에 활성 노드 전체를 복사한다(UE 3929).
+    CopyAllBindingsOnExit();
     StateTreeExecutionFrame& frame = state_.frame;
     if (Log::IsEnabled(LogLevel::Debug, LogStateTree)) {
         char storage[StateTreeEnterExitPathTextBytes];
@@ -217,6 +225,7 @@ void StateTreeExecutionCore::ExitState(const StateTreeSelectionResult* selection
                            task.NodeName());
                 CallNode(exiting.state, task,
                          [&]() noexcept { task.ExitState(context_, transition); });
+                CopyOutputs(task);
             }
 
             frame.activeNodeIndex = StateTreeNodeBefore(nodeIndex - 1);
@@ -310,9 +319,11 @@ StateTreeExecutionCore::StartGlobals(StateTreeTransitionResult transition) noexc
     for (uint32 nodeIndex = templ_.EvaluatorsBegin(); nodeIndex < evaluatorsEnd; ++nodeIndex) {
         const StateTreeRuntimeEvaluator& evaluator = EvaluatorAt(nodeIndex);
         frame.activeNodeIndex = StateTreeIndex16{static_cast<uint16>(nodeIndex)};
+        static_cast<void>(CopyInputs(evaluator));
         Log::Debug(LogStateTree, "  Start: '{Node}'", evaluator.NodeName());
         CallNode(StateTreeStateHandle::Invalid(), evaluator,
                  [&]() noexcept { evaluator.TreeStart(context_); });
+        CopyOutputs(evaluator);
     }
 
     StateTreeTasksCompletionStatus status = GlobalTasksStatus();
@@ -326,12 +337,17 @@ StateTreeExecutionCore::StartGlobals(StateTreeTransitionResult transition) noexc
         }
 
         frame.activeNodeIndex = StateTreeIndex16{static_cast<uint16>(nodeIndex)};
+        static_cast<void>(CopyInputs(task));
         Log::Debug(LogStateTree, "  Start: '{Node}'", task.NodeName());
         const StateTreeRunStatus entered =
             CallNode(StateTreeStateHandle::Invalid(), task,
                      [&]() noexcept { return task.EnterState(context_, transition); });
         const StateTreeTaskStatus kept =
             status.SetStatusWithPriority(offset, StateTreeToTaskStatus(entered));
+        if (kept != StateTreeTaskStatus::Failed) {
+            CopyOutputs(task);
+        }
+
         if (status.IsConsideredForCompletion(offset)) {
             result = StateTreePriorityRunStatus(result, StateTreeToRunStatus(kept));
             if (result == StateTreeRunStatus::Failed) {
@@ -363,6 +379,7 @@ void StateTreeExecutionCore::StopGlobals(StateTreeTransitionResult transition) n
             Log::Debug(LogStateTree, "  Stop: '{Node}'", task.NodeName());
             CallNode(StateTreeStateHandle::Invalid(), task,
                      [&]() noexcept { task.ExitState(context_, transition); });
+            CopyOutputs(task);
         }
 
         frame.activeNodeIndex = StateTreeNodeBefore(nodeIndex - 1);
@@ -377,6 +394,7 @@ void StateTreeExecutionCore::StopGlobals(StateTreeTransitionResult transition) n
         Log::Debug(LogStateTree, "  Stop: '{Node}'", evaluator.NodeName());
         CallNode(StateTreeStateHandle::Invalid(), evaluator,
                  [&]() noexcept { evaluator.TreeStop(context_); });
+        CopyOutputs(evaluator);
         frame.activeNodeIndex = StateTreeNodeBefore(nodeIndex - 1);
     }
 

@@ -226,6 +226,21 @@ private:
                                    const StateTreeTransitionResult& transition,
                                    StateTreeRunStatus completionStatus) noexcept;
 
+    // ---- StateTreeExecutionBindings.cpp (7.8·7.9절)
+    // node instance로 입력 묶음을 복사한다(묶음이 없으면 참). 거짓은 소스 자리 무효·주소 못 얻음·
+    // 할당 실패다(7.9절 — 할당 실패는 Error 뒤 requestedStop = Failed).
+    bool CopyInputs(const StateTreeRuntimeNode& node) noexcept;
+    // node instance에서 출력 묶음을 복사한다(결과는 보지 않는다 — UE 그대로).
+    void CopyOutputs(const StateTreeRuntimeNode& node) noexcept;
+    // 나가기 처음의 전체 복사다(UE CopyAllBindingsOnActiveInstances(ExitState) — 7.8절).
+    void CopyAllBindingsOnExit() noexcept;
+    bool CopyBatch(StateTreeIndex16 batch, void* target) noexcept;
+    // copy 소스 root 값 주소(객체 소스면 object)를 찾는다. 거짓은 소스 자리 무효다(7.9절).
+    bool FindSourceRoot(const StateTreePropertyCopy& copy, void*& memory,
+                        ObjectHandle& object) noexcept;
+    // node의 instance 값 주소다(없으면 Fatal — 묶음이 있는 노드는 데이터가 있다).
+    void* BindingTarget(const StateTreeRuntimeNode& node) noexcept;
+
     StateTreeExecutionContext& context_;
     StateTreeInstanceData& data_;
     const StateTreeTemplate& templ_;

@@ -101,6 +101,7 @@ bool StateTreeExecutionCore::TriggerTransitions() noexcept {
             const StateTreeStateHandle owner = handler.activeIndex == StateTreeGlobalHandlerIndex
                                                    ? StateTreeStateHandle::Invalid()
                                                    : frame.activeStates[handler.activeIndex].state;
+            static_cast<void>(CopyInputs(task));
             CallNode(owner, task, [&]() noexcept { task.TriggerTransitions(context_); });
         } else if (handler.activeIndex < frame.activeStates.Num()) {
             TriggerStateTransitions(handler.activeIndex);

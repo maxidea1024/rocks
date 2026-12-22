@@ -310,3 +310,15 @@ OnlyOnEvents 마커(`hasTickTasksOnlyOnEvents`·`cachedRequestTickOnlyOnEvents`)
 | SRD33 | TryFollowTransitions 루프 검사는 선택 결과와 함께 지금 펼치는 따라가기 사슬도 본다. 사슬 깊이는 16(`StateTreeMaxFollowDepth`)까지다 | UE는 따라간 선택이 결과를 비우고 새로 쌓아(`SelectedStates.Reset()` 8240) 바깥 follow 상태가 결과에 남지 않는다. 그래서 서로를 따라가는 두 형제(F → G → F)를 검사가 잡지 못해 재귀가 끝나지 않는다(stack 넘침). 사슬은 같은 상태를 두 번 펼치지 않게 하고, 깊이 상한은 서로 다른 follow 상태가 길게 이어질 때 stack을 묶는다 |
 | SRD31 | 완료 칸 `ResetStatus`는 상태 mask가 덮는 bit 전체(task bit + 완료 제외일 때의 자기 bit)를 지운다 | UE는 task 수만큼만 지워 "켜진 task 0개" 길이 세운 자기 bit가 남고, 다시 들어간 같은 상태가 완료된 것처럼 보인다(UE 결함 — SRD21과 같은 고침) |
 | SRD34 | 새 상태 들어가기에서 상태 변화 condition Enter 묶음의 평가 범위 instance 만들기가 실패하면 그 상태를 자리 실패와 같이 활성에서 빼고 결과 Failed다. 나가기·상태 완료·Sustained 들어가기 묶음 실패는 그 event만 빠진다 | UE는 할당 실패가 없다. 묶음 실패 뒤 상태를 활성에 두면 미룬 `Stop(Failed)`가 그 condition에 Enter 없는 Exit를 준다. 실패는 condition 호출 전에 나므로 상태를 빼면 condition·task 모두 짝이 맞는다. 나머지 묶음은 이미 들어간 상태라 빼면 task 짝이 깨지므로 event만 잃고 Error·Failed 멈춤으로 드러낸다 |
+
+### 4.17 property binding 복사(SR2b3)
+
+7.8절 시점 표를 이 장의 함수에 넣는다(개정 21). 입력 묶음은 노드 호출 바로 앞, 출력 묶음은 바로 뒤다. 실패 처리는 7.9절이다.
+
+- 4.9절 1 들어가기: task마다 `activeNodeIndex`를 둔 뒤 호출 여부(reselect)와 상관없이 입력 복사(UE 3833–3837), `EnterState` 뒤 상태 칸의 남은 결과가 Failed가 아니면 출력 복사.
+- 4.9절 2 나가기: frame 확인 뒤 처음에 전체 복사(UE `CopyAllBindingsOnActiveInstances(ExitState)` 3929) — evaluator, `ShouldCopyBoundPropertiesOnExitState`인 전역 task, 활성 상태를 뿌리부터 그 상태의 같은 마커 task. 모두 번호 ≤ `activeNodeIndex`이고 꺼진 task도 복사한다. task `ExitState`를 부른 뒤 출력 복사.
+- 4.10절 1 전역 시작: evaluator `TreeStart`·전역 task `EnterState` 앞 입력, 뒤 출력(task는 남은 결과가 Failed가 아닐 때).
+- 4.10절 2 전역 멈춤: 전역 task `ExitState`·evaluator `TreeStop` 뒤 출력. 전체 복사는 없다(나가기 처음의 것이 덮는다).
+- 4.10절 3 tick: evaluator `Tick` 앞 입력·뒤 출력. 범위 tick은 tick하는 task만 `ShouldCopyBoundPropertiesOnTick`이면 앞 입력, 뒤 남은 결과가 Failed가 아니면 출력.
+- 4.11절 4 task 처리기: `TriggerTransitions` 앞 입력.
+- 4.12절 1: Evaluated condition의 `TestCondition` 앞 입력 — 묶음이 거짓이면 Warning 뒤 목록 거짓이고 남은 condition은 평가하지 않는다. 4.12절 3: event 호출 앞 입력(결과는 보지 않는다).
