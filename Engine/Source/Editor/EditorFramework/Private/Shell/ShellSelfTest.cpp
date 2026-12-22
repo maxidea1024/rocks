@@ -64,6 +64,7 @@
 #include <Object/TypeRegistry.h>
 #include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphDocument.h>
+#include <StaticLightingWorld/LightingValidityProvider.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
@@ -3724,6 +3725,12 @@ void CheckAssetSource(const ShellAssetSource& assetSource, ModuleLoader& modules
            "the service table has the editor asset prepare service");
 }
 
+// 구운 조명 유효성 hook 검사다(Docs/Design/Ignis 14.9.10절 IG4b3): 셸이 에셋 세션을 연 뒤 걸었다.
+void CheckLightingValidity(const auto& expect) noexcept {
+    expect(GetLightingValidityProvider() != nullptr,
+           "the shell installs the baked lighting validity check");
+}
+
 // Sparks 리터럴 사전 검사다(34장 34.4절): 사람 없는 실행은 파일을 쓰지 않고, 메모리에 지은 글자에
 // format·tags·actions 절이 있다. 설정 문맥이 있으면 cvars 절에 셸 CVar(내보내는 타입의 첫 변수)
 // 이름이 들어 있다.
@@ -3866,6 +3873,7 @@ int32 RunShellSelfTest(
         // 에디터 에셋 원천이 self-test 프로젝트에서 돈다(39.3절 4 ES4a — 사용자 프로젝트는 프로필에
         // 따라 실패할 수 있어 보지 않는다).
         CheckAssetSource(assetSource, modules, expect);
+        CheckLightingValidity(expect);
         // Tryout 검사는 레벨을 만들므로 self-test 프로젝트에서만 한다(35.13절 6).
         // Play 전에 Sparks 콤보로 World override Director를 고른다(41장 41.6절 1).
         auto pickDirector = TryoutDirectorPick::TryCreateLambda(

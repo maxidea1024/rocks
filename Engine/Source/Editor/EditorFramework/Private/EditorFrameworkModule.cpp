@@ -23,6 +23,7 @@
 #include "Shell/ShellKeyboardShortcuts.h"
 #include "Shell/ShellLayout.h"
 #include "Shell/ShellLevels.h"
+#include "Shell/ShellLightingValidity.h"
 #include "Shell/ShellMenuBar.h"
 #include "Shell/ShellMenus.h"
 #include "Shell/ShellOuterSubsystems.h"
@@ -353,6 +354,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 만들어 그 둘보다 나중에 부순다. 시작은 셸 알림 서비스가 붙은 뒤다(실패 알림이 보이게).
     ShellAssetSource assetSource(allocator, *args.modules, assets.Session(), assets.Types(),
                                  assets.Names(), notifications);
+
+    // 구운 조명 유효성 판정이다(Docs/Design/Ignis 14.9.10절): 편집 World·Tryout보다 나중에, 에셋
+    // 세션보다 먼저 부순다. 에셋 원천이 시작하지 못해도 건다.
+    ShellLightingValidity lightingValidity(allocator);
+    lightingValidity.Start(assets.Session());
 
     // 셸 태그 사전 하나다(40.12절 SN1b): 모든 편집 World와 Tryout Engine이 빌리므로 레벨 재료보다
     // 먼저 만들어 나중에 부순다. 실패는 원인 Error 뒤 사전 없이 계속하고, 알림은 알림 목록이 창에
@@ -803,6 +809,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellProgress* progress;
         const ShellTryout* tryout;
         const ShellAssetSource* assetSource;
+        const ShellLightingValidity* lightingValidity;
         const ShellSceneConnection* sceneConnection;
         const SourceCodeAccess* sourceCode;
     };
@@ -812,6 +819,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                         .progress = &progress,
                                         .tryout = &tryout,
                                         .assetSource = &assetSource,
+                                        .lightingValidity = &lightingValidity,
                                         .sceneConnection = &sceneConnection,
                                         .sourceCode = &sourceCode};
     BackgroundTargets* background = &backgroundTargets;
@@ -864,9 +872,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // 원천에 준비 기록이 남았으면 유휴 대기를 줄인다(39.3절 4 — 프레임 갱신이 거둔다). viewport
         // 에셋 로드·업로드·연결 준비도 프레임이 거둔다(Rocks Strata 37.13절 4). Visual Studio 대기
         // 열기도 프레임이 와야 다시 해 본다(ScriptRuntime 36장 32.125절 d2-D4). 편집 World의 남은
-        // 프레임 끝 갱신도 프레임이 한다(37.14절 4b STD232).
+        // 프레임 끝 갱신도 프레임이 한다(37.14절 4b STD232). 조명 유효성이 읽을 에셋도 프레임이
+        // 정한 수만큼 읽는다(Ignis 14.9.10절).
         return progressPending || background->tryout->NeedsFrames() ||
                background->assetSource->HasPendingWork() ||
+               background->lightingValidity->HasPendingWork() ||
                background->sceneConnection->HasPendingWork() ||
                background->levels->Session().HasPendingWorldFrame() ||
                background->sourceCode->HasPendingOpen();
@@ -881,6 +891,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 산다).
     struct FrameTargets {
         ShellAssetSource* assetSource;
+        ShellLightingValidity* lightingValidity;
         ShellSceneConnection* sceneConnection;
         ShellTryout* tryout;
         ShellProgress* progress;
@@ -901,6 +912,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         uint64 shellFrame = 0;
     };
     FrameTargets frameTargets{.assetSource = &assetSource,
+                              .lightingValidity = &lightingValidity,
                               .sceneConnection = &sceneConnection,
                               .tryout = &tryout,
                               .progress = &progress,
@@ -925,6 +937,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         Log::SetFrame(++frame->shellFrame);
         // 원천 준비를 Tryout 프레임 앞에서 거둔다(39.3절 4 — Tryout Engine이 같은 프레임에 받는다).
         frame->assetSource->Tick();
+        // 달라진 메시·조명 자료를 다시 읽는다(Ignis 14.9.10절 — 등록부 갱신은 그리기 앞이다).
+        frame->lightingValidity->Tick();
         // viewport 에셋을 거둔다(37.13절 4 — 편집 World 컴포넌트의 로드 통지가 World 서비스·Tryout
         // 앞에서 돈다).
         frame->sceneConnection->PumpAssets();
@@ -983,14 +997,24 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 프레임 제외). 서비스는 창 집합보다 오래 산다(RunShell).
     // 편집 World의 프레임 끝 갱신(미룬 편집 효과·시스템 상태 다시 보내기)이 그 바로 앞이다(37.14절
     // 4b STD232 — UE도 편집 World Tick 뒤 viewport를 그린다). 같은 프레임 입력의 편집과 앞선 프레임
-    // 갱신의 메시 로드 통지가 이번 장면에 실린다.
-    ShellSceneRendering* sceneRendering = &scenes;
-    EditorLevelSession* levelSession = &levels.Session();
-    windows.SetPreDrawUpdate(
-        Delegate<void()>::CreateLambda([sceneRendering, levelSession]() noexcept {
-            levelSession->UpdateWorldFrame();
-            sceneRendering->Frame();
-        }));
+    // 갱신의 메시 로드 통지가 이번 장면에 실린다. 그 사이에 구운 조명이 아직 맞는지 다시 물어, 옮긴
+    // 물체가 같은 프레임에 라이트맵을 놓는다(Ignis 14.9.10절).
+    struct PreDrawTargets {
+        ShellSceneRendering* scenes;
+        EditorLevelSession* levels;
+        ShellLightingValidity* lightingValidity;
+        const ShellTryout* tryout;
+    };
+    PreDrawTargets preDrawTargets{.scenes = &scenes,
+                                  .levels = &levels.Session(),
+                                  .lightingValidity = &lightingValidity,
+                                  .tryout = &tryout};
+    PreDrawTargets* preDraw = &preDrawTargets;
+    windows.SetPreDrawUpdate(Delegate<void()>::CreateLambda([preDraw]() noexcept {
+        preDraw->levels->UpdateWorldFrame();
+        preDraw->lightingValidity->UpdateWorlds(preDraw->levels->GetWorld(), *preDraw->tryout);
+        preDraw->scenes->Frame();
+    }));
     ROCKS_ON_SCOPE_EXIT {
         progress.DetachWindows();
     };
