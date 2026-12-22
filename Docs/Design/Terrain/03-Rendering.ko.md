@@ -191,15 +191,26 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
 
 - 지형이 그릴 수 있는 머티리얼 id마다 레벨 패키지 태그 `TerrainMaterial`(`material::TerrainMaterialTagKey`, AssetId 36자 소문자)을 한 번씩 낸다. 대상은 proxy `terrainMaterial`·`perLodOverrideMaterials`와 component `overrideMaterial`·`perLodOverrideMaterials`다. null은 내지 않는다(null 태그 값은 쿠킹 유도를 멈춘다 — 10.3절 TNR4). 유도는 레벨이 Hard로 참조하는 머티리얼만 따라가므로, 네 필드가 모두 레벨 패키지의 Hard 의존으로 적히는지 시험으로 확인한다.
 - **태그를 내는 길.** 레벨 태그 hook(`LevelTags`)은 `LevelAsset` 필드만 본다(노드는 bulk 안에 있다). 그래서 배치 원소 타입(`placementTypes` — Prefab 16.37.3절 B5)과 같은 꼴로 저장이 노드에서 모아 필드에 둔다.
-  - LevelAssetsEditor에 노드 타입별 확장 `LevelNodeTagsExtension`과 `RegisterLevelNodeTags(table, nodeType, hook)`를 둔다. hook은 `collect(registry, access, node, AssetTagSink&)`이다. 특정 모듈 이름을 레벨 쪽에 넣지 않으려는 것이다(LevelAssetsEditor는 Terrain에 의존하지 않는다). UE도 레벨 저장이 Actor마다 태그를 묻는다(`AActor::GetAssetRegistryTags`).
-  - 레벨 저장은 본문 인코딩이 낸 `encoded.nodes`를 돌며 hook이 있는 노드만 부르고, 결과를 (키, 값) byte 순·중복 없이 `LevelAsset::nodeTags`(EditorOnly)에 쓴다. hook 오류면 저장하지 않는다. 사본 저장의 되돌리기(`LevelCopyFields`)도 이 필드를 옛 값으로 돌린다. 저장이 필드를 통째로 바꾸므로 지형을 지우고 저장하면 태그도 없어진다.
-  - `LevelTags`는 `nodeTags` 행을 그대로 낸다. 예약 접두사 `Level.`로 시작하는 키는 저장이 `InvalidArgument`로 거부한다(레벨 자체 태그와 섞이지 않게).
+  - LevelAssetsEditor에 노드 타입별 확장 `LevelNodeTagsExtension`과 `RegisterLevelNodeTags(table, nodeType, hook)`를 둔다. hook은 `collect(registry, access, node, LevelNodeTagSink&)`이다. 특정 모듈 이름을 레벨 쪽에 넣지 않으려는 것이다(LevelAssetsEditor는 Terrain에 의존하지 않는다). UE에서 Actor가 태그를 내는 것은 외부 패키지 Actor뿐이고(`AActor::GetAssetRegistryTags`), `UWorld::GetAssetRegistryTags`는 Actor를 돌지 않는다. 레벨 하나로 모으는 것은 Rocks 방식이다.
+  - 레벨 저장은 본문 인코딩이 낸 `encoded.nodes`를 돌며 hook이 있는 노드만 부르고(노드 타입에서 base 사슬로 가장 가까운 등록 하나 — UE 가상 함수처럼 하위 타입에도 쓰인다), 결과를 (키, 값) byte 순·중복 없이 `LevelAsset::nodeTags`(EditorOnly)에 쓴다. hook 오류면 저장하지 않는다. 사본 저장의 되돌리기(`LevelCopyFields`)도 이 필드를 옛 값으로 돌린다. 저장이 필드를 통째로 바꾸므로 지형을 지우고 저장하면 태그도 없어진다.
+  - 값이 에셋인 태그는 글이 아니라 참조로 둔다(`LevelNodeTagSink::AddAsset` → `LevelNodeTag::asset`).
+    - 레벨 저장이 그 에셋을 plain 쓰임으로 본문 Soft 값에 합쳐 Hard 의존으로 적는다. 머티리얼이 클래스 기본값이라 본문에 적히지 않아도 유도가 레벨에 닿는다.
+    - 묶음 복제(Advanced Copy)는 태그를 원본 필드에서 먼저 모으고 나서 사본을 쓴다. 그래서 에셋 값 태그는 `AssetTagSink::AddAsset`이 참조 바꾸기 표로 사본 id를 내고, 필드의 참조는 writer가 같은 표로 바꾼다. `Bundle.*` 태그(AssetSystem 10.2절)도 같은 길을 쓴다. 전에는 함께 복사한 에셋을 가리키는 `Bundle.*` 태그가 원본 id로 남았다.
+  - `LevelTags`는 `nodeTags` 행을 그대로 낸다. 예약 접두사 `Level.`·`Bundle.`로 시작하는 키와 `LightBake.LevelData`는 저장이 `InvalidArgument`로 거부한다(레벨·패키지 저장이 내는 태그와 섞이지 않게).
   - 지형 hook은 TerrainTools가 두고(`RegisterTerrainLevelTags`) 제품 hook 묶음(ProductAssetHooks)이 등록한다. 에디터·commandlet·쿠킹이 같은 묶음을 쓰므로 어디서 저장해도 태그가 같다.
   - 이 단계 전에 저장한 레벨은 다시 저장할 때까지 태그가 없다(하위호환을 두지 않는다). 그런 레벨의 지형은 쿠킹에서 `Terrain` 정점 입력을 얻지 못해 엔진 기본 머티리얼과 오류 진단으로 보인다.
   - 배치(prefab)로 펼친 지형은 태그를 내지 않는다. `encoded.nodes`에 들지 않고, 그 편집 데이터도 레벨에 저장되지 않는다(저장이 Warning을 남긴다 — `WarnExpandedLevelComponentData`). 지형 Actor는 레벨에 직접 놓는다.
 - Sandbox 장면은 두 가지다. 렌더러 장면 TR(desc를 직접 넣음)은 그대로 두고, World 장면은 `CreateTerrain`으로 만든 지형을 병합·렌더 자료 처리까지 거쳐 그린다. 같은 높이면 두 장면의 깊이가 같아야 한다.
   - World 장면은 편집 데이터와 TerrainTools(Developer)가 있어야 하므로 `SandboxSource`(같은 소스를 에디터 데이터로 빌드하는 Program 타깃)에서만 돈다. Game 타깃 `Sandbox`는 그 장면을 NOT RUN으로 알린다(쿠킹 게임의 렌더 자료는 TN12다).
-- 이음매 시험은 이웃 component `forcedLod` 0과 2에서 경계 틈 픽셀 0이다(렌더러 45.4절).
+  - **장면 TW(World 지형)의 구성.** self-test 장치마다 실행 넷과 그림 하나를 그린다. 실행마다 렌더러·연결·World를 새로 만들고 프레임 둘을 그려 둘째 프레임을 본다(시간에 기대지 않는다).
+    - World 쪽: 편집 World에 `RenderSceneSubsystem`·`TerrainWorldSubsystem`을 두고, `CreateTerrain` → `TerrainWorldMerge::Process` → `TerrainWorldRenderData::Process` → `World::Tick` → `RenderSceneConnection::BuildFrame` → 렌더러 순으로 간다. 렌더 자원은 엔진 기본 머티리얼만 답하는 시험 구현이다.
+    - 직접 쪽: 장면 TR과 같은 높이 식·`TerrainRenderDesc`를 packet에 바로 넣는다. 높이 식·heightmap·desc 만들기는 두 장면이 나눠 쓰는 파일로 옮긴다.
+    - (a) 깊이 비교: 두 쪽 모두 `forcedLod` 0, 같은 카메라다. 깊이 byte가 같고(D24면 깊이 24 bit), 지형 픽셀이 하한 이상이다. 법선과 거친 mip을 만드는 식이 서로 달라 색은 비교하지 않는다.
+    - (b) 이음매: 비스듬히 내려다보는 카메라로 화면을 지형으로 채우고 component `forcedLod`를 0과 2로 엇갈려 둔다. 깊이가 지우기 값인 픽셀이 0이고, 그린 LOD에 0과 2가 모두 있다.
+    - (c) 음성 대조: 직접 쪽 component마다 `lodGroupKey`를 다르게 둔다(이웃 LOD를 모른다). 같은 카메라에서 지우기 값 픽셀이 0보다 많아야 한다. (b)가 틈을 볼 수 있음을 확인하는 것이다.
+    - 네 실행 모두 둘째 프레임의 지형 그리기에 검정 fallback heightmap이 없다.
+    - 그림: 63 quad component 4 × 4 지형에 해·하늘 대기·실시간 capture sky light를 놓은 World를 그려 `TerrainWorld_<장치>.png`로 쿠킹 루트 옆(`HdriSky.png`와 같은 곳)에 쓴다. 사람이 볼 화면이고, 시험은 지형 픽셀이 단색이 아닌지만 본다.
+- 이음매 시험은 이웃 component `forcedLod` 0과 2에서 경계 틈 픽셀 0이다(렌더러 45.4절). 장면 TW의 (b)·(c)가 이것이다.
 
 #### 3.10.5 시험
 

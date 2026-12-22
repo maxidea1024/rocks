@@ -2,7 +2,6 @@
 
 #include <AssetRuntime/OutermostPackage.h>
 #include <Core/Move.h>
-#include <Core/Text/StringBuilder.h>
 #include <Object/ObjectRegistry.h>
 #include <StaticLighting/LevelLightingData.generated.h>
 #include <StaticLighting/LevelLightingData.h>
@@ -17,9 +16,6 @@ using static_lighting_cook::AtlasSlot;
 using static_lighting_cook::AtlasSlotRole;
 using static_lighting_cook::LightmapAtlasSlotCount;
 using static_lighting_cook::RoleTagKey;
-
-// AssetId 표준 문자열(Guid 36자)을 담는 칸이다.
-constexpr usize LightingTagIdTextBytes = 40;
 
 // index번 atlas의 텍스처 handle 넷이다(칸 번호 순). atlas가 없으면 found가 거짓이다.
 struct LightingAtlasHandles {
@@ -71,13 +67,7 @@ Result<void> AddLightingTextureTag(const AssetTypeHookContext& context, AssetTag
         return Result<void>::Success();
     }
 
-    char storage[LightingTagIdTextBytes];
-    FixedStringBuilder text{Span<char>(storage)};
-    if (auto formatted = text.TryAppendFormat("{}", id.Value()); !formatted) {
-        return formatted;
-    }
-
-    return sink.Add(key, text.View());
+    return sink.AddAsset(key, id.Value());
 }
 
 Result<void> LevelLightingDataTags(const AssetTypeHookContext& context,

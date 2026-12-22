@@ -14,6 +14,7 @@
 #include <PrefabEditor/PrefabPlacementTypes.h>
 #include <SoundGraph/SoundGraphAssetHooks.h>
 #include <StaticLightingCook/LightingDataTags.h>
+#include <TerrainTools/World/TerrainLevelTags.h>
 #include <TextureTools/TextureImport.h>
 
 // 제품 에셋 타입 hook 묶음이다(Docs/Design/RocksStrata 22장 STD42 — Programs/Commandlet에서 옮김).
@@ -114,7 +115,13 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
         return Result<void>::Failure(types.Error());
     }
 
-    return tokens.TryPushBack(Move(types.Value()));
+    if (auto pushed = tokens.TryPushBack(Move(types.Value())); !pushed) {
+        return pushed;
+    }
+
+    // 레벨 저장의 지형 머티리얼 태그(머티리얼 쿠킹의 지형 정점 입력 —
+    // Docs/Design/Terrain 3.10.4절).
+    return RegisterTerrainLevelTags(table, tokens);
 }
 
 } // namespace rocks

@@ -36,6 +36,8 @@ using Rocks.Build.Rules;
 // packages that the source cooks on demand instead of a cook on disk (Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md section 39.3 item 3).
 // The source loads the cook modules, which read EditorOnly data, so only the SandboxSource module (the same sources, built by the Program target
 // SandboxSource with editor data — STD217) has it; the Game target Sandbox has no editor data and rejects the option.
+// Terrain and TerrainTools: the renderer self-test scene TW creates a terrain in an editor World and draws it (Docs/Design/Terrain section 3.10.4);
+// creating and merging a terrain needs editor data, so only SandboxSource has it.
 public sealed class SandboxProgram : ModuleRules
 {
     public override NativeModuleInput Configure(BuildContext context)
@@ -95,7 +97,7 @@ public sealed class SandboxProgram : ModuleRules
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),
                 .. (traceAnalysis ? ["TraceAnalysis"] : Array.Empty<string>()),
                 .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>()),
-                .. (editorSource ? ["EditorAssetSourceHost"] : Array.Empty<string>())]
+                .. (editorSource ? ["EditorAssetSourceHost", "Material", "Terrain", "TerrainTools", "World"] : Array.Empty<string>())]
         };
     }
 }

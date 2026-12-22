@@ -119,6 +119,16 @@ Result<void> LevelTags(const AssetTypeHookContext& context, AssetTagSink& sink) 
             return added;
         }
     }
+
+    for (const LevelNodeTag& tag : value.Value()->nodeTags) {
+        // 에셋 값은 sink가 묶음 복제의 사본 id로 바꾼다.
+        const Result<void> added = tag.asset.asset.IsNull()
+                                       ? sink.Add(tag.key.View(), tag.value.View())
+                                       : sink.AddAsset(tag.key.View(), tag.asset.asset);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
 #endif
 
     return Result<void>::Success();

@@ -899,10 +899,12 @@ private:
                                AssetDiagnostic& diagnostic) noexcept;
     // 대표 에셋 타입 hook의 Tags·Build 의존과 importOwner를 plan에 모은다(asset은 저장할 id — hook
     // 문맥에 준다). Tags에는 bundle 태그(A4e2b)와, importRecord(이번에 쓸 기록 byte — self =
-    // asset)가 소유 기록이면 그 임포터 태그(A2f3a)도 더한다.
+    // asset)가 소유 기록이면 그 임포터 태그(A2f3a)도 더한다. 에셋 id 값 태그는 info.id를 asset으로,
+    // remap(복제 쓰기의 참조 바꾸기 표 — 복제가 아니면 비운다)의 id를 사본 id로 바꾼다.
     Result<void> PlanHookOutputs(const EditorPackageInfo& info, AssetId asset,
                                  Span<const PackageDependencyEntry> importOwner,
-                                 Span<const uint8> importRecord, SavePlan& plan,
+                                 Span<const uint8> importRecord,
+                                 Span<const PackageAssetRemap> remap, SavePlan& plan,
                                  AssetDiagnostic& diagnostic) noexcept;
     // 저장·사본 공용 쓰기 옵션(종류·codec·엔진 버전·bulk source·Tags·추가 의존·ImportRecord)을
     // 채운다.

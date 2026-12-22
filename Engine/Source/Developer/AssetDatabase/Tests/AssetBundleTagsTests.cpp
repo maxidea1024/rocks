@@ -214,6 +214,24 @@ TEST(AssetBundleTags_EffectiveBundles) {
     CHECK(emptied.Tags().Size() == 10);
 }
 
+// 묶음 복제 문맥의 sink는 함께 복사한 구성원을 사본 id로 낸다(7.1절 26 A2k). 표에 없는 구성원은
+// 그대로다.
+TEST(AssetBundleTags_RemapsGroupCopies) {
+    constexpr uint64 SceneId = 1;
+    constexpr uint64 SceneCopyId = 41;
+    constexpr uint64 PortraitCopyId = 42;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    BundleScene scene(env);
+    REQUIRE(scene.ready);
+    const PackageAssetRemap remap[] = {{FixedId(PortraitId), FixedId(PortraitCopyId)}};
+    AssetTagSink sink(env.allocator, FixedId(SceneId), FixedId(SceneCopyId), remap);
+    REQUIRE(scene.Collect(env.allocator, sink));
+    CHECK(HasTag(sink, "UI", PortraitCopyId) && HasTag(sink, "Game", PortraitCopyId));
+    CHECK(!HasMember(sink, PortraitId));
+    CHECK(HasTag(sink, "Game", LevelA) && HasTag(sink, "Game", LevelB));
+}
+
 // null 참조는 태그가 없고, 교집합이 비면 태그가 없다(icon을 비우고 바깥 slot 목록과 겹치지 않는
 // 경우는 fixture로 만들 수 없어 extra 내용의 any를 null로 둔다). bundle 대상이 없는 타입(TestAsset
 // — 목록도 InstancedStruct도 없다)은 순회하지 않는다.
