@@ -112,12 +112,12 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       localToWorld_(allocator), previousLocalToWorld_(allocator), actorWorldPosition_(allocator),
       flags_(allocator), wireframeColor_(allocator), maxDrawDistance_(allocator),
       worldBounds_(allocator), negativeDeterminant_(allocator), dirtyFrame_(allocator),
-      shapeFrame_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
-      rows_(allocator), kind_(allocator), skins_(allocator), cloths_(allocator),
-      clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
-      removedRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
-      lights_(allocator), captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
-      heterogeneousVolumes_(allocator), terrains_(allocator) {
+      shapeFrame_(allocator), materialRevision_(allocator), transformFrame_(allocator),
+      teleportFrame_(allocator), rows_(allocator), kind_(allocator), skins_(allocator),
+      cloths_(allocator), clothScratchEntries_(allocator), clothScratchValues_(allocator),
+      dirtyRows_(allocator), removedRows_(allocator), movedThisFrame_(allocator),
+      movedLastFrame_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
+      localFogVolumes_(allocator), heterogeneousVolumes_(allocator), terrains_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -174,6 +174,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(negativeDeterminant_, rows);
     ensure(dirtyFrame_, rows);
     ensure(shapeFrame_, rows);
+    ensure(materialRevision_, rows);
     ensure(transformFrame_, rows);
     ensure(teleportFrame_, rows);
     ensure(rows_, rows);
@@ -201,6 +202,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(negativeDeterminant_, rows);
     ResizeReserved(dirtyFrame_, rows);
     ResizeReserved(shapeFrame_, rows);
+    ResizeReserved(materialRevision_, rows);
     ResizeReserved(transformFrame_, rows);
     ResizeReserved(teleportFrame_, rows);
     ResizeReserved(kind_, rows);
@@ -616,43 +618,41 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
     return Result<void>::Success();
 }
 
-void RenderScene::RebuildRowsUsing(Span<const RenderMaterialId> changed,
-                                   const RenderMaterialTable& materials) noexcept {
-    if (changed.IsEmpty() && !materials.ContextChanged()) {
-        return;
-    }
-
+void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials) noexcept {
     // 판정 문맥이 바뀌면 모든 행이다(23.6절 — 머티리얼 없는 section의 Wait·MissingDefault).
-    if (materials.ContextChanged()) {
-        for (uint32 row = 0; row < alive_.Size(); ++row) {
-            if (alive_[row]) {
-                RebuildDrawItems(row, materials);
-            }
-        }
-
+    const bool all = materials.ContextChanged();
+    if (materials.Changed().IsEmpty() && !all) {
         return;
     }
 
+    // Skip·머티리얼 없음 section은 엔진 기본 머티리얼을 쓴다(23.6절).
+    const RenderMaterialChange defaultChange = materials.ChangeOf(materials.EngineDefault());
     for (uint32 row = 0; row < alive_.Size(); ++row) {
         if (!alive_[row]) {
             continue;
         }
 
-        // Skip·머티리얼 없음 section은 엔진 기본 머티리얼을 쓴다(23.6절).
-        const RenderMaterialId engineDefault = materials.EngineDefault();
-        bool uses = false;
+        RenderMaterialChange change =
+            all ? RenderMaterialChange::Structure : RenderMaterialChange::None;
         const RowSections& sections = rows_[row];
-        for (usize section = 0; section < sections.materials.Size(); ++section) {
-            const RenderMaterialId material = sections.materials[section];
-            const bool substituted =
-                sections.states[section].verdict == RenderMaterialVerdict::Skip;
-            for (const RenderMaterialId entry : changed) {
-                uses = uses || (!material.IsNull() && material == entry) ||
-                       (substituted && !engineDefault.IsNull() && engineDefault == entry);
-            }
+        for (usize section = 0;
+             change != RenderMaterialChange::Structure && section < sections.materials.Size();
+             ++section) {
+            const RenderMaterialChange own = materials.ChangeOf(sections.materials[section]);
+            const RenderMaterialChange substitute =
+                sections.states[section].verdict == RenderMaterialVerdict::Skip
+                    ? defaultChange
+                    : RenderMaterialChange::None;
+            const RenderMaterialChange larger = own > substitute ? own : substitute;
+            change = larger > change ? larger : change;
         }
 
-        if (uses) {
+        if (change == RenderMaterialChange::None) {
+            continue;
+        }
+
+        ++materialRevision_[row];
+        if (change == RenderMaterialChange::Structure) {
             RebuildDrawItems(row, materials);
         }
     }

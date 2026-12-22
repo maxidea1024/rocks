@@ -113,7 +113,7 @@
     - 묶음 판정 hook은 `MaterialBundlePasses(project, bundle, StaticMesh, traits)`다.
     - 텍스처 상태·크기 hook은 handle 표(`RenderTextureRef` slot)에서 읽는다.
     - `Close`가 문맥을 뗀다.
-  - **머티리얼 GPU 자원.** `Draw` 판정인 머티리얼마다 처음 그릴 때 만들고, 머티리얼 revision이 바뀌면 다시 만든다. revision은 판정·렌더 상태·상수가 바뀔 때와 **텍스처만 바꾼 갱신**(`RenderMaterialUpdate::textures`가 다름) 때 오른다(개정 35 — 올리지 않으면 GPU 자원이 옛 텍스처를 계속 묶는다, RS0b3c 리뷰에서 발견). 머티리얼이 표에서 빠지면 Retire한다.
+  - **머티리얼 GPU 자원.** `Draw` 판정인 머티리얼마다 처음 그릴 때 만들고, 머티리얼 revision이 바뀌면 다시 만든다(개정 640부터 구조가 같으면 상수·묶기만 바꾼다 — 45.2.11). revision은 판정·렌더 상태·상수가 바뀔 때와 **텍스처만 바꾼 갱신**(`RenderMaterialUpdate::textures`가 다름) 때 오른다(개정 35 — 올리지 않으면 GPU 자원이 옛 텍스처를 계속 묶는다, RS0b3c 리뷰에서 발견). 머티리얼이 표에서 빠지면 Retire한다.
     - 상수 버퍼: `ConstantBufferLifetime::MultiFrame`, `constants` float 수를 16 byte로 올린 크기. 상수가 없으면 만들지 않는다.
     - pass마다(base pass, 필요하면 머티리얼 depth) 묶음 항목 VS·PS와 그 binding layout에서 찾은 자리를 둔다.
       - `MaterialConstants`(단계마다 `FindConstantBufferSlot`).
@@ -162,7 +162,7 @@
     | 없음(null·표에 없음) 또는 `Skip` | `Draw` | `EngineDefault` |
     | 〃 | `Wait` | `Wait` |
     | 〃 | 없음 또는 `Skip` | 문맥 없으면 `Wait`, 있으면 `MissingDefault` |
-  - `SceneChangeList::engineDefaultMaterial`(null이면 그대로): 같은 packet의 머티리얼 추가 뒤 `RenderMaterialTable::SetEngineDefault`가 받는다. 표가 사용자 하나를 잡아 그 머티리얼은 지워지지 않는다(바꾸면 옛 것의 사용자를 놓는다). 살아 있지 않은 id는 계약 위반(Log Error, 그대로)이다. 바꾸면 그 id를 바뀐 목록에 넣어 `Skip` section이 있는 행을 다시 만든다. 기본 머티리얼의 판정이 바뀔 때도 같다(`RebuildRowsUsing`이 기본 머티리얼 id를 `Skip` section의 사용으로 본다).
+  - `SceneChangeList::engineDefaultMaterial`(null이면 그대로): 같은 packet의 머티리얼 추가 뒤 `RenderMaterialTable::SetEngineDefault`가 받는다. 표가 사용자 하나를 잡아 그 머티리얼은 지워지지 않는다(바꾸면 옛 것의 사용자를 놓는다). 살아 있지 않은 id는 계약 위반(Log Error, 그대로)이다. 바꾸면 그 id를 바뀐 목록에 넣어 `Skip` section이 있는 행을 다시 만든다. 기본 머티리얼의 판정이 바뀔 때도 같다(`ApplyMaterialChanges`가 기본 머티리얼 id를 `Skip` section의 사용으로 본다).
   - `RenderScene` section 상태는 section 머티리얼 자신의 판정·원인에 `choice`를 더한다. 대체한 section의 그리기 항목은 기본 머티리얼 id로 만들고 컬·material depth 여부도 기본 머티리얼 것이다. 상태가 바뀔 때 `EngineDefault`는 Warning("drawn with the engine default material"), `MissingDefault`는 Error 로그다. 장면은 `MissingDefault` section 수를 센다.
   - 리뷰 반영(개정 38): 판정 문맥을 붙이거나 떼면(`SetContext`) 다음 적용에서 모든 장면의 모든 행을 다시 만든다(문맥 유무가 머티리얼 없는 section의 `Wait`·`MissingDefault`를 가른다 — 빠지면 Fatal 검출이 조용히 빠진다). 기본 머티리얼은 교체만 있고 해제는 없다(렌더러 전역 — 월드를 내려도 남고 표와 함께 사라진다). 게임 lane은 기본 머티리얼을 **어느 장면이든 렌더러에 처음 적용되는 packet**에 싣는다(렌더러 전역이라 다른 장면 packet에 실으면 앞 장면 적용이 Fatal). Project 셰이더 집합 교체(감시 재컴파일)는 아직 없다 — 생기면 새 집합을 모두 연 뒤 문맥을 바꿔 그 사이 기본 머티리얼이 `Incomplete`로 판정되지 않게 한다.
   - `Renderer::ApplyFrame`은 머티리얼 변경을 반영한 뒤 어느 장면이든 `MissingDefault` section이 있으면 `Log::Fatal`이다(쿠킹 완결 검사와 시작 gate를 지킨 게임에서는 일어나지 않는 계약 위반 — 21.4절). 판정 시험은 함수 단위로만 한다.

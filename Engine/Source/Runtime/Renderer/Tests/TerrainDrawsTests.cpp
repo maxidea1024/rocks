@@ -63,6 +63,7 @@ constexpr RenderMaterialId MaskedMaterialId{SlotHandle{2, 1}};
 constexpr RenderMaterialId TranslucentMaterialId{SlotHandle{3, 1}};
 constexpr RenderMaterialId VolumeMaterialId{SlotHandle{4, 1}};
 constexpr RenderMaterialId TextureMaterialId{SlotHandle{5, 1}};
+constexpr RenderMaterialId MaskedTextureMaterialId{SlotHandle{20, 1}};
 
 constexpr const char* VolumeTemplate =
     "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} is a Volume "
@@ -546,7 +547,13 @@ TEST(Renderer_TerrainViewDraws) {
 TEST(Renderer_TerrainShadowCasters) {
     DrawBench bench;
     REQUIRE(bench.ready);
-    const RenderMaterialId masked[1] = {MaskedMaterialId};
+    // 값(텍스처)을 바꿀 수 있는 마스크 머티리얼이다.
+    renderer_test::TestMaterialOptions options = DrawBench::MaskedOptions();
+    options.usesTexture = true;
+    const renderer_test::TestMaterial maskedTexture(bench.allocator, options);
+    REQUIRE(maskedTexture.ready &&
+            bench.materials.table.Add(MaskedTextureMaterialId, maskedTexture.Desc()));
+    const RenderMaterialId masked[1] = {MaskedTextureMaterialId};
     TerrainRenderDesc noShadow = TerrainAt(200.0);
     noShadow.castShadow = false;
     TerrainRenderDesc hidden = TerrainAt(400.0);
@@ -571,14 +578,33 @@ TEST(Renderer_TerrainShadowCasters) {
     REQUIRE(items.Size() == 2 && casters.Size() == 2);
     CHECK(SameItem(items[0], 0, MeshPass::ShadowDepth, {}, graphics::CullMode::Back) &&
           items[0].lod == 2);
-    CHECK(SameItem(items[1], 2, MeshPass::ShadowMaterial, MaskedMaterialId,
+    CHECK(SameItem(items[1], 2, MeshPass::ShadowMaterial, MaskedTextureMaterialId,
                    graphics::CullMode::Back));
     CHECK(casters[0].row == (render::TerrainShadowCasterRowBit | 0u) &&
           casters[1].row == (render::TerrainShadowCasterRowBit | 2u));
     CHECK(casters[1].shapeFrame == render::TerrainShadowShapeFrame(bench.table.Revision(2), 7, 2));
+    CHECK(casters[0].materialRevision ==
+              bench.materials.table.Find(renderer_test::DrawMaterialId)->shadowRevision &&
+          casters[1].materialRevision ==
+              bench.materials.table.Find(MaskedTextureMaterialId)->shadowRevision);
     CHECK(render::TerrainShadowShapeFrame(1, 7, 2) != render::TerrainShadowShapeFrame(1, 7, 3) &&
           render::TerrainShadowShapeFrame(1, 7, 2) != render::TerrainShadowShapeFrame(1, 8, 2) &&
           render::TerrainShadowShapeFrame(1, 7, 2) != render::TerrainShadowShapeFrame(2, 7, 2));
+
+    // 마스크 머티리얼의 값(텍스처)만 바꾸면 그 caster의 서명만 바뀐다(45.2.11절 TNR1c0).
+    const render::ShadowStaticCaster kept[] = {casters[0], casters[1]};
+    const render::RenderTextureRef swapped[] = {{SlotHandle{8, 1}}};
+    render::RenderMaterialUpdate values;
+    values.id = MaskedTextureMaterialId;
+    values.textures = swapped;
+    REQUIRE(bench.materials.table.Update(values));
+    items.Clear();
+    casters.Clear();
+    REQUIRE(render::AppendTerrainShadowDraws(bench.table, bench.materials.table, Cascade(1000.0),
+                                             block.View(), true, items, casters));
+    REQUIRE(casters.Size() == 2);
+    CHECK(casters[0] == kept[0]);
+    CHECK(casters[1].shapeFrame == kept[1].shapeFrame && !(casters[1] == kept[1]));
 
     // 나누지 않는 view는 서명이 없다.
     items.Clear();

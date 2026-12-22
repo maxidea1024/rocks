@@ -298,8 +298,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             }
 
             if (split) {
-                if (auto pushed = shadows_.staticCasters.TryPushBack(
-                        ShadowStaticCaster{row, scene.ShapeFrame(row)});
+                if (auto pushed = shadows_.staticCasters.TryPushBack(ShadowStaticCaster{
+                        row, scene.ShapeFrame(row), scene.MaterialRevision(row)});
                     !pushed) {
                     return pushed;
                 }
@@ -372,9 +372,9 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     // 주 view(capture가 아닌 첫 view)의 대기 광원 0 whole-scene 그림자(위 구름 불투명 그림자와 같은
     // 단)를 읽는다. UE는 이때 광원의 castShadowsOnClouds·sample_atmospheric_light_shadowmap을 보지
     // 않는다(CloudRC.bSkipAtmosphericLightShadowmap = !ShadowFromOpaque).
-    const bool captureOpaqueShadow =
-        hasDirectional && skyLight_.cloud && volumetricCloud_.skyCaptureShadowFromOpaque &&
-        cloudLight != nullptr && cloudLight == &lights.Desc(chosen);
+    const bool captureOpaqueShadow = hasDirectional && skyLight_.cloud &&
+                                     volumetricCloud_.skyCaptureShadowFromOpaque &&
+                                     cloudLight != nullptr && cloudLight == &lights.Desc(chosen);
     const ShadowViewSetup* captureShadowSetup = nullptr;
     for (usize viewIndex = 0; viewIndex < viewCount_; ++viewIndex) {
         RenderViewResult& result = views_[viewIndex];
@@ -427,8 +427,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                     cloudShadowAt = at;
                 }
 
-                if (captureOpaqueShadow && row == chosen &&
-                    setup.kind == ShadowViewKind::Cascade && setup.placed) {
+                if (captureOpaqueShadow && row == chosen && setup.kind == ShadowViewKind::Cascade &&
+                    setup.placed) {
                     captureFound = &setup;
                 }
 
@@ -478,9 +478,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                            skyLight_.cloudOpaqueShadowData);
         const ShadowDistanceFade fade = ComputeShadowDistanceFade(*cloudLight, shadowSettings_);
         for (SkyCloudCaptureFace& face : skyLight_.cloudFaces) {
-            face.cloudConstants.cloudOpaqueShadow =
-                shader::ShaderFloat4{0.0f, static_cast<float>(fade.scale),
-                                     static_cast<float>(fade.offset), 1.0f};
+            face.cloudConstants.cloudOpaqueShadow = shader::ShaderFloat4{
+                0.0f, static_cast<float>(fade.scale), static_cast<float>(fade.offset), 1.0f};
         }
 
         skyLight_.cloudOpaqueShadow = true;

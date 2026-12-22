@@ -140,7 +140,6 @@ Result<void> RendererGpu::PrepareShadowCache(RenderHandleTable& handles, RenderG
     }
 
     const uint64 budget = static_cast<uint64>(settings.wholeSceneCacheMb) * ShadowCacheBytesPerMib;
-    const uint64 materialRevision = renderer_->MaterialRevision();
     for (usize index = 0; index < viewCount; ++index) {
         const ShadowViewSetup& setup = frame.views[index];
         if (!setup.placed) {
@@ -173,7 +172,6 @@ Result<void> RendererGpu::PrepareShadowCache(RenderHandleTable& handles, RenderG
                 query.castersSame = entry.casters[caster] == casters[caster];
             }
 
-            query.materialRevisionSame = entry.materialRevision == materialRevision;
             const auto state = entry.depth.IsNull()
                                    ? Result<RenderResourceState>::Failure(ErrorCode::NotFound)
                                    : handles.State(entry.depth);
@@ -291,7 +289,6 @@ Result<void> RendererGpu::ExportShadowCacheEntry(RenderGraph& graph, SceneBuffer
     }
 
     entry.depth = exported.Value();
-    entry.materialRevision = renderer_->MaterialRevision();
     entry.complete = complete;
     return Result<void>::Success();
 }

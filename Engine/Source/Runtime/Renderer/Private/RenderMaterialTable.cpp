@@ -122,8 +122,8 @@ const char* SectionMaterialChoiceName(SectionMaterialChoice choice) noexcept {
 
 RenderMaterialTable::RenderMaterialTable(Allocator& allocator) noexcept
     : allocator_(&allocator), profileRows_(allocator), generations_(allocator), alive_(allocator),
-      users_(allocator), materials_(allocator), changed_(allocator), extents_(allocator),
-      workspace_(allocator) {
+      users_(allocator), materials_(allocator), changed_(allocator), changes_(allocator),
+      extents_(allocator), workspace_(allocator) {
 }
 
 void RenderMaterialTable::SetContext(const RendererMaterialContext* context) noexcept {
@@ -134,7 +134,7 @@ void RenderMaterialTable::SetContext(const RendererMaterialContext* context) noe
     contextChanged_ = true;
     for (uint32 row = 0; row < alive_.Size(); ++row) {
         if (alive_[row]) {
-            Evaluate(row);
+            Evaluate(row, EvaluateCause::Context);
         }
     }
 }
@@ -164,8 +164,13 @@ Result<void> RenderMaterialTable::Reserve(Span<const RenderMaterialAdd> adds) no
         return reserved;
     }
 
-    // 추가마다 바뀐 목록에 한 번 들어간다(판정은 추가 안에서 한 번만 넣는다).
-    if (auto reserved = changed_.TryEnsureCapacity(changed_.Size() + adds.Size()); !reserved) {
+    if (auto reserved = changes_.TryEnsureCapacity(rows); !reserved) {
+        return reserved;
+    }
+
+    // 바뀐 목록에는 행마다 한 번 들어간다(MarkChanged). 지운 뒤 같은 행을 다시 쓰면 옛 id를 새 id로
+    // 바꾼다. 그래서 행 수만큼이면 늘 충분하다.
+    if (auto reserved = changed_.TryEnsureCapacity(rows); !reserved) {
         return reserved;
     }
 
@@ -174,6 +179,7 @@ Result<void> RenderMaterialTable::Reserve(Span<const RenderMaterialAdd> adds) no
         (void)alive_.TryPushBack(false);
         (void)users_.TryPushBack(0);
         (void)materials_.TryEmplaceBack(*allocator_);
+        (void)changes_.TryPushBack(RenderMaterialChange::None);
     }
 
     return Result<void>::Success();
@@ -208,10 +214,6 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
 
     if (id.slot.generation <= generations_[row]) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
-    }
-
-    if (auto reserved = changed_.TryEnsureCapacity(changed_.Size() + 1); !reserved) {
-        return reserved;
     }
 
     // profile 표 용량을 텍스처 복사 전에 잡는다(Update와 같은 순서 — ReplaceProfiles는 이 용량이면
@@ -260,22 +262,17 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
     material.verdict = RenderMaterialVerdict::Wait;
     material.reason = RenderMaterialReason::NoContext;
     material.revision = 0;
+    material.structureRevision = 0;
+    material.shadowRevision = 0;
+    material.cookedDataValid = false;
     generations_[row] = id.slot.generation;
     alive_[row] = true;
     users_[row] = 0;
     ++liveCount_;
     Evaluate(row);
-    // 추가는 판정이 처음 상태(Wait·NoContext)와 같아도 바뀐 목록에 넣는다(장면이 처음 판정을
+    // 추가는 판정이 처음 상태(Wait·NoContext)와 같아도 바뀐 것으로 적는다(장면이 처음 판정을
     // 받는다).
-    bool listed = false;
-    for (const RenderMaterialId changed : changed_) {
-        listed = listed || changed == id;
-    }
-
-    if (!listed) {
-        (void)changed_.TryPushBack(id);
-    }
-
+    MarkChanged(row, RenderMaterialChange::Structure);
     return Result<void>::Success();
 }
 
@@ -285,7 +282,8 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
     }
 
     RenderMaterial& material = materials_[update.id.slot.index];
-    if (update.textures.Size() != material.referencedTextureCount ||
+    if (update.parameters.Size() != material.parameters.Size() ||
+        update.textures.Size() != material.referencedTextureCount ||
         update.subsurfaceProfiles.Size() != material.subsurfaceProfileCount ||
         update.sparseVolumeTextures.Size() != material.referencedSparseVolumeTextureCount) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -296,10 +294,6 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (auto reserved = changed_.TryEnsureCapacity(changed_.Size() + 1); !reserved) {
-        return reserved;
-    }
-
     // profile 표 용량을 먼저 잡는다(텍스처를 바꾼 뒤 실패하지 않게 — ReplaceProfiles는 이 용량이면
     // 할당하지 않는다).
     if (auto reserved =
@@ -308,8 +302,8 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
         return reserved;
     }
 
-    // 텍스처를 바꾸면 판정·상수가 같아도 revision을 올린다(렌더러 GPU 자원이 revision으로 다시
-    // 만든다 — 올리지 않으면 옛 텍스처를 계속 묶는다).
+    // 텍스처를 바꾸면 판정·상수가 같아도 revision을 올린다(렌더러가 revision으로 텍스처를 다시
+    // 묶는다 — 올리지 않으면 옛 텍스처를 계속 묶는다).
     bool texturesChanged = false;
     for (usize index = 0; index < update.textures.Size(); ++index) {
         texturesChanged = texturesChanged || !(material.textures[index] == update.textures[index]);
@@ -337,7 +331,8 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
     }
 
     material.parameters = update.parameters;
-    Evaluate(update.id.slot.index, texturesChanged);
+    Evaluate(update.id.slot.index,
+             texturesChanged ? EvaluateCause::Textures : EvaluateCause::Values);
     return Result<void>::Success();
 }
 
@@ -364,6 +359,7 @@ Result<void> RenderMaterialTable::Remove(RenderMaterialId id) noexcept {
     material.sparseVolumeTextures.Clear();
     material.referencedSparseVolumeTextureCount = 0;
     material.constants.Clear();
+    material.cookedDataValid = false;
     --liveCount_;
     return Result<void>::Success();
 }
@@ -389,26 +385,48 @@ Result<void> RenderMaterialTable::SetEngineDefault(RenderMaterialId id) noexcept
         return Result<void>::Success();
     }
 
-    if (auto reserved = changed_.TryEnsureCapacity(changed_.Size() + 1); !reserved) {
-        return reserved;
-    }
-
     AddUser(id);
     if (!engineDefault_.IsNull()) {
         RemoveUser(engineDefault_);
     }
 
     engineDefault_ = id;
-    bool listed = false;
-    for (const RenderMaterialId changed : changed_) {
-        listed = listed || changed == id;
-    }
-
-    if (!listed) {
-        (void)changed_.TryPushBack(id);
-    }
-
+    MarkChanged(id.slot.index, RenderMaterialChange::Structure);
     return Result<void>::Success();
+}
+
+void RenderMaterialTable::ClearChanged() noexcept {
+    for (const RenderMaterialId id : changed_) {
+        changes_[id.slot.index] = RenderMaterialChange::None;
+    }
+
+    changed_.Clear();
+    contextChanged_ = false;
+}
+
+void RenderMaterialTable::MarkChanged(uint32 row, RenderMaterialChange change) noexcept {
+    if (change == RenderMaterialChange::None) {
+        return;
+    }
+
+    const RenderMaterialId id{SlotHandle{row, generations_[row]}};
+    if (changes_[row] == RenderMaterialChange::None) {
+        (void)changed_.TryPushBack(id);
+        changes_[row] = change;
+        return;
+    }
+
+    // 지운 뒤 같은 행을 다시 쓴 경우 목록의 옛 id를 새 id로 바꾼다.
+    for (RenderMaterialId& entry : changed_) {
+        if (entry.slot.index == row) {
+            entry = id;
+            break;
+        }
+    }
+
+    if (static_cast<uint8>(change) > static_cast<uint8>(changes_[row])) {
+        changes_[row] = change;
+    }
 }
 
 void RenderMaterialTable::AddUser(RenderMaterialId id) noexcept {
@@ -515,38 +533,38 @@ void RenderMaterialTable::SetVerdict(uint32 row, RenderMaterialVerdict verdict,
     material.reason = reason;
 }
 
-void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
+void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
     RenderMaterial& material = materials_[row];
+    const material::MaterialArtifact* const oldArtifact = material.artifact;
     const RenderMaterialVerdict oldVerdict = material.verdict;
     const RenderMaterialReason oldReason = material.reason;
     const material::MaterialRenderState oldState = material.state;
-    const RenderMaterialId id{SlotHandle{row, generations_[row]}};
     // 상수가 바뀌었는지 보려고 옛 값을 잠시 둔다(작은 블록 — float4 몇 개).
     Array<float> oldConstants(*allocator_);
     const bool keptOld = static_cast<bool>(oldConstants.TryAppend(material.constants.View()));
 
     const auto finish = [&]() noexcept {
-        const bool changed = texturesChanged || material.verdict != oldVerdict ||
-                             material.reason != oldReason || !SameState(material.state, oldState) ||
-                             !keptOld ||
-                             !SameFloats(material.constants.View(), oldConstants.View());
-        if (!changed) {
+        const bool structure = cause == EvaluateCause::Context ||
+                               material.artifact != oldArtifact || material.verdict != oldVerdict ||
+                               material.reason != oldReason || !SameState(material.state, oldState);
+        const bool values = cause == EvaluateCause::Textures || !keptOld ||
+                            !SameFloats(material.constants.View(), oldConstants.View());
+        if (!structure && !values) {
             return;
         }
 
         ++material.revision;
-        bool listed = false;
-        for (const RenderMaterialId entry : changed_) {
-            listed = listed || entry == id;
+        if (structure) {
+            ++material.structureRevision;
+            material.shadowRevision = ++shadowRevisionCounter_;
+            MarkChanged(row, RenderMaterialChange::Structure);
+            return;
         }
 
-        // 바뀐 목록 용량이 없으면(할당 실패) 놓치지 않도록 크게 알린다 — 장면 항목이 옛 판정을
-        // 쓴다.
-        if (!listed && !changed_.TryPushBack(id)) {
-            Log::Error(LogRenderer,
-                       "Render material {Index}:{Generation} changed but the change list could not "
-                       "grow; scene draw items keep the old verdict until the next change",
-                       row, generations_[row]);
+        // 값만 바뀌었다. 그림자 깊이를 이 머티리얼의 셰이더로 그릴 때만 장면이 본다.
+        if (ShadowDepthMaterialNeeded(material.traits)) {
+            material.shadowRevision = ++shadowRevisionCounter_;
+            MarkChanged(row, RenderMaterialChange::ShadowValues);
         }
     };
 
@@ -568,14 +586,22 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
         finish();
     };
 
-    // 쿠킹 데이터 전체를 한 번 검증한다(머티리얼 EC4c — 번호 필드를 믿기 전에).
-    if (!material::ValidateCookedMaterial(
-            material.parameters, material.artifacts, material.formatArtifacts,
-            material.referencedTextureCount, material.parameterCollectionCount,
-            material.subsurfaceProfileCount, material.referencedSparseVolumeTextureCount)) {
+    // 쿠킹 데이터 전체를 한 번 검증한다(머티리얼 EC4c — 번호 필드를 믿기 전에). 그 뒤 값 갱신은
+    // 파라미터 순서만 다시 본다(나머지 검증은 수에만 달렸고 Update가 파라미터 수를 확인한다).
+    if (material.cookedDataValid) {
+        if (!material::ValidateMaterialParameterTable(material.parameters)) {
+            fail("updated material parameters are out of order (ValidateMaterialParameterTable)");
+            return;
+        }
+    } else if (!material::ValidateCookedMaterial(
+                   material.parameters, material.artifacts, material.formatArtifacts,
+                   material.referencedTextureCount, material.parameterCollectionCount,
+                   material.subsurfaceProfileCount, material.referencedSparseVolumeTextureCount)) {
         fail("cooked material data is corrupt (ValidateCookedMaterial)");
         return;
     }
+
+    material.cookedDataValid = true;
 
     // (형식, 품질)이 같은 항목, 없으면 품질 None 항목이다(UI 렌더러와 같은 공유 규칙).
     const material::MaterialFormatArtifact* chosen = material::SelectMaterialArtifact(

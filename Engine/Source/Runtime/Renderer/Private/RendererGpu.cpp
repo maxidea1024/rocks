@@ -814,7 +814,9 @@ Result<void> RendererGpu::ReplaceEngineShaders(PipelineCache& cache, ShaderSet& 
     }
 
     for (UniquePtr<MaterialGpu>& material : materials_) {
-        RetireMaterial(Move(material));
+        if (material != nullptr) {
+            RetireMaterial(Move(material));
+        }
     }
 
     materials_.Clear();
@@ -1649,7 +1651,9 @@ Result<void> RendererGpu::ReplaceProjectShaders(PipelineCache& cache,
     }
 
     for (UniquePtr<MaterialGpu>& material : materials_) {
-        RetireMaterial(Move(material));
+        if (material != nullptr) {
+            RetireMaterial(Move(material));
+        }
     }
 
     materials_.Clear();
@@ -2445,7 +2449,9 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     temporalUpscalerAvailability_ = TemporalUpscalerAvailability{};
     temporalUpscalerRetired_.Clear();
     for (UniquePtr<MaterialGpu>& material : materials_) {
-        ReleaseMaterial(device, *material);
+        if (material != nullptr) {
+            ReleaseMaterial(device, *material);
+        }
     }
 
     materials_.Clear();
@@ -3999,12 +4005,12 @@ void RendererGpu::ReleaseMaterial(graphics::Device& device, MaterialGpu& materia
 void RendererGpu::RetireMaterial(UniquePtr<MaterialGpu>&& material) noexcept {
     // 호출자가 용량을 먼저 확보한다(retiringMaterials_.TryEnsureCapacity) — 실패하지 않는다.
     (void)retiringMaterials_.TryPushBack(
-        RetiringMaterial{Move(material), renderer_->FrameNumber()});
+        RetiringMaterial{Move(material), {}, renderer_->FrameNumber()});
 }
 
 void RendererGpu::RetireRemovedMaterials() noexcept {
-    for (usize index = materials_.Size(); index > 0; --index) {
-        if (renderer_->Materials().Find(materials_[index - 1]->id) != nullptr) {
+    for (UniquePtr<MaterialGpu>& material : materials_) {
+        if (material == nullptr || renderer_->Materials().Find(material->id) != nullptr) {
             continue;
         }
 
@@ -4014,8 +4020,8 @@ void RendererGpu::RetireRemovedMaterials() noexcept {
             return;
         }
 
-        RetireMaterial(Move(materials_[index - 1]));
-        (void)materials_.TryRemoveAtSwap(index - 1);
+        RetireMaterial(Move(material));
+        material.Reset();
     }
 }
 
@@ -4025,6 +4031,10 @@ void RendererGpu::FlushRetiringMaterials(graphics::Device& device, bool all) noe
         if (all || entry.frame < renderer_->FrameNumber()) {
             if (entry.state) {
                 ReleaseMaterial(device, *entry.state);
+            }
+
+            if (!entry.constants.IsNull()) {
+                device.Retire(entry.constants);
             }
 
             (void)retiringMaterials_.TryRemoveAtSwap(index - 1);
@@ -4039,23 +4049,52 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         return nullptr;
     }
 
-    usize row = materials_.Size();
-    for (usize index = 0; index < materials_.Size(); ++index) {
-        if (materials_[index]->id == id) {
-            row = index;
+    const usize row = id.slot.index;
+    const auto fail = [&id](const char* reason) noexcept -> MaterialGpu* {
+        Log::Error(LogRenderer,
+                   "Render material {Index}:{Generation} could not be prepared for drawing "
+                   "({Reason}); its sections are not drawn",
+                   id.slot.index, id.slot.generation, reason);
+        return nullptr;
+    };
+
+    MaterialGpu* const current =
+        row < materials_.Size() && materials_[row] != nullptr && materials_[row]->id == id
+            ? materials_[row].Get()
+            : nullptr;
+    if (current != nullptr && current->revision == found->revision) {
+        return current->ready ? current : nullptr;
+    }
+
+    // 구조가 같으면 연 셰이더를 그대로 두고 값만 바꾼다(45.2.11절 TNR1c0). 옛 상수 버퍼는 같은
+    // 그래프의 앞 장면 그리기가 가리킬 수 있어 놓을 목록에 둔다. 준비하지 못한 머티리얼은 까닭이
+    // 값이었을 수 있어 아래에서 처음부터 다시 만든다.
+    if (current != nullptr && current->ready &&
+        current->structureRevision == found->structureRevision) {
+        current->revision = found->revision;
+        ++materialValueUpdates_;
+        graphics::ConstantBufferHandle replaced;
+        const char* reason = retiringMaterials_.TryEnsureCapacity(retiringMaterials_.Size() + 1)
+                                 ? FillMaterialValues(device, *found, *current, replaced)
+                                 : "out of memory";
+        if (reason != nullptr) {
+            current->ready = false;
+            return fail(reason);
         }
+
+        if (!replaced.IsNull()) {
+            (void)retiringMaterials_.TryPushBack(
+                RetiringMaterial{{}, replaced, renderer_->FrameNumber()});
+        }
+
+        return current;
     }
 
-    if (row < materials_.Size() && materials_[row]->revision == found->revision) {
-        return materials_[row]->ready ? materials_[row].Get() : nullptr;
-    }
-
-    // revision이 바뀌면 옛 자원은 놓을 목록으로 옮기고(같은 그래프의 앞 장면 그리기가 가리킬 수
-    // 있다 — RetiringMaterial) 새 자원을 만든다.
+    // 구조가 바뀌었거나(또는 그 칸의 머티리얼이 다른 것이면) 옛 자원은 놓을 목록으로 옮기고(같은
+    // 그래프의 앞 장면 그리기가 가리킬 수 있다 — RetiringMaterial) 새 자원을 만든다.
     auto made = UniquePtr<MaterialGpu>::TryMake(*allocator_, *allocator_);
-    if (!made || (row == materials_.Size() && !materials_.TryEnsureCapacity(row + 1)) ||
-        (row < materials_.Size() &&
-         !retiringMaterials_.TryEnsureCapacity(retiringMaterials_.Size() + 1))) {
+    if (!made || (row >= materials_.Size() && !materials_.TryResize(row + 1)) ||
+        !retiringMaterials_.TryEnsureCapacity(retiringMaterials_.Size() + 1)) {
         if (!materialAllocationReported_) {
             Log::Error(LogRenderer,
                        "Render material {Index}:{Generation} GPU state could not be "
@@ -4068,25 +4107,19 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     }
 
     materialAllocationReported_ = false;
-    if (row < materials_.Size()) {
+    if (materials_[row] != nullptr) {
         RetireMaterial(Move(materials_[row]));
-        materials_[row] = Move(made.Value());
-    } else {
-        (void)materials_.TryPushBack(Move(made.Value()));
     }
+
+    materials_[row] = Move(made.Value());
+    ++materialBuilds_;
 
     MaterialGpu* entry = materials_[row].Get();
 
     // revision마다 한 번 시도한다(실패하면 다음 revision까지 그리지 않는다 — 로그 한 번).
     entry->id = id;
     entry->revision = found->revision;
-    const auto fail = [&id](const char* reason) noexcept -> MaterialGpu* {
-        Log::Error(LogRenderer,
-                   "Render material {Index}:{Generation} could not be prepared for drawing "
-                   "({Reason}); its sections are not drawn",
-                   id.slot.index, id.slot.generation, reason);
-        return nullptr;
-    };
+    entry->structureRevision = found->structureRevision;
 
     // view shading model mask(32.6.13절 RS9b2b)가 읽는다.
     entry->shadingModels = found->traits.shadingModels;
@@ -4495,50 +4528,66 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         entry->terrain = Move(terrain.Value());
     }
 
-    if (!entry->textures.TryResize(textureCount)) {
-        return fail("out of memory");
+    graphics::ConstantBufferHandle replaced;
+    if (const char* reason = FillMaterialValues(device, *found, *entry, replaced);
+        reason != nullptr) {
+        return fail(reason);
+    }
+
+    entry->ready = true;
+    return entry;
+}
+
+const char* RendererGpu::FillMaterialValues(graphics::Device& device,
+                                            const RenderMaterial& material, MaterialGpu& entry,
+                                            graphics::ConstantBufferHandle& replaced) noexcept {
+    const material::MaterialArtifact& artifact = *material.artifact;
+    const uint32 textureCount = static_cast<uint32>(artifact.textures.Size());
+    entry.sparseVolumeSlots.Clear();
+    if (!entry.textures.TryResize(textureCount)) {
+        return "out of memory";
     }
 
     for (uint32 slot = 0; slot < textureCount; ++slot) {
         const uint32 reference =
-            material::MaterialTextureReference(artifact, found->parameters, slot);
+            material::MaterialTextureReference(artifact, material.parameters, slot);
         // SVT slot은 텍스처 handle이 없고 SVT id를 둔다(48.10절 4 — null id는 없음 binding).
         if (artifact.textures[slot].kind == material::MaterialTextureKind::SparseVolumeTexture) {
             if (reference == material::NoMaterialReference ||
-                reference >= found->sparseVolumeTextures.Size()) {
-                return fail("a sparse volume texture slot has no reference");
+                reference >= material.sparseVolumeTextures.Size()) {
+                return "a sparse volume texture slot has no reference";
             }
 
-            entry->textures[slot] = RenderHandle{};
-            if (!entry->sparseVolumeSlots.TryPushBack(
-                    MaterialSparseVolumeSlot{slot, found->sparseVolumeTextures[reference]})) {
-                return fail("out of memory");
+            entry.textures[slot] = RenderHandle{};
+            if (!entry.sparseVolumeSlots.TryPushBack(
+                    MaterialSparseVolumeSlot{slot, material.sparseVolumeTextures[reference]})) {
+                return "out of memory";
             }
 
             continue;
         }
 
-        if (reference == material::NoMaterialReference || reference >= found->textures.Size()) {
-            return fail("a texture slot has no texture");
+        if (reference == material::NoMaterialReference || reference >= material.textures.Size()) {
+            return "a texture slot has no texture";
         }
 
-        entry->textures[slot] = RenderHandle{found->textures[reference].slot};
+        entry.textures[slot] = RenderHandle{material.textures[reference].slot};
     }
 
-    if (!found->constants.IsEmpty()) {
+    if (!material.constants.IsEmpty()) {
         auto buffer = device.CreateConstantBuffer(
             graphics::ConstantBufferLifetime::MultiFrame,
-            Span<const uint8>(reinterpret_cast<const uint8*>(found->constants.Data()),
-                              found->constants.Size() * sizeof(float)));
+            Span<const uint8>(reinterpret_cast<const uint8*>(material.constants.Data()),
+                              material.constants.Size() * sizeof(float)));
         if (!buffer) {
-            return fail("the material constant buffer could not be created");
+            return "the material constant buffer could not be created";
         }
 
-        entry->constants = buffer.Value();
+        replaced = entry.constants;
+        entry.constants = buffer.Value();
     }
 
-    entry->ready = true;
-    return entry;
+    return nullptr;
 }
 
 Result<RenderHandle> RendererGpu::DefaultStream(graphics::Device& device,

@@ -179,11 +179,14 @@ struct ShadowViewSetup {
     bool placed = false;
 };
 
-// 정적 그림자 시전 물체 하나다(43.5c절 BW3a — 행과 그 행의 RenderScene::ShapeFrame). 그림자 캐시가
-// 만들 때의 목록을 저장하고 다음 프레임 목록과 정확히 비교한다.
+// 정적 그림자 시전 물체 하나다(43.5c절 BW3a). 메시는 행과 그 행의 RenderScene::ShapeFrame·
+// MaterialRevision, 지형은 TerrainShadowCasterRowBit을 켠 행과 TerrainShadowShapeFrame·그리는
+// 머티리얼의 shadowRevision이다. 그림자 캐시가 만들 때의 목록을 저장하고 다음 프레임 목록과 정확히
+// 비교한다.
 struct ShadowStaticCaster {
     uint32 row = 0;
     uint64 shapeFrame = 0;
+    uint64 materialRevision = 0;
     bool operator==(const ShadowStaticCaster&) const noexcept = default;
 };
 
@@ -204,13 +207,12 @@ struct ShadowCacheQuery {
     // 그 종류의 캐시 설정(local은 cacheWholeScene, cascade는 csmCaching)이 켜졌는가다.
     bool enabled = false;
     // 이 키(종류, 광원 행, view, 단·면)의 항목이 있는가, 그 투영이 이번 투영과 호환인가
-    // (ShadowCacheProjectionCompatible)·완전히 같은가, 정적 시전 서명·머티리얼 revision이 같은가,
-    // 캐시 텍스처가 Ready인가다.
+    // (ShadowCacheProjectionCompatible)·완전히 같은가, 정적 시전 서명이 같은가, 캐시 텍스처가
+    // Ready인가다.
     bool entryExists = false;
     bool projectionCompatible = false;
     bool projectionSame = false;
     bool castersSame = false;
-    bool materialRevisionSame = false;
     bool textureReady = false;
     // 항목의 정적 pass가 서명의 caster를 모두 그렸는가다(45.2.10절 TNR1b3b2 —
     // ShadowCacheEntry::complete, 지형 heightmap Pending 등으로 덜 그렸으면 거짓). 거짓이면
@@ -223,7 +225,7 @@ struct ShadowCacheQuery {
 // 캐시 방식을 정한다(UE
 // ComputeWholeSceneShadowCacheModes·ComputeViewDependentWholeSceneShadowCacheModes). 끔이면
 // Uncached, 항목이 있는데 투영이 호환이 아니면 Uncached(호출자가 항목을 무효화해 다음 프레임에
-// Refresh), 항목이 있고 서명 셋이 같고 텍스처가 Ready이고 항목이 완전하면 Reuse, 아니면 예산 안이면
+// Refresh), 항목이 있고 서명 둘이 같고 텍스처가 Ready이고 항목이 완전하면 Reuse, 아니면 예산 안이면
 // Refresh(항목을 만들거나 다시 그림), 넘으면 Uncached다.
 ROCKS_RENDERER_API ShadowCacheMode ChooseShadowCacheMode(const ShadowCacheQuery& query) noexcept;
 

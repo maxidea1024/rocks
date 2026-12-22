@@ -41,7 +41,8 @@ ROCKS_RENDERER_API Result<uint32> AppendTerrainViewDraws(const RenderTerrainTabl
 // 칸이 있고 castShadow이며 ShadowCasterOverlaps(setup, bounds.origin, bounds.sphereRadius)인
 // 행이다(숨은 행도 — 메시처럼 visibleInMainPass를 보지 않는다). 항목은 ShadowDepthMaterialNeeded면
 // ShadowMaterial, 아니면 머티리얼 없는 ShadowDepth다. lodBlock은 그 그림자 view의 주 view 블록이다.
-// split이면 그린 caster마다 ShadowStaticCaster{TerrainShadowCasterRowBit | 행, shapeFrame}을
+// split이면 그린 caster마다 ShadowStaticCaster{TerrainShadowCasterRowBit | 행, shapeFrame,
+// 고른 머티리얼의 shadowRevision}을
 // staticCasters 끝에 붙인다(Wait로 뺀 행은 붙이지 않는다 — 준비되면 서명이 바뀌어 다시 그린다).
 // terrain.allow_shadows·VoxelSun 거르기는 부르는 쪽 몫이다. 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void>

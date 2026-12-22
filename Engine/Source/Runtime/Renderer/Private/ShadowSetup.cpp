@@ -801,8 +801,8 @@ ShadowCacheMode ChooseShadowCacheMode(const ShadowCacheQuery& query) noexcept {
         return ShadowCacheMode::Uncached;
     }
 
-    if (query.entryExists && query.projectionSame && query.castersSame &&
-        query.materialRevisionSame && query.textureReady && query.entryComplete) {
+    if (query.entryExists && query.projectionSame && query.castersSame && query.textureReady &&
+        query.entryComplete) {
         return ShadowCacheMode::Reuse;
     }
 

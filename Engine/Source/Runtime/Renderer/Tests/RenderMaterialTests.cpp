@@ -104,7 +104,7 @@ struct Bench {
         ++frame;
         const bool applied = scene.ApplyInstanceChanges(changes, meshes, materials, frame).IsOk() &&
                              gpu.Update(scene, meshes, frame).IsOk();
-        scene.RebuildRowsUsing(materials.Changed(), materials);
+        scene.ApplyMaterialChanges(materials);
         materials.ClearChanged();
         gpu.MarkUploaded();
         return applied;
@@ -860,6 +860,130 @@ TEST(RenderMaterial_TextureSwapBumpsRevision) {
     CHECK(row->revision > added);
     CHECK(row->textures[0] == swapped[0]);
     CHECK(row->verdict == RenderMaterialVerdict::Draw);
+}
+
+// 바뀜 나누기(45.2.11절 TNR1c0): 값만 바꾸면 structureRevision이 그대로다. 불투명 머티리얼의 값은
+// 장면이 보지 않고(Changed·shadowRevision 그대로), 마스크 머티리얼의 값은 쓰는 행의
+// MaterialRevision만 올린다. 구조(판정)가 바뀌면 둘 다 오른다. 값이 같은 갱신은 아무것도 올리지
+// 않는다.
+TEST(RenderMaterial_ValueChangesKeepStructure) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions textured;
+    textured.usesTexture = true;
+    renderer_test::TestMaterialOptions maskedOptions = textured;
+    maskedOptions.blendMode = BlendMode::Masked;
+    maskedOptions.usesOpacityMask = true;
+    renderer_test::TestMaterial opaque(bench.allocator, textured);
+    renderer_test::TestMaterial masked(bench.allocator, maskedOptions);
+    REQUIRE(bench.AddMaterial(Material(0), opaque));
+    REQUIRE(bench.AddMaterial(Material(1), masked));
+    CHECK(bench.materials.ChangeOf(Material(0)) == render::RenderMaterialChange::Structure);
+    const RenderMaterialId opaqueSections[] = {Material(0), Material(0)};
+    const RenderMaterialId maskedSections[] = {Material(0), Material(1)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(opaqueSections)},
+                                      {Instance(1), InstanceWith(maskedSections)}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.materials.Changed().IsEmpty());
+    CHECK(bench.materials.ChangeOf(Material(0)) == render::RenderMaterialChange::None);
+    const render::RenderMaterial& opaqueRow = *bench.materials.Find(Material(0));
+    const render::RenderMaterial& maskedRow = *bench.materials.Find(Material(1));
+    CHECK(opaqueRow.shadowRevision != maskedRow.shadowRevision);
+    const uint64 sceneOpaque = bench.scene.MaterialRevision(0);
+    const uint64 sceneMasked = bench.scene.MaterialRevision(1);
+
+    const render::RenderTextureRef swapped[] = {{SlotHandle{8, 1}}};
+    render::RenderMaterialUpdate update;
+    update.id = Material(0);
+    update.textures = swapped;
+    uint64 revision = opaqueRow.revision;
+    uint64 structure = opaqueRow.structureRevision;
+    uint64 shadow = opaqueRow.shadowRevision;
+    REQUIRE(bench.materials.Update(update));
+    CHECK(opaqueRow.revision > revision && opaqueRow.structureRevision == structure &&
+          opaqueRow.shadowRevision == shadow);
+    CHECK(bench.materials.Changed().IsEmpty());
+    REQUIRE(bench.Apply({}));
+    CHECK(bench.scene.MaterialRevision(0) == sceneOpaque &&
+          bench.scene.MaterialRevision(1) == sceneMasked);
+
+    update.id = Material(1);
+    revision = maskedRow.revision;
+    structure = maskedRow.structureRevision;
+    shadow = maskedRow.shadowRevision;
+    REQUIRE(bench.materials.Update(update));
+    CHECK(maskedRow.revision > revision && maskedRow.structureRevision == structure &&
+          maskedRow.shadowRevision > shadow);
+    CHECK(bench.materials.ChangeOf(Material(1)) == render::RenderMaterialChange::ShadowValues);
+    REQUIRE(bench.materials.Changed().Size() == 1);
+    REQUIRE(bench.Apply({}));
+    CHECK(bench.scene.MaterialRevision(0) == sceneOpaque);
+    CHECK(bench.scene.MaterialRevision(1) == sceneMasked + 1);
+
+    // 같은 값은 바뀜이 아니다.
+    shadow = maskedRow.shadowRevision;
+    REQUIRE(bench.materials.Update(update));
+    CHECK(maskedRow.shadowRevision == shadow && bench.materials.Changed().IsEmpty());
+
+    // 텍스처가 Pending인 채 바꾸면 판정이 Wait가 된다(구조). 값 변화 뒤 구조 변화는 Structure로
+    // 남고 목록에는 한 번만 있다.
+    const render::RenderTextureRef third[] = {{SlotHandle{9, 1}}};
+    update.textures = third;
+    REQUIRE(bench.materials.Update(update));
+    bench.context.texture = render::RenderResourceState::Pending;
+    update.textures = swapped;
+    structure = maskedRow.structureRevision;
+    REQUIRE(bench.materials.Update(update));
+    CHECK(maskedRow.verdict == RenderMaterialVerdict::Wait &&
+          maskedRow.structureRevision == structure + 1);
+    CHECK(bench.materials.ChangeOf(Material(1)) == render::RenderMaterialChange::Structure);
+    CHECK(bench.materials.Changed().Size() == 1);
+    REQUIRE(bench.Apply({}));
+    CHECK(bench.scene.SectionStates(1)[1].verdict == RenderMaterialVerdict::Wait);
+    CHECK(bench.scene.MaterialRevision(1) == sceneMasked + 2);
+    CHECK(bench.scene.MaterialRevision(0) == sceneOpaque);
+}
+
+// 판정 문맥을 다시 걸면 판정이 같아도 모든 머티리얼의 구조 번호와 모든 행의 번호가 오른다(셰이더
+// 집합이 바뀌었을 수 있다). 파라미터 수가 다른 갱신은 거부한다. 한 packet에서 지우고 같은 칸에
+// 다시 넣으면 목록에는 새 id만 있다.
+TEST(RenderMaterial_ContextAndSlotReuseMarkStructure) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterial material(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), material));
+    REQUIRE(bench.AddMaterial(Material(1), material));
+    const RenderMaterialId sections[] = {Material(0), Material(0)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
+    REQUIRE(bench.Add(adds));
+    const render::RenderMaterial& row = *bench.materials.Find(Material(0));
+    const uint64 structure = row.structureRevision;
+    const uint64 shadow = row.shadowRevision;
+    const uint64 scene = bench.scene.MaterialRevision(0);
+    bench.materials.SetContext(&bench.context.context);
+    CHECK(row.structureRevision == structure + 1 && row.shadowRevision > shadow);
+    REQUIRE(bench.Apply({}));
+    CHECK(bench.scene.MaterialRevision(0) == scene + 1);
+
+    Array<material::MaterialParameterInfo> parameters(bench.allocator);
+    REQUIRE(parameters.TryEmplaceBack(bench.allocator));
+    render::RenderMaterialUpdate wrong;
+    wrong.id = Material(0);
+    wrong.parameters = parameters.View();
+    CHECK(bench.materials.Update(wrong).Error() == ErrorCode::InvalidArgument);
+
+    const RenderMaterialId reused{SlotHandle{Material(1).slot.index, 2}};
+    REQUIRE(bench.materials.Remove(Material(1)));
+    REQUIRE(bench.AddMaterial(reused, material));
+    REQUIRE(bench.materials.Remove(reused));
+    const RenderMaterialId again{SlotHandle{Material(1).slot.index, 3}};
+    REQUIRE(bench.AddMaterial(again, material));
+    REQUIRE(bench.materials.Changed().Size() == 1);
+    CHECK(bench.materials.Changed()[0] == again);
+    CHECK(bench.materials.ChangeOf(reused) == render::RenderMaterialChange::None);
+    CHECK(bench.materials.ChangeOf(again) == render::RenderMaterialChange::Structure);
+    bench.materials.ClearChanged();
+    CHECK(bench.materials.ChangeOf(again) == render::RenderMaterialChange::None);
 }
 
 // 시험 13: 판정 문맥을 붙이면 머티리얼 없는 section이 Wait에서 MissingDefault로 바뀌고(리뷰 —

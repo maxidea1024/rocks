@@ -599,13 +599,9 @@ void Renderer::RemoveSubsurfaceProfiles(const SceneChangeList& changes) noexcept
 }
 
 void Renderer::ApplyMaterialChanges() noexcept {
-    // 머티리얼은 렌더러 전역이라 모든 장면의 행을 다시 만든다(이번 packet 장면만이 아니다).
-    if (!materials_.Changed().IsEmpty() || materials_.ContextChanged()) {
-        ++materialRevision_;
-    }
-
+    // 머티리얼은 렌더러 전역이라 모든 장면의 행에 옮긴다(이번 packet 장면만이 아니다).
     for (UniquePtr<RenderScene>& scene : scenes_) {
-        scene->RebuildRowsUsing(materials_.Changed(), materials_);
+        scene->ApplyMaterialChanges(materials_);
     }
 
     materials_.ClearChanged();

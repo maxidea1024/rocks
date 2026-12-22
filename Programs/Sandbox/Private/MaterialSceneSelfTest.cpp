@@ -2974,12 +2974,22 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                       "masked, WPO and PDO materials have material depth batches");
             }
 
+            const uint64 materialBuilds = gpu.MaterialBuildCount();
+            const uint64 materialValueUpdates = gpu.MaterialValueUpdateCount();
+
             ok = ok && renderer.ApplyFrame(packetB, frame).IsOk() &&
                  gpu.UploadScene(device, handles, idB).IsOk() &&
                  gpu.AddScenePasses(device, handles, graph, cache, idB, outputs, frameRetired)
                      .IsOk() &&
                  outputs.Size() == 3;
             Check(ok, "scene B applies and draws into the same graph");
+            if (ok && frame == swapFrame) {
+                // 텍스처만 바꾼 머티리얼은 셰이더를 다시 열지 않고 묶기만 바꾼다(45.2.11절 TNR1c0).
+                Check(gpu.MaterialBuildCount() == materialBuilds &&
+                          gpu.MaterialValueUpdateCount() == materialValueUpdates + 1,
+                      "a texture swap updates one material's values without rebuilding it");
+            }
+
             if (ok && frame == reflectionCaptureFrame) {
                 // 장면 B는 capture 하나를 이 프레임에 찍는다(packet view 1 + face view 6, 출력은
                 // packet view만).

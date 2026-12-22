@@ -119,7 +119,8 @@ Result<void> AppendTerrainShadowDraws(const RenderTerrainTable& table,
         if (split) {
             const ShadowStaticCaster caster{
                 TerrainShadowCasterRowBit | row,
-                TerrainShadowShapeFrame(table.Revision(row), desc.heightmapRevision, lod)};
+                TerrainShadowShapeFrame(table.Revision(row), desc.heightmapRevision, lod),
+                pick.material->shadowRevision};
             if (auto pushed = staticCasters.TryPushBack(caster); !pushed) {
                 return pushed;
             }

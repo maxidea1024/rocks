@@ -799,13 +799,6 @@ public:
         return pathTracingInvalidation_;
     }
 
-    // 머티리얼 revision이다(43.5c절 BW3a): 머티리얼 추가·갱신이나 판정 문맥 변경을 적용한
-    // packet마다 하나 오른다. 머티리얼 내용 변경은 행 변경 프레임을 바꾸지 않아 그림자 캐시가 함께
-    // 비교한다.
-    uint64 MaterialRevision() const noexcept {
-        return materialRevision_;
-    }
-
     // 그리지 않은 PathTracing view 수(누적 — path tracer가 없어 Unsupported, 35.2절 RS11b)다.
     uint64 UnsupportedViewCount() const noexcept {
         return unsupportedViews_;
@@ -1001,7 +994,6 @@ private:
     // 장면 무효화 값과 그리지 않은 PathTracing view 수, 그것을 알렸는가(Error 한 번)다(35.2절
     // RS11b).
     uint64 pathTracingInvalidation_ = 0;
-    uint64 materialRevision_ = 0;
     uint64 unsupportedViews_ = 0;
     bool pathTracingUnsupportedReported_ = false;
     // wireframe 채우기 능력과 그것이 없어 Wireframe view를 Lit으로 그린 것을 알렸는가(Error 한

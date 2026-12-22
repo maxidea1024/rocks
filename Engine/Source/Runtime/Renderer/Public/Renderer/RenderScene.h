@@ -89,10 +89,11 @@ public:
     Result<void> ApplyInstanceChanges(const SceneChangeList& changes, RenderMeshTable& meshes,
                                       RenderMaterialTable& materials, uint64 frame) noexcept;
 
-    // changed 머티리얼을 쓰는 살아 있는 행의 section 판정·그리기 항목을 다시 만든다(머티리얼
-    // 판정·렌더 상태가 바뀐 뒤 — 렌더러가 부른다).
-    void RebuildRowsUsing(Span<const RenderMaterialId> changed,
-                          const RenderMaterialTable& materials) noexcept;
+    // materials.Changed()를 쓰는 살아 있는 행에 머티리얼 변화를 옮긴다(렌더러가 부른다 — 45.2.11절
+    // TNR1c0). 구조가 바뀐 머티리얼을 쓰면 section 판정·그리기 항목을 다시 만들고
+    // MaterialRevision을 올린다. 그림자 깊이에 닿는 값만 바뀌었으면 MaterialRevision만 올린다. 판정
+    // 문맥이 바뀌었으면 모든 행을 다시 만든다.
+    void ApplyMaterialChanges(const RenderMaterialTable& materials) noexcept;
 
     // 모든 인스턴스를 지운다(메시·머티리얼 사용자 수를 내린다 — 장면을 버리기 전에 부른다). 제거 행
     // 목록은 지운 행이다.
@@ -229,6 +230,13 @@ public:
     // 않는다. 그림자 캐시의 정적 시전 서명이 쓴다(43.5c절 BW3a).
     uint64 ShapeFrame(uint32 row) const noexcept {
         return shapeFrame_[row];
+    }
+
+    // 행이 쓰는 머티리얼 때문에 그림자 깊이가 달라질 수 있을 때마다 오르는 번호다(45.2.11절 TNR1c0
+    // — ApplyMaterialChanges). 행을 다시 써도 되돌아가지 않는다. ShapeFrame과 함께 그림자 캐시의
+    // 정적 시전 서명이 쓴다.
+    uint64 MaterialRevision(uint32 row) const noexcept {
+        return materialRevision_[row];
     }
 
     // 행의 그리기 항목이다(Draw section마다 pass별 — section 순, 같은 section 안은 PositionDepth·
@@ -474,6 +482,7 @@ private:
     Array<bool> negativeDeterminant_;
     Array<uint64> dirtyFrame_;
     Array<uint64> shapeFrame_;
+    Array<uint64> materialRevision_;
     // 변환 갱신을 받은 마지막 프레임이다(같은 프레임 두 번째 갱신 구분, 직전 이동 목록 판정).
     Array<uint64> transformFrame_;
     // teleport 갱신을 받은 마지막 프레임이다(그 프레임 동안 이전 = 현재).

@@ -914,6 +914,16 @@ public:
         return lastFrameVolumetricFogHistoryViews_;
     }
 
+    // 머티리얼 GPU 자원을 새로 만든 횟수(셰이더 열기 포함)와 값(상수·텍스처 묶기)만 바꾼 횟수다
+    // (누적 — 45.2.11절 TNR1c0, 시험·진단).
+    uint64 MaterialBuildCount() const noexcept {
+        return materialBuilds_;
+    }
+
+    uint64 MaterialValueUpdateCount() const noexcept {
+        return materialValueUpdates_;
+    }
+
     // 마지막 AddScenePasses의 그림자 view(ShadowFrame::views 순)마다 캐시 방식이다(43.5c절 BW3a —
     // 시험·진단). 그림자를 그리지 않은 프레임은 비어 있다.
     Span<const ShadowCacheMode> LastFrameShadowCacheModes() const noexcept {
@@ -1196,7 +1206,7 @@ private:
 
     // whole-scene 그림자 캐시 항목 하나다(43.5c절 BW3a — UE FCachedShadowMapData): (광원 행, 면)의
     // 정적 깊이(타일 크기, atlas 형식 — export handle, 다시 그리는 중이면 null)와 만들 때의
-    // 투영·정적 시전 서명·머티리얼 revision, 마지막 사용 시각(초)이다.
+    // 투영·정적 시전 서명(머티리얼 변화 포함 — ShadowStaticCaster), 마지막 사용 시각(초)이다.
     struct ShadowCacheEntry {
         explicit ShadowCacheEntry(Allocator& allocator) noexcept : casters(allocator) {
         }
@@ -1204,7 +1214,6 @@ private:
         RenderHandle depth;
         ShadowViewSetup projection;
         Array<ShadowStaticCaster> casters;
-        uint64 materialRevision = 0;
         double lastUsedSeconds = 0.0;
         // 텍스처 byte 수(예산 계산)다.
         uint64 bytes = 0;
@@ -1760,7 +1769,10 @@ private:
         }
 
         RenderMaterialId id;
+        // 상수·텍스처 묶기를 만든 RenderMaterial::revision과 셰이더를 연 structureRevision이다
+        // (45.2.11절 TNR1c0 — 구조가 같으면 상수·텍스처만 바꾼다).
         uint64 revision = 0;
+        uint64 structureRevision = 0;
         // 자원·셰이더를 갖췄는가(아니면 그리지 않는다 — 실패는 revision마다 한 번 로그).
         bool ready = false;
         graphics::ConstantBufferHandle constants;
@@ -1939,9 +1951,10 @@ private:
     // 놓을 머티리얼 GPU 자원이다(revision이 바뀌었거나 테이블에서 빠졌다). 같은 lane 프레임의
     // 그래프에 그 자원을 가리키는 그리기가 기록됐을 수 있으므로(장면 여럿이 한 그래프 — 앞 장면
     // 기록 뒤 다음 장면 packet이 머티리얼을 바꿈) Renderer 프레임 번호가 넘어간 뒤에 놓는다(그
-    // 프레임 그래프는 이미 실행됐다).
+    // 프레임 그래프는 이미 실행됐다). 값만 바뀐 머티리얼은 state 없이 옛 상수 버퍼만 둔다.
     struct RetiringMaterial {
         UniquePtr<MaterialGpu> state;
+        graphics::ConstantBufferHandle constants;
         uint64 frame = 0;
     };
 
@@ -2007,6 +2020,11 @@ private:
                                          uint32 textureCount, MaterialPassShaders& out) noexcept;
     // 머티리얼의 GPU 자원이다(없거나 revision이 바뀌었으면 만든다). 만들지 못하면 null이다.
     MaterialGpu* PrepareMaterial(graphics::Device& device, RenderMaterialId id) noexcept;
+    // 머티리얼 값(텍스처 묶기·상수 버퍼)을 entry에 채운다. 실패하면 까닭(영어 — 로그)이고 상수
+    // 버퍼는 그대로다. 성공하면 nullptr이고 앞 상수 버퍼를 replaced에 돌려준다(없으면 null).
+    const char* FillMaterialValues(graphics::Device& device, const RenderMaterial& material,
+                                   MaterialGpu& entry,
+                                   graphics::ConstantBufferHandle& replaced) noexcept;
     // 머티리얼 그리기의 묶기 값을 그래프 arena에 만든다(23.5절): material의 텍스처를 import해
     // 처음 보는 것만 pass 접근에 SRV로 선언하고(declared에 더한다) shaders의 단계별 자리에 둔다.
     // 상수·공유 샘플러 자리도 shaders 값이다. 실패하면 failedStep에 단계 이름("texture import"·
@@ -2829,8 +2847,11 @@ private:
     Array<UniquePtr<SceneBuffers>> scenes_;
     Array<PipelineKey> pipelines_;
     Array<MeshState> meshStates_;
+    // RenderMaterialId.slot.index로 찾는다(쓴 적 없는 칸은 null — 45.2.11절 TNR1c0).
     Array<UniquePtr<MaterialGpu>> materials_;
     Array<RetiringMaterial> retiringMaterials_;
+    uint64 materialBuilds_ = 0;
+    uint64 materialValueUpdates_ = 0;
     // Warning을 남긴 실패 sprite 텍스처다(텍스처마다 한 번 — 39.5c절 RS13c).
     Array<RenderTextureRef> simpleSpriteFailedReports_;
     // 실패 로그를 한 번만 내는 마커다(성공하면 다시 낸다).

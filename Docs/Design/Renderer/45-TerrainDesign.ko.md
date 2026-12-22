@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 45. 지형 설계(2026-12-19, 개정 460·464·467·476·478·491·600)
+## 45. 지형 설계(2026-12-19, 개정 460·464·467·476·478·491·600·601·640)
 
 [지형](../Terrain/README.ko.md) 10.3절이 보낸 요청 TNR1(17.3절)과 머티리얼 사용 대상 요청 TNR4의 사용 대상 몫을 접수한 설계다. 설계 근거는 [지형 3장](../Terrain/03-Rendering.ko.md)이다(UE 식·배치 확인 — 3.1절). 구현은 지형 세션이 한다(사용자 결정 2026-12-17 — 막힌 요청은 지형 세션이 직접 구현한다). 렌더 세션 소관 파일(Renderer·RendererShaders·RenderData·WorldIntegration)을 고치므로, 바꾸는 곳은 이 장에 모두 적고 렌더 세션에 알린다. 개정 번호 454–459는 렌더 세션의 볼륨 구름 단계(44장 VC6d)가 쓰므로 이 장은 460부터 쓴다.
 
@@ -262,6 +262,20 @@
     - 시험 정정: Sandbox 장면 TR(`MaterialSceneTerrain.h` — 2×2 component, subsection 7칸 둘, view 셋 Forward+·Deferred·Wireframe, 그림자 directional, 캐시 켬·끔 run)이 프레임 여섯으로 본다: 상한 초과 둘(그리기 없음·캐시 Refresh), 상한 풀고 heightmap Pending 둘(fallback·Refresh·캐시 정적 pass에 지형), heightmap 이음(fallback 없음), 변경 없음(Reuse·그림자 지형 그리기 없음). 그리기 값은 행·record·LOD index 범위·블록 시작(view 번호 × LOD 칸 수)이고 진단 기록에 `lod`를 더한다. 두 run 화면이 같고(heightmap 이은 뒤) 지형 픽셀 하한이 있다. 샘플러 풀기는 화면 해시 대신 RecordingDevice 단위 시험(`Renderer_TerrainHeightmapUnbindClearsSlots` — 텍스처 자리 비움·샘플러 지움·마커 자리 건드리지 않음)으로 본다(화면 비교는 지형 그림자·조명이 메시 픽셀을 바꿔 원인을 가르지 못한다). capture 다시 찍기는 메시와 같은 `captureDrawsPending` 길이라 Sandbox에서 따로 보지 않는다.
     - 남은 몫: UE `ALandscapeProxy::bHoldout`(46장 holdout)에 대응하는 `TerrainRenderDesc` 칸이 없다 — 지형 그리기의 `alphaHoldout`은 거짓이다(TNR1d에 더한다).
 
+#### 45.2.11 TNR1c0 세부 — 머티리얼 바뀜 나누기(2026-12-22, 개정 640)
+
+지형 component마다 런타임 머티리얼 instance를 두면(지형 14.4) 값 갱신이 잦고 머티리얼이 수천 개다. 값 하나가 바뀔 때 드는 일을 그 머티리얼 몫으로 줄인다. 지형만의 길이 아니라 모든 머티리얼에 적용한다.
+
+- **번호 셋(`RenderMaterial`).**
+  - `revision`: 무엇이든 바뀌면 오른다. GPU 상수와 텍스처 묶기의 기준이다.
+  - `structureRevision`: artifact·판정·렌더 상태가 바뀔 때만 오른다. 셰이더를 다시 여는 기준이다. 판정 문맥을 다시 걸면 판정이 같아도 오른다(셰이더 집합이 바뀌었을 수 있다).
+  - `shadowRevision`: 그림자 깊이가 달라질 수 있는 변화의 번호다. 구조가 바뀌거나 `ShadowDepthMaterialNeeded`인 머티리얼(마스크·WPO 등)의 값이 바뀌면 테이블 전체 counter에서 새 번호를 받는다. 그래서 다른 머티리얼로 바꿔 골라도 번호가 겹치지 않는다.
+- **장면이 보는 목록.** `Changed()`에는 장면이 할 일이 있는 머티리얼만 있다. `ChangeOf(id)`가 `Structure`면 쓰는 행의 그리기 항목을 다시 만들고, `ShadowValues`면 행의 `RenderScene::MaterialRevision`만 올린다. 행마다 바뀐 목록을 도는 대신 번호로 바로 찾는다. `RebuildRowsUsing`은 `ApplyMaterialChanges`로 바꾸었다.
+- **그림자 캐시.** 렌더러 전역 머티리얼 revision을 없앴다. `ShadowStaticCaster`가 caster마다 `materialRevision`을 갖는다(메시는 행의 `MaterialRevision`, 지형은 그리는 머티리얼의 `shadowRevision`). 목록은 지금처럼 정확히 비교한다. 그 머티리얼로 그린 caster가 든 항목만 다시 그린다.
+- **GPU 자원.** `RendererGpu`는 머티리얼을 slot 번호로 찾는다. 구조가 같고 준비가 끝난 머티리얼은 상수 버퍼와 텍스처·SVT 묶기만 바꾼다. 옛 상수 버퍼는 `RetiringMaterial`에 두었다가 프레임이 넘어간 뒤 놓는다(장면 여럿이 한 그래프를 쓸 때 앞 장면이 가리킨다). 준비에 실패한 머티리얼은 다음 revision에서 처음부터 다시 만든다. "revision마다 한 번"이던 진단은 머티리얼을 새로 만들 때마다 한 번이다.
+- **검증.** 쿠킹 데이터 전체 검증은 추가 뒤 한 번이다. 값 갱신은 파라미터 순서만 다시 본다. 파라미터 수가 다른 갱신은 `InvalidArgument`다.
+- **weightmap 내용(지형 14.4의 `weightmapRevision` 대신).** 칸을 더하지 않는다. 지형 값 교체는 늘 행 revision을 올려 그림자 서명을 바꾼다. 그래서 WorldIntegration이 weightmap을 고칠 때, 고른 조합이 `ShadowDepthMaterialNeeded`인 component만 값을 다시 보내면 된다(TN5e2). 불투명 조합은 보내지 않아 그림자 캐시가 남는다.
+
 ### 45.3 나눔
 
 | 단계 | 내용 | 선행 |
@@ -275,6 +289,7 @@
 | TNR1b3b2 | 그리기 기록(45.2.10): heightmap 묶기·fallback, pass마다 지형 그리기, 그림자 캐시 다시 그림, capture 다시 찍기 | TNR1b3b1 |
 | TNR1b4 | 화면 확인: Sandbox 지형 장면과 형식 넷 이미지 해시, LOD 이음매(45.4 처음 두 줄 — 지형 TN4 완료 기준과 같다) | TNR1b3b, 지형 TN4 |
 | TNR4a | 머티리얼 사용 대상 `Terrain`의 쿠킹 유도(지형 전용 패키지 태그 `TerrainMaterial` — 머티리얼 8.4절·12.8절) — 끝(머티리얼 세션 f06f36464) | TNR1b |
+| TNR1c0 | 머티리얼 바뀜 나누기(45.2.11): 구조·값·그림자 번호, caster마다 머티리얼 번호, GPU 자원 slot 찾기와 값만 바꾸기 | TNR1b |
 | TNR1c | 레벨 패키지 하위 객체 머티리얼(지형 조합 instance)·런타임 동적 instance의 렌더 머티리얼 경로(`AssetId` 없는 머티리얼 — 45.2.1) | TNR1a, 지형 TN5 스펙 |
 | TNR1d | 후속 그리기(45.2.9): 투명·물·굴절·Volume 지형 머티리얼(지금은 Error 한 번·그리지 않음), HZB occlusion, VoxelConeTracing·VoxelSun 그림자·볼륨 안개 voxel화, custom depth(Rocks pass가 생길 때), holdout(UE `bHoldout` — `TerrainRenderDesc` 칸, 46장) | TNR1b3 |
 
@@ -301,3 +316,4 @@
 - **TNR1b3b2(2026-12-20, 개정 600).** 45.2.10절 구현 세부대로 구현했다. 새 파일: Renderer `RendererMeshDraw.h`(메시와 지형이 같이 쓰는 그리기 묶음), `RendererTerrainGpu.cpp`(묶기·그리기 기록), `TerrainDrawRecord.h`·`TerrainRecordFailure.h`. 시험: `TerrainGpuTests.cpp`, `ShadowSetupTests.cpp`(완전하지 않은 캐시 항목은 Refresh), Sandbox 장면 TR(`MaterialSceneTerrain.h/.cpp`).
 - **연결 번호와 늦은 연결(2026-12-22, 개정 601).** `RenderTerrainScene::ConnectionSerial`을 더하고, `AttachConnection`이 Actor마다 앞 64개 component만 다시 표시하던 제한을 없앴다(45.2.1). 모든 Render 상태 component에 적용된다. 시험: `RenderSceneTerrainTests.cpp`.
 - **TNR1b4(2026-12-22, 지형 개정 103).** Sandbox 장면 TW(`Programs/Sandbox/EditorSource` — 편집 데이터가 있는 `SandboxSource` 타깃)가 World에서 만든 지형을 그린다. 같은 값을 렌더러에 직접 넣은 지형과 깊이가 byte까지 같은지, LOD 0(화면 크기로 고름)과 강제 LOD 2 경계에 틈이 없는지, LOD 그룹을 나누면 같은 자리에 틈이 보이는지(틈 시험이 실제로 틈을 잡는지) 본다. 절차 지형은 장면 TR과 나눠 쓴다(`MaterialSceneTerrainContent.h`).
+- **TNR1c0(2026-12-22, 개정 640).** 45.2.11대로 구현했다(빌드·시험 전). 시험: `RenderMaterialTests.cpp`(값과 구조 나누기, 문맥·칸 재사용), `TerrainDrawsTests.cpp`(마스크 머티리얼 값만 바꾸면 그 caster만 서명이 바뀜), `ShadowSetupTests.cpp`. Sandbox 머티리얼 장면은 텍스처 교체 프레임에서 새로 만든 머티리얼 0, 값만 바꾼 머티리얼 1인지 본다(`RendererGpu::MaterialBuildCount`·`MaterialValueUpdateCount`).

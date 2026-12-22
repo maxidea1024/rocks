@@ -988,8 +988,7 @@ TEST(Renderer_FrameNumberIsLaneFrame) {
 }
 
 // 그림자 캐시의 정적·움직임 분류(43.5c절 BW3a — UE often moving)다: 플래그 없는 정적 메시만
-// 정적이고, RenderInstanceMovable과 skinned 인스턴스는 자주 움직이는 물체다. 머티리얼 revision은
-// 머티리얼을 바꾼 packet에서만 오른다.
+// 정적이고, RenderInstanceMovable과 skinned 인스턴스는 자주 움직이는 물체다.
 TEST(RenderScene_ShadowCasterOftenMoving) {
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
@@ -1008,9 +1007,7 @@ TEST(RenderScene_ShadowCasterOftenMoving) {
     RendererFramePacket added = Packet(SceneA);
     added.changes.meshAdds = meshAdds;
     added.changes.adds = adds;
-    const uint64 revision = renderer.MaterialRevision();
     REQUIRE(renderer.ApplyFrame(added, renderer.FrameNumber() + 1));
-    CHECK(renderer.MaterialRevision() == revision);
     const RenderScene* scene = renderer.FindScene(SceneA);
     REQUIRE(scene != nullptr);
     REQUIRE(scene->IsRowAlive(0) && scene->IsRowAlive(1) && scene->IsRowAlive(2));

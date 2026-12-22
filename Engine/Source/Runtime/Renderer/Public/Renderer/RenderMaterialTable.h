@@ -29,8 +29,11 @@
 //   - Wait: 자원 Pending(문맥 없음 포함 — 그리지 않고 대체하지 않는다).
 //
 // 판정 문맥(RendererMaterialContext)이 장치·셰이더 라이브러리에 닿는 부분을 hook으로 준다. 문맥을
-// 바꾸면 모든 머티리얼을 다시 판정한다. 판정·렌더 상태가 바뀐 머티리얼은 Changed()에
-// 남는다(렌더러가 쓰는 장면 행의 그리기 항목을 다시 만든다 — 다음 TakeChanged까지).
+// 바꾸면 모든 머티리얼을 다시 판정한다.
+//
+// 바뀜은 둘로 나눈다(45.2.11절 TNR1c0). 구조(artifact·판정·렌더 상태)가 바뀌면 GPU 자원을 새로
+// 만들고 쓰는 장면 행의 그리기 항목을 다시 만든다. 값(상수·텍스처)만 바뀌면 상수 버퍼와 텍스처
+// 묶기만 바꾼다. 장면이 봐야 하는 머티리얼만 Changed()에 남는다(다음 ClearChanged까지).
 //
 // 사용 예(렌더러 적용 중):
 //   if (auto added = materials.Add(change.id, change.desc); !added) { ... }
@@ -86,6 +89,17 @@ enum class SectionMaterialChoice : uint8 {
     Wait,
     // 대체가 필요한데 기본 머티리얼이 없거나 그릴 수 없다(계약 위반 — 렌더러가 Fatal).
     MissingDefault
+};
+
+// 마지막 ClearChanged 뒤 장면이 봐야 하는 머티리얼 변화다(45.2.11절 TNR1c0).
+enum class RenderMaterialChange : uint8 {
+    // 없다(그림자 깊이에 닿지 않는 값만 바뀐 것도 여기다).
+    None,
+    // 값만 바뀌었고 그 머티리얼의 그림자 깊이가 값에 달렸다(ShadowDepthMaterialNeeded). 쓰는 행의
+    // 그림자 서명만 바꾼다.
+    ShadowValues,
+    // 구조가 바뀌었다(추가·엔진 기본 지정 포함). 쓰는 행의 그리기 항목을 다시 만든다.
+    Structure
 };
 
 struct RenderMaterial;
@@ -159,8 +173,18 @@ struct RenderMaterial {
     Array<float> constants;
     RenderMaterialVerdict verdict = RenderMaterialVerdict::Wait;
     RenderMaterialReason reason = RenderMaterialReason::NoContext;
-    // 판정·렌더 상태·상수·텍스처가 바뀔 때마다 오른다(렌더러 GPU 자원이 이 값으로 다시 만든다).
+    // 판정·렌더 상태·상수·텍스처가 바뀔 때마다 오른다(렌더러가 GPU 상수·텍스처 묶기를 이 값으로
+    // 다시 만든다).
     uint64 revision = 0;
+    // artifact·판정·렌더 상태가 바뀔 때만 오른다(렌더러가 셰이더까지 다시 여는 기준 — 45.2.11절).
+    uint64 structureRevision = 0;
+    // 그림자 깊이가 달라질 수 있는 마지막 변화의 번호다(표 전체 counter — 머티리얼끼리 겹치지
+    // 않는다). 구조가 바뀌거나, ShadowDepthMaterialNeeded인 머티리얼의 값이 바뀌면 새 번호를
+    // 받는다.
+    uint64 shadowRevision = 0;
+    // 쿠킹 데이터 전체를 검증했는가다. 값 갱신은 파라미터 테이블만 다시 본다(artifacts·
+    // formatArtifacts와 수는 추가 때 값 그대로다).
+    bool cookedDataValid = false;
 };
 
 class ROCKS_RENDERER_API RenderMaterialTable {
@@ -249,9 +273,15 @@ public:
         return Find(engineDefault_);
     }
 
-    // 마지막 TakeChanged 뒤 판정·렌더 상태가 바뀐 머티리얼이다(추가 포함, 순서는 바뀐 순).
+    // 마지막 ClearChanged 뒤 장면이 봐야 하는 머티리얼이다(추가 포함, 순서는 처음 바뀐 순, 하나씩).
+    // 그림자 깊이에 닿지 않는 값만 바뀐 머티리얼은 없다.
     Span<const RenderMaterialId> Changed() const noexcept {
         return changed_.View();
+    }
+
+    // id가 마지막 ClearChanged 뒤 어떻게 바뀌었는가다(살아 있지 않거나 null이면 None).
+    RenderMaterialChange ChangeOf(RenderMaterialId id) const noexcept {
+        return IsLive(id) ? changes_[id.slot.index] : RenderMaterialChange::None;
     }
 
     // 마지막 ClearChanged 뒤 판정 문맥을 바꿨는가다(장면이 모든 행을 다시 만든다 — 문맥 유무가
@@ -260,17 +290,22 @@ public:
         return contextChanged_;
     }
 
-    void ClearChanged() noexcept {
-        changed_.Clear();
-        contextChanged_ = false;
-    }
+    void ClearChanged() noexcept;
 
 private:
     bool IsLive(RenderMaterialId id) const noexcept;
-    // 머티리얼 하나를 다시 판정한다(판정·렌더 상태·상수가 바뀌면 Changed에 넣는다).
-    // texturesChanged면 판정·상수가 같아도 revision을 올린다(텍스처 교체 — GPU 자원이 새 텍스처를
-    // 묶어야 한다).
-    void Evaluate(uint32 row, bool texturesChanged = false) noexcept;
+    // 다시 판정하는 까닭이다. Textures는 판정·상수가 같아도 값 변화로 본다(텍스처 교체 — GPU가 새
+    // 텍스처를 묶어야 한다). Context는 늘 구조 변화로 본다(셰이더 집합이 바뀌었을 수 있다).
+    enum class EvaluateCause : uint8 {
+        Values,
+        Textures,
+        Context
+    };
+    // 머티리얼 하나를 다시 판정하고 바뀜을 적는다.
+    void Evaluate(uint32 row, EvaluateCause cause = EvaluateCause::Values) noexcept;
+    // 장면이 볼 변화를 적는다(None이면 그대로, 이미 적은 것보다 큰 변화만 남긴다). 용량은 추가 때
+    // 행 수만큼 잡아 두어 실패하지 않는다.
+    void MarkChanged(uint32 row, RenderMaterialChange change) noexcept;
     void SetVerdict(uint32 row, RenderMaterialVerdict verdict,
                     RenderMaterialReason reason) noexcept;
     Result<void> CopyTextures(RenderMaterial& material,
@@ -299,6 +334,10 @@ private:
     Array<uint32> users_;
     Array<RenderMaterial> materials_;
     Array<RenderMaterialId> changed_;
+    // 행마다 마지막 ClearChanged 뒤 변화다(changed_와 같은 내용).
+    Array<RenderMaterialChange> changes_;
+    // RenderMaterial::shadowRevision이 받는 번호다.
+    uint64 shadowRevisionCounter_ = 0;
     Array<material::MaterialTextureExtent> extents_;
     material::MaterialConstantWorkspace workspace_;
     uint32 liveCount_ = 0;

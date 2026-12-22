@@ -645,7 +645,6 @@ TEST(ShadowSetup_ShadowCacheModeTable) {
     valid.projectionCompatible = true;
     valid.projectionSame = true;
     valid.castersSame = true;
-    valid.materialRevisionSame = true;
     valid.textureReady = true;
     valid.entryComplete = true;
     valid.withinBudget = true;
@@ -667,9 +666,9 @@ TEST(ShadowSetup_ShadowCacheModeTable) {
     // 항목 없음·서명 다름·텍스처 미준비·불완전 항목(45.2.10절 TNR1b3b2)은 예산 안이면 Refresh,
     // 넘으면 Uncached다.
     bool render::ShadowCacheQuery::* const breaks[] = {
-        &render::ShadowCacheQuery::entryExists,  &render::ShadowCacheQuery::projectionSame,
-        &render::ShadowCacheQuery::castersSame,  &render::ShadowCacheQuery::materialRevisionSame,
-        &render::ShadowCacheQuery::textureReady, &render::ShadowCacheQuery::entryComplete};
+        &render::ShadowCacheQuery::entryExists, &render::ShadowCacheQuery::projectionSame,
+        &render::ShadowCacheQuery::castersSame, &render::ShadowCacheQuery::textureReady,
+        &render::ShadowCacheQuery::entryComplete};
     for (bool render::ShadowCacheQuery::* const field : breaks) {
         query = valid;
         query.*field = false;
