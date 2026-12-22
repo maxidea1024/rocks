@@ -153,13 +153,17 @@ bool MeasureCell(ModuleLoader& modules, uint32 actors) noexcept {
     {
         // 리플렉션 타입은 모듈 로더가 등록한다(ModuleLoader 3.11절). 등록기는 레지스트리보다 먼저
         // 뗀다.
-        if (!modules.Load("LevelAssets")) {
+        const ModuleLoadReport loaded = modules.Load("LevelAssets");
+        if (!loaded.IsOk()) {
+            printf("cell module load failed: %s\n", loaded.message);
             return false;
         }
 
         TypeRegistry types(memory);
         ModuleTypeRegistrations registrations(types, memory);
-        if (!modules.AttachTypeRegistrar(registrations)) {
+        const ModuleLoadReport attached = modules.AttachTypeRegistrar(registrations);
+        if (!attached.IsOk()) {
+            printf("cell type registration failed: %s\n", attached.message);
             return false;
         }
 
