@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 190(2026-12-22): 3.60.5절 AU10h2 구현 세부 — `EditorPackageSet::References`(하드로 닿는 패키지, 저장하지 않은 편집 포함), 다시 쓰기 판정은 콘텐츠 해시 대신 색인의 파일 지문, `ShellExtensions::EngineContext`(미리듣기 `Engine`이 빌리는 셸 설정·태그 사전)
 - 개정 189(2026-12-22): 3.60.4a절 AU10h1b 구현과 리뷰 반영 — 인스턴스 `Reset`도 청크를 놓음, `CancelPrefetch`는 미리 읽기만 놓음, `Release` 계약에 `Pending` 추가, 기다리는 읽기가 없으면 디코드 스레드를 깨우지 않음, 종료·loop·Reset 시험. 7장에 `Maintain Audio Sync` 차이.
 - 개정 188(2026-12-22): 3.60.4a절 AU10h1b — SoundGraph가 sidecar 스트리밍 clip을 재생. AudioRT 디코드는 그대로 두고 청크 전달기 `AudioChunkRelay`가 디코드 서비스 스레드에서 청크를 받아 준다. 청크가 없으면 무음으로 기다린다(UE `FSoundWaveProxyReader` 대응). 3.57.34절의 sidecar `Unsupported`를 거둔다.
 - 개정 187(2026-12-22): 3.60.4절 AU10h1 리뷰 반영 — 형식은 읽기로만 빌려 봄, 준비 실패는 단계와 상관없이 Warning, Sparks는 World의 `EngineAudio()`를 쓰고 엔진 오디오가 없으면 조용히 넘어감, 시험 보강(스트리밍 clip·대사·버스 효과·디코더 없음·고친 뒤 재시도·소스 모드·다시 로드·행동 트리). 쿠킹한 게임에서 그래프가 기본 설정의 clip을 재생하지 못하는 것을 찾아 단계 AU10h1b(그래프의 스트리밍 clip)를 h2 앞에 둠.
