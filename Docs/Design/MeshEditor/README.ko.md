@@ -1,12 +1,12 @@
 # 메시 편집기(MeshEditor) 설계
 
-기준일: 2026-12-23, 개정 26. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
+기준일: 2026-12-23, 개정 27. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
 
 기준은 UE 5.8 `ED/StaticMeshEditor`·`ED/SkeletalMeshEditor`(Persona 위)·`ED/ClothPainter`다. 목표는 UE와 같은 수준으로 메시를 살펴보고 고칠 수 있는 편집기다. 축소하지 않고 단계로 나눈다. 천 패널(천 시뮬레이션 CX9d — 요청 CXR4)이 이 문서의 첫 구현 목표다. 맡을 세션이 없어 물리 세션이 쓴다(2026-12-18 사용자).
 
 UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **구현 중(개정 26)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14), MX2d1·MX2d2(에디터 메시 임포터 등록·원본 미리 보기, 제자리 재임포트)는 구현했다. MX2c4는 메시 축소기를 기다린다.
+상태: **구현 중(개정 27)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14), MX2d1·MX2d2(에디터 메시 임포터 등록·원본 미리 보기, 제자리 재임포트)는 구현했다. MX2c4는 메시 축소기를 기다린다.
 
 ## 장
 
@@ -43,6 +43,7 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 27 | 2026-12-23 | MX2d3 세부(10.13절): 에셋 창 재임포트 통로 `AssetWindowReimport`(host가 창마다 하나), 차례(기록된 원본 → 없으면 파일 물음 → 진행 창 → 알림·실패 창), 파일 고르기 창·진행 작업·실패 글을 Asset Browser에서 `EditorFramework`로 옮김, 정적·스킨 메시 툴바 `Mesh` 묶음과 펼침, 고른 LOD가 없어지면 LOD Auto |
 | 26 | 2026-12-23 | MX2d1 리뷰 반영(10.12절): 고정 역할의 확장자로 임포터 고르기, 재임포트의 새 역할과 `--source=`, 확인할 수 없는 파일은 없는 파일, `RecordedSourceUsed` 경고, 없는 그림의 원본·출력을 기록에 유지, 문서가 가리키지 않는 역할은 서비스가 거부, 에디터 사전 확인은 고정 역할만 |
 | 25 | 2026-12-23 | MX2d1 세부(10.12절): 플러그인 모듈이 `AssetImporterSetRegistry`에 임포터를 스스로 올림(에디터는 플러그인을 링크하지 않는다), 서비스의 원본 미리 보기(스킨 판정·외부 파일 찾기), 그림 없는 임포트. MX2d2d의 알려진 한계(10.11절) |
 | 24 | 2026-12-23 | MX2d2a 세부(10.3절 MXD19·10.4절 4·10.8절): 남는 LOD를 당기는 순서와 기준 LOD, 슬롯·섹션 정보 번호, 사용자가 넣은 머티리얼 우선, 스킨 LOD의 본 번호 맞추기, 재임포트에서 처음 생긴 출력은 새 임포트로 다룸(`IsExistingOutput`·`OutputBulk`). Strata 확인 반영: 자동 저장 제외, 저장 물음 창의 묶음 선택, 함께 저장한 것 알림(MXD20). MX2d2b 세부(10.9절) |
