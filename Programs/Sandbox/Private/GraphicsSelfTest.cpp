@@ -1091,6 +1091,32 @@ void Compare(const BackendResult& left, const BackendResult& right, const char* 
     printf("  [%s] %s (%u differing channels)\n", same ? "PASS" : "FAIL", name, different);
 }
 
+#if SANDBOX_OPENGL
+// sRGB 쓰기 스위치(GL_EXT_sRGB_write_control)가 없는 기기의 백버퍼 경로다(Docs/Design/UiToolkit
+// 53.8절 2항). 스위치가 있는 PC에서 장치 선택 사항으로 켜 스왑체인 공유 검사를 돌린다.
+void RunRawSwapChainCopyChecks(Allocator& allocator, const graphics::DeviceDesc& desc,
+                               graphics::OpenGLDeviceOptions options) noexcept {
+    constexpr const char* Name = "OpenGL ES raw copy";
+    options.copyRawSwapChain = true;
+    graphics::DeviceCreateReport report;
+    auto device = graphics::CreateOpenGLDevice(allocator, desc, options, &report);
+    if (!device) {
+        printf("  [NOT RUN] %s (%s)\n", Name, report.detail);
+        return;
+    }
+
+    shaders::DeviceShaders deviceShaders(allocator, *device.Value());
+    if (!deviceShaders.IsReady()) {
+        const StringView problem = deviceShaders.Problem();
+        printf("  [NOT RUN] %s: shaders unavailable: %.*s\n", Name,
+               static_cast<int>(problem.ByteCount()), problem.Data());
+        return;
+    }
+
+    failures += RunSwapChainShareChecks(Name, *device.Value(), allocator);
+}
+#endif
+
 // Vulkan 하드웨어와 소프트웨어 ICD(lavapipe·SwiftShader, 측정 S4)를 돌린다. 셰이더는 다른 backend와
 // 같이 공급자가 만든 쿠킹 SPIR-V다(ShaderSystem 16.1절 SH2e2).
 void RunVulkan(Allocator& allocator, const graphics::DeviceDesc& base, BackendResult& hardware,
@@ -1201,15 +1227,10 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
     if (GraphicsSelfTestDeviceSelected("OpenGL ES")) {
         RunBackend("OpenGL ES", graphics::CreateOpenGLDevice(allocator, desc, esProfile, &report),
                    glesProfile, &report);
-
-        // sRGB 쓰기 스위치(GL_EXT_sRGB_write_control)가 없는 기기의 백버퍼 경로다(Docs/Design/
-        // UiToolkit 53.8절 2항). 스위치가 있는 PC에서 장치 선택 사항으로 켠다.
-        esProfile.copyRawSwapChain = true;
-        auto copying = graphics::CreateOpenGLDevice(allocator, desc, esProfile, &report);
-        if (copying) {
-            failures += RunSwapChainShareChecks("OpenGL ES raw copy", *copying.Value(), allocator);
-        } else {
-            printf("  [NOT RUN] OpenGL ES raw copy (%s)\n", report.detail);
+        // 스왑체인 공유 검사는 전체 실행에서만 한다(RunBackend와 같다).
+        if (!engineShadersOnly && !cookedShadersOnly && !texturesOnly && !shaderReloadOnly &&
+            !rendererOnly) {
+            RunRawSwapChainCopyChecks(allocator, desc, esProfile);
         }
     }
 

@@ -140,18 +140,15 @@ Result<CommandContext*> MetalDevice::BeginFrame(const SwapChainPassDesc& desc) n
     }
 
     // Raw는 같은 drawable을 부호화 없이 쓰는 view에 그린다.
-    id<MTLTexture> surface = [record->drawable.Get() texture];
-    if (desc.encoding == SwapChainEncoding::Raw) {
-        if (!record->rawView) {
-            record->rawView = ObjRef<id<MTLTexture>>::Adopt(
-                [surface newTextureViewWithPixelFormat:MTLPixelFormatBGRA8Unorm]);
+    if (desc.encoding == SwapChainEncoding::Raw && !record->rawView) {
+        @autoreleasepool {
+            record->rawView = ObjRef<id<MTLTexture>>::Adopt([[record->drawable.Get() texture]
+                newTextureViewWithPixelFormat:MTLPixelFormatBGRA8Unorm]);
         }
 
         if (!record->rawView) {
             return FailWith<CommandContext*>("newTextureViewWithPixelFormat (swap chain)");
         }
-
-        surface = record->rawView.Get();
     }
 
     Target target;
@@ -164,7 +161,9 @@ Result<CommandContext*> MetalDevice::BeginFrame(const SwapChainPassDesc& desc) n
         MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
         MTLRenderPassColorAttachmentDescriptor* color =
             [[pass colorAttachments] objectAtIndexedSubscript:0];
-        [color setTexture:surface];
+        [color setTexture:desc.encoding == SwapChainEncoding::Raw
+                              ? record->rawView.Get()
+                              : [record->drawable.Get() texture]];
         [color setLoadAction:LoadOf(desc.load)];
         [color setStoreAction:MTLStoreActionStore];
         [color setClearColor:MTLClearColorMake(desc.clear.r, desc.clear.g, desc.clear.b,
