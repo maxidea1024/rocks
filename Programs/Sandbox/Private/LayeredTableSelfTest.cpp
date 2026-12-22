@@ -248,6 +248,54 @@ constexpr TableGroup ExportGroups[] = {
     {"nothing visible", ExportRecords},
 };
 
+// LayeredDecals.rsh의 식(base color·metallic·specular로 바꿔 블렌드하고, 바꾸며 생긴 차이는 덮지
+// 않은 비율로 남긴다)을 따로 계산한 값이다. 사례마다 closure 둘, closure마다 기록 넷이다
+// (LayeredDecalProbes.rsf).
+constexpr float ExpectedDecals[][TableRecordWords] = {
+    {0.8f, 0.4f, 0.2f, 0.5f},
+    {0.04f, 0.04f, 0.04f, 0.8f},
+    {1.0f, 2.0f, 4.0f, 0.6f},
+    {0.0f, 0.0f, 1.0f, 0.5f},
+    {0.5f, 0.25f, 0.1f, 0.3f},
+    {0.1f, 0.2f, 0.5f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.6f, 0.8f, 10.0f},
+    {0.2f, 0.6f, 0.4f, 0.9f},
+    {0.08f, 0.08f, 0.08f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {1.0f, 0.0f, 0.0f, 10.0f},
+    {0.2f, 0.6f, 0.4f, 0.9f},
+    {0.08f, 0.08f, 0.08f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {1.0f, 0.0f, 0.0f, 10.0f},
+    {0.5f, 0.4f, 0.4f, 0.5f},
+    {0.04f, 0.04f, 0.04f, 0.4f},
+    {0.5f, 1.0f, 2.0f, 0.6f},
+    {0.0f, 0.0f, 1.0f, 0.5f},
+    {0.30104f, 0.22708f, 0.20313f, 0.3f},
+    {0.10917f, 0.20812f, 0.40708f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.6f, 0.8f, 10.0f},
+    {0.2f, 0.1f, 0.05f, 0.2f},
+    {0.61f, 0.31f, 0.16f, 0.8f},
+    {1.0f, 2.0f, 4.0f, 0.15f},
+    {0.70711f, 0.0f, 0.70711f, 0.125f},
+    {0.125f, 0.0625f, 0.025f, 0.15f},
+    {0.61281f, 0.39524f, 0.41281f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.70711f, 0.42426f, 0.56569f, 10.0f},
+};
+
+constexpr uint32 DecalRecords =
+    static_cast<uint32>(sizeof(ExpectedDecals) / sizeof(ExpectedDecals[0]));
+
+constexpr TableGroup DecalGroups[] = {
+    {"uncovered", 8},
+    {"covered", 16},
+    {"half color", 24},
+    {"roughness and normal", DecalRecords},
+};
+
 void CheckTable(ProbeContext& context, const ProbeTable& table,
                 const Array<uint32>& words) noexcept {
     uint32 record = 0;
@@ -336,7 +384,9 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
         {"LayeredSurface.Closure", &shaders::LayeredClosureProbe, ExpectedClosures, ClosureRecords,
          Span<const TableGroup>(ClosureGroups), ConversionTolerance},
         {"LayeredSurface.Export", &shaders::LayeredExportProbe, ExpectedExports, ExportRecords,
-         Span<const TableGroup>(ExportGroups), ConversionTolerance}};
+         Span<const TableGroup>(ExportGroups), ConversionTolerance},
+        {"LayeredSurface.Decal", &shaders::LayeredDecalProbe, ExpectedDecals, DecalRecords,
+         Span<const TableGroup>(DecalGroups), ConversionTolerance}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);
     }

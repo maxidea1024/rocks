@@ -1907,9 +1907,9 @@ TEST(RendererShaders_DecalTypes) {
         uint32 renderPaths;
         bool (*needed)(const material::MaterialShaderTraitsFixed&);
     } pixels[] = {
-        {"DeferredDecalPixel", shader::DeferredShaderRenderPaths, &render::DeferredDecalPassNeeded},
-        {"DBufferDecalPixel", shader::ShaderRenderPathForwardPlus, &render::DBufferDecalPassNeeded},
-        {"DeferredDecalEmissivePixel", shader::ShaderRenderPathForwardPlus,
+        {"DeferredDecalPixel", shader::ShaderRenderPathDeferred, &render::DeferredDecalPassNeeded},
+        {"DBufferDecalPixel", shader::DBufferShaderRenderPaths, &render::DBufferDecalPassNeeded},
+        {"DeferredDecalEmissivePixel", shader::DBufferShaderRenderPaths,
          &render::DecalEmissivePassNeeded},
         {"DeferredDecalAmbientOcclusionPixel", shader::DeferredShaderRenderPaths,
          &render::DecalAmbientOcclusionPassNeeded},

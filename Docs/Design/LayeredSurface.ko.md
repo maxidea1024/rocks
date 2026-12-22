@@ -130,7 +130,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 - **EngineShaders 4.24절 A29 행:** 이 문서를 잇는다(이번 개정).
 - **Renderer:** GBuffer 절(14.1절)에 Adaptive 저장 후속을 잇는다. RS 단계가 진행될 때 렌더 세션이 함께 고친다.
 
-## 8. LS2 세부(개정 5–10)
+## 8. LS2 세부(개정 5–12)
 
 근거는 UE 5.8 `SH/Private/Substrate/Substrate.ush`(머리·상태 비트 325–620행, 색·법선 묶기 4100–4380행, 풀기 4455–5145행), `SubstrateExport.ush`(묶기 100–1010행), `SH/Shared/SubstrateDefinitions.h`, `Substrate.cpp`, `RenderCore/Private/RenderUtils.cpp:2085–2390`이다.
 
@@ -147,7 +147,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 | LS2f(구현, 빌드·시험 전) | 여러 겹 화소의 조명: closure마다 단어에서 평가하는 직접광·간접광 pass(8.7절) | GPU 시험 `LayeredSurface.Closure`: GBuffer 근사와 표지, fuzz 알베도(수치 적분), 부피 반사율(Monte Carlo). 화면 비교와 층 재질 화면은 여러 겹 화소를 내는 LS2g4가 본다 |
 | LS2g1(구현, 빌드·시험 전) | 번역기의 closure 여럿 내보내기(8.9절)와 그것을 묶는 base pass, 렌더러의 저장 크기·조명 pass 켜기 | 번역 시험(closure 수·연산·기저·예산으로 접힌 트리), 생성 원문의 dxc·fxc 컴파일, GPU 시험 `LayeredSurface.Export` |
 | LS2g2(구현, 빌드·시험 전) | 프로필 설정(`layeredBytesPerPixel`·`layeredClosuresPerPixel`)과 번역 대상 값(8.4절) | 프로필 설정 시험, 쿠킹 대상과 키 시험 |
-| LS2g3 | base pass의 DBuffer decal. 다층 저장 view는 decal을 모두 DBuffer로 받는다 | 화면 비교 |
+| LS2g3(구현, 빌드·시험 전) | base pass의 DBuffer decal(8.10절). 다층 저장 view는 decal을 모두 DBuffer로 받는다 | GPU 시험 `LayeredSurface.Decal`: 덮지 않은 decal은 값이 그대로, 전부 덮은 decal은 decal 값, 부분 덮기는 GBuffer 재질의 식. 타입 거르기 단위 시험. 화면 비교는 LS2g4 |
 | LS2g4 | 시험 프로젝트 `TestContentLayered`와 화면 시험(LS2e·LS2f의 화면 비교 포함) | Sandbox self-test |
 | LS2d(마지막) | 타일 분류(8×8)와 간접 인자(UE `SubstrateMaterialClassification.usf`). 화면은 같고 비용만 준다 | CPU 대조 |
 
@@ -297,9 +297,9 @@ UE는 GBuffer를 읽는 pass마다 Substrate 갈래를 두고(`SUBSTRATE_ENABLED
 
 - 확산색 D와 F0 F는 base color·metallic·specular로 바꾼다. F가 0.08 이하면 metallic 0, specular = F ÷ 0.08이다. 넘으면 specular를 0.5로 두고 가장 밝은 성분으로 0.04m² + (D + F − 0.08)m + (0.04 − F) = 0을 풀어 metallic m을 얻는다. 되풀어 얻은 확산색과 F0는 묶은 값과 같다.
 - AO는 머리의 AO 칸, 접촉 그림자 표지는 머리 bit 5에서 얻는다.
-- 물 pass, Deferred decal, 조도계 표지는 해독한 GBuffer에 쓴다. 저장 이미지는 base pass 뒤에 바뀌지 않는다.
+- 물 pass와 조도계 표지는 해독한 GBuffer에 쓴다. decal은 base pass가 이미 적용했다(8.10절). 저장 이미지는 base pass 뒤에 바뀌지 않는다.
 
-**여러 겹 화소(LS2f).** closure가 둘 이상이거나 한 겹이어도 위 표에 없는 특성(F90, 이방성, fuzz와 산란을 함께 가짐)이 있으면 GBuffer로 옮길 수 없다. 해독 pass는 그런 화소의 GBuffer B shading model 칸 위 bit(`GBufferLayeredPixelBit`, 0x10)를 켜고, closure를 시선 무게로 합친 DefaultLit 근사를 쓴다. AO·SSR·장면 텍스처는 그 근사를 읽는다. 조명 pass는 표지 화소를 건너뛰고, 따로 도는 pass가 단어에서 closure마다 평가해 더한다. decal은 근사에만 쓰이므로 그런 머티리얼은 base pass에서 DBuffer decal을 받는다.
+**여러 겹 화소(LS2f).** closure가 둘 이상이거나 한 겹이어도 위 표에 없는 특성(F90, 이방성, fuzz와 산란을 함께 가짐)이 있으면 GBuffer로 옮길 수 없다. 해독 pass는 그런 화소의 GBuffer B shading model 칸 위 bit(`GBufferLayeredPixelBit`, 0x10)를 켜고, closure를 시선 무게로 합친 DefaultLit 근사를 쓴다. AO·SSR·장면 텍스처는 그 근사를 읽는다. 조명 pass는 표지 화소를 건너뛰고, 따로 도는 pass가 단어에서 closure마다 평가해 더한다.
 
 한 겹이어도 표지를 켜는 특성은 F90, 이방성, clear coat가 아닌 흐린 광택, 얇은 부피, fuzz와 산란·clear coat의 겹침, Cloth 식(0.5 + 0.5 × 거칠기)과 다른 fuzz 거칠기다. 바닥 closure가 산란 profile이면 근사는 SubsurfaceProfile이고 base color에 closure 무게를 곱한 확산색을 둔다. 화면 공간 산란의 재합성이 이 색을 곱하므로 조명 pass는 그 closure의 확산광을 색 없이 내고 알파에 휘도를 쓴다.
 
@@ -339,6 +339,7 @@ SSR은 맨 위 closure만 받는다. 흐린 광택 둘째 lobe는 받지 않는�
 | LSD20 | 얇은 부피의 반사율은 UE의 ALU 맞춤식을 쓴다. UE 데스크톱은 시선·광원 각을 넣은 3D 표를 쓴다. 에너지 보존 표(GGX 다중 산란)는 나머지 조명과 같이 끈다. UE는 Adaptive 저장이면 표를 켠다(`ShadingEnergyConservation.ush` 21행). 켜면 같은 재질이 저장 방식에 따라 다르게 보이므로 Rocks는 두 방식에 함께 넣을 때까지 끈다 |
 | LSD21 | 번역기는 단일 표면 함수와 closure 함수를 한 원문에 함께 낸다. 한 쿠킹 대상이 Forward+·`Deferred`·`DeferredLayered`를 모두 컴파일할 수 있고, 앞의 둘은 표면 하나를 읽는다. UE는 프로젝트마다 저장 방식이 하나라 한쪽만 낸다 |
 | LSD22 | 산란 데이터 두 단어는 Eye만 쓴다. slab의 산란은 단어에서 다시 읽을 수 있다. UE는 slab도 따로 쓴다 |
+| LSD23 | decal을 closure에 적용할 때 base color·metallic·specular로 바꿔 GBuffer 재질과 같은 식으로 블렌드한다. UE는 확산색·F0에서 바로 블렌드한다. 그래서 UE에서는 색만 쓰는 decal이 F0를 0으로 만들고, 거칠기만 쓰는 decal이 decal의 F0를 원래 F0에 더한다. Rocks는 두 저장 방식의 decal이 같게 보인다. 바꾸고 되돌리며 생기는 차이는 덮지 않은 비율로 남겨, decal 경계에서 값이 튀지 않는다 |
 
 ### 8.9 closure 내보내기
 
@@ -378,6 +379,34 @@ closure를 단어로 묶는 반복문은 펼치지 않는다. 펼치면 closure 
 
 **렌더러.** traits의 `surface.layeredShadingModels`가 0이 아니면 closure를 낸 머티리얼이다. 값은 해독 pass가 낼 수 있는 셰이딩 모델 집합이고, view의 모델 mask·GBuffer D·산란 pass를 이것으로 정한다. 저장 텍스처의 단어 수는 view 머티리얼의 `uintPerPixel` 최댓값이다. closure 조명 pass 둘은 그런 머티리얼이 view에 있을 때만 돈다.
 
+### 8.10 decal
+
+저장한 단어에는 블렌드할 수 없다. 그래서 다층 저장 view는 Forward+처럼 decal을 DBuffer에 모으고 base pass가 적용한다([렌더러](Renderer/30-RS7Design.ko.md) 30.5절). GBuffer decal pass는 돌지 않는다.
+
+| 순서 | pass |
+|---|---|
+| 1 | prepass(다층 저장 view는 늘 그린다) |
+| 2 | DBuffer decal: base color·법선·거칠기 묶음을 쓰는 decal이 있을 때 |
+| 3 | base pass: decal을 받는 그리기만 DBuffer를 읽어 적용한다. SingleLayerWater는 받지 않는다 |
+| 4 | Emissive decal: 장면 색 |
+| 5 | 해독 pass, 화면 AO, AO decal |
+
+**표면 하나인 머티리얼.** 셰이딩 모델 규칙을 적용하기 전에 표면 값에 적용한다. Forward+ base pass와 같은 함수(`BasePassDecals.rsh`)다.
+
+**closure 여럿인 머티리얼(`LayeredDecals.rsh`).** 연산 트리를 돌리기 전에 모든 closure와 공유 기저에 같은 decal을 적용한다. 층을 가리지 않는 것은 UE와 같다.
+
+| 값 | 적용 |
+|---|---|
+| 확산색, F0, 거칠기 | base color·metallic·specular로 바꿔 블렌드한다(LSD23) |
+| fuzz 양, MFP, 산란 반경 | 색을 덮지 않은 비율을 곱한다. 전부 덮으면 산란을 끈다. 위층의 얇은 부피도 그만큼 불투명해진다 |
+| 흐린 광택 무게, 이방성 | 거칠기를 덮지 않은 비율을 곱한다 |
+| 공유 기저의 법선 | world 법선을 블렌드하고 정규화한다 |
+| clear coat 아래 법선 | 기저 법선과 같으면 함께 바꾸고, 따로 낸 법선이면 그대로 둔다 |
+
+머티리얼의 DBuffer 조회 노드도 다층 저장 view에서 값을 읽는다. GBuffer 저장 view에서는 읽지 못하고 경고를 낸다.
+
+**쿠킹.** `DBufferDecalPixel`과 `DeferredDecalEmissivePixel`은 `ForwardPlus`나 `DeferredLayered`를 쿠킹할 때 만든다. GBuffer에 쓰는 `DeferredDecalPixel`은 `Deferred`일 때만 만든다. `render.dbuffer`를 끄면 색·법선·거칠기 decal을 그리지 않고 경고를 한 번 낸다.
+
 ## 9. 개정 기록
 
 - 개정 1(2026-11-27): 사용자 지시("후속으로 계획은 잡아둬. 나중에라도 지원해야함")에 따라 처음 썼다. 내용은 UE 5.8 Substrate 조사 요약, 목표 범위 LS-G1–X2, 단계 LS0–LS7, 결정 LSD1–LSD5(미확정, 권장안), 선행, 다른 문서 개정 요청이다. 계획 14.4절 문구와 EngineShaders 4.24절 A29 행을 이 문서에 맞춰 고쳤다.
@@ -391,3 +420,4 @@ closure를 단어로 묶는 반복문은 펼치지 않는다. 펼치면 closure 
 - 개정 9(2026-12-23): LS2f 여러 겹 화소의 조명(8.7절)과 결정 LSD18–LSD20을 더했다. 산란 profile closure의 근사 규칙과 표지를 켜는 특성을 적었다.
 - 개정 10(2026-12-23): LS2g를 넷으로 나누고 closure 내보내기(8.9절)와 결정 LSD21·LSD22를 더했다. LSD20의 UE 에너지 보존 표 설명을 바로잡았다(Adaptive는 켠다).
 - 개정 11(2026-12-23): LS2g2의 단어 예산을 쿠킹 설정에서 대상 프로필 `shaderSettings`로 옮겼다(플랫폼마다 다른 값). 에디터 원천의 렌더 경로 규칙을 적었다.
+- 개정 12(2026-12-23): LS2g3 다층 저장 view의 decal(8.10절)과 결정 LSD23을 더했다.

@@ -2,13 +2,17 @@
 // 8.6절 LS2c, UE BasePassPixelShader.usf의 Substrate Adaptive 출력). GBufferPass.rsf와 같은 표면을 평가해 MRT0
 // SceneColor에 emissive × pre-exposure를, MRT1–3에 화소 데이터 단어 0–2를, MRT4에 최상층 데이터를 쓴다. 넷째
 // 단어부터와 산란 데이터는 PS 저장 이미지 LayeredStorage(배열 텍스처의 장 3부터)에 쓴다. 렌더 경로 집합에
-// DeferredLayered가 있고 형식에 기능 adaptiveSurface가 있을 때만 컴파일한다.
+// DeferredLayered가 있고 형식에 기능 adaptiveSurface가 있을 때만 컴파일한다. 저장한 단어에는 블렌드할 수 없으므로
+// decal은 모두 DBuffer로 받는다(8.10절).
 
 #define RENDER_PATH_DEFERRED 1
 #define RENDER_PATH_FORWARD_PLUS 0
+#define MATERIAL_SUPPLY_SCENE 1
+#define MATERIAL_SUPPLY_DBUFFER 1
 // 생성 원문의 closure 여럿 함수(8.9절)를 켠다.
 #define MATERIAL_PASS_LAYERED_SURFACE 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/BasePass/BasePassDecals.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
 #include "/Engine/Private/Math/ScreenNoise.rsh"
 #include "/Engine/Private/Shading/AmbientOcclusion.rsh"
@@ -38,6 +42,7 @@
 #endif
 
 #if defined(MATERIAL_LAYERED_CLOSURES)
+#include "/Engine/Private/Layered/LayeredDecals.rsh"
 #include "/Engine/Private/Layered/LayeredSurfaceFromClosures.rsh"
 #else
 #include "/Engine/Private/Layered/LayeredSurfaceFromAttributes.rsh"
@@ -76,6 +81,11 @@ LayeredPixelData EvaluateLayeredPixel(MaterialInputs inputs, uint2 pixel, bool h
 #else
     frame.normalSign = 1.0;
 #endif
+#if BASE_PASS_READS_DBUFFER
+    if (BasePassReceivesDecals()) {
+        ApplyDBufferToClosures(LoadBasePassDBuffer(inputs.svPosition.xy), frame.normalSign, closures);
+    }
+#endif
     frame.mirror = viewMode == ViewModeReflections;
     frame.flags = flags;
     frame.noise = noise;
@@ -90,7 +100,9 @@ LayeredPixelData EvaluateLayeredPixel(MaterialInputs inputs, uint2 pixel, bool h
 
     return layered.data;
 #else
-    SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
+    SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
+    BasePassApplyDecals(inputs, surface);
+    surface = ApplyShadingModelSurfaceRules(surface);
     ApplyViewModeOpaqueSurface(surface);
     surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
     const ShadingParameters shading = MakeShadingParameters(surface);

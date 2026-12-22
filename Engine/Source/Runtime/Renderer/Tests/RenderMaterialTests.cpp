@@ -759,7 +759,8 @@ TEST(RenderMaterial_ViewDecalList) {
     REQUIRE(view);
     Array<render::ViewDecal> list(bench.allocator);
     Array<render::DecalSkip> skipped(bench.allocator);
-    REQUIRE(render::BuildViewDecals(decals, bench.materials, view.Value(), false, list, skipped));
+    REQUIRE(render::BuildViewDecals(decals, bench.materials, view.Value(),
+                                    render::DecalPath::GBuffer, false, list, skipped));
     REQUIRE(list.Size() == 3);
     CHECK(list[0].id.slot.index == 0 && list[1].id.slot.index == 1 && list[2].id.slot.index == 7);
     CHECK(list[2].desc.writeNormal && !list[0].desc.writeNormal);

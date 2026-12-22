@@ -146,6 +146,10 @@ inline constexpr uint32 AllShaderRenderPaths =
 inline constexpr uint32 DeferredShaderRenderPaths =
     ShaderRenderPathDeferred | ShaderRenderPathDeferredLayered;
 
+// decal을 DBuffer로 받는 경로다(base pass가 표면에 적용한다).
+inline constexpr uint32 DBufferShaderRenderPaths =
+    ShaderRenderPathForwardPlus | ShaderRenderPathDeferredLayered;
+
 // 쿠킹 설정의 렌더 경로를 features를 가진 형식에 맞춘다. adaptiveSurface가 없는 형식은
 // DeferredLayered 대신 Deferred를 쿠킹한다(UE도 그런 플랫폼에서 Blendable GBuffer로 간다).
 constexpr uint32 ShaderRenderPathsForFormat(uint32 renderPaths, uint32 features) noexcept {

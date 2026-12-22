@@ -1375,13 +1375,13 @@ constexpr shader::ShaderTypeDesc MakeDecalVertex() noexcept {
 constexpr shader::ShaderTypeDesc DeferredDecalVertexDesc = MakeDecalVertex();
 constexpr shader::ShaderTypeDesc DeferredDecalPixelDesc = MakeDecalPixel(
     DeferredDecalPixelType, DeferredDecalGBufferSource,
-    &DecalPassShouldCompile<&DeferredDecalPassNeeded>, shader::DeferredShaderRenderPaths);
+    &DecalPassShouldCompile<&DeferredDecalPassNeeded>, shader::ShaderRenderPathDeferred);
 constexpr shader::ShaderTypeDesc DBufferDecalPixelDesc = MakeDecalPixel(
     DBufferDecalPixelType, DBufferDecalSource, &DecalPassShouldCompile<&DBufferDecalPassNeeded>,
-    shader::ShaderRenderPathForwardPlus);
+    shader::DBufferShaderRenderPaths);
 constexpr shader::ShaderTypeDesc DeferredDecalEmissivePixelDesc = MakeDecalPixel(
     DeferredDecalEmissivePixelType, DeferredDecalEmissiveSource,
-    &DecalPassShouldCompile<&DecalEmissivePassNeeded>, shader::ShaderRenderPathForwardPlus);
+    &DecalPassShouldCompile<&DecalEmissivePassNeeded>, shader::DBufferShaderRenderPaths);
 constexpr shader::ShaderTypeDesc DeferredDecalAmbientOcclusionPixelDesc = MakeDecalPixel(
     DeferredDecalAmbientOcclusionPixelType, DeferredDecalAmbientOcclusionSource,
     &DecalPassShouldCompile<&DecalAmbientOcclusionPassNeeded>, shader::DeferredShaderRenderPaths);

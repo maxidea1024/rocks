@@ -21,10 +21,9 @@
 #define DIRECT_LIGHTING_TRANSLUCENT_SHADOWS 1
 #endif
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/BasePass/BasePassDecals.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
-#include "/Engine/Shared/DecalDefinitions.h"
-#include "/Engine/Private/Decal/DBufferDecodeShared.rsh"
 // Forward+ screen-space 반사 설정(34.2절 RS10d — 생성 머티리얼 원문이 설정을 읽은 머티리얼만 정의, 기본 0)이다.
 #ifndef FORWARD_SCREEN_SPACE_REFLECTIONS
 #define FORWARD_SCREEN_SPACE_REFLECTIONS 0
@@ -42,31 +41,6 @@
 
 VertexInputVaryings ForwardOpaqueVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
     return MeshPassMaterialVertex(input, instanceId);
-}
-
-// DBuffer decal을 표면에 적용한다(UE BasePassPixelShader.usf:1109–1135 — 수신 인스턴스 ∧ 머티리얼 decal
-// 응답 ∧ SingleLayerWater 아님, 이 pass는 불투명·마스크만). 법선은 조명이 읽는 pixelNormal(UE
-// MaterialParameters.WorldNormal)에 적용하고 반사 벡터를 다시 계산한다. DBuffer는 화면 AO처럼 텍스처 크기
-// 배율로 Load한다(decal이 없는 view는 clear 값 1×1).
-void ForwardApplyDBuffer(inout MaterialInputs inputs, inout SurfaceAttributes surface) {
-#if MATERIAL_DECAL_RESPONSE_COLOR || MATERIAL_DECAL_RESPONSE_NORMAL || MATERIAL_DECAL_RESPONSE_ROUGHNESS
-    const bool singleLayerWater = (MATERIAL_SHADING_MODELS & (1u << ShadingModelSingleLayerWater)) != 0u;
-    if (singleLayerWater || (MeshDraw.drawFlags & MESH_DRAW_FLAG_RECEIVES_DECALS) == 0u) {
-        return;
-    }
-
-    uint width = 0u;
-    uint height = 0u;
-    dbufferA.GetDimensions(width, height);
-    const int3 texel = MaterialPassScenePointTexel(inputs.svPosition.xy * invBufferSize, width, height);
-    const DBufferData data = DecodeDBufferData(dbufferA.Load(texel), dbufferB.Load(texel), dbufferC.Load(texel));
-    ApplyDBufferData(data, inputs.pixelNormal, surface.subsurfaceColor, surface.roughness, surface.baseColor,
-                     surface.metallic, surface.specular);
-#if MATERIAL_DECAL_RESPONSE_NORMAL
-    inputs.reflectionVector =
-        -inputs.cameraVector + inputs.pixelNormal * dot(inputs.pixelNormal, inputs.cameraVector) * 2.0;
-#endif
-#endif
 }
 
 void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
@@ -93,7 +67,7 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
     depth = MeshPassApplyPixelDepthOffset(inputs);
 #endif
-    ForwardApplyDBuffer(inputs, surface);
+    BasePassApplyDecals(inputs, surface);
     // shading model별 범위 규칙(UE SetGBufferForShadingModel — DBuffer 적용 뒤, GBuffer pass와 같은 값)이다.
     surface = ApplyShadingModelSurfaceRules(surface);
     // 보기 모드 거칠기 재정의(42.5b절 RN6b)다.

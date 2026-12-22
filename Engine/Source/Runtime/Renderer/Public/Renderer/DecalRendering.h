@@ -21,7 +21,7 @@
 //
 // 사용 예(decal 하나의 BeforeLighting 그리기 상태):
 //   const DecalBlendDesc desc = ComputeDecalBlendDesc(traits.blendMode, traits.decalWrites,
-//                                                     RenderPath::Deferred);
+//                                                     DecalPath::GBuffer);
 //   if (DecalStageCompatible(desc, DecalRenderStage::BeforeLighting)) {
 //       const DecalRenderTargetMode mode =
 //           DecalRenderTargetModeOf(desc, DecalRenderStage::BeforeLighting);
@@ -84,15 +84,30 @@ struct DecalBlendDesc {
 // DBuffer mask 0 — 정렬 키).
 ROCKS_RENDERER_API uint32 PackDecalBlendDesc(const DecalBlendDesc& desc) noexcept;
 
-// 머티리얼 블렌드 모드·decal 쓰기(MaterialDecalWrite* 비트)와 view 경로에서 desc를 만든다(UE
-// ComputeDecalBlendDesc·FinalizeBlendDesc — DRC:31–131). Forward+는 DBuffer 경로다: Modulate도
+// view가 decal을 받는 방식이다.
+enum class DecalPath : uint8 {
+    // base pass 뒤에 GBuffer와 장면 색에 블렌드한다.
+    GBuffer,
+    // prepass 뒤에 DBuffer에 모으고 base pass가 표면에 적용한다.
+    DBuffer
+};
+
+// view의 decal 경로다. Forward+와 다층 저장 Deferred view(Docs/Design/LayeredSurface 8.10절)는
+// 블렌드할 GBuffer가 없어 DBuffer다.
+constexpr DecalPath DecalPathOf(RenderPath path, bool layeredSurface) noexcept {
+    return path == RenderPath::ForwardPlus || layeredSurface ? DecalPath::DBuffer
+                                                             : DecalPath::GBuffer;
+}
+
+// 머티리얼 블렌드 모드·decal 쓰기(MaterialDecalWrite* 비트)와 view의 decal 경로에서 desc를
+// 만든다(UE ComputeDecalBlendDesc·FinalizeBlendDesc — DRC:31–131). DBuffer 경로: Modulate도
 // Translucent이고, base color·법선·roughness는 BeforeBasePass, emissive는 Emissive stage다.
-// Deferred는 GBuffer 경로(BeforeLighting)다. AO는 경로와 무관하게 AmbientOcclusion 비트이고,
+// GBuffer 경로는 BeforeLighting이다. AO는 경로와 무관하게 AmbientOcclusion 비트이고,
 // DBuffer 경로에서 emissive만 쓰는 decal도 BeforeLighting 비트를 갖는다(UE 그대로 — 정렬 키가 같게.
-// Forward+는 BeforeLighting·AO stage를 그리지 않는다, 30.5절 개정 132). AlphaComposite는 법선을
-// 쓰지 않는다.
+// DBuffer 경로는 BeforeLighting stage를, Forward+는 AO stage를 그리지 않는다, 30.5절 개정 132).
+// AlphaComposite는 법선을 쓰지 않는다.
 ROCKS_RENDERER_API DecalBlendDesc ComputeDecalBlendDesc(BlendMode materialBlend, uint8 decalWrites,
-                                                        RenderPath path) noexcept;
+                                                        DecalPath path) noexcept;
 
 // stage가 desc의 stage 집합에 있는가다(UE IsCompatibleWithRenderStage).
 ROCKS_RENDERER_API bool DecalStageCompatible(const DecalBlendDesc& desc,
@@ -307,11 +322,11 @@ class RenderMaterialTable;
 
 // view에서 그릴 decal 목록을 만든다(30.5절 RS7d2 — 표시·frustum·fade로 거른 뒤 머티리얼·행렬을
 // 본다. 보이지 않는 decal은 out에도 skipped에도 없다). 순서는 표 행 순서다(stage마다 정렬은
-// SortStageDecals). 오류: 할당 실패.
+// SortStageDecals). path는 DecalPathOf로 정한 view의 decal 경로다. 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void> BuildViewDecals(const RenderDecalTable& decals,
                                                 const RenderMaterialTable& materials,
-                                                const RenderView& view, bool viewReverseCulling,
-                                                Array<ViewDecal>& out,
+                                                const RenderView& view, DecalPath path,
+                                                bool viewReverseCulling, Array<ViewDecal>& out,
                                                 Array<DecalSkip>& skipped) noexcept;
 
 // stage에 맞는 decal의 번호를 UE 정렬 순서로 order에 채운다(DecalSortsBefore — 머티리얼·decal

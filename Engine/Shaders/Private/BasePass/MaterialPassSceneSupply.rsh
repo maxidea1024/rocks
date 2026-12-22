@@ -15,8 +15,8 @@
 // UE 함수 경계를 그대로 둔다: ViewportUvToBufferUv(UE ViewportUVToBufferUV — clamp 없음)와
 // ClampToBufferBilinear(UE ClampSceneTextureUV 비-PP 갈래)는 helper이고 문맥 함수는 계약대로 조합한다.
 //
-// DBuffer 조회(28.7.2절 RS5f2b)는 pass 원문이 MATERIAL_SUPPLY_DBUFFER도 정의했을 때만이다(Forward+ 불투명
-// base pass — 메시 pass 파라미터 dbufferA·B·C, decal이 없는 view는 clear 값의 1×1). 그 밖의 scene 공급
+// DBuffer 조회(28.7.2절 RS5f2b)는 pass 원문이 MATERIAL_SUPPLY_DBUFFER도 정의했을 때만이다(Forward+와 다층
+// 표면 base pass — 메시 pass 파라미터 dbufferA·B·C, decal이 없는 view는 clear 값의 1×1). 그 밖의 scene 공급
 // pass는 생성 표 기본값 (0, 0, 0, 1)이다(번역기가 투명 머티리얼의 DBuffer 노드를 막는다).
 #pragma once
 

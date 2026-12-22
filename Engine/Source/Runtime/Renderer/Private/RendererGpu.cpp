@@ -8411,6 +8411,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const DeferredStorage deferredStorage =
             deferred && drawMaterials ? support.storage : DeferredStorage::None;
         layeredView = deferredStorage == DeferredStorage::LayeredSurface;
+        const DecalPath decalPath = DecalPathOf(view.view.renderPath, layeredView);
+        const bool dbufferView = decalPath == DecalPath::DBuffer;
         // 구름 그림자 맵(44.5d절 VC4 — UE InitVolumetricCloudsForViews: 불투명 조명·볼륨 안개·하늘
         // LUT 앞)이다. 결과는 VC4b가 쓴다. 맵 공간 주인 view는 sky light 준비 앞에서 만들었다
         // (VC4b5b). 반사·sky capture view(44.5f절 VC6c2)는 그 job의 첫 face view가 만든 맵을
@@ -8632,7 +8634,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             Array<DecalSkip> skipped(*allocator_);
             if (auto built =
                     BuildViewDecals(renderScene->Decals(), renderer_->Materials(), view.view,
-                                    ViewReverseCulling(view.view), viewDecals, skipped);
+                                    decalPath, ViewReverseCulling(view.view), viewDecals, skipped);
                 !built) {
                 return built;
             }
@@ -8640,17 +8642,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             ReportDecalSkips(scene, renderScene->Decals(), skipped.View(), viewDecals.View());
         }
 
-        // Forward+ DBuffer(30.5절 RS7d3·개정 148)는 render.dbuffer가 켜졌고 이 view에 그릴
-        // BeforeBasePass decal이 있을 때만 만든다(없으면 base pass가 clear 값 1×1 셋을 읽는다).
-        // 끔이면 그런 decal을 그리지 않는다(UE r.DBuffer 0 — Warning 한 번).
+        // Forward+와 다층 저장 view의 DBuffer(30.5절 RS7d3·개정 148, LayeredSurface 8.10절)는
+        // render.dbuffer가 켜졌고 이 view에 그릴 BeforeBasePass decal이 있을 때만 만든다(없으면
+        // base pass가 clear 값 1×1 셋을 읽는다). 끔이면 그런 decal을 그리지 않는다(UE r.DBuffer 0 —
+        // Warning 한 번).
         const bool viewDBufferDecals =
-            decalView && !deferred &&
+            decalView && dbufferView &&
             ViewHasDecalStage(viewDecals.View(), DecalRenderStage::BeforeBasePass);
         const bool dbufferDecals = viewDBufferDecals && desc_.dbufferDecals;
         if (viewDBufferDecals && !desc_.dbufferDecals && !dbufferDecalsOffReported_) {
             Log::Warning(LogRenderer,
                          "DBuffer decals are off (render.dbuffer 0): decals that write base "
-                         "color, normal or roughness are not drawn in Forward+ views");
+                         "color, normal or roughness are not drawn in Forward+ and layered "
+                         "Deferred views");
             dbufferDecalsOffReported_ = true;
         }
 
@@ -9275,11 +9279,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 화면 AO pass 사슬이다(30.4절 RS7c1·RS7c2). 꺼졌거나(capture face view 포함) 그리지 못하면
         // screen을 건드리지 않는다(호출자가 흰 1×1로 둔다). gbufferA는 Deferred만(Forward+는 깊이
         // 재구성 법선)이다.
-        // Forward+ base pass가 읽는 DBuffer A·B·C다(30.5절 RS7d3). DBuffer decal이 없으면 clear
-        // 값의 1×1 기본 셋(그래프마다 한 번 — UE GetDBufferTextures의 시스템 기본 텍스처)이고,
-        // 있으면 DBuffer pass가 만든 view 크기 셋이다.
+        // Forward+와 다층 저장 base pass가 읽는 DBuffer A·B·C다(30.5절 RS7d3). DBuffer decal이
+        // 없으면 clear 값의 1×1 기본 셋(그래프마다 한 번 — UE GetDBufferTextures의 시스템 기본
+        // 텍스처)이고, 있으면 DBuffer pass가 만든 view 크기 셋이다.
         GraphTexture dbuffer[3] = {};
-        if (drawMaterials && !deferred) {
+        if (drawMaterials && dbufferView) {
             if (dbufferDefaults[0].IsNull()) {
                 const graphics::PixelFormat formats[] = {
                     RendererDBufferAFormat, RendererDBufferBFormat, RendererDBufferCFormat};
@@ -9620,10 +9624,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             const bool gbufferD =
                 layeredView ? (output.shadingModelMask & GBufferCustomDataShadingModels) != 0
                             : deferred && ViewNeedsGBufferD(device, view.baseBatches.View());
-            // Deferred view에는 DBuffer가 없어(Deferred decal은 GBuffer에 쓴다 — 30.5절) 머티리얼
-            // DBuffer 조회가 (0, 0, 0, 1)이다(28.7.2절 RS5f2b — UE r.DBuffer 0과 같다). 조용히 그
-            // 값이 되지 않게 처음 하나를 알린다.
-            if (deferred && !deferredDBufferLookupReported_) {
+            // GBuffer 저장 view에는 DBuffer가 없어(Deferred decal은 GBuffer에 쓴다 — 30.5절)
+            // 머티리얼 DBuffer 조회가 (0, 0, 0, 1)이다(28.7.2절 RS5f2b — UE r.DBuffer 0과 같다).
+            // 조용히 그 값이 되지 않게 처음 하나를 알린다.
+            if (!dbufferView && !deferredDBufferLookupReported_) {
                 for (const InstanceBatch& batch : view.baseBatches.View()) {
                     const RenderMaterial* table = renderer_->Materials().Find(batch.material);
                     if (table == nullptr || !table->traits.usesDBufferLookup) {
@@ -9631,10 +9635,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     }
 
                     deferredDBufferLookupReported_ = true;
-                    Log::Warning(LogRenderer,
-                                 "DBuffer lookups are unavailable in Deferred views; render "
-                                 "material {Index}:{Generation} reads (0, 0, 0, 1) (reported once)",
-                                 batch.material.slot.index, batch.material.slot.generation);
+                    Log::Warning(
+                        LogRenderer,
+                        "DBuffer lookups are unavailable in Deferred GBuffer views; render "
+                        "material {Index}:{Generation} reads (0, 0, 0, 1) (reported once)",
+                        batch.material.slot.index, batch.material.slot.generation);
                     break;
                 }
             }
@@ -9800,6 +9805,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
                 .Texture(forwardIndirectOcclusion, graphics::ResourceAccess::SrvGraphics)
                 .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics);
+            if (dbufferView) {
+                // DBuffer(30.5절 RS7d3 — decal에 응답하거나 조회하는 머티리얼만 읽는다)다.
+                baseParameters->dbufferA.texture = dbuffer[0];
+                baseParameters->dbufferB.texture = dbuffer[1];
+                baseParameters->dbufferC.texture = dbuffer[2];
+                for (const GraphTexture& texture : dbuffer) {
+                    baseAccesses.Texture(texture, graphics::ResourceAccess::SrvGraphics);
+                }
+            }
+
             if (!deferred) {
                 // 물체별 반투명 그림자 받기(52.12절 TLV6c4 — D3D11·OpenGL ES 형식의 셰이더는
                 // 읽지 않는다)다.
@@ -9807,14 +9822,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         useTranslucentShadowAtlas(baseAccesses, baseParameters->translucentShadow);
                     !used) {
                     return used;
-                }
-
-                // DBuffer(30.5절 RS7d3 — decal에 응답하는 머티리얼만 읽는다)다.
-                baseParameters->dbufferA.texture = dbuffer[0];
-                baseParameters->dbufferB.texture = dbuffer[1];
-                baseParameters->dbufferC.texture = dbuffer[2];
-                for (const GraphTexture& texture : dbuffer) {
-                    baseAccesses.Texture(texture, graphics::ResourceAccess::SrvGraphics);
                 }
 
                 // Forward+ screen-space 반사(34.2절 RS10d — 설정을 켜고 컴파일한 머티리얼만
@@ -10428,7 +10435,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // Forward+ DBuffer decal(30.5절 RS7d3 — UE ProcessBeforeBasePass: prepass·HZB 뒤, 화면 AO
+        // DBuffer decal(30.5절 RS7d3 — UE ProcessBeforeBasePass: prepass·HZB 뒤, 화면 AO
         // 앞)이다. DBuffer decal이 있으면 prepass가 켜져 있다(위 강제).
         if (dbufferDecals) {
             const graphics::PixelFormat formats[] = {RendererDBufferAFormat, RendererDBufferBFormat,
@@ -10549,17 +10556,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.exposureIlluminanceEmissive = emissive.Value();
         }
 
-        // Forward+ Emissive decal(30.5절 RS7d3 — UE ProcessAfterBasePass: base pass 뒤 장면 색,
-        // 수신 스텐실)이다.
-        if (decalView && !deferred) {
+        // DBuffer 경로의 Emissive decal(30.5절 RS7d3 — UE ProcessAfterBasePass: base pass 뒤 장면
+        // 색, 수신 스텐실)이다.
+        if (decalView && dbufferView) {
             if (auto added = addDecals(DecalRenderStage::Emissive); !added) {
                 return added;
             }
         }
 
-        // Deferred GBuffer decal(30.5절 RS7d2 — UE BeforeLighting: base pass·HZB 뒤, 화면 AO 앞 —
-        // AO가 decal 법선을 읽는다).
-        if (decalView && deferred) {
+        // GBuffer decal(30.5절 RS7d2 — UE BeforeLighting: base pass·HZB 뒤, 화면 AO 앞 — AO가 decal
+        // 법선을 읽는다)이다.
+        if (decalView && !dbufferView) {
             if (auto added = addDecals(DecalRenderStage::BeforeLighting); !added) {
                 return added;
             }
