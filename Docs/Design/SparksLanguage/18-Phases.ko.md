@@ -78,7 +78,7 @@ LC3도 하위 단계로 나눈다(컴파일 단계 `Rules` — 각 단계가 cor
 | EI4 에셋·생성 | `Load`·`LoadAll`, `World.Spawn(prefab, at)` | LC6 |
 | EI5 게임 시스템 | 입력·Tag·`Loc`·CVar·물리·UI·오디오(시스템마다 따로) | LC6 |
 | EI6 편집기 핫 리로드 | 저장 → compile action → 실행 중 World 적용, R3 instance 재생성 | LC7 |
-| EI7 네트워크·저장·결정성 | `@net`·RPC·R4, `@save`, `@deterministic`, 디버거(DAP) | LC6·LC7 |
+| EI7 네트워크·저장·결정성 | `@net`·RPC·R4(하위 단계 EI7a–e는 §14.9 — EI7a는 선행 없음), `@save`, `@deterministic`, 디버거(DAP) | LC6·LC7 |
 | EI8 AOT 빌드 편입 | 생성 C++을 target 빌드에 포함 | LC9 |
 | EI9 출시 | 쿡·서명·eval 정책 | LC4 |
 | EI10 native 재정의·interface 구현 | FR3 `ScriptOverridable` dispatch·IF3 Sparks interface 구현(EI6 다음, EI7 전) | LC6 |
