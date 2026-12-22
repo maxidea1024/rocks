@@ -17,8 +17,8 @@ class ObjectRegistry;
 // Sandbox HUD 동작 표시줄 견본의 입력·아이콘 에셋이다(Docs/Design/UiToolkit/51-Ut5Completion/
 // 51.07-Ug3Design.ko.md "UG3c 구현 세부" 8항 UG3c4b, 51.10-Ug6Design.ko.md UG6a 2항).
 // ui-sample-content가 HUD와 함께 만든다: 아이콘 그림 다섯(SVG → PNG 원본 → Texture2D), 점프·일시
-// 정지 입력 액션, HUD 입력 context, 아이콘 자료 둘(키보드·패드). 모두 고정 id라 다시 만들어도
-// 참조가 이어진다.
+// 정지·inventory 입력 액션, HUD 입력 context, 아이콘 자료 둘(키보드·패드). 모두 고정 id라 다시
+// 만들어도 참조가 이어진다.
 namespace rocks::ui {
 
 // 아이콘 그림 하나다: Texture2D 경로·고정 id, 원본 PNG 파일 이름(`<프로젝트>/Sources/Ui/Icons/`
@@ -56,6 +56,13 @@ inline constexpr AssetId SandboxPauseActionAssetId{Guid{0x53414e44494e5054ull, 3
 inline constexpr StringView SandboxPauseDisplayName = "Pause";
 inline constexpr Guid SandboxPauseTextId{0x53414e4454455854ull, 2};
 inline constexpr StringView SandboxPauseKey = "Gamepad_Special_Right";
+// inventory 견본을 여는 입력 액션이다(Docs/Design/UiToolkit/53-Ut6Completion/
+// 53.07-Uh3Design.ko.md 53.7.5절 6항 c — 패드 View 단추와 키보드 I).
+inline constexpr StringView SandboxInventoryActionPath = "/Game/Input/IA_SandboxInventory";
+inline constexpr AssetId SandboxInventoryActionAssetId{Guid{0x53414e44494e5054ull, 4}};
+inline constexpr StringView SandboxInventoryDisplayName = "Inventory";
+inline constexpr Guid SandboxInventoryTextId{0x53414e4454455854ull, 3};
+inline constexpr StringView SandboxInventoryKeys[] = {"Gamepad_Special_Left", "I"};
 
 // 아이콘 자료다(키보드, 패드 — 패드 이름은 InputIconSettings::GenericGamepad).
 inline constexpr StringView SandboxKeyboardIconsPath = "/Game/Ui/Icons/IIS_Keyboard";
@@ -82,13 +89,18 @@ ROCKS_UISAMPLECONTENT_API Result<void> BuildSandboxJumpAction(ObjectRegistry& ob
 ROCKS_UISAMPLECONTENT_API Result<void> BuildSandboxPauseAction(ObjectRegistry& objects,
                                                                ObjectHandle asset) noexcept;
 
-// context(InputContext)의 actions에 jump·pause(두 액션 에셋)를 잇고 SandboxJumpKeys 바인딩과
-// SandboxPauseKey 바인딩을 더한다. 바인딩의 액션 id는 액션의 실효 id(SandboxJumpActionAssetId·
-// SandboxPauseActionAssetId)다. 오류: Resolve·참조·할당 오류.
+// asset(InputAction)을 inventory 열기 액션으로 채운다(description = SandboxInventoryDisplayName,
+// Boolean). 오류: Resolve·Text 만들기 오류.
+ROCKS_UISAMPLECONTENT_API Result<void> BuildSandboxInventoryAction(ObjectRegistry& objects,
+                                                                   ObjectHandle asset) noexcept;
+
+// context(InputContext)의 actions에 jump·pause·inventory(액션 에셋)를 잇고 SandboxJumpKeys·
+// SandboxPauseKey·SandboxInventoryKeys 바인딩을 이 순서로 더한다. 바인딩의 액션 id는 액션의 실효
+// id(에셋 id의 값)다. 오류: Resolve·참조·할당 오류.
 ROCKS_UISAMPLECONTENT_API Result<void> BuildSandboxHudContext(ObjectRegistry& objects,
                                                               ObjectHandle context,
-                                                              ObjectHandle jump,
-                                                              ObjectHandle pause) noexcept;
+                                                              ObjectHandle jump, ObjectHandle pause,
+                                                              ObjectHandle inventory) noexcept;
 
 // set(InputIconSet)을 device의 아이콘 자료로 채운다: 패드면 패드 이름 SandboxGamepadName, 항목은
 // SandboxIconImages() 중 그 장치의 것(key → images의 같은 번호 그림, 크기 SandboxIconDrawSize).

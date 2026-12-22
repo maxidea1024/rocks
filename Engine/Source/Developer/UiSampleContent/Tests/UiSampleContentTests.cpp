@@ -32,7 +32,7 @@
 
 // ui-sample-content 명령 시험이다(UiToolkit 51.5절 "Sandbox HUD" —
 // Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md, 51.07-Ug3Design.ko.md "UG3c 구현
-// 세부" 8항 UG3c4b): 새 프로젝트에 견본 에셋(아이콘 그림 넷·점프 액션·HUD context·아이콘 자료 둘·
+// 세부" 8항 UG3c4b): 새 프로젝트에 견본 에셋(아이콘 그림 다섯·액션 셋·HUD context·아이콘 자료 둘·
 // HUD)을 쓰고 에셋마다 `<경로> <AssetId>` 줄을 낸다. 다시 열면 HUD 트리(Widget 종류·이름· slot
 // 배치·틀 색·진행 값·채움 색·화면 스택·동작 표시줄)가 메모리에서 BuildSandboxHud로 지은 것과 같고,
 // 입력·아이콘 자료가 서로 잇는다. 같은 경로에 다시 부르면 DuplicatePath 1이고 파일 byte가 그대로다.
@@ -119,7 +119,7 @@ struct SampleRun {
     Captured captured;
 };
 
-// 성공 출력이다(쓰는 순서 — 그림 다섯, 액션 둘, context, 키보드·패드 자료, HUD).
+// 성공 출력이다(쓰는 순서 — 그림 다섯, 액션 셋, context, 키보드·패드 자료, HUD).
 bool ExpectedSampleLines(FixedStringBuilder& out) noexcept {
     for (const SandboxIconImage& image : SandboxIconImages()) {
         if (!out.TryAppendFormat("{} {}\n", image.path, image.id)) {
@@ -128,12 +128,12 @@ bool ExpectedSampleLines(FixedStringBuilder& out) noexcept {
     }
 
     return out
-        .TryAppendFormat("{} {}\n{} {}\n{} {}\n{} {}\n{} {}\n{} {}\n", SandboxJumpActionPath,
-                         SandboxJumpActionAssetId, SandboxPauseActionPath,
-                         SandboxPauseActionAssetId, SandboxHudContextPath, SandboxHudContextAssetId,
-                         SandboxKeyboardIconsPath, SandboxKeyboardIconsAssetId,
-                         SandboxGamepadIconsPath, SandboxGamepadIconsAssetId, SandboxHudPath,
-                         SandboxHudAssetId)
+        .TryAppendFormat(
+            "{} {}\n{} {}\n{} {}\n{} {}\n{} {}\n{} {}\n{} {}\n", SandboxJumpActionPath,
+            SandboxJumpActionAssetId, SandboxPauseActionPath, SandboxPauseActionAssetId,
+            SandboxInventoryActionPath, SandboxInventoryActionAssetId, SandboxHudContextPath,
+            SandboxHudContextAssetId, SandboxKeyboardIconsPath, SandboxKeyboardIconsAssetId,
+            SandboxGamepadIconsPath, SandboxGamepadIconsAssetId, SandboxHudPath, SandboxHudAssetId)
         .IsOk();
 }
 
@@ -497,6 +497,7 @@ void CheckSavedSampleInputs(Allocator& allocator, SampleRun& run, CommandScene& 
 
     const ObjectHandle action = open(SandboxJumpActionAssetId);
     const ObjectHandle pauseAction = open(SandboxPauseActionAssetId);
+    const ObjectHandle inventoryAction = open(SandboxInventoryActionAssetId);
     const ObjectHandle context = open(SandboxHudContextAssetId);
     const ObjectHandle keyboard = open(SandboxKeyboardIconsAssetId);
     const ObjectHandle gamepad = open(SandboxGamepadIconsAssetId);
@@ -513,16 +514,23 @@ void CheckSavedSampleInputs(Allocator& allocator, SampleRun& run, CommandScene& 
         CHECK(pause.Value().Get().Value()->settings.description.SourcePattern() ==
               SandboxPauseDisplayName);
         CHECK(pause.Value().Get().Value()->EffectiveId() == SandboxPauseActionAssetId.value);
+        auto inventory = objects.Resolve<input::InputAction>(access, inventoryAction);
+        REQUIRE(inventory);
+        CHECK(inventory.Value().Get().Value()->settings.description.SourcePattern() ==
+              SandboxInventoryDisplayName);
+        CHECK(inventory.Value().Get().Value()->EffectiveId() ==
+              SandboxInventoryActionAssetId.value);
     }
 
     {
         auto hud = objects.Resolve<input::InputContext>(access, context);
         REQUIRE(hud);
         const input::InputContext& value = *hud.Value().Get().Value();
-        REQUIRE(value.actions.Size() == 2);
+        REQUIRE(value.actions.Size() == 3);
         CHECK(value.actions[0] == action);
         CHECK(value.actions[1] == pauseAction);
-        REQUIRE(value.data.bindings.Size() == 3);
+        CHECK(value.actions[2] == inventoryAction);
+        REQUIRE(value.data.bindings.Size() == 5);
         for (usize index = 0; index < 2; ++index) {
             CHECK(value.data.bindings[index].action == SandboxJumpActionAssetId.value);
             CHECK(value.data.bindings[index].key.View() == SandboxJumpKeys[index]);
@@ -530,6 +538,10 @@ void CheckSavedSampleInputs(Allocator& allocator, SampleRun& run, CommandScene& 
 
         CHECK(value.data.bindings[2].action == SandboxPauseActionAssetId.value);
         CHECK(value.data.bindings[2].key.View() == SandboxPauseKey);
+        for (usize index = 0; index < 2; ++index) {
+            CHECK(value.data.bindings[3 + index].action == SandboxInventoryActionAssetId.value);
+            CHECK(value.data.bindings[3 + index].key.View() == SandboxInventoryKeys[index]);
+        }
     }
 
     const ObjectHandle sets[] = {keyboard, gamepad};

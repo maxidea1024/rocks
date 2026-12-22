@@ -113,8 +113,13 @@ Result<void> BuildSandboxPauseAction(ObjectRegistry& objects, ObjectHandle asset
     return BuildSandboxAction(objects, asset, SandboxPauseTextId, SandboxPauseDisplayName);
 }
 
+Result<void> BuildSandboxInventoryAction(ObjectRegistry& objects, ObjectHandle asset) noexcept {
+    return BuildSandboxAction(objects, asset, SandboxInventoryTextId, SandboxInventoryDisplayName);
+}
+
 Result<void> BuildSandboxHudContext(ObjectRegistry& objects, ObjectHandle context,
-                                    ObjectHandle jump, ObjectHandle pause) noexcept {
+                                    ObjectHandle jump, ObjectHandle pause,
+                                    ObjectHandle inventory) noexcept {
     const ObjectAccessContext access = objects.OwnerAccess();
     ObjectAccessScope scope(access);
     auto borrow = objects.ResolveForWrite<input::InputContext>(access, context);
@@ -123,7 +128,7 @@ Result<void> BuildSandboxHudContext(ObjectRegistry& objects, ObjectHandle contex
     }
 
     input::InputContext& owner = *borrow.Value().Get().Value();
-    for (const ObjectHandle action : {jump, pause}) {
+    for (const ObjectHandle action : {jump, pause, inventory}) {
         if (auto linked = objects.AddReference(access, context, owner.actions, action); !linked) {
             return linked;
         }
@@ -145,7 +150,17 @@ Result<void> BuildSandboxHudContext(ObjectRegistry& objects, ObjectHandle contex
         }
     }
 
-    return bind(SandboxPauseActionAssetId.value, SandboxPauseKey);
+    if (auto added = bind(SandboxPauseActionAssetId.value, SandboxPauseKey); !added) {
+        return added;
+    }
+
+    for (const StringView key : SandboxInventoryKeys) {
+        if (auto added = bind(SandboxInventoryActionAssetId.value, key); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> BuildSandboxIconSet(ObjectRegistry& objects, ObjectHandle set,
