@@ -5,6 +5,7 @@
 #include <Plume/PlumeDataSetLayout.h>
 #include <PlumeCompiler/PlumeCompileMessage.h>
 #include <PlumeCompiler/PlumeCompileTag.h>
+#include <PlumeCompiler/PlumeCompiledParameter.h>
 #include <PlumeCompiler/PlumeCompiledUniform.h>
 #include <PlumeCompiler/PlumeCompiledVmScript.h>
 #include <PlumeCompiler/PlumeIrOptimizeStats.h>
@@ -19,6 +20,11 @@
 // - uniforms: 호출자 상수 표(처음 읽은 순서).
 // - uniformSources: uniforms 순서의 값 근원이다. 시스템 합성(CompilePlumeSystem)만 채우고
 //   CompilePlumeScript 혼자면 비어 있다(06.12.11 PU4e2 uniform 근원 결합).
+// - parameters: 시스템 단계(SystemSpawn·SystemUpdate) 스크립트의 인스턴스 매개변수(데이터셋 1
+//   입력 열 — 처음 읽은 순서, 8.15절 PUD130)다. 있으면 ir·vm 데이터셋이 둘이고 데이터셋 1 입력
+//   수가 매개변수 성분 수와 같다. 다른 단계는 비어 있다.
+// - parameterSources: parameters 순서의 값 근원(Engine·User·Unbound)이다. uniformSources와 같이
+//   시스템 합성만 채운다.
 // - optimizeStats: 요청 optimize가 참이고 성공했을 때의 IR 최적화 통계(6.12.9절 PU4d1).
 // - attributesRead·attributesWritten: 읽은(맵 쓰기에서 찾지 못한)·쓴 입자 속성 이름(이름 순).
 // - attributesMissing: 요청 deferMissingAttributes 참인 갱신 단계가 읽었지만 속성에도 쓰기에도
@@ -52,6 +58,8 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledScript {
     PlumeDataSetLayout particleLayout;
     Array<PlumeCompiledUniform> uniforms;
     Array<PlumeUniformSource> uniformSources;
+    Array<PlumeCompiledParameter> parameters;
+    Array<PlumeUniformSource> parameterSources;
     Array<Name> attributesRead;
     Array<Name> attributesWritten;
     Array<PlumeMissingAttribute> attributesMissing;

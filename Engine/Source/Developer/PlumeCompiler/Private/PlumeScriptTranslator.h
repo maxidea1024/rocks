@@ -47,6 +47,7 @@
 #include <Plume/PlumeTypeId.h>
 #include <PlumeCompiler/PlumeCompileMessage.h>
 #include <PlumeCompiler/PlumeCompileTag.h>
+#include <PlumeCompiler/PlumeCompiledParameter.h>
 #include <PlumeCompiler/PlumeCompiledUniform.h>
 #include <PlumeCompiler/PlumeIrBuilder.h>
 #include <PlumeCompiler/PlumeScriptCompileRequest.h>
@@ -83,6 +84,11 @@ public:
 
     Array<PlumeCompiledUniform>& Uniforms() noexcept {
         return uniforms_;
+    }
+
+    // 시스템 단계 인스턴스 매개변수다(데이터셋 1 입력 열 — 처음 읽은 차례, 8.15절 PUD130).
+    Array<PlumeCompiledParameter>& Parameters() noexcept {
+        return parameters_;
     }
 
     // 커밋한 맵에 쓴 입자 속성·읽은 입자 속성이다(중복 없음, 순서 없음).
@@ -357,6 +363,13 @@ private:
     // uniform의 defaultValue를 defaultBytes(비면 타입 0)로 둔다.
     uint32 UniformValue(StringView text, PlumeTypeId type, bool rapid,
                         Span<const uint8> defaultBytes, Guid node, Name pin) noexcept;
+    // 시스템 단계에서 text가 인스턴스 매개변수 이름인가(User.·Engine.Owner.·Engine.System.·
+    // Engine.Emitter.·Engine.<이미터>. — UE bIsPerInstanceBulkSystemParam, 8.15.2절).
+    // 타입은 데이터셋 열이 될 수 있고 half 성분이 없어야 한다(아니면 uniform 그대로).
+    bool IsInstanceParameter(StringView text, PlumeTypeId type) const noexcept;
+    // 이름 text의 매개변수 값이다(데이터셋 1 입력 — 같은 이름은 하나, 타입이 다르면
+    // TypeMismatch). 첫 매개변수면 데이터셋 1을 선언하고 열 수를 늘린다(8.15.3절).
+    uint32 ParameterValue(StringView text, PlumeTypeId type, Guid node, Name pin) noexcept;
     uint32 ReadAttribute(Name name, StringView text, PlumeTypeId type, uint32 defaultValue,
                          Guid node, Name pin) noexcept;
     // 갱신 단계 데이터셋 입력 값이다(clearEachFrame 구조체는 타입 0 — PUD124).
@@ -895,6 +908,14 @@ private:
     Array<PlumeCompiledUniform> uniforms_;
     // uniforms_와 같은 자리의 값 번호다.
     Array<uint32> uniformValues_;
+    Array<PlumeCompiledParameter> parameters_;
+    // parameters_와 같은 자리의 값 번호다.
+    Array<uint32> parameterValues_;
+    // 데이터셋 1에 늘린 float·int32 입력 수다(다음 매개변수 열의 시작).
+    uint16 parameterFloats_ = 0;
+    uint16 parameterInts_ = 0;
+    // 데이터셋 1을 선언했는가다(첫 매개변수 때 한 번).
+    bool parameterSetDeclared_ = false;
     Array<PlumeScriptAttribute> written_;
     Array<Name> read_;
     Array<PlumeMissingAttribute> missing_;

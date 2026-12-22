@@ -320,12 +320,37 @@ bool WriteCookTexts(Allocator& allocator, CommandScene& scene, StringView cultur
     return scene.WriteFile(path.View(), text.View());
 }
 
-constexpr StringView CookedTexts = "Saved/Cooked/Windows/Localization/";
+constexpr usize CookedFileCap = 1024 * 1024;
 
-// scene의 쿠킹한 문구 파일 `<name>.textcat`이 있는지다.
-bool HasCookedText(Allocator& allocator, CommandScene& scene, StringView name) noexcept {
-    StringBuilder<256> path(allocator);
-    return path.TryAppendFormat("{}{}.textcat", CookedTexts, name) && scene.Exists(path.View());
+// scene의 게시한 매니페스트가 가리키는 culture 문구 파일의 경로(scene 기준)를 path에 만든다. 행이
+// 없거나 매니페스트를 읽지 못하면 거짓이다.
+bool FindCookedText(Allocator& allocator, CommandScene& scene, StringView culture,
+                    StringBuilderBase& path) noexcept {
+    StringBuilder<512> manifestPath(allocator);
+    Array<uint8> bytes(allocator);
+    bool existed = false;
+    if (!manifestPath.TryAppendFormat("{}/Saved/Cooked/Windows/{}", scene.root.Root(),
+                                      CookedManifestFileName) ||
+        !ReadWholeFile(platform::PhysicalFileSystem(), manifestPath.View(), CookedFileCap, bytes,
+                       existed) ||
+        !existed) {
+        return false;
+    }
+
+    auto manifest = ReadCookedManifest(allocator, bytes.View(), nullptr);
+    if (!manifest) {
+        return false;
+    }
+
+    const CookedManifestText* row = manifest.Value().FindText(culture);
+    return row != nullptr && path.TryAppend("Saved/Cooked/Windows/").IsOk() &&
+           AppendCookedTextPath(path, *row).IsOk();
+}
+
+// scene의 게시한 매니페스트에 culture 문구 행이 있고 그 파일이 있는지다.
+bool HasCookedText(Allocator& allocator, CommandScene& scene, StringView culture) noexcept {
+    StringBuilder<256> relative(allocator);
+    return FindCookedText(allocator, scene, culture, relative) && scene.Exists(relative.View());
 }
 
 } // namespace
@@ -333,7 +358,9 @@ bool HasCookedText(Allocator& allocator, CommandScene& scene, StringView name) n
 // 문구 쿠킹(Docs/Design/Localization 7.6절 "LZ5b2c 구현 규칙"): 목록이 비면 en만, 설정한 언어의
 // 사슬이 고르는 폴더(fr-CA → fr-CA·fr, ko-KR → ko)를 쿠킹하고 목록에 없는 언어(de)는 넣지
 // 않는다. 폴더 없는 언어는 경고, 목록에서 빠진 언어의 지난 파일은 지운다. 부분 쿠킹도 문구는 모두
-// 다시 쓰고, 게시하지 못한 부분 쿠킹(설정이 바뀜)은 문구를 건드리지 않는다.
+// 다시 싣고, 게시하지 못한 부분 쿠킹(설정이 바뀜)은 문구를 건드리지 않는다. 파일 이름은 내용
+// 주소라 번역이 바뀌면 새 파일이고, 전체 쿠킹이 낡은 파일과 LZ5b2c1의 고정 이름을 지운다("LZ5b2c3
+// 구현 규칙").
 TEST(AssetCookCommand_CooksGameTexts) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -374,10 +401,31 @@ TEST(AssetCookCommand_CooksGameTexts) {
           !HasCookedText(env.allocator, cook.scene, "de"));
 
     // 같은 설정의 부분 쿠킹은 없어진 언어 파일까지 다시 쓴다.
-    REQUIRE(cook.scene.RemoveFile("Saved/Cooked/Windows/Localization/ko.textcat"));
+    StringBuilder<256> korean(env.allocator);
+    REQUIRE(FindCookedText(env.allocator, cook.scene, "ko", korean));
+    REQUIRE(cook.scene.RemoveFile(korean.View()));
+    CHECK(!HasCookedText(env.allocator, cook.scene, "ko"));
     CHECK(cook.Cook({"/Game/Rock"}) == 0);
     CHECK(cook.run.Out(" partial\n"));
     CHECK(HasCookedText(env.allocator, cook.scene, "ko"));
+
+    // 원문이 바뀌면 파일 이름도 바뀐다. 부분 쿠킹은 낡은 파일을 두고 전체 쿠킹이 지운다. 문구가
+    // 아닌 파일은 지우지 않는다.
+    StringBuilder<256> before(env.allocator);
+    StringBuilder<256> after(env.allocator);
+    REQUIRE(FindCookedText(env.allocator, cook.scene, "en", before));
+    REQUIRE(
+        WriteCookTexts(env.allocator, cook.scene, "en", "\"Game.Start\": { source: \"Begin\" }"));
+    REQUIRE(cook.scene.WriteFile("Saved/Cooked/Windows/Localization/en.textcat", "old name"));
+    REQUIRE(cook.scene.WriteFile("Saved/Cooked/Windows/Localization/notes.txt", "kept"));
+    CHECK(cook.Cook({"/Game/Rock"}) == 0);
+    REQUIRE(FindCookedText(env.allocator, cook.scene, "en", after));
+    CHECK(before.View() != after.View());
+    CHECK(cook.scene.Exists(before.View()) && cook.scene.Exists(after.View()));
+    CHECK(cook.Cook() == 0);
+    CHECK(!cook.scene.Exists(before.View()) && cook.scene.Exists(after.View()));
+    CHECK(!cook.scene.Exists("Saved/Cooked/Windows/Localization/en.textcat") &&
+          cook.scene.Exists("Saved/Cooked/Windows/Localization/notes.txt"));
 
     REQUIRE(cook.Settings("{\"alwaysCook\": [\"/Game/\"], \"cultures\": [\"fr\"]}"));
     CHECK(cook.Cook({"--json"}) == 0);
@@ -421,9 +469,11 @@ TEST(AssetCookCommand_LeavesOutTextsTheGameDoesNotUse) {
     Array<uint8> bytes(env.allocator);
     bool existed = false;
     StringBuilder<512> path(env.allocator);
-    REQUIRE(path.TryAppendFormat("{}/{}en.textcat", cook.scene.root.Root(), CookedTexts));
+    StringBuilder<256> relative(env.allocator);
+    REQUIRE(FindCookedText(env.allocator, cook.scene, "en", relative));
+    REQUIRE(path.TryAppendFormat("{}/{}", cook.scene.root.Root(), relative.View()));
     REQUIRE(
-        ReadWholeFile(platform::PhysicalFileSystem(), path.View(), 1024 * 1024, bytes, existed));
+        ReadWholeFile(platform::PhysicalFileSystem(), path.View(), CookedFileCap, bytes, existed));
     const StringView content(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
     CHECK(content.Contains("Game.Start") && !content.Contains("OnlyInTools") &&
           !content.Contains("OnlyInMetadata"));
