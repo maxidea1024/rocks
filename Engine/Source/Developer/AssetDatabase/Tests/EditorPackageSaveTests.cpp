@@ -315,6 +315,37 @@ TEST(EditorPackageSave_CloseGuard) {
     CHECK(guard.checks == checks && set.Count() == 0);
 }
 
+// 잠깐 연 패키지 닫기: guard에 묻지도 알리지도 않고 before에 없는 것만 닫는다. guard가 닫기를
+// 거부하는 동안(끌기 중)에도 된다.
+TEST(EditorPackageSave_CloseTemporary) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SaveScene scene(env, sources);
+    REQUIRE(scene.ready);
+    EditorPackageSet& set = scene.set;
+    RecordingCloseGuard guard;
+    guard.fail = ErrorCode::Busy;
+    set.SetCloseGuard(&guard);
+    REQUIRE(set.Open(FixedId(HeroId)));
+    const usize opened = set.Count();
+    REQUIRE(opened >= 2);
+
+    // 모두 원래 열려 있던 것이면 닫을 것이 없다.
+    Array<AssetId> all(env.allocator);
+    for (usize index = 0; index < opened; ++index) {
+        REQUIRE(all.TryPushBack(set.At(index).id));
+    }
+
+    REQUIRE(set.CloseTemporary(all.View()));
+    CHECK(set.Count() == opened);
+    REQUIRE(set.CloseTemporary({}));
+    CHECK(set.Count() == 0);
+    CHECK(guard.checks == 0 && guard.notices == 0);
+    set.SetCloseGuard(nullptr);
+}
+
 // 새 패키지(7.1절 15): Create는 dirty·세대 1·파일 없음·논리 경로를 가진 정보를 만들고, 저장하지
 // 않은 bulk와 열린 패키지 참조를 담아 저장하면 부모 디렉터리를 만들어 NFC 이름 파일을 쓰고 색인에
 // 넣는다. 다시 열면 값·bulk·참조가 그대로다. 만들기 거부: type 0·Initialize 전 InvalidArgument,

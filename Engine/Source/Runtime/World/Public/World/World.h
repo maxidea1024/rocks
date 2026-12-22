@@ -1986,6 +1986,17 @@ public:
     //   if (data && !data.Value().IsNull()) { /* 자료 요청 */ }
     Result<AssetId> GetLevelLightingData(ObjectHandle level) const noexcept;
 
+    // 이 World에 LightComponent가 새로 들어올 때마다 오르는 번호다(컴포넌트 더하기·Actor Spawn·
+    // Level과 Actor 묶음 편입 — 묶음은 광원이 몇 개든 한 번). 광원을 찾는 테이블을 둔 쪽이 다시
+    // 만들 때를 안다(Docs/Design/Ignis 14.9.10절). 광원이 빠지거나 값이 바뀔 때는 그대로이므로
+    // 테이블에서 찾은 handle은 살아 있는지 확인하고 쓴다. 들어오다가 실패해 되돌려도 오를 수 있다.
+    //
+    // 사용 예:
+    //   if (built != world.LightRevision()) { built = world.LightRevision(); /* 다시 만들기 */ }
+    uint64 LightRevision() const noexcept {
+        return lightRevision_;
+    }
+
     // level이 파괴 요청을 받았는지다(DestroyLevel 뒤 실제 파괴 전 — 레벨 listener Removing이 이미
     // 지났다). 편입 뒤 이미 있는 Level을 훑는 쪽이 파괴 대기 Level을 건너뛸 때
     // 쓴다(Docs/Design/Ignis 14.6.8절). 이 World의 Level이 아니면 StaleHandle이다.
@@ -2224,6 +2235,14 @@ public:
             }
         }
     }
+
+    // 형식을 실행 중에 아는 위의 것이다(UE AActor::FindComponentByClass): actor의 Component 중
+    // type(또는 파생)인 첫 번째다. 파괴 대기 Component는 뺀다. 없거나 이 World의 Actor가 아니면
+    // null이다.
+    //
+    // 사용 예:
+    //   const ObjectHandle found = world.FindComponent(actor, descs[index].type);
+    ObjectHandle FindComponent(ObjectHandle actor, TypeId type) noexcept;
 
     // --- 태그 찾기(Docs/Design/EngineRuntime 31.5절) ---
 
@@ -3419,6 +3438,7 @@ private:
     // 전체 수집을 했고 그 회수가 끝나면 TrimMemory를 부를 차례다.
     bool trimPending_ = false;
     uint32 componentCount_ = 0;
+    uint64 lightRevision_ = 0;
     uint64 spawnedTotal_ = 0;
     uint64 destroyedTotal_ = 0;
     uint64 phaseNanoseconds_[TickPhaseCount] = {};

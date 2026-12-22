@@ -123,7 +123,7 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5b2c1 | asset-cook이 쿠킹 루트 `Localization/`에 `.textcat`을 둠(`PrepareGameTexts`·`WriteGameTexts` — `CookSettings::cultures`의 언어 사슬이 고르는 폴더, 번역 오류면 게시하지 않음), 에셋이 도구 문구 키를 쓰면 `text-check` 오류(7.6절 "LZ5b2c 구현 규칙") |
 | LZ5b2c2 | 호스트가 쿠킹한 문구를 읽음: `HostTextServiceDesc::cookedRoot`, 쿠킹한 폴더와 JSON5 가운데 고르는 규칙, Sandbox·UiDemo 연결 |
 | LZ5b2c3a | 매니페스트 v10의 문구 행(`CookedManifestText` — 언어·크기·해시), 내용 주소 파일 이름, 게시기 `PutText`로 에셋과 문구를 한 번에 게시, 낡은 문구 파일 정리(7.6절 "LZ5b2c3 구현 규칙" — 에셋 세션에 알림, 재쿠킹 필요) |
-| LZ5b2c3b | 매니페스트 열기 정책을 AssetRuntime 함수 하나로, `TextServiceDesc::cookedTexts`(읽은 버퍼를 크기·해시와 대조), 출시 빌드의 `roots`·`cookedFolder` 거부, Sandbox·UiDemo 연결 |
+| LZ5b2c3b | 매니페스트 열기 정책을 AssetRuntime 함수 하나로, `TextServiceDesc::cookedTexts`(읽은 버퍼를 크기·해시와 대조), 출시 빌드의 `StartHostTextService`는 묶인 문구만 읽음, Sandbox·UiDemo 연결 |
 | LZ5b2d | 설치형 에디터의 `<언어>.editor.textcat`(후속 — 설치형 배포 때) |
 | LZ5c1 | 인스펙터 Text 편집기(6.4절 "LZ5c1 구현 규칙"): 원문 편집(번역은 메뉴·툴팁에 읽기 전용), 코드 문구 고르기·Unlink·번역하지 않음, 확정 때 서식 검사와 무작위 id 발급, 같은 에셋 안 같은 id 원문 편집의 새 id — 편집 명령 `SetText`(EditorBackend)·값 칸(Inspector)·`CopyCodeTextRegistry`(Strata 세션과 맞춤) |
 | LZ5c2a1 | 복제 쓰기의 에셋 문구 재발급 — 패키지 객체 그래프(6.4절 "LZ5c2 구현 규칙"): 저장 hook `FieldCodecHooks::SubstituteTextId`, `WriteTextValue`가 문맥을 받음, 패키지 복제·ID 수정 쓰기가 한 쓰기 안 같은 옛 id → 같은 새 id로 재발급, 클래스 소유 문구(차이 쓰기 기준의 같은 자리가 같은 id)는 그대로 |
@@ -199,7 +199,7 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 - LZ5의 에셋 판·쿠킹은 에셋 시스템·쿠킹 담당 세션과 함께 정한다.
 - LZ5의 편집 메타데이터 문구: 리플렉션 CU1a(engine-runtime c64d7c53d)가 표시 문자열 조회를 `Object/EditorDisplayText.h`에 모았다. LZ5a1에서 원문 함수는 `…Source`로 이름을 바꾸고(`FieldDisplayNameSource`·`FieldHelpSource`·`FieldCategorySource` 등) 번역 `Text`를 돌려주는 함수를 더했다(6.2절 "LZ5a1 구현 규칙"). 표시하는 곳을 Text로 바꾸는 것은 LZ5a3이다. TextId 파생(6장 메타데이터 행)은 수집기와 byte 배치가 맞아야 하므로 현지화가 정한다. 키의 TypeId는 선언한 타입이다(상속 필드도 기반 타입 — EditorMetadata 1.3절). 원문은 필드 `editor->help`·`editor->category`, 타입 `TypeSchema::editor`, enum `EnumSchema::editor`에 있다.
 - LZ5 검토 목록에 LP1·LP2 허용 목록의 기준선 항목(LZ2d6 — LP1 238·LP2 70, 이유가 "baseline (LZ2d6)")을 더한다: 표시 문구인 것은 Text로 바꾸고 항목을 지우며, 아닌 것은 범주 이유로 고친다. 그 전에도 해당 API를 고치는 세션은 그 자리를 함께 가른다.
-- LZ6은 Sparks 세션의 EI 진행에 맞춘다(SparksLanguage 3.5절 개정이 먼저).
+- LZ6의 언어 쪽(`Loc` 꼴·컴파일 때 대조 — SparksLanguage 3.5절, ScriptRuntime 23절 EI5b)은 Sparks 세션이 끝냈다. 남은 스크립트 수집은 이 세션이 한다(7.3절 "LZ6 구현 규칙"): LZ6a SparksCompiler 구문 수집 `CollectLocCalls`, LZ6b 도구의 패키지 찾기와 연결.
 
 ### 11.3 후속(이 설계의 단계 밖)
 

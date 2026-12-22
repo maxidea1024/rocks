@@ -10,7 +10,6 @@ namespace rocks::plume_compiler_detail {
 
 namespace {
 
-constexpr StringView ModeUserNamespace = "User";
 constexpr StringView ModeNpcNamespace = "NPC";
 // UE GetOldPositionTypeVariables다: vec3 변수가 이 이름에 묶이면 position으로 읽는다(옛 자산의
 // vec3 입력이 지금 position인 이름에 묶인 경우 — 시뮬레이션 공간 값은 같은 float 셋이다).
@@ -175,11 +174,11 @@ bool PlumeScriptTranslator::ModeSupported(uint32 node, uint32 frame, PlumeDefaul
         }
 
         const bool dependencyFree = ModeNamespaceIs(keyText, TranslatorEngineNamespace) ||
-                                    ModeNamespaceIs(keyText, ModeUserNamespace) ||
+                                    ModeNamespaceIs(keyText, TranslatorUserNamespace) ||
                                     ModeNamespaceIs(keyText, ModeNpcNamespace) ||
                                     FindPlumeEngineConstant(keyText) != nullptr;
         const bool staticSkipped =
-            type.isStatic && (ModeNamespaceIs(keyText, ModeUserNamespace) ||
+            type.isStatic && (ModeNamespaceIs(keyText, TranslatorUserNamespace) ||
                               ModeNamespaceIs(keyText, TranslatorModuleNamespace));
         supported = set || rapid || dependencyFree || staticSkipped;
     }

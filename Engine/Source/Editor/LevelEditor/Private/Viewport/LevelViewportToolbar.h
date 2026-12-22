@@ -31,7 +31,8 @@ inline constexpr double LevelViewportCameraSpeedSliderMax = 32.0;
 inline constexpr float LevelViewportCameraSpeedExponent = 3.0f;
 
 // 레벨 viewport 툴바 등록이다(37.12절 6 — UE UnrealEdViewportToolbar). 툴바 메뉴를 등록하고
-// 동적 묶음 `Left`(Transform — 모드 버튼 셋·좌표계 버튼, 42.8절 5. Snapping은 ST9c5)와
+// 동적 묶음 `Left`(Transform — 모드 버튼 넷·좌표계 버튼과 고르기 메뉴, 42.8절 5·9. Snapping은
+// ST9c5)와
 // `Right`(Camera·View Modes· Performance and Scalability·Settings 콤보)를 더한다. 동적 묶음은
 // 채우기 문맥의 LevelViewportToolbarContext로 패널을 찾는다(없으면 Warning 뒤 빈 묶음).
 //
@@ -54,6 +55,7 @@ public:
 private:
     Result<void> FillLeft(ui::ToolBarBuilder& bar, const MenuFillContext& fill) noexcept;
     Result<void> FillRight(ui::ToolBarBuilder& bar, const MenuFillContext& fill) noexcept;
+    Result<void> FillGizmoSpaces(ui::MenuBuilder& menu, LevelViewportPanel& panel) noexcept;
     Result<void> FillCamera(ui::MenuBuilder& menu, LevelViewportPanel& panel) noexcept;
     Result<void> FillViewModes(ui::MenuBuilder& menu, LevelViewportPanel& panel) noexcept;
     Result<void> FillShow(ui::MenuBuilder& menu, LevelViewportPanel& panel) noexcept;

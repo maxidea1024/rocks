@@ -18,5 +18,6 @@ public sealed class MaterialSchema : EngineModuleRules
 
     protected override string[] PublicDependencies => ["NodeGraph", "RenderData", "CoreTypeBindings"];
 
-    protected override string[] PrivateDependencies => ["ContentHashing"];
+    // SplitMaterialDouble floors with DeterministicMath so runtime constants, generated source and the light baker agree.
+    protected override string[] PrivateDependencies => ["ContentHashing", "DeterministicMath"];
 }

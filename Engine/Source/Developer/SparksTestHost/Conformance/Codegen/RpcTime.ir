@@ -1,0 +1,11 @@
+function Gun.Fire(s1)
+  r0 this: Gun
+  s1 count: int [I64]
+  b2: NetRpcTime
+  s3: int [I64]
+L0:
+    FAULT 4    ; 6:13
+L1:
+    b2 = LOADNULL    ; 6:13
+    s3 = GETF b2.NetRpcTime.Tick    ; 6:13
+    RETURN    ; 7:5

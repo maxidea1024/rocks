@@ -1,8 +1,9 @@
 #include "../IgnisAllocator.h"
+#include "../OpenPackages.h"
 #include "ExtractState.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
-#include <Core/Algorithms.h>
+#include <Core/Math/MathUtility.h>
 #include <Ignis/BakeSceneExtract.h>
 #include <StaticLightingTypes/LightBakeWorldSettings.h>
 #include <StaticLightingTypes/LightBakeWorldSettingsField.h>
@@ -11,8 +12,11 @@
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 
-// 굽기 장면 추출의 진입점이다(Docs/Design/Ignis 14.8.4절): 설정 판정 → World 순회 → 메시 →
-// 하늘 고르기 → 조립. 추출이 연 패키지는 성공·실패 모두 끝에 닫는다(결정 IGD37).
+// 굽기 장면 추출의 진입점이다(Docs/Design/Ignis 14.8.4절): 설정 판정 → World 순회 → 하늘·매질
+// 고르기(14.12.4절) → 하늘에만 보이는 물체(14.12.5절) → 메시 → 대기 태양(14.10.3절) → 텍스처 →
+// 머티리얼(14.9.1절) → 머티리얼 텍스처 검사(14.9.4절) → 조립 → 표면(14.9.9절) → 하늘 capture →
+// 지문(14.9.10절) → 하늘 전용 떼어 내기 → 진단. 추출이 연 패키지는 성공·실패 모두 끝에
+// 닫는다(결정 IGD37).
 namespace rocks {
 
 namespace bake_scene_extract {
@@ -26,25 +30,73 @@ struct WorldBakeSettings {
     bool forceVolumeLightmapsOnly = false;
 };
 
-Result<void> RunStages(bake_extract::ExtractState& state, Span<const ObjectHandle> buildLevels,
+using bake_extract::ExtractState;
+
+// 추출 단계 하나다.
+using Stage = Result<void> (*)(ExtractState& state, BakeExtractResult& out) noexcept;
+
+// CollectWorld 뒤의 단계다(순서대로).
+constexpr Stage Stages[] = {
+    [](ExtractState& state, BakeExtractResult&) noexcept { return bake_extract::SelectSky(state); },
+    [](ExtractState& state, BakeExtractResult&) noexcept {
+        return bake_extract::SelectSkyMedia(state);
+    },
+    [](ExtractState& state, BakeExtractResult&) noexcept {
+        return bake_extract::CollectSkyCapture(state);
+    },
+    [](ExtractState& state, BakeExtractResult&) noexcept {
+        return bake_extract::ResolveMeshes(state);
+    },
+    [](ExtractState& state, BakeExtractResult&) noexcept {
+        return bake_extract::ApplyAtmosphere(state);
+    },
+    [](ExtractState& state, BakeExtractResult&) noexcept {
+        return bake_extract::ResolveTextures(state);
+    },
+    [](ExtractState& state, BakeExtractResult&) noexcept {
+        return bake_extract::ResolveMaterials(state);
+    },
+    [](ExtractState& state, BakeExtractResult&) noexcept {
+        return bake_extract::ResolveMaterialTextures(state);
+    },
+    [](ExtractState& state, BakeExtractResult& out) noexcept {
+        return bake_extract::AssembleScene(state, out);
+    },
+    [](ExtractState& state, BakeExtractResult& out) noexcept {
+        return bake_extract::BakeSurfaces(state, out.scene);
+    },
+    [](ExtractState& state, BakeExtractResult& out) noexcept {
+        return bake_extract::CaptureSky(state, out.scene);
+    },
+    [](ExtractState& state, BakeExtractResult& out) noexcept {
+        return bake_extract::FingerprintLevels(state, out);
+    },
+    [](ExtractState& state, BakeExtractResult& out) noexcept {
+        return bake_extract::RemoveSkyOnly(state, out);
+    },
+    [](ExtractState& state, BakeExtractResult& out) noexcept {
+        return bake_extract::AssembleDiagnostics(state, out);
+    },
+};
+
+Result<void> RunStages(ExtractState& state, Span<const ObjectHandle> buildLevels,
                        BakeExtractResult& out) noexcept {
     if (auto collected = bake_extract::CollectWorld(state, buildLevels); !collected) {
         return collected;
     }
 
-    if (auto meshes = bake_extract::ResolveMeshes(state); !meshes) {
-        return meshes;
+    for (const Stage stage : Stages) {
+        if (state.cancel.IsCancellationRequested()) {
+            return Result<void>::Failure(ErrorCode::Cancelled);
+        }
+
+        if (auto ran = stage(state, out); !ran) {
+            return ran;
+        }
     }
 
-    if (auto sky = bake_extract::SelectSky(state); !sky) {
-        return sky;
-    }
-
-    if (auto textures = bake_extract::ResolveTextures(state); !textures) {
-        return textures;
-    }
-
-    return bake_extract::Assemble(state, out);
+    out.surfaceStats = state.surfaceStats;
+    return Result<void>::Success();
 }
 
 // forceNoPrecomputedLighting: 굽지 않는다(Info IGN027 — object는 WorldSettings Actor).
@@ -99,21 +151,15 @@ Result<void> ExtractBakeScene(World& world, const BakeExtractOptions& options,
     Allocator& allocator = detail::IgnisAllocator();
     bake_extract::ExtractState state(world, options, allocator);
     state.settings = BakeSceneSettingsFrom(values.settings, values.forceVolumeLightmapsOnly);
+    state.cpuMemoryBudgetMiB =
+        static_cast<uint32>(math::Max(values.settings.cpuMemoryBudgetMiB, 0));
 
-    // 추출 전에 열려 있던 패키지다(id 순 — CloseOpened 계약).
+    // 추출 전에 열려 있던 패키지다(id 순 — CloseTemporary 계약).
     EditorPackageSet& packages = *options.packages;
     Array<AssetId> before(allocator);
-    if (auto reserved = before.TryReserve(packages.Count()); !reserved) {
-        return reserved;
+    if (auto listed = detail::ListOpenPackages(packages, before); !listed) {
+        return listed;
     }
-
-    for (usize index = 0; index < packages.Count(); ++index) {
-        (void)before.TryPushBack(packages.At(index).id);
-    }
-
-    algo::Sort(before.View(), [](const AssetId& left, const AssetId& right) noexcept {
-        return GuidLess(left.value, right.value);
-    });
 
     // 설정 범위 밖은 Error IGN026이다(detail = 필드 번호, object = WorldSettings Actor).
     Result<void> ran = Result<void>::Success();
@@ -132,7 +178,7 @@ Result<void> ExtractBakeScene(World& world, const BakeExtractOptions& options,
     }
 
     // 추출이 연 메시·텍스처 패키지를 닫는다(원래 열려 있던 것은 그대로).
-    auto closed = packages.CloseOpened(before.View());
+    auto closed = packages.CloseTemporary(before.View());
     if (!ran || !closed) {
         out = BakeExtractResult();
         if (!ran) {

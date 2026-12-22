@@ -355,6 +355,12 @@ bool InspectorSource::InitialExpansion(const ui::PropertyGridItem& item, bool ad
         defaultExpanded = !custom->initiallyCollapsed;
     }
 
+    // 컴포넌트 묶음 행도 처음 펼친다(UE FDetailCategoryGroupNode::ShouldBeExpanded — 47.5.1절 5).
+    if (const InspectorNode* node = table_.Find(item.key);
+        node != nullptr && node->instanceGroup && !advanced) {
+        defaultExpanded = true;
+    }
+
     if (state_ == nullptr || item.persistId.IsEmpty()) {
         return defaultExpanded;
     }

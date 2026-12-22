@@ -1,12 +1,20 @@
 #include "StateTreeCopyRules.h"
 
+#include <Base/Guid.h>
+#include <Object/ClassRef.h>
+#include <Object/Object.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
+#include <Object/ValueLocation.h>
 
 // property binding 호환 판정이다(Docs/Design/StateTree 7.7절).
 namespace rocks {
 
 namespace {
+
+static_assert(sizeof(ClassRef<Object>) == sizeof(Guid) &&
+                  alignof(ClassRef<Object>) == alignof(Guid),
+              "ClassRef<T> holds only a TypeId for every T");
 
 // 크기만큼 byte 복사하는 같은 형식 값이다(7.7절 Plain 행).
 bool IsPlainKind(ValueKind kind) noexcept {
@@ -61,7 +69,36 @@ StateTreeCopyRules::Decision Make(StateTreeCopyKind kind, ValueKind from = Value
     return decision;
 }
 
+ValueKind EnumUnderlying(TypeRegistry& types, TypeId type) noexcept {
+    auto lease = types.AcquireValueType(type, TypeKind::Enum);
+    return lease ? lease.Value().Enum().underlying : ValueKind::Opaque;
+}
+
 } // namespace
+
+StateTreeCopyRules::EndType StateTreeCopyRules::EndTypeOf(TypeRegistry& types,
+                                                          const ValueLocation& location) noexcept {
+    EndType type;
+    type.kind = location.Kind();
+    type.target = location.TargetType();
+    type.elementKind = location.ElementKind();
+    type.elementTarget = location.ElementTargetType();
+    type.keyKind = location.KeyKind();
+    type.keyTarget = location.KeyTargetType();
+    type.elementCount = location.ElementCount();
+    type.bit = location.IsBit();
+    type.whole = location.IsWholeValue();
+    type.erased = location.ErasedCopy() != nullptr;
+    if (type.kind == ValueKind::Enum) {
+        type.underlying = EnumUnderlying(types, type.target);
+    }
+
+    if (type.kind == ValueKind::Array && type.elementKind == ValueKind::Enum) {
+        type.elementUnderlying = EnumUnderlying(types, type.elementTarget);
+    }
+
+    return type;
+}
 
 bool StateTreeCopyRules::CanPromote(ValueKind from, ValueKind to) noexcept {
     switch (from) {
@@ -127,11 +164,27 @@ StateTreeCopyRules::Decision StateTreeCopyRules::Decide(TypeRegistry& types, con
     }
 
     if (SameType(from, to)) {
+        // 묶음의 형식 지움 컨테이너는 상자끼리만 통째로 옮긴다. 한쪽만 형식 지움이면 Array는
+        // 원소마다 옮기고, Map·Set은 C++ 쪽에 형식 없이 넣는 길이 없어 호환되지 않는다(SRD57).
+        if (from.erased && to.erased) {
+            return Make(StateTreeCopyKind::BagContainer);
+        }
+
+        if (from.erased || to.erased) {
+            return from.kind == ValueKind::Array ? Make(StateTreeCopyKind::PromoteArray)
+                                                 : Decision{};
+        }
+
         return Make(IsPlainKind(from.kind) ? StateTreeCopyKind::Plain : StateTreeCopyKind::Complex);
     }
 
     // Enum 소스 → underlying과 같은 정수 대상이다(UE enum underlying SameType).
     if (from.kind == ValueKind::Enum && to.kind == from.underlying) {
+        return Make(StateTreeCopyKind::Plain);
+    }
+
+    // 클래스 id를 Guid로 받는다(11.11절 — 두 형식의 배치가 같다).
+    if (from.kind == ValueKind::ClassReference && to.kind == ValueKind::Guid) {
         return Make(StateTreeCopyKind::Plain);
     }
 

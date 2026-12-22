@@ -275,6 +275,20 @@ public:
     //       [&levels]() noexcept { return levels.RequestExit(); }));
     void SetCloseGuard(Delegate<bool()>&& guard) noexcept;
 
+    // 사람 없는 실행(self-test·캡처)에서 창을 화면에 띄우지 않는다(33.23절). 켜면 모달 창을 숨긴 채
+    // 만들고, 모달을 보이거나 owner를 앞으로 가져오는 일을 하지 않는다(숨긴 주 창이 모달을 닫을 때
+    // 드러나지 않게). 답할 사람이 없는 시스템 모달(PostSystemModal)은 거절한다. 배치·그리기·캡처·
+    // 입력 막기는 그대로다. 창을 직접 만드는 쪽도 숨긴 채 만든다(독 창은 AreWindowsHidden을 보고,
+    // 셸 에셋 창·Projects 창은 같은 값을 인자로 받는다). 이미 보이는 창은 숨기지 않는다 — 창을
+    // 더하기 전에 부른다.
+    //
+    // 사용 예:
+    //   windows.SetWindowsHidden(args.selfTest || args.snapshot);
+    void SetWindowsHidden(bool hidden) noexcept;
+    bool AreWindowsHidden() const noexcept {
+        return windowsHidden_;
+    }
+
     // 모달 창 등이 쓰는 OS 창 공장이다(Docs/Design/UiToolkit 41.3절 — 비우면
     // platform::Window::Create, 시험은 가짜 창). 잡은 대상은 집합보다 오래 산다.
     using WindowFactory =
@@ -327,7 +341,7 @@ public:
     // 안에서 맡긴 task는 다음 Step에 돈다. owner가 그 사이 빠지면 주 창을 owner로 쓴다(Info). 주
     // 창이 닫혔거나 닫기 요청을 받은 Step이면 남은 task와 then을 버린다(Info). task·then 안에서
     // Step·Run을 부르지 않는다. 오류: 빈 task InvalidArgument, owner가 이 집합의 창이 아님
-    // NotFound, 할당 실패 OutOfMemory.
+    // NotFound, 창을 숨기는 집합(SetWindowsHidden) Unsupported, 할당 실패 OutOfMemory.
     //
     // 사용 예:
     //   (void)windows.PostSystemModal(*primary, SystemModalTask::CreateLambda(
@@ -468,6 +482,8 @@ private:
     // 막힌 창의 입력을 거른다(사용자 입력은 버리고, 누름이면 맨 위 모달을 앞으로 가져와 반짝인다).
     Span<const input::InputEvent> FilterBlockedInput(Span<const input::InputEvent> events) noexcept;
     void BringModalToFront() noexcept;
+    // 창을 보이고 앞으로 가져온다. 창을 숨기는 집합(SetWindowsHidden)이면 아무것도 하지 않는다.
+    void RevealWindow(UiWindow& window) noexcept;
     // 맨 위의 닫히지 않는 모달 항목이다(없으면 nullptr).
     const ModalEntry* TopModal() const noexcept;
     // 모달 동안 막히는 창의 입력을 정리하고(capture·키보드 초점·팝업 — 초점은 기억한다), 풀린 창의
@@ -524,6 +540,8 @@ private:
     Delegate<void()> modalFrameUpdate_;
     // 주 창 닫기 guard다(SetCloseGuard — 비면 묻지 않는다).
     Delegate<bool()> closeGuard_;
+    // 창을 화면에 띄우지 않는다(SetWindowsHidden).
+    bool windowsHidden_ = false;
     bool osFileDragEnabled_ = false;
     // 앞 Step의 백그라운드 갱신에 남은 작업이 있었다(Run의 대기 상한).
     bool backgroundPending_ = false;

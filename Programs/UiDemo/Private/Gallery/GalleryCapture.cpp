@@ -49,10 +49,12 @@ Result<void> Render(Allocator& allocator, UiRenderer& renderer, UiTextureId targ
         if (auto settled = materials->SettleAssets(); !settled) {
             return settled;
         }
+    }
 
-        if (auto arranged = app.PrepareLayout(Geometry::Root(size, {}), 1); !arranged) {
-            return arranged;
-        }
+    // 실제 창의 다음 프레임처럼 한 번 더 배치한다: 자동 줄바꿈 글자는 배치된 폭으로 바뀐 줄 수를
+    // 다음 배치의 크기에 반영한다(TextLabel::ArrangeForWidth).
+    if (auto arranged = app.PrepareLayout(Geometry::Root(size, {}), 1); !arranged) {
+        return arranged;
     }
 
     return RecordAndCapture(allocator, renderer, target, app, root, icons, font, width, height,

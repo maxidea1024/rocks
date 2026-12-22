@@ -217,6 +217,19 @@ Result<void> ScriptProgramHost::ReloadProgram() noexcept {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    // 뺀 코드가 다른 목록은 다른 타깃의 출력이다(SparksLanguage 14.7절).
+    if (loaded.Value()->Strip() != current_->Strip()) {
+        auto text = [](sparks::CodeStrip strip) noexcept {
+            return strip == sparks::CodeStrip::None ? StringView("no")
+                                                    : sparks::CodeStripName(strip);
+        };
+        Log::Warning(LogScriptGame,
+                     "Sparks program reload was not requested: {Path} was built with {Next} code "
+                     "left out, but the current program has {Current} code left out",
+                     programFile_.View(), text(loaded.Value()->Strip()), text(current_->Strip()));
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     // 바뀌지 않은 모듈은 runtime이 지금 객체를 계속 쓰므로 그 객체를 새 세대에 둔다(e3b 리뷰 M1).
     if (auto shared = loaded.Value()->ShareUnchangedModules(*current_); !shared) {
         return shared;

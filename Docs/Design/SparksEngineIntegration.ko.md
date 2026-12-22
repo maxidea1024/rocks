@@ -1,6 +1,6 @@
 # Sparks 엔진 연동 요구 목록
 
-기준일: 2026-12-18 · 개정 16 · 상태 확인 기준 커밋: `8eb9908a9`(feature/engine-runtime)
+기준일: 2026-12-22 · 개정 17 · 상태 확인 기준 커밋: `8eb9908a9`(feature/engine-runtime)
 
 이 문서는 [Sparks 언어](SparksLanguage/README.ko.md)(이하 SL)를 엔진에 붙일 때 엔진·도구 쪽에 있어야 하는 것을 모아 둔 목록이다. Sparks는 엔진 요소와 무관한 **언어 코어**를 먼저 구현하고(SL 18.2절 LC0–LC9), 엔진 쪽이 준비되는 대로 **연동 단계**를 하나씩 더한다(3절 EI1–EI10). 언어 코어 LC0–LC7과 LC9는 이 목록의 어느 항목도 기다리지 않는다. LC8(CLI·언어 서버)만 표준 입출력 API(2.6절 SE-B7)를 기다린다. LC9(AOT)는 미루므로(SL SD77) LC8 다음은 이 목록의 항목이 갖춰진 연동 단계다.
 
@@ -79,8 +79,8 @@ SE-R8의 파서 확장(새 kind와 Sparks 이름 키)은 LC4d에서 함께 했�
 | SE-G5 | 물리 이벤트·`PrimitiveComponent`·`HitResult`·질의 | 일부 | 접촉 이벤트는 EI3f f3에서 끝났다. 장면 질의 `World/Physics/WorldCollision.h`가 있고 `World.Physics.Raycast`·`OverlapSphere`가 묶였다(ScriptRuntime 27장 31.3·31.5절) | EI5 | SL 10.4절, LevelScript 4절 |
 | SE-G6 | UI `WidgetController`·WidgetAsset schema | 설계만 | UiToolkit | EI5 | SL 10.4절 |
 | SE-G7 | 유지 자원을 돌려주는 API(오디오 반복·입력 context·시퀀서 등) | 설계만 | 오디오는 [오디오 시스템](AudioSystem/03-Design/03.17-Sparks.ko.md) 3.17절이 정했다: `StartLoop`의 `LoopHandle?` null은 재생 자리를 얻지 못함, 서버·`--no-sound`는 `Ignored` 상태의 유효 핸들, 스키마에 `World.Audio.Play2D` 추가(AU3b). 입력 context·시퀀서는 해당 모듈이 없다 | EI5 | SL 7.1절 |
-| SE-G8 | 네트워크 복제·RPC | 없음 | 네트워크 모듈이 없다 | EI7 | SL 14절 |
-| SE-G9 | 세이브게임 저장 경로 | 일부 | `SaveGame` 필드만 고르는 저장 필터는 있다(`Object/FieldCodecPolicy.h`의 `includeFlags`). 세이브 슬롯·파일과 World 저장 API는 없다 | EI7 | SL 15절 |
+| SE-G8 | 네트워크 복제·RPC | 없음 | 설계는 [게임 네트워킹](GameNetworking/README.ko.md)(실행부 `ScriptNet`은 NW15). 코드는 없다 | EI7 | SL 14절 |
+| SE-G9 | 세이브게임 저장 경로 | 일부 | `SaveGame` 필드만 고르는 저장 필터는 있다(`Object/FieldCodecPolicy.h`의 `includeFlags`). 세이브 슬롯·파일(SV1)과 객체 저장(SV2)은 `SaveGame` 모듈에 만들고, 엔진 서브시스템(SV3)·Sparks `Saves`(SV4)·World 상태(SV5)는 아직 없다 | EI7 | [SaveGame](SaveGame.ko.md), SL 15절 |
 | SE-G10 | Tryout(편집기 내 실행) session과 편집기 Undo transaction | 없음 | — | EI6 | 전체 계획 22절 |
 | SE-G11 | `PlaySession`·`Session.Travel`·`Connection` | 없음 | 코드에 없다 | EI5·EI7 | 전체 계획 20.4·22.6절, SL 3.4·7.6절 |
 | SE-G12 | 게임 프레임 타입 `Pawn`·`Character` | 일부 | `Gameplay/Pawn.h`(와 `Controller`·`PlayerController`·`GameState`)는 있다. `Character`는 없다 | EI5 | EngineRuntime 2절 |
@@ -132,6 +132,8 @@ LC8 도구가 연동 때 더할 것(작업 공간 설정 파일, headless World 
 - 개정 7(2026-11-26): EI1a 구현 — SE-R3·R4를 일부로(타입·필드·enum 지정자와 schema 생성, 함수·이벤트는 EI1b·EI1c).
 - 개정 8(2026-11-26): CU2 FR1 구현으로 SE-R1을 있음으로, EI1b(함수 노출 지정자·schema `functions`)를 SE-R3에 적었다.
 - 개정 10(2026-12-04): EI2(ScriptRuntime EI2a–EI2d3) 끝을 반영 — SE-O3에 host 등록, SE-R3에 파괴 지연 건너뛰기 host API, SE-R8에 bytecode의 ID(형식 8·9), EI2 행에 남은 것(EI2f·EI2g·공유 등록 — EI3·EI6).
+- 개정 17(2026-12-22): 게임 네트워킹 스펙이 나와 SE-G8의 정본을 걸었다. 언어 쪽 반영은 SL 14장 개정(SD79–SD87), EI7의 하위 단계는 SL §14.9다(EI7a — 컴파일러 진단 — 은 아래 표의 선행 없이 할 수 있다).
+- 개정 17(2026-12-22): SE-G9의 설계 정본을 [SaveGame](SaveGame.ko.md)으로 정하고 상태를 단계(SV1–SV5)별로 적었다.
 - 개정 16(2026-12-18): EI10 끝(ScriptRuntime EI10a–f·S1–S3, 33.6–33.13절) — SE-R1의 재정의(FR3)·SE-R5의 IF3을 있음으로, SE-R4에 `overridable` 출력(EI10a), EI10 행에 에셋 범위 경계(e10-D14 — 에셋은 `ClassRef`·`PropertyBag`만 저장, Sparks 객체는 World 범위 생성).
 - 개정 15(2026-12-15): EI10(native 재정의 FR3·interface 구현 IF3)을 연동 단계에 더했다 — EI6 다음·EI7 전, AiRuntime AI7(AID63) 요청.
 - 개정 14(2026-12-14): SE-A2를 있음으로 — 레코드 non-null Soft 목록과 로드 대조([ScriptRuntime](ScriptRuntime/25-EI4-Plan.ko.md) 29.29절).

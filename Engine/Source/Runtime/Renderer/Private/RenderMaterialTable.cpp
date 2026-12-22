@@ -489,6 +489,15 @@ void RenderMaterialTable::MarkChanged(uint32 row, RenderMaterialChange change) n
     }
 }
 
+void RenderMaterialTable::ReleaseEngineDefault() noexcept {
+    if (engineDefault_.IsNull()) {
+        return;
+    }
+
+    RemoveUser(engineDefault_);
+    engineDefault_ = RenderMaterialId{};
+}
+
 void RenderMaterialTable::AddUser(RenderMaterialId id) noexcept {
     if (!IsLive(id)) {
         platform::Fatal("RenderMaterialTable::AddUser on a material that is not live");

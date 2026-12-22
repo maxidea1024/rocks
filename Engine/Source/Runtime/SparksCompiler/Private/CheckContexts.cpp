@@ -1,12 +1,11 @@
 #include <Core/Algorithms.h>
-#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <SparksCompiler/Literal.h>
 #include <SparksCompiler/LanguageCatalog.h>
 #include <SparksVm/Bytecode.h>
 
+#include "AttributeValues.h"
 #include "CompilationChecker.h"
-#include "StringLiteralReader.h"
 #include "TypeChecker.h"
 
 // 실행 문맥·효과·attribute 규칙이다(Docs/Design/SparksLanguage 3.13절): attribute 이름·자리·
@@ -53,6 +52,10 @@ struct EffectBits {
     // const 엔진 함수 재정의 문맥이 막는 효과다(33.8.6).
     static constexpr uint32 ConstOverrideForbidden =
         Write | EditWrite | ObjectWrite | EngineCall | Spawn | Acquire | Load | Emit | Rpc | Launch;
+    // `@pure`와 `@rpc`의 `Validate:` 함수(S1009)가 막는 효과다.
+    static constexpr uint32 PureForbidden = Write | ObjectWrite | EditWrite | Emit | AnyAwait |
+                                            Launch | Spawn | Acquire | Load | EngineCall |
+                                            ConstEngineCall | OneShotCall | Rpc;
 };
 
 // 진단 문장의 효과 설명(비트 순서 — 표 순서로 처음 걸린 효과를 알린다)이다.
@@ -102,7 +105,7 @@ struct AttributePlace {
 enum class AttributeArguments : uint8 {
     None,
     EditRange, // Min:·Max:
-    NetMode,   // OwnerOnly
+    Net,       // 조건, Predicted, Group:·Min:·Max:·Precision:·MaxCount:
     OneString, // "..."
     AssetLiteral,
     Rpc,
@@ -123,7 +126,7 @@ constexpr AttributeRule AttributeRules[] = {
     {"edit", AttributePlace::ClassField | AttributePlace::StructField,
      AttributeArguments::EditRange, false, false, false},
     {"save", AttributePlace::ClassField, AttributeArguments::None, true, false, false},
-    {"net", AttributePlace::ClassField, AttributeArguments::NetMode, true, false, false},
+    {"net", AttributePlace::ClassField, AttributeArguments::Net, true, false, false},
     {"authorityOnly", AttributePlace::Event, AttributeArguments::None, false, false, false},
     {"formerly",
      AttributePlace::ClassField | AttributePlace::StructField | AttributePlace::EnumCase |
@@ -150,14 +153,6 @@ constexpr StringView TickPhaseNames[] = {"PrePhysics", "PostPhysics", "PreRender
 constexpr uint8 TickPhaseFlag = 1u << 0;
 constexpr uint8 TickIntervalFlag = 1u << 1;
 constexpr uint8 TickPriorityFlag = 1u << 2;
-constexpr uint64 Int32MaxMagnitude = static_cast<uint64>(NumericLimits<int32>::Max());
-constexpr uint64 Int32MinMagnitude = Int32MaxMagnitude + 1;
-
-// Priority가 int32 범위인 정수 값인지다.
-bool FitsInt32(const ConstantValue& value) noexcept {
-    return value.kind == ConstantValue::Kind::Integer &&
-           value.magnitude <= (value.negative ? Int32MinMagnitude : Int32MaxMagnitude);
-}
 
 // Interval 값(초)이다 — 유한하지 않으면 음수(규칙 밖)로 돌려준다.
 double SecondsOf(const ConstantValue& value) noexcept {
@@ -169,110 +164,9 @@ double SecondsOf(const ConstantValue& value) noexcept {
     return math::IsFinite(value.real) ? value.real : -1.0;
 }
 
-// `@edit` 범위 값이 숫자 필드 타입에 들어가는지다(32.107절 f3b-D2 — 정수는 비트 폭, float32는
-// 언어의 float32 상수 변환처럼 반올림해도 유한한 크기). 정수 0은 부호 없이 넘어온다(리터럴 읽기와
-// 상수 접기가 0의 부호를 지운다).
-bool EditRangeFits(const ConstantValue& value, NumericInfo numeric) noexcept {
-    if (numeric.kind == NumericKind::Float) {
-        if (numeric.bits != 32) {
-            return true;
-        }
-
-        const double number = value.kind == ConstantValue::Kind::Integer
-                                  ? static_cast<double>(value.magnitude)
-                                  : (value.real < 0.0 ? -value.real : value.real);
-        return number < Float32RoundingLimit;
-    }
-
-    if (value.kind != ConstantValue::Kind::Integer || numeric.bits == 0 || numeric.bits > 64) {
-        return false;
-    }
-
-    if (numeric.kind == NumericKind::Unsigned) {
-        return !value.negative &&
-               (numeric.bits == 64 || value.magnitude <= (uint64(1) << numeric.bits) - 1);
-    }
-
-    const uint64 limit = uint64(1) << (numeric.bits - 1);
-    return value.negative ? value.magnitude <= limit : value.magnitude < limit;
-}
-
-// 정수 범위 값 left가 right보다 큰지다(정확한 비교 — float을 거치지 않는다).
-bool EditRangeIntegerGreater(const ConstantValue& left, const ConstantValue& right) noexcept {
-    if (left.negative != right.negative) {
-        return right.negative;
-    }
-
-    return left.negative ? left.magnitude < right.magnitude : left.magnitude > right.magnitude;
-}
-
-// 숫자 필드 타입의 언어 이름이다(진단 글).
-StringView EditRangeTypeName(NumericInfo numeric) noexcept {
-    switch (numeric.kind) {
-    case NumericKind::Signed:
-        return numeric.bits == 8    ? StringView("int8")
-               : numeric.bits == 16 ? StringView("int16")
-               : numeric.bits == 32 ? StringView("int32")
-                                    : StringView("int");
-    case NumericKind::Unsigned:
-        return numeric.bits == 8    ? StringView("uint8")
-               : numeric.bits == 16 ? StringView("uint16")
-               : numeric.bits == 32 ? StringView("uint32")
-                                    : StringView("uint64");
-    case NumericKind::Float:
-        return numeric.bits == 32 ? StringView("float32") : StringView("float");
-    default:
-        return StringView();
-    }
-}
-
-// attribute 범위 인자 값(정수 리터럴·const는 Integer)이다.
-double BoundOf(const ConstantValue& value) noexcept {
-    if (value.kind == ConstantValue::Kind::Integer) {
-        const double magnitude = static_cast<double>(value.magnitude);
-        return value.negative ? -magnitude : magnitude;
-    }
-
-    return value.real;
-}
-
-// 보간 없는 문자열 리터럴(`"..."`·`@"..."`)인지다.
-bool PlainString(const SyntaxTree& tree, uint32 value) noexcept {
-    if (value == NoNode) {
-        return false;
-    }
-
-    const SyntaxKind kind = tree.Node(value).kind;
-    if (kind == SyntaxKind::VerbatimString) {
-        return true;
-    }
-
-    if (kind != SyntaxKind::String) {
-        return false;
-    }
-
-    for (const uint32 part : tree.Children(value)) {
-        if (tree.Node(part).kind == SyntaxKind::Interpolation) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-// 문자열 리터럴 원문의 값이 빈 글자인지다.
-bool EmptyLiteral(StringView source) noexcept {
-    StringLiteralReader reader(source);
-    uint8 byte = 0;
-    return !reader.Next(byte);
-}
-
 // `@cvar`와 함께 쓸 수 없는 attribute다(값의 주인이 CVar다 — d4-D1).
 constexpr StringView CVarExclusive[] = {"edit", "save", "net"};
 constexpr StringView CVarExample = "Write '@cvar(\"game.keeper.rate\", Help: \"Keeper speed\")'.";
-
-constexpr StringView RpcTargets[] = {"Server", "AllClients", "OwnerClient"};
-constexpr StringView RpcReliability[] = {"Reliable", "Unreliable"};
 
 } // namespace
 
@@ -497,52 +391,18 @@ void TypeChecker::CheckAttributeArguments(const CheckContext& context, uint32 de
     const Span<const uint32> arguments = list == NoNode || tree.Node(list).kind != SyntaxKind::List
                                              ? Span<const uint32>()
                                              : tree.Children(list);
-    auto bad = [&](uint32 at, StringView message, StringView fix) noexcept {
-        Report(context, DiagnosticCode::AttributeArgument, at, message,
-               "Attributes take only the arguments listed for them.", fix);
-    };
-    auto argumentName = [&](uint32 argument) noexcept {
-        const uint32 nameNode = tree.Child(argument, 0);
-        return nameNode == NoNode ? StringView() : TokenText(context.module, nameNode);
-    };
-    auto shortName = [&](uint32 argument, Span<const StringView> allowed) noexcept {
+    for (const uint32 argument : arguments) {
         const uint32 value = tree.Child(argument, 1);
-        if (tree.Child(argument, 0) != NoNode || value == NoNode ||
-            tree.Node(value).kind != SyntaxKind::Identifier) {
-            return false;
+        if (value != NoNode && tree.Node(value).kind == SyntaxKind::Error) {
+            return; // 값이 빠진 인자는 구문 진단이 이미 알렸다
         }
+    }
 
-        const StringView text = TokenText(context.module, value);
-        for (const StringView candidate : allowed) {
-            if (candidate == text) {
-                return true;
-            }
-        }
-
-        return false;
+    auto bad = [&](uint32 at, StringView message, StringView fix) noexcept {
+        ReportAttributeArgument(context, at, message, fix);
     };
     auto oneString = [&](uint32 argument) noexcept {
-        const uint32 value = tree.Child(argument, 1);
-        if (tree.Child(argument, 0) != NoNode || value == NoNode) {
-            return false;
-        }
-
-        const SyntaxKind kind = tree.Node(value).kind;
-        if (kind == SyntaxKind::VerbatimString) {
-            return true;
-        }
-
-        if (kind != SyntaxKind::String) {
-            return false;
-        }
-
-        for (const uint32 part : tree.Children(value)) {
-            if (tree.Node(part).kind == SyntaxKind::Interpolation) {
-                return false;
-            }
-        }
-
-        return true;
+        return tree.Child(argument, 0) == NoNode && PlainString(tree, tree.Child(argument, 1));
     };
 
     switch (static_cast<AttributeArguments>(shape)) {
@@ -557,19 +417,14 @@ void TypeChecker::CheckAttributeArguments(const CheckContext& context, uint32 de
 
         break;
     case AttributeArguments::EditRange: {
-        // 범위 규칙(SL 3.13, ScriptRuntime 35장 32.107절 f3b-D2): 숫자 필드만, 정수 필드는 정수,
-        // 부호 없는 필드는 음수 아님, 필드 타입에 들어감, Min ≤ Max.
         bool seenMin = false;
         bool seenMax = false;
         const uint32 field = c.NodeSymbol(context.module, tree.Child(declaration, 2));
         const uint32 type = field == NoSymbol ? NoType : c.symbols_[field].type;
-        const NumericInfo numeric = type == NoType ? NumericInfo{} : Numeric(type);
-        const bool integer =
-            numeric.kind == NumericKind::Signed || numeric.kind == NumericKind::Unsigned;
         ConstantValue bounds[2];
         uint32 last = NoNode;
         for (const uint32 argument : arguments) {
-            const StringView key = argumentName(argument);
+            const StringView key = ArgumentKey(context.module, argument);
             const bool isMin = key == "Min";
             if ((key != "Min" && key != "Max") || (isMin ? seenMin : seenMax)) {
                 bad(argument, "'@edit' takes 'Min:' and 'Max:' once each.",
@@ -578,61 +433,22 @@ void TypeChecker::CheckAttributeArguments(const CheckContext& context, uint32 de
             }
 
             (isMin ? seenMin : seenMax) = true;
-            if (type != NoType && numeric.kind == NumericKind::None) {
-                bad(argument, "'Min' and 'Max' are only for number fields.", "Remove the range.");
+            if (!CheckRangeBound(context, argument, type, bounds[isMin ? 0 : 1])) {
                 return;
             }
 
-            const uint32 value = tree.Child(argument, 1);
-            const ConstantValue bound = AttributeNumber(context.module, value, integer, false);
-            if (bound.kind == ConstantValue::Kind::None) {
-                bad(value == NoNode ? argument : value,
-                    integer ? StringView("A range bound of an integer field is an integer or an "
-                                         "integer constant.")
-                            : StringView("A range bound is a number or a number constant."),
-                    "Write a number, as in 'Min: 0'.");
-                return;
-            }
-
-            if (numeric.kind == NumericKind::Unsigned && bound.negative) {
-                bad(value, "A range bound of an unsigned field is not negative.",
-                    "Write 0 or a positive bound.");
-                return;
-            }
-
-            if (numeric.kind != NumericKind::None && !EditRangeFits(bound, numeric)) {
-                StringBuilder<CompilationMessageInlineBytes> message(allocator_);
-                message.AppendFormat("The range bound does not fit the field type '{}'.",
-                                     EditRangeTypeName(numeric));
-                if (binder_.Succeeded(message)) {
-                    bad(value, message.View(), "Write a bound inside the type's range.");
-                }
-
-                return;
-            }
-
-            bounds[isMin ? 0 : 1] = bound;
             last = argument;
         }
 
-        if (seenMin && seenMax && numeric.kind != NumericKind::None &&
-            (integer ? EditRangeIntegerGreater(bounds[0], bounds[1])
-                     : BoundOf(bounds[0]) > BoundOf(bounds[1]))) {
-            bad(last, "'Min' is greater than 'Max'.", "Swap the bounds.");
+        if (seenMin && seenMax) {
+            static_cast<void>(CheckRangeOrder(context, last, type, bounds[0], bounds[1]));
         }
 
         break;
     }
-    case AttributeArguments::NetMode: {
-        constexpr StringView Modes[] = {"OwnerOnly"};
-        if (arguments.Size() > 1 || (arguments.Size() == 1 && !shortName(arguments[0], Modes))) {
-            bad(arguments.Size() > 1 && shortName(arguments[0], Modes) ? arguments[1]
-                                                                       : arguments[0],
-                "'@net' takes nothing or 'OwnerOnly'.", "Write '@net(OwnerOnly)'.");
-        }
-
+    case AttributeArguments::Net:
+        CheckNetArguments(context, declaration, arguments);
         break;
-    }
     case AttributeArguments::OneString:
         if (arguments.Size() != 1 || !oneString(arguments[0])) {
             StringBuilder<CompilationMessageInlineBytes> message(allocator_);
@@ -666,29 +482,9 @@ void TypeChecker::CheckAttributeArguments(const CheckContext& context, uint32 de
 
         break;
     }
-    case AttributeArguments::Rpc: {
-        // 틀린 그 인자를 가리킨다(빠졌으면 attribute).
-        uint32 at = NoNode;
-        if (arguments.IsEmpty()) {
-            at = attribute;
-        } else if (!shortName(arguments[0], Span<const StringView>(RpcTargets))) {
-            at = arguments[0];
-        } else if (arguments.Size() >= 2 &&
-                   !shortName(arguments[1], Span<const StringView>(RpcReliability))) {
-            at = arguments[1];
-        } else if (arguments.Size() > 2) {
-            at = arguments[2];
-        }
-
-        if (at != NoNode) {
-            bad(at,
-                "'@rpc' takes 'Server', 'AllClients' or 'OwnerClient', then optionally "
-                "'Reliable' or 'Unreliable'.",
-                "Write '@rpc(Server, Reliable)'.");
-        }
-
+    case AttributeArguments::Rpc:
+        CheckRpcArguments(context, attribute, arguments);
         break;
-    }
     case AttributeArguments::Tick: {
         bool seen[3] = {false, false, false};
         if (arguments.IsEmpty()) {
@@ -698,7 +494,7 @@ void TypeChecker::CheckAttributeArguments(const CheckContext& context, uint32 de
         }
 
         for (const uint32 argument : arguments) {
-            const StringView key = argumentName(argument);
+            const StringView key = ArgumentKey(context.module, argument);
             const uint32 value = tree.Child(argument, 1);
             const usize slot = key == "Phase"      ? 0
                                : key == "Interval" ? 1
@@ -987,6 +783,15 @@ void TypeChecker::CheckAttributeList(const CheckContext& context, uint32 declara
             }
         }
 
+        // 첫 오류에서 멈추거나 자리가 틀려 검사하지 않는 인자의 상수도 쓴 것으로 센다(S0714).
+        const uint32 written = tree.Child(attribute, 0);
+        if (written != NoNode && tree.Node(written).kind == SyntaxKind::List) {
+            for (const uint32 argument : tree.Children(written)) {
+                static_cast<void>(
+                    AttributeNumber(context.module, tree.Child(argument, 1), false, false));
+            }
+        }
+
         if (rule == nullptr) {
             const StringView best = SimilarAttribute(name);
 
@@ -1024,8 +829,11 @@ void TypeChecker::CheckAttributeList(const CheckContext& context, uint32 declara
             continue;
         }
 
+        // 재정의는 기반의 `@rpc`를 잇는다(14.4절).
+        const bool rpcOverride =
+            name == "rpc" && (tree.Node(declaration).flags & SyntaxFlags::Override) != 0;
         const bool allowed =
-            (rule->places & place) != 0 && (!rule->varOnly || isVar) &&
+            !rpcOverride && (rule->places & place) != 0 && (!rule->varOnly || isVar) &&
             !(rule->context && contextSeen) &&
             ((name != "editorButton" && name != "cheat" && name != "test") || noParameters) &&
             (name != "cvar" || worldServiceVar) &&
@@ -1035,15 +843,21 @@ void TypeChecker::CheckAttributeList(const CheckContext& context, uint32 declara
             if (rule->context && contextSeen) {
                 message.AppendFormat("'@{}' cannot be combined with another execution context.",
                                      name);
+            } else if (rpcOverride) {
+                message.Append("'@rpc' cannot be written on an override.");
             } else {
                 message.AppendFormat("'@{}' cannot be used here.", name);
             }
 
             if (binder_.Succeeded(message)) {
                 Report(context, DiagnosticCode::AttributeNotAllowed, attribute, message.View(),
-                       "Each attribute applies to particular declarations (see the attribute "
-                       "table).",
-                       "Move the attribute or remove it.");
+                       rpcOverride
+                           ? StringView("An override keeps the '@rpc' of the function it "
+                                        "overrides, with all its arguments.")
+                           : StringView("Each attribute applies to particular declarations (see "
+                                        "the attribute table)."),
+                       rpcOverride ? StringView("Remove '@rpc'.")
+                                   : StringView("Move the attribute or remove it."));
             }
 
             continue;
@@ -1630,26 +1444,6 @@ void TypeChecker::AddInheritedImplementations() noexcept {
     }
 }
 
-template <typename Visit>
-void TypeChecker::ForEachCallTarget(uint32 callee, bool dispatch, Visit&& visit) const noexcept {
-    if (callee == NoSymbol) {
-        return;
-    }
-
-    const uint32 own = effectOfSymbol_[callee];
-    if (own != NoLocalIndex) {
-        visit(own);
-    }
-
-    if (!dispatch) {
-        return; // `base.F(...)`는 기반 구현 본문만이다
-    }
-
-    for (uint32 index = dispatchFirst_[callee]; index < dispatchFirst_[callee + 1]; ++index) {
-        visit(dispatchBodies_[index]);
-    }
-}
-
 uint32 TypeChecker::SiteEffects(const EffectSite& site) const noexcept {
     uint32 bits = site.bits & ~EffectBits::Markers;
     ForEachCallTarget(site.callee, (site.bits & EffectBits::NonVirtual) == 0,
@@ -1841,9 +1635,164 @@ void TypeChecker::AnalyzeEffects() noexcept {
         }
     }
 
+    if (auto resized = engineImplementations_.TryResize(symbolCount); !resized) {
+        binder_.error_ = resized.Error();
+        return;
+    }
+
+    for (uint8& mark : engineImplementations_) {
+        mark = 0;
+    }
+
+    MarkInterfaceImplementations(engineImplementations_, true);
+    Array<uint8> implementations(allocator_);
+    if (auto resized = implementations.TryResize(symbolCount); !resized) {
+        binder_.error_ = resized.Error();
+        return;
+    }
+
+    for (uint8& mark : implementations) {
+        mark = 0;
+    }
+
+    MarkInterfaceImplementations(implementations, false);
     for (uint32 index = 0; index < bodyCount && binder_.error_ == ErrorCode::None; ++index) {
         CheckBodyContext(index);
+        CheckRpcValidation(index);
+        const uint32 symbol = effectBodies_[index].symbol;
+        if (symbol != NoSymbol && implementations[symbol] != 0) {
+            CheckRpcImplementation(index);
+        }
     }
+}
+
+void TypeChecker::CheckRpcImplementation(uint32 bodyIndex) noexcept {
+    // interface로 부르면 접두가 없어 RPC 본문이 부른 쪽에서 돈다(S1004를 피하는 길 — 3.15절).
+    const EffectBody& body = effectBodies_[bodyIndex];
+    const StringView name = compilation_.symbols_[body.symbol].name;
+    if (RpcTarget(body.symbol).IsEmpty()) {
+        return;
+    }
+
+    CheckContext context;
+    context.module = body.module;
+    StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+    message.AppendFormat("The RPC '{}' cannot implement an interface function.", name);
+    if (binder_.Succeeded(message)) {
+        Report(context, DiagnosticCode::AttributeNotAllowed,
+               compilation_.trees_[body.module].Child(body.node, 2), message.View(),
+               "A call through the interface has no 'Server.', 'AllClients.' or 'OwnerClient.' "
+               "prefix, so it would run the body on the caller's side.",
+               "Implement the interface with a plain function that calls the RPC.");
+    }
+}
+
+void TypeChecker::CheckRpcValidation(uint32 bodyIndex) noexcept {
+    const Compilation& c = compilation_;
+    const EffectBody& body = effectBodies_[bodyIndex];
+    if (body.symbol == NoSymbol || body.owner == NoSymbol ||
+        c.symbols_[body.owner].kind != SymbolKind::Class ||
+        (c.symbols_[body.symbol].flags & SymbolFlags::Override) != 0) {
+        return; // 재정의의 `@rpc`는 S0621이다
+    }
+
+    const uint32 value = RpcValidateArgument(body.module, body.node);
+    if (value == NoNode) {
+        return;
+    }
+
+    const CheckContext context{body.module};
+    const Symbol& rpc = c.symbols_[body.symbol];
+    const StringView name = TokenText(body.module, value);
+    StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+    StringBuilder<CompilationMessageInlineBytes> fix(allocator_);
+    auto report = [&]() noexcept {
+        if (binder_.Succeeded(message) && binder_.Succeeded(fix)) {
+            Report(context, DiagnosticCode::RpcValidate, value, message.View(),
+                   "The server runs the 'Validate' function before the RPC body, with the same "
+                   "arguments; 'false' disconnects the caller.",
+                   fix.View());
+        }
+    };
+    const uint32 member = binder_.FindMemberInChain(body.owner, name);
+    if (member == NoSymbol || c.symbols_[member].kind != SymbolKind::Method) {
+        if (member == NoSymbol && (c.symbols_[body.owner].flags & SymbolFlags::Incomplete) != 0) {
+            return; // 해석하지 못한 기반에 있을 수 있다
+        }
+
+        message.AppendFormat("'{}' is not a function of this class.", name);
+        fix.Append("Write the name of an 'fn' of this class that returns 'bool'.");
+        report();
+        return;
+    }
+
+    // 언어 서버의 hover·정의 이동이 이 이름을 함수로 본다.
+    binder_.SetNodeSymbol(body.module, value, member);
+    const Symbol& check = c.symbols_[member];
+    if ((check.flags & SymbolFlags::Async) != 0) {
+        message.AppendFormat("'{}' cannot be 'async'.", name);
+        fix.Append("Remove 'async'; the check answers at once.");
+        report();
+        return;
+    }
+
+    if (check.signature == NoSignature || rpc.signature == NoSignature) {
+        return;
+    }
+
+    const Signature& expected = c.signatures_[rpc.signature];
+    const Signature& given = c.signatures_[check.signature];
+    bool same = expected.parameterCount == given.parameterCount;
+    for (uint32 index = 0; same && index < expected.parameterCount; ++index) {
+        const uint32 left = c.signatureParameters_[expected.firstParameter + index];
+        const uint32 right = c.signatureParameters_[given.firstParameter + index];
+        same = left == right || left == NoType || right == NoType; // 모르는 타입은 앞에서 알렸다
+    }
+
+    if (!same) {
+        message.AppendFormat("'{}' must take the same parameters as '{}'.", name, rpc.name);
+        fix.AppendFormat("Give it the parameter types of '{}', in the same order.", rpc.name);
+        report();
+        return;
+    }
+
+    if (given.returnType != NoType && given.returnType != boolType_) {
+        message.AppendFormat("'{}' must return 'bool'.", name);
+        fix.Append("Return 'true' to accept the arguments and 'false' to reject them.");
+        report();
+        return;
+    }
+
+    // 효과: 자기 본문과 재정의 본문 모두다(실행부는 재정의를 부른다). `@pure` 본문은 S0602가 본다.
+    uint32 culprit = NoLocalIndex;
+    ForEachCallTarget(member, true, [&](uint32 target) noexcept {
+        if (culprit == NoLocalIndex &&
+            (effectBodies_[target].total & EffectBits::PureForbidden) != 0 &&
+            ContextAttribute(target) != "pure") {
+            culprit = target;
+        }
+    });
+    if (culprit == NoLocalIndex) {
+        return;
+    }
+
+    StringView verb;
+    for (const EffectText& text : EffectTexts) {
+        if (verb.IsEmpty() &&
+            (effectBodies_[culprit].total & EffectBits::PureForbidden & text.bit) != 0) {
+            verb = text.verb;
+        }
+    }
+
+    message.AppendFormat("'{}' cannot {}", name, verb);
+    if (effectBodies_[culprit].symbol != member) {
+        message.AppendFormat(", and its override in '{}' does",
+                             c.symbols_[effectBodies_[culprit].owner].name);
+    }
+
+    message.Append(".");
+    fix.Append("Only compute the answer from the arguments and the fields, as in an '@pure fn'.");
+    report();
 }
 
 StringView TypeChecker::ContextAttribute(uint32 body) const noexcept {
@@ -1973,7 +1922,10 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
             } else if (name == "Enable") {
                 forbidden = Await | EffectBits::Launch;
             } else if (name == "Disable") {
-                forbidden = Await | EffectBits::Launch | EffectBits::Acquire | EffectBits::Emit;
+                // RPC는 `emit`처럼 자기 기기의 본문을 뒤로 미룰 수 있는데 그때 instance가 없다
+                // (14.4절 — `on Destroy`도 같다).
+                forbidden = Await | EffectBits::Launch | EffectBits::Acquire | EffectBits::Emit |
+                            EffectBits::Rpc;
             } else if (name == "Start") {
                 forbidden = EffectBits::AwaitOther | EffectBits::AwaitFixed;
             } else if (name == "Tick" || name == "FixedTick" || name == "LateTick") {
@@ -1981,7 +1933,7 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
             } else if (name == "Destroy") {
                 forbidden = Await | EffectBits::Launch | EffectBits::Spawn | EffectBits::Acquire |
                             EffectBits::Emit | EffectBits::ObjectWrite | EffectBits::EngineCall |
-                            EffectBits::ConstEngineCall;
+                            EffectBits::ConstEngineCall | EffectBits::Rpc;
             } else if (name == "Validate") {
                 forbidden = Await | EffectBits::Launch | EffectBits::Spawn | EffectBits::Io |
                             EffectBits::EditWrite | EffectBits::Rpc;
@@ -1995,10 +1947,7 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
     } else {
         const StringView context = ContextAttribute(bodyIndex);
         if (context == "pure") {
-            forbidden = EffectBits::Write | EffectBits::ObjectWrite | EffectBits::EditWrite |
-                        EffectBits::Emit | Await | EffectBits::Launch | EffectBits::Spawn |
-                        EffectBits::Acquire | EffectBits::Load | EffectBits::EngineCall |
-                        EffectBits::ConstEngineCall | EffectBits::OneShotCall | EffectBits::Rpc;
+            forbidden = EffectBits::PureForbidden;
         } else if (context == "worker") {
             // 엔진 호출은 수신자 없는 것(`Time.SetDilation`)도 World 상태를 바꾼다 — worker
             // 스레드에서 부를 수 없다(SL 3.13절, ScriptRuntime 22장 26.6절 w6-D3).
@@ -2104,10 +2053,13 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
     }
 
     // 권한 구역 밖의 `@net` 쓰기(3.15절 S1003): 진입 본문(handler·hook·`@rpc` 함수·엔진
-    // overridable 재정의·`@cheat` 함수)에서 본다.
+    // overridable 재정의·엔진 interface 구현·`@cheat` 함수)에서 본다. interface 구현은 자기·기반
+    // class가 그 interface를 쓴 것과, 파생 class가 쓴 interface를 상속한 함수로 구현한 것이다.
     const bool entryBody =
         handler || (body.symbol != NoSymbol &&
                     (!RpcTarget(body.symbol).IsEmpty() || OverridesEngineFunction(body.symbol) ||
+                     engineImplementations_[body.symbol] != 0 ||
+                     ImplementsInterfaceMethod(body.owner, c.symbols_[body.symbol].name, true) ||
                      HasAttribute(body.module, body.node, "cheat")));
     if (entryBody) {
         const bool actor = binder_.EngineChainHas(body.owner, binder_.actor_);

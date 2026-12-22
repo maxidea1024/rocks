@@ -1,0 +1,565 @@
+#include <PlumeTestFixtures/PlumeDataRunTestEnv.h>
+#include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
+#include <PlumeTestFixtures/PlumeSystemBindTestEnv.h>
+#include <PlumeTestFixtures/PlumeSystemTestEnv.h>
+
+#include <Base/InitializerList.h>
+#include <Core/Math/Float16.h>
+#include <Plume/ParticleBuffer.h>
+#include <Plume/ParticleSet.h>
+#include <Plume/PlumeCompiledSystemData.h>
+#include <Plume/PlumeEngineFrame.h>
+#include <Plume/PlumeEngineTypes.h>
+#include <Plume/PlumeEngineValue.h>
+#include <Plume/PlumeParameterStore.h>
+#include <Plume/PlumeScriptInputPlan.h>
+#include <Plume/PlumeCompiledFormat.h>
+#include <PlumeCompiler/PlumeCompiledSystemWriter.h>
+#include <TestSupport/Test.h>
+
+// PU5b1 스크립트 입력 채우기 계획 시험이다(Docs/Design/Plume/08-Simulation/
+// 08.16-Pu5bSimulationCore.ko.md 8.16.5·8.16.9절): 같은 결과 형식·같은 값으로 계획이 채운 uniform
+// slot과 매개변수 열이 시험 틀 DataRunFill과 bit로 같다(근원 다섯 종류, half User, 이미터 번호 있는
+// Engine, bool User, 저장소에 없는 이름·타입 다른 이름 → 0과 인스턴스마다 경고 표지 한 번).
+namespace rocks::plume_compiler_test {
+
+namespace {
+
+constexpr usize PlanRows = 3;
+constexpr int32 PlanEmitter = 0;
+constexpr int32 PlanSystemEmitter = -1;
+constexpr int32 PlanNumParticlesBase = 40;
+constexpr int32 PlanExecutionCountBase = 7;
+constexpr int32 PlanTotalSpawnedBase = 1000;
+constexpr int32 PlanTypedValue = 5;
+// 사용자 이름 차례다(users 배열과 같다).
+constexpr usize PlanUserAbsent = 3;
+constexpr usize PlanUserHalf = 2;
+constexpr usize PlanUserTyped = 4;
+constexpr int32 PlanSecondRow = 1;
+constexpr int32 PlanChangedSpawnGroup = 3;
+constexpr uint8 PlanWarned = 1;
+
+float PlanScale(usize row) noexcept {
+    return 0.5f + static_cast<float>(row);
+}
+
+// binary16로 정확한 값이다(넓힌 float32가 같은 값).
+float PlanHalf(usize row) noexcept {
+    return 0.25f * static_cast<float>(row + 1) + 0.125f;
+}
+
+bool PlanFlag(usize row) noexcept {
+    return row % 2 == 1;
+}
+
+// 행(인스턴스)마다 다른 프레임 값이다.
+PlumeEngineFrame PlanFrame(usize row, Span<const PlumeEngineEmitterFrame> emitters) noexcept {
+    PlumeEngineFrame frame;
+    const float offset = static_cast<float>(row);
+    frame.deltaTime = 0.125f + offset;
+    frame.inverseDeltaTime = 1.0f / frame.deltaTime;
+    frame.systemAge = 2.0f + offset * 0.5f;
+    frame.ownerPosition = Vec3(10.0f + offset, 20.0f - offset, 30.5f);
+    frame.ownerExecutionState =
+        row % 2 == 0 ? PlumeExecutionState::Active : PlumeExecutionState::Inactive;
+    frame.emitters = emitters;
+    return frame;
+}
+
+PlumeEngineEmitterFrame PlanEmitterFrame(usize row) noexcept {
+    PlumeEngineEmitterFrame emitter;
+    emitter.id = PlanEmitter;
+    emitter.numParticles = PlanNumParticlesBase + static_cast<int32>(row);
+    emitter.executionCount = PlanExecutionCountBase + static_cast<int32>(row);
+    emitter.totalSpawnedParticles = PlanTotalSpawnedBase + static_cast<int32>(row);
+    return emitter;
+}
+
+// DataRunFill 값 함수: 엔진 값은 같은 프레임의 공급 함수, User 값은 기대 값(저장소와 따로 정함 —
+// 없는 이름·타입 다른 이름은 0)이다.
+struct PlanValues {
+    uint32 operator()(PlumeUniformSourceKind kind, StringView name, uint32 component, int32 emitter,
+                      usize row) const noexcept {
+        if (kind == PlumeUniformSourceKind::Engine) {
+            auto value = PlumeFindEngineValue(name);
+            Need(static_cast<bool>(value), "plan test engine value is missing");
+            const PlumeEngineValueContext context{
+                &frames[row], emitter >= 0 ? emitter : scriptEmitter, scriptEmitter < 0};
+            return PlumeEngineValueBits(value.Value(), context, component);
+        }
+
+        if (kind != PlumeUniformSourceKind::User || component != 0) {
+            return 0;
+        }
+
+        if (name == "User.Scale") {
+            return FloatBits(PlanScale(row));
+        }
+
+        if (name == "User.Half") {
+            return FloatBits(PlanHalf(row));
+        }
+
+        if (name == "User.Flag") {
+            return PlanFlag(row) ? 0xFFFFFFFFu : 0u;
+        }
+
+        return 0;
+    }
+
+    Span<const PlumeEngineFrame> frames;
+    int32 scriptEmitter = PlanSystemEmitter;
+};
+
+// 인스턴스(행)마다 User 저장소다: User.Absent는 넣지 않고 User.Typed는 int로 넣는다.
+void PlanFillStore(PlumeParameterStore& store, usize row) noexcept {
+    Need(static_cast<bool>(store.AddParameter("User.Scale", PlumeTypes::Float)) &&
+             static_cast<bool>(store.AddParameter("User.Flag", PlumeTypes::Bool)) &&
+             static_cast<bool>(store.AddParameter("User.Half", PlumeTypes::Half)) &&
+             static_cast<bool>(store.AddParameter("User.Typed", PlumeTypes::Int)),
+         "plan test store failed");
+    Need(static_cast<bool>(store.SetFloat("User.Scale", PlanScale(row))) &&
+             static_cast<bool>(store.SetBool("User.Flag", PlanFlag(row))) &&
+             static_cast<bool>(store.SetHalf("User.Half", PlanHalf(row))) &&
+             static_cast<bool>(store.SetInt("User.Typed", PlanTypedValue)),
+         "plan test store values failed");
+}
+
+// 시험 시스템이다. 시스템 갱신은 호출 G(즉시 상수) 뒤 Engine.DeltaTime(uniform)·
+// Engine.Owner.Position·Engine.Owner.ExecutionState·Engine.System.Age·User.Scale·User.Flag(bool)·
+// 없는 User.Gone(매개변수)을 읽고, 이미터 A 갱신 틀은 Engine.Emitter.NumParticles(이미터 번호 있는
+// 매개변수)를 읽는다. 입자 생성은 User.Scale·Engine.ExecutionCount, 입자 갱신은 System.S(인스턴스
+// 속성)·User.Half·User.Absent·User.Typed·Engine.Emitter.NumParticles·Engine.ExecutionCount·
+// Engine.Emitter.TotalSpawnedParticles·System.E(int 인스턴스 속성)·Emitter.SpawnGroup을 uniform으로
+// 읽는다.
+PlumeCompiledSystemData PlanCompile() noexcept {
+    ScriptEnv env;
+    ScriptDoc accel(env);
+    SystemAccelModule(accel, "float", "System.Acc");
+    ScriptLibrary scripts;
+    scripts.Add(CallScriptId(1), accel);
+    SystemEmitterDoc emitterA(env);
+    emitterA.Pass(emitterA.emitterSpawn);
+    SystemReads(emitterA, emitterA.emitterUpdate,
+                {{"Engine.Emitter.NumParticles", "int", "Emitter.Count"}});
+    SystemReads(
+        emitterA, emitterA.particleSpawn,
+        {{"User.Scale", "float", "Particles.U"}, {"Engine.ExecutionCount", "int", "Particles.C"}});
+    SystemReads(emitterA, emitterA.particleUpdate,
+                {{"System.S", "float", "Particles.S"},
+                 {"User.Half", "half", "Particles.H"},
+                 {"User.Absent", "float", "Particles.B"},
+                 {"User.Typed", "float", "Particles.T"},
+                 {"Engine.Emitter.NumParticles", "int", "Particles.N"},
+                 {"Engine.ExecutionCount", "int", "Particles.E"},
+                 {"Engine.Emitter.TotalSpawnedParticles", "int", "Particles.TS"},
+                 {"System.E", PlumeExecutionStateTypeName, "Particles.ES"},
+                 {"Emitter.SpawnGroup", "int", "Particles.SG"}});
+    SystemDoc system(env, true, StringView(), {}, true);
+    system.scripts = &scripts;
+    const PlumeUserParameterDecl users[] = {{env.Intern("User.Scale"), PlumeTypes::Float},
+                                            {env.Intern("User.Flag"), PlumeTypes::Bool},
+                                            {env.Intern("User.Half"), PlumeTypes::Half},
+                                            {env.Intern("User.Absent"), PlumeTypes::Float},
+                                            {env.Intern("User.Typed"), PlumeTypes::Float}};
+    system.userParameters = users;
+    ScriptDoc& doc = system.doc;
+    const Guid call = ModuleCall(doc, "G", CallScriptId(1));
+    const Guid get = doc.MapGet({{"Engine.DeltaTime", "float"},
+                                 {"Engine.Owner.Position", "position"},
+                                 {"Engine.Owner.ExecutionState", PlumeExecutionStateTypeName},
+                                 {"Engine.System.Age", "float"},
+                                 {"User.Scale", "float"},
+                                 {"User.Flag", "bool"},
+                                 {"User.Gone", "float"}});
+    const Guid set = doc.MapSet({{"System.D", "float"},
+                                 {"System.P", "position"},
+                                 {"System.E", PlumeExecutionStateTypeName},
+                                 {"System.A", "float"},
+                                 {"System.S", "float"},
+                                 {"System.F", "bool"},
+                                 {"System.G", "float"}});
+    doc.Connect(system.updateMap, "Output", call, "Source");
+    doc.Connect(call, "Dest", get, "Source");
+    doc.Connect(call, "Dest", set, "Source");
+    doc.Connect(get, "Engine.DeltaTime", set, "System.D");
+    doc.Connect(get, "Engine.Owner.Position", set, "System.P");
+    doc.Connect(get, "Engine.Owner.ExecutionState", set, "System.E");
+    doc.Connect(get, "Engine.System.Age", set, "System.A");
+    doc.Connect(get, "User.Scale", set, "System.S");
+    doc.Connect(get, "User.Flag", set, "System.F");
+    doc.Connect(get, "User.Gone", set, "System.G");
+    system.CloseUpdate(set, "Dest");
+    PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+    const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+    Need(compiled.succeeded, "plan test system did not compile");
+    Array<uint8> bytes(TestAllocator());
+    Need(static_cast<bool>(WritePlumeCompiledSystemData(compiled, bytes)),
+         "plan test write failed");
+    PlumeCompiledSystemData data;
+    Need(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)),
+         "plan test read failed");
+    return data;
+}
+
+bool PlanHasKind(const PlumeScriptInputPlan& plan, PlumeUniformSourceKind kind) noexcept {
+    for (const PlumeScriptInputItem& item : plan.Uniforms()) {
+        if (item.kind == kind) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 계획 uniform이 DataRunFill uniform과 bit로 같은가(LiveConstant는 FillConstants).
+bool PlanUniformsMatch(const PlumeScriptInputPlan& plan, const DataRun& run,
+                       const PlumeScriptInputSources& sources) noexcept {
+    Array<uint32> uniforms(TestAllocator());
+    Need(static_cast<bool>(uniforms.TryResize(plan.UniformCount())), "plan uniforms failed");
+    for (uint32& slot : uniforms) {
+        slot = 0xDEADBEEFu;
+    }
+
+    plan.FillConstants(uniforms.View());
+    plan.FillUniforms(uniforms.View(), sources);
+    if (uniforms.Size() != run.uniforms.Size()) {
+        return false;
+    }
+
+    for (usize slot = 0; slot < uniforms.Size(); ++slot) {
+        if (uniforms[slot] != run.uniforms[slot]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 계획 매개변수 열(행마다 그 행의 프레임·저장소)이 DataRunFill 열과 bit로 같은가.
+bool PlanParametersMatch(const PlumeScriptInputPlan& plan, const DataRun& run,
+                         Span<const PlumeEngineFrame> frames, Span<PlumeParameterStore*> stores,
+                         Span<const int32> userIndices, Span<uint8> warnings) noexcept {
+    const uint32 floatColumns = run.parameterLayout.FloatComponentCount();
+    const uint32 intColumns = run.parameterLayout.Int32ComponentCount();
+    Array<Array<float>> floats(TestAllocator());
+    Array<Array<int32>> ints(TestAllocator());
+    Array<float*> floatPointers(TestAllocator());
+    Array<int32*> intPointers(TestAllocator());
+    for (uint32 index = 0; index < floatColumns; ++index) {
+        Array<float> column(TestAllocator());
+        Need(static_cast<bool>(column.TryResize(PlanRows)) &&
+                 static_cast<bool>(floats.TryPushBack(Move(column))),
+             "plan float column failed");
+    }
+
+    for (uint32 index = 0; index < intColumns; ++index) {
+        Array<int32> column(TestAllocator());
+        Need(static_cast<bool>(column.TryResize(PlanRows)) &&
+                 static_cast<bool>(ints.TryPushBack(Move(column))),
+             "plan int column failed");
+    }
+
+    for (Array<float>& column : floats) {
+        Need(static_cast<bool>(floatPointers.TryPushBack(column.Data())), "plan pointers failed");
+    }
+
+    for (Array<int32>& column : ints) {
+        Need(static_cast<bool>(intPointers.TryPushBack(column.Data())), "plan pointers failed");
+    }
+
+    for (usize row = 0; row < PlanRows; ++row) {
+        PlumeScriptInputSources sources;
+        sources.frame = &frames[row];
+        sources.users = stores[row];
+        sources.userIndices =
+            userIndices.Slice(row * userIndices.Size() / PlanRows, userIndices.Size() / PlanRows);
+        sources.userWarnings =
+            warnings.Slice(row * warnings.Size() / PlanRows, warnings.Size() / PlanRows);
+        plan.FillParameterRow(floatPointers.View(), intPointers.View(), row, sources);
+    }
+
+    bool same = true;
+    for (usize row = 0; row < PlanRows; ++row) {
+        for (uint32 index = 0; index < floatColumns; ++index) {
+            same = same && FloatBits(floats[index][row]) == run.data.parameterFloatIn[index][row];
+        }
+
+        for (uint32 index = 0; index < intColumns; ++index) {
+            same = same &&
+                   static_cast<uint32>(ints[index][row]) == run.data.parameterIntIn[index][row];
+        }
+    }
+
+    return same;
+}
+
+} // namespace
+
+TEST(PlumeCompiler_InputPlanMatchesDataRunFill) {
+    const PlumeCompiledSystemData data = PlanCompile();
+    REQUIRE(data.emitters.Size() == 1);
+    REQUIRE(data.userNames.Size() == 5);
+    REQUIRE(data.userNames[PlanUserAbsent].View() == "User.Absent");
+    REQUIRE(data.userNames[PlanUserTyped].View() == "User.Typed");
+
+    // 행(인스턴스)마다 프레임·이미터 프레임·User 저장소다.
+    PlumeEngineEmitterFrame emitterFrames[PlanRows];
+    PlumeEngineFrame frames[PlanRows];
+    PlumeParameterStore storeValues[PlanRows] = {PlumeParameterStore({.userRedirection = true}),
+                                                 PlumeParameterStore({.userRedirection = true}),
+                                                 PlumeParameterStore({.userRedirection = true})};
+    PlumeParameterStore* stores[PlanRows];
+    const usize userCount = data.userNames.Size();
+    Array<int32> userIndices(TestAllocator());
+    Array<uint8> warnings(TestAllocator());
+    REQUIRE(static_cast<bool>(userIndices.TryResize(userCount * PlanRows)));
+    REQUIRE(static_cast<bool>(warnings.TryResize(userCount * PlanRows)));
+    for (uint8& warning : warnings) {
+        warning = 0;
+    }
+
+    for (usize row = 0; row < PlanRows; ++row) {
+        emitterFrames[row] = PlanEmitterFrame(row);
+        frames[row] = PlanFrame(row, Span<const PlumeEngineEmitterFrame>(&emitterFrames[row], 1));
+        PlanFillStore(storeValues[row], row);
+        stores[row] = &storeValues[row];
+        PlumeResolveUserIndices(data, storeValues[row],
+                                userIndices.View().Slice(row * userCount, userCount));
+    }
+
+    CHECK(userIndices[PlanUserAbsent] == -1);
+    CHECK(userIndices[PlanUserTyped] >= 0);
+
+    // 시스템 생성·갱신: uniform(행 0 값)과 매개변수 열(행마다)이 같다.
+    const PlanValues systemValues{Span<const PlumeEngineFrame>(frames, PlanRows),
+                                  PlanSystemEmitter};
+    for (const PlumeCompiledScriptData* script : {&data.systemSpawn, &data.systemUpdate}) {
+        auto plan = PlumeScriptInputPlan::Build(*script, data, PlanSystemEmitter);
+        REQUIRE(static_cast<bool>(plan));
+        DataRun run(*script, data.instanceLayout, PlanRows);
+        DataRunFill(run, data, nullptr, systemValues);
+        PlumeScriptInputSources sources;
+        sources.frame = &frames[DataRunInstanceRow];
+        sources.users = stores[DataRunInstanceRow];
+        sources.userIndices = userIndices.View().Slice(0, userCount);
+        CHECK(PlanUniformsMatch(plan.Value(), run, sources));
+        CHECK(PlanParametersMatch(plan.Value(), run, Span<const PlumeEngineFrame>(frames, PlanRows),
+                                  Span<PlumeParameterStore*>(stores, PlanRows), userIndices.View(),
+                                  warnings.View()));
+    }
+
+    auto update = PlumeScriptInputPlan::Build(data.systemUpdate, data, PlanSystemEmitter);
+    REQUIRE(static_cast<bool>(update));
+    CHECK(PlanHasKind(update.Value(), PlumeUniformSourceKind::Engine));
+    CHECK(PlanHasKind(update.Value(), PlumeUniformSourceKind::LiveConstant));
+    bool emitterParameter = false;
+    bool unboundParameter = false;
+    for (const PlumeScriptInputItem& item : update.Value().Parameters()) {
+        emitterParameter = emitterParameter || (item.kind == PlumeUniformSourceKind::Engine &&
+                                                item.emitter == PlanEmitter);
+        unboundParameter = unboundParameter || item.kind == PlumeUniformSourceKind::Unbound;
+    }
+
+    CHECK(emitterParameter);
+    CHECK(unboundParameter);
+
+    // 시스템 갱신을 돌려 인스턴스 데이터셋(행 0)을 만든다 — 입자 스크립트의 InstanceAttribute 근원.
+    DataRun systemUpdate(data.systemUpdate, data.instanceLayout, PlanRows);
+    DataRunFill(systemUpdate, data, nullptr, systemValues);
+    systemUpdate.Execute();
+    ParticleSet instances;
+    REQUIRE(static_cast<bool>(instances.Init(data.instanceLayout)));
+    auto destination = instances.BeginSimulate();
+    REQUIRE(static_cast<bool>(destination));
+    REQUIRE(static_cast<bool>(instances.Allocate(static_cast<int32>(PlanRows))));
+    ParticleBuffer& buffer = *instances.DestinationData();
+    for (int32 index = 0; index < data.instanceLayout.VariableCount(); ++index) {
+        const PlumeDataSetVariable variable = data.instanceLayout.Variable(index);
+        REQUIRE(variable.halfCount == 0);
+        for (usize row = 0; row < PlanRows; ++row) {
+            for (uint32 component = 0; component < variable.floatCount; ++component) {
+                buffer.FloatComponent(variable.floatStart + component)[row] =
+                    systemUpdate.OutFloat(variable.name, component, row);
+            }
+
+            for (uint32 component = 0; component < variable.int32Count; ++component) {
+                buffer.Int32Component(variable.int32Start + component)[row] =
+                    systemUpdate.OutInt(variable.name, component, row);
+            }
+        }
+    }
+
+    instances.SetDestinationCount(static_cast<int32>(PlanRows));
+    instances.EndSimulate();
+
+    // 입자 생성·갱신: uniform이 같다(인스턴스 행 0). 갱신은 다섯 근원 중 InstanceAttribute·Engine·
+    // User를 갖고, 없는 User.Absent·타입 다른 User.Typed는 0과 경고 표지 한 번이다.
+    const PlanValues particleValues{Span<const PlumeEngineFrame>(frames, PlanRows), PlanEmitter};
+    const PlumeCompiledEmitterData& emitter = data.emitters[0];
+    for (const PlumeCompiledScriptData* script :
+         {&emitter.particleSpawn, &emitter.particleUpdate}) {
+        auto plan = PlumeScriptInputPlan::Build(*script, data, PlanEmitter);
+        REQUIRE(static_cast<bool>(plan));
+        DataRun run(*script, emitter.particleLayout, PlanRows);
+        DataRunFill(run, data, &systemUpdate, particleValues);
+        Array<uint8> rowWarnings(TestAllocator());
+        REQUIRE(static_cast<bool>(rowWarnings.TryResize(userCount)));
+        for (uint8& warning : rowWarnings) {
+            warning = 0;
+        }
+
+        PlumeScriptInputSources sources;
+        sources.frame = &frames[DataRunInstanceRow];
+        sources.users = stores[DataRunInstanceRow];
+        sources.userIndices = userIndices.View().Slice(0, userCount);
+        sources.userWarnings = rowWarnings.View();
+        sources.instances = instances.CurrentData();
+        sources.instanceRow = static_cast<int32>(DataRunInstanceRow);
+        CHECK(PlanUniformsMatch(plan.Value(), run, sources));
+        if (script == &emitter.particleUpdate) {
+            CHECK(PlanHasKind(plan.Value(), PlumeUniformSourceKind::InstanceAttribute));
+            CHECK(PlanHasKind(plan.Value(), PlumeUniformSourceKind::User));
+            CHECK(rowWarnings[PlanUserAbsent] == PlanWarned);
+            CHECK(rowWarnings[PlanUserTyped] == PlanWarned);
+            CHECK(rowWarnings[PlanUserHalf] == 0);
+            // 두 번째 채우기는 표지가 이미 서 있어 경고를 다시 내지 않는다.
+            CHECK(PlanUniformsMatch(plan.Value(), run, sources));
+            CHECK(rowWarnings[PlanUserAbsent] == PlanWarned);
+
+            // 인스턴스 행 1: InstanceAttribute slot이 시스템 갱신 출력 1행이다(float·int 성분 —
+            // DataRunFill은 0행만 읽으므로 출력과 직접 비교한다).
+            sources.instanceRow = PlanSecondRow;
+            Array<uint32> rowOne(TestAllocator());
+            REQUIRE(static_cast<bool>(rowOne.TryResize(plan.Value().UniformCount())));
+            plan.Value().FillUniforms(rowOne.View(), sources);
+            const usize second = static_cast<usize>(PlanSecondRow);
+            bool rowSame = true;
+            usize floatSlots = 0;
+            usize intSlots = 0;
+            for (const PlumeScriptInputItem& item : plan.Value().Uniforms()) {
+                if (item.kind != PlumeUniformSourceKind::InstanceAttribute) {
+                    continue;
+                }
+
+                const PlumeDataSetVariable variable = data.instanceLayout.Variable(item.index);
+                for (uint32 component = 0; component < item.count; ++component) {
+                    const bool isFloat = component < variable.floatCount;
+                    const uint32 expected =
+                        isFloat ? FloatBits(systemUpdate.OutFloat(variable.name, component, second))
+                                : static_cast<uint32>(systemUpdate.OutInt(
+                                      variable.name, component - variable.floatCount, second));
+                    rowSame = rowSame && rowOne[item.first + component] == expected;
+                    floatSlots += isFloat ? 1 : 0;
+                    intSlots += isFloat ? 0 : 1;
+                }
+            }
+
+            CHECK(rowSame);
+            CHECK(floatSlots > 0);
+            CHECK(intSlots > 0);
+        }
+    }
+}
+
+TEST(PlumeCompiler_InputPlanRunRefill) {
+    // 실행마다 바뀌는 값(ExecutionCount·TotalSpawnedParticles·SpawnGroup)만 다시 쓰고 나머지 slot은
+    // 그대로다.
+    const PlumeCompiledSystemData data = PlanCompile();
+    const PlumeCompiledScriptData& script = data.emitters[0].particleUpdate;
+    auto plan = PlumeScriptInputPlan::Build(script, data, PlanEmitter);
+    REQUIRE(static_cast<bool>(plan));
+    PlumeEngineEmitterFrame emitterFrame = PlanEmitterFrame(0);
+    const PlumeEngineFrame frame =
+        PlanFrame(0, Span<const PlumeEngineEmitterFrame>(&emitterFrame, 1));
+    Array<uint32> uniforms(TestAllocator());
+    REQUIRE(static_cast<bool>(uniforms.TryResize(plan.Value().UniformCount())));
+    PlumeScriptInputSources sources;
+    sources.frame = &frame;
+    plan.Value().FillConstants(uniforms.View());
+    plan.Value().FillUniforms(uniforms.View(), sources);
+    Array<uint32> before(TestAllocator());
+    REQUIRE(static_cast<bool>(before.TryAppend(uniforms.View())));
+
+    PlumeEngineEmitterFrame changed = emitterFrame;
+    changed.executionCount = 99;
+    changed.totalSpawnedParticles = 12345;
+    changed.numParticles = 777;
+    changed.spawnGroup = PlanChangedSpawnGroup;
+    const PlumeEngineFrame next = PlanFrame(0, Span<const PlumeEngineEmitterFrame>(&changed, 1));
+    plan.Value().RefillRunUniforms(uniforms.View(), next);
+    usize changedSlots = 0;
+    bool numParticlesKept = true;
+    for (const PlumeScriptInputItem& item : plan.Value().Uniforms()) {
+        const bool run = item.kind == PlumeUniformSourceKind::Engine &&
+                         (item.engineValue == PlumeEngineValue::ExecutionCount ||
+                          item.engineValue == PlumeEngineValue::EmitterTotalSpawnedParticles ||
+                          item.engineValue == PlumeEngineValue::EmitterSpawnGroup);
+        for (uint32 component = 0; component < item.count; ++component) {
+            const usize slot = item.first + component;
+            if (run) {
+                changedSlots += uniforms[slot] != before[slot] ? 1 : 0;
+            } else {
+                numParticlesKept = numParticlesKept && uniforms[slot] == before[slot];
+            }
+        }
+    }
+
+    CHECK(changedSlots == 3);
+    CHECK(numParticlesKept);
+}
+
+TEST(PlumeCompiler_InputPlanRejectsCorruptSources) {
+    // 결과 형식과 어긋난 근원은 CorruptData, User 타입 layout이 slot 수와 다르면 TypeMismatch다.
+    PlumeCompiledSystemData data = PlanCompile();
+    PlumeCompiledScriptData& script = data.emitters[0].particleUpdate;
+    REQUIRE(!script.uniforms.IsEmpty());
+    PlumeCompiledUniformData& uniform = script.uniforms[0];
+    const PlumeUniformSource saved = uniform.source;
+    const uint32 savedSlot = uniform.firstSlot;
+
+    uniform.firstSlot = script.stats.uniformCount;
+    auto outside = PlumeScriptInputPlan::Build(script, data, PlanEmitter);
+    REQUIRE(!outside);
+    CHECK(outside.Error() == ErrorCode::CorruptData);
+    uniform.firstSlot = savedSlot;
+
+    uniform.source.kind = PlumeUniformSourceKind::Engine;
+    uniform.source.index = static_cast<int32>(PlumeEngineValueCount);
+    auto engine = PlumeScriptInputPlan::Build(script, data, PlanEmitter);
+    REQUIRE(!engine);
+    CHECK(engine.Error() == ErrorCode::CorruptData);
+
+    uniform.source.kind = PlumeUniformSourceKind::User;
+    uniform.source.index = static_cast<int32>(data.userNames.Size());
+    auto user = PlumeScriptInputPlan::Build(script, data, PlanEmitter);
+    REQUIRE(!user);
+    CHECK(user.Error() == ErrorCode::CorruptData);
+
+    uniform.source.kind = PlumeUniformSourceKind::LiveConstant;
+    uniform.source.index = static_cast<int32>(data.liveConstants.Size());
+    auto live = PlumeScriptInputPlan::Build(script, data, PlanEmitter);
+    REQUIRE(!live);
+    CHECK(live.Error() == ErrorCode::CorruptData);
+
+    uniform.source.kind = PlumeUniformSourceKind::InstanceAttribute;
+    uniform.source.index = data.instanceLayout.VariableCount();
+    auto instance = PlumeScriptInputPlan::Build(script, data, PlanEmitter);
+    REQUIRE(!instance);
+    CHECK(instance.Error() == ErrorCode::CorruptData);
+
+    // User 근원인데 타입 layout 성분 수가 slot 수와 다르다(matrix 16 ≠ slot 수).
+    uniform.source.kind = PlumeUniformSourceKind::User;
+    uniform.source.index = 0;
+    const PlumeTypeId savedType = uniform.type;
+    uniform.type = PlumeTypes::Matrix;
+    auto layout = PlumeScriptInputPlan::Build(script, data, PlanEmitter);
+    REQUIRE(!layout);
+    CHECK(layout.Error() == ErrorCode::TypeMismatch);
+    uniform.type = savedType;
+    uniform.source = saved;
+    CHECK(static_cast<bool>(PlumeScriptInputPlan::Build(script, data, PlanEmitter)));
+}
+
+} // namespace rocks::plume_compiler_test

@@ -180,6 +180,62 @@ TEST(AssetManagerLocalized_SwitchCulture) {
     CHECK(source.Value().Asset() == FixedId(2));
 }
 
+// 로드한 의존 목록(AudioSystem 3.60.4절): ko로 로드한 1의 의존은 판 3과 5다. 언어를 ja로 바꾼
+// 뒤에도 같다(AcquireResidentLease(2)는 NotReady). 무효 lease는 StaleHandle, 의존이 없으면 빈
+// 목록이고 out에 있던 것은 그대로다.
+TEST(AssetManagerLocalized_LoadedHardDependencies) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ManagerRig rig(env);
+    REQUIRE(CookLocalizedScene(rig));
+    REQUIRE(rig.Start());
+    REQUIRE(rig.manager->SetAssetCulture(Culture("ko")));
+    ReadyRecord holder(env.allocator);
+    REQUIRE(LoadResident(rig, 1, holder) == FixedId(1));
+    REQUIRE(rig.manager->SetAssetCulture(Culture("ja")));
+    CHECK(rig.manager->AcquireResidentLease(FixedId(2)).Error() == ErrorCode::NotReady);
+
+    Array<AssetLease> direct(env.allocator);
+    REQUIRE(rig.manager->AppendLoadedHardDependencies(holder.leases[0], direct));
+    REQUIRE(direct.Size() == 2);
+    // 매니페스트 의존 순서(원본 id)다.
+    CHECK(direct[0].Asset() == FixedId(3) && direct[1].Asset() == FixedId(5));
+    REQUIRE(rig.manager->AppendLoadedHardDependencies(direct[1], direct));
+    CHECK(direct.Size() == 2);
+    CHECK(rig.manager->AppendLoadedHardDependencies(AssetLease(), direct).Error() ==
+          ErrorCode::StaleHandle);
+    CHECK(direct.Size() == 2);
+}
+
+// ko 판으로 로드한 1을 내리고 원본 언어로 다시 로드하면, 앞 로드의 판 기록이 남지 않아 Hard 의존이
+// 원본 id다.
+TEST(AssetManagerLocalized_HardDependenciesAfterReload) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ManagerRig rig(env);
+    REQUIRE(CookLocalizedScene(rig));
+    REQUIRE(rig.Start());
+    const AssetId expected[] = {FixedId(3), FixedId(2)};
+    const char* const cultures[] = {"ko", "en"};
+    for (usize round = 0; round < 2; ++round) {
+        REQUIRE(rig.manager->SetAssetCulture(Culture(cultures[round])));
+        {
+            ReadyRecord holder(env.allocator);
+            REQUIRE(LoadResident(rig, 1, holder) == FixedId(1));
+            Array<AssetLease> direct(env.allocator);
+            REQUIRE(rig.manager->AppendLoadedHardDependencies(holder.leases[0], direct));
+            REQUIRE(direct.Size() == 2);
+            CHECK(direct[0].Asset() == expected[round] && direct[1].Asset() == FixedId(5));
+        }
+
+        for (uint32 pump = 0; pump < 64 && rig.IsLoaded(1); ++pump) {
+            REQUIRE(rig.Pump());
+        }
+
+        REQUIRE(!rig.IsLoaded(1));
+    }
+}
+
 // 진행 중 단위는 요청 때 판이다(LZ5d3b 단위 쌍): ko에서 6(→ 7)을 요청한 뒤 공개 전에 ja로 바꿔도
 // 6의 hardList는 ko 판 8의 객체를 가리키고 원본 7은 로드되지 않는다.
 TEST(AssetManagerLocalized_InFlightKeepsCulture) {

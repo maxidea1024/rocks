@@ -496,6 +496,17 @@ uint32 IrBuilder::LowerIdentifier(uint32 node) noexcept {
     case SymbolKind::ContextName:
     case SymbolKind::LanguageField: {
         const uint32 result = NewValue(TypeOf(node, entry.type));
+        if (entry.kind == SymbolKind::ContextName &&
+            (entry.name == RpcTimeContextName || entry.name == FromNetworkContextName)) {
+            // `RpcTime`·`FromNetwork`는 값이라 객체 참조만 내는 GETCTX로 읽을 수 없다. 실행부가
+            // 생길 때까지(EI7d) 그 자리에서 ContractViolation으로 멈춘다. 뒤 코드는 도달하지 않는
+            // block이다.
+            Add(IrOp::Fault, NoIrRegister, NoIrRegister, NoIrRegister, IrFaultUnsupported, node);
+            StartBlock(NewBlock());
+            LoadNone(result, node);
+            return result;
+        }
+
         Add(IrOp::GetField, result, entry.kind == SymbolKind::ContextName ? NoIrRegister : this_,
             NoIrRegister, symbol, node);
         return result;
@@ -731,6 +742,11 @@ uint32 IrBuilder::LowerLogical(uint32 node) noexcept {
 void IrBuilder::LowerCondition(uint32 node, uint32 onTrue, uint32 onFalse) noexcept {
     // 분기 자리의 조건은 값을 만들지 않고 단락 분기로 내린다: `!`는 갈래를 바꾸고, `&&`·`||`는 같은
     // 연산자의 왼쪽 척추를 모아 항마다 분기한다(깊은 사슬에서 재귀하지 않는다).
+    if (node != NoNode && checker_.IsStripped(module_, node)) {
+        LowerStripped(node); // 권한 시험 뒤의 항(SL 14.7절)
+        return;
+    }
+
     while (node != NoNode && !Failed()) {
         const SyntaxNode& entry = tree_->Node(node);
         if (entry.kind == SyntaxKind::Parenthesized) {

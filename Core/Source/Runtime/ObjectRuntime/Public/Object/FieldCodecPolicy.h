@@ -74,6 +74,15 @@ enum class RetypedFieldPolicy : uint8 {
     SkipAndReport
 };
 
+// 저장된 필드·struct 멤버가 지금은 Transient일 때(저장한 뒤 저장 표시를 뺐다): 거부(기본,
+// Unsupported — Transient 이벤트는 CorruptData) 또는 진단(UnknownField — 이제 저장하지 않는
+// 필드라 지운 필드와 같다) 후 건너뛰기(값은 지금 값). 세이브 게임이 쓴다(Docs/Design/
+// SaveGame.ko.md 5절). 건너뛰기는 진단을 받을 곳(hooks)이 있어야 한다.
+enum class TransientFieldPolicy : uint8 {
+    Reject,
+    SkipAndReport
+};
+
 // Reject가 거부한 첫 형이 바뀐 저장 필드다(FieldDecodePolicy::rejectedRetype — Docs/Design/
 // ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D9). 실패한 로드가 hooks 없이도 원인(어느 형의 어느
 // 필드)을 로그에 남기게 한다. value는 다른 저장 tag(컨테이너면 안쪽 tag)다.
@@ -119,6 +128,8 @@ struct FieldDecodePolicy {
     // null이 아니면 Reject가 거부한 첫 형이 바뀐 필드를 받는다(위 RetypedFieldNote — 로드 동안 살아
     // 있어야 한다). 진단(hooks)과 따로 늘 채운다 — hooks 유무가 바꾸는 로드 동작을 건드리지 않는다.
     RetypedFieldNote* rejectedRetype = nullptr;
+    // 저장된 필드가 지금은 Transient일 때의 정책이다(위 TransientFieldPolicy).
+    TransientFieldPolicy transientField = TransientFieldPolicy::Reject;
     uint32 excludedFlags = 0;
     UnknownClassPolicy unknownClass = UnknownClassPolicy::Reject;
     // 포함 필터다(0이면 끔 — 리플렉션 B9h1, 저장의 includeFlags와 짝): 0이 아니면 자기 플래그에 이

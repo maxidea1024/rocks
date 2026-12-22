@@ -1,7 +1,15 @@
+#include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
 #include <IgnisCore/Scene/BakeSceneFile.h>
+#include <IgnisCore/Scene/BakeShadowChannels.h>
+#include <IgnisCore/Scene/BakeSurfaceChannelInfo.h>
+#include <IgnisCore/Scene/BakeSurfaceSize.h>
+#include <StaticLighting/Lightmap/LightmapConstants.h>
 #include <StaticLightingTypes/LightBakeWorldSettings.h>
+#include "BakeSurfaceCheck.h"
 
-// BakeScene 내용 검사(Docs/Design/Ignis 14.8.3절): 정렬·중복, 번호 범위, 상호 참조, 길이, 값 범위.
+// BakeScene 내용 검사(Docs/Design/Ignis 14.8.3절): 정렬·중복, 번호 범위, 상호 참조, 길이, 값 범위,
+// 표면(14.9.6절), 그림자 채널(14.11.2절).
 namespace rocks {
 
 namespace {
@@ -80,10 +88,20 @@ Result<void> ValidateMesh(const BakeMesh& mesh) noexcept {
     return Result<void>::Success();
 }
 
+// 위치·방향과 닿는 범위가 유한한 수이고 원뿔이 반구보다 좁은지다. 깊이 맵의 투영과 경계 구가 이
+// 값을 나눗수로 쓴다.
+bool HasValidReach(const BakeLight& light) noexcept {
+    constexpr float RightAngle = 90.0f;
+    return light.position.IsFinite() && light.direction.IsFinite() && light.tangent.IsFinite() &&
+           math::IsFinite(light.attenuationRadius) && light.attenuationRadius >= 0.0f &&
+           light.outerConeAngle >= 0.0f && light.outerConeAngle < RightAngle;
+}
+
 Result<void> ValidateLight(const BakeLight& light) noexcept {
     if (static_cast<uint8>(light.type) > static_cast<uint8>(BakeLightType::Rect) ||
         static_cast<uint8>(light.mobility) > static_cast<uint8>(BakeLightMobility::Stationary) ||
-        static_cast<uint8>(light.intensityUnits) > static_cast<uint8>(BakeLightUnits::Nits)) {
+        !(light.brightness >= 0.0f && light.brightness <= NumericLimits<float>::Max()) ||
+        !HasValidReach(light)) {
         return Invalid();
     }
 
@@ -93,6 +111,44 @@ Result<void> ValidateLight(const BakeLight& light) noexcept {
             profile.values.Size() !=
                 static_cast<uint64>(profile.width) * static_cast<uint64>(profile.height)) {
             return Invalid();
+        }
+    }
+
+    if (light.sourceTexture.HasValue()) {
+        const BakeLightImage& image = light.sourceTexture.Value();
+        if (light.type != BakeLightType::Rect || image.width == 0 || image.height == 0 ||
+            image.texels.Size() !=
+                static_cast<uint64>(image.width) * static_cast<uint64>(image.height)) {
+            return Invalid();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 길이·범위, 후보가 아닌 광원은 채널 없음, 겹치는 두 광원은 다른 채널이다.
+Result<void> ValidateShadowChannels(const BakeScene& scene) noexcept {
+    const Array<int32>& channels = scene.shadowChannels;
+    if (channels.Size() != scene.lights.Size()) {
+        return Invalid();
+    }
+
+    for (usize index = 0; index < channels.Size(); ++index) {
+        const int32 channel = channels[index];
+        if (channel == NoShadowMapChannel) {
+            continue;
+        }
+
+        if (channel < 0 || channel >= static_cast<int32>(StaticShadowChannelCount) ||
+            !IsShadowChannelCandidate(scene.lights[index])) {
+            return Invalid();
+        }
+
+        for (usize other = 0; other < index; ++other) {
+            if (channels[other] == channel &&
+                DoBakeLightsOverlap(scene.lights[other], scene.lights[index])) {
+                return Invalid();
+            }
         }
     }
 
@@ -110,6 +166,119 @@ Result<void> ValidateSky(const BakeSky& sky) noexcept {
     return Result<void>::Success();
 }
 
+// 재질 공간 표면 한 변의 규칙이다([16, 2048]의 2의 거듭제곱).
+bool MaterialSizeValid(uint32 size) noexcept {
+    return size >= BakeMaterialSurfaceMinSize && size <= BakeMaterialSurfaceMaxSize &&
+           (size & (size - 1)) == 0;
+}
+
+Result<void> ValidateMaterialSurface(const BakeMaterialSurface& surface,
+                                     BakeMaterialSpace space) noexcept {
+    if (static_cast<uint8>(surface.blendMode) >
+        static_cast<uint8>(BakeBlendMode::TranslucentColoredTransmittance)) {
+        return Invalid();
+    }
+
+    // 유한하지 않은 기준은 표본 비교의 뜻이 없다. 배율은 휘도에 곱하므로 음수도 안 된다.
+    const auto isBoost = [](float value) noexcept {
+        return value >= 0.0f && value <= NumericLimits<float>::Max();
+    };
+    if (!math::IsFinite(surface.opacityClip) || !isBoost(surface.diffuseBoost) ||
+        !isBoost(surface.emissiveBoost)) {
+        return Invalid();
+    }
+
+    // 인스턴스 공간 조합의 값은 instanceSurfaces에만 있다.
+    const BakeSurfaceChannelUse use =
+        space == BakeMaterialSpace::Material
+            ? BakeChannelsOf(surface.blendMode, surface.castShadowAsMasked)
+            : BakeSurfaceChannelUse{};
+    for (const BakeSurfaceChannelInfo& info : BakeSurfaceChannelTable) {
+        const BakeSurfaceImage& image = surface.channels.*info.image;
+        const bool present = use.*info.use;
+        if ((present && !MaterialSizeValid(image.size)) ||
+            !bake_surface_check::ImageValid(image, present, info.components,
+                                            BakeSurfaceSampling::Grid)) {
+            return Invalid();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// scene의 instance·section(인스턴스 공간 조합 combo를 쓴다)의 표면이 규칙에 맞는지 본다.
+Result<void> ValidateInstanceSurface(const BakeScene& scene, const BakeInstanceSurface& surface,
+                                     usize instance, usize section, uint32 combo) noexcept {
+    if (surface.instance != instance || surface.section != section) {
+        return Invalid();
+    }
+
+    const BakeInstance& owner = scene.instances[instance];
+    const bool grid = owner.allocation != BakeNoAllocation;
+    const BakeSurfaceSampling sampling =
+        grid ? BakeSurfaceSampling::Grid : BakeSurfaceSampling::Vertex;
+    const usize size = grid ? BakeInstanceGridSize(scene.allocations[owner.allocation].resolution)
+                            : scene.meshes[owner.mesh].positions.Size();
+    if (surface.sampling != sampling) {
+        return Invalid();
+    }
+
+    const BakeMaterialSurface& material = scene.materialSurfaces[combo];
+    const BakeSurfaceChannelUse use =
+        BakeChannelsOf(material.blendMode, material.castShadowAsMasked);
+    for (const BakeSurfaceChannelInfo& info : BakeSurfaceChannelTable) {
+        const BakeSurfaceImage& image = surface.channels.*info.image;
+        const bool present = use.*info.use;
+        if ((present && image.size != size) ||
+            !bake_surface_check::ImageValid(image, present, info.components, sampling)) {
+            return Invalid();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 표면 배열 둘을 검사한다. 조합·메시·인스턴스·할당 검사를 통과한 뒤에 부른다(번호를 믿는다).
+Result<void> ValidateSurfaces(const BakeScene& scene) noexcept {
+    if (scene.materialSurfaces.Size() != scene.materialCombos.Size()) {
+        return Invalid();
+    }
+
+    for (usize combo = 0; combo < scene.materialCombos.Size(); ++combo) {
+        if (auto valid = ValidateMaterialSurface(scene.materialSurfaces[combo],
+                                                 scene.materialCombos[combo].space);
+            !valid) {
+            return valid;
+        }
+    }
+
+    usize next = 0;
+    for (usize instance = 0; instance < scene.instances.Size(); ++instance) {
+        const BakeInstance& owner = scene.instances[instance];
+        const usize sections = scene.meshes[owner.mesh].sections.Size();
+        for (usize section = 0; section < sections; ++section) {
+            const uint32 combo = scene.instanceMaterials[owner.firstMaterial + section];
+            if (scene.materialCombos[combo].space != BakeMaterialSpace::Instance) {
+                continue;
+            }
+
+            if (next >= scene.instanceSurfaces.Size()) {
+                return Invalid();
+            }
+
+            if (auto valid = ValidateInstanceSurface(scene, scene.instanceSurfaces[next], instance,
+                                                     section, combo);
+                !valid) {
+                return valid;
+            }
+
+            ++next;
+        }
+    }
+
+    return next == scene.instanceSurfaces.Size() ? Result<void>::Success() : Invalid();
+}
+
 bool ShapeKindValid(const VolumeShape& shape) noexcept {
     return static_cast<uint8>(shape.kind) <= static_cast<uint8>(VolumeShapeKind::Capsule);
 }
@@ -122,6 +291,12 @@ Result<void> ValidateBakeScene(const BakeScene& scene) noexcept {
     if (ValidateLightBakeWorldSettings(LightBakeWorldSettingsFrom(scene.settings)) !=
         LightBakeWorldSettingsField::None) {
         return bake_scene_validate::Invalid();
+    }
+
+    for (const BakeMaterialCombo& combo : scene.materialCombos) {
+        if (static_cast<uint8>(combo.space) > static_cast<uint8>(BakeMaterialSpace::Instance)) {
+            return bake_scene_validate::Invalid();
+        }
     }
 
     for (usize index = 1; index < scene.materialCombos.Size(); ++index) {
@@ -191,6 +366,10 @@ Result<void> ValidateBakeScene(const BakeScene& scene) noexcept {
         }
     }
 
+    if (auto surfaces = bake_scene_validate::ValidateSurfaces(scene); !surfaces) {
+        return surfaces;
+    }
+
     if (!bake_scene_validate::KeysStrictlyIncrease(scene.lights) ||
         !bake_scene_validate::KeysStrictlyIncrease(scene.importanceVolumes) ||
         !bake_scene_validate::KeysStrictlyIncrease(scene.densityVolumes) ||
@@ -202,6 +381,10 @@ Result<void> ValidateBakeScene(const BakeScene& scene) noexcept {
         if (auto valid = bake_scene_validate::ValidateLight(light); !valid) {
             return valid;
         }
+    }
+
+    if (auto valid = bake_scene_validate::ValidateShadowChannels(scene); !valid) {
+        return valid;
     }
 
     if (scene.sky.HasValue()) {

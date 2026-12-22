@@ -10,6 +10,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/Selection/SelectionTypes.h>
+#include <EditorBackend/WorldEditing/LevelSelectionView.h>
 #include <EditorViewport/EditorViewportInteraction.h>
 #include <Object/ObjectHandle.h>
 #include <RenderData/EditorPicking.h>
@@ -63,11 +64,22 @@ struct LevelViewportPickEntry {
     LevelViewportPickState state = LevelViewportPickState::Waiting;
 };
 
+// 맞은 것이다(47장 47.4절 — 맞은 컴포넌트와 그 소유 Actor). 빈 곳은 둘 다 null이다.
+struct LevelViewportPickHit {
+    ObjectHandle actor{};
+    ObjectHandle component{};
+
+    bool IsEmpty() const noexcept {
+        return actor.IsNull();
+    }
+};
+
 // 레벨 viewport 패널의 picking 몫이다(Docs/Design/RocksStrata 42.9절 3·4 — UE
 // LevelViewportClickSelection·FrustumSelect/BoxSelect의 hit proxy 판정과 ClickElement·
 // ClickBackdrop 선택 규칙). 클릭·사각형을 요청 대기열에 넣고, 장면 프레임에 싣고(Collect —
 // CollectEditorPicks), 결과가 오면 id → actor로 올려 문서 선택을 바꾼다(EditCommands::Select 기록
-// 하나 — 제목 UE "Clicking on Elements"·"Clicking Background"·"Marquee Select").
+// 하나 — 제목 UE "Clicking on Elements"·"Clicking Background"·"Marquee Select"). 컴포넌트를 고르는
+// 조건은 47장 47.1절이다(그 Actor만 골라진 채 두 번 누르기, 컴포넌트가 골라졌으면 한 번 누르기).
 //
 // - 요청 번호는 1부터 늘고 Bind로 레벨이 바뀌어도 다시 쓰지 않는다(늦게 온 옛 결과가 새 요청과
 //   짝지어지지 않게).
@@ -147,20 +159,22 @@ private:
     }
 
     Result<void> Push(const LevelViewportPickEntry& entry) noexcept;
-    // 렌더 인스턴스 id의 actor다(지난 generation·모르는 id면 빈 handle).
-    ObjectHandle ActorOf(render::RenderInstanceId instance) const noexcept;
-    // frame 결과의 편집 요소 id의 actor다(모르는 id면 빈 handle).
-    ObjectHandle ActorOfElement(uint64 frame, uint32 element) const noexcept;
-    // 컴포넌트의 소유 actor다(비었거나 파괴 대기·이 World 밖이면 빈 handle).
-    ObjectHandle OwnerOf(const Optional<ObjectHandle>& component) const noexcept;
-    // 점 결과 칸 하나의 actor다(인스턴스 칸이거나 편집 요소 칸).
-    ObjectHandle ActorAt(const render::EditorPickResult& result, usize cell) const noexcept;
-    // 점 결과에서 고른 actor다(42.9절 1 — 자른 영역 가운데 칸 먼저, 비면 행 순서 첫 칸).
-    ObjectHandle PickPoint(const render::EditorPickResult& result) const noexcept;
+    // 렌더 인스턴스 id가 맞은 것이다(지난 generation·모르는 id면 빈 곳).
+    LevelViewportPickHit HitOf(render::RenderInstanceId instance) const noexcept;
+    // frame 결과의 편집 요소 id가 맞은 것이다(모르는 id면 빈 곳).
+    LevelViewportPickHit HitOfElement(uint64 frame, uint32 element) const noexcept;
+    // 컴포넌트와 그 소유 actor다(비었거나 파괴 대기·이 World 밖이면 빈 곳).
+    LevelViewportPickHit HitOfComponent(const Optional<ObjectHandle>& component) const noexcept;
+    // 점 결과 칸 하나가 맞은 것이다(인스턴스 칸이거나 편집 요소 칸).
+    LevelViewportPickHit HitAt(const render::EditorPickResult& result, usize cell) const noexcept;
+    // 점 결과에서 고른 것이다(42.9절 1 — 자른 영역 가운데 칸 먼저, 비면 행 순서 첫 칸).
+    LevelViewportPickHit PickPoint(const render::EditorPickResult& result) const noexcept;
     // 사각형 결과의 actor 집합이다(중복 없음, Spawn 순서). 오류: 할당 실패.
     Result<void> PickRect(const render::EditorPickResult& result,
                           Array<ObjectHandle>& out) const noexcept;
-    void ApplyClick(const LevelViewportPickEntry& entry, ObjectHandle actor) noexcept;
+    void ApplyClick(const LevelViewportPickEntry& entry, const LevelViewportPickHit& hit) noexcept;
+    // 사각형으로 뺀다(actors와 그 고른 컴포넌트).
+    void RemoveMarquee(Span<const ObjectHandle> actors) noexcept;
     void ApplyMarquee(const LevelViewportPickEntry& entry,
                       Span<const ObjectHandle> actors) noexcept;
     // 선택 명령을 보낸다(실패는 Warning).
@@ -173,6 +187,8 @@ private:
     LevelViewportComponentResolver resolver_;
     LevelViewportElementResolver elementResolver_;
     Array<LevelViewportPickEntry> entries_;
+    // 지금 선택을 나눠 읽는 칸이다(클릭·사각형마다 다시 읽는다).
+    LevelSelectionView selected_;
     uint64 nextRequest_ = 1;
     // 마지막으로 적용한 요청 번호다(0이면 없음).
     uint64 lastApplied_ = 0;

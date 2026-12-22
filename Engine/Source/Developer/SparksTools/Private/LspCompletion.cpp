@@ -76,6 +76,9 @@ constexpr StringView LspActorTypeName = "Actor";
 constexpr StringView LspWorldName = "World";
 constexpr StringView LspArrayTypeName = "Array";
 constexpr StringView LspThisKeyword = "this";
+constexpr StringView LspRpcAttributeName = "rpc";
+constexpr StringView LspValidateName = "Validate";
+constexpr StringView LspBoolTypeName = "bool";
 // `on` 경로의 앞 구간 상한이다(`F.G.Changed` — 넷 이상은 S0807).
 constexpr usize MaxLspHandlerPathNames = 2;
 
@@ -158,6 +161,8 @@ private:
     void AddImportPath(Span<const uint32> names) noexcept;
     void AddImportSegment(StringView path, StringView typed, StringView before) noexcept;
     void AddKeywords() noexcept;
+    // attribute 인자 자리(`@net(|)`·`@rpc(Server, |)`·`Validate: |`)면 그 후보를 내고 true다.
+    bool AddAttributeArguments() noexcept;
 
     Allocator& allocator_;
     const Compilation& compilation_;
@@ -1055,6 +1060,142 @@ void LspCompletionCollector::AddKeywords() noexcept {
     }
 }
 
+bool LspCompletionCollector::AddAttributeArguments() noexcept {
+    // 토큰으로 정한다: attribute 뒤에 멤버가 아직 없으면 구문 트리에 그 attribute가 없다.
+    const Span<const Token> tokens = tree_->Tokens();
+    uint32 open = hole_;
+    uint32 depth = 0;
+    while (open > 0) {
+        const TokenKind kind = tokens[--open].kind;
+        if (kind == TokenKind::RightParen || kind == TokenKind::RightBracket) {
+            ++depth;
+        } else if (kind == TokenKind::LeftParen || kind == TokenKind::LeftBracket) {
+            if (depth == 0) {
+                break;
+            }
+
+            --depth;
+        } else if (kind == TokenKind::Semicolon || kind == TokenKind::LeftBrace ||
+                   kind == TokenKind::RightBrace) {
+            return false;
+        }
+    }
+
+    if (open < 2 || tokens[open].kind != TokenKind::LeftParen ||
+        tokens[open - 1].kind != TokenKind::Identifier || tokens[open - 2].kind != TokenKind::At) {
+        return false;
+    }
+
+    // 구멍이 인자 값 전체의 처음일 때만이다(값 안의 식 — `-|` — 은 보통 식 자리다).
+    const StringView name = TokenText(open - 1);
+    const TokenKind before = tokens[hole_ - 1].kind;
+    const bool isValue = before == TokenKind::Colon;
+    if (!isValue && before != TokenKind::LeftParen && before != TokenKind::Comma) {
+        return false;
+    }
+
+    if (isValue) {
+        if (name != LspRpcAttributeName || TokenText(hole_ - 2) != LspValidateName) {
+            return false; // 숫자·문자열 값: const 이름을 쓰는 보통 식 자리다
+        }
+
+        // 검증 함수: `bool`을 돌려주는 자기·기반 Sparks class의 `async`가 아닌 함수다(S1009).
+        const Span<const Symbol> symbols = compilation_.Symbols();
+        uint32 type = EnclosingType();
+        for (uint32 step = 0; type != NoSymbol && step < symbols.Size(); ++step) {
+            for (uint32 at = 0; at < symbols.Size(); ++at) {
+                const Symbol& entry = symbols[at];
+                if (entry.owner != type || entry.kind != SymbolKind::Method ||
+                    (entry.flags & SymbolFlags::Async) != 0 || entry.signature == NoSignature) {
+                    continue;
+                }
+
+                const uint32 returned = compilation_.Signatures()[entry.signature].returnType;
+                const uint32 result = TypeSymbolOf(returned);
+                if (result != NoSymbol && !compilation_.Types()[returned].optional &&
+                    symbols[result].kind == SymbolKind::BuiltinType &&
+                    symbols[result].name == LspBoolTypeName) {
+                    AddSymbol(at, LspRankMember);
+                }
+            }
+
+            type = symbols[type].base;
+        }
+
+        return true;
+    }
+
+    auto labelOf = [](const LanguageAttributeArgument& entry) noexcept {
+        const bool labelled = entry.label.EndsWith(":");
+        return labelled ? StringView(entry.label.Data(), entry.label.ByteCount() - 1) : entry.label;
+    };
+    // word를 인자의 첫 토큰으로 썼는지다(구멍은 뺀다). 뒤쪽은 이름 지정 인자(`Max:`)만 본다.
+    auto isWritten = [&](StringView word, bool labelled) noexcept {
+        uint32 nested = 0;
+        for (uint32 at = open + 1; at < tokens.Size(); ++at) {
+            const TokenKind kind = tokens[at].kind;
+            if (kind == TokenKind::LeftParen || kind == TokenKind::LeftBracket) {
+                ++nested;
+            } else if (kind == TokenKind::RightParen || kind == TokenKind::RightBracket) {
+                if (nested == 0) {
+                    break;
+                }
+
+                --nested;
+            } else if (kind == TokenKind::Semicolon || kind == TokenKind::LeftBrace ||
+                       kind == TokenKind::RightBrace) {
+                break;
+            } else if (nested == 0 && at != hole_ && kind == TokenKind::Identifier &&
+                       (at == open + 1 || tokens[at - 1].kind == TokenKind::Comma) &&
+                       (labelled ? at + 1 < tokens.Size() && tokens[at + 1].kind == TokenKind::Colon
+                                 : at < hole_) &&
+                       TokenText(at) == word) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    bool known = false;
+    uint8 stage = 0; // 앞 인자들이 이미 지난 자리(그 자리와 앞 자리는 쓸 수 없다)
+    for (uint32 at = open + 1; at < hole_; ++at) {
+        // 앞에 이름 지정 인자가 있으면 짧은 이름을 더 쓸 수 없다.
+        if (tokens[at].kind == TokenKind::Identifier && tokens[at + 1].kind == TokenKind::Colon) {
+            stage = 255;
+        }
+    }
+
+    const bool isFirst = open + 1 == hole_;
+    for (const LanguageAttributeArgument& entry : LanguageAttributeArguments()) {
+        if (entry.attribute == name && entry.stage + 1 > stage &&
+            isWritten(labelOf(entry), false)) {
+            stage = static_cast<uint8>(entry.stage + 1);
+        }
+    }
+
+    for (const LanguageAttributeArgument& entry : LanguageAttributeArguments()) {
+        if (entry.attribute != name) {
+            continue;
+        }
+
+        known = true;
+        const bool labelled = entry.label.EndsWith(":");
+        if ((labelled ? isWritten(labelOf(entry), true) : entry.stage < stage) ||
+            (entry.needsFirst && isFirst) ||
+            (!entry.firstWord.IsEmpty() && !isFirst && TokenText(open + 1) != entry.firstWord) ||
+            (!entry.excludes.IsEmpty() && isWritten(entry.excludes, false)) ||
+            (core_ && entry.fullOnly)) {
+            continue;
+        }
+
+        AddWord(LspCompletionSource::Argument, entry.label, entry.help,
+                labelled ? LspItemProperty : LspItemEnumMember, LspRankMember);
+    }
+
+    return known;
+}
+
 Result<void> LspCompletionCollector::Run() noexcept {
     tree_ = compilation_.ModuleTree(module_);
     if (tree_ == nullptr || hole_ >= tree_->Tokens().Size()) {
@@ -1125,7 +1266,9 @@ Result<void> LspCompletionCollector::Run() noexcept {
     } else if (lead == TokenKind::Import) {
         AddImportPath(names.View());
     } else if (holeNode_ == NoNode || tree_->Node(holeNode_).kind == SyntaxKind::Identifier) {
-        AddScope(LspPlace::Scope);
+        if (!names.IsEmpty() || !AddAttributeArguments()) {
+            AddScope(LspPlace::Scope);
+        }
     } else if (tree_->Node(holeNode_).kind == SyntaxKind::Member) {
         AddMember(holeNode_);
     } else {
@@ -1311,6 +1454,9 @@ Result<void> LspAppendCompletionDetail(const Compilation& compilation,
             break;
         case LspCompletionSource::Attribute:
             out.Append("@").Append(item.label);
+            break;
+        case LspCompletionSource::Argument:
+            out.Append(item.text);
             break;
         case LspCompletionSource::Keyword:
             out.Append("keyword");

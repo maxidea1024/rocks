@@ -211,7 +211,13 @@ Result<ContentHash> ReadBakeSceneRevision(Span<const uint8> bytes) noexcept {
     return Result<ContentHash>::Success(header.Value().revision);
 }
 
-Result<void> ReadBakeScene(Span<const uint8> bytes, BakeScene& out) noexcept {
+Result<void> ReadBakeScene(Span<const uint8> bytes, BakeScene& out,
+                           platform::Atomic<uint64>* workCounter) noexcept {
+    const auto countWork = [workCounter]() noexcept {
+        if (workCounter != nullptr) {
+            (void)workCounter->FetchAdd<platform::MemoryOrder::Relaxed>(1);
+        }
+    };
     Allocator& allocator = out.GetAllocator();
     out = BakeScene(allocator);
     auto header = bake_scene_file::ReadHeader(bytes);
@@ -251,6 +257,7 @@ Result<void> ReadBakeScene(Span<const uint8> bytes, BakeScene& out) noexcept {
                        : bake_scene_file::Corrupt();
         }
 
+        countWork();
         const Span<const uint8> chunk = original.View();
         ContentHash hash;
         memcpy(hash.bytes, entry + 28, ContentHash::Bytes);
@@ -259,6 +266,7 @@ Result<void> ReadBakeScene(Span<const uint8> bytes, BakeScene& out) noexcept {
         }
 
         bake_scene_file::HashChunk(revision, kind, chunk);
+        countWork();
         auto reader = ArchiveReader::Create(chunk, bake_scene_file::UnboundedLimits());
         if (!reader) {
             return bake_scene_file::Corrupt();
@@ -269,6 +277,8 @@ Result<void> ReadBakeScene(Span<const uint8> bytes, BakeScene& out) noexcept {
             !decoded) {
             return decoded;
         }
+
+        countWork();
     }
 
     if (expectedOffset != bytes.Size() || revision.Finish() != header.Value().revision) {

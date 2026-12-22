@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
 #include <World/Lights/LightUnits.h>
@@ -53,6 +54,11 @@ public:
         affectTranslucentLighting_ = false;
         SetMobility(ComponentMobility::Stationary);
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절).
+    AssetId EditorSprite() const noexcept override;
+#endif
 
     bool UsesRealTimeCapture() const noexcept {
         return realTimeCapture_;

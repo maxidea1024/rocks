@@ -168,21 +168,27 @@ TEST(Config_GetSettingsTypesInRegistrationOrder) {
     CHECK(graph < gameplay);
 }
 
-// 프로젝트 폴더는 옵션 사본이다(호출자 view가 사라져도 남는다). 없으면 비어 있다.
+// 프로젝트 폴더와 이름은 옵션 사본이다(호출자 view가 사라져도 남는다). 없으면 비어 있다.
 TEST(Config_ProjectDirectoryCopiesOption) {
     {
         ConfigFixture fixture;
         CHECK(fixture.Context().ProjectDirectory().IsEmpty());
+        CHECK(fixture.Context().ProjectName().IsEmpty());
     }
 
     SystemAllocator allocator;
     String project(allocator);
+    String name(allocator);
     REQUIRE(project.TryAssign("D:/Projects/Probe"));
+    REQUIRE(name.TryAssign("Probe"));
     ConfigContextOptions options;
     options.projectDir = project.View();
+    options.projectName = name.View();
     ConfigFixture fixture(options);
     project.Clear();
+    name.Clear();
     CHECK(fixture.Context().ProjectDirectory() == "D:/Projects/Probe");
+    CHECK(fixture.Context().ProjectName() == "Probe");
 }
 
 // 층 아래 값(ExportBelowLayer — RocksStrata 31장 세부 3 개정 23)은 주어진 층보다 약한 입력만 합친

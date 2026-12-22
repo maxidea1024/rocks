@@ -20,6 +20,12 @@ class ConfigContext;
 
 } // namespace rocks::config
 
+namespace rocks::graphics {
+
+class Device;
+
+} // namespace rocks::graphics
+
 namespace rocks::editor {
 
 // EditorFramework 모듈의 수명 객체이자 셸 구현이다(Docs/Design/RocksStrata 16.2·16.3절).
@@ -63,6 +69,10 @@ public:
     }
 
 private:
+    // RunShell이 만든 장치 위에서 렌더 lane을 열고 셸(주 창 또는 홈 창)을 끝까지 돌린다. 돌아올 때
+    // lane과 렌더러 자원이 모두 닫혀 있다 — RunShell이 그 뒤 장치 검증 오류를 센다.
+    int32 RunOnDevice(const EditorShellArgs& args, graphics::Device& device) noexcept;
+
     // 셸 글꼴 묶음이다. ICU 데이터를 쥐므로 텍스트 라이브러리를 쓰는 동안 — 이 모듈이 내려갈 때까지
     // — 산다(InitializeTextLibraries 계약, 16.4절).
     UniquePtr<ui::ToolFontSet> fonts_;

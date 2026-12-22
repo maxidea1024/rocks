@@ -1,0 +1,39 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Plume/ParticleAllocationMode.h>
+#include <Plume/PlumeInterpolatedSpawnMode.h>
+#include <Plume/PlumeSimTarget.h>
+
+namespace rocks {
+
+class ParticleAllocationEstimate;
+
+// 이미터 하나의 실행 설정이다(Docs/Design/Plume/08-Simulation/08.16-Pu5bSimulationCore.ko.md
+// 8.16.2절, PUD133). 자산 PlumeEmitterVersion의 같은 이름 필드에서 온다(변환은 PU5h).
+// - simTarget: PU5b는 Cpu만 돈다. Gpu면 그 이미터는 Disabled이고 경고 로그를 낸다(PUD136).
+// - interpolatedSpawn: PU5b는 NoInterpolation만 돈다. 다른 값이면 Disabled + 경고(PUD136).
+// - localSpace·determinism: 엔진 값 Emitter.LocalSpace·Emitter.Determinism의 공급 값이다(단계
+//   틀에서는 컴파일러가 접는다 — 8.16.3절).
+// - randomSeed: 이미터 시드 = randomSeed + 인스턴스 시드 offset(8.16.4절).
+// - allocation·preAllocationCount: ComputeParticleAllocation 입력(5.8.3절).
+// - estimate: AutomaticEstimate의 할당 추정(이미터 자산 데이터에 하나). 없으면 추정 0이다.
+//
+// 사용 예:
+//   PlumeEmitterSimSettings emitter;
+//   emitter.allocation = ParticleAllocationMode::FixedCount;
+//   emitter.preAllocationCount = 256;
+//
+// 수명: estimate는 이 설정으로 만든 묶음보다 오래 살아야 한다.
+struct PlumeEmitterSimSettings {
+    PlumeSimTarget simTarget = PlumeSimTarget::Cpu;
+    bool localSpace = false;
+    bool determinism = false;
+    int32 randomSeed = 0;
+    PlumeInterpolatedSpawnMode interpolatedSpawn = PlumeInterpolatedSpawnMode::NoInterpolation;
+    ParticleAllocationMode allocation = ParticleAllocationMode::AutomaticEstimate;
+    int32 preAllocationCount = 0;
+    ParticleAllocationEstimate* estimate = nullptr;
+};
+
+} // namespace rocks

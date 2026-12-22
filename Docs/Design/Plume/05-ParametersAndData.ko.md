@@ -85,7 +85,7 @@ UE 이름공간(`NIC/` `PARAM_MAP_*_STR`)을 그대로 쓴다. 이름은 사용�
 
 ## 5.7 시스템·이미터 인스턴스 데이터
 
-시스템 단계 스크립트는 인스턴스를 행으로 하는 데이터셋 위에서 돈다. 열은 `System.*`·`Emitter.*`(이미터마다 접두)·`Engine.*` 값이다. 실행 전에 매개변수 저장소 값을 데이터셋 열로, 실행 뒤 열 값을 저장소로 옮기는 결합 표를 컴파일 결과에 둔다(UE `FNiagaraParameterDataSetBinding`·`SpawnInstance*Binding`·`UpdateInstance*Binding`). 이 결합 표가 있으면 매개변수 이름 조회 없이 offset 복사만 한다.
+시스템 단계 스크립트는 인스턴스를 행으로 하는 데이터셋 위에서 돈다. 인스턴스 데이터셋의 열은 `System.*`·`Emitter.*`(이미터마다 접두) 속성이다. 실행 전에 인스턴스별 매개변수(User·인스턴스별 엔진 값)를 매개변수 데이터셋 열로 옮기는 결합 표를 컴파일 결과에 둔다(UE `FNiagaraParameterDataSetBinding`·`SpawnInstance*Binding`·`UpdateInstance*Binding`). 이 결합 표가 있으면 매개변수 이름 조회 없이 offset 복사만 한다. PU5a(8.15절)부터 구현은 데이터셋 둘이다: 0은 인스턴스 데이터셋(`System.*`·이미터 속성 — 읽고 씀, 실행 뒤 이미터 단계가 이 열을 읽음), 1은 매개변수 데이터셋(`User.`·`Engine.Owner.`·`Engine.System.`·`Engine.Emitter.`·`Engine.<이미터>.` — 읽기만, 실행 전 인스턴스마다 근원 값을 행으로 옮김). 전역 엔진 값은 묶음 전체에 uniform 하나다.
 
 ## 5.8 `Plume` 모듈 뼈대(PU2)
 
@@ -128,7 +128,7 @@ PU2는 `Plume` 모듈을 만들고 타입·매개변수 저장소·입자 데이
   - `BeginIdUpdate(spawnRows)` → `Result<void>`: 셋 안 `PlumeVmIdTable`(free·생성 목록, 쓰기 버퍼 `idToIndex`)을 준비하고 생성 ID 목록 용량을 잡는다. 이미 열렸거나 쓰는 중이 아니거나 영속 ID를 안 쓰면 `WrongContext`. `EndIdUpdate()`(인자 없음)가 freeCount·spawnedCount·maxUsedId를 셋에 되돌린다. 열린 채 `EndSimulate`하면 오류 로그를 남기고 닫는다(호출자 결함을 크게 드러냄).
   - `ResetBuffers()`: ID 표를 비우고 빈 현재 버퍼를 만든다(읽히는 버퍼는 건드리지 않는다).
 - 할당 추정 `ParticleAllocationEstimate`(이미터 자산 데이터에 하나): `Report(reporter, count)`는 reporter마다 최대치를 기록하고 10개를 넘으면 **가장 오래된 기록**을 지운다(UE는 무작위로 지운다 — 결정성을 위해 바꿈). `Estimate()`는 기록의 중앙값(내림차순 정렬 뒤 (n−1)/2번째, UE와 같다)이다. 여러 스레드에서 부른다(mutex).
-- `ComputeParticleAllocation(mode, preAllocationCount, estimate, required)` → `{allocation, dropped, overLimit}`: Automatic은 max(estimate, required), Manual은 max(preAllocationCount, required), Fixed는 UE와 같이 늘 preAllocationCount를 잡고 required가 넘친 수를 `dropped`로 센다. 음수 입력은 0으로 본다. 모두 `PlumeMaxCpuParticlesPerEmitter`로 자르고, required가 그 상한을 넘으면 `overLimit`이다. `overLimit`일 때 UE처럼 그 프레임 생성을 모두 버리고 추정을 지우고 경고 로그를 남기는 것은 PU5 이미터 인스턴스가 한다(이 함수는 계산만).
+- `ComputeParticleAllocation(mode, preAllocationCount, estimate, required)` → `{allocation, dropped, overLimit}`: Automatic은 max(estimate, required), Manual은 max(preAllocationCount, required), Fixed는 UE와 같이 늘 preAllocationCount를 잡고 required가 넘친 수를 `dropped`로 센다. 음수 입력은 0으로 본다. 모두 `PlumeMaxCpuParticlesPerEmitter`로 자르고, 자르기 전 값(UE `AllocationSize` = min(max(추정, required), MaxInstanceCount) — Automatic은 max(estimate, required), Manual은 max(preAllocationCount, required), Fixed는 preAllocationCount)이 그 상한을 넘으면 `overLimit`이다. 그래서 Fixed는 preAllocationCount가 상한을 넘을 때만 `overLimit`이고(넘친 생성은 남은 자리만큼 채움), 추정·preAllocationCount가 상한을 넘으면 required가 작아도 `overLimit`이다(추정은 이때 지워져 다음 프레임에 풀린다). `overLimit`일 때 UE처럼 그 프레임 생성을 모두 버리고 추정을 지우고 경고 로그를 남기는 것은 PU5 이미터 인스턴스가 한다(이 함수는 계산만).
 
 ### 5.8.4 PU2 시험
 

@@ -27,6 +27,12 @@ public sealed class RocksStrataTarget : TargetRules
             Platforms = [NativePlatform.Windows, NativePlatform.MacOS],
             Configurations = [NativeConfiguration.Debug, NativeConfiguration.Development]
         },
+        // The lighting bake starts IgnisWorker (Docs/Design/Ignis section 14.10.12).
+        new("IgnisWorker")
+        {
+            Platforms = [NativePlatform.Windows, NativePlatform.MacOS],
+            Configurations = [NativeConfiguration.Debug, NativeConfiguration.Development]
+        },
         new("SparksCli")
         {
             Platforms = [NativePlatform.Windows, NativePlatform.MacOS],
