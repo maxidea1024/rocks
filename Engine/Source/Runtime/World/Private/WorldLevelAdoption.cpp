@@ -76,6 +76,16 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
         return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 스트리밍 셀(Docs/Design/WorldStreaming 4.3.1절): 주 Level의 일부라 제 자리에 단독으로만 온다.
+    if (options.streamingCell != NoStreamingCell &&
+        (options.streamingCell < 0 || options.main || moved || options.levelAsset.IsNull() ||
+         options.levelInstanceGuid != Guid{})) {
+        Log::Error(LogWorld, "Level adoption rejected: a streaming cell needs a valid cell index "
+                             "and a level asset, and cannot be a main level, a level instance or "
+                             "a moved level");
+        return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
+    }
+
     LevelAdoption report;
     report.level = level;
 
@@ -169,6 +179,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     // WorldEditing 2.5절).
     levelEntry.Value()->instanceGuid = options.levelInstanceGuid;
     levelEntry.Value()->levelAsset = options.levelAsset;
+    levelEntry.Value()->streamingCell = options.streamingCell;
     levelEntry.Value()->lightingData = options.lightingData;
     // 허용 오차 안의 값은 정확한 항등으로 둔다(GetLevelTransform을 보는 쪽 판정이 갈리지 않게).
     levelEntry.Value()->levelTransform = moved ? options.levelTransform : Transform{};

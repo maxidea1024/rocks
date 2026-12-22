@@ -422,6 +422,14 @@ public:
     // InvalidArgument, 로더·준비자 callback 안 WrongContext.
     Result<void> SetPriority(const LoadTicket& ticket, LoadPriority priority) noexcept;
 
+    // 지금 LoadBlocking을 부를 수 있는 자리인지다. 여러 단계를 이어 기다리는 쪽이 시작하기 전에
+    // 본다. 오류: 다른 스레드 WrongThread, 프레임 실행 중·callback 안 WrongContext, Shutdown 뒤
+    // ShuttingDown.
+    //
+    // 사용 예:
+    //   if (auto allowed = assets.CheckBlocking(); !allowed) { return allowed; }
+    Result<void> CheckBlocking() const noexcept;
+
     // 결과가 나올 때까지 동기로 기다려 lease를 준다(도구·시험·초기화·맵 열기 전용 — 11.7절 8).
     // 오류: 프레임 실행 중(AssetLoaderConfig::inFrame — 엔진에서는 열린 EngineBlockingSection
     // 밖)·callback 안 WrongContext, RequestAsset의 오류, 로드 실패(오류·진단).

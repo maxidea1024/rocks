@@ -2,12 +2,14 @@
 #include <AssetRuntime/Package.generated.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/ScopeExit.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelBody.h>
 #include <LevelAssets/LevelComponentTable.h>
 #include <LevelAssets/LevelLoader.h>
+#include <LevelAssets/LevelStreamingDriver.h>
 #include <StaticLighting/LevelLightingData.generated.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
@@ -27,16 +29,57 @@ namespace {
 
 constexpr LogCategory LogLevelLoader{"LevelAssets"};
 
-// 레벨 Transform 옵션이 편입 규칙(Docs/Design/Prefab 16.42절 T3)에 맞는지다 — 유효하지 않은 값·0
-// scale이나 주 Level에 항등 아닌 값이면 false다. 요청 단계에서 미리 거른다(편입이 같은 검사를 다시
-// 한다).
-bool IsAcceptableLoadTransform(const LevelLoadOptions& options) noexcept {
+// 옵션이 편입 규칙에 맞는지다: 레벨 Transform(Docs/Design/Prefab 16.42절 T3 — 유효하지 않은 값·0
+// scale이나 주 Level에 항등 아닌 값이면 false)과 스트리밍 셀(Docs/Design/WorldStreaming 4.3.1절 —
+// 주 Level·인스턴스·옮긴 레벨이 아니어야 한다)이다. 요청 단계에서 미리 거른다(편입이 같은 검사를
+// 다시 한다).
+bool AreAcceptableLoadOptions(const LevelLoadOptions& options) noexcept {
     if (!IsAcceptableLevelTransform(options.levelTransform)) {
         return false;
     }
 
-    return !options.main || IsIdentityLevelTransform(options.levelTransform);
+    const bool moved = !IsIdentityLevelTransform(options.levelTransform);
+    if (options.streamingCell != NoStreamingCell) {
+        return options.streamingCell >= 0 && !options.main && !moved &&
+               options.levelInstanceGuid == Guid{};
+    }
+
+    return !options.main || !moved;
 }
+
+// 요청 우선순위에 맞는 읽기 우선순위다.
+BulkReadPriority ReadPriorityOf(LoadPriority priority) noexcept {
+    switch (priority) {
+    case LoadPriority::Low:
+        return BulkReadPriority::Low;
+    case LoadPriority::Normal:
+        return BulkReadPriority::Normal;
+    case LoadPriority::High:
+        return BulkReadPriority::High;
+    case LoadPriority::Critical:
+        return BulkReadPriority::Critical;
+    }
+
+    return BulkReadPriority::Normal;
+}
+
+// 레벨 에셋 요청이다.
+AssetRequest LevelAssetRequest(AssetId level, LoadPriority priority) noexcept {
+    AssetRequest request;
+    request.id = level;
+    request.expectedType = GeneratedType<LevelAsset>::Id();
+    request.priority = priority;
+    return request;
+}
+
+// 셀 본문과 함께 상주해야 하는 에셋 하나다.
+struct CellAsset {
+    AssetId asset{};
+    LoadTicket ticket;
+    AssetLease lease;
+    // 결과를 기다리는지다.
+    bool waiting = false;
+};
 
 // 본문 읽기 callback(worker)의 완료 표지다. callback은 결과를 쓰고 event를 알린 뒤 마지막으로
 // done을 Release로 세운다 — done을 Acquire로 본 쪽은 callback이 표지를 더 건드리지 않음을 안다
@@ -114,7 +157,12 @@ public:
 // 레벨 패키지 lease를 World Level 레코드에 맡긴다(6.8절 LP-W13 — 소속 Actor가 모두 정리되고
 // 레코드를 지운 뒤 소멸해 lease를 놓는다).
 struct LevelLeaseKeepAlive final : LevelKeepAlive {
+    explicit LevelLeaseKeepAlive(Allocator& allocator) noexcept : cellLeases(allocator) {
+    }
+
     AssetLease lease;
+    // 스트리밍 셀 본문이 쓰는 에셋의 lease다.
+    Array<AssetLease> cellLeases;
     // 레벨 조명 자료 lease다(Docs/Design/Ignis 14.6.7절 — 등록부가 상주 lease로 바로 얻는다).
     AssetLease lightingLease;
 };
@@ -241,7 +289,11 @@ struct LevelLoader::Request {
     explicit Request(Allocator& allocator) noexcept
         : types(allocator), subobjects(allocator), softCounter(allocator), buffer(allocator),
           decoded(allocator), navigationBuffer(allocator), navigationDecoded(allocator),
-          componentRows(allocator), rowReads(allocator) {
+          componentRows(allocator), rowReads(allocator), cellAssets(allocator) {
+    }
+
+    bool IsCell() const noexcept {
+        return options.streamingCell != NoStreamingCell;
     }
 
     enum class State : uint8 {
@@ -249,10 +301,14 @@ struct LevelLoader::Request {
         WaitingAsset,
         // 에셋 callback이 왔다(lease 또는 assetError).
         AssetReady,
+        // 셀이 쓰는 에셋을 기다린다(셀 요청만 — cellAssets).
+        WaitingCellAssets,
         // sidecar 본문·navigation 데이터 읽기가 걸려 있다(readMark·navigationMark).
         Reading,
         // 검증이 걸려 있다(worker task의 끝 상태 — inline 검증은 validated로 바로 끝난다).
         Validating,
+        // 실패했고 결과를 알릴 수 있는 자리를 기다린다(failure).
+        Failed,
         // 결과를 냈거나 취소했다(걸린 일이 끝나면 지운다).
         Finished
     };
@@ -265,10 +321,14 @@ struct LevelLoader::Request {
     bool cancelled = false;
     AssetId asset{};
     LevelLoadOptions options{};
+    // 결과를 받는 쪽이다. 하나만 찬다(RequestLevel·RequestPreparedLevel). 동기 요청은 둘 다 빈다.
     LevelLoadCallback callback;
+    PreparedLevelCallback prepared;
     LoadTicket ticket;
     AssetLease lease;
     ErrorCode assetError = ErrorCode::None;
+    // LevelAsset의 패키지다(lease가 상주를 쥔다).
+    ObjectHandle package{};
     // LevelAsset에서 읽은 본문 정보와 지문 표 사본이다(Stage가 Validate까지 표를 빌린다).
     BulkDataRef body{};
     WorldBodyCodec codec = WorldBodyCodec::None;
@@ -317,6 +377,12 @@ struct LevelLoader::Request {
     bool synchronous = false;
     // 편입을 LevelStreaming 자리로 미룬 적이 있다(Stats::deferredAdoptions를 한 번 센다).
     bool adoptionDeferred = false;
+    // 지난 Step에서 준비할 수 있었다(검증이 끝났고 편입할 수 있는 자리였다).
+    bool ready = false;
+    // 셀이 쓰는 에셋과 아직 기다리는 수, 첫 실패다. 준비가 lease를 PreparedLevel로 옮긴다.
+    Array<CellAsset> cellAssets;
+    usize cellAssetsWaiting = 0;
+    ErrorCode cellError = ErrorCode::None;
     // Fail이 받은 오류다(동기 요청의 반환값).
     ErrorCode failure = ErrorCode::None;
 };
@@ -411,15 +477,24 @@ Result<void> LevelLoader::Initialize(World& world) noexcept {
 
 Result<void> LevelLoader::RunLevelStreamingStage(World& world, const TickContext& context,
                                                  void* user) noexcept {
-    (void)world;
-    (void)context;
-    static_cast<LevelLoader*>(user)->Advance();
+    LevelLoader& loader = *static_cast<LevelLoader*>(user);
+    // 정책이 자기를 뗄 수 있어 부를 때마다 다시 본다.
+    if (loader.driver_ != nullptr) {
+        loader.driver_->BeforeAdvance(world, context);
+    }
+
+    loader.Advance();
+    if (loader.driver_ != nullptr) {
+        loader.driver_->AfterAdvance(world, context);
+    }
+
     return Result<void>::Success();
 }
 
 void LevelLoader::Deinitialize(World& world) noexcept {
     world.ClearEngineStage(EngineStage::LevelStreaming);
     closed_ = true;
+    driver_ = nullptr;
     if (link_) {
         link_->owner = nullptr;
     }
@@ -432,7 +507,13 @@ void LevelLoader::Deinitialize(World& world) noexcept {
     // 결과를 내지 않은 요청은 ShuttingDown이다(callback 안의 새 요청은 closed_로 거절된다).
     for (usize index = 0; index < requests_.Size(); ++index) {
         Request& request = *requests_[index];
-        if (request.state != Request::State::Finished && !request.cancelled) {
+        if (request.cancelled) {
+            continue;
+        }
+
+        if (request.state == Request::State::Failed) {
+            DeliverFailure(request);
+        } else if (request.state != Request::State::Finished) {
             Fail(request, ErrorCode::ShuttingDown);
         }
     }
@@ -460,20 +541,61 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(const SoftObjectRef<LevelAsset
                                                   const LevelLoadOptions& options,
                                                   LevelLoadCallback&& callback) noexcept {
     using Out = Result<LevelLoadTicket>;
-    if (level.asset.IsNull() || level.objectPath.ByteCount() != 0 || !callback) {
+    if (!callback) {
         return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto started = StartRequest(level, options);
+    if (!started) {
+        return Out::Failure(started.Error());
+    }
+
+    // 요청이 실패하면 callback은 호출자에게 남는다.
+    started.Value()->callback = Move(callback);
+    return Out::Success(LevelLoadTicket(link_, started.Value()->serial));
+}
+
+Result<LevelLoadTicket>
+LevelLoader::RequestPreparedLevel(const SoftObjectRef<LevelAsset>& level,
+                                  const LevelLoadOptions& options,
+                                  PreparedLevelCallback&& callback) noexcept {
+    using Out = Result<LevelLoadTicket>;
+    if (!callback) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto started = StartRequest(level, options);
+    if (!started) {
+        return Out::Failure(started.Error());
+    }
+
+    started.Value()->prepared = Move(callback);
+    return Out::Success(LevelLoadTicket(link_, started.Value()->serial));
+}
+
+Result<void> LevelLoader::CheckRequest(const SoftObjectRef<LevelAsset>& level,
+                                       const LevelLoadOptions& options) const noexcept {
+    if (level.asset.IsNull() || level.objectPath.ByteCount() != 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     if (closed_ || !link_ || world_ == nullptr) {
-        return Out::Failure(ErrorCode::ShuttingDown);
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
     }
 
     if (manager_ == nullptr) {
-        return Out::Failure(ErrorCode::Unsupported);
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    if (!IsAcceptableLoadTransform(options)) {
-        return Out::Failure(ErrorCode::InvalidArgument);
+    return AreAcceptableLoadOptions(options) ? Result<void>::Success()
+                                             : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<LevelLoader::Request*> LevelLoader::StartRequest(const SoftObjectRef<LevelAsset>& level,
+                                                        const LevelLoadOptions& options) noexcept {
+    using Out = Result<Request*>;
+    if (auto checked = CheckRequest(level, options); !checked) {
+        return Out::Failure(checked.Error());
     }
 
     auto made = UniquePtr<Request>::TryMake(allocator_, allocator_);
@@ -486,11 +608,7 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(const SoftObjectRef<LevelAsset
     request.asset = level.asset;
     request.options = options;
     request.requestedAt = platform::MonotonicNanoseconds();
-    AssetRequest asset;
-    asset.id = level.asset;
-    asset.expectedType = GeneratedType<LevelAsset>::Id();
-    asset.priority = options.priority;
-    auto ticket = manager_->RequestAsset(asset);
+    auto ticket = manager_->RequestAsset(LevelAssetRequest(level.asset, options.priority));
     if (!ticket) {
         return Out::Failure(ticket.Error());
     }
@@ -519,30 +637,176 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(const SoftObjectRef<LevelAsset
         return Out::Failure(pushed.Error());
     }
 
-    // callback은 요청이 목록에 들어간 뒤 옮긴다(실패하면 호출자에게 남는다 — 위 실패 경로).
-    requests_[requests_.Size() - 1]->callback = Move(callback);
     ++stats_.requests;
     ++stats_.live;
-    return Out::Success(LevelLoadTicket(link_, serial));
+    return Out::Success(requests_[requests_.Size() - 1].Get());
+}
+
+Result<LevelLoader::Request*> LevelLoader::FindTicket(const LevelLoadTicket& ticket) noexcept {
+    using Out = Result<Request*>;
+    if (closed_ || !link_ || world_ == nullptr) {
+        return Out::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (!ticket.link_ || ticket.link_->owner != this) {
+        return Out::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Out::Success(Find(ticket.serial_));
+}
+
+Result<void> LevelLoader::FinishRequest(const LevelLoadTicket& ticket) noexcept {
+    auto found = FindTicket(ticket);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    Request* request = found.Value();
+    if (request == nullptr || request->state == Request::State::Finished) {
+        return Result<void>::Success();
+    }
+
+    // 결과 callback이 편입할 수 있는 자리여야 하고, 단계마다 기다릴 수 있어야 한다. 시작한 뒤에
+    // 거절되면 요청이 실패로 끝나므로 먼저 본다. 준비 중에 부른 hook 안이면 같은 요청을 두 번
+    // 준비할 수 있어 받지 않는다.
+    if (preparing_ || !world_->CanAdoptLevelNow()) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (auto allowed = manager_->CheckBlocking(); !allowed) {
+        return allowed;
+    }
+
+    ROCKS_TRACE_CPU_SCOPE("LevelLoad.FinishRequest");
+    // 이 요청의 남은 읽기가 큐의 다른 읽기를 기다리지 않게 한다.
+    (void)SetPriority(ticket, LoadPriority::Critical);
+    // callback 안의 Advance가 이 요청을 지우지 않게 한다. 다른 요청의 callback 안에서 부를 수도
+    // 있다(그때 정리는 바깥 Advance가 한다).
+    const bool nested = advancing_;
+    advancing_ = true;
+    while (request->state != Request::State::Finished) {
+        BlockStage(*request);
+        (void)Step(*request);
+        if (request->ready) {
+            FinishPrepare(*request);
+        }
+    }
+
+    if (!nested) {
+        RemoveFinished();
+    }
+
+    advancing_ = nested;
+    return Result<void>::Success();
+}
+
+void LevelLoader::BlockStage(Request& request) noexcept {
+    constexpr const char* Site = "LevelLoader.FinishRequest";
+    switch (request.state) {
+    case Request::State::WaitingAsset:
+        OnAssetReady(request.serial,
+                     manager_->LoadBlocking(
+                         LevelAssetRequest(request.asset, request.options.priority), Site));
+        break;
+    case Request::State::WaitingCellAssets:
+        BlockCellAssets(request);
+        break;
+    case Request::State::Reading:
+        WaitReads(request);
+        break;
+    case Request::State::Validating:
+        if (request.validation.IsValid()) {
+            (void)request.validation.Wait();
+        }
+
+        if (request.lightingWaiting) {
+            AssetRequest lighting;
+            lighting.id = request.lighting;
+            lighting.expectedType = GeneratedType<LevelLightingData>::Id();
+            lighting.priority = request.options.priority;
+            OnLightingReady(request.serial, manager_->LoadBlocking(lighting, Site));
+        }
+
+        break;
+    case Request::State::AssetReady:
+    case Request::State::Failed:
+    case Request::State::Finished:
+        break;
+    }
+}
+
+Result<void> LevelLoader::SetPriority(const LevelLoadTicket& ticket,
+                                      LoadPriority priority) noexcept {
+    if (static_cast<uint32>(priority) >= LoadPriorityCount) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto found = FindTicket(ticket);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    Request* request = found.Value();
+    if (request == nullptr || request->state == Request::State::Finished) {
+        return Result<void>::Success();
+    }
+
+    request->options.priority = priority;
+    if (request->state == Request::State::WaitingAsset) {
+        return manager_->SetPriority(request->ticket, priority);
+    }
+
+    // 아직 제출하지 않은 읽기의 순서를 바꾼다(끝났거나 시작한 읽기에는 효과가 없다).
+    const BulkReadPriority readPriority = ReadPriorityOf(priority);
+    request->read.SetPriority(readPriority);
+    request->navigationRead.SetPriority(readPriority);
+    for (UniquePtr<LevelLoaderRow>& row : request->rowReads) {
+        row->read.SetPriority(readPriority);
+    }
+
+    for (const CellAsset& cell : request->cellAssets) {
+        if (!cell.waiting) {
+            continue;
+        }
+
+        if (auto changed = manager_->SetPriority(cell.ticket, priority); !changed) {
+            return changed;
+        }
+    }
+
+    return request->lightingWaiting ? manager_->SetPriority(request->lightingTicket, priority)
+                                    : Result<void>::Success();
+}
+
+void LevelLoader::SetPrepareBudget(const LevelPrepareBudget& budget) noexcept {
+    budget_ = budget;
+}
+
+uint64 LevelLoader::BudgetNow() const noexcept {
+    return budget_.clock != nullptr ? budget_.clock(budget_.clockContext)
+                                    : platform::MonotonicNanoseconds();
+}
+
+Result<void> LevelLoader::SetStreamingDriver(LevelStreamingDriver* driver) noexcept {
+    if (driver != nullptr) {
+        if (closed_ || world_ == nullptr) {
+            return Result<void>::Failure(ErrorCode::ShuttingDown);
+        }
+
+        if (driver_ != nullptr && driver_ != driver) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    driver_ = driver;
+    return Result<void>::Success();
 }
 
 Result<PreparedLevel> LevelLoader::PrepareLevelNow(const SoftObjectRef<LevelAsset>& level,
                                                    const LevelLoadOptions& options) noexcept {
     using Out = Result<PreparedLevel>;
-    if (level.asset.IsNull() || level.objectPath.ByteCount() != 0) {
-        return Out::Failure(ErrorCode::InvalidArgument);
-    }
-
-    if (closed_ || !link_ || world_ == nullptr) {
-        return Out::Failure(ErrorCode::ShuttingDown);
-    }
-
-    if (manager_ == nullptr) {
-        return Out::Failure(ErrorCode::Unsupported);
-    }
-
-    if (!IsAcceptableLoadTransform(options)) {
-        return Out::Failure(ErrorCode::InvalidArgument);
+    if (auto checked = CheckRequest(level, options); !checked) {
+        return Out::Failure(checked.Error());
     }
 
     ROCKS_TRACE_CPU_SCOPE("LevelLoad.PrepareNow");
@@ -570,11 +834,8 @@ Result<PreparedLevel> LevelLoader::PrepareLevelNow(const SoftObjectRef<LevelAsse
     request.synchronous = true;
     request.requestedAt = platform::MonotonicNanoseconds();
     ++stats_.requests;
-    AssetRequest asset;
-    asset.id = level.asset;
-    asset.expectedType = GeneratedType<LevelAsset>::Id();
-    asset.priority = options.priority;
-    auto lease = manager_->LoadBlocking(asset, "LevelLoader.PrepareLevelNow");
+    auto lease = manager_->LoadBlocking(LevelAssetRequest(level.asset, options.priority),
+                                        "LevelLoader.PrepareLevelNow");
     if (!lease) {
         Fail(request, lease.Error());
         return Out::Failure(request.failure);
@@ -582,23 +843,18 @@ Result<PreparedLevel> LevelLoader::PrepareLevelNow(const SoftObjectRef<LevelAsse
 
     request.lease = Move(lease.Value());
     request.state = Request::State::AssetReady;
-    StartRead(request);
+    OpenBody(request);
+    if (request.state == Request::State::WaitingCellAssets) {
+        BlockCellAssets(request);
+        if (request.cellError != ErrorCode::None) {
+            Fail(request, request.cellError);
+        } else {
+            StartReads(request);
+        }
+    }
+
     if (request.state == Request::State::Reading) {
-        // 읽기 완료 callback은 worker에서 표지만 세운다 — 모두 기다린다.
-        if (request.read.IsValid()) {
-            request.readMark.WaitDone();
-        }
-
-        if (request.navigationRead.IsValid()) {
-            request.navigationMark.WaitDone();
-        }
-
-        for (UniquePtr<LevelLoaderRow>& row : request.rowReads) {
-            if (row->read.IsValid()) {
-                row->mark.WaitDone();
-            }
-        }
-
+        WaitReads(request);
         FinishReads(request);
     }
 
@@ -638,38 +894,66 @@ Result<void> LevelLoader::UnloadLevel(LoadedLevel&& level) noexcept {
 }
 
 void LevelLoader::Advance() noexcept {
-    if (advancing_) {
+    if (advancing_ || preparing_) {
         return;
     }
 
     advancing_ = true;
     // 단계 진행 중 callback이 새 요청을 더할 수 있다(색인으로 돈다 — 새 요청도 이번에 진행한다).
     for (usize index = 0; index < requests_.Size(); ++index) {
-        (void)Step(*requests_[index]);
+        Request& request = *requests_[index];
+        (void)Step(request);
+        // 주 Level은 준비 시간 한도 밖이다.
+        if (request.ready && request.options.main) {
+            FinishPrepare(request);
+        }
     }
 
-    // 끝나고 걸린 일이 없는 요청을 지운다(순서를 지킨다).
-    usize kept = 0;
-    for (usize index = 0; index < requests_.Size(); ++index) {
-        Request& request = *requests_[index];
-        if (request.state == Request::State::Finished && Quiet(request)) {
+    PrepareReadyRequests();
+    RemoveFinished();
+    advancing_ = false;
+}
+
+void LevelLoader::PrepareReadyRequests() noexcept {
+    const uint64 started = budget_.nanoseconds != 0 ? BudgetNow() : 0;
+    for (bool first = true;; first = false) {
+        // callback이 다른 요청을 취소하거나 끝낼 수 있어 매번 다시 고른다.
+        Request* next = nullptr;
+        for (UniquePtr<Request>& owned : requests_) {
+            if (owned->ready && !owned->cancelled &&
+                (next == nullptr || owned->options.priority > next->options.priority)) {
+                next = owned.Get();
+            }
+        }
+
+        if (next == nullptr) {
+            return;
+        }
+
+        if (!first && budget_.nanoseconds != 0 && BudgetNow() - started >= budget_.nanoseconds) {
+            ++stats_.budgetStops;
+            return;
+        }
+
+        FinishPrepare(*next);
+    }
+}
+
+void LevelLoader::RemoveFinished() noexcept {
+    for (usize index = 0; index < requests_.Size();) {
+        const Request& request = *requests_[index];
+        if (request.state != Request::State::Finished || !Quiet(request)) {
+            ++index;
             continue;
         }
 
-        if (kept != index) {
-            requests_[kept] = Move(requests_[index]);
-        }
-
-        ++kept;
-    }
-
-    if (kept != requests_.Size()) {
-        // 줄이기는 할당하지 않는다(뒤 원소 소멸).
-        (void)requests_.TryRemoveAt(kept, requests_.Size() - kept);
+        // 요청의 callback이 다른 티켓을 쥐고 있으면 소멸하면서 Cancel을 부른다. 목록에서 뺀 뒤에
+        // 지운다.
+        const UniquePtr<Request> removed = Move(requests_[index]);
+        (void)requests_.TryRemoveAt(index);
     }
 
     stats_.live = static_cast<uint32>(requests_.Size());
-    advancing_ = false;
 }
 
 LevelLoaderStats LevelLoader::Stats() const noexcept {
@@ -683,11 +967,18 @@ void LevelLoader::Cancel(uint64 serial) noexcept {
     }
 
     request->cancelled = true;
+    request->ready = false;
     ++stats_.cancelled;
     // 에셋 대기는 요청을 거둔다. 읽기는 취소를 요청한다(callback이 돌아와야 버퍼를 놓는다).
     request->ticket = LoadTicket();
     request->lightingTicket = LoadTicket();
     request->lightingWaiting = false;
+    for (CellAsset& cell : request->cellAssets) {
+        cell.ticket = LoadTicket();
+        cell.waiting = false;
+    }
+
+    request->cellAssetsWaiting = 0;
     if (request->state == Request::State::Reading) {
         if (request->read.IsValid()) {
             request->read.Cancel();
@@ -715,6 +1006,114 @@ void LevelLoader::OnAssetReady(uint64 serial, Result<AssetLease> lease) noexcept
     }
 
     request->state = Request::State::AssetReady;
+}
+
+void LevelLoader::OnCellAssetReady(uint64 serial, usize index, Result<AssetLease> lease) noexcept {
+    Request* request = Find(serial);
+    if (request == nullptr || request->state != Request::State::WaitingCellAssets ||
+        !request->cellAssets[index].waiting) {
+        return;
+    }
+
+    FinishCellAsset(*request, index, Move(lease));
+}
+
+void LevelLoader::FinishCellAsset(Request& request, usize index,
+                                  Result<AssetLease> lease) noexcept {
+    CellAsset& cell = request.cellAssets[index];
+    cell.ticket = LoadTicket();
+    cell.waiting = false;
+    --request.cellAssetsWaiting;
+    if (lease) {
+        cell.lease = Move(lease.Value());
+        return;
+    }
+
+    Log::Error(LogLevelLoader,
+               "Asset {Asset} used by streaming cell {Cell} of level {Level} could not be loaded "
+               "({Error})",
+               cell.asset.value, request.options.streamingCell, request.asset.value,
+               ErrorCodeName(lease.Error()));
+    if (request.cellError == ErrorCode::None) {
+        request.cellError = lease.Error();
+    }
+}
+
+void LevelLoader::StartCellAssets(Request& request) noexcept {
+    request.state = Request::State::WaitingCellAssets;
+    for (usize index = 0; index < request.cellAssets.Size(); ++index) {
+        CellAsset& cell = request.cellAssets[index];
+        cell.waiting = true;
+        ++request.cellAssetsWaiting;
+        AssetRequest asset;
+        asset.id = cell.asset;
+        asset.priority = request.options.priority;
+        auto ticket = manager_->RequestAsset(asset);
+        if (!ticket) {
+            FinishCellAsset(request, index, Result<AssetLease>::Failure(ticket.Error()));
+            return;
+        }
+
+        cell.ticket = Move(ticket.Value());
+        if (request.synchronous) {
+            // BlockCellAssets가 이 요청에 합류한다(callback 없음).
+            continue;
+        }
+
+        const uint64 serial = request.serial;
+        auto ready = AssetReadyCallback::TryCreate(
+            allocator_, [link = link_, serial, index](Result<AssetLease> lease,
+                                                      const AssetDiagnostic&) noexcept {
+                if (link->owner != nullptr) {
+                    link->owner->OnCellAssetReady(serial, index, Move(lease));
+                }
+            });
+        if (!ready) {
+            FinishCellAsset(request, index, Result<AssetLease>::Failure(ready.Error()));
+            return;
+        }
+
+        if (auto registered = manager_->OnReady(cell.ticket, TaskLane::Game, Move(ready.Value()));
+            !registered) {
+            FinishCellAsset(request, index, Result<AssetLease>::Failure(registered.Error()));
+            return;
+        }
+    }
+}
+
+void LevelLoader::BlockCellAssets(Request& request) noexcept {
+    for (usize index = 0; index < request.cellAssets.Size(); ++index) {
+        if (request.cellError != ErrorCode::None) {
+            return;
+        }
+
+        CellAsset& cell = request.cellAssets[index];
+        if (!cell.waiting) {
+            continue;
+        }
+
+        AssetRequest asset;
+        asset.id = cell.asset;
+        asset.priority = request.options.priority;
+        FinishCellAsset(request, index, manager_->LoadBlocking(asset, "LevelLoader.CellAsset"));
+    }
+}
+
+void LevelLoader::WaitReads(Request& request) noexcept {
+    // 읽기 완료 callback은 worker에서 표지만 세운다.
+    if (request.read.IsValid()) {
+        request.readMark.WaitDone();
+    }
+
+    if (request.navigationRead.IsValid()) {
+        request.navigationMark.WaitDone();
+    }
+
+    for (UniquePtr<LevelLoaderRow>& row : request.rowReads) {
+        if (row->read.IsValid()) {
+            row->mark.WaitDone();
+        }
+    }
 }
 
 void LevelLoader::OnLightingReady(uint64 serial, Result<AssetLease> lease) noexcept {
@@ -832,6 +1231,7 @@ bool LevelLoader::Quiet(const Request& request) noexcept {
 }
 
 bool LevelLoader::Step(Request& request) noexcept {
+    request.ready = false;
     for (;;) {
         const Request::State before = request.state;
         if (request.state == Request::State::Finished) {
@@ -855,7 +1255,17 @@ bool LevelLoader::Step(Request& request) noexcept {
             if (request.assetError != ErrorCode::None) {
                 Fail(request, request.assetError);
             } else {
-                StartRead(request);
+                OpenBody(request);
+            }
+
+            break;
+        case Request::State::WaitingCellAssets:
+            if (request.cellError != ErrorCode::None) {
+                Fail(request, request.cellError);
+            } else if (request.cellAssetsWaiting != 0) {
+                return false;
+            } else {
+                StartReads(request);
             }
 
             break;
@@ -890,11 +1300,21 @@ bool LevelLoader::Step(Request& request) noexcept {
 
                 return false;
             } else {
-                FinishAdopt(request);
+                // 준비는 부르는 쪽이 순서와 시간 한도를 정해 한다(FinishPrepare).
+                request.ready = true;
+                return false;
             }
         }
 
         break;
+        case Request::State::Failed:
+            // 결과 callback은 편입할 수 있는 자리에서만 부른다.
+            if (!world_->CanAdoptLevelNow()) {
+                return false;
+            }
+
+            DeliverFailure(request);
+            break;
         case Request::State::Finished:
             break;
         }
@@ -936,14 +1356,117 @@ void LevelLoader::FinishReads(Request& request) noexcept {
     }
 }
 
-void LevelLoader::StartRead(Request& request) noexcept {
+ErrorCode LevelLoader::CopyMainBody(Request& request, const LevelAsset& level,
+                                    ObjectRegistry& registry) noexcept {
+    // 스트리밍 레벨은 주 Level로만 읽는다(Docs/Design/WorldStreaming 2.1절 규칙 1).
+    if (level.streaming && !request.options.main) {
+        Log::Error(LogLevelLoader,
+                   "Level {Level} uses world streaming and can only be loaded as the main level",
+                   request.asset.value);
+        return ErrorCode::Unsupported;
+    }
+
+    // 셀을 스트리밍하는 기능이 아직 없다(WS5). 셀 Actor가 조용히 빠진 맵을 열지 않는다.
+    if (!level.streamingCells.IsEmpty()) {
+        Log::Error(LogLevelLoader,
+                   "Level {Level} was cooked with {Cells} streaming cells, which this build "
+                   "cannot stream yet",
+                   request.asset.value, level.streamingCells.Size());
+        return ErrorCode::Unsupported;
+    }
+
+    request.body = level.body;
+    request.codec = level.bodyCodec;
+    request.rawBytes = level.bodyRawBytes;
+    request.navigation = level.navigationData;
+    request.navigationCodec = level.navigationCodec;
+    request.navigationRawBytes = level.navigationRawBytes;
+    // Level 인스턴스 편입은 조명 자료를 요청하지 않는다(그 결과는 주 Level 자료에 있다 —
+    // Docs/Design/Ignis 14.6.7절).
+    if (request.options.levelInstanceGuid == Guid{}) {
+        request.lighting = level.lightingData.asset;
+    }
+
+    if (!request.types.TryAppend(level.bodyTypes.View()) ||
+        !request.subobjects.TryAppend(level.bodySubobjects.View())) {
+        return ErrorCode::OutOfMemory;
+    }
+
+    if (auto copied = CopyLoadedRows(level.componentData.View(), request.componentRows); !copied) {
+        return copied.Error();
+    }
+
+    // 의존 목록(02 2.4절): Soft 값과 Hard 대상의 패키지 AssetId다.
+    Array<AssetId>& known = request.softCounter.known;
+    for (const SoftObjectRef<>& soft : level.softReferences) {
+        if (!known.TryPushBack(soft.asset)) {
+            return ErrorCode::OutOfMemory;
+        }
+    }
+
+    for (usize index = 0; index < level.assetReferences.Size(); ++index) {
+        auto id =
+            OutermostPackageId(registry, registry.OwnerAccess(), level.assetReferences[index]);
+        if (!id) {
+            return id.Error();
+        }
+
+        if (!known.TryPushBack(id.Value())) {
+            return ErrorCode::OutOfMemory;
+        }
+    }
+
+    return ErrorCode::None;
+}
+
+ErrorCode LevelLoader::CopyCellBody(Request& request, const LevelAsset& level) noexcept {
+    const usize index = static_cast<usize>(request.options.streamingCell);
+    if (index >= level.streamingCells.Size()) {
+        Log::Error(LogLevelLoader,
+                   "Level {Level} has no streaming cell {Cell} (it has {Cells} cells)",
+                   request.asset.value, index, level.streamingCells.Size());
+        return ErrorCode::InvalidArgument;
+    }
+
+    // navigation·조명 자료는 주 Level이 가진다(Docs/Design/WorldStreaming 3.6절 규칙 5).
+    const StreamingCellRecord& cell = level.streamingCells[index];
+    request.body = cell.body;
+    request.codec = cell.bodyCodec;
+    request.rawBytes = cell.bodyRawBytes;
+    if (!request.types.TryAppend(cell.bodyTypes.View()) ||
+        !request.subobjects.TryAppend(cell.bodySubobjects.View()) ||
+        !request.cellAssets.TryReserve(cell.assets.Size())) {
+        return ErrorCode::OutOfMemory;
+    }
+
+    if (auto copied = CopyLoadedRows(cell.componentData.View(), request.componentRows); !copied) {
+        return copied.Error();
+    }
+
+    Array<AssetId>& known = request.softCounter.known;
+    for (const SoftObjectRef<>& soft : cell.softReferences) {
+        if (!known.TryPushBack(soft.asset)) {
+            return ErrorCode::OutOfMemory;
+        }
+    }
+
+    for (const SoftObjectRef<>& hard : cell.assets) {
+        CellAsset asset;
+        asset.asset = hard.asset;
+        if (!known.TryPushBack(hard.asset) || !request.cellAssets.TryPushBack(Move(asset))) {
+            return ErrorCode::OutOfMemory;
+        }
+    }
+
+    return ErrorCode::None;
+}
+
+void LevelLoader::OpenBody(Request& request) noexcept {
     // 에셋 상주 대기(Hard 의존 포함)가 끝났다.
     ROCKS_TRACE_MARK("LevelLoad {} asset resident {} us", request.serial,
                      MicrosecondsSince(request.requestedAt));
-    request.readStartedAt = platform::MonotonicNanoseconds();
     // LevelAsset 필드를 읽는다(에셋 Registry — 소유 스레드).
     ErrorCode error = ErrorCode::None;
-    ObjectHandle package{};
     auto opened = manager_->With(request.lease, [&](ObjectHandle object) noexcept {
         ObjectRegistry& registry = manager_->Registry();
         auto asset = registry.Resolve<LevelAsset>(registry.OwnerAccess(), object);
@@ -959,77 +1482,17 @@ void LevelLoader::StartRead(Request& request) noexcept {
         }
 
         const LevelAsset& level = *value.Value();
-        // 스트리밍 레벨은 주 Level로만 읽는다(Docs/Design/WorldStreaming 2.1절 규칙 1).
-        if (level.streaming && !request.options.main) {
-            Log::Error(LogLevelLoader,
-                       "Level {Level} uses world streaming and can only be loaded as the main "
-                       "level",
-                       request.asset.value);
-            error = ErrorCode::Unsupported;
+        error = request.IsCell() ? CopyCellBody(request, level)
+                                 : CopyMainBody(request, level, registry);
+        if (error != ErrorCode::None) {
             return;
         }
 
-        // 셀을 읽는 기능이 아직 없다(WS5). 셀 Actor가 조용히 빠진 맵을 열지 않는다.
-        if (!level.streamingCells.IsEmpty()) {
-            Log::Error(LogLevelLoader,
-                       "Level {Level} was cooked with {Cells} streaming cells, which this build "
-                       "cannot load yet",
-                       request.asset.value, level.streamingCells.Size());
-            error = ErrorCode::Unsupported;
-            return;
-        }
-
-        request.body = level.body;
-        request.codec = level.bodyCodec;
-        request.rawBytes = level.bodyRawBytes;
-        request.navigation = level.navigationData;
-        request.navigationCodec = level.navigationCodec;
-        request.navigationRawBytes = level.navigationRawBytes;
-        // Level 인스턴스 편입은 조명 자료를 요청하지 않는다(그 결과는 주 Level 자료에 있다 —
-        // Docs/Design/Ignis 14.6.7절).
-        if (request.options.levelInstanceGuid == Guid{}) {
-            request.lighting = level.lightingData.asset;
-        }
-
-        if (!request.types.TryAppend(level.bodyTypes.View()) ||
-            !request.subobjects.TryAppend(level.bodySubobjects.View())) {
-            error = ErrorCode::OutOfMemory;
-            return;
-        }
-
-        if (auto copied = CopyLoadedRows(level.componentData.View(), request.componentRows);
-            !copied) {
-            error = copied.Error();
-            return;
-        }
-
-        // 의존 목록(02 2.4절): Soft 값과 Hard 대상의 패키지 AssetId, 그리고 자기 에셋(자기를
-        // 가리키는 값은 의존을 남기지 않는다 — 2.4절 자기 에셋)이다.
+        // 자기를 가리키는 값은 의존을 남기지 않는다(2.4절 자기 에셋).
         Array<AssetId>& known = request.softCounter.known;
         if (!known.TryPushBack(request.asset)) {
             error = ErrorCode::OutOfMemory;
             return;
-        }
-
-        for (const SoftObjectRef<>& soft : level.softReferences) {
-            if (!known.TryPushBack(soft.asset)) {
-                error = ErrorCode::OutOfMemory;
-                return;
-            }
-        }
-
-        for (usize index = 0; index < level.assetReferences.Size(); ++index) {
-            auto id =
-                OutermostPackageId(registry, registry.OwnerAccess(), level.assetReferences[index]);
-            if (!id) {
-                error = id.Error();
-                return;
-            }
-
-            if (!known.TryPushBack(id.Value())) {
-                error = ErrorCode::OutOfMemory;
-                return;
-            }
         }
 
         algo::Sort(known.View(), &OutsideSoftCounter::AssetLess);
@@ -1040,7 +1503,7 @@ void LevelLoader::StartRead(Request& request) noexcept {
             return;
         }
 
-        package = outermost.Value();
+        request.package = outermost.Value();
     });
     if (!opened) {
         Fail(request, opened.Error());
@@ -1060,6 +1523,17 @@ void LevelLoader::StartRead(Request& request) noexcept {
         return;
     }
 
+    if (!request.cellAssets.IsEmpty()) {
+        StartCellAssets(request);
+        return;
+    }
+
+    StartReads(request);
+}
+
+void LevelLoader::StartReads(Request& request) noexcept {
+    request.readStartedAt = platform::MonotonicNanoseconds();
+    const ObjectHandle package = request.package;
     // 레벨 조명 자료를 함께 요청한다(Docs/Design/Ignis 14.6.7절 — 편입 전에 기다린다).
     if (!request.lighting.IsNull()) {
         StartLightingRequest(request);
@@ -1081,9 +1555,9 @@ void LevelLoader::StartRead(Request& request) noexcept {
             return;
         }
 
-        auto read =
-            request.streamed.Read(0, Span<uint8>(request.buffer.Data(), request.buffer.Size()),
-                                  BulkReadPriority::Normal, &OnBodyRead, &request.readMark);
+        auto read = request.streamed.Read(
+            0, Span<uint8>(request.buffer.Data(), request.buffer.Size()),
+            ReadPriorityOf(request.options.priority), &OnBodyRead, &request.readMark);
         if (!read) {
             Fail(request, read.Error());
             return;
@@ -1102,8 +1576,8 @@ void LevelLoader::StartRead(Request& request) noexcept {
     // 패키지 안 본문(sidecar 없는 프로필 — 3.4절): Package bulk span(lease가 상주를 쥐는 동안
     // 바뀌지 않는다 — worker 검증까지 빌린다). OpenStreamedBulk의 Unsupported는 범위 IO 없음일 수도
     // 있다 — 그때 sidecar 본문은 BulkBytes가 Unsupported로 실패한다(원인을 로그로 남긴다).
-    error = ErrorCode::None;
-    opened = manager_->With(request.lease, [&](ObjectHandle) noexcept {
+    ErrorCode error = ErrorCode::None;
+    auto opened = manager_->With(request.lease, [&](ObjectHandle) noexcept {
         ObjectRegistry& registry = manager_->Registry();
         auto owner = registry.Resolve<Package>(registry.OwnerAccess(), package);
         if (!owner) {
@@ -1171,9 +1645,9 @@ ErrorCode LevelLoader::StartRowReads(Request& request, ObjectHandle package) noe
                 return sized.Error();
             }
 
-            auto started =
-                read.streamed.Read(0, Span<uint8>(read.buffer.Data(), read.buffer.Size()),
-                                   BulkReadPriority::Normal, &OnBodyRead, &read.mark);
+            auto started = read.streamed.Read(
+                0, Span<uint8>(read.buffer.Data(), read.buffer.Size()),
+                ReadPriorityOf(request.options.priority), &OnBodyRead, &read.mark);
             if (!started) {
                 Log::Error(LogLevelLoader,
                            "Level {Level} cooked component data (row {Row}) could not start "
@@ -1288,7 +1762,7 @@ void LevelLoader::StartNavigationRead(Request& request, ObjectHandle package) no
 
         auto read = request.navigationStreamed.Read(
             0, Span<uint8>(request.navigationBuffer.Data(), request.navigationBuffer.Size()),
-            BulkReadPriority::Normal, &OnBodyRead, &request.navigationMark);
+            ReadPriorityOf(request.options.priority), &OnBodyRead, &request.navigationMark);
         if (!read) {
             drop(read.Error());
             return;
@@ -1442,12 +1916,25 @@ LevelLoader::ValidationResult LevelLoader::ValidationEnded(const Request& reques
 Result<PreparedLevel> LevelLoader::PrepareValidated(Request& request, uint32& skippedObjects,
                                                     uint32& skippedRows) noexcept {
     using Out = Result<PreparedLevel>;
+    const bool nested = preparing_;
+    preparing_ = true;
+    auto restore = MakeScopeExit([&]() noexcept { preparing_ = nested; });
     skippedObjects = request.stage->SkippedNodes();
     skippedRows = 0;
-    auto keepAlive = UniquePtr<LevelLeaseKeepAlive>::TryMake(allocator_);
+    auto keepAlive = UniquePtr<LevelLeaseKeepAlive>::TryMake(allocator_, allocator_);
     if (!keepAlive) {
         request.stage.Reset();
         return Out::Failure(keepAlive.Error());
+    }
+
+    if (auto reserved = keepAlive.Value()->cellLeases.TryReserve(request.cellAssets.Size());
+        !reserved) {
+        request.stage.Reset();
+        return Out::Failure(reserved.Error());
+    }
+
+    for (CellAsset& cell : request.cellAssets) {
+        (void)keepAlive.Value()->cellLeases.TryPushBack(Move(cell.lease));
     }
 
     keepAlive.Value()->lease = Move(request.lease);
@@ -1460,9 +1947,11 @@ Result<PreparedLevel> LevelLoader::PrepareValidated(Request& request, uint32& sk
     adopt.lightingData = request.lighting;
     adopt.main = request.options.main;
     adopt.levelTransform = request.options.levelTransform;
+    adopt.streamingCell = request.options.streamingCell;
     // 준비가 실패하면 keepAlive(lease)는 adopt에 남아 여기서 놓인다.
     LevelBodyAdoptChecks checks;
     checks.cookedLoad = true;
+    checks.cell = request.IsCell();
     checks.level = request.asset;
     // 쿠킹 componentData 행은 편입 전(등록 전)에 노드 hook에 넘긴다(07-ComponentData.ko.md 7.6절).
     Array<Span<const uint8>> rowBytes(allocator_);
@@ -1531,19 +2020,57 @@ Result<PreparedLevel> LevelLoader::PrepareValidated(Request& request, uint32& sk
     return prepared;
 }
 
-void LevelLoader::FinishAdopt(Request& request) noexcept {
-    ROCKS_TRACE_CPU_SCOPE("LevelLoad.Adopt");
+void LevelLoader::FinishPrepare(Request& request) noexcept {
+    request.ready = false;
     uint32 skipped = 0;
     uint32 skippedRows = 0;
-    auto prepared = PrepareValidated(request, skipped, skippedRows);
+    auto prepared = [&]() noexcept {
+        ROCKS_TRACE_CPU_SCOPE("LevelLoad.Prepare");
+        return PrepareValidated(request, skipped, skippedRows);
+    }();
+    if (request.cancelled) {
+        // 준비 중에 부른 hook이 티켓을 놓았다. 준비한 레벨은 여기서 버린다.
+        request.state = Request::State::Finished;
+        return;
+    }
+
     if (!prepared) {
         Fail(request, prepared.Error());
         return;
     }
 
-    auto adopted = AdoptPreparedLevel(*world_, Move(prepared.Value()));
+    if (!request.prepared) {
+        AdoptPrepared(request, Move(prepared.Value()), skipped, skippedRows);
+        return;
+    }
+
+    ROCKS_TRACE_MARK("LevelLoad {} prepared total {} us", request.serial,
+                     MicrosecondsSince(request.requestedAt));
+    request.state = Request::State::Finished;
+    ++stats_.loaded;
+    PreparedLevelCallback callback = Move(request.prepared);
+    callback(Move(prepared));
+}
+
+void LevelLoader::AdoptPrepared(Request& request, PreparedLevel&& prepared, uint32 skippedObjects,
+                                uint32 skippedRows) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("LevelLoad.Adopt");
+    auto adopted = AdoptPreparedLevel(*world_, Move(prepared));
     if (!adopted) {
         Fail(request, adopted.Error());
+        return;
+    }
+
+    if (request.cancelled) {
+        // 편입 중에 부른 hook이 티켓을 놓았다. 받을 쪽이 없는 레벨을 World에 남기지 않는다.
+        request.state = Request::State::Finished;
+        if (auto destroyed = world_->DestroyLevel(adopted.Value().level); !destroyed) {
+            Log::Error(LogLevelLoader,
+                       "Level {Level} was cancelled while it was adopted and could not be removed "
+                       "({Error})",
+                       request.asset.value, ErrorCodeName(destroyed.Error()));
+        }
+
         return;
     }
 
@@ -1554,7 +2081,7 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
     loaded.failedActors_ = adopted.Value().failedActors;
     loaded.failedPlacements_ = adopted.Value().failedPlacements;
     loaded.orphanedReferences_ = adopted.Value().orphanedReferences;
-    loaded.skippedObjects_ = skipped;
+    loaded.skippedObjects_ = skippedObjects;
     loaded.skippedComponentData_ = skippedRows;
     stats_.failedPlacements += adopted.Value().failedPlacements;
     stats_.orphanedReferences += adopted.Value().orphanedReferences;
@@ -1577,7 +2104,6 @@ void LevelLoader::Fail(Request& request, ErrorCode error) noexcept {
     }
 
     CancelRowReads(request.rowReads.View());
-    request.state = Request::State::Finished;
     request.failure = error;
     request.stage.Reset();
     request.lease = AssetLease();
@@ -1585,24 +2111,53 @@ void LevelLoader::Fail(Request& request, ErrorCode error) noexcept {
     request.lightingLease = AssetLease();
     request.lightingTicket = LoadTicket();
     request.lightingWaiting = false;
-    ++stats_.failed;
-    if (request.cancelled || (!request.callback && !request.synchronous)) {
+    request.cellAssets.Clear();
+    request.cellAssetsWaiting = 0;
+    request.ready = false;
+    if (request.cancelled) {
+        request.state = Request::State::Finished;
         return;
     }
 
     // 실패는 callback으로만 가면 원인을 찾기 어렵다(graph 로드는 로그 없이 오류만 낸다 — 예: 이름
     // 풀 없는 World에서 Name 값을 담은 본문 Unsupported). 종료 중 실패는 알리지 않는다.
     if (error != ErrorCode::ShuttingDown) {
-        Log::Error(LogLevelLoader, "Level {Level} could not be loaded ({Error})",
-                   request.asset.value, ErrorCodeName(error));
+        if (request.IsCell()) {
+            Log::Error(LogLevelLoader,
+                       "Streaming cell {Cell} of level {Level} could not be loaded ({Error})",
+                       request.options.streamingCell, request.asset.value, ErrorCodeName(error));
+        } else {
+            Log::Error(LogLevelLoader, "Level {Level} could not be loaded ({Error})",
+                       request.asset.value, ErrorCodeName(error));
+        }
     }
 
+    // World Tick 안이면 결과를 LevelStreaming 자리로 미룬다(성공과 같은 자리 — callback 안에서
+    // 편입·FinishRequest를 할 수 있다). World가 끝나는 중이면 그 자리가 다시 오지 않는다.
+    if (!closed_ && !request.synchronous && !world_->CanAdoptLevelNow()) {
+        request.state = Request::State::Failed;
+        ++stats_.deferredFailures;
+        return;
+    }
+
+    DeliverFailure(request);
+}
+
+void LevelLoader::DeliverFailure(Request& request) noexcept {
+    request.state = Request::State::Finished;
+    ++stats_.failed;
     if (request.synchronous) {
         return;
     }
 
+    if (request.prepared) {
+        PreparedLevelCallback callback = Move(request.prepared);
+        callback(Result<PreparedLevel>::Failure(request.failure));
+        return;
+    }
+
     LevelLoadCallback callback = Move(request.callback);
-    callback(Result<LoadedLevel>::Failure(error));
+    callback(Result<LoadedLevel>::Failure(request.failure));
 }
 
 } // namespace rocks

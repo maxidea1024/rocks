@@ -1,4 +1,5 @@
 #include "CookedLevelTestSupport.h"
+#include "LevelCellCookTestSupport.h"
 #include "LevelStreamingTestSupport.h"
 
 #include <AssetCooker/CookConfig.h>
@@ -30,6 +31,7 @@
 // 진단이 맞고, 다시 쿠킹하면 같은 byte이며, 쿠킹이 에디터 객체를 바꾸지 않는다.
 namespace rocks::level_streaming_cook_tests_file {
 
+using namespace level_cell_cook_test;
 using namespace level_streaming_test;
 using cooked_level_test::CookedBulkBytes;
 using cooked_level_test::LoadCooked;
@@ -44,8 +46,6 @@ using world_fixture::SaveComponent;
 
 namespace {
 
-// 시험 격자의 셀 크기(cm)다. 자리 x = 5100은 5번 칸이다.
-constexpr int32 CellSize = 1000;
 constexpr int32 FoliageCellSize = 2000;
 constexpr int32 FoliagePriority = 3;
 constexpr int32 NightPriority = 10;
@@ -55,72 +55,7 @@ constexpr uint64 NotesLayerId = 5496;
 constexpr Guid OtherEntity{0x0e7e0000bb110000ull, 0x41};
 constexpr Guid UnusedEntity{0x0e7e0000bb110000ull, 0x42};
 constexpr Guid UnknownEntity{0x0e7e0000bb110000ull, 0x43};
-constexpr uint8 CellPayload[] = {0x11, 0x12};
 constexpr uint8 MainPayload[] = {0x21};
-
-// 쿠킹 한 번의 결과다.
-struct CellCook {
-    explicit CellCook(Allocator& allocator) noexcept
-        : sink(allocator), sidecar(allocator), warnings(allocator) {
-    }
-
-    uint32 Warnings(AssetDiagnosticCode code) const noexcept {
-        uint32 count = 0;
-        for (const CookDiagnostic& warning : warnings) {
-            count += warning.warning && warning.code == code ? 1 : 0;
-        }
-
-        return count;
-    }
-
-    MemoryPackageSink sink;
-    MemoryPackageSink sidecar;
-    AssetDiagnostic failure;
-    Array<CookDiagnostic> warnings;
-};
-
-struct CellCookOptions {
-    // 거짓이면 본문이 패키지 안에 든다(서버 프로필).
-    bool sidecar = true;
-    CookBulkCodec codec = CookBulkCodec::None;
-    // null이면 색인의 항목이다.
-    const AssetIndexEntry* entry = nullptr;
-    // null이면 쿠커를 더하지 않은 처리기다.
-    const LevelCookProcessor* processor = nullptr;
-};
-
-Result<void> CookMain(DescriptorScene& scene, CellCook& out,
-                      const CellCookOptions& options) noexcept {
-    const EditorPackageInfo* info = scene.set.Find(FixedId(MainId));
-    auto entry = scene.project.index.FindById(FixedId(MainId));
-    TargetProfile profile(scene.env.allocator);
-    if (info == nullptr || !entry || !profile.id.TryAssign("Windows")) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
-    profile.bulkCodec = options.codec;
-    uint64 opens = 0;
-    EditorDependencyOpener opener(scene.set, opens);
-    LevelCookProcessor plain(scene.env.allocator);
-    CookContext context;
-    context.allocator = &scene.env.allocator;
-    context.registry = &scene.set.Registry();
-    context.access = scene.set.Registry().OwnerAccess();
-    context.package = info->package;
-    context.entry = options.entry != nullptr ? options.entry : entry.Value();
-    context.index = &scene.project.index;
-    context.hooks = &scene.hooks;
-    context.profile = &profile;
-    context.cookerVersion = 1;
-    context.bulkSource = info->store;
-    context.sink = &out.sink;
-    context.sidecar = options.sidecar ? &out.sidecar : nullptr;
-    context.failure = &out.failure;
-    context.dependencies = &opener;
-    context.warnings = &out.warnings;
-    const LevelCookProcessor& processor = options.processor != nullptr ? *options.processor : plain;
-    return processor.Cook(context);
-}
 
 // 본문 하나에 든 것이다.
 struct CellBody {
@@ -247,34 +182,6 @@ private:
     }
 };
 
-// 시험 격자로 스트리밍을 켠다.
-bool EnableStreaming(DescriptorScene& scene) noexcept {
-    return scene.Settings([](WorldStreamingSettings& value) noexcept {
-        value.enabled = true;
-        value.mainGrid.cellSize = CellSize;
-    });
-}
-
-// 맵 층 목록 끝에 층을 더한다.
-bool AddMapLayer(DescriptorScene& scene, uint64 layer, int32 priority) noexcept {
-    bool added = false;
-    return scene.Settings([&](WorldStreamingSettings& value) noexcept {
-        WorldLayerEntry entry(scene.env.allocator);
-        entry.priority = priority;
-        added = entry.layer.TryAssign(FixedId(layer), "").IsOk() &&
-                value.layers.TryPushBack(Move(entry)).IsOk();
-    }) && added;
-}
-
-// location에 점 하나인 T Actor다.
-template <class T>
-ObjectHandle PointActor(DescriptorScene& scene, const Vec3d& location) noexcept {
-    const ObjectHandle actor = scene.Spawn<T>();
-    return !actor.IsNull() && !scene.AddScene<SaveComponent>(actor, location, true).IsNull()
-               ? actor
-               : ObjectHandle{};
-}
-
 bool SetSpatial(DescriptorScene& scene, ObjectHandle actor, bool spatial) noexcept {
     return Done(scene.world->With<Actor>(
         actor, [&](Actor& value) noexcept { return value.SetSpatiallyLoaded(spatial).IsOk(); }));
@@ -362,37 +269,6 @@ bool HasDependency(const PackageContents& contents, uint64 asset,
 bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
     return left.Size() == right.Size() &&
            (left.Size() == 0 || memcmp(left.Data(), right.Data(), left.Size()) == 0);
-}
-
-// 쿠킹 byte가 에디터 byte에서 판 byte를 뺀 payload인 쿠커다.
-class CellPayloadCooker final : public LevelComponentDataCooker {
-public:
-    Result<void> WriteLevelKey(NuggetKeyWriter& writer, const AssetIndexEntry&,
-                               const AssetIndex&) const noexcept override {
-        writer.WriteU32(1);
-        return Result<void>::Success();
-    }
-
-    Result<void> WriteComponentKey(NuggetKeyWriter& writer,
-                                   const LevelComponentCookInput& input) const noexcept override {
-        writer.WriteU32(static_cast<uint32>(input.row->bytes.Size()));
-        return Result<void>::Success();
-    }
-
-    Result<void> CookComponent(CookContext&, const LevelComponentCookInput& input,
-                               Array<uint8>& out) const noexcept override {
-        const Span<const uint8> bytes = input.row->bytes;
-        return bytes.Size() <= 1 ? Result<void>::Success()
-                                 : out.TryAppend(bytes.Slice(1, bytes.Size() - 1));
-    }
-};
-
-bool AddPayload(DescriptorScene& scene, ObjectHandle actor, Span<const uint8> payload) noexcept {
-    auto component = scene.world->AddComponent<CookedPayloadComponent>(actor);
-    return component && Done(scene.world->With<CookedPayloadComponent>(
-                            component.Value(), [&](CookedPayloadComponent& value) noexcept {
-                                return value.payload.TryAppend(payload).IsOk();
-                            }));
 }
 
 } // namespace
@@ -1024,8 +900,14 @@ TEST(LevelStreamingCook_Refusals) {
         CHECK(CookMain(scene, cooked, {}));
     }
 
+    // 저장이 먼저 거절한다. 저장할 때 없던 에셋이 나중에 층이 아닌 타입으로 생기면 쿠킹이 거절한다.
     REQUIRE(AddMapLayer(scene, BaseId, 0));
+    CHECK(scene.Save().Error() == ErrorCode::TypeMismatch);
+    scene.project.files.Remove("Base.rasset");
+    REQUIRE(scene.project.Rebuild());
     REQUIRE(scene.Save());
+    REQUIRE(scene.project.files.AddFile("Base.rasset", scene.sources.base.View()));
+    REQUIRE(scene.project.Rebuild());
     CellCook cooked(scene.env.allocator);
     CHECK(CookMain(scene, cooked, {}).Error() == ErrorCode::TypeMismatch);
     CHECK(cooked.failure.code == AssetDiagnosticCode::TypeMismatch &&

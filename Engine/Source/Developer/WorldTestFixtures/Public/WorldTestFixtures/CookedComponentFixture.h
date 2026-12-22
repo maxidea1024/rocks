@@ -21,6 +21,14 @@ namespace rocks::world_fixture {
 // cooked hook을 실패시키는 쿠킹 byte 첫 값이다.
 inline constexpr uint8 CookedPayloadPoison = 0xec;
 
+// CookedPayloadComponent의 cooked hook이 시작할 때 부르는 함수다(시험이 hook 안에서 로더를 다시
+// 부른다). null이면 부르지 않는다. 시험은 끝나기 전에 null로 되돌린다.
+using CookedReadObserver = void (*)(void* context) noexcept;
+ROCKS_WORLDTESTFIXTURES_API void SetCookedReadObserver(CookedReadObserver observer,
+                                                       void* context) noexcept;
+// 걸린 함수를 부른다(cooked hook이 부른다).
+ROCKS_WORLDTESTFIXTURES_API void NotifyCookedRead() noexcept;
+
 ROCKS_CLASS()
 class ROCKS_WORLDTESTFIXTURES_API CookedPayloadComponent : public Component {
     ROCKS_GENERATED_BODY()
@@ -53,6 +61,7 @@ public:
 
     Result<void> ReadCookedLevelData(CookedLevelDataReader& in) noexcept {
         ++cookedReads;
+        NotifyCookedRead();
         cookedWhileRegistered = IsRegistered();
         const Span<const uint8> bytes = in.Bytes();
         cooked.Clear();

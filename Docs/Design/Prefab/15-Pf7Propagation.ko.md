@@ -38,7 +38,7 @@
 
 ### 16.3 UE 5.8 대조
 
-UE 5.8.4(`C:\github\UnrealEngine`, commit `f45729c0b6f097038e72b52d366a62baeca3275b`):
+UE 5.8.4(`D:\github\UnrealEngine`, commit `f45729c0b6f097038e72b52d366a62baeca3275b`):
 
 - **Level Instance 커밋 뒤 갱신은 재생성이다**: `ULevelInstanceSubsystem::CommitLevelInstanceInternal`(ENG/Private/LevelInstance/LevelInstanceSubsystem.cpp:2627)이 저장 뒤 모든 `UWorld`(`TObjectIterator<UWorld>` :2734)에서 그 world asset의 Level Instance를 모으고(`GetLevelInstances(WorldAssetPackageStr)` :2741) 저마다 `UpdateLevelInstanceFromWorldAsset`(:2760)을 부른다. 그것은 `RequestLoadLevelInstance(this, bForceUpdate = true)`(LevelInstanceInterface.cpp:142-167) — 강제 다시 로드다. 바깥 Level Instance는 `OnCommitChild`(:2899)로 알린다.
 - override가 있는 Level Instance의 커밋(`CommitLevelInstancePropertyOverridesInternal` :3133)도 `UpdateLevelInstanceFromWorldAsset`(:3155)로 다시 만든다.

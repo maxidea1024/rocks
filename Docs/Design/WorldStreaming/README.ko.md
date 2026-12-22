@@ -1,6 +1,6 @@
 # WorldStreaming
 
-기준일: 2026-12-22 · 개정 5 · 상태: **WS1–WS3 구현**
+기준일: 2026-12-22 · 개정 6 · 상태: **WS1–WS4 구현**
 
 큰 월드를 공간 셀로 나눠, 셀을 플레이어 둘레에서만 읽고 편입하는 기능이다. UE World Partition의 런타임 스트리밍(셀·스트리밍 소스·data layer·항상 로드 Actor·쿠킹 때 셀 나누기)에 해당한다. 컴포넌트 카탈로그 CR22(World Partition)와 Sparks 연동 SE-W7(스트리밍 셀·data layer·셀 사이 SoftEntityId)이 이 문서다. Prefab PF9d(레벨 인스턴스를 바깥 셀에 굽기 — UE Partitioned)가 이것을 기다린다.
 
@@ -33,7 +33,7 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 코드와 다른 장은 Rocks 
 
 ## 경로 약어
 
-- `EN/` = UE `Engine/Source/Runtime/Engine/`, `WP/` = `EN/Private/WorldPartition/`, `WPH/` = `EN/Public/WorldPartition/`, `EC/` = UE `Engine/Config/`. 확인한 클론: `C:\github\UnrealEngine`(UE 5.8.4). 소스 읽기로 얻은 사실이고 실행 확인은 아니다.
+- `EN/` = UE `Engine/Source/Runtime/Engine/`, `WP/` = `EN/Private/WorldPartition/`, `WPH/` = `EN/Public/WorldPartition/`, `EC/` = UE `Engine/Config/`. 확인한 클론: `D:\github\UnrealEngine`(UE 5.8.4). 소스 읽기로 얻은 사실이고 실행 확인은 아니다.
 
 ## 다른 문서와의 관계
 

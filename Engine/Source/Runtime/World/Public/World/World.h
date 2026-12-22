@@ -1980,6 +1980,17 @@ public:
     // LevelPackage 6.6절). 이 World의 Level이 아니면 StaleHandle이다.
     Result<AssetId> GetLevelAsset(ObjectHandle level) const noexcept;
 
+    // level이 월드 스트리밍 셀이면 레벨 에셋 안 그 셀의 번호, 아니면 NoStreamingCell이다
+    // (LevelAdoptOptions::streamingCell — Docs/Design/WorldStreaming 4.10절). 셀은 조명·내비게이션
+    // 자료를 갖지 않으므로, 그 자료가 필요한 쪽은 셀이면 주 Level의 것을 본다. 이 World의 Level이
+    // 아니면 StaleHandle이다.
+    //
+    // 사용 예:
+    //   auto cell = world.GetLevelStreamingCell(level);
+    //   const bool streamed = cell && cell.Value() != NoStreamingCell;
+    //   const ObjectHandle baked = streamed ? world.MainLevel() : level;
+    Result<int32> GetLevelStreamingCell(ObjectHandle level) const noexcept;
+
     // level을 편입할 때 받은 레벨 조명 자료 AssetId다(LevelAdoptOptions::lightingData —
     // CreateLevel·자료 없는 편입은 빈 값, Docs/Design/Ignis 14.6.6절). 이 World의 Level이 아니면
     // StaleHandle이다.
@@ -2568,6 +2579,8 @@ private:
         // 편입한 레벨 패키지의 AssetId다(CreateLevel·패키지 없는 편입은 빈 값 —
         // LevelPackage 6.6절).
         AssetId levelAsset;
+        // 편입 때 받은 스트리밍 셀 번호다(셀이 아니면 NoStreamingCell).
+        int32 streamingCell = NoStreamingCell;
         // 편입 때 받은 레벨 조명 자료 AssetId다(Docs/Design/Ignis 14.6.6절 — 없으면 빈 값).
         AssetId lightingData;
         // 편입 때 받은 레벨 Transform이다(Docs/Design/Prefab 16.42.2절 T1 — 기본 identity).

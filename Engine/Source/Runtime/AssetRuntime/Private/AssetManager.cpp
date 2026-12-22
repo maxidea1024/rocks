@@ -394,22 +394,31 @@ Result<void> AssetManager::SetPriority(const LoadTicket& ticket, LoadPriority pr
     return changed;
 }
 
-Result<AssetLease> AssetManager::LoadBlocking(const AssetRequest& request, const char* site,
-                                              AssetDiagnostic* failure) noexcept {
+Result<void> AssetManager::CheckBlocking() const noexcept {
     if (impl_ == nullptr) {
-        return Result<AssetLease>::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    Impl& impl = *impl_;
+    const Impl& impl = *impl_;
     if (!impl.OnOwnerThread()) {
-        return Result<AssetLease>::Failure(ErrorCode::WrongThread);
+        return Result<void>::Failure(ErrorCode::WrongThread);
     }
 
     const AssetLoaderConfig& loader = config_.loader;
     if (impl.inCallback || (loader.inFrame != nullptr && loader.inFrame(loader.inFrameContext))) {
-        return Result<AssetLease>::Failure(ErrorCode::WrongContext);
+        return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
+    return impl.shutDown ? Result<void>::Failure(ErrorCode::ShuttingDown) : Result<void>::Success();
+}
+
+Result<AssetLease> AssetManager::LoadBlocking(const AssetRequest& request, const char* site,
+                                              AssetDiagnostic* failure) noexcept {
+    if (auto allowed = CheckBlocking(); !allowed) {
+        return Result<AssetLease>::Failure(allowed.Error());
+    }
+
+    Impl& impl = *impl_;
     if (const ErrorCode error = CheckRequest(request, impl); error != ErrorCode::None) {
         return Result<AssetLease>::Failure(error);
     }

@@ -25,6 +25,7 @@
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
 #include <Object/NativeEditData.h>
+#include <Platform/Atomics.h>
 #include <Task/WorkerScheduler.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -2024,13 +2025,25 @@ TEST(LevelLoader_CookedComponentDataCancelWhileValidating) {
     CookSetup setup{CookBulkCodec::Zstd, true};
     setup.componentCooker = &cooker;
     LoadRecord record;
+    // 취소한 뒤에 연다. 그때까지 하나뿐인 worker를 붙들어 검증이 시작되지 않는다.
+    platform::Atomic<bool> open{false};
     LevelLoadScene scene(env);
     REQUIRE(scene.Start(setup, false, true));
+    auto blocker = Function<void(WorkerTaskContext&)>::TryCreate(
+        env.allocator, [&open](WorkerTaskContext& context) noexcept {
+            while (!open.Load<platform::MemoryOrder::Acquire>() &&
+                   !context.IsCancellationRequested()) {
+            }
+        });
+    REQUIRE(blocker);
+    auto held = scene.scheduler.Submit(Move(blocker.Value()));
+    REQUIRE(held);
     auto ticket = scene.Request(record);
     REQUIRE(ticket);
     REQUIRE(scene.Run());
-    CHECK(record.calls == 0u);
+    CHECK(record.calls == 0u && scene.loader->Stats().live == 1u);
     ticket.Value().Release();
+    open.Store<platform::MemoryOrder::Release>(true);
     REQUIRE(scene.scheduler.Shutdown());
     scene.schedulerStarted = false;
     scene.loader->Advance();
@@ -2172,6 +2185,39 @@ TEST(LevelLoader_RefusesLevelWithStreamingCells) {
           ErrorCode::Unsupported);
     CHECK(LevelCountOf(*scene.world) == levels);
     CHECK(scene.world->ExternalCreationPermits() == 0);
+}
+
+// 준비 시간 한도(Docs/Design/WorldStreaming 4.3.1절)는 주 Level에 적용하지 않는다: 한도가 하나만
+// 허락하는 진행에서도 나중에 건 주 Level이 함께 끝나고, 남은 요청은 다음 진행이 한다.
+TEST(LevelLoader_PrepareBudgetExemptsMain) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    uint64 now = 0;
+    LoadRecord first;
+    LoadRecord second;
+    LoadRecord main;
+    LevelLoadScene scene(env);
+    REQUIRE(scene.Start(CookSetup{CookBulkCodec::Zstd, true}));
+    LevelPrepareBudget budget;
+    budget.nanoseconds = 1;
+    // 부를 때마다 한도보다 많이 가는 시계다.
+    budget.clock = [](void* context) noexcept { return *static_cast<uint64*>(context) += 10; };
+    budget.clockContext = &now;
+    scene.loader->SetPrepareBudget(budget);
+    auto firstTicket = scene.Request(first, InstanceGuid);
+    auto secondTicket = scene.Request(second, NestedRequestInstance);
+    LevelLoadOptions options;
+    options.main = true;
+    auto mainTicket =
+        scene.loader->RequestLevel(MapRef(env, LevelId), options, Record(env.allocator, main));
+    REQUIRE(firstTicket && secondTicket && mainTicket);
+    REQUIRE(scene.Run());
+    CHECK(main.calls == 1 && main.error == ErrorCode::None);
+    CHECK(first.calls == 1 && first.error == ErrorCode::None);
+    CHECK(second.calls == 0 && scene.loader->Stats().budgetStops == 1);
+    REQUIRE(scene.Run());
+    CHECK(second.calls == 1 && second.error == ErrorCode::None);
+    CHECK(scene.loader->Stats().budgetStops == 1 && scene.loader->Stats().live == 0);
 }
 
 // 동기 준비(LevelLoader::PrepareLevelNow — Docs/Design/WorldSettings 4.4절 1, WT2): Advance 없이 한

@@ -39,6 +39,12 @@
 // 단계에서 읽고, 검증 자리에서 풀고, 편입 전(등록 전)에 그 노드의 ReadCookedLevelData hook에 넘긴다
 // — 적용이 실패하면 편입하지 않는다. 틱 없는 도구는 Advance를 부른다.
 //
+// 편입 없는 준비: RequestPreparedLevel은 같은 단계를 거쳐 편입 전 PreparedLevel을 callback으로
+// 준다. options.streamingCell을 주면 주 본문 대신 스트리밍 셀 하나의
+// 본문이다(Docs/Design/WorldStreaming 4.3.1절). 셀은 본문을 읽기 전에 셀이 쓰는
+// 에셋(StreamingCellRecord::assets)을 상주시키고, 그 lease는 레벨 lease와 함께 Level이 지워질 때
+// 놓인다. FinishRequest는 걸린 요청 하나를 그 자리에서 끝낸다.
+//
 // 동기 준비: PrepareLevelNow는 같은 단계(에셋 준비 → 본문 읽기 → 해석 → 검증 → componentData
 // 적용)를 호출 스레드에서 끝까지 돌려 편입 전 PreparedLevel을 준다(맵 열기 — UE LoadMap이 맵
 // 패키지를 동기로 읽는 것과 같다, Docs/Design/WorldSettings 4.4절). 편입은 호출자가
@@ -53,6 +59,7 @@
 namespace rocks {
 
 class LevelLoader;
+class LevelStreamingDriver;
 
 namespace detail {
 
@@ -77,6 +84,20 @@ struct LevelLoadOptions {
     // Prefab 16.42절 T1). 기본은 항등이다. 유효하지 않은 값·0 scale, main과 항등 아닌 값을 함께
     // 주면 RequestLevel·PrepareLevelNow가 InvalidArgument다.
     Transform levelTransform{};
+    // 스트리밍 셀 번호다(LevelAsset::streamingCells의 자리 — Docs/Design/WorldStreaming 4.3.1절).
+    // 주면 주 본문 대신 그 셀의 본문을 읽고, 조명·navigation 자료는 읽지 않는다. main·
+    // levelInstanceGuid·항등이 아닌 levelTransform과 함께 주면 요청이 InvalidArgument이고, 셀 표
+    // 밖의 번호면 결과가 InvalidArgument다.
+    int32 streamingCell = NoStreamingCell;
+};
+
+// Advance 한 번이 요청 준비(본문 Commit·검사)에 쓰는 시간의 한도다(SetPrepareBudget).
+struct LevelPrepareBudget {
+    // 한도(ns)다. 0이면 한도가 없다.
+    uint64 nanoseconds = 0;
+    // 시계다(ns, 단조). null이면 platform::MonotonicNanoseconds다.
+    uint64 (*clock)(void* context) noexcept = nullptr;
+    void* clockContext = nullptr;
 };
 
 // 편입한 레벨이다(move-only — Level handle과 수). LevelAsset lease는 World Level 레코드의
@@ -150,8 +171,14 @@ private:
     uint32 skippedComponentData_ = 0;
 };
 
-// 결과 callback이다(Game에서 정확히 한 번 — 티켓을 먼저 놓으면 오지 않는다).
+// 결과 callback이다(Game에서 정확히 한 번 — 티켓을 먼저 놓으면 오지 않는다). 성공이든 실패든
+// World::CanAdoptLevelNow()인 자리에서 온다(World Tick 안에서 끝난 요청은 LevelStreaming 자리로
+// 미룬다). World가 끝날 때 오는 결과만 예외다 — 그 안에서는 loader의 요청이 모두 ShuttingDown이다.
 using LevelLoadCallback = Function<void(Result<LoadedLevel>)>;
+
+// RequestPreparedLevel의 결과 callback이다(LevelLoadCallback과 같은 규칙). 받은 PreparedLevel은
+// World를 파괴하기 전에 편입하거나 놓는다.
+using PreparedLevelCallback = Function<void(Result<PreparedLevel>)>;
 
 // 요청 하나의 손잡이다(move-only). 결과 전에 놓으면(소멸·Release) 요청을 취소한다 — callback은
 // 오지 않는다. 결과가 온 뒤 놓는 것은 무동작이다.
@@ -184,8 +211,8 @@ private:
 
 // 관측 값이다(시험·진단).
 struct LevelLoaderStats {
-    // requests·loaded는 RequestLevel과 PrepareLevelNow를 함께 센다(PrepareLevelNow의 loaded는
-    // 준비 성공이다).
+    // requests·loaded는 RequestLevel·RequestPreparedLevel·PrepareLevelNow를 함께 센다(뒤 둘의
+    // loaded는 준비 성공이다).
     uint64 requests = 0;
     uint64 loaded = 0;
     uint64 failed = 0;
@@ -206,6 +233,10 @@ struct LevelLoaderStats {
     // World Tick 안에서 검증까지 끝나 편입을 LevelStreaming 자리로 미룬 요청의 누적 수다(3.3절 —
     // 요청마다 한 번 센다, Docs/Design/EngineRuntime 15.4절 ERD169).
     uint64 deferredAdoptions = 0;
+    // World Tick 안에서 실패해 결과를 LevelStreaming 자리로 미룬 요청의 누적 수다.
+    uint64 deferredFailures = 0;
+    // 준비 시간 한도를 넘어 준비할 요청을 남긴 Advance의 누적 수다(SetPrepareBudget).
+    uint64 budgetStops = 0;
     // 아직 끝나지 않은 요청 수(취소했지만 비동기 일이 남은 것 포함)다.
     uint32 live = 0;
 };
@@ -254,6 +285,56 @@ public:
                                          const LevelLoadOptions& options,
                                          LevelLoadCallback&& callback) noexcept;
 
+    // level을 읽어 편입하지 않고 준비만 한다(Docs/Design/WorldStreaming 4.3.1절 — RequestLevel에서
+    // 편입만 뺀 것). 스트리밍이 셀을 미리 준비해 두고 원하는 때에 편입하는 데 쓴다.
+    // options.streamingCell이 있으면 그 셀의 본문이다. callback은 World::CanAdoptLevelNow()인
+    // 자리에서 정확히 한 번 온다(Tick 안이면 LevelStreaming 자리). 오류는 RequestLevel과 같고,
+    // 셀이면 셀 표 밖 번호 InvalidArgument와 셀 에셋 로드 오류가 callback으로 온다.
+    //
+    // 사용 예:
+    //   LevelLoadOptions options;
+    //   options.streamingCell = cell;
+    //   auto ticket = loader->RequestPreparedLevel(mapRef, options, Move(callback.Value()));
+    //   // callback이 받은 값을 둔다: prepared_ = Move(result.Value());
+    //   auto adopted = AdoptPreparedLevel(world, Move(prepared_));
+    Result<LevelLoadTicket> RequestPreparedLevel(const SoftObjectRef<LevelAsset>& level,
+                                                 const LevelLoadOptions& options,
+                                                 PreparedLevelCallback&& callback) noexcept;
+
+    // 걸린 요청 하나를 그 자리에서 끝낸다(에셋·읽기·검증을 기다린다 — 결과는 요청의 callback으로
+    // 이 호출 안에서 온다). 요청의 우선순위를 Critical로 올리고, 준비 시간 한도를 받지 않는다. 끝난
+    // 요청이면 아무것도 하지 않는다. 오류(요청은 그대로 걸려 있다): 빈·다른 loader의 티켓
+    // StaleHandle, World 종료 뒤 ShuttingDown, 편입할 수 없는 자리(World::CanAdoptLevelNow)·프레임
+    // 실행 중(열린 EngineBlockingSection 밖)·AssetManager callback 안·레벨 준비 중에 부른 hook 안
+    // (ReadCookedLevelData 등) WrongContext.
+    //
+    // 사용 예(플레이어가 이미 들어선 셀을 기다린다):
+    //   EngineBlockingSection section(engine, "WorldStreaming.Block");
+    //   if (auto finished = loader->FinishRequest(ticket); !finished) { return finished; }
+    Result<void> FinishRequest(const LevelLoadTicket& ticket) noexcept;
+
+    // 끝나지 않은 요청의 우선순위를 바꾼다. 아직 시작하지 않은 단계(에셋 로드·본문 읽기·준비
+    // 순서)에 듣는다. 끝난 요청이면 아무것도 하지 않는다. 오류: 범위 밖 priority InvalidArgument,
+    // 빈·다른 loader의 티켓 StaleHandle, World 종료 뒤 ShuttingDown, AssetManager::SetPriority의
+    // 오류.
+    //
+    // 사용 예:
+    //   (void)loader->SetPriority(ticket, LoadPriority::High);
+    Result<void> SetPriority(const LevelLoadTicket& ticket, LoadPriority priority) noexcept;
+
+    // Advance 한 번이 준비에 쓰는 시간을 제한한다(기본은 한도 없음). 넘으면 남은 요청은 다음
+    // Advance가 준비한다. 한 번에 적어도 하나는 준비하고, 순서는 우선순위, 같으면 요청 순이다.
+    // main 요청과 FinishRequest에는 적용하지 않는다. {}를 주면 한도를 없앤다.
+    //
+    // 사용 예(프레임마다 5 ms):
+    //   loader->SetPrepareBudget(LevelPrepareBudget{5'000'000});
+    void SetPrepareBudget(const LevelPrepareBudget& budget) noexcept;
+
+    // LevelStreaming 엔진 단계에서 Advance 앞뒤에 부를 정책을 단다(하나 — World 스트리밍
+    // Subsystem). null이면 뗀다. driver는 뗄 때까지 산다. 오류: 다른 driver가 있으면
+    // AlreadyExists, World 종료 뒤 ShuttingDown.
+    Result<void> SetStreamingDriver(LevelStreamingDriver* driver) noexcept;
+
     // level을 호출 스레드에서 끝까지 준비한다(Docs/Design/WorldSettings 4.4절 1 — RequestLevel과
     // 같은 단계를 동기로: AssetManager::LoadBlocking → 본문·navigation·componentData 행 읽기를
     // 기다림 → 해석 → 검증(inline) → PrepareLevelBody(쿠킹 검사·componentData 적용)). 편입하지
@@ -283,7 +364,8 @@ public:
 
     // 끝난 단계를 다음으로 넘긴다(OnTick과 같다 — 틱 없는 도구·시험). World Tick 밖이면 편입까지
     // 하고, Tick 안의 LevelStreaming 자리가 아닌 곳이면 편입은 그 자리로 미룬다(World::
-    // CanAdoptLevelNow — 3.3절).
+    // CanAdoptLevelNow — 3.3절). 결과 callback과 레벨 준비 중에 부른 hook 안에서는 아무것도 하지
+    // 않는다.
     void Advance() noexcept;
 
     AssetManager* Manager() const noexcept {
@@ -310,8 +392,18 @@ private:
     static Result<void> RunLevelStreamingStage(World& world, const TickContext& context,
                                                void* user) noexcept;
 
+    // 요청 인자와 loader 상태의 공통 확인이다.
+    Result<void> CheckRequest(const SoftObjectRef<LevelAsset>& level,
+                              const LevelLoadOptions& options) const noexcept;
+    // 비동기 요청을 목록에 넣는다(callback은 부르는 쪽이 채운다).
+    Result<Request*> StartRequest(const SoftObjectRef<LevelAsset>& level,
+                                  const LevelLoadOptions& options) noexcept;
+    // ticket의 요청이다. 끝나 지워졌으면 null이다. 오류: StaleHandle·ShuttingDown.
+    Result<Request*> FindTicket(const LevelLoadTicket& ticket) noexcept;
     // 준비 callback(AssetManager Pump — Game)이다.
     void OnAssetReady(uint64 serial, Result<AssetLease> lease) noexcept;
+    // 셀 에셋 하나의 준비 callback이다.
+    void OnCellAssetReady(uint64 serial, usize index, Result<AssetLease> lease) noexcept;
     // 레벨 조명 자료 준비 callback이다(Docs/Design/Ignis 14.6.7절 — 실패는 Warning 뒤 자료 없음).
     void OnLightingReady(uint64 serial, Result<AssetLease> lease) noexcept;
     // 레벨 조명 자료를 요청한다(비동기는 준비 callback, 동기는 바로 읽는다).
@@ -321,7 +413,23 @@ private:
     Request* Find(uint64 serial) noexcept;
     // 단계 하나를 진행한다(끝나면 참 — 지워도 된다).
     bool Step(Request& request) noexcept;
-    void StartRead(Request& request) noexcept;
+    // LevelAsset에서 주 본문이나 셀 본문의 정보를 옮기고 셀 에셋 요청이나 읽기를 시작한다.
+    void OpenBody(Request& request) noexcept;
+    static ErrorCode CopyMainBody(Request& request, const LevelAsset& level,
+                                  ObjectRegistry& registry) noexcept;
+    static ErrorCode CopyCellBody(Request& request, const LevelAsset& level) noexcept;
+    // 셀이 쓰는 에셋을 모두 요청한다(WaitingCellAssets가 된다).
+    void StartCellAssets(Request& request) noexcept;
+    // 셀 에셋 하나의 결과를 받는다(실패면 Error 로그 뒤 cellError).
+    static void FinishCellAsset(Request& request, usize index, Result<AssetLease> lease) noexcept;
+    // 남은 셀 에셋을 호출 스레드에서 기다린다.
+    void BlockCellAssets(Request& request) noexcept;
+    // 본문·navigation·행 읽기를 건다.
+    void StartReads(Request& request) noexcept;
+    // 걸린 읽기가 모두 끝나기를 기다린다(취소하지 않는다).
+    static void WaitReads(Request& request) noexcept;
+    // 지금 단계가 기다리는 일을 호출 스레드에서 끝낸다(FinishRequest).
+    void BlockStage(Request& request) noexcept;
     // navigation 데이터 읽기를 건다(Navigation 5.6절 — 본문과 같은 배치, 실패는 Warning 뒤 데이터
     // 없음).
     void StartNavigationRead(Request& request, ObjectHandle package) noexcept;
@@ -340,8 +448,19 @@ private:
     // componentData 행 수를 돌려준다. 오류는 Fail 하지 않고 돌려준다.
     Result<PreparedLevel> PrepareValidated(Request& request, uint32& skippedObjects,
                                            uint32& skippedRows) noexcept;
-    void FinishAdopt(Request& request) noexcept;
+    // 준비할 수 있는 요청을 우선순위 순으로 시간 한도 안에서 준비한다.
+    void PrepareReadyRequests() noexcept;
+    // 검증 끝난 요청을 준비해 결과를 낸다(RequestLevel이면 그 자리에서 편입한다).
+    void FinishPrepare(Request& request) noexcept;
+    void AdoptPrepared(Request& request, PreparedLevel&& prepared, uint32 skippedObjects,
+                       uint32 skippedRows) noexcept;
+    // 끝나고 걸린 일이 없는 요청을 지운다.
+    void RemoveFinished() noexcept;
+    uint64 BudgetNow() const noexcept;
+    // 요청을 실패로 끝낸다. 결과를 알릴 수 없는 자리면 Failed로 두고 Step이 알린다.
     void Fail(Request& request, ErrorCode error) noexcept;
+    // 실패 결과(failure)를 알리고 요청을 끝낸다.
+    void DeliverFailure(Request& request) noexcept;
     // 걸린 비동기 일이 없는지다.
     static bool Quiet(const Request& request) noexcept;
 
@@ -354,6 +473,10 @@ private:
     bool closed_ = false;
     // Advance 안인지다(callback 안의 RequestLevel·Cancel은 지우지 않는다 — 다음 정리에서).
     bool advancing_ = false;
+    // PrepareValidated 안인지다(그 안의 hook이 FinishRequest·Advance로 다시 들어오지 못한다).
+    bool preparing_ = false;
+    LevelPrepareBudget budget_{};
+    LevelStreamingDriver* driver_ = nullptr;
     LevelLoaderStats stats_{};
 };
 

@@ -88,8 +88,13 @@ Result<void> LevelLoader::FinishRequest(const LevelLoadTicket& ticket) noexcept;
 - `RequestLevel`은 `RequestPreparedLevel`의 준비 결과를 그 자리에서 편입하는 것과 같게 다시 짠다(길 하나).
 - 스트리밍 레벨을 `main` 없이 요청하면 `Unsupported`다(2.1절 규칙 1 — `LevelAsset::streaming` 칸으로 안다). 셀 요청은 예외다.
 - 셀 본문은 셀용 검증(3.6절 — WorldSettings 0개·레벨 스크립트 0개)을 쓴다(`LevelBodyAdoptChecks::cell`).
-- **우선순위 바꾸기**: `AssetManager::SetPriority(const LoadTicket&, LoadPriority)`와 `LevelLoader::SetPriority(const LevelLoadTicket&, LoadPriority)`를 더한다. 지금은 `AssetLoader::SetPriority`에만 있고 밖에서 로더를 직접 부르는 것은 계약 위반이다. 로더의 단위 우선순위는 올라가기만 하고 읽기 요청에는 이미 시작한 것이 있으므로, 내리는 것은 아직 시작하지 않은 단계에만 듣는다. 끝난 요청이면 아무 일도 하지 않는다.
-- **준비 시간 한도**: 지금 `Advance`는 검증이 끝난 요청을 한 번에 모두 준비한다. `LevelLoader::SetPrepareBudget(LevelPrepareBudget{nanoseconds, clock})`을 더해 `Advance` 한 번이 `PrepareLevelBody`에 쓰는 시간을 제한한다. 넘으면 나머지는 검증 끝 상태로 다음 `Advance`를 기다린다. 한 번에 적어도 하나는 준비한다. 순서는 우선순위, 같으면 요청 순이다. `main` 요청과 `FinishRequest`에는 적용하지 않는다. 기본은 한도 없음이고 스트리밍 Subsystem이 시작할 때 정하고 끝날 때 되돌린다.
+- `LevelAdoptOptions::streamingCell`도 같은 조건을 편입에서 다시 본다. 셀은 `levelAsset`이 있어야 한다.
+- `FinishRequest`는 시작하기 전에 자리를 본다: `World::CanAdoptLevelNow()`와 `AssetManager::CheckBlocking()`(지금 `LoadBlocking`을 부를 수 있는지). 거절하면 `WrongContext`이고 요청은 그대로 걸려 있다. 결과는 요청의 callback으로 온다 — 요청이 실패해도 `FinishRequest`는 성공이다. 결과 callback 안에서 다른 요청에 불러도 된다. 시작하면 요청의 우선순위를 `Critical`로 올린다(남은 읽기가 큐의 다른 읽기를 기다리지 않게). 레벨 준비 중에 부른 hook(`ReadCookedLevelData` 등) 안에서도 `WrongContext`다 — 같은 요청을 두 번 준비하지 않는다. 같은 자리의 `Advance`는 아무것도 하지 않는다.
+- 결과 callback은 성공이든 실패든 `World::CanAdoptLevelNow()`인 자리에서 온다(`RequestLevel`도 같다). World Tick 안(`OnTick`)에서 실패한 요청은 정리와 로그를 바로 하고 결과만 `LevelStreaming` 자리로 미룬다(`LevelLoaderStats::deferredFailures`). World가 끝날 때 오는 결과만 예외다: 미뤄 둔 실패는 그 오류로, 나머지는 `ShuttingDown`으로 한 번 온다.
+- 준비나 편입 중에 부른 hook이 티켓을 놓으면 결과는 오지 않는다. 준비한 레벨은 버리고, 이미 편입했으면 내린다.
+- 동기 `PrepareLevelNow`도 `streamingCell`을 받는다.
+- **우선순위 바꾸기**: `AssetManager::SetPriority(const LoadTicket&, LoadPriority)`와 `LevelLoader::SetPriority(const LevelLoadTicket&, LoadPriority)`를 더한다. 지금은 `AssetLoader::SetPriority`에만 있고 밖에서 로더를 직접 부르는 것은 계약 위반이다. 로더의 단위 우선순위는 올라가기만 하고 읽기 요청에는 이미 시작한 것이 있으므로, 내리는 것은 아직 시작하지 않은 단계에만 듣는다. 끝난 요청이면 아무 일도 하지 않는다. 로더의 값은 셀 에셋 요청과, 아직 제출하지 않은 본문 읽기(`BulkReadHandle::SetPriority`)에도 간다. 에디터 원천 모드에서는 쿠킹 준비 순서도 바꾼다(`AssetPackagePreparer::SetPriority`).
+- **준비 시간 한도**: 지금 `Advance`는 검증이 끝난 요청을 한 번에 모두 준비한다. `LevelLoader::SetPrepareBudget(LevelPrepareBudget{nanoseconds, clock})`을 더해 `Advance` 한 번이 `PrepareLevelBody`에 쓰는 시간을 제한한다. 넘으면 나머지는 검증 끝 상태로 다음 `Advance`를 기다린다. 한 번에 적어도 하나는 준비한다. 순서는 우선순위, 같으면 요청 순이다. `main` 요청과 `FinishRequest`에는 적용하지 않는다. 한도 때문에 요청을 남긴 횟수는 `LevelLoaderStats::budgetStops`다. 기본은 한도 없음이고 스트리밍 Subsystem이 시작할 때 정하고 끝날 때 되돌린다.
 
 ### 4.3.2 스트리밍 자리의 순서
 
@@ -107,6 +112,10 @@ protected:
 };
 Result<void> LevelLoader::SetStreamingDriver(LevelStreamingDriver* driver) noexcept;   // 하나, null이면 뗀다
 ```
+
+- 이미 다른 정책이 있으면 `AlreadyExists`, World가 끝나는 중이면 `ShuttingDown`이다. World가 끝나면 로더가 뗀다.
+- 정책이 `BeforeAdvance` 안에서 자기를 떼면 그 프레임의 `AfterAdvance`는 불리지 않는다.
+- 선언은 `LevelAssets/LevelStreamingDriver.h`에 있다.
 
 이미 준비된 셀은 원하는 상태가 된 그 프레임에 편입된다. UE는 판정이 World Tick 안, 편입이 World Tick 뒤다. Rocks는 둘을 이 자리에서 잇달아 한다. 소스 위치가 같은 프레임의 이동·카메라 갱신 뒤 값이라는 점은 UE와 같다.
 
@@ -259,6 +268,8 @@ public:
 ```
 
 `IsInFrame()`을 거짓으로 바꾸지 않는 까닭: `GameInstance::OpenWorld`는 `IsInFrame()`으로 맵 열기를 미룬다. 거짓이 되면 구간 안의 hook이 부른 `OpenWorld`가 편입 중인 World를 그 자리에서 닫는다. 그래서 에셋 쪽 판정만 바꾼다: EngineAssets의 `FrameRunning`이 `IsInFrame() && !IsBlockingAllowed()`를 돌려준다.
+
+구간이 열려 있는 동안 `Engine::RunFrame`·`Run`·`Shutdown`은 `Busy`다. `Run`은 엔진을 `Stopping`으로 바꾸기 전에 거절한다.
 
 구간은 **기다리는 일만** 감싼다.
 
