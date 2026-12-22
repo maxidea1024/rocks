@@ -16,6 +16,7 @@
 | 44.6 | 클라이언트 World의 시작 | NW6 |
 | 44.7 | 월드 전환 이어받기 | NW16 |
 | 44.8 | 캐릭터 이동의 고정 스텝 경로 | NW12 |
+| 44.9 | 객체 단위 권한(`HasAuthority`) | NW6 |
 
 ### 44.1 고정 누적 속도(5장)
 
@@ -76,6 +77,12 @@
 - 세 번째 hook이 필요한 까닭: 엔진 단계는 World에 있는데, 클라이언트는 세션 World를 열기 전에 접속 승인을 받아야 한다. 메뉴 World가 떠 있어도 그 World에는 `NetHost`가 붙지 않는다. `OpenWorld`가 실패해 World가 없을 때도 이 길로 접속을 닫는다.
 - 동기 `prepare`가 오래 걸리는 동안의 keep-alive는 송신 lane이 한다(게임 네트워킹 3.9절).
 
+**매치 배정**(게임 네트워킹 13.6절). `GameInstance::OnMatchAssigned(const MatchMapInfo&) → Result<void>`를 더한다. 서버 GameInstance가 배정을 받았을 때 World가 열리기 전에 부른다. 기본 구현은 `OpenWorld(info.map)`이다. 실패하면 `NetGame`이 배정을 거절한다.
+
+- 요청의 인자는 `const MatchAssignment&`인데 그 타입은 네트워크 모듈에 있고 `Gameplay`는 네트워크 모듈에 의존하지 않는다. `PlayerJoinInfo`와 같게 Gameplay에 값 타입 `MatchMapInfo`(열 맵 `MapDesc`, 매치 ID 문자열)를 두고 `NetGame`이 채운다. 배정의 나머지는 게임이 `NetInstanceSubsystem`에서 읽는다.
+- 호출은 `OnInstanceTick` 안, 곧 World Tick 밖이다. 그래서 `OpenWorld`가 바로 실행된다.
+- 결과 보고(`ReportResult`)와 보충(`OpenBackfill`·`CloseBackfill`)은 게임이 부르는 API라 `NetInstanceSubsystem`에 둔다. GameInstance에 전달 함수를 만들지 않는다.
+
 **인스턴스 여럿.** 플레이어 호스팅(서버와 클라이언트를 한 프로세스에), Tryout 다중 클라이언트, `NetBot`의 `full` 방식에 쓴다. Engine의 client는 지금처럼 하나이고, `GameInstanceClient`가 인스턴스 목록을 가진다.
 
 - `GameInstanceClient::AddInstance(const GameInstanceConfig&) → Result<ObjectHandle>`, `RemoveInstance(ObjectHandle)`. 생성자에 준 설정의 인스턴스가 주 인스턴스이고 `Instance()`·`WithInstance`는 그대로 주 인스턴스를 뜻한다. 주 인스턴스는 `RemoveInstance`로 없앨 수 없다. 플레이어 호스팅에서 주 인스턴스는 화면을 가진 클라이언트 쪽이고 서버 인스턴스를 나중에 더한다.
@@ -90,7 +97,9 @@
 
 **의존 방향.** 요청의 서명은 `Login(NetPlayer&)`와 `ApproveJoin(const NetJoinInfo&)`다. 두 타입은 `NetGame` 모듈에 있고 `NetGame`이 `Gameplay`에 의존하므로 `GameDirector`(Gameplay)가 이름을 쓸 수 없다. 그래서 Gameplay에 공통 기반과 값 타입을 두고 `NetGame`이 그것을 쓴다.
 
-- `Player : Object`(Gameplay): 현재 World의 PlayerController handle을 가진다. `LocalPlayer`와 `NetPlayer`(NetGame, 연결 하나)가 파생한다. UE의 `UPlayer` 자리다. `NetPlayer`는 엔진 Registry 객체이고 `NetHost`가 `RootRef`로 소유한다.
+- `Player : Object`(Gameplay): 현재 World의 PlayerController handle을 가진다. `LocalPlayer`와 `NetPlayer`(NetGame, 연결 하나)가 파생한다. UE의 `UPlayer` 자리다. `NetPlayer`는 엔진 Registry 객체이고 `NetHost`가 `RootRef`로 소유한다. Sparks 이름은 `SessionPlayer`다(`ROCKS_CLASS(ScriptName = "SessionPlayer")` — Sparks SD88).
+- **`Player`의 수명.** World 객체가 아니므로 월드 전환과 재접속을 넘어 산다. `NetPlayer` 하나는 접속을 승인받은 때부터 정상 종료 또는 재접속 시간 초과까지다. 재접속은 같은 `NetPlayer`에 새 연결을 붙인다. handle이 바뀌지 않으므로 RPC 문맥의 `Player*`(게임 네트워킹 8.4절)와 PlayerController의 연결이 그대로 맞다.
+- RPC 문맥의 raw pointer는 그 호출 동안만 유효하다. 게임이 간직하려면 handle을 쓴다. 엔진 Registry의 객체라 World의 GC와 무관하고, `NetHost`는 RPC를 처리하는 동안 `NetPlayer`를 놓지 않는다.
 - `PlayerJoinInfo`(Gameplay, 값): 계정 ID, 표시 이름, 접속 옵션, 주소 문자열, 관리자·개발자 표시.
 
 | `GameDirector` hook | 언제 | 기본 동작 | UE |
@@ -117,8 +126,10 @@
 2. **주 Level과 공간 밖 셀**이 준비되면 `NetHost`가 서버에 준비됐다고 알린다. 공간 셀은 기다리지 않는다. 고를 기준인 스트리밍 소스가 PlayerController인데 아직 없기 때문이다. 그 뒤에 읽은 셀은 셀 보고(게임 네트워킹 7.4절)로 알린다.
 3. 복제로 GameState·PlayerController·PlayerState·Pawn을 받는다. 이 객체들은 `OnAwake`까지만 진행한다.
 4. 복제된 GameState의 `hasBegunPlay`가 참이 되면 `GameplayWorldSubsystem::RequestReplicatedBeginPlay()`로 **요청만 남긴다**. 이 값은 `NetReceive`, 곧 World Tick 안에서 오는데 `World::BeginPlay`는 Tick 안에서 `Busy`다. GameInstance가 다음 `OnEngineTick`에서 `World::BeginPlay`를 부르므로 시작은 한 프레임 뒤다.
-5. 초기 동기화가 끝나 `PlayerStart`를 받으면 LocalPlayer와 받은 PlayerController를 `SetPlayer`로 잇고, `World::RequestStreamingBlock`을 한 번 부른다. 플레이어 둘레의 셀이 없는 채로 이동을 시작해 바닥 아래로 떨어지지 않게 하려는 것이다.
+5. 받은 PlayerController가 스트리밍 소스를 내므로 공간 셀을 읽고, 첫 `CellsChanged`를 보낸다(스트리밍이 없는 월드는 PlayerController를 받은 직후 빈 보고). 서버는 이 보고를 처리한 뒤의 범위를 초기 집합으로 삼는다(게임 네트워킹 5.6절).
+6. 초기 동기화가 끝나 `PlayerStart`를 받으면 LocalPlayer와 받은 PlayerController를 `SetPlayer`로 잇고, `World::RequestStreamingBlock`을 한 번 부른다. 플레이어 둘레의 셀이 없는 채로 이동을 시작해 바닥 아래로 떨어지지 않게 하려는 것이다.
 
+- **클라이언트의 PlayerController는 잇기 전에도 로컬이다.** 5번은 `SetPlayer`보다 앞이다. 지금 `PlayerController::AppendStreamingSources`는 LocalPlayer와 이어졌거나 권한이 있을 때만 소스를 내므로, 그대로면 클라이언트는 셀을 읽지 못하고 서버는 첫 보고를, 클라이언트는 `PlayerStart`를 기다리며 멈춘다. PlayerController는 소유 연결에만 복제되어 클라이언트 World에 있는 것은 언제나 자기 것이다. 그래서 `NetMode::Client` World에서 `PlayerController::IsLocalController()`는 연결과 무관하게 참이다. 입력은 여전히 `SetPlayer` 뒤에만 들어온다.
 - 요청은 World마다 하나이고 되풀이해도 같다. 이미 시작했으면 무시하고, World가 먼저 닫히면 함께 버린다. `BeginPlay`가 실패하면 Error 한 줄을 남기고 `NetHost`가 `InternalError`로 접속을 닫는다. 자동으로 다시 시도하지 않는다.
 - **권한 없는 Controller.** 지금 `Controller::OnFrameworkPostAwake`는 권한을 보지 않고 PlayerState를 만든다. 클라이언트에서는 복제로 온 것과 둘이 된다. 권한이 없으면 만들지 않고, 정리할 때도 파괴하지 않는다(UE `Controller.cpp:654`·`PlayerController.cpp:1073`의 `NM_Client` 검사).
 - **복제된 연결 되살리기.** Controller의 `playerState`·`pawn`은 복제 필드다. 도착 순서가 정해져 있지 않으므로 어느 쪽이 나중에 와도 `Controller::LinkReplicated()`가 둘 다 있을 때 잇는다: Pawn의 Controller·PlayerState, Pawn Tick이 Controller Tick 뒤라는 간선, 이전 Pawn의 연결 해제. 로컬 PlayerController면 입력 컴포넌트와 카메라 view target도 정한다. `OnPossess`·`OnPossessed`는 권한 쪽 hook이라 부르지 않고 `OnControllerChanged`만 부른다. CameraDirector는 복제하지 않고 양쪽이 각자 만든다.
@@ -150,7 +161,17 @@
   - 이동의 겹침·hit 이벤트를 재실행에서 한 번만 내는 방법.
 - ERD90(단독 실행 경로만)은 NW12까지 유효하다.
 
-### 44.9 결정
+### 44.9 객체 단위 권한
+
+지금 `GameplayWorldSubsystem::HasAuthority`는 World 하나의 답이다. 게임 네트워킹 6.14절(NWD57)에 맞춰 객체 단위로 넓힌다.
+
+- `Actor::HasAuthority()`와 `Component::HasAuthority()`를 World 모듈에 둔다. 권한 World(서버, 단독 실행)에서는 참이다. World가 권한 World인지는 `OpenWorld`가 World에 정하고, `GameplayWorldSubsystem::HasAuthority`는 그 값을 읽는다. 게임 프레임워크 없이 만든 World는 권한 World다.
+- 클라이언트 World에서는 **로컬 묶음**만 참이다. 서버에서 복제로 받지 않았고, 루트 Actor와 그 component·소유 객체에 복제 클래스가 하나도 없는 묶음이다. 복제 클래스는 자기나 base에 복제 필드 또는 RPC가 있는 클래스이고, 타입을 등록할 때 descriptor에 표시해 둔다.
+- 답은 루트 Actor의 표시 하나다. 표시는 "복제로 받음" bit와 "복제 클래스 수"로 이루어지고, component를 더하고 뺄 때 수를 고친다. component와 소유 객체는 자기 Actor의 답을 쓴다. 매번 묶음을 훑지 않는다.
+- 복제가 끊겨 남은 객체(`StopReplication(keepOnClients)`)는 거짓이다. UE `TearOff`와 다르다. 표시를 그대로 두는 것으로 충분하고, 뒷정리는 `OnNetDetached`에서 한다.
+- **World 단위 판정이 남는 곳.** Controller의 PlayerState 만들기(44.6절), Possess, AI 자동 Possess는 "이 프로세스가 서버 쪽인가"를 묻는 것이라 World 단위 값을 쓴다. 객체 단위로 바꾸면 클라이언트가 로컬로 만든 Pawn이 Possess를 시작한다.
+
+### 44.10 결정
 
 | ID | 결정 | 이유 |
 |---|---|---|
@@ -164,8 +185,11 @@
 | ERD177 | 월드 전환은 `TravelRecord`로 넘긴다 | 옛 World와 새 World가 함께 살아 있지 않다 |
 | ERD178 | 이동 스텝 함수는 네트워크 타입 없이 Gameplay에 두고 `NetGame`이 연결한다 | 이동 경로가 하나이고 의존 방향이 유지된다 |
 | ERD179 | `NetHost`는 GameInstance Subsystem이 소유하고 World 열기·닫기 hook으로 붙는다 | 월드 전환과 World 없는 동안에도 접속이 살아야 한다 |
+| ERD180 | `HasAuthority`는 객체 단위이고 답은 루트 Actor의 표시. 프레임워크의 서버 쪽 판정은 World 단위로 남긴다 | 44.9절 |
+| ERD181 | 클라이언트 World의 PlayerController는 `SetPlayer` 전에도 로컬 | 소스가 없으면 첫 셀 보고와 `PlayerStart`가 서로 기다린다 |
+| ERD182 | 매치 배정은 Gameplay 값 타입 `MatchMapInfo`로 받는다 | Gameplay가 네트워크 모듈에 의존할 수 없다 |
 
-### 44.10 시험(완료 조건)
+### 44.11 시험(완료 조건)
 
 - 시계: 배율 0.9·1·1.1에서 같은 게임 시간의 스텝 수, 가변 delta와 게임 시간 불변, 범위 밖·NaN 거부, 배율을 바꾼 프레임의 보간 비율, 멈춤 중 가변 delta만 흐름, pause·단일 스텝, `SetPolicy` 뒤 배율 유지.
 - 단계: 여섯 자리와 이웃 자리의 전체 순서를 스텝 0·1·3번 프레임에서 비교. pause 중 도는 자리, Initialized World, 한 자리의 실패가 뒤 자리를 막지 않음, 스텝 문맥의 번호와 수, `NetReceive`에서 Spawn한 Actor가 같은 프레임에 `OnStart`를 받음.
@@ -174,5 +198,9 @@
 - 인스턴스: 둘을 만들고 한쪽만 월드 전환·제거, 서로의 Subsystem·LocalPlayer가 보이지 않음, Tick·종료 순서, World 만든 순서가 반대여도 같은 결과, 두 번째 인스턴스 시작 실패의 역순 정리, World Tick 안 추가·제거 거부, `moduleSubsystems`를 켠 서버 World에 렌더 장면·오디오 상태가 없음.
 - 접속: 승인 거절과 문구, LocalPlayer·원격 Player의 같은 Login 순서, 끊김 → 재접속과 끊김 → 시간 초과의 hook 순서, 끊긴 동안 Pawn 유지와 나간 뒤 Pawn 없음, 비활성 PlayerState의 이어받기·수명·상한.
 - 클라이언트 시작: `hasBegunPlay`가 오기 전 `OnStart`가 돌지 않음, 온 다음 프레임에 한 번만 시작, 시작 실패와 시작 전 World 닫기. GameState·Controller·PlayerState·Pawn의 도착 순서를 모두 바꿔도 같은 결과이고 PlayerState는 하나.
+- 공간 셀이 있는 월드의 접속: PlayerController 도착 → 셀 읽기 → 첫 `CellsChanged` → `PlayerStart`가 막히지 않고 끝남, `SetPlayer` 전에는 입력이 들어오지 않음, 스트리밍이 없는 월드의 빈 보고.
+- 재접속: 같은 `NetPlayer` handle이 유지되고 RPC 문맥의 플레이어가 같음.
+- 매치 배정: 기본 구현이 맵을 엶, 재정의한 게임의 실패가 배정 거절로 감, 이미 World가 열린 서버의 배정.
+- 권한: 권한 World의 모든 객체가 참. 클라이언트 World에서 복제로 받은 객체, 복제 클래스를 로컬로 만든 객체, 로컬 Actor에 복제 component를 붙인 때와 뗀 때, 복제가 끊겨 남은 객체, 복제 클래스가 없는 로컬 묶음의 답. Actor와 그 component의 답이 늘 같음.
 - 월드 전환: 원격·로컬·재접속 대기 플레이어 모두 `Logout` 없이 `OnTravelDetach` 한 번, 기록 복원, handle 거부, 새 World 열기 실패 때 기록 폐기, `keepPlayers`가 꺼진 전환은 지금과 같음.
 - 이동: 같은 입력을 30·60·144 Hz 화면에서 돌려 스텝마다의 상태가 같음, 점프 한 번이 스텝 여럿인 프레임에서 한 번, 스텝 0번 프레임의 입력 유지, 연결부를 붙이고 뗀 프레임에서도 스텝마다 한 번만 이동.
