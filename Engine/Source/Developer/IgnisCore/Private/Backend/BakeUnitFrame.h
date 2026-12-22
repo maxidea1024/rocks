@@ -5,7 +5,8 @@
 #include <Core/Result.h>
 #include <IgnisCore/Backend/BakeUnitFileHeader.h>
 
-// 작업 단위 파일의 겉(헤더·압축·해시)이다. 본문은 종류마다 다르다(BakeUnitFile·BakeShadowUnitFile).
+// 작업 단위 파일의 겉(헤더·압축·해시)이다. 본문은 종류마다 다르다(BakeUnitFile·
+// BakeShadowUnitFile·BakeDepthMapUnitFile).
 namespace rocks::ignis {
 
 // 파일 헤더의 크기다.

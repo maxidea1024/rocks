@@ -2,10 +2,13 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Optional.h>
 #include <IgnisCore/Estimate/DeterministicBody.h>
 #include <StaticLighting/Lightmap/LightmapConstants.h>
 
+#include "../Scene/BakeImportanceBox.h"
 #include "../Scene/BakeLightBounds.h"
+#include "../Shadow/BakeDepthProjection.h"
 
 namespace rocks::ignis {
 
@@ -94,6 +97,35 @@ ErrorCode AppendShadowUnits(const BakeScene& scene, Array<BakeWorkUnit>& units) 
     return ErrorCode::None;
 }
 
+// 채널을 받지 못한 광원도 만든다(UE GPU Lightmass Scene.cpp CastsStationaryShadow).
+ErrorCode AppendDepthMapUnits(const BakeScene& scene, Array<BakeWorkUnit>& units) noexcept {
+    // 장면 전체를 재므로 directional이 있을 때 한 번만 구한다.
+    Optional<BakeBox> importance;
+    for (usize index = 0; index < scene.lights.Size(); ++index) {
+        const BakeLight& light = scene.lights[index];
+        if (light.mobility != BakeLightMobility::Stationary || !light.castShadow) {
+            continue;
+        }
+
+        if (light.type == BakeLightType::Directional && !importance.HasValue()) {
+            importance.Emplace(BakeImportanceBox(scene));
+        }
+
+        const BakeDepthProjection projection(light, importance.HasValue() ? importance.Value()
+                                                                          : BakeBox{});
+        BakeWorkUnit unit;
+        unit.allocation = BakeNoIndex;
+        unit.rect = BakeTexelRect{0, 0, projection.Width(), projection.Height()};
+        unit.kind = BakeWorkUnitKind::ShadowDepthMap;
+        unit.light = static_cast<uint32>(index);
+        if (const ErrorCode error = AppendUnit(unit, units); error != ErrorCode::None) {
+            return error;
+        }
+    }
+
+    return ErrorCode::None;
+}
+
 } // namespace BakeWorkUnit_cpp
 
 Result<Array<BakeWorkUnit>> ListBakeWorkUnits(const BakeScene& scene,
@@ -102,7 +134,10 @@ Result<Array<BakeWorkUnit>> ListBakeWorkUnits(const BakeScene& scene,
     Array<BakeWorkUnit> units(allocator);
     ErrorCode error = AppendLightmapUnits(scene, units);
     if (error == ErrorCode::None) {
-        RunDeterministicBody([&]() noexcept { error = AppendShadowUnits(scene, units); });
+        RunDeterministicBody([&]() noexcept {
+            error = AppendShadowUnits(scene, units);
+            error = error == ErrorCode::None ? AppendDepthMapUnits(scene, units) : error;
+        });
     }
 
     return error == ErrorCode::None

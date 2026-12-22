@@ -5,6 +5,7 @@
 
 #include <ContentHashing/ContentHasher.h>
 #include <Ignis/RunBakeWorker.h>
+#include <IgnisCore/Backend/BakeDepthMapUnitFile.h>
 #include <IgnisCore/Backend/BakeShadowUnitFile.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
 #include <IgnisCore/Backend/BakeWorkUnit.h>
@@ -43,7 +44,8 @@ class CornellBoxBake {
 public:
     CornellBoxBake() noexcept
         : folder_(fixture_.env.allocator), units_(fixture_.env.allocator),
-          files_(fixture_.env.allocator), shadows_(fixture_.env.allocator) {
+          files_(fixture_.env.allocator), shadows_(fixture_.env.allocator),
+          depthMaps_(fixture_.env.allocator) {
     }
 
     // 장면을 만들고 추출해 장면 파일을 쓴다.
@@ -112,6 +114,11 @@ public:
     // 정적 그림자 단위의 결과다. 광원이 Stationary일 때만 있다.
     Span<const ignis::BakeShadowUnitFile> Shadows() const noexcept {
         return shadows_.View();
+    }
+
+    // 정적 그림자 깊이 맵 단위의 결과다. Stationary 광원마다 하나다.
+    Span<const ignis::BakeDepthMapUnitFile> DepthMaps() const noexcept {
+        return depthMaps_.View();
     }
 
     // 정적 그림자의 광원 상태와 texel 값만의 해시다.
@@ -277,6 +284,7 @@ private:
         Allocator& allocator = fixture_.env.allocator;
         files_.Clear();
         shadows_.Clear();
+        depthMaps_.Clear();
         const uint32 lightCount = static_cast<uint32>(Scene().lights.Size());
         for (const ignis::BakeWorkUnit& unit : units_) {
             auto name = ignis::BakeUnitFileName(unit.index, allocator);
@@ -288,11 +296,21 @@ private:
                 return false;
             }
 
-            const bool isRead =
-                unit.kind == ignis::BakeWorkUnitKind::Lightmap
-                    ? Keep(ignis::ReadBakeUnitFile(bytes.View(), allocator), unit, files_)
-                    : Keep(ignis::ReadBakeShadowUnitFile(bytes.View(), lightCount, allocator), unit,
-                           shadows_);
+            bool isRead = false;
+            switch (unit.kind) {
+            case ignis::BakeWorkUnitKind::Lightmap:
+                isRead = Keep(ignis::ReadBakeUnitFile(bytes.View(), allocator), unit, files_);
+                break;
+            case ignis::BakeWorkUnitKind::StaticShadow:
+                isRead = Keep(ignis::ReadBakeShadowUnitFile(bytes.View(), lightCount, allocator),
+                              unit, shadows_);
+                break;
+            case ignis::BakeWorkUnitKind::ShadowDepthMap:
+                isRead = Keep(ignis::ReadBakeDepthMapUnitFile(bytes.View(), allocator), unit,
+                              depthMaps_);
+                break;
+            }
+
             if (!isRead) {
                 return false;
             }
@@ -337,6 +355,7 @@ private:
     Array<ignis::BakeWorkUnit> units_;
     Array<ignis::BakeUnitFile> files_;
     Array<ignis::BakeShadowUnitFile> shadows_;
+    Array<ignis::BakeDepthMapUnitFile> depthMaps_;
 };
 
 } // namespace rocks::ignis_extract_test

@@ -4,8 +4,10 @@
 #include "../../IgnisCore/Tests/BakeFileTestScene.h"
 #include "BakeRunFolder.h"
 
+#include <Core/Math/Float16.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <IgnisCore/Backend/BakeResultFile.h>
+#include <IgnisCore/Backend/BakeDepthMapUnitFile.h>
 #include <IgnisCore/Backend/BakeShadowUnitFile.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
 #include <IgnisCore/Backend/BakeUnitFileField.h>
@@ -162,7 +164,8 @@ TEST(RunBake_ShadowUnitsResume) {
     constexpr uint32 LargeResolution = 130;
     constexpr uint32 LightmapUnits = SmallPlates + 9;
     constexpr uint32 LargeShadow = LightmapUnits + SmallPlates;
-    constexpr uint32 Units = LargeShadow + 1;
+    constexpr uint32 DepthMap = LargeShadow + 1;
+    constexpr uint32 Units = DepthMap + 1;
     static_assert(LightmapUnits <= FirstBatchUnits);
     SystemAllocator allocator;
     BakeFileTestScene scene(SmallPlates, 1, allocator);
@@ -208,6 +211,21 @@ TEST(RunBake_ShadowUnitsResume) {
 
     CHECK(partial > LargeResolution);
 
+    // 광원의 깊이 맵이 마지막 단위다. 광원 아래의 판까지가 가장 가깝다.
+    static_assert(DepthMap == 0x10);
+    Array<uint8> depthBytes(allocator);
+    REQUIRE(once.Read("units/00000010.rigu", depthBytes));
+    auto depthMap = ReadBakeDepthMapUnitFile(depthBytes.View(), allocator);
+    REQUIRE(depthMap);
+    CHECK(depthMap.Value().header.unit.light == 0);
+    CHECK(depthMap.Value().data.unit.rect == (BakeTexelRect{0, 0, 200, 200}));
+    uint32 blocked = 0;
+    for (const uint16 depth : depthMap.Value().data.depths) {
+        blocked += depth != Float16::FromFloat(1.0f).bits ? 1 : 0;
+    }
+
+    CHECK(blocked > 0);
+
     // 그림자 단위는 표본 수에 더하지 않는다.
     Array<uint8> resultBytes(allocator);
     REQUIRE(once.Read(BakeResultFileName, resultBytes));
@@ -221,7 +239,9 @@ TEST(RunBake_ShadowUnitsResume) {
     CHECK(lightmap.Value().totals == result.Value().allocations[0]);
 
     bytes[bytes.Size() - 1] ^= 1;
+    depthBytes[depthBytes.Size() - 1] ^= 1;
     REQUIRE(resumed.WriteOut("units/0000000f.rigu", bytes.View()));
+    REQUIRE(resumed.WriteOut("units/00000010.rigu", depthBytes.View()));
     desc.hooks = {};
     desc.threads = Threads;
     REQUIRE(RunBake(desc, allocator) == BakeWorkerExit::Success);
@@ -230,7 +250,7 @@ TEST(RunBake_ShadowUnitsResume) {
     REQUIRE(found.Size() == 1);
     CHECK(found[0].code == IgnisDiagnosticCode::ResumeNotPossible);
     CHECK(found[0].detail == static_cast<uint64>(BakeUnitFileField::Content));
-    CHECK(found[0].values[0] == 1);
+    CHECK(found[0].values[0] == 2);
 }
 
 TEST(RunBake_ResultMatchesUnitFiles) {

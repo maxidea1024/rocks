@@ -81,7 +81,8 @@ private:
 
 } // namespace
 
-// 라이트맵 단위가 앞이고, 채널을 가진 광원이 닿는 할당만 그림자 단위를 가진다.
+// 라이트맵 단위가 앞이고, 채널을 가진 광원이 닿는 할당만 그림자 단위를 가진다. 깊이 맵은 Stationary
+// 광원마다 하나이고 채널이 없어도 있다.
 TEST(BakeWorkUnits_ShadowUnitsFollowLightmaps) {
     constexpr float Near = 10.0f;
     SystemAllocator allocator;
@@ -117,7 +118,7 @@ TEST(BakeWorkUnits_ShadowUnitsFollowLightmaps) {
     REQUIRE(units);
     // 판마다 1·4·1개와 그림자 하나다.
     constexpr uint32 LightmapUnits = 6;
-    REQUIRE(units.Value().Size() == LightmapUnits + 1);
+    REQUIRE(units.Value().Size() == LightmapUnits + 2);
     for (uint32 index = 0; index < LightmapUnits; ++index) {
         CHECK(units.Value()[index].index == index);
         CHECK(units.Value()[index].kind == BakeWorkUnitKind::Lightmap);
@@ -130,6 +131,23 @@ TEST(BakeWorkUnits_ShadowUnitsFollowLightmaps) {
     CHECK(shadow.allocation == 1);
     CHECK(shadow.light == BakeNoIndex);
     CHECK(shadow.rect == (BakeTexelRect{0, 0, BakeTileSize + 1, BakeTileSize + 1}));
+
+    // 반지름 20 cm × 4 / 10 cm다.
+    const BakeWorkUnit& depthMap = units.Value()[LightmapUnits + 1];
+    CHECK(depthMap.index == LightmapUnits + 1);
+    CHECK(depthMap.kind == BakeWorkUnitKind::ShadowDepthMap);
+    CHECK(depthMap.allocation == BakeNoIndex);
+    CHECK(depthMap.light == 0);
+    CHECK(depthMap.rect == (BakeTexelRect{0, 0, 8, 8}));
+    scene.shadowChannels[0] = NoShadowMapChannel;
+    auto withoutChannel = ListBakeWorkUnits(scene, allocator);
+    REQUIRE(withoutChannel);
+    REQUIRE(withoutChannel.Value().Size() == LightmapUnits + 1);
+    CHECK(withoutChannel.Value()[LightmapUnits].kind == BakeWorkUnitKind::ShadowDepthMap);
+    scene.lights[0].castShadow = false;
+    auto withoutShadow = ListBakeWorkUnits(scene, allocator);
+    REQUIRE(withoutShadow);
+    CHECK(withoutShadow.Value().Size() == LightmapUnits);
 }
 
 TEST(BakeShadowUnitFile_RoundTripIsExact) {

@@ -11,7 +11,7 @@ namespace CpuBackend_cpp {
 
 // 같은 장면의 결과 bit가 달라지는 변경마다 올린다. 단위 파일이 담으므로, 올리면 옛 파일을 이어 쓰지
 // 않는다.
-constexpr uint32 BackendVersion = 3;
+constexpr uint32 BackendVersion = 4;
 
 // 표본 수가 아주 많으면 texel 하나가 오래 걸린다. 멈춘 것으로 보이지 않게 이만큼마다 일을 센다.
 constexpr uint32 SamplesPerWork = 1024;

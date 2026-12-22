@@ -4,6 +4,8 @@
 #include <Core/FileError.h>
 #include <Core/Math/MathUtility.h>
 #include <IgnisCore/Backend/BakeResultFile.h>
+#include <IgnisCore/Backend/BakeDepthMapUnitFile.h>
+#include <IgnisCore/Backend/BakeShadowDepthMap.h>
 #include <IgnisCore/Backend/BakeShadowUnitFile.h>
 #include <IgnisCore/Backend/BakeStaticShadow.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
@@ -202,15 +204,21 @@ BakeUnitFileHeader BakeRunner::HeaderOf(const BakeWorkUnit& unit) const noexcept
     out.backend = backend_->Kind();
     out.backendVersion = backend_->Version();
     out.unit = unit;
-    if (unit.kind == BakeWorkUnitKind::StaticShadow) {
+    switch (unit.kind) {
+    case BakeWorkUnitKind::Lightmap:
+        out.hemispheres =
+            BakeHemispheresOf(scene_.instances[scene_.allocations[unit.allocation].instance]);
+        out.targetSamples = targetSamples_;
+        break;
+    case BakeWorkUnitKind::StaticShadow:
         // 양면 할당도 그림자 값은 한 벌이다.
         out.targetSamples = shadowSamples_;
-        return out;
+        break;
+    case BakeWorkUnitKind::ShadowDepthMap:
+        out.targetSamples = 1;
+        break;
     }
 
-    out.hemispheres =
-        BakeHemispheresOf(scene_.instances[scene_.allocations[unit.allocation].instance]);
-    out.targetSamples = targetSamples_;
     return out;
 }
 
@@ -240,7 +248,8 @@ ErrorCode BakeRunner::FindFinishedUnits() noexcept {
     }
 
     constexpr BakeWorkUnitKind Kinds[] = {BakeWorkUnitKind::Lightmap,
-                                          BakeWorkUnitKind::StaticShadow};
+                                          BakeWorkUnitKind::StaticShadow,
+                                          BakeWorkUnitKind::ShadowDepthMap};
     for (const BakeWorkUnitKind kind : Kinds) {
         if (const ErrorCode error = LoadUnits(kind); error != ErrorCode::None) {
             return error;
@@ -290,6 +299,19 @@ ErrorCode BakeRunner::LoadUnits(BakeWorkUnitKind kind) noexcept {
     return ErrorCode::None;
 }
 
+uint64 BakeRunner::WorkOf(const BakeWorkUnit& unit) const noexcept {
+    switch (unit.kind) {
+    case BakeWorkUnitKind::Lightmap:
+        return unit.rect.TexelCount() * targetSamples_;
+    case BakeWorkUnitKind::StaticShadow:
+        return MeasureBakeShadowWork(scene_, unit);
+    case BakeWorkUnitKind::ShadowDepthMap:
+        break;
+    }
+
+    return unit.rect.TexelCount();
+}
+
 ErrorCode BakeRunner::StartProgress() noexcept {
     if (desc_.task == nullptr || !desc_.task->IsValid()) {
         return ErrorCode::None;
@@ -297,9 +319,7 @@ ErrorCode BakeRunner::StartProgress() noexcept {
 
     uint64 work = 0;
     for (const uint32 index : pending_) {
-        const BakeWorkUnit& unit = units_[index];
-        work += unit.kind == BakeWorkUnitKind::Lightmap ? unit.rect.TexelCount() * targetSamples_
-                                                        : MeasureBakeShadowWork(scene_, unit);
+        work += WorkOf(units_[index]);
     }
 
     auto counter = ProgressCounter::ForTask(*desc_.task, work);
@@ -337,7 +357,11 @@ ErrorCode BakeRunner::ComputePending() noexcept {
     }
 
     for (usize index = lightmaps; index < pending_.Size(); ++index) {
-        if (const ErrorCode error = ComputeShadow(pending_[index]); error != ErrorCode::None) {
+        const uint32 unit = pending_[index];
+        const ErrorCode error = units_[unit].kind == BakeWorkUnitKind::StaticShadow
+                                    ? ComputeShadow(unit)
+                                    : ComputeDepthMap(unit);
+        if (error != ErrorCode::None) {
             return error;
         }
     }
@@ -385,8 +409,29 @@ ErrorCode BakeRunner::ComputeShadow(uint32 unit) noexcept {
         return data.Error();
     }
 
+    Array<uint8> bytes(allocator_);
+    const auto hash = WriteBakeShadowUnitFile(HeaderOf(target), data.Value(), bytes);
+    return FinishWhole(unit, hash, bytes.View());
+}
+
+ErrorCode BakeRunner::ComputeDepthMap(uint32 unit) noexcept {
+    const BakeWorkUnit& target = units_[unit];
+    auto data = BakeShadowDepthMap(scene_, target, *backend_, *this, desc_.cancel, allocator_);
+    if (!data) {
+        return data.Error();
+    }
+
+    Array<uint8> bytes(allocator_);
+    const auto hash = WriteBakeDepthMapUnitFile(HeaderOf(target), data.Value(), bytes);
+    return FinishWhole(unit, hash, bytes.View());
+}
+
+ErrorCode BakeRunner::FinishWhole(uint32 unit, const Result<ContentHash>& hash,
+                                  Span<const uint8> bytes) noexcept {
     stage_ = BakeWorkerFailure::WriteFailed;
-    if (const ErrorCode error = WriteShadow(data.Value()); error != ErrorCode::None) {
+    const ErrorCode error =
+        hash ? StoreUnit(unit, hash.Value(), BakeSampleTotals{}, bytes) : hash.Error();
+    if (error != ErrorCode::None) {
         return error;
     }
 
@@ -527,13 +572,6 @@ ErrorCode BakeRunner::WriteUnit(const BakeUnitData& data) noexcept {
     }
 
     return StoreUnit(data.unit.index, hash.Value(), SumBakeSamples(data), bytes.View());
-}
-
-ErrorCode BakeRunner::WriteShadow(const BakeShadowUnitData& data) noexcept {
-    Array<uint8> bytes(allocator_);
-    auto hash = WriteBakeShadowUnitFile(HeaderOf(data.unit), data, bytes);
-    return hash ? StoreUnit(data.unit.index, hash.Value(), BakeSampleTotals{}, bytes.View())
-                : hash.Error();
 }
 
 ErrorCode BakeRunner::StoreUnit(uint32 unit, const ContentHash& hash,

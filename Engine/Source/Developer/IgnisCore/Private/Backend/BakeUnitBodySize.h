@@ -13,14 +13,25 @@ inline constexpr usize BakeShadowLightRecordBytes = 3 * sizeof(uint32);
 // 정적 그림자 본문의 광원 수와 채널 bit다.
 inline constexpr usize BakeShadowCountBytes = 2 * sizeof(uint32);
 
-// header의 단위에서 나올 수 있는 가장 큰 본문이다. lightCount는 장면의 광원 수다.
+// 깊이 맵의 행렬이다.
+inline constexpr usize BakeDepthMatrixBytes = 16 * sizeof(double);
+
+// header의 단위에서 나올 수 있는 가장 큰 본문이다. lightCount는 장면의 광원 수다(정적 그림자만
+// 쓴다).
 constexpr uint64 MaxBakeUnitBodyBytes(const BakeUnitFileHeader& header,
                                       uint32 lightCount) noexcept {
     const uint64 texels = header.unit.rect.TexelCount();
-    return header.unit.kind == BakeWorkUnitKind::Lightmap
-               ? texels * header.hemispheres * BakeTexelRecordBytes
-               : BakeShadowCountBytes + uint64{lightCount} * BakeShadowLightRecordBytes +
-                     texels * StaticShadowChannelCount * sizeof(float);
+    switch (header.unit.kind) {
+    case BakeWorkUnitKind::Lightmap:
+        return texels * header.hemispheres * BakeTexelRecordBytes;
+    case BakeWorkUnitKind::StaticShadow:
+        return BakeShadowCountBytes + uint64{lightCount} * BakeShadowLightRecordBytes +
+               texels * StaticShadowChannelCount * sizeof(float);
+    case BakeWorkUnitKind::ShadowDepthMap:
+        break;
+    }
+
+    return BakeDepthMatrixBytes + texels * sizeof(uint16);
 }
 
 } // namespace rocks::ignis

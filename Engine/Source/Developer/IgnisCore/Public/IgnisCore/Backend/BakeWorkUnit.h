@@ -32,7 +32,7 @@ struct BakeWorkUnit {
 
 // 장면의 작업 단위를 종류 순서로 나열한다. 라이트맵은 tile마다 하나((할당, tile y, tile x)
 // 순서)이고, 정적 그림자는 채널을 가진 광원이 인스턴스의 경계 상자를 비추는 할당마다 하나(할당
-// 순서)다.
+// 순서)다. 깊이 맵은 그림자를 만드는 Stationary 광원마다 하나(광원 순서)이고 채널이 없어도 있다.
 //
 // 실패: OutOfMemory, CapacityExceeded(단위 수가 uint32를 넘음).
 ROCKS_IGNISCORE_API Result<Array<BakeWorkUnit>> ListBakeWorkUnits(const BakeScene& scene,

@@ -4,6 +4,7 @@
 #include <Core/FileError.h>
 #include <Core/FileRead.h>
 #include <Core/Text/StringBuilder.h>
+#include <IgnisCore/Backend/BakeDepthMapUnitFile.h>
 #include <IgnisCore/Backend/BakeShadowUnitFile.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
 #include <IgnisCore/Worker/BakeDiagnosticFile.h>
@@ -41,6 +42,15 @@ ErrorCode ReadContent(const BakeUnitFileHeader& expected, uint32 lightCount,
                       Span<const uint8> bytes, StoredBakeUnit& out, Allocator& scratch) noexcept {
     if (expected.unit.kind == BakeWorkUnitKind::StaticShadow) {
         auto file = ReadBakeShadowUnitFile(bytes, lightCount, scratch);
+        if (file) {
+            out.hash = file.Value().hash;
+        }
+
+        return file ? ErrorCode::None : file.Error();
+    }
+
+    if (expected.unit.kind == BakeWorkUnitKind::ShadowDepthMap) {
+        auto file = ReadBakeDepthMapUnitFile(bytes, scratch);
         if (file) {
             out.hash = file.Value().hash;
         }

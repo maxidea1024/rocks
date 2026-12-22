@@ -2,6 +2,7 @@
 
 #include <Compression/Compression.h>
 #include <ContentHashing/ContentHasher.h>
+#include <IgnisCore/Backend/BakeDepthMapSize.h>
 #include <IgnisCore/Backend/BakeUnitData.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
 
@@ -56,9 +57,14 @@ Result<BakeUnitBody> FailedRead(ErrorCode error) noexcept {
     return Result<BakeUnitBody>::Failure(error);
 }
 
+bool IsDepthMapSide(uint32 side) noexcept {
+    return side >= BakeMinDepthMapSide && side <= BakeMaxDepthMapSide;
+}
+
 } // namespace BakeUnitFrame_cpp
 
 bool IsValidBakeUnitHeader(const BakeUnitFileHeader& header) noexcept {
+    using namespace BakeUnitFrame_cpp;
     const BakeTexelRect& rect = header.unit.rect;
     if (static_cast<uint32>(header.backend) > static_cast<uint32>(BakeBackendKind::Gpu) ||
         rect.width == 0 || rect.height == 0 || header.targetSamples == 0) {
@@ -74,6 +80,11 @@ bool IsValidBakeUnitHeader(const BakeUnitFileHeader& header) noexcept {
     case BakeWorkUnitKind::StaticShadow:
         return isAllocationOnly && rect.x == 0 && rect.y == 0 && rect.width == rect.height &&
                rect.width <= BakeMaxShadowResolution && header.hemispheres == 1;
+    case BakeWorkUnitKind::ShadowDepthMap:
+        return header.unit.allocation == BakeNoIndex && header.unit.light != BakeNoIndex &&
+               rect.x == 0 && rect.y == 0 && IsDepthMapSide(rect.width) &&
+               IsDepthMapSide(rect.height) && rect.TexelCount() <= BakeMaxDepthMapTexels &&
+               header.hemispheres == 1 && header.targetSamples == 1;
     }
 
     return false;
@@ -112,7 +123,7 @@ Result<BakeUnitPreamble> ReadBakeUnitPreamble(Span<const uint8> file) noexcept {
     out.packedBytes = reader.U64();
     // enum으로 바꾸면 잘리므로 먼저 본다.
     if (reader.Failed() || backend > static_cast<uint32>(BakeBackendKind::Gpu) ||
-        kind > static_cast<uint32>(BakeWorkUnitKind::StaticShadow)) {
+        kind > static_cast<uint32>(BakeWorkUnitKind::ShadowDepthMap)) {
         return Result<BakeUnitPreamble>::Failure(ErrorCode::CorruptData);
     }
 

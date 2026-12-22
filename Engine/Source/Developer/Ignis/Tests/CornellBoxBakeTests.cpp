@@ -117,6 +117,8 @@ TEST(CornellBoxBake_StationaryLightHasShadows) {
     REQUIRE(scene.lights.Size() == 1);
     REQUIRE(scene.shadowChannels.Size() == 1);
     CHECK(scene.shadowChannels[0] == 0);
+    REQUIRE(bake.DepthMaps().Size() == 1);
+    CHECK(bake.DepthMaps()[0].data.unit.light == 0);
     for (const ignis::BakeShadowUnitFile& file : bake.Shadows()) {
         REQUIRE(file.data.lights.Size() == 1);
         CHECK(file.data.lights[0].channel == 0);

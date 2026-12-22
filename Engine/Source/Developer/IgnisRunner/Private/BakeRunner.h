@@ -7,7 +7,6 @@
 #include <IgnisCore/Backend/BakeBackend.h>
 #include <IgnisCore/Backend/BakeBudgetAllocator.h>
 #include <IgnisCore/Backend/BakeMemoryBudget.h>
-#include <IgnisCore/Backend/BakeShadowUnitData.h>
 #include <IgnisCore/Backend/BakeUnitData.h>
 #include <IgnisCore/Backend/BakeWorkSplitter.h>
 #include <IgnisCore/Backend/BakeWorkUnit.h>
@@ -56,11 +55,16 @@ private:
     ErrorCode ComputePending() noexcept;
     ErrorCode ComputeLightmaps(Span<const uint32> units) noexcept;
     ErrorCode ComputeShadow(uint32 unit) noexcept;
+    ErrorCode ComputeDepthMap(uint32 unit) noexcept;
+    // 진행률에 쓰는 단위 하나의 일이다.
+    uint64 WorkOf(const BakeWorkUnit& unit) const noexcept;
     ErrorCode ComputeBatch(Span<const uint32> batch) noexcept;
     ErrorCode PrepareTiles(Span<const uint32> batch) noexcept;
     ErrorCode AccumulateBatch(Array<Optional<BakeUnitData>>& data) noexcept;
     ErrorCode WriteUnit(const BakeUnitData& data) noexcept;
-    ErrorCode WriteShadow(const BakeShadowUnitData& data) noexcept;
+    // 그림자·깊이 맵 단위 하나를 쓰고 끝낸다. hash는 bytes를 만든 결과다.
+    ErrorCode FinishWhole(uint32 unit, const Result<ContentHash>& hash,
+                          Span<const uint8> bytes) noexcept;
     // 단위 파일을 쓰고 해시와 표본 수를 적는다.
     ErrorCode StoreUnit(uint32 unit, const ContentHash& hash, const BakeSampleTotals& totals,
                         Span<const uint8> bytes) noexcept;

@@ -10,6 +10,8 @@ enum class BakeWorkUnitKind : uint8 {
     Lightmap = 0,
     // 할당 하나가 받는 Stationary 광원의 정적 그림자다.
     StaticShadow = 1,
+    // Stationary 광원 하나의 정적 그림자 깊이 맵이다.
+    ShadowDepthMap = 2,
 };
 
 } // namespace rocks::ignis
