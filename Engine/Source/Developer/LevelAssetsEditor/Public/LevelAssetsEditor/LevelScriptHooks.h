@@ -60,7 +60,8 @@ public:
     virtual ~LevelScriptClassKeySource() = default;
 
     // type이 Sparks 클래스면 그 클래스를 정의한 모듈과 import 닫힘의 (경로, contentHash)를 경로
-    // 순으로 writer에 쓰고 true, 아니면 false다(writer는 형마다 새것 — 거짓이면 쓴 byte는 버린다).
+    // 순으로, 모듈마다 에셋 리터럴이 가리키는 AssetId와 함께 writer에 쓰고 true, 아니면
+    // false다(writer는 형마다 새것 — 거짓이면 쓴 byte는 버린다).
     // 오류는 키 유도 실패다.
     virtual Result<bool> WriteClassKey(NuggetKeyWriter& writer, TypeId type) const noexcept = 0;
 };

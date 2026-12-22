@@ -3,6 +3,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Engine/Engine.h>
 #include <Platform/Fatal.h>
+#include <Platform/Thread.h>
 #include <RenderBase/RenderLane.h>
 #include <Meta/LaneTransfer.h>
 #include <ReflectionTestFixtures/ArrayFixture.generated.h>
@@ -618,6 +619,77 @@ TEST(RenderLane_OnlyRegisteredTypesCrossTheLane) {
 TEST(RenderLane_EngineShutdownOrderClosesInFlightFramesAndRetires) {
     EngineShutdownScenario(RenderLaneMode::Inline);
     EngineShutdownScenario(RenderLaneMode::Thread);
+}
+
+namespace {
+
+// lane에 지금까지 게시한 작업이 target개가 될 때까지 기다린다(종료하는 게임 lane이 마커를 더
+// 게시한다 — 시간이 아니라 게시 수로 정해진다).
+void WaitPostedTasks(const RenderLane& lane, uint64 target) noexcept {
+    while (lane.Stats().tasksPosted < target) {
+        platform::YieldThread();
+    }
+}
+
+// 뒤에 선 Retire 작업을 붙든다: 이 작업과 그 Retire 말고 하나가 더 게시될 때까지 lane을 세운다.
+void HoldLane(RenderLaneContext& context, OrderMark& mark) noexcept {
+    (void)mark;
+    constexpr uint64 HeldTasks = 3;
+    WaitPostedTasks(context.Lane(), context.Lane().Stats().tasksCompleted + HeldTasks);
+}
+
+// 게임 lane이 종료 작업 뒤에 마커를 게시한 다음에야 handle을 Retire하는 처리기다.
+class LateRetireProcessor final : public RenderLaneProcessor {
+public:
+    Result<void> OnLaneStart(RenderLaneContext& context) noexcept override {
+        (void)context;
+        return Result<void>::Success();
+    }
+
+    void OnLaneStop(RenderLaneContext& context) noexcept override {
+        // 실행 중인 이 작업 말고 하나가 더 게시되었다 — 게임 lane의 마커다.
+        constexpr uint64 StopAndMarker = 2;
+        RenderLane& lane = context.Lane();
+        WaitPostedTasks(lane, lane.Stats().tasksCompleted + StopAndMarker);
+        held = lane.PostResource(OrderMark{}, &HoldLane).IsOk();
+        retired = lane.Retire(handle).IsOk();
+    }
+
+    RenderHandle handle;
+    bool held = false;
+    bool retired = false;
+};
+
+} // namespace
+
+// 종료 작업(OnLaneStop)이 lane 안에서 게시한 Retire는 게임 lane이 앞서 게시한 마커보다 뒤에 선다.
+// Shutdown은 그 Retire까지 끝내고 남은 handle이 없다고 답해야 한다.
+TEST(RenderLane_ShutdownWaitsForRetiresPostedByLaneStop) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    LateRetireProcessor processor;
+    RenderLane lane(allocator, device);
+    RenderLaneConfig config;
+    config.mode = RenderLaneMode::Thread;
+    config.processor = &processor;
+    config.hangTimeoutMs = 0;
+    REQUIRE(lane.Start(config));
+    auto reserved = lane.ReserveHandle(RenderResourceKind::Texture);
+    REQUIRE(reserved);
+    processor.handle = reserved.Value();
+    const uint8 pixels[16] = {};
+    auto blob = RenderBlob::TryCopy(allocator, Span<const uint8>(pixels, sizeof(pixels)));
+    REQUIRE(blob);
+    REQUIRE(lane.PostResource(TextureUpload{processor.handle, 2, Move(blob.Value())},
+                              &CreateTextureOnLane));
+
+    CHECK(lane.Shutdown());
+    CHECK(processor.held && processor.retired);
+    const RenderLaneStats stats = lane.Stats();
+    CHECK(stats.liveHandles == 0);
+    CHECK(stats.retiresCompleted == 1);
+    CHECK(stats.retiresPending == 0);
+    CHECK(lane.Handles().Count() == 0);
 }
 
 TEST(RenderLane_ResizeDuringOwnershipTransferRunsAsSurfaceTask) {

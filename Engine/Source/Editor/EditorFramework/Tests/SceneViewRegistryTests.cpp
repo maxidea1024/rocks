@@ -476,4 +476,116 @@ TEST(EditorFramework_SceneViewRegistryContentCutWithoutQuery) {
     registry.NotifyDrawn();
 }
 
+namespace {
+
+// picking 요청을 내고 결과를 받는 공급자다(Docs/Design/RocksStrata 42.9절 3).
+class PickingProvider final : public SceneViewProvider {
+public:
+    bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept override {
+        view.id = id;
+        return true;
+    }
+
+    void OnSceneViewDrawn() noexcept override {
+    }
+
+    void OnSceneChanged() noexcept override {
+    }
+
+    Result<void> CollectEditorPicks(const render::ViewDesc&,
+                                    Array<render::EditorPickRequest>& out) noexcept override {
+        for (uint32 index = 0; index < requests; ++index) {
+            render::EditorPickRequest request;
+            request.request = 100 + index;
+            if (auto pushed = out.TryPushBack(request); !pushed) {
+                return pushed;
+            }
+        }
+
+        return failure == ErrorCode::None ? Result<void>::Success()
+                                          : Result<void>::Failure(failure);
+    }
+
+    void OnEditorPickResult(const render::EditorPickResult& result) noexcept override {
+        ++results;
+        lastRequest = result.request;
+    }
+
+    void OnEditorPickResultLost() noexcept override {
+        ++lost;
+    }
+
+    uint32 requests = 0;
+    ErrorCode failure = ErrorCode::None;
+    uint32 results = 0;
+    uint64 lastRequest = 0;
+    uint32 lost = 0;
+};
+
+} // namespace
+
+// 등록부 picking 길이다(42.9절 3): 이번 프레임에 채운 view만 묻고 요청의 view 칸을 채움, 공급자
+// 오류면 그 view가 더한 요청을 되돌림, 결과는 view 슬롯의 공급자로·지난 generation과 풀린 등록은
+// 버림.
+TEST(EditorFramework_SceneViewRegistryPicks) {
+    WorldPair worlds;
+    REQUIRE(worlds.ok);
+    SystemAllocator allocator;
+    SceneViewRegistry registry(allocator);
+    PickingProvider provider;
+    provider.requests = 2;
+    auto token = registry.Add(*worlds.a, provider);
+    REQUIRE(token);
+
+    Array<render::EditorPickRequest> picks(allocator);
+    render::ViewDesc stray;
+    stray.id = render::ViewId{token.Value().Slot()};
+    // 아직 채우지 않은 view는 모른다.
+    CHECK(registry.CollectPicks(stray, picks).Error() == ErrorCode::NotFound);
+    CHECK(picks.IsEmpty());
+
+    render::ViewDesc views[ViewSlots];
+    REQUIRE(registry.FillViews(*worlds.a, Span<render::ViewDesc>(views, ViewSlots)) == 1);
+    // 앞에 있던 요청은 건드리지 않는다.
+    render::EditorPickRequest earlier;
+    earlier.request = 7;
+    REQUIRE(picks.TryPushBack(earlier));
+    REQUIRE(registry.CollectPicks(views[0], picks));
+    REQUIRE(picks.Size() == 3);
+    CHECK(picks[0].view.IsNull());
+    CHECK(picks[1].view == views[0].id);
+    CHECK(picks[2].view == views[0].id);
+    CHECK(picks[2].request == 101);
+
+    // 공급자 오류면 그 view가 더한 요청은 빠진다.
+    provider.failure = ErrorCode::OutOfMemory;
+    CHECK(registry.CollectPicks(views[0], picks).Error() == ErrorCode::OutOfMemory);
+    CHECK(picks.Size() == 3);
+    // 장면 id를 적은 적 없는 장면의 picking 프레임은 모른다(렌더 장면이 없는 시험 World).
+    CHECK(registry.NotePickFrame(render::RenderSceneId{}, 1).Error() == ErrorCode::NotFound);
+    registry.NotifyDrawn();
+
+    // 결과는 view 슬롯의 공급자로 간다.
+    render::EditorPickResult result(allocator);
+    result.request = 101;
+    result.view = views[0].id;
+    registry.DeliverPickResult(result);
+    CHECK(provider.results == 1);
+    CHECK(provider.lastRequest == 101);
+
+    // 잃은 결과는 모든 공급자가 안다.
+    registry.NotifyPickResultLost();
+    CHECK(provider.lost == 1);
+
+    // generation이 다른 슬롯·풀린 등록의 결과는 버린다.
+    result.view =
+        render::ViewId{SlotHandle{views[0].id.slot.index, views[0].id.slot.generation + 1}};
+    registry.DeliverPickResult(result);
+    CHECK(provider.results == 1);
+    result.view = views[0].id;
+    token.Value().Reset();
+    registry.DeliverPickResult(result);
+    CHECK(provider.results == 1);
+}
+
 } // namespace scene_view_registry_tests_file
