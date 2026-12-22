@@ -366,4 +366,67 @@ TEST(MaterialIr_ModuleDeadValuesAndHash) {
     CHECK(BuildIrModule(builder, outside, module).Error() == ErrorCode::InvalidArgument);
 }
 
+// SVT 연산 넷은 정해진 형만 받는다(6.14절 4항). TextureSample은 SVT를 받지 않는다.
+TEST(MaterialIr_SparseVolumeOperandRules) {
+    SystemAllocator allocator;
+    IrBuilder builder(allocator);
+    IrTexture volumeTexture;
+    volumeTexture.id = Guid{0x53, 1};
+    volumeTexture.kind = IrTextureKind::SparseVolumeTexture;
+    volumeTexture.defaultAsset = volumeTexture.id;
+    IrTexture flatTexture;
+    flatTexture.id = Guid{0x53, 2};
+    flatTexture.kind = IrTextureKind::Texture3D;
+    flatTexture.defaultAsset = flatTexture.id;
+    auto volume = builder.Texture(volumeTexture, 0);
+    auto flat = builder.Texture(flatTexture, 0);
+    REQUIRE(volume);
+    REQUIRE(flat);
+    const float zeros[MaxIrComponents] = {};
+    auto one = builder.FloatConstant(Span<const float>(zeros, 1));
+    auto three = builder.FloatConstant(Span<const float>(zeros, 3));
+    auto four = builder.FloatConstant(Span<const float>(zeros, 4));
+    REQUIRE(one);
+    REQUIRE(three);
+    REQUIRE(four);
+    const IrValueId v = volume.Value();
+    const IrValueId x1 = one.Value();
+    const IrValueId x3 = three.Value();
+    const IrValueId x4 = four.Value();
+    // Clamp·Wrap·Mirror 뒤에는 없는 모드 값이다.
+    constexpr uint32 InvalidMode = IrAddressModeMask;
+
+    auto level = builder.SparseVolumeMipLevel(v, x3, x3, x4);
+    REQUIRE(level);
+    CHECK(builder.Value(level.Value()).type == IrFloat(1));
+    CHECK(builder.SparseVolumeMipLevel(flat.Value(), x3, x3, x4).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(builder.SparseVolumeMipLevel(v, x1, x3, x4).Error() == ErrorCode::InvalidArgument);
+    CHECK(builder.SparseVolumeMipLevel(v, x3, x3, x3).Error() == ErrorCode::InvalidArgument);
+
+    auto page = builder.SparseVolumePageTable(v, x3, x1, IrAddressModeMirror, false);
+    auto second = builder.SparseVolumePageTable(v, x3, x1, IrAddressModeMirror, true);
+    REQUIRE(page);
+    REQUIRE(second);
+    CHECK(page.Value() != second.Value());
+    CHECK(builder.Value(page.Value()).type == IrFloat(3));
+    CHECK(builder.SparseVolumePageTable(v, x4, x1, 0, false).Error() == ErrorCode::InvalidArgument);
+    CHECK(builder.SparseVolumePageTable(v, x3, x3, 0, false).Error() == ErrorCode::InvalidArgument);
+    CHECK(builder.SparseVolumePageTable(v, x3, x1, InvalidMode, false).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(builder.SparseVolumePageTable(v, x3, x1, 1u << (3 * IrAddressModeBits), false).Error() ==
+          ErrorCode::InvalidArgument);
+
+    auto data = builder.SparseVolumeTileData(v, page.Value(), 1, false);
+    REQUIRE(data);
+    CHECK(builder.Value(data.Value()).type == IrFloat(4));
+    CHECK(builder.SparseVolumeTileData(v, page.Value(), IrSparseVolumeAttributes, false).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(builder.SparseVolumeTileData(v, x1, 0, false).Error() == ErrorCode::InvalidArgument);
+
+    CHECK(builder.SparseVolumeCombine(data.Value(), x4, x1).IsOk());
+    CHECK(builder.SparseVolumeCombine(data.Value(), x3, x1).Error() == ErrorCode::InvalidArgument);
+    CHECK(builder.SparseVolumeCombine(data.Value(), x4, x4).Error() == ErrorCode::InvalidArgument);
+}
+
 } // namespace material_ir_tests_file

@@ -751,6 +751,7 @@ private:
                                                  &sources_};
         input.layers = Layers();
         input.overridesLayers = OverridesLayers();
+        input.sparseVolumeTextures = sources_.SparseVolumeTextures();
         material::MaterialTranslation translation(allocator_);
         if (auto translated = material::TranslateMaterial(allocator_, input, translation);
             !translated) {
@@ -969,13 +970,18 @@ private:
                 textureAsset = table.DefaultTexture(parameter);
             }
 
+            // 번호 공간은 slot 종류가 정한다(SVT는 SVT 표 — 6.14절 8항).
+            const bool sparseVolume = slot.kind == material::IrTextureKind::SparseVolumeTexture;
             const uint32 texture =
-                ReferenceIndex(tables_.textures, textureAsset, LinkTable::Textures);
+                sparseVolume ? ReferenceIndex(tables_.sparseVolumeTextures, textureAsset,
+                                              LinkTable::SparseVolumeTextures)
+                             : ReferenceIndex(tables_.textures, textureAsset, LinkTable::Textures);
             if (texture == material::NoMaterialReference) {
                 Log::Error(LogMaterialCook,
                            "Material {Asset}: texture {Texture} of slot {Slot} is not in the "
-                           "material's referenced textures",
-                           assetId_, textureAsset, slot.id);
+                           "material's referenced {Table}",
+                           assetId_, textureAsset, slot.id,
+                           sparseVolume ? "sparse volume textures" : "textures");
                 return Result<uint32>::Failure(ErrorCode::InvalidArgument);
             }
 
