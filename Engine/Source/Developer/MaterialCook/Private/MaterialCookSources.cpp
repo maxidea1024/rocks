@@ -30,6 +30,7 @@
 #include <Material/MaterialAggregate.h>
 #include <Material/MaterialAggregateAttribute.generated.h>
 #include <MaterialCook/MaterialCookSources.h>
+#include <MaterialCook/MaterialTextureKind.h>
 #include <NodeGraph/GraphClone.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
@@ -139,25 +140,6 @@ Result<AssetId> AssetOfObject(const MaterialCookGatherContext& context,
     }
 
     return Result<AssetId>::Success(pointer.Value()->Id());
-}
-
-// 텍스처 종류다(UE 텍스처 클래스 — 2D 파생(atlas)도 2D).
-bool TextureKindOf(const TypeLease& type, material::IrTextureKind& out) noexcept {
-    if (type.IsA(TypeIdOf<Texture2D>())) {
-        out = material::IrTextureKind::Texture2D;
-    } else if (type.IsA(TypeIdOf<TextureCube>())) {
-        out = material::IrTextureKind::TextureCube;
-    } else if (type.IsA(TypeIdOf<Texture2DArray>())) {
-        out = material::IrTextureKind::Texture2DArray;
-    } else if (type.IsA(TypeIdOf<TextureCubeArray>())) {
-        out = material::IrTextureKind::TextureCubeArray;
-    } else if (type.IsA(TypeIdOf<VolumeTexture>())) {
-        out = material::IrTextureKind::Texture3D;
-    } else {
-        return false;
-    }
-
-    return true;
 }
 
 } // namespace
@@ -917,7 +899,7 @@ Result<void> MaterialCookSources::AddTexture(const MaterialCookGatherContext& co
 
     material::MaterialTextureFacts facts;
     facts.asset = asset;
-    if (!TextureKindOf(type.Value(), facts.kind)) {
+    if (!MaterialTextureKindOf(type.Value(), facts.kind)) {
         return Result<void>::Success();
     }
 

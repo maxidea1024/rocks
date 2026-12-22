@@ -82,7 +82,6 @@ bool CookIsCube(TextureDimension dimension) noexcept {
 struct CookTextureFacts {
     TextureSource source;
     TextureGroup lodGroup = TextureGroup::World;
-    TextureFilter filter = TextureFilter::Default;
     TextureMipLoadOptions mipLoadOptions = TextureMipLoadOptions::Default;
     TextureAvailability availability = TextureAvailability::GPU;
     bool neverStream = false;
@@ -714,6 +713,28 @@ TextureSamplerFilter TextureCookSamplerFilter(TextureFilter filter,
                      : TextureSamplerFilter::AnisotropicPoint;
 }
 
+TextureSamplerSettings TextureCookSampler(const Texture& texture, TextureDimension dimension,
+                                          const TextureLodGroup& group) noexcept {
+    TextureSamplerSettings sampler;
+    CookSamplerAddress(texture, dimension, sampler);
+    sampler.filter = TextureCookSamplerFilter(texture.filter, group);
+    // 음수 maxAniso는 프로파일 검증이 거른다(0 = 전역 값).
+    sampler.maxAniso = group.maxAniso > 0 ? static_cast<uint32>(group.maxAniso) : 0u;
+    return sampler;
+}
+
+TextureMipLoadOptions TextureEffectiveMipLoad(TextureMipLoadOptions option,
+                                              const TextureLodGroup& group) noexcept {
+    return option == TextureMipLoadOptions::Default ? group.mipLoadOptions : option;
+}
+
+bool TextureKeepsOnlyFirstMip(TextureMipLoadOptions effective, TextureDimension dimension,
+                              uint32 topX, uint32 topY, uint32 numMips) noexcept {
+    return effective == TextureMipLoadOptions::OnlyFirstMip &&
+           dimension == TextureDimension::Texture2D && numMips > 1 && CookIsPowerOfTwo(topX) &&
+           CookIsPowerOfTwo(topY);
+}
+
 Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
     Allocator& allocator = *context.allocator;
     ObjectRegistry& registry = *context.registry;
@@ -763,19 +784,15 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
         const Texture& texture = *value.Value();
         facts.source = texture.source;
         facts.lodGroup = texture.lodGroup;
-        facts.filter = texture.filter;
         facts.mipLoadOptions = texture.mipLoadOptions;
         facts.availability = texture.availability;
         facts.neverStream = texture.neverStream != 0;
         facts.numCinematicMipLevels = texture.numCinematicMipLevels;
         facts.compressionCacheId = texture.compressionCacheId;
         facts.composite = prepared.composite;
-        CookSamplerAddress(texture, dimension, facts.sampler);
+        facts.sampler = TextureCookSampler(texture, dimension, group);
     }
 
-    facts.sampler.filter = TextureCookSamplerFilter(facts.filter, group);
-    // 음수 maxAniso는 프로파일 검증이 거른다(0 = 전역 값).
-    facts.sampler.maxAniso = group.maxAniso > 0 ? static_cast<uint32>(group.maxAniso) : 0u;
     if (facts.source.bulk.IsEmpty() || facts.source.bulk.rawBytes == 0) {
         return CookFail(context, AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument);
     }
@@ -978,22 +995,20 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
         }
     }
 
-    const TextureMipLoadOptions mipLoad = facts.mipLoadOptions == TextureMipLoadOptions::Default
-                                              ? group.mipLoadOptions
-                                              : facts.mipLoadOptions;
+    const TextureMipLoadOptions mipLoad = TextureEffectiveMipLoad(facts.mipLoadOptions, group);
     // OnlyFirstMip(12.5.1절 7 SC2 — UE Texture2D.cpp 776–806이 로드 때 하는 일): 2의 거듭제곱인
     // Texture2D는 쿠킹 사슬의 mip 하나(CookOnlyFirstMipIndex)만 남긴다. 2의 거듭제곱이 아니면
     // 그대로 두고 경고다(UE TextureDerivedData.cpp 2984–2996). 다른 클래스는 효과가 없다.
     Span<const TextureCookMip> kept = mips;
-    if (mipLoad == TextureMipLoadOptions::OnlyFirstMip &&
-        dimension == TextureDimension::Texture2D && mips.Size() > 1) {
-        if (CookIsPowerOfTwo(mips[0].sizeX) && CookIsPowerOfTwo(mips[0].sizeY)) {
-            const uint32 index = CookOnlyFirstMipIndex(
-                mips[0].sizeX, mips[0].sizeY, static_cast<uint32>(mips.Size()),
-                facts.numCinematicMipLevels, group, output.info.pixelFormat);
-            kept = mips.Slice(index, 1);
-        } else if (auto warned = CookWarn(context, AssetDiagnosticCode::OnlyFirstMipIgnored, 0);
-                   !warned) {
+    if (TextureKeepsOnlyFirstMip(mipLoad, dimension, mips[0].sizeX, mips[0].sizeY,
+                                 static_cast<uint32>(mips.Size()))) {
+        const uint32 index =
+            CookOnlyFirstMipIndex(mips[0].sizeX, mips[0].sizeY, static_cast<uint32>(mips.Size()),
+                                  facts.numCinematicMipLevels, group, output.info.pixelFormat);
+        kept = mips.Slice(index, 1);
+    } else if (mipLoad == TextureMipLoadOptions::OnlyFirstMip &&
+               dimension == TextureDimension::Texture2D && mips.Size() > 1) {
+        if (auto warned = CookWarn(context, AssetDiagnosticCode::OnlyFirstMipIgnored, 0); !warned) {
             return warned;
         }
     }
