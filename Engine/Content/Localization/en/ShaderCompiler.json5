@@ -3,6 +3,7 @@
   "format": 1,
   "culture": "en",
   "domain": "ShaderCompiler",
+  "use": "tools",
   "texts": {
     "ShaderCompiler.Progress.Compiling": {
       "source": "Compiling shaders"

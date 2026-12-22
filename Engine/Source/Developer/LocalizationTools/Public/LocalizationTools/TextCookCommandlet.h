@@ -11,11 +11,14 @@
 // 등록하고, 시험은 프로세스 안에서 부른다.
 //
 // 사용법: text-cook --out=<폴더> [--root=<저장소 폴더>] [--project=<프로젝트 폴더>]
-//                   [--cultures=<태그>,<태그>…] [--domains=<이름>,<이름>…]
+//                   [--cultures=<태그>,<태그>…] [--domains=<이름>,<이름>…] [--tool-texts]
 //   --out             출력 폴더(없으면 만든다).
 //   --root·--project  text-check와 같다.
 //   --cultures        쿠킹할 언어(정규화한 태그, en·pseudo 아님). 없으면 모든 루트의 언어 폴더다.
-//   --domains         넣을 domain(번역 파일 이름). 없으면 모든 domain이다.
+//   --domains         넣을 domain(번역 파일 이름). 없으면 모든 domain이다. 도구 모듈의 domain은
+//                     `--tool-texts`와 함께 주어야 문구가 들어간다.
+//   --tool-texts      도구 모듈(Developer·Editor·Programs)의 문구도 넣는다. 없으면 게임 문구만이다
+//                     (7.6절 "LZ5b2b 구현 규칙").
 //
 // 출력: 진단은 표준 오류에 `<경로>:<행>:<열>: error|warning: <메시지>`, 쓴 파일과 지운 파일은
 // 표준 출력에 한 줄씩(`wrote <경로>`·`removed <경로>`), 디렉터리 동기화를 확인하지 못한 파일은
