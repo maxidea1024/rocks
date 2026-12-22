@@ -1,6 +1,8 @@
 #include "ViewModelTestSupport.h"
 #include "WarningCapture.h"
 #include <TestSupport/Test.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiWidget/Controls/ImageWidget.generated.h>
 #include <UiWidget/ViewModel/WidgetViewModels.generated.h>
 #include <UiWidgetTestFixtures/UiWidgetTestFixtures.module.generated.h>
@@ -19,6 +21,7 @@ using ui_widget_fixture::ViewModelFixtureStats;
 
 // 결합·정의 id의 low 시작이다.
 constexpr uint64 ViewModelVectorIdBase = 601;
+constexpr Vec2 ViewModelVectorArea{200, 200};
 constexpr LinearColor ViewModelVectorRed{0.8f, 0.1f, 0.2f, 1.0f};
 constexpr LinearColor ViewModelVectorGreen{0.1f, 0.7f, 0.3f, 0.5f};
 constexpr LinearColor ViewModelVectorBlue{0.2f, 0.3f, 0.9f, 0.25f};
@@ -133,10 +136,65 @@ ViewModelVectorBorder ViewModelVectorReadBorder(ViewModelBench& bench,
     return read;
 }
 
+// 인스턴스의 지연 결합을 지금 실행하고 그 수를 준다.
+usize ViewModelVectorFlush(ViewModelBench& bench, ObjectHandle owner) noexcept {
+    ObjectHandle extension{};
+    {
+        auto screen = bench.objects.Resolve<UserWidget>(bench.access, owner);
+        if (!screen) {
+            return IndexNone;
+        }
+
+        extension = screen.Value().Get().Value()->FindExtension(
+            bench.objects, GeneratedType<WidgetViewModels>::Id());
+    }
+
+    auto models = bench.objects.ResolveForWrite<WidgetViewModels>(bench.access, extension);
+    return models ? models.Value().Get().Value()->FlushDelayed(bench.objects) : IndexNone;
+}
+
+// 인스턴스 owner에 이름 name의 ViewModel을 넣는다(빌림은 안에서 끝난다).
+bool ViewModelVectorSetModel(ViewModelBench& bench, ObjectHandle owner, StringView name,
+                             ObjectHandle model) noexcept {
+    auto screen = bench.objects.ResolveForWrite<UserWidget>(bench.access, owner);
+    return screen && static_cast<bool>(
+                         screen.Value().Get().Value()->SetViewModel(bench.objects, name, model));
+}
+
+// 인스턴스 owner의 Element다. 받은 쪽이 ViewModelVectorRelease 뒤까지 쥔다(트리는 약하게만 쥔다).
+SharedPtr<Element> ViewModelVectorTake(ViewModelBench& bench, ObjectHandle owner) noexcept {
+    auto screen = bench.objects.ResolveForWrite<UserWidget>(bench.access, owner);
+    if (!screen) {
+        return {};
+    }
+
+    auto taken = screen.Value().Get().Value()->TakeElement(bench.objects);
+    return taken ? Move(taken.Value()) : SharedPtr<Element>{};
+}
+
+ObjectHandle ViewModelVectorFind(ViewModelBench& bench, ObjectHandle owner,
+                                 StringView name) noexcept {
+    auto screen = bench.objects.Resolve<UserWidget>(bench.access, owner);
+    return screen ? ViewModelFind(bench, *screen.Value().Get().Value(), name) : ObjectHandle{};
+}
+
+usize ViewModelVectorActive(ViewModelBench& bench, ObjectHandle owner) noexcept {
+    auto screen = bench.objects.ResolveForWrite<UserWidget>(bench.access, owner);
+    return screen ? ViewModelActive(bench, *screen.Value().Get().Value()) : IndexNone;
+}
+
+void ViewModelVectorRelease(ViewModelBench& bench, ObjectHandle owner) noexcept {
+    auto screen = bench.objects.ResolveForWrite<UserWidget>(bench.access, owner);
+    if (screen) {
+        screen.Value().Get().Value()->ReleaseElements();
+    }
+}
+
 } // namespace
 
 // 경로 결합(player.stats → tone)이 이미지 색을 바꾼다: 첫 실행, 통지 즉시, 끝 객체 교체(옛 객체의
-// 통지는 무시), 빈 끝은 그대로, 다시 채우면 새 값.
+// 통지는 무시), 빈 끝은 그대로, 다시 채우면 새 값. 같은 경로의 지연 결합(margin → 테두리 여백)은 끝
+// 객체를 바꿔도 지연 실행 때 새 값이 된다.
 TEST(UiWidget_ViewModelColorFollowsPath) {
     SystemAllocator allocator;
     ViewModelBench bench(allocator);
@@ -144,10 +202,18 @@ TEST(UiWidget_ViewModelColorFollowsPath) {
     test::WarningCapture warnings;
     REQUIRE(warnings.started);
     const ObjectHandle asset = ViewModelMakeAsset(bench);
+    const ObjectHandle frame =
+        ViewModelConstruct(bench, asset, GeneratedType<BorderWidget>::Id(), "frame", true);
     const ObjectHandle swatch =
-        ViewModelConstruct(bench, asset, GeneratedType<ImageWidget>::Id(), "swatch", true);
+        ViewModelConstruct(bench, asset, GeneratedType<ImageWidget>::Id(), "swatch", false);
     const ObjectHandle data = ViewModelData(bench, asset);
-    REQUIRE(!swatch.IsNull() && !data.IsNull());
+    REQUIRE(!frame.IsNull() && !swatch.IsNull() && !data.IsNull());
+    {
+        auto border = bench.objects.ResolveForWrite<BorderWidget>(bench.access, frame);
+        REQUIRE(border);
+        REQUIRE(border.Value().Get().Value()->SetContent(bench.objects, swatch));
+    }
+
     REQUIRE(ViewModelDefine<ViewModelFixturePlayer>(
         bench, data, ViewModelTestId(ViewModelVectorIdBase), "Player", ViewModelCreation::Manual));
     ViewModelBinding binding{.id = ViewModelTestId(ViewModelVectorIdBase + 1),
@@ -157,6 +223,12 @@ TEST(UiWidget_ViewModelColorFollowsPath) {
                              .targetField = ViewModelField(bench, swatch, "tint")};
     binding.sourcePath[0] =
         ViewModelVectorField(bench, GeneratedType<ViewModelFixturePlayer>::Id(), "stats");
+    REQUIRE(ViewModelBind(bench, data, binding));
+    binding.id = ViewModelTestId(ViewModelVectorIdBase + 2);
+    binding.sourceField = ViewModelVectorStatsField(bench, "margin");
+    binding.widget = ViewModelStableId(bench, frame);
+    binding.targetField = ViewModelField(bench, frame, "padding");
+    binding.execution = ViewModelExecution::Delayed;
     REQUIRE(ViewModelBind(bench, data, binding));
     auto compiled = ViewModelCompile(bench, asset, allocator);
     REQUIRE(compiled);
@@ -169,18 +241,19 @@ TEST(UiWidget_ViewModelColorFollowsPath) {
     REQUIRE(player && !first.IsNull() && !second.IsNull());
     const ObjectHandle model = player.Value().Handle();
     REQUIRE(ViewModelVectorSetStats(bench, model, first));
+    constexpr Vec4 Margin{4, 3, 2, 1};
+    REQUIRE(ViewModelVectorSetMargin(bench, second, Margin));
 
     auto instance = compiled.Value().Instantiate(bench.objects, {}, "ColorScreen");
     REQUIRE(instance);
-    ObjectHandle image{};
-    {
-        auto screen =
-            bench.objects.ResolveForWrite<UserWidget>(bench.access, instance.Value().Handle());
-        REQUIRE(screen);
-        REQUIRE(screen.Value().Get().Value()->SetViewModel(bench.objects, "Player", model));
-        REQUIRE(screen.Value().Get().Value()->TakeElement(bench.objects));
-        image = ViewModelFind(bench, *screen.Value().Get().Value(), "swatch");
-    }
+    const ObjectHandle owner = instance.Value().Handle();
+    REQUIRE(ViewModelVectorSetModel(bench, owner, "Player", model));
+    const SharedPtr<Element> element = ViewModelVectorTake(bench, owner);
+    REQUIRE(element);
+    const ObjectHandle image = ViewModelVectorFind(bench, owner, "swatch");
+    const ObjectHandle border = ViewModelVectorFind(bench, owner, "frame");
+    // 결합마다 단계 구독 하나와 끝 구독 하나다.
+    CHECK(ViewModelVectorActive(bench, owner) == 4);
 
     CHECK(ViewModelVectorTint(bench, image) == ViewModelVectorRed);
     REQUIRE(ViewModelVectorSetTone(bench, first, ViewModelVectorBlue));
@@ -188,6 +261,9 @@ TEST(UiWidget_ViewModelColorFollowsPath) {
 
     REQUIRE(ViewModelVectorSetStats(bench, model, second));
     CHECK(ViewModelVectorTint(bench, image) == ViewModelVectorGreen);
+    CHECK(ViewModelVectorReadBorder(bench, border).padding == Vec4{});
+    CHECK(ViewModelVectorFlush(bench, owner) == 1);
+    CHECK(ViewModelVectorReadBorder(bench, border).padding == Margin);
     REQUIRE(ViewModelVectorSetTone(bench, first, ViewModelVectorRed));
     CHECK(ViewModelVectorTint(bench, image) == ViewModelVectorGreen);
 
@@ -195,12 +271,9 @@ TEST(UiWidget_ViewModelColorFollowsPath) {
     CHECK(ViewModelVectorTint(bench, image) == ViewModelVectorGreen);
     REQUIRE(ViewModelVectorSetStats(bench, model, first));
     CHECK(ViewModelVectorTint(bench, image) == ViewModelVectorRed);
+    ViewModelVectorRelease(bench, owner);
+    CHECK(ViewModelVectorActive(bench, owner) == 0);
     CHECK(warnings.UiWarnings() == 0);
-
-    auto screen =
-        bench.objects.ResolveForWrite<UserWidget>(bench.access, instance.Value().Handle());
-    REQUIRE(screen);
-    screen.Value().Get().Value()->ReleaseElements();
 }
 
 // 정의 필드에 바로 거는 결합 둘(색은 지연, 여백은 즉시)이다. 지연은 FlushDelayed에서 그때 값으로 한
@@ -241,18 +314,11 @@ TEST(UiWidget_ViewModelVectorDelayedAndMargin) {
     REQUIRE(!first.IsNull() && !second.IsNull());
     auto instance = compiled.Value().Instantiate(bench.objects, {}, "MarginScreen");
     REQUIRE(instance);
-    ObjectHandle border{};
-    ObjectHandle extension{};
-    {
-        auto screen =
-            bench.objects.ResolveForWrite<UserWidget>(bench.access, instance.Value().Handle());
-        REQUIRE(screen);
-        REQUIRE(screen.Value().Get().Value()->SetViewModel(bench.objects, "Stats", first));
-        REQUIRE(screen.Value().Get().Value()->TakeElement(bench.objects));
-        border = ViewModelFind(bench, *screen.Value().Get().Value(), "frame");
-        extension = screen.Value().Get().Value()->FindExtension(
-            bench.objects, GeneratedType<WidgetViewModels>::Id());
-    }
+    const ObjectHandle owner = instance.Value().Handle();
+    REQUIRE(ViewModelVectorSetModel(bench, owner, "Stats", first));
+    const SharedPtr<Element> element = ViewModelVectorTake(bench, owner);
+    REQUIRE(element);
+    const ObjectHandle border = ViewModelVectorFind(bench, owner, "frame");
 
     // Construct의 첫 실행은 지연 결합도 바로다.
     CHECK(ViewModelVectorReadBorder(bench, border).tint == ViewModelVectorRed);
@@ -264,12 +330,7 @@ TEST(UiWidget_ViewModelVectorDelayedAndMargin) {
     REQUIRE(ViewModelVectorSetTone(bench, first, ViewModelVectorGreen));
     REQUIRE(ViewModelVectorSetTone(bench, first, ViewModelVectorBlue));
     CHECK(ViewModelVectorReadBorder(bench, border).tint == ViewModelVectorRed);
-    {
-        auto models = bench.objects.ResolveForWrite<WidgetViewModels>(bench.access, extension);
-        REQUIRE(models);
-        CHECK(models.Value().Get().Value()->FlushDelayed(bench.objects) == 1);
-    }
-
+    CHECK(ViewModelVectorFlush(bench, owner) == 1);
     CHECK(ViewModelVectorReadBorder(bench, border).tint == ViewModelVectorBlue);
     CHECK(warnings.UiWarnings() == 0);
 
@@ -278,19 +339,87 @@ TEST(UiWidget_ViewModelVectorDelayedAndMargin) {
     CHECK(ViewModelVectorReadBorder(bench, border).padding == Margin);
     CHECK(warnings.UiWarnings() == 1);
 
-    {
-        auto screen =
-            bench.objects.ResolveForWrite<UserWidget>(bench.access, instance.Value().Handle());
-        REQUIRE(screen);
-        REQUIRE(screen.Value().Get().Value()->SetViewModel(bench.objects, "Stats", second));
-    }
-
+    REQUIRE(ViewModelVectorSetModel(bench, owner, "Stats", second));
     CHECK(ViewModelVectorReadBorder(bench, border).tint == ViewModelVectorGreen);
     CHECK(ViewModelVectorReadBorder(bench, border).padding == Vec4{});
-    auto screen =
-        bench.objects.ResolveForWrite<UserWidget>(bench.access, instance.Value().Handle());
-    REQUIRE(screen);
-    screen.Value().Get().Value()->ReleaseElements();
+    ViewModelVectorRelease(bench, owner);
+    CHECK(warnings.UiWarnings() == 1);
+}
+
+// OneTime 여백은 첫 값만 받고 통지를 따르지 않다가 소스를 바꾸면 다시 한 번 돈다. Tick 색은 통지
+// 없이 배치마다 소스 값을 쓴다.
+TEST(UiWidget_ViewModelVectorOneTimeAndTick) {
+    SystemAllocator allocator;
+    ViewModelBench bench(allocator);
+    REQUIRE(ViewModelVectorRegister(bench));
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    const ObjectHandle asset = ViewModelMakeAsset(bench);
+    const ObjectHandle frame =
+        ViewModelConstruct(bench, asset, GeneratedType<BorderWidget>::Id(), "frame", true);
+    const ObjectHandle data = ViewModelData(bench, asset);
+    REQUIRE(!frame.IsNull() && !data.IsNull());
+    REQUIRE(ViewModelDefine<ViewModelFixtureStats>(bench, data,
+                                                   ViewModelTestId(ViewModelVectorIdBase), "Stats",
+                                                   ViewModelCreation::Manual, true));
+    REQUIRE(ViewModelBind(bench, data,
+                          {.id = ViewModelTestId(ViewModelVectorIdBase + 1),
+                           .source = ViewModelTestId(ViewModelVectorIdBase),
+                           .sourceField = ViewModelVectorStatsField(bench, "margin"),
+                           .widget = ViewModelStableId(bench, frame),
+                           .targetField = ViewModelField(bench, frame, "padding"),
+                           .mode = ViewModelBindingMode::OneTime}));
+    REQUIRE(ViewModelBind(bench, data,
+                          {.id = ViewModelTestId(ViewModelVectorIdBase + 2),
+                           .source = ViewModelTestId(ViewModelVectorIdBase),
+                           .sourceField = ViewModelVectorStatsField(bench, "tone"),
+                           .widget = ViewModelStableId(bench, frame),
+                           .targetField = ViewModelField(bench, frame, "tint"),
+                           .execution = ViewModelExecution::Tick}));
+    auto compiled = ViewModelCompile(bench, asset, allocator);
+    REQUIRE(compiled);
+
+    Array<RootRef<Object>> keep(allocator);
+    const ObjectHandle first = ViewModelVectorStats(bench, keep, ViewModelVectorRed);
+    const ObjectHandle second = ViewModelVectorStats(bench, keep, ViewModelVectorGreen);
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    constexpr Vec4 FirstMargin{1, 2, 3, 4};
+    constexpr Vec4 SecondMargin{5, 6, 7, 8};
+    REQUIRE(ViewModelVectorSetMargin(bench, first, FirstMargin));
+    auto instance = compiled.Value().Instantiate(bench.objects, {}, "TickScreen");
+    REQUIRE(instance);
+    const ObjectHandle owner = instance.Value().Handle();
+    REQUIRE(ViewModelVectorSetModel(bench, owner, "Stats", first));
+    const SharedPtr<Element> element = ViewModelVectorTake(bench, owner);
+    REQUIRE(element);
+    const ObjectHandle border = ViewModelVectorFind(bench, owner, "frame");
+    CHECK(ViewModelVectorReadBorder(bench, border).padding == FirstMargin);
+    CHECK(ViewModelVectorReadBorder(bench, border).tint == ViewModelVectorRed);
+    // 둘 다 통지를 구독하지 않는다.
+    CHECK(ViewModelVectorActive(bench, owner) == 0);
+
+    Application app(allocator);
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(root);
+    app.SetRoot(root.Value());
+    REQUIRE(root.Value()->TryAddChild(element));
+    const Geometry area = Geometry::Root(ViewModelVectorArea, {});
+    REQUIRE(app.PrepareLayout(area, 1));
+    REQUIRE(ViewModelVectorSetMargin(bench, first, SecondMargin));
+    REQUIRE(ViewModelVectorSetTone(bench, first, ViewModelVectorBlue));
+    CHECK(ViewModelVectorReadBorder(bench, border).tint == ViewModelVectorRed);
+    REQUIRE(app.PrepareLayout(area, 1));
+    CHECK(ViewModelVectorReadBorder(bench, border).tint == ViewModelVectorBlue);
+    CHECK(ViewModelVectorReadBorder(bench, border).padding == FirstMargin);
+
+    REQUIRE(ViewModelVectorSetMargin(bench, second, SecondMargin));
+    REQUIRE(ViewModelVectorSetModel(bench, owner, "Stats", second));
+    CHECK(ViewModelVectorReadBorder(bench, border).padding == SecondMargin);
+    CHECK(warnings.UiWarnings() == 0);
+    (void)root.Value()->RemoveChild(*element);
+    ViewModelVectorRelease(bench, owner);
+    app.Shutdown();
+    CHECK(warnings.UiWarnings() == 0);
 }
 
 // Compile 검사: 방향은 OneWay·OneTime만, OneWay 소스는 Notify, 대상은 표에 있는 속성, 형식은 같아야
