@@ -71,7 +71,7 @@
 2. **행 차례**(S 584–943행): `recomputeNormals`, `recomputeTangents`, `useMikkTSpace`, `computeWeightedNormals`, `removeDegenerates`, `buildReversedIndexBuffer`, `useHighPrecisionTangentBasis`, `useFullPrecisionUVs`, `generateLightmapUVs`, `minLightmapResolution`, `srcLightmapIndex`, `dstLightmapIndex`, `buildScale`, `distanceFieldResolutionScale`, `generateDistanceFieldAsIfTwoSided`, `maxLumenMeshCards`, 그리고 "Apply Changes" 단추다. tag는 필드 도구 이름이다.
 3. **칸.** bool은 체크, 정수와 실수는 숫자 칸(필드의 `Min`·`Max`), `buildScale`은 벡터 칸이다.
    - 숫자 칸은 끄는 동안의 값도 모은 값에 바로 쓴다(UE `OnValueChanged`).
-   - `buildScale` 성분이 0에 가깝거나(1e-8 이하 — S 1238행) 빌드가 거절할 값이면 받지 않고 칸을 앞 값으로 되돌린다. 빌드의 판정(float 범위, 유한한 역수)은 MeshTools `IsMeshBuildScaleValid` 하나로 나눠 쓴다.
+   - `buildScale` 성분이 0에 가깝거나(1e-8 이하 — S 1238행) 빌드가 거절할 값이면 받지 않고 칸을 앞 값으로 되돌린다. 빌드의 판정(float 범위, 유한한 역수)은 MeshTools `IsMeshBuildScaleAxisValid` 하나로 나눠 쓴다.
    - `buildScale` 칸은 끌기와 축 색이 없고 확정할 때만 모은다(S 820행).
    - `removeDegenerates`는 Polyte가 켜진 메시에서 꺼진다(S 1013행). 그 값은 저장된 메시 값(`virtualGeometry.enabled`)에서 읽는다.
    - 끄는 것은 행의 `enabled`로 한다. 격자가 값 칸 맨 위 요소의 켜짐을 덮기 때문이다. 그래서 이름 글도 흐려진다(UE는 값 칸만 흐리다).
@@ -173,7 +173,7 @@
 
 - **MeshTools**(`StaticMeshLodEditingTests.cpp`):
   - `ApplyStaticMeshLodSettings`: 고른 LOD만 바뀜, 화면 크기 맞춤(LOD 0, 겹침, 플랫폼 덮어쓰기 유지), Auto Compute가 켜져 있으면 화면 크기 그대로, 같은 값이면 거짓, 범위 밖 번호면 그대로.
-  - `IsMeshBuildScaleValid`: 0, float 범위 밖, 역수가 무한, 음수.
+  - `IsMeshBuildScaleAxisValid`: 0, float 범위 밖, 역수가 무한, 음수.
   - `RemoveStaticMeshLod`(MX2c3): 가운데와 끝, 섹션 정보 번호, LOD 0 대체 값 유지, `baseLod`(뒤·같음·앞, 바로 앞이 생성 LOD, 범위 밖), LOD 0 거부.
 - **EditorMesh**(`MeshDetailsApplyTests.cpp`):
   - LOD Settings 행 차례와 켜짐, 축소기 유무에 따른 Number of LODs와 축소 묶음(정적·스킨).
