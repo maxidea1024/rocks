@@ -19,7 +19,7 @@ struct MaterialTraitsDesc;
 } // namespace rocks::material
 
 // 번역 모듈 훑기다(Docs/Design/Ignis 14.9.1절 "연산 상태 검사"·"공간 판정"). 굽기가 쓰는 진입점
-// 결과(Surface의 BaseColor·Emissive·Normal·SurfaceOpacity·ShadingModel, Opacity, OpacityMask,
+// 결과(Surface의 BaseColor·Emissive·Normal·ShadingModel, Opacity, OpacityMask,
 // Normal, Vertex의 CustomizedUv 칸)에서 닿는 값만 본다. 평가 전에 조합(번역)마다 한 번 한다.
 //
 // 사용 예:

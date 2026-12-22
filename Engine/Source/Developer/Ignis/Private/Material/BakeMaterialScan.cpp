@@ -23,8 +23,9 @@ using material::IrValue;
 using material::IrValueId;
 
 // Surface 진입점에서 굽기가 쓰는 칸이다(14.9.1절 "쓰는 진입점 결과"). Normal 칸은 blend mode가
-// normal 채널을 쓸 때만이다(아래 UsedResult — 개정 31).
-constexpr StringView SurfaceSlots[] = {"BaseColor", "Emissive", "SurfaceOpacity", "ShadingModel"};
+// normal 채널을 쓸 때만이다(아래 UsedResult — 개정 31). SurfaceOpacity는 SSS 칸이라 쓰지 않는다
+// (불투명도는 Opacity 진입점 — 개정 54).
+constexpr StringView SurfaceSlots[] = {"BaseColor", "Emissive", "ShadingModel"};
 constexpr StringView NormalSlot = "Normal";
 
 // 굽기가 픽셀 단계 저장 루트로 쓰는 결과인가다. normalChannel은 blend mode가 normal 채널을 쓰는가
