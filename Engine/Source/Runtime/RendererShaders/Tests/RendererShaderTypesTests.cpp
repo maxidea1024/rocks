@@ -48,6 +48,7 @@ using material::MaterialContextFeature;
 using material::MaterialContextValue;
 using material::MaterialContextValueForm;
 using material::MaterialShaderTraits;
+using material::TranslucencyLightingMode;
 
 namespace {
 
@@ -133,8 +134,17 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // CS(머티리얼)· 격자 만들기 엔진 CS 넷·격자 그림자 맵 엔진 CS(47.5f절 HV7b1)가 더해졌다.
     // majorant 격자 엔진 CS 셋·격자 디버그 보기 엔진 CS(47.5f절 HV7b2)가 더해졌다. sparse volume
     // texture tile 올리기·page table 갱신 엔진 CS(48.8절 SVT2)가 더해졌다. SVT 표본 대조 엔진
-    // CS(48.10절 SVT4b)가 더해졌다. FSR 업스케일러 엔진 CS 열(50.6절 UP2b)이 더해졌다.
-    REQUIRE(types.Size() == 205);
+    // CS(48.10절 SVT4b)가 더해졌다. FSR 업스케일러 엔진 CS 열(50.6절 UP2b)이 더해졌다. 노출
+    // readback 판 CS(51.4.1절 PP1a)·Basic 노출 CS(51.4.2절 PP1b2)·지역 노출 grid·log 휘도
+    // CS(51.4.3절 PP1c1)가 더해졌다. exposure fusion setup·섞기 CS(51.4.4절 PP1d)가 더해졌다.
+    // canvas 글자 PS(51.4.5절 PP1e1)가 더해졌다. 지역 노출 가시화·칸 섞기 PS(51.4.5절 PP1e2)가
+    // 더해졌다. HDR 가시화 PS·histogram 축소 CS(51.4.5절 PP1e3)가 더해졌다. illuminance 계 stamp
+    // PS 둘(51.4.5절 PP1e4)이 더해졌다. 반투명 조명 볼륨 clear·표본 대조 CS(52.5절 TLV1)와 광원
+    // 주입 CS(52.6절 TLV2)가 더해졌다. 공간 필터 CS(52.9절 TLV4a)가 더해졌다. ambient cubemap 주입
+    // CS·합성 PS(52.9절 TLV4b)가 더해졌다. temporal CS(52.10절 TLV5a)가 더해졌다. voxel 표지
+    // pass 타입 VS·PS(머티리얼 — 52.11절 TLV5b2)와 표지 소비 CS 넷(52.11절 TLV5b3)이 더해졌다.
+    // 볼륨 조명 투명 pass VS·PS(머티리얼 — 52.12절 TLV6a)가 더해졌다.
+    REQUIRE(types.Size() == 233);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -353,6 +363,21 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             return true;
         }
 
+        // 반투명 조명 볼륨 CS 셋(52.5절·52.6절 — Deferred view만 볼륨을 만든다)이다.
+        if (type->name == StringView("TranslucencyLightingVolumeClearCompute") ||
+            type->name == StringView("TranslucencyLightingVolumeProbeCompute") ||
+            type->name == StringView("TranslucencyLightingVolumeInjectCompute") ||
+            type->name == StringView("TranslucencyLightingVolumeFilterCompute") ||
+            type->name == StringView("TranslucencyLightingVolumeTemporalCompute") ||
+            type->name == StringView("TranslucencyLightingVolumeAmbientCubemapCompute") ||
+            type->name == StringView("TranslucencyVolumeMarkDilateCompute") ||
+            type->name == StringView("TranslucencyVolumeMarkGatherCompute") ||
+            type->name == StringView("TranslucencyVolumeMarkIndirectArgsCompute") ||
+            type->name == StringView("TranslucencyVolumeMarkCopyCompute") ||
+            type->name == StringView("AmbientCubemapCompositePixel")) {
+            return true;
+        }
+
         for (const StringView name : ambientOcclusionTypes) {
             if (type->name == name) {
                 return true;
@@ -490,7 +515,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         usize fsrCombinations;
         usize heterogeneousVolumeCombinations;
         usize sparseVolumeTextureCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 13}, {"GLES31_PC", 1, 0, 8, 6}};
+        // illuminance 계 stamp PS(51.4.5절 PP1e4 — GBuffer D 판은 색 대상 다섯이라 GLES에서
+        // 빠진다)다.
+        usize illuminanceMeterStampCombinations;
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 13, 2}, {"GLES31_PC", 1, 0, 8, 6, 1}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
         Array<shader::ShaderLibraryCombination> combinations(manager_test::TestAllocator());
@@ -507,8 +535,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize SkyAtmosphereTypeCount = 6;
         // 후처리 사슬 CS 여덟(histogram·노출·CombineLUT·bloom 둘·TAA 둘·TAA 뒤 AfterMotionBlur
         // 합성 — 28.4.2절 RS5c3)과 PS 셋(tone map·FXAA·spatial upscale)이다(29장 RS6a–d).
-        // 광선 축 TAA CS 하나(40.5h절 LS1c)를 더한다.
-        constexpr usize PostChainTypeCount = 12;
+        // 광선 축 TAA CS 하나(40.5h절 LS1c), 노출 readback 판 CS 하나(51.4.1절 PP1a)와 Basic 노출
+        // CS 하나(51.4.2절 PP1b2)와 지역 노출 grid·log 휘도 CS 둘(51.4.3절 PP1c1)을 더한다.
+        // exposure fusion setup·섞기 CS 둘(51.4.4절 PP1d), canvas 글자 PS 하나(51.4.5절 PP1e1)와
+        // 지역 노출 가시화·칸 섞기 PS 둘(51.4.5절 PP1e2)과 HDR 가시화 PS·histogram 축소
+        // CS(51.4.5절 PP1e3)를 더한다.
+        constexpr usize PostChainTypeCount = 23;
         // sky light capture CS 넷(30.2절 RS7a1), 반사 capture face·복사 CS 둘(30.3절 RS7b)과 지정
         // cube 복사 CS 하나(RS7b5b)다.
         constexpr usize SkyLightCaptureTypeCount = 7;
@@ -545,9 +577,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize MorphGatherTypeCount = 2;
         // 볼륨 안개 CS 셋(40.5b절 VF2 — 모든 경로)이다.
         constexpr usize VolumetricFogTypeCount = 4;
-        // 단순 요소 VS 하나, PS 퍼뮤테이션 넷(출력 부호화 × sprite — 39.5a절 RS13a·39.5c절 RS13c),
-        // 합성 PS 퍼뮤테이션 둘(sprite — 모든 경로)이다.
-        constexpr usize SimpleElementTypeCount = 7;
+        // 단순 요소 VS 하나, PS 퍼뮤테이션 여섯(출력 부호화 둘·hit proxy 하나 × sprite — 39.5a절
+        // RS13a·39.5c절 RS13c·49.8절 SP-RN2c), 합성 PS 퍼뮤테이션 둘(sprite — 모든 경로)이다.
+        constexpr usize SimpleElementTypeCount = 9;
         // 그림자 캐시 복사 PS 하나(43.5c절 BW3a — 모든 경로)다.
         constexpr usize ShadowCacheCopyTypeCount = 1;
         // 광선 축 PS 다섯(40.5g절 LS1b — 모든 경로)이다.
@@ -577,7 +609,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             VoxelizeTypeCount + LightShaftTypeCount + VolumetricFogVoxelizeTypeCount +
             VolumetricCloudTypeCount + expected.fsrCombinations + SkyCloudComposeTypeCount +
             EditorPickTypeCount + expected.heterogeneousVolumeCombinations +
-            expected.sparseVolumeTextureCombinations;
+            expected.sparseVolumeTextureCombinations + expected.illuminanceMeterStampCombinations;
         if (combinations.Size() != expectedCount) {
             PrintRendererShaderCombinationCounts(expected.format, combinations);
         }
@@ -610,14 +642,18 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 화면 AO CS 여섯, 산란 타일 분류 CS 둘(32.8.3절 RS9b3a)과 setup·분리형 CS 둘(32.8.4절
         // RS9b3b), SingleLayerWater 합성 PS 하나(32.13절 RS9d3c), 반사 합성 PS 퍼뮤테이션 넷(34.2절
         // RS10a), SSR PS 품질 넷(34.2절 RS10b)·SSR 시간 필터 PS 하나(RS10c), DefaultLit 전용 조명
-        // PS 퍼뮤테이션 넷(43.5b절 BW2)이 더해진다(정점 입력 축 없음).
+        // PS 퍼뮤테이션 넷(43.5b절 BW2), 반투명 조명 볼륨 clear·표본 대조 CS 둘(52.5절 TLV1)과
+        // 광원 주입 CS 하나(52.6절 TLV2), 공간 필터 CS 하나(52.9절 TLV4a), ambient cubemap 주입 CS
+        // 하나와 합성 PS 퍼뮤테이션 넷(52.9절 TLV4b), temporal CS 하나(52.10절 TLV5a)가
+        // 더해진다(정점 입력 축 없음). 표지 소비(52.11절 TLV5b3)가 주입·필터·temporal CS를 Bool
+        // 퍼뮤테이션 둘로 늘리고(+3) 표지 CS 넷(dilate·gather·간접 인자·표지 밖 복사)을 더한다.
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        constexpr usize DeferredOnlyTypeCount = 35;
+        constexpr usize DeferredOnlyTypeCount = 52;
         if (withDeferred.Size() != combinations.Size() + DeferredOnlyTypeCount) {
             PrintRendererShaderCombinationCounts("both paths", withDeferred);
         }
@@ -754,6 +790,29 @@ TEST(RendererShaders_MaterialCapabilityTier) {
 
 // 반투명·물 pass 타입은 CloudShadowSampling을 읽는다(44.5d절 VC4b3b — 정점 구름 그림자): 반투명은
 // 메시 pass 넷·Fog·SkyAtmosphere·SkyLight 뒤, 물은 메시 pass 여섯 뒤 마지막 레이아웃이다.
+// 볼륨 조명 투명 pass(52.12절 TLV6a)는 투명 pass 레이아웃 여덟 뒤 TranslucencyLightingVolume을
+// 읽고, Deferred 경로만, 엔트리는 투명 pass와 같은 이름(원문만 다르다)이다.
+TEST(RendererShaders_TranslucentVolumePassLayouts) {
+    const StringView names[] = {"TranslucentVolumeVertex", "TranslucentVolumePixel"};
+    const StringView entries[] = {"TranslucentVertex", "TranslucentPixel"};
+    for (usize index = 0; index < 2; ++index) {
+        const shader::ShaderTypeDesc* type = FindType(names[index]);
+        const shader::ShaderTypeDesc* forward = FindType(entries[index]);
+        REQUIRE(type != nullptr && forward != nullptr);
+        CHECK(type->entryPoint == entries[index]);
+        CHECK(type->sourcePath == StringView("/Engine/Private/BasePass/TranslucentVolumePass.rsf"));
+        CHECK(type->renderPaths == shader::ShaderRenderPathDeferred);
+        CHECK(type->stage == forward->stage);
+        CHECK((type->flags & shader::ShaderTypeMaterialShader) != 0);
+        REQUIRE(type->parameterLayouts.Size() == 9);
+        for (usize layout = 0; layout < 8; ++layout) {
+            CHECK(type->parameterLayouts[layout].name == forward->parameterLayouts[layout].name);
+        }
+
+        CHECK(type->parameterLayouts[8].name == StringView("TranslucencyLightingVolume"));
+    }
+}
+
 TEST(RendererShaders_TranslucentAndWaterReadCloudShadowSampling) {
     const StringView translucentTypes[] = {"TranslucentVertex", "TranslucentPixel"};
     const StringView waterTypes[] = {"SingleLayerWaterVertex", "SingleLayerWaterForwardPixel",
@@ -785,6 +844,8 @@ TEST(RendererShaders_MaterialFilterTable) {
     const shader::ShaderTypeDesc* shadowPixel = FindType("ShadowDepthPixel");
     const shader::ShaderTypeDesc* translucentVertex = FindType("TranslucentVertex");
     const shader::ShaderTypeDesc* translucentPixel = FindType("TranslucentPixel");
+    const shader::ShaderTypeDesc* translucentVolumeVertex = FindType("TranslucentVolumeVertex");
+    const shader::ShaderTypeDesc* translucentVolumePixel = FindType("TranslucentVolumePixel");
     const shader::ShaderTypeDesc* distortionVertex = FindType("DistortionVertex");
     const shader::ShaderTypeDesc* distortionPixel = FindType("DistortionPixel");
     const shader::ShaderTypeDesc* waterVertex = FindType("SingleLayerWaterVertex");
@@ -792,8 +853,8 @@ TEST(RendererShaders_MaterialFilterTable) {
     const shader::ShaderTypeDesc* waterGBufferPixel = FindType("SingleLayerWaterGBufferPixel");
     REQUIRE(depthVertex && depthPixel && forwardVertex && forwardPixel && gbufferVertex &&
             gbufferPixel && shadowVertex && shadowPixel && translucentVertex && translucentPixel &&
-            distortionVertex && distortionPixel && waterVertex && waterForwardPixel &&
-            waterGBufferPixel);
+            translucentVolumeVertex && translucentVolumePixel && distortionVertex &&
+            distortionPixel && waterVertex && waterForwardPixel && waterGBufferPixel);
 
     const shader::ShaderFormatFacts formats[] = {
         FormatFacts("D3D12_SM6"), FormatFacts("D3D11_SM5"), FormatFacts("VULKAN_SM5"),
@@ -854,6 +915,9 @@ TEST(RendererShaders_MaterialFilterTable) {
                             traits.usesOpacityMask = (flags & 4u) != 0;
                             traits.engineDefaultMaterial = (flags & 8u) != 0;
                             traits.usesDistortion = (flags & 16u) != 0;
+                            // 반투명 조명 방식 여섯을 flags로 돌린다(52.12절 TLV6a).
+                            traits.translucencyLightingMode =
+                                static_cast<TranslucencyLightingMode>(flags % 6u);
                             const Array<uint8> bytes = TraitsBytes(traits);
 
                             // 스펙 식(21.4절·28.3절 — 투명 블렌드는 투명 pass 타입만)이다.
@@ -915,6 +979,19 @@ TEST(RendererShaders_MaterialFilterTable) {
                             CHECK(translucentPixel->materialShouldCompile(bytes.View(), staticMesh,
                                                                           0, facts) ==
                                   (supported && (defaultMaterial || translucent)));
+                            // 볼륨 조명 투명 pass는 볼륨 방식(Surface ForwardShading 밖 다섯 —
+                            // 52.12절 TLV6a·TLV6b1) 투명 머티리얼과 엔진 기본 머티리얼이다.
+                            const bool volumeMode =
+                                traits.translucencyLightingMode !=
+                                TranslucencyLightingMode::SurfacePerPixelLighting;
+                            const bool expectVolume =
+                                supported && (defaultMaterial || (translucent && volumeMode));
+                            CHECK(translucentVolumeVertex->materialShouldCompile(
+                                      bytes.View(), staticMesh, 0, facts) == expectVolume);
+                            CHECK(translucentVolumePixel->materialShouldCompile(
+                                      bytes.View(), staticMesh, 0, facts) == expectVolume);
+                            CHECK(render::TranslucentVolumePassNeeded(fixed) ==
+                                  (translucent && volumeMode));
                             // 굴절 누적은 굴절 투명 머티리얼과 엔진 기본 머티리얼이다(28.4절).
                             const bool expectDistortion =
                                 supported &&
@@ -1015,15 +1092,17 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
          17},
+        // Deferred는 voxel 표지 pass VS·PS(52.11절 TLV5b2)와 볼륨 조명 투명 pass VS·PS(52.12절
+        // TLV6a)를 더한다(둘 다 Deferred만).
         {shader::ShaderRenderPathDeferred,
          {"GBufferVertex", "GBufferPixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
-         17},
+         21},
         {shader::AllShaderRenderPaths,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel",
           "VoxelMaterialVertex", "VoxelMaterialPixel"},
          6,
-         19}};
+         23}};
     // 메시 정점 입력 둘(StaticMesh·SkinnedMesh — 38.5a절 RS12a)마다 같은 조합이다.
     const usize meshInputs = render::RendererVertexInputTypes().Size();
     constexpr uint64 Bundle = 7;

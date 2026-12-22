@@ -29,6 +29,7 @@
 #include <Renderer/VolumetricCloudShadow.h>
 #include <Renderer/VolumetricFog.h>
 #include <Renderer/LightProfileAtlas.h>
+#include <Renderer/PostExposureReadback.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
@@ -41,6 +42,8 @@
 #include <Renderer/TerrainDrawItem.h>
 #include <Renderer/TerrainFrame.h>
 #include <Renderer/TerrainRenderSettings.h>
+#include <Renderer/TranslucencyLightingVolume.h>
+#include <Renderer/TranslucentShadows.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
 // 렌더러다(Docs/Design/Renderer 22장, 4.2절). 렌더 lane이 프레임 packet을 받아 장면 변경을 적용하고
@@ -220,6 +223,9 @@ struct RendererDesc {
     VolumetricCloudSettings volumetricCloud{};
     // 이종 볼륨 설정(47.5a절 HV1 — HeterogeneousVolumeSettingsFromCVars)이다.
     HeterogeneousVolumeSettings heterogeneousVolume{};
+    // 반투명 조명 볼륨 설정(52.5절 TLV1·52.6절 TLV2 — TranslucencyLightingVolumeSettingsFromCVars를
+    // 게임 lane에서 부른다, 렌더 lane은 CVar를 읽지 않는다)이다.
+    TranslucencyLightingVolumeSettings translucencyLightingVolume{};
 };
 
 // 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다. local view(spot·point 면)는 정적 시전
@@ -271,6 +277,21 @@ struct ShadowFrame {
     uint32 droppedLocal = 0;
 };
 
+// 장면 하나의 물체별 반투명 그림자 프레임이다(52.12절 TLV6c1 — 마지막 ApplyFrame).
+struct TranslucentShadowFrame {
+    explicit TranslucentShadowFrame(Allocator& allocator) noexcept : shadows(allocator) {
+    }
+
+    // 광원 순(그림자 directional → 그림자 local 행 순)·인스턴스 행 순이다. placed가 거짓이면
+    // atlas에 못 들어가 그 그림자를 뺀다.
+    Array<TranslucentShadowSetup> shadows;
+    // 쓴 atlas 수와 한 변이다.
+    uint32 atlasCount = 0;
+    uint32 atlasSize = 0;
+    // atlas에 못 들어가 뺀 그림자 수다.
+    uint32 dropped = 0;
+};
+
 // view 하나의 프레임 결과다(packet view 순서).
 struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
@@ -281,8 +302,8 @@ struct RenderViewResult {
           distortionBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
           volumetricFogVoxelizeBatches(allocator), hitProxyBatches(allocator),
           selectionBatches(allocator), lights(allocator), lightGrid(allocator),
-          simpleElements(allocator), visibleTerrain(allocator), terrainLods(allocator),
-          terrainDraws(allocator) {
+          translucencyLights(allocator), simpleElements(allocator), hitProxyElements(allocator),
+          visibleTerrain(allocator), terrainLods(allocator), terrainDraws(allocator) {
     }
 
     RenderView view;
@@ -402,8 +423,15 @@ struct RenderViewResult {
     ViewLights lights;
     // light grid 입력(24.4절 — 광원 데이터·판정 데이터·셀 모양)이다.
     ViewLightGrid lightGrid;
+    // 반투명 조명 볼륨 주입 후보(52.6절 TLV2 — 광원 데이터 순서의 directional과 남은 local 가운데
+    // affectTranslucentLighting, 경계 구 world cm)다. 볼륨을 만들지 않는 view도 채운다.
+    Array<TranslucencyLightingVolumeLight> translucencyLights;
     // 이 view의 단순 요소 정점([수집][깊이 그룹] — 39.5a절 RS13a, capture view는 비었다)이다.
     SimpleElementViewVertices simpleElements;
+    // 편집 hit proxy 요소 정점과 그 요소 id 최대다(49.8절 SP-RN2c — editorHitProxy view만, hitProxy
+    // 0이 아닌 요소, 출력 크기·jitter 없음).
+    SimpleElementViewVertices hitProxyElements;
+    uint32 hitProxyElementMax = 0;
     // 지형(45.2.9절 TNR1b3): 보이는 지형 행(오름차순), LOD 블록(테이블 LodCellCount 칸 — 장면에
     // 지형이 없으면 비었다), 그리기 항목(보이는 행 순서로 depth·base, Wireframe view는
     // Wireframe만)과 머티리얼 Wait로 뺀 행 수(capture view는 다시 찍는다)다.
@@ -553,6 +581,12 @@ public:
         return wireframeFill_;
     }
 
+    // Automatic 노출 전 배율 view의 직전 노출 값을 주는 쪽이다(51.4.1절 PP1a — RendererGpu가 만들
+    // 때 넣고 없앨 때 뺀다). null이면 Automatic view는 처음 값(직전 노출 없음)으로 정한다.
+    void SetExposureFeedbackSource(const ExposureFeedbackSource* source) noexcept {
+        exposureFeedback_ = source;
+    }
+
     // voxel 전용 태양 그림자 view(36.6e절 BW5e — VoxelSun)를 만들 VoxelConeTracing 설정이다.
     // RendererGpu가 생성 때 RendererGpuDesc::voxelConeTracing을 넣는다. sunShadowMap이 꺼졌거나
     // 설정이 잘못되면(ValidateVoxelConeTracingSettings) VoxelSun view를 만들지 않는다.
@@ -637,6 +671,12 @@ public:
         return shadows_;
     }
 
+    // 마지막 ApplyFrame의 물체별 반투명 그림자 프레임이다(52.12절 TLV6c1 — 다음 ApplyFrame 전까지
+    // 유효).
+    const TranslucentShadowFrame& TranslucentShadows() const noexcept {
+        return translucentShadows_;
+    }
+
     // 마지막 ApplyFrame의 지형 프레임 자료다(45.2.9절 TNR1b3 — LOD 영역 + 레코드, 다음 ApplyFrame
     // 전까지 유효).
     const TerrainFrame& Terrain() const noexcept {
@@ -692,6 +732,13 @@ public:
     // 이종 볼륨 설정이다(RendererDesc::heterogeneousVolume — RendererGpu가 pass 상수에 쓴다).
     const HeterogeneousVolumeSettings& GetHeterogeneousVolumeSettings() const noexcept {
         return heterogeneousVolume_;
+    }
+
+    // 반투명 조명 볼륨 설정이다(RendererDesc::translucencyLightingVolume — RendererGpu가 경계·
+    // 주입에 쓴다).
+    const TranslucencyLightingVolumeSettings&
+    GetTranslucencyLightingVolumeSettings() const noexcept {
+        return translucencyLightingVolume_;
     }
 
     // 이번 장면 렌더의 voxel 격자다(47.5f절 HV7b1 — 격자 그림자 pipeline이 아니면 빈 격자,
@@ -818,6 +865,9 @@ private:
     // view마다 단순 요소 정점을 만든다(39.5a절 RS13a — BuildViews 뒤).
     void BuildSimpleElements(const RendererFramePacket& packet) noexcept;
     Result<void> BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
+    // 물체별 반투명 그림자 목록·atlas 배치를 만든다(52.12절 TLV6c1 —
+    // RendererTranslucentShadows.cpp, BuildShadows 뒤).
+    Result<void> BuildTranslucentShadows(const RenderScene& scene) noexcept;
     // view마다 HV 그림자 맵을 만들고 기록을 광원 데이터 뒤에 붙인다(47.5e절 HV6a —
     // RendererHeterogeneousVolumeShadow.cpp, BuildShadows 뒤).
     Result<void> BuildHeterogeneousVolumeShadows(const RenderScene& scene) noexcept;
@@ -899,6 +949,7 @@ private:
     VolumetricFogSettings volumetricFog_;
     LocalFogVolumeSettings localFogVolume_;
     HeterogeneousVolumeSettings heterogeneousVolume_;
+    TranslucencyLightingVolumeSettings translucencyLightingVolume_;
     // Forward+ view에 이종 볼륨이 있어 그리지 않음을 알렸는가(Warning 한 번 — 47.5b절)다.
     bool heterogeneousVolumeForwardReported_ = false;
     LightShaftSettings lightShaft_;
@@ -906,6 +957,8 @@ private:
     // 지원하지 않는 볼륨 렌더 타깃 방식(2·3)을 0으로 그림을 알렸는가(Warning 한 번 — 44.5c절)다.
     // 직교 view의 대기가 원근 식임을 알렸는가(Warning 한 번 — 44.5f절 VC6e, RS-T13)다.
     bool skyAtmosphereOrthoReported_ = false;
+    // 빈 노출 커브 LUT 범위를 알렸는가(Warning 한 번 — 51.4.6절 PP1f2)다.
+    bool curveLutRangeReported_ = false;
     // 실시간 capture 구름 face view를 만들 수 없음을 알렸는가(Error 한 번)다.
     bool skyCloudViewReported_ = false;
     // light grid pixel size를 장치 상한에 맞춰 올렸음을 알렸는가(Warning 한 번 — 24.4절).
@@ -942,6 +995,8 @@ private:
     // 번 — 42.5c절 RN6c)다.
     bool wireframeFill_ = false;
     bool wireframeUnsupportedReported_ = false;
+    // 직전 노출 값을 주는 쪽이다(51.4.1절 PP1a).
+    const ExposureFeedbackSource* exposureFeedback_ = nullptr;
     // 마스크·WPO·PDO section의 velocity 제외를 알렸는가(렌더러마다 Info 한 번 — 결정 RB7).
     bool velocityExclusionLogged_ = false;
     // directional 상한 초과를 알렸는가(렌더러마다 Warning 한 번 — 24.2절).
@@ -952,6 +1007,9 @@ private:
     // 설정의 atlas 한 변 상한(장치 한도와 짝 — SetShadowAtlasDeviceLimit)이다.
     uint32 shadowAtlasMaxSize_ = 0;
     ShadowFrame shadows_;
+    TranslucentShadowFrame translucentShadows_;
+    // 반투명 그림자 atlas 넘침 수(바뀔 때 Warning 한 번)다.
+    uint32 lastTranslucentShadowDropped_ = 0;
     TerrainFrame terrain_;
     // 지형 자료가 typed buffer 상한을 넘은 Error를 냈다(넘는 동안 한 번).
     bool terrainOverLimitLogged_ = false;

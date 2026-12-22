@@ -30,6 +30,8 @@
 #include <Material/MaterialAggregateAttribute.generated.h>
 #include <MaterialCook/MaterialCookSources.h>
 #include <NodeGraph/GraphClone.h>
+#include <Texture/SparseVolumeTexture.generated.h>
+#include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 
@@ -367,9 +369,12 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
         reference.object = object.Value();
         return Result<void>::Success();
     case MaterialAssetReferenceRole::SparseVolumeTexture:
-        // TODO(MPQ-SparseVolumeTexture): 에셋 클래스가 생기면(MS12a2 — 6.14절 1항) 클래스를
-        // 검사하고 referencedSparseVolumeTextures 표에 넣는다. 그때까지 노드는
-        // PrerequisiteMissing이다.
+        // SparseVolumeTexture 파생이 아니면 표에 넣지 않는다(Texture 역할과 같다 — 6.14절 1항).
+        if (!type.Value().IsA(TypeIdOf<SparseVolumeTexture>())) {
+            return Result<void>::Success();
+        }
+
+        reference.object = object.Value();
         return Result<void>::Success();
     }
 
@@ -550,6 +555,37 @@ MaterialCookSources::CollectFunctionOverrides(const MaterialCookGatherContext& c
             }
         }
 
+        // SVT override도 같은 규칙이다(6.14절 3항 — 대상은 SparseVolumeTexture 역할 참조로 열어
+        // 머티리얼 referencedSparseVolumeTextures에 넣는다).
+        for (usize at = 0; at < instance.sparseVolumeTextureOverrides.Size(); ++at) {
+            const SparseVolumeTextureParameterOverride& item =
+                instance.sparseVolumeTextureOverrides[at];
+            if (item.value.Handle().IsNull()) {
+                continue;
+            }
+
+            const AssetId volume = PackageOf(registry, context.access, item.value.Handle());
+            if (volume == AssetId{}) {
+                Log::Warning(LogMaterialCook,
+                             "Material function instance {Asset}: the sparse volume texture "
+                             "override of parameter {Parameter} has no package; it is not applied",
+                             instance.Id(), item.key.parameterId);
+                continue;
+            }
+
+            if (auto added = add(item.key, MaterialParameterType::SparseVolumeTexture, nullptr, 0,
+                                 volume.value);
+                !added) {
+                return added;
+            }
+
+            if (auto pushed = pending.TryPushBack(MaterialCookReference{
+                    material::MaterialAssetReferenceRole::SparseVolumeTexture, volume, {}});
+                !pushed) {
+                return pushed;
+            }
+        }
+
         // 아직 적용하지 않는 종류다(조용히 버리지 않는다 — MS6a와 같은 대기 종류).
         const struct {
             usize count;
@@ -557,7 +593,6 @@ MaterialCookSources::CollectFunctionOverrides(const MaterialCookGatherContext& c
         } pendingKinds[] = {{instance.fontOverrides.Size(), "font"},
                             {instance.textureCollectionOverrides.Size(), "texture collection"},
                             {instance.virtualTextureOverrides.Size(), "runtime virtual texture"},
-                            {instance.sparseVolumeTextureOverrides.Size(), "sparse volume texture"},
                             {instance.collectionOverrides.Size(), "parameter collection"},
                             {instance.staticEnumOverrides.Size(), "static enum"}};
         for (const auto& kind : pendingKinds) {

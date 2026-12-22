@@ -14,8 +14,8 @@
 // 그래프를 명시 선언(GraphPassAccesses + 손 묶기)과 파라미터 구조체(AllocateParameters + 구조체
 // AddPass + GraphPassContext::SetParameters)로 두 번 만들어 기록 장치의 명령 열이 같은지 본다 —
 // Compute(그래프 SRV·UAV·구조화·raw·typed·접근만 선언)·Raster(그래프·장치 SRV·렌더 타깃)와 쓰지
-// 않는 멤버. 수집기 음성(Raster의 UAV·Copy의 셰이더 멤버·Compute의 렌더 타깃·셰이더가 읽는 null
-// 멤버·다른 구조체 지도· 생성 표 아님·null 값)도 본다.
+// 않는 멤버, Raster 텍스처 UAV 멤버의 UavGraphics. 수집기 음성(Raster의 버퍼 UAV·Copy의 셰이더
+// 멤버·Compute의 렌더 타깃·셰이더가 읽는 null 멤버·다른 구조체 지도· 생성 표 아님·null 값)도 본다.
 using namespace rocks;
 namespace render_graph_parameter_tests_file {
 
@@ -547,10 +547,10 @@ TEST(RenderGraph_ParameterStructCollectorRejectsMisuse) {
                graph.Execute().Error() == ErrorCode::InvalidArgument;
     };
     const auto none = [](GraphPassContext&) noexcept {};
-    // Raster pass의 UAV 멤버.
-    CHECK(expectRejected("UAV", [&](RenderGraph& graph, const Resources& r) noexcept {
+    // Raster pass의 버퍼 UAV 멤버(텍스처 UAV 멤버는 PS storage image로 받는다 — 아래).
+    CHECK(expectRejected("buffer UAV", [&](RenderGraph& graph, const Resources& r) noexcept {
         FixtureReduce* parameters = graph.AllocateParameters<FixtureReduce>();
-        parameters->target.view = r.pyramidWrite;
+        parameters->counters.view = r.countersWrite;
         return graph
             .AddPass(BadName, GraphPassKind::Raster, GraphPassFlags::None, parameters, nullptr,
                      none)
@@ -631,6 +631,21 @@ TEST(RenderGraph_ParameterStructCollectorRejectsMisuse) {
                                    nullptr, &reason)
               .Error() == ErrorCode::InvalidArgument);
     CHECK(ContainsText(StringView(reason), "generated"));
+    // Raster pass의 텍스처 UAV 멤버는 PS storage image다(UavGraphics, ShaderSystem 7.2절 13항).
+    // Compute pass의 같은 멤버는 UavCompute다.
+    FixtureReduce* storage = graph.AllocateParameters<FixtureReduce>();
+    REQUIRE(storage != nullptr);
+    storage->target.view = resources.pyramidWrite;
+    GraphPassAccesses pixelWrites(graph);
+    REQUIRE(CollectGraphPassAccesses(pixelWrites, GraphPassKind::Raster, ReduceLayout, storage,
+                                     nullptr));
+    REQUIRE(pixelWrites.Accesses().Size() == 1);
+    CHECK(pixelWrites.Accesses()[0].access == ResourceAccess::UavGraphics);
+    GraphPassAccesses computeWrites(graph);
+    REQUIRE(CollectGraphPassAccesses(computeWrites, GraphPassKind::Compute, ReduceLayout, storage,
+                                     nullptr));
+    REQUIRE(computeWrites.Accesses().Size() == 1);
+    CHECK(computeWrites.Accesses()[0].access == ResourceAccess::UavCompute);
     // pass 문맥의 SetParameters는 생성 표 지도만 받는다.
     constexpr ResourceParameter table[] = {{"weights", ResourceParameterKind::BufferView}};
     ShaderBindingLayout plain(bench.allocator);

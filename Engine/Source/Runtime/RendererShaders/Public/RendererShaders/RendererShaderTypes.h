@@ -175,6 +175,14 @@ ROCKS_SHADER_TYPE_NAME(ShadowDepthVertexType, "ShadowDepthVertex");
 // 머티리얼만의 머티리얼 pass 타입(두 렌더 경로)이다. 파라미터는 메시 pass 넷 + Fog다.
 ROCKS_SHADER_TYPE_NAME(TranslucentVertexType, "TranslucentVertex");
 ROCKS_SHADER_TYPE_NAME(TranslucentPixelType, "TranslucentPixel");
+// 볼륨 조명 투명 pass(Renderer 52.12절 TLV6a, 원문
+// /Engine/Private/BasePass/TranslucentVolumePass.rsf — 엔트리는 투명 pass와 같은
+// TranslucentVertex·TranslucentPixel): 투명 블렌드 lit 머티리얼 중 조명 방식이 Volumetric
+// NonDirectional·Directional·Surface TranslucencyVolume인 것만의 머티리얼 pass 타입(Deferred
+// 경로만, 묶음 필수 pass)이다. 파라미터는 투명 pass 여덟 + TranslucencyLightingVolume 상수이고 메시
+// pass 파라미터 translucencyLightingVolume(볼륨 넷)을 읽는다.
+ROCKS_SHADER_TYPE_NAME(TranslucentVolumeVertexType, "TranslucentVolumeVertex");
+ROCKS_SHADER_TYPE_NAME(TranslucentVolumePixelType, "TranslucentVolumePixel");
 // 물 pass(32.13절 RS9d3a, 원문 /Engine/Private/BasePass/SingleLayerWaterPass.rsf): SingleLayerWater
 // 머티리얼만의 머티리얼 pass 타입이다. VS는 두 경로, Forward PS는 Forward+(장면 색 — 반사 포함),
 // GBuffer PS는 Deferred(장면 색 + GBuffer A·B·C)다. 파라미터는 메시 pass 넷 + SkyLight다(물 없는
@@ -446,6 +454,71 @@ ROCKS_SHADER_TYPE_NAME(SparseVolumeTexturePageTableUpdateComputeType,
 // 스레드, 파라미터 SparseVolumeTextureSample(버퍼 view slot 0 = 표본 입력, 쓰기 버퍼 slot 0 =
 // 결과)와 root 상수 SparseVolumeTextureSampleRoot다.
 ROCKS_SHADER_TYPE_NAME(SparseVolumeTextureSampleComputeType, "SparseVolumeTextureSampleCompute");
+// 반투명 조명 볼륨 CS 둘(52.5절 TLV1 — Deferred만)이다. 원문
+// Lighting/TranslucencyLightingVolumeClear.rsf·TranslucencyLightingVolumeProbe.rsf: clear(4³
+// 스레드, 쓰기 텍스처 slot 0–3 = ambient inner·outer, directional inner·outer — UE
+// FClearTranslucentLightingVolumeCS)와 표본 대조(64 스레드, 버퍼 view slot 0 = 표본 입력, 쓰기 버퍼
+// slot 0 = 결과, root 상수 TranslucencyLightingVolumeProbeRoot — 시험·진단).
+ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeClearComputeType,
+                       "TranslucencyLightingVolumeClearCompute");
+ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeProbeComputeType,
+                       "TranslucencyLightingVolumeProbeCompute");
+// 반투명 조명 볼륨 광원 주입 CS(52.6절 TLV2 — Deferred만)다. 원문
+// Lighting/TranslucencyLightingVolumeInject.rsf(4³ 스레드, 버퍼 view slot 0·1 = 광원 데이터·light
+// grid, slot 2 = 주입 항목, 쓰기 텍스처 slot 0·1 = ambient·directional, 상수 slot View·
+// TranslucencyLightingVolume, root 상수 TranslucencyLightingVolumeInjectRoot).
+ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeInjectComputeType,
+                       "TranslucencyLightingVolumeInjectCompute");
+// 반투명 조명 볼륨 공간 필터 CS다(Renderer 52.9절 TLV4a — Deferred만,
+// Lighting/TranslucencyLightingVolumeFilter.rsf(4³ 스레드, 앞 볼륨 둘 bilinear clamp 표본, 쓰기
+// 텍스처 slot 0·1 = 새 ambient·directional, root 상수 TranslucencyLightingVolumeFilterRoot).
+ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeFilterComputeType,
+                       "TranslucencyLightingVolumeFilterCompute");
+// 반투명 조명 볼륨 temporal CS다(Renderer 52.10절 TLV5a — Deferred만,
+// Lighting/TranslucencyLightingVolumeTemporal.rsf(4³ 스레드): 이번 볼륨·history Load, 쓰기 텍스처
+// slot 0·1 = 새 ambient·directional, root 상수 TranslucencyLightingVolumeTemporalRoot).
+ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeTemporalComputeType,
+                       "TranslucencyLightingVolumeTemporalCompute");
+// 반투명 조명 볼륨 ambient cubemap 주입 CS다(Renderer 52.9절 TLV4b — Deferred만,
+// Lighting/TranslucencyLightingVolumeAmbientCubemap.rsf(4³ 스레드, 쓰기 텍스처 slot 0 = 새 ambient,
+// root 상수 TranslucencyLightingVolumeAmbientCubemapRoot).
+ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeAmbientCubemapComputeType,
+                       "TranslucencyLightingVolumeAmbientCubemapCompute");
+// 반투명 조명 볼륨 표지 소비 퍼뮤테이션이다(Renderer 52.11절 TLV5b3 — Bool, 0이 표지 없는 CS):
+// 주입 CS의 표지된 voxel 목록 간접 갈래(UE INDIRECT_VOXEL_DISPATCH)와 temporal·필터 CS의 표지
+// 갈래(UE USE_MARK_TEXTURE)다.
+inline constexpr char TranslucencyVolumeIndirectVoxelsDefine[] =
+    "TRANSLUCENCY_VOLUME_INDIRECT_VOXELS";
+inline constexpr char TranslucencyVolumeMarkTextureDefine[] = "TRANSLUCENCY_VOLUME_MARK_TEXTURE";
+// 반투명 조명 볼륨 표지 소비 CS 넷이다(Renderer 52.11절 TLV5b3 — Deferred만, 원문
+// Lighting/TranslucencyVolumeMarkDilate·Gather·IndirectArgs·Copy.rsf, UE
+// DilateMarkedVoxelsCS·GatherMarkedVoxelsCS· InitIndirectArgsCS): dilate(4³ — 텍스처 dilateSource,
+// 쓰기 텍스처 slot 0 dilateTarget), gather(4³ — 텍스처 gatherMarks, 쓰기 버퍼 slot 0 gatherVoxels),
+// 간접 인자(1 — 버퍼 view slot 0 argsVoxels, 쓰기 버퍼 slot 0 argsTarget), 표지 밖 복사(4³ — 텍스처
+// copyMarks·copyAmbient· copyDirectional, 쓰기 텍스처 slot 0·1 ambientTarget·directionalTarget).
+ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkDilateComputeType,
+                       "TranslucencyVolumeMarkDilateCompute");
+ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkGatherComputeType,
+                       "TranslucencyVolumeMarkGatherCompute");
+ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkIndirectArgsComputeType,
+                       "TranslucencyVolumeMarkIndirectArgsCompute");
+ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkCopyComputeType, "TranslucencyVolumeMarkCopyCompute");
+// ambient cubemap 합성 PS다(Renderer 52.9절 TLV4b, 원문
+// /Engine/Private/Deferred/AmbientCubemapComposite.rsf — Deferred만, FullscreenTriangleVertex와 짝,
+// 파라미터 View·AmbientCubemapComposite·root 상수 AmbientCubemapCompositeRoot, 퍼뮤테이션은
+// Deferred 조명과 같은 CLEAR_COAT_BOTTOM_NORMAL·IRIS_NORMAL).
+ROCKS_SHADER_TYPE_NAME(AmbientCubemapCompositePixelType, "AmbientCubemapCompositePixel");
+// 반투명 조명 볼륨 voxel 표지 머티리얼 타입 VS·PS다(Renderer 52.11절 TLV5b2, 원문
+// /Engine/Private/Lighting/TranslucencyVolumeMark.rsf — UE
+// FLumenTranslucencyRadianceCacheMarkVS·PS의 볼륨 갈래): 투명 블렌드 Surface 머티리얼, Deferred
+// 경로만, 요구 기능 pixelStorage(PS storage image — 형식에 없으면 쿠킹이 빼고 장치에 없으면
+// Unsupported), 묶음 필수 pass 아님. 파라미터는 메시 pass 넷 +
+// TranslucencyLightingVolume·TranslucencyVolumeMark 상수이고, PS가 멤버가 아닌 storage image
+// 둘(아래 이름 — 쓰기 텍스처 slot 0 inner·1 outer, R32Uint 3D)에 쓴다.
+ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkVertexType, "TranslucencyVolumeMarkVertex");
+ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkPixelType, "TranslucencyVolumeMarkPixel");
+inline constexpr char TranslucencyVolumeMarkInnerName[] = "TranslucencyVolumeMarkInner";
+inline constexpr char TranslucencyVolumeMarkOuterName[] = "TranslucencyVolumeMarkOuter";
 inline constexpr char SparseVolumeUploadDstCoordsName[] = "sparseVolumeUploadDstCoords";
 inline constexpr char SparseVolumeUploadOccupancyName[] = "sparseVolumeUploadOccupancy";
 inline constexpr char SparseVolumeUploadVoxelStartsName[] = "sparseVolumeUploadVoxelStarts";
@@ -577,6 +650,45 @@ inline constexpr char EyeAdaptationTargetName[] = "ExposureTarget";
 inline constexpr char CombineLutTargetName[] = "LutTarget";
 inline constexpr char PostExposureName[] = "Exposure";
 inline constexpr char PostCombinedLutName[] = "CombinedLut";
+// 노출 readback 판 CS(51.4.1절 PP1a — 상수 없음, 읽기 Exposure·AverageLocalExposure, 쓰기 slot 0
+// ExposureReadbackTarget RGBA8Unorm 8×1)다.
+ROCKS_SHADER_TYPE_NAME(PostExposureReadbackComputeType, "PostExposureReadbackCompute");
+inline constexpr char PostExposureReadbackTargetName[] = "ExposureReadbackTarget";
+// Basic 노출 CS(51.4.2절 PP1b2 — BasicEyeAdaptationConstants, 읽기 BasicColor·PreviousExposure,
+// 쓰기 slot 0 ExposureTarget RGBA32Float 1×1)다.
+ROCKS_SHADER_TYPE_NAME(BasicEyeAdaptationComputeType, "BasicEyeAdaptationCompute");
+inline constexpr char BasicEyeAdaptationColorName[] = "BasicColor";
+// 노출 보정 커브 LUT(노출·Basic 노출 CS)와 미터링 mask(histogram·Basic 노출 CS) 읽기
+// 자리다(51.4.2절 PP1b3).
+inline constexpr char ExposureCurveLutName[] = "CurveLut";
+inline constexpr char ExposureMeterMaskName[] = "MeterMask";
+// 지역 노출(51.4.3절 PP1c1): grid CS(LocalExposureGridConstants, 읽기 SceneColor, 쓰기 slot 0
+// LocalExposureGridTarget RGBA32Float 3D)와 blurred 입력 log 휘도
+// CS(LocalExposureLogLuminanceConstants, 읽기 SceneColor, 쓰기 slot 0 LogLuminanceTarget
+// RGBA16Float)다. 노출 CS 둘은 쓰기 slot 1 AverageLocalExposureTarget(RGBA32Float 1×1)과 상수 블록
+// LocalExposure(LocalExposureConstants)를 더하고, readback 판 CS는 AverageLocalExposure를 읽는다.
+ROCKS_SHADER_TYPE_NAME(LocalExposureGridComputeType, "LocalExposureGridCompute");
+ROCKS_SHADER_TYPE_NAME(LocalExposureLogLuminanceComputeType, "LocalExposureLogLuminanceCompute");
+inline constexpr char LocalExposureGridTargetName[] = "LocalExposureGridTarget";
+inline constexpr char LocalExposureLogLuminanceTargetName[] = "LogLuminanceTarget";
+inline constexpr char AverageLocalExposureTargetName[] = "AverageLocalExposureTarget";
+inline constexpr char AverageLocalExposureName[] = "AverageLocalExposure";
+inline constexpr char LocalExposureBlockName[] = "LocalExposure";
+// tone map PS·bloom 축소 CS의 지역 노출 읽기 자리(51.4.3절 PP1c2 — UE 이름)다.
+inline constexpr char LocalExposureGridName[] = "LumBilateralGrid";
+inline constexpr char BlurredLogLuminanceName[] = "BlurredLogLum";
+// exposure fusion(51.4.4절 PP1d): setup CS(LocalExposureFusionSetupConstants, 읽기 SceneColor·
+// Exposure, 쓰기 slot 0 FusionExposures·slot 1 FusionWeights RGBA16Float)와 섞기
+// CS(LocalExposureFusionBlendConstants, 읽기 FusionExposures·FusionWeights·CoarserExposures·
+// PrevResult, 쓰기 slot 0 FusionResult RGBA16Float)다. tone map PS는 ExposureFusion을 더 읽는다.
+ROCKS_SHADER_TYPE_NAME(LocalExposureFusionSetupComputeType, "LocalExposureFusionSetupCompute");
+ROCKS_SHADER_TYPE_NAME(LocalExposureFusionBlendComputeType, "LocalExposureFusionBlendCompute");
+inline constexpr char FusionExposuresName[] = "FusionExposures";
+inline constexpr char FusionWeightsName[] = "FusionWeights";
+inline constexpr char FusionCoarserExposuresName[] = "CoarserExposures";
+inline constexpr char FusionPrevResultName[] = "PrevResult";
+inline constexpr char FusionResultName[] = "FusionResult";
+inline constexpr char ExposureFusionName[] = "ExposureFusion";
 // bloom(29.7절 RS6b): 축소 CS(BloomDownsampleConstants, 읽기 BloomInput·Exposure, 쓰기 slot 0
 // BloomTarget RGBA16Float), blur CS(BloomBlurConstants, 읽기 BloomFilter·BloomAdditive, 쓰기 slot 0
 // BloomTarget). tone map PS는 Bloom을 더 읽는다.
@@ -592,6 +704,32 @@ inline constexpr char PostBloomName[] = "Bloom";
 ROCKS_SHADER_TYPE_NAME(PostFxaaPixelType, "PostFxaaPixel");
 ROCKS_SHADER_TYPE_NAME(PostUpscalePixelType, "PostUpscalePixel");
 inline constexpr char PostLdrColorName[] = "LdrColor";
+// canvas 글자 PS(51.4.5절 PP1e1 — PostCanvasTextConstants, 읽기 LdrColor·MiniFontTexture·
+// CanvasLines·CanvasChars)다. VS는 FullscreenTriangleVertex다.
+ROCKS_SHADER_TYPE_NAME(PostCanvasTextPixelType, "PostCanvasTextPixel");
+inline constexpr char MiniFontTextureName[] = "MiniFontTexture";
+inline constexpr char CanvasLinesName[] = "CanvasLines";
+inline constexpr char CanvasCharsName[] = "CanvasChars";
+// 지역 노출 가시화 PS(51.4.5절 PP1e2 — VisualizeLocalExposureConstants·상수 블록 LocalExposure,
+// 읽기 HDRSceneColorTexture·SceneColorTexture·Exposure·LumBilateralGrid·BlurredLogLum·
+// ExposureFusionTexture·ExposuresTexture·WeightsTexture — UE 이름)와 가시화 칸 섞기
+// PS(VisualizeBufferConstants, 읽기 InputTexture)다. VS는 FullscreenTriangleVertex다.
+ROCKS_SHADER_TYPE_NAME(VisualizeLocalExposurePixelType, "VisualizeLocalExposurePixel");
+ROCKS_SHADER_TYPE_NAME(VisualizeBufferPixelType, "VisualizeBufferPixel");
+inline constexpr char VisualizeHdrSceneColorName[] = "HDRSceneColorTexture";
+inline constexpr char VisualizeSceneColorName[] = "SceneColorTexture";
+inline constexpr char VisualizeExposureFusionName[] = "ExposureFusionTexture";
+inline constexpr char VisualizeExposuresName[] = "ExposuresTexture";
+inline constexpr char VisualizeWeightsName[] = "WeightsTexture";
+inline constexpr char VisualizeBufferInputName[] = "InputTexture";
+// HDR 가시화 PS(51.4.5절 PP1e3 — VisualizeHdrConstants, 읽기
+// SceneColorTexture·HDRSceneColorTexture·Exposure·Histogram·MiniFontTexture — UE 이름)와 histogram
+// 행 축소 CS(PostHistogramReduceConstants, 읽기 Histogram, 쓰기 slot 0 ReducedHistogram R32Float 64
+// × 1)다.
+ROCKS_SHADER_TYPE_NAME(VisualizeHdrPixelType, "VisualizeHdrPixel");
+ROCKS_SHADER_TYPE_NAME(PostHistogramReduceComputeType, "PostHistogramReduceCompute");
+inline constexpr char VisualizeHdrHistogramName[] = "Histogram";
+inline constexpr char PostHistogramReducedName[] = "ReducedHistogram";
 // TAA 뒤 AfterMotionBlur 합성 CS(28.4.2절 RS5c3 — PostTranslucencyComposeConstants, 읽기
 // SceneColorInput·TranslucencyColor, 쓰기 slot 0 ComposeTarget RGBA16Float)다.
 ROCKS_SHADER_TYPE_NAME(PostTranslucencyComposeComputeType, "PostTranslucencyComposeCompute");
@@ -670,6 +808,13 @@ ROCKS_SHADER_TYPE_NAME(ShadowDepthLinearPixelType, "ShadowDepthLinearPixel");
 // 경로): FullscreenTriangleVertex와 짝, 파라미터 ShadowCacheCopy(루트
 // 상수)·ShadowCacheCopyResources, 출력은 atlas 타일의 SV_Depth다.
 ROCKS_SHADER_TYPE_NAME(ShadowCacheCopyPixelType, "ShadowCacheCopyPixel");
+// illuminance 계 stamp PS(51.4.5절 PP1e4, 원문 /Engine/Private/Deferred/DebugProbes.rsf — 엔진
+// 타입, 두 경로 — UE DebugProbes.usf ILLUMINANCEMETER·BASEPASS): FullscreenTriangleVertex와 짝,
+// 파라미터 IlluminanceMeterStamp(루트 상수), 출력은 장면 색·GBuffer A·B·C(GBufferD 판은 D도)와
+// SV_Depth다.
+ROCKS_SHADER_TYPE_NAME(IlluminanceMeterStampPixelType, "IlluminanceMeterStampPixel");
+ROCKS_SHADER_TYPE_NAME(IlluminanceMeterStampGBufferDPixelType,
+                       "IlluminanceMeterStampGBufferDPixel");
 // 엔진 타입(머티리얼 없음, 정점 입력 축만)이다.
 ROCKS_SHADER_TYPE_NAME(DepthPositionOnlyVertexType, "DepthPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyVertexType, "VelocityPositionOnlyVertex");
@@ -801,15 +946,17 @@ ROCKS_SHADER_TYPE_NAME(VolumetricFogFinalIntegrationComputeType,
                        "VolumetricFogFinalIntegrationCompute");
 
 // 단순 요소 VS·PS다(Renderer 39.5a절 RS13a, 원문 /Engine/Private/Utility/SimpleElement.rsf — 정점
-// 입력 축 없음, 모든 경로). PS는 Bool 차원 둘이다: SIMPLE_ELEMENT_LINEAR_OUTPUT(bit 0 — 1 = 장면 색
+// 입력 축 없음, 모든 경로). PS는 Bool 차원 셋이다: SIMPLE_ELEMENT_LINEAR_OUTPUT(bit 0 — 1 = 장면 색
 // 선형 출력, 0 = sRGB 부호화 값), SIMPLE_ELEMENT_TEXTURED(bit 1 — sprite, 39.5c절 RS13c:
-// SimpleElementTexture·SimpleElementTextureSampler, masked 판정). 정점 속성은 location 0 Float4
-// clip, 1 UByte4Unorm 색, 2 Float4 texcoord(u, v, masked 기준, 0)다.
+// SimpleElementTexture·SimpleElementTextureSampler, masked 판정), SIMPLE_ELEMENT_HIT_PROXY(bit 2 —
+// 편집 hit proxy id 그대로, 49.8절 SP-RN2c — bit 0과 함께는 컴파일하지 않는다). 정점 속성은
+// location 0 Float4 clip, 1 UByte4Unorm 색, 2 Float4 texcoord(u, v, masked 기준, 0)다.
 ROCKS_SHADER_TYPE_NAME(SimpleElementVertexType, "SimpleElementVertex");
 ROCKS_SHADER_TYPE_NAME(SimpleElementPixelType, "SimpleElementPixel");
 inline constexpr uint32 SimpleElementLinearOutputPermutation = 1;
 inline constexpr uint32 SimpleElementEncodedOutputPermutation = 0;
 inline constexpr uint32 SimpleElementTexturedPermutationBit = 2;
+inline constexpr uint32 SimpleElementHitProxyPermutationBit = 4;
 // 단순 요소 합성 PS다(39.5b절 RS13b, 원문 /Engine/Private/Utility/SimpleElementComposite.rsf —
 // SimpleElementCompositeConstants, 장면 깊이 텍스처 SimpleElementSceneDepth). Bool 차원
 // SIMPLE_ELEMENT_TEXTURED(퍼뮤테이션 1 = sprite)다.
@@ -956,6 +1103,11 @@ DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcep
 // HO4)인가다. 투명 머티리얼은 투명 pass 타입만 갖고 depth·base·그림자 pass 타입은 갖지 않는다.
 ROCKS_RENDERERSHADERS_API bool
 TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 볼륨 조명 투명 pass가 있는가다(Renderer 52.12절 TLV6a — 투명 pass 조건 ∧ 반투명 조명 방식이
+// Surface ForwardShading 밖 — Volumetric NonDirectional·Directional·PerVertex 둘(TLV6b1)·Surface
+// TranslucencyVolume; 번역이 lit 반투명 밖은 SurfacePerPixelLighting으로 둔다).
+ROCKS_RENDERERSHADERS_API bool
+TranslucentVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 굴절 누적 pass가 있는가다(투명 pass 조건 ∧ usesDistortion — 28.4절).
 ROCKS_RENDERERSHADERS_API bool
 DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;

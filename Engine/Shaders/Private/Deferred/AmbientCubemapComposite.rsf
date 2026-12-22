@@ -1,0 +1,166 @@
+// ambient cubemap 합성 PS다(엔진 셰이더 타입 AmbientCubemapCompositePixel — Docs/Design/Renderer 52.9절 TLV4b, UE
+// AmbientCubemapComposite.usf 비 Substrate MainPS·CubemapCommon.ush ComputeCubemapMipFromRoughness·
+// PostProcessAmbient.cpp SetupAmbientCubemapParameters). Deferred view의 반사 합성 pass 뒤에 FullscreenTriangleVertex와
+// 짝으로 항목마다 한 번 그린다(장면 색 가산 One·One — root 상수 AmbientCubemapCompositeRoot.tintMulScale이 항목 색
+// 배율). 픽셀마다(하늘·Unlit은 0):
+//   1. GBuffer 해독은 Deferred 조명(DeferredLighting.rsf DecodeDeferredPixel)과 같다 — 산란 켬 view의 profile 픽셀은
+//      base color 1, 보기 모드 재정의를 건다. V는 카메라 쪽 단위 벡터(직교면 −view 전방)다.
+//   2. 확산 = 확산 색 × cube(N — CLEAR_COAT_BOTTOM_NORMAL ClearCoat는 아래 법선, 확산 mip = MipCount − 4).
+//   3. specular = cube(R, specular mip) × EnvBRDF — ClearCoat는 바닥층 F0 × A + B × (1 − coat)(아래 법선이면 그 거울
+//      방향)와 위층 F(Schlick 0.04 × coat), Hair는 cube(FakeN, 확산 mip) × π × HairShading(FakeN, V, N, 1, 0, 0.2).
+//   4. AO = GBuffer AO × 화면 AO, Subsurface는 view 독립·의존 몫(0.5 나눔)을 더한다.
+//   5. rgb = (확산 + specular) × tint × AO, 알파 = 산란 켬 view profile 픽셀의 휘도(확산 × tint) × AO(UE
+//      LightAccumulator 산란 몫). 노출 전 배율은 곱하지 않는다(UE 비 Substrate 경로 그대로).
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/AmbientCubemapCompositeParameters.rsh"
+#include "/Engine/Generated/RendererShaders/AmbientCubemapCompositeConstants.rsh"
+#include "/Engine/Shared/SubsurfaceProfileLayout.h"
+#include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Shading/HairShading.rsh"
+#include "/Engine/Private/Color/ColorSpaces.rsh"
+#include "/Engine/Private/Common/ViewMode.rsh"
+#define PREINTEGRATED_GF_TABLE preintegratedGf
+#include "/Engine/Private/Shading/PreintegratedGf.rsh"
+
+// UE GDiffuseConvolveMipLevel(PostProcessAmbient.cpp)이다.
+static const float AmbientCubemapDiffuseConvolveMipLevel = 4.0;
+// UE ComputeCubemapMipFromRoughness(1×1 mip에서 센 단계 = 3 − 1.15 log₂ roughness)다.
+static const float AmbientCubemapRoughestLevel = 3.0;
+static const float AmbientCubemapRoughnessMipScale = 1.15;
+// log₂(0)을 피하는 하한이다(UE는 하한 없음 — 이 값의 mip은 2¹⁷ 폭 아래 모든 cube에서 음수라 mip 0으로 잘려 같다).
+static const float AmbientCubemapMinRoughness = 0.0001;
+// Subsurface 몫의 view 독립·의존 나눔과 의존 몫의 흐림(UE DependentSplit 0.5, 확산 mip − 2.5)이다.
+static const float AmbientCubemapSubsurfaceSplit = 0.5;
+static const float AmbientCubemapSubsurfaceMipBias = 2.5;
+// ClearCoat 위층 F0(UE F_Schlick 0.04)이다.
+static const float AmbientCubemapClearCoatF0 = 0.04;
+// UE EvaluateEnvHair·MainPS Hair 갈래의 lobe 폭 더함이다.
+static const float AmbientCubemapHairArea = 0.2;
+
+float AmbientCubemapSpecularMip(float roughness, float mipCount) {
+    const float level =
+        AmbientCubemapRoughestLevel - AmbientCubemapRoughnessMipScale * log2(max(roughness, AmbientCubemapMinRoughness));
+    return mipCount - 1.0 - level;
+}
+
+float3 AmbientCubemapSample(float3 direction, float mip) {
+    return ambientCubemap.SampleLevel(ambientCubemapSampler, direction, mip).rgb;
+}
+
+// 화면 AO(꺼지면 1×1 흰 텍스처 — 좌표를 크기 안으로 자른다, Deferred 조명과 같다)다.
+float AmbientCubemapScreenAo(int2 pixel) {
+    uint width = 0u;
+    uint height = 0u;
+    screenAmbientOcclusion.GetDimensions(width, height);
+    return screenAmbientOcclusion.Load(int3(min(pixel, int2(width, height) - int2(1, 1)), 0)).r;
+}
+
+// GBuffer D(D 모델 픽셀만 — D가 없는 view는 1×1 0)다.
+float4 AmbientCubemapCustomData(uint shadingModel, int2 pixel) {
+    float4 customData = float4(0.0, 0.0, 0.0, 0.0);
+    [branch] if (ShadingModelUsesCustomData(shadingModel)) {
+        uint width = 0u;
+        uint height = 0u;
+        gbufferD.GetDimensions(width, height);
+        customData = gbufferD.Load(int3(min(pixel, int2(width, height) - int2(1, 1)), 0));
+    }
+
+    return customData;
+}
+
+float4 AmbientCubemapCompositePixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int3 pixel = int3(int2(svPosition.xy), 0);
+    const float depth = sceneDepth.Load(pixel);
+    const float4 encodedB = gbufferB.Load(pixel);
+    const uint storedModel = DecodeGBufferShadingModel(encodedB.w);
+    float4 result = float4(0.0, 0.0, 0.0, 0.0);
+    [branch] if (depth > 0.0 && storedModel != ShadingModelUnlit) {
+        const GBufferData gbuffer =
+            DecodeGBuffer(gbufferA.Load(pixel), encodedB, gbufferC.Load(pixel), AmbientCubemapCustomData(storedModel, pixel.xy));
+        const SurfaceAttributes surface = GBufferSurfaceAttributes(gbuffer);
+        ShadingParameters shading = MakeShadingParameters(surface);
+        const bool scattering = ShadingModelUsesSubsurfaceProfile(gbuffer.shadingModel) &&
+                                (viewFlags & SubsurfaceViewScattering) != 0u;
+        if (scattering) {
+            shading.baseColor = float3(1.0, 1.0, 1.0);
+            shading.diffuseColor = float3(1.0, 1.0, 1.0) * (1.0 - shading.metallic);
+        }
+
+        ApplyViewModeShadingOverride(shading);
+        const float2 viewUv = (svPosition.xy - viewRectMin) * invRenderSize;
+        const float4 clip = float4(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0, depth, 1.0);
+        const float4 homogeneous = mul(clip, clipToTranslatedWorld);
+        const float3 position = homogeneous.xyz / homogeneous.w;
+        const float3 viewForward =
+            float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
+        const float3 V = viewToClip._44 >= 1.0 ? -viewForward : normalize(-position);
+
+        // UE GBuffer.Roughness(저장 값 그대로 — GGX 하한 없음)다.
+        const float roughness = saturate(gbuffer.roughness);
+        const float3 N = gbuffer.normal;
+        const float3 R0 = 2.0 * dot(V, N) * N - V;
+        const float noV = saturate(dot(N, V));
+        const float a = roughness * roughness;
+        const float3 R = lerp(N, R0, (1.0 - a) * (sqrt(1.0 - a) + a));
+
+        uint cubeWidth = 0u;
+        uint cubeHeight = 0u;
+        ambientCubemap.GetDimensions(cubeWidth, cubeHeight);
+        const float mipCount = log2(float(cubeWidth)) + 1.0;
+        const float diffuseMip = mipCount - AmbientCubemapDiffuseConvolveMipLevel;
+        const bool clearCoat = gbuffer.shadingModel == ShadingModelClearCoat;
+
+        float3 diffuseNormal = N;
+#if CLEAR_COAT_BOTTOM_NORMAL
+        if (clearCoat) {
+            diffuseNormal = surface.clearCoatBottomNormal;
+        }
+#endif
+        const float3 diffuseLookup = AmbientCubemapSample(diffuseNormal, diffuseMip);
+        float3 nonSpecular = shading.diffuseColor * diffuseLookup;
+        float3 specular = float3(0.0, 0.0, 0.0);
+        const float specularMip = AmbientCubemapSpecularMip(roughness, mipCount);
+        if (clearCoat) {
+            const float coat = shading.customData0;
+#if CLEAR_COAT_BOTTOM_NORMAL
+            const float3 bottomNormal = surface.clearCoatBottomNormal;
+            const float3 bottomDirection = 2.0 * dot(V, bottomNormal) * bottomNormal - V;
+#else
+            const float3 bottomDirection = R;
+#endif
+            // UE 바닥층 EnvBRDF(F0 × A + B × (1 − coat) — F90 대신 1 − coat)다.
+            specular = AmbientCubemapSample(bottomDirection, specularMip) *
+                       PreintegratedEnvBrdfF90(shading.f0, 1.0 - coat, roughness, noV);
+
+            const float coatMip = AmbientCubemapSpecularMip(shading.customData1, mipCount);
+            const float fc = Pow5(1.0 - noV);
+            const float F = (fc + (1.0 - fc) * AmbientCubemapClearCoatF0) * coat;
+            nonSpecular *= 1.0 - F;
+            specular *= 1.0 - F;
+            specular += AmbientCubemapSample(R0, coatMip) * F;
+        } else {
+            specular = AmbientCubemapSample(R, specularMip) * PreintegratedEnvBrdf(shading.f0, roughness, noV);
+        }
+
+        if (gbuffer.shadingModel == ShadingModelHair) {
+            const float3 fakeNormal = normalize(V - N * dot(V, N));
+            specular = AmbientCubemapSample(fakeNormal, diffuseMip) * Pi *
+                       HairShading(shading, fakeNormal, V, N, 1.0, 0.0, AmbientCubemapHairArea);
+            nonSpecular = float3(0.0, 0.0, 0.0);
+        }
+
+        const float ambientOcclusion = gbuffer.ambientOcclusion * AmbientCubemapScreenAo(pixel.xy);
+        if (gbuffer.shadingModel == ShadingModelSubsurface) {
+            const float3 subsurfaceColor = shading.subsurfaceColor;
+            nonSpecular += diffuseLookup * subsurfaceColor * AmbientCubemapSubsurfaceSplit;
+            specular += AmbientCubemapSample(-V, diffuseMip - AmbientCubemapSubsurfaceMipBias) * subsurfaceColor *
+                        (ambientOcclusion * (1.0 - AmbientCubemapSubsurfaceSplit));
+        }
+
+        const float3 tint = AmbientCubemapCompositeRoot.tintMulScale.rgb;
+        const float scatter = scattering ? Luminance(nonSpecular * tint) : 0.0;
+        result = float4((nonSpecular + specular) * tint, scatter) * ambientOcclusion;
+    }
+
+    return result;
+}

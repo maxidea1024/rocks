@@ -11,6 +11,7 @@
 #include <Renderer/AlphaHoldout.h>
 #include <Renderer/HeightFog.h>
 #include <Renderer/IndirectLighting.h>
+#include <Renderer/PostExposure.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneVisibility.h>
@@ -40,16 +41,18 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
       localFogVolume_(desc.localFogVolume), heterogeneousVolume_(desc.heterogeneousVolume),
-      lightShaft_(desc.lightShaft), volumetricCloud_(desc.volumetricCloud), views_(allocator),
-      history_(allocator), heterogeneousVolumeGrid_(allocator), shadowSettings_(desc.shadows),
+      translucencyLightingVolume_(desc.translucencyLightingVolume), lightShaft_(desc.lightShaft),
+      volumetricCloud_(desc.volumetricCloud), views_(allocator), history_(allocator),
+      heterogeneousVolumeGrid_(allocator), shadowSettings_(desc.shadows),
       occlusion_(desc.occlusion), supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
-      shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), terrain_(allocator),
-      capturePlan_(allocator), reflectionCaptures_(allocator), rectLightAtlasSources_(allocator),
-      rectLightAtlas_(allocator), rectLightAtlasSlotOfRow_(allocator),
-      lightProfileAtlas_(allocator), lightProfileSliceOfRow_(allocator),
-      lightFunctionSlots_(allocator), lightFunctionSlotOfRow_(allocator),
-      lightFunctionCandidates_(allocator), lightFunctionReported_(allocator),
-      maxReflectionCaptures_(desc.maxReflectionCaptures), reflectionCaptureResolution_(0),
+      shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator),
+      translucentShadows_(allocator), terrain_(allocator), capturePlan_(allocator),
+      reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
+      rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
+      lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
+      lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
+      lightFunctionReported_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
+      reflectionCaptureResolution_(0),
       reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
     materials_.SetSparseVolumeTextures(&sparseVolumeTextures_);
@@ -62,6 +65,14 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
                      "Reflection capture resolution {Requested} is not a power of two in "
                      "[16, 1024]; {Resolution} is used",
                      desc.reflectionCaptureResolution, reflectionCaptureResolution_);
+    }
+
+    // desc 값은 CVar 범위를 거치지 않는다(52.6절 개정 562 — 범위 밖 Dim은 매 프레임 clear 실패다).
+    if (ClampTranslucencyLightingVolumeSettings(translucencyLightingVolume_)) {
+        Log::Warning(LogRenderer,
+                     "Translucency lighting volume settings are outside the CVar ranges; they are "
+                     "clamped (dim {Dim})",
+                     translucencyLightingVolume_.dim);
     }
 
     if (desc.scheduler == nullptr || desc.frameSlots < MinFrameSlots ||
@@ -276,7 +287,14 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     }
 
     BuildSimpleElements(packet);
-    if (auto shadows = BuildShadows(scene, gpuScene); !shadows) {
+    auto shadows = BuildShadows(scene, gpuScene);
+    if (shadows) {
+        shadows = BuildTranslucentShadows(scene);
+    }
+
+    if (!shadows) {
+        translucentShadows_.shadows.Clear();
+        translucentShadows_.atlasCount = 0;
         viewCount_ = 0;
         instanceIndices_.Clear();
         instanceCandidates_.Clear();
@@ -974,8 +992,11 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
         }
     }
 
+    uint32 outOfRange = 0;
     for (uint32 index = 0; index < viewCount_; ++index) {
         RenderViewResult& result = views_[index];
+        result.hitProxyElements.Clear();
+        result.hitProxyElementMax = 0;
         if (result.reflectionCapture) {
             result.simpleElements.Clear();
             continue;
@@ -1000,13 +1021,23 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
         result.simpleElements.Clear();
         // 장면 안 수집은 jitter 행렬로 TAA가 함께 거르고, PostChain 뒤 합성 수집은 jitter를 뺀
         // 행렬로 그린다(39.5b절 — 아니면 멈춘 카메라에서도 편집 선이 프레임마다 흔들린다).
-        const uint32 dropped =
+        uint32 dropped =
             BuildSimpleElementVertices(result.view, packet.simpleElements, result.view.renderSize,
                                        normalMask, SimpleElementProjection::Jittered,
                                        maxSimpleElementVertices_, result.simpleElements) +
             BuildSimpleElementVertices(result.view, packet.simpleElements, outputSize,
                                        compositeMask, SimpleElementProjection::NoJitter,
                                        maxSimpleElementVertices_, result.simpleElements);
+        // 편집 hit proxy 요소(49.8절 SP-RN2c — view가 그리는 수집 전부, hit proxy 대상 크기)다.
+        if (result.editorHitProxy) {
+            const SimpleElementHitProxyBuild built = BuildSimpleElementHitProxyVertices(
+                result.view, packet.simpleElements, EditorPickOutputSize(result.view),
+                normalMask | compositeMask, maxSimpleElementVertices_, result.hitProxyElements);
+            result.hitProxyElementMax = built.maxElementId;
+            dropped += built.dropped;
+            outOfRange += built.outOfRange;
+        }
+
         if (dropped != 0 && !simpleElementDroppedReported_) {
             simpleElementDroppedReported_ = true;
             Log::Warning(LogRenderer,
@@ -1014,6 +1045,14 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
                          "elements are not drawn (reported once)",
                          maxSimpleElementVertices_, dropped);
         }
+    }
+
+    // 범위 밖 요소 id는 picking 요청이 실린 packet마다 한 번이다(49.8절 SP-RN2c 1).
+    if (outOfRange != 0) {
+        Log::Warning(LogRenderer,
+                     "{Count} simple elements have a hit proxy id above the limit {Limit}; they "
+                     "cannot be picked this frame",
+                     outOfRange, EditorPickMaxElementProxies);
     }
 }
 
@@ -1093,6 +1132,38 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
                     "space reflections",
                     static_cast<uint32>(resolved.requestedReflection),
                     IndirectLightingLoweringText(resolved.reflectionLowering));
+            }
+
+            // Automatic 노출 전 배율은 View 상수를 채우기 전에 정한다(51.4.1절 PP1a — UE
+            // UpdatePreExposure, 직전 노출은 앞 프레임 readback).
+            RenderView& built = made.Value();
+            const EyeAdaptationParameters exposure =
+                ComputeEyeAdaptationParameters(built.post, built.eyeAdaptation);
+            if (built.preExposureMode == PreExposureMode::Automatic) {
+                PreExposureInputs inputs;
+                inputs.mode = PreExposureMode::Automatic;
+                inputs.relevant = built.postProcessing;
+                inputs.overrideValue = built.preExposureOverride;
+                inputs.manualExposure = exposure.manual;
+                inputs.fixedExposure = static_cast<float>(FixedExposureScale(exposure));
+                if (exposureFeedback_ != nullptr) {
+                    inputs.feedback = exposureFeedback_->ExposureFeedbackOf(packet.scene, built.id);
+                }
+
+                const PreExposureDecision decided = DecidePreExposure(inputs);
+                built.preExposure = decided.preExposure;
+                built.exposureReadback = decided.readback;
+            }
+
+            // 빈 커브 LUT 범위(min_x == max_x)는 배율·치우침 0이라 LUT 첫 표본을 읽는다(51.4.6절
+            // PP1f2 — 개정 552, LUT를 실제로 쓰는 view만 — debug 보기·고정 노출은 쓰지 않는다).
+            if (exposure.curveLut && exposure.curveLutMaxX == exposure.curveLutMinX &&
+                !curveLutRangeReported_) {
+                curveLutRangeReported_ = true;
+                Log::Warning(LogRenderer,
+                             "The exposure compensation curve LUT range is empty (min_x {Min} == "
+                             "max_x {Max}); the curve uses its value at min_x",
+                             exposure.curveLutMinX, exposure.curveLutMaxX);
             }
         }
 
@@ -1249,6 +1320,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                                lightGrid_, maxLightGridEntries_, result.lightGrid);
         !grid) {
         return grid;
+    }
+
+    // 반투명 조명 볼륨 주입 후보(52.6절 TLV2)다.
+    if (auto gathered = GatherTranslucencyLightingVolumeLights(
+            result.lights, result.lightGrid, scene.Lights(), result.translucencyLights);
+        !gathered) {
+        return gathered;
     }
 
     // rect source texture 슬롯(32.14.5절 RS9e2c — 칸 8 UV offset·scale, 칸 5.w 최대 mip)과 IES

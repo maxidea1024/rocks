@@ -161,7 +161,24 @@ constexpr char QuerySource[] =
     "    return Field.SampleLevel(FieldSampler, p.xy, 0.0) + Shared.Load(uint(p.x) % count);\n"
     "}\n";
 
+// PS storage image 원문이다(7.2절 13항 개정 88). TwoTargetsPS는 색 대상 둘 뒤의 u register를 본다.
+constexpr char PixelStorageSource[] =
+    "ROCKS_IMAGE_FORMAT(r32ui) RWTexture3D<uint> Marks;\n"
+    "float4 MarkPS(float4 p : SV_Position) : SV_Target0 {\n"
+    "    Marks[uint3(p.xy, 1)] = 7u; return p;\n"
+    "}\n"
+    "struct Two { float4 a : SV_Target0; float4 b : SV_Target1; };\n"
+    "Two TwoTargetsPS(float4 p : SV_Position) {\n"
+    "    Marks[uint3(p.xy, 0)] = 3u; Two o; o.a = p; o.b = p; return o;\n"
+    "}\n"
+    "float4 MarkVS(uint id : SV_VertexID) : SV_Position {\n"
+    "    Marks[uint3(id, 0, 0)] = 1u; return 0.0;\n"
+    "}\n"
+    "RWByteAddressBuffer Words;\n"
+    "float4 WordsPS(float4 p : SV_Position) : SV_Target0 { Words.Store(0, 1u); return p; }\n";
+
 constexpr char BindEntry[] = "/Project/Bind.rsf";
+constexpr char PixelStorageEntry[] = "/Project/PixelStorage.rsf";
 constexpr char QueryEntry[] = "/Project/Query.rsf";
 constexpr char CubeEntry[] = "/Project/Cube.rsf";
 constexpr char UnformattedEntry[] = "/Project/Unformatted.rsf";
@@ -217,6 +234,8 @@ struct BindingCase {
             test.fixture.Write("Project/Shaders/Unformatted.rsf", UnformattedSource));
         SHADER_MANAGER_TEST_REQUIRE(test.fixture.Write("Project/Shaders/Cube.rsf", CubeSource));
         SHADER_MANAGER_TEST_REQUIRE(test.fixture.Write("Project/Shaders/Query.rsf", QuerySource));
+        SHADER_MANAGER_TEST_REQUIRE(
+            test.fixture.Write("Project/Shaders/PixelStorage.rsf", PixelStorageSource));
         SHADER_MANAGER_TEST_REQUIRE(
             LoadShaderFormatSnapshot(ShaderFormatDirectory, "D3D11_SM5", d3d11));
         return true;
@@ -673,6 +692,77 @@ TEST(ShaderBindingRules_WorkerFeaturesPairsAndFallback) {
           Named(pixel, "AlbedoSampler")->slot == 0 && Named(pixel, "SharedWrapSampler")->slot == 1);
     CHECK(Named(pixel, "Noise")->samplerSource == ShaderSamplerSource::SharedWrap);
     CHECK(CheckShaderStageLink(vertex, pixel));
+}
+
+// PS storage image(7.2절 13항 개정 88, 7.3절 (l)): pixelStorage 요구 PS만 통과하고, 요구 없는 PS·VS
+// storage image·PS RW 버퍼는 오류다. D3D11은 u register가 색 대상 수부터다(FXC 직접 경로와
+// SPIRV-Cross 대체 경로 둘 다).
+TEST(ShaderBindingRules_WorkerPixelStorageImages) {
+    BindingCase binding;
+    const char* skip = nullptr;
+    if (!binding.Make("bindingpixelstorage", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderBindingRules_WorkerPixelStorageImages: %s\n", skip);
+        }
+
+        return;
+    }
+
+    ShaderFormatSnapshot gles(TestAllocator());
+    REQUIRE(LoadShaderFormatSnapshot(ShaderFormatDirectory, "GLES31_PC", gles));
+    const ShaderFormatSnapshot& d3d12 = binding.test.d3d12;
+    const ShaderFormatSnapshot& d3d11 = binding.d3d11;
+    const ShaderFormatSnapshot& vulkan = binding.test.vulkan;
+    Array<ShaderCompileJob> jobs(TestAllocator());
+    const auto add = [&](const ShaderFormatSnapshot& format, const char* point, uint32 stage,
+                         uint32 features, bool hlsl2021 = false) noexcept {
+        ShaderCompileJob job = binding.Job(format, PixelStorageEntry, point, stage);
+        job.requiredFeatures = features;
+        if (hlsl2021) {
+            job.options.hlsl2021 = true;
+        }
+
+        REQUIRE(jobs.TryPushBack(job));
+    };
+    const uint32 storage = ShaderFeaturePixelStorage;
+    // 0–3: 통과(D3D12·Vulkan·GLES·D3D11).
+    add(d3d12, "MarkPS", ShaderStagePixel, storage);
+    add(vulkan, "MarkPS", ShaderStagePixel, storage);
+    add(gles, "MarkPS", ShaderStagePixel, storage);
+    add(d3d11, "MarkPS", ShaderStagePixel, storage);
+    // 4–5: D3D11 색 대상 둘 — FXC 직접 경로와 SPIRV-Cross 대체 경로.
+    add(d3d11, "TwoTargetsPS", ShaderStagePixel, storage);
+    add(d3d11, "TwoTargetsPS", ShaderStagePixel, storage, true);
+    // 6–8: 요구 없는 PS, VS storage image, PS RW 버퍼는 오류.
+    add(d3d12, "MarkPS", ShaderStagePixel, 0);
+    add(vulkan, "MarkVS", ShaderStageVertex, storage);
+    add(d3d12, "WordsPS", ShaderStagePixel, storage);
+
+    Array<ShaderCompileJobResult> results(TestAllocator());
+    REQUIRE(Compile(binding, "PixelStorageWork", jobs.View(), results));
+    ShaderBindingLayout layout(TestAllocator());
+    for (const usize index : {0u, 1u, 2u, 3u}) {
+        REQUIRE(ReadLayout(results[index], layout));
+        const ShaderBindingResource* marks = Named(layout, "Marks");
+        REQUIRE(marks != nullptr);
+        CHECK(marks->kind == ShaderResourceKind::StorageImage &&
+              marks->shape == ShaderResourceShape::Texture3D &&
+              marks->component == ShaderComponentType::Uint);
+        if (index == 3u) {
+            CHECK(marks->slot == 1);
+        }
+    }
+
+    for (const usize index : {4u, 5u}) {
+        REQUIRE(ReadLayout(results[index], layout));
+        const ShaderBindingResource* marks = Named(layout, "Marks");
+        REQUIRE(marks != nullptr);
+        CHECK(marks->slot == 2);
+    }
+
+    CHECK(Failed(results[6], "pixelStorage"));
+    CHECK(Failed(results[7], "uavStages"));
+    CHECK(Failed(results[8], "uavStages"));
 }
 
 TEST(ShaderBindingRules_WorkerGlesEmulatesConstantBuffers) {

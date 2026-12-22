@@ -3,6 +3,7 @@
 // 같은 식을 여기서 계산한다(i = −R, −R + 2, …, R마다 두 texel을 bilinear 표본 하나로 묶고 합으로 정규화).
 // 표본은 출력 픽셀 중심 UV + 위치 × kernel.xy, 경계 밖은 0으로 줄어드는 bilinear다(UE manual UV border).
 // 가중 × tint를 더한 뒤 additive가 있으면 앞 단을 같은 UV에서 안쪽 경계 clamp bilinear로 더한다. 알파는 0이다.
+// additive.z가 1이면 표본을 mirror 주소로 한다(지역 노출 blurred 휘도 — 51.4.3절 PP1c1, UE UseMirrorAddressMode).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/BloomBlurConstants.rsh"
 #include "/Engine/Private/PostProcess/PostCommon.rsh"
@@ -30,6 +31,7 @@ void BloomBlurCompute(uint3 id : SV_DispatchThreadID) {
     const float2 uv = (float2(id.xy) + 0.5) / outputSize;
     const float radius = BloomBlur.kernel.z;
     const int integerRadius = (int)BloomBlur.kernel.w;
+    const bool mirror = BloomBlur.additive.z > 0.5;
     float3 color = float3(0.0, 0.0, 0.0);
     float sum = 0.0;
     for (int index = -integerRadius; index <= integerRadius; index += 2) {
@@ -37,7 +39,10 @@ void BloomBlurCompute(uint3 id : SV_DispatchThreadID) {
         const float weight1 = index != integerRadius ? BloomGaussianWeight(float(index + 1), radius) : 0.0;
         const float total = weight0 + weight1;
         const float offset = float(index) + weight1 / total;
-        color += PostSampleBorder(BloomFilter, filterSize, uv + offset * BloomBlur.kernel.xy).rgb * total;
+        const float2 sampleUv = uv + offset * BloomBlur.kernel.xy;
+        const float3 sampled = mirror ? PostSampleMirror(BloomFilter, filterSize, sampleUv).rgb
+                                      : PostSampleBorder(BloomFilter, filterSize, sampleUv).rgb;
+        color += sampled * total;
         sum += total;
     }
 

@@ -33,35 +33,41 @@ constexpr char ResultName[] = "editorPickResult";
 constexpr const char* EditorPickStepLabels[EditorPickStepCount] = {
     "point", "rect clear", "rect mark", "rect count", "rect scan", "rect write", "reject"};
 
+// 쓰기 자원 자리다. 쓰기 버퍼와 쓰기 텍스처는 같은 UAV 자리 공간이라(PipelineBindingNames — 겹치면
+// pipeline 생성이 InvalidArgument) 단계마다 같은 고정 자리를 쓴다.
+constexpr uint32 SeenSlot = 0;
+constexpr uint32 GroupCountsSlot = 1;
+constexpr uint32 ResultSlot = 2;
+
 // 단계가 쓰는 이름 있는 자원이다(셰이더가 참조하는 것만).
 graphics::PipelineBindingNames EditorPickBindingNames(EditorPickStep step) noexcept {
     graphics::PipelineBindingNames names;
     switch (step) {
     case EditorPickStep::Point:
         names.bufferViews[0] = InstanceIdsName;
-        names.writableTextures[0] = ResultName;
+        names.writableTextures[ResultSlot] = ResultName;
         break;
     case EditorPickStep::RectClear:
     case EditorPickStep::RectMark:
-        names.writableBuffers[0] = SeenName;
+        names.writableBuffers[SeenSlot] = SeenName;
         break;
     case EditorPickStep::RectCount:
         names.bufferViews[0] = InstanceIdsName;
-        names.writableBuffers[0] = SeenName;
-        names.writableBuffers[1] = GroupCountsName;
+        names.writableBuffers[SeenSlot] = SeenName;
+        names.writableBuffers[GroupCountsSlot] = GroupCountsName;
         break;
     case EditorPickStep::RectScan:
-        names.writableBuffers[0] = GroupCountsName;
-        names.writableTextures[0] = ResultName;
+        names.writableBuffers[GroupCountsSlot] = GroupCountsName;
+        names.writableTextures[ResultSlot] = ResultName;
         break;
     case EditorPickStep::RectWrite:
         names.bufferViews[0] = InstanceIdsName;
-        names.writableBuffers[0] = SeenName;
-        names.writableBuffers[1] = GroupCountsName;
-        names.writableTextures[0] = ResultName;
+        names.writableBuffers[SeenSlot] = SeenName;
+        names.writableBuffers[GroupCountsSlot] = GroupCountsName;
+        names.writableTextures[ResultSlot] = ResultName;
         break;
     case EditorPickStep::Reject:
-        names.writableTextures[0] = ResultName;
+        names.writableTextures[ResultSlot] = ResultName;
         break;
     }
 
@@ -119,11 +125,12 @@ ComputeGroupCount EditorPickGroups(uint32 count) noexcept {
 } // namespace
 
 Result<uint64> PostRejectedEditorPick(RenderLane& lane, Allocator& allocator,
-                                      const EditorPickRequest& request) noexcept {
+                                      const EditorPickRequest& request, uint64 frame) noexcept {
     EditorPickResult result(allocator);
     result.request = request.request;
     result.view = request.view;
     result.kind = request.kind;
+    result.frame = frame;
     result.status = EditorPickStatus::Rejected;
     Array<uint8> bytes(allocator);
     if (auto encoded = EncodeEditorPickResult(result, bytes); !encoded) {
@@ -183,7 +190,13 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
         return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const uint32 capacity = EditorPickCapacity(*plan, inputs.gpuRows);
+    if (inputs.elementIds > EditorPickMaxElementProxies) {
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 사각형 가상 행(49.8절 SP-RN2c)이다: GPU Scene 행 다음에 요소 id k가 행 gpuRows + k − 1이다.
+    const uint32 rows = inputs.gpuRows + inputs.elementIds;
+    const uint32 capacity = EditorPickCapacity(*plan, inputs.gpuRows, inputs.elementIds);
     graphics::TextureDesc resultDesc;
     resultDesc.width = EditorPickResultWidth;
     resultDesc.height = EditorPickResultHeight(capacity);
@@ -202,12 +215,12 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
     }
 
     // 사각형만 쓰는 버퍼다(행마다 본 표시, 행 group마다 수).
-    const uint32 rowGroups = GroupsFor(inputs.gpuRows, EditorPickThreads);
+    const uint32 rowGroups = GroupsFor(rows, EditorPickThreads);
     const bool rect = accepted && plan->request.kind == EditorPickKind::Rect;
     GraphBufferView seen{};
     GraphBufferView groupCounts{};
     if (rect) {
-        auto seenBuffer = CreateEditorPickUintBuffer(graph, inputs.gpuRows, "EditorPickSeen");
+        auto seenBuffer = CreateEditorPickUintBuffer(graph, rows, "EditorPickSeen");
         auto countsBuffer = CreateEditorPickUintBuffer(graph, rowGroups, "EditorPickGroupCounts");
         if (!seenBuffer || !countsBuffer) {
             return Result<GraphTexture>::Failure(!seenBuffer ? seenBuffer.Error()
@@ -252,6 +265,8 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
                             static_cast<uint32>(plan->request.point.y), 0u, 0u};
     constants.depthTransform = {inputs.depthTransform.x, inputs.depthTransform.y,
                                 inputs.depthTransform.z, inputs.depthTransform.w};
+    constants.frameElements = {static_cast<uint32>(inputs.frame & 0xFFFF'FFFFu),
+                               static_cast<uint32>(inputs.frame >> 32), inputs.elementIds, rows};
 
     const uint32 pixels = static_cast<uint32>(region.size.x) * static_cast<uint32>(region.size.y);
     EditorPickStep steps[5] = {};
@@ -302,7 +317,7 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
                 .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
             break;
         case EditorPickStep::RectClear:
-            record.groups = EditorPickGroups(inputs.gpuRows);
+            record.groups = EditorPickGroups(rows);
             accesses.BufferView(seen, graphics::ResourceAccess::UavCompute);
             break;
         case EditorPickStep::RectMark:
@@ -311,7 +326,7 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
                 .BufferView(seen, graphics::ResourceAccess::UavCompute);
             break;
         case EditorPickStep::RectCount:
-            record.groups = EditorPickGroups(inputs.gpuRows);
+            record.groups = EditorPickGroups(rows);
             accesses.BufferView(inputs.instanceIds, graphics::ResourceAccess::SrvCompute)
                 .BufferView(seen, graphics::ResourceAccess::UavCompute)
                 .BufferView(groupCounts, graphics::ResourceAccess::UavCompute);
@@ -322,7 +337,7 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
                 .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
             break;
         case EditorPickStep::RectWrite:
-            record.groups = EditorPickGroups(inputs.gpuRows);
+            record.groups = EditorPickGroups(rows);
             accesses.BufferView(inputs.instanceIds, graphics::ResourceAccess::SrvCompute)
                 .BufferView(seen, graphics::ResourceAccess::UavCompute)
                 .BufferView(groupCounts, graphics::ResourceAccess::UavCompute)

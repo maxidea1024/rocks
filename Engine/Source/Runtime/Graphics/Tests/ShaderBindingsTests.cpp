@@ -186,8 +186,8 @@ TEST(ShaderBindings_ResolveNamesToBackendSlots) {
 }
 
 TEST(ShaderBindings_RejectsStageRulesAndMatchesVertexInputs) {
-    // VS 텍스처(이제 받는다), 상수 버퍼(이름 테이블 없이 받는다), 그래픽 단계 UAV, 같은 slot을 단계마다
-    // 다른 값 계열로 읽음.
+    // VS 텍스처(이제 받는다), 상수 버퍼(이름 테이블 없이 받는다), 그래픽 단계 UAV, 같은 slot을
+    // 단계마다 다른 값 계열로 읽음.
     Stage vertex(shader::ShaderStageVertex);
     REQUIRE(vertex.Add(Resource(ShaderResourceKind::SampledTexture, 0, "Albedo",
                                 ShaderResourceShape::Texture2D, ShaderComponentType::Float)));
@@ -221,7 +221,43 @@ TEST(ShaderBindings_RejectsStageRulesAndMatchesVertexInputs) {
     writes.writableBuffers[0] = "Output";
     const DeviceShaderCode* writer[] = {&uav.code};
     CHECK(!ResolvePipelineSlots(writer, writes, 0, slots, error));
-    CHECK(strstr(error, "compute only") != nullptr);
+    CHECK(strstr(error, "only pixel shader storage textures") != nullptr);
+
+    // PS storage image(ShaderSystem 7.2절 13항 개정 88)는 writableTextures 이름 표 slot으로 받는다.
+    // VS storage image는 그대로 오류다. 장치 검사(CheckPixelWriteTextures)는 pixelStores와 PS
+    // storage image 한도를 본다(RenderBase 개정 93).
+    Stage marks(shader::ShaderStagePixel);
+    REQUIRE(marks.Add(Resource(ShaderResourceKind::StorageImage, 1, "Marks",
+                               ShaderResourceShape::Texture3D, ShaderComponentType::Uint)));
+    REQUIRE(marks.Load(ShaderStage::Pixel));
+    PipelineBindingNames markNames;
+    markNames.writableTextures[2] = "Marks";
+    const DeviceShaderCode* marker[] = {&marks.code};
+    REQUIRE(ResolvePipelineSlots(marker, markNames, 0, slots, error));
+    REQUIRE(slots.count == 1);
+    CHECK(slots.pixelWriteTextures && slots.writeTextures == 0b100 &&
+          slots.bindings[0].stage == ShaderStage::Pixel &&
+          slots.bindings[0].role == PipelineSlotRole::WritableTexture &&
+          slots.bindings[0].slot == 2 && slots.bindings[0].location == 1);
+    DeviceCaps caps;
+    caps.features.pixelStores = true;
+    caps.limits.pixel.storageImages = 1;
+    CHECK(CheckPixelWriteTextures(caps, slots, error));
+    caps.limits.pixel.storageImages = 0;
+    CHECK(CheckPixelWriteTextures(caps, slots, error).Error() == ErrorCode::Unsupported);
+    caps.limits.pixel.storageImages = 1;
+    caps.features.pixelStores = false;
+    CHECK(CheckPixelWriteTextures(caps, slots, error).Error() == ErrorCode::Unsupported);
+    CHECK(strstr(error, "no pixel shader storage writes") != nullptr);
+    Stage vertexMarks(shader::ShaderStageVertex);
+    REQUIRE(vertexMarks.Add(Resource(ShaderResourceKind::StorageImage, 1, "Marks",
+                                     ShaderResourceShape::Texture3D, ShaderComponentType::Uint)));
+    REQUIRE(vertexMarks.Load(ShaderStage::Vertex));
+    const DeviceShaderCode* vertexMarker[] = {&vertexMarks.code};
+    CHECK(!ResolvePipelineSlots(vertexMarker, markNames, 0, slots, error));
+    // PS storage image가 없는 파이프라인은 장치와 무관하게 통과한다.
+    REQUIRE(ResolvePipelineSlots(buffer, names, 0, slots, error));
+    CHECK(!slots.pixelWriteTextures && CheckPixelWriteTextures(caps, slots, error));
 
     Stage floats(shader::ShaderStageVertex);
     REQUIRE(floats.Add(Resource(ShaderResourceKind::SampledTexture, 1, "Codes",

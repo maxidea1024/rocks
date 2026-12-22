@@ -48,6 +48,7 @@ constexpr char GroundTruthOcclusionTemporalSource[] =
 constexpr char HeightFogSource[] = "/Engine/Private/Fog/HeightFogPass.rsf";
 constexpr char LightShaftSource[] = "/Engine/Private/Lighting/LightShaft.rsf";
 constexpr char TranslucentSource[] = "/Engine/Private/BasePass/TranslucentPass.rsf";
+constexpr char TranslucentVolumeSource[] = "/Engine/Private/BasePass/TranslucentVolumePass.rsf";
 constexpr char DistortionSource[] = "/Engine/Private/BasePass/DistortionPass.rsf";
 constexpr char SingleLayerWaterSource[] = "/Engine/Private/BasePass/SingleLayerWaterPass.rsf";
 constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionApply.rsf";
@@ -89,6 +90,30 @@ constexpr char UpdateSparseVolumeTextureSource[] =
     "/Engine/Private/SparseVolumeTexture/UpdateSparseVolumeTexture.rsf";
 constexpr char SparseVolumeTextureSampleSource[] =
     "/Engine/Private/SparseVolumeTexture/SparseVolumeTextureSample.rsf";
+constexpr char TranslucencyLightingVolumeClearSource[] =
+    "/Engine/Private/Lighting/TranslucencyLightingVolumeClear.rsf";
+constexpr char TranslucencyLightingVolumeProbeSource[] =
+    "/Engine/Private/Lighting/TranslucencyLightingVolumeProbe.rsf";
+constexpr char TranslucencyLightingVolumeInjectSource[] =
+    "/Engine/Private/Lighting/TranslucencyLightingVolumeInject.rsf";
+constexpr char TranslucencyLightingVolumeFilterSource[] =
+    "/Engine/Private/Lighting/TranslucencyLightingVolumeFilter.rsf";
+constexpr char TranslucencyLightingVolumeTemporalSource[] =
+    "/Engine/Private/Lighting/TranslucencyLightingVolumeTemporal.rsf";
+constexpr char TranslucencyLightingVolumeAmbientCubemapSource[] =
+    "/Engine/Private/Lighting/TranslucencyLightingVolumeAmbientCubemap.rsf";
+constexpr char TranslucencyVolumeMarkSource[] =
+    "/Engine/Private/Lighting/TranslucencyVolumeMark.rsf";
+constexpr char TranslucencyVolumeMarkDilateSource[] =
+    "/Engine/Private/Lighting/TranslucencyVolumeMarkDilate.rsf";
+constexpr char TranslucencyVolumeMarkGatherSource[] =
+    "/Engine/Private/Lighting/TranslucencyVolumeMarkGather.rsf";
+constexpr char TranslucencyVolumeMarkIndirectArgsSource[] =
+    "/Engine/Private/Lighting/TranslucencyVolumeMarkIndirectArgs.rsf";
+constexpr char TranslucencyVolumeMarkCopySource[] =
+    "/Engine/Private/Lighting/TranslucencyVolumeMarkCopy.rsf";
+constexpr char AmbientCubemapCompositeSource[] =
+    "/Engine/Private/Deferred/AmbientCubemapComposite.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
     "/Engine/Private/Fog/VolumetricCloudDepthDownsample.rsf";
 constexpr char VolumetricCloudReconstructSource[] =
@@ -121,12 +146,28 @@ constexpr char SkyCloudComposeSource[] = "/Engine/Private/Sky/SkyCloudCompose.rs
 constexpr char SkyAtmospherePassSource[] = "/Engine/Private/Sky/SkyAtmospherePass.rsf";
 constexpr char PostHistogramSource[] = "/Engine/Private/PostProcess/PostHistogram.rsf";
 constexpr char EyeAdaptationSource[] = "/Engine/Private/PostProcess/EyeAdaptation.rsf";
+constexpr char BasicEyeAdaptationSource[] = "/Engine/Private/PostProcess/BasicEyeAdaptation.rsf";
+constexpr char PostExposureReadbackSource[] =
+    "/Engine/Private/PostProcess/PostExposureReadback.rsf";
 constexpr char CombineLutSource[] = "/Engine/Private/PostProcess/CombineLut.rsf";
 constexpr char PostTonemapSource[] = "/Engine/Private/PostProcess/PostTonemap.rsf";
 constexpr char BloomDownsampleSource[] = "/Engine/Private/PostProcess/BloomDownsample.rsf";
 constexpr char BloomBlurSource[] = "/Engine/Private/PostProcess/BloomBlur.rsf";
+constexpr char LocalExposureGridSource[] = "/Engine/Private/PostProcess/LocalExposureGrid.rsf";
+constexpr char LocalExposureLogLuminanceSource[] =
+    "/Engine/Private/PostProcess/LocalExposureLogLuminance.rsf";
+constexpr char LocalExposureFusionSetupSource[] =
+    "/Engine/Private/PostProcess/LocalExposureFusionSetup.rsf";
+constexpr char LocalExposureFusionBlendSource[] =
+    "/Engine/Private/PostProcess/LocalExposureFusionBlend.rsf";
 constexpr char PostFxaaSource[] = "/Engine/Private/PostProcess/PostFxaa.rsf";
 constexpr char PostUpscaleSource[] = "/Engine/Private/PostProcess/PostUpscale.rsf";
+constexpr char PostCanvasTextSource[] = "/Engine/Private/PostProcess/PostCanvasText.rsf";
+constexpr char VisualizeLocalExposureSource[] =
+    "/Engine/Private/PostProcess/VisualizeLocalExposure.rsf";
+constexpr char VisualizeBufferSource[] = "/Engine/Private/PostProcess/VisualizeBuffer.rsf";
+constexpr char VisualizeHdrSource[] = "/Engine/Private/PostProcess/VisualizeHdr.rsf";
+constexpr char PostHistogramReduceSource[] = "/Engine/Private/PostProcess/PostHistogramReduce.rsf";
 constexpr char PostTemporalAASource[] = "/Engine/Private/PostProcess/PostTemporalAA.rsf";
 constexpr char PostTranslucencyComposeSource[] =
     "/Engine/Private/PostProcess/PostTranslucencyCompose.rsf";
@@ -439,6 +480,36 @@ constexpr shader::ShaderTypeDesc MakeShadowCacheCopyPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc ShadowCacheCopyPixelDesc = MakeShadowCacheCopyPixel();
 
+// illuminance 계 stamp PS 둘(51.4.5절 PP1e4 — GBuffer D 없는·있는 base pass 대상)이다. D 판은
+// 색 대상 다섯이라 GLES(대상 넷까지 — ShaderSystem 7.2절 4항, GLES는 GBuffer D 모델을 그리지
+// 않는다)에서 뺀다.
+bool IlluminanceMeterStampGBufferDShouldCompile(shader::VertexInputTypeId, uint32,
+                                                const shader::ShaderFormatFacts& format) noexcept {
+    return format.backend != shader::ShaderBackend::OpenGL;
+}
+
+constexpr shader::ShaderParameterLayout IlluminanceMeterStampLayouts[] = {
+    shader::ShaderParameterLayoutOf<IlluminanceMeterStampConstants>()};
+constexpr shader::ShaderTypeDesc MakeIlluminanceMeterStampPixel(shader::ShaderTypeName name,
+                                                                StringView entry,
+                                                                bool gbufferD) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, "/Engine/Private/Deferred/DebugProbes.rsf", entry,
+                                   shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = IlluminanceMeterStampLayouts;
+    if (gbufferD) {
+        desc.shouldCompile = &IlluminanceMeterStampGBufferDShouldCompile;
+    }
+
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc IlluminanceMeterStampPixelDesc = MakeIlluminanceMeterStampPixel(
+    IlluminanceMeterStampPixelType, "IlluminanceMeterStampPixel", false);
+constexpr shader::ShaderTypeDesc IlluminanceMeterStampGBufferDPixelDesc =
+    MakeIlluminanceMeterStampPixel(IlluminanceMeterStampGBufferDPixelType,
+                                   "IlluminanceMeterStampGBufferDPixel", true);
+
 // 편집 picking 모음 CS(49.4절 SP-RN2a — 모든 형식, 단계 퍼뮤테이션)다.
 constexpr shader::ShaderParameterLayout EditorPickLayouts[] = {
     shader::ShaderParameterLayoutOf<EditorPickConstants>(),
@@ -611,11 +682,19 @@ constexpr shader::ShaderTypeDesc VolumetricFogLightScatteringComputeDesc =
 constexpr shader::ShaderTypeDesc VolumetricFogFinalIntegrationComputeDesc =
     MakeVolumetricFogCompute(VolumetricFogFinalIntegrationComputeType);
 
-// 단순 요소 VS·PS다(39.5a절 RS13a — 모든 경로, PS는 출력 부호화·sprite 텍스처 Bool 차원 — 39.5c절
-// RS13c).
+// 단순 요소 VS·PS다(39.5a절 RS13a — 모든 경로, PS는 출력 부호화·sprite 텍스처·hit proxy Bool 차원 —
+// 39.5c절 RS13c·49.8절 SP-RN2c).
 constexpr shader::ShaderPermutationDimension SimpleElementDimensions[] = {
     shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_LINEAR_OUTPUT"),
-    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_TEXTURED")};
+    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_TEXTURED"),
+    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_HIT_PROXY")};
+
+// hit proxy 그림은 id byte를 그대로 쓰므로 선형 출력과 겹치지 않는다.
+bool SimpleElementPixelShouldCompile(shader::VertexInputTypeId, uint32 permutation,
+                                     const shader::ShaderFormatFacts&) noexcept {
+    return (permutation & SimpleElementHitProxyPermutationBit) == 0 ||
+           (permutation & SimpleElementLinearOutputPermutation) == 0;
+}
 
 constexpr shader::ShaderTypeDesc SimpleElementVertexDesc =
     shader::MakeShaderTypeDesc(SimpleElementVertexType, SimpleElementSource, "SimpleElementVertex",
@@ -626,6 +705,7 @@ constexpr shader::ShaderTypeDesc MakeSimpleElementPixel() noexcept {
         SimpleElementPixelType, SimpleElementSource, "SimpleElementPixel", shader::ShaderStagePixel,
         shader::ShaderTypeOwner::Engine);
     desc.permutation.dimensions = SimpleElementDimensions;
+    desc.shouldCompile = &SimpleElementPixelShouldCompile;
     return desc;
 }
 
@@ -1066,6 +1146,59 @@ constexpr shader::ShaderTypeDesc TranslucentVertexDesc =
     MakeTranslucentPass(TranslucentVertexType, "TranslucentVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc TranslucentPixelDesc =
     MakeTranslucentPass(TranslucentPixelType, "TranslucentPixel", shader::ShaderStagePixel);
+
+// 볼륨 조명 투명 pass(52.12절 TLV6a — 머티리얼 pass, Deferred만, 투명 pass 레이아웃 +
+// TranslucencyLightingVolume, 엔트리는 투명 pass와 같은 이름)다.
+constexpr shader::ShaderParameterLayout TranslucentVolumeLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeConstants>()};
+
+constexpr shader::ShaderTypeDesc
+MakeTranslucentVolumePass(shader::ShaderTypeName name, StringView entry, uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        name, TranslucentVolumeSource, entry, stage,
+        &MaterialPassShouldCompile<&TranslucentVolumePassNeeded>, shader::ShaderRenderPathDeferred);
+    desc.parameterLayouts = TranslucentVolumeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc TranslucentVolumeVertexDesc = MakeTranslucentVolumePass(
+    TranslucentVolumeVertexType, "TranslucentVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc TranslucentVolumePixelDesc = MakeTranslucentVolumePass(
+    TranslucentVolumePixelType, "TranslucentPixel", shader::ShaderStagePixel);
+
+// 반투명 조명 볼륨 voxel 표지(52.11절 TLV5b2 — 머티리얼 pass, Deferred만, 메시 pass 넷 +
+// TranslucencyLightingVolume·TranslucencyVolumeMark, 요구 기능 pixelStorage)다.
+constexpr shader::ShaderParameterLayout TranslucencyVolumeMarkLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeConstants>(),
+    shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeTranslucencyVolumeMarkPass(shader::ShaderTypeName name,
+                                                                StringView entry,
+                                                                uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        name, TranslucencyVolumeMarkSource, entry, stage,
+        &MaterialPassShouldCompile<&TranslucentPassNeeded>, shader::ShaderRenderPathDeferred);
+    desc.requiredFeatures = shader::ShaderFeaturePixelStorage;
+    desc.parameterLayouts = TranslucencyVolumeMarkLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc TranslucencyVolumeMarkVertexDesc = MakeTranslucencyVolumeMarkPass(
+    TranslucencyVolumeMarkVertexType, "TranslucencyVolumeMarkVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc TranslucencyVolumeMarkPixelDesc = MakeTranslucencyVolumeMarkPass(
+    TranslucencyVolumeMarkPixelType, "TranslucencyVolumeMarkPixel", shader::ShaderStagePixel);
 
 // 굴절 누적 pass(28.4절 RS5c — 머티리얼 pass, 두 경로, 메시 pass 넷 + Fog — 47.5e절 HV6c1 이종
 // 볼륨 굴절 문턱)다.
@@ -1737,6 +1870,123 @@ constexpr shader::ShaderTypeDesc MakeSparseVolumeTextureSampleCompute() noexcept
 constexpr shader::ShaderTypeDesc SparseVolumeTextureSampleComputeDesc =
     MakeSparseVolumeTextureSampleCompute();
 
+// 반투명 조명 볼륨 clear·표본 대조 CS(52.5절 TLV1 — Deferred만, 볼륨은 Deferred view만 만든다)다.
+constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeClearLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeClearParameters>()};
+constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeProbeLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeProbeParameters>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeProbeConstants>()};
+
+// 표지 소비 퍼뮤테이션(52.11절 TLV5b3 — Bool, 모든 값 출시)이다: 주입 CS의 표지된 voxel 목록
+// 간접 갈래와 temporal·필터 CS의 표지 갈래다.
+constexpr shader::ShaderPermutationDimension TranslucencyVolumeIndirectVoxelsDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(TranslucencyVolumeIndirectVoxelsDefine)};
+constexpr shader::ShaderPermutationDimension TranslucencyVolumeMarkTextureDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(TranslucencyVolumeMarkTextureDefine)};
+
+constexpr shader::ShaderTypeDesc MakeTranslucencyLightingVolumeCompute(
+    shader::ShaderTypeName name, const char* source,
+    Span<const shader::ShaderParameterLayout> layouts,
+    Span<const shader::ShaderPermutationDimension> dimensions = {}) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        name, source, name.name, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute;
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = layouts;
+    desc.permutation.dimensions = dimensions;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeClearComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeClearComputeType,
+                                          TranslucencyLightingVolumeClearSource,
+                                          TranslucencyLightingVolumeClearLayouts);
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeProbeComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeProbeComputeType,
+                                          TranslucencyLightingVolumeProbeSource,
+                                          TranslucencyLightingVolumeProbeLayouts);
+// 광원 주입 CS(52.6절 TLV2)는 View·TranslucencyLightingVolume slot을, 구름 그림자(52.8절 TLV3b)는
+// CloudShadowSampling slot을 읽는다.
+constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeInjectLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeConstants>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeInjectParameters>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeInjectConstants>(),
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>()};
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeInjectComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(
+        TranslucencyLightingVolumeInjectComputeType, TranslucencyLightingVolumeInjectSource,
+        TranslucencyLightingVolumeInjectLayouts, TranslucencyVolumeIndirectVoxelsDimensions);
+// 공간 필터 CS(52.9절 TLV4a)다.
+constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeFilterLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeFilterParameters>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeFilterConstants>()};
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeFilterComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(
+        TranslucencyLightingVolumeFilterComputeType, TranslucencyLightingVolumeFilterSource,
+        TranslucencyLightingVolumeFilterLayouts, TranslucencyVolumeMarkTextureDimensions);
+// temporal CS(52.10절 TLV5a)다.
+constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeTemporalLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeTemporalParameters>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeTemporalConstants>()};
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeTemporalComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(
+        TranslucencyLightingVolumeTemporalComputeType, TranslucencyLightingVolumeTemporalSource,
+        TranslucencyLightingVolumeTemporalLayouts, TranslucencyVolumeMarkTextureDimensions);
+// ambient cubemap 주입 CS(52.9절 TLV4b)다.
+constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeAmbientCubemapLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeAmbientCubemapParameters>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeAmbientCubemapConstants>()};
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeAmbientCubemapComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeAmbientCubemapComputeType,
+                                          TranslucencyLightingVolumeAmbientCubemapSource,
+                                          TranslucencyLightingVolumeAmbientCubemapLayouts);
+// voxel 표지 소비 CS 넷(52.11절 TLV5b3 — dilate·gather·간접 인자·표지 밖 복사, 타입마다 원문 하나 —
+// 타입은 자기 파라미터 헤더만 받는다)이다.
+constexpr shader::ShaderParameterLayout TranslucencyVolumeMarkDilateLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkDilateParameters>()};
+constexpr shader::ShaderParameterLayout TranslucencyVolumeMarkGatherLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkGatherParameters>()};
+constexpr shader::ShaderParameterLayout TranslucencyVolumeMarkIndirectArgsLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkIndirectArgsParameters>()};
+constexpr shader::ShaderParameterLayout TranslucencyVolumeMarkCopyLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkCopyParameters>()};
+constexpr shader::ShaderTypeDesc TranslucencyVolumeMarkDilateComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(TranslucencyVolumeMarkDilateComputeType,
+                                          TranslucencyVolumeMarkDilateSource,
+                                          TranslucencyVolumeMarkDilateLayouts);
+constexpr shader::ShaderTypeDesc TranslucencyVolumeMarkGatherComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(TranslucencyVolumeMarkGatherComputeType,
+                                          TranslucencyVolumeMarkGatherSource,
+                                          TranslucencyVolumeMarkGatherLayouts);
+constexpr shader::ShaderTypeDesc TranslucencyVolumeMarkIndirectArgsComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(TranslucencyVolumeMarkIndirectArgsComputeType,
+                                          TranslucencyVolumeMarkIndirectArgsSource,
+                                          TranslucencyVolumeMarkIndirectArgsLayouts);
+constexpr shader::ShaderTypeDesc TranslucencyVolumeMarkCopyComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(TranslucencyVolumeMarkCopyComputeType,
+                                          TranslucencyVolumeMarkCopySource,
+                                          TranslucencyVolumeMarkCopyLayouts);
+
+// ambient cubemap 합성 PS(52.9절 TLV4b — Deferred만, Deferred 조명과 같은 퍼뮤테이션)다.
+constexpr shader::ShaderParameterLayout AmbientCubemapCompositeLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<AmbientCubemapCompositeParameters>(),
+    shader::ShaderParameterLayoutOf<AmbientCubemapCompositeConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeAmbientCubemapCompositePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        AmbientCubemapCompositePixelType, AmbientCubemapCompositeSource,
+        "AmbientCubemapCompositePixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = AmbientCubemapCompositeLayouts;
+    desc.permutation.dimensions = DeferredLightingDimensions;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc AmbientCubemapCompositePixelDesc =
+    MakeAmbientCubemapCompositePixel();
+
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
 constexpr shader::ShaderParameterLayout VolumetricCloudShadowLayouts[] = {
@@ -2173,20 +2423,48 @@ constexpr shader::ShaderTypeDesc TranslucentHoldoutComposeMsaaPixelDesc =
 // 후처리 사슬(29장 RS6a — 퍼뮤테이션 없음, 모든 형식)이다.
 constexpr shader::ShaderParameterLayout PostHistogramLayouts[] = {
     shader::ShaderParameterLayoutOf<PostHistogramConstants>()};
+// 노출 CS 둘은 지역 노출 상수 블록(51.4.3절 PP1c1)을 같이 읽는다.
 constexpr shader::ShaderParameterLayout EyeAdaptationLayouts[] = {
-    shader::ShaderParameterLayoutOf<EyeAdaptationConstants>()};
+    shader::ShaderParameterLayoutOf<EyeAdaptationConstants>(),
+    shader::ShaderParameterLayoutOf<LocalExposureConstants>()};
+constexpr shader::ShaderParameterLayout BasicEyeAdaptationLayouts[] = {
+    shader::ShaderParameterLayoutOf<BasicEyeAdaptationConstants>(),
+    shader::ShaderParameterLayoutOf<LocalExposureConstants>()};
+constexpr shader::ShaderParameterLayout LocalExposureGridLayouts[] = {
+    shader::ShaderParameterLayoutOf<LocalExposureGridConstants>()};
+constexpr shader::ShaderParameterLayout LocalExposureLogLuminanceLayouts[] = {
+    shader::ShaderParameterLayoutOf<LocalExposureLogLuminanceConstants>()};
+constexpr shader::ShaderParameterLayout LocalExposureFusionSetupLayouts[] = {
+    shader::ShaderParameterLayoutOf<LocalExposureFusionSetupConstants>()};
+constexpr shader::ShaderParameterLayout LocalExposureFusionBlendLayouts[] = {
+    shader::ShaderParameterLayoutOf<LocalExposureFusionBlendConstants>()};
 constexpr shader::ShaderParameterLayout CombineLutLayouts[] = {
     shader::ShaderParameterLayoutOf<CombineLutConstants>()};
+// tone map·bloom 축소는 지역 노출 상수 블록(51.4.3절 PP1c2)을 같이 읽는다.
 constexpr shader::ShaderParameterLayout PostTonemapLayouts[] = {
-    shader::ShaderParameterLayoutOf<PostTonemapConstants>()};
+    shader::ShaderParameterLayoutOf<PostTonemapConstants>(),
+    shader::ShaderParameterLayoutOf<LocalExposureConstants>()};
 constexpr shader::ShaderParameterLayout BloomDownsampleLayouts[] = {
-    shader::ShaderParameterLayoutOf<BloomDownsampleConstants>()};
+    shader::ShaderParameterLayoutOf<BloomDownsampleConstants>(),
+    shader::ShaderParameterLayoutOf<LocalExposureConstants>()};
 constexpr shader::ShaderParameterLayout BloomBlurLayouts[] = {
     shader::ShaderParameterLayoutOf<BloomBlurConstants>()};
 constexpr shader::ShaderParameterLayout PostFxaaLayouts[] = {
     shader::ShaderParameterLayoutOf<PostFxaaConstants>()};
 constexpr shader::ShaderParameterLayout PostUpscaleLayouts[] = {
     shader::ShaderParameterLayoutOf<PostUpscaleConstants>()};
+constexpr shader::ShaderParameterLayout PostCanvasTextLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostCanvasTextConstants>()};
+// 지역 노출 가시화는 지역 노출 상수 블록(51.4.5절 PP1e2)을 같이 읽는다.
+constexpr shader::ShaderParameterLayout VisualizeLocalExposureLayouts[] = {
+    shader::ShaderParameterLayoutOf<VisualizeLocalExposureConstants>(),
+    shader::ShaderParameterLayoutOf<LocalExposureConstants>()};
+constexpr shader::ShaderParameterLayout VisualizeBufferLayouts[] = {
+    shader::ShaderParameterLayoutOf<VisualizeBufferConstants>()};
+constexpr shader::ShaderParameterLayout VisualizeHdrLayouts[] = {
+    shader::ShaderParameterLayoutOf<VisualizeHdrConstants>()};
+constexpr shader::ShaderParameterLayout PostHistogramReduceLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostHistogramReduceConstants>()};
 constexpr shader::ShaderParameterLayout PostTemporalAALayouts[] = {
     shader::ShaderParameterLayoutOf<PostTemporalAAConstants>()};
 constexpr shader::ShaderParameterLayout PostTranslucencyComposeLayouts[] = {
@@ -2207,6 +2485,26 @@ constexpr shader::ShaderTypeDesc PostHistogramComputeDesc =
 constexpr shader::ShaderTypeDesc EyeAdaptationComputeDesc =
     MakePostChainType(EyeAdaptationComputeType, EyeAdaptationSource, "EyeAdaptationCompute",
                       shader::ShaderStageCompute, EyeAdaptationLayouts);
+constexpr shader::ShaderTypeDesc BasicEyeAdaptationComputeDesc = MakePostChainType(
+    BasicEyeAdaptationComputeType, BasicEyeAdaptationSource, "BasicEyeAdaptationCompute",
+    shader::ShaderStageCompute, BasicEyeAdaptationLayouts);
+// readback 판 CS는 상수가 없다(51.4.3절 PP1c1 — 평균 지역 노출을 텍스처로 읽는다).
+constexpr shader::ShaderTypeDesc PostExposureReadbackComputeDesc = MakePostChainType(
+    PostExposureReadbackComputeType, PostExposureReadbackSource, "PostExposureReadbackCompute",
+    shader::ShaderStageCompute, Span<const shader::ShaderParameterLayout>());
+constexpr shader::ShaderTypeDesc LocalExposureGridComputeDesc = MakePostChainType(
+    LocalExposureGridComputeType, LocalExposureGridSource, "LocalExposureGridCompute",
+    shader::ShaderStageCompute, LocalExposureGridLayouts);
+constexpr shader::ShaderTypeDesc LocalExposureLogLuminanceComputeDesc =
+    MakePostChainType(LocalExposureLogLuminanceComputeType, LocalExposureLogLuminanceSource,
+                      "LocalExposureLogLuminanceCompute", shader::ShaderStageCompute,
+                      LocalExposureLogLuminanceLayouts);
+constexpr shader::ShaderTypeDesc LocalExposureFusionSetupComputeDesc = MakePostChainType(
+    LocalExposureFusionSetupComputeType, LocalExposureFusionSetupSource,
+    "LocalExposureFusionSetupCompute", shader::ShaderStageCompute, LocalExposureFusionSetupLayouts);
+constexpr shader::ShaderTypeDesc LocalExposureFusionBlendComputeDesc = MakePostChainType(
+    LocalExposureFusionBlendComputeType, LocalExposureFusionBlendSource,
+    "LocalExposureFusionBlendCompute", shader::ShaderStageCompute, LocalExposureFusionBlendLayouts);
 constexpr shader::ShaderTypeDesc CombineLutComputeDesc =
     MakePostChainType(CombineLutComputeType, CombineLutSource, "CombineLutCompute",
                       shader::ShaderStageCompute, CombineLutLayouts);
@@ -2233,6 +2531,21 @@ constexpr shader::ShaderTypeDesc PostFxaaPixelDesc = MakePostChainType(
 constexpr shader::ShaderTypeDesc PostUpscalePixelDesc =
     MakePostChainType(PostUpscalePixelType, PostUpscaleSource, "PostUpscalePixel",
                       shader::ShaderStagePixel, PostUpscaleLayouts);
+constexpr shader::ShaderTypeDesc PostCanvasTextPixelDesc =
+    MakePostChainType(PostCanvasTextPixelType, PostCanvasTextSource, "PostCanvasTextPixel",
+                      shader::ShaderStagePixel, PostCanvasTextLayouts);
+constexpr shader::ShaderTypeDesc VisualizeLocalExposurePixelDesc = MakePostChainType(
+    VisualizeLocalExposurePixelType, VisualizeLocalExposureSource, "VisualizeLocalExposurePixel",
+    shader::ShaderStagePixel, VisualizeLocalExposureLayouts);
+constexpr shader::ShaderTypeDesc VisualizeBufferPixelDesc =
+    MakePostChainType(VisualizeBufferPixelType, VisualizeBufferSource, "VisualizeBufferPixel",
+                      shader::ShaderStagePixel, VisualizeBufferLayouts);
+constexpr shader::ShaderTypeDesc VisualizeHdrPixelDesc =
+    MakePostChainType(VisualizeHdrPixelType, VisualizeHdrSource, "VisualizeHdrPixel",
+                      shader::ShaderStagePixel, VisualizeHdrLayouts);
+constexpr shader::ShaderTypeDesc PostHistogramReduceComputeDesc = MakePostChainType(
+    PostHistogramReduceComputeType, PostHistogramReduceSource, "PostHistogramReduceCompute",
+    shader::ShaderStageCompute, PostHistogramReduceLayouts);
 constexpr shader::ShaderTypeDesc PostTranslucencyComposeComputeDesc = MakePostChainType(
     PostTranslucencyComposeComputeType, PostTranslucencyComposeSource,
     "PostTranslucencyComposeCompute", shader::ShaderStageCompute, PostTranslucencyComposeLayouts);
@@ -2305,6 +2618,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &LightShaftApplyPixelDesc,
     &TranslucentVertexDesc,
     &TranslucentPixelDesc,
+    &TranslucentVolumeVertexDesc,
+    &TranslucentVolumePixelDesc,
     &DistortionVertexDesc,
     &DistortionPixelDesc,
     &SingleLayerWaterVertexDesc,
@@ -2353,6 +2668,19 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &SparseVolumeTextureUploadTilesComputeDesc,
     &SparseVolumeTexturePageTableUpdateComputeDesc,
     &SparseVolumeTextureSampleComputeDesc,
+    &TranslucencyLightingVolumeClearComputeDesc,
+    &TranslucencyLightingVolumeProbeComputeDesc,
+    &TranslucencyLightingVolumeInjectComputeDesc,
+    &TranslucencyLightingVolumeFilterComputeDesc,
+    &TranslucencyLightingVolumeTemporalComputeDesc,
+    &TranslucencyLightingVolumeAmbientCubemapComputeDesc,
+    &TranslucencyVolumeMarkDilateComputeDesc,
+    &TranslucencyVolumeMarkGatherComputeDesc,
+    &TranslucencyVolumeMarkIndirectArgsComputeDesc,
+    &TranslucencyVolumeMarkCopyComputeDesc,
+    &AmbientCubemapCompositePixelDesc,
+    &TranslucencyVolumeMarkVertexDesc,
+    &TranslucencyVolumeMarkPixelDesc,
     &VolumetricCloudDepthDownsamplePixelDesc,
     &VolumetricCloudDepthMinMaxPixelDesc,
     &VolumetricCloudDepthMinMaxReducePixelDesc,
@@ -2403,12 +2731,23 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &SkyCloudComposePixelDesc,
     &PostHistogramComputeDesc,
     &EyeAdaptationComputeDesc,
+    &BasicEyeAdaptationComputeDesc,
+    &PostExposureReadbackComputeDesc,
+    &LocalExposureGridComputeDesc,
+    &LocalExposureLogLuminanceComputeDesc,
+    &LocalExposureFusionSetupComputeDesc,
+    &LocalExposureFusionBlendComputeDesc,
     &CombineLutComputeDesc,
     &PostTonemapPixelDesc,
     &BloomDownsampleComputeDesc,
     &BloomBlurComputeDesc,
     &PostFxaaPixelDesc,
     &PostUpscalePixelDesc,
+    &PostCanvasTextPixelDesc,
+    &VisualizeLocalExposurePixelDesc,
+    &VisualizeBufferPixelDesc,
+    &VisualizeHdrPixelDesc,
+    &PostHistogramReduceComputeDesc,
     &PostTemporalAAUpsampleComputeDesc,
     &PostTemporalAAMainComputeDesc,
     &PostTemporalAALightShaftComputeDesc,
@@ -2418,6 +2757,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &ShadowDepthPositionOnlyVertexDesc,
     &ShadowDepthLinearPixelDesc,
     &ShadowCacheCopyPixelDesc,
+    &IlluminanceMeterStampPixelDesc,
+    &IlluminanceMeterStampGBufferDPixelDesc,
     &EditorPickComputeDesc,
     &SelectionOutlinePixelDesc,
     &InstanceOcclusionCullComputeDesc,
@@ -2559,6 +2900,12 @@ bool DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noe
     return TranslucentPassNeeded(traits) && traits.usesDistortion;
 }
 
+bool TranslucentVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return TranslucentPassNeeded(traits) &&
+           traits.translucencyLightingMode !=
+               material::TranslucencyLightingMode::SurfacePerPixelLighting;
+}
+
 bool SingleLayerWaterPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::Surface &&
            (traits.blendMode == BlendMode::Opaque || traits.blendMode == BlendMode::Masked) &&
@@ -2662,6 +3009,8 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         present(SingleLayerWaterGBufferPixelDesc, water) && present(GBufferVertexDesc, gbuffer) &&
         present(GBufferPixelDesc, gbuffer) && present(TranslucentVertexDesc, translucent) &&
         present(TranslucentPixelDesc, translucent) &&
+        present(TranslucentVolumeVertexDesc, TranslucentVolumePassNeeded(traits)) &&
+        present(TranslucentVolumePixelDesc, TranslucentVolumePassNeeded(traits)) &&
         present(DistortionVertexDesc, DistortionPassNeeded(traits)) &&
         present(DistortionPixelDesc, DistortionPassNeeded(traits)) &&
         present(DepthPassVertexDesc, all || DepthPassVertexNeeded(traits)) &&
@@ -2711,6 +3060,12 @@ Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
         {"CloudShadowSampling", &shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
          ConstantBlockLifetime::PerFrame},
         {"CloudSkyAoSampling", &shader::ShaderParameterLayoutOf<CloudSkyAoSamplingConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"TranslucencyLightingVolume",
+         &shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"TranslucencyVolumeMark",
+         &shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkConstants>(),
          ConstantBlockLifetime::PerFrame}};
     return Span<const SharedConstantSlotDesc>(Slots);
 }

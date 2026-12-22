@@ -37,7 +37,8 @@ enum class ResourceAccess : uint32 {
     DepthRead = 1u << 7,
 
     // --- 읽기·쓰기 ---
-    // 그래픽 셰이더 UAV다(셰이더 시스템 7.2절 4항에 따라 지금은 compute만 UAV를 쓴다).
+    // 그래픽 셰이더 UAV다(PS storage image 텍스처만 — 셰이더 시스템 7.2절 13항, RenderBase 개정
+    // 93).
     UavGraphics = 1u << 8,
     // compute 셰이더 UAV다.
     UavCompute = 1u << 9,

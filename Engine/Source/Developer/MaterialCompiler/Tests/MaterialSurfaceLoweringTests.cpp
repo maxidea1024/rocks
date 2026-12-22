@@ -280,9 +280,9 @@ TEST(MaterialSurface_TranslucentCloudFoggingDefine) {
         BlendMode blend;
         bool cloudFogging;
         bool defined;
-    } cases[] = {{BlendMode::Translucent, true, true},    {BlendMode::Additive, true, true},
-                 {BlendMode::Modulate, true, true},       {BlendMode::AlphaComposite, true, true},
-                 {BlendMode::Translucent, false, false},  {BlendMode::Opaque, true, false},
+    } cases[] = {{BlendMode::Translucent, true, true},   {BlendMode::Additive, true, true},
+                 {BlendMode::Modulate, true, true},      {BlendMode::AlphaComposite, true, true},
+                 {BlendMode::Translucent, false, false}, {BlendMode::Opaque, true, false},
                  {BlendMode::Masked, true, false}};
     for (const auto& entry : cases) {
         MaterialTraitsDesc traits = Traits(entry.blend);
@@ -300,6 +300,80 @@ TEST(MaterialSurface_TranslucentCloudFoggingDefine) {
         CHECK(entry.defined || !HasText(source.text.View(), "MATERIAL_CLOUD_FOGGING"));
         CHECK(out.cloudFogging == entry.defined);
         CHECK(!out.contactShadows);
+    }
+}
+
+// 반투명 조명 방식 정의(Renderer 52.12절 TLV6a — UE TRANSLUCENCY_LIGHTING_*): 반투명 blend ∧ lit
+// 모델이면 TRANSLUCENCY_LIGHTING_MODE(방식 값)를, Directional·PerVertex Directional·Surface면 방향
+// 세기 float bit(MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS)를 낸다. Unlit·불투명은
+// 둘 다 없고 번역 결과·셰이더 traits의 방식은 SurfacePerPixelLighting이다.
+TEST(MaterialSurface_TranslucencyLightingModeDefine) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const struct {
+        BlendMode blend;
+        ShadingModelPreset preset;
+        TranslucencyLightingMode mode;
+        float intensity;
+        const char* modeDefine;
+        const char* bitsDefine;
+    } cases[] = {{BlendMode::Translucent, ShadingModelPreset::DefaultLit,
+                  TranslucencyLightingMode::VolumetricNonDirectional, 1.0f,
+                  "#define TRANSLUCENCY_LIGHTING_MODE 0\n", nullptr},
+                 {BlendMode::Translucent, ShadingModelPreset::DefaultLit,
+                  TranslucencyLightingMode::VolumetricDirectional, 1.0f,
+                  "#define TRANSLUCENCY_LIGHTING_MODE 1\n",
+                  "#define MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS 1065353216\n"},
+                 {BlendMode::Translucent, ShadingModelPreset::DefaultLit,
+                  TranslucencyLightingMode::VolumetricPerVertexNonDirectional, 1.0f,
+                  "#define TRANSLUCENCY_LIGHTING_MODE 2\n", nullptr},
+                 {BlendMode::Additive, ShadingModelPreset::DefaultLit,
+                  TranslucencyLightingMode::VolumetricPerVertexDirectional, 2.0f,
+                  "#define TRANSLUCENCY_LIGHTING_MODE 3\n",
+                  "#define MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS 1073741824\n"},
+                 {BlendMode::Translucent, ShadingModelPreset::Subsurface,
+                  TranslucencyLightingMode::Surface, 0.5f, "#define TRANSLUCENCY_LIGHTING_MODE 4\n",
+                  "#define MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS 1056964608\n"},
+                 {BlendMode::Modulate, ShadingModelPreset::DefaultLit,
+                  TranslucencyLightingMode::SurfacePerPixelLighting, 1.0f,
+                  "#define TRANSLUCENCY_LIGHTING_MODE 5\n", nullptr},
+                 {BlendMode::Translucent, ShadingModelPreset::Unlit,
+                  TranslucencyLightingMode::VolumetricDirectional, 1.0f, nullptr, nullptr},
+                 {BlendMode::Opaque, ShadingModelPreset::DefaultLit,
+                  TranslucencyLightingMode::VolumetricDirectional, 1.0f, nullptr, nullptr}};
+    for (const auto& entry : cases) {
+        MaterialTraitsDesc traits = Traits(entry.blend);
+        traits.translucency.lightingMode = entry.mode;
+        traits.translucency.directionalLightingIntensity = entry.intensity;
+        GraphFixture fixture(env);
+        const Guid preset = AddPreset(fixture, entry.preset);
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, traits, out, MaterialTranslationTarget{}));
+        REQUIRE(out.succeeded);
+        MaterialGeneratedSource source(env.allocator);
+        REQUIRE(WriteMaterialSource(env.allocator, out.module, traits, TestAssetId, MainGraphId,
+                                    source));
+        const StringView text = source.text.View();
+        if (entry.modeDefine != nullptr) {
+            CHECK(HasText(text, entry.modeDefine));
+        } else {
+            CHECK(!HasText(text, "TRANSLUCENCY_LIGHTING_MODE"));
+        }
+
+        if (entry.bitsDefine != nullptr) {
+            CHECK(HasText(text, entry.bitsDefine));
+        } else {
+            CHECK(!HasText(text, "MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS"));
+        }
+
+        const TranslucencyLightingMode expected =
+            entry.modeDefine != nullptr ? entry.mode
+                                        : TranslucencyLightingMode::SurfacePerPixelLighting;
+        CHECK(out.translucencyLightingMode == expected);
+        MaterialShaderTraits shaderTraits(env.allocator);
+        REQUIRE(MakeMaterialShaderTraits(out, traits, MaterialQualityLevel::None, shaderTraits));
+        CHECK(shaderTraits.translucencyLightingMode == expected);
     }
 }
 

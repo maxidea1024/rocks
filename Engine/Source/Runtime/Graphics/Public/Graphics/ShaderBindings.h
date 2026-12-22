@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Graphics/ConstantBuffer.h>
+#include <Graphics/DeviceCaps.h>
 #include <Graphics/DeviceTypes.h>
 #include <Graphics/ShaderCode.h>
 #include <ShaderCore/ShaderBindingLayout.h>
@@ -139,8 +140,11 @@ struct PipelineSlots {
     // 읽는 버퍼 view slot과 compute 쓰기 slot 배치(그리기 때 DrawBufferSlotsSatisfied)다.
     DrawBufferSlots bufferSlots;
     DrawBufferSlots writeSlots;
-    // compute가 텍스처로 쓰는 쓰기 slot 비트다.
+    // compute(또는 PS storage image)가 텍스처로 쓰는 쓰기 slot 비트다.
     uint32 writeTextures = 0;
+    // PS가 storage image에 쓴다(ShaderSystem 7.2절 13항 개정 88 — 그래픽 파이프라인은 장치
+    // pixelStores·PS storage image 한도를 본다, RenderBase 개정 93).
+    bool pixelWriteTextures = false;
     // 단계마다 셰이더가 읽는 루트 상수 byte 수다(VS·PS 또는 CS).
     uint32 rootConstantBytes[2] = {};
     // 단계마다 읽는 상수 버퍼 slot(값 1 slot = backend 위치)과 선언 byte 수다(RenderBase 9.11절,
@@ -157,19 +161,28 @@ inline constexpr char PixelDebugBufferName[] = "RocksDebugBuffer";
 // 영어 이유 버퍼 크기다.
 inline constexpr usize PipelineSlotErrorBytes = 256;
 
-// stages(그래픽은 VS·PS, compute는 CS)의 layout과 이름 테이블로 out을 채운다. 상수 버퍼는 이름 테이블 없이
-// 모두 constantSlots에 들어간다(RenderBase 9.11절 3항). 텍스처(텍스처 모양의 SRV)·샘플러도 이름 테이블
-// 없이 값 1 slot으로 모두 받는다(9.13절 1항 — 자기 샘플러는 같은 단계의 짝 텍스처와 pair로 잇는다).
-// PS의 RocksDebugBuffer는 debugBuffer로 표시한다. 실패는 InvalidArgument이고 error에 영어 이유를
-// 쓴다: 단계 루트 상수가 drawConstantBytes보다 큼, 상수 버퍼 slot이 MaxConstantBufferSlots 밖이거나
-// 크기가 규칙 밖, 텍스처·샘플러 slot이 MaxResourceSlots 밖, 단계 SRV 텍스처 수가 MaxStageTextures·
-// 샘플러 수가 MaxStageSamplers를 넘음, 같은 단계에 짝 텍스처가 없는 샘플러, 테이블에 없는 버퍼 view·
-// 쓰기 자원, 역할과 모양이 맞지 않음(buffer view 이름에 텍스처 등), 그래픽 단계의 UAV, 같은 slot을
-// 다른 종류·값 계열로 읽음, 쓰기 slot에 버퍼와 텍스처를 함께 둠.
+// stages(그래픽은 VS·PS, compute는 CS)의 layout과 이름 테이블로 out을 채운다. 상수 버퍼는 이름
+// 테이블 없이 모두 constantSlots에 들어간다(RenderBase 9.11절 3항). 텍스처(텍스처 모양의
+// SRV)·샘플러도 이름 테이블 없이 값 1 slot으로 모두 받는다(9.13절 1항 — 자기 샘플러는 같은 단계의
+// 짝 텍스처와 pair로 잇는다). PS의 RocksDebugBuffer는 debugBuffer로 표시한다. 실패는
+// InvalidArgument이고 error에 영어 이유를 쓴다: 단계 루트 상수가 drawConstantBytes보다 큼, 상수
+// 버퍼 slot이 MaxConstantBufferSlots 밖이거나 크기가 규칙 밖, 텍스처·샘플러 slot이 MaxResourceSlots
+// 밖, 단계 SRV 텍스처 수가 MaxStageTextures· 샘플러 수가 MaxStageSamplers를 넘음, 같은 단계에 짝
+// 텍스처가 없는 샘플러, 테이블에 없는 버퍼 view· 쓰기 자원, 역할과 모양이 맞지 않음(buffer view
+// 이름에 텍스처 등), PS storage image 밖의 그래픽 단계 UAV(PS storage image는 writableTextures 이름
+// 표 slot — pixelWriteTextures), 같은 slot을 다른 종류·값 계열로 읽음, 쓰기 slot에 버퍼와 텍스처를
+// 함께 둠.
 ROCKS_GRAPHICS_API Result<void>
 ResolvePipelineSlots(Span<const DeviceShaderCode* const> stages, const PipelineBindingNames& names,
                      uint32 drawConstantBytes, PipelineSlots& out,
                      char (&error)[PipelineSlotErrorBytes]) noexcept;
+
+// PS storage image(pixelWriteTextures)가 장치 능력 안인지다(RenderBase 개정 93). 장치 pixelStores가
+// 거짓이거나 PS 쓰기 텍스처 수가 DeviceLimits::pixel.storageImages를 넘으면 Unsupported(error에
+// 영어 이유)다. 그래픽 파이프라인 생성이 ResolvePipelineSlots 다음에 부른다.
+ROCKS_GRAPHICS_API Result<void>
+CheckPixelWriteTextures(const DeviceCaps& caps, const PipelineSlots& slots,
+                        char (&error)[PipelineSlotErrorBytes]) noexcept;
 
 // VS가 읽는 모든 attribute가 layout에 있고 형식의 셰이더 타입 계열이 입력 원소 타입과 같은지 본다
 // (RenderBase 10.4절). 실패는 InvalidArgument(error에 location·형식·셰이더 타입)다.

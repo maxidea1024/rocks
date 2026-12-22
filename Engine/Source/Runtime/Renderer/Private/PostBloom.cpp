@@ -7,6 +7,9 @@
 // bloom 계획과 커널이다(Docs/Design/Renderer 29.7절 RS6b).
 namespace rocks::render {
 
+// bloom 단은 장면 사슬 단을 그대로 쓸 수 있다(UE Gaussian bloom 6단 = 장면 사슬 6단).
+static_assert(PostBloomStageCount == PostSceneChainStageCount);
+
 namespace {
 
 int32 BloomDivideRoundUp(int32 value, int32 divisor) noexcept {
@@ -55,8 +58,36 @@ IntVec2 BloomDownscaledExtent(IntVec2 extent, IntVec2 divisor) noexcept {
     return IntVec2(x > 1 ? x : 1, y > 1 ? y : 1);
 }
 
+IntVec2 PostDownscaledSize(IntVec2 viewRectMin, IntVec2 renderSize, uint32 exponent) noexcept {
+    if (renderSize.x <= 0 || renderSize.y <= 0) {
+        return IntVec2(0, 0);
+    }
+
+    const IntVec2 two(2, 2);
+    IntVec2 rectMin = viewRectMin;
+    IntVec2 rectMax = viewRectMin + renderSize;
+    for (uint32 step = 0; step < exponent; ++step) {
+        rectMin = IntVec2(rectMin.x / 2, rectMin.y / 2);
+        rectMax = BloomDownscaledExtent(rectMax, two);
+    }
+
+    const IntVec2 size(rectMax.x - rectMin.x, rectMax.y - rectMin.y);
+    return IntVec2(size.x > 1 ? size.x : 1, size.y > 1 ? size.y : 1);
+}
+
+IntVec2 PostHalfResolutionSize(IntVec2 viewRectMin, IntVec2 renderSize) noexcept {
+    return PostDownscaledSize(viewRectMin, renderSize, 1);
+}
+
+void PostSceneChainSizes(IntVec2 viewRectMin, IntVec2 renderSize,
+                         IntVec2 (&out)[PostSceneChainStageCount], uint32 exponent) noexcept {
+    for (uint32 stage = 0; stage < PostSceneChainStageCount; ++stage) {
+        out[stage] = PostDownscaledSize(viewRectMin, renderSize, exponent + stage);
+    }
+}
+
 bool PlanBloom(IntVec2 viewRectMin, IntVec2 renderSize, const PostSettings& settings,
-               BloomPlan& out) noexcept {
+               BloomPlan& out, uint32 exponent) noexcept {
     out = BloomPlan{};
     const double intensity = static_cast<double>(settings.bloomIntensity) *
                              static_cast<double>(settings.bloomGaussianIntensity);
@@ -64,15 +95,14 @@ bool PlanBloom(IntVec2 viewRectMin, IntVec2 renderSize, const PostSettings& sett
         return false;
     }
 
-    // 1단은 view 사각형의 GetDownscaledRect(min 내림, max 올림) 크기다.
-    const IntVec2 two(2, 2);
-    const IntVec2 halfMin(viewRectMin.x / 2, viewRectMin.y / 2);
-    const IntVec2 halfMax = BloomDownscaledExtent(viewRectMin + renderSize, two);
-    IntVec2 size(halfMax.x - halfMin.x, halfMax.y - halfMin.y);
-    size = IntVec2(size.x > 1 ? size.x : 1, size.y > 1 ? size.y : 1);
+    // 1단은 처리 해상도 장면 색 크기다(51.4.2절 PP1b1·51.4.6절 PP1f3 — bloom은 장면 사슬 단 크기를
+    // 쓴다).
+    IntVec2 sizes[PostSceneChainStageCount];
+    PostSceneChainSizes(viewRectMin, renderSize, sizes, exponent);
     const double tintScale = intensity / static_cast<double>(PostBloomStageCount);
     for (uint32 stage = 0; stage < PostBloomStageCount; ++stage) {
         BloomStagePlan& plan = out.stages[stage];
+        const IntVec2 size = sizes[stage];
         plan.size = size;
         const double percent = static_cast<double>(settings.bloomSizes[stage]) *
                                static_cast<double>(settings.bloomSizeScale);
@@ -84,8 +114,6 @@ bool PlanBloom(IntVec2 viewRectMin, IntVec2 renderSize, const PostSettings& sett
             plan.tint[channel] =
                 static_cast<float>(settings.bloomTints[stage][channel] * tintScale);
         }
-
-        size = BloomDownscaledExtent(size, two);
     }
 
     out.threshold = settings.bloomThreshold > PostBloomThresholdOff;

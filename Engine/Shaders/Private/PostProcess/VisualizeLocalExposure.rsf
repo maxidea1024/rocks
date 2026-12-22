@@ -1,0 +1,146 @@
+// 지역 노출 가시화 PS다(엔진 셰이더 타입 VisualizeLocalExposurePixel — Docs/Design/Renderer 51.4.5절 PP1e2, UE
+// PostProcessVisualizeLocalExposure.usf MainPS). FullscreenTriangleVertex와 짝을 이루어 출력 사각형 픽셀마다 tone map
+// 앞 HDR 장면 색(HDRSceneColorTexture — view 사각형)과 tone map·FXAA 뒤 LDR(SceneColorTexture — 원점 사각형, 장치
+// 부호화 값)을 출력 사각형 UV로 bilinear 표본해(UE BilinearClampSampler — Load 넷) 방식(VisualizeLocalExposure.area.z
+// — UE DebugMode)의 가시화 색을 쓴다. Bilateral·Fusion은 상수 블록 LocalExposure 방식 칸으로 고른다(UE permutation
+// EXPOSURE_FUSION 대신 — Bilateral에서 6–9, Fusion에서 3–5는 UE처럼 검정). 출력은 부호화 값(UE 8 bit LDR 대상)이고
+// 표시 대상(sRGB view)이면 선형으로 되돌린다. 알파는 VisualizeLocalExposure.fusion.z(UE 1 — 마지막 단 반전이면 0)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/VisualizeLocalExposureConstants.rsh"
+#include "/Engine/Private/Color/TransferFunctions.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+#include "/Engine/Private/PostProcess/LocalExposureApply.rsh"
+#include "/Engine/Private/PostProcess/LocalExposureFusionCommon.rsh"
+
+Texture2D<float4> HDRSceneColorTexture;
+Texture2D<float4> SceneColorTexture;
+Texture2D<float4> Exposure;
+Texture3D<float4> LumBilateralGrid;
+Texture2D<float4> BlurredLogLum;
+Texture2D<float4> ExposureFusionTexture;
+Texture2D<float4> ExposuresTexture;
+Texture2D<float4> WeightsTexture;
+
+// UE VISUALIZE_LOCAL_EXPOSURE_MODE_* 값이다.
+static const int VisualizeModeLocalExposure = 1;
+static const int VisualizeModeThresholds = 2;
+static const int VisualizeModeBaseLuminance = 3;
+static const int VisualizeModeDetailLuminance = 4;
+static const int VisualizeModeValidLookup = 5;
+static const int VisualizeModeFusionBase = 6;
+static const int VisualizeModeFusionShadows = 7;
+static const int VisualizeModeFusionHighlights = 8;
+static const int VisualizeModeFusionWeights = 9;
+// 사선 무늬 두께(UE DiagonalStripesPattern(SvPosition, 32))와 grid 유효 표시의 초록 섞기 양(UE 0.5)이다.
+static const float VisualizeStripeThickness = 32.0;
+static const float VisualizeValidLookupBlend = 0.5;
+
+// UE DiagonalStripesPattern: step(0.5, frac((x + y) ÷ 두께)).
+float VisualizeDiagonalStripes(float2 screenPosition, float thickness) {
+    const float value = frac((screenPosition.x + screenPosition.y) / thickness);
+    return step(0.5, value);
+}
+
+float4 VisualizeLocalExposurePixel(float4 position : SV_Position, float2 texcoord : TEXCOORD0) : SV_Target0 {
+    const int2 outputMin = VisualizeLocalExposure.area.xy;
+    const float2 outputSize = VisualizeLocalExposure.target.xy;
+    // UE UV(입력 viewport UV — 픽셀 중심)와 ViewportUV((int2(SvPosition) − min) ÷ 크기 — 0.5 없음)다.
+    const float2 uv = (position.xy - float2(outputMin)) / outputSize;
+    const float2 viewportUv = float2(int2(position.xy) - outputMin) / outputSize;
+    const float4 exposureTexel = Exposure.Load(int3(0, 0, 0));
+    const float exposure = exposureTexel.x;
+    const float2 sceneMin = float2(VisualizeLocalExposure.scene.xy);
+    const float2 sceneSize = float2(VisualizeLocalExposure.scene.zw);
+    const float2 hdrExtent = VisualizeLocalExposure.extents.xy;
+    // HDR 표본은 view 사각형 안쪽 bilinear 경계로 자른다(51.4.5절 개정 540·544 — `PostSampleRect`가 texel 위치에서
+    // 자르므로 픽셀 중심 표본이 사각형 밖 texel에 가중을 주지 않는다; UE 하드웨어 샘플러는 subtexel 양자화로 그 가중이
+    // 0이다).
+    const float3 hdr = PostSampleRect(HDRSceneColorTexture, hdrExtent, sceneMin, sceneMin + sceneSize,
+                                      (sceneMin + uv * sceneSize) / hdrExtent)
+                           .rgb *
+                       VisualizeLocalExposure.target.z;
+    const float3 ldr = PostLoadBilinear(SceneColorTexture, VisualizeLocalExposure.extents.zw, uv).rgb;
+
+    const float luminance = max(dot(hdr, localExposureWeights.xyz), localExposureHistogram.z);
+    const float logLuminance = log2(luminance);
+    const float middleGrey = LocalExposureLogMiddleGrey(exposureTexel.w);
+    const bool fusion = LocalExposureFusionEnabled();
+    float baseLogLuminance = logLuminance + log2(exposure);
+    float localExposure = 1.0;
+    float detailLogLuminance = 0.0;
+    float4 exposures = float4(0.0, 0.0, 0.0, 0.0);
+    float4 weights = float4(0.0, 0.0, 0.0, 0.0);
+    if (!fusion) {
+        baseLogLuminance = LocalExposureBaseLogLuminance(logLuminance, exposure, viewportUv, LumBilateralGrid,
+                                                         BlurredLogLum);
+        localExposure = exp2(CalculateLogLocalExposure(logLuminance + log2(exposure), baseLogLuminance, middleGrey,
+                                                       localExposureContrast.x, localExposureContrast.y,
+                                                       localExposureContrast.z));
+        detailLogLuminance = (logLuminance + log2(exposure)) - baseLogLuminance;
+    } else {
+        // fusion 텍스처는 LDR과 같은 크기·같은 원점 사각형이라 UE ColorToExposureFusion이 항등이다.
+        const float2 fusionSize = VisualizeLocalExposure.fusion.xy;
+        const float2 fusionMin = float2(0.0, 0.0);
+        exposures = PostSampleRect(ExposuresTexture, fusionSize, fusionMin, fusionSize, uv);
+        weights = PostSampleRect(WeightsTexture, fusionSize, fusionMin, fusionSize, uv);
+        const float exposedLuminance = max(dot(hdr * exposure, localExposureWeights.xyz), localExposureHistogram.z);
+        const float fusionValue = PostSampleRect(ExposureFusionTexture, fusionSize, fusionMin, fusionSize, uv).x;
+        localExposure = ExposureFusionLocalExposure(exposedLuminance, fusionValue);
+    }
+
+    float baseCentered = baseLogLuminance - middleGrey;
+    float3 outValue = float3(0.0, 0.0, 0.0);
+    const int mode = VisualizeLocalExposure.area.z;
+    if (mode == VisualizeModeLocalExposure) {
+        outValue = saturate(abs(log2(localExposure) / 2.0)) *
+                   lerp(float3(1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), step(localExposure, 1.0));
+    } else if (mode == VisualizeModeThresholds) {
+        outValue = ldr;
+        const float stripes = VisualizeDiagonalStripes(position.xy, VisualizeStripeThickness);
+        if (baseCentered > 0.0) {
+            if (baseCentered - localExposureThreshold.x > 0.0) {
+                outValue = lerp(outValue, float3(0.0, 1.0, 0.0), stripes);
+            }
+        } else if (baseCentered + localExposureThreshold.y < 0.0) {
+            outValue = lerp(outValue, float3(1.0, 0.0, 0.0), stripes);
+        }
+    } else if (!fusion && mode == VisualizeModeBaseLuminance) {
+        const float contrastScale = baseCentered > 0.0 ? localExposureContrast.x : localExposureContrast.y;
+        float thresholdOffset = baseCentered - min(0.0, baseCentered + localExposureThreshold.y);
+        if (baseCentered > 0.0) {
+            thresholdOffset = baseCentered - max(0.0, baseCentered - localExposureThreshold.x);
+        }
+
+        baseCentered -= thresholdOffset;
+        const float value = exp2(middleGrey + thresholdOffset + baseCentered * contrastScale);
+        outValue = float3(value, value, value);
+    } else if (!fusion && mode == VisualizeModeDetailLuminance) {
+        const float value = exp2(detailLogLuminance * localExposureContrast.z);
+        outValue = float3(value, value, value);
+    } else if (!fusion && mode == VisualizeModeValidLookup) {
+        outValue = ldr;
+        const float histogramPosition = logLuminance * localExposureHistogram.x + localExposureHistogram.y;
+        const float3 uvw = float3(viewportUv * localExposureMiddle.yz,
+                                  (histogramPosition * (LocalExposureGridDepthValue - 1.0) + 0.5) /
+                                      LocalExposureGridDepthValue);
+        const int3 gridSize = int3(int(localExposureGrid.x), int(localExposureGrid.y), int(LocalExposureGridDepthValue));
+        const float2 gridValue = LocalExposureLoadTrilinear(LumBilateralGrid, gridSize, uvw).xy;
+        if (gridValue.y < LocalExposureGridMinWeight) {
+            outValue = float3(1.0, 0.0, 0.0);
+        } else {
+            outValue = lerp(outValue, float3(0.0, 1.0, 0.0), VisualizeValidLookupBlend);
+        }
+    } else if (fusion && mode == VisualizeModeFusionBase) {
+        outValue = exposures.rrr;
+    } else if (fusion && mode == VisualizeModeFusionHighlights) {
+        outValue = exposures.ggg;
+    } else if (fusion && mode == VisualizeModeFusionShadows) {
+        outValue = exposures.bbb;
+    } else if (fusion && mode == VisualizeModeFusionWeights) {
+        // UE: r·b를 바꿔 다른 보기와 색을 맞춘다(빨강 = shadows, 초록 = highlights).
+        outValue = weights.bgr;
+    }
+
+    const float3 written = VisualizeLocalExposure.target.w > 0.5 ? SrgbToLinear(saturate(outValue)) : outValue;
+    return float4(written, VisualizeLocalExposure.fusion.z);
+}

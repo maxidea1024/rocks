@@ -18,6 +18,8 @@ SANDBOX_PIXEL(MsaaCoverPS, "Msaa.rsf", "CoverPS")
 SANDBOX_PIXEL(MsaaLoadPS, "Msaa.rsf", "LoadPS")
 SANDBOX_PIXEL_REQUIRES(MsaaPatternPS, "MsaaPattern.rsf", "PatternPS",
                        ::rocks::shader::ShaderFeatureSampleRateShading)
+SANDBOX_PIXEL_REQUIRES(PixelStorageMarkPS, "PixelStorage.rsf", "MarkPS",
+                       ::rocks::shader::ShaderFeaturePixelStorage)
 
 SANDBOX_VERTEX(BufferBlackVS, "Buffer.rsf", "BlackVS")
 SANDBOX_PIXEL(BufferColorPS, "Buffer.rsf", "ColorPS")
