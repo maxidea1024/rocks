@@ -22,7 +22,8 @@
 // pass를 넣는다. 이 헤더는 입력 준비다(51.5.5·51.5.6절 PP2a): setup → (temporal AA view) 이전
 // 프레임과 섞기 → 타일(flatten·dilate) → 이웃 비교용 축소 → gather 입력 밉. 그 결과로 흐린 층을
 // 모으는 pass는 Renderer/PostDepthOfFieldGather.h, 밝은 점을 흩뿌리는 pass는
-// Renderer/PostDepthOfFieldScatter.h다.
+// Renderer/PostDepthOfFieldScatter.h, 장면 색에 얹는 pass는 Renderer/PostDepthOfFieldRecombine.h다.
+// 모두 차례로 넣는 함수는 Renderer/PostDepthOfFieldChain.h다.
 //
 // 사용 예(DOF를 그리는 view마다):
 //   render::DepthOfFieldInputs inputs;  // 장면 색·깊이, 계획, 렌즈 모델
@@ -66,6 +67,8 @@ struct DepthOfFieldShaders {
     Pass scatterPack;
     Pass scatter[DepthOfFieldScatterPermutationCount];
     uint32 scatterVertexEntry = NoShaderSetEntry;
+    // 합치기다(컴파일하지 않는 퍼뮤테이션 자리는 비어 있다).
+    Pass recombine[DepthOfFieldRecombinePermutationCount];
 
     bool IsOpen() const noexcept {
         return reduce[3].map != nullptr;

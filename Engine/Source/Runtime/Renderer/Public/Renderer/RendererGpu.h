@@ -68,6 +68,7 @@
 #include <Renderer/LightGridGpu.h>
 #include <Renderer/MsaaResolveGpu.h>
 #include <Renderer/PostChainGpu.h>
+#include <Renderer/PostDepthOfFieldGpu.h>
 #include <Renderer/PostExposureReadback.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
@@ -1140,6 +1141,17 @@ private:
         float preExposure = 1.0f;
     };
 
+    // view 하나의 export한 DOF 입력 TAA 결과다(51.5.9절 PP2d — SSR 시간 필터 출력과 같은 수명).
+    // coc는 알파 view만 있다(아니면 null).
+    struct DepthOfFieldHistoryEntry {
+        ViewId view;
+        RenderHandle color;
+        RenderHandle coc;
+        IntVec2 viewSize;
+        int32 divisor = 0;
+        float preExposure = 1.0f;
+    };
+
     // view 하나의 export한 볼륨 안개 history다(40.5c절 VF3 — 산란 볼륨·보수 깊이(없으면 null)와 그
     // 프레임 격자·Z 분포·노출 전 배율. historyReset이면 버리고, 격자·Z가 바뀌면 쓰지 않는다).
     // view 하나의 export한 광선 축 TAA 결과다(40.5h절 LS1c — 가림은 광원 id가 null, bloom은 광원
@@ -1245,7 +1257,8 @@ private:
               exposureReadbacks(allocator), latestTemporal(allocator), previousTemporal(allocator),
               temporalUpscalerViews(allocator), latestGtaoHistory(allocator),
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
-              previousSsrHistory(allocator), latestSubsurfaceHistory(allocator),
+              previousSsrHistory(allocator), latestDepthOfFieldHistory(allocator),
+              previousDepthOfFieldHistory(allocator), latestSubsurfaceHistory(allocator),
               previousSubsurfaceHistory(allocator), latestVolumetricFog(allocator),
               previousVolumetricFog(allocator), latestLightShaft(allocator),
               previousLightShaft(allocator), latestVolumetricCloud(allocator),
@@ -1325,6 +1338,9 @@ private:
         // RS10c).
         Array<ScreenSpaceReflectionHistoryEntry> latestSsrHistory;
         Array<ScreenSpaceReflectionHistoryEntry> previousSsrHistory;
+        // 마지막 AddScenePasses가 export한 DOF 입력 TAA 결과와 이어 쓸 직전 결과다(51.5.9절 PP2d).
+        Array<DepthOfFieldHistoryEntry> latestDepthOfFieldHistory;
+        Array<DepthOfFieldHistoryEntry> previousDepthOfFieldHistory;
         // 마지막 AddScenePasses가 export한 Burley 품질 history와 이어 쓸 직전 history다(32.9.5절).
         Array<SubsurfaceHistoryEntry> latestSubsurfaceHistory;
         Array<SubsurfaceHistoryEntry> previousSubsurfaceHistory;
@@ -1631,6 +1647,16 @@ private:
                                           const SkyCaptureCloudShadowSource& source,
                                           const SkyLightCaptureInputs& inputs, GraphTexture capture,
                                           uint32 firstFace, uint32 faceCount) noexcept;
+    // 이 view에 DOF를 넣는가다(51.5.9절 PP2d). 켜진 view인데 셰이더가 없으면 Error 한 번이고
+    // 거짓이다.
+    bool DrawsDepthOfField(const RenderViewResult& view) noexcept;
+    // view의 장면 색(1표본)에 DOF를 얹고 결과로 바꾼다. 이력을 import·export한다. exposure와
+    // exposureHandle은 그 view가 이미 import한 직전 노출이다(없으면 import하고 채운다).
+    Result<void> AddViewDepthOfField(const graphics::Device& device, RenderGraph& graph,
+                                     PipelineCache& cache, SceneBuffers& buffers,
+                                     Array<RenderHandle>& retired, const RenderViewResult& view,
+                                     RendererSceneOutput& output, IntVec2 bufferSize,
+                                     GraphTexture& exposure, RenderHandle& exposureHandle) noexcept;
     // 장면 capture sky의 face view 장면 색을 sky capture cube로 옮기고, 마지막 face 뒤 필터·SH
     // 결과를 export해 sky의 셰이딩 자원으로 바꾼다(30.3절 RS7b5c2 — 뒤에 기록하는 view가 읽는다).
     Result<void> AddSkyLightCaptureFace(RenderGraph& graph, PipelineCache& cache,
@@ -2588,6 +2614,9 @@ private:
     // 번)이다.
     ExposureIlluminanceShaders exposureIlluminance_;
     bool exposureIlluminanceMissingReported_ = false;
+    // DOF 셰이더(51.5.9절 PP2d — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)다.
+    DepthOfFieldShaders depthOfField_;
+    bool depthOfFieldMissingReported_ = false;
     bool debugPrintMissingReported_ = false;
     // voxel 표지(52.11절 TLV5b2)를 장치가 그릴 수 없다고 알렸는가(한 번)다.
     bool translucencyVolumeMarkUnsupportedReported_ = false;

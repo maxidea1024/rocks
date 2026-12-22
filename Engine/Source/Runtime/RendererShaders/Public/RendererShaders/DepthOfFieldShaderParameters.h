@@ -318,4 +318,41 @@ struct alignas(16) DepthOfFieldScatterConstants {
     shader::ShaderUint4 scatterGroups;
 };
 
+// 합치기 CS의 자원이다(51.5.9절 PP2d — 엔진 타입 DepthOfFieldRecombineCompute): 전체 해상도
+// 색(setup 결과나 장면 색)과 깊이, 조리개 모양 LUT(PixelToCoc), 흐린 층 넷의 색·알파(알파 view),
+// 결과다. 퍼뮤테이션이 쓰지 않는 자리는 비워 둔다. 층은 bilinear clamp 샘플러다.
+ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldRecombine")
+struct alignas(16) DepthOfFieldRecombineParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofRecombineColor;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> dofRecombineDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofRecombineBokehLut;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofRecombineForeground;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofRecombineForegroundAlpha;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofRecombineHoles;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofRecombineHolesAlpha;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofRecombineSlight;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofRecombineBackground;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofRecombineBackgroundAlpha;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        dofRecombineTarget;
+};
+
+// 합치기 CS의 dispatch별 상수다(96 byte — 셰이더는 DepthOfFieldRecombineRoot.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldRecombineRoot", RootConstants)
+struct alignas(16) DepthOfFieldRecombineConstants {
+    // 장면 텍스처 안 view 사각형(최솟점, 크기)이다.
+    shader::ShaderInt4 recombineRect;
+    // 사각형 안 픽셀 가운데 → 층 자리(gather 픽셀)의 배율과 이동이다.
+    shader::ShaderFloat4 recombineMapping;
+    // 층 크기, 프레임 번호 mod 8, 1 ÷ squeeze다.
+    shader::ShaderFloat4 recombineLayer;
+    // 전체 해상도에서 모으는 가장 큰 CoC(gather 픽셀), encoded CoC → gather CoC 배율, divisor, 약한
+    // 흐림 층의 범위를 넓히는 정도다.
+    shader::ShaderFloat4 recombineCoc;
+    // DepthOfFieldCocFromDeviceZ의 focus와 blur다(gather 기준 폭).
+    shader::ShaderFloat4 recombineFocus;
+    shader::ShaderFloat4 recombineBlur;
+};
+
 } // namespace rocks::render

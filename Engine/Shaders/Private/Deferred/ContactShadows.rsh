@@ -9,6 +9,8 @@
 // 좌표의 floor를 버퍼 가장자리로 자른다). CPU 짝은 Renderer/ContactShadows.cpp다.
 #pragma once
 
+#include "/Engine/Shared/ViewFlagDefinitions.h"
+
 #if !defined(CONTACT_SHADOW_DEPTH) || !defined(CONTACT_SHADOW_GBUFFER_A) || !defined(CONTACT_SHADOW_GBUFFER_B) || \
     !defined(CONTACT_SHADOW_ORTHOGRAPHIC)
 #error "CONTACT_SHADOW_DEPTH, CONTACT_SHADOW_GBUFFER_A, CONTACT_SHADOW_GBUFFER_B and CONTACT_SHADOW_ORTHOGRAPHIC must be defined"
@@ -97,13 +99,13 @@ float ContactShadowRayCast(float3 P, float3 L, float rayLength, float dither, bo
 // SurfaceShadow·TransmissionShadow에 1 − 가림을 곱한다). lengthField는 광원 데이터 칸 9 x(WS면 음수), eligible은 UE가
 // clustered 묶음에서 빼는 광원(칸 9 w), castsShadows는 동적 그림자(UE ShadowedBits > 1)다. opacity는 GBuffer D a(UE
 // ContactShadowOpacity), viewDepth는 장면 깊이다. 머티리얼 규칙(DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS — 34.2절
-// RS10f)은 평가 대상 표지를 보지 않고(UE forward 경로는 광원별 pass 구분이 없다) Deferred view(View deferredShading —
+// RS10f)은 평가 대상 표지를 보지 않고(UE forward 경로는 광원별 pass 구분이 없다) Deferred view(VIEW_FLAG_DEFERRED —
 // UE !FORWARD_SHADING)에서만 모든 광원을 0.2 × 화면 배율로 추적한다.
 float ContactShadowOcclusion(float lengthField, float castingIntensity, float nonCastingIntensity, bool eligible,
                              bool castsShadows, uint shadingModel, float opacity, float3 P, float3 L, float viewDepth,
                              float4 svPosition) {
 #if DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS
-    if (deferredShading == 0u) {
+    if ((viewFlags & VIEW_FLAG_DEFERRED) == 0u) {
         return 0.0;
     }
 #else

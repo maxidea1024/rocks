@@ -37,6 +37,8 @@ inline constexpr char ScatterPackSource[] =
     "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldScatterPack.rsf";
 inline constexpr char ScatterSource[] =
     "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldScatter.rsf";
+inline constexpr char RecombineSource[] =
+    "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldRecombine.rsf";
 
 inline constexpr shader::ShaderParameterLayout SetupLayouts[] = {
     shader::ShaderParameterLayoutOf<DepthOfFieldSetupParameters>(),
@@ -74,6 +76,9 @@ inline constexpr shader::ShaderParameterLayout ScatterPackLayouts[] = {
 inline constexpr shader::ShaderParameterLayout ScatterLayouts[] = {
     shader::ShaderParameterLayoutOf<DepthOfFieldScatterParameters>(),
     shader::ShaderParameterLayoutOf<DepthOfFieldScatterConstants>()};
+inline constexpr shader::ShaderParameterLayout RecombineLayouts[] = {
+    shader::ShaderParameterLayoutOf<DepthOfFieldRecombineParameters>(),
+    shader::ShaderParameterLayoutOf<DepthOfFieldRecombineConstants>()};
 
 inline constexpr shader::ShaderPermutationDimension SetupDimensions[] = {
     shader::ShaderPermutationDimension::IntRange(DepthOfFieldSetupOutputDimension, 0,
@@ -104,10 +109,22 @@ inline constexpr shader::ShaderPermutationDimension ScatterSelectDimensions[] = 
 inline constexpr shader::ShaderPermutationDimension ScatterDimensions[] = {
     shader::ShaderPermutationDimension::Bool(DepthOfFieldScatterBokehDimension),
     shader::ShaderPermutationDimension::Bool(DepthOfFieldScatterOcclusionDimension)};
+inline constexpr shader::ShaderPermutationDimension RecombineDimensions[] = {
+    shader::ShaderPermutationDimension::IntRange(DepthOfFieldRecombineQualityDimension, 0,
+                                                 DepthOfFieldRecombineQualityCount),
+    shader::ShaderPermutationDimension::Bool(DepthOfFieldRecombineForegroundDimension),
+    shader::ShaderPermutationDimension::Bool(DepthOfFieldRecombineBackgroundDimension),
+    shader::ShaderPermutationDimension::Bool(DepthOfFieldRecombineBokehDimension),
+    shader::ShaderPermutationDimension::Bool(DepthOfFieldAlphaDimension)};
 
 constexpr bool GatherShouldCompile(shader::VertexInputTypeId, uint32 permutation,
                                    const shader::ShaderFormatFacts&) noexcept {
     return DepthOfFieldGatherPermutationCompiled(permutation);
+}
+
+constexpr bool RecombineShouldCompile(shader::VertexInputTypeId, uint32 permutation,
+                                      const shader::ShaderFormatFacts&) noexcept {
+    return DepthOfFieldRecombinePermutationCompiled(permutation);
 }
 
 constexpr shader::ShaderTypeDesc
@@ -172,5 +189,14 @@ inline constexpr shader::ShaderTypeDesc ScatterVertexDesc =
                 Span<const shader::ShaderPermutationDimension>());
 inline constexpr shader::ShaderTypeDesc ScatterPixelDesc =
     MakeScatter(DepthOfFieldScatterPixelType, shader::ShaderStagePixel, ScatterDimensions);
+
+constexpr shader::ShaderTypeDesc MakeRecombineCompute() noexcept {
+    shader::ShaderTypeDesc desc = MakeCompute(DepthOfFieldRecombineComputeType, RecombineSource,
+                                              RecombineLayouts, RecombineDimensions);
+    desc.shouldCompile = &RecombineShouldCompile;
+    return desc;
+}
+
+inline constexpr shader::ShaderTypeDesc RecombineComputeDesc = MakeRecombineCompute();
 
 } // namespace rocks::render::depth_of_field

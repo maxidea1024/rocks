@@ -198,6 +198,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "subsurface scale is not finite";
     }
 
+    if (!math::IsFinite(desc.translucencyAutoBeforeDepthOfField)) {
+        return "translucency before depth of field distance is not finite";
+    }
+
     // 동적 GI·반사 방식 요청과 간접광 색·세기(35.2절 RS11a)다.
     if (static_cast<uint8>(desc.post.dynamicGlobalIlluminationMethod) > LastDynamicGiMethod ||
         static_cast<uint8>(desc.post.reflectionMethod) > LastReflectionMethod) {
@@ -394,6 +398,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.editorAllowSelectTranslucent =
         desc.editorAllowSelectTranslucent || desc.projection == ViewProjection::Orthographic;
     view.translucencySeparate = desc.translucencySeparate;
+    view.translucencyAutoBeforeDepthOfField = desc.translucencyAutoBeforeDepthOfField;
     view.alphaInvert = desc.alphaInvert;
     view.allowPrimitiveAlphaHoldout = desc.allowPrimitiveAlphaHoldout;
     view.cameraLocation = desc.cameraLocation;
@@ -477,6 +482,11 @@ void SplitDoubleFloat(const Vec3d& value, shader::ShaderFloat3& high,
     low = {static_cast<float>(value.x - static_cast<double>(high.x)),
            static_cast<float>(value.y - static_cast<double>(high.y)),
            static_cast<float>(value.z - static_cast<double>(high.z))};
+}
+
+Vec3d ViewForwardOf(const RenderView& view) noexcept {
+    const Mat4d& matrix = view.translatedWorldToView;
+    return Vec3d(matrix.At(0, 2), matrix.At(1, 2), matrix.At(2, 2));
 }
 
 Vec4 ComputeInvDeviceZToWorldZTransform(const Mat4d& viewToClip) noexcept {
@@ -592,7 +602,6 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     out.prevRealTime = previous.realTime;
     out.deltaTime = current.deltaTime;
     out.nearPlane = static_cast<float>(current.nearPlane);
-    out.cullingSign = 1.0f;
     out.preExposure = current.preExposure;
     out.oneOverPreExposure = 1.0f / current.preExposure;
     out.firstPersonScale = 1.0f;
@@ -609,22 +618,34 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     // profile 반사는 Deferred view만 이중 lobe다(32.6.13절 RS9b2a — UE FORWARD_SHADING).
     // 산란 마커(SubsurfaceViewScattering)는 재합성 pass를 붙이는 view(subsurfaceScattering —
     // Deferred ∧ enable ∧ 배율 > 0)만 켠다(RS9b2b2).
-    out.viewFlags = (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular : 0u) |
-                    (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u);
-    out.deferredShading = current.renderPath == RenderPath::Deferred ? 1u : 0u;
+    // 거울 view(ViewFlagMirrored)는 planar 반사가 켠다(ValidateViewDesc가 그 전에는 거부한다).
+    out.viewFlags =
+        (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular | ViewFlagDeferred
+                                                    : 0u) |
+        (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u);
     out.viewMode = static_cast<uint32>(current.viewMode);
     // 간접광 배율 셋(35.2절 RS11a — UE
     // IndirectLightingColorScale·PrecomputedIndirect*ColorScale)이다.
     const IndirectLightingScales scales = ComputeIndirectLightingScales(
         current.post, ResolveIndirectLightingMethods(current.post, IndirectLightingCaps{}));
-    out.indirectLightingColorScale = {scales.indirect.x, scales.indirect.y, scales.indirect.z,
-                                      0.0f};
+    // w 넷과 스칼라 셋은 머티리얼 노드 DepthOfFieldFunction의 값이다(51.5.9절 PP2d — UE View
+    // DepthOfField*·CircleDOFParams). DOF를 끈 view에도 초점 값은 채운다(UE와 같다).
+    const PostDepthOfFieldSettings& lens = current.post.depthOfField;
+    const CircleDepthOfField circle = MakeCircleDepthOfField(current);
+    out.depthOfFieldFocalDistance = lens.focalDistance;
+    out.depthOfFieldFocalRegion = lens.focalRegion;
+    out.depthOfFieldNearTransition =
+        math::Max(lens.nearTransitionRegion, MinDepthOfFieldTransition);
+    out.lightGridZParams.w = circle.blurRadius;
+    out.indirectLightingColorScale = {
+        scales.indirect.x, scales.indirect.y, scales.indirect.z,
+        math::Max(lens.farTransitionRegion, MinDepthOfFieldTransition)};
     out.precomputedIndirectLightingColorScale = {scales.precomputedDiffuse.x,
                                                  scales.precomputedDiffuse.y,
-                                                 scales.precomputedDiffuse.z, 0.0f};
+                                                 scales.precomputedDiffuse.z, circle.radius};
     out.precomputedIndirectSpecularColorScale = {scales.precomputedSpecular.x,
                                                  scales.precomputedSpecular.y,
-                                                 scales.precomputedSpecular.z, 0.0f};
+                                                 scales.precomputedSpecular.z, circle.blurExponent};
     out.stateFrameIndex = static_cast<uint32>(frame);
     out.frameIndexMod8 = static_cast<uint32>(frame % FrameIndexModulus);
     out.postVolumeUserFlags = 0;

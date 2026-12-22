@@ -190,6 +190,10 @@ Result<void> OpenDepthOfField(Allocator& allocator, ShaderSet& shaders,
         return scatter;
     }
 
+    if (auto recombine = depth_of_field::OpenRecombine(allocator, shaders, opened); !recombine) {
+        return recombine;
+    }
+
     out = Move(opened);
     return Result<void>::Success();
 }

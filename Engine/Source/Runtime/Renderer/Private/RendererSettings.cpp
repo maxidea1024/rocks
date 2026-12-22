@@ -394,6 +394,12 @@ constinit CVar<int32> TranslucencySeparateVar =
               "pass (UE r.SeparateTranslucency, which defaults to 1).")
         .Range(0, 1);
 
+constinit CVar<float> TranslucencyAutoBeforeDepthOfFieldVar =
+    cvar::Var("render.translucency.auto_before_depth_of_field", 0.5f)
+        .Help("Draw After DOF translucency before depth of field when it is farther than focal "
+              "distance / (1 - value), so it blurs with the background: negative turns this off "
+              "(UE r.Translucency.AutoBeforeDOF, which defaults to 0.5).");
+
 constinit CVar<int32> SubsurfaceSamplingChannelVar =
     cvar::Var("render.subsurface.profile.sampling_channel",
               static_cast<int32>(SubsurfaceSamplingChannel::MaxMeanFreePath))
@@ -1917,6 +1923,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::SubsurfaceBurleyBilateralFilterVar,
         renderer_settings_detail::TranslucencyStandardSeparatedVar,
         renderer_settings_detail::TranslucencySeparateVar,
+        renderer_settings_detail::TranslucencyAutoBeforeDepthOfFieldVar,
         renderer_settings_detail::MaxAnisotropyVar, renderer_settings_detail::TextureQualityGroup,
         renderer_settings_detail::LightGridPixelSizeVar,
         renderer_settings_detail::LightGridSizeZVar,
@@ -2726,6 +2733,10 @@ bool TranslucencyStandardSeparatedSetting() noexcept {
 
 bool TranslucencySeparateSetting() noexcept {
     return renderer_settings_detail::TranslucencySeparateVar.Get() != 0;
+}
+
+float TranslucencyAutoBeforeDepthOfFieldSetting() noexcept {
+    return renderer_settings_detail::TranslucencyAutoBeforeDepthOfFieldVar.Get();
 }
 
 bool SkyAtmosphereSampleLightShadowmapSetting() noexcept {

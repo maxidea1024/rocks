@@ -165,6 +165,35 @@ DepthOfFieldCocModel MakeDepthOfFieldCocModel(const RenderView& view) noexcept {
     return model;
 }
 
+CircleDepthOfField MakeCircleDepthOfField(const RenderView& view) noexcept {
+    const PostDepthOfFieldSettings& lens = view.post.depthOfField;
+    CircleDepthOfField circle;
+    if (!view.depthOfField || view.depthOfFieldSettings.quality <= 0 || !lens.enabled ||
+        !(lens.focalDistance > 0.0f)) {
+        return circle;
+    }
+
+    // 렌즈 길이는 mm다. 무한 배경의 흐림 원 지름은 f² ÷ (N × (d − f))이고, 화면 픽셀로 바꿔 half
+    // 해상도 반경(÷ 4)으로 둔다.
+    const float width = static_cast<float>(view.renderSize.x);
+    const float focalLength = 0.5f * lens.sensorWidth * static_cast<float>(view.invTanHalfFov[0]);
+    const float focalDistance = lens.focalDistance / MillimetersToCentimeters;
+    const float denominator = view.post.cameraFstop * (focalDistance - focalLength);
+    if (denominator != 0.0f && lens.sensorWidth > 0.0f) {
+        circle.radius = focalLength * focalLength / denominator * width / lens.sensorWidth * 0.25f;
+    }
+
+    float blurAmount = 0.0f;
+    float blurRadius = 0.0f;
+    ResolveDepthBlur(view, blurAmount, blurRadius);
+    if (blurAmount > 0.0f) {
+        circle.blurExponent = 1.0f / (blurAmount * KilometersToCentimeters);
+        circle.blurRadius = blurRadius * width / ReferenceWidth;
+    }
+
+    return circle;
+}
+
 float DepthOfFieldCocRadius(const DepthOfFieldCocModel& model, float depth, float basis) noexcept {
     const float circle = (depth - model.focusDistance) / depth * model.infinityRadius;
     const float blur =

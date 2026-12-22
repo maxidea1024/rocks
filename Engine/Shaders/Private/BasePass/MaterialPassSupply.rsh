@@ -1,5 +1,5 @@
 // 머티리얼 pass의 문맥 공급 함수다(Docs/Design/Renderer 21.6·21.6.1절). 공급 기능 VIEW·VERTEX·
-// PRIMITIVE의 함수형 문맥 값(MaterialPass<이름>·MaterialPassPrevious<이름>) 100개를 정의한다(VIEW 36,
+// PRIMITIVE의 함수형 문맥 값(MaterialPass<이름>·MaterialPassPrevious<이름>) 101개를 정의한다(VIEW 37,
 // VERTEX 4, PRIMITIVE 60 — 생성 표 MaterialContext.rsh). 값별 식과 UE 근거는 21.6.1절 표다.
 //
 // 생성 머티리얼 원문(/Engine/Generated/Material.rsh — MaterialCommon.rsh 끝)이 이 매크로를 부르므로 그
@@ -142,6 +142,26 @@ float2 MaterialPassPixelPositionOf(MaterialInputs c) {
 
 // 파란 잡음 시스템 텍스처가 생기기 전에는 UE 기본값 0이다(21.6.1절).
 #define MaterialPassScalarBlueNoise(c) (0.0)
+
+// 초점에서 벗어난 정도와 흐림 반경이다(Renderer 51.5.9절 PP2d — UE MaterialExpressionDepthOfFieldFunction,
+// DepthOfFieldCommon.ush·CircleDOFCommon.ush). mode 0 = 앞·뒤, 1 = 앞만, 2 = 뒤만(0–1), 3 = 단순 원형 렌즈의
+// CoC 반경(전체 해상도 픽셀, 앞은 음수)이다. 렌즈 값은 View 상수의 빈 칸에 있다(ViewConstants 주석).
+float MaterialPassDepthOfFieldFunctionOf(float depth, uint mode) {
+    const float focus = depthOfFieldFocalDistance;
+    const bool nearer = depth < focus;
+    // 초점 뒤 초점 구간은 선명하다.
+    const float distanceToFocus = nearer ? focus - depth : max(depth - focus - depthOfFieldFocalRegion, 0.0);
+    const float unfocused =
+        saturate(distanceToFocus / (nearer ? depthOfFieldNearTransition : indirectLightingColorScale.w));
+    const bool selected = mode == 0u || (mode == 1u && nearer) || (mode == 2u && !nearer);
+    const float circle = (depth - focus) / depth * precomputedIndirectLightingColorScale.w;
+    const float blur = (1.0 - exp2(-depth * precomputedIndirectSpecularColorScale.w)) * lightGridZParams.w;
+    // 식이 half 해상도 반경이라 2를 곱한다.
+    const float radius = max(abs(circle), blur) * (circle < 0.0 ? -2.0 : 2.0);
+    return mode == 3u ? radius : (selected ? unfocused : 0.0);
+}
+
+#define MaterialPassDepthOfFieldFunction(c, a0, a1) MaterialPassDepthOfFieldFunctionOf((a0), (a1))
 
 // 머티리얼 noise LUT 시스템 텍스처다(21.13절 — UE View.PerlinNoiseGradientTexture·PerlinNoise3DTexture와
 // 그 짝 샘플러, 내용은 RenderBase 11.5절). 2D는 point·wrap, 3D는 bilinear·wrap 샘플러다. 메시 pass

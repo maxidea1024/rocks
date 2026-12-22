@@ -60,12 +60,15 @@ struct InstanceBatch {
     // pass는 늘 거짓이다.
     bool castContactShadow = false;
     // base pass·물·반투명 묶음의 인스턴스가 holdout인가다(46.5절 HO2·46.8절 HO5·46.7절 HO4 —
-    // RenderInstanceAlphaHoldout, base pass·물은 묶음 키에 들어가고 반투명은 인스턴스마다 묶음이다).
-    // 다른 pass는 늘 거짓이다.
+    // RenderInstanceAlphaHoldout, base pass·물은 묶음 키에 들어가고 반투명은 인스턴스마다
+    // 묶음이다). 다른 pass는 늘 거짓이다.
     bool alphaHoldout = false;
     // skinned 인스턴스의 장면 행이다(38.5a절 RS12a — skinned는 인스턴스마다 묶음 하나, 정적은
     // NoSkinRow). 렌더러가 그 행의 skin 레코드를 그리기 상수로 묶는다.
     uint32 skinRow = NoSkinRow;
+    // 투명·굴절·물 묶음의 카메라 → world bounds 중심(cm)이다. DOF view가 초점 뒤로 먼 AfterDOF
+    // 반투명을 고를 때 읽는다(51.5.9절 PP2d). 다른 pass는 0이다.
+    Vec3d cameraToBounds{};
 };
 
 // visibleRows(오름차순 장면 행)를 pass의 그리기 항목 키로 묶어 indices·batches 끝에 붙인다.

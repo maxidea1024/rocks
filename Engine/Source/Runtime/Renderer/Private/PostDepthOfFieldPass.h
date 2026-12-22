@@ -52,6 +52,10 @@ Result<void> OpenGather(Allocator& allocator, ShaderSet& shaders,
 Result<void> OpenScatter(Allocator& allocator, ShaderSet& shaders,
                          DepthOfFieldShaders& out) noexcept;
 
+// 합치기 셰이더를 out에 연다(OpenDepthOfField가 부른다).
+Result<void> OpenRecombine(Allocator& allocator, ShaderSet& shaders,
+                           DepthOfFieldShaders& out) noexcept;
+
 // CS가 쓰는 텍스처와 그 쓰기 view다.
 struct DepthOfFieldTarget {
     GraphTexture texture;

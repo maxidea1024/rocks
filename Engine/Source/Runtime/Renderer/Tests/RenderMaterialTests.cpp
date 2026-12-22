@@ -481,6 +481,8 @@ TEST(RenderMaterial_TranslucentSectionsSortBackToFront) {
         CHECK(batches[index].section == expectedSections[index]);
         CHECK(indices[index] == bench.gpu.GpuRowOf(expectedRows[index]));
         CHECK(candidates[index] == 0u);
+        // 카메라가 원점이라 카메라 → 중심이 world bounds 중심이다(51.5.9절 PP2d).
+        CHECK(batches[index].cameraToBounds == bench.scene.WorldBounds(expectedRows[index]).origin);
     }
 
     // 상한이면 넘친 묶음을 센다.

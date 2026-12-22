@@ -270,6 +270,11 @@ struct ViewDesc {
     // r.SeparateTranslucency, 기본 켬). 거짓이면 모든 반투명을 한 묶음으로 장면색에 그린다(28.4.1절
     // 분리도 하지 않는다). 호스트가 설정 render.translucency.separate를 준다.
     bool translucencySeparate = true;
+    // DOF view에서 AfterDOF 반투명을 DOF 앞에 그려 배경과 함께 흐리는 문턱이다(Docs/Design/Renderer
+    // 51.5.9절 PP2d — UE r.Translucency.AutoBeforeDOF, 기본 0.5). 물체 중심의 view 깊이가 초점 거리
+    // ÷ clamp(1 − 값, 0.01, 1)보다 멀면 옮긴다. 음수는 끔, 유한해야 한다(ValidateViewDesc).
+    // 호스트가 설정 render.translucency.auto_before_depth_of_field를 준다.
+    float translucencyAutoBeforeDepthOfField = 0.5f;
     // 출력 알파를 뒤집는가다(Docs/Design/Renderer 46.4절 HO1 — UE show flag AlphaInvert, 기본 끔).
     // 알파 전파(PostSettings::propagateAlpha)가 켜졌을 때만 뜻이 있고, 후처리 사슬의 마지막 단이
     // a = 1 − a를 쓴다.

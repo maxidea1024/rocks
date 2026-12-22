@@ -49,7 +49,7 @@ constexpr MaterialNodeDefinition PostProcessDefinitions[] = {
         .Properties(&GeneratedType<DepthOfFieldFunctionProperties>::Schema)
         .Pins(DepthOfFieldFunctionPins)
         .Menu("Depth Of Field Function", "Post Process", "Utility", "Depth Of Field Function.")
-        .Features(ToMask(MaterialContextFeature::PostProcess)),
+        .Features(ToMask(MaterialContextFeature::View)),
     MaterialNode("Material.PostProcessVolumeFlagTest")
         .Pins(PostProcessVolumeFlagTestPins)
         .Menu("Post Process Volume Flag Test", "Post Process",

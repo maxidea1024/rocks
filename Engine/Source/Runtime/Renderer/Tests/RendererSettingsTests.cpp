@@ -758,6 +758,29 @@ TEST(RendererSettings_TranslucencySeparateRegisteredAndDefaultsOn) {
     CHECK(render::TranslucencySeparateSetting());
 }
 
+// render.translucency.auto_before_depth_of_field(51.5.9절 PP2d — UE r.Translucency.AutoBeforeDOF)는
+// 기본 0.5이고 view 기본값과 같으며, 음수(끔)도 받는다.
+TEST(RendererSettings_TranslucencyAutoBeforeDepthOfField) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::TranslucencyAutoBeforeDepthOfFieldSetting() == 0.5f);
+        CHECK(render::ViewDesc{}.translucencyAutoBeforeDepthOfField == 0.5f);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.translucency.auto_before_depth_of_field", "-1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::TranslucencyAutoBeforeDepthOfFieldSetting() == -1.0f);
+}
+
 // 출력 알파 전파(46.4절 HO1 — UE r.PostProcessing.PropagateAlpha)는 기본 끔이고 1로 켜며, 범위 밖
 // 값은 받지 않는다.
 TEST(RendererSettings_PropagateAlphaRegisteredAndDefaultsOff) {

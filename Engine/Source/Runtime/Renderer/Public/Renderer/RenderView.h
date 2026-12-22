@@ -153,6 +153,9 @@ struct RenderView {
     // AfterDOF·AfterMotionBlur 분리 반투명 설정이다(28.4.2절 RS5c3 — 실제 사용은 capture face
     // view를 뺀 판정, 기본 켬 — UE와 같다).
     bool translucencySeparate = true;
+    // DOF view가 초점 뒤 AfterDOF 반투명을 DOF 앞에 그리는 거리다(51.5.9절 PP2d —
+    // ViewDesc::translucencyAutoBeforeDepthOfField).
+    float translucencyAutoBeforeDepthOfField = 0.5f;
     // 출력 알파 반전이다(46.4절 HO1 — ViewDesc::alphaInvert).
     bool alphaInvert = false;
     // primitive alpha holdout 허용이다(46.5절 HO2 — ViewDesc::allowPrimitiveAlphaHoldout).
@@ -195,6 +198,11 @@ ROCKS_RENDERER_API void MakeEditorViewConstants(const RenderView& view, const Vi
 // double 행렬을 셰이더 float 행렬로 옮긴다(같은 행·열 — 행 벡터 p·M 규약 그대로). 예:
 // constants.clipToPrevClip = render::ToShaderMatrix(result.clipToPrevClip).
 ROCKS_RENDERER_API shader::ShaderFloat4x4 ToShaderMatrix(const Mat4d& matrix) noexcept;
+
+// view 전방(+Z)의 world 방향(단위)이다.
+//
+// 예: const double distance = Dot(center - view.cameraLocation, render::ViewForwardOf(view));
+ROCKS_RENDERER_API Vec3d ViewForwardOf(const RenderView& view) noexcept;
 
 // double 값을 상위·하위 float로 나눈다(high = float(v), low = float(v − high) — UE FDFScalar).
 ROCKS_RENDERER_API void SplitDoubleFloat(const Vec3d& value, shader::ShaderFloat3& high,

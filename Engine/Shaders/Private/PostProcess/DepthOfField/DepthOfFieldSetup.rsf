@@ -17,15 +17,9 @@
     (DEPTH_OF_FIELD_SETUP_OUTPUT == 0 || DEPTH_OF_FIELD_SETUP_OUTPUT == 2 || DEPTH_OF_FIELD_SETUP_OUTPUT == 4)
 #define DOF_SETUP_ALPHA (DEPTH_OF_FIELD_SETUP_OUTPUT >= 3)
 
-// device Z의 CoC 반경(encoded 기준 픽셀)이다. 원근 투영은 1 ÷ 깊이가 device Z의 일차식이라 나눗셈 없이 구하고, 하늘(깊이
-// 무한)에서도 유한하다. 초점 면 정확히 위(circle = 0)는 거리 흐림도 0이다(UE sign).
+// 깊이의 CoC 반경(encoded 기준 픽셀)이다.
 float DepthOfFieldSetupCoc(float deviceZ) {
-    const float4 focus = DepthOfFieldSetupRoot.setupFocus;
-    const float4 blur = DepthOfFieldSetupRoot.setupBlur;
-    const float inverseDepth = max(deviceZ * blur.z + blur.w, 1.0e-20);
-    const float circle = (1.0 - focus.w * inverseDepth) * focus.x;
-    const float distanceBlur = (1.0 - exp2(-blur.y / inverseDepth)) * blur.x;
-    return clamp(max(abs(circle), distanceBlur) * sign(circle), focus.y, focus.z);
+    return DepthOfFieldCocFromDeviceZ(deviceZ, DepthOfFieldSetupRoot.setupFocus, DepthOfFieldSetupRoot.setupBlur);
 }
 
 [numthreads(8, 8, 1)]

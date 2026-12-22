@@ -1,5 +1,7 @@
 #include <Renderer/TranslucencyComposition.h>
 
+#include <Core/Math/MathUtility.h>
+
 namespace rocks::render {
 
 TranslucencyBucket TranslucencyBucketOf(material::TranslucencyPass pass,
@@ -18,6 +20,22 @@ TranslucencyBucket TranslucencyBucketOf(material::TranslucencyPass pass,
     }
 
     return TranslucencyBucket::Standard;
+}
+
+float TranslucencyDepthOfFieldBoundary(bool depthOfField, float focalDistance,
+                                       float autoBefore) noexcept {
+    return depthOfField && autoBefore >= 0.0f
+               ? focalDistance / math::Clamp(1.0f - autoBefore, 0.01f, 1.0f)
+               : 0.0f;
+}
+
+TranslucencyBucket TranslucencyBucketOf(material::TranslucencyPass pass, bool separateAllowed,
+                                        float viewDistance, float boundary) noexcept {
+    const TranslucencyBucket bucket = TranslucencyBucketOf(pass, separateAllowed);
+    const bool background = boundary > 0.0f && viewDistance > boundary;
+    return bucket == TranslucencyBucket::AfterDepthOfField && background
+               ? TranslucencyBucket::Standard
+               : bucket;
 }
 
 ThinTranslucentBlend ThinTranslucentBlendOf(uint32 shadingModels,

@@ -9,6 +9,16 @@ static const int DepthOfFieldTileSide = 8;
 // 조리개 모양 LUT 한 변(C++ DepthOfFieldBokehLutSize)이다.
 static const int DepthOfFieldBokehLutSide = 32;
 
+// device Z의 CoC 반경이다. focus = (무한 배경 반경, 최소, 최대, 초점 거리), blur = (거리 흐림 반경, 지수, 1 ÷ 깊이 =
+// deviceZ × z + w). 반경은 부르는 쪽 기준 폭의 픽셀이다. 원근 투영은 1 ÷ 깊이가 device Z의 일차식이라 나눗셈 없이
+// 구하고, 하늘(깊이 무한)에서도 유한하다. 초점 면 정확히 위(circle = 0)는 거리 흐림도 0이다(UE sign).
+float DepthOfFieldCocFromDeviceZ(float deviceZ, float4 focus, float4 blur) {
+    const float inverseDepth = max(deviceZ * blur.z + blur.w, 1.0e-20);
+    const float circle = (1.0 - focus.w * inverseDepth) * focus.x;
+    const float distanceBlur = (1.0 - exp2(-blur.y / inverseDepth)) * blur.x;
+    return clamp(max(abs(circle), distanceBlur) * sign(circle), focus.y, focus.z);
+}
+
 // 2 × 2의 index번째 자리다: (0, 0)·(1, 0)·(0, 1)·(1, 1). 모든 축소가 이 순서로 읽는다.
 int2 DepthOfFieldSquare(uint index) {
     return int2(int(index & 1u), int(index >> 1));

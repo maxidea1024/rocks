@@ -1,6 +1,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Renderer/PostDepthOfField.h>
+#include <Renderer/PostDepthOfFieldRecombine.h>
 #include <Renderer/PostDepthOfFieldScatter.h>
 #include <Renderer/RenderView.h>
 #include <TestSupport/Test.h>
@@ -452,6 +453,142 @@ TEST(Renderer_PostDepthOfFieldScatterLayout) {
     CHECK(render::DepthOfFieldScatterPermutation(false, true) == 2u);
     CHECK(render::DepthOfFieldScatterPermutation(true, true) + 1u ==
           render::DepthOfFieldScatterPermutationCount);
+}
+
+// 합치기 퍼뮤테이션 번호는 차원 순서(QUALITY, FOREGROUND, BACKGROUND, BOKEH, ALPHA)와 같고, 품질
+// 0은 얹을 층이 있고 조리개 모양이 없는 것만 컴파일한다.
+TEST(Renderer_PostDepthOfFieldRecombinePermutation) {
+    CHECK(render::DepthOfFieldRecombinePermutation(2, false, false, false, false) == 2u);
+    CHECK(render::DepthOfFieldRecombinePermutation(0, true, false, false, false) == 3u);
+    CHECK(render::DepthOfFieldRecombinePermutation(0, false, true, false, false) == 6u);
+    CHECK(render::DepthOfFieldRecombinePermutation(0, false, false, true, false) == 12u);
+    CHECK(render::DepthOfFieldRecombinePermutation(0, false, false, false, true) == 24u);
+    CHECK(render::DepthOfFieldRecombinePermutation(2, true, true, true, true) + 1u ==
+          render::DepthOfFieldRecombinePermutationCount);
+    uint32 compiled = 0;
+    for (uint32 index = 0; index < render::DepthOfFieldRecombinePermutationCount; ++index) {
+        compiled += render::DepthOfFieldRecombinePermutationCompiled(index) ? 1u : 0u;
+    }
+
+    CHECK(compiled == 38u);
+    CHECK(!render::DepthOfFieldRecombinePermutationCompiled(
+        render::DepthOfFieldRecombinePermutation(0, false, false, false, true)));
+    CHECK(!render::DepthOfFieldRecombinePermutationCompiled(
+        render::DepthOfFieldRecombinePermutation(0, true, true, true, false)));
+    CHECK(render::DepthOfFieldRecombinePermutationCompiled(
+        render::DepthOfFieldRecombinePermutation(1, false, false, true, false)));
+    CHECK(!render::DepthOfFieldRecombinePermutationCompiled(
+        render::DepthOfFieldRecombinePermutationCount));
+}
+
+// 합치기 상수: view 픽셀이 jitter를 뺀 층 texel로 가고, 렌즈 값은 gather 픽셀 단위다.
+TEST(Renderer_PostDepthOfFieldRecombineConstants) {
+    render::ViewDesc desc = ShallowView();
+    desc.renderSize = IntVec2(107, 75);
+    desc.bufferSize = IntVec2(120, 88);
+    desc.post.depthOfField.squeezeFactor = 2.0f;
+    const render::RenderView view = MakeView(desc);
+    const render::DepthOfFieldCocModel model = render::MakeDepthOfFieldCocModel(view);
+    const render::DepthOfFieldBokehModel bokeh =
+        render::MakeDepthOfFieldBokehModel(view.post.depthOfField, view.post.cameraFstop);
+    render::DepthOfFieldPlan plan = render::PlanDepthOfField(view, model);
+    REQUIRE(plan.enabled && plan.gatherSize == IntVec2(54, 38));
+    render::DepthOfFieldRecombineInputs inputs;
+    inputs.viewRectMin = IntVec2(5, 3);
+    inputs.bufferSize = desc.bufferSize;
+    inputs.depthTransform = render::ComputeInvDeviceZToWorldZTransform(view.viewToClipNoJitter);
+    inputs.jitter = Vec2(0.25f, -0.5f);
+    inputs.frameIndex = 13;
+    inputs.historyRejectionBoost = 0.5f;
+    inputs.plan = &plan;
+    inputs.model = &model;
+    inputs.bokeh = &bokeh;
+    render::DepthOfFieldRecombineConstants constants =
+        render::ComputeDepthOfFieldRecombineConstants(inputs);
+    CHECK(constants.recombineRect.x == 5 && constants.recombineRect.y == 3 &&
+          constants.recombineRect.z == 107 && constants.recombineRect.w == 75);
+    // 올림한 half 층도 픽셀 둘이 texel 하나다.
+    CHECK(Near(constants.recombineMapping.x, 0.5) && Near(constants.recombineMapping.y, 0.5));
+    // temporal이 아닌 계획은 jitter를 쓰지 않는다.
+    CHECK(constants.recombineMapping.z == 0.0f && constants.recombineMapping.w == 0.0f);
+    CHECK(constants.recombineLayer.x == 54.0f && constants.recombineLayer.y == 38.0f &&
+          constants.recombineLayer.z == 5.0f && Near(constants.recombineLayer.w, 0.5));
+    CHECK(Near(constants.recombineCoc.x,
+               render::MaxDepthOfFieldRecombineRadius * plan.EncodedToGather()));
+    CHECK(constants.recombineCoc.z == 2.0f && constants.recombineCoc.w == 0.5f);
+    CHECK(Near(constants.recombineFocus.x, model.infinityRadius * plan.gatherBasis));
+    CHECK(Near(constants.recombineFocus.y, model.minForegroundRadius * plan.gatherBasis));
+    CHECK(Near(constants.recombineFocus.z, model.maxBackgroundRadius * plan.gatherBasis));
+    CHECK(constants.recombineFocus.w == model.focusDistance);
+    plan.temporal = true;
+    constants = render::ComputeDepthOfFieldRecombineConstants(inputs);
+    CHECK(Near(constants.recombineMapping.z, -0.125) && Near(constants.recombineMapping.w, 0.25));
+
+    // 얹을 것이 없는 계획은 pass를 넣지 않는다.
+    CHECK(render::DepthOfFieldRecombines(plan));
+    plan.recombineQuality = 0;
+    CHECK(render::DepthOfFieldRecombines(plan));
+    plan.gatherForeground = false;
+    CHECK(render::DepthOfFieldRecombines(plan));
+    plan.gatherBackground = false;
+    CHECK(!render::DepthOfFieldRecombines(plan));
+    plan.gatherForeground = true;
+    plan.enabled = false;
+    CHECK(!render::DepthOfFieldRecombines(plan));
+}
+
+// 머티리얼 노드 DepthOfFieldFunction이 읽는 View 상수다. 초점 값은 DOF를 꺼도 있고 흐림 반경은
+// 0이 된다.
+TEST(Renderer_PostDepthOfFieldViewConstants) {
+    render::ViewDesc desc = ShallowView();
+    render::PostDepthOfFieldSettings& lens = desc.post.depthOfField;
+    lens.focalRegion = 30.0f;
+    lens.nearTransitionRegion = 40.0f;
+    lens.farTransitionRegion = 0.0f;
+    lens.depthBlurAmount = 2.0f;
+    lens.depthBlurRadius = 4.0f;
+    const render::RenderView view = MakeView(desc);
+    // 무한 배경 반경은 얇은 렌즈 모델의 half 해상도 값과 같다.
+    const double infinity = render::MakeDepthOfFieldCocModel(view).infinityRadius * 960.0;
+    const render::CircleDepthOfField circle = render::MakeCircleDepthOfField(view);
+    CHECK(circle.radius > 0.0f && Near(circle.radius, infinity));
+    CHECK(circle.blurExponent == 1.0f / 200000.0f);
+    CHECK(Near(circle.blurRadius, 4.0));
+    render::ViewConstants constants;
+    render::FillViewConstants(view, view, 0, constants);
+    CHECK(constants.depthOfFieldFocalDistance == 200.0f);
+    CHECK(constants.depthOfFieldFocalRegion == 30.0f);
+    CHECK(constants.depthOfFieldNearTransition == 40.0f);
+    CHECK(constants.indirectLightingColorScale.w == render::MinDepthOfFieldTransition);
+    CHECK(constants.precomputedIndirectLightingColorScale.w == circle.radius);
+    CHECK(constants.precomputedIndirectSpecularColorScale.w == circle.blurExponent);
+    CHECK(constants.lightGridZParams.w == circle.blurRadius);
+
+    void (*const disabled[])(render::ViewDesc&) = {
+        [](render::ViewDesc& d) noexcept { d.depthOfField = false; },
+        [](render::ViewDesc& d) noexcept { d.depthOfFieldSettings.quality = 0; },
+        [](render::ViewDesc& d) noexcept { d.post.depthOfField.enabled = false; }};
+    for (const auto disable : disabled) {
+        render::ViewDesc off = desc;
+        disable(off);
+        const render::RenderView offView = MakeView(off);
+        CHECK(render::MakeCircleDepthOfField(offView).radius == 0.0f);
+        render::FillViewConstants(offView, offView, 0, constants);
+        CHECK(constants.depthOfFieldFocalDistance == 200.0f);
+        CHECK(constants.precomputedIndirectLightingColorScale.w == 0.0f);
+        CHECK(constants.precomputedIndirectSpecularColorScale.w == 1.0f);
+        CHECK(constants.lightGridZParams.w == 0.0f);
+    }
+
+    // 초점 거리가 0이면 원 값이 없다.
+    render::ViewDesc unfocused = desc;
+    unfocused.post.depthOfField.focalDistance = 0.0f;
+    CHECK(render::MakeCircleDepthOfField(MakeView(unfocused)).radius == 0.0f);
+
+    desc.translucencyAutoBeforeDepthOfField = NumericLimits<float>::Max() * 2.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc.translucencyAutoBeforeDepthOfField = -1.0f;
+    CHECK(render::ValidateViewDesc(desc) == nullptr);
 }
 
 // 설정·렌즈 값의 범위 검사다.

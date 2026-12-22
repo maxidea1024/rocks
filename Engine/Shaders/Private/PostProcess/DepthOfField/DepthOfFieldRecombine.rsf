@@ -1,0 +1,335 @@
+// 전체 해상도 장면 색에 흐린 층을 얹어 새 장면 색을 만드는 CS다(엔진 셰이더 타입 DepthOfFieldRecombineCompute —
+// Docs/Design/Renderer 51.5.9절 PP2d, UE DOFRecombine.usf). 초점 가까운 픽셀은 전체 해상도에서 직접 모아 half 층보다
+// 선명하게 둔다. CoC는 gather 픽셀, 음수가 전경이다. 퍼뮤테이션:
+//   DEPTH_OF_FIELD_RECOMBINE_QUALITY: 0 전체 해상도 모으기 없음, 1 표본 쌍 12개, 2 표본 쌍 16개
+//   DEPTH_OF_FIELD_RECOMBINE_FOREGROUND·BACKGROUND: 그 층이 있는가
+//   DEPTH_OF_FIELD_RECOMBINE_BOKEH: 1이면 조리개 모양이 원이 아니다(PixelToCoc LUT)
+//   DEPTH_OF_FIELD_ALPHA: 1이면 층 알파가 다른 텍스처이고 장면 색의 알파(투과)도 합친다
+// 색은 품질 > 0이고 알파 view가 아니면 setup의 전체 해상도 결과(원점 (0, 0), 알파 = encoded CoC), 아니면 장면 색이다.
+// root 상수는 DepthOfFieldRecombineRoot(C++ DepthOfFieldRecombineConstants)다. CPU 짝은 Sandbox
+// DepthOfFieldRecombineReference다 — 식을 바꾸면 둘 다 바꾼다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldRecombineParameters.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldRecombineConstants.rsh"
+#include "/Engine/Private/Math/LowDiscrepancy.rsh"
+#include "/Engine/Private/Math/SampleWarping.rsh"
+#include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldCommon.rsh"
+
+#define DOF_RECOMBINE_GATHERS (DEPTH_OF_FIELD_RECOMBINE_QUALITY > 0)
+#define DOF_RECOMBINE_COC_IN_ALPHA (DOF_RECOMBINE_GATHERS && !DEPTH_OF_FIELD_ALPHA)
+
+// 품질마다 표본 쌍 수다.
+static const uint RecombinePairCount = DEPTH_OF_FIELD_RECOMBINE_QUALITY == 1 ? 12u : 16u;
+// 이보다 전경이 덮으면(투과가 작으면) 그 아래를 모으지 않는다.
+static const float RecombineMinForegroundTransmittance = 0.01;
+// 묶음의 흐림이 이보다 작으면 모으지 않는다.
+static const float RecombineMinGatherCoc = 0.125;
+// 배경 층이 비었다고 보는 층 알파다.
+static const float RecombineEmptyValidity = 0.001;
+// LUT 중심에서 가장자리까지의 texel 수다.
+static const float RecombineLutReach = float(DepthOfFieldBokehLutSide / 2 - 1);
+
+struct RecombineSample {
+    // 알파는 불투명도다.
+    float4 color;
+    float coc;
+    // 이 표본의 흐림 원이 중심 픽셀을 덮는 정도다.
+    float intersection;
+};
+
+struct RecombineGather {
+    float4 color;
+    float colorWeight;
+    float opacity;
+    float opacityWeight;
+};
+
+groupshared uint RecombineTileCoc;
+
+float RecombineSafeRcp(float value) {
+    return value > 0.0 ? 1.0 / value : 0.0;
+}
+
+// 이 흐림보다 큰 배경은 half 층이 맡는다. 1이면 전체 해상도, 0이면 half 층이다.
+float RecombineOpacity(float coc) {
+    return saturate(DepthOfFieldRecombineRoot.recombineCoc.x - coc);
+}
+
+// 전경 흐림이 있어 half 전경 층에 넘길 정도다.
+float RecombineForeground(float coc) {
+    return saturate(-1.0 - 8.0 * coc) * saturate(DepthOfFieldRecombineRoot.recombineCoc.x + coc);
+}
+
+// 사각형 안 자리(범위 밖은 자른다)의 색과 CoC다.
+RecombineSample RecombineFetch(float2 position) {
+    const int4 rect = DepthOfFieldRecombineRoot.recombineRect;
+    const int2 pixel = clamp(int2(floor(position)), int2(0, 0), rect.zw - 1);
+    RecombineSample result;
+#if DOF_RECOMBINE_COC_IN_ALPHA
+    result.color = dofRecombineColor.Load(int3(pixel, 0));
+    result.coc = result.color.a * DepthOfFieldRecombineRoot.recombineCoc.y;
+#else
+    result.color = dofRecombineColor.Load(int3(rect.xy + pixel, 0));
+    result.coc = DepthOfFieldCocFromDeviceZ(dofRecombineDepth.Load(int3(rect.xy + pixel, 0)),
+                                            DepthOfFieldRecombineRoot.recombineFocus,
+                                            DepthOfFieldRecombineRoot.recombineBlur);
+#endif
+    result.color.a = 1.0 - result.color.a;
+    result.intersection = 1.0;
+    return result;
+}
+
+// 더하는 색(1 − 투과가 곱해져 있다)의 투과를 limit까지 줄이고 색을 그만큼 늘린다.
+void RecombineLimitTransmittance(inout float4 color, inout float transmittance, float limit) {
+    if (transmittance < 1.0) {
+        const float reduced = min(transmittance, limit);
+        color *= (1.0 - reduced) / (1.0 - transmittance);
+        transmittance = reduced;
+    }
+}
+
+#if DOF_RECOMBINE_GATHERS
+
+// 중심에서 offset(전체 해상도 픽셀, 렌즈 squeeze 앞)만큼 떨어진 자리까지의 거리(CoC)다.
+float RecombineDistance(float2 offset) {
+    const float divisor = DepthOfFieldRecombineRoot.recombineCoc.z;
+#if DEPTH_OF_FIELD_RECOMBINE_BOKEH
+    // LUT 밖은 방향이 같은 안쪽 값을 늘린다(거리는 offset에 비례한다). LUT는 divisor 2 기준이다.
+    const float2 lookup = offset * float2(DepthOfFieldRecombineRoot.recombineLayer.w, 1.0);
+    const float scale = max(max(abs(lookup.x), abs(lookup.y)) / RecombineLutReach, 1.0);
+    const int2 texel = int2(floor(lookup / scale + (float(DepthOfFieldBokehLutSide / 2) + 0.5)));
+    return dofRecombineBokehLut.Load(int3(texel, 0)).x * scale * (2.0 / divisor);
+#else
+    return length(offset) / divisor;
+#endif
+}
+
+float RecombineIntersection(float coc, float reach) {
+    const float divisor = DepthOfFieldRecombineRoot.recombineCoc.z;
+    const float covered = saturate((max(abs(coc), 0.5 / divisor) - reach) * (2.0 * divisor) + 0.5);
+    return covered * covered * (3.0 - 2.0 * covered);
+}
+
+// 표본 하나의 빛이 흐림 원 넓이에 퍼진 몫이다(반경은 전체 해상도 픽셀의 반보다 작지 않다).
+float RecombineWeight(float coc) {
+    const float smallest = 0.5 / DepthOfFieldRecombineRoot.recombineCoc.z;
+    return 1.0 / (4.0 * Pi * max(coc * coc, smallest * smallest));
+}
+
+void RecombineAccumulate(inout RecombineGather gathered, RecombineSample value, float weight, float considered) {
+    const float colorWeight = value.intersection * weight * considered;
+    gathered.color += value.color * colorWeight;
+    gathered.colorWeight += colorWeight;
+    gathered.opacity += value.intersection * RecombineOpacity(value.coc);
+    gathered.opacityWeight += value.intersection;
+}
+
+RecombineSample RecombineFetchOffset(float2 center, float2 offset, float reach) {
+    RecombineSample result = RecombineFetch(center + offset);
+#if !DEPTH_OF_FIELD_RECOMBINE_FOREGROUND
+    result.coc = max(result.coc, 0.0);
+#endif
+    result.intersection = RecombineIntersection(result.coc, reach);
+    return result;
+}
+
+// 중심을 사이에 둔 표본 둘을 더한다. 먼 표본은 가까운 표본에 가렸던 자리라 가까운 쪽의 덮음과 가중을 쓴다.
+void RecombineAccumulatePair(inout RecombineGather gathered, float2 center, float2 kernelOffset) {
+#if DEPTH_OF_FIELD_RECOMBINE_BOKEH
+    const float2 offset = kernelOffset;
+#else
+    // 거리를 픽셀 가운데에서 잰다.
+    const float2 offset = sign(kernelOffset) * floor(abs(kernelOffset) + 0.5);
+#endif
+    const float2 screen = offset * float2(DepthOfFieldRecombineRoot.recombineLayer.w, 1.0);
+    RecombineSample first = RecombineFetchOffset(center, screen, RecombineDistance(offset));
+    RecombineSample second = RecombineFetchOffset(center, -screen, RecombineDistance(-offset));
+    float firstWeight = RecombineWeight(first.coc);
+    float secondWeight = RecombineWeight(second.coc);
+    if (second.coc > first.coc) {
+        second.intersection = first.intersection;
+        secondWeight = firstWeight;
+    } else if (first.coc > second.coc) {
+        first.intersection = second.intersection;
+        firstWeight = secondWeight;
+    }
+
+    const float largest = DepthOfFieldRecombineRoot.recombineCoc.x;
+    RecombineAccumulate(gathered, first, firstWeight, saturate(largest - abs(first.coc)));
+    RecombineAccumulate(gathered, second, secondWeight, saturate(largest - abs(second.coc)));
+}
+
+// 전체 해상도 표본은 jitter를 타므로 시간 안정된 half 약한 흐림 층의 범위로 누른다.
+void RecombineClamp(inout RecombineGather gathered, float2 layerPosition, float centerCoc) {
+    const float2 layerSize = DepthOfFieldRecombineRoot.recombineLayer.xy;
+    float4 lowest = 0.0;
+    float4 highest = 0.0;
+    [unroll] for (uint corner = 0; corner < 4; ++corner) {
+        const float2 position = layerPosition + float2(DepthOfFieldSquare(corner)) - 0.5;
+        const int2 texel = int2(clamp(floor(position), 0.0, layerSize - 1.0));
+        const float4 stable = dofRecombineSlight.Load(int3(texel, 0));
+        lowest = corner == 0 ? stable : min(lowest, stable);
+        highest = corner == 0 ? stable : max(highest, stable);
+    }
+
+    // 초점 가까이에서 이웃 범위가 좁아 잡음이 지워지지 않게 조금 넓힌다.
+    const float4 slack =
+        lowest * (DepthOfFieldRecombineRoot.recombineCoc.w * (1.0 - saturate(centerCoc * centerCoc / 64.0)));
+    highest += slack;
+    lowest -= slack;
+    lowest.a = saturate(lowest.a);
+    highest.a = saturate(highest.a);
+    const float amount = saturate(centerCoc * centerCoc * 4.0);
+    const float3 color =
+        clamp(gathered.color.rgb, lowest.rgb * gathered.colorWeight, highest.rgb * gathered.colorWeight);
+    gathered.color.rgb = lerp(gathered.color.rgb, color, amount);
+    const float opacity =
+        clamp(gathered.opacity, lowest.a * gathered.opacityWeight, highest.a * gathered.opacityWeight);
+    gathered.opacity = lerp(gathered.opacity, opacity, amount);
+}
+
+// 픽셀 하나가 보는 가장 큰 약한 흐림이다: 자기 자신과 대각선으로 가장 먼 표본 넷이다.
+float RecombineLargestSlightCoc(float2 center, float centerCoc) {
+    const float largest = DepthOfFieldRecombineRoot.recombineCoc.x;
+    const float reach = largest * DepthOfFieldRecombineRoot.recombineCoc.z;
+    float result = abs(centerCoc) < largest ? abs(centerCoc) : 0.0;
+    [unroll] for (uint corner = 0; corner < 4; ++corner) {
+        const float2 side = float2(DepthOfFieldSquare(corner)) * 2.0 - 1.0;
+        const float coc = abs(RecombineFetch(center + side * reach).coc);
+        result = max(result, coc < largest ? coc : 0.0);
+    }
+
+    return result;
+}
+
+#endif // DOF_RECOMBINE_GATHERS
+
+[numthreads(8, 8, 1)]
+void DepthOfFieldRecombineCompute(uint3 id : SV_DispatchThreadID, uint threadIndex : SV_GroupIndex) {
+    const int4 rect = DepthOfFieldRecombineRoot.recombineRect;
+    const float2 center = float2(id.xy) + 0.5;
+    const float2 layerSize = DepthOfFieldRecombineRoot.recombineLayer.xy;
+    // 층 자리(gather 픽셀)와 bilinear로 읽을 UV다.
+    const float2 layerPosition = min(
+        center * DepthOfFieldRecombineRoot.recombineMapping.xy + DepthOfFieldRecombineRoot.recombineMapping.zw,
+        layerSize - 0.5);
+    const float2 layerUv = layerPosition / layerSize;
+    const RecombineSample middle = RecombineFetch(center);
+
+    float4 foreground = 0.0;
+    float foregroundTransmittance = 1.0;
+#if DEPTH_OF_FIELD_RECOMBINE_FOREGROUND
+    foreground = dofRecombineForeground.SampleLevel(dofRecombineForegroundSampler, layerUv, 0.0);
+#if DEPTH_OF_FIELD_ALPHA
+    foregroundTransmittance =
+        1.0 - dofRecombineForegroundAlpha.SampleLevel(dofRecombineForegroundAlphaSampler, layerUv, 0.0).x;
+#else
+    foregroundTransmittance = 1.0 - foreground.a;
+#endif
+#endif
+
+#if DOF_RECOMBINE_GATHERS
+    // 묶음에서 가장 큰 약한 흐림을 모은다(0 이상 float는 bit 순서가 크기 순서다). 사각형 밖 스레드도 같이 센다.
+    if (threadIndex == 0u) {
+        RecombineTileCoc = 0u;
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    InterlockedMax(RecombineTileCoc, asuint(RecombineLargestSlightCoc(center, middle.coc)));
+    GroupMemoryBarrierWithGroupSync();
+    const float tileCoc = asfloat(RecombineTileCoc);
+#endif
+
+    if (all(int2(id.xy) < rect.zw)) {
+        // 배경 위에 얹을 초점 가까운 색과 그 불투명도다.
+        float4 focused = middle.color;
+#if DOF_RECOMBINE_GATHERS
+        float opacity = saturate(2.0 - 4.0 * abs(middle.coc));
+        [branch] if (tileCoc > RecombineMinGatherCoc &&
+                     foregroundTransmittance >= RecombineMinForegroundTransmittance) {
+            const float reach = tileCoc * DepthOfFieldRecombineRoot.recombineCoc.z;
+            const float radius = ceil(reach) + 0.5;
+            const uint pairs = min(RecombinePairCount, uint(reach * reach * (0.5 * Pi)));
+            const uint2 random = HashPcg3D16(int3(int2(id.xy), int(DepthOfFieldRecombineRoot.recombineLayer.z))).xy;
+            RecombineGather gathered;
+            gathered.color = 0.0;
+            gathered.colorWeight = 0.0;
+            gathered.opacity = 0.0;
+            gathered.opacityWeight = 0.0;
+            RecombineAccumulate(gathered, middle, RecombineWeight(middle.coc), 1.0);
+            [loop] for (uint pairIndex = 0; pairIndex < pairs; ++pairIndex) {
+                const float2 unit =
+                    ConcentricSquareToDiskApprox(Hammersley16(pairIndex, RecombinePairCount, random));
+                RecombineAccumulatePair(gathered, center, unit * radius);
+            }
+
+            RecombineClamp(gathered, layerPosition, middle.coc);
+            opacity = gathered.colorWeight > 0.0
+                          ? saturate(gathered.opacity * RecombineSafeRcp(gathered.opacityWeight))
+                          : 0.0;
+            focused = gathered.color * RecombineSafeRcp(gathered.colorWeight);
+        }
+#else
+        float opacity = RecombineOpacity(middle.coc);
+#endif
+
+        float4 background = 0.0;
+        float validity = 0.0;
+#if DEPTH_OF_FIELD_RECOMBINE_BACKGROUND
+        background = dofRecombineBackground.SampleLevel(dofRecombineBackgroundSampler, layerUv, 0.0);
+#if DEPTH_OF_FIELD_ALPHA
+        validity = dofRecombineBackgroundAlpha.SampleLevel(dofRecombineBackgroundAlphaSampler, layerUv, 0.0).x;
+#else
+        validity = background.a;
+#endif
+        background *= RecombineSafeRcp(validity);
+#endif
+
+#if DOF_RECOMBINE_GATHERS
+        // 전경 뒤에 가려진 자리를 채운다. 배경 층이 비었으면 채운 색만 남긴다.
+        float4 holes = 0.0;
+        float holesTransmittance = 1.0;
+#if DEPTH_OF_FIELD_RECOMBINE_FOREGROUND
+        holes = dofRecombineHoles.SampleLevel(dofRecombineHolesSampler, layerUv, 0.0);
+#if DEPTH_OF_FIELD_ALPHA
+        holesTransmittance = dofRecombineHolesAlpha.SampleLevel(dofRecombineHolesAlphaSampler, layerUv, 0.0).x;
+#else
+        holesTransmittance = holes.a;
+#endif
+#endif
+        if (validity <= RecombineEmptyValidity) {
+            if (holesTransmittance < 1.0) {
+                RecombineLimitTransmittance(holes, holesTransmittance,
+                                            min(1.0 - RecombineForeground(middle.coc), validity));
+            } else {
+                opacity = 1.0;
+            }
+        }
+
+        background = background * holesTransmittance + holes;
+#else
+        if (validity <= RecombineEmptyValidity) {
+            opacity = 1.0;
+        }
+
+#if DEPTH_OF_FIELD_RECOMBINE_FOREGROUND
+        // 크게 흐린 가까운 물체 안쪽은 전경 층만 보인다(뒤 배경이 새지 않는다).
+        if (validity != 1.0) {
+            RecombineLimitTransmittance(foreground, foregroundTransmittance,
+                                        saturate(DepthOfFieldRecombineRoot.recombineCoc.x + middle.coc));
+        }
+#endif
+#endif
+
+        float4 result = background * (1.0 - opacity) + focused * opacity;
+        result = result * foregroundTransmittance + foreground;
+#if DEPTH_OF_FIELD_ALPHA
+        // 불투명도를 투과로 되돌리고, 끝 값에 아주 가까운 것은 끝 값으로 둔다.
+        const float transmittance = 1.0 - result.a;
+        result.a = transmittance < 0.005 ? 0.0 : (transmittance > 0.995 ? 1.0 : transmittance);
+#else
+        result.a = 0.0;
+#endif
+        dofRecombineTarget[rect.xy + int2(id.xy)] = result;
+    }
+}

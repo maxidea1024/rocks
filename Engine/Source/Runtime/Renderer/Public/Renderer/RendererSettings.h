@@ -148,6 +148,10 @@
 // - render.translucency.separate(실행 중 변경, 0·1, 기본 1): AfterDOF·AfterMotionBlur 반투명을 분리
 //   버퍼에 그려 굴절 뒤·TAA 뒤에 합성한다(28.4.2절 RS5c3 — UE r.SeparateTranslucency). 0이면 모든
 //   반투명을 한 묶음으로 장면색에 그린다. 호스트가 ViewDesc::translucencySeparate에 준다.
+// - render.translucency.auto_before_depth_of_field(실행 중 변경, 기본 0.5): DOF view에서 초점
+//   거리 ÷ (1 − 값)보다 먼 AfterDOF 반투명을 DOF 앞에 그려 배경과 함께 흐린다. 음수는 끔(51.5.9절
+//   PP2d — UE r.Translucency.AutoBeforeDOF). 호스트가
+//   ViewDesc::translucencyAutoBeforeDepthOfField에 준다.
 // - render.max_anisotropy(실행 중 변경, 1–16, 기본 4): 샘플러 maxAnisotropy 0(쿠킹 텍스처의
 //   "전역 값"·머티리얼 공유 샘플러)이 쓰는 장치 기본 이방성이다(33장 — UE r.MaxAnisotropy).
 //   호스트가 게임 lane에서 읽어 RendererLaneScenes::SetMaxAnisotropy에 주고(렌더 lane은 설정을
@@ -344,6 +348,10 @@ ROCKS_RENDERER_API bool TranslucencyStandardSeparatedSetting() noexcept;
 // 설정 render.translucency.separate(0·1, 기본 1 — 28.4.2절 RS5c3) 값이다(등록 전이면 기본값).
 // 호스트가 ViewDesc::translucencySeparate에 준다.
 ROCKS_RENDERER_API bool TranslucencySeparateSetting() noexcept;
+
+// 설정 render.translucency.auto_before_depth_of_field(기본 0.5 — 51.5.9절 PP2d) 값이다(등록 전이면
+// 기본값). 호스트가 ViewDesc::translucencyAutoBeforeDepthOfField에 준다.
+ROCKS_RENDERER_API float TranslucencyAutoBeforeDepthOfFieldSetting() noexcept;
 
 // 설정 render.subsurface.profile.sampling_channel 값이다(등록 전이면 기본값 — MFP 최대 채널).
 // 호스트가 Renderer::SetSubsurfaceSamplingChannel에 준다.

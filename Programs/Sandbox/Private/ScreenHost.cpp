@@ -859,6 +859,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.translucencyStandardSeparated = render::TranslucencyStandardSeparatedSetting();
     // AfterDOF·AfterMotionBlur 분리 반투명은 설정 render.translucency.separate다(28.4.2절 RS5c3).
     out.translucencySeparate = render::TranslucencySeparateSetting();
+    out.translucencyAutoBeforeDepthOfField = render::TranslucencyAutoBeforeDepthOfFieldSetting();
     host.ApplyPostProcessVolumes(world, out);
     return 1;
 }

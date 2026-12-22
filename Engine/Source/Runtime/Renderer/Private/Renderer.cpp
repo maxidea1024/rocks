@@ -18,6 +18,7 @@
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Shared/AlphaHoldoutDefinitions.h>
+#include <Shared/ViewFlagDefinitions.h>
 
 namespace rocks::render {
 
@@ -29,6 +30,9 @@ static_assert(ViewFlagPropagateAlpha == VIEW_FLAG_PROPAGATE_ALPHA);
 static_assert(ViewFlagSkyAtmosphereHoldout == VIEW_FLAG_SKY_ATMOSPHERE_HOLDOUT);
 static_assert(ViewFlagVolumetricCloudHoldout == VIEW_FLAG_VOLUMETRIC_CLOUD_HOLDOUT);
 static_assert(ViewFlagHeightFogHoldout == VIEW_FLAG_HEIGHT_FOG_HOLDOUT);
+// view 종류 bit(HLSL Shared/ViewFlagDefinitions.h — 51.5.9절 PP2d)도 같다.
+static_assert(ViewFlagDeferred == VIEW_FLAG_DEFERRED);
+static_assert(ViewFlagMirrored == VIEW_FLAG_MIRRORED);
 
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
@@ -1654,9 +1658,10 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.constants.forwardLightCounts = {result.lightGrid.directionalCount,
                                            result.lightGrid.localCount, gridLayout.pixelSize, 0u};
     result.constants.lightGridSize = {gridLayout.sizeX, gridLayout.sizeY, gridLayout.sizeZ, 0u};
-    result.constants.lightGridZParams = {static_cast<float>(gridLayout.zParams.b),
-                                         static_cast<float>(gridLayout.zParams.o),
-                                         static_cast<float>(gridLayout.zParams.s), 0.0f};
+    // w는 FillViewConstants가 채운 거리 흐림 반경이라 그대로 둔다(51.5.9절 PP2d).
+    result.constants.lightGridZParams = {
+        static_cast<float>(gridLayout.zParams.b), static_cast<float>(gridLayout.zParams.o),
+        static_cast<float>(gridLayout.zParams.s), result.constants.lightGridZParams.w};
     // 반사 capture 상수(30.3절 RS7b3): capture view 마커(AddReflectionCaptureViews가 1로), capture
     // 수, 데이터 시작, cube 최대 mip(log₂N)이다.
     result.constants.reflectionCaptureParameters = {

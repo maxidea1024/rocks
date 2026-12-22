@@ -79,6 +79,23 @@ struct DepthOfFieldCocModel {
 // FPhysicalCocModel::Compile과 SceneView.cpp의 DepthBlur 보정). 원근 view만 뜻이 있다.
 ROCKS_RENDERER_API DepthOfFieldCocModel MakeDepthOfFieldCocModel(const RenderView& view) noexcept;
 
+// 머티리얼 노드 DepthOfFieldFunction의 전이 거리 최솟값(cm)이다(UE SceneRendering.cpp 0.01).
+inline constexpr float MinDepthOfFieldTransition = 0.01f;
+
+// 머티리얼 노드 DepthOfFieldFunction이 쓰는 단순 원형 렌즈 값이다(51.5.9절 PP2d — UE
+// CircleDofHalfCoc). 위 렌즈 모델과 달리 조리개 squeeze·화면 비율을 보지 않고 half 해상도 픽셀이다.
+struct CircleDepthOfField {
+    // 무한 배경의 흐림 반경이다. 셰이더가 (z − 초점) ÷ z를 곱한다.
+    float radius = 0.0f;
+    // 1 ÷ 거리 흐림 절반 거리(cm)와 거리 흐림 최대 반경이다.
+    float blurExponent = 1.0f;
+    float blurRadius = 0.0f;
+};
+
+// view의 렌즈로 위 값을 만든다. DOF를 끈 view(표시 끔·품질 0·설정 끔·초점 거리 0)와 뜻이 없는
+// 렌즈(조리개 0, 초점 거리 = 초점 길이)는 기본값이라 반경이 0이다.
+ROCKS_RENDERER_API CircleDepthOfField MakeCircleDepthOfField(const RenderView& view) noexcept;
+
 // view 깊이(cm)의 CoC 반경 × basis다(UE DepthToResCocRadius).
 //   DepthOfFieldCocRadius(model, model.focusDistance, 960.0f) == 0 (거리 흐림이 없을 때)
 ROCKS_RENDERER_API float DepthOfFieldCocRadius(const DepthOfFieldCocModel& model, float depth,

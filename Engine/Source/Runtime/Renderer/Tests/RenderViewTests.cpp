@@ -508,18 +508,17 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
     CHECK(constants.viewFlags == 0u);
-    // Deferred 표지(34.2절 RS10f — 반투명 머티리얼 contact shadow)도 Deferred view만 1이다.
-    CHECK(constants.deferredShading == 0u);
+    // Deferred bit(34.2절 RS10f — 반투명 머티리얼 contact shadow)도 Deferred view만 켠다.
+    CHECK((constants.viewFlags & render::ViewFlagDeferred) == 0u);
     desc.renderPath = render::RenderPath::Deferred;
     CHECK(render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
-    CHECK(constants.viewFlags ==
-          (render::SubsurfaceViewDualSpecular | render::SubsurfaceViewScattering));
-    CHECK(constants.deferredShading == 1u);
+    CHECK(constants.viewFlags == (render::SubsurfaceViewDualSpecular |
+                                  render::SubsurfaceViewScattering | render::ViewFlagDeferred));
     desc.subsurfaceEnable = false;
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
-    CHECK(constants.viewFlags == render::SubsurfaceViewDualSpecular);
+    CHECK(constants.viewFlags == (render::SubsurfaceViewDualSpecular | render::ViewFlagDeferred));
     desc.subsurfaceEnable = true;
     desc.subsurfaceScale = 0.0f;
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);

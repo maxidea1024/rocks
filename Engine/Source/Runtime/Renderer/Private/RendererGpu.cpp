@@ -35,6 +35,7 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/MsaaResolve.h>
+#include <Renderer/PostDepthOfField.h>
 #include <Renderer/PostLocalExposure.h>
 #include <Renderer/PostVisualizeHdr.h>
 #include <Renderer/RectLightLtc.h>
@@ -112,6 +113,7 @@ TraceScopeName TranslucentModulatePassName("Renderer.TranslucentModulate");
 TraceScopeName TranslucentAfterDofPassName("Renderer.TranslucentAfterDOF");
 TraceScopeName TranslucentAfterDofModulatePassName("Renderer.TranslucentAfterDOFModulate");
 TraceScopeName TranslucentAfterMotionBlurPassName("Renderer.TranslucentAfterMotionBlur");
+TraceScopeName TranslucencyResolvePassName("Renderer.TranslucencyResolve");
 TraceScopeName TranslucentHoldoutPassName("Renderer.TranslucentHoldout");
 // 분리 반투명 버퍼 clear 값이다(28.4.1·28.4.2절 — 색 α는 배경 가시도, 투과는 흰색).
 constexpr graphics::ClearColor SeparatedTranslucencyColorClear{0.0f, 0.0f, 0.0f, 1.0f};
@@ -1330,6 +1332,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // DOF(51.5.9절 PP2d)다. 없으면 켠 view에서 Error 한 번이다.
+    DepthOfFieldShaders depthOfField;
+    if (auto opened = OpenDepthOfField(*allocator_, shaders, depthOfField);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // sky atmosphere(28.5절 RS5d2): 두 경로 모두 쓰는 엔진 타입이다.
     SkyAtmosphereShaders sky;
     if (auto opened = OpenSkyAtmosphere(*allocator_, shaders, slots, sky); !opened) {
@@ -1446,6 +1455,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     debugPrintMissingReported_ = false;
     exposureIlluminance_ = Move(exposureIlluminance);
     exposureIlluminanceMissingReported_ = false;
+    depthOfField_ = Move(depthOfField);
+    depthOfFieldMissingReported_ = false;
     sparseVolumeTextureShadersMissingReported_ = false;
     heterogeneousVolumeVoxelGridDebugMissingReported_ = false;
     heterogeneousVolumeHoldoutMissingReported_ = false;
@@ -1945,6 +1956,23 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestSsrHistory.Clear();
     scene.previousSsrHistory.Clear();
+    for (const DepthOfFieldHistoryEntry& entry : scene.latestDepthOfFieldHistory) {
+        for (const RenderHandle handle : {entry.color, entry.coc}) {
+            if (handle.IsNull()) {
+                continue;
+            }
+
+            if (auto pushed = retired.TryPushBack(handle); !pushed) {
+                Log::Error(LogRenderer,
+                           "Depth of field history handle {Index} could not be handed back for "
+                           "retire: {Error}",
+                           handle.slot.index, ErrorCodeName(pushed.Error()));
+            }
+        }
+    }
+
+    scene.latestDepthOfFieldHistory.Clear();
+    scene.previousDepthOfFieldHistory.Clear();
     for (const SubsurfaceHistoryEntry& entry : scene.latestSubsurfaceHistory) {
         if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
             Log::Error(LogRenderer,
@@ -2673,6 +2701,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     translucencyLightingVolumeDebug_ = TranslucencyLightingVolumeDebugShaders{};
     debugPrint_ = DebugPrintShaders{};
     exposureIlluminance_ = ExposureIlluminanceShaders{};
+    depthOfField_ = DepthOfFieldShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
     preintegratedGf_.Clear();
@@ -5374,8 +5403,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             retired.Size() + buffers.latestExposure.Size() + buffers.latestExposureReadback.Size() +
             buffers.latestTemporal.Size() + buffers.latestGtaoHistory.Size() +
             buffers.latestSsrHistory.Size() + buffers.latestSubsurfaceHistory.Size() +
-            2 * buffers.latestVolumetricFog.Size() + buffers.latestLightShaft.Size() +
-            3 * buffers.latestVolumetricCloud.Size() +
+            2 * buffers.latestDepthOfFieldHistory.Size() + 2 * buffers.latestVolumetricFog.Size() +
+            buffers.latestLightShaft.Size() + 3 * buffers.latestVolumetricCloud.Size() +
             2 * buffers.latestVolumetricCloudShadow.Size() +
             3 * TranslucencyLightingVolumeCascadeCount *
                 buffers.latestTranslucencyLightingVolume.Size() +
@@ -5550,6 +5579,33 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     buffers.latestSsrHistory.Clear();
+    // 직전 DOF 입력 TAA 결과(51.5.9절 PP2d)도 같은 규칙이다.
+    buffers.previousDepthOfFieldHistory.Clear();
+    for (const DepthOfFieldHistoryEntry& entry : buffers.latestDepthOfFieldHistory) {
+        const auto ready = [&](RenderHandle handle) noexcept {
+            auto state = handles.State(handle);
+            return state && state.Value() == RenderResourceState::Ready;
+        };
+        const bool usable = ready(entry.color) && (entry.coc.IsNull() || ready(entry.coc));
+        for (const RenderViewResult& view : frameViews) {
+            if (usable && view.view.id == entry.view && !view.historyReset) {
+                if (auto pushed = buffers.previousDepthOfFieldHistory.TryPushBack(entry); !pushed) {
+                    Log::Error(LogRenderer,
+                               "Depth of field history of view {Index} dropped (the list could "
+                               "not grow): {Error}",
+                               entry.view.slot.index, ErrorCodeName(pushed.Error()));
+                }
+            }
+        }
+
+        // 위에서 자리를 확보했다.
+        (void)retired.TryPushBack(entry.color);
+        if (!entry.coc.IsNull()) {
+            (void)retired.TryPushBack(entry.coc);
+        }
+    }
+
+    buffers.latestDepthOfFieldHistory.Clear();
     // 직전 Burley 품질 history(32.9.5절 RS9b4b2): 이번 프레임에도 있고 handle이 Ready인 view만.
     // UE처럼 historyReset에도 남긴다(OffScreen 판정이 막는다). extent는 import 때 본다.
     buffers.previousSubsurfaceHistory.Clear();
@@ -12525,13 +12581,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         Array<InstanceBatch> afterDofBatches(*allocator_);
         Array<InstanceBatch> afterDofModulateBatches(*allocator_);
         Array<InstanceBatch> afterMotionBlurBatches(*allocator_);
+        // 초점 뒤로 충분히 먼 AfterDOF 반투명은 DOF 앞에 그려 함께 흐린다(51.5.9절 PP2d — UE
+        // r.Translucency.AutoBeforeDOF).
+        const bool drawsDepthOfField = drawMaterials && DrawsDepthOfField(view);
+        const float depthOfFieldBoundary = TranslucencyDepthOfFieldBoundary(
+            drawsDepthOfField, view.view.post.depthOfField.focalDistance,
+            view.view.translucencyAutoBeforeDepthOfField);
+        const Vec3d viewForward = ViewForwardOf(view.view);
         if (translucentDraws) {
             for (const InstanceBatch& batch : view.translucentBatches.View()) {
                 const RenderMaterial* table = renderer_->Materials().Find(batch.material);
                 const TranslucencyBucket bucket =
                     table == nullptr
                         ? TranslucencyBucket::Standard
-                        : TranslucencyBucketOf(table->traits.translucencyPass, separateAllowed);
+                        : TranslucencyBucketOf(
+                              table->traits.translucencyPass, separateAllowed,
+                              static_cast<float>(Dot(batch.cameraToBounds, viewForward)),
+                              depthOfFieldBoundary);
                 Array<InstanceBatch>& target =
                     bucket == TranslucencyBucket::AfterDepthOfField ? afterDofBatches
                     : bucket == TranslucencyBucket::AfterMotionBlur ? afterMotionBlurBatches
@@ -13130,16 +13196,98 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // 분리 반투명 합성(28.4.2절 RS5c3 — UE DOF 자리 ComposeToNewSceneColor): 굴절 뒤, MSAA
-        // resolve 앞에서 새 장면 색에 합성한다(MSAA view는 표본별). 투과가 없으면 흰 대체를 묶는다
-        // (1표본은 화면 AO 흰 1×1, MSAA는 view 표본 수의 흰 1×1).
+        // MSAA 색 resolve(31.3절 13 — 휘도 가중, 한 번)다. 뒤 pass는 1표본 장면 색을 읽는다.
+        uint32 composeSamples = viewSamples;
+        const auto resolveSceneColor = [&]() noexcept -> Result<void> {
+            graphics::TextureDesc resolvedDesc;
+            resolvedDesc.width = depthDesc.width;
+            resolvedDesc.height = depthDesc.height;
+            resolvedDesc.format = RendererSceneColorFormat;
+            resolvedDesc.usage = graphics::TextureUsage::RenderTarget;
+            auto resolvedColor = graph.CreateTexture(resolvedDesc, "SceneColor");
+            if (!resolvedColor) {
+                return Result<void>::Failure(resolvedColor.Error());
+            }
+
+            MsaaResolveInputs resolve;
+            resolve.sampleCount = viewSamples;
+            resolve.viewRectMin = view.view.viewRectMin;
+            resolve.renderSize = view.view.renderSize;
+            resolve.colorSource = output.sceneColor;
+            resolve.colorTarget = resolvedColor.Value();
+            resolve.colorFormat = RendererSceneColorFormat;
+            resolve.colorClear = RendererSceneColorClear;
+            if (auto resolved =
+                    AddMsaaResolvePasses(graph, cache, *shaders_, msaaResolve_, resolve);
+                !resolved) {
+                return resolved;
+            }
+
+            output.sceneColorMsaa = output.sceneColor;
+            output.sceneColor = resolvedColor.Value();
+            composeSamples = 1;
+            return Result<void>::Success();
+        };
+
+        // DOF(51.5.9절 PP2d — UE PostProcessing.cpp DiaphragmDOF::AddPasses)는 1표본을 흐리므로
+        // MSAA view는 여기서 먼저 resolve한다. 뒤에 합성할 분리 반투명은 표본 평균으로
+        // 줄인다(합성이 선형이다).
+        if (drawsDepthOfField && !output.sceneColor.IsNull()) {
+            if (viewSamples > 1) {
+                if (auto resolved = resolveSceneColor(); !resolved) {
+                    return resolved;
+                }
+
+                for (GraphTexture* separated :
+                     {&afterDofColor, &afterDofTransmittance, &afterMotionBlurColor}) {
+                    if (separated->IsNull()) {
+                        continue;
+                    }
+
+                    graphics::TextureDesc averagedDesc = separatedDesc;
+                    averagedDesc.sampleCount = 1;
+                    auto averaged = graph.CreateTexture(averagedDesc, "TranslucencyResolved");
+                    if (!averaged) {
+                        return Result<void>::Failure(averaged.Error());
+                    }
+
+                    GraphColorTarget source;
+                    source.texture = *separated;
+                    source.load = GraphLoadAction::Load;
+                    source.resolveTarget = averaged.Value();
+                    GraphPassAccesses accesses(graph);
+                    accesses.ColorTarget(source);
+                    if (auto added = graph.AddPass(TranslucencyResolvePassName,
+                                                   GraphPassKind::Raster, GraphPassFlags::None,
+                                                   accesses, [](GraphPassContext&) noexcept {});
+                        !added) {
+                        return Result<void>::Failure(added.Error());
+                    }
+
+                    *separated = averaged.Value();
+                }
+            }
+
+            const IntVec2 bufferSize(static_cast<int32>(depthDesc.width),
+                                     static_cast<int32>(depthDesc.height));
+            if (auto added =
+                    AddViewDepthOfField(device, graph, cache, buffers, retired, view, output,
+                                        bufferSize, importedExposure, importedExposureHandle);
+                !added) {
+                return added;
+            }
+        }
+
+        // 분리 반투명 합성(28.4.2절 RS5c3 — UE DOF 자리 ComposeToNewSceneColor): 굴절·DOF 뒤, MSAA
+        // resolve 앞에서 새 장면 색에 합성한다(MSAA view는 표본별, DOF view는 이미 1표본이다).
+        // 투과가 없으면 흰 대체를 묶는다(1표본은 화면 AO 흰 1×1, MSAA는 view 표본 수의 흰 1×1).
         GraphTexture composeWhite{};
         const auto composeWhiteOf = [&]() noexcept -> Result<GraphTexture> {
             if (composeWhite.IsNull()) {
-                if (viewSamples == 1) {
+                if (composeSamples == 1) {
                     composeWhite = aoWhite;
                 } else {
-                    auto white = CreateTranslucencyWhiteTexture(graph, viewSamples);
+                    auto white = CreateTranslucencyWhiteTexture(graph, composeSamples);
                     if (!white) {
                         return white;
                     }
@@ -13165,7 +13313,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             compose.sceneColor = output.sceneColor;
             compose.translucentColor = color;
             compose.translucentTransmittance = transmittance;
-            compose.sampleCount = viewSamples;
+            compose.sampleCount = composeSamples;
             compose.bufferSize =
                 IntVec2(static_cast<int32>(depthDesc.width), static_cast<int32>(depthDesc.height));
             compose.viewRectMin = view.view.viewRectMin;
@@ -13201,35 +13349,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // MSAA view: 색 resolve(31.3절 13 — 휘도 가중, 한 번)다. 뒤(후처리)는 1표본 장면 색을
-        // 읽는다.
-        if (viewSamples > 1 && !output.sceneColor.IsNull()) {
-            graphics::TextureDesc resolvedDesc;
-            resolvedDesc.width = depthDesc.width;
-            resolvedDesc.height = depthDesc.height;
-            resolvedDesc.format = RendererSceneColorFormat;
-            resolvedDesc.usage = graphics::TextureUsage::RenderTarget;
-            auto resolvedColor = graph.CreateTexture(resolvedDesc, "SceneColor");
-            if (!resolvedColor) {
-                return Result<void>::Failure(resolvedColor.Error());
-            }
-
-            MsaaResolveInputs resolve;
-            resolve.sampleCount = viewSamples;
-            resolve.viewRectMin = view.view.viewRectMin;
-            resolve.renderSize = view.view.renderSize;
-            resolve.colorSource = output.sceneColor;
-            resolve.colorTarget = resolvedColor.Value();
-            resolve.colorFormat = RendererSceneColorFormat;
-            resolve.colorClear = RendererSceneColorClear;
-            if (auto resolved =
-                    AddMsaaResolvePasses(graph, cache, *shaders_, msaaResolve_, resolve);
-                !resolved) {
+        // DOF를 넣지 않은 MSAA view는 후처리 앞인 여기서 resolve한다.
+        if (composeSamples > 1 && !output.sceneColor.IsNull()) {
+            if (auto resolved = resolveSceneColor(); !resolved) {
                 return resolved;
             }
-
-            output.sceneColorMsaa = output.sceneColor;
-            output.sceneColor = resolvedColor.Value();
         }
 
         // 광선 축 bloom(40.5g절 LS1b — UE RenderLightShaftBloom: 투명 뒤, 후처리 앞)이다. 광원마다

@@ -32,6 +32,8 @@ ROCKS_SHADER_TYPE_NAME(DepthOfFieldScatterSelectComputeType, "DepthOfFieldScatte
 ROCKS_SHADER_TYPE_NAME(DepthOfFieldScatterPackComputeType, "DepthOfFieldScatterPackCompute");
 ROCKS_SHADER_TYPE_NAME(DepthOfFieldScatterVertexType, "DepthOfFieldScatterVertex");
 ROCKS_SHADER_TYPE_NAME(DepthOfFieldScatterPixelType, "DepthOfFieldScatterPixel");
+// 흐린 층을 전체 해상도 장면 색에 얹는 CS다.
+ROCKS_SHADER_TYPE_NAME(DepthOfFieldRecombineComputeType, "DepthOfFieldRecombineCompute");
 
 // 알파 view(색 rgba와 CoC가 다른 텍스처) 차원이다(Bool — setup은 출력 조합에 들어 있다).
 inline constexpr char DepthOfFieldAlphaDimension[] = "DEPTH_OF_FIELD_ALPHA";
@@ -145,6 +147,34 @@ inline constexpr uint32 DepthOfFieldScatterPermutationCount = 4;
 // 흩뿌리기 PS 퍼뮤테이션 번호다(차원 순서 SCATTER_BOKEH, SCATTER_OCCLUSION).
 constexpr uint32 DepthOfFieldScatterPermutation(bool bokeh, bool occlusion) noexcept {
     return (bokeh ? 1u : 0u) | (occlusion ? 2u : 0u);
+}
+
+// 합치기 차원이다: 품질(0 전체 해상도 모으기 없음, 1·2 표본 쌍 12·16개), 전경 층·배경 층이 있는가,
+// 조리개 모양이 원이 아닌가, 알파다.
+inline constexpr char DepthOfFieldRecombineQualityDimension[] = "DEPTH_OF_FIELD_RECOMBINE_QUALITY";
+inline constexpr char DepthOfFieldRecombineForegroundDimension[] =
+    "DEPTH_OF_FIELD_RECOMBINE_FOREGROUND";
+inline constexpr char DepthOfFieldRecombineBackgroundDimension[] =
+    "DEPTH_OF_FIELD_RECOMBINE_BACKGROUND";
+inline constexpr char DepthOfFieldRecombineBokehDimension[] = "DEPTH_OF_FIELD_RECOMBINE_BOKEH";
+inline constexpr uint32 DepthOfFieldRecombineQualityCount = 3;
+inline constexpr uint32 DepthOfFieldRecombinePermutationCount =
+    DepthOfFieldRecombineQualityCount * 16;
+
+// 합치기 퍼뮤테이션 번호다(차원 순서 QUALITY, FOREGROUND, BACKGROUND, BOKEH, ALPHA).
+constexpr uint32 DepthOfFieldRecombinePermutation(uint32 quality, bool foreground, bool background,
+                                                  bool bokeh, bool alpha) noexcept {
+    return quality + DepthOfFieldRecombineQualityCount * ((foreground ? 1u : 0u) |
+                                                          (background ? 2u : 0u) |
+                                                          (bokeh ? 4u : 0u) | (alpha ? 8u : 0u));
+}
+
+// 컴파일하는 합치기 퍼뮤테이션인가다(품질 0은 조리개 모양이 없고 층이 하나는 있다 — 서른여덟 개다).
+constexpr bool DepthOfFieldRecombinePermutationCompiled(uint32 permutation) noexcept {
+    const uint32 flags = permutation / DepthOfFieldRecombineQualityCount;
+    return permutation < DepthOfFieldRecombinePermutationCount &&
+           (permutation % DepthOfFieldRecombineQualityCount != 0 ||
+            ((flags & 3u) != 0 && (flags & 4u) == 0));
 }
 
 // 모든 DOF CS의 thread group 한 변이다.

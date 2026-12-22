@@ -33,6 +33,7 @@ void FillEditorViewSettings(render::ViewDesc& view) noexcept {
     // 분리 반투명이다(28.4.1절 RS5c2·28.4.2절 RS5c3).
     view.translucencyStandardSeparated = render::TranslucencyStandardSeparatedSetting();
     view.translucencySeparate = render::TranslucencySeparateSetting();
+    view.translucencyAutoBeforeDepthOfField = render::TranslucencyAutoBeforeDepthOfFieldSetting();
 }
 
 render::SceneFrameSettings EditorSceneFrameSettings() noexcept {

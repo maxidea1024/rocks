@@ -90,9 +90,13 @@ struct alignas(16) ViewConstants {
     float realTime = 0.0f;
     float prevRealTime = 0.0f;
     float deltaTime = 0.0f;
-    // 가까운 평면(cm — UE NearPlane)과 culling 부호(거울 view면 −1 — UE CullingSign)다.
+    // 가까운 평면(cm — UE NearPlane)이다.
     float nearPlane = 0.0f;
-    float cullingSign = 1.0f;
+    // 머티리얼 노드 DepthOfFieldFunction의 초점 거리(cm)다(Renderer 51.5.9절 PP2d — UE
+    // DepthOfFieldFocalDistance). 나머지 여섯 값은 depthOfFieldFocalRegion·
+    // depthOfFieldNearTransition과 간접광 배율 셋·lightGridZParams의 w다. GLES compute uniform
+    // 상한 때문에 View를 늘리지 않고 빈 칸을 쓴다.
+    float depthOfFieldFocalDistance = 0.0f;
     // 노출 전 배율과 그 역수다(RS6 노출 전에는 1).
     float preExposure = 1.0f;
     float oneOverPreExposure = 1.0f;
@@ -119,18 +123,22 @@ struct alignas(16) ViewConstants {
     // Shared/SubsurfaceProfileLayout.h SubsurfaceView*(Renderer 32.6.13절 RS9b2a — Deferred view는
     // SubsurfaceViewDualSpecular, profile 이중 반사 lobe — UE FORWARD_SHADING 0)이고, bit 4는
     // ViewFlagPrimitiveAlphaHoldout(primitive alpha holdout — 46.5절 HO2)이다. bit 8·16·32·64는
-    // ViewFlagPropagateAlpha와 환경 holdout ViewFlag*Holdout이다(46.6절 HO3).
+    // ViewFlagPropagateAlpha와 환경 holdout ViewFlag*Holdout이다(46.6절 HO3). bit 128·256은
+    // ViewFlagDeferred·ViewFlagMirrored다(51.5.9절 PP2d).
     uint32 viewFlags = 0;
-    // Deferred view면 1이다(UE FORWARD_SHADING 0 — Renderer 34.2절 RS10f: Forward+·Deferred view가
-    // 같이 쓰는 반투명 pass가 Deferred view에서만 머티리얼 contact shadow를 추적한다).
-    uint32 deferredShading = 0;
+    // 초점 구간(cm — 초점 뒤로 선명한 길이, UE DepthOfFieldFocalRegion)이다.
+    float depthOfFieldFocalRegion = 0.0f;
     // 편집 보기 모드(RenderViewMode 값 — Renderer 42.5a절 RN6a)다. 스칼라 묶음 끝의 빈 칸이라 벡터
     // 수가 늘지 않는다(GLES uniform 상한).
     uint32 viewMode = 0;
-    // 간접광 배율(선형 RGB, w 0 — Renderer 35.2절 RS11a, UE IndirectLightingColorScale·
+    // 초점 앞쪽 전이 거리(cm, 0.01 이상 — UE DepthOfFieldNearTransitionRegion)다.
+    float depthOfFieldNearTransition = 0.01f;
+    // 간접광 배율(선형 RGB — Renderer 35.2절 RS11a, UE IndirectLightingColorScale·
     // PrecomputedIndirectLightingColorScale·PrecomputedIndirectSpecularColorScale)이다: 후처리
-    // 간접광 색 × 세기, 정적 간접 diffuse 몫(Radia GI면 0), 반사 capture 몫(Radia 반사면 0).
-    shader::ShaderFloat4 indirectLightingColorScale = {1.0f, 1.0f, 1.0f, 0.0f};
+    // 간접광 색 × 세기, 정적 간접 diffuse 몫(Radia GI면 0), 반사 capture 몫(Radia 반사면 0). w는
+    // DepthOfFieldFunction 값이다: 초점 뒤쪽 전이 거리(cm, 0.01 이상), 무한 배경의 흐림 반경, 1 ÷
+    // 거리 흐림 절반 거리(cm).
+    shader::ShaderFloat4 indirectLightingColorScale = {1.0f, 1.0f, 1.0f, 0.01f};
     shader::ShaderFloat4 precomputedIndirectLightingColorScale = {1.0f, 1.0f, 1.0f, 0.0f};
     shader::ShaderFloat4 precomputedIndirectSpecularColorScale = {1.0f, 1.0f, 1.0f, 0.0f};
     // Forward+ 광원(Renderer 24.5절 RS1d): directional 수, local 수(0이면 grid를 읽지 않는다),
@@ -141,7 +149,7 @@ struct alignas(16) ViewConstants {
     // light grid 셀 수 x·y·z와 반투명 그림자 표의 광원 데이터 안 첫 float4 위치(52.12절 TLV6c3)다
     // (UE CulledGridSize).
     shader::ShaderUint4 lightGridSize;
-    // light grid Z 분포 b·o·s와 예약 0이다(UE LightGridZParams).
+    // light grid Z 분포 b·o·s(UE LightGridZParams)와 DepthOfFieldFunction의 거리 흐림 반경이다.
     shader::ShaderFloat4 lightGridZParams;
     // 반사 capture(Renderer 30.3절 RS7b): x = 이 view가 capture face view인가(1이면 표면
     // fully-rough· 하늘 원반 끔 — UE RenderingReflectionCaptureMask), y = 셰이딩 capture 수, z =
@@ -676,6 +684,13 @@ inline constexpr uint32 ViewFlagPropagateAlpha = 1u << 3;
 inline constexpr uint32 ViewFlagSkyAtmosphereHoldout = 1u << 4;
 inline constexpr uint32 ViewFlagVolumetricCloudHoldout = 1u << 5;
 inline constexpr uint32 ViewFlagHeightFogHoldout = 1u << 6;
+// View 상수 viewFlags bit: 이 view가 Deferred다(UE FORWARD_SHADING 0, HLSL VIEW_FLAG_DEFERRED —
+// Renderer 34.2절 RS10f: 두 경로가 같이 쓰는 반투명 pass가 Deferred view에서만 머티리얼 contact
+// shadow를 추적한다).
+inline constexpr uint32 ViewFlagDeferred = 1u << 7;
+// View 상수 viewFlags bit: 이 view가 거울 view다(UE CullingSign −1, HLSL VIEW_FLAG_MIRRORED). 양면
+// 머티리얼의 facing 부호를 뒤집는다.
+inline constexpr uint32 ViewFlagMirrored = 1u << 8;
 
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.

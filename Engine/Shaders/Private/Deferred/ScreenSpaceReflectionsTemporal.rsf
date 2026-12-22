@@ -9,6 +9,7 @@
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ScreenSpaceReflectionTemporalConstants.rsh"
 #include "/Engine/Generated/RendererShaders/ScreenSpaceReflectionTemporalParameters.rsh"
+#include "/Engine/Private/Math/IntegerHash.rsh"
 #include "/Engine/Private/PostProcess/PostCommon.rsh"
 #include "/Engine/Shared/VelocityLayout.h"
 
@@ -52,19 +53,6 @@ float3 SsrTemporalToRgb(float3 ycocg) {
     const float co = ycocg.y * 0.25;
     const float cg = ycocg.z * 0.25;
     return float3(y + co - cg, y + cg, y - co - cg);
-}
-
-// UE RandomPCG.ush Rand3DPCG16이다.
-uint3 SsrTemporalRand3DPcg16(int3 position) {
-    uint3 v = uint3(position);
-    v = v * 1664525u + 1013904223u;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    return v >> 16u;
 }
 
 // AA_NAN의 −min(−x, 0)(NaN·음수 → 0)이다.
@@ -180,7 +168,7 @@ float4 ScreenSpaceReflectionsTemporalPixel(float4 svPosition : SV_Position) : SV
 
     // 확률 양자화(UE QuantizeFloatColor — 절대 픽셀·프레임 번호 mod 8, 알파는 하지 않는다)다.
     const uint random =
-        SsrTemporalRand3DPcg16(int3(pixel, int(ScreenSpaceReflectionsTemporal.control.z))).x;
+        HashPcg3D16(int3(pixel, int(ScreenSpaceReflectionsTemporal.control.z))).x;
     const float grain = float(random) * SsrTemporalRand16Scale;
     float3 error = result.rgb * SsrTemporalQuantizationError;
     error = asfloat(asuint(error) & ~SsrTemporalMantissaMask);

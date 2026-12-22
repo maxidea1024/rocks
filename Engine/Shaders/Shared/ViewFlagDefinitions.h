@@ -1,0 +1,10 @@
+// View 상수 viewFlags의 view 종류 bit다(Docs/Design/Renderer 51.5.9절 PP2d). HLSL은 전처리 정의로,
+// C++ 렌더러(RendererShaders/RendererShaderParameters.h)는 같은 값의 상수와 대조(static_assert —
+// Renderer.cpp)로 쓴다. bit 1·2는 Shared/SubsurfaceProfileLayout.h, 4–64는
+// Shared/AlphaHoldoutDefinitions.h다.
+#pragma once
+
+// 이 view가 Deferred다(C++ ViewFlagDeferred — UE FORWARD_SHADING 0).
+#define VIEW_FLAG_DEFERRED 128
+// 이 view가 거울 view다(C++ ViewFlagMirrored — UE View.CullingSign −1).
+#define VIEW_FLAG_MIRRORED 256

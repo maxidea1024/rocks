@@ -47,6 +47,19 @@ uint3 HashPcg3D(uint3 v) {
     return v;
 }
 
+// 자리마다 16 bit 난수 셋이다(UE Rand3DPCG16). 섞기 사이의 xor가 없어 아래 bit는 고르지 않으므로 위 16 bit만 준다.
+uint3 HashPcg3D16(int3 position) {
+    uint3 v = uint3(position);
+    v = v * PcgVectorMultiplier + PcgVectorIncrement;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return v >> 16u;
+}
+
 uint4 HashPcg4D(uint4 v) {
     v = v * PcgVectorMultiplier + PcgVectorIncrement;
     v.x += v.y * v.w;

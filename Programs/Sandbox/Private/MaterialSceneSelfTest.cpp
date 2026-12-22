@@ -4,6 +4,7 @@
 #include "MaterialSceneAmbientOcclusion.h"
 #include "MaterialSceneCoverage.h"
 #include "MaterialSceneDecals.h"
+#include "MaterialSceneDepthOfField.h"
 #include "MaterialSceneMsaa.h"
 #include "MaterialSceneNoise.h"
 #include "MaterialSceneShadingModels.h"
@@ -10504,6 +10505,166 @@ void RunIlluminanceExposureScene(graphics::Device& device, Allocator& allocator,
             for (const render::RenderHandle handle : viewExports) {
                 RetireHandle(device, handles, handle, removals);
             }
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
+// 장면 DF(피사계 심도 — 51.5.9절 PP2d)다: 상자 다섯을 view 여섯으로 세 프레임 그리고 마지막
+// 프레임의 DOF 뒤 장면 색을 읽는다. 이력은 temporal view만 만들고, 그 이력이 다음 프레임에 이어지며
+// 닫을 때 남지 않는가도 본다(남은 handle은 self-test 끝의 누수 검사가 잡는다). MSAA 판은 Forward+
+// view만 표본이 여럿이다.
+constexpr render::RenderSceneId DepthOfFieldSceneId{51, 1, 0};
+constexpr uint32 DepthOfFieldSceneFrames = 3;
+
+void RunDepthOfFieldScene(graphics::Device& device, Allocator& allocator,
+                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                          render::ShaderSet& projectShaders,
+                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                          const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                          uint32 samples) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.msaaSampleCount = samples;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene DF renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId opaque = MaterialIdOf(TestMaterial::UnlitConstant);
+    const render::RenderMaterialId translucent = MaterialIdOf(TestMaterial::TranslucentAfterDof);
+    render::RenderInstanceAdd instances[DepthOfFieldSceneBoxCount];
+    for (uint32 index = 0; index < DepthOfFieldSceneBoxCount; ++index) {
+        const DepthOfFieldSceneBox& box = DepthOfFieldSceneBoxes()[index];
+        const Vec3d center = box.front + Vec3d(box.half, 0.0, 0.0);
+        const double scale = box.half / SimpleSceneCubeHalf;
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld =
+            Mat4d::Scale(Vec3d(scale, scale, scale)) * Mat4d::Translation(center);
+        instance.desc.actorWorldPosition = center;
+        instance.desc.flags = render::RenderInstanceVisible;
+        instance.desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(box.translucent ? &translucent : &opaque, 1);
+    }
+
+    render::ViewDesc views[DepthOfFieldSceneViewCount];
+    for (uint32 index = 0; index < DepthOfFieldSceneViewCount; ++index) {
+        views[index] = MakeDepthOfFieldSceneView(static_cast<DepthOfFieldSceneView>(index));
+    }
+
+    for (uint32 step = 0; step < DepthOfFieldSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererFramePacket packet;
+        packet.scene = DepthOfFieldSceneId;
+        packet.views = Span<const render::ViewDesc>(views, DepthOfFieldSceneViewCount);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds =
+                Span<const render::RenderInstanceAdd>(instances, DepthOfFieldSceneBoxCount);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[DepthOfFieldSceneViewCount] = {};
+        const bool last = step + 1 == DepthOfFieldSceneFrames;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, DepthOfFieldSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, DepthOfFieldSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == DepthOfFieldSceneViewCount;
+            Check(ok, "scene DF applies, uploads and adds the scene passes of its views");
+            for (uint32 index = 0; ok && last && index < DepthOfFieldSceneViewCount; ++index) {
+                auto handle = graph.ExportTexture(outputs[index].sceneColor);
+                ok = handle.IsOk();
+                exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene DF scene color exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene DF graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene DF frame");
+        if (ok && last) {
+            Array<uint8> colors[DepthOfFieldSceneViewCount] = {
+                Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+                Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)};
+            static_assert(DepthOfFieldSceneViewCount == 6,
+                          "RunDepthOfFieldScene initializes one color per view");
+            DepthOfFieldSceneCapture captures[DepthOfFieldSceneViewCount];
+            const usize bytes = static_cast<usize>(DepthOfFieldSceneSize.x) *
+                                static_cast<usize>(DepthOfFieldSceneSize.y) * 8;
+            for (uint32 index = 0; index < DepthOfFieldSceneViewCount; ++index) {
+                Check(ReadExported(device, handles, exported[index], bytes, colors[index]),
+                      "scene DF scene color reads back");
+                captures[index] = {&renderer.Views()[index].view, &colors[index]};
+            }
+
+            CheckDepthOfFieldScene(captures, samples, &Check);
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
         }
 
         for (const render::RenderHandle handle : frameRetired) {
@@ -23817,6 +23978,15 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                                 *resources.ProjectShaders(),
                                                 cooked.Host().SharedConstantSlots(), content, cube,
                                                 removals, samples);
+                }
+
+                // 장면 DF(피사계 심도 — 51.5.9절 PP2d): 1표본, MSAA 4(Forward+ view만).
+                const uint32 depthOfFieldSamples[] = {1, 4};
+                for (const uint32 samples : depthOfFieldSamples) {
+                    RunDepthOfFieldScene(device, allocator, handles, *resources.Shaders(),
+                                         *resources.ProjectShaders(),
+                                         cooked.Host().SharedConstantSlots(), content, cube,
+                                         removals, samples);
                 }
 
                 // 장면 TL(반투명 조명 볼륨 temporal·ambient cubemap — 52.10절 TLV5a).
