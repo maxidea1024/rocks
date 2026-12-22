@@ -355,11 +355,19 @@ private:
     Result<SharedPtr<ui::Element>> MakeCustomElement(const InspectorRowFactory& factory,
                                                      Allocator& allocator,
                                                      bool required) const noexcept;
-    // 사용자 정의 delegate 호출 구간이다(깊이 — 그 안에서 지운 기록은 retiredCustoms_로 미루고
-    // 다시 짓기 깨우기는 미루기만 한다: 실행 중인 delegate를 지우지 않는다).
+    // 사용자 정의 delegate 호출 구간이다(기록 묶음의 사본을 쥐고 깊이를 센다 — 그 안에서 다시
+    // 지어도 실행 중인 delegate를 옮기거나 지우지 않는다).
     class CustomCall;
-    // 기록을 비운다(호출 구간 안이면 retiredCustoms_로 옮긴다).
-    void RetireCustoms() noexcept;
+    // 기록을 놓는다(호출 구간이 쥔 묶음은 그 구간이 끝날 때 사라진다).
+    void ReleaseCustoms() noexcept;
+    // 마지막 짓기의 기록이다(없으면 빈 목록).
+    Span<const InspectorLayoutBuilder::Custom> Customs() const noexcept {
+        if (!customs_) {
+            return {};
+        }
+
+        return customs_->View();
+    }
 
     // ShowIf 판정 하나의 기억이다(세부 3·4 — 주인 경로는 showSteps_·showKeys_ 안 범위, 키 wire는 표
     // keyWires를 빌린다 — 다음 짓기까지 유효).
@@ -615,15 +623,14 @@ private:
     SharedPtr<InspectorRefreshSignal> refreshSignal_;
     Delegate<void(bool)> refreshWake_;
     bool refreshRequested_ = false;
-    // 사용자 정의 delegate 호출 깊이와 그 안에서 놓은 기록이다(밖으로 나온 뒤 다음 짓기에서
-    // 놓는다).
+    // 사용자 정의 delegate 호출 깊이다(그 안의 다시 짓기 요청은 보기가 미룬다).
     mutable uint32 customCallDepth_ = 0;
-    Array<InspectorLayoutBuilder::Custom> retiredCustoms_;
     // 알린 Warning 기억이다(InspectorBuilder::SetWarned).
     HashSet<uint64> warnedLayout_;
     // 마지막 짓기의 사용자 정의 행 기록과 그때의 보임이다(29장 ST6d4 — 칸 공장이 보기 수명 동안
-    // 불린다). 표 마디가 번호로 가리킨다.
-    Array<InspectorLayoutBuilder::Custom> customs_;
+    // 불린다 — 없으면 null). 표 마디가 번호로 가리킨다. 짓기마다 새 묶음이고, delegate를 부르는
+    // 동안 CustomCall이 사본을 쥔다: 그 안에서 다시 지어도 실행 중인 delegate가 그 자리에 남는다.
+    SharedPtr<Array<InspectorLayoutBuilder::Custom>> customs_;
     Array<uint8> customShown_;
     // 마지막 짓기의 범주 머리 내용이다(29장 ST6d6 — 없으면 null). 공장이 도는 동안 다시 지어도
     // 살아 있도록 부르는 쪽이 사본을 쥔다.
@@ -650,11 +657,13 @@ private:
     ErrorCode warnedDefaults_ = ErrorCode::None;
 };
 
-// 사용자 정의 delegate 호출 구간이다(깊이를 센다 — 원본 const 함수에서도 쓴다, 공장·Defaults가 함께
-// 쓴다).
+// 사용자 정의 delegate 호출 구간이다(원본 const 함수에서도 쓴다, 공장·Defaults가 함께 쓴다). 기록을
+// 찾기 전에 만든다 — 구간 안에서 찾은 기록 포인터는 delegate가 표를 다시 지어도 구간 끝까지
+// 유효하다.
 class InspectorSource::CustomCall {
 public:
-    explicit CustomCall(const InspectorSource& source) noexcept : source_(source) {
+    explicit CustomCall(const InspectorSource& source) noexcept
+        : source_(source), customs_(source.customs_) {
         ++source_.customCallDepth_;
     }
 
@@ -667,6 +676,7 @@ public:
 
 private:
     const InspectorSource& source_;
+    const SharedPtr<Array<InspectorLayoutBuilder::Custom>> customs_;
 };
 
 } // namespace rocks::editor

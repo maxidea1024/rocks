@@ -186,10 +186,9 @@ ui::PropertyGridContainerKind GridContainerKind(const FieldSchema* field) noexce
 
 InspectorSource::InspectorSource(Allocator& allocator) noexcept
     : allocator_(allocator), rotationStarts_(allocator), ratioStarts_(allocator),
-      retiredCustoms_(allocator), warnedLayout_(allocator), customs_(allocator),
-      customShown_(allocator), warnedKinds_(allocator), targets_(allocator), groups_(allocator),
-      table_(allocator), warnedReads_(allocator), cells_(allocator), showChecks_(allocator),
-      showSteps_(allocator), showKeys_(allocator) {
+      warnedLayout_(allocator), customShown_(allocator), warnedKinds_(allocator),
+      targets_(allocator), groups_(allocator), table_(allocator), warnedReads_(allocator),
+      cells_(allocator), showChecks_(allocator), showSteps_(allocator), showKeys_(allocator) {
 }
 
 InspectorSource::~InspectorSource() {
@@ -235,7 +234,7 @@ void InspectorSource::ClearTargets() noexcept {
     showSteps_.Clear();
     showKeys_.Clear();
     refreshRequested_ = false;
-    RetireCustoms();
+    ReleaseCustoms();
 }
 
 bool InspectorSource::HasMissingTargets() const noexcept {

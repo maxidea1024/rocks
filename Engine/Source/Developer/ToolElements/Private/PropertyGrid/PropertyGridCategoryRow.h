@@ -8,9 +8,8 @@ class ExpanderArrow;
 class HorizontalStack;
 
 // 범주 행이다(Docs/Design/UiToolkit 35.3절 — UE SDetailCategoryTableRow): Header 바탕, 펼침 화살표
-// (왼쪽 2), 범주 이름(왼쪽 4, Bold, ForegroundHeader), 원본이 준 머리 내용(이름과 폭 반씩),
-// 아래 여백 1. 행 어디든 왼쪽 누름·두 번
-// 누름이면 펼침을 바꾼다(Shift는 그 범주와 모든 자손).
+// (왼쪽 2), 범주 이름(왼쪽 4, Bold, ForegroundHeader), 원본이 준 머리 내용(이름과 폭 반씩), 아래
+// 여백 1. 행 어디든 왼쪽 누름·두 번 누름이면 펼침을 바꾼다(Shift는 그 범주와 모든 자손).
 class PropertyGridCategoryRow final : public PropertyGridRow {
     ROCKS_UI_ELEMENT(PropertyGridCategoryRow, PropertyGridRow)
 

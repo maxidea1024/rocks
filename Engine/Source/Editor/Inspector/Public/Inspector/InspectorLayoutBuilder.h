@@ -63,7 +63,8 @@ using InspectorRowFactory = Delegate<Result<SharedPtr<ui::Element>>(Allocator&)>
 
 // 사용자 정의 행의 문맥 메뉴 항목이다(29장 ST6d6 — UE
 // FDetailWidgetRow::AddCustomContextMenuAction). 행 메뉴 Edit 묶음 끝에 준 순서로 더한다.
-// label·execute는 필수다. enabled(비면 참)는 메뉴가 열려 있는 동안 묻고, 행이 꺼지면 항목도 꺼진다.
+// label·execute는 필수다. enabled(비면 참)는 메뉴를 열 때 한 번, 항목을 누를 때 다시 한 번 묻는다 —
+// 그 사이 거짓이 되면 실행하지 않고 Warning이다. 행이 꺼지면 항목도 꺼진다.
 struct InspectorRowMenuItem {
     Text label{};
     Delegate<void()> execute{};

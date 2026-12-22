@@ -1121,6 +1121,21 @@ TEST(ToolElements_PropertyGridCopyPasteShortcuts) {
     bench.Frame(GridPastPulse);
     bench.Frame(0);
     CHECK(grid.PulseAmount(LocationKey) == 0);
+
+    // 묶음 머리도 원본에 묻는다(펼침은 바꾸지 않는다 — 29장 ST6d6).
+    REQUIRE(grid.SetExpanded(LightingKey, true));
+    bench.Frame(0);
+    const bool expanded = grid.IsExpanded(ShadowsGroupKey);
+    bench.Hold(input::Key::LeftShift, true);
+    bench.Click(bench.RowCenter(ShadowsGroupKey), input::MouseButton::Right);
+    bench.Click(bench.RowCenter(ShadowsGroupKey));
+    bench.Hold(input::Key::LeftShift, false);
+    bench.Frame(0);
+    REQUIRE(bench.source.copies.Size() == 2 && bench.source.pastes.Size() == 2);
+    CHECK(bench.source.copies[1] == ShadowsGroupKey);
+    CHECK(bench.source.pastes[1] == ShadowsGroupKey);
+    CHECK(grid.IsExpanded(ShadowsGroupKey) == expanded);
+    CHECK(!grid.RowMenu()->IsOpen());
     CHECK(bench.source.lostRecords == 0);
     bench.app.Shutdown();
 }

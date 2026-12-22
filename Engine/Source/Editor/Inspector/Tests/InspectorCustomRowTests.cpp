@@ -313,8 +313,17 @@ struct ResetState {
     bool resetShown = true;
     bool rowEnabled = true;
     bool copyAllowed = false;
+    // delegate가 도는 동안 표를 다시 짓는 원본이다(null이면 하지 않는다).
+    InspectorSource* rebuildDuringCall = nullptr;
+
+    void RebuildNow() noexcept {
+        if (rebuildDuringCall != nullptr) {
+            CHECK(rebuildDuringCall->Rebuild().IsOk());
+        }
+    }
 
     void Reset() noexcept {
+        RebuildNow();
         ++resets;
     }
 
@@ -327,6 +336,7 @@ struct ResetState {
     }
 
     void Copy() noexcept {
+        RebuildNow();
         ++copies;
     }
 
@@ -366,6 +376,10 @@ struct MenuState {
     bool groupAllowed = false;
     // 머리 공장이 도는 동안 다시 짓는 원본이다(공장 수명 시험 — null이면 하지 않는다).
     InspectorSource* rebuildInHeader = nullptr;
+    // 묶음 머리 delegate가 도는 동안 표를 다시 짓는 원본이다(null이면 하지 않는다).
+    InspectorSource* rebuildInGroup = nullptr;
+    uint32 customizes = 0;
+    InspectorRefreshRequest refresh;
     ErrorCode emptyHeader = ErrorCode::None;
     ErrorCode emptyHeaderCategory = ErrorCode::None;
     ErrorCode emptyLabel = ErrorCode::None;
@@ -408,6 +422,10 @@ struct MenuState {
     }
 
     void Paste() noexcept {
+        if (rebuildInGroup != nullptr) {
+            CHECK(rebuildInGroup->Rebuild().IsOk());
+        }
+
         ++pastes;
     }
 
@@ -420,6 +438,10 @@ struct MenuState {
     }
 
     bool GroupAllowed() noexcept {
+        if (rebuildInGroup != nullptr) {
+            CHECK(rebuildInGroup->Rebuild().IsOk());
+        }
+
         return groupAllowed;
     }
 
@@ -466,6 +488,8 @@ struct MenuState {
     }
 
     Result<void> Customize(InspectorLayoutBuilder& layout) noexcept {
+        ++customizes;
+        refresh = layout.RefreshRequest();
         if (auto edited = layout.EditCategory("LOD0", InspectorCategoryPriority::Variable,
                                               Text::FromValue("LOD 0"));
             !edited) {
@@ -771,6 +795,17 @@ TEST(InspectorCustomRow_ResetAndCanCopy) {
     CHECK(!Describe(source, plain).customResetVisible);
     source.OnResetToDefault(plain);
     CHECK(state.resets == 1u);
+
+    // delegate가 도는 동안 표를 다시 지어도(붙여넣기가 줄 수를 바꾸는 경우) 실행 중인 기록은 그
+    // 자리에 남고, 다음 호출은 새 기록을 쓴다.
+    state.rebuildDuringCall = &source;
+    source.OnResetToDefault(slot);
+    source.OnCopy(slot);
+    CHECK(state.resets == 2u && state.copies == 2u);
+    CHECK(Describe(source, slot).customResetVisible);
+    state.rebuildDuringCall = nullptr;
+    source.OnResetToDefault(slot);
+    CHECK(state.resets == 3u);
 }
 
 // 작성기 규칙: 빈 이름·공장 없음 InvalidArgument, 중복 AlreadyExists(실패하면 행을 옮기지 않는다),
@@ -888,6 +923,15 @@ TEST(InspectorCustomRow_GroupCopyPaste) {
     source.OnCopy(group);
     source.OnPaste(group);
     CHECK(state.copies == 1u && state.pastes == 1u);
+
+    // 도는 동안 표를 다시 지어도 끝까지 실행한다(섹션 붙여넣기가 LOD 줄 구성을 바꾸는 경우).
+    state.rebuildInGroup = &source;
+    source.OnPaste(group);
+    CHECK(state.pastes == 2u);
+    state.rebuildInGroup = nullptr;
+    CHECK(source.FindKey("InspectorProbeComponent/LOD0/Sections") == group);
+    source.OnPaste(group);
+    CHECK(state.pastes == 3u);
 }
 
 // 행 메뉴 항목은 기록 순서로 Edit 묶음 끝에 오고, 항목 enabled와 행 활성이 켜짐을 정하며, 누르면
@@ -950,6 +994,28 @@ TEST(InspectorCustomRow_RowMenuItems) {
     second = FindMenuRow(*overlay.Value(), "Second Action");
     REQUIRE(second != nullptr);
     CHECK(second->IsEnabled());
+    second->Invoke();
+    CHECK(state.seconds == 1u);
+
+    // 메뉴가 열린 채 표를 다시 지으면 같은 행의 같은 번호 항목을 실행한다.
+    REQUIRE(grid.OpenRowMenu(row).IsOk());
+    REQUIRE(frame());
+    first = FindMenuRow(*overlay.Value(), "First Action");
+    REQUIRE(first != nullptr);
+    const uint32 customizes = state.customizes;
+    REQUIRE(view.SetTargets(fixture.Targets(targets)).IsOk());
+    CHECK(state.customizes == customizes + 1);
+    REQUIRE(FindMenuRow(*overlay.Value(), "First Action") == first);
+    first->Invoke();
+    CHECK(state.firsts == 2u);
+
+    // 메뉴를 연 뒤 꺼진 항목은 누를 때 다시 물어 실행하지 않는다(Warning).
+    REQUIRE(grid.OpenRowMenu(row).IsOk());
+    REQUIRE(frame());
+    second = FindMenuRow(*overlay.Value(), "Second Action");
+    REQUIRE(second != nullptr);
+    CHECK(second->IsEnabled());
+    state.secondEnabled = false;
     second->Invoke();
     CHECK(state.seconds == 1u);
 

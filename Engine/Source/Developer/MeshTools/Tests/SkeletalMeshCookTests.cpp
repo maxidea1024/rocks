@@ -1122,6 +1122,16 @@ TEST(SkeletalMeshCook_SectionRecomputeTangent) {
     CHECK(!off->renderData.lods[0].sections[0].recomputeTangent &&
           off->renderData.lods[0].sections[0].recomputeTangentsVertexMaskChannel ==
               SkinVertexColorChannel::None);
+    // 위 결과는 너겟 적중이다 — 너겟 없이 구워도 끈 섹션의 채널은 None이다.
+    CookOut offBuilt(scene.allocator);
+    REQUIRE(scene.Cook(processor, offBuilt));
+    Loaded offBuiltLoaded;
+    REQUIRE(scene.Load(offBuilt.sink.Bytes(), offBuiltLoaded));
+    const SkeletalMesh* offMesh = scene.LoadedMesh(offBuiltLoaded);
+    REQUIRE(offMesh != nullptr && offMesh->renderData.lods.Size() == 2);
+    CHECK(!offMesh->renderData.lods[0].sections[0].recomputeTangent &&
+          offMesh->renderData.lods[0].sections[0].recomputeTangentsVertexMaskChannel ==
+              SkinVertexColorChannel::None);
 
     REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
         value.sectionInfo[0].info.recomputeTangent = true;

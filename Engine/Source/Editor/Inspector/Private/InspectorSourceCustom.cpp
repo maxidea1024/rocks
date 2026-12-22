@@ -31,34 +31,27 @@ Result<void> InspectorSource::SetRefreshWake(Delegate<void(bool)>&& wake) noexce
     return Result<void>::Success();
 }
 
-void InspectorSource::RetireCustoms() noexcept {
+void InspectorSource::ReleaseCustoms() noexcept {
     customShown_.Clear();
     categoryHeaders_.Reset();
-    if (customCallDepth_ == 0) {
-        retiredCustoms_.Clear();
-        customs_.Clear();
-        return;
-    }
-
-    // 실행 중인 delegate가 이 기록에 있을 수 있다 — 지우지 않고 옮긴다(옮기기 실패면 남겨 둔다:
-    // 표 마디가 다시 지어지므로 남은 기록은 다음 짓기에서 지운다).
-    if (auto reserved = retiredCustoms_.TryReserve(retiredCustoms_.Size() + customs_.Size());
-        !reserved) {
-        return;
-    }
-
-    for (InspectorLayoutBuilder::Custom& custom : customs_) {
-        (void)retiredCustoms_.TryPushBack(Move(custom));
-    }
-
-    customs_.Clear();
+    customs_.Reset();
 }
 
 Result<void> InspectorSource::TakeCustoms(InspectorLayoutBuilder& layout,
                                           Array<InspectorBuildCustom>& out) noexcept {
-    RetireCustoms();
-    if (auto taken = layout.TakeCustoms(customs_); !taken) {
+    ReleaseCustoms();
+    auto records =
+        SharedPtr<Array<InspectorLayoutBuilder::Custom>>::TryMake(allocator_, allocator_);
+    if (!records) {
+        return Result<void>::Failure(records.Error());
+    }
+
+    if (auto taken = layout.TakeCustoms(*records.Value()); !taken) {
         return taken;
+    }
+
+    if (!records.Value()->IsEmpty()) {
+        customs_ = Move(records.Value());
     }
 
     auto headers =
@@ -75,16 +68,17 @@ Result<void> InspectorSource::TakeCustoms(InspectorLayoutBuilder& layout,
         categoryHeaders_ = Move(headers.Value());
     }
 
-    if (auto reserved = customShown_.TryReserve(customs_.Size()); !reserved) {
+    const Span<const InspectorLayoutBuilder::Custom> customs = Customs();
+    if (auto reserved = customShown_.TryReserve(customs.Size()); !reserved) {
         return reserved;
     }
 
-    if (auto reserved = out.TryReserve(customs_.Size()); !reserved) {
+    if (auto reserved = out.TryReserve(customs.Size()); !reserved) {
         return reserved;
     }
 
-    for (uint32 index = 0; index < customs_.Size(); ++index) {
-        const InspectorLayoutBuilder::Custom& custom = customs_[index];
+    for (uint32 index = 0; index < customs.Size(); ++index) {
+        const InspectorLayoutBuilder::Custom& custom = customs[index];
         const bool shown = CustomShown(index);
         // 예약했으므로 실패하지 않는다.
         (void)customShown_.TryPushBack(static_cast<uint8>(shown));
@@ -101,12 +95,10 @@ Result<void> InspectorSource::TakeCustoms(InspectorLayoutBuilder& layout,
 }
 
 bool InspectorSource::CustomShown(uint32 custom) const noexcept {
-    const InspectorLayoutBuilder::Custom& record = customs_[custom];
-    if (record.row.visible.IsBound()) {
-        const CustomCall call(*this);
-        if (!record.row.visible.Execute()) {
-            return false;
-        }
+    const CustomCall call(*this);
+    const InspectorLayoutBuilder::Custom& record = Customs()[custom];
+    if (record.row.visible.IsBound() && !record.row.visible.Execute()) {
+        return false;
     }
 
     return record.parent == InspectorLayoutBuilder::NoCustomParent || CustomShown(record.parent);
@@ -118,7 +110,7 @@ void InspectorSource::ReadCustoms() noexcept {
         structureChanged_ = true;
     }
 
-    for (uint32 index = 0; index < customs_.Size() && index < customShown_.Size(); ++index) {
+    for (uint32 index = 0; index < Customs().Size() && index < customShown_.Size(); ++index) {
         if ((customShown_[index] != 0) != CustomShown(index)) {
             structureChanged_ = true;
             return;
@@ -128,20 +120,21 @@ void InspectorSource::ReadCustoms() noexcept {
 
 const InspectorLayoutBuilder::Custom* InspectorSource::CustomOf(uint64 key) const noexcept {
     const InspectorNode* node = table_.Find(key);
-    if (node == nullptr || node->custom == InspectorNoCustom || node->custom >= customs_.Size()) {
+    if (node == nullptr || node->custom == InspectorNoCustom || node->custom >= Customs().Size()) {
         return nullptr;
     }
 
-    return &customs_[node->custom];
+    return &Customs()[node->custom];
 }
 
 void InspectorSource::DescribeCustom(const InspectorNode& node,
                                      ui::PropertyGridItem& out) const noexcept {
-    if (node.custom == InspectorNoCustom || node.custom >= customs_.Size()) {
+    const CustomCall call(*this);
+    if (node.custom == InspectorNoCustom || node.custom >= Customs().Size()) {
         return;
     }
 
-    const InspectorCustomRow& row = customs_[node.custom].row;
+    const InspectorCustomRow& row = Customs()[node.custom].row;
     // 검색 글자는 원문이다(격자 filterText는 문자열 — 내부 이름처럼 번역 화면에서도 영어로 찾는다,
     // 번역한 이름은 격자가 행 label 언어로 찾는다).
     out.filterText = row.filterText.SourcePattern();
@@ -149,7 +142,6 @@ void InspectorSource::DescribeCustom(const InspectorNode& node,
     out.readOnly = false;
     out.enabled = true;
     if (row.enabled.IsBound()) {
-        const CustomCall call(*this);
         out.enabled = row.enabled.Execute();
     }
 
@@ -160,13 +152,13 @@ void InspectorSource::DescribeCustom(const InspectorNode& node,
     if (row.reset.IsBound()) {
         out.customResetVisible = true;
         if (row.resetVisible.IsBound()) {
-            const CustomCall call(*this);
             out.customResetVisible = row.resetVisible.Execute();
         }
     }
 }
 
 bool InspectorSource::ResetCustom(uint64 key) noexcept {
+    const CustomCall call(*this);
     const InspectorLayoutBuilder::Custom* custom = CustomOf(key);
     if (custom == nullptr || custom->group) {
         return false;
@@ -175,13 +167,11 @@ bool InspectorSource::ResetCustom(uint64 key) noexcept {
     const InspectorCustomRow& row = custom->row;
     bool shown = row.reset.IsBound();
     if (shown && row.resetVisible.IsBound()) {
-        const CustomCall call(*this);
         shown = row.resetVisible.Execute();
     }
 
     bool enabled = true;
     if (shown && row.enabled.IsBound()) {
-        const CustomCall call(*this);
         enabled = row.enabled.Execute();
     }
 
@@ -190,7 +180,6 @@ bool InspectorSource::ResetCustom(uint64 key) noexcept {
         return true;
     }
 
-    const CustomCall call(*this);
     row.reset.Execute();
     return true;
 }
@@ -218,6 +207,7 @@ InspectorSource::MakeCustomElement(const InspectorRowFactory& factory, Allocator
 
 Result<SharedPtr<ui::Element>> InspectorSource::MakeNameElement(const ui::PropertyGridItem& item,
                                                                 Allocator& allocator) noexcept {
+    const CustomCall call(*this);
     const InspectorLayoutBuilder::Custom* custom = CustomOf(item.key);
     if (custom == nullptr || custom->group) {
         return Result<SharedPtr<ui::Element>>::Success({});
@@ -229,6 +219,7 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeNameElement(const ui::Proper
 Result<SharedPtr<ui::Element>>
 InspectorSource::MakeWholeRowElement(const ui::PropertyGridItem& item,
                                      Allocator& allocator) noexcept {
+    const CustomCall call(*this);
     const InspectorLayoutBuilder::Custom* custom = CustomOf(item.key);
     if (custom == nullptr) {
         return Result<SharedPtr<ui::Element>>::Success({});
@@ -264,26 +255,29 @@ const InspectorRowMenuItem* InspectorSource::MenuItemOf(uint64 key, usize index)
 }
 
 bool InspectorSource::CanRunMenuItem(uint64 key, usize index) const noexcept {
+    const CustomCall call(*this);
     const InspectorRowMenuItem* item = MenuItemOf(key, index);
     if (item == nullptr) {
         return false;
     }
 
     const InspectorCustomRow& row = CustomOf(key)->row;
-    const CustomCall call(*this);
     return (!row.enabled.IsBound() || row.enabled.Execute()) &&
            (!item->enabled.IsBound() || item->enabled.Execute());
 }
 
 void InspectorSource::RunMenuItem(uint64 key, usize index) noexcept {
-    if (!CanRunMenuItem(key, index)) {
+    const CustomCall call(*this);
+    const InspectorRowMenuItem* item =
+        CanRunMenuItem(key, index) ? MenuItemOf(key, index) : nullptr;
+    // 활성을 묻는 사이 다시 지어 항목이 없어졌을 수 있다.
+    if (item == nullptr) {
         Log::Warning(LogInspector, "The Inspector row {Key} cannot run its menu item {Index}", key,
                      index);
         return;
     }
 
-    const CustomCall call(*this);
-    MenuItemOf(key, index)->execute.Execute();
+    item->execute.Execute();
 }
 
 void InspectorSource::CustomMenuItems(uint64 key, ui::MenuBuilder& menu) noexcept {

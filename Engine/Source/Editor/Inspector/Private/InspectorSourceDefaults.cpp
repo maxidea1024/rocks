@@ -292,6 +292,7 @@ void InspectorSource::WarnPasteText(const InspectorNode& node, StringView text,
 }
 
 bool InspectorSource::CanCopy(uint64 key) const noexcept {
+    const CustomCall call(*this);
     // 사용자 정의 행은 배치의 복사 동작이다(29장 ST6d4 — 클립보드도 배치 몫).
     if (const InspectorLayoutBuilder::Custom* custom = CustomOf(key); custom != nullptr) {
         if (!custom->row.copy.IsBound()) {
@@ -303,7 +304,6 @@ bool InspectorSource::CanCopy(uint64 key) const noexcept {
             return true;
         }
 
-        const CustomCall call(*this);
         return custom->row.canCopy.Execute();
     }
 
@@ -322,6 +322,7 @@ bool InspectorSource::CanCopy(uint64 key) const noexcept {
 }
 
 bool InspectorSource::CanPaste(uint64 key) const noexcept {
+    const CustomCall call(*this);
     if (const InspectorLayoutBuilder::Custom* custom = CustomOf(key); custom != nullptr) {
         if (!custom->row.paste.IsBound()) {
             return false;
@@ -331,7 +332,6 @@ bool InspectorSource::CanPaste(uint64 key) const noexcept {
             return true;
         }
 
-        const CustomCall call(*this);
         return custom->row.canPaste.Execute();
     }
 
@@ -388,6 +388,7 @@ Result<void> InspectorSource::CopyText(uint64 key, String& out) const noexcept {
 }
 
 void InspectorSource::OnCopy(uint64 key) noexcept {
+    const CustomCall call(*this);
     if (const InspectorLayoutBuilder::Custom* custom = CustomOf(key); custom != nullptr) {
         if (!CanCopy(key)) {
             Log::Warning(LogInspector, "The Inspector row {Tag} cannot be copied",
@@ -395,7 +396,6 @@ void InspectorSource::OnCopy(uint64 key) noexcept {
             return;
         }
 
-        const CustomCall call(*this);
         custom->row.copy.Execute();
         return;
     }
@@ -420,11 +420,14 @@ void InspectorSource::OnCopy(uint64 key) noexcept {
 }
 
 void InspectorSource::OnPaste(uint64 key) noexcept {
-    if (const InspectorLayoutBuilder::Custom* custom = CustomOf(key);
-        custom != nullptr && CanPaste(key)) {
+    {
+        // 필드 붙여넣기는 이 구간 밖이다(그 알림의 다시 짓기를 미루지 않는다).
         const CustomCall call(*this);
-        custom->row.paste.Execute();
-        return;
+        if (const InspectorLayoutBuilder::Custom* custom = CustomOf(key);
+            custom != nullptr && CanPaste(key)) {
+            custom->row.paste.Execute();
+            return;
+        }
     }
 
     if (!CanPaste(key)) {
