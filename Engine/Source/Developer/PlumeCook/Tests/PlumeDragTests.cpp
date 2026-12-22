@@ -68,7 +68,7 @@ void DragBuild(BenchFunctionEmitter& function, const DragCase& test) noexcept {
     }
 
     if (test.ignoreMass != base.ignoreMass) {
-        update.Write("Drag.Ignore Mass", "bool", pct::IntBytes({test.ignoreMass ? VmTrue : 0}));
+        update.Write("Drag.Ignore Mass", "bool", pct::IntBytes({BenchBool(test.ignoreMass)}));
     }
 
     if (test.declareStatics) {
@@ -124,7 +124,7 @@ void DragCheck(const DragCase& test) noexcept {
                     static_cast<uint32>(row), actualLinear, linear, actualRotational, rotational);
         }
 
-        CHECK(run.particleUpdate.OutInt(DragIgnoreProbe, 0, row) == (test.ignoreMass ? VmTrue : 0));
+        CHECK(run.particleUpdate.OutInt(DragIgnoreProbe, 0, row) == BenchBool(test.ignoreMass));
     }
 }
 

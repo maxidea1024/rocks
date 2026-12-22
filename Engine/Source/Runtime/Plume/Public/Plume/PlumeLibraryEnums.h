@@ -93,5 +93,18 @@ inline constexpr StringView PlumeMeshOrSpriteTypeName = "PlumeMeshOrSprite";
 inline constexpr StringView PlumeFpsPlayrateTypeName = "PlumeFpsPlayrate";
 // UE ENiagara_WrapClamp: Clamp, Wrap(범위 경계 — 06.12.22절 PU4f4b).
 inline constexpr StringView PlumeWrapClampTypeName = "PlumeWrapClamp";
+// UE ENiagaraEmitterLifeCycleMode: System, Self(Emitter State 수명 주기 출처 — 06.12.24절 PU4f5c).
+inline constexpr StringView PlumeEmitterLifeCycleModeTypeName = "PlumeEmitterLifeCycleMode";
+// UE ENiagaraEmitterScalabilityMode_Limited: System, Self(규모 판정 출처 — 06.12.24절).
+inline constexpr StringView PlumeEmitterScalabilityModeLimitedTypeName =
+    "PlumeEmitterScalabilityModeLimited";
+// UE ENiagaraInactiveMode: CompleteLetParticlesFinishThenKillEmitter,
+// KillEmitterAndParticlesDieImmediately, ContinueEmitterDeactivatesButDoesntDieUntilSystemDoes
+// (Emitter State Inactive Response — 06.12.24절).
+inline constexpr StringView PlumeInactiveModeTypeName = "PlumeInactiveMode";
+// UE ENiagara_EmitterStateOptions: Infinite, Once, Multiple(Loop Behavior — 06.12.24절).
+inline constexpr StringView PlumeEmitterStateOptionsTypeName = "PlumeEmitterStateOptions";
+// UE ENiagara_InfiniteLoopDuration: Fixed, Infinite(Emitter State Loop Duration Mode — 06.12.24절).
+inline constexpr StringView PlumeInfiniteLoopDurationTypeName = "PlumeInfiniteLoopDuration";
 
 } // namespace rocks

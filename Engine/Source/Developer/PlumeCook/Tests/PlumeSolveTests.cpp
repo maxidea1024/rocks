@@ -77,7 +77,7 @@ Array<uint8> SolveVectorBytes(const VmVec3& value) noexcept {
 }
 
 Array<uint8> SolveBoolBytes(bool value) noexcept {
-    return pct::IntBytes({value ? VmTrue : 0});
+    return pct::IntBytes({BenchBool(value)});
 }
 
 // 입자 생성 쓰기 → 갱신 사슬(static 속성·Transient·입력 쓰기 → Solve → Transient 출력을 probe로).
@@ -199,7 +199,7 @@ bool SolveRowIs(const SolveCase& test, pct::VmRun& run, usize row,
                 SolveFloatsAt(run, SolveRotationalForceOut, row, particle.rotationalForceOut.v,
                               VmVector3) &&
                 SolveFloatsAt(run, SolveRotationalDragOut, row, &particle.rotationalDragOut, 1) &&
-                run.OutInt(SolveAppliedOut, 0, row) == (particle.applied ? VmTrue : 0);
+                run.OutInt(SolveAppliedOut, 0, row) == BenchBool(particle.applied);
     if (test.presolve) {
         same = same &&
                SolveFloatsAt(run, SolvePresolveVelocityName, row, particle.presolveVelocity.v,
@@ -269,7 +269,7 @@ void SolvePrintRow(const SolveCase& test, pct::VmRun& run, usize frame, usize ro
     }
 
     fprintf(stderr, "solve applied %d (expected %d)\n", run.OutInt(SolveAppliedOut, 0, row),
-            particle.applied ? VmTrue : 0);
+            BenchBool(particle.applied));
 }
 
 void SolveCheck(const SolveCase& test) noexcept {

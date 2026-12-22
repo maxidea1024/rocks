@@ -65,7 +65,7 @@ public:
     uint32 IndexOf(const ParameterTableInputs& inputs,
                    const material::IrParameterOrigin& origin) const noexcept;
 
-    // index번째 항목의 기본 텍스처 AssetId다(텍스처 파라미터가 아니면 null).
+    // index번째 항목의 기본 텍스처·SVT AssetId다(그 두 형이 아니면 null).
     Guid DefaultTexture(uint32 index) const noexcept;
 
     usize Size() const noexcept {

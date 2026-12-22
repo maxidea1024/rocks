@@ -24,9 +24,10 @@ RenderSceneConnection::RenderSceneConnection(Allocator& allocator, RenderSceneRe
                                              render::RenderLane& lane) noexcept
     : allocator_(allocator), resources_(resources), lane_(lane), worlds_(allocator),
       meshes_(allocator), materials_(allocator), textures_(allocator), profiles_(allocator),
-      sparseVolumeTextures_(allocator), materialProfiles_(allocator), meshSlots_(allocator),
-      materialSlots_(allocator), profileSlots_(allocator), sparseVolumeTextureSlots_(allocator),
-      releases_(allocator), removedScenes_(allocator) {
+      sparseVolumeTextures_(allocator), materialProfiles_(allocator),
+      materialSparseVolumes_(allocator), meshSlots_(allocator), materialSlots_(allocator),
+      profileSlots_(allocator), sparseVolumeTextureSlots_(allocator), releases_(allocator),
+      removedScenes_(allocator) {
 }
 
 RenderSceneConnection::~RenderSceneConnection() noexcept {
@@ -168,6 +169,8 @@ void RenderSceneConnection::OnLastUnuse(AssetId material, Retiring& entry) noexc
     // 머티리얼이 잡은 profile 사용자를 놓는다(자원을 놓기 전, 잡을 때 기록한 목록으로). profile
     // 제거는 이 머티리얼 제거와 같은 BuildFrame이거나(마지막 사용자) 그 뒤에 실린다.
     UnuseProfiles(material);
+    // SVT도 같다(렌더러는 머티리얼 제거를 SVT 제거보다 먼저 적용한다).
+    UnuseMaterialSparseVolumes(material);
     entry.asset = material;
     entry.kind = RetiringKind::Material;
 }
@@ -638,6 +641,95 @@ RenderSceneConnection::FillProfileIds(FrameArena& arena, AssetId material,
     return Result<void>::Success();
 }
 
+Result<void>
+RenderSceneConnection::UseMaterialSparseVolumes(AssetId material,
+                                                const MaterialRenderInfo& info) noexcept {
+    // 목록과 자리를 먼저 잡는다 — 그 뒤에는 실패가 칸마다 null로 끝난다.
+    Array<AssetId> slots(allocator_);
+    if (auto copied = slots.TryAppend(info.sparseVolumeTextureAssets); !copied) {
+        return copied;
+    }
+
+    if (auto inserted = materialSparseVolumes_.Insert(material, Move(slots)); !inserted) {
+        return Result<void>::Failure(inserted.Error());
+    }
+
+    for (AssetId& svt : *materialSparseVolumes_.Find(material)) {
+        if (svt.IsNull()) {
+            continue;
+        }
+
+        if (auto used = UseSparseVolumeTexture(svt); !used) {
+            Log::Warning(LogRenderSceneConnection,
+                         "Render material {Asset} draws without sparse volume texture {Texture}: "
+                         "{Error}",
+                         material, svt, ErrorCodeName(used.Error()));
+            svt = AssetId{};
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void RenderSceneConnection::UnuseMaterialSparseVolumes(AssetId material) noexcept {
+    const Array<AssetId>* slots = materialSparseVolumes_.Find(material);
+    if (slots == nullptr) {
+        return;
+    }
+
+    for (const AssetId svt : *slots) {
+        if (!svt.IsNull()) {
+            UnuseSparseVolumeTexture(svt);
+        }
+    }
+
+    (void)materialSparseVolumes_.Erase(material);
+}
+
+bool RenderSceneConnection::MaterialSparseVolumesSettled(AssetId material) const noexcept {
+    const Array<AssetId>* slots = materialSparseVolumes_.Find(material);
+    if (slots == nullptr) {
+        return true;
+    }
+
+    for (const AssetId svt : *slots) {
+        render::RenderSparseVolumeTextureId id;
+        if (svt.IsNull() || FindSendableSparseVolumeTexture(svt, id)) {
+            continue;
+        }
+
+        SparseVolumeTextureRenderInfo info;
+        if (!resources_.FindSparseVolumeTexture(svt, info) ||
+            info.state != SparseVolumeTextureRenderState::Failed) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+Result<void>
+RenderSceneConnection::FillSparseVolumeIds(FrameArena& arena, AssetId material,
+                                           render::RenderMaterialDesc& desc) const noexcept {
+    const Array<AssetId>* slots = materialSparseVolumes_.Find(material);
+    const usize count = slots != nullptr ? slots->Size() : 0;
+    auto ids = arena.TryNewArray<render::RenderSparseVolumeTextureId>(count);
+    if (!ids) {
+        return Result<void>::Failure(ids.Error());
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        // 실을 수 없는 칸(없음·Failed)은 null이다(렌더러의 없음 binding — 0 표본).
+        ids.Value()[index] = render::RenderSparseVolumeTextureId{};
+        (void)FindSendableSparseVolumeTexture((*slots)[index], ids.Value()[index]);
+    }
+
+    desc.sparseVolumeTextures =
+        Span<const render::RenderSparseVolumeTextureId>(ids.Value().Data(), count);
+    desc.referencedSparseVolumeTextureCount = static_cast<uint32>(count);
+    return Result<void>::Success();
+}
+
 void RenderSceneConnection::ClearAddsInFlight() noexcept {
     meshes_.ForEach(
         [](const RenderMeshKey&, Shared& shared) noexcept { shared.addInFlight = false; });
@@ -756,10 +848,43 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             !shared.added && resources_.FindMesh(key, info) && info.desc != nullptr;
         meshAdds += shared.addInFlight ? 1u : 0u;
     });
+    // 준비된 머티리얼의 SVT 사용자를 먼저 잡는다 — 이미 준비된 SVT는 아래 SVT 추가에 바로 든다.
     materials_.ForEach([&](const AssetId& asset, Shared& shared) noexcept {
         MaterialRenderInfo info;
         shared.addInFlight =
             !shared.added && resources_.FindMaterial(asset, info) && info.desc != nullptr;
+        if (!shared.addInFlight || info.sparseVolumeTextureAssets.IsEmpty() ||
+            materialSparseVolumes_.Find(asset) != nullptr) {
+            return;
+        }
+
+        if (auto used = UseMaterialSparseVolumes(asset, info); !used) {
+            if (!shared.sparseVolumeFailureReported) {
+                shared.sparseVolumeFailureReported = true;
+                Log::Error(LogRenderSceneConnection,
+                           "Render material {Asset} could not record its sparse volume textures "
+                           "({Error}); its add is retried every frame",
+                           asset, ErrorCodeName(used.Error()));
+            }
+
+            shared.addInFlight = false;
+            return;
+        }
+
+        shared.sparseVolumeFailureReported = false;
+    });
+    usize svtAdds = 0;
+    sparseVolumeTextures_.ForEach([&](const AssetId& asset, Shared& shared) noexcept {
+        SparseVolumeTextureRenderInfo info;
+        shared.addInFlight = !shared.added && resources_.FindSparseVolumeTexture(asset, info) &&
+                             info.desc != nullptr;
+        svtAdds += shared.addInFlight ? 1u : 0u;
+    });
+    materials_.ForEach([&](const AssetId& asset, Shared& shared) noexcept {
+        MaterialRenderInfo info;
+        // SVT가 정해질 때까지 추가하지 않는다(6.14절 8항 — 렌더러는 추가 때의 id를 쓴다).
+        shared.addInFlight = shared.addInFlight && MaterialSparseVolumesSettled(asset) &&
+                             resources_.FindMaterial(asset, info);
         // 첫 추가를 실을 때 profile 사용자를 잡는다(받아들여지지 않아도 유지 — 다음 packet에 다시
         // 싣고, 놓기는 머티리얼 Unuse). 실패하면 이번 프레임에는 이 머티리얼을 싣지 않는다.
         if (shared.addInFlight && materialProfiles_.Find(asset) == nullptr &&
@@ -781,13 +906,6 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         }
 
         materialAdds += shared.addInFlight ? 1u : 0u;
-    });
-    usize svtAdds = 0;
-    sparseVolumeTextures_.ForEach([&](const AssetId& asset, Shared& shared) noexcept {
-        SparseVolumeTextureRenderInfo info;
-        shared.addInFlight = !shared.added && resources_.FindSparseVolumeTexture(asset, info) &&
-                             info.desc != nullptr;
-        svtAdds += shared.addInFlight ? 1u : 0u;
     });
     usize profileAdds = 0;
     profiles_.ForEach([&](const AssetId&, ProfileShared& entry) noexcept {
@@ -855,6 +973,10 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             add = render::RenderMaterialAdd{render::RenderMaterialId{shared.slot}, *info.desc};
             if (filled) {
                 filled = FillProfileIds(arena, asset, add.desc);
+            }
+
+            if (filled) {
+                filled = FillSparseVolumeIds(arena, asset, add.desc);
             }
         }
     });

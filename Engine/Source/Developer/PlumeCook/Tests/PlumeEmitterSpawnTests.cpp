@@ -24,6 +24,8 @@ namespace {
 
 namespace pct = plume_compiler_test;
 
+// 불일치 stderr 줄의 시험 이름이다.
+constexpr StringView EsLabel = "emitter spawn";
 // 시스템 갱신 프레임 수다.
 constexpr usize EsFrames = 5;
 // Spawn Rate 시험의 DeltaTime이다(나머지가 드러나게 정수 배가 아닌 값).
@@ -169,25 +171,14 @@ struct EsEmitter {
     PlumeSystemCompileEmitter entries[1];
 };
 
-void EsWriteFloat(BenchChain& chain, StringView name, float value, float base) noexcept {
-    if (pct::FloatBits(value) != pct::FloatBits(base)) {
-        chain.Write(name, "float", pct::FloatBytes({value}));
-    }
-}
-
-void EsWriteInt(BenchChain& chain, StringView name, int32 value, int32 base) noexcept {
-    if (value != base) {
-        chain.Write(name, "int", pct::IntBytes({value}));
-    }
-}
-
 // Spawn Rate 호출을 사슬에 넣는다(기본값과 다른 입력만 호출 앞 사슬 쓰기로 덮는다) — 호출 뒤
 // HasSpawnedThisFrame과 Transient.SpawningbCanEverSpawn을 인스턴스 probe로 옮긴다.
 void EsRate(BenchChain& update, const SpawnRateCall& call) noexcept {
     const SpawnRateCall base;
-    EsWriteFloat(update, "SpawnRate.SpawnRate", call.rate, base.rate);
-    EsWriteInt(update, "SpawnRate.SpawnGroup", call.group, base.group);
-    EsWriteFloat(update, "SpawnRate.Spawn Probability", call.probability, base.probability);
+    BenchWriteFloatIfChanged(update, "SpawnRate.SpawnRate", call.rate, base.rate);
+    BenchWriteIntIfChanged(update, "SpawnRate.SpawnGroup", "int", call.group, base.group);
+    BenchWriteFloatIfChanged(update, "SpawnRate.Spawn Probability", call.probability,
+                             base.probability);
     update.Then(BenchModuleCall(update.doc, EsRateCallName,
                                 BenchEntry(PlumeEngineScriptSpawnRateId),
                                 {{EsProbabilityPin, call.useProbability}}));
@@ -197,12 +188,15 @@ void EsRate(BenchChain& update, const SpawnRateCall& call) noexcept {
 
 void EsBurst(BenchChain& update, const SpawnBurstCall& call) noexcept {
     const SpawnBurstCall base;
-    EsWriteInt(update, "SpawnBurst_Instantaneous.Spawn Count", call.count, base.count);
-    EsWriteFloat(update, "SpawnBurst_Instantaneous.Spawn Time", call.time, base.time);
-    EsWriteInt(update, "SpawnBurst_Instantaneous.Spawn Group", call.group, base.group);
-    EsWriteFloat(update, "SpawnBurst_Instantaneous.Spawn Probability", call.probability,
-                 base.probability);
-    EsWriteInt(update, "SpawnBurst_Instantaneous.Loop Count Limit", call.loopLimit, base.loopLimit);
+    BenchWriteIntIfChanged(update, "SpawnBurst_Instantaneous.Spawn Count", "int", call.count,
+                           base.count);
+    BenchWriteFloatIfChanged(update, "SpawnBurst_Instantaneous.Spawn Time", call.time, base.time);
+    BenchWriteIntIfChanged(update, "SpawnBurst_Instantaneous.Spawn Group", "int", call.group,
+                           base.group);
+    BenchWriteFloatIfChanged(update, "SpawnBurst_Instantaneous.Spawn Probability", call.probability,
+                             base.probability);
+    BenchWriteIntIfChanged(update, "SpawnBurst_Instantaneous.Loop Count Limit", "int",
+                           call.loopLimit, base.loopLimit);
     if (call.overrideAge) {
         update.Write("SpawnBurst_Instantaneous.Age", "float", pct::FloatBytes({call.age}));
     }
@@ -230,32 +224,6 @@ bool EsInfoIs(pct::VmRun& run, StringView name, const EmitterSpawnInfo& expected
                 static_cast<int>(name.ByteCount()), name.Data(), static_cast<uint32>(frame), count,
                 start, interval, group, expected.count, expected.interpStartDt, expected.intervalDt,
                 expected.group);
-    }
-
-    return same;
-}
-
-// run의 float 열 name이 expected와 bit로 같은가(다르면 stderr에 적는다).
-bool EsFloatIs(pct::VmRun& run, StringView name, float expected, usize frame) noexcept {
-    const float value = run.OutFloat(name, 0, pct::DataRunInstanceRow);
-    const bool same = pct::FloatBits(value) == pct::FloatBits(expected);
-    if (!same) {
-        fprintf(stderr, "emitter spawn %.*s frame %u: %.9g expected %.9g\n",
-                static_cast<int>(name.ByteCount()), name.Data(), static_cast<uint32>(frame), value,
-                expected);
-    }
-
-    return same;
-}
-
-// run의 bool 열 name이 expected인가(다르면 stderr에 적는다).
-bool EsBoolIs(pct::VmRun& run, StringView name, bool expected, usize frame) noexcept {
-    const int32 value = run.OutInt(name, 0, pct::DataRunInstanceRow);
-    const bool same = value == (expected ? VmTrue : 0);
-    if (!same) {
-        fprintf(stderr, "emitter spawn %.*s frame %u: %d expected %d\n",
-                static_cast<int>(name.ByteCount()), name.Data(), static_cast<uint32>(frame), value,
-                expected ? VmTrue : 0);
     }
 
     return same;
@@ -383,9 +351,11 @@ void EsCheck(ModuleBench& bench, const EsModules& modules, const EsSchedule& sch
             const EmitterSpawnResult result = SpawnRateStep(modules.rateCall, values, remainder);
             tally.rateSpawned += result.spawned ? 1 : 0;
             same = EsInfoIs(run, EsRateInfo, result.info, frame) && same;
-            same = EsFloatIs(run, EsRateRemainder, remainder, frame) && same;
-            same = EsBoolIs(run, EsRateSpawned, result.spawned, frame) && same;
-            same = EsBoolIs(run, EsRateCanSpawn, true, frame) && same;
+            same = BenchInstanceFloatIs(run, EsLabel, EsRateRemainder, remainder, frame) && same;
+            same =
+                BenchInstanceIntIs(run, EsLabel, EsRateSpawned, BenchBool(result.spawned), frame) &&
+                same;
+            same = BenchInstanceIntIs(run, EsLabel, EsRateCanSpawn, VmTrue, frame) && same;
         }
 
         if (modules.burst) {
@@ -396,7 +366,9 @@ void EsCheck(ModuleBench& bench, const EsModules& modules, const EsSchedule& sch
             const EmitterSpawnResult result = SpawnBurstStep(modules.burstCall, values);
             tally.burstSpawned += result.spawned ? 1 : 0;
             same = EsInfoIs(run, EsBurstInfo, result.info, frame) && same;
-            same = EsBoolIs(run, EsBurstSpawned, result.spawned, frame) && same;
+            same = BenchInstanceIntIs(run, EsLabel, EsBurstSpawned, BenchBool(result.spawned),
+                                      frame) &&
+                   same;
         }
     };
 
