@@ -996,11 +996,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         // Toon 픽셀의 조명(ToonShading 6.5절)도 같은 렌더 경로라 함께 쿠킹된다.
         auto toon =
             OpenDeferredLighting(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
-                                 desc_.irisNormal, toonLighting, DeferredToonLightingPixelType);
+                                 desc_.irisNormal, toonLighting, DeferredToonLightingPixelType,
+                                 desc_.toonUnifiedDiffuse ? DeferredToonUnifiedDiffuse : 0u);
         if (toon) {
-            toon = OpenDeferredLighting(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
-                                        desc_.irisNormal, toonReflection,
-                                        ReflectionEnvironmentToonPixelType);
+            toon = OpenDeferredLighting(
+                *allocator_, shaders, slots, desc_.clearCoatBottomNormal, desc_.irisNormal,
+                toonReflection, ReflectionEnvironmentToonPixelType,
+                desc_.toonReflectionQuantization ? ReflectionEnvironmentToonQuantization : 0u);
         }
 
         if (!toon) {

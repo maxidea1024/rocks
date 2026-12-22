@@ -14,6 +14,7 @@
 //   const float3 ramp = ToonDiffuseRamp(shading.toon, dot(N, L) * 0.5 + 0.5);
 #pragma once
 
+#include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 #include "/Engine/Private/Shading/ToonSurface.rsh"
 #include "/Engine/Shared/ToonProfileLayout.h"
@@ -26,6 +27,10 @@
 static const float ToonMinAnisotropicAlpha = 0.001;
 // 빗금 단계 수다(A → B → G → R → 1).
 static const float ToonHatchingSteps = 4.0;
+// 광원 무게 합의 하한이다(UE DeferredLightApplyToonDiffusePS).
+static const float ToonMinRampWeight = 0.0001;
+// 반사 계단이 log를 취하기 전의 밝기 하한이다(UE SubstrateToonQuantize).
+static const float ToonMinQuantizedReflection = 0.001;
 
 float4 ToonAtlasTexel(uint slice, int column, int row) {
     return TOON_PROFILE_ATLAS.Load(int4(column, row, int(slice), 0));
@@ -45,6 +50,22 @@ float3 ToonDiffuseRamp(ToonSurface toon, float position) {
 
 float3 ToonSpecularRamp(ToonSurface toon, float position) {
     return ToonRamp(toon, ToonAtlasSpecularRampRow, position + toon.specularOffset).rgb;
+}
+
+// 간접 반사를 계단으로 나눈다(6.3절 — UE SubstrateToonQuantize). 색의 log에서 HSV의 V를 반복 횟수만큼 접어 소수 부분을
+// ramp로 바꾼다. 반복이 0이면 그대로다.
+float3 ToonQuantizeReflection(ToonSurface toon, float3 color) {
+    float3 result = color;
+    if (toon.reflectionRepetition > 0.0) {
+        float3 hsv = RgbToHsvBranchless(log(max(color, ToonMinQuantizedReflection)));
+        const float level = hsv.z * toon.reflectionRepetition;
+        const float fraction = frac(level);
+        const float ramped = ToonRamp(toon, ToonAtlasSpecularIndirectRampRow, fraction).r;
+        hsv.z = (level - fraction + ramped) / toon.reflectionRepetition;
+        result = exp(HsvToRgb(hsv));
+    }
+
+    return result;
 }
 
 // 패턴 타일(0 = ramp offset, 1 = 빗금)의 값이다. 바깥 texel이 반대쪽을 복사한 테두리라 소수 부분만으로 이어진다.

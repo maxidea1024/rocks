@@ -977,9 +977,10 @@ ForwardDirectLightingTerms ForwardEyeBxDF(ShadingParameters shading, float3 N, f
 #if TOON_SHADING
 // UE SubstrateToonEvaluateCommon(SubstrateToonBSDF.ush, Docs/Design/ToonShading 6.1절)이다. 확산은 그림자 투과율을 이미
 // 담았으므로 transmission 칸에 둔다. 호출자는 표면 그림자를 반사에만 곱한다. ramp 자리의 N·L은 부호가 있어 빛의
-// 반대쪽도 ramp가 정한다.
+// 반대쪽도 ramp가 정한다. rampWeight는 광원 색을 곱하기 전의 무게와 무게 × ramp 자리다(6.2절 — TOON_UNIFIED_DIFFUSE면
+// 확산에 ramp를 곱하지 않는다).
 ForwardDirectLightingTerms ForwardToonBxDF(ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area,
-                                           float shadowTransmittance) {
+                                           float shadowTransmittance, out float2 rampWeight) {
     const ToonSurface toon = shading.toon;
     ForwardBxDFContext context = InitForwardBxDFContext(N, V, area.specularL);
     float highlight = 0.0;
@@ -998,7 +999,13 @@ ForwardDirectLightingTerms ForwardToonBxDF(ShadingParameters shading, float3 N, 
 
     const float transmittance = ToonShadowTransmittance(toon, shadowTransmittance);
     const float wrappedNoL = context.NoL * 0.5 + 0.5;
-    const float3 diffuseRamp = ToonDiffuseRamp(toon, toon.includeShadow ? wrappedNoL * transmittance : wrappedNoL);
+    const float rampPosition = toon.includeShadow ? wrappedNoL * transmittance : wrappedNoL;
+    rampWeight = float2(1.0, rampPosition) * (transmittance * area.falloff);
+#if TOON_UNIFIED_DIFFUSE
+    const float3 diffuseRamp = float3(1.0, 1.0, 1.0);
+#else
+    const float3 diffuseRamp = ToonDiffuseRamp(toon, rampPosition);
+#endif
     ForwardDirectLightingTerms terms;
     terms.diffuse = float3(0.0, 0.0, 0.0);
     terms.transmission =
@@ -1527,6 +1534,9 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     transmissionShadow *= 1.0 - contactOcclusion;
 #endif
 
+#if TOON_SHADING
+    float2 toonRampWeight = float2(0.0, 0.0);
+#endif
     ForwardDirectLightingTerms terms;
     if (shading.shadingModel == ShadingModelClearCoat) {
         terms = ForwardClearCoatBxDF(bxdfShading, bxdfNormal, N, V, area);
@@ -1552,7 +1562,7 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
 #if TOON_SHADING
     } else if (shading.shadingModel == ShadingModelToon) {
         // 투과율은 거리 기반 그림자(shadow.y)다. 접촉·반투명 그림자는 반사에만 건다(UE).
-        terms = ForwardToonBxDF(bxdfShading, N, V, area, shadow.y);
+        terms = ForwardToonBxDF(bxdfShading, N, V, area, shadow.y, toonRampWeight);
         transmissionShadow = 1.0;
 #endif
     } else {
@@ -1569,6 +1579,10 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     terms.transmission *= area.falloffColor;
     result.diffuse = scale * (shadow.x * terms.diffuse + transmissionShadow * terms.transmission) * light.diffuseScale;
     result.specular = scale * shadow.x * terms.specular * light.specularScale;
+#if TOON_UNIFIED_DIFFUSE
+    // 표면 색은 광원의 무게가 아니다(UE).
+    result.toonRamp = toonRampWeight * Luminance(scale);
+#endif
     return result;
 }
 
@@ -1630,6 +1644,18 @@ float DirectLightingCloudShadow(uint lightIndex, float3 P) {
 void AccumulateLightingSplit(inout LightingSplit total, LightingSplit light) {
     total.diffuse += light.diffuse;
     total.specular += light.specular;
+#if TOON_UNIFIED_DIFFUSE
+    total.toonRamp += light.toonRamp;
+#endif
+}
+
+// 광원 밖에서 정한 그림자(구름, 이종 볼륨)를 기여 전체에 곱한다.
+void ShadowLightingSplit(inout LightingSplit light, float shadow) {
+    light.diffuse *= shadow;
+    light.specular *= shadow;
+#if TOON_UNIFIED_DIFFUSE
+    light.toonRamp *= shadow;
+#endif
 }
 
 // 표면의 직접광 확산·반사 몫이다(32.3절 — DefaultLit과 GBuffer D 모델 다섯(SubsurfaceProfile — 32.6.13절). Unlit과
@@ -1682,15 +1708,12 @@ LightingSplit EvaluateDirectLighting(DirectLightingSurface surface) {
 #if DIRECT_LIGHTING_CLOUD_SHADOW == 1
         // 구름 그림자는 광원 감쇠 전체(확산·투과·반사)에 곱한다(UE AttenuationRGB).
         if (item < directionalCount) {
-            const float cloud = DirectLightingCloudShadow(lightIndex, P);
-            contribution.diffuse *= cloud;
-            contribution.specular *= cloud;
+            ShadowLightingSplit(contribution, DirectLightingCloudShadow(lightIndex, P));
         }
 #elif DIRECT_LIGHTING_CLOUD_SHADOW == 2
         // 대표 광원의 정점 구름 그림자는 확산·반사에 곱한다(UE ForwardLightingCommon.ush:250–252).
         if (item == 0u && directionalCount > 0u) {
-            contribution.diffuse *= surface.directionalCloudShadow;
-            contribution.specular *= surface.directionalCloudShadow;
+            ShadowLightingSplit(contribution, surface.directionalCloudShadow);
         }
 #endif
 #if DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW
@@ -1698,14 +1721,17 @@ LightingSplit EvaluateDirectLighting(DirectLightingSurface surface) {
         {
             const float record = DIRECT_LIGHTING_LIGHT_DATA[lightIndex * ForwardLightFloat4Count + 10u].y;
             if (record >= 0.0) {
-                const float volumeShadow = SampleHeterogeneousVolumeShadow(uint(record), P);
-                contribution.diffuse *= volumeShadow;
-                contribution.specular *= volumeShadow;
+                ShadowLightingSplit(contribution, SampleHeterogeneousVolumeShadow(uint(record), P));
             }
         }
 #endif
         AccumulateLightingSplit(lighting, contribution);
     }
 
+#if TOON_UNIFIED_DIFFUSE
+    // 무게로 평균한 자리에서 ramp를 한 번 읽는다. 광원마다 읽지 않으므로 계단이 겹치지 않는다.
+    const float rampPosition = lighting.toonRamp.y / max(lighting.toonRamp.x, ToonMinRampWeight);
+    lighting.diffuse *= ToonDiffuseRamp(shading.toon, rampPosition);
+#endif
     return lighting;
 }

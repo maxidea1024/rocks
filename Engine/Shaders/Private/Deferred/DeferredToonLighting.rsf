@@ -4,7 +4,12 @@
 //
 // 해독·광원 반복·그림자·sky 식은 일반 pass와 같은 함수다. 다른 점은 TOON_SHADING이다: subsurface profile atlas 대신 toon
 // profile atlas를 읽는다(D3D11 픽셀 단계의 texture는 16개뿐이다).
+//
+// 퍼뮤테이션 TOON_UNIFIED_DIFFUSE(직접광 — 6.2절)와 TOON_REFLECTION_QUANTIZATION(반사 — 6.3절)은 렌더러 설정이 고른다.
 #define TOON_SHADING 1
+#ifndef TOON_REFLECTION_QUANTIZATION
+#define TOON_REFLECTION_QUANTIZATION 0
+#endif
 
 #include "/Engine/Private/Deferred/DeferredLightingCommon.rsh"
 

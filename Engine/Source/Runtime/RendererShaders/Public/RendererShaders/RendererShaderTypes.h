@@ -52,8 +52,9 @@ ROCKS_SHADER_TYPE_NAME(DeferredDefaultLitPixelType, "DeferredDefaultLitPixel");
 // DeferredLightingPixel과 같다.
 ROCKS_SHADER_TYPE_NAME(ReflectionEnvironmentPixelType, "ReflectionEnvironmentPixel");
 // Toon 픽셀만 조명하는 Deferred 직접광·반사 합성 PS 둘(Docs/Design/ToonShading 6.5절, 원문
-// /Engine/Private/Deferred/DeferredToonLighting.rsf)이다. 파라미터·퍼뮤테이션은
-// DeferredLightingPixel과 같고 profile atlas를 더 읽는다.
+// /Engine/Private/Deferred/DeferredToonLighting.rsf)이다. 파라미터는 DeferredLightingPixel과 같고
+// profile atlas를 더 읽는다. 퍼뮤테이션은 DeferredLightingPixel의 것 뒤에 하나씩 더 있다
+// (DeferredToonUnifiedDiffuse, ReflectionEnvironmentToonQuantization).
 ROCKS_SHADER_TYPE_NAME(DeferredToonLightingPixelType, "DeferredToonLightingPixel");
 ROCKS_SHADER_TYPE_NAME(ReflectionEnvironmentToonPixelType, "ReflectionEnvironmentToonPixel");
 // screen-space 반사 PS(34.2절 RS10b, 원문 /Engine/Private/Deferred/ScreenSpaceReflections.rsf —
@@ -110,6 +111,10 @@ ROCKS_SHADER_TYPE_NAME(ToonProfileAtlasFillPixelType, "ToonProfileAtlasFillPixel
 // IRIS_NORMAL — 32.10.4절 RS9b5b, 선언 순 혼합 기수): 0은 둘 다 끔, 비트를 OR한다.
 inline constexpr uint32 DeferredLightingClearCoatBottomNormal = 1;
 inline constexpr uint32 DeferredLightingIrisNormal = 2;
+// DeferredToonLightingPixel의 TOON_UNIFIED_DIFFUSE 비트다(ToonShading 6.2절).
+inline constexpr uint32 DeferredToonUnifiedDiffuse = 4;
+// ReflectionEnvironmentToonPixel의 TOON_REFLECTION_QUANTIZATION 비트다(ToonShading 6.3절).
+inline constexpr uint32 ReflectionEnvironmentToonQuantization = 4;
 // SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b, 원문
 // /Engine/Private/Deferred/SubsurfaceRecombine.rsf — 엔진 타입, 렌더 경로 Deferred일 때만,
 // 퍼뮤테이션 없음). VS는 엔진 FullscreenTriangleVertex, 파라미터는 SubsurfaceRecombine, 출력은 새

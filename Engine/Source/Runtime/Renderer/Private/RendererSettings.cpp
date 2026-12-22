@@ -49,6 +49,19 @@ constinit cvar::BootCVar<int32> ToonProfileResolutionVar =
               "hatching pattern tiles. Rounded up to 64, 128 or 256.")
         .Range(64, 256);
 
+constinit cvar::BootCVar<int32> ToonUnifiedDiffuseVar =
+    cvar::Boot("render.toon.unified_diffuse", 0)
+        .Help("Deferred views gather every light on a toon surface first and read the diffuse ramp "
+              "once (1), so the steps of several lights do not overlap. 0 reads the ramp for each "
+              "light.")
+        .Range(0, 1);
+
+constinit cvar::BootCVar<int32> ToonReflectionQuantizationVar =
+    cvar::Boot("render.toon.reflection_quantization", 0)
+        .Help("Deferred views split the sky and capture reflections of toon surfaces into the "
+              "steps set by the toon profile (1). 0 keeps them smooth.")
+        .Range(0, 1);
+
 constinit cvar::BootCVar<int32> LayeredSurfaceStorageVar =
     cvar::Boot("render.layered.storage", 1)
         .Help("How Deferred views store surfaces when the cooked shaders have both forms: 1 keeps "
@@ -1923,6 +1936,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::DepthPrepassVar, renderer_settings_detail::DBufferDecalsVar,
         renderer_settings_detail::LayeredSurfaceStorageVar,
         renderer_settings_detail::ToonProfileResolutionVar,
+        renderer_settings_detail::ToonUnifiedDiffuseVar,
+        renderer_settings_detail::ToonReflectionQuantizationVar,
         renderer_settings_detail::SupportPrimitiveAlphaHoldoutVar,
         renderer_settings_detail::MsaaCountVar, renderer_settings_detail::RenderPathVar,
         renderer_settings_detail::ScreenPercentageVar,
@@ -2528,6 +2543,14 @@ bool DBufferDecalsSetting() noexcept {
 
 uint32 ToonProfileResolutionSetting() noexcept {
     return static_cast<uint32>(renderer_settings_detail::ToonProfileResolutionVar.Get());
+}
+
+bool ToonUnifiedDiffuseSetting() noexcept {
+    return renderer_settings_detail::ToonUnifiedDiffuseVar.Get() != 0;
+}
+
+bool ToonReflectionQuantizationSetting() noexcept {
+    return renderer_settings_detail::ToonReflectionQuantizationVar.Get() != 0;
 }
 
 bool LayeredSurfaceStorageSetting() noexcept {

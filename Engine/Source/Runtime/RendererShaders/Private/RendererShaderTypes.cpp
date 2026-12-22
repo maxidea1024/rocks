@@ -794,6 +794,15 @@ constexpr shader::ShaderParameterLayout DeferredLightingLayouts[] = {
 constexpr shader::ShaderPermutationDimension DeferredLightingDimensions[] = {
     shader::ShaderPermutationDimension::Bool("CLEAR_COAT_BOTTOM_NORMAL"),
     shader::ShaderPermutationDimension::Bool("IRIS_NORMAL")};
+// Toon 전용 차원(ToonShading 6.2·6.3절)은 뒤에 붙어 앞 비트를 바꾸지 않는다.
+constexpr shader::ShaderPermutationDimension DeferredToonLightingDimensions[] = {
+    shader::ShaderPermutationDimension::Bool("CLEAR_COAT_BOTTOM_NORMAL"),
+    shader::ShaderPermutationDimension::Bool("IRIS_NORMAL"),
+    shader::ShaderPermutationDimension::Bool("TOON_UNIFIED_DIFFUSE")};
+constexpr shader::ShaderPermutationDimension ReflectionEnvironmentToonDimensions[] = {
+    shader::ShaderPermutationDimension::Bool("CLEAR_COAT_BOTTOM_NORMAL"),
+    shader::ShaderPermutationDimension::Bool("IRIS_NORMAL"),
+    shader::ShaderPermutationDimension::Bool("TOON_REFLECTION_QUANTIZATION")};
 
 constexpr shader::ShaderTypeDesc
 MakeDeferredLightingPixel(shader::ShaderTypeName name,
@@ -811,10 +820,18 @@ constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc =
 constexpr shader::ShaderTypeDesc DeferredDefaultLitPixelDesc =
     MakeDeferredLightingPixel(DeferredDefaultLitPixelType);
 // Toon 픽셀의 조명·반사 PS(ToonShading 6.5절)다.
+constexpr shader::ShaderTypeDesc
+MakeDeferredToonPixel(shader::ShaderTypeName name,
+                      Span<const shader::ShaderPermutationDimension> dimensions) noexcept {
+    shader::ShaderTypeDesc desc = MakeDeferredLightingPixel(name, DeferredToonLightingSource);
+    desc.permutation.dimensions = dimensions;
+    return desc;
+}
+
 constexpr shader::ShaderTypeDesc DeferredToonLightingPixelDesc =
-    MakeDeferredLightingPixel(DeferredToonLightingPixelType, DeferredToonLightingSource);
+    MakeDeferredToonPixel(DeferredToonLightingPixelType, DeferredToonLightingDimensions);
 constexpr shader::ShaderTypeDesc ReflectionEnvironmentToonPixelDesc =
-    MakeDeferredLightingPixel(ReflectionEnvironmentToonPixelType, DeferredToonLightingSource);
+    MakeDeferredToonPixel(ReflectionEnvironmentToonPixelType, ReflectionEnvironmentToonDimensions);
 // screen-space 반사 PS(34.2절 RS10b — Deferred만, 품질 퍼뮤테이션 1–4)다.
 constexpr shader::ShaderParameterLayout ScreenSpaceReflectionLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),

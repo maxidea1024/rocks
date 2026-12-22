@@ -69,7 +69,8 @@ bool DeferredLightingUsesDefaultLitPixel(uint32 shadingModelMask, bool hasGBuffe
 Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
                                   const SharedConstantSlotTable& slots, bool clearCoatBottomNormal,
                                   bool irisNormal, DeferredLightingShaders& out,
-                                  const shader::ShaderTypeName& type) noexcept {
+                                  const shader::ShaderTypeName& type,
+                                  uint32 typePermutation) noexcept {
     // Deferred를 쿠킹하지 않은 집합은 기본 퍼뮤테이션도 없다(NotFound — 로그 없음).
     if (auto present = shaders.FindEntry(type.hash, shader::NoVertexInputType); !present) {
         return Result<void>::Failure(present.Error());
@@ -77,7 +78,7 @@ Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
 
     const uint32 permutation =
         (clearCoatBottomNormal ? DeferredLightingClearCoatBottomNormal : 0u) |
-        (irisNormal ? DeferredLightingIrisNormal : 0u);
+        (irisNormal ? DeferredLightingIrisNormal : 0u) | typePermutation;
     auto pixel = shaders.FindEntry(type.hash, shader::NoVertexInputType, permutation);
     if (!pixel) {
         Log::Error(

@@ -253,6 +253,14 @@ ROCKS_RENDERER_API bool LayeredSurfaceStorageSetting() noexcept;
 // RendererGpuDesc::toonProfileResolution에 준다.
 ROCKS_RENDERER_API uint32 ToonProfileResolutionSetting() noexcept;
 
+// 설정 render.toon.unified_diffuse 값이다(등록 전이면 기본값 — 끔).
+// RendererGpuDesc::toonUnifiedDiffuse에 준다.
+ROCKS_RENDERER_API bool ToonUnifiedDiffuseSetting() noexcept;
+
+// 설정 render.toon.reflection_quantization 값이다(등록 전이면 기본값 — 끔).
+// RendererGpuDesc::toonReflectionQuantization에 준다.
+ROCKS_RENDERER_API bool ToonReflectionQuantizationSetting() noexcept;
+
 // 설정 render.deferred.support_primitive_alpha_holdout 값이다(등록 전이면 기본값 — 끔, 46.5절
 // HO2). 호스트가 RendererDesc::supportPrimitiveAlphaHoldout에 준다.
 ROCKS_RENDERER_API bool SupportPrimitiveAlphaHoldoutSetting() noexcept;

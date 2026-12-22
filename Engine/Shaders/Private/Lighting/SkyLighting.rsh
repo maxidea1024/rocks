@@ -307,9 +307,9 @@ LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 norma
     // UE CompositeReflections — ClearCoat는 바닥층 SSR을 coat 비율로 (0, 1)에 섞는다.
     const float bottomCoat = clearCoatLayers ? shading.customData0 : 0.0;
     const float bottomStart = lerp(1.0 - ssr.a, 1.0, bottomCoat) * occlusion;
-    const float3 bottom = ssrColor * (1.0 - bottomCoat) +
-                          ReflectionCaptureComposite(P, reflection, roughness, bottomStart, skyReflection, svPosition,
-                                                     viewDepth);
+    const float3 environment =
+        ReflectionCaptureComposite(P, reflection, roughness, bottomStart, skyReflection, svPosition, viewDepth);
+    const float3 bottom = ssrColor * (1.0 - bottomCoat) + environment;
     float3 specular;
     if (clearCoatLayers) {
         const float clearCoat = shading.customData0;
@@ -331,7 +331,14 @@ LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 norma
     } else {
 #if TOON_SHADING
         // Toon은 근사 식과 profile 배율이다(UE SubstrateEvaluation.ush Toon 환경광).
-        specular = bottom * SkyLightingEnvBrdfApprox(colors.specular, roughness, noV) * SkyLightingSpecularScale(shading);
+        const float3 toonBrdf =
+            SkyLightingEnvBrdfApprox(colors.specular, roughness, noV) * SkyLightingSpecularScale(shading);
+#if TOON_REFLECTION_QUANTIZATION
+        // SSR은 계단으로 나눈 뒤에 더한다(UE).
+        specular = ToonQuantizeReflection(shading.toon, environment * toonBrdf) + ssrColor * toonBrdf;
+#else
+        specular = bottom * toonBrdf;
+#endif
 #else
         specular = bottom * SkyLightingEnvBrdf(colors.specular, roughness, noV);
 #endif

@@ -486,6 +486,12 @@ struct RendererGpuDesc {
     // toon profile atlas의 폭이다(render.toon.profile_resolution — ToonProfileResolutionSetting(),
     // 64·128·256으로 올린다). ramp 표본 수이자 패턴 타일 한 변이다.
     uint32 toonProfileResolution = DefaultToonProfileResolution;
+    // Deferred view의 Toon 표면이 모든 광원을 모은 뒤 확산 ramp를 한 번만 읽는가다
+    // (render.toon.unified_diffuse — ToonUnifiedDiffuseSetting(), ToonShading 6.2절).
+    bool toonUnifiedDiffuse = false;
+    // Deferred view의 Toon 표면이 간접 반사를 profile의 계단으로 나누는가다
+    // (render.toon.reflection_quantization — ToonReflectionQuantizationSetting(), 6.3절).
+    bool toonReflectionQuantization = false;
     // Forward+ 주 view의 MSAA 표본 수다(render.msaa_count — MsaaCountSetting(), 1·2·4, 31.2절 결정
     // RS8-1). 장치가 낮출 수 있다(SelectMsaaSampleCount).
     uint32 msaaSampleCount = 1;

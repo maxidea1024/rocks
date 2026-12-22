@@ -39,6 +39,11 @@
 #include "/Engine/Private/Shading/ToonSurface.rsh"
 #endif
 
+// 모든 광원을 모은 뒤 확산 ramp를 한 번만 읽는가다(ToonShading 6.2절 — Deferred Toon 직접광 pass의 퍼뮤테이션).
+#ifndef TOON_UNIFIED_DIFFUSE
+#define TOON_UNIFIED_DIFFUSE 0
+#endif
+
 // 비금속 F0 배율(specular 1 → 8%)이다.
 static const float DielectricSpecularScale = 0.08;
 // ClearCoat 바닥층 roughness 상한(UE — 여러 층의 SphereSinAlpha 역함수를 위해 254/255로 자른다,
@@ -51,12 +56,19 @@ static const float ClearCoatMaxBottomRoughness = 254.0 / 255.0;
 struct LightingSplit {
     float3 diffuse;
     float3 specular;
+#if TOON_UNIFIED_DIFFUSE
+    // 광원 무게와 무게 × ramp 자리의 합이다.
+    float2 toonRamp;
+#endif
 };
 
 LightingSplit MakeLightingSplit(float3 diffuse, float3 specular) {
     LightingSplit split;
     split.diffuse = diffuse;
     split.specular = specular;
+#if TOON_UNIFIED_DIFFUSE
+    split.toonRamp = float2(0.0, 0.0);
+#endif
     return split;
 }
 

@@ -188,6 +188,33 @@ TEST(RendererSettings_ToonProfileResolutionDefaultAndOverride) {
     CHECK(render::ToonProfileResolutionSetting() == 256);
 }
 
+// Toon의 확산 합치기와 반사 계단은 기본 끔이다(ToonShading 6.2·6.3절).
+TEST(RendererSettings_ToonLightingOptionsDefaultAndOverride) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(!render::ToonUnifiedDiffuseSetting());
+        CHECK(!render::ToonReflectionQuantizationSetting());
+        CHECK(!render::RendererGpuDesc{}.toonUnifiedDiffuse);
+        CHECK(!render::RendererGpuDesc{}.toonReflectionQuantization);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.toon.unified_diffuse", "1"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.toon.reflection_quantization", "1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::ToonUnifiedDiffuseSetting());
+    CHECK(render::ToonReflectionQuantizationSetting());
+}
+
 // Subsurface 투과 기준 거리는 기본 0.15 m이고 [0.05, 1] 밖 값은 받지 않는다(32.3절 RS9a1).
 TEST(RendererSettings_SubsurfaceTransmittanceDistanceDefaultAndRange) {
     {

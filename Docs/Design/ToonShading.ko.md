@@ -1,6 +1,6 @@
 # Toon 셰이딩(UE Substrate Toon BSDF 대응)
 
-상태: TO1–TO3 구현(빌드·시험 전), 다음은 TO4(개정 3, 2026-12-23). 담당은 렌더 세션이다. [다층 표면](LayeredSurface.ko.md)의 LS-F4다.
+상태: TO1–TO4 구현(빌드·시험 전), 다음은 TO5(개정 4, 2026-12-23). 담당은 렌더 세션이다. [다층 표면](LayeredSurface.ko.md)의 LS-F4다.
 
 ## 1. 목적과 범위
 
@@ -122,11 +122,18 @@ profile은 최대 256개다. 넘치면 오류를 한 번 남기고 0번을 쓴�
 
 `render.toon.unified_diffuse`(기본 0 — UE와 같음)가 1이면 광원마다 ramp를 읽지 않는다. 광원의 확산 합과 무게를 따로 모으고, 끝에서 무게 평균 N·L로 ramp를 한 번 읽는다. 광원이 여럿일 때 계단이 겹치지 않는다. `Deferred` 계열의 직접광만 쓴다. 다른 경로에서는 광원마다 읽는다(UE와 같음).
 
+- 확산은 광원마다 ramp 없이 더한다. 색, 감쇠, 그림자, `diffuseScale`은 지금과 같이 곱한다.
+- 무게 `W`는 `그림자 투과율 × 거리 감쇠 × 휘도(광원 색 × 마스크)`다. 구름 그림자와 이종 볼륨 그림자도 곱한다. 표면 색은 넣지 않는다.
+- ramp 자리 `x`는 6.1절과 같다. `includeShadow`면 투과율을 곱한 값이다.
+- 끝에서 `확산 × ramp(ΣWx ÷ max(ΣW, 0.0001) + 패턴 오프셋)`을 구한다.
+
+직접광 PS가 화소의 광원을 한 번에 돌므로 두 합은 셰이더 변수에 담는다. 추가 렌더 타깃과 추가 pass가 없다(결정 TOD9). 퍼뮤테이션 `TOON_UNIFIED_DIFFUSE`를 렌더러를 열 때 `RendererGpuDesc::toonUnifiedDiffuse`로 고른다.
+
 ### 6.3 간접광
 
 - 확산은 `확산색 × diffuseIndirectScale`에 sky SH를 곱한다.
 - 반사는 `EnvBRDFApprox(F0, 거칠기, N·V) × specularIndirectScale`이다. 방향은 off-specular peak를 쓴다.
-- `render.toon.reflection_quantization`(기본 0 — UE와 같음)이 1이고 반복이 0보다 크면 반사 밝기를 계단으로 나눈다. 색을 log로 옮기고 HSV의 V를 반복 횟수만큼 접어 ramp를 읽은 뒤 되돌린다.
+- `render.toon.reflection_quantization`(기본 0 — UE와 같음)이 1이고 반복이 0보다 크면 반사 밝기를 계단으로 나눈다. 색을 log로 옮기고 HSV의 V를 반복 횟수만큼 접어 ramp를 읽은 뒤 되돌린다. sky와 capture 반사에만 적용한다. SSR은 계단으로 나눈 뒤에 더한다(UE와 같음). `Deferred` 반사 합성 pass만 쓴다. 퍼뮤테이션 `TOON_REFLECTION_QUANTIZATION`을 `RendererGpuDesc::toonReflectionQuantization`으로 고른다.
 
 ### 6.4 저장
 
@@ -162,6 +169,7 @@ GBuffer decal은 색·노멀·거칠기를 바꾼다. DBuffer decal은 base pass
 | TOD6 | `Surface Toon`을 `DeferredLayered`로 쿠킹해도 base pass가 표면 하나를 변환한다. closure 내보내기(LayeredSurface 8.9절)를 거치지 않는다 |
 | TOD7 | 패턴 UV 12 bit는 반올림해 묶는다. UE는 버림이다. 반올림은 푼 값을 다시 묶어도 같은 값이라, 다층 저장에서 GBuffer로 옮겨도 패턴이 움직이지 않는다 |
 | TOD8 | atlas는 정수 좌표로 읽고 셰이더가 두 texel을 섞는다. UE는 bilinear 샘플러를 쓴다. OpenGL ES는 한 texture에 정수 읽기와 샘플러를 함께 쓸 수 없고, 폭은 atlas에서 바로 얻는다. 값은 같다 |
+| TOD9 | 확산 합치기의 합을 직접광 PS 안에서 구한다. UE는 광원마다 따로 그리므로 렌더 타깃 둘에 쌓고 pass 하나로 ramp를 적용한다. 식은 같다 |
 
 ## 8. 단계
 
@@ -170,11 +178,12 @@ GBuffer decal은 색·노멀·거칠기를 바꾼다. DBuffer decal은 base pass
 | TO1 | `ToonProfile` 에셋, 노드 번역, 상수 프로그램 연산, 쿠킹 참조, 인스턴스 덮어쓰기 | 번역 시험(기본값·연결·인스턴스·막힌 연산), 원문 golden, 에셋 저장·쿠킹 왕복, 상수 연산 시험 |
 | TO2 | 렌더러 profile 목록, atlas 굽기, `WorldIntegration` 등록 | GPU 시험: 굽힌 ramp가 CPU 커브와 같고 타일 테두리가 이어짐. 등록·해제·교체 단위 시험 |
 | TO3 | GBuffer·다층 저장, 직접광, 그림자와 빗금, 간접광, decal, Forward+ | GPU 시험: 저장 왕복, 셰이더 dxc·fxc 컴파일(조명 pass 둘과 Toon 머티리얼의 Forward+·GBuffer·다층 base pass). 직접광의 CPU 대조는 시험 머티리얼이 생기는 TO5 장면에서 한다 |
-| TO4 | 확산 합치기, 반사 계단 | 광원 둘의 CPU 대조, 반사 계단 식의 CPU 대조 |
+| TO4 | 확산 합치기, 반사 계단 | 설정·퍼뮤테이션 시험. 광원 둘과 반사 계단의 CPU 대조는 TO5 장면에서 한다 |
 | TO5 | 시험 콘텐츠, Sandbox 장면, 에디터 에셋 종류 | self-test: 계단 수, 그림자 빗금, 두 저장 방식과 Forward+의 화면 비교. 화면 캡처 확인 |
 
 ## 9. 개정
 
+- 개정 4(2026-12-23): TO4를 구현했다. 6.2·6.3절에 식, 적용 범위, 퍼뮤테이션을 적고 결정 TOD9를 더했다.
 - 개정 3(2026-12-23): TO3을 구현했다. 6.1절의 빗금 세기와 하이라이트 자리를 UE 원문에 맞게 바로잡았다. 결정 TOD7·TOD8을 더하고, 직접광의 CPU 대조를 TO5로 옮겼다.
 - 개정 2(2026-12-23): TO2를 구현했다. 5절에 다시 굽는 조건, 패턴이 없는 경우, 밉 선택, 목록 코드 공유를 적었다.
 - 개정 1(2026-12-23): 처음 썼다. UE 5.8 조사, profile·머티리얼·atlas·셰이딩 설계, 결정 TOD1–TOD6, 단계 TO1–TO5.

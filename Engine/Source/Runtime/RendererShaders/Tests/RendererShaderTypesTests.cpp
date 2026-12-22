@@ -302,17 +302,28 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(defaultLitLighting->renderPaths == shader::DeferredShaderRenderPaths);
     CHECK(defaultLitLighting->permutation.dimensions.Size() ==
           deferredLighting->permutation.dimensions.Size());
-    // Toon 픽셀의 조명·반사 PS(ToonShading 6.5절)도 조명 PS와 같은 경로·퍼뮤테이션이다.
+    // Toon 픽셀의 조명·반사 PS(ToonShading 6.5절)도 같은 경로이고 퍼뮤테이션이 뒤에 하나씩 더 있다.
     const char* const toonLighting[] = {"DeferredToonLightingPixel",
                                         "ReflectionEnvironmentToonPixel"};
-    for (const char* name : toonLighting) {
-        const shader::ShaderTypeDesc* type = FindType(name);
+    const StringView toonDefines[] = {"TOON_UNIFIED_DIFFUSE", "TOON_REFLECTION_QUANTIZATION"};
+    for (usize index = 0; index < 2; ++index) {
+        const shader::ShaderTypeDesc* type = FindType(toonLighting[index]);
         REQUIRE(type != nullptr);
         CHECK(type->renderPaths == shader::DeferredShaderRenderPaths);
         CHECK(type->parameterLayouts.Size() == deferredLighting->parameterLayouts.Size());
-        CHECK(type->permutation.dimensions.Size() ==
-              deferredLighting->permutation.dimensions.Size());
+        REQUIRE(type->permutation.dimensions.Size() ==
+                deferredLighting->permutation.dimensions.Size() + 1);
+        CHECK(type->permutation.dimensions[0].defineName ==
+              deferredLighting->permutation.dimensions[0].defineName);
+        CHECK(type->permutation.dimensions[1].defineName ==
+              deferredLighting->permutation.dimensions[1].defineName);
+        CHECK(type->permutation.dimensions[2].kind == shader::ShaderPermutationKind::Bool);
+        CHECK(type->permutation.dimensions[2].defineName == toonDefines[index]);
+        CHECK(!type->permutation.dimensions[2].developmentOnly);
     }
+
+    CHECK(render::DeferredToonUnifiedDiffuse == 4);
+    CHECK(render::ReflectionEnvironmentToonQuantization == 4);
 
     // 반사 합성 PS(34.2절 RS10a)는 조명 PS와 같은 경로·퍼뮤테이션이다.
     const shader::ShaderTypeDesc* reflectionEnvironment = FindType("ReflectionEnvironmentPixel");

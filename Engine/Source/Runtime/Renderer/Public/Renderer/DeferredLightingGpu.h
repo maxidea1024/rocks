@@ -105,12 +105,12 @@ struct DeferredLightingInputs {
 // DeferredDefaultLitPixelType(43.5b절 BW2) 또는 여러 겹 화소의 LayeredClosureLightingPixelType·
 // LayeredClosureReflectionPixelType(LayeredSurface 8.7절), Toon 픽셀의
 // DeferredToonLightingPixelType· ReflectionEnvironmentToonPixelType(ToonShading 6.5절)이다(같은
-// 파라미터·퍼뮤테이션).
-ROCKS_RENDERER_API Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
-                                                     const SharedConstantSlotTable& slots,
-                                                     bool clearCoatBottomNormal, bool irisNormal,
-                                                     DeferredLightingShaders& out,
-                                                     const shader::ShaderTypeName& type) noexcept;
+// 파라미터·퍼뮤테이션). typePermutation은 그 타입에만 있는 퍼뮤테이션 비트다
+// (DeferredToonUnifiedDiffuse, ReflectionEnvironmentToonQuantization — 다른 타입은 0).
+ROCKS_RENDERER_API Result<void>
+OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders, const SharedConstantSlotTable& slots,
+                     bool clearCoatBottomNormal, bool irisNormal, DeferredLightingShaders& out,
+                     const shader::ShaderTypeName& type, uint32 typePermutation = 0) noexcept;
 
 // view의 Deferred 직접광에 DefaultLit 전용 PS(DeferredDefaultLitPixelType — 43.5b절 BW2)를
 // 쓰는가다. shadingModelMask는 view base pass 묶음의 shading model 비트
