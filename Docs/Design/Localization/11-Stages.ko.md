@@ -120,7 +120,9 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5b2 | 쿠킹: 게임 모듈의 코드 문구와 에셋 문구로 언어별 `.textcat`, 에디터 `<언어>.editor.textcat`, 쿠킹 결정성(쿠킹 세션과 맞춤 — 7.6절 "LZ5b2 나눔") |
 | LZ5b2a | 읽기 범위(`TextCatalogReadScope` — Meta 빼기·domain 고르기·지금 원문의 번역만)와 `CookTextCatalogs`·`text-cook` 명령(7.6절 "LZ5b2a 구현 규칙") |
 | LZ5b2b | 게임·도구 문구 나누기(7.6절 "LZ5b2b 구현 규칙" — 링크 폐포를 넘기는 처음 계획을 UE처럼 모듈 종류로 바꿈): 원문 언어 파일 머리 `use`, 같은 키는 게임 모듈 domain 먼저, `TextCatalogReadScope::toolTexts`, `text-cook --tool-texts` |
-| LZ5b2c | asset-cook이 쿠킹 루트 `Localization/`에 `.textcat`을 둠, 호스트의 `cookedFolder`, 출시 빌드의 `roots` 거부(쿠킹·에셋 세션과 맞춤) |
+| LZ5b2c1 | asset-cook이 쿠킹 루트 `Localization/`에 `.textcat`을 둠(`CookGameTexts` — `CookSettings::cultures`와 상위 언어, 번역 오류면 게시하지 않음), 게임 에셋이 도구 문구 키를 쓰면 `text-check` 오류(7.6절 "LZ5b2c 구현 규칙") |
+| LZ5b2c2 | 호스트가 쿠킹한 문구를 읽음: `HostTextServiceDesc::cookedRoot`, 쿠킹한 폴더와 JSON5 가운데 고르는 규칙, Sandbox·UiDemo 연결 |
+| LZ5b2c3 | 매니페스트의 문구 행(언어·크기·해시)과 출시 빌드의 `roots` 거부 — 서명한 콘텐츠만 읽음(에셋 세션과 맞춤, 매니페스트 형식 버전 올림) |
 | LZ5b2d | 설치형 에디터의 `<언어>.editor.textcat`(후속 — 설치형 배포 때) |
 | LZ5c1 | 인스펙터 Text 편집기(6.4절 "LZ5c1 구현 규칙"): 원문 편집(번역은 메뉴·툴팁에 읽기 전용), 코드 문구 고르기·Unlink·번역하지 않음, 확정 때 서식 검사와 무작위 id 발급, 같은 에셋 안 같은 id 원문 편집의 새 id — 편집 명령 `SetText`(EditorBackend)·값 칸(Inspector)·`CopyCodeTextRegistry`(Strata 세션과 맞춤) |
 | LZ5c2a1 | 복제 쓰기의 에셋 문구 재발급 — 패키지 객체 그래프(6.4절 "LZ5c2 구현 규칙"): 저장 hook `FieldCodecHooks::SubstituteTextId`, `WriteTextValue`가 문맥을 받음, 패키지 복제·ID 수정 쓰기가 한 쓰기 안 같은 옛 id → 같은 새 id로 재발급, 클래스 소유 문구(차이 쓰기 기준의 같은 자리가 같은 id)는 그대로 |
