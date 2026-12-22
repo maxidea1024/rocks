@@ -1,0 +1,350 @@
+#include "MaterialCookLog.h"
+#include "MaterialCookParameterTable.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <Material/MaterialReferenceTables.h>
+#include <MaterialCook/MaterialCookReference.h>
+#include <MaterialCook/MaterialCookSources.h>
+#include <MaterialCook/MaterialTranslationLinker.h>
+#include <MaterialSchema/MaterialAssetReferenceRole.h>
+#include <MaterialSchema/MaterialConstantProgram.h>
+#include <MaterialSchema/MaterialReferenceIndex.h>
+
+// 번역의 파라미터 표와 표 번호 연결이다(Docs/Design/MaterialSystem 12.8절 MS3d3, Docs/Design/Ignis
+// 결정 IGD55).
+namespace rocks {
+
+namespace material_translation_linker_file {
+
+namespace {
+
+// 참조 번호 공간 종류다.
+enum class LinkTable : uint8 {
+    Textures,
+    Collections,
+    SubsurfaceProfiles
+};
+
+// role이 table의 참조인가(텍스처는 Texture·CurveAtlas, 컬렉션은 Collection, profile은
+// SubsurfaceProfile 역할).
+bool InLinkTable(material::MaterialAssetReferenceRole role, LinkTable table) noexcept {
+    switch (table) {
+    case LinkTable::Textures:
+        return role == material::MaterialAssetReferenceRole::Texture ||
+               role == material::MaterialAssetReferenceRole::CurveAtlas;
+    case LinkTable::Collections:
+        return role == material::MaterialAssetReferenceRole::Collection;
+    case LinkTable::SubsurfaceProfiles:
+        return role == material::MaterialAssetReferenceRole::SubsurfaceProfile;
+    }
+
+    return false;
+}
+
+// 모은 참조의 AssetId → 참조 필드 번호다(table 역할 — 없으면 NoMaterialReference).
+uint32 ReferenceIndex(const MaterialTranslationLinkInputs& inputs, Span<const ObjectHandle> field,
+                      Guid asset, LinkTable table) noexcept {
+    for (const MaterialCookReference& reference : inputs.sources->References()) {
+        if (!InLinkTable(reference.role, table) || !(reference.asset.value == asset) ||
+            reference.object.IsNull()) {
+            continue;
+        }
+
+        for (usize index = 0; index < field.Size(); ++index) {
+            if (field[index] == reference.object) {
+                return static_cast<uint32>(index);
+            }
+        }
+    }
+
+    return material::NoMaterialReference;
+}
+
+// 정체의 출처다(정체 순 — 이진 탐색). 없으면 null이다.
+const material::IrParameterOrigin* FindOrigin(Span<const material::IrParameterOrigin> origins,
+                                              Guid identity) noexcept {
+    usize low = 0;
+    usize high = origins.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        const Guid at = origins[middle].identity;
+        if (at == identity) {
+            return &origins[middle];
+        }
+
+        if (GuidLess(at, identity)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return nullptr;
+}
+
+detail::ParameterTableInputs TableInputs(const MaterialTranslationLinkInputs& inputs) noexcept {
+    return detail::ParameterTableInputs{inputs.catalog, inputs.root, inputs.rootAsset,
+                                        inputs.sources};
+}
+
+} // namespace
+
+} // namespace material_translation_linker_file
+
+MaterialTranslationLinker::MaterialTranslationLinker(
+    Allocator& allocator, const MaterialTranslationLinkInputs& inputs) noexcept
+    : allocator_(&allocator), inputs_(inputs), parameterLinks_(allocator), textureLinks_(allocator),
+      textureParameterLinks_(allocator), collectionLinks_(allocator), profileLinks_(allocator) {
+}
+
+MaterialTranslationLinker::~MaterialTranslationLinker() = default;
+
+Result<void> MaterialTranslationLinker::EnsureTable() noexcept {
+    if (table_) {
+        return Result<void>::Success();
+    }
+
+    if (inputs_.catalog == nullptr || inputs_.root == nullptr || inputs_.sources == nullptr ||
+        inputs_.references == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto made = UniquePtr<detail::ParameterTable>::TryMake(*allocator_, *allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    table_ = Move(made.Value());
+    return Result<void>::Success();
+}
+
+Result<void>
+MaterialTranslationLinker::AddOrigins(Span<const material::IrParameterOrigin> origins) noexcept {
+    if (finished_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto ready = EnsureTable(); !ready) {
+        return ready;
+    }
+
+    const detail::ParameterTableInputs table =
+        material_translation_linker_file::TableInputs(inputs_);
+    for (const material::IrParameterOrigin& origin : origins) {
+        auto added = table_->AddOrigin(table, origin);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        conflict_ = conflict_ || added.Value();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<bool>
+MaterialTranslationLinker::Finish(NamePool& names,
+                                  Array<material::MaterialParameterInfo>& parameters) noexcept {
+    using namespace material_translation_linker_file;
+    if (finished_) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto ready = EnsureTable(); !ready) {
+        return Result<bool>::Failure(ready.Error());
+    }
+
+    auto primitive = table_->AddPrimitiveData(TableInputs(inputs_));
+    if (!primitive) {
+        return Result<bool>::Failure(primitive.Error());
+    }
+
+    conflict_ = conflict_ || primitive.Value();
+    if (conflict_) {
+        return Result<bool>::Success(true);
+    }
+
+    const auto textureIndex = [this](Guid asset) noexcept {
+        return ReferenceIndex(inputs_, inputs_.references->textures.View(), asset,
+                              LinkTable::Textures);
+    };
+    if (auto emitted = table_->Emit(names, textureIndex, parameters); !emitted) {
+        return Result<bool>::Failure(emitted.Error());
+    }
+
+    finished_ = true;
+    return Result<bool>::Success(false);
+}
+
+uint32 MaterialTranslationLinker::ParameterIndex(const MaterialTranslationLinkSource& source,
+                                                 Guid identity) const noexcept {
+    using namespace material_translation_linker_file;
+    const material::IrParameterOrigin* origin = FindOrigin(source.origins, identity);
+    return origin != nullptr ? table_->IndexOf(TableInputs(inputs_), *origin)
+                             : material::NoMaterialReference;
+}
+
+Result<void>
+MaterialTranslationLinker::LinkParameters(const MaterialTranslationLinkSource& source) noexcept {
+    parameterLinks_.Clear();
+    for (const material::IrParameter& parameter : source.parameters) {
+        const uint32 index = ParameterIndex(source, parameter.id);
+        if (index == material::NoMaterialReference) {
+            Log::Error(LogMaterialCook,
+                       "Material {Asset}: IR parameter {Parameter} has no parameter table entry",
+                       inputs_.asset, parameter.id);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto pushed = parameterLinks_.TryPushBack(index); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void>
+MaterialTranslationLinker::LinkTextures(const MaterialTranslationLinkSource& source) noexcept {
+    using namespace material_translation_linker_file;
+    textureLinks_.Clear();
+    textureParameterLinks_.Clear();
+    for (const material::IrTexture& slot : source.textures) {
+        uint32 parameter = material::NoMaterialReference;
+        Guid textureAsset = slot.id;
+        if (slot.source == material::IrTextureSource::Parameter) {
+            parameter = ParameterIndex(source, slot.id);
+            if (parameter == material::NoMaterialReference) {
+                Log::Error(LogMaterialCook,
+                           "Material {Asset}: texture parameter {Parameter} has no parameter "
+                           "table entry",
+                           inputs_.asset, slot.id);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            textureAsset = table_->DefaultTexture(parameter);
+        }
+
+        const uint32 texture = ReferenceIndex(inputs_, inputs_.references->textures.View(),
+                                              textureAsset, LinkTable::Textures);
+        if (texture == material::NoMaterialReference) {
+            Log::Error(LogMaterialCook,
+                       "Material {Asset}: texture {Texture} of slot {Slot} is not in the "
+                       "material's referenced textures",
+                       inputs_.asset, textureAsset, slot.id);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto pushed = textureParameterLinks_.TryPushBack(parameter); !pushed) {
+            return pushed;
+        }
+
+        if (auto pushed = textureLinks_.TryPushBack(texture); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void>
+MaterialTranslationLinker::LinkCollections(const MaterialTranslationLinkSource& source) noexcept {
+    using namespace material_translation_linker_file;
+    collectionLinks_.Clear();
+    for (const material::IrCollection& collection : source.collections) {
+        const uint32 index = ReferenceIndex(inputs_, inputs_.references->collections.View(),
+                                            collection.asset, LinkTable::Collections);
+        if (index == material::NoMaterialReference) {
+            Log::Error(LogMaterialCook,
+                       "Material {Asset}: parameter collection {Collection} is not in the "
+                       "material's parameter collections",
+                       inputs_.asset, AssetId{collection.asset});
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto pushed = collectionLinks_.TryPushBack(index); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void>
+MaterialTranslationLinker::LinkProfiles(const MaterialTranslationLinkSource& source) noexcept {
+    using namespace material_translation_linker_file;
+    profileLinks_.Clear();
+    // SubsurfaceProfile 단계마다 주인 profile 번호다(Renderer 32.6.5절). null(머티리얼 기본)은 단계
+    // 순 첫 profile, 그것도 없으면 기본 행이다.
+    Guid defaultProfile{};
+    for (const material::IrValue& step : source.steps) {
+        const Guid profile{step.immediate[0], step.immediate[1]};
+        if (step.op == material::IrOp::SubsurfaceProfile && !(profile == Guid{})) {
+            defaultProfile = profile;
+            break;
+        }
+    }
+
+    for (const material::IrValue& step : source.steps) {
+        if (step.op != material::IrOp::SubsurfaceProfile) {
+            continue;
+        }
+
+        Guid profile{step.immediate[0], step.immediate[1]};
+        profile = profile == Guid{} ? defaultProfile : profile;
+        uint32 index = static_cast<uint32>(material::DefaultSubsurfaceProfileReference);
+        if (!(profile == Guid{})) {
+            index = ReferenceIndex(inputs_, inputs_.references->subsurfaceProfiles.View(), profile,
+                                   LinkTable::SubsurfaceProfiles);
+            if (index == material::NoMaterialReference) {
+                Log::Error(LogMaterialCook,
+                           "Material {Asset}: subsurface profile {Profile} is not in the "
+                           "material's subsurface profiles",
+                           inputs_.asset, AssetId{profile});
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        if (auto pushed = profileLinks_.TryPushBack(index); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<MaterialArtifactLinks>
+MaterialTranslationLinker::Link(const MaterialTranslationLinkSource& source) noexcept {
+    using LinkResult = Result<MaterialArtifactLinks>;
+    if (!finished_) {
+        return LinkResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto linked = LinkParameters(source); !linked) {
+        return LinkResult::Failure(linked.Error());
+    }
+
+    if (auto linked = LinkTextures(source); !linked) {
+        return LinkResult::Failure(linked.Error());
+    }
+
+    if (auto linked = LinkCollections(source); !linked) {
+        return LinkResult::Failure(linked.Error());
+    }
+
+    if (auto linked = LinkProfiles(source); !linked) {
+        return LinkResult::Failure(linked.Error());
+    }
+
+    MaterialArtifactLinks links;
+    links.parameters = parameterLinks_.View();
+    links.textures = textureLinks_.View();
+    links.textureParameters = textureParameterLinks_.View();
+    links.collections = collectionLinks_.View();
+    links.subsurfaceProfiles = profileLinks_.View();
+    return LinkResult::Success(links);
+}
+
+} // namespace rocks

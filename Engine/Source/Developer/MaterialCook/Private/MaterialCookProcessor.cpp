@@ -1,5 +1,4 @@
 #include "MaterialCookLog.h"
-#include "MaterialCookParameterTable.h"
 #include "MaterialTranslationGather.h"
 
 #include <Base/Compiler.h>
@@ -33,6 +32,7 @@
 #include <MaterialCook/MaterialShaderBundleRecord.h>
 #include <MaterialCook/MaterialStaticVariant.h>
 #include <MaterialCook/MaterialTranslationKey.h>
+#include <MaterialCook/MaterialTranslationLinker.h>
 #include <MaterialCook/MaterialTranslationNugget.h>
 #include <MaterialSchema/MaterialArtifact.generated.h>
 #include <MaterialSchema/MaterialConstantProgram.h>
@@ -113,28 +113,6 @@ bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
     }
 
     return true;
-}
-
-// 값의 출처다(정체 순 — 이진 탐색).
-const material::IrParameterOrigin* FindOrigin(const MaterialTranslationValue& value,
-                                              Guid identity) noexcept {
-    usize low = 0;
-    usize high = value.origins.Size();
-    while (low < high) {
-        const usize middle = low + (high - low) / 2;
-        const Guid at = value.origins[middle].identity;
-        if (at == identity) {
-            return &value.origins[middle];
-        }
-
-        if (GuidLess(at, identity)) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-
-    return nullptr;
 }
 
 // 진단 하나의 영어 Log다(쿠킹 진단에는 노드·문구 칸이 없다 — 12.8절 MS3d3 5단계).
@@ -271,45 +249,36 @@ public:
 
     // 파라미터 표·artifact·(형식, 품질) 표·셰이더 묶음 Record다(7–9단계).
     Result<void> Assemble(const Material& material) noexcept {
-        const detail::ParameterTableInputs inputs{&catalog_.Catalog(), &material.graph, graphAsset_,
-                                                  &sources_};
-        detail::ParameterTable table(allocator_);
-        bool conflict = false;
+        MaterialTranslationLinkInputs inputs;
+        inputs.catalog = &catalog_.Catalog();
+        inputs.root = &material.graph;
+        inputs.rootAsset = graphAsset_;
+        inputs.sources = &sources_;
+        inputs.references = &tables_;
+        inputs.asset = assetId_;
+        MaterialTranslationLinker linker(allocator_, inputs);
         for (const UniquePtr<MaterialTranslationValue>& value : values_) {
-            for (const material::IrParameterOrigin& origin : value->origins) {
-                auto added = table.AddOrigin(inputs, origin);
-                if (!added) {
-                    return CookFail(context_, AssetDiagnosticCode::None, added.Error());
-                }
-
-                conflict = conflict || added.Value();
+            if (auto added = linker.AddOrigins(value->origins.View()); !added) {
+                return CookFail(context_, AssetDiagnosticCode::None, added.Error());
             }
         }
 
-        auto primitive = table.AddPrimitiveData(inputs);
-        if (!primitive) {
-            return CookFail(context_, AssetDiagnosticCode::None, primitive.Error());
+        auto conflict = linker.Finish(*context_.registry->Names(), parameters);
+        if (!conflict) {
+            return CookFail(context_, AssetDiagnosticCode::None, conflict.Error());
         }
 
-        if (conflict || primitive.Value()) {
+        if (conflict.Value()) {
             return CookFail(
                 context_, AssetDiagnosticCode::MaterialTranslationFailed,
                 ErrorCode::InvalidArgument, {},
                 static_cast<uint64>(material::MaterialDiagnosticCode::ParameterConflict));
         }
 
-        const auto textureIndex = [&](Guid asset) noexcept {
-            return ReferenceIndex(tables_.textures, asset, LinkTable::Textures);
-        };
-        if (auto emitted = table.Emit(*context_.registry->Names(), textureIndex, parameters);
-            !emitted) {
-            return CookFail(context_, AssetDiagnosticCode::None, emitted.Error());
-        }
-
         // 값마다 artifact(정규 byte가 같으면 하나)다.
         Array<uint32> artifactOf(allocator_);
         for (const UniquePtr<MaterialTranslationValue>& value : values_) {
-            auto index = ArtifactFor(inputs, table, *value);
+            auto index = ArtifactFor(linker, *value);
             if (!index) {
                 return CookFail(context_, AssetDiagnosticCode::None, index.Error());
             }
@@ -850,171 +819,23 @@ private:
         return Result<void>::Success();
     }
 
-    // 참조 번호 공간 종류다.
-    enum class LinkTable : uint8 {
-        Textures,
-        Collections,
-        SubsurfaceProfiles
-    };
-
-    // role이 table의 참조인가(텍스처는 Texture·CurveAtlas, 컬렉션은 Collection, profile은
-    // SubsurfaceProfile 역할).
-    static bool InLinkTable(material::MaterialAssetReferenceRole role, LinkTable table) noexcept {
-        switch (table) {
-        case LinkTable::Textures:
-            return role == material::MaterialAssetReferenceRole::Texture ||
-                   role == material::MaterialAssetReferenceRole::CurveAtlas;
-        case LinkTable::Collections:
-            return role == material::MaterialAssetReferenceRole::Collection;
-        case LinkTable::SubsurfaceProfiles:
-            return role == material::MaterialAssetReferenceRole::SubsurfaceProfile;
-        }
-
-        return false;
-    }
-
-    // 모은 참조의 AssetId → Material 참조 필드 번호다(table 역할 — 없으면 NoMaterialReference).
-    template <class Field>
-    uint32 ReferenceIndex(const Field& field, Guid asset, LinkTable table) const noexcept {
-        for (const MaterialCookReference& reference : sources_.References()) {
-            if (!InLinkTable(reference.role, table) || !(reference.asset.value == asset) ||
-                reference.object.IsNull()) {
-                continue;
-            }
-
-            for (usize index = 0; index < field.Size(); ++index) {
-                if (field[index] == reference.object) {
-                    return static_cast<uint32>(index);
-                }
-            }
-        }
-
-        return material::NoMaterialReference;
-    }
-
     // 값 하나의 artifact 번호다(같은 artifact가 있으면 그 번호).
-    Result<uint32> ArtifactFor(const detail::ParameterTableInputs& inputs,
-                               const detail::ParameterTable& table,
+    Result<uint32> ArtifactFor(MaterialTranslationLinker& linker,
                                const MaterialTranslationValue& value) noexcept {
-        Array<uint32> parameterLinks(allocator_);
-        Array<uint32> textureLinks(allocator_);
-        Array<uint32> textureParameterLinks(allocator_);
-        Array<uint32> collectionLinks(allocator_);
-        for (const material::IrParameter& parameter : value.parameters) {
-            const material::IrParameterOrigin* origin = FindOrigin(value, parameter.id);
-            const uint32 index =
-                origin != nullptr ? table.IndexOf(inputs, *origin) : material::NoMaterialReference;
-            if (index == material::NoMaterialReference) {
-                Log::Error(
-                    LogMaterialCook,
-                    "Material {Asset}: IR parameter {Parameter} has no parameter table entry",
-                    assetId_, parameter.id);
-                return Result<uint32>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            if (auto pushed = parameterLinks.TryPushBack(index); !pushed) {
-                return Result<uint32>::Failure(pushed.Error());
-            }
+        MaterialTranslationLinkSource source;
+        source.origins = value.origins.View();
+        source.parameters = value.parameters.View();
+        source.textures = value.textures.View();
+        source.collections = value.collections.View();
+        source.steps = value.steps.View();
+        auto links = linker.Link(source);
+        if (!links) {
+            return Result<uint32>::Failure(links.Error());
         }
 
-        for (const material::IrTexture& slot : value.textures) {
-            uint32 parameter = material::NoMaterialReference;
-            Guid textureAsset = slot.id;
-            if (slot.source == material::IrTextureSource::Parameter) {
-                const material::IrParameterOrigin* origin = FindOrigin(value, slot.id);
-                parameter = origin != nullptr ? table.IndexOf(inputs, *origin)
-                                              : material::NoMaterialReference;
-                if (parameter == material::NoMaterialReference) {
-                    Log::Error(LogMaterialCook,
-                               "Material {Asset}: texture parameter {Parameter} has no parameter "
-                               "table entry",
-                               assetId_, slot.id);
-                    return Result<uint32>::Failure(ErrorCode::InvalidArgument);
-                }
-
-                textureAsset = table.DefaultTexture(parameter);
-            }
-
-            const uint32 texture =
-                ReferenceIndex(tables_.textures, textureAsset, LinkTable::Textures);
-            if (texture == material::NoMaterialReference) {
-                Log::Error(LogMaterialCook,
-                           "Material {Asset}: texture {Texture} of slot {Slot} is not in the "
-                           "material's referenced textures",
-                           assetId_, textureAsset, slot.id);
-                return Result<uint32>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            if (auto pushed = textureParameterLinks.TryPushBack(parameter); !pushed) {
-                return Result<uint32>::Failure(pushed.Error());
-            }
-
-            if (auto pushed = textureLinks.TryPushBack(texture); !pushed) {
-                return Result<uint32>::Failure(pushed.Error());
-            }
-        }
-
-        for (const material::IrCollection& collection : value.collections) {
-            const uint32 index =
-                ReferenceIndex(tables_.collections, collection.asset, LinkTable::Collections);
-            if (index == material::NoMaterialReference) {
-                Log::Error(LogMaterialCook,
-                           "Material {Asset}: parameter collection {Collection} is not in the "
-                           "material's parameter collections",
-                           assetId_, AssetId{collection.asset});
-                return Result<uint32>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            if (auto pushed = collectionLinks.TryPushBack(index); !pushed) {
-                return Result<uint32>::Failure(pushed.Error());
-            }
-        }
-
-        // SubsurfaceProfile 단계마다 주인 profile 번호다(Renderer 32.6.5절). null(머티리얼 기본)은
-        // 단계 순 첫 profile, 그것도 없으면 기본 행이다.
-        Array<uint32> profileLinks(allocator_);
-        Guid defaultProfile{};
-        for (const material::IrValue& step : value.steps) {
-            const Guid profile{step.immediate[0], step.immediate[1]};
-            if (step.op == material::IrOp::SubsurfaceProfile && !(profile == Guid{})) {
-                defaultProfile = profile;
-                break;
-            }
-        }
-
-        for (const material::IrValue& step : value.steps) {
-            if (step.op != material::IrOp::SubsurfaceProfile) {
-                continue;
-            }
-
-            Guid profile{step.immediate[0], step.immediate[1]};
-            profile = profile == Guid{} ? defaultProfile : profile;
-            uint32 index = static_cast<uint32>(material::DefaultSubsurfaceProfileReference);
-            if (!(profile == Guid{})) {
-                index = ReferenceIndex(tables_.subsurfaceProfiles, profile,
-                                       LinkTable::SubsurfaceProfiles);
-                if (index == material::NoMaterialReference) {
-                    Log::Error(LogMaterialCook,
-                               "Material {Asset}: subsurface profile {Profile} is not in the "
-                               "material's subsurface profiles",
-                               assetId_, AssetId{profile});
-                    return Result<uint32>::Failure(ErrorCode::InvalidArgument);
-                }
-            }
-
-            if (auto pushed = profileLinks.TryPushBack(index); !pushed) {
-                return Result<uint32>::Failure(pushed.Error());
-            }
-        }
-
-        MaterialArtifactLinks links;
-        links.parameters = parameterLinks.View();
-        links.textures = textureLinks.View();
-        links.textureParameters = textureParameterLinks.View();
-        links.collections = collectionLinks.View();
-        links.subsurfaceProfiles = profileLinks.View();
         material::MaterialArtifact artifact(artifacts.GetAllocator());
-        if (auto made = MakeMaterialArtifact(value, *context_.registry->Names(), links, artifact);
+        if (auto made =
+                MakeMaterialArtifact(value, *context_.registry->Names(), links.Value(), artifact);
             !made) {
             return Result<uint32>::Failure(made.Error());
         }

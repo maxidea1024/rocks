@@ -13,6 +13,7 @@
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialCookSources.h>
 #include <MaterialCook/MaterialStaticVariantInputs.h>
+#include <MaterialCook/MaterialTranslationLinkInputs.h>
 #include <MaterialSchema/MaterialAttributeTable.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
 #include <Object/AssetId.h>
@@ -113,6 +114,14 @@ public:
                                        const material::MaterialAttributeTable* attributes,
                                        const material::MaterialTranslationTarget& target,
                                        Guid projectGeneration) const noexcept;
+
+    // 이 번역의 파라미터 표·연결 입력이다(MaterialTranslationLinker — Ignis 결정 IGD55).
+    // references는 Prepare에 준 대표 에셋을 주인으로 ResolveMaterialReferenceTables가 푼 표,
+    // asset은 Log에 적을 그 에셋 id다. Prepare 성공 뒤에만 부르고, 결과는 이 객체의 다음 Prepare
+    // 전까지만 쓴다(루트 그래프를 빌린다).
+    MaterialTranslationLinkInputs LinkInputs(const MaterialCookCatalog& catalog,
+                                             const MaterialReferenceTables& references,
+                                             AssetId asset) const noexcept;
 #endif
 
 private:

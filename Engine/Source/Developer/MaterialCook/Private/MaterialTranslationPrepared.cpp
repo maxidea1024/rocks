@@ -155,6 +155,20 @@ Result<ContentHash> MaterialTranslationPrepared::TranslationKey(
     desc.projectGeneration = projectGeneration;
     return ComputeMaterialTranslationKey(desc);
 }
+
+MaterialTranslationLinkInputs
+MaterialTranslationPrepared::LinkInputs(const MaterialCookCatalog& catalog,
+                                        const MaterialReferenceTables& references,
+                                        AssetId asset) const noexcept {
+    MaterialTranslationLinkInputs inputs;
+    inputs.catalog = &catalog.Catalog();
+    inputs.root = root_ != nullptr ? &root_->graph : nullptr;
+    inputs.rootAsset = rootId_;
+    inputs.sources = &sources_;
+    inputs.references = &references;
+    inputs.asset = asset;
+    return inputs;
+}
 #endif
 
 } // namespace rocks

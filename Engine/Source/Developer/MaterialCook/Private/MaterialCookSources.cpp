@@ -20,6 +20,7 @@
 #include <Material/MaterialGraphReferences.h>
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
+#include <Material/ParameterCollectionFlatten.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
 #include <MaterialCompiler/MaterialColorCurveSnapshot.h>
@@ -103,9 +104,7 @@ struct MaterialCookSources::OwnedAggregate {
 
 namespace {
 
-// float4 하나에 묶는 scalar 수다(UE DivideAndRoundUp(ScalarParameters.Num(), 4)).
-constexpr uint32 ScalarsPerVector = 4;
-// 참조 사슬(컬렉션 base·함수 인스턴스 부모) 깊이 상한이다(순환 방어 — 정상 사슬은 몇 단계다).
+// 참조 사슬(함수 인스턴스 부모) 깊이 상한이다(순환 방어 — 정상 사슬은 몇 단계다).
 // 넘으면 그 참조는 열지 못한 것으로 둔다(번역이 진단한다).
 constexpr uint32 MaxReferenceChain = 64;
 
@@ -956,28 +955,12 @@ Result<void> MaterialCookSources::AddTexture(const MaterialCookGatherContext& co
 Result<void> MaterialCookSources::AddCollection(const MaterialCookGatherContext& context,
                                                 Guid asset, ObjectHandle object,
                                                 MaterialCookReference& reference) noexcept {
-    // UE GetParameterIndex 배치: 가장 깊은 base부터 [scalar float4 묶음][vector]를 쌓고 자기 것이
-    // 맨 끝이다(ParameterCollection.cpp:681–732).
-    ObjectRegistry& registry = *context.registry;
-    Array<ObjectHandle> chain(*allocator_);
-    for (ObjectHandle current = object; !current.IsNull();) {
+    // layout은 에셋 쪽 공용 함수가 펼친다(값은 쓰지 않는다 — semantic hash 밖).
+    FlattenedParameterCollection flat(*allocator_);
+    auto flattened = FlattenParameterCollection(*context.registry, context.access, object, flat);
+    if (!flattened) {
         // base 순환·너무 깊은 사슬은 열지 못한 참조다(번역이 컬렉션 없음으로 진단한다).
-        if (chain.Size() == MaxReferenceChain) {
-            return Result<void>::Success();
-        }
-
-        if (auto pushed = chain.TryPushBack(current); !pushed) {
-            return pushed;
-        }
-
-        auto borrow = registry.Resolve<ParameterCollection>(context.access, current);
-        auto pointer =
-            borrow ? borrow.Value().Get() : Result<ParameterCollection*>::Failure(borrow.Error());
-        if (!pointer) {
-            return Result<void>::Failure(pointer.Error());
-        }
-
-        current = pointer.Value()->base.Handle();
+        return flattened.Error() == ErrorCode::CorruptData ? Result<void>::Success() : flattened;
     }
 
     auto owned = UniquePtr<OwnedCollection>::TryMake(*allocator_, *allocator_);
@@ -987,40 +970,11 @@ Result<void> MaterialCookSources::AddCollection(const MaterialCookGatherContext&
 
     OwnedCollection& collection = *owned.Value();
     collection.asset = asset;
-    uint32 vector = 0;
-    for (usize level = chain.Size(); level > 0; --level) {
-        auto borrow = registry.Resolve<ParameterCollection>(context.access, chain[level - 1]);
-        auto pointer =
-            borrow ? borrow.Value().Get() : Result<ParameterCollection*>::Failure(borrow.Error());
-        if (!pointer) {
-            return Result<void>::Failure(pointer.Error());
-        }
-
-        const ParameterCollection& item = *pointer.Value();
-        for (usize index = 0; index < item.scalars.Size(); ++index) {
-            const material::MaterialCollectionEntry entry{
-                item.scalars[index].id, vector + static_cast<uint32>(index / ScalarsPerVector),
-                static_cast<uint8>(index % ScalarsPerVector)};
-            if (auto pushed = collection.entries.TryPushBack(entry); !pushed) {
-                return pushed;
-            }
-        }
-
-        vector +=
-            static_cast<uint32>((item.scalars.Size() + ScalarsPerVector - 1) / ScalarsPerVector);
-        for (usize index = 0; index < item.vectors.Size(); ++index) {
-            const material::MaterialCollectionEntry entry{item.vectors[index].id,
-                                                          vector + static_cast<uint32>(index),
-                                                          material::MaterialCollectionWholeVector};
-            if (auto pushed = collection.entries.TryPushBack(entry); !pushed) {
-                return pushed;
-            }
-        }
-
-        vector += static_cast<uint32>(item.vectors.Size());
+    collection.vectors = static_cast<uint32>(flat.vectors.Size());
+    if (auto copied = collection.entries.TryAppend(flat.entries.View()); !copied) {
+        return copied;
     }
 
-    collection.vectors = vector;
     reference.object = object;
     return ownedCollections_.TryPushBack(Move(owned.Value()));
 }

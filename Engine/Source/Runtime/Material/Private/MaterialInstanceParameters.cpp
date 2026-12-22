@@ -203,7 +203,7 @@ bool InCookedPackage(ObjectRegistry& registry, const ObjectAccessContext& access
 // 주인 표(table)를 사본으로 옮기고 텍스처 표를 주인 번호 공간(referenced — 루트 표 ++ 사슬 레이어
 // 표, 12.10절 MS7a 5항)으로 채운다(owner는 Log용).
 Result<void> CopyTable(Span<const ObjectHandle> referenced,
-                       const Array<material::MaterialParameterInfo>& table, AssetId owner,
+                       Span<const material::MaterialParameterInfo> table, AssetId owner,
                        Array<material::MaterialParameterInfo>& parameters,
                        Array<ObjectHandle>& textures) noexcept {
     parameters.Clear();
@@ -213,7 +213,7 @@ Result<void> CopyTable(Span<const ObjectHandle> referenced,
     }
 
     // 변형 표는 렌더의 쿠킹 검증을 거치지 않으므로 이진 탐색 전에 순서·유일성을 본다.
-    if (auto valid = material::ValidateMaterialParameterTable(table.View()); !valid) {
+    if (auto valid = material::ValidateMaterialParameterTable(table); !valid) {
         Log::Error(LogMaterialInstance,
                    "Material or instance {Asset} has a parameter table that is not sorted and "
                    "unique ({Error})",
@@ -255,80 +255,154 @@ Result<void> CopyTable(Span<const ObjectHandle> referenced,
     return Result<void>::Success();
 }
 
-} // namespace
+// 인스턴스 사슬이다(잎 → 루트 순).
+struct InstanceChain {
+    ObjectHandle instances[MaxMaterialInstanceChain];
+    usize depth = 0;
+    // artifact 주인의 사슬 번호다: staticPermutation.artifacts가 빈 것이 아닌 처음 인스턴스, 없으면
+    // depth(루트)다.
+    usize ownerAt = 0;
+    ObjectHandle root{};
+    AssetId rootId{};
+};
 
-Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
-    ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle material,
-    Array<material::MaterialParameterInfo>& parameters, Array<ObjectHandle>& textures) noexcept {
-    using ResolutionResult = Result<MaterialInstanceResolution>;
+// material에서 루트 Material까지 부모를 따라간다. 오류는 ResolveMaterialInstanceParameters와 같다.
+Result<void> WalkChain(ObjectRegistry& registry, const ObjectAccessContext& access,
+                       ObjectHandle material, InstanceChain& chain) noexcept {
     if (material.IsNull()) {
-        return ResolutionResult::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 잎 → 루트 인스턴스 handle이다.
-    ObjectHandle chain[MaxMaterialInstanceChain];
-    usize depth = 0;
-    // artifact 주인의 사슬 번호다(depth면 루트).
-    usize ownerAt = MaxMaterialInstanceChain;
+    chain.depth = 0;
+    chain.ownerAt = MaxMaterialInstanceChain;
     AssetId origin{};
     // 부모가 끊긴 인스턴스(사슬의 마지막으로 연 인스턴스)다.
     AssetId broken{};
     ObjectHandle current = material;
-    ObjectHandle root{};
     for (usize step = 0; step <= MaxMaterialInstanceChain; ++step) {
         if (current.IsNull()) {
             Log::Warning(LogMaterialInstance, "Material instance {Asset} has no parent material",
                          broken);
-            return ResolutionResult::Failure(ErrorCode::NotFound);
+            return Result<void>::Failure(ErrorCode::NotFound);
         }
 
         if (auto found = registry.Resolve<Material>(access, current)) {
-            root = current;
+            auto value = found.Value().Get();
+            if (!value) {
+                return Result<void>::Failure(value.Error());
+            }
+
+            chain.root = current;
+            chain.rootId = value.Value()->Id();
             break;
         } else if (found.Error() != ErrorCode::TypeMismatch) {
-            return ResolutionResult::Failure(found.Error());
+            return Result<void>::Failure(found.Error());
         }
 
         if (step == MaxMaterialInstanceChain) {
             Log::Error(LogMaterialInstance,
                        "Material instance {Asset} parent chain exceeds {Limit} steps", origin,
                        static_cast<uint64>(MaxMaterialInstanceChain));
-            return ResolutionResult::Failure(ErrorCode::CorruptData);
+            return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
         auto instance = registry.Resolve<MaterialInstance>(access, current);
         if (!instance) {
-            return ResolutionResult::Failure(instance.Error());
+            return Result<void>::Failure(instance.Error());
         }
 
         auto value = instance.Value().Get();
         if (!value) {
-            return ResolutionResult::Failure(value.Error());
+            return Result<void>::Failure(value.Error());
         }
 
         if (step == 0) {
             origin = value.Value()->Id();
         }
 
-        if (ownerAt == MaxMaterialInstanceChain &&
+        if (chain.ownerAt == MaxMaterialInstanceChain &&
             !value.Value()->staticPermutation.artifacts.IsEmpty()) {
-            ownerAt = depth;
+            chain.ownerAt = chain.depth;
         }
 
         broken = value.Value()->Id();
-        chain[depth++] = current;
+        chain.instances[chain.depth++] = current;
         current = value.Value()->parent.Handle();
     }
 
-    if (ownerAt == MaxMaterialInstanceChain) {
-        ownerAt = depth;
+    if (chain.ownerAt == MaxMaterialInstanceChain) {
+        chain.ownerAt = chain.depth;
     }
 
+    return Result<void>::Success();
+}
+
+// 사슬의 override를 표 사본에 덮는다. 루트에 가까운 인스턴스부터 적용한다(잎에 가까운 것이 마지막에
+// 덮는다).
+Result<void> ApplyChain(ObjectRegistry& registry, const ObjectAccessContext& access,
+                        const InstanceChain& chain,
+                        Array<material::MaterialParameterInfo>& parameters,
+                        Array<ObjectHandle>& textures) noexcept {
+    for (usize at = chain.depth; at-- > 0;) {
+        auto lease = registry.Resolve<MaterialInstance>(access, chain.instances[at]);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        auto value = lease.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        OverrideApplier(*value.Value(), parameters, textures).Apply();
+    }
+
+    return Result<void>::Success();
+}
+
+// 쿠킹 안 된 패키지에서 주인보다 잎 쪽 인스턴스의 static override는 반영되지 않는다(조용히 넘기지
+// 않는다 — 12.9절 MS6b 9항). 쿠킹 패키지는 쿠커가 같은 규칙(HasMaterialStaticVariantOverrides —
+// 12.11절 MS7c)으로 판정했다.
+Result<void> WarnUnusedStatics(ObjectRegistry& registry, const ObjectAccessContext& access,
+                               const InstanceChain& chain, AssetId owner) noexcept {
+    for (usize at = chain.ownerAt; at-- > 0;) {
+        auto lease = registry.Resolve<MaterialInstance>(access, chain.instances[at]);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        auto value = lease.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        if (HasMaterialStaticVariantOverrides(*value.Value()) &&
+            !InCookedPackage(registry, access, chain.instances[at])) {
+            Log::Warning(LogMaterialInstance,
+                         "Material instance {Asset} has static overrides that no cooked static "
+                         "permutation carries; the shader set of {Owner} is used",
+                         value.Value()->Id(), owner);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
+    ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle material,
+    Array<material::MaterialParameterInfo>& parameters, Array<ObjectHandle>& textures) noexcept {
+    using ResolutionResult = Result<MaterialInstanceResolution>;
+    InstanceChain chain;
+    if (auto walked = WalkChain(registry, access, material, chain); !walked) {
+        return ResolutionResult::Failure(walked.Error());
+    }
+
+    const bool rootOwns = chain.ownerAt == chain.depth;
     MaterialInstanceResolution resolution;
-    resolution.root = root;
-    resolution.artifactOwner = ownerAt == depth ? root : chain[ownerAt];
-    // 주인 에셋이다(Warning Log용).
-    AssetId ownerId{};
+    resolution.root = chain.root;
+    resolution.artifactOwner = rootOwns ? chain.root : chain.instances[chain.ownerAt];
     // 주인 번호 공간이다(12.10절 MS7a 5항).
     MaterialReferenceTables owner(textures.GetAllocator());
     if (auto tables =
@@ -337,10 +411,10 @@ Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
         return ResolutionResult::Failure(tables.Error());
     }
 
-    const Array<ObjectHandle>& referenced = owner.textures;
-
-    {
-        auto lease = registry.Resolve<Material>(access, root);
+    // 주인 에셋이다(Log용).
+    AssetId ownerId = chain.rootId;
+    if (rootOwns) {
+        auto lease = registry.Resolve<Material>(access, chain.root);
         if (!lease) {
             return ResolutionResult::Failure(lease.Error());
         }
@@ -350,62 +424,56 @@ Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
             return ResolutionResult::Failure(value.Error());
         }
 
-        const Material& rootValue = *value.Value();
-        ownerId = rootValue.Id();
-        if (ownerAt == depth) {
-            if (auto copied = CopyTable(referenced.View(), rootValue.parameters, rootValue.Id(),
-                                        parameters, textures);
-                !copied) {
-                return ResolutionResult::Failure(copied.Error());
-            }
-        } else {
-            auto owner = registry.Resolve<MaterialInstance>(access, chain[ownerAt]);
-            if (!owner) {
-                return ResolutionResult::Failure(owner.Error());
-            }
+        if (auto copied = CopyTable(owner.textures.View(), value.Value()->parameters.View(),
+                                    ownerId, parameters, textures);
+            !copied) {
+            return ResolutionResult::Failure(copied.Error());
+        }
+    } else {
+        auto lease = registry.Resolve<MaterialInstance>(access, resolution.artifactOwner);
+        if (!lease) {
+            return ResolutionResult::Failure(lease.Error());
+        }
 
-            auto ownerValue = owner.Value().Get();
-            if (!ownerValue) {
-                return ResolutionResult::Failure(ownerValue.Error());
-            }
+        auto value = lease.Value().Get();
+        if (!value) {
+            return ResolutionResult::Failure(value.Error());
+        }
 
-            ownerId = ownerValue.Value()->Id();
-            if (auto copied =
-                    CopyTable(referenced.View(), ownerValue.Value()->staticPermutation.parameters,
-                              ownerValue.Value()->Id(), parameters, textures);
-                !copied) {
-                return ResolutionResult::Failure(copied.Error());
-            }
+        ownerId = value.Value()->Id();
+        if (auto copied =
+                CopyTable(owner.textures.View(), value.Value()->staticPermutation.parameters.View(),
+                          ownerId, parameters, textures);
+            !copied) {
+            return ResolutionResult::Failure(copied.Error());
         }
     }
 
-    // 루트에 가까운 인스턴스부터 적용한다(잎에 가까운 것이 마지막에 덮는다).
-    for (usize at = depth; at-- > 0;) {
-        auto lease = registry.Resolve<MaterialInstance>(access, chain[at]);
-        if (!lease) {
-            return ResolutionResult::Failure(lease.Error());
-        }
+    if (auto warned = WarnUnusedStatics(registry, access, chain, ownerId); !warned) {
+        return ResolutionResult::Failure(warned.Error());
+    }
 
-        auto value = lease.Value().Get();
-        if (!value) {
-            return ResolutionResult::Failure(value.Error());
-        }
-
-        // 쿠킹 안 된 패키지에서 주인보다 잎 쪽 인스턴스의 static override는 반영되지 않는다(조용히
-        // 넘기지 않는다 — 12.9절 MS6b 9항). 쿠킹 패키지는 쿠커가 같은 규칙
-        // (HasMaterialStaticVariantOverrides — 12.11절 MS7c)으로 판정했다.
-        if (at < ownerAt && HasMaterialStaticVariantOverrides(*value.Value()) &&
-            !InCookedPackage(registry, access, chain[at])) {
-            Log::Warning(LogMaterialInstance,
-                         "Material instance {Asset} has static overrides that no cooked static "
-                         "permutation carries; the shader set of {Owner} is used",
-                         value.Value()->Id(), ownerId);
-        }
-
-        OverrideApplier(*value.Value(), parameters, textures).Apply();
+    if (auto applied = ApplyChain(registry, access, chain, parameters, textures); !applied) {
+        return ResolutionResult::Failure(applied.Error());
     }
 
     return ResolutionResult::Success(resolution);
+}
+
+Result<void> ApplyMaterialInstanceOverrides(
+    ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle material,
+    Span<const material::MaterialParameterInfo> table, Span<const ObjectHandle> referenced,
+    Array<material::MaterialParameterInfo>& parameters, Array<ObjectHandle>& textures) noexcept {
+    InstanceChain chain;
+    if (auto walked = WalkChain(registry, access, material, chain); !walked) {
+        return walked;
+    }
+
+    if (auto copied = CopyTable(referenced, table, chain.rootId, parameters, textures); !copied) {
+        return copied;
+    }
+
+    return ApplyChain(registry, access, chain, parameters, textures);
 }
 
 } // namespace rocks

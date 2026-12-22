@@ -494,4 +494,82 @@ TEST(MaterialInstance_ResolvesStaticPermutationOwner) {
     CHECK(warnings.Take() >= 1);
 }
 
+// IGD55: 쿠킹 표가 없는 인스턴스 사슬에 부르는 쪽이 만든 표를 준다. override 규칙은
+// ResolveMaterialInstanceParameters와 같고 잎의 static override를 경고하지 않는다. 인스턴스의 변형
+// 표(staticPermutation)와 루트 표는 보지 않는다.
+TEST(MaterialInstance_AppliesOverridesOnGivenTable) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    InstanceWarnings warnings;
+    REQUIRE(warnings.started);
+    RootRef<Package> packages[4];
+    const ObjectHandle root = MakeAsset<Material>(env, 0x6e0, packages[0]);
+    const ObjectHandle mid = MakeAsset<MaterialInstance>(env, 0x6e1, packages[1]);
+    const ObjectHandle leaf = MakeAsset<MaterialInstance>(env, 0x6e2, packages[2]);
+    const ObjectHandle texture = MakeAsset<Texture2D>(env, 0x6e3, packages[3]);
+    REQUIRE(!root.IsNull() && !mid.IsNull() && !leaf.IsNull() && !texture.IsNull());
+    const auto fill = [&](ObjectHandle instance, ObjectHandle parent, float scalarValue,
+                          bool withStatic) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            source, instance, [&](MaterialInstance& value) noexcept {
+                material::ScalarParameterOverride scalar(value.scalarOverrides.GetAllocator());
+                SetKey(scalar.key, ScalarId);
+                scalar.value = scalarValue;
+                material::StaticSwitchOverride flag(value.staticSwitchOverrides.GetAllocator());
+                return source.SetReference(access, instance, value.parent, parent).IsOk() &&
+                       value.scalarOverrides.TryPushBack(Move(scalar)).IsOk() &&
+                       (!withStatic || value.staticSwitchOverrides.TryPushBack(Move(flag)).IsOk());
+            });
+    };
+    REQUIRE(fill(mid, root, MidScalar, false) && fill(leaf, mid, LeafScalar, true));
+
+    // 만든 표다(Scalar·Texture — 텍스처 번호는 준 참조 표의 0).
+    Array<material::MaterialParameterInfo> table(env.allocator);
+    const Guid ids[] = {ScalarId, TextureId};
+    for (const Guid id : ids) {
+        material::MaterialParameterInfo info(env.allocator);
+        SetKey(info.key, id);
+        const bool scalar = id == ScalarId;
+        info.type = scalar ? material::MaterialParameterType::Scalar
+                           : material::MaterialParameterType::Texture;
+        info.defaults[0] = scalar ? RootScalar : 0.0;
+        info.texture = scalar ? material::NoMaterialReference : 0;
+        REQUIRE(table.TryPushBack(Move(info)));
+    }
+
+    const ObjectHandle referenced[] = {texture};
+    Array<material::MaterialParameterInfo> parameters(env.allocator);
+    Array<ObjectHandle> textures(env.allocator);
+    const auto apply = [&](ObjectHandle material) noexcept {
+        return ApplyMaterialInstanceOverrides(source, access, material, table.View(),
+                                              Span<const ObjectHandle>(referenced), parameters,
+                                              textures);
+    };
+    REQUIRE(apply(leaf));
+    REQUIRE(parameters.Size() == 2 && textures.Size() == 2);
+    CHECK(parameters[0].defaults[0] == static_cast<double>(LeafScalar));
+    CHECK(textures[0].IsNull());
+    CHECK(textures[1] == texture);
+    CHECK(warnings.Take() == 0);
+    // 준 표는 바뀌지 않는다.
+    CHECK(table[0].defaults[0] == RootScalar);
+
+    REQUIRE(apply(mid));
+    CHECK(parameters[0].defaults[0] == static_cast<double>(MidScalar));
+    REQUIRE(apply(root));
+    CHECK(parameters[0].defaults[0] == RootScalar);
+
+    CHECK(apply(ObjectHandle{}).Error() == ErrorCode::InvalidArgument);
+    CHECK(apply(texture).Error() == ErrorCode::TypeMismatch);
+    // 참조 표 밖 번호·정렬이 깨진 표는 CorruptData다.
+    table[1].texture = 1;
+    CHECK(apply(leaf).Error() == ErrorCode::CorruptData);
+    table[1].texture = 0;
+    SetKey(table[1].key, ScalarId);
+    CHECK(apply(leaf).Error() == ErrorCode::CorruptData);
+}
+
 } // namespace material_instance_parameters_tests_file
