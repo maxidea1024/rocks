@@ -70,6 +70,7 @@
 #include <Renderer/PostChainGpu.h>
 #include <Renderer/PostDepthOfFieldGpu.h>
 #include <Renderer/PostExposureReadback.h>
+#include <Renderer/PostMotionBlurGpu.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <ShaderCore/ShaderType.h>
@@ -422,7 +423,10 @@ struct RendererSceneOutput {
     GraphTexture postBloom{};
     // TAA 출력(새 history — 29.9절, TAA가 아니면 null)이다.
     GraphTexture postTemporalHistory{};
-    // TAA 뒤 AfterMotionBlur 합성 결과(28.4.2절 RS5c3 — 1표본 TAA view에 그 묶음이 있을 때만)다.
+    // motion blur 결과(51.6.7절 PP3c — 그린 view만)다.
+    GraphTexture postMotionBlurred{};
+    // TAA·motion blur 뒤 AfterMotionBlur 합성 결과(28.4.2절 RS5c3 — 후처리에서 합성한 1표본
+    // view만)다.
     GraphTexture postTranslucencyComposed{};
     // view MSAA 표본 수와 MSAA 원본(31.9절 RS8b2 — 2 이상인 view만, 시험·진단은 AddMsaaUnpackPass로
     // 읽는다)이다. depth·velocity·sceneColor는 늘 1표본(MSAA view는 resolve 결과)이다. MSAA view의
@@ -1650,6 +1654,9 @@ private:
     // 이 view에 DOF를 넣는가다(51.5.9절 PP2d). 켜진 view인데 셰이더가 없으면 Error 한 번이고
     // 거짓이다.
     bool DrawsDepthOfField(const RenderViewResult& view) noexcept;
+    // 이 view에 motion blur를 그리는가다(51.6.7절 PP3c). 이력이 끊긴 프레임·capture view·velocity가
+    // 없는 view는 거짓이다. 켜진 view인데 셰이더가 없으면 Error 한 번이고 거짓이다.
+    bool DrawsMotionBlur(const RenderViewResult& view, const RendererSceneOutput& output) noexcept;
     // view의 장면 색(1표본)에 DOF를 얹고 결과로 바꾼다. 이력을 import·export한다. exposure와
     // exposureHandle은 그 view가 이미 import한 직전 노출이다(없으면 import하고 채운다).
     Result<void> AddViewDepthOfField(const graphics::Device& device, RenderGraph& graph,
@@ -2617,6 +2624,9 @@ private:
     // DOF 셰이더(51.5.9절 PP2d — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)다.
     DepthOfFieldShaders depthOfField_;
     bool depthOfFieldMissingReported_ = false;
+    // motion blur 셰이더(51.6.7절 PP3c — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)다.
+    MotionBlurShaders motionBlur_;
+    bool motionBlurMissingReported_ = false;
     bool debugPrintMissingReported_ = false;
     // voxel 표지(52.11절 TLV5b2)를 장치가 그릴 수 없다고 알렸는가(한 번)다.
     bool translucencyVolumeMarkUnsupportedReported_ = false;

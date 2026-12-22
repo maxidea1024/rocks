@@ -15,12 +15,14 @@
 #include <Renderer/PostCanvasText.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostLocalExposure.h>
+#include <Renderer/PostMotionBlurGpu.h>
 #include <Renderer/PostVisualizeDepthOfFieldGpu.h>
 #include <Renderer/PostVisualizeLocalExposure.h>
 #include <Renderer/Upscaler.h>
 
 // 후처리 사슬(PostChain)의 그래프 쪽이다(Docs/Design/Renderer 29장 RS6a–d). view 하나의
-// SceneColor를 TAA(RS6d — AA가 TemporalAA면, 출력 크기 history가 그 뒤 장면 색) → histogram(PC6) →
+// SceneColor를 TAA(RS6d — AA가 TemporalAA면, 출력 크기 history가 그 뒤 장면 색) → motion
+// blur(51.6.7절 PP3c — 켜진 view만) → AfterMotionBlur 반투명 합성 → histogram(PC6) →
 // 노출 → bloom(PC7) → CombineLUT → tone map(PC8) → FXAA(PC9) → 지역 노출 가시화(51.4.5절 PP1e2 —
 // 켜진 view만) → spatial upscale(PC10)으로 표시 색에 옮긴다. 노출은 직전 프레임 노출 텍스처(이력)를
 // 읽어 적응한다. 출력은 스왑체인(호스트 표시 대상) 또는 그래프 텍스처의 출력 사각형이다.
@@ -210,6 +212,21 @@ struct PostTemporalInputs {
     bool reset = true;
 };
 
+// 사슬 안 motion blur의 입력이다(51.6.7절 PP3c). 포인터는 사슬을 넣는 동안만 유효하면 된다.
+struct PostMotionBlurInputs {
+    // OpenMotionBlur가 연 셰이더와 그 셰이더 집합이다.
+    const MotionBlurShaders* shaders = nullptr;
+    ShaderSet* shaderSet = nullptr;
+    // 품질·길이와 투영을 읽는다.
+    const RenderView* view = nullptr;
+    // 1표본 device Z·velocity다. 사각형은 PostChainInputs::viewRectMin·renderSize다.
+    GraphTexture depth{};
+    GraphTexture velocity{};
+    // RenderViewResult::clipToPrevClip과 motionBlurTime.timeScale이다.
+    Mat4d clipToPrevClip = Mat4d::Identity();
+    float timeScale = 1.0f;
+};
+
 // view 하나의 사슬 입력이다(그래프 자원은 같은 그래프의 것).
 class TemporalUpscalerAdapter;
 
@@ -316,10 +333,12 @@ struct PostChainInputs {
     float upscalerSharpness = 0.0f;
     GraphTexture preTranslucencyColor{};
     // AfterMotionBlur 분리 색(28.4.2절 RS5c3 — sceneColor와 같은 extent·view 사각형, 1표본)이다.
-    // null이면 없음이다. TAA view만 받는다(TAA 뒤 새 텍스처에 합성 — history는 그대로). TAA가 아닌
-    // view에 주면 InvalidArgument다(렌더러가 AfterDOF 합성 뒤에 합성한다). MainUpsampling·원점 아닌
-    // view 사각형의 UV 변환은 아직 GPU 시험이 없다(28.4.2절 RS-T26).
+    // null이면 없음이다. TAA나 motion blur가 있는 view만 받는다(그 뒤 새 텍스처에 합성 — history는
+    // 그대로). 둘 다 없는 view에 주면 InvalidArgument다(렌더러가 AfterDOF 합성 뒤에 합성한다).
+    // MainUpsampling·원점 아닌 view 사각형의 UV 변환은 아직 GPU 시험이 없다(28.4.2절 RS-T26).
     GraphTexture afterMotionBlurTranslucency{};
+    // TAA 뒤 motion blur다(51.6.7절 PP3c). null이면 하지 않는다.
+    const PostMotionBlurInputs* motionBlur = nullptr;
     // AfterMotionBlur 합성이 장면 색 alpha를 그대로 두는가다(46.8절 HO5 — primitive alpha holdout
     // view, UE bPassthroughAlpha).
     bool passthroughTranslucencyAlpha = false;
@@ -433,8 +452,11 @@ struct PostChainOutputs {
     // export한다.
     GraphTexture temporalHistory;
     IntVec2 temporalHistorySize;
-    // TAA 뒤 AfterMotionBlur 합성 결과(temporalHistory와 같은 크기 — 28.4.2절 RS5c3)다. 합성이
-    // 없으면 null이다.
+    // motion blur 결과(MotionBlurFormat, 원점 사각형 — TAA 출력 크기, TAA가 없으면 render 크기)다.
+    // 하지 않았으면 null이다.
+    GraphTexture motionBlurred;
+    // TAA·motion blur 뒤 AfterMotionBlur 합성 결과(그 앞 장면 색과 같은 크기 — 28.4.2절 RS5c3)다.
+    // 합성이 없으면 null이다.
     GraphTexture translucencyComposed;
 };
 

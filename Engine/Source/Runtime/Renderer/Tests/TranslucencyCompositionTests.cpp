@@ -54,14 +54,17 @@ TEST(TranslucencyComposition_AutoBeforeDepthOfField) {
           TranslucencyBucket::Standard);
 }
 
-// AfterMotionBlur는 1표본 TAA view만 후처리 TAA 뒤에서 합성한다.
+// AfterMotionBlur는 1표본이고 TAA나 motion blur가 있는 view만 후처리에서 합성한다.
 TEST(TranslucencyComposition_AfterMotionBlurPlacement) {
     using render::AntiAliasingMethod;
-    CHECK(render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::TemporalAA));
-    CHECK(!render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::None));
-    CHECK(!render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::Fxaa));
-    CHECK(!render::AfterMotionBlurComposedInPost(2, AntiAliasingMethod::TemporalAA));
-    CHECK(!render::AfterMotionBlurComposedInPost(4, AntiAliasingMethod::TemporalAA));
+    CHECK(render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::TemporalAA, false));
+    CHECK(render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::TemporalAA, true));
+    CHECK(render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::None, true));
+    CHECK(render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::Fxaa, true));
+    CHECK(!render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::None, false));
+    CHECK(!render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::Fxaa, false));
+    CHECK(!render::AfterMotionBlurComposedInPost(2, AntiAliasingMethod::TemporalAA, true));
+    CHECK(!render::AfterMotionBlurComposedInPost(4, AntiAliasingMethod::TemporalAA, false));
 }
 
 // ThinTranslucent 블렌드(Renderer 32.12절 RS9d2 — UE

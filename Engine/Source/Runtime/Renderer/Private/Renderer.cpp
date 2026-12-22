@@ -1775,10 +1775,17 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // velocity는 간추리기 네 목록의 마지막이다(RendererGpu가 view 항목 범위를 네 목록이 잇닿는
     // 것으로 본다 — 투명·굴절 묶음보다 먼저 붙인다, 28.4.2절 RS5c3 구현에서 고침).
     if (!result.historyReset) {
-        auto velocity = AppendInstanceBatches(scene, gpuScene, result.visibleRows.View(),
-                                              MeshPass::Velocity, maxInstanceIndices_, *allocator_,
-                                              instanceIndices_, result.velocityBatches, true,
-                                              &instanceCandidates_, InstanceCandidateFinalGroup);
+        // 화면에서 작은 물체는 카메라 움직임만 쓴다(51.6.7절 PP3c — UE도 motion blur를 끈 view에
+        // 적용한다).
+        const float perObjectSize = result.view.post.motionBlur.perObjectSize;
+        InstanceScreenSizeLimit sizeLimit;
+        sizeLimit.viewOrigin = result.view.cameraLocation;
+        sizeLimit.viewToClip = result.view.viewToClip;
+        sizeLimit.minScreenRadiusSquared = math::Square(perObjectSize * 0.5f / 100.0f);
+        auto velocity = AppendInstanceBatches(
+            scene, gpuScene, result.visibleRows.View(), MeshPass::Velocity, maxInstanceIndices_,
+            *allocator_, instanceIndices_, result.velocityBatches, true, &instanceCandidates_,
+            InstanceCandidateFinalGroup, perObjectSize > 0.0f ? &sizeLimit : nullptr);
         if (!velocity) {
             return Result<void>::Failure(velocity.Error());
         }

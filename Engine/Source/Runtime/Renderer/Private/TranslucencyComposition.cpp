@@ -120,8 +120,9 @@ bool DrawsInTranslucentModulatePass(BlendMode mode, ThinTranslucentBlend thin) n
     return mode == BlendMode::Modulate || thin == ThinTranslucentBlend::DualSource;
 }
 
-bool AfterMotionBlurComposedInPost(uint32 sampleCount, AntiAliasingMethod antiAliasing) noexcept {
-    return sampleCount == 1 && antiAliasing == AntiAliasingMethod::TemporalAA;
+bool AfterMotionBlurComposedInPost(uint32 sampleCount, AntiAliasingMethod antiAliasing,
+                                   bool motionBlur) noexcept {
+    return sampleCount == 1 && (antiAliasing == AntiAliasingMethod::TemporalAA || motionBlur);
 }
 
 } // namespace rocks::render

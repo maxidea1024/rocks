@@ -3,6 +3,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/RenderScene.h>
+#include <Renderer/TerrainLod.h>
 
 namespace rocks::render {
 
@@ -176,13 +177,23 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                                      Span<const uint32> visibleRows, MeshPass pass,
                                      usize maxIndices, Allocator& scratch, Array<uint32>& indices,
                                      Array<InstanceBatch>& batches, bool movingOnly,
-                                     Array<uint32>* candidates, uint32 candidateGroup) noexcept {
+                                     Array<uint32>* candidates, uint32 candidateGroup,
+                                     const InstanceScreenSizeLimit* sizeLimit) noexcept {
     Array<BatchEntry> entries(scratch);
     for (usize candidate = 0; candidate < visibleRows.Size(); ++candidate) {
         const uint32 row = visibleRows[candidate];
         const uint32 gpuRow = gpuScene.GpuRowOf(row);
         if (gpuRow == NoGpuSceneRow || (movingOnly && !IsInstanceMoving(scene, row))) {
             continue;
+        }
+
+        if (sizeLimit != nullptr) {
+            const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
+            if (ComputeBoundsScreenRadiusSquared(bounds.origin, bounds.sphereRadius,
+                                                 sizeLimit->viewOrigin, sizeLimit->viewToClip) <
+                sizeLimit->minScreenRadiusSquared) {
+                continue;
+            }
         }
 
         const Span<const DrawItemKey> items = scene.DrawItems(row);

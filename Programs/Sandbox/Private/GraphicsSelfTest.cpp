@@ -25,6 +25,7 @@
 #include "DepthOfFieldTemporalSelfTest.h"
 #include "ExposureIlluminanceSelfTest.h"
 #include "MotionBlurSelfTest.h"
+#include "PostChainMotionBlurSelfTest.h"
 #include "PostChainSelfTest.h"
 #include "SkyLightSelfTest.h"
 #include "TemporalAASelfTest.h"
@@ -627,6 +628,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunDepthOfFieldScatterChecks(name, device, result.triangle.GetAllocator());
         failures += RunDepthOfFieldRecombineChecks(name, device, result.triangle.GetAllocator());
         failures += RunMotionBlurChecks(name, device, result.triangle.GetAllocator());
+        failures += RunPostChainMotionBlurChecks(name, device, result.triangle.GetAllocator());
         failures += RunPostChainChecks(name, device, result.triangle.GetAllocator());
         failures += RunTemporalAAChecks(name, device, result.triangle.GetAllocator());
         failures += RunSubsurfaceScatterChecks(name, device, result.triangle.GetAllocator());

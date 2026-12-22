@@ -1340,6 +1340,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // motion blur(51.6.7절 PP3c)다. 없으면 켠 view에서 Error 한 번이다.
+    MotionBlurShaders motionBlur;
+    if (auto opened = OpenMotionBlur(*allocator_, shaders, motionBlur);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // sky atmosphere(28.5절 RS5d2): 두 경로 모두 쓰는 엔진 타입이다.
     SkyAtmosphereShaders sky;
     if (auto opened = OpenSkyAtmosphere(*allocator_, shaders, slots, sky); !opened) {
@@ -1458,6 +1465,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     exposureIlluminanceMissingReported_ = false;
     depthOfField_ = Move(depthOfField);
     depthOfFieldMissingReported_ = false;
+    motionBlur_ = Move(motionBlur);
+    motionBlurMissingReported_ = false;
     sparseVolumeTextureShadersMissingReported_ = false;
     heterogeneousVolumeVoxelGridDebugMissingReported_ = false;
     heterogeneousVolumeHoldoutMissingReported_ = false;
@@ -2703,6 +2712,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     debugPrint_ = DebugPrintShaders{};
     exposureIlluminance_ = ExposureIlluminanceShaders{};
     depthOfField_ = DepthOfFieldShaders{};
+    motionBlur_ = MotionBlurShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
     preintegratedGf_.Clear();
@@ -13337,11 +13347,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // AfterMotionBlur는 1표본 TAA view면 후처리 사슬이 TAA 뒤에 합성하고, 아니면 여기서 한 번
-        // 더 합성한다(TAA가 없으면 UE도 그 사이에 단이 없다 — MSAA TAA view는 UE와 다름).
+        // AfterMotionBlur는 1표본이고 TAA나 motion blur가 있는 view면 후처리 사슬이 그 뒤에
+        // 합성하고, 아니면 여기서 한 번 더 합성한다(둘 다 없으면 UE도 그 사이에 단이 없다 — MSAA
+        // view는 UE와 다름).
+        const bool drawsMotionBlur = DrawsMotionBlur(view, output);
         const bool afterMotionBlurInPost =
             !afterMotionBlurColor.IsNull() &&
-            AfterMotionBlurComposedInPost(viewSamples, view.view.post.antiAliasing);
+            AfterMotionBlurComposedInPost(viewSamples, view.view.post.antiAliasing,
+                                          drawsMotionBlur);
         if (!afterMotionBlurColor.IsNull() && !afterMotionBlurInPost &&
             !output.sceneColor.IsNull()) {
             output.sceneColorBeforeAfterMotionBlur = output.sceneColor;
@@ -13752,7 +13765,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             post.outputRectMin = view.view.outputRectMin;
             post.outputSize = view.view.outputSize;
             post.frameIndex = view.view.frameIndex;
-            // TAA 뒤 AfterMotionBlur 합성(28.4.2절 RS5c3)이다.
+            // motion blur(51.6.7절 PP3c)다. 값은 사슬을 넣는 동안만 읽힌다.
+            PostMotionBlurInputs motionBlurInputs;
+            if (drawsMotionBlur) {
+                motionBlurInputs.shaders = &motionBlur_;
+                motionBlurInputs.shaderSet = shaders_;
+                motionBlurInputs.view = &view.view;
+                motionBlurInputs.depth = output.depth;
+                motionBlurInputs.velocity = output.velocity;
+                motionBlurInputs.clipToPrevClip = view.clipToPrevClip;
+                motionBlurInputs.timeScale = view.motionBlurTime.timeScale;
+                post.motionBlur = &motionBlurInputs;
+            }
+
+            // TAA·motion blur 뒤 AfterMotionBlur 합성(28.4.2절 RS5c3)이다.
             if (afterMotionBlurInPost) {
                 post.afterMotionBlurTranslucency = afterMotionBlurColor;
                 post.passthroughTranslucencyAlpha =
@@ -14217,6 +14243,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             output.postTemporalHistory = chain.Value().temporalHistory;
+            output.postMotionBlurred = chain.Value().motionBlurred;
             output.postTranslucencyComposed = chain.Value().translucencyComposed;
             output.postHistogram = chain.Value().histogram;
             output.postHistogramRows = chain.Value().histogramRows;

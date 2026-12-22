@@ -91,9 +91,11 @@ TranslucentBlendFor(BlendMode mode, ThinTranslucentBlend thin, TranslucentBlendP
 ROCKS_RENDERER_API bool DrawsInTranslucentModulatePass(BlendMode mode,
                                                        ThinTranslucentBlend thin) noexcept;
 
-// AfterMotionBlur 분리 색을 후처리 사슬의 TAA 바로 뒤에서 합성하는지다(1표본 TAA view만 — 그 밖은
-// AfterDOF 합성 바로 뒤, 28.4.2절). sampleCount는 view 표본 수다.
+// AfterMotionBlur 분리 색을 후처리 사슬의 TAA·motion blur 바로 뒤에서 합성하는지다(1표본이고 둘
+// 가운데 하나라도 있는 view만 — 그 밖은 AfterDOF 합성 바로 뒤, 28.4.2·51.6.7절). sampleCount는 view
+// 표본 수, motionBlur는 그 view에 motion blur를 그리는가다.
 ROCKS_RENDERER_API bool AfterMotionBlurComposedInPost(uint32 sampleCount,
-                                                      AntiAliasingMethod antiAliasing) noexcept;
+                                                      AntiAliasingMethod antiAliasing,
+                                                      bool motionBlur) noexcept;
 
 } // namespace rocks::render
