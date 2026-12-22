@@ -4,6 +4,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Optional.h>
 #include <Core/ScopeExit.h>
+#include <Engine/EngineBlockingSection.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
@@ -617,7 +618,10 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
     if (map.prepare != nullptr) {
         // 바깥(Engine Registry — WithInstance) 접근 scope가 남지 않게 새 World 문맥으로 부른다
         // (18.5절 — 본문 해석·준비가 그 World의 객체를 빌린다).
+        // 실행 중 맵 이동은 프레임 안(OnEngineTick)에서 여므로 동기 구간을 열어 준비의 동기 로드를
+        // 허락한다(Docs/Design/WorldStreaming 4.7.2절). 편입·Login·BeginPlay는 구간 밖이다.
         auto made = [&]() noexcept {
+            EngineBlockingSection blocking(*engine_, "OpenWorld.Prepare");
             ObjectAccessScope access(world->Access());
             return map.prepare(*world, map.prepareContext);
         }();

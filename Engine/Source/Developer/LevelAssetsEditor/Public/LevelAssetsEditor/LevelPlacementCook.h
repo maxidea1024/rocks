@@ -20,6 +20,14 @@
 //   };
 namespace rocks {
 
+// 저장 뒤 에셋이 바뀐 배치 하나다(LevelPlacementCooker::FindStalePlacement).
+struct LevelStalePlacement {
+    // 바뀐 에셋이다. null이면 배치가 낡지 않았다.
+    AssetId asset;
+    // 레벨 안의 배치 인스턴스다(진단용).
+    Guid instance;
+};
+
 // 배치 원소 쿠커다. 쿠킹 실행기 스레드(Registry 소유 스레드) 전용이다.
 class LevelPlacementCooker {
 public:
@@ -31,6 +39,17 @@ public:
     // 실패다(writer.Fail은 처리기가 부른다).
     virtual Result<void> WritePlacementKey(NuggetKeyWriter& writer, const AssetIndexEntry& level,
                                            const AssetIndex& index) const noexcept = 0;
+
+    // element가 배치한 에셋이 레벨을 저장한 뒤 바뀌었으면 그 에셋과 인스턴스를, 아니면 asset이
+    // null인 값을 돌려준다. 스트리밍 레벨은 저장 때 적은 배치의 bounds와 참조로 셀을 나누므로
+    // 쿠킹이 낡은 배치를 알린다(Docs/Design/WorldStreaming 3.1절). CookPlacement 앞에 부른다.
+    // 대상 에셋이 없으면 낡지 않은 것으로 답한다. 기본 구현도 그렇다. 오류는 CookPlacement와 같다.
+    virtual Result<LevelStalePlacement>
+    FindStalePlacement(CookContext& context, const InstancedStruct<>& element) const noexcept {
+        (void)context;
+        (void)element;
+        return Result<LevelStalePlacement>::Success(LevelStalePlacement{});
+    }
 
     // element(이 쿠커 타입의 원소 — Strip한 임시 Registry Level의 배치 기록 원소)를 쿠킹 값으로
     // 고친다. context는 레벨의 쿠킹 문맥이다(의존 열기·색인·hook 표). 실패하면 진단은
