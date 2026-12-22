@@ -7,6 +7,7 @@
 #include <Localization/Loc.h>
 #include <SubtitleUi/SubtitleWidget.generated.h>
 #include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiScreens/HardwareVisibilityWidget.generated.h>
 #include <UiWidget/Animation/WidgetAnimation.generated.h>
@@ -39,8 +40,9 @@ constexpr Vec2 BoundBarSize{200, 16};
 constexpr Vec2 ModelSliderSize{160, 20};
 // 애니메이션 칸이다(값은 GameUiMoreRows.h).
 constexpr Vec2 AnimationPanelSize{200, 40};
-// 자막 견본 칸이다(기본 화면 여백 48이 들어가는 크기).
-constexpr Vec2 SubtitlePanelSize{520, 260};
+// 자막 견본 칸이다(기본 화면 여백 48이 들어가고, 자막의 최대 줄 폭 960보다 좁다 — 좁은 화면의 자동
+// 줄바꿈이 보인다).
+constexpr Vec2 SubtitlePanelSize{880, 280};
 
 // 목록 항목 객체(글자 위젯) 하나를 더한다. reveal이면 고르고 보이게 한다(목록 Element가 있을 때 —
 // 만들기 전 고르기·스크롤은 NotReady다).
@@ -457,8 +459,27 @@ Result<SharedPtr<Element>> MakeSubtitlePanel(GalleryContext& context, GalleryWid
         return set;
     });
     auto element = filled ? host.Take(screen.Value()) : Output::Failure(filled.Error());
-    return element ? MakeGameUiPanel(context, element.Value(), SubtitlePanelSize)
-                   : Output::Failure(element.Error());
+    if (!element) {
+        return element;
+    }
+
+    // 게임 화면처럼 크기가 정해진 칸에 넣는다(판의 크기는 최솟값이라 긴 줄이 판을 넓힌다).
+    auto box = SharedPtr<SizeBox>::TryMake(context.allocator, context.allocator);
+    if (!box) {
+        return Output::Failure(box.Error());
+    }
+
+    auto sized = box.Value()->SetWidthOverride(SubtitlePanelSize.x);
+    if (sized) {
+        sized = box.Value()->SetHeightOverride(SubtitlePanelSize.y);
+    }
+
+    if (sized) {
+        sized = box.Value()->TryAddChild(element.Value());
+    }
+
+    return sized ? MakeGameUiPanel(context, box.Value(), SubtitlePanelSize)
+                 : Output::Failure(sized.Error());
 }
 
 // 자막 견본 셋이다: 세 종류를 함께 띄운 것, 칸보다 긴 대사가 줄바꿈하는 것, 한국어 대사.
@@ -483,8 +504,10 @@ void AddSubtitleRow(GalleryContext& context, GameUiSample& sample, GalleryGrid& 
         return;
     }
 
-    const SharedPtr<Element> parts[] = {all.Value(), wide.Value()};
-    rows.AddRow("Subtitles", "SubtitleWidget::SetLine", parts);
+    const SharedPtr<Element> allPart[] = {all.Value()};
+    rows.AddRow("Subtitles", "SubtitleWidget::SetLine", allPart);
+    const SharedPtr<Element> widePart[] = {wide.Value()};
+    rows.AddRow("Long Subtitle", "SubtitleWidget::SetLine", widePart);
     const SharedPtr<Element> koreanPart[] = {hangul.Value()};
     rows.AddRow("Subtitle in Korean", "SubtitleWidget::SetLine", koreanPart);
 }
