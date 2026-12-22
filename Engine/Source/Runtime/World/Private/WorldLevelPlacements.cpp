@@ -192,6 +192,21 @@ Result<void> World::UnbindLevelPlacementHooks(TypeId elementType) noexcept {
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
+LevelPlacementMember World::GetPlacementMember(ObjectHandle actor) noexcept {
+    for (const PlacementHookEntry& entry : placementHooks_) {
+        if (entry.hooks.memberOf == nullptr) {
+            continue;
+        }
+
+        const LevelPlacementMember member = entry.hooks.memberOf(*this, actor, entry.hooks.user);
+        if (member.instance != Guid{}) {
+            return member;
+        }
+    }
+
+    return LevelPlacementMember{};
+}
+
 Result<uint32> World::SpawnLevelPlacements(ObjectHandle level) noexcept {
     if (placementHookDepth_ != 0) {
         return Result<uint32>::Failure(ErrorCode::Busy);

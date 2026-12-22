@@ -1319,6 +1319,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlayerController::streamingSourceEnabled",
+      "id": "489f6babcae54eb1bcfb7c7ba000bec1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerController::streamingSourcePriority",
+      "id": "293dbc5bdeb8475fb841f771a9b7afe5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerController::streamingSourceShapes",
+      "id": "4dc342410fd04df7bbdc9030310ad3dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerController::streamingSourceShouldActivate",
+      "id": "13ff76f55dd8448a98c795da77e67e2b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerController::streamingSourceShouldBlockOnSlowStreaming",
+      "id": "58576dc64b64411e86650bda7152f384",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SpectatorPawnMovement::ignoreTimeDilation_",
       "id": "e62dbb1aa791456ab459b0b02f8366a3",
       "aliases": [],

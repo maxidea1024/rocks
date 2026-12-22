@@ -179,8 +179,12 @@ Result<void> ValidateMaterialSurface(const BakeMaterialSurface& surface,
         return Invalid();
     }
 
-    // 유한하지 않은 기준은 표본 비교의 뜻이 없다.
-    if (!math::IsFinite(surface.opacityClip)) {
+    // 유한하지 않은 기준은 표본 비교의 뜻이 없다. 배율은 휘도에 곱하므로 음수도 안 된다.
+    const auto isBoost = [](float value) noexcept {
+        return value >= 0.0f && value <= NumericLimits<float>::Max();
+    };
+    if (!math::IsFinite(surface.opacityClip) || !isBoost(surface.diffuseBoost) ||
+        !isBoost(surface.emissiveBoost)) {
         return Invalid();
     }
 

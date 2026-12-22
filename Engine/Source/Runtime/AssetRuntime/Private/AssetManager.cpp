@@ -360,22 +360,65 @@ Result<void> AssetManager::OnReady(LoadTicket& ticket, TaskLane lane,
     return Result<void>::Success();
 }
 
-Result<AssetLease> AssetManager::LoadBlocking(const AssetRequest& request, const char* site,
-                                              AssetDiagnostic* failure) noexcept {
-    if (impl_ == nullptr) {
-        return Result<AssetLease>::Failure(ErrorCode::InvalidArgument);
+Result<void> AssetManager::SetPriority(const LoadTicket& ticket, LoadPriority priority) noexcept {
+    if (impl_ == nullptr || static_cast<uint32>(priority) >= LoadPriorityCount) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     Impl& impl = *impl_;
     if (!impl.OnOwnerThread()) {
-        return Result<AssetLease>::Failure(ErrorCode::WrongThread);
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (ticket.manager_ != this ||
+        !impl.ValidSlot(ticket.slot_, ticket.generation_, ManagerSlotKind::Ticket)) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    ManagerTicket& record = impl.tickets[impl.Slot(ticket.slot_).record];
+    if (record.done) {
+        return Result<void>::Success();
+    }
+
+    // 준비 중이면 아직 로더 요청이 없다. 준비 순서를 바꾸고, 준비가 끝나 요청할 때 이 값을 쓴다.
+    auto changed = record.preparing ? impl.preparer->SetPriority(record.prepareHandle, priority)
+                                    : impl.loader->SetPriority(record.loaderHandle, priority);
+    if (changed) {
+        record.priority = priority;
+    }
+
+    return changed;
+}
+
+Result<void> AssetManager::CheckBlocking() const noexcept {
+    if (impl_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
     }
 
     const AssetLoaderConfig& loader = config_.loader;
     if (impl.inCallback || (loader.inFrame != nullptr && loader.inFrame(loader.inFrameContext))) {
-        return Result<AssetLease>::Failure(ErrorCode::WrongContext);
+        return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
+    return impl.shutDown ? Result<void>::Failure(ErrorCode::ShuttingDown) : Result<void>::Success();
+}
+
+Result<AssetLease> AssetManager::LoadBlocking(const AssetRequest& request, const char* site,
+                                              AssetDiagnostic* failure) noexcept {
+    if (auto allowed = CheckBlocking(); !allowed) {
+        return Result<AssetLease>::Failure(allowed.Error());
+    }
+
+    Impl& impl = *impl_;
     if (const ErrorCode error = CheckRequest(request, impl); error != ErrorCode::None) {
         return Result<AssetLease>::Failure(error);
     }

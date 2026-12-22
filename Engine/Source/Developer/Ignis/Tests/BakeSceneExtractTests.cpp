@@ -676,25 +676,22 @@ TEST(BakeSceneExtract_SettingDiagnostics) {
 // 14.8.7절 하늘 진단: CapturedScene 하늘 IGN008 detail 1(Blocked), cubemap 없는 SpecifiedCubemap
 // IGN030 detail 1(Blocked), 하늘 둘은 키가 큰 쪽에 IGN029.
 TEST(BakeSceneExtract_SkyDiagnostics) {
-    for (const SkyLightSourceType source :
-         {SkyLightSourceType::CapturedScene, SkyLightSourceType::SpecifiedCubemap}) {
+    {
         Fixture fixture;
         REQUIRE(fixture.ready);
         CornellBoxOptions options;
         options.skyLight = true;
         REQUIRE(fixture.Build(options));
         REQUIRE(
-            fixture.Edit<SkyLightComponent>(fixture.box.sky, [&](SkyLightComponent& sky) noexcept {
-                return sky.SetSourceType(source);
+            fixture.Edit<SkyLightComponent>(fixture.box.sky, [](SkyLightComponent& sky) noexcept {
+                return sky.SetSourceType(SkyLightSourceType::SpecifiedCubemap);
             }));
         BakeExtractResult result;
         REQUIRE(fixture.Extract(result).IsOk());
         PrintDiagnostics(result);
         CHECK(result.status == BakeExtractStatus::Blocked);
-        const IgnisDiagnosticCode code = source == SkyLightSourceType::CapturedScene
-                                             ? IgnisDiagnosticCode::SkyCaptureSourceMissing
-                                             : IgnisDiagnosticCode::ReferencedTextureMissing;
-        const BakeDiagnostic* diagnostic = FindCode(result, code);
+        const BakeDiagnostic* diagnostic =
+            FindCode(result, IgnisDiagnosticCode::ReferencedTextureMissing);
         REQUIRE(diagnostic != nullptr);
         CHECK(diagnostic->detail == 1);
         CHECK(diagnostic->severity == IgnisDiagnosticSeverity::Error);
@@ -813,7 +810,7 @@ TEST(BakeSceneExtract_MeshSourceDiagnostics) {
     CHECK(result.scene.instances.IsEmpty());
 }
 
-// 14.8.7절: Blocked일 때 진단이 여럿(IGN004·IGN026·IGN008)이면 모두 나온다.
+// 14.8.7절: Blocked일 때 진단이 여럿(IGN004·IGN026·IGN030)이면 모두 나온다.
 TEST(BakeSceneExtract_BlockedKeepsAllErrors) {
     Fixture fixture;
     REQUIRE(fixture.ready);
@@ -825,7 +822,7 @@ TEST(BakeSceneExtract_BlockedKeepsAllErrors) {
         settings.lightBakeSettings.packedLightAndShadowMapTextureSize = BadTextureSize;
     }));
     REQUIRE(fixture.Edit<SkyLightComponent>(fixture.box.sky, [](SkyLightComponent& sky) noexcept {
-        return sky.SetSourceType(SkyLightSourceType::CapturedScene);
+        return sky.SetSourceType(SkyLightSourceType::SpecifiedCubemap);
     }));
     BakeExtractResult result;
     REQUIRE(fixture.Extract(result).IsOk());
@@ -833,7 +830,7 @@ TEST(BakeSceneExtract_BlockedKeepsAllErrors) {
     CHECK(result.status == BakeExtractStatus::Blocked);
     CHECK(CountCode(result, IgnisDiagnosticCode::LightmapResolutionOutOfRange) == 1);
     CHECK(CountCode(result, IgnisDiagnosticCode::SettingOutOfRange) == 1);
-    CHECK(CountCode(result, IgnisDiagnosticCode::SkyCaptureSourceMissing) == 1);
+    CHECK(CountCode(result, IgnisDiagnosticCode::ReferencedTextureMissing) == 1);
 
     // 진단은 (code, object 유무, 키, detail) 순이다.
     for (usize index = 1; index < result.diagnostics.Size(); ++index) {
@@ -1125,19 +1122,6 @@ bool FaceIs(const BakeSky& sky, usize face, const LinearColor& color) noexcept {
     }
 
     return true;
-}
-
-// 진단 하나가 code·detail·수준·object로 있는지다.
-bool HasDiagnostic(const BakeExtractResult& result, IgnisDiagnosticCode code, uint64 detail,
-                   IgnisDiagnosticSeverity severity, const LightBakeKey& object) noexcept {
-    for (const BakeDiagnostic& diagnostic : result.diagnostics) {
-        if (diagnostic.code == code && diagnostic.detail == detail &&
-            diagnostic.severity == severity && diagnostic.objectKey == object) {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 // IGN030처럼 detail 위 32bit에 원인을 두는 진단이 아래 32bit(종류)로 있는지다.

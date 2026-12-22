@@ -114,6 +114,14 @@ TEST(LevelAssetsEditor_NewLevelHooksAndClassification) {
             REQUIRE(asset != nullptr && owner != nullptr);
             CHECK(asset->objectCount == 2 && asset->actorCount == 1 &&
                   asset->bodyTypes.Size() == 2);
+            // 저장을 거치지 않은 새 레벨도 WorldSettings의 스트리밍 행을 가진다(Docs/Design/
+            // WorldStreaming 2.5절).
+            CHECK(!asset->streaming);
+            REQUIRE(asset->streamingDescriptors.Size() == 1);
+            CHECK(asset->streamingDescriptors[0].kind == StreamingDescriptorKind::Actor);
+            CHECK(asset->streamingDescriptors[0].type == GeneratedType<WorldSettings>::Id());
+            CHECK(!(asset->streamingDescriptors[0].entity == Guid{}));
+            CHECK(!asset->streamingDescriptors[0].spatiallyLoaded);
             // 조명 자료 태그(Docs/Design/Ignis 14.6.9절 IG1c2): 새 레벨은 lightingData가 비어
             // 태그가 없고, 대상이 있으면 그 AssetId 표준 문자열 하나다.
             CHECK(!HasTagKey(entry.Value()->tags.View(), LevelLightingDataTagKey));

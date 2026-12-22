@@ -1,6 +1,6 @@
 # WorldStreaming
 
-기준일: 2026-12-22 · 개정 2 · 상태: **설계(WS1 착수 전)**
+기준일: 2026-12-22 · 개정 7 · 상태: **WS1–WS5 구현**
 
 큰 월드를 공간 셀로 나눠, 셀을 플레이어 둘레에서만 읽고 편입하는 기능이다. UE World Partition의 런타임 스트리밍(셀·스트리밍 소스·data layer·항상 로드 Actor·쿠킹 때 셀 나누기)에 해당한다. 컴포넌트 카탈로그 CR22(World Partition)와 Sparks 연동 SE-W7(스트리밍 셀·data layer·셀 사이 SoftEntityId)이 이 문서다. Prefab PF9d(레벨 인스턴스를 바깥 셀에 굽기 — UE Partitioned)가 이것을 기다린다.
 
@@ -24,7 +24,7 @@
 | 월드 층(`WorldLayer`) | data layer(`UDataLayerAsset`·`UDataLayerInstance`) | 실행 중 켜고 끄는 Actor 무리(2.4절) |
 | 층 상태(`WorldLayerState`) | `EDataLayerRuntimeState` | Unloaded·Loaded·Activated |
 | 스트리밍 소스(`StreamingSource`) | `FWorldPartitionStreamingSource` | 둘레 셀을 원하는 위치 하나(2.6절) |
-| 소스 제공자(`StreamingSourceProvider`) | `IWorldPartitionStreamingSourceProvider` | 소스를 내는 객체(PlayerController·`StreamingSourceComponent`) |
+| 소스 제공자(`IStreamingSourceProvider`) | `IWorldPartitionStreamingSourceProvider` | 소스를 내는 객체(PlayerController·`StreamingSourceComponent`) |
 | 항상 로드 Actor | non-spatially loaded·always loaded actor | 공간 로드하지 않고 층도 없는 Actor — 주 Level 본문에 남는다(3.5절) |
 | Actor 기술자 표 | `FWorldPartitionActorDesc` 모음 | 저장 때 적는 Actor별 bounds·격자·층·참조(2.5절) |
 | 셀 표 | runtime hash의 셀 목록(cook 결과) | 쿠킹 주 Level 패키지에 담는 셀 목록(3.6절) |
@@ -33,7 +33,7 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 코드와 다른 장은 Rocks 
 
 ## 경로 약어
 
-- `EN/` = UE `Engine/Source/Runtime/Engine/`, `WP/` = `EN/Private/WorldPartition/`, `WPH/` = `EN/Public/WorldPartition/`, `EC/` = UE `Engine/Config/`. 확인한 클론: `C:\github\UnrealEngine`(UE 5.8.4). 소스 읽기로 얻은 사실이고 실행 확인은 아니다.
+- `EN/` = UE `Engine/Source/Runtime/Engine/`, `WP/` = `EN/Private/WorldPartition/`, `WPH/` = `EN/Public/WorldPartition/`, `EC/` = UE `Engine/Config/`. 확인한 클론: `D:\github\UnrealEngine`(UE 5.8.4). 소스 읽기로 얻은 사실이고 실행 확인은 아니다.
 
 ## 다른 문서와의 관계
 
