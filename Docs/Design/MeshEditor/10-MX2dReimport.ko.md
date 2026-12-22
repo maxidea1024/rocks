@@ -107,8 +107,8 @@
 | MX2d2a | 임포터 보존 규칙(MXD19)과 LOD 원본 기록 필드(MXD17) | 없음 |
 | MX2d2b | `RecordObject`, 값 기록이 받는 모양 넓히기(10.7절 1), `CloseTemporary` 계약 | 없음(Strata 동의 2026-12-23) |
 | MX2d2c | 서비스 `ReimportOpen`(MXD13·MXD14), 남은 새 출력 다시 쓰기, 저장 순서(MXD20) | MX2d2a·MX2d2b |
-| MX2d2d | 세션 진입점과 통지, 원본이 없을 때 물음(MXD15) | MX2d2c |
-| MX2d3 | 툴바 `Mesh` 묶음과 명령(정적·스킨). "With Dialog" 단추는 임포터에 옵션 struct가 있을 때만 보인다. glTF·USD에는 아직 없다 | MX2d1·MX2d2d |
+| MX2d2d | 세션 진입점과 실행 취소 단계, 원본이 없는지 판정(MXD15), 함께 저장 알림, 저장 물음 창의 함께 켜기 | MX2d2c |
+| MX2d3 | 툴바 `Mesh` 묶음과 명령(정적·스킨), 진행 창, 원본이 없을 때 파일 물음(MXD15). "With Dialog" 단추는 임포터에 옵션 struct가 있을 때만 보인다. glTF·USD에는 아직 없다 | MX2d1·MX2d2d |
 | MX2d4 | LOD 임포트(MXD18): `MeshFileReader`, LOD Import 행, Source Import Filename 행, 스킨 메시 LOD 단추, "+ LODs" | MX2d1·MX2d3 |
 | MX2d5 | 스킨 메시 "Reimport Content"(Geometry·Skinning And Weights). 임포터가 형상과 스킨을 나눠 쓰고 원본을 내용마다 기록하는 설계를 먼저 쓴다 | MX2d3 |
 
@@ -177,23 +177,54 @@ Strata가 동의한 세 가지(10.4절 2, MXD14)의 구현 규칙이다. 화면�
    - 임포트 기록·임포터·기록 버전은 연 패키지의 기록에서 읽는다. 색인 요약과 견주지 않는다.
    - 기록 출력은 열린 패키지 → 색인 차례로 찾는다. 저장하지 않은 새 출력도 여기서 나온다. 열린 비주 출력은 `ImportOwner`가 이 주 출력이어야 하고, 대표 에셋의 타입이 기록과 같아야 한다.
    - 고아 입양은 색인의 후보에 더해, 저장하지 않은 열린 패키지 가운데 `ImportOwner`가 이 주 출력이고 경로가 `<주 경로>_<key>`인 것도 본다. 실행 취소로 기록에서 빠진 새 출력이 이 길로 다시 쓰인다.
-   - 쓸 수 있는지는 `CheckOpenWritable(id)`로 본다: 더 새 형식 `NewerVersion` / Unsupported, 쓰기 보호 PermissionDenied, 미해결 참조 `MissingDependency` / InvalidArgument, 파일이 밖에서 바뀜·사라짐 `ExternalModification` / StaleHandle, OS 읽기 전용 파일 PermissionDenied. 저장하지 않은 새 패키지는 파일을 보지 않는다. 사라졌다고 이미 표시한 패키지(`missing`)는 파일이 없는 것이 맞다.
+   - 쓸 수 있는지는 `EditorPackageSet::CheckWritable(id)`로 본다: 더 새 형식 `NewerVersion` / Unsupported, 쓰기 보호 PermissionDenied, 미해결 참조 `MissingDependency` / InvalidArgument, 파일이 밖에서 바뀜·사라짐 `ExternalModification` / StaleHandle, OS 읽기 전용 파일 PermissionDenied. 저장하지 않은 새 패키지는 파일을 보지 않는다. 사라졌다고 이미 표시한 패키지(`missing`)는 파일이 없는 것이 맞다.
    - 기존 출력은 임포터를 부르기 전에 모두 본다. `EditAsset` 대상과 전파 대상은 처음 쓰기 직전에 본다.
 3. **쓰기 직전 알림.** `AssetReimportObserver::OnBeforeWrite(package, object)`는 객체마다 한 번이다.
    - 기존 출력은 임포터가 `Output`으로 받을 때, 다른 에셋은 `EditAsset`이 처음 줄 때다. 이번에 만든 출력은 알리지 않는다(되돌릴 옛 값이 없다).
    - 전파 대상은 hook이 실제로 다시 쓸 때만 알린다. 그래서 `AssetSourceRebuildSink::BeforeWrite()`를 두고, hook이 대상 객체를 처음 쓰기 직전에 부른다. 부르지 않고 `MarkRebuilt`만 하면 Error를 남기고 재임포트가 실패한다(기록하지 않은 쓰기를 막는다).
-   - `EditAsset`·`OpenAsset`도 열린 패키지를 색인보다 먼저 본다. 앞선 재임포트가 만든, 아직 저장하지 않은 스켈레톤 등을 쓰기 위해서다.
+   - `EditAsset`·`OpenAsset`도 열린 패키지를 색인보다 먼저 본다. 앞선 재임포트가 만든, 아직 저장하지 않은 스켈레톤 등을 쓰기 위해서다. 파일이 있는 열린 패키지는 `EditAsset`이 색인도 본다. 같은 id의 파일이 둘이면 쓰기 전에 거부한다.
+   - 거부는 재임포트 전체의 실패다. 임포터나 hook이 거부를 무시하고 성공을 돌려줘도 서비스가 처음 거부의 진단으로 실패시킨다.
    - 전파 대상 후보는 디스크 색인의 참조자와 열린 패키지의 참조자를 합친 것이다.
 4. **임포트 상태.** 기록 byte·`ImportOwner`·`saveFirst`(아래 5)를 묶어 `EditorImportState`라 한다. `EditorPackageSet`에 `CopyImportState`와 `SetImportState`를 둔다. `SetImportState`는 할당하지 않고 dirty도 바꾸지 않는다. 실행 취소 단계(MX2d2d)가 이것으로 되돌린다.
    - 서비스는 새 상태와 옛 상태를 모두 만든 뒤 한꺼번에 넣고 `MarkDirty`한다. 이 뒤로는 실패하지 않는다. 결과의 `states`에 옛것과 새것을 담아 준다. 이번에 만든 출력의 상태는 담지 않는다(실행 취소해도 남는 패키지다).
    - 두 상태를 모두 주는 까닭: 되돌리기와 다시 하기 사이에 저장하면 집합의 `saveFirst`가 비므로, 맞바꾸기만 하면 다시 한 뒤 저장 순서를 잃는다.
 5. **저장 순서(MXD20).** `saveFirst`는 이 패키지보다 먼저 저장해야 하는 패키지의 id 목록이다. 재임포트가 주 출력에 넣고, 주 출력의 저장이 성공하면 비운다.
    - 순서는 새 비주 출력 → 고친 다른 에셋 → 기존 비주 출력 → 전파한 에셋이다. 전파한 에셋도 넣는다. 주 출력만 저장되면 묶음 텍스처가 낡은 채 다시 갱신될 계기가 없다.
-   - 앞선 재임포트의 목록이 아직 남아 있으면 그 뒤에 잇는다.
-   - `EditorPackageSet::PendingSaves(id, out)`가 지금 실제로 먼저 저장할 것을 순서대로 준다. 열려 있고 dirty인 것만이며, 목록의 패키지가 또 자기 목록을 가지면 그것이 앞선다. 서로 가리키면 한 번씩만 넣는다.
-   - `EditorPackageSet::Save`는 `PendingSaves`가 비지 않으면 Busy로 거부한다(`related` = 첫 패키지). 어느 저장 경로든 주 출력만 먼저 저장하지 못한다.
+   - 앞선 재임포트의 목록이 아직 남아 있으면 그 뒤에 잇는다. 그런 다음 아직 파일이 없는 패키지를 모두 앞으로 모은다. 앞선 재임포트가 만들고 저장하지 않은 출력은 이번에는 기존 출력이지만, 기존 파일이 디스크에 없는 에셋을 가리킨 채 먼저 바뀌면 안 되기 때문이다.
+   - `EditorPackageSet::PendingSaves(id, out)`가 지금 실제로 먼저 저장할 것을 순서대로 준다. 열려 있고 dirty인 것만이며, 목록의 패키지가 또 자기 목록을 가지면 그것이 앞선다. 서로 가리키면 한 번씩만 넣고, 그 묶음이 함께 기다리는 바깥 패키지가 묶음보다 앞선다. `id`와 서로 가리키는 것이 끝의 몇 개인지도 준다.
+   - `EditorPackageSet::Save`는 먼저 저장할 패키지가 남아 있으면 Busy로 거부한다(`related` = 첫 패키지). 서로 가리키는 것끼리는 막지 않는다. 막으면 어느 것도 저장할 수 없다. 어느 저장 경로든 주 출력만 먼저 저장하지 못한다.
    - `AssetEditing::Save`가 그 순서로 저장한다. 앞검사(열린 Transaction, 문서의 끌기)는 모든 대상에 먼저 하고, 하나라도 실패하면 거기서 멈춘다. 이미 저장한 것은 저장된 채다. 함께 저장한 id는 `alsoSaved`로 준다(알림은 MX2d2d).
    - 자동 저장은 `WriteCopy`라 이 규칙과 관계없다.
    - 한계: 목록의 패키지를 편집을 버리고 닫으면 순서에서 빠진다. 그 뒤 주 출력을 저장하면 버린 출력은 옛 내용인 채 최신으로 보인다. 다시 재임포트하면 맞는다.
 6. **실패.** 이번 호출이 만들거나 연 패키지, 이미 쓴 객체는 그대로 두고 돌아온다. 임포트 상태는 끝에 한꺼번에 넣으므로 실패했을 때는 바뀐 것이 없다. 기존 출력에 더한 bulk는 값을 되돌리면 참조가 없어져 다음 저장이 버린다.
+   - 성공했을 때도 고치지 않은 채 열린 패키지(의존, 다시 쓰지 않은 참조자, 고아 출력)는 닫지 않는다. 실행 취소 기록이 그 객체를 가리킬 수 있어서, 닫으면 되돌릴 때 참조가 끊긴다.
 7. **시험.** 10.8절 "서비스" 줄에 더해: 색인에 없는 새 출력의 재사용(기록에 있을 때와 입양), `EditAsset` 대상이 저장하지 않은 패키지, 알림 순서와 횟수, 알림이 거부하면 그 객체가 그대로임, 상태를 되돌렸다가 다시 넣은 뒤의 저장 순서, 서로 가리키는 `saveFirst`, 할당 실패마다 임포트 상태가 그대로.
+
+### 10.11 MX2d2d 세부
+
+세션 진입점, 실행 취소 단계, 저장 화면 두 곳이다. 재임포트 단추와 파일 물음 창은 MX2d3이다.
+
+1. **`EditorAssetSession::ReimportOpen(path, newSource, editing, report)`.** `editing`은 이 세션 집합의 `AssetEditing`이다(다른 집합이거나 시작 전이면 InvalidArgument). 세션은 `AssetEditing`을 모르므로 인자로 받는다.
+   - 앞검사: 임포트할 수 있는 세션(`CanImport`), 논리 경로, 기록부가 쉼(`CheckIdle`), 이 기반의 어느 문서에도 끝나지 않은 끌기가 없음. 걸리면 아무것도 열지 않는다.
+   - 차례: 쓰기 잠금 → `CollectOpen(before)` → `Begin("Reimport <이름>")` → 구조 단계 객체를 만들고 자리를 확보 → 서비스 `ReimportOpen`(알림마다 `RecordObject`) → 단계에 임포트 상태를 넣고 기록 → `End`. 서비스가 성공한 뒤로는 할당하지 않는다. 그래서 고친 객체가 기록 없이 남는 길이 없다.
+   - 구조 단계를 마지막에 기록하므로 `StepRecorded` 통지 한 번에 고친 패키지가 모두 실린다. 문서 revision이 오르고 Details와 미리보기가 다시 읽는다.
+   - 실패하면 `Cancel` → `CloseTemporary(before)`다. `Cancel`이 객체를 다 되돌리지 못했으면 닫지 않고 Error를 남긴다. 닫지 못하면 Error를 남기고 그 패키지는 열린 채다. 돌려주는 오류는 어느 쪽이든 처음 실패다.
+   - 재임포트는 파일을 바꾸지 않으므로 에셋 조작 되돌리기 기록부(`AssetOperationHistory`)에는 넣지 않는다.
+   - `report`는 `Reimport`와 같은 칸을 채운다(주 출력 id, 고친 경로, 경고, 진단). 닫은 패키지·버린 편집은 늘 거짓이다.
+2. **실행 취소 단계 `ImportStateStep`**(EditorBackend 비공개). 서비스 결과의 `states`(이전·이후)를 쥔다.
+   - `Prepare`가 이전·이후 사본을 모두 만들어 두고, `Apply`는 방향에 맞는 사본을 `SetImportState`에 옮겨 넣는다. `Apply`는 할당하지 않는다. 같은 방향을 다시 불러도 결과가 같다.
+   - 객체를 건드리지 않는 단계다(`TouchesObjects` 거짓, `Covers` 거짓). 패키지는 id로 쥐므로 형 다시 읽기(reload)에도 고칠 것이 없다.
+   - 기준 객체로 각 패키지의 대표 객체를 준다. 패키지는 값 기록 때 이미 적혔으므로 dirty 기준은 재임포트 전 상태다.
+   - 패키지가 닫혀 있으면 NotFound다. 닫기가 기록부를 비우므로 보통은 생기지 않는다.
+3. **원본이 없는지 판정**(MXD15). `EditorAssetSession::ReimportStatus(path, status, report)`가 원본 파일이 있는지만 본다. 내용 해시는 비교하지 않는다. 결과는 `ImportStatus`와 같은 형식이고, 원본마다 상태(`None`, `MissingSource`, `InvalidSource`)와 기록된 위치가 있다. 원본 루트를 모르는 것도 없는 것이다.
+   - 에셋이 열려 있으면 메모리의 임포트 기록을 본다(`AssetService::OpenImportStatus`). 저장하지 않은 재임포트가 원본을 바꿨을 수 있다. 닫혀 있으면 파일의 기록을 본다.
+4. **함께 저장 알림**(MXD20). `ShellAssetEditing::Save`가 `alsoSaved`를 받는다.
+   - 함께 저장한 패키지의 자동 저장 사본도 지운다.
+   - 창의 Ctrl+S가 함께 저장했으면 경로를 Info 로그에 남기고 알림 하나를 띄운다: "Saved {Name} and {Count} other assets"(하나면 "Saved {Name} and {Other}"). 보통 저장에는 지금처럼 알림이 없다.
+   - 앞선 패키지만 저장되고 주 출력이 실패했으면 실패 창에 앞의 경로는 적지 않고, Info 로그에만 남긴다.
+5. **저장 물음 창**(Save Content — MXD20). 행마다 먼저 저장할 패키지(`PendingSaves`)를 안다.
+   - 행을 켜면 그 행이 먼저 저장해야 하는 행도 켜진다. 행을 끄면 그 행을 먼저 저장해야 하는 행도 꺼진다. 처음에는 모두 켜져 있다.
+   - 고른 것은 화면의 차례대로 저장한다. 주 출력이 나머지를 먼저 저장했으면, 뒤에 나오는 그 패키지는 이미 깨끗하므로 건너뛴다.
+   - 폴더 Save All은 폴더 밖의 패키지도 함께 저장할 수 있다. 그때는 4의 로그와 알림을 쓴다.
+6. **한계.** 새로 생긴 출력은 저장하기 전에는 색인에 없으므로 Asset Browser에 보이지 않는다. 저장하면 나타난다. 저장하지 않은 새 에셋을 브라우저에 보이는 일은 Strata의 몫이다.
+7. **시험.** 10.8절 "실행 취소" 줄과 "창" 줄의 저장 물음 창·함께 저장 알림. 여기에 더해: 다른 집합의 `AssetEditing` 거부, 실패 뒤 다시 하기 목록이 그대로인지, 되돌린 뒤 저장하고 다시 하기, 다시 읽기(reload) 뒤의 되돌리기, 할당 실패마다 값·상태·열린 패키지가 처음과 같음.
