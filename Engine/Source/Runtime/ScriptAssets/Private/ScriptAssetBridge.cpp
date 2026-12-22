@@ -119,8 +119,9 @@ uint64 ScriptAssetBridge::AssetIdHash::operator()(const AssetId& id) const noexc
 ScriptAssetBridge::RequestSlot::RequestSlot() noexcept : elements(detail::ScriptAssetsAllocator()) {
 }
 
-ScriptAssetBridge::ScriptAssetBridge(AssetManager* assets) noexcept
-    : assets_(assets), assetSlots_(detail::ScriptAssetsAllocator()),
+ScriptAssetBridge::ScriptAssetBridge(AssetManager* assets,
+                                     const ScriptAssetLookup* editing) noexcept
+    : assets_(assets), editing_(editing), assetSlots_(detail::ScriptAssetsAllocator()),
       freeAssets_(detail::ScriptAssetsAllocator()), assetIndex_(detail::ScriptAssetsAllocator()),
       requestSlots_(detail::ScriptAssetsAllocator()),
       freeRequests_(detail::ScriptAssetsAllocator()), loadTypes_(detail::ScriptAssetsAllocator()),
@@ -345,6 +346,10 @@ bool ScriptAssetBridge::AssetOfId(void* context, const Guid& id, TypeId target,
                                   uint64& index) noexcept {
     ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
     const AssetId asset{id};
+    if (bridge.editing_ != nullptr) {
+        return bridge.EditAssetOfId(asset, target, index);
+    }
+
     if (bridge.assets_ == nullptr) {
         Log::Warning(LogScriptAssets,
                      "Engine write of asset {Asset} to a Sparks asset value was refused: {Reason}",
@@ -409,6 +414,46 @@ bool ScriptAssetBridge::AssetOfId(void* context, const Guid& id, TypeId target,
     return true;
 }
 
+bool ScriptAssetBridge::EditAssetOfId(AssetId asset, TypeId target, uint64& index) noexcept {
+    // 저작 데이터는 AssetManager를 거치지 않고 읽히므로 상주를 요구하면 레벨을 열 수 없다(51장
+    // ea-D3). 칸은 하드 리터럴과 같은 미해석 칸이다(29.32절 c4-D3).
+    auto type = TypeOfAsset(asset);
+    if (type) {
+        if (target != TypeId{} && !IsTypeOf(type.Value(), target)) {
+            Log::Warning(LogScriptAssets,
+                         "Edit of a Sparks asset value to asset {Asset} was refused: the asset is "
+                         "not of the value's type",
+                         asset.value);
+            return false;
+        }
+    } else if (type.Error() == ErrorCode::NotFound || type.Error() == ErrorCode::AlreadyExists) {
+        // 지워졌거나 같은 id가 둘이다. 거부하면 담은 객체를 읽지 못하고, 비우면 저장할 때 참조를
+        // 잃는다.
+        Log::Warning(LogScriptAssets,
+                     "A Sparks asset value refers to asset {Asset}, which the project does not "
+                     "have as one asset ({Error}); the reference is kept",
+                     asset.value, ErrorCodeName(type.Error()));
+    } else {
+        Log::Warning(LogScriptAssets,
+                     "Edit of a Sparks asset value to asset {Asset} was refused: its type could "
+                     "not be looked up ({Error})",
+                     asset.value, ErrorCodeName(type.Error()));
+        return false;
+    }
+
+    auto slot = SlotFor(asset);
+    if (!slot) {
+        Log::Warning(LogScriptAssets,
+                     "Edit of a Sparks asset value to asset {Asset} was refused: the asset table "
+                     "could not take it ({Error})",
+                     asset.value, ErrorCodeName(slot.Error()));
+        return false;
+    }
+
+    index = EncodeScriptAssetIndex(assetSlots_[slot.Value()].generation, slot.Value());
+    return true;
+}
+
 bool ScriptAssetBridge::IsLiveRequest(void* context, uint64 index) noexcept {
     return static_cast<ScriptAssetBridge*>(context)->FindRequest(index) != nullptr;
 }
@@ -467,8 +512,7 @@ Result<uint64> ScriptAssetBridge::BindLoad(void* context, StringView name, Strin
 sparks::VmFaultKind ScriptAssetBridge::CallLoad(void* context, uint64 value,
                                                 sparks::VmHostCall& call) noexcept {
     ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
-    if (bridge.assets_ == nullptr || value >= bridge.loadTypes_.Size() ||
-        call.Scalars().Size() < 2 || call.Refs().Size() < 1) {
+    if (value >= bridge.loadTypes_.Size() || call.Scalars().Size() < 2 || call.Refs().Size() < 1) {
         return sparks::VmFaultKind::ContractViolation; // 묶을 때 맞췄다 — 계약 위반
     }
 
@@ -505,8 +549,7 @@ Result<uint64> ScriptAssetBridge::BindLoadAll(void* context, StringView name, St
 sparks::VmFaultKind ScriptAssetBridge::CallLoadAll(void* context, uint64 value,
                                                    sparks::VmHostCall& call) noexcept {
     ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
-    if (bridge.assets_ == nullptr || value >= bridge.loadTypes_.Size() ||
-        call.Buffers().Size() < 1 || call.Refs().Size() < 1) {
+    if (value >= bridge.loadTypes_.Size() || call.Buffers().Size() < 1 || call.Refs().Size() < 1) {
         return sparks::VmFaultKind::ContractViolation; // 묶을 때 맞췄다 — 계약 위반
     }
 
@@ -588,11 +631,28 @@ sparks::VmFaultKind ScriptAssetBridge::CallProgress(void* context, uint64,
     return sparks::VmFaultKind::None;
 }
 
+Result<AssetId> ScriptAssetBridge::FindAssetByPath(StringView path) const noexcept {
+    if (editing_ != nullptr) {
+        return editing_->FindByPath(path);
+    }
+
+    return assets_ != nullptr ? assets_->FindByPath(path)
+                              : Result<AssetId>::Failure(ErrorCode::WrongContext);
+}
+
+Result<TypeId> ScriptAssetBridge::TypeOfAsset(AssetId asset) const noexcept {
+    if (editing_ != nullptr) {
+        return editing_->AssetType(asset);
+    }
+
+    return assets_ != nullptr ? assets_->AssetType(asset)
+                              : Result<TypeId>::Failure(ErrorCode::WrongContext);
+}
+
 Result<uint64> ScriptAssetBridge::BindLiteralAsset(const ScriptLiteralRequest& request,
                                                    StringBuilderBase& reason) noexcept {
     using Out = Result<uint64>;
-    if (assets_ == nullptr) {
-        ++missingManagerRefusals_;
+    if (assets_ == nullptr && editing_ == nullptr) {
         reason.Append(NoAssetManagerReason);
         return Out::Failure(ErrorCode::WrongContext);
     }
@@ -608,19 +668,17 @@ Result<uint64> ScriptAssetBridge::BindLiteralAsset(const ScriptLiteralRequest& r
     }
 
     // 경로 조회와 타입 검사는 `Assets.Find`와 같다 — 다른 것은 결과가 null이 아니라 링크 거부다.
-    const AssetLoader& loader = assets_->Loader();
-    auto found = loader.FindByPath(request.text);
+    auto found = FindAssetByPath(request.text);
     if (!found) {
-        reason.AppendFormat(found.Error() == ErrorCode::NotFound
-                                ? "no cooked asset has the path '{}'"
+        reason.AppendFormat(found.Error() == ErrorCode::NotFound ? "no asset has the path '{}'"
                             : found.Error() == ErrorCode::InvalidArgument
-                                ? "the path '{}' breaks the cooked path rules"
+                                ? "the path '{}' breaks the asset path rules"
                                 : "the path '{}' could not be looked up",
                             request.text);
         return Out::Failure(found.Error());
     }
 
-    auto type = loader.AssetType(found.Value());
+    auto type = TypeOfAsset(found.Value());
     if (!type || !IsTypeOf(type.Value(), request.target)) {
         reason.AppendFormat("the asset at path '{}' is not of the literal's type", request.text);
         return Out::Failure(type ? ErrorCode::TypeMismatch : type.Error());
@@ -726,8 +784,8 @@ Result<uint64> ScriptAssetBridge::BindFind(void* context, StringView name, Strin
 sparks::VmFaultKind ScriptAssetBridge::CallFind(void* context, uint64 value,
                                                 sparks::VmHostCall& call) noexcept {
     ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
-    if (bridge.assets_ == nullptr || value >= bridge.loadTypes_.Size() ||
-        call.Buffers().Size() < 1 || call.Scalars().Size() < OptionalSoftSlots) {
+    if (value >= bridge.loadTypes_.Size() || call.Buffers().Size() < 1 ||
+        call.Scalars().Size() < OptionalSoftSlots) {
         return sparks::VmFaultKind::ContractViolation; // 묶을 때 맞췄다 — 계약 위반
     }
 
@@ -737,14 +795,13 @@ sparks::VmFaultKind ScriptAssetBridge::CallFind(void* context, uint64 value,
     call.Scalars()[2] = 0;
     const StringView path = sparks::VmStringOf(call.Buffers()[0]);
     const TypeId expected = bridge.loadTypes_[value];
-    const AssetLoader& loader = bridge.assets_->Loader();
-    auto found = loader.FindByPath(path);
+    auto found = bridge.FindAssetByPath(path);
     if (!found) {
         if (found.Error() == ErrorCode::NotFound) {
             Log::Debug(LogScriptAssets, "Assets.Find found no asset at path '{Path}'", path);
         } else if (found.Error() == ErrorCode::InvalidArgument) {
             Log::Warning(LogScriptAssets,
-                         "Assets.Find got path '{Path}', which breaks the cooked path rules; "
+                         "Assets.Find got path '{Path}', which breaks the asset path rules; "
                          "the result is null",
                          path);
         } else {
@@ -755,7 +812,7 @@ sparks::VmFaultKind ScriptAssetBridge::CallFind(void* context, uint64 value,
         return sparks::VmFaultKind::None;
     }
 
-    auto type = loader.AssetType(found.Value());
+    auto type = bridge.TypeOfAsset(found.Value());
     if (!type) {
         Log::Error(LogScriptAssets,
                    "Assets.Find found asset {Asset} at path '{Path}' but could not read its "
@@ -900,8 +957,7 @@ bool ScriptAssetBridge::IsAssetOf(const AssetLease& lease, TypeId target) const 
 
 Result<uint64> ScriptAssetBridge::BindLoadType(TypeId typeArgument,
                                                StringBuilderBase& reason) noexcept {
-    if (assets_ == nullptr) {
-        ++missingManagerRefusals_;
+    if (assets_ == nullptr && editing_ == nullptr) {
         reason.Append(NoAssetManagerReason);
         return Result<uint64>::Failure(ErrorCode::WrongContext);
     }
@@ -1000,6 +1056,13 @@ void ScriptAssetBridge::IssueRequest(uint32 slot) noexcept {
         asset.id = requestSlots_[slot].elements[element].id;
         asset.expectedType = expected;
         AssetDiagnostic diagnostic;
+        if (assets_ == nullptr) {
+            // 편집 모드는 AssetManager 없이도 링크된다 — 로드할 곳이 없으니 실패다(51장 ea-D3).
+            FinishElement(slot, element, Result<AssetLease>::Failure(ErrorCode::WrongContext),
+                          diagnostic);
+            continue;
+        }
+
         auto ticket = assets_->RequestAsset(asset, &diagnostic);
         if (!ticket) {
             FinishElement(slot, element, Result<AssetLease>::Failure(ticket.Error()), diagnostic);
@@ -1264,8 +1327,7 @@ Result<uint64> ScriptAssetBridge::AdoptAsset(AssetLease&& lease) noexcept {
     // 쥔다), 미해석 칸이면 새 lease가 그 칸을 해석한다(29.32절 c4-D4). 언어를 바꾼 뒤 칸이 옛 판을
     // 쥐고 새 lease가 지금 언어의 판이면 새 lease로 바꾼다(c6-D2 — 그 칸의 모든 값이 새 판이다).
     AssetSlot& slot = assetSlots_[index.Value()];
-    if (!slot.lease.IsValid() ||
-        (slot.lease.Asset() != current && lease.Asset() == current)) {
+    if (!slot.lease.IsValid() || (slot.lease.Asset() != current && lease.Asset() == current)) {
         slot.lease = Move(lease);
     }
 
