@@ -1,4 +1,5 @@
 using Rocks.Build;
+using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 // Sandbox with editor data: the editor asset source mode (--editor-source=<project>) runs the engine on packages that the source cooks on demand

@@ -10,6 +10,8 @@
 #include <UiInventorySample/InventoryScreen.generated.h>
 #include <UiInventorySample/InventoryViewModel.generated.h>
 #include <UiWidget/Controls/ImageWidget.generated.h>
+#include <UiWidget/Core/PanelWidget.generated.h>
+#include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Layout/BorderWidget.generated.h>
@@ -269,7 +271,7 @@ Result<void> BuildEntryTree(WidgetAssetBuilder& builder) noexcept {
             border.Value(),
             [](ui::BorderWidget& value) noexcept {
                 auto tinted = value.SetTint(InventoryEntryNormalTint);
-                return tinted ? value.SetPadding(InventoryEntryPadding) : tinted;
+                return tinted ? value.SetPadding(InventoryEntryPadding) : Move(tinted);
             });
         !styled) {
         return styled;
@@ -386,7 +388,7 @@ Result<void> BuildScreenTree(WidgetAssetBuilder& builder) noexcept {
             backdrop.Value(),
             [](ui::BorderWidget& value) noexcept {
                 auto tinted = value.SetTint(InventoryBackdropTint);
-                return tinted ? value.SetPadding(InventoryBackdropPadding) : tinted;
+                return tinted ? value.SetPadding(InventoryBackdropPadding) : Move(tinted);
             });
         !styled) {
         return styled;
@@ -412,7 +414,7 @@ Result<void> BuildScreenTree(WidgetAssetBuilder& builder) noexcept {
             title.Value(),
             [&](ui::TextLabelWidget& value) noexcept {
                 auto sized = value.SetFontSize(InventoryTitleFontSize);
-                return sized ? value.SetText(titleText.Value()) : sized;
+                return sized ? value.SetText(titleText.Value()) : Move(sized);
             });
         !named) {
         return named;
@@ -511,14 +513,14 @@ Result<void> BuildInventoryEntry(ObjectRegistry& objects, ObjectHandle asset) no
     ObjectAccessScope scope(objects.OwnerAccess());
     WidgetAssetBuilder builder(objects);
     auto opened = builder.Open(asset, ClassRef<ui::UserWidget>::Of<InventoryEntryWidget>());
-    return opened ? BuildEntryTree(builder) : opened;
+    return opened ? BuildEntryTree(builder) : Move(opened);
 }
 
 Result<void> BuildInventoryScreen(ObjectRegistry& objects, ObjectHandle asset) noexcept {
     ObjectAccessScope scope(objects.OwnerAccess());
     WidgetAssetBuilder builder(objects);
     auto opened = builder.Open(asset, ClassRef<ui::UserWidget>::Of<InventoryScreen>());
-    return opened ? BuildScreenTree(builder) : opened;
+    return opened ? BuildScreenTree(builder) : Move(opened);
 }
 
 } // namespace rocks::inventory_sample
