@@ -390,6 +390,10 @@ private:
     // GUID 순이다(GuidLess — 순회가 결정적).
     Array<UniquePtr<TerrainInfo>> infos_{TerrainAllocator()};
     HashMap<ObjectHandle, ProxyEntry> proxies_{TerrainAllocator()};
+#if ROCKS_WITH_EDITOR_DATA
+    // 마지막으로 만든 색인의 번호다(TerrainInfo::Serial).
+    uint64 lastInfoSerial_ = 0;
+#endif
 };
 
 } // namespace rocks

@@ -450,7 +450,7 @@
 - 지형 모듈 `TerrainComponent::SetEditorDisplay`가 값을 기억하고, Render 상태를 다시 만들거나 연결이 바뀌면 다시 보낸다. 저장하지 않는다(EditorOnly이고 transient다).
 - 붓이 움직일 때는 머티리얼 파라미터만 바꾼다. 붓에 걸린 component가 달라질 때만 표시를 다시 보낸다.
 
-**넣지 않는 것.** 붓과 보기 모드의 머티리얼, 어떤 표시를 언제 켜는지(지형 TN6a의 `TerrainEditorDisplay`). 충돌 보기의 강제 LOD(물리 디버그 보기와 함께). 선·원·상자는 기존 simple element 묶음이다.
+**넣지 않는 것.** 붓과 보기 모드의 머티리얼, 어떤 표시를 언제 켜는지(지형 TN6a의 `TerrainWorldDisplay`, 지형 7.8절). 충돌 보기의 강제 LOD(물리 디버그 보기와 함께). 선·원·상자는 기존 simple element 묶음이다.
 
 **완료 기준.**
 

@@ -74,6 +74,16 @@ class DisplayGraph(MaterialGraph):
     def square_root(self, x):
         return self.op("Material.SquareRoot", Input=x)
 
+    def unlit(self, color, opacity=None):
+        """화면에 color가 그대로 보이는 표면이다. 노출로 나누어 두면 pass와 tone map이 곱하는
+        노출과 지워진다(밝은 장면에서도 검게 묻히지 않는다)."""
+        exposure = self.add("Material.ViewProperty", "ViewPropertyProperties",
+                            {"property": "PreExposure"})
+        inputs = {"EmissiveColor": self.mul(color, exposure["InvProperty"])}
+        if opacity is not None:
+            inputs["Opacity"] = opacity
+        self.surface("Unlit", **inputs)
+
     def chosen(self, index, number):
         """index를 반올림한 값이 number면 1, 아니면 0이다."""
         return self.step(self.abs_(self.sub(index, float(number))), 0.5)
@@ -83,12 +93,12 @@ OVERLAY = {"traits.blendMode": "Translucent", "traits.translucency.pass": "Befor
 
 
 def flat_color(g):
-    g.surface("Unlit", EmissiveColor=g.vector4("Color")["RGB"])
+    g.unlit(g.vector4("Color")["RGB"])
     return "one color for the whole component (layer density and LOD view modes).", {}
 
 
 def wireframe(g):
-    g.surface("Unlit", EmissiveColor=g.vector4("Color", (0.0, 0.0, 1.0, 1.0))["RGB"], Opacity=1.0)
+    g.unlit(g.vector4("Color", (0.0, 0.0, 1.0, 1.0))["RGB"], 1.0)
     return "wireframe on top. The edges are drawn twice, so the opacity stays 1.", OVERLAY
 
 
@@ -109,9 +119,11 @@ def layer_debug(g):
 def layer_usage(g):
     vertex = g.terrain_vertex()
     along = g.lerp(g.mask(vertex, "r"), g.mask(vertex, "g"), g.scalar_param("Vertical", 0.0))
+    # component의 첫 정점부터 센다. 그래야 첫 색이 늘 component의 첫 줄이다.
+    along = g.sub(along, g.scalar_param("Origin", 0.0))
     stripe = g.floor(g.div(along, g.max_(g.scalar_param("StripeQuads", 4.0), 1.0e-3)))
     count = g.max_(g.scalar_param("StripeCount", 1.0), 1.0)
-    # 음수 자리에서도 0부터 count - 1까지가 되게 나머지를 직접 센다.
+    # 0부터 count - 1까지 되풀이한다.
     index = g.sub(stripe, g.mul(count, g.floor(g.div(stripe, count))))
     color = None
     for number in range(USAGE_COLORS):
@@ -124,14 +136,13 @@ def layer_usage(g):
 
 def selected_region(g):
     amount = g.mask(g.component_texture("DataTexture"), "r")
-    g.surface("Unlit", EmissiveColor=g.vector4("HighlightColor", (1.0, 0.5, 0.5, 1.0))["RGB"],
-              Opacity=g.mul(amount, REGION_OPACITY))
+    g.unlit(g.vector4("HighlightColor", (1.0, 0.5, 0.5, 1.0))["RGB"],
+            g.mul(amount, REGION_OPACITY))
     return "the selected region, as strong as its value.", OVERLAY
 
 
 def selected_component(g):
-    g.surface("Unlit", EmissiveColor=g.vector4("Color", (1.0, 0.45, 0.05, 1.0))["RGB"],
-              Opacity=COMPONENT_OPACITY)
+    g.unlit(g.vector4("Color", (1.0, 0.45, 0.05, 1.0))["RGB"], COMPONENT_OPACITY)
     return "a selected component or the components under the component brush.", OVERLAY
 
 
@@ -147,8 +158,8 @@ def contribution(g):
     amount = g.mask(g.component_texture("DataTexture"), "g")
     # 값이 0인 곳은 어둡고, 조금이라도 있으면 초록이 보인다.
     present = g.step(0.5 / 255.0, amount)
-    g.surface("Unlit", EmissiveColor=g.mul(CONTRIBUTION_COLOR, present),
-              Opacity=g.mul(g.lerp(1.0, amount, present), CONTRIBUTION_OPACITY))
+    g.unlit(g.mul(CONTRIBUTION_COLOR, present),
+            g.mul(g.lerp(1.0, amount, present), CONTRIBUTION_OPACITY))
     return "where the edited layer changes the terrain (layer contribution view mode).", OVERLAY
 
 
@@ -174,8 +185,7 @@ def brush(g):
     ring = g.one_minus(g.smoothstep(RING_HALF_WIDTH, RING_HALF_WIDTH + 1.0,
                                     g.div(g.abs_(g.sub(distance, radius)), pixel)))
     color = g.lerp(BRUSH_REFUSED_COLOR, BRUSH_COLOR, g.scalar_param("CanPaint", 1.0))
-    g.surface("Unlit", EmissiveColor=color,
-              Opacity=g.max_(g.mul(amount, BRUSH_OPACITY), g.mul(ring, BRUSH_RING_OPACITY)))
+    g.unlit(color, g.max_(g.mul(amount, BRUSH_OPACITY), g.mul(ring, BRUSH_RING_OPACITY)))
     return ("the circle brush: its strength (Shape 0 linear, 1 smooth, 2 spherical, 3 tip) and "
             "its outer circle, in terrain vertex units."), OVERLAY
 

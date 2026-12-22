@@ -157,3 +157,4 @@
 - 개정 143(2026-12-23): TNR5 구현(렌더러 45.5절, 개정 654 — 빌드 전). `TerrainComponent::SetEditorDisplay`로 바탕 머티리얼과 덧그릴 머티리얼 목록을 준다. 편집 view에만 보이고 그림자와 게임 view는 그대로다. TN6의 렌더 선행이 모두 끝났다.
 - 개정 144(2026-12-23): TNR11 설계(Strata 51장). 7.3절의 요구를 51장으로 옮겨 정했다. 활성 모드는 하나이고, 레벨이 바뀌면 Selection으로 돌아가고, 카메라를 끄는 중에는 키가 모드에 오지 않는다.
 - 개정 145(2026-12-23): TN6a 설계(7.8절). TN6을 편집 표시(TN6a)와 모드·패널(TN6b)로 나눴다. 표시를 정하는 `TerrainWorldDisplay`는 셸이 필요 없어 `TerrainTools`에 두고 Sandbox 장면으로 모든 장치에서 확인한다. 붓은 정점 단위 좌표로 그려 도구의 식과 같은 모양이고, 머티리얼은 component가 아니라 붓마다 하나다. 선택과 mask의 자리는 `TerrainInfo`의 `TerrainSelection`이다.
+- 개정 146(2026-12-23): TN6a 설계 리뷰 반영(7.8절). 알림을 받는 대신 번호와 값을 견줘 갱신한다(`TerrainInfo`의 `Serial`, `ComponentsRevision`, `EditRevision`). 기여는 병합이 아니라 편집을 따른다. Unlit 표시 색은 노출로 나눈다. LayerDebug는 weightmap 텍스처를 스스로 쥔다. 보기 모드 CVar는 `Terrain` 모듈이 등록한다. 빈 영역에서는 도구가 mask를 곱하지 않는다.

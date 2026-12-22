@@ -41,6 +41,22 @@
           },
           {
             "id": "0ec81a27-6d5b-5527-99f5-aa0381f9513b",
+            "type": "Material.ViewProperty",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ViewPropertyProperties",
+              "value": {
+                "property": "PreExposure"
+              }
+            }
+          },
+          {
+            "id": "5e280ca1-59c4-5af5-ad28-4c10fead85e0",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "52171278-fe8c-568f-906b-4c1c87741943",
             "type": "Material.SurfaceFromShadingModel",
             "typeVersion": 1,
             "properties": {
@@ -58,13 +74,33 @@
               "RGB"
             ],
             "to": [
-              "0ec81a27-6d5b-5527-99f5-aa0381f9513b",
-              "EmissiveColor"
+              "5e280ca1-59c4-5af5-ad28-4c10fead85e0",
+              "A"
             ]
           },
           {
             "from": [
               "0ec81a27-6d5b-5527-99f5-aa0381f9513b",
+              "InvProperty"
+            ],
+            "to": [
+              "5e280ca1-59c4-5af5-ad28-4c10fead85e0",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "5e280ca1-59c4-5af5-ad28-4c10fead85e0",
+              "Result"
+            ],
+            "to": [
+              "52171278-fe8c-568f-906b-4c1c87741943",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "52171278-fe8c-568f-906b-4c1c87741943",
               "Result"
             ],
             "to": [

@@ -43,6 +43,22 @@
           },
           {
             "id": "500e21e3-2363-5ced-b245-d46af8cdb9b5",
+            "type": "Material.ViewProperty",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ViewPropertyProperties",
+              "value": {
+                "property": "PreExposure"
+              }
+            }
+          },
+          {
+            "id": "a97d2f51-53aa-5cfa-b6ef-5bf6665af915",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "b9c5a4cd-b3fc-57a7-a21e-f3d5d02bad6b",
             "type": "Material.SurfaceFromShadingModel",
             "typeVersion": 1,
             "properties": {
@@ -53,7 +69,7 @@
             }
           },
           {
-            "id": "a97d2f51-53aa-5cfa-b6ef-5bf6665af915",
+            "id": "f3cde92f-982f-599b-9313-c9d9cabfdb14",
             "type": "Material.Constant",
             "typeVersion": 1,
             "properties": {
@@ -71,8 +87,18 @@
               "RGB"
             ],
             "to": [
+              "a97d2f51-53aa-5cfa-b6ef-5bf6665af915",
+              "A"
+            ]
+          },
+          {
+            "from": [
               "500e21e3-2363-5ced-b245-d46af8cdb9b5",
-              "EmissiveColor"
+              "InvProperty"
+            ],
+            "to": [
+              "a97d2f51-53aa-5cfa-b6ef-5bf6665af915",
+              "B"
             ]
           },
           {
@@ -81,13 +107,23 @@
               "Result"
             ],
             "to": [
-              "500e21e3-2363-5ced-b245-d46af8cdb9b5",
+              "b9c5a4cd-b3fc-57a7-a21e-f3d5d02bad6b",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "f3cde92f-982f-599b-9313-c9d9cabfdb14",
+              "Result"
+            ],
+            "to": [
+              "b9c5a4cd-b3fc-57a7-a21e-f3d5d02bad6b",
               "Opacity"
             ]
           },
           {
             "from": [
-              "500e21e3-2363-5ced-b245-d46af8cdb9b5",
+              "b9c5a4cd-b3fc-57a7-a21e-f3d5d02bad6b",
               "Result"
             ],
             "to": [

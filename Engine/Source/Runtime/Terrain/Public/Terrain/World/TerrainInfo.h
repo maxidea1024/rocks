@@ -171,6 +171,23 @@ public:
     const TerrainSelection& Selection() const noexcept {
         return selection_;
     }
+
+    // World 안에서 이 색인에만 있는 번호다(1부터). 지형이 모두 빠졌다가 같은 GUID로 다시 등록되면
+    // 다른 번호가 된다. 색인의 번호나 handle을 기억해 견주는 쪽은 이 번호부터 견준다.
+    uint64 Serial() const noexcept {
+        return serial_;
+    }
+
+    // 칸 테이블에 component가 들어오거나 빠질 때마다 오르는 번호다.
+    uint64 ComponentsRevision() const noexcept {
+        return componentsRevision_;
+    }
+
+    // component의 편집 소스(edit layer 값)가 마지막으로 바뀐 번호다. TerrainWorldSubsystem의
+    // RequestMerge와 RequestFullMerge가 올린다(편집 소스를 바꾼 쪽은 늘 병합을 예약한다). 병합이
+    // 끝났는지와는 관계없다. 바뀐 적이 없으면 0이다. edit layer 값을 그대로 보이는 표시가 다시
+    // 만들지 정하는 데 쓴다(7.8.4절).
+    uint64 EditRevision(ObjectHandle component) const noexcept;
 #endif
 
 private:
@@ -192,6 +209,8 @@ private:
     // 칸 테이블이 바뀌었다(넣기·빼기). 에디터 데이터 빌드에서는 World 질의 묶음을 버린다.
     void ComponentsChanged() noexcept;
 #if ROCKS_WITH_EDITOR_DATA
+    void NoteEdited(ObjectHandle component) noexcept;
+    void NoteAllEdited() noexcept;
     void DiscardHeightQuery() noexcept;
 #endif
 
@@ -221,6 +240,12 @@ private:
     HashMap<ObjectHandle, TerrainMergeKind> mergeRequests_{TerrainAllocator()};
     TerrainMergeKind fullMerge_ = TerrainMergeKind::None;
     TerrainSelection selection_{TerrainAllocator()};
+    uint64 serial_ = 0;
+    uint64 componentsRevision_ = 0;
+    // 편집 번호다: 마지막 번호, 지형 전체에 적용되는 번호, component마다의 번호(7.8.4절).
+    uint64 editRevision_ = 0;
+    uint64 fullEditRevision_ = 0;
+    HashMap<ObjectHandle, uint64> editRevisions_{TerrainAllocator()};
     // 렌더 자료 예약이다(3.10.3절): 모두 다시 만들 proxy, heightmap의 자기 영역만 갱신할 component,
     // weight를 다시 올릴 component(14.7.2절).
     Array<ObjectHandle> renderProxies_{TerrainAllocator()};

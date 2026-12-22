@@ -178,6 +178,9 @@ Result<TerrainInfo*> TerrainWorldSubsystem::FindOrCreateInfo(const Guid& guid) n
     }
 
     TerrainInfo* info = made.Value().Get();
+#if ROCKS_WITH_EDITOR_DATA
+    info->serial_ = ++lastInfoSerial_;
+#endif
     if (auto inserted = infos_.TryInsert(Move(made.Value()), at); !inserted) {
         return Result<TerrainInfo*>::Failure(inserted.Error());
     }
@@ -438,6 +441,7 @@ void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noe
             (void)info.componentKeys_.Erase(value.component);
 #if ROCKS_WITH_EDITOR_DATA
             (void)info.mergeRequests_.Erase(value.component);
+            (void)info.editRevisions_.Erase(value.component);
             (void)info.renderComponents_.Erase(value.component);
             (void)info.renderWeights_.Erase(value.component);
             info.selection_.RemoveComponents(Span<const ObjectHandle>(&value.component, 1));
@@ -536,6 +540,7 @@ bool TerrainWorldSubsystem::PurgeGone(TerrainInfo& info) noexcept {
             (void)info.componentKeys_.Erase(value.component);
 #if ROCKS_WITH_EDITOR_DATA
             (void)info.mergeRequests_.Erase(value.component);
+            (void)info.editRevisions_.Erase(value.component);
             (void)info.renderComponents_.Erase(value.component);
             (void)info.renderWeights_.Erase(value.component);
             info.selection_.RemoveComponents(Span<const ObjectHandle>(&value.component, 1));
@@ -758,6 +763,7 @@ void TerrainWorldSubsystem::RemoveComponent(TerrainInfo& info, ObjectHandle comp
 
 #if ROCKS_WITH_EDITOR_DATA
     (void)info.mergeRequests_.Erase(component);
+    (void)info.editRevisions_.Erase(component);
     (void)info.renderComponents_.Erase(component);
     (void)info.renderWeights_.Erase(component);
     info.selection_.RemoveComponents(Span<const ObjectHandle>(&component, 1));
@@ -889,6 +895,8 @@ Result<void> TerrainWorldSubsystem::RequestMerge(const Guid& terrainGuid, Object
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    // 예약이 실패해도 편집 소스는 이미 바뀌었다.
+    info->NoteEdited(component);
     if (TerrainMergeKind* existing = info->mergeRequests_.Find(component)) {
         *existing = *existing | kind;
         return Result<void>::Success();
@@ -912,6 +920,7 @@ Result<void> TerrainWorldSubsystem::RequestFullMerge(const Guid& terrainGuid,
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    info->NoteAllEdited();
     info->fullMerge_ = info->fullMerge_ | kind;
     return Result<void>::Success();
 }

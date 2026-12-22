@@ -15,7 +15,7 @@ UE 붓 집합(`LE/Private/LandscapeEdModeBrushes.cpp:1666–1689`): Circle(Smoot
   - Smooth = smoothstep(1 − t)(:1048)
   - Spherical √(1 − t²)(:1076)
   - Tip 1 − √(1 − (1 − t)²)(:1108).
-- **선택 영역 mask.** `bUseSelectedRegion`이면 붓 값에 영역 mask를 곱하고, `bUseNegativeMask`면 1 − mask를 곱한다(:403–415). mask는 `TerrainInfo`가 갖는다(2.7절).
+- **선택 영역 mask.** `bUseSelectedRegion`이면 붓 값에 영역 mask를 곱하고, `bUseNegativeMask`면 1 − mask를 곱한다(:403–415). 영역 값이 하나라도 있을 때만 곱한다(UE `SelectedRegion.Num() > 0`). mask는 `TerrainInfo`의 `TerrainSelection`이 갖는다(7.8.2절).
 - **Alpha·Pattern.** 텍스처 channel을 붓 모양(Alpha — 붓 중심에 놓고 회전 가능·`bAlphaBrushAutoRotate`)이나 지형에 tiling한 무늬(Pattern — world-space 설정 포함)로 쓴다. 텍스처는 에디터가 CPU로 읽을 수 있어야 한다(원본 텍스처 데이터 — Rocks 텍스처 에셋의 원본 접근 API).
 - **Component 붓**: 포인터 아래 component 전체. **Gizmo 붓**: region gizmo 상자(8.7절). **Splines 붓**: spline 도구의 표시 전용. **Dummy**: 붓 없는 도구.
 - 단축키·끌어 크기 바꾸기는 7.1절 5. 크기 UI 상한·clamp 상한은 `TerrainSettings::brushSizeUiMax`·`brushSizeClampMax`(8192·65536)다.
