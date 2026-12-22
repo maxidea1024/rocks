@@ -25,10 +25,14 @@
 // 투명 원문의 PerVertex 둘은 3 정점 forward 확산 직접광(TLV6b2 — UE TRANSLUCENCY_PERVERTEX_FORWARD_SHADING))이다. 방식
 // 정의(생성 머티리얼 원문)는 정점 입력보다 먼저 들어오므로 정점 입력의 #if가 이 식을 그때 푼다(정의 없는 원문은 방식
 // 0 — 보간자 없음).
+// 식은 산술만 쓴다(FXC 전처리기의 #if에서 ?:를 기대하지 않는다). 정의하지 않은 pass는 #if에서 0이다.
 #define VERTEX_INPUT_TRANSLUCENCY_VARYINGS                                                                             \
-    (TRANSLUCENCY_LIGHTING_MODE == 2 || TRANSLUCENCY_LIGHTING_MODE == 3                                                \
-         ? (TRANSLUCENCY_VOLUME_LIGHTING ? TRANSLUCENCY_LIGHTING_MODE - 1 : 3)                                         \
-         : 0)
+    ((TRANSLUCENCY_LIGHTING_MODE == 2 || TRANSLUCENCY_LIGHTING_MODE == 3) *                                            \
+     ((TRANSLUCENCY_VOLUME_LIGHTING != 0) * (TRANSLUCENCY_LIGHTING_MODE - 1) + (TRANSLUCENCY_VOLUME_LIGHTING == 0) * 3))
+// 그 보간자가 차지하는 맨 위 사용자 보간 자리 수(TEXCOORD15부터 아래로)다.
+#define VERTEX_INPUT_TRANSLUCENCY_SLOTS                                                                                \
+    ((VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 2) * 2 +                                                                   \
+     (VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 1 || VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 3))
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1

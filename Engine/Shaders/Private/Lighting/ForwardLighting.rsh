@@ -121,7 +121,8 @@ float3 ForwardDirectLightingWithCloudShadow(MaterialInputs inputs, SurfaceAttrib
 // ForwardLightingCommon.ush:379–434). 흰 확산(1/π — 확산 색은 PS가 곱한다)이고 반사는 없다. directional은 Lambert NoL ×
 // 동적 그림자 × (번호 0이면 정점 구름 그림자 directionalCloudShadow)이고 Rocks forward처럼 전부다(UE는 forward
 // directional 하나 — 이름 있는 차이). light grid local은 UE GetSimpleDynamicLighting(역제곱이면 1/(d² + 1) × 반경
-// mask, 아니면 radial 감쇠 — cone·광원 함수·IES·그림자·조명 채널 없음)이다. 셀은 정점 clip 위치의 화면 좌표·view
+// mask, 아니면 radial 감쇠 — cone·광원 함수·IES·그림자 없음)이다. 조명 채널은 Rocks 픽셀 forward처럼 본다(UE 정점
+// 경로는 보지 않는다 — 채널 0 밖 광원이 정점 조명 반투명만 비추지 않게, 52.12절 TLV6b 차이). 셀은 정점 clip 위치의 화면 좌표·view
 // 깊이다(w ≤ 0이면 view 사각형 왼쪽 위). Reflections 보기 모드는 0이다(UE DirectLightingShowFlag).
 float3 ForwardVertexDirectLighting(float3 P, float3 N, float4 clip, float directionalCloudShadow) {
     float3 lighting = float3(0.0, 0.0, 0.0);
@@ -135,6 +136,10 @@ float3 ForwardVertexDirectLighting(float3 P, float3 N, float4 clip, float direct
     const ForwardProfileTransmission noTransmission = (ForwardProfileTransmission)0;
     [loop] for (uint index = 0u; index < directionalCount; ++index) {
         const ForwardLight light = LoadForwardLight(index);
+        if ((light.channels & ForwardPrimitiveLightingChannels) == 0u) {
+            continue;
+        }
+
         const float NoL = saturate(dot(N, light.direction));
         float shadow = 1.0;
         if (light.castsShadows) {
@@ -165,6 +170,10 @@ float3 ForwardVertexDirectLighting(float3 P, float3 N, float4 clip, float direct
             const uint lightIndex =
                 directionalCount + (overflow ? entry : DIRECT_LIGHTING_LIGHT_GRID[listBase + entry]);
             const ForwardLight light = LoadForwardLight(lightIndex);
+            if ((light.channels & ForwardPrimitiveLightingChannels) == 0u) {
+                continue;
+            }
+
             const float3 toLight = light.position - P;
             const float distSqr = dot(toLight, toLight);
             const float NoL = saturate(dot(N, toLight * rsqrt(distSqr)));

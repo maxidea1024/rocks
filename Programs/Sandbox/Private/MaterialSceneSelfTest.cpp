@@ -11656,9 +11656,10 @@ bool TranslucentVolumeSceneHit(const TranslucentVolumeSceneReadback& run, int32 
         double t = 1e300;
         double u = 0.0;
         double v = 0.0;
+        Vec3d faceNormal;
         if (!IntersectMesh(Shape::Plane, inverse.TransformPoint(origin),
-                           inverse.TransformVector(direction), false, frontSign, t, u, v, nullptr,
-                           weights) ||
+                           inverse.TransformVector(direction), false, frontSign, t, u, v,
+                           &faceNormal, weights) ||
             u < TranslucentVolumeSceneUvMargin || u > 1.0 - TranslucentVolumeSceneUvMargin ||
             v < TranslucentVolumeSceneUvMargin || v > 1.0 - TranslucentVolumeSceneUvMargin) {
             continue;
@@ -11667,7 +11668,8 @@ bool TranslucentVolumeSceneHit(const TranslucentVolumeSceneReadback& run, int32 
         planeIndex = index;
         hit = Vec3d(origin.x + direction.x * t, origin.y + direction.y * t,
                     origin.z + direction.z * t);
-        normal = toTranslated.TransformVector(Vec3d(0.0, 0.0, frontSign)).TryNormalize().Value();
+        // GPU 정점 법선과 같은 앞면 법선(IntersectMesh가 컬에 쓰는 면)이다.
+        normal = toTranslated.TransformVector(faceNormal).TryNormalize().Value();
         return true;
     }
 

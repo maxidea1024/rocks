@@ -39,6 +39,9 @@
 #if MATERIAL_NUM_INTERPOLANT_VECTORS > TERRAIN_MAX_INTERPOLANT_VECTORS
 #error "the material uses more vertex interpolators than the Terrain vertex input can pass (see Renderer 45.2.8)"
 #endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > TERRAIN_MAX_INTERPOLANT_VECTORS - VERTEX_INPUT_TRANSLUCENCY_SLOTS
+#error "PerVertex translucency lighting needs the top vertex interpolator slots (see Renderer 52.12 TLV6b)"
+#endif
 
 // UV 채널 번호다.
 static const uint TerrainLayerTexCoord = 0u;
@@ -93,18 +96,18 @@ struct VertexInputVaryings {
 #if MATERIAL_NUM_INTERPOLANT_VECTORS > 5
     float4 interpolant5 : TEXCOORD15;
 #endif
-#if VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 1 || VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 2
-    // 정점 반투명 조명 볼륨 벡터다(Renderer 52.12절 TLV6b1 — 볼륨 조명 투명 pass의 PerVertex 방식만, UE
-    // AmbientLightingVector·DirectionalLightingVector). TEXCOORD0–15가 정해진 자리라 뒤에 붙인다(형식의 단계 사이
-    // vec4 한도를 넘으면 셰이더 반영 검사가 쿠킹 오류로 알린다).
-    float3 translucencyVolumeAmbient : TEXCOORD16;
-#endif
 #if VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 2
-    float3 translucencyVolumeDirectional : TEXCOORD17;
-#endif
-#if VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 3
+    // 정점 반투명 조명 볼륨 벡터다(Renderer 52.12절 TLV6b1 — 볼륨 조명 투명 pass의 PerVertex 방식만, UE
+    // AmbientLightingVector·DirectionalLightingVector). TEXCOORD 번호는 16 미만이라(셰이더 시스템 7.2절 7항) 사용자
+    // 보간의 맨 위 자리(VERTEX_INPUT_TRANSLUCENCY_SLOTS개)를 쓴다 — 머티리얼 보간이 그 자리까지 쓰면 컴파일 오류(UE에
+    // 없는 한도, 52.12절 TLV6b 차이)다.
+    float3 translucencyVolumeAmbient : TEXCOORD14;
+    float3 translucencyVolumeDirectional : TEXCOORD15;
+#elif VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 1
+    float3 translucencyVolumeAmbient : TEXCOORD15;
+#elif VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 3
     // 정점 forward 확산 직접광(흰 확산 — Renderer 52.12절 TLV6b2, UE VertexDiffuseLighting)이다.
-    float3 translucencyVertexDiffuse : TEXCOORD16;
+    float3 translucencyVertexDiffuse : TEXCOORD15;
 #endif
 };
 
