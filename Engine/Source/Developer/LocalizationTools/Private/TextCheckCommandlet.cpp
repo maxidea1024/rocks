@@ -494,7 +494,8 @@ private:
 
     // 에셋의 CodeLiteral 키마다 정의하는 코드 문구가 있는지 본다(7.3절 "LZ5c3e1 구현 규칙", 4.9절):
     // `/Engine` 에셋은 엔진 쪽 루트(프로젝트 루트 앞)의 코드 문구, `/Game` 에셋은 모든 루트의 코드
-    // 문구다.
+    // 문구다. 도구 모듈만 정의하는 키도 오류다(쿠킹한 게임의 등록부에 없다 — 7.6절 "LZ5b2c 구현
+    // 규칙").
     Result<void> CheckCodeTextKeys() noexcept {
         if (codeUses_.IsEmpty()) {
             return Result<void>::Success();
@@ -504,8 +505,12 @@ private:
             tool_.ProjectRoot() == IndexNone ? tool_.Roots().Size() : tool_.ProjectRoot();
         Array<StringView> engineKeys(tool_.TextMemory());
         Array<StringView> allKeys(tool_.TextMemory());
+        // 그 가운데 게임 모듈이 정의하는 키다.
+        Array<StringView> engineGameKeys(tool_.TextMemory());
+        Array<StringView> allGameKeys(tool_.TextMemory());
         for (usize index = 0; index < tool_.Roots().Size(); ++index) {
             for (const TextSyncDomain& domain : tool_.Roots()[index].domains) {
+                const bool game = domain.use == TextDomainUse::Game;
                 for (const TextSyncText& text : domain.texts) {
                     if (index < engineRoots) {
                         if (auto pushed = engineKeys.TryPushBack(text.key.View()); !pushed) {
@@ -516,15 +521,44 @@ private:
                     if (auto pushed = allKeys.TryPushBack(text.key.View()); !pushed) {
                         return pushed;
                     }
+
+                    if (!game) {
+                        continue;
+                    }
+
+                    if (index < engineRoots) {
+                        if (auto pushed = engineGameKeys.TryPushBack(text.key.View()); !pushed) {
+                            return pushed;
+                        }
+                    }
+
+                    if (auto pushed = allGameKeys.TryPushBack(text.key.View()); !pushed) {
+                        return pushed;
+                    }
                 }
             }
         }
 
         algo::Sort(engineKeys.View(), TextCheckKeyLess);
         algo::Sort(allKeys.View(), TextCheckKeyLess);
+        algo::Sort(engineGameKeys.View(), TextCheckKeyLess);
+        algo::Sort(allGameKeys.View(), TextCheckKeyLess);
         for (const TextAssetCodeUse& use : codeUses_) {
             const StringView key = use.key.View();
+            if (TextCheckHasKey(use.engine ? engineGameKeys.View() : allGameKeys.View(), key)) {
+                continue;
+            }
+
             if (TextCheckHasKey(use.engine ? engineKeys.View() : allKeys.View(), key)) {
+                if (auto reported =
+                        Report(true, use.file.View(), 0, 0,
+                               "asset {} uses the code text key '{}' at {}, but only tool "
+                               "modules define it; tool texts are not cooked into the game",
+                               use.asset.View(), key, use.field.View());
+                    !reported) {
+                    return reported;
+                }
+
                 continue;
             }
 

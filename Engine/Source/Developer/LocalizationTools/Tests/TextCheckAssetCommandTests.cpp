@@ -50,6 +50,9 @@ constexpr FakeCode EngineCodes[] = {{EngineKey, "ok"}};
 constexpr FakeCode MixedCodes[] = {{EngineKey, "ok"}, {ProjectKey, "start"}};
 constexpr FakeCode MissingCodes[] = {{MissingKey, "gone"}};
 constexpr FakeCode PluginCodes[] = {{EnginePluginKey, "name"}, {ProjectPluginKey, "buy"}};
+// 도구 모듈 Panel만 정의하는 키와, Panel과 게임 모듈 Ui가 함께 정의하는 키(Ui.Ok)다.
+constexpr StringView ToolKey = "Panel.Open";
+constexpr FakeCode ToolCodes[] = {{ToolKey, "open"}, {EngineKey, "ok"}};
 
 // 엔진 모듈 Ui(Ui.Ok)와 프로젝트 모듈 Game(Game.Start)이 있는 저장소다.
 void MakeCheckAssetRepository(const CommandScratch& scratch) {
@@ -314,6 +317,46 @@ TEST(TextCheckAssetCommand_CodeTextKeysMustBeDefined) {
                           "0b000000-0000-0000-0000-000000000013 uses the code text key "
                           "'Gone.Away' at gone, but no Loc call defines it\n"));
     CHECK(!checked.err.View().Contains("'Ui.Ok'"));
+    CHECK(checked.err.View().EndsWith("text-check: 2 errors, 0 warnings\n",
+                                      StringComparison::CaseSensitive));
+}
+
+// 도구 모듈만 정의하는 키는 쿠킹한 게임에 없으므로 엔진·게임 에셋 모두 오류다(없는 키 오류는
+// 함께 나지 않는다). 게임 모듈도 정의하는 키는 통과한다(7.6절 "LZ5b2c 구현 규칙").
+TEST(TextCheckAssetCommand_ToolTextKeysAreErrors) {
+    FakeAssetRegistry registry;
+    CommandScratch scratch;
+    MakeCheckAssetRepository(scratch);
+    scratch.Write("Engine/Source/Editor/Panel/Panel.Build.cs", "// rules\n");
+    scratch.Write("Engine/Source/Editor/Panel/Private/Panel.cpp",
+                  "auto o = Loc(\"Panel.Open\", \"Open\");\n"
+                  "auto k = Loc(\"Ui.Ok\", \"OK\");\n");
+    const FakeAsset assets[] = {
+        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
+         Span<const FakeText>(MenuTexts), ErrorCode::None, StringView(),
+         Span<const FakeCode>(ToolCodes)},
+        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, "Proj/Content/Shop.rasset",
+         Span<const FakeText>(ShopTexts), ErrorCode::None, StringView(),
+         Span<const FakeCode>(ToolCodes)},
+    };
+    FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
+    const CheckAssetArgs args(scratch);
+    SyncAssets(registry.types, source, args);
+
+    CapturedOutput checked;
+    CHECK(CheckAssets(registry.types, &source, args, checked) == TextCheckCommandFailed);
+    CHECK(HasLineStarting(checked.err.View(),
+                          "Engine/Content/UI/Menu.rasset: error: asset /Engine/UI/Menu "
+                          "0b000000-0000-0000-0000-000000000011 uses the code text key "
+                          "'Panel.Open' at open, but only tool modules define it; tool texts "
+                          "are not cooked into the game\n"));
+    CHECK(HasLineStarting(checked.err.View(),
+                          "Content/Shop.rasset: error: asset /Game/Shop "
+                          "0b000000-0000-0000-0000-000000000013 uses the code text key "
+                          "'Panel.Open' at open, but only tool modules define it; tool texts "
+                          "are not cooked into the game\n"));
+    CHECK(!checked.err.View().Contains("'Ui.Ok'"));
+    CHECK(!checked.err.View().Contains("no Loc call"));
     CHECK(checked.err.View().EndsWith("text-check: 2 errors, 0 warnings\n",
                                       StringComparison::CaseSensitive));
 }
