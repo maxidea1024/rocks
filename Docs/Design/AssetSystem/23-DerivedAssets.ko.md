@@ -1,6 +1,6 @@
 ## 23. 파생 에셋
 
-개정 4(2026-12-23, TN5d2·TN5d3 구현 — 23.11절). 다른 에셋 하나와 짧은 값에서 정해지는 에셋이다. 파일이 없고 쿠커와 에디터 소스가 필요할 때 메모리에 만든다. 첫 사용자는 지형 조합 머티리얼이다([지형 14장](../Terrain/14-MaterialCombination.ko.md) TND-M1). 지형 단계 TN5d1–TN5d3이 구현한다.
+개정 5(2026-12-23, TN5d3 리뷰 반영 — 23.11절). 다른 에셋 하나와 짧은 값에서 정해지는 에셋이다. 파일이 없고 쿠커와 에디터 소스가 필요할 때 메모리에 만든다. 첫 사용자는 지형 조합 머티리얼이다([지형 14장](../Terrain/14-MaterialCombination.ko.md) TND-M1). 지형 단계 TN5d1–TN5d3이 구현한다.
 
 ### 23.1 레시피와 id
 
@@ -86,9 +86,9 @@
 ### 23.7 에디터의 저장하지 않은 레시피
 
 - Runtime interface `DerivedAssetRecipes`(AssetRuntime): `Acquire(recipe) → Result<DerivedAssetUse>`. `DerivedAssetUse`는 이동만 되는 RAII이고 파생 id를 준다. `AssetManager::DerivedRecipes()`가 돌려주며 게임에서는 null이다.
-- 에디터 소스가 구현한다. 레시피마다 사용자 수를 세므로 World 둘이 같은 레시피를 써도 하나가 놓을 때 사라지지 않는다. `Acquire`는 돌아오기 전에 색인을 푼다. 바로 다음의 에셋 요청이 색인에서 그 id를 찾기 때문이다. 저장하지 않은 레시피에는 선언한 항목이 없으므로 값 거부(InvalidArgument), 모르는 생성기(NotFound), id 겹침(AlreadyExists)은 `Acquire`가 바로 돌려준다.
-- 사용자 수가 0이 되어도 그 id의 준비 handle이 남아 있으면 레시피를 둔다. 준비 중인 일은 handle이 있는 동안만 결과를 쓰므로 따로 보지 않는다. 레시피는 다음 풀기에서 빠진다(놓기는 색인을 바꾸지 않아 어느 때나 할 수 있다). 에셋 요청의 해제는 늦게 처리되므로, 사용자의 해제 순서만으로는 게시 handle이 먼저 사라진다고 할 수 없다.
-- 소스는 `Begin`, 일 넘기기, `Initialize`의 기록 거르기 앞에서 색인 revision이나 레시피 목록이 바뀌었으면 `ResolveDerivedAssets`를 부른다. 다른 쪽이 같은 색인을 다시 풀었으면(`DerivedRevision`이 다름) 저장하지 않은 레시피가 빠졌을 수 있으므로 역시 부른다. 디스크 태그에서 읽은 레시피는 `DerivedAssetDeclarations`가 색인 revision마다 한 번만 모은다. 이미 가상 항목이 있는 레시피의 `Acquire`는 풀지 않는다.
+- 에디터 소스가 구현한다. 레시피마다 사용자 수를 세므로 World 둘이 같은 레시피를 써도 하나가 놓을 때 사라지지 않는다. `Acquire`는 돌아오기 전에 색인에 그 항목을 넣는다. 바로 다음의 에셋 요청이 색인에서 그 id를 찾기 때문이다. 색인이 최신이면 그 레시피 하나만 넣고(`AddDerivedAsset`) 나머지는 다시 풀지 않는다. 지형 컴포넌트 여럿이 차례로 `Acquire`해도 생성기는 레시피마다 한 번 불린다. 저장하지 않은 레시피에는 선언한 항목이 없으므로 값 거부(InvalidArgument), 모르는 생성기(NotFound), id 겹침(AlreadyExists)은 `Acquire`가 바로 돌려준다.
+- 사용자 수가 0이 되어도 그 id의 준비 handle이 남아 있으면 레시피를 둔다. 준비 중인 일은 handle이 있는 동안만 결과를 쓰므로 따로 보지 않는다. 다른 레시피의 원본인 레시피도 그 레시피가 있는 동안 둔다. 레시피는 색인을 다음에 맞출 때 빠진다(놓기는 색인을 바꾸지 않아 어느 때나 할 수 있다). 그때도 색인이 최신이면 그 항목만 뺀다. 그 사이 저장된 패키지가 선언한 항목은 남는다. 에셋 요청의 해제는 늦게 처리되므로, 사용자의 해제 순서만으로는 게시 handle이 먼저 사라진다고 할 수 없다.
+- 소스는 `Begin`, 로드 없는 조회(`AssetType`·`PrimaryInfo`), 일 넘기기, `Initialize`의 기록 거르기 앞에서 색인 revision이 바뀌었으면 `ResolveDerivedAssets`를 부른다. 다른 쪽이 같은 색인을 다시 풀었으면(`DerivedRevision`이 다름) 저장하지 않은 레시피가 빠졌을 수 있으므로 역시 부른다. 디스크 태그에서 읽은 레시피는 `DerivedAssetDeclarations`가 색인 revision마다 한 번만 모은다. 조회도 넣은 까닭은 지연 명령이 `Begin`보다 먼저 `AssetType`을 묻기 때문이다. 준비 통지 안의 조회는 색인을 바꾸지 않고 있는 그대로 답한다.
 - 준비 스레드의 스냅숏은 두 revision을 비교한다. 가상 항목만 바뀌었으면 그 부분만 복사한다(`CopyDerivedTo`).
 - 쓰는 쪽은 `DerivedAssetUse`와 에셋 요청을 어떤 순서로 놓아도 된다. 소스를 파괴할 때 남은 `DerivedAssetUse`가 있으면 Fatal이다(client·listener와 같다).
 - 저장된 레벨의 조합은 에디터를 다시 켜도 색인 태그에서 풀리므로 쿠킹 기록을 재사용한다. 저장하지 않은 레시피의 기록은 다시 켤 때 지워진다.
@@ -111,6 +111,7 @@ UE는 조합 instance를 레벨 패키지의 하위 객체로 저장한다. Rock
 
 ### 23.11 개정 기록
 
+- 개정 5(2026-12-23): TN5d3 리뷰 반영. 레시피 하나만 넣고 빼는 길(`AddDerivedAsset`, `AssetIndex::InsertDerivedAsset`·`RemoveUnsavedDerivedAsset`)을 두어 `Acquire`마다 모두 다시 풀던 것을 없앴다. 쓰임이 없어진 `CheckDerivedAsset`은 지웠다. 준비 중인 레시피의 원본도 남긴다. `AssetType`·`PrimaryInfo`도 색인을 맞춘다. 별칭으로 고른 파생 에셋의 임포트 상태도 거부한다. 시험: `AssetIndexDerived_AddsAndRemovesOne`, `EditorAssetSourceDerived_AcquiresWithoutResolvingAll`·`_SavedDeclarationOutlivesUse`·`_KeepsSourceOfPendingRecipe`·`_ChangesWhileJobRuns`·`_IndexAllocationFailure`. 문법 검사만 했고 빌드와 실행은 다음 묶음이다.
 - 개정 4(2026-12-23): TN5d2·TN5d3 구현. TN5d2는 시험만으로 확인했다(부분 쿠킹, 사라진 조합, 부모 없음·NeverCook, 레벨 로드). TN5d3은 `DerivedAssetRecipes`·`DerivedAssetUse`(AssetRuntime), 에디터 소스의 `EditorDerivedRecipes`, 선언을 모아 두는 `DerivedAssetDeclarations`다. 구현하며 찾은 것: 생성기를 `CookPackages` 동안만 걸면 셰이더 묶음을 다시 만드는 단계가 파생 머티리얼을 열지 못하므로 `DerivedGeneratorScope`로 산출물 단계와 `OnPrepared`까지 건다. 소스의 뿌리가 id로 바뀌어 빠지는 같은 경로 파일 진단(DuplicatePath)을 id 뿌리에도 둔다. 준비 중인 일은 따로 보지 않고 준비 handle만 본다. TN5d1 리뷰 반영: 만들다 실패한 의존을 쿠킹 진단과 로그가 가리킴, id로 지우기·임포트 상태의 거부, 지형 조합 시험을 장면마다 나눔(노드 목록은 프로세스에 하나라 두 번 등록할 수 없다), 36글자이지만 id가 아닌 태그 시험. 시험: `CookDerived_PartialCook*`·`_LostSourceKeepsPublished`·`_ArtifactStageOpensDerived`·`_IdRootRejectsDuplicatePath`, `LevelLoader_DeclaredDerivedAssetsStayResident`, `EditorAssetSourceDerived_*`(9), `AssetIndexDerived_DeclarationsFollowRevision`, `DerivedAsset_UseReleasesOnce`, `AssetDelete_RefusesDerivedAsset`, 죽음 시험 `source-derived-use`. 문법 검사만 했고 빌드와 실행은 다음 묶음이다.
 - 개정 3(2026-12-23): TN5d1 구현(AssetDatabase·AssetCooker·LevelAssetsEditor, 지형 생성기는 지형 14.5.1절). 색인을 푸는 함수는 allocator 인자를 받지 않는다. 생성기 테이블은 패키지 집합의 설정이 아니라 `SetDerivedGenerators`로 준다. 명령이 집합을 처리기 테이블보다 먼저 만들기 때문이다. 시험: `AssetIndexDerived_*`(9), `EditorPackageDerived_*`(6), `CookDerived_*`(6), `LevelCook_CooksLevelPackage`의 선언 부분. 문법 검사만 했고 빌드와 실행은 다음 묶음이다.
 - 개정 2(2026-12-23): 설계 리뷰 반영. 쿠킹 패키지에 import 없는 Hard 의존을 더하려던 안을 버림(로더가 디코딩한 참조와 의존 목록을 대조해 CorruptPackage로 거부하고, 참조가 없으면 로드 뒤 곧 닫힌다). 가상 항목은 부분 쿠킹의 뿌리가 아님. 가상 항목을 건너뛰어야 하는 색인 함수, 열기 실패의 되돌림, 에디터 화면 집합의 거부, 저장하지 않은 레시피의 수명과 오류를 더함.

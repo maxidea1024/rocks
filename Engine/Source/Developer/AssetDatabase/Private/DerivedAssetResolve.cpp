@@ -322,12 +322,16 @@ Result<void> ResolveDerivedAssets(AssetIndex& index, const DerivedAssetGenerator
     return resolver.Publish();
 }
 
-Result<void> CheckDerivedAsset(const AssetIndex& index,
-                               const DerivedAssetGeneratorTable& generators,
-                               const DerivedAssetRecipeView& recipe) noexcept {
+Result<void> AddDerivedAsset(AssetIndex& index, const DerivedAssetGeneratorTable& generators,
+                             const DerivedAssetRecipeView& recipe) noexcept {
     auto id = DerivedAssetId(recipe);
     if (!id) {
         return Result<void>::Failure(id.Error());
+    }
+
+    // id가 레시피에서 정해지므로 가상 항목이 있으면 같은 레시피다.
+    if (index.FindDerivedRecipe(id.Value()) != nullptr) {
+        return Result<void>::Success();
     }
 
     Allocator& allocator = index.GetAllocator();
@@ -338,8 +342,14 @@ Result<void> CheckDerivedAsset(const AssetIndex& index,
     }
 
     switch (problem.Value()) {
-    case DerivedAssetProblem::None:
-        return Result<void>::Success();
+    case DerivedAssetProblem::None: {
+        DerivedAssetRecipe stored(allocator);
+        if (auto assigned = stored.TryAssign(recipe); !assigned) {
+            return assigned;
+        }
+
+        return index.InsertDerivedAsset(Move(entry), Move(stored));
+    }
     case DerivedAssetProblem::UnknownGenerator:
         return Result<void>::Failure(ErrorCode::NotFound);
     case DerivedAssetProblem::IdCollision:

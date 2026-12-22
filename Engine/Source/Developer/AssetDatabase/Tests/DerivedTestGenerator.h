@@ -32,6 +32,7 @@ public:
 
     Result<void> Describe(const DerivedAssetRecipeView& recipe,
                           DerivedAssetDescription& out) const noexcept override {
+        ++describes;
         if (!IsDigit(recipe.value)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
@@ -105,6 +106,8 @@ public:
     ErrorCode buildError = ErrorCode::None;
     // Build를 부른 횟수다.
     mutable uint32 builds = 0;
+    // Describe를 부른 횟수다(색인을 푼 스레드가 쓴다). 색인을 다시 풀지 않았는지 볼 때 쓴다.
+    mutable uint32 describes = 0;
 };
 
 // source를 value로 만드는 파생 에셋의 id다.

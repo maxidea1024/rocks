@@ -90,7 +90,7 @@ public:
     virtual Result<void> Pump(AssetEntrySink& sink, AssetPrepareWork work) noexcept = 0;
 
     // 로드 없이 읽는 조회다(소스 모드에서는 로더 테이블보다 먼저 본다 — 색인이 권위다). 없으면
-    // NotFound.
+    // NotFound. AssetType은 저장하지 않은 파생 에셋도 답하며 그때 할당 실패가 날 수 있다.
     virtual Result<AssetId> FindByPath(StringView path) const noexcept = 0;
     virtual Result<TypeId> AssetType(AssetId asset) const noexcept = 0;
 

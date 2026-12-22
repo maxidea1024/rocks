@@ -419,6 +419,14 @@ public:
     void SetDerivedAssets(Array<AssetIndexEntry>&& entries, Array<DerivedAssetRecipe>&& recipes,
                           Array<DerivedAssetEdge>&& edges) noexcept;
 
+    // 가상 항목 하나를 넣는다. 그 id의 가상 항목이 없어야 한다. AddDerivedAsset만 부른다. 오류:
+    // 할당 실패(색인은 그대로다).
+    Result<void> InsertDerivedAsset(AssetIndexEntry&& entry, DerivedAssetRecipe&& recipe) noexcept;
+
+    // 저장하지 않은 레시피의 가상 항목을 뺀다. 패키지가 선언한 것과 없는 것은 그대로 둔다. 할당하지
+    // 않는다.
+    void RemoveUnsavedDerivedAsset(AssetId id) noexcept;
+
     // 가상 항목과 선언 간선, 그 세대만 out에 복사한다. CopyTo로 만든 복사본에서 Revision은 같고
     // DerivedRevision만 다를 때 쓴다. 오류: 할당 실패(out은 그대로다).
     Result<void> CopyDerivedTo(AssetIndex& out) const noexcept;

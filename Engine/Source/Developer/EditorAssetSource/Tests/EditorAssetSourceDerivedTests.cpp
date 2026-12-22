@@ -400,16 +400,23 @@ TEST(EditorAssetSourceDerived_FollowsIndexChanges) {
         REQUIRE(rig.Open(scene.Config()));
         const AssetId declared = DerivedTestId(LeafId, "1");
         const AssetId unsaved = DerivedTestId(LeafId, "2");
-        const uint64 opened = scene.Index().DerivedRevision();
+        const uint32 opened = scene.generator.describes;
         auto held = rig.Acquire("1");
         REQUIRE(held);
-        CHECK(scene.Index().DerivedRevision() == opened);
+        CHECK(scene.generator.describes == opened);
         auto use = rig.Acquire("2");
         REQUIRE(use);
-        CHECK(scene.Index().DerivedRevision() != opened);
+        CHECK(scene.generator.describes == opened + 1);
 
+        // 로드 없이 읽는 조회도 색인을 먼저 맞춘다(지연 명령은 Begin보다 먼저 타입을 묻는다).
         REQUIRE(ResolveDerivedAssets(scene.Index(), scene.table.DerivedGenerators(), {}));
         CHECK(!scene.Index().FindById(unsaved));
+        auto type = rig.client->AssetType(unsaved);
+        CHECK(type && type.Value() == IdOf<TestAsset>());
+        REQUIRE(ResolveDerivedAssets(scene.Index(), scene.table.DerivedGenerators(), {}));
+        AssetPrimaryInfo info(env.allocator);
+        CHECK(rig.client->PrimaryInfo(unsaved, info));
+        REQUIRE(ResolveDerivedAssets(scene.Index(), scene.table.DerivedGenerators(), {}));
         TestSink sink(env.allocator);
         CHECK(rig.Deliver(sink, unsaved));
 
@@ -421,6 +428,162 @@ TEST(EditorAssetSourceDerived_FollowsIndexChanges) {
         CHECK(rig.BeginError(declared) == ErrorCode::NotFound);
         CHECK(rig.BeginError(unsaved) == ErrorCode::None);
     }
+}
+
+// 레시피를 하나씩 여럿 쓰고 놓아도 생성기는 레시피마다 한 번만 불린다.
+TEST(EditorAssetSourceDerived_AcquiresWithoutResolvingAll) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DerivedSourceScene scene(env, "source-derived-single", EditorPrepareMode::Inline);
+    REQUIRE(scene.ready && scene.AddLevel("1"));
+    DerivedSourceRig rig(env.allocator);
+    REQUIRE(rig.Open(scene.Config()));
+    const uint32 opened = scene.generator.describes;
+    {
+        auto first = rig.Acquire("2");
+        auto second = rig.Acquire("3");
+        auto third = rig.Acquire("4");
+        auto again = rig.Acquire("3");
+        REQUIRE(first && second && third && again);
+        CHECK(scene.generator.describes == opened + 3);
+        CHECK(scene.Index().DerivedCount() == 4);
+    }
+
+    CHECK(rig.BeginError(DerivedTestId(LeafId, "3")) == ErrorCode::NotFound);
+    CHECK(rig.BeginError(DerivedTestId(LeafId, "1")) == ErrorCode::None);
+    CHECK(scene.Index().DerivedCount() == 1);
+    CHECK(scene.generator.describes == opened + 3);
+    CheckUses(*rig.source, 0, 0);
+}
+
+// 쥐고 있던 레시피를 레벨이 저장해 선언하면, 놓은 뒤에도 남는다.
+TEST(EditorAssetSourceDerived_SavedDeclarationOutlivesUse) {
+    for (const EditorPrepareMode mode : BothModes) {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        DerivedSourceScene scene(env, "source-derived-saved", mode);
+        REQUIRE(scene.ready);
+        DerivedSourceRig rig(env.allocator);
+        REQUIRE(rig.Open(scene.Config()));
+        const AssetId derived = DerivedTestId(LeafId, "1");
+        auto use = rig.Acquire("1");
+        REQUIRE(use);
+        REQUIRE(scene.AddLevel("1"));
+        CHECK(rig.BeginError(derived) == ErrorCode::None);
+        const uint32 resolved = scene.generator.describes;
+        use.Value().Reset();
+        TestSink sink(env.allocator);
+        CHECK(rig.Deliver(sink, derived));
+        CHECK(scene.generator.describes == resolved);
+        CheckUses(*rig.source, 0, 0);
+    }
+}
+
+// 저장하지 않은 파생 에셋으로 만든 파생 에셋을 준비하는 동안에는 원본의 사용을 놓아도 원본이
+// 남는다.
+TEST(EditorAssetSourceDerived_KeepsSourceOfPendingRecipe) {
+    for (const EditorPrepareMode mode : BothModes) {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        DerivedSourceScene scene(env, "source-derived-chain", mode);
+        REQUIRE(scene.ready);
+        DerivedSourceRig rig(env.allocator);
+        REQUIRE(rig.Open(scene.Config()));
+        const AssetId source = DerivedTestId(LeafId, "1");
+        auto sourceUse = rig.Acquire("1");
+        auto use = rig.client->DerivedRecipes()->Acquire({DerivedTestName, source, "2"});
+        REQUIRE(sourceUse && use);
+        const AssetId derived = use.Value().Id();
+        auto begun = rig.client->Begin(derived, LoadPriority::Normal);
+        REQUIRE(begun);
+        sourceUse.Value().Reset();
+        use.Value().Reset();
+        CHECK(rig.BeginError(FixedId(LeafId)) == ErrorCode::None);
+        CheckUses(*rig.source, 2, 0);
+        TestSink sink(env.allocator);
+        CHECK(rig.Finish(sink, begun.Value()));
+        CHECK(sink.FindEntry(derived) != nullptr && sink.FindEntry(source) != nullptr);
+
+        rig.client->Release(begun.Value());
+        CHECK(rig.BeginError(derived) == ErrorCode::NotFound);
+        CHECK(rig.BeginError(source) == ErrorCode::NotFound);
+        CheckUses(*rig.source, 0, 0);
+    }
+}
+
+// 준비 스레드가 쿠킹하는 동안에도 레시피를 쓰고 놓을 수 있다. 준비 스레드는 스냅숏만 읽는다.
+TEST(EditorAssetSourceDerived_ChangesWhileJobRuns) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ThreadScene thread(env, "source-derived-running");
+    DerivedTestGenerator generator;
+    REQUIRE(thread.scene.ready && thread.processors.AddDerivedGenerator(generator));
+    PrepareGate gate;
+    DerivedSourceRig rig(env.allocator);
+    REQUIRE(rig.Open(thread.Config()));
+    PrepareGateGuard openGate(gate);
+    const AssetId derived = DerivedTestId(LeafId, "1");
+    auto use = rig.Acquire("1");
+    REQUIRE(use);
+    thread.processor.Arm(1, &gate);
+    auto begun = rig.client->Begin(derived, LoadPriority::Normal);
+    REQUIRE(begun && rig.source->Tick());
+    REQUIRE(gate.entered.Wait() == platform::WaitResult::Signaled);
+
+    use.Value().Reset();
+    auto other = rig.Acquire("2");
+    REQUIRE(other);
+    CHECK(rig.BeginError(DerivedTestId(LeafId, "2")) == ErrorCode::None);
+    CheckUses(*rig.source, 2, 1);
+    other.Value().Reset();
+    CHECK(rig.BeginError(DerivedTestId(LeafId, "2")) == ErrorCode::NotFound);
+    CheckUses(*rig.source, 1, 0);
+
+    gate.release.Signal();
+    TestSink sink(env.allocator);
+    CHECK(rig.Finish(sink, begun.Value()));
+    CHECK(sink.FindEntry(derived) != nullptr);
+    rig.client->Release(begun.Value());
+    CHECK(rig.BeginError(derived) == ErrorCode::NotFound);
+    CheckUses(*rig.source, 0, 0);
+}
+
+// 색인의 할당이 실패해도 쥐고 있는 레시피를 잃지 않는다. 색인을 다른 쪽이 다시 풀어 둔 상태라
+// Acquire가 먼저 모두 다시 풀고 나서 새 레시피를 넣는다.
+TEST(EditorAssetSourceDerived_IndexAllocationFailure) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DerivedSourceScene scene(env, "source-derived-index-nfail", EditorPrepareMode::Inline);
+    REQUIRE(scene.ready && scene.AddLevel("1"));
+    NFailAllocator failing(env.allocator);
+    AssetIndex index(failing, scene.thread.scene.project.layout);
+    REQUIRE(index.Rebuild(scene.thread.files, ProjectScene::ReadOptions()));
+    EditorAssetSourceConfig config = scene.Config();
+    config.index = &index;
+    DerivedSourceRig rig(env.allocator);
+    REQUIRE(rig.Open(config));
+    const AssetId kept = DerivedTestId(LeafId, "2");
+    const AssetId added = DerivedTestId(LeafId, "3");
+    auto held = rig.Acquire("2");
+    REQUIRE(held);
+    bool succeeded = false;
+    uint64 attempt = 1;
+    for (; attempt <= MaxAcquireAttempts && !succeeded; ++attempt) {
+        REQUIRE(ResolveDerivedAssets(index, scene.table.DerivedGenerators(), {}));
+        failing.FailOnAttempt(attempt);
+        auto use = rig.Acquire("3");
+        failing.DisableFailure();
+        succeeded = static_cast<bool>(use);
+        CHECK(succeeded || use.Error() == ErrorCode::OutOfMemory);
+        CheckUses(*rig.source, succeeded ? 2 : 1, succeeded ? 2 : 1);
+        CHECK(rig.BeginError(kept) == ErrorCode::None);
+        CHECK((index.FindDerivedRecipe(added) != nullptr) == succeeded);
+    }
+
+    CHECK(succeeded && attempt > 2);
+    CHECK(rig.BeginError(added) == ErrorCode::NotFound);
+    CHECK(rig.BeginError(kept) == ErrorCode::None);
+    CheckUses(*rig.source, 1, 1);
 }
 
 // Acquire의 할당이 어디서 실패해도 사용이 남지 않고, 다음 Acquire는 성공한다.

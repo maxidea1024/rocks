@@ -27,6 +27,14 @@ bool SameDerivedEntries(const Array<AssetIndexEntry>& left,
     return true;
 }
 
+// id가 있거나 들어갈 자리다(id 순).
+usize DerivedPosition(const Array<AssetIndexEntry>& entries, AssetId id) noexcept {
+    return algo::LowerBound(entries.View(), id,
+                            [](const AssetIndexEntry& entry, AssetId key) noexcept {
+                                return GuidLess(entry.id.value, key.value);
+                            });
+}
+
 bool SameDerivedEdges(const Array<DerivedAssetEdge>& left,
                       const Array<DerivedAssetEdge>& right) noexcept {
     if (left.Size() != right.Size()) {
@@ -48,10 +56,7 @@ bool SameDerivedEdges(const Array<DerivedAssetEdge>& left,
 } // namespace
 
 const AssetIndexEntry* AssetIndex::FindDerived(AssetId id) const noexcept {
-    const usize at = algo::LowerBound(derivedEntries_.View(), id,
-                                      [](const AssetIndexEntry& entry, AssetId key) noexcept {
-                                          return GuidLess(entry.id.value, key.value);
-                                      });
+    const usize at = DerivedPosition(derivedEntries_, id);
     return at < derivedEntries_.Size() && derivedEntries_[at].id == id ? &derivedEntries_[at]
                                                                        : nullptr;
 }
@@ -87,6 +92,44 @@ void AssetIndex::SetDerivedAssets(Array<AssetIndexEntry>&& entries,
     derivedEntries_ = Move(entries);
     derivedRecipes_ = Move(recipes);
     derivedEdges_ = Move(edges);
+    ++derivedRevision_;
+}
+
+Result<void> AssetIndex::InsertDerivedAsset(AssetIndexEntry&& entry,
+                                            DerivedAssetRecipe&& recipe) noexcept {
+    const usize count = derivedEntries_.Size();
+    const usize at = DerivedPosition(derivedEntries_, entry.id);
+    ROCKS_ASSERT(at == count || !(derivedEntries_[at].id == entry.id));
+    if (auto reserved = derivedEntries_.TryEnsureCapacity(count + 1); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = derivedRecipes_.TryEnsureCapacity(count + 1); !reserved) {
+        return reserved;
+    }
+
+    // 자리를 잡았으므로 둘 다 실패하지 않는다.
+    (void)derivedEntries_.TryInsert(Move(entry), at);
+    (void)derivedRecipes_.TryInsert(Move(recipe), at);
+    ++derivedRevision_;
+    return Result<void>::Success();
+}
+
+void AssetIndex::RemoveUnsavedDerivedAsset(AssetId id) noexcept {
+    const usize at = DerivedPosition(derivedEntries_, id);
+    if (at == derivedEntries_.Size() || !(derivedEntries_[at].id == id)) {
+        return;
+    }
+
+    for (const DerivedAssetEdge& edge : derivedEdges_) {
+        if (edge.derived == id) {
+            return;
+        }
+    }
+
+    // 줄이기라 할당하지 않는다.
+    (void)derivedEntries_.TryRemoveAt(at);
+    (void)derivedRecipes_.TryRemoveAt(at);
     ++derivedRevision_;
 }
 

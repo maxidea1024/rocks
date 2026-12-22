@@ -17,9 +17,10 @@ public:
 
     Result<DerivedAssetUse> Acquire(const DerivedAssetRecipeView& recipe) noexcept override;
 
-    // 색인이나 목록이 마지막에 푼 때와 다르면 셸 색인의 파생 에셋을 다시 푼다. 사용자도 준비
-    // handle도 없는 레시피는 먼저 뺀다. 색인을 읽는 일(Begin·일 넘기기·기록 거르기) 앞에서 부른다.
-    // 오류: 할당 실패(색인은 그대로이고 다음 호출이 다시 푼다).
+    // 셸 색인의 가상 항목을 디스크와 목록에 맞춘다. 쓰지 않는 레시피를 먼저 빼고, 색인이 마지막에
+    // 푼 때와 다르면 모두 다시 푼다. 색인을 읽는 일(Begin·조회·일 넘기기·기록 거르기) 앞에서
+    // 부른다. 준비 통지 안에서는 부르지 않는다(쿠킹이 같은 색인을 읽는 중일 수 있다). 오류: 할당
+    // 실패(색인은 그대로이고 다음 호출이 다시 푼다).
     Result<void> Refresh() noexcept;
 
     // 쥐고 있는 레시피 수와 사용 수의 합이다.
@@ -48,6 +49,8 @@ private:
     // 색인의 가상 항목이 마지막에 푼 그대로인가다.
     bool IsCurrent() const noexcept;
     bool HasPrepareHandle(AssetId id) const noexcept;
+    // 다른 레시피의 원본인가다. 그 레시피를 만들 때 이것을 연다.
+    bool IsSourceOfRow(AssetId id) const noexcept;
     void DropUnused() noexcept;
 
     EditorAssetSource::Impl& source_;
@@ -56,7 +59,7 @@ private:
     // 마지막에 푼 색인의 두 revision이다.
     uint64 revision_ = 0;
     uint64 derivedRevision_ = 0;
-    // 다시 풀어야 하는가다(처음, 목록이 바뀜, 앞의 풀기가 실패함).
+    // 다시 풀어야 하는가다(처음, 앞의 풀기가 실패함).
     bool stale_ = true;
 };
 

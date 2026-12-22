@@ -1250,6 +1250,19 @@ TEST(AssetDelete_RefusesDerivedAsset) {
     AssetImportStatus status(env.allocator);
     CHECK(service.ImportStatus(target.Value().View(), status).Error() ==
           ErrorCode::PermissionDenied);
+
+    // 별칭으로 골라도 같다.
+    {
+        auto aliases = service.Aliases(AssetMount::Game);
+        auto created = DateTime::TryFromTicks(scene.clock.now);
+        REQUIRE(aliases && created);
+        const AssetAliasInput add[] = {
+            {"/Game/Old/Derived", DerivedTestId(LeafId, "1"), created.Value(), 90}};
+        bool notDurable = false;
+        REQUIRE(aliases.Value()->Write(scene.files, scene.lock, {}, add, notDurable));
+    }
+
+    CHECK(service.ImportStatus("/Game/Old/Derived", status).Error() == ErrorCode::PermissionDenied);
     CHECK(scene.files.Has("Content") && scene.files.Has("Content/Leaf.rasset"));
     CHECK(service.Index().FindById(DerivedTestId(LeafId, "1")));
 }

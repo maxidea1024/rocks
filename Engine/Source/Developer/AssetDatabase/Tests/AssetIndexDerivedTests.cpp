@@ -313,15 +313,63 @@ TEST(AssetIndexDerived_KeepsProblemsOnEdges) {
     REQUIRE(disk != nullptr);
     CHECK(!disk->derived && index.FindDerivedRecipe(takenId) == nullptr);
 
-    CHECK(CheckDerivedAsset(index, scene.generators, {DerivedTestName, FixedId(LeafId), "4"}));
-    CHECK(CheckDerivedAsset(index, scene.generators, {"Other", FixedId(LeafId), "1"}).Error() ==
-          ErrorCode::NotFound);
-    CHECK(CheckDerivedAsset(index, scene.generators, {DerivedTestName, FixedId(LeafId), "x"})
-              .Error() == ErrorCode::InvalidArgument);
-    CHECK(CheckDerivedAsset(index, scene.generators, {DerivedTestName, FixedId(LeafId), "3"})
-              .Error() == ErrorCode::AlreadyExists);
-    CHECK(CheckDerivedAsset(index, scene.generators, {DerivedTestName, AssetId{}, "1"}).Error() ==
-          ErrorCode::InvalidArgument);
+    // 하나씩 더할 때는 같은 문제가 오류다. 색인은 그대로다.
+    const uint64 revision = index.DerivedRevision();
+    auto addError = [&](const DerivedAssetRecipeView& recipe) noexcept {
+        return AddDerivedAsset(scene.project.index, scene.generators, recipe).Error();
+    };
+    CHECK(addError({"Other", FixedId(LeafId), "1"}) == ErrorCode::NotFound);
+    CHECK(addError({DerivedTestName, FixedId(LeafId), "x"}) == ErrorCode::InvalidArgument);
+    CHECK(addError({DerivedTestName, FixedId(LeafId), "3"}) == ErrorCode::AlreadyExists);
+    CHECK(addError({DerivedTestName, AssetId{}, "1"}) == ErrorCode::InvalidArgument);
+    CHECK(index.DerivedRevision() == revision);
+}
+
+// 하나씩 더하고 뺀 색인은 한꺼번에 푼 색인과 같다. 나머지는 다시 풀지 않고, 패키지가 선언한 것은
+// 빼지 않는다.
+TEST(AssetIndexDerived_AddsAndRemovesOne) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DerivedIndexScene scene(env);
+    REQUIRE(scene.ready && scene.Resolve());
+    AssetIndex& index = scene.project.index;
+    const uint32 describes = scene.generator.describes;
+    const uint64 resolved = index.DerivedRevision();
+    const DerivedAssetRecipeView declared{DerivedTestName, FixedId(LeafId), "1"};
+    REQUIRE(AddDerivedAsset(index, scene.generators, declared));
+    CHECK(scene.generator.describes == describes && index.DerivedRevision() == resolved);
+
+    const DerivedAssetRecipeView unsaved[] = {{DerivedTestName, FixedId(LeafId), "7"},
+                                              {DerivedTestName, FixedId(LeafId), "4"},
+                                              {DerivedTestName, FixedId(LeafId), "9"}};
+    for (const DerivedAssetRecipeView& recipe : unsaved) {
+        REQUIRE(AddDerivedAsset(index, scene.generators, recipe));
+        REQUIRE(AddDerivedAsset(index, scene.generators, recipe));
+    }
+
+    CHECK(scene.generator.describes == describes + 3);
+    CHECK(index.DerivedCount() == 5 && index.DerivedRevision() == resolved + 3);
+    for (const DerivedAssetRecipeView& recipe : unsaved) {
+        const AssetId id = DerivedTestId(LeafId, recipe.value);
+        const AssetIndexEntry* entry = FoundEntry(index, id);
+        REQUIRE(entry != nullptr && index.FindDerivedRecipe(id) != nullptr);
+        CHECK(entry->derived && index.FindDerivedRecipe(id)->value.View() == recipe.value);
+    }
+
+    REQUIRE(scene.Resolve(unsaved));
+    CHECK(index.DerivedRevision() == resolved + 3);
+
+    index.RemoveUnsavedDerivedAsset(DerivedTestId(LeafId, "1"));
+    index.RemoveUnsavedDerivedAsset(DerivedTestId(LeafId, "8"));
+    index.RemoveUnsavedDerivedAsset(FixedId(LeafId));
+    CHECK(index.DerivedCount() == 5 && index.DerivedRevision() == resolved + 3);
+    index.RemoveUnsavedDerivedAsset(DerivedTestId(LeafId, "4"));
+    CHECK(index.DerivedCount() == 4 && index.DerivedRevision() == resolved + 4);
+    CHECK(FoundEntry(index, DerivedTestId(LeafId, "4")) == nullptr);
+    for (const StringView value : {StringView("1"), StringView("7"), StringView("9")}) {
+        const DerivedAssetRecipe* recipe = index.FindDerivedRecipe(DerivedTestId(LeafId, value));
+        CHECK(recipe != nullptr && recipe->value.View() == value);
+    }
 }
 
 // 같은 id의 파일이 둘인 레벨은 어느 쪽도 쿠킹되지 않으므로 그 선언을 보지 않는다.
@@ -421,6 +469,19 @@ TEST(AssetIndexDerived_AllocationFailures) {
     }
 
     CHECK(resolved);
+    bool added = false;
+    for (uint64 attempt = 1; attempt < MaxResolveAttempts && !added; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        const Result<void> result =
+            AddDerivedAsset(index, scene.generators, {DerivedTestName, FixedId(LeafId), "7"});
+        failing.DisableFailure();
+        added = result.IsOk();
+        CHECK(added || result.Error() == ErrorCode::OutOfMemory);
+        CHECK(index.DerivedCount() == (added ? 3u : 2u));
+    }
+
+    CHECK(added);
+    index.RemoveUnsavedDerivedAsset(DerivedTestId(LeafId, "7"));
 
     AssetIndex copy(failing, scene.project.layout);
     bool copied = false;

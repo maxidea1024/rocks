@@ -27,40 +27,45 @@ EditorDerivedRecipes::Acquire(const DerivedAssetRecipeView& recipe) noexcept {
         return Result<DerivedAssetUse>::Failure(ErrorCode::WrongContext);
     }
 
-    const AssetIndex& index = *source_.config.index;
-    if (auto checked =
-            CheckDerivedAsset(index, source_.config.processors->DerivedGenerators(), recipe);
-        !checked) {
-        return Result<DerivedAssetUse>::Failure(checked.Error());
+    auto derived = DerivedAssetId(recipe);
+    if (!derived) {
+        return Result<DerivedAssetUse>::Failure(derived.Error());
     }
 
-    // 검사가 규칙을 보았으므로 id가 있다.
-    const AssetId id = DerivedAssetId(recipe).Value();
+    if (auto refreshed = Refresh(); !refreshed) {
+        return Result<DerivedAssetUse>::Failure(refreshed.Error());
+    }
+
+    const AssetId id = derived.Value();
     const usize at = PositionOf(id);
-    if (!Holds(at, id)) {
-        Row row(source_.allocator);
-        row.id = id;
+    const bool held = Holds(at, id);
+    Row row(source_.allocator);
+    row.id = id;
+    if (!held) {
+        // 색인을 바꾼 뒤에는 실패하지 않게 먼저 자리를 잡는다.
         if (auto assigned = row.recipe.TryAssign(recipe); !assigned) {
             return Result<DerivedAssetUse>::Failure(assigned.Error());
         }
 
-        // 저장한 패키지가 이미 선언한 레시피면 가상 항목이 있어 다시 풀 것이 없다.
-        const bool resolved = IsCurrent() && index.FindDerivedRecipe(id) != nullptr;
-        if (auto inserted = rows_.TryInsert(Move(row), at); !inserted) {
-            return Result<DerivedAssetUse>::Failure(inserted.Error());
+        if (auto reserved = rows_.TryEnsureCapacity(rows_.Size() + 1); !reserved) {
+            return Result<DerivedAssetUse>::Failure(reserved.Error());
         }
-
-        stale_ = stale_ || !resolved;
     }
 
-    // 먼저 센다(Refresh가 쓰지 않는 레시피를 뺀다). 실패하면 사용자 없는 레시피로 남아 다음에
-    // 빠진다.
+    // 색인이 최신이므로 이 레시피만 넣는다. 저장한 패키지가 이미 선언했으면 그대로다. 쥐고 있던
+    // 레시피도 그 사이 디스크의 에셋과 id가 겹쳤으면 여기서 거부된다.
+    AssetIndex& index = *source_.config.index;
+    if (auto added = AddDerivedAsset(index, source_.config.processors->DerivedGenerators(), recipe);
+        !added) {
+        return Result<DerivedAssetUse>::Failure(added.Error());
+    }
+
+    derivedRevision_ = index.DerivedRevision();
+    if (!held) {
+        (void)rows_.TryInsert(Move(row), at);
+    }
+
     ++rows_[at].users;
-    if (auto refreshed = Refresh(); !refreshed) {
-        --rows_[PositionOf(id)].users;
-        return Result<DerivedAssetUse>::Failure(refreshed.Error());
-    }
-
     return Result<DerivedAssetUse>::Success(MakeUse(*this, id));
 }
 
@@ -139,15 +144,41 @@ bool EditorDerivedRecipes::HasPrepareHandle(AssetId id) const noexcept {
     return false;
 }
 
-void EditorDerivedRecipes::DropUnused() noexcept {
-    for (usize at = rows_.Size(); at-- > 0;) {
-        if (rows_[at].users != 0 || HasPrepareHandle(rows_[at].id)) {
-            continue;
+bool EditorDerivedRecipes::IsSourceOfRow(AssetId id) const noexcept {
+    for (const Row& row : rows_) {
+        if (row.recipe.source == id) {
+            return true;
         }
+    }
 
-        // 줄이기라 할당하지 않는다.
-        (void)rows_.TryRemoveAt(at);
-        stale_ = true;
+    return false;
+}
+
+void EditorDerivedRecipes::DropUnused() noexcept {
+    AssetIndex& index = *source_.config.index;
+    // 색인이 바뀌었으면 어차피 모두 다시 푼다.
+    const bool current = IsCurrent();
+    bool dropped = true;
+    while (dropped) {
+        // 하나를 빼면 그 원본인 레시피도 뺄 수 있게 되므로 더 없을 때까지 돈다.
+        dropped = false;
+        for (usize at = rows_.Size(); at-- > 0;) {
+            const AssetId id = rows_[at].id;
+            if (rows_[at].users != 0 || HasPrepareHandle(id) || IsSourceOfRow(id)) {
+                continue;
+            }
+
+            // 줄이기라 할당하지 않는다.
+            (void)rows_.TryRemoveAt(at);
+            dropped = true;
+            if (current) {
+                index.RemoveUnsavedDerivedAsset(id);
+            }
+        }
+    }
+
+    if (current) {
+        derivedRevision_ = index.DerivedRevision();
     }
 }
 

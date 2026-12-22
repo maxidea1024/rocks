@@ -67,6 +67,12 @@ Result<void> FillPrimaryInfo(EditorAssetSource::Impl& impl, AssetId asset,
     return Result<void>::Success();
 }
 
+// 조회 앞에서 색인의 가상 항목을 맞춘다. 지연 명령은 Begin보다 먼저 AssetType을 묻는다. 준비 통지
+// 안에서는 색인을 바꾸지 않는다.
+Result<void> RefreshForQuery(EditorAssetSource::Impl& impl) noexcept {
+    return impl.inListener ? Result<void>::Success() : impl.derived.Refresh();
+}
+
 } // namespace
 
 EditorAssetSourceClient::EditorAssetSourceClient(CreationKey,
@@ -118,6 +124,10 @@ Result<TypeId> EditorAssetSourceClient::AssetType(AssetId asset) const noexcept 
         return Result<TypeId>::Failure(ErrorCode::WrongThread);
     }
 
+    if (auto refreshed = RefreshForQuery(*source_); !refreshed) {
+        return Result<TypeId>::Failure(refreshed.Error());
+    }
+
     auto found = source_->config.index->FindById(asset);
     if (!found) {
         return Result<TypeId>::Failure(found.Error());
@@ -132,6 +142,10 @@ Result<void> EditorAssetSourceClient::PrimaryInfo(AssetId asset,
     out.bundles.Clear();
     if (!detail::OnEditorSourceThread(*source_)) {
         return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (auto refreshed = RefreshForQuery(*source_); !refreshed) {
+        return refreshed;
     }
 
     auto filled = FillPrimaryInfo(*source_, asset, out);
