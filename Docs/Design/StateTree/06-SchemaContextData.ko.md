@@ -202,6 +202,6 @@ public:
 | SRD41 | SR2를 SR2a(스키마·문맥·외부 data)·SR2b(property binding)·SR2c(매개변수·property ref)로 나눈다 | binding은 Core 경로 보강이 선행이고 크다. 매개변수는 binding 위에 선다 |
 | SRD42 | 스키마는 에셋 하위 객체이고 없으면 컴파일 Error다. 노드 형식 허용·상태 종류·선택 방식 제한은 컴파일 Error다 | UE도 스키마 없음은 컴파일 실패다. UE는 노드 형식을 편집기에서만 막는다 — Rocks는 데이터가 다른 길로도 들어온다(SRD20) |
 | SRD43 | data view는 TypeLease와 값(struct는 주소, 객체는 handle)을 빌린다. 호환은 lease `IsA`·interface 구현이다 | 실행기가 Registry 없이 형식을 확인한다. 문맥이 객체 주소를 쥐지 않는다(Borrow 밖 보관 금지) |
-| SRD44 | 문맥·외부 data view는 문맥 안 고정 칸 64개다. 넘으면 컴파일 Error다. SR4(연결 에셋 frame마다 외부 data — 여러 template 합계)에서 상한 판정을 다시 본다 | 문맥은 호출마다 만든다 — 실행 중 할당이 없다. UE는 상한 없이 문맥마다 heap 배열을 만든다 |
+| SRD44 | 문맥·외부 data view는 문맥 안 고정 칸 64개다. 넘으면 컴파일 Error다. 여러 template을 함께 도는 문맥의 상한은 SRD88(10.10절)이 정한다 | 문맥은 호출마다 만든다 — 실행 중 할당이 없다. UE는 상한 없이 문맥마다 heap 배열을 만든다 |
 | SRD45 | 실행기가 수집 때마다 필수 문맥 data를 검사한다(Start·Stop·Tick이 Failed, Error 로그). 외부 data 수집 결과는 UE처럼 문맥마다 한 번 기억한다(실패 포함) | UE는 쓰는 쪽(컴포넌트)이 `AreContextDataViewsValid`를 부르고, 빠지면 노드가 빈 view를 역참조한다. Rocks는 잘못된 view로 노드에 닿지 않게 막는다. 문맥 data 검사는 싸므로 기억하지 않아 수집 뒤 바꾼 값도 잡는다 |
 | SRD46 | 중첩 실행은 부모 문맥 생성자로 문맥 data·수집기·태그 사전을 넘긴다(같은 스키마일 때). 수집 중 같은 instance data 재진입은 Error다 | UE 복사 생성자와 같다. 부모 없이 만든 문맥은 문맥 data가 없어 Stop도 수집 검사에서 실패한다(UE 순서 — 수집이 미루기보다 먼저) |

@@ -93,7 +93,7 @@ UE 5.8 `StateTreeModule`과 `GameplayStateTreeModule`의 런타임 몫이다. �
 - template 만들기:
   - 에셋을 Borrow한 동안만 만든다.
   - 33장 공유 값으로 에셋마다 하나를 나눠 쓴다. template끼리는 서로 쥐지 않는다(연결 에셋 순환이 `SharedPtr` 순환이 되지 않게).
-  - 연결 에셋(LinkedAsset 상태의 기본 에셋, override `StateTreeReferenceOverrides`, RunParallelStateTree·`BtTaskRunDynamicStateTree`의 에셋)은 behavior tree 정적 하위 트리(AID13)와 달리 실행 중 바뀐다. 그래서 묶음에 번호로 담지 않는다. 쓰는 쪽(컴포넌트)이 에셋 로드 때 쓸 수 있는 에셋의 template을 모아 instance data의 template 테이블(에셋 id → `SharedPtr<template>`)에 넣고, LinkedAsset frame을 올릴 때 override를 먼저 적용한 에셋 id로 테이블에서 찾는다. 테이블에 없으면 그 frame 선택이 실패한다(Error 한 번 — 로드되지 않은 에셋). 재귀는 `MaxExecutionFrames`가 막는다.
+  - 연결 에셋(LinkedAsset 상태의 기본 에셋, override `StateTreeReferenceOverrides`, RunParallelStateTree·`BtTaskRunDynamicStateTree`의 에셋)은 behavior tree 정적 하위 트리(AID13)와 달리 실행 중 바뀐다. 그래서 묶음에 번호로 담지 않는다. 쓰는 쪽(컴포넌트)이 에셋 로드 때 쓸 수 있는 에셋의 template을 모아 instance data의 template 테이블(에셋 id → `SharedPtr<template>`)에 넣고, LinkedAsset frame을 올릴 때 override를 먼저 적용한 에셋 id로 테이블에서 찾는다. 테이블에 없으면 그 frame 선택이 실패한다(Error 한 번 — 로드되지 않은 에셋). 같은 에셋을 경로에서 두 번 부르지 않고(SRD87), 깊이는 frame 상한이 막는다. 세부는 10.10절이다.
 - instance data(활성 상태·노드 instance·event·지연 전환)는 쓰는 template들을 `SharedPtr`로 쥐고 컴포넌트가 가진다.
 
 ### 1.4 실행 모양 요약
@@ -186,6 +186,8 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 41(2026-12-22): SR4d LinkedAsset 상태 설계(10.10절, SRD86–SRD90) — 에셋마다의 실행 tree, 넣어 둔 template 표, 고르는 동안의 전역 시작·정리, 전역 완료 전파, 외부 data 자리. SR4d1a(실행 tree로 정리)·SR4d1b(연결 에셋)·SR4d2(override)로 나눈다.
+- 개정 40(2026-12-22): SR4c2b 세부 확정(8.7절) — ref는 매개변수 묶음에만 두고 실행 runtime data에는 두지 않음, 시험 목록.
 - 개정 39(2026-12-22): SR4c2b 매개변수에 든 property ref 설계 — `StateTreeParameterRef`와 간접 참조(8.7절, SRD85).
 - 개정 38(2026-12-22): SR4c2를 SR4c2a(매개변수)와 SR4c2b(매개변수에 든 property ref)로 나누고 SR4c2a 세부 확정(10.9절) — 빈 Subtree 자리, 쓰지 않는 값, 들어가기·나가기 복사의 자리. SR4c1 리뷰 반영 — 새 frame의 utility 점수가 옛 frame의 매개변수·event를 읽지 않음, 순환 오류를 먼저 보고 무시된 자식 아래까지 찾음.
 - 개정 37(2026-12-22): SR4c1 구현 — 활성 경로와 frame 경계, 연결 풀기, 완료 전파(10.9절). `NextState`가 Subtree 형제를 건너뛰지 않음과 Subtree 전환 Warning 문구를 UE에 맞게 정정. `StateTreeScheduledTick::Sleep`을 `Sleeping`으로 개명(9.13절 — 정책 검사가 OS `Sleep` 호출로 본다). 3–7장 반영.
