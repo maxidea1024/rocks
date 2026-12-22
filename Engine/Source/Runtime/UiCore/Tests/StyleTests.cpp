@@ -205,7 +205,7 @@ TEST(UiCore_BackplateToolBarStylesMatchUe) {
     // 콤보는 옆 단추와 여백이 같다(44장 STD298).
     CHECK(slim.comboButton.button == slim.button);
     CHECK(slim.comboButtonPadding == slim.buttonPadding);
-    CHECK(slim.settingsComboButtonPadding == Vec4(-4, 0, 4, 0));
+    CHECK(slim.settingsComboButtonPadding == Vec4(0, 0, 4, 0));
     CHECK(settings.downArrow.imageSize.y + settings.button.normalPadding.y +
               settings.button.normalPadding.w ==
           slim.iconSize + slim.button.normalPadding.y + slim.button.normalPadding.w);

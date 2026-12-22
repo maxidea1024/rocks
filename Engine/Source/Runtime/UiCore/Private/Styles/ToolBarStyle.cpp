@@ -67,7 +67,7 @@ void SetSettingsCombo(ToolBarStyle& bar, const StyleSpacing& space) noexcept {
     combo.downArrow =
         StyleBrush::SvgForeground(icons::EllipsisVerticalNarrow, icons::EllipsisVerticalNarrowSize);
     combo.downArrowPadding = {space.hairline, 0.0f, space.hairline, 0.0f};
-    bar.settingsComboButtonPadding = {-bar.buttonPadding.z, 0.0f, bar.buttonPadding.z, 0.0f};
+    bar.settingsComboButtonPadding = {0.0f, 0.0f, bar.buttonPadding.z, 0.0f};
 }
 
 } // namespace

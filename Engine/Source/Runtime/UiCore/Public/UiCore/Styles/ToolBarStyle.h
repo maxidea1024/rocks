@@ -60,8 +60,8 @@ struct ToolBarStyle {
     ComboButtonStyle settingsComboButton{};
     Vec4 buttonPadding{};
     Vec4 comboButtonPadding{};
-    // 선택지 콤보의 칸 여백이다. 왼쪽 음수가 앞 단추의 buttonPadding을 지워 둘이 맞닿는다(UE는 한
-    // 블록 안에 둘을 붙인다 — SToolBarComboButtonBlock bIsSplitButton).
+    // 선택지 콤보의 칸 여백이다. 앞 단추가 오른쪽 칸 여백을 버리므로 왼쪽 0이면 둘이 맞닿는다(UE는
+    // 한 블록 안에 둘을 붙인다 — SToolBarComboButtonBlock bIsSplitButton).
     Vec4 settingsComboButtonPadding{};
     Vec4 checkBoxPadding{};
     Vec4 blockPadding{};

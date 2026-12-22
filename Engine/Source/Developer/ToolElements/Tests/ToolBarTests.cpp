@@ -520,7 +520,7 @@ TEST(ToolElements_ToolBarSettingsComboAttachesToButton) {
     auto box = SharedPtr<SizeBox>::TryMake(fixture.bench.allocator, fixture.bench.allocator);
     REQUIRE(made && box);
     fixture.toolbar = made.Value();
-    REQUIRE(box.Value()->SetWidthOverride(200.0f));
+    REQUIRE(box.Value()->SetWidthOverride(100.0f));
     REQUIRE(box.Value()->SetSlotPlacement({.horizontal = StackAlignment::Start}));
     REQUIRE(box.Value()->TryAddChild(fixture.toolbar));
     REQUIRE(fixture.bench.Make(box.Value()));
@@ -538,12 +538,17 @@ TEST(ToolElements_ToolBarSettingsComboAttachesToButton) {
                                            look.downArrowPadding.z + look.button.normalPadding.x +
                                            look.button.normalPadding.z);
     CHECK(combo->GetDesiredSize().y == toolbar.BlockElement(0)->GetDesiredSize().y);
+    // 둘은 맞닿는다.
+    const Element& button = *toolbar.BlockElement(0);
+    const float buttonRight =
+        button.GetGeometry().render.Apply({button.GetGeometry().size.x, 0.0f}).x;
+    CHECK(combo->GetGeometry().render.Apply({}).x == buttonRight);
     REQUIRE(fixture.Click(*combo));
     REQUIRE(fixture.bench.Frame());
     CHECK(combo->IsOpen());
     combo->Close();
 
-    REQUIRE(box.Value()->SetWidthOverride(4.0f));
+    REQUIRE(box.Value()->SetWidthOverride(40.0f));
     REQUIRE(fixture.bench.Frame());
     REQUIRE(toolbar.IsBlockClipped(1));
     REQUIRE(fixture.bench.Frame());
@@ -560,8 +565,11 @@ TEST(ToolElements_ToolBarSettingsComboAttachesToButton) {
 TEST(ToolElements_ToolBarClosesClippedMenus) {
     ToolBarFixture fixture;
     REQUIRE(fixture.MakeCommands());
+    // 100픽셀 시험대에 두 칸이 다 들어가게 아이콘을 줄인다.
+    ToolBarStyle style = DefaultSlimToolBarStyle();
+    style.iconSize = 8;
     ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
-                           ToolBarKind::Slim);
+                           ToolBarKind::Slim, style);
     builder.SetLabelVisibility(false);
     builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
     builder.AddComboButton(Invariant("Options"), icons::Ellipsis,
@@ -574,7 +582,7 @@ TEST(ToolElements_ToolBarClosesClippedMenus) {
     auto box = SharedPtr<SizeBox>::TryMake(fixture.bench.allocator, fixture.bench.allocator);
     REQUIRE(made && box);
     fixture.toolbar = made.Value();
-    REQUIRE(box.Value()->SetWidthOverride(140.0f));
+    REQUIRE(box.Value()->SetWidthOverride(100.0f));
     // 시험대 Overlay가 폭 상자를 늘리지 않게 왼쪽에 둔다.
     REQUIRE(box.Value()->SetSlotPlacement({.horizontal = StackAlignment::Start}));
     REQUIRE(box.Value()->TryAddChild(fixture.toolbar));
@@ -600,7 +608,7 @@ TEST(ToolElements_ToolBarClosesClippedMenus) {
     REQUIRE(overflow && fixture.Click(*overflow));
     REQUIRE(fixture.bench.Frame());
     REQUIRE(overflow->IsOpen());
-    REQUIRE(box.Value()->SetWidthOverride(140.0f));
+    REQUIRE(box.Value()->SetWidthOverride(100.0f));
     REQUIRE(fixture.bench.Frame());
     REQUIRE(!toolbar.IsOverflowing());
     REQUIRE(fixture.bench.Frame());

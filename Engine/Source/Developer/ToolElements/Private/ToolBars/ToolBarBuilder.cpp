@@ -212,8 +212,11 @@ void ToolBarBuilder::AddComboButton(const Text& label, VectorImageKey icon, Menu
 
 void ToolBarBuilder::AddSettingsComboButton(const Text& label, MenuFill fill,
                                             const Text& toolTip) noexcept {
-    if (status_ && label.IsEmpty()) {
-        Log::Warning(LogToolBarBuilder, "Toolbar settings combo skipped: it has no label");
+    if (status_ && (label.IsEmpty() || kind_ != ToolBarKind::Slim)) {
+        Log::Warning(LogToolBarBuilder, "Toolbar settings combo '{Label}' skipped: {Reason}",
+                     label.SourcePattern(),
+                     label.IsEmpty() ? StringView("it has no label")
+                                     : StringView("only slim toolbars have its style"));
         DropNextBlockLook();
         return;
     }

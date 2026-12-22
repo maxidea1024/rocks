@@ -65,7 +65,7 @@ public:
                         const Text& toolTip = {}, Delegate<bool()> canExecute = {}) noexcept;
     // 바로 앞 단추의 선택지를 여는 좁은 콤보다(UE split button의 오른쪽 — settingsComboButton).
     // 툴바에서는 앞 단추에 맞닿은 세로 말줄임만 보이고, label은 접근 이름과 넘침 메뉴의 하위 메뉴
-    // 이름이다. label이 비면 원인 로그와 함께 뺀다.
+    // 이름이다. Slim 툴바 전용이다. label이 비었거나 다른 툴바면 원인 로그와 함께 뺀다.
     //
     // 사용 예(누르면 순환, 옆을 누르면 고르기):
     //   bar.AddIconCommand(CycleId, commands, MenuCheckKind::None, icon);

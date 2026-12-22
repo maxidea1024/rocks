@@ -88,7 +88,8 @@ Result<void> ToolBar::Initialize(InitArgs&& args) noexcept {
         const SharedPtr<ToolBarBlock>& block = (*args.blocks)[i];
         BlockCell cell{.noIndent =
                            args.noIndent && !args.noIndent->IsEmpty() && (*args.noIndent)[i]};
-        auto element = MakeBlockElement(block, cell);
+        const bool joinsNext = i + 1 < args.blocks->Size() && (*args.blocks)[i + 1]->settings;
+        auto element = MakeBlockElement(block, joinsNext, cell);
         if (!element) {
             return Result<void>::Failure(element.Error());
         }
@@ -132,7 +133,7 @@ Result<void> ToolBar::Initialize(InitArgs&& args) noexcept {
 }
 
 Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBlock>& block,
-                                                     BlockCell& cell) noexcept {
+                                                     bool joinsNext, BlockCell& cell) noexcept {
     using ElementResult = Result<SharedPtr<Element>>;
     const ToolBarStyle& style = CellStyle(cell);
     const bool showLabel = ResolveToolBarLabelVisibility(labelVisibility_, style, block->label);
@@ -150,8 +151,10 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
                                                 .showLabel = showLabel,
                                                 .commands = commands_});
         if (made) {
-            made =
-                button.Value()->SetSlotPlacement({.padding = HorizontalOnly(style.buttonPadding)});
+            // 선택지 콤보가 뒤에 붙으면 오른쪽 여백을 버린다(둘이 맞닿는다).
+            Vec4 padding = HorizontalOnly(style.buttonPadding);
+            padding.z = joinsNext ? 0.0f : padding.z;
+            made = button.Value()->SetSlotPlacement({.padding = padding});
         }
 
         return made ? ElementResult::Success(button.Value()) : ElementResult::Failure(made.Error());
@@ -358,7 +361,8 @@ void ToolBar::RestyleBlocks() noexcept {
         Element* old = BlockElement(i);
         const bool focused = focus && old && focus->IsWithin(*old);
         BlockCell cell{.noIndent = cells_[i].noIndent, .style = cells_[i].style};
-        auto element = MakeBlockElement(blocks_[i], cell);
+        const bool joinsNext = i + 1 < blocks_.Size() && blocks_[i + 1]->settings;
+        auto element = MakeBlockElement(blocks_[i], joinsNext, cell);
         auto replaced = element ? row_->ReplaceItem(i, element.Value())
                                 : Result<void>::Failure(element.Error());
         if (!replaced) {
