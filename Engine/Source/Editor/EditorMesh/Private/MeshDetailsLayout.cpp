@@ -33,6 +33,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
@@ -770,6 +771,15 @@ void MeshDetailsLayout::SyncSlots() noexcept {
 
         if (SharedPtr<ui::Button> remove = widgets.remove.Lock()) {
             remove->SetEnabled(CanDeleteSlot(static_cast<uint32>(slot)));
+        }
+
+        // 텍스처 메뉴의 켜짐은 머티리얼이 바뀔 때만 다시 구한다. 여기는 문서 알림 안이라(실행 취소
+        // 적용 중일 수 있다) 번역과 패키지 열기는 다음 프레임에 한다(8.7.1절 5).
+        const ObjectHandle material = SlotMaterials(static_cast<uint32>(slot)).material;
+        if (SharedPtr<ui::ComboButton> textures = widgets.textures.Lock();
+            textures && material != widgets.texturesMaterial) {
+            widgets.texturesMaterial = material;
+            DeferTextures(static_cast<uint32>(slot), textures);
         }
 
         SharedPtr<ui::EditableTextBox> box = widgets.name.Lock();

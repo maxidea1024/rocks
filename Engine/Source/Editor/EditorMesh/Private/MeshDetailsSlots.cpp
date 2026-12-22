@@ -36,6 +36,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/ThemeColors.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/TextCommitReason.h>
@@ -93,6 +94,8 @@ constexpr float SlotNameMinWidth = 160.0f;
 constexpr Vec2 SlotIconSize{12, 12};
 // 줄 안 칸 사이 여백이다.
 constexpr float SlotLineGap = 4.0f;
+// 텍스처 메뉴 단추 뒤 여백이다(UE ML 218행 — 뒤 3, 다음 칸 앞 3).
+constexpr float TexturesGap = 6.0f;
 
 // 복사 JSON 키다(필드 도구 이름 — 8.3절 9).
 constexpr StringView SlotNameKey = "slotName";
@@ -371,7 +374,8 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSlotValue(Allocator& alloc
         return ElementResult::Failure(named.Error());
     }
 
-    // 슬롯 줄(UE SMaterialSlotWidget): "Slot", 이름 칸(최소 폭 160, 채움), 지우기 단추.
+    // 슬롯 줄: 텍스처 메뉴 단추(UE FMaterialItemView), "Slot"·이름 칸(최소 폭 160, 채움)·지우기
+    // 단추(UE SMaterialSlotWidget).
     auto slotLine = MakeLine(allocator, ui::StackDirection::Horizontal);
     auto label = ui::MakePlainLabel(allocator, ui.shaper, Text(SlotLabelText), ui.fontSize);
     auto box = SharedPtr<ui::EditableTextBox>::TryMake(allocator, allocator, ui.shaper, ui.platform,
@@ -383,11 +387,13 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSlotValue(Allocator& alloc
                 layout->DeleteSlot(slot);
             }
         }));
-    if (!slotLine || !label || !box || !remove) {
+    auto textures = MakeTexturesCombo(allocator, slot);
+    if (!slotLine || !label || !box || !remove || !textures) {
         return ElementResult::Failure(!slotLine ? slotLine.Error()
                                       : !label  ? label.Error()
                                       : !box    ? box.Error()
-                                                : remove.Error());
+                                      : !remove ? remove.Error()
+                                                : textures.Error());
     }
 
     auto made = box.Value()->Initialize(nameText.View(), ui.fontSize);
@@ -407,7 +413,12 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSlotValue(Allocator& alloc
             }));
     remove.Value()->SetEnabled(CanDeleteSlot(slot));
     ui::StackPanel& slotPanel = *slotLine.Value();
-    made = slotPanel.TryAddSlot(label.Value(), {.alignment = ui::StackAlignment::Center});
+    made = slotPanel.TryAddSlot(textures.Value(), {.alignment = ui::StackAlignment::Center});
+    if (made) {
+        made = slotPanel.TryAddSlot(
+            label.Value(), {.before = TexturesGap, .alignment = ui::StackAlignment::Center});
+    }
+
     if (made) {
         made = slotPanel.TryAddSlot(box.Value(), {.rule = ui::StackSizeRule::Fill,
                                                   .minSize = SlotNameMinWidth,
@@ -506,6 +517,8 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSlotValue(Allocator& alloc
     widgets.overlay = overlay;
     widgets.name = box.Value();
     widgets.remove = remove.Value();
+    widgets.textures = textures.Value();
+    widgets.texturesMaterial = SlotMaterials(slot).material;
     widgets.shownName = slotName;
     return ElementResult::Success(material.Value());
 }

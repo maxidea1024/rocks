@@ -23,11 +23,12 @@ public sealed class EditorMesh : EngineModuleRules
     // Details (section 8 MX2b1): Inspector (instanced layout, custom rows, asset entry box), EditorBackend (document listener, EditFields),
     // MeshTools and MeshSource (section slot rules and the source polygon group slot names), AssetRuntime (the package bulk),
     // AssetDatabase (asset names and the reference text resolver of the copy text), Material (the MaterialBase type), Config (the overlay
-    // material CVars). The later stages add their own dependencies (section 6.2 item 2).
+    // material CVars). Texture menu of a slot (section 8.7.1 MX2b4): MaterialCook (the used texture collection and the node catalog, with
+    // MaterialSchema and NodeGraph for its types), AssetCooker (the dependency opener), Texture (the kind icon type). The later stages add their own dependencies (section 6.2 item 2).
     protected override string[] PrivateDependencies =>
     [
         "ObjectRuntime", "ModuleLoader", "EditorShellApi", "EditorFramework", "Mesh", "ToolElements", "UiFramework", "UiCore",
         "TextLayout", "Localization", "Inspector", "EditorBackend", "MeshTools", "MeshSource", "AssetRuntime", "AssetDatabase",
-        "Material", "Config", "ReflectionText", "MetaSchema"
+        "Material", "Config", "ReflectionText", "MetaSchema", "AssetCooker", "MaterialCook", "MaterialSchema", "NodeGraph", "Texture"
     ];
 }

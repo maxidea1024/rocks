@@ -102,11 +102,12 @@ constexpr ContextId MeshDetailsSettingContext{0x4d45534844455453, 1};
 constexpr float TestGlyphAdvance = 7.0f;
 
 // 슬롯 행 값 칸의 자식 순서다(에셋 칸: 위 줄·customContent, 아래 줄: 슬롯 줄·덧씌움 줄, 슬롯 줄:
-// "Slot"·이름 칸·지우기 단추).
+// 텍스처 단추·"Slot"·이름 칸·지우기 단추).
 constexpr usize EntryContentChild = 1;
 constexpr usize SlotLineChild = 0;
-constexpr usize NameBoxChild = 1;
-constexpr usize RemoveChild = 2;
+constexpr usize TexturesChild = 0;
+constexpr usize NameBoxChild = 2;
+constexpr usize RemoveChild = 3;
 
 inline String& TestClipboard() noexcept {
     static SystemAllocator allocator;

@@ -11,10 +11,15 @@
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <Localization/Text.h>
+#include <MaterialCook/MaterialCookCatalog.h>
 #include <Mesh/Common/MeshSectionInfo.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
+#include <UiFramework/Application/UiTimer.h>
 
 namespace rocks {
 
@@ -296,6 +301,11 @@ private:
         WeakPtr<InspectorObjectEntryBox> overlay;
         WeakPtr<ui::EditableTextBox> name;
         WeakPtr<ui::Button> remove;
+        // 텍스처 메뉴 단추와 그 켜짐을 정한 머티리얼이다(8.7.1절).
+        WeakPtr<ui::ComboButton> textures;
+        ObjectHandle texturesMaterial{};
+        // 다음 프레임에 단추를 맞출 예약이다(DeferTextures).
+        SharedPtr<ui::UiTimer> texturesTimer;
         // 마지막으로 맞춘 문서 값이다(칸 글이 이것과 다르면 편집 중이다).
         Name shownName;
     };
@@ -340,6 +350,34 @@ private:
     void AnswerDelete(uint32 slot, uint64 revision, bool accepted) noexcept;
     // 지금 상태를 다시 읽어 지울 수 있으면 지운다.
     void RemoveSlot(uint32 slot) noexcept;
+
+    // ---- 텍스처 메뉴(MeshDetailsTextures.cpp — 8.7.1절) ----
+
+    // 머티리얼이 쓰는 텍스처 하나다.
+    struct UsedTexture {
+        explicit UsedTexture(Allocator& allocator) noexcept : name(allocator) {
+        }
+
+        AssetId id{};
+        String name;
+    };
+
+    // material이 쓰는 텍스처를 out에 이름 순으로 채운다(번역 한 번 — 머티리얼이 없으면 빈다).
+    // 모으며 연 패키지는 닫지 않는다(8.7.1절 4). 오류: 에셋 문맥 없음 NotReady,
+    // 카탈로그·모으기·이름 읽기 오류.
+    Result<void> ReadUsedTextures(ObjectHandle material, Array<UsedTexture>& out) noexcept;
+    Result<void> AddUsedTexture(ObjectHandle texture, Array<UsedTexture>& out) noexcept;
+    // 단추의 켜짐을 지금 머티리얼에 맞추고 툴팁 글을 준다(모으지 못하면 Warning 뒤 켜 둔다).
+    Text RefreshTextures(uint32 slot, ui::ComboButton& combo) noexcept;
+    // 머티리얼이 바뀐 slot 단추를 다음 프레임에 맞춘다(그때까지는 머티리얼이 있으면 켜 둔다).
+    void DeferTextures(uint32 slot, const SharedPtr<ui::ComboButton>& combo) noexcept;
+    void RunDeferredTextures(uint32 slot) noexcept;
+    Text TexturesToolTip(ObjectHandle material, const Result<void>& read, bool any) const noexcept;
+    Result<SharedPtr<ui::ComboButton>> MakeTexturesCombo(Allocator& allocator,
+                                                         uint32 slot) noexcept;
+    Result<SharedPtr<ui::Element>> MakeTexturesMenu(ui::ComboButton& combo, uint32 slot) noexcept;
+    // 텍스처를 Asset Browser에서 보인다(실패는 Warning).
+    void BrowseTexture(AssetId texture) noexcept;
 
     // 행 공장이다(MeshDetailsSlots.cpp).
     Result<void> AddRows(InspectorLayoutBuilder& layout) noexcept;
@@ -494,6 +532,8 @@ private:
     SharedPtr<ui::MessageDialog> dialog_;
     bool deleteWarningConsumed_ = false;
     uint32 sourceLoads_ = 0;
+    // 텍스처 모으기의 노드 카탈로그다(처음 쓸 때 만든다).
+    UniquePtr<MaterialCookCatalog> catalog_;
 };
 
 } // namespace rocks::editor
