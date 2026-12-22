@@ -13,6 +13,7 @@
 #include <Plume/PlumeExecutionState.h>
 #include <Plume/PlumeInstanceSimSettings.h>
 #include <Plume/PlumeParameterColumns.h>
+#include <Plume/PlumeResetMode.h>
 #include <Plume/PlumeScriptInputPlan.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <Plume/PlumeSystemSimSettings.h>
@@ -59,10 +60,11 @@ public:
     static Result<UniquePtr<PlumeSystemBatch>>
     Create(const PlumeSystemSimSettings& settings) noexcept;
 
-    // 인스턴스를 더한다(PendingSpawn — 다음 Tick에 생성). stream은 호스트 난수다(8.16.4절 — 이미터
-    // InstanceSeed를 slot 차례로, 그다음 인스턴스 시드). 모든 이미터가 Disabled면 곧바로
-    // Complete이고 묶음 밖(None)이다. 오류: 묶음 Disabled WrongContext, User 기본값 크기가 타입과
-    // 다름 InvalidArgument(인스턴스를 만들지 않는다), OutOfMemory.
+    // 인스턴스를 만들어 활성한다(UE Init → Reset(ReInit) — 8.17.4절: PendingSpawn, 다음 Tick에
+    // 생성). stream은 호스트 난수다(8.16.4절 — 이미터 InstanceSeed를 slot 차례로, 그다음 인스턴스
+    // 시드). 인스턴스가 기억해 다시 활성할 때도 쓰므로 인스턴스보다 오래 살아야 한다. 모든 이미터가
+    // Disabled면 곧바로 Complete이고 묶음 밖(None)이다. 오류: 묶음 Disabled WrongContext, User
+    // 기본값 크기가 타입과 다름 InvalidArgument, OutOfMemory(모두 인스턴스를 만들지 않는다).
     Result<PlumeSystemInstance*> AddInstance(const PlumeInstanceSimSettings& instanceSettings,
                                              RandomStream& stream) noexcept;
 
@@ -72,15 +74,19 @@ public:
     Result<PlumeSystemInstance*>
     AddInstance(const PlumeInstanceSimSettings& instanceSettings) noexcept;
 
-    // 인스턴스를 지운다(Running이면 데이터셋 행을 마지막 행과 바꿔 지운다). 오류: 이 묶음 것이
-    // 아님 NotFound, RemoveRowSwap 오류.
+    // 인스턴스를 지운다(Running이면 데이터셋 행을 마지막 행과 바꿔 지운다). 알리지 않고, 대기 중인
+    // 알림도 빠진다. 완료 알림 안에서 부르면 객체 소멸은 알림이 끝난 뒤다(포인터는 곧바로 무효로
+    // 본다). 행 지우기가 실패하면 묶음 Disabled(경고 한 번 — 다른 인스턴스는 마무리·알림)이고
+    // 인스턴스는 그래도 지운다(8.17.8절). 오류: 이 묶음 것이 아님·이미 지움 NotFound.
     Result<void> RemoveInstance(PlumeSystemInstance* instance) noexcept;
 
     // 프레임 하나를 돈다. 완료 처리는 앞 행부터 보고, 끝난 행 자리로 마지막 행을 옮겨 같은 번호로
     // 다시 본다(인스턴스의 행 번호가 바뀐다). 실제 상태가 Complete·Disabled이거나 이미터가 모두
     // Complete·Disabled인 인스턴스가 끝난다(실제·요청 Complete, 이미터 강제 완료, 묶음 밖).
-    // 오류: deltaTime·worldDeltaTime이 음수·NaN·무한 InvalidArgument(아무것도 바꾸지 않는다).
-    // 실행 실패는 오류가 아니라 묶음 Disabled로 알린다.
+    // 상태를 다 바꾼 뒤 완료 알림을 생긴 차례로 부른다(8.17.6절).
+    // 오류: deltaTime·worldDeltaTime이 음수·NaN·무한 InvalidArgument(아무것도 바꾸지 않는다), 완료
+    // 알림 안에서 부름·호스트가 다른 묶음을 도는 중(호스트 묶음) WrongContext. 실행 실패는 오류가
+    // 아니라 묶음 Disabled로 알린다.
     Result<void> Tick(const PlumeBatchTickArgs& args) noexcept;
 
     // 실행 실패로 묶음이 꺼졌는가(그 뒤 Tick은 아무것도 하지 않고 AddInstance는 WrongContext다.
@@ -99,7 +105,8 @@ public:
     usize PendingCount() const noexcept;
 
     // 인스턴스 데이터셋이다(현재 버퍼 행 = Running 차례 — 시험·디버거가 열 값을 읽는다). 참조는
-    // 묶음과 같이 산다. 버퍼 포인터는 다음 Tick·RemoveInstance에서 바뀔 수 있다.
+    // 묶음과 같이 산다. 버퍼 포인터는 다음 Tick·RemoveInstance에서 바뀔 수 있다. 묶음 Disabled 때
+    // 빈 버퍼를 잡지 못했으면(읽는 쪽이 버퍼를 다 쥠 — 경고) 현재 버퍼가 없다(nullptr).
     const ParticleSet& InstanceData() const noexcept;
 
     // 만들 때 받은 컴파일 결과다(settings.compiled — 묶음보다 오래 산다).
@@ -107,9 +114,19 @@ public:
 
 private:
     friend class PlumeSimulationHost;
+    friend class PlumeSystemInstance;
 
     Result<void> Initialize(const PlumeSystemSimSettings& settings) noexcept;
     Result<void> InitializeUsers(PlumeSystemInstance& instance) noexcept;
+    Result<void> BuildEmitters(PlumeSystemInstance& instance) noexcept;
+    Result<void> ActivateInstance(PlumeSystemInstance& instance, PlumeResetMode mode) noexcept;
+    void DeactivateInstance(PlumeSystemInstance& instance, bool immediate) noexcept;
+    void RequestInstanceState(PlumeSystemInstance& instance, PlumeExecutionState state) noexcept;
+    // Running 행 index를 지운다(마지막 행이 옮겨 온다). 오류: RemoveRowSwap 오류.
+    Result<void> RemoveRunningRow(usize index) noexcept;
+    // 묶음 목록에서 뺀다(None으로). 행 지우기가 실패하면 묶음 Disabled로 두고 거짓이다.
+    bool LeaveLists(PlumeSystemInstance& instance) noexcept;
+    void TickFrame(const PlumeBatchTickArgs& args) noexcept;
     void GatherFrame(PlumeSystemInstance& instance, const PlumeBatchTickArgs& args,
                      int32 runningBefore) noexcept;
     Result<void> FillParameters() noexcept;
@@ -123,7 +140,15 @@ private:
     void TickEmitters(const PlumeBatchTickArgs& args) noexcept;
     Result<void> CompleteInstances() noexcept;
     static bool InstanceFinished(const PlumeSystemInstance& instance) noexcept;
-    static void FinishInstance(PlumeSystemInstance& instance) noexcept;
+    // 인스턴스 위치를 바꾼다(8.17.2절 전이 표 — 표 밖 전이는 Fatal).
+    static void SetInstanceState(PlumeSystemInstance& instance,
+                                 PlumeSystemInstanceState state) noexcept;
+    // UE Complete(external)의 목록 밖 부분(8.17.6절): 상태·이미터 완료·알림 대기열에 넣기.
+    void FinishInstance(PlumeSystemInstance& instance, bool external) noexcept;
+    void CancelNotification(PlumeSystemInstance& instance) noexcept;
+    // 알림 대기열을 비운다(이미 비우는 중이면 아무것도 하지 않는다). 알림 중 지운 인스턴스를
+    // 없앤다.
+    void DispatchNotifications() noexcept;
     void Disable(StringView reason, ErrorCode error) noexcept;
 
     const PlumeCompiledSystemData* compiled_ = nullptr;
@@ -156,6 +181,12 @@ private:
     WorkerScheduler* scheduler_ = nullptr;
     // 호스트 난수 stream이다(호스트가 만든 묶음 — 호스트가 묶음보다 오래 산다).
     RandomStream* hostRandom_ = nullptr;
+    // 이 묶음을 가진 호스트다(호스트가 만든 묶음 — 호스트 Tick 중 다른 묶음의 Tick을 막는다).
+    const PlumeSimulationHost* host_ = nullptr;
+    PlumeSystemInstance* notifyHead_ = nullptr; // 알림 대기열(인스턴스를 잇는 이중 연결 목록)
+    PlumeSystemInstance* notifyTail_ = nullptr;
+    bool dispatching_ = false;
+    usize removedCount_ = 0; // 알림 중 지워 소멸을 미룬 인스턴스 수
 };
 
 } // namespace rocks

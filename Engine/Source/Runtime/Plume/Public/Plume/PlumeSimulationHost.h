@@ -27,7 +27,10 @@ namespace rocks {
 //   batch->RemoveInstance(instance);
 //
 // 오류: AddSystem은 PlumeSystemBatch::Create와 같다. RemoveSystem은 이 호스트 것이 아니면
-// NotFound. Tick은 dt가 음수·NaN·무한이면 InvalidArgument이고 아무것도 바꾸지 않는다.
+// NotFound. Tick은 dt가 음수·NaN·무한이면 InvalidArgument이고 아무것도 바꾸지 않는다. 완료
+// 처리기(PlumeCompletionHandler) 안에서 부른 Tick·RemoveSystem은 WrongContext이고 아무것도 바꾸지
+// 않는다(호스트 Tick 중이거나 묶음이 알림을 돌리는 중 — RemoveSystem은 그 묶음). 처리기 안의
+// AddSystem은 되고 새 묶음은 다음 Tick부터 돈다.
 // 수명: 호스트가 묶음을, 묶음이 인스턴스를, 인스턴스가 이미터를 소유한다. 반환 포인터는 지울
 // 때까지 유효하다. 설정의 compiled·estimate는 묶음보다 오래 살아야 한다. 묶음이 호스트 난수를
 // 가리키므로 호스트는 옮기거나 복사할 수 없다.
@@ -62,11 +65,15 @@ public:
     PlumeSystemBatch* System(usize index) const noexcept;
 
 private:
+    friend class PlumeSystemBatch;
+
     PlumeSimulationHostSettings settings_;
     RandomStream random_;
     Array<UniquePtr<PlumeSystemBatch>> batches_;
     float time_ = 0.0f;
     float realTime_ = 0.0f;
+    bool ticking_ = false;
+    const PlumeSystemBatch* tickingBatch_ = nullptr; // Tick이 지금 도는 묶음
 };
 
 } // namespace rocks
