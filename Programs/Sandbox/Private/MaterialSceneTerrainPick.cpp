@@ -319,6 +319,8 @@ render::TerrainRenderDesc TerrainPickSceneDesc(uint32 component, render::RenderH
                                   extent.x * TerrainPickQuad);
     desc.bounds.sphereRadius = desc.bounds.boxExtent.Length();
     desc.castShadow = false;
+    desc.forcedLod =
+        component == TerrainPickSceneCoarse ? desc.lastLodIndex : render::NoTerrainForcedLod;
     desc.editorFlags = TerrainPickSceneFlags(TerrainPickScenePlainStep, component);
     return desc;
 }

@@ -10,16 +10,17 @@
 #include <Renderer/RenderView.h>
 
 // 장면 TP(지형 picking과 선택 외곽선 — Docs/Design/Renderer 45.2.13절 TNR1e)다. 카메라(x 100)가
-// +X를 보고, 세워 놓은 굴곡 있는 지형 2×2 component가 x 500에서 화면을 거의 채운다. component 3은
-// 칸마다 구멍이 하나 있는 마스크 머티리얼(M_Masked — 지형 UV 0은 칸 좌표라 텍스처가 칸마다
-// 되풀이된다)이고 나머지는 엔진 기본 머티리얼이다. 뒤에는 화면을 다 덮는 벽(메시)이 있다.
+// +X를 보고, 세워 놓은 굴곡 있는 지형 2×2 component가 x 500에서 화면을 거의 채운다. component 1은
+// 마지막 LOD로 고정하고 나머지는 LOD 0이다. component 3은 칸마다 구멍이 하나 있는 마스크
+// 머티리얼(M_Masked — 지형 UV 0은 칸 좌표라 텍스처가 칸마다 되풀이된다)이고 나머지는 엔진 기본
+// 머티리얼이다. 뒤에는 화면을 다 덮는 벽(메시)이 있다.
 //
 // 프레임 셋이다: (1) 선택 없음 — 화면 깊이를 읽어 픽셀마다 무엇이 보이는지 구한다, (2) 네
 // component가 한 외곽선 묶음(소유 Actor를 고른 경우)이고 picking 요청을 싣는다, (3) component마다
 // 다른 묶음(직접 고른 경우). 선택은 terrainEditorFlagUpdates로만 바꾼다.
 //
 // 기준은 CPU로 다시 만든 지형이 아니라 화면 깊이다. hit proxy pass가 화면과 다른 LOD나 높이로
-// 그리면 어긋난다.
+// 그리면 어긋난다(LOD를 고정한 component가 LOD 차이를 드러낸다).
 namespace sandbox {
 
 inline constexpr rocks::uint32 TerrainPickSceneSteps = 3;
@@ -28,6 +29,8 @@ inline constexpr rocks::uint32 TerrainPickSceneActorStep = 1;
 inline constexpr rocks::uint32 TerrainPickSceneComponentStep = 2;
 
 inline constexpr rocks::uint32 TerrainPickSceneComponents = 4;
+// 마지막 LOD로 고정한 component다.
+inline constexpr rocks::uint32 TerrainPickSceneCoarse = 1;
 // 구멍이 있는 component다.
 inline constexpr rocks::uint32 TerrainPickSceneMasked = 3;
 // 픽셀에 보이는 것이 벽이라는 값이다(component 번호 다음).

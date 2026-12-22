@@ -85,9 +85,9 @@ inline constexpr uint64 EditorPickReadbackTag = 0x4B434950u; // "PICK"
 
 **모음 CS**(요청마다, hit proxy pass 뒤).
 
-- 행 → 인스턴스 id 버퍼: Ok 요청이 있는 프레임에만 장면의 GPU Scene 행마다 (장면 행, generation)을 올린다(`Renderer::EditorPickInstanceIds` → `EditorPickInstanceIds` R32Uint 둘씩, 행 high water까지 — 렌더 장면 행 index가 곧 인스턴스 id index다).
+- 행 → 인스턴스 id 버퍼: Ok 요청이 있는 프레임에만 장면의 GPU Scene 행마다 (장면 행, generation)을 올린다. 지형 행은 지형 행 번호에 `EditorPickTerrainMarker`(bit 31)를 더한다(45.2.13절 TNR1e) (`Renderer::EditorPickInstanceIds` → `EditorPickInstanceIds` R32Uint 둘씩, 행 high water까지 — 렌더 장면 행 index가 곧 인스턴스 id index다).
 - 결과 텍스처: RGBA8Unorm `RenderTarget | Storage`, 폭 256, 높이 `ceil((16 + 2 × 용량) / 256)`이다. uint32 하나 = texel 하나(byte 순 R·G·B·A = little endian)다. 렌더러가 export해 PostEditorPickReadbacks까지 들고 있는다.
-- 머리(texel 0–15): magic `0x4B434950`, 형식 1, 요청 번호 하위·상위, view index·generation, `kind | status << 8`, 원점 x·y, 크기 x·y, 항목 수, 깊이 유효, 장면 깊이(float bit), 0, 0.
+- 헤더(texel 0–15): magic `0x4B434950`, 형식 3(`EditorPickFormatVersion`), 요청 번호 하위·상위, view index·generation, `kind | status << 8`, 원점 x·y, 크기 x·y, 항목 수, 깊이 유효, 장면 깊이(float bit), 0, 0.
 - 항목(texel 16부터, 항목마다 둘 — index, generation): 빈 칸은 (0, 0)(generation 0 = null id).
 - CS는 `EditorPickCompute` 하나이고 단계가 permutation `EDITOR_PICK_STEP`(0–6 — Point, RectClear, RectMark, RectCount, RectScan, RectWrite, Reject)이다. 모두 1차원 64 스레드(감싼 dispatch — `ComputeDispatch.rsh`)다.
 - **점**(`Point`): 영역 픽셀마다 행 순서로 항목을 쓴다(항목 수 = 폭 × 높이, 최대 121). 클릭 픽셀에 인스턴스가 있으면 깊이 유효·장면 깊이 = 그 픽셀 hit proxy 깊이의 view 거리(cm — UE `ConvertFromDeviceZ`, 직교 포함)다. 영역에서 고르는 규칙은 Strata 몫이다(Strata 42.4절).

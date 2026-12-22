@@ -130,7 +130,8 @@ public:
     // 프리미티브 재시작·빼고 다시 넣기에도 이어진다: 인스턴스 추가 때 플래그에 넣고, 이미 보낸
     // 인스턴스는 다음 packet의 플래그 갱신으로 보낸다. 프리미티브가 아닌 컴포넌트(광원 등)는 표에만
     // 남고 그리기는 없다. None은 테이블에서 뺀다. 사라진 컴포넌트의 항목은 Prepare가 지운다. 연결이
-    // 없어도 테이블은 남는다(붙으면 쓴다). 테이블 할당 실패는 Error 한 번과 함께 그 표시를 잃는다.
+    // 없어도 테이블은 남는다(붙으면 쓴다). 테이블 할당 실패는 Error 한 번이고 전의 표시가
+    // 그대로 남는다.
     //
     // 사용 예(Strata 선택 변경):
     //   scene->SetEditorSelection(component, EditorSelectionMark::Selected);
@@ -327,11 +328,11 @@ private:
         bool selectionUpdateInFlight = false;
     };
 
-    // 편집 선택 표시 하나다. group은 외곽선 묶음(소유 Actor나 컴포넌트), outline은 그 번호다.
+    // 편집 선택 표시 하나다. group은 외곽선 묶음(소유 Actor나 컴포넌트)이다. 번호는
+    // editorOutlines_가 준다.
     struct EditorSelection {
         EditorSelectionMark mark = EditorSelectionMark::None;
         ObjectHandle group;
-        uint32 outline = 0;
     };
 
     // 광원이 잡는 텍스처 자리다: Primary = 지정 cube(sky·반사 capture — 30.3절 RS7b5a)·rect source

@@ -340,7 +340,7 @@ void RenderSceneSubsystem::SetEditorSelection(ObjectHandle component,
     }
 
     if (mark == EditorSelectionMark::None) {
-        editorOutlines_.Release(current.group);
+        editorOutlines_.RemoveUser(current.group);
         (void)editorSelections_.Erase(component);
         ++selectionSerial_;
         return;
@@ -356,16 +356,14 @@ void RenderSceneSubsystem::SetEditorSelection(ObjectHandle component,
         }
     }
 
-    auto outline = editorOutlines_.Acquire(next.group);
-    Result<void> stored = Result<void>::Success();
-    if (outline) {
-        next.outline = outline.Value();
+    // 번호는 여기서 정하지 않는다. 선택이 한꺼번에 바뀌는 도중에는 곧 빌 번호를
+    // 모른다(BuildChanges).
+    Result<void> stored = editorOutlines_.AddUser(next.group);
+    if (stored) {
         if (auto inserted = editorSelections_.InsertOrAssign(component, next); !inserted) {
-            editorOutlines_.Release(next.group);
+            editorOutlines_.RemoveUser(next.group);
             stored = Result<void>::Failure(inserted.Error());
         }
-    } else {
-        stored = Result<void>::Failure(outline.Error());
     }
 
     if (!stored) {
@@ -381,7 +379,7 @@ void RenderSceneSubsystem::SetEditorSelection(ObjectHandle component,
     }
 
     if (current.mark != EditorSelectionMark::None) {
-        editorOutlines_.Release(current.group);
+        editorOutlines_.RemoveUser(current.group);
     }
 
     ++selectionSerial_;
@@ -412,7 +410,7 @@ uint32 RenderSceneSubsystem::EditorSelectionFlagsOf(ObjectHandle component) cons
     return render::RenderInstanceEditorSelected |
            (found->mark == EditorSelectionMark::Subdued ? render::RenderInstanceEditorSubdued
                                                         : 0u) |
-           (found->outline << render::RenderInstanceEditorOutlineShift);
+           (editorOutlines_.OutlineOf(found->group) << render::RenderInstanceEditorOutlineShift);
 }
 
 Optional<ObjectHandle>
@@ -521,7 +519,8 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
                                                        const EditorSelection& selection) noexcept {
             const bool gone = !world.With<Component>(component, [](Component&) noexcept {});
             if (gone) {
-                editorOutlines_.Release(selection.group);
+                editorOutlines_.RemoveUser(selection.group);
+                ++selectionSerial_;
             }
 
             return gone;
@@ -720,6 +719,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     const bool selectionScan = selectionSerial_ != selectionSerialSent_;
     usize flagCapacity = 0;
     if (selectionScan) {
+        // 지형(BuildTerrainChanges)도 여기서 정한 외곽선 번호를 쓴다.
+        editorOutlines_.Assign();
         for (const Primitive& primitive : primitives_) {
             flagCapacity += primitive.state == PrimitiveState::Live && primitive.addSent ? 1u : 0u;
         }

@@ -391,7 +391,7 @@
 
 **선택 표시와 외곽선 묶음.** 지금 고유 id는 GPU Scene 행이라 인스턴스마다 다르다(49.7절 2). 지형에서는 component마다 줄이 생긴다. UE 규칙으로 고치고 메시에도 같이 적용한다.
 
-- 게임 쪽이 묶음마다 번호(0–27)를 정한다. `EditorSelectionOutlineIds`(WorldIntegration)가 묶음 handle을 번호로 바꾸고 쓰는 수를 센다. 새 묶음은 쓰는 수가 가장 적은 번호를 받는다. 번호 28개까지는 겹치지 않고, 그 뒤에는 UE처럼 겹친다.
+- 게임 쪽이 묶음마다 번호(0–27)를 정한다. `EditorSelectionOutlineIds`(WorldIntegration)가 묶음마다 사용자 수를 세고, 선택이 바뀐 packet을 만들 때 번호를 한꺼번에 정한다. 이미 가진 번호는 지키고, 새 묶음은 가장 적게 쓰는 번호를 받으며, 빈 번호가 남으면 겹친 묶음을 그리로 옮긴다. 선택이 하나씩 바뀌는 도중에 정하지 않는 이유는 곧 빌 번호를 몰라서다. 그러면 묶음이 28개 이하여도 겹친 채 남는다. 28개까지는 겹치지 않고, 그 뒤에는 UE처럼 겹친다.
 - 묶음은 `EditorSelectionMark`가 정한다. `Selected`·`Subdued`는 소유 Actor, 새 값 `SelectedComponent`(컴포넌트를 직접 고름 — UE `IsIndividuallySelected`)는 컴포넌트 자신이다. 레벨 편집기는 직접 고른 컴포넌트에 이 값을 준다.
 - 번호는 인스턴스 표시 비트로 간다: `RenderInstanceEditorOutlineShift`(9)부터 5 bit. GPU Scene 표시에는 bit 4–8로 싣는다. 새 갱신 통로가 필요 없다. 셰이더와 `EditorSelectionCode`는 행 대신 이 번호로 코드를 만든다(선택 = 번호 + 4, 하위 선택 = 32 + 번호).
 - 지형은 `TerrainRenderDesc::editorFlags`(같은 세 가지 비트)로 받고, 선택만 바뀌면 `SceneChangeList::terrainEditorFlagUpdates`로 보낸다. 값 교체(`terrainUpdates`)로 보내지 않는 이유는 행 revision이다. revision이 오르면 그림자 캐시가 버려져, 지형을 고를 때마다 그림자를 다시 그린다.

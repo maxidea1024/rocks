@@ -431,6 +431,7 @@ TEST(EditorPick_DecodeRejectsCorruptBlobs) {
     CHECK(corruptAt(render::EditorPickHeaderCount, render::EditorPickResultWidth));
     CHECK(corruptAt(render::EditorPickHeaderSizeX, 2u));
     CHECK(corruptAt(render::EditorPickHeaderVersion, 1u));
+    CHECK(corruptAt(render::EditorPickHeaderVersion, 2u));
     const usize entry = render::EditorPickHeaderTexels;
     const auto corruptEntry = [&](uint32 index) noexcept -> bool {
         Array<uint8> copy(allocator);

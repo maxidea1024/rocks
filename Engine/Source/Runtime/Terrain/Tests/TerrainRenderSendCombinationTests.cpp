@@ -30,6 +30,11 @@ public:
         return {};
     }
 
+    Result<void> SetPriority(AssetPrepareHandle, LoadPriority) noexcept override {
+        CHECK(false);
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
     void Release(AssetPrepareHandle) noexcept override {
         CHECK(false);
     }
