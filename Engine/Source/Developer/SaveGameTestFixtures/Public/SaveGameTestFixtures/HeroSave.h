@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/OrderedSet.h>
 #include <Core/Text/String.h>
@@ -22,7 +23,7 @@ public:
     }
 
     // OnLoaded를 부르지 않았음을 뜻한다.
-    static constexpr uint32 NotLoaded = 0xffffffffu;
+    static constexpr uint32 NotLoaded = NumericLimits<uint32>::Max();
 
     uint32 DataVersion() const noexcept override {
         return version;
