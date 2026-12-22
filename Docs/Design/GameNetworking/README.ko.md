@@ -1,6 +1,6 @@
 # 게임 네트워킹
 
-기준일: 2026-12-22 · 개정 4 · 상태: **설계(NW1 착수 전)**
+기준일: 2026-12-22 · 개정 5 · 상태: **설계(NW1 착수 전)**
 
 서버 권한 멀티플레이를 위한 전송·복제·RPC·예측·매치메이킹과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
 
@@ -16,8 +16,9 @@
 | [8. RPC](08-Rpc.ko.md) | 선언, 방향, 전달 종류, 순서, 검증·빈도 제한, Sparks 개정 |
 | [9. 예측](09-Prediction.ko.md) | tick 시계, 입력 stream, 보정·재실행, 실행 문맥, 화면 보간, lag compensation, 캐릭터 이동, 결정성 |
 | [10. 진단·통계](10-Diagnostics.ko.md) | 통계 체계와 카운터 표, Trace·로그, 콘솔, overlay, 조건 시뮬레이터, 패킷 캡처, 질의 도구, 예측 디버거, 운영 지표, 봇, Strata |
-| [11. 결정·단계](11-DecisionsStages.ko.md) | 결정 NWD1–NWD52, UE와 다른 점, 단계 NW1–NW19, 시험·완료 기준, 다른 문서 개정 요청, 확인 필요 항목 |
-| [12. 매치메이킹](12-Matchmaking.ko.md) | 매치메이킹 서버 `NetMatch`: 신원, 대기열 정의, 파티와 매치 요청, 매치 구성, 게임 서버 배정, 승인 토큰·ticket 발급, 보충, 평점, 세션 목록, 장애 복구, 규모, 진단, 게임 쪽 API, 시험 |
+| [11. 결정·단계](11-DecisionsStages.ko.md) | 결정 NWD1–NWD59, UE와 다른 점, 단계 NW1–NW19, 시험·완료 기준, 다른 문서 개정 요청, 확인 필요 항목 |
+| [12. 매치메이킹](12-Matchmaking.ko.md) | 매치메이킹 서버 `NetMatch`: 신원, 대기열 정의, 파티와 매치 요청, 매치 구성, 수락 확인, 게임 서버 배정과 플레이어 호스팅, 승인 토큰·ticket 발급, 보충과 재참가, 평점과 저장소, 세션 목록 |
+| [13. 매치메이킹 운영](13-MatchmakingOperations.ko.md) | 지역과 ping, 방어와 한도, 장애와 재시작, 실행 구조와 규모, 진단, 게임 쪽 API, UE 대조, 시험 |
 
 ## 용어
 
@@ -50,6 +51,7 @@
 | 조건 시뮬레이터 | packet simulation settings | 손실·지연·순서 뒤섞기 주입(10.9절) |
 | 매치 요청(`MatchRequest`) | 없음(플랫폼 서비스의 matchmaking ticket) | 대기열에 든 파티 하나(12.4절). ticket은 4장의 rendezvous·relay ticket만 가리킨다 |
 | host(`MatchHost`) | 없음 | 매치메이킹 서버에 등록한 게임 서버(12.7절) |
+| host 인증서·배정 증서 | 없음 | 게임 서버의 신원(fleet 키가 서명)과, 그 서버가 그 매치를 배정받았다는 `NetMatch`의 서명(12.7절) |
 | 승인 토큰 | 없음(`PreLogin` 옵션 문자열) | 게임 서버에 들어갈 자격을 증명하는 서명된 값(5.4·12.8절) |
 | 게임 규칙·상태 | GameMode·GameState·PlayerState | [엔진 런타임](../EngineRuntime/README.ko.md) 19·20장의 GameDirector·GameState·PlayerState |
 
@@ -80,3 +82,4 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 
 | 2 | 2026-12-22 | 설계 리뷰 반영. 프로토콜: ACK 번호 부호화, 복제 순번(변경 도장을 tick에서 분리), 객체 참조의 generation과 월드 번호, `LevelBlock` 순서 보장, 생성·파괴 멱등, 보이는 필드가 바뀔 때의 재전송, 확정 막힘 풀기, 운반 자리 통일(제어 흐름 하나), pause 중 RPC, 재접속 때 복제 상태 비우기. 보안: 주소 차단 제거, 송신 잠금, ticket의 peer 서명, punch 후보 제한, 참가 전 한도. 예측: 예측 정밀도, 조종 연결에 예측 상태 전체 전송, 시계 조절. 규모: 범위 안 객체 수 목표, 평가 상한, 송신 기록 pool, delta 이력 깊이. 그 밖에 이름 문법(snake_case), UE 인용 정정, 다른 문서 개정 요청 보강, 진단 항목 추가(결정 NWD38–NWD44) |
 | 3 | 2026-12-22 | Sparks 14.10절의 질문 Q1–Q11 반영(8.8절의 표). 빈도 제한을 `NetRateLimit`·`NetBurst` 둘로, RPC 문맥의 `caller`를 `Player`로(소유 플레이어 없는 자기 호출은 null)·`NetRpcTime`, RPC 객체 인자의 범위 검사, 초기 통지 순서(BeginPlay 앞, `OnReplicated`만)와 적용 종류, 보통 컨테이너 필드의 직렬화, schema 해시를 안정 ID로, 정적 토큰 표를 쿠킹 대상과 무관하게, 보정 뒤 묶음 통지, 예측 묶음의 입력 조각과 배치 번호 |
 | 4 | 2026-12-22 | 매치메이킹 서버 추가(사용자 지시): 12장, 모듈 `NetMatchClient`·`NetMatchService`와 프로그램 `NetMatch`, 4장 ticket과 5.4절 승인 토큰의 내장 발급자, 가벼운 연결 설정(3.4절), 결정 NWD45–NWD52, 단계 NW18·NW19, 확인 항목 Q4·Q5 |
+| 5 | 2026-12-22 | 설계 리뷰 반영과 엔진 런타임 44장 맞춤. 매치메이킹: 12장을 12·13장으로 나눔, host 인증서와 배정 증서, 결과의 원자적·멱등 반영과 확인 응답, host 상태(`Suspect`·`Lost`)와 배정 취소, 재접속 때 상태 다시 보내기와 메시지의 ID, 재개 토큰, HMAC 대기 증명·파티 증서(직전 부팅·한 번), 복구 유예, 신원 확인 전 한도, `NetMatch` 시각 기준 만료, 자리 예약(보충·재참가), matcher의 집합 상태·결핍 채우기·되돌림·끌림 한계·대기 상한·작업 단위 예산·조각 실행, 분할 순서, 가벼운 연결 설정의 내역, 세션 토큰과 `NetSessionProvider` 개정, 모듈 의존 정리, 플레이어 호스팅의 판별 ticket·가명 명단, 진단 보강, UE 대조 정정(EOS·Steam은 매치메이킹 미지원). 그 밖: 입력 조각을 자리 번호로(배치 번호 삭제), 클라이언트의 복제 클래스 instance는 권한 없음, 큰 갱신 레코드의 길과 보통 컨테이너 상한, 통지 순서 보완, 정적 토큰 표의 경로 해시, 빌드 ID 미검증·빈도 제한을 해시에서 뺌, `fromNetwork`와 `caller` 수명, 제어 흐름 메시지의 가림. 엔진 런타임 44장이 다르게 정한 여덟 가지(누적 배율의 자리, `Player`·`PlayerJoinInfo`, 월드 전환 이어받기, `WorldReady` 범위와 초기 집합, BeginPlay 한 frame 뒤, 이동 스텝 연결, `NetHost` 소유, 비활성 PlayerState). 결정 NWD53–NWD59 |

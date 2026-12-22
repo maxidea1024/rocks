@@ -11,7 +11,7 @@
 | `JoinRequest` | 클라 → 서버 | 프로토콜 번호, 빌드 ID, schema 묶음 해시, 콘텐츠 manifest 해시, 승인 토큰, 재접속 토큰(있으면), 플레이어 옵션(게임이 정한 key·value), 원하는 `rate`, 플랫폼 |
 | `JoinRejected` | 서버 → 클라 | 사유 코드(5.8절), 문구, 불일치 상세(개발 빌드) |
 | `JoinAccepted` | 서버 → 클라 | 연결의 플레이어 ID, tick rate, 지금 서버 tick, 송신 주기, 승인된 `rate`, 로드할 월드(레벨 패키지 ID·옵션)와 월드 번호, 정적 토큰 테이블 해시, 재접속 토큰, 재접속으로 이어 붙었는지(5.7절) |
-| `WorldReady` | 클라 → 서버 | 로드한 월드 ID, 로드한 스트리밍 셀 목록(7.4절) |
+| `WorldReady` | 클라 → 서버 | 로드한 월드 ID. 주 Level과 공간 밖 셀까지 로드한 뒤에 보낸다. 공간 셀은 스트리밍 소스인 PlayerController가 생긴 뒤에야 고를 수 있으므로 그 뒤의 `CellsChanged`로 보고한다(7.4절) |
 | `PlayerStart` | 서버 → 클라 | 이 연결의 PlayerController `NetObjectId`. 초기 동기화가 끝났다는 표시(6.13절) |
 | `TravelBegin` | 서버 → 클라 | 새 월드, 월드 번호(전환마다 1 오른다) |
 | `TravelReady` | 클라 → 서버 | 월드 번호 |
@@ -30,8 +30,8 @@
 
 서버는 `JoinRequest`를 아래 순서로 본다. 하나라도 실패하면 `JoinRejected`를 보내고 닫는다.
 
-1. **프로토콜 번호.** 정확히 같아야 한다. wire 형식(3–9장)이 바뀌면 올린다.
-2. **schema 묶음 해시.** 모든 복제 schema와 RPC 서명의 해시(6.2절)를 이름순으로 모아 BLAKE3로 묶은 값이다. 다르면 `SchemaMismatch`다. 개발 빌드는 클라이언트가 이어서 schema별 해시 목록을 보내고 서버가 다른 schema 이름을 돌려준다(어느 타입의 어느 필드가 다른지 양쪽 로그에 남는다). 배포 빌드는 이름을 보내지 않는다.
+1. **프로토콜 번호.** 정확히 같아야 한다. wire 형식(3–9장)이 바뀌면 올린다. **빌드 ID는 검증하지 않는다.** 로그와 캡처에 남길 뿐이다. 서버만 고친 빌드나 플랫폼별 빌드가 서로 붙을 수 있어야 하고, 붙어도 되는지는 아래 두 해시가 정한다.
+2. **schema 묶음 해시.** 모든 복제 schema와 RPC 서명의 해시(6.2절)를 안정 타입 ID 순으로 모아 BLAKE3로 묶은 값이다(타입 이름을 바꿔도 값이 같다). 다르면 `SchemaMismatch`다. 개발 빌드는 클라이언트가 이어서 schema별 해시 목록을 보내고 서버가 다른 schema 이름을 돌려준다(어느 타입의 어느 필드가 다른지 양쪽 로그에 남는다). 배포 빌드는 이름을 보내지 않는다.
 3. **콘텐츠 manifest 해시.** 쿠킹 manifest의 네트워크 관련 부분(레벨 패키지의 복제 객체 목록, 정적 토큰 테이블)의 해시다. 이 부분은 쿠킹 대상과 무관한 입력으로 만든다(6.9절). 다르면 `ContentMismatch`. 에디터·개발 빌드는 `net.dev.skip_content_check 1`로 건너뛸 수 있다(쿠킹하지 않은 콘텐츠로 시험할 때).
 4. **정원.** 접속 수가 정원(`net.session.max_players`)에 닿았으면 `ServerFull`이다. 외부 호출이 드는 다음 단계보다 먼저 본다.
 5. **승인 토큰.** `NetAuthProvider`가 검증한다(5.4절).
@@ -45,14 +45,14 @@
 
 | 시점 | 호출 | UE 대응 |
 | --- | --- | --- |
-| `JoinRequest` 검증 6단계 | `GameDirector::ApproveJoin(const NetJoinInfo&) → Result<void>` — 인원·비밀번호·차단 목록. 실패 문구가 `JoinRejected`에 실린다 | `PreLogin` |
-| `WorldReady` 받음 | `GameDirector::Login(NetPlayer&) → Result<ObjectHandle>` — PlayerController 생성. 기존 `Login(LocalPlayer&)`와 같은 흐름이고 플레이어 출처만 다르다 | `Login` |
+| `JoinRequest` 검증 6단계 | `GameDirector::ApproveJoin(const PlayerJoinInfo&) → Result<void>` — 인원·비밀번호·차단 목록. 실패 문구가 `JoinRejected`에 실린다 | `PreLogin` |
+| `WorldReady` 받음 | `GameDirector::Login(플레이어 handle) → Result<ObjectHandle>` — PlayerController 생성. 지금의 `Login`과 같은 함수이고 플레이어가 `NetPlayer`일 뿐이다 | `Login` |
 | 그 직후 | `PostLogin(PlayerController&)` → `HandleStartingNewPlayer` → `RestartPlayer` | `PostLogin` |
 | 연결 종료 | PlayerController 파괴 → `Logout(Controller&)`. 재접속 대기면 5.7절 | `Logout` |
 
-- `NetPlayer`는 연결 하나에 붙은 플레이어다(UE의 원격 `UPlayer`인 `UNetConnection` 역할). `LocalPlayer`와 공통 기반 `Player`를 갖는다. 서버 World에는 `LocalPlayer`가 없다.
+- `NetPlayer`는 연결에 붙은 플레이어다(UE의 원격 `UPlayer`인 `UNetConnection` 역할). `LocalPlayer`와 공통 기반 `Player`를 갖는다. 서버 World에는 `LocalPlayer`가 없다. `Player` 기반 클래스와 `PlayerJoinInfo`는 Gameplay 모듈에 있고 `NetPlayer`는 `NetGame`에서 `Player`를 파생한다(`NetGame`이 Gameplay에 의존하므로 GameDirector는 `NetGame`의 타입을 쓸 수 없다 — 엔진 런타임 44장). 재접속(5.7절)에서는 같은 `NetPlayer`가 새 연결로 옮겨 붙는다.
 - 클라이언트 쪽 흐름: `JoinAccepted` → 월드 로드(`OpenWorld`, GameDirector는 만들지 않는다 — 클라이언트 World에는 Director가 없다) → `WorldReady` → 복제로 GameState·PlayerController·PlayerState·Pawn을 받는다 → `PlayerStart`를 받으면 `LocalPlayer`와 PlayerController를 잇는다(`SetPlayer`).
-- **BeginPlay 시점.** 클라이언트 World의 BeginPlay는 GameState가 복제로 도착하고 그 `hasBegunPlay`가 참일 때 돈다(19장의 규칙 — 매치 시작 상태와는 별개다). 그 전에 도착한 복제 객체는 생성만 되고 BeginPlay를 기다린다.
+- **BeginPlay 시점.** 클라이언트 World의 BeginPlay는 GameState가 복제로 도착하고 그 `hasBegunPlay`가 참일 때 돈다(19장의 규칙 — 매치 시작 상태와는 별개다). `hasBegunPlay`는 World Tick 안에서 도착하는데 그 안에서는 `World::BeginPlay`를 시작할 수 없어 다음 `OnEngineTick`에서 시작한다(한 frame 뒤 — 엔진 런타임 44장). 그 전에 도착한 복제 객체는 생성만 되고 BeginPlay를 기다린다.
 - 복제되는 프레임워크 객체: GameState(모든 연결), PlayerState(모든 연결), PlayerController(소유 연결만 — 다른 클라이언트에는 없다), Pawn(범위 규칙대로). GameDirector는 복제하지 않는다.
 
 ## 5.4 승인 토큰
@@ -67,14 +67,14 @@ struct NetAuthResult { PlayerAccountId account; String displayName; uint32 flags
 
 - 검증은 비동기다. 결과가 `net.session.auth_timeout`(기본 5 s) 안에 오지 않으면 `AuthTimeout`으로 거절한다. 그동안 연결은 "승인 대기"이고 복제 범위에 들지 않는다.
 - 토큰은 audience(서버 키 ID 또는 세션 ID), 만료, 일회용 난수를 담아야 한다(보안 채널 4.3절). 형식은 provider 몫이다.
-- 내장 구현 셋: `NetAuthNone`(이름만 받는다 — 개발·LAN, 배포 빌드에서 쓰려면 프로젝트 설정으로 명시), `NetAuthSharedSecret`(서버 비밀번호 — 비공개 서버), `NetAuthMatch`(매치메이킹 서버가 서명한 승인 토큰을 공개키로 검증한다. 외부 호출이 없다 — 12.8절).
+- 내장 구현 셋: `NetAuthNone`(이름만 받는다 — 개발·LAN, 배포 빌드에서 쓰려면 프로젝트 설정으로 명시), `NetAuthSharedSecret`(서버 비밀번호 — 비공개 서버), `NetAuthMatch`(매치메이킹 서버가 서명한 승인 토큰을 공개키로 검증한다. 토큰 종류는 매치 명단에 묶인 것과 세션에 묶인 것 둘이다. 외부 호출이 없다 — 12.8절).
 - `flags`의 `Admin`·`Developer`는 치트 명령 전달(8.7절)과 서버 디버그 도형 전달(10.12절)의 허용 조건이다.
 
 ## 5.5 월드 전환
 
 1. 서버 게임 코드가 `NetHost::TravelTo(월드, 옵션)`을 부른다.
 2. 서버는 모든 연결에 `TravelBegin`(새 월드 번호)을 보내고 복제 범위를 비운다(객체 파괴 레코드를 보내지 않는다 — 클라이언트는 World를 통째로 버린다). 클라이언트는 `TravelBegin`을 받으면 아직 보내지 않은 RPC와 입력을 버린다. 그 사이에 엇갈린 `State`·`Input`·`Rpc` frame은 월드 번호가 달라 양쪽에서 건너뛴다(3.5절).
-3. 서버는 이어받을 상태를 모은다: PlayerState의 `CopyForTravel`(19장이 예고한 `CopyProperties` 대응), 게임이 등록한 이어받기 객체.
+3. 서버는 이어받을 상태를 모은다: PlayerState의 `SaveForTravel`이 `TravelRecord`를 만들고, 새 World의 PlayerState가 `RestoreFromTravel`로 받는다(`OpenWorld`는 옛 World를 파괴한 뒤 새 World를 만들어 두 PlayerState가 함께 살아 있지 않다. UE `CopyProperties` 대응). 게임이 등록한 이어받기 상태는 GameDirector의 같은 이름 함수가 맡는다(엔진 런타임 44장).
 4. 서버가 `OpenWorld`로 새 World를 연다. 연결과 `NetPlayer`는 유지된다. 복제 객체 등록부와 동적 토큰 표를 비운다. slot의 generation은 0으로 되돌리지 않고 이어 간다(6.1절).
 5. 클라이언트는 `TravelBegin`을 받으면 새 월드를 로드하고 `TravelReady`를 보낸다. 서버는 그 연결에 대해 5.3절의 Login부터 다시 한다(이어받은 PlayerState를 붙인다).
 
@@ -86,7 +86,7 @@ struct NetAuthResult { PlayerAccountId account; String displayName; uint32 flags
 ## 5.6 초기 동기화
 
 - 범위에 처음 드는 연결은 받을 것이 많다. 예산 안에서 우선순위대로 여러 tick에 걸쳐 보낸다(6.13절). 그동안 연결 상태는 "초기 동기화"다.
-- 서버는 `WorldReady`를 처리한 뒤 처음 계산한 범위를 그 연결의 **초기 집합**으로 찍어 둔다. 초기 집합의 객체가 모두 확정됐거나 그 사이에 범위를 벗어났을 때 `PlayerStart`를 보낸다. 그 뒤에 범위에 든 객체는 기다리지 않는다(객체가 계속 생기는 전투 중에 들어와도 조건이 끝난다). 클라이언트는 그때 로딩 화면을 내린다.
+- 서버는 그 연결의 첫 `CellsChanged`(PlayerController를 받은 클라이언트가 공간 셀을 로드하고 보내는 첫 보고 — 스트리밍이 없는 월드는 빈 보고)를 처리한 뒤 처음 계산한 범위를 그 연결의 **초기 집합**으로 찍어 둔다. `WorldReady` 시점에는 공간 셀의 레벨 배치 객체가 아직 범위에 없다. 초기 집합의 객체가 모두 확정됐거나 그 사이에 범위를 벗어났을 때 `PlayerStart`를 보낸다. 그 뒤에 범위에 든 객체는 기다리지 않는다(객체가 계속 생기는 전투 중에 들어와도 조건이 끝난다). 클라이언트는 그때 로딩 화면을 내린다.
 - 걸린 시간·byte·객체 수는 연결마다 기록한다(`net.session.initial_sync.*`).
 
 ## 5.7 재접속
@@ -95,7 +95,7 @@ struct NetAuthResult { PlayerAccountId account; String displayName; uint32 flags
 - 연결이 timeout·경로 실패로 끊기면(상대가 `Goodbye`를 보내지 않은 종료) 서버는 PlayerController를 파괴하지 않고 "연결 끊김" 상태로 `net.session.resume_window`(기본 30 s) 동안 둔다. GameDirector는 `OnPlayerDisconnected(Controller&)`를 받고 Pawn을 어떻게 둘지 정한다(기본: 그대로 두고 입력 없음).
 - 클라이언트는 자동으로 다시 붙는다: 새 Hello → `JoinRequest`(재접속 토큰 포함). 서버는 토큰이 맞으면 Login을 건너뛰고 기존 PlayerController를 새 연결에 잇는다(`OnPlayerReconnected`). 그 플레이어의 옛 연결이 아직 살아 있으면 `Superseded`로 닫고 진행한다. 복제 상태는 처음부터 다시 보낸다(연결별 확정 상태는 이어받지 않는다).
 - 이어 붙었다는 표시가 든 `JoinAccepted`를 받은 클라이언트는 **복제 상태를 버린다**: 동적 복제 객체를 모두 파괴하고, 레벨 배치 객체의 묶음을 풀고, index 표·저장소·미해결 참조·예측 이력·객체 흐름 순번을 비운 뒤 `WorldReady`부터 다시 한다. 월드는 다시 로드하지 않는다. 끊긴 동안 서버의 slot이 다시 쓰였을 수 있으므로 옛 index 표를 이어 쓰지 않는다.
-- 창이 지나면 `Logout`이 돌고 PlayerState는 비활성 목록으로 간다(19장의 비활성 PlayerState). 같은 계정이 새로 들어오면 GameDirector가 비활성 PlayerState를 찾아 붙일 수 있다.
+- 창이 지나면 `Logout`이 돌고 PlayerState는 비활성 목록으로 간다(새로 만들지 않고 원래 객체를 목록으로 옮긴다 — 기본 300 s·16개, 엔진 런타임 44장). 같은 계정이 새로 들어오면 GameDirector가 비활성 PlayerState를 찾아 붙일 수 있다.
 - 클라이언트의 재시도: 1 s 간격으로 창이 끝날 때까지. 게임 UI는 `NetHost`의 상태 이벤트(`Reconnecting`·`Reconnected`·`Lost`)를 받는다.
 
 ## 5.8 종료 사유
@@ -106,7 +106,7 @@ struct NetAuthResult { PlayerAccountId account; String displayName; uint32 flags
 | --- | --- | --- |
 | 1 | `Quit` | 정상 종료 |
 | 2 | `Timeout` | 수신 없음 |
-| 3 | `ProtocolMismatch` | 프로토콜 번호·빌드 불일치 |
+| 3 | `ProtocolMismatch` | 프로토콜 번호 불일치 |
 | 4 | `SchemaMismatch` | schema 묶음 해시 불일치 |
 | 5 | `ContentMismatch` | 콘텐츠 manifest 불일치 |
 | 6 | `AuthFailed`·7 `AuthTimeout` | 승인 실패·시간 초과 |
@@ -126,21 +126,22 @@ struct NetAuthResult { PlayerAccountId account; String displayName; uint32 flags
 ## 5.9 세션 찾기와 서버 정보
 
 ```cpp
-class NetSessionProvider {   // 세션 광고·조회. 온라인 서비스 adapter가 구현한다
+class NetSessionProvider {   // 세션 광고·조회·참가. 온라인 서비스 adapter가 구현한다
 public:
-    virtual void Advertise(const NetSessionInfo& info) noexcept = 0;        // 호스트·서버가 주기적으로
+    virtual void Advertise(const NetSessionInfo& info, NetSessionSink& sink) noexcept = 0;   // 호스트·서버가 주기적으로. 첫 답에 세션 ID와 (있으면) ticket
+    virtual void Unadvertise(NetSessionId id) noexcept = 0;                                  // 닫을 때 바로 내린다
     virtual void Find(const NetSessionQuery& query, NetSessionSink& sink) noexcept = 0;
-    virtual void Resolve(NetSessionId id, NetSessionSink& sink) noexcept = 0;   // 주소·서버 공개키·ticket
+    virtual void Join(const NetSessionJoin& join, NetSessionJoinSink& sink) noexcept = 0;    // 세션 ID 또는 참가 코드 → 세션 정보(주소·서버 공개키·ticket)와 승인 토큰
 };
 ```
 
-- `NetSessionInfo`: 세션 ID, 이름, 월드, 인원·정원, 빌드 ID, 서버 공개키와 그 신뢰 수준(`keyTrust` — `Verified`·`Unverified`), 주소(있으면), rendezvous·relay 주소와 ticket(있으면), 게임 정의 속성.
+- `NetSessionInfo`: 세션 ID, 이름, 월드, 인원·정원, 빌드 묶음(12.3절 — 찾기는 묶음이 같은 세션만 보여 준다)과 빌드 ID(표시용), 서버 공개키와 그 신뢰 수준(`keyTrust` — `Verified`·`Unverified`), 주소(있으면), rendezvous·relay 주소와 ticket(있으면), 게임 정의 속성.
 - 내장 구현:
   - **직접 주소.** `net.open <주소>[:port]` 콘솔 명령과 `--connect=` 명령줄. 개발용(3.3절의 키 신뢰 주의).
   - **LAN 찾기.** 정해진 port로 broadcast·IPv6 multicast 질의(종류 32)를 보내고 응답(종류 33)을 모은다. 응답에 세션 정보와 서버 공개키가 실린다. 이 키는 인증되지 않은 키다(같은 LAN의 누구나 응답을 꾸밀 수 있다). `keyTrust`가 `Unverified`로 표시되고, 배포 빌드에서 이런 세션에 붙으려면 프로젝트 설정 `net.lan.allow_unverified_key`가 필요하다.
 - **서버 상태 질의**(종류 32·33): 인증 없이 서버 이름·월드·인원·빌드 ID·tick rate를 답한다. 운영 감시와 서버 목록용이다. 증폭 방지를 위해 질의는 응답보다 크게 padding하고, 주소 prefix별 token bucket을 건다. `net.server.status_query 0`으로 끈다.
   - **매치메이킹 서버.** `NetSessionMatch`가 `NetMatch`의 세션 목록과 참가 코드를 쓴다(12.11절).
-- 매치메이킹은 12장이다. 그 결과물도 `NetSessionInfo` 하나와 승인 토큰이다. 친구 목록과 초대 알림은 범위 밖이다.
+- 매치메이킹은 12·13장이다. 그 결과물도 `NetSessionInfo` 하나와 승인 토큰이다. 친구 목록과 초대 알림은 범위 밖이다.
 
 ## 5.10 기록 연결
 

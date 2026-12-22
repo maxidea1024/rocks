@@ -11,10 +11,10 @@
 | `NetBase` | `NetAddress`, bit 단위 reader·writer, tick 타입, 통계 등록부 `NetStats`(10.2절), 캡처 레코드 타입 | Base, Core, TraceCapture |
 | `NetSocket` | UDP 소켓 backend(Win64·Posix·메모리), 일괄 송수신, 조건 시뮬레이터 | NetBase, PlatformBase |
 | `NetTransport` | 연결, 패킷 번호·ACK, frame, 신뢰 메시지, 조각, 대역 예산, 경로, rendezvous·relay 프로토콜, 캡처 ring | NetSocket, Crypto, Task, Config |
-| `NetMatchClient` | 매치메이킹 메시지, `MatchClient`, `MatchHostAgent`, 승인 토큰 검증(12장). `NetGame`이 세션·승인 provider 구현에 쓴다 | NetTransport, Crypto |
+| `NetMatchClient` | 매치메이킹 메시지, 연결을 구동하는 `MatchClient`·`MatchHostAgent`, 승인 토큰 검증 함수(12장). 엔진 타입을 모른다 | NetTransport, Crypto |
 | `NetReplication` | 복제 객체 등록부, schema, 상태 저장소, 변경 통지, 필터, 우선순위, delta, RPC 전달 | NetTransport, ObjectRuntime, MetaSchema, SpatialIndex |
 | `NetPrediction` | tick 시계, 입력 stream, 예측 상태 이력, 보정·재실행, 보간 버퍼, 되감기 이력 | NetReplication, DeterministicMath |
-| `NetGame` | `NetHost`, 세션 흐름, GameInstance·GameDirector·Controller 연결, 관심 시점, 월드 스트리밍 연동, 캐릭터 이동 연동 | NetPrediction, Engine, Gameplay, LevelAssets |
+| `NetGame` | `NetHost`, 세션 흐름, GameInstance·GameDirector·Controller 연결, 관심 시점, 월드 스트리밍 연동, 캐릭터 이동 연동, 매치메이킹 연결(`NetAuthMatch`·`NetSessionMatch`·GameInstance hook — 13.6절) | NetPrediction, NetMatchClient, Engine, Gameplay, LevelAssets |
 | `NetDiagnostics` | 콘솔 명령, overlay 데이터, 질의 도구, 캡처 파일, 지표 내보내기, 예측 디버거 데이터 | NetGame |
 | `ScriptNet` | Sparks `@net`·`@rpc` 실행부 | NetGame, ScriptRuntime |
 
@@ -23,8 +23,8 @@
 | 모듈 | 내용 |
 | --- | --- |
 | `NetTestFixtures` | `NetTestBed`(프로세스 안 서버 + 클라이언트 N, 메모리 소켓, tick 수동 진행 — 11.4절) |
-| `NetCommandlets` | `net-report`(캡처 분석, 10.10절), `match-sim`(대기열 정의 모의 실행, 12.16절) |
-| `NetMatchService` | 매치메이킹 서버 로직(12장). `NetTransport`까지만 의존한다. 시험·Tryout·봇이 프로세스 안에 띄울 수 있다 |
+| `NetCommandlets` | `net-report`(캡처 분석, 10.10절), `match-sim`(대기열 정의 모의 실행, 13.5절), `match-cert`(host 인증서 발급, 12.7절) |
+| `NetMatchService` | 매치메이킹 서버 로직(12·13장). `NetMatchClient`(메시지)까지만 의존한다. 시험·Tryout·봇이 프로세스 안에 띄울 수 있다 |
 
 `Programs/`:
 
@@ -58,6 +58,7 @@ GameInstance
 ```
 
 - `NetHost`는 게임 World 하나에 붙는다. 전역 singleton을 쓰지 않으므로 한 프로세스에 `NetHost`를 여럿 둘 수 있다(프로세스 안 서버 + 클라이언트, `NetBot`, 시험). 한 서버 프로세스가 매치 여러 개를 돌리는 운영은 구조상 막지 않지만 첫 구현의 시험 대상은 프로세스당 매치 하나다(NWD2).
+- `NetHost`는 `NetGame`의 GameInstance Subsystem이 소유하고 World 열기·닫기 hook으로 World에 붙는다(엔진 런타임 44장). 붙은 World가 없는 동안(접속 승인 전, `OpenWorld` 실패 뒤)에는 GameInstance tick(`OnInstanceTick`)에서 송수신을 돌린다.
 - 게임 코드가 직접 쓰는 것은 `NetHost`(접속·종료), 복제 지정자와 setter(6장), RPC 선언(8장), `NetStep` hook(9장), 진단 명령(10장)이다.
 
 ## 2.3 타깃별 구성
@@ -102,7 +103,7 @@ GameInstance
 - **전용 서버의 frame은 tick 하나다.** 전용 서버 루프는 tick 간격으로 frame을 돌리고 frame마다 고정 스텝을 한 번 실행한다. 늦으면 쉬지 않고 다음 frame을 돌려 따라잡되 한 번에 `maxSubsteps`(서버 기본 4)까지만 따라잡고 나머지 시간은 버린다(`net.tick.dropped`). 그래서 프레임당 한 번 반영되는 물리 결과(물리 3.5절)도 전용 서버에서는 tick마다 반영된다.
 - 프로세스 안 서버 World(2.7절)는 호스트 프로세스의 frame 안에서 자기 누적으로 0–N 스텝을 돈다(클라이언트와 같은 규칙). 스텝이 0번인 frame에도 `NetReceive`·`NetSend`는 돈다. 이 World에서는 물리 결과를 고정 스텝마다 반영해야 되감기 이력(9.10절)이 스텝마다 맞는다. 물리 단계에 요청한다(11.5절).
 - 클라이언트는 화면 frame과 tick이 다르다. 한 frame에 0–N 스텝이 돌고 상한은 `maxSubsteps`(클라이언트 기본 4)다. 넘친 누적은 버리고 tick 시계가 다시 맞춘다(9.1절).
-- 클라이언트의 tick 길이 조절은 스텝 길이(dt)를 바꾸지 않고 **누적 속도**를 바꾼다. `TimeStepPolicy`에 누적 배율(`fixedAccumulationScale`, 기본 1, 범위 0.9–1.1)을 더한다(11.5절). 시뮬레이션 dt는 늘 `1 / rate`다.
+- 클라이언트의 tick 길이 조절은 스텝 길이(dt)를 바꾸지 않고 **누적 속도**를 바꾼다. `GameClock`의 누적 배율(`SetFixedAccumulationScale`, 기본 1, 범위 0.9–1.1)을 쓴다(엔진 런타임 44장). `PlayerStart` 전에 tick을 돌리지 않는 것은 `SetFixedAccumulationHeld`, 서버 pause는 `SetPaused`다. 시뮬레이션 dt는 늘 `1 / rate`다.
 - 송신 주기는 tick과 따로 둔다. 서버 `net.send.rate`(기본 = tick rate)는 tick rate의 약수여야 하고, 클라이언트 입력 송신은 `net.input.send_interval`(기본 1 tick)이다.
 
 ## 2.6 tick 순서

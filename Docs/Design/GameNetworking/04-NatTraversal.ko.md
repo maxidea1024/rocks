@@ -46,9 +46,10 @@ public:
 ```
 
 - **세션 backend**: 플레이어를 인증하고 세션마다 ticket을 발급한다. 내장 구현은 매치메이킹 서버 `NetMatch`다(12.8절). 플랫폼 서비스를 쓰는 게임은 5.9절의 provider가 이 역할을 한다.
-- **ticket**: `세션 ID(16) ‖ peer 번호(2) ‖ 역할(호스트·참가자) ‖ 만료 시각 ‖ 허용 byte/s ‖ 호스트의 서버 공개키 ID ‖ peer 공개키(Ed25519, 32) ‖ Ed25519 서명`. rendezvous와 relay는 backend의 공개키만 갖고 서명을 검증한다. 상태 조회나 backend 통신이 없다.
+- **ticket**: `backend 키 ID(4) ‖ 세션 ID(16) ‖ peer 번호(2) ‖ 역할(호스트·참가자·판별) ‖ 만료 시각 ‖ 허용 byte/s ‖ 호스트의 서버 공개키 ID ‖ peer 공개키(Ed25519, 32) ‖ Ed25519 서명`. rendezvous와 relay는 backend의 공개키만 갖고 서명을 검증한다. 상태 조회나 backend 통신이 없다.
 - **ticket만 가져서는 아무것도 묶지 못한다.** peer는 ticket을 요청할 때 임시 서명 키의 공개키를 backend에 내고, rendezvous·relay에 묶을 때 그 키로 서버가 준 쿠키에 서명한다(4.3·4.5절). ticket은 평문으로 오가서 경로 위에서 본 사람이 그대로 재생할 수 있는데, 서명이 없으면 남의 등록이나 slot을 가로채지 못한다.
-- ticket의 만료는 묶을 때만 본다. 묶인 등록과 slot은 유휴 시한과 최대 수명(`--max-session-seconds`, 기본 12 h)으로 끝난다. 발급한 ticket의 즉시 폐기는 범위 밖이다(backend가 만료를 짧게 준다).
+- **판별 역할**의 ticket은 `RvBind`·`RvProbe`만 통한다. `RvKeep`·`RvConnect`·`RelayBind`는 거절된다. 호스트를 정하기 전에 구성원의 NAT 종류를 보는 데 쓴다(12.7절 플레이어 호스팅).
+- ticket의 만료는 묶을 때만 보고, rendezvous·relay 기기의 벽시계로 판정한다(`--clock-skew`, 기본 30 s — backend와 시각이 맞는 서버 기기를 전제한다). 묶인 등록과 slot은 유휴 시한과 최대 수명(`--max-session-seconds`, 기본 12 h)으로 끝난다. 발급한 ticket의 즉시 폐기는 범위 밖이다(backend가 만료를 짧게 준다).
 - **rendezvous**와 **relay**는 `NetRelay` 프로그램의 두 기능이다. 같은 프로세스로 띄우거나 따로 띄운다. 둘 다 게임 내용을 볼 수 없다(종단 간 암호화는 호스트와 참가자 사이에 걸린다).
 - 개발·LAN용: `NetRelay --dev-key <공유 키>`는 서명 대신 공유 키 HMAC ticket을 받는다. 게임 쪽은 `net.nat.dev_key`로 같은 키를 써서 ticket을 스스로 만든다. 배포 빌드에서는 꺼져 있다.
 
@@ -78,7 +79,7 @@ rendezvous는 공인 주소 둘(주소 둘 또는 port 둘)을 연다. datagram 
 - 증폭 방지: `RvBind`는 응답보다 크다(1,200 byte 고정). 나머지 요청은 쿠키가 맞아야 처리한다. 주소 prefix별 token bucket을 둔다.
 - 쿠키는 `HMAC(rv 비밀, 주소 ‖ 시간 창 ‖ 세션 ID ‖ peer 번호)` 앞 16 byte다. rv는 등록 테이블(세션 → 호스트 주소·NAT 종류, 참가자 → 주소) 말고 상태를 두지 않는다.
 - rv → peer 메시지(`RvPeer`·`RvRelay`·`RvError`)는 `HMAC(그 peer의 쿠키, 메시지)` 앞 8 byte를 싣는다(표의 응답 인증). peer는 맞지 않으면 버린다. 경로 밖에서 꾸민 메시지로 peer를 임의 주소나 가짜 relay로 보내지 못한다.
-- rv 여러 대: 세션 ID 해시로 고르는 것은 backend가 ticket에 rv 주소를 실어 정한다(`NetMatch`는 지역 설정의 rv 목록에서 고른다 — 12.12절). 프로토콜은 한 세션의 양쪽이 같은 rv에 닿는다고만 가정한다.
+- rv 여러 대: 어느 rv를 쓸지는 backend가 정해 ticket과 함께 세션 정보에 싣는다(`NetMatch`는 지역 설정의 rv 목록에서 세션 ID 해시로 고른다 — 13.1절). 프로토콜은 한 세션의 양쪽이 같은 rv에 닿는다고만 가정한다.
 
 ## 4.4 홀펀칭
 
@@ -114,9 +115,10 @@ relay는 한 relay 세션의 호스트와 참가자들 사이에서 datagram을 
 
 `NetRelay` 프로그램:
 
-- 인자: `--bind <주소>`(둘 이상), `--mode rendezvous|relay|both`, `--backend-key <공개키 파일>`, `--dev-key <키>`, `--max-sessions`, `--max-rate`, `--idle-timeout`, `--metrics <statsd 주소>`, `--log-level`.
+- 인자: `--bind <주소>`(둘 이상), `--mode rendezvous|relay|both`, `--backend-key <공개키 파일>`(둘까지 — 키 교체, 12.8절), `--clock-skew`, `--dev-key <키>`, `--max-sessions`, `--max-rate`, `--idle-timeout`, `--metrics <statsd 주소>`, `--log-level`.
 - 구조: 수신 lane N개(Linux `SO_REUSEPORT`, Windows는 lane 하나 + worker 분배)가 일괄 수신 → 테이블 조회 → 일괄 송신을 한다. 게임 서버의 수신 lane 코드(`NetSocket` 일괄 호출)를 그대로 쓴다. 테이블은 lane별 shard다.
 - 통계(10.14절과 같은 내보내기): 세션 수, slot 수, 전달 패킷·byte, 거부 사유별 수, ticket·서명 검증 실패, slot별 한도 초과와 버림, lane별 처리 시간.
+- 서버 상태 질의(종류 32·33, 5.9절)에 답한다. 이름과 인원이 없는 빈 응답이고 padding과 token bucket 규칙은 같다. 클라이언트가 지역 ping을 재는 대상이다(13.1절).
 - relay는 상태가 작아 여러 대를 지역별로 둔다. 어느 relay를 쓸지는 rv가 `RvRelay`로 후보 목록을 주고 peer가 고른다(4.6절).
 
 ## 4.6 경로 선택과 전환
