@@ -740,6 +740,8 @@ inline constexpr char BloomInputName[] = "BloomInput";
 inline constexpr char BloomFilterName[] = "BloomFilter";
 inline constexpr char BloomAdditiveName[] = "BloomAdditive";
 inline constexpr char PostBloomName[] = "Bloom";
+// convolution bloom이 장면 색에 곱할 배율(1×1 — 51.8.11절 PP5c)이다.
+inline constexpr char PostBloomApplyName[] = "BloomApply";
 // FXAA PS(29.8절 RS6c — PostFxaaConstants, 읽기 LdrColor)·spatial upscale PS(PostUpscaleConstants,
 // 읽기 LdrColor). VS는 FullscreenTriangleVertex다.
 ROCKS_SHADER_TYPE_NAME(PostFxaaPixelType, "PostFxaaPixel");

@@ -1355,6 +1355,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // convolution bloom(51.8.11절 PP5c)이다. 없으면 켠 view에서 Error 한 번이다.
+    ConvolutionBloomShaders convolutionBloom;
+    if (auto opened = OpenConvolutionBloom(*allocator_, shaders, convolutionBloom);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     LensDistortionShaders lensDistortion;
     if (auto opened = OpenLensDistortion(*allocator_, shaders, slots, lensDistortion);
         !opened && opened.Error() != ErrorCode::NotFound) {
@@ -1483,6 +1490,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     motionBlurMissingReported_ = false;
     lens_ = Move(lens);
     lensMissingReported_ = false;
+    convolutionBloom_ = Move(convolutionBloom);
+    convolutionBloomMissingReported_ = false;
     lensDistortion_ = Move(lensDistortion);
     lensDistortionMissingReported_ = false;
     sparseVolumeTextureShadersMissingReported_ = false;
@@ -2012,6 +2021,20 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestReprojectionColor.Clear();
     scene.previousReprojectionColor.Clear();
+    for (const BloomKernelEntry& entry : scene.bloomKernels) {
+        const RenderHandle handles[BloomKernelTextureCount] = {entry.spectrum, entry.centerEnergy,
+                                                               entry.scatterEnergy};
+        for (const RenderHandle handle : handles) {
+            if (auto pushed = retired.TryPushBack(handle); !pushed) {
+                Log::Error(LogRenderer,
+                           "Bloom kernel handle {Index} could not be handed back for retire: "
+                           "{Error}",
+                           handle.slot.index, ErrorCodeName(pushed.Error()));
+            }
+        }
+    }
+
+    scene.bloomKernels.Clear();
     for (const SubsurfaceHistoryEntry& entry : scene.latestSubsurfaceHistory) {
         if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
             Log::Error(LogRenderer,
@@ -2743,6 +2766,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     depthOfField_ = DepthOfFieldShaders{};
     motionBlur_ = MotionBlurShaders{};
     lens_ = PostLensShaders{};
+    convolutionBloom_ = ConvolutionBloomShaders{};
     lensDistortion_ = LensDistortionShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
@@ -5446,6 +5470,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             buffers.latestTemporal.Size() + buffers.latestGtaoHistory.Size() +
             buffers.latestSsrHistory.Size() + buffers.latestSubsurfaceHistory.Size() +
             2 * buffers.latestDepthOfFieldHistory.Size() + buffers.latestReprojectionColor.Size() +
+            BloomKernelTextureCount * buffers.bloomKernels.Size() +
             2 * buffers.latestVolumetricFog.Size() + buffers.latestLightShaft.Size() +
             3 * buffers.latestVolumetricCloud.Size() +
             2 * buffers.latestVolumetricCloudShadow.Size() +
@@ -5670,6 +5695,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     buffers.latestReprojectionColor.Clear();
+    BeginBloomKernelFrame(handles, buffers, retired);
     // 직전 Burley 품질 history(32.9.5절 RS9b4b2): 이번 프레임에도 있고 handle이 Ready인 view만.
     // UE처럼 historyReset에도 남긴다(OffScreen 판정이 막는다). extent는 import 때 본다.
     buffers.previousSubsurfaceHistory.Clear();
@@ -13919,6 +13945,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return prepared;
             }
 
+            // convolution bloom 입력(51.8.11절 PP5c)도 같다.
+            PostConvolutionBloomInputs bloomInputs;
+            BloomKernelKey bloomKey;
+            if (auto prepared = PrepareBloom(device, handles, graph, importedTextures, buffers,
+                                             view, bloomInputs, bloomKey, post);
+                !prepared) {
+                return prepared;
+            }
+
             // 톤 매핑 LUT 입력(51.8절 PP5a)도 같다.
             PostColorInputs colorInputs;
             if (auto prepared =
@@ -14148,6 +14183,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             if (auto kept =
                     KeepReprojectionColor(graph, buffers, retired, view.view.id, chain.Value());
+                !kept) {
+                return kept;
+            }
+
+            if (auto kept = KeepBloomKernel(graph, buffers, retired, view, bloomInputs, bloomKey,
+                                            chain.Value());
                 !kept) {
                 return kept;
             }

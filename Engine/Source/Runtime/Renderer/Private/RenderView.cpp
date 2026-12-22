@@ -7,6 +7,7 @@
 #include <Platform/PlatformMath.h>
 #include <Renderer/PostDepthOfField.h>
 #include <Renderer/PostColor.h>
+#include <Renderer/PostConvolutionBloom.h>
 #include <Renderer/PostLens.h>
 #include <Renderer/PostMotionBlur.h>
 #include <Renderer/TemporalAA.h>
@@ -202,6 +203,11 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return reason;
     }
 
+    if (const char* reason = ValidateBloomSettings(desc.bloomSettings, desc.post.bloomMethod,
+                                                   desc.post.convolutionBloom)) {
+        return reason;
+    }
+
     if (const char* reason =
             ValidateColorSettings(desc.colorSettings, desc.fade, desc.post.color)) {
         return reason;
@@ -353,6 +359,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.post.motionBlur = ResolveMotionBlurSettings(desc.motionBlurSettings, desc.post.motionBlur);
     view.lensDistortion = desc.lensDistortion;
     view.lensSettings = desc.lensSettings;
+    view.bloomSettings = desc.bloomSettings;
     ResolveLensSettings(desc, view.postProcessing, view.post);
     view.colorSettings = desc.colorSettings;
     view.fade = desc.fade;

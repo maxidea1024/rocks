@@ -12,6 +12,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/PostBloom.h>
+#include <Renderer/PostConvolutionBloomGpu.h>
 #include <Renderer/PostCanvasText.h>
 #include <Renderer/PostColorGpu.h>
 #include <Renderer/PostExposure.h>
@@ -191,6 +192,7 @@ struct PostChainShaders {
     uint32 tonemapExposureSlot = 0;
     uint32 tonemapLutSlot = 0;
     uint32 tonemapBloomSlot = 0;
+    uint32 tonemapBloomApplySlot = 0;
     uint32 bloomInputSlot = 0;
     uint32 bloomExposureSlot = 0;
     uint32 bloomFilterSlot = 0;
@@ -374,6 +376,8 @@ struct PostChainInputs {
     // 렌즈·필름 텍스처와 셰이더(51.7절 PP4)다. null이면 텍스처나 셰이더가 필요한 효과(먼지 mask·
     // vignette 텍스처·film grain·lens flare)를 하지 않는다. 나머지는 settings->lens만으로 한다.
     const PostLensInputs* lens = nullptr;
+    // convolution bloom(51.8.11절 PP5c)이다. settings가 Convolution인데 null이면 Standard로 그린다.
+    const PostConvolutionBloomInputs* convolutionBloom = nullptr;
     // 톤 매핑 LUT 입력(51.8절 PP5a)이다. null이면 기본 view 설정이고 LUT 텍스처가 없다.
     const PostColorInputs* color = nullptr;
     // AfterMotionBlur 합성이 장면 색 alpha를 그대로 두는가다(46.8절 HO5 — primitive alpha holdout
@@ -478,6 +482,10 @@ struct PostChainOutputs {
     // lens flare를 더한 것이다(51.7.4절 PP4b — bloom이 없어도 있다).
     GraphTexture bloom;
     IntVec2 bloomSize;
+    // convolution bloom의 배율 텍스처(ConvolutionBloomResult::apply)와 이 프레임에 쓴 커널이다. 그
+    // 방식이 아니면 null이다. 호출자가 커널을 export해 다음 프레임에 prepared로 줄 수 있다.
+    GraphTexture bloomApply;
+    BloomKernelTextures bloomKernel;
     // lens flare가 bloom을 받기 전의 bloom과 보케를 그린 그림이다. lens flare가 없으면 null이다.
     GraphTexture bloomBeforeLensFlare;
     GraphTexture lensFlareBlur;

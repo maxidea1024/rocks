@@ -8,6 +8,7 @@
 #include <Core/Math/Vector3.h>
 #include <RenderData/PostSettings.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/ViewBloomSettings.h>
 #include <RenderData/ViewColorSettings.h>
 #include <RenderData/ViewDepthOfFieldSettings.h>
 #include <RenderData/ViewLensSettings.h>
@@ -279,6 +280,9 @@ struct ViewDesc {
     bool lensDistortion = true;
     // 렌즈·필름 품질과 왜곡(CVar 값 — 호스트가 render::FillViewLensSettings로 채운다)이다.
     ViewLensSettings lensSettings;
+    // convolution bloom 품질(CVar 값 — 호스트가 render::FillViewBloomSettings로 채운다, Renderer
+    // 51.8.11절 PP5c)이다.
+    ViewBloomSettings bloomSettings;
     // 색 보정(UE show flag ColorGrading — Renderer 51.8.2절 PP5a)이다. 끄면 post.color와 film* 값
     // 대신 기본값을 쓴다.
     bool colorGrading = true;

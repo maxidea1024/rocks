@@ -159,6 +159,11 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `PostProcess/DepthOfField/DepthOfFieldCommon.rsh`·`DepthOfFieldSetup.rsf`·`DepthOfFieldCocFlatten.rsf`·`DepthOfFieldCocDilate.rsf`·`DepthOfFieldDownsample.rsf`·`DepthOfFieldReduce.rsf` | `DiaphragmDOF/DOFCommon.ush`·`DOFDownsample.ush`, `DOFSetup.usf`·`DOFCocTileFlatten.usf`·`DOFCocTileDilate.usf`·`DOFDownsample.usf`·`DOFReduce.usf` |
 | `PostProcess/ExposureIlluminanceCommon.rsh`·`ExposureIlluminanceSetup.rsf`·`ExposureIlluminance.rsf` | `PostProcessEyeAdaptation.usf`(`SetupExposureIlluminance`·`CalculateExposureIlluminance`), `PostProcessExposureMaterial.ush` |
 | `PostProcess/BloomGaussian.rsf` | `PostProcessBloom.usf` |
+| `PostProcess/Bloom/BloomKernelReduce.rsf` | `Bloom/BloomFindKernelCenter.usf`, `BloomSurveyMaxScatterDispersion.usf`, `BloomSurveyKernelCenterEnergy.usf`, `BloomReduceKernelSurvey.usf`, `BloomSumScatterDispersionEnergy.usf` |
+| `PostProcess/Bloom/BloomKernelFilter.rsf` | `Bloom/BloomClampKernel.usf`, `BloomDownsampleKernel.usf` |
+| `PostProcess/Bloom/BloomKernelResize.rsf` | `Bloom/BloomResizeKernel.usf` |
+| `PostProcess/Bloom/BloomConvolutionApply.rsf` | `Bloom/BloomFinalizeApplyConstants.usf`, `BloomPackKernelConstants.usf` |
+| `PostProcess/Bloom/BloomFft.rsf` | `GPUFastFourierTransform.usf`, `GPUFastFourierTransformCore.ush` |
 | `PostProcess/Color/CombineLut.rsf` | `PostProcessCombineLUTs.usf` |
 | `PostProcess/Color/VisualizeColorGradingBin.rsf`·`VisualizeColorGradingDraw.rsf`(`ColorScopes.rsh`) | `Tools/ColorGradingHistogram.usf`, `ColorGradingParade.usf`, `ColorGradingVectorScope.usf` |
 | `PostProcess/Color/AcesOutputLut1.rsf`·`AcesOutputLut2.rsf`(`ColorLutValues.rsh`·`AcesOutputLutCommon.rsh`) | `PostProcessCombineLUTsInner.usf` |

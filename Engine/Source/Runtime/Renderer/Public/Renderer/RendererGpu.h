@@ -1165,6 +1165,19 @@ private:
         IntVec2 size;
     };
 
+    // 준비해 둔 convolution bloom 커널 하나다(51.8.11절 PP5c). 같은 key의 view들이 함께 쓴다.
+    // textures는 이번 프레임 그래프의 핸들이고(아직 import하지 않았으면 null), used는 마지막
+    // AddScenePasses가 썼는가다.
+    static constexpr uint32 BloomKernelTextureCount = 3;
+    struct BloomKernelEntry {
+        BloomKernelKey key;
+        RenderHandle spectrum;
+        RenderHandle centerEnergy;
+        RenderHandle scatterEnergy;
+        BloomKernelTextures textures;
+        bool used = false;
+    };
+
     // view 하나의 export한 볼륨 안개 history다(40.5c절 VF3 — 산란 볼륨·보수 깊이(없으면 null)와 그
     // 프레임 격자·Z 분포·노출 전 배율. historyReset이면 버리고, 격자·Z가 바뀌면 쓰지 않는다).
     // view 하나의 export한 광선 축 TAA 결과다(40.5h절 LS1c — 가림은 광원 id가 null, bloom은 광원
@@ -1272,12 +1285,13 @@ private:
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
               previousSsrHistory(allocator), latestDepthOfFieldHistory(allocator),
               previousDepthOfFieldHistory(allocator), latestReprojectionColor(allocator),
-              previousReprojectionColor(allocator), latestSubsurfaceHistory(allocator),
-              previousSubsurfaceHistory(allocator), latestVolumetricFog(allocator),
-              previousVolumetricFog(allocator), latestLightShaft(allocator),
-              previousLightShaft(allocator), latestVolumetricCloud(allocator),
-              previousVolumetricCloud(allocator), rectLightAtlasLayout(allocator),
-              lightProfileAtlasLayout(allocator), voxelViews(allocator) {
+              previousReprojectionColor(allocator), bloomKernels(allocator),
+              latestSubsurfaceHistory(allocator), previousSubsurfaceHistory(allocator),
+              latestVolumetricFog(allocator), previousVolumetricFog(allocator),
+              latestLightShaft(allocator), previousLightShaft(allocator),
+              latestVolumetricCloud(allocator), previousVolumetricCloud(allocator),
+              rectLightAtlasLayout(allocator), lightProfileAtlasLayout(allocator),
+              voxelViews(allocator) {
         }
 
         RenderSceneId scene;
@@ -1358,6 +1372,8 @@ private:
         // 마지막 AddScenePasses가 export한 재투영 가시화 색과 이어 쓸 직전 색이다(51.6.8절 PP3e).
         Array<ReprojectionColorEntry> latestReprojectionColor;
         Array<ReprojectionColorEntry> previousReprojectionColor;
+        // 준비해 둔 convolution bloom 커널이다(51.8.11절 PP5c). 한 프레임 쓰지 않으면 회수한다.
+        Array<BloomKernelEntry> bloomKernels;
         // 마지막 AddScenePasses가 export한 Burley 품질 history와 이어 쓸 직전 history다(32.9.5절).
         Array<SubsurfaceHistoryEntry> latestSubsurfaceHistory;
         Array<SubsurfaceHistoryEntry> previousSubsurfaceHistory;
@@ -1677,6 +1693,25 @@ private:
                              RenderGraph& graph, Array<ImportedTexture>& imported,
                              const RenderViewResult& view, PostLensInputs& inputs,
                              PostChainInputs& post) noexcept;
+
+    // convolution bloom을 켠 view의 입력(51.8.11절 PP5c)을 채운다. 커널 텍스처가 Ready 2D가 아니면
+    // 내장 커널로 그리고 Warning을, 셰이더가 없으면 Standard로 그리고 Error를 한 번 남긴다.
+    // inputs는 사슬을 넣을 때까지 살아 있어야 한다. key는 KeepBloomKernel에 그대로 준다.
+    Result<void> PrepareBloom(graphics::Device& device, const RenderHandleTable& handles,
+                              RenderGraph& graph, Array<ImportedTexture>& imported,
+                              SceneBuffers& buffers, const RenderViewResult& view,
+                              PostConvolutionBloomInputs& inputs, BloomKernelKey& key,
+                              PostChainInputs& post) noexcept;
+    // 사슬이 새로 준비한 커널을 export해 다음 프레임에 남긴다(ViewBloomSettings::cacheKernel).
+    Result<void> KeepBloomKernel(RenderGraph& graph, SceneBuffers& buffers,
+                                 Array<RenderHandle>& retired, const RenderViewResult& view,
+                                 const PostConvolutionBloomInputs& inputs,
+                                 const BloomKernelKey& key,
+                                 const PostChainOutputs& outputs) noexcept;
+    // 직전 프레임에 쓰지 않았거나 Ready가 아닌 커널을 retired로 넘긴다. retired에는 자리가 있어야
+    // 한다.
+    static void BeginBloomKernelFrame(const RenderHandleTable& handles, SceneBuffers& buffers,
+                                      Array<RenderHandle>& retired) noexcept;
 
     // 후처리 사슬의 톤 매핑 LUT 입력(51.8절 PP5a)을 채운다. 섞을 LUT 텍스처 가운데 Ready이고 폭이
     // 높이²인 2D만 import한다. 아니면 그 가중을 원래 색에 더하고 자리마다 Warning을 한 번 남긴다.
@@ -2683,6 +2718,10 @@ private:
     bool lensMissingReported_ = false;
     static constexpr uint32 LensTextureReportCount = 4;
     RenderTextureRef lensTexturesReported_[LensTextureReportCount];
+    // convolution bloom 셰이더(51.8.11절 PP5c)와, 쓸 수 없어 알린 커널 텍스처다.
+    ConvolutionBloomShaders convolutionBloom_;
+    bool convolutionBloomMissingReported_ = false;
+    RenderTextureRef bloomKernelReported_;
     // ACES 2.0 표(51.8.4절 PP5a)와, 쓸 수 없어 알린 색 보정 LUT 텍스처다.
     AcesTransformTables acesTables_;
     RenderTextureRef colorLutsReported_[GradingLutSelection::MaxLuts];

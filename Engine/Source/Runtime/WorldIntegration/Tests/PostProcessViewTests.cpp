@@ -1,4 +1,3 @@
-#include <Platform/Memory.h>
 #include <TestSupport/Test.h>
 #include <WorldIntegration/Rendering/PostProcessView.h>
 
@@ -19,10 +18,6 @@ rocks::render::PostSettings HostPost() noexcept {
     return post;
 }
 
-bool SameText(const char* first, const char* second) noexcept {
-    return first != nullptr && second != nullptr && rocks::platform::CStringEquals(first, second);
-}
-
 } // namespace post_process_view_tests_file
 
 // override가 하나도 없으면 아무것도 바꾸지 않는다(호스트 값 유지).
@@ -31,8 +26,6 @@ TEST(PostProcessView_NoOverrideKeepsHostValues) {
     const rocks::PostProcessViewApply result =
         rocks::ApplyPostProcessToView(rocks::PostProcessSettings(), post);
     CHECK(result.applied == 0u);
-    CHECK(result.unsupported == 0u);
-    CHECK(result.firstUnsupported == nullptr);
     CHECK(post.bloomIntensity == post_process_view_tests_file::HostBloomIntensity);
     CHECK(post.vignetteIntensity == post_process_view_tests_file::HostVignette);
     CHECK(post.exposureBias == post_process_view_tests_file::HostExposureBias);
@@ -70,7 +63,6 @@ TEST(PostProcessView_ExposureFieldsCopy) {
     rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
     const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
     CHECK(result.applied == 12u);
-    CHECK(result.unsupported == 0u);
     CHECK(post.exposureMethod == rocks::render::AutoExposureMethod::Manual);
     CHECK(post.exposureBias == -2.0f);
     CHECK(post.exposureMinEv100 == 1.5f);
@@ -123,7 +115,6 @@ TEST(PostProcessView_FilmBloomVignetteAoCopy) {
     post.exposureMethod = rocks::render::AutoExposureMethod::Manual;
     const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
     CHECK(result.applied == 14u);
-    CHECK(result.unsupported == 0u);
     CHECK(post.filmSlope == 0.7f);
     CHECK(post.filmToe == 0.4f);
     CHECK(post.filmShoulder == 0.3f);
@@ -163,7 +154,7 @@ TEST(PostProcessView_ColorCopy) {
     settings.tonemappingMethod = rocks::TonemappingMethod::StandardAces;
     rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
     const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
-    CHECK(result.applied == 9u && result.unsupported == 0u);
+    CHECK(result.applied == 9u);
     rocks::render::PostColorSettings expected;
     expected.temperatureMethod = rocks::render::TemperatureMethod::ColorTemperature;
     expected.whiteTemperature = 4000.0f;
@@ -184,10 +175,10 @@ TEST(PostProcessView_ColorCopy) {
     CHECK(post.color.whiteTemperature == 1.0f);
 }
 
-// 렌더러에 대응이 없는 override(bloom Convolution)는 옮기지 않고 센다. DOF 초점 거리·센서 폭,
-// motion blur, 색수차·lens flare·film grain 세기는 옮긴다(Docs/Design/Renderer 51.5.2절
-// PP2·51.6.2절 PP3·51.7.2절 PP4).
-TEST(PostProcessView_UnsupportedCounted) {
+// bloom 방식, 노출 방식, DOF 초점 거리·센서 폭, motion blur, 색수차·lens flare·film grain 세기를
+// 옮긴다(Docs/Design/Renderer 51.4.2절 PP1b2·51.5.2절 PP2·51.6.2절 PP3·51.7.2절 PP4·51.8.11절
+// PP5c).
+TEST(PostProcessView_BloomLensDepthOfFieldAndMotionCopied) {
     rocks::PostProcessSettings settings;
     settings.overrideBloomMethod = true;
     settings.bloomMethod = rocks::BloomMethod::Convolution;
@@ -216,10 +207,8 @@ TEST(PostProcessView_UnsupportedCounted) {
     settings.vignetteIntensity = 0.25f;
     rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
     const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
-    CHECK(result.unsupported == 1u);
-    CHECK(result.applied == 11u);
-    CHECK(post_process_view_tests_file::SameText(result.firstUnsupported, "BloomMethod"));
-    // 노출 방식 Basic은 옮기고(51.4.2절 PP1b2) 지원하지 않는 값은 호스트 값을 바꾸지 않는다.
+    CHECK(result.applied == 12u);
+    CHECK(post.bloomMethod == rocks::render::BloomMethod::Convolution);
     CHECK(post.exposureMethod == rocks::render::AutoExposureMethod::Basic);
     CHECK(post.vignetteIntensity == 0.25f);
     CHECK(post.depthOfField.focalDistance == 250.0f && post.depthOfField.sensorWidth == 36.0f);
@@ -228,13 +217,12 @@ TEST(PostProcessView_UnsupportedCounted) {
     CHECK(post.lens.fringeIntensity == 2.0f && post.lens.lensFlareIntensity == 0.75f &&
           post.lens.filmGrainIntensity == 0.0f);
 
-    // Basic 하나만 있으면 지원 안 함이 없다(렌더러 Basic 노출 — 51.4.2절 PP1b2).
+    // Basic 하나만 있어도 같다(51.4.2절 PP1b2).
     rocks::PostProcessSettings basic;
     basic.overrideAutoExposureMethod = true;
     basic.autoExposureMethod = rocks::AutoExposureMethod::Basic;
     rocks::render::PostSettings other = post_process_view_tests_file::HostPost();
     const rocks::PostProcessViewApply only = rocks::ApplyPostProcessToView(basic, other);
-    CHECK(only.unsupported == 0u);
     CHECK(only.applied == 1u);
     CHECK(other.exposureMethod == rocks::render::AutoExposureMethod::Basic);
 }

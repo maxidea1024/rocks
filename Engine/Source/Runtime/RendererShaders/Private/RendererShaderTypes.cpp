@@ -13,6 +13,7 @@
 
 #include "DepthOfFieldShaderTypeDescs.h"
 #include "FsrShaderTypeDescs.h"
+#include "BloomShaderTypeDescs.h"
 #include "ColorShaderTypeDescs.h"
 #include "LensShaderTypeDescs.h"
 #include "MotionBlurShaderTypeDescs.h"
@@ -2985,6 +2986,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &motion_blur::TileScatterVertexDesc,
     &motion_blur::TileScatterPixelDesc,
     &motion_blur::FilterComputeDesc,
+    &bloom::KernelReduceComputeDesc,
+    &bloom::KernelFilterComputeDesc,
+    &bloom::KernelResizeComputeDesc,
+    &bloom::ApplyComputeDesc,
+    &bloom::FftComputeDesc,
     &color::CombineLutComputeDesc,
     &color::AcesOutputLut1ComputeDesc,
     &color::AcesOutputLut2ComputeDesc,

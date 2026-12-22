@@ -1,6 +1,7 @@
 #include <Renderer/RendererSettings.h>
 
 #include "PostDepthOfFieldCVars.h"
+#include "PostBloomCVars.h"
 #include "PostColorCVars.h"
 #include "PostLensCVars.h"
 #include "PostMotionBlurCVars.h"
@@ -1879,6 +1880,10 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
     }
 
     if (auto registered = RegisterLensCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterBloomCVars(context); !registered) {
         return registered;
     }
 

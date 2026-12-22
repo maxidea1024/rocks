@@ -118,6 +118,8 @@ struct RenderView {
     // post.vignetteIntensity에 이미 적용했다(ResolveLensSettings).
     bool lensDistortion = true;
     ViewLensSettings lensSettings;
+    // convolution bloom 품질(ViewDesc 값 그대로 — 51.8.11절 PP5c)이다.
+    ViewBloomSettings bloomSettings;
     // 톤 매핑 LUT 설정과 화면 fade(ViewDesc 값 그대로 — 51.8.2절 PP5a)다. show flag는 post.color와
     // film* 값에 이미 적용했다(ResolveColorSettings).
     ViewColorSettings colorSettings;

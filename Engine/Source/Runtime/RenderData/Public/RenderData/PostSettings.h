@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <RenderData/PostColorSettings.h>
+#include <RenderData/PostConvolutionBloomSettings.h>
 #include <RenderData/PostCurve.h>
 #include <RenderData/PostDepthOfFieldSettings.h>
 #include <RenderData/PostLensSettings.h>
@@ -250,6 +251,10 @@ struct PostSettings {
     // 표시 색 8 bit 양자화 dither(UE BackbufferQuantizationDithering — UE는 끌 수 없고 끄는 값은
     // CPU 정확 대조용 Rocks 확장)다.
     bool quantizationDither = true;
+    // bloom 방식(51.8.11절 PP5c)이다. 아래 Gaussian·threshold·크기·tint는 Standard만,
+    // convolutionBloom은 Convolution만 쓴다.
+    BloomMethod bloomMethod = BloomMethod::Standard;
+    PostConvolutionBloomSettings convolutionBloom;
     // bloom 세기(UE BloomIntensity — 0이면 bloom pass가 없다)와 Gaussian 몫 배율(UE
     // BloomGaussianIntensity)이다.
     float bloomIntensity = DefaultBloomIntensity;

@@ -617,6 +617,27 @@ TEST(RendererSettings_MotionBlurDefaultsAndRange) {
     }
 }
 
+// convolution bloom 설정은 ViewDesc 기본과 같고 대입이 필드를 바꾼다(51.8.11절 PP5c).
+TEST(RendererSettings_BloomDefaultsAndRange) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    render::ViewBloomSettings filled;
+    filled.screenPercentage = 20.0f;
+    filled.cacheKernel = false;
+    render::FillViewBloomSettings(filled);
+    CHECK(filled.screenPercentage == 100.0f && filled.cacheKernel);
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.bloom.screen_percentage", "50"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "render.bloom.cache_kernel",
+                                  "0"));
+    REQUIRE(context.Sync());
+    render::FillViewBloomSettings(filled);
+    CHECK(filled.screenPercentage == 50.0f && !filled.cacheKernel);
+}
+
 // 톤 매핑 LUT 설정은 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 범위를 지킨다(51.8.2절 PP5a).
 TEST(RendererSettings_ColorDefaultsAndRange) {
     {

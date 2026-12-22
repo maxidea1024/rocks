@@ -5,7 +5,8 @@
 // LE(51.4.3절 PP1c2 — UE LOCAL_EXPOSURE_MODE_BILATERAL, LumBilateralGrid·BlurredLogLum)를 sharpen 전 장면 색으로 정해
 // 장면 항에만 곱하고(선형 = max(장면 × LE + bloom, 0) × …) sharpen HDR 가장자리 배율에도 곱한다. Fusion(51.4.4절 PP1d — UE
 // LOCAL_EXPOSURE_MODE_FUSION)이면 LE = 역 tone map(min(ExposureFusion, 1)) ÷ 노출 휘도다. 양자화 dither는 sRGB 부호화 값에 UE 삼각 grain ÷ 255를
-// 더한다. 렌즈·필름 효과(51.7.3절 PP4a — 색수차·tint·bloom 먼지·vignette 종류·film grain)는 상수 블록 PostLens가 켠다.
+// 더한다. convolution bloom(51.8.11절 PP5c)이면 장면 항에 배율 BloomApply를 곱한다.
+// 렌즈·필름 효과(51.7.3절 PP4a — 색수차·tint·bloom 먼지·vignette 종류·film grain)는 상수 블록 PostLens가 켠다.
 // 출력은 LDR 중간(RGBA8Unorm)이면 부호화 값, 표시 대상(sRGB view)이면 선형 값이다. 알파는 1이고, 알파 전파
 // (Renderer 46.4절 HO1 — UE FLAG_ALPHA_CHANNEL)면 장면 색 a(마지막 단이고 반전이면 1 − a)다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -21,6 +22,8 @@ Texture2D<float4> SceneColor;
 Texture2D<float4> Exposure;
 Texture3D<float4> CombinedLut;
 Texture2D<float4> Bloom;
+// convolution bloom이 장면 색에 곱할 배율(texel 0)이다(51.8.11절 PP5c).
+Texture2D<float4> BloomApply;
 Texture3D<float4> LumBilateralGrid;
 Texture2D<float4> BlurredLogLum;
 Texture2D<float4> ExposureFusion;
@@ -136,7 +139,9 @@ float4 PostTonemapPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : 
 
     // 음수는 bloom을 더한 합에서 0으로 자른다(UE는 LinToLog saturate에서 0 — 29.8절). tint와 지역 노출은 장면 항에만
     // 곱한다(UE :523–526).
-    float3 linearColor = max(scene * lensTint.rgb * localExposure + bloom, 0.0) * (exposureScale * vignette);
+    const float3 sceneShare = PostTonemap.alpha.w > 0.5 ? BloomApply.Load(int3(0, 0, 0)).rgb : float3(1.0, 1.0, 1.0);
+    float3 linearColor =
+        max(scene * lensTint.rgb * sceneShare * localExposure + bloom, 0.0) * (exposureScale * vignette);
     if (lensTint.w > 0.5) {
         linearColor = max(linearColor * LensFilmGrain(FilmGrain, FilmGrainSum, viewUv, linearColor), 0.0);
     }

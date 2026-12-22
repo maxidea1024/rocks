@@ -129,6 +129,9 @@
 //   필름 효과의 품질과 Panini 왜곡 열이다(51.7.2절 PP4 — UE r.SceneColorFringe*·r.FilmGrain*·
 //   r.LensFlareQuality·r.LensDistortion.*, 이름·기본·범위는 Private/PostLensCVars.cpp). 호스트가
 //   FillViewLensSettings로 ViewDesc::lensSettings에 준다.
+// - render.bloom.screen_percentage(실행 중 변경, 10–100, 기본 100)·cache_kernel(0·1, 기본 1):
+//   convolution bloom의 해상도와 커널 캐시다(51.8.11절 PP5c — UE r.Bloom.ScreenPercentage·
+//   CacheKernel). 호스트가 FillViewBloomSettings로 ViewDesc::bloomSettings에 준다.
 // - render.color.*·lut.*·hdr.aces.*(실행 중 변경): 색 보정 켬, 표시 색 이차식, 톤 매핑 LUT, ACES
 //   설정 열둘이다(51.8.2절 PP5a — UE r.Color.*·r.LUT.*·r.HDR.Aces.*, 이름·기본·범위는
 //   Private/PostColorCVars.cpp). 호스트가 FillViewColorSettings로 ViewDesc::colorSettings에 준다.
@@ -336,6 +339,10 @@ ROCKS_RENDERER_API void FillViewMotionBlurSettings(ViewMotionBlurSettings& out) 
 // 설정 render.scene_color_fringe.*·film_grain.*·lens_flare.*·lens_distortion.* 값을 view 렌즈
 // 설정에 담는다(51.7.2절 PP4 — 호스트가 ViewDesc::lensSettings를 채운다. 등록 전이면 기본값이다).
 ROCKS_RENDERER_API void FillViewLensSettings(ViewLensSettings& out) noexcept;
+
+// 설정 render.bloom.screen_percentage·cache_kernel 값을 view convolution bloom 설정에 담는다
+// (51.8.11절 PP5c — 호스트가 ViewDesc::bloomSettings를 채운다. 등록 전이면 기본값이다).
+ROCKS_RENDERER_API void FillViewBloomSettings(ViewBloomSettings& out) noexcept;
 
 // 설정 render.color.*·lut.*·hdr.aces.* 값을 view 톤 매핑 LUT 설정에 담는다(51.8.2절 PP5a — 호스트가
 // ViewDesc::colorSettings를 채운다. 등록 전이면 기본값이다).

@@ -152,7 +152,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // VS·PS(51.5.8절 PP2c)가 더해졌다. DOF 합치기 CS(51.5.9절 PP2d)가 더해졌다. DOF 가시화 PS
     // (PP2f), motion blur 타입 여섯(51.6절 PP3b)과 움직임 가시화 PS 둘(PP3d·PP3e), 렌즈·필름 타입
     // 일곱(51.7절 PP4), ACES 출력 변환 LUT CS 둘(51.8절 PP5a)이 더해졌다.
-    REQUIRE(types.Size() == 282);
+    REQUIRE(types.Size() == 287);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -571,6 +571,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 렌즈·필름(51.7절 PP4): film grain 합 CS, lens flare 그리기 VS·PS와 합치기 CS,
         // 렌즈 왜곡 LUT·hit proxy CS와 왜곡 PS다.
         constexpr usize LensTypeCount = 7;
+        // convolution bloom CS(51.8.11절 PP5c): 커널 재기·줄이기 일곱, 커널 필터 둘, 커널 크기
+        // 맞춤과 배율 하나씩, FFT 넷 × 줄 길이 둘이다.
+        constexpr usize ConvolutionBloomTypeCount = 19;
         // sky light capture CS 넷(30.2절 RS7a1), 반사 capture face·복사 CS 둘(30.3절 RS7b)과 지정
         // cube 복사 CS 하나(RS7b5b)다.
         constexpr usize SkyLightCaptureTypeCount = 7;
@@ -639,8 +642,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             VoxelizeTypeCount + LightShaftTypeCount + VolumetricFogVoxelizeTypeCount +
             VolumetricCloudTypeCount + expected.fsrCombinations + SkyCloudComposeTypeCount +
             EditorPickTypeCount + DebugPrintTypeCount + DepthOfFieldTypeCount +
-            MotionBlurTypeCount + LensTypeCount + expected.heterogeneousVolumeCombinations +
-            expected.sparseVolumeTextureCombinations + expected.illuminanceMeterStampCombinations;
+            MotionBlurTypeCount + LensTypeCount + ConvolutionBloomTypeCount +
+            expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
+            expected.illuminanceMeterStampCombinations;
         if (combinations.Size() != expectedCount) {
             PrintRendererShaderCombinationCounts(expected.format, combinations);
         }

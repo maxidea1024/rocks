@@ -2828,7 +2828,8 @@ struct alignas(16) PostTonemapConstants {
     // 1 ÷ SceneColor 텍스처 폭·높이(grain UV), view 사각형 폭·높이(sharpen 이웃 clamp)다.
     shader::ShaderFloat4 grain;
     // 알파 전파(0·1 — 출력 a = 장면 색 a, 아니면 1), 반전(0·1 — 사슬 마지막 단일 때만 1 −
-    // a)(46.4절 HO1), LUT 칸 간격(0 로그·1 PQ — 51.8.3절 PP5a), 0이다.
+    // a)(46.4절 HO1), LUT 칸 간격(0 로그·1 PQ — 51.8.3절 PP5a), 장면 색에 BloomApply 배율을
+    // 곱함(0·1 — 51.8.11절 PP5c)이다.
     shader::ShaderFloat4 alpha;
 };
 

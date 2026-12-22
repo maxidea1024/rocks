@@ -7,7 +7,7 @@ namespace rocks {
 
 namespace {
 
-// 옮김·대응 없음을 세는 도우미다. 대응 없는 첫 필드 이름만 남긴다.
+// 옮긴 필드를 세는 도우미다.
 struct PostProcessViewCounter {
     PostProcessViewApply result;
 
@@ -32,18 +32,6 @@ struct PostProcessViewCounter {
     // World는 음수 세기도 받지만 렌더러는 거부한다. 음수는 끔이다.
     void CopyIntensity(bool overridden, float from, float& to) noexcept {
         Copy(overridden, math::Max(from, 0.0f), to);
-    }
-
-    void Unsupported(bool overridden, const char* name) noexcept {
-        if (!overridden) {
-            return;
-        }
-
-        if (result.firstUnsupported == nullptr) {
-            result.firstUnsupported = name;
-        }
-
-        ++result.unsupported;
     }
 };
 
@@ -86,14 +74,11 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
     counter.CopyIntensity(s.overrideSceneFringeIntensity, s.sceneFringeIntensity,
                           post.lens.fringeIntensity);
 
-    // bloom은 렌더러가 Standard(UE BM_SOG)뿐이다.
-    if (s.overrideBloomMethod) {
-        if (s.bloomMethod == BloomMethod::Standard) {
-            ++counter.result.applied;
-        } else {
-            counter.Unsupported(true, "BloomMethod");
-        }
-    }
+    // bloom 방식은 이름대로 옮긴다(UE BM_SOG·BM_FFT — Docs/Design/Renderer 51.8.11절 PP5c).
+    counter.Copy(s.overrideBloomMethod,
+                 s.bloomMethod == BloomMethod::Convolution ? render::BloomMethod::Convolution
+                                                           : render::BloomMethod::Standard,
+                 post.bloomMethod);
 
     counter.Copy(s.overrideBloomIntensity, s.bloomIntensity, post.bloomIntensity);
     counter.Copy(s.overrideBloomThreshold, s.bloomThreshold, post.bloomThreshold);

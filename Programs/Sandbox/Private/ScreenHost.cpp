@@ -798,6 +798,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     // 렌즈 왜곡이 화면 가운데를 확대하는 만큼 더 촘촘하게 그린다(51.7.5절 PP4c — 설정
     // render.lens_distortion.affect_screen_percentage).
     render::FillViewLensSettings(out.lensSettings);
+    render::FillViewBloomSettings(out.bloomSettings);
     const double tanHalfFov = math::Tan(math::DegreesToRadians(host.sceneCamera_.fov) * 0.5);
     fraction *= render::LensDistortionResolutionScale(out.lensSettings, tanHalfFov,
                                                       tanHalfFov * output.y / output.x, output);
@@ -920,18 +921,7 @@ void ScreenHost::ApplyPostProcessVolumes(World& world, render::ViewDesc& out) no
                   postVolumeCount_);
     }
 
-    const PostProcessViewApply result = ApplyPostProcessToView(blended, out.post);
-    if (result.unsupported != postVolumeUnsupported_ ||
-        result.firstUnsupported != postVolumeUnsupportedName_) {
-        postVolumeUnsupported_ = result.unsupported;
-        postVolumeUnsupportedName_ = result.firstUnsupported;
-        if (result.unsupported != 0) {
-            Log::Warning(LogSandboxScreen,
-                         "{Count} post process volume overrides have no renderer support yet "
-                         "and are ignored (first: {Name})",
-                         result.unsupported, result.firstUnsupported);
-        }
-    }
+    (void)ApplyPostProcessToView(blended, out.post);
 }
 
 void ScreenHost::ProcessNotices() noexcept {
