@@ -302,6 +302,42 @@ TEST(EditorAssetSource_DeliverCookOrder) {
     rig.client->Release(newer);
 }
 
+// 우선순위 바꾸기: 뒤에 건 준비를 올리면 먼저 쿠킹한다. 내리면 남은 handle의 최댓값이다. 범위 밖
+// 값은 InvalidArgument이고, 끝난 준비에는 효과가 없다.
+TEST(EditorAssetSource_ClientSetPriorityReordersCook) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SourceScene scene(env, "source-client-priority");
+    REQUIRE(scene.ready);
+    DeliverRig rig(scene);
+    REQUIRE(rig.Open(scene.Config()));
+    TestSink sink(env.allocator);
+    auto leaf = rig.client->Begin(FixedId(LeafId), LoadPriority::Normal);
+    auto villain = rig.client->Begin(FixedId(VillainId), LoadPriority::Low);
+    auto villainAgain = rig.client->Begin(FixedId(VillainId), LoadPriority::Low);
+    REQUIRE(leaf && villain && villainAgain);
+    CHECK(rig.client->SetPriority(villain.Value(), static_cast<LoadPriority>(LoadPriorityCount))
+              .Error() == ErrorCode::InvalidArgument);
+
+    // 하나를 올렸다 내려도 다른 handle이 High로 붙잡으면 먼저 쿠킹한다.
+    REQUIRE(rig.client->SetPriority(villain.Value(), LoadPriority::Critical));
+    REQUIRE(rig.client->SetPriority(villainAgain.Value(), LoadPriority::High));
+    REQUIRE(rig.client->SetPriority(villain.Value(), LoadPriority::Low));
+    REQUIRE(rig.source->Tick());
+    REQUIRE(rig.client->Pump(sink, AssetPrepareWork::Deliver));
+    CHECK(IsReady(*rig.client, villain.Value()) && IsReady(*rig.client, villainAgain.Value()));
+    CHECK(IsWaiting(*rig.client, leaf.Value()));
+
+    REQUIRE(rig.client->SetPriority(villain.Value(), LoadPriority::Normal));
+    CHECK(IsReady(*rig.client, villain.Value()));
+    REQUIRE(rig.source->Tick());
+    REQUIRE(rig.client->Pump(sink, AssetPrepareWork::Deliver));
+    CHECK(IsReady(*rig.client, leaf.Value()));
+    for (const AssetPrepareHandle handle : {leaf.Value(), villain.Value(), villainAgain.Value()}) {
+        rig.client->Release(handle);
+    }
+}
+
 // 쿠킹 순번 — 미룸 + 경로 재사용: 옛 기록(Combo → Old·Ref, Old는 Spot 경로)을 미룬 사이 새 기록이
 // Spot 경로로 New를 넘기면(Old·Pair remove), 다음 Pump의 옛 기록은 New를 지우지 않는다 — Old를
 // 빼고(blocker New, 새 판 Warning) Old를 가리키는 Combo도 빼며 Ref만 올린다.

@@ -40,6 +40,10 @@ struct LightValues {
     Vec2 sourceTextureOffset;
     // 대기 태양 번호(0·1)다. 대기 태양이 아니면 음수다.
     int32 atmosphereSunIndex = -1;
+    // directional의 우선순위다. 대기 광원이 없으면 가장 높은 것이 안개를 비춘다.
+    int32 forwardShadingPriority = 0;
+    // 실시간 그림자를 만드는지다. 굽지 않는 광원이 하늘에 보이는 표면을 비출 때 쓴다.
+    bool castsRealTimeShadow = false;
     // 렌더 장면에 들어가는지다(보이고 World에 닿고 세기가 있다). 대기 태양을 고를 때 본다.
     bool inRenderScene = false;
     // Movable이 아니고 World에 닿는다. 거짓이면 굽기 대상이 아니다(세기는 부르는 쪽이 본다).

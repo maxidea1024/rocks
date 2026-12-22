@@ -16,6 +16,9 @@ namespace rocks::ignis {
 ROCKS_IGNISCORE_API void AddBakeRadiance(GatheredLightmapSample& sum, const Vec3& direction,
                                          float cosine, const Vec3& weightedRadiance) noexcept;
 
+// 빛의 양으로 쓸 수 있는 값인지다: 성분마다 유한한 0 이상이다.
+ROCKS_IGNISCORE_API bool IsBakeRadiance(const Vec3& value) noexcept;
+
 // value의 모든 칸을 sum에 더한다.
 ROCKS_IGNISCORE_API void AddBakeSample(GatheredLightmapSample& sum,
                                        const GatheredLightmapSample& value) noexcept;

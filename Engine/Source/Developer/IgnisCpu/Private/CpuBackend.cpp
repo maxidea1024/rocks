@@ -3,6 +3,7 @@
 #include <Base/NumericLimits.h>
 #include <IgnisCore/Estimate/BakeOpenPoints.h>
 #include <IgnisCore/Estimate/DeterministicBody.h>
+#include <IgnisCore/Sky/TraceBakeSky.h>
 #include <IgnisCpu/MakeCpuBackend.h>
 
 namespace rocks::ignis {
@@ -11,7 +12,7 @@ namespace CpuBackend_cpp {
 
 // 같은 장면의 결과 bit가 달라지는 변경마다 올린다. 단위 파일이 담으므로, 올리면 옛 파일을 이어 쓰지
 // 않는다.
-constexpr uint32 BackendVersion = 4;
+constexpr uint32 BackendVersion = 5;
 
 // 표본 수가 아주 많으면 texel 하나가 오래 걸린다. 멈춘 것으로 보이지 않게 이만큼마다 일을 센다.
 constexpr uint32 SamplesPerWork = 1024;
@@ -228,9 +229,34 @@ Result<void> CpuBackend::FindBuriedPoints(Span<const BakeBuriedProbe> probes, Sp
     return Result<void>::Success();
 }
 
+Result<void> CpuBackend::CaptureSky(Span<const BakeSkyRay> rays, const BakeSkyMedium& medium,
+                                    Span<BakeSkySample> samples,
+                                    const CancelToken& cancel) noexcept {
+    if (!rays_.HasValue()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (rays.Size() != samples.Size() || rays.Size() > BakeMaxRayBatch) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (cancel.IsCancellationRequested()) {
+        return Result<void>::Failure(ErrorCode::Cancelled);
+    }
+
+    RunDeterministicBody([&]() noexcept {
+        for (usize index = 0; index < rays.Size(); ++index) {
+            samples[index] =
+                TraceBakeSky(trace_.Value(), lighting_.Value(), rays_.Value(), medium, rays[index]);
+        }
+    });
+    CpuBackend_cpp::CountWork(options_);
+    return Result<void>::Success();
+}
+
 Result<UniquePtr<BakeBackend>> MakeCpuBackend(const CpuBackendOptions& options,
                                               Allocator& allocator) noexcept {
-    if (options.scheduler == nullptr || options.budget == nullptr) {
+    if (options.budget == nullptr) {
         return Result<UniquePtr<BakeBackend>>::Failure(ErrorCode::InvalidArgument);
     }
 

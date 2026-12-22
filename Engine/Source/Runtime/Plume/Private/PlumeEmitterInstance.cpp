@@ -145,6 +145,30 @@ void PlumeEmitterInstance::HandleCompletion() noexcept {
     ResetParticles();
 }
 
+void PlumeEmitterInstance::ResetSimulation(bool killExisting, int32 instanceSeed) noexcept {
+    frame_.age = 0.0f;
+    tickCount_ = 0;
+    frame_.instanceSeed = instanceSeed;
+    if (state_ == PlumeExecutionState::Disabled) {
+        return;
+    }
+
+    state_ = PlumeExecutionState::Active;
+    if (killExisting) {
+        ResetParticles();
+        frame_.totalSpawnedParticles = 0;
+    }
+}
+
+void PlumeEmitterInstance::DisableAndClear() noexcept {
+    for (PlumeSpawnRequest& request : spawnRequests_) {
+        request = PlumeSpawnRequest{};
+    }
+
+    ResetParticles();
+    state_ = PlumeExecutionState::Disabled;
+}
+
 bool PlumeEmitterInstance::ShouldTick() const noexcept {
     if (scripts_ == nullptr) {
         return false;

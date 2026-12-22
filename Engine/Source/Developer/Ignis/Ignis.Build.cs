@@ -33,10 +33,11 @@ public sealed class Ignis : EngineModuleRules
     // evaluator samples directly for the Noise LUT functions (section 14.9.2 "library").
     // Renderer: the atmosphere sun selection and the ground transmittance the runtime multiplies into the sun color (section 14.10.3).
     // AssetNugget and Serialization: the surface cache keys, records and value bytes (section 14.9.9, stage IG4a5d).
+    // IgnisCpu: the ray queries of the captured sky (section 14.12.2, decision IGD86).
     // MaterialRuntime: the constant program evaluation the runtime uses, so parameter expressions bake to the values the screen shows
     // (section 14.9.3, decision IGD56).
     protected override string[] PrivateDependencies =>
         ["WorldIntegration", "Renderer", "Mesh", "MeshSource", "MeshTools", "AssetRuntime", "Material", "Texture",
             "TextureTools", "Terrain", "MaterialCook", "MaterialCompiler", "MaterialSchema", "NodeGraph", "ShaderCore", "AssetCooker",
-            "DeterministicMath", "RenderBase", "MaterialRuntime", "AssetNugget", "Serialization"];
+            "DeterministicMath", "RenderBase", "MaterialRuntime", "IgnisCpu", "AssetNugget", "Serialization"];
 }
