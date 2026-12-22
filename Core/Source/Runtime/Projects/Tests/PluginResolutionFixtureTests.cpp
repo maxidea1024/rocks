@@ -274,7 +274,8 @@ TEST(PluginResolution_HostToolIgnoresShippingPlatforms) {
     EnabledPluginSet enabled;
 
     REQUIRE(tree.Write("Game/Game.rocksproject",
-                       "{ \"fileVersion\": 1, \"targetPlatforms\": [ \"Android\" ], \"plugins\": "
+                       "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"targetPlatforms\": [ "
+                       "\"Android\" ], \"plugins\": "
                        "[ { \"name\": \"Upper\", \"enabled\": true }, { \"name\": \"Lower\", "
                        "\"enabled\": true, \"platforms\": [ \"Android\" ] } ] }"));
     {
@@ -289,9 +290,10 @@ TEST(PluginResolution_HostToolIgnoresShippingPlatforms) {
         CHECK(enabled.At(0).Name() == "Upper");
     }
 
-    REQUIRE(tree.Write("Game/Game.rocksproject",
-                       "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"Upper\", "
-                       "\"enabled\": true }, { \"name\": \"Lower\", \"enabled\": false } ] }"));
+    REQUIRE(tree.Write(
+        "Game/Game.rocksproject",
+        "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ { \"name\": \"Upper\", "
+        "\"enabled\": true }, { \"name\": \"Lower\", \"enabled\": false } ] }"));
     ProjectDescriptor disabled;
     REQUIRE(disabled.TryRead(projectText.View()));
     CHECK(
