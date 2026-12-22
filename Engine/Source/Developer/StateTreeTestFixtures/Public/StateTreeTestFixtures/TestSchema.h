@@ -8,7 +8,7 @@
 namespace rocks::state_tree_fixture {
 
 // 시험 스키마다(Docs/Design/StateTree 6.7절). 기본은 모든 노드·외부 data·상태 종류·선택 방식을
-// 받고 문맥 data가 없다. 시험이 거부할 형식·종류, 완료 방식, 문맥 서술, Link 동작을 정한다(모두
+// 받고 문맥 data가 없다. 시험이 거부할 형식·종류, 완료 방식, 문맥 서술, Link 동작을 정한다(대개
 // 저장하지 않는 C++ 칸).
 ROCKS_CLASS()
 class TestSchema : public StateTreeSchema {
@@ -38,6 +38,10 @@ public:
         return allowTasksCompletion;
     }
 
+    bool IsScheduledTickAllowed() const noexcept override {
+        return allowScheduledTick;
+    }
+
     Span<const StateTreeExternalDataDesc> ContextDataDescs() const noexcept override {
         return contextDescs;
     }
@@ -63,6 +67,8 @@ public:
     ROCKS_NATIVE()
     StateTreeStateSelectionBehavior rejectedSelection = StateTreeStateSelectionBehavior::None;
     ROCKS_NATIVE() bool allowTasksCompletion = true;
+    // 저장한다(패키지 왕복 뒤 다시 컴파일한 template을 견준다).
+    ROCKS_PROPERTY() bool allowScheduledTick = false;
     // 문맥 서술이다(시험이 가진 배열 — 컴파일 동안 살아야 한다).
     ROCKS_NATIVE() Span<const StateTreeExternalDataDesc> contextDescs;
     ROCKS_NATIVE() TypeId linkType;

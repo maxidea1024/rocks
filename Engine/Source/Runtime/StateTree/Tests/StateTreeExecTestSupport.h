@@ -8,6 +8,8 @@
 #include <StateTree/StateTreeInstanceData.h>
 #include <StateTreeTestFixtures/ProbeCondition.generated.h>
 #include <StateTreeTestFixtures/ProbeCondition.h>
+#include <StateTreeTestFixtures/ProbeConsideration.generated.h>
+#include <StateTreeTestFixtures/ProbeConsideration.h>
 #include <StateTreeTestFixtures/ProbeEvaluator.generated.h>
 #include <StateTreeTestFixtures/ProbeEvaluator.h>
 #include <StateTreeTestFixtures/ProbeTask.generated.h>
@@ -19,6 +21,7 @@
 namespace rocks::state_tree_exec_test {
 
 using state_tree_fixture::ProbeCondition;
+using state_tree_fixture::ProbeConsideration;
 using state_tree_fixture::ProbeEvaluator;
 using state_tree_fixture::ProbeStopPoint;
 using state_tree_fixture::ProbeTask;
@@ -63,6 +66,10 @@ inline StringView CallWord(TestCall call) noexcept {
         return "ReStart";
     case TestCall::ReentrantTick:
         return "ReTick";
+    case TestCall::Score:
+        return "Score";
+    case TestCall::Execute:
+        return "Execute";
     }
 
     return "Unknown";
@@ -128,6 +135,27 @@ struct ExecScene {
         return scene.AddChild(parent, state) ? state : ObjectHandle{};
     }
 
+    // Subtree 상태를 만든다(parent가 비면 맨 위 상태).
+    ObjectHandle Subtree(ObjectHandle parent, StringView name) noexcept {
+        const ObjectHandle state = scene.State(tree, name, StateTreeStateType::Subtree);
+        const bool added =
+            parent.IsNull() ? scene.AddRoot(tree, state) : scene.AddChild(parent, state);
+        return added ? state : ObjectHandle{};
+    }
+
+    // subtree를 부르는 연결 상태를 만든다(10.9절).
+    ObjectHandle Linked(ObjectHandle parent, StringView name, ObjectHandle subtree) noexcept {
+        const ObjectHandle state = scene.State(tree, name, StateTreeStateType::Linked);
+        StateTreeState* data = scene.Get<StateTreeState>(state);
+        const StateTreeState* target = scene.Get<StateTreeState>(subtree);
+        if (data == nullptr || target == nullptr) {
+            return {};
+        }
+
+        data->linkedSubtree = target->id;
+        return scene.AddChild(parent, state) ? state : ObjectHandle{};
+    }
+
     // state에 probe task를 더한다(state가 비면 전역 task).
     ObjectHandle Task(ObjectHandle state, StringView name) noexcept {
         const ObjectHandle task = scene.Node<ProbeTask>(tree, name);
@@ -169,6 +197,20 @@ struct ExecScene {
     ObjectHandle EnterCondition(ObjectHandle state, StringView name, bool result) noexcept {
         const ObjectHandle condition = Condition(name, result);
         return !condition.IsNull() && scene.AddEnterCondition(state, condition) ? condition
+                                                                                : ObjectHandle{};
+    }
+
+    // state에 점수가 score인 probe consideration을 더한다.
+    ObjectHandle Consideration(ObjectHandle state, StringView name, float score) noexcept {
+        const ObjectHandle consideration = scene.Node<ProbeConsideration>(tree, name);
+        ProbeConsideration* data = scene.Get<ProbeConsideration>(consideration);
+        if (data == nullptr) {
+            return {};
+        }
+
+        data->log = &log;
+        data->score = score;
+        return scene.Add(state, &StateTreeState::considerations, consideration) ? consideration
                                                                                 : ObjectHandle{};
     }
 
@@ -259,16 +301,17 @@ struct ExecRun {
     bool ready = false;
 };
 
-// condition instance를 복사가 할당하는 형식으로 바꾼다(평가 범위 instance 만들기 실패를 낸다 —
-// payload가 비어 있지 않아 복사가 allocator를 거친다).
-inline bool MakeAllocating(ProbeCondition* condition) noexcept {
-    if (condition == nullptr) {
+// condition·consideration instance를 복사가 할당하는 형식으로 바꾼다(평가 범위 instance 만들기
+// 실패를 낸다 — payload가 비어 있지 않아 복사가 allocator를 거친다).
+template <class Node>
+bool MakeAllocating(Node* node) noexcept {
+    if (node == nullptr) {
         return false;
     }
 
-    condition->allocatingInstance = true;
+    node->allocatingInstance = true;
     for (int32 value = 1; value <= AllocatingPayloadCount; ++value) {
-        if (!condition->allocating.payload.TryPushBack(value)) {
+        if (!node->allocating.payload.TryPushBack(value)) {
             return false;
         }
     }

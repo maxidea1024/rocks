@@ -64,6 +64,19 @@ Result<void> LspAppendDeclaration(const Compilation& compilation, uint32 symbol,
 Result<bool> LspAppendHover(const Compilation& compilation, const SourceSet& sources,
                             const LspNamed& named, StringBuilderBase& out) noexcept;
 
+// offset 자리가 attribute 인자의 이름(`@net(OwnerOnly, Min: 0)`의 `OwnerOnly`·`Min`)이면 그 뜻의
+// hover 본문을 out에, 이름 토큰을 token에 둔다(심볼이 없는 이름이라 LspNameAt이 찾지 못한다). 값
+// false는 그런 자리가 아님이다. 실패: 할당.
+Result<bool> LspAppendArgumentHover(const Compilation& compilation, const SourceSet& sources,
+                                    uint32 module, uint32 offset, uint32& token,
+                                    StringBuilderBase& out) noexcept;
+
+// named가 `@rpc(Validate: F)`의 F이면 검증 함수의 뜻(거짓이면 연결을 끊는다 — SL 14.4절)을 out에
+// 문단 하나로 붙인다. 실패: 할당.
+Result<void> LspAppendValidateNote(const Compilation& compilation, const SourceSet& sources,
+                                   uint32 module, const LspNamed& named,
+                                   StringBuilderBase& out) noexcept;
+
 // named의 정의 자리다(11.4절): 원문 파일과 범위. 값 false는 정의 자리가 없음(언어·prelude·문맥
 // 이름·해석하지 못한 import)이다.
 bool LspDefinition(const Compilation& compilation, const LspNamed& named, SourceId& source,
@@ -80,6 +93,7 @@ enum class LspCompletionSource : uint8 {
     Symbol,    // 심볼(선언 모양)
     Hook,      // 수명 hook(`on Tick(dt: float)`)
     Attribute, // attribute(`@edit`)
+    Argument,  // attribute 인자(`OwnerOnly`·`Min:` — text는 뜻)
     Keyword,   // 키워드
     Module,    // import 경로 segment(`import Tools.Kit`)
     Changed,   // `on 필드.Changed`

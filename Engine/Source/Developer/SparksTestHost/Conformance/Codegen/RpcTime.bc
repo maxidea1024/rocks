@@ -1,0 +1,15 @@
+module "Main"
+compiler "sparks 0.4.0"
+profile full
+content 035144ca129d521553a12dbcdbdd4aa4ca4916c3f8fce428b4121efae5ed1556
+interface 5713155a1b15f76f4aea4b01fe314f7597a2f1f5390f4cde49377a3e1cf51d57
+t0 = "Gun.Fire"
+t1 = "Gun"
+t2 = "ScriptableComponent"
+t3 = "sparks 0.4.0"
+t4 = "Main"
+class0 = Gun : ScriptableComponent s0 r0 b0 base 5a7e0000000000000000000000000007
+
+function Gun.Fire  scalar=1/1 ref=1/1 buf=0/0 params=1/1/0 returns sx0
+  body 59ef2240387a7ce991ebb1470f54a2980d5330a3df2ef1d7aa29f208f6cb6df3
+  0000  FAULT  4    ; 6:13

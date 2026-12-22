@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
+#include <StateTree/Execution/StateTreeActiveFrame.h>
 #include <StateTree/StateTreeTypes.h>
 
 namespace rocks {
@@ -16,8 +17,9 @@ struct StateTreeActiveState {
                                      const StateTreeActiveState&) noexcept = default;
 };
 
-// 활성 상태 경로다(UE FStateTreeActiveStates — Docs/Design/StateTree 4.2절). 뿌리부터 최대
-// StateTreeMaxActiveStates개다.
+// 활성 상태 경로다(UE FStateTreeActiveStates — Docs/Design/StateTree 4.2·10.9절). 뿌리부터 모든
+// frame의 상태를 이어 놓는다. 연결 상태 바로 뒤에 그것이 부른 Subtree의 상태가 온다. 상태는
+// StateTreeMaxActivePathStates개, frame은 StateTreeMaxActiveFrames개까지다.
 //
 // 사용 예:
 //   const StateTreeActiveStates& active = context.ActiveStates();
@@ -46,17 +48,34 @@ public:
     // 뒤에서부터 찾은 같은 handle의 id다(없거나 무효 handle이면 0 — UE FindStateID).
     uint32 IdOfReverse(StateTreeStateHandle state) const noexcept;
 
-    // 뒤에 더한다(가득이면 거짓 — 바뀌지 않는다).
+    // 마지막 frame 뒤에 더한다. frame이 없으면 Fatal이다. 경로나 frame이 가득이면 거짓이고 바뀌지
+    // 않는다.
     bool Push(StateTreeActiveState state) noexcept;
 
-    // 마지막을 뺀다(비어 있으면 Fatal).
+    // 마지막을 뺀다(비어 있으면 Fatal). frame의 첫 상태였으면 그 frame도 뺀다.
     void Pop() noexcept;
 
-    // 앞 count개만 남긴다(count가 Num()보다 크면 Fatal).
-    void Truncate(uint32 count) noexcept;
+    // 이 뒤에 더하는 상태가 들 frame을 연다. 가득이면 거짓이다.
+    bool PushFrame(StateTreeStateHandle rootState) noexcept;
+
+    // 앞 stateCount개 상태와 앞 frameCount개 frame만 남긴다. 지금보다 크거나 남는 frame이
+    // stateCount 뒤에서 시작하면 Fatal이다.
+    void Truncate(uint32 stateCount, uint32 frameCount) noexcept;
+
+    // 앞 frameCount개 frame과 그 상태들만 남긴다(지금보다 크면 Fatal).
+    void KeepFrames(uint32 frameCount) noexcept;
+
+    // 뿌리부터의 frame이다(다음 변경 전까지 유효).
+    Span<const StateTreeActiveFrame> Frames() const noexcept {
+        return Span<const StateTreeActiveFrame>(frames_, frameCount_);
+    }
+
+    // index번 상태가 든 frame의 번호다(index가 Num() 이상이면 Fatal).
+    uint32 FrameOf(uint32 index) const noexcept;
 
     void Reset() noexcept {
         num_ = 0;
+        frameCount_ = 0;
     }
 
     // 뿌리부터의 상태들이다(다음 변경 전까지 유효).
@@ -65,8 +84,10 @@ public:
     }
 
 private:
-    StateTreeActiveState states_[StateTreeMaxActiveStates]{};
+    StateTreeActiveState states_[StateTreeMaxActivePathStates]{};
+    StateTreeActiveFrame frames_[StateTreeMaxActiveFrames]{};
     uint32 num_ = 0;
+    uint32 frameCount_ = 0;
 };
 
 } // namespace rocks

@@ -1038,18 +1038,26 @@ Result<void> LspServer::Hover(JsonValue id, JsonValue params) noexcept {
     const SourceFile& file =
         analysis.sources.Get(analysis.compilation.ModuleSource(module.Value()));
     LspNamed named;
-    if (!LspNameAt(analysis.compilation, module.Value(), LspOffsetOf(file, position), named)) {
-        return Respond(id, JsonValue());
-    }
-
+    const uint32 offset = LspOffsetOf(file, position);
     StringBuilder<LspJsonInlineBytes> value(allocator_);
-    auto shown = LspAppendHover(analysis.compilation, analysis.sources, named, value);
+    const bool symbol = LspNameAt(analysis.compilation, module.Value(), offset, named);
+    auto shown = symbol ? LspAppendHover(analysis.compilation, analysis.sources, named, value)
+                        : LspAppendArgumentHover(analysis.compilation, analysis.sources,
+                                                 module.Value(), offset, named.token, value);
     if (!shown) {
         return Result<void>::Failure(shown.Error());
     }
 
     if (!shown.Value()) {
         return Respond(id, JsonValue());
+    }
+
+    if (symbol) {
+        if (auto noted = LspAppendValidateNote(analysis.compilation, analysis.sources,
+                                               module.Value(), named, value);
+            !noted) {
+            return noted;
+        }
     }
 
     const SourceSpan span =

@@ -22,14 +22,14 @@ Commandlet bake-lighting --project=<.rproject> --level=<레벨 경로>[,<레벨 
 ```
 
 - `--level`의 첫 레벨이 주 Level이고 나머지는 그 World에 단독 편입한다(에디터에서 연 상태와 같다). `--only-levels`는 Build Lighting Only Selected Levels와 같다.
-- 에디터와 같은 검사·추출·배치·머티리얼 굽기·worker·게시 코드를 쓴다(계획 14.10절 "같은 validator·scene snapshot·seed·작업 manifest").
+- 에디터와 같은 검사·추출·배치·머티리얼 굽기·worker·게시 코드를 쓴다(계획 14.10절 "같은 validator·scene snapshot·seed·작업 manifest" — manifest 몫은 단위 파일 헤더가 한다, 14.10.12절).
 - `--out-only`는 게시하지 않고 결과 파일만 쓴다(CI 대조용). 종료 코드: 0 성공, 1 검사 오류, 2 계산 실패·취소, 3 게시 실패.
 - 진행은 콘솔 줄과(`ConsoleProgressReporter`) `--progress-jsonl` 기계 판독 줄로 낸다.
 
 ### 12.3 중단·재개
 
-- 취소하면 worker가 진행 중인 작업 단위를 버리고, 끝난 단위는 manifest에 남긴 채 끝난다(3.4절).
-- 같은 레벨을 다시 구우면, `BakeScene` revision·설정 해시·백엔드·판이 manifest와 같을 때 끝난 단위를 이어 쓴다. 하나라도 다르면 처음부터다(이유를 IGN025 Info로 남긴다).
+- 취소하면 worker가 진행 중인 작업 단위를 버리고, 끝난 단위는 파일로 남긴 채 끝난다(3.4절).
+- 같은 레벨을 다시 구우면, `BakeScene` revision·백엔드·판·목표 표본 수가 단위 파일과 같을 때 그 단위를 이어 쓴다. 다른 단위는 다시 계산한다(이유를 IGN025 Info로 남긴다).
 - 결과 폴더는 `<Project>/Intermediate/Ignis/<레벨 ID>/<revision>/`이다. 게시가 끝나면 지운다. 오래된 폴더는 `--purge`로 지운다.
 
 ### 12.4 원자 게시
@@ -42,10 +42,10 @@ Commandlet bake-lighting --project=<.rproject> --level=<레벨 경로>[,<레벨 
 
 ### 12.5 stale 표시
 
-- 레벨마다 현재 `BakeScene` revision을 계산하는 비용이 크므로(머티리얼 굽기까지 해야 정확), stale 판정은 **입력 지문**으로 한다. 항목 지문의 정의는 11.3.1절 하나다. 정적 조명에 들어가는 객체·필드의 변경 알림(CU5 변경 알림)을 받아 항목 지문을 갱신한다. 레벨 지문 = (굽기 인스턴스 집합과 각 항목 지문, 광원 집합과 각 지문, 하늘, 볼륨·portal, World `LightBakeSettings`)의 해시다.
-- 게시된 결과는 굽기 때의 지문을 갖는다. 다르면 viewport 왼쪽 위에 "LIGHTING NEEDS TO BE REBUILT (N unbuilt objects)"를 표시한다(UE와 같은 자리·문구 — 2.1절). N은 11.3절에서 유효하지 않은 primitive·광원 수다.
+- stale 판정은 **입력 지문** 둘로 한다(정의는 11.3.1·14.9.10절). 항목 지문은 싸서 그리면서 늘 비교한다. 레벨 지문은 머티리얼 번역까지 필요하므로 Build를 누를 때와 `bake-lighting`이 확인할 때 표면 평가 없는 추출로 계산한다. 구울 때와 열린 Level 집합이 다르면 레벨 지문은 비교하지 않는다.
+- 게시된 결과는 굽기 때의 지문을 갖는다. 다르면 viewport 왼쪽 위에 "LIGHTING NEEDS TO BE REBUILT (N unbuilt objects)"를 표시한다(UE와 같은 자리·문구 — 2.1절). N은 11.3절에서 유효하지 않은 primitive·광원 수다. 머티리얼·하늘·설정만 바뀌면 UE처럼 이 문구를 띄우지 않고, 레벨 지문을 확인하는 자리(Build 메뉴 결과·`bake-lighting`)에서 다시 구워야 하는 Level로 알린다.
 - Static 메시를 옮기거나 바꾸면 그 인스턴스는 stale이고, 렌더러는 그 인스턴스의 라이트맵을 쓰지 않고 볼륨 라이트맵으로 낮춘다(11.3·11.4절). 이전 라이트맵을 정상처럼 쓰지 않는다(계획 14.10절).
-- **다시 굽기 영향 범위**(계획 14.10절 "재베이크 영향 dependency"): 바뀐 입력에서 영향받는 항목을 계산한다 — 바뀐 primitive 자신, 바뀐 광원을 관련 광원으로 가진 primitive(9.6절 목록), 바뀐 Static 광원을 포함한 볼륨 라이트맵, 설정·하늘이 바뀌면 그 Level 전체. 이 집합이 stale 수 N, 메시지 로그의 "영향받는 객체" 목록(객체 링크), Build Lighting Only Selected Levels의 Level 제안이 된다. 굽기 자체는 고른 Level 전체를 다시 계산한다 — 간접광이 장면 전체에 걸치기 때문이다(UE와 같다).
+- **다시 굽기 영향 범위**(계획 14.10절 "재베이크 영향 dependency"): 바뀐 입력에서 영향받는 항목을 계산한다 — 바뀐 primitive 자신, 바뀐 광원을 관련 광원으로 가진 primitive(9.6절 목록), 바뀐 Static 광원을 포함한 볼륨 라이트맵, 레벨 지문만 다르면(머티리얼·설정·하늘) 그 Level 전체. 항목으로 가려지는 집합이 stale 수 N, 메시지 로그의 "영향받는 객체" 목록(객체 링크), Build Lighting Only Selected Levels의 Level 제안이 된다. 굽기 자체는 고른 Level 전체를 다시 계산한다 — 간접광이 장면 전체에 걸치기 때문이다(UE와 같다).
 
 ### 12.6 시각화
 

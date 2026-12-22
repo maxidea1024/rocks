@@ -19,7 +19,7 @@ UE 원본:
 | SR1b | 실행기 핵심: Start·Stop·Tick, 상태 선택(None·TryEnterState·TrySelectChildrenInOrder·TryFollowTransitions), 들어가기·나가기, task 완료와 상태 완료(Any·All), evaluator·전역 task, 전환(완료·성공·실패·tick, 대상 종류 전부, 우선순위, fallback NextSelectableSibling), Changed·Sustained, 판정 반복 5, condition 평가 범위 instance, 실행 마커(`hasTickTasks`·`hasTransitionTasks`·`cachedRequestTick` — UE `UpdateRuntimeFlags`) | 4장 |
 | SR1c | 시작 인자(태그 시작 상태 — `RandomSeed`는 SR3, SRD35), 나눠 부르는 Tick(`TickUpdateTasks`·`TickTriggerTransitions`), `RequestTransition`·`FinishTask` | 5장 |
 
-- 전환 지연·event·delegate·OnlyOnEvents 마커와 일정 tick 마커는 SR3이다.
+- event와 OnlyOnEvents 마커는 SR3a(9장)다. 전환 지연은 SR3b(9.11절), delegate는 SR3c, 일정 tick 마커는 SR3d다.
 
 ### 3.2 모듈 골격
 
@@ -63,8 +63,10 @@ UE 원본:
 | `ObjectRefArray<StateTreeTask> globalTasks` | `GlobalTasks` | 전역 task |
 | `StateTreeTaskCompletionType globalTasksCompletion` | `GlobalTasksCompletion`(Any) | 전역 task 완료 방식 |
 | `Array<StateTreePropertyBinding> bindings` | `EditorData->EditorBindings` | property binding 목록({소스 경로, 대상 경로} — 7.4절, SR2b2) |
+| `Guid parametersId` | `EditorData->RootParametersGuid` | 전역 매개변수의 binding id(8.3절, SR2c2) |
+| `PropertyBag parameters` | `EditorData->RootParameterPropertyBag` | 전역 매개변수의 서술과 기본값(8.3절, SR2c2) |
 
-- 스키마·전역 매개변수(SR2), 상태 선택 규칙(SR4)은 그 단계에서 더한다.
+- 스키마는 6장이다. 상태 선택 규칙(SR4)은 그 단계에서 더한다.
 - 상태·전환·노드는 이 에셋의 하위 객체(같은 패키지)다. 하나가 두 자리에 놓이면 컴파일 Error다(3.7절 — UE는 Instanced 복제·struct 값이라 생기지 않는다).
 
 ### 3.5 상태와 전환
@@ -85,9 +87,12 @@ UE 원본:
 | `ObjectRefArray<StateTreeTask> tasks` | `Tasks` | |
 | `ObjectRefArray<StateTreeTransition> transitions` | `Transitions` | |
 | `ObjectRefArray<StateTreeState> children` | `Children` | |
+| `Guid parametersId` | `Parameters.ID` | 상태 매개변수의 binding id(8.3절, SR2c2) |
+| `PropertyBag parameters` | `Parameters.Parameters` | 상태 매개변수의 서술과 기본값(8.3절, SR2c2) |
+| `bool copyParameterBindingsOnTick` | `bCopyParameterBindingsOnTick` | 거짓. Tick마다 매개변수 binding을 다시 복사(8.6절, SR2c2) |
 
 - 부모는 저장하지 않는다(UE `Parent`는 편집기 편의 칸이다). 컴파일이 `subTrees`·`children`을 따라가며 **편집 부모**를 정하고, 압축 부모(frame 안 부모)와 따로 기록한다. UE의 Parent·Next* 풀기와 다른 subtree 판정은 편집 부모(`SourceState->Parent`·`GetRootState`)를 쓴다. 둘은 중첩 Subtree(SR4)에서만 다르다(압축 부모는 무효, 편집 부모는 있음).
-- 뒤 단계 칸: `linkedSubtree`·`linkedAsset`(SR4), `requiredEventToEnter`(SR3), `customTickRate`(SR3), `parameters`·`copyParameterBindingsOnTick`(SR2), `weight`·`considerations`(SR4), 스키마 `SingleTask`(SR2). EditorOnly(`#if ROCKS_WITH_EDITOR_DATA`): `description`·`color`·`expanded`(Strata).
+- 뒤 단계 칸: `linkedSubtree`(SR4c1 — 10.9절), `linkedAsset`(SR4d), `hasRequiredEventToEnter`·`requiredEventToEnter`(SR3a — 9.3절), `customTickRate`(SR3d), `weight`·`considerations`(SR4a — 10.2절), 에셋 `propertyFunctions`(SR4b1 — 10.7절), 스키마 `SingleTask`(SR2). EditorOnly(`#if ROCKS_WITH_EDITOR_DATA`): `description`·`color`·`expanded`(Strata).
 
 `StateTree/StateTreeTransition.h` — `StateTreeTransition : Object`(UE `FStateTreeTransition` struct). condition 목록(`ObjectRefArray`)을 가진 struct는 리플렉션으로 배열 원소가 될 수 없어(`ObjectRefArray`는 복사·이동이 막혀 `Array<S>` 원소가 못 되고, `StructRefArray<S>` 원소는 `ObjectRefArray`를 담지 못한다) 에셋 하위 객체로 둔다(AI `EnvQueryOption`과 같은 해법).
 
@@ -102,13 +107,12 @@ UE 원본:
 | `StateTreeTransitionChangeTypeRules reactivateTargetState` | `ReactivateTargetState` | Default |
 | `bool transitionEnabled` | `bTransitionEnabled` | 참 |
 
-- 뒤 단계 칸: `requiredEvent`·`delegateListener`(SR3).
+- 뒤 단계 칸: `requiredEvent`(SR3a — 9.3절), `delegateListener`(SR3c).
 
 **SR1이 받지 않는 값**(SRD18): 다음은 그 단계 전까지 컴파일 Error `State Tree ({Asset}) {Where} uses {Value}, which is not supported yet`와 `Unsupported`다(조용히 다른 동작으로 바꾸지 않는다).
-- 상태 종류 Linked·LinkedAsset·Subtree(SR4). Subtree는 맨 위 `subTrees`에 있든 일반 상태의 자식이든 상태 둘째 차례(3.7절 1)가 만나는 자리에서 낸다 — 첫 차례는 Subtree 자식을 건너뛰므로 거기서 내지 않으면 조용히 빠진다.
-- 선택 방식 TrySelectChildrenAtRandom·WithHighestUtility·AtRandomWeightedByUtility(SR4).
-- 전환 trigger OnEvent·OnDelegate(SR3).
-- 완료 계열이 아닌 trigger의 `delayTransition` 참(SR3 — 실행기가 지연을 모르면 바로 전환된다). 완료 계열 trigger의 지연은 UE처럼 컴파일이 지운다(3.7절 5).
+- 상태 종류 LinkedAsset(SR4d). Linked와 Subtree는 SR4c1이 받는다(10.9절).
+- 모르는 선택 방식 값. 무작위·utility 셋은 SR4a가 받는다(10.4절).
+- 전환 trigger OnDelegate(SR3c), 다른 trigger와 섞인 OnEvent(9.3절).
 
 ### 3.6 노드: 에셋 노드와 실행 노드(SRD3)
 
@@ -136,7 +140,7 @@ UE 원본:
 
 | 클래스 | 공통 정보 |
 |---|---|
-| `StateTreeRuntimeNode` | `NodeIndex()`(uint16 — template 노드 배열 번호), `NodeId()`(Guid), `NodeName()`, `NodeType()`(에셋 노드 클래스 `TypeId`), `Kind()`(`StateTreeNodeKind` — Task·Condition·Evaluator), `InstanceDataHandle()`(3.8절 — instance 없으면 무효), `InstanceTemplateIndex()`(template 기본값 테이블 번호, 없으면 무효), `BindingsBatch()`·`OutputBindingsBatch()`(template 복사 묶음 번호 — 없으면 무효, 7.7절) |
+| `StateTreeRuntimeNode` | `NodeIndex()`(uint16 — template 노드 배열 번호), `NodeId()`(Guid), `NodeName()`, `NodeType()`(에셋 노드 클래스 `TypeId`), `Kind()`(`StateTreeNodeKind` — Task·Condition·Evaluator·Consideration·PropertyFunction), `InstanceDataHandle()`(3.8절 — instance 없으면 무효), `InstanceTemplateIndex()`(template 기본값 테이블 번호, 없으면 무효), `BindingsBatch()`·`OutputBindingsBatch()`(template 복사 묶음 번호 — 없으면 무효, 7.7절), `EvaluationScopeOffset()`(평가 범위 버퍼 안 offset — condition·consideration만 있다, 4.13절) |
 | `StateTreeRuntimeTask` | 에셋에서 옮긴 `TaskEnabled()`·`TransitionHandlingPriority()`, 생성자 마커 7개(위), virtual `EnterState`·`ExitState`·`StateCompleted`·`Tick`·`TriggerTransitions` |
 | `StateTreeRuntimeCondition` | 컴파일이 정한 `Operand()`·`DeltaIndent()`(int8), `EvaluationMode()`, 생성자 마커 `ShouldCallStateChangeEvents()`, virtual `TestCondition` |
 | `StateTreeRuntimeEvaluator` | virtual `TreeStart`·`TreeStop`·`Tick` |
@@ -153,7 +157,7 @@ UE 원본:
 
 1. **상태**(`CreateStates`).
    - 첫 차례: `subTrees` 중 Subtree 종류가 아닌 것마다 전위 깊이 우선으로 번호를 준다. 자식 중 Subtree 종류는 건너뛴다(부모의 자식 범위에 들지 않는다). 꺼진(`enabled` 거짓) 상태도 번호를 받는다.
-   - 둘째 차례(UE 829–846): `subTrees` 항목마다 stack 깊이 우선으로 위계 전체를 돈다. `pop` 뒤 자식을 차례대로 `push`하므로 자식을 **뒤에서부터** 방문한다(형제 Subtree A·B면 B가 먼저). 만난 Subtree 종류 상태는 부모 없는 frame 뿌리로 첫 차례와 같은 전위 번호를 받는다. SR1에서는 Subtree를 만나면 `Unsupported` Error다(3.5절).
+   - 둘째 차례(UE 829–846): `subTrees` 항목마다 stack 깊이 우선으로 위계 전체를 돈다. `pop` 뒤 자식을 차례대로 `push`하므로 자식을 **뒤에서부터** 방문한다(형제 Subtree A·B면 B가 먼저). 만난 Subtree 종류 상태는 부모 없는 frame 뿌리로 첫 차례와 같은 전위 번호를 받는다.
    - 둘째 차례는 방문 집합을 둔다: 상태마다 한 번만 push하고, 다시 만난 상태는 Error `... is reached twice`와 `InvalidArgument` 뒤 push하지 않는다. 첫 차례는 Subtree 자식을 건너뛰므로 Subtree를 거친 순환(일반 A → Subtree S → A)이나 두 부모 아래 Subtree는 첫 차례에서 보이지 않는다 — 방문 집합이 이것을 막아 순회가 늘 끝난다. 첫 차례가 Error면 둘째 차례로 가지 않는다.
    - 상태마다: 압축 상태의 `Parent`(frame 안 부모), `ChildrenBegin`(자기 다음 번호), `ChildrenEnd`(마지막 자손 다음 번호 — 다음 형제), `Depth`, 이름·태그·종류·선택 방식·켜기·선행 검사 마커를 채우고 편집 부모를 기록한다. 부모가 없으면 frame을 하나 더한다(`StateTreeCompactFrame { rootState; numberOfTasksStatusMasks; }`).
    - 빈 참조 자식·`subTrees` 항목은 Warning `State Tree ({Asset}) state ({State}) has a missing child state`(맨 위는 `State Tree ({Asset}) has a missing root state`) 뒤 건너뛴다. UE는 말없이 건너뛴다 — 다른 점이다.
@@ -163,13 +167,13 @@ UE 원본:
    - 뿌리 frame이 없으면 Error `State Tree ({Asset}) has no root state`와 `InvalidArgument`다.
 2. **evaluator**(`CreateEvaluators`): 노드 배열 맨 앞. 빈 참조는 Warning `State Tree ({Asset}) has a missing evaluator` 뒤 건너뛴다(UE는 말없이 — 다른 점).
 3. **전역 task**(`CreateGlobalTasks`): 그다음. 빈 참조는 Warning `State Tree ({Asset}) has a missing global task` 뒤 건너뛴다(UE는 말없이). 전역 task 수 > 32면 Error `State Tree ({Asset}) exceeds the maximum number of global tasks (32)`. 완료 mask는 시작 bit 0이다(아래).
-4. **상태 task와 매개변수 자리**(`CreateStateTasksAndParameters`): 상태 번호 순. 상태마다 활성 자리 첫 번호 = 부모 첫 번호 + 부모 자리 수(뿌리는 0)이고, 자리는 매개변수(3.8절) → (SR3: 필요 event) → task 순이다. 빈 task 참조는 Warning `State Tree ({Asset}) state ({State}) has a missing task` 뒤 건너뛴다(UE는 말없이). task 수 > 32면 Error `State Tree ({Asset}) state ({State}) exceeds the maximum number of tasks (32)`, 자리 수 > 255는 `CapacityExceeded`. 완료 mask는 부모의 다음 bit(뿌리는 전역 task 끝 bit)에서 시작하고 frame의 mask 수를 갱신한다.
+4. **상태 task와 매개변수 자리**(`CreateStateTasksAndParameters`): 상태 번호 순. 상태마다 활성 자리 첫 번호 = 부모 첫 번호 + 부모 자리 수(뿌리는 0)이고, 자리는 매개변수(3.8절) → task 순이다(필요 event는 자리를 쓰지 않는다 — SRD61). 빈 task 참조는 Warning `State Tree ({Asset}) state ({State}) has a missing task` 뒤 건너뛴다(UE는 말없이). task 수 > 32면 Error `State Tree ({Asset}) state ({State}) exceeds the maximum number of tasks (32)`, 자리 수 > 255는 `CapacityExceeded`. 완료 mask는 부모의 다음 bit(뿌리는 전역 task 끝 bit)에서 시작하고 frame의 mask 수를 갱신한다.
 5. **전환과 enter condition**(`CreateStateTransitions`): 상태 번호 순으로 상태마다 enter condition(노드 배열에 이어 붙임) → 전환마다 [압축 전환 → 그 condition]이다.
    - enter condition 중 실행 condition의 `ShouldCallStateChangeEvents()`가 하나라도 참이면 상태 마커 `hasStateChangeConditions`(UE 1458–1470).
    - 빈 전환 참조는 Warning `State Tree ({Asset}) state ({State}) has a missing transition` 뒤 건너뛴다(UE struct 배열에는 빈 원소가 없다). 같은 전환 객체가 두 자리에 나오면 Error `State Tree ({Asset}) transition ({Transition}) is used twice`.
-   - 전환: trigger·우선순위·변화 규칙·켜기·지연을 옮긴다. 처리 순서는 UE 그대로다: 지연 옮기기 → 선택 방식 TryFollowTransitions 상태의 지연 전환 Warning `Transition to '{Target}' with delay will be ignored during state selection.`(완료 계열도 지우기 전이라 Warning이 난다. UE 1650–1654처럼 `delayTransition` 마커만 보므로 지연 값이 0이어도 난다) → 완료 계열 trigger(OnStateCompleted·Succeeded·Failed)는 우선순위 None·지연 지우기, 대상 None이면 Error `State completion transition to '{Target}' must have transition to valid state, 'None' not accepted.`. 3.5절 SR1 규칙 때문에 SR1에서 지연이 남는 것은 완료 계열뿐이다.
+   - 전환: trigger·우선순위·변화 규칙·켜기·지연을 옮긴다. 지연은 완료 계열이 아닌 trigger만 옮기고, 담을 수 없는 값은 Error다(9.11절). 그다음은 UE 순서다: 선택 방식 TryFollowTransitions 상태의 지연 전환 Warning `Transition to '{Target}' with delay will be ignored during state selection.`(완료 계열에도 난다. UE 1650–1654처럼 `delayTransition` 마커만 보므로 지연 값이 0이어도 난다) → 완료 계열 trigger(OnStateCompleted·Succeeded·Failed)는 우선순위 None, 대상 None이면 Error `State completion transition to '{Target}' must have transition to valid state, 'None' not accepted.`.
    - 대상 풀기(UE `ResolveTransitionStateAndFallback`): GotoState는 id로 찾고(없으면 Error `Failed to resolve transition to state '{Target}'.`, 대상 선택 방식 None이면 Error `The target State '{Target}' is not selectable, it's selection behavior is set to None.`, 편집 뿌리가 다르면 Warning `Target state '{Target}' is in different subtree. Verify that this is intentional.`), Parent는 편집 부모(없으면 — 맨 위 상태 — Error `Failed to resolve transition, there's no selectable parent state.`), NextState·NextSelectableState는 편집 부모의 자식 중 자기 뒤에서 켜져 있고 선택 방식이 None이 아닌 첫 형제(없거나 맨 위 상태면 Error `Failed to resolve transition, there's no selectable next state.`), NextParent·NextSelectableParent는 편집 부모의 그런 다음 형제(없으면 Error `Failed to resolve transition, there's no selectable next state for the parent state.`), Succeeded·Failed는 특별 handle, None은 무효 handle이다. 형제 찾기는 빈 자식 참조를 건너뛴다(UE `GetNextSelectableSiblingState`는 null 자식을 역참조한다). NextSelectable 둘은 fallback NextSelectableSibling, 나머지는 None.
-   - 상태 마커: 켜진 전환의 trigger로 `hasTickTriggerTransitions`·`hasCompletedTriggerTransitions`·`hasSucceededTriggerTransitions`·`hasFailedTriggerTransitions`를 모은다(event·delegate 마커는 SR3).
+   - 상태 마커: 켜진 전환의 trigger로 `hasTickTriggerTransitions`·`hasCompletedTriggerTransitions`·`hasSucceededTriggerTransitions`·`hasFailedTriggerTransitions`·`hasEventTriggerTransitions`(9.3절)를 모은다(delegate 마커는 SR3c).
    - 상태 하나의 enter condition·전환·전환 하나의 condition 수는 255 이하(uint8 — 넘으면 `CapacityExceeded`).
 6. **condition 식**(`CreateConditions`): 목록 첫 항은 Operand Copy·들여쓰기 0, 나머지는 자기 `expressionOperand`, 들여쓰기는 [0, `MaxExpressionIndent`(4)]로 자른다(UE `Clamp`). `DeltaIndent` = 다음 항 들여쓰기 − 자기 들여쓰기(마지막은 0까지).
    - 빈 condition 참조는 Error `State Tree ({Asset}) state ({State}) has a missing condition`과 `InvalidArgument`다. UE도 빈 condition은 `CreateNode`가 null이라 컴파일이 실패한다(`Failed to create state enter condition.`·`Failed to create condition for transition to '%s'.`). 건너뛰면 식의 들여쓰기가 다시 계산돼 뜻이 조용히 바뀐다.
@@ -177,7 +181,7 @@ UE 원본:
    - Multiply는 consideration 전용이라 condition의 첫 항이 아닌 자리에서 Error `State Tree ({Asset}) condition ({Node}) uses the Multiply operand`다(UE 실행기 `TestAllConditions`는 `checkf(false, "Unhandled operand")`로 멈춘다 — Shipping에서는 값이 그대로다). 첫 항은 편집 값과 상관없이 Copy라 Multiply여도 Error가 아니다(UE도 첫 항 편집 값을 보지 않는다).
    - ForcedTrue·ForcedFalse는 그대로 옮긴다(UE Info 로그는 들이지 않는다).
 7. **노드 하나 만들기**(`CreateNode`·`CreateTask`·`CreateEvaluator`): 노드 번호를 주고(16 bit — 넘으면 `CapacityExceeded`), `CreateRuntimeNode`를 부른다(실패는 Error `State Tree ({Asset}) node ({Node}) can't be created: {Error}`와 그 오류). 실행 노드 종류가 자리와 다르면 Error `... created a runtime node of another kind`와 `InvalidArgument`. instance 기본값이 있으면 template 기본값 테이블에 복사한다(3.8절). 노드 하나가 두 자리에 나오면 Error `State Tree ({Asset}) node ({Node}) is used twice`.
-8. **id와 이름 테이블**: 상태 id → handle, 노드 id → 번호, 전환 id → 번호(UE `IDToStateMappings` 등 — 기록 전환·debugger). 상태·전환·노드 id가 비었거나 에셋 안에서 겹치면 Error `State Tree ({Asset}) {Kind} ({Name}) has an empty id`·`... id {Id} is used twice`와 `InvalidArgument`다(SRD20 — 기록 전환이 다른 process에서 같은 대상을 가리켜야 하고, binding 소스 id(SR2)가 하나를 가리켜야 한다).
+8. **id와 이름 테이블**: 상태 id → handle, 노드 id → 번호, 전환 id → 번호(UE `IDToStateMappings` 등 — 기록 전환·debugger). 상태·전환·노드 id가 비었거나 에셋 안에서 겹치면 Error `State Tree ({Asset}) {Kind} ({Name}) has an empty id`·`... id {Id} is used twice`와 `InvalidArgument`다. 매개변수 id(SR2c2)도 함께 겹침을 본다. 빈 매개변수 id는 묶음이 비어 있지 않을 때만 Error다(8.3절)(SRD20 — 기록 전환이 다른 process에서 같은 대상을 가리켜야 하고, binding 소스 id(SR2)가 하나를 가리켜야 한다).
    - 선행: Strata StateTree 편집의 복사·붙여넣기·복제는 이 id를 다시 발급해야 한다(LZ5c2a1 Text 키 재발급과 같은 자리의 hook). 그 hook 없이 복제하면 정상 편집이 컴파일 Error가 된다 — Strata StateTree 편집 단계의 선행으로 적는다.
 8a. **property binding**(SR2b2 — 7.4–7.7절): id 검사가 끝난 뒤(소스·대상 id를 id 테이블로 찾으므로 id가 겹치지 않아야 한다), 실행 데이터 마무리(9단계 전 SR1b 마커·평가 범위) 앞이다. 대상 노드 번호 순으로 binding을 풀어 복사 묶음을 만든다. UE는 노드를 만들며 묶음을 만들지만 결과(노드별 묶음·묶음 안 순서)는 같다.
 9. 실패하면 만든 실행 노드·기본값을 모두 소멸한다(누수 없음).
@@ -195,24 +199,26 @@ UE 원본:
 
 | 칸 | 뜻 |
 |---|---|
-| `States()` | `StateTreeCompactState` 배열(UE `FCompactStateTreeState` 중 SR1 칸: 이름·태그·부모·자식 범위·enter condition 범위·전환 범위·task 범위·매개변수 handle·완료 mask·mask 번호·첫 bit·완료 방식·task 수·켜진 task 수·instance 자리 수·깊이·종류·선택 방식·켜기·선행 검사·`hasStateChangeConditions`·전환 마커 4개. 실행 마커는 SR1b, event·delegate·OnlyOnEvents·일정 tick 마커는 SR3) |
+| `States()` | `StateTreeCompactState` 배열(UE `FCompactStateTreeState` 중 SR1 칸: 이름·태그·부모·자식 범위·enter condition 범위·전환 범위·task 범위·매개변수 handle·완료 mask·mask 번호·첫 bit·완료 방식·task 수·켜진 task 수·instance 자리 수·깊이·종류·선택 방식·켜기·선행 검사·`hasStateChangeConditions`·전환 마커 4개. 매개변수 복사 묶음 `parameterBindingsBatch`와 `copyParameterBindingsOnTick`은 SR2c2, 실행 마커는 SR1b, 필요 event 서술과 event·OnlyOnEvents 마커는 SR3a(9.3절), delegate 마커는 SR3c, 일정 tick 마커는 SR3d) |
 | `Transitions()` | `StateTreeCompactTransition`(condition 범위·대상·지연·trigger·우선순위·fallback·변화 규칙·켜기) |
 | `Frames()` | `StateTreeCompactFrame` |
 | `Nodes()` | 실행 노드 배열(번호 순) |
 | `EvaluatorsBegin/Num`·`GlobalTasksBegin/Num`·`CompletionGlobalTasksMask`·`CompletionGlobalTasksControl` | 전역 범위 |
 | `InstanceTemplates()` | instance 기본값 테이블(아래) |
 | `GlobalInstanceDataNum()` | 전역 자리 수 |
+| `DefaultParameters()` | 전역 매개변수의 기본값(에셋 묶음의 사본 — 8.3절, SR2c2) |
 | `FindState(Guid)`·`FindNode(Guid)`·`FindTransition(Guid)` | 이름 테이블 |
 | `AssetName()`·`Asset()` | 설명·같은 에셋 판정 |
-| `NeedsTagDictionary()` | SRD6 마커(SR3이 켠다 — 태그 시작 상태는 Start 인자라 사전 필요를 Start가 판정한다, SRD36) |
+| `NeedsTagDictionary()` | SRD6 마커(event 서술의 태그가 켠다, 9.3절 — 태그 시작 상태는 Start 인자라 사전 필요를 Start가 판정한다, SRD36) |
 | `Copies()`·`CopyBatches()`·`CopySteps()`·`BindingTypes()` | property binding 복사 표·묶음·공용 값 자리 단계 pool·binding이 쓰는 형식 lease(7.7절 — SR2b2) |
+| `PropertyReferences()` | property ref가 가리키는 소스 자리 표(ref의 번호가 이 표의 칸 — 8.7절, SR2c3) |
 
 **instance 기본값 테이블**: 항목마다 `{ TypeLease type; 기본값(type 크기·정렬로 template allocator에 만든 값) }`. 노드의 `InstanceDefaults()`를 형식의 복사 op로 복사해 만든다(복사 op가 없는 형식은 Error `State Tree ({Asset}) node ({Node}) instance data type {Type} can't be copied`). template 소멸이 값을 소멸한다.
 
 **자리 번호 규칙**(UE 그대로 — 종류마다 다르다):
 - **전역 자리**(`GlobalInstanceData`): 번호 = 지금까지의 전역 자리 수다(UE `InstanceStructs.Num()`). instance data가 없는 evaluator·전역 task는 자리를 차지하지 않고 handle이 무효다 — 다음 노드가 그 번호를 쓴다. Start가 모두 만들고 Stop이 소멸한다(SR1b).
-- **활성 자리**(`ActiveInstanceData`): 상태마다 [매개변수 자리 → (SR3 필요 event 자리 — 상태에 필요 event가 있을 때) → task 자리들]. 빈 참조가 아닌 task는 instance data가 없어도 늘 자리 하나를 차지하고(UE `InstanceDataIndex++`) 자리 수에 든다. instance가 없으면 그 task의 handle과 기본값 번호만 무효다. 상태 첫 번호 규칙(3.7절 4) 때문에 활성 경로 하나의 자리는 겹치지 않는 연속 번호다. 들어갈 때 만들고 나갈 때 소멸한다(SR1b).
-  - 매개변수 자리: UE는 상태마다 `FCompactStateTreeParameters` 자리를 늘 만든다. Rocks는 리플렉션 struct `StateTreeCompactParameters { ROCKS_PROPERTY() PropertyBag parameters; }`(UE `FCompactStateTreeParameters`)를 자리 형식으로 두고, SR2 전에는 빈 묶음이다. 번호 규칙을 SR2와 맞추려고 자리를 지금 둔다.
+- **활성 자리**(`ActiveInstanceData`): 상태마다 [매개변수 자리 → task 자리들]. 빈 참조가 아닌 task는 instance data가 없어도 늘 자리 하나를 차지하고(UE `InstanceDataIndex++`) 자리 수에 든다. instance가 없으면 그 task의 handle과 기본값 번호만 무효다. 상태 첫 번호 규칙(3.7절 4) 때문에 활성 경로 하나의 자리는 겹치지 않는 연속 번호다. 들어갈 때 만들고 나갈 때 소멸한다(SR1b).
+  - 매개변수 자리: UE는 상태마다 `FCompactStateTreeParameters` 자리를 늘 만든다. Rocks는 리플렉션 struct `StateTreeCompactParameters { ROCKS_PROPERTY() PropertyBag parameters; }`(UE `FCompactStateTreeParameters`)를 자리 형식으로 두고, 기본값은 에셋 상태 묶음의 사본이다(SR2c2 — 8.3절). 매개변수가 없는 상태는 빈 묶음이다.
 - **condition 자리**(`EvaluationScopeInstanceData`): UE 5.8 기본(`bEnableConditionWithEvaluationScopeInstanceData` 참)처럼 condition instance data는 평가하는 동안만 산다. 번호 = 지금까지의 평가 범위 자리 수이고 instance가 없으면 자리가 없다. 평가 범위 버퍼(식 하나의 크기·정렬 합 — enter condition 목록·전환마다)는 SR1b 실행기가 쓴다.
 
 `StateTreeInstanceData`(`StateTree/StateTreeInstanceData.h`): 컴포넌트가 가진 실행 상태다(1.3절). SR1a는 만들기·소멸과 전역 자리만 둔다.
@@ -237,16 +243,16 @@ UE 원본:
 | `StateTreeCompile_NodeOrder` | 노드 번호(evaluator → 전역 task → 상태 task(상태 순) → 상태마다 enter condition → 전환 condition), 데이터 handle, 노드 id 테이블, 두 자리 노드·두 자리 전환 Error, 빈 evaluator·전역 task·task·전환 Warning |
 | `StateTreeCompile_InstanceLayout` | 상태별 첫 자리(부모 다음)·매개변수 자리·task 자리, instance 없는 상태 task가 자리를 차지함, instance 없는 evaluator가 다음 번호를 당김, 전역 자리 수, 기본값 복사(노드 필드 값), 강한 참조 멤버(복사 op 없음) Error |
 | `StateTreeCompile_CompletionMask` | task 수·완료 제외·꺼진 task·빈 상태(자기 bit가 task bit 위), 전역 task 0개도 bit 0을 쓰고 뿌리가 bit 1에서 시작, 32 bit 넘김(다음 mask·끝 bit), frame mask 수, 전역 task 33개 Error, task 32개 모두 완료 제외(33 bit) Error |
-| `StateTreeCompile_Transitions` | 대상 종류 8개 풀기와 fallback, 맨 위 상태의 Parent·Next* Error, 빈 형제 건너뜀, 완료 trigger 우선순위 None·지연 지움·None 대상 Error, TryFollowTransitions 상태의 완료 전환 지연 Warning(지우기 전·지연 값 0 포함), 꺼진 상태로 GotoState 허용, 선택 방식 None 대상 Error, 다른 subtree Warning, 상태 마커 |
+| `StateTreeCompile_Transitions` | 대상 종류 8개 풀기와 fallback, 맨 위 상태의 Parent·Next* Error, 빈 형제 건너뜀, 완료 trigger 우선순위 None·지연 없음·None 대상 Error, TryFollowTransitions 상태의 완료 전환 지연 Warning(지연 값 0 포함), 꺼진 상태로 GotoState 허용, 선택 방식 None 대상 Error, 다른 subtree Warning, 상태 마커 |
 | `StateTreeCompile_ConditionExpression` | 첫 항 Copy·들여쓰기 자르기·DeltaIndent, 빈 condition Error(enter·전환), Copy·Multiply 편집 값 Error(첫 항 Multiply는 무시), 평가 방식 옮김, `hasStateChangeConditions` |
-| `StateTreeCompile_Unsupported` | SR1이 받지 않는 종류(맨 위·자식 Subtree 포함)·선택 방식·trigger·완료 계열 아닌 지연의 `Unsupported` Error(값마다) |
+| `StateTreeCompile_Unsupported` | 받지 않는 종류(LinkedAsset)·모르는 선택 방식·섞인 trigger의 `Unsupported` Error(값마다) |
 | `StateTreeCompile_Failures` | 노드 만들기 실패 전파·빈 포인터·다른 종류, 실패 뒤 실행 노드 누수 없음, 상태·전환·노드 id 빈 값·중복 Error, 읽지 못하는 노드 이름(다른 name pool)은 그 오류로 실패, 모든 자리의 할당 실패 전파·누수 없음 |
 | `StateTreeCompile_Limits` | 상태 수 0xFFFC 받음·넘으면 Error(특별 값 충돌 없음) — 큰 시험은 생성 도우미로 |
 | `StateTreeCompile_Deterministic` | 같은 에셋 두 번 만들기의 번호·테이블이 같음, 패키지 왕복 뒤에도 같음 |
 | `StateTreeInstanceData_GlobalSlots` | Initialize가 전역 자리를 기본값으로 만들고 Reset이 소멸(생존 수), 만들기 실패 뒤 소멸 |
 | `StateTreeAsset_PackageRoundTrip` | 에디터 패키지 왕복(상태·전환·노드 하위 객체·condition 식 칸·instance 필드), 재저장 byte |
 
-SR4 시험 예정(지금 규칙만 정함): 둘째 차례 순서(형제 Subtree 뒤에서부터), 일반 상태 아래 Subtree가 부모 없는 frame 뿌리(태그로 그 Subtree에서 시작하면 그 Subtree가 frame 뿌리 — 5.2절), 중첩 Subtree의 편집 부모와 압축 부모.
+둘째 차례의 순서와 frame 뿌리, 중첩 Subtree는 `StateTreeLinkedCompile_*`(10.9절)가 본다.
 
 ### 3.11 결정
 
@@ -254,7 +260,7 @@ SR4 시험 예정(지금 규칙만 정함): 둘째 차례 순서(형제 Subtree 
 |---|---|---|
 | SRD16 | SR1을 SR1a(에셋·컴파일·배치)·SR1b(실행기 핵심)·SR1c(시작 인자·나눠 부르는 Tick·요청 API)로 나눈다 | UE 실행기 8,400줄. AI2 나눔과 같은 크기 |
 | SRD17 | instance data 기본값은 에셋 노드의 형식 있는 필드다(`InstanceDefaults` = `StateTreeInstanceDefaults::Of(field)`). 객체 참조는 weak, 에셋은 soft | InstancedStruct는 묶음을 담지 못한다(2.3절). 형식을 필드에서 끌어내 어긋남이 없다. 강한 참조는 복사 op가 없다 |
-| SRD18 | 뒤 단계 값(종류·선택 방식·trigger·완료 계열 아닌 지연)은 그 단계 전까지 컴파일 `Unsupported` Error다 | 조용히 다른 동작으로 돌지 않게 한다. 에셋 칸은 그 단계가 더한다 |
+| SRD18 | 뒤 단계 값(종류·선택 방식·trigger)은 그 단계 전까지 컴파일 `Unsupported` Error다 | 조용히 다른 동작으로 돌지 않게 한다. 에셋 칸은 그 단계가 더한다 |
 | SRD19 | 번호 규칙은 UE 그대로(상태 전위와 둘째 차례·노드 순서·자리 종류별 번호)이고 condition instance는 평가 범위다(UE 5.8 기본) | 기록 전환·debugger 번호가 UE와 같은 뜻이다. 결정성(SRD2 (3)) |
 | SRD20 | 상태·전환·노드의 중복 사용, id 빈 값·중복, 빈 condition, 편집 값 Copy·condition Multiply는 컴파일 Error다. 빈 evaluator·task·전환·자식은 Warning 뒤 건너뛴다 | UE는 편집기가 막거나(Copy·중복) 컴파일이 실패하거나(빈 condition) assert한다(Multiply). Rocks는 데이터가 다른 길로도 들어온다(도구·import). 빈 칸 건너뛰기는 UE와 같은 결과이고 Warning만 더한다 |
 | SRD21 | UE 결함 둘을 고친다: 상태 번호가 특별 handle 값과 겹치지 않게 상한 0xFFFC, 완료 bit가 32를 넘는 상태는 Error | UE는 둘 다 검사가 없어 잘못된 handle·mask 0이 된다 |
@@ -265,7 +271,7 @@ SR4 시험 예정(지금 규칙만 정함): 둘째 차례 순서(형제 Subtree 
 - **컴파일러 파일**: `StateTreeCompiler`(rocks 이름공간 클래스 — template·실행 노드·빌드 문맥의 friend)를 `Private/StateTreeCompilerInternal.h`에 선언하고 본문을 셋으로 나눈다 — `StateTreeCompiler.cpp`(순서·상태·id 테이블·이름), `StateTreeCompilerNodes.cpp`(evaluator·전역 task·상태 task·노드 하나·완료 mask), `StateTreeCompilerTransitions.cpp`(enter condition·전환·condition 식).
 - **오류 흐름**: 데이터 오류는 로그하고 첫 코드를 기억한 뒤 단계를 이어 가고, 단계 끝에서 실패한다(3.7절). 이어 갈 번호가 없는 상한(상태 0xFFFC·노드 0xFFFF·전환 0xFFFF·기본값 테이블 0xFFFF)과 할당·빌리기 실패는 바로 멈춘다. 상한으로 멈출 때도 반환 오류는 기억한 첫 코드다.
 - **상한 추가**: 기본값 테이블 번호(`StateTreeIndex16`)와 전환 번호(`FindTransition`)가 16 bit라 넘으면 Error `State Tree ({Asset}) has more than {Limit} instance defaults`·`... transitions`와 `CapacityExceeded`다(UE도 같은 16 bit 번호를 쓴다). 목록 상한(3.7절 5 — uint8 칸)은 `State Tree ({Asset}) {Where} has more than {Limit} conditions`·`... transitions`다.
-- **상태 자리 수**: 매개변수 하나 + task(≤ 32)라 255를 넘을 수 없다(SR3 필요 event 자리를 더해도). 3.7절 4의 "자리 수 > 255는 `CapacityExceeded`"는 실행 검사 대신 정적 확인(`static_assert`)으로 둔다.
+- **상태 자리 수**: 매개변수 하나 + task(≤ 32)라 255를 넘을 수 없다. 3.7절 4의 "자리 수 > 255는 `CapacityExceeded`"는 실행 검사 대신 정적 확인(`static_assert`)으로 둔다.
 - **진단 자리 문구**: `{Where}`는 `state (이름)`·`state (이름) transition (객체 이름)`·`global tasks`다. 상태 이름은 `name`(비면 객체 이름), 전환은 객체 이름이다. UE 문구를 옮긴 전환 진단은 `State Tree ({Asset}) {Where}: <UE 문구>`다.
 - **시험 파일**: 3.10절 시험을 셋으로 나눈다 — `StateTreeCompileTests.cpp`(StateOrder·NodeOrder·InstanceLayout·CompletionMask·Limits), `StateTreeCompileTransitionTests.cpp`(Transitions·ConditionExpression·Unsupported·Failures — 할당 실패 전 자리 누수 없음 포함), `StateTreeAssetTests.cpp`(Deterministic·InstanceData_GlobalSlots·PackageRoundTrip). 공용은 `StateTreeTestSupport.h`(로그 기록·생존 블록을 세는 실패 allocator·트리 만들기)와 기대 문구 `StateTreeCompileMessages.h`다.
 - **실행 노드 기반 생성자**: `StateTreeRuntimeNode` 생성자는 private이고 종류 기반 셋(`StateTreeRuntimeTask`·`StateTreeRuntimeCondition`·`StateTreeRuntimeEvaluator`)만 friend다. 그래서 `Kind()`와 실제 형식이 늘 맞아 컴파일러가 종류를 확인한 뒤 그 기반으로 바꿀 수 있다.
