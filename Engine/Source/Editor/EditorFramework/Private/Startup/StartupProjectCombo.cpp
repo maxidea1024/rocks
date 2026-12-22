@@ -49,7 +49,7 @@ void NotifySaveFailed(Allocator& allocator, EditorNotifications* notifications) 
 Result<void> ChangeStartupProject(Allocator& allocator, StartupProject& startup,
                                   StartupProjectMode mode,
                                   EditorNotifications* notifications) noexcept {
-    const Result<void> changed = startup.SetMode(mode);
+    Result<void> changed = startup.SetMode(mode);
     if (!changed) {
         NotifySaveFailed(allocator, notifications);
     }

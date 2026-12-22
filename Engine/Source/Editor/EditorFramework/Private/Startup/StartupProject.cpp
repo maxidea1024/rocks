@@ -80,9 +80,9 @@ Result<void> StartupProject::SetMode(StartupProjectMode mode) noexcept {
     }
 
     if (state_ == State::File) {
-        const Result<void> stored = mode == StartupProjectMode::MostRecentProject
-                                        ? WriteAutoLoadProject(file_.View(), current_.View())
-                                        : RemoveAutoLoadProject(file_.View());
+        Result<void> stored = mode == StartupProjectMode::MostRecentProject
+                                  ? WriteAutoLoadProject(file_.View(), current_.View())
+                                  : RemoveAutoLoadProject(file_.View());
         if (!stored) {
             Log::Warning(LogEditorFramework,
                          "The auto-load file '{File}' could not be changed ({Error})", file_.View(),
