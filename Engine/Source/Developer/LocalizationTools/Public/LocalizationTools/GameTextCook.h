@@ -14,9 +14,6 @@
 // 문구를 건드리지 않는다.
 namespace rocks {
 
-// 쿠킹 루트 아래 문구 폴더 이름이다(`<쿠킹 루트>/Localization/<언어>.textcat`).
-inline constexpr StringView CookedTextFolderName = "Localization";
-
 // PrepareGameTexts의 입력이다(모두 빌림 — 호출 동안 살아 있다).
 struct GameTextCookDesc {
     // 출력 줄 앞의 명령 이름이다("asset-cook" — 정적 문자열).

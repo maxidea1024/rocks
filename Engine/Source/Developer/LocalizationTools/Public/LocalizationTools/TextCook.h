@@ -57,7 +57,8 @@ struct TextCookResult {
     // 사라진 파일은 없다).
     Array<String> removed;
     // written 가운데 교체는 보이지만 디렉터리 동기화를 확인하지 못한 경로다(WriteFileAtomically의
-    // notDurable — 부르는 쪽이 경고한다).
+    // notDurable — 부르는 쪽이 경고한다). 이번에 만든 출력 폴더의 이름을 확인하지 못했으면 그
+    // 폴더도 담는다.
     Array<String> notDurable;
 };
 

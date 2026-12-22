@@ -40,6 +40,39 @@ Result<void> TextCookJoin(StringView folder, StringView name, String& out) noexc
     return out.TryAppend(name);
 }
 
+// 새로 만든 folder의 이름을 저장 매체에 남긴다(부모 디렉터리 동기화 — WriteFileAtomically는 folder
+// 안만 동기화한다). 확인하지 못하면 notDurable에 folder를 담는다.
+Result<void> TextCookSyncParent(platform::FileSystem& files, StringView folder,
+                                TextCookResult& out) noexcept {
+    usize end = folder.ByteCount();
+    while (end > 0 && TextCookFolderSeparated(folder.SliceBytes(0, end))) {
+        --end;
+    }
+
+    while (end > 0 && !TextCookFolderSeparated(folder.SliceBytes(0, end))) {
+        --end;
+    }
+
+    // 구분자가 없으면 현재 작업 폴더 바로 아래다. 부모가 루트(`/`·`C:/`)일 수 있어 끝 구분자는
+    // 남긴다.
+    const StringView parent = end == 0 ? StringView(".") : folder.SliceBytes(0, end);
+    const platform::FileStatus synced = files.SyncDirectory(parent.Data(), parent.ByteCount());
+    if (synced) {
+        return Result<void>::Success();
+    }
+
+    if (synced.code != platform::FileCode::NotDurable) {
+        return Result<void>::Failure(FileErrorCode(synced));
+    }
+
+    String unsynced(TextAllocator());
+    if (auto copied = unsynced.TryAssign(folder); !copied) {
+        return copied;
+    }
+
+    return out.notDurable.TryPushBack(Move(unsynced));
+}
+
 // 두 진단이 같다(무게·파일·행·열·메시지 — 원문 파일 진단은 언어마다 다시 나온다).
 bool TextCookSameDiagnostic(const TextCatalogDiagnostic& left,
                             const TextCatalogDiagnostic& right) noexcept {
@@ -335,6 +368,13 @@ Result<void> WriteTextCatalogs(platform::FileSystem& files, const PreparedTextCa
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    bool existed = false;
+    if (const platform::FileStatus looked =
+            files.DirectoryExists(outputFolder.Data(), outputFolder.ByteCount(), existed);
+        !looked) {
+        return Result<void>::Failure(FileErrorCode(looked));
+    }
+
     for (const PreparedTextCatalog& file : prepared.files) {
         auto written = WriteFileAtomically(files, TextAllocator(), outputFolder, file.name.View(),
                                            file.bytes.View());
@@ -362,6 +402,12 @@ Result<void> WriteTextCatalogs(platform::FileSystem& files, const PreparedTextCa
 
         if (auto pushed = out.written.TryPushBack(Move(path)); !pushed) {
             return pushed;
+        }
+    }
+
+    if (!existed) {
+        if (auto synced = TextCookSyncParent(files, outputFolder, out); !synced) {
+            return synced;
         }
     }
 

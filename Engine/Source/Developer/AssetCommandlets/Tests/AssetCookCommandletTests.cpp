@@ -401,6 +401,9 @@ TEST(AssetCookCommand_LeavesOutTextsTheGameDoesNotUse) {
     REQUIRE(cook.scene.WriteFile("Content/Localization/en/Tool.json5",
                                  "{ format: 1, culture: \"en\", domain: \"Tool\", use: \"tools\", "
                                  "texts: { \"Tool.Open\": { source: \"OnlyInTools\" } } }\n"));
+    // 메타데이터 폴더는 열지도 않는다(깨진 파일이어도 쿠킹된다).
+    REQUIRE(cook.scene.MakeDirectory("Content/Localization/en/Meta"));
+    REQUIRE(cook.scene.WriteFile("Content/Localization/en/Meta/Game.json5", "{ OnlyInMetadata"));
     REQUIRE(cook.scene.MakeDirectory("Content/Localization/en-XA"));
     REQUIRE(cook.scene.MakeDirectory("Content/Localization/not_a_tag"));
     REQUIRE(cook.scene.MakeDirectory("Content/Localization/qqq"));
@@ -422,7 +425,8 @@ TEST(AssetCookCommand_LeavesOutTextsTheGameDoesNotUse) {
     REQUIRE(
         ReadWholeFile(platform::PhysicalFileSystem(), path.View(), 1024 * 1024, bytes, existed));
     const StringView content(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
-    CHECK(content.Contains("Game.Start") && !content.Contains("OnlyInTools"));
+    CHECK(content.Contains("Game.Start") && !content.Contains("OnlyInTools") &&
+          !content.Contains("OnlyInMetadata"));
 }
 
 // 번역 파일 오류가 하나라도 있으면 종료 코드 1이고 매니페스트도 문구 파일도 쓰지 않는다(있던 것은
