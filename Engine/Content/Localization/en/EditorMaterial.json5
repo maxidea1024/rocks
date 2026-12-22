@@ -3,6 +3,7 @@
   "format": 1,
   "culture": "en",
   "domain": "EditorMaterial",
+  "use": "tools",
   "texts": {
     "AssetKind.Material": {
       "source": "Material"
