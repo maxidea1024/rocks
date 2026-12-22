@@ -20,10 +20,12 @@ SR1b가 하지 않는 것과 그 단계:
 |---|---|
 | 시작 인자(태그 시작 상태), 나눠 부르는 Tick, `RequestTransition`·`FinishTask` | SR1c(5장) |
 | `RandomSeed`(SRD35) | SR3 |
-| 초기 전역 매개변수 | SR2 |
+| 초기 전역 매개변수 | SR2c2(8.5절) |
 | binding 복사(`CopyBatch`·출력 binding·`bShouldCopyBoundProperties*`의 효과), 문맥 data·외부 data 수집 | SR2 |
-| event·delegate·전환 지연·일정 tick(`cachedRequestTick` 소비)·약한 문맥 | SR3 |
-| 여러 frame(Linked·LinkedAsset·Subtree), utility·무작위 선택, 스키마의 선택 규칙 | SR4·SR6 |
+| event | SR3a(9장) |
+| delegate, 약한 문맥과 일정 tick(`cachedRequestTick` 소비) | SR3c, SR3d(전환 지연은 SR3b — 9.11절) |
+| 여러 frame(Linked·Subtree는 SR4c1 — 10.9절, LinkedAsset은 SR4d), 스키마의 선택 규칙 | SR4c–SR4e·SR6 |
+| utility·무작위 선택 | SR4a(10장) |
 | 기록 전환·debugger trace·실행 확장 | SR5·SR8 |
 
 컴파일이 위 값을 `Unsupported`로 막으므로(SRD18) SR1b 실행기가 만나는 상태 종류는 State·Group, 선택 방식은 None·TryEnterState·TrySelectChildrenInOrder·TryFollowTransitions, trigger는 완료 계열·OnTick이다.
@@ -62,7 +64,7 @@ SR1b가 하지 않는 것과 그 단계:
 - 모두 `const noexcept` virtual이다(실행 노드는 template이 나눠 쓴다 — 바뀌는 값은 instance에만).
 - condition에 UE `bShouldStateChangeOnReselect`(기본 참) 생성자 칸 `shouldStateChangeOnReselect_`를 더한다(protected — task와 같다).
 
-**`StateTreeTransitionResult`**(`StateTree/Execution/StateTreeTransitionResult.h` — UE `FStateTreeTransitionResult`): `sourceStateId`(uint32 — 0은 없음), `targetState`, `currentState`(콜백 중인 상태 — 전역 노드는 무효), `currentRunStatus`(Unset), `changeType`(Changed), `priority`(None). frame id는 SR4가 더한다.
+**`StateTreeTransitionResult`**(`StateTree/Execution/StateTreeTransitionResult.h` — UE `FStateTreeTransitionResult`): `sourceStateId`(uint32 — 0은 없음), `targetState`, `currentState`(콜백 중인 상태 — 전역 노드는 무효), `currentRunStatus`(Unset), `changeType`(Changed), `priority`(None). UE의 frame id는 없다: 상태 실행 id가 모든 frame에서 하나뿐이라 `sourceStateId`로 frame을 찾는다(10.9절).
 
 **`StateTreeActiveStates`**(`StateTree/Execution/StateTreeActiveStates.h` — UE `FStateTreeActiveStates`): 최대 8개의 `{ StateTreeStateHandle state; uint32 id; }`. `Num()`·`operator[]`·`Last()`·`Contains(id)`·`IndexOfReverse(id)`·`Push`(가득이면 거짓)·`Pop`. id는 실행 상태의 0 아닌 순번(UE `GenerateUniqueId` — 0을 건너뛴다)이다. 같은 handle을 새로 들어가면 새 id라 Changed·Sustained를 id로 가른다.
 
@@ -79,14 +81,16 @@ SR1b가 하지 않는 것과 그 단계:
 | `hasPendingCompletedState` | 완료된 상태가 남음(UE `bHasPendingCompletedState`) |
 | `stateChangeCount` | 들어가기 횟수(uint16, 로그용) |
 | `uniqueIdGenerator` | 상태 id 순번 |
-| `frame` | 활성 frame 하나(있음 마커 + 아래 칸) |
+| `hasFrame`·`frameListed`·`rootState` | 실행 중인지, 들어가기가 시작됐는지(5.4절 3), 첫 frame의 뿌리 |
+| `activeStates`·`stateEvents` | 모든 frame을 이은 활성 경로와 상태마다의 event(10.9절) |
 
-frame(`StateTreeExecutionFrame` — UE `FStateTreeExecutionFrame`): `rootState`, `activeStates`, 완료 칸 두 버퍼 `uint32 firstCompletionBits[9]`·`secondCompletionBits[9]`(4.4절), `activeNodeIndex`(`StateTreeIndex16` — 들어가기를 부른 마지막 노드 번호), `haveEntered`(전역 노드 시작됨). 전역 자리(`globals_`)·활성 자리(`slots_`)·평가 범위 버퍼는 `StateTreeInstanceData`가 갖는다(frame이 하나라 frame 밖에 둔다 — SR4가 frame마다로 옮긴다).
+frame(`StateTreeExecutionFrame` — UE `FStateTreeExecutionFrame`, `StateTreeInstanceData::frames_`의 원소): `slotsBegin`(활성 자리의 시작 번호), 완료 칸 두 버퍼 `uint32 firstCompletionBits[9]`·`secondCompletionBits[9]`(4.4절), `activeNodeIndex`(`StateTreeIndex16` — 들어가기를 부른 마지막 노드 번호), `haveEntered`(전역 노드 시작됨). 전역 자리(`globals_`)·활성 자리(`slots_`)·평가 범위 버퍼는 `StateTreeInstanceData`가 갖는다(활성 자리는 모든 frame을 이어 두고 frame은 시작 번호만 가진다 — 10.9절).
 
-- **frame 하나**(SRD22): SR1b는 frame을 하나만 둔다. 다른 맨 위 뿌리로 가는 전환은 frame의 `rootState`를 바꾸고 전역 노드·전역 자리·전역 완료 칸을 그대로 둔다(4.8절 6). SR4가 frame 배열(최대 8)로 넓힌다.
+- **frame 하나**(SRD22): SR1b는 frame을 하나만 둔다. 다른 맨 위 뿌리로 가는 전환은 첫 frame의 뿌리를 바꾸고 전역 노드·전역 자리·전역 완료 칸을 그대로 둔다(4.8절 6). SR4c1이 연결 상태 아래의 frame을 더했다(최대 8 — 10.9절).
 - **`Initialize(templ)`**: template만 쥐고 실행 상태를 초기값으로 둔다(SRD25 — SR1a의 전역 자리 만들기는 Start로 옮긴다). `Reset`은 자리를 모두 소멸하고 template을 놓는다.
+- **전역 매개변수**(`globalParameters_`, SR2c2): Start가 되돌린 뒤 채우고 실행 상태를 되돌릴 때 비운다(8.5절).
 - **전역 자리**: Start가 template 기본값 `[0, GlobalInstanceDataNum)`을 복사해 만들고, frame이 사라질 때(Start 실패·완료 전환·Stop) 소멸한다.
-- **활성 자리**: `slots[i]`가 활성 자리 번호 i다(3.8절 — 활성 경로 자리는 0부터 연속). 상태를 넣을 때 그 상태의 `instanceDataNum`개를 뒤에 더하고(매개변수 자리 = `StateTreeCompactParameters` 기본값, task 자리 = 기본값 복사, instance 없는 task 자리는 빈 값), 뺄 때 뒤에서 소멸한다. UE `UpdateInstanceData`(공통 앞부분을 두고 나머지를 새로)와 같은 결과다 — 나간 상태의 instance는 UE에서도 다시 읽히지 않는다.
+- **활성 자리**: `slots[i]`가 활성 자리 번호 i다(3.8절 — 활성 경로 자리는 0부터 연속). 상태를 넣을 때 그 상태의 `instanceDataNum`개를 뒤에 더하고(매개변수 자리 = 선택이 만든 임시 자리를 옮긴 값, 없으면 `StateTreeCompactParameters` 기본값 — 8.6절, task 자리 = 기본값 복사, instance 없는 task 자리는 빈 값), 뺄 때 뒤에서 소멸한다. UE `UpdateInstanceData`(공통 앞부분을 두고 나머지를 새로)와 같은 결과다 — 나간 상태의 instance는 UE에서도 다시 읽히지 않는다.
 - **평가 범위 자리**: condition instance는 한 condition 목록을 평가하는 동안만 산다(4.12절). 버퍼 하나를 Start가 template 최대 요구(4.12절)만큼 만든다(SRD27). 버퍼를 쓰는 동안(목록 하나의 평가나 상태 변화 event 묶음 하나) 사용 중 마커를 두고, 쓰는 중에 다시 쓰려 하면 Fatal `StateTree evaluation scope buffer is already in use`다 — 평가는 겹치지 않는다는 계약이다(UE는 평가마다 `alloca`라 겹쳐도 되지만, 콜백 안 요청 API가 생기는 SR1c·SR3에서 겹침이 생기면 instance가 조용히 덮어써지므로 막는다. SR1c는 condition 안 바로 처리 요청을 막아 겹치지 않는다 — 5장 SRD37).
 - `GetMutable(handle)`·`TypeOf(handle)`(3.8절)는 `GlobalInstanceData`(frame 전역)·`ActiveInstanceData`·`StateParameterData`(활성 자리 — 범위 밖은 nullptr)를 읽는다. `EvaluationScopeInstanceData`는 평가 중 문맥 `InstanceDataOf`로만 읽는다.
 - 노드 `InstanceDataOf`의 자리 종류 판정은 handle 종류다. 실행기는 노드를 부르기 전에 문맥에 "지금 노드"(노드·handle·평가 범위 offset — UE `FNodeInstanceDataScope`)를 두고 부른 뒤 되돌린다. 다른 노드의 자리를 읽으면 Fatal이다.
@@ -143,7 +147,7 @@ UE 1675–1752:
 UE 1754–2000:
 
 1. **prelude**: template 없음 → Warning 뒤 Failed. `treeRunStatus`가 Running이 아니면 그 값. `phase`가 Unset이 아니면 Error `State Tree ({Asset}) can't be ticked while it is updating` 뒤 Failed. `phase` = TickStateTree.
-2. **task 갱신**(`TickUpdateTasksInternal`): `requestedStop`이 있으면 건너뛴다. `deltaTime` = max(0, deltaTime). `previous` = `lastTickStatus`, `lastTickStatus` = task tick(4.10절 3). `lastTickStatus`가 Running이 아니고 `requestedStop`이 없고 `previous`가 Running이면 상태 완료(4.9절 3).
+2. **task 갱신**(`TickUpdateTasksInternal`): `requestedStop`이 있으면 건너뛴다. `deltaTime` = max(0, deltaTime). 지연 전환의 남은 시간을 줄인다(9.11절). `previous` = `lastTickStatus`, `lastTickStatus` = task tick(4.10절 3). `lastTickStatus`가 Running이 아니고 `requestedStop`이 없고 `previous`가 Running이면 상태 완료(4.9절 3).
 3. **전환**(`TickTriggerTransitionsInternal`): `requestedStop`이 있으면 건너뛴다. 최대 5번(`StateTreeMaxTransitionIterations` — SRD8):
    - 전환 판정(4.11절)이 참이면 나가기(선택·전환). 대상이 완료 handle이면 `treeRunStatus` = 그 결과(frame은 나가기가 없앴다) 뒤 반복을 끝낸다. 아니면 `lastTickStatus` = 들어가기(선택·전환), 요청을 지우고, Running이 아니면 상태 완료.
    - `lastTickStatus`가 Running이면 반복을 끝낸다. 전환이 없어도 `lastTickStatus`가 Running이 아니면 다시 판정한다(UE 2020–2024) — 그래서 뿌리 되돌림 실패 Warning과 task `TriggerTransitions` 호출이 한 Tick에 5번까지 날 수 있다.
@@ -161,11 +165,12 @@ UE 1754–2000:
      - S가 하나(다음 상태가 전환 소스 자신)이고 그 상태가 완료(`IsCompleted`)면 아래 보통 길로 간다(새 상태).
      - 아니면 활성 상태(같은 id)를 enter condition 없이 선택에 넣고 P·A·S를 하나씩 줄여 걷는다. S가 둘 이상이고 그 상태가 완료였으면, 걷기가 성공했는데 그 상태가 선택에 그대로 남았을 때 Trace `Selection fails because state '{State}' is completed` 뒤 실패(UE `CompletedStateBeforeTransitionSourceFailsTransition`).
    - **보통 길**: 대상 = |P| ≤ 1(대상이고 `target`이 아직 없으면 이 상태로 정한다). 새 상태인지 = 활성에 없음(A가 비었거나 A[0]이 다른 handle이거나 새 뿌리) 또는 그 활성 상태가 완료. `ReselectedStateCreatesNewStates`면 대상도 새 상태다. 새 상태면 새 id, 아니면 활성 id로 선택에 넣는다.
+   - 매개변수(SR2c2): 상태를 선택에 넣은 뒤 그 매개변수 자리를 준비하고 binding을 복사한다(8.6절). 할당 실패만 이 걷기를 실패시킨다.
    - enter condition: 대상이거나 `checkPrerequisitesWhenActivatingChildDirectly`이면 평가(4.12절)하고 거짓이면 실패(넣은 것을 되돌린다).
    - 다음 단계: 새 상태면 A = 빈 값, 아니면 A[1:]. 대상이 아니면 P[1:]로 걷는다. 대상이면 선택 방식으로 내려간다 — TryEnterState: 성공. TrySelectChildrenInOrder: 자식이 없으면 성공(이 상태를 고름), 있으면 자식 순서대로(다음 형제 = 자식의 `childrenEnd`) P = [자식]으로 걸어 첫 성공. TryFollowTransitions: 5.
-   - 실패하면 이 단계가 선택에 넣은 것과 정한 `target`을 모두 되돌린다(UE `FCleanUpOnExit` — SRD32).
+   - 실패하면 이 단계가 선택에 넣은 것과 정한 `target`, 만든 임시 매개변수 자리를 모두 되돌린다(UE `FCleanUpOnExit` — SRD32).
 4. **fallback**(UE 6858–6885): 걷기가 실패하고 fallback이 NextSelectableSibling이고 대상 경로가 둘 이상이고 같은 뿌리면, 대상의 다음 형제들을 차례로 대상으로 바꿔 다시 걷는다(꺼진 형제도 후보 — 걷기가 거부한다).
-5. **TryFollowTransitions**(UE 8150–8285): 상태 전환을 순서대로 본다. 꺼짐·완료 계열 trigger·우선순위 ≤ 지금 고른 우선순위(처음 None)·대상 무효·대상 완료 handle은 건너뛴다(UE가 건너뛰는 지연 전환은 SR1b에 없다 — 3.7절 5). 대상 handle이 이미 선택에 있거나 지금 펼치는 따라가기 사슬(바깥 TryFollowTransitions 상태들 — SRD33)에 있으면 Warning `State Tree ({Asset}) loop detected when trying to select state '{Target}' from '{State}'. Prior states: {Path}.` 뒤 건너뛴다. 사슬이 `StateTreeMaxFollowDepth`(16)만큼 차 있으면 Warning `State Tree ({Asset}) follow transitions from '{State}' are nested deeper than {Limit}.` 뒤 그 상태의 전환을 보지 않고 실패한다. 전환 condition(4.12절)이 참이면 지금 선택을 복사해 두고, 그 선택을 활성으로 보고 소스 = 마지막 선택 상태로 대상을 고른다(2–4, fallback은 전환 값). 성공하면 고른 우선순위를 그 전환 우선순위로 올리고 계속 본다(더 높은 우선순위가 그 결과 위에서 다시 고를 수 있다). 실패하면 복사본으로 되돌린다. 하나라도 성공하면 성공.
+5. **TryFollowTransitions**(UE 8150–8285): 상태 전환을 순서대로 본다. 꺼짐·완료 계열 trigger·우선순위 ≤ 지금 고른 우선순위(처음 None)·대상 무효·대상 완료 handle·지연 전환(9.11절)은 건너뛴다. 대상 handle이 이미 선택에 있거나 지금 펼치는 따라가기 사슬(바깥 TryFollowTransitions 상태들 — SRD33)에 있으면 Warning `State Tree ({Asset}) loop detected when trying to select state '{Target}' from '{State}'. Prior states: {Path}.` 뒤 건너뛴다. 사슬이 `StateTreeMaxFollowDepth`(16)만큼 차 있으면 Warning `State Tree ({Asset}) follow transitions from '{State}' are nested deeper than {Limit}.` 뒤 그 상태의 전환을 보지 않고 실패한다. 전환 condition(4.12절)이 참이면 지금 선택을 복사해 두고, 그 선택을 활성으로 보고 소스 = 마지막 선택 상태로 대상을 고른다(2–4, fallback은 전환 값). 성공하면 고른 우선순위를 그 전환 우선순위로 올리고 계속 본다(더 높은 우선순위가 그 결과 위에서 다시 고를 수 있다). 실패하면 복사본으로 되돌린다. 하나라도 성공하면 성공.
 6. **새 뿌리**(SRD22): 대상 경로 뿌리가 활성 frame 뿌리와 다르면 선택은 새 뿌리 경로만 담는다(활성 상태는 모두 Changed로 나간다). 적용할 때 frame `rootState`를 바꾸고 전역은 그대로 둔다(UE 시험 `Transition.BetweenDifferentRoot.GlobalTasksShouldStay`).
 
 ### 4.9 들어가기·나가기·상태 완료
@@ -208,7 +213,7 @@ UE 1754–2000:
    - 노드 번호가 evaluator → 전역 task → 상태 task라(3.7절) `activeNodeIndex` 하나로 "어디까지 시작했나"를 판정한다. 상태 task 번호가 들어 있으면 전역은 모두 시작된 것이다.
 3. **task tick**(UE `TickTasks` 4747–4921): `hasPendingCompletedState` = 거짓. frame이 없으면 Failed.
    - evaluator를 순서대로 Trace `  Tick: '{Node}'` 뒤 `Tick(ctx, dt)`. 전역 칸에 Failed가 없고 template `hasGlobalTickTasks`이면 전역 task 범위를 tick한다(아래 범위 tick). 전역 칸 결과가 Running이 아니면 `requestedStop` = 우선순위(`requestedStop`, 결과)이고 상태 tick을 하지 않는다.
-   - 아니면 tick 여부 = 참으로 활성 상태를 뿌리부터: task가 있으면 Trace `{Indent}State '{State}'`. 상태 `hasTickTasks`이면 범위 tick(tick 여부를 넘김) → tick 여부 = 범위 결과 && 상태 칸에 Failed 없음, 범위 결과가 거짓이면 이 상태의 켜진 task 수를 더한 뒤 상태 반복을 끝낸다. 켜진 task 수(`enabledTasksNum`)는 `hasTickTasks`와 상관없이 모은다.
+   - 아니면 tick 여부 = 참으로 활성 상태를 뿌리부터: task가 있으면 Trace `{Indent}State '{State}'`. `copyParameterBindingsOnTick`이면 그 상태의 매개변수 binding을 복사한다(tick할 task가 없어도 — 8.6절, SR2c2). 상태 `hasTickTasks`이면 범위 tick(tick 여부를 넘김) → tick 여부 = 범위 결과 && 상태 칸에 Failed 없음, 범위 결과가 거짓이면 이 상태의 켜진 task 수를 더한 뒤 상태 반복을 끝낸다. 켜진 task 수(`enabledTasksNum`)는 `hasTickTasks`와 상관없이 모은다.
    - **범위 tick**(UE 4923–5037): task를 순서대로 — 꺼진 것 Trace `Skipped 'Tick'`. 번호 > `activeNodeIndex`면 Trace `{Indent}  Skipped 'Tick' for task that didn't get the EnterState: '{Node}'`, tick 여부 거짓, 끝. 들어가기를 받은 켜진 task마다 Trace `{Indent}  Tick: '{Node}'`(tick하지 않으면 뒤에 ` [not ticked]` — UE 4966–4968). 칸이 Running이고 tick 여부이고 `ShouldCallTick()`이면 `Tick(ctx, dt)` → `SetStatusWithPriority`의 남은 값. 완료에 들고 Failed면 tick 여부 거짓, 끝. tick하지 않는 task는 칸이 Running이 아니고 tick 여부이고 칸에 Failed가 있으면 tick 여부 거짓(계속은 한다). 결과는 tick 여부.
    - 실행 중 frame의 활성 상태가 비어 있으면 Fatal `StateTree has no active states while running`이다. 들어가기 실패는 `requestedStop`으로 다음 task tick 전에 멈추므로 닿지 않는 내부 오류다(UE는 ensure 뒤 Succeeded로 끝낸다 — 4893–4913. 닿으면 조용히 다른 결과가 되므로 Rocks는 Fatal로 드러낸다).
    - **결과 모으기**(모든 tick 뒤): 전역 결과 = 전역 칸 `CompletionStatus`, 상태 결과 = 활성 상태 칸의 우선순위(Failed면 멈춤).
@@ -217,21 +222,21 @@ UE 1754–2000:
 
 ### 4.11 전환 판정
 
-UE `TriggerTransitions` 5734–6386(SR1b 몫 — 외부 요청은 SR1c(5장), 지연·event·delegate는 SR3). SR1c는 이 판정 함수 전체(1–7) 동안 바로 처리 마커를 둔다(UE 5748 — 5.4절 2):
+UE `TriggerTransitions` 5734–6386(SR1b 몫 — 외부 요청은 SR1c(5장), event는 9.6절(SR3a), 지연은 9.11절(SR3b), delegate는 SR3c). SR1c는 이 판정 함수 전체(1–7) 동안 바로 처리 마커를 둔다(UE 5748 — 5.4절 2):
 
-1. 요청을 지운다(요청 = `{ 소스 id, 대상, 우선순위, 선택 }`). SR1c는 이어서 요청 대기열을 소비한다(5.4절 4).
-2. **처리기 모으기**: 활성 상태를 잎부터 뿌리로 — `hasTransitionTasks`이면 task를 역순(들어가기를 부른 것)으로 켜졌고 `ShouldAffectTransitions()`인 것을 처리기(task, `TransitionHandlingPriority()`)로, 상태 `hasTickTriggerTransitions || hasTransitionTasks`이면 처리기(상태, Normal)로 넣는다. 끝으로 template `hasGlobalTransitionTasks`이면 전역 task를 같은 방식으로 넣는다. 처리기 배열은 고정 칸 `StateTreeMaxTransitionHandlers`(= 활성 상태 상한 × (그룹당 task 상한 + 1) + 그룹당 task 상한)이고, 넘치면 Fatal `StateTree transition handler list is full`이다(컴파일 상한으로 닿지 않는 내부 오류 — 다른 고정 칸과 같다).
+1. 요청을 지운다(요청 = `{ 소스 id, 대상, 우선순위, 선택 }`). SR1c는 이어서 요청 대기열을 소비한다(5.4절 4). 그 뒤 시간이 다 된 지연 칸에 만료 마커를 단다(9.11절).
+2. **처리기 모으기**: 활성 상태를 잎부터 뿌리로 — `hasTransitionTasks`이면 task를 역순(들어가기를 부른 것)으로 켜졌고 `ShouldAffectTransitions()`인 것을 처리기(task, `TransitionHandlingPriority()`)로, 상태 `hasTickTriggerTransitions || hasTransitionTasks`이거나 만료된 지연 칸이 있으면(9.11절) 처리기(상태, Normal)로 넣는다. 끝으로 template `hasGlobalTransitionTasks`이면 전역 task를 같은 방식으로 넣는다. 처리기 배열은 고정 칸 `StateTreeMaxTransitionHandlers`(= 활성 상태 상한 × (그룹당 task 상한 + 1) + 그룹당 task 상한)이고, 넘치면 Fatal `StateTree transition handler list is full`이다(컴파일 상한으로 닿지 않는 내부 오류 — 다른 고정 칸과 같다).
 3. 처리기를 우선순위 높은 것부터 안정 정렬한다(같으면 모은 순서).
 4. 처리기마다:
    - task 처리기: Trace `{Indent}TriggerTransitions: '{Node}'` 뒤 `TriggerTransitions(ctx)`(task는 요청 API·`FinishTask`를 쓸 수 있다 — 5장).
-   - 상태 처리기: 전환을 순서대로 — 꺼짐, 요청이 있고 전환 우선순위 ≤ 요청 우선순위, 완료 계열 trigger는 건너뛴다. OnTick이면 전환 condition(4.12절)이 참일 때 요청(아래 5)한다. 성공해도 다음 전환으로 간다(UE `break` 6130은 event 반복만 빠진다) — 같은 상태 뒤쪽의 더 높은 우선순위 전환이 요청을 바꾼다(앞 거르기가 낮거나 같은 것을 건너뛴다).
+   - 상태 처리기: 전환을 순서대로 — 꺼짐, 요청이 있고 전환 우선순위 ≤ 요청 우선순위, 완료 계열 trigger는 건너뛴다. 지연 전환은 만료된 칸부터 요청하고, 없거나 실패하면 condition이 참일 때 지연을 시작한다(9.11절). OnTick이면 전환 condition(4.12절)이 참일 때 요청(아래 5)한다. 성공해도 다음 전환으로 간다(UE `break` 6130은 event 반복만 빠진다) — 같은 상태 뒤쪽의 더 높은 우선순위 전환이 요청을 바꾼다(앞 거르기가 낮거나 같은 것을 건너뛴다).
 5. **요청**(UE `RequestTransitionInternal`): 요청이 있고 그 우선순위 ≥ 새 우선순위면 거짓. 요청 전환은 `{ sourceStateId, targetState, currentRunStatus = 그때 lastTickStatus, changeType = Changed, priority }`다(UE `SetupNextTransition`). 대상이 완료 handle이면 요청을 두고 Debug `Transition on state '{State}' -> state '{Target}'`(`State`는 마지막 활성 상태) 뒤 참. 대상이 무효(None)면 빈 대상 요청을 두고 참(낮은 전환을 가린다). 아니면 선택(4.8절 — 소스 = 활성 경로의 소스 상태까지, 전역 처리기는 뿌리까지)이 성공하면 요청을 두고 Debug `Transition request. Source: '{State}'. Target: '{Target}'. Selected: '{Selected}'`(선택의 마지막 상태 이름 — UE 5667–5671) 뒤 참, 실패면 거짓.
 6. **완료 전환**: 요청이 없고 (`lastTickStatus` ≠ Running || `hasPendingCompletedState`)면:
    - 전역 칸이 Running이 아니면 `requestedStop` = 우선순위(·, 그 값) 뒤 끝.
    - 활성 상태를 뿌리부터 보아 칸 `CompletionStatus`가 Running이 아닌 첫 상태를 찾는다. 찾으면 trigger = Succeeded면 OnStateSucceeded, 아니면 OnStateFailed. 그 상태에서 뿌리 쪽으로: 상태의 완료 전환 마커(`hasCompletedTriggerTransitions || (Succeeded && hasSucceeded…) || (Failed && hasFailed…)`)이면 전환을 순서대로 — 꺼짐 건너뜀, 받기 = Stopped가 아니면 (trigger & 완료 trigger) ≠ 0, Stopped면 trigger == OnStateCompleted. 받고 condition이 참이면 요청(우선순위 Normal, 전환 fallback·변화 규칙)하고 성공하면 끝.
    - 찾았는데 요청이 없으면(UE 6213 `CurrentStatus != Unset` 블록 안): Debug `Could not trigger completion transition, jump back to root state.` 뒤 요청(소스 = 뿌리 상태, 대상 Root, 우선순위 Normal). 실패하면 Warning `State Tree ({Asset}) failed to select the root state. Stopping the tree with failure.` 뒤 `requestedStop` = 우선순위(·, Failed).
    - 완료된 상태를 못 찾으면 아무것도 하지 않는다(`FinishTask`로도 닿지 않는다 — 5.7절 끝).
-7. 요청 대상이 무효면 요청을 지운다. 결과 = 요청이 있음.
+7. 만료된 지연 칸을 지운다(9.11절). 요청 대상이 무효면 요청을 지운다. 결과 = 요청이 있음.
 8. 판정 중 노드(task `TriggerTransitions`·condition)가 Stop을 부르면 미뤄진다(4.6절).
 
 ### 4.12 condition 평가
@@ -241,7 +246,7 @@ UE `TriggerTransitions` 5734–6386(SR1b 몫 — 외부 요청은 SR1c(5장), �
    - 여는 괄호 = max(0, DeltaIndent) + 1, 닫는 괄호 = max(0, −DeltaIndent) + 1. `operands[level]` = (첫 항이면 Copy, 아니면 `Operand()`), level += 여는 괄호, `values[level]` = 값.
    - 닫는 괄호만큼: level −= 1, Copy면 `values[level] = values[level + 1]`, And면 &=, Or면 |=. `operands[level]` = Copy.
    - 결과 = `values[0]`. 단락 평가가 없다 — 모든 condition을 평가한다(UE 그대로). Multiply는 컴파일이 막는다(3.7절 6).
-2. **평가 범위 instance**: 목록을 평가하기 전에 그 목록의 평가 범위 condition마다 template 기본값을 버퍼에 복사해 만들고(목록 순서), 평가 뒤 역순 소멸한다. 버퍼 배치는 목록마다 template이 미리 셈한 요구(크기·정렬 — UE `FMemoryRequirement`)이고 condition마다 버퍼 안 offset을 둔다(4.13절). 복사가 실패하면 Error `State Tree ({Asset}) condition ({Node}) instance can't be made: {Code}` 뒤 만든 것을 소멸하고 `requestedStop` = 우선순위(·, Failed), 목록 결과는 거짓이다(SRD26, UE "Evaluation forced to false"와 같은 쪽).
+2. **평가 범위 instance**: 목록을 평가하기 전에 그 목록의 평가 범위 condition마다 template 기본값을 버퍼에 복사해 만들고(목록 순서), 평가 뒤 역순 소멸한다. 버퍼 배치는 목록마다 template이 미리 셈한 요구(크기·정렬 — UE `FMemoryRequirement`)이고 condition마다 버퍼 안 offset을 둔다(4.13절). 복사가 실패하면 Error `State Tree ({Asset}) node ({Node}) instance can't be made: {Code}`(consideration과 같은 코드) 뒤 만든 것을 소멸하고 `requestedStop` = 우선순위(·, Failed), 목록 결과는 거짓이다(SRD26, UE "Evaluation forced to false"와 같은 쪽).
 3. **상태 변화 event**(UE `RunAllConditionsInternal`): 상태 `hasStateChangeConditions`일 때만, enter condition 목록의 평가 범위 instance를 위처럼 만들고 4.9절 규칙으로 부른 뒤 소멸한다(호출 묶음마다 새로 — UE 그대로). 만들기가 실패하면 같은 Error·`requestedStop` 뒤 그 묶음의 event 호출을 건너뛴다 — 그 묶음의 event는 어느 condition에도 전달되지 않는다. 새 상태 들어가기(Changed)는 4.9절 1의 길로 그 상태를 활성에서 빼므로 짝이 맞는다(SRD34). 나가기·상태 완료·Sustained 들어가기에서 빠진 event는 되살리지 않는다(Error와 Failed 멈춤으로 드러난다).
 
 ### 4.13 template 실행 마커
@@ -255,10 +260,10 @@ UE `TriggerTransitions` 5734–6386(SR1b 몫 — 외부 요청은 SR1c(5장), �
 | 상태 `cachedRequestTick` | 켜진 task 중 `ConsideredForScheduling()`이고 (`ShouldCallTick()` 또는 `ShouldAffectTransitions()`) — 소비는 SR3 일정 tick |
 | template `hasGlobalTickTasks`·`hasGlobalTransitionTasks`·`cachedRequestGlobalTick` | 전역 task로 같은 셈 |
 | 상태 `enterConditionScope`·전환 `conditionScope` | 평가 범위 condition의 `{ size, alignment }`(형식 크기·정렬을 차례로 정렬해 쌓은 합) |
-| condition `EvaluationScopeOffset()` | 그 목록 버퍼 안 offset(평가 범위 instance가 없으면 무효) |
+| 실행 노드 `EvaluationScopeOffset()`(condition·consideration) | 그 목록 버퍼 안 offset(평가 범위 instance가 없으면 무효) |
 | template `MaxEvaluationScope()` | 모든 목록 요구의 최대(Start가 버퍼를 이만큼 만든다) |
 
-OnlyOnEvents 마커(`hasTickTasksOnlyOnEvents`·`cachedRequestTickOnlyOnEvents`)는 SR3이다.
+OnlyOnEvents 마커(`hasTickTasksOnlyOnEvents`·`cachedRequestTickOnlyOnEvents`)는 9.3·9.8절이다.
 
 ### 4.14 시험(SR1b)
 
@@ -310,3 +315,15 @@ OnlyOnEvents 마커(`hasTickTasksOnlyOnEvents`·`cachedRequestTickOnlyOnEvents`)
 | SRD33 | TryFollowTransitions 루프 검사는 선택 결과와 함께 지금 펼치는 따라가기 사슬도 본다. 사슬 깊이는 16(`StateTreeMaxFollowDepth`)까지다 | UE는 따라간 선택이 결과를 비우고 새로 쌓아(`SelectedStates.Reset()` 8240) 바깥 follow 상태가 결과에 남지 않는다. 그래서 서로를 따라가는 두 형제(F → G → F)를 검사가 잡지 못해 재귀가 끝나지 않는다(stack 넘침). 사슬은 같은 상태를 두 번 펼치지 않게 하고, 깊이 상한은 서로 다른 follow 상태가 길게 이어질 때 stack을 묶는다 |
 | SRD31 | 완료 칸 `ResetStatus`는 상태 mask가 덮는 bit 전체(task bit + 완료 제외일 때의 자기 bit)를 지운다 | UE는 task 수만큼만 지워 "켜진 task 0개" 길이 세운 자기 bit가 남고, 다시 들어간 같은 상태가 완료된 것처럼 보인다(UE 결함 — SRD21과 같은 고침) |
 | SRD34 | 새 상태 들어가기에서 상태 변화 condition Enter 묶음의 평가 범위 instance 만들기가 실패하면 그 상태를 자리 실패와 같이 활성에서 빼고 결과 Failed다. 나가기·상태 완료·Sustained 들어가기 묶음 실패는 그 event만 빠진다 | UE는 할당 실패가 없다. 묶음 실패 뒤 상태를 활성에 두면 미룬 `Stop(Failed)`가 그 condition에 Enter 없는 Exit를 준다. 실패는 condition 호출 전에 나므로 상태를 빼면 condition·task 모두 짝이 맞는다. 나머지 묶음은 이미 들어간 상태라 빼면 task 짝이 깨지므로 event만 잃고 Error·Failed 멈춤으로 드러낸다 |
+
+### 4.17 property binding 복사(SR2b3)
+
+7.8절 시점 표를 이 장의 함수에 넣는다(개정 21). 입력 묶음은 노드 호출 바로 앞, 출력 묶음은 바로 뒤다. 실패 처리는 7.9절이다.
+
+- 4.9절 1 들어가기: task마다 `activeNodeIndex`를 둔 뒤 호출 여부(reselect)와 상관없이 입력 복사(UE 3833–3837), `EnterState` 뒤 상태 칸의 남은 결과가 Failed가 아니면 출력 복사.
+- 4.9절 2 나가기: frame 확인 뒤 처음에 전체 복사(UE `CopyAllBindingsOnActiveInstances(ExitState)` 3929) — evaluator, `ShouldCopyBoundPropertiesOnExitState`인 전역 task, 활성 상태를 뿌리부터 그 상태의 같은 마커 task. 모두 번호 ≤ `activeNodeIndex`이고 꺼진 task도 복사한다. task `ExitState`를 부른 뒤 출력 복사.
+- 4.10절 1 전역 시작: evaluator `TreeStart`·전역 task `EnterState` 앞 입력, 뒤 출력(task는 남은 결과가 Failed가 아닐 때).
+- 4.10절 2 전역 멈춤: 전역 task `ExitState`·evaluator `TreeStop` 뒤 출력. 전체 복사는 없다(나가기 처음의 것이 덮는다).
+- 4.10절 3 tick: evaluator `Tick` 앞 입력·뒤 출력. 범위 tick은 tick하는 task만 `ShouldCopyBoundPropertiesOnTick`이면 앞 입력, 뒤 남은 결과가 Failed가 아니면 출력.
+- 4.11절 4 task 처리기: `TriggerTransitions` 앞 입력.
+- 4.12절 1: Evaluated condition의 `TestCondition` 앞 입력 — 묶음이 거짓이면 Warning 뒤 목록 거짓이고 남은 condition은 평가하지 않는다. 4.12절 3: event 호출 앞 입력(결과는 보지 않는다).

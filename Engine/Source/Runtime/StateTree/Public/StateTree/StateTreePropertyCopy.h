@@ -20,8 +20,12 @@ enum class StateTreeCopyKind : uint8 {
     Bit,
     // 수 승격·강등(promoteFrom → promoteTo).
     Promote,
-    // Array<A> → Array<B>(길이를 맞추고 원소마다 승격 또는 대상 원소 copy).
-    PromoteArray
+    // Array<A> → Array<B>(길이를 맞추고 원소마다 승격 또는 대상 원소 copy). 같은 형식이라도 한쪽이
+    // 묶음의 형식 지움 Array면 이 종류다(8.2절).
+    PromoteArray,
+    // 묶음의 형식 지움 컨테이너 → 묶음의 같은 형식 컨테이너(대상 상자의 형식으로 깊은 복사
+    // — 8.2절).
+    BagContainer
 };
 
 // property binding 복사 하나다(UE FPropertyBindingCopyInfo — Docs/Design/StateTree 7.7절). 컴파일이
