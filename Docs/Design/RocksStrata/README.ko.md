@@ -73,3 +73,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [47. Inspector 컴포넌트 트리(CT 상세 설계)](47-ComponentTree.ko.md)
 - [48. 에셋 미리보기 바탕(AP 상세 설계)](48-AssetPreview.ko.md)
 - [49. 고친 에셋을 화면에 다시 보이기(AP3a 상세 설계)](49-AssetRefresh.ko.md)
+- [50. 저장하지 않은 변경을 화면에 보이기(AP3b 상세 설계)](50-UnsavedEdits.ko.md)
