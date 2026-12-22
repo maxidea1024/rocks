@@ -317,9 +317,10 @@ TEST(StateTreeCompile_Unsupported) {
                logs.Count(LogLevel::Error, state_tree_test::UnsupportedTemplate) == expected;
     };
 
-    // 상태 종류 LinkedAsset.
+    // 모르는 상태 종류.
     CHECK(expectUnsupported([&](ObjectHandle, ObjectHandle root) noexcept {
-        scene.Get<StateTreeState>(root)->type = StateTreeStateType::LinkedAsset;
+        constexpr uint8 UnknownType = 0xFF;
+        scene.Get<StateTreeState>(root)->type = static_cast<StateTreeStateType>(UnknownType);
         return true;
     }));
 

@@ -302,7 +302,11 @@ struct TreeScene {
             data->name = N(name);
         }
 
-        data->liveCounter = &live;
+        // 표준 노드에는 생존 수 칸이 없다.
+        if constexpr (requires { data->liveCounter; }) {
+            data->liveCounter = &live;
+        }
+
         return node;
     }
 
