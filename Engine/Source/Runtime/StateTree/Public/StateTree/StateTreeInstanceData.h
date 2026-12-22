@@ -4,17 +4,22 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Meta/TypeSchema.h>
 #include <Object/PropertyBag.h>
 #include <StateTree/Execution/StateTreeActiveListeners.h>
+#include <StateTree/Execution/StateTreeBroadcast.h>
 #include <StateTree/Execution/StateTreeDelayedTransition.h>
 #include <StateTree/Execution/StateTreeEventQueue.h>
 #include <StateTree/Execution/StateTreeExecutionFrame.h>
 #include <StateTree/Execution/StateTreeExecutionState.h>
 #include <StateTree/Execution/StateTreeInstanceAnchor.h>
+#include <StateTree/Execution/StateTreeInstanceTree.h>
 #include <StateTree/Execution/StateTreeScheduledTickRequests.h>
+#include <StateTree/Execution/StateTreeScopeBuffer.h>
 #include <StateTree/Execution/StateTreeSelectionCandidate.h>
+#include <StateTree/Execution/StateTreeTemplateRuntime.h>
 #include <StateTree/Execution/StateTreeTickReason.h>
 #include <StateTree/StateTreeInstanceValue.h>
 #include <StateTree/StateTreeTemplate.h>
@@ -25,9 +30,9 @@ namespace rocks {
 class StateTreeTickScheduler;
 
 // StateTree 실행 상태다(UE FStateTreeInstanceData — Docs/Design/StateTree 3.8·4.3절). 컴포넌트가
-// 가지고 StateTreeExecutionContext가 빌려 실행한다. template, 실행 상태, frame, 전역 자리,
-// 활성 자리, 평가 범위 버퍼, 노드의 실행 runtime data를 가진다. 자리 값은 StateTreeDataHandle로
-// 읽는다.
+// 가지고 StateTreeExecutionContext가 빌려 실행한다. template, 실행 상태, 실행 tree와 전역 자리,
+// frame, 활성 자리, 평가 범위 버퍼, 노드의 실행 runtime data를 가진다. 자리 값은
+// StateTreeDataHandle로 읽는다.
 //
 // 사용 예:
 //   StateTreeInstanceData data(allocator);
@@ -85,10 +90,8 @@ public:
         tickScheduler_ = scheduler;
     }
 
-    // 전역 자리 수다(frame이 없으면 0).
-    usize GlobalSlotCount() const noexcept {
-        return globals_.Size();
-    }
+    // 도는 모든 tree의 전역 자리 수다(실행 중이 아니면 0).
+    usize GlobalSlotCount() const noexcept;
 
     // 활성 자리 수다(활성 상태들의 매개변수 + task 자리).
     usize ActiveSlotCount() const noexcept {
@@ -113,18 +116,33 @@ private:
     friend class StateTreeExecutionCore;
     friend class StateTreeWeakExecutionContext;
 
-    const StateTreeInstanceValue* Slot(StateTreeDataHandle handle) const noexcept;
+    // id의 실행 tree다(없으면 nullptr).
+    StateTreeInstanceTree* FindTree(uint32 id) noexcept;
+    const StateTreeInstanceTree* FindTree(uint32 id) const noexcept;
+    // tree 안의 handle 자리다(없으면 nullptr).
+    const StateTreeInstanceValue* Slot(StateTreeDataHandle handle,
+                                       const StateTreeInstanceTree& tree) const noexcept;
+    // 첫 tree의 handle 자리다(tree가 없으면 nullptr).
+    const StateTreeInstanceValue* RootSlot(StateTreeDataHandle handle) const noexcept;
     // frame번째 frame의 index번 활성 자리다(없으면 nullptr).
     const StateTreeInstanceValue* ActiveSlot(uint32 frame, uint16 index) const noexcept;
 
-    // root를 뿌리로 첫 frame을 만든다(실행 runtime data·전역 자리 기본값 복사, 평가 범위 버퍼
-    // — 4.5절 4b). 실패하면 만든 것을 소멸하고 frame이 없는 채로 남는다.
+    // 첫 실행 tree와 root를 뿌리로 하는 첫 frame을 만든다(4.5절 4b). 실패하면 만든 것을 소멸하고
+    // frame이 없는 채로 남는다.
     Result<void> CreateFrame(StateTreeStateHandle root) noexcept;
 
     // CreateFrame의 만드는 몫이다. 실패하면 만들다 만 것이 남는다.
     Result<void> BuildFrame(StateTreeStateHandle root) noexcept;
 
-    // 활성·전역 자리와 평가 범위 버퍼를 소멸하고 모든 frame을 없앤다(실행 runtime data와 실행
+    // templ의 실행 tree를 끝에 더한다: 실행 runtime data(처음이면 기본값), 전역 자리의 기본값, 알림
+    // 목록과 평가 범위 버퍼의 자리다(10.10절). 실패하면 더한 tree가 없다. 목록과 버퍼는 커진 채로
+    // 둘 수 있다.
+    Result<StateTreeInstanceTree*> OpenTree(SharedPtr<const StateTreeTemplate> templ) noexcept;
+    // templ의 실행 runtime data다(없으면 기본값으로 만든다).
+    Result<StateTreeTemplateRuntime*>
+    RuntimeOf(const SharedPtr<const StateTreeTemplate>& templ) noexcept;
+
+    // 활성 자리와 모든 실행 tree, 평가 범위 버퍼를 소멸하고 frame을 없앤다(실행 runtime data와 실행
     // 상태의 다른 칸은 둔다).
     void DestroyFrame() noexcept;
 
@@ -155,24 +173,24 @@ private:
     StateTreeActiveListeners listeners_;
     // 노드의 일정 tick 요청이다(9.13절).
     StateTreeScheduledTickRequests scheduledTickRequests_;
-    // OnDelegate 전환이 볼 dispatcher 번호다. 앞 processingBroadcasts_개는 지금 판정이 보는 것이고
-    // 그 뒤는 다음 판정이 볼 것이다. frame이 두 몫의 자리를 잡아 둔다.
-    Array<StateTreeIndex16> broadcasts_;
+    // OnDelegate 전환이 볼 알림이다. 앞 processingBroadcasts_개는 지금 판정이 보는 것이고 그 뒤는
+    // 다음 판정이 볼 것이다. 실행 tree를 만들 때 두 몫의 자리를 잡아 둔다.
+    Array<StateTreeBroadcast> broadcasts_;
     usize processingBroadcasts_ = 0;
-    // 노드의 실행 runtime data다(번호 = ExecutionRuntimeIndex — 10.8절).
-    Array<StateTreeInstanceValue> executionRuntime_;
-    Array<StateTreeInstanceValue> globals_;
+    // 노드의 실행 runtime data다(template마다 하나 — 10.8절).
+    Array<UniquePtr<StateTreeTemplateRuntime>> runtimes_;
+    // 실행 tree들이다(만든 순 — 첫 항목이 Start의 것이다, 10.10절).
+    Array<UniquePtr<StateTreeInstanceTree>> trees_;
     // 활성 자리다(번호 = frame의 slotsBegin + 활성 자리 번호 — 경로 순으로 이어진다, 3.8절).
     Array<StateTreeInstanceValue> slots_;
     // 무작위·utility 선택의 후보다. 고르는 동안만 차 있고, 안쪽 선택이 바깥 것 뒤에 쌓는다(10.4절).
     Array<StateTreeSelectionCandidate> selectionCandidates_;
-    // condition·consideration 평가 범위 instance 버퍼다(template 최대 요구 — SRD27, 요구가 0이면
-    // nullptr).
-    void* evaluationScope_ = nullptr;
+    // condition·consideration 평가 범위 instance 버퍼다(SRD27).
+    StateTreeScopeBuffer evaluationScope_;
     // 평가 범위 버퍼를 목록 하나가 쓰는 중이다(겹쳐 쓰면 Fatal — 4.3절).
     bool evaluationScopeInUse_ = false;
-    // property function instance 버퍼다(template 최대 요구 — 10.7절, 요구가 0이면 nullptr).
-    void* functionScope_ = nullptr;
+    // property function instance 버퍼다(10.7절).
+    StateTreeScopeBuffer functionScope_;
     // 묶음 하나가 함수를 부르는 중이다(함수의 콜백 안에서 겹치면 안쪽은 따로 할당한다 — SRD79).
     bool functionScopeInUse_ = false;
     // 외부 data 수집기를 부르는 중이다(그 안에서 이 data로 Start·Stop·Tick을 부르면 Error —

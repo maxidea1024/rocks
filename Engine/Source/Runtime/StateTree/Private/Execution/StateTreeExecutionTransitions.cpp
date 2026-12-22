@@ -70,8 +70,7 @@ bool StateTreeExecutionCore::CompleteLinkedState(uint32& pathEnd) noexcept {
     const uint32 linked = active.Frames()[frame].statesBegin - 1u;
     const StateTreeRunStatus status = StateTreeCompletionStatusOf(request_.transition.targetState);
     Log::Debug(LogStateTree, "Completed subtree of state '{State}' from state '{Source}': {Status}",
-               StateNameOf(active[linked].state), StateNameOf(active[source].state),
-               RunStatusName(status));
+               StateNameAt(active, linked), StateNameAt(active, source), RunStatusName(status));
     StateTasksStatus(linked).SetCompletionStatus(StateTreeToTaskStatus(status));
     state_.hasPendingCompletedState = true;
     state_.lastTickStatus = status;
@@ -100,10 +99,10 @@ void StateTreeExecutionCore::EvaluateTransitions(uint32 pathEnd) noexcept {
         handlers[handlerCount] = handler;
         ++handlerCount;
     };
-    auto addTasks = [&](const StateTreeExecutionFrame& frame, uint32 begin, uint32 count,
+    auto addTasks = [&](StateTreeIndex16 entered, uint32 begin, uint32 count,
                         uint8 activeIndex) noexcept {
         for (uint32 nodeIndex = begin + count; nodeIndex > begin; --nodeIndex) {
-            if (!HasEntered(frame, nodeIndex - 1)) {
+            if (!HasEntered(entered, nodeIndex - 1)) {
                 continue;
             }
 
@@ -116,10 +115,12 @@ void StateTreeExecutionCore::EvaluateTransitions(uint32 pathEnd) noexcept {
     };
 
     for (uint32 index = pathEnd; index != 0; --index) {
+        const TreeScope tree(*this, active.TreeOf(index - 1));
         const StateTreeCompactState& state = StateOf(active[index - 1].state);
         const uint8 activeIndex = static_cast<uint8>(index - 1);
         if (state.hasTransitionTasks) {
-            addTasks(FrameOf(index - 1), state.tasksBegin, state.tasksNum, activeIndex);
+            addTasks(FrameOf(index - 1).activeNodeIndex, state.tasksBegin, state.tasksNum,
+                     activeIndex);
         }
 
         if (state.hasTickTriggerTransitions || state.hasTransitionTasks ||
@@ -131,8 +132,8 @@ void StateTreeExecutionCore::EvaluateTransitions(uint32 pathEnd) noexcept {
         }
     }
 
-    if (templ_.HasGlobalTransitionTasks()) {
-        addTasks(GlobalFrame(), templ_.GlobalTasksBegin(), templ_.GlobalTasksNum(),
+    if (templ_->HasGlobalTransitionTasks()) {
+        addTasks(tree_->activeNodeIndex, templ_->GlobalTasksBegin(), templ_->GlobalTasksNum(),
                  StateTreeGlobalHandlerIndex);
     }
 
@@ -151,6 +152,9 @@ void StateTreeExecutionCore::EvaluateTransitions(uint32 pathEnd) noexcept {
     // 4.11절 4.
     for (uint32 index = 0; index < handlerCount; ++index) {
         const TransitionHandler& handler = handlers[index];
+        const TreeScope tree(*this, handler.activeIndex == StateTreeGlobalHandlerIndex
+                                        ? tree_->id
+                                        : active.TreeOf(handler.activeIndex));
         if (handler.task.IsValid()) {
             const StateTreeRuntimeTask& task = TaskAt(handler.task.value);
             const uint32 depth =
@@ -179,7 +183,7 @@ void StateTreeExecutionCore::EvaluateTransitions(uint32 pathEnd) noexcept {
 void StateTreeExecutionCore::TriggerStateTransitions(uint32 activeIndex) noexcept {
     const StateTreeActiveState source = state_.activeStates[activeIndex];
     const StateTreeCompactState& state = StateOf(source.state);
-    const Span<const StateTreeCompactTransition> transitions = templ_.Transitions();
+    const Span<const StateTreeCompactTransition> transitions = templ_->Transitions();
     for (uint32 offset = 0; offset < state.transitionsNum; ++offset) {
         const StateTreeIndex16 transitionIndex{
             static_cast<uint16>(static_cast<uint32>(state.transitionsBegin) + offset)};
@@ -267,10 +271,11 @@ void StateTreeExecutionCore::TriggerCompletionTransitions() noexcept {
     const StateTreeTransitionTrigger trigger = succeeded
                                                    ? StateTreeTransitionTrigger::OnStateSucceeded
                                                    : StateTreeTransitionTrigger::OnStateFailed;
-    const Span<const StateTreeCompactTransition> transitions = templ_.Transitions();
     for (uint32 index = completedIndex + 1; index != 0 && !request_.valid; --index) {
         const StateTreeActiveState source = active[index - 1];
+        const TreeScope tree(*this, active.TreeOf(index - 1));
         const StateTreeCompactState& state = StateOf(source.state);
+        const Span<const StateTreeCompactTransition> transitions = templ_->Transitions();
         const bool hasCompletionTransitions = state.hasCompletedTriggerTransitions ||
                                               (succeeded && state.hasSucceededTriggerTransitions) ||
                                               (failed && state.hasFailedTriggerTransitions);
@@ -310,7 +315,7 @@ void StateTreeExecutionCore::TriggerCompletionTransitions() noexcept {
         Log::Warning(LogStateTree,
                      "State Tree ({Asset}) failed to select the root state. Stopping the tree with "
                      "failure.",
-                     templ_.AssetName());
+                     templ_->AssetName());
         RequestStop(StateTreeRunStatus::Failed);
     }
 }
@@ -339,7 +344,7 @@ bool StateTreeExecutionCore::RequestTransition(uint32 sourceStateId, StateTreeSt
         request_.transition = transition;
         Log::Debug(LogStateTree, "Transition on state '{State}' -> state '{Target}'",
                    active.IsEmpty() ? StateNameOf(StateTreeStateHandle::Invalid())
-                                    : StateNameOf(active.Last().state),
+                                    : StateNameAt(active, active.Num() - 1),
                    StateNameOf(target));
         return true;
     }
@@ -379,7 +384,7 @@ bool StateTreeExecutionCore::RequestTransition(uint32 sourceStateId, StateTreeSt
     Log::Debug(LogStateTree,
                "Transition request. Source: '{State}'. Target: '{Target}'. Selected: '{Selected}'",
                StateNameOf(sourceHandle), StateNameOf(target),
-               StateNameOf(selection.states.Last().state));
+               StateNameAt(selection.states, selection.states.Num() - 1));
     request_ = StateTreeRequestedTransition{};
     request_.valid = true;
     request_.transition = transition;

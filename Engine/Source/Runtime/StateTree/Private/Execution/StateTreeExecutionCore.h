@@ -66,6 +66,18 @@ public:
     // 지금 노드의 묶음(입력 또는 출력)을 복사한다. 모두 복사했으면 참이다(9.13절).
     bool CopyCurrentBindings(StateTreeIndex16 batch) noexcept;
 
+    // 지금 tree의 id다(실행 중이 아니면 0).
+    uint32 CurrentTreeId() const noexcept {
+        return tree_ != nullptr ? tree_->id : 0;
+    }
+
+    // id의 실행 tree를 지금 tree로 둔다(없으면 Fatal). 상태·노드·자리 번호는 모두 지금 tree에서
+    // 읽는다(10.10절 SRD86).
+    void UseTree(uint32 id) noexcept;
+
+    // 지금 tree의 노드가 쓰는 실행 runtime data다(없으면 nullptr).
+    StateTreeInstanceValue* ExecutionRuntime(StateTreeIndex16 index) noexcept;
+
     // 지금 콜백 중인 상태의 실행 id다. 고르는 중이면 선택의 것이 먼저다. 어디에도 없으면 0이다.
     uint32 CurrentStateId() const noexcept;
 
@@ -157,6 +169,35 @@ private:
         ~SelectionScope() noexcept {
             selection = previous;
         }
+    };
+
+    // 지금 tree를 정하고 나갈 때 앞의 것으로 되돌린다. 경로를 도는 loop가 상태마다 그 상태의 tree로
+    // 바꾼다.
+    class TreeScope {
+    public:
+        TreeScope(StateTreeExecutionCore& core, uint32 tree) noexcept
+            : core_(core), previousTemplate_(core.templ_), previousTree_(core.tree_) {
+            core.UseTree(tree);
+        }
+
+        ~TreeScope() noexcept {
+            core_.templ_ = previousTemplate_;
+            core_.tree_ = previousTree_;
+        }
+
+        TreeScope(const TreeScope&) = delete;
+        TreeScope& operator=(const TreeScope&) = delete;
+
+    private:
+        StateTreeExecutionCore& core_;
+        const StateTreeTemplate* previousTemplate_;
+        StateTreeInstanceTree* previousTree_;
+    };
+
+    // 펼치는 TryFollowTransitions 상태다(handle은 tree 안의 번호다).
+    struct FollowedState {
+        uint32 tree = 0;
+        StateTreeStateHandle state;
     };
 
     // 전환 판정이 끝나는 모든 길에서 event 대기열을 비운다(9.5절).
@@ -285,29 +326,39 @@ private:
     bool StartStateTagMatches(const StateTreeStartStateOverride& startState,
                               const StateTreeCompactState& state) const noexcept;
 
+    // 첫 tree를 지금 tree로 둔다. tree가 없으면(시작 전·끝난 뒤) template만 둔다.
+    void UseRootTree() noexcept;
+    // 지금 tree의 evaluator를 부른다.
     void TickEvaluators(float deltaTime) noexcept;
     uint32 NextStateId() noexcept;
     void RequestStop(StateTreeRunStatus status) noexcept;
+    // 지금 tree의 전역 task 완료 칸이다.
     StateTreeTasksCompletionStatus GlobalTasksStatus() noexcept;
     // 활성 경로 activeIndex번 상태의 완료 칸이다.
     StateTreeTasksCompletionStatus StateTasksStatus(uint32 activeIndex) noexcept;
     // 지금 활성인 실행 id이고 완료됐는지다(고르는 중인 새 상태는 완료되지 않았다).
     bool IsActiveCompleted(const StateTreeActiveState& state) noexcept;
-    // 활성 경로 activeIndex번 상태의 frame과 전역 노드의 frame이다.
+    // 활성 경로 activeIndex번 상태의 frame이다.
     StateTreeExecutionFrame& FrameOf(uint32 activeIndex) noexcept;
-    StateTreeExecutionFrame& GlobalFrame() noexcept;
+    // 지금 tree의 상태다.
     const StateTreeCompactState& StateOf(StateTreeStateHandle state) const noexcept;
+    // path의 index번 상태다(그 상태의 tree에서 읽는다).
+    const StateTreeCompactState& StateAt(const StateTreeActiveStates& path,
+                                         uint32 index) const noexcept;
+    // path의 index번 상태가 든 tree의 template이다.
+    const StateTreeTemplate& TemplateAt(const StateTreeActiveStates& path,
+                                        uint32 index) const noexcept;
     const StateTreeRuntimeTask& TaskAt(uint32 nodeIndex) const noexcept;
     const StateTreeRuntimeCondition& ConditionAt(uint32 nodeIndex) const noexcept;
     const StateTreeRuntimeConsideration& ConsiderationAt(uint32 nodeIndex) const noexcept;
     const StateTreeRuntimeEvaluator& EvaluatorAt(uint32 nodeIndex) const noexcept;
-    // frame의 노드가 들어가기를 받았는지다(activeNodeIndex 이하 — 4.10절 2).
-    static bool HasEntered(const StateTreeExecutionFrame& frame, uint32 nodeIndex) noexcept;
+    // 노드가 들어가기를 받았는지다(entered는 그 frame이나 tree의 activeNodeIndex다 — 4.10절 2).
+    static bool HasEntered(StateTreeIndex16 entered, uint32 nodeIndex) noexcept;
 
     // 로그 도움이다: 상태 이름(완료 handle·무효 포함), 경로 글, 들여쓰기, enum 이름.
     StringView StateNameOf(StateTreeStateHandle state) const noexcept;
-    void AppendPath(FixedStringBuilder& out,
-                    Span<const StateTreeActiveState> states) const noexcept;
+    StringView StateNameAt(const StateTreeActiveStates& path, uint32 index) const noexcept;
+    void AppendPath(FixedStringBuilder& out, const StateTreeActiveStates& path) const noexcept;
     static StringView Indent(uint32 depth) noexcept;
     static StringView RunStatusName(StateTreeRunStatus status) noexcept;
     static StringView ChangeTypeName(StateTreeStateChangeType type) noexcept;
@@ -378,10 +429,10 @@ private:
     void StateCompleted() noexcept;
     StateTreeRunStatus StartGlobals(StateTreeTransitionResult transition) noexcept;
     void StopGlobals(StateTreeTransitionResult transition) noexcept;
-    // 마지막 활성 상태 뒤에 frame을 연다(selection이 고른 다음 frame).
+    // 마지막 활성 상태 뒤에 지금 tree의 frame을 연다(selection이 고른 다음 frame).
     void OpenFrame(StateTreeStateHandle rootState) noexcept;
     // 마지막 활성 상태와 그 event 칸을 뺀다. frame의 첫 상태였으면 그 frame도 없앤다(첫 frame의
-    // 실행 칸은 전역 노드가 쓰므로 둔다).
+    // 실행 칸은 실행이 끝날 때까지 둔다).
     void PopActiveState() noexcept;
     // 매개변수 자리는 선택이 만든 임시 값이 있으면 옮겨 오고 없으면 기본값이다(8.6절).
     Result<void> PushStateSlots(const StateTreeActiveState& entering) noexcept;
@@ -390,10 +441,11 @@ private:
 
     // ---- StateTreeExecutionTickTasks.cpp (4.10절 3)
     StateTreeRunStatus TickTasks(float deltaTime) noexcept;
-    // owner는 task가 속한 상태다(전역 task는 무효 — 지금 상태 마커). frame은 그 상태의 것이다.
-    bool TickTaskRange(const StateTreeExecutionFrame& frame, StateTreeStateHandle owner,
-                       uint32 begin, uint32 count, StateTreeTasksCompletionStatus& status,
-                       bool shouldTick, float deltaTime, uint32 depth) noexcept;
+    // owner는 task가 속한 상태다(전역 task는 무효 — 지금 상태 마커). entered는 그 상태의 frame이나
+    // 지금 tree의 activeNodeIndex다.
+    bool TickTaskRange(StateTreeIndex16 entered, StateTreeStateHandle owner, uint32 begin,
+                       uint32 count, StateTreeTasksCompletionStatus& status, bool shouldTick,
+                       float deltaTime, uint32 depth) noexcept;
 
     // ---- StateTreeExecutionTransitions.cpp (4.11절)
     bool TriggerTransitions() noexcept;
@@ -549,14 +601,17 @@ private:
 
     StateTreeExecutionContext& context_;
     StateTreeInstanceData& data_;
-    const StateTreeTemplate& templ_;
+    // 지금 tree의 template이다(tree가 없으면 첫 tree가 쓸 것).
+    const StateTreeTemplate* templ_;
+    // 지금 tree다(실행 중이 아니면 nullptr).
+    StateTreeInstanceTree* tree_ = nullptr;
     StateTreeExecutionState& state_;
     // 이 호출의 전환 요청이다(Tick 전환 반복 — 4.7절 3).
     StateTreeRequestedTransition request_;
     // 판정 함수 안이다(바로 처리 마커 — 5.4절 2).
     bool allowDirectTransitions_ = false;
     // 지금 펼치는 TryFollowTransitions 상태들이다(바깥부터 — SRD33).
-    StateTreeStateHandle followChain_[StateTreeMaxFollowDepth];
+    FollowedState followChain_[StateTreeMaxFollowDepth];
     uint32 followDepth_ = 0;
     // 지금 걷는 선택이다(SelectState 밖이면 nullptr — 상태 매개변수·상태 event 소스가 본다, 8.6절).
     const StateTreeSelectionResult* selection_ = nullptr;

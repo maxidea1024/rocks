@@ -39,12 +39,12 @@ Result<StateTreeIndex16> StateTreeExecutionCore::FollowReference(StateTreeIndex1
     using Followed = Result<StateTreeIndex16>;
     // ref를 담은 struct를 통째로 복사하면 번호도 따라가므로 ref가 돌아서 자기를 가리킬 수 있다.
     // 참조 표의 줄마다 자리가 하나라 줄 수보다 많이 이어 가면 순환이다.
-    const usize limit = templ_.PropertyReferences().Size();
+    const usize limit = templ_->PropertyReferences().Size();
     for (usize count = 0; ReferenceAt(index).indirect; ++count) {
         if (count == limit) {
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) property reference {Index} refers back to itself",
-                       templ_.AssetName(), index.value);
+                       templ_->AssetName(), index.value);
             return Followed::Failure(ErrorCode::NotReady);
         }
 
@@ -75,7 +75,7 @@ void* StateTreeExecutionCore::ReferenceValue(const StateTreePropertyReference& r
     }
 
     return ResolveValueSteps(
-        templ_.CopySteps().Slice(reference.source.stepsBegin, reference.source.stepsCount), root);
+        templ_->CopySteps().Slice(reference.source.stepsBegin, reference.source.stepsCount), root);
 }
 
 Result<void> StateTreeExecutionCore::ReadReference(StateTreeIndex16 index,
@@ -147,7 +147,7 @@ void* StateTreeExecutionCore::ReferenceAddress(StateTreeIndex16 index,
 
 const StateTreePropertyReference&
 StateTreeExecutionCore::ReferenceAt(StateTreeIndex16 index) const noexcept {
-    const Span<const StateTreePropertyReference> references = templ_.PropertyReferences();
+    const Span<const StateTreePropertyReference> references = templ_->PropertyReferences();
     if (index.value >= references.Size()) {
         platform::Fatal("StateTree property reference is out of range");
     }

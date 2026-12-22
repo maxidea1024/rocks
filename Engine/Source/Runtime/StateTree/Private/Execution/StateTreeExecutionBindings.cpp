@@ -93,31 +93,34 @@ bool StateTreeExecutionCore::CopyCurrentBindings(StateTreeIndex16 batch) noexcep
 void StateTreeExecutionCore::CopyAllBindingsOnExit() noexcept {
     // 들어가기를 받은 노드만(번호 ≤ activeNodeIndex), 꺼진 task도 복사한다(UE :3245–3332).
     const uint32 evaluatorsEnd =
-        static_cast<uint32>(templ_.EvaluatorsBegin()) + templ_.EvaluatorsNum();
-    for (uint32 nodeIndex = templ_.EvaluatorsBegin(); nodeIndex < evaluatorsEnd; ++nodeIndex) {
-        if (HasEntered(GlobalFrame(), nodeIndex)) {
+        static_cast<uint32>(templ_->EvaluatorsBegin()) + templ_->EvaluatorsNum();
+    for (uint32 nodeIndex = templ_->EvaluatorsBegin(); nodeIndex < evaluatorsEnd; ++nodeIndex) {
+        if (HasEntered(tree_->activeNodeIndex, nodeIndex)) {
             static_cast<void>(CopyInputs(EvaluatorAt(nodeIndex)));
         }
     }
 
     const uint32 globalsEnd =
-        static_cast<uint32>(templ_.GlobalTasksBegin()) + templ_.GlobalTasksNum();
-    for (uint32 nodeIndex = templ_.GlobalTasksBegin(); nodeIndex < globalsEnd; ++nodeIndex) {
+        static_cast<uint32>(templ_->GlobalTasksBegin()) + templ_->GlobalTasksNum();
+    for (uint32 nodeIndex = templ_->GlobalTasksBegin(); nodeIndex < globalsEnd; ++nodeIndex) {
         const StateTreeRuntimeTask& task = TaskAt(nodeIndex);
-        if (HasEntered(GlobalFrame(), nodeIndex) && task.ShouldCopyBoundPropertiesOnExitState()) {
+        if (HasEntered(tree_->activeNodeIndex, nodeIndex) &&
+            task.ShouldCopyBoundPropertiesOnExitState()) {
             static_cast<void>(CopyInputs(task));
         }
     }
 
     const StateTreeActiveStates& active = state_.activeStates;
     for (uint32 index = 0; index < active.Num(); ++index) {
+        const TreeScope tree(*this, active.TreeOf(index));
         const StateTreeCompactState& state = StateOf(active[index].state);
         CopyLinkedParameters(active[index].state);
         const uint32 tasksEnd = static_cast<uint32>(state.tasksBegin) + state.tasksNum;
         const StateTreeExecutionFrame& frame = FrameOf(index);
         for (uint32 nodeIndex = state.tasksBegin; nodeIndex < tasksEnd; ++nodeIndex) {
             const StateTreeRuntimeTask& task = TaskAt(nodeIndex);
-            if (HasEntered(frame, nodeIndex) && task.ShouldCopyBoundPropertiesOnExitState()) {
+            if (HasEntered(frame.activeNodeIndex, nodeIndex) &&
+                task.ShouldCopyBoundPropertiesOnExitState()) {
                 static_cast<void>(CopyInputs(task));
             }
         }
@@ -126,7 +129,7 @@ void StateTreeExecutionCore::CopyAllBindingsOnExit() noexcept {
 
 StateTreeCopyBatchResult StateTreeExecutionCore::CopyBatch(StateTreeIndex16 batch,
                                                            void* target) noexcept {
-    const Span<const StateTreeCopyBatch> batches = templ_.CopyBatches();
+    const Span<const StateTreeCopyBatch> batches = templ_->CopyBatches();
     if (batch.value >= batches.Size()) {
         platform::Fatal("StateTree copy batch is out of range");
     }
@@ -147,8 +150,8 @@ StateTreeCopyBatchResult StateTreeExecutionCore::CopyBatch(StateTreeIndex16 batc
 
 StateTreeCopyBatchResult StateTreeExecutionCore::CopyRange(const StateTreeCopyBatch& range,
                                                            void* target) noexcept {
-    const Span<const StateTreePropertyCopy> copies = templ_.Copies();
-    const Span<const ValueLocationStep> steps = templ_.CopySteps();
+    const Span<const StateTreePropertyCopy> copies = templ_->Copies();
+    const Span<const ValueLocationStep> steps = templ_->CopySteps();
     StateTreeCopyBatchResult result = StateTreeCopyBatchResult::Copied;
     for (uint32 index = range.begin; index < range.end; ++index) {
         const StateTreePropertyCopy& copy = copies[index];
@@ -183,7 +186,7 @@ StateTreeCopyBatchResult StateTreeExecutionCore::CopyRange(const StateTreeCopyBa
                 : nullptr;
         if (toValue == nullptr) {
             Log::Debug(LogStateTree, "State Tree ({Asset}) copy {Index} skipped: {Reason}",
-                       templ_.AssetName(), index, StateTreeMissName(miss.reason));
+                       templ_->AssetName(), index, StateTreeMissName(miss.reason));
             result = StateTreeCopyBatchResult::Skipped;
             continue;
         }
@@ -198,7 +201,7 @@ StateTreeCopyBatchResult StateTreeExecutionCore::CopyRange(const StateTreeCopyBa
             !written) {
             // 7.9절: 실행 중 할당 실패(SRD26).
             Log::Error(LogStateTree, "State Tree ({Asset}) copy {Index} failed: {Code}",
-                       templ_.AssetName(), index, ErrorCodeName(written.Error()));
+                       templ_->AssetName(), index, ErrorCodeName(written.Error()));
             RequestStop(StateTreeRunStatus::Failed);
             return StateTreeCopyBatchResult::Failed;
         }
@@ -214,14 +217,14 @@ bool StateTreeExecutionCore::IsInNewFrame(StateTreeStateHandle state) const noex
 
     // 점수를 매기는 자식처럼 아직 고르지 않은 상태는 조상이 놓인 frame에 든다.
     const StateTreeActiveStates& selected = selection_->states;
-    uint32 index = selected.IndexOfReverse(selected.IdOfReverse(state));
+    uint32 index = selected.IndexOf(state, tree_->id);
     while (index >= selected.Num()) {
         state = StateOf(state).parent;
         if (!state.IsValid()) {
             return false;
         }
 
-        index = selected.IndexOfReverse(selected.IdOfReverse(state));
+        index = selected.IndexOf(state, tree_->id);
     }
 
     const uint32 frame = selected.FrameOf(index);
@@ -269,7 +272,7 @@ bool StateTreeExecutionCore::FindSourceRoot(StateTreeDataHandle handle, TypeId t
             return false;
         }
 
-        const StateTreeInstanceValue* slot = data_.Slot(handle);
+        const StateTreeInstanceValue* slot = data_.Slot(handle, *tree_);
         if (slot == nullptr || slot->IsEmpty()) {
             return false;
         }
@@ -305,7 +308,7 @@ void* StateTreeExecutionCore::BindingTarget(const StateTreeRuntimeNode& node) no
         uint8* const scope = ScopeOf(node);
         memory = scope != nullptr ? scope + node.EvaluationScopeOffset() : nullptr;
     } else {
-        const StateTreeInstanceValue* slot = data_.Slot(handle);
+        const StateTreeInstanceValue* slot = data_.Slot(handle, *tree_);
         memory = slot != nullptr && !slot->IsEmpty() ? const_cast<void*>(slot->Data()) : nullptr;
     }
 

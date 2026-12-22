@@ -49,6 +49,7 @@ StateTreeWeakExecutionContext StateTreeExecutionContext::MakeWeakExecutionContex
         }
 
         weak.executionId_ = data_.executionId_;
+        weak.treeId_ = core != nullptr ? core->CurrentTreeId() : 0;
         weak.node_ = StateTreeIndex16{currentNode_->NodeIndex()};
     }
 
@@ -72,6 +73,11 @@ bool StateTreeWeakExecutionContext::IsNodeActive(const StateTreeInstanceData& da
         return false;
     }
 
+    const StateTreeInstanceTree* const tree = data.FindTree(treeId_);
+    if (tree == nullptr) {
+        return false;
+    }
+
     const StateTreeActiveStates& active = state.activeStates;
     const uint32 activeIndex = stateId_ != 0 ? active.IndexOfReverse(stateId_) : 0;
     if (stateId_ != 0 && activeIndex == active.Num()) {
@@ -79,12 +85,13 @@ bool StateTreeWeakExecutionContext::IsNodeActive(const StateTreeInstanceData& da
     }
 
     // condition·consideration은 들어가기를 받지 않는다.
-    if (StateTreeIsEvaluationNode(data.Template()->Node(node_.value).Kind())) {
+    if (StateTreeIsEvaluationNode(tree->templ->Node(node_.value).Kind())) {
         return true;
     }
 
-    const uint32 frame = stateId_ != 0 ? active.FrameOf(activeIndex) : 0;
-    const StateTreeIndex16 entered = data.frames_[frame].activeNodeIndex;
+    const StateTreeIndex16 entered = stateId_ != 0
+                                         ? data.frames_[active.FrameOf(activeIndex)].activeNodeIndex
+                                         : tree->activeNodeIndex;
     return entered.IsValid() && node_.value <= entered.value;
 }
 
@@ -99,7 +106,7 @@ bool StateTreeWeakExecutionContext::RunTarget(RunFunction function, void* target
     StateTreeExecutionContext context(data, tags_);
     context.lent_ = true;
     if (node_.IsValid()) {
-        context.currentNode_ = &data.Template()->Node(node_.value);
+        context.currentNode_ = &data.FindTree(treeId_)->templ->Node(node_.value);
         context.afterEvaluation_ = true;
         if (stateId_ != 0) {
             const StateTreeActiveStates& active = data.ExecutionState().activeStates;
@@ -108,6 +115,10 @@ bool StateTreeWeakExecutionContext::RunTarget(RunFunction function, void* target
     }
 
     StateTreeExecutionCore core(context);
+    if (node_.IsValid()) {
+        core.UseTree(treeId_);
+    }
+
     const StateTreeActiveCoreScope coreScope(context.core_, core);
     const StateTreeExternalPhaseScope phase(data.state_.phase);
     function(context, target);

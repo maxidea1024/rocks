@@ -106,6 +106,8 @@ private:
     uint32 executionId_ = 0;
     // 노드가 속한 활성 상태의 id다(전역 노드는 0).
     uint32 stateId_ = 0;
+    // 노드의 실행 tree id다(노드 밖에서 만들었으면 0).
+    uint32 treeId_ = 0;
     StateTreeIndex16 node_;
 };
 

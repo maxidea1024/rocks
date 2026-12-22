@@ -88,7 +88,7 @@ SR1c는 3.1절 테이블의 SR1c 줄이다. 4장 실행기 위에 다음을 더�
 - `struct StateTreeTransitionRequest { StateTreeStateHandle targetState; StateTreeTransitionPriority priority = Normal; StateTreeSelectionFallback fallback = None; }` — `StateTree/Execution/StateTreeTransitionRequest.h`. 리플렉션 struct가 아니다(UE는 USTRUCT지만 Rocks에서는 실행 인자일 뿐 저장·편집하지 않는다. task 칸으로 저장할 쓰임이 생기면 그때 리플렉션으로 올린다).
 - 대기열 원소: `struct StateTreePendingTransitionRequest { uint32 sourceStateId; StateTreeTransitionRequest request; }` — `StateTree/Execution/StateTreePendingTransitionRequest.h`(공개 — 실행 상태 헤더가 고정 칸으로 가진다. 개정 14. UE `FStateTreeTransitionRequest`의 `SourceStateID`·`SourceFrameID` 칸 — frame id는 SR4).
 - SR1b 내부 판정 결과 struct와 파일 이름을 `StateTreeRequestedTransition`(`Private/Execution/StateTreeRequestedTransition.h` — UE `FRequestTransitionResult`·`RequestedTransition`)으로 바꾼다. 공개 헤더와 파일 이름이 겹치지 않게 한다.
-- `StateTreeActiveStates`에 `uint32 IdOfReverse(StateTreeStateHandle state) const noexcept`(뒤에서 찾은 같은 handle의 id, 없으면 0 — UE `IndexOfReverse(FStateTreeStateHandle)`·`FindStateID`)를 더한다(4.2절 줄).
+- `StateTreeActiveStates`에 `uint32 IdOf(StateTreeStateHandle state, uint32 tree) const noexcept`(실행 tree에서 뒤부터 찾은 같은 handle의 id, 없으면 0 — UE `IndexOfReverse(FStateTreeStateHandle)`·`FindStateID`)를 더한다(4.2절 줄).
 - `void RequestTransition(const StateTreeTransitionRequest& request) noexcept`
 - `void RequestTransition(StateTreeStateHandle target, StateTreeTransitionPriority priority = Normal, StateTreeSelectionFallback fallback = None) noexcept`
 
@@ -96,12 +96,12 @@ SR1c는 3.1절 테이블의 SR1c 줄이다. 4장 실행기 위에 다음을 더�
 1. template이 없으면 Warning(4.5절 1) 뒤 끝.
 2. **바로 처리**(전환 판정 중 — UE `bAllowDirectTransitions`): 실행 핵심이 판정 함수(4.11절 1–7) 전체 동안 바로 처리 마커를 둔다(UE `FAllowDirectTransitionsScope` 5748 — 처리기·상태 전환 condition·선택 enter condition·완료 전환·뿌리 되돌림 모두 안이다).
    - 평가 범위 버퍼가 쓰이는 중(condition·consideration·property function 콜백 안 — 목록이 비어 있지 않으면 평가 동안 늘 잡힌다)이면 Error `State Tree ({Asset}) can't request a transition while conditions, considerations or property functions are evaluated` 뒤 무시한다(SRD37).
-   - 아니면 Debug `Request transition to '{Target}' at priority {Priority}` 뒤 4.11절 5의 요청을 한다. 소스 = 지금 상태(5.6절)의 활성 id(`IdOfReverse`)다. 지금 상태가 없으면(전역 task) 전역 처리기와 같이 frame 뿌리까지다(UE `SelectState` 6708–6725). fallback은 인자 값, 변화 규칙은 Default다(UE 2200 `FTransitionArguments{Priority, Fallback}`).
+   - 아니면 Debug `Request transition to '{Target}' at priority {Priority}` 뒤 4.11절 5의 요청을 한다. 소스 = 지금 상태(5.6절)의 활성 id(`IdOf`)다. 지금 상태가 없으면(전역 task) 전역 처리기와 같이 frame 뿌리까지다(UE `SelectState` 6708–6725). fallback은 인자 값, 변화 규칙은 Default다(UE 2200 `FTransitionArguments{Priority, Fallback}`).
    - 바로 처리 요청은 판정 안의 다른 요청과 같은 우선순위 규칙을 따른다. 뒤 처리기의 더 높은 우선순위 전환이 덮어쓴다.
 3. **대기열**(판정 밖):
    - frame이 없으면 Warning `State Tree ({Asset}) can't request a transition without an active frame. Start() must be called before requesting a transition.` 뒤 끝. Start가 첫 상태를 활성에 넣기 전(전역 task 들어가기·처음 선택의 condition)도 frame 없음이다 — UE는 init frame을 임시 frame으로 두고 상태 들어가기(3705)에서야 활성 frame에 넣는다(2236–2240). frame에 "활성 목록에 있음" 마커(`StateTreeExecutionFrame::listed` — 들어가기 처음에 참, frame을 만들거나 없애면 거짓)를 둔다.
    - frame은 있는데 활성 상태가 없으면 Warning `State Tree ({Asset}) can't request a transition without an active state. Start() must be called before requesting a transition.` 뒤 끝(UE 2213 — 같은 뿌리 재선택에서 전역을 Sustained로 다시 시작하는 동안, 4.9절 2).
-   - 소스 id = 지금 상태가 활성에 있으면 그 id(`IdOfReverse` — UE 2229), 아니면 첫 활성 상태(뿌리) id다(UE 2230). 문맥 밖 호출(게임 코드)과 콜백 안에서 새로 만든 다른 문맥은 지금 상태가 없어 뿌리다.
+   - 소스 id = 지금 상태가 활성에 있으면 그 id(`IdOf` — UE 2229), 아니면 첫 활성 상태(뿌리) id다(UE 2230). 문맥 밖 호출(게임 코드)과 콜백 안에서 새로 만든 다른 문맥은 지금 상태가 없어 뿌리다.
    - 대기열이 차 있으면(32 — `StateTreeMaxPendingTransitionRequests`, UE `MaxPendingTransitionRequests`) Error `State Tree ({Asset}) has too many transition requests ({Count} pending). Dropping request.` 뒤 버린다.
    - 아니면 Debug(2와 같은 문구) 뒤 `{ 소스 id, 대상, 우선순위, fallback }`을 넣는다.
 4. **대기열 소비**: 4.11절 1(요청 지우기) 바로 뒤에 대기열을 넣은 순서대로 본다(UE 5781–5797).

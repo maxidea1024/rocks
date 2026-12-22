@@ -235,7 +235,7 @@ bool StateTreeExecutionCore::RejectWhileCollecting() noexcept {
     }
 
     Log::Error(LogStateTree, "State Tree ({Asset}) can't be updated while collecting external data",
-               templ_.AssetName());
+               templ_->AssetName());
     return true;
 }
 
@@ -251,20 +251,20 @@ bool StateTreeExecutionCore::CollectActiveExternalData(StringView function,
     }
 
     Log::Warning(LogStateTree, "{Function}: Failed to collect external data ({Tree})", function,
-                 templ_.AssetName());
+                 templ_->AssetName());
     return false;
 }
 
 // 6.6절 1: 부를 때마다 본다(기억하지 않는다 — SRD45).
 bool StateTreeExecutionCore::CheckContextData() noexcept {
-    const Span<const StateTreeDataDesc> descs = templ_.ContextDataDescs();
+    const Span<const StateTreeDataDesc> descs = templ_->ContextDataDescs();
     for (usize index = 0; index < descs.Size(); ++index) {
         if (!StateTreeViewSatisfies(context_.ContextView(index), descs[index])) {
             Log::Error(
                 LogStateTree,
                 "State Tree ({Tree}) context data '{Name}' is missing or has an incompatible "
                 "type",
-                templ_.AssetName(), descs[index].name);
+                templ_->AssetName(), descs[index].name);
             return false;
         }
     }
@@ -280,14 +280,14 @@ bool StateTreeExecutionCore::CollectExternalData() noexcept {
         return context_.externalCollection_ == Collection::Succeeded;
     }
 
-    const Span<const StateTreeDataDesc> descs = templ_.ExternalDataDescs();
+    const Span<const StateTreeDataDesc> descs = templ_->ExternalDataDescs();
     if (descs.IsEmpty()) {
         context_.externalCollection_ = Collection::Succeeded;
         return true;
     }
 
     const Span<StateTreeDataView> out =
-        context_.dataViews_.View().Slice(templ_.ContextDataDescs().Size(), descs.Size());
+        context_.dataViews_.View().Slice(templ_->ContextDataDescs().Size(), descs.Size());
     for (StateTreeDataView& view : out) {
         view = StateTreeDataView{};
     }
@@ -299,7 +299,7 @@ bool StateTreeExecutionCore::CollectExternalData() noexcept {
                                  "CollectExternalData delegate to be provided.");
     } else {
         data_.collectingExternalData_ = true;
-        collected = context_.collector_->CollectExternalData(context_, templ_, descs, out);
+        collected = context_.collector_->CollectExternalData(context_, *templ_, descs, out);
         data_.collectingExternalData_ = false;
     }
 

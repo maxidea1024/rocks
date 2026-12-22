@@ -45,6 +45,8 @@ struct StateTreeExecutionState {
     uint16 stateChangeCount = 0;
     // 상태 id 순번이다(0을 건너뛴다).
     uint32 uniqueIdGenerator = 0;
+    // 실행 tree id 순번이다(0을 건너뛴다 — 10.10절).
+    uint32 treeIdGenerator = 0;
     // 실행 난수다(UE RandomStream — Start가 새로 시작한다, 9.11절).
     RandomStream random{StateTreeDefaultRandomSeed};
     // 첫 frame의 뿌리 상태다(다른 맨 위 뿌리로 가는 전환이 바꾼다).

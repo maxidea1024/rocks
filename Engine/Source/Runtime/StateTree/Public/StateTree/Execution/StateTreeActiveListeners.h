@@ -46,11 +46,11 @@ public:
         return *entries_[index];
     }
 
-    // 끝에 더하고 같은 listener의 앞 항목을 뺀다. 할당 실패면 앞 항목은 그대로다.
+    // 끝에 더하고 같은 tree의 같은 listener가 묶은 앞 항목을 뺀다. 할당 실패면 앞 항목은 그대로다.
     Result<void> TryAdd(StateTreeActiveListener listener) noexcept;
 
-    // listener의 항목을 뺀다(없으면 아무 일도 없다).
-    void Remove(const StateTreeDelegateListener& listener) noexcept;
+    // 실행 tree tree의 listener가 묶은 항목을 뺀다(없으면 아무 일도 없다).
+    void Remove(uint32 tree, const StateTreeDelegateListener& listener) noexcept;
 
     // 활성에서 빠진 상태의 항목을 지운다. 알리는 동안 부르면 Fatal이다.
     void RemoveState(uint32 stateId) noexcept;
@@ -59,8 +59,8 @@ public:
     void Clear() noexcept;
 
 private:
-    // listener의 살아 있는 항목 번호다([0, count) — 없으면 count).
-    usize Find(const StateTreeDelegateListener& listener, usize count) const noexcept;
+    // tree의 listener가 묶은 살아 있는 항목 번호다([0, count) — 없으면 count).
+    usize Find(uint32 tree, StateTreeIndex16 listener, usize count) const noexcept;
     void RemoveAt(usize index) noexcept;
     void CheckNotBroadcasting() const noexcept;
 

@@ -33,7 +33,8 @@ StateTreeActiveListeners::~StateTreeActiveListeners() noexcept {
 }
 
 Result<void> StateTreeActiveListeners::TryAdd(StateTreeActiveListener listener) noexcept {
-    const StateTreeDelegateListener key = listener.listener;
+    const uint32 tree = listener.tree;
+    const StateTreeIndex16 key = listener.listener.index;
     auto entry = UniquePtr<StateTreeActiveListener>::TryMake(allocator_, Move(listener));
     if (!entry) {
         return Result<void>::Failure(entry.Error());
@@ -44,7 +45,7 @@ Result<void> StateTreeActiveListeners::TryAdd(StateTreeActiveListener listener) 
     }
 
     const usize previousCount = entries_.Size() - 1;
-    const usize previous = Find(key, previousCount);
+    const usize previous = Find(tree, key, previousCount);
     if (previous != previousCount) {
         RemoveAt(previous);
     }
@@ -52,8 +53,9 @@ Result<void> StateTreeActiveListeners::TryAdd(StateTreeActiveListener listener) 
     return Result<void>::Success();
 }
 
-void StateTreeActiveListeners::Remove(const StateTreeDelegateListener& listener) noexcept {
-    const usize index = Find(listener, entries_.Size());
+void StateTreeActiveListeners::Remove(uint32 tree,
+                                      const StateTreeDelegateListener& listener) noexcept {
+    const usize index = Find(tree, listener.index, entries_.Size());
     if (index != entries_.Size()) {
         RemoveAt(index);
     }
@@ -80,11 +82,11 @@ void StateTreeActiveListeners::Clear() noexcept {
     entries_.Empty();
 }
 
-usize StateTreeActiveListeners::Find(const StateTreeDelegateListener& listener,
+usize StateTreeActiveListeners::Find(uint32 tree, StateTreeIndex16 listener,
                                      usize count) const noexcept {
     for (usize index = 0; index < count; ++index) {
         const StateTreeActiveListener& entry = *entries_[index];
-        if (!entry.removed && entry.listener.index == listener.index) {
+        if (!entry.removed && entry.tree == tree && entry.listener.index == listener) {
             return index;
         }
     }

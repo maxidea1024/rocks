@@ -66,13 +66,13 @@ StateTreeSharedEvent StateTreeExecutionContext::NextEvent(uint64& sequence,
 }
 
 bool StateTreeExecutionCore::CheckTagDictionary() const noexcept {
-    if (!templ_.NeedsTagDictionary() || context_.tags_ != nullptr) {
+    if (!templ_->NeedsTagDictionary() || context_.tags_ != nullptr) {
         return true;
     }
 
     Log::Error(LogStateTree,
                "State Tree ({Asset}) needs a tag dictionary to match event tags ({Code})",
-               templ_.AssetName(), ErrorCodeName(ErrorCode::NotReady));
+               templ_->AssetName(), ErrorCodeName(ErrorCode::NotReady));
     return false;
 }
 
@@ -160,7 +160,7 @@ bool StateTreeExecutionCore::KeepDroppedEvents(const StateTreeSelectionResult& s
     for (uint32 index = 0; index < selection.states.Num(); ++index) {
         const StateTreeActiveState& state = selection.states[index];
         const StateTreeSharedEvent& event = selection.events[index];
-        if (event.Get() == nullptr || !StateOf(state.state).consumeEventOnSelect ||
+        if (event.Get() == nullptr || !StateAt(selection.states, index).consumeEventOnSelect ||
             followed.states.Contains(state.id)) {
             continue;
         }
@@ -170,7 +170,8 @@ bool StateTreeExecutionCore::KeepDroppedEvents(const StateTreeSelectionResult& s
             // SRD26: 임시 매개변수 자리와 같은 처리다(8.6절).
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) state ({State}) event can't be kept: {Code}",
-                       templ_.AssetName(), StateNameOf(state.state), ErrorCodeName(added.Error()));
+                       templ_->AssetName(), StateNameAt(selection.states, index),
+                       ErrorCodeName(added.Error()));
             RequestStop(StateTreeRunStatus::Failed);
             return false;
         }
@@ -183,7 +184,7 @@ void StateTreeExecutionCore::ConsumeSelectedEvents(
     const StateTreeSelectionResult& selection) noexcept {
     for (uint32 index = 0; index < selection.states.Num(); ++index) {
         const StateTreeSharedEvent& event = selection.events[index];
-        if (event.Get() != nullptr && StateOf(selection.states[index].state).consumeEventOnSelect) {
+        if (event.Get() != nullptr && StateAt(selection.states, index).consumeEventOnSelect) {
             static_cast<void>(data_.events_.Consume(event));
         }
     }
@@ -201,25 +202,20 @@ StateTreeExecutionCore::FindStateEvent(StateTreeStateHandle state) const noexcep
     uint32 activeIndex = active.Num();
     bool selecting = false;
     if (selection_ != nullptr) {
-        for (uint32 index = 0; index < selection_->states.Num(); ++index) {
-            const StateTreeActiveState& selected = selection_->states[index];
-            if (selected.state != state) {
-                continue;
-            }
-
+        const uint32 index = selection_->states.IndexOf(state, tree_->id);
+        if (index != selection_->states.Num()) {
             if (selection_->events[index].Get() != nullptr) {
                 return selection_->events[index].Get();
             }
 
             // 그대로 남는 상태만 활성 칸을 본다(같은 상태의 옛 instance 것은 보지 않는다).
-            activeIndex = active.IndexOfReverse(selected.id);
+            activeIndex = active.IndexOfReverse(selection_->states[index].id);
             selecting = true;
-            break;
         }
     }
 
     if (!selecting && !IsInNewFrame(state)) {
-        activeIndex = active.IndexOfReverse(active.IdOfReverse(state));
+        activeIndex = active.IndexOf(state, tree_->id);
     }
 
     return activeIndex < active.Num() ? state_.stateEvents[activeIndex].Get() : nullptr;

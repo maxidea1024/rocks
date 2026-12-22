@@ -27,11 +27,13 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
 
     StateTreeTasksCompletionStatus globalStatus = GlobalTasksStatus();
     // 9.8절: event가 있을 때만 도는 task는 부르는 순간의 대기열을 본다.
-    const bool tickGlobals = templ_.HasGlobalTickTasks() ||
-                             (data_.events_.HasEvents() && templ_.HasGlobalTickTasksOnlyOnEvents());
+    const bool tickGlobals =
+        templ_->HasGlobalTickTasks() ||
+        (data_.events_.HasEvents() && templ_->HasGlobalTickTasksOnlyOnEvents());
     if (!globalStatus.HasAnyFailed() && tickGlobals) {
-        TickTaskRange(GlobalFrame(), StateTreeStateHandle::Invalid(), templ_.GlobalTasksBegin(),
-                      templ_.GlobalTasksNum(), globalStatus, true, deltaTime, 0);
+        TickTaskRange(tree_->activeNodeIndex, StateTreeStateHandle::Invalid(),
+                      templ_->GlobalTasksBegin(), templ_->GlobalTasksNum(), globalStatus, true,
+                      deltaTime, 0);
     }
 
     const StateTreeTaskStatus globalTicked = globalStatus.CompletionStatus();
@@ -41,6 +43,7 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
         bool shouldTick = true;
         for (uint32 index = 0; index < active.Num(); ++index) {
             const StateTreeStateHandle handle = active[index].state;
+            const TreeScope tree(*this, active.TreeOf(index));
             const StateTreeCompactState& state = StateOf(handle);
             if (state.tasksNum != 0) {
                 Log::Trace(LogStateTree, "{Indent}State '{State}'", Indent(index + 1),
@@ -54,8 +57,8 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
                 (data_.events_.HasEvents() && state.hasTickTasksOnlyOnEvents)) {
                 StateTreeTasksCompletionStatus status = StateTasksStatus(index);
                 const bool ticked =
-                    TickTaskRange(FrameOf(index), handle, state.tasksBegin, state.tasksNum, status,
-                                  shouldTick, deltaTime, index + 1);
+                    TickTaskRange(FrameOf(index).activeNodeIndex, handle, state.tasksBegin,
+                                  state.tasksNum, status, shouldTick, deltaTime, index + 1);
                 shouldTick = ticked && !status.HasAnyFailed();
                 if (!ticked) {
                     break;
@@ -92,8 +95,8 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
     return stateResult;
 }
 
-bool StateTreeExecutionCore::TickTaskRange(const StateTreeExecutionFrame& frame,
-                                           StateTreeStateHandle owner, uint32 begin, uint32 count,
+bool StateTreeExecutionCore::TickTaskRange(StateTreeIndex16 entered, StateTreeStateHandle owner,
+                                           uint32 begin, uint32 count,
                                            StateTreeTasksCompletionStatus& status, bool shouldTick,
                                            float deltaTime, uint32 depth) noexcept {
     for (uint32 offset = 0; offset < count; ++offset) {
@@ -105,7 +108,7 @@ bool StateTreeExecutionCore::TickTaskRange(const StateTreeExecutionFrame& frame,
             continue;
         }
 
-        if (!HasEntered(frame, nodeIndex)) {
+        if (!HasEntered(entered, nodeIndex)) {
             Log::Trace(LogStateTree,
                        "{Indent}  Skipped 'Tick' for task that didn't get the EnterState: '{Node}'",
                        Indent(depth), task.NodeName());

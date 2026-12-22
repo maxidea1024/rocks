@@ -167,7 +167,7 @@ binding.target = {moveTask.id, "distance"};
 | `GetExecutionRuntimeDataType`·편집 노드의 `ExecutionRuntimeData` | `StateTreeNode::ExecutionRuntimeDefaults()`(`InstanceDefaults()`와 같은 모양 — SRD17) |
 | `ExecutionRuntimeTemplateIndex` | `StateTreeRuntimeNode::ExecutionRuntimeIndex()` |
 | `UStateTree::DefaultExecutionRuntimeData` | `StateTreeTemplate::ExecutionRuntimeTemplates()` |
-| `FStateTreeInstanceStorage::ExecutionRuntimeData` | `StateTreeInstanceData::executionRuntime_` |
+| `FStateTreeInstanceStorage::ExecutionRuntimeData` | `StateTreeInstanceData::runtimes_`(template마다 하나 — 10.10절) |
 | `Context.GetExecutionRuntimeData<T>` | `StateTreeExecutionContext::ExecutionRuntimeDataAs<T>(node)`·`ExecutionRuntimeDataOf(node)`, 콜백 밖은 `StateTreeInstanceData::GetMutableExecutionRuntime(index)` |
 
 - 모든 노드 종류가 가질 수 있다(condition·consideration·함수도 — 평가 범위 instance와 달리 평가 사이에 남는다).

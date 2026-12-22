@@ -19,7 +19,7 @@ bool StateTreeExecutionCore::PrepareSelectedParameters(
     PropertyBag* parameters = SelectedParameters(selected);
     if (parameters == nullptr) {
         const StateTreeInstanceValue& defaults =
-            templ_.InstanceTemplates()[state.parameterTemplateIndex.value];
+            templ_->InstanceTemplates()[state.parameterTemplateIndex.value];
         // 빈 묶음은 읽을 멤버가 없다(들어가기가 기본값으로 채운다).
         if (static_cast<const StateTreeCompactParameters*>(defaults.Data())->parameters.IsEmpty()) {
             return true;
@@ -33,7 +33,7 @@ bool StateTreeExecutionCore::PrepareSelectedParameters(
             // SRD26: condition instance와 같은 처리다(4.12절).
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) state ({State}) parameters can't be made: {Code}",
-                       templ_.AssetName(), StateNameOf(selected.state),
+                       templ_->AssetName(), StateNameOf(selected.state),
                        ErrorCodeName(added.Error()));
             RequestStop(StateTreeRunStatus::Failed);
             return false;
@@ -62,11 +62,10 @@ StateTreeExecutionCore::SelectedParameters(const StateTreeActiveState& selected)
 PropertyBag* StateTreeExecutionCore::FindStateParameters(StateTreeStateHandle state) noexcept {
     if (selection_ != nullptr) {
         const StateTreeActiveStates& path = selection_->states;
-        for (uint32 index = 0; index < path.Num(); ++index) {
-            if (path[index].state == state) {
-                const StateTreeActiveState* const caller = ParameterCaller(path, index);
-                return SelectedParameters(caller != nullptr ? *caller : path[index]);
-            }
+        const uint32 index = path.IndexOf(state, tree_->id);
+        if (index != path.Num()) {
+            const StateTreeActiveState* const caller = ParameterCaller(path, index);
+            return SelectedParameters(caller != nullptr ? *caller : path[index]);
         }
     }
 
@@ -77,15 +76,19 @@ const StateTreeActiveState*
 StateTreeExecutionCore::ParameterCaller(const StateTreeActiveStates& path,
                                         uint32 index) const noexcept {
     const uint32 frame = path.FrameOf(index);
-    return frame != 0 && StateOf(path[index].state).parameterDataHandle.source ==
+    return frame != 0 && StateAt(path, index).parameterDataHandle.source ==
                              StateTreeDataSourceType::SubtreeParameterData
                ? &path[path.Frames()[frame].statesBegin - 1u]
                : nullptr;
 }
 
 PropertyBag* StateTreeExecutionCore::ActiveParameters(StateTreeStateHandle state) noexcept {
-    void* slot = data_.GetMutable(StateOf(state).parameterDataHandle);
-    return slot != nullptr ? &static_cast<StateTreeCompactParameters*>(slot)->parameters : nullptr;
+    const StateTreeInstanceValue* const slot =
+        data_.Slot(StateOf(state).parameterDataHandle, *tree_);
+    return slot != nullptr && !slot->IsEmpty()
+               ? &static_cast<StateTreeCompactParameters*>(const_cast<void*>(slot->Data()))
+                      ->parameters
+               : nullptr;
 }
 
 void StateTreeExecutionCore::CopyParametersOnTick(StateTreeStateHandle handle) noexcept {

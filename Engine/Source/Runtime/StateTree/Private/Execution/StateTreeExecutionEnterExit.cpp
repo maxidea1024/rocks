@@ -50,14 +50,14 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
     if (Log::IsEnabled(LogLevel::Debug, LogStateTree)) {
         char storage[StateTreeEnterExitPathTextBytes];
         FixedStringBuilder path{Span<char>(storage)};
-        AppendPath(path, selection.states.View());
+        AppendPath(path, selection.states);
         Log::Debug(LogStateTree, "Enter state '{Path}' ({Count})", path.View(),
                    state_.stateChangeCount);
     }
 
     StateTreeRunStatus result = StateTreeRunStatus::Running;
     // 나가기가 전역을 Sustained로 멈췄으면 첫 상태 전에 다시 시작한다(UE 3738–3748).
-    if (!GlobalFrame().haveEntered) {
+    if (!tree_->haveEntered) {
         StateTreeTransitionResult globalTransition = transition;
         globalTransition.currentState = StateTreeStateHandle::Invalid();
         globalTransition.changeType = StateTreeStateChangeType::Sustained;
@@ -71,6 +71,7 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
     bool targetReached = false;
     for (uint32 index = 0; index < selection.states.Num(); ++index) {
         const StateTreeActiveState selected = selection.states[index];
+        const TreeScope tree(*this, selection.states.TreeOf(index));
         const bool common = active.Contains(selected.id);
         targetReached = targetReached || selected.id == selection.target.id;
         const bool sustained = common && targetReached;
@@ -95,7 +96,7 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
                 Log::Error(
                     LogStateTree,
                     "State Tree ({Asset}) state ({State}) instance data can't be made: {Code}",
-                    templ_.AssetName(), StateNameOf(selected.state), ErrorCodeName(made.Error()));
+                    templ_->AssetName(), StateNameOf(selected.state), ErrorCodeName(made.Error()));
                 PopActiveState();
                 RequestStop(StateTreeRunStatus::Failed);
                 result = StateTreeRunStatus::Failed;
@@ -199,7 +200,7 @@ void StateTreeExecutionCore::ExitState(const StateTreeSelectionResult* selection
     if (Log::IsEnabled(LogLevel::Debug, LogStateTree)) {
         char storage[StateTreeEnterExitPathTextBytes];
         FixedStringBuilder path{Span<char>(storage)};
-        AppendPath(path, active.View());
+        AppendPath(path, active);
         Log::Debug(LogStateTree, "Exit state '{Path}' ({Count})", path.View(),
                    state_.stateChangeCount);
     }
@@ -224,6 +225,7 @@ void StateTreeExecutionCore::ExitState(const StateTreeSelectionResult* selection
             break;
         }
 
+        const TreeScope tree(*this, active.TreeOf(index - 1));
         const StateTreeCompactState& state = StateOf(exiting.state);
         transition.currentState = exiting.state;
         transition.changeType =
@@ -279,6 +281,7 @@ void StateTreeExecutionCore::ExitState(const StateTreeSelectionResult* selection
         globalTransition.changeType = StateTreeStateChangeType::Changed;
         StopGlobals(globalTransition);
         data_.DestroyFrame();
+        UseRootTree();
     } else if (!selection->newRoot) {
         // 뿌리 상태 자신이 새 상태로 다시 골라졌다: 전역을 Sustained로 멈추고 들어가기가 다시
         // 시작한다. 전역 자리는 둔다.
@@ -296,7 +299,7 @@ void StateTreeExecutionCore::StateCompleted() noexcept {
     if (Log::IsEnabled(LogLevel::Debug, LogStateTree)) {
         char storage[StateTreeEnterExitPathTextBytes];
         FixedStringBuilder path{Span<char>(storage)};
-        AppendPath(path, active.View());
+        AppendPath(path, active);
         Log::Debug(LogStateTree, "State completed '{Path}' ({Count})", path.View(),
                    state_.stateChangeCount);
     }
@@ -305,11 +308,12 @@ void StateTreeExecutionCore::StateCompleted() noexcept {
     const StateTreeTransitionResult noTransition;
     for (uint32 index = active.Num(); index != 0; --index) {
         const StateTreeStateHandle handle = active[index - 1].state;
+        const TreeScope tree(*this, active.TreeOf(index - 1));
         const StateTreeCompactState& state = StateOf(handle);
         const StateTreeExecutionFrame& frame = FrameOf(index - 1);
         for (uint32 nodeIndex = static_cast<uint32>(state.tasksBegin) + state.tasksNum;
              nodeIndex > state.tasksBegin; --nodeIndex) {
-            if (!HasEntered(frame, nodeIndex - 1)) {
+            if (!HasEntered(frame.activeNodeIndex, nodeIndex - 1)) {
                 continue;
             }
 
@@ -332,15 +336,15 @@ void StateTreeExecutionCore::StateCompleted() noexcept {
 
 StateTreeRunStatus
 StateTreeExecutionCore::StartGlobals(StateTreeTransitionResult transition) noexcept {
-    StateTreeExecutionFrame& frame = GlobalFrame();
-    frame.haveEntered = true;
+    StateTreeInstanceTree& tree = *tree_;
+    tree.haveEntered = true;
     StateTreeRunStatus result = StateTreeRunStatus::Running;
 
     const uint32 evaluatorsEnd =
-        static_cast<uint32>(templ_.EvaluatorsBegin()) + templ_.EvaluatorsNum();
-    for (uint32 nodeIndex = templ_.EvaluatorsBegin(); nodeIndex < evaluatorsEnd; ++nodeIndex) {
+        static_cast<uint32>(templ_->EvaluatorsBegin()) + templ_->EvaluatorsNum();
+    for (uint32 nodeIndex = templ_->EvaluatorsBegin(); nodeIndex < evaluatorsEnd; ++nodeIndex) {
         const StateTreeRuntimeEvaluator& evaluator = EvaluatorAt(nodeIndex);
-        frame.activeNodeIndex = StateTreeIndex16{static_cast<uint16>(nodeIndex)};
+        tree.activeNodeIndex = StateTreeIndex16{static_cast<uint16>(nodeIndex)};
         static_cast<void>(CopyInputs(evaluator));
         Log::Debug(LogStateTree, "  Start: '{Node}'", evaluator.NodeName());
         CallNode(StateTreeStateHandle::Invalid(), evaluator,
@@ -349,8 +353,8 @@ StateTreeExecutionCore::StartGlobals(StateTreeTransitionResult transition) noexc
     }
 
     StateTreeTasksCompletionStatus status = GlobalTasksStatus();
-    for (uint32 offset = 0; offset < templ_.GlobalTasksNum(); ++offset) {
-        const uint32 nodeIndex = static_cast<uint32>(templ_.GlobalTasksBegin()) + offset;
+    for (uint32 offset = 0; offset < templ_->GlobalTasksNum(); ++offset) {
+        const uint32 nodeIndex = static_cast<uint32>(templ_->GlobalTasksBegin()) + offset;
         const StateTreeRuntimeTask& task = TaskAt(nodeIndex);
         if (!task.TaskEnabled()) {
             Log::Trace(LogStateTree, "{Indent}Skipped 'EnterState' for disabled Task: '{Node}'",
@@ -358,7 +362,7 @@ StateTreeExecutionCore::StartGlobals(StateTreeTransitionResult transition) noexc
             continue;
         }
 
-        frame.activeNodeIndex = StateTreeIndex16{static_cast<uint16>(nodeIndex)};
+        tree.activeNodeIndex = StateTreeIndex16{static_cast<uint16>(nodeIndex)};
         static_cast<void>(CopyInputs(task));
         Log::Debug(LogStateTree, "  Start: '{Node}'", task.NodeName());
         const StateTreeRunStatus entered =
@@ -385,15 +389,15 @@ StateTreeExecutionCore::StartGlobals(StateTreeTransitionResult transition) noexc
 }
 
 void StateTreeExecutionCore::StopGlobals(StateTreeTransitionResult transition) noexcept {
-    StateTreeExecutionFrame& frame = GlobalFrame();
-    if (!frame.haveEntered) {
+    StateTreeInstanceTree& tree = *tree_;
+    if (!tree.haveEntered) {
         return;
     }
 
     // 시작한 것만 역순으로 멈춘다(activeNodeIndex — 4.10절 2).
-    const uint32 globalsBegin = templ_.GlobalTasksBegin();
-    const uint32 globalsEnd = globalsBegin + templ_.GlobalTasksNum();
-    uint32 enteredEnd = StateTreeEnteredEnd(frame.activeNodeIndex);
+    const uint32 globalsBegin = templ_->GlobalTasksBegin();
+    const uint32 globalsEnd = globalsBegin + templ_->GlobalTasksNum();
+    uint32 enteredEnd = StateTreeEnteredEnd(tree.activeNodeIndex);
     for (uint32 nodeIndex = enteredEnd < globalsEnd ? enteredEnd : globalsEnd;
          nodeIndex > globalsBegin; --nodeIndex) {
         const StateTreeRuntimeTask& task = TaskAt(nodeIndex - 1);
@@ -407,12 +411,12 @@ void StateTreeExecutionCore::StopGlobals(StateTreeTransitionResult transition) n
             CopyOutputs(task);
         }
 
-        frame.activeNodeIndex = StateTreeNodeBefore(nodeIndex - 1);
+        tree.activeNodeIndex = StateTreeNodeBefore(nodeIndex - 1);
     }
 
-    const uint32 evaluatorsBegin = templ_.EvaluatorsBegin();
-    const uint32 evaluatorsEnd = evaluatorsBegin + templ_.EvaluatorsNum();
-    enteredEnd = StateTreeEnteredEnd(frame.activeNodeIndex);
+    const uint32 evaluatorsBegin = templ_->EvaluatorsBegin();
+    const uint32 evaluatorsEnd = evaluatorsBegin + templ_->EvaluatorsNum();
+    enteredEnd = StateTreeEnteredEnd(tree.activeNodeIndex);
     for (uint32 nodeIndex = enteredEnd < evaluatorsEnd ? enteredEnd : evaluatorsEnd;
          nodeIndex > evaluatorsBegin; --nodeIndex) {
         const StateTreeRuntimeEvaluator& evaluator = EvaluatorAt(nodeIndex - 1);
@@ -420,20 +424,20 @@ void StateTreeExecutionCore::StopGlobals(StateTreeTransitionResult transition) n
         CallNode(StateTreeStateHandle::Invalid(), evaluator,
                  [&]() noexcept { evaluator.TreeStop(context_); });
         CopyOutputs(evaluator);
-        frame.activeNodeIndex = StateTreeNodeBefore(nodeIndex - 1);
+        tree.activeNodeIndex = StateTreeNodeBefore(nodeIndex - 1);
     }
 
-    frame.activeNodeIndex = StateTreeIndex16{};
-    frame.haveEntered = false;
+    tree.activeNodeIndex = StateTreeIndex16{};
+    tree.haveEntered = false;
 }
 
 void StateTreeExecutionCore::OpenFrame(StateTreeStateHandle rootState) noexcept {
-    // 첫 frame의 실행 칸은 전역 노드와 함께 이미 있다.
+    // 첫 frame의 실행 칸은 시작할 때 이미 만들었다.
     const bool first = state_.activeStates.Frames().IsEmpty();
     StateTreeExecutionFrame frame;
     frame.slotsBegin = static_cast<uint32>(data_.slots_.Size());
     // CreateFrame이 자리를 잡아 두었고 선택이 frame 수를 지켰으므로 실패하지 않는다.
-    if (!state_.activeStates.PushFrame(rootState) ||
+    if (!state_.activeStates.PushFrame(rootState, tree_->id) ||
         (!first && !data_.frames_.TryPushBack(frame))) {
         platform::Fatal("StateTree active path has too many frames");
     }
@@ -460,7 +464,7 @@ Result<void> StateTreeExecutionCore::PushStateSlots(const StateTreeActiveState& 
         platform::Fatal("StateTree active slots are out of order");
     }
 
-    const Span<const StateTreeInstanceValue> templates = templ_.InstanceTemplates();
+    const Span<const StateTreeInstanceValue> templates = templ_->InstanceTemplates();
     auto rollback = [&](Result<void> failure) noexcept {
         static_cast<void>(slots.TryRemoveAt(first, slots.Size() - first));
         return failure;

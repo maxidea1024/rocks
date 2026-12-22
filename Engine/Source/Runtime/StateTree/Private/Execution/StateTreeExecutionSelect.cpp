@@ -54,7 +54,7 @@ void StateTreeExecutionCore::RestoreSelectionScratch(const SelectionScratchMark&
 bool StateTreeExecutionCore::SelectState(const SelectArgs& args,
                                          StateTreeSelectionResult& out) noexcept {
     if (!args.target.IsValid() || args.target.IsCompletionState() ||
-        args.target.index >= templ_.States().Size()) {
+        args.target.index >= templ_->States().Size()) {
         return false;
     }
 
@@ -64,7 +64,7 @@ bool StateTreeExecutionCore::SelectState(const SelectArgs& args,
     for (StateTreeStateHandle at = args.target; at.IsValid(); at = StateOf(at).parent) {
         if (depth == StateTreeMaxActiveStates) {
             Log::Error(LogStateTree, "State Tree ({Asset}) state '{State}' is too deep to select",
-                       templ_.AssetName(), StateNameOf(args.target));
+                       templ_->AssetName(), StateNameOf(args.target));
             return false;
         }
 
@@ -79,12 +79,13 @@ bool StateTreeExecutionCore::SelectState(const SelectArgs& args,
     }
 
     // 10.9절 선택 1: 대상의 frame을 소스의 frame에서 위로 찾는다. 더 깊은 frame은 보지 않는다.
+    // 대상은 지금 tree의 상태라 다른 tree의 frame도 보지 않는다(10.10절).
     const Span<const StateTreeActiveFrame> frames = args.active.Frames();
     uint32 frame = args.sourceCount != 0 ? args.active.FrameOf(args.sourceCount - 1) : 0;
     bool frameFound = frames.IsEmpty() ? path[0] == state_.rootState : false;
     while (!frames.IsEmpty()) {
         frameFound = frames[frame].rootState == path[0];
-        if (frameFound || frame == 0) {
+        if (frameFound || frame == 0 || frames[frame - 1].tree != tree_->id) {
             break;
         }
 
@@ -111,7 +112,7 @@ bool StateTreeExecutionCore::SelectState(const SelectArgs& args,
         walk.source = active.Left(args.sourceCount).Mid(kept);
     }
 
-    if (!out.states.PushFrame(path[0])) {
+    if (!out.states.PushFrame(path[0], tree_->id)) {
         platform::Fatal("StateTree selection has too many frames");
     }
 
@@ -218,7 +219,7 @@ bool StateTreeExecutionCore::SelectWalk(const SelectArgs& args, const WalkArgs& 
     if (!out.states.Push(selectedState)) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) reached the maximum depth selecting '{State}'",
-                   templ_.AssetName(), StateNameOf(next));
+                   templ_->AssetName(), StateNameOf(next));
         return false;
     }
 
@@ -308,21 +309,21 @@ bool StateTreeExecutionCore::SelectLinked(const SelectArgs& args, const WalkArgs
                                           StateTreeSelectionResult& out) noexcept {
     const StateTreeStateHandle subtree = StateOf(linked).linkedState;
     for (const StateTreeActiveFrame& frame : out.states.Frames()) {
-        if (frame.rootState == subtree) {
+        if (frame.tree == tree_->id && frame.rootState == subtree) {
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) state '{State}' can't recursively enter subtree "
                        "'{Target}'",
-                       templ_.AssetName(), StateNameOf(linked), StateNameOf(subtree));
+                       templ_->AssetName(), StateNameOf(linked), StateNameOf(subtree));
             return false;
         }
     }
 
     // 넣은 frame은 실패하면 부른 쪽(SelectWalk)이 되돌린다.
-    if (!out.states.PushFrame(subtree)) {
+    if (!out.states.PushFrame(subtree, tree_->id)) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) state '{State}' can't enter subtree '{Target}': more than "
                    "{Limit} subtrees would be active",
-                   templ_.AssetName(), StateNameOf(linked), StateNameOf(subtree),
+                   templ_->AssetName(), StateNameOf(linked), StateNameOf(subtree),
                    StateTreeMaxActiveFrames - 1);
         return false;
     }
@@ -357,13 +358,13 @@ bool StateTreeExecutionCore::SelectFollowTransitions(const SelectArgs& args,
         Log::Warning(LogStateTree,
                      "State Tree ({Asset}) follow transitions from '{State}' are nested deeper "
                      "than {Limit}.",
-                     templ_.AssetName(), StateNameOf(state), StateTreeMaxFollowDepth);
+                     templ_->AssetName(), StateNameOf(state), StateTreeMaxFollowDepth);
         return false;
     }
 
-    followChain_[followDepth_++] = state;
+    followChain_[followDepth_++] = FollowedState{tree_->id, state};
     const StateTreeCompactState& compact = StateOf(state);
-    const Span<const StateTreeCompactTransition> transitions = templ_.Transitions();
+    const Span<const StateTreeCompactTransition> transitions = templ_->Transitions();
     StateTreeTransitionPriority chosen = StateTreeTransitionPriority::None;
     bool selected = false;
     for (uint32 offset = 0; offset < compact.transitionsNum; ++offset) {
@@ -378,26 +379,20 @@ bool StateTreeExecutionCore::SelectFollowTransitions(const SelectArgs& args,
         }
 
         // 선택 반복 막기(UE: 이미 선택에 있는 대상, Rocks: 펼치는 사슬의 상태도 — SRD33).
-        bool loop = false;
-        for (uint32 index = 0; index < out.states.Num(); ++index) {
-            if (out.states[index].state == transition.state) {
-                loop = true;
-                break;
-            }
-        }
-
+        bool loop = out.states.IdOf(transition.state, tree_->id) != 0;
         for (uint32 index = 0; !loop && index < followDepth_; ++index) {
-            loop = followChain_[index] == transition.state;
+            loop = followChain_[index].tree == tree_->id &&
+                   followChain_[index].state == transition.state;
         }
 
         if (loop) {
             char storage[StateTreeSelectPathTextBytes];
             FixedStringBuilder prior{Span<char>(storage)};
-            AppendPath(prior, out.states.View());
+            AppendPath(prior, out.states);
             Log::Warning(LogStateTree,
                          "State Tree ({Asset}) loop detected when trying to select state "
                          "'{Target}' from '{State}'. Prior states: {Path}.",
-                         templ_.AssetName(), StateNameOf(transition.state), StateNameOf(state),
+                         templ_->AssetName(), StateNameOf(transition.state), StateNameOf(state),
                          prior.View());
             continue;
         }
