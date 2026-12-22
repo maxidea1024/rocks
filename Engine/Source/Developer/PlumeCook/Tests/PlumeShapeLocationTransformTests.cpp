@@ -133,20 +133,20 @@ void SlTransformInputs(BenchChain& chain, const SlTransformCase& test) noexcept 
     SlWriteVector(chain, "ShapeLocation.Non Uniform Scale", test.nonUniformScale,
                   base.nonUniformScale);
     SlWriteVector(chain, "ShapeLocation.Offset", test.offset, base.offset);
-    SlWriteInt(chain, "ShapeLocation.Offset Coordinate Space", PlumeCoordinateSpaceTypeName,
-               test.offsetSpace, base.offsetSpace);
-    SlWriteInt(chain, "ShapeLocation.Rotation Coordinate Space", PlumeCoordinateSpaceTypeName,
-               test.rotationSpace, base.rotationSpace);
+    BenchWriteIntIfChanged(chain, "ShapeLocation.Offset Coordinate Space",
+                           PlumeCoordinateSpaceTypeName, test.offsetSpace, base.offsetSpace);
+    BenchWriteIntIfChanged(chain, "ShapeLocation.Rotation Coordinate Space",
+                           PlumeCoordinateSpaceTypeName, test.rotationSpace, base.rotationSpace);
     SlWriteVector(chain, "ShapeLocation.Yaw / Pitch / Roll", test.yawPitchRoll, base.yawPitchRoll);
     SlWriteVector(chain, "ShapeLocation.Rotation Axis", test.rotationAxis, base.rotationAxis);
     SlWrite(chain, "ShapeLocation.Rotation Angle", "float", &test.rotationAngle,
             &base.rotationAngle, 1);
-    SlWriteInt(chain, "ShapeLocation.Invert Rotation Quaternion", "bool",
-               test.invertQuaternion ? VmTrue : 0, 0);
+    BenchWriteBoolIfChanged(chain, "ShapeLocation.Invert Rotation Quaternion",
+                            test.invertQuaternion, false);
     SlWriteVector(chain, "ShapeLocation.Additional Yaw / Pitch / Roll", test.additionalYawPitchRoll,
                   base.additionalYawPitchRoll);
-    SlWriteInt(chain, "ShapeLocation.Spawn Group Mask", "int", test.spawnGroupMask,
-               base.spawnGroupMask);
+    BenchWriteIntIfChanged(chain, "ShapeLocation.Spawn Group Mask", "int", test.spawnGroupMask,
+                           base.spawnGroupMask);
     if (test.overrideSpawnGroup) {
         chain.Write("ShapeLocation.Spawn Group", "int",
                     plume_compiler_test::IntBytes({test.spawnGroup}));
@@ -163,8 +163,8 @@ void SlTransformInputs(BenchChain& chain, const SlTransformCase& test) noexcept 
                         {test.shapeOrigin.v[0], test.shapeOrigin.v[1], test.shapeOrigin.v[2]}));
     }
 
-    SlWriteInt(chain, "ShapeLocation.Random Seed", "int", test.overrideSeed ? SlTransformSeed : 0,
-               0);
+    BenchWriteIntIfChanged(chain, "ShapeLocation.Random Seed", "int",
+                           test.overrideSeed ? SlTransformSeed : 0, 0);
 }
 
 // 앞 쓰기(생성 사슬의 Particles.Position) → 모듈 입력 → Shape Location 호출(static은 호출 핀 —

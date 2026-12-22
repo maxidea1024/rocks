@@ -30,7 +30,9 @@ static_assert(static_cast<uint8>(material::IrTextureKind::None) ==
                   static_cast<uint8>(material::IrTextureKind::Texture3D) ==
                       static_cast<uint8>(material::MaterialTextureKind::Texture3D) &&
                   static_cast<uint8>(material::IrTextureKind::External) ==
-                      static_cast<uint8>(material::MaterialTextureKind::External),
+                      static_cast<uint8>(material::MaterialTextureKind::External) &&
+                  static_cast<uint8>(material::IrTextureKind::SparseVolumeTexture) ==
+                      static_cast<uint8>(material::MaterialTextureKind::SparseVolumeTexture),
               "MaterialTextureKind must match IrTextureKind");
 static_assert(static_cast<uint8>(material::IrTextureSampler::None) ==
                       static_cast<uint8>(material::MaterialSamplerSource::None) &&

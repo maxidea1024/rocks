@@ -20,6 +20,8 @@
 #include <Object/ObjectRegistry.h>
 #include <RenderBase/RenderLane.h>
 #include <TestSupport/Test.h>
+#include <Texture/SparseVolumeTexture.generated.h>
+#include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
@@ -40,6 +42,12 @@ constexpr uint64 ProfileB = 0x52;
 constexpr uint64 RootMaterial = 0x61;
 constexpr uint64 BrokenMaterial = 0x62;
 constexpr uint64 OverrideInstance = 0x63;
+// SVT 시험의 에셋이다(같은 순서 규칙).
+constexpr uint64 VolumeA = 0x71;
+constexpr uint64 VolumeB = 0x72;
+constexpr uint64 VolumeMaterial = 0x81;
+constexpr uint64 VolumeInstance = 0x82;
+constexpr Guid VolumeParameterId{0x83, 1};
 // profile마다 다른 평균 자유 경로 거리다(값 복사 확인).
 constexpr float DistanceA = 0.25f;
 constexpr float DistanceB = 0.75f;
@@ -174,6 +182,80 @@ struct MaterialCacheRig {
                        registry
                            .SetReference(access, instance, value.subsurfaceProfileOverride,
                                          HandleOf(profile))
+                           .IsOk();
+            });
+        return linked && Publish(id, Move(package.Value()), instance);
+    }
+
+    // 프레임 없는 SVT 패키지다(머티리얼 캐시는 에셋 id만 본다).
+    bool AddVolume(uint64 id) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle volume = Make<StaticSparseVolumeTexture>(
+            registry, GeneratedType<StaticSparseVolumeTexture>::Id(), package.Value().Handle(), "");
+        return !volume.IsNull() && Publish(id, Move(package.Value()), volume);
+    }
+
+    static void SetVolumeKey(material::ParameterKey& key, uint64 owner) noexcept {
+        key.ownerAssetId = FixedId(owner);
+        key.parameterId = VolumeParameterId;
+    }
+
+    // SVT 표 하나(volume)와 그것을 기본값으로 갖는 SVT 파라미터 하나인 머티리얼 패키지다.
+    bool AddVolumeMaterial(uint64 id, uint64 volume) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle material =
+            Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
+        const bool linked = WithBorrow<Material>(registry, material, [&](Material& value) {
+            material::MaterialParameterInfo info(value.parameters.GetAllocator());
+            SetVolumeKey(info.key, id);
+            info.type = material::MaterialParameterType::SparseVolumeTexture;
+            info.texture = 0;
+            return registry
+                       .AddReference(access, material, value.referencedSparseVolumeTextures,
+                                     HandleOf(volume))
+                       .IsOk() &&
+                   value.parameters.TryPushBack(Move(info)).IsOk();
+        });
+        return linked && Publish(id, Move(package.Value()), material);
+    }
+
+    // parent의 SVT 파라미터를 volume으로 바꾼 인스턴스 패키지다.
+    bool AddVolumeInstance(uint64 id, uint64 parent, uint64 volume) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle instance = Make<MaterialInstance>(
+            registry, GeneratedType<MaterialInstance>::Id(), package.Value().Handle(), "");
+        const bool linked =
+            WithBorrow<MaterialInstance>(registry, instance, [&](MaterialInstance& value) {
+                auto& overrides = value.sparseVolumeTextureOverrides;
+                auto index = registry.AddElement(access, instance, overrides);
+                if (!index) {
+                    return false;
+                }
+
+                SetVolumeKey(overrides[index.Value()].key, parent);
+                return registry.SetReference(access, instance, value.parent, HandleOf(parent))
+                           .IsOk() &&
+                       registry
+                           .SetElementReference(access, instance, overrides, index.Value(),
+                                                overrides[index.Value()].value, HandleOf(volume))
                            .IsOk();
             });
         return linked && Publish(id, Move(package.Value()), instance);
@@ -374,6 +456,46 @@ TEST(WorldIntegration_MaterialRenderCacheSubsurfaceProfiles) {
     CHECK(rig.materials->Release(FixedId(RootMaterial)));
     CHECK(rig.materials->Release(FixedId(OverrideInstance)));
     CHECK(rig.materials->Release(FixedId(BrokenMaterial)));
+}
+
+// SVT 머티리얼은 SVT를 기다리지 않고 Ready가 되며 정보에 SVT 표 칸마다 에셋 id가 실린다. desc는
+// 수만 갖고 렌더러 id는 비어 있다(장면 연결이 채운다 — MaterialSystem 6.14절 8항). 인스턴스
+// override는 표 뒤에 붙고 파라미터 번호가 그 칸이다. 텍스처 칸은 없다.
+TEST(WorldIntegration_MaterialRenderCacheSparseVolumeTextures) {
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddVolume(VolumeA));
+    REQUIRE(rig.AddVolume(VolumeB));
+    REQUIRE(rig.AddVolumeMaterial(VolumeMaterial, VolumeA));
+    REQUIRE(rig.AddVolumeInstance(VolumeInstance, VolumeMaterial, VolumeB));
+    REQUIRE(rig.Start());
+
+    REQUIRE(rig.materials->Acquire(FixedId(VolumeMaterial)));
+    MaterialRenderInfo root;
+    REQUIRE(rig.Run(FixedId(VolumeMaterial), root));
+    REQUIRE(root.state == MaterialRenderState::Ready);
+    REQUIRE(root.desc != nullptr);
+    CHECK(root.desc->referencedSparseVolumeTextureCount == 1);
+    CHECK(root.desc->sparseVolumeTextures.IsEmpty());
+    CHECK(root.desc->referencedTextureCount == 0);
+    REQUIRE(root.sparseVolumeTextureAssets.Size() == 1);
+    CHECK(root.sparseVolumeTextureAssets[0] == FixedId(VolumeA));
+    REQUIRE(root.desc->parameters.Size() == 1);
+    CHECK(root.desc->parameters[0].texture == 0);
+
+    REQUIRE(rig.materials->Acquire(FixedId(VolumeInstance)));
+    MaterialRenderInfo instance;
+    REQUIRE(rig.Run(FixedId(VolumeInstance), instance));
+    REQUIRE(instance.state == MaterialRenderState::Ready);
+    CHECK(instance.desc->referencedSparseVolumeTextureCount == 2);
+    REQUIRE(instance.sparseVolumeTextureAssets.Size() == 2);
+    CHECK(instance.sparseVolumeTextureAssets[0] == FixedId(VolumeA));
+    CHECK(instance.sparseVolumeTextureAssets[1] == FixedId(VolumeB));
+    REQUIRE(instance.desc->parameters.Size() == 1);
+    CHECK(instance.desc->parameters[0].texture == 1);
+
+    CHECK(rig.materials->Release(FixedId(VolumeInstance)));
+    CHECK(rig.materials->Release(FixedId(VolumeMaterial)));
 }
 
 } // namespace material_render_cache_tests_file

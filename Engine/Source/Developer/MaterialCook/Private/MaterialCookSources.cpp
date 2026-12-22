@@ -168,7 +168,7 @@ bool TextureKindOf(const TypeLease& type, material::IrTextureKind& out) noexcept
 MaterialCookSources::MaterialCookSources(Allocator& allocator) noexcept
     : allocator_(&allocator), graphs_(allocator), curves_(allocator), atlases_(allocator),
       ownedCollections_(allocator), aggregates_(allocator), textures_(allocator),
-      collections_(allocator), references_(allocator) {
+      sparseVolumeTextures_(allocator), collections_(allocator), references_(allocator) {
 }
 
 MaterialCookSources::~MaterialCookSources() = default;
@@ -180,6 +180,7 @@ void MaterialCookSources::Clear() noexcept {
     ownedCollections_.Clear();
     aggregates_.Clear();
     textures_.Clear();
+    sparseVolumeTextures_.Clear();
     collections_.Clear();
     references_.Clear();
 }
@@ -258,6 +259,16 @@ Result<void> MaterialCookSources::Gather(const MaterialCookGatherContext& contex
             const material::MaterialTextureFacts swap = textures_[at];
             textures_[at] = textures_[at - 1];
             textures_[at - 1] = swap;
+        }
+    }
+
+    for (usize index = 1; index < sparseVolumeTextures_.Size(); ++index) {
+        for (usize at = index; at > 0 && GuidLess(sparseVolumeTextures_[at].asset,
+                                                  sparseVolumeTextures_[at - 1].asset);
+             --at) {
+            const material::MaterialSparseVolumeTextureFacts swap = sparseVolumeTextures_[at];
+            sparseVolumeTextures_[at] = sparseVolumeTextures_[at - 1];
+            sparseVolumeTextures_[at - 1] = swap;
         }
     }
 
@@ -375,7 +386,7 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
         }
 
         reference.object = object.Value();
-        return Result<void>::Success();
+        return AddSparseVolumeTexture(context, asset, object.Value());
     }
 
     return Result<void>::Success();
@@ -993,6 +1004,24 @@ Result<void> MaterialCookSources::AddTexture(const MaterialCookGatherContext& co
     return textures_.TryPushBack(facts);
 }
 
+Result<void> MaterialCookSources::AddSparseVolumeTexture(const MaterialCookGatherContext& context,
+                                                         Guid asset, ObjectHandle object) noexcept {
+    // 참조 닫힘이 (역할, asset)마다 한 번만 부르므로 겹치지 않는다.
+    auto borrow = context.registry->Resolve<SparseVolumeTexture>(context.access, object);
+    auto pointer =
+        borrow ? borrow.Value().Get() : Result<SparseVolumeTexture*>::Failure(borrow.Error());
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    material::MaterialSparseVolumeTextureFacts facts;
+    facts.asset = asset;
+    facts.address[0] = pointer.Value()->addressX;
+    facts.address[1] = pointer.Value()->addressY;
+    facts.address[2] = pointer.Value()->addressZ;
+    return sparseVolumeTextures_.TryPushBack(facts);
+}
+
 Result<void> MaterialCookSources::AddCollection(const MaterialCookGatherContext& context,
                                                 Guid asset, ObjectHandle object,
                                                 MaterialCookReference& reference) noexcept {
@@ -1075,6 +1104,17 @@ const material::MaterialGraphSnapshot& MaterialCookSources::Graph(usize index) c
 
 const material::MaterialTextureFacts* MaterialCookSources::FindTexture(Guid asset) const noexcept {
     for (const material::MaterialTextureFacts& facts : textures_) {
+        if (facts.asset == asset) {
+            return &facts;
+        }
+    }
+
+    return nullptr;
+}
+
+const material::MaterialSparseVolumeTextureFacts*
+MaterialCookSources::FindSparseVolumeTexture(Guid asset) const noexcept {
+    for (const material::MaterialSparseVolumeTextureFacts& facts : sparseVolumeTextures_) {
         if (facts.asset == asset) {
             return &facts;
         }

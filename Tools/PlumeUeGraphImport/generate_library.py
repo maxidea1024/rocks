@@ -46,6 +46,9 @@ EMITTER_SPAWN_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.23-Emitter
 RANDOM_HEADER = "random number function, converted from the UE graph"
 EMITTER_MODULE_HEADER = "emitter spawn module, converted from the UE graph"
 HELPER_HEADER = "helper function, converted from the UE graph"
+EMITTER_STATE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.24-EmitterState.ko.md PU4f5c"
+EMITTER_STATE_FUNCTION_HEADER = "emitter execution state function, converted from the UE graph"
+EMITTER_STATE_HEADER = "emitter life cycle module, converted from the UE graph"
 # UE FNiagaraModuleDependency 기본 OnlyEvaluateInScriptUsage(Spawn·Update·Event·SimulationStage bit 1–4)다.
 ALL_DEPENDENCY_USAGES = 30
 PROJECT_FILE = '{\n  "fileVersion": 1,\n  "engineVersion": "0.1",\n  "plugins": []\n}\n'
@@ -57,6 +60,11 @@ SCRIPTS = [
     # 갱신 해석기 함수(06.12.20 PU4f3b).
     {"path": "Functions/Drag/DragVelocity", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 248,
      "visibility": "Unexposed", "doc": UPDATE_DOC, "header": UPDATE_HEADER},
+    # 이미터 상태 함수(06.12.24 PU4f5c) — Emitter State가 부른다.
+    {"path": "Functions/Emitter/EmitterChangeState", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 771,
+     "category": "Emitter",
+     "description": "Changes the Execution State of an emitter and checks for invalid state changes.",
+     "doc": EMITTER_STATE_DOC, "header": EMITTER_STATE_FUNCTION_HEADER},
     # 이미터 생성 모듈의 난수 함수(06.12.23 PU4f5b) — Random Range Float가 Get Random Info를 부른다.
     {"path": "Functions/GetRandomInfo", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 504,
      "category": "Math", "keywords": "Random",
@@ -107,6 +115,10 @@ SCRIPTS = [
      "role": "Module", "suggested": True, "category": "Spawning",
      "description": "Spawns particles continuously at a particular rate.",
      "doc": EMITTER_SPAWN_DOC, "header": EMITTER_MODULE_HEADER},
+    # 이미터 수명 주기 모듈(06.12.24 PU4f5c): 노출 판 1.0의 소스는 NiagaraScriptSource_0이다(설명 끝 빈칸은 UE 그대로).
+    {"path": "Modules/Emitter/EmitterState", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 1024,
+     "role": "Module", "category": "Emitter", "description": "Manages the Life Cycle behavior ",
+     "doc": EMITTER_STATE_DOC, "header": EMITTER_STATE_HEADER},
     # UE Modules/ 폴더의 함수(usage Function — 06.12.20 PU4f3b).
     {"path": "Modules/Solvers/ApplyRotationVector", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 249,
      "category": "Rotation", "keywords": "Rotation update velocity rate",

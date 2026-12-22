@@ -37,4 +37,20 @@ ROCKS_WORLDINTEGRATION_API Result<void> BuildMaterialTextureTable(
     Span<const ObjectHandle> baseTextures, Span<const ObjectHandle> parameterTextures,
     Array<material::MaterialParameterInfo>& parameters, Array<ObjectHandle>& table) noexcept;
 
+// 렌더 머티리얼의 sparse volume texture 표를 만든다(Docs/Design/MaterialSystem 6.14절 8항). 규칙은
+// BuildMaterialTextureTable과 같고 SparseVolumeTexture parameter만 본다. SVT 번호 공간은 텍스처와
+// 따로다. SVT는 종류가 하나라 종류 검사가 없다.
+// - baseSparseVolumeTextures는 artifact 주인의 SVT 번호 공간(MaterialReferenceTables::
+//   sparseVolumeTextures), parameterTextures는 ResolveMaterialInstanceParameters의 출력이다.
+// - 같은 parameters에 BuildMaterialTextureTable과 차례로 부른다(순서는 상관없다).
+// 오류: 할당 실패.
+//
+// 사용 예:
+//   Array<ObjectHandle> volumes(allocator);
+//   BuildMaterialSparseVolumeTextureTable(owner.sparseVolumeTextures.View(), textures.View(),
+//                                         parameters, volumes);
+ROCKS_WORLDINTEGRATION_API Result<void> BuildMaterialSparseVolumeTextureTable(
+    Span<const ObjectHandle> baseSparseVolumeTextures, Span<const ObjectHandle> parameterTextures,
+    Array<material::MaterialParameterInfo>& parameters, Array<ObjectHandle>& table) noexcept;
+
 } // namespace rocks
