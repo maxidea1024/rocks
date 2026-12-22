@@ -126,6 +126,7 @@ Result<void> BuildTerrainComponentRenderValues(const TerrainComponent& component
     desc.castShadow = component.CastsShadow() && component.CastsDynamicShadow();
     desc.castContactShadow = component.CastsContactShadow();
     desc.receivesDecals = component.ReceivesDecals();
+    desc.holdout = component.IsHoldout();
     desc.renderCustomDepth = component.RendersCustomDepth();
     desc.customDepthStencilValue = static_cast<uint8>(component.CustomDepthStencilValue());
     desc.visibleInMainPass = component.IsVisible();

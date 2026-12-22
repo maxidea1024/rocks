@@ -196,6 +196,7 @@ TEST(Terrain_RenderSendFailureWaitsForTheNextChange) {
 }
 
 // 숨은 component는 빼고, 숨은 그림자 caster면 main pass 없이 보낸다. 그림자 flag는 두 값의 곱이다.
+// holdout은 그대로 보낸다.
 TEST(Terrain_RenderSendVisibilityAndShadow) {
     SendPair pair;
     SendRig& rig = pair.rig;
@@ -217,6 +218,14 @@ TEST(Terrain_RenderSendVisibilityAndShadow) {
     const SendFakeScene::Item* lit = rig.scene.Find(SendPairBases[1]);
     REQUIRE(lit != nullptr);
     CHECK(lit->desc.visibleInMainPass && !lit->desc.castShadow);
+
+    CHECK(!lit->desc.holdout);
+    REQUIRE(rig.On(pair.components[1],
+                   [](TerrainComponent& value) noexcept { value.SetHoldout(true); }));
+    REQUIRE(rig.Tick());
+    const SendFakeScene::Item* heldOut = rig.scene.Find(SendPairBases[1]);
+    REQUIRE(heldOut != nullptr);
+    CHECK(heldOut->desc.holdout);
     REQUIRE(rig.GetWorld().Shutdown());
 }
 

@@ -291,13 +291,13 @@
 - **간접 그리기.** `DrawBatch::listEntry`를 더한다. 인자 template의 묶음 시작은 지형이면 `listEntry`이고 메시는 지금처럼 `instanceOffset`이다. 지형의 `instanceOffset`은 LOD 블록 시작이라 목록 자리로 쓸 수 없다. instance 수는 0 또는 1이 된다.
 - **P1·P2.** 지형 depth는 P1과 P2에 모두 간접으로 기록한다. 지금은 P1에만 직접 그린다. 1차에서 보인 지형은 P1에서 HZB occluder가 되고, 가려졌다가 2차에서 보인 지형은 P2가 그린다. base는 F를 읽는다.
 - **범위 검사.** view 항목 범위의 계약 검사(항목 수 = 묶음 수 합)에 지형 항목을 더한다.
-- **진단.** `TerrainDrawRecord`에 `listEntry`를 더한다. 표지 읽기는 기존 `RendererSceneOutput::cullingFlags`를 쓴다.
+- **진단.** `TerrainDrawRecord`에 `listEntry`를 더한다. culling 마커 읽기는 기존 `RendererSceneOutput::cullingFlags`를 쓴다.
 
-**d1 — holdout.** `TerrainRenderDesc::holdout`(UE `ALandscapeProxy::bHoldout` — `LandscapeProxy.h:817`)을 더한다. `DrawBatch::alphaHoldout`은 메시와 같은 pass(base·투명·물)에서 이 값이다. 지형 공유 속성 `holdout`(기본 거짓)이 보낸다. 켜는 조건(`ViewFlagPrimitiveAlphaHoldout`)은 46.5절 그대로다.
+**d1 — holdout.** `TerrainRenderDesc::holdout`(UE `ALandscapeProxy::bHoldout` — `LandscapeProxy.h:817`)을 더한다. `DrawBatch::alphaHoldout`은 메시와 같은 pass(base·투명·물)에서 이 값이다. 지형 공유 속성 `holdout`(기본 거짓)은 이미 component까지 간다. 렌더 값에 싣는 것만 남았다. 켜는 조건(`ViewFlagPrimitiveAlphaHoldout`)은 46.5절 그대로다.
 
 **d2 — 투명·굴절·물.**
 
-- **고르기.** `ChooseMaterial`은 투명·물·Volume 머티리얼을 더는 거부하지 않는다. `TerrainMaterialPick`을 받은 쪽이 traits로 나눈다. 메시의 항목 만들기(`RenderScene`)와 같은 표다.
+- **고르기.** `ChooseMaterial`은 투명·물·Volume 머티리얼을 더는 거부하지 않는다. `TerrainMaterialPick`을 받은 쪽이 traits로 나눈다. 메시의 항목 만들기(`RenderScene`)와 같은 테이블이다.
 
 | 머티리얼 | view 항목 | 그림자 항목 |
 |---|---|---|
@@ -307,7 +307,7 @@
 | Volume 영역 | VolumetricFogVoxelize | 없음 |
 
 - **정렬.** 투명·굴절·물은 `AppendTranslucentBatches`가 메시와 지형을 한 목록에 섞어 정렬한다. 순서는 UE 정렬 키와 같다: `translucencySortPriority` 오름차순 → 거리 내림차순 → 메시 먼저 → 행·항목. 거리는 world bounds 중심까지다. 지형 값은 `TerrainRenderDesc::translucencySortPriority`이고 지형 모듈은 −1을 보낸다(UE `ULandscapeComponent` 생성자, `Landscape.cpp:347` — 같은 거리의 물·유리보다 먼저 그린다). 메시에는 아직 이 속성이 없어 0이다. 메시 속성이 생기면 같은 비교 함수에 값만 넣는다.
-- **소비하는 pass.** 표준 투명·깊이 없는 투명·holdout 투명·`TranslucentVolume`·`TranslucencyVolumeMark`·Distortion·물(Forward+·GBuffer)은 모두 이 목록을 읽으므로 `recordMaterialDraws`의 지형 갈래 하나로 모두 그린다. 볼륨 방식 셰이더가 없는 Deferred view의 Error와 표지 없는 머티리얼의 Warning도 메시와 같은 조건이다.
+- **소비하는 pass.** 표준 투명·깊이 없는 투명·holdout 투명·`TranslucentVolume`·`TranslucencyVolumeMark`·Distortion·물(Forward+·GBuffer)은 모두 이 목록을 읽으므로 `recordMaterialDraws`의 지형 갈래 하나로 모두 그린다. 볼륨 방식 셰이더가 없는 Deferred view의 Error와 usage 마커 없는 머티리얼의 Warning도 메시와 같은 조건이다.
 - **LOD.** view의 LOD 블록을 그대로 쓴다. 이웃과의 morph도 불투명과 같다.
 - **간추리지 않는다.** 투명·물은 메시처럼 후보 그룹 0이다.
 - **Volume 영역.** UE는 어떤 정점 팩토리든 primitive의 local bounds 상자를 사각형으로 voxel화한다(`VolumetricFogVoxelization.cpp:656` — 원래 메시를 `GQuadMeshVertexFactory`로 바꾼다). Rocks의 pass도 GPU Scene 행만 읽는다. 그래서 지형 행마다 `volumetricFogVoxelizeBatches`에 묶음 하나(값은 GPU Scene 행)를 붙이면 끝이고 셰이더는 같다.
@@ -330,7 +330,7 @@
 **완료 기준.**
 
 - d1: 단위 시험 — 후보·항목 배치(메시 뒤, 범위 이어짐, 그룹 비트, WPO 비트), 상한 초과, 간접 template의 묶음 시작. Sandbox — 벽 뒤 지형 component와 산 뒤 지형 component가 둘째 프레임부터 F에 없고(개수 > 0), 가림을 끈 실행과 깊이·장면 색이 bit로 같고, 가리던 것을 치우면 2차가 되살린다. holdout은 알파가 0인 픽셀 수로 본다.
-- d2: 단위 시험 — 네 종류의 항목 표, 섞은 정렬(우선순위·거리·동률), 그림자 유무. Sandbox — 투명 지형이 투명 메시와 섞인 순서대로 그려짐(순서를 바꾸면 색이 달라지는 배치), 물 지형의 두 경로, Volume 지형이 안개에 더해짐.
+- d2: 단위 시험 — 네 종류의 항목 테이블, 섞은 정렬(우선순위·거리·동률), 그림자 유무. Sandbox — 투명 지형이 투명 메시와 섞인 순서대로 그려짐(순서를 바꾸면 색이 달라지는 배치), 물 지형의 두 경로, Volume 지형이 안개에 더해짐.
 - d3: 단위 시험 — LOD 고르기, 칸 범위, CPU 참조 voxel화(같은 칸을 메시 삼각형으로 만든 `ComputeVoxelizeReference`)와 같은 집합, 바뀜 추적(부분 갱신은 그 component의 상자만 dirty). Sandbox — GPU voxel = CPU 참조, 지형 voxel의 재질 색, 지형이 다른 물체에 주는 voxel 태양 그림자.
 - 세 단계 모두 기존 self-test 결과가 그대로다.
 

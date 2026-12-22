@@ -495,6 +495,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     draw.stencilReference =
         item.pass == MeshPass::BasePass && desc.receivesDecals ? RendererStencilReceiveDecal : 0u;
     draw.castContactShadow = item.pass == MeshPass::BasePass && desc.castContactShadow;
+    draw.alphaHoldout = item.pass == MeshPass::BasePass && desc.holdout;
     draw.vertexInputRecord = record;
     if (positionShaders != nullptr) {
         draw.slotMap = &positionShaders->slotMap;
