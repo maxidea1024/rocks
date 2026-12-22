@@ -35,7 +35,7 @@ struct ROCKS_TERRAINTOOLS_API TerrainLayerReading {
                                   ObjectHandle layerInfo, TerrainPaintLayerBlend& out) noexcept;
 
     // layer info의 충돌 값이다: 최소 weight와 물리 재질 id(없으면 빈 id). 물리 재질 참조가 그
-    // 패키지의 대표 에셋이 아니면 InvalidArgument다.
+    // 패키지의 대표 에셋이 아니거나 layer info의 값이 범위 밖이면(Validate) InvalidArgument다.
     static Result<void> ReadCollision(ObjectRegistry& registry, const ObjectAccessContext& access,
                                       ObjectHandle layerInfo, TerrainCollisionLayer& out) noexcept;
 

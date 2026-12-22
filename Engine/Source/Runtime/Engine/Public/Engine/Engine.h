@@ -433,12 +433,13 @@ public:
     // 수 없다.
     Result<void> Initialize(const EngineConfig& config) noexcept;
 
-    // 한 프레임을 실행한다(클래스 설명의 순서). Running에서만 가능하다. 재진입은 Busy다. World Tick
-    // 오류는 첫 오류를 반환하되 나머지 World와 남은 단계는 계속 실행한다.
+    // 한 프레임을 실행한다(클래스 설명의 순서). Running에서만 가능하다. 재진입과 열린
+    // EngineBlockingSection 안은 Busy다. World Tick 오류는 첫 오류를 반환하되 나머지 World와 남은
+    // 단계는 계속 실행한다.
     Result<void> RunFrame() noexcept;
 
     // RequestExit 또는 maxFrames까지 RunFrame을 반복한다. 끝나면 Stopping 상태로 돌아온다(Shutdown
-    // 필요).
+    // 필요). 프레임이나 열린 EngineBlockingSection 안에서 부르면 Busy이고 상태는 그대로다.
     Result<void> Run() noexcept;
 
     // 다음 프레임 경계에서 Run을 끝내도록 요청한다. 엔진을 소유한 게임 스레드(Initialize를 부른
@@ -454,12 +455,12 @@ public:
     }
 
     // 엔진을 정리한다. Uninitialized·Stopped·Failed에서는 아무것도 하지 않고 성공한다. 다음 경우에
-    // 부르면 Busy다: 프레임 실행 중, 초기화 중(Subsystem Initialize·client 시작 함수·초기화 실패
-    // 정리와 그 안의 callback), 종료 단계 안(종료 hook·Subsystem·client 함수와 그 안의 callback).
-    // World가 외부 보유권 때문에 끝나지 않으면 그 오류이며 Stopping에 머문다(반환 후 다시 호출 —
-    // 이미 부른 종료 hook은 다시 부르지 않는다). 종료 hook 단계가 실패하거나 최종 GC·정리가
-    // MaxShutdownCollectPasses 안에 닫히지 않으면(Busy) 나머지 단계를 마저 실행해 Stopped가 된 뒤
-    // 첫 오류를 돌려준다.
+    // 부르면 Busy다: 프레임 실행 중, 열린 EngineBlockingSection 안, 초기화 중(Subsystem
+    // Initialize·client 시작 함수·초기화 실패 정리와 그 안의 callback), 종료 단계 안(종료
+    // hook·Subsystem·client 함수와 그 안의 callback). World가 외부 보유권 때문에 끝나지 않으면 그
+    // 오류이며 Stopping에 머문다(반환 후 다시 호출 — 이미 부른 종료 hook은 다시 부르지 않는다).
+    // 종료 hook 단계가 실패하거나 최종 GC·정리가 MaxShutdownCollectPasses 안에 닫히지 않으면(Busy)
+    // 나머지 단계를 마저 실행해 Stopped가 된 뒤 첫 오류를 돌려준다.
     Result<void> Shutdown() noexcept;
 
     EngineState State() const noexcept {
@@ -467,10 +468,16 @@ public:
     }
 
     // RunFrame이 도는 동안(1–6단계 전체 — 5단계 World 지연 파괴 포함) 참이다. 게임 스레드에서
-    // 읽는다. 프레임 안에서 금지된 동기 대기(에셋 LoadBlocking 등)의 판정 함수로 쓴다
-    // (Docs/Design/AssetSystem 11.8절 5).
+    // 읽는다. 프레임 안에서 금지된 동기 대기(에셋 LoadBlocking 등)는 IsBlockingAllowed와 함께
+    // 판정한다(Docs/Design/AssetSystem 11.8절 5).
     bool IsInFrame() const noexcept {
         return frameRunning_;
+    }
+
+    // EngineBlockingSection이 열려 있는지다(Docs/Design/WorldStreaming 4.7.2절). 참이면 프레임
+    // 안이어도 동기 로드를 해도 된다. 게임 스레드에서 읽는다.
+    bool IsBlockingAllowed() const noexcept {
+        return blockingAllowed_;
     }
 
     // 호스트가 빌려준 설정 문맥이다(EngineConfig::settings — 없으면 null). 게임 스레드에서 쓴다.
@@ -623,6 +630,9 @@ public:
     EngineStats Stats() const noexcept;
 
 private:
+    // 동기 구간이 worldTicking_·blockingAllowed_를 보고 바꾼다.
+    friend class EngineBlockingSection;
+
     // 파괴를 아직 시도하지 않은 WorldContext의 destroyAttemptFrame이다.
     static constexpr uint64 NoDestroyAttempt = NumericLimits<uint64>::Max();
 
@@ -740,6 +750,10 @@ private:
     bool deferWorldDestroy_ = false;
     // RunFrame 전체 동안 참이다(IsInFrame — inFrame_은 5단계에서 잠시 거짓이다).
     bool frameRunning_ = false;
+    // RunFrame의 World Tick 반복(4단계) 동안 참이다. 그 안에서는 동기 구간을 열 수 없다.
+    bool worldTicking_ = false;
+    // EngineBlockingSection이 열려 있는 동안 참이다.
+    bool blockingAllowed_ = false;
     // Shutdown이 도는 동안 참이다(재진입 Busy).
     bool shutdownRunning_ = false;
     bool exitRequested_ = false;

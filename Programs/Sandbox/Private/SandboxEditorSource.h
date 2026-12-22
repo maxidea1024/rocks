@@ -19,7 +19,7 @@
 //   ... 프레임마다 source.Tick() ...
 //   engine.Shutdown();   // 준비자를 먼저 놓는다. 소멸자가 호스트 Stop → 세션 Close다
 //
-// 수명: modules·settings는 이 객체보다 오래 산다. 이 객체는 소스을 쓰는 Engine보다 오래 산다.
+// 수명: modules·settings는 이 객체보다 오래 산다. 이 객체는 소스를 쓰는 Engine보다 오래 산다.
 // 스레드: 만든 스레드(Sandbox Game)에서만 쓴다.
 namespace rocks {
 

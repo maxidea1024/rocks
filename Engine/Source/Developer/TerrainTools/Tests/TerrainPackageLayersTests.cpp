@@ -32,6 +32,8 @@ constexpr uint64 LayersBrokenId = 0x7b12;
 constexpr float LayersGrassMinimum = 0.25f;
 constexpr float LayersStoneFriction = 0.75f;
 constexpr float LayersOutsideMinimum = 1.5f;
+// 이웃한 정점의 rock weight가 이만큼 벌어진다(256과 서로소).
+constexpr usize LayersRockStep = 37;
 constexpr StringView LayersGrassName = "Grass";
 constexpr StringView LayersRockName = "Rock";
 constexpr StringView LayersGroupName = "Ground";
@@ -119,6 +121,112 @@ struct LayersScene {
     bool ready = false;
 };
 
+// LayersScene의 에셋과 같은 값을 손으로 적은 테이블이다.
+class LayersTable final : public TerrainPaintLayerSource, public TerrainCollisionSource {
+public:
+    explicit LayersTable(NamePool& names) noexcept : names_(names) {
+    }
+
+    Result<void> Find(const AssetId& layerInfo, TerrainPaintLayerBlend& out) noexcept override {
+        if (layerInfo != OpsGrass && layerInfo != OpsRock) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        auto name = names_.TryIntern(layerInfo == OpsGrass ? LayersGrassName : LayersRockName);
+        auto group = names_.TryIntern(LayersGroupName);
+        if (!name || !group) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        out = TerrainPaintLayerBlend{};
+        out.layerInfo = layerInfo;
+        out.layerName = name.Value();
+        out.blendMethod = TerrainLayerBlendMethod::PremultipliedAlphaBlending;
+        out.blendGroup = group.Value();
+        return Result<void>::Success();
+    }
+
+    Result<void> FindLayer(const AssetId& layerInfo, TerrainCollisionLayer& out) noexcept override {
+        if (layerInfo != OpsGrass && layerInfo != OpsRock) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        out = TerrainCollisionLayer{};
+        if (layerInfo == OpsGrass) {
+            out.minimumCollisionRelevanceWeight = LayersGrassMinimum;
+            out.physicalMaterial = FixedId(LayersStoneId);
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> FindBodyMaterial(const AssetId& physicalMaterial,
+                                  BodyMaterial& out) noexcept override {
+        if (physicalMaterial != FixedId(LayersStoneId)) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        out = BodyMaterial{};
+        out.source = physicalMaterial;
+        out.friction = LayersStoneFriction;
+        return Result<void>::Success();
+    }
+
+private:
+    NamePool& names_;
+};
+
+// 병합할 지형이다. grass 위에 rock을 정점마다 다르게 칠해, 두 layer의 섞기와 우세 layer가 모두
+// 결과에 드러난다.
+void PaintRock(OpsScene& scene) noexcept {
+    CHECK(scene.GetWorld().With<TerrainComponent>(
+        scene.component, [](TerrainComponent& value) noexcept {
+            TerrainComponentEditData* data = value.EditData();
+            REQUIRE(data != nullptr);
+            auto rock = data->layers[0].TryAddWeights(OpsRock, data->VertexCount());
+            REQUIRE(rock);
+            Array<uint8>& weights = rock.Value()->weights;
+            for (usize vertex = 0; vertex < weights.Size(); ++vertex) {
+                weights[vertex] = static_cast<uint8>(vertex * LayersRockStep);
+            }
+        }));
+}
+
+// scene의 높이, weight, 충돌을 layers와 collision으로 병합한다.
+bool MergeLayers(OpsScene& scene, TerrainPaintLayerSource& layers,
+                 TerrainCollisionSource& collision) noexcept {
+    World& world = scene.GetWorld();
+    return scene.Subsystem()
+               .RequestFullMerge(OpsTerrainGuid(),
+                                 TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap)
+               .IsOk() &&
+           TerrainWorldMerge::Process(world, OpsTerrainGuid(), layers, collision, world.Access())
+               .IsOk();
+}
+
+template <class T>
+void CheckSameValues(const Array<T>& left, const Array<T>& right) noexcept {
+    REQUIRE(left.Size() == right.Size());
+    usize different = 0;
+    for (usize index = 0; index < left.Size(); ++index) {
+        different += left[index] == right[index] ? 0 : 1;
+    }
+
+    CHECK(different == 0u);
+}
+
+const TerrainCollisionData* MergedCollision(OpsScene& scene) noexcept {
+    const TerrainInfo* info = scene.Subsystem().FindInfo(OpsTerrainGuid());
+    const TerrainCollisionData* data = nullptr;
+    if (info != nullptr) {
+        CHECK(scene.GetWorld().With<TerrainCollisionComponent>(
+            info->FindCollisionComponent(IntVec2{0, 0}),
+            [&](TerrainCollisionComponent& value) noexcept { data = value.CollisionData(); }));
+    }
+
+    return data;
+}
+
 } // namespace
 
 TEST(TerrainPackageLayers_ReadsLayerAssets) {
@@ -189,6 +297,8 @@ TEST(TerrainPackageLayers_ReportsFailures) {
     CHECK(!missingLayer && missingLayer.Error() == ErrorCode::NotFound);
     auto wrongLayer = layers.FindLayer(stone, collision);
     CHECK(!wrongLayer && wrongLayer.Error() == ErrorCode::InvalidArgument);
+    auto brokenLayer = layers.FindLayer(FixedId(LayersBrokenId), collision);
+    CHECK(!brokenLayer && brokenLayer.Error() == ErrorCode::InvalidArgument);
     CHECK(collision.physicalMaterial == OpsSand);
 
     BodyMaterial body;
@@ -235,6 +345,45 @@ TEST(TerrainPackageLayers_MergesWorldTerrain) {
 
             CHECK(found);
         }));
+}
+
+// 같은 값을 답하는 테이블로 병합한 것과 결과가 같다.
+TEST(TerrainPackageLayers_MergesLikeTableSource) {
+    LayersScene assets;
+    REQUIRE(assets.ready);
+    OpsScene packaged(1, true);
+    OpsScene tabled(1, true);
+    REQUIRE(packaged.ready && tabled.ready);
+    PaintRock(packaged);
+    PaintRock(tabled);
+    TerrainPackageLayers layers(assets.set, *packaged.GetWorld().Objects().Names());
+    LayersTable table(*tabled.GetWorld().Objects().Names());
+    REQUIRE(MergeLayers(packaged, layers, layers));
+    REQUIRE(MergeLayers(tabled, table, table));
+
+    CHECK(packaged.GetWorld().With<TerrainComponent>(
+        packaged.component, [&](TerrainComponent& left) noexcept {
+            CHECK(tabled.GetWorld().With<TerrainComponent>(
+                tabled.component, [&](TerrainComponent& right) noexcept {
+                    REQUIRE(left.EditData() != nullptr && right.EditData() != nullptr);
+                    const TerrainMergedData& a = left.EditData()->merged;
+                    const TerrainMergedData& b = right.EditData()->merged;
+                    CheckSameValues(a.heights, b.heights);
+                    CheckSameValues(a.normalX, b.normalX);
+                    CheckSameValues(a.normalY, b.normalY);
+                    REQUIRE(a.weights.Size() == 2u && b.weights.Size() == 2u);
+                    for (usize plane = 0; plane < a.weights.Size(); ++plane) {
+                        CHECK(a.weights[plane].layerInfo == b.weights[plane].layerInfo);
+                        CheckSameValues(a.weights[plane].weights, b.weights[plane].weights);
+                    }
+                }));
+        }));
+
+    const TerrainCollisionData* left = MergedCollision(packaged);
+    const TerrainCollisionData* right = MergedCollision(tabled);
+    REQUIRE(left != nullptr && right != nullptr);
+    CHECK(!left->dominantLayers.IsEmpty());
+    CHECK(left->SameAs(*right));
 }
 
 } // namespace rocks::test::terrain_edit_layer_ops::package_layers_tests_file

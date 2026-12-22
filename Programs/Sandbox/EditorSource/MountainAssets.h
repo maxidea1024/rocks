@@ -14,7 +14,7 @@ namespace sandbox::mountain {
 // 네 layer를 높이로 섞는 지형 머티리얼이다(M_TerrainMountain).
 inline constexpr rocks::AssetId MountainTerrainMaterial{
     rocks::Guid{0x02a50e13ea8b5ea0ull, 0xa91e6726f9502cceull}};
-// 지형 아래에 깔아 틈을 찾는 진한 자홍 머티리얼이다(M_TerrainGap).
+// 지형을 감싼 상자에 입혀 틈을 찾는 진한 자홍 머티리얼이다(M_TerrainGap, 양면).
 inline constexpr rocks::AssetId MountainGapMaterial{
     rocks::Guid{0xb00ff9f39c205f6aull, 0x9a80ede6b801230bull}};
 

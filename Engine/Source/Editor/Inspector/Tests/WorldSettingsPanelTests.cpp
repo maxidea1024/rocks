@@ -54,9 +54,11 @@ namespace {
 
 constexpr StringView PanelDirectorRow = "WorldSettings/Director/directorOverride";
 constexpr StringView PanelDirectorEditTitle = "Edit Director Override";
-// 숨긴 Actor 범주 행이다(WorldSettings HideCategories = "Actor;Activation").
+// 숨긴 Actor 범주 행이다(WorldSettings HideCategories = "Actor;Activation;Actor
+// Streaming").
 constexpr StringView PanelLabelRow = "WorldSettings/Actor/label";
 constexpr StringView PanelEnabledRow = "WorldSettings/Activation/enabled";
+constexpr StringView PanelSpatialRow = "WorldSettings/Actor Streaming/spatiallyLoaded";
 // WorldSettings 배치가 숨기는 Actor 행이다(UE FWorldSettingsDetails — Actor Hidden In Game).
 constexpr StringView PanelHiddenRow = "WorldSettings/Rendering/hidden";
 // 프레임 시험 화면 크기(논리 픽셀)와 프레임 간격(초)이다.
@@ -145,6 +147,7 @@ TEST(WorldSettingsPanel_FollowsLevel) {
     CHECK(panel.View()->FindField(PanelDirectorRow).IsValid());
     CHECK(!panel.View()->FindField(PanelLabelRow).IsValid());
     CHECK(!panel.View()->FindField(PanelEnabledRow).IsValid());
+    CHECK(!panel.View()->FindField(PanelSpatialRow).IsValid());
     CHECK(!panel.View()->FindField(PanelHiddenRow).IsValid());
 
     REQUIRE(scene.levels->Open(FixedId(OtherLevelId)));

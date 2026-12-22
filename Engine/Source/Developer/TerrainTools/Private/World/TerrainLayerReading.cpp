@@ -51,6 +51,10 @@ Result<void> TerrainLayerReading::ReadCollision(ObjectRegistry& registry,
         return Result<void>::Failure(pointer.Error());
     }
 
+    if (auto valid = pointer.Value()->Validate(); !valid) {
+        return valid;
+    }
+
     TerrainCollisionLayer value;
     value.minimumCollisionRelevanceWeight = pointer.Value()->minimumCollisionRelevanceWeight;
     const ObjectHandle physical = pointer.Value()->physicalMaterial.Handle();

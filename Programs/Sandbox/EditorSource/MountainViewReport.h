@@ -19,8 +19,11 @@ struct MountainViewReport {
     double groundShare = 0.0;
     double layerShares[MountainLayerCount] = {};
     LayerColor colors[MountainLayerCount];
-    // 지형 아래에 깐 자홍 판이 비친 픽셀 수다.
+    // 자홍 상자로 감싸고 찍은 화면에서, 지형이 있어야 할 자리에 상자가 비친 픽셀 수다.
     rocks::uint32 gapPixels = 0;
+    // 같은 화면에서 하늘이 보여야 할 픽셀 수와, 그 가운데 상자가 제대로 보인 수다.
+    rocks::uint32 openPixels = 0;
+    rocks::uint32 shellPixels = 0;
 };
 
 } // namespace sandbox::mountain

@@ -29,6 +29,10 @@ bool TerrainRegion::CanEdit(const EditQuery& query) const noexcept {
         return true;
     }
 
+    if (!Actor::CanEdit(query)) {
+        return false;
+    }
+
     const TerrainSharedProperty* shared = FindTerrainSharedPropertyByField(query.memberField);
     if (shared == nullptr) {
         return true;

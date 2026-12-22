@@ -30,6 +30,12 @@ constexpr double MinimumColorDistance = 8.0;
 constexpr double GapGreenScale = 1.5;
 constexpr double GapMargin = 40.0;
 
+// 지형의 윤곽에서 이만큼 떨어진 칸만 틈을 본다.
+constexpr int32 OutlineCells = 2;
+// 하늘 자리에서 상자가 보여야 하는 비율과, 그 비율을 믿을 수 있는 픽셀 수다.
+constexpr double MinimumShellShare = 0.99;
+constexpr uint32 MinimumOpenPixels = 5000;
+
 // layer마다 weight 그림의 색과 하늘의 색이다.
 constexpr uint8 LayerPaint[MountainLayerCount][ShowcasePicture::ColorChannels] = {
     {25, 140, 30}, {225, 150, 30}, {100, 100, 125}, {250, 250, 255}};
@@ -45,17 +51,25 @@ double ColorDistance(const MountainViewReport::LayerColor& a,
     return largest;
 }
 
-uint32 CountGapPixels(const ShowcasePicture& picture) noexcept {
-    uint32 count = 0;
-    for (int32 y = 0; y < picture.height; ++y) {
-        for (int32 x = 0; x < picture.width; ++x) {
-            const uint8* const pixel = picture.At(x, y);
-            const double limit = pixel[1] * GapGreenScale + GapMargin;
-            count += pixel[0] > limit && pixel[2] > limit ? 1 : 0;
+bool IsShellPixel(const uint8* pixel) noexcept {
+    const double limit = pixel[1] * GapGreenScale + GapMargin;
+    return pixel[0] > limit && pixel[2] > limit;
+}
+
+// 칸과 그 둘레가 모두 지형이거나 모두 하늘인지다. 화면 밖은 보지 않는다.
+bool IsInterior(const MountainViewSamples& samples, int32 column, int32 row) noexcept {
+    const bool ground = samples.At(column, row).ground;
+    const int32 lastRow = math::Min(row + OutlineCells, samples.rows - 1);
+    const int32 lastColumn = math::Min(column + OutlineCells, samples.columns - 1);
+    for (int32 y = math::Max(row - OutlineCells, 0); y <= lastRow; ++y) {
+        for (int32 x = math::Max(column - OutlineCells, 0); x <= lastColumn; ++x) {
+            if (samples.At(x, y).ground != ground) {
+                return false;
+            }
         }
     }
 
-    return count;
+    return true;
 }
 
 // 두 layer의 색이 어느 화면에서나 갈리는지 본다.
@@ -96,7 +110,6 @@ bool AcceptColors(const MountainViewReport (&reports)[MountainViewCount], usize 
 MountainViewReport MountainJudge::Measure(const ShowcasePicture& picture,
                                           const MountainViewSamples& samples) noexcept {
     MountainViewReport report;
-    report.gapPixels = CountGapPixels(picture);
     double ground = 0.0;
     for (int32 row = 0; row < samples.rows; ++row) {
         for (int32 column = 0; column < samples.columns; ++column) {
@@ -141,16 +154,47 @@ MountainViewReport MountainJudge::Measure(const ShowcasePicture& picture,
     return report;
 }
 
+void MountainJudge::MeasureGaps(const ShowcasePicture& picture, const MountainViewSamples& samples,
+                                MountainViewReport& report) noexcept {
+    for (int32 row = 0; row < samples.rows; ++row) {
+        for (int32 column = 0; column < samples.columns; ++column) {
+            if (!IsInterior(samples, column, row)) {
+                continue;
+            }
+
+            uint32 shell = 0;
+            for (int32 y = 0; y < MountainViewSamples::CellPixels; ++y) {
+                for (int32 x = 0; x < MountainViewSamples::CellPixels; ++x) {
+                    const uint8* const pixel =
+                        picture.At(column * MountainViewSamples::CellPixels + x,
+                                   row * MountainViewSamples::CellPixels + y);
+                    shell += IsShellPixel(pixel) ? 1 : 0;
+                }
+            }
+
+            if (samples.At(column, row).ground) {
+                report.gapPixels += shell;
+            } else {
+                report.openPixels +=
+                    MountainViewSamples::CellPixels * MountainViewSamples::CellPixels;
+                report.shellPixels += shell;
+            }
+        }
+    }
+}
+
 bool MountainJudge::Accept(const MountainViewReport (&reports)[MountainViewCount]) noexcept {
     bool passed = true;
+    uint32 openPixels = 0;
     for (usize view = 0; view < MountainViewCount; ++view) {
         const MountainViewReport& report = reports[view];
         const StringView name = NameOf(static_cast<MountainViewKind>(view));
         Log::Info(LogMountainJudge,
                   "The {View} view: ground {Ground}, grass {Grass}, scree {Scree}, rock {Rock}, "
-                  "snow {Snow}, {Gaps} gap pixel(s)",
+                  "snow {Snow}, {Gaps} gap pixel(s), {Shell} of {Open} sky pixels show the shell",
                   name, report.groundShare, report.layerShares[0], report.layerShares[1],
-                  report.layerShares[2], report.layerShares[3], report.gapPixels);
+                  report.layerShares[2], report.layerShares[3], report.gapPixels,
+                  report.shellPixels, report.openPixels);
         for (usize layer = 0; layer < MountainLayerCount; ++layer) {
             const MountainViewReport::LayerColor& color = report.colors[layer];
             if (color.count != 0) {
@@ -163,8 +207,17 @@ bool MountainJudge::Accept(const MountainViewReport (&reports)[MountainViewCount
 
         if (report.gapPixels != 0) {
             Log::Error(LogMountainJudge,
-                       "The {View} view shows the plane under the terrain in {Pixels} pixel(s)",
+                       "The {View} view shows the shell through the terrain in {Pixels} pixel(s)",
                        name, report.gapPixels);
+            passed = false;
+        }
+
+        openPixels += report.openPixels;
+        if (report.shellPixels < report.openPixels * MinimumShellShare) {
+            Log::Error(LogMountainJudge,
+                       "The {View} view does not show the shell where the sky is open: {Shell} of "
+                       "{Open} pixels (gaps cannot be trusted)",
+                       name, report.shellPixels, report.openPixels);
             passed = false;
         }
 
@@ -174,6 +227,14 @@ bool MountainJudge::Accept(const MountainViewReport (&reports)[MountainViewCount
                        name, report.groundShare, MinimumGroundShare);
             passed = false;
         }
+    }
+
+    if (openPixels < MinimumOpenPixels) {
+        Log::Error(LogMountainJudge,
+                   "The views show too little open sky to prove that gaps would be seen: {Open} "
+                   "pixels (at least {Minimum})",
+                   openPixels, MinimumOpenPixels);
+        passed = false;
     }
 
     const MountainViewReport& overview = reports[static_cast<usize>(MountainViewKind::Overview)];

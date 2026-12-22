@@ -320,6 +320,26 @@ TEST(Terrain_ActorClassesAndDefaultsMatchUe) {
 // 지연 spawn에서는 FinishSpawning이 component를 추가한 순서로 등록하고, 초기화된 주인에 추가하면
 // 즉시 등록한다. 붙지 않은 component는 등록이 주인 root에 붙인다. TerrainComponents는 Actor 소유
 // 목록 순서다. 자리가 맞으면 로그가 없다.
+// 공유 속성을 가진 주인은 월드 스트리밍이 셀로 나누지 않고, 격자 칸은 나눈다
+// (Docs/Design/WorldStreaming 2.3절).
+TEST(Terrain_OnlyRegionsLoadSpatially) {
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    auto terrain = world.SpawnActor<Terrain>();
+    auto region = world.SpawnActor<TerrainRegion>();
+    REQUIRE(terrain && region);
+    CHECK(world.With<Terrain>(terrain.Value(), [](Terrain& value) noexcept {
+        CHECK(!value.CanBeSpatiallyLoaded());
+#if ROCKS_WITH_EDITOR_DATA
+        CHECK(!value.IsSpatiallyLoaded());
+#endif
+    }));
+    CHECK(world.With<TerrainRegion>(region.Value(), [](TerrainRegion& value) noexcept {
+        CHECK(value.CanBeSpatiallyLoaded());
+    }));
+}
+
 TEST(Terrain_ComponentsRegisterInOrderUnderTheirProxy) {
     TerrainTestLogs logs;
     TerrainTestWorld fixture;

@@ -13,6 +13,7 @@
 #include <World/World.h>
 #include "LevelComponentRows.h"
 #include "LevelEntityOrder.h"
+#include "LevelStreamingDescriptors.h"
 
 // 편집기 레벨 저장·열기다(Docs/Design/LevelPackage 3.2절 LP3).
 namespace rocks {
@@ -96,6 +97,9 @@ struct LevelSaveFields {
     // componentData 행이다(키 순 — 07-ComponentData.ko.md 7.3절, bulk는 이미 staging했거나 이전
     // 저장의 것).
     Span<const LevelComponentData> componentData;
+    // 스트리밍 여부와 기술자 행이다(Docs/Design/WorldStreaming 2.5절).
+    bool streaming = false;
+    Span<const StreamingActorDescriptor> streamingDescriptors;
 };
 
 Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -137,6 +141,11 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
 
     Array<LevelNodeTag> nodeTags(level.nodeTags.GetAllocator());
     if (auto copied = CopyLevelNodeTags(fields.nodeTags, nodeTags); !copied) {
+        return copied;
+    }
+
+    Array<StreamingActorDescriptor> descriptors(level.streamingDescriptors.GetAllocator());
+    if (auto copied = CopyStreamingDescriptors(fields.streamingDescriptors, descriptors); !copied) {
         return copied;
     }
 #endif
@@ -194,7 +203,9 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
 #if ROCKS_WITH_EDITOR_DATA
     level.placementTypes = Move(placementTypes);
     level.nodeTags = Move(nodeTags);
+    level.streamingDescriptors = Move(descriptors);
 #endif
+    level.streaming = fields.streaming;
     level.objectCount = fields.encoded->description.objectCount;
     level.actorCount = fields.encoded->actorCount;
     if (fields.navigationExported) {
@@ -226,7 +237,7 @@ struct PreparedLevelSave {
     explicit PreparedLevelSave(Allocator& allocator) noexcept
         : encoded(allocator), dependencies(allocator), entities(allocator),
           placementTypes(allocator), nodeTags(allocator), previousComponentData(allocator),
-          componentDrafts(allocator) {
+          componentDrafts(allocator), streaming(allocator) {
     }
 
     // body로 LevelAsset 저장 필드 입력을 만든다.
@@ -240,6 +251,8 @@ struct PreparedLevelSave {
         fields.entities = entities.View();
         fields.placementTypes = placementTypes.View();
         fields.nodeTags = nodeTags.Tags();
+        fields.streaming = streaming.enabled;
+        fields.streamingDescriptors = streaming.descriptors.View();
         return fields;
     }
 
@@ -251,6 +264,7 @@ struct PreparedLevelSave {
     // 이전 저장의 componentData 행과 이번 저장 행(07-ComponentData.ko.md 7.3절)이다.
     Array<LevelComponentData> previousComponentData;
     Array<level_detail::LevelComponentDraft> componentDrafts;
+    level_detail::LevelStreamingDraft streaming;
     LevelSaveResult result;
 };
 
@@ -264,7 +278,8 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
           nodeTags_(allocator),
 #endif
-          componentData_(allocator), hard_(allocator), editorOnly_(allocator) {
+          componentData_(allocator), descriptors_(allocator), hard_(allocator),
+          editorOnly_(allocator) {
         fields_.previousHard = &hard_;
         fields_.previousEditorOnly = &editorOnly_;
     }
@@ -325,8 +340,16 @@ public:
                 return copied;
             }
 
+            Array<StreamingActorDescriptor> descriptors(level.streamingDescriptors.GetAllocator());
+            if (auto copied =
+                    CopyStreamingDescriptors(level.streamingDescriptors.View(), descriptors);
+                !copied) {
+                return copied;
+            }
+
             placementTypes_ = Move(placementTypes);
             nodeTags_ = Move(nodeTags);
+            descriptors_ = Move(descriptors);
 #endif
             Array<LevelComponentData> componentData(level.componentData.GetAllocator());
             if (auto copied =
@@ -343,6 +366,7 @@ public:
             body_ = level.body;
             codec_ = level.bodyCodec;
             rawBytes_ = level.bodyRawBytes;
+            streaming_ = level.streaming;
             objectCount_ = level.objectCount;
             actorCount_ = level.actorCount;
             navigation_ = level.navigationData;
@@ -385,7 +409,9 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
         level.placementTypes = Move(placementTypes_);
         level.nodeTags = Move(nodeTags_);
+        level.streamingDescriptors = Move(descriptors_);
 #endif
+        level.streaming = streaming_;
         level.objectCount = objectCount_;
         level.actorCount = actorCount_;
         level.navigationData = navigation_;
@@ -410,6 +436,7 @@ private:
     Array<LevelNodeTag> nodeTags_;
 #endif
     Array<LevelComponentData> componentData_;
+    Array<StreamingActorDescriptor> descriptors_;
     Array<ObjectHandle> hard_;
     Array<ObjectHandle> editorOnly_;
     BulkDataRef body_{};
@@ -420,6 +447,7 @@ private:
     BulkDataRef navigation_{};
     WorldBodyCodec navigationCodec_ = WorldBodyCodec::None;
     uint64 navigationRawBytes_ = 0;
+    bool streaming_ = false;
     bool written_ = false;
 };
 
@@ -709,6 +737,24 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
         if (auto merged = AddWorldBodyPlainSoftUses(tagged.View(), encoded.softUses); !merged) {
             return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, merged.Error(), asset);
         }
+    }
+
+    // 스트리밍 기술자(Docs/Design/WorldStreaming 2.5절)와 그 층 에셋의 타입이다.
+    if (auto drafted = level_detail::DraftLevelStreaming(allocator, world, level, asset,
+                                                         set.Hooks(), out.streaming);
+        !drafted) {
+        Log::Error(LogLevelEditing,
+                   "Level {Level} streaming descriptors could not be made: {Error}", asset.value,
+                   ErrorCodeName(drafted.Error()));
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, drafted.Error(), asset);
+    }
+
+    AssetId wrongLayer{};
+    if (auto checked = level_detail::CheckWorldLayerAssets(set, asset, out.streaming.layers.View(),
+                                                           wrongLayer);
+        !checked) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::TypeMismatch, checked.Error(),
+                                  asset, wrongLayer);
     }
 
     // 배치 원소 payload 안 Soft 값(인코딩이 보지 못한다)을 plain 쓰임으로 합친다(Docs/Design/

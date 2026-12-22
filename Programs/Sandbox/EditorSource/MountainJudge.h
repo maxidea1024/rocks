@@ -23,11 +23,17 @@ struct MountainJudge {
     static MountainViewReport Measure(const ShowcasePicture& picture,
                                       const MountainViewSamples& samples) noexcept;
 
+    // 자홍 상자로 감싸고 찍은 화면에서 틈을 센다. samples는 같은 카메라의 것이다. 윤곽 가까이는
+    // LOD에 따라 몇 픽셀 옮겨지므로 보지 않는다.
+    static void MeasureGaps(const ShowcasePicture& picture, const MountainViewSamples& samples,
+                            MountainViewReport& report) noexcept;
+
     // 세 화면(MountainViewKind 번호)이 조건을 채웠는지다. 어긋난 것마다 Error를 남긴다.
     // - 전경에 네 layer가 모두 MinimumLayerShare보다 많이 보인다.
     // - layer마다 다른 색이다: 둘씩 짝지어, 두 layer가 넉넉히 보이는 화면이 하나는 있고 그런 모든
     //   화면에서 평균 색이 MinimumColorDistance보다 벌어진다.
-    // - 자홍 판이 비친 픽셀이 없다.
+    // - 지형이 있어야 할 자리에 자홍 상자가 비친 픽셀이 없다. 하늘 자리에는 상자가 보여야 한다
+    //   (그래야 상자가 비친 것을 알아볼 수 있다).
     static bool Accept(const MountainViewReport (&reports)[MountainViewCount]) noexcept;
 
     // 칸마다 weight를 정한 색으로 섞은 그림을 만든다(RGBA8, width×height 픽셀 — 화면과 같은 크기라

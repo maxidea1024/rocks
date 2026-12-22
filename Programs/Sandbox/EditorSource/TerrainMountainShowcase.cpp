@@ -29,10 +29,13 @@
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
 #include <TerrainTools/World/TerrainCreate.h>
 #include <TerrainTools/World/TerrainCreateParams.h>
+#include <TerrainTools/World/TerrainPackageLayers.h>
 #include <TerrainTools/World/TerrainWorldEdit.h>
 #include <World/Actor.generated.h>
 #include <World/Camera/CameraComponent.generated.h>
 #include <World/Physics/WorldCollision.h>
+#include <World/PostProcess/PostProcessComponent.generated.h>
+#include <World/PostProcess/PostProcessSettings.h>
 #include <World/World.h>
 
 namespace sandbox {
@@ -68,17 +71,24 @@ constexpr float MountainShadowDistance = 500000.0f;
 // 고정 노출(EV100)이다. 낮은 해 10 lux가 비추는 풀밭이 화면의 중간쯤에 온다.
 constexpr float MountainExposureEv100 = 4.0f;
 
-// 틈을 찾는 판이다: 가장 낮은 정점보다 이만큼 낮고(m), 지형보다 조금 작아 가장자리 밖으로 보이지
-// 않는다.
-constexpr double MountainGapDepth = 3.0;
-constexpr double MountainGapScale = 0.96;
+// 틈을 찾는 상자의 한 변이 지형의 한 변의 몇 배인가다. 카메라와 지형을 모두 감싼다.
+constexpr double MountainShellScale = 1.5;
+// 상자를 둔 화면의 후처리 볼륨이 장면의 것을 덮는 우선순위다.
+constexpr float MountainShellPriority = 1.0f;
 
 // 카메라를 바꾸고 셰이더 공급이 가라앉은 뒤 화면을 남길 때까지 더 그리는 프레임 수다. 시간 누적
 // AA가 앞 화면을 잊고, 하늘빛과 텍스처 mip이 자리를 잡는다.
 constexpr uint64 MountainSettleFrames = 240;
 
-// 화면을 남기지 않는 프레임이 쓰는 capture 자리다.
-constexpr uint32 MountainScratchSlot = MountainViewCount;
+// 화면마다 두 번 찍는다: 먼저 셋을 그대로, 그다음 셋을 상자로 감싸고 찍는다. 자리의 번호는 찍는
+// 차례이고, 남기지 않는 프레임은 그 다음 자리를 쓴다.
+constexpr usize MountainShotCount = MountainViewCount * 2;
+constexpr uint32 MountainScratchSlot = MountainShotCount;
+
+// 화면의 카메라가 고른 자리와 달라도 되는 정도다(cm, 회전 축의 내적, 도).
+constexpr double MountainCameraDistance = 1.0;
+constexpr double MountainCameraAlignment = 0.99999;
+constexpr double MountainCameraFieldOfView = 0.01;
 
 // 카메라 광선의 길이(cm)다. 지형의 대각선보다 길다.
 constexpr double MountainTraceLength = 800000.0;
@@ -121,12 +131,6 @@ Result<void> TerrainMountainShowcase::Populate(World& world) noexcept {
     }
 
     Array<AssetId> materials(allocator_);
-    if (capturePath_ != nullptr) {
-        if (auto pushed = materials.TryPushBack(mountain::MountainGapMaterial); !pushed) {
-            return pushed;
-        }
-    }
-
     if (auto collected = CollectTerrainMaterials(world, terrainGuid_, allocator_, materials);
         !collected) {
         return collected;
@@ -225,6 +229,10 @@ Result<void> TerrainMountainShowcase::SpawnTerrain(World& world) noexcept {
 
     terrain_ = terrain.Value();
     terrainGuid_ = guid.Value();
+    if (auto named = CheckLayerNames(world); !named) {
+        return named;
+    }
+
     if (auto painted = PaintLayers(world); !painted) {
         return painted;
     }
@@ -234,6 +242,31 @@ Result<void> TerrainMountainShowcase::SpawnTerrain(World& world) noexcept {
     }
 
     return CheckMerge(world);
+}
+
+Result<void> TerrainMountainShowcase::CheckLayerNames(World& world) noexcept {
+    NamePool& names = *world.Objects().Names();
+    TerrainPackageLayers source(packages_, names);
+    for (usize layer = 0; layer < MountainLayerCount; ++layer) {
+        TerrainPaintLayerBlend blend;
+        if (auto found = source.Find(mountain::MountainLayerInfos[layer], blend); !found) {
+            return found;
+        }
+
+        auto expected = names.TryIntern(mountain::MountainLayerNames[layer]);
+        if (!expected) {
+            return Result<void>::Failure(expected.Error());
+        }
+
+        if (blend.layerName != expected.Value()) {
+            Log::Error(LogTerrainMountain,
+                       "Layer info {Asset} is not named {Name}; import the terrain content again",
+                       mountain::MountainLayerInfos[layer], mountain::MountainLayerNames[layer]);
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> TerrainMountainShowcase::PaintLayers(World& world) noexcept {
@@ -309,27 +342,48 @@ Result<void> TerrainMountainShowcase::SpawnSurroundings(World& world) noexcept {
         return sky;
     }
 
-    if (auto exposure = SpawnShowcaseExposure(world, MountainExposureEv100); !exposure) {
-        return exposure;
-    }
+    return SpawnShowcaseExposure(world, MountainExposureEv100);
+}
 
-    if (capturePath_ == nullptr) {
-        return Result<void>::Success();
-    }
-
-    float lowest = mountain_.heights[0];
-    for (const float height : mountain_.heights) {
-        lowest = math::Min(lowest, height);
-    }
-
-    // 평면 메시는 한 변 100 cm(1 m)다.
+Result<void> TerrainMountainShowcase::SpawnShell(World& world) noexcept {
+    // 정육면체 메시는 한 변 100 cm(1 m)다.
     const double side =
-        (mountain_.grid.size - 1) * static_cast<double>(mountain_.grid.cell) * MountainGapScale;
-    Transform plane = Transform::Identity();
-    plane.translation =
-        Vec3d(0.0, 0.0, (static_cast<double>(lowest) - MountainGapDepth) * CentimetersPerMeter);
-    plane.scale = Vec3d(side, side, 1.0);
-    return SpawnMesh(world, SandboxPlaneMesh, plane, mountain::MountainGapMaterial);
+        (mountain_.grid.size - 1) * static_cast<double>(mountain_.grid.cell) * MountainShellScale;
+    Transform shell = Transform::Identity();
+    shell.scale = Vec3d(side, side, side);
+    if (auto spawned = SpawnMesh(world, SandboxCubeMesh, shell, mountain::MountainGapMaterial);
+        !spawned) {
+        return spawned;
+    }
+
+    // 밝은 상자의 bloom이 지형 위로 번지면 틈처럼 보인다.
+    auto actor = world.SpawnActor<Actor>();
+    if (!actor) {
+        return Result<void>::Failure(actor.Error());
+    }
+
+    auto volume = world.AddComponent<PostProcessComponent>(actor.Value());
+    if (!volume) {
+        return Result<void>::Failure(volume.Error());
+    }
+
+    auto set = world.With<PostProcessComponent>(
+        volume.Value(), [](PostProcessComponent& value) noexcept -> Result<void> {
+            PostProcessSettings settings;
+            settings.overrideBloomIntensity = true;
+            settings.bloomIntensity = 0.0f;
+            value.SetUnbound(true);
+            if (auto raised = value.SetPriority(MountainShellPriority); !raised) {
+                return raised;
+            }
+
+            return value.SetSettings(settings);
+        });
+    if (!set) {
+        return set;
+    }
+
+    return supply_.SetMaterials(Span<const AssetId>(&mountain::MountainGapMaterial, 1));
 }
 
 Result<void> TerrainMountainShowcase::SpawnCameras(World& world) noexcept {
@@ -384,7 +438,7 @@ bool TerrainMountainShowcase::Fail(const char* what, ErrorCode error) noexcept {
 }
 
 bool TerrainMountainShowcase::Update(const SourceShowcaseFrame& frame) noexcept {
-    if (failed_ || view_ == MountainViewCount) {
+    if (failed_ || shot_ == MountainShotCount) {
         return true;
     }
 
@@ -410,12 +464,21 @@ bool TerrainMountainShowcase::Update(const SourceShowcaseFrame& frame) noexcept 
         // 앞 프레임에 이 화면을 남겼다.
         captured_ = false;
         viewFrame_ = 0;
-        ++view_;
-        if (view_ == MountainViewCount) {
+        ++shot_;
+        if (shot_ == MountainShotCount) {
             return true;
+        }
+
+        if (shot_ == MountainViewCount) {
+            if (auto spawned = SpawnShell(frame.world); !spawned) {
+                return Fail("surround its terrain", spawned.Error());
+            }
+
+            return false;
         }
     }
 
+    const usize view = shot_ % MountainViewCount;
     if (viewFrame_ == 0) {
         if (frame.player.IsNull()) {
             return false;
@@ -423,7 +486,7 @@ bool TerrainMountainShowcase::Update(const SourceShowcaseFrame& frame) noexcept 
 
         auto switched =
             frame.world.With<PlayerController>(frame.player, [&](PlayerController& value) noexcept {
-                value.SetViewTargetWithBlend(cameras_[view_]);
+                value.SetViewTargetWithBlend(cameras_[view]);
             });
         if (!switched) {
             return Fail("switch its camera", switched.Error());
@@ -438,13 +501,33 @@ bool TerrainMountainShowcase::Update(const SourceShowcaseFrame& frame) noexcept 
         return false;
     }
 
-    frame.screen.SetCaptureSlot(static_cast<uint32>(view_));
-    if (auto collected = CollectSamples(frame, samples_[view_]); !collected) {
-        return Fail("look at its terrain", collected.Error());
+    // PlayerController는 카메라를 바꾸지 못해도 알리지 않는다.
+    if (!IsLookingThrough(view, frame.screen.SceneCamera())) {
+        return Fail("look through its camera", ErrorCode::NotReady);
+    }
+
+    frame.screen.SetCaptureSlot(static_cast<uint32>(shot_));
+    if (shot_ < MountainViewCount) {
+        if (auto collected = CollectSamples(frame, samples_[view]); !collected) {
+            return Fail("look at its terrain", collected.Error());
+        }
     }
 
     captured_ = true;
     return false;
+}
+
+bool TerrainMountainShowcase::IsLookingThrough(usize view,
+                                               const CameraView& camera) const noexcept {
+    const mountain::MountainView& shot = shots_.views[view];
+    const Vec3d offset = camera.location - MountainToWorld(shot.eye, mountain_.grid);
+    const Quatd wanted = Rotator<double>(shot.pitch, shot.yaw, 0.0).ToQuaternion();
+    const Quatd actual = camera.rotation.ToQuaternion();
+    return Dot(offset, offset) <= MountainCameraDistance * MountainCameraDistance &&
+           Dot(wanted.GetAxisX(), actual.GetAxisX()) >= MountainCameraAlignment &&
+           Dot(wanted.GetAxisZ(), actual.GetAxisZ()) >= MountainCameraAlignment &&
+           math::Abs(static_cast<double>(camera.fov) - shot.fieldOfView) <=
+               MountainCameraFieldOfView;
 }
 
 Result<void> TerrainMountainShowcase::CollectSamples(const SourceShowcaseFrame& frame,
@@ -535,12 +618,12 @@ bool TerrainMountainShowcase::Finish(const screen::ScreenRenderer& renderer) noe
         return !failed_;
     }
 
-    if (view_ != MountainViewCount) {
+    if (shot_ != MountainShotCount) {
         const ShowcaseSupplyCounts& counts = supply_.Counts();
         Log::Error(LogTerrainMountain,
-                   "The run ended before view {View} of {Count} ({Compiling} material(s) "
+                   "The run ended before shot {Shot} of {Count} ({Compiling} material(s) "
                    "compiling, {Loading} loading)",
-                   view_ + 1, MountainViewCount, counts.compiling, counts.loading);
+                   shot_ + 1, MountainShotCount, counts.compiling, counts.loading);
         return false;
     }
 
@@ -550,8 +633,11 @@ bool TerrainMountainShowcase::Finish(const screen::ScreenRenderer& renderer) noe
         const auto kind = static_cast<MountainViewKind>(view);
         const StringView name = mountain::MountainJudge::NameOf(kind);
         const ShowcasePicture picture = ShowcasePicture::Of(renderer, static_cast<uint32>(view));
+        const ShowcasePicture shell =
+            ShowcasePicture::Of(renderer, static_cast<uint32>(view + MountainViewCount));
         const MountainViewSamples& samples = samples_[view];
-        if (!picture.IsComplete() ||
+        if (!picture.IsComplete() || !shell.IsComplete() || shell.width != picture.width ||
+            shell.height != picture.height ||
             samples.columns != picture.width / MountainViewSamples::CellPixels ||
             samples.rows != picture.height / MountainViewSamples::CellPixels) {
             Log::Error(LogTerrainMountain,
@@ -561,6 +647,8 @@ bool TerrainMountainShowcase::Finish(const screen::ScreenRenderer& renderer) noe
         }
 
         reports[view] = mountain::MountainJudge::Measure(picture, samples);
+        mountain::MountainJudge::MeasureGaps(shell, samples, reports[view]);
+        written &= WritePicture(name, "Gaps", shell.pixels, shell.width, shell.height);
 
         // 전경의 화면은 호스트가 쓴다.
         if (kind != MountainViewKind::Overview) {
