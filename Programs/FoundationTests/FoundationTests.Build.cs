@@ -308,8 +308,9 @@ public abstract class TestsModule : ModuleRules
         // The terrain asset tests (Docs/Design/Terrain section 12.1, TN2a) use the asset test support, which includes ContentHashing. The
         // terrain actor tests (TN2b1) save and read the terrain actors with the graph codec. The terrain collision tests (TN3a) trace
         // the collision bodies in a World with the physics subsystem. The character walk test (TN3e) runs a game World with the Gameplay
-        // character movement test support, which also includes Navigation.
-        ["Terrain"] = ["AssetTestFixtures", "ConfigTestFixtures", "Gameplay", "Navigation", "ObjectSerialization", "Physics"],
+        // character movement test support, which also includes Navigation. The render scene test (TN4b) connects a terrain to the real
+        // RenderSceneSubsystem and render lane with the WorldIntegration scene test support.
+        ["Terrain"] = ["AssetTestFixtures", "ConfigTestFixtures", "Gameplay", "Navigation", "ObjectSerialization", "Physics", "WorldIntegration"],
         // The terrain tryout copy test (Docs/Design/Terrain section 12.1 "edit source hook", TN2f) encodes an edit World level with
         // LevelAssetsEditor and adopts it into a Tryout World with types registered by the asset test support; TN3c3 traces the copied
         // collision pairs in both Worlds with the physics subsystem.
