@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 193(2026-12-22): 3.60.5절 AU10h2 구현·리뷰 반영 — 메뉴 묶음 이름을 UE대로 "Playback"으로, 데이터를 올리는 차례와 변경 마커, 시험 목록을 구현에 맞춤(메뉴 글·알림·엔진 다시 만들기 시험, Space 셸 self-test)
 - 개정 192(2026-12-22): 3.60.4a절 — 파라미터 값·배열이 stream clip을 버리던 결함 수정(clip 유무와 내용 비교를 PCM이 아니라 소스 주소로)
 - 개정 191(2026-12-22): 3.60.5절 Asset Browser 미리듣기 — Space를 명령 `AssetBrowserPreviewAssetsCommand`로(키를 바꿀 수 있음), 타일 단추는 썸네일 위 부품 `AssetPreviewOverlay`이고 에셋 선택기에도 있음, Sound 묶음은 메뉴 끝, 메뉴 문맥은 고른 id만. 열린 패키지에 닿은 사운드는 스냅숏을 늘 다시 만듦(끄는 중인 값은 편집 세대를 올리지 않음)
 - 개정 190(2026-12-22): 3.60.5절 AU10h2 구현 세부 — `EditorPackageSet::References`(하드로 닿는 패키지, 저장하지 않은 편집 포함), 다시 쓰기 판정은 콘텐츠 해시 대신 색인의 파일 지문, `ShellExtensions::EngineContext`(미리듣기 `Engine`이 빌리는 셸 설정·태그 사전)

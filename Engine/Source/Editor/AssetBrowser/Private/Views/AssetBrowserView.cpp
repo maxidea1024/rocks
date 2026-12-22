@@ -129,7 +129,7 @@ AssetBrowserView::AssetBrowserView(Allocator& allocator, EditorAssetSession& ses
     : Element(allocator), allocator_(allocator), session_(session), events_(events), types_(types),
       shaper_(Move(shaper)), allLabel_(allocator), gameRootLabel_(allocator),
       engineRootLabel_(allocator), folderTypeName_(allocator), model_(allocator),
-      dropPaths_(allocator), dropFolder_(allocator), commitName_(allocator),
+      menuAssets_(allocator), dropPaths_(allocator), dropFolder_(allocator), commitName_(allocator),
       createFolderKey_(allocator), createName_(allocator), folderCreateParentKey_(allocator),
       folderCreateName_(allocator), currentKey_(allocator), history_(allocator), shown_(allocator),
       query_(allocator), typeFilter_(allocator) {
@@ -1401,6 +1401,7 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     passed = CheckContextMenus() && passed;
     passed = CheckBrowsing() && passed;
     passed = CheckKinds(context) && passed;
+    passed = CheckPreview() && passed;
     if (context.scratchProject) {
         passed = CheckImport() && passed;
         passed = CheckNewAsset() && passed;

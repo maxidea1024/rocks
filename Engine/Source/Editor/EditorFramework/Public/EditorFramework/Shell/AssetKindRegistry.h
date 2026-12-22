@@ -113,6 +113,13 @@ public:
     // 대체 여는 쪽도 없음 NotFound, 여는 함수의 오류.
     Result<void> Open(TypeId type, AssetId id) noexcept;
 
+    // type의 종류(부모 사슬에서 가장 가까운 것)가 주는 미리듣기다(없으면 null). 포인터는 다음
+    // Register·놓기 전까지만 쓴다.
+    //
+    // 사용 예(Space 키):
+    //   if (const AssetPreview* preview = kinds.Preview(type)) { preview->toggle.Execute(id); }
+    const AssetPreview* Preview(TypeId type) const noexcept;
+
     usize Count() const noexcept {
         return entries_.Size();
     }

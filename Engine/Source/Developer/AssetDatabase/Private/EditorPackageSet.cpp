@@ -113,7 +113,7 @@ struct EditorPackageSet::Pending {
     // 색인 id 조회 대신 열 파일이다(ID 수정의 루트 — 비면 색인). ID 수정은 `/Game`만이다(4.7절 5 —
     // 엔진 패키지의 ID는 바꾸지 않는다).
     StringView forcedFile;
-    // 사본으로 열기의 루트 원천이다(OpenFromCopy — 없으면 null).
+    // 사본으로 열기의 루트 소스다(OpenFromCopy — 없으면 null).
     const CopySource* copy = nullptr;
     // fileName의 마운트다(4.7절 — 색인 항목의 것, ID 수정의 루트는 `/Game`).
     AssetMount mount = AssetMount::Game;
@@ -284,7 +284,7 @@ Result<usize> EditorPackageSet::IncomingReferences(AssetId id, AssetId* referenc
         return Result<usize>::Success(0);
     }
 
-    // 다중도 합과 첫 참조자(id 순 — 열린 패키지 표 순서)다. 소유자는 모두 열린 패키지다(닫은
+    // 다중도 합과 첫 참조자(id 순 — 열린 패키지 테이블 순서)다. 소유자는 모두 열린 패키지다(닫은
     // 패키지의 나가는 간선은 Discard가 반납했다).
     usize total = 0;
     for (const EditorPackageInfo& info : open_) {
@@ -313,9 +313,47 @@ Result<void> EditorPackageSet::Referencers(AssetId id, Array<AssetId>& out) noex
         return Result<void>::Success();
     }
 
-    // 열린 패키지 표가 id 순이라 목록도 id 순이다.
+    // 열린 패키지 테이블이 id 순이라 목록도 id 순이다.
     for (const EditorPackageInfo& info : open_) {
         const int64* count = edges_.Find(EditorEdgeKey{info.package, target->package});
+        if (info.id == id || count == nullptr || *count <= 0) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(info.id); !pushed) {
+            out.Clear();
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+namespace {
+
+// ids(id 순)에 id가 있는지다.
+bool HoldsAssetId(Span<const AssetId> ids, AssetId id) noexcept {
+    const usize at = algo::LowerBound(ids, id, [](AssetId left, AssetId key) noexcept {
+        return GuidLess(left.value, key.value);
+    });
+    return at < ids.Size() && ids[at] == id;
+}
+
+} // namespace
+
+Result<void> EditorPackageSet::References(AssetId id, Array<AssetId>& out) noexcept {
+    out.Clear();
+    if (auto synced = SyncReferences(); !synced) {
+        return synced;
+    }
+
+    const EditorPackageInfo* owner = Find(id);
+    if (owner == nullptr) {
+        return Result<void>::Success();
+    }
+
+    for (const EditorPackageInfo& info : open_) {
+        const int64* count = edges_.Find(EditorEdgeKey{owner->package, info.package});
         if (info.id == id || count == nullptr || *count <= 0) {
             continue;
         }
@@ -456,13 +494,18 @@ Result<void> EditorPackageSet::CloseOpened(Span<const AssetId> before) noexcept 
     return CloseNotIn(before, true);
 }
 
+Result<void> EditorPackageSet::CloseTransient(Span<const AssetId> before) noexcept {
+    // 편집을 조용히 버리지 않는다.
+    for (const EditorPackageInfo& info : open_) {
+        if (info.dirty && !HoldsAssetId(before, info.id)) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+    }
+
+    return CloseNotIn(before, false);
+}
+
 Result<void> EditorPackageSet::CloseNotIn(Span<const AssetId> before, bool guarded) noexcept {
-    auto wasOpen = [before](AssetId id) noexcept {
-        const usize at = algo::LowerBound(before, id, [](AssetId left, AssetId key) noexcept {
-            return GuidLess(left.value, key.value);
-        });
-        return at < before.Size() && before[at] == id;
-    };
 
     // 닫을 id(id 순)와 캐시 핸들 경로를 Discard 전에 모두 만든다.
     Array<AssetId> group(*allocator_);
@@ -477,7 +520,7 @@ Result<void> EditorPackageSet::CloseNotIn(Span<const AssetId> before, bool guard
     }
 
     for (const EditorPackageInfo& info : open_) {
-        if (wasOpen(info.id)) {
+        if (HoldsAssetId(before, info.id)) {
             continue;
         }
 
@@ -992,7 +1035,7 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
         return editor_package_detail::EditorFail<ObjectHandle>(failure, diagnostic);
     }
 
-    // 공개 뒤에는 실패할 수 없게 표·경고 자리를 먼저 마련한다(공개한 패키지를 놓치지 않게).
+    // 공개 뒤에는 실패할 수 없게 테이블·경고 자리를 먼저 마련한다(공개한 패키지를 놓치지 않게).
     for (usize slot = 0; slot < count; ++slot) {
         Pending& source = pending[origin[slot]];
         EditorPackageInfo info(allocator);
@@ -1129,7 +1172,7 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
     }
 
     // 열 때 원본 재구성(A5j2c)이 실패하면 닫을 수 있게 이 일 전에 열린 id를 적어 둔다(id 순 — 열린
-    // 표 순서). hook 표가 없으면 부르지 않으므로 적지 않는다.
+    // 테이블 순서). hook 테이블이 없으면 부르지 않으므로 적지 않는다.
     Array<AssetId> before(allocator);
     if (config_.hooks != nullptr) {
         if (auto reserved = before.TryReserve(open_.Size()); !reserved) {
@@ -1232,7 +1275,7 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
 Result<void> EditorPackageSet::RebuildOpened(Span<const AssetId> before,
                                              Array<EditorWarning>* warnings,
                                              AssetDiagnostic* failure) noexcept {
-    // hook이 열린 표를 바꾸지 않는다(새 패키지를 열거나 닫지 않는다) — 번호로 돈다.
+    // hook이 열린 테이블을 바꾸지 않는다(새 패키지를 열거나 닫지 않는다) — 번호로 돈다.
     for (usize at = 0; at < open_.Size(); ++at) {
         const AssetId asset = open_[at].id;
         const usize found = algo::LowerBound(before, asset, [](AssetId left, AssetId key) noexcept {
@@ -1287,7 +1330,8 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
         return fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
-    // 만들기 초기화 안의 만들기·저장은 거부한다(경로·id 판정과 표 자리가 바깥 만들기와 엇갈린다).
+    // 만들기 초기화 안의 만들기·저장은 거부한다(경로·id 판정과 테이블 자리가 바깥 만들기와
+    // 엇갈린다).
     if (creating_) {
         return fail(AssetDiagnosticCode::None, ErrorCode::Busy);
     }
@@ -1347,7 +1391,7 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
         }
     }
 
-    // 공개 뒤에는 실패할 수 없게 정보·표·저장소를 먼저 마련한다.
+    // 공개 뒤에는 실패할 수 없게 정보·테이블·저장소를 먼저 마련한다.
     Allocator& allocator = *allocator_;
     EditorPackageInfo info(allocator);
     info.id = id;
@@ -1403,7 +1447,7 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
         }
     }
 
-    // 표 자리는 초기화 뒤에 잡는다 — 초기화가 다른 패키지를 열 수 있다(참조 해석 —
+    // 테이블 자리는 초기화 뒤에 잡는다 — 초기화가 다른 패키지를 열 수 있다(참조 해석 —
     // AssetTextResolver가 Open을 부른다). 공개 뒤의 삽입은 실패하지 않는다.
     if (auto reserved = open_.TryReserve(open_.Size() + 1); !reserved) {
         return fail(AssetDiagnosticCode::None, reserved.Error());
@@ -1540,7 +1584,7 @@ Result<EditorFileCheck> EditorPackageSet::ProbeFile(const EditorPackageInfo& inf
         return read;
     }
 
-    // 지운 뒤 다른 쪽이 다시 만든 파일이다(표시 뒤의 내용은 이 집합이 모른다). 헤더·섹션 표가
+    // 지운 뒤 다른 쪽이 다시 만든 파일이다(표시 뒤의 내용은 이 집합이 모른다). 헤더·섹션 테이블이
     // 깨졌으면 바뀐 것이다.
     const bool same =
         !info.missing && read.Value() == EditorFileCheck::Same && fingerprint == info.fingerprint;
@@ -1560,7 +1604,7 @@ EditorPackageSet::ReadFileFingerprint(StringView path, PackageFingerprint& out) 
     AssetDiagnostic read;
     auto fingerprint = ReadPackageFingerprint(*allocator_, reader, &read);
     if (!fingerprint) {
-        // 진단 있는 실패는 헤더·섹션 표 손상이다(판정 — 바뀐 것). 그 밖은 IO·할당 오류다.
+        // 진단 있는 실패는 헤더·섹션 테이블 손상이다(판정 — 바뀐 것). 그 밖은 IO·할당 오류다.
         if (fingerprint.Error() == ErrorCode::OutOfMemory ||
             read.code == AssetDiagnosticCode::None) {
             return Result<EditorFileCheck>::Failure(fingerprint.Error());
@@ -1653,8 +1697,8 @@ Result<void> EditorPackageSet::Save(AssetId id, const AssetDatabaseLock& lock,
         return editor_package_detail::EditorFail<void>(
             failure, editor_package_detail::EditorDiagnostic(code, error, id));
     };
-    // hook 표는 필수다(Tags를 저장마다 다시 만든다 — 모르는 host가 태그를 지우지 않게). 잠금은 이
-    // 프로젝트의 것이어야 한다.
+    // hook 테이블은 필수다(Tags를 저장마다 다시 만든다 — 모르는 host가 태그를 지우지 않게). 잠금은
+    // 이 프로젝트의 것이어야 한다.
     if (registry_.Get() == nullptr || config_.hooks == nullptr ||
         !lock.IsHeldFor(*config_.layout)) {
         return fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
@@ -1711,8 +1755,9 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
         return fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
-    // 묶음 문맥의 표는 remap과 같아야 한다(hook과 writer가 같은 표를 본다 — G4). 사본 id도 표의
-    // 값이어야 한다(기록 hook은 표의 사본 id로, 복제 hook은 newId로 노드 값을 파생한다).
+    // 묶음 문맥의 테이블은 remap과 같아야 한다(hook과 writer가 같은 테이블을 본다 — G4). 사본 id도
+    // 테이블의 값이어야 한다(기록 hook은 테이블의 사본 id로, 복제 hook은 newId로 노드 값을
+    // 파생한다).
     if (group != nullptr) {
         const Span<const PackageAssetRemap> table = group->Table();
         bool same = table.Size() == remap.Size();
@@ -2268,7 +2313,7 @@ Result<void> EditorPackageSet::PlanSave(EditorPackageInfo& info, const EditorSav
         }
     } else {
         // 기존 패키지: 대상이 열 때(마지막 저장 때)의 파일인지 지문으로 본다(5.5절 1). missing
-        // 표지면 대상이 없어야 한다. overwriteExternal은 판정만 건너뛴다(19.6절).
+        // 마커면 대상이 없어야 한다. overwriteExternal은 판정만 건너뛴다(19.6절).
         if (auto assigned = plan.fileName.TryAssign(info.fileName.View()); !assigned) {
             return fail(AssetDiagnosticCode::None, assigned.Error());
         }
@@ -2418,7 +2463,7 @@ Result<void> EditorPackageSet::PlanHookOutputs(const EditorPackageInfo& info, As
                 CollectAssetBundleTags(*registry_, access, representative.Value(), allocator, tags);
         }
 
-        // 임포터 태그(A2f3a UXR8): 이번에 쓸 기록이 소유 기록이면 그 태그를 그대로 낸다(원천이
+        // 임포터 태그(A2f3a UXR8): 이번에 쓸 기록이 소유 기록이면 그 태그를 그대로 낸다(소스가
         // 기록이라 임포터 모듈이 없는 프로젝트에서 다시 저장해도 남는다 — UE UAssetImportData).
         if (step && !importRecord.IsEmpty()) {
             auto record = ReadImportRecord(allocator, asset, importRecord);
@@ -2552,7 +2597,7 @@ void EditorPackageSet::MergeOverrides(ObjectHandle object, const OverrideSet& pe
 
 namespace {
 
-// 복제 hook의 sink이자 복제 쓰기의 bulk 원본·대체 표다(Docs/Design/LevelPackage/
+// 복제 hook의 sink이자 복제 쓰기의 bulk 원본·대체 테이블이다(Docs/Design/LevelPackage/
 // 04-CookDuplicateReferences.ko.md 4.2절). hook이 준 대체 byte는 메모리 원본에 두고, writer가 원본
 // ref 대신 대체 ref를 쓰며 그 byte를 여기서 읽는다(대체 ref와 같은 ref는 메모리, 나머지는 원본
 // 저장소). 원본 패키지 저장소는 바꾸지 않는다.
@@ -3108,7 +3153,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         representativeType = type.Value().Id();
     }
 
-    // 값 그래프 본문 대표(레벨·prefab)인지다(참조 바꾸기 표의 한계 판정 — 아래).
+    // 값 그래프 본문 대표(레벨·prefab)인지다(참조 바꾸기 테이블의 한계 판정 — 아래).
     bool valueGraph = false;
     if (duplicateHooks) {
         if (!duplicate->remap.IsEmpty()) {
@@ -3154,7 +3199,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         write.reissueTextIds = plan.reissueTextIds;
     }
 
-    // World 객체를 가리키는 Soft 참조 거부(LevelPackage 4.3절 — 색인과 hook 표가 있을 때).
+    // World 객체를 가리키는 Soft 참조 거부(LevelPackage 4.3절 — 색인과 hook 테이블이 있을 때).
     Optional<WorldObjectSoftReferenceCheck> softCheck;
     if (config_.index != nullptr && config_.hooks != nullptr) {
         softCheck.Emplace(*config_.index, *config_.hooks);
@@ -3187,12 +3232,12 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         return fail(AssetDiagnosticCode::None, ErrorCode::NotFound);
     }
 
-    // 값 그래프 본문(bulk) 안의 값은 묶음 문맥이 있을 때만 바꾸기 표를 따른다(Docs/Design/Prefab/
-    // 31-GroupDuplicate.ko.md 16.39.2절 G3·G4). 묶음이 없으면 함께 복사한 다른 에셋을 가리키는
-    // 사본을 쓰지 않는다(본문이 원본을 가리킨 채 남는다). 묶음이 있으면 거부하지 않는다: 값 그래프
-    // 사본(prefab·레벨)을 Hard로 가리키는 값(배치·중첩 — 원형 기준 Entity 값과 해석 키)을 바꿀 수
-    // 있는지는 복사하는 대표의 복제 hook이 판정한다(prefab 중첩·레벨 배치·다른 레벨 값은 묶음
-    // 기록으로 바꾼다 — 16.39.2절 G4·G9).
+    // 값 그래프 본문(bulk) 안의 값은 묶음 문맥이 있을 때만 바꾸기 테이블을
+    // 따른다(Docs/Design/Prefab/ 31-GroupDuplicate.ko.md 16.39.2절 G3·G4). 묶음이 없으면 함께
+    // 복사한 다른 에셋을 가리키는 사본을 쓰지 않는다(본문이 원본을 가리킨 채 남는다). 묶음이 있으면
+    // 거부하지 않는다: 값 그래프 사본(prefab·레벨)을 Hard로 가리키는 값(배치·중첩 — 원형 기준
+    // Entity 값과 해석 키)을 바꿀 수 있는지는 복사하는 대표의 복제 hook이 판정한다(prefab 중첩·레벨
+    // 배치·다른 레벨 값은 묶음 기록으로 바꾼다 — 16.39.2절 G4·G9).
     if (valueGraph && duplicate->group == nullptr) {
         for (const PackageDependencyEntry& dependency : reread.contents.dependencies) {
             bool copied = false;
@@ -3242,7 +3287,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     }
 
     // 교체 뒤의 일을 모두 준비한다(실패하면 교체 전이라 아무것도 바뀌지 않는다): 저장소를 새 파일에
-    // 다시 잇는 표, 임시 파일을 대상 이름으로 읽은 새 색인.
+    // 다시 잇는 테이블, 임시 파일을 대상 이름으로 읽은 새 색인.
     const PackageContents& contents = reread.contents;
     uint64 bulkOffset = 0;
     for (const PackageSectionEntry& section : contents.sections) {

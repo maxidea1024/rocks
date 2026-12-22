@@ -238,7 +238,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::ProjectOpenFailed);
     }
 
-    // 에디터 에셋 원천이다(39.3절 4 ES4a): 에셋 재료 바로 뒤, 레벨 재료(편집 World)·Tryout보다 먼저
+    // 에디터 에셋 소스다(39.3절 4 ES4a): 에셋 재료 바로 뒤, 레벨 재료(편집 World)·Tryout보다 먼저
     // 만들어 그 둘보다 나중에 부순다. 시작은 셸 알림 서비스가 붙은 뒤다(실패 알림이 보이게).
     ShellAssetSource assetSource(allocator, *args.modules, assets.Session(), assets.Types(),
                                  assets.Names(), notifications);
@@ -263,15 +263,16 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 셸 레벨 재료다(24.5절 세부 9): 패널이 레벨 세션을 빌리고(패널 내용은 독 영역이 쥔다 — 독
     // 영역보다 오래 산다) 메뉴·창 제목·닫기 guard가 쓰므로 독 영역·등록부·창 집합보다 먼저 만들어
     // 나중에 부순다. 에셋 재료보다는 먼저 부서진다(세션 closer).
-    // 편집 World는 모듈 subsystem catalog와 셸 설정 문맥, 셸 바깥 subsystem 표의 창으로 연다(40장
-    // STD219·STD221·40.10절 — 엔진 묶음은 Main이 셸 앞에서 세웠다). 표는 레벨 재료보다 먼저 만들어
-    // 나중에 부순다(넣는 쪽 — Render 장면 연결·Sparks 편집 session — 은 첫 레벨 열기 전에 넣는다).
-    // 편집 World의 Sparks session 소유자는 표 뒤·레벨 재료 앞에 만들어 편집 World 끝 hook을 받는다
-    // (40.10절 5, ScriptRuntime 38-EI6f3b.ko.md 32.128절 b-D1 — 레벨 세션보다 오래 산다). 레벨
-    // 재료가 부서지기 전에 종료 중으로 둔다(마지막 레벨 끝 hook에서 다시 세우지 않는다).
+    // 편집 World는 모듈 subsystem catalog와 셸 설정 문맥, 셸 바깥 subsystem 테이블의 창으로
+    // 연다(40장 STD219·STD221·40.10절 — 엔진 묶음은 Main이 셸 앞에서 세웠다). 테이블은 레벨
+    // 재료보다 먼저 만들어 나중에 부순다(넣는 쪽 — Render 장면 연결·Sparks 편집 session — 은 첫
+    // 레벨 열기 전에 넣는다). 편집 World의 Sparks session 소유자는 테이블 뒤·레벨 재료 앞에 만들어
+    // 편집 World 끝 hook을 받는다 (40.10절 5, ScriptRuntime 38-EI6f3b.ko.md 32.128절 b-D1 — 레벨
+    // 세션보다 오래 산다). 레벨 재료가 부서지기 전에 종료 중으로 둔다(마지막 레벨 끝 hook에서 다시
+    // 세우지 않는다).
     ShellOuterSubsystems outerSubsystems(allocator);
-    // 셸 viewport 장면 재료다(37장 37.13절 1): 바깥 표 바로 뒤·레벨 재료 앞에 만들어 편집 World보다
-    // 나중에, 표보다 먼저 부순다(연결 World가 먼저 빠진다). 시작은 원천 Start 바로 뒤다.
+    // 셸 viewport 장면 재료다(37장 37.13절 1): 바깥 테이블 바로 뒤·레벨 재료 앞에 만들어 편집
+    // World보다 나중에, 표보다 먼저 부순다(연결 World가 먼저 빠진다). 시작은 소스 Start 바로 뒤다.
     ShellSceneConnection sceneConnection(allocator, *args.modules, assets.Types(), assets.Names(),
                                          scenes, outerSubsystems);
     // 편집 World Sparks의 에셋 리터럴·필드 값은 저작 색인이 답한다(ScriptRuntime 51장 ea-D5). 편집
@@ -332,8 +333,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         kinds.AttachMenus(nullptr);
     };
-    // 셸 에셋 편집 세션이다(33장 STD151 — 레벨 세션의 문서 표를 쓰므로 레벨 재료 뒤에 만들어 먼저
-    // 부순다). 시작하지 못하면 에셋 문서를 열지 못한 채 계속한다(원인은 Error).
+    // 셸 에셋 편집 세션이다(33장 STD151 — 레벨 세션의 문서 테이블을 쓰므로 레벨 재료 뒤에 만들어
+    // 먼저 부순다). 시작하지 못하면 에셋 문서를 열지 못한 채 계속한다(원인은 Error).
     ShellAssetEditing assetEditing(allocator, assets.Session(), levels.Session(),
                                    &extensions.AssetPreSave());
     if (auto started = assetEditing.Start(); !started) {
@@ -427,7 +428,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         levels.SetAssetBrowsing(nullptr);
     };
-    // 원천 열기 서비스다(ScriptRuntime 32.122절 d1-D2 — 패널 재료라 등록부보다 먼저 만들어 나중에
+    // 소스 열기 서비스다(ScriptRuntime 32.122절 d1-D2 — 패널 재료라 등록부보다 먼저 만들어 나중에
     // 부순다). VS Code 첫 인자는 연 프로젝트 폴더다.
     source_code::PlatformSourceCodeLauncher sourceLauncher(allocator);
     SourceCodeAccess sourceCode(allocator, sourceLauncher, args.settings, notifications);
@@ -599,7 +600,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         (void)messageLogs.Unregister(SparksMessageLogId);
     };
 
-    // Play가 감시가 아는 원천 상태를 쓴다(b-D8). 저장 compile보다 Tryout이 오래 살므로 먼저 뗀다.
+    // Play가 감시가 아는 소스 상태를 쓴다(b-D8). 저장 compile보다 Tryout이 오래 살므로 먼저 뗀다.
     tryout.SetSparksSave(&sparksSave);
     ROCKS_ON_SCOPE_EXIT {
         tryout.SetSparksSave(nullptr);
@@ -687,6 +688,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         const ShellAssetSource* assetSource;
         const ShellSceneConnection* sceneConnection;
         const SourceCodeAccess* sourceCode;
+        const ShellExtensions* extensions;
     };
     BackgroundTargets backgroundTargets{.settings = &settingsSync,
                                         .assets = &assets,
@@ -695,7 +697,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                         .tryout = &tryout,
                                         .assetSource = &assetSource,
                                         .sceneConnection = &sceneConnection,
-                                        .sourceCode = &sourceCode};
+                                        .sourceCode = &sourceCode,
+                                        .extensions = &extensions};
     BackgroundTargets* background = &backgroundTargets;
     ui::UiWindowSet windows(allocator, renderer, {}, icons,
                             MakeLabelFactory(allocator, labelShaper));
@@ -743,7 +746,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         background->assets->Tick();
         background->levels->Tick();
         const bool progressPending = background->progress->Pull();
-        // 원천에 준비 기록이 남았으면 유휴 대기를 줄인다(39.3절 4 — 프레임 갱신이 거둔다). viewport
+        // 소스에 준비 기록이 남았으면 유휴 대기를 줄인다(39.3절 4 — 프레임 갱신이 거둔다). viewport
         // 에셋 로드·업로드·연결 준비도 프레임이 거둔다(Rocks Strata 37.13절 4). Visual Studio 대기
         // 열기도 프레임이 와야 다시 해 본다(ScriptRuntime 36장 32.125절 d2-D4). 편집 World의 남은
         // 프레임 끝 갱신도 프레임이 한다(37.14절 4b STD232).
@@ -751,7 +754,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                background->assetSource->HasPendingWork() ||
                background->sceneConnection->HasPendingWork() ||
                background->levels->Session().HasPendingWorldFrame() ||
-               background->sourceCode->HasPendingOpen();
+               background->sourceCode->HasPendingOpen() ||
+               background->extensions->FrameExtensionsNeedFrames();
     }));
     // 진행 창은 창 집합을 바꿔도 되는 프레임 갱신에서 열고 닫는다(28.5절 5 — 백그라운드 갱신은
     // live resize 바로 그리기에서도 불린다). 창 집합이 부서지기 전에 창을 닫고 뗀다. 다시 빌드
@@ -779,6 +783,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellSparksCommands* sparksCommands;
         SourceCodeAccess* sourceCode;
         EditorWorldServices* worldServices;
+        ShellExtensions* extensions;
         // 셸 프레임 번호다(로그 프레임 칸 — STD180 3, 1부터).
         uint64 shellFrame = 0;
     };
@@ -798,19 +803,20 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .levels = &levels,
                               .sparksCommands = &sparksCommands,
                               .sourceCode = &sourceCode,
-                              .worldServices = &worldServices};
+                              .worldServices = &worldServices,
+                              .extensions = &extensions};
     FrameTargets* frame = &frameTargets;
     ShellAutosave* shellAutosave = autosave.Get();
     windows.SetFrameUpdate(Delegate<void()>::CreateLambda([frame]() noexcept {
         // 로그 프레임 번호는 셸 것이다(STD180 3 — Tryout Engine은 알리지 않는다). 그 뒤 Tryout
         // 시작·RunFrame·끝이다(STD179·STD180 — 셸 프레임 경계).
         Log::SetFrame(++frame->shellFrame);
-        // 원천 준비를 Tryout 프레임 앞에서 거둔다(39.3절 4 — Tryout Engine이 같은 프레임에 받는다).
+        // 소스 준비를 Tryout 프레임 앞에서 거둔다(39.3절 4 — Tryout Engine이 같은 프레임에 받는다).
         frame->assetSource->Tick();
         // viewport 에셋을 거둔다(37.13절 4 — 편집 World 컴포넌트의 로드 통지가 World 서비스·Tryout
         // 앞에서 돈다).
         frame->sceneConnection->PumpAssets();
-        // 원천 감시와 지연 뒤 다시 쓰기다(34장 STD173 — 단조 초). 저장 compile은 Tryout보다 먼저
+        // 소스 감시와 지연 뒤 다시 쓰기다(34장 STD173 — 단조 초). 저장 compile은 Tryout보다 먼저
         // 돈다(끝난 compile의 반영·Play 대기 판정을 같은 프레임에 한다 — ScriptRuntime 35장
         // 32.98절 c-D2). 다시 빌드 창보다도 먼저다(창이 취소한 compile의 끝을 같은 프레임에 본다 —
         // b-D7).
@@ -833,6 +839,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         }
 
         frame->tryout->Tick();
+        // 기능 모듈의 프레임 일이다(사운드 미리듣기 등 — Docs/Design/AudioSystem 3.60.5절).
+        frame->extensions->TickFrameExtensions();
         frame->progress->SyncWindow();
         frame->assetEditors->Tick();
         if (frame->rebuild != nullptr) {
@@ -858,7 +866,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         }
     }));
     // 막는 작업의 모달 프레임(진행 보고 UI 펌프)은 진행 창 여닫기만 한다 — 위 프레임 일(창 Tick·
-    // 원천 감시·자동 저장)이 막는 작업 안에서 재진입하지 않게(28장 28.5절 6).
+    // 소스 감시·자동 저장)이 막는 작업 안에서 재진입하지 않게(28장 28.5절 6).
     windows.SetModalFrameUpdate(
         Delegate<void()>::CreateLambda([frame]() noexcept { frame->progress->SyncWindow(); }));
     // 장면 프레임은 배치 뒤·UI 제출 앞에 보낸다(37장 STD199 — live resize 바로 그리기 포함, 모달
@@ -1133,16 +1141,16 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         notifications.Detach();
     };
 
-    // 에디터 에셋 원천을 시작한다(39.3절 4 ES4a — 알림 서비스가 붙은 뒤, 루프 전. Tryout Play는
-    // 루프 안에서만 일어나 원천이 먼저 선다). 실패해도 셸은 계속 뜬다(STD215 — 알림과 Error 로그).
+    // 에디터 에셋 소스를 시작한다(39.3절 4 ES4a — 알림 서비스가 붙은 뒤, 루프 전. Tryout Play는
+    // 루프 안에서만 일어나 소스가 먼저 선다). 실패해도 셸은 계속 뜬다(STD215 — 알림과 Error 로그).
     assetSource.Start(args.settings, args.graphicsBackend);
-    // viewport 장면 재료는 원천 바로 뒤, 레벨이 열리기 전에 선다(37.13절 1 — 시작·복구 레벨은
+    // viewport 장면 재료는 소스 바로 뒤, 레벨이 열리기 전에 선다(37.13절 1 — 시작·복구 레벨은
     // 루프 안에서 열린다).
     sceneConnection.Start(assetSource, levels.Session());
     // 편집 World의 Sparks 프로그램은 Tryout과 같은 목록이다(32.128절 b-D1). viewport AssetManager가
     // 선 뒤이고 첫 레벨이 열리기 전이다(시작 레벨·자동 저장 복구는 프레임 루프). 알림 서비스가 붙은
     // 뒤라 프로그램 읽기 실패도 알림으로 보인다(51장 ea-D5). 레벨 사본의 임시 Registry는 셸 hook
-    // 표의 binder가 같은 프로그램으로 묶는다(32.129절 c-D2 — 셸 타입·태그 사전·설정 문맥).
+    // 테이블의 binder가 같은 프로그램으로 묶는다(32.129절 c-D2 — 셸 타입·태그 사전·설정 문맥).
     sparksEditScripts.Start(tryoutScripts, assets.Session().Layout(),
                             {.manager = sceneConnection.Manager(), .lookup = &sparksAssetLookup},
                             {.hooks = &assets.Hooks(),
@@ -1268,6 +1276,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 편집기 모듈의 종류 만드는 함수가 새 에셋을 만들 세션이다(MaterialEditor 5.8절 ME1d 세부 1 —
     // 확장 Detach가 비운다).
     extensions.AttachAssetSession(&assets.Session());
+    // 기능 모듈이 자기 Engine을 만들 때 쓸 셸 설정과 태그 사전이다(확장 Detach가 비운다).
+    extensions.AttachEngineContext({.settings = args.settings, .tags = shellTags.Dictionary()});
     // 설정 화면 Restart Now가 부르는 재시작이다(31장 세부 14 c3 — 저장 물음 뒤 같은 인자로).
     ShellProjectSwitch* switcher = &projectSwitch;
     extensions.AttachRestart(ShellExtensions::RestartAction::CreateLambda(
@@ -1345,7 +1355,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::LoopFailed);
     }
 
-    // 정상 끝이다(32장 32.3 — 표를 restoreEnabled: false로, 비정상 끝은 복구 켜짐으로 남긴다).
+    // 정상 끝이다(32장 32.3 — 테이블을 restoreEnabled: false로, 비정상 끝은 복구 켜짐으로 남긴다).
     if (autosave) {
         autosave->Shutdown();
     }
@@ -1560,7 +1570,7 @@ Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& cont
         return registered;
     }
 
-    // 원천 열기 편집기(ScriptRuntime 32.122절 d1-D1)다.
+    // 소스 열기 편집기(ScriptRuntime 32.122절 d1-D1)다.
     if (auto registered = context.RegisterSettings<SourceCodeAccessSettings>(); !registered) {
         return registered;
     }
