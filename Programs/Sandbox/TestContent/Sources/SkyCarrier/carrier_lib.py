@@ -7,14 +7,22 @@ SOURCE = pathlib.Path(__file__).resolve().parent
 TEXTURES = SOURCE / "Textures"
 # name: (texture set, tile metres, tint, metallic factor, roughness factor, emissive, strength)
 MATERIALS = {
-    "HullLight":    ("Hull", 16, (0.215, 0.235, 0.255), 1, 1, None, 0),
-    "HullDark":     ("Hull", 16, (0.062, 0.071, 0.081), 1, 1, None, 0),
-    "HullAccent":   ("Hull", 16, (0.012, 0.085, 0.10), 1, 1, None, 0),
+    "HullLight":    ("Hull", 16, (0.42, 0.445, 0.47), 1, 1, None, 0),
+    "HullDark":     ("Hull", 16, (0.150, 0.168, 0.188), 1, 1, None, 0),
+    "HullAccent":   ("Hull", 16, (0.030, 0.170, 0.195), 1, 1, None, 0),
     "Deck":         ("Deck", 12, (0.50, 0.53, 0.55), 1, 1, None, 0),
     "Mech":         ("Mech", 8, (0.30, 0.31, 0.33), 1, 1, None, 0),
     "PaintWhite":   (None, 1, (0.72, 0.73, 0.71), 0, 0.62, None, 0),
     "PaintAmber":   (None, 1, (0.80, 0.33, 0.02), 0, 0.58, None, 0),
-    "Glass":        (None, 1, (0.010, 0.016, 0.020), 0, 0.06, None, 0),
+    "Glass":        (None, 1, (0.020, 0.020, 0.014), 0, 0.04, None, 0),
+    "PaintRed":     (None, 1, (0.42, 0.030, 0.020), 0, 0.50, None, 0),
+    "Cockpit":      (None, 1, (0.035, 0.038, 0.042), 0, 0.62, None, 0),
+    "Helmet":       (None, 1, (0.105, 0.110, 0.105), 0, 0.42, None, 0),
+    "StoreGrey":    (None, 1, (0.300, 0.310, 0.315), 0, 0.50, None, 0),
+    "WheelHub":     (None, 1, (0.36, 0.36, 0.35), 1, 0.42, None, 0),
+    "ScreenGreen":  (None, 1, (0.01, 0.03, 0.01), 0, 0.2, (0.10, 1.0, 0.32), 1.5),
+    "FlightSuit":   (None, 1, (0.085, 0.100, 0.070), 0, 0.85, None, 0),
+    "CanopyGlass":  (None, 1, (0.74, 0.40, 0.11), 1, 0.05, None, 0),
     "BareMetal":    (None, 1, (0.46, 0.45, 0.43), 1, 0.30, None, 0),
     "HotMetal":     (None, 1, (0.27, 0.185, 0.150), 1, 0.36, None, 0),
     "BladeMetal":   (None, 1, (0.20, 0.21, 0.225), 1, 0.27, None, 0),
@@ -25,7 +33,10 @@ MATERIALS = {
     "LightGreen":   (None, 1, (0.0, 0.1, 0.0), 0, 0.5, (0.03, 1.0, 0.22), 10),
     "ThrusterGlow": (None, 1, (0.02, 0.05, 0.08), 0, 0.4, (0.05, 0.32, 1.0), 14),
     "JetBurner":    (None, 1, (0.03, 0.025, 0.022), 1, 0.5, None, 0),
-    "JetSkin":      ("Skin", 4, (0.30, 0.33, 0.36), 1, 1, None, 0),
+    "JetSkin":      ("Fighter", None, (1.0, 1.0, 1.0), 1, 1, None, 0),
+    "DroneSkin":    ("Drone", 3, (0.225, 0.235, 0.235), 1, 1, None, 0),
+    "DroneOlive":   ("Drone", 3, (0.150, 0.152, 0.120), 1, 1, None, 0),
+    "DroneDark":    ("Drone", 3, (0.070, 0.074, 0.077), 1, 1, None, 0),
     "JetDark":      ("Skin", 4, (0.09, 0.10, 0.115), 1, 1, None, 0),
 }
 
@@ -56,6 +67,9 @@ def material(name):
     bsdf.inputs["Metallic"].default_value = metallic
     bsdf.inputs["Roughness"].default_value = roughness
     m.diffuse_color = (*tint, 1)
+    if name == "CanopyGlass":                            # tinted, see-through; exported as alpha BLEND
+        bsdf.inputs["Alpha"].default_value = 0.56
+        m.surface_render_method = "BLENDED"
     if emissive:
         bsdf.inputs["Emission Color"].default_value = (*emissive, 1)
         bsdf.inputs["Emission Strength"].default_value = strength
@@ -73,7 +87,12 @@ def material(name):
         out = next(s for s in mix.outputs if s.type == "RGBA")
         links.new(image("BaseColor", True).outputs["Color"], a)
         b.default_value = (*tint, 1)
-        links.new(out, bsdf.inputs["Base Color"])
+        grime, worn = nodes.new("ShaderNodeVertexColor"), nodes.new("ShaderNodeMix")   # stage_detail.py computes the colour
+        grime.layer_name, worn.data_type, worn.blend_type, worn.name = "Grime", "RGBA", "MULTIPLY", "Worn"
+        worn.inputs["Factor"].default_value = 1
+        a, b = [s for s in worn.inputs if s.type == "RGBA"][:2]
+        links.new(out, a); links.new(grime.outputs["Color"], b)
+        links.new(next(s for s in worn.outputs if s.type == "RGBA"), bsdf.inputs["Base Color"])
         split = nodes.new("ShaderNodeSeparateColor")
         links.new(image("ORM", False).outputs["Color"], split.inputs[0])
         links.new(split.outputs[1], bsdf.inputs["Roughness"])
@@ -205,13 +224,43 @@ class Part:
             v.co.y = -v.co.y
         bmesh.ops.reverse_faces(self.bm, faces=[g for g in copy if isinstance(g, bmesh.types.BMFace)])
 
+    def face_outwards(self):
+        """Flips every closed shell whose signed volume is negative. Open shells keep the order they were built in."""
+        self.bm.faces.ensure_lookup_table()
+        seen, flipped = set(), 0
+        for first in self.bm.faces:
+            if first in seen:
+                continue
+            shell, stack, closed = [], [first], True
+            seen.add(first)
+            while stack:
+                f = stack.pop(); shell.append(f)
+                for e in f.edges:
+                    closed &= len(e.link_faces) == 2
+                    for g in e.link_faces:
+                        if g not in seen:
+                            seen.add(g); stack.append(g)
+            if closed:
+                o, volume = shell[0].verts[0].co, 0.0
+                for f in shell:
+                    v = [q.co - o for q in f.verts]
+                    volume += sum(v[0].dot(v[i].cross(v[i + 1])) for i in range(1, len(v) - 1))
+                if volume < 0:
+                    flipped += 1
+                    for f in shell:
+                        f.normal_flip()
+        return flipped
+
     def build(self, collection="SkyCarrier", smooth_deg=None):
         bm = self.bm
+        flipped = self.face_outwards()
+        if flipped:
+            print(self.name, "closed shells turned outwards:", flipped)
         bm.normal_update()
         uv = bm.loops.layers.uv.new("UVMap")
         tiles = [MATERIALS[m][1] for m in self.slots]
         for f in bm.faces:
-            n, t = f.normal, tiles[f.material_index]
+            n, t = f.normal, tiles[f.material_index] or 1
             ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
             for loop in f.loops:
                 p = loop.vert.co
@@ -235,6 +284,10 @@ class Part:
         bm.free()
         for m in self.slots:
             mesh.materials.append(material(m))
+        grime = mesh.color_attributes.new("Grime", "FLOAT_COLOR", "POINT")
+        grime.data.foreach_set("color", [1.0] * (4 * len(mesh.vertices)))
+        mesh.color_attributes.active_color = grime
+        mesh.color_attributes.render_color_index = 0
         group = bpy.data.collections.get(collection)
         if not group:
             group = bpy.data.collections.new(collection)

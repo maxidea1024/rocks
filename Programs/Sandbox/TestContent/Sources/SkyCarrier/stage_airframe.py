@@ -71,7 +71,7 @@ def edges():
     """Rounded armoured leading edge and drooped wing tips."""
     p = lib.Part("SM_SkyCarrier_Edges")
     for s in (1, -1):
-        for a, b in zip(PLAN[3:-1], PLAN[4:]):
+        for a, b in zip(PLAN[3:-1], PLAN[4:-1] + [(49.55, -24, -64, -1.75, 1.8)]):
             p.cylinder((a[1] + .1, s * a[0], a[3] - a[4] * .08), (b[1] + .1, s * b[0], b[3] - b[4] * .08), a[4] * .085 + .25, "HullDark", b[4] * .085 + .25, 24)
         lean = Matrix.Rotation(s * .16, 3, "X")
         p.box((-47, s * 47.85, -6.2), (30, 1.3, 10), "HullLight", .35, lean, (1.25, 1), (4, 0))
@@ -87,7 +87,7 @@ def duct(p, x, y, r):
     exit_z = low - 3.6 * k
     at = (x, y, 0)
     p.lathe(at, [(r * .97, exit_z), (r * .95, exit_z + 1.6 * k), (r, exit_z + 3.2 * k), (r, top - .6 * k), (r + .22 * k, top + .15 * k), (r + .75 * k, top + .62 * k),
-                 (r + 1.35 * k, top + .55 * k), (r + 1.75 * k, top + .10), (r + 1.8 * k, top - .3)], "BareMetal", 96)
+                 (r + 1.35 * k, top + .55 * k), (r + 1.75 * k, top + .10), (r + 1.8 * k, top - 1.5)], "BareMetal", 96)
     for h in (.25, .55, .80):                            # wear bands and guide lights inside the duct
         z = exit_z + (top - exit_z) * h
         p.lathe(at, [(r - .02, z), (r - .10 * k, z + .05), (r - .10 * k, z + .30 * k), (r - .02, z + .36 * k)], "HullDark", 96)
@@ -213,7 +213,7 @@ def bridge():
         p.box((x + c * .24, y, 14.2 + h * .80), (.36, 2.3, h * .30), "HullLight", .10, tilt)      # armoured visor plates
         p.box((x + c * .385, y, 14.2 + h * .565), (.30, 2.0, .34), "Glass", .03, tilt)            # vision slit
         p.box((x + c * .47, y, 14.75), (.3, 2.3, .7), "HullLight", .12)
-        p.box((x, y, 12.7), (.5, .5, .2), "LightCool")
+        p.box((x, y, 12.7), (.28, .28, .12), "LightCool")
     rng = random.Random(9)
     for y in lib.spaced(-23, 23, 1.15):                 # roof plant and belly services of the bridge
         k = abs(y) / 25
@@ -253,7 +253,7 @@ def deck():
         for x in lib.spaced(-84, 108, 6):
             for y in (7.9, 14.1):
                 if x > 0 or y < 8:
-                    p.box((x, s * y, .05), (.35, .35, .12), "LightCool")
+                    p.box((x, s * y, .03), (.16, .16, .06), "LightCool")
         for a, b in zip(PLAN[3:5], PLAN[4:6]):
             rail(p, (a[1] - 1.5, s * (a[0] - .6)), (b[1] - 1.5, s * (b[0] - .6)))
         rail(p, (58, s * 6.2), (104, s * 8.0)); rail(p, (-44, s * 26.4), (50, s * 26.4))
@@ -290,6 +290,34 @@ def slab(p, corners, surface, thick, chamfer, mat):
             f.normal_flip()
     for f in faces:
         f.material_index = p.slot(mat)
+    slab.count += 1
+    size = math.dist(corners[0], corners[1])
+    if abs(thick) > .3 and size > 2.5:                    # bolts, a raised second plate, and an access hatch on some
+        for x, y in outline:
+            x, y = cx + (x - cx) * .88, cy + (y - cy) * .88
+            z = surface(x, y) + thick
+            p.cylinder((x, y, z - sign * .05), (x, y, z + sign * .07), .11, "HullDark", .09, 8)
+        lo, hi = [], []
+        for x, y in outline:
+            a = (cx + (x - cx) * .74, cy + (y - cy) * .74); b = (cx + (x - cx) * .70, cy + (y - cy) * .70)
+            lo.append(p.bm.verts.new((*a, surface(*a) + thick - sign * .03))); hi.append(p.bm.verts.new((*b, surface(*b) + thick + sign * .11)))
+        mid = p.bm.verts.new((cx, cy, surface(cx, cy) + thick + sign * .11))
+        more = [p.bm.faces.new((hi[i], hi[(i + 1) % n], mid)) for i in range(n)] + [p.bm.faces.new((lo[i], lo[(i + 1) % n], hi[(i + 1) % n], hi[i])) for i in range(n)]
+        more[0].normal_update()
+        inverted = more[0].normal.z * sign < 0
+        for f in more:
+            if inverted:
+                f.normal_flip()
+            f.material_index = p.slot(mat)
+        if slab.count % 4 == 0:
+            z = surface(cx, cy) + thick + sign * .13
+            p.box((cx, cy, z), (1.3, .95, .12), "HullDark", .04)
+            for e in (-.36, .36):
+                p.cylinder((cx - .72, cy + e, z), (cx - .56, cy + e, z), .07, "BareMetal", sides=8)
+            p.box((cx + .45, cy, z + sign * .08), (.10, .34, .07), "PaintAmber", .02)
+
+
+slab.count = 0
 
 
 def armour():
@@ -314,7 +342,7 @@ def armour():
     array([(3.4, 5.45, 56), (7.6, 11.2, None), (11.2, 14.5, None), (14.5, 19, None), (19, 24.6, None)], 15, under, -.70, near)
     array([(24.6, 28.5, None), (28.5, 32.5, None), (32.5, 36.5, None), (36.5, 40.5, None), (40.5, 44.3, None), (44.3, 48.0, None)], 24, under, -.42, near)
     array([(26.8, 30.6, None), (30.6, 34.6, None), (34.6, 38.6, None), (38.6, 43.4, None), (43.4, 48.2, None)], 24, lambda x, y: upper(y), .20,
-          lambda x, y: near(x, y) or x > 6 or 43.4 < y and -60 < x < -21)
+          lambda x, y: near(x, y) or x > 6 or -66 < x and y < 43.4 or 43.4 < y and -60 < x < -21)
     # keel wedge: a V-shaped ridge that sheds hits, stepped along its length
     for k, x in enumerate(lib.spaced(-78, 50, 8)[:-1]):
         x0, x1 = x + .10, x + 7.9

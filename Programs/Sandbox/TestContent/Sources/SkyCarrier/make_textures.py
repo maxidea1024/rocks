@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 OUT = pathlib.Path(__file__).resolve().parent / "Textures"
-N = int(sys.argv[1]) if len(sys.argv) > 1 else 2048
+N = int(sys.argv[1]) if len(sys.argv) > 1 and __name__ == "__main__" else 2048
 
 
 def save(name, rgb):
@@ -89,23 +89,39 @@ def panels(seed, tile_m, smallest_m, groove_m, step_m, rivets=True, hatches=0.1)
     return rng, height, tone, rough, dist / px
 
 
+def drag(mask, length_px):
+    """Drags a mask down the texture with an exponential tail (periodic): rain and leaks run from the seams."""
+    k = np.exp(-np.arange(N) / length_px)
+    return np.fft.irfft(np.fft.rfft(mask, axis=0) * np.fft.rfft(k)[:, None], N, axis=0).astype(np.float32)
+
+
 def hull():
+    """Painted armour in service: faded touch-ups, chipped edges, grime in the seams, leaks and rust running down."""
     tile = 16.0
-    rng, height, tone, rv, dist = panels(11, tile, 1.5, 0.022, 0.004)
-    grime, fine = noise(rng, 1.4), noise(rng, 0.7)
-    streak = noise(rng, 1.1, sx=1.0, sy=14.0)
-    seam = np.exp(-dist / 0.05)
-    wear = np.clip((np.exp(-dist / 0.035) * 1.3 + fine * 0.8 - 1.45) * 4, 0, 1)
-    dirt = np.clip(0.55 * grime * streak + 0.5 * seam * grime, 0, 1)
-    base = 0.80 + 0.024 * tone + 0.010 * (fine - 0.5)
-    base = base * (1 - 0.16 * dirt)
-    rgb = np.dstack([base, base * (1 - 0.03 * dirt), base * (1 - 0.08 * dirt)])
-    rgb = rgb * (1 - wear[..., None]) + np.array([0.60, 0.60, 0.61]) * wear[..., None]
-    rough = np.clip(0.33 + 0.045 * rv + 0.20 * dirt + 0.05 * (fine - 0.5) - 0.10 * wear, 0.08, 1)
-    ao = np.clip(1 - 0.55 * np.exp(-dist / 0.025), 0, 1)
-    metal = np.clip(0.35 + 0.6 * wear, 0, 1)
-    save("T_Hull_BaseColor", rgb); save("T_Hull_ORM", np.dstack([ao, rough, metal]))
-    save("T_Hull_Normal", normal_map(height, tile))
+    rng, height, tone, rv, dist = panels(11, tile, 2.3, 0.014, 0.003)
+    px = N / tile
+    grime, fine, broad = noise(rng, 1.4), noise(rng, 0.7), noise(rng, 2.0)
+    streak = noise(rng, 0.9, sx=1.0, sy=18.0)
+    line = (dist < 0.02).astype(np.float32)
+    seam = np.exp(-dist / 0.035)
+    brushed = noise(rng, 0.45, sx=14.0, sy=1.0)
+    smudge = noise(rng, 1.7)
+    sources = line * (noise(rng, 0.6) > 0.83)
+    leak = np.clip(drag(sources, 1.1 * px) * 0.20, 0, 1) * np.clip(streak * 1.5 - 0.15, 0, 1)
+    rust = np.clip(drag(line * (noise(rng, 0.5) > 0.955), 0.55 * px) * 0.30, 0, 1) * np.clip(streak * 1.3, 0, 1)
+    chips = np.clip((np.exp(-dist / 0.05) * 1.1 + fine * 0.95 + grime * 0.35 - 1.62) * 9, 0, 1)
+    scratch = np.clip((noise(rng, 0.35, sx=1.0, sy=40.0) - 0.93) * 14, 0, 1) * (broad > 0.55)
+    wear = np.clip(chips + 0.5 * scratch, 0, 1)
+    patch = np.clip((broad - 0.62) * 9, 0, 1) * 0.10                      # sun-faded paint
+    dirt = np.clip(0.34 * seam * (0.2 + grime) + 0.50 * leak + 0.30 * grime * streak + 0.14 * (grime - 0.4), 0, 0.88)
+    value = 0.80 + 0.030 * tone + patch + 0.03 * (fine - 0.5)
+    rgb = value[..., None] * (1 - dirt[..., None] * np.array([0.62, 0.69, 0.77]))
+    rgb = rgb * (1 - 0.75 * rust[..., None]) + np.array([0.52, 0.29, 0.15]) * 0.75 * rust[..., None]
+    rgb = rgb * (1 - wear[..., None]) + np.array([0.70, 0.69, 0.67]) * wear[..., None]
+    rough = np.clip(0.25 + 0.035 * rv + 0.42 * dirt + 0.35 * rust + 0.14 * (smudge - 0.4) + 0.07 * (brushed - 0.5) - 0.05 * wear, 0.10, 1)
+    save("T_Hull_BaseColor", rgb)
+    save("T_Hull_ORM", np.dstack([np.clip(1 - 0.6 * np.exp(-dist / 0.03), 0, 1), rough, np.clip(0.92 - 0.75 * dirt - 0.8 * rust + 0.3 * wear, 0, 1)]))
+    save("T_Hull_Normal", normal_map(height - 0.0012 * chips + 0.0025 * noise(rng, 2.2), tile))
 
 
 def deck():
@@ -121,9 +137,12 @@ def deck():
     cup, ring = q < 0.075, (q >= 0.075) & (q < 0.10)
     ang = np.minimum(np.abs((xx % pitch) - pitch / 2), np.abs((yy % pitch) - pitch / 2)) / px
     bar = cup & (ang < 0.014)
+    oil = np.clip((noise(rng, 1.7) - 0.80) * 7, 0, 1) * (0.5 + 0.5 * grit)            # spills, repairs and worn grit
+    bare = np.clip((patches * 0.6 + noise(rng, 1.0) * 0.6 - 0.86) * 8, 0, 1)
+    base = base * (1 - 0.60 * oil) * (1 - 0.35 * np.exp(-dist / 0.09)) + 0.07 * bare
     base = np.where(cup, 0.14, base); base = np.where(ring | bar, 0.52, base)
     height = height + 0.0035 * grit * ~cup - 0.035 * (cup & ~bar)
-    rough = np.clip(0.86 + 0.02 * rv - 0.10 * grime * patches - 0.08 * skid * grime, 0.3, 1)
+    rough = np.clip(0.86 + 0.02 * rv - 0.10 * grime * patches - 0.08 * skid * grime - 0.42 * oil - 0.12 * bare, 0.22, 1)
     rough = np.where(ring | bar, 0.38, rough)
     ao = np.clip(1 - 0.5 * np.exp(-dist / 0.03), 0, 1) * np.where(cup, 0.45, 1)
     save("T_Deck_BaseColor", np.dstack([base, base * 1.005, base * 1.02]))
@@ -151,6 +170,38 @@ def mech():
     save("T_Mech_Normal", normal_map(height, tile))
 
 
+def smooth_curve(xs, ys, at):
+    """Catmull-Rom through the points (xs falling), sampled at the positions in at."""
+    x, y = np.asarray(xs[::-1], float), np.asarray(ys[::-1], float)
+    i = np.clip(np.searchsorted(x, at, "right") - 1, 0, len(x) - 2)
+    slope = np.gradient(y, x); h = x[i + 1] - x[i]; t = (np.asarray(at) - x[i]) / h
+    return (2 * t ** 3 - 3 * t ** 2 + 1) * y[i] + (t ** 3 - 2 * t ** 2 + t) * h * slope[i] + (3 * t ** 2 - 2 * t ** 3) * y[i + 1] + (t ** 3 - t ** 2) * h * slope[i + 1]
+
+
+def drone():
+    """Composite skin of the unmanned aircraft: taped joints, screws, soft camouflage, stains; 3 m tile."""
+    tile = 3.0
+    rng, height, tone, rv, dist = panels(29, tile, 0.36, 0.004, 0.0, rivets=False, hatches=0.3)
+    px = N / tile
+    grime, fine, broad, stain = noise(rng, 1.4), noise(rng, 0.7), noise(rng, 2.3), noise(rng, 1.7)
+    streak = noise(rng, 0.9, sx=1.0, sy=14.0)
+    line, seam = np.exp(-dist / 0.0022), np.exp(-dist / 0.03)
+    tape = np.clip((0.030 - dist) * px * 0.5 + 0.5, 0, 1)
+    yy, xx = np.mgrid[0:N, 0:N].astype(np.float32) / px
+    pitch = 0.075                                                          # screws in a row inside each joint
+    screw = np.clip(1.4 - np.hypot(((xx / pitch) % 1 - 0.5) * pitch, dist - 0.019) * px / 3.2, 0, 1) + np.clip(1.4 - np.hypot(((yy / pitch) % 1 - 0.5) * pitch, dist - 0.019) * px / 3.2, 0, 1)
+    screw = np.clip(screw, 0, 1) * (rng.random((N // 32, N // 32)) > 0.06).repeat(32, 0).repeat(32, 1)
+    camo = np.clip((broad - 0.5) * 14 + 0.5, 0, 1)
+    dirt = np.clip(0.30 * seam * (0.3 + grime) + 0.34 * grime * streak + 0.35 * np.clip(drag(line * (noise(rng, 0.5) > 0.82), 0.3 * px) * 0.2, 0, 1) * streak, 0, 0.8)
+    chips = np.clip((np.exp(-dist / 0.012) + fine * 0.8 + grime * 0.35 - 1.62) * 9, 0, 1)
+    value = (0.86 - 0.09 * camo) * (1 + 0.032 * tone + 0.08 * tape * np.sign(rv) + 0.05 * (fine - 0.5))
+    rgb = value[..., None] * (1 - np.clip((stain - 0.5) * 2.4, 0, 1)[..., None] * np.array([0.05, 0.10, 0.16])) * (1 - dirt[..., None] * np.array([0.66, 0.75, 0.84]))
+    rgb = rgb * (1 - 0.60 * line[..., None]) * (1 - 0.45 * screw[..., None]) * (1 - chips[..., None]) + np.array([0.86, 0.80, 0.72]) * chips[..., None]
+    save("T_Drone_BaseColor", rgb)
+    save("T_Drone_ORM", np.dstack([1 - 0.55 * line, np.clip(0.40 + 0.04 * rv + 0.05 * camo + 0.36 * dirt + 0.10 * (stain - 0.4), 0.12, 1), np.clip(0.55 - 0.5 * dirt + 0.3 * chips, 0, 1)]))
+    save("T_Drone_Normal", normal_map(height + 0.0012 * tape - 0.0010 * screw + 0.0012 * noise(rng, 2.0), tile))
+
+
 def skin():
     """Aircraft skin: fine flush panels and fasteners, 4 m tile."""
     tile = 4.0
@@ -167,6 +218,6 @@ def skin():
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     with ThreadPoolExecutor(2) as pool:
-        for job in [pool.submit(f) for f in (hull, deck, mech, skin)]:
+        for job in [pool.submit(f) for f in (hull, deck, mech, skin, drone)]:
             job.result()
     print("textures", N, sorted(p.name for p in OUT.glob("*.png")))
