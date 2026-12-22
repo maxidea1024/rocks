@@ -204,6 +204,10 @@ private:
         writer.WriteU32(static_cast<uint32>(component.lightmapType));
         writer.WriteI64(component.overridesResolution ? component.overriddenResolution
                                                       : mesh.resolution);
+        // 항목 지문에만 드는 값이다. 항목이 달라지면 레벨도 달라져야 한다(라이트맵이 떨어졌는데
+        // 다시 구우라는 알림이 없으면 안 된다).
+        writer.WriteBool(component.overridesResolution);
+        writer.WriteDigest(mesh.shapeKey);
         writer.WriteDigest(meshes_[meshBase_[component.mesh] + record.lod]);
         const usize sections = mesh.lods[record.lod].sections.Size();
         const uint32 first = scene.instances[number].firstMaterial;
