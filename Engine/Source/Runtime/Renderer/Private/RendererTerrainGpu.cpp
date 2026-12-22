@@ -4,6 +4,7 @@
 #include <Renderer/RendererGpu.h>
 
 #include "RendererMaterialDraw.h"
+#include "RendererMaterialPassState.h"
 #include "RendererMeshDraw.h"
 
 #include <Core/Containers/BitArray.h>
@@ -204,41 +205,18 @@ Result<graphics::PipelineHandle> RendererGpu::TerrainMaterialPipelineFor(
         Span<const graphics::VertexAttribute>(layout.attributes, layout.attributeCount);
     pipeline.state.layout.streams =
         Span<const graphics::VertexStream>(layout.streams, layout.streamCount);
-    // 메시 머티리얼 pass(recordMaterialDraws)와 같은 타깃·깊이 상태다.
-    if (item.pass == MeshPass::BasePass) {
-        SetBasePassColorTargets(pipeline.state, request.gbuffer, request.gbufferD, writesGBufferD);
-        // prepass 켬: 깊이 쓰기 없이 GreaterEqual, early pass에서 마스크한 머티리얼만 Equal(UE
-        // MaskedInEarlyPass — 결정 RB3). 끔: 쓰기와 함께 GreaterEqual.
-        graphics::DepthStencilState depth = request.prepass ? DepthRead() : DepthReadWrite();
-        const RenderMaterial* table = renderer_->Materials().Find(owner.id);
-        if (request.prepass && passes.hasDepth && table != nullptr &&
-            table->state.usesOpacityMask) {
-            depth.depthCompare = graphics::CompareFunction::Equal;
-        }
-
-        pipeline.state.depthStencil = WithReceiveDecalStencil(depth);
-    } else if (item.pass == MeshPass::Wireframe) {
-        pipeline.state.colorTargetCount = 1;
-        pipeline.state.colorFormats[0] = RendererSceneColorFormat;
-        pipeline.state.depthStencil = DepthReadWrite();
-    } else if (item.pass == MeshPass::ShadowMaterial) {
-        pipeline.state.colorTargetCount = 0;
-        pipeline.state.depthStencil = ShadowDepthState();
-    } else {
-        pipeline.state.colorTargetCount = 0;
-        pipeline.state.depthStencil = DepthReadWrite();
-    }
-
-    const bool shadow = item.pass == MeshPass::ShadowMaterial;
-    pipeline.state.depthFormat = shadow ? RendererShadowAtlasFormat : sceneDepthFormat_;
-    pipeline.state.sampleCount = shadow ? 1u : request.sampleCount;
-    pipeline.state.raster = RasterFor(item.cull);
-    if (item.pass == MeshPass::Wireframe) {
-        pipeline.state.raster.fillMode = graphics::FillMode::Wireframe;
-    }
-
-    pipeline.state.drawConstantBytes = sizeof(MeshDrawConstants);
-    pipeline.state.bindings = MeshPassBindingNames();
+    MaterialPassStateDesc passState;
+    passState.pass = item.pass;
+    passState.cull = item.cull;
+    passState.material = renderer_->Materials().Find(owner.id);
+    passState.hasDepth = passes.hasDepth;
+    passState.gbuffer = request.gbuffer;
+    passState.gbufferD = request.gbufferD;
+    passState.writesGBufferD = writesGBufferD;
+    passState.prepass = request.prepass;
+    passState.viewSamples = request.sampleCount;
+    passState.sceneDepthFormat = sceneDepthFormat_;
+    SetMaterialPassState(pipeline.state, passState);
     return cache.FindOrCreate(pipeline);
 }
 
@@ -452,7 +430,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
 
     // View 상수 표본 수가 대상 표본 수와 다르면 masked coverage가 틀린다(31.10절 RS8c1 — 그림자는
     // 보지 않는다).
-    if (materialPass && item.pass != MeshPass::ShadowMaterial &&
+    if (materialPass && MaterialPassReadsViewSamples(item.pass) &&
         request.viewConstantSamples != request.sampleCount) {
         ReportTerrainRecordFailure(*frame.buffers, item.row, TerrainRecordStep::SampleCount,
                                    "View msaaSampleCount differs from the target",
