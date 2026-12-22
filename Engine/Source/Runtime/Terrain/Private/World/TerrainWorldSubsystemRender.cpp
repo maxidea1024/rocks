@@ -15,6 +15,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
+#include <Core/Move.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -156,7 +157,7 @@ TerrainWorldSubsystem::RestoreRenderRequests(const Guid& terrainGuid,
         }
 
         if (auto added = AddRenderRequest(*info, proxy, ObjectHandle{}); !added && first) {
-            first = added;
+            first = Move(added);
         }
     }
 
@@ -166,7 +167,7 @@ TerrainWorldSubsystem::RestoreRenderRequests(const Guid& terrainGuid,
         }
 
         if (auto added = AddRenderRequest(*info, ObjectHandle{}, component); !added && first) {
-            first = added;
+            first = Move(added);
         }
     }
 

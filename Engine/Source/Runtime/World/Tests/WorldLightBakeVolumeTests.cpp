@@ -30,6 +30,7 @@
 #include <World/Primitives/SphereComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <World/WorldCreationPermit.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 #include <math.h>
