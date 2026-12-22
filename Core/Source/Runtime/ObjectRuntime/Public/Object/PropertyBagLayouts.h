@@ -57,6 +57,13 @@ public:
     Result<TypeLease> Acquire(Span<const PropertyBagPropertyDesc> descs,
                               PropertyBagError* reason = nullptr) noexcept;
 
+    // 이미 등록된 묶음 struct를 id로 연다(PropertyBag::StructType의 Id — 서술 목록을 모르는 쪽이
+    // 쓴다). 어느 스레드에서나 부른다. 등록되지 않았거나 묶음 struct가 아니면 NotFound다.
+    //
+    // 사용 예:
+    //   auto lease = types.PropertyBags().AcquireById(bag.StructType().Id());
+    Result<TypeLease> AcquireById(TypeId type) noexcept;
+
     // lease가 0인 배치를 거둔다(Unregister가 성공한 배치만 표에서 빼고 해제한다 — 그사이 lease가
     // 생겨 Busy면 건너뛴다). 새 revision으로 바뀐 옛 배치(B9n4c)는 CollectRetired가 그 레코드를
     // 회수한 뒤에 뺀다. 거둔 수를 돌려준다. 생성 스레드 전용(WrongThread)이다. 다시 들어오면 0이다

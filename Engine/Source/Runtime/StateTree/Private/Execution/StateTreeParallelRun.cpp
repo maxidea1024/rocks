@@ -49,6 +49,7 @@ StateTreeRunStatus StateTreeParallelRun::Start(StateTreeExecutionContext& parent
             return StateTreeRunStatus::Failed;
         }
 
+        run.overridden_ = true;
         // 시작이 노드를 부르기 전에 사본을 만든다. 노드가 표를 바꿔도 된다.
         status = run.Begin(parent, request, item->parameters);
     } else {
@@ -171,6 +172,27 @@ StateTreeRunStatus StateTreeParallelRun::Begin(StateTreeExecutionContext& parent
     owner_ = parent.MakeWeakExecutionContext();
     data_.SetTickScheduler(this);
     return status;
+}
+
+bool StateTreeParallelRun::UpdateParameters(const StateTreeExecutionContext& parent,
+                                            const PropertyBag& values,
+                                            StringView nodeName) noexcept {
+    if (overridden_) {
+        return true;
+    }
+
+    // 맞지 않는 id는 시작할 때 알렸다.
+    auto moved = data_.globalParameters_.CopyMatchingValuesById(values);
+    if (!moved) {
+        Log::Error(
+            LogStateTree,
+            "State Tree ({Asset}) node ({Node}) can't update the parameters of parallel tree "
+            "'{Target}': {Code}",
+            parent.CurrentTemplate()->AssetName(), nodeName, data_.Template()->AssetName(),
+            ErrorCodeName(moved.Error()));
+    }
+
+    return moved.IsOk();
 }
 
 StateTreeRunStatus StateTreeParallelRun::Tick(StateTreeExecutionContext& parent,

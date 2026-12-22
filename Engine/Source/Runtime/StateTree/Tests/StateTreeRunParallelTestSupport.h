@@ -144,4 +144,24 @@ struct ParallelTree : AssetScene {
     bool ready = false;
 };
 
+inline constexpr int32 ValueTreeAssetValue = 2;
+inline constexpr int32 ValueTreeOwnValue = 10;
+
+// asset의 전역 Value가 FT의 value가 되고, P가 Value를 ValueTreeOwnValue로 바꾸는 장면이다.
+struct ValueTree : ParallelTree {
+    explicit ValueTree(bool overridden) noexcept {
+        Use(asset);
+        const Guid globals = state_tree_parameter_test::AddGlobals(*this, ValueTreeAssetValue);
+        ready = ready && globals != Guid{} &&
+                state_tree_parameter_test::FeedNode(
+                    *this, globals, state_tree_parameter_test::IdOf<ProbeTask>(*this, ft));
+        Use(host);
+        auto& reference = Get<ParallelTask>(p)->stateTree;
+        ready = ready &&
+                state_tree_parameter_test::MakeValueBag(*this, ValueTreeOwnValue,
+                                                        reference.parameters) &&
+                (!overridden || reference.parameterOverrides.TryPushBack(ValueId).IsOk());
+    }
+};
+
 } // namespace rocks::state_tree_run_parallel_test

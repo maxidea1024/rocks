@@ -46,8 +46,8 @@ public:
                                   const TypeSchema& schema, TypeMatch matches) noexcept;
 
 private:
-    // 경로 한쪽(소스 또는 대상)을 푼 결과다. instanced는 경로 단계마다 InstancedStruct 단계의 담긴
-    // 형식이다.
+    // 경로 한쪽(소스 또는 대상)을 푼 결과다. instanced는 경로 단계마다 InstancedStruct·PropertyBag
+    // 단계의 담긴 형식이다.
     struct Side {
         TypeLease root;
         ValueLocation location;
@@ -76,7 +76,8 @@ private:
         StateTreeTaskCompletionCondition completion = StateTreeTaskCompletionCondition::None;
     };
 
-    // InstancedStruct 단계 형식을 경로 글자 만들기에 준다(FormatPropertyPath — 진단 전용).
+    // InstancedStruct·PropertyBag 단계 형식을 경로 글자 만들기에 준다(FormatPropertyPath — 진단
+    // 전용).
     class InstancedTypes final : public PathInstancedTypeResolver {
     public:
         InstancedTypes(TypeRegistry& types, const TypeId* instanced, usize count) noexcept
@@ -361,7 +362,8 @@ Result<void> StateTreeBindingCompiler::VisitPathFields(Side& side, Visit&& visit
             return visited;
         }
 
-        // 풀기가 성공한 경로라 다음 단계는 struct 멤버이거나 InstancedStruct 담긴 형식이다.
+        // 풀기가 성공한 경로라 다음 단계는 struct 멤버이거나 InstancedStruct·PropertyBag에 담긴
+        // 형식이다.
         const ValueType value = step.selector == PathSelector::Index ? field.element : field.value;
         if (value.kind == ValueKind::Struct) {
             view = view.FieldStruct(member);

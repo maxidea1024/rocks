@@ -948,6 +948,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeRunParallelStateTreeTask::copyParametersOnExitState",
+      "id": "d4dbf231b9524184a09bebadaa507267",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeRunParallelStateTreeTask::copyParametersOnTick",
+      "id": "fce76578991f4cb0b2b354d21986ea2f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeRunParallelStateTreeTask::stateTree",
       "id": "5284dfa9bc2c45398bf78f4264279767",
       "aliases": [],

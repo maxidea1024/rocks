@@ -21,6 +21,8 @@ StringView StateTreeMissName(ValueLocationMissReason reason) noexcept {
         return "ArrayIndexOutOfRange";
     case ValueLocationMissReason::InstancedTypeMismatch:
         return "InstancedTypeMismatch";
+    case ValueLocationMissReason::BagLayoutMismatch:
+        return "BagLayoutMismatch";
     default:
         return "None";
     }

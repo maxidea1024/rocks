@@ -267,8 +267,8 @@ data.AddLinkedTemplate(aimTemplate);             // LinkedAssets()에 들어 있
 ### 11.18 병렬 tree의 매개변수 binding(SR5c3)
 
 - instance의 `parameters` 안의 멤버는 binding의 대상이다. 컴파일이 남긴 서술, 곧 `parameterOverrides`에 든 것만 걸 수 있다. 없는 서술은 7장의 경로 오류다. UE도 override하지 않은 값은 기본값으로 되돌린다.
-- 이를 위해 경로가 노드 instance의 `PropertyBag` 멤버 안으로 한 단계 내려간다. 8.2절의 "묶음은 root로만 연다"를 대상에 한해 넓힌다. 배치는 컴파일한 instance 기본값의 것이다. 8.2절이 UE에 그런 경로가 없다고 적은 것은 틀렸다(`StateTree.Parameters.Value.X` — UE `CopyInstanceDataOnTick` 시험).
-- 들어갈 때는 늘 반영한다. `copyParametersOnTick`·`copyParametersOnExitState`를 켜면 Tick 앞과 나가기 앞에도 binding을 복사해 병렬 tree의 전역 매개변수로 옮긴다. 값만 제자리에 쓰므로 배치 할당은 없다.
+- 이를 위해 경로가 struct의 `PropertyBag` 멤버 안으로 내려간다(8.2절). 배치는 컴파일한 instance 기본값의 것이다. 병렬 tree에만 두는 규칙이 아니라 모든 노드 instance에 같다.
+- 들어갈 때는 늘 반영한다. `copyParametersOnTick`·`copyParametersOnExitState`를 켜면 Tick 앞과 나가기 앞에도 binding을 복사해 병렬 tree의 전역 매개변수로 옮긴다. 값만 제자리에 쓰므로 배치 할당은 없다. 문자열 같은 값의 복사가 실패하면 Error `State Tree ({Asset}) node ({Node}) can't update the parameters of parallel tree '{Target}': {Code}` 뒤, Tick이면 task가 Failed이고 나가기면 그대로 멈춘다.
 - override로 부른 tree에는 옮기지 않는다(SRD109).
 
 | 번호 | 결정 | 까닭 |
@@ -289,4 +289,4 @@ data.AddLinkedTemplate(aimTemplate);             // LinkedAssets()에 들어 있
 - `StateTreeRunParallel_*`: UE 시험 옮김(BasicExecution, InvalidReference, RecursionDetection, 전역 task의 자기 호출, ParallelTreeSendEvents, ParallelEventPriority 셋, Completion), 서로 부르는 두 에셋, override 태그(맞음·빈 에셋·사전 없음), 매개변수, seed, 부모를 깨우기, 쓰지 않은 event 뒤 다시 자기, 부모 Reset, 할당 실패마다(override로 부르는 길 포함), 누수.
 - `StateTreeRunParallelNested_*`: 세 겹의 event와 깨우기, 나가기와 미룬 Stop에서 보낸 event, 전역 task·LinkedAsset 안의 task, 자기 위를 가리키는 override, 자식의 약한 `Run` 안에서 부모 Stop·Start·Tick, 자식이 자신을 Stop, 외부 data 수집 실패로 Stop하지 못함.
 - `StateTreeCompileInstance_*`: 고치는 것은 template의 사본뿐임, 더한 요구, 실패와 알리지 않은 연결 실패.
-- `StateTreeRunParallelBinding_*`(SR5c3): UE CopyInstanceDataOnTick·OnExitState, 끈 상태, override하지 않은 서술, override로 부른 tree.
+- `StateTreeRunParallelBinding_*`(SR5c3): UE CopyInstanceDataOnTick·OnExitState, 끈 상태, override하지 않은 서술, 같은 대상 둘, override로 부른 tree.

@@ -40,6 +40,10 @@ public:
     static StateTreeRunStatus Start(StateTreeExecutionContext& parent, const Request& request,
                                     SharedPtr<StateTreeParallelRun>& out) noexcept;
 
+    // values(Request::parameters와 같은 묶음)를 도는 tree의 전역 매개변수에 같은 id로 옮긴다.
+    // override로 부른 tree면 하지 않는다(SRD109). 못 옮기면 Error 뒤 거짓이다.
+    bool UpdateParameters(const StateTreeExecutionContext& parent, const PropertyBag& values,
+                          StringView nodeName) noexcept;
     StateTreeRunStatus Tick(StateTreeExecutionContext& parent, float deltaTime) noexcept;
     // 이 tree의 전환을 판정한다. 여기서 끝나면 task를 끝낸다.
     void TriggerTransitions(StateTreeExecutionContext& parent,
@@ -65,6 +69,8 @@ private:
     StateTreeInstanceData data_;
     // 이 tree를 돌리는 task다.
     StateTreeWeakExecutionContext owner_;
+    // override로 부른 tree인지다.
+    bool overridden_ = false;
     // 부모에 넣은 일정 tick 요청이다.
     StateTreeScheduledTickHandle request_;
 };

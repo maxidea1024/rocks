@@ -13,15 +13,11 @@ namespace state_tree_run_parallel_parameter_tests_file {
 namespace {
 
 using namespace state_tree_run_parallel_test;
-using state_tree_parameter_test::AddGlobals;
-using state_tree_parameter_test::FeedNode;
 using state_tree_parameter_test::MakeValueBag;
 using state_tree_parameter_test::ValueName;
 using Status = StateTreeRunStatus;
 
-constexpr int32 AssetValue = 2;
 constexpr int32 NewValue = 3;
-constexpr int32 OwnValue = 10;
 constexpr int32 OverrideValue = 30;
 
 constexpr const char* NoDictionaryError =
@@ -35,19 +31,6 @@ constexpr const char* MismatchWarning =
     "State Tree ({Asset}) node ({Node}) parameter {Id} does not match parallel tree '{Target}'. "
     "The default value is used";
 
-// asset의 전역 Value가 FT의 value가 되고, P가 Value를 OwnValue로 바꾸는 장면이다.
-struct ValueTree : ParallelTree {
-    explicit ValueTree(bool overridden) noexcept {
-        Use(asset);
-        const Guid globals = AddGlobals(*this, AssetValue);
-        ready = ready && globals != Guid{} && FeedNode(*this, globals, IdOf<ProbeTask>(*this, ft));
-        Use(host);
-        auto& reference = Get<ParallelTask>(p)->stateTree;
-        ready = ready && MakeValueBag(*this, OwnValue, reference.parameters) &&
-                (!overridden || reference.parameterOverrides.TryPushBack(ValueId).IsOk());
-    }
-};
-
 } // namespace
 
 // 바꾼 매개변수만 task의 값이고 나머지는 에셋의 기본값이다.
@@ -59,7 +42,8 @@ TEST(StateTreeRunParallelParameter_Values) {
         REQUIRE(tree.ready);
         AssetRun run(tree);
         REQUIRE(run.started);
-        CHECK(ValuesAre(tree.log, "FT", TestCall::EnterState, overridden ? OwnValue : AssetValue));
+        CHECK(ValuesAre(tree.log, "FT", TestCall::EnterState,
+                        overridden ? ValueTreeOwnValue : ValueTreeAssetValue));
         CHECK(run.Stops());
         CHECK(logs.CountContaining(LogLevel::Warning, "") == 0);
     }
@@ -148,9 +132,9 @@ TEST(StateTreeRunParallelParameter_Override) {
         CHECK(run.context.LastTickStatus() == (fails ? Status::Failed : Status::Running));
         CHECK(tree.log.Count("BW", TestCall::EnterState) == (item == Case::OtherAsset ? 1u : 0u));
         if (item == Case::NoItem || item == Case::OtherTag) {
-            CHECK(ValuesAre(tree.log, "FT", TestCall::EnterState, OwnValue));
+            CHECK(ValuesAre(tree.log, "FT", TestCall::EnterState, ValueTreeOwnValue));
         } else if (item == Case::SameAsset) {
-            CHECK(ValuesAre(tree.log, "FT", TestCall::EnterState, AssetValue));
+            CHECK(ValuesAre(tree.log, "FT", TestCall::EnterState, ValueTreeAssetValue));
         } else if (item == Case::WithValue) {
             CHECK(ValuesAre(tree.log, "FT", TestCall::EnterState, OverrideValue));
         } else {

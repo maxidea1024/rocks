@@ -165,6 +165,8 @@ TEST(StateTreeRunParallelCompile_PackageRoundTrip) {
     REQUIRE(scene.AddRoot(tree, state) && scene.AddTask(state, node));
     ParallelTask& source = *scene.Get<ParallelTask>(node);
     source.stateTreeOverrideTag.id = UnknownId;
+    source.copyParametersOnTick = true;
+    source.copyParametersOnExitState = true;
     const BagMember members[] = {{"Value", PropertyBagPropertyType::Int32}};
     REQUIRE(
         MakeBag(scene.registry.Types(), scene.env.allocator, members, source.stateTree.parameters));
@@ -178,6 +180,7 @@ TEST(StateTreeRunParallelCompile_PackageRoundTrip) {
     REQUIRE(loaded != nullptr);
     CHECK(loaded->stateTreeOverrideTag.id == UnknownId &&
           loaded->stateTree.asset.Handle().IsNull());
+    CHECK(loaded->copyParametersOnTick && loaded->copyParametersOnExitState);
     CHECK(ValueOf(loaded->stateTree.parameters) == OwnValue);
     CHECK(loaded->stateTree.parameterOverrides.Size() == 1 &&
           loaded->stateTree.parameterOverrides[0] == ValueId);

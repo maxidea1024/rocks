@@ -19,10 +19,10 @@ using InstanceData = StateTreeRunParallelStateTreeTaskInstanceData;
 
 class StateTreeRunParallelRuntimeTask final : public StateTreeRuntimeTask {
 public:
-    StateTreeRunParallelRuntimeTask(ObjectHandle asset, tags::Tag overrideTag) noexcept
-        : asset_(asset), overrideTag_(overrideTag) {
-        shouldCopyBoundPropertiesOnTick_ = false;
-        shouldCopyBoundPropertiesOnExitState_ = false;
+    explicit StateTreeRunParallelRuntimeTask(const StateTreeRunParallelStateTreeTask& task) noexcept
+        : asset_(task.stateTree.asset.Handle()), overrideTag_(task.stateTreeOverrideTag) {
+        shouldCopyBoundPropertiesOnTick_ = task.copyParametersOnTick;
+        shouldCopyBoundPropertiesOnExitState_ = task.copyParametersOnExitState;
         shouldAffectTransitions_ = true;
         // 깨는 때는 요청으로 정한다.
         consideredForScheduling_ = false;
@@ -39,7 +39,12 @@ public:
     StateTreeRunStatus Tick(StateTreeExecutionContext& context,
                             float deltaTime) const noexcept override {
         auto& data = *context.InstanceDataAs<InstanceData>(*this);
-        return data.run ? data.run->Tick(context, deltaTime) : StateTreeRunStatus::Failed;
+        if (!data.run || (shouldCopyBoundPropertiesOnTick_ &&
+                          !data.run->UpdateParameters(context, data.parameters, NodeName()))) {
+            return StateTreeRunStatus::Failed;
+        }
+
+        return data.run->Tick(context, deltaTime);
     }
 
     void TriggerTransitions(StateTreeExecutionContext& context) const noexcept override {
@@ -53,6 +58,11 @@ public:
                    const StateTreeTransitionResult&) const noexcept override {
         auto& data = *context.InstanceDataAs<InstanceData>(*this);
         if (data.run) {
+            if (shouldCopyBoundPropertiesOnExitState_) {
+                // 옮기지 못해도 알린 뒤 멈춘다.
+                static_cast<void>(data.run->UpdateParameters(context, data.parameters, NodeName()));
+            }
+
             data.run->Stop(context, NodeName());
             data.run.Reset();
         }
@@ -79,7 +89,7 @@ Result<UniquePtr<StateTreeRuntimeNode>> StateTreeRunParallelStateTreeTask::Creat
                      context.TreeName(), context.NodeName());
     }
 
-    return context.MakeNode<StateTreeRunParallelRuntimeTask>(asset, stateTreeOverrideTag);
+    return context.MakeNode<StateTreeRunParallelRuntimeTask>(*this);
 }
 
 StateTreeInstanceDefaults StateTreeRunParallelStateTreeTask::InstanceDefaults() const noexcept {

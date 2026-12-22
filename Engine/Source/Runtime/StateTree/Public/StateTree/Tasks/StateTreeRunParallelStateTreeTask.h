@@ -21,6 +21,9 @@ namespace rocks {
 // 부를 에셋의 template은 실행 전에 StateTreeInstanceData::AddLinkedTemplate로 넣는다. 같은 에셋이
 // 이미 위에서 돌고 있으면 실패한다.
 //
+// 매개변수에는 binding을 걸 수 있다: 대상은 이 노드의 `parameters.이름`이고, stateTree의
+// parameterOverrides에 든 것만 된다.
+//
 // 사용 예: "전투" 상태가 자식으로 이동을 고르는 동안 "조준" tree를 나란히 돌린다:
 //   registry.SetReference(access, taskHandle, task->stateTree.asset, aimTree);
 //   task->transitionHandlingPriority = StateTreeTransitionPriority::Low;
@@ -45,6 +48,11 @@ public:
     // 실행 쪽이 StateTreeInstanceData::SetLinkedOverrides로 바꿀 수 있게 하는 태그다. 맞는 항목이
     // 있으면 stateTree 대신 그 항목의 에셋과 매개변수를 쓴다.
     ROCKS_PROPERTY(Edit, Category = "Parameter") tags::Tag stateTreeOverrideTag;
+    // 매개변수 binding을 Tick마다 다시 복사해 도는 tree의 전역 매개변수로 옮긴다. 끄면 들어갈 때의
+    // 값 그대로다. override로 부른 tree에는 옮기지 않는다(UE bShouldCopyParametersOnTick).
+    ROCKS_PROPERTY(Edit, Category = "Parameter") bool copyParametersOnTick = false;
+    // 같은 일을 나가기 바로 앞에 한 번 한다(UE bShouldCopyParametersOnExitState).
+    ROCKS_PROPERTY(Edit, Category = "Parameter") bool copyParametersOnExitState = false;
 
 private:
     // 늘 빈 값이다. 매개변수는 CompileInstance가 채운다.

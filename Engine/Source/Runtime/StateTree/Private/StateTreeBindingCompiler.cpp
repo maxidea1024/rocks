@@ -75,6 +75,11 @@ Result<void> StateTreeBindingCompiler::InstancedTypes::InstancedType(PropertyPat
     }
 
     auto lease = types_.AcquireValueType(instanced_[size - 1], TypeKind::Struct);
+    if (!lease && lease.Error() == ErrorCode::NotFound) {
+        // 묶음 struct는 배치 표만 연다.
+        lease = types_.PropertyBags().AcquireById(instanced_[size - 1]);
+    }
+
     if (!lease) {
         return Result<void>::Failure(lease.Error());
     }
@@ -895,7 +900,7 @@ bool StateTreeBindingCompiler::ConvertPath(Span<const StateTreeBindingSegment> s
     return true;
 }
 
-// 노드 instance 기본값을 경로대로 따라가 InstancedStruct에 지금 담긴 형식을 쓴다(UE
+// 노드 instance 기본값을 경로대로 따라가 InstancedStruct·PropertyBag에 지금 담긴 형식을 쓴다(UE
 // UpdateSegmentsFromValue — 저장된 형식은 쓰지 않는다). 따라갈 수 없으면 그 단계 형식을 비워 둔다
 // (풀기가 InstancedEmpty 등으로 알린다).
 void StateTreeBindingCompiler::FillInstancedFromValue(Side& side, const void* value) noexcept {
@@ -912,7 +917,9 @@ void StateTreeBindingCompiler::FillInstancedFromValue(Side& side, const void* va
             return;
         }
 
-        if (prefix.Kind() != ValueKind::InstancedStruct || prefix.InstancedContent() == nullptr) {
+        const bool bag = prefix.Kind() == ValueKind::PropertyBag;
+        if (!bag &&
+            (prefix.Kind() != ValueKind::InstancedStruct || prefix.InstancedContent() == nullptr)) {
             continue;
         }
 
@@ -920,6 +927,12 @@ void StateTreeBindingCompiler::FillInstancedFromValue(Side& side, const void* va
         void* at = ResolveValueSteps(prefix.Steps(), const_cast<void*>(value));
         if (at == nullptr) {
             return;
+        }
+
+        if (bag) {
+            const PropertyBag& content = *static_cast<const PropertyBag*>(at);
+            side.instanced[index] = content.IsEmpty() ? TypeId{} : content.StructType().Id();
+            continue;
         }
 
         const TypeLease* type = nullptr;
