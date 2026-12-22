@@ -153,7 +153,7 @@ inline constexpr graphics::ClearColor RendererSceneColorClear{0.0f, 0.0f, 0.0f, 
 inline constexpr graphics::PixelFormat RendererDistortionFormat =
     graphics::PixelFormat::RGBA16Float;
 // 물체별 반투명 그림자 atlas 형식이다(52.12절 TLV6c2 — UE PF_FloatRGBA 두 장, Fourier 계수는 음수도
-// 된다).
+// 된다 — Rocks는 두 면을 한 2D 배열의 층 2·atlas + 면에 담는다).
 inline constexpr graphics::PixelFormat TranslucentShadowAtlasFormat =
     graphics::PixelFormat::RGBA16Float;
 // GBuffer A·B·C 형식이다(25.3절 — UE r.GBufferFormat 1, Renderer/GBufferEncoding.h 배치). 모두
@@ -228,6 +228,18 @@ inline constexpr graphics::PixelFormat RendererShadowAtlasFormat = graphics::Pix
 constexpr graphics::SamplerDesc RendererShadowAtlasSampler() noexcept {
     graphics::SamplerDesc sampler;
     sampler.filter = graphics::Filter::Point;
+    sampler.addressU = graphics::AddressMode::Clamp;
+    sampler.addressV = graphics::AddressMode::Clamp;
+    sampler.addressW = graphics::AddressMode::Clamp;
+    return sampler;
+}
+
+// 물체별 반투명 그림자 atlas의 짝 샘플러다(52.12절 TLV6c3 — bilinear, 세 축 clamp, UE
+// Transmission0Sampler). 예: parameters->translucentShadow.atlas.sampler =
+// SamplerOverride::Of(TranslucentShadowAtlasSampler()).
+constexpr graphics::SamplerDesc TranslucentShadowAtlasSampler() noexcept {
+    graphics::SamplerDesc sampler;
+    sampler.filter = graphics::Filter::Bilinear;
     sampler.addressU = graphics::AddressMode::Clamp;
     sampler.addressV = graphics::AddressMode::Clamp;
     sampler.addressW = graphics::AddressMode::Clamp;

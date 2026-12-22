@@ -11887,6 +11887,531 @@ void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
     Check(forwardLit > 0, "scene TV Forward+ planes are lit");
 }
 
+// 장면 TW(물체별 반투명 그림자 — Renderer 52.12절 TLV6c3·c4): Deferred view 하나(96 × 96)에 그림자
+// directional 광원(진행 방향 (1, 1, 0)/√2, castTranslucentShadows) 하나·불투명 벽(M_LitConstant,
+// 카메라 앞 450 cm, plane × 10)·볼륨 조명 반투명 판 둘(M_TranslucentVolumeNonDirectional — 앞 250
+// cm·뒤 300 cm, 화면 왼쪽 — 벽 그림자와 화면에서 떨어진다)을 둔다. 판의
+// RenderInstanceCastVolumetricTranslucentShadow 켬·끔 run 둘을 따로 렌더러로 한 프레임씩 그린다.
+// - 벽 받기(TLV6c4): 판을 거치지 않는 벽 픽셀마다 켬 ÷ 끔 = 덮는 판 그림자들의 min(lerp(1, 1 −
+//   opacity × 밀도 배율, fade))다(UE 같은 채널 BO_Min — 벽은 시전자 뒤라 깊이가 1로 잘려 Fourier
+//   식이 정확하다). 그림자 판 사각형 경계 ±10 % 띠는 보지 않는다(atlas 쌍선형).
+// - self-shadow(TLV6c3): 판 하나만 맞는 픽셀마다 켬 − 끔 = CPU(그 run 볼륨 ambient의 NonDirectional
+//   식·a, 자기 층 Fourier 식 — 시작 offset 100 cm, 다중 산란 소멸 (1, 0.833, 0.588), 밀도 배율 2)의
+//   차이다(UE BasePassPixelShader.usf:336–396).
+// - 끔 run은 반투명 그림자가 없고 켬 run은 판마다 하나(fade > 0.5)다. 장치 null 텍스처 묶음이 늘지
+//   않는다.
+constexpr render::RenderSceneId TranslucentShadowSceneId{47, 1, 0};
+constexpr uint32 TranslucentShadowScenePlanes = 2;
+constexpr uint32 TranslucentShadowSceneVolumes = 2 * render::TranslucencyLightingVolumeCascadeCount;
+// M_TranslucentVolume* 원본 값과 UE 기본 traits(밀도 배율 0.5·시작 offset 100·self 밀도 2·소멸)다.
+constexpr double TranslucentShadowSceneDensityScale = 0.5;
+constexpr double TranslucentShadowSceneStartOffset = 100.0;
+constexpr double TranslucentShadowSceneSelfDensityScale = 2.0;
+constexpr double TranslucentShadowSceneExtinction[3] = {1.0, 0.833, 0.588};
+constexpr double TranslucentShadowSceneLightColor = 3.0;
+constexpr double TranslucentShadowSceneUvMargin = 0.1;
+constexpr double TranslucentShadowSceneMinimumLit = 0.02;
+constexpr double TranslucentShadowSceneRelativeTolerance = 0.02;
+constexpr double TranslucentShadowSceneAbsoluteTolerance = 3.0e-3;
+constexpr uint32 TranslucentShadowSceneMinimumPixels = 20;
+constexpr uint32 TranslucentShadowScenePrintedMismatches = 4;
+const Mat4d TranslucentShadowScenePlacements[TranslucentShadowScenePlanes] = {
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0),
+          Vec3d(CameraX + 250.0, -150.0, 0.0)),
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0),
+          Vec3d(CameraX + 300.0, -130.0, 20.0))};
+const Mat4d TranslucentShadowSceneWall = Place(
+    Vec3d(10.0, 10.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(CameraX + 450.0, 0.0, 0.0));
+
+// 그림자 directional 광원이다(direction은 광원 쪽 — 진행 방향의 반대).
+render::RenderLightDesc TranslucentShadowSceneLight() noexcept {
+    render::RenderLightDesc desc;
+    desc.kind = render::RenderLightKind::Directional;
+    desc.direction = Vec3d(-1.0, -1.0, 0.0).TryNormalize().Value();
+    desc.tangent = Vec3d(0.0, 0.0, 1.0);
+    desc.color = Vec3d(TranslucentShadowSceneLightColor, TranslucentShadowSceneLightColor,
+                       TranslucentShadowSceneLightColor);
+    desc.castShadows = true;
+    desc.castTranslucentShadows = true;
+    return desc;
+}
+
+// run 하나의 readback(장면 TV 형식 — 색·볼륨)과 그 프레임의 반투명 그림자다.
+struct TranslucentShadowSceneRun {
+    explicit TranslucentShadowSceneRun(Allocator& allocator) noexcept
+        : readback(allocator), shadows(allocator) {
+    }
+
+    TranslucentVolumeSceneReadback readback;
+    Array<render::TranslucentShadowSetup> shadows;
+};
+
+void RenderTranslucentShadowScene(
+    graphics::Device& device, Allocator& allocator, render::RenderHandleTable& handles,
+    render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+    const render::SharedConstantSlotTable& slots, LoadedContent& content, const MaterialMesh& plane,
+    Array<render::RenderHandle>& removals, bool flagged, TranslucentShadowSceneRun& run) noexcept {
+    TranslucentVolumeSceneReadback& out = run.readback;
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    // 작은 화면에서도 반투명 그림자가 fade 없이 충분한 해상도를 갖게 한다(판 반지름 ≈ 화면 18 px).
+    desc.shadows.texelsPerPixel = 10.0f;
+    desc.shadows.minResolution = 8;
+    desc.shadows.fadeResolution = 16;
+    desc.translucencyLightingVolume.dim = TranslucencyVolumeMarkSceneDim;
+    desc.translucencyLightingVolume.innerDistance = TranslucencyVolumeMarkSceneInnerDistance;
+    desc.translucencyLightingVolume.outerDistance = TranslucencyVolumeMarkSceneOuterDistance;
+    desc.translucencyLightingVolume.markVoxels = false;
+    desc.translucencyLightingVolume.blur = false;
+    desc.translucencyLightingVolume.temporal = false;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene TW renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
+                                        MeshDescOf(plane, true)};
+    constexpr uint32 InstanceCount = TranslucentShadowScenePlanes + 1;
+    render::RenderMaterialId materials[InstanceCount];
+    render::RenderInstanceAdd instances[InstanceCount];
+    for (uint32 index = 0; index < InstanceCount; ++index) {
+        const bool wall = index == TranslucentShadowScenePlanes;
+        const Mat4d& placement =
+            wall ? TranslucentShadowSceneWall : TranslucentShadowScenePlacements[index];
+        materials[index] = MaterialIdOf(wall ? TestMaterial::LitConstant
+                                             : TestMaterial::TranslucentVolumeNonDirectional);
+        instances[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instances[index].desc.mesh = meshAdd.id;
+        instances[index].desc.localToWorld = placement;
+        instances[index].desc.actorWorldPosition = placement.GetTranslation();
+        instances[index].desc.flags =
+            render::RenderInstanceVisible |
+            (wall ? render::RenderInstanceCastShadow
+                  : (flagged ? render::RenderInstanceCastVolumetricTranslucentShadow : 0u));
+        instances[index].desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(&materials[index], 1);
+    }
+
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                       TranslucentShadowSceneLight()};
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(TranslucentVolumeSceneSize, TranslucentVolumeSceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.renderPath = render::RenderPath::Deferred;
+    render::RendererFramePacket packet;
+    packet.scene = TranslucentShadowSceneId;
+    packet.views = Span<const render::ViewDesc>(&view, 1);
+    packet.changes.materialAdds =
+        Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+    packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+    packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+    packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
+    packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, InstanceCount);
+    packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+
+    const uint64 frame = FirstFrame + 1;
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &device;
+    graphDesc.handles = &handles;
+    graphDesc.pool = &pool;
+    graphDesc.arena = &arena;
+    graphDesc.frame = frame;
+    Array<render::RenderHandle> frameRetired(allocator);
+    render::RenderHandle volumeExports[TranslucentShadowSceneVolumes];
+    render::RenderHandle colorExport;
+    bool ok = true;
+    {
+        render::RenderGraph graph(graphDesc);
+        Array<render::RendererSceneOutput> outputs(allocator);
+        ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+             gpu.UploadScene(device, handles, TranslucentShadowSceneId).IsOk() &&
+             gpu.AddScenePasses(device, handles, graph, cache, TranslucentShadowSceneId, outputs,
+                                frameRetired)
+                 .IsOk() &&
+             outputs.Size() == 1 && !outputs[0].translucencyLightingVolume.ambient[0].IsNull();
+        Check(ok, "scene TW applies, uploads and adds the scene passes with a volume");
+        if (ok) {
+            out.space = outputs[0].translucencyLightingVolumeConstants;
+            const render::RenderView& result = renderer.Views()[0].view;
+            out.clipToView = result.clipToView;
+            out.viewToTranslatedWorld = result.viewToTranslatedWorld;
+            out.cameraLocation = view.cameraLocation;
+            out.preExposure = result.preExposure;
+            for (const render::TranslucentShadowSetup& setup :
+                 renderer.TranslucentShadows().shadows) {
+                ok = ok && run.shadows.TryPushBack(setup).IsOk();
+            }
+
+            auto color = graph.ExportTexture(outputs[0].sceneColor);
+            ok = ok && color.IsOk();
+            colorExport = color ? color.Value() : render::RenderHandle{};
+        }
+
+        for (uint32 cascade = 0; ok && cascade < render::TranslucencyLightingVolumeCascadeCount;
+             ++cascade) {
+            const render::TranslucencyLightingVolumeTextures& volume =
+                outputs[0].translucencyLightingVolume;
+            auto ambient = graph.ExportTexture(volume.ambient[cascade]);
+            auto directional = graph.ExportTexture(volume.directional[cascade]);
+            ok = ambient.IsOk() && directional.IsOk();
+            volumeExports[cascade * 2] = ambient ? ambient.Value() : render::RenderHandle{};
+            volumeExports[cascade * 2 + 1] =
+                directional ? directional.Value() : render::RenderHandle{};
+        }
+
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the scene TW graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene TW frame");
+    constexpr usize VoxelCount = static_cast<usize>(TranslucencyVolumeMarkSceneDim) *
+                                 TranslucencyVolumeMarkSceneDim * TranslucencyVolumeMarkSceneDim;
+    constexpr usize Pixels =
+        static_cast<usize>(TranslucentVolumeSceneSize) * TranslucentVolumeSceneSize;
+    bool read =
+        ok && ReadExported(device, handles, colorExport, Pixels * 4 * sizeof(uint16), out.color);
+    read = read && out.volume.TryResize(VoxelCount * 4 * TranslucentShadowSceneVolumes).IsOk();
+    for (uint32 index = 0; read && index < TranslucentShadowSceneVolumes; ++index) {
+        auto texture = handles.Texture(volumeExports[index]);
+        read = texture &&
+               device
+                   .ReadTexture(texture.Value(), 0, 0,
+                                Span<uint8>(reinterpret_cast<uint8*>(out.volume.Data() +
+                                                                     index * VoxelCount * 4),
+                                            VoxelCount * 4 * sizeof(uint16)))
+                   .IsOk();
+    }
+
+    Check(!ok || read, "scene TW scene color and volumes read back");
+    out.ok = ok && read;
+    RetireHandle(device, handles, colorExport, removals);
+    for (const render::RenderHandle handle : volumeExports) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    for (const render::RenderHandle handle : frameRetired) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    close();
+}
+
+// world 광선과 배치된 plane(내장 Plane — local z = 0)의 평면 교차 거리와 사각형 UV(밖이면 [0, 1]
+// 밖)다. 평행하면 거짓이다.
+bool TranslucentShadowScenePlaneUv(const Mat4d& placement, const Vec3d& origin,
+                                   const Vec3d& direction, double& t, double& u,
+                                   double& v) noexcept {
+    const render::BuiltinMeshData data = render::GetBuiltinMeshData(render::BuiltinMesh::Plane);
+    double minX = 1e300;
+    double maxX = -1e300;
+    double minY = 1e300;
+    double maxY = -1e300;
+    for (const render::BuiltinVertex& vertex : data.vertices) {
+        minX = math::Min(minX, static_cast<double>(vertex.position[0]));
+        maxX = math::Max(maxX, static_cast<double>(vertex.position[0]));
+        minY = math::Min(minY, static_cast<double>(vertex.position[1]));
+        maxY = math::Max(maxY, static_cast<double>(vertex.position[1]));
+    }
+
+    const Mat4d inverse = placement.TryInverse().Value();
+    const Vec3d localOrigin = inverse.TransformPoint(origin);
+    const Vec3d localDirection = inverse.TransformVector(direction);
+    if (math::Abs(localDirection.z) < 1e-12) {
+        return false;
+    }
+
+    t = -localOrigin.z / localDirection.z;
+    const Vec3d local = localOrigin + localDirection * t;
+    u = (local.x - minX) / (maxX - minX);
+    v = (local.y - minY) / (maxY - minY);
+    return true;
+}
+
+// UV가 사각형 안 m 여유 안쪽(1)·m 띠(0 — 경계, 판정 안 함)·바깥(−1)인가다.
+int32 TranslucentShadowSceneInside(double u, double v) noexcept {
+    const double m = TranslucentShadowSceneUvMargin;
+    if (u >= m && u <= 1.0 - m && v >= m && v <= 1.0 - m) {
+        return 1;
+    }
+
+    return u >= -m && u <= 1.0 + m && v >= -m && v <= 1.0 + m ? 0 : -1;
+}
+
+// 판 index의 켬 run 그림자다(directional 원점 = 판 경계 구 중심 — 가장 가까운 것).
+const render::TranslucentShadowSetup*
+TranslucentShadowSceneShadowOf(const TranslucentShadowSceneRun& run, uint32 planeIndex) noexcept {
+    const Vec3d center = TranslucentShadowScenePlacements[planeIndex].GetTranslation();
+    const render::TranslucentShadowSetup* best = nullptr;
+    double bestDistance = 1e300;
+    for (const render::TranslucentShadowSetup& setup : run.shadows) {
+        const double distance = (setup.origin - center).Length();
+        if (setup.placed && distance < bestDistance) {
+            bestDistance = distance;
+            best = &setup;
+        }
+    }
+
+    return best;
+}
+
+void RunTranslucentShadowScene(graphics::Device& device, Allocator& allocator,
+                               render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                               render::ShaderSet& projectShaders,
+                               const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                               const MaterialMesh& plane,
+                               Array<render::RenderHandle>& removals) noexcept {
+    if (!render::TranslucencyLightingVolumeSupported(device)) {
+        printf("    scene TW: translucency lighting volume storage is not supported; skipped\n");
+        return;
+    }
+
+    if (content.materials[static_cast<uint32>(TestMaterial::TranslucentVolumeNonDirectional)] ==
+            nullptr ||
+        content.materials[static_cast<uint32>(TestMaterial::LitConstant)] == nullptr) {
+        Check(false, "scene TW materials are cooked (M_TranslucentVolumeNonDirectional, "
+                     "M_LitConstant)");
+        return;
+    }
+
+    const uint64 nullBindingsBefore = device.NullTextureBindings();
+    TranslucentShadowSceneRun on(allocator);
+    TranslucentShadowSceneRun off(allocator);
+    RenderTranslucentShadowScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                 content, plane, removals, true, on);
+    RenderTranslucentShadowScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                 content, plane, removals, false, off);
+    Check(device.NullTextureBindings() == nullBindingsBefore,
+          "scene TW binds every translucent shadow resource (no null texture fallback)");
+    if (!on.readback.ok || !off.readback.ok) {
+        return;
+    }
+
+    Check(off.shadows.IsEmpty(), "scene TW flag-off run has no translucent shadows");
+    const render::TranslucentShadowSetup* shadows[TranslucentShadowScenePlanes] = {};
+    bool shadowsReady = on.shadows.Size() == TranslucentShadowScenePlanes;
+    for (uint32 index = 0; index < TranslucentShadowScenePlanes; ++index) {
+        shadows[index] = TranslucentShadowSceneShadowOf(on, index);
+        shadowsReady =
+            shadowsReady && shadows[index] != nullptr && shadows[index]->fadeAlpha > 0.5f;
+    }
+
+    Check(shadowsReady,
+          "scene TW flag-on run has one placed translucent shadow per plane (fade above 0.5)");
+    if (!shadowsReady) {
+        return;
+    }
+
+    const TranslucentVolumeSceneReadback& onRun = on.readback;
+    const TranslucentVolumeSceneReadback& offRun = off.readback;
+    const Vec3d towardLight = TranslucentShadowSceneLight().direction;
+    const double transmission =
+        1.0 - TranslucentVolumeSceneOpacity * TranslucentShadowSceneDensityScale;
+    uint32 wallPixels = 0;
+    uint32 wallShadowed = 0;
+    uint32 wallBad = 0;
+    uint32 selfPixels = 0;
+    uint32 selfBad = 0;
+    uint32 printed = 0;
+    for (int32 y = 0; y < TranslucentVolumeSceneSize; ++y) {
+        for (int32 x = 0; x < TranslucentVolumeSceneSize; ++x) {
+            const double ndcX = (x + 0.5) / TranslucentVolumeSceneSize * 2.0 - 1.0;
+            const double ndcY = 1.0 - (y + 0.5) / TranslucentVolumeSceneSize * 2.0;
+            const Vec4d nearClip = onRun.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 1.0, 1.0));
+            const Vec4d midClip = onRun.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 0.5, 1.0));
+            const Vec3d nearView(nearClip.x / nearClip.w, nearClip.y / nearClip.w,
+                                 nearClip.z / nearClip.w);
+            const Vec3d midView(midClip.x / midClip.w, midClip.y / midClip.w,
+                                midClip.z / midClip.w);
+            const Vec3d origin =
+                onRun.viewToTranslatedWorld.TransformPoint(nearView) + onRun.cameraLocation;
+            const Vec3d direction = onRun.viewToTranslatedWorld.TransformVector(midView - nearView);
+            // 화면에서 판을 맞는가(1 안쪽, 0 경계 띠, −1 아님)다.
+            int32 screen[TranslucentShadowScenePlanes];
+            double screenT[TranslucentShadowScenePlanes];
+            uint32 inside = 0;
+            bool edge = false;
+            for (uint32 index = 0; index < TranslucentShadowScenePlanes; ++index) {
+                double u = 0.0;
+                double v = 0.0;
+                screen[index] = -1;
+                screenT[index] = 0.0;
+                if (TranslucentShadowScenePlaneUv(TranslucentShadowScenePlacements[index], origin,
+                                                  direction, screenT[index], u, v) &&
+                    screenT[index] > 0.0) {
+                    screen[index] = TranslucentShadowSceneInside(u, v);
+                }
+
+                inside += screen[index] == 1 ? 1u : 0u;
+                edge = edge || screen[index] == 0;
+            }
+
+            const Vec3d onColor = TranslucentVolumeSceneColor(onRun, x, y);
+            const Vec3d offColor = TranslucentVolumeSceneColor(offRun, x, y);
+            if (inside == 0 && !edge) {
+                // 벽 받기: 벽 점에서 광원 쪽으로 판들을 덮는가를 본다.
+                double t = 0.0;
+                double u = 0.0;
+                double v = 0.0;
+                if (!TranslucentShadowScenePlaneUv(TranslucentShadowSceneWall, origin, direction, t,
+                                                   u, v) ||
+                    t <= 0.0 || TranslucentShadowSceneInside(u, v) != 1 ||
+                    offColor.x < TranslucentShadowSceneMinimumLit) {
+                    continue;
+                }
+
+                const Vec3d wallPoint = origin + direction * t;
+                double expected = 1.0;
+                bool ambiguous = false;
+                for (uint32 index = 0; index < TranslucentShadowScenePlanes; ++index) {
+                    double planeT = 0.0;
+                    double planeU = 0.0;
+                    double planeV = 0.0;
+                    if (!TranslucentShadowScenePlaneUv(TranslucentShadowScenePlacements[index],
+                                                       wallPoint, towardLight, planeT, planeU,
+                                                       planeV) ||
+                        planeT <= 0.0) {
+                        continue;
+                    }
+
+                    const int32 covered = TranslucentShadowSceneInside(planeU, planeV);
+                    ambiguous = ambiguous || covered == 0;
+                    if (covered == 1) {
+                        const double fade = shadows[index]->fadeAlpha;
+                        expected = math::Min(expected, 1.0 + (transmission - 1.0) * fade);
+                    }
+                }
+
+                if (ambiguous) {
+                    continue;
+                }
+
+                ++wallPixels;
+                wallShadowed += expected < 1.0 ? 1u : 0u;
+                const double ratio = onColor.x / offColor.x;
+                const double difference = ratio > expected ? ratio - expected : expected - ratio;
+                if (difference > TranslucentShadowSceneAbsoluteTolerance +
+                                     TranslucentShadowSceneRelativeTolerance * expected) {
+                    ++wallBad;
+                    if (printed++ < TranslucentShadowScenePrintedMismatches) {
+                        printf("    scene TW wall pixel (%d, %d): GPU ratio %.5f CPU %.5f\n", x, y,
+                               ratio, expected);
+                    }
+                }
+
+                continue;
+            }
+
+            // self-shadow: 판 하나만 맞고 다른 판은 경계 띠도 아닌 픽셀이다.
+            if (inside != 1 || edge) {
+                continue;
+            }
+
+            const uint32 planeIndex = screen[0] == 1 ? 0u : 1u;
+            const render::TranslucentShadowSetup& setup = *shadows[planeIndex];
+            const Vec3d hit = origin + direction * screenT[planeIndex];
+            const Vec3d translated = hit - onRun.cameraLocation;
+            Vec4d ambient;
+            Vec3d directional;
+            TranslucentVolumeSceneVectors(onRun, translated, Vec3d(0.0, 0.0, 0.0), ambient,
+                                          directional);
+            const Vec4d lighting = render::TranslucencyVolumeLightingNonDirectional(ambient);
+            const double depth = render::TranslucentShadowProject(setup, hit).depth;
+            render::TranslucentShadowCoefficients coefficients;
+            render::AccumulateTranslucentShadowLayer(
+                coefficients, TranslucentVolumeSceneOpacity * TranslucentShadowSceneDensityScale,
+                depth +
+                    TranslucentShadowSceneStartOffset / (setup.maxSubjectZ - setup.minSubjectZ));
+            const double density = render::TranslucentShadowDensity(coefficients, depth);
+            const double lightScale =
+                TranslucentShadowSceneLightColor * setup.fadeAlpha / 3.14159265358979323846;
+            const double scale =
+                TranslucentVolumeSceneOpacity * TranslucentVolumeSceneDiffuse * onRun.preExposure;
+            const double channels[3] = {lighting.x, lighting.y, lighting.z};
+            const double onValues[3] = {onColor.x, onColor.y, onColor.z};
+            const double offValues[3] = {offColor.x, offColor.y, offColor.z};
+            bool close = true;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const double self =
+                    math::Clamp(platform::PlatformMath::Exp(
+                                    -density / TranslucentShadowSceneExtinction[channel] *
+                                    TranslucentShadowSceneSelfDensityScale),
+                                0.0, 1.0);
+                const double corrected =
+                    math::Max(channels[channel] - lightScale * lighting.w * (1.0 - self), 0.0);
+                const double expected = (corrected - channels[channel]) * scale;
+                const double gpu = onValues[channel] - offValues[channel];
+                const double difference = gpu > expected ? gpu - expected : expected - gpu;
+                close = close && difference <= TranslucentShadowSceneAbsoluteTolerance +
+                                                   TranslucentShadowSceneRelativeTolerance *
+                                                       math::Abs(offValues[channel]);
+            }
+
+            ++selfPixels;
+            if (!close) {
+                ++selfBad;
+                if (printed++ < TranslucentShadowScenePrintedMismatches) {
+                    printf("    scene TW plane %u pixel (%d, %d): on (%.5f, %.5f, %.5f) off "
+                           "(%.5f, %.5f, %.5f) depth %.4f density %.4f\n",
+                           planeIndex, x, y, onColor.x, onColor.y, onColor.z, offColor.x,
+                           offColor.y, offColor.z, depth, density);
+                }
+            }
+        }
+    }
+
+    printf("    scene TW: wall pixels %u shadowed %u mismatches %u, self-shadow pixels %u "
+           "mismatches %u, shadows %zu\n",
+           wallPixels, wallShadowed, wallBad, selfPixels, selfBad,
+           static_cast<size_t>(on.shadows.Size()));
+    Check(wallShadowed >= TranslucentShadowSceneMinimumPixels,
+          "scene TW wall has enough pixels in the translucent shadows");
+    Check(wallPixels > wallShadowed, "scene TW wall has unshadowed pixels too");
+    Check(wallBad == 0, "scene TW wall receives the CPU translucent shadow transmission (TLV6c4)");
+    Check(selfPixels >= TranslucentShadowSceneMinimumPixels,
+          "scene TW covers the planes with enough pixels");
+    Check(selfBad == 0, "scene TW plane self-shadow equals the CPU Fourier self-shadow (TLV6c3)");
+}
+
 void RunTranslucencyVolumeMarkConsumeScenes(
     graphics::Device& device, Allocator& allocator, render::RenderHandleTable& handles,
     render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
@@ -22379,6 +22904,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     cooked.Host().SharedConstantSlots(), content, cube, plane, removals);
                 // 장면 TV(볼륨 조명 반투명 — 52.12절 TLV6a).
                 RunTranslucentVolumeScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, plane, removals);
+                // 장면 TW(물체별 반투명 그림자 — 52.12절 TLV6c).
+                RunTranslucentShadowScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, plane, removals);
                 // 장면 PR(Project 집합 교체 — MaterialSystem 11.6절 MDS-3 세부).

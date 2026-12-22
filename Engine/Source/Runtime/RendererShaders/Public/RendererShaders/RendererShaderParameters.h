@@ -134,10 +134,12 @@ struct alignas(16) ViewConstants {
     shader::ShaderFloat4 precomputedIndirectLightingColorScale = {1.0f, 1.0f, 1.0f, 0.0f};
     shader::ShaderFloat4 precomputedIndirectSpecularColorScale = {1.0f, 1.0f, 1.0f, 0.0f};
     // Forward+ 광원(Renderer 24.5절 RS1d): directional 수, local 수(0이면 grid를 읽지 않는다),
-    // light grid pixel size, 예약 0이다(UE ForwardLightStruct NumDirectionalLights·NumLocalLights·
-    // LightGridPixelSizeShift — 셀 좌표는 나눗셈).
+    // light grid pixel size, 반투명 그림자 표의 그림자 수(Renderer 52.12절 TLV6c3 — 0이면 없음)다
+    // (UE ForwardLightStruct NumDirectionalLights·NumLocalLights·LightGridPixelSizeShift — 셀
+    // 좌표는 나눗셈).
     shader::ShaderUint4 forwardLightCounts;
-    // light grid 셀 수 x·y·z와 예약 0이다(UE CulledGridSize).
+    // light grid 셀 수 x·y·z와 반투명 그림자 표의 광원 데이터 안 첫 float4 위치(52.12절 TLV6c3)다
+    // (UE CulledGridSize).
     shader::ShaderUint4 lightGridSize;
     // light grid Z 분포 b·o·s와 예약 0이다(UE LightGridZParams).
     shader::ShaderFloat4 lightGridZParams;
@@ -499,6 +501,16 @@ struct alignas(16) TranslucencyLightingVolumeResources {
     GraphTextureParameter<shader::ShaderTexture3D<>> ambientOuter;
     GraphTextureParameter<shader::ShaderTexture3D<>> directionalInner;
     GraphTextureParameter<shader::ShaderTexture3D<>> directionalOuter;
+};
+
+// 물체별 반투명 그림자 atlas 자원 구조체다(Renderer 52.12절 TLV6c3 — 상수 없음, UE
+// FTranslucentSelfShadowUniformParameters Transmission0·1). Fourier 계수 두 면을 담은 RGBA16Float
+// 2D 배열 하나(층 = 2 × atlas 번호 + 면 — D3D11 SRV 예산 때문에 한 장)이고 bilinear clamp로 읽는다.
+// 그림자가 없는 프레임은 0인 1 × 1(층 둘)이다. pass 파라미터가 멤버 이름 translucentShadow로
+// 포함하면 HLSL 이름은 translucentShadow_atlas·translucentShadow_atlasSampler다.
+ROCKS_SHADER_PARAMETERS()
+struct alignas(16) TranslucentShadowResources {
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> atlas;
 };
 
 // height fog 상수 slot `Fog`다(Renderer 28.2절 RS5a — view마다 블록 하나, 수명 PerFrame, UE
@@ -927,6 +939,10 @@ struct alignas(16) MeshPassParameters {
     // view는 검정 1³)이다. 볼륨 조명 투명 pass(TranslucentVolumeVertex·Pixel)만 묶어 읽는다(HLSL
     // 이름 translucencyLightingVolume_ambientInner 등).
     TranslucencyLightingVolumeResources translucencyLightingVolume;
+    // 물체별 반투명 그림자 atlas(Renderer 52.12절 TLV6c3·c4)다. 볼륨 조명 투명 pass(self-shadow)와
+    // Forward+ 불투명 pass(불투명 받기 — D3D11·OpenGL ES 형식 밖)가 묶어 읽는다(HLSL 이름
+    // translucentShadow_atlas).
+    TranslucentShadowResources translucentShadow;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE
@@ -978,6 +994,9 @@ struct alignas(16) DeferredLightingParameters {
     // 이종 볼륨 AVSM 버퍼(47.5e절 HV6b — 직접광 PS, 버퍼 view slot 2, AVSM 맵이 없는 view는
     // 원소 넷 0)다.
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeShadowAvsm;
+    // 물체별 반투명 그림자 atlas(Renderer 52.12절 TLV6c4 — 직접광 PS가 그림자 광원의 표면 그림자에
+    // 건다, 짝 샘플러 bilinear clamp, 그림자가 없는 프레임은 빈 atlas)다.
+    TranslucentShadowResources translucentShadow;
 };
 
 // 물 반사 합성 pass 파라미터 구조체다(Renderer 32.13절 RS9d3c — 엔진 타입

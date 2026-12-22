@@ -38,6 +38,8 @@
 #define DIRECT_LIGHTING_TRANSMISSION 1
 // UE SUPPORT_CONTACT_SHADOWS — 광원별 pass 광원의 contact shadow(34.2절 RS10e — Forward+·반투명은 없다, UE).
 #define DIRECT_LIGHTING_CONTACT_SHADOWS 1
+// 물체별 반투명 그림자 받기(52.12절 TLV6c4 — UE TShadowProjectionFromTranslucencyPS)다.
+#define DIRECT_LIGHTING_TRANSLUCENT_SHADOWS 1
 #define CONTACT_SHADOW_DEPTH sceneDepth
 #define CONTACT_SHADOW_GBUFFER_A gbufferA
 #define CONTACT_SHADOW_GBUFFER_B gbufferB

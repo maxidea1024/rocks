@@ -74,6 +74,13 @@
 #define DIRECT_LIGHTING_CLOUD_SHADOW 0
 #endif
 
+// 물체별 반투명 그림자 받기(Renderer 52.12절 TLV6c4 — UE 반투명 그림자 투영은 불투명 화면 그림자 mask만)다. Deferred
+// 조명과 Forward+ 불투명 pass가 1로 정의한다(TranslucentShadowResources를 translucentShadow로 묶는다). 반투명·볼륨
+// 주입·안개는 0이다(UE).
+#ifndef DIRECT_LIGHTING_TRANSLUCENT_SHADOWS
+#define DIRECT_LIGHTING_TRANSLUCENT_SHADOWS 0
+#endif
+
 // 이종 볼륨 그림자(47.5e절 HV6a — UE RenderVolumetricShadowMaskForLight·반투명 조명 볼륨 주입)다: 0 없음, 1 광원 칸
 // 10.y의 기록으로 Beer·AVSM 그림자 맵을 표본해 기여에 곱한다(Deferred 조명 PS·반투명 pass).
 #ifndef DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW
@@ -149,6 +156,9 @@ static const uint ForwardLightKindRect = 3u;
 
 // 광원 함수 atlas 표본(32.14.7절 RS9e4 — 위 종류 번호를 쓴다)이다.
 #include "/Engine/Private/Lighting/LightFunction.rsh"
+#if DIRECT_LIGHTING_TRANSLUCENT_SHADOWS
+#include "/Engine/Private/Shadow/TranslucentShadowCommon.rsh"
+#endif
 
 static const uint ForwardLightChannelScale = 4u;
 // 칸 5 z의 표지 bit다(LightGrid.h와 같다 — 32.6.19절).
@@ -212,6 +222,10 @@ struct ForwardLight {
     float volumetricScatteringIntensity;
     bool castsVolumetricShadow;
 #endif
+#if DIRECT_LIGHTING_TRANSLUCENT_SHADOWS
+    // 칸 10(z·w = 그 광원의 반투명 그림자 첫 float4 위치·수 — 52.12절 TLV6c4)이다.
+    float4 translucentShadowCell;
+#endif
 };
 
 #if DIRECT_LIGHTING_CONTACT_SHADOWS
@@ -270,6 +284,9 @@ ForwardLight LoadForwardLight(uint index) {
 #if DIRECT_LIGHTING_VOLUMETRIC
     light.volumetricScatteringIntensity = DIRECT_LIGHTING_LIGHT_DATA[base + 10u].x;
     light.castsVolumetricShadow = (flags & ForwardLightFlagVolumetricShadow) != 0u;
+#endif
+#if DIRECT_LIGHTING_TRANSLUCENT_SHADOWS
+    light.translucentShadowCell = DIRECT_LIGHTING_LIGHT_DATA[base + 10u];
 #endif
     return light;
 }
@@ -1414,6 +1431,14 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     if (light.castsShadows) {
         shadow = ForwardLightShadow(light, P, N, viewDepth, saturate(dot(N, normalize(toLight))),
                                     ForwardSubsurfaceShadowDensity(shading), profileTransmission, transmissionActive);
+#if DIRECT_LIGHTING_TRANSLUCENT_SHADOWS
+        // 반투명 그림자는 표면 그림자에만 건다(UE 투영의 SSS 채널 값 1): directional은 CSM × 반투명(UE R × B),
+        // local은 광원 그림자와의 최소(UE 같은 B 채널 BO_Min)다.
+        const float translucentVisibility =
+            TranslucentShadowLightVisibility(light.translucentShadowCell, light.shadowSharpen, P);
+        shadow.x = light.kind == ForwardLightKindDirectional ? shadow.x * translucentVisibility
+                                                             : min(shadow.x, translucentVisibility);
+#endif
     }
 
     // 그림자 x가 0이면 contact shadow를 곱해도 0이고 DefaultLit 결과는 그림자 x에 비례한다.

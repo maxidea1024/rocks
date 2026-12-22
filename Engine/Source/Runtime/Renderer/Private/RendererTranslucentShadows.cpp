@@ -1,12 +1,13 @@
 #include <Core/Diagnostics/Log.h>
 #include <RenderData/SceneChangeList.h>
+#include <Renderer/LightGrid.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 
 // 물체별 반투명 그림자 프레임이다(Docs/Design/Renderer 52.12절 TLV6c1 — UE
 // CreatePerObjectProjectedShadow의 반투명 갈래): 그림자 광원 ∧ castTranslucentShadows와 보이는
 // 반투명 인스턴스 ∧ RenderInstanceCastVolumetricTranslucentShadow 쌍마다 구 맞춤 투영·해상도·atlas
-// 배치.
+// 배치. view마다 그림자 표를 광원 데이터 뒤에 붙인다(TLV6c3·c4 — self-shadow·불투명 받기).
 namespace rocks::render {
 
 namespace {
@@ -97,6 +98,7 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
             TranslucentShadowSetup setup;
             setup.lightRow = lightRow;
             setup.instanceRow = row;
+            setup.gpuRow = gpuScene.GpuRowOf(row);
             if (!MakeTranslucentShadowProjection(light, bounds.origin, bounds.sphereRadius,
                                                  setup)) {
                 continue;
@@ -172,6 +174,9 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
     }
 
     skippedBatches_ += skipped;
+    if (auto tables = AppendTranslucentShadowTables(lights); !tables) {
+        return tables;
+    }
 
     // atlas 넘침은 수가 바뀔 때 Warning 한 번이다(52.12절 — 조용히 빠뜨리지 않는다).
     if (translucentShadows_.dropped != lastTranslucentShadowDropped_ &&
@@ -184,6 +189,88 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
     }
 
     lastTranslucentShadowDropped_ = translucentShadows_.dropped;
+    return Result<void>::Success();
+}
+
+Result<void> Renderer::AppendTranslucentShadowTables(const RenderLightTable& lights) noexcept {
+    const Span<const TranslucentShadowSetup> shadows = translucentShadows_.shadows.View();
+    uint32 placedCount = 0;
+    for (const TranslucentShadowSetup& setup : shadows) {
+        placedCount += setup.placed ? 1u : 0u;
+    }
+
+    uint32 overLimit = 0;
+    for (usize viewIndex = 0; placedCount > 0 && viewIndex < viewCount_; ++viewIndex) {
+        RenderViewResult& result = views_[viewIndex];
+        ViewLightGrid& grid = result.lightGrid;
+        const usize start = grid.forwardLightData.Size();
+        const usize needed = static_cast<usize>(placedCount) * TranslucentShadowFloat4Count;
+        if (start + needed > maxLightGridEntries_) {
+            ++overLimit;
+            continue;
+        }
+
+        if (auto resized = grid.forwardLightData.TryResize(start + needed); !resized) {
+            return resized;
+        }
+
+        usize at = start;
+        for (const TranslucentShadowSetup& setup : shadows) {
+            if (!setup.placed) {
+                continue;
+            }
+
+            RenderLightDesc desc = lights.Desc(setup.lightRow);
+            desc.color = lights.LightingColor(setup.lightRow);
+            PackTranslucentShadowData(setup, desc, result.view.cameraLocation,
+                                      translucentShadows_.atlasSize, &grid.forwardLightData[at]);
+            at += TranslucentShadowFloat4Count;
+        }
+
+        result.constants.forwardLightCounts.w = placedCount;
+        result.constants.lightGridSize.w = static_cast<uint32>(start);
+        // 광원 칸 10.z·w: 그 광원의 반투명 그림자 첫 float4 위치·수(목록이 광원 순서로 모여
+        // 있다)다.
+        const auto mark = [&](usize slot, uint32 lightRow) noexcept {
+            uint32 first = 0;
+            uint32 count = 0;
+            uint32 index = 0;
+            for (const TranslucentShadowSetup& setup : shadows) {
+                if (!setup.placed) {
+                    continue;
+                }
+
+                if (setup.lightRow == lightRow) {
+                    first = count == 0 ? index : first;
+                    ++count;
+                }
+
+                ++index;
+            }
+
+            shader::ShaderFloat4& cell = grid.forwardLightData[slot * ForwardLightFloat4Count + 10];
+            cell.z = static_cast<float>(start +
+                                        static_cast<usize>(first) * TranslucentShadowFloat4Count);
+            cell.w = static_cast<float>(count);
+        };
+        usize slot = 0;
+        for (const uint32 row : result.lights.directional) {
+            mark(slot++, row);
+        }
+
+        for (uint32 index = 0; index < grid.localCount; ++index) {
+            mark(slot++, result.lights.local[index]);
+        }
+    }
+
+    if (overLimit != lastTranslucentShadowOverLimit_ && overLimit > 0) {
+        Log::Warning(LogRenderer,
+                     "{Count} views cannot fit {Shadows} translucent shadows in the light data "
+                     "buffer (device typed buffer of {Limit} elements) and draw without them",
+                     overLimit, placedCount, maxLightGridEntries_);
+    }
+
+    lastTranslucentShadowOverLimit_ = overLimit;
     return Result<void>::Success();
 }
 

@@ -2344,14 +2344,33 @@ Result<void> Translator::Run() noexcept {
     }
 
     // 물체별 반투명 그림자 깊이의 밀도 배율·시작 offset(Renderer 52.12절 TLV6c2 — UE
-    // GetTranslucentShadowDensityScale·GetTranslucentShadowStartOffset)이다. 반투명 blend 번역만
-    // float bit 값으로 낸다(조명 모델과 무관 — 깊이 pass는 opacity만 읽는다).
+    // GetTranslucentShadowDensityScale·GetTranslucentShadowStartOffset)과 self-shadow 값(TLV6c3 —
+    // UE GetMaterialTranslucentSelfShadowDensityScale·…SecondDensityScale·…SecondOpacity·
+    // GetMaterialTranslucentBackscatteringExponent·
+    // GetMaterialTranslucentMultipleScatteringExtinction)이다. 반투명 blend 번역만 float bit 값으로
+    // 낸다(조명 모델과 무관 — 깊이 pass는 opacity만, self-shadow는 볼륨 조명 갈래만 읽는다).
     if (IsTranslucent(input_.traits.blendMode)) {
-        const float values[] = {input_.traits.translucency.shadowDensityScale,
-                                input_.traits.translucency.shadowStartOffset};
+        const auto& translucency = input_.traits.translucency;
+        const float values[] = {translucency.shadowDensityScale,
+                                translucency.shadowStartOffset,
+                                translucency.selfShadowDensityScale,
+                                translucency.selfShadowSecondDensityScale,
+                                translucency.selfShadowSecondOpacity,
+                                translucency.backscatteringExponent,
+                                translucency.multipleScatteringExtinction.r,
+                                translucency.multipleScatteringExtinction.g,
+                                translucency.multipleScatteringExtinction.b};
         const char* names[] = {"MATERIAL_TRANSLUCENT_SHADOW_DENSITY_SCALE_BITS",
-                               "MATERIAL_TRANSLUCENT_SHADOW_START_OFFSET_BITS"};
-        for (usize index = 0; index < 2; ++index) {
+                               "MATERIAL_TRANSLUCENT_SHADOW_START_OFFSET_BITS",
+                               "MATERIAL_TRANSLUCENT_SELF_SHADOW_DENSITY_SCALE_BITS",
+                               "MATERIAL_TRANSLUCENT_SELF_SHADOW_SECOND_DENSITY_SCALE_BITS",
+                               "MATERIAL_TRANSLUCENT_SELF_SHADOW_SECOND_OPACITY_BITS",
+                               "MATERIAL_TRANSLUCENT_BACKSCATTERING_EXPONENT_BITS",
+                               "MATERIAL_TRANSLUCENT_MULTIPLE_SCATTERING_EXTINCTION_R_BITS",
+                               "MATERIAL_TRANSLUCENT_MULTIPLE_SCATTERING_EXTINCTION_G_BITS",
+                               "MATERIAL_TRANSLUCENT_MULTIPLE_SCATTERING_EXTINCTION_B_BITS"};
+        static_assert(sizeof(values) / sizeof(values[0]) == sizeof(names) / sizeof(names[0]));
+        for (usize index = 0; index < sizeof(values) / sizeof(values[0]); ++index) {
             uint32 bits = 0;
             platform::MemoryCopy(&bits, &values[index], sizeof(bits));
             if (auto added = defines_.TryPushBack(IrDefine{names[index], bits}); !added) {

@@ -6,6 +6,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderData/RenderLightDesc.h>
+#include <Renderer/GpuScene.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowSetup.h>
 #include <ShaderCore/ShaderParameterTypes.h>
@@ -56,6 +57,9 @@ struct TranslucentShadowSetup {
     // 장면 광원 표 행과 장면 인스턴스 행이다.
     uint32 lightRow = 0;
     uint32 instanceRow = 0;
+    // 인스턴스의 GPU Scene 행(셰이더 varyings.instanceIndex와 맞춘다 — self-shadow, 52.12절
+    // TLV6c3)이다. 없으면 NoGpuSceneRow다.
+    uint32 gpuRow = NoGpuSceneRow;
     // directional(직교)인가다.
     bool orthographic = true;
     // world 공간 투영 원점(directional: 경계 구 중심, local: 광원 위치 — 너무 가까우면 뒤로 민
@@ -126,9 +130,11 @@ ROCKS_RENDERER_API Result<uint32> PackTranslucentShadowAtlases(Allocator& alloca
 
 // 그림자 하나의 GPU 데이터 float4 수다: 0–2 translated world → 타일 clip x·y·w 행(clip = dot(p,
 // 행.xyz) + 행.w), 3 선형 정규화 깊이 행, 4 atlas uv 사상(u 배율, u offset, v 배율, v offset — uv =
-// clip.xy/w·배율 + offset), 5 표본 uv 범위(안쪽 사각형 — u min, v min, u max, v max), 6
-// 광원(directional: 광원 쪽 방향·1, local: translated 위치·0), 7 (광원 색 × fade ÷ π, fade), 8
-// (atlas 번호, 광원 행, 인스턴스 행, 0)이다.
+// clip.xy/w·배율 + offset), 5 표본 uv 범위(안쪽 사각형 — u min, v min, u max, v max), 6 (광원
+// 진행 방향 — UE GetDirection = −RenderLightDesc::direction, directional이면 1 아니면 0), 7 (광원
+// 색 × fade ÷ π, fade), 8 (atlas 번호, 광원 행, 인스턴스 행, GPU Scene 행 — 없으면 −1)이다. 색은
+// 부르는 쪽이 준 desc.color다(렌더러는 대기 태양 transmittance를 곱한 LightingColor를 준다 — UE
+// GetSunIlluminanceAccountingForSkyAtmospherePerPixelTransmittance).
 inline constexpr uint32 TranslucentShadowFloat4Count = 9;
 
 // 배치된 그림자 하나의 GPU 데이터를 view 카메라 기준으로 묶는다.

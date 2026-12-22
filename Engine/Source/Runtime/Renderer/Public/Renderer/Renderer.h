@@ -880,6 +880,9 @@ private:
     // RendererTranslucentShadows.cpp, BuildShadows 뒤).
     Result<void> BuildTranslucentShadows(const RenderScene& scene,
                                          const GpuScene& gpuScene) noexcept;
+    // view마다 반투명 그림자 표를 광원 데이터 뒤에 붙이고 View 상수·광원 칸 10.z·w를 적는다
+    // (52.12절 TLV6c3·c4 — BuildTranslucentShadows 끝).
+    Result<void> AppendTranslucentShadowTables(const RenderLightTable& lights) noexcept;
     // view마다 HV 그림자 맵을 만들고 기록을 광원 데이터 뒤에 붙인다(47.5e절 HV6a —
     // RendererHeterogeneousVolumeShadow.cpp, BuildShadows 뒤).
     Result<void> BuildHeterogeneousVolumeShadows(const RenderScene& scene) noexcept;
@@ -1022,6 +1025,8 @@ private:
     TranslucentShadowFrame translucentShadows_;
     // 반투명 그림자 atlas 넘침 수(바뀔 때 Warning 한 번)다.
     uint32 lastTranslucentShadowDropped_ = 0;
+    // 반투명 그림자 표가 광원 데이터 상한을 넘은 view 수(바뀔 때 Warning 한 번)다.
+    uint32 lastTranslucentShadowOverLimit_ = 0;
     TerrainFrame terrain_;
     // 지형 자료가 typed buffer 상한을 넘은 Error를 냈다(넘는 동안 한 번).
     bool terrainOverLimitLogged_ = false;

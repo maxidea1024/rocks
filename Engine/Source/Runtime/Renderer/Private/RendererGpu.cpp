@@ -121,6 +121,32 @@ TraceScopeName ShadowDepthPassName("Renderer.ShadowDepth");
 TraceScopeName TranslucentShadowDepthPassName("Renderer.TranslucentShadowDepth");
 TraceScopeName ShadowCacheStaticPassName("Renderer.ShadowCacheStatic");
 constexpr uint64 GpuSceneEntryBytes = GpuSceneInstanceFloat4Count * sizeof(shader::ShaderFloat4);
+// 0인 RGBA16Float texel 둘(빈 반투명 그림자 atlas의 두 층 — 52.12절 TLV6c3)이다.
+constexpr uint8 TranslucentShadowEmptyTexels[16] = {};
+
+// 그림자 깊이 pass가 atlas를 만들지 않은 프레임의 빈 atlas(0인 1 × 1, 층 둘 — 밀도 0, 투과 1)다.
+Result<GraphTexture> CreateTranslucentShadowAtlasEmpty(RenderGraph& graph) noexcept {
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::Texture2DArray;
+    desc.width = 1;
+    desc.height = 1;
+    desc.arraySize = TranslucentShadowSurfaceCount;
+    desc.format = TranslucentShadowAtlasFormat;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, "TranslucentShadowAtlasEmpty");
+    if (!texture) {
+        return texture;
+    }
+
+    if (auto uploaded = graph.UploadTexture(
+            texture.Value(), 0,
+            Span<const uint8>(TranslucentShadowEmptyTexels, sizeof(TranslucentShadowEmptyTexels)));
+        !uploaded) {
+        return Result<GraphTexture>::Failure(uploaded.Error());
+    }
+
+    return texture;
+}
 
 // sky light 아래 반구 덮기 값이다(rgb 색, w 비율 — 덮지 않으면 −1, 30.2절).
 Vec4 SkyLowerHemisphere(const RenderSkyLightDesc& desc) noexcept {
@@ -6803,13 +6829,50 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             Span<const DrawBatch>(draws.Value().Data(), drawCount));
     };
 
-    // 물체별 반투명 그림자 atlas(52.12절 TLV6c2 — atlas마다 Fourier 계수 두 장, 없으면 null)다.
-    GraphTexture translucentShadowAtlases[TranslucentShadowMaxAtlases]
-                                         [TranslucentShadowSurfaceCount] = {};
+    // 물체별 반투명 그림자 atlas(52.12절 TLV6c2 — Fourier 계수 두 면을 한 2D 배열에, 층 = 2 × atlas
+    // 번호 + 면, 없으면 null)다. 읽는 pass는 useTranslucentShadowAtlas로 묶는다(없으면 빈 atlas).
+    GraphTexture translucentShadowAtlas;
+    const auto translucentShadowAtlasOrEmpty = [&]() noexcept -> Result<GraphTexture> {
+        if (translucentShadowAtlas.IsNull()) {
+            auto empty = CreateTranslucentShadowAtlasEmpty(graph);
+            if (!empty) {
+                return empty;
+            }
+
+            translucentShadowAtlas = empty.Value();
+        }
+
+        return Result<GraphTexture>::Success(translucentShadowAtlas);
+    };
+    const auto useTranslucentShadowAtlas =
+        [&](GraphPassAccesses& accesses,
+            TranslucentShadowResources& resources) noexcept -> Result<void> {
+        if (auto atlas = translucentShadowAtlasOrEmpty(); !atlas) {
+            return Result<void>::Failure(atlas.Error());
+        }
+
+        accesses.Texture(translucentShadowAtlas, graphics::ResourceAccess::SrvGraphics);
+        resources.atlas.texture = translucentShadowAtlas;
+        resources.atlas.sampler = SamplerOverride::Of(TranslucentShadowAtlasSampler());
+        return Result<void>::Success();
+    };
     const auto addTranslucentShadowDepth = [&](ConstantBlock* viewBlock,
                                                const Vec3d& camera) noexcept -> Result<void> {
         const TranslucentShadowFrame& frame = renderer_->TranslucentShadows();
         const Span<const InstanceBatch> shadowBatches = frame.batches.View();
+        graphics::TextureDesc atlasDesc;
+        atlasDesc.dimension = graphics::TextureDimension::Texture2DArray;
+        atlasDesc.width = frame.atlasSize;
+        atlasDesc.height = frame.atlasSize;
+        atlasDesc.arraySize = frame.atlasCount * TranslucentShadowSurfaceCount;
+        atlasDesc.format = TranslucentShadowAtlasFormat;
+        atlasDesc.usage = graphics::TextureUsage::RenderTarget;
+        auto atlasTexture = graph.CreateTexture(atlasDesc, "TranslucentShadowAtlas");
+        if (!atlasTexture) {
+            return Result<void>::Failure(atlasTexture.Error());
+        }
+
+        translucentShadowAtlas = atlasTexture.Value();
         for (uint32 atlasIndex = 0; atlasIndex < frame.atlasCount; ++atlasIndex) {
             GraphPassAccesses accesses(graph);
             Array<DrawBatch> atlasDraws(*allocator_);
@@ -6887,20 +6950,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             for (uint32 surface = 0; surface < TranslucentShadowSurfaceCount; ++surface) {
-                graphics::TextureDesc desc;
-                desc.width = frame.atlasSize;
-                desc.height = frame.atlasSize;
-                desc.format = TranslucentShadowAtlasFormat;
-                desc.usage = graphics::TextureUsage::RenderTarget;
-                auto texture = graph.CreateTexture(desc, surface == 0 ? "TranslucentShadowAtlas0"
-                                                                      : "TranslucentShadowAtlas1");
-                if (!texture) {
-                    return Result<void>::Failure(texture.Error());
-                }
-
-                translucentShadowAtlases[atlasIndex][surface] = texture.Value();
                 GraphColorTarget target;
-                target.texture = texture.Value();
+                target.texture = translucentShadowAtlas;
+                target.slice = atlasIndex * TranslucentShadowSurfaceCount + surface;
                 target.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
                 accesses.ColorTarget(target);
             }
@@ -9251,6 +9303,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(forwardIndirectOcclusion, graphics::ResourceAccess::SrvGraphics)
                 .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics);
             if (!deferred) {
+                // 물체별 반투명 그림자 받기(52.12절 TLV6c4 — D3D11·OpenGL ES 형식의 셰이더는
+                // 읽지 않는다)다.
+                if (auto used =
+                        useTranslucentShadowAtlas(baseAccesses, baseParameters->translucentShadow);
+                    !used) {
+                    return used;
+                }
+
                 // DBuffer(30.5절 RS7d3 — decal에 응답하는 머티리얼만 읽는다)다.
                 baseParameters->dbufferA.texture = dbuffer[0];
                 baseParameters->dbufferB.texture = dbuffer[1];
@@ -10090,6 +10150,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             lighting.heterogeneousVolumeShadowMaps = heterogeneousVolumeShadows.maps;
             lighting.heterogeneousVolumeShadowAvsm = heterogeneousVolumeShadows.avsm;
+            // 물체별 반투명 그림자 atlas(52.12절 TLV6c4 — 직접광 PS만 읽는다)다.
+            auto lightingTranslucentShadow = translucentShadowAtlasOrEmpty();
+            if (!lightingTranslucentShadow) {
+                return Result<void>::Failure(lightingTranslucentShadow.Error());
+            }
+
+            lighting.translucentShadowAtlas = lightingTranslucentShadow.Value();
             lighting.viewRectMin = view.view.viewRectMin;
             lighting.renderSize = view.view.renderSize;
             lighting.bindings = &bindings;
@@ -12377,6 +12444,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                         translucentVolumeLighting = black.Value();
                     }
+                }
+
+                // 물체별 반투명 그림자 atlas(52.12절 TLV6c3 — self-shadow)다.
+                if (auto used = useTranslucentShadowAtlas(translucentAccesses,
+                                                          translucentParameters->translucentShadow);
+                    !used) {
+                    return used;
                 }
 
                 FillTranslucencyLightingVolumeResources(
