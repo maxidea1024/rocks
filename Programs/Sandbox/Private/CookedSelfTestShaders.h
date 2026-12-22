@@ -38,6 +38,11 @@ bool FindClearCoatNormalCook(rocks::String& root) noexcept;
 // 없으면 false다.
 bool FindForwardSsrCook(rocks::String& root) noexcept;
 
+// 다층 표면 시험 콘텐츠 쿠킹 루트(<엔진>/../Programs/Sandbox/TestContentLayered/Saved/Cooked/<실행
+// 프로파일> — 렌더 경로 ForwardPlus·Deferred·DeferredLayered, LayeredSurface 8.1절 LS2g4)를 root에
+// 둔다. 매니페스트가 없으면 false다.
+bool FindLayeredCook(rocks::String& root) noexcept;
+
 class CookedSelfTestShaders {
 public:
     // 엔진 쿠킹 루트의 호스트다. 처음 부르면 준비한다(로더 스레드).
@@ -54,6 +59,10 @@ public:
     // Forward+ screen-space 반사 시험 콘텐츠 쿠킹 루트(FindForwardSsrCook)의 호스트다(Renderer
     // 34.2절 RS10d). 처음 부르면 준비한다.
     static CookedSelfTestShaders& ForwardSsrContent() noexcept;
+
+    // 다층 표면 시험 콘텐츠 쿠킹 루트(FindLayeredCook)의 호스트다(LayeredSurface 8.1절 LS2g4). 처음
+    // 부르면 준비한다.
+    static CookedSelfTestShaders& LayeredContent() noexcept;
 
     CookedSelfTestShaders(const CookedSelfTestShaders&) = delete;
     CookedSelfTestShaders& operator=(const CookedSelfTestShaders&) = delete;

@@ -1,0 +1,244 @@
+// LayeredSurface LS2g4 self-test material (Docs/Design/LayeredSurface 8.1): horizontal mix of the M_LayerA slab and 0.25 of the M_LayerB slab.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06d1-0003-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06d1-0003-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06d1-0003-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d1-0003-000000000002",
+            "type": "Material.SurfaceSlab",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d1-0003-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.7,
+                  "g": 0.15,
+                  "b": 0.1,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d1-0003-000000000004",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.04,
+                  "g": 0.04,
+                  "b": 0.04,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d1-0003-000000000005",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.6
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d1-0003-000000000006",
+            "type": "Material.SurfaceSlab",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d1-0003-000000000007",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d1-0003-000000000008",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.9,
+                  "g": 0.6,
+                  "b": 0.3,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d1-0003-000000000009",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.35
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d1-0003-00000000000a",
+            "type": "Material.SurfaceHorizontalMix",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d1-0003-00000000000b",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.25
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06d1-0003-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d1-0003-000000000002",
+              "DiffuseAlbedo"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d1-0003-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d1-0003-000000000002",
+              "F0"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d1-0003-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d1-0003-000000000002",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d1-0003-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d1-0003-000000000006",
+              "DiffuseAlbedo"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d1-0003-000000000008",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d1-0003-000000000006",
+              "F0"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d1-0003-000000000009",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d1-0003-000000000006",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d1-0003-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d1-0003-00000000000a",
+              "Background"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d1-0003-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d1-0003-00000000000a",
+              "Foreground"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d1-0003-00000000000b",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d1-0003-00000000000a",
+              "Mix"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d1-0003-00000000000a",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d1-0003-000000000001",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

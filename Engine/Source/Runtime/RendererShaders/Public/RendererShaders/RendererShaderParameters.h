@@ -3003,7 +3003,7 @@ struct alignas(16) VisualizeDepthOfFieldConstants {
 };
 
 // 움직임 가시화 PS 둘(motion blur·재투영)의 상수 블록이다(Renderer 51.6.8절 PP3d — 셰이더는
-// VisualizeMotion.<멤버>, 원문 /Engine/Private/PostProcess/VisualizeMotion.rsh).
+// 멤버 이름 그대로, 원문 /Engine/Private/PostProcess/VisualizeMotion.rsh).
 ROCKS_SHADER_PARAMETERS(Name = "VisualizeMotion")
 struct alignas(16) VisualizeMotionConstants {
     // 깊이·velocity 텍스처의 view 사각형 min x·y와 폭·높이다.

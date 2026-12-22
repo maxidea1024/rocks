@@ -130,7 +130,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 - **EngineShaders 4.24절 A29 행:** 이 문서를 잇는다(이번 개정).
 - **Renderer:** GBuffer 절(14.1절)에 Adaptive 저장 후속을 잇는다. RS 단계가 진행될 때 렌더 세션이 함께 고친다.
 
-## 8. LS2 세부(개정 5–12)
+## 8. LS2 세부(개정 5–13)
 
 근거는 UE 5.8 `SH/Private/Substrate/Substrate.ush`(머리·상태 비트 325–620행, 색·법선 묶기 4100–4380행, 풀기 4455–5145행), `SubstrateExport.ush`(묶기 100–1010행), `SH/Shared/SubstrateDefinitions.h`, `Substrate.cpp`, `RenderCore/Private/RenderUtils.cpp:2085–2390`이다.
 
@@ -148,7 +148,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 | LS2g1(구현, 빌드·시험 전) | 번역기의 closure 여럿 내보내기(8.9절)와 그것을 묶는 base pass, 렌더러의 저장 크기·조명 pass 켜기 | 번역 시험(closure 수·연산·기저·예산으로 접힌 트리), 생성 원문의 dxc·fxc 컴파일, GPU 시험 `LayeredSurface.Export` |
 | LS2g2(구현, 빌드·시험 전) | 프로필 설정(`layeredBytesPerPixel`·`layeredClosuresPerPixel`)과 번역 대상 값(8.4절) | 프로필 설정 시험, 쿠킹 대상과 키 시험 |
 | LS2g3(구현, 빌드·시험 전) | base pass의 DBuffer decal(8.10절). 다층 저장 view는 decal을 모두 DBuffer로 받는다 | GPU 시험 `LayeredSurface.Decal`: 덮지 않은 decal은 값이 그대로, 전부 덮은 decal은 decal 값, 부분 덮기는 GBuffer 재질의 식. 타입 거르기 단위 시험. 화면 비교는 LS2g4 |
-| LS2g4 | 시험 프로젝트 `TestContentLayered`와 화면 시험(LS2e·LS2f의 화면 비교 포함) | Sandbox self-test |
+| LS2g4(구현, 빌드·시험 전) | 시험 프로젝트 `Programs/Sandbox/TestContentLayered`와 화면 시험(8.11절). LS2e·LS2f의 화면 비교도 여기서 한다 | Sandbox self-test 장면 LS |
 | LS2d(마지막) | 타일 분류(8×8)와 간접 인자(UE `SubstrateMaterialClassification.usf`). 화면은 같고 비용만 준다 | CPU 대조 |
 
 glint(2 bit 경로와 4 uint)는 LS-F1, specular profile(1 uint)은 LS-F2, Toon은 LS-F4에서 채운다. 상태 비트와 순서는 지금 자리를 잡아 둔다.
@@ -407,6 +407,19 @@ closure를 단어로 묶는 반복문은 펼치지 않는다. 펼치면 closure 
 
 **쿠킹.** `DBufferDecalPixel`과 `DeferredDecalEmissivePixel`은 `ForwardPlus`나 `DeferredLayered`를 쿠킹할 때 만든다. GBuffer에 쓰는 `DeferredDecalPixel`은 `Deferred`일 때만 만든다. `render.dbuffer`를 끄면 색·법선·거칠기 decal을 그리지 않고 경고를 한 번 낸다.
 
+### 8.11 화면 시험
+
+`TestContentLayered`는 렌더 경로 `ForwardPlus`·`Deferred`·`DeferredLayered`를 모두 쿠킹한다. 장면 LS는 같은 장면을 `RendererGpuDesc::layeredSurfaceStorage`를 끄고 한 번, 켜고 한 번 그린다. 위쪽에는 셰이딩 모델마다 상자가 하나 있고, 아래쪽 벽은 프레임마다 머티리얼을 바꾼다. 벽에는 색·법선·발광 decal이 걸린다.
+
+| 비교 | 기대 |
+|---|---|
+| 셰이딩 모델 상자 아홉, DefaultLit 벽, slab 하나인 벽 둘 | 두 저장의 장면 색이 같다 |
+| slab A와 B를 가로로 섞은 벽(B 0.25) | 다층 저장으로 따로 그린 A와 B의 색을 0.75와 0.25로 더한 값 |
+| B가 A를 일부 덮은 벽(coverage 0.4) | A와 B의 색을 0.6과 0.4로 더한 값 |
+| decal 자리 | 위 비교가 모두 그대로 성립한다. decal이 closure마다 같게 적용되기 때문이다 |
+
+한도는 자리마다 평균 상대 오차 3%, 화소 하나 12%다. 색을 두 번 양자화하는 차이(LSD17)를 담는다. Eye는 두 저장의 F0가 달라(LSD16) 8%와 30%다. A와 B가 서로 비슷해 보이면 무게 합 비교가 아무것도 말하지 않으므로, 두 벽의 차이가 20%를 넘는지도 본다. `pixelStorage`가 없는 장치는 이유를 출력하고 비교하지 않는다.
+
 ## 9. 개정 기록
 
 - 개정 1(2026-11-27): 사용자 지시("후속으로 계획은 잡아둬. 나중에라도 지원해야함")에 따라 처음 썼다. 내용은 UE 5.8 Substrate 조사 요약, 목표 범위 LS-G1–X2, 단계 LS0–LS7, 결정 LSD1–LSD5(미확정, 권장안), 선행, 다른 문서 개정 요청이다. 계획 14.4절 문구와 EngineShaders 4.24절 A29 행을 이 문서에 맞춰 고쳤다.
@@ -421,3 +434,4 @@ closure를 단어로 묶는 반복문은 펼치지 않는다. 펼치면 closure 
 - 개정 10(2026-12-23): LS2g를 넷으로 나누고 closure 내보내기(8.9절)와 결정 LSD21·LSD22를 더했다. LSD20의 UE 에너지 보존 표 설명을 바로잡았다(Adaptive는 켠다).
 - 개정 11(2026-12-23): LS2g2의 단어 예산을 쿠킹 설정에서 대상 프로필 `shaderSettings`로 옮겼다(플랫폼마다 다른 값). 에디터 원천의 렌더 경로 규칙을 적었다.
 - 개정 12(2026-12-23): LS2g3 다층 저장 view의 decal(8.10절)과 결정 LSD23을 더했다.
+- 개정 13(2026-12-23): LS2g4 화면 시험(8.11절)을 더했다.
