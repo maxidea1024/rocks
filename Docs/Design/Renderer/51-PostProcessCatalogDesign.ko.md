@@ -24,7 +24,8 @@
 | PP1d | 스펙(개정 531·533)·코드·리뷰 | `21a0d2756`, 리뷰 반영(개정 533 — 단 수 음수 = 단 상한, 프레임 18b·18c·18d, 문서 고침 — PP1d 리뷰 반영 commit) | 빌드(새 셰이더 `LocalExposureFusionSetup.rsf`·`LocalExposureFusionBlend.rsf`, include `LocalExposureFusionCommon.rsh`, 타입 211)·단위 시험(`Renderer_PostLocalExposureParameters`·`FusionChain`, `RendererSettings_ExposureFusionDefaultsAndRange`), self-test 프레임 18·18a–18d·19 형식 넷 |
 | PP1e | 스펙(개정 532·534–546)·PP1e1·PP1e2 코드·리뷰, PP1e3 스펙·코드·리뷰, PP1e4 스펙·코드·리뷰 | PP1e1 `a880b427b`, FXC filmic 역 clamp `44ed1e705`, 14b 재설계 `624c88f2a`, PP1e1 리뷰 반영 `b3f33e565`(개정 536); PP1e2 `b3c59d50d`, 시험 문자열 `3983ba0b0`, GLSL 예약어 상수 이름 `9e86a3d9c`, self-test CPU 참조 `8f4291db1`, Fusion 허용·18c `99bb12473`(개정 537), 리뷰 반영 `49495e247`(개정 539), HDR 표본 사각형 경계(개정 540 — 이 행을 고친 commit); PP1e3 스펙 `e4759d0b7`(개정 538), PP1e3 구현 `6c52e9f3c`(개정 541), FXC 중간 return `061ba6a40`, PP1e3 리뷰 반영 `4748d6c01`(개정 543); PP1e4 스펙 `c1e44c669`(개정 542), PP1e4 구현·batch539b 고침 `8031f3e1d`(개정 544), PP1e4 리뷰·batch540 반영(개정 546 — 이 행을 고친 commit) | batch535(`a880b427b`, d3d12): canvas 실패 → `b3f33e565`에서 고침. batch536(`9e86a3d9c`): GLES31 cook 고침 확인, 18b·18c 실패 → `99bb12473`. batch537(`99bb12473`, d3d12): 빌드·cook·단위 통과, self-test 실패 하나 — 가시화 방식 4(detail) 36픽셀 3 code. batch538(`49495e247`, d3d12): 리뷰 반영 시험(홀수 Overview·upscale·알파·강제 grid·빈 bin 빨강) 통과, 방식 4만 실패 → 개정 540에서 원인 고침. batch539(`6c52e9f3c`): 빌드 통과, D3D11 cook 실패(FXC X4000 중간 return) → `061ba6a40`. batch539b(`061ba6a40`, d3d12): 빌드·cook·단위 통과, self-test 실패 셋 — 방식 4 detail 36(texel 위치 자르기), HDR Basic 건너뜀 1.7%(histogram 하한), HDR + 지역 노출 export 두 번 → 개정 544. batch540(`8031f3e1d`, d3d12): 빌드·cook·단위 통과, self-test 실패 하나 — HDR Basic 차트 숫자 두 줄 건너뜀 1.7%(0 불일치, 하한 −9로도 0.1 자리 몫 18.00046이 모호 폭 10⁻⁴에 걸림) → 개정 546. 남음: 다음 batch(d3d12 — 개정 546·PP1f1), 형식 넷 self-test(PP1e1–PP1e4 — d3d11·opengl-es·vulkan-software), push |
 | PP1f | 나눔·PP1f1 스펙(개정 545)·PP1f1 코드(개정 547)·PP1f1 리뷰·설정 경로 이동(개정 549)·PP1f2 스펙(개정 548)·PP1f2 코드(개정 550)·PP1f2 리뷰(개정 552)·PP1f3 스펙(개정 551)·PP1f3 코드(개정 553)·PP1f4 스펙(개정 554) | PP1f1 스펙 `7f211e91b`(개정 545), PP1f1 구현 `0d8298074`(개정 547), PP1f2 스펙 `1fbaaa8d0`(개정 548), 개정 549·550 `844beb3da`, PP1f3 스펙 `0732486ca`(개정 551), PP1f2 리뷰 반영·PP1f3 구현 `4bb6d31dc`(개정 552·553), PP1f4 스펙·52장 TLV 신설(개정 554·555 — 이 행을 고친 commit) | batch542(`844beb3da`, d3d12): 빌드·cook·단위 시험·self-test 통과. batch543(`4bb6d31dc`, d3d12): 처리 해상도 프레임 실패 18 → `4bfcda6b5`(리뷰 반영 개정 556)·`8ad5cccbd`(개정 557). batch544(`8ad5cccbd`, d3d12): 빌드·cook·단위 시험·self-test 통과. 남음: 형식 넷(PP1e1–PP1f3), 52장 TLV1(구현 개정 558)–TLV7 코드 끝, PP1f4 코드(개정 602)·PP1f5 코드(개정 603) — 둘 다 아직 빌드 전 → 묶음 빌드·리뷰 |
-| PP2–PP6 | 시작 전 | — | 51.5절부터 차례로 |
+| PP2 | 상세 스펙(개정 605) | — | PP2a1부터 구현 |
+| PP3–PP6 | 시작 전 | — | 51.6절부터 차례로 |
 
 - **빌드·시험 방법.** 다음 빌드는 PP1b3 리뷰 반영·PP1c1을 한 번에 한다. 단위 시험 filter: PostExposure, PostLocalExposure, PostCurve, RenderView, RendererSettings, PostBloom, RendererShaders_, TangentCurve, Curves, PostProcessView. self-test는 d3d12 먼저, 다음 d3d11·opengl-es·vulkan-software(동시에 돌리지 않는다). 엔진 셰이더를 다시 cook한다(새 셰이더 `BasicEyeAdaptation.rsf`, include `EyeAdaptationCommon.rsh`).
 - **아직 확인하지 않은 위험.** `BloomDownsampleConstants` 80 byte·노출 상수 96 byte(`PostHistogramConstants`·`EyeAdaptationConstants`·`BasicEyeAdaptationConstants`)의 root constant 배치(생성 헤더), 노출 CS 읽기 slot 넷(`PostComputeDispatch`), `R16Float` Sampled 업로드(GLES), `BasicEyeAdaptation.rsf`의 groupshared XOR 축소가 GLES·WARP에서 결정적인지, PP1b1에서 threshold bloom 값이 half 반올림만큼 바뀐 기준 영상.
@@ -357,11 +358,107 @@ PP1a–e 뒤에 옮긴다. 아래 목록이 범위이고 나눔·구현 규칙�
   - **PP1f3 리뷰(개정 556 — 리뷰 `4bb6d31dc`).** S2-1 1/4 처리 해상도 창 프레임: 창(버퍼 x 60–140)이 1/4 texel x 15–35라 grid 타일 0에만 들어가 "타일 둘 이상" Check가 틀린다 → `CheckLocalExposureGrid`가 최소 채운 타일 수를 받고 14e–14h는 1/2만 2, 1/4·1/8은 1. S2-2 CVar 전달: `FillPostChainSettings(PostChainInputs&)`(`RendererSettings` — bloom 지역 노출 적용·처리 해상도·축소 품질 둘·fusion 목표·단 수)로 빼고 렌더러가 부른다, `RendererSettings_PostProcessingResolutionDefaultsAndRange`가 2·1·0 → Eighth·High·Bilinear 전달을 본다. S2-3: 지역 노출 가시화 ValidLookup 1/4 처리 해상도 사례(프레임 20–23 표). S3: 주석 셋(`PostChainGpu.h` bloom setup 출력 = 처리 해상도·threshold나 지역 노출 적용, `PostBloom.h` 단 0 = 처리 해상도, `PostLocalExposure.h` grid 입력 = 처리 해상도), 개정 550 기록의 Warning 조건, `AddPostChainPasses` 입구가 범위 밖 처리 해상도·축소 품질(Setup 포함)을 Error + InvalidArgument로 거부. S3-4(self-test 중복 정리)는 하지 않는다(동작 같음, 선택).
   - **batch543 반영(개정 557 — `4bb6d31dc` d3d12: 빌드·cook·단위 시험 통과, self-test 실패 18, 모두 1/4·1/8 처리 해상도 프레임 14e–14h).** (1) histogram bucket 차 3 × 10⁻⁴·장면 사슬 단 1 차 3 ulp(283.5 vs 284.25)·Basic 사슬 단 차: CPU 축소를 CPU 앞 단에서 이어 가면 장치의 float → half 반올림(0 쪽 자름일 수 있다 — 개정 531)이 단마다 한 ulp씩 쌓인다 → 처리 해상도 histogram 참조는 GPU 처리 해상도 readback(그 값 = CPU는 `CheckLowRes`가 본다), `CheckSceneChain`·`CheckLowRes`의 단 k는 GPU 단 k − 1에서 줄인 CPU 값과 비교(단마다 따로). (2) CPU bloom 합 NaN·표시 0: 작은 단(1/8 단 0 폭 50 — 반경 0.075 → 끝 표본 가중 exp(−k ÷ r²) = 0)의 Gaussian 끝 표본 offset이 0 ÷ 0(NaN — UE `Compute1DGaussianFilterKernel`도 같다)이고 GPU는 가중 0이라 기여 0, CPU는 NaN × 0 = NaN → CPU blur가 가중 0 표본을 건너뛴다. (3) 1/4 창 타일 Check는 개정 556이 고쳤다.
 
-### 51.5 PP2 — DOF(범위)
+### 51.5 PP2 — DOF(상세, 개정 605)
 
-- UE `R/PostProcess/DiaphragmDOF.cpp`·`DiaphragmDOFUtils.cpp`·`S/DiaphragmDOF/*.usf`(gather·scatter·recombine·hybrid scatter), 가시화 `R/PostProcess/PostProcessBokehDOF.cpp`(Visualize DOF). `R/PostProcess/PostProcessDOF.cpp`는 UE 모바일 Gaussian DOF라 대상이 아니다(Rocks GLES는 desktop 경로 — 29.8절 upscale과 같은 판단). 단 UE 설정의 모바일 항목(`DepthOfFieldScale`·`NearBlurSize`·`FarBlurSize`·`FocalRegion`·`NearTransitionRegion`·`FarTransitionRegion`·`MobileHQGaussian`)도 `PostSettings`에 두어 PP6 섞기가 잃지 않게 한다.
-- 설정: `depthOfFieldEnabled`·`FocalDistance`·`Fstop`·`MinFstop`·`BladeCount`·`SensorWidth`·`SqueezeFactor`·`DepthBlurAmount`·`DepthBlurRadius`·`Occlusion`·`SkyFocusDistance`·`VignetteSize`·`UseHairDepth`·`PetzvalBokeh`·`PetzvalBokehFalloff`·`PetzvalExclusionBoxExtents`·`PetzvalExclusionBoxRadius`·`AspectRatioScalar`·`MatteBoxFlags`·`BarrelRadius`·`BarrelLength`(UE `DepthOfField*`).
-- 나눔(안): PP2a CoC·setup·축소·타일 CoC, PP2b gather(전경·배경·약한 흐림), PP2c scatter bokeh(조리개 날 모양), PP2d recombine·반투명(AfterDOF 합성과의 순서)·hybrid, PP2e Petzval·matte box·barrel, PP2f Visualize DOF. 카메라 쪽 값(CineCamera filmback·초점 추적)은 컴포넌트 카탈로그와의 계약으로 PP2 상세에서 정한다.
+UE 대응: `R/PostProcess/DiaphragmDOF.cpp`·`DiaphragmDOF.h`·`DiaphragmDOFUtils.cpp`, `S/DiaphragmDOF/*`(아래 `D/`), 자리 `R/PostProcess/PostProcessing.cpp`(DOF → 분리 반투명 합성 → TAA). 가시화는 UE `Visualize DOF`(`S/PostProcessVisualizeDOF` 계열)다. `R/PostProcess/PostProcessDOF.cpp`는 모바일 Gaussian DOF라 그리지 않는다(Rocks GLES는 desktop 경로). 그 설정 일곱(`scale`·`nearBlurSize`·`farBlurSize`·`focalRegion`·`nearTransitionRegion`·`farTransitionRegion`·`mobileHqGaussian`)은 PP6 섞기가 잃지 않게 값만 둔다.
+
+#### 51.5.1 나눔과 완료 조건
+
+| 단계 | 내용 | 완료 조건 |
+| --- | --- | --- |
+| PP2a1 | 설정·CVar·CoC 모델·조리개 모델(CPU), setup·CoC flatten·dilate·축소(quarter downsample·reduce) CS | CPU 모델 단위 시험, CS마다 CPU 참조 self-test |
+| PP2a2 | half-res setup TAA(이력은 view마다) | self-test: 정지 장면 수렴, CoC 이력, cut |
+| PP2b | bokeh LUT, gather(전경·구멍 메움·약한 흐림·배경), postfilter | LUT·gather·postfilter CPU 참조 |
+| PP2c | hybrid scatter(reduce의 목록, pack, indirect 그리기, 가림) | 목록·indirect 인자·한 점 bokeh 넓이와 모양 |
+| PP2d | recombine, 분리 반투명 순서, 렌더러 연결 | 장면 시험(앞·초점·뒤 물체), DOF 끔 = 입력 그대로 |
+| PP2e | Petzval·matte box·barrel, dynamic CoC offset | 모양 CPU 참조 |
+| PP2f | Visualize DOF | 가시화 영상 = CPU 참조 |
+
+#### 51.5.2 설정·CVar·켜는 조건
+
+- `PostSettings::depthOfField`(`PostDepthOfFieldSettings`, `RenderData/PostSettings.h`). 기본값은 UE `Scene.cpp:606–636`이다: `enabled` 참, `focalDistance` 0(cm — 0이면 초점 흐림 끔), `minFstop` 1.2, `bladeCount` 5, `sensorWidth` 24.576(mm), `squeezeFactor` 1, `depthBlurAmount` 1(km), `depthBlurRadius` 0(1920 폭 픽셀), `useHairDepth` 거짓, `petzvalBokeh` 0, `petzvalBokehFalloff` 1, `petzvalExclusionBoxExtents` (0, 0), `petzvalExclusionBoxRadius` 0, `aspectRatioScalar` 1, `barrelRadius` 5(cm), `barrelLength` 0(cm), `matteBoxFlags[3]`(`pitch`·`roll` 도, `length` cm), 모바일 값 일곱(`focalRegion` 0, `nearTransitionRegion` 300, `farTransitionRegion` 500, `scale` 0, `nearBlurSize` 15, `farBlurSize` 15, `mobileHqGaussian` 거짓)과 `occlusion` 0.4·`skyFocusDistance` 0·`vignetteSize` 200. 조리개 값은 노출과 함께 쓰는 `cameraFstop`이다(UE `DepthOfFieldFstop` 하나).
+- view: `ViewDesc::depthOfField`(show flag DepthOfField, 기본 참), `ViewDesc::visualizeDepthOfField`(기본 거짓 — PP2f), `ViewDesc::depthOfFieldSettings`(`ViewDepthOfFieldSettings` — CVar 값, 호스트가 `render::FillViewDepthOfFieldSettings`로 채운다. 렌더러는 view를 만들 때 CVar를 읽지 않는다 — 개정 549와 같다).
+- CVar(`render.depth_of_field.*` ↔ UE, 기본, 범위 — 범위 밖 대입은 거부한다):
+  - `quality` ↔ `r.DepthOfFieldQuality` 2, [0, 4].
+  - `depth_blur.amount`·`.scale`·`.resolution_scale` ↔ `r.DepthOfField.DepthBlur.*` 모두 1. amount는 양수면 곱, 음수면 −값으로 대체, 0은 UE도 0 km 나눗셈이라 거부하지 않고 depth blur를 끈다. 반경 × scale(음수면 −값으로 대체) × (1 + max(폭 ÷ 1920 − 1, 0) × (resolution_scale − 1)).
+  - `gather.resolution_divisor` 2([1, 2]), `.accumulator_quality` 1([0, 2]), `.distinction_limit` 0, `.bokeh` 참, `.postfilter_method` 1([0, 2]), `.ring_count` 5([3, 5]), `.max_mip_count` 4([1, 4]) ↔ `r.DOF.Gather.*`.
+  - `scatter.foreground_compositing` 1([0, 1]), `.background_compositing` 2([0, 2]), `.bokeh` 참, `.min_coc_radius` 3([3, 16384]), `.max_sprite_ratio` 0.1([0, 1]), `.neighbor_compare_max_color` 10 ↔ `r.DOF.Scatter.*`.
+  - `recombine.bokeh` 참, `.quality` 2([0, 2]), `.min_fullres_blur_radius` 0.1 ↔ `r.DOF.Recombine.*`.
+  - `temporal_aa.quality` 1([0, 1]), `.coc_bilateral_filter_strength` 0([0, 1]) ↔ `r.DOF.TemporalAAQuality`·`r.DOF.TAA.CoCBilateralFilterStrength`, `slight_out_of_focus_history_rejection_boost` 0 ↔ `r.DOF.TAA.SOFHistoryRejectionBoost`.
+  - `kernel.max_foreground_radius`·`.max_background_radius` 0.025([0, 1]) ↔ `r.DOF.Kernel.*`.
+- `DepthOfFieldEnabled(view)` = show flag ∧ 품질 > 0 ∧ `enabled` ∧ (`focalDistance` > 0 ∨ `depthBlurRadius` > 0) ∧ 후처리 켬 ∧ Lit 계열 보기 ∧ 원근(직교는 화각이 없어 렌즈 모델이 정의되지 않는다 — UE도 카메라 DOF는 원근만 뜻이 있다). `visualizeDepthOfField`면 DOF pass를 만들지 않는다(UE). UE의 path tracing reference DOF 갈래는 path tracer view(RT 단계)에서 더한다.
+- 카메라 계약: CineCamera·Gameplay 카메라는 값을 `PostProcessSettings`(World) 덮어쓰기로 준다. `PostProcessView`가 `focalDistance`·`sensorWidth`를 `Unsupported` 대신 `depthOfField`로 옮긴다. 나머지 `PostProcessSettings` 필드(반영·섞기)는 PP6이 더한다.
+
+#### 51.5.3 CoC 모델과 조리개 모델(CPU — `Renderer/PostDepthOfField.h`)
+
+- `DepthOfFieldCocModel`(UE `FPhysicalCocModel::Compile`). 1 mm = 0.1 cm다.
+  - squeeze = clamp(설정, 0.1, 10). renderAspect = 폭 ÷ 높이 × `aspectRatioScalar`. sensorHeight = sensorWidth ÷ (renderAspect ÷ squeeze). 초점 거리(렌즈) f = 0.5 × sensorHeight ÷ tan(세로 반각) — tan 역수는 `viewToClip[1][1]`이다.
+  - 무한 배경 CoC 반경(가로 viewport UV): f² ÷ (N × (d − f)) × 0.5 ÷ sensorHeight × max(renderAspect ÷ (sensorWidth ÷ sensorHeight × squeeze), 1) ÷ renderAspect. N ≤ 0이거나 d ≤ 0이면 0이고 전경 한도도 0이다. d ≤ f(렌즈 안쪽 초점)는 UE에서 음수 반경(앞뒤가 뒤집힌 상)이거나 0 나눗셈이다 → d = f만 0으로 막고 d < f는 UE 값 그대로 둔다.
+  - 한도: 전경 −`max_foreground_radius`, 배경 `max_background_radius`. depth blur 반경 = 2 × 설정 ÷ 1920(가로 UV), 지수 = 1 ÷ (amount × 100000).
+  - barrel 반경 = max(설정, f ÷ N ÷ 2 + 0.5).
+- 깊이 → CoC: c = (1 − d ÷ z) × 무한 반경, b = (1 − 2^(−z × 지수)) × blur 반경, 결과 = clamp(max(|c|, b) × sign(c), 최소, 최대) × basis(픽셀 폭). 셰이더는 1 ÷ z를 받아 하늘(z = ∞, 1 ÷ z = 0)에서 c = 무한 반경·b = blur 반경이 된다(UE는 z가 매우 큰 유한값이라 같은 극한이다). sign(0) = 0은 셰이더만의 규칙이고(초점 면 정확히 위는 depth blur도 0), CPU 판은 UE `DepthToResCocRadius`처럼 c < 0만 음수다.
+- view 최댓값: 배경 = min(max(무한 반경, blur 반경), 최대) × 폭, 전경 = CoC(가까운 평면 깊이) × 폭.
+- `DepthOfFieldBokehModel`(UE `FBokehModel::Compile`): 날 수 [4, 16]. N ≤ minFstop이면 원(비율 1, 날 0), minFstop = 0이면 곧은 날, 아니면 둥근 날이다. 어느 모양이든 넓이는 π로 같다. 회전 = atan2(0.5(R − 1), √(R² − (0.5(R − 1))²)), R = N ÷ minFstop. 날이 짝수면 대칭 bokeh다.
+
+#### 51.5.4 흐름과 크기
+
+- 입력은 1표본 HDR 장면 색(노출 전 배율이 곱해진 값)과 장면 깊이다. 자리는 굴절·이종 볼륨 합성 뒤, `composeSeparated(afterDofColor, …)` 앞이다. 출력은 새 장면 색이다.
+- **MSAA view.** UE는 DOF 앞에서 색을 resolve한다. Rocks는 분리 반투명을 표본별로 합성한 뒤 resolve하므로, DOF가 켜진 MSAA view만 순서를 바꾼다: 장면 색·깊이(표본 0 — `AddMsaaResolvePasses`의 깊이)를 먼저 resolve → DOF → 분리 반투명 색·투과를 resolve해 1표본으로 합성. DOF가 꺼진 view의 경로는 그대로다.
+- 크기(가정: divisor D = 1·2, 전체 = render 사각형 크기):
+  - gather 크기 G = ceil(전체 ÷ D). preprocess 크기 P = temporal AA view면 ceil(TAA 출력 크기 ÷ D), 아니면 G다.
+  - CoC는 버퍼에 P 폭 기준(encoded basis)으로 적고, gather 폭 기준은 × G.x ÷ P.x다.
+  - half 이하 텍스처는 사각형 원점이 (0, 0)이고 텍스처 크기가 사각형 크기다(reduce만 아래 배수로 올림). UE는 `ViewRect / 2` 자리에 두고 UV를 (Max − 0.5) ÷ extent로 자른다. 원점이 0이라 자름은 정수 `min(p, 크기 − 1)`이고, UE가 홀수 원점에서 겪는 반 픽셀 밀림이 없다(이름 있는 차이 — 결과가 더 정확한 쪽).
+- 켜는 판정: maxRadius = max(배경, |전경|)(G 폭 기준). 최소 요구 = recombine 품질 > 0이면 `min_fullres_blur_radius` × 0.5, 아니면 1. maxRadius가 그보다 작으면 아무 pass도 만들지 않고 입력을 그대로 넘긴다. 배경·전경 gather는 각각 > 1일 때, hybrid scatter는 합성 방식 ≠ 0 ∧ 반경 > `min_coc_radius` ∧ `max_sprite_ratio` > 0일 때 만든다.
+- pass 순서: setup → (temporal AA) setup TAA → flatten → dilate → (hybrid) quarter downsample → reduce → gather(전경, 구멍 메움, 약한 흐림, 배경) → postfilter(전경, 배경) → scatter(전경, 배경) → recombine.
+- 형식: 색 RGBA16F, 알파 view(`propagateAlpha`)의 별도 CoC·알파는 R32F(UE R16F — GLES 3.1에 r16f 쓰기 image가 없다), 타일은 전경·배경 모두 RGBA16F(UE RG16F·MinMax의 R16F — 같은 이유). UE R11G11B10 + 별도 CoC 경로(`r.DOF.PreferLowerBitDepth`)는 결과가 나빠지는 성능 전용 갈래라 두지 않고 최적화 단계에서 다시 본다(이름 있는 차이).
+- 알파 view에서 장면 색 알파는 투과(배경 보임)이고, reduce mip 0에서 1 − a(불투명도)로 바꿔 recombine이 되돌린다(UE와 같다).
+- wave 연산 갈래는 쓰지 않고 LDS·일반 갈래만 옮긴다(결과가 같다).
+
+#### 51.5.5 PP2a1 — setup·flatten·dilate·축소
+
+- **setup**(UE `DOFSetup.usf`, `DepthOfFieldSetup.rsf`): 8 × 8, 출력 조합 `FullAndHalf`·`Full`·`Half` × 알파. 전체 출력은 장면 색 좌표에 (rgb, CoC)(알파 view는 CoC만)다. half 출력은 전체 픽셀 (2x, 2y)·(+1, 0)·(0, +1)·(+1, +1)(사각형 안으로 자름) 넷을 모은다. UE의 software quad는 같은 넷을 LDS로 나눠 읽는 최적화라, half 출력 pass가 넷을 직접 읽는다: `FullAndHalf`는 thread마다 half 픽셀 하나를 맡아 전체 넷도 쓴다(dispatch = half 크기).
+  - half CoC = 넷의 최솟값(UE operator 4). 가중 = saturate(1 − (half CoC − 표본 CoC) × 64), 색 = 가중 평균이다. half CoC가 최솟값이라 차가 0 이하이고 가중은 모두 1 이상 → 1이다. 즉 setup의 색은 단순 평균이고, 셰이더는 식을 그대로 두지 않고 공용 downsample 함수를 쓴다.
+- **flatten**(`DOFCocTileFlatten.usf`): 8 × 8 gather 픽셀 = 타일 하나. 표본: 전경 min = max = min(coc, 0), 배경 min = max = max(coc, 0), 배경 교차 최소 = coc > 0이면 coc, 아니면 16384. 타일 = min·max·min·max·min, 배경 보수 거리 = 배경 min이다. P ≠ G면 픽셀 하나가 preprocess 넷(정수 `floor(t × P ÷ G)`와 +1, 사각형 안으로 자름)을 모은다(UE Gather4). 사각형 밖 thread는 가장자리 픽셀을 다시 읽는다(UE UV clamp).
+  - 채널: 전경 (min, max, 0, 0), 배경 (max, min, 교차 최소, 보수 거리).
+- **dilate**(`DOFCocTileDilate.usf`): 오차 배율 e = 1 + 1 ÷ (ring + 0.5), 최대 팽창 M = ceil(maxRadius × e ÷ 8) 타일. 계획(`PlanDepthOfFieldDilate`): 반경₀ = min(M, 3), 배수₀ = 1. i = 1, 2에서 M > 지금까지면 상한 = 지금까지 + 1, 반경ᵢ = min(M ÷ 상한, 3), 이상 배수 = ceil((M − 지금까지) ÷ 반경₁), 배수ᵢ = min(이상, 상한), 지금까지 += 반경ᵢ × 배수ᵢ. 하나면 StandAlone 한 번, 여럿이면 MinMax를 차례로(전경 min·배경 max), 이어 flatten에서 다시 MinAbs를 차례로(MinMax 결과로 나머지 넷) 돈다. 반경 1–3 × 방식 셋이 퍼뮤테이션이다(StandAlone은 배수 1).
+  - M = 0은 maxRadius > 0이면 생기지 않는다. 반경₁의 분모가 되는 상한은 1 이상이라 반경ᵢ ≥ 1이다(M > 지금까지 = 상한 − 1).
+  - bucket k(고리 k + 1, 타일 8(k + 1)개)의 초깃값·거리·비교는 UE 식 그대로다. 표본 거리 식에서 배수가 offset에 이미 들어 있는데 한 번 더 곱하는 것도 UE와 같게 둔다(더 큰 거리 = 보수 거리가 커진다. 결과 대조를 위해 고치지 않는다).
+  - 한 dispatch 표본은 최대 49 × 텍스처 둘이다. UE와 같다.
+- **quarter downsample**(`DOFDownsample.usf`, hybrid가 있을 때): ceil(P ÷ 2), 넷을 operator 2(o = c₀, |o| > cᵢ면 o = cᵢ)와 bilateral 가중으로 줄이고 CoC × G.x ÷ P.x다.
+- **reduce**(`DOFReduce.usf`): mip 수 = clamp(ceil(log2(maxRadius × 0.5 ÷ ring)) + (누적 품질 0이면 1), 1, `max_mip_count`). mip 0 크기는 max(2^(mip − 1), 8)의 배수로 올리고 사각형 밖은 가장자리 색이다. mip 0은 입력 복사(+ PP2c의 scatter 처리), mip m은 앞 mip 넷을 operator 2와 가중 saturate(1 − (o − c) × 64 × 0.5 ÷ 2^(m − 1))로 줄인다. 알파 없는 view는 한 pass가 mip 넷까지(쓰기 image 넷 — GLES 한도), 알파 view는 두 mip씩 이어 간다(UE와 같다). 이어 가는 pass의 bilateral 배율은 UE처럼 pass 안 단 번호로 다시 시작한다.
+- 같은 넷 읽기 순서 (0, 0)·(1, 0)·(0, 1)·(1, 1)을 모든 축소가 쓴다(operator 2는 순서에 따라 다르다).
+- 파일: `R/PostDepthOfField.h/.cpp`, `R/PostDepthOfFieldGpu.h/.cpp`, `PostProcess/DepthOfField/DepthOfFieldCommon.rsh`(상수·CoC 식·downsample 함수)·`DepthOfFieldSetup.rsf`·`DepthOfFieldCocFlatten.rsf`·`DepthOfFieldCocDilate.rsf`·`DepthOfFieldDownsample.rsf`·`DepthOfFieldReduce.rsf`.
+
+#### 51.5.6 PP2a2 — setup TAA
+
+- UE `ETAAPassConfig::DiaphragmDOF`(화면 비율 그대로)·`DiaphragmDOFUpsampling`(MainUpsampling view)다. 입력 half setup(rgb, CoC; 알파 view는 색 + CoC 텍스처), 출력 P 크기, 이력 `DepthOfFieldSetup`은 view마다 둔다(`previousTemporal`과 같은 수명·cut 규칙 — 크기·알파 여부·divisor가 다르면 버린다).
+- `PostTemporalAA.rsf`에 갈래를 더한다: cross 거리 4, 동적 velocity, YCoCg, bicubic 이력, 입력 filter, min·max와 plus 자르기(CoC 포함), 이웃 가중에 bilateral `saturate(1 − (중심 CoC − 표본 CoC) × (|중심| > 1이면 1 ÷ |중심|, 아니면 1))`(강도 `coc_bilateral_filter_strength`가 있으면 UE 식), 출력 CoC = 중심 CoC(TAAU는 가까운 입력 픽셀), tone 가중·anti-ghost 없음, 이번 프레임 가중은 장면 TAA와 같은 설정값이다. 품질 0은 UE Medium이다.
+
+#### 51.5.7 PP2b — bokeh LUT·gather·postfilter
+
+- **LUT**(`DOFBokehLUT.usf`): 32 × 32, 둥근·곧은 날 × 형식 셋(scatter 모서리 배율 R, recombine 전체 픽셀 → CoC 거리 R, gather 표본 위치 RG). R32F·RGBA16F로 두고 원 모양이면 만들지 않는다. view마다 조리개 모델이 같으면 이어 쓴다.
+- **공유 샘플러.** gather의 빠른 갈래와 recombine은 하드웨어 bilinear가 필요하다(표본 수 때문에 Load 넷으로 흉내 내지 않는다). `AddComputeParametersPass`가 entry의 `SharedClampSampler`·`SharedWrapSampler` slot을 찾아 linear clamp·wrap desc를 묶는다. R32F(알파 view CoC)는 GLES 3.1에서 filter할 수 없어 그 텍스처만 Load 넷 bilinear다. point 표본은 모두 Load다.
+- **gather**(`DOFGatherPass.usf`·`DOFGatherKernel.ush`·`DOFGatherAccumulator.ush`·`DOFGatherTileSuggest.ush`): 8 × 8, G 크기. 타일 제안(이른 반환·빠른 누적), 누적기 셋(전경 Jimenez 2014, 배경 ring binning, 구멍 메움·약한 흐림 Simple), 커널 밀도(배경은 중심 원반 고밀도, cinematic은 재귀 원반, 낮은 품질은 hexaweb), 난수 interleaved gradient noise(이력이 없는 고정 seed — UE와 같다), mip = floor(0.5 + log2(반경 ÷ (ring + 0.5)))다.
+  - 퍼뮤테이션(UE `ShouldCompile`): bokeh는 Generic만(대칭도 remap), 전경은 낮음·높음 품질, 구멍 메움은 높음 ∧ bokeh 없음, 약한 흐림은 높음 ∧ 최소 ring, 배경은 낮음·scatter 가림·cinematic이다.
+- **postfilter**(`DOFPostfiltering.usf`): 3 × 3 중앙값(Smith 1996 min·max 망)·최댓값, 타일 제안으로 빈 타일은 0이다.
+
+#### 51.5.8 PP2c — hybrid scatter
+
+- reduce mip 0에서 정한다: 휘도 계수 saturate(노출 × luma4 ÷ 0.4 − 1), × saturate(|coc| − `min_coc_radius`), × saturate(가장자리 거리 − |coc|), > 0.5면 이웃 비교(quarter 색, 문턱 0.7, 색 상한 `neighbor_compare_max_color` ÷ 노출), 세기 2로 날카롭게, > 0.01이면 scatter다. scatter한 몫 × (1 − 계수)만 gather에 남는다. 세기 = min(1, squeeze ÷ (π × coc²))이다.
+- 2 × 2 픽셀 = 묶음 하나, 한도 max(ratio × 0.25 × 폭 × 높이 − 21, 21). 목록은 구조화 float4(묶음마다 1 + 4 × (1 + vignette 2)), indirect 인자는 `DrawIndexedIndirect` 둘(전경·배경)이다. pack CS(2 group)가 묶음 16개를 instance 하나로 묶고 남은 자리를 0으로 지운다.
+- 쓰기 buffer는 셋(indirect·목록 둘)이고 GLES compute 한도(SSBO 4) 안이다. 그리기는 index buffer(묶음 16개 × 6)와 PS 하나이고 색 대상에 더하기(One, One)다. VS가 구조화 buffer를 읽지 못하는 장치(GLES 3.1 VS SSBO 0 허용)는 hybrid scatter를 끄고 capability 로그를 한 번 남긴다(UE `SupportsHybridScatter`와 같은 자리).
+- 배경 가림(방식 2)은 gather가 쓴 CoC 평균·분산으로 Chebyshev 가시성을 곱한다.
+
+#### 51.5.9 PP2d — recombine·렌더러 연결
+
+- `DOFRecombine.usf`: 8 × 8, render 사각형. 품질 0(모으기 없음, 불투명도 보정)·1(12쌍)·2(16쌍), 층 전경·배경·둘 다, bokeh LUT. 전체 해상도 CoC는 setup 색의 알파(알파 view는 깊이에서 다시 계산)다. 약한 흐림 결과를 DOF 텍스처의 약한 흐림 층 min·max로 자른다. DOF 텍스처 UV에서 jitter를 뺀다(TAA를 거친 입력은 jitter가 없다).
+- 층 묶음 최대는 색 입력 넷 + 알파 넷 + 장면 색·깊이·LUT = 11 SRV라 D3D11 16 안이다. 분리 반투명은 recombine이 합성하지 않고 뒤따르는 `composeSeparated`가 한다(UE는 한 CS에서 하지만 식이 같다. 분리 반투명 해상도 축소는 Rocks에 없다).
+- `Material.DepthOfFieldFunction` 노드용 View 상수(초점 거리·circle DOF half CoC — UE `CircleDofHalfCoc`)를 채운다. `render.translucency.auto_before_dof`(UE `r.Translucency.AutoBeforeDOF`)는 분리 반투명 분류에서 초점 앞 반투명을 DOF 앞으로 옮긴다.
+
+#### 51.5.10 PP2e·PP2f
+
+- Petzval(gather 커널 변환·scatter 사각형 변환), barrel·matte box(묶음마다 투영해 목록에 넣고 PS가 판정), dynamic CoC offset LUT(초점 면 뒤 물체의 CoC 줄이기 — UE `View.DynamicCocOffsetLUT`)는 식을 구현 앞에서 이 절에 적는다.
+- Visualize DOF: 가까운 쪽 (0, 0.8, 0), 먼 쪽 (0, 0, 0.8)을 휘도 × 0.1과 섞고 설정 글자를 겹친다.
 
 ### 51.6 PP3 — motion blur(범위)
 
@@ -398,6 +495,7 @@ PP1a–e 뒤에 옮긴다. 아래 목록이 범위이고 나눔·구현 규칙�
 | 554 | 2026-12-21 | PP1f4 구현 규칙(51.4.6절): illuminance 노출 CVar 여덟, setup·계산 pass 자리와 식(Rocks GBuffer·EnvBRDF), histogram·HDR 가시화 입력, debug 출력, Forward+·Substrate·Lumen 의존, 반투명 조명 볼륨 기반(52장 TLV1–TLV7)을 먼저 만드는 순서. |
 | 553 | 2026-12-21 | PP1f3 구현 기록(51.4.6절): 처리 해상도 enum·`PostDownscaledSize`·지수 사슬·bloom 계획, CVar 셋, quarter·eighth 장면 색, 소비자 배선, blurred 단, 단위 시험 둘, self-test `Processing`·프레임 14e–14h. |
 | 552 | 2026-12-21 | PP1f2 리뷰 반영(51.4.6절): 수동 노출 middle grey가 커브도 나눔, 뒤집힌 LUT 범위는 UE처럼 음의 배율(Warning은 같을 때만, LUT를 쓰는 view만), 색 창 grid·blurred 프레임 14d·HDR NTSC 색 장면 사례, 14c 이름 겹침, 주석. |
+| 605 | 2026-12-22 | PP2 DOF 상세(51.5절): 나눔 일곱, 설정·CVar, CoC·조리개 모델, 흐름·크기·형식, PP2a1 setup·flatten·dilate·축소, PP2a2–PP2f 요점. |
 | 604 | 2026-12-22 | PP1f4 리뷰 반영(51.4.6절): 셰이더 타입 이름 인자·self-test의 복사 불가 Result(컴파일 오류 둘), 장면 texel 대응을 정수 식으로(CPU·셰이더), PostProcessing을 끈 view는 노출 override를 비움, self-test PreintegratedGF 표 전체·두 cascade 전이 띠, 장면 IL 앞면 광원·emissive 휘도 대조, 타입 조합 수 시험, 뒷면 조명·예전 cook 문구. |
 | 603 | 2026-12-22 | PP1f5 구현(51.4.6절): 레벨 viewport 노출 덮어쓰기 — Camera 메뉴 Exposure 묶음(Game Settings·EV100), viewport 사용자 설정 저장 |
 | 602 | 2026-12-22 | PP1f4 구현 기록(51.4.6절): illuminance 노출 텍스처 둘·R32F, pass 자리, 대체 경로, 시험 |
