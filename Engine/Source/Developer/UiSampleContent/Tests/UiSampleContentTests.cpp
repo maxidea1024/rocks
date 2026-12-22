@@ -32,7 +32,7 @@
 
 // ui-sample-content 명령 시험이다(UiToolkit 51.5절 "Sandbox HUD" —
 // Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md, 51.07-Ug3Design.ko.md "UG3c 구현
-// 세부" 8항 UG3c4b): 새 프로젝트에 견본 에셋(아이콘 그림 다섯·액션 셋·HUD context·아이콘 자료 둘·
+// 세부" 8항 UG3c4b): 새 프로젝트에 견본 에셋(아이콘 그림 열·액션 셋·HUD context·아이콘 자료 둘·
 // HUD)을 쓰고 에셋마다 `<경로> <AssetId>` 줄을 낸다. 다시 열면 HUD 트리(Widget 종류·이름· slot
 // 배치·틀 색·진행 값·채움 색·화면 스택·동작 표시줄)가 메모리에서 BuildSandboxHud로 지은 것과 같고,
 // 입력·아이콘 자료가 서로 잇는다. 같은 경로에 다시 부르면 DuplicatePath 1이고 파일 byte가 그대로다.
@@ -58,8 +58,8 @@ constexpr usize HudBarCount = sizeof(HudBarNames) / sizeof(HudBarNames[0]);
 // HUD Widget 수다(canvas 하나, 화면 스택, 틀 둘, 막대 둘, 조준선 둘, 동작 표시줄).
 constexpr usize HudWidgetCount = 9;
 // 아이콘 자료의 항목 수다(키보드 그림 둘, 패드 그림 셋).
-constexpr usize SampleKeyboardIcons = 2;
-constexpr usize SampleGamepadIcons = 3;
+constexpr usize SampleKeyboardIcons = 5;
+constexpr usize SampleGamepadIcons = 5;
 // BuildSandboxHud의 진행 값이다(SandboxHud.cpp 상수 — setter가 값을 버리는 회귀를 잡는다).
 constexpr float HudHealthValue = 0.72f;
 constexpr float HudEnergyValue = 0.45f;
@@ -119,7 +119,7 @@ struct SampleRun {
     Captured captured;
 };
 
-// 성공 출력이다(쓰는 순서 — 그림 다섯, 액션 셋, context, 키보드·패드 자료, HUD).
+// 성공 출력이다(쓰는 순서 — 그림 열, 액션 셋, context, 키보드·패드 자료, HUD).
 bool ExpectedSampleLines(FixedStringBuilder& out) noexcept {
     for (const SandboxIconImage& image : SandboxIconImages()) {
         if (!out.TryAppendFormat("{} {}\n", image.path, image.id)) {
@@ -588,7 +588,7 @@ TEST(UiSampleContent_WritesSandboxHud) {
     char project[512] = {};
     FixedStringBuilder projectOption{Span<char>(project)};
     REQUIRE(projectOption.TryAppendFormat("--project={}", scene.root.Root()));
-    char expected[1024] = {};
+    char expected[2048] = {};
     FixedStringBuilder line{Span<char>(expected)};
     REQUIRE(ExpectedSampleLines(line));
 
@@ -839,7 +839,7 @@ TEST(UiSampleContent_ReplaceOnEmptyProjectWrites) {
 
     const StringView replace[] = {projectOption.View(), "--replace"};
     CHECK(run.Call(replace) == 0);
-    char expected[1024] = {};
+    char expected[2048] = {};
     FixedStringBuilder line{Span<char>(expected)};
     REQUIRE(ExpectedSampleLines(line));
     CHECK(StringView(run.captured.out.View()) == line.View());

@@ -7,9 +7,11 @@
 #include "MaterialShowcaseLayout.h"
 #include "MaterialShowcaseTour.h"
 #include "MaterialShowcaseTrack.h"
+#include "SandboxFonts.h"
 #include "SandboxGame.h"
 #include "SandboxShaders.h"
 #include "SandboxGameHud.h"
+#include "SandboxInventory.h"
 #include "SandboxMenuScreens.h"
 #include "ScreenHost.h"
 
@@ -685,10 +687,10 @@ private:
 
         if (hudReadyFrame_ == 0 && hud_ != nullptr) {
             auto state = hud_->ActionBarState();
-            const bool shown = state && state.Value().entries == SandboxGameHudActionCount &&
+            const bool shown = state && state.Value().entries == state.Value().expected &&
                                state.Value().iconsShown == state.Value().entries &&
                                brushes_ != nullptr && !brushesLoading_ && brushes_->Revision() != 0;
-            const bool hidden = state && state.Value().entries == SandboxGameHudActionCount &&
+            const bool hidden = state && state.Value().entries == state.Value().expected &&
                                 state.Value().iconsShown == 0 && state.Value().pendingIconSets == 0;
             if (state && (state.Value().showKeys ? shown : hidden)) {
                 hudReadyFrame_ = pumped_;
@@ -1536,7 +1538,22 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // 게임 HUD(Docs/Design/UiToolkit 51.5절 "Sandbox HUD"): 창 렌더 실행은 쿠킹에 있으면 띄우고
     // capture 실행은 --hud일 때만 띄운다(기존 기준 영상이 그대로다). --hud면 못 띄울 때 실패다.
     // 엔진 Shutdown 전에 Hide하고 지운다(붙은 Widget의 Registry가 살아 있을 때).
+    // 글꼴은 HUD 뒤에 부수고 렌더 lane을 멈추기(엔진 Shutdown) 전에 부순다.
+    UniquePtr<SandboxFonts> fonts;
     UniquePtr<SandboxGameHud> hud;
+    // HUD와 글꼴을 놓는다(HUD의 Element가 셰이퍼를 쓰므로 HUD가 먼저다).
+    const auto releaseHud = [&]() noexcept {
+        if (hud) {
+            hud->Hide();
+            hud.Reset();
+        }
+
+        if (screenHost) {
+            screenHost->AttachFonts(nullptr);
+        }
+
+        fonts.Reset();
+    };
     if (options.hud && !screenHost) {
         Log::Error(LogSandboxHost, "--hud needs the window render path");
         (void)engine.Shutdown();
@@ -1544,9 +1561,29 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     if (screenHost && (!capturing || options.hud)) {
+        auto madeFonts = UniquePtr<SandboxFonts>::TryMake(allocator, allocator);
+        auto loadedFonts = madeFonts ? madeFonts.Value()->Load(screenHost->UiRenderer())
+                                     : Result<bool>::Failure(madeFonts.Error());
+        if (!loadedFonts) {
+            // 원인은 Load가 남긴다. 글꼴은 엔진 Shutdown 전에 놓는다.
+            if (madeFonts) {
+                madeFonts.Value().Reset();
+            }
+
+            (void)engine.Shutdown();
+            return 1;
+        }
+
+        fonts = Move(madeFonts.Value());
+        if (loadedFonts.Value()) {
+            screenHost->AttachFonts(fonts.Get());
+        }
+
         auto made = UniquePtr<SandboxGameHud>::TryMake(allocator, allocator, *window);
         if (made) {
             made.Value()->SetAssetResolver(uiBrushes.Get());
+            made.Value()->SetTextShaper(fonts->Shaper());
+            made.Value()->RequireInventory(options.inventory);
         }
 
         auto shown = made ? made.Value()->Show(engine, client, *screenHost, options.hud)
@@ -1556,6 +1593,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                 made.Value().Reset();
             }
 
+            releaseHud();
             (void)engine.Shutdown();
             return 1;
         }
@@ -1565,12 +1603,19 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         }
     }
 
+    // `--inventory`: 첫 프레임 전에 연다(원인은 OpenInventory가 남긴다).
+    if (options.inventory && (!hud || !hud->OpenInventory())) {
+        releaseHud();
+        (void)engine.Shutdown();
+        return 1;
+    }
+
     if (options.hudUiOnlyUntilFrame != 0) {
         auto uiOnly = hud ? hud->SetUiOnlyInput(true) : Result<void>::Failure(ErrorCode::NotFound);
         if (!uiOnly) {
             Log::Error(LogSandboxHost, "--hud-ui-only-until-frame could not set UiOnly: {Error}",
                        ErrorCodeName(uiOnly.Error()));
-            hud.Reset();
+            releaseHud();
             (void)engine.Shutdown();
             return 1;
         }
@@ -1587,10 +1632,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
     if (hud) {
         bridge.AttachGameHud(nullptr);
-        hud->Hide();
-        hud.Reset();
     }
 
+    releaseHud();
     if (!engine.Shutdown()) {
         exitCode = 1;
     }
@@ -3264,10 +3308,12 @@ constexpr uint32 SandboxHudFrames = 240;
 constexpr const char SandboxHudCaptureAfter[] = "2";
 constexpr int32 SandboxHudRegionRadius = 2;
 // 동작 표시줄 준비 Info 줄과 그 뒤 기대 문구다(아이콘이 보이는 실행·`ui.input.show_keys` 거짓
-// 실행).
+// 실행). 글꼴이 있는 빌드는 inventory 항목이 하나 더 있다(53.7.5절 UH3e4).
 constexpr StringView SandboxHudReadyLine = "[Info][Sandbox] The HUD action bar is ready at frame";
-constexpr StringView SandboxHudReadyShown = "2 entries, 2 icons shown";
-constexpr StringView SandboxHudReadyHidden = "2 entries, 0 icons shown";
+constexpr StringView SandboxHudReadyShown =
+    SandboxFonts::IsSupported() ? "3 entries, 3 icons shown" : "2 entries, 2 icons shown";
+constexpr StringView SandboxHudReadyHidden =
+    SandboxFonts::IsSupported() ? "3 entries, 0 icons shown" : "2 entries, 0 icons shown";
 // 막대 표본의 UI x(채운 길이 안)와 아래에서 잰 UI y(틀 가운데)다.
 constexpr double SandboxHudHealthX = 36.0 + 312.0 * 0.3;
 constexpr double SandboxHudHealthFromBottom = 32.0 + 40.0 + 14.0;
@@ -3364,7 +3410,7 @@ bool SandboxHudReadyLogged(StringView log, StringView expected) noexcept {
 
 // CVar `ui.input.show_keys` 거짓이면 동작 표시줄 아이콘이 접히는지 본다(51.7절 UG3c4c — UG3c2·
 // UG3c3 시험이 빌림 때문에 미룬 것): 같은 HUD 자식 실행에 `--set=ui.input.show_keys=false`를 더해
-// 준비 줄이 "2 entries, 0 icons shown"이고 Error 줄이 없는지다. 통과면 참이고, 실패면 자식 출력을
+// 준비 줄이 SandboxHudReadyHidden이고 Error 줄이 없는지다. 통과면 참이고, 실패면 자식 출력을
 // 찍는다.
 bool CheckSandboxHudHiddenKeys(StringView root) noexcept {
     SystemAllocator allocator;
@@ -3410,8 +3456,8 @@ bool CheckSandboxHudHiddenKeys(StringView root) noexcept {
 // 게임 HUD 검사다(51.5절): TestContent 쿠킹으로 D3D12 창 엔진을 `--hud --capture`로 자식 실행해
 // HUD를 띄웠다는 Info 줄이 있고 Error 줄이 없는지, 캡처의 체력 막대가 빨강·기운 막대가 파랑이고
 // 가운데 조준선이 밝은지 본다. 동작 표시줄(51.7절 UG3c4c)은 준비
-// gate(`--capture-after-hud-ready`)로 찍고 준비 줄이 "2 entries, 2 icons shown"인지,
-// `ui.input.show_keys` 거짓 자식 실행은 "2 entries, 0 icons shown"인지 본다. 쿠킹이 없으면 NOT
+// gate(`--capture-after-hud-ready`)로 찍고 준비 줄이 SandboxHudReadyShown인지,
+// `ui.input.show_keys` 거짓 자식 실행은 SandboxHudReadyHidden인지 본다. 쿠킹이 없으면 NOT
 // RUN(2), 쿠킹에 HUD가 없으면(낡은 쿠킹) 자식이 실패해 FAIL이다. 실패 수(0·1)를 돌려준다.
 uint32 CheckSandboxHud() noexcept {
     SystemAllocator allocator;
@@ -3473,9 +3519,10 @@ uint32 CheckSandboxHud() noexcept {
     }
 
     const bool hiddenKeys = CheckSandboxHudHiddenKeys(root.View());
-    printf("  [%s] engine host: sandbox HUD action bar shows 2 entries with their key icons and "
-           "collapses the icons when ui.input.show_keys is false (D3D12)\n",
-           hiddenKeys ? "PASS" : "FAIL");
+    printf("  [%s] engine host: sandbox HUD action bar shows its entries with their key icons "
+           "(%.*s) and collapses the icons when ui.input.show_keys is false (D3D12)\n",
+           hiddenKeys ? "PASS" : "FAIL", static_cast<int>(SandboxHudReadyShown.ByteCount()),
+           SandboxHudReadyShown.Data());
     if (!hiddenKeys) {
         return 1;
     }
@@ -3620,7 +3667,7 @@ constexpr StringView PauseMenuFlowLines[] = {
     "[Info][Sandbox.Menu] The pause menu is closed"};
 constexpr StringView PauseMenuResumeLine = "[Info][Sandbox.Menu] Resume is clicked";
 // 자식 인자 수의 상한이다(고정 인자 + 주입 둘씩).
-constexpr usize PauseMenuMaxArguments = 32;
+constexpr usize PauseMenuMaxArguments = 48;
 
 // lines가 text에 이 순서로 나오는지다(앞 줄 다음부터 찾는다).
 bool SandboxLinesInOrder(StringView text, Span<const StringView> lines) noexcept {
@@ -3638,8 +3685,8 @@ bool SandboxLinesInOrder(StringView text, Span<const StringView> lines) noexcept
     return true;
 }
 
-// 메뉴 자식 실행 하나다: HUD 창 엔진에 injections를 준비 프레임 기준으로 넣고 준비 뒤 captureAfter
-// 프레임에 capture를 찍는다.
+// HUD 위 화면 자식 실행 하나다(일시 정지 메뉴·inventory): HUD 창 엔진에 injections를 준비 프레임
+// 기준으로 넣고 준비 뒤 captureAfter 프레임에 capture를 찍는다.
 ChildRun RunPauseMenuChild(StringView root, StringView capture, Span<const char* const> injections,
                            StringView captureAfter, char* errorText, usize errorBytes) noexcept {
     SystemAllocator allocator;
@@ -3743,6 +3790,134 @@ uint32 CheckSandboxPauseMenu() noexcept {
            shotPassed ? "PASS" : "FAIL", shotCapture.CStr());
     if (!shotPassed) {
         printf("    exit %u, captured %d, menu log %d, no error lines %d, stderr:\n%.*s\n",
+               shot.code, captured ? 1 : 0, open ? 1 : 0, shotClean ? 1 : 0,
+               static_cast<int>(shot.stderrText.ByteCount()), shot.stderrText.Data());
+        return 1;
+    }
+
+    return 0;
+}
+
+// inventory 검사(Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md 53.7.5절 UH3e4)의
+// 주입이다(준비 프레임 R 기준). 흐름 실행: Back(열기) → DPadDown 다섯(번호 5) → South(사용) →
+// LeftShoulder(타일 보기) → East(닫기). 캡처 실행: 열고 두 칸 내린 채 찍는다.
+constexpr const char* const InventoryFlowInjections[] = {
+    "2:Back",      "8:DPadDown", "12:DPadDown",     "16:DPadDown", "20:DPadDown",
+    "24:DPadDown", "28:South",   "32:LeftShoulder", "40:East"};
+constexpr const char InventoryFlowCaptureAfter[] = "46";
+constexpr const char* const InventoryShotInjections[] = {"2:Back", "8:DPadDown", "12:DPadDown"};
+constexpr const char InventoryShotCaptureAfter[] = "18";
+// 흐름 실행의 기대 로그 줄이다(순서대로 — 앞뒤 두 "uses" 줄의 엔트리 수는 따로 본다).
+constexpr StringView InventoryRowsLine = "[Info][InventorySample] Rows uses ";
+constexpr StringView InventoryTilesLine = "[Info][InventorySample] Tiles uses ";
+constexpr StringView InventoryFlowLines[] = {"[Info][InventorySample] Inventory opened (view Rows)",
+                                             "[Info][InventorySample] Used item 5: quantity 6 -> 5",
+                                             InventoryRowsLine,
+                                             "[Info][InventorySample] Inventory view Tiles",
+                                             InventoryTilesLine,
+                                             "[Info][InventorySample] Inventory closed"};
+// 화면 하나에 필요한 엔트리 Widget 수의 상한이다(가상화 — 항목은 1만이다).
+constexpr uint64 InventoryMaxEntries = 200;
+
+// line 뒤의 `{엔트리 수} entries for {항목 수} items`를 읽어 엔트리가 1 이상 InventoryMaxEntries
+// 이하이고 항목이 SandboxInventoryItemCount인지 본다. entries에 읽은 엔트리 수를 준다.
+bool InventoryEntriesAreVirtual(StringView log, StringView line, uint64& entries) noexcept {
+    const usize at = log.Find(line, StringComparison::CaseSensitive);
+    if (at == StringView::NotFound) {
+        return false;
+    }
+
+    const StringView rest =
+        log.SliceBytes(at + line.ByteCount(), log.ByteCount() - at - line.ByteCount());
+    usize digits = 0;
+    entries = 0;
+    while (digits < rest.ByteCount() && digits < 9 && rest.Data()[digits] >= '0' &&
+           rest.Data()[digits] <= '9') {
+        entries = entries * 10 + static_cast<uint64>(rest.Data()[digits] - '0');
+        ++digits;
+    }
+
+    char expected[64];
+    FixedStringBuilder text{Span<char>(expected)};
+    return digits != 0 && entries != 0 && entries <= InventoryMaxEntries &&
+           text.TryAppendFormat(" entries for {} items", SandboxInventoryItemCount) &&
+           rest.SliceBytes(digits, rest.ByteCount() - digits)
+               .StartsWith(text.View(), StringComparison::CaseSensitive);
+}
+
+// inventory 검사다(UH3e4): TestContent 쿠킹으로 HUD 창 엔진을 패드 주입으로 돌려, 흐름 실행은
+// 열기·초점 이동·사용(HUD 화면 스택 위 ViewModel 결합)·보기 전환·닫기의 로그 순서와 엔트리 수가
+// 화면 분량인지(1만 항목)를, 캡처 실행은 열린 채 찍힌 캡처(SandboxInventory.png — 그림은 사람이
+// 본다)를 본다. 쿠킹이나 글꼴이 없으면 NOT RUN(2), 실패 수(0·1)다.
+uint32 CheckSandboxInventory() noexcept {
+    SystemAllocator allocator;
+    String root(allocator);
+    if (!FindTestContentCook(root)) {
+        printf("  [NOT RUN] engine host: sandbox inventory (no TestContent cook)\n");
+        return 2;
+    }
+
+    if (!SandboxFonts::IsSupported()) {
+        printf("  [NOT RUN] engine host: sandbox inventory (this build has no text fonts)\n");
+        return 2;
+    }
+
+    String flowCapture(allocator);
+    String shotCapture(allocator);
+    if (!flowCapture.TryAppend(root.View()) ||
+        !flowCapture.TryAppend("/../../SandboxInventoryFlow.png") ||
+        !shotCapture.TryAppend(root.View()) ||
+        !shotCapture.TryAppend("/../../SandboxInventory.png")) {
+        printf("  [FAIL] engine host: sandbox inventory (could not build the arguments)\n");
+        return 1;
+    }
+
+    static char errorText[SelfTestOutputBytes];
+    const ChildRun flow = RunPauseMenuChild(
+        root.View(), flowCapture.View(), Span<const char* const>(InventoryFlowInjections),
+        InventoryFlowCaptureAfter, errorText, sizeof(errorText));
+    if (flow.unsupported) {
+        printf("  [NOT RUN] engine host: sandbox inventory (this platform cannot start "
+               "processes)\n");
+        return 2;
+    }
+
+    const bool flowClean =
+        flow.exited && flow.code == 0 &&
+        !flow.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
+    const bool ordered = SandboxLinesInOrder(flow.stderrText, InventoryFlowLines);
+    uint64 rows = 0;
+    uint64 tiles = 0;
+    const bool rowsVirtual = InventoryEntriesAreVirtual(flow.stderrText, InventoryRowsLine, rows);
+    const bool tilesVirtual =
+        InventoryEntriesAreVirtual(flow.stderrText, InventoryTilesLine, tiles);
+    const bool flowPassed = flowClean && ordered && rowsVirtual && tilesVirtual;
+    printf("  [%s] engine host: sandbox inventory opens with the pad, uses item 5, switches to "
+           "tiles and closes (%llu row and %llu tile entries for %u items, D3D12)\n",
+           flowPassed ? "PASS" : "FAIL", static_cast<unsigned long long>(rows),
+           static_cast<unsigned long long>(tiles), static_cast<uint32>(SandboxInventoryItemCount));
+    if (!flowPassed) {
+        printf("    exit %u, no error lines %d, lines in order %d, stderr:\n%.*s\n", flow.code,
+               flowClean ? 1 : 0, ordered ? 1 : 0, static_cast<int>(flow.stderrText.ByteCount()),
+               flow.stderrText.Data());
+        return 1;
+    }
+
+    const ChildRun shot = RunPauseMenuChild(
+        root.View(), shotCapture.View(), Span<const char* const>(InventoryShotInjections),
+        InventoryShotCaptureAfter, errorText, sizeof(errorText));
+    raster::DecodeResult decoded(allocator);
+    const bool captured =
+        shot.exited && shot.code == 0 && LoadPng(allocator, shotCapture.CStr(), decoded);
+    const bool open =
+        shot.stderrText.Contains(InventoryFlowLines[0], StringComparison::CaseSensitive);
+    const bool shotClean =
+        !shot.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
+    const bool shotPassed = captured && open && shotClean;
+    printf("  [%s] engine host: sandbox inventory capture with the screen open (%s)\n",
+           shotPassed ? "PASS" : "FAIL", shotCapture.CStr());
+    if (!shotPassed) {
+        printf("    exit %u, captured %d, inventory log %d, no error lines %d, stderr:\n%.*s\n",
                shot.code, captured ? 1 : 0, open ? 1 : 0, shotClean ? 1 : 0,
                static_cast<int>(shot.stderrText.ByteCount()), shot.stderrText.Data());
         return 1;
@@ -3883,8 +4058,9 @@ uint32 RunGameHudSelfTest() noexcept {
     const uint32 hud = CheckSandboxHud();
     const uint32 input = CheckHudUiOnlyInput();
     const uint32 menu = CheckSandboxPauseMenu();
+    const uint32 inventory = CheckSandboxInventory();
     const uint32 pixels = CheckSandboxHudPixels();
-    return hud == 1 || input == 1 || menu == 1 || pixels == 1 ? 1u : hud;
+    return hud == 1 || input == 1 || menu == 1 || inventory == 1 || pixels == 1 ? 1u : hud;
 }
 
 uint32 RunEngineHostSelfTest() noexcept {

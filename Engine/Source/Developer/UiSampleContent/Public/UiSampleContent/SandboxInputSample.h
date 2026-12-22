@@ -16,7 +16,7 @@ class ObjectRegistry;
 
 // Sandbox HUD 동작 표시줄 견본의 입력·아이콘 에셋이다(Docs/Design/UiToolkit/51-Ut5Completion/
 // 51.07-Ug3Design.ko.md "UG3c 구현 세부" 8항 UG3c4b, 51.10-Ug6Design.ko.md UG6a 2항).
-// ui-sample-content가 HUD와 함께 만든다: 아이콘 그림 다섯(SVG → PNG 원본 → Texture2D), 점프·일시
+// ui-sample-content가 HUD와 함께 만든다: 아이콘 그림 열(SVG → PNG 원본 → Texture2D), 점프·일시
 // 정지·inventory 입력 액션, HUD 입력 context, 아이콘 자료 둘(키보드·패드). 모두 고정 id라 다시
 // 만들어도 참조가 이어진다.
 namespace rocks::ui {
@@ -33,7 +33,7 @@ struct SandboxIconImage {
 };
 
 // 아이콘 그림 수와 PNG 한 변(px)이다.
-inline constexpr usize SandboxIconImageCount = 5;
+inline constexpr usize SandboxIconImageCount = 10;
 inline constexpr uint32 SandboxIconPixels = 64;
 // 아이콘 자료가 그림에 주는 그리기 크기(UI 단위)다.
 inline constexpr float SandboxIconDrawSize = 32;
@@ -71,7 +71,8 @@ inline constexpr StringView SandboxGamepadIconsPath = "/Game/Ui/Icons/IIS_Gamepa
 inline constexpr AssetId SandboxGamepadIconsAssetId{Guid{0x53414e4449495353ull, 2}};
 inline constexpr StringView SandboxGamepadName = "Generic";
 
-// 아이콘 그림 표다(SandboxIconImageCount개 — 키보드 SpaceBar·Escape, 패드 South·East·Start 순서).
+// 아이콘 그림 표다(뒤 다섯은 inventory 견본의 key다. SandboxIconImageCount개 — 키보드
+// SpaceBar·Escape, 패드 South·East·Start 순서).
 ROCKS_UISAMPLECONTENT_API Span<const SandboxIconImage> SandboxIconImages() noexcept;
 
 // image의 SVG를 SandboxIconPixels 정사각 RGBA로 그려 PNG byte를 png 끝에 쓴다. 오류: rasterize·

@@ -47,6 +47,9 @@ struct PixelScene {
     PixelSceneMask mask = nullptr;
     PixelSceneSurfaces surfaces = PixelSceneSurfaces::Record;
     PixelSceneFont font = PixelSceneFont::Tool;
+    // 그리기 전에 배치하는 프레임 수다(1 이상 — 가상화 목록처럼 배치 뒤에 자식을 만드는 화면은
+    // 안정될 때까지 여러 번 배치한다. 시계도 프레임마다 나아간다).
+    uint32 layoutFrames = 1;
 };
 
 // 모든 장면이다(정적 표 — 프로세스 수명). 이름은 서로 다르다.

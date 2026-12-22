@@ -27,6 +27,12 @@ class GameViewportUi;
 
 } // namespace rocks
 
+namespace sandbox {
+
+class SandboxFonts;
+
+} // namespace sandbox
+
 // Sandbox 엔진 창 렌더 경로의 게임 lane 쪽이다(Docs/Design/RenderBase 18.5절 1·2·9항 —
 // SM1·SM2·UT5). 장치와 렌더 lane을 묶고, 엔진 프레임 끝에 첫 LocalPlayer의 카메라와 Sandbox
 // 장면으로 프레임 packet을 만들어 넘긴다. 창 스왑체인은 UI 창 표면이다(LaneUiRenderer로 만들고
@@ -277,6 +283,13 @@ public:
         gameViewportHeight_ = 0;
     }
 
+    // 게임 viewport UI의 글꼴 서비스를 붙인다(null이면 뗀다 — Docs/Design/UiToolkit/
+    // 53-Ut6Completion/53.07-Uh3Design.ko.md UH3e4). 게임 viewport를 기록하는 프레임마다 기록
+    // 앞뒤로 BeginFrame·Upload를 부른다. fonts는 붙어 있는 동안 산다. 게임 lane 전용이다.
+    void AttachFonts(SandboxFonts* fonts) noexcept {
+        fonts_ = fonts;
+    }
+
     // 게임 lane UI 렌더러다(UI 에셋 해석기 UiAssetBrushes가 텍스처를 잇는다 — Docs/Design/
     // UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4c). 이 객체가 사는 동안 유효하다.
     ui::LaneUiRenderer& UiRenderer() noexcept {
@@ -374,6 +387,7 @@ private:
     UniquePtr<ScreenOverlay> overlay_;
     // 붙인 게임 viewport UI와 마지막으로 맞춘 크기다(AttachGameViewport).
     GameViewportUi* gameViewport_ = nullptr;
+    SandboxFonts* fonts_ = nullptr;
     uint32 gameViewportWidth_ = 0;
     uint32 gameViewportHeight_ = 0;
     platform::Window* window_ = nullptr;

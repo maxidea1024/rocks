@@ -24,7 +24,7 @@ struct EnginePadInjection {
 };
 
 // `--inject-pad-after-hud-ready`를 받는 횟수다.
-inline constexpr rocks::usize MaxEnginePadInjections = 8;
+inline constexpr rocks::usize MaxEnginePadInjections = 16;
 
 // 실행 이름이다(모듈 이름 — Game 타깃 `Sandbox`, 원천 모드 Program 타깃 `SandboxSource`).
 // 충돌 보고 프로그램 이름·로그 호스트 이름·시작 단계 보정 대상 이름이 이것이라 두 실행의 값이
@@ -49,6 +49,10 @@ struct EngineHostOptions {
     // UiToolkit 51.5절 "Sandbox HUD"). 없으면 창 렌더 실행은 HUD가 쿠킹에 있을 때 띄우고
     // capture 실행은 띄우지 않는다.
     bool hud = false;
+    // HUD를 띄운 뒤 첫 프레임 전에 inventory 견본(W_Inventory)을 연다(`--inventory` — Docs/Design/
+    // UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md 53.7.5절 UH3e4). 글꼴이나 쿠킹의 견본이
+    // 없어 열지 못하면 실행 실패다. hud가 참이어야 한다.
+    bool inventory = false;
     // 기본 맵 대신 채울 쇼케이스다(`--showcase <name>` — Docs/Design/MaterialSystem 20장).
     SandboxShowcase showcase = SandboxShowcase::None;
     // 쇼케이스 자동 투어로 시작한다(`--showcase-tour` — Docs/Design/MaterialSystem 20.12절).

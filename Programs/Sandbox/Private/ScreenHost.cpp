@@ -1,6 +1,7 @@
 #include "ScreenHost.h"
 
 #include "MemoryPlatformTexture.h"
+#include "SandboxFonts.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
@@ -1281,8 +1282,19 @@ Result<void> ScreenHost::RecordGameViewport(ui::UiDrawBuffer& buffer) noexcept {
 
     // UG1은 Sandbox 입력을 UI로 보내지 않는다(51.5절). 입력 라우팅이 생기면(UG2) BeginFrame은
     // 그 앞으로 옮긴다.
+    if (fonts_ != nullptr) {
+        if (auto begun = fonts_->BeginFrame(gameViewport_->App()); !begun) {
+            return begun;
+        }
+    }
+
     gameViewport_->BeginFrame();
-    return gameViewport_->Record(surface_, buffer);
+    if (auto recorded = gameViewport_->Record(surface_, buffer); !recorded) {
+        return recorded;
+    }
+
+    // 기록하며 새로 래스터한 글리프를 이 프레임 그리기 전에 올린다.
+    return fonts_ != nullptr ? fonts_->Upload() : Result<void>::Success();
 }
 
 Result<ui::UiFramePacket> ScreenHost::RecordUi(FrameArena& arena, bool overlay) noexcept {

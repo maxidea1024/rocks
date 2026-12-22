@@ -17,6 +17,7 @@
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayer.h>
 #include <InputActions/InputContext.generated.h>
+#include <UiInventorySample/InventorySampleNames.h>
 #include <UiScreens/Screen.generated.h>
 #include <UiScreens/ScreenInputRouter.h>
 #include <UiScreens/ScreenStackWidget.generated.h>
@@ -53,7 +54,7 @@ struct SandboxHudOwner {
 } // namespace
 
 SandboxGameHud::SandboxGameHud(Allocator& allocator, platform::Window& window) noexcept
-    : allocator_(allocator), host_(window), viewport_(allocator, host_) {
+    : allocator_(allocator), host_(window), viewport_(allocator, host_), inventory_(allocator) {
 }
 
 SandboxGameHud::~SandboxGameHud() noexcept {
@@ -157,6 +158,19 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
         return prepared;
     }
 
+    if (auto shaped = ApplyTextShaper(engine, instance.Value().Handle()); !shaped) {
+        Log::Error(LogSandboxHud, "The game HUD text shaper could not be set: {Error}",
+                   ErrorCodeName(shaped.Error()));
+        contextLease_ = AssetLease{};
+        return Result<bool>::Failure(shaped.Error());
+    }
+
+    // 원인은 준비 함수가 남긴다.
+    if (auto ready = PrepareInventory(manager); !ready) {
+        contextLease_ = AssetLease{};
+        return Result<bool>::Failure(ready.Error());
+    }
+
     if (auto created = viewport_.Create(); !created) {
         Log::Error(LogSandboxHud, "The game viewport UI could not be created: {Error}",
                    ErrorCodeName(created.Error()));
@@ -250,7 +264,11 @@ void SandboxGameHud::Hide() noexcept {
 
     // 화면 동작 mapping은 플레이어 화면 입력에 남으므로 뗀다 — 남으면 같은 플레이어로 다시 Show할
     // 때 AddActionMapping이 AlreadyExists다. 붙이기 전에 실패했으면 NotFound다(할 일 없음).
-    const AssetId mapped[] = {jumpAction_, pauseAction_};
+    const bool inventory = inventory_.IsReady();
+    const AssetId mapped[] = {
+        jumpAction_, pauseAction_, inventory_.OpenAction(),
+        inventory ? AssetId{inventory_sample::InventoryUseActionId} : AssetId{},
+        inventory ? AssetId{inventory_sample::InventoryViewActionId} : AssetId{}};
     for (const AssetId& action : mapped) {
         if (action.IsNull()) {
             continue;
@@ -268,6 +286,8 @@ void SandboxGameHud::Hide() noexcept {
     (void)viewport_.App().SetAssetResolver(nullptr);
     // Detach가 화면 스택 등록을 지운다(창을 떼면 등록이 모두 지워진다 — AddScreens).
     subsystem_->Detach();
+    // inventory 화면은 HUD 화면 스택 아래 객체라 HUD보다 먼저 놓는다.
+    inventory_.Release(engine_->Objects());
     hud_.Reset();
     contextLease_ = AssetLease{};
     screen_ = nullptr;
@@ -381,6 +401,47 @@ Result<bool> SandboxGameHud::PrepareActions(Engine& engine, AssetManager& manage
     return Result<bool>::Success(true);
 }
 
+Result<void> SandboxGameHud::ApplyTextShaper(Engine& engine, ObjectHandle hud) noexcept {
+    if (!shaper_) {
+        return Result<void>::Success();
+    }
+
+    ObjectRegistry& objects = engine.Objects();
+    const ObjectAccessContext access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto widget = objects.Resolve<ui::UserWidget>(access, hud);
+    if (!widget) {
+        return Result<void>::Failure(widget.Error());
+    }
+
+    auto tree =
+        objects.ResolveForWrite<ui::WidgetTree>(access, widget.Value().Get().Value()->Tree());
+    if (!tree) {
+        return Result<void>::Failure(tree.Error());
+    }
+
+    tree.Value().Get().Value()->SetTextShaper(shaper_);
+    return Result<void>::Success();
+}
+
+Result<void> SandboxGameHud::PrepareInventory(AssetManager& manager) noexcept {
+    // 목록 엔트리의 이름·수량 글자는 글꼴 서비스가 있어야 만들어진다(TextLabelWidget NotReady).
+    if (!shaper_) {
+        if (inventoryRequired_) {
+            Log::Error(LogSandboxHud,
+                       "--inventory needs text fonts, which this build does not have");
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        Log::Info(LogSandboxHud,
+                  "The sample inventory is not offered: this build has no text fonts");
+        return Result<void>::Success();
+    }
+
+    auto ready = inventory_.Prepare(manager, inventoryRequired_);
+    return ready ? Result<void>::Success() : Result<void>::Failure(ready.Error());
+}
+
 Result<void> SandboxGameHud::PushActionScreen(Engine& engine) noexcept {
     {
         ObjectRegistry& objects = engine.Objects();
@@ -432,6 +493,16 @@ Result<void> SandboxGameHud::PushActionScreen(Engine& engine) noexcept {
             return bound;
         }
 
+        // inventory 견본(53.7.5절 UH3e4): 패드 View·키보드 I가 같은 스택에 화면을 올린다.
+        if (inventory_.IsReady()) {
+            if (auto bound = value.BindAction(
+                    inventory_.OpenAction().value,
+                    Delegate<bool()>::CreateLambda([this]() noexcept { return OpenInventory(); }));
+                !bound) {
+                return bound;
+            }
+        }
+
         value.SetDisplayBackInActionBar(true);
     }
 
@@ -440,8 +511,37 @@ Result<void> SandboxGameHud::PushActionScreen(Engine& engine) noexcept {
             return jump;
         }
 
-        return screens.AddActionMapping({Guid{}, pauseAction_.value, 0});
+        if (auto pause = screens.AddActionMapping({Guid{}, pauseAction_.value, 0});
+            !pause || !inventory_.IsReady()) {
+            return pause;
+        }
+
+        const Guid actions[] = {inventory_.OpenAction().value,
+                                inventory_sample::InventoryUseActionId,
+                                inventory_sample::InventoryViewActionId};
+        for (const Guid& action : actions) {
+            if (auto added = screens.AddActionMapping({Guid{}, action, 0}); !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
     });
+}
+
+bool SandboxGameHud::OpenInventory() noexcept {
+    if (engine_ == nullptr || screens_.IsNull()) {
+        Log::Error(LogSandboxHud, "The inventory needs the shown game HUD");
+        return false;
+    }
+
+    if (auto opened = inventory_.Open(engine_->Objects(), screens_); !opened) {
+        Log::Error(LogSandboxHud, "The inventory could not be opened: {Error}",
+                   ErrorCodeName(opened.Error()));
+        return false;
+    }
+
+    return true;
 }
 
 bool SandboxGameHud::OpenPauseMenu() noexcept {
@@ -495,6 +595,13 @@ Result<SandboxGameHudActionBarState> SandboxGameHud::ActionBarState() noexcept {
 
     const BoundActionBarWidget& value = *bar.Value().Get().Value();
     state.entries = value.ChildCount();
+    auto stack = objects.Resolve<ui::ScreenStackWidget>(access, screens_);
+    const ObjectHandle inventory = inventory_.Screen();
+    const bool inventoryOpen =
+        stack && !inventory.IsNull() && stack.Value().Get().Value()->ActiveScreen() == inventory;
+    state.expected = inventoryOpen
+                         ? SandboxInventoryActionCount
+                         : SandboxGameHudActionCount + (inventory_.IsReady() ? usize{1} : usize{0});
     for (usize index = 0; index < state.entries; ++index) {
         auto entry = value.EntryAt(objects, index);
         auto button = entry ? objects.Resolve<BoundActionButtonWidget>(access, entry.Value())

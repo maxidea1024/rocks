@@ -1,9 +1,12 @@
+#include "../Private/Core/ObjectArrayField.h"
 #include "WarningCapture.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/ConstructionContext.h>
 #include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <Platform/Clock.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Styles/MetricStyles.h>
 #include <UiWidget/Controls/ButtonWidget.generated.h>
@@ -62,6 +65,84 @@ TEST(UiWidget_ObjectListKeepsSelectedObjectWhenInsertingBeforeIt) {
     REQUIRE(app.UpdatePaintCache(area, 1));
     CHECK(!list->SelectedKey() && list->Items().Size() == 1);
     app.SetRoot({});
+}
+
+namespace {
+
+constexpr LogCategory LogObjectArrayRead{"UiWidgetTests"};
+// 객체 배열 읽기 비용을 재는 원소 수와 반복 수다(UH3e4 — 견본 inventory와 같은 1만 항목).
+constexpr usize ObjectArrayReadItems = 10000;
+constexpr uint32 ObjectArrayReadPasses = 8;
+
+// type의 도구 이름 name 필드 id다(없으면 빈 값).
+Guid ListToolField(TypeRegistry& types, TypeId type, StringView name) noexcept {
+    auto lease = types.Acquire(type);
+    if (!lease) {
+        return {};
+    }
+
+    for (const auto& field : lease.Value().Schema().fields) {
+        const Span<const char> tool = EffectiveToolName(field);
+        if (StringView(tool.Data(), tool.Size()) == name) {
+            return field.id;
+        }
+    }
+
+    return {};
+}
+
+} // namespace
+
+// 객체 배열 필드 통째 읽기(목록 결합이 배열이 바뀔 때마다 부른다)는 1만 원소를 순서대로 준다.
+// 가장 빠른 시간을 Info로 남긴다(Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md UH3e4
+// 측정 — 시간은 판정하지 않는다).
+TEST(UiWidget_ObjectArrayReadOfTenThousandItems) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterWidgetTypes(modules));
+    ObjectRegistry objects(allocator, types, {0x554957, 36});
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto model = objects.NewObject<ListViewWidget>(access, GeneratedType<ListViewWidget>::Id());
+    REQUIRE(model);
+    Array<RootRef<ButtonWidget>> keep(allocator);
+    Array<ObjectHandle> items(allocator);
+    REQUIRE(keep.TryEnsureCapacity(ObjectArrayReadItems));
+    REQUIRE(items.TryEnsureCapacity(ObjectArrayReadItems));
+    for (usize index = 0; index < ObjectArrayReadItems; ++index) {
+        auto item = objects.NewObject<ButtonWidget>(access, GeneratedType<ButtonWidget>::Id());
+        REQUIRE(item);
+        REQUIRE(items.TryPushBack(item.Value().Handle()));
+        REQUIRE(keep.TryPushBack(Move(item.Value())));
+    }
+
+    {
+        auto borrow = objects.ResolveForWrite<ListViewWidget>(access, model.Value().Handle());
+        REQUIRE(borrow);
+        REQUIRE(borrow.Value().Get().Value()->SetListItems(objects, items.View()));
+    }
+
+    const Guid field = ListToolField(types, GeneratedType<ListViewWidget>::Id(), "items");
+    REQUIRE(field != Guid{});
+    Array<ObjectHandle> read(allocator);
+    uint64 best = NumericLimits<uint64>::Max();
+    for (uint32 pass = 0; pass < ObjectArrayReadPasses; ++pass) {
+        const uint64 begin = platform::MonotonicNanoseconds();
+        REQUIRE(ReadObjectArrayField(objects, model.Value().Handle(), field, read));
+        const uint64 elapsed = platform::MonotonicNanoseconds() - begin;
+        best = elapsed < best ? elapsed : best;
+    }
+
+    REQUIRE(read.Size() == ObjectArrayReadItems);
+    bool same = true;
+    for (usize index = 0; index < ObjectArrayReadItems; ++index) {
+        same = same && read[index] == items[index];
+    }
+
+    CHECK(same);
+    Log::Info(LogObjectArrayRead, "Reading {Count} object array items took {Microseconds} us",
+              ObjectArrayReadItems, best / 1000);
 }
 
 // 목록 막대 속성(38장)은 만든 목록에 가고 살아 있는 목록에도 바로 간다. 흐려짐 정책·잘못된

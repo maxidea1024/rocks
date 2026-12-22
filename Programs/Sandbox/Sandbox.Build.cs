@@ -26,6 +26,9 @@ using Rocks.Build.Rules;
 // chain is a UI window surface (Docs/Design/RenderBase section 18.5 item 9); UiRender's module lifetime object registers the UI shader types.
 // UiWidget is an asset type module (WidgetAsset, Docs/Design/UiToolkit section 5 and 51.5): the SandboxSource project asset session starts every
 // module of AssetTypeModules, and the --engine game HUD reads widget assets (Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md section 51.5).
+// The game viewport UI has text only with a font service: the desktop Debug and Development builds use the repository tool fonts (ToolFontSet with
+// TextLayoutBackend through UiWindowHost FontText); other builds have none until the engine font assets exist (Docs/Design/UiToolkit/
+// 53-Ut6Completion/53.07-Uh3Design.ko.md section 53.7.5, UH3e4). UiInventorySample is the inventory sample screen that the HUD opens.
 // UiWorld hosts the game viewport UI (GameViewportUi, GameViewportUiSubsystem, PlayerScreenUi) that shows that HUD; UiScreens is the game
 // screen stack the later UG stages add to the same viewport (section 51.2).
 // RendererShaders registers the renderer mesh pass shader types and the StaticMesh vertex input type (Docs/Design/Renderer section 21.2); the
@@ -59,6 +62,8 @@ public sealed class SandboxProgram : ModuleRules
         // --export-sparks-dictionary writes the Sparks literal dictionary with SparksDictionaryExport (Developer) outside Release only
         // (Docs/Design/ScriptRuntime/24-EI5h.ko.md section 28.6 h2-D4).
         bool sparksDictionaryExport = !release;
+        // The game UI fonts are the repository tool fonts (ToolFontSet, Developer): desktop platforms outside Release only.
+        bool toolFonts = !release && (context.Platform == NativePlatform.Windows || context.Platform == NativePlatform.MacOS);
         // --editor-source=<project> reads assets from the editor asset source (EditorAssetSourceHost, Developer). Only the SandboxSource
         // module on the desktop platforms outside Release has it; the source cooks with the shader provider (Docs/Design/RocksStrata/
         // 39-EditorAssetSourceHost.ko.md section 39.3 item 3 — ES3).
@@ -88,13 +93,15 @@ public sealed class SandboxProgram : ModuleRules
             PrivateDefines = [$"SANDBOX_OPENGL={(openGl ? 1 : 0)}",
                 $"SANDBOX_TRACE_ANALYSIS={(traceAnalysis ? 1 : 0)}",
                 $"SANDBOX_SPARKS_DICTIONARY_EXPORT={(sparksDictionaryExport ? 1 : 0)}",
+                $"SANDBOX_TOOL_FONTS={(toolFonts ? 1 : 0)}",
                 $"SANDBOX_EDITOR_SOURCE={(editorSource ? 1 : 0)}"],
-            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "WorldIntegration", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "RendererShaders", "Renderer", "D3D12Graphics",
+            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "WorldIntegration", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "UiInventorySample", "InputActions", "RendererShaders", "Renderer", "D3D12Graphics",
                 "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "RasterCodec",
                 .. (openGl ? ["OpenGLGraphics"] : Array.Empty<string>()),
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),
                 .. (traceAnalysis ? ["TraceAnalysis"] : Array.Empty<string>()),
                 .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>()),
+                .. (toolFonts ? ["ToolFontSet", "TextLayout", "TextLayoutBackend", "UiWindowHost"] : Array.Empty<string>()),
                 .. (editorSource ? ["EditorAssetSourceHost"] : Array.Empty<string>())]
         };
     }

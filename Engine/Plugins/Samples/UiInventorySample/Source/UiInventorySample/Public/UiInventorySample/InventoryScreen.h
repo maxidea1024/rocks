@@ -21,7 +21,8 @@ namespace rocks::inventory_sample {
 // 상주시킨다 — Screen::SetInputMapping), 열리면 보이는 목록에 초점을 두고 고른 항목이 없으면 첫
 // 항목을 고른다(첫 방향키가 둘째 항목으로 간다).
 // 동작은 처음 초기화 때 BindAction으로 묶어 동작 표시줄에 보인다. 열기·닫기·사용·보기 전환마다
-// `[Info][InventorySample]` 줄을 남긴다(Sandbox self-test가 읽는다 — UH3e4).
+// `[Info][InventorySample]` 줄을 남긴다(Sandbox self-test가 읽는다 — UH3e4). 보기를 떠나거나 닫을
+// 때는 그 목록의 항목 수와 붙은 엔트리 수도 남긴다(항목이 많아도 엔트리는 보이는 만큼만 만든다).
 //
 // 사용 예(화면 스택에 올리기):
 //   auto pushed = stack.PushScreen(inventoryScreenClass);   // 에셋 controller
@@ -58,6 +59,8 @@ private:
     // 보기를 바꾼 뒤 초점을 toList로 옮긴다: selected(빈 handle 가능)가 그 목록에 있으면 고르고 그
     // 행으로, 없으면 첫 행으로, 목록이 비었으면 화면의 초점 대상으로. 실패는 로그다.
     void MoveFocusTo(ObjectHandle toList, ObjectHandle selected) noexcept;
+    // 보기 view의 목록이 지금 붙인 엔트리 수와 항목 수를 Info로 남긴다(읽지 못하면 Error).
+    void LogEntries(uint32 view) const noexcept;
     // 보이는 목록에 고른 항목이 없으면 첫 항목을 고른다(빈 목록이면 그대로).
     void SelectFirstItem() noexcept;
 

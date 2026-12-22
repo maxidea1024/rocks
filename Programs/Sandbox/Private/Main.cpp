@@ -43,8 +43,10 @@
 //                                  W 키 눌림을, 다음 프레임에 놓음을 넣는다(두 번까지)
 //                                  --inject-pad-after-hud-ready N:<단추>는 시험용으로 HUD 표시줄
 //                                  준비 프레임 R 뒤 R+N번째 프레임에 패드 0 단추 누름을, 다음
-//                                  프레임에 놓음을 넣는다(여덟 번까지, N은 앞보다 2 이상 크다,
+//                                  프레임에 놓음을 넣는다(열여섯 번까지, N은 앞보다 2 이상 크다,
 //                                  --capture-after-hud-ready 필요 — UiToolkit 51.10절 UG6a)
+//                                  --inventory는 HUD에 더해 inventory 견본(W_Inventory, 항목
+//                                  1만)을 바로 연다(--hud 포함 — UiToolkit 53.7.5절 UH3e4)
 //                                  --hud-only는 시험용으로 월드를 그리지 않고 HUD만 검정
 //                                  바탕에 그린다(--hud 필요 — UiToolkit 51.10절 UG6b)
 //                                  --hud-ui-only-until-frame N은 시험용으로 HUD 첫 플레이어를
@@ -149,7 +151,7 @@ int Usage() noexcept {
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
             "[--no-render] [--no-splash] [--ignore-input] [--fixed-frame-delta] [--hud] "
-            "[--hud-only] "
+            "[--inventory] [--hud-only] "
             "[--hud-ui-only-until-frame N] [--inject-key-at-frame N]... "
             "[--inject-pad-after-hud-ready N:<South|East|DPadDown|Start|...>]... "
             "[--preview-mesh <asset-id>] "
@@ -336,6 +338,9 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.ignoreInput = true;
         } else if (Is(argument, "--hud")) {
             options.hud = true;
+        } else if (Is(argument, "--inventory")) {
+            options.hud = true;
+            options.inventory = true;
         } else if (Is(argument, "--fixed-frame-delta")) {
             options.fixedFrameDelta = true;
         } else if (Is(argument, "--showcase-tour")) {

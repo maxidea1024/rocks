@@ -47,6 +47,40 @@ constexpr StringView SandboxPadStartSvg =
     "<path d=\"M22 25h20M22 32h20M22 39h20\" fill=\"none\" stroke=\"#2B2F36\" stroke-width=\"4\""
     " stroke-linecap=\"round\"/></svg>";
 
+// inventory 견본 key다: 글자 I, Enter(꺾어 돌아오는 화살표), Tab(막대로 가는 화살표).
+constexpr StringView SandboxKeyISvg =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\">"
+    "<rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" rx=\"9\" fill=\"#2B2F36\" stroke=\"#E6E8EB\""
+    " stroke-width=\"3\"/>"
+    "<path d=\"M26 21h12M32 21v22M26 43h12\" fill=\"none\" stroke=\"#E6E8EB\" stroke-width=\"4\""
+    " stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>";
+constexpr StringView SandboxEnterSvg =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\">"
+    "<rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" rx=\"9\" fill=\"#2B2F36\" stroke=\"#E6E8EB\""
+    " stroke-width=\"3\"/>"
+    "<path d=\"M43 21v13H22M29 27l-7 7 7 7\" fill=\"none\" stroke=\"#E6E8EB\" stroke-width=\"4\""
+    " stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>";
+constexpr StringView SandboxTabSvg =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\">"
+    "<rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" rx=\"9\" fill=\"#2B2F36\" stroke=\"#E6E8EB\""
+    " stroke-width=\"3\"/>"
+    "<path d=\"M19 32h21M33 25l7 7-7 7M46 23v18\" fill=\"none\" stroke=\"#E6E8EB\" "
+    "stroke-width=\"4\""
+    " stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>";
+// 패드 View(가운데 왼쪽 작은 단추 — 겹친 두 창)와 왼쪽 어깨 단추(글자 L)다.
+constexpr StringView SandboxPadViewSvg =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\">"
+    "<rect x=\"6\" y=\"16\" width=\"52\" height=\"32\" rx=\"16\" fill=\"#E6E8EB\"/>"
+    "<g fill=\"none\" stroke=\"#2B2F36\" stroke-width=\"3\">"
+    "<rect x=\"22\" y=\"23\" width=\"14\" height=\"11\" rx=\"2\"/>"
+    "<path d=\"M40 29a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H30a2 2 0 0 1-2-2v-1\"/></g></svg>";
+constexpr StringView SandboxPadLeftShoulderSvg =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\">"
+    "<path d=\"M6 42V36C6 25 14 18 25 18h29a4 4 0 0 1 4 4v20a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4z\""
+    " fill=\"#E6E8EB\"/>"
+    "<path d=\"M28 25v14h10\" fill=\"none\" stroke=\"#2B2F36\" stroke-width=\"4\""
+    " stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>";
+
 // 그림 id의 앞 절반이다(뒤 절반이 번호).
 constexpr uint64 SandboxIconIdHigh = 0x53414e4449434f4eull;
 
@@ -60,7 +94,18 @@ constexpr SandboxIconImage SandboxIconTable[SandboxIconImageCount] = {
     {"/Game/Ui/Icons/T_PadEast", AssetId{Guid{SandboxIconIdHigh, 4}}, "PadEast.png",
      ScreenInputDevice::Gamepad, "Gamepad_FaceButton_Right", SandboxPadEastSvg},
     {"/Game/Ui/Icons/T_PadStart", AssetId{Guid{SandboxIconIdHigh, 5}}, "PadStart.png",
-     ScreenInputDevice::Gamepad, SandboxPauseKey, SandboxPadStartSvg}};
+     ScreenInputDevice::Gamepad, SandboxPauseKey, SandboxPadStartSvg},
+    {"/Game/Ui/Icons/T_KeyI", AssetId{Guid{SandboxIconIdHigh, 6}}, "KeyI.png",
+     ScreenInputDevice::KeyboardMouse, "I", SandboxKeyISvg},
+    {"/Game/Ui/Icons/T_KeyEnter", AssetId{Guid{SandboxIconIdHigh, 7}}, "KeyEnter.png",
+     ScreenInputDevice::KeyboardMouse, "Enter", SandboxEnterSvg},
+    {"/Game/Ui/Icons/T_KeyTab", AssetId{Guid{SandboxIconIdHigh, 8}}, "KeyTab.png",
+     ScreenInputDevice::KeyboardMouse, "Tab", SandboxTabSvg},
+    {"/Game/Ui/Icons/T_PadView", AssetId{Guid{SandboxIconIdHigh, 9}}, "PadView.png",
+     ScreenInputDevice::Gamepad, "Gamepad_Special_Left", SandboxPadViewSvg},
+    {"/Game/Ui/Icons/T_PadLeftShoulder", AssetId{Guid{SandboxIconIdHigh, 10}},
+     "PadLeftShoulder.png", ScreenInputDevice::Gamepad, "Gamepad_LeftShoulder",
+     SandboxPadLeftShoulderSvg}};
 
 } // namespace
 

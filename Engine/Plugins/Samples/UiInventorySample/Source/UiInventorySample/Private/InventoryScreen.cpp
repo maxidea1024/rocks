@@ -1,3 +1,4 @@
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectRegistry.h>
@@ -71,7 +72,28 @@ void InventoryScreen::OnActivated() noexcept {
 
 void InventoryScreen::OnDeactivated() noexcept {
     ui::Screen::OnDeactivated();
+    LogEntries(ActiveView());
     Log::Info(LogInventorySample, "Inventory closed");
+}
+
+void InventoryScreen::LogEntries(uint32 view) const noexcept {
+    const ObjectHandle handle = ListOf(view);
+    if (handle == ObjectHandle{}) {
+        return;
+    }
+
+    Array<ObjectHandle> entries(objects_->ObjectAllocator());
+    auto list = objects_->Resolve<ui::ListViewWidget>(objects_->OwnerAccess(), handle);
+    auto read = list ? list.Value().Get().Value()->DisplayedEntryWidgets(entries)
+                     : Result<void>::Failure(list.Error());
+    if (!read) {
+        Log::Error(LogInventorySample, "The entries of {View} could not be read ({Error})",
+                   ViewName(view), read.Error());
+        return;
+    }
+
+    Log::Info(LogInventorySample, "{View} uses {Entries} entries for {Items} items", ViewName(view),
+              entries.Size(), list.Value().Get().Value()->Items().Size());
 }
 
 void InventoryScreen::SelectFirstItem() noexcept {
@@ -201,6 +223,7 @@ bool InventoryScreen::ToggleView() noexcept {
         return false;
     }
 
+    LogEntries(from);
     const ObjectAccessContext access = objects_->OwnerAccess();
     ObjectHandle selected{};
     if (auto list = objects_->Resolve<ui::ListViewWidget>(access, fromList); list) {
