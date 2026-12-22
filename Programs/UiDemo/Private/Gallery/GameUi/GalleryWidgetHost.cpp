@@ -3,7 +3,7 @@
 #include "../../DemoLog.h"
 
 #include <Core/Diagnostics/Log.h>
-#include <SubtitleUi/SubtitleWidget.generated.h>
+#include <SubtitleUi/SubtitleUi.module.generated.h>
 #include <UiScreens/Screen.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Core/UserWidget.generated.h>
