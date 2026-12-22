@@ -6,6 +6,7 @@
 namespace rocks {
 
 class EditorPackageSet;
+class NuggetCache;
 struct TargetProfile;
 class WorkerScheduler;
 
@@ -36,6 +37,8 @@ inline constexpr uint64 BakeSurfaceWorkingBytes = 512ull << 20;
 // 격자의
 //   예상 byte 상한이다. 작으면 여러 번에 나눠 할 뿐 결과는 같다. 하나가 상한을 넘으면 그것 혼자
 //   처리한다.
+// - nuggets: 머티리얼 표면을 두고 다시 쓰는 에셋 너겟 캐시다(호스트가 연 것 — 결정 IGD60). null이면
+//   모두 평가한다(결과는 같다). 캐시 실패는 필수 설정(IsRequired)일 때만 추출 오류다.
 //
 // 예:
 //   BakeExtractOptions options;
@@ -43,6 +46,7 @@ inline constexpr uint64 BakeSurfaceWorkingBytes = 512ull << 20;
 //   options.profile = &hostEditorProfile;
 //   options.formats = processors.formats.View();
 //   options.scheduler = &engine.Workers();
+//   options.nuggets = &nuggetCache;
 struct BakeExtractOptions {
     Span<const ObjectHandle> buildLevels;
     EditorPackageSet* packages = nullptr;
@@ -51,6 +55,7 @@ struct BakeExtractOptions {
     WorkerScheduler* scheduler = nullptr;
     uint64 textureWorkingBytes = BakeTextureWorkingBytes;
     uint64 surfaceWorkingBytes = BakeSurfaceWorkingBytes;
+    NuggetCache* nuggets = nullptr;
 };
 
 } // namespace rocks

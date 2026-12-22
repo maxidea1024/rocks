@@ -17,6 +17,7 @@
 #include <Core/Result.h>
 #include <Ignis/BakeExtractOptions.h>
 #include <Ignis/BakeExtractResult.h>
+#include <Ignis/BakeSurfaceStats.h>
 #include <Ignis/BakeTargetLevel.h>
 #include <IgnisCore/Scene/BakeScene.h>
 #include <Material/MaterialLightBakeSettings.h>
@@ -33,6 +34,7 @@
 namespace rocks {
 
 class EditorPackageSet;
+class NuggetCache;
 class World;
 class WorkerScheduler;
 
@@ -259,7 +261,7 @@ struct ExtractState {
           translations(extractAllocator), materialTextures(extractAllocator),
           diagnostics(extractAllocator), formats(extractOptions.formats),
           instanceOrder(extractAllocator), textureWorkingBytes(extractOptions.textureWorkingBytes),
-          surfaceWorkingBytes(extractOptions.surfaceWorkingBytes) {
+          surfaceWorkingBytes(extractOptions.surfaceWorkingBytes), nuggets(extractOptions.nuggets) {
     }
 
     World& world;
@@ -295,6 +297,9 @@ struct ExtractState {
     // 표면 단계가 한 번에 쓰는 작업 자료의 상한이다(추출 인자).
     uint64 textureWorkingBytes = 0;
     uint64 surfaceWorkingBytes = 0;
+    // 표면 캐시다(추출 인자 — null이면 없음)와 표면 단계의 통계다.
+    NuggetCache* nuggets = nullptr;
+    BakeSurfaceStats surfaceStats;
 };
 
 // 섹션의 머티리얼이다: 컴포넌트 override → 메시 슬롯 머티리얼 → 엔진 기본 머티리얼(렌더러와 같은
@@ -343,6 +348,7 @@ Result<void> AssembleScene(ExtractState& state, BakeExtractResult& out) noexcept
 // 머티리얼 조합과 인스턴스 공간 section의 표면을 평가해 scene.materialSurfaces·instanceSurfaces를
 // 채운다(ExtractSurfaces.cpp — 14.9.5·14.9.9절). AssembleScene 뒤에 부른다. Error 진단이 이미
 // 있으면 평가하지 않고, 여기서 생기면 두 배열을 비운다. 평가 실패는 IGN033, 텍스처 실패는 IGN034다.
+// state.nuggets가 있으면 표면마다 먼저 찾고, 평가한 것은 넣는다.
 Result<void> BakeSurfaces(ExtractState& state, BakeScene& scene) noexcept;
 
 // 모은 진단을 정렬해 out.diagnostics에 옮기고 상태를 정한다(ExtractAssemble.cpp). 마지막 단계다.

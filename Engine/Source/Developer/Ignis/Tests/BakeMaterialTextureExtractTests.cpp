@@ -6,6 +6,7 @@
 #include "../Private/Texture/BakeTextureInput.h"
 #include "../Private/Texture/BakeTextureSource.h"
 #include "IgnisMaterialExtractFixture.h"
+#include "IgnisNuggetScene.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <GraphicsTypes/GraphicsPlatform.h>
@@ -630,6 +631,132 @@ TEST(BakeMaterialTextureExtract_CookedWarnsOnce) {
     const BakeDiagnostic* warning = FindCode(result, IgnisDiagnosticCode::TextureSourceMissing);
     CHECK(warning->detail == MaterialTextureDetail);
     CHECK(warning->severity == IgnisDiagnosticSeverity::Warning);
+}
+
+// 표면 캐시 키의 텍스처 항목이다: 샘플러·빌드 설정·mip 하나만 남기기·원본 byte·합성 원본·저장된 mip
+// 가운데 하나라도 바뀌면 그 텍스처를 쓰는 표면 하나만 다시 평가하고, 바뀌지 않으면 모두 적중한다.
+TEST(BakeMaterialTextureExtract_NuggetKeys) {
+    enum class Input : uint8 {
+        Nothing,
+        Filter,
+        Brightness,
+        OnlyFirstMip,
+        SourceBytes,
+        Composite,
+        CompositeBytes,
+        CookedMip,
+    };
+    constexpr float NewBrightness = 0.5f;
+    const Input inputs[] = {Input::Nothing,        Input::Filter,      Input::Brightness,
+                            Input::OnlyFirstMip,   Input::SourceBytes, Input::Composite,
+                            Input::CompositeBytes, Input::CookedMip};
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    NuggetScene nuggets(fixture.env.allocator);
+    REQUIRE(nuggets.ready);
+    Allocator& allocator = fixture.env.allocator;
+    const Array<LinearColor> texels = MakeTexels(allocator, 1);
+    // 다른 값의 텍스처 byte다(크기는 같다).
+    Array<LinearColor> changed(allocator);
+    for (const LinearColor& texel : texels) {
+        REQUIRE(changed.TryPushBack(LinearColor(texel.g, texel.r, texel.b, texel.a)).IsOk());
+    }
+
+    BakeTestTextureSpec spec = PlaneSpec("/Game/Ignis/T_Source", texels);
+    auto source = MakeBakeTestTexture(fixture.set, Seed, spec);
+    spec.path = "/Game/Ignis/T_Composite";
+    spec.variant = 1;
+    auto composite = MakeBakeTestTexture(fixture.set, Seed, spec);
+    spec.path = "/Game/Ignis/T_Cooked";
+    spec.variant = 2;
+    spec.cooked = true;
+    auto cooked = MakeBakeTestTexture(fixture.set, Seed, spec);
+    REQUIRE(source && composite && cooked);
+    REQUIRE(MakeTextureMaterial(fixture, 1));
+    REQUIRE(MakeTextureInstance(fixture, FirstInstanceId, "/Game/Ignis/MI_First", source.Value()));
+    REQUIRE(
+        MakeTextureInstance(fixture, SecondInstanceId, "/Game/Ignis/MI_Second", cooked.Value()));
+    REQUIRE(UseMaterial(fixture, CornellPart::Floor, FirstInstanceId));
+    REQUIRE(UseMaterial(fixture, CornellPart::Ceiling, SecondInstanceId));
+    // id의 원본(또는 저장된 mip 0) byte를 changed로 바꾼다.
+    const auto replaceBytes = [&](AssetId id) noexcept {
+        Array<uint8> bytes(allocator);
+        if (!ignis_test::detail::TextureBytes(changed.View(), graphics::PixelFormat::RGBA32Float,
+                                              bytes)) {
+            return false;
+        }
+
+        auto staged = fixture.set.StageBulk(id, Move(bytes));
+        return staged && EditTexture(fixture, id, [&](Texture& texture) noexcept {
+                   if (id == cooked.Value()) {
+                       texture.platformData.mips[0].bulk = staged.Value();
+                   } else {
+                       texture.source.bulk = staged.Value();
+                   }
+
+                   return true;
+               });
+    };
+    BakeExtractOptions options = fixture.Options();
+    options.nuggets = nuggets.cache.Get();
+    BakeExtractResult first;
+    REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, first).IsOk());
+    REQUIRE(first.status == BakeExtractStatus::Ok);
+    CHECK(first.surfaceStats.cached == 0);
+    for (const Input input : inputs) {
+        bool edited = true;
+        switch (input) {
+        case Input::Nothing:
+            break;
+        case Input::SourceBytes:
+            edited = replaceBytes(source.Value());
+            break;
+        case Input::CompositeBytes:
+            edited = replaceBytes(composite.Value());
+            break;
+        case Input::CookedMip:
+            edited = replaceBytes(cooked.Value());
+            break;
+        default:
+            edited = EditTexture(fixture, source.Value(), [&](Texture& texture) noexcept {
+                if (input == Input::Filter) {
+                    texture.filter = TextureFilter::Nearest;
+                } else if (input == Input::Brightness) {
+                    texture.adjustBrightness = NewBrightness;
+                } else if (input == Input::OnlyFirstMip) {
+                    texture.mipLoadOptions = TextureMipLoadOptions::OnlyFirstMip;
+                } else {
+                    const ObjectHandle self = RepresentativeOf(fixture, source.Value());
+                    const ObjectHandle other = RepresentativeOf(fixture, composite.Value());
+                    texture.compositeTextureMode = TextureCompositeMode::NormalRoughnessToRed;
+                    return fixture.set.Registry()
+                        .SetReference(fixture.set.Access(), self, texture.compositeTexture, other)
+                        .IsOk();
+                }
+
+                return true;
+            });
+            break;
+        }
+
+        REQUIRE(edited);
+        BakeExtractResult cached;
+        REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, cached).IsOk());
+        PrintDiagnostics(cached);
+        REQUIRE(cached.status == BakeExtractStatus::Ok);
+        const uint32 evaluated = cached.surfaceStats.surfaces - cached.surfaceStats.cached;
+        const uint32 expected = input == Input::Nothing ? 0 : 1;
+        if (evaluated != expected) {
+            printf("  input %u: %u evaluated, expected %u\n", static_cast<unsigned>(input),
+                   evaluated, expected);
+        }
+
+        CHECK(evaluated == expected);
+        BakeExtractResult plain;
+        REQUIRE(fixture.Extract(plain).IsOk());
+        CHECK(RevisionOf(cached) == RevisionOf(plain));
+    }
 }
 
 } // namespace bake_material_texture_extract_tests_file

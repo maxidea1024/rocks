@@ -17,18 +17,11 @@ using bake_surface::StoredBakeChannelValue;
 
 namespace {
 
-// 라이트맵 UV 채널(Cornell 육면체의 UV 1)을 U로 읽는 머티리얼이다.
-constexpr uint64 LightmapUvMaterial = 60;
-constexpr uint64 GlowMaterial = 61;
 constexpr uint64 DecalMaterial = 62;
 constexpr uint64 VolumeMaterial = 63;
 constexpr uint64 UnknownMaterial = 0xdead;
-constexpr int32 LightmapUvChannel = 1;
-constexpr LinearColor GlowColor(4.0f, 2.0f, 0.5f, 1.0f);
 // 표면이 하나도 이어지지 않는 상한이다(표면·텍스처마다 한 묶음).
 constexpr uint64 SmallestWorkingBytes = 1;
-constexpr Vec3d IsmPlace(3000.0, 0.0, 0.0);
-constexpr double IsmSize = 10.0;
 constexpr uint32 ColorComponents = 3;
 constexpr uint8 AbsentComponents = 0;
 
@@ -65,40 +58,6 @@ bool IsSolid(const BakeSurfaceImage& image, const LinearColor& color) noexcept {
     }
 
     return true;
-}
-
-// Floor에 UV1 머티리얼, Ceiling에 emissive 머티리얼을 쓰고 UV1 머티리얼의 ISM 하나를 더한다(재질
-// 공간·격자·정점 평가가 모두 있는 장면).
-bool BuildMixedScene(Fixture& fixture, ObjectHandle& ism) noexcept {
-    const AssetId uv = TestMaterialId(LightmapUvMaterial);
-    if (!fixture.Build() ||
-        !MakeTexCoordMaterial(fixture, uv, "/Game/Ignis/M_LightmapUv", LightmapUvChannel) ||
-        !MakeTestMaterial(fixture.set, TestMaterialId(GlowMaterial), "/Game/Ignis/M_Glow",
-                          [](TestMaterialGraph& graph, Material&) noexcept {
-                              material::Constant3Properties glow;
-                              glow.constant = GlowColor;
-                              const Guid node = TestMaterialNode(1);
-                              if (auto added = graph.Add(node, "Material.Constant3", glow);
-                                  !added) {
-                                  return added;
-                              }
-
-                              return graph.ToSurface(node, "EmissiveColor");
-                          }) ||
-        !UseMaterial(fixture, CornellPart::Floor, uv) ||
-        !UseMaterial(fixture, CornellPart::Ceiling, TestMaterialId(GlowMaterial))) {
-        return false;
-    }
-
-    const Transform place(Quatd::Identity(), Vec3d(0.0, 0.0, 0.0),
-                          Vec3d(IsmSize, IsmSize, IsmSize));
-    ism = fixture.SpawnIsm(fixture.scene.level, IsmPlace, Span<const Transform>(&place, 1));
-    SoftObjectRef<MaterialBase> reference(fixture.env.allocator);
-    return !ism.IsNull() && reference.TryAssign(uv, "").IsOk() &&
-           fixture.Edit<InstancedStaticMeshComponent>(
-               ism, [&](InstancedStaticMeshComponent& component) noexcept {
-                   return component.SetMaterial(0, reference);
-               });
 }
 
 } // namespace

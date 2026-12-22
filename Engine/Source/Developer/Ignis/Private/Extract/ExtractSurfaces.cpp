@@ -7,10 +7,14 @@
 #include "../Surface/BakeSurfaceNeighbors.h"
 #include "../Surface/BakeSurfaceVertices.h"
 #include "../Texture/BakeTextureBatches.h"
+#include "ExtractInstanceSurface.h"
 #include "ExtractParallel.h"
 #include "ExtractState.h"
+#include "ExtractSurfaceKeys.h"
+#include "ExtractSurfaceNuggets.h"
 #include "ExtractSurfaceTextures.h"
 
+#include <AssetNugget/NuggetCache.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <IgnisCore/Scene/BakeSurfaceSize.h>
@@ -18,7 +22,8 @@
 
 // 표면 단계다(Docs/Design/Ignis 14.9.5·14.9.9절 IG4a5c): 조합마다 계획과 상수 블록을 만들고, 표면을
 // 조합 순으로 텍스처 묶음에 나눠 평가한다. 표면 하나는 격자 덮기(또는 정점 모으기) → 평가 → 이웃
-// 채우기이고, 결과는 장면 배열의 제자리에 바로 쓴다. 묶음·작업을 어떻게 나눠도 같은 byte다.
+// 채우기이고, 결과는 장면 배열의 제자리에 바로 쓴다. 캐시가 있으면 먼저 찾고 평가한 것은 넣는다.
+// 묶음·작업을 어떻게 나눠도, 캐시에서 읽어도 같은 byte다.
 namespace rocks::bake_extract {
 
 namespace extract_surfaces {
@@ -50,6 +55,8 @@ struct SurfaceJob {
     // 인스턴스 공간이면 BakeScene::instanceSurfaces, 아니면 materialSurfaces 번호다.
     uint32 surface = 0;
     bool instanced = false;
+    // 너겟 키다(캐시가 있을 때만).
+    ContentHash key;
 };
 
 // 표면 하나의 작업 자료다(격자와 평가 목록 — 표면이 끝나면 버린다).
@@ -68,6 +75,7 @@ struct SurfaceWork {
     // 인스턴스 공간의 격자 한 변 또는 메시 정점 수다(재질 공간은 pass마다 다르다).
     uint32 size = 0;
     bake_surface::BakeGridGeometry geometry;
+    // 인스턴스 공간의 메시와 인스턴스 값이다.
     bake_material::BakeSupplyMesh mesh;
     bake_material::BakeSupplyInstance instance;
     // pass마다의 격자다.
@@ -118,6 +126,11 @@ public:
 
         if (auto created = CreateSurfaces(); !created) {
             return created;
+        }
+
+        state_.surfaceStats.surfaces = static_cast<uint32>(jobs_.Size());
+        if (auto looked = ReadNuggets(); !looked) {
+            return looked;
         }
 
         return EvaluateJobs();
@@ -277,6 +290,103 @@ private:
 
     Result<void> AddJob(const SurfaceJob& job) noexcept {
         return combos_[job.combo].ready ? jobs_.TryPushBack(job) : Result<void>::Success();
+    }
+
+    BakeSurfaceChannels& ChannelsOf(const SurfaceJob& job) noexcept {
+        return job.instanced ? scene_.instanceSurfaces[job.surface].channels
+                             : scene_.materialSurfaces[job.surface].channels;
+    }
+
+    // 표면마다 키를 만들어 캐시에서 찾고, 찾은 표면을 jobs_에서 뺀다.
+    Result<void> ReadNuggets() noexcept {
+        if (state_.nuggets == nullptr) {
+            return Result<void>::Success();
+        }
+
+        Array<SurfaceNuggetShape> shapes(state_.allocator);
+        if (auto keyed = MakeKeys(shapes); !keyed) {
+            return keyed;
+        }
+
+        Array<SurfaceNuggetRead> reads(state_.allocator);
+        if (auto sized = reads.TryResize(jobs_.Size()); !sized) {
+            return sized;
+        }
+
+        NuggetCache& nuggets = *state_.nuggets;
+        auto done = RunExtractTasks(state_, jobs_.Size(), [&](usize index) noexcept {
+            const SurfaceJob& job = jobs_[index];
+            auto read = ReadSurfaceNugget(scene_.GetAllocator(), nuggets, job.key, shapes[index],
+                                          ChannelsOf(job));
+            if (!read) {
+                return read.Error();
+            }
+
+            reads[index] = read.Value();
+            return ErrorCode::None;
+        });
+        if (!done) {
+            return done;
+        }
+
+        usize left = 0;
+        for (usize index = 0; index < jobs_.Size(); ++index) {
+            const SurfaceNuggetRead& read = reads[index];
+            if (read.hit) {
+                ++state_.surfaceStats.cached;
+                continue;
+            }
+
+            // 해석할 수 없는 값은 치운다(남기면 다시 만든 값의 Put이 늘 Conflict다).
+            if (read.broken) {
+                auto rejected =
+                    nuggets.Reject(NuggetBucketBakeSurface, jobs_[index].key, read.digest);
+                if (!rejected && nuggets.IsRequired()) {
+                    return Result<void>::Failure(rejected.Error());
+                }
+            }
+
+            jobs_[left++] = jobs_[index];
+        }
+
+        return jobs_.TryResize(left);
+    }
+
+    // jobs_마다 키와 읽은 값이 맞아야 하는 모양이다.
+    Result<void> MakeKeys(Array<SurfaceNuggetShape>& shapes) noexcept {
+        SurfaceKeys keys(state_);
+        if (auto ready = keys.Initialize(); !ready) {
+            return ready;
+        }
+
+        if (auto sized = shapes.TryResize(jobs_.Size()); !sized) {
+            return sized;
+        }
+
+        for (usize index = 0; index < jobs_.Size(); ++index) {
+            SurfaceJob& job = jobs_[index];
+            const BakeSurfacePlan& plan = combos_[job.combo].plan;
+            SurfaceNuggetShape& shape = shapes[index];
+            shape.plan = &plan;
+            Result<ContentHash> key = Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
+            if (job.instanced) {
+                const InstanceSurfaceInput input =
+                    InstanceSurfaceInputOf(state_, scene_, scene_.instanceSurfaces[job.surface]);
+                shape.sampling = input.sampling;
+                shape.instanceSize = input.size;
+                key = keys.InstanceKey(job.combo, plan, input);
+            } else {
+                key = keys.MaterialKey(job.combo, plan);
+            }
+
+            if (!key) {
+                return Result<void>::Failure(key.Error());
+            }
+
+            job.key = key.Value();
+        }
+
+        return Result<void>::Success();
     }
 
     // 표면을 텍스처 묶음마다 평가한다(jobs_는 조합 순이다).
@@ -483,7 +593,7 @@ private:
             if (job.instanced) {
                 FillInstance(work);
             } else {
-                work.channels = &scene_.materialSurfaces[job.surface].channels;
+                work.channels = &ChannelsOf(job);
                 work.geometry = bake_surface::BakeCanvasGeometry();
             }
         }
@@ -499,35 +609,43 @@ private:
             return evaluated;
         }
 
-        // 재질 공간은 빈 texel이 없고 정점 평가에는 이웃이 없다.
-        return RunExtractTasks(state_, works.Size(), [&](usize index) noexcept {
-            SurfaceWork& work = works[index];
-            if (!work.job.instanced || work.sampling != BakeSurfaceSampling::Grid ||
-                !combos_[work.job.combo].ready) {
-                return ErrorCode::None;
-            }
+        return RunExtractTasks(state_, works.Size(),
+                               [&](usize index) noexcept { return FinishSurface(works[index]); });
+    }
 
-            auto filled = bake_surface::FillBakeSurfaceNeighbors(state_.allocator, work.grids[0],
-                                                                 *work.channels);
-            return filled ? ErrorCode::None : filled.Error();
-        });
+    // 평가가 끝난 표면의 이웃을 채우고 캐시에 넣는다.
+    ErrorCode FinishSurface(SurfaceWork& work) noexcept {
+        if (!combos_[work.job.combo].ready) {
+            return ErrorCode::None;
+        }
+
+        // 재질 공간은 빈 texel이 없고 정점 평가에는 이웃이 없다.
+        if (work.job.instanced && work.sampling == BakeSurfaceSampling::Grid) {
+            if (auto filled = bake_surface::FillBakeSurfaceNeighbors(state_.allocator,
+                                                                     work.grids[0], *work.channels);
+                !filled) {
+                return filled.Error();
+            }
+        }
+
+        if (state_.nuggets == nullptr) {
+            return ErrorCode::None;
+        }
+
+        auto stored =
+            WriteSurfaceNugget(state_.allocator, *state_.nuggets, work.job.key, *work.channels);
+        return stored ? ErrorCode::None : stored.Error();
     }
 
     // 인스턴스 공간 표면의 기하와 인스턴스 값이다(굽기 LOD 빌드 결과를 빌린다).
     void FillInstance(SurfaceWork& work) noexcept {
         BakeInstanceSurface& surface = scene_.instanceSurfaces[work.job.surface];
-        const BakeInstance& instance = scene_.instances[surface.instance];
-        const InstanceRecord& record = state_.instances[state_.instanceOrder[surface.instance]];
-        const MeshComponent& component = state_.meshComponents[record.component];
-        const MeshAsset& asset = state_.meshes[component.mesh];
-        const StaticMeshBuildResult& built = asset.lods[record.lod];
-        const uint32 vertices = built.VertexCount();
-
+        const InstanceSurfaceInput input = InstanceSurfaceInputOf(state_, scene_, surface);
+        const StaticMeshBuildResult& built = *input.built;
         work.channels = &surface.channels;
-        work.sampling = surface.sampling;
-        work.size = surface.sampling == BakeSurfaceSampling::Grid
-                        ? BakeInstanceGridSize(scene_.allocations[instance.allocation].resolution)
-                        : vertices;
+        work.sampling = input.sampling;
+        work.size = input.size;
+        work.instance = input.instance;
         work.mesh.indices = built.indices.View();
         work.mesh.positions = built.positions.View();
         work.mesh.normals = built.normals.View();
@@ -536,42 +654,17 @@ private:
         work.mesh.texCoordChannels = built.texCoordChannels;
         work.mesh.texCoords = built.texCoords.View();
         work.mesh.colors = built.colors.View();
-        work.mesh.lightmapChannel = asset.lightmapChannel;
+        work.mesh.lightmapChannel = input.lightmapChannel;
 
-        const MeshBuildSection& section = built.sections[surface.section];
         work.geometry.indices = built.indices.View();
-        work.geometry.firstTriangle = section.firstIndex / 3;
-        work.geometry.triangleCount = section.triangleCount;
-        if (surface.sampling == BakeSurfaceSampling::Grid) {
+        work.geometry.firstTriangle = input.firstTriangle;
+        work.geometry.triangleCount = input.triangleCount;
+        if (input.sampling == BakeSurfaceSampling::Grid) {
             // 할당은 라이트맵 UV 채널이 있는 메시만 받는다(IGN002).
-            work.geometry.uvs = built.texCoords.View().Slice(
-                static_cast<usize>(asset.lightmapChannel) * vertices, vertices);
+            const usize vertices = built.VertexCount();
+            work.geometry.uvs =
+                built.texCoords.View().Slice(input.lightmapChannel * vertices, vertices);
         }
-
-        work.instance = InstanceValues(component, record.subIndex, asset);
-    }
-
-    static bake_material::BakeSupplyInstance InstanceValues(const MeshComponent& component,
-                                                            uint32 subIndex,
-                                                            const MeshAsset& asset) noexcept {
-        bake_material::BakeSupplyInstance values;
-        values.localToWorld = InstanceWorld(component, subIndex);
-        if (auto inverse = values.localToWorld.TryInverse(); inverse) {
-            values.worldToLocal = inverse.Value();
-        } else {
-            // 크기 0 축이 있으면 런타임처럼 3 × 3 부분과 이동이 0이다.
-            values.worldToLocal = Mat4d::Zero();
-            values.worldToLocal.SetRow(3, Vec4d(0.0, 0.0, 0.0, 1.0));
-        }
-
-        values.determinantSign = values.localToWorld.Determinant() < 0.0 ? -1.0f : 1.0f;
-        values.actorPosition = component.actorPosition;
-        // 런타임 메시 에셋의 경계는 LOD 0이다.
-        const MeshBuildBounds& bounds = asset.lods[0].bounds;
-        values.boundsCenter = (bounds.boxMin + bounds.boxMax) * 0.5;
-        values.boundsExtent = (bounds.boxMax - bounds.boxMin) * 0.5;
-        values.sphereRadius = bounds.sphereRadius;
-        return values;
     }
 
     uint32 PassSize(const SurfaceWork& work, uint32 pass) const noexcept {
@@ -641,6 +734,7 @@ private:
             for (uint32 pass = 0; pass < passes; ++pass) {
                 const uint32 batches =
                     bake_surface::BakeSurfaceBatchCount(EvaluationOf(works[index], pass));
+                state_.surfaceStats.batches += batches;
                 for (uint32 first = 0; first < batches;
                      first += bake_surface::BakeSurfaceTaskBatches) {
                     EvaluateTask task;

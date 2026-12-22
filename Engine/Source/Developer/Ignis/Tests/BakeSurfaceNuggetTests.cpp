@@ -1,0 +1,265 @@
+// 표면 너겟 캐시 시험이다(Docs/Design/Ignis 14.9.7절 "캐시" — IG4a5d): 채널 읽기·쓰기와 깨진 값,
+// 둘째 추출은 평가하지 않음(메모리·디스크), 키 항목마다 닿는 표면만 다시 평가, clip·two-sided만
+// 바꾸면 적중하고 장면에는 새 값이 담김. 텍스처 항목은 BakeMaterialTextureExtractTests.cpp가 본다.
+#include "../Private/Extract/ExtractSurfaceNuggets.h"
+#include "../Private/Surface/BakeSurfaceEvaluate.h"
+#include "../Private/Surface/BakeSurfacePlan.h"
+#include "IgnisMaterialExtractFixture.h"
+#include "IgnisNuggetScene.h"
+
+using namespace rocks;
+namespace bake_surface_nugget_tests_file {
+
+using namespace rocks::ignis_test;
+using namespace rocks::ignis_extract_test;
+using namespace rocks::bake_extract;
+using namespace rocks::bake_surface;
+
+namespace {
+
+// 섞인 장면의 평가할 표면 수다: 재질 공간 조합 넷(흰·빨강·초록·emissive)과 UV1 조합의 Floor·ISM.
+constexpr uint32 MixedSurfaces = 6;
+constexpr uint16 StoredHalf = 0x3800;
+constexpr uint8 GarbageByte = 0xAB;
+constexpr ContentHash TestKey{{1, 2, 3}};
+constexpr float NewBoost = 2.0f;
+constexpr float NewScale = 0.5f;
+constexpr float NewClip = 0.75f;
+constexpr int32 NewResolution = 64;
+constexpr Vec3d MovedIsm(2500.0, 100.0, 0.0);
+
+// id 패키지의 대표 객체를 고친다.
+template <typename T, typename Edit>
+bool EditAsset(Fixture& fixture, AssetId id, Edit&& edit) noexcept {
+    ObjectRegistry& registry = fixture.set.Registry();
+    const ObjectAccessContext access = fixture.set.Access();
+    auto package = fixture.set.Open(id);
+    if (!package) {
+        return false;
+    }
+
+    auto object = registry.FindChild(access, package.Value(), "");
+    if (!object) {
+        return false;
+    }
+
+    auto borrowed = registry.ResolveForWrite<T>(access, object.Value());
+    if (!borrowed) {
+        return false;
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return false;
+    }
+
+    edit(*value.Value());
+    return true;
+}
+
+bool ExtractCached(Fixture& fixture, NuggetScene& nuggets, BakeExtractResult& out) noexcept {
+    BakeExtractOptions options = fixture.Options();
+    options.nuggets = nuggets.cache.Get();
+    const bool extracted = ExtractBakeScene(fixture.GetWorld(), options, out).IsOk();
+    PrintDiagnostics(out);
+    return extracted && out.status == BakeExtractStatus::Ok;
+}
+
+const BakeMaterialSurface* SurfaceOf(const BakeExtractResult& result, AssetId material) noexcept {
+    for (usize index = 0; index < result.scene.materialCombos.Size(); ++index) {
+        if (result.scene.materialCombos[index].material == material) {
+            return &result.scene.materialSurfaces[index];
+        }
+    }
+
+    return nullptr;
+}
+
+} // namespace
+
+// 쓴 채널을 그대로 읽는다. 해석할 수 없는 byte와 계획과 다른 크기는 깨진 값이고, 치운 뒤에는 다시
+// 쓸 수 있다.
+TEST(BakeSurfaceNugget_ReadWrite) {
+    SystemAllocator allocator;
+    NuggetScene nuggets(allocator);
+    REQUIRE(nuggets.ready);
+    BakeSurfacePlan plan;
+    plan.channels = BakeChannelsOf(BakeBlendMode::Opaque, false);
+    plan.passCount = 1;
+    plan.passes[0].channels = plan.channels;
+    plan.passes[0].size = 16;
+    const SurfaceNuggetShape shape{&plan, BakeSurfaceSampling::Grid, 0};
+    BakeSurfaceChannels loaded(allocator);
+    auto read = ReadSurfaceNugget(allocator, *nuggets.cache, TestKey, shape, loaded);
+    REQUIRE(static_cast<bool>(read));
+    CHECK(!read.Value().hit && !read.Value().broken);
+
+    // 해석할 수 없는 값이다.
+    NuggetValue garbage(allocator);
+    REQUIRE(garbage.bytes.TryPushBack(GarbageByte).IsOk());
+    NuggetCachePut put;
+    put.bucket = NuggetBucketBakeSurface;
+    put.key = TestKey;
+    put.values = Span<NuggetValue>(&garbage, 1);
+    REQUIRE(nuggets.cache->Put(put).status == NuggetStatus::Stored);
+    REQUIRE(nuggets.Reopen());
+    read = ReadSurfaceNugget(allocator, *nuggets.cache, TestKey, shape, loaded);
+    REQUIRE(static_cast<bool>(read));
+    CHECK(!read.Value().hit && read.Value().broken);
+    CHECK(!loaded.albedo.IsPresent());
+    auto rejected = nuggets.cache->Reject(NuggetBucketBakeSurface, TestKey, read.Value().digest);
+    REQUIRE(static_cast<bool>(rejected));
+    CHECK(rejected.Value());
+
+    BakeSurfaceChannels channels(allocator);
+    REQUIRE(PrepareBakeSurfaceChannels(plan.channels, 16, 16 * 16, channels).IsOk());
+    channels.albedo.values[5] = StoredHalf;
+    REQUIRE(WriteSurfaceNugget(allocator, *nuggets.cache, TestKey, channels).IsOk());
+    REQUIRE(nuggets.Reopen());
+    read = ReadSurfaceNugget(allocator, *nuggets.cache, TestKey, shape, loaded);
+    REQUIRE(static_cast<bool>(read));
+    REQUIRE(read.Value().hit && !read.Value().broken);
+    REQUIRE(loaded.albedo.values.Size() == channels.albedo.values.Size());
+    CHECK(loaded.albedo.values[5] == StoredHalf && loaded.albedo.values[4] == 0);
+    CHECK(loaded.normal.size == 16 && !loaded.opacity.IsPresent());
+
+    // 크기나 있는 채널이 계획과 다르면 깨진 값이다.
+    const SurfaceNuggetShape larger{&plan, BakeSurfaceSampling::Grid, 32};
+    read = ReadSurfaceNugget(allocator, *nuggets.cache, TestKey, larger, loaded);
+    CHECK(read && !read.Value().hit && read.Value().broken);
+    BakeSurfacePlan masked = plan;
+    masked.channels = BakeChannelsOf(BakeBlendMode::Masked, false);
+    masked.passes[0].channels = masked.channels;
+    const SurfaceNuggetShape other{&masked, BakeSurfaceSampling::Grid, 0};
+    read = ReadSurfaceNugget(allocator, *nuggets.cache, TestKey, other, loaded);
+    CHECK(read && !read.Value().hit && read.Value().broken);
+}
+
+// 둘째 추출은 모두 적중해 평가 묶음이 0이고 장면 byte가 같다. 캐시를 다시 열어도(디스크) 같다.
+// 캐시가 없는 추출과도 같다.
+TEST(BakeSurfaceNugget_SecondExtract) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    NuggetScene nuggets(fixture.env.allocator);
+    REQUIRE(nuggets.ready);
+    ObjectHandle ism;
+    REQUIRE(BuildMixedScene(fixture, ism));
+    BakeExtractResult plain;
+    REQUIRE(fixture.Extract(plain).IsOk());
+    REQUIRE(plain.status == BakeExtractStatus::Ok);
+    CHECK(plain.surfaceStats.surfaces == MixedSurfaces);
+    CHECK(plain.surfaceStats.cached == 0);
+    CHECK(plain.surfaceStats.batches > 0);
+
+    BakeExtractResult first;
+    REQUIRE(ExtractCached(fixture, nuggets, first));
+    CHECK(first.surfaceStats.cached == 0);
+    CHECK(first.surfaceStats.batches == plain.surfaceStats.batches);
+    CHECK(RevisionOf(first) == RevisionOf(plain));
+
+    for (const bool reopen : {false, true}) {
+        REQUIRE(!reopen || nuggets.Reopen());
+        BakeExtractResult again;
+        REQUIRE(ExtractCached(fixture, nuggets, again));
+        CHECK(again.surfaceStats.surfaces == MixedSurfaces);
+        CHECK(again.surfaceStats.cached == MixedSurfaces);
+        CHECK(again.surfaceStats.batches == 0);
+        CHECK(RevisionOf(again) == RevisionOf(plain));
+    }
+}
+
+// 바꾼 입력이 닿는 표면만 다시 평가하고, 결과는 캐시 없는 추출과 같다. clip과 two-sided는 채널에
+// 닿지 않아 모두 적중하고 장면에는 새 값이 담긴다.
+TEST(BakeSurfaceNugget_KeyInputs) {
+    enum class Input : uint8 {
+        EmissiveBoost,
+        DiffuseBoost,
+        ExportScale,
+        CastShadowAsMasked,
+        Clip,
+        TwoSided,
+        Instance,
+        Resolution,
+        LightmapChannel,
+    };
+    // 앞 변경 위에 이어서 바꾼다.
+    const struct {
+        Input input;
+        uint32 evaluated;
+    } cases[] = {
+        {Input::EmissiveBoost, 1},      {Input::DiffuseBoost, 1}, {Input::ExportScale, 1},
+        {Input::CastShadowAsMasked, 1}, {Input::Clip, 0},         {Input::TwoSided, 0},
+        {Input::Instance, 1},           {Input::Resolution, 1},   {Input::LightmapChannel, 2}};
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    NuggetScene nuggets(fixture.env.allocator);
+    REQUIRE(nuggets.ready);
+    ObjectHandle ism;
+    REQUIRE(BuildMixedScene(fixture, ism));
+    BakeExtractResult first;
+    REQUIRE(ExtractCached(fixture, nuggets, first));
+    const AssetId glow = TestMaterialId(GlowMaterial);
+    for (const auto& item : cases) {
+        const auto edit = [&](Material& material) noexcept {
+            switch (item.input) {
+            case Input::EmissiveBoost:
+                material.lightBakeSettings.emissiveBoost = NewBoost;
+                break;
+            case Input::DiffuseBoost:
+                material.lightBakeSettings.diffuseBoost = NewBoost;
+                break;
+            case Input::ExportScale:
+                material.lightBakeSettings.exportResolutionScale = NewScale;
+                break;
+            case Input::CastShadowAsMasked:
+                material.lightBakeSettings.castShadowAsMasked = true;
+                break;
+            case Input::Clip:
+                material.traits.opacityMaskClipValue = NewClip;
+                break;
+            default:
+                material.traits.twoSided = true;
+                break;
+            }
+        };
+        switch (item.input) {
+        case Input::Instance:
+            // ISM을 옮기면 장면 원점도 바뀌지만 Floor의 값은 world 기준이라 그대로다.
+            REQUIRE(fixture.Edit<InstancedStaticMeshComponent>(
+                ism, [](InstancedStaticMeshComponent& component) noexcept {
+                    return component.SetRelativeLocation(MovedIsm);
+                }));
+            break;
+        case Input::Resolution:
+            REQUIRE(fixture.OverrideResolution(CornellPart::Floor, NewResolution));
+            break;
+        case Input::LightmapChannel:
+            REQUIRE(EditAsset<StaticMesh>(fixture, fixture.mesh, [](StaticMesh& mesh) noexcept {
+                mesh.lightMapCoordinateIndex = 0;
+            }));
+            break;
+        default:
+            REQUIRE(EditAsset<Material>(fixture, glow, edit));
+            break;
+        }
+
+        BakeExtractResult cached;
+        REQUIRE(ExtractCached(fixture, nuggets, cached));
+        BakeExtractResult plain;
+        REQUIRE(fixture.Extract(plain).IsOk());
+        const uint32 evaluated = cached.surfaceStats.surfaces - cached.surfaceStats.cached;
+        if (evaluated != item.evaluated) {
+            printf("  input %u: %u evaluated, expected %u\n", static_cast<unsigned>(item.input),
+                   evaluated, item.evaluated);
+        }
+
+        CHECK(evaluated == item.evaluated);
+        CHECK(RevisionOf(cached) == RevisionOf(plain));
+        const BakeMaterialSurface* surface = SurfaceOf(cached, glow);
+        REQUIRE(surface != nullptr);
+        CHECK((surface->opacityClip == NewClip) == (item.input >= Input::Clip));
+        CHECK(surface->twoSided == (item.input >= Input::TwoSided));
+    }
+}
+
+} // namespace bake_surface_nugget_tests_file

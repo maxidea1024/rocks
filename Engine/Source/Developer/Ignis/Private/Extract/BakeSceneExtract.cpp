@@ -61,6 +61,8 @@ Result<void> RunStages(bake_extract::ExtractState& state, Span<const ObjectHandl
         return surfaces;
     }
 
+    out.surfaceStats = state.surfaceStats;
+
     return bake_extract::AssembleDiagnostics(state, out);
 }
 

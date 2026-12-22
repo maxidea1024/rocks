@@ -92,4 +92,46 @@ inline bool ExtractWith(Fixture& fixture, AssetId material, BakeExtractResult& o
     return UseMaterial(fixture, CornellPart::Floor, material) && fixture.Extract(out).IsOk();
 }
 
+// 라이트맵 UV 채널(Cornell 육면체의 UV 1)을 U로 읽는 머티리얼이다.
+inline constexpr uint64 LightmapUvMaterial = 60;
+inline constexpr uint64 GlowMaterial = 61;
+inline constexpr int32 LightmapUvChannel = 1;
+inline constexpr LinearColor GlowColor(4.0f, 2.0f, 0.5f, 1.0f);
+inline constexpr Vec3d IsmPlace(3000.0, 0.0, 0.0);
+inline constexpr double IsmSize = 10.0;
+
+// Floor에 UV1 머티리얼, Ceiling에 emissive 머티리얼을 쓰고 UV1 머티리얼의 ISM 하나를 더한다(재질
+// 공간·격자·정점 평가가 모두 있는 장면).
+inline bool BuildMixedScene(Fixture& fixture, ObjectHandle& ism) noexcept {
+    const AssetId uv = TestMaterialId(LightmapUvMaterial);
+    if (!fixture.Build() ||
+        !MakeTexCoordMaterial(fixture, uv, "/Game/Ignis/M_LightmapUv", LightmapUvChannel) ||
+        !MakeTestMaterial(fixture.set, TestMaterialId(GlowMaterial), "/Game/Ignis/M_Glow",
+                          [](TestMaterialGraph& graph, Material&) noexcept {
+                              material::Constant3Properties glow;
+                              glow.constant = GlowColor;
+                              const Guid node = TestMaterialNode(1);
+                              if (auto added = graph.Add(node, "Material.Constant3", glow);
+                                  !added) {
+                                  return added;
+                              }
+
+                              return graph.ToSurface(node, "EmissiveColor");
+                          }) ||
+        !UseMaterial(fixture, CornellPart::Floor, uv) ||
+        !UseMaterial(fixture, CornellPart::Ceiling, TestMaterialId(GlowMaterial))) {
+        return false;
+    }
+
+    const Transform place(Quatd::Identity(), Vec3d(0.0, 0.0, 0.0),
+                          Vec3d(IsmSize, IsmSize, IsmSize));
+    ism = fixture.SpawnIsm(fixture.scene.level, IsmPlace, Span<const Transform>(&place, 1));
+    SoftObjectRef<MaterialBase> reference(fixture.env.allocator);
+    return !ism.IsNull() && reference.TryAssign(uv, "").IsOk() &&
+           fixture.Edit<InstancedStaticMeshComponent>(
+               ism, [&](InstancedStaticMeshComponent& component) noexcept {
+                   return component.SetMaterial(0, reference);
+               });
+}
+
 } // namespace rocks::ignis_extract_test
