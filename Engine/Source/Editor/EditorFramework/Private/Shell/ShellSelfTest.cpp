@@ -3012,6 +3012,19 @@ void CheckEditorWorldSubsystems(World& world, const config::ConfigContext* setti
     expect(world.Tags() != nullptr, "the editor World has the shell tag dictionary");
 }
 
+// 편집 World가 구운 조명 유효성을 프레임마다 고치는지 본다(Docs/Design/Ignis 14.9.10절 IG4b3).
+void CheckLightingValidity(ui::UiWindowSet& windows, World& world, const auto& expect) noexcept {
+    const auto* registry = world.GetSubsystem<LevelLightingRegistry>();
+    expect(registry != nullptr, "the editing World has the baked lighting registry");
+    if (registry == nullptr) {
+        return;
+    }
+
+    const uint64 before = registry->Stats().validityUpdates;
+    expect(DrawShellFrames(windows) && registry->Stats().validityUpdates > before,
+           "shell frames update the baked lighting validity of the editing World");
+}
+
 // New Level 만들기 검사다(38장 38.4절 — SL2, self-test 프로젝트에서만 — 레벨을 만든다): 열린 레벨
 // 없이 대화상자를 열고 이름 상자(처음 초점, 비운 NewLevel)에서 Enter를 누르면 OK로 닫히고 그 경로에
 // 레벨을 만들어 연다. 연 편집 World의 subsystem·설정을 보고(CheckEditorWorldSubsystems) 레벨
@@ -3040,6 +3053,7 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
     expect(windows.ActiveModalWindow() == nullptr, "the New Level dialog is closed after OK");
     if (World* world = levels.Session().GetWorld(); world != nullptr) {
         CheckEditorWorldSubsystems(*world, settings, names, expect);
+        CheckLightingValidity(windows, *world, expect);
         // 레벨 viewport 패널 검사를 레벨이 열린 채 다시 부른다(42.9절 6 — picking).
         const auto capture = [&allocator, &windows, &primary](StringView fileName) noexcept {
             ShellImage image(allocator);
@@ -3655,25 +3669,6 @@ void CheckAssetSource(const ShellAssetSource& assetSource, ModuleLoader& modules
            "the service table has the editor asset prepare service");
 }
 
-// 구운 조명 유효성 검사다(Docs/Design/Ignis 14.9.10절 IG4b3): 셸이 에셋 세션을 연 뒤 hook을 걸었고,
-// 셸 프레임이 편집 World의 조명 등록부를 갱신한다.
-void CheckLightingValidity(ui::UiWindowSet& windows, ShellLevels& levels,
-                           const auto& expect) noexcept {
-    expect(GetLightingValidityProvider() != nullptr,
-           "the shell installs the baked lighting validity check");
-    World* world = levels.Session().GetWorld();
-    const auto* registry =
-        world != nullptr ? world->GetSubsystem<LevelLightingRegistry>() : nullptr;
-    expect(registry != nullptr, "the editing World has the baked lighting registry");
-    if (registry == nullptr) {
-        return;
-    }
-
-    const uint64 before = registry->Stats().validityUpdates;
-    expect(DrawShellFrames(windows) && registry->Stats().validityUpdates > before,
-           "shell frames update the baked lighting validity of the editing World");
-}
-
 // Sparks 리터럴 사전 검사다(34장 34.4절): 사람 없는 실행은 파일을 쓰지 않고, 메모리에 지은 글자에
 // format·tags·actions 절이 있다. 설정 문맥이 있으면 cvars 절에 셸 CVar(내보내는 타입의 첫 변수)
 // 이름이 들어 있다.
@@ -3816,7 +3811,8 @@ int32 RunShellSelfTest(
         // 에디터 에셋 원천이 self-test 프로젝트에서 돈다(39.3절 4 ES4a — 사용자 프로젝트는 프로필에
         // 따라 실패할 수 있어 보지 않는다).
         CheckAssetSource(assetSource, modules, expect);
-        CheckLightingValidity(windows, levels, expect);
+        expect(GetLightingValidityProvider() != nullptr,
+               "the shell installs the baked lighting validity check");
         // Tryout 검사는 레벨을 만들므로 self-test 프로젝트에서만 한다(35.13절 6).
         // Play 전에 Sparks 콤보로 World override Director를 고른다(41장 41.6절 1).
         auto pickDirector = TryoutDirectorPick::TryCreateLambda(
