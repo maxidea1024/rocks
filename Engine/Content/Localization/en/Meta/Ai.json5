@@ -176,6 +176,10 @@
       "source": "Geometry trace channel.",
       "context": "rocks::EnvTraceData::traceChannel Help"
     },
+    "0bf435e9-4406-7711-657a-3dc81904690e": {
+      "source": "Bt Script Task",
+      "context": "rocks::BtScriptTask DisplayName"
+    },
     "0bff8c5a-36ee-3a34-19aa-07e27f550c28": {
       "source": "New Move To nodes finish when the agent overlaps the goal.",
       "context": "rocks::AiSettings::finishMoveOnGoalOverlap Help"
@@ -427,6 +431,10 @@
     "1fb01068-b61f-defd-e2b3-87da8098c27f": {
       "source": "Condition",
       "context": "Category Condition"
+    },
+    "200d3feb-7ac8-f628-c4b2-095a3088e5e2": {
+      "source": "Script Node Objects",
+      "context": "rocks::BehaviorTreeComponent::scriptNodeObjects_ DisplayName"
     },
     "20252e68-0599-9e70-ec29-3f2eeeaca241": {
       "source": "Line B",
@@ -1091,6 +1099,10 @@
     "4d0ba361-7e7b-ba82-3df8-e8c123b6a544": {
       "source": "Float",
       "context": "rocks::AiParamType::Float DisplayName"
+    },
+    "4d32cb4b-c956-f2be-d9ec-f92b80ae4ac6": {
+      "source": "Tick Interval",
+      "context": "rocks::BtTaskScriptNode::tickInterval DisplayName"
     },
     "4d4a3c61-e8d3-facc-811c-e1c36e7afbf6": {
       "source": "Number of rings.",
@@ -2352,6 +2364,10 @@
       "source": "String",
       "context": "rocks::BlackboardKeyKind::String DisplayName"
     },
+    "af89e9ce-2366-ac7d-ac37-c68bd53fd69b": {
+      "source": "Custom Description",
+      "context": "rocks::BtTaskScriptNode::customDescription DisplayName"
+    },
     "aff7f0ad-8b5c-a592-05e7-3403dbc23492": {
       "source": "Base Class",
       "context": "rocks::BtTaskSetKeyValueClass::baseClass DisplayName"
@@ -2928,6 +2944,10 @@
       "source": "Dot 2D",
       "context": "rocks::EnvTestDotMode::Dot2D DisplayName"
     },
+    "db9bcf80-bacb-79e7-c20f-6e2ea634e685": {
+      "source": "Script",
+      "context": "Category Script"
+    },
     "dc5d1433-c465-b100-aec9-0cd090d534a7": {
       "source": "Lose Sight Radius",
       "context": "rocks::AiSenseConfigSight::loseSightRadius DisplayName"
@@ -3027,6 +3047,10 @@
     "e45a304a-8ba4-8ed8-191b-2c5c4be8be56": {
       "source": "Circle Radius",
       "context": "rocks::EnvQueryGeneratorOnCircle::circleRadius DisplayName"
+    },
+    "e478aed1-c03b-3f3f-4e3a-5b29d66bf52c": {
+      "source": "Script Class",
+      "context": "rocks::BtTaskScriptNode::scriptClass DisplayName"
     },
     "e49947a9-7066-ca75-8712-21c01cbff6c0": {
       "source": "Query parameter type.",
@@ -3251,6 +3275,10 @@
     "ef2931e4-543b-17ff-29e9-321619afa4f5": {
       "source": "Arc Angle",
       "context": "rocks::EnvQueryGeneratorOnCircle::arcAngle DisplayName"
+    },
+    "ef3eedaa-e971-4692-0ab1-2877d1939b2c": {
+      "source": "Bt Task Script Node",
+      "context": "rocks::BtTaskScriptNode DisplayName"
     },
     "ef4eedca-1ddd-51f2-82d5-5b19c9aa9022": {
       "source": "Override Filter",

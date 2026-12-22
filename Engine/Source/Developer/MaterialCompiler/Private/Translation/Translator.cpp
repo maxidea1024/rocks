@@ -283,16 +283,17 @@ bool Translator::HasConnection(const nodegraph::GraphNode& consumer, Name pin) c
     return false;
 }
 
-Result<bool> Translator::ReferenceSampler(uint8 source, Guid id, uint32& count) noexcept {
-    count = static_cast<uint32>(samplers_.Size());
+Result<bool> Translator::ReferenceSampler(uint8 source, Guid id, uint32 samplers,
+                                          uint32& count) noexcept {
+    count = samplerCount_;
     for (const SamplerSlot& slot : samplers_) {
         if (slot.source == source && slot.id == id) {
             return Result<bool>::Success(true);
         }
     }
 
-    if (samplers_.Size() >= Target(MaterialTargetField::MaxSamplers).maxSamplers) {
-        count = static_cast<uint32>(samplers_.Size() + 1);
+    if (samplerCount_ + samplers > Target(MaterialTargetField::MaxSamplers).maxSamplers) {
+        count = samplerCount_ + samplers;
         return Result<bool>::Success(false);
     }
 
@@ -300,7 +301,8 @@ Result<bool> Translator::ReferenceSampler(uint8 source, Guid id, uint32& count) 
         return Result<bool>::Failure(added.Error());
     }
 
-    count = static_cast<uint32>(samplers_.Size());
+    samplerCount_ += samplers;
+    count = samplerCount_;
     return Result<bool>::Success(true);
 }
 
@@ -592,16 +594,13 @@ Result<void> Translator::BuildIndex() noexcept {
 
     // 문서에 없는 종류 이름은 pool에 없으므로(TryFind NotFound) 표에 넣지 않는다.
     const Span<const LoweringEntry> groups[] = {
-        ConstantLowerings(),      MathLowerings(),
-        FlowLowerings(),          ContextValueLowerings(),
-        CoordinateLowerings(),    TransformLowerings(),
-        SwitchLowerings(),        InterpolatorLowerings(),
-        SupplyLowerings(),        ParameterLowerings(),
-        TextureLowerings(),       SceneLowerings(),
-        SurfaceLowerings(),       SurfaceOperatorLowerings(),
-        SurfaceHelperLowerings(), OutputInputLowerings(),
-        AttributeLowerings(),     FunctionLowerings(),
-        AdvancedLowerings(),      NoiseLowerings(),
+        ConstantLowerings(),      MathLowerings(),         FlowLowerings(),
+        ContextValueLowerings(),  CoordinateLowerings(),   TransformLowerings(),
+        SwitchLowerings(),        InterpolatorLowerings(), SupplyLowerings(),
+        ParameterLowerings(),     TextureLowerings(),      SparseVolumeTextureLowerings(),
+        SceneLowerings(),         SurfaceLowerings(),      SurfaceOperatorLowerings(),
+        SurfaceHelperLowerings(), OutputInputLowerings(),  AttributeLowerings(),
+        FunctionLowerings(),      AdvancedLowerings(),     NoiseLowerings(),
         CustomLowerings()};
     for (Span<const LoweringEntry> group : groups) {
         for (const LoweringEntry& entry : group) {
@@ -1897,6 +1896,8 @@ IrTextureKind PendingTextureKind(MaterialPinType pin) noexcept {
         return IrTextureKind::Texture3D;
     case MaterialPinType::TextureExternal:
         return IrTextureKind::External;
+    case MaterialPinType::SparseVolumeTexture:
+        return IrTextureKind::SparseVolumeTexture;
     default:
         return IrTextureKind::None;
     }
