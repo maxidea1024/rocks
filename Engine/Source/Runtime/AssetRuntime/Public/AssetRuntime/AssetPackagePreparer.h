@@ -4,9 +4,9 @@
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 
-// 패키지 준비자다(Docs/Design/AssetSystem 22.4절 2 — SP-AS5 EPS5). 에디터 원천(EditorAssetSource)이
+// 패키지 준비자다(Docs/Design/AssetSystem 22.4절 2 — SP-AS5 EPS5). 에디터 소스(EditorAssetSource)이
 // 구현하고 AssetManager가 요청 앞에서 부른다: 아직 쿠킹하지 않은 에디터 패키지를 쿠킹해 그 항목을
-// AssetManager 표로 넘긴 뒤 로더가 지금처럼 읽는다.
+// AssetManager 테이블로 넘긴 뒤 로더가 지금처럼 읽는다.
 namespace rocks {
 
 class DerivedAssetRecipes;
@@ -58,7 +58,7 @@ struct AssetPrimaryInfo {
 
 // Pump의 일이다.
 enum class AssetPrepareWork : uint8 {
-    // 끝난 준비를 넘기기만 한다(AssetManager Pump — 쿠킹은 원천이 프레임 밖 Tick에서 한다).
+    // 끝난 준비를 넘기기만 한다(AssetManager Pump — 쿠킹은 소스가 프레임 밖 Tick에서 한다).
     Deliver,
     // 이 client의 Pending 준비를 모두 쿠킹하고 넘긴다(LoadBlocking 호출 자리 — 게임 코드면 프레임
     // 안일 수 있다). 넘기기가 Draining으로 미뤄진 것 말고는 모두 Ready·Failed가 된다.
@@ -89,7 +89,7 @@ public:
     // Pump에서 대상이 Ready·Failed가 됐으면 그 결과를 따르고, 아니면 그 오류로 끝난다.
     virtual Result<void> Pump(AssetEntrySink& sink, AssetPrepareWork work) noexcept = 0;
 
-    // 로드 없이 읽는 조회다(원천 모드에서는 로더 표보다 먼저 본다 — 색인이 권위다). 없으면
+    // 로드 없이 읽는 조회다(소스 모드에서는 로더 테이블보다 먼저 본다 — 색인이 권위다). 없으면
     // NotFound.
     virtual Result<AssetId> FindByPath(StringView path) const noexcept = 0;
     virtual Result<TypeId> AssetType(AssetId asset) const noexcept = 0;

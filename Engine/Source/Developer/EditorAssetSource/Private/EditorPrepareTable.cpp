@@ -8,7 +8,7 @@
 #include <Core/Move.h>
 #include <Platform/Clock.h>
 
-// 원천의 준비 기록·handle 표다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부" — AS5d2a).
+// 소스의 준비 기록·handle 테이블이다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부" — AS5d2a).
 namespace rocks {
 
 namespace {
@@ -160,8 +160,8 @@ EditorPrepareRecord* FindPrepareRecordFor(EditorAssetSource::Impl& impl, AssetId
     return best;
 }
 
-// 칸 하나를 더 쓸 용량을 잡는다(표와 빈 칸 목록 — 빈 칸 목록은 칸 수만큼이라 놓기가 할당하지
-// 않는다). 표가 uint32 번호를 넘으면 CapacityExceeded다.
+// 칸 하나를 더 쓸 용량을 잡는다(테이블과 빈 칸 목록 — 빈 칸 목록은 칸 수만큼이라 놓기가 할당하지
+// 않는다). 테이블이 uint32 번호를 넘으면 CapacityExceeded다.
 template <typename Slot>
 Result<void> ReservePrepareSlot(Array<Slot>& table, Array<uint32>& free) noexcept {
     if (!free.IsEmpty()) {

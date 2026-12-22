@@ -12,12 +12,12 @@
 #include <TestSupport/Test.h>
 #include <string.h>
 
-// 에디터 원천 계약 위반 죽음 시험이다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부" — AS5d2a):
+// 에디터 소스 계약 위반 죽음 시험이다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부" — AS5d2a):
 // 모르는 handle(범위 밖·놓음·세대 다름·다른 client — Status·Release), handle이 남은 client 파괴,
-// 다른 원천의 client 파괴, client가 남은 원천 파괴, 다른 스레드의
+// 다른 소스의 client 파괴, client가 남은 소스 파괴, 다른 스레드의
 // Status·Release·DestroyClient·접근자, listener 계약(22.4.1 AS5e1 — 모르는 토큰·Initialize 전·다른
-// 스레드의 RemoveListener, listener가 남은 원천 파괴, listener 안 Release·DestroyClient·
-// RemoveListener), 서비스 계약(22.4.1 AS5e2 — Initialize 전 원천, 내주지 않은 준비자 놓기, 준비자가
+// 스레드의 RemoveListener, listener가 남은 소스 파괴, listener 안 Release·DestroyClient·
+// RemoveListener), 서비스 계약(22.4.1 AS5e2 — Initialize 전 소스, 내주지 않은 준비자 놓기, 준비자가
 // 남은 서비스 파괴), Thread 방식에서 일이 있는 동안 Record 읽기(22.4.2 9 AS5f3b). 자식 프로세스
 // probe가 Fatal로 끝나고 stderr에 그 문구가 있는지 본다.
 namespace rocks::test::editor_asset_source_death_tests_file {
@@ -69,7 +69,7 @@ void RunOffThread(void* context) noexcept {
     }
 }
 
-// Initialize한 원천을 다른 스레드에서 파괴한다.
+// Initialize한 소스를 다른 스레드에서 파괴한다.
 int DestroySourceOffThread(SourceScene& scene) noexcept {
     auto made = UniquePtr<EditorAssetSource>::TryMake(scene.env.allocator);
     if (!made || !made.Value()->Initialize(scene.Config())) {
@@ -119,7 +119,7 @@ public:
     StringView scenario{};
 };
 
-// listener 시나리오다. 돌아오면 검출이 빠졌다는 뜻이다(listener-source는 6 — 원천 파괴 때 Fatal).
+// listener 시나리오다. 돌아오면 검출이 빠졌다는 뜻이다(listener-source는 6 — 소스 파괴 때 Fatal).
 int RunListenerScenario(SourceScene& scene, StringView scenario) noexcept {
     if (scenario == StringView("listener-remove-uninitialized")) {
         EditorAssetSource idle;
@@ -199,7 +199,7 @@ int RunServiceScenario(SourceScene& scene, StringView scenario) noexcept {
 
     EditorAssetSourceService service(source);
     if (scenario == StringView("service-foreign")) {
-        // 원천에서 바로 만든 client는 이 서비스가 내준 것이 아니다.
+        // 소스에서 바로 만든 client는 이 서비스가 내준 것이 아니다.
         auto client = source.CreateClient();
         if (!client) {
             return 4;
@@ -229,7 +229,7 @@ int RunServiceScenario(SourceScene& scene, StringView scenario) noexcept {
 
         return 6;
     } else if (scenario == StringView("service-thread")) {
-        // 진단 접근자도 원천 스레드 규칙을 따른다.
+        // 진단 접근자도 소스 스레드 규칙을 따른다.
         platform::Thread thread;
         if (thread.Start(
                 [](void* context) noexcept {
@@ -280,7 +280,7 @@ int ReadRecordWhilePreparing(AssetEnv& env) noexcept {
     return 0;
 }
 
-// 시나리오를 원천 하나·client 둘로 돈다. 돌아오면 검출이 빠졌다는 뜻이다.
+// 시나리오를 소스 하나·client 둘로 돈다. 돌아오면 검출이 빠졌다는 뜻이다.
 int RunScenario(SourceScene& scene, StringView scenario) noexcept {
     if (scenario == StringView("thread-source")) {
         return DestroySourceOffThread(scene);
@@ -396,7 +396,7 @@ int SourceFatalProbe(int argc, const char* const* argv) noexcept {
         return 2;
     }
 
-    // Thread 장면은 자기 원천 장면을 만든다(같은 env에 장면 둘을 만들지 않는다).
+    // Thread 장면은 자기 소스 장면을 만든다(같은 env에 장면 둘을 만들지 않는다).
     if (StringView(argv[ScenarioArgument]) == StringView("thread-record")) {
         return ReadRecordWhilePreparing(env);
     }
@@ -432,8 +432,8 @@ TEST(EditorAssetSource_UnknownHandleIsFatal) {
     }
 }
 
-// 수명 위반은 Fatal이다: handle이 남은 client 파괴, 다른 원천·이미 파괴한 client 파괴, client가
-// 남은 원천 파괴, 저장하지 않은 파생 에셋의 사용이 남은 원천 파괴.
+// 수명 위반은 Fatal이다: handle이 남은 client 파괴, 다른 소스·이미 파괴한 client 파괴, client가
+// 남은 소스 파괴, 저장하지 않은 파생 에셋의 사용이 남은 소스 파괴.
 TEST(EditorAssetSource_LifetimeViolationIsFatal) {
     if (!rocks::test::ProcessSpawnExpected()) {
         return;
@@ -447,7 +447,7 @@ TEST(EditorAssetSource_LifetimeViolationIsFatal) {
     CHECK(SourceProbeFails("source-derived-use", DerivedUsesRemain));
 }
 
-// 값을 돌려주지 않는 함수·접근자·Initialize한 원천의 파괴를 다른 스레드에서 하면 Fatal이다.
+// 값을 돌려주지 않는 함수·접근자·Initialize한 소스의 파괴를 다른 스레드에서 하면 Fatal이다.
 TEST(EditorAssetSource_OtherThreadIsFatal) {
     if (!rocks::test::ProcessSpawnExpected()) {
         return;
@@ -461,7 +461,7 @@ TEST(EditorAssetSource_OtherThreadIsFatal) {
 }
 
 // listener 계약 위반은 Fatal이다: 모르는 토큰(빈 값·범위 밖·지난 세대), Initialize 전·다른 스레드의
-// RemoveListener, listener가 남은 원천 파괴, listener 안(OnPrepared·OnEntriesChanged)
+// RemoveListener, listener가 남은 소스 파괴, listener 안(OnPrepared·OnEntriesChanged)
 // Release·DestroyClient·RemoveListener.
 TEST(EditorAssetSource_ListenerViolationIsFatal) {
     if (!rocks::test::ProcessSpawnExpected()) {
@@ -484,8 +484,8 @@ TEST(EditorAssetSource_ListenerViolationIsFatal) {
     }
 }
 
-// 서비스 계약 위반은 Fatal이다(22.4.1 AS5e2): Initialize 전 원천으로 만들기, 내주지 않은 준비자
-// (원천에서 바로 만든 client·다른 서비스가 내준 것·이미 놓은 것) 놓기, 준비자가 남은 서비스 파괴,
+// 서비스 계약 위반은 Fatal이다(22.4.1 AS5e2): Initialize 전 소스로 만들기, 내주지 않은 준비자
+// (소스에서 바로 만든 client·다른 서비스가 내준 것·이미 놓은 것) 놓기, 준비자가 남은 서비스 파괴,
 // 다른 스레드에서 LivePreparers.
 TEST(EditorAssetSource_ServiceViolationIsFatal) {
     if (!rocks::test::ProcessSpawnExpected()) {

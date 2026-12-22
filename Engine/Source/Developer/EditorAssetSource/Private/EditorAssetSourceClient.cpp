@@ -4,7 +4,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Move.h>
 
-// 에디터 원천 client다(Docs/Design/AssetSystem 22.4절 5 "client"·"AS5d2 세부" — AS5d2a).
+// 에디터 소스 client다(Docs/Design/AssetSystem 22.4절 5 "client"·"AS5d2 세부" — AS5d2a).
 namespace rocks {
 
 namespace {

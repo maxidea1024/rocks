@@ -5,10 +5,10 @@
 #include <Core/Hash/ContentHash.h>
 #include <EditorAssetSource/EditorAssetSource.h>
 
-// 에디터 원천의 준비자 client다(Docs/Design/AssetSystem 22.4절 5 "client"·"AS5d2 세부"·"AS5d3
+// 에디터 소스의 준비자 client다(Docs/Design/AssetSystem 22.4절 5 "client"·"AS5d2 세부"·"AS5d3
 // 세부"). AssetManager 하나가 하나를 쓴다(EditorAssetSource::CreateClient →
-// AssetManagerConfig::preparer). Begin은 에셋 하나의 준비 handle을 주고, 원천 Tick(또는
-// Pump(CookAndDeliver))이 그 기록을 쿠킹하고, Pump가 결과 항목을 그 AssetManager 표로 넘긴다.
+// AssetManagerConfig::preparer). Begin은 에셋 하나의 준비 handle을 주고, 소스 Tick(또는
+// Pump(CookAndDeliver))이 그 기록을 쿠킹하고, Pump가 결과 항목을 그 AssetManager 테이블로 넘긴다.
 // 넘기기를 마친 handle은 Ready다.
 //
 // 사용 예:
@@ -18,13 +18,13 @@
 //   // 셸 프레임마다: source.Tick(); 그리고 AssetManager Pump가 client Pump(Deliver)를 부른다.
 //   // 끝낼 때: AssetManager를 먼저 끝내고 source.DestroyClient(*client.Value()).
 //
-// 스레드: 원천을 Initialize한 스레드에서만 부른다(Result 함수는 WrongThread, Status·Release는
+// 스레드: 소스를 Initialize한 스레드에서만 부른다(Result 함수는 WrongThread, Status·Release는
 // platform::Fatal). handle은 Begin을 준 client에만 넘긴다(아니면 platform::Fatal).
 namespace rocks {
 
 class ROCKS_EDITORASSETSOURCE_API EditorAssetSourceClient final : public AssetPackagePreparer {
 public:
-    // 생성 열쇠다. EditorAssetSource만 만들 수 있다 — client는 CreateClient로만 생긴다(원천의
+    // 생성 열쇠다. EditorAssetSource만 만들 수 있다 — client는 CreateClient로만 생긴다(소스의
     // client 목록·Describe 수와 어긋나지 않게).
     class CreationKey {
         friend class EditorAssetSource;
@@ -39,8 +39,8 @@ public:
     // asset을 준비한다. 아직 쿠킹하지 않은 기록 중 그 폐포(Begin 때 셸 색인의 Hard·처리기가
     // Follow한 Soft·bundle 구성원 — 처리기가 Skip한 간선은 빼고, AssetSystem 10.2절 "IG1c1 개정")에
     // asset이 든 것이 있으면 그 기록에 붙고(우선순위를 올린다), 없으면 새 기록이다(끝난 기록에는
-    // 붙지 않는다). 오류(표는 그대로): 다른 스레드 WrongThread, priority가 LoadPriority 값이 아님
-    // InvalidArgument, 원천 고장 상태면 그 오류, 색인에 없음 NotFound, 같은 id 파일 둘
+    // 붙지 않는다). 오류(테이블은 그대로): 다른 스레드 WrongThread, priority가 LoadPriority 값이
+    // 아님 InvalidArgument, 소스 고장 상태면 그 오류, 색인에 없음 NotFound, 같은 id 파일 둘
     // AlreadyExists, EditorOnly 클래스 InvalidArgument, 타입 조회·PrimaryAsset 판정 오류(새 기록일
     // 때만), 할당 실패.
     Result<AssetPrepareHandle> Begin(AssetId asset, LoadPriority priority) noexcept override;
@@ -62,7 +62,7 @@ public:
     // — 그 기록은 그 client의 Pump가 넘긴다). CookAndDeliver는 진행 중인 일이 있으면 그 끝을
     // 기다려 거둔 뒤 자기 기록을 넘기고 기다린다.
     // 오류: 다른 스레드 WrongThread, 모르는 work InvalidArgument, 거두기가 만난 준비 스레드의 닫기
-    // 오류(두 work 모두 — 원천은 고장 상태가 된다), CookAndDeliver에서 원천이 고장 상태(또는 그
+    // 오류(두 work 모두 — 소스는 고장 상태가 된다), CookAndDeliver에서 소스가 고장 상태(또는 그
     // Pump 중 고장)면 이미 쿠킹한 기록을 넘긴 뒤 그 오류다. sink는 이 호출 동안만 쓴다.
     Result<void> Pump(AssetEntrySink& sink, AssetPrepareWork work) noexcept override;
 
@@ -87,7 +87,7 @@ public:
     usize DeliveredEntries() const noexcept;
 
 private:
-    // 파괴 직전 통지(ReportDestroyed)는 원천만 부른다.
+    // 파괴 직전 통지(ReportDestroyed)는 소스만 부른다.
     friend class EditorAssetSource;
 
     // Held Warning을 한 번만 남기려고 기억하는 (에셋, 디스크 쪽 cookKey) 쌍이다.

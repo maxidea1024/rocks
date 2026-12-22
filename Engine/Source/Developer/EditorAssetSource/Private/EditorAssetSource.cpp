@@ -18,13 +18,13 @@
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 
-// 에디터 패키지 원천의 Initialize·client 관리·Describe다(Docs/Design/AssetSystem 22.4절 5 "AS5d
+// 에디터 패키지 소스의 Initialize·client 관리·Describe다(Docs/Design/AssetSystem 22.4절 5 "AS5d
 // 세부"· "AS5d2 세부").
 namespace rocks {
 
 namespace {
 
-// 원천 루트 경로·파일 경로 조립의 인라인 크기다.
+// 소스 루트 경로·파일 경로 조립의 인라인 크기다.
 inline constexpr usize EditorSourcePathInlineBytes = 512;
 
 bool EditorSourceConfigComplete(const EditorAssetSourceConfig& config) noexcept {
@@ -37,7 +37,7 @@ bool EditorSourceConfigComplete(const EditorAssetSourceConfig& config) noexcept 
            config.maxOpenPackages != 0;
 }
 
-// 기록 파일을 읽는다. 없거나 깨졌거나 머리가 다르면 빈 기록이다(로그 — 22.4절 5 "AS5d 세부").
+// 기록 파일을 읽는다. 없거나 깨졌거나 헤더가 다르면 빈 기록이다(로그 — 22.4절 5 "AS5d 세부").
 // 오류: 읽기 IO 오류·할당 실패.
 Result<void> ReadEditorCookRecord(EditorAssetSource::Impl& impl) noexcept {
     Allocator& allocator = impl.allocator;
@@ -156,7 +156,7 @@ Result<void> FilterEditorCookRecord(EditorAssetSource::Impl& impl) noexcept {
     return Result<void>::Success();
 }
 
-// 원천 루트를 정리한다(게시기 Begin — `.staging` 고아 — 뒤 기록이 가리키지 않는 패키지 파일을
+// 소스 루트를 정리한다(게시기 Begin — `.staging` 고아 — 뒤 기록이 가리키지 않는 패키지 파일을
 // 지운다). 못 지운 파일은 Warning 로그다. 오류: 디렉터리 만들기·열거 IO 오류, 할당 실패.
 Result<void> CleanEditorCookRoot(EditorAssetSource::Impl& impl) noexcept {
     CookPublisher publisher(impl.allocator, detail::EditorPublishConfigOf(impl));
@@ -175,7 +175,7 @@ Result<void> CleanEditorCookRoot(EditorAssetSource::Impl& impl) noexcept {
     return cleaned;
 }
 
-// Initialize 본문이다(impl은 아직 원천에 붙지 않았다 — 실패하면 호출자가 버린다).
+// Initialize 본문이다(impl은 아직 소스에 붙지 않았다 — 실패하면 호출자가 버린다).
 Result<void> InitializeEditorAssetSource(EditorAssetSource::Impl& impl) noexcept {
     const EditorAssetSourceConfig& config = impl.config;
     Allocator& allocator = impl.allocator;
@@ -222,8 +222,8 @@ Result<void> InitializeEditorAssetSource(EditorAssetSource::Impl& impl) noexcept
         return judged;
     }
 
-    // 클래스 기본값 표도 Game이 만든다(TypeRegistry 전체 목록은 소유 스레드 전용 — 22.4.2 2). 그
-    // 뒤 준비 쪽은 읽기만 한다.
+    // 클래스 기본값 테이블도 Game이 만든다(TypeRegistry 전체 목록은 소유 스레드 전용 — 22.4.2 2).
+    // 그 뒤 준비 쪽은 읽기만 한다.
     if (auto built = BuildCookClassDefaults(allocator, *config.types, impl.classDefaults); !built) {
         return built;
     }
@@ -234,7 +234,7 @@ Result<void> InitializeEditorAssetSource(EditorAssetSource::Impl& impl) noexcept
     }
 
     if (detail::EditorPrepareThreaded(impl)) {
-        // 셸 색인을 스냅숏으로 복사하고 준비 스레드가 원천 집합·머리를 만들기를
+        // 셸 색인을 스냅숏으로 복사하고 준비 스레드가 소스 집합·헤더를 만들기를
         // 기다린다(22.4.2 3 — 1·2·3단계).
         auto snapshot =
             UniquePtr<AssetIndex>::TryMake(allocator, allocator, *config.layout, nullptr);
@@ -262,7 +262,7 @@ Result<void> InitializeEditorAssetSource(EditorAssetSource::Impl& impl) noexcept
         }
     }
 
-    // 4단계(Game — 셸 색인): 머리 cookedBy·기록 읽기·거르기·머리 맞추기·루트 정리. 그 뒤 기록은
+    // 4단계(Game — 셸 색인): 헤더 cookedBy·기록 읽기·거르기·헤더 맞추기·루트 정리. 그 뒤 기록은
     // 준비 쪽 것이다(첫 일 넘기기가 소유를 넘긴다).
     if (!config.cookedBy.IsEmpty()) {
         impl.header.cookedBy = config.cookedBy;
@@ -276,7 +276,7 @@ Result<void> InitializeEditorAssetSource(EditorAssetSource::Impl& impl) noexcept
         return filtered;
     }
 
-    // 기록 머리를 원천 머리로 맞춘다(cookedBy·backends도 — 빈 기록도 그대로 쓸 수 있게).
+    // 기록 헤더를 소스 헤더로 맞춘다(cookedBy·backends도 — 빈 기록도 그대로 쓸 수 있게).
     if (auto aligned = detail::AlignCookRecordHeader(impl.record, impl.header); !aligned) {
         return aligned;
     }
