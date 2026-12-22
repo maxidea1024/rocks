@@ -109,7 +109,7 @@
 ### 48.6 텍스처 그리기 길
 
 - 텍스처 편집기는 World 없이 렌더 타깃 하나에 텍스처를 그린다. `ShellSceneRendering`에 `ShellTexturePreview`를 나란히 둔다. 요청은 대상 렌더 타깃, 텍스처 handle, mip·층·면, 채널 마스크, 노출, 표본 방식, 화면 안 사각형이다.
-- lane 쪽 `TexturePreviewLaneRenderer`가 `TextureInspector.rsf`로 그린다. 셰이더에 채널 마스크와 알파 출력을 더한다. 바둑판 배경은 UI가 그리고(`PaintCheckerboard`) 텍스처를 그 위에 섞는다.
+- lane 쪽 `TexturePreviewLaneRenderer`가 `TextureInspector.rsf`로 그린다. 셰이더에 채널 마스크와 알파 출력을 더한다. 배경색과 바둑판도 lane이 먼저 그리고 텍스처를 그 위에 섞는다(TextureEditor TXD4 — 처음 안은 UI가 그리는 것이었다).
 - 텍스처는 `TextureRenderCache`로 얻는다. 레벨이 쓰는 텍스처와 GPU 자원을 나눠 쓴다.
 - Sandbox의 텍스처 표시는 이 렌더러를 쓰게 바꾸지 않는다(자기 lane 처리기가 따로다). 상수 채우기 함수만 공용으로 옮긴다.
 
