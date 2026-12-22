@@ -7,8 +7,10 @@
 #include <IgnisCore/Scene/BakeDensityVolume.h>
 #include <IgnisCore/Scene/BakeImportanceVolume.h>
 #include <IgnisCore/Scene/BakeInstance.h>
+#include <IgnisCore/Scene/BakeInstanceSurface.h>
 #include <IgnisCore/Scene/BakeLight.h>
 #include <IgnisCore/Scene/BakeMaterialCombo.h>
+#include <IgnisCore/Scene/BakeMaterialSurface.h>
 #include <IgnisCore/Scene/BakeMesh.h>
 #include <IgnisCore/Scene/BakePortal.h>
 #include <IgnisCore/Scene/BakeSceneSettings.h>
@@ -24,10 +26,11 @@ namespace rocks {
 // - meshes: (asset, lod), materialCombos: material(GuidLess)
 // - instances: (key, subIndex, lod), allocations: instance 번호
 // - lights·importanceVolumes·densityVolumes·portals: key(LightBakeKeyLess)
+// - materialSurfaces: materialCombos와 같은 번호(길이도 같다)
+// - instanceSurfaces: (instance, section). 인스턴스 공간 조합을 쓰는 section마다 정확히 하나다
 // 같은 정렬 키는 둘 있을 수 없다. 검사는 ValidateBakeScene이다.
 //
-// materialSurfaces(IG4)·stationaryChannels(IG6)는 그 단계가 더한다. 지금 파일에는 빈 chunk로만
-// 있다.
+// stationaryChannels(IG6)는 그 단계가 더한다. 지금 파일에는 빈 chunk로만 있다.
 //
 // 예:
 //   BakeScene scene(allocator);
@@ -38,8 +41,9 @@ namespace rocks {
 struct BakeScene {
     explicit BakeScene(Allocator& allocator) noexcept
         : meshes(allocator), instances(allocator), instanceMaterials(allocator),
-          allocations(allocator), materialCombos(allocator), lights(allocator),
-          importanceVolumes(allocator), densityVolumes(allocator), portals(allocator) {
+          allocations(allocator), materialCombos(allocator), materialSurfaces(allocator),
+          instanceSurfaces(allocator), lights(allocator), importanceVolumes(allocator),
+          densityVolumes(allocator), portals(allocator) {
     }
 
     BakeSceneSettings settings;
@@ -50,6 +54,8 @@ struct BakeScene {
     Array<uint32> instanceMaterials;
     Array<BakeAllocation> allocations;
     Array<BakeMaterialCombo> materialCombos;
+    Array<BakeMaterialSurface> materialSurfaces;
+    Array<BakeInstanceSurface> instanceSurfaces;
     Array<BakeLight> lights;
     Optional<BakeSky> sky;
     Array<BakeImportanceVolume> importanceVolumes;

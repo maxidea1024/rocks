@@ -47,3 +47,5 @@ PG2 시험 파일: `Core/Source/Runtime/Progress/Tests/ProgressScopeTests.cpp`(3
 31. `shader-compile --progress=jsonl`: 표준 출력 줄이 모두 JSONL v1(`v`·`e`)이고 begin "Compiling shaders"·count 모양 progress(`done` = `total`)·end succeeded, 결과 줄은 표준 오류. 취소 대기(hub `RequestCancelAllTopLevel` 뒤 실행) → 종료 코드 130·end cancelled.
 32. Sandbox: 창 엔진 실행(`--engine --window --graphics=opengl` — 쿠킹하지 않는 형식이라 공급자가 만든다)이 `Shaders` 시작 단계에 들어가 준비 진행 "N of N"(N > 0)을 남긴다.
 33. 구간 계수 수 보이기(개정 9): 구간 계수를 만들고 `Add`·`AddTotal`하면 스냅샷 `stepDone`·`stepTotal`이 따라간다(`done`·`total`은 작업 수준 계수가 없으니 0). 총량을 넘는 `Add`는 `stepTotal`로 잘린다. 다음 구간에 들어가거나 더 안쪽 구간이 발행되면 둘 다 0이다(안쪽 구간이 끝나 돌아와도 그 구간 번호가 아니면 0). 계수를 놓으면 같은 구간에서도 0. 작업 수준 계수가 함께 있으면 둘 다 0(`done`·`total`은 작업 계수).
+34. `alive` 줄(개정 10): 가짜 시계로 10 s 경계, 값이 그대로여도 씀, `workCounter`가 없으면 쓰지 않음.
+35. 멈춤 시계(개정 10): 소식마다 0으로(종류마다, `work`가 바뀐 `alive`만), 깨진 줄은 소식이 아님, 한 번에 더하는 시간의 상한, 판이 다른 자식은 아무 줄이나, 0이면 꺼짐. 실제 자식: 한 줄도 더 내지 않는 자식과 `alive`만 내고 일은 멈춘 자식이 강제 종료되고 `Stalled()`가 참이다(자식이 스스로 끝나지 않으므로 결과가 시간에 기대지 않는다).

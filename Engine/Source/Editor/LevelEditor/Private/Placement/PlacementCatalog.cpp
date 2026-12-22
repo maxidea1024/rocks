@@ -3,6 +3,7 @@
 #include "../LevelEditorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <EditorFramework/Style/ClassIcons.h>
 #include <Localization/Loc.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/EditorDisplayText.h>
@@ -43,56 +44,6 @@ constexpr PlacementShape PlacementShapes[] = {
      Loc("LevelEditor.Placement.Shape.Cylinder", "Cylinder")},
     {"/Engine/BasicShapes/Cone", "Cone", Loc("LevelEditor.Placement.Shape.Cone", "Cone")},
     {"/Engine/BasicShapes/Plane", "Plane", Loc("LevelEditor.Placement.Shape.Plane", "Plane")}};
-
-// 클래스 아이콘 표다(이름과 그림 경로 — Engine/Content/Editor/Icons/ClassIcons, 36.3절 4).
-struct PlacementClassIcon {
-    StringView name;
-    StringView path;
-};
-
-constexpr PlacementClassIcon PlacementClassIcons[] = {
-    {"Actor", "ClassIcons/Actor"},
-    {"Character", "ClassIcons/Character"},
-    {"Pawn", "ClassIcons/Pawn"},
-    {"PointLight", "ClassIcons/PointLight"},
-    {"SpotLight", "ClassIcons/SpotLight"},
-    {"DirectionalLight", "ClassIcons/DirectionalLight"},
-    {"RectLight", "ClassIcons/RectLight"},
-    {"SkyLight", "ClassIcons/SkyLight"},
-    {"PlayerStart", "ClassIcons/PlayerStart"},
-    {"TriggerBox", "ClassIcons/TriggerBox"},
-    {"TriggerSphere", "ClassIcons/TriggerSphere"},
-    {"TriggerCapsule", "ClassIcons/TriggerCapsule"},
-    {"SkyAtmosphere", "ClassIcons/SkyAtmosphere"},
-    {"HeightFog", "ClassIcons/HeightFog"},
-    {"DecalActor", "ClassIcons/DecalActor"},
-    {"SphereReflectionCapture", "ClassIcons/SphereReflectionCapture"},
-    {"BoxReflectionCapture", "ClassIcons/BoxReflectionCapture"},
-    {"PlaneReflectionCapture", "ClassIcons/PlaneReflectionCapture"},
-    {"Volume", "ClassIcons/Volume"},
-    {"StaticMeshActor", "ClassIcons/StaticMeshActor"},
-    {"SkeletalMeshActor", "ClassIcons/SkeletalMeshActor"},
-    // 기본 도형 그림이다(타입 이름이 아니다 — PlacementShapes가 이름으로 찾는다, UE ClassIcon.Cube
-    // 등).
-    {"Cube", "ClassIcons/Cube"},
-    {"Sphere", "ClassIcons/Sphere"},
-    {"Cylinder", "ClassIcons/Cylinder"},
-    {"Cone", "ClassIcons/Cone"},
-    {"Plane", "ClassIcons/Plane"}};
-
-// 사슬을 오르는 최대 깊이다(등록부가 순환을 막지만 끝없는 루프를 막는 안전 장치 — 넘으면 Actor
-// 아이콘).
-constexpr uint32 PlacementMaxIconDepth = 64;
-
-const PlacementClassIcon* FindPlacementClassIcon(StringView name) noexcept {
-    for (const PlacementClassIcon& icon : PlacementClassIcons) {
-        if (icon.name == name) {
-            return &icon;
-        }
-    }
-
-    return nullptr;
-}
 
 const PlacementShape* FindPlacementShape(StringView path) noexcept {
     for (const PlacementShape& shape : PlacementShapes) {
@@ -207,42 +158,6 @@ Result<void> PlacementCatalog::Collect(PlacementCategory category, Span<const St
     return Result<void>::Success();
 }
 
-Result<StringView> PlacementCatalog::ClassIconName(TypeId type) noexcept {
-    TypeId current = type;
-    for (uint32 depth = 0; depth < PlacementMaxIconDepth && current != TypeId{}; ++depth) {
-        auto lease = types_.Acquire(current);
-        if (!lease) {
-            return Result<StringView>::Failure(lease.Error());
-        }
-
-        const TypeSchema& schema = lease.Value().Schema();
-        if (const PlacementClassIcon* icon = FindPlacementClassIcon(PlacementToolName(schema))) {
-            return Result<StringView>::Success(icon->name);
-        }
-
-        current = schema.baseType;
-    }
-
-    if (current != TypeId{}) {
-        Log::Warning(LogLevelEditor,
-                     "The class icon chain is deeper than {Depth} types; the Actor icon is used",
-                     PlacementMaxIconDepth);
-    }
-
-    return Result<StringView>::Success(PlacementClassIcons[0].name);
-}
-
-ui::VectorImageKey PlacementCatalog::ClassIconKey(StringView iconName) noexcept {
-    const PlacementClassIcon* icon = FindPlacementClassIcon(iconName);
-    if (icon == nullptr) {
-        Log::Error(LogLevelEditor, "'{Name}' is not a class icon name; the Actor icon is used",
-                   iconName);
-        icon = &PlacementClassIcons[0];
-    }
-
-    return ui::VectorImageKey::FromPath(icon->path);
-}
-
 Result<void> PlacementCatalog::AppendNamed(StringView name, Array<PlacementItem>& out) noexcept {
     auto lease = types_.AcquireByToolName(Span<const char>(name.Data(), name.ByteCount()));
     // 없는 이름(NotFound)·빈 이름(InvalidArgument — 사용자 파일의 Recent)은 빠짐이다.
@@ -302,7 +217,7 @@ Result<void> PlacementCatalog::AppendShape(StringView path, Array<PlacementItem>
 
     item.displayName = Text(shape->label);
     item.iconName = shape->iconName;
-    item.icon = ClassIconKey(shape->iconName);
+    item.icon = ClassIcons::KeyOf(shape->iconName);
     item.asset = shape->path;
     return out.TryPushBack(Move(item));
 }
@@ -357,13 +272,13 @@ Result<void> PlacementCatalog::Append(const TypeLease& lease, Array<PlacementIte
 
     item.help = Move(helped.Value());
 
-    auto icon = ClassIconName(schema.id);
+    auto icon = ClassIcons::NameOf(types_, schema.id);
     if (!icon) {
         return Result<void>::Failure(icon.Error());
     }
 
     item.iconName = icon.Value();
-    item.icon = ClassIconKey(icon.Value());
+    item.icon = ClassIcons::KeyOf(icon.Value());
     return out.TryPushBack(Move(item));
 }
 

@@ -1,0 +1,114 @@
+#pragma once
+
+#include "BakeScanTexture.h"
+
+#include <Base/Guid.h>
+#include <Base/NumericLimits.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <IgnisCore/Scene/BakeMaterialSpace.h>
+#include <MaterialCompiler/MaterialIrOp.h>
+
+namespace rocks::material {
+
+class IrModule;
+struct MaterialTraitsDesc;
+
+} // namespace rocks::material
+
+// 번역 모듈 훑기다(Docs/Design/Ignis 14.9.1절 "연산 상태 검사"·"공간 판정"). 굽기가 쓰는 진입점
+// 결과(Surface의 BaseColor·Emissive·Normal·ShadingModel, Opacity, OpacityMask,
+// Normal, Vertex의 CustomizedUv 칸)에서 닿는 값만 본다. 평가 전에 조합(번역)마다 한 번 한다.
+//
+// 사용 예:
+//   BakeMaterialScan scan(allocator);
+//   if (auto scanned = ScanBakeMaterial(translation.module, traits, scan); !scanned) { ... }
+//   for (const BakeScanSite& site : scan.unsupported) { /* Error IGN005 detail site.Detail() */ }
+//
+// 스레드: 값만 읽는다(모듈을 바꾸지 않는다).
+namespace rocks::bake_material {
+
+inline constexpr uint32 NoContextValue = NumericLimits<uint32>::Max();
+// 진단 detail에서 문맥 값 번호의 bit 위치다(연산 번호는 하위 8 bit).
+inline constexpr uint32 ContextDetailShift = 8;
+
+// 훑기가 찾은 값 하나다.
+struct BakeScanSite {
+    material::IrOp op = material::IrOp::Constant;
+    // Extern이면 문맥 값 번호, 아니면 NoContextValue다.
+    uint32 context = NoContextValue;
+    // 값의 원인 그래프 노드다(IrSite::node).
+    Guid node;
+
+    // IGN005·IGN021 detail이다: 연산 번호(하위 8 bit) | 문맥 값 번호 << 8(Extern일 때).
+    uint64 Detail() const noexcept {
+        const uint64 op8 = static_cast<uint64>(op);
+        return context == NoContextValue
+                   ? op8
+                   : op8 | (static_cast<uint64>(context) << ContextDetailShift);
+    }
+
+    friend constexpr bool operator==(const BakeScanSite&, const BakeScanSite&) noexcept = default;
+};
+
+struct BakeMaterialScan {
+    explicit BakeMaterialScan(Allocator& allocator) noexcept
+        : unsupported(allocator), textures(allocator), sizedTextures(allocator) {
+    }
+
+    // 표면 데이터 공간이다(인스턴스 값이 하나라도 닿으면 Instance).
+    BakeMaterialSpace space = BakeMaterialSpace::Material;
+    // 미지원 값이다(값 번호 순, (노드, 연산, 문맥 값)마다 하나 — Error IGN005).
+    Array<BakeScanSite> unsupported;
+    // 처음 닿은 근사 값이다(값 번호 순 — Info IGN021 조합마다 한 번).
+    Optional<BakeScanSite> approximate;
+    // 처음 닿은 미분 값(Ddx·Ddy, gather가 아닌 Implicit·Bias mip 텍스처 표본)이다. 정점 평가를 쓰는
+    // 조합이면 근사다(14.9.2절 — 부르는 쪽이 평가 방식을 보고 IGN021로 낸다).
+    Optional<BakeScanSite> derivative;
+    // 처음 닿은 SubsurfaceProfile 연산이다. 굽기는 늘 기본 행을 쓰므로(결정 IGD53) 런타임 행이 다를
+    // 수 있으면 근사다(ProfileApproximate).
+    Optional<BakeScanSite> profile;
+    // 번역에 null 아닌 SubsurfaceProfile 연산이 있다(닿지 않은 것도 본다 — null 연산은 단계 순 첫
+    // profile을 쓰므로 연산 하나만 보고 정할 수 없다).
+    bool assignsProfile = false;
+    // 닿은 텍스처 slot이다(읽는 값의 번호 순으로 처음 닿은 순, 겹치지 않음 — 14.9.4절 "훑기").
+    Array<BakeScanTexture> textures;
+    // 닿은 TextureSize가 크기를 읽는 텍스처 slot이다(처음 닿은 순, 겹치지 않음). 상수 블록 평가가
+    // 이 slot의 크기만 요구한다(EvaluateBakeMaterialConstants).
+    Array<uint32> sizedTextures;
+    // 처음 만난 계약 위반(모듈에 남은 SurfaceRef·AttributesRef·AggregateRef·WorldPositionTile, 범위
+    // 밖 피연산자·문맥 값 번호, 텍스처가 아닌 TextureSize·TextureSample 피연산자, decal 표본)이다
+    // (Error IGN033 detail 3).
+    Optional<BakeScanSite> contract;
+
+    // profile 행이 조합의 런타임 행과 다를 수 있는지다(IGN021). overridden은 그 조합의 인스턴스
+    // 사슬에 profile override가 있는지다.
+    bool ProfileApproximate(bool overridden) const noexcept {
+        return profile.HasValue() && (assignsProfile || overridden);
+    }
+
+    // 조합의 근사 진단 위치다(IGN021은 조합마다 하나): 처음 닿은 근사 값, 없으면 런타임 행과 다를
+    // 수 있는 profile, 없으면 정점 평가 조합(vertexEvaluated)의 미분이다. 근사가 없으면 null이다.
+    const BakeScanSite* ApproximateSite(bool overridesProfile,
+                                        bool vertexEvaluated) const noexcept {
+        if (approximate.HasValue()) {
+            return &approximate.Value();
+        }
+
+        if (ProfileApproximate(overridesProfile)) {
+            return &profile.Value();
+        }
+
+        return vertexEvaluated && derivative.HasValue() ? &derivative.Value() : nullptr;
+    }
+};
+
+// module을 훑어 out을 채운다(앞 값을 비운다). traits는 그 번역의 유효 traits다(world 노멀
+// 공간 판정). 오류: 할당 실패.
+Result<void> ScanBakeMaterial(const material::IrModule& module,
+                              const material::MaterialTraitsDesc& traits,
+                              BakeMaterialScan& out) noexcept;
+
+} // namespace rocks::bake_material

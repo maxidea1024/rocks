@@ -9,6 +9,7 @@
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <World/Actor.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/WorldSettings.generated.h>
 
 namespace rocks::editor {
@@ -20,6 +21,10 @@ namespace {
 // LOCTEXT("TransformCommonCategory", "Transform")).
 constexpr StringView ActorTransformCategory = "Transform";
 constexpr TextLiteral ActorTransformCategoryText = Loc("Inspector.Category.Transform", "Transform");
+// Actor 속성 안에서 숨기는 SceneComponent 필드다(UE FSceneComponentDetails::MakeTransformDetails —
+// Transform은 Actor 배치가 루트의 것만 보인다).
+constexpr StringView SceneComponentAbsoluteFields[] = {"absoluteLocation", "absoluteRotation",
+                                                       "absoluteScale"};
 // Actor의 루트 구성 요소 필드와 SceneComponent 상대 Transform 필드 도구 이름이다.
 constexpr StringView ActorRootComponentField = "rootComponent";
 constexpr StringView ActorRelativeTransformField = "relativeTransform";
@@ -30,6 +35,22 @@ constexpr InspectorSectionRow ActorTransformRows[] = {
     {.member = "rotation", .name = Loc("Inspector.Transform.Rotation", "Rotation")},
     {.member = "scale", .name = Loc("Inspector.Transform.Scale", "Scale"), .keepsRatio = true},
 };
+
+// objects(SceneComponent들)의 Location·Rotation·Scale 행을 Transform 범주에 넣는다.
+Result<void> AddTransformRows(InspectorLayoutBuilder& layout,
+                              Span<const ObjectHandle> objects) noexcept {
+    if (auto edited =
+            layout.EditCategory(ActorTransformCategory, InspectorCategoryPriority::Transform,
+                                ActorTransformCategoryText);
+        !edited) {
+        return edited;
+    }
+
+    return layout.AddObjectSection(InspectorObjectSection{.category = ActorTransformCategory,
+                                                          .objects = objects,
+                                                          .field = ActorRelativeTransformField,
+                                                          .rows = ActorTransformRows});
+}
 
 Result<void> LayoutActorTransform(InspectorLayoutBuilder& layout) noexcept {
     const usize field = FindFieldByToolName(layout.BaseType().Schema(), ActorRootComponentField);
@@ -60,17 +81,110 @@ Result<void> LayoutActorTransform(InspectorLayoutBuilder& layout) noexcept {
         }
     }
 
-    if (auto edited =
-            layout.EditCategory(ActorTransformCategory, InspectorCategoryPriority::Transform,
-                                ActorTransformCategoryText);
-        !edited) {
-        return edited;
+    return AddTransformRows(layout, roots.View());
+}
+
+// 선언 컴포넌트의 필드를 Actor 속성에 넣는다(Docs/Design/RocksStrata 47.5절 CT2 — UE가 읽기 전용
+// EditInline 컴포넌트 필드 안으로 들어가는 것). 대상 하나라도 필드가 비었으면 그 컴포넌트는
+// 보이지 않는다. 실행 중에 더한 컴포넌트는 필드가 아니므로 나오지 않는다.
+Result<void> LayoutActorComponents(InspectorLayoutBuilder& layout) noexcept {
+    const TypeSchema& schema = layout.BaseType().Schema();
+    if (schema.subobjects.IsEmpty() || layout.Targets().IsEmpty()) {
+        return Result<void>::Success();
     }
 
-    return layout.AddObjectSection(InspectorObjectSection{.category = ActorTransformCategory,
-                                                          .objects = roots.View(),
-                                                          .field = ActorRelativeTransformField,
-                                                          .rows = ActorTransformRows});
+    // 항목마다 대상 수만큼이다: parts[항목][대상].
+    Array<Array<ObjectHandle>> parts(layout.GetAllocator());
+    for (usize index = 0; index < schema.subobjects.Size(); ++index) {
+        if (auto pushed = parts.TryPushBack(Array<ObjectHandle>(layout.GetAllocator())); !pushed) {
+            return pushed;
+        }
+    }
+
+    Array<DeclaredSubobjectValue> values(layout.GetAllocator());
+    if (auto sized = values.TryResize(MaxClassSubobjects); !sized) {
+        return sized;
+    }
+
+    for (const ObjectHandle actor : layout.Targets()) {
+        auto read = layout.Registry().ReadDeclaredSubobjects(layout.Access(), actor, values.View());
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        for (usize index = 0; index < schema.subobjects.Size(); ++index) {
+            for (usize value = 0; value < read.Value(); ++value) {
+                if (values[value].id != schema.subobjects[index].id ||
+                    values[value].object.IsNull()) {
+                    continue;
+                }
+
+                if (auto pushed = parts[index].TryPushBack(values[value].object); !pushed) {
+                    return pushed;
+                }
+
+                break;
+            }
+        }
+    }
+
+    for (usize index = 0; index < schema.subobjects.Size(); ++index) {
+        if (parts[index].Size() != layout.Targets().Size()) {
+            continue;
+        }
+
+        const usize field = layout.BaseType().FieldIndex(schema.subobjects[index].id);
+        if (field == TypeLease::NoField) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        const Span<const char> tool = EffectiveToolName(schema.fields[field]);
+        if (auto added = layout.AddObjectFields(InspectorObjectFields{
+                .field = StringView(tool.Data(), tool.Size()), .objects = parts[index].View()});
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> LayoutActor(InspectorLayoutBuilder& layout) noexcept {
+    if (auto transform = LayoutActorTransform(layout); !transform) {
+        return transform;
+    }
+
+    // 컴포넌트 몫이 실패해도 Transform 행은 남긴다(등록 함수 하나의 실패는 그 기록 전체를 버린다).
+    const InspectorLayoutBuilder::Marker mark = layout.Mark();
+    if (auto components = LayoutActorComponents(layout); !components) {
+        layout.Rollback(mark);
+        Log::Warning(LogInspector,
+                     "The Inspector could not list the components of {Type} ({Error}); only the "
+                     "actor rows are shown",
+                     layout.BaseType().Name(), ErrorCodeName(components.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+// SceneComponent 배치다(UE FSceneComponentDetails): 직접 골랐으면 Actor와 같은 Transform 행이고,
+// Actor 속성 안이면 Transform을 보이지 않는다(루트의 것을 Actor 배치가 보인다).
+Result<void> LayoutSceneComponent(InspectorLayoutBuilder& layout) noexcept {
+    if (auto hidden = layout.HideField(ActorRelativeTransformField); !hidden) {
+        return hidden;
+    }
+
+    if (layout.Instance().IsEmpty()) {
+        return AddTransformRows(layout, layout.Targets());
+    }
+
+    for (const StringView field : SceneComponentAbsoluteFields) {
+        if (auto hidden = layout.HideField(field); !hidden) {
+            return hidden;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // WorldSettings가 숨기는 Actor 필드다(UE FWorldSettingsDetails — Actor Hidden In Game).
@@ -106,9 +220,15 @@ Result<void> LayoutWorldSettings(InspectorLayoutBuilder& layout) noexcept {
 
 Result<void> RegisterDefaultClassLayouts(InspectorClassLayouts& layouts) noexcept {
     if (auto actor = layouts.Register(GeneratedType<Actor>::Id(), InspectorDefaultLayoutsOwner,
-                                      &LayoutActorTransform);
+                                      &LayoutActor);
         !actor) {
         return actor;
+    }
+
+    if (auto scene = layouts.Register(GeneratedType<SceneComponent>::Id(),
+                                      InspectorDefaultLayoutsOwner, &LayoutSceneComponent);
+        !scene) {
+        return scene;
     }
 
     return layouts.Register(GeneratedType<WorldSettings>::Id(), InspectorDefaultLayoutsOwner,

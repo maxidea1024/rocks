@@ -28,8 +28,8 @@ SR1c는 3.1절 테이블의 SR1c 줄이다. 4장 실행기 위에 다음을 더�
 
 | 빠지는 것 | 단계 |
 |---|---|
-| `RandomSeed`와 실행 난수 stream | SR3 — 첫 소비자(전환 지연의 무작위 편차)와 함께 넣는다(SRD35) |
-| 초기 전역 매개변수(`InitialGlobalParameters`) | SR2(매개변수) |
+| `RandomSeed`와 실행 난수 stream | SR3b(9.11절) — 첫 소비자인 전환 지연의 편차와 함께 넣었다(SRD35·SRD66) |
+| 초기 전역 매개변수(`InitialGlobalParameters`) | SR2c2(8.5절) |
 | 실행 확장(`ExecutionExtension`), 요청 소스 종류 `ExternalRequest`의 trace | SR8 |
 | 공유 event 대기열(`SharedEventQueue`), 다음 Tick 예약(`ScheduleNextTick`), task 완료 dispatcher, 약한 문맥의 비동기 요청·끝내기 | SR3 |
 
@@ -42,6 +42,7 @@ SR1c는 3.1절 테이블의 SR1c 줄이다. 4장 실행기 위에 다음을 더�
 | `StateTreeStateTagMatch`(enum) | `Includes`·`MatchesExact` | UE `EStateGameplayTagQueryMethod`. Includes는 상태 태그가 찾는 태그와 같거나 그 하위 태그면 맞는다. MatchesExact는 같은 태그만 맞는다 |
 | `StateTreeStartStateOverride` | `tags::Tag tag`, `StateTreeStateTagMatch match = MatchesExact` | UE `FStateToSelectOverrideArgs` |
 | `StateTreeStartParameters` | `Optional<StateTreeStartStateOverride> startState` | 비면 Root에서 시작한다 |
+| | `const PropertyBag* globalParameters = nullptr`(SR2c2) | 이 실행의 전역 매개변수. 비면 template 기본값이다(8.5절) |
 
 리플렉션 struct가 아니다. 실행 인자일 뿐 저장하지 않는다.
 
@@ -65,7 +66,7 @@ SR1c는 3.1절 테이블의 SR1c 줄이다. 4장 실행기 위에 다음을 더�
   - 태그가 비었으면 아래 못 찾음과 같다(사전 판정보다 먼저 — 사전 없이도 안다. UE는 무효 태그면 곧바로 못 찾음이다 — 266).
   - Includes인데 사전이 없으면 Error `State Tree ({Asset}) needs a tag dictionary to match the start state tag ({Code})` 뒤 Failed. `{Code}`는 `NotReady`다(SRD6). Start는 run status만 돌려주므로 코드는 이 로그 문구로만 보인다. 시험은 이 Error 줄을 단언한다.
   - 찾지 못하면 Warning `State Tree ({Asset}) start state could not be found. The overriding state tag is either invalid or no state corresponds to that tag.` 뒤 Failed(UE 1522–1529).
-  - 찾으면 대상 = 그 상태, frame 뿌리 = 그 상태에서 압축 부모(template 상태의 `parent`)를 따라 올라간 맨 위 상태다(UE 270–283 — compact `Parent`. 편집 부모가 아니다. SR4의 Subtree 상태는 압축 부모가 없어 그 자신이 frame 뿌리다).
+  - 찾으면 대상 = 그 상태, frame 뿌리 = 그 상태에서 압축 부모(template 상태의 `parent`)를 따라 올라간 맨 위 상태다(UE 270–283 — compact `Parent`. 편집 부모가 아니다. Subtree 상태는 압축 부모가 없어 그 자신이 frame 뿌리다).
 - 4b: frame을 만든다. `rootState` = 위 frame 뿌리. 만들기 실패는 4.5절 4 그대로다.
 - 7의 선택 대상 = 위 대상이다. 들어가기 전환은 `{ targetState = frame 뿌리, currentRunStatus = Unset }`이다(UE 1599 — `InitFrameHandle.GetRootState()`).
 - 그 뒤 실행은 4장 그대로다. 뿌리 되돌림(4.11절 6)은 UE 그대로 frame 뿌리가 아니라 `Root`(첫 맨 위 상태)로 간다(UE 6312·6316). frame 뿌리가 다르면 새 뿌리 전환(4.8절 6)이다.
@@ -94,7 +95,7 @@ SR1c는 3.1절 테이블의 SR1c 줄이다. 4장 실행기 위에 다음을 더�
 **처리 순서**(UE 2176–2239):
 1. template이 없으면 Warning(4.5절 1) 뒤 끝.
 2. **바로 처리**(전환 판정 중 — UE `bAllowDirectTransitions`): 실행 핵심이 판정 함수(4.11절 1–7) 전체 동안 바로 처리 마커를 둔다(UE `FAllowDirectTransitionsScope` 5748 — 처리기·상태 전환 condition·선택 enter condition·완료 전환·뿌리 되돌림 모두 안이다).
-   - 평가 범위 버퍼가 쓰이는 중(condition 콜백 안 — 목록이 비어 있지 않으면 평가 동안 늘 잡힌다)이면 Error `State Tree ({Asset}) can't request a transition while conditions are evaluated` 뒤 무시한다(SRD37).
+   - 평가 범위 버퍼가 쓰이는 중(condition·consideration·property function 콜백 안 — 목록이 비어 있지 않으면 평가 동안 늘 잡힌다)이면 Error `State Tree ({Asset}) can't request a transition while conditions, considerations or property functions are evaluated` 뒤 무시한다(SRD37).
    - 아니면 Debug `Request transition to '{Target}' at priority {Priority}` 뒤 4.11절 5의 요청을 한다. 소스 = 지금 상태(5.6절)의 활성 id(`IdOfReverse`)다. 지금 상태가 없으면(전역 task) 전역 처리기와 같이 frame 뿌리까지다(UE `SelectState` 6708–6725). fallback은 인자 값, 변화 규칙은 Default다(UE 2200 `FTransitionArguments{Priority, Fallback}`).
    - 바로 처리 요청은 판정 안의 다른 요청과 같은 우선순위 규칙을 따른다. 뒤 처리기의 더 높은 우선순위 전환이 덮어쓴다.
 3. **대기열**(판정 밖):
@@ -174,7 +175,7 @@ UE `CurrentlyProcessedState`(`FCurrentlyProcessedStateScope`): 실행 핵심이 
 - 4.3절 평가 범위 문단과 SRD27: 바로 처리 요청이 condition 콜백에서 막히므로(SRD37) SR1c에서도 평가가 겹치지 않는다. 버퍼 하나를 유지한다.
 - 4.11절: 판정 함수 전체(1–7) 동안 바로 처리 마커(UE 5748). 1: 요청 지우기 뒤 대기열 소비(5.4절 4). 4의 task 처리기 `TriggerTransitions`에서 요청 API를 쓸 수 있다.
 - 4.11절 6 끝과 4.14절 검토 항목: "완료된 상태를 못 찾은 완료 판정"은 `FinishTask`로도 닿지 않는다(5.7절 끝).
-- 3.12절 SR4 시험 예정: 일반 상태 아래 Subtree 상태 태그로 시작하면 그 Subtree가 frame 뿌리다(UE OverrideStartState Tag3 — 압축 부모를 따른다).
+- Subtree 안의 태그로 시작하면 그 Subtree가 frame 뿌리다(UE OverrideStartState Tag3 — 압축 부모를 따른다. `StateTreeLinked_StartInSubtree`).
 - 실행 상태: frame `listed` 마커(5.4절 3), 요청 대기열(SRD38).
 - 4.2절: 문맥 `InstanceData()`(UE `GetMutableInstanceData` — 콜백이 같은 상태로 다른 문맥을 만들 때. 개정 14).
 
@@ -182,7 +183,7 @@ UE `CurrentlyProcessedState`(`FCurrentlyProcessedStateScope`): 실행 핵심이 
 
 | 번호 | 결정 | 까닭 |
 |---|---|---|
-| SRD35 | `RandomSeed`와 실행 난수 stream은 SR3에서 첫 소비자(전환 지연 편차)와 함께 넣는다. 기본 seed는 고정 상수다(시각 기반 초기화 없음) | SR1c에는 난수를 읽는 곳이 없어 시험할 수 없는 칸이 된다. Rocks `RandomStream`은 시각 초기화를 두지 않고 BT도 고정 기본 seed다(`DefaultBehaviorTreeRandomSeed`). UE는 seed가 없으면 `FPlatformTime::Cycles()`다. 상수 하나면 같은 template의 모든 instance가 같은 난수 순서로 움직이므로, SR3 설계는 seed를 주지 않을 때 고정 상수에 instance·소유자 id를 섞어 instance마다 결정적으로 다르게 하는 안을 권장안으로 다룬다 |
+| SRD35 | `RandomSeed`와 실행 난수 stream은 SR3에서 첫 소비자(전환 지연 편차)와 함께 넣는다. 기본 seed는 고정 상수다(시각 기반 초기화 없음) | SR1c에는 난수를 읽는 곳이 없어 시험할 수 없는 칸이 된다. Rocks `RandomStream`은 시각 초기화를 두지 않고 BT도 고정 기본 seed다(`DefaultBehaviorTreeRandomSeed`). UE는 seed가 없으면 `FPlatformTime::Cycles()`다. 상수 하나면 같은 template의 모든 instance가 같은 난수 순서로 움직이므로, SR3 설계는 seed를 주지 않을 때 고정 상수에 instance·소유자 id를 섞어 instance마다 결정적으로 다르게 하는 안을 권장안으로 다룬다(결과는 SRD66) |
 | SRD36 | 태그 사전은 실행 문맥 생성자 인자다. 시작 태그 MatchesExact는 Guid 비교라 사전 없이 되고, Includes는 사전이 없으면 `NotReady` Error·Failed다. template `NeedsTagDictionary`는 SR3이 켠다 | 시작 태그는 Start 인자라 컴파일이 알 수 없다. 계층 판정이 조용히 거짓이 되지 않게 시작에서 막는다(SRD6과 같은 결과) |
 | SRD37 | 전환 판정 중 condition 콜백(평가 범위 버퍼 사용 중)에서 부른 `RequestTransition`은 Error 뒤 무시한다 | UE는 바로 처리하며 선택이 condition을 다시 평가한다(`alloca`라 겹쳐도 된다). Rocks는 버퍼 하나라 겹치면 instance를 덮어쓴다. condition이 전환을 요청하는 쓰임은 UE 노드에 없고, 대기열로 바꾸면 처리 시점이 조용히 달라진다. 필요해지면 SRD27대로 버퍼를 쌓는 방식으로 바꾼다 |
 | SRD38 | 요청 대기열은 instance data의 고정 칸 32개다. 넘치면 Error 뒤 새 요청을 버린다 | UE 상한·문구와 같다. 요청 때 할당하지 않아 할당 실패 길이 없다 |

@@ -9,13 +9,13 @@
 | 모듈 | 내용 | 의존 |
 | --- | --- | --- |
 | `NetBase` | `NetAddress`, bit 단위 reader·writer, tick 타입, 통계 등록부 `NetStats`(10.2절), 캡처 레코드 타입 | Base, Core, TraceCapture |
-| `NetSocket` | UDP 소켓 backend(Win64·Posix·메모리), 일괄 송수신, 조건 시뮬레이터 | NetBase, PlatformBase |
+| `NetSocket` | UDP 소켓 backend(Win64·Posix·메모리), 일괄 송수신, 조건 시뮬레이터, 호스트 이름 풀기. CVar를 모른다(설정은 구조체로 받고, `net.socket.*`·`net.sim.*` CVar는 소켓을 여는 `NetTransport`가 등록한다) | NetBase, PlatformBase |
 | `NetTransport` | 연결, 패킷 번호·ACK, frame, 신뢰 메시지, 조각, 대역 예산, 경로, rendezvous·relay 프로토콜, 캡처 ring | NetSocket, Crypto, Task, Config |
 | `NetMatchClient` | 매치메이킹 메시지, 연결을 구동하는 `MatchClient`·`MatchHostAgent`, 승인 토큰 검증 함수(12장). 엔진 타입을 모른다 | NetTransport, Crypto |
 | `NetReplication` | 복제 객체 등록부, schema, 상태 저장소, 변경 통지, 필터, 우선순위, delta, RPC 전달 | NetTransport, ObjectRuntime, MetaSchema, SpatialIndex |
 | `NetPrediction` | tick 시계, 입력 stream, 예측 상태 이력, 보정·재실행, 보간 버퍼, 되감기 이력 | NetReplication, DeterministicMath |
 | `NetGame` | `NetHost`, 세션 흐름, GameInstance·GameDirector·Controller 연결, 관심 시점, 월드 스트리밍 연동, 캐릭터 이동 연동, 매치메이킹 연결(`NetAuthMatch`·`NetSessionMatch`·GameInstance hook — 13.6절) | NetPrediction, NetMatchClient, Engine, Gameplay, LevelAssets |
-| `NetDiagnostics` | 콘솔 명령, overlay 데이터, 질의 도구, 캡처 파일, 지표 내보내기, 예측 디버거 데이터 | NetGame |
+| `NetDiagnostics` | 콘솔 명령, overlay 데이터, 질의 도구, 캡처 dump, 지표 내보내기, 예측 디버거 데이터. NW2에는 `NetTransport`에만 의존하고 `NetGame`은 NW4에서 더한다 | NetGame |
 | `ScriptNet` | Sparks `@net`·`@rpc` 실행부 | NetGame, ScriptRuntime |
 
 `Engine/Source/Developer/`:
@@ -36,6 +36,7 @@
 
 - 전체 계획 17장 초안의 `NetCore`·`Replication` 두 모듈을 위처럼 나눈다(NWD1).
 - `NetDiagnostics`의 화면 그리기는 UI·디버그 그리기 모듈을 쓰는 쪽(게임 overlay, Strata 패널)이 한다. 이 모듈은 데이터와 명령만 낸다.
+- 네트워크 모듈의 공개 API는 할당기 인자를 받지 않는다. `NetBase`가 프로세스 수명의 할당기(`NetAllocator`)를 갖고, 시험은 범위 override로 할당 실패를 넣는다. 할당 실패는 `Result`로 돌아온다(서버가 새 연결을 거절하는 식으로 다룬다).
 - 클라이언트 전용 모듈(`ClientOnly`)에 의존하는 네트워크 모듈은 없다. 서버 타깃과 `NetBot`이 같은 모듈을 쓴다.
 
 ## 2.2 주요 타입과 소유 관계
@@ -93,6 +94,7 @@ GameInstance
 - **연결의 송신 상태(`DatagramSealer`의 counter 포함)는 연결별 송신 잠금 아래에서만 쓴다.** 평소에 잠금을 잡는 것은 그 연결의 연결 작업(병렬 구간 밖에서는 게임 스레드의 즉시 송신) 하나라 경합이 없다. 게임 스레드가 멈춘 동안의 keep-alive(3.9절)만 송신 lane이 같은 잠금을 잡고 쓴다. 두 스레드가 같은 counter로 봉인하면 nonce가 겹쳐 암호가 깨지므로 잠금 밖 봉인은 금지이고 개발 빌드는 잠금 소유 검사로 잡는다. ACK 상태와 송신 기록은 게임 스레드 단계만 건드린다(lane의 keep-alive는 ACK를 싣지 않고 기록을 남기지 않는다).
 - 병렬을 끄는 디버그 스위치: `net.send.parallel 0`(연결 작업을 게임 스레드에서 차례로), `net.recv.inline 1`(수신 lane 없이 `NetReceive` 단계에서 직접 수신). 결과는 같아야 하고 시험이 둘을 비교한다(11.4절).
 - 클라이언트도 같은 구조다. 연결이 하나라 연결 작업은 게임 스레드에서 바로 돈다.
+- 단계 나눔: NW2–NW8의 끝점은 수신과 handshake의 DH를 `NetReceive`를 부른 스레드에서 한다(`net.recv.inline 1`과 같은 구성). 코드는 "소켓 → 연결별 수신 queue"와 "queue → frame 처리"로 나눠 두고, 수신 lane·DH Task·송신 lane의 keep-alive는 NW9에서 앞부분만 옮긴다.
 
 ## 2.5 고정 tick
 

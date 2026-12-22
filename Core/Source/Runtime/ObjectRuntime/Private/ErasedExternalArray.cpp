@@ -63,6 +63,11 @@ void ErasedArray::SetEnumAt(usize index, int64 value) noexcept {
     platform::MemoryCopy(data_ + index * EnumElementBytes, &value, sizeof(value));
 }
 
+int64* ErasedArray::EnumCellAt(usize index) const noexcept {
+    // 저장소는 alignof(int64)로 할당한다(Reserve).
+    return reinterpret_cast<int64*>(data_ + index * EnumElementBytes);
+}
+
 Result<void> ErasedArray::Reserve(usize capacity) noexcept {
     if (!HasElementType()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

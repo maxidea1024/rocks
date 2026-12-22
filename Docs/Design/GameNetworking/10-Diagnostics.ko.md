@@ -24,12 +24,15 @@
 ## 10.2 통계 등록부
 
 ```cpp
-namespace rocks::net {   // NetBase/NetStats.h
+namespace rocks::net {   // NetBase/NetStat.h·NetStatBlock.h
 enum class NetStatKind : uint8 { Counter, Gauge, Histogram };
 enum class NetStatScope : uint8 { Host, Lane, Connection, Path, Schema, Rpc, Filter, Queue, Fleet };   // Queue·Fleet은 매치메이킹(13.5절)
 
-struct NetStat { const char* name; NetStatKind kind; NetStatScope scope; uint8 tier; const char* unit; const char* help; };
-inline constexpr NetStat StatPacketSent{"net.packet.sent", NetStatKind::Counter, NetStatScope::Connection, 0, "packets", "Datagrams sent"};
+class NetStat {        // 통계 하나의 정적 서술. 등록하면 범위 안의 칸 번호를 받는다
+public:
+    consteval NetStat(const char* name, NetStatKind kind, NetStatScope scope, uint8 tier, NetStatUnit unit, const char* help);
+};
+extern constinit NetStat StatPacketSent;   // 정의는 모듈의 .cpp에 하나
 
 class NetStatBlock {   // 한 범위 인스턴스(연결 하나, lane 하나)의 값 묶음. 쓰는 쪽 하나만 건드린다
 public:
@@ -40,13 +43,16 @@ public:
 }
 ```
 
-- 통계는 정적 서술 `NetStat`으로 선언하고 시작 때 등록부에 번호를 받는다. 이름은 소문자 점 경로 `net.<영역>.<이름>`이고 마디는 `[a-z][a-z0-9_]*`다(Config D7의 이름 문법 — CVar·콘솔 명령과 같다. 이 문서의 CVar와 명령 이름도 모두 이 문법이다). 타입·RPC·필터 이름이 들어가는 마디(`schema.<타입>` 등)는 그 이름을 그대로 쓴다. 통계 이름은 CVar 이름과 겹치지 않게 짓는다.
-- 값은 범위 인스턴스마다 `NetStatBlock`에 둔다. 뜨거운 경로의 증가는 잠금도 atomic도 없는 덧셈이다: 수신 lane은 lane 블록에, 연결 작업은 그 연결 블록에 쓴다. `NetSend` 6단계(게임 스레드)가 합친다.
+- 통계는 정적 서술 `NetStat`으로 선언하고 모듈이 시작할 때 등록부(`NetStatRegistry`)에서 범위별 칸 번호를 받는다. 등록은 블록을 만들기 전에 끝나야 한다(블록의 크기는 만들 때 정해진다). 등록부는 서술의 표일 뿐이고 값은 갖지 않는다. 이름 문법은 컴파일 때 검사한다. 이름은 소문자 점 경로 `net.<영역>.<이름>`이고 마디는 `[a-z][a-z0-9_]*`다(Config D7의 이름 문법 — CVar·콘솔 명령과 같다. 이 문서의 CVar와 명령 이름도 모두 이 문법이다). 타입·RPC·필터 이름이 들어가는 마디(`schema.<타입>` 등)는 그 이름을 그대로 쓴다. 통계 이름은 CVar 이름과 겹치지 않게 짓는다.
+- 값은 범위 인스턴스마다 `NetStatBlock`에 둔다. 뜨거운 경로의 증가는 잠금도 원자적 읽기-쓰기도 없는 덧셈이다(칸은 relaxed로 읽고 써서 집계하는 스레드가 도중에 읽어도 값이 찢어지지 않는다): 수신 lane은 lane 블록에, 연결 작업은 그 연결 블록에 쓴다. `NetSend` 6단계(게임 스레드)가 합친다.
 - 연결 범위 값은 호스트 범위로 자동 집계된다(합, 그리고 gauge는 연결 사이 분포 p50·p95·최댓값).
-- 히스토그램은 고정 로그 bucket(값 종류별 표)이다. 할당이 없다.
+- 히스토그램은 고정 로그 bucket이다. 단위(`NetStatUnit`)가 가장 작은 bucket의 경계를 정하고 2배 구간마다 bucket 넷을 둔다(분위 값의 오차 25% 이하). 기록할 때 할당이 없다.
+- 집계와 발행은 `NetStatPublisher`가 한다. host마다 하나를 두고 lane·연결 블록을 붙였다 뗀다. 뗀 블록의 누적값은 host 합계에 남기고 블록은 0으로 돌린다(연결이 끊겼다고 합계가 줄지 않고, 다시 붙여도 두 번 세지 않는다).
 - **발행**: `net.stats.interval`(기본 1 s)마다 (a) 호스트 집계를 `TraceCounter`로 내고 (b) 초당 값으로 바꿔 120 s 이력 ring에 넣는다(overlay 그래프, Strata 패널, 콘솔이 읽는다). 연결·타입·RPC 범위 값은 이력 없이 지금 값과 누적값만 둔다(질의로 읽는다).
-- `TraceCounter`는 정적 객체라 host마다 따로 둘 수 없다. Trace에는 역할을 붙인 이름(`net.sv.<…>`·`net.cl.<…>`)으로 내고, 한 프로세스에 같은 역할의 host가 여럿이면(봇, 시험, Tryout 다중 클라이언트) 합을 낸다. host별 값은 host가 가진 이력 ring과 질의로 본다.
-- 단계 1·2 통계는 꺼져 있으면 `Add`가 분기 하나로 끝난다.
+- `TraceCounter`는 정적 객체라 host마다 따로 둘 수 없다. Trace에는 역할을 붙인 이름(`net.sv.<…>`·`net.cl.<…>`)으로 내고, 한 프로세스에 같은 역할의 host가 여럿이면(봇, 시험, Tryout 다중 클라이언트) 카운터와 host gauge는 합을 낸다. 연결 사이 분포와 히스토그램의 중앙값·p95(`<이름>.p95`)는 더해도 뜻이 없으므로 마지막으로 발행한 host의 값이다. host별 값은 host가 가진 이력 ring과 질의로 본다.
+- 세는 단계는 블록이 갖는다(`NetStatPublisher::SetDetail`이 붙은 블록에 넣는다 — host마다 다를 수 있다). 단계 1·2 통계는 꺼져 있으면 `Add`가 분기 하나로 끝난다.
+- 범위나 종류가 다른 통계를 블록에 넣는 것은 코드 오류라 Fatal이다. 초기화하지 않은 블록과 등록하지 않은 통계는 세지 않는다. 아직 값을 넣지 않은 gauge는 연결 사이 분포에서 뺀다(재지 않은 RTT 0이 중앙값을 끌어내리지 않게).
+- 타입·RPC·필터 범위의 통계는 이름이 실행 중에 정해지므로 `NetStatPublisher`에 붙이지 않는다. 각 표(schema·RPC·필터)가 블록을 갖고 질의로 낸다.
 - `net.stats.reset`은 누적값을 0으로 돌린다(시험 구간 측정용).
 
 ## 10.3 통계 표
@@ -55,12 +61,12 @@ public:
 
 | 영역 | 이름(`net.` 생략) | 범위·단계 |
 | --- | --- | --- |
-| 소켓 | `socket.recv_datagrams`·`recv_bytes`·`sent_datagrams`·`sent_bytes`, `socket.send_blocked`(송신 버퍼 참), `socket.recv_overflow`(OS 버림), `socket.batch_size`(히스토그램), `socket.unknown_type`, `socket.unknown_index` | L·0 |
+| 소켓 | `socket.recv_datagrams`·`recv_bytes`·`sent_datagrams`·`sent_bytes`, `socket.send_blocked`(송신 버퍼 참), `socket.send_failed`(그 datagram만의 실패), `socket.recv_overflow`(OS 버림), `socket.recv_truncated`(buffer보다 김), `socket.batch_size`(히스토그램), `socket.send_dropped`(송신 버퍼가 풀리지 않아 끝점이 버림), `socket.sim_dropped`(조건 시뮬레이터가 버림), `socket.unknown_type`, `socket.unknown_index` | L·0 |
 | handshake | `handshake.hello`·`cookie_sent`·`cookie_forced`·`welcome`·`completed`, `handshake.dropped.rate`·`.format`·`.half_open_full`·`.bad_key`, `handshake.time_ms`(히스토그램) | H·0 |
 | 암호 | `crypto.seal_ns`·`open_ns`(표본 측정), `crypto.open_failed`, `crypto.replay_rejected` | L·1 |
-| 패킷 | `packet.sent`·`recv`·`lost`·`late`·`duplicate`, `packet.ack_unknown`, `packet.record_pool_full`, `packet.size`(히스토그램), `packet.wasted_bits`, `packet.per_tick`(히스토그램) | C·0 |
+| 패킷 | `packet.sent`·`recv`·`sent_bytes`·`recv_bytes`·`lost`·`late`·`duplicate`, `packet.ack_unknown`, `packet.record_pool_full`, `packet.size`(히스토그램), `packet.wasted_bits`(NW5 — bit 단위로 채우는 frame이 생길 때), `packet.per_tick`(히스토그램) | C·0 |
 | frame | `frame.<종류>.bytes`·`count`(종류 13개, 3.5절) | C·1 |
-| 연결 품질 | `conn.rtt_ms`·`rtt_var_ms`·`rtt_min_ms`, `conn.loss_pct`(1 s·10 s), `conn.ack_delay_ms`, `conn.violations`, `conn.open_failed`, `conn.recv_limit_dropped`, `conn.recv_queue_full`, `conn.unstable_seconds` | C·0 |
+| 연결 품질 | `conn.rtt_ms`·`rtt_var_ms`·`rtt_min_ms`, `conn.loss_pct`(1 s)·`conn.loss_long_pct`(10 s), `conn.ack_delay_ms`, `conn.violations`, `conn.open_failed`, `conn.recv_limit_dropped`, `conn.recv_queue_full`, `conn.unstable_seconds` | C·0 |
 | 대역 | `rate.current`, `rate.adjust_down`·`adjust_up`, `budget.used_bytes`·`budget.deferred_bytes`, `budget.exhausted_ticks` | C·0 |
 | 신뢰 | `reliable.sent`·`resent`·`delivered`, `reliable.queued_bytes`, `reliable.window_full`, `reliable.reorder_depth` | C·0 |
 | 경로·NAT | `path.kind.<종류>`(연결 수), `path.switch.up`·`down`, `path.probe_failed`, `nat.type.<종류>`, `nat.punch.success`·`timeout`·`skipped_symmetric`·`no_candidate`, `nat.punch.time_ms`, `relay.bytes_in`·`bytes_out`, `relay.slot_dropped` | H·0, P·0 |
@@ -140,6 +146,9 @@ public:
 | `net.kick <연결> [문구]`·`net.server.exec <명령>` | 운영(Admin) |
 | `net.open <주소>`·`net.disconnect`·`net.reconnect` | 접속(Config D7에 따라 명령 이름도 마디 둘 이상이다) |
 
+- 명령은 살아 있는 끝점을 알아야 한다. 끝점의 소유자가 `NetDiagnostics` 객체를 두고 이름과 함께 끝점을 넣었다 뺀다. 콘솔 명령의 대상도 소유자가 이 객체로 묶는다(`TryBindCommands`). 전역 목록은 없다. 통신 동작은 이 객체를 보지 않는다.
+- 연결을 가리키는 글은 `3`(어느 끝점이든 3번 연결)이나 `server:3`(그 끝점의 3번 연결)이다. 번호만 주면 살아 있는 연결을 먼저 찾는다. 끝점만 가리킬 때는 `server`다. 끝난 연결도 끝점마다 최근 32개까지 이벤트 이력과 함께 볼 수 있다.
+- NW2의 명령은 `net.conns`·`net.conn`·`net.stats [영역]`·`net.stats.reset`·`net.sim`·`net.sim.conn`·`net.sim.freeze`·`net.capture`다. 나머지는 그 기능의 단계에서 더한다.
 - 진단 CVar는 `net.debug.*`(검증·그리기), `net.stats.*`, `net.capture.*`, `net.sim.*`, `net.log.*`다. 각 절에 적었다. 기능 CVar는 해당 장에 있다. 전체 목록은 `cvar.list net.`로 본다(Help 문구가 있다).
 - `net.debug.*`와 `net.sim.*`는 `Cheat` 표시 CVar다(배포 클라이언트에서 바꿀 수 없다).
 
@@ -173,28 +182,32 @@ public:
 | CVar | 뜻 |
 | --- | --- |
 | `net.sim.loss` | 손실 % |
-| `net.sim.loss_burst` | 손실이 이어지는 평균 길이(2 상태 모델) |
-| `net.sim.delay`·`net.sim.jitter` | 지연 ms와 흔들림 ms |
-| `net.sim.reorder` | 순서가 바뀌는 패킷 % |
+| `net.sim.loss_burst` | 손실이 이어지는 평균 길이(2 상태 모델). 손실률은 그대로 두고 몰리는 정도만 바꾼다. 1 이하면 패킷마다 독립이다 |
+| `net.sim.delay`·`net.sim.jitter` | 지연 ms와 흔들림 ms. 흔들림만으로는 순서가 바뀌지 않는다(앞 패킷보다 먼저 내보내지 않는다. 그래서 패킷이 촘촘하면 평균 지연이 두 값의 합에 가까워진다). 각각 한 시간까지다 |
+| `net.sim.reorder` | 순서가 바뀌는 패킷 %. 뽑힌 패킷은 20–60 ms 더 붙잡고 뒤 패킷을 먼저 보낸다 |
 | `net.sim.duplicate` | 중복 % |
 | `net.sim.corrupt` | bit를 뒤집는 % (열기 실패 경로 시험) |
 | `net.sim.rate_limit` | byte/s 상한(넘치면 버림) |
-| `net.sim.direction` | `in`·`out`·`both` |
+| `net.sim.direction` | `In`·`Out`·`Both` |
 | `net.sim.seed` | 난수 seed. 같은 seed와 같은 송신 순서면 같은 결과 |
 | `net.sim.preset` | 묶음: `Good`(20±2 ms, 0%), `Average`(60±10, 1%), `Poor`(120±30, 3%, burst 2), `Mobile`(90±40, 2%, burst 4, reorder 1%), `Terrible`(250±80, 10%, burst 4, dup 1%). 출발값이고 프로젝트 설정으로 바꾼다 |
 
-- 서버에서는 연결별로 건다: `net.sim.conn <번호> <설정…>`. 클라이언트마다 다른 조건을 한 서버에서 시험한다.
-- 그 밖의 주입: `net.sim.freeze <ms>`(그 시간 동안 송수신 멈춤 — hitch·일시 단절), `net.sim.rebind`(클라이언트 소켓을 새 port로 다시 연다 — 주소 이동), `net.sim.fail_path`(지금 경로의 패킷을 전부 버림 — 경로 전환).
-- 배포 클라이언트에는 컴파일되지 않는다. 서버는 `--allow-net-sim` 인자가 있을 때만 켤 수 있다.
+- 서버에서는 연결별로 건다: `net.sim.conn <번호> <설정…>`. 클라이언트마다 다른 조건을 한 서버에서 시험한다. NW2에서 설정은 묶음 이름 하나다(`net.sim.conn 3 Poor`).
+- 그 밖의 주입: `net.sim.freeze <ms>`(그 시간 동안 송수신 멈춤 — hitch·일시 단절), `net.sim.rebind`(클라이언트 소켓을 새 port로 다시 연다 — 주소 이동), `net.sim.fail_path`(지금 경로의 패킷을 전부 버림 — 경로 전환). `rebind`와 `fail_path`는 주소 이동과 함께 NW3에서 만든다.
+- 지연은 한쪽 방향의 값이다. `both`면 왕복 시간이 두 배만큼 는다.
+- 붙잡는 패킷은 65,536개까지다(넘치면 버리고 센다). 상태를 따로 갖는 상대는 4,096개까지이고 넘친 상대는 한 상태를 나눠 쓴다(위조한 출발 주소가 메모리를 채우지 못하게).
+- 난수는 방향·상대마다 다른 stream이고 패킷마다 같은 수를 뽑는다. 한 항목의 값을 바꿔도 다른 항목의 결과(어느 패킷이 손실되는지)는 그대로다.
+- 기다리는 패킷은 다음 송신·수신·대기 호출 때 시각을 보고 내보낸다. 자체 스레드는 없다. 수신 대기(`TryWaitReadable`)는 가장 이른 내보낼 시각에 맞춰 깬다.
+- 배포 클라이언트에는 컴파일되지 않는다(`ROCKS_WITH_NET_SIMULATION` 0). 서버는 `--allow-net-sim` 인자가 있을 때만 켤 수 있다.
 
 ## 10.10 패킷 캡처와 `net-report`
 
 - **캡처 지점**은 평문이다: 송신은 봉인 직전, 수신은 연 직후의 frame 본문. wire는 암호화돼 있어 외부 도구로 내용을 볼 수 없으므로 자체 캡처가 유일한 내용 분석 수단이다.
-- **캡처 ring**(단계 1): 연결마다 최근 `net.capture.ring_seconds`(기본 10 s, 메모리 상한 `net.capture.ring_bytes`)의 패킷을 둔다. 비용은 복사 한 번이다.
-- **자동 dump**: 비정상 종료 사유(5.8절의 2, 12–16, 19, 21), 시계 재설정, `net.predict.snaps`, checksum 불일치(10.11절), `net.capture.dump`가 나면 ring과 이벤트 이력을 파일로 쓴다(`Saved/NetCaptures/<시각>-<연결>.rnetcap`, 분당 dump 수 상한).
-- **연속 캡처**: `net.capture start [연결]` … `stop`. 단계 2가 켜져 있으면 bit 주석이 함께 들어간다.
+- **캡처 ring**(단계 1): 연결마다 최근 패킷을 `net.capture.ring_bytes`(개발 빌드 기본 256 KiB, 배포 빌드 0)만큼 둔다. 시간 상한은 두지 않는다(메모리가 정해져 있으면 충분하고, 조용한 연결은 더 긴 이력이 남는 편이 낫다). 비용은 복사 한 번이다.
+- **자동 dump**: 비정상 종료 사유(5.8절의 2, 12–16, 19, 21), 시계 재설정, `net.predict.snaps`, checksum 불일치(10.11절), `net.capture.dump`가 나면 ring과 이벤트 이력을 파일로 쓴다(`net.capture.directory` 아래 `<시각>-<순번>-<끝점>-<연결>-<사유>.rnetcap`, 분당 `net.capture.max_dumps`(기본 6)개까지).
+- **연속 캡처**: `net.capture start [끝점|연결]` … `stop`. ring이 꺼져 있으면 캡처하는 동안 켠다. 파일이 64 MiB에 닿으면 저절로 끝낸다. 도중에 끝난 연결의 패킷과 이력도 남는다. tick 사이에 ring에서 밀려나 담지 못한 수는 경고로 알린다. 단계 2가 켜져 있으면 bit 주석이 함께 들어간다.
 - 파일 내용: 머리(빌드 ID, 프로토콜 번호, tick rate, schema 이름·필드 표, 토큰 표), 레코드(시각, tick, 연결, 방향, 경로 종류, 패킷 번호, datagram 크기, 평문 본문, 주석 목록), 이벤트 이력.
-- 개인정보: 캡처에는 게임 내용 평문이 든다. 배포 클라이언트는 캡처를 켤 수 없다. 배포 서버는 운영자가 켠 때만 쓰고 채팅 같은 표시된 RPC 인자는 가린다(`NetSensitive` 매개변수 지정자).
+- 개인정보: 캡처에는 게임 내용 평문이 든다. 배포 클라이언트는 캡처를 켤 수 없다(ring이 빠진 빌드다 — `ROCKS_WITH_NET_CAPTURE` 0). 배포 서버는 운영자가 켠 때만 쓰고 채팅 같은 표시된 RPC 인자는 가린다(`NetSensitive` 매개변수 지정자).
 - **제어 흐름 메시지의 가림.** 메시지 정의에서 `Sensitive`로 표시한 필드(승인 토큰, 증명, 재접속 토큰, ticket 등 — 5장·12.8절)는 캡처를 쓰는 지점이 길이만 남기고 지운다. 구성과 무관하게 ring, 자동 dump, 연속 캡처 어디에도 남지 않는다.
 
 `net-report` Commandlet(`NetCommandlets`):
@@ -204,10 +217,12 @@ public:
 | (기본) | 요약: 기간, 패킷·byte, frame 종류별·타입별·필드별·RPC별 byte, 상위 객체, 패킷 크기 분포, 손실·RTT timeline, tick별 예산 사용 |
 | `--packet <번호>` | 패킷 하나의 구조: frame → 레코드 → 필드(값, bit 수) |
 | `--object <ID>` | 한 객체의 timeline: 생성, 갱신마다 바뀐 필드와 값, RPC, 파괴 |
+| `--conn <번호>` | 그 연결만 본다(다른 인자와 함께 쓴다) |
 | `--conn-events` | 이벤트 이력 |
 | `--diff <다른 캡처>` | 두 캡처의 타입별 byte 비교(변경 전후 회귀 확인) |
 | `--format text\|json\|csv` | 출력 형식 |
 
+- 단계: NW2는 (기본)의 패킷·frame 종류·크기·손실·RTT, `--packet`의 frame 구조, `--conn-events`, `--format`을 만든다. 타입·필드·RPC·객체는 그 기능의 단계(NW5–NW7)에서, `--diff`는 NW6에서 더한다. 캡처 형식의 읽기·쓰기 코드는 `NetTransport`에 있다.
 - 캡처 파일은 기록 재생의 source(5.10절)와 사전 학습 압축의 학습 자료(7.8절)로도 쓴다. 형식을 하나로 둔다.
 - wire 형식 회귀 시험의 golden도 이 형식이다(11.4절).
 
@@ -253,8 +268,8 @@ Door_12 (id 4821) -> conn 3
 ## 10.13 연결 이벤트 이력
 
 - 연결마다 최근 256건의 사건 ring을 항상 둔다(단계 0): `{tick, 시각, 종류, 값 둘}`.
-- 종류: 상태 변화, handshake 단계, 경로 후보·전환, RTT 급증(평활값의 2배 초과), 연속 손실(3개 이상), rate 조절, 신뢰 대기열 고수위, 위반, RPC 버림·거절, 시계 재설정, 보정 snap, 초기 동기화 시작·끝, timeout 경고.
-- 연결이 닫히면 이력을 `LogNetConn`에 쓴다(비정상 사유는 `Info`로 전부, 정상 종료는 `Verbose`). 닫힌 연결 최근 32개의 이력과 마지막 통계는 메모리에 남겨 `net.conn`으로 나중에 볼 수 있다.
+- 종류(위반은 값에 어느 위반인지 남긴다): 상태 변화, handshake 단계, 경로 후보·전환, RTT 급증(평활값의 2배 초과), 연속 손실(3개 이상), rate 조절, 신뢰 대기열 고수위, 위반, RPC 버림·거절, 시계 재설정, 보정 snap, 초기 동기화 시작·끝, timeout 경고.
+- 연결이 닫히면 이력을 `LogNetConn`에 쓴다(비정상 사유는 `Info`로 전부, 정상 종료는 `Debug`). 닫힌 연결 최근 32개의 이력과 마지막 통계는 메모리에 남겨 `net.conn`으로 나중에 볼 수 있다.
 - 캡처 dump와 크래시 보고에 포함된다.
 
 ## 10.14 운영 지표
