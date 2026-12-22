@@ -1,9 +1,12 @@
-#include "StateTreeParameterTestSupport.h"
+#include "StateTreeCompileMessages.h"
+#include "StateTreePropertyRefTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeRegistry.h>
 #include <StateTree/Execution/StateTreeStartParameters.h>
+#include <StateTree/Tasks/StateTreeRunParallelStateTreeTaskInstanceData.generated.h>
+#include <StateTree/Tasks/StateTreeRunParallelStateTreeTaskInstanceData.h>
 
 // 전역 매개변수 실행 시험이다(Docs/Design/StateTree 8.5·8.8절, SR2c2): 기본값과 Start 인자, 배치가
 // 다른 인자(같은 id의 옛 revision 포함), 자기 값으로 다시 시작, SetGlobalParameters, 노드 출력.
@@ -177,6 +180,61 @@ TEST(StateTreeParameters_GlobalStartOldRevision) {
 
     // 손으로 등록한 형식은 그것을 담은 묶음이 모두 사라진 뒤 해제한다.
     exec.Get<StateTree>(exec.tree)->parameters = PropertyBag{};
+    CHECK(types.PropertyBags().Collect());
+    CHECK(types.Unregister(token));
+}
+
+// 노드 instance에 든 묶음이 옛 배치면 그 안으로 가는 binding은 컴파일 오류다. 지금 배치면 잇는다.
+TEST(StateTreeParameters_CompileOutdatedInstanceBag) {
+    ExecScene exec(1);
+    REQUIRE(exec.scene.registered);
+    TypeRegistry& types = exec.scene.registry.Types();
+    Allocator& allocator = exec.scene.env.allocator;
+    TypeSchema schema;
+    schema.id = RevisedValueId;
+    auto registered = types.RegisterStruct(schema, RevisedValueOps());
+    REQUIRE(registered);
+    TypeRegistrationToken token = registered.Value();
+    const BagMember members[] = {{"Value", PropertyBagPropertyType::Int32},
+                                 {"Revised", PropertyBagPropertyType::Struct, RevisedValueId}};
+    const ObjectHandle root = exec.Root("Root");
+    const Guid globals = AddGlobals(exec, DefaultValue);
+    REQUIRE(!root.IsNull() && globals != Guid{});
+    {
+        using HostData = StateTreeRunParallelStateTreeTaskInstanceData;
+        HostData values;
+        REQUIRE(MakeBag(types, allocator, members, values.parameters));
+        const Guid task = state_tree_property_ref_test::AddRefTask(exec, root, "T", values);
+        REQUIRE(task != Guid{});
+        const StateTreeBindingSegment source = BagValue();
+        const StateTreeBindingSegment target[] = {
+            state_tree_binding_test::Segment(state_tree_binding_test::FieldOf(
+                exec.scene, GeneratedType<HostData>::Id(), "parameters")),
+            BagValue()};
+        REQUIRE(state_tree_binding_test::Bind(exec.scene, exec.tree, globals,
+                                              Span<const StateTreeBindingSegment>(&source, 1), task,
+                                              Span<const StateTreeBindingSegment>(target)));
+        CHECK(exec.scene.Build(exec.tree));
+
+        auto next = types.RegisterRevision(token, schema, RevisedValueOps());
+        REQUIRE(next);
+        token = next.Value();
+        PropertyBag current;
+        REQUIRE(MakeBag(types, allocator, members, current));
+        REQUIRE(current.Layout() != values.parameters.Layout());
+        {
+            state_tree_test::TreeLogs logs(LogLevel::Warning);
+            LogInstallScope installed(logs.logs);
+            const auto built = exec.scene.Build(exec.tree);
+            REQUIRE(!built);
+            CHECK(built.Error() == ErrorCode::TypeMismatch);
+            CHECK(logs.Count(LogLevel::Error, state_tree_test::BagOutdatedTemplate) == 1);
+        }
+
+        values.parameters = Move(current);
+        CHECK(exec.scene.Build(exec.tree));
+    }
+
     CHECK(types.PropertyBags().Collect());
     CHECK(types.Unregister(token));
 }

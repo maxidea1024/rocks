@@ -42,8 +42,8 @@ bool StateTreeExecutionCore::TestConditions(StateTreeStateHandle owner, uint32 b
 
     const EvaluationScopeLease lease(data_);
     uint32 made = 0;
-    if (!MakeScopeInstances(data_.evaluationScope_, begin, count, made)) {
-        DestroyScopeInstances(data_.evaluationScope_, begin, made);
+    if (!MakeScopeInstances(data_.evaluationScope_.Data(), begin, count, made)) {
+        DestroyScopeInstances(data_.evaluationScope_.Data(), begin, made);
         RequestStop(StateTreeRunStatus::Failed);
         return false;
     }
@@ -61,7 +61,7 @@ bool StateTreeExecutionCore::TestConditions(StateTreeStateHandle owner, uint32 b
                              "State Tree ({Asset}): Evaluation forced to false: source data cannot "
                              "be accessed (e.g. enter conditions trying to access inactive parent "
                              "state)",
-                             templ_.AssetName());
+                             templ_->AssetName());
                 forcedFalse = true;
                 break;
             }
@@ -76,15 +76,15 @@ bool StateTreeExecutionCore::TestConditions(StateTreeStateHandle owner, uint32 b
                         StateTreeCombineConditions);
     }
 
-    DestroyScopeInstances(data_.evaluationScope_, begin, count);
+    DestroyScopeInstances(data_.evaluationScope_.Data(), begin, count);
     return !forcedFalse && expression.Result();
 }
 
 bool StateTreeExecutionCore::MakeScopeInstances(void* scope, uint32 begin, uint32 count,
                                                 uint32& made) noexcept {
-    const Span<const StateTreeInstanceValue> templates = templ_.InstanceTemplates();
+    const Span<const StateTreeInstanceValue> templates = templ_->InstanceTemplates();
     for (made = 0; made < count; ++made) {
-        const StateTreeRuntimeNode& node = templ_.Node(begin + made);
+        const StateTreeRuntimeNode& node = templ_->Node(begin + made);
         if (node.InstanceDataHandle().source !=
             StateTreeDataSourceType::EvaluationScopeInstanceData) {
             continue;
@@ -105,7 +105,7 @@ bool StateTreeExecutionCore::MakeScopeInstances(void* scope, uint32 begin, uint3
         if (!built) {
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) node ({Node}) instance can't be made: {Code}",
-                       templ_.AssetName(), node.NodeName(), ErrorCodeName(built.Error()));
+                       templ_->AssetName(), node.NodeName(), ErrorCodeName(built.Error()));
             return false;
         }
     }
@@ -115,9 +115,9 @@ bool StateTreeExecutionCore::MakeScopeInstances(void* scope, uint32 begin, uint3
 
 void StateTreeExecutionCore::DestroyScopeInstances(void* scope, uint32 begin,
                                                    uint32 made) noexcept {
-    const Span<const StateTreeInstanceValue> templates = templ_.InstanceTemplates();
+    const Span<const StateTreeInstanceValue> templates = templ_->InstanceTemplates();
     for (uint32 offset = made; offset != 0; --offset) {
-        const StateTreeRuntimeNode& node = templ_.Node(begin + offset - 1);
+        const StateTreeRuntimeNode& node = templ_->Node(begin + offset - 1);
         if (node.InstanceDataHandle().source !=
             StateTreeDataSourceType::EvaluationScopeInstanceData) {
             continue;
@@ -137,8 +137,8 @@ bool StateTreeExecutionCore::CallStateChangeConditions(
     const uint32 count = state.enterConditionsNum;
     const EvaluationScopeLease lease(data_);
     uint32 made = 0;
-    if (!MakeScopeInstances(data_.evaluationScope_, begin, count, made)) {
-        DestroyScopeInstances(data_.evaluationScope_, begin, made);
+    if (!MakeScopeInstances(data_.evaluationScope_.Data(), begin, count, made)) {
+        DestroyScopeInstances(data_.evaluationScope_.Data(), begin, made);
         RequestStop(StateTreeRunStatus::Failed);
         return false;
     }
@@ -178,7 +178,7 @@ bool StateTreeExecutionCore::CallStateChangeConditions(
         }
     }
 
-    DestroyScopeInstances(data_.evaluationScope_, begin, count);
+    DestroyScopeInstances(data_.evaluationScope_.Data(), begin, count);
     return true;
 }
 

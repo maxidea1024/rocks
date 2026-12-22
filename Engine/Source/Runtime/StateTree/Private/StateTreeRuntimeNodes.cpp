@@ -121,6 +121,18 @@ void StateTreeRuntimeEvaluator::Tick(StateTreeExecutionContext& context,
     static_cast<void>(deltaTime);
 }
 
+Result<void>
+StateTreeBuildContext::RequireObjectService(const StateTreeObjectService& service) noexcept {
+    needsObjectAccess_ = true;
+    for (const StateTreeObjectService& known : *objectServices_) {
+        if (known.key == service.key) {
+            return Result<void>::Success();
+        }
+    }
+
+    return objectServices_->TryPushBack(service);
+}
+
 TypeRegistry& StateTreeBuildContext::Types() const noexcept {
     return assets_.Types();
 }

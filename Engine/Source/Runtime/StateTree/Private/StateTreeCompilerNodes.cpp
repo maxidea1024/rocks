@@ -1,17 +1,17 @@
 #include "StateTreeBindingCompiler.h"
 #include "StateTreeCompilerInternal.h"
 #include "StateTreeLog.h"
+#include "StateTreeParameterOverrides.h"
 
 #include <Base/NumericLimits.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
 #include <StateTree/Runtime/StateTreeRuntimeTask.h>
+#include <StateTree/StateTree.generated.h>
 #include <StateTree/StateTreeCompactParameters.generated.h>
 #include <StateTree/StateTreeCompactParameters.h>
 #include <StateTree/StateTreeEvaluator.generated.h>
 #include <StateTree/StateTreeNode.generated.h>
-#include <StateTree/StateTreeParameterRef.generated.h>
-#include <StateTree/StateTreeParameterRef.h>
 #include <StateTree/StateTreeTask.generated.h>
 
 // StateTree 컴파일의 evaluator·전역 task·상태 task·매개변수 자리·노드 하나·완료 mask다(UE
@@ -30,25 +30,6 @@ constexpr uint32 StateTreeCompletionMaskBits = 32;
 // 상태 하나의 활성 자리 수는 매개변수 하나 + task(≤ 32)라 uint8에 늘 든다(3.7절 4 — SR3가 필요
 // event 자리를 더해도 그렇다).
 static_assert(1 + StateTreeMaxTasksPerGroup + 1 <= NumericLimits<uint8>::Max());
-
-bool IsParameterReferenceType(const ValueType& type) noexcept {
-    return type.kind == ValueKind::Struct &&
-           type.type == GeneratedType<StateTreeParameterRef>::Id();
-}
-
-// 묶음 멤버의 struct 형식이 매개변수 ref를 담는지다(멤버 자신이 ref인 것은 뺀다).
-Result<bool> HoldsParameterReference(TypeRegistry& types, Allocator& allocator,
-                                     const PropertyBagPropertyDesc& desc) noexcept {
-    using Held = Result<bool>;
-    if (desc.valueType != PropertyBagPropertyType::Struct) {
-        return Held::Success(false);
-    }
-
-    auto lease = types.AcquireValueType(desc.valueTypeId, TypeKind::Struct);
-    return lease ? StateTreeBindingCompiler::HoldsType(types, allocator, lease.Value().Schema(),
-                                                       IsParameterReferenceType)
-                 : Held::Failure(lease.Error());
-}
 
 } // namespace
 
@@ -222,97 +203,82 @@ Result<PropertyBag> StateTreeCompiler::MakeStateParameters(uint16 stateIndex) no
     const StateTreeState& state = *stateBuilds_[stateIndex].source.object;
     auto own = CopyParameters(state.parameters, state.parametersId, stateIndex);
     const StateTreeStateHandle linked = template_->states_[stateIndex].linkedState;
-    if (!own || !linked.IsValid()) {
+    const StateTreeIndex16 linkedAsset = template_->states_[stateIndex].linkedAssetIndex;
+    if (!own || (!linked.IsValid() && !linkedAsset.IsValid())) {
         return own;
     }
 
-    // 서술은 늘 Subtree의 것이다(편집기가 parameters를 늦게 고쳐도 배치가 어긋나지 않는다).
-    auto made = stateBuilds_[linked.index].source.object->parameters.TryClone(allocator_);
+    // 서술은 늘 불리는 쪽의 것이다(편집기가 parameters를 늦게 고쳐도 배치가 어긋나지 않는다).
+    if (linked.IsValid()) {
+        return MakeLinkedParameters(stateIndex, own.Value(),
+                                    stateBuilds_[linked.index].source.object->parameters, "subtree",
+                                    StateIdLabel(state.linkedSubtree));
+    }
+
+    const ObjectHandle asset = template_->linkedAssets_[linkedAsset.value];
+    auto opened = Open<StateTree>(asset);
+    if (!opened) {
+        return Result<PropertyBag>::Failure(opened.Error());
+    }
+
+    return MakeLinkedParameters(stateIndex, own.Value(), opened.Value().object->parameters,
+                                "linked asset", AssetLabel(asset));
+}
+
+Result<PropertyBag> StateTreeCompiler::MakeLinkedParameters(uint16 stateIndex, PropertyBag& own,
+                                                            const PropertyBag& source,
+                                                            StringView targetKind,
+                                                            const String& target) noexcept {
+    auto made = source.TryClone(allocator_);
     if (!made) {
         return made;
     }
 
-    auto applied = ApplyParameterOverrides(stateIndex, own.Value(), made.Value());
+    StateTreeParameterOverrides overrides(assets_.Types(), allocator_);
+    auto applied =
+        ApplyParameterOverrides(overrides, DiagnosticPlace{stateIndex, {}, {}},
+                                stateBuilds_[stateIndex].source.object->parameterOverrides.View(),
+                                own, made.Value(), targetKind, target);
     return applied ? Move(made) : Result<PropertyBag>::Failure(applied.Error());
 }
 
-Result<void> StateTreeCompiler::ApplyParameterOverrides(uint16 stateIndex, PropertyBag& values,
-                                                        PropertyBag& parameters) noexcept {
-    const StateTreeState& state = *stateBuilds_[stateIndex].source.object;
-    Array<PropertyBagPropertyDesc> descs(allocator_);
-    Array<Guid> skipped(allocator_);
-    for (const Guid& id : state.parameterOverrides.View()) {
-        bool repeated = false;
-        for (const PropertyBagPropertyDesc& kept : descs.View()) {
-            repeated = repeated || kept.id == id;
-        }
-
-        for (const Guid& other : skipped.View()) {
-            repeated = repeated || other == id;
-        }
-
-        if (repeated) {
-            continue;
-        }
-
-        const PropertyBagPropertyDesc* desc = values.FindDescById(id);
-        const PropertyBagPropertyDesc* subtreeDesc = parameters.FindDescById(id);
-        // ref의 형식은 Subtree가 정하고 가리킬 자리는 binding이 정한다(8.7절).
-        if (subtreeDesc != nullptr && subtreeDesc->valueType == PropertyBagPropertyType::Struct &&
-            subtreeDesc->valueTypeId == GeneratedType<StateTreeParameterRef>::Id()) {
-            continue;
-        }
-
-        if (desc == nullptr || subtreeDesc == nullptr) {
-            if (auto pushed = skipped.TryPushBack(id); !pushed) {
-                return pushed;
-            }
-
-            continue;
-        }
-
-        auto held = HoldsParameterReference(assets_.Types(), allocator_, *subtreeDesc);
-        if (!held) {
-            return Result<void>::Failure(held.Error());
-        }
-
-        if (held.Value()) {
-            // 값을 통째로 바꾸면 Subtree가 정한 ref의 형식까지 바뀐다.
-            Log::Warning(LogStateTree,
-                         "State Tree ({Asset}) state ({State}) parameter override {Id} holds a "
-                         "property reference. The default value of subtree '{Target}' is used",
-                         AssetName(), StateLabel(stateIndex).View(), id,
-                         StateIdLabel(state.linkedSubtree).View());
-            continue;
-        }
-
-        PropertyBagPropertyDesc copy(allocator_);
-        if (auto copied = copy.TryCopyFrom(*desc); !copied) {
-            return copied;
-        }
-
-        if (auto pushed = descs.TryPushBack(Move(copy)); !pushed) {
-            return pushed;
-        }
+Result<void> StateTreeCompiler::ApplyParameterOverrides(StateTreeParameterOverrides& overrides,
+                                                        const DiagnosticPlace& where,
+                                                        Span<const Guid> ids, PropertyBag& values,
+                                                        PropertyBag& parameters,
+                                                        StringView targetKind,
+                                                        const String& target) noexcept {
+    if (auto kept = overrides.Keep(values, ids, &parameters); !kept) {
+        return kept;
     }
 
-    if (!descs.IsEmpty()) {
-        // 바꾼 값만 남긴 묶음에서 옮긴다.
-        if (auto kept = values.MigrateTo(assets_.Types(), allocator_, descs.View()); !kept) {
-            return kept;
-        }
-
-        if (auto moved = parameters.CopyMatchingValuesById(values, &skipped); !moved) {
-            return moved;
-        }
+    if (auto applied = overrides.Apply(values, parameters); !applied) {
+        return applied;
     }
 
-    for (const Guid& id : skipped.View()) {
+    for (const Guid& id : overrides.HoldingReferences()) {
         Log::Warning(LogStateTree,
-                     "State Tree ({Asset}) state ({State}) parameter override {Id} does not match "
-                     "subtree '{Target}'. The default value is used",
-                     AssetName(), StateLabel(stateIndex).View(), id,
-                     StateIdLabel(state.linkedSubtree).View());
+                     "State Tree ({Asset}) {Where} parameter override {Id} holds a property "
+                     "reference. The default value of {Kind} '{Target}' is used",
+                     AssetName(), WhereText(where).View(), id, targetKind, target.View());
+    }
+
+    // 노드가 부르는 tree에는 ref를 이을 자리가 없다. 상태의 것은 binding이 정한다(8.7절).
+    if (!where.node.IsEmpty()) {
+        for (const Guid& id : overrides.References()) {
+            Log::Warning(LogStateTree,
+                         "State Tree ({Asset}) {Where} parameter override {Id} is a property "
+                         "reference, which a node can't set. The default value of {Kind} "
+                         "'{Target}' is used",
+                         AssetName(), WhereText(where).View(), id, targetKind, target.View());
+        }
+    }
+
+    for (const Guid& id : overrides.Skipped()) {
+        Log::Warning(LogStateTree,
+                     "State Tree ({Asset}) {Where} parameter override {Id} does not match {Kind} "
+                     "'{Target}'. The default value is used",
+                     AssetName(), WhereText(where).View(), id, targetKind, target.View());
     }
 
     return Result<void>::Success();
@@ -424,7 +390,7 @@ Result<void> StateTreeCompiler::CreateStateTasks(uint16 stateIndex) noexcept {
     compact.instanceDataNum = static_cast<uint8>(slotCount);
 
     const CompletionMask mask =
-        MakeCompletionMask(startBit, completion, DiagnosticPlace{stateIndex, ObjectHandle{}});
+        MakeCompletionMask(startBit, completion, DiagnosticPlace{stateIndex, {}, {}});
     compact.completionTasksMask = mask.mask;
     compact.completionTasksMaskBufferIndex = mask.bufferIndex;
     compact.completionTasksMaskBitsOffset = mask.bitsOffset;
@@ -532,10 +498,7 @@ Result<StateTreeRuntimeNode*> StateTreeCompiler::CreateNode(ObjectHandle handle,
 
     // 실패를 무시하고 실행 노드를 돌려준 노드다(UE UStateTree::Link :836).
     if (linker_.FailureCount() != failuresBefore) {
-        Log::Error(LogStateTree,
-                   "State Tree ({Asset}) node ({Node}) failed to resolve its references",
-                   AssetName(), nodeName);
-        Fail(linkError_);
+        ReportIgnoredLinkFailure(nodeName);
         return Created::Success(nullptr);
     }
 
@@ -588,12 +551,22 @@ Result<StateTreeRuntimeNode*> StateTreeCompiler::CreateNode(ObjectHandle handle,
         return Created::Failure(copied.Error());
     }
 
+    // CompileInstance도 켤 수 있으므로 그 뒤에 옮긴다. 앞 노드가 켠 것도 그대로 남는다.
+    template_->needsTagDictionary_ |= context_.needsTagDictionary_;
+    template_->needsObjectAccess_ |= context_.needsObjectAccess_;
+
     auto runtimeCopied = CopyExecutionRuntimeDefaults(node, *runtime, nodeName);
     if (!runtimeCopied) {
         return Created::Failure(runtimeCopied.Error());
     }
 
     return Created::Success(runtime);
+}
+
+void StateTreeCompiler::ReportIgnoredLinkFailure(StringView nodeName) noexcept {
+    Log::Error(LogStateTree, "State Tree ({Asset}) node ({Node}) failed to resolve its references",
+               AssetName(), nodeName);
+    Fail(linkError_);
 }
 
 // instance 기본값을 template 표에 복사하고 자리 handle을 준다(3.8절). instance가 없는 노드는
@@ -606,6 +579,28 @@ Result<void> StateTreeCompiler::CopyInstanceDefaults(const StateTreeNode& node,
     auto copied = CopyDefaults(node.InstanceDefaults(), nodeName, "instance data", value);
     if (!copied || value.IsEmpty()) {
         return copied;
+    }
+
+    const uint32 failuresBefore = linker_.FailureCount();
+    linkError_ = ErrorCode::None;
+    context_.nodeName_ = nodeName;
+    auto compiled = node.CompileInstance(context_, value.Data());
+    context_.nodeName_ = StringView();
+    if (linkFatal_ != ErrorCode::None) {
+        return Result<void>::Failure(linkFatal_);
+    }
+
+    if (!compiled) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) node ({Node}) instance data can't be compiled ({Code})",
+                   AssetName(), nodeName, ErrorCodeName(compiled.Error()));
+        Fail(compiled.Error());
+        return Result<void>::Success();
+    }
+
+    if (linker_.FailureCount() != failuresBefore) {
+        ReportIgnoredLinkFailure(nodeName);
+        return Result<void>::Success();
     }
 
     auto added = AddInstanceTemplate(Move(value));

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Core/Math/RandomStream.h>
 #include <Core/Containers/InlineArray.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
@@ -30,10 +32,12 @@ class TagDictionary;
 class StateTreeExecutionCore;
 class StateTreeExternalDataCollector;
 class StateTreeInstanceData;
+class StateTreeObjectAccess;
 class StateTreeRuntimeNode;
 class StateTreeRuntimeTask;
 class StateTreeTemplate;
 class StateTreeWeakExecutionContext;
+struct StateTreeDataDesc;
 struct StateTreeDelegateDispatcher;
 struct StateTreePropertyRef;
 
@@ -70,9 +74,9 @@ public:
     }
 
     // 부모 문맥에서 만드는 문맥이다(UE 복사 생성자 — Docs/Design/StateTree 6.5절, SRD46). 노드
-    // 콜백 안에서 다른 instance data를 돌릴 때(RunParallel 등) 쓴다. 태그 사전·수집기를 넘기고, 두
-    // template의 스키마가 같으면 문맥 data view를 복사한다. 다르면 Error 뒤 문맥 data는 빈 채다.
-    // 외부 data 수집 결과는 넘기지 않는다(이 문맥이 자기 template으로 수집한다).
+    // 콜백 안에서 다른 instance data를 돌릴 때(RunParallel 등) 쓴다. 태그 사전·객체 접근·수집기를
+    // 넘기고, 두 template의 스키마가 같으면 문맥 data view를 복사한다. 다르면 Error 뒤 문맥 data는
+    // 빈 채다. 외부 data 수집 결과는 넘기지 않는다(이 문맥이 자기 template으로 수집한다).
     StateTreeExecutionContext(const StateTreeExecutionContext& parent,
                               StateTreeInstanceData& data) noexcept;
 
@@ -132,9 +136,10 @@ public:
 
     // event를 보낸다(UE SendEvent). 다음 전환 판정까지 대기열에 남아 OnEvent 전환과 상태의 필요
     // event가 쓰고, 판정이 끝나면 쓰이지 않은 것도 사라진다. Start와 Stop도 대기열을 비우므로 시작
-    // 전에 보낸 event는 남지 않는다. payload의 allocator와 형식 등록은 이 instance data보다 오래
-    // 살아야 한다. 거짓(event는 버린다): 태그도 payload도 없음, 이미 64개가 있음, 할당 실패(셋 다
-    // Error), template 없음(Warning).
+    // 전에 보낸 event는 남지 않는다. payload의 allocator와 형식 등록은 이 instance data(host가
+    // 있으면 맨 위 실행의 것)보다 오래 살아야 한다. 거짓(event는 버린다): 태그도 payload도 없음,
+    // 이미 64개가 있음, 할당 실패(셋 다 Error), template 없음(Warning). 다른 실행을 host로 둔
+    // 실행은 맨 위 실행의 대기열에 보낸다 (11.16절).
     //
     // 사용 예:
     //   InstancedStruct<> payload;
@@ -225,6 +230,36 @@ public:
                                     StateTreeScheduledTick tick) noexcept;
     bool RemoveScheduledTickRequest(StateTreeScheduledTickHandle handle) noexcept;
 
+    // 이 실행의 난수다(Docs/Design/StateTree 9.11절). 노드가 뽑으면 같은 seed와 같은 입력에서 같은
+    // 결과가 나온다. 전환 지연과 무작위 선택도 같은 순서에서 뽑으므로, 뽑는 횟수가 바뀌면 그 뒤의
+    // 결과도 바뀐다. seed는 StateTreeStartParameters::randomSeed이고, 비우면 모든 instance가 같은
+    // 순서로 뽑는다.
+    //
+    // 사용 예(task 노드):
+    //   const float wait = context.Random().NextFloatInRange(1.0f, 3.0f);
+    RandomStream& Random() noexcept;
+
+    // 받은 태그 사전이다(없으면 nullptr). StateTreeBuildContext::RequireTagDictionary를 부른
+    // 노드에는 늘 있다.
+    //
+    // 사용 예(condition 노드):
+    //   const tags::TagDictionary& tags = *context.Tags();
+    //   return tags.Matches(tags::Resolve(tags, instance.tag), fire_);
+    const tags::TagDictionary* Tags() const noexcept {
+        return tags_;
+    }
+
+    // 객체를 확인하는 길을 준다(Docs/Design/StateTree 11.11절). 객체 condition이 있는 tree는
+    // 시작하기 전에 주어야 한다. objects는 이 문맥과 여기서 만든 약한 문맥보다 오래 살아야 한다.
+    // 갱신 중(노드 콜백 안)이면 Error 뒤 무시한다.
+    void SetObjectAccess(const StateTreeObjectAccess* objects) noexcept;
+
+    // 받은 객체 접근이다(없으면 nullptr). StateTreeBuildContext::RequireObjectAccess를 부른
+    // 노드에는 늘 있다.
+    const StateTreeObjectAccess* ObjectAccess() const noexcept {
+        return objects_;
+    }
+
     // tree 실행 상태다(UE GetStateTreeRunStatus — 시작 전·Stop 뒤 Unset).
     StateTreeRunStatus RunStatus() const noexcept;
 
@@ -235,6 +270,10 @@ public:
     const StateTreeActiveStates& ActiveStates() const noexcept;
 
     const StateTreeTemplate* Template() const noexcept;
+
+    // 지금 콜백 중인 노드가 든 template이다(콜백 밖이면 Template()). LinkedAsset 상태가 부른 에셋의
+    // 노드면 그 에셋의 것이다. 노드의 로그가 자기 에셋을 말할 때 쓴다.
+    const StateTreeTemplate* CurrentTemplate() const noexcept;
 
     // 이 문맥이 빌린 실행 상태다(UE GetMutableInstanceData). 노드 콜백이 같은 상태로 다른 문맥을
     // 만들 때 쓴다 — 새 문맥은 지금 노드·지금 상태 마커가 없다(5.6절).
@@ -319,14 +358,17 @@ public:
 
 private:
     friend class StateTreeExecutionCore;
+    friend class StateTreeInstanceData;
     friend class StateTreeWeakExecutionContext;
     friend struct StateTreePropertyRef;
 
-    // 외부 data 수집 결과다(문맥마다 한 번 — UE CollectedExternalCache, 6.6절 2).
-    enum class ExternalCollection : uint8 {
-        NotCollected,
-        Succeeded,
-        Failed
+    // template 하나의 외부 data를 모은 결과다(문맥마다 한 번 — UE FCollectedExternalDataCache,
+    // 6.6절 2·10.10절). 모으지 못한 것도 남겨 다시 묻지 않는다.
+    struct ExternalDataSet {
+        SharedPtr<const StateTreeTemplate> templ;
+        // dataViews_에서 첫 외부 data 번호다.
+        uint16 begin = 0;
+        bool collected = false;
     };
 
     uint64 LastEventSequence() const noexcept;
@@ -336,9 +378,13 @@ private:
     void* ExecutionRuntimeDataOfType(const StateTreeRuntimeNode& node, TypeId type) noexcept;
     void* ExternalStructOfType(const StateTreeExternalDataHandle& handle,
                                TypeId type) const noexcept;
-    // handle의 template 서술 번호다(무효 handle은 거짓 — 계약 위반은 Fatal).
-    bool ExternalDescIndex(const StateTreeExternalDataHandle& handle, usize& index) const noexcept;
-    // view 칸을 지금 template의 문맥 + 외부 수로 연다(template이 바뀌었으면 비우고 다시 연다).
+    // handle의 서술과 view다(무효 handle은 nullptr — 계약 위반은 Fatal). handle은 지금 노드가 든
+    // template의 것이다.
+    const StateTreeDataDesc* FindExternalDesc(const StateTreeExternalDataHandle& handle,
+                                              StateTreeDataView& view) const noexcept;
+    // templ의 외부 data를 모은 결과다(모은 적이 없으면 nullptr).
+    const ExternalDataSet* FindExternalSet(const StateTreeTemplate* templ) const noexcept;
+    // 문맥 data의 view 칸을 연다(template이 바뀌었으면 외부 data까지 비우고 다시 연다).
     void OpenDataViews() noexcept;
     // 번호의 문맥 data view다(칸을 아직 열지 않았으면 빈 view).
     StateTreeDataView ContextView(usize index) const noexcept;
@@ -353,12 +399,14 @@ private:
 
     StateTreeInstanceData& data_;
     const tags::TagDictionary* tags_ = nullptr;
+    const StateTreeObjectAccess* objects_ = nullptr;
     StateTreeExternalDataCollector* collector_ = nullptr;
-    // 문맥 data(앞, template 수) + 외부 data(뒤)다(UE ContextAndExternalDataViews — SRD44).
-    InlineArray<StateTreeDataView, StateTreeMaxDataViews> dataViews_;
+    // 문맥 data(앞, 첫 template의 수)와 template마다 모은 외부 data(뒤, externalSets_ 순)다(UE
+    // ContextAndExternalDataViews — SRD44·SRD88).
+    InlineArray<StateTreeDataView, StateTreeMaxContextDataViews> dataViews_;
     // dataViews_를 연 template이다(null이면 아직 열지 않았다).
     const StateTreeTemplate* dataViewsTemplate_ = nullptr;
-    ExternalCollection externalCollection_ = ExternalCollection::NotCollected;
+    InlineArray<ExternalDataSet, StateTreeMaxExternalDataSets> externalSets_;
     // 이 문맥으로 호출 중인 실행 핵심이다(Start·Stop·Tick 동안만 — 바로 처리 요청이 쓴다).
     StateTreeExecutionCore* core_ = nullptr;
     // 지금 콜백 중인 노드다(UE FNodeInstanceDataScope — 없으면 nullptr).

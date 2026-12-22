@@ -19,6 +19,7 @@
 #include <StateTree/StateTreeCopyBatch.h>
 #include <StateTree/StateTreeDataDesc.h>
 #include <StateTree/StateTreeInstanceValue.h>
+#include <StateTree/StateTreeObjectService.h>
 #include <StateTree/StateTreePropertyCopy.h>
 #include <StateTree/StateTreePropertyReference.h>
 #include <StateTree/StateTreeTypes.h>
@@ -62,7 +63,15 @@ public:
         return frames_.View();
     }
 
-    // 실행 하나가 동시에 둘 수 있는 frame 수의 상한이다(연결 상태가 없으면 1 — 10.9절).
+    // LinkedAsset 상태들과, 그 뒤에 노드들(StateTreeLinker::LinkTree)이 부르는 에셋이다(겹치지
+    // 않게, 상태 번호와 만든 순서로 — 10.10·11.17절). 실행 전에 이 에셋들과 그것들이 다시 부르는
+    // 에셋의 template을 StateTreeInstanceData::AddLinkedTemplate로 넣는다.
+    Span<const ObjectHandle> LinkedAssets() const noexcept {
+        return linkedAssets_.View();
+    }
+
+    // 실행 하나가 동시에 둘 수 있는 frame 수의 상한이다(연결 상태가 없으면 1 — 10.9절. LinkedAsset
+    // 상태가 있으면 StateTreeMaxActiveFrames — 10.10절).
     uint32 MaxActiveFrames() const noexcept {
         return maxActiveFrames_;
     }
@@ -235,15 +244,31 @@ public:
         return bindingTypes_.View();
     }
 
-    // 실행에 태그 사전이 필요한지다(태그가 있는 event 서술이 하나라도 있다 — SRD6, 9.3절). 사전
-    // 없이 Start·Tick을 부르면 Error 뒤 Failed다.
+    // 실행에 태그 사전이 필요한지다(태그가 있는 event 서술이나 태그 condition이 하나라도 있다 —
+    // SRD6, 9.3·11.10절). 사전 없이 Start·Tick을 부르면 Error 뒤 Failed다.
     bool NeedsTagDictionary() const noexcept {
         return needsTagDictionary_;
+    }
+
+    // 실행에 객체 접근이 필요한지다(객체 condition이 하나라도 있다 — 11.11절). 없이 Start·Tick을
+    // 부르면 Error 뒤 Failed다.
+    bool NeedsObjectAccess() const noexcept {
+        return needsObjectAccess_;
+    }
+
+    // 그 객체 접근이 주어야 하는 서비스다(겹치지 않음 — 12.2절). 하나라도 없으면 위와 같다.
+    Span<const StateTreeObjectService> ObjectServices() const noexcept {
+        return objectServices_.View();
     }
 
     // 할 일이 없으면 재울 수 있는지다(컴파일 때 스키마의 값 — 9.13절).
     bool IsScheduledTickAllowed() const noexcept {
         return scheduledTickAllowed_;
+    }
+
+    // 상태를 고르는 규칙이다(컴파일 때 스키마의 값 — 10.12절).
+    StateTreeStateSelectionRules StateSelectionRules() const noexcept {
+        return stateSelectionRules_;
     }
 
 private:
@@ -259,6 +284,7 @@ private:
     Array<StateTreeCompactState> states_;
     Array<StateTreeCompactTransition> transitions_;
     Array<StateTreeCompactFrame> frames_;
+    Array<ObjectHandle> linkedAssets_;
     Array<UniquePtr<StateTreeRuntimeNode>> nodes_;
     Array<StateTreeInstanceValue> instanceTemplates_;
     Array<StateTreeInstanceValue> executionRuntimeTemplates_;
@@ -274,6 +300,7 @@ private:
     Array<StateTreePropertyReference> propertyReferences_;
     Array<StateTreeCompletionDispatcher> completionDispatchers_;
     Array<TypeLease> bindingTypes_;
+    Array<StateTreeObjectService> objectServices_;
     // 상태 이름 범위다(states_와 같은 번호).
     Array<TextRange> stateNames_;
     // 노드 이름 글자다(노드 NodeName이 가리킨다).
@@ -294,7 +321,9 @@ private:
     uint16 globalTasksNum_ = 0;
     uint16 globalInstanceDataNum_ = 0;
     StateTreeTaskCompletionType completionGlobalTasksControl_ = StateTreeTaskCompletionType::Any;
+    StateTreeStateSelectionRules stateSelectionRules_ = StateTreeStateSelectionRules::Default;
     bool needsTagDictionary_ = false;
+    bool needsObjectAccess_ = false;
     bool scheduledTickAllowed_ = false;
     bool hasGlobalTickTasks_ = false;
     bool hasGlobalTransitionTasks_ = false;

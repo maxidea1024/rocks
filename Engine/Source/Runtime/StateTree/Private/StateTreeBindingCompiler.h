@@ -46,8 +46,8 @@ public:
                                   const TypeSchema& schema, TypeMatch matches) noexcept;
 
 private:
-    // 경로 한쪽(소스 또는 대상)을 푼 결과다. instanced는 경로 단계마다 InstancedStruct 단계의 담긴
-    // 형식이다.
+    // 경로 한쪽(소스 또는 대상)을 푼 결과다. instanced는 경로 단계마다 InstancedStruct·PropertyBag
+    // 단계의 담긴 형식이다.
     struct Side {
         TypeLease root;
         ValueLocation location;
@@ -76,7 +76,8 @@ private:
         StateTreeTaskCompletionCondition completion = StateTreeTaskCompletionCondition::None;
     };
 
-    // InstancedStruct 단계 형식을 경로 글자 만들기에 준다(FormatPropertyPath — 진단 전용).
+    // InstancedStruct·PropertyBag 단계 형식을 경로 글자 만들기에 준다(FormatPropertyPath — 진단
+    // 전용).
     class InstancedTypes final : public PathInstancedTypeResolver {
     public:
         InstancedTypes(TypeRegistry& types, const TypeId* instanced, usize count) noexcept
@@ -195,7 +196,8 @@ private:
     // 7.6절 0). 데이터 오류는 거짓이다.
     bool ConvertPath(Span<const StateTreeBindingSegment> segments, const void* value,
                      Side& side) noexcept;
-    void FillInstancedFromValue(Side& side, const void* value) noexcept;
+    // 값에 담긴 묶음의 배치가 지금 등록된 것이 아니면 거짓이다(로그·Fail).
+    bool FillInstancedFromValue(Side& side, const void* value) noexcept;
     // 경로를 푼다. 데이터 실패는 로그·Fail 뒤 거짓, 할당 실패만 Failure다.
     Result<bool> ResolveSide(Side& side) noexcept;
     // Input 필수·Context 자동 binding이다(대상 instance 형식의 최상위 멤버 — 7.6절).
@@ -222,6 +224,9 @@ private:
     // 노드 instance의 property ref 멤버, 매개변수 묶음의 매개변수 ref 멤버인지다.
     static bool IsReferenceField(const FieldSchema& field) noexcept;
     static bool IsParameterReferenceField(const FieldSchema& field) noexcept;
+    // side의 값이 property ref·매개변수 ref이거나 그것을 담는 struct인지다(안쪽 struct와 컨테이너의
+    // 값까지).
+    Result<bool> HoldsReference(const Side& side) noexcept;
     // 대상이 property ref인 binding이다: 참조를 표에 넣고 번호를 대상 기본값에 쓴다. 데이터 오류는
     // 로그·Fail 뒤 성공이다.
     Result<void> CompileReference(Side& target, Side& source, const Source& info) noexcept;
@@ -295,6 +300,13 @@ private:
     void ReportNoDelegate(StringView path) noexcept;
     void ReportTooManyDelegates() noexcept;
 
+    // ---- StateTreeBindingAnyEnum.cpp (11.8절)
+    static bool IsAnyEnum(const ValueLocation& location) noexcept;
+    // enum 소스를 StateTreeAnyEnum 대상에 넣는 복사로 만든다: 대상의 enum이 소스와 같은지 보고,
+    // 대상 경로를 value까지 늘리고, decision을 채운다. 데이터 오류는 로그·Fail 뒤 거짓이다.
+    Result<bool> OpenAnyEnum(const BindingInput& binding, const Side& source, StringView sourceText,
+                             Side& target, StateTreeCopyRules::Decision& decision) noexcept;
+
     // ---- StateTreeBindingCompiler.cpp
     void ReportNotVisible(StringView target, StringView source) noexcept;
     // 소스가 property function의 결과인지다.
@@ -351,7 +363,8 @@ Result<void> StateTreeBindingCompiler::VisitPathFields(Side& side, Visit&& visit
             return visited;
         }
 
-        // 풀기가 성공한 경로라 다음 단계는 struct 멤버이거나 InstancedStruct 담긴 형식이다.
+        // 풀기가 성공한 경로라 다음 단계는 struct 멤버이거나 InstancedStruct·PropertyBag에 담긴
+        // 형식이다.
         const ValueType value = step.selector == PathSelector::Index ? field.element : field.value;
         if (value.kind == ValueKind::Struct) {
             view = view.FieldStruct(member);

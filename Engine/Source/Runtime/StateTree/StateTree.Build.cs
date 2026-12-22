@@ -12,7 +12,9 @@ public sealed class StateTree : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    // ObjectRuntime: the reflected asset, state, transition and node classes and the PropertyBag parameter slot. AssetRuntime: the Asset
-    // base. Tags: the state tag (Docs/Design/StateTree section 1.2).
-    protected override string[] PublicDependencies => ["ObjectRuntime", "AssetRuntime", "Tags"];
+    // ObjectRuntime: the reflected asset, state, transition and node classes and the PropertyBag parameter slot. CoreTypeBindings: vector,
+    // transform and interval fields of the standard nodes. AssetRuntime: the Asset base. Curves and CurveAssets: the response curve of a
+    // consideration.
+    // Tags: the state tag (Docs/Design/StateTree section 1.2).
+    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "Curves", "CurveAssets", "Tags"];
 }

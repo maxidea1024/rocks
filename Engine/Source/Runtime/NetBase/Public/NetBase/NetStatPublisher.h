@@ -4,17 +4,18 @@
 #include <Core/Result.h>
 #include <NetBase/NetStatBlock.h>
 #include <NetBase/NetStatRegistry.h>
+#include <NetBase/NetTime.h>
 
 namespace rocks::net {
 
-inline constexpr uint64 NetStatDefaultIntervalNs = 1'000'000'000;
+inline constexpr uint32 NetStatDefaultIntervalMs = 1'000;
 // 이력이 갖는 발행 횟수다. 기본 간격에서 120초다.
 inline constexpr uint32 NetStatHistoryCount = 120;
 
 struct NetStatPublisherDesc {
     NetStatRole role = NetStatRole::Client;
     // 0이면 기본 간격이다(net.stats.interval).
-    uint64 intervalNs = NetStatDefaultIntervalNs;
+    uint32 intervalMs = NetStatDefaultIntervalMs;
     uint8 detail = NetStatDetailed;
 };
 
@@ -110,7 +111,8 @@ public:
     // 세는 단계를 바꾼다. 붙인 블록에도 넣는다.
     void SetDetail(uint8 tier) noexcept;
 
-    void SetInterval(uint64 intervalNs) noexcept;
+    // 0이면 기본 간격이다.
+    void SetInterval(uint32 intervalMs) noexcept;
 
 private:
     struct CounterState {
@@ -146,7 +148,7 @@ private:
     Array<double> tracedGauges_;   // Trace에 더해 둔 host gauge 값
     Array<HistogramState> histograms_;
     Array<double> scratch_; // gauge 분포를 정렬하는 자리. 붙인 블록 수만큼
-    uint64 intervalNs_ = NetStatDefaultIntervalNs;
+    uint64 intervalNs_ = NetMsToNs(NetStatDefaultIntervalMs);
     uint64 lastPublishNs_ = 0;
     uint32 statCount_ = 0;
     uint32 sampleCount_ = 0;

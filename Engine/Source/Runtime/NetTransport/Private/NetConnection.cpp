@@ -5,6 +5,7 @@
 #include <Core/Move.h>
 #include <Crypto/Random.h>
 #include <NetBase/NetMemory.h>
+#include <NetBase/NetTime.h>
 #include <NetTransport/NetFrameReader.h>
 #include <NetTransport/NetTransportStats.h>
 #include <Platform/Clock.h>
@@ -265,7 +266,7 @@ void NetConnection::Abandon() noexcept {
 void NetConnection::ReportViolation(NetViolation violation, uint32 detail) noexcept {
     stats_.Add(StatConnViolations);
     AddEvent(NetConnectionEventKind::Violation, static_cast<uint32>(violation), detail);
-    if (nowNs_ >= violationStartNs_ + settings_.violationWindowNs) {
+    if (nowNs_ >= violationStartNs_ + NetMsToNs(settings_.violationWindowMs)) {
         violationStartNs_ = nowNs_;
         violationCount_ = 0;
     }
@@ -625,7 +626,7 @@ void NetConnection::OnPacketFate(const NetPacketFate& fate) noexcept {
 void NetConnection::UpdateTime(uint64 nowNs, NetTick tick) noexcept {
     nowNs_ = nowNs;
     tick_ = tick;
-    const uint64 lossDelay = rtt_.LossDelayNs(settings_.ackDelayNs);
+    const uint64 lossDelay = rtt_.LossDelayNs(NetMsToNs(settings_.ackDelayMs));
     if (nowNs > lossDelay) {
         ledger_.ExpireBefore(nowNs - lossDelay, *this);
         if (state_ == NetConnectionState::Closed) {
@@ -634,12 +635,12 @@ void NetConnection::UpdateTime(uint64 nowNs, NetTick tick) noexcept {
     }
 
     const uint64 silence = nowNs > lastReceiveNs_ ? nowNs - lastReceiveNs_ : 0;
-    if (settings_.timeoutNs != 0 && silence >= settings_.timeoutNs) {
+    if (settings_.timeoutMs != 0 && silence >= NetMsToNs(settings_.timeoutMs)) {
         Close(NetCloseReason::Timeout);
         return;
     }
 
-    if (!unstable_ && silence >= settings_.unstableAfterNs) {
+    if (!unstable_ && silence >= NetMsToNs(settings_.unstableAfterMs)) {
         unstable_ = true;
         unstableSinceNs_ = lastReceiveNs_;
         unstableSecondsCounted_ = 0;
@@ -901,13 +902,15 @@ usize NetConnection::BuildPacket(uint64 nowNs, NetTick tick, NetStatBlock& lane,
 
         // 위 계층이 쓰다가 연결을 닫았으면 다음 송신에서 Close가 나간다.
         more = more && state_ == NetConnectionState::Open;
-        if (packet.FrameCount() == optionalFrames && nowNs >= lastSendNs_ + settings_.keepAliveNs) {
+        if (packet.FrameCount() == optionalFrames &&
+            nowNs >= lastSendNs_ + NetMsToNs(settings_.keepAliveMs)) {
             packet.BeginFrame(NetFrameKind::Ping).WriteBits(0, NetPingNonceBits);
             (void)packet.EndFrame();
         }
     }
 
-    if (packet.FrameCount() == optionalFrames && !history_.IsAckDue(nowNs, settings_.ackDelayNs)) {
+    if (packet.FrameCount() == optionalFrames &&
+        !history_.IsAckDue(nowNs, NetMsToNs(settings_.ackDelayMs))) {
         more = false;
         return 0;
     }
