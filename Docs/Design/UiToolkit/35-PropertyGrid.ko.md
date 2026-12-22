@@ -52,7 +52,7 @@ UE 경로 접두 `PE` = `Engine/Source/Editor/PropertyEditor/Private`, `SS` = `E
 | 이름 | 왼쪽 2, Regular 8, 넘치면 말줄임 | `SDetailSingleItemRow.cpp` 563행, `SS` 3657행 |
 | 값 칸 여백 | (12, 0, 2, 0), 확장 위젯 왼쪽 5 | `SDetailSingleItemRow.cpp` 40·588·596행 |
 | 분할선 | 손잡이 두께 1, 판정 5, 보통·올림 모두 Recessed(색 안 바뀜) | `SDetailSingleItemRow.cpp` 456–461행, `SS` 3786–3789행 |
-| 범주 행 | 화살표 왼쪽 2, 이름 왼쪽 4, Bold 8 `ForegroundHeader`, 바탕 Header, 여백 (0, 0, 0, 1) — 범주 사이 간격 없음(Card 스타일 8은 미룸) | `SDetailCategoryTableRow.cpp` 73–104행, `PE/DetailsViewStyle.cpp` 233–237·294–303행 |
+| 범주 행 | 화살표 왼쪽 2, 이름 왼쪽 4, Bold 8 `ForegroundHeader`, 바탕 Header, 여백 (0, 0, 0, 1) — 범주 사이 간격 없음(Card 스타일 8은 미룸). 원본이 `MakeCategoryHeader`로 준 머리 내용은 화살표 뒤 폭을 이름과 반씩 나눈다(RocksStrata 29장 ST6d6) | `SDetailCategoryTableRow.cpp` 73–115행, `PE/DetailsViewStyle.cpp` 233–237·294–303행 |
 | 범주 색 띠 | 왼쪽 2px | `SDetailSingleItemRow.cpp` 859–875행 |
 | `PropertyGridHighlight` | 1px AccentBlue 테두리 + Hover 바탕 | `SS` 3780행, `SDetailSingleItemRow.cpp` 812–848행 |
 | 복사·붙여넣기 맥박 | 0.5초 CubicInOut, Hover2 → 원래 색 | `PropertyEditorConstants.h` 14행, `SDetailSingleItemRow.cpp` 1015–1020행 |

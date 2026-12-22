@@ -46,6 +46,11 @@ Result<void> PropertyGridCategoryRow::Bind(PropertyGrid& grid, const PropertyGri
         return Result<void>::Failure(name.Error());
     }
 
+    auto header = grid.Source().MakeCategoryHeader(node.item, allocator);
+    if (!header) {
+        return Result<void>::Failure(header.Error());
+    }
+
     name_ = name.Value();
     name_->SetEllipsisMarker(grid.EllipsisMarker());
     arrow_->Bind(item);
@@ -58,6 +63,12 @@ Result<void> PropertyGridCategoryRow::Bind(PropertyGrid& grid, const PropertyGri
         built = stack_->TryAddSlot(name_, {.rule = StackSizeRule::Fill,
                                            .before = spacing.categoryNamePadding,
                                            .alignment = StackAlignment::Center});
+    }
+
+    // 머리 내용은 이름과 같은 가중치다(UE SDetailCategoryTableRow.cpp 95–115행 — FillWidth(1) 둘).
+    if (built && header.Value()) {
+        built = stack_->TryAddSlot(
+            header.Value(), {.rule = StackSizeRule::Fill, .alignment = StackAlignment::Center});
     }
 
     highlightName_ = !grid.SearchWords().IsEmpty() && node.matched;

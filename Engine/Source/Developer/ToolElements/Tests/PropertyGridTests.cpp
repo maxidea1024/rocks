@@ -376,6 +376,22 @@ public:
         return Result<SharedPtr<Element>>::Success(frame.Value());
     }
 
+    Result<SharedPtr<Element>> MakeCategoryHeader(const PropertyGridItem& item,
+                                                  Allocator& allocator) noexcept override {
+        if (item.key != headerCategory) {
+            return Result<SharedPtr<Element>>::Success(SharedPtr<Element>{});
+        }
+
+        auto frame = SharedPtr<Frame>::TryMake(allocator, allocator);
+        if (!frame) {
+            return Result<SharedPtr<Element>>::Failure(frame.Error());
+        }
+
+        frame.Value()->SetDesiredSize({GridValueContentWidth, GridValueHeight});
+        categoryHeader = frame.Value().Get();
+        return Result<SharedPtr<Element>>::Success(frame.Value());
+    }
+
     Result<SharedPtr<Element>> MakeWholeRowElement(const PropertyGridItem& item,
                                                    Allocator& allocator) noexcept override {
         if (item.key != BiasKey) {
@@ -494,6 +510,9 @@ public:
     Element* notesValueCheck = nullptr;
     Element* customName = nullptr;
     Element* nameExtension = nullptr;
+    // 머리 내용을 줄 범주(0이면 없음)와 만든 내용이다.
+    uint64 headerCategory = 0;
+    Element* categoryHeader = nullptr;
     Element* wholeRow = nullptr;
     bool notesEnabled = false;
     // 여러 대상의 편집 조건 값이 갈린 섞임이다(35.12절).
@@ -905,6 +924,32 @@ TEST(ToolElements_PropertyGridCategoryClickTogglesExpansion) {
     bench.Frame(0);
     CHECK(!grid.IsExpanded(TagsKey) && bench.source.Notified(TagsKey, false, false));
     CHECK(bench.source.lostRecords == 0);
+    bench.app.Shutdown();
+}
+
+// 범주 머리 내용은 화살표 뒤 폭을 이름과 반씩 나누고(UE FillWidth(1) 둘), 내용이 없는 범주는 이름이
+// 전체를 쓴다. 내용 위를 눌러도 펼침이 바뀐다.
+TEST(ToolElements_PropertyGridCategoryHeaderContent) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.source.headerCategory = RenderingKey;
+    REQUIRE(bench.Make());
+    Element* row = bench.grid->RowElement(RenderingKey);
+    Element* plainRow = bench.grid->RowElement(TransformKey);
+    REQUIRE(row && plainRow && bench.source.categoryHeader);
+    const TextLabel* name = FindGridLabel(*row, "Rendering");
+    const TextLabel* plainName = FindGridLabel(*plainRow, "Transform");
+    REQUIRE(name && plainName);
+    const Geometry& header = bench.source.categoryHeader->GetGeometry();
+    CHECK(math::Abs(header.size.x - name->GetGeometry().size.x) < 1.0f);
+    CHECK(math::Abs(header.size.x * 2.0f - plainName->GetGeometry().size.x) < 1.0f);
+    CHECK(header.render.Apply({0, 0}).x >=
+          name->GetGeometry().render.Apply(name->GetGeometry().size).x - 1.0f);
+
+    REQUIRE(bench.grid->IsExpanded(RenderingKey));
+    bench.ClickElement(*bench.source.categoryHeader);
+    bench.Frame(0);
+    CHECK(!bench.grid->IsExpanded(RenderingKey));
     bench.app.Shutdown();
 }
 

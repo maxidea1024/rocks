@@ -50,6 +50,9 @@ inline constexpr usize InspectorMaxSectionRows = 16;
 inline constexpr usize InspectorMaxCustomRows = 1024;
 inline constexpr usize InspectorMaxCustomGroups = 64;
 
+// 사용자 정의 행 하나의 메뉴 항목 수 상한이다(29장 ST6d6 — 넘으면 CapacityExceeded).
+inline constexpr usize InspectorMaxRowMenuItems = 16;
+
 // 보기 하나의 인스턴스 배치 수 상한이다(29장 ST6d4 — InspectorViewArgs::instanceLayouts).
 inline constexpr usize InspectorMaxInstanceLayouts = 16;
 
@@ -57,6 +60,15 @@ inline constexpr usize InspectorMaxInstanceLayouts = 16;
 // 행을 묶을 때마다 부른다(가상화로 여러 번 — 지금 상태로 새 요소를 만든다). 빈 SharedPtr은 오류가
 // 아니면 InvalidArgument로 다룬다(값 칸·한 행 전체). allocator는 격자 allocator다.
 using InspectorRowFactory = Delegate<Result<SharedPtr<ui::Element>>(Allocator&)>;
+
+// 사용자 정의 행의 문맥 메뉴 항목이다(29장 ST6d6 — UE
+// FDetailWidgetRow::AddCustomContextMenuAction). 행 메뉴 Edit 묶음 끝에 준 순서로 더한다.
+// label·execute는 필수다. enabled(비면 참)는 메뉴가 열려 있는 동안 묻고, 행이 꺼지면 항목도 꺼진다.
+struct InspectorRowMenuItem {
+    Text label{};
+    Delegate<void()> execute{};
+    Delegate<bool()> enabled{};
+};
 
 // 사용자 정의 행이다(29장 ST6d4 — UE IDetailCategoryBuilder::AddCustomRow). tag는 범주(묶음 자식은
 // 그 묶음) 안에서 유일한 행 이름(UE RowTag — persistId "{기준 타입}/{범주}/{tag}", '/' 없음, 같은
@@ -68,7 +80,8 @@ using InspectorRowFactory = Delegate<Result<SharedPtr<ui::Element>>(Allocator&)>
 // paste가 있으면 참)는 행 메뉴·Shift 누름 복사·붙여넣기이고 canCopy(비면 copy가 있으면 참 — UE
 // CopyAction의 CanExecute)가 복사 켜짐이다. reset이 있으면 행에 되돌리기 화살표가 생기고
 // resetVisible(비면 참)이 보임이다(UE OverrideResetToDefault — 29장 ST6d5). 누르면 reset을
-// 부른다(쓰기와 Transaction 제목은 배치 주인 몫). 행이 꺼지면 화살표도 꺼진다. 사용자 정의 행에는
+// 부른다(쓰기와 Transaction 제목은 배치 주인 몫). 행이 꺼지면 화살표도 꺼진다. menuItems는 행
+// 메뉴에 더할 항목이다(성공하면 기록이 원소를 옮긴다 — 29장 ST6d6). 사용자 정의 행에는
 // 편집 조건이 없다. 값은 Inspector가 모른다 — 요소 안 값 갱신은 배치 주인이 자기 문서 구독으로
 // 한다. delegate는 보기가 놓일 때까지 불릴 수 있다(잡은 상태의 수명은 배치 주인 몫 — 인스턴스
 // 배치).
@@ -97,6 +110,7 @@ struct InspectorCustomRow {
     Delegate<bool()> canCopy{};
     Delegate<void()> reset{};
     Delegate<bool()> resetVisible{};
+    Span<InspectorRowMenuItem> menuItems{};
 };
 
 // 사용자 정의 행 공장이 보기와 같은 모양으로 위젯을 만들 재료다(29장 ST6d5 — UE
@@ -115,7 +129,8 @@ struct InspectorRowUi {
 // 격자 Group 항목이라 이름 칸만 있고(값 칸 없음 — UiToolkit 35장), makeWholeRow가 있으면 머리가 한
 // 행 전체다. name은 필수다. rows는 자식 행이다(성공하면 기록이 원소의 delegate·Text를 옮긴다 —
 // tag는 남는다). 묶음 안 묶음은 없다. 처음에는 펼쳐 있고 initiallyCollapsed면 접힌다(펼침 기억이
-// 있으면 그것).
+// 있으면 그것). copy·canCopy·paste·canPaste는 머리 행 메뉴·Shift 누름 복사·붙여넣기다(뜻은
+// InspectorCustomRow와 같다 — 29장 ST6d6, UE 사용자 정의 빌더 머리 행 CopyAction·PasteAction).
 struct InspectorCustomGroup {
     StringView tag{};
     Text name{};
@@ -123,6 +138,10 @@ struct InspectorCustomGroup {
     bool advanced = false;
     bool initiallyCollapsed = false;
     InspectorRowFactory makeWholeRow{};
+    Delegate<void()> copy{};
+    Delegate<bool()> canCopy{};
+    Delegate<void()> paste{};
+    Delegate<bool()> canPaste{};
     Span<InspectorCustomRow> rows{};
 };
 
@@ -216,6 +235,15 @@ public:
     //                       Loc("Inspector.Category.Transform", "Transform"));
     Result<void> EditCategory(StringView name, InspectorCategoryPriority priority,
                               Text displayName = Text()) noexcept;
+    // 맨 위 범주 category의 머리 내용을 정한다(29장 ST6d6 — UE
+    // IDetailCategoryBuilder::HeaderContent). 범주 행이 이름과 폭을 반씩 나눠 놓는다. 여러 번이면
+    // 마지막 기록이 이긴다. make는 격자가 범주 행을 묶을 때마다 불리고 보기가 놓일 때까지 산다(빈
+    // SharedPtr을 돌려주면 내용 없음). 그 범주에 보일 행이 없으면 아무 일도 없다. 오류: 빈 이름·빈
+    // 공장 InvalidArgument, 기록 상한 CapacityExceeded, 할당 실패.
+    //
+    // 사용 예:
+    //   layout.SetCategoryHeader("LOD1", InspectorRowFactory::CreateRaw(this, &Layout::MakeNote));
+    Result<void> SetCategoryHeader(StringView category, InspectorRowFactory make) noexcept;
     // 맨 위 범주 name을 숨긴다(그 아래 묶음·필드 모두). 오류는 EditCategory와 같다.
     Result<void> HideCategory(StringView name) noexcept;
     // 기준 타입의 최상위 필드 하나(도구 이름 — FlattenStruct 필드면 올린 멤버 모두)를 숨긴다. 없는
@@ -247,8 +275,9 @@ public:
     Result<void> SortCategories(Span<const StringView> names) noexcept;
     // category(맨 위 범주 이름 — '|' 없음)에 사용자 정의 행을 더한다(row의 delegate를 옮긴다). 범주
     // 안 순서는 객체 구획 → 사용자 정의 행·묶음(기록 순서) → 필드 행이다. 오류: 빈 category·tag·
-    // name, category의 '|'·tag의 '/', makeValue와 makeWholeRow가 모두 없음 InvalidArgument, 같은
-    // 범주 같은 tag AlreadyExists, 상한 CapacityExceeded, 할당 실패(실패하면 row는 그대로다).
+    // name, category의 '|'·tag의 '/', makeValue와 makeWholeRow가 모두 없음, 메뉴 항목의 빈 label·
+    // execute InvalidArgument, 같은 범주 같은 tag AlreadyExists, 행·메뉴 항목 상한
+    // CapacityExceeded, 할당 실패(실패하면 row는 그대로다).
     Result<void> AddCustomRow(StringView category, InspectorCustomRow&& row) noexcept;
     // category에 사용자 정의 묶음을 더한다(group.rows 원소를 옮긴다). 자식 tag는 묶음 안에서
     // 유일하다. 오류: AddCustomRow 규칙(묶음 머리·자식 모두 — 머리는 칸 공장이 없어도 된다), 같은
@@ -341,12 +370,24 @@ public:
         bool group = false;
         bool initiallyCollapsed = false;
         InspectorCustomRow row{};
+        // 행 메뉴 항목이다(row.menuItems에서 옮겼다 — 기록의 row.menuItems는 빈 Span).
+        Array<InspectorRowMenuItem> menuItems;
+    };
+
+    // 기록한 범주 머리 내용이다(원본이 TakeCategoryHeaders로 자기 저장소로 옮긴다).
+    struct CategoryHeader {
+        String category;
+        InspectorRowFactory make{};
     };
 
     static constexpr uint32 NoCustomParent = NumericLimits<uint32>::Max();
 
     // 기록을 out 끝으로 옮기고 비운다(원본이 짓기 전에 — 오류: 할당 실패, 그때 기록은 그대로다).
     Result<void> TakeCustoms(Array<Custom>& out) noexcept;
+
+    // 범주 머리 기록을 out 끝으로 옮긴다(기록 순서 — 같은 범주는 뒤 기록이 이긴다. 오류: 할당 실패,
+    // 그때 기록은 그대로다).
+    Result<void> TakeCategoryHeaders(Array<CategoryHeader>& out) noexcept;
 
     Span<const Custom> Customs() const noexcept {
         return customs_.View();
@@ -376,6 +417,7 @@ private:
         HiddenCategory,
         HiddenField,
         FieldClass,
+        CategoryHeader,
         // SortCategories 한 번의 시작(이름 없음)과 그 이름들이다.
         SortStart,
         SortedCategory
@@ -389,12 +431,17 @@ private:
         Text displayName{};
         // 좁힐 클래스다(RestrictFieldClass만).
         TypeId type{};
+        // 범주 머리 내용 공장이다(SetCategoryHeader만).
+        InspectorRowFactory header{};
     };
 
     Result<void> Record(EditKind kind, StringView name, InspectorCategoryPriority priority,
                         Text displayName, TypeId type = {}) noexcept;
-    // 행 하나를 검사한다(빈·'/' 든 tag, 빈 name, 칸 공장 없음(needsFactory) InvalidArgument).
+    // 행 하나를 검사한다(빈·'/' 든 tag, 빈 name, 칸 공장 없음(needsFactory), 메뉴 항목의 빈 label·
+    // execute InvalidArgument, 메뉴 항목 상한 CapacityExceeded).
     static Result<void> CheckCustomRow(const InspectorCustomRow& row, bool needsFactory) noexcept;
+    // from을 기록 to로 옮긴다(to.menuItems는 항목 수만큼 예약해 두었다 — 실패하지 않는다).
+    static void MoveRow(InspectorCustomRow&& from, Custom& to) noexcept;
     // 사용자 정의 기록의 범주 이름 검사다(빈 이름·'|' InvalidArgument).
     static Result<void> CheckCustomCategory(StringView category) noexcept;
     // 맨 위 사용자 정의 기록에 category·tag가 있는지다.

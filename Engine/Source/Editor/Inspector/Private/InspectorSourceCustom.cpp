@@ -3,8 +3,10 @@
 #include "InspectorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <UiFramework/Menus/MenuBuilder.h>
 
-// 사용자 정의 행·묶음과 다시 짓기 요청이다(Docs/Design/RocksStrata 29장 ST6d 세부 6 ST6d4).
+// 사용자 정의 행·묶음·범주 머리와 다시 짓기 요청이다(Docs/Design/RocksStrata 29장 ST6d 세부 6
+// ST6d4·세부 8 ST6d6).
 namespace rocks::editor {
 
 static_assert(InspectorNoCustom == InspectorLayoutBuilder::NoCustomParent);
@@ -31,6 +33,7 @@ Result<void> InspectorSource::SetRefreshWake(Delegate<void(bool)>&& wake) noexce
 
 void InspectorSource::RetireCustoms() noexcept {
     customShown_.Clear();
+    categoryHeaders_.Reset();
     if (customCallDepth_ == 0) {
         retiredCustoms_.Clear();
         customs_.Clear();
@@ -56,6 +59,20 @@ Result<void> InspectorSource::TakeCustoms(InspectorLayoutBuilder& layout,
     RetireCustoms();
     if (auto taken = layout.TakeCustoms(customs_); !taken) {
         return taken;
+    }
+
+    auto headers =
+        SharedPtr<Array<InspectorLayoutBuilder::CategoryHeader>>::TryMake(allocator_, allocator_);
+    if (!headers) {
+        return Result<void>::Failure(headers.Error());
+    }
+
+    if (auto taken = layout.TakeCategoryHeaders(*headers.Value()); !taken) {
+        return taken;
+    }
+
+    if (!headers.Value()->IsEmpty()) {
+        categoryHeaders_ = Move(headers.Value());
     }
 
     if (auto reserved = customShown_.TryReserve(customs_.Size()); !reserved) {
@@ -218,6 +235,71 @@ InspectorSource::MakeWholeRowElement(const ui::PropertyGridItem& item,
     }
 
     return MakeCustomElement(custom->row.makeWholeRow, allocator, false);
+}
+
+Result<SharedPtr<ui::Element>> InspectorSource::MakeCategoryHeader(const ui::PropertyGridItem& item,
+                                                                   Allocator& allocator) noexcept {
+    // 공장이 표를 다시 지어도 기록이 살아 있도록 사본을 쥔다.
+    const SharedPtr<Array<InspectorLayoutBuilder::CategoryHeader>> headers = categoryHeaders_;
+    const InspectorNode* node = table_.Find(item.key);
+    if (!headers || node == nullptr || node->kind != InspectorNodeKind::Category) {
+        return Result<SharedPtr<ui::Element>>::Success({});
+    }
+
+    // 범주 마디의 displayName은 맨 위 범주 이름이다. 마지막 기록이 이긴다.
+    for (usize index = headers->Size(); index > 0; --index) {
+        const InspectorLayoutBuilder::CategoryHeader& header = (*headers)[index - 1];
+        if (header.category.View() == node->displayName.View()) {
+            return MakeCustomElement(header.make, allocator, false);
+        }
+    }
+
+    return Result<SharedPtr<ui::Element>>::Success({});
+}
+
+const InspectorRowMenuItem* InspectorSource::MenuItemOf(uint64 key, usize index) const noexcept {
+    const InspectorLayoutBuilder::Custom* custom = CustomOf(key);
+    return custom != nullptr && index < custom->menuItems.Size() ? &custom->menuItems[index]
+                                                                 : nullptr;
+}
+
+bool InspectorSource::CanRunMenuItem(uint64 key, usize index) const noexcept {
+    const InspectorRowMenuItem* item = MenuItemOf(key, index);
+    if (item == nullptr) {
+        return false;
+    }
+
+    const InspectorCustomRow& row = CustomOf(key)->row;
+    const CustomCall call(*this);
+    return (!row.enabled.IsBound() || row.enabled.Execute()) &&
+           (!item->enabled.IsBound() || item->enabled.Execute());
+}
+
+void InspectorSource::RunMenuItem(uint64 key, usize index) noexcept {
+    if (!CanRunMenuItem(key, index)) {
+        Log::Warning(LogInspector, "The Inspector row {Key} cannot run its menu item {Index}", key,
+                     index);
+        return;
+    }
+
+    const CustomCall call(*this);
+    MenuItemOf(key, index)->execute.Execute();
+}
+
+void InspectorSource::CustomMenuItems(uint64 key, ui::MenuBuilder& menu) noexcept {
+    const InspectorLayoutBuilder::Custom* custom = CustomOf(key);
+    if (custom == nullptr) {
+        return;
+    }
+
+    // 항목은 누를 때 키와 번호로 다시 찾는다(메뉴가 열린 채 다시 지을 수 있다).
+    for (usize index = 0; index < custom->menuItems.Size(); ++index) {
+        menu.AddEntry(custom->menuItems[index].label,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [this, key, index]() noexcept { RunMenuItem(key, index); }),
+                       .canExecute = Delegate<bool()>::CreateLambda(
+                           [this, key, index]() noexcept { return CanRunMenuItem(key, index); })});
+    }
 }
 
 } // namespace rocks::editor

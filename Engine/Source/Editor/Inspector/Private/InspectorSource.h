@@ -281,6 +281,11 @@ public:
                                                    Allocator& allocator) noexcept override;
     Result<SharedPtr<ui::Element>> MakeWholeRowElement(const ui::PropertyGridItem& item,
                                                        Allocator& allocator) noexcept override;
+    // 배치가 준 범주 머리 내용이다(29장 ST6d6 — SetCategoryHeader, 없으면 빈 값).
+    Result<SharedPtr<ui::Element>> MakeCategoryHeader(const ui::PropertyGridItem& item,
+                                                      Allocator& allocator) noexcept override;
+    // 사용자 정의 행의 메뉴 항목을 더한다(29장 ST6d6 — 다른 행은 없음).
+    void CustomMenuItems(uint64 key, ui::MenuBuilder& menu) noexcept override;
 
     // 복사·붙여넣기 클립보드다(보기가 준다 — 시험은 가짜 클립보드).
     void SetPlatform(ui::Platform platform) noexcept {
@@ -338,6 +343,12 @@ private:
     // key가 사용자 정의 행이면 그 되돌리기를 부르고 참이다(reset이 없거나 숨었거나 꺼졌으면
     // Warning). 다른 행이면 거짓이다(29장 ST6d5).
     bool ResetCustom(uint64 key) noexcept;
+    // 사용자 정의 행 key의 메뉴 항목 index다(다시 지어 없어졌으면 null).
+    const InspectorRowMenuItem* MenuItemOf(uint64 key, usize index) const noexcept;
+    // 그 항목을 지금 실행할 수 있는지다(행 활성과 항목 enabled).
+    bool CanRunMenuItem(uint64 key, usize index) const noexcept;
+    // 그 항목을 실행한다(실행할 수 없으면 Warning).
+    void RunMenuItem(uint64 key, usize index) noexcept;
     // 사용자 정의 행 항목 서술이다(Describe 뒤 — 이름·검색 글자·활성·값 폭).
     void DescribeCustom(const InspectorNode& node, ui::PropertyGridItem& out) const noexcept;
     // 공장을 불러 요소를 만든다(required면 빈 결과가 InvalidArgument).
@@ -614,6 +625,9 @@ private:
     // 불린다). 표 마디가 번호로 가리킨다.
     Array<InspectorLayoutBuilder::Custom> customs_;
     Array<uint8> customShown_;
+    // 마지막 짓기의 범주 머리 내용이다(29장 ST6d6 — 없으면 null). 공장이 도는 동안 다시 지어도
+    // 살아 있도록 부르는 쪽이 사본을 쥔다.
+    SharedPtr<Array<InspectorLayoutBuilder::CategoryHeader>> categoryHeaders_;
     InspectorUiContext ui_{};
     InspectorAssetContext assets_{};
     // 공장이 없다고 알린 값 종류다(종류마다 Warning 한 번).

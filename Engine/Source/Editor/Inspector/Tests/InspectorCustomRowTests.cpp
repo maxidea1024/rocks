@@ -5,14 +5,19 @@
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
+#include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Menus/MenuRow.h>
 
 // Inspector 사용자 정의 행·인스턴스 배치 시험이다(Docs/Design/RocksStrata 29장 ST6d 세부 6 ST6d4 —
 // 창 없이): 인스턴스 배치가 같은 타입 등록부 배치 대신 쓰이고 조상 등록부 배치는 남음, 필드 없는 새
 // 범주(표시 이름·없으면 이름 그대로), SortCategories, 범주 안 순서(사용자 정의 → 필드), 묶음 머리·
 // 자식·처음 접힘, 칸 공장이 묶기마다 불림, 활성·검색 글자·복사·붙여넣기 delegate, 보임 바뀜이 다시
 // 읽기 뒤 구조 바뀜, 작성기 규칙(중복·인자·상한·실패 배치 되돌림), 다시 짓기 요청(보기 — 다시
-// customize, 보기 소멸 뒤 무시), 같은 타입 인스턴스 배치 둘은 InvalidArgument.
+// customize, 보기 소멸 뒤 무시), 같은 타입 인스턴스 배치 둘은 InvalidArgument, 범주 머리 내용·행
+// 메뉴 항목·묶음 머리 복사(ST6d6).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -27,6 +32,7 @@ using editor::InspectorInstanceLayout;
 using editor::InspectorLayoutBuilder;
 using editor::InspectorRefreshRequest;
 using editor::InspectorRowFactory;
+using editor::InspectorRowMenuItem;
 using editor::InspectorSource;
 using editor::InspectorValueEditors;
 using editor::InspectorView;
@@ -39,6 +45,8 @@ using world_fixture::InspectorProbeComponent;
 namespace {
 
 constexpr StringView LayoutOwner = "CustomRowTests";
+// 행 메뉴 시험의 화면 크기다(LOD0 범주가 맨 앞이라 모든 행이 보인다).
+constexpr Vec2 MenuTestView{420, 600};
 
 using CustomizeDelegate = Delegate<Result<void>(InspectorLayoutBuilder&)>;
 
@@ -344,6 +352,198 @@ struct ResetState {
     }
 };
 
+// 범주 머리·행 메뉴 항목·묶음 머리 복사 시험의 배치다(29장 ST6d6).
+struct MenuState {
+    uint32 oldHeaders = 0;
+    uint32 newHeaders = 0;
+    uint32 orphanHeaders = 0;
+    uint32 firsts = 0;
+    uint32 seconds = 0;
+    uint32 copies = 0;
+    uint32 pastes = 0;
+    bool rowEnabled = true;
+    bool secondEnabled = false;
+    bool groupAllowed = false;
+    // 머리 공장이 도는 동안 다시 짓는 원본이다(공장 수명 시험 — null이면 하지 않는다).
+    InspectorSource* rebuildInHeader = nullptr;
+    ErrorCode emptyHeader = ErrorCode::None;
+    ErrorCode emptyHeaderCategory = ErrorCode::None;
+    ErrorCode emptyLabel = ErrorCode::None;
+    ErrorCode emptyExecute = ErrorCode::None;
+    ErrorCode tooMany = ErrorCode::None;
+    ErrorCode groupChildEmptyLabel = ErrorCode::None;
+    bool itemsKeptOnFailure = false;
+
+    Result<SharedPtr<ui::Element>> OldHeader(Allocator& allocator) noexcept {
+        ++oldHeaders;
+        return MakeBlank(allocator);
+    }
+
+    Result<SharedPtr<ui::Element>> NewHeader(Allocator& allocator) noexcept {
+        if (rebuildInHeader != nullptr) {
+            InspectorSource& source = *rebuildInHeader;
+            rebuildInHeader = nullptr;
+            CHECK(source.Rebuild().IsOk());
+        }
+
+        ++newHeaders;
+        return MakeBlank(allocator);
+    }
+
+    Result<SharedPtr<ui::Element>> OrphanHeader(Allocator& allocator) noexcept {
+        ++orphanHeaders;
+        return MakeBlank(allocator);
+    }
+
+    void First() noexcept {
+        ++firsts;
+    }
+
+    void Second() noexcept {
+        ++seconds;
+    }
+
+    void Copy() noexcept {
+        ++copies;
+    }
+
+    void Paste() noexcept {
+        ++pastes;
+    }
+
+    bool RowEnabled() noexcept {
+        return rowEnabled;
+    }
+
+    bool SecondEnabled() noexcept {
+        return secondEnabled;
+    }
+
+    bool GroupAllowed() noexcept {
+        return groupAllowed;
+    }
+
+    InspectorRowMenuItem Item(StringView label) noexcept {
+        return InspectorRowMenuItem{.label = Text::FromValue(label),
+                                    .execute =
+                                        Delegate<void()>::CreateRaw(this, &MenuState::First)};
+    }
+
+    void CheckRules(InspectorLayoutBuilder& layout) noexcept {
+        auto errorOf = [](Result<void> result) noexcept {
+            return result ? ErrorCode::None : result.Error();
+        };
+
+        const usize recorded = layout.Customs().Size();
+        emptyHeader = errorOf(layout.SetCategoryHeader("LOD0", InspectorRowFactory{}));
+        emptyHeaderCategory = errorOf(layout.SetCategoryHeader(
+            "", InspectorRowFactory::CreateRaw(this, &MenuState::OldHeader)));
+        InspectorRowMenuItem nameless[] = {Item("Kept"), Item("X")};
+        nameless[1].label = Text();
+        InspectorCustomRow row = BlankRow("Broken");
+        row.menuItems = nameless;
+        emptyLabel = errorOf(layout.AddCustomRow("LOD0", Move(row)));
+        // 실패하면 항목을 옮기지 않는다.
+        itemsKeptOnFailure = nameless[0].execute.IsBound() && row.makeValue.IsBound();
+        InspectorRowMenuItem idle[] = {InspectorRowMenuItem{.label = Text::FromValue("Idle")}};
+        row.menuItems = idle;
+        emptyExecute = errorOf(layout.AddCustomRow("LOD0", Move(row)));
+        InspectorRowMenuItem many[editor::InspectorMaxRowMenuItems + 1];
+        for (InspectorRowMenuItem& item : many) {
+            item = Item("Many");
+        }
+
+        row.menuItems = many;
+        tooMany = errorOf(layout.AddCustomRow("LOD0", Move(row)));
+        InspectorCustomRow children[] = {BlankRow("Child")};
+        children[0].menuItems = nameless;
+        InspectorCustomGroup group;
+        group.tag = "BrokenGroup";
+        group.name = Text::FromValue("BrokenGroup");
+        group.rows = children;
+        groupChildEmptyLabel = errorOf(layout.AddCustomGroup("LOD0", Move(group)));
+        CHECK(layout.Customs().Size() == recorded);
+    }
+
+    Result<void> Customize(InspectorLayoutBuilder& layout) noexcept {
+        if (auto edited = layout.EditCategory("LOD0", InspectorCategoryPriority::Variable,
+                                              Text::FromValue("LOD 0"));
+            !edited) {
+            return edited;
+        }
+
+        // 마지막 기록이 이긴다. Orphan 범주에는 행이 없다.
+        auto header = layout.SetCategoryHeader(
+            "LOD0", InspectorRowFactory::CreateRaw(this, &MenuState::OldHeader));
+        if (header) {
+            header = layout.SetCategoryHeader(
+                "LOD0", InspectorRowFactory::CreateRaw(this, &MenuState::NewHeader));
+        }
+
+        if (header) {
+            header = layout.SetCategoryHeader(
+                "Orphan", InspectorRowFactory::CreateRaw(this, &MenuState::OrphanHeader));
+        }
+
+        if (!header) {
+            return header;
+        }
+
+        InspectorRowMenuItem items[] = {Item("First Action"), Item("Second Action")};
+        items[1].execute = Delegate<void()>::CreateRaw(this, &MenuState::Second);
+        items[1].enabled = Delegate<bool()>::CreateRaw(this, &MenuState::SecondEnabled);
+        InspectorCustomRow row = BlankRow("Menu");
+        row.enabled = Delegate<bool()>::CreateRaw(this, &MenuState::RowEnabled);
+        row.menuItems = items;
+        if (auto added = layout.AddCustomRow("LOD0", Move(row)); !added) {
+            return added;
+        }
+
+        InspectorRowMenuItem childItems[] = {Item("Child Action")};
+        InspectorCustomRow children[] = {BlankRow("Section0")};
+        children[0].menuItems = childItems;
+        InspectorCustomGroup group;
+        group.tag = "Sections";
+        group.name = Text::FromValue("Sections");
+        group.copy = Delegate<void()>::CreateRaw(this, &MenuState::Copy);
+        group.canCopy = Delegate<bool()>::CreateRaw(this, &MenuState::GroupAllowed);
+        group.paste = Delegate<void()>::CreateRaw(this, &MenuState::Paste);
+        group.canPaste = Delegate<bool()>::CreateRaw(this, &MenuState::GroupAllowed);
+        group.rows = children;
+        if (auto added = layout.AddCustomGroup("LOD0", Move(group)); !added) {
+            return added;
+        }
+
+        CheckRules(layout);
+        return Result<void>::Success();
+    }
+
+    // 머리를 기록하고 실패한다(기록이 버려지는지 본다).
+    Result<void> CustomizeAndFail(InspectorLayoutBuilder& layout) noexcept {
+        CHECK(layout
+                  .SetCategoryHeader("Rendering",
+                                     InspectorRowFactory::CreateRaw(this, &MenuState::OldHeader))
+                  .IsOk());
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+};
+
+// 열린 메뉴에서 글자가 label인 줄이다(root 아래 전체).
+ui::MenuRow* FindMenuRow(ui::Element& root, StringView label) noexcept {
+    if (auto* row = ui::ElementCast<ui::MenuRow>(&root);
+        row != nullptr && row->LabelText() == label) {
+        return row;
+    }
+
+    for (usize index = 0; index < root.ChildCount(); ++index) {
+        if (ui::MenuRow* found = FindMenuRow(*root.ChildAt(index), label)) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
 } // namespace
 
 // 인스턴스 배치는 같은 타입의 등록부 배치 대신 쓰이고, 조상 타입의 등록부 배치는 그대로 쓰인다(UE
@@ -605,6 +805,168 @@ TEST(InspectorCustomRow_BuilderRules) {
     // 실패한 배치의 기록은 버려진다 — 사용자 정의 범주가 없다.
     CHECK(RootIndex(source, "Rules") == source.RootCount());
     CHECK(RootIndex(source, "Groups") == source.RootCount());
+}
+
+// 범주 머리 내용은 마지막 기록이고 행 없는 범주·머리 없는 범주는 없다. 공장이 도는 동안 다시 지어도
+// 그 기록은 살아 있다. 실패한 배치의 머리는 버려진다. 메뉴 항목 인자 규칙도 본다(29장 ST6d6).
+TEST(InspectorCustomRow_CategoryHeaderAndRules) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    MenuState state;
+    const InspectorInstanceLayout instances[] = {
+        {.type = GeneratedType<InspectorProbeComponent>::Id(),
+         .customize = CustomizeDelegate::CreateRaw(&state, &MenuState::Customize)}};
+    InspectorSource source(fixture.allocator);
+    source.SetInstanceLayouts(instances);
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    CHECK(state.emptyHeader == ErrorCode::InvalidArgument);
+    CHECK(state.emptyHeaderCategory == ErrorCode::InvalidArgument);
+    CHECK(state.emptyLabel == ErrorCode::InvalidArgument);
+    CHECK(state.emptyExecute == ErrorCode::InvalidArgument);
+    CHECK(state.groupChildEmptyLabel == ErrorCode::InvalidArgument);
+    CHECK(state.tooMany == ErrorCode::CapacityExceeded);
+    CHECK(state.itemsKeptOnFailure);
+
+    const uint32 lod = RootIndex(source, "LOD 0");
+    REQUIRE(lod < source.RootCount());
+    CHECK(RootIndex(source, "Orphan") == source.RootCount());
+    auto header =
+        source.MakeCategoryHeader(Describe(source, source.RootKey(lod)), fixture.allocator);
+    REQUIRE(header.IsOk());
+    CHECK(header.Value() && state.newHeaders == 1u && state.oldHeaders == 0u);
+    const uint32 rendering = RootIndex(source, "Rendering");
+    REQUIRE(rendering < source.RootCount());
+    auto none =
+        source.MakeCategoryHeader(Describe(source, source.RootKey(rendering)), fixture.allocator);
+    REQUIRE(none.IsOk());
+    CHECK(!none.Value());
+
+    state.rebuildInHeader = &source;
+    auto rebuilt =
+        source.MakeCategoryHeader(Describe(source, source.RootKey(lod)), fixture.allocator);
+    REQUIRE(rebuilt.IsOk());
+    CHECK(rebuilt.Value() && state.newHeaders == 2u && state.orphanHeaders == 0u);
+
+    const InspectorInstanceLayout failing[] = {
+        {.type = GeneratedType<InspectorProbeComponent>::Id(),
+         .customize = CustomizeDelegate::CreateRaw(&state, &MenuState::CustomizeAndFail)}};
+    source.SetInstanceLayouts(failing);
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    const uint32 kept = RootIndex(source, "Rendering");
+    REQUIRE(kept < source.RootCount());
+    auto dropped =
+        source.MakeCategoryHeader(Describe(source, source.RootKey(kept)), fixture.allocator);
+    REQUIRE(dropped.IsOk());
+    CHECK(!dropped.Value() && state.oldHeaders == 0u);
+}
+
+// 묶음 머리 복사·붙여넣기는 배치 delegate다(Shift 누름도 같은 원본 함수를 쓴다 — 29장 ST6d6).
+TEST(InspectorCustomRow_GroupCopyPaste) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    MenuState state;
+    const InspectorInstanceLayout instances[] = {
+        {.type = GeneratedType<InspectorProbeComponent>::Id(),
+         .customize = CustomizeDelegate::CreateRaw(&state, &MenuState::Customize)}};
+    InspectorSource source(fixture.allocator);
+    source.SetInstanceLayouts(instances);
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    const uint64 group = source.FindKey("InspectorProbeComponent/LOD0/Sections");
+    REQUIRE(group != 0);
+    CHECK(!source.CanCopy(group) && !source.CanPaste(group));
+    source.OnCopy(group);
+    source.OnPaste(group);
+    CHECK(state.copies == 0u && state.pastes == 0u);
+    state.groupAllowed = true;
+    CHECK(source.CanCopy(group) && source.CanPaste(group));
+    source.OnCopy(group);
+    source.OnPaste(group);
+    CHECK(state.copies == 1u && state.pastes == 1u);
+}
+
+// 행 메뉴 항목은 기록 순서로 Edit 묶음 끝에 오고, 항목 enabled와 행 활성이 켜짐을 정하며, 누르면
+// 실행한다. 다른 행 메뉴에는 없다(29장 ST6d6).
+TEST(InspectorCustomRow_RowMenuItems) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    Editors editors(fixture);
+    REQUIRE(editors.ready);
+    MenuState state;
+    const InspectorInstanceLayout instances[] = {
+        {.type = GeneratedType<InspectorProbeComponent>::Id(),
+         .customize = CustomizeDelegate::CreateRaw(&state, &MenuState::Customize)}};
+    auto made = SharedPtr<InspectorView>::TryMake(fixture.allocator, fixture.allocator,
+                                                  editors.shaper, ui::Platform{});
+    REQUIRE(made.IsOk());
+    InspectorView& view = *made.Value();
+    REQUIRE(view.Initialize({.editors = &editors.registry, .instanceLayouts = instances}).IsOk());
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(view.SetTargets(fixture.Targets(targets)).IsOk());
+    auto overlay = SharedPtr<ui::Overlay>::TryMake(fixture.allocator, fixture.allocator);
+    REQUIRE(overlay.IsOk());
+    REQUIRE(overlay.Value()->TryAddChild(made.Value()).IsOk());
+    ui::Application app(fixture.allocator);
+    app.SetRoot(overlay.Value());
+    auto frame = [&]() noexcept {
+        app.BeginFrame();
+        return app.PrepareLayout(ui::Geometry::Root(MenuTestView, {}), 1).IsOk();
+    };
+
+    REQUIRE(frame());
+    CHECK(state.newHeaders > 0u && state.oldHeaders == 0u);
+    REQUIRE(view.Grid() != nullptr);
+    ui::PropertyGrid& grid = *view.Grid();
+    const uint64 row = view.FindField("InspectorProbeComponent/LOD0/Menu").Key();
+    const uint64 child = view.FindField("InspectorProbeComponent/LOD0/Sections/Section0").Key();
+    REQUIRE(grid.OpenRowMenu(row).IsOk());
+    REQUIRE(frame());
+    ui::MenuRow* last = FindMenuRow(*overlay.Value(), "Copy Internal Name");
+    ui::MenuRow* first = FindMenuRow(*overlay.Value(), "First Action");
+    ui::MenuRow* second = FindMenuRow(*overlay.Value(), "Second Action");
+    REQUIRE(last != nullptr);
+    REQUIRE(first != nullptr);
+    REQUIRE(second != nullptr);
+    const auto top = [](const ui::Element& element) noexcept {
+        return element.GetGeometry().render.Apply({0, 0}).y;
+    };
+    CHECK(top(*last) < top(*first));
+    CHECK(top(*first) < top(*second));
+    CHECK(first->IsEnabled());
+    CHECK(!second->IsEnabled());
+    first->Invoke();
+    CHECK(state.firsts == 1u);
+
+    state.secondEnabled = true;
+    REQUIRE(grid.OpenRowMenu(row).IsOk());
+    REQUIRE(frame());
+    second = FindMenuRow(*overlay.Value(), "Second Action");
+    REQUIRE(second != nullptr);
+    CHECK(second->IsEnabled());
+    second->Invoke();
+    CHECK(state.seconds == 1u);
+
+    // 행이 꺼지면 항목도 꺼진다.
+    state.rowEnabled = false;
+    REQUIRE(grid.OpenRowMenu(row).IsOk());
+    REQUIRE(frame());
+    first = FindMenuRow(*overlay.Value(), "First Action");
+    REQUIRE(first != nullptr);
+    CHECK(!first->IsEnabled());
+
+    // 묶음 자식 행도 자기 항목을 가진다.
+    REQUIRE(grid.OpenRowMenu(child).IsOk());
+    REQUIRE(frame());
+    CHECK(FindMenuRow(*overlay.Value(), "Child Action") != nullptr);
+    CHECK(FindMenuRow(*overlay.Value(), "First Action") == nullptr);
+    app.Shutdown();
 }
 
 // 보기: 다시 짓기 요청이 다시 customize를 부르고(화면 트리 밖이면 바로), 보기가 사라지면 요청은

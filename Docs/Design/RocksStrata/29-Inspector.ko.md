@@ -416,8 +416,8 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 8. **ST6d6 — 범주 머리 내용·행 메뉴 항목·묶음 복사(MeshEditor MXR10 — 물리 세션이 개정·구현, Strata 확인).** 메시 편집기 LOD 범주와 섹션 목록(MeshEditor 8.6절)이 쓴다.
    - 확인한 UE 5.8 사실: `IDetailCategoryBuilder::HeaderContent`는 범주 머리 이름 뒤에 위젯을 놓는다(PersonaMeshDetails.cpp 3108행, StaticMeshEditorTools.cpp 4003행). `FDetailWidgetRow::AddCustomContextMenuAction(동작, 이름)`은 행 메뉴에 항목을 더한다(PropertyCustomizationHelpers.cpp 2020행). 사용자 정의 빌더의 머리 행도 `CopyAction`·`PasteAction`을 받는다(같은 파일 1867행).
    - **범주 머리 내용.** `InspectorLayoutBuilder::SetCategoryHeader(StringView category, InspectorRowFactory)`다. 마지막 기록이 이긴다. 그 범주에 보일 행이 없으면 아무 일도 없다. 오류는 `EditCategory`와 같고 빈 공장은 InvalidArgument다.
-     - 격자(ToolElements)는 `PropertyGridSource::MakeCategoryHeader(item, allocator)`(기본은 빈 요소)를 범주 행을 묶을 때 부르고, 이름 뒤 남은 폭 전체에 놓는다. 머리 누름(펼침)은 그대로다 — 내용이 입력을 받지 않으면 누름이 행으로 간다.
-   - **행 메뉴 항목.** `InspectorCustomRow::menuItems`(`Span<InspectorRowMenuItem>` — `label` Text, `execute`, `enabled`(비면 참). 성공하면 기록이 원소를 옮긴다)다. 격자 `CustomMenuItems`(Edit 묶음 끝)가 그 순서로 더한다. 행이 꺼지면 항목도 꺼진다. 빈 label·execute는 InvalidArgument, 상한은 행마다 `InspectorMaxRowMenuItems`(16)다.
+     - 격자(ToolElements)는 `PropertyGridSource::MakeCategoryHeader(item, allocator)`(기본은 빈 요소)를 범주 행을 묶을 때 부르고, 이름과 내용이 화살표 뒤 폭을 반씩 나눠 쓴다(UE `SDetailCategoryTableRow.cpp` 95–115행 — 이름·`HeaderContent` 칸이 모두 `FillWidth(1)`, 내용이 없으면 이름이 전체). 공장이 빈 요소를 돌려주면 내용이 없는 것이다. 머리 누름(펼침)은 그대로다 — 내용이 입력을 받지 않으면 누름이 행으로 간다.
+   - **행 메뉴 항목.** `InspectorCustomRow::menuItems`(`Span<InspectorRowMenuItem>` — `label` Text, `execute`, `enabled`(비면 참). 성공하면 기록이 원소를 옮긴다)다. 격자 `CustomMenuItems`(Edit 묶음 끝)가 그 순서로 더한다. 행이 꺼지면 항목도 꺼진다. 메뉴가 열린 채 다시 지으면 항목은 누를 때 같은 행의 같은 번호 항목이다. 빈 label·execute는 InvalidArgument, 상한은 행마다 `InspectorMaxRowMenuItems`(16)다.
    - **묶음 머리 복사·붙여넣기.** `InspectorCustomGroup`에 `copy`·`canCopy`·`paste`·`canPaste`를 더한다. 뜻은 사용자 정의 행과 같다.
    - `Request()` 미루기 규칙의 사용자 정의 delegate에 새 delegate가 모두 들어간다.
    - 시험(EditorTests): 머리 내용이 범주 행에 보임·머리 누름 펼침 그대로·마지막 기록·행 없는 범주, 메뉴 항목 순서·켜짐·실행·꺼진 행, 묶음 머리 Copy·Paste 켜짐과 실행(Shift 누름 포함), 오류(빈 공장·빈 label·상한), 실패한 배치 함수의 기록이 `Rollback`으로 버려짐.
