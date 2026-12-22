@@ -8,6 +8,8 @@
 
 // texel(illuminance 사각형 min 기준)이 읽는 장면 텍스처 texel이다. sceneRect = (view 사각형 min, 크기)다.
 int2 ExposureIlluminanceSceneTexel(int2 texel, int2 rectSize, int4 sceneRect) {
-    const float2 position = (float2(texel) + 0.5) * float2(sceneRect.zw) / float2(rectSize);
+    // (texel + 0.5) × 장면 ÷ 사각형을 정수로 낸다 — 반해상도처럼 정수에 맞아떨어지는 값이 나눗셈 반올림에 흔들리지
+    // 않는다.
+    const uint2 position = (2u * uint2(texel) + 1u) * uint2(sceneRect.zw) / (2u * uint2(rectSize));
     return sceneRect.xy + min(int2(position), sceneRect.zw - 1);
 }

@@ -547,8 +547,11 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // CS 하나(51.4.2절 PP1b2)와 지역 노출 grid·log 휘도 CS 둘(51.4.3절 PP1c1)을 더한다.
         // exposure fusion setup·섞기 CS 둘(51.4.4절 PP1d), canvas 글자 PS 하나(51.4.5절 PP1e1)와
         // 지역 노출 가시화·칸 섞기 PS 둘(51.4.5절 PP1e2)과 HDR 가시화 PS·histogram 축소
-        // CS(51.4.5절 PP1e3)를 더한다.
-        constexpr usize PostChainTypeCount = 23;
+        // CS(51.4.5절 PP1e3)를 더한다. illuminance 노출 축소 휘도 CS와 histogram 진단 출력 판
+        // (51.4.6절 PP1f4)을 더한다.
+        constexpr usize PostChainTypeCount = 25;
+        // 셰이더 print 타입 일곱(52.12절 TLV7b1 — 모든 경로)이다.
+        constexpr usize DebugPrintTypeCount = 7;
         // sky light capture CS 넷(30.2절 RS7a1), 반사 capture face·복사 CS 둘(30.3절 RS7b)과 지정
         // cube 복사 CS 하나(RS7b5b)다.
         constexpr usize SkyLightCaptureTypeCount = 7;
@@ -616,7 +619,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             MsaaPassCombinationCount + RectLightAtlasTypeCount + LightProfileAtlasTypeCount +
             VoxelizeTypeCount + LightShaftTypeCount + VolumetricFogVoxelizeTypeCount +
             VolumetricCloudTypeCount + expected.fsrCombinations + SkyCloudComposeTypeCount +
-            EditorPickTypeCount + expected.heterogeneousVolumeCombinations +
+            EditorPickTypeCount + DebugPrintTypeCount + expected.heterogeneousVolumeCombinations +
             expected.sparseVolumeTextureCombinations + expected.illuminanceMeterStampCombinations;
         if (combinations.Size() != expectedCount) {
             PrintRendererShaderCombinationCounts(expected.format, combinations);
@@ -655,13 +658,15 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 하나와 합성 PS 퍼뮤테이션 넷(52.9절 TLV4b), temporal CS 하나(52.10절 TLV5a)가
         // 더해진다(정점 입력 축 없음). 표지 소비(52.11절 TLV5b3)가 주입·필터·temporal CS를 Bool
         // 퍼뮤테이션 둘로 늘리고(+3) 표지 CS 넷(dilate·gather·간접 인자·표지 밖 복사)을 더한다.
+        // voxel 구 시각화 VS·PS(52.12절 TLV7a), 볼륨 debug CS 둘(TLV7b2)과 illuminance 노출 계산
+        // CS 퍼뮤테이션 넷(51.4.6절 PP1f4)을 더한다.
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        constexpr usize DeferredOnlyTypeCount = 52;
+        constexpr usize DeferredOnlyTypeCount = 60;
         if (withDeferred.Size() != combinations.Size() + DeferredOnlyTypeCount) {
             PrintRendererShaderCombinationCounts("both paths", withDeferred);
         }

@@ -338,6 +338,9 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     // 사슬이라 노출 pass가 없다 — PP1f1 리뷰 S3-1).
     if (!view.postProcessing) {
         view.post.exposureMethod = AutoExposureMethod::Manual;
+        // 뒤에서 방식을 다시 정하는 곳(노출 파라미터·illuminance 노출)이 override로 되돌리지 않게
+        // 비운다.
+        exposure.methodOverride = ExposureNoMethodOverride;
     }
 
     // UE도 [0.05, 1]로 자른다(SceneRendering.cpp — FViewInfo 설정).

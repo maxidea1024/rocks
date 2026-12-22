@@ -19,6 +19,7 @@
 #include <Renderer/GBufferEncoding.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/RendererGpu.h>
+#include <Renderer/SkyLight.h>
 #include <Renderer/TranslucencyLightingVolume.h>
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -67,8 +68,9 @@ constexpr uint32 DarkFoliagePixel = 12;
 // 장면 색이 0이라 휘도 하한이 드러나는 픽셀과 emissive가 장면 색보다 밝은 픽셀이다.
 constexpr uint32 BlackColorPixel = 13;
 constexpr uint32 BrightEmissivePixel = 14;
-// clip → translated world: x·y × 100 cm, z 80 cm다(볼륨 inner 안 — lerp 1인 자리와 전이 띠).
-constexpr double PositionScale = 100.0;
+// clip → translated world: x·y × 200 cm, z 80 cm다(픽셀 중심 |x| ≤ 167 — 볼륨 inner에서 lerp 1인
+// 자리와 0–1 사이 전이 띠를 다 지난다).
+constexpr double PositionScale = 200.0;
 constexpr double PositionZ = 80.0;
 // PreintegratedGF 상수(RGBA8Unorm r·g byte)다.
 constexpr uint8 GfScaleByte = 204;
@@ -287,9 +289,10 @@ Vec3d StoredColor(const uint16* halves, usize index) noexcept {
 // 식이다.
 double ExpectedLuminance(const IlluminanceScene& scene, IntVec2 at,
                          const render::EyeAdaptationParameters& exposure,
-                         const render::ExposureIlluminanceOptions& options,
-                         bool& reconstructed) noexcept {
+                         const render::ExposureIlluminanceOptions& options, bool& reconstructed,
+                         bool& transition) noexcept {
     reconstructed = false;
+    transition = false;
     const usize index = SceneIndex(at);
     const double luminance = math::Max(
         Weighted(StoredColor(scene.lit, index), exposure) / PreExposure, exposure.luminanceMin);
@@ -338,6 +341,7 @@ double ExpectedLuminance(const IlluminanceScene& scene, IntVec2 at,
     const render::TranslucencyVolumeUvs uvs = render::ComputeTranslucencyVolumeUvs(
         VolumeSpace(), position + normal * static_cast<double>(options.evaluationPositionBias),
         Vec3d());
+    transition = uvs.lerpFactor > 0.0 && uvs.lerpFactor < 1.0;
     const auto blended = [&uvs](uint32 inner, uint32 outer) noexcept {
         return SampleVolume(inner, uvs.inner) * uvs.lerpFactor +
                SampleVolume(outer, uvs.outer) * (1.0 - uvs.lerpFactor);
@@ -403,7 +407,16 @@ bool UploadScene(render::RenderGraph& graph, const IlluminanceScene& scene,
         }
     }
 
-    const uint8 gf[4] = {GfScaleByte, GfBiasByte, 0, 255};
+    // 셰이더(PreintegratedGf.rsh)가 고정 크기로 Load하므로 표 전체를 같은 값으로 채운다.
+    constexpr usize GfTexels =
+        usize{render::PreintegratedGfWidth} * usize{render::PreintegratedGfHeight};
+    uint8 gf[GfTexels * 4] = {};
+    for (usize texel = 0; texel < GfTexels; ++texel) {
+        gf[texel * 4 + 0] = GfScaleByte;
+        gf[texel * 4 + 1] = GfBiasByte;
+        gf[texel * 4 + 3] = 255;
+    }
+
     render::ExposureIlluminanceSurface& surface = out.surface;
     bool ok =
         Upload(graph, SampledDesc(width, height, graphics::PixelFormat::RGBA16Float),
@@ -420,8 +433,10 @@ bool UploadScene(render::RenderGraph& graph, const IlluminanceScene& scene,
                "IlluminanceTestGBufferC", gbufferC, sizeof(gbufferC), surface.gbufferC) &&
         Upload(graph, SampledDesc(width, height, render::RendererGBufferDFormat),
                "IlluminanceTestGBufferD", gbufferD, sizeof(gbufferD), surface.gbufferD) &&
-        Upload(graph, SampledDesc(1, 1, graphics::PixelFormat::RGBA8Unorm), "IlluminanceTestGf", gf,
-               sizeof(gf), surface.preintegratedGf);
+        Upload(graph,
+               SampledDesc(render::PreintegratedGfWidth, render::PreintegratedGfHeight,
+                           graphics::PixelFormat::RGBA8Unorm),
+               "IlluminanceTestGf", gf, sizeof(gf), surface.preintegratedGf);
     graphics::TextureDesc volumeDesc =
         SampledDesc(static_cast<uint32>(VolumeDim), static_cast<uint32>(VolumeDim),
                     render::TranslucencyLightingVolumeFormat);
@@ -508,19 +523,21 @@ void RunPasses(graphics::Device& device, Allocator& allocator, render::ShaderSet
                   "incomplete inputs are rejected with InvalidArgument");
         }
 
-        const auto failed = Result<render::GraphTexture>::Failure(ErrorCode::InvalidArgument);
+        const auto failed = []() noexcept {
+            return Result<render::GraphTexture>::Failure(ErrorCode::InvalidArgument);
+        };
         auto emissive =
             ok ? render::AddExposureIlluminanceEmissivePass(graph, cache, set, opened, inputs)
-               : failed;
+               : failed();
         inputs.sceneColor = uploaded.lit;
         uploaded.surface.emissive = emissive ? emissive.Value() : render::GraphTexture{};
         uploaded.surface.bindings = &bindings;
         auto deferred = emissive ? render::AddExposureIlluminancePass(graph, cache, set, opened,
                                                                       inputs, uploaded.surface)
-                                 : failed;
+                                 : failed();
         auto forward =
             deferred ? render::AddExposureIlluminanceForwardPass(graph, cache, set, opened, inputs)
-                     : failed;
+                     : failed();
         Check(forward.IsOk(), "the three exposure illuminance passes are added");
         ok = forward.IsOk();
         const render::GraphTexture textures[OutputCount] = {
@@ -587,6 +604,7 @@ void CheckRun(const IlluminanceScene& scene, const IlluminanceRun& run,
     uint32 mismatches[OutputCount] = {};
     uint32 reconstructed = 0;
     uint32 sampled = 0;
+    uint32 transitions = 0;
     for (int32 y = 0; y < rect.size.y; ++y) {
         for (int32 x = 0; x < rect.size.x; ++x) {
             const IntVec2 texel(x, y);
@@ -594,16 +612,19 @@ void CheckRun(const IlluminanceScene& scene, const IlluminanceRun& run,
                 render::ExposureIlluminanceSceneTexel(texel, rect.size, ViewMin, ViewSize);
             const usize index = SceneIndex(at);
             bool fromColor = false;
+            bool transition = false;
             double expected[OutputCount];
             expected[EmissiveOutput] = Weighted(StoredColor(scene.emissive, index), exposure);
             expected[DeferredOutput] =
-                ExpectedLuminance(scene, at, exposure, options, fromColor) * PreExposure;
+                ExpectedLuminance(scene, at, exposure, options, fromColor, transition) *
+                PreExposure;
             expected[ForwardOutput] =
                 math::Max(Weighted(StoredColor(scene.lit, index), exposure) / PreExposure,
                           exposure.luminanceMin) *
                 PreExposure;
             const uint32 pixel = ViewPixelOf(at);
             reconstructed += fromColor ? 1u : 0u;
+            transitions += transition ? 1u : 0u;
             sampled += !fromColor && pixel != SkyPixel && pixel != UnlitPixel ? 1u : 0u;
             const usize stored =
                 static_cast<usize>(rect.min.y + y) * static_cast<usize>(run.extent.x) +
@@ -627,6 +648,9 @@ void CheckRun(const IlluminanceScene& scene, const IlluminanceRun& run,
     // 대조가 두 갈래를 다 지난다(재구성을 끄면 모두 볼륨 표본이다).
     Check((reconstructed > 0) == options.reconstructFromSceneColor && sampled > 0,
           "the scene covers the reconstruction and the volume branches");
+    // 재구성을 끈 판은 볼륨을 두루 표본하므로 두 cascade를 섞는 자리도 지난다.
+    Check(options.reconstructFromSceneColor || transitions > 0,
+          "the volume samples blend the inner and outer cascades");
 }
 
 } // namespace

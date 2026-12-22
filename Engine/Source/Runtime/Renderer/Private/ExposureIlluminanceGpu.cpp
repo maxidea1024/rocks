@@ -38,7 +38,7 @@ Result<UniquePtr<ShaderResourceMap>> BuildResourceMap(Allocator& allocator, Shad
                                                       uint32 entry,
                                                       const shader::ShaderParameterLayout& layout,
                                                       const graphics::PipelineBindingNames& names,
-                                                      const char* type) noexcept {
+                                                      StringView type) noexcept {
     using ResultType = Result<UniquePtr<ShaderResourceMap>>;
     const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry)};
     const char* reason = nullptr;

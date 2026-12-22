@@ -10185,8 +10185,8 @@ constexpr uint32 IlluminanceExposureForward = 1;
 constexpr uint32 IlluminanceExposureFullResolution = 2;
 constexpr int32 IlluminanceExposureSide = 64;
 constexpr int32 IlluminanceExposureFactor = 2;
-// view마다 export 자리(illuminance, 장면 색, GBuffer A·B·C)다.
-constexpr uint32 IlluminanceExposureExports = 5;
+// view마다 export 자리(illuminance, 장면 색, GBuffer A·B·C, emissive 휘도)다.
+constexpr uint32 IlluminanceExposureExports = 6;
 // 대조 허용(장면 색 half 저장, PreintegratedGF 표 bilinear와 적분값의 차)이다.
 constexpr double IlluminanceExposureTolerance = 0.02;
 constexpr double IlluminanceExposureDielectricScale = 0.08;
@@ -10261,8 +10261,10 @@ void RunIlluminanceExposureScene(graphics::Device& device, Allocator& allocator,
     instance.desc.actorWorldPosition = SimpleSceneCubeCenter;
     instance.desc.flags = render::RenderInstanceVisible;
     instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&litMaterial, 1);
-    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
-                                       VolumetricFogSceneLight()};
+    render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                 VolumetricFogSceneLight()};
+    // 카메라가 보는 앞면(법선 −X)을 비춘다(광원 쪽 방향).
+    light.desc.direction = Vec3d(-1.0, 0.0, 1.0).NormalizedOr(Vec3d(-1.0, 0.0, 0.0));
     render::ViewDesc views[IlluminanceExposureViewCount];
     for (uint32 index = 0; index < IlluminanceExposureViewCount; ++index) {
         render::ViewDesc& view = views[index];
@@ -10341,11 +10343,14 @@ void RunIlluminanceExposureScene(graphics::Device& device, Allocator& allocator,
                 const render::RendererSceneOutput& output = outputs[index];
                 const bool deferredView = index == IlluminanceExposureDeferred;
                 const render::GraphTexture textures[IlluminanceExposureExports] = {
-                    output.exposureIlluminance, output.sceneColor,
+                    output.exposureIlluminance,
+                    output.sceneColor,
                     deferredView ? output.gbufferA : render::GraphTexture{},
                     deferredView ? output.gbufferB : render::GraphTexture{},
-                    deferredView ? output.gbufferC : render::GraphTexture{}};
-                for (uint32 slot = 0; ok && slot < (deferredView ? 5u : 2u); ++slot) {
+                    deferredView ? output.gbufferC : render::GraphTexture{},
+                    deferredView ? output.exposureIlluminanceEmissive : render::GraphTexture{}};
+                for (uint32 slot = 0; ok && slot < (deferredView ? IlluminanceExposureExports : 2u);
+                     ++slot) {
                     auto handle =
                         textures[slot].IsNull()
                             ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
@@ -10376,6 +10381,7 @@ void RunIlluminanceExposureScene(graphics::Device& device, Allocator& allocator,
             Array<uint8> gbufferA(allocator);
             Array<uint8> gbufferB(allocator);
             Array<uint8> gbufferC(allocator);
+            Array<uint8> emissive(allocator);
             const usize illuminanceBytes =
                 static_cast<usize>(HalfSide) * static_cast<usize>(HalfSide) * sizeof(float);
             const bool read =
@@ -10384,7 +10390,8 @@ void RunIlluminanceExposureScene(graphics::Device& device, Allocator& allocator,
                 (!deferredView ||
                  (ReadExported(device, handles, exported[index][2], pixels * 4, gbufferA) &&
                   ReadExported(device, handles, exported[index][3], pixels * 4, gbufferB) &&
-                  ReadExported(device, handles, exported[index][4], pixels * 4, gbufferC)));
+                  ReadExported(device, handles, exported[index][4], pixels * 4, gbufferC) &&
+                  ReadExported(device, handles, exported[index][5], illuminanceBytes, emissive)));
             Check(read, "scene IL outputs read back");
             if (!read) {
                 break;
@@ -10454,9 +10461,16 @@ void RunIlluminanceExposureScene(graphics::Device& device, Allocator& allocator,
                                 view.eyeAdaptation.illuminance;
                             unreconstructed +=
                                 render::ExposureIlluminanceReconstructs(options, diffuse) ? 0u : 1u;
+                            // base pass 뒤 장면 색(emissive)의 축소 휘도다.
+                            float emissiveLuminance = 0.0f;
+                            memcpy(&emissiveLuminance,
+                                   emissive.Data() +
+                                       (static_cast<usize>(y) * HalfSide + x) * sizeof(float),
+                                   sizeof(emissiveLuminance));
                             expected = render::ExposureIlluminanceToLuminance(
-                                options, render::ReconstructExposureIlluminance(options, luminance,
-                                                                                0.0, albedo));
+                                options,
+                                render::ReconstructExposureIlluminance(
+                                    options, luminance, emissiveLuminance / preExposure, albedo));
                             lit += expected > exposure.luminanceMin * 2.0 ? 1u : 0u;
                         }
                     }

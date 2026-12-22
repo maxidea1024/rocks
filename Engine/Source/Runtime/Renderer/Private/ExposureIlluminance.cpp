@@ -43,8 +43,10 @@ ExposureIlluminanceRect ExposureIlluminanceViewRect(IntVec2 viewRectMin, IntVec2
 IntVec2 ExposureIlluminanceSceneTexel(IntVec2 texel, IntVec2 rectSize, IntVec2 viewRectMin,
                                       IntVec2 viewSize) noexcept {
     const auto axis = [](int32 at, int32 size, int32 sceneMin, int32 sceneSize) noexcept {
-        const float position = (static_cast<float>(at) + 0.5f) * static_cast<float>(sceneSize) /
-                               static_cast<float>(size);
+        // 정수 식이다 — (at + 0.5) × 장면 ÷ 사각형이 정수에 맞아떨어질 때(반해상도) float 나눗셈의
+        // 반올림에 기대지 않는다. 셰이더(ExposureIlluminanceCommon.rsh)와 같다.
+        const uint32 position = (2u * static_cast<uint32>(at) + 1u) *
+                                static_cast<uint32>(sceneSize) / (2u * static_cast<uint32>(size));
         return sceneMin + math::Min(static_cast<int32>(position), sceneSize - 1);
     };
     return IntVec2(axis(texel.x, rectSize.x, viewRectMin.x, viewSize.x),

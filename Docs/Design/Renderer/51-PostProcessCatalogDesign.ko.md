@@ -342,9 +342,9 @@ PP1a–e 뒤에 옮긴다. 아래 목록이 범위이고 나눔·구현 규칙�
     - **파일.** 셰이더 `S/PostProcess/ExposureIlluminanceCommon.rsh`·`ExposureIlluminanceSetup.rsf`·`ExposureIlluminance.rsf`(새로), `PostHistogram.rsf`(`POST_HISTOGRAM_DEBUG_OUTPUT` 갈래), `VisualizeHdr.rsf`(`IlluminanceTexture`). R/`ExposureIlluminance.h/.cpp`(CPU 규칙 — 축소 사각형, 장면 texel, 재구성 식), `ExposureIlluminanceGpu.h/.cpp`(pass), `RenderData/ViewDesc.h`의 `ignoreMaterials*` 여덟, CVar 여덟은 `RendererSettings`.
     - **형식 R32F(UE R16F).** GLES 3.1에 r16f 이미지 형식이 없다. emissive와 결과는 텍스처 둘이다 — UE는 UAV 하나를 읽고 쓰는데 타입 있는 UAV 읽기는 형식 넷 공통이 아니다. 텍스처는 view마다 하나(축소 extent 전체 크기, 그 view의 사각형만 쓴다)다. UE는 프레임에 하나다.
     - **셰이더 나눔.** setup CS는 Deferred의 emissive(최소 없음, preExposure 그대로)와 Forward+의 결과(÷ preExposure → 하한 → × preExposure)를 상수로 나눠 맡는다. 계산 CS는 Deferred 전용이고 permutation은 `CLEAR_COAT_BOTTOM_NORMAL`·`IRIS_NORMAL`이다.
-    - **머티리얼.** 뒷면 조명은 TwoSidedFoliage만 본다 — UE의 다른 모델 PreintegratedSkin은 Rocks GBuffer에 아직 없다(이름 있는 의존). 산란 view의 profile 픽셀은 조명과 같이 기본색 1을 쓰고, view 모드의 머티리얼 덮어쓰기도 조명과 같이 적용한다.
+    - **머티리얼.** 뒷면 조명은 TwoSidedFoliage만 본다(UE `GetShadingModelRequiresBackfaceLighting`과 같다). 분모에 subsurface 색을 더하는 모델 가운데 PreintegratedSkin은 Rocks GBuffer에 아직 없다(이름 있는 의존). 산란 view의 profile 픽셀은 조명과 같이 기본색 1을 쓰고, view 모드의 머티리얼 덮어쓰기도 조명과 같이 적용한다.
     - **pass 자리(UE 순서).** emissive는 base pass와 illuminance 측정기 stamp 뒤, emissive decal 앞이다. 계산은 구름·안개 합성 뒤, heterogeneous volume 합성 앞이다(UE `DeferredShadingRenderer.cpp:3919` < `:3956`). MSAA Forward+ view는 그 자리의 색을 임시 1표본 텍스처로 resolve해 읽는다.
-    - **조용하지 않은 대체.** wireframe·머티리얼 pass 없는 view는 전체 해상도 장면 색을 잰다. 새 셰이더가 없는 예전 cook이면 같은 길을 가고 Error를 한 번 남긴다.
+    - **조용하지 않은 대체.** wireframe·머티리얼 pass 없는 view는 전체 해상도 장면 색을 잰다. 예전 cook에는 histogram 진단 출력 판과 HDR 가시화의 illuminance 입력이 없어 후처리 사슬이 열리지 않는다(엔진 셰이더를 다시 cook한다). 사슬은 열리고 illuminance CS만 없는 집합이면 같은 길을 가고 Error를 한 번 남긴다.
     - **debug 출력.** UE의 실제 형식은 R16F, Rocks는 R32F이고, 크기는 histogram 입력 사각형이다(554의 "처리 해상도 크기"를 고친다 — illuminance를 재면 그 사각형이 입력이다). histogram pass 자신이 쓰므로 export 없이 남는다.
     - **HDR 가시화 방식 2.** illuminance를 쓰는데 텍스처가 없으면 1 × 1 검정이 묶여 휘도 0이다.
     - **시험.** 단위 `Renderer_ExposureIlluminance*`(다섯), `RendererSettings_*`·RenderView 추가. self-test: `ExposureIlluminanceSelfTest`(7 × 5 합성 장면, 원점 아닌 사각형, GBuffer 모델들, 4³ 볼륨 — 재구성·볼륨·반해상도 = CPU), post 사슬 프레임 14i(histogram 입력 교체·debug 출력·Basic은 무시)와 HDR 방식 2(텍스처·검정), 장면 IL(view 셋 × 표본 1·4 — Deferred = GBuffer로 되돌린 값, Forward+ = 장면 색 휘도, `use_precalculated_illuminance` 0은 텍스처 없음).
@@ -398,6 +398,7 @@ PP1a–e 뒤에 옮긴다. 아래 목록이 범위이고 나눔·구현 규칙�
 | 554 | 2026-12-21 | PP1f4 구현 규칙(51.4.6절): illuminance 노출 CVar 여덟, setup·계산 pass 자리와 식(Rocks GBuffer·EnvBRDF), histogram·HDR 가시화 입력, debug 출력, Forward+·Substrate·Lumen 의존, 반투명 조명 볼륨 기반(52장 TLV1–TLV7)을 먼저 만드는 순서. |
 | 553 | 2026-12-21 | PP1f3 구현 기록(51.4.6절): 처리 해상도 enum·`PostDownscaledSize`·지수 사슬·bloom 계획, CVar 셋, quarter·eighth 장면 색, 소비자 배선, blurred 단, 단위 시험 둘, self-test `Processing`·프레임 14e–14h. |
 | 552 | 2026-12-21 | PP1f2 리뷰 반영(51.4.6절): 수동 노출 middle grey가 커브도 나눔, 뒤집힌 LUT 범위는 UE처럼 음의 배율(Warning은 같을 때만, LUT를 쓰는 view만), 색 창 grid·blurred 프레임 14d·HDR NTSC 색 장면 사례, 14c 이름 겹침, 주석. |
+| 604 | 2026-12-22 | PP1f4 리뷰 반영(51.4.6절): 셰이더 타입 이름 인자·self-test의 복사 불가 Result(컴파일 오류 둘), 장면 texel 대응을 정수 식으로(CPU·셰이더), PostProcessing을 끈 view는 노출 override를 비움, self-test PreintegratedGF 표 전체·두 cascade 전이 띠, 장면 IL 앞면 광원·emissive 휘도 대조, 타입 조합 수 시험, 뒷면 조명·예전 cook 문구. |
 | 603 | 2026-12-22 | PP1f5 구현(51.4.6절): 레벨 viewport 노출 덮어쓰기 — Camera 메뉴 Exposure 묶음(Game Settings·EV100), viewport 사용자 설정 저장 |
 | 602 | 2026-12-22 | PP1f4 구현 기록(51.4.6절): illuminance 노출 텍스처 둘·R32F, pass 자리, 대체 경로, 시험 |
 | 551 | 2026-12-21 | PP1f3 구현 규칙(51.4.6절): 처리 해상도 1/4·1/8 CVar와 축소 품질 CVar 둘, `PostDownscaledSize`, quarter·eighth 장면 색, P의 소비자(histogram·grid·사슬·bloom), blurred 단 4 − (e − 1), bloom 계획 지수, 시험. |
