@@ -68,3 +68,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 24 | 2026-12-20 | ME1e 정정(5.8절 ME1e 세부 3 — 렌더 세션이 알린 policy material-todo 실패): TransformPosition 후속을 `TODO(ME1e-…)` 대신 산문 주석으로 둔다. 머티리얼 층 `TODO(` 표기는 19.4.1절 선행 `TODO(MPQ-<이름>)` 전용(머티리얼 19.2.1절)이고, 이 후속은 머티리얼 선행이 아니라 NodeGraph `NodePropertyWriter` enum 쓰기 몫이다 |
 | 25 | 2026-12-23 | 편집기 등록 하나를 여러 타입이 나눠 쓴다(5.7절 세부 2 — 텍스처 편집기): `RegisterAssetEditor(Span<const TypeId>, …)`, 등록이 빠질 때 알림은 등록마다 한 번이고 타입 목록을 받는다 |
 | 26 | 2026-12-23 | 6장 미리보기(AP5 — Strata 48.8절): 쿠킹한 에셋을 그대로 그림, 도형은 사용자 설정, 처음 도형은 `preview.mesh`, 그릴 수 없으면 까닭 글, 도형 콤보 |
+| 27 | 2026-12-23 | 5.4절: 저장하지 않고 쓰는 쪽이 부르는 `AssetEditing::PrepareWrite`(앞검사와 hook — Strata 50장 개정 3) |

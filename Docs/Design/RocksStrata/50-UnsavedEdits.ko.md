@@ -1,6 +1,6 @@
 # Rocks Strata — 50. 저장하지 않은 변경을 화면에 보이기(AP3b 상세 설계)
 
-개정 2(2026-12-23 — 구현하며 고침). [48장](48-AssetPreview.ko.md) 48.5절 2항의 상세 설계다. 원천이 편집본을 쿠킹하는 계약은 [AssetSystem 22.10절](../AssetSystem/22-EditorPackageSource/22.10-EditedCopies.ko.md), 새 판으로 옮기는 규칙은 [49장](49-AssetRefresh.ko.md)이다. 이 장은 편집본을 언제 쓰고 지우는지를 정한다.
+개정 3(2026-12-23 — 구현 리뷰 반영). [48장](48-AssetPreview.ko.md) 48.5절 2항의 상세 설계다. 원천이 편집본을 쿠킹하는 계약은 [AssetSystem 22.10절](../AssetSystem/22-EditorPackageSource/22.10-EditedCopies.ko.md), 새 판으로 옮기는 규칙은 [49장](49-AssetRefresh.ko.md)이다. 이 장은 편집본을 언제 쓰고 지우는지를 정한다.
 
 ## 50. 저장하지 않은 변경을 화면에 보이기
 
@@ -26,11 +26,12 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 
 | 패키지 상태 | 하는 일 |
 |---|---|
-| dirty이고, 세대가 마지막으로 쓴 것과 다르고, 거래가 닫혔고, 앞의 것이 끝났다 | 새 번호로 사본을 쓴다 → `SetEditedCopy` → `RefreshAssets` |
+| dirty이고, 세대가 마지막으로 쓴 것과 다르고, 거래가 닫혔고, 앞의 것이 끝났다 | 저장할 때처럼 맞춘다(`AssetEditing::PrepareWrite`) → 새 번호로 사본을 쓴다 → `SetEditedCopy` → `RefreshAssets` |
 | 편집본이 있는데 닫혔거나 dirty가 아니다(버림, undo로 되돌림) | `ClearEditedCopy` → `RefreshAssets` |
 | 저장했다 | `ShellAssetRefresh`가 바뀐 id를 알릴 때 그 편집본을 먼저 지운다. 알림은 한 번이다 |
 | 파일이 없는 새 패키지, 읽기 전용, 쓰기 보호, 끊긴 import가 있는 패키지, 레벨 | 하지 않는다. 레벨은 쿠킹 패키지로 보이지 않는다 |
 
+- 저장할 때 맞추는 값(저장 전 hook — [MaterialEditor 5.4절](../MaterialEditor/05-ME1Details/05.04-PreSaveHooks.ko.md)의 텍스처 참조 목록)을 쓰기 전에 맞춘다. 맞추지 않은 사본은 쿠킹이 거부하므로 텍스처를 새로 고른 변경이 저장할 때까지 보이지 않는다. 이 일은 기록하지 않는 편집이라 undo 목록은 그대로다. 맞추지 못하면 사본을 쓰지 않는다.
 - 쓰지 못하면 Warning을 남기고, 그 세대는 다시 시도하지 않는다. 다음 변경이 다시 시도한다. 화면은 마지막으로 성공한 모습이다. `RefreshAssets`가 실패하면 다음 Tick에 다시 부른다.
 - 다 쓴 사본은 원천이 읽지 않게 된 다음(`IsReadingEditedCopy`) 지운다. 폴더는 셸을 시작할 때와 끝낼 때 비운다. 지우지 못한 파일은 다음 시작 때 지운다.
 - 원천이 없으면(프로젝트 없음, 시작 실패) 켜지지 않는다.
@@ -51,7 +52,8 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 
 ### 50.6 시험
 
-- **EditorTests** `ShellUnsavedEdits_*`: 표의 각 줄, 거래가 열린 동안과 닫힌 뒤, 끝나지 않은 동안의 변경이 하나로 합쳐짐, 쓰기 실패 뒤 다음 변경, `RefreshAssets` 실패 뒤 다시, 저장 순서(지우기가 알림보다 먼저), 파일 지우기, 시작 때 폴더 비우기.
+- **EditorTests** `ShellUnsavedEdits_*`: 표의 각 줄, 거래가 열린 동안과 닫힌 뒤, 끝나지 않은 동안의 변경이 하나로 합쳐짐, 저장할 때처럼 맞추기(패키지를 더 열거나 세대가 올라도 사본 하나)와 그 실패, 쓰기 실패 뒤 다음 변경, `RefreshAssets` 실패 뒤 다시, 저장 순서(지우기가 알림보다 먼저), 파일 지우기, 시작 때 폴더 비우기.
+- **EditorTests** `AssetEditing_PreSaveHookRunsBeforeSave`: `PrepareWrite`가 같은 hook을 부르고 dirty·저장 수·undo 목록을 바꾸지 않는다.
 - **WorldIntegration**: `refreshFailed`가 실패마다 서고, 다음 판이 보일 때 지워짐.
 - **EditorAssetSource**: 실제 `AssetManager`로 편집본의 값을 읽고 되돌림(22.10절).
 - **self-test** `RunUnsavedEditsSelfTest`: 빨간 시험 머티리얼을 복사해 머티리얼 창으로 열고, 방출 색의 연결을 파란 노드로 옮긴다. 저장하지 않아도 구가 파래지고 undo하면 다시 빨개진다. 창 그림의 빨강·파랑 픽셀 수로 본다. 그동안 파일의 지문은 그대로다.
@@ -69,3 +71,4 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 |---|---|---|
 | 1 | 2026-12-23 | 설계: UE 사실, STD317–STD320, 상태마다 하는 일, 비용, 시험, AP3b1·AP3b2 |
 | 2 | 2026-12-23 | 구현: 에셋마다 묻는 `IsRefreshing`은 두지 않고 49장의 남은 일 판정을 쓴다. 끌기 판정은 자동 저장과 같다. 실패 글은 왼쪽 아래 글 상자. self-test는 연결 옮기기 |
+| 3 | 2026-12-23 | 리뷰 반영: 사본을 쓰기 전에 저장 전 hook으로 맞춘다. 되돌릴 편집본이 남으면 유휴 대기를 줄인다. self-test는 그래프 명령으로 연결을 옮긴다 |
