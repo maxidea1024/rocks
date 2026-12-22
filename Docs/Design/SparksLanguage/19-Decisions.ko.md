@@ -64,7 +64,7 @@
 - **SD60. `Rocks`는 import하지 않는다:** 엔진 binding schema의 `Rocks` 패키지 타입은 모두 import 없이 보이고(§2 예시가 그렇게 쓴다) `import Rocks…`는 S0305다. 충돌은 이름 하나에 대상 하나 규칙으로 판정한다(LC2a).
 - **SD61. binding schema 파일 형식:** 모듈마다 `<모듈>.sparkbind.json`, 엄격한 JSON, 타입·필드·함수·이벤트·enum case와 32자리 16진 ID, 타입은 Sparks 타입 표기 문자열(§10.2). key는 쓰는 마일스톤이 더한다(LC2a).
 
-- **SD62. 이름의 출처:** 내장 타입·prelude 타입·prelude 값(부록 B의 대상)은 언어가 소유하는 컴파일러 표이고, 엔진 객체·값 타입(핵심 엔진 타입, `Connection`·`PlaySession`·`HitResult`, 닫힌 enum `Error`)은 binding schema(`Rocks`)가 제공한다. schema는 언어 소유 이름을 정의할 수 없다(§3.9, LC2b).
+- **SD62. 이름의 출처:** 내장 타입·prelude 타입·prelude 값(부록 B의 대상)은 언어가 소유하는 컴파일러 표이고, 엔진 객체·값 타입(핵심 엔진 타입, `SessionPlayer`·`PlaySession`·`HitResult`, 닫힌 enum `Error`)은 binding schema(`Rocks`)가 제공한다. schema는 언어 소유 이름을 정의할 수 없다(§3.9, LC2b).
 - **SD63. 대소문자 비교:** 이름 찾기는 철자가 정확히 같은 대상이다. 충돌 판정은 같은 선언 공간 안과 값 이름(지역 이름·매개변수·Sparks 멤버·문맥 이름)끼리는 ASCII 대소문자를 무시하고, 그 밖은 정확히 같을 때만이다(§3.1의 규칙을 선언 공간 안으로 넓힌 것, §3.9).
 - **SD64. 이름 해석의 연쇄 방지:** 어휘·구문 진단이 있는 모듈, 해석하지 못한 import가 있는 모듈, 어휘·구문 진단이 있는 모듈을 직접 import한 모듈 안에서는 "찾지 못함"(S0317·S0318)을 내지 않고, 기반을 해석하지 못한 class 안에서는 기반에 기대는 검사도 하지 않는다. 같은 철자의 대상이 둘이면 진단을 받지 않은 쪽을 가리킨다(원인 하나에 진단 하나, §3.9).
 - **SD65. 재정의 가능 함수의 표시:** binding schema 함수에 `overridable`을 두어 엔진 가상 함수 중 Sparks가 재정의할 수 있는 것을 표시한다. `override fn`의 대상은 이것과 Sparks `open fn`·`override fn`뿐이다(§3.9, 연동 요구 SE-R4).
@@ -90,4 +90,5 @@
 - **SD85. 예측:** `@deterministic fn NetStep`(엔진 interface `NetSteppable`)이 예측 자리다. 권한 구역 밖에서는 예측 필드와 `predicted` 엔진 함수로만 상태를 바꾸고, 부수 효과는 장부가 자동으로 한 번만 내며, `Changed`는 보정 뒤 한 번이다(§14.6).
 - **SD86. 빌드별 본문 제거:** 진단이 끝난 typed IR에서 뺀다. 권한 구역은 복제 클래스에서만 빼고, 뺀 자리에 도달하면 보고하고 지나간다(흐름이나 바깥 지역 값을 정하는 구역이면 그 실행을 끝낸다)(§14.7).
 - **SD87. RPC 추가도 schema 교체:** RPC 번호가 schema 해시에 들어가므로 R4의 즉시 반영 예외를 없앤다(§12.4).
+- **SD88. 서버 RPC의 문맥:** `Caller`는 `SessionPlayer?`(C++ `Player`의 Sparks 이름 — 게임의 `class Player`와 부딪치지 않게)이고, 네트워크로 온 호출인지는 `FromNetwork: bool`로 드러낸다. 연결 자체는 드러내지 않는다(§14.4).
 - **SD78. native 발행의 전달:** 엔진 C++ 이벤트의 `Broadcast`는 스크립트 단계 안에서도 C++ 구독자를 발행 때 바로 부르고(UE와 같다 — 이벤트는 Sparks 실행 상태를 모른다), Sparks 몫만 발행 1회에 (session, 발행자, 이벤트) 항목 하나로 기록한다(§5.4 — Sparks handler의 재진입 없음·연쇄 상한은 그대로, 순회 밖의 발행은 다음 단계로 이월, 넘치면 엔진발 항목 규칙). 같은 이벤트의 C++ 구독자와 Sparks handler 사이의 순서는 정하지 않는다(C++ 먼저). 이벤트 노출 지정자는 `ScriptAssignable`이고 이벤트 이름은 필드 이름 규칙을 따른다(SparksBinding 9절 — 2026-11-27).

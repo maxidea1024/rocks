@@ -20,6 +20,7 @@
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorViewport/EditorViewportCommands.h>
+#include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportGrid.h>
 #include <LevelEditor/LevelViewportControlSettings.generated.h>
 #include <Platform/File.h>
@@ -128,6 +129,16 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     }
 
     viewport_ = Move(viewport.Value());
+    auto guide = SharedPtr<EditorViewportGizmoGuideView>::TryMake(allocator_, allocator_, shaper_);
+    if (!guide) {
+        return Result<void>::Failure(guide.Error());
+    }
+
+    if (auto ready = guide.Value()->Initialize(); !ready) {
+        return ready;
+    }
+
+    guide_ = Move(guide.Value());
     auto gizmo =
         UniquePtr<LevelViewportGizmo>::TryMake(allocator_, allocator_, session_, *viewport_);
     if (!gizmo) {
@@ -135,6 +146,7 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     }
 
     gizmo_ = Move(gizmo.Value());
+    gizmo_->SetGuideView(guide_.Get());
     auto interaction = UniquePtr<LevelViewportInteraction>::TryMake(allocator_, *gizmo_);
     if (!interaction) {
         return Result<void>::Failure(interaction.Error());
@@ -192,6 +204,10 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     Result<void> built = BuildCommands();
     if (built) {
         built = TryAddChild(viewport_);
+    }
+
+    if (built) {
+        built = TryAddChild(guide_);
     }
 
     if (built) {
@@ -335,6 +351,11 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
         geometry.MakeChild({width, bar}, LevelViewportOffset(0, 0), {}, {}));
     if (arranged) {
         arranged = viewport_->ArrangeIfNeeded(
+            geometry.MakeChild({width, below}, LevelViewportOffset(0, bar), {}, {}));
+    }
+
+    if (arranged) {
+        arranged = guide_->ArrangeIfNeeded(
             geometry.MakeChild({width, below}, LevelViewportOffset(0, bar), {}, {}));
     }
 
@@ -572,6 +593,21 @@ Result<void> LevelViewportPanel::BuildCommands() noexcept {
                                     })});
     }
 
+    for (const EditorViewportGizmoSpaceCommand& command : EditorViewportGizmoSpaceCommands) {
+        if (!mapped) {
+            break;
+        }
+
+        const EditorViewportGizmoSpace space = command.space;
+        mapped = list.Value()->Map(
+            command.id, {.execute = Delegate<void()>::CreateLambda([self, space]() noexcept {
+                             self->gizmo_->SetSpace(space);
+                             self->OnGizmoChanged();
+                         }),
+                         .isChecked = Delegate<bool()>::CreateLambda(
+                             [self, space]() noexcept { return self->gizmo_->Space() == space; })});
+    }
+
     if (mapped) {
         mapped = list.Value()->Map(EditorViewportCycleCoordinateSystemCommand,
                                    {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
@@ -651,6 +687,8 @@ void LevelViewportPanel::BuildToolBar() noexcept {
 
 void LevelViewportPanel::ConnectView() noexcept {
     registration_.Reset();
+    // 앞 World의 그림을 새 World나 안내 글 아래 남기지 않는다(37.13절 4 STD299).
+    viewport_->DropSceneImage();
     World* world = session_.GetWorld();
     if (views_ == nullptr || world == nullptr) {
         return;

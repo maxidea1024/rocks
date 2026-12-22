@@ -590,6 +590,64 @@ TEST(UiWindowHost_ModalWindowBlocksOwnerInputAndStacks) {
     CHECK(firstPushed);
 }
 
+// 창을 숨기는 집합(사람 없는 실행 — 33.23절)은 모달을 열고 닫아도 모달과 owner를 화면에 띄우지
+// 않는다. 막힌 owner를 눌러도 모달을 앞으로 가져오지 않고, 시스템 모달은 거절한다. 입력 막기와
+// 닫기는 그대로다.
+TEST(UiWindowHost_HiddenWindowSetNeverShowsModalOrOwner) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    CHECK(!bench.windows.AreWindowsHidden());
+    bench.windows.SetWindowsHidden(true);
+    CHECK(bench.windows.AreWindowsHidden());
+    bench.primaryFake->visible = false;
+    const int activations = bench.primaryFake->activations;
+
+    // 크기를 정한 모달은 보통 보이게 만들고, 내용에 맞춘 모달은 크기를 맞춘 뒤 보인다.
+    ModalContent sized;
+    REQUIRE(sized.Build(bench.allocator));
+    auto first = bench.windows.AddModalWindow({.title = Invariant("Sized"), .size = {160, 100}},
+                                              sized.root, *bench.primary);
+    REQUIRE(first);
+    REQUIRE(bench.made.Size() == 1);
+    CHECK(!bench.lastDesc.visible);
+    CHECK(bench.made[0]->activations == 0);
+    ModalContent fitted;
+    REQUIRE(fitted.Build(bench.allocator));
+    auto second =
+        bench.windows.AddModalWindow({.title = Invariant("Fitted")}, fitted.root, *bench.primary);
+    REQUIRE(second);
+    REQUIRE(bench.made.Size() == 2);
+    REQUIRE(bench.Step());
+    REQUIRE(bench.Step());
+    CHECK(bench.made[1]->resizes == 1);
+    CHECK(bench.made[1]->activations == 0);
+    CHECK(bench.windows.IsInputBlocked(*bench.primary));
+
+    const int clicks = bench.primaryContent.clicks;
+    REQUIRE(bench.primaryFake->Click(10, 10));
+    REQUIRE(bench.Step());
+    CHECK(bench.primaryContent.clicks == clicks);
+    CHECK(bench.made[1]->activations == 0);
+
+    int systemModals = 0;
+    CHECK(bench.windows
+              .PostSystemModal(
+                  *bench.primary,
+                  SystemModalTask::CreateLambda(
+                      [&systemModals](const SystemModalOwner&) noexcept { ++systemModals; }))
+              .Error() == ErrorCode::Unsupported);
+    REQUIRE(bench.Step());
+    CHECK(systemModals == 0);
+
+    REQUIRE(bench.windows.CloseModalWindow(second.Value()));
+    CHECK(bench.made[0]->activations == 0);
+    REQUIRE(bench.windows.CloseModalWindow(first.Value()));
+    REQUIRE(bench.Step());
+    CHECK(!bench.windows.IsInputBlocked(*bench.primary));
+    CHECK(!bench.primaryFake->visible);
+    CHECK(bench.primaryFake->activations == activations);
+}
+
 // 막힌 창이 다시 그려지지 않아도(그리기 요청 없음) 막힘 표지는 바로 게시된다 — OS 영역 질의는
 // 그리기와 상관없이 온다(41.7절 9항).
 TEST(UiWindowHost_ModalWindowPublishesBlockedRegionsWithoutRepaint) {

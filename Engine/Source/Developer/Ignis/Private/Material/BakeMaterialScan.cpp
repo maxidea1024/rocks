@@ -1,0 +1,369 @@
+#include "BakeMaterialScan.h"
+
+#include "BakeMaterialContextValues.h"
+#include "BakeMaterialOperations.h"
+#include "BakeMaterialStageReach.h"
+#include "BakeMaterialTextureSlot.h"
+
+#include <MaterialCompiler/MaterialIrModule.h>
+#include <MaterialCompiler/MaterialIrTextureSample.h>
+#include <MaterialSchema/MaterialTraitsDesc.h>
+
+namespace rocks::bake_material_scan {
+
+namespace {
+
+using bake_material::BakeMaterialScan;
+using bake_material::BakeMaterialStatus;
+using bake_material::BakeScanSite;
+using material::IrEntry;
+using material::IrOp;
+using material::IrResult;
+using material::IrValue;
+using material::IrValueId;
+
+// Surface 진입점에서 굽기가 쓰는 칸이다(14.9.1절 "쓰는 진입점 결과"). Normal 칸은 blend mode가
+// normal 채널을 쓸 때만이다(아래 UsedResult — 개정 31). SurfaceOpacity는 SSS 칸이라 쓰지 않는다
+// (불투명도는 Opacity 진입점 — 개정 54).
+constexpr StringView SurfaceSlots[] = {"BaseColor", "Emissive", "ShadingModel"};
+constexpr StringView NormalSlot = "Normal";
+
+// 굽기가 픽셀 단계 저장 루트로 쓰는 결과인가다. normalChannel은 blend mode가 normal 채널을 쓰는가
+// (Opaque·Masked — 14.9.5절)다. Normal 진입점(PixelNormal이 닿을 때)과 Vertex 결과 CustomizedUv
+// (픽셀 TexCoord가 읽을 때)는 단계 경계가 더한다(14.9.2절 IG4a2b "단계", 개정 36).
+bool UsedResult(const IrResult& result, bool normalChannel) noexcept {
+    switch (result.entry) {
+    case IrEntry::Surface:
+        if (result.slot == NormalSlot) {
+            return normalChannel;
+        }
+
+        for (const StringView slot : SurfaceSlots) {
+            if (result.slot == slot) {
+                return true;
+            }
+        }
+
+        return false;
+    case IrEntry::Opacity:
+    case IrEntry::OpacityMask:
+        return true;
+    case IrEntry::Normal:
+    case IrEntry::Vertex:
+    case IrEntry::VertexPrevious:
+    case IrEntry::PixelDepthOffset:
+    case IrEntry::CustomOutput:
+    case IrEntry::Preview:
+    case IrEntry::CustomOutputVertex:
+    case IrEntry::CustomOutputVertexPrevious:
+        return false;
+    }
+
+    return false;
+}
+
+// sparse volume texture 표본의 조각인가다(노드 하나가 네 연산을 만든다).
+bool IsSparseVolumeOperation(IrOp op) noexcept {
+    return op == IrOp::SparseVolumeMipLevel || op == IrOp::SparseVolumePageTable ||
+           op == IrOp::SparseVolumeTileData || op == IrOp::SparseVolumeCombine;
+}
+
+// 값의 진단 자리다. sparse volume 조각은 모두 SparseVolumeTileData로 적어 노드마다 진단이 하나다.
+BakeScanSite SiteOf(const IrValue& value) noexcept {
+    BakeScanSite site;
+    site.op = IsSparseVolumeOperation(value.op) ? IrOp::SparseVolumeTileData : value.op;
+    site.context = value.op == IrOp::Extern ? static_cast<uint32>(value.immediate[0])
+                                            : bake_material::NoContextValue;
+    site.node = value.site.node;
+    return site;
+}
+
+void Remember(Optional<BakeScanSite>& slot, const BakeScanSite& site) noexcept {
+    if (!slot.HasValue()) {
+        slot = site;
+    }
+}
+
+// TexCoord 채널 피연산자가 상수 0이 아니면 인스턴스 값이다(14.9.1절 — 채널 0만 재질 공간
+// 캔버스에 있다).
+bool TexCoordReadsInstance(Span<const IrValue> values, const IrValue& value) noexcept {
+    if (value.operandCount == 0) {
+        return false;
+    }
+
+    const IrValue& channel = values[value.operands[0]];
+    return channel.op != IrOp::Constant || channel.type.scalar != material::IrScalar::UInt ||
+           channel.immediate[0] != 0;
+}
+
+// 쓰는 결과를 픽셀 닿음 뿌리로 표시한다. 범위 밖 값은 계약 위반이다(14.9.1절).
+void MarkUsedResults(const material::IrModule& module, bool normalChannel, Span<uint8> pixel,
+                     BakeMaterialScan& out) noexcept {
+    const Span<const IrValue> values = module.Values();
+    for (const IrResult& result : module.Results()) {
+        if (!UsedResult(result, normalChannel)) {
+            continue;
+        }
+
+        if (result.value >= values.Size()) {
+            Remember(out.contract, BakeScanSite{});
+            continue;
+        }
+
+        pixel[result.value] = 1;
+    }
+}
+
+// 닿음을 퍼뜨리고 순서·범위 위반을 계약 위반으로 남긴다(14.9.1절).
+void Propagate(Span<const IrValue> values, Span<uint8> marks, bool stopAtInterpolate,
+               BakeMaterialScan& out) noexcept {
+    const IrValueId violation =
+        bake_material::PropagateBakeMaterialReach(values, marks, stopAtInterpolate);
+    if (violation != material::NoIrValue) {
+        Remember(out.contract, SiteOf(values[violation]));
+    }
+}
+
+// 단계마다 닿음을 계산해 reached에 합친다(14.9.2절 IG4a2b "단계" — 평가기와 같은 경계). 정점 닿음의
+// 빈도 Pixel 값은 계약 위반이다(번역기 StageViolation).
+Result<void> ReachStages(const material::IrModule& module, bool normalChannel, Span<uint8> reached,
+                         BakeMaterialScan& out) noexcept {
+    const Span<const IrValue> values = module.Values();
+    bake_material::BakeMaterialStageResults results;
+    if (!bake_material::FindBakeMaterialStageResults(module, results)) {
+        Remember(out.contract, BakeScanSite{});
+    }
+
+    Array<uint8> vertex(out.unsupported.GetAllocator());
+    if (auto sized = vertex.TryResize(values.Size()); !sized) {
+        return sized;
+    }
+
+    for (uint8& mark : vertex) {
+        mark = 0;
+    }
+
+    MarkUsedResults(module, normalChannel, reached, out);
+    Propagate(values, reached, true, out);
+    if (results.normal != material::NoIrValue &&
+        bake_material::FindReachedBakeMaterialContext(
+            values, reached, bake_material::PixelNormalContextIndex()) != material::NoIrValue) {
+        reached[results.normal] = 1;
+        Propagate(values, reached, true, out);
+    }
+
+    // 표면 데이터 생성은 픽셀 TexCoord를 늘 보간한다(Interpolated).
+    bake_material::MarkBakeMaterialVertexRoots(
+        values, reached, results, bake_material::TexCoordContextIndex(),
+        bake_material::BakeMaterialTexCoordSource::Interpolated, vertex.View());
+    Propagate(values, vertex.View(), false, out);
+    for (usize index = 0; index < values.Size(); ++index) {
+        if (vertex[index] == 0) {
+            continue;
+        }
+
+        if (values[index].frequency == material::IrFrequency::Pixel) {
+            Remember(out.contract, SiteOf(values[index]));
+        }
+
+        reached[index] = 1;
+    }
+
+    return Result<void>::Success();
+}
+
+// 텍스처를 읽는 값(TextureSample·TextureSize)의 slot을 남긴다. 피연산자가 텍스처가 아니면 계약
+// 위반이고(slots 밖 번호도), 외부(미디어) 텍스처는 미지원이라 slot을 남기지 않는다(Texture 값이
+// IGN005를 낸다). sparse volume texture는 SparseVolume* 연산만 읽으므로 여기 오면 계약 위반이다.
+void AddTexture(Span<const IrValue> values, usize slots, const IrValue& value,
+                BakeMaterialScan& out) noexcept {
+    if (value.operandCount == 0 || value.operands[0] >= values.Size() ||
+        values[value.operands[0]].op != IrOp::Texture) {
+        Remember(out.contract, SiteOf(value));
+        return;
+    }
+
+    const IrValue& texture = values[value.operands[0]];
+    if (texture.type.texture == material::IrTextureKind::External) {
+        return;
+    }
+
+    if (texture.type.texture == material::IrTextureKind::SparseVolumeTexture ||
+        bake_material::BakeTextureSlotOf(texture) >= slots) {
+        Remember(out.contract, SiteOf(value));
+        return;
+    }
+
+    const bool sampled = value.op == IrOp::TextureSample;
+    const uint32 slot = bake_material::BakeTextureSlotOf(texture);
+    // 배열 둘의 자리는 ScanBakeMaterial이 미리 잡는다.
+    bake_material::BakeScanTexture* found = nullptr;
+    for (bake_material::BakeScanTexture& existing : out.textures) {
+        if (existing.slot == slot) {
+            found = &existing;
+            break;
+        }
+    }
+
+    if (found == nullptr) {
+        (void)out.textures.TryPushBack(
+            bake_material::BakeScanTexture{slot, false, value.site.node});
+        found = &out.textures[out.textures.Size() - 1];
+    }
+
+    if (sampled) {
+        found->sampled = true;
+        return;
+    }
+
+    for (const uint32 existing : out.sizedTextures) {
+        if (existing == slot) {
+            return;
+        }
+    }
+
+    (void)out.sizedTextures.TryPushBack(slot);
+}
+
+// quad 미분을 쓰는 표본인지다(gather는 mip 0을 읽는다). Bias도 quad 미분의 수준에 더한다.
+bool SamplesWithDerivative(const IrValue& value) noexcept {
+    if (value.op != IrOp::TextureSample ||
+        (value.immediate[3] & material::IrTextureGatherMask) != 0) {
+        return false;
+    }
+
+    return value.immediate[1] == static_cast<uint64>(material::IrTextureMipMode::Implicit) ||
+           value.immediate[1] == static_cast<uint64>(material::IrTextureMipMode::Bias);
+}
+
+void Classify(Span<const IrValue> values, usize slots, IrValueId id, uint32 texCoord,
+              BakeMaterialScan& out) noexcept {
+    const IrValue& value = values[id];
+    const BakeScanSite site = SiteOf(value);
+    BakeMaterialStatus status = bake_material::OperationStatus(value.op);
+    if (value.op == IrOp::Extern) {
+        const bake_material::BakeContextRule rule = bake_material::ContextRule(site.context);
+        status = rule.status;
+        const bool instance =
+            site.context == texCoord ? TexCoordReadsInstance(values, value) : rule.instance;
+        if (instance) {
+            out.space = BakeMaterialSpace::Instance;
+        }
+    }
+
+    if (value.op == IrOp::SubsurfaceProfile) {
+        Remember(out.profile, site);
+    }
+
+    // 미디어 텍스처는 굽기 시점에 프레임이 없다. 번역이 이미 거부하므로 손으로 만든 IR에서만 온다.
+    if (value.op == IrOp::Texture && value.type.texture == material::IrTextureKind::External) {
+        status = BakeMaterialStatus::Unsupported;
+    }
+
+    if (value.op == IrOp::TextureSize || value.op == IrOp::TextureSample) {
+        AddTexture(values, slots, value, out);
+    }
+
+    // decal 표본은 굽지 않는 decal 머티리얼에만 있다.
+    if (value.op == IrOp::TextureSample &&
+        ((value.immediate[3] >> material::IrTextureDecalShift) & 1u) != 0) {
+        Remember(out.contract, site);
+    }
+
+    if (value.op == IrOp::Ddx || value.op == IrOp::Ddy || SamplesWithDerivative(value)) {
+        Remember(out.derivative, site);
+    }
+
+    switch (status) {
+    case BakeMaterialStatus::Exact:
+        break;
+    case BakeMaterialStatus::Approximate:
+        Remember(out.approximate, site);
+        break;
+    case BakeMaterialStatus::Unsupported:
+        for (const BakeScanSite& existing : out.unsupported) {
+            if (existing == site) {
+                return;
+            }
+        }
+
+        // 할당 실패는 부르는 쪽이 Result로 본다(아래 Scan이 크기를 미리 잡는다).
+        (void)out.unsupported.TryPushBack(site);
+        break;
+    case BakeMaterialStatus::Contract:
+        Remember(out.contract, site);
+        break;
+    }
+}
+
+} // namespace
+
+} // namespace rocks::bake_material_scan
+
+namespace rocks::bake_material {
+
+Result<void> ScanBakeMaterial(const material::IrModule& module,
+                              const material::MaterialTraitsDesc& traits,
+                              BakeMaterialScan& out) noexcept {
+    out.space = BakeMaterialSpace::Material;
+    out.unsupported.Clear();
+    out.textures.Clear();
+    out.sizedTextures.Clear();
+    out.approximate.Reset();
+    out.derivative.Reset();
+    out.profile.Reset();
+    out.assignsProfile = false;
+    out.contract.Reset();
+
+    const Span<const material::IrValue> values = module.Values();
+    Array<uint8> reached(out.unsupported.GetAllocator());
+    if (auto sized = reached.TryResize(values.Size()); !sized) {
+        return sized;
+    }
+
+    for (uint8& mark : reached) {
+        mark = 0;
+    }
+
+    if (auto reserved = out.unsupported.TryReserve(values.Size()); !reserved) {
+        return reserved;
+    }
+
+    const usize slots = module.Textures().Size();
+    if (auto reserved = out.textures.TryReserve(slots); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = out.sizedTextures.TryReserve(slots); !reserved) {
+        return reserved;
+    }
+
+    // 노멀 칸은 normal 채널을 쓰는 blend mode에서만, Normal 진입점은 다른 결과에서 PixelNormal이
+    // 닿을 때만 훑는다(14.9.1절 개정 31). lightBake 번역의 노멀 칸은 접선 공간 값이라(표면 기저)
+    // world 노멀만 TransformWorldVectorToTangent로 인스턴스 값이 된다 — 따로 규칙이 없다.
+    // CustomizedUv 결과는 픽셀 TexCoord가 읽는 것만 훑는다(14.9.2절 IG4a2b "단계", 개정 36).
+    const bool normalChannel =
+        traits.blendMode == BlendMode::Opaque || traits.blendMode == BlendMode::Masked;
+    if (auto staged = bake_material_scan::ReachStages(module, normalChannel, reached.View(), out);
+        !staged) {
+        return staged;
+    }
+
+    for (const material::IrValue& value : values) {
+        const Guid profile{value.immediate[0], value.immediate[1]};
+        out.assignsProfile = out.assignsProfile || (value.op == material::IrOp::SubsurfaceProfile &&
+                                                    !(profile == Guid{}));
+    }
+
+    const uint32 texCoord = TexCoordContextIndex();
+    for (usize index = 0; index < values.Size(); ++index) {
+        if (reached[index] != 0) {
+            bake_material_scan::Classify(values, slots, static_cast<material::IrValueId>(index),
+                                         texCoord, out);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks::bake_material

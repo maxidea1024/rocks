@@ -2,8 +2,13 @@
 
 #include <Meta/Annotations.h>
 #include <StateTree/StateTreeEvaluator.h>
+#include <StateTree/StateTreeInstanceDefaults.h>
 #include <StateTreeTestFixtures/TestCallLog.h>
 #include <StateTreeTestFixtures/TestTaskInstanceData.h>
+
+namespace rocks {
+class PropertyBag;
+} // namespace rocks
 
 namespace rocks::state_tree_fixture {
 
@@ -22,9 +27,18 @@ public:
 
     StateTreeInstanceDefaults InstanceDefaults() const noexcept override;
 
+    StateTreeInstanceDefaults ExecutionRuntimeDefaults() const noexcept override {
+        return runtimeDefaults;
+    }
+
     ROCKS_PROPERTY(Edit, Category = "Test") TestTaskInstanceData instance;
+    // 있으면 실행 runtime data의 기본값이다(ProbeExecutionRuntimeData — 빌드 동안 살아 있어야
+    // 한다).
+    ROCKS_NATIVE() StateTreeInstanceDefaults runtimeDefaults;
     ROCKS_NATIVE() TestCallLog* log = nullptr;
     ROCKS_NATIVE() int32* liveCounter = nullptr;
+    // 있으면 TreeStart에서 이 묶음으로 SetGlobalParameters를 부른다(8.8절).
+    ROCKS_NATIVE() const PropertyBag* newGlobalParameters = nullptr;
 };
 
 } // namespace rocks::state_tree_fixture

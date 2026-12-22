@@ -82,7 +82,7 @@ constexpr StringView EngineReservedNames[] = {"Actor",
                                               "DataAsset",
                                               "PrimitiveComponent",
                                               "World",
-                                              "Connection",
+                                              "SessionPlayer",
                                               "PlaySession",
                                               "HitResult",
                                               "Error"};

@@ -303,12 +303,12 @@ struct AssetLoader::Impl {
           entryJobs(allocator), keyBytes(allocator), keyBegin(allocator), keyEnd(allocator),
           keyOrder(allocator), keyOrderNext(allocator), entryMark(allocator), batch(allocator),
           loadedRoots(allocator), loadedHandles(allocator), slotStates(allocator),
-          freeLoadedSlots(allocator), publishedHolds(allocator), published(allocator),
-          requests(allocator), units(allocator), admitCandidates(allocator), readyUnits(allocator),
-          postLoadUnits(allocator), componentIndex(allocator), componentEntries(allocator),
-          componentFirst(allocator), componentTargets(allocator), sccMembers(allocator),
-          sccStarts(allocator), newUnits(allocator), dependencyCounts(allocator),
-          workStack(allocator) {
+          slotRedirects(allocator), freeLoadedSlots(allocator), publishedHolds(allocator),
+          published(allocator), requests(allocator), units(allocator), admitCandidates(allocator),
+          readyUnits(allocator), postLoadUnits(allocator), componentIndex(allocator),
+          componentEntries(allocator), componentFirst(allocator), componentTargets(allocator),
+          sccMembers(allocator), sccStarts(allocator), newUnits(allocator),
+          dependencyCounts(allocator), workStack(allocator) {
     }
 
     AssetLoader& owner;
@@ -354,6 +354,10 @@ struct AssetLoader::Impl {
     Array<RootRef<Object>> loadedRoots;
     Array<ObjectHandle> loadedHandles;
     Array<uint8> slotStates;
+    // 칸의 패키지가 로드 때 언어별 판으로 이은 Hard 의존 (원본, 판) 쌍이다(원본 GuidLess 순 — 대개
+    // 비었다). 단위 쌍(LoaderUnit::redirects)은 공개 때 버리므로 칸을 비울 때까지 여기 남긴다
+    // (AppendLoadedHardDependencies).
+    Array<Array<LocalizedAssetRedirect>> slotRedirects;
     Array<uint32> freeLoadedSlots;
     // 항목마다 그 공개 패키지에 기대는 진행 중 단위 수다(11.7절 2 — 공개 보유).
     Array<uint32> publishedHolds;
@@ -476,6 +480,10 @@ struct AssetLoader::Impl {
     AssetId RedirectDependency(AssetId asset) const noexcept;
     // 단위 구성 항목의 의존 중 바뀌는 것을 단위 쌍 목록에 넣는다(정렬·중복 없음).
     Result<void> PinRedirects(LoaderUnit& unit) noexcept;
+    // 구성 패키지마다(members 순서) 그 Hard 의존 중 판으로 바뀐 쌍을 out에 모은다(공개 뒤 칸이
+    // 쥔다 — slotRedirects). 오류: 할당 실패.
+    Result<void> KeepMemberRedirects(const LoaderUnit& unit,
+                                     Array<Array<LocalizedAssetRedirect>>& out) const noexcept;
 
     bool IsNew(uint32 entry) const noexcept;
 

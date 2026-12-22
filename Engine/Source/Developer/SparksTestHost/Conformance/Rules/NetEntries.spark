@@ -1,0 +1,110 @@
+struct Linked {
+    var Peer: Actor?;
+}
+
+class Fields : ScriptableComponent {
+    @edit @net var Hard: SceneComponent;
+    @edit @net var Script: Fields;
+    @edit @net var Face: Interactable;
+    @edit var Local: SceneComponent;
+    @net var Soft1: SceneComponent?;
+    @net var Face2: Interactable?;
+    @net var Many: Array<Actor> = [];
+    @net var Info = Linked();
+    @edit @net var Jump: InputAction;
+    @net var Icon: Soft<DataAsset>?;
+}
+
+class Hooks : ScriptableComponent {
+    @rpc(Server) fn Ask() {
+    }
+
+    @rpc(AllClients) fn Show() {
+    }
+
+    fn Relay() {
+        Server.Ask();
+    }
+
+    on Awake() {
+        Server.Ask();
+    }
+
+    on Enable() {
+        AllClients.Show();
+    }
+
+    on Tick() {
+        Relay();
+    }
+
+    on Disable() {
+        Server.Ask();
+        Relay();
+    }
+
+    on Destroy() {
+        AllClients.Show();
+        Relay();
+    }
+}
+
+class Button : ScriptableComponent, Pressable {
+    @net var Down = false;
+
+    fn Press() {
+        Down = true;
+        if (Owner.HasAuthority) {
+            Down = false;
+        }
+    }
+
+    fn Interact(by: Actor) {
+        _ = by;
+        Release();
+    }
+
+    fn Release() {
+        Down = false;
+    }
+}
+
+open class Lever : ScriptableComponent {
+    @net var Pulled = false;
+
+    open fn Interact(by: Actor) {
+        _ = by;
+        Pulled = true;
+    }
+}
+
+open class LiveLever : Lever, Interactable {
+}
+
+class LoudLever : LiveLever {
+    override fn Interact(by: Actor) {
+        _ = by;
+        Pulled = false;
+    }
+}
+
+interface Resettable {
+    fn Reset();
+}
+
+class Plain : ScriptableComponent, Resettable {
+    @net var Value = 0;
+
+    fn Reset() {
+        Value = 0;
+    }
+}
+
+class Overlaps : ScriptableComponent {
+    @net var Target: Actor;
+    @net let Body = SphereComponent();
+}
+
+class Stage : LevelScript {
+    @edit @net var Gate: Actor;
+}

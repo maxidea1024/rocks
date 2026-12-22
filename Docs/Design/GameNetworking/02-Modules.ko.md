@@ -9,7 +9,7 @@
 | 모듈 | 내용 | 의존 |
 | --- | --- | --- |
 | `NetBase` | `NetAddress`, bit 단위 reader·writer, tick 타입, 통계 등록부 `NetStats`(10.2절), 캡처 레코드 타입 | Base, Core, TraceCapture |
-| `NetSocket` | UDP 소켓 backend(Win64·Posix·메모리), 일괄 송수신, 조건 시뮬레이터 | NetBase, PlatformBase |
+| `NetSocket` | UDP 소켓 backend(Win64·Posix·메모리), 일괄 송수신, 조건 시뮬레이터, 호스트 이름 풀기. CVar를 모른다(설정은 구조체로 받고, `net.socket.*`·`net.sim.*` CVar는 소켓을 여는 `NetTransport`가 등록한다) | NetBase, PlatformBase |
 | `NetTransport` | 연결, 패킷 번호·ACK, frame, 신뢰 메시지, 조각, 대역 예산, 경로, rendezvous·relay 프로토콜, 캡처 ring | NetSocket, Crypto, Task, Config |
 | `NetMatchClient` | 매치메이킹 메시지, 연결을 구동하는 `MatchClient`·`MatchHostAgent`, 승인 토큰 검증 함수(12장). 엔진 타입을 모른다 | NetTransport, Crypto |
 | `NetReplication` | 복제 객체 등록부, schema, 상태 저장소, 변경 통지, 필터, 우선순위, delta, RPC 전달 | NetTransport, ObjectRuntime, MetaSchema, SpatialIndex |
@@ -36,6 +36,7 @@
 
 - 전체 계획 17장 초안의 `NetCore`·`Replication` 두 모듈을 위처럼 나눈다(NWD1).
 - `NetDiagnostics`의 화면 그리기는 UI·디버그 그리기 모듈을 쓰는 쪽(게임 overlay, Strata 패널)이 한다. 이 모듈은 데이터와 명령만 낸다.
+- 네트워크 모듈의 공개 API는 할당기 인자를 받지 않는다. `NetBase`가 프로세스 수명의 할당기(`NetAllocator`)를 갖고, 시험은 범위 override로 할당 실패를 넣는다. 할당 실패는 `Result`로 돌아온다(서버가 새 연결을 거절하는 식으로 다룬다).
 - 클라이언트 전용 모듈(`ClientOnly`)에 의존하는 네트워크 모듈은 없다. 서버 타깃과 `NetBot`이 같은 모듈을 쓴다.
 
 ## 2.2 주요 타입과 소유 관계

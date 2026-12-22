@@ -1,0 +1,69 @@
+open class Weapon : ScriptableComponent {
+    @net var LastTick = 0;
+
+    @rpc(Server) open fn Fire() {
+        LastTick = RpcTime.Tick;
+        let sent = RpcTime;
+        _ = sent.Fraction + sent.ViewTime;
+        RpcTime.Tick = 1;
+        _ = Caller;
+    }
+
+    @rpc(AllClients) open fn Show() {
+        _ = RpcTime;
+    }
+
+    open fn Plain() {
+        _ = RpcTime;
+    }
+}
+
+open class Rifle : Weapon {
+    override fn Fire() {
+        _ = Caller;
+        LastTick = RpcTime.Tick;
+    }
+
+    override fn Show() {
+        _ = Caller;
+        _ = RpcTime;
+    }
+
+    override fn Plain() {
+        _ = Caller;
+    }
+}
+
+class Sniper : Rifle {
+    override fn Fire() {
+        base.Fire();
+        _ = Caller;
+        _ = RpcTime.ViewTime;
+    }
+}
+
+open class Doubled : Weapon {
+    override fn Fire() {
+        base.Fire();
+        Fire();
+    }
+}
+
+class Remote : Weapon {
+    override fn Fire() {
+        if (FromNetwork) {
+            LastTick = RpcTime.Tick;
+        }
+
+        if (let by = Caller) {
+            Reward(by);
+        }
+
+        FromNetwork = true;
+    }
+
+    fn Reward(to: SessionPlayer) {
+        _ = to;
+        _ = FromNetwork;
+    }
+}

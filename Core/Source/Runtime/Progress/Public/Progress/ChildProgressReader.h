@@ -14,6 +14,9 @@ struct ChildProgressReaderDesc {
     CancelToken cancel;
     // cancel 줄을 보낸 뒤 자식이 끝나기를 기다리는 시간(밀리초)이다. 넘으면 강제 종료한다.
     uint32 cancelGraceMilliseconds = DefaultChildCancelGraceMilliseconds;
+    // 일이 나아가지 않아도 기다리는 시간(밀리초)이다. 넘으면 강제 종료한다. 0이면 재지 않는다.
+    // 자식이 alive 줄을 낼 때만 쓴다(ProgressJsonlWriterDesc::workCounter).
+    uint32 stallLimitMilliseconds = 0;
 };
 
 // 자식 프로세스의 JSONL 진행(9.3절)을 부모 작업 아래 하위 작업으로 다시 만든다(Docs/Design/
@@ -65,6 +68,11 @@ public:
     // 자식이 끝났다: 남은 하위 작업을 exitedNormally면 Abandoned, 아니면 Failed로 닫는다.
     void Finish(bool exitedNormally) noexcept;
 
+    // 멈춤 시계에 흐른 시간을 더하고 한도를 넘었는지 돌려준다(Run이 반복마다 부른다 — 시험·다른
+    // 전송은 직접 부른다). 한 번에 MaxChildStallStepNanoseconds까지만 더한다. FeedLine이 받은
+    // 소식이 시계를 0으로 돌린다. 한도가 0이거나 cancel 줄을 보냈으면 늘 거짓이다.
+    bool AddStallTime(uint64 nanoseconds) noexcept;
+
     // 지금 살아 있는 하위 작업 수다(시험·진단).
     usize LiveSubtasks() const noexcept;
 
@@ -75,6 +83,11 @@ public:
 
     bool Terminated() const noexcept {
         return terminated_;
+    }
+
+    // 일이 멈춰 강제 종료했는지다.
+    bool Stalled() const noexcept {
+        return stalled_;
     }
 
 private:
@@ -90,7 +103,10 @@ private:
     Result<void> HandleProgress(const void* object) noexcept;
     Result<void> HandleEnd(const void* object) noexcept;
     void WarnOnce(uint32 bit, const char* message) noexcept;
+    Result<void> HandleAlive(const void* object) noexcept;
     void CheckCancel(platform::Process& child) noexcept;
+    // 흐른 시간을 재고 한도를 넘었으면 강제 종료한다.
+    void CheckStall(platform::Process& child) noexcept;
 
     Allocator& allocator_;
     ChildProgressReaderDesc desc_;
@@ -103,6 +119,13 @@ private:
     bool sentCancel_ = false;
     bool terminated_ = false;
     uint64 cancelSentNanoseconds_ = 0;
+    bool stalled_ = false;
+    // 마지막 소식 뒤로 흐른 시간과 마지막으로 잰 시각이다(0이면 아직 재지 않음).
+    uint64 stallNanoseconds_ = 0;
+    uint64 stallCheckedNanoseconds_ = 0;
+    // 마지막 alive 줄의 수다.
+    bool hasWork_ = false;
+    uint64 lastWork_ = 0;
 };
 
 } // namespace rocks

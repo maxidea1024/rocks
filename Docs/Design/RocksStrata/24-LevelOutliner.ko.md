@@ -115,7 +115,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 
 ### 24.7 한계와 후속
 
-- Actor 폴더(UE `FolderPath` — EditorOnly 필드와 레벨 패키지 형식, World 몫), 보이기 눈(viewport ST9b 뒤 — UE `bHiddenEdTemporary`), 소켓 부착, 여러 레벨(스트리밍)·World Partition, Save As·Save All, 레벨 이름 바꾸기·이동 중 열린 레벨 따라가기(지금은 닫는다), Outliner 부분 갱신(측정 뒤), 자동 저장 서비스 연결(셸 `AutosaveService` — 19장, 레벨 세션이 참여자를 건다)은 후속이다.
+- Actor 폴더([46장](46-ActorFolders.ko.md)), 보이기 눈([44장](44-ToolBarOutlinerFinish.ko.md) 44.4.2절), 소켓 부착, 여러 레벨(스트리밍)·World Partition, Save As·Save All, 레벨 이름 바꾸기·이동 중 열린 레벨 따라가기(지금은 닫는다), Outliner 부분 갱신(측정 뒤), 자동 저장 서비스 연결(셸 `AutosaveService` — 19장, 레벨 세션이 참여자를 건다)은 후속이다.
 
 - 교차검증(개정 8)에서 고치지 않고 적어 두는 것:
   - 부모와 그 자손을 함께 끌어 다른 Actor에 놓으면 자손도 그 Actor에 직접 붙어 계층이 평탄해진다(UE `FActorMode::OnDrop`도 Actor마다 `ParentActors` — UE와 같다).

@@ -1,4 +1,6 @@
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Lights/LightComponentBase.generated.h>
@@ -97,5 +99,11 @@ Result<void> PointLightComponent::SetSourceLength(float length) noexcept {
 
     return ChangeLightData(sourceLength_, length, "sourceLength");
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId PointLightComponent::EditorSprite() const noexcept {
+    return editor_sprites::PointLight;
+}
+#endif
 
 } // namespace rocks

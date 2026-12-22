@@ -16,6 +16,10 @@ struct LevelLightingRegistryStats {
     uint64 staleNotices = 0;
     // 중복 키 Warning 누적 수다(Level마다 한 번).
     uint64 duplicateWarnings = 0;
+    // 광원 키 테이블을 만들려고 World를 훑은 누적 수다(에디터 유효성 판정 — 14.9.10절).
+    uint64 lightScans = 0;
+    // UpdateValidity가 답을 살핀 누적 수다(에디터 유효성 판정 — 셸 배선 확인).
+    uint64 validityUpdates = 0;
 };
 
 } // namespace rocks

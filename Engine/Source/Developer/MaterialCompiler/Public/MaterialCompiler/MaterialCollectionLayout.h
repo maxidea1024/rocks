@@ -3,7 +3,7 @@
 #include <Base/Guid.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
-#include <MaterialCompiler/MaterialCollectionEntry.h>
+#include <MaterialSchema/MaterialCollectionEntry.h>
 
 // 번역 입력의 파라미터 컬렉션 layout이다(Docs/Design/MaterialSystem 6.10절 MS2c2, 9.7절). 컬렉션
 // 에셋이 base 상속을 펼치고 배치(scalar 4개씩 묶은 float4 다음 vector float4 — UE

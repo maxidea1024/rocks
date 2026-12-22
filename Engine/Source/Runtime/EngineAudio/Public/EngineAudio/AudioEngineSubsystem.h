@@ -16,6 +16,7 @@
 #include <EngineAudio/ReverbZone.h>
 #include <AudioAssets/SoundCategory.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Containers/BoundedSpscQueue.h>
@@ -23,6 +24,8 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/TypeKey.h>
+#include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
 #include <Engine/Engine.h>
 #include <EngineAudio/AudioControlStats.h>
 #include <EngineAudio/AudioEngineHostOptions.h>
@@ -66,6 +69,7 @@ class AssetManager;
 class AudioChunkCache;
 class AudioDeviceContext;
 class Package;
+class SubtitleObserver;
 class WaveTableBank;
 struct AudioCaptureBuffer;
 struct ControlBatch;
@@ -130,8 +134,8 @@ public:
     void Deinitialize(Engine& engine) noexcept override;
 
     // 엔진 소유 2D 재생이다(World 교체를 넘는다 — 세션 음악·UI). 오류: 빈 사운드·범위 밖
-    // 옵션(InvalidArgument), 재생 표 가득(CapacityExceeded), BeginShutdown 뒤(ShuttingDown), 할당
-    // 실패. 장치가 없으면 Ignored handle이다.
+    // 옵션(InvalidArgument), 재생 테이블 가득(CapacityExceeded), BeginShutdown 뒤(ShuttingDown),
+    // 할당 실패. 장치가 없으면 Ignored handle이다.
     Result<PlaybackHandle> Play2D(const SoundSourceRef& sound, PlayOptions options = {}) noexcept;
 
     // 재생을 멈춘다(fadeFrames 동안 줄인 뒤 Ended(Stopped)). 낡은 handle은 아무 일도 하지 않는다.
@@ -163,7 +167,7 @@ public:
 
     // --- World 연결(AudioWorldSubsystem이 부른다 — 3.35.7절) ---
 
-    // World 하나의 scene을 잡는다. 표가 차면 무효 id다(그 World 재생은 모두 Ignored).
+    // World 하나의 scene을 잡는다. 테이블이 차면 무효 id다(그 World 재생은 모두 Ignored).
     AudioSceneId RegisterScene() noexcept;
 
     // scene을 놓는다(멱등, 낡은 id는 아무 일도 하지 않는다). 그 scene 재생은 SceneRemoved로 끝나고,
@@ -177,14 +181,16 @@ public:
 
     // scene 일시정지다(3.44.1절 — UE SetGamePaused의 오디오 쪽). 실효값은 이 값 OR World 값(World의
     // pause, 디버그 단일 스텝 frame은 아님)이다. 일시정지된 scene의 UI 아닌 재생(PlayOptions
-    // isUiSound·분류 UI 표지가 아닌 재생 — 정지 중 포함)은 소리와 시계(fade·ramp·재생 위치)가
+    // isUiSound·분류 UI 마커가 아닌 재생 — 정지 중 포함)은 소리와 시계(fade·ramp·재생 위치)가
     // 멈추고, 풀면 멈춘 곳에서 이어진다. 다음 프레임 끝 묶음에 실린다. 예: 일시정지 메뉴를 열 때
     // SetScenePaused(scene, true), 닫을 때 false. 오류: 죽은·무효 scene과 엔진 scene은
     // InvalidArgument.
     Result<void> SetScenePaused(AudioSceneId scene, bool paused) noexcept;
+    // SetScenePaused로 요청한 값이다(World pause는 들어가지 않는다). 낡은 id는 거짓이다.
+    bool IsScenePaused(AudioSceneId scene) const noexcept;
 
-    // 부착 재생의 위치·회전 원천을 잡는다(회전은 상자·캡슐·원뿔 감쇠의 축 — 3.42.2절, UE component
-    // 회전). 오류: 죽은·무효 scene, 비유한 위치, 0 quaternion은 InvalidArgument, 표
+    // 부착 재생의 위치·회전 소스를 잡는다(회전은 상자·캡슐·원뿔 감쇠의 축 — 3.42.2절, UE component
+    // 회전). 오류: 죽은·무효 scene, 비유한 위치, 0 quaternion은 InvalidArgument, 테이블
     // 가득(MaxAudioEmitters)은 CapacityExceeded.
     Result<AudioEmitterId> RegisterEmitter(AudioSceneId scene, const Vec3d& position,
                                            const Quatd& rotation = Quatd::Identity()) noexcept;
@@ -206,7 +212,7 @@ public:
     //   voice를 받는 재생부터 쓴다. 빈 ref면 Master다.
     // - SetBusOutputVolume·SetBusWetLevel·SetBusDryLevel: 선형 실행 배수(≥ 0, UE
     //   SetSubmixOutputVolume 등)다. 버스가 아직 없어도 키로 남는다. 빈 ref·음수·비유한은
-    //   InvalidArgument, 배수 표(MaxBusModifiers)가 차면 CapacityExceeded다.
+    //   InvalidArgument, 배수 테이블(MaxBusModifiers)이 차면 CapacityExceeded다.
     // - SetBusSend: 재생 단위 send(UE UAudioComponent::SetSubmixSend)다. 같은 버스가 사운드 send에
     //   있으면 level만 바꾸고, 없으면 덧붙인다. 끝난 재생은 아무 일도 하지 않는다(Stop과 같다).
     // 오류: 사슬 검사 실패(ValidateMixBusChain).
@@ -233,9 +239,9 @@ public:
     // Set*ArrayParameter). 값은 여기서 복사해 소유자(SoundGraphParameterValue)로 보내고, 제어 쪽이
     // 재생이 끝날 때까지 쥔다(같은 내용은 다시 쓴다 — 재생마다 MaxGraphValueHolds를 넘으면 버리고
     // Warning·graphParameterDropped). 이름·타입 규칙은 값 파라미터와 같다. clip은 null이면 clip
-    // 없음이고 상주 PCM이나 상주 압축 데이터가 있어야 한다(준비는 호출자 책임 — 3.57.34절). 오류:
+    // 없음이고 PCM이나 압축 데이터가 있어야 한다(준비는 호출자 책임 — 3.57.34절). 오류:
     // 잘못된 handle·원소가 MaxSoundGraphArray 초과·비유한 수 InvalidArgument, 데이터가 없는 clip
-    // NotReady, sidecar 스트리밍 clip Unsupported(Warning), 할당 실패.
+    // NotReady, 할당 실패.
     Result<void> SetClipParameter(PlaybackHandle handle, StringView name,
                                   const SoundClip* clip) noexcept;
     Result<void> SetStringParameter(PlaybackHandle handle, StringView name,
@@ -255,12 +261,12 @@ public:
 
     // WaveTable·bank 파라미터다(3.57.47절 f10d3 — UE WaveTable 리터럴·SetObjectParameter(bank)).
     // WaveTable은 Float 표본(유한, MaxSoundGraphArray개 이하 — finalValue 0)이다. bank는 null이면
-    // bank 없음이고 표가 올라와 있어야 한다(WaveTableBank::LoadTables·RebuildTables — 호출자
+    // bank 없음이고 테이블이 올라와 있어야 한다(WaveTableBank::LoadTables·RebuildTables — 호출자
     // 책임). 이름·타입·보유 규칙은 배열 파라미터와 같다. 예:
     //   const float ramp[] = {0.0f, 0.5f, 1.0f};
     //   audio->SetWaveTableParameter(handle, "Table", Span<const float>(ramp));
     //   audio->SetWaveTableBankParameter(handle, "Bank", bank);
-    // 오류: 잘못된 handle·표본·원소가 MaxSoundGraphArray 초과·비유한 표본 InvalidArgument, 표가
+    // 오류: 잘못된 handle·표본·원소가 MaxSoundGraphArray 초과·비유한 표본 InvalidArgument, 테이블이
     // 올라오지 않은 bank NotReady, 할당 실패.
     Result<void> SetWaveTableParameter(PlaybackHandle handle, StringView name,
                                        Span<const float> samples) noexcept;
@@ -307,12 +313,12 @@ public:
     //   짧은 정지 fade로 끝난다(UE는 바로 끊는다). send·follower가 남아 있으면 버스는 자동 버스로
     //   남는다. 켜지 않은 버스는 아무 일도 하지 않는다.
     // - IsSignalBusActive: 수동으로 켰는지다(UE IsAudioBusActive와 같이 자동 버스는 거짓). 장치가
-    //   없어도 게임 쪽 표로 답한다.
+    //   없어도 게임 쪽 테이블로 답한다.
     // - SetSignalBusSend: 재생 단위 신호 send(UE SetAudioBusSendPreEffect·PostEffect·
     //   PostAttenuation)다. 같은 대상·지점 send가 있으면 level만 바꾸고 없으면 덧붙인다(재생마다
     //   MaxSoundSignalBusSends — 넘으면 Warning과 함께 뺀다). level은 [0, 1]로 자른다. 끝난 재생은
     //   아무 일도 하지 않는다(SetBusSend와 같다). send를 지우는 API는 없다(level 0 — UE와 같다).
-    // 오류: 잘못된 대상(키 0·채널 1–8 밖)·비유한 level·잘못된 handle은 InvalidArgument, 수동 표
+    // 오류: 잘못된 대상(키 0·채널 1–8 밖)·비유한 level·잘못된 handle은 InvalidArgument, 수동 테이블
     // (MaxSignalBuses)가 차면 CapacityExceeded, 명령 칸 할당 실패는 OutOfMemory다.
     Result<void> StartSignalBus(const SignalBusTarget& bus) noexcept;
     Result<void> StopSignalBus(const SignalBusTarget& bus) noexcept;
@@ -347,7 +353,7 @@ public:
     // - DeactivateReverb: 그 태그를 끈다(없으면 아무 일도 하지 않는다).
     // - SetDefaultReverb: 켠 리버브가 없을 때의 리버브다(UE World DefaultReverbSettings — preset이
     //   없거나 apply가 거짓이면 리버브 없음).
-    // 오류: 태그 0·범위 밖·비유한·프리셋 검사 실패 InvalidArgument, 표(MaxActiveReverbs)가 차면
+    // 오류: 태그 0·범위 밖·비유한·프리셋 검사 실패 InvalidArgument, 테이블(MaxActiveReverbs)이 차면
     // CapacityExceeded.
     Result<void> ActivateReverb(uint64 tag, const ReverbPresetValue& preset, float priority,
                                 float volume, float fadeSeconds) noexcept;
@@ -357,9 +363,9 @@ public:
 
     // 리버브 영역(3.48.5절 — ReverbZoneComponent가 AudioWorldSubsystem을 거쳐 부른다). 리스너가
     // 안인 영역(priority 높은 것, 동률은 먼저 등록한 것)의 리버브·효과 교체를 쓴다. 장치가 없어도
-    // 표에 남고 제어가 서면 첫 묶음에 모두 실린다.
+    // 테이블에 남고 제어가 서면 첫 묶음에 모두 실린다.
     // - RegisterReverbZone: 영역 id(0 아님)를 돌려준다. 오류: 죽은 scene·잘못된 형상·값 검사 실패
-    //   InvalidArgument, 표(MaxReverbZones)가 차면 CapacityExceeded.
+    //   InvalidArgument, 테이블(MaxReverbZones)이 차면 CapacityExceeded.
     // - UpdateReverbZoneShape·UpdateReverbZone: 형상·값을 바꾼다(없는 id는 무시·NotFound).
     // - UnregisterReverbZone: 뺀다(없으면 아무 일도 하지 않는다).
     Result<uint64> RegisterReverbZone(AudioSceneId scene, const VolumeShape& shape,
@@ -385,7 +391,7 @@ public:
     // - BusMeters: 마지막 묶음의 버스 meter(Master 키 0 먼저 — meter가 꺼져 있으면 빈 목록).
     // - IsOutputCaptureActive: 시작한 캡처의 파일을 아직 쓰지 않았으면 참이다.
     Result<void> DescribeStats(StringBuilderBase& out) const noexcept;
-    // 박자 시계 표(시계마다 tempo·박자표·상태·transport — audio.beatclocks, 3.52.5절)다.
+    // 박자 시계 테이블(시계마다 tempo·박자표·상태·transport — audio.beatclocks, 3.52.5절)이다.
     Result<void> DescribeBeatClocks(StringBuilderBase& out) const noexcept;
     Result<void> DescribePlaybacks(StringBuilderBase& out) const noexcept;
     Result<void> DescribePlayback(uint32 slot, StringBuilderBase& out) const noexcept;
@@ -443,7 +449,7 @@ public:
 
     // 믹스 스냅숏(3.43.7절 — UE PushSoundMixModifier·PopSoundMixModifier·ClearSoundMixModifier(s)·
     // SetBaseSoundMix)이다. 다음 프레임 끝 묶음에 실린다. 오류: 빈 ref·검사 실패 InvalidArgument.
-    // 활성 표가 차면 제어 쪽이 무시하고 mixRejects를 센다.
+    // 활성 테이블이 차면 제어 쪽이 무시하고 mixRejects를 센다.
     Result<void> PushMix(const MixSnapshotRef& mix) noexcept;
     Result<void> PopMix(const MixSnapshotRef& mix) noexcept;
     Result<void> ClearMix(const MixSnapshotRef& mix) noexcept;
@@ -468,6 +474,15 @@ public:
     // scene의 차폐 질의 공급자다(3.42.7절 — nullptr이면 차폐되지 않음). 수명은 호출자 책임이고
     // scene 해제가 놓는다. 낡은 id는 무시한다.
     void SetSceneOcclusionQuery(AudioSceneId scene, AudioOcclusionQuery* query) noexcept;
+
+    // scene의 자막 관찰자다(3.59.3절 — nullptr이면 끊는다). 수명은 호출자 책임이고 scene 해제가
+    // 놓는다. 엔진 scene과 낡은 id는 무시한다. SubtitleWorldSubsystem이 건다.
+    void SetSubtitleObserver(AudioSceneId scene, SubtitleObserver* observer) noexcept;
+
+    // 자막이 켜져 있는지다(CVar audio.subtitles.enabled — 프레임 시작에 읽는다).
+    bool SubtitlesEnabled() const noexcept {
+        return subtitlesEnabled_;
+    }
 
     const GlobalFocusSettings& FocusSettings() const noexcept {
         return focusSettings_;
@@ -499,9 +514,9 @@ public:
     //   auto ticket = audio->PreparePlayback(music, bar, 0, {audio->CompletedMixFrame() + lead});
     //   ... 프레임마다 Query(ticket.Value())가 Ready면 notReady = FailIfNotReady로 Play하고
     //   ReleaseReadyTicket(ticket.Value())한다.
-    // 오류: sound null·startFrame이 clip frame 수 이상(loop면 loop 끝 이상) InvalidArgument, 표
+    // 오류: sound null·startFrame이 clip frame 수 이상(loop면 loop 끝 이상) InvalidArgument, 테이블
     // 가득· 청크가 MaxReadyTicketChunks보다 많음 CapacityExceeded, BeginShutdown 뒤 ShuttingDown,
-    // 청크 표 손상 CorruptData, 할당 실패.
+    // 청크 테이블 손상 CorruptData, 할당 실패.
     Result<AudioReadyTicket> PreparePlayback(const SoundSourceRef& sound, uint32 startFrame,
                                              uint32 preRollFrames,
                                              const AudioReadyOptions& options = {}) noexcept;
@@ -635,7 +650,7 @@ public:
     Result<void> RemoveModulationRouting(PlaybackHandle handle,
                                          audio::ControlDestination destination,
                                          Span<const ControlModulatorRef> modulators) noexcept;
-    // 모듈레이션 표(버스·생성기·patch 값, 켜진 믹스 — audio.modulation)다.
+    // 모듈레이션 테이블(버스·생성기·patch 값, 켜진 믹스 — audio.modulation)이다.
     Result<void> DescribeModulation(StringBuilderBase& out) const noexcept;
 
     // 호스트가 창 포커스 사건에서 부른다(audio.unfocused.volume — 3.35.9절). 기본은 true다.
@@ -643,8 +658,8 @@ public:
         foreground_ = foreground;
     }
 
-    // 엔진 디코더 표다(Docs/Design/AudioSystem 3.37.1절). Initialize가 내장 PCM16·ADPCM에 호스트
-    // 디코더 등록부(AudioDecoderRegistry — codec 모듈이 Startup에서 채운다)의 factory를 더해
+    // 엔진 디코더 테이블이다(Docs/Design/AudioSystem 3.37.1절). Initialize가 내장 PCM16·ADPCM에
+    // 호스트 디코더 등록부(AudioDecoderRegistry — codec 모듈이 Startup에서 채운다)의 factory를 더해
     // 만든다. 장치가 없는 실행에서도 만든다. 쿠킹 데이터 디코드(SoundClip::LoadCookedPcm)에 넘긴다.
     const audio::AudioDecoderTable& DecoderTable() const noexcept {
         return decoders_;
@@ -658,7 +673,7 @@ public:
     // 부른다). 순서: 이미 같은 쿠킹 데이터면 아무것도 하지 않는다(sidecar를 열지 않는다) →
     // streamedPayload가 있으면 assets.OpenStreamedBulk(lease, ...)로 sidecar를 연다(Unsupported —
     // 그 bulk가 패키지 안이거나 범위 IO가 없음 — 이면 상주 경로) → SoundClip::LoadCooked(reader는
-    // package.BulkBytes, 디코더 표·로드 옵션은 엔진 값). package는 lease가 가리키는 clip의
+    // package.BulkBytes, 디코더 테이블·로드 옵션은 엔진 값). package는 lease가 가리키는 clip의
     // 패키지다. 예:
     //   auto loaded = audio->LoadCookedClip(*clip, *package, assets, lease);
     // 오류: OpenStreamedBulk의 그 밖 오류(StaleHandle 등), LoadCooked 오류. 실패하면 clip의 앞
@@ -667,6 +682,35 @@ public:
     // Retain 오류 — 다시 부르면 후크를 다시 건다). 게임 스레드 전용이다.
     Result<void> LoadCookedClip(SoundClip& clip, const Package& package, AssetManager& assets,
                                 const AssetLease& lease) noexcept;
+
+    // 로드한 에셋을 재생할 수 있게 준비한다(3.60.4절): lease의 에셋과 그것이 Hard로 닿는 모든
+    // 에셋을 찾아 SoundClip은 LoadCookedClip, SoundGraph는 LoadProgram, WaveTableBank는 LoadTables,
+    // ImpulseResponse는 LoadSamples를 부른다. 다른 형식은 지나간다 — 사운드가 아닌 에셋(행동 트리
+    // 등)을 넘기면 그것이 가리키는 사운드가 준비된다. 같은 에셋을 다시 부르면 바로 성공하므로 재생
+    // 때마다 불러도 된다. 로드 뒤 미리 부르면 첫 재생이 기다리지 않는다. Pump callback 안에서도
+    // 부를 수 있다. 게임 스레드 전용이다.
+    //
+    // 사용 예:
+    //   if (auto ready = audio->PrepareAudioData(assets, lease); !ready) { return ready; }
+    //
+    // 오류: 무효 lease StaleHandle, AssetManager 오류, 객체 조회 오류, 위 네 함수의 오류다. 모두 그
+    // 에셋을 Warning으로 남긴다. 첫 오류에서 멈춘다. 이미 올린 것은 두며, 다시 부르면 이어서 한다.
+    // 쿠킹 데이터가 없는 에셋은 오류가 아니다(코드로 채운 에셋 — 데이터가 정말 없으면
+    // MakePlayable이 NotReady다).
+    Result<void> PrepareAudioData(AssetManager& assets, const AssetLease& lease) noexcept;
+
+    // PrepareAudioData 뒤 재생 스냅숏을 만든다(SoundSource::MakePlayable). 에셋으로 재생하는 코드는
+    // 이것을 쓴다. 스냅숏은 lease를 놓은 뒤에도 산다. allocator는 스레드 안전해야 하고 스냅숏보다
+    // 오래 산다. 게임 스레드 전용이다.
+    //
+    // 사용 예:
+    //   auto sound = audio->MakeLoadedPlayable(assets, lease, allocator);
+    //   if (!sound) { return Result<void>::Failure(sound.Error()); }
+    //   auto played = worldAudio->Play2D(sound.Value());
+    //
+    // 오류: SoundSource가 아닌 에셋 TypeMismatch, PrepareAudioData·MakePlayable의 오류.
+    Result<SoundSourceRef> MakeLoadedPlayable(AssetManager& assets, const AssetLease& lease,
+                                              Allocator& allocator) noexcept;
 
     // 로딩 동작의 청크 1 후크를 건다(3.46.5·3.46.10절 — LoadCookedClip이 부르고, 쿠킹 데이터를
     // 다른 길로 올린 호스트도 부를 수 있다). categoryLoading은 분류 사슬의 로딩 동작이다(3.12절 —
@@ -740,6 +784,12 @@ private:
         bool graphWarned = false;
         // 재생별 일시정지 요청 값이다(3.58.1절 — 같은 값이면 명령을 싣지 않는다).
         bool paused = false;
+        // 관찰자에 알릴 자막(3.59.3절 — 없거나 억제했으면 null)과 시작 위치(초)·우선순위 덮어쓰기,
+        // 시작을 알렸는지다.
+        SoundSubtitlesRef subtitles;
+        double subtitleStartSeconds = 0.0;
+        Optional<float> subtitlePriority;
+        bool subtitlesStarted = false;
     };
 
     struct GameReadyTicket {
@@ -766,6 +816,7 @@ private:
         // 리스너를 한 번이라도 받았는지다(리버브 영역 질의 참여 — 3.48.5절).
         bool listenerSet = false;
         AudioOcclusionQuery* occlusionQuery = nullptr;
+        SubtitleObserver* subtitleObserver = nullptr;
         // 일시정지(3.44.1절): World 값·코드 값과 제어 쪽에 보낸 실효값이다.
         bool worldPaused = false;
         bool codePaused = false;
@@ -788,7 +839,7 @@ private:
         uint32 updateIndex = 0;
     };
 
-    // Play 요청의 위치 원천이다.
+    // Play 요청의 위치 소스다.
     struct Placement {
         PlayPlacement kind = PlayPlacement::NonSpatial;
         Vec3d position;
@@ -807,6 +858,8 @@ private:
     // 쿠킹 데이터를 올린다(LoadCookedClip의 sidecar 열기 + SoundClip::LoadCooked).
     Result<void> LoadCookedData(SoundClip& clip, const Package& package, AssetManager& assets,
                                 const AssetLease& lease) noexcept;
+    // 에셋 하나의 오디오 데이터를 올린다(PrepareAudioData — 형식이 다르면 할 일 없음).
+    Result<void> PrepareLoadedAsset(AssetManager& assets, const AssetLease& lease) noexcept;
     Result<void> StartControl() noexcept;
     Result<PlaybackHandle> Accept(const SoundSourceRef& sound, PlayOptions& options,
                                   AudioSceneId scene, const Placement& placement) noexcept;
@@ -856,6 +909,13 @@ private:
                     Result<SharedPtr<const soundgraph::SoundGraphParameterValue>> made) noexcept;
     const GamePlayback* FindLive(PlaybackHandle handle) const noexcept;
     void Deliver(const PlaybackEvent& event) noexcept;
+    // 자막(3.59.3절 — AudioSubtitles.cpp): CVar 읽기, 이 재생의 자막을 보일 곳이 있는지, 관찰자
+    // 알림이다.
+    void RefreshSubtitlesEnabled() noexcept;
+    bool DeliversSubtitles(const SoundPlayable& playable, const PlayOptions& options,
+                           uint32 scene) noexcept;
+    void NotifySubtitlesStarted(PlaybackHandle handle) noexcept;
+    void NotifySubtitlesEnded(PlaybackHandle handle) noexcept;
     void FreeSlot(uint32 slot) noexcept;
     float MasterGainTarget(Engine& engine) const noexcept;
     void SubmitCurrent() noexcept;
@@ -866,6 +926,14 @@ private:
     AudioRunTraits traits_;
     AudioEngineHostOptions options_;
     audio::AudioDecoderTable decoders_;
+    // 준비를 마친 대표 에셋이다(PrepareAudioData — 매니저와 객체가 같으면 의존을 다시 찾지
+    // 않는다. 다시 로드한 에셋은 객체가 달라 새로 준비하고 칸을 덮는다).
+    struct PreparedAudioData {
+        const AssetManager* manager = nullptr;
+        ObjectHandle object;
+    };
+
+    HashMap<AssetId, PreparedAudioData, SeededHash<AssetId>> preparedAssets_;
     // 장치보다 먼저 선언한다(믹서가 서비스의 깨우기 신호를 쥐므로 장치가 먼저 파괴된다).
     UniquePtr<audio::AudioStreamService> streams_;
     // sidecar 청크 캐시(3.46.4절)다. 서비스의 깨우기 신호를 쥐므로 서비스 뒤에 선언한다(먼저
@@ -881,7 +949,7 @@ private:
     // DedicatedLane은 Task 모듈(Private 의존)이라 불투명하게 둔다.
     struct Control;
     UniquePtr<Control> control_;
-    // 모듈레이션 게임 쪽 표(private 타입 — AudioModulationApi.cpp)다.
+    // 모듈레이션 게임 쪽 테이블(private 타입 — AudioModulationApi.cpp)이다.
     struct ModulationState;
     UniquePtr<ModulationState> modulation_;
     Result<void> StartModulationState() noexcept;
@@ -891,7 +959,7 @@ private:
     Result<void> PushModulationRouting(PlaybackHandle handle, audio::ControlDestination destination,
                                        Span<const ControlModulatorRef> modulators,
                                        ModulationRouting routing, uint8 edit) noexcept;
-    // 박자 시계 게임 쪽 표(private 타입 — AudioBeatClockApi.cpp)다.
+    // 박자 시계 게임 쪽 테이블(private 타입 — AudioBeatClockApi.cpp)이다.
     struct BeatState;
     UniquePtr<BeatState> beat_;
     Result<void> StartBeatState() noexcept;
@@ -910,8 +978,8 @@ private:
     Result<void> SendBeatClockCommand(BeatClockId clock,
                                       engine_audio_detail::BeatControlCommandType type,
                                       bool cancelPending) noexcept;
-    // SoundGraph 출력 감시 표(3.57.44절 f7a1b — AudioGraphWatchApi.cpp)다. 놓으면 generation을
-    // 올린다.
+    // SoundGraph 출력 감시 테이블(3.57.44절 f7a1b — AudioGraphWatchApi.cpp)이다. 놓으면
+    // generation을 올린다.
     struct GameGraphWatch {
         uint32 generation = 1;
         bool live = false;
@@ -938,7 +1006,7 @@ private:
     GlobalFocusSettings focusSettings_;
     SoundCategoryChainRef defaultCategory_;
     MixSnapshotRef defaultBaseMix_;
-    // 버스 설정과 실행 배수 표다(3.45.8절 — 묶음에는 바뀐 것만 싣는다).
+    // 버스 설정과 실행 배수 테이블이다(3.45.8절 — 묶음에는 바뀐 것만 싣는다).
     struct GameBusModifier {
         uint64 key = 0;
         float volume = 1.0f;
@@ -959,7 +1027,8 @@ private:
     Array<GameBusModifier> busModifiers_;
     // 수동으로 켠 신호 버스 키(3.54.4절 — IsSignalBusActive가 본다)다.
     Array<uint64> manualSignalBuses_;
-    // 장치 리버브(3.48.3절): 켠 리버브 표(켠 순서 order), 기본 리버브, 다음 묶음에 목표를 실을지다.
+    // 장치 리버브(3.48.3절): 켠 리버브 테이블(켠 순서 order), 기본 리버브, 다음 묶음에 목표를
+    // 실을지다.
     struct GameActiveReverb {
         uint64 tag = 0;
         uint64 order = 0;
@@ -970,7 +1039,7 @@ private:
     };
 
     const GameActiveReverb* TopActiveReverb() const noexcept;
-    // 리버브 영역 원본 표(3.48.5절)와 묶음 채우기다.
+    // 리버브 영역 원본 테이블(3.48.5절)과 묶음 채우기다.
     struct GameReverbZone {
         uint64 id = 0;
         AudioSceneId scene;
@@ -1047,6 +1116,9 @@ private:
     bool accepting_ = false;
     // 엔진에 설정 문맥이 있었는지다(CVar를 읽을 수 있다).
     bool hasSettings_ = false;
+    // audio.subtitles.enabled 값과, World 없는 재생의 자막 Warning을 냈는지다(3.59.3절).
+    bool subtitlesEnabled_ = true;
+    bool engineSubtitlesWarned_ = false;
     bool drained_ = true;
     AudioEngineStats stats_;
 };

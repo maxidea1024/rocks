@@ -96,6 +96,9 @@ public abstract class ThirdPartyModuleRules : ModuleRules
             HasGlobalState = manifest.GlobalState,
             // RTTI only for the C++ translation units of a third-party library that needs it (ICU4C, Docs/Design/Compression.ko.md section 3.3).
             RuntimeTypeInformation = manifest.RuntimeTypeInformation,
+            // Exceptions only for the C++ translation units of a library that catches all of them at its C API (Embree, Docs/Design/Ignis
+            // section 14.10.2).
+            Exceptions = manifest.Exceptions,
             // Third-party code has no module lifetime object, so it stays out of the module table (Docs/Design/ModuleLoader section 3.1).
             ThirdParty = true
         };

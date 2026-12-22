@@ -5,9 +5,14 @@
 #include <StateTreeTestFixtures/ProbeStopPoint.h>
 #include <StateTreeTestFixtures/TestCallLog.h>
 
+namespace rocks {
+class PropertyBag;
+} // namespace rocks
+
 namespace rocks::state_tree_fixture {
 
 class ProbeTask;
+class PropertyRefCallback;
 
 // ProbeTask 실행 노드다. 에셋 값을 복사해 두고 콜백을 기록한다.
 class ProbeTaskRuntime final : public StateTreeRuntimeTask {
@@ -31,6 +36,7 @@ private:
     void ActAt(StateTreeExecutionContext& context, ProbeStopPoint point) const noexcept;
     void FinishAt(StateTreeExecutionContext& context) const noexcept;
     void RequestAt(StateTreeExecutionContext& context) const noexcept;
+    void Notify(StateTreeExecutionContext& context, TestCall call) const noexcept;
 
     TestCallLog* log_;
     int32* live_;
@@ -52,6 +58,8 @@ private:
     bool freshContext_;
     const StateTreeStateHandle* requestTarget_;
     const StateTreeRuntimeTask* const* finishOther_;
+    const PropertyBag* newGlobalParameters_;
+    PropertyRefCallback* callback_;
 };
 
 } // namespace rocks::state_tree_fixture

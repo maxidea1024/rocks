@@ -1,4 +1,5 @@
 #include "SettingsEditorTestFixture.h"
+#include "SettingsViewTestShaper.h"
 
 #include "../Private/SettingsSession.h"
 #include "../Private/SettingsView.h"

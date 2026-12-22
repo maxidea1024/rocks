@@ -434,7 +434,7 @@
       "kind": "object"
     },
     {
-      "name": "Connection",
+      "name": "SessionPlayer",
       "id": "5a7e0000000000000000000000000012",
       "kind": "object"
     },
@@ -707,6 +707,29 @@
         {
           "name": "Squeeze",
           "id": "5a7e0000000000000000000000000351"
+        }
+      ]
+    },
+    {
+      "name": "NetRpcTime",
+      "id": "5a7e0000000000000000000000000019",
+      "kind": "struct",
+      "constructible": false,
+      "fields": [
+        {
+          "name": "Tick",
+          "id": "5a7e0000000000000000000000000194",
+          "type": "int"
+        },
+        {
+          "name": "Fraction",
+          "id": "5a7e0000000000000000000000000195",
+          "type": "float"
+        },
+        {
+          "name": "ViewTime",
+          "id": "5a7e0000000000000000000000000196",
+          "type": "float"
         }
       ]
     }
