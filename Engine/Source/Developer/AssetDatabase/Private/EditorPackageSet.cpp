@@ -3260,9 +3260,13 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     // 직전에 패키지를 닫는다).
     BulkRebindPlan rebind(allocator);
     if (duplicate == nullptr && !reissuing) {
-        if (auto prepared =
-                info.store->PrepareRebind(rebind, target, result.fingerprint, bulkOffset,
-                                          contents.bulkEntries.View(), result.bulkRemap.View());
+        // 실행 취소 기록이 있는 패키지는 이번에 빠지는 bulk를 메모리에 남긴다(23장 — 옛 파일은 아직
+        // 그대로다).
+        const BulkRetention retention =
+            undoRetention_ != nullptr ? undoRetention_->RetentionOf(id) : BulkRetention{};
+        if (auto prepared = info.store->PrepareRebind(rebind, target, result.fingerprint,
+                                                      bulkOffset, contents.bulkEntries.View(),
+                                                      result.bulkRemap.View(), &retention);
             !prepared) {
             discard();
             return fail(AssetDiagnosticCode::None, prepared.Error());
@@ -3362,10 +3366,27 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     // 다르다).
     ++info.saves;
 
+    if (rebind.LostCount() > 0) {
+        Log::Warning(LogEditorPackageSet,
+                     "Package {Package} was saved, but {Count} bulk data removed by undoable edits "
+                     "could not be kept for undo ({Error})",
+                     id.value, rebind.LostCount(), ErrorCodeName(rebind.LostError()));
+    }
+
     info.store->CommitRebind(rebind);
     config_.index->CommitRefresh(refresh);
     DeleteOrphans(info.id, target, warnings);
     return Result<void>::Success();
+}
+
+uint64 EditorPackageSet::RetainedBulkBytes(uint64 oldest) const noexcept {
+    uint64 bytes = 0;
+    for (usize index = 0; index < Count(); ++index) {
+        const FilePackageBulkStore* store = At(index).store;
+        bytes += store != nullptr ? store->RetainedBytes(oldest) : 0;
+    }
+
+    return bytes;
 }
 
 void EditorPackageSet::DeleteOrphans(AssetId id, StringView target,

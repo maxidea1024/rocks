@@ -27,6 +27,9 @@ inline constexpr usize DefaultMaxTransactions = 100;
 inline constexpr usize DefaultMaxTransactionBoxes = 65536;
 // 구조 기록 스냅샷 byte 예산의 기본값이다(17.8절 — 상자 수와 따로 센다).
 inline constexpr usize DefaultMaxTransactionSnapshotBytes = usize(64) * 1024 * 1024;
+// 저장 뒤 실행 취소가 되찾도록 패키지가 쥔 bulk의 상한이다(Docs/Design/AssetSystem 23.4절 3). 큰
+// 메시 하나가 스냅샷 예산을 넘겨 방금 한 편집까지 밀어내지 않게 따로 둔다.
+inline constexpr uint64 DefaultMaxRetainedBulkBytes = uint64(1024) * 1024 * 1024;
 // 동시에 열린 편집(관찰자 OnBeforeEdit와 OnAfterEdit 사이) 수의 상한이다. 편집 중첩은 hook·관찰자
 // 안의 재귀라 얕다 — 넘으면 Fatal(관찰자 재귀 폭주, 17.11절 ST4c3b).
 inline constexpr usize MaxNestedEdits = 64;
@@ -59,6 +62,7 @@ struct TransactionLimits {
     usize maxTransactions = DefaultMaxTransactions;
     usize maxBoxes = DefaultMaxTransactionBoxes;
     usize maxSnapshotBytes = DefaultMaxTransactionSnapshotBytes;
+    uint64 maxRetainedBulkBytes = DefaultMaxRetainedBulkBytes;
 };
 
 // 강한 참조 끊기의 영수증이다(TransactionHistory::CutStrongReferences가 채우고 RevertCut이
@@ -305,6 +309,26 @@ public:
     usize BoxCount() const noexcept;
     // 모든 Transaction의 구조 단계가 쥔 스냅샷 byte 합이다(17.11절 c2 예산).
     usize SnapshotBytes() const noexcept;
+
+    // package를 건드린 Transaction(되돌린 것·예산으로 떼어 둔 것 포함)의 가장 오래된 id와 가장 새
+    // id다(AssetSystem 23.4절 2 — 저장이 bulk를 남길지 정한다). 없으면 거짓이고 값을 쓰지 않는다.
+    // 패키지 추적기(SetPackageTracker)가 걸린 동안의 기록만 안다. 패키지를 다 적지 못한
+    // Transaction(할당 실패)은 모든 패키지를 건드린 것으로 본다.
+    bool PackageRange(AssetId package, uint64& oldest, uint64& newest) const noexcept;
+
+    // 실행 취소·다시 하기·Cancel로 기록을 객체에 적용한 횟수다(늘기만 한다 — Reset도 되돌리지
+    // 않는다).
+    uint64 AppliedCount() const noexcept {
+        return appliedCount_;
+    }
+
+    // 가장 오래 남은 Transaction id를 받아 그 기록들이 되찾을 수 있는 bulk byte 수를 주는 함수를
+    // 건다(비면 뗀다). 새 Transaction을 열 때 그 값이 TransactionLimits::maxRetainedBulkBytes를
+    // 넘으면 오래된 것부터 버린다. 함수 안에서 기록부를 바꾸면 안 된다.
+    using RetainedBulkQuery = Delegate<uint64(uint64)>;
+    void SetRetainedBulkQuery(RetainedBulkQuery&& query) noexcept {
+        retainedBulk_ = Move(query);
+    }
 
     // 기록부가 기록을 담는 allocator다(구조 진입점이 기록을 같은 allocator로 만든다).
     Allocator& GetAllocator() const noexcept {
@@ -661,6 +685,8 @@ private:
     // 패키지 dirty 추적기(19.3절)와 다음 Unrecorded 통지의 패키지다(MarkPackages가 모은다 —
     // 할당 실패면 unrecordedUnknown_로 "모름" 통지).
     PackageDirtyTracker* tracker_ = nullptr;
+    RetainedBulkQuery retainedBulk_;
+    uint64 appliedCount_ = 0;
     Array<AssetId> unrecordedPackages_;
     bool unrecordedUnknown_ = false;
     Array<TransactionListener*> listeners_;

@@ -4,6 +4,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorCopyFields.h>
 #include <AssetDatabase/EditorPackageCloseGuard.h>
+#include <AssetDatabase/EditorPackageUndoRetention.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/AssetDuplicateGroup.h>
@@ -788,6 +789,23 @@ public:
     EditorPackageCloseGuard* CloseGuard() const noexcept {
         return closeGuard_;
     }
+
+    // 저장이 bulk를 빼기 전에 실행 취소 기록이 있는지 물을 곳을 건다(null이면 뗀다 — Docs/Design/
+    // AssetSystem 23.4절, AssetEditing이 건다). 하나만 건다(덮어쓴다).
+    //
+    // 사용 예:
+    //   set.SetUndoRetention(&editing);
+    void SetUndoRetention(const EditorPackageUndoRetention* retention) noexcept {
+        undoRetention_ = retention;
+    }
+
+    const EditorPackageUndoRetention* UndoRetention() const noexcept {
+        return undoRetention_;
+    }
+
+    // 열린 패키지들이 실행 취소용으로 쥔 bulk byte 합이다. 꼬리표가 oldest(가장 오래 남은 기록 id)
+    // 이상인 것만 센다(FilePackageBulkStore::RetainedBytes).
+    uint64 RetainedBulkBytes(uint64 oldest) const noexcept;
     // 사용 예(서비스 — 일 전에 열린 id를 적어 두고 실패하면 그 뒤에 연 것을 닫는다):
     //   Array<AssetId> before(allocator);   // set.At(i).id를 차례로
     //   if (!done) { (void)set.CloseOpened(before.View()); }
@@ -953,6 +971,8 @@ private:
     bool creating_ = false;
     // 공개 닫기의 guard다(SetCloseGuard — 없으면 null).
     EditorPackageCloseGuard* closeGuard_ = nullptr;
+    // 저장이 실행 취소 기록을 물을 곳이다(SetUndoRetention — 없으면 null).
+    const EditorPackageUndoRetention* undoRetention_ = nullptr;
 };
 
 // `/Engine` 쓰기 구간이다(EditorPackageSet::BeginEngineWrite·EndEngineWrite 짝 — 4.7절 5). Begin이

@@ -4,6 +4,7 @@
 
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Fatal.h>
 
@@ -483,6 +484,7 @@ void TransactionHistory::NotePackage(Transaction* transaction, ObjectHandle obje
             if (auto pushed = transaction->packages_.TryPushBack(
                     TransactionPackage{package, state.dirty || state.unsaved, state.saves});
                 !pushed) {
+                transaction->packagesLost_ = true;
                 Log::Warning(LogEditorBackend,
                              "Transaction '{Title}' could not record a package for dirty tracking "
                              "({Error}); the package stays dirty after undo",
@@ -502,6 +504,27 @@ bool TransactionHistory::HasPackage(const Transaction& transaction, AssetId pack
     }
 
     return false;
+}
+
+bool TransactionHistory::PackageRange(AssetId package, uint64& oldest,
+                                      uint64& newest) const noexcept {
+    bool found = false;
+    const Array<UniquePtr<Transaction>>* lists[] = {&transactions_, &removedOld_, &removedRedo_};
+    for (const Array<UniquePtr<Transaction>>* list : lists) {
+        for (const UniquePtr<Transaction>& transaction : *list) {
+            if (!transaction ||
+                (!transaction->packagesLost_ && !HasPackage(*transaction, package))) {
+                continue;
+            }
+
+            const uint64 id = transaction->Id();
+            oldest = found ? math::Min(oldest, id) : id;
+            newest = found ? math::Max(newest, id) : id;
+            found = true;
+        }
+    }
+
+    return found;
 }
 
 void TransactionHistory::ApplyPackageFence(Transaction& transaction,
@@ -1531,9 +1554,15 @@ Result<uint64> TransactionHistory::Begin(StringView title, StringView context) n
         usize boxes = BoxCount();
         usize bytes = SnapshotBytes();
         usize evicted = 0;
+        // 앞에서 evicted개를 버린 뒤 남은 기록이 되찾을 bulk가 상한을 넘는지다(AssetSystem 23.4절
+        // 3).
+        const auto overRetained = [this, &evicted]() noexcept {
+            return retainedBulk_.IsBound() && retainedBulk_.Execute(transactions_[evicted]->Id()) >
+                                                  limits_.maxRetainedBulkBytes;
+        };
         while (evicted < transactions_.Size() &&
                (transactions_.Size() - evicted + 1 > limits_.maxTransactions ||
-                boxes > limits_.maxBoxes || bytes > limits_.maxSnapshotBytes)) {
+                boxes > limits_.maxBoxes || bytes > limits_.maxSnapshotBytes || overRetained())) {
             boxes -= transactions_[evicted]->BoxCount();
             bytes -= transactions_[evicted]->SnapshotBytes();
             (void)removedOld_.TryPushBack(Move(transactions_[evicted]));
@@ -2033,6 +2062,7 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
 
     // 추적기 콜백이 기록부를 다시 부르면 Busy다(적용 중) — fence보다 먼저 켠다.
     applying_ = true;
+    ++appliedCount_;
     ApplyPackageFence(transaction, fence);
     contentApplied_ = false;
     // 첫 단계를 쓴 뒤의 오류는 단계별 실패다(쓴 단계를 되돌릴 수 없다). 쓰인 객체가 없는 값

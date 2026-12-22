@@ -7,6 +7,8 @@
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>
 #include <AssetTestFixtures/EditableAssets.h>
+#include <AssetTestFixtures/TestAssets.generated.h>
+#include <AssetTestFixtures/TestAssets.h>
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -19,6 +21,7 @@
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAsset.h>
 #include <LevelAssets/LevelAssetsModule.h>
+#include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
 #include <TestSupport/Test.h>
 #include <World/World.h>
@@ -58,6 +61,7 @@ namespace {
 constexpr uint64 HeroEditId = 2950;
 constexpr uint64 OtherEditId = 2951;
 constexpr uint64 LevelEditId = 2952;
+constexpr uint64 BulkEditId = 2953;
 constexpr int32 EditedLevel = 5;
 
 template <class T>
@@ -143,7 +147,8 @@ struct Scene {
 
     // 타입 등록(레벨 — 거부 시험)·집합·패키지·편집 기반을 만든다. sources가 있으면 시험 원본
     // 패키지 파일(Base·Derived·Hero·Villain·Leaf — 참조가 있다)도 둔다.
-    bool Start(AssetEnv& env, const Sources* sources = nullptr) noexcept {
+    bool Start(AssetEnv& env, const Sources* sources = nullptr,
+               editor::TransactionLimits limits = {}) noexcept {
         if (sources != nullptr &&
             (!project.files.AddFile("Base.rasset", sources->base.View()) ||
              !project.files.AddFile("Derived.rasset", sources->derived.View()) ||
@@ -172,7 +177,7 @@ struct Scene {
         }
 
         auto editingMade = UniquePtr<AssetEditing>::TryMake(allocator, allocator, *set, documents,
-                                                            editor::TransactionLimits{}, &preSave);
+                                                            limits, &preSave);
         if (!editingMade) {
             return false;
         }
@@ -993,6 +998,255 @@ TEST(AssetEditing_PreSaveHookIsUnrecorded) {
     CHECK(ErrorOf(scene.editing->Save(FixedId(HeroEditId), scene.lock)) == ErrorCode::Busy);
     CHECK(!probe.wrote);
     REQUIRE(scene.commands.CancelInteractive(scene.Header(*hero, begun.transactionId)).IsSuccess());
+}
+
+namespace {
+
+// TestAsset pixels를 기록하는 편집 하나로 바꾼다(EditObjects 쓰기 함수).
+struct PixelsWrite {
+    EditorPackageSet& set;
+    BulkDataRef ref;
+};
+
+EditWrite WritePixels(void* user, ObjectHandle object, uint32) noexcept {
+    auto& write = *static_cast<PixelsWrite*>(user);
+    const bool done =
+        WithBorrow<TestAsset>(write.set.Registry(), object, [&write](TestAsset& asset) noexcept {
+            asset.pixels = write.ref;
+            return true;
+        });
+    return done ? EditWrite{EditWriteState::Written, true, ErrorCode::None}
+                : EditWrite{EditWriteState::NotWritten, false, ErrorCode::NotFound};
+}
+
+// bulk 하나(pixels)를 가진 TestAsset 패키지를 저장해 둔 장면이다(23장 — 저장 뒤 실행 취소).
+struct BulkScene {
+    explicit BulkScene(AssetEnv& env) noexcept : scene(env), bytes(env.allocator) {
+    }
+
+    bool Start(AssetEnv& env, editor::TransactionLimits limits = {}) noexcept {
+        auto path = ParseLogicalPath(env.allocator, "/Game/Edit/Bulk");
+        if (!path || !scene.Start(env, nullptr, limits) ||
+            !scene.set->Create(path.Value(), GeneratedType<TestAsset>::Id(), FixedId(BulkEditId))) {
+            return false;
+        }
+
+        FillIncompressible(bytes, 256, 23);
+        auto staged = scene.set->StageBulk(FixedId(BulkEditId), Copy(env.allocator, bytes.View()));
+        if (!staged) {
+            return false;
+        }
+
+        original = staged.Value();
+        PixelsWrite write{*scene.set, original};
+        return WritePixels(&write, scene.Representative(BulkEditId), 0).state ==
+                   EditWriteState::Written &&
+               scene.set->MarkDirty(FixedId(BulkEditId)) && Save();
+    }
+
+    bool Save() noexcept {
+        return static_cast<bool>(scene.editing->Save(FixedId(BulkEditId), scene.lock));
+    }
+
+    // pixels를 ref로 바꾸는 Transaction 하나다.
+    bool SetPixels(const BulkDataRef& ref) noexcept {
+        PropertyPathBuffer path;
+        const ObjectHandle target = scene.Representative(BulkEditId);
+        if (!ParsePropertyPath(scene.set->Registry(), scene.set->Access(), target, "pixels",
+                               path)) {
+            return false;
+        }
+
+        TransactionScope scope(scene.History(), "Set Pixels");
+        PixelsWrite write{*scene.set, ref};
+        const ObjectHandle objects[] = {target};
+        const EditItem items[] = {{path.View(), EditChangeKind::Committed}};
+        auto edited = EditObjects(scene.set->Registry(), scene.set->Access(),
+                                  {objects, items, EditOrigin::User}, &WritePixels, &write);
+        return edited && edited.Value().written == 1;
+    }
+
+    BulkDataRef Pixels() noexcept {
+        BulkDataRef ref;
+        (void)WithBorrow<TestAsset>(scene.set->Registry(), scene.Representative(BulkEditId),
+                                    [&ref](TestAsset& asset) noexcept {
+                                        ref = asset.pixels;
+                                        return true;
+                                    });
+        return ref;
+    }
+
+    // pixels가 처음 내용으로 읽히는지다.
+    bool ReadsOriginal() noexcept {
+        auto read = scene.Info(BulkEditId).store->Read(Pixels());
+        return read && read.Value().Size() == bytes.Size() &&
+               memcmp(read.Value().Data(), bytes.Data(), bytes.Size()) == 0;
+    }
+
+    // 닫고 다시 연다(처음 bulk를 아직 읽지 않은 파일 entry로 둔다).
+    bool Reopen() noexcept {
+        return scene.editing->ClosePackage(FixedId(BulkEditId), false) &&
+               scene.set->Open(FixedId(BulkEditId));
+    }
+
+    Scene scene;
+    Array<uint8> bytes;
+    BulkDataRef original;
+};
+
+} // namespace
+
+// bulk 참조를 지우고 저장한 뒤 실행 취소하면 데이터가 돌아오고, 다시 저장해 다시 열어도 같다.
+// 저장 뒤 다시 하기와 두 번 저장한 뒤 실행 취소도 된다(AssetSystem 23장).
+TEST(AssetEditing_UndoAfterSaveRestoresBulk) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    BulkScene bulk(env);
+    REQUIRE(bulk.Start(env));
+    REQUIRE(bulk.Reopen());
+    TransactionHistory& history = bulk.scene.History();
+    REQUIRE(bulk.SetPixels(BulkDataRef{}));
+    REQUIRE(bulk.Save());
+    CHECK(bulk.scene.set->RetainedBulkBytes(0) > 0);
+    REQUIRE(bulk.Save());
+    REQUIRE(history.Undo());
+    CHECK(bulk.ReadsOriginal());
+    REQUIRE(bulk.Save());
+    CHECK(bulk.scene.set->RetainedBulkBytes(0) == 0);
+
+    // 다시 하기 → 저장 → 실행 취소다.
+    REQUIRE(history.Redo());
+    CHECK(bulk.Pixels().IsEmpty());
+    REQUIRE(bulk.Save());
+    REQUIRE(history.Undo());
+    CHECK(bulk.ReadsOriginal());
+    REQUIRE(bulk.Save());
+    REQUIRE(bulk.Reopen());
+    CHECK(bulk.ReadsOriginal());
+}
+
+// 실행 취소로 되살린 bulk를 저장 전에 다시 지우면(지운 첫 기록은 다시 하기 목록과 함께 없어진다)
+// 새 기록이 되살릴 수 있어야 한다. 다른 bulk로 바꾸는 편집도 같다.
+TEST(AssetEditing_RemovedAgainAfterUndoIsKept) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    BulkScene bulk(env);
+    REQUIRE(bulk.Start(env));
+    TransactionHistory& history = bulk.scene.History();
+    const bool imports[] = {false, true};
+    for (const bool import : imports) {
+        REQUIRE(bulk.Reopen());
+        const BulkDataRef empty{};
+        BulkDataRef next[2] = {empty, empty};
+        for (uint32 index = 0; import && index < 2; ++index) {
+            Array<uint8> bytes(env.allocator);
+            FillIncompressible(bytes, 64, 41 + index);
+            auto staged = bulk.scene.set->StageBulk(FixedId(BulkEditId), Move(bytes));
+            REQUIRE(staged);
+            next[index] = staged.Value();
+        }
+
+        REQUIRE(bulk.SetPixels(next[0]));
+        REQUIRE(bulk.Save());
+        REQUIRE(history.Undo());
+        REQUIRE(bulk.SetPixels(next[1]));
+        CHECK(history.UndoCount() == 1 && history.RedoCount() == 0);
+        REQUIRE(bulk.Save());
+        CHECK(bulk.scene.set->RetainedBulkBytes(0) > 0);
+        REQUIRE(history.Undo());
+        CHECK(bulk.ReadsOriginal());
+        REQUIRE(bulk.Save());
+    }
+
+    REQUIRE(bulk.Reopen());
+    CHECK(bulk.ReadsOriginal());
+}
+
+// 새로 둔 bulk(임포트)를 실행 취소하고 저장한 뒤 다시 하면 그 bulk가 돌아온다.
+TEST(AssetEditing_RedoAfterSaveRestoresNewBulk) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    BulkScene bulk(env);
+    REQUIRE(bulk.Start(env));
+    Array<uint8> imported(env.allocator);
+    FillIncompressible(imported, 128, 31);
+    auto staged =
+        bulk.scene.set->StageBulk(FixedId(BulkEditId), Copy(env.allocator, imported.View()));
+    REQUIRE(staged);
+    REQUIRE(bulk.SetPixels(staged.Value()));
+    TransactionHistory& history = bulk.scene.History();
+    REQUIRE(history.Undo());
+    CHECK(bulk.ReadsOriginal());
+    REQUIRE(bulk.scene.set->MarkDirty(FixedId(BulkEditId)));
+    REQUIRE(bulk.Save());
+    REQUIRE(history.Redo());
+    auto read = bulk.scene.Info(BulkEditId).store->Read(bulk.Pixels());
+    REQUIRE(read);
+    CHECK(read.Value().Size() == imported.Size() &&
+          memcmp(read.Value().Data(), imported.Data(), imported.Size()) == 0);
+    REQUIRE(bulk.Save());
+}
+
+// 남기지 않는 경우와 놓기: 다른 패키지만 건드린 기록은 이 패키지의 bulk를 남기지 않는다. 기록이
+// 비워진 뒤의 저장은 놓는다. 되살린 뒤 기록이 비워지면 데이터는 그대로다.
+TEST(AssetEditing_RetainedBulkFollowsHistory) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    BulkScene bulk(env);
+    REQUIRE(bulk.Start(env));
+    REQUIRE(bulk.Reopen());
+    TransactionHistory& history = bulk.scene.History();
+    AssetDocument* hero = bulk.scene.Open(HeroEditId);
+    REQUIRE(hero != nullptr);
+    REQUIRE(bulk.scene.SetLevel(*hero, HeroEditId, EditedLevel).IsSuccess());
+    uint64 oldest = 0;
+    uint64 newest = 0;
+    CHECK(!history.PackageRange(FixedId(BulkEditId), oldest, newest));
+    CHECK(history.PackageRange(FixedId(HeroEditId), oldest, newest) && oldest == newest);
+
+    REQUIRE(bulk.SetPixels(BulkDataRef{}));
+    REQUIRE(bulk.Save());
+    CHECK(bulk.scene.set->RetainedBulkBytes(0) > 0);
+    REQUIRE(history.Undo());
+    REQUIRE(history.Reset());
+    CHECK(bulk.ReadsOriginal());
+    REQUIRE(bulk.Save());
+    CHECK(bulk.ReadsOriginal());
+
+    REQUIRE(bulk.SetPixels(BulkDataRef{}));
+    REQUIRE(bulk.Save());
+    // 이미 푼 raw로 남아 쥔 저장 byte는 없다.
+    CHECK(bulk.scene.Info(BulkEditId).store->Count() == 1);
+    REQUIRE(history.Reset());
+    REQUIRE(bulk.scene.set->MarkDirty(FixedId(BulkEditId)));
+    REQUIRE(bulk.Save());
+    CHECK(bulk.scene.set->RetainedBulkBytes(0) == 0);
+    CHECK(bulk.scene.Info(BulkEditId).store->Count() == 0);
+}
+
+// 쥔 bulk가 예산을 넘으면 새 Transaction을 열 때 그 bulk를 되찾을 기록까지만 오래된 것부터 버리고,
+// 다음 저장이 놓는다.
+TEST(AssetEditing_RetainedBulkBudget) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    BulkScene bulk(env);
+    editor::TransactionLimits limits;
+    limits.maxRetainedBulkBytes = 16;
+    REQUIRE(bulk.Start(env, limits));
+    REQUIRE(bulk.Reopen());
+    TransactionHistory& history = bulk.scene.History();
+    REQUIRE(bulk.SetPixels(BulkDataRef{}));
+    AssetDocument* hero = bulk.scene.Open(HeroEditId);
+    REQUIRE(hero != nullptr);
+    REQUIRE(bulk.scene.SetLevel(*hero, HeroEditId, EditedLevel).IsSuccess());
+    REQUIRE(bulk.Save());
+    CHECK(history.UndoCount() == 2 && bulk.scene.set->RetainedBulkBytes(0) > 16);
+    // 가장 오래된 기록 하나만 버린다: Hero의 앞 편집은 남는다.
+    REQUIRE(bulk.scene.SetLevel(*hero, HeroEditId, EditedLevel + 1).IsSuccess());
+    CHECK(history.UndoCount() == 2);
+    REQUIRE(bulk.scene.set->MarkDirty(FixedId(BulkEditId)));
+    REQUIRE(bulk.Save());
+    CHECK(bulk.scene.set->RetainedBulkBytes(0) == 0);
 }
 
 // 편집 가능 콘텐츠 판정(Docs/Design/MaterialEditor 5.7절 ME1b4 세부 1): `/Game`만 쓸 수 있고
