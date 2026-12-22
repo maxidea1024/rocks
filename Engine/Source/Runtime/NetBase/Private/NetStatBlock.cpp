@@ -1,5 +1,6 @@
 #include <NetBase/NetStatBlock.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Assert.h>
 #include <NetBase/NetMemory.h>
 #include <NetBase/NetStatRegistry.h>
@@ -16,7 +17,7 @@ static_assert(MaximumCell + 1 == NetStatHistogramCells);
 
 // 아직 넣지 않은 gauge와 히스토그램의 최소·최대다. 유한하지 않은 값은 넣을 수 없으므로 겹치지
 // 않는다.
-constexpr uint64 UnsetBits = ~uint64{0};
+constexpr uint64 UnsetBits = NumericLimits<uint64>::Max();
 
 uint64 LoadCell(uint64& cell) noexcept {
     return platform::AtomicRef<uint64>(cell).Load<platform::MemoryOrder::Relaxed>();

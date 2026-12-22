@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 
 namespace rocks::net {
@@ -30,7 +31,7 @@ constexpr uint32 NetBitsForRange(uint64 maximum) noexcept {
 
 // 하위 bitCount bit가 1인 값이다. bitCount는 0–64다.
 constexpr uint64 NetLowBitMask(uint32 bitCount) noexcept {
-    return bitCount == 0 ? 0 : ~uint64{0} >> (NetMaxFieldBits - bitCount);
+    return bitCount == 0 ? 0 : NumericLimits<uint64>::Max() >> (NetMaxFieldBits - bitCount);
 }
 
 } // namespace rocks::net

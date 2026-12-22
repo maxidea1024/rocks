@@ -11,5 +11,8 @@ public sealed class NetBase : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    protected override string[] PublicDependencies => ["Core", "TraceCapture"];
+    protected override string[] PublicDependencies => ["Core"];
+
+    // The statistics publisher feeds trace counters; public headers only forward declare them.
+    protected override string[] PrivateDependencies => ["TraceCapture"];
 }

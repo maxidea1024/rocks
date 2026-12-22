@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/TypeTraits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
@@ -119,7 +120,7 @@ public:
     // 가변 길이 부호 있는 정수다(zigzag). 절댓값이 작을수록 짧다.
     void WriteVarInt(int64 value) noexcept {
         const uint64 bits = static_cast<uint64>(value);
-        WriteVarUInt((bits << 1) ^ (value < 0 ? ~uint64{0} : 0));
+        WriteVarUInt((bits << 1) ^ (value < 0 ? NumericLimits<uint64>::Max() : 0));
     }
 
     // IEEE-754 bit 표현 그대로다(NaN과 부호 있는 0을 보존한다). 받는 쪽이 유한한지 따로 검사한다.

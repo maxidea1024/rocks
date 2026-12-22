@@ -314,6 +314,10 @@ public abstract class TestsModule : ModuleRules
         // The lane transfer tests check the reflected fixture structs (Object references, weak references) against the schema rule.
         ["MetaSchema"] = ["ReflectionTestFixtures"],
         ["ModuleLoader"] = ["DynamicModuleTestApi"],
+        // The publisher tests read the trace counters the registry owns (Docs/Design/GameNetworking section 10.2).
+        ["NetBase"] = ["TraceCapture"],
+        // The condition simulator tests run a server and clients on the in-process network test bed (Docs/Design/GameNetworking section 11.4).
+        ["NetSocket"] = ["NetTestFixtures"],
         // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.
         ["Navigation"] = ["ConfigTestFixtures", "ObjectSerialization"],
         // The terrain asset tests (Docs/Design/Terrain section 12.1, TN2a) use the asset test support, which includes ContentHashing. The

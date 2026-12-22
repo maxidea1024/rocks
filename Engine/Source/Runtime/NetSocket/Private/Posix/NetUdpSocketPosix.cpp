@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <NetBase/NetMemory.h>
 #include <NetSocket/NetSocketStats.h>
 #include <Platform/Clock.h>
@@ -17,7 +18,7 @@ constexpr int InvalidDescriptor = -1;
 constexpr usize MessageBatchCount = 32;
 // 수신 호출 하나가 건너뛰는 오류의 상한이다.
 constexpr uint32 MaxSkippedErrors = 64;
-constexpr int MaxPollMs = 0x7FFFFFFF;
+constexpr int MaxPollMs = NumericLimits<int>::Max();
 
 bool IsWouldBlock(int error) noexcept {
     return error == EAGAIN || error == EWOULDBLOCK || error == ENOBUFS;
