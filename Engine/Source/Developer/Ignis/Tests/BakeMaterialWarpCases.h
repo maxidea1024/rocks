@@ -71,6 +71,8 @@ struct WarpCase {
     // 경우 함수가 쓰는 값이다(행 번호, Library 즉시값, 변환 대상 종류 등).
     uint64 parameter = 0;
     uint64 parameter2 = 0;
+    // 상수 프로그램의 subsurface profile 행이다(CPU·GPU가 같은 상수 블록을 읽는다).
+    uint32 profileRow = 0;
 };
 
 // 묶음마다의 경우 표다(BakeMaterialWarp<묶음>Cases.cpp).
@@ -81,6 +83,7 @@ Span<const WarpCase> WarpTernaryCases() noexcept;
 Span<const WarpCase> WarpMatrixCases() noexcept;
 Span<const WarpCase> WarpDoubleCases() noexcept;
 Span<const WarpCase> WarpLibraryCases() noexcept;
+Span<const WarpCase> WarpConstantCases() noexcept;
 
 // 덮어야 할 (연산, 스칼라 종류) 쌍 표다(BakeMaterialWarpCoverage.cpp — 14.9.2절 IG4a2c "덮기").
 Span<const WarpCoverage> WarpRequiredCoverage() noexcept;

@@ -163,6 +163,28 @@ Result<void> ReachStages(const material::IrModule& module, bool normalChannel, S
     return Result<void>::Success();
 }
 
+// TextureSize가 읽는 slot을 남긴다. 피연산자가 텍스처가 아니면 계약 위반이다.
+void AddSizedTexture(Span<const IrValue> values, const IrValue& value,
+                     BakeMaterialScan& out) noexcept {
+    // 텍스처 slot 번호의 즉시값 자리다(IrModule::Textures 순).
+    constexpr usize SlotImmediate = 3;
+    if (value.operandCount == 0 || value.operands[0] >= values.Size() ||
+        values[value.operands[0]].op != IrOp::Texture) {
+        Remember(out.contract, SiteOf(value));
+        return;
+    }
+
+    const uint32 slot = static_cast<uint32>(values[value.operands[0]].immediate[SlotImmediate]);
+    for (const uint32 existing : out.sizedTextures) {
+        if (existing == slot) {
+            return;
+        }
+    }
+
+    // 자리는 ScanBakeMaterial이 미리 잡는다.
+    (void)out.sizedTextures.TryPushBack(slot);
+}
+
 void Classify(Span<const IrValue> values, IrValueId id, uint32 texCoord,
               BakeMaterialScan& out) noexcept {
     const IrValue& value = values[id];
@@ -180,6 +202,10 @@ void Classify(Span<const IrValue> values, IrValueId id, uint32 texCoord,
 
     if (value.op == IrOp::SubsurfaceProfile) {
         Remember(out.profile, site);
+    }
+
+    if (value.op == IrOp::TextureSize) {
+        AddSizedTexture(values, value, out);
     }
 
     const bool implicitSample =
@@ -222,6 +248,7 @@ Result<void> ScanBakeMaterial(const material::IrModule& module,
                               BakeMaterialScan& out) noexcept {
     out.space = BakeMaterialSpace::Material;
     out.unsupported.Clear();
+    out.sizedTextures.Clear();
     out.approximate.Reset();
     out.derivative.Reset();
     out.profile.Reset();
@@ -239,6 +266,10 @@ Result<void> ScanBakeMaterial(const material::IrModule& module,
     }
 
     if (auto reserved = out.unsupported.TryReserve(values.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = out.sizedTextures.TryReserve(values.Size()); !reserved) {
         return reserved;
     }
 

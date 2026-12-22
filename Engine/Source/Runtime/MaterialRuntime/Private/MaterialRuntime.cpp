@@ -1,6 +1,7 @@
 #include <Base/NumericLimits.h>
 #include <Base/TypeTraits.h>
 #include <Core/Math/MathUtility.h>
+#include <DeterministicMath/DeterministicMath.h>
 #include <MaterialRuntime/MaterialRuntime.h>
 #include <MaterialSchema/MaterialConstantProgram.h>
 #include <MaterialSchema/MaterialDoubleSplit.h>
@@ -36,6 +37,31 @@ constexpr usize TextureDimensions = 3;
 // UE FMath::Log2의 1/ln 2다(GenericPlatformMath.h:503–505).
 constexpr float InverseLn2Float = 1.4426950f;
 constexpr double InverseLn2Double = 1.442695040888963387;
+// 상수 블록 NaN의 bit다(고정 quiet NaN — DeterministicMath의 double NaN을 float로 줄인 값과 같다).
+constexpr uint32 CanonicalNanBits = 0x7FC00000u;
+
+// 초월 함수와 fmod는 CRT 대신 DeterministicMath로 계산한다: 조명 굽기(Ignis 결정 IGD56)가 이 값을
+// 그대로 구우므로 기계마다 같아야 한다. float는 double로 넓혀 계산하고 한 번 반올림한다.
+template <class T>
+T Rounded(double (*function)(double) noexcept, T value) noexcept {
+    return static_cast<T>(function(static_cast<double>(value)));
+}
+
+template <class T>
+T Rounded(double (*function)(double, double) noexcept, T left, T right) noexcept {
+    return static_cast<T>(function(static_cast<double>(left), static_cast<double>(right)));
+}
+
+// 상수 블록에 쓰는 값이다. NaN은 고정 bit로 바꾼다(CPU마다 기본 NaN의 부호가 다르다).
+float CanonicalFloat(float value) noexcept {
+    if (value == value) {
+        return value;
+    }
+
+    float quiet = 0.0f;
+    platform::MemoryCopy(&quiet, &CanonicalNanBits, sizeof(quiet));
+    return quiet;
+}
 
 template <class T>
 T SafeDivisor(T value) noexcept {
@@ -48,11 +74,11 @@ T SafeDivisor(T value) noexcept {
 }
 
 float UeFmod(float x, float y) noexcept {
-    return math::Abs(y) <= FmodSmallFloat ? 0.0f : platform::PlatformMath::Fmod(x, y);
+    return math::Abs(y) <= FmodSmallFloat ? 0.0f : Rounded(deterministic::Fmod, x, y);
 }
 
 double UeFmod(double x, double y) noexcept {
-    return math::Abs(y) <= FmodSmallDouble ? 0.0 : platform::PlatformMath::Fmod(x, y);
+    return math::Abs(y) <= FmodSmallDouble ? 0.0 : Rounded(deterministic::Fmod, x, y);
 }
 
 template <class T>
@@ -168,41 +194,41 @@ bool Unary(MaterialConstantOp op, T value, T& out) noexcept {
         out = static_cast<T>(1) / SafeDivisor(value);
         return true;
     case MaterialConstantOp::Sin:
-        out = platform::PlatformMath::Sin(value);
+        out = Rounded(deterministic::Sin, value);
         return true;
     case MaterialConstantOp::Cos:
-        out = platform::PlatformMath::Cos(value);
+        out = Rounded(deterministic::Cos, value);
         return true;
     case MaterialConstantOp::Tan:
-        out = platform::PlatformMath::Tan(value);
+        out = Rounded(deterministic::Tan, value);
         return true;
     case MaterialConstantOp::ASin:
-        out = platform::PlatformMath::Asin(UnitRange(value));
+        out = Rounded(deterministic::Asin, UnitRange(value));
         return true;
     case MaterialConstantOp::ACos:
-        out = platform::PlatformMath::Acos(UnitRange(value));
+        out = Rounded(deterministic::Acos, UnitRange(value));
         return true;
     case MaterialConstantOp::ATan:
-        out = platform::PlatformMath::Atan(value);
+        out = Rounded(deterministic::Atan, value);
         return true;
     case MaterialConstantOp::Exponential:
-        out = platform::PlatformMath::Exp(value);
+        out = Rounded(deterministic::Exp, value);
         return true;
     case MaterialConstantOp::Exponential2:
         // UE FMath::Exp2 = pow(2, x)(GenericPlatformMath.h:492–493).
-        out = platform::PlatformMath::Pow(static_cast<T>(2), value);
+        out = Rounded(deterministic::Pow, static_cast<T>(2), value);
         return true;
     case MaterialConstantOp::Logarithm:
-        out = platform::PlatformMath::Log(value);
+        out = Rounded(deterministic::Log, value);
         return true;
     case MaterialConstantOp::Logarithm2:
         // UE FMath::Log2 = ln(x) × 1/ln 2.
-        out = platform::PlatformMath::Log(value) * InverseLn2(value);
+        out = Rounded(deterministic::Log, value) * InverseLn2(value);
         return true;
     case MaterialConstantOp::Logarithm10:
         // UE FOpLog10: ln(x) × (1 / ln 10)(ShaderValue.cpp:981–987).
-        out = platform::PlatformMath::Log(value) *
-              (static_cast<T>(1) / platform::PlatformMath::Log(static_cast<T>(10)));
+        out = Rounded(deterministic::Log, value) *
+              (static_cast<T>(1) / Rounded(deterministic::Log, static_cast<T>(10)));
         return true;
     case MaterialConstantOp::Negate:
         out = -value;
@@ -240,7 +266,7 @@ bool Binary(MaterialConstantOp op, T left, T right, T& out) noexcept {
         out = UeFmod(left, SafeDivisor(right));
         return true;
     case MaterialConstantOp::ATan2:
-        out = platform::PlatformMath::Atan2(left, right);
+        out = Rounded(deterministic::Atan2, left, right);
         return true;
     default:
         return false;
@@ -571,16 +597,16 @@ Result<void> EvaluateMaterialConstants(const MaterialArtifact& artifact,
             const double number = value[component];
             switch (slot.kind) {
             case MaterialConstantSlotKind::Value:
-                out[first + component] = static_cast<float>(number);
+                out[first + component] = CanonicalFloat(static_cast<float>(number));
                 break;
             case MaterialConstantSlotKind::DoubleTile:
                 // 생성 원문 상수(MaterialSourceWriter DoubleLiteral)·Ignis 해석기와 같은 함수다
                 // (double로 floor(v / 크기 + 0.5)). UE GetTileFor는 float로 바꾼 뒤 floor한다(큰
                 // 값의 경계에서 다를 수 있다 — Rocks는 원문 쪽에 맞춘다).
-                out[first + component] = SplitMaterialDouble(number).tile;
+                out[first + component] = CanonicalFloat(SplitMaterialDouble(number).tile);
                 break;
             case MaterialConstantSlotKind::DoubleOffset:
-                out[first + component] = SplitMaterialDouble(number).offset;
+                out[first + component] = CanonicalFloat(SplitMaterialDouble(number).offset);
                 break;
             default:
                 return Result<void>::Failure(ErrorCode::CorruptData);

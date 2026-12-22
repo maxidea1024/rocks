@@ -16,10 +16,25 @@ constexpr uint32 WorldPositionWords = WarpWorldComponents * 2;
 constexpr uint32 TangentWords = WarpTangentSide * WarpTangentSide;
 constexpr uint32 CameraWords = WarpCameraSide * WarpCameraSide;
 
+// 컬렉션 값의 자리 폭이다(asset마다 벡터 여덟, 벡터마다 성분 넷)와 소수부다.
+constexpr uint32 CollectionVectorStep = 4;
+constexpr uint64 CollectionAssetStep = 32;
+constexpr uint64 CollectionAssets = 8;
+constexpr float CollectionFraction = 0.25f;
+
 } // namespace warp_supply_file
 
-BakeMaterialWarpSupply::BakeMaterialWarpSupply(const WarpInputs& inputs) noexcept
-    : inputs_(inputs), texCoord_(bake_material_test::ContextIndex("TexCoord")),
+float WarpCollectionValue(Guid asset, uint32 vector, uint32 component) noexcept {
+    using namespace warp_supply_file;
+    const uint64 place = (asset.low % CollectionAssets) * CollectionAssetStep +
+                         vector * CollectionVectorStep + component;
+    return static_cast<float>(place) + CollectionFraction;
+}
+
+BakeMaterialWarpSupply::BakeMaterialWarpSupply(const WarpInputs& inputs,
+                                               Span<const float> constants) noexcept
+    : inputs_(inputs), constants_(constants),
+      texCoord_(bake_material_test::ContextIndex("TexCoord")),
       vertexColor_(bake_material_test::ContextIndex("VertexColor")),
       worldPosition_(bake_material_test::ContextIndex("WorldPosition")),
       tangentToWorld_(bake_material_test::ContextIndex("TangentToWorld")),
@@ -132,25 +147,16 @@ Result<void> BakeMaterialWarpSupply::Extern(const material::IrValue& value,
     return Result<void>::Success();
 }
 
-Result<void> BakeMaterialWarpSupply::Parameter(const material::IrValue& value,
-                                               bake_material::BakeMaterialSlot out) noexcept {
-    (void)value;
-    (void)out;
-    return Result<void>::Failure(ErrorCode::Unsupported);
-}
-
 Result<void> BakeMaterialWarpSupply::Collection(const material::IrValue& value,
                                                 bake_material::BakeMaterialSlot out) noexcept {
-    (void)value;
-    (void)out;
-    return Result<void>::Failure(ErrorCode::Unsupported);
-}
+    const Guid asset{value.immediate[0], value.immediate[1]};
+    const uint32 vector = static_cast<uint32>(value.immediate[2]);
+    for (uint32 component = 0; component < out.width; ++component) {
+        out.Lane(0)[component] =
+            bake_material_test::Bits(WarpCollectionValue(asset, vector, component));
+    }
 
-Result<void> BakeMaterialWarpSupply::SubsurfaceProfile(const material::IrValue& value,
-                                                       uint32& row) noexcept {
-    (void)value;
-    row = 0;
-    return Result<void>::Failure(ErrorCode::Unsupported);
+    return Result<void>::Success();
 }
 
 } // namespace rocks::bake_material_warp

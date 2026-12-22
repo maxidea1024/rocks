@@ -13,8 +13,9 @@ using material::IrOp;
 struct OperationRow {
     IrOp op;
     BakeMaterialStatus status;
-    // 평가 함수다. null은 IG4a4가 채울 텍스처 셋(Texture·TextureSample·TextureSize)과 미지원
-    // Custom 셋이다.
+    // 평가 함수다. null은 상수 프로그램 전용 셋(Parameter·SubsurfaceProfile·TextureSize — 상수
+    // 블록이 값을 준다, 결정 IGD56), IG4a4가 채울 텍스처 둘(Texture·TextureSample)과 미지원 Custom
+    // 셋이다.
     BakeMaterialEvalFunction evaluate;
 };
 
@@ -110,7 +111,7 @@ constexpr OperationRow Operations[] = {
     {IrOp::Extern, Exact, bake_material::OpExtern},
     {IrOp::Interpolate, Exact, bake_material::OpInterpolate},
     {IrOp::Pending, Exact, bake_material::OpPending},
-    {IrOp::Parameter, Exact, bake_material::OpParameter},
+    {IrOp::Parameter, Exact, nullptr},
     {IrOp::CollectionValue, Exact, bake_material::OpCollectionValue},
     {IrOp::Texture, Exact, nullptr},
     {IrOp::TextureSample, Exact, nullptr},
@@ -124,7 +125,7 @@ constexpr OperationRow Operations[] = {
     {IrOp::CustomCall, Unsupported, nullptr},
     {IrOp::CustomOutput, Unsupported, nullptr},
     {IrOp::AggregateRef, Contract, bake_material::OpContract},
-    {IrOp::SubsurfaceProfile, Exact, bake_material::OpSubsurfaceProfile},
+    {IrOp::SubsurfaceProfile, Exact, nullptr},
 };
 
 static_assert(sizeof(Operations) / sizeof(Operations[0]) == material::IrOpCount,

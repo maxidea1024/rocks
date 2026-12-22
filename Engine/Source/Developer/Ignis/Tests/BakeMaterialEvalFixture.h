@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Private/Material/BakeMaterialEvaluator.h"
+#include "BakeMaterialTestConstants.h"
 #include "BakeMaterialTestInputs.h"
 
 #include <Core/Memory/SystemAllocator.h>
@@ -25,6 +26,9 @@ struct EvalFixture {
     TestInputs inputs;
     bake_material::BakeMaterialEvaluator evaluator{allocator};
     bake_material::BakeMaterialEvaluatorOptions options;
+    // 상수 블록 평가의 입력(Build 전에 정한다)과 그 결과다(inputs.constants가 가리킨다).
+    TestConstantOptions constantOptions;
+    Array<float> constants{allocator};
     material::IrValueId outputs[MaxTestOutputs] = {};
     uint32 outputCount = 0;
     // 결과로 더할 Vertex·Normal 진입점 값이다(Build 전에 Extra로 넣는다).
@@ -79,7 +83,7 @@ struct EvalFixture {
         extras[extraCount++] = material::IrResult{entry, slot, value};
     }
 
-    // values와 extras를 결과로 모듈을 만든다(준비 전).
+    // values와 extras를 결과로 모듈을 만들고 상수 블록을 평가한다(준비 전).
     bool BuildModule(Span<const material::IrValueId> values) noexcept {
         material::IrResult results[MaxTestOutputs + MaxTestExtras];
         outputCount = static_cast<uint32>(values.Size());
@@ -108,7 +112,11 @@ struct EvalFixture {
             }
         }
 
-        inputs.module = &module;
+        if (!EvaluateTestConstants(allocator, module, constantOptions, constants)) {
+            return false;
+        }
+
+        inputs.constants = constants.View();
         return true;
     }
 

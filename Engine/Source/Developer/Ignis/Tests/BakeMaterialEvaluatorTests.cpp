@@ -600,14 +600,20 @@ TEST(BakeMaterialEvaluator_FailuresNameTheValue) {
     }
 
     {
-        // 텍스처 셋은 IG4a4 몫이다: 피연산자 Texture 값이 먼저 Unsupported다.
+        // 텍스처 크기는 상수 블록 값이다. 멤버(Negate)를 거치지 않고 크기 값을 바로 평가하면
+        // 피연산자 Texture 값이 먼저 Unsupported다.
         EvalFixture f;
         IrTexture texture;
         texture.id = Guid{1, 2};
         texture.defaultAsset = texture.id;
         const IrValueId object = f.Take(f.builder.Texture(texture, 0));
-        const IrValueId outputs[] = {f.Take(f.builder.TextureSize(object, false))};
-        REQUIRE(f.Build(outputs));
+        const IrValueId outputs[] = {
+            f.Unary(IrOp::Negate, f.Take(f.builder.TextureSize(object, false)))};
+        REQUIRE(f.BuildModule(outputs));
+        const IrValueId size = f.module.Values()[f.outputs[0]].operands[0];
+        REQUIRE(f.module.Values()[size].op == IrOp::TextureSize);
+        f.outputs[0] = size;
+        REQUIRE(f.Prepare().IsOk());
         CHECK(f.Run(BakeMaterialLanes).Error() == ErrorCode::Unsupported);
         REQUIRE(f.evaluator.FailedValue() != NoIrValue);
         CHECK(f.module.Values()[f.evaluator.FailedValue()].op == IrOp::Texture);
@@ -883,11 +889,12 @@ TEST(BakeMaterialEvaluator_LogicArgumentsAndNarrowBranch) {
     CHECK(f.inputs.Calls("VertexColor") == 0u);
 }
 
-// 연산 테이블의 평가 함수 칸: IG4a2b 끝의 빈 칸은 텍스처 셋(IG4a4 몫)과 Custom 셋뿐이다(14.9.2절
-// IG4a2b "텍스처 셋을 IG4a4로 옮긴다").
+// 연산 테이블의 평가 함수 칸: 빈 칸은 텍스처 둘(IG4a4 몫), Custom 셋, 상수 블록 연산 셋
+// (Parameter·SubsurfaceProfile·TextureSize — 14.9.3절 "상수 블록")뿐이다.
 TEST(BakeMaterialEvaluator_OperationFunctions) {
-    const IrOp expected[] = {IrOp::Texture,         IrOp::TextureSample, IrOp::TextureSize,
-                             IrOp::CustomArguments, IrOp::CustomCall,    IrOp::CustomOutput};
+    const IrOp expected[] = {IrOp::Texture,         IrOp::TextureSample,    IrOp::TextureSize,
+                             IrOp::CustomArguments, IrOp::CustomCall,       IrOp::CustomOutput,
+                             IrOp::Parameter,       IrOp::SubsurfaceProfile};
     usize empty = 0;
     for (uint32 index = 0; index < IrOpCount; ++index) {
         const IrOp op = static_cast<IrOp>(index);

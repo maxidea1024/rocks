@@ -2,6 +2,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <DeterministicMath/DeterministicMath.h>
 #include <MaterialRuntime/MaterialArtifactSelection.h>
 #include <MaterialRuntime/MaterialRuntime.h>
 #include <MaterialSchema/MaterialConstantProgram.h>
@@ -25,6 +26,11 @@ uint64 FloatBits(float value) noexcept {
     uint32 bits = 0;
     platform::MemoryCopy(&bits, &value, sizeof(bits));
     return bits;
+}
+
+// double 결과를 float로 한 번 반올림한 값이다(평가기의 Float 명령 규칙).
+float Rounded(double value) noexcept {
+    return static_cast<float>(value);
 }
 
 uint64 DoubleBits(double value) noexcept {
@@ -194,7 +200,8 @@ TEST(MaterialRuntime_OperationsMatchUnreal) {
     CHECK(RunUnary(MaterialConstantOp::Reciprocal, 0.0f) == 1.0f / Delta);
     CHECK(RunBinary(MaterialConstantOp::Fmod, 5.5f, 2.0f) == 1.5f);
     CHECK(RunBinary(MaterialConstantOp::Fmod, -5.5f, 2.0f) == -1.5f);
-    CHECK(RunBinary(MaterialConstantOp::Modulo, 5.0f, 0.0f) == PlatformMath::Fmod(5.0f, Delta));
+    CHECK(RunBinary(MaterialConstantOp::Modulo, 5.0f, 0.0f) ==
+          Rounded(deterministic::Fmod(5.0, static_cast<double>(Delta))));
     CHECK(RunUnary(MaterialConstantOp::Round, -2.5f) == -2.0f);
     CHECK(RunUnary(MaterialConstantOp::Round, 2.5f) == 3.0f);
     CHECK(RunUnary(MaterialConstantOp::Sign, 0.0f) == 0.0f);
@@ -206,14 +213,17 @@ TEST(MaterialRuntime_OperationsMatchUnreal) {
     CHECK(RunUnary(MaterialConstantOp::Negate, 2.0f) == -2.0f);
     CHECK(RunUnary(MaterialConstantOp::Exponential2, 3.0f) == 8.0f);
     CHECK(RunUnary(MaterialConstantOp::Logarithm10, 100.0f) ==
-          PlatformMath::Log(100.0f) * (1.0f / PlatformMath::Log(10.0f)));
+          Rounded(deterministic::Log(100.0)) * (1.0f / Rounded(deterministic::Log(10.0))));
     CHECK(RunBinary(MaterialConstantOp::Min, 2.0f, -1.0f) == -1.0f);
-    CHECK(RunBinary(MaterialConstantOp::ATan2, 1.0f, 1.0f) == PlatformMath::Atan2(1.0f, 1.0f));
+    CHECK(RunBinary(MaterialConstantOp::ATan2, 1.0f, 1.0f) ==
+          Rounded(deterministic::Atan2(1.0, 1.0)));
     // UE FMath: Asin·Acos는 [−1, 1]로 자른다, Log2 = ln(x) × 1.4426950f, Exp2 = pow(2, x).
-    CHECK(RunUnary(MaterialConstantOp::ASin, 2.0f) == PlatformMath::Asin(1.0f));
-    CHECK(RunUnary(MaterialConstantOp::ACos, -3.0f) == PlatformMath::Acos(-1.0f));
-    CHECK(RunUnary(MaterialConstantOp::Logarithm2, 8.0f) == PlatformMath::Log(8.0f) * 1.4426950f);
-    CHECK(RunUnary(MaterialConstantOp::Exponential2, 0.5f) == PlatformMath::Pow(2.0f, 0.5f));
+    CHECK(RunUnary(MaterialConstantOp::ASin, 2.0f) == Rounded(deterministic::Asin(1.0)));
+    CHECK(RunUnary(MaterialConstantOp::ACos, -3.0f) == Rounded(deterministic::Acos(-1.0)));
+    CHECK(RunUnary(MaterialConstantOp::Logarithm2, 8.0f) ==
+          Rounded(deterministic::Log(8.0)) * 1.4426950f);
+    CHECK(RunUnary(MaterialConstantOp::Exponential2, 0.5f) ==
+          Rounded(deterministic::Pow(2.0, 0.5)));
     // preshader Clamp = min(max(x, lo), hi): lo > hi면 hi다.
     CHECK(RunClamp(0.0f, 2.0f, 1.0f) == 1.0f);
     CHECK(RunClamp(5.0f, 0.0f, 1.0f) == 1.0f);
@@ -222,6 +232,42 @@ TEST(MaterialRuntime_OperationsMatchUnreal) {
           ThroughTileOffset(3.0 / static_cast<double>(Delta)));
     CHECK(RunDoubleBinary(MaterialConstantOp::Min, 2.0, -1.0) == -1.0);
     CHECK(RunDoubleBinary(MaterialConstantOp::Fmod, 5.5, 2.0) == 1.5);
+}
+
+// 초월 함수는 DeterministicMath 값을 float로 한 번 반올림한 값이다(CRT에 기대지 않는다 — 9.4절
+// "결정성"). NaN은 고정 bit로 나온다.
+TEST(MaterialRuntime_DeterministicFunctions) {
+    const struct {
+        MaterialConstantOp op;
+        double (*function)(double) noexcept;
+    } unary[] = {{MaterialConstantOp::Sin, deterministic::Sin},
+                 {MaterialConstantOp::Cos, deterministic::Cos},
+                 {MaterialConstantOp::Tan, deterministic::Tan},
+                 {MaterialConstantOp::ASin, deterministic::Asin},
+                 {MaterialConstantOp::ACos, deterministic::Acos},
+                 {MaterialConstantOp::ATan, deterministic::Atan},
+                 {MaterialConstantOp::Exponential, deterministic::Exp},
+                 {MaterialConstantOp::Logarithm, deterministic::Log}};
+    const float inputs[] = {0.0f, 0.1f, 0.3f, 0.7f, 0.95f};
+    for (const auto& item : unary) {
+        for (const float input : inputs) {
+            CHECK(FloatBits(RunUnary(item.op, input)) ==
+                  FloatBits(Rounded(item.function(static_cast<double>(input)))));
+        }
+    }
+
+    // Double 명령은 double 결과를 그대로 쓴다.
+    CHECK(RunDoubleBinary(MaterialConstantOp::ATan2, 3.0, -2.0) ==
+          ThroughTileOffset(deterministic::Atan2(3.0, -2.0)));
+
+    constexpr uint64 CanonicalNan = 0x7FC00000u;
+    CHECK(FloatBits(RunUnary(MaterialConstantOp::Sqrt, -1.0f)) == CanonicalNan);
+    CHECK(FloatBits(RunUnary(MaterialConstantOp::Logarithm, -1.0f)) == CanonicalNan);
+    constexpr uint32 InfinityBits = 0x7F800000u;
+    float infinity = 0.0f;
+    platform::MemoryCopy(&infinity, &InfinityBits, sizeof(infinity));
+    CHECK(FloatBits(RunBinary(MaterialConstantOp::Subtract, infinity, infinity)) == CanonicalNan);
+    CHECK(FloatBits(RunBinary(MaterialConstantOp::Multiply, 0.0f, -infinity)) == CanonicalNan);
 }
 
 // 벡터 연산: 1성분 넓히기, swizzle, append, dot·cross·length, 0 벡터 normalize, clamp.

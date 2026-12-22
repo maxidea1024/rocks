@@ -2,6 +2,7 @@
 #include "../../MaterialCompiler/Tests/MaterialSupplyStubs.h"
 #include "../../ShaderCompiler/Tests/ShaderManagerTestSupport.h"
 #include "../Private/Material/BakeMaterialEvaluator.h"
+#include "BakeMaterialTestConstants.h"
 #include "BakeMaterialTestInputs.h"
 #include "BakeMaterialWarpCaseBuilder.h"
 #include "BakeMaterialWarpSupply.h"
@@ -14,6 +15,7 @@
 #include <MaterialCompiler/MaterialIrBuilder.h>
 #include <MaterialCompiler/MaterialIrModule.h>
 #include <MaterialCompiler/MaterialSourceWriter.h>
+#include <MaterialSchema/MaterialBindingNames.h>
 #include <MaterialSchema/MaterialContextFeature.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
 #include <Platform/Clock.h>
@@ -75,6 +77,8 @@ constexpr uint32 MismatchReportLimit = 4;
 constexpr float TexelCenter = 0.5f;
 // 0에서 먼 쪽 반올림의 반 칸이다(정수 경우 입력을 정수로 맞춘다).
 constexpr float RoundingHalf = 0.5f;
+// 상수 블록 이름 버퍼의 byte 수다("MaterialCollection" + 10진 번호 + NUL).
+constexpr usize MaterialBlockNameBytes = 48;
 // 그리는 셰이더 단계 수(정점·픽셀)다.
 constexpr uint32 StageCount = 2;
 // 의사 난수 섞기 상수다(32 bit 정수 hash — splitmix 계열).
@@ -279,16 +283,83 @@ const char* ModeName(uint32 mode) noexcept {
     return mode == WarpInterpolatedMode ? "interpolated" : "buffer";
 }
 
+// 생성 원문이 선언하는 상수 블록 하나다(반사 이름과 장치 버퍼).
+struct MaterialBlock {
+    char name[MaterialBlockNameBytes] = {};
+    graphics::ConstantBufferHandle buffer;
+};
+
+bool AddMaterialBlock(graphics::Device& device, const MaterialBlock& named,
+                      Span<const float> floats, Array<MaterialBlock>& blocks) noexcept {
+    auto created =
+        device.CreateConstantBuffer(graphics::ConstantBufferLifetime::SingleFrame,
+                                    Span<const uint8>(reinterpret_cast<const uint8*>(floats.Data()),
+                                                      floats.Size() * sizeof(float)));
+    if (!created) {
+        return false;
+    }
+
+    MaterialBlock block = named;
+    block.buffer = created.Value();
+    if (!blocks.TryPushBack(block)) {
+        device.Retire(created.Value());
+        return false;
+    }
+
+    return true;
+}
+
+// module의 상수 블록 버퍼다: MaterialConstants(있으면 — constants 그대로)와 컬렉션마다
+// MaterialCollection<k>(WarpCollectionValue). 실패해도 만든 것은 blocks에 남는다(부르는 쪽이
+// Retire).
+bool MakeMaterialBlocks(Allocator& allocator, graphics::Device& device,
+                        const material::IrModule& module, Span<const float> constants,
+                        Array<MaterialBlock>& blocks) noexcept {
+    if (constants.Size() > 0) {
+        MaterialBlock block;
+        const StringView name = material::MaterialConstantsName;
+        (void)snprintf(block.name, sizeof(block.name), "%.*s", static_cast<int>(name.ByteCount()),
+                       name.Data());
+        if (!AddMaterialBlock(device, block, constants, blocks)) {
+            return false;
+        }
+    }
+
+    const Span<const material::IrCollection> collections = module.Collections();
+    for (usize index = 0; index < collections.Size(); ++index) {
+        Array<float> floats(allocator);
+        for (uint32 vector = 0; vector < collections[index].vectors; ++vector) {
+            for (uint32 component = 0; component < WarpSlotFloats; ++component) {
+                if (!floats.TryPushBack(
+                        WarpCollectionValue(collections[index].asset, vector, component))) {
+                    return false;
+                }
+            }
+        }
+
+        MaterialBlock block;
+        (void)snprintf(block.name, sizeof(block.name), "MaterialCollection%zu", index);
+        if (!AddMaterialBlock(device, block, floats.View(), blocks)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace warp_harness_file
 
 struct BakeMaterialWarpHarness::Entry {
-    explicit Entry(Allocator& allocator) noexcept : module(allocator), source(allocator) {
+    explicit Entry(Allocator& allocator) noexcept
+        : module(allocator), constants(allocator), source(allocator) {
     }
 
     const WarpCase* item = nullptr;
     material::IrModule module;
     material::IrValueId preview = material::NoIrValue;
     WarpInputs inputs;
+    // 상수 블록 float다(CPU 공급과 GPU cbuffer가 같은 배열을 읽는다).
+    Array<float> constants;
     // 공급 stub + 생성 원문이다(/Engine/Generated/Material.rsh).
     String source;
     // 모드마다의 CPU Preview 값이다([픽셀][성분]).
@@ -368,7 +439,7 @@ bool BakeMaterialWarpHarness::EvaluateCpu(Entry& entry, uint32 mode) noexcept {
         return false;
     }
 
-    BakeMaterialWarpSupply supply(entry.inputs);
+    BakeMaterialWarpSupply supply(entry.inputs, entry.constants.View());
     float barycentrics[bake_material::BakeMaterialLanes * 2] = {};
     for (uint32 triangle = 0; triangle < WarpTriangles; ++triangle) {
         uint64 owned = 0;
@@ -470,6 +541,17 @@ uint32 BakeMaterialWarpHarness::Prepare(Span<const WarpCase> cases) noexcept {
             if (result.entry == material::IrEntry::Preview) {
                 entry.preview = result.value;
             }
+        }
+
+        // 상수 블록이다(굽기와 같은 함수 — 파라미터는 모듈 기본값).
+        bake_material_test::TestConstantOptions constantOptions;
+        constantOptions.profileRow = item.profileRow;
+        if (auto evaluated = bake_material_test::EvaluateTestConstants(
+                allocator_, entry.module, constantOptions, entry.constants);
+            !evaluated) {
+            report("constant block evaluation failed", evaluated.Error());
+            ++failures;
+            continue;
         }
 
         // 생성 원문이다(traits tangentSpaceNormal·signedNormal 거짓 — 14.9.2절 IG4a2c "traits").
@@ -796,6 +878,11 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
             graphics::ConstantBufferLifetime::SingleFrame,
             Span<const uint8>(reinterpret_cast<const uint8*>(constants), ConstantBytes));
 
+        // 생성 원문의 상수 블록이다(materialFloats·컬렉션).
+        Array<MaterialBlock> blocks(allocator_);
+        const bool blocksMade =
+            MakeMaterialBlocks(allocator_, device, entry.module, entry.constants.View(), blocks);
+
         const auto retire = [&]() noexcept {
             for (const graphics::ShaderHandle shader : shaders) {
                 device.Retire(shader);
@@ -816,9 +903,13 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
             if (constantBuffer) {
                 device.Retire(constantBuffer.Value());
             }
+
+            for (const MaterialBlock& block : blocks) {
+                device.Retire(block.buffer);
+            }
         };
 
-        if (!pipeline || !view || !constantBuffer) {
+        if (!pipeline || !view || !constantBuffer || !blocksMade) {
             fail(!made ? "shader creation failed" : "pipeline or input creation failed");
             DumpFailure(name, entry.source.View());
             retire();
@@ -849,6 +940,12 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
             if (auto slot = graphics::FindConstantBufferSlot(layout, ConstantsName)) {
                 commands.SetConstantBuffer(deviceStages[stage], slot.Value(),
                                            constantBuffer.Value());
+            }
+
+            for (const MaterialBlock& block : blocks) {
+                if (auto slot = graphics::FindConstantBufferSlot(layout, StringView(block.name))) {
+                    commands.SetConstantBuffer(deviceStages[stage], slot.Value(), block.buffer);
+                }
             }
 
             if (auto slot = graphics::FindTextureSlot(layout, NoiseGradientName)) {

@@ -2,6 +2,7 @@
 
 #include <Core/Result.h>
 #include <Core/Text/NamePool.h>
+#include <MaterialCook/MaterialArtifactConstantSource.h>
 #include <MaterialCook/MaterialArtifactLinks.h>
 #include <MaterialCook/MaterialTranslationNugget.h>
 #include <MaterialCook/MaterialTranslationValue.h>
@@ -26,5 +27,23 @@ ROCKS_MATERIALCOOK_API Result<void> MakeMaterialArtifact(const MaterialTranslati
                                                          NamePool& names,
                                                          const MaterialArtifactLinks& links,
                                                          material::MaterialArtifact& out) noexcept;
+
+// artifact의 상수 부분(floatVectors·constants·program·parameters·textures)만 만든다. 생성 원문이
+// 필요 없어 조명 굽기(Docs/Design/Ignis 14.9.3절 "상수 블록")가 직접 부르고, MakeMaterialArtifact도
+// 이 함수를 쓴다. 다섯 필드를 비우고 채우며 다른 필드는 건드리지 않는다. links의
+// parameters·textures· textureParameters·subsurfaceProfiles를 읽는다(규칙과 오류는
+// MakeMaterialArtifact와 같다. 파라미터 수는 links.parameters의 길이다).
+//
+// 사용 예:
+//   material::MaterialConstants constants(allocator);
+//   BuildMaterialConstants(module, constants);
+//   MaterialArtifactConstantSource source;
+//   source.steps = constants.steps.View(); // members·floatVectors·textures도 채운다
+//   MakeMaterialArtifactConstants(source, links, artifact);
+//   EvaluateMaterialConstants(artifact, inputs, workspace, floats);
+ROCKS_MATERIALCOOK_API Result<void>
+MakeMaterialArtifactConstants(const MaterialArtifactConstantSource& source,
+                              const MaterialArtifactLinks& links,
+                              material::MaterialArtifact& out) noexcept;
 
 } // namespace rocks

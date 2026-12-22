@@ -3,22 +3,19 @@
 #include "../Private/Material/BakeMaterialInputs.h"
 
 #include <Base/NumericLimits.h>
-#include <MaterialCompiler/MaterialIrModule.h>
+#include <MaterialCompiler/MaterialIrValue.h>
 #include <MaterialSchema/MaterialContextValue.h>
-#include <MaterialSchema/MaterialDoubleSplit.h>
 #include <Platform/Memory.h>
 
 // 해석기 시험 공급이다(Docs/Design/Ignis 14.9.7절 "해석기" — CPU 단독). 문맥 값 번호마다 칸 값을
-// 두고, 파라미터는 모듈 파라미터 테이블의 기본값(Double은 SplitMaterialDouble — 런타임 상수
-// 프로그램과 같다), 컬렉션은 (index, vectors, 0, 1), profile 행은 profile id 하위 byte다.
+// 두고, 상수 블록 float는 시험이 constants에 준다(EvalFixture는 BakeMaterialTestConstants.h로
+// 채운다). 컬렉션은 (index, vectors, 0, 1)이다.
 namespace rocks::bake_material_test {
 
 // 꼭짓점 없음(NoBakeMaterialCorner) 호출의 꼭짓점 칸 번호다.
 inline constexpr uint32 NoCornerSlot = bake_material::BakeMaterialCorners;
 inline constexpr uint32 CornerSlots = bake_material::BakeMaterialCorners + 1;
 inline constexpr uint32 MaxTestInputs = 8;
-// profile 행은 id 하위 byte다.
-inline constexpr uint64 ProfileRowMask = 0xFFu;
 
 inline uint32 Bits(float value) noexcept {
     uint32 bits = 0;
@@ -88,21 +85,15 @@ public:
             }
         }
 
-        parameterCalls = 0;
         collectionCalls = 0;
-        profileCalls = 0;
     }
 
-    // 파라미터 기본값을 읽을 모듈이다.
-    const material::IrModule* module = nullptr;
+    // 상수 블록 float다(floatVectors × 4개).
+    Span<const float> constants;
     // 인자 있는 마지막 Extern 호출의 인자 수와 첫 인자 칸 0의 첫 word다.
     uint32 lastArgumentCount = 0;
     uint32 lastArgumentWord = 0;
-    uint32 parameterCalls = 0;
     uint32 collectionCalls = 0;
-    uint32 profileCalls = 0;
-    // 참이면 profile 행을 id 하위 32 bit 그대로 준다(255 넘는 행 — 공급 계약 위반 시험).
-    bool unmaskedProfileRow = false;
 
     Result<void> Extern(const material::IrValue& value,
                         Span<const bake_material::BakeMaterialSlot> arguments,
@@ -138,35 +129,8 @@ public:
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    Result<void> Parameter(const material::IrValue& value,
-                           bake_material::BakeMaterialSlot out) noexcept override {
-        ++parameterCalls;
-        if (module == nullptr) {
-            return Result<void>::Failure(ErrorCode::NotFound);
-        }
-
-        for (const material::IrParameter& parameter : module->Parameters()) {
-            if (parameter.id.high != value.immediate[0] || parameter.id.low != value.immediate[1]) {
-                continue;
-            }
-
-            const bool split = parameter.type.scalar == material::IrScalar::Double;
-            for (uint32 component = 0; component < parameter.type.components; ++component) {
-                if (split) {
-                    const material::MaterialDoubleParts parts =
-                        material::SplitMaterialDouble(parameter.defaults[component]);
-                    out.Lane(0)[component * 2] = Bits(parts.tile);
-                    out.Lane(0)[component * 2 + 1] = Bits(parts.offset);
-                } else {
-                    out.Lane(0)[component] =
-                        Bits(static_cast<float>(parameter.defaults[component]));
-                }
-            }
-
-            return Result<void>::Success();
-        }
-
-        return Result<void>::Failure(ErrorCode::NotFound);
+    Span<const float> Constants() const noexcept override {
+        return constants;
     }
 
     Result<void> Collection(const material::IrValue& value,
@@ -178,13 +142,6 @@ public:
             out.Lane(0)[component] = Bits(values[component]);
         }
 
-        return Result<void>::Success();
-    }
-
-    Result<void> SubsurfaceProfile(const material::IrValue& value, uint32& row) noexcept override {
-        ++profileCalls;
-        row = static_cast<uint32>(unmaskedProfileRow ? value.immediate[1]
-                                                     : value.immediate[1] & ProfileRowMask);
         return Result<void>::Success();
     }
 

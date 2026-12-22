@@ -88,13 +88,10 @@ Result<void> OpAddressDemote(const BakeMaterialEvalContext& context, const mater
 Result<void> OpExtern(const BakeMaterialEvalContext& context, const material::IrValue& value,
                       BakeMaterialSlot out) noexcept;
 
-// 파라미터·컬렉션·profile 행(BakeMaterialEvalExtern.cpp — 공급 호출, 한 칸).
-Result<void> OpParameter(const BakeMaterialEvalContext& context, const material::IrValue& value,
-                         BakeMaterialSlot out) noexcept;
+// 컬렉션 벡터(BakeMaterialEvalExtern.cpp — 공급 호출, 한 칸). 파라미터·profile 행은 상수 블록이
+// 준다(평가기 — 결정 IGD56).
 Result<void> OpCollectionValue(const BakeMaterialEvalContext& context,
                                const material::IrValue& value, BakeMaterialSlot out) noexcept;
-Result<void> OpSubsurfaceProfile(const BakeMaterialEvalContext& context,
-                                 const material::IrValue& value, BakeMaterialSlot out) noexcept;
 
 // Pending 자리 값(BakeMaterialEvalStructure.cpp)이다. 형별 0이고, 고른 칸 진단은 평가기가 칸 mask로
 // 한다(14.9.2절 IG4a2b "Pending").

@@ -1,5 +1,7 @@
 #include "BakeMaterialValueBuild.h"
 
+#include "BakeMaterialConstantBlock.h"
+
 #include <Material/MaterialInstanceParameters.h>
 #include <Material/MaterialReferenceTables.h>
 #include <Material/ParameterCollectionFlatten.h>
@@ -96,7 +98,7 @@ Result<BakeMaterialValueStatus> BuildBakeMaterialValues(Allocator& allocator,
                                                         BakeMaterialValues& out) noexcept {
     using namespace bake_material_value_build;
     out.parameters.Clear();
-    out.parameterLinks.Clear();
+    out.constants.Clear();
     out.slotTextures.Clear();
     out.collections.Clear();
     out.collectionVectors.Clear();
@@ -110,7 +112,8 @@ Result<BakeMaterialValueStatus> BuildBakeMaterialValues(Allocator& allocator,
         return FailWith(resolved.Error());
     }
 
-    // 쿠킹과 같은 표와 연결이다. subsurface profile 행은 늘 기본 행이라(IGD53) 단계는 잇지 않는다.
+    // 쿠킹과 같은 표와 연결이다. subsurface profile 행은 늘 기본 행이라(IGD53) 단계는 잇지 않는다
+    // (MakeBakeMaterialConstants가 기본 profile로 잇는다).
     MaterialTranslationLinkSource source;
     source.origins = inputs.module->ParameterOrigins();
     source.parameters = inputs.module->Parameters();
@@ -145,8 +148,10 @@ Result<BakeMaterialValueStatus> BuildBakeMaterialValues(Allocator& allocator,
         return FailWith(applied.Error());
     }
 
-    if (auto copied = out.parameterLinks.TryAppend(links.Value().parameters); !copied) {
-        return FailWith(copied.Error());
+    if (auto made =
+            MakeBakeMaterialConstants(allocator, *inputs.module, links.Value(), out.program);
+        !made) {
+        return FailWith(made.Error());
     }
 
     if (auto filled = FillSlotTextures(links.Value(), references, parameterTextures.View(), out);

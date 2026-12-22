@@ -3,10 +3,9 @@
 #include "BakeMaterialEvalCommon.h"
 
 #include <MaterialCompiler/MaterialContextValueType.h>
-#include <MaterialSchema/MaterialConstantProgram.h>
 #include <MaterialSchema/MaterialContextValue.h>
 
-// 공급 호출(문맥 값·파라미터·컬렉션·profile)과 계약 위반 연산이다(Docs/Design/Ignis 14.9.2절 "형
+// 공급 호출(문맥 값·컬렉션)과 계약 위반 연산이다(Docs/Design/Ignis 14.9.2절 "형
 // 계약"·"계약 위반 넷"·IG4a2b "공급 호출").
 namespace rocks::bake_material_extern {
 
@@ -102,32 +101,9 @@ Result<void> OpExtern(const BakeMaterialEvalContext& context, const material::Ir
         value, Span<const BakeMaterialSlot>(arguments, value.operandCount), *context.batch, out);
 }
 
-Result<void> OpParameter(const BakeMaterialEvalContext& context, const material::IrValue& value,
-                         BakeMaterialSlot out) noexcept {
-    return context.inputs->Parameter(value, out);
-}
-
 Result<void> OpCollectionValue(const BakeMaterialEvalContext& context,
                                const material::IrValue& value, BakeMaterialSlot out) noexcept {
     return context.inputs->Collection(value, out);
-}
-
-Result<void> OpSubsurfaceProfile(const BakeMaterialEvalContext& context,
-                                 const material::IrValue& value, BakeMaterialSlot out) noexcept {
-    // 런타임 상수 프로그램과 같은 식이다(MaterialRuntime.cpp — float(row) / 255). 행은 GBuffer 8
-    // bit 칸이라 255 넘는 행은 공급 계약 위반이다(조용히 1을 넘기지 않는다).
-    constexpr uint32 MaxProfileRow = 255;
-    uint32 row = 0;
-    if (auto supplied = context.inputs->SubsurfaceProfile(value, row); !supplied) {
-        return supplied;
-    }
-
-    if (row > MaxProfileRow) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    out.Lane(0)[0] = EvalBits(static_cast<float>(row) / material::SubsurfaceProfileRowDivisor);
-    return Result<void>::Success();
 }
 
 Result<void> OpContract(const BakeMaterialEvalContext&, const material::IrValue&,

@@ -1,7 +1,6 @@
 // 머티리얼 해석기 단계 시험이다(Docs/Design/Ignis 14.9.2절 IG4a2b 시험 — CPU 단독): 정점·픽셀 단계
 // 분리와 꼭짓점 공급, 보간 식, 픽셀 TexCoord(CustomizedUv 보간·없음·채널 8 이상·하네스 Supply),
-// PixelNormal(Normal 결과·signedNormal), quad 미분, Pending 칸 mask, 라이브러리 서명·즉시값, 공급
-// 호출 셋.
+// PixelNormal(Normal 결과·signedNormal), quad 미분, Pending 칸 mask, 라이브러리 서명·즉시값.
 #include "../Private/Material/BakeMaterialEvalFunctions.h"
 #include "../Private/Material/BakeMaterialNoise.h"
 #include "../Private/Material/BakeMaterialStageReach.h"
@@ -671,64 +670,6 @@ TEST(BakeMaterialEvaluatorStage_Library) {
         CHECK(Same(d.Value(0, lane),
                    bake_material_noise::BakeMaterialNoiseDouble(parts, 0.25f, settings)));
     }
-}
-
-// 공급 호출 셋: 파라미터(Scalar·Vector·DoubleVector — Double은 공급이 tile·offset으로 나눈다),
-// 컬렉션, profile 행(float(row) / 255).
-TEST(BakeMaterialEvaluatorStage_SupplyCalls) {
-    EvalFixture f;
-    IrParameter scalar;
-    scalar.id = Guid{3, 1};
-    scalar.defaults[0] = 0.75;
-    IrParameter vector;
-    vector.id = Guid{3, 2};
-    vector.kind = IrParameterKind::Vector;
-    vector.type = IrFloat(4);
-    const double vectorDefaults[] = {1.0, 2.0, 3.0, 4.0};
-    IrParameter position;
-    position.id = Guid{3, 3};
-    position.kind = IrParameterKind::DoubleVector;
-    position.type = IrDouble(4);
-    const double positionDefaults[] = {1.0e7 + 0.5, -3.0, 4194304.25, 0.0};
-    for (uint32 component = 0; component < 4; ++component) {
-        vector.defaults[component] = vectorDefaults[component];
-        position.defaults[component] = positionDefaults[component];
-    }
-
-    constexpr uint32 ProfileRow = 51;
-    const IrValueId outputs[] = {
-        f.Take(f.builder.Parameter(scalar)), f.Take(f.builder.Parameter(vector)),
-        f.Take(f.builder.Parameter(position)), f.Take(f.builder.CollectionValue(Guid{4, 1}, 2, 5)),
-        f.Take(f.builder.SubsurfaceProfile(Guid{5, ProfileRow}))};
-    REQUIRE(f.Build(outputs));
-    REQUIRE(f.Run(BakeMaterialLanes).IsOk());
-
-    CHECK(Same(f.Value(0, 0), 0.75f));
-    for (uint32 component = 0; component < 4; ++component) {
-        CHECK(Same(f.Value(1, 0, component), static_cast<float>(vectorDefaults[component])));
-        const MaterialDoubleParts parts = SplitMaterialDouble(positionDefaults[component]);
-        CHECK(Same(f.Value(2, 0, component * 2), parts.tile));
-        CHECK(Same(f.Value(2, 0, component * 2 + 1), parts.offset));
-    }
-
-    const float collection[] = {2.0f, 5.0f, 0.0f, 1.0f};
-    for (uint32 component = 0; component < 4; ++component) {
-        CHECK(Same(f.Value(3, 0, component), collection[component]));
-    }
-
-    CHECK(Same(f.Value(4, 0), static_cast<float>(ProfileRow) / 255.0f));
-    CHECK(!f.Out(0).wide && !f.Out(3).wide && !f.Out(4).wide);
-    CHECK(f.inputs.parameterCalls == 3u);
-    CHECK(f.inputs.collectionCalls == 1u);
-    CHECK(f.inputs.profileCalls == 1u);
-
-    // 255 넘는 profile 행은 공급 계약 위반이다(GBuffer 8 bit 칸 — 1을 넘기지 않는다).
-    EvalFixture wide;
-    wide.inputs.unmaskedProfileRow = true;
-    constexpr uint32 WideRow = 256;
-    const IrValueId profiles[] = {wide.Take(wide.builder.SubsurfaceProfile(Guid{5, WideRow}))};
-    REQUIRE(wide.Build(profiles));
-    CHECK(wide.Run(BakeMaterialLanes).Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace bake_material_evaluator_stage_tests_file

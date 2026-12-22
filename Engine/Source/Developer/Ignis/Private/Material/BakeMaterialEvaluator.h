@@ -11,6 +11,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <MaterialCompiler/MaterialConstants.h>
 #include <MaterialCompiler/MaterialIrValue.h>
 
 namespace rocks::material {
@@ -43,6 +44,10 @@ class IrModule;
 //       BakeMaterialSlot color = evaluator.Slot(baseColor);   // 다음 Evaluate까지 유효
 //   }
 //
+// 상수 블록(14.9.3절, 결정 IGD56): 생성 원문이 상수 블록에서 읽는 값(BuildMaterialConstants의
+// 멤버)은 평가기도 계산하지 않고 공급의 Constants()에서 읽는다. 그 피연산자(Parameter 등)는
+// 평가하지 않는다.
+//
 // 결정성: Evaluate는 계산을 RunWithDeterministicFloatingPoint 안에서 한다(14.9.2절 "결정성"). 같은
 // 입력이면 기계·스레드에 관계없이 같은 bit다.
 // 수명: module은 Prepare부터 마지막 Evaluate·Slot까지 살아 있어야 한다(값을 복사하지 않는다).
@@ -58,20 +63,21 @@ public:
 
     // module의 roots에서 단계마다 닿는 값을 표시하고 칸을 잡는다(할당은 여기서만). 앞 준비를
     // 지운다.
-    // 오류: 할당 실패, 계약 위반(InvalidArgument — 범위 밖 뿌리, 값보다 뒤 번호인 피연산자·피연산자
-    // 수 초과, 정점 닿음의 빈도 Pixel 값, CustomizedUv 결과 번호가 0..N−1 연속이 아니거나 형이
-    // Float2가 아님, Normal 결과 형이 Float3가 아님. FailedValue가 그 값, 뿌리·결과 목록이면
-    // NoIrValue), 형 계약 위반(TypeMismatch — Library 서명).
+    // 오류: 할당 실패, 계약 위반(InvalidArgument — 범위 밖 뿌리·결과, 값보다 뒤 번호인
+    // 피연산자·피연산자 수 초과(닿지 않은 값도 본다), 정점 닿음의 빈도 Pixel 값, CustomizedUv 결과
+    // 번호가 0..N−1 연속이 아니거나 형이 Float2가 아님, Normal 결과 형이 Float3가 아님.
+    // FailedValue가 그 값, 뿌리·결과 목록이면 NoIrValue), 형 계약 위반(TypeMismatch — Library
+    // 서명).
     Result<void> Prepare(const material::IrModule& module, Span<const material::IrValueId> roots,
                          const BakeMaterialEvaluatorOptions& options = {}) noexcept;
 
     // 묶음 하나를 평가한다. batch.laneCount는 1–64다. 정점 단계가 있는 격자 묶음은 barycentrics가
     // 있어야 한다.
     // 오류: 계약 위반(InvalidArgument — 담는 칸이 Pending을 고름이면 FailedValue는 그 Pending
-    // 가운데 가장 작은 번호), 형 계약 위반(TypeMismatch — Extern 형이 문맥 값 테이블과 다름), 평가
-    // 함수가 아직 없는 연산(Unsupported), 공급 오류(그대로). 모두 FailedValue가 그 값이다. Prepare
-    // 전이거나 칸 수가 범위 밖이거나 필요한 barycentrics가 없으면 InvalidArgument다(FailedValue는
-    // NoIrValue).
+    // 가운데 가장 작은 번호, 닿은 상수 블록 값이 있는데 Constants()의 수가 다름), 형 계약
+    // 위반(TypeMismatch — Extern 형이 문맥 값 테이블과 다름), 평가 함수가 아직 없는
+    // 연산(Unsupported), 공급 오류(그대로). 모두 FailedValue가 그 값이다. Prepare 전이거나 칸 수가
+    // 범위 밖이거나 필요한 barycentrics가 없으면 InvalidArgument다(FailedValue는 NoIrValue).
     Result<void> Evaluate(const BakeMaterialBatch& batch, BakeMaterialInputs& inputs) noexcept;
 
     // id의 칸이다(Evaluate 뒤 다음 Evaluate·Prepare까지 유효 — 픽셀 단계 값). 닿지 않은 값·범위
@@ -90,6 +96,8 @@ private:
         uint8 stage = 0;
     };
 
+    // 모든 값의 피연산자 수·순서를 보고 상수 블록 멤버(잎)를 찾는다.
+    Result<void> FindConstantBlock(const material::IrModule& module) noexcept;
     Result<void> MarkStages(const material::IrModule& module,
                             Span<const material::IrValueId> roots) noexcept;
     Result<void> AllocateSlots() noexcept;
@@ -101,6 +109,8 @@ private:
     void ResetVertexComputed() noexcept;
     Result<void> Visit(material::IrValueId root) noexcept;
     Result<void> Compute(material::IrValueId id) noexcept;
+    // 상수 블록 멤버인 값의 칸을 Constants()에서 채운다.
+    Result<void> ReadConstants(material::IrValueId id) noexcept;
     // Pending 칸 mask를 갱신한다(14.9.2절 IG4a2b "Pending").
     void UpdatePendingMasks(material::IrValueId id) noexcept;
     // Branch 조건 칸이 묶음 전체에서 같은 값인가다. 같으면 value에 그 값을 둔다.
@@ -108,6 +118,11 @@ private:
 
     Span<const material::IrValue> values_;
     Array<material::IrValueId> roots_;
+    // 모듈의 상수 블록 layout과, 값마다의 멤버 여부(0·1)·첫 멤버 번호다(Double은 tile 다음 멤버가
+    // offset이다).
+    material::MaterialConstants constants_;
+    Array<uint8> constantLeaves_;
+    Array<uint32> constantMembers_;
     // 단계별 닿음이다(값 번호마다 0·1).
     Array<uint8> pixelReach_;
     Array<uint8> vertexReach_;

@@ -10,14 +10,16 @@
 //   칸, 행렬은 cbuffer 값이다.
 // - 정점 단계(batch.corner 0–2): 지금 삼각형(SetTriangle)의 꼭짓점 c다. TexCoord(k) = 꼭짓점 UV +
 //   (k, k), 정점 색 = (u, v, 1 − u, 1), world 위치 0, 행렬은 cbuffer 값이다.
-// 그 밖의 문맥 값·파라미터·컬렉션·profile은 IG4a3 몫이라 Unsupported다.
+// - 상수 블록은 하네스가 계산한 float이고(GPU의 materialFloats와 같은 배열), 컬렉션 벡터는
+//   WarpCollectionValue다(GPU의 MaterialCollection<k> 칸도 같은 함수로 채운다).
+// 그 밖의 문맥 값은 Unsupported다(경우가 쓰지 않는다).
 //
 // 사용 예:
-//   BakeMaterialWarpSupply supply(inputs);
+//   BakeMaterialWarpSupply supply(inputs, constants.View());
 //   supply.SetTriangle(1);
 //   evaluator.Evaluate(batch, supply);
 //
-// 수명: inputs는 supply보다 오래 살아야 한다.
+// 수명: inputs와 constants는 supply보다 오래 살아야 한다.
 namespace rocks::bake_material_warp {
 
 // 캔버스 삼각형 수와 꼭짓점 UV다(T0 = (0, 0)·(1, 0)·(1, 1), T1 = (0, 0)·(1, 1)·(0, 1) — 14.9.2절
@@ -27,9 +29,12 @@ inline constexpr uint32 WarpTriangleCorners = 3;
 inline constexpr float WarpCornerUvs[WarpTriangles][WarpTriangleCorners][2] = {
     {{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}}, {{0.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}}};
 
+// 컬렉션 asset의 벡터 vector 성분 component 값이다(자리마다 다르고 float로 정확한 값).
+float WarpCollectionValue(Guid asset, uint32 vector, uint32 component) noexcept;
+
 class BakeMaterialWarpSupply final : public bake_material::BakeMaterialInputs {
 public:
-    explicit BakeMaterialWarpSupply(const WarpInputs& inputs) noexcept;
+    BakeMaterialWarpSupply(const WarpInputs& inputs, Span<const float> constants) noexcept;
 
     // 정점 단계 공급이 쓰는 삼각형(0·1)이다.
     void SetTriangle(uint32 triangle) noexcept {
@@ -40,11 +45,12 @@ public:
                         Span<const bake_material::BakeMaterialSlot> arguments,
                         const bake_material::BakeMaterialBatch& batch,
                         bake_material::BakeMaterialSlot out) noexcept override;
-    Result<void> Parameter(const material::IrValue& value,
-                           bake_material::BakeMaterialSlot out) noexcept override;
+    Span<const float> Constants() const noexcept override {
+        return constants_;
+    }
+
     Result<void> Collection(const material::IrValue& value,
                             bake_material::BakeMaterialSlot out) noexcept override;
-    Result<void> SubsurfaceProfile(const material::IrValue& value, uint32& row) noexcept override;
 
 private:
     // 칸 lane(픽셀 번호 또는 꼭짓점)의 값을 words에 쓴다. 오류: 모르는 문맥 값·채널 범위 밖.
@@ -52,6 +58,7 @@ private:
                       uint32 width) const noexcept;
 
     const WarpInputs& inputs_;
+    Span<const float> constants_;
     uint32 texCoord_ = 0;
     uint32 vertexColor_ = 0;
     uint32 worldPosition_ = 0;

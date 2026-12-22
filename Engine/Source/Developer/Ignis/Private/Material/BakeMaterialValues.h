@@ -5,6 +5,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
+#include <MaterialSchema/MaterialArtifact.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <Object/ObjectHandle.h>
 
@@ -16,17 +17,21 @@ namespace rocks::bake_material {
 
 struct BakeMaterialValues {
     explicit BakeMaterialValues(Allocator& allocator) noexcept
-        : parameters(allocator), parameterLinks(allocator), slotTextures(allocator),
+        : parameters(allocator), program(allocator), constants(allocator), slotTextures(allocator),
           collections(allocator), collectionVectors(allocator) {
     }
 
     BakeMaterialValues(const BakeMaterialValues&) = delete;
     BakeMaterialValues& operator=(const BakeMaterialValues&) = delete;
 
-    // 인스턴스 사슬 override를 덮은 파라미터 표다(값은 defaults).
+    // 인스턴스 사슬 override를 덮은 파라미터 표다(값은 defaults — 상수 블록 평가의 입력).
     Array<material::MaterialParameterInfo> parameters;
-    // 번역 파라미터 번호(IR Parameter 즉시값 [3]) → parameters 번호다.
-    Array<uint32> parameterLinks;
+    // 상수 프로그램이다(artifact의 상수 부분만 —
+    // floatVectors·constants·program·parameters·textures. parameters 번호는 위 표를 가리킨다).
+    material::MaterialArtifact program;
+    // 상수 블록 float다. 텍스처 크기를 안 뒤 EvaluateBakeMaterialConstants가 채운다(그 전에는
+    // 비었다).
+    Array<float> constants;
     // 번역 텍스처 slot(IrModule::Textures 순)마다의 텍스처다. 파라미터 slot은 override를 반영하고,
     // 값이 없으면 번역의 기본 텍스처다.
     Array<ObjectHandle> slotTextures;

@@ -6,6 +6,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <MaterialCompiler/MaterialContextValueType.h>
 #include <MaterialCompiler/MaterialIrValue.h>
+#include <MaterialSchema/MaterialDoubleSplit.h>
 #include <TestSupport/Test.h>
 
 // 공급 시험 틀이다(Docs/Design/Ignis 14.9.3절 시험(IG4a3a)). 손으로 만든 사각형 메시(정점 넷,

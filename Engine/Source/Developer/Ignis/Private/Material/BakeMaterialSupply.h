@@ -10,7 +10,7 @@
 #include "BakeSupplyView.h"
 
 // 해석기의 실제 입력 공급이다(Docs/Design/Ignis 14.9.3절 IG4a3). 문맥 값은 규칙 테이블의
-// 출처(상수·통과·기하·인스턴스·격자)대로, 파라미터와 컬렉션은 조합 값(BakeMaterialValues)에서
+// 출처(상수·통과·기하·인스턴스·격자)대로, 상수 블록과 컬렉션은 조합 값(BakeMaterialValues)에서
 // 채운다. 텍스처는 IG4a4가 더한다.
 //
 // 사용 예:
@@ -45,14 +45,12 @@ public:
     // 다른 값을 좁은 칸에 씀(InvalidArgument), 칸 폭이 형과 다름(TypeMismatch).
     Result<void> Extern(const material::IrValue& value, Span<const BakeMaterialSlot> arguments,
                         const BakeMaterialBatch& batch, BakeMaterialSlot out) noexcept override;
-    // 연결된 파라미터 값이다(Double은 tile·offset으로 나눈다). 오류: 연결이 표 밖 InvalidArgument,
-    // 칸 폭이 형과 다름 TypeMismatch.
-    Result<void> Parameter(const material::IrValue& value, BakeMaterialSlot out) noexcept override;
+    // 조합 값의 상수 블록이다(BakeMaterialValues::constants — 평가 전에
+    // EvaluateBakeMaterialConstants로 채운다).
+    Span<const float> Constants() const noexcept override;
     // 컬렉션 기본값이다. 오류: 조합 값에 없는 컬렉션·범위 밖 벡터 InvalidArgument, 칸 폭
     // TypeMismatch.
     Result<void> Collection(const material::IrValue& value, BakeMaterialSlot out) noexcept override;
-    // 늘 기본 행 0이다(결정 IGD53 — 런타임 행은 렌더러 등록 순서가 정해 굽기 때 알 수 없다).
-    Result<void> SubsurfaceProfile(const material::IrValue& value, uint32& row) noexcept override;
 
 private:
     bool ValidMesh() const noexcept;

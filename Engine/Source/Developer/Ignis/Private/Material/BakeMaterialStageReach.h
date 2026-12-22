@@ -49,9 +49,11 @@ Result<void> FindBakeMaterialStageResults(const material::IrModule& module,
 // 뒤에서부터 한 번이다. stopAtInterpolate면 Interpolate의 피연산자로 넘지 않는다(픽셀 닿음 —
 // 피연산자 검사는 한다). 반환은 계약 위반(피연산자 수 초과·값보다 앞 번호가 아닌
 // 피연산자·피연산자가 하나가 아닌 Interpolate)인 첫 값 번호다(뒤 번호부터 — 없으면 NoIrValue). 위반
-// 값의 피연산자는 퍼뜨리지 않고 나머지는 계속 퍼뜨린다.
+// 값의 피연산자는 퍼뜨리지 않고 나머지는 계속 퍼뜨린다. leaves(값마다 0·1, 비면 없음)가 1인 값도
+// 피연산자로 넘지 않는다(상수 블록 멤버 — 평가기만 준다. 훑기는 멤버 아래까지 본다, 결정 IGD56).
 material::IrValueId PropagateBakeMaterialReach(Span<const material::IrValue> values,
-                                               Span<uint8> marks, bool stopAtInterpolate) noexcept;
+                                               Span<uint8> marks, bool stopAtInterpolate,
+                                               Span<const uint8> leaves = {}) noexcept;
 
 // 닿음 marks 안에서 번호 context인 첫 문맥 값(Extern)의 번호다(없으면 NoIrValue — PixelNormal이
 // 닿으면 Normal 결과를 더한다).

@@ -334,7 +334,7 @@ public abstract class TestsModule : ModuleRules
         // section 14.9.2 IG4a2c, decision IGD52) compiles generated material sources with the shader compile test support
         // (ShaderManagerTestSupport.h) and draws them on a D3D12 WARP device through the Graphics device API.
         ["Ignis"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "D3D12Graphics", "Graphics", "GraphicsTypes",
-            "Material", "Mesh", "MeshSource", "MeshTools", "ShaderCompiler", "StaticLightingWorld", "Terrain", "Texture", "World",
+            "Material", "MaterialRuntime", "Mesh", "MeshSource", "MeshTools", "ShaderCompiler", "StaticLightingWorld", "Terrain", "Texture", "World",
             "WorldIntegration"],
         // The terrain editor drag merge tests (Docs/Design/Terrain section 5.7, TN2d4c2) turn the project setting
         // TerrainSettings::updateEditLayersDuringInteractiveChanges on through a config fixture (ConfigTestSupportSource). The world

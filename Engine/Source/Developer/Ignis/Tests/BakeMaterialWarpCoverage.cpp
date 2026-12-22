@@ -9,10 +9,10 @@ namespace warp_coverage_file {
 using material::IrOp;
 using material::IrScalar;
 
-// Float 판: 원문을 낼 수 있는 86개 연산 가운데 Bool 전용(Not·And·Or)·정수 전용(bit·shift)과 Double
+// Float 판: 원문을 낼 수 있는 89개 연산 가운데 Bool 전용(Not·And·Or)·정수 전용(bit·shift)과 Double
 // 전용(AddressDemote)을 뺀 전부다.
 // Int·UInt 판: 산술·비교·bit·shift·Convert·Select·Min·Max·Clamp(Negate·Abs·Sign은 Int만).
-// Double 판: DoubleFunction이 내는 연산과 Convert·AddressDemote다.
+// Double 판: DoubleFunction이 내는 연산과 Convert·AddressDemote·Parameter다.
 // Bool 판: Not·And·Or·같음 비교 둘·Select·Convert다.
 #define IGNIS_WARP_INTEGER_PAIRS(scalar)                                                           \
     {IrOp::Convert, scalar}, {IrOp::Select, scalar}, {IrOp::BitwiseNot, scalar},                   \
@@ -103,6 +103,9 @@ constexpr WarpCoverage RequiredCoverage[] = {
     {IrOp::Interpolate, IrScalar::Float},
     {IrOp::Pending, IrScalar::Float},
     {IrOp::Library, IrScalar::Float},
+    {IrOp::Parameter, IrScalar::Float},
+    {IrOp::CollectionValue, IrScalar::Float},
+    {IrOp::SubsurfaceProfile, IrScalar::Float},
     // Int·UInt다.
     IGNIS_WARP_INTEGER_PAIRS(IrScalar::Int),
     {IrOp::Negate, IrScalar::Int},
@@ -131,6 +134,7 @@ constexpr WarpCoverage RequiredCoverage[] = {
     {IrOp::Max, IrScalar::Double},
     {IrOp::Min, IrScalar::Double},
     {IrOp::AddressDemote, IrScalar::Double},
+    {IrOp::Parameter, IrScalar::Double},
     // Bool이다.
     {IrOp::Convert, IrScalar::Bool},
     {IrOp::Select, IrScalar::Bool},

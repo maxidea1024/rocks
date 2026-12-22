@@ -211,79 +211,58 @@ bool ConstantScalarOf(const material::IrType& type, material::MaterialConstantSc
     return type.rows <= 1;
 }
 
-} // namespace
-
-Result<void> MakeMaterialArtifact(const MaterialTranslationValue& value, NamePool& names,
-                                  const MaterialArtifactLinks& links,
-                                  material::MaterialArtifact& out) noexcept {
-    if (links.parameters.Size() != value.parameters.Size() ||
-        links.textures.Size() != value.textures.Size() ||
-        links.textureParameters.Size() != value.textures.Size() ||
-        links.collections.Size() != value.collections.Size()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+// 번호가 모두 있는가다(없음 표지는 부르는 쪽의 잘못).
+bool AllPresent(Span<const uint32> list) noexcept {
+    for (uint32 index : list) {
+        if (index == material::NoMaterialReference) {
+            return false;
+        }
     }
 
+    return true;
+}
+
+// 상수 부분이 읽는 연결의 길이와 번호가 맞는가다. 텍스처 파라미터 번호는 파라미터 slot에만 있다.
+bool ValidConstantLinks(const MaterialArtifactConstantSource& source,
+                        const MaterialArtifactLinks& links) noexcept {
     usize profileSteps = 0;
-    for (const material::IrValue& step : value.steps) {
+    for (const material::IrValue& step : source.steps) {
         profileSteps += step.op == IrOp::SubsurfaceProfile ? 1 : 0;
     }
 
-    if (links.subsurfaceProfiles.Size() != profileSteps) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    if (links.textures.Size() != source.textures.Size() ||
+        links.textureParameters.Size() != source.textures.Size() ||
+        links.subsurfaceProfiles.Size() != profileSteps || !AllPresent(links.parameters) ||
+        !AllPresent(links.textures)) {
+        return false;
     }
 
-    // 번호는 모두 있어야 하고(없음 표지는 처리기의 잘못), 텍스처 파라미터 번호는 파라미터 slot에만
-    // 있다.
-    const auto present = [](Span<const uint32> list) noexcept {
-        for (uint32 index : list) {
-            if (index == material::NoMaterialReference) {
-                return false;
-            }
-        }
-
-        return true;
-    };
-
-    if (!present(links.parameters) || !present(links.textures) || !present(links.collections)) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    for (usize index = 0; index < value.textures.Size(); ++index) {
+    for (usize index = 0; index < source.textures.Size(); ++index) {
         const bool parameterSlot =
-            value.textures[index].source == material::IrTextureSource::Parameter;
+            source.textures[index].source == material::IrTextureSource::Parameter;
         if (parameterSlot != (links.textureParameters[index] != material::NoMaterialReference)) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
+            return false;
         }
     }
 
-    out.shaderSetId = ContentHash{};
-    out.layoutSignature = ContentHash{};
-    out.floatVectors = 0;
-    out.traits.Clear();
+    return true;
+}
+
+} // namespace
+
+Result<void> MakeMaterialArtifactConstants(const MaterialArtifactConstantSource& source,
+                                           const MaterialArtifactLinks& links,
+                                           material::MaterialArtifact& out) noexcept {
+    if (!ValidConstantLinks(source, links)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     out.constants.Clear();
     out.program.Clear();
     out.parameters.Clear();
     out.textures.Clear();
-    out.collections.Clear();
-    out.userSceneTextures.Clear();
-    auto setId = MaterialShaderSetId(value);
-    if (!setId) {
-        return Result<void>::Failure(setId.Error());
-    }
-
-    auto layout = MaterialLayoutSignature(value);
-    if (!layout) {
-        return Result<void>::Failure(layout.Error());
-    }
-
-    out.shaderSetId = setId.Value();
-    out.layoutSignature = layout.Value();
-    if (auto written = material::WriteMaterialShaderTraits(value.traits, out.traits); !written) {
-        return written;
-    }
-
-    out.floatVectors = value.floatVectors;
-    for (const material::MaterialConstantMember& member : value.members) {
+    out.floatVectors = source.floatVectors;
+    for (const material::MaterialConstantMember& member : source.members) {
         material::MaterialConstantSlot slot;
         slot.kind = member.kind;
         slot.vector = member.vector;
@@ -296,7 +275,7 @@ Result<void> MakeMaterialArtifact(const MaterialTranslationValue& value, NamePoo
     }
 
     usize profileStep = 0;
-    for (const material::IrValue& step : value.steps) {
+    for (const material::IrValue& step : source.steps) {
         material::MaterialConstantInstruction instruction;
         if (!ConstantOpOf(step.op, instruction.op) ||
             !ConstantScalarOf(step.type, instruction.scalar, instruction.components)) {
@@ -327,8 +306,8 @@ Result<void> MakeMaterialArtifact(const MaterialTranslationValue& value, NamePoo
         // Parameter·Texture의 즉시값 [3]은 artifact 파라미터·텍스처 slot 번호 그대로다(값의 표와
         // 같은 순서 — artifact.parameters가 Material::parameters로 잇는다).
         const uint64 table = step.immediate[material::MaterialConstantTableImmediate];
-        if ((step.op == IrOp::Parameter && table >= value.parameters.Size()) ||
-            (step.op == IrOp::Texture && table >= value.textures.Size())) {
+        if ((step.op == IrOp::Parameter && table >= links.parameters.Size()) ||
+            (step.op == IrOp::Texture && table >= source.textures.Size())) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -341,8 +320,8 @@ Result<void> MakeMaterialArtifact(const MaterialTranslationValue& value, NamePoo
         return copied;
     }
 
-    for (usize index = 0; index < value.textures.Size(); ++index) {
-        const material::IrTexture& texture = value.textures[index];
+    for (usize index = 0; index < source.textures.Size(); ++index) {
+        const material::IrTexture& texture = source.textures[index];
         material::MaterialTextureSlot slot;
         slot.source = static_cast<material::MaterialTextureSource>(texture.source);
         slot.kind = static_cast<material::MaterialTextureKind>(texture.kind);
@@ -350,13 +329,13 @@ Result<void> MakeMaterialArtifact(const MaterialTranslationValue& value, NamePoo
         slot.parameter = links.textureParameters[index];
         slot.texture = links.textures[index];
         // 논리 크기 사용: TextureSize 명령의 피연산자(Texture 명령)가 이 slot이다.
-        for (const material::IrValue& step : value.steps) {
+        for (const material::IrValue& step : source.steps) {
             if (step.op != IrOp::TextureSize || step.operandCount == 0 ||
-                step.operands[0] >= value.steps.Size()) {
+                step.operands[0] >= source.steps.Size()) {
                 continue;
             }
 
-            const material::IrValue& operand = value.steps[step.operands[0]];
+            const material::IrValue& operand = source.steps[step.operands[0]];
             slot.logicalSize =
                 slot.logicalSize || (operand.op == IrOp::Texture && operand.immediate[3] == index);
         }
@@ -364,6 +343,48 @@ Result<void> MakeMaterialArtifact(const MaterialTranslationValue& value, NamePoo
         if (auto pushed = out.textures.TryPushBack(slot); !pushed) {
             return pushed;
         }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> MakeMaterialArtifact(const MaterialTranslationValue& value, NamePool& names,
+                                  const MaterialArtifactLinks& links,
+                                  material::MaterialArtifact& out) noexcept {
+    MaterialArtifactConstantSource source;
+    source.steps = value.steps.View();
+    source.members = value.members.View();
+    source.floatVectors = value.floatVectors;
+    source.textures = value.textures.View();
+    if (links.parameters.Size() != value.parameters.Size() ||
+        links.collections.Size() != value.collections.Size() || !AllPresent(links.collections) ||
+        !ValidConstantLinks(source, links)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    out.shaderSetId = ContentHash{};
+    out.layoutSignature = ContentHash{};
+    out.traits.Clear();
+    out.collections.Clear();
+    out.userSceneTextures.Clear();
+    auto setId = MaterialShaderSetId(value);
+    if (!setId) {
+        return Result<void>::Failure(setId.Error());
+    }
+
+    auto layout = MaterialLayoutSignature(value);
+    if (!layout) {
+        return Result<void>::Failure(layout.Error());
+    }
+
+    out.shaderSetId = setId.Value();
+    out.layoutSignature = layout.Value();
+    if (auto written = material::WriteMaterialShaderTraits(value.traits, out.traits); !written) {
+        return written;
+    }
+
+    if (auto made = MakeMaterialArtifactConstants(source, links, out); !made) {
+        return made;
     }
 
     if (auto copied = out.collections.TryAppend(links.collections); !copied) {

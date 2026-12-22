@@ -34,6 +34,8 @@ constexpr uint32 NormalZ = 2;
 constexpr usize NormalWords =
     static_cast<usize>(NormalComponents) * bake_material::BakeMaterialLanes;
 constexpr usize SignWords = bake_material::BakeMaterialLanes;
+// 상수 블록 float4 하나의 float 수다.
+constexpr usize ConstantVectorComponents = 4;
 
 // 표본점마다 바뀌는 빈도다(칸 64개 — 14.9.2절 "묶음").
 bool VariesPerLane(IrFrequency frequency) noexcept {
@@ -86,10 +88,11 @@ uint64 ExpandToQuads(uint64 mask) noexcept {
 namespace rocks::bake_material {
 
 BakeMaterialEvaluator::BakeMaterialEvaluator(Allocator& allocator) noexcept
-    : roots_(allocator), pixelReach_(allocator), vertexReach_(allocator), computed_(allocator),
-      slots_(allocator), words_(allocator), vertexValues_(allocator), vertexRoots_(allocator),
-      cornerSlots_(allocator), cornerWords_(allocator), normalWords_(allocator),
-      pendings_(allocator), pendingMasks_(allocator), stack_(allocator) {
+    : roots_(allocator), constants_(allocator), constantLeaves_(allocator),
+      constantMembers_(allocator), pixelReach_(allocator), vertexReach_(allocator),
+      computed_(allocator), slots_(allocator), words_(allocator), vertexValues_(allocator),
+      vertexRoots_(allocator), cornerSlots_(allocator), cornerWords_(allocator),
+      normalWords_(allocator), pendings_(allocator), pendingMasks_(allocator), stack_(allocator) {
 }
 
 Result<void> BakeMaterialEvaluator::Prepare(const material::IrModule& module,
@@ -99,6 +102,10 @@ Result<void> BakeMaterialEvaluator::Prepare(const material::IrModule& module,
     failedValue_ = material::NoIrValue;
     values_ = module.Values();
     options_ = options;
+    if (auto found = FindConstantBlock(module); !found) {
+        return found;
+    }
+
     if (auto marked = MarkStages(module, roots); !marked) {
         return marked;
     }
@@ -112,6 +119,50 @@ Result<void> BakeMaterialEvaluator::Prepare(const material::IrModule& module,
     }
 
     prepared_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> BakeMaterialEvaluator::FindConstantBlock(const material::IrModule& module) noexcept {
+    const usize count = values_.Size();
+    for (usize index = count; index > 0; --index) {
+        const material::IrValueId id = static_cast<material::IrValueId>(index - 1);
+        const material::IrValue& value = values_[id];
+        bool valid = value.operandCount <= material::MaxIrOperands;
+        for (uint32 at = 0; valid && at < value.operandCount; ++at) {
+            valid = value.operands[at] < id;
+        }
+
+        if (!valid) {
+            failedValue_ = id;
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (auto built = material::BuildMaterialConstants(module, constants_); !built) {
+        return built;
+    }
+
+    if (auto sized = constantLeaves_.TryResize(count); !sized) {
+        return sized;
+    }
+
+    if (auto sized = constantMembers_.TryResize(count); !sized) {
+        return sized;
+    }
+
+    for (usize id = 0; id < count; ++id) {
+        constantLeaves_[id] = 0;
+        constantMembers_[id] = 0;
+    }
+
+    for (usize index = 0; index < constants_.members.Size(); ++index) {
+        const material::IrValueId id = constants_.members[index].value;
+        if (constantLeaves_[id] == 0) {
+            constantLeaves_[id] = 1;
+            constantMembers_[id] = static_cast<uint32>(index);
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -166,7 +217,8 @@ Result<void> BakeMaterialEvaluator::MarkStages(const material::IrModule& module,
     }
 
     // 픽셀 닿음(Interpolate에서 멈춤)이다. PixelNormal이 닿으면 Normal 결과를 더한다(대표 노멀).
-    material::IrValueId violation = PropagateBakeMaterialReach(values_, pixelReach_.View(), true);
+    material::IrValueId violation =
+        PropagateBakeMaterialReach(values_, pixelReach_.View(), true, constantLeaves_.View());
     if (violation != material::NoIrValue) {
         failedValue_ = violation;
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -180,7 +232,8 @@ Result<void> BakeMaterialEvaluator::MarkStages(const material::IrModule& module,
     if (pixelNormalValue_ != material::NoIrValue && results_.normal != material::NoIrValue) {
         normalRoot_ = results_.normal;
         pixelReach_[normalRoot_] = evaluator::Marked;
-        violation = PropagateBakeMaterialReach(values_, pixelReach_.View(), true);
+        violation =
+            PropagateBakeMaterialReach(values_, pixelReach_.View(), true, constantLeaves_.View());
         if (violation != material::NoIrValue) {
             failedValue_ = violation;
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -206,7 +259,8 @@ Result<void> BakeMaterialEvaluator::MarkStages(const material::IrModule& module,
         }
     }
 
-    violation = PropagateBakeMaterialReach(values_, vertexReach_.View(), false);
+    violation =
+        PropagateBakeMaterialReach(values_, vertexReach_.View(), false, constantLeaves_.View());
     if (violation != material::NoIrValue) {
         failedValue_ = violation;
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -290,14 +344,16 @@ Result<void> BakeMaterialEvaluator::AllocateSlots() noexcept {
         bool wide = evaluator::VariesPerLane(value.frequency) ||
                     (value.op == evaluator::IrOp::Extern &&
                      ContextRule(static_cast<uint32>(value.immediate[0])).perLane);
-        for (uint32 at = 0; at < value.operandCount; ++at) {
+        // 상수 블록 값은 피연산자를 읽지 않는 묶음 공통 한 칸이다.
+        const uint32 operands = constantLeaves_[id] != 0 ? 0 : value.operandCount;
+        for (uint32 at = 0; at < operands; ++at) {
             wide = wide || slots_[value.operands[at]].wide;
         }
 
         slots_[id].width = EvalWidth(value.type);
         slots_[id].wide = wide;
         total += evaluator::SlotWords(slots_[id]);
-        stackLimit += value.operandCount;
+        stackLimit += operands;
     }
 
     if (auto sized = words_.TryResize(total); !sized) {
@@ -596,6 +652,11 @@ Result<void> BakeMaterialEvaluator::Visit(material::IrValueId root) noexcept {
                 continue;
             }
 
+            if (constantLeaves_[id] != 0) {
+                // 상수 블록에서 읽는다(피연산자를 평가하지 않는다).
+                continue;
+            }
+
             if (branch) {
                 // Branch는 조건부터 계산하고 고른 쪽만 쌓는다(14.9.2절 "Branch").
                 const material::IrValueId condition = value.operands[evaluator::BranchCondition];
@@ -649,11 +710,15 @@ Result<void> BakeMaterialEvaluator::Visit(material::IrValueId root) noexcept {
 }
 
 Result<void> BakeMaterialEvaluator::Compute(material::IrValueId id) noexcept {
+    if (constantLeaves_[id] != 0) {
+        return ReadConstants(id);
+    }
+
     const material::IrValue& value = values_[id];
     const BakeMaterialEvalFunction function = OperationEvalFunction(value.op);
     if (function == nullptr) {
-        // 평가 함수가 아직 없는 연산(텍스처 셋 — IG4a4 몫)과 Custom 셋이다. Custom은 상태 검사가
-        // 먼저 막는다(IGN005).
+        // 평가 함수가 아직 없는 텍스처 둘(IG4a4 몫), Custom 셋(상태 검사가 먼저 막는다 — IGN005),
+        // 상수 블록을 거치지 않은 상수 프로그램 전용 셋(빌더 계약 위반)이다.
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
@@ -669,6 +734,31 @@ Result<void> BakeMaterialEvaluator::Compute(material::IrValueId id) noexcept {
 
     if (!pendings_.IsEmpty()) {
         UpdatePendingMasks(id);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> BakeMaterialEvaluator::ReadConstants(material::IrValueId id) noexcept {
+    const Span<const float> floats = inputs_->Constants();
+    const usize expected = static_cast<usize>(constants_.floatVectors) *
+                           bake_material_evaluator::ConstantVectorComponents;
+    if (floats.Size() != expected) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // Float는 멤버 하나, Double은 tile 멤버 다음 offset 멤버를 성분마다 (tile, offset)으로 엮는다.
+    const uint32 parts = values_[id].type.scalar == material::IrScalar::Double ? 2 : 1;
+    uint32* words = slots_[id].Lane(0);
+    for (uint32 part = 0; part < parts; ++part) {
+        const material::MaterialConstantMember& member =
+            constants_.members[constantMembers_[id] + part];
+        const usize first =
+            static_cast<usize>(member.vector) * bake_material_evaluator::ConstantVectorComponents +
+            member.firstComponent;
+        for (uint32 component = 0; component < member.components; ++component) {
+            words[component * parts + part] = EvalBits(floats[first + component]);
+        }
     }
 
     return Result<void>::Success();

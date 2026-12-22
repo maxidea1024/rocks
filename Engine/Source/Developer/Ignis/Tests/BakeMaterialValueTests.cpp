@@ -1,6 +1,7 @@
 // 조합 값 시험이다(Docs/Design/Ignis 14.9.3절 "시험(IG4a3b)"): 에디터 패키지의 파라미터 표·인스턴스
 // 사슬 override(Scalar·Vector·DoubleVector·텍스처), 같은 번역을 나눠 쓰는 조합의 다른 값, 컬렉션
-// 기본값과 base override, 공급이 그 값을 IR 연산에 채움, 공급 계약 위반, profile 근사 판정.
+// 기본값과 base override, 공급이 컬렉션 값과 상수 블록을 줌, profile 근사 판정. 조합의 상수 블록이
+// 쿠킹과 같은 길의 값과 같은 bit인지도 본다(IG4a3c).
 #include "../Private/Material/BakeMaterialScan.h"
 #include "../Private/Material/BakeMaterialValueBuild.h"
 #include "BakeMaterialEvalFixture.h"
@@ -10,17 +11,25 @@
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
+#include <Material/MaterialReferenceTables.h>
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
+#include <MaterialCompiler/MaterialConstants.h>
+#include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
+#include <MaterialCompiler/MaterialSourceWriter.h>
 #include <MaterialCompiler/MaterialTranslation.h>
 #include <MaterialCompiler/MaterialTranslator.h>
+#include <MaterialCook/MaterialArtifactBuild.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCook/MaterialReferenceSync.h>
+#include <MaterialCook/MaterialTranslationLinker.h>
+#include <MaterialCook/MaterialTranslationNugget.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
+#include <MaterialRuntime/MaterialRuntime.h>
 #include <MaterialSchema/MaterialGuidPinKey.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
@@ -175,6 +184,69 @@ struct ValueScene {
         return true;
     }
 
+    // built(id 조합)의 상수 블록을 쿠킹과 같은 길로 계산한다: 생성 원문 → 번역 값 → 연결 →
+    // artifact 전체 → 런타임 평가. 텍스처 slot이 없는 머티리얼만 받는다.
+    bool CookConstants(AssetId id, const BuiltValues& built, Array<float>& out) noexcept {
+        Allocator& allocator = fixture.env.allocator;
+        NamePool& names = *Registry().Names();
+        const ObjectHandle representative = Representative(id);
+        MaterialTranslationPrepared prepared(allocator);
+        MaterialReferenceTables references(allocator);
+        if (!prepared.Prepare(Gather(), catalog, representative) ||
+            !ResolveMaterialReferenceTables(Registry(), fixture.set.Access(), representative,
+                                            references)) {
+            return false;
+        }
+
+        const material::IrModule& module = built.translation.module;
+        const Guid root = prepared.RootId().value;
+        material::MaterialGeneratedSource source(allocator);
+        material::MaterialConstants constants(allocator);
+        material::MaterialShaderTraits traits(allocator);
+        MaterialTranslationValue value(allocator);
+        if (!material::WriteMaterialSource(allocator, module, prepared.Traits(), root, Guid{},
+                                           source) ||
+            !source.succeeded || !material::BuildMaterialConstants(module, constants) ||
+            !material::MakeMaterialShaderTraits(built.translation, prepared.Traits(),
+                                                material::MaterialQualityLevel::None, traits) ||
+            !MakeMaterialTranslationValue(names, built.translation, source, constants, Move(traits),
+                                          root, value)) {
+            return false;
+        }
+
+        MaterialTranslationLinkSource linkSource;
+        linkSource.origins = value.origins.View();
+        linkSource.parameters = value.parameters.View();
+        linkSource.textures = value.textures.View();
+        linkSource.collections = value.collections.View();
+        linkSource.steps = value.steps.View();
+        MaterialTranslationLinker linker(allocator, prepared.LinkInputs(catalog, references, id));
+        Array<material::MaterialParameterInfo> table(allocator);
+        if (!linker.AddOrigins(linkSource.origins)) {
+            return false;
+        }
+
+        auto conflict = linker.Finish(names, table);
+        if (!conflict || conflict.Value()) {
+            return false;
+        }
+
+        auto links = linker.Link(linkSource);
+        material::MaterialArtifact artifact(allocator);
+        if (!links || !MakeMaterialArtifact(value, names, links.Value(), artifact) ||
+            !out.TryResize(static_cast<usize>(artifact.floatVectors) *
+                           material::MaterialConstantWorkspace::ComponentsPerValue)) {
+            return false;
+        }
+
+        material::MaterialConstantInputs inputs;
+        inputs.parameters = built.values.parameters.View();
+        material::MaterialConstantWorkspace workspace(allocator);
+        return material::EvaluateMaterialConstants(artifact, inputs, workspace,
+                                                   Span<float>(out.Data(), out.Size()))
+            .IsOk();
+    }
+
     Fixture fixture;
     uint64 opens = 0;
     EditorDependencyOpener opener;
@@ -182,28 +254,32 @@ struct ValueScene {
     bool ready = false;
 };
 
-// op의 첫 값이다(parameter가 null이 아니면 그 parameterId의 Parameter 값). 없으면 null이다.
-const material::IrValue* FindValue(const material::IrModule& module, material::IrOp op,
-                                   Guid identity = Guid{}) noexcept {
-    for (const material::IrValue& value : module.Values()) {
-        const Guid id{value.immediate[0], value.immediate[1]};
-        if (value.op == op && (identity == Guid{} || id == identity)) {
-            return &value;
+// 번역 모듈의 파라미터 identity가 가리키는 조합 표 항목이다. 없으면 null이다.
+const material::MaterialParameterInfo* ParameterOf(const BakeMaterialValues& values,
+                                                   const material::IrModule& module,
+                                                   Guid identity) noexcept {
+    const Span<const material::IrParameter> parameters = module.Parameters();
+    for (usize index = 0; index < parameters.Size(); ++index) {
+        if (parameters[index].id == identity && index < values.program.parameters.Size() &&
+            values.program.parameters[index] < values.parameters.Size()) {
+            return &values.parameters[values.program.parameters[index]];
         }
     }
 
     return nullptr;
 }
 
-// 번역 모듈에서 parameterId의 IR 정체다.
-Guid IdentityOf(const material::IrModule& module, Guid parameterId) noexcept {
+// 파라미터 노드 id로 찾는다(함수 scope가 하나인 모듈).
+const material::MaterialParameterInfo* ParameterNamed(const BakeMaterialValues& values,
+                                                      const material::IrModule& module,
+                                                      Guid parameterId) noexcept {
     for (const material::IrParameterOrigin& origin : module.ParameterOrigins()) {
         if (origin.parameterId == parameterId) {
-            return origin.identity;
+            return ParameterOf(values, module, origin.identity);
         }
     }
 
-    return Guid{};
+    return nullptr;
 }
 
 // Tint.RGB + Gloss + Offset.X + Texture.RGB → BaseColor인 머티리얼이다.
@@ -258,32 +334,10 @@ void SetKey(material::ParameterKey& key, Guid id) noexcept {
     key.parameterId = id;
 }
 
-// 공급이 value에 채운 칸이다.
-struct SuppliedWords {
-    uint32 words[MaxSupplyWords] = {};
-    Result<void> result = Result<void>::Success();
-};
-
-SuppliedWords SupplyParameter(BakeMaterialSupply& supply, const material::IrModule& module,
-                              Guid parameterId) noexcept {
-    SuppliedWords out;
-    const material::IrValue* value =
-        FindValue(module, material::IrOp::Parameter, IdentityOf(module, parameterId));
-    if (value == nullptr) {
-        out.result = Result<void>::Failure(ErrorCode::NotFound);
-        return out;
-    }
-
-    const uint32 width =
-        value->type.components * (value->type.scalar == material::IrScalar::Double ? 2u : 1u);
-    out.result = supply.Parameter(*value, BakeMaterialSlot{out.words, width, false});
-    return out;
-}
-
 } // namespace
 
 // 루트 ← middle(Gloss·텍스처) ← leaf(Gloss·Tint·Offset): 세 조합은 같은 번역 키이고 값은 다르다.
-// 공급은 조합의 값을 채운다.
+// 상수 프로그램의 파라미터 번호는 조합 표의 그 값을 가리킨다.
 TEST(BakeMaterialValues_InstanceChainOverrides) {
     ValueScene scene;
     REQUIRE(scene.ready);
@@ -355,31 +409,25 @@ TEST(BakeMaterialValues_InstanceChainOverrides) {
     CHECK(leaf.variantHash == root.variantHash);
     CHECK(!leaf.values.overridesProfile);
 
-    SupplyFixture f;
-    BakeMaterialSupply rootSupply(f.table, root.values, f.view);
-    BakeMaterialSupply middleSupply(f.table, middle.values, f.view);
-    BakeMaterialSupply leafSupply(f.table, leaf.values, f.view);
     const material::IrModule& module = root.translation.module;
-    const SuppliedWords rootGloss = SupplyParameter(rootSupply, module, GlossId);
-    const SuppliedWords middleGloss = SupplyParameter(middleSupply, module, GlossId);
-    const SuppliedWords leafGloss = SupplyParameter(leafSupply, module, GlossId);
-    REQUIRE(rootGloss.result && middleGloss.result && leafGloss.result);
-    CHECK(FloatOf(rootGloss.words[0]) == RootGloss);
-    CHECK(FloatOf(middleGloss.words[0]) == MiddleGloss);
-    CHECK(FloatOf(leafGloss.words[0]) == LeafGloss);
+    const auto* rootGloss = ParameterNamed(root.values, module, GlossId);
+    const auto* middleGloss = ParameterNamed(middle.values, module, GlossId);
+    const auto* leafGloss = ParameterNamed(leaf.values, module, GlossId);
+    REQUIRE(rootGloss != nullptr && middleGloss != nullptr && leafGloss != nullptr);
+    CHECK(rootGloss->defaults[0] == RootGloss);
+    CHECK(middleGloss->defaults[0] == MiddleGloss);
+    CHECK(leafGloss->defaults[0] == LeafGloss);
 
-    const SuppliedWords rootTint = SupplyParameter(rootSupply, module, TintId);
-    const SuppliedWords leafTint = SupplyParameter(leafSupply, module, TintId);
-    REQUIRE(rootTint.result && leafTint.result);
-    CHECK(FloatOf(rootTint.words[0]) == 0.1f && FloatOf(rootTint.words[3]) == 1.0f);
-    CHECK(FloatOf(leafTint.words[0]) == 0.5f && FloatOf(leafTint.words[3]) == 0.875f);
+    const auto* rootTint = ParameterNamed(root.values, module, TintId);
+    const auto* leafTint = ParameterNamed(leaf.values, module, TintId);
+    REQUIRE(rootTint != nullptr && leafTint != nullptr);
+    CHECK(static_cast<float>(rootTint->defaults[0]) == 0.1f && rootTint->defaults[3] == 1.0);
+    CHECK(leafTint->defaults[0] == 0.5 && leafTint->defaults[3] == 0.875);
 
-    const SuppliedWords leafOffset = SupplyParameter(leafSupply, module, OffsetId);
-    REQUIRE(leafOffset.result);
-    const material::MaterialDoubleParts parts = material::SplitMaterialDouble(LeafOffsetX);
-    CHECK(leafOffset.words[0] == Bits(parts.tile));
-    CHECK(leafOffset.words[1] == Bits(parts.offset));
-    CHECK(FloatOf(leafOffset.words[2]) == 0.0f);
+    const auto* leafOffset = ParameterNamed(leaf.values, module, OffsetId);
+    REQUIRE(leafOffset != nullptr);
+    CHECK(leafOffset->defaults[0] == LeafOffsetX);
+    CHECK(leafOffset->defaults[1] == 0.0);
 
     // 텍스처 slot은 override를 반영한다(leaf는 middle 것을 물려받는다).
     REQUIRE(root.values.slotTextures.Size() == 1 && leaf.values.slotTextures.Size() == 1);
@@ -422,15 +470,12 @@ TEST(BakeMaterialValues_SharedModule) {
     CHECK(second.status == BakeMaterialValueStatus::Ready);
     CHECK(other.status == BakeMaterialValueStatus::LinkFailed);
 
-    SupplyFixture f;
-    BakeMaterialSupply firstSupply(f.table, first.values, f.view);
-    BakeMaterialSupply secondSupply(f.table, second.values, f.view);
     const material::IrModule& module = first.translation.module;
-    const SuppliedWords firstGloss = SupplyParameter(firstSupply, module, GlossId);
-    const SuppliedWords secondGloss = SupplyParameter(secondSupply, module, GlossId);
-    REQUIRE(firstGloss.result && secondGloss.result);
-    CHECK(FloatOf(firstGloss.words[0]) == RootGloss);
-    CHECK(FloatOf(secondGloss.words[0]) == MiddleGloss);
+    const auto* firstGloss = ParameterNamed(first.values, module, GlossId);
+    const auto* secondGloss = ParameterNamed(second.values, module, GlossId);
+    REQUIRE(firstGloss != nullptr && secondGloss != nullptr);
+    CHECK(firstGloss->defaults[0] == RootGloss);
+    CHECK(secondGloss->defaults[0] == MiddleGloss);
 }
 
 // 같은 함수를 두 번 부르면 같은 parameterId가 호출 scope마다 다른 파라미터다. 한 호출의 override는
@@ -520,18 +565,13 @@ TEST(BakeMaterialValues_FunctionCallScopes) {
     REQUIRE(scene.Build(LeafId, leaf));
     REQUIRE(leaf.status == BakeMaterialValueStatus::Ready);
     CHECK(leaf.values.parameters.Size() == 2);
-    SupplyFixture f;
-    BakeMaterialSupply supply(f.table, leaf.values, f.view);
     const material::IrModule& module = leaf.translation.module;
     uint32 matched = 0;
     for (const material::IrParameterOrigin& origin : module.ParameterOrigins()) {
         REQUIRE(origin.callPath.Size() == 1);
-        const material::IrValue* value =
-            FindValue(module, material::IrOp::Parameter, origin.identity);
-        REQUIRE(value != nullptr);
-        uint32 word = 0;
-        REQUIRE(supply.Parameter(*value, BakeMaterialSlot{&word, 1, false}).IsOk());
-        CHECK(FloatOf(word) == (origin.callPath[0] == calls[1] ? LeafGloss : RootGloss));
+        const auto* info = ParameterOf(leaf.values, module, origin.identity);
+        REQUIRE(info != nullptr);
+        CHECK(info->defaults[0] == (origin.callPath[0] == calls[1] ? LeafGloss : RootGloss));
         ++matched;
     }
 
@@ -642,32 +682,104 @@ TEST(BakeMaterialValues_Collection) {
     CHECK(seen[0] && seen[1]);
 }
 
-// 공급 계약: 연결 없는 파라미터 번호는 InvalidArgument, profile 행은 늘 0이다.
-TEST(BakeMaterialValues_SupplyContracts) {
-    SupplyFixture f;
-    BakeMaterialSupply supply(f.table, f.values, f.view);
-    material::IrValue parameter;
-    parameter.op = material::IrOp::Parameter;
-    parameter.type = material::IrFloat(1);
-    uint32 word = 0;
-    const BakeMaterialSlot slot{&word, 1, false};
-    CHECK(supply.Parameter(parameter, slot).Error() == ErrorCode::InvalidArgument);
-    REQUIRE(f.values.parameterLinks.TryPushBack(0).IsOk());
-    CHECK(supply.Parameter(parameter, slot).Error() == ErrorCode::InvalidArgument);
-    material::MaterialParameterInfo info(f.allocator);
-    info.defaults[0] = 0.625;
-    REQUIRE(f.values.parameters.TryPushBack(Move(info)).IsOk());
-    REQUIRE(supply.Parameter(parameter, slot).IsOk());
-    CHECK(FloatOf(word) == 0.625f);
-    parameter.type = material::IrFloat(4);
-    CHECK(supply.Parameter(parameter, slot).Error() == ErrorCode::TypeMismatch);
+// 조합의 상수 블록은 쿠킹과 같은 길(생성 원문 → 번역 값 → artifact → 런타임 평가)의 값과 같은
+// bit다. 식은 Tint.RGB / Gloss + Offset.X이고, 인스턴스는 Gloss를 0으로 덮는다(런타임의 안전 제수
+// 규칙 — 셰이더 나누기면 무한대). 공급은 그 float를 그대로 준다.
+TEST(BakeMaterialValues_ConstantsMatchCook) {
+    ValueScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(MakeTestMaterial(
+        scene.fixture.set, RootId, "/Game/Ignis/M_Expression",
+        [&](TestMaterialGraph& graph, Material&) noexcept {
+            material::VectorParameterProperties tint(graph.registry.ObjectAllocator());
+            tint.parameterName = scene.Intern("Tint");
+            tint.parameterId = TintId;
+            tint.defaultValue = LinearColor(0.1f, 0.2f, 0.3f, 1.0f);
+            material::ScalarParameterProperties gloss;
+            gloss.parameterName = scene.Intern("Gloss");
+            gloss.parameterId = GlossId;
+            gloss.defaultValue = RootGloss;
+            material::DoubleVectorParameterProperties offset;
+            offset.parameterName = scene.Intern("Offset");
+            offset.parameterId = OffsetId;
+            offset.defaultValue = Vec4d(1.0, 2.0, 3.0, 4.0);
+            const Guid tintNode = TestMaterialNode(1);
+            const Guid glossNode = TestMaterialNode(2);
+            const Guid offsetNode = TestMaterialNode(3);
+            const Guid divideNode = TestMaterialNode(4);
+            const Guid sumNode = TestMaterialNode(5);
+            const Result<void> steps[] = {
+                graph.Add(tintNode, "Material.VectorParameter", tint),
+                graph.Add(glossNode, "Material.ScalarParameter", gloss),
+                graph.Add(offsetNode, "Material.DoubleVectorParameter", offset),
+                graph.Add(divideNode, "Material.Divide"),
+                graph.Add(sumNode, "Material.Add"),
+                graph.Connect(tintNode, "RGB", divideNode, "A"),
+                graph.Connect(glossNode, "Result", divideNode, "B"),
+                graph.Connect(divideNode, "Result", sumNode, "A"),
+                graph.Connect(offsetNode, "X", sumNode, "B"),
+                graph.ToSurface(sumNode, "BaseColor")};
+            for (const Result<void>& step : steps) {
+                if (!step) {
+                    return Result<void>::Failure(step.Error());
+                }
+            }
 
-    material::IrValue profile;
-    profile.op = material::IrOp::SubsurfaceProfile;
-    profile.immediate[1] = 7;
-    uint32 row = 1;
-    REQUIRE(supply.SubsurfaceProfile(profile, row).IsOk());
-    CHECK(row == 0);
+            return Result<void>::Success();
+        }));
+    REQUIRE(MakeTestInstance(
+        scene.fixture.set, LeafId, "/Game/Ignis/MI_Expression", RootId,
+        [](ObjectRegistry& registry, const ObjectAccessContext&, ObjectHandle,
+           MaterialInstance& value) noexcept {
+            material::ScalarParameterOverride gloss(registry.ObjectAllocator());
+            SetKey(gloss.key, GlossId);
+            gloss.value = 0.0f;
+            material::DoubleVectorParameterOverride offset(registry.ObjectAllocator());
+            SetKey(offset.key, OffsetId);
+            offset.x = LeafOffsetX;
+            if (auto pushed = value.scalarOverrides.TryPushBack(Move(gloss)); !pushed) {
+                return pushed;
+            }
+
+            return value.doubleVectorOverrides.TryPushBack(Move(offset));
+        }));
+
+    Allocator& allocator = scene.fixture.env.allocator;
+    const AssetId assets[] = {RootId, LeafId};
+    Array<float> cooked[] = {Array<float>(allocator), Array<float>(allocator)};
+    for (usize index = 0; index < 2; ++index) {
+        BuiltValues built(allocator);
+        REQUIRE(scene.Build(assets[index], built));
+        REQUIRE(built.status == BakeMaterialValueStatus::Ready);
+        // 평가는 번역 단계가 아니라 텍스처 크기를 안 뒤다.
+        CHECK(built.values.constants.Size() == 0);
+        BakeMaterialConstantInputs inputs;
+        inputs.program = &built.values.program;
+        inputs.parameters = built.values.parameters.View();
+        REQUIRE(EvaluateBakeMaterialConstants(allocator, inputs, built.values.constants).IsOk());
+        REQUIRE(scene.CookConstants(assets[index], built, cooked[index]));
+        const Array<float>& constants = built.values.constants;
+        REQUIRE(constants.Size() > 0 && constants.Size() == cooked[index].Size());
+        for (usize at = 0; at < constants.Size(); ++at) {
+            CHECK(Bits(constants[at]) == Bits(cooked[index][at]));
+            // 안전 제수라 무한대·NaN이 없다.
+            CHECK(constants[at] - constants[at] == 0.0f);
+        }
+
+        SupplyFixture f;
+        const BakeMaterialSupply supply(f.table, built.values, f.view);
+        CHECK(supply.Constants().Data() == constants.Data());
+        CHECK(supply.Constants().Size() == constants.Size());
+    }
+
+    // override가 값에 들어간다.
+    REQUIRE(cooked[0].Size() == cooked[1].Size());
+    bool differs = false;
+    for (usize at = 0; at < cooked[0].Size(); ++at) {
+        differs = differs || Bits(cooked[0][at]) != Bits(cooked[1][at]);
+    }
+
+    CHECK(differs);
 }
 
 // profile 근사(IGD53): 저장 결과에서 닿고, 번역에 null 아닌 profile이 있거나 인스턴스 override가

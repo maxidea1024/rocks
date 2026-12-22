@@ -6,7 +6,8 @@
 // 함수다 (UE에는 대응 기능이 없다 — UE 텍스처 빌드는 CRT 수학을 쓴다).
 //
 // 언제 쓰나: 결과가 너겟 키·쿠킹 패키지 바이트에 들어가는 계산(텍스처 색 변환·크기 조정 필터
-// 등). 런타임 게임 코드는 빠른 PlatformMath를 쓴다.
+// 등). 런타임 게임 코드는 빠른 PlatformMath를 쓴다. 예외: 조명 굽기가 값을 그대로 쓰는 런타임 함수
+// (MaterialRuntime EvaluateMaterialConstants — Docs/Design/Ignis 결정 IGD56)는 이 모듈을 쓴다.
 //
 // 보장과 전제:
 // - IEEE 754 기본 연산(+ − × ÷)과 정수·비트 연산만 쓰고 CRT 수학 함수(pow·exp·log·sin·floor 등)를
