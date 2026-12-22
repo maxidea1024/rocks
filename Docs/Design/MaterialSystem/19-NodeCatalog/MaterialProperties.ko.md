@@ -24,7 +24,7 @@
 | `PhysicalMaterialMap` | 470 | `physicalMaterialMap : MaterialAssetReference[8]` | 필드 + TODO | MPQ-PhysicalMaterial |
 | `RenderTracePhysicalMaterialOutputs` | 474 | `renderTracePhysicalMaterials` | 필드 + TODO | MPQ-PhysicalMaterial, RenderTrace 플러그인 출력 노드와 짝 |
 | `MaterialDomain` | 481 | `traits.domain` | 필드 | Renderer 14.2 영역 번호표 |
-| `BlendMode` | 485 | `traits.blendMode` | 필드 | TranslucentColoredTransmittance·AlphaHoldout은 TODO(19.4.1 MPQ-ColoredTransmittance·MPQ-AlphaHoldout) |
+| `BlendMode` | 485 | `traits.blendMode` | 필드 | TranslucentColoredTransmittance는 TODO(19.4.1 MPQ-ColoredTransmittance), AlphaHoldout은 Renderer 46.7절 HO4 |
 | `DecalBlendMode` | 488 | — | 제외 | deprecated |
 | `MaterialDecalResponse` | 495 | `traits.decalResponse` | 필드(효과는 Renderer) | Renderer RS7 |
 | `NaniteOverrideMaterial` | 499 | `virtualizedGeometryOverride` | 필드 + TODO | MPQ-VirtualizedGeometry |
@@ -203,7 +203,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `ParameterCollectionParameterValues` | `collectionOverrides` | 필드 |
 | `TextureCollectionParameterValues` | `textureCollectionOverrides` | 필드 + TODO(MPQ-TextureCollection) |
 | `RuntimeVirtualTextureParameterValues` | `virtualTextureOverrides` | 필드 + TODO(MPQ-VirtualTexture) |
-| `SparseVolumeTextureParameterValues` | `sparseVolumeTextureOverrides` | 필드 + TODO(MPQ-SparseVolumeTexture) |
+| `SparseVolumeTextureParameterValues` | `sparseVolumeTextureOverrides` | 구현(6.14절 MS12a2) |
 | `FontParameterValues` | `fontOverrides : Array<FontParameterOverride>`(글꼴 + page) | 필드 + TODO(MPQ-Font) |
 | `UserSceneTextureOverrides` | `userSceneTextureOverrides` | 필드(효과는 Renderer 후처리) |
 | `EnumerationObjects` | — | 다른 곳(스칼라 파라미터의 열거 표시는 파라미터 노드 속성) |

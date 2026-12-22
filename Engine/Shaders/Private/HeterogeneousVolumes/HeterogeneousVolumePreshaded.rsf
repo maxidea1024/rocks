@@ -1,0 +1,9 @@
+// 이종 볼륨 preshaded 조명 캐시·단일 산란 엔진 CS다(Docs/Design/Renderer 47.5f절 HV7a — UE
+// HeterogeneousVolumesPreshadingPipeline.usf RenderLightingCacheWithPreshadingCS·RenderSingleScatteringWithPreshadingCS).
+// 단일 산란 원문을 HETEROGENEOUS_VOLUME_PRESHADED 1로 include한다: 머티리얼 입력 대신 굽기 CS가 쓴 소멸·발광·albedo 3D
+// 텍스처(메시 pass 파라미터 heterogeneousVolumePreshaded*)를 삼선형으로 읽는다. 엔트리는 머티리얼 판과 같은 이름이다
+// (HeterogeneousVolumeLightingCacheCompute·HeterogeneousVolumeSingleScatteringCompute). 고정 값(안개 방식 2·height fog·
+// 볼륨 안개 켬·velocity·holdout·Beer 카메라·겹친 볼륨 끔·오프라인 아님)은 C++가 상수로 넣는다.
+
+#define HETEROGENEOUS_VOLUME_PRESHADED 1
+#include "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeSingleScattering.rsf"

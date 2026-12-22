@@ -58,11 +58,10 @@ bool SameDisplacement(const material::MaterialDisplacementTraits& left,
            left.fadeEndSizePixels == right.fadeEndSizePixels;
 }
 
-// 블렌드 모드 값의 선행이다(Renderer 14.2절 후속 값).
+// 블렌드 모드 값의 선행이다(Renderer 14.2절 후속 값 — AlphaHoldout은 46.7절 HO4부터 렌더러가
+// 그린다).
 MaterialPrerequisite BlendModePrerequisite(BlendMode mode) noexcept {
     switch (mode) {
-    case BlendMode::AlphaHoldout:
-        return MaterialPrerequisite::AlphaHoldout;
     case BlendMode::TranslucentColoredTransmittance:
         return MaterialPrerequisite::ColoredTransmittance;
     default:
@@ -131,8 +130,6 @@ Result<void> CollectUsedPrerequisites(const MaterialInstance& instance,
          "textureCollectionOverrides"},
         {!instance.virtualTextureOverrides.IsEmpty(), MaterialPrerequisite::VirtualTexture,
          "virtualTextureOverrides"},
-        {!instance.sparseVolumeTextureOverrides.IsEmpty(),
-         MaterialPrerequisite::SparseVolumeTexture, "sparseVolumeTextureOverrides"},
         {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides"},
         {!instance.physicalMaterialMask.IsNull(), MaterialPrerequisite::PhysicalMaterial,
          "physicalMaterialMask"},
@@ -159,8 +156,6 @@ Result<void> CollectUsedPrerequisites(const MaterialFunctionInstance& instance,
          "textureCollectionOverrides"},
         {!instance.virtualTextureOverrides.IsEmpty(), MaterialPrerequisite::VirtualTexture,
          "virtualTextureOverrides"},
-        {!instance.sparseVolumeTextureOverrides.IsEmpty(),
-         MaterialPrerequisite::SparseVolumeTexture, "sparseVolumeTextureOverrides"},
         {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides"},
     };
     return AddUses(out, uses);

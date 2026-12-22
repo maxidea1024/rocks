@@ -1,7 +1,10 @@
 #include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
+#include <Platform/Thread.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/PostChainGpu.h>
+#include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererSettings.h>
 #include <TestSupport/Test.h>
@@ -213,6 +216,365 @@ TEST(RendererSettings_SubsurfaceEnableAndScaleDefaultsAndRange) {
     CHECK(render::SubsurfaceScaleSetting() == render::DefaultSubsurfaceScale);
 }
 
+// 노출 전 배율 고정값은 기본 0(없음)이고 음수는 받지 않는다(51.4.1절 PP1a — UE
+// r.EyeAdaptation.PreExposureOverride). ViewDesc 기본은 Fixed 1이다.
+TEST(RendererSettings_PreExposureOverrideDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::PreExposureOverrideSetting() == 0.0f);
+        CHECK(render::ViewDesc{}.preExposureMode == render::PreExposureMode::Fixed);
+        CHECK(render::ViewDesc{}.preExposure == 1.0f);
+        CHECK(render::ViewDesc{}.preExposureOverride == 0.0f);
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.eye_adaptation.pre_exposure_override", "0.5"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::PreExposureOverrideSetting() == 0.5f);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.eye_adaptation.pre_exposure_override", "-1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::PreExposureOverrideSetting() == 0.0f);
+}
+
+// bloom 지역 노출 적용은 기본 1이고 0·1만 받는다(51.4.3절 PP1c2 — UE r.Bloom.ApplyLocalExposure).
+TEST(RendererSettings_ApplyLocalExposureToBloomDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::ApplyLocalExposureToBloomSetting());
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.bloom.apply_local_exposure", "0"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(!render::ApplyLocalExposureToBloomSetting());
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.bloom.apply_local_exposure", "2"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::ApplyLocalExposureToBloomSetting());
+}
+
+// 처리 해상도·축소 품질 둘은 기본 1/2·bilinear·넷 평균이고 범위 밖을 거부한다(51.4.6절 PP1f3).
+TEST(RendererSettings_PostProcessingResolutionDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::PostProcessingResolutionSetting() == render::PostProcessingResolution::Half);
+        CHECK(render::PostDownsampleQualitySetting() == render::BloomDownsampleMode::Bilinear);
+        CHECK(render::PostDownsampleChainQualitySetting() == render::BloomDownsampleMode::High);
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.post_processing.quarter_resolution_downsample", "2"));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.post_processing.downsample_quality", "1"));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.post_processing.downsample_chain_quality", "0"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::PostProcessingResolutionSetting() ==
+              render::PostProcessingResolution::Eighth);
+        CHECK(render::PostDownsampleQualitySetting() == render::BloomDownsampleMode::High);
+        CHECK(render::PostDownsampleChainQualitySetting() == render::BloomDownsampleMode::Bilinear);
+        // 게임 lane이 싣는 설정을 렌더러가 view마다 사슬 입력에 그대로 넘긴다(PP1f3 리뷰 S2-2).
+        render::PostChainInputs inputs;
+        render::FillPostChainSettings(render::PostChainSettingsFromCVars(), inputs);
+        CHECK(inputs.processingResolution == render::PostProcessingResolution::Eighth);
+        CHECK(inputs.downsampleQuality == render::BloomDownsampleMode::High);
+        CHECK(inputs.downsampleChainQuality == render::BloomDownsampleMode::Bilinear);
+        CHECK(inputs.applyLocalExposureToBloom == render::ApplyLocalExposureToBloomSetting());
+        CHECK(inputs.exposureFusionTargetLuminance ==
+              render::ExposureFusionTargetLuminanceSetting());
+        CHECK(inputs.exposureFusionLevels == render::ExposureFusionLevelsSetting());
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.post_processing.quarter_resolution_downsample", "3"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.post_processing.quarter_resolution_downsample", "-1"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.post_processing.downsample_quality", "2"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.post_processing.downsample_chain_quality", "-1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::PostProcessingResolutionSetting() == render::PostProcessingResolution::Half);
+}
+
+// 후처리 사슬 설정의 기본값은 CVar 기본값과 같다(41.6c절 개정 606 — 설정을 넘기지 않는 호스트).
+TEST(RendererSettings_PostChainSettingsDefaultsMatchCVars) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    const render::PostChainSettings expected;
+    const render::PostChainSettings read = render::PostChainSettingsFromCVars();
+    CHECK(read.applyLocalExposureToBloom == expected.applyLocalExposureToBloom);
+    CHECK(read.processingResolution == expected.processingResolution);
+    CHECK(read.downsampleQuality == expected.downsampleQuality);
+    CHECK(read.downsampleChainQuality == expected.downsampleChainQuality);
+    CHECK(read.exposureFusionTargetLuminance == expected.exposureFusionTargetLuminance);
+    CHECK(read.exposureFusionLevels == expected.exposureFusionLevels);
+    CHECK(read.localExposureVisualizationMode == expected.localExposureVisualizationMode);
+    CHECK(read.eyeAdaptationVisualizeDebugType == expected.eyeAdaptationVisualizeDebugType);
+    CHECK(read.visualizeLuminanceScale == expected.visualizeLuminanceScale);
+}
+
+// 렌더 lane 자리의 스레드가 채우는 사슬 입력이다.
+struct LaneFill {
+    render::PostChainSettings given;
+    render::PostChainInputs inputs;
+};
+
+void FillOnLane(void* raw) noexcept {
+    auto& fill = *static_cast<LaneFill*>(raw);
+    render::FillPostChainSettings(fill.given, fill.inputs);
+}
+
+// 사슬 입력 채우기는 받은 설정 아홉 칸만 쓴다. CVar snapshot이 묶이지 않은 스레드(렌더 lane)에서도
+// 부를 수 있다(41.6c절 개정 606).
+TEST(RendererSettings_FillPostChainSettingsWorksWithoutASnapshot) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    render::PostChainSettings given;
+    given.applyLocalExposureToBloom = false;
+    given.processingResolution = render::PostProcessingResolution::Eighth;
+    given.downsampleQuality = render::BloomDownsampleMode::High;
+    given.downsampleChainQuality = render::BloomDownsampleMode::Bilinear;
+    given.exposureFusionTargetLuminance = 0.25f;
+    given.exposureFusionLevels = 5;
+    given.localExposureVisualizationMode = 3;
+    given.eyeAdaptationVisualizeDebugType = 2;
+    given.visualizeLuminanceScale = 4.0f;
+    LaneFill fill{given, {}};
+    platform::Thread lane;
+    REQUIRE(lane.Start(&FillOnLane, &fill) == platform::ThreadStatus::Success);
+    REQUIRE(lane.Join() == platform::ThreadStatus::Success);
+    const render::PostChainInputs& inputs = fill.inputs;
+    CHECK(!inputs.applyLocalExposureToBloom);
+    CHECK(inputs.processingResolution == render::PostProcessingResolution::Eighth);
+    CHECK(inputs.downsampleQuality == render::BloomDownsampleMode::High);
+    CHECK(inputs.downsampleChainQuality == render::BloomDownsampleMode::Bilinear);
+    CHECK(inputs.exposureFusionTargetLuminance == 0.25f);
+    CHECK(inputs.exposureFusionLevels == 5);
+    CHECK(inputs.localExposureVisualizationMode == 3);
+    CHECK(inputs.eyeAdaptationVisualizeDebugType == 2);
+    CHECK(inputs.visualizeLuminanceScale == 4.0f);
+}
+
+// exposure fusion 목표 휘도·단 수는 기본 0.5·16이고 int 전체를 받는다(51.4.4절 PP1d — UE는 쓸 때
+// 자른다).
+TEST(RendererSettings_ExposureFusionDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::ExposureFusionTargetLuminanceSetting() == 0.5f);
+        CHECK(render::ExposureFusionLevelsSetting() == 16);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.local_exposure.fusion_target_luminance", "0.4"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.local_exposure.fusion_levels", "-3"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::ExposureFusionTargetLuminanceSetting() == 0.4f);
+    CHECK(render::ExposureFusionLevelsSetting() == -3);
+}
+
+// 지역 노출 가시화 방식은 기본 0이고 int 전체를 받는다(51.4.5절 PP1e2 — 사슬이 쓸 때 [0, 9]로
+// 자른다).
+TEST(RendererSettings_LocalExposureVisualizationModeDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::LocalExposureVisualizationModeSetting() == 0);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.local_exposure.visualization_mode", "12"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::LocalExposureVisualizationModeSetting() == 12);
+}
+
+// HDR 가시화 debug type은 기본 0이고 int 전체, 휘도 배율은 기본 1이다(51.4.5절 PP1e3).
+TEST(RendererSettings_EyeAdaptationVisualizeDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::EyeAdaptationVisualizeDebugTypeSetting() == 0);
+        CHECK(render::EyeAdaptationVisualizeLuminanceScaleSetting() == 1.0f);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.eye_adaptation.visualize_debug_type", "7"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.eye_adaptation.visualize_luminance_scale", "2.5"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::EyeAdaptationVisualizeDebugTypeSetting() == 7);
+    CHECK(render::EyeAdaptationVisualizeLuminanceScaleSetting() == 2.5f);
+}
+
+// view 노출 선택 설정 여섯은 UE 기본값(확장은 Rocks 기존 동작 1)이고 범위를 지킨다(51.4.6절 PP1f1).
+TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::EyeAdaptationMethodOverrideSetting() == -1);
+        CHECK(render::EyeAdaptationQualitySetting() == 2);
+        CHECK(render::EyeAdaptationLensAttenuationSetting() == 0.78f);
+        CHECK(render::EyeAdaptationBlackHistogramBucketInfluenceSetting() == 0.0);
+        CHECK(render::EyeAdaptationExponentialTransitionDistanceSetting() == 1.5);
+        CHECK(render::AutoExposureExtendLuminanceRangeSetting());
+        // PP1f2: 휘도 가중 방식·커브 LUT 넷.
+        CHECK(render::AutoExposureLuminanceMethodSetting() == 0);
+        CHECK(render::EyeAdaptationCurveLutSetting());
+        CHECK(render::EyeAdaptationCurveLutSamplesSetting() == 64);
+        CHECK(render::EyeAdaptationCurveLutMinXSetting() == -10.0);
+        CHECK(render::EyeAdaptationCurveLutMaxXSetting() == 20.0);
+        // 기본 설정의 view 노출 설정은 ViewDesc 기본과 같다.
+        render::ViewExposureSettings filled;
+        filled.quality = 0;
+        render::FillViewExposureSettings(filled);
+        const render::ViewExposureSettings defaults;
+        CHECK(filled.methodOverride == defaults.methodOverride);
+        CHECK(filled.quality == defaults.quality);
+        CHECK(filled.lensAttenuation == defaults.lensAttenuation);
+        CHECK(filled.blackHistogramBucketInfluence == defaults.blackHistogramBucketInfluence);
+        CHECK(filled.exponentialTransitionDistance == defaults.exponentialTransitionDistance);
+        CHECK(filled.extendLuminanceRange == defaults.extendLuminanceRange);
+        CHECK(filled.luminanceMethod == defaults.luminanceMethod);
+        CHECK(filled.curveLut == defaults.curveLut);
+        CHECK(filled.curveLutSamples == defaults.curveLutSamples);
+        CHECK(filled.curveLutMinX == defaults.curveLutMinX);
+        CHECK(filled.curveLutMaxX == defaults.curveLutMaxX);
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {
+            {"render.eye_adaptation.method_override", "3"},
+            {"render.eye_adaptation_quality", "0"},
+            {"render.eye_adaptation.lens_attenuation", "0.65"},
+            {"render.eye_adaptation.black_histogram_bucket_influence", "0.5"},
+            {"render.eye_adaptation.exponential_transition_distance", "2"},
+            {"render.auto_exposure.extend_default_luminance_range", "0"},
+            {"render.auto_exposure.luminance_method", "2"},
+            {"render.eye_adaptation.exposure_compensation_curve_lut", "0"},
+            {"render.eye_adaptation.exposure_compensation_curve_lut.num_samples", "16"},
+            {"render.eye_adaptation.exposure_compensation_curve_lut.min_x", "-5"},
+            {"render.eye_adaptation.exposure_compensation_curve_lut.max_x", "15"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::EyeAdaptationMethodOverrideSetting() == 3);
+        CHECK(render::EyeAdaptationQualitySetting() == 0);
+        CHECK(render::EyeAdaptationLensAttenuationSetting() == 0.65f);
+        CHECK(render::EyeAdaptationBlackHistogramBucketInfluenceSetting() == 0.5);
+        CHECK(render::EyeAdaptationExponentialTransitionDistanceSetting() == 2.0);
+        CHECK(!render::AutoExposureExtendLuminanceRangeSetting());
+        render::ViewExposureSettings filled;
+        render::FillViewExposureSettings(filled);
+        CHECK(filled.methodOverride == 3 && filled.quality == 0);
+        CHECK(filled.lensAttenuation == 0.65f && filled.blackHistogramBucketInfluence == 0.5f);
+        CHECK(filled.exponentialTransitionDistance == 2.0f && !filled.extendLuminanceRange);
+        CHECK(filled.luminanceMethod == 2 && !filled.curveLut && filled.curveLutSamples == 16);
+        CHECK(filled.curveLutMinX == -5.0f && filled.curveLutMaxX == 15.0f);
+    }
+
+    const char* const rejected[][2] = {
+        {"render.eye_adaptation.method_override", "-3"},
+        {"render.eye_adaptation.method_override", "4"},
+        {"render.eye_adaptation_quality", "4"},
+        {"render.eye_adaptation_quality", "-1"},
+        {"render.eye_adaptation.lens_attenuation", "-0.1"},
+        {"render.eye_adaptation.exponential_transition_distance", "0"},
+        {"render.auto_exposure.extend_default_luminance_range", "2"},
+        {"render.auto_exposure.luminance_method", "3"},
+        {"render.eye_adaptation.exposure_compensation_curve_lut.num_samples", "0"},
+        {"render.eye_adaptation.exposure_compensation_curve_lut.num_samples", "4097"}};
+    for (const auto& assignment : rejected) {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+}
+
 // MSAA 표본 수는 기본 1이고 1·2·4만 받는다(31.2절 결정 RS8-1 — 범위 밖과 3은 거부).
 TEST(RendererSettings_MsaaCountDefaultsToOneAndAcceptsOneTwoFour) {
     {
@@ -312,6 +674,113 @@ TEST(RendererSettings_TranslucencySeparateRegisteredAndDefaultsOn) {
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
     CHECK(render::TranslucencySeparateSetting());
+}
+
+// 출력 알파 전파(46.4절 HO1 — UE r.PostProcessing.PropagateAlpha)는 기본 끔이고 1로 켜며, 범위 밖
+// 값은 받지 않는다.
+TEST(RendererSettings_PropagateAlphaRegisteredAndDefaultsOff) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(!render::PropagateAlphaSetting());
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.post_processing.propagate_alpha", "1"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::PropagateAlphaSetting());
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.post_processing.propagate_alpha", "2"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(!render::PropagateAlphaSetting());
+}
+
+// primitive alpha holdout 지원(46.5절 HO2 — UE r.Deferred.SupportPrimitiveAlphaHoldout)은 기본 끔인
+// boot 값이고 1로 켠다. RendererDesc 기본도 끔이다.
+TEST(RendererSettings_SupportPrimitiveAlphaHoldoutDefaultsOffAndCanBeTurnedOn) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(!render::SupportPrimitiveAlphaHoldoutSetting());
+        CHECK(!render::RendererDesc{}.supportPrimitiveAlphaHoldout);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.deferred.support_primitive_alpha_holdout", "1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::SupportPrimitiveAlphaHoldoutSetting());
+}
+
+// sparse volume texture 설정(48.8절 4·48.9절 9)은 등록되어 UE 기본값이고, 준 값을 읽으며 범위 밖
+// 값은 받지 않는다.
+TEST(RendererSettings_SparseVolumeTextureStreamingDefaultsAndAssignment) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::SparseVolumeTextureSetting());
+        const render::SparseVolumeTextureStreamingSettings streaming =
+            render::SparseVolumeTextureStreamingSetting();
+        CHECK(!streaming.forceBlockingRequests);
+        CHECK(!streaming.emptyPhysicalTileTextures);
+        CHECK(streaming.maxPendingRequests == 8192);
+        CHECK(streaming.requestSizeKiB == -1);
+        CHECK(streaming.bandwidthLimitMiB == 512);
+        CHECK(streaming.instanceCleanupThreshold == 5);
+        CHECK(streaming.instanceWindowSize == 5.0f);
+        CHECK(!streaming.forceEstimateFrameRate);
+        CHECK(streaming.requestSizeGranularity == 131072);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.sparse_volume_texture", "0"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.sparse_volume_texture.streaming.max_pending_requests",
+                                  "16"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.sparse_volume_texture.streaming.bandwidth_limit", "0"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.sparse_volume_texture.streaming.empty_physical_tile_"
+                                  "textures",
+                                  "1"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.sparse_volume_texture.streaming.request_size_granularity",
+                                 "0"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(!render::SparseVolumeTextureSetting());
+    const render::SparseVolumeTextureStreamingSettings streaming =
+        render::SparseVolumeTextureStreamingSetting();
+    CHECK(streaming.maxPendingRequests == 16);
+    CHECK(streaming.bandwidthLimitMiB == 0);
+    CHECK(streaming.emptyPhysicalTileTextures);
+    CHECK(streaming.requestSizeGranularity == 131072);
 }
 
 // 텍스처 품질 묶음(33.2절): 등급 0–4가 render.max_anisotropy를 1·2·4·8·8로 펼치고, 기본 등급 3의
@@ -417,6 +886,100 @@ TEST(RendererSettings_TerrainDefaultsAndAssignment) {
     CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "terrain.forced_lod", "-2"));
     CHECK(
         !context.AddAssignment(config::ConfigLayer::Session, "test", "terrain.allow_shadows", "2"));
+}
+
+// 반투명 조명 볼륨(52.5절 TLV1·52.6절 TLV2)은 UE 기본(켬·64·1500·5000·45°·10°·적응 끔·고정 끔·
+// offset 0·batch 켬·정확한 rect 켬)이고 값을 따르며, Dim [4, 256]·거리 음수·FOV 89° 초과는 받지
+// 않는다(UE clamp 대신 범위 — Dim 상한·FOV 상한은 이름 있는 차이).
+TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        const render::TranslucencyLightingVolumeSettings volume =
+            render::TranslucencyLightingVolumeSettingsFromCVars();
+        CHECK(volume.enabled && volume.dim == 64);
+        CHECK(volume.innerDistance == 1500.0f && volume.outerDistance == 5000.0f);
+        CHECK(volume.minFov == 45.0f && volume.fovSnapFactor == 10.0f);
+        CHECK(!volume.adaptToPerspective && !volume.freezePosition);
+        CHECK(volume.positionOffsetRadius == 0.0f);
+        CHECK(volume.batch && volume.accurateRectLights && volume.injectDirectionalLightCsm);
+        CHECK(volume.blur);
+        CHECK(!volume.temporal && volume.historyWeight == 0.9f);
+        CHECK(!volume.markVoxels);
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {
+            {"render.translucency_lighting_volume", "0"},
+            {"render.translucency_lighting_volume.dim", "32"},
+            {"render.translucency_lighting_volume.inner_distance", "1000"},
+            {"render.translucency_lighting_volume.outer_distance", "3000"},
+            {"render.translucency_lighting_volume.min_fov", "30"},
+            {"render.translucency_lighting_volume.fov_snap_factor", "5"},
+            {"render.translucency_lighting_volume.adapt_to_perspective", "1"},
+            {"render.translucency_lighting_volume.debug.freeze_position", "1"},
+            {"render.translucency_lighting_volume.position_offset_radius", "12.5"},
+            {"render.translucency_lighting_volume.batch", "0"},
+            {"render.translucency_lighting_volume.accurate_rect_lights", "0"},
+            {"render.translucency_lighting_volume.inject_directional_light_csm", "0"},
+            {"render.translucency_lighting_volume.blur", "0"},
+            {"render.translucency_lighting_volume.temporal", "1"},
+            {"render.translucency_lighting_volume.temporal.history_weight", "0.5"},
+            {"render.translucency_lighting_volume.mark_voxels", "1"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        const render::TranslucencyLightingVolumeSettings volume =
+            render::TranslucencyLightingVolumeSettingsFromCVars();
+        CHECK(!volume.enabled && volume.dim == 32);
+        CHECK(volume.innerDistance == 1000.0f && volume.outerDistance == 3000.0f);
+        CHECK(volume.minFov == 30.0f && volume.fovSnapFactor == 5.0f);
+        CHECK(volume.adaptToPerspective && volume.freezePosition);
+        CHECK(volume.positionOffsetRadius == 12.5f);
+        CHECK(!volume.batch && !volume.accurateRectLights && !volume.injectDirectionalLightCsm);
+        CHECK(!volume.blur);
+        CHECK(volume.temporal && volume.historyWeight == 0.5f);
+        CHECK(volume.markVoxels);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.dim", "3"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.dim", "257"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.min_fov", "90"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.fov_snap_factor", "90"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.inner_distance", "-1"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.position_offset_radius",
+                                 "-1"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.inject_directional_light_csm",
+                                 "2"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.blur", "2"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.temporal", "2"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.temporal.history_weight",
+                                 "1.5"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.mark_voxels", "2"));
 }
 
 } // namespace renderer_settings_tests_file

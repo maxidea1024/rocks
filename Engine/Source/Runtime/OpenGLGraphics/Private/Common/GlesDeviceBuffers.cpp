@@ -120,7 +120,11 @@ void GlesDevice::QueryDeviceCaps(bool desktopContext, bool clipControl) noexcept
     features.anisotropicPointFilter = true;
     features.srgbPairView = false;
     features.vertexStores = limits.vertex.storageBuffers != 0 || limits.vertex.storageImages != 0;
-    features.pixelStores = limits.pixel.storageBuffers != 0 || limits.pixel.storageImages != 0;
+    // PS 쓰기는 storage image만이다(형식 기능 pixelStorage — PS RW 버퍼는 워커가 거부한다).
+    features.pixelStores = limits.pixel.storageImages != 0;
+    // ES image 형식에 확장 형식이 없고 읽기·쓰기 image는 r32 형식만이다.
+    features.storageImageExtendedFormats = false;
+    features.typedUavLoadAdditionalFormats = false;
     features.hdrOutput = false;
     features.resourceBindingTier = 0;
     features.shaderModel = 0;

@@ -369,6 +369,12 @@ private:
     // 텍스처 slot 선언이다(6.10절 MS2c3 — 자원과 자기 샘플러).
     Result<void> TextureDeclarations() noexcept;
     Result<void> TextureSample(const IrValue& value) noexcept;
+    // SVT slot 하나의 선언이다(6.14절 7항 — page table·tile 둘·샘플러 둘·packed 상수 블록).
+    Result<void> SparseVolumeDeclaration(usize slot) noexcept;
+    // SVT 연산 넷의 식이다(SparseVolumeTextureCommon.rsh 함수 호출).
+    Result<void> SparseVolume(const IrValue& value) noexcept;
+    // "MaterialTexture<slot><suffix>"를 쓴다.
+    Result<void> TextureName(uint64 slot, StringView suffix) noexcept;
     Result<void> AddressDemote(const IrValue& value) noexcept;
 
     bool IsConstantOutput(usize id) const noexcept {
@@ -1193,7 +1199,30 @@ Result<void> SourceWriter::TextureDeclarations() noexcept {
         return defined;
     }
 
+    // SVT가 있을 때만 표본 함수를 include한다(6.14절 7항).
+    bool sparseVolumes = false;
+    for (const IrTexture& texture : table) {
+        sparseVolumes = sparseVolumes || texture.kind == IrTextureKind::SparseVolumeTexture;
+    }
+
+    if (sparseVolumes) {
+        if (auto included =
+                Raw("\n#include "
+                    "\"/Engine/Private/SparseVolumeTexture/SparseVolumeTextureCommon.rsh\"\n");
+            !included) {
+            return included;
+        }
+    }
+
     for (usize slot = 0; slot < table.Size(); ++slot) {
+        if (table[slot].kind == IrTextureKind::SparseVolumeTexture) {
+            if (auto declared = SparseVolumeDeclaration(slot); !declared) {
+                return declared;
+            }
+
+            continue;
+        }
+
         // slot마다 샘플러 출처 하나다(6.10절 텍스처 표 — Custom 인자 텍스처도 자기 출처 slot).
         const bool own = table[slot].sampler == IrTextureSampler::Own;
 
@@ -1240,6 +1269,125 @@ Result<void> SourceWriter::TextureDeclarations() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> SourceWriter::TextureName(uint64 slot, StringView suffix) noexcept {
+    char name[MaterialTextureNameBytes];
+    return Raw(MaterialTextureName(static_cast<uint32>(slot), suffix, name));
+}
+
+Result<void> SourceWriter::SparseVolumeDeclaration(usize slot) noexcept {
+    // 이름은 렌더러가 binding 자리를 찾는 이름과 같다(MaterialBindingNames.h, Renderer 48.10절 2).
+    Result<void> written = Result<void>::Success();
+    const auto step = [&written](Result<void> next) noexcept {
+        if (written && !next) {
+            written = Move(next);
+        }
+    };
+    const auto declare = [&](StringView head, StringView suffix, StringView tail) noexcept {
+        step(Raw(head));
+        step(TextureName(slot, suffix));
+        step(Raw(tail));
+    };
+
+    declare("\nTexture3D<uint> ", StringView(), ";\n");
+    declare("Texture3D<float4> ", SparseVolumeTileASuffix, ";\n");
+    declare("SamplerState ", SparseVolumeTileASamplerSuffix, ";\n");
+    declare("Texture3D<float4> ", SparseVolumeTileBSuffix, ";\n");
+    declare("SamplerState ", SparseVolumeTileBSamplerSuffix, ";\n");
+    declare("cbuffer ", SparseVolumeUniformsSuffix, " {\n");
+    declare("    uint4 ", SparseVolumePacked0Suffix, ";\n");
+    declare("    uint4 ", SparseVolumePacked1Suffix, ";\n};\n");
+    return written;
+}
+
+Result<void> SourceWriter::SparseVolume(const IrValue& value) noexcept {
+    // 함수 뜻은 SparseVolumeTextureCommon.rsh다(UE HT:15960–16167의 코드 조각과 같은 호출 순서).
+    Result<void> written = Result<void>::Success();
+    const auto step = [&written](Result<void> next) noexcept {
+        if (written && !next) {
+            written = Move(next);
+        }
+    };
+
+    if (value.op == IrOp::SparseVolumeCombine) {
+        return Call("SparseVolumeTextureCombineMipSamples", value);
+    }
+
+    const IrValue& texture = module_.Values()[value.operands[0]];
+    if (texture.op != IrOp::Texture) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint64 slot = texture.immediate[3];
+    const auto uniforms = [&]() noexcept {
+        step(Raw("SparseVolumeTextureUnpackUniforms("));
+        step(TextureName(slot, SparseVolumePacked0Suffix));
+        step(Raw(", "));
+        step(TextureName(slot, SparseVolumePacked1Suffix));
+        step(Raw(")"));
+    };
+    const StringView wrapper =
+        value.immediate[1] != 0 ? StringView("SecondMipWrapper(") : StringView("(");
+
+    if (value.op == IrOp::SparseVolumeMipLevel) {
+        // 넷째 피연산자는 (bias, SvPosition.xy, float(frame))다.
+        step(Raw("SparseVolumeTextureCalculateMipLevel("));
+        uniforms();
+        step(Raw(", "));
+        step(Operand(value.operands[1]));
+        step(Raw(", "));
+        step(Operand(value.operands[2]));
+        step(Raw(", "));
+        step(Operand(value.operands[3]));
+        step(Raw(".x, "));
+        step(Operand(value.operands[3]));
+        step(Raw(".yz, uint("));
+        step(Operand(value.operands[3]));
+        step(Raw(".w))"));
+        return written;
+    }
+
+    if (value.op == IrOp::SparseVolumePageTable) {
+        step(Raw("SparseVolumeTextureSamplePageTable"));
+        step(Raw(wrapper));
+        step(TextureName(slot, StringView()));
+        step(Raw(", "));
+        uniforms();
+        step(Raw(", "));
+        step(Operand(value.operands[1]));
+        // 주소 모드는 SVT 축(X·Y·Z)마다 하나다(결과 성분 수와 무관).
+        constexpr uint32 AddressAxes = 3;
+        for (uint32 axis = 0; axis < AddressAxes; ++axis) {
+            step(Raw(", "));
+            step(Uint((value.immediate[0] >> (axis * IrAddressModeBits)) & IrAddressModeMask));
+            step(Raw("u"));
+        }
+
+        step(Raw(", int("));
+        step(Operand(value.operands[2]));
+        step(Raw("))"));
+        return written;
+    }
+
+    if (value.op != IrOp::SparseVolumeTileData) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    step(Raw("SparseVolumeTextureSamplePhysicalTileData"));
+    step(Raw(wrapper));
+    const StringView names[] = {SparseVolumeTileASuffix, SparseVolumeTileBSuffix,
+                                SparseVolumeTileASamplerSuffix, SparseVolumeTileBSamplerSuffix};
+    for (StringView name : names) {
+        step(TextureName(slot, name));
+        step(Raw(", "));
+    }
+
+    step(Operand(value.operands[1]));
+    step(Raw(", "));
+    step(Uint(value.immediate[0]));
+    step(Raw(")"));
+    return written;
 }
 
 Result<void> SourceWriter::TextureSample(const IrValue& value) noexcept {
@@ -1475,6 +1623,11 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
         return Extern(value);
     case IrOp::Library:
         return LibraryCall(value);
+    case IrOp::SparseVolumeMipLevel:
+    case IrOp::SparseVolumePageTable:
+    case IrOp::SparseVolumeTileData:
+    case IrOp::SparseVolumeCombine:
+        return SparseVolume(value);
     case IrOp::CustomOutput: {
         // 호출 앞에 둔 추가 출력 지역 변수다(m<호출>_<번호>).
         if (auto prefix = Raw("m"); !prefix) {

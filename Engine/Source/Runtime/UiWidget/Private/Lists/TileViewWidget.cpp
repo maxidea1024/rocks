@@ -26,12 +26,20 @@ Result<void> TileViewWidget::SetTileWidth(float width, bool stretchToFill) noexc
     return Result<void>::Success();
 }
 
+void TileViewWidget::SetWrapHorizontalNavigation(bool enabled) noexcept {
+    wrapHorizontalNavigation_ = enabled;
+    if (auto live = CachedElement()) {
+        StaticElementCast<TileView>(*live).SetWrapHorizontalNavigation(enabled);
+    }
+}
+
 bool TileViewWidget::SupportsMeasuredRows() const noexcept {
     return false;
 }
 
 void TileViewWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     ListViewWidget::ApplyProperties(element, report);
+    StaticElementCast<TileView>(element).SetWrapHorizontalNavigation(wrapHorizontalNavigation_);
     // 직접 편집한 폭(0 이하·무한대)은 setter를 거치지 않으므로 여기서 거부된다.
     report.Check("tileWidth",
                  StaticElementCast<TileView>(element).SetTileWidth(tileWidth_, stretchToFill_));

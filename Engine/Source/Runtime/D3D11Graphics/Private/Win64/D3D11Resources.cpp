@@ -775,12 +775,43 @@ Result<PipelineHandle> D3D11Device::CreatePipeline(const PipelineDesc& desc) noe
         return Result<PipelineHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (!CheckPixelWriteTextures(caps_, record.slots, error)) {
+        auto failed = Fail(error);
+        (void)failed;
+        return Result<PipelineHandle>::Failure(ErrorCode::Unsupported);
+    }
+
+    // PS UAV register는 render target 출력과 같은 공간이다(ShaderSystem 7.2절 13항): 가장 낮은
+    // register가 색 대상 수 이상이고 가장 높은 register가 UAV slot 안이어야 한다.
+    record.pixelUavFirst = MaxBoundUnorderedViews;
+    for (uint32 index = 0; index < record.slots.count; ++index) {
+        const PipelineSlotBinding& binding = record.slots.bindings[index];
+        if (binding.stage != ShaderStage::Pixel ||
+            binding.role != PipelineSlotRole::WritableTexture) {
+            continue;
+        }
+
+        if (binding.location < desc.colorTargetCount ||
+            binding.location >= MaxBoundUnorderedViews) {
+            auto failed = Fail("a pixel shader storage texture register overlaps the color "
+                               "targets or exceeds the D3D11 UAV slots");
+            (void)failed;
+            return Result<PipelineHandle>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        record.pixelUavFirst =
+            binding.location < record.pixelUavFirst ? binding.location : record.pixelUavFirst;
+        record.pixelUavEnd =
+            binding.location + 1u > record.pixelUavEnd ? binding.location + 1u : record.pixelUavEnd;
+    }
+
     auto formats = CheckVertexFormats(desc.layout);
     if (!formats) {
         return Result<PipelineHandle>::Failure(formats.Error());
     }
 
     record.bufferSlots = record.slots.bufferSlots;
+    record.writeTextures = record.slots.writeTextures;
     auto states = CreatePipelineStates(desc, record);
     if (!states) {
         return Result<PipelineHandle>::Failure(states.Error());

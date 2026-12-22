@@ -707,12 +707,15 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
     CHECK(linked->sets[0].shaderSetId == rootRecord->sets[0].shaderSetId);
 
     // MS7a2: 루트에 없는 텍스처를 쓰는 레이어 함수로 끊으면, 인스턴스 참조를 동기화하기 전에는
-    // 참조 누락이고 동기화 뒤에는 layerTextures에 들어 번호 공간이 루트 표 뒤에 잇는다.
+    // 참조 누락이고 동기화 뒤에는 layerTextures에 들어 번호 공간이 루트 표 뒤에 잇는다. 레이어
+    // 함수의 SVT(연결 없는 노드)도 같은 규칙으로 layerSparseVolumeTextures에 든다(6.14절 1항).
     constexpr uint64 TexturedLayerIdValue = 0xa34;
     constexpr uint64 TwinIdValue = 0xa35;
-    RootRef<Package> extraPackages[2];
-    const uint64 extraIds[2] = {TexturedLayerIdValue, TwinIdValue};
-    for (usize index = 0; index < 2; ++index) {
+    constexpr uint64 LayerVolumeIdValue = 0xa37;
+    constexpr usize ExtraCount = 3;
+    RootRef<Package> extraPackages[ExtraCount];
+    const uint64 extraIds[ExtraCount] = {TexturedLayerIdValue, TwinIdValue, LayerVolumeIdValue};
+    for (usize index = 0; index < ExtraCount; ++index) {
         auto made =
             NewPackage(registry, access, asset_test::FixedId(extraIds[index]), PackageKind::Editor);
         REQUIRE(made);
@@ -725,7 +728,9 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
         registry, GeneratedType<MaterialFunction>::Id(), extraPackages[0].Handle(), "");
     const ObjectHandle twin = asset_test::Make<Texture2D>(registry, GeneratedType<Texture2D>::Id(),
                                                           extraPackages[1].Handle(), "");
-    REQUIRE(!textured.IsNull() && !twin.IsNull());
+    const ObjectHandle layerVolume = asset_test::Make<StaticSparseVolumeTexture>(
+        registry, GeneratedType<StaticSparseVolumeTexture>::Id(), extraPackages[2].Handle(), "");
+    REQUIRE(!textured.IsNull() && !twin.IsNull() && !layerVolume.IsNull());
     REQUIRE(asset_test::WithBorrow<MaterialFunction>(
         registry, textured, [&](MaterialFunction& graph) noexcept {
             graph.usage = material::MaterialFunctionUsage::Layer;
@@ -745,7 +750,11 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
             const Guid sampleNode{0x12, 40};
             const Guid makeNode{0x12, 41};
             const Guid outputNode{0x12, 42};
+            material::SparseVolumeTextureObjectProperties volume;
+            volume.sparseVolumeTexture.assetId = asset_test::FixedId(LayerVolumeIdValue);
             return scene.AddNode(graph.graph, sampleNode, "Material.TextureSample", &sample) &&
+                   scene.AddNode(graph.graph, Guid{0x12, 43}, "Material.SparseVolumeTextureObject",
+                                 &volume) &&
                    scene.AddNode<material::ConstantProperties>(
                        graph.graph, makeNode, "Material.MakeAttributes", nullptr) &&
                    scene.AddNode(graph.graph, outputNode, "Material.LayerOutput", &output) &&
@@ -784,6 +793,13 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
         }));
     REQUIRE(textures.Size() == rootTextures + 1);
     CHECK(textures[rootTextures] == twin);
+    REQUIRE(tables.sparseVolumeTextures.Size() == 1);
+    CHECK(tables.sparseVolumeTextures[0] == layerVolume);
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        registry, handles[2], [&](MaterialInstance& value) noexcept {
+            return value.layerSparseVolumeTextures.Size() == 1 &&
+                   value.layerSparseVolumeTextures[0] == layerVolume;
+        }));
     // 부모 레이어에 연결한 형제 인스턴스는 레이어 참조가 없다(루트 표 밖 참조가 없다).
     REQUIRE(SyncMaterialInstanceReferences(gather, handles[3], changed));
     CHECK(!changed);
@@ -2075,6 +2091,129 @@ TEST(MaterialCook_ProcessorFunctionInstanceTextureOverride) {
     CHECK(failed.failure.code == AssetDiagnosticCode::MaterialTranslationFailed);
 }
 
+// sparse volume texture slot의 쿠킹 연결(6.14절 8항): 이름 있는 SVT 파라미터 표본과 에셋 SVT 표본을
+// 더해 Emissive로 낸다. artifact slot은 종류 SparseVolumeTexture이고 번호는 SVT 표(AssetId 순)의
+// 번호다 — 텍스처 표(벽돌 하나)의 번호와 섞이지 않는다. 파라미터 표의 값도 SVT 번호다.
+TEST(MaterialCook_ProcessorSparseVolumeTextures) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    ObjectRegistry& registry = *scene.env.source;
+    NamePool& names = *registry.Names();
+    constexpr uint64 AssetVolumeIdValue = 0xa30;
+    constexpr uint64 ParameterVolumeIdValue = 0xa31;
+    constexpr uint32 AssetVolume = 0;
+    constexpr uint32 ParameterVolume = 1;
+    constexpr Guid ParameterSampleId{0x13, 1};
+    constexpr Guid AssetSampleId{0x13, 2};
+    constexpr Guid SumId{0x13, 3};
+    constexpr Guid MaskId{0x13, 4};
+    constexpr Guid SmokeId{0x67, 31};
+    const ObjectHandle assetVolume =
+        scene.MakeAsset<StaticSparseVolumeTexture>(AssetVolumeIdValue, 2);
+    const ObjectHandle parameterVolume =
+        scene.MakeAsset<StaticSparseVolumeTexture>(ParameterVolumeIdValue, 3);
+    REQUIRE(!assetVolume.IsNull() && !parameterVolume.IsNull());
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, scene.material, [&](Material& value) noexcept {
+            material::SparseVolumeTextureSampleParameterProperties parameter;
+            parameter.sparseVolumeTexture.assetId = asset_test::FixedId(ParameterVolumeIdValue);
+            parameter.parameterName = names.TryIntern("Smoke").Value();
+            parameter.parameterId = SmokeId;
+            material::SparseVolumeTextureSampleProperties sample;
+            sample.sparseVolumeTexture.assetId = asset_test::FixedId(AssetVolumeIdValue);
+            material::ComponentMaskProperties rgb;
+            rgb.r = true;
+            rgb.g = true;
+            rgb.b = true;
+            if (!scene.AddNode(value.graph, ParameterSampleId,
+                               "Material.SparseVolumeTextureSampleParameter", &parameter) ||
+                !scene.AddNode(value.graph, AssetSampleId, "Material.SparseVolumeTextureSample",
+                               &sample) ||
+                !scene.AddNode<material::ConstantProperties>(value.graph, SumId, "Material.Add",
+                                                             nullptr) ||
+                !scene.AddNode(value.graph, MaskId, "Material.ComponentMask", &rgb) ||
+                !scene.Connect(value.graph, ParameterSampleId, "Attributes A", SumId, "A") ||
+                !scene.Connect(value.graph, AssetSampleId, "Attributes B", SumId, "B") ||
+                !scene.Connect(value.graph, SumId, "Result", MaskId, "Input")) {
+                return false;
+            }
+
+            // Emissive 간선(벽돌 → Unlit)을 마스크로 돌린다.
+            for (nodegraph::GraphEdge& edge : value.graph.graphs[0].edges) {
+                if (edge.toNode == UnlitNodeId) {
+                    edge.fromNode = MaskId;
+                    edge.fromPin = names.TryIntern("Result").Value();
+                    return true;
+                }
+            }
+
+            return false;
+        }));
+    REQUIRE(scene.Sync());
+
+    CookOut out(scene.env.allocator);
+    REQUIRE(scene.Cook(out));
+    DefaultCookProcessor others;
+    CookOut dependencies[3] = {CookOut(scene.env.allocator), CookOut(scene.env.allocator),
+                               CookOut(scene.env.allocator)};
+    const uint64 ids[3] = {BrickIdValue, AssetVolumeIdValue, ParameterVolumeIdValue};
+    for (usize index = 0; index < 3; ++index) {
+        CookContext context =
+            scene.Context(scene.packages[index + 1].Handle(), ids[index], dependencies[index]);
+        REQUIRE(others.Cook(context));
+    }
+
+    Array<uint8> files[4] = {asset_test::Copy(scene.env.allocator, out.sink.Bytes()),
+                             asset_test::Copy(scene.env.allocator, dependencies[0].sink.Bytes()),
+                             asset_test::Copy(scene.env.allocator, dependencies[1].sink.Bytes()),
+                             asset_test::Copy(scene.env.allocator, dependencies[2].sink.Bytes())};
+    RootRef<Object> loaded[4];
+    ObjectHandle handles[4];
+    REQUIRE(asset_test::LoadAll(scene.env, *scene.env.target, files, PackageKind::Cooked, nullptr,
+                                loaded, handles));
+    auto found =
+        scene.env.target->FindObject(scene.env.target->OwnerAccess(), handles[0], StringView());
+    REQUIRE(found);
+    const Material* cooked = asset_test::Pointer<Material>(*scene.env.target, found.Value());
+    REQUIRE(cooked != nullptr);
+    CHECK(cooked->referencedTextures.Size() == 1);
+    REQUIRE(cooked->referencedSparseVolumeTextures.Size() == 2);
+    REQUIRE(material::ValidateCookedMaterial(
+        cooked->parameters.View(), cooked->artifacts.View(), cooked->formatArtifacts.View(),
+        cooked->referencedTextures.Size(), cooked->parameterCollections.Size(),
+        cooked->subsurfaceProfiles.Size(), cooked->referencedSparseVolumeTextures.Size()));
+
+    uint32 smoke = material::NoMaterialReference;
+    for (usize index = 0; index < cooked->parameters.Size(); ++index) {
+        if (cooked->parameters[index].key.parameterId == SmokeId) {
+            smoke = static_cast<uint32>(index);
+        }
+    }
+
+    REQUIRE(smoke != material::NoMaterialReference);
+    CHECK(cooked->parameters[smoke].type == material::MaterialParameterType::SparseVolumeTexture);
+    CHECK(cooked->parameters[smoke].texture == ParameterVolume);
+    REQUIRE(!cooked->artifacts.IsEmpty());
+    for (const material::MaterialArtifact& artifact : cooked->artifacts) {
+        REQUIRE(artifact.textures.Size() == 2);
+        bool sawParameter = false;
+        bool sawAsset = false;
+        for (const material::MaterialTextureSlot& slot : artifact.textures) {
+            CHECK(slot.kind == material::MaterialTextureKind::SparseVolumeTexture);
+            if (slot.source == material::MaterialTextureSource::Parameter) {
+                sawParameter = true;
+                CHECK(slot.parameter == smoke);
+                CHECK(slot.texture == ParameterVolume);
+            } else {
+                sawAsset = true;
+                CHECK(slot.texture == AssetVolume);
+            }
+        }
+
+        CHECK(sawParameter && sawAsset);
+    }
+}
+
 // 다시 만들기 통합(12.8절 MS3d5): 디스크 임시 프로젝트의 에디터 패키지 집합에 머티리얼을 만들어
 // 저장하고 닫은 뒤, 표·너겟 없이 hook 구현을 묶은 원천이 묶음을 넘긴다(축출 → 다시 만들기). 끝나면
 // 패키지는 닫혀 있고, 다시 만든 Record는 같은 집합에서 쿠킹한 실행 안 표 Record와 byte로 같다.
@@ -2425,21 +2564,30 @@ TEST(MaterialCook_ShaderLibraryCompilesCookedMaterial) {
     REQUIRE(report.formats.Size() == 1);
     CHECK(report.formats[0].materialBundles == 1);
 
-    // 4. (묶음 id, pass 타입, StaticMesh, 0) 항목이 여덟이다(Renderer 21.4절 거르기 표 — depth
+    // 4. (묶음 id, pass 타입, StaticMesh, 0) 항목이 열하나다(Renderer 21.4절 거르기 표 — depth
     // pass 둘·Forward+ 둘, 26.5절 그림자 머티리얼 둘: depth pass 타입이 필요한 머티리얼은
     // 그림자 pass도 머티리얼로 그린다 — ShadowDepthMaterialNeeded, 36.4b절 VC4a voxel 재질 둘 —
-    // 불투명. 형식에 Deferred가 없어 GBuffer 타입은 없다. 사용 대상이 StaticMesh뿐이라 SkinnedMesh
-    // 조합은 없다 — 38.5a절 RS12a).
+    // 불투명, 49장 SP-RN2 hit proxy 머티리얼 셋 — 마스크·PDO면 HitProxyMaterialNeeded. 형식에
+    // Deferred가 없어 GBuffer 타입은 없다. 사용 대상이 StaticMesh뿐이라 SkinnedMesh 조합은 없다
+    // — 38.5a절 RS12a).
     shader::ShaderLibraryView view;
     REQUIRE(view.Open(library.View()));
     CHECK(view.Kind() == shader::ShaderLibraryKind::Project);
-    CHECK(view.EntryCount() == 8);
+    CHECK(view.EntryCount() == 11);
     // MS3e: 묶음 원천이 센 job 수가 라이브러리 단계가 컴파일한 항목 수와 같다.
     CHECK(jobs[0].jobs == view.EntryCount());
     const uint64 bundleId = shader::MaterialShaderBundleId(sink.bundles[0].shaderSetId);
-    const StringView passTypes[] = {
-        "DepthPassVertex",   "DepthPassPixel",   "ForwardOpaqueVertex", "ForwardOpaquePixel",
-        "ShadowDepthVertex", "ShadowDepthPixel", "VoxelMaterialVertex", "VoxelMaterialPixel"};
+    const StringView passTypes[] = {"DepthPassVertex",
+                                    "DepthPassPixel",
+                                    "ForwardOpaqueVertex",
+                                    "ForwardOpaquePixel",
+                                    "ShadowDepthVertex",
+                                    "ShadowDepthPixel",
+                                    "VoxelMaterialVertex",
+                                    "VoxelMaterialPixel",
+                                    "HitProxyMaterialVertex",
+                                    "HitProxyMaterialPixel",
+                                    "EditorSelectionMaterialPixel"};
     for (const StringView name : passTypes) {
         shader::ShaderLibraryEntry found;
         CHECK(view.Find(shader::ShaderLibraryKey{bundleId, shader::ShaderTypeNameHash(name),
@@ -2754,7 +2902,7 @@ bool ReadEngineFile(StringView relative, Allocator& allocator, Array<uint8>& out
            existed;
 }
 
-// EC4b(11.3절): 저장소 원본 M_DefaultSurface.rmaterial이 임포트되고(Unlit 격자·one-sided·
+// EC4b(11.3절): 저장소 원본 M_DefaultSurface.rmaterial이 임포트되고(DefaultLit 격자·one-sided·
 // Opaque·engineDefaultMaterial) 실제 형식(D3D12_SM6)·렌더러 pass 타입으로 쿠킹해 EC3 완결 검사를
 // 지난다. 고정 id 상수가 EngineContent.json5의 첫 항목(path·id·type)과 같다.
 TEST(MaterialCook_EngineDefaultMaterialAsset) {

@@ -10,6 +10,7 @@
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
+#include <ScriptAssets/ScriptAssetLookup.h>
 #include <ScriptWorld/ScriptSession.h>
 #include <SparksVm/VmHost.h>
 
@@ -58,12 +59,18 @@ inline constexpr uint32 ScriptAssetMaxLoadsPerInstance = 32;
 // - 에셋 타입 Sparks 필드·원소·멤버(`T?`·`Array<T>` 등)의 엔진 칸은 대상 T의 소프트 참조다(25장
 //   29.7절 a2-D2). 엔진 읽기는 그 에셋 id이고, 엔진 쓰기는 이미 상주한 에셋만 받는다(로드를
 //   시작하지 않는다 — 없는·상주가 아닌·타입이 다른 에셋은 Warning 뒤 거부, a2-D4).
+// - 편집 모드(editing을 준 bridge — 51장 ea-D3): 레벨 편집 World·레벨 사본·쿠킹이 쓴다. 경로와
+// 타입은
+//   editing이 답하고, 엔진 쓰기는 상주하지 않은 에셋도 받는다(lease 없는 칸 — 로드하지 않는다).
+//   저작 색인에 없는 에셋은 Warning 뒤 참조를 지킨다. AssetManager가 없어도 `Soft.Load`를 쓰는
+//   모듈이 링크되고, 부르면 그 요청은 바로 LoadFailed로 끝난다.
 //
 // 사용 예:
 //   ScriptAssetBridge assets(&assetManager);
 //   (void)session.AddExtension(assets.Extension());   // session BindWorld 전에
+//   ScriptAssetBridge edit(shellManager, &lookup);     // 편집 모드(manager는 null이어도 된다)
 //
-// 수명: AssetManager는 bridge보다, bridge는 session보다 오래 산다. 한 bridge는 session 하나
+// 수명: AssetManager·editing은 bridge보다, bridge는 session보다 오래 산다. 한 bridge는 session 하나
 // 전용이다(다른 session의 install은 InvalidArgument — 같은 session의 다시 묶기는 된다). bridge가
 // 먼저 소멸해도 남은 로드 callback은 아무것도 하지 않는다. 스레드: session·AssetManager와 같은 게임
 // 스레드 전용이다.
@@ -73,8 +80,9 @@ public:
     static constexpr StringView ExtensionName = "ScriptAssets";
 
     // assets가 null이면 AssetManager가 없다(`Soft.Load`를 쓰는 모듈의 링크가 WrongContext로
-    // 실패한다 — 원인 사유).
-    explicit ScriptAssetBridge(AssetManager* assets) noexcept;
+    // 실패한다 — 원인 사유). editing이 있으면 편집 모드다(클래스 주석).
+    explicit ScriptAssetBridge(AssetManager* assets,
+                               const ScriptAssetLookup* editing = nullptr) noexcept;
     ~ScriptAssetBridge();
     ScriptAssetBridge(const ScriptAssetBridge&) = delete;
     ScriptAssetBridge& operator=(const ScriptAssetBridge&) = delete;
@@ -84,13 +92,6 @@ public:
 
     AssetManager* Assets() const noexcept {
         return assets_;
-    }
-
-    // AssetManager가 없어 링크를 거부한 수다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.128절 S1
-    // — `Asset(...)` 리터럴·`Soft.Load`·`Assets.LoadAll`의 타입 묶기). 편집기가 묶기 실패의 원인이
-    // 에셋 manager 없음인지 보고 알림 글을 고른다. bridge 수명 동안 쌓인다.
-    uint32 MissingManagerRefusals() const noexcept {
-        return missingManagerRefusals_;
     }
 
     // install한 session이다(아직 없으면 null).
@@ -113,15 +114,18 @@ public:
         return queue_.Size();
     }
 
-    // 에셋 값(host 값 `Asset`)의 AssetId다. 에셋 값이 아니거나 놓인 칸이면 null id다.
+    // 에셋 값(host 값 `Asset`)의 AssetId다. 언어별 판이 있는 에셋은 원본(논리) id다(25장 29.38절
+    // c6-D1 — 칸 lease의 Asset()은 지금 언어의 판 id일 수 있어 LeaseOf(v)->Asset()과 다를 수 있다).
+    // 에셋 값이 아니거나 놓인 칸이면 null id다.
     AssetId AssetOf(uint64 value) const noexcept;
 
     // 에셋 값(host 값 `Asset`)의 칸이 쥔 lease다(25장 29.21절 b3-D2 — 에셋을 엔진 API에 넘기는 host
     // 정의 함수가 쓴다, 예 `World.Spawn(prefab, at)`). 하드 리터럴의 미해석 칸이면 여기서 해석한다
     // (29.32절 c4-D4 — 상주 에셋의 lease를 얻는다). 에셋 값이 아니거나 놓인 칸이면 null, 해석에
     // 실패하면 원인 Error 로그 뒤 null이다(AssetOf는 그때도 id를 준다 — 부른 쪽이 둘을 가른다).
-    // 포인터는 다음 표시 회수(Collect)·runtime 닫힘 전까지 유효하다 — 부름 안에서만 쓴다(스크립트가
-    // 그 값을 쥔 동안은 회수가 칸을 놓지 않는다).
+    // 포인터는 다음 표시 회수(Collect)·로드 완료(언어를 바꾼 뒤 새 판이 칸의 lease를 바꾼다 —
+    // c6-D2)·runtime 닫힘 전까지 유효하다 — 부름 안에서만 쓴다(스크립트가 그 값을 쥔 동안은 회수가
+    // 칸을 놓지 않는다).
     //
     // 사용 예(host 정의 함수 call 안):
     //   const AssetLease* lease = assets.LeaseOf(call.Refs()[1]);
@@ -147,7 +151,7 @@ private:
         ScriptAssetBridge* bridge = nullptr;
     };
 
-    // 에셋 표 칸이다(같은 AssetId는 칸 하나 — a1-D3).
+    // 에셋 표 칸이다(같은 원본 id는 칸 하나 — a1-D3·c6-D1, id는 원본 id다).
     // lease가 없으면 미해석 칸이다(하드 리터럴 make — 29.32절 c4-D3). marked는 회수 때
     // session·요청이 쥔 칸, pinned는 캡처한 클래스 초기값이 가리키는 칸이다(c4-D6).
     struct AssetSlot {
@@ -198,6 +202,8 @@ private:
     // Asset 종류의 엔진 id 변환이다(a2-D3·D4 — fromId는 상주 에셋의 칸을 만들 수 있다).
     static bool AssetIdOf(void* context, uint64 index, Guid& out) noexcept;
     static bool AssetOfId(void* context, const Guid& id, TypeId target, uint64& index) noexcept;
+    // 편집 모드의 fromId다: 상주를 요구하지 않고 lease 없는 칸을 준다(51장 ea-D3).
+    bool EditAssetOfId(AssetId asset, TypeId target, uint64& index) noexcept;
     static bool IsLiveRequest(void* context, uint64 index) noexcept;
     static bool ClaimsAssetType(void* context, TypeId type) noexcept;
     static void ReleaseRequest(void* context, uint64 index) noexcept;
@@ -245,6 +251,10 @@ private:
     AssetSlot* FindAsset(uint64 index) noexcept;
     const AssetSlot* FindAsset(uint64 index) const noexcept;
     RequestSlot* FindRequest(uint64 index) noexcept;
+    // 경로의 에셋과 에셋의 대표 타입이다: 편집 모드면 editing, 아니면 AssetManager가 답한다(원천
+    // 모드의 AssetManager는 색인을 본다 — 51장 ea-D1). 둘 다 없으면 WrongContext다.
+    Result<AssetId> FindAssetByPath(StringView path) const noexcept;
+    Result<TypeId> TypeOfAsset(AssetId asset) const noexcept;
     // 리터럴 요청의 경로를 찾아 대상 타입을 대조하고 리터럴 에셋 표 번호를 준다(Soft·하드 공통 —
     // 거부는 사유를 남긴다).
     Result<uint64> BindLiteralAsset(const ScriptLiteralRequest& request,
@@ -287,8 +297,10 @@ private:
     // 원소 element의 오류로 요청을 끝낸다(남은 원소의 요청을 놓는다 — Warning).
     void FailRequest(uint32 slot, uint32 element, ErrorCode error,
                      const AssetDiagnostic& diagnostic) noexcept;
-    // lease를 에셋 표 칸에 넣고(같은 AssetId면 그 칸 — 칸이 미해석이면 새 lease를 넣고, 아니면 새
-    // lease는 놓는다) 값을 준다. 할당 실패는 OutOfMemory다.
+    // lease를 에셋 표 칸에 넣고 값을 준다. 칸 키는 lease의 원본 id다(c6-D1 — 판 lease도 원본 칸).
+    // 칸이 미해석이면 새 lease를 넣고, 칸이 옛 언어의 판을 쥐고 새 lease가 지금 언어의 판이면
+    // 바꾸고 (c6-D2), 아니면 새 lease는 놓는다. 실패: 할당 OutOfMemory,
+    // SourceAssetOf·ResolveLocalizedAsset의 오류(InvalidArgument·WrongThread).
     Result<uint64> AdoptAsset(AssetLease&& lease) noexcept;
     // 칸을 비우고 세대를 올린다.
     void FreeAsset(uint32 slot) noexcept;
@@ -297,7 +309,7 @@ private:
     void ReleaseAll() noexcept;
 
     AssetManager* assets_ = nullptr;
-    uint32 missingManagerRefusals_ = 0;
+    const ScriptAssetLookup* editing_ = nullptr;
     ScriptSession* session_ = nullptr;
     ScriptRuntime* runtime_ = nullptr;
     TypeRegistry* types_ = nullptr;

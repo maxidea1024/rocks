@@ -16,6 +16,7 @@
 #include <EditorShellApi/EditorShell.h>
 #include <HostConfig/HostSettings.h>
 #include <Launch/EntryPoint.h>
+#include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <Localization/TextContext.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -35,6 +36,8 @@ namespace {
 
 constexpr rocks::StringView SelfTestArgument = "--self-test";
 constexpr rocks::StringView SnapshotArgument = "--snapshot";
+// 홈 창 self-test 인자다(Docs/Design/RocksStrata 43.4.1절 8 — --self-test와 함께만, 셸이 확인한다).
+constexpr rocks::StringView HomeTestArgument = "--home-test";
 constexpr rocks::StringView FrameStatsArgument = "--frame-stats";
 constexpr rocks::StringView NoSplashArgument = "--no-splash";
 // self-test가 Inspector에 보일지 볼 게임 타입 인자다(30.4절 9 ST7e2 — `--self-test-type=<도구
@@ -46,7 +49,7 @@ constexpr rocks::StringView StrataBuildConfiguration = ROCKS_BUILD_DEBUG        
                                                        : ROCKS_BUILD_DEVELOPMENT ? "Development"
                                                                                  : "Release";
 // 시작 화면 제목·버전 칸이다(Docs/Design/SplashScreen 6.1절 — 프로젝트가 생기면 " — <프로젝트>").
-constexpr rocks::StringView SplashTitle = "Rocks Strata";
+constexpr rocks::TextLiteral SplashTitle = rocks::Invariant("Rocks Strata");
 constexpr rocks::StringView SplashVersionPrefix = "Rocks Engine ";
 // 버전 칸 글자의 byte 상한이다(접두와 "65535.65535.65535"가 들어간다).
 constexpr rocks::usize SplashVersionBytes = 64;
@@ -390,7 +393,7 @@ void BeginStrataStartup(StrataSplash& splash, rocks::Allocator& allocator,
                         rocks::StringView profileRoot,
                         const rocks::TextContextSnapshot& textContext,
                         rocks::splash::SplashShowDesc& desc) noexcept {
-    const rocks::Text appTitle = rocks::Text::FromValue(SplashTitle);
+    const rocks::Text appTitle = SplashTitle;
     rocks::splash::StartupProgressDesc startupDesc;
     startupDesc.appTitle = &appTitle;
     startupDesc.steps = rocks::Span<const rocks::splash::StartupStep>(StrataStartupSteps);
@@ -467,7 +470,7 @@ void ShowStrataSplash(StrataSplash& splash, rocks::Allocator& allocator, bool un
         version.Clear();
     }
     const rocks::splash::SplashTextValue texts[] = {
-        {rocks::splash::SplashTextSlot::Title, SplashTitle},
+        {rocks::splash::SplashTextSlot::Title, SplashTitle.Source()},
         {rocks::splash::SplashTextSlot::Version, version.View()},
     };
     rocks::splash::SplashShowDesc desc;
@@ -626,6 +629,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.modules = &context.Modules();
     args.selfTest = HasArgument(arguments, SelfTestArgument);
     args.snapshot = HasArgument(arguments, SnapshotArgument);
+    args.homeTest = HasArgument(arguments, HomeTestArgument);
     args.frameStats = HasArgument(arguments, FrameStatsArgument);
     args.selfTestType = ArgumentValue(arguments, SelfTestTypeArgument);
     // 시작 레벨이다(38장 STD204 — UE 명령줄 맵 토큰).

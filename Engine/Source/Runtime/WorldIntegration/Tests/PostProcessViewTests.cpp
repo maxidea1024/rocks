@@ -141,7 +141,7 @@ TEST(PostProcessView_FilmBloomVignetteAoCopy) {
 }
 
 // 렌더러에 대응이 없는 override는 옮기지 않고 세며, 첫 이름은 처리 순서(색 보정 → 톤 매핑 →
-// fringe → bloom 방식 → 노출 방식 → 렌즈 → DOF·motion blur)의 첫 것이다.
+// fringe → bloom 방식 → 렌즈 → DOF·motion blur)의 첫 것이다.
 TEST(PostProcessView_UnsupportedCounted) {
     rocks::PostProcessSettings settings;
     settings.overrideColorSaturation = true;
@@ -159,20 +159,20 @@ TEST(PostProcessView_UnsupportedCounted) {
     settings.vignetteIntensity = 0.25f;
     rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
     const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
-    CHECK(result.unsupported == 8u);
-    CHECK(result.applied == 1u);
+    CHECK(result.unsupported == 7u);
+    CHECK(result.applied == 2u);
     CHECK(post_process_view_tests_file::SameText(result.firstUnsupported, "ColorSaturation"));
-    // 대응 없는 방식은 렌더 방식을 바꾸지 않는다.
-    CHECK(post.exposureMethod == rocks::render::AutoExposureMethod::Histogram);
+    // 노출 방식 Basic은 옮기고(51.4.2절 PP1b2) 지원하지 않는 값은 호스트 값을 바꾸지 않는다.
+    CHECK(post.exposureMethod == rocks::render::AutoExposureMethod::Basic);
     CHECK(post.vignetteIntensity == 0.25f);
 
-    // 하나만 있으면 그 이름이다.
+    // Basic 하나만 있으면 지원 안 함이 없다(렌더러 Basic 노출 — 51.4.2절 PP1b2).
     rocks::PostProcessSettings basic;
     basic.overrideAutoExposureMethod = true;
     basic.autoExposureMethod = rocks::AutoExposureMethod::Basic;
     rocks::render::PostSettings other = post_process_view_tests_file::HostPost();
     const rocks::PostProcessViewApply only = rocks::ApplyPostProcessToView(basic, other);
-    CHECK(only.unsupported == 1u);
-    CHECK(only.applied == 0u);
-    CHECK(post_process_view_tests_file::SameText(only.firstUnsupported, "AutoExposureMethod"));
+    CHECK(only.unsupported == 0u);
+    CHECK(only.applied == 1u);
+    CHECK(other.exposureMethod == rocks::render::AutoExposureMethod::Basic);
 }

@@ -15,7 +15,7 @@
 | ST4 | 편집 기반: `EditorBackend` Transaction·선택·명령·문서 | 일부 가능 | ST4a 스펙, ST4b 값 변경 Transaction, ST4e 중 에셋 문서 | SP-WD1(c·d), SP-AS2(e의 World 문서), SP-NG1(f) |
 | ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장), ST5c 메뉴 등록(끝 — 25장), ST5d 명령·단축키(끝 — 26장), ST5e 알림·대화상자(끝 — 27장), ST5f 진행 표시·Element Tree(ST5f1–ST5f6 끝 — 28장, 설정 화면 ST5g — 31장 설계, 자동 저장 복구 ST5h) | SP-AP3(ST5f 진행 표시) |
 | ST6 | Inspector | 끝 | 설계 29장(ST6b1–ST6e), ST6b1·ST6b2a·ST6b2b·ST6b2c·ST6b3a·ST6b3b1·ST6b3b2·ST6b3b3·ST6b3c1·ST6b3c2·ST6b3c3·ST6b3d1·ST6b3d2·ST6b3d3·ST6b3d4·ST6c1·ST6c2·ST6d1·ST6d2a·ST6d2b·ST6d2c1·ST6d2c2·ST6d3a·ST6d3b·ST6d3c·ST6e1·ST6e2·ST6e3·ST6b3b4 끝(2026-12-12 — ST6b3b4는 Core PathDuplicateElement 포함) | SP-UI6·SP-RF3·SP-WD2·ST4b 풀림(2026-12-11 확인), SP-RF9 풀림(ST6c2에서 더함) |
-| ST7 | 프로젝트 열기: 게임·플러그인 모듈 적재 | 끝 | 설계 30장(ST7a1–ST7e 끝, 2026-12-11) | SP-B3·SP-B4(ST7a·ST7b가 그 일이다) |
+| ST7 | 프로젝트 열기: 게임·플러그인 모듈 적재, 홈 창 | 일부 가능 | 설계 30장(ST7a1–ST7e 끝, 2026-12-11), 홈 창 43장(ST7f1 구현 — 2026-12-20, ST7f2–ST7f5 남음) | SP-B3·SP-B4(ST7a·ST7b가 그 일이다) |
 | ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6, 끝), ST8c 임포트(설계 23장, ST8c1–ST8c4 끝, ST8c5 진행 창·취소), ST8d 종류 등록·선택기·참조 보기(설계 33장 — ST8d1–ST8d6, 끝) | SP-RN4(b), SP-AP3(c의 진행 표시) |
 | ST9 | Level 편집: Outliner, viewport, gizmo | 일부 가능 | ST9a Outliner·Level 열기·저장(끝 — 24장), PA 폴더 트리 메뉴·Actor 배치·Outliner 메뉴(36장 — PA1–PA4 막힘 없음, PA5–PA7 뒤) | SP-AS2·SP-WD1·SP-WD2(a), SP-RN1·SP-RN2·SP-RN3(b·c) |
 | ST10 | Tryout | 일부 가능 | ST10a 설계(35장) 끝, ST10b1 레벨 복제·ST10b2 세션·ST10b3 셸 Play·Stop·ST10c Pause·Skip 끝, 다음 ST10d(세션 여럿·화면 — SP-IN1·SP-RN5 대기) | SP-WD3(이 세션), SP-GM1·SP-AS5(ST10b2), SP-IN1·SP-RN1(화면·입력) |
@@ -113,6 +113,7 @@ ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문�
 4. ST4a·ST4b(편집 기반 스펙과 값 변경 Transaction) — 화면 선행이 없어 다른 세션을 기다리지 않는다.
 5. ST5a·ST5b(배치 저장, 로그 패널), ST8a·ST8c(Asset Browser 탐색·임포트) — 선행이 끝난 화면부터.
 6. 나머지는 8.6절의 막힘이 풀리는 순서대로다. World 쪽 선행 셋이 풀리면 ST4c–e → ST9a, 편집 메타데이터가 생기면 ST6, 렌더 세션의 장면 그리기가 나오면 ST9b·c 순이다.
+7. 2026-12-22 사용자 확정 순서: ST9c1b·ST9c1c(뷰포트 선택·외곽선) → ST9c1d(액터 아이콘 — 45장, 아이콘이 없으면 라이트를 클릭으로 고를 수 없어 선택에 이어서 한다) → ST7f2(시작 시 로드) → UD2·UD3(아웃라이너 눈 열·툴바와 상태바) → UD4(사이드바 탭) → ST8b(에셋 썸네일 — SP-RN4 스펙부터) → ME2(머티리얼 에디터 Details).
 
 ### 9.6 진행 기록
 

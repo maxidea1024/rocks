@@ -1092,7 +1092,7 @@ double SampleReferenceLightFunction(const ReferenceLightFunction& function,
     const Vec3d toCamera = camera - position;
     const double distance = platform::PlatformMath::Sqrt(Dot(toCamera, toCamera));
     const double fade = static_cast<double>(light.lightFunctionFadeDistance);
-    const double alpha = Saturate((fade - distance) / (fade * 0.2));
+    const double alpha = fade > 0.0 ? Saturate((fade - distance) / (fade * 0.2)) : 0.0;
     const double disabled = static_cast<double>(light.lightFunctionDisabledBrightness);
     return disabled + (value - disabled) * alpha;
 }

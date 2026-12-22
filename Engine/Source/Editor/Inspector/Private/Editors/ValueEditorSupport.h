@@ -12,7 +12,8 @@
 
 namespace rocks::ui {
 class Button;
-}
+class TextShaper;
+} // namespace rocks::ui
 
 namespace rocks::editor {
 
@@ -28,6 +29,16 @@ inline constexpr float InspectorValueButtonGap = 2.0f;
 Result<SharedPtr<ui::Button>> MakeValueIconButton(const InspectorValueArgs& args,
                                                   ui::VectorImageKey icon, const Text& toolTip,
                                                   Delegate<void()>&& onClicked) noexcept;
+
+// 값 칸 인자 없이 만드는 같은 단추다(공개 에셋 칸 InspectorObjectEntryBox — 29장 ST6d5). shaper는
+// 툴팁 글자용이다.
+Result<SharedPtr<ui::Button>> MakeValueIconButton(Allocator& allocator,
+                                                  const SharedPtr<ui::TextShaper>& shaper,
+                                                  ui::VectorImageKey icon, const Text& toolTip,
+                                                  Delegate<void()>&& onClicked) noexcept;
+
+// 콤보 비우기·빈 값 항목 글이다(UE 클래스·struct·참조 고르기와 SCulturePicker의 LOCTEXT "None").
+inline constexpr TextLiteral InspectorComboNoneText = Loc("Inspector.Combo.None", "None");
 
 // 대상마다 값이 다를 때 값 칸에 보이는 문구다(UE PropertyEditorConstants::DefaultUndeterminedText).
 inline constexpr TextLiteral InspectorMultipleValuesText =

@@ -12,6 +12,7 @@
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/AlphaHoldout.h>
 #include <Renderer/FullscreenPixelShader.h>
 
 // height fog pass의 그래프 쪽이다(Docs/Design/Renderer 28.2절 RS5a). 엔진 셰이더
@@ -56,6 +57,8 @@ struct HeightFogInputs {
     GraphTexture localFogVolumeSkyIrradiance;
     // 광선 축 가림(40.5g절 LS1b — 다운샘플 RGBA16Float, 없으면 1×1 흰색)이다. 필수다.
     GraphTexture lightShaftOcclusion;
+    // 합성 blend다(46.6절 HO3 — view viewFlags로 HeightFogAlphaBlendFor가 고른다).
+    EnvironmentAlphaBlend alphaBlend = EnvironmentAlphaBlend::Rgb;
 };
 
 // 엔진 집합에서 안개 pass 셰이더를 연다(표본별 판은 장치에 표본 빈도 shading이 있을 때만 —

@@ -500,8 +500,8 @@ TEST(BakeMaterialExtract_Domains) {
     }
 }
 
-// 연산 테이블: Custom 셋만 미지원, 계약 위반 넷(자리 값 셋·WorldPositionTile), Pending은 정확(형별
-// 0), 미분은 정확(정점 평가만 근사 — 부르는 쪽), 범위 밖은 계약 위반.
+// 연산 테이블: Custom 셋과 SparseVolume 넷만 미지원, 계약 위반 넷(자리 값 셋·WorldPositionTile),
+// Pending은 정확(형별 0), 미분은 정확(정점 평가만 근사 — 부르는 쪽), 범위 밖은 계약 위반.
 TEST(BakeMaterialExtract_OperationTable) {
     using bake_material::BakeMaterialStatus;
     usize unsupported = 0;
@@ -513,7 +513,7 @@ TEST(BakeMaterialExtract_OperationTable) {
         contract += status == BakeMaterialStatus::Contract ? 1 : 0;
     }
 
-    CHECK(unsupported == 3);
+    CHECK(unsupported == 7);
     CHECK(contract == 4);
     CHECK(bake_material::OperationStatus(material::IrOp::CustomCall) ==
           BakeMaterialStatus::Unsupported);

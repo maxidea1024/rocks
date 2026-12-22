@@ -226,8 +226,8 @@
 | `UMaterialExpressionSceneTexture` | `Material.SceneTexture` | 구현 | MS2c | `scene` |  |
 | `UMaterialExpressionSceneColor` | `Material.SceneColor` | 구현 | MS2c | `scene` |  |
 | `UMaterialExpressionUserSceneTexture` | `Material.UserSceneTexture` | 구현 | MS2c | `scene` |  |
-| `UMaterialExpressionSparseVolumeTextureObject` | `Material.SparseVolumeTextureObject` | TODO | MS2c | `MPQ-SparseVolumeTexture` |  |
-| `UMaterialExpressionSparseVolumeTextureObjectParameter` | `Material.SparseVolumeTextureObjectParameter` | TODO | MS2c | `MPQ-SparseVolumeTexture` |  |
-| `UMaterialExpressionSparseVolumeTextureSample` | `Material.SparseVolumeTextureSample` | TODO | MS2c | `MPQ-SparseVolumeTexture` |  |
-| `UMaterialExpressionSparseVolumeTextureSampleParameter` | `Material.SparseVolumeTextureSampleParameter` | TODO | MS2c | `MPQ-SparseVolumeTexture` |  |
+| `UMaterialExpressionSparseVolumeTextureObject` | `Material.SparseVolumeTextureObject` | 구현 | MS12b | — |  |
+| `UMaterialExpressionSparseVolumeTextureObjectParameter` | `Material.SparseVolumeTextureObjectParameter` | 구현 | MS12b | — |  |
+| `UMaterialExpressionSparseVolumeTextureSample` | `Material.SparseVolumeTextureSample` | 구현 | MS12b | — |  |
+| `UMaterialExpressionSparseVolumeTextureSampleParameter` | `Material.SparseVolumeTextureSampleParameter` | 구현 | MS12b | — |  |
 | `UMaterialExpressionPathTracingBufferTexture` | `Material.PathTracingBufferTexture` | 구현 | MS2c | `pathtracing` |  |

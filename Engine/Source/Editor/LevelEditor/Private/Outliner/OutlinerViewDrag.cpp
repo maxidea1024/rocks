@@ -59,14 +59,14 @@ ui::PointerReply OutlinerView::BeginActorDrag(uint64 key, const ui::PointerEvent
         return {};
     }
 
-    // 고른 Actor들이다 — 누른 행이 선택에 없으면 그것만이다(UE SSceneOutliner 끌기).
+    // 고른 Actor들이다. 누른 행이 선택에 없으면 그것만 골라 끈다(UE STableRow::OnMouseButtonDown
+    // 은 누르는 순간 고르지 않은 행을 고른다 — 놓은 뒤에도 그 항목이 선택돼 있다).
+    if (!tree_->IsSelected(key)) {
+        SelectOnlyRow(key);
+    }
+
     Array<ObjectHandle> actors(allocator_);
-    if (tree_->IsSelected(key)) {
-        if (!SelectedActors(actors)) {
-            return {};
-        }
-    } else if (!actors.TryPushBack(model_.Item(pressed).actor)) {
-        Log::Warning(LogLevelEditor, "The Outliner could not start a drag (out of memory)");
+    if (!SelectedActors(actors)) {
         return {};
     }
 
@@ -150,10 +150,47 @@ bool OutlinerView::DropOnRow(uint64 key, const ui::DragEvent& event) noexcept {
     }
 
     const uint32 index = model_.FindByKey(key);
-    WarnOutlinerCommand(OutlinerActions::Attach(Target(), document->Revision(), operation->Actors(),
-                                                model_.Item(index).actor),
-                        "attach the actors");
+    const CommandResult attached = OutlinerActions::Attach(
+        Target(), document->Revision(), operation->Actors(), model_.Item(index).actor);
+    WarnOutlinerCommand(attached, "attach the actors");
+    if (attached.status != CommandStatus::Success) {
+        return true;
+    }
+
+    // 새 부모를 펼치고 옮긴 첫 항목이 보이게 한다(UE SSceneOutliner Moved 처리 — 새 부모에 붙인
+    // 뒤 SetItemExpansion(Parent, true)). 다시 만든 뒤에 한다(부모는 그때 자식이 생긴다).
+    pendingExpand_ = key;
+    const uint32 moved = model_.FindByActor(operation->Actors()[0]);
+    if (moved != OutlinerNoItem) {
+        pendingReveal_ = model_.Item(moved).key;
+    }
+
+    ScheduleRebuild(false);
+    // 화면 트리에 붙지 않아 바로 다시 만들었으면 지금 펼친다.
+    RunPendingExpand();
     return true;
+}
+
+void OutlinerView::RunPendingExpand() noexcept {
+    if (rebuildPending_ || !tree_) {
+        return;
+    }
+
+    if (pendingExpand_) {
+        const uint64 key = *pendingExpand_;
+        pendingExpand_.Reset();
+        // 검색으로 걸러진 부모는 행이 없다 — UE처럼 건너뛴다(펼침 집합에 넣지 않는다).
+        if (tree_->FindIndex(key)) {
+            WarnOutlinerFailure(tree_->SetExpanded(key, true), "expand the new parent");
+        }
+    }
+
+    // 펼친 뒤에 옮긴 항목을 보인다(펼치기 전에는 그 행이 없다).
+    if (pendingReveal_) {
+        const uint64 key = *pendingReveal_;
+        pendingReveal_.Reset();
+        RevealKey(key);
+    }
 }
 
 void OutlinerView::LeaveDropTarget(const ui::DragEvent& event) noexcept {

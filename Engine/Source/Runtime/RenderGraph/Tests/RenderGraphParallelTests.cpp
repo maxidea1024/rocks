@@ -253,6 +253,53 @@ TEST(RenderGraph_ParallelRecordingReportsRecordAndReplayFailures) {
     REQUIRE(scheduler.Shutdown());
 }
 
+// NeverParallel pass는 기록 목록이 아니라 장치 기록에 직접 기록한다(Docs/Design/Renderer 50.7절
+// UP3a1): 기록 목록에서 쓸 수 없는 WriteTimestamp도 되고, 나머지 pass만 병렬로 센다.
+TEST(RenderGraph_NeverParallelPassRecordsDirectly) {
+    GraphBench bench;
+    WorkerScheduler scheduler(bench.allocator);
+    WorkerSchedulerConfig config;
+    config.workerCount = Workers;
+    REQUIRE(scheduler.Start(config));
+    {
+        RenderGraphDesc desc = bench.Next();
+        desc.scheduler = &scheduler;
+        desc.scratch = &bench.allocator;
+        RenderGraph graph(desc);
+        uint64 stamped = 0;
+        for (uint32 index = 0; index < 3; ++index) {
+            auto target = graph.CreateTexture(TargetDesc(), "Target");
+            REQUIRE(target);
+            GraphPassAccesses accesses(graph);
+            accesses.RenderTarget(target.Value());
+            const bool direct = index == 1;
+            const GraphPassFlags flags =
+                direct ? GraphPassFlags::HasSideEffects | GraphPassFlags::NeverParallel
+                       : GraphPassFlags::HasSideEffects;
+            (void)graph.AddPass(RasterName, GraphPassKind::Raster, flags, accesses,
+                                [direct, &stamped](GraphPassContext& pass) noexcept {
+                                    if (direct && pass.Commands().WriteTimestamp()) {
+                                        ++stamped;
+                                    }
+
+                                    // native 접근이 없는 장치는 기본 구현이 Unsupported다.
+                                    if (direct && pass.Commands().BeginNativeCommands().Error() ==
+                                                      ErrorCode::Unsupported) {
+                                        ++stamped;
+                                    }
+
+                                    pass.Commands().Draw(3);
+                                });
+        }
+
+        REQUIRE(graph.Execute());
+        CHECK(stamped == 2);
+        CHECK(graph.Stats().parallelPasses == 2);
+    }
+
+    REQUIRE(scheduler.Shutdown());
+}
+
 // scheduler가 없거나 parallelRecording이 꺼져 있으면 직렬이다.
 TEST(RenderGraph_ParallelRecordingNeedsASchedulerAndTheSwitch) {
     GraphBench bench;

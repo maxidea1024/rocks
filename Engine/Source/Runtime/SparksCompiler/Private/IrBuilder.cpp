@@ -192,7 +192,9 @@ IrLayout IrBuilder::Layout(TypeChecker& checker, uint32 type) noexcept {
             return layout;
         }
 
-        if (entry.name == "LoadRequest" || entry.name == "InputAction" || entry.name == "CVarRef") {
+        // 루트 `Object`는 객체 handle 하나다(ScriptRuntime 49장 ob-D3).
+        if (entry.name == "LoadRequest" || entry.name == "InputAction" || entry.name == "CVarRef" ||
+            entry.name == "Object") {
             layout.bank = IrBank::Ref;
             layout.slots = 1;
             return layout;

@@ -157,7 +157,7 @@ using ScriptHostValueQuery = bool (*)(void* context, uint64 index) noexcept;
 //   거짓)이고 부작용이 없다. fromId는 엔진 id → VM 번호(받지 못하면 거짓 — 종류가 원인을 로그로
 //   남긴다)이고, target은 그 자리의 대상 타입이다(Asset은 대표 에셋 타입을 대조한다, 대상이 없는
 //   자리는 빈 TypeId). fromId는 그 id의 VM 값을 만들 수 있다(Asset은 상주 에셋의 에셋 테이블 칸 —
-//   a2-D4). 둘이 함께 있어야 한다.
+//   a2-D4, 편집 모드 bridge는 상주를 요구하지 않는다 — 51장 ea-D3). 둘이 함께 있어야 한다.
 // - release: 유지 자원 host 값의 해제다(VmHost::ReleaseHeld 계약 — 사용자 코드·할당·실패 없음,
 //   이미 놓은 번호도 받는다).
 // - watchLoad: 로드 요청 host 값의 조회다(VmHost::WatchLoad 계약 — 조회만, take면 결과를 꺼낸다).
@@ -862,6 +862,10 @@ public:
     // 엔진이 거부한 요청(CallNative의 RefusedRequestCapture)을 위치마다 한 번 Warning으로 알린다
     // (42장 34.3절 ls3-D3).
     void OnIgnored(const sparks::VmIgnoredSite& site) noexcept override;
+    // 스크립트 `Log.*`·`Assert` 메시지를 범주 `Sparks` 엔진 로그로 남기고 받는다(48장 35.2절
+    // lg-D3 — 수준은 그대로, 메시지는 인자로만, 위치는 모듈 경로·줄·열·함수 이름).
+    bool OnScriptLog(const sparks::VmLogSite& site, sparks::VmLogLevel level,
+                     StringView message) noexcept override;
 
     Result<sparks::VmHostBinding> Bind(const sparks::VmBindRequest& request,
                                        StringBuilderBase& reason) noexcept override;

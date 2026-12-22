@@ -9,7 +9,6 @@ namespace {
 constexpr StringView PrerequisiteIds[MaterialPrerequisiteCount] = {
     "",
     "MPQ-TextureCollection",
-    "MPQ-SparseVolumeTexture",
     "MPQ-VirtualTexture",
     "MPQ-ExternalTexture",
     "MPQ-Font",
@@ -19,7 +18,6 @@ constexpr StringView PrerequisiteIds[MaterialPrerequisiteCount] = {
     "MPQ-PhysicalMaterial",
     "MPQ-VirtualizedGeometry",
     "MPQ-ColoredTransmittance",
-    "MPQ-AlphaHoldout",
     "MPQ-LightBake",
 };
 

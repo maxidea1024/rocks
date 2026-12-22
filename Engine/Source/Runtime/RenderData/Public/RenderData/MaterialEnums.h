@@ -34,7 +34,7 @@ enum class BlendMode : uint8 {
     Modulate = 4,
     // premultiplied alpha.
     AlphaComposite ROCKS_ENUMERATOR(DisplayName = "AlphaComposite (Premultiplied Alpha)") = 5,
-    // TODO(MPQ-AlphaHoldout): holdout pass가 생기면 렌더러가 그린다. 그 전에는 머티리얼 진단이다.
+    // 원본 alpha 모양으로 배경을 뚫는다(Unlit·BeforeDOF 전용 — Renderer 46.7절 HO4).
     AlphaHoldout ROCKS_ENUMERATOR(DisplayName = "AlphaHoldout") = 6,
     // TODO(MPQ-ColoredTransmittance): dual-source blending 반투명 경로가 생기면 렌더러가 그린다.
     TranslucentColoredTransmittance

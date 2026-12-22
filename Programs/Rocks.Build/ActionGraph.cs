@@ -110,6 +110,12 @@ internal sealed record NativePlan(IReadOnlyList<NativeAction> Actions,
 
 internal static class ActionGraph
 {
+    /// <summary>
+    /// Windows 실행 파일의 주 스레드 스택 예약이다(UE <c>WindowsTargetRules.DefaultStackSize</c> 12000000 byte, commit은 링커
+    /// 기본 — Docs/Design/CrashHandlingAndLaunch.ko.md 7절 개정 16).
+    /// </summary>
+    public const string WindowsMainThreadStackArgument = "/STACK:12000000";
+
     public static NativePlan Create(NativeBuildRequest request)
     {
         if (request.MaxParallelism < 1)
@@ -776,7 +782,9 @@ internal static class ActionGraph
                         else
                         {
                             string subsystem = module.WindowsSubsystem == WindowsSubsystem.Windows ? "/SUBSYSTEM:WINDOWS" : "/SUBSYSTEM:CONSOLE";
-                            finalArguments.AddRange(["/Fe{OUTPUT0}", "/link", "/INCREMENTAL:NO", subsystem, "/MANIFEST:EMBED"]);
+                            // 주 스레드 스택 예약은 UE WindowsTargetRules.DefaultStackSize(12000000)다 — 링커 기본 1 MiB는 Debug
+                            // 빌드의 큰 프레임이 넘는다(Docs/Design/CrashHandlingAndLaunch.ko.md 7절 개정 16).
+                            finalArguments.AddRange(["/Fe{OUTPUT0}", "/link", "/INCREMENTAL:NO", subsystem, "/MANIFEST:EMBED", WindowsMainThreadStackArgument]);
                         }
 
                         if (asanThunk != null)
@@ -854,6 +862,24 @@ internal static class ActionGraph
                 string destination = Path.Combine(output, "bin", Path.GetFileName(runtime));
                 actions.Add(new("runtime:" + Path.GetFileName(runtime), "Runtime", "Copy", "", [],
                     [destination], [runtime], [], [], [], [request.ContextFingerprint]));
+            }
+        }
+
+        // 재배포 파일(서드파티 download 출처의 redist — 예: nvngx_dlss.dll)은 실행 파일 폴더에 복사한다. 링크가 없는 빌드(라이브러리만)는
+        // 복사하지 않는다. 다른 원본이 같은 이름으로 오면 아래 출력 중복 검사가 막는다.
+        if (actions.Any(value => value.Kind == "Link"))
+        {
+            foreach (string redist in ordered.SelectMany(module => module.RedistributableFiles).Select(Absolute)
+                .Distinct(NativeToolchains.PathComparer))
+            {
+                if (!File.Exists(redist))
+                {
+                    throw new FileNotFoundException("Redistributable file does not exist (run the third-party bootstrap).", redist);
+                }
+
+                string destination = Path.Combine(output, "bin", Path.GetFileName(redist));
+                actions.Add(new("redist:" + Path.GetFileName(redist), "Redist", "Copy", "", [],
+                    [destination], [redist], [], [], [], [request.ContextFingerprint]));
             }
         }
 

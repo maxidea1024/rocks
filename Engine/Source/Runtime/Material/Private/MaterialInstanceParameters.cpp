@@ -8,13 +8,14 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
+#include <Material/MaterialSparseVolumeTextureParameter.h>
 #include <Material/MaterialStaticVariantRule.h>
 #include <Material/MaterialReferenceTables.h>
 #include <MaterialSchema/MaterialArtifactValidation.h>
 #include <MaterialSchema/ParameterKey.h>
 #include <Object/ObjectRegistry.h>
 
-// 인스턴스 파라미터의 부모 사슬 해석이다(Docs/Design/MaterialSystem 12.9절 MS6a).
+// 인스턴스 파라미터의 부모 사슬 해석이다(Docs/Design/MaterialSystem 12.9절 MS6a, 6.14절 3항).
 namespace rocks {
 
 namespace {
@@ -127,13 +128,24 @@ public:
             }
         }
 
+        // SVT도 같은 규칙이다(6.14절 3항).
+        for (usize at = instance_.sparseVolumeTextureOverrides.Size(); at-- > 0;) {
+            const auto& item = instance_.sparseVolumeTextureOverrides[at];
+            if (item.value.Handle().IsNull()) {
+                continue;
+            }
+
+            if (Matching(item.key, material::MaterialParameterType::SparseVolumeTexture) !=
+                nullptr) {
+                textures_[index_] = item.value.Handle();
+            }
+        }
+
         // 아직 적용하지 않는 종류(MS6 후속)는 맞는 파라미터가 있으면 Warning이다.
         Pending(instance_.textureCollectionOverrides,
                 material::MaterialParameterType::TextureCollection);
         Pending(instance_.virtualTextureOverrides,
                 material::MaterialParameterType::RuntimeVirtualTexture);
-        Pending(instance_.sparseVolumeTextureOverrides,
-                material::MaterialParameterType::SparseVolumeTexture);
         Pending(instance_.collectionOverrides,
                 material::MaterialParameterType::ParameterCollection);
         Pending(instance_.fontOverrides, material::MaterialParameterType::Font);
@@ -183,6 +195,32 @@ private:
     uint32 index_ = 0;
 };
 
+// 파라미터 기본 에셋의 handle이다(Texture는 텍스처 표, SparseVolumeTexture는 SVT 표 번호 —
+// NoMaterialReference면 null, 다른 종류는 null). 번호가 표 밖이면 CorruptData(Error Log)다.
+Result<ObjectHandle> DefaultParameterAsset(const MaterialReferenceTables& referenced,
+                                           const material::MaterialParameterInfo& parameter,
+                                           AssetId owner) noexcept {
+    const bool texture = parameter.type == material::MaterialParameterType::Texture;
+    const bool volume = parameter.type == material::MaterialParameterType::SparseVolumeTexture;
+    if ((!texture && !volume) || parameter.texture == material::NoMaterialReference) {
+        return Result<ObjectHandle>::Success(ObjectHandle{});
+    }
+
+    const Array<ObjectHandle>& table =
+        volume ? referenced.sparseVolumeTextures : referenced.textures;
+    if (parameter.texture >= table.Size()) {
+        Log::Error(LogMaterialInstance,
+                   "Material or instance {Asset} parameter {Parameter} names referenced {Kind} "
+                   "{Index} of {Count}",
+                   owner, parameter.key.parameterId,
+                   volume ? StringView("sparse volume texture") : StringView("texture"),
+                   parameter.texture, static_cast<uint64>(table.Size()));
+        return Result<ObjectHandle>::Failure(ErrorCode::CorruptData);
+    }
+
+    return Result<ObjectHandle>::Success(table[parameter.texture]);
+}
+
 // object가 쿠킹 패키지에 있는가(패키지를 찾지 못하면 쿠킹 안 된 것으로 본다 — 경고 쪽).
 bool InCookedPackage(ObjectRegistry& registry, const ObjectAccessContext& access,
                      ObjectHandle object) noexcept {
@@ -201,8 +239,9 @@ bool InCookedPackage(ObjectRegistry& registry, const ObjectAccessContext& access
 }
 
 // 주인 표(table)를 사본으로 옮기고 텍스처 표를 주인 번호 공간(referenced — 루트 표 ++ 사슬 레이어
-// 표, 12.10절 MS7a 5항)으로 채운다(owner는 Log용).
-Result<void> CopyTable(Span<const ObjectHandle> referenced,
+// 표, 12.10절 MS7a 5항)으로 채운다. Texture 파라미터는 텍스처 표, SparseVolumeTexture 파라미터는
+// SVT 표 번호다(6.14절 2항). owner는 Log용이다.
+Result<void> CopyTable(const MaterialReferenceTables& referenced,
                        Span<const material::MaterialParameterInfo> table, AssetId owner,
                        Array<material::MaterialParameterInfo>& parameters,
                        Array<ObjectHandle>& textures) noexcept {
@@ -231,23 +270,12 @@ Result<void> CopyTable(Span<const ObjectHandle> referenced,
             return pushed;
         }
 
-        ObjectHandle texture{};
-        if (source.type == material::MaterialParameterType::Texture &&
-            source.texture != material::NoMaterialReference) {
-            if (source.texture >= referenced.Size()) {
-                Log::Error(
-                    LogMaterialInstance,
-                    "Material or instance {Asset} parameter {Parameter} names referenced texture "
-                    "{Index} of {Count}",
-                    owner, source.key.parameterId, source.texture,
-                    static_cast<uint64>(referenced.Size()));
-                return Result<void>::Failure(ErrorCode::CorruptData);
-            }
-
-            texture = referenced[source.texture];
+        auto texture = DefaultParameterAsset(referenced, source, owner);
+        if (!texture) {
+            return Result<void>::Failure(texture.Error());
         }
 
-        if (auto pushed = textures.TryPushBack(texture); !pushed) {
+        if (auto pushed = textures.TryPushBack(texture.Value()); !pushed) {
             return pushed;
         }
     }
@@ -264,6 +292,10 @@ struct InstanceChain {
     usize ownerAt = 0;
     ObjectHandle root{};
     AssetId rootId{};
+
+    ObjectHandle Owner() const noexcept {
+        return ownerAt == depth ? root : instances[ownerAt];
+    }
 };
 
 // material에서 루트 Material까지 부모를 따라간다. 오류는 ResolveMaterialInstanceParameters와 같다.
@@ -402,7 +434,7 @@ Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
     const bool rootOwns = chain.ownerAt == chain.depth;
     MaterialInstanceResolution resolution;
     resolution.root = chain.root;
-    resolution.artifactOwner = rootOwns ? chain.root : chain.instances[chain.ownerAt];
+    resolution.artifactOwner = chain.Owner();
     // 주인 번호 공간이다(12.10절 MS7a 5항).
     MaterialReferenceTables owner(textures.GetAllocator());
     if (auto tables =
@@ -424,8 +456,8 @@ Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
             return ResolutionResult::Failure(value.Error());
         }
 
-        if (auto copied = CopyTable(owner.textures.View(), value.Value()->parameters.View(),
-                                    ownerId, parameters, textures);
+        if (auto copied =
+                CopyTable(owner, value.Value()->parameters.View(), ownerId, parameters, textures);
             !copied) {
             return ResolutionResult::Failure(copied.Error());
         }
@@ -441,9 +473,8 @@ Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
         }
 
         ownerId = value.Value()->Id();
-        if (auto copied =
-                CopyTable(owner.textures.View(), value.Value()->staticPermutation.parameters.View(),
-                          ownerId, parameters, textures);
+        if (auto copied = CopyTable(owner, value.Value()->staticPermutation.parameters.View(),
+                                    ownerId, parameters, textures);
             !copied) {
             return ResolutionResult::Failure(copied.Error());
         }
@@ -462,7 +493,7 @@ Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
 
 Result<void> ApplyMaterialInstanceOverrides(
     ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle material,
-    Span<const material::MaterialParameterInfo> table, Span<const ObjectHandle> referenced,
+    Span<const material::MaterialParameterInfo> table, const MaterialReferenceTables& referenced,
     Array<material::MaterialParameterInfo>& parameters, Array<ObjectHandle>& textures) noexcept {
     InstanceChain chain;
     if (auto walked = WalkChain(registry, access, material, chain); !walked) {
@@ -474,6 +505,120 @@ Result<void> ApplyMaterialInstanceOverrides(
     }
 
     return ApplyChain(registry, access, chain, parameters, textures);
+}
+
+Result<ObjectHandle> FindFirstSparseVolumeTextureParameter(ObjectRegistry& registry,
+                                                           const ObjectAccessContext& access,
+                                                           ObjectHandle material) noexcept {
+    using HandleResult = Result<ObjectHandle>;
+    InstanceChain chain;
+    if (auto walked = WalkChain(registry, access, material, chain); !walked) {
+        return HandleResult::Failure(walked.Error());
+    }
+
+    // 주인 파라미터 표다(ResolveMaterialInstanceParameters와 같은 주인).
+    const Array<material::MaterialParameterInfo>* table = nullptr;
+    AssetId ownerId{};
+    auto rootLease = registry.Resolve<Material>(access, chain.root);
+    auto rootValue =
+        rootLease ? rootLease.Value().Get() : Result<Material*>::Failure(rootLease.Error());
+    if (!rootValue) {
+        return HandleResult::Failure(rootValue.Error());
+    }
+
+    // 주인 인스턴스 lease는 표를 보는 동안 쥔다(주인이 루트면 비어 있다).
+    auto ownerLease = chain.ownerAt == chain.depth
+                          ? Result<Borrow<MaterialInstance>>::Failure(ErrorCode::NotFound)
+                          : registry.Resolve<MaterialInstance>(access, chain.Owner());
+    if (chain.ownerAt == chain.depth) {
+        table = &rootValue.Value()->parameters;
+        ownerId = rootValue.Value()->Id();
+    } else {
+        auto ownerValue = ownerLease ? ownerLease.Value().Get()
+                                     : Result<MaterialInstance*>::Failure(ownerLease.Error());
+        if (!ownerValue) {
+            return HandleResult::Failure(ownerValue.Error());
+        }
+
+        table = &ownerValue.Value()->staticPermutation.parameters;
+        ownerId = ownerValue.Value()->Id();
+    }
+
+    if (auto valid = material::ValidateMaterialParameterTable(table->View()); !valid) {
+        Log::Error(LogMaterialInstance,
+                   "Material or instance {Asset} has a parameter table that is not sorted and "
+                   "unique ({Error})",
+                   ownerId, valid.Error());
+        return HandleResult::Failure(ErrorCode::CorruptData);
+    }
+
+    // ParameterKey 순 처음 SVT 파라미터다(UE는 삽입 순 — 6.14절 3항 편차).
+    const material::MaterialParameterInfo* first = nullptr;
+    for (const material::MaterialParameterInfo& parameter : *table) {
+        if (parameter.type == material::MaterialParameterType::SparseVolumeTexture) {
+            first = &parameter;
+            break;
+        }
+    }
+
+    if (first == nullptr) {
+        return HandleResult::Success(ObjectHandle{});
+    }
+
+    // 잎에 가장 가까운 null 아닌 override다(한 인스턴스 안에서는 처음 것).
+    for (usize at = 0; at < chain.depth; ++at) {
+        auto lease = registry.Resolve<MaterialInstance>(access, chain.instances[at]);
+        auto value =
+            lease ? lease.Value().Get() : Result<MaterialInstance*>::Failure(lease.Error());
+        if (!value) {
+            return HandleResult::Failure(value.Error());
+        }
+
+        const auto& overrides = value.Value()->sparseVolumeTextureOverrides;
+        for (usize item = 0; item < overrides.Size(); ++item) {
+            if (!overrides[item].value.Handle().IsNull() &&
+                material::CompareParameterKeys(overrides[item].key, first->key) == 0) {
+                return HandleResult::Success(overrides[item].value.Handle());
+            }
+        }
+    }
+
+    if (first->texture == material::NoMaterialReference) {
+        return HandleResult::Success(ObjectHandle{});
+    }
+
+    // 주인 SVT 번호 공간(루트 표 ++ 루트 쪽 → 주인 레이어 표)에서 번호를 찾는다(표 사본 없이).
+    usize index = first->texture;
+    const auto& rootTable = rootValue.Value()->referencedSparseVolumeTextures;
+    if (index < rootTable.Size()) {
+        return HandleResult::Success(rootTable[index]);
+    }
+
+    index -= rootTable.Size();
+    usize count = rootTable.Size();
+    for (usize at = chain.depth; at-- > chain.ownerAt;) {
+        auto lease = registry.Resolve<MaterialInstance>(access, chain.instances[at]);
+        auto value =
+            lease ? lease.Value().Get() : Result<MaterialInstance*>::Failure(lease.Error());
+        if (!value) {
+            return HandleResult::Failure(value.Error());
+        }
+
+        const auto& layer = value.Value()->layerSparseVolumeTextures;
+        count += layer.Size();
+        if (index < layer.Size()) {
+            return HandleResult::Success(layer[index]);
+        }
+
+        index -= layer.Size();
+    }
+
+    Log::Error(LogMaterialInstance,
+               "Material or instance {Asset} parameter {Parameter} names referenced {Kind} {Index} "
+               "of {Count}",
+               ownerId, first->key.parameterId, StringView("sparse volume texture"), first->texture,
+               static_cast<uint64>(count));
+    return HandleResult::Failure(ErrorCode::CorruptData);
 }
 
 } // namespace rocks

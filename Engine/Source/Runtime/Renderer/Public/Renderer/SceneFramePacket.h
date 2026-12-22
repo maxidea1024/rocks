@@ -4,6 +4,8 @@
 #include <Core/Containers/Span.h>
 #include <Meta/LaneTransfer.h>
 #include <RenderData/RendererFramePacket.h>
+#include <Renderer/PostChainSettings.h>
+#include <Renderer/SparseVolumeTextureStreamingSettings.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
 #include <Renderer/TerrainRenderSettings.h>
 
@@ -19,7 +21,13 @@ struct SceneFrameSettings {
     SubsurfaceSamplingChannel subsurfaceSamplingChannel =
         SubsurfaceSamplingChannel::MaxMeanFreePath;
     uint32 maxAnisotropy = 0;
+    // render.sparse_volume_texture(48.8절 4)다.
+    bool sparseVolumeTextures = true;
+    // render.sparse_volume_texture.streaming.*(48.9절 9)다.
+    SparseVolumeTextureStreamingSettings sparseVolumeTextureStreaming;
     TerrainRenderSettings terrain;
+    // 후처리 사슬 설정이다(PostChainSettingsFromCVars).
+    PostChainSettings postChain;
 };
 
 // 게임 lane이 RenderLane::SubmitFrame으로 넘기는 장면 프레임 packet이다(41.6c절 RS14c). 목록은

@@ -81,7 +81,7 @@ struct GraphRenderTarget {
 // 파라미터 구조체 수집기는 구조체 layout의 그래프 자원 멤버(SRV·UAV·접근만 선언·렌더 타깃 slot)를
 // 훑어 이 builder와 같은 값을 만들어 같은 AddPass 내부 경로로 넘긴다. 멤버 종류 → 접근 상태 대응은
 // pass 종류와 함께 정한다(Raster의 SRV는 SrvGraphics, Compute의 SRV·UAV는 SrvCompute·UavCompute,
-// 9.6절).
+// 9.6절). Raster pass는 텍스처 UAV만 UavGraphics로 선언한다(PS storage image — RenderBase 개정 93).
 //
 // 실패: arena 할당 실패는 기록해 두고 AddPass가 그 오류를 돌려준다(이후 호출은 무시한다). 인자의
 // 정당성(handle·접근 조합·pass 종류·attachment 개수와 범위)은 AddPass가 검사한다.

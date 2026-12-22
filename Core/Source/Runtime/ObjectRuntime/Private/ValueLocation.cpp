@@ -8,6 +8,16 @@
 // 값 자리 풀기 구현이다(Docs/Design/StateTree/07-PropertyBinding.ko.md 7.2절).
 namespace rocks {
 
+namespace {
+
+// 내부 값(FieldSchema::element)이 있는 컨테이너 종류다.
+bool HasContainedValue(ValueKind kind) noexcept {
+    return kind == ValueKind::Array || kind == ValueKind::StaticArray || kind == ValueKind::Map ||
+           kind == ValueKind::Set || kind == ValueKind::Optional;
+}
+
+} // namespace
+
 // ValueLocation을 채운다(ResolveValueLocation만 쓴다).
 struct ValueLocationBuilder {
     static void Reset(ValueLocation& out) noexcept {
@@ -29,14 +39,37 @@ struct ValueLocationBuilder {
         out.canCopy_ = root.StructOps().copy != nullptr;
     }
 
-    static void SetEnd(ValueLocation& out, const ValueType& value, const FieldSchema* arrayField,
-                       const RuntimeValueOps* ops, uint32 flags, uint32 rootFlags) noexcept {
+    // wholeField는 끝 값이 원소가 아니라 필드 통째일 때 그 필드다(컨테이너 내부 형식·N·resize).
+    static void SetEnd(ValueLocation& out, const ValueType& value, const FieldSchema* wholeField,
+                       const RuntimeStructFieldOps& member, const RuntimeValueOps* ops,
+                       uint32 flags, uint32 rootFlags) noexcept {
         out.kind_ = value.kind;
         out.targetType_ = value.type;
-        if (arrayField != nullptr) {
-            out.elementKind_ = arrayField->element.kind;
-            out.elementTargetType_ = arrayField->element.type;
-            out.targetType_ = arrayField->element.type;
+        if (value.kind == ValueKind::InstancedStruct) {
+            out.instancedContent_ = member.instancedContent;
+        }
+
+        if (wholeField != nullptr && HasContainedValue(value.kind)) {
+            out.elementKind_ = wholeField->element.kind;
+            out.elementTargetType_ = wholeField->element.type;
+            if (value.kind == ValueKind::Array || value.kind == ValueKind::StaticArray) {
+                out.targetType_ = wholeField->element.type;
+                out.elementAddress_ = member.element;
+                out.elementOps_ = member.elementValue;
+            }
+
+            if (value.kind == ValueKind::StaticArray) {
+                out.elementCount_ = wholeField->maxElements;
+            }
+
+            if (value.kind == ValueKind::Array) {
+                out.arrayResize_ = member.resize;
+            }
+
+            if (value.kind == ValueKind::Map) {
+                out.keyKind_ = wholeField->key.kind;
+                out.keyTargetType_ = wholeField->key.type;
+            }
         }
 
         out.ops_ = ops;
@@ -191,8 +224,7 @@ Result<void> ResolveValueLocation(TypeRegistry& types, const TypeLease& root, Pr
         }
 
         if (last) {
-            const bool wholeArray = !element && IsArrayKind(value.kind);
-            ValueLocationBuilder::SetEnd(out, value, wholeArray ? &field : nullptr, ops, flags,
+            ValueLocationBuilder::SetEnd(out, value, element ? nullptr : &field, member, ops, flags,
                                          rootFlags);
             return Result<void>::Success();
         }

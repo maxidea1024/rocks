@@ -180,11 +180,18 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
         auto pipeline = cache.FindOrCreate(request);
         auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
         auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-            material->textures.Size() * MaterialStageCount + 1);
+            material->textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1);
+        auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
+            material->sparseVolumeSlots.Size() * MaterialStageCount + 1);
         GraphPassAccesses accesses(graph);
-        bool recorded = pipeline && drawMaterial && textureBindings;
+        bool recorded = pipeline && drawMaterial && textureBindings && sparseBindings;
         uint32 textureCount = 0;
         for (usize index = 0; recorded && index < material->textures.Size(); ++index) {
+            // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
+            if (material->textures[index].IsNull()) {
+                continue;
+            }
+
             auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
                                              material->textures[index]);
             recorded = texture.IsOk();
@@ -202,6 +209,14 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
             }
         }
 
+        // SVT는 프레임 0이다(48.10절 4).
+        uint32 sparseVolumeCount = 0;
+        recorded =
+            recorded && AppendMaterialSparseVolumeBindings(
+                            graph, accesses, graphics::ResourceAccess::SrvGraphics, *material,
+                            shaders, 0, textureBindings.Value().Data(), textureCount,
+                            sparseBindings.Value().Data(), sparseVolumeCount, nullptr)
+                            .IsOk();
         if (!recorded) {
             if (!material->recordFailureReported) {
                 Log::Error(LogRenderer,
@@ -230,7 +245,8 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
             sceneParameters->sceneResources.instanceIndices.view,
             sceneParameters->sceneResources.skinData.view,
             sceneParameters->sceneResources.morphDeltas.view,
-            sceneParameters->sceneResources.clothVertices.view};
+            sceneParameters->sceneResources.clothVertices.view,
+            sceneParameters->sceneResources.terrainData.view};
         for (const GraphBufferView buffer : sceneBuffers) {
             if (!buffer.IsNull()) {
                 accesses.BufferView(buffer, graphics::ResourceAccess::SrvGraphics);
@@ -249,6 +265,8 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
 
         bound.textures = textureBindings.Value().Data();
         bound.textureCount = textureCount;
+        bound.sparseVolumes = sparseBindings.Value().Data();
+        bound.sparseVolumeCount = sparseVolumeCount;
         const GraphTexture outputs[VolumetricFogVoxelTargetCount] = {scattering.Value(),
                                                                      emissive.Value()};
         for (const GraphTexture output : outputs) {

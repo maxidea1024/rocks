@@ -82,7 +82,22 @@ TEST(RenderGraph_RejectsUavInRasterPasses) {
     accesses.Buffer(buffer.Value(), ResourceAccess::UavGraphics).RenderTarget(target.Value());
     CHECK(graph.AddPass(WriteName, GraphPassKind::Raster, GraphPassFlags::None, accesses, Draw())
               .Error() == ErrorCode::InvalidArgument);
-    CHECK(ContainsText(graph.LastError(), "UAVs are compute only"));
+    CHECK(ContainsText(graph.LastError(), "raster passes write UAVs only as textures"));
+    // 텍스처 UavGraphics는 PS storage image로 받고(RenderBase 개정 93), 텍스처 UavCompute는
+    // 거부한다.
+    graphics::TextureDesc storageDesc = TargetDesc();
+    storageDesc.usage = graphics::TextureUsage::Storage;
+    auto storage = graph.CreateTexture(storageDesc, "Storage");
+    REQUIRE(storage);
+    GraphPassAccesses computeWrite(graph);
+    computeWrite.Texture(storage.Value(), ResourceAccess::UavCompute).RenderTarget(target.Value());
+    CHECK(
+        graph.AddPass(WriteName, GraphPassKind::Raster, GraphPassFlags::None, computeWrite, Draw())
+            .Error() == ErrorCode::InvalidArgument);
+    GraphPassAccesses pixelWrite(graph);
+    pixelWrite.Texture(storage.Value(), ResourceAccess::UavGraphics).RenderTarget(target.Value());
+    CHECK(
+        graph.AddPass(WriteName, GraphPassKind::Raster, GraphPassFlags::None, pixelWrite, Draw()));
     GraphPassAccesses copy(graph);
     copy.Buffer(buffer.Value(), ResourceAccess::UavCompute);
     CHECK(

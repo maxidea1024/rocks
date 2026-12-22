@@ -1,3 +1,4 @@
+#include "../Core/ObjectArrayField.h"
 #include "ViewModelConversionRunner.h"
 #include "ViewModelDeferredBindings.h"
 #include "ViewModelInstanceSetup.h"
@@ -8,6 +9,7 @@
 #include <UiWidget/Binding/WidgetModelConnections.h>
 #include <UiWidget/Core/UserWidget.h>
 #include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Lists/ListViewWidget.generated.h>
 #include <UiWidget/ViewModel/ViewModelCollection.h>
 #include <UiWidget/ViewModel/ViewModelCollection.generated.h>
 #include <UiWidget/ViewModel/ViewModelResolver.generated.h>
@@ -50,6 +52,19 @@ MakeViewModelGuard(Allocator& allocator, Guid binding,
     }
 
     return made;
+}
+
+// 목록 items 객체 배열 결합을 실행한다(53.7.4절 6항 c): end의 field 배열을 읽어 list의
+// SetListItems로 바꾼다. guard가 있으면 재진입 막기를 거친다(Construct의 첫 실행은 guard 전이다).
+Result<void> ApplyViewModelListItems(ObjectRegistry& objects, ObjectHandle end, Guid field,
+                                     ObjectHandle list, ViewModelBindingGuard* guard) noexcept {
+    Array<ObjectHandle> items(objects.ObjectAllocator());
+    if (auto read = ReadObjectArrayField(objects, end, field, items); !read) {
+        return read;
+    }
+
+    return guard != nullptr ? guard->RunItems(objects, list, items.View())
+                            : ViewModelBindingGuard::ApplyItems(objects, list, items.View());
 }
 
 } // namespace
@@ -413,6 +428,19 @@ void WidgetViewModels::RunDeferredKey(ObjectRegistry& objects, usize key) noexce
     }
 
     if (source.IsNull() || target.IsNull()) {
+        return;
+    }
+
+    // 목록 items 객체 배열 결합은 배열을 읽어 SetListItems로 바꾼다(53.7.4절 6항 c).
+    if (compiled.collection) {
+        if (auto applied =
+                ApplyViewModelListItems(objects, source, compiled.sourceField, target, guard.Get());
+            !applied) {
+            Log::Warning(LogWidgetViewModels,
+                         "The view model binding {Binding} could not be executed ({Error})",
+                         compiled.id, ErrorCodeName(applied.Error()));
+        }
+
         return;
     }
 
@@ -1010,6 +1038,18 @@ Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize in
                              "source path ends at an empty reference",
                              compiled.id);
             }
+        } else if (run && compiled.collection) {
+            // Construct의 첫 실행만 바로 한다 — 소스 재지정(통지 안일 수 있다)은 아래에서 지연
+            // 대기에 넣는다(53.7.4절 6항 c).
+            if (index == IndexNone) {
+                if (auto applied = ApplyViewModelListItems(objects, end, compiled.sourceField,
+                                                           target, nullptr);
+                    !applied) {
+                    Log::Warning(LogWidgetViewModels,
+                                 "The view model binding {Binding} could not be executed ({Error})",
+                                 compiled.id, ErrorCodeName(applied.Error()));
+                }
+            }
         } else if (run) {
             FieldValue value(allocator);
             const PathStep step{compiled.sourceField};
@@ -1023,7 +1063,9 @@ Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize in
             }
         }
 
-        if (compiled.mode == ViewModelBindingMode::OneTime) {
+        // 목록 items 결합의 소스 재지정은 다음 배치 전에 한 번 반영한다(OneTime도 guard를 둔다).
+        const bool queueItems = run && compiled.collection && index != IndexNone && !end.IsNull();
+        if (compiled.mode == ViewModelBindingMode::OneTime && !queueItems) {
             continue;
         }
 
@@ -1032,7 +1074,10 @@ Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize in
         const bool reverseSide = compiled.mode == ViewModelBindingMode::TwoWay ||
                                  compiled.mode == ViewModelBindingMode::OneWayToSource;
         if (forwardSide) {
-            auto guard = MakeViewModelGuard(allocator, compiled.id, compiled.forward.live());
+            // 목록 items 결합은 setter 없이 RunItems로 실행한다(53.7.4절 6항 c — forward가 비었다).
+            auto guard = MakeViewModelGuard(allocator, compiled.id,
+                                            compiled.collection ? WidgetFieldBindings::Setter{}
+                                                                : compiled.forward.live());
             if (!guard) {
                 return Result<void>::Failure(guard.Error());
             }
@@ -1050,6 +1095,14 @@ Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize in
             }
 
             state.reverse[binding] = Move(guard.Value());
+        }
+
+        if (queueItems) {
+            state.Queue(binding * 2);
+        }
+
+        if (compiled.mode == ViewModelBindingMode::OneTime) {
+            continue;
         }
 
         // Tick 결합은 통지를 구독하지 않고 매 프레임 돈다(UE ExecuteTickBindings).
@@ -1075,6 +1128,7 @@ Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize in
             setup.execution = compiled.execution;
             setup.key = binding * 2;
             setup.optional = optional;
+            setup.collection = compiled.collection;
             setup.forward = state.forward[binding];
             setup.reverse = state.reverse[binding];
             setup.deferred = deferred_;
@@ -1096,6 +1150,9 @@ Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize in
                                           compiled.targetField, Move(forward), Move(reverse));
         } else if (compiled.mode == ViewModelBindingMode::OneWayToSource) {
             added = connections.AddToSource(target, compiled.targetField, source, Move(reverse));
+        } else if (compiled.collection) {
+            // 객체 배열은 FieldValue에 실을 수 없다 — 값 없이 알려 지연 실행이 읽는다.
+            added = connections.AddChange(source, compiled.sourceField, target, Move(forward));
         } else {
             added = connections.Add(source, compiled.sourceField, target, Move(forward));
         }

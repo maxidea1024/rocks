@@ -1,6 +1,6 @@
 ## 42. 레벨 viewport 편집(ST9c 상세 설계)
 
-상태: 개정 9(2026-12-19 — Select 모드(Q) 42.8절 5·STD277, 사용자 보고 "선택 모드가 없다"). 개정 8(2026-12-19 — 42.9절 2 포인터 좌표는 물리 픽셀로 바로잡음). 개정 7(2026-12-19 — ST9c1 클릭·사각형 선택 상세 42.9절, STD255–STD258. 개정 6: 사각형 선택 STD254·SP-RN2a 사각형 요청. 개정 5: 42.8절 시작 크기 0 축 Offset·변환 불가 actor 시작 때 뺌·최소 크기 부호·창 자리 모르는 누름 삼킴. 개정 4: 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 10(2026-12-22 — ST9c1b·c 구현: 42.9절 3–6 세부, 편집 요소(트리거 볼륨·화살표·billboard) 고르기와 모양 선 선택색, 셸 self-test가 실제 렌더로 클릭·사각형을 봄). 개정 9(2026-12-19 — Select 모드(Q) 42.8절 5·STD277, 사용자 보고 "선택 모드가 없다"). 개정 8(2026-12-19 — 42.9절 2 포인터 좌표는 물리 픽셀로 바로잡음). 개정 7(2026-12-19 — ST9c1 클릭·사각형 선택 상세 42.9절, STD255–STD258. 개정 6: 사각형 선택 STD254·SP-RN2a 사각형 요청. 개정 5: 42.8절 시작 크기 0 축 Offset·변환 불가 actor 시작 때 뺌·최소 크기 부호·창 자리 모르는 누름 삼킴. 개정 4: 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
 
 이 장은 [37장](37-LevelViewport.ko.md)(ST9b — 장면 화면·카메라·툴바)에 이어 레벨 viewport에서 **편집**을 한다. 사용자 보고(2026-12-18·19)가 범위를 정했다: "선택한 오브젝트 아웃라인도 없다", "viewport에서 클릭해도 선택이 안 된다", "기본 프리미티브 액터 만드는 메뉴도 없다"(Add 메뉴는 36장 PA2로 풀림). 범위는 다음과 같다.
 
@@ -89,6 +89,7 @@
 | 단계 | 내용 | 선행 |
 |---|---|---|
 | ST9c1 | 클릭 선택(STD240–STD242 — 클릭 판정·picking 요청·결과 처리·id → actor), 사각형 선택(STD254), 선택 외곽선 flag 연결(STD243) | SP-RN2a·SP-RN2b |
+| ST9c1d | 메시가 없는 액터(라이트·안개·Player Start·트리거 등)의 아이콘([45장](45-EditorActorIcons.ko.md)) | ST9c1 |
 | ST9c2 | gizmo(STD244·STD245·42.8절 — 이동·회전·크기, W·E·R·Space·Ctrl+\`, World·Local, 끌기 Transaction, 툴바 Transform 묶음) | — (편집 단순 요소 삼각형) |
 | ST9c3 | 편집 명령(Delete·Duplicate·Copy·Cut·Paste·Select All·Esc 해제 — STD246), 문맥 메뉴(STD247 — 빈 곳 Add 자리는 SP-RN2a 깊이, 없으면 배치 거리) | ST9c2(Alt 복제 끌기) |
 | ST9c4 | Asset Browser 끌어 놓기(STD248) | SP-RN2a 깊이 |
@@ -187,7 +188,7 @@
 
 **7. 시험.** 투영 왕복(원근·직교), 화면 일정 크기(거리 두 배여도 화살표 픽셀 길이 같음), 잡기(축 끝·평면 손잡이·고리 앞 반원만·arcball은 다른 것 없을 때만), 보기 따라 숨김(cos 0.99854는 X 축 삼각형이 빠지고 0.99750은 있음 — 삼각형 수 비교), 끌기 수학(축 이동이 축 위만·평면 이동·회전 각 부호 — 잡은 고리 점이 커서를 따라감·화면 접선 대체·크기 FromStart·Directional — 방향으로 113 화면 픽셀이면 2, 반대 절반이면 0.5, 직각이면 그대로, 축이 눈과 나란하면 시작 거부), 레벨 gizmo(끌기 하나 = undo 하나, 제자리 놓기 기록 없음, 옮기고 돌리고 키운 부모 아래 actor는 world 축으로만 움직임, 절대 위치 actor는 상대 값이 곧 world, 혼자 키운 pivot actor는 위치 안 씀, W·E·R·Space·Ctrl+\` 명령), 화면(Cube 선택 → 세 모드 gizmo 캡처, hover 주황, 끌기 뒤 위치와 undo). Select 모드(개정 9): 요소를 더하지 않음·잡기 None·Q로 들어가고 Space는 그대로·W로 돌아옴·툴바 모드 버튼 넷.
 
-### 42.9 ST9c1 클릭·사각형 선택 상세(개정 7)
+### 42.9 ST9c1 클릭·사각형 선택 상세(개정 7·10)
 
 렌더 계약은 Renderer 문서 49장(개정 494 — SP-RN2)이다. 이름은 그 장의 것을 그대로 쓴다. `RenderSceneSubsystem::FindComponent`·`SetEditorSelection`은 렌더 세션이 SP-RN2와 함께 더한다(WorldIntegration — push 알림 뒤 구현).
 
@@ -215,20 +216,21 @@
 
 **3. 요청과 결과(EditorFramework — 공급자·등록부·셸).**
 - `SceneViewProvider`에 둘을 더한다. 기본은 아무 일도 없다.
-  - `CollectEditorPicks(const render::ViewDesc& view, Array<render::EditorPickRequest>& out)`: 이번 프레임 view에 실을 요청을 더한다(`view` 필드는 등록부가 채운다).
+  - `Result<void> CollectEditorPicks(const render::ViewDesc& view, Array<render::EditorPickRequest>& out)`: 이번 프레임 view에 실을 요청을 더한다(`view` 필드는 등록부가 채운다). 실패하면 등록부가 더한 것을 되돌리고 셸이 그 view의 요청 없이 프레임을 보낸다.
   - `OnEditorPickResult(const render::EditorPickResult& result)`: 결과 하나를 받는다.
-- `SceneViewRegistry::CollectPicks(view, out)`(이번 프레임에 채운 view의 공급자 — 아니면 NotFound), `DeliverPickResult(result)`(`result.view` 슬롯의 공급자, generation이 다르거나 등록이 없으면 버리고 Verbose 한 줄).
-- 셸(`ShellSceneRendering`)은 편집 view마다 `AppendViewElements`와 같은 자리에서 요청을 모아 프레임 arena에 두고 packet의 `editorPicks`로 건다. 알림을 거둘 때 `kind == ReadbackReady && value == EditorPickReadbackTag`면 `TakeReadback(notice.frame)`(readback 번호 — 결과마다 하나) → `DecodeEditorPickResult` → `DeliverPickResult`다. 꺼내기·풀기 실패는 Warning 한 번이다(그 결과는 잃는다). 통지 순서에 기대지 않는다(렌더 49장).
+- `SceneViewRegistry::CollectPicks(view, out)`(이번 프레임에 채운 view의 공급자 — 아니면 NotFound), `DeliverPickResult(result)`(`result.view` 슬롯의 공급자, generation이 다르거나 등록이 없으면 버리고 Debug 한 줄).
+- 셸(`ShellSceneRendering`)은 편집 view마다 `AppendViewElements`와 같은 자리에서 요청을 모아 프레임 arena에 두고 packet의 `editorPicks`로 건다. 알림을 거둘 때 `kind == ReadbackReady && value == EditorPickReadbackTag`면 `TakeReadback(notice.frame)`(readback 번호 — 결과마다 하나) → `DecodeEditorPickResult` → `DeliverPickResult`다. 꺼내기·풀기 실패는 Warning 한 번이고 그 결과는 잃는다. 잃은 요청의 번호를 모르므로 모든 공급자에 `OnEditorPickResultLost`를 부르고, 레벨 viewport는 보낸 원소를 모두 버린다(기다림이 끝나 다시 그리기가 멈춘다 — 뒤에 온 결과는 모르는 번호다). 통지 순서에 기대지 않는다(렌더 49장).
+- 요청을 실은 packet의 lane 프레임 번호(`LaneSceneRenderer::Frame::FrameNumber`)를 `SceneViewRegistry::NotePickFrame(scene, frame)`이 그 World의 `RenderSceneSubsystem::NoteEditorPickFrame`에 알린다. 결과의 편집 요소 id를 컴포넌트로 되찾는 표다(렌더 49.8절 6 — BuildFrame 뒤, 다음 BuildFrame 전). 실패는 Warning 한 번이고 그 결과의 편집 요소는 빈 곳이다.
 - 레벨 viewport 패널의 picking 몫(`LevelViewportPicking`, LevelEditor):
   - 요청 번호는 패널마다 1부터 늘리고 레벨이 바뀌어도 다시 쓰지 않는다(늦게 온 옛 결과가 새 요청과 짝지어지지 않게).
   - 대기열 원소는 번호·종류·자리·클릭/사각형 정보다. 상태: 대기(아직 안 실림) → 실림(`CollectEditorPicks`가 넘김) → 보냄(`OnSceneViewDrawn` — 프레임이 받아들여짐). 실렸는데 다음 `CollectEditorPicks`까지 보냄이 안 되면(프레임 거부·건너뜀) 다시 싣는다.
-  - 요청을 넣으면 viewport에 다시 그리기를 청한다(Realtime이 꺼져도 다음 장면 프레임이 view를 싣는다).
-  - **결과는 도착 순으로 적용한다.** 이미 적용한 번호보다 앞 번호 결과는 버린다(Verbose — 렌더는 요청 순으로 readback을 내므로 드물다). 결과를 적용하면 그보다 앞 번호의 보낸 원소는 대기열에서 뺀다(잃은 결과가 뒤 클릭을 막지 않는다 — 시간 대기 없음). `Rejected`(view 크기 바뀜·안 그려짐 등)는 그 원소를 아무 일 없이 닫는다(Verbose).
+  - 요청을 넣으면 viewport에 다시 그리기를 청한다(Realtime이 꺼져도 다음 장면 프레임이 view를 싣는다). 대기열이 비지 않은 동안 장면 프레임마다 다시 청한다(결과 통지는 다음 프레임이 거둔다).
+  - **결과는 도착 순으로 적용한다.** 이미 적용한 번호보다 앞 번호 결과는 버린다(Debug — 렌더는 요청 순으로 readback을 내므로 드물다). 결과를 적용하면 그보다 앞 번호의 보낸 원소는 대기열에서 뺀다(잃은 결과가 뒤 클릭을 막지 않는다 — 시간 대기 없음). `Rejected`(view 크기 바뀜·안 그려짐 등)는 그 원소를 아무 일 없이 닫는다(Debug).
   - 레벨이 바뀌거나 등록이 풀리면 대기열을 비운다. 모르는 번호의 결과는 버린다.
 
 **4. 결과 → 선택(LevelEditor).**
-- id → actor: `RenderSceneSubsystem::FindComponent(id)`(지난 generation이면 없음) → `Component::GetOwner()` → 레벨 문서의 살아 있는 actor. 없으면 빈 곳이다.
-- 점 결과: 1의 고르기 규칙(결과 `origin`·`size`의 가운데 칸 먼저)으로 id 하나 → actor 하나. 사각형 결과: id 집합 → actor 집합(중복 없음, 문서 순서). 부분만 걸려도 고른다(Crossing).
+- id → actor: `RenderSceneSubsystem::FindComponent(id)`(지난 generation이면 없음) → `Component::GetOwner()` → 레벨 문서의 살아 있는 actor. 없으면 빈 곳이다. 인스턴스가 null인 점 결과 칸과 사각형의 `elements`는 편집 요소 id다: `FindVisualizerComponent(result.frame, id)` → 같은 길로 actor(모양 선·화살표·절두체·billboard — 트리거 볼륨·PlayerStart·광원을 고른다, UE HActor hit proxy). 우선순위는 메시와 같다(UE `HPP_World`).
+- 점 결과: 1의 고르기 규칙(결과 `origin`·`size`의 가운데 칸 먼저)으로 id 하나 → actor 하나. 사각형 결과: id 집합 → actor 집합(중복 없음, Spawn 순서 — 마지막 actor가 gizmo 자리라 결정적이어야 한다). 부분만 걸려도 고른다(Crossing).
 - 클릭 규칙(UEd/ViewportSelectionUtilities.cpp `ClickElement` 101–200행·`ClickBackdrop` 866–925행 → `SelectionEdit`):
 
   | 경우 | 맞은 actor | 빈 곳 |
@@ -247,16 +249,18 @@
 
 **5. 외곽선 flag(LevelEditor — `LevelSelectionOutline`).**
 - 레벨 문서 선택을 구독하고, 선택된 actor의 모든 primitive 컴포넌트에 `SetEditorSelection(component, Selected)`, 빠진 것에 `None`을 준다. 지난번에 표시한 컴포넌트 집합을 쥐어 차이만 보낸다.
-- 표시는 subsystem이 컴포넌트 handle 기준으로 기억한다(렌더 상태 다시 만들기·등록 해제 → 재등록에도 유지, 사라진 컴포넌트는 subsystem이 버림 — 렌더 세션 답). 그래서 Strata는 선택된 actor에 컴포넌트가 **더해질 때**만 그 actor를 다시 맞춘다(변경 통지).
+- 표시는 subsystem이 컴포넌트 handle 기준으로 기억한다(렌더 상태 다시 만들기·등록 해제 → 재등록에도 유지, 사라진 컴포넌트는 subsystem이 버림 — 렌더 세션 답). 그래서 Strata는 선택된 actor에 컴포넌트가 **더해질 때**만 다시 맞추면 된다: 문서 revision 통지마다 집합을 다시 모아 차이만 보낸다. 표시가 바뀌면 viewport에 다시 그리기를 청한다.
 - 레벨이 바뀌면 집합을 비운다(옛 World는 렌더 장면과 함께 사라진다).
 - `Subdued`는 컴포넌트 선택(뒤 — STD242)이 생길 때 쓴다.
+- 모양 선(Box·Sphere·Capsule)은 메시 외곽선이 없으므로 선택 표시에 따라 선 색을 바꾼다(렌더 39.5e절 `BuildVisualizerElements`, UE `GetViewSelectionColor` — PrimitiveDrawingUtils.cpp 1534–1576행): Selected는 view의 `editorSelectionColor`, Subdued는 `editorSubduedSelectionColor`, 고르지 않으면 모양 색 × 0.5^2.2(선형, UE `ApplySelectionIntensity`)다. 화살표·절두체는 UE도 바꾸지 않는다. billboard의 선택색은 흰색 + 선택색 × 2.5(1을 넘는 배율)라 sprite 색 8비트로 담지 못한다 — 렌더에 넓은 색을 요청한 뒤 잇는다(남은 일).
+- 문서가 바뀔 때마다 맞추므로 두 집합을 handle 순으로 두고 나란히 훑어 차이를 낸다.
 - Tryout World에는 표시하지 않는다(편집 World만).
 
 **6. 시험.**
 - EditorViewport: 끌기 문턱(2 px 이하 클릭·넘으면 끌기, 커서를 잠근 끌기도 delta 합으로 — 뗀 `position`이 누른 자리와 같아도 끌기), 문턱 전 카메라 그대로·넘는 걸음에서 쌓인 delta를 한 번에, 문턱 전 휠은 클릭 아님, 오른쪽 클릭, 더블클릭(`clickCount` 2), 다른 버튼이 끼면 클릭 아님, gizmo가 받은 누름은 클릭 아님, 클릭·사각형 수정키는 뗄 때 값(끄는 중 수정키 바뀜), 사각형 시작(원근 Ctrl+Alt만 — Alt만은 궤도, 수정키 없음은 카메라, 직교 왼쪽), 사각형 후보 중 오른쪽 누름 → 직교 확대로 넘김, 문턱 전 뗌은 왼쪽 클릭, 끝점 자름, 출력 픽셀 변환(DPI 1.5·가장자리 자름), 칠하기에 점선 조각(12·6)이 있음.
-- EditorFramework: 등록부 `CollectPicks`·`DeliverPickResult`(지난 generation 버림), 셸 알림 처리(태그 다른 readback은 건드리지 않음 — 가짜 lane).
-- LevelEditor: 대기열 상태(거부 프레임 뒤 다시 실음), 도착 순 적용·앞 번호 늦은 결과 버림·잃은 결과가 뒤를 막지 않음, 레벨 바뀐 뒤 옛 결과 무시, Rejected 닫음, 고르기 규칙(자른 영역 가운데·첫 칸·모두 빔 — 가장자리 클릭), id → actor(지난 generation은 빈 곳), 클릭 규칙 표 전부(선택 결과·기록 수·제목), 사각형 규칙(Replace·빈 결과 Clear·Shift Add·직교 Ctrl Remove·직교 Ctrl+Shift Remove·원근 Ctrl은 Replace), 외곽선 표시 차이(고름·해제·컴포넌트 추가·레벨 바뀜).
-- 셸 self-test: 실제 렌더로 Cube 가운데 클릭 → 결과 도착 gate → 선택이 Cube, 빈 곳 클릭 → 해제, Cube를 덮는 사각형 → 선택(시간 대기 없음 — 결과 도착 수로 gate).
+- EditorFramework: 등록부 `CollectPicks`·`DeliverPickResult`(지난 generation 버림), `CollectPicks` 실패 되돌림. 셸 알림 처리는 아래 셸 self-test가 실제 lane으로 본다.
+- LevelEditor: 대기열 상태(거부 프레임 뒤 다시 실음), 도착 순 적용·앞 번호 늦은 결과 버림·잃은 결과가 뒤를 막지 않음, 레벨 바뀐 뒤 옛 결과 무시, Rejected 닫음, 고르기 규칙(자른 영역 가운데·첫 칸·모두 빔 — 가장자리 클릭), id → actor(지난 generation은 빈 곳), 클릭 규칙 표 전부(선택 결과·기록 수·제목), 사각형 규칙(Replace·빈 결과 Clear·Shift Add·직교 Ctrl Remove·직교 Ctrl+Shift Remove·원근 Ctrl은 Replace), 외곽선 표시 차이(고름·해제·컴포넌트 추가·레벨 바뀜·삭제와 undo — 문서 통지만으로), 편집 요소(가운데 요소 먼저·모르는 프레임은 빈 곳·사각형은 인스턴스와 합침), 싣기 실패 뒤 다시 싣기, 잃은 결과 뒤 기다림 끝. WorldIntegration: 모양 선 색(표시 없음·Selected·Subdued·None으로 되돌림).
+- 셸 self-test: 실제 렌더로 Cube 가운데 클릭 → 결과 도착 gate → 선택이 Cube, 빈 곳 클릭 → 해제, Cube를 덮는 사각형 → 선택(시간 대기 없음 — 결과 도착 수로 gate, 상한은 실패 판정만). 레벨이 열리고 장면 연결이 준비된 때는 New Level 검사 안뿐이라, 셸이 그때 `ShellExtensions::RunSelfCheck(id, context)`로 레벨 viewport 패널 검사를 다시 부른다. 패널은 문맥의 `drawFrames`(셸 프레임 그리기)로 결과를 기다리고, 메시가 아직 안 올라왔으면 다시 누르며, 놓은 Cube와 선택 기록을 undo로 되돌린다. 이어서 TriggerBox를 놓고 세로 모서리 선을 눌러 고른다.
 - 화면: 실제 에디터에서 클릭 선택·외곽선·Ctrl 토글·Shift 더하기·사각형 점선과 선택을 캡처로 직접 본다.
 
 | ID | 결정 | 버린 안 | 상태 |
@@ -279,3 +283,4 @@
 | 7 | 2026-12-19 | ST9c1 상세(42.9절): UE 값(클릭 문턱·더블클릭·hit proxy 고르기·외곽선 색인), 입력 판정(`OnClick`·`OnMarquee`), 요청·결과 길(공급자 `CollectEditorPicks`·`OnEditorPickResult`, readback 번호마다 결과 — 렌더 49장), 클릭·사각형 규칙 표, `Select` 제목 인자(18장 개정 23), 외곽선 flag, 시험. STD255–STD258, STD254 테두리는 UI 칠하기로. 42.1절 4의 낡은 42.9절 참조 정정. 리뷰 반영: UE 5.8 기본은 ITF 경로라 42.1절 1·6을 고쳐 씀(끌기 문턱 2 px·카메라는 문턱 뒤·카메라 움직인 누름은 클릭 아님·수정키는 뗄 때·Crossing 점선·제목 "Clicking on Elements"·직교 Ctrl이 Shift보다 먼저), 커서 잠금 아래 끌기 거리는 delta 합, 사각형 후보 중 다른 버튼, 합성 hook, 출력 픽셀 변환, 자른 영역 가운데, 도착 순 적용, 외곽선 표시 유지(렌더 답), 42.7절 1 바꿈·10–12 |
 | 8 | 2026-12-19 | 42.9절 2 좌표: `EditorViewportPointer::pixel`은 viewport 물리 픽셀(창 좌표가 물리 픽셀 — `Geometry` layout이 DPI를 곱한다), 출력 픽셀은 `floor(pixel)`, 점선은 `dpiScale`로 나눠 로컬로 |
 | 9 | 2026-12-19 | 사용자 보고("선택 모드가 없다 — 이동·회전·크기만 있다"): 42.8절 5에 Select 모드(UE `SelectMode` Q — `WM_None`, gizmo 없음·순환 안 함), 툴바 모드 버튼 넷, STD277 |
+| 10 | 2026-12-22 | ST9c1b 구현 반영(42.9절): `CollectEditorPicks`는 `Result<void>`, 버린 결과 로그는 Debug, 대기 중 다시 그리기, 사각형 집합은 Spawn 순서, 외곽선은 문서 revision마다 차이만 다시 맞춤, self-test 길(`RunSelfCheck`·`drawFrames`). ST9c1c: 편집 요소 고르기(`NotePickFrame`·`FindVisualizerComponent`)와 모양 선 선택색. 리뷰 반영: 잃은 결과 알림(`OnEditorPickResultLost`), 싣기 실패한 프레임이 원소를 보냄으로 적지 않음, 외곽선·사각형 집합을 정렬로 |

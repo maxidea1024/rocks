@@ -269,8 +269,11 @@ TEST(ShaderFormat_WindowsFormatsCarryDecisionsAndMeasurements) {
     const ShaderFormatDefinition* const all[] = {d3d12, vulkan, d3d11, pc, android};
     for (const ShaderFormatDefinition* format : all) {
         CHECK((format->features & ShaderFeatureSampleRateShading) != 0);
+        // 개정 88: PS storage image 쓰기도 이 형식 모두에 런타임 확인 기능으로 있다(Metal은 없다).
+        CHECK((format->features & ShaderFeaturePixelStorage) != 0);
     }
 
+    CHECK(IsRuntimeCheckedShaderFeature(ShaderFeaturePixelStorage));
     CHECK(IsRuntimeCheckedShaderFeature(ShaderFeatureSampleRateShading));
     CHECK(!IsRuntimeCheckedShaderFeature(ShaderFeatureCompute));
     CHECK(!IsRuntimeCheckedShaderFeature(ShaderFeatureWaveOperations));
@@ -283,6 +286,7 @@ TEST(ShaderFormat_MetalUsesSystemMetalTools) {
     const ShaderFormatDefinition* metal = Find(profile, "METAL_SM5");
     REQUIRE(metal != nullptr);
     CHECK((metal->features & ShaderFeatureVertexViewportLayerOutput) != 0);
+    CHECK((metal->features & ShaderFeaturePixelStorage) == 0);
     CHECK(metal->hlsl2021);
     CHECK(metal->compiler.mslVersion == (ShaderVersion{2, 4}));
     // 결정 5: metallib은 Windows에서도 Apple Metal Developer Tools가 있으면 만든다.
@@ -451,7 +455,7 @@ TEST(ShaderFormat_DefinitionDigestFollowsFileBytes) {
     CHECK(first.hash == ContentHasher::Hash(original.View()));
 
     const char* const changes[][2] = {
-        {"\"storageImages\": 4,", "\"storageImages\": 3,"},
+        {"\"storageImages\": 8,", "\"storageImages\": 7,"},
         {"\"hlsl2021\": true", "\"hlsl2021\": false"},
         {"\"version\": 7 }", "\"version\": 8 }"},
         {"\"bindingConvention\": 1,", "\"bindingConvention\":  1,"},

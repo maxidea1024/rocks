@@ -26,22 +26,20 @@ enum class MaterialNodeStatus : uint8 {
 enum class MaterialPrerequisite : uint8 {
     None = 0,
     TextureCollection = 1,
-    SparseVolumeTexture = 2,
-    VirtualTexture = 3,
-    ExternalTexture = 4,
-    Font = 5,
-    SpecularProfile = 6,
-    ToonShading = 7,
-    NeuralProfile = 8,
-    PhysicalMaterial = 9,
-    VirtualizedGeometry = 10,
-    ColoredTransmittance = 11,
-    AlphaHoldout = 12,
-    LightBake = 13,
+    VirtualTexture = 2,
+    ExternalTexture = 3,
+    Font = 4,
+    SpecularProfile = 5,
+    ToonShading = 6,
+    NeuralProfile = 7,
+    PhysicalMaterial = 8,
+    VirtualizedGeometry = 9,
+    ColoredTransmittance = 10,
+    LightBake = 11,
 };
 
 // 선행 수다(None 포함, 마지막 값 + 1).
-inline constexpr uint32 MaterialPrerequisiteCount = 14;
+inline constexpr uint32 MaterialPrerequisiteCount = 12;
 
 // "MPQ-<이름>" 문자열이다(19.4.1절 ID). None·범위 밖이면 빈 문자열이다.
 ROCKS_MATERIALSCHEMA_API StringView

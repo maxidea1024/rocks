@@ -21,18 +21,22 @@ constexpr usize VmSessionMaxRefArguments = 256;
 VmSession::VmSession(Allocator& allocator, VmHost* host) noexcept
     : allocator_(&allocator), host_(host), execution_(allocator), modules_(allocator),
       instances_(allocator), byHandle_(allocator), connections_(allocator), listeners_(allocator),
-      queue_(allocator), itemValues_(allocator), itemBuffers_(allocator), writes_(allocator),
-      writeValues_(allocator), writeBuffers_(allocator), deliveries_(allocator),
-      suspended_(allocator), waits_(allocator), freeWaits_(allocator), fragmentWaits_(allocator),
-      resumeOrder_(allocator), resumeWaits_(allocator), requests_(allocator), applying_(allocator),
-      destroys_(allocator), inbox_(allocator), nativePending_(allocator), inboxValues_(allocator),
+      queue_(allocator), launches_(allocator), launchValues_(allocator), launchBuffers_(allocator),
+      launchScalars_(allocator), launchRefs_(allocator), launchArguments_(allocator),
+      itemValues_(allocator), itemBuffers_(allocator), writes_(allocator), writeValues_(allocator),
+      writeBuffers_(allocator), deliveries_(allocator), suspended_(allocator), waits_(allocator),
+      freeWaits_(allocator), fragmentWaits_(allocator), resumeOrder_(allocator),
+      resumeWaits_(allocator), requests_(allocator), applying_(allocator), destroys_(allocator),
+      inbox_(allocator), nativePending_(allocator), inboxValues_(allocator),
       inboxBuffers_(allocator), deferredRemovals_(allocator), reloadAdds_(allocator),
       faults_(allocator), ignored_(allocator), retired_(allocator) {
     execution_.session_ = this;
 }
 
 VmSession::~VmSession() noexcept {
-    // 남은 발행 항목·Changed 시작 값의 참조를 놓고 instance를 모두 Detach한다(CloseSession).
+    // 남은 발행 항목·떼어 낸 실행 요청·Changed 시작 값의 참조를 놓고 instance를 모두 Detach한다
+    // (CloseSession).
+    static_cast<void>(DropLaunches(NoBytecodeIndex));
     for (usize at = queueHead_; at < queue_.Size(); ++at) {
         ReleaseItem(queue_[at]);
     }
@@ -1509,8 +1513,10 @@ Result<void> VmSession::ReleaseWorldState() noexcept {
     }
 
     // 엔진 객체를 가리킬 수 있는 것을 모두 버린다(16장 g1-D1 — instance 밖에서 Ref를 쥐는 곳은
-    // session 쪽 큐·inbox·쓰기 기록·요청·대기뿐이다). 사용자 코드를 돌리지 않는다.
+    // session 쪽 큐·inbox·쓰기 기록·요청·대기·떼어 낸 실행 요청뿐이다). 사용자 코드를 돌리지
+    // 않는다.
     DetachAll();
+    static_cast<void>(DropLaunches(NoBytecodeIndex));
     for (uint32 at = 0; at < suspended_.Size(); ++at) {
         if (suspended_[at].live) {
             CancelSuspended(at, false); // instance 없는 실행(안전장치)

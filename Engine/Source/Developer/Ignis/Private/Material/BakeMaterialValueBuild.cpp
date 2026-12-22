@@ -30,7 +30,9 @@ StatusResult FailWith(ErrorCode error) noexcept {
 }
 
 // 번역 텍스처 slot의 텍스처다: 파라미터 slot은 override를 덮은 값, 없으면 번역의 기본 텍스처다.
-Result<void> FillSlotTextures(const MaterialArtifactLinks& links,
+// 번호 공간은 slot 종류가 정한다(sparse volume texture는 SVT 표 — MaterialSystem 6.14절 8항).
+Result<void> FillSlotTextures(Span<const material::IrTexture> slots,
+                              const MaterialArtifactLinks& links,
                               const MaterialReferenceTables& references,
                               Span<const ObjectHandle> parameterTextures,
                               BakeMaterialValues& out) noexcept {
@@ -42,7 +44,10 @@ Result<void> FillSlotTextures(const MaterialArtifactLinks& links,
         }
 
         if (texture.IsNull()) {
-            texture = references.textures[links.textures[slot]];
+            const bool sparseVolume =
+                slots[slot].kind == material::IrTextureKind::SparseVolumeTexture;
+            texture = sparseVolume ? references.sparseVolumeTextures[links.textures[slot]]
+                                   : references.textures[links.textures[slot]];
         }
 
         if (auto pushed = out.slotTextures.TryPushBack(texture); !pushed) {
@@ -149,8 +154,8 @@ Result<BakeMaterialValueStatus> BuildBakeMaterialValues(Allocator& allocator,
 
     Array<ObjectHandle> parameterTextures(allocator);
     if (auto applied = ApplyMaterialInstanceOverrides(
-            registry, inputs.access, inputs.representative, table.View(),
-            references.textures.View(), out.parameters, parameterTextures);
+            registry, inputs.access, inputs.representative, table.View(), references,
+            out.parameters, parameterTextures);
         !applied) {
         return FailWith(applied.Error());
     }
@@ -161,7 +166,8 @@ Result<BakeMaterialValueStatus> BuildBakeMaterialValues(Allocator& allocator,
         return FailWith(made.Error());
     }
 
-    if (auto filled = FillSlotTextures(links.Value(), references, parameterTextures.View(), out);
+    if (auto filled = FillSlotTextures(source.textures, links.Value(), references,
+                                       parameterTextures.View(), out);
         !filled) {
         return FailWith(filled.Error());
     }

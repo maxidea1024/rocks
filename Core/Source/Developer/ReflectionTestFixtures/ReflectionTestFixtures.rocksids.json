@@ -3436,6 +3436,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::marks",
+      "id": "83bf8242eaaf4b938247ead1d7b9d68b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::LocationRoot::maybe",
       "id": "e6f236b5b9e3468fb577b9a3bb56d4e3",
       "aliases": [],
@@ -6586,6 +6593,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::IFixtureItemTaker::Take",
+      "id": "5531b29ac90644fcbd94784a31fbea48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::IFixtureRanked::Rank",
       "id": "5aa03c1c1f2b4f86af638be10f5b6f15",
       "aliases": [],
@@ -6791,6 +6805,13 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::ScriptExposureTarget::Touch",
       "id": "ae96bfc8ed8b4b0197d3762007f34f47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptItemShelf::Show",
+      "id": "ccc4e2996953412d83e06c6e3e54d021",
       "aliases": [],
       "retired": false
     },
@@ -7890,6 +7911,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::IFixtureItemTaker",
+      "id": "72d550683cb94eb1aa2af29d3262eae4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::IFixtureMarked",
       "id": "d03730171c9f4d03839765d3d4452d6c",
       "aliases": [],
@@ -8872,6 +8900,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ScriptInner",
       "id": "5925956a41fc41f983faa65f376ae564",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ScriptItemShelf",
+      "id": "281c0f99228241d9ad88447f4a6abc6c",
       "aliases": [],
       "retired": false
     },

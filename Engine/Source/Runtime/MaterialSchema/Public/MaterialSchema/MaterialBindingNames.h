@@ -10,6 +10,11 @@
 //   텍스처 slot k              MaterialTexture<k>
 //   그 짝 샘플러               MaterialTexture<k>Sampler
 //   공유 샘플러                SharedWrapSampler·SharedClampSampler
+//   SVT slot k(Renderer 48.10절 2) page table MaterialTexture<k>, tile
+//   MaterialTexture<k>TileA·TileB,
+//                              tile 샘플러 MaterialTexture<k>TileASampler·TileBSampler(텍스처
+//                              X마다 XSampler 하나 — ShaderSystem 7.2절 9항), packed 블록
+//                              MaterialTexture<k>Uniforms(MaterialTexture<k>Packed0·Packed1)
 //
 // 사용 예(렌더러가 slot 자리를 찾을 때):
 //   char name[material::MaterialTextureNameBytes];
@@ -21,11 +26,20 @@ inline constexpr StringView MaterialTexturePrefix("MaterialTexture");
 inline constexpr StringView MaterialSamplerSuffix("Sampler");
 inline constexpr StringView SharedWrapSamplerName("SharedWrapSampler");
 inline constexpr StringView SharedClampSamplerName("SharedClampSampler");
-// 텍스처 slot 이름 버퍼 byte 수다(접두 + 10진 번호 최대 10자리 + NUL).
-inline constexpr usize MaterialTextureNameBytes = 32;
+inline constexpr StringView SparseVolumeTileASuffix("TileA");
+inline constexpr StringView SparseVolumeTileBSuffix("TileB");
+inline constexpr StringView SparseVolumeTileASamplerSuffix("TileASampler");
+inline constexpr StringView SparseVolumeTileBSamplerSuffix("TileBSampler");
+inline constexpr StringView SparseVolumeUniformsSuffix("Uniforms");
+inline constexpr StringView SparseVolumePacked0Suffix("Packed0");
+inline constexpr StringView SparseVolumePacked1Suffix("Packed1");
+// 텍스처 slot 이름 버퍼 byte 수다(접두 15 + 10진 번호 최대 10자리 + 접미 최대 12 + NUL).
+inline constexpr usize MaterialTextureNameBytes = 40;
 
-// "MaterialTexture<slot>"을 out에 쓰고(NUL 종료) 그 이름을 돌려준다.
-inline StringView MaterialTextureName(uint32 slot, char (&out)[MaterialTextureNameBytes]) noexcept {
+// "MaterialTexture<slot><suffix>"를 out에 쓰고(NUL 종료) 그 이름을 돌려준다. suffix는 위 접미
+// 상수(12 byte 이하)다 — 더 길면 잘린다.
+inline StringView MaterialTextureName(uint32 slot, StringView suffix,
+                                      char (&out)[MaterialTextureNameBytes]) noexcept {
     usize length = MaterialTexturePrefix.ByteCount();
     for (usize index = 0; index < length; ++index) {
         out[index] = MaterialTexturePrefix.Data()[index];
@@ -42,8 +56,18 @@ inline StringView MaterialTextureName(uint32 slot, char (&out)[MaterialTextureNa
         out[length++] = digits[--count];
     }
 
+    for (usize index = 0; index < suffix.ByteCount() && length + 1 < MaterialTextureNameBytes;
+         ++index) {
+        out[length++] = suffix.Data()[index];
+    }
+
     out[length] = '\0';
     return StringView(out, length);
+}
+
+// "MaterialTexture<slot>"을 out에 쓰고(NUL 종료) 그 이름을 돌려준다.
+inline StringView MaterialTextureName(uint32 slot, char (&out)[MaterialTextureNameBytes]) noexcept {
+    return MaterialTextureName(slot, StringView(), out);
 }
 
 } // namespace rocks::material

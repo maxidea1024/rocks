@@ -36,7 +36,8 @@
 | `Float3x3`, `Float4x4` | 행렬 | 상수 블록에는 `Float4x4`만 둔다(7.2절 5항). `Float3x3`는 IR 안에서만 쓴다 |
 | `Double1`–`Double4` | 큰 좌표 값(LWC, 셰이더 안에서는 타일 + 오프셋 `Float` 벡터 둘) | 절대 world 위치(`Double3`, cm)·`ConstantDouble`(`Double1`)·`DoubleVectorParameter`(`Double4`). UE `MCT_LWCScalar`–`MCT_LWCVector4`와 같다(`HLSLMaterialTranslator.cpp:511, 2539`). uniform 값은 double의 high·low 두 slot이다(`MaterialUniformExpressions.cpp:1344–1365`). Float로의 의도된 변환은 명시 노드(`TruncateWorldPosition`)나 translated world 변환이다. 그 밖에 Double을 받지 않는 연산·타입이 정해진 입력에 들어가면 번역이 Float로 낮춘다(UE LWC demote — 6.8절 "입력 값과 변환"). 셰이더 안 기본 위치는 카메라 상대 world(translated world)이고, 절대 위치가 필요한 노드만 이 타입을 쓴다. 표현은 Renderer 스펙의 view 상수(16절 MRD6)를 따른다. UE는 LWC 타입을 쓰고 기본으로 켠다(`RE/Private/Materials/HLSLMaterialTranslator.cpp:150–178` `r.MaterialEditor.LWCEnabled`) |
 | `Texture2D`·`Texture2DArray`·`TextureCube`·`TextureCubeArray`·`Texture3D` | 텍스처 자원 | `TextureAny`는 이 다섯을 받는 입력 전용 타입(UE `MCT_Texture`) |
-| `TextureExternal`·`TextureVirtual`·`SparseVolumeTexture`·`TextureCollection`·`TextureMeshPaint`·`TextureMaterialCache` | 자원 종류가 아직 없는 텍스처 | 선언만 한다(19.4.1절 `MPQ-ExternalTexture`·`MPQ-VirtualTexture`·`MPQ-SparseVolumeTexture`·`MPQ-TextureCollection`). UE `MaterialValueType.h:38–40, 67–69`. 같은 타입끼리만 잇는다 |
+| `SparseVolumeTexture` | sparse volume texture | page table·tile·상수를 묶은 자원이다(6.14절). SVT 노드만 표본한다. 같은 타입끼리만 잇는다 |
+| `TextureExternal`·`TextureVirtual`·`TextureCollection`·`TextureMeshPaint`·`TextureMaterialCache` | 자원 종류가 아직 없는 텍스처 | 선언만 한다(19.4.1절 `MPQ-ExternalTexture`·`MPQ-VirtualTexture`·`MPQ-TextureCollection`). UE `MaterialValueType.h:38–40, 67–69`. 같은 타입끼리만 잇는다 |
 | `StaticBool`·`StaticInt`·`StaticEnum` | 번역 때 정해지는 값 | static switch·component mask·preset 선택 |
 | `Surface` | BSDF 트리(10절) | 출력 노드의 표면 입력 |
 | `MaterialAttributes` | 속성 집합(표면 입력 + 등록된 custom attribute) | 레이어·혼합 함수의 입출력 |
@@ -195,7 +196,7 @@
   - 번역 결과가 바뀌므로 `MaterialTranslationNuggetId` 버전 Guid(`MaterialTranslationKey.h`)를 올린다. Surface 연결이 없는 golden·fixture(`MaterialSource_DefaultSurface.txt` 등)를 새 결과로 갱신하고 TestContent를 재쿠킹한다.
 - 새 머티리얼 기본 그래프는 이미 결과 노드 하나다(`MaterialGraphSchema::CreateDefaultNodes` — UE `CreateDefaultNodes`).
 - 교환: UnrealExchange는 UE 고전 루트를 `SurfaceFromShadingModel` + `Output.Surface`로 들인다(그대로 동작). 결과 노드 고전 핀으로 바로 잇는 단순화는 교환 스펙 후속이다(MS11c 알림).
-- **후속(MS11d).** MaterialSample(다른 머티리얼의 Surface 핀 입력을 읽는 노드 — 19장)은 고전 핀만 쓴 머티리얼을 아직 읽지 못한다(그 머티리얼의 결과 노드 Surface 핀이 비어 있다). 샘플한 머티리얼의 고전 핀 숨은 변환을 함께 펼치는 일은 MS11d다.
+- **MaterialSample과 고전 핀(MS11d — 개정 150).** MaterialSample(다른 머티리얼의 Surface 핀 입력을 읽는 노드 — 19장)은 고전 핀만 쓴 머티리얼을 읽지 않는다. UE `UMaterialExpressionMaterialSample::DynamicCompile`(`MaterialExpressionMaterialSample.cpp:28–60`)은 참조 머티리얼의 FrontMaterial 식만 컴파일하고, 없으면 값 없이 끝난다(숨은 변환을 펼치지 않는다). Rocks는 같은 범위이고 지금처럼 "Referenced material has no Surface connection"으로 진단한다(06-IR 6.12절 MS2e2 문구). 고전 핀 머티리얼을 샘플하려면 그 머티리얼에 `SurfaceFromShadingModel` → `Surface`를 잇는다.
 - MS11a(스키마·판정 함수)와 MS11b(번역)는 한 번에 push한다. 핀만 바뀌고 번역이 그대로인 중간 상태(고전 핀 연결이 무시되는 그래프)를 남기지 않는다.
 
 UE의 RuntimeVirtualTexture 영역은 deprecated이며 로드 때 Surface + RVT 출력 노드로 바뀐다(`RE/Public/MaterialDomain.h:26–27`, `RE/Private/Materials/Material.cpp:3259–3333`). Rocks는 이것을 영역으로 두지 않는다. Surface의 추가 출력 노드 `RuntimeVirtualTextureOutput`이다(19.6절, 공급 `rvt`).

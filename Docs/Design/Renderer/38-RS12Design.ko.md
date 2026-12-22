@@ -56,7 +56,7 @@
 - **구현 기록(개정 322).** 위 세부와 다르게 정한 것:
   - 레코드 헤더는 uint 비트가 아니라 **정수값 float**이다(typed buffer float의 비트 패턴은 장치가 denormal을 0으로 내릴 수 있다). morph 없음은 -1이다.
   - 영향 4개 메시의 둘째 벌(location 10·11)은 공용 기본 stream의 `UByte4`(offset 4)·`UByte4Unorm`(offset 8) 0 바이트다. 같은 버퍼·stride이고 offset이 한 정점 안인 메시 stream(영향 8개의 두 벌)은 장치 stream 하나에 attribute offset으로 묶는다(interleave).
-  - 머티리얼 정점 location은 12개(`MaterialLocationCount`), 파이프라인 이름 자리(`MaxPipelineNamedSlots`)·그리기 buffer view(`MaxDrawBufferViews`)는 8이다(skin 자료 자리 `SkinDataSlot` 4 — 위치 전용 pass 자원 지도가 4자리로 넘쳤다).
+  - 머티리얼 정점 location은 12개(`MaterialLocationCount`), 파이프라인 이름 자리(`MaxPipelineNamedSlots`)·그리기 buffer view(`MaxDrawBufferViews`)는 8이다(렌더러 개정 491에서 16 — 45.2.10절. skin 자료 자리 `SkinDataSlot` 4 — 위치 전용 pass 자원 지도가 4자리로 넘쳤다).
   - 머티리얼 없는 위치 전용 그리기는 그리기마다 상수 자리·자원 지도를 가질 수 있다(`DrawBatch::slotMap`·`resourceMap`). skinned 위치 전용 셰이더는 skin 자료 때문에 정적 셰이더와 자리가 달라, pass 지도(정적 셰이더 것)로 묶으면 view 상수가 엇갈려 아무것도 그리지 않았다.
   - skin 셰이더는 영향 여덟을 펼친 비-inout 함수다. FXC(D3D11)가 조건부 inout 구조체 쓰기를 미초기화(X4000)로, 한 번 도는 반복문을 X3557로 보고 엔진 셰이더 -WX가 쿠킹을 막았다.
   - 이전 pose는 이미 장면이 갖는다(이 프레임 첫 갱신이면 이전 = 직전 현재, teleport·첫 pose면 이전 = 새 값). velocity pass는 `GetVertexInputPreviousLocalPosition`으로 읽는다. 움직임 판정(`IsInstanceMoving`·`HasSceneChanges`에 pose 넣기)과 velocity 대조는 RS12b다.

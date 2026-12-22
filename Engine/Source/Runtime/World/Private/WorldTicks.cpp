@@ -532,12 +532,21 @@ void World::ExecuteTick(const TickTarget& target, const TickContext& context) no
     }
 }
 
-Result<void> World::UpdateEditorFrame() noexcept {
+Result<void> World::UpdateEditorFrame(double realDeltaSeconds) noexcept {
     // 진입 검사는 Settle과 같다(Tick 밖에서 Tick의 정리 일부를 하는 길).
     if (auto entered = CheckSettle(); !entered) {
         return entered;
     }
 
+    // 시간만 진행한다(Rocks Strata 37.18절 STD278 — UE LEVELTICK_TimeOnly). Tick과 같이
+    // WorldSettings 시간 범위를 먼저 읽는다. 고정 스텝은 돌리지 않는다.
+    RefreshWorldSettingsValues();
+    auto plan = clock_.Advance(realDeltaSeconds);
+    if (!plan) {
+        return Result<void>::Failure(plan.Error());
+    }
+
+    lastStep_ = plan.Value();
     ObjectAccessScope scope(Access());
     // Tick과 같은 순서다: 편집 효과(Tick 시작) → 넘긴 지연 변경(7.4절 ERD104 고정 지점) → 시스템
     // 상태 다시 보내기(PreRender 끝 — UE SendAllEndOfFrameUpdates). 처리 중 hook이 남긴 표시는 다음
@@ -738,9 +747,19 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     // 그 프레임의 수명 hook은 여기까지다. 이 자리에서 요청한 파괴는 다음 프레임 정리 몫이다.
     frameEndHookDepth_ = hookDepth_;
     auto ended = RunEngineStage(EngineStage::ScriptFrameEnd, TickPhase::PreRender, frame);
-    frameEndHookDepth_ = NoFrameEndStage;
+    frameEndHookDepth_ = NoEngineStageDepth;
     if (!ended && outcome) {
         outcome = Move(ended);
+    }
+
+    // 레벨 편입 자리(15.4절 ERD169 — UE가 World Tick 뒤 UpdateLevelStreaming으로 편입하는 자리):
+    // 그 프레임의 수명 hook·파괴 정리 뒤라 이 콜백 안에서만 AdoptLevel을 받는다. 편입한 Actor의
+    // 시작은 다음 프레임 시작 처리다.
+    levelStreamingHookDepth_ = hookDepth_;
+    auto streamed = RunEngineStage(EngineStage::LevelStreaming, TickPhase::PreRender, frame);
+    levelStreamingHookDepth_ = NoEngineStageDepth;
+    if (!streamed && outcome) {
+        outcome = Move(streamed);
     }
 
     StepGarbageCollection();

@@ -64,6 +64,12 @@ public:
     double MaxScrollOffset() const noexcept;
     void SetPointerScrolling(bool enabled) noexcept;
     void SetSelectOnNavigation(bool enabled) noexcept;
+    // 여러 열(타일) 배치에서 줄 끝의 좌우 이동이 앞뒤 줄로 넘어가는지다(UE UTileView
+    // bWrapHorizontalNavigation — 기본 거짓). 거짓이면 줄 끝의 좌우는 처리하지 않아 초점이 목록
+    // 밖으로 나간다. 한 열 목록에는 영향이 없다(좌우는 늘 목록 밖으로).
+    //
+    // 사용 예: tiles.SetWrapHorizontalNavigation(true);
+    void SetWrapHorizontalNavigation(bool enabled) noexcept;
     // Space 키로 키보드 자리 항목을 고르게 한다(UE SListView HandleSpacebarSelection — 기본
     // 거짓, Docs/Design/UiToolkit 26.10절). 켜면 Ctrl+Space·SingleToggle 모드는 그 항목 선택을
     // 뒤집고, 그 밖에는 고르지 않은 항목만 고른다(이미 골랐으면 처리하지 않아 부모로 올라간다).
@@ -401,6 +407,7 @@ private:
     HashMap<uint64, uint32> keepIndexOfKey_;
     bool pointerScrolling_ = true;
     bool selectOnNavigation_ = true;
+    bool wrapHorizontalNavigation_ = false;
     bool selectOnSpace_ = false;
     bool selectionOverlayEnabled_ = true;
     float wheelMultiplier_ = 1;

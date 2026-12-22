@@ -106,6 +106,10 @@ void SingleLayerWaterForwardPixel(VertexInputVaryings varyings, bool isFrontFace
     const WaterShadedSurface shaded = ShadeWater(inputs, varyings.tangentToWorld0.w);
     // forward 렌더러는 물 pass가 반사(IBL)를 더한다(UE BasePassPixelShader.usf:1498 — !SLW || FORWARD_SHADING).
     sceneColor = float4((shaded.color + shaded.skySpecular) * preExposure, 0.0);
+    // holdout(46.8절 HO5 — UE 물도 불투명 base pass holdout, BasePassPixelShader.usf:2598–2630)이다.
+    if (MeshPassPrimitiveAlphaHoldout()) {
+        sceneColor = float4(0.0, 0.0, 0.0, 1.0);
+    }
 }
 
 void SingleLayerWaterGBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
@@ -125,6 +129,12 @@ void SingleLayerWaterGBufferPixel(VertexInputVaryings varyings, bool isFrontFace
     data.shadingModel = surface.shadingModel;
     data.perObjectData = 0.0;
     data.customData = float4(0.0, 0.0, 0.0, 0.0);
+    // holdout(46.8절 HO5)은 장면 색 (0, 0, 0, 1)·GBuffer Unlit이다(물 합성이 SingleLayerWater
+    // shading model만 읽으므로 건너뛴다 — UE GBuffer 0과 같다).
+    if (MeshPassPrimitiveAlphaHoldout()) {
+        sceneColor = float4(0.0, 0.0, 0.0, 1.0);
+        data.shadingModel = ShadingModelUnlit;
+    }
     const GBufferTargets targets = EncodeGBuffer(data);
     gbufferA = targets.a;
     gbufferB = targets.b;

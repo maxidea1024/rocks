@@ -950,4 +950,72 @@ Result<void> FormatPropertyPath(const TypeLease& type, PropertyPath path, String
     return Result<void>::Success();
 }
 
+// 진단 문구용 이름이다(열거자 이름 그대로).
+StringView PropertyPathErrorName(PropertyPathError reason) noexcept {
+    switch (reason) {
+    case PropertyPathError::None:
+        return "None";
+    case PropertyPathError::Syntax:
+        return "Syntax";
+    case PropertyPathError::TooDeep:
+        return "TooDeep";
+    case PropertyPathError::UnknownProperty:
+        return "UnknownProperty";
+    case PropertyPathError::UnknownField:
+        return "UnknownField";
+    case PropertyPathError::NotArray:
+        return "NotArray";
+    case PropertyPathError::NotStruct:
+        return "NotStruct";
+    case PropertyPathError::IndexRequired:
+        return "IndexRequired";
+    case PropertyPathError::IndexNotAllowed:
+        return "IndexNotAllowed";
+    case PropertyPathError::IndexOutOfRange:
+        return "IndexOutOfRange";
+    case PropertyPathError::InvalidValue:
+        return "InvalidValue";
+    case PropertyPathError::ReadOnly:
+        return "ReadOnly";
+    case PropertyPathError::AggregateValue:
+        return "AggregateValue";
+    case PropertyPathError::NoPathAccess:
+        return "NoPathAccess";
+    case PropertyPathError::TooManyElements:
+        return "TooManyElements";
+    case PropertyPathError::StaticTypeMismatch:
+        return "StaticTypeMismatch";
+    case PropertyPathError::OptionalUnset:
+        return "OptionalUnset";
+    case PropertyPathError::NotOptional:
+        return "NotOptional";
+    case PropertyPathError::NotKeyed:
+        return "NotKeyed";
+    case PropertyPathError::KeyRequired:
+        return "KeyRequired";
+    case PropertyPathError::KeyNotFound:
+        return "KeyNotFound";
+    case PropertyPathError::InvalidKey:
+        return "InvalidKey";
+    case PropertyPathError::NotMap:
+        return "NotMap";
+    case PropertyPathError::FixedLength:
+        return "FixedLength";
+    case PropertyPathError::NotCopyable:
+        return "NotCopyable";
+    case PropertyPathError::NotInstanced:
+        return "NotInstanced";
+    case PropertyPathError::InstancedEmpty:
+        return "InstancedEmpty";
+    case PropertyPathError::StructValidation:
+        return "StructValidation";
+    case PropertyPathError::InsideValidatedStruct:
+        return "InsideValidatedStruct";
+    case PropertyPathError::NotPropertyBag:
+        return "NotPropertyBag";
+    }
+
+    return "Unknown";
+}
+
 } // namespace rocks

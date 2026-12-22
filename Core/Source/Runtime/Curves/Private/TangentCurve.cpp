@@ -37,12 +37,21 @@ Result<void> TangentCurve::TryCopyFrom(const TangentCurve& other) noexcept {
     return Result<void>::Success();
 }
 
-float TangentCurve::Evaluate(float time, float fallback) const noexcept {
+float EvaluateTangentCurveKeys(const Optional<float>& defaultValue,
+                               CurveExtrapolation preExtrapolation,
+                               CurveExtrapolation postExtrapolation,
+                               Span<const TangentCurveKey> keys, float time,
+                               float fallback) noexcept {
     return curves_detail::EvaluateCurve(
-        defaultValue, preExtrapolation, postExtrapolation, keys_.View(), time, fallback, false,
+        defaultValue, preExtrapolation, postExtrapolation, keys, time, fallback, false,
         [](const TangentCurveKey& first, const TangentCurveKey& second, float at) noexcept {
             return math::EvalCurveSegment(first, second, at);
         });
+}
+
+float TangentCurve::Evaluate(float time, float fallback) const noexcept {
+    return EvaluateTangentCurveKeys(defaultValue, preExtrapolation, postExtrapolation, keys_.View(),
+                                    time, fallback);
 }
 
 float TangentCurve::EvaluateDeterministic(float time, float fallback) const noexcept {

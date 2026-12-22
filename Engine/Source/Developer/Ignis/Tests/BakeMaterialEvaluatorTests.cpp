@@ -905,12 +905,21 @@ TEST(BakeMaterialEvaluator_LogicArgumentsAndNarrowBranch) {
     CHECK(f.inputs.Calls("VertexColor") == 0u);
 }
 
-// 연산 테이블의 평가 함수 칸: 빈 칸은 텍스처 둘(IG4a4 몫), Custom 셋, 상수 블록 연산 셋
-// (Parameter·SubsurfaceProfile·TextureSize — 14.9.3절 "상수 블록")뿐이다.
+// 연산 테이블의 평가 함수 칸: 빈 칸은 텍스처 둘(IG4a4 몫), Custom 셋, SparseVolume 넷(IGD77), 상수
+// 블록 연산 셋 (Parameter·SubsurfaceProfile·TextureSize — 14.9.3절 "상수 블록")뿐이다.
 TEST(BakeMaterialEvaluator_OperationFunctions) {
-    const IrOp expected[] = {IrOp::Texture,         IrOp::TextureSample,    IrOp::TextureSize,
-                             IrOp::CustomArguments, IrOp::CustomCall,       IrOp::CustomOutput,
-                             IrOp::Parameter,       IrOp::SubsurfaceProfile};
+    const IrOp expected[] = {IrOp::Texture,
+                             IrOp::TextureSample,
+                             IrOp::TextureSize,
+                             IrOp::CustomArguments,
+                             IrOp::CustomCall,
+                             IrOp::CustomOutput,
+                             IrOp::Parameter,
+                             IrOp::SubsurfaceProfile,
+                             IrOp::SparseVolumeMipLevel,
+                             IrOp::SparseVolumePageTable,
+                             IrOp::SparseVolumeTileData,
+                             IrOp::SparseVolumeCombine};
     usize empty = 0;
     for (uint32 index = 0; index < IrOpCount; ++index) {
         const IrOp op = static_cast<IrOp>(index);

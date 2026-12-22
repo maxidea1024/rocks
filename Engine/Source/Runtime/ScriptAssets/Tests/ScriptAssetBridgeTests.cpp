@@ -10,6 +10,7 @@
 #include <Core/Error.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/CultureTag.h>
 #include <Object/ClassDefaults.h>
 #include <Object/PathKey.h>
 #include <Object/PropertyPath.h>
@@ -502,6 +503,39 @@ constexpr TypeId HardType{0, 0xe05};
 constexpr Guid HardFixedId{0, 0xe51};
 constexpr Guid HardSameId{0, 0xe52};
 
+// 언어별 판의 같은 값이다(25장 29.38절 c6-D1): hard 리터럴(원본 id 칸)과 같은 에셋의 Load 결과(판
+// lease)가 한 칸이다. Start가 Load 결과를 Fixed에 두고 Loaded를 1로 둔다.
+constexpr StringView VariantProgram = R"(class Swap : ScriptableComponent {
+    var Fixed: ScriptPack? = Asset("/Game/P1");
+    var Loaded: int = 0;
+
+    on Start() {
+        let soft: Soft<ScriptPack> = Asset("/Game/P1");
+        let result = await soft.Load();
+        if (let pack = result.Value) {
+            Fixed = pack;
+            Loaded = 1;
+        }
+    }
+}
+)";
+
+constexpr StringView VariantManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Swap", "id": "00000000000000000000000000000e06", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Swap.Fixed", "id": "00000000000000000000000000000e61", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Swap.Loaded", "id": "00000000000000000000000000000e62", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId SwapType{0, 0xe06};
+constexpr Guid SwapFixedId{0, 0xe61};
+constexpr Guid SwapLoadedId{0, 0xe62};
+// PackPackage의 ko 판이다(SparePackage — 같은 ScriptPack).
+constexpr StringView VariantCulture = "ko";
+// 원문 언어다(판이 없어 원본 — Localization 6.5절 LZ5d3b).
+constexpr StringView SourceCulture = "en";
+// Fixture의 localized 인자다(PackPackage에 ko 판 짝을 더한다).
+constexpr bool WithVariant = true;
+
 constexpr StringView LiteralManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Pointer", "id": "00000000000000000000000000000d0a", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Pointer.Fixed", "id": "00000000000000000000000000000da1", "aliases": [], "retired": false },
@@ -761,15 +795,104 @@ private:
     usize size_ = 0;
 };
 
+// 편집 모드 에셋 조회다(51장 ea-D2): 정해 둔 항목만 답한다. '/'로 시작하지 않는 경로는
+// InvalidArgument, typeError가 None이 아니면 AssetType이 그 오류다.
+struct EditLookup final : public ScriptAssetLookup {
+    struct Entry {
+        StringView path;
+        uint64 id = 0;
+        TypeId type{};
+    };
+
+    explicit EditLookup(Span<const Entry> known) noexcept : entries(known) {
+    }
+
+    Result<AssetId> FindByPath(StringView path) const noexcept override {
+        if (!path.StartsWith("/")) {
+            return Result<AssetId>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (const Entry& entry : entries) {
+            if (EqualsIgnoringAsciiCase(entry.path, path)) {
+                return Result<AssetId>::Success(asset_test::FixedId(entry.id));
+            }
+        }
+
+        return Result<AssetId>::Failure(ErrorCode::NotFound);
+    }
+
+    Result<TypeId> AssetType(AssetId asset) const noexcept override {
+        if (typeError != ErrorCode::None) {
+            return Result<TypeId>::Failure(typeError);
+        }
+
+        for (const Entry& entry : entries) {
+            if (asset_test::FixedId(entry.id) == asset) {
+                return Result<TypeId>::Success(entry.type);
+            }
+        }
+
+        return Result<TypeId>::Failure(ErrorCode::NotFound);
+    }
+
+    Span<const Entry> entries;
+    ErrorCode typeError = ErrorCode::None;
+};
+
+// 원천 모드 AssetManager의 준비자다(51장 ea-D1): lookup 항목을 색인처럼 답하고 아무것도 준비하지
+// 않는다(이 시험은 로드하지 않는다).
+struct IndexOnlyPreparer final : public AssetPackagePreparer {
+    explicit IndexOnlyPreparer(const EditLookup& known) noexcept : lookup(known) {
+    }
+
+    Result<AssetPrepareHandle> Begin(AssetId, LoadPriority) noexcept override {
+        return Result<AssetPrepareHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    AssetPrepareStatus Status(AssetPrepareHandle) const noexcept override {
+        return AssetPrepareStatus{};
+    }
+
+    void Release(AssetPrepareHandle) noexcept override {
+    }
+
+    Result<void> Pump(AssetEntrySink&, AssetPrepareWork) noexcept override {
+        return Result<void>::Success();
+    }
+
+    Result<AssetId> FindByPath(StringView path) const noexcept override {
+        return lookup.FindByPath(path);
+    }
+
+    Result<TypeId> AssetType(AssetId asset) const noexcept override {
+        return lookup.AssetType(asset);
+    }
+
+    Result<void> PrimaryInfo(AssetId, AssetPrimaryInfo&) const noexcept override {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const EditLookup& lookup;
+};
+
+// 저작 색인 쪽 재료다: bridge의 편집 조회와 AssetManager의 준비자(둘 다 없으면 게임 모양).
+struct AuthoringSupply {
+    const ScriptAssetLookup* editing = nullptr;
+    AssetPackagePreparer* preparer = nullptr;
+};
+
 // 에셋 장면·컴파일·session·bridge와 World 한 벌이다. withManager가 거짓이면 bridge에
 // AssetManager를 주지 않는다. 소멸은 Shutdown → EndWorld → World 소멸 → session 닫기 → bridge →
 // AssetManager → 타입 순이다.
 struct Fixture {
     explicit Fixture(StringView program = Program, StringView manifest = Manifest,
-                     bool withManager = true, StringView schemaText = SchemaText) noexcept
+                     bool withManager = true, StringView schemaText = SchemaText,
+                     bool localized = false, AuthoringSupply supply = {}) noexcept
         : scene(env), schema(env.allocator), compiled(env.allocator), session(env.allocator),
           reason(env.allocator) {
-        prepared = Prepare(program, manifest, withManager, schemaText);
+        // localized면 PackPackage에 ko 판 SparePackage를 둔다(29.38절 c6-D1 시험).
+        prepared = (!localized || scene.AddVariant(PackPackage, VariantCulture, SparePackage)) &&
+                   Prepare(program, manifest, withManager, schemaText, supply);
     }
 
     ~Fixture() {
@@ -778,12 +901,13 @@ struct Fixture {
         bridge.Reset();
     }
 
-    bool Prepare(StringView program, StringView manifest, bool withManager,
-                 StringView schemaText) noexcept {
+    bool Prepare(StringView program, StringView manifest, bool withManager, StringView schemaText,
+                 const AuthoringSupply& supply) noexcept {
         if (!env.Ready() || !RegisterScriptWorldTypes(env.modules)) {
             return FailWith("register", "asset and ScriptWorld types");
         }
 
+        scene.config.preparer = supply.preparer;
         if (!scene.AddAsset<asset_fixture::ScriptPack>(PackPackage) ||
             !scene.AddAsset<asset_fixture::EditableAsset>(EditablePackage) ||
             !scene.AddAsset<asset_fixture::ScriptPack>(SparePackage) || !scene.Start()) {
@@ -791,7 +915,7 @@ struct Fixture {
         }
 
         auto made = UniquePtr<ScriptAssetBridge>::TryMake(
-            env.allocator, withManager ? scene.manager.Get() : nullptr);
+            env.allocator, withManager ? scene.manager.Get() : nullptr, supply.editing);
         if (!made) {
             return FailWith("bridge", "allocation");
         }
@@ -1023,6 +1147,28 @@ struct Fixture {
     Result<void> StepsWriteSoft(ObjectHandle object, Span<const PathStep> steps, uint64 package,
                                 StringView objectPath = StringView()) noexcept {
         return PathWriteSoft(object, PropertyPath{steps}, package, objectPath);
+    }
+
+    // field 배열의 index 자리에 package 에셋을 끼운다(Details의 원소 더하기).
+    Result<void> InsertSoft(ObjectHandle object, Guid field, uint32 index,
+                            uint64 package) noexcept {
+        FieldValue value(env.allocator);
+        value.kind = ValueKind::SoftObjectReference;
+        value.guid = asset_test::FixedId(package).value;
+        const PathStep step{field, index, PathSelector::Index};
+        return PathInsertElement(world->Objects(), world->Access(), object,
+                                 PropertyPath{Span<const PathStep>(&step, 1)}, &value);
+    }
+
+    // type component를 새 Actor에 붙인다(Tick 없이 — Start는 돌지 않는다). 실패하면 null이다.
+    ObjectHandle AddOnly(TypeId type) noexcept {
+        auto actor = world->SpawnActor<Actor>();
+        if (!actor) {
+            return ObjectHandle{};
+        }
+
+        auto component = world->AddComponent(actor.Value(), type);
+        return component ? component.Value() : ObjectHandle{};
     }
 
     // id 에셋을 엔진 티켓으로 로드해 상주시킨다(Sparks 밖 — 엔진 쓰기 시험의 준비).
@@ -1956,7 +2102,7 @@ TEST(ScriptAssets_FindWarnsOnBadPaths) {
 
     REQUIRE(fixture.Tick());
     CHECK(fixture.BoolIs(finder, FoundId, false));
-    CHECK(LogHas(logs, "which breaks the cooked path rules"));
+    CHECK(LogHas(logs, "which breaks the asset path rules"));
     CHECK(logs.Warnings() == 1);
 }
 
@@ -1999,10 +2145,10 @@ TEST(ScriptAssets_AssetLiteralRefusals) {
         StringView reason;
     };
     const Case cases[] = {
-        {MissingLiteralProgram, "no cooked asset has the path '/Game/Nowhere'"},
+        {MissingLiteralProgram, "no asset has the path '/Game/Nowhere'"},
         {MismatchedLiteralProgram, "the asset at path '/Game/P2' is not of the literal's type"},
-        {BadPathLiteralProgram, "the path 'Game/P1' breaks the cooked path rules"},
-        {HardMissingLiteralProgram, "no cooked asset has the path '/Game/Nowhere'"},
+        {BadPathLiteralProgram, "the path 'Game/P1' breaks the asset path rules"},
+        {HardMissingLiteralProgram, "no asset has the path '/Game/Nowhere'"},
         {HardMismatchedLiteralProgram, "the asset at path '/Game/P2' is not of the literal's type"},
     };
     for (const Case& refused : cases) {
@@ -2072,6 +2218,246 @@ TEST(ScriptAssets_HardLiteralSlots) {
     CHECK(fixture.bridge->AssetCount() == 1);
     REQUIRE(fixture.Pump());
     CHECK(fixture.scene.Leases(PackPackage) == base);
+}
+
+// 언어별 판(29.38절 c6-D1): SetAssetCulture(ko) 뒤 P1의 Load 결과 lease는 판(P3)이지만 칸 키는
+// 원본이라, hard 리터럴 칸(원본 P1)과 한 칸이다. 판 단위만 상주하고 원본은 로드되지 않는다.
+TEST(ScriptAssets_LocalizedVariantKeepsSourceSlot) {
+    Logs logs;
+    Fixture fixture(VariantProgram, VariantManifest, true, SchemaText, WithVariant);
+    REQUIRE(fixture.prepared);
+    auto culture = CultureTag::Parse(VariantCulture);
+    REQUIRE(culture);
+    REQUIRE(fixture.scene.manager->SetAssetCulture(culture.Value()));
+    REQUIRE(fixture.Start());
+    CHECK(fixture.bridge->AssetCount() == 1);
+
+    auto actor = fixture.world->SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto swap = fixture.world->AddComponent(actor.Value(), SwapType);
+    REQUIRE(swap);
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settle(swap.Value(), SwapLoadedId, 1));
+    CHECK(fixture.bridge->AssetCount() == 1);
+    CHECK(fixture.scene.Leases(SparePackage) >= 1);
+    CHECK(fixture.scene.Leases(PackPackage) == 0);
+    // 엔진이 읽는 값은 원본 id다(저장 값이 언어와 무관하다).
+    const PathStep fixed[] = {PathStep{SwapFixedId}};
+    CHECK(fixture.StepsHold(swap.Value(), fixed, PackPackage));
+    // 엔진이 판 id를 써도 같은 칸이다.
+    REQUIRE(fixture.StepsWriteSoft(swap.Value(), fixed, SparePackage));
+    CHECK(fixture.bridge->AssetCount() == 1);
+    CHECK(fixture.StepsHold(swap.Value(), fixed, PackPackage));
+    CHECK(logs.Warnings() == 0);
+}
+
+// 언어를 바꾼 뒤의 Load(29.38절 c6-D2): ko 판을 쥔 칸이 있어도 원문 언어로 바꾼 뒤의 Load는 원본을
+// 받고 칸의 lease가 원본으로 바뀐다(옛 판 lease는 놓인다 — 칸은 하나 그대로).
+TEST(ScriptAssets_LocalizedVariantFollowsCultureChange) {
+    Logs logs;
+    Fixture fixture(VariantProgram, VariantManifest, true, SchemaText, WithVariant);
+    REQUIRE(fixture.prepared);
+    auto culture = CultureTag::Parse(VariantCulture);
+    REQUIRE(culture);
+    REQUIRE(fixture.scene.manager->SetAssetCulture(culture.Value()));
+    REQUIRE(fixture.Start());
+
+    auto actor = fixture.world->SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto first = fixture.world->AddComponent(actor.Value(), SwapType);
+    REQUIRE(first);
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settle(first.Value(), SwapLoadedId, 1));
+    REQUIRE(fixture.scene.Leases(PackPackage) == 0);
+
+    auto source = CultureTag::Parse(SourceCulture);
+    REQUIRE(source);
+    REQUIRE(fixture.scene.manager->SetAssetCulture(source.Value()));
+    auto second = fixture.world->AddComponent(actor.Value(), SwapType);
+    REQUIRE(second);
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settle(second.Value(), SwapLoadedId, 1));
+    CHECK(fixture.bridge->AssetCount() == 1);
+    CHECK(fixture.scene.Leases(PackPackage) >= 1);
+    const PathStep fixed[] = {PathStep{SwapFixedId}};
+    CHECK(fixture.StepsHold(first.Value(), fixed, PackPackage));
+    CHECK(fixture.StepsHold(second.Value(), fixed, PackPackage));
+    CHECK(logs.Warnings() == 0);
+}
+
+// 편집 모드의 엔진 쓰기(51장 ea-D3): AssetManager 없이 상주하지 않은 에셋을 필드·struct 멤버·배열
+// 원소가 받고 엔진 읽기가 그 id다. 타입이 다르거나 조회가 실패하면 거부하고 값이 그대로다. 색인에
+// 없는 에셋은 Warning 뒤 유지한다. 빈 참조는 `T?`에서 없음, 배열 원소에서 거부다.
+TEST(ScriptAssets_EditWritesKeepUnloadedAssets) {
+    Logs logs;
+    const EditLookup::Entry known[] = {
+        {"/Game/P1", PackPackage, GeneratedType<asset_fixture::ScriptPack>::Id()},
+        {"/Game/P2", EditablePackage, GeneratedType<asset_fixture::EditableAsset>::Id()},
+        {"/Game/P3", SparePackage, GeneratedType<asset_fixture::ScriptPack>::Id()},
+    };
+    EditLookup lookup{Span<const EditLookup::Entry>(known)};
+    Fixture fixture(FieldProgram, FieldManifest, false, SchemaText, false, {.editing = &lookup});
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle keeper = fixture.AddKeeper(0);
+    REQUIRE(!keeper.IsNull());
+
+    const PathStep got[] = {PathStep{GotId}};
+    const PathStep item[] = {PathStep{BoxId}, PathStep{ItemId}};
+    const PathStep list0[] = {PathStep{ListId, 0, PathSelector::Index}};
+    REQUIRE(fixture.StepsWriteSoft(keeper, got, PackPackage));
+    REQUIRE(fixture.StepsWriteSoft(keeper, item, SparePackage));
+    REQUIRE(fixture.InsertSoft(keeper, ListId, 0, PackPackage));
+    CHECK(fixture.StepsHold(keeper, got, PackPackage));
+    CHECK(fixture.StepsHold(keeper, item, SparePackage));
+    CHECK(fixture.StepsHold(keeper, list0, PackPackage));
+    CHECK(fixture.bridge->AssetCount() == 2);
+    CHECK(fixture.scene.Leases(PackPackage) == 0);
+    CHECK(logs.Warnings() == 0);
+
+    CHECK(!fixture.StepsWriteSoft(keeper, got, EditablePackage));
+    CHECK(LogHas(logs, "the asset is not of the value's type"));
+    CHECK(fixture.StepsHold(keeper, got, PackPackage));
+
+    lookup.typeError = ErrorCode::OutOfMemory;
+    CHECK(!fixture.StepsWriteSoft(keeper, got, SparePackage));
+    CHECK(LogHas(logs, "its type could not be looked up"));
+    CHECK(fixture.StepsHold(keeper, got, PackPackage));
+    lookup.typeError = ErrorCode::None;
+
+    CHECK(!fixture.StepsWriteSoft(keeper, list0, 0));
+    CHECK(fixture.StepsHold(keeper, list0, PackPackage));
+
+    // 지워진 에셋의 참조는 유지한다(비우면 저장할 때 잃는다).
+    REQUIRE(fixture.StepsWriteSoft(keeper, got, MissingPackage));
+    CHECK(LogHas(logs, "the reference is kept"));
+    CHECK(fixture.StepsHold(keeper, got, MissingPackage));
+
+    // 스크립트에는 없음이 아닌 값이다. 쥔 자리가 없어진 칸은 회수가 놓는다.
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(keeper, SeenId, 3));
+    REQUIRE(fixture.StepsWriteSoft(keeper, got, 0));
+    CHECK(fixture.StepsHold(keeper, got, 0));
+    REQUIRE(fixture.WriteBool(keeper, DropId, true));
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.bridge->Collect());
+    CHECK(fixture.bridge->AssetCount() == 0);
+}
+
+// 편집 모드의 리터럴(51장 ea-D3): AssetManager 없이 Soft·하드 리터럴이 편집 조회로 링크되고, 없는
+// 경로·타입 다름·경로 규칙 위반은 사유와 함께 거부한다. AssetManager가 있어도 편집 조회가 답한다.
+TEST(ScriptAssets_EditLiteralsUseLookup) {
+    const TypeId pack = GeneratedType<asset_fixture::ScriptPack>::Id();
+    // AssetManager의 `/Game/P1`은 PackPackage다 — 편집 조회는 다른 id로 답한다.
+    constexpr uint64 AuthoredPackage = 41;
+    const EditLookup::Entry known[] = {
+        {"/Game/P1", AuthoredPackage, pack},
+        {"/Game/P2", EditablePackage, GeneratedType<asset_fixture::EditableAsset>::Id()},
+        {"/Game/P3", SparePackage, pack},
+    };
+    const EditLookup lookup{Span<const EditLookup::Entry>(known)};
+    struct Linked {
+        StringView program;
+        StringView manifest;
+        TypeId type;
+        Guid field;
+        bool withManager;
+    };
+    const Linked links[] = {
+        {LiteralProgram, LiteralManifest, PointerType, FixedId, false},
+        {HardSlotProgram, HardSlotManifest, HardType, HardFixedId, false},
+        {LiteralProgram, LiteralManifest, PointerType, FixedId, true},
+        {HardSlotProgram, HardSlotManifest, HardType, HardFixedId, true},
+    };
+    for (const Linked& linked : links) {
+        Logs logs;
+        Fixture fixture(linked.program, linked.manifest, linked.withManager, SchemaText, false,
+                        {.editing = &lookup});
+        REQUIRE(fixture.prepared);
+        REQUIRE(fixture.Start());
+        const ObjectHandle object = fixture.AddOnly(linked.type);
+        REQUIRE(!object.IsNull());
+        const PathStep field[] = {PathStep{linked.field}};
+        CHECK(fixture.StepsHold(object, field, AuthoredPackage));
+        CHECK(logs.Warnings() == 0);
+    }
+
+    struct Refused {
+        StringView program;
+        StringView reason;
+    };
+    const Refused refusals[] = {
+        {MissingLiteralProgram, "no asset has the path '/Game/Nowhere'"},
+        {MismatchedLiteralProgram, "the asset at path '/Game/P2' is not of the literal's type"},
+        {BadPathLiteralProgram, "the path 'Game/P1' breaks the asset path rules"},
+        {HardMissingLiteralProgram, "no asset has the path '/Game/Nowhere'"},
+    };
+    for (const Refused& refused : refusals) {
+        Logs logs;
+        Fixture fixture(refused.program, LiteralManifest, false, SchemaText, false,
+                        {.editing = &lookup});
+        REQUIRE(fixture.prepared);
+        fixture.world = fixture.Make(1);
+        REQUIRE(fixture.world);
+        CHECK(!fixture.world->Initialize());
+        CHECK(LogHas(logs, refused.reason));
+    }
+}
+
+// 편집 모드의 로드(51장 ea-D3): AssetManager 없이도 `Soft.Load`·`Assets.LoadAll`이 링크되고, 부르면
+// fault 없이 LoadFailed로 끝난다(원인은 Warning).
+TEST(ScriptAssets_EditLoadsFailWithoutManager) {
+    const EditLookup::Entry known[] = {
+        {"/Game/P1", PackPackage, GeneratedType<asset_fixture::ScriptPack>::Id()},
+    };
+    const EditLookup lookup{Span<const EditLookup::Entry>(known)};
+    {
+        Logs logs;
+        Fixture fixture(Program, Manifest, false, SchemaText, false, {.editing = &lookup});
+        REQUIRE(fixture.prepared);
+        REQUIRE(fixture.Start());
+        const ObjectHandle loader = fixture.AddLoader(PackPackage, 0, false);
+        REQUIRE(!loader.IsNull());
+        REQUIRE(fixture.Settle(loader, FailedId, 1));
+        CHECK(fixture.IntIs(loader, LoadedId, 0));
+        CHECK(LogHas(logs, "Sparks load of asset"));
+        REQUIRE(fixture.SettleRequests());
+        CHECK(logs.Errors() == 0);
+    }
+
+    Logs logs;
+    Fixture fixture(BatchProgram, BatchManifest, false, SchemaText, false, {.editing = &lookup});
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle batcher = fixture.AddBatcher(PackPackage, SparePackage, BatchAwait);
+    REQUIRE(!batcher.IsNull());
+    REQUIRE(fixture.Settle(batcher, BatchFailedId, 1));
+    CHECK(fixture.IntIs(batcher, CountId, -1));
+    REQUIRE(fixture.SettleRequests());
+    CHECK(logs.Errors() == 0);
+}
+
+// 원천 모드 AssetManager(51장 ea-D1 — Tryout): 로더 표에 아직 없는 에셋의 리터럴도 준비자(색인)의
+// 답으로 링크된다.
+TEST(ScriptAssets_SourceModeFindsUnpreparedAssets) {
+    Logs logs;
+    constexpr uint64 UnpreparedPackage = 42;
+    const TypeId pack = GeneratedType<asset_fixture::ScriptPack>::Id();
+    const EditLookup::Entry known[] = {
+        {"/Game/P1", UnpreparedPackage, pack},
+        {"/Game/P3", SparePackage, pack},
+    };
+    const EditLookup index{Span<const EditLookup::Entry>(known)};
+    IndexOnlyPreparer preparer{index};
+    Fixture fixture(LiteralProgram, LiteralManifest, true, SchemaText, false,
+                    {.preparer = &preparer});
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle pointer = fixture.AddOnly(PointerType);
+    REQUIRE(!pointer.IsNull());
+    const PathStep fixed[] = {PathStep{FixedId}};
+    CHECK(fixture.StepsHold(pointer, fixed, UnpreparedPackage));
+    CHECK(logs.Warnings() == 0);
 }
 
 } // namespace script_asset_bridge_tests_file

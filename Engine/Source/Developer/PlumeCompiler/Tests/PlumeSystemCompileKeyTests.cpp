@@ -12,7 +12,7 @@
 
 // PU4e4a 컴파일 키 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
 // PU4e4, 시험 목록 06.12.12절): 같은 요청·목록 순서만 다름·uniform 때 즉시 상수 값·다듬기 끔일 때
-// 보존 목록·비활성 이미터 변경은 같은 키, 표지·문서 의미·출력 노드·이미터 slot·static 값·굽기 때
+// 보존 목록·비활성 이미터 변경은 같은 키, 마커·문서 의미·출력 노드·이미터 slot·static 값·굽기 때
 // 값· User 매개변수·부른 스크립트(두 단계 아래·출력에 닿지 않는 호출·해석 실패 → 성공)는 다른 키,
 // 쓰는 타입 정의와 엔진 상수 표가 키 byte에 있음, 해석기 할당 실패는 OutOfMemory.
 namespace rocks::plume_compiler_test {
@@ -83,6 +83,30 @@ bool KeyBytesHold(const Array<uint8>& bytes, StringView text) noexcept {
     return false;
 }
 
+// 키 byte에서 text가 처음 놓인 자리다(없으면 시험 준비 실패).
+usize KeyBytesFind(const Array<uint8>& bytes, StringView text) noexcept {
+    for (usize start = 0; start + text.ByteCount() <= bytes.Size(); ++start) {
+        bool same = true;
+        for (usize index = 0; index < text.ByteCount() && same; ++index) {
+            same = bytes[start + index] == static_cast<uint8>(text.Data()[index]);
+        }
+
+        if (same) {
+            return start;
+        }
+    }
+
+    platform::Fatal("compile key text is missing");
+}
+
+// 구조체 record의 마지막 member 이름 member 다음(member 타입 글 — 길이 + byte) 마커 값이다.
+uint32 KeyFlagAfterMember(const Array<uint8>& bytes, StringView member) noexcept {
+    const usize typeAt = KeyBytesFind(bytes, member) + member.ByteCount();
+    const usize flagAt = typeAt + sizeof(uint32) + KeyU32At(bytes, typeAt);
+    Need(flagAt + sizeof(uint32) <= bytes.Size(), "compile key record is short");
+    return KeyU32At(bytes, flagAt);
+}
+
 // 바깥 모듈 문서(안쪽 모듈을 부른다)다.
 void KeyOuterModule(ScriptDoc& outer) noexcept {
     const ModuleShell shell = MakeModuleShell(outer);
@@ -107,7 +131,7 @@ void KeyCallingEmitter(SystemEmitterDoc& emitter) noexcept {
 
 TEST(PlumeCompiler_CompileKeyStable) {
     // 같은 요청 두 번, 보존 목록·User 매개변수·static 값의 입력 순서만 다름, 다듬기를 끈 보존 목록,
-    // uniform 때(rapidIteration) 즉시 상수 값, 비활성 이미터의 문서·표지 변경은 같은 키다.
+    // uniform 때(rapidIteration) 즉시 상수 값, 비활성 이미터의 문서·마커 변경은 같은 키다.
     ScriptEnv env;
     SystemEmitterDoc emitterA(env);
     KeyChains(emitterA);
@@ -132,7 +156,7 @@ TEST(PlumeCompiler_CompileKeyStable) {
     CHECK(KeySame(base, KeyOf(env, system, emitters)));
     emitters[0].attributesToPreserve = Span<const Name>();
 
-    // 비활성 이미터: 문서·표지가 바뀌어도 같다.
+    // 비활성 이미터: 문서·마커가 바뀌어도 같다.
     PlumeSystemCompileEmitter swapped[] = {emitterA.Entry(0, SystemEmitterA),
                                            disabledTwo.Entry(1, SystemEmitterB)};
     swapped[1].enabled = false;
@@ -183,7 +207,7 @@ TEST(PlumeCompiler_CompileKeyStable) {
 }
 
 TEST(PlumeCompiler_CompileKeyFlagsAndValues) {
-    // 표지(optimize·rapidIteration·다듬기·압축), 굽기 때 즉시 상수 값, static 값, User 매개변수,
+    // 마커(optimize·rapidIteration·다듬기·압축), 굽기 때 즉시 상수 값, static 값, User 매개변수,
     // 다듬기를 켠 보존·렌더러 목록, 시스템 문서 의미·출력 노드는 키를 바꾼다.
     ScriptEnv env;
     SystemEmitterDoc emitterA(env);
@@ -248,7 +272,7 @@ TEST(PlumeCompiler_CompileKeyFlagsAndValues) {
 }
 
 TEST(PlumeCompiler_CompileKeyEmitters) {
-    // 이미터 이름·활성·순서·표지(영속 ID·localSpace·determinism·보간 생성·대상), 문서 의미, 출력
+    // 이미터 이름·활성·순서·마커(영속 ID·localSpace·determinism·보간 생성·대상), 문서 의미, 출력
     // 노드, 활성 이미터 문서 없음 → 있음은 키를 바꾼다.
     ScriptEnv env;
     SystemEmitterDoc emitterA(env);
@@ -391,6 +415,35 @@ TEST(PlumeCompiler_CompileKeyBytesHoldTypesAndTables) {
     CHECK(!KeyBytesHold(bytes, "KeyTestGamma"));
     CHECK(KeyBytesHold(bytes, "Engine.DeltaTime"));
     CHECK(KeyBytesHold(bytes, PlumeExecutionStateTypeName));
+}
+
+TEST(PlumeCompiler_CompileKeyHoldsClearEachFrame) {
+    // 구조체 정의 record는 member 목록 다음에 clearEachFrame 마커(uint32)를 둔다: 마커만 다른
+    // 정의(다른 프로세스의 같은 이름)는 다른 키다(06.12.23절 PUD124).
+    const PlumeStructMember cleared[] = {{"KeyClearOnly", PlumeTypes::Float}};
+    const PlumeStructMember kept[] = {{"KeyKeepOnly", PlumeTypes::Float}};
+    REQUIRE(static_cast<bool>(PlumeTypeRegistry::RegisterStruct(
+        "KeyTestCleared", cleared, PlumeStructOptions{.clearEachFrame = true})));
+    REQUIRE(static_cast<bool>(PlumeTypeRegistry::RegisterStruct("KeyTestKept", kept)));
+
+    ScriptEnv env;
+    SystemEmitterDoc emitterA(env);
+    emitterA.Pass(emitterA.emitterSpawn);
+    emitterA.Pass(emitterA.emitterUpdate);
+    ScriptDoc& doc = emitterA.doc;
+    const Guid set =
+        doc.MapSet({{"Particles.Cleared", "KeyTestCleared"}, {"Particles.Kept", "KeyTestKept"}});
+    doc.Connect(emitterA.map, "Output", set, "Source");
+    doc.Connect(set, "Dest", emitterA.particleSpawn, "Source");
+    emitterA.Pass(emitterA.particleUpdate);
+    SystemDoc system(env);
+    PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+
+    Array<uint8> bytes(TestAllocator());
+    REQUIRE(static_cast<bool>(plume_compiler_detail::WritePlumeSystemCompileKeyBytes(
+        system.Request(env, emitters), bytes)));
+    CHECK(KeyFlagAfterMember(bytes, "KeyClearOnly") == 1);
+    CHECK(KeyFlagAfterMember(bytes, "KeyKeepOnly") == 0);
 }
 
 TEST(PlumeCompiler_CompileKeyNameFailures) {

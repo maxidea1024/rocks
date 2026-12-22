@@ -14,7 +14,7 @@ struct OperationRow {
     IrOp op;
     BakeMaterialStatus status;
     // 평가 함수다. null은 상수 프로그램 전용 셋(Parameter·SubsurfaceProfile·TextureSize — 상수
-    // 블록이 값을 준다, 결정 IGD56)과 미지원 Custom 셋이다.
+    // 블록이 값을 준다, 결정 IGD56)과 미지원 연산(Custom 셋·SparseVolume 넷)이다.
     BakeMaterialEvalFunction evaluate;
 };
 
@@ -125,6 +125,11 @@ constexpr OperationRow Operations[] = {
     {IrOp::CustomOutput, Unsupported, nullptr},
     {IrOp::AggregateRef, Contract, bake_material::OpContract},
     {IrOp::SubsurfaceProfile, Exact, nullptr},
+    // sparse volume texture의 page table·tile은 굽기 텍스처로 풀지 않는다(결정 IGD77).
+    {IrOp::SparseVolumeMipLevel, Unsupported, nullptr},
+    {IrOp::SparseVolumePageTable, Unsupported, nullptr},
+    {IrOp::SparseVolumeTileData, Unsupported, nullptr},
+    {IrOp::SparseVolumeCombine, Unsupported, nullptr},
 };
 
 static_assert(sizeof(Operations) / sizeof(Operations[0]) == material::IrOpCount,

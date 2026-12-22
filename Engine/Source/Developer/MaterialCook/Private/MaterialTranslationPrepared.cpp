@@ -127,6 +127,7 @@ material::MaterialTranslationInput MaterialTranslationPrepared::Input(
                                              &sources_};
     input.layers = Layers();
     input.overridesLayers = OverridesLayers();
+    input.sparseVolumeTextures = sources_.SparseVolumeTextures();
     return input;
 }
 

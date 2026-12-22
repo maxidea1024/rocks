@@ -78,6 +78,8 @@
 #include <MaterialSchema/MaterialGuidPinKey.h>
 #include <MaterialSchema/Nodes/Constants/ConstantProperties.generated.h>
 #include <MaterialSchema/Nodes/Constants/ConstantProperties.h>
+#include <MaterialSchema/Nodes/Math/ComponentMaskProperties.generated.h>
+#include <MaterialSchema/Nodes/Math/ComponentMaskProperties.h>
 #include <MaterialSchema/Nodes/Math/SineProperties.generated.h>
 #include <MaterialSchema/Nodes/Math/SineProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
@@ -96,6 +98,12 @@
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.h>
 #include <MaterialSchema/Nodes/Parameters/StaticSwitchParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/StaticSwitchParameterProperties.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.generated.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleParameterProperties.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleProperties.generated.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleParameter2DProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleParameter2DProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.generated.h>
@@ -107,12 +115,15 @@
 #include <Platform/File.h>
 #include <TargetProfiles/TargetProfile.h>
 #include <TestSupport/Test.h>
+#include <Texture/SparseVolumeTexture.generated.h>
+#include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <ContentHashing/ContentHasher.h>
 
-// Material 쿠킹 처리기 시험의 공용 도우미다(장면·sink·rebuilder·형식 사실 — MaterialCookProcessorTests.cpp에서
-// 옮겼다, 내용 변경 없음). 시험 파일이 포함하고 namespace rocks::material_cook_test 안에서 쓴다.
+// Material 쿠킹 처리기 시험의 공용 도우미다(장면·sink·rebuilder·형식 사실 —
+// MaterialCookProcessorTests.cpp에서 옮겼다, 내용 변경 없음). 시험 파일이 포함하고 namespace
+// rocks::material_cook_test 안에서 쓴다.
 namespace rocks::material_cook_test {
 
 namespace manager_test = rocks::shader_manager_test;

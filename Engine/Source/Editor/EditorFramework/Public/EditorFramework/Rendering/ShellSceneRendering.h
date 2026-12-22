@@ -153,6 +153,16 @@ public:
         return lastEditorElementTriangles_;
     }
 
+    // 보낸 장면 프레임에 실은 편집 picking 요청 수의 누계다(42.9절 3 — self-test·진단).
+    uint64 EditorPicksSubmitted() const noexcept {
+        return editorPicksSubmitted_;
+    }
+
+    // view 공급자에 넘긴 picking 결과 수의 누계다(42.9절 3 — self-test의 결과 도착 gate).
+    uint64 EditorPickResultsDelivered() const noexcept {
+        return editorPickResultsDelivered_;
+    }
+
     // view 등록부다(37.12절 2 — viewport 패널이 World에 공급자를 건다).
     SceneViewRegistry& Views() noexcept {
         return views_;
@@ -215,6 +225,18 @@ private:
     // packets 그대로). 공급자 오류는 그 view만 빼고 Warning 한 번이다. 오류: arena 할당 실패.
     Result<Span<const render::RendererFramePacket>>
     AppendViewElements(FrameArena& arena, Span<const render::RendererFramePacket> packets) noexcept;
+    // packet의 editorView view마다 공급자의 picking 요청을 물어 그 packet의 editorPicks로 건 packet
+    // 목록을 arena에 만든다(42.9절 3 — 요청이 없으면 packets 그대로). 요청을 실은 장면에는
+    // frameNumber(lane 프레임 번호)를 알려 편집 요소 표를 남긴다(실패하면 Warning 한 번 — 그
+    // 결과의 편집 요소는 빈 곳이다). 공급자 오류는 그 view만 빼고 Warning 한 번이다. 오류: arena
+    // 할당 실패.
+    Result<Span<const render::RendererFramePacket>>
+    AppendViewPicks(FrameArena& arena, Span<const render::RendererFramePacket> packets,
+                    uint64 frameNumber) noexcept;
+    // 거둔 통지 가운데 picking readback(ReadbackReady·EditorPickReadbackTag)을 꺼내 풀어 view
+    // 공급자에 넘긴다(42.9절 3 — 통지 순서에 기대지 않는다). 다른 tag의 readback은 건드리지
+    // 않는다. 꺼내기·풀기 실패는 그 결과를 잃고 Warning 한 번이며 공급자에 잃음을 알린다.
+    void DeliverPickResults() noexcept;
     // 받아들여진 프레임 뒤 공급자에 그려짐·장면 바뀜을 알린다.
     void NotifyAccepted(Span<const render::RendererFramePacket> packets) noexcept;
     // view 등록부의 레벨 내용 로드 질의다(37.16절 STD236 — user는 이 서비스). 연결이 없으면
@@ -251,6 +273,19 @@ private:
     uint64 lastEditorElementTriangles_ = 0;
     // 공급자 편집 요소 오류를 남겼다(성공하면 지운다).
     ErrorCode reportedViewElementsError_ = ErrorCode::None;
+    // view 하나의 picking 요청을 받는 칸이다(view마다 비우고 다시 쓴다 — 42.9절 3).
+    Array<render::EditorPickRequest> viewPicks_;
+    // 푼 picking 결과 칸이다(결과마다 다시 쓴다).
+    render::EditorPickResult pickResult_;
+    // 이번에 만든 프레임의 picking 요청 수다(보내면 누계에 더한다).
+    uint64 pendingEditorPicks_ = 0;
+    uint64 editorPicksSubmitted_ = 0;
+    uint64 editorPickResultsDelivered_ = 0;
+    // 공급자 picking 요청 오류·결과 꺼내기·풀기 오류를 남겼다(성공하면 지운다).
+    ErrorCode reportedViewPicksError_ = ErrorCode::None;
+    ErrorCode reportedPickResultError_ = ErrorCode::None;
+    // 편집 요소 표를 남기지 못한 오류다(성공하면 지운다).
+    ErrorCode reportedPickFrameError_ = ErrorCode::None;
     ShellSceneTestFrame testFrame_{};
     bool testFramePending_ = false;
     bool testRemovePending_ = false;

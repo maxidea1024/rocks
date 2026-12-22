@@ -83,6 +83,34 @@ TEST(MaterialIr_ConstantFolding) {
     REQUIRE(overflow);
     CHECK(builder.Value(overflow.Value()).op == IrOp::Multiply);
 
+    // NaN·Inf 피연산자는 계산 연산에서 접지 않는다(DXC step(edge, NaN) = 1, saturate(NaN) = 0).
+    // 값을 옮기기만 하는 splat은 접는다.
+    constexpr uint32 QuietNanBits = 0x7FC00000u;
+    constexpr uint32 InfinityBits = 0x7F800000u;
+    float quietNan = 0.0f;
+    float infinity = 0.0f;
+    platform::MemoryCopy(&quietNan, &QuietNanBits, sizeof(quietNan));
+    platform::MemoryCopy(&infinity, &InfinityBits, sizeof(infinity));
+    auto nanStep = builder.Binary(IrOp::Step, Float(builder, 0.5f), Float(builder, quietNan));
+    REQUIRE(nanStep);
+    CHECK(builder.Value(nanStep.Value()).op == IrOp::Step);
+    auto nanSaturate = builder.Unary(IrOp::Saturate, Float(builder, quietNan));
+    REQUIRE(nanSaturate);
+    CHECK(builder.Value(nanSaturate.Value()).op == IrOp::Saturate);
+    auto infMin = builder.Binary(IrOp::Min, Float(builder, infinity), Float(builder, 1.0f));
+    REQUIRE(infMin);
+    CHECK(builder.Value(infMin.Value()).op == IrOp::Min);
+    auto nanCompare =
+        builder.Binary(IrOp::NotEquals, Float(builder, quietNan), Float(builder, 1.0f));
+    REQUIRE(nanCompare);
+    CHECK(builder.Value(nanCompare.Value()).op == IrOp::NotEquals);
+    auto nanConvert = builder.Convert(Float(builder, quietNan), IrScalar::Int);
+    REQUIRE(nanConvert);
+    CHECK(builder.Value(nanConvert.Value()).op == IrOp::Convert);
+    auto nanSplat = builder.Splat(Float(builder, quietNan), 3);
+    REQUIRE(nanSplat);
+    CHECK(builder.Value(nanSplat.Value()).op == IrOp::Constant);
+
     auto sine = builder.Unary(IrOp::Sin, Float(builder, 1.0f));
     REQUIRE(sine);
     CHECK(builder.Value(sine.Value()).op == IrOp::Sin);
@@ -258,6 +286,22 @@ TEST(MaterialIr_TypeRules) {
           ErrorCode::InvalidArgument);
     CHECK(!IsValidIrType(IrFloatMatrix(2, 2)) && IsValidIrType(IrFloatMatrix(4, 4)));
     CHECK(!IsValidIrType(IrFloat(5)));
+
+    // 행렬 값의 선택은 스칼라 조건만 받는다(Bool3 조건 + float3x3 값은 거부).
+    const IrValueId noArguments[] = {NoIrValue};
+    auto first = builder.Extern(0, IrExternVariant::Current, IrFloatMatrix(3, 3),
+                                IrFrequency::Pixel, Span<const IrValueId>(noArguments, 0));
+    auto second = builder.Extern(1, IrExternVariant::Current, IrFloatMatrix(3, 3),
+                                 IrFrequency::Pixel, Span<const IrValueId>(noArguments, 0));
+    REQUIRE(first && second);
+    CHECK(builder.Select(equal.Value(), first.Value(), second.Value()).Error() ==
+          ErrorCode::InvalidArgument);
+    auto scalarCondition =
+        builder.Binary(IrOp::LessThan, Varying(builder, 1.0f), Float(builder, 0.5f));
+    REQUIRE(scalarCondition);
+    auto matrixChoice = builder.Select(scalarCondition.Value(), first.Value(), second.Value());
+    REQUIRE(matrixChoice);
+    CHECK(builder.Value(matrixChoice.Value()).type == IrFloatMatrix(3, 3));
 }
 
 // 모듈: 닿지 않는 값은 빠지고, 번호는 결과 순서의 후위 순(피연산자가 먼저)이며, 결과는 진입점
@@ -320,6 +364,69 @@ TEST(MaterialIr_ModuleDeadValuesAndHash) {
     CHECK(BuildIrModule(builder, duplicate, module).Error() == ErrorCode::InvalidArgument);
     const IrResult outside[] = {{IrEntry::Opacity, "Opacity", 999}};
     CHECK(BuildIrModule(builder, outside, module).Error() == ErrorCode::InvalidArgument);
+}
+
+// SVT 연산 넷은 정해진 형만 받는다(6.14절 4항). TextureSample은 SVT를 받지 않는다.
+TEST(MaterialIr_SparseVolumeOperandRules) {
+    SystemAllocator allocator;
+    IrBuilder builder(allocator);
+    IrTexture volumeTexture;
+    volumeTexture.id = Guid{0x53, 1};
+    volumeTexture.kind = IrTextureKind::SparseVolumeTexture;
+    volumeTexture.defaultAsset = volumeTexture.id;
+    IrTexture flatTexture;
+    flatTexture.id = Guid{0x53, 2};
+    flatTexture.kind = IrTextureKind::Texture3D;
+    flatTexture.defaultAsset = flatTexture.id;
+    auto volume = builder.Texture(volumeTexture, 0);
+    auto flat = builder.Texture(flatTexture, 0);
+    REQUIRE(volume);
+    REQUIRE(flat);
+    const float zeros[MaxIrComponents] = {};
+    auto one = builder.FloatConstant(Span<const float>(zeros, 1));
+    auto three = builder.FloatConstant(Span<const float>(zeros, 3));
+    auto four = builder.FloatConstant(Span<const float>(zeros, 4));
+    REQUIRE(one);
+    REQUIRE(three);
+    REQUIRE(four);
+    const IrValueId v = volume.Value();
+    const IrValueId x1 = one.Value();
+    const IrValueId x3 = three.Value();
+    const IrValueId x4 = four.Value();
+    // Clamp·Wrap·Mirror 뒤에는 없는 모드 값이다.
+    constexpr uint32 InvalidMode = IrAddressModeMask;
+
+    auto level = builder.SparseVolumeMipLevel(v, x3, x3, x4);
+    REQUIRE(level);
+    CHECK(builder.Value(level.Value()).type == IrFloat(1));
+    CHECK(builder.SparseVolumeMipLevel(flat.Value(), x3, x3, x4).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(builder.SparseVolumeMipLevel(v, x1, x3, x4).Error() == ErrorCode::InvalidArgument);
+    CHECK(builder.SparseVolumeMipLevel(v, x3, x3, x3).Error() == ErrorCode::InvalidArgument);
+
+    auto page = builder.SparseVolumePageTable(v, x3, x1, IrAddressModeMirror, false);
+    auto second = builder.SparseVolumePageTable(v, x3, x1, IrAddressModeMirror, true);
+    REQUIRE(page);
+    REQUIRE(second);
+    CHECK(page.Value() != second.Value());
+    CHECK(builder.Value(page.Value()).type == IrFloat(3));
+    CHECK(builder.SparseVolumePageTable(v, x4, x1, 0, false).Error() == ErrorCode::InvalidArgument);
+    CHECK(builder.SparseVolumePageTable(v, x3, x3, 0, false).Error() == ErrorCode::InvalidArgument);
+    CHECK(builder.SparseVolumePageTable(v, x3, x1, InvalidMode, false).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(builder.SparseVolumePageTable(v, x3, x1, 1u << (3 * IrAddressModeBits), false).Error() ==
+          ErrorCode::InvalidArgument);
+
+    auto data = builder.SparseVolumeTileData(v, page.Value(), 1, false);
+    REQUIRE(data);
+    CHECK(builder.Value(data.Value()).type == IrFloat(4));
+    CHECK(builder.SparseVolumeTileData(v, page.Value(), IrSparseVolumeAttributes, false).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(builder.SparseVolumeTileData(v, x1, 0, false).Error() == ErrorCode::InvalidArgument);
+
+    CHECK(builder.SparseVolumeCombine(data.Value(), x4, x1).IsOk());
+    CHECK(builder.SparseVolumeCombine(data.Value(), x3, x1).Error() == ErrorCode::InvalidArgument);
+    CHECK(builder.SparseVolumeCombine(data.Value(), x4, x4).Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace material_ir_tests_file

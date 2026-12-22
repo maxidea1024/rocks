@@ -689,6 +689,7 @@ private:
                                                  &sources_};
         input.layers = Layers();
         input.overridesLayers = OverridesLayers();
+        input.sparseVolumeTextures = sources_.SparseVolumeTextures();
         material::MaterialTranslation translation(allocator_);
         if (auto translated = material::TranslateMaterial(allocator_, input, translation);
             !translated) {

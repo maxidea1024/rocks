@@ -9,8 +9,11 @@
 
 #include <EditorFramework/Notifications/EditorNotifications.h>
 
+#include <AssetTestFixtures/ScriptSoftAssets.generated.h>
+#include <AssetTestFixtures/ScriptSoftAssets.h>
 #include <Base/Compiler.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/Selection/SelectionTypes.h>
@@ -18,6 +21,7 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <Object/PropertyPath.h>
+#include <ScriptLevelHooks/ScriptAssetIndexLookup.h>
 #include <ScriptLevelHooks/ScriptWorldRegistryBinder.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptWorld/ScriptSession.h>
@@ -82,9 +86,11 @@ inline constexpr StringView EditProgramAction = R"(class Signal : Actor {
 }
 )";
 
-// 에셋 리터럴을 쓴다(셸 AssetManager가 없으면 첫 묶기 링크가 거부된다 — S1).
+// 에셋 리터럴 기본값과 저장하는 하드 에셋 필드를 쓴다(색인에 `/Game/P1`이 없으면 첫 묶기 링크가
+// 거부된다 — 51장 ea-D5).
 inline constexpr StringView EditProgramAsset = R"(class Packed : Actor {
     var Pack: Soft<ScriptPack>? = Asset("/Game/P1");
+    @edit var Held: ScriptPack? = null;
 }
 )";
 
@@ -114,7 +120,8 @@ inline constexpr StringView EditActionManifest = R"json({ "schema": 1, "entries"
 
 inline constexpr StringView EditAssetManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Packed", "id": "00000000000000000000000000000f02", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Packed.Pack", "id": "00000000000000000000000000000f12", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Main.Packed.Pack", "id": "00000000000000000000000000000f12", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Packed.Held", "id": "00000000000000000000000000000f13", "aliases": [], "retired": false }
 ] })json";
 
 // 모듈 없는 목록이다(지금 session에 적용할 수 없는 바뀜 — Unsupported).
@@ -123,6 +130,9 @@ inline constexpr StringView EditEmptyList = "{\"format\": 1, \"modules\": []}\n"
 inline constexpr StringView EditBrokenList = "not a program list";
 
 inline constexpr TypeId EditMarkerType{0, 0xe01};
+inline constexpr TypeId EditPackedType{0, 0xf02};
+inline constexpr Guid EditPackId{0, 0xf12};
+inline constexpr Guid EditHeldId{0, 0xf13};
 inline constexpr Guid EditSeededId{0, 0xe11};
 inline constexpr Guid EditAddedId{0, 0xe15};
 inline constexpr Guid EditLevelId{0, 0xe16};
@@ -132,9 +142,6 @@ inline constexpr uint64 EditBinderContext = 0x53424e44ull;
 // 알림 글이다(원문 — 시험 shaper가 원문을 그대로 쓴다).
 inline constexpr StringView EditLoadFailedText =
     "Sparks scripts failed to load in the level editor — fix the errors and reopen the level";
-inline constexpr StringView EditAssetsText =
-    "Sparks scripts that use assets cannot load in the level "
-    "editor yet — the level opens read-only";
 inline constexpr StringView EditReopenText = "Reopen the level to apply the Sparks changes";
 inline constexpr StringView EditReloadFailedText =
     "Sparks reload failed in the level editor — previous revision kept";
@@ -234,6 +241,13 @@ struct EditBench {
             return FailWith("scene", "level session");
         }
 
+        auto madeLookup = UniquePtr<ScriptAssetIndexLookup>::TryMake(
+            env.allocator, env.allocator, scene.base.session.Service().Index());
+        if (!madeLookup) {
+            return FailWith("scene", "asset lookup");
+        }
+
+        lookup = Move(madeLookup.Value());
         if (!ExpandSchema(env.types, Span<const NamedTypeId>(), EditSchemaText, schema)) {
             return FailWith("schema", schema.View());
         }
@@ -296,9 +310,27 @@ struct EditBench {
         return {.hooks = &scene.base.hooks, .types = &env.types};
     }
 
-    // 폴더의 목록으로 session을 세운다(셸 Start와 같다 — 셸 AssetManager 없음).
+    // 편집 bridge의 에셋 재료다(프로젝트 색인 — 셸 viewport 장면이 서지 않은 것처럼 AssetManager는
+    // 없다).
+    ShellSparksEditAssets Assets() const noexcept {
+        return {.lookup = lookup.Get()};
+    }
+
+    // 폴더의 목록으로 session을 세운다(셸 Start와 같다).
     void Start() noexcept {
-        edit.StartProgram(folder.listPath.View(), scene.base.session.Layout(), nullptr, Level());
+        edit.StartProgram(folder.listPath.View(), scene.base.session.Layout(), Assets(), Level());
+    }
+
+    // 프로젝트에 ScriptPack 에셋을 만들어 저장하고 닫는다.
+    bool CreatePack(StringView text, uint64 id) noexcept {
+        auto path = ParseLogicalPath(env.allocator, text);
+        auto scope = scene.base.session.BeginWrite();
+        EditorPackageSet& packages = scene.base.session.Packages();
+        return path && scope &&
+               packages.Create(path.Value(), GeneratedType<asset_fixture::ScriptPack>::Id(),
+                               FixedId(id)) &&
+               packages.Save(FixedId(id), scope.Value().Lock(), EditorSaveOptions{}) &&
+               packages.Close(FixedId(id));
     }
 
     // 장면 hook 표에서 찾은 레벨 사본 binder다.
@@ -330,10 +362,14 @@ struct EditBench {
 
     // 열린 레벨에 Marker를 기록과 함께 Spawn한다(실패면 null).
     ObjectHandle SpawnMarker() noexcept {
+        return SpawnType(EditMarkerType);
+    }
+
+    // 열린 레벨에 type Actor를 기록과 함께 Spawn한다(실패면 null).
+    ObjectHandle SpawnType(TypeId type) noexcept {
         SpawnParams params;
         params.level = scene.levels->Level();
-        auto spawned =
-            scene.levels->StructureCommands().SpawnActor(scene.Header(), EditMarkerType, params);
+        auto spawned = scene.levels->StructureCommands().SpawnActor(scene.Header(), type, params);
         return spawned.IsSuccess() ? spawned.created : ObjectHandle{};
     }
 
@@ -349,6 +385,30 @@ struct EditBench {
         auto read = PathRead(LevelWorld().Objects(), LevelWorld().Access(), object,
                              PropertyPath{Span<const PathStep>(&step, 1)}, value);
         return read ? value.signedInteger : -1;
+    }
+
+    // 레벨 World 객체의 에셋 필드가 id 에셋(0이면 빈 참조)인지다.
+    bool AssetIs(ObjectHandle object, Guid field, uint64 id) noexcept {
+        FieldValue value(env.allocator);
+        const PathStep step{field};
+        auto read = PathRead(LevelWorld().Objects(), LevelWorld().Access(), object,
+                             PropertyPath{Span<const PathStep>(&step, 1)}, value);
+        if (!read) {
+            return FailWith("asset", ErrorCodeName(read.Error()));
+        }
+
+        return value.kind == ValueKind::SoftObjectReference &&
+               value.guid == (id == 0 ? Guid{} : FixedId(id).value);
+    }
+
+    // 레벨 World 객체의 에셋 필드에 id 에셋을 쓴다(Details의 에셋 고르기와 같은 엔진 쓰기).
+    Result<void> WriteAsset(ObjectHandle object, Guid field, uint64 id) noexcept {
+        FieldValue value(env.allocator);
+        value.kind = ValueKind::SoftObjectReference;
+        value.guid = FixedId(id).value;
+        const PathStep step{field};
+        return PathWrite(LevelWorld().Objects(), LevelWorld().Access(), object,
+                         PropertyPath{Span<const PathStep>(&step, 1)}, value);
     }
 
     // 사라지는 중이 아닌 알림 수다.
@@ -411,6 +471,8 @@ struct EditBench {
     const sparks::BytecodeModule* rebasedModule = nullptr;
     ProgramFolderFiles folder;
     LevelScene scene;
+    // 편집 bridge가 빌린다(edit보다 나중에 없앤다).
+    UniquePtr<ScriptAssetIndexLookup> lookup;
     ShellSparksEditScripts edit;
 };
 

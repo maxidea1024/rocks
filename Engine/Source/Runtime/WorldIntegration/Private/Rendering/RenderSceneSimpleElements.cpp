@@ -1,9 +1,12 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/VectorUtility.h>
 #include <Platform/Memory.h>
+#include <RenderData/EditorPicking.h>
+#include <RenderData/ViewDesc.h>
 #include <World/Component.generated.h>
 #include <World/Debug/LineBatchSubsystem.h>
 #include <World/Primitives/BoxComponent.generated.h>
@@ -50,8 +53,34 @@ constexpr int32 VisualizerShapeMaxSides = 64;
 // capsule 원기둥 세로 선 수다(UE DrawWireCapsule NumCylinderLines).
 constexpr int32 VisualizerCapsuleCylinderLines = 4;
 
+// 고르지 않은 모양 선의 선형 밝기 배율이다(UE PrimitiveDrawingUtils.cpp ApplySelectionIntensity —
+// BaseIntensity 0.5의 2.2 제곱, 고르면 0.5 + 0.5 = 1이라 그대로다).
+constexpr float VisualizerUnselectedIntensity = 0.2176376f;
+
 uint32 VisualizerPacked(Color color) noexcept {
     return render::RenderSimpleColor(color.r, color.g, color.b, color.a);
+}
+
+// 모양 선에 쓰는 선택 색이다(view의 편집 선택색 — 선형).
+struct VisualizerSelectionColors {
+    LinearColor selected;
+    LinearColor subdued;
+};
+
+// 모양 선 색이다(UE GetViewSelectionColor): 고르지 않으면 모양 색 × 배율, 고르면 선택색,
+// 하위 선택이면 하위 선택색이다.
+uint32 VisualizerShapeColor(Color base, EditorSelectionMark mark,
+                            const VisualizerSelectionColors& colors) noexcept {
+    if (mark == EditorSelectionMark::Selected) {
+        return VisualizerPacked(colors.selected.ToSRGB());
+    }
+
+    if (mark == EditorSelectionMark::Subdued) {
+        return VisualizerPacked(colors.subdued.ToSRGB());
+    }
+
+    const LinearColor linear = LinearColor::FromSRGB(base);
+    return VisualizerPacked((linear * VisualizerUnselectedIntensity).WithAlpha(linear.a).ToSRGB());
 }
 
 // 화면 크기 배율이다(UE ArrowComponent.cpp:122–136, BillboardComponent.cpp:131–145): 원근 view에서
@@ -264,12 +293,15 @@ Vec3d VisualizerUnitAxis(const Mat4d& matrix, int axis) noexcept {
     return matrix.GetScaledAxis(axis).NormalizedOr(Vec3d());
 }
 
-// 모양 선(UE DrawOrientedWireBox·원 셋·DrawWireCapsule)이다. 오류: 할당 실패.
+// 모양 선(UE DrawOrientedWireBox·원 셋·DrawWireCapsule)이다. mark는 그 컴포넌트의 편집 선택
+// 표시다. 오류: 할당 실패.
 Result<void> VisualizerAppendShape(World& world, ObjectHandle component, RenderVisualizerKind kind,
+                                   EditorSelectionMark mark,
+                                   const VisualizerSelectionColors& colors,
                                    Array<render::RenderSimpleLine>& out) noexcept {
     bool ok = true;
     const auto common = [&](const ShapeComponent& shape, uint32& color, float& thickness) noexcept {
-        color = VisualizerPacked(shape.ShapeColor());
+        color = VisualizerShapeColor(shape.ShapeColor(), mark, colors);
         thickness = shape.LineThickness();
         return shape.IsVisible();
     };
@@ -489,15 +521,33 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
     visualizerLines_.Clear();
     visualizerTriangles_.Clear();
     visualizerSprites_.Clear();
+    visualizerBuiltComponents_.Clear();
     if (world_ == nullptr) {
         return Result<void>::Success();
     }
 
+    const usize pickable = visualizers_.Size() < render::EditorPickMaxElementProxies
+                               ? visualizers_.Size()
+                               : render::EditorPickMaxElementProxies;
+    if (auto resized = visualizerBuiltComponents_.TryResize(pickable); !resized) {
+        return resized;
+    }
+
+    // view가 없으면 ViewDesc 기본 선택색이다(UE 편집기 스타일 SelectionColor).
+    const render::ViewDesc defaultView;
+    const render::ViewDesc& colorView = view != nullptr ? *view : defaultView;
+    const VisualizerSelectionColors selectionColors{colorView.editorSelectionColor,
+                                                    colorView.editorSubduedSelectionColor};
     Result<void> result = Result<void>::Success();
-    for (Visualizer& visualizer : visualizers_) {
+    for (uint32 slot = 0; slot < visualizers_.Size(); ++slot) {
+        Visualizer& visualizer = visualizers_[slot];
         if (!visualizer.live || !result) {
             continue;
         }
+
+        const usize firstLine = visualizerLines_.Size();
+        const usize firstTriangle = visualizerTriangles_.Size();
+        const usize firstSprite = visualizerSprites_.Size();
 
         if (visualizer.kind == RenderVisualizerKind::Arrow) {
             (void)world_->With<ArrowComponent>(
@@ -526,6 +576,7 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
                    visualizer.kind == RenderVisualizerKind::Sphere ||
                    visualizer.kind == RenderVisualizerKind::Capsule) {
             result = VisualizerAppendShape(*world_, visualizer.component, visualizer.kind,
+                                           EditorSelectionOf(visualizer.component), selectionColors,
                                            visualizerLines_);
         } else if (visualizer.kind == RenderVisualizerKind::Billboard) {
             (void)world_->With<BillboardComponent>(
@@ -563,9 +614,96 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
                     }
                 });
         }
+
+        // 이 칸이 만든 요소의 편집 hit proxy id(칸 + 1 — 49.8절 SP-RN2c)다.
+        const bool appended = visualizerLines_.Size() != firstLine ||
+                              visualizerTriangles_.Size() != firstTriangle ||
+                              visualizerSprites_.Size() != firstSprite;
+        uint32 id = slot + 1;
+        if (id > render::EditorPickMaxElementProxies) {
+            id = 0;
+            if (appended && !visualizerIdLimitReported_) {
+                visualizerIdLimitReported_ = true;
+                Log::Warning(LogRenderSceneVisualizers,
+                             "More than {Limit} visualizer components; the rest cannot be picked "
+                             "in the editor (reported once)",
+                             render::EditorPickMaxElementProxies);
+            }
+        }
+
+        if (appended && id != 0) {
+            visualizerBuiltComponents_[slot] = visualizer.component;
+        }
+
+        for (usize index = firstLine; index < visualizerLines_.Size(); ++index) {
+            visualizerLines_[index].hitProxy = id;
+        }
+
+        for (usize index = firstTriangle; index < visualizerTriangles_.Size(); ++index) {
+            visualizerTriangles_[index].hitProxy = id;
+        }
+
+        for (usize index = firstSprite; index < visualizerSprites_.Size(); ++index) {
+            visualizerSprites_[index].hitProxy = id;
+        }
     }
 
     return result;
+}
+
+Result<void> RenderSceneSubsystem::NoteEditorPickFrame(uint64 frame) noexcept {
+    if (frame == 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    VisualizerPickFrame* entry = nullptr;
+    if (visualizerPickFrames_.Size() < VisualizerPickFrameCount) {
+        if (auto added = visualizerPickFrames_.TryPushBack(VisualizerPickFrame(allocator_));
+            !added) {
+            return added;
+        }
+
+        entry = &visualizerPickFrames_[visualizerPickFrames_.Size() - 1];
+    } else {
+        // 차면 가장 오래된 칸을 덮는다.
+        entry = &visualizerPickFrames_[visualizerPickNext_];
+        visualizerPickNext_ = (visualizerPickNext_ + 1) % VisualizerPickFrameCount;
+    }
+
+    // 마지막 빌드가 id를 매긴 때의 표를 찍는다(빌드 뒤 칸이 다시 쓰여도 id는 빌드 때 컴포넌트다).
+    entry->frame = 0;
+    const usize count = visualizerBuiltComponents_.Size();
+    if (auto resized = entry->components.TryResize(count); !resized) {
+        return resized;
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        entry->components[index] = visualizerBuiltComponents_[index];
+    }
+
+    entry->frame = frame;
+    return Result<void>::Success();
+}
+
+Optional<ObjectHandle>
+RenderSceneSubsystem::FindVisualizerComponent(uint64 frame, uint32 element) const noexcept {
+    if (frame == 0 || element == 0) {
+        return NullOpt;
+    }
+
+    for (const VisualizerPickFrame& entry : visualizerPickFrames_) {
+        if (entry.frame != frame) {
+            continue;
+        }
+
+        if (element > entry.components.Size() || entry.components[element - 1].IsNull()) {
+            return NullOpt;
+        }
+
+        return Optional<ObjectHandle>(entry.components[element - 1]);
+    }
+
+    return NullOpt;
 }
 
 Result<void> RenderSceneSubsystem::BuildSimpleElements(

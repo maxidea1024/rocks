@@ -60,6 +60,8 @@ namespace {
 // 속성 에셋 참조 선언이다(Docs/Design/MaterialSystem 19.4.3절 "참조 선언").
 constexpr MaterialAssetReferenceField TextureReference[] = {
     {"texture", MaterialAssetReferenceRole::Texture}};
+constexpr MaterialAssetReferenceField SparseVolumeTextureReference[] = {
+    {"sparseVolumeTexture", MaterialAssetReferenceRole::SparseVolumeTexture}};
 
 constexpr StringView TextureObjectParameterNonSemantic[] = {"texture", "channelNames", "group",
                                                             "sortPriority"};
@@ -433,35 +435,39 @@ constexpr MaterialNodeDefinition TextureDefinitions[] = {
     MaterialNode("Material.SparseVolumeTextureObject")
         .Properties(&GeneratedType<SparseVolumeTextureObjectProperties>::Schema)
         .Pins(SparseVolumeTextureObjectPins)
+        .AssetReferences(SparseVolumeTextureReference)
         .Menu("SparseVolumeTexture Object", "Texture", "Texture Functions",
               "SparseVolumeTexture Object.")
-        .Missing(MaterialPrerequisite::SparseVolumeTexture),
+        .LoweringVersion(2),
     MaterialNode("Material.SparseVolumeTextureObjectParameter")
         .ParameterValue(&SparseVolumeTextureParameterValue)
         .Properties(&GeneratedType<SparseVolumeTextureObjectParameterProperties>::Schema,
                     SparseVolumeTextureObjectParameterNonSemantic)
         .Pins(SparseVolumeTextureObjectParameterPins)
+        .AssetReferences(SparseVolumeTextureReference)
         .Menu("Param Tex Object", "Texture", "Texture Parameters", "Param Tex Object.")
         .Flags(MaterialNodeFlags::Parameter)
-        .Missing(MaterialPrerequisite::SparseVolumeTexture),
+        .LoweringVersion(2),
     MaterialNode("Material.SparseVolumeTextureSample")
         .Properties(&GeneratedType<SparseVolumeTextureSampleProperties>::Schema)
         .Pins(SparseVolumeTextureSamplePins)
+        .AssetReferences(SparseVolumeTextureReference)
         .DynamicPins(&SparseVolumeTextureSampleMipPins<SparseVolumeTextureSampleProperties>)
         .Menu("Sparse Volume Texture Sample", "Texture", "Texture",
               "Material expression for sampling from a runtime virtual texture.")
-        .Missing(MaterialPrerequisite::SparseVolumeTexture),
+        .LoweringVersion(2),
     MaterialNode("Material.SparseVolumeTextureSampleParameter")
         .ParameterValue(&SparseVolumeTextureParameterValue)
         .Properties(&GeneratedType<SparseVolumeTextureSampleParameterProperties>::Schema,
                     SparseVolumeTextureSampleParameterNonSemantic)
         .Pins(SparseVolumeTextureSampleParameterPins)
+        .AssetReferences(SparseVolumeTextureReference)
         .DynamicPins(
             &SparseVolumeTextureSampleMipPins<SparseVolumeTextureSampleParameterProperties>)
         .Menu("Sparse Volume Texture Sample Parameter", "Texture", "Texture Parameters",
               "Sparse Volume Texture Sample Parameter.")
         .Flags(MaterialNodeFlags::Parameter)
-        .Missing(MaterialPrerequisite::SparseVolumeTexture),
+        .LoweringVersion(2),
     MaterialNode("Material.PathTracingBufferTexture")
         .Properties(&GeneratedType<PathTracingBufferTextureProperties>::Schema)
         .Pins(PathTracingBufferTexturePins)

@@ -27,6 +27,8 @@ internal static class ThirdPartyKindTests
 
     private const string SystemLibrary = "Engine/Source/ThirdParty/FakeSystemTool";
 
+    private const string DownloadLibrary = "Engine/Source/ThirdParty/FakeDownload";
+
     private static readonly string HashA = new('a', 64);
 
     private static readonly string HashB = new('b', 64);
@@ -40,6 +42,99 @@ internal static class ThirdPartyKindTests
         suite.Add("Policy.ThirdPartyBinaryLibrary", BinaryKind);
         suite.Add("Policy.ThirdPartyBinarySdkAndSystem", SdkAndSystemKinds);
         suite.Add("Policy.ThirdPartyBinaryBlake3", BinaryBlake3);
+        suite.Add("Policy.ThirdPartyBinaryDownload", DownloadKind);
+    }
+
+    // download 출처(BuildTargets 3.5절 개정 45): commit 고정 URL·SHA-256·크기, 역할 header·link·redist, link의 runtimeLibrary, 저장소 기준
+    // include 디렉터리, 파일 목록 지문 저장소 키. 커밋한 파일이 없고 모듈 규칙은 있다. 셰이더 도구 표에는 들지 않는다.
+    private static void DownloadKind()
+    {
+        using (TemporaryDirectory fixture = new())
+        {
+            WriteDownloadFixture(fixture, DownloadManifest());
+            NoFailures(PolicyChecks.ThirdParty(fixture.Root));
+            ThirdPartyManifest manifest = ThirdPartyManifest.Read(fixture.FilePath(DownloadLibrary));
+            ThirdPartyBinary binary = manifest.Binary!;
+            ThirdPartyHost host = binary.Host("windows-x64");
+            Verify.That(binary.Origin == ThirdPartyBinaryOrigin.Download && !manifest.HasUpstream && manifest.IncludeDirectories.Count == 0 &&
+                        binary.Download == new ThirdPartyDownload("https://example.invalid/sdk", Commit, binary.Download!.IncludeDirectories) &&
+                        binary.Download.IncludeDirectories.SequenceEqual(["include"]),
+                "download origin fields were not read");
+            Verify.That(host.Archive is null && host.StoreKey == ThirdPartyHost.ListDigest(host.Files) &&
+                        host.Files.Select(file => (file.Path, file.Role, file.DebugRuntime)).SequenceEqual([
+                            ("include/fake_dl.h", ThirdPartyFileRole.Header, (bool?)null),
+                            ("lib/fake.lib", ThirdPartyFileRole.Link, false),
+                            ("lib/fake_dbg.lib", ThirdPartyFileRole.Link, true),
+                            ("bin/fake_dl.dll", ThirdPartyFileRole.Redist, null),
+                            ("LICENSE.txt", ThirdPartyFileRole.Notice, null)]) &&
+                        host.Files[0].Url == $"https://example.invalid/sdk/raw/{Commit}/include/fake_dl.h",
+                "download host files were not read");
+            // 지문은 파일 순서와 무관하고 크기·SHA-256 하나만 바뀌어도 바뀐다(fixture 파일은 모두 HashB라 다른 값 HashA로 바꾼다).
+            Verify.That(ThirdPartyHost.ListDigest(host.Files.Reverse()) == host.StoreKey &&
+                        ThirdPartyHost.ListDigest(host.Files.Select((file, index) => index == 0 ? file with { Size = file.Size + 1 } : file)) != host.StoreKey &&
+                        ThirdPartyHost.ListDigest(host.Files.Select((file, index) => index == 0 ? file with { Sha256 = HashA } : file)) != host.StoreKey,
+                "file list digest");
+            Verify.That(!ShaderToolTableSource.Generate(fixture.Root, "windows-x64").Contains("FakeDownload", StringComparison.Ordinal),
+                "a download binary is not a shader tool");
+            Verify.Equal(0, ThirdPartyManifest.CopySdkLicenses(fixture.Root, fixture.FilePath("sdk"), ["FakeDownload"]).Count,
+                "download license copied to SDK");
+        }
+
+        // 규칙이 없는 download 라이브러리(소비 모듈이 의존할 수 없다).
+        using (TemporaryDirectory fixture = new())
+        {
+            WriteDownloadFixture(fixture, DownloadManifest());
+            File.Delete(fixture.FilePath(DownloadLibrary + "/FakeDownload.Build.cs"));
+            Verify.That(PolicyChecks.ThirdParty(fixture.Root).Count != 0, "download library without a module rule accepted");
+        }
+
+        // link 파일이 없는 download(헤더·재배포·고지만 — 실행 때 DLL을 여는 SDK, Docs/Design/Renderer 50.8절 UP4b XeSS).
+        using (TemporaryDirectory fixture = new())
+        {
+            JsonObject manifest = DownloadManifest();
+            JsonArray files = Host(manifest)["files"]!.AsArray();
+            files.RemoveAt(2);
+            files.RemoveAt(1);
+            WriteDownloadFixture(fixture, manifest);
+            NoFailures(PolicyChecks.ThirdParty(fixture.Root));
+            ThirdPartyHost host = ThirdPartyManifest.Read(fixture.FilePath(DownloadLibrary)).Binary!.Host("windows-x64");
+            Verify.That(host.Files.Select(file => file.Role)
+                            .SequenceEqual([ThirdPartyFileRole.Header, ThirdPartyFileRole.Redist, ThirdPartyFileRole.Notice]),
+                "download without link files was not read");
+        }
+
+        foreach ((string label, Action<JsonObject> change) in new (string, Action<JsonObject>)[]
+                 {
+                     ("url without the pinned commit", manifest => HostFile(manifest)["url"] = "https://example.invalid/sdk/raw/main/include/fake_dl.h"),
+                     ("http url", manifest => HostFile(manifest)["url"] = $"http://example.invalid/sdk/raw/{Commit}/include/fake_dl.h"),
+                     ("missing url", manifest => HostFile(manifest).Remove("url")),
+                     ("missing digest", manifest => HostFile(manifest).Remove("sha256")),
+                     ("runtimeLibrary on a header", manifest => HostFile(manifest)["runtimeLibrary"] = "release"),
+                     ("unknown runtimeLibrary", manifest => Host(manifest)["files"]![1]!["runtimeLibrary"] = "static"),
+                     ("unknown role", manifest => HostFile(manifest)["role"] = "headers"),
+                     ("include directory without headers", manifest => manifest["download"]!["includeDirectories"] = new JsonArray("inc")),
+                     ("no include directory", manifest => manifest["download"]!["includeDirectories"] = new JsonArray()),
+                     ("short commit", manifest => manifest["download"]!["commit"] = "abc123"),
+                     ("http repository", manifest => manifest["download"]!["repository"] = "http://example.invalid/sdk"),
+                     ("unknown download field", manifest => manifest["download"]!["branch"] = "main"),
+                     ("download and build", manifest => manifest["build"] = new JsonObject()),
+                     ("download with committed files", manifest => manifest["licenses"] = new JsonArray()),
+                     ("download with an archive", manifest => Host(manifest)["archive"] = JsonNode.Parse(
+                         "{\"url\": \"https://example.invalid/a.tar.gz\", \"sha256\": \"" + HashA + "\", \"size\": 1}"))
+                 })
+        {
+            using TemporaryDirectory fixture = new();
+            WriteDownloadFixture(fixture, DownloadManifest());
+            NoFailures(PolicyChecks.ThirdParty(fixture.Root));
+            JsonObject manifest = DownloadManifest();
+            change(manifest);
+            WriteDownloadFixture(fixture, manifest);
+            Verify.That(PolicyChecks.ThirdParty(fixture.Root).Count != 0, "download manifest defect escaped audit: " + label);
+        }
+
+        // header·link 역할은 download 출처만 쓴다.
+        ExpectBinaryFailure("header role in a built binary", fixture => WriteBinaryFixture(fixture, manifest => HostFile(manifest)["role"] = "header"));
+        ExpectManifestFailure("link role in an sdk binary", SdkLibrary, SdkManifest(), manifest => HostFile(manifest)["role"] = "link");
     }
 
     private static void EngineRoot()
@@ -448,6 +543,41 @@ internal static class ThirdPartyKindTests
 
     private static void WriteManifestNode(TemporaryDirectory fixture, string library, JsonObject manifest) =>
         fixture.Write(library + "/ThirdParty.json", Format(manifest));
+
+    private static JsonObject DownloadManifest()
+    {
+        static object Entry(string path, string role, string? runtimeLibrary = null) => runtimeLibrary is null
+            ? new { path, url = $"https://example.invalid/sdk/raw/{Commit}/{path}", sha256 = HashB, size = 5, role }
+            : new { path, url = $"https://example.invalid/sdk/raw/{Commit}/{path}", sha256 = HashB, size = 5, role, runtimeLibrary };
+
+        return JsonSerializer.SerializeToNode(new Dictionary<string, object>
+        {
+            ["schema"] = 1,
+            ["kind"] = "binary",
+            ["name"] = "FakeDownload",
+            ["version"] = "1.0",
+            ["download"] = new { repository = "https://example.invalid/sdk", commit = Commit, includeDirectories = new[] { "include" } },
+            ["hosts"] = new Dictionary<string, object>
+            {
+                ["windows-x64"] = new
+                {
+                    files = new[]
+                    {
+                        Entry("include/fake_dl.h", "header"), Entry("lib/fake.lib", "link", "release"), Entry("lib/fake_dbg.lib", "link", "debug"),
+                        Entry("bin/fake_dl.dll", "redist"), Entry("LICENSE.txt", "notice")
+                    }
+                }
+            },
+            ["notes"] = new[] { "fixture" }
+        })!.AsObject();
+    }
+
+    // download 라이브러리는 manifest와 모듈 규칙만 둔다(커밋한 SDK 파일이 없다).
+    private static void WriteDownloadFixture(TemporaryDirectory fixture, JsonObject manifest)
+    {
+        WriteManifestNode(fixture, DownloadLibrary, manifest);
+        fixture.Write(DownloadLibrary + "/FakeDownload.Build.cs", "// rule\n");
+    }
 
     // 원본 디렉터리의 파일 해시와 지시문 목록이다(정책 검사·갱신 도구와 같은 스캐너).
     private static (SortedDictionary<string, string> Files, List<object> Pragmas) Hash(string upstream, bool recordPragmas)

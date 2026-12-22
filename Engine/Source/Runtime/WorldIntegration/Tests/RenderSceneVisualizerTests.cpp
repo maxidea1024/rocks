@@ -196,6 +196,13 @@ usize ShapeLines(SceneRig& rig, ObjectHandle shape) noexcept {
     return lines;
 }
 
+// 고르지 않은 모양 선의 색이다(UE 0.5^2.2 배, 알파는 그대로).
+Color DimmedShapeColor(Color base) noexcept {
+    const LinearColor linear = LinearColor::FromSRGB(base);
+    constexpr float factor = 0.2176376f; // 0.5^2.2
+    return LinearColor(linear.r * factor, linear.g * factor, linear.b * factor, linear.a).ToSRGB();
+}
+
 TEST(WorldIntegration_RenderSceneSendsShapes) {
     SceneRig rig;
     REQUIRE(rig.Begin());
@@ -232,7 +239,8 @@ TEST(WorldIntegration_RenderSceneSendsShapes) {
     }
 
     CHECK(math::Abs(maxX - BoxComponent::DefaultBoxHalfExtent) <= VisualizerTolerance);
-    const Color shapeColor = ShapeComponent::DefaultShapeColor;
+    // 고르지 않은 모양은 선형으로 0.5^2.2 배 어둡다(UE ApplySelectionIntensity).
+    const Color shapeColor = DimmedShapeColor(ShapeComponent::DefaultShapeColor);
     CHECK(set.lines[0].color ==
           render::RenderSimpleColor(shapeColor.r, shapeColor.g, shapeColor.b, shapeColor.a));
     rig.connection->Commit(true);
@@ -241,6 +249,85 @@ TEST(WorldIntegration_RenderSceneSendsShapes) {
 
     CHECK(ShapeLines<SphereComponent>(rig, sphere.Value()) == 3 * 16);
     CHECK(ShapeLines<CapsuleComponent>(rig, capsule.Value()) == 2 * 16 + 4 * 8 + 4);
+}
+
+// 편집 요소 picking(Renderer 49.8절 SP-RN2c): 시각화 요소의 hitProxy는 칸 + 1이고,
+// NoteEditorPickFrame이 칸 → 컴포넌트 표를 고리에 남긴다. 없는 프레임·빈 칸·요소 0은 없음이고,
+// 고리가 차면 가장 오래된 프레임을 버린다.
+bool FoundVisualizer(RenderSceneSubsystem& scene, uint64 frame, uint32 element,
+                     ObjectHandle expected) noexcept {
+    const Optional<ObjectHandle> found = scene.FindVisualizerComponent(frame, element);
+    return found.HasValue() && found.Value() == expected;
+}
+
+TEST(WorldIntegration_RenderSceneVisualizerPickIds) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    World& world = *rig.world;
+    auto actor = world.SpawnActor<SceneActor>();
+    REQUIRE(actor);
+    auto arrow = world.AddComponent<ArrowComponent>(actor.Value());
+    auto frustum = world.AddComponent<DrawFrustumComponent>(actor.Value());
+    auto box = world.AddComponent<BoxComponent>(actor.Value());
+    REQUIRE(arrow && frustum && box);
+    REQUIRE(world.With<ArrowComponent>(
+        arrow.Value(), [](ArrowComponent& value) noexcept { value.SetHiddenInGame(false); }));
+    REQUIRE(
+        world.With<DrawFrustumComponent>(frustum.Value(), [](DrawFrustumComponent& value) noexcept {
+            value.SetHiddenInGame(false);
+        }));
+
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].simpleElements.Size() == 1);
+    const render::RenderSimpleElementSet& set = frame.packets[0].simpleElements[0];
+    REQUIRE(set.triangles.Size() == ArrowTriangles && set.lines.Size() == FrustumLines);
+    for (const render::RenderSimpleTriangle& triangle : set.triangles) {
+        CHECK(triangle.hitProxy == 1);
+    }
+
+    for (const render::RenderSimpleLine& line : set.lines) {
+        CHECK(line.hitProxy == 2);
+    }
+
+    RenderSceneSubsystem& scene = *rig.scene;
+    CHECK(scene.NoteEditorPickFrame(0).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(scene.NoteEditorPickFrame(10));
+    rig.connection->Commit(true);
+    CHECK(FoundVisualizer(scene, 10, 1, arrow.Value()));
+    CHECK(FoundVisualizer(scene, 10, 2, frustum.Value()));
+    // 요소를 내지 않은 칸(숨은 box)은 표에 없다 — 표는 빌드가 id를 매긴 칸만이다.
+    CHECK(!scene.FindVisualizerComponent(10, 3).HasValue());
+    CHECK(!scene.FindVisualizerComponent(10, 0).HasValue());
+    CHECK(!scene.FindVisualizerComponent(10, 4).HasValue());
+    CHECK(!scene.FindVisualizerComponent(11, 1).HasValue());
+    CHECK(!scene.FindVisualizerComponent(0, 1).HasValue());
+
+    // 지운 칸은 다음 표에서 비고, 앞 프레임 표는 그대로다. 빌드 뒤·표 찍기 전에 새 컴포넌트가
+    // 그 칸을 다시 써도 표는 빌드 때의 것이다(id 1은 이 프레임에 아무 요소도 가리키지 않았다).
+    REQUIRE(world.DestroyComponent(arrow.Value()));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].simpleElements.Size() == 1);
+    CHECK(frame.packets[0].simpleElements[0].triangles.IsEmpty());
+    CHECK(frame.packets[0].simpleElements[0].lines[0].hitProxy == 2);
+    auto reused = world.AddComponent<ArrowComponent>(actor.Value());
+    REQUIRE(reused);
+    REQUIRE(world.With<ArrowComponent>(
+        reused.Value(), [](ArrowComponent& value) noexcept { value.SetHiddenInGame(false); }));
+    REQUIRE(scene.NoteEditorPickFrame(11));
+    rig.connection->Commit(true);
+    CHECK(!scene.FindVisualizerComponent(11, 1).HasValue());
+    CHECK(FoundVisualizer(scene, 11, 2, frustum.Value()));
+    CHECK(FoundVisualizer(scene, 10, 1, arrow.Value()));
+
+    // 고리(VisualizerPickFrameCount칸): 12–18을 더하면 10이 빠지고 11은 남는다.
+    for (uint64 next = 12; next < 12 + VisualizerPickFrameCount - 1; ++next) {
+        REQUIRE(scene.NoteEditorPickFrame(next));
+    }
+
+    CHECK(!scene.FindVisualizerComponent(10, 2).HasValue());
+    CHECK(FoundVisualizer(scene, 11, 2, frustum.Value()));
+    CHECK(FoundVisualizer(scene, 12 + VisualizerPickFrameCount - 2, 2, frustum.Value()));
 }
 
 // 편집 World는 hiddenInGame이어도 보이고 편집 수집(PC9a)이다.
@@ -278,6 +365,38 @@ TEST(WorldIntegration_RenderSceneEditorVisualizers) {
     CHECK(packet->simpleElements[0].collection == render::RenderSimpleElementCollection::Editor);
     CHECK(packet->simpleElements[0].triangles.Size() == ArrowTriangles);
     rig.connection->Commit(true);
+
+    // 모양 선은 선택 표시를 따른다(UE GetViewSelectionColor): 없으면 어두운 모양 색, Selected는
+    // 선택색, Subdued는 하위 선택색, None으로 되돌리면 다시 모양 색이다.
+    auto box = editor.AddComponent<BoxComponent>(actor.Value());
+    REQUIRE(box);
+    const render::ViewDesc defaults;
+    const struct {
+        EditorSelectionMark mark;
+        Color color;
+    } cases[] = {{EditorSelectionMark::None, DimmedShapeColor(ShapeComponent::DefaultShapeColor)},
+                 {EditorSelectionMark::Selected, defaults.editorSelectionColor.ToSRGB()},
+                 {EditorSelectionMark::Subdued, defaults.editorSubduedSelectionColor.ToSRGB()},
+                 {EditorSelectionMark::None, DimmedShapeColor(ShapeComponent::DefaultShapeColor)}};
+    for (const auto& expected : cases) {
+        scene->SetEditorSelection(box.Value(), expected.mark);
+        (void)rig.arena.Reset();
+        rig.connection->Update();
+        REQUIRE(rig.connection->BuildFrame(rig.arena, nullptr, nullptr, frame));
+        const render::RenderSimpleLine* line = nullptr;
+        for (const render::RendererFramePacket& candidate : frame.packets) {
+            if (candidate.scene == scene->SceneId() && candidate.simpleElements.Size() == 1 &&
+                candidate.simpleElements[0].lines.Size() == 12) {
+                line = &candidate.simpleElements[0].lines[0];
+            }
+        }
+
+        REQUIRE(line != nullptr);
+        CHECK(line->color == render::RenderSimpleColor(expected.color.r, expected.color.g,
+                                                       expected.color.b, expected.color.a));
+        rig.connection->Commit(true);
+    }
+
     REQUIRE(scene->AttachConnection(nullptr));
 }
 

@@ -1,3 +1,4 @@
+#include "StateTreeBindingCompiler.h"
 #include "StateTreeCompilerInternal.h"
 #include "StateTreeLog.h"
 
@@ -112,7 +113,7 @@ StateTreeCompiler::StateTreeCompiler(ObjectRegistry& assets, const ObjectAccessC
     : assets_(assets), access_(access), allocator_(allocator), context_(assets, access, allocator),
       linker_(*this), contextDataTexts_(allocator), contextDataIds_(allocator),
       stateBuilds_(allocator), stateIndices_(allocator), usedObjects_(allocator),
-      nodeTexts_(allocator), transitionHandles_(allocator) {
+      nodeTexts_(allocator), transitionHandles_(allocator), nodeBuilds_(allocator) {
     context_.linker_ = &linker_;
 }
 
@@ -173,6 +174,13 @@ Result<SharedPtr<const StateTreeTemplate>> StateTreeCompiler::Compile(ObjectHand
     auto checked = EndStage();
     if (!checked) {
         return Built::Failure(checked.Error());
+    }
+
+    // 8a단계: property binding(7.4–7.7절 — id 테이블로 소스·대상을 찾으므로 id 검사 뒤다).
+    StateTreeBindingCompiler bindings(*this);
+    auto bound = bindings.Compile();
+    if (!bound) {
+        return Built::Failure(bound.Error());
     }
 
     auto finished = FinishRuntimeData();

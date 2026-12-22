@@ -1,6 +1,7 @@
 #include <Renderer/AmbientOcclusionGpu.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
 #include <Core/Move.h>
 #include <Platform/Memory.h>
 #include <Graphics/Device.h>
@@ -121,16 +122,28 @@ void ExecuteAmbientOcclusion(GraphPassContext& pass,
         break;
     }
 
-    const bool constants = set.IsOk();
-    const bool bound = record.bindings.Apply(commands, record.slotMap) &&
-                       pass.SetParameters(*record.resourceMap, record.parameters) && constants;
-    if (!bound) {
+    // 실패한 첫 부분(draw 상수 → 공유 상수 → 리소스)과 그 오류를 남긴다.
+    const char* part = nullptr;
+    ErrorCode error = ErrorCode::None;
+    if (!set) {
+        part = "draw constants";
+        error = set.Error();
+    } else if (auto shared = record.bindings.Apply(commands, record.slotMap); !shared) {
+        part = "shared constants";
+        error = shared.Error();
+    } else if (auto resources = pass.SetParameters(*record.resourceMap, record.parameters);
+               !resources) {
+        part = "resources";
+        error = resources.Error();
+    }
+
+    if (part != nullptr) {
         if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
             Log::Error(LogRenderer,
-                       "Renderer ambient occlusion {Pass} could not bind its constants or "
-                       "resources; this frame's screen AO is undefined and later frames draw "
-                       "without screen AO",
-                       AmbientOcclusionPassLabels[record.index]);
+                       "Renderer ambient occlusion {Pass} could not bind its {Part} ({Error}); "
+                       "this frame's screen AO is undefined and later frames draw without "
+                       "screen AO",
+                       AmbientOcclusionPassLabels[record.index], part, ErrorCodeName(error));
         }
 
         return;

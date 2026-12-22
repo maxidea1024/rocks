@@ -42,6 +42,8 @@ bool OwnerMatchesRoot(ShaderTypeOwner owner, ShaderVirtualRoot root) noexcept {
         return root == ShaderVirtualRoot::Plugin;
     }
 
+    // /ThirdParty/<이름>은 include 대상만이라 어느 소속의 엔트리도 두지 않는다(확장자 규칙도
+    // 막는다).
     return false;
 }
 
@@ -57,6 +59,9 @@ bool IsGeneratedPath(StringView path, const ShaderVirtualPathInfo& info) noexcep
         break;
     case ShaderVirtualRoot::Plugin:
         rootBytes = sizeof(PluginShaderVirtualPrefix) - 1 + info.pluginName.ByteCount();
+        break;
+    case ShaderVirtualRoot::ThirdParty:
+        rootBytes = sizeof(ThirdPartyShaderVirtualPrefix) - 1 + info.pluginName.ByteCount();
         break;
     }
 

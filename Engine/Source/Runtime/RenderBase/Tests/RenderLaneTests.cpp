@@ -3,6 +3,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Engine/Engine.h>
 #include <Platform/Fatal.h>
+#include <Platform/Thread.h>
 #include <RenderBase/RenderLane.h>
 #include <Meta/LaneTransfer.h>
 #include <ReflectionTestFixtures/ArrayFixture.generated.h>
@@ -620,6 +621,77 @@ TEST(RenderLane_EngineShutdownOrderClosesInFlightFramesAndRetires) {
     EngineShutdownScenario(RenderLaneMode::Thread);
 }
 
+namespace {
+
+// lane에 지금까지 게시한 작업이 target개가 될 때까지 기다린다(종료하는 게임 lane이 마커를 더
+// 게시한다 — 시간이 아니라 게시 수로 정해진다).
+void WaitPostedTasks(const RenderLane& lane, uint64 target) noexcept {
+    while (lane.Stats().tasksPosted < target) {
+        platform::YieldThread();
+    }
+}
+
+// 뒤에 선 Retire 작업을 붙든다: 이 작업과 그 Retire 말고 하나가 더 게시될 때까지 lane을 세운다.
+void HoldLane(RenderLaneContext& context, OrderMark& mark) noexcept {
+    (void)mark;
+    constexpr uint64 HeldTasks = 3;
+    WaitPostedTasks(context.Lane(), context.Lane().Stats().tasksCompleted + HeldTasks);
+}
+
+// 게임 lane이 종료 작업 뒤에 마커를 게시한 다음에야 handle을 Retire하는 처리기다.
+class LateRetireProcessor final : public RenderLaneProcessor {
+public:
+    Result<void> OnLaneStart(RenderLaneContext& context) noexcept override {
+        (void)context;
+        return Result<void>::Success();
+    }
+
+    void OnLaneStop(RenderLaneContext& context) noexcept override {
+        // 실행 중인 이 작업 말고 하나가 더 게시되었다 — 게임 lane의 마커다.
+        constexpr uint64 StopAndMarker = 2;
+        RenderLane& lane = context.Lane();
+        WaitPostedTasks(lane, lane.Stats().tasksCompleted + StopAndMarker);
+        held = lane.PostResource(OrderMark{}, &HoldLane).IsOk();
+        retired = lane.Retire(handle).IsOk();
+    }
+
+    RenderHandle handle;
+    bool held = false;
+    bool retired = false;
+};
+
+} // namespace
+
+// 종료 작업(OnLaneStop)이 lane 안에서 게시한 Retire는 게임 lane이 앞서 게시한 마커보다 뒤에 선다.
+// Shutdown은 그 Retire까지 끝내고 남은 handle이 없다고 답해야 한다.
+TEST(RenderLane_ShutdownWaitsForRetiresPostedByLaneStop) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    LateRetireProcessor processor;
+    RenderLane lane(allocator, device);
+    RenderLaneConfig config;
+    config.mode = RenderLaneMode::Thread;
+    config.processor = &processor;
+    config.hangTimeoutMs = 0;
+    REQUIRE(lane.Start(config));
+    auto reserved = lane.ReserveHandle(RenderResourceKind::Texture);
+    REQUIRE(reserved);
+    processor.handle = reserved.Value();
+    const uint8 pixels[16] = {};
+    auto blob = RenderBlob::TryCopy(allocator, Span<const uint8>(pixels, sizeof(pixels)));
+    REQUIRE(blob);
+    REQUIRE(lane.PostResource(TextureUpload{processor.handle, 2, Move(blob.Value())},
+                              &CreateTextureOnLane));
+
+    CHECK(lane.Shutdown());
+    CHECK(processor.held && processor.retired);
+    const RenderLaneStats stats = lane.Stats();
+    CHECK(stats.liveHandles == 0);
+    CHECK(stats.retiresCompleted == 1);
+    CHECK(stats.retiresPending == 0);
+    CHECK(lane.Handles().Count() == 0);
+}
+
 TEST(RenderLane_ResizeDuringOwnershipTransferRunsAsSurfaceTask) {
     SystemAllocator allocator;
     RecordingDevice device(allocator);
@@ -790,6 +862,94 @@ TEST(RenderLane_ReadbackNoticeArrivesOnlyAfterGpuCompletion) {
 
     CHECK(updated);
     REQUIRE(lane.Retire(texture.Value()));
+    CHECK(lane.Shutdown());
+}
+
+// readback tag(Docs/Design/Renderer 49.4절 SP-RN2a): ReadbackReady 통지의 value가 요청의 tag다(기본
+// 0). 요청 바로 뒤 Retire해도 lane FIFO라 복사가 먼저 실행되어 결과가 온다(렌더러가 picking 결과를
+// 게시하고 곧바로 회수하는 순서).
+TEST(RenderLane_ReadbackNoticeCarriesTag) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    device.SetReadbackFill(0x3c);
+    TestProcessor processor;
+    RenderLane lane(allocator, device);
+    REQUIRE(lane.Start(MakeConfig(RenderLaneMode::Thread, processor)));
+    RenderHandle textures[2];
+    for (RenderHandle& texture : textures) {
+        auto reserved = lane.ReserveHandle(RenderResourceKind::Texture);
+        REQUIRE(reserved);
+        texture = reserved.Value();
+        const uint8 pixels[16] = {};
+        auto blob = RenderBlob::TryCopy(allocator, Span<const uint8>(pixels, sizeof(pixels)));
+        REQUIRE(blob);
+        REQUIRE(
+            lane.PostResource(TextureUpload{texture, 2, Move(blob.Value())}, &CreateTextureOnLane));
+    }
+
+    constexpr uint64 Tag = 0x4B434950u;
+    auto plain = lane.RequestReadback(textures[0]);
+    auto tagged = lane.RequestReadback(textures[1], Tag);
+    REQUIRE(plain && tagged);
+    CHECK(plain.Value() != tagged.Value());
+    REQUIRE(lane.Retire(textures[1]));
+    REQUIRE(lane.Drain(RenderDrainReason::Test));
+    Array<RenderNotice> notices(allocator);
+    REQUIRE(lane.Notices().TakeAll(notices));
+    bool plainSeen = false;
+    bool taggedSeen = false;
+    for (const RenderNotice& notice : notices) {
+        if (notice.kind != RenderNoticeKind::ReadbackReady || notice.error != ErrorCode::None) {
+            continue;
+        }
+
+        plainSeen = plainSeen || (notice.frame == plain.Value() && notice.value == 0);
+        taggedSeen = taggedSeen || (notice.frame == tagged.Value() && notice.value == Tag);
+    }
+
+    CHECK(plainSeen && taggedSeen);
+    auto result = lane.TakeReadback(tagged.Value());
+    REQUIRE(result);
+    REQUIRE(result.Value().Size() == 16);
+    CHECK(result.Value().View()[0] == 0x3c);
+    REQUIRE(lane.Retire(textures[0]));
+    CHECK(lane.Shutdown());
+}
+
+// CPU 결과 게시(개정 92): 복사 없이 바로 ReadbackReady(value = tag)가 오고 TakeReadback이 그 byte를
+// 한 번 준다. 번호는 GPU readback과 같은 순서 공간이다.
+TEST(RenderLane_PostReadbackResultNotifiesWithTag) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    TestProcessor processor;
+    RenderLane lane(allocator, device);
+    REQUIRE(lane.Start(MakeConfig(RenderLaneMode::Thread, processor)));
+    // 시작한 lane은 어느 길로 끝나든 Shutdown한다(돌고 있는 lane을 없애면 Fatal) — 단언은 CHECK로
+    // 잇는다.
+    constexpr uint64 Tag = 0x4B434950u;
+    const uint8 bytes[3] = {7, 8, 9};
+    auto blob = RenderBlob::TryCopy(allocator, Span<const uint8>(bytes, sizeof(bytes)));
+    CHECK(blob);
+    if (blob) {
+        auto posted = lane.PostReadbackResult(Move(blob.Value()), Tag);
+        CHECK(posted);
+        Array<RenderNotice> notices(allocator);
+        CHECK(lane.Notices().TakeAll(notices));
+        bool seen = false;
+        for (const RenderNotice& notice : notices) {
+            seen = seen || (notice.kind == RenderNoticeKind::ReadbackReady &&
+                            notice.error == ErrorCode::None && posted &&
+                            notice.frame == posted.Value() && notice.value == Tag);
+        }
+
+        CHECK(seen);
+        if (posted) {
+            auto result = lane.TakeReadback(posted.Value());
+            CHECK(result && result.Value().Size() == 3 && result.Value().View()[2] == 9);
+            CHECK(lane.TakeReadback(posted.Value()).Error() == ErrorCode::NotFound);
+        }
+    }
+
     CHECK(lane.Shutdown());
 }
 

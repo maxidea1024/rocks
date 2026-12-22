@@ -472,6 +472,60 @@
     "Shell.Error.ImportTitle": {
       "source": "Import Content"
     },
+    "Shell.Home.CurrentVersion": {
+      "source": "Current"
+    },
+    "Shell.Home.MyProjects": {
+      "source": "My Projects"
+    },
+    "Shell.Home.MyProjectsToolTip": {
+      "source": "Opens the Project Browser to choose a project"
+    },
+    "Shell.Home.NewProject": {
+      "source": "New Project"
+    },
+    "Shell.Home.NewProjectOff": {
+      "source": "Creating a project is not available yet"
+    },
+    "Shell.Home.NewerProject": {
+      "source": "Unable to open this project, as it was made with a newer version of Rocks"
+    },
+    "Shell.Home.NoProjects": {
+      "source": "You don't have any projects yet :("
+    },
+    "Shell.Home.RecentProjects": {
+      "source": "Recent Projects"
+    },
+    "Shell.Home.RemoveFromList": {
+      "source": "Remove from List"
+    },
+    "Shell.Home.RemoveFromListToolTip": {
+      "source": "Removes this project from the recent project list"
+    },
+    "Shell.Home.SeeAllProjects": {
+      "source": "See all projects"
+    },
+    "Shell.Home.ShowInExplorer": {
+      "source": "Show in Explorer"
+    },
+    "Shell.Home.ShowInFileManagerToolTip": {
+      "source": "Finds this project on disk"
+    },
+    "Shell.Home.Title": {
+      "source": "Rocks Strata {Version}"
+    },
+    "Shell.Home.ToolTipDetails": {
+      "source": "Description: {Description}\nPath: {Path}\nEngine: {Engine}"
+    },
+    "Shell.Home.ToolTipMissing": {
+      "source": "{Details}\nStatus: The project file no longer exists"
+    },
+    "Shell.Home.ToolTipNoDescription": {
+      "source": "Path: {Path}\nEngine: {Engine}"
+    },
+    "Shell.Home.UnknownEngine": {
+      "source": "Unknown"
+    },
     "Shell.Menu.Edit": {
       "source": "Edit"
     },
@@ -812,9 +866,6 @@
     },
     "Shell.Sparks.CompileWritingCount": {
       "source": "Writing {Done}/{Total}"
-    },
-    "Shell.Sparks.EditAssetsUnavailable": {
-      "source": "Sparks scripts that use assets cannot load in the level editor yet — the level opens read-only"
     },
     "Shell.Sparks.EditLoadFailed": {
       "source": "Sparks scripts failed to load in the level editor — fix the errors and reopen the level"

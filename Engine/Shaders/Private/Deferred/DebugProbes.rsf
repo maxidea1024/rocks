@@ -1,0 +1,69 @@
+// illuminance 계 stamp PS다(엔진 셰이더 타입 IlluminanceMeterStampPixel·IlluminanceMeterStampGBufferDPixel —
+// Docs/Design/Renderer 51.4.5절 PP1e4, UE DebugProbes.usf MainPS의 PERMUTATION_ILLUMINANCEMETER·RENDER_BASEPASS
+// 갈래, 비 Substrate GBuffer). FullscreenTriangleVertex와 짝이고 viewport·scissor는 view 사각형이다. HDR 가시화
+// illuminance 계 사각형(가운데 위 100 px, 변 20 — PostProcess/VisualizeHdr.rsf VisualizeHdrIlluminance*와 같은 값)
+// 안의 픽셀을 완전 흰 확산 표면(base color 1, metallic·specular 0, roughness 1, AO 0, DefaultLit)으로 바꾸고 장면
+// 색을 0으로 지운다. 법선(GBuffer A)은 호출자가 dummy 대상을 묶어 장면 법선을 남긴다 — 계는 장면 표면의 법선 반구
+// 조도를 잰다. 깊이는 0.999999(SV_Depth — 파이프라인 GreaterEqual·쓰기 끔)라 카메라 바로 앞 표면만 가린다.
+// 사각형 밖은 discard다.
+
+#include "/Engine/Private/Common/StageOutputs.rsh"
+#include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Generated/RendererShaders/IlluminanceMeterStampConstants.rsh"
+
+ROCKS_PIXEL_OUTPUT_4_DEPTH(IlluminanceMeterStampOutput, float4, float4, float4, float4)
+ROCKS_PIXEL_OUTPUT_5_DEPTH(IlluminanceMeterStampGBufferDOutput, float4, float4, float4, float4, float4)
+
+// UE PixelCoord(정수 픽셀)가 계 사각형 안인가(UE PixelMargin 0 — 경계는 빠진다).
+bool IlluminanceMeterStampCovers(float4 svPosition) {
+    const float2 pixelCoord = float2(uint2(svPosition.xy));
+    const float2 center = IlluminanceMeterStamp.meter.xy;
+    const float halfSize = IlluminanceMeterStamp.meter.z;
+    return all(pixelCoord > center - halfSize) && all(pixelCoord < center + halfSize);
+}
+
+// UE WriteOutMaterial 값이다(법선은 dummy 대상에 가므로 쓰이지 않는다).
+GBufferTargets IlluminanceMeterStampTargets() {
+    GBufferData data;
+    data.normal = float3(0.0, 0.0, 1.0);
+    data.baseColor = float3(1.0, 1.0, 1.0);
+    data.metallic = 0.0;
+    data.specular = 0.0;
+    data.roughness = 1.0;
+    data.ambientOcclusion = 0.0;
+    data.shadingModel = ShadingModelDefaultLit;
+    data.perObjectData = 0.0;
+    data.customData = float4(0.0, 0.0, 0.0, 0.0);
+    return EncodeGBuffer(data);
+}
+
+IlluminanceMeterStampOutput IlluminanceMeterStampPixel(float4 svPosition : SV_Position) {
+    if (!IlluminanceMeterStampCovers(svPosition)) {
+        discard;
+    }
+
+    const GBufferTargets targets = IlluminanceMeterStampTargets();
+    IlluminanceMeterStampOutput output;
+    output.target0 = float4(0.0, 0.0, 0.0, 0.0);
+    output.target1 = targets.a;
+    output.target2 = targets.b;
+    output.target3 = targets.c;
+    output.depth = IlluminanceMeterStamp.meter.w;
+    return output;
+}
+
+IlluminanceMeterStampGBufferDOutput IlluminanceMeterStampGBufferDPixel(float4 svPosition : SV_Position) {
+    if (!IlluminanceMeterStampCovers(svPosition)) {
+        discard;
+    }
+
+    const GBufferTargets targets = IlluminanceMeterStampTargets();
+    IlluminanceMeterStampGBufferDOutput output;
+    output.target0 = float4(0.0, 0.0, 0.0, 0.0);
+    output.target1 = targets.a;
+    output.target2 = targets.b;
+    output.target3 = targets.c;
+    output.target4 = targets.d;
+    output.depth = IlluminanceMeterStamp.meter.w;
+    return output;
+}

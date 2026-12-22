@@ -241,6 +241,27 @@ internal static class ThirdPartyPolicyTests
                     "refresh must keep a data manifest unchanged (no pragma records)");
             }
 
+            // 데이터 원본 수정: patch를 역적용하면 기록한 upstream 해시가 나와야 한다(code 라이브러리와 같은 검사).
+            using (TemporaryDirectory fixture = new())
+            {
+                WriteModifiedDataFixture(fixture, DataPatch(), Sha(DataTable));
+                NoFailures(PolicyChecks.ThirdParty(fixture.Root));
+                var manifest = ThirdPartyManifest.Read(fixture.FilePath(DataLibrary));
+                Verify.That(manifest.Patch == "Rocks.patch" && manifest.Modifications.Count == 1, "data modifications parsed");
+            }
+
+            foreach ((string label, string patch, string upstreamSha) in new[]
+                     {
+                         ("data patch does not reverse to upstream", DataPatch(), new string('a', 64)),
+                         ("data patch misses a change", DataPatch().Replace("+" + DataPatchedLine, "+0043;OTHER", StringComparison.Ordinal),
+                          Sha(DataTable))
+                     })
+            {
+                using TemporaryDirectory fixture = new();
+                WriteModifiedDataFixture(fixture, patch, upstreamSha);
+                Verify.That(PolicyChecks.ThirdParty(fixture.Root).Count != 0, "third-party data defect escaped audit: " + label);
+            }
+
             ExpectDataFailure("module rule in data library", fixture => fixture.Write(DataLibrary + "/FakeData.Build.cs", "// rule\n"));
             ExpectDataFailure("data file changed", fixture => File.AppendAllText(fixture.FilePath(DataUpstream + "/table.txt"), "x"));
             ExpectDataFailure("unlisted data file", fixture => fixture.Write(DataUpstream + "/extra.txt", "x\n"));
@@ -263,6 +284,25 @@ internal static class ThirdPartyPolicyTests
             // code 라이브러리는 embeddedIn을 쓰지 않는다(모듈 자신이 라이브러리다).
             ExpectFailure("embeddedIn in code library", fixture =>
                 WriteManifest(fixture, manifest => Replace(manifest, "\"schema\": 1,", "\"schema\": 1, \"embeddedIn\": [ \"Core\" ],")));
+        });
+        suite.Add("Policy.ThirdPartyShaderMounts", () =>
+        {
+            // C++ mount 표(ShaderSourceTree.h)는 패키징 목록 EngineThirdPartyShaderSources와 같아야 한다. 맞는 표는 저장소 검사
+            // (Policy.RepositoryThirdParty)가 본다. fixture에는 mount할 라이브러리가 없으므로 실패만 본다.
+            string packaged = EngineThirdPartyShaderSources.Directories[0];
+            string name = packaged.Split('/')[2];
+            foreach ((string label, string table) in new[]
+                     {
+                         ("missing entry", ""),
+                         ("other directory", "{\"/ThirdParty/Fake\", \"Source/ThirdParty/Fake/fake-1.0\"}"),
+                         ("extra entry", $"{{\"/ThirdParty/{name}\", \"{packaged}\"}}, {{\"/ThirdParty/Fake\", \"Source/ThirdParty/Fake/x\"}}"),
+                         ("virtual root of another library", $"{{\"/ThirdParty/Other\", \"{packaged}\"}}"),
+                         ("missing directory", $"{{\"/ThirdParty/{name}\", \"{packaged}\"}}")
+                     })
+            {
+                ExpectFailure("shader mount: " + label, fixture => fixture.Write(PolicyChecks.ShaderSourceTreeHeader,
+                    "inline constexpr EngineThirdPartyShaderDirectory EngineThirdPartyShaderDirectories[] = {" + table + "};\n"));
+            }
         });
         suite.Add("Policy.ThirdPartyLicenses", () =>
         {
@@ -788,6 +828,24 @@ internal static class ThirdPartyPolicyTests
             Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
         }) + "\n";
         fixture.Write(DataLibrary + "/ThirdParty.json", change(json));
+    }
+
+    private const string DataTable = "0041;LATIN CAPITAL LETTER A\n";
+    private const string DataPatchedLine = "0042;LATIN CAPITAL LETTER B";
+
+    private static string DataPatch() =>
+        "diff --git a/table.txt b/table.txt\nindex 1111111..2222222 100644\n--- a/table.txt\n+++ b/table.txt\n" +
+        $"@@ -1,0 +2 @@\n+{DataPatchedLine}\n";
+
+    // table.txt 끝에 한 줄을 더한 데이터 fixture다(modifications 하나와 Rocks.patch).
+    private static void WriteModifiedDataFixture(TemporaryDirectory fixture, string patch, string upstreamSha)
+    {
+        fixture.Write(DataUpstream + "/license.txt", "Fake data license\n");
+        fixture.Write(DataUpstream + "/table.txt", DataTable + DataPatchedLine + "\n");
+        fixture.Write(DataLibrary + "/Rocks.patch", patch);
+        WriteDataFixture(fixture, manifest => Replace(manifest, "\"notes\":",
+            $"\"modifications\": [{{\"file\": \"table.txt\", \"upstreamSha256\": \"{upstreamSha}\", \"reason\": \"fixture\"}}], " +
+            "\"patch\": \"Rocks.patch\", \"notes\":"));
     }
 
     private static void ExpectDataFailure(string label, Action<TemporaryDirectory> inject)

@@ -1417,7 +1417,7 @@
       "context": "rocks::material::MaterialAggregateAttributeType::Bool1 DisplayName"
     },
     "3e4db0b6-b09e-0e8f-18b2-d03e5c7b1a7c": {
-      "source": "Substrate Data",
+      "source": "Surface",
       "context": "rocks::material::MaterialAggregateAttributeType::SubstrateData DisplayName"
     },
     "3e6ce637-57ed-bb94-1f4d-cba6d0d9ac24": {
@@ -1751,6 +1751,10 @@
     "4aa1d9f4-d4ae-0c76-d6b6-a7d5675418c4": {
       "source": "Mip Level",
       "context": "rocks::material::RuntimeVirtualTextureMipValueMode::MipLevel DisplayName"
+    },
+    "4ab70f22-a4ab-5888-5ce5-1bd56f1de965": {
+      "source": "Sparse Volume Texture",
+      "context": "rocks::material::MaterialTextureKind::SparseVolumeTexture DisplayName"
     },
     "4ac64d05-7cad-da7d-9b81-958d448aab25": {
       "source": "Control Type",

@@ -239,8 +239,10 @@ void PackForwardLightData(const RenderLightDesc& desc, const Vec3d& cameraLocati
                                   contactShadows ? desc.contactShadowCastingIntensity : 1.0f,
                                   contactShadows ? desc.contactShadowNonCastingIntensity : 0.0f,
                                   ContactShadowEligible(desc) ? 1.0f : 0.0f};
-    // 10: 볼륨 안개 산란 배율(40.5a절 VF1)이다.
-    out[10] = shader::ShaderFloat4{desc.volumetricScatteringIntensity, 0.0f, 0.0f, 0.0f};
+    // 10: 볼륨 안개 산란 배율(40.5a절 VF1)과 HV 그림자 기록 위치(47.5e절 HV6a — 없음 −1,
+    // AppendHeterogeneousVolumeShadowRecords가 채운다)다.
+    out[10] = shader::ShaderFloat4{desc.volumetricScatteringIntensity,
+                                   ForwardLightNoHeterogeneousVolumeShadow, 0.0f, 0.0f};
 }
 
 void PackReflectionCaptureData(const RenderReflectionCaptureDesc& desc, uint32 slot,

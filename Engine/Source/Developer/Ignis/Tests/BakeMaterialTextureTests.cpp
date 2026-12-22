@@ -157,6 +157,35 @@ TEST(BakeMaterialTexture_ScanDerivative) {
     }
 }
 
+// sparse volume texture 표본은 노드마다 미지원 하나(IGN005 — SparseVolumeTileData)이고 slot을
+// 남기지 않는다(결정 IGD77).
+TEST(BakeMaterialTexture_ScanRejectsSparseVolume) {
+    EvalFixture f;
+    IrTexture smoke;
+    smoke.id = Guid{TextureHigh, 1};
+    smoke.defaultAsset = smoke.id;
+    smoke.kind = IrTextureKind::SparseVolumeTexture;
+    const IrValueId texture = f.Take(f.builder.Texture(smoke, 0));
+    const float zeros[MaxIrComponents] = {};
+    const IrValueId uvw = f.Take(f.builder.FloatConstant(Span<const float>(zeros, 3)));
+    const IrValueId extra = f.Take(f.builder.FloatConstant(Span<const float>(zeros, 4)));
+    const IrValueId mip = f.Take(f.builder.SparseVolumeMipLevel(texture, uvw, uvw, extra));
+    const IrValueId lower =
+        f.Take(f.builder.SparseVolumePageTable(texture, uvw, mip, IrAddressModeMirror, false));
+    const IrValueId upper =
+        f.Take(f.builder.SparseVolumePageTable(texture, uvw, mip, IrAddressModeMirror, true));
+    const IrValueId combined = f.Take(f.builder.SparseVolumeCombine(
+        f.Take(f.builder.SparseVolumeTileData(texture, lower, 0, false)),
+        f.Take(f.builder.SparseVolumeTileData(texture, upper, 0, true)), mip));
+    f.Extra(IrEntry::Surface, "BaseColor", combined);
+    BakeMaterialScan scan(f.allocator);
+    REQUIRE(Scan(f, scan));
+    CHECK(scan.textures.IsEmpty());
+    CHECK(!scan.contract.HasValue());
+    REQUIRE(scan.unsupported.Size() == 1);
+    CHECK(scan.unsupported[0].op == IrOp::SparseVolumeTileData);
+}
+
 // 외부(미디어) 텍스처는 미지원(IGN005)이고 slot을 남기지 않는다. decal 표본은 계약 위반이다.
 TEST(BakeMaterialTexture_ScanRejected) {
     {

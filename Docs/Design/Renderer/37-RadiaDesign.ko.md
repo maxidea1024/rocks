@@ -71,7 +71,7 @@ Radia는 UE Lumen에 대응하는 Rocks 동적 GI·반사 방식이다(동적 �
 | RD6 | screen probe gather(배치·추적 — 화면·SDF·global·surface cache 표본, 필터, 적분) + 합성·방식 결정(`radiaImplemented`) | RD5 |
 | RD7 | radiance cache(쓰인 probe·clipmap)와 screen probe fallback·짧은 거리 AO | RD6 |
 | RD8 | 반사(추적·resolve·시간·공간)와 거친 반사 fallback | RD7 |
-| RD9 | 반투명 GI 볼륨(global SDF + radiance cache·필터), 앞층 반사(선택) | RD7 |
+| RD9 | 반투명 GI 볼륨(global SDF + radiance cache·필터 — 47장 HV4 이종 볼륨 간접광도 읽는다, 개정 487), 앞층 반사(선택) | RD7 |
 | RD10 | 품질 손잡이·CVarGroup·BC 압축·async compute·비용 측정 | RD8·RD9 |
 | RD11 | 하드웨어 RT 경로(`RayScene` 뒤 — 기능마다 대체, hit lighting 모드) | RayScene 스펙 |
 

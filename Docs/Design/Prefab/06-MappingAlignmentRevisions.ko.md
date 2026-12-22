@@ -27,14 +27,18 @@
 | `FOverridableManager` | 명시 override 집합(RCM 62행) | |
 | `FPropertyNode::PropagatePropertyChange` | 제자리 갱신 전파(3.7절) | |
 | `FBlueprintCompileReinstancer` 차이 재적용 | 재생성 전파(3.7절) | |
-| `ALevelInstance`·`ILevelInstanceInterface` | `PrefabPlacement` + 추적 인스턴스 장부·앵커(D3) | Actor가 아니라 기록 |
-| `ELevelInstanceRuntimeBehavior::Partitioned` | (후속 PF9 — 쿡 때 레벨에 굽기, D9 (b)) | 1차는 로드 때 spawn(D9 (a)) |
+| `ALevelInstance`·`ILevelInstanceInterface` | prefab 배치: `PrefabPlacement` + 추적 인스턴스 장부·앵커(D3). 레벨 인스턴스(LevelStreaming 동작): `LevelInstanceActor`(PF9b, 16.42.3절) | prefab은 Actor가 아니라 기록 |
+| `ULevelStreamingLevelInstance` | `LevelLoader::RequestLevel`(`levelInstanceGuid`·`levelTransform`)로 읽은 별도 Level(PF9b) | 스트리밍 객체 없이 로더 요청 |
+| `ULevelInstanceSubsystem` | `LevelInstanceSubsystem`(PF9b — 로드·내리기·고리 검사·조회) | World subsystem |
+| `FLevelUtils::ApplyLevelTransform`·`ULevel::ApplyWorldOffset`(레벨 Transform) | `LevelAdoptOptions::levelTransform`·`ApplyLevelTransformTo`·`World::GetLevelTransform`(PF9a T1·T1a·T2), 저장 역변환 `LevelTransformSaveSwap`(T5) | 성분 규칙은 UE `_Direct` 경로와 같다 |
+| `FWorldDelegates::PostApplyLevelTransform` | 레벨 listener `Adopted` + `GetLevelTransform`(T7) | 미리 계산한 레벨 공간 자료의 소유자가 옮기거나 거부 |
+| `ELevelInstanceRuntimeBehavior::Partitioned` | (PF9d — 쿡 때 레벨에 굽기, D9 (b), CR22 대기) | 1차는 로드 때 spawn(D9 (a)) |
 | `ELevelInstanceRuntimeBehavior::LevelStreaming` | (후속 PF9) | |
 | `FLevelInstanceID`·`FActorContainerID` | `PrefabInstanceGuid` + 중첩 경로 | |
 | `FActorInstanceGuid`(Combine) | 파생 Entity ID(`DeriveGuid`) | |
 | `ULevelInstancePropertyOverrideAsset` | `PrefabPlacement.overrides` | Rocks는 런타임 데이터 |
 | `ULevelInstanceSubsystem::CheckForLoop`·`FLevelInstanceActorDesc::ValidateCircularReference` | `PrefabCycle` 검사(3.8절) | 저장·로드·쿡 모두 |
-| `APackedLevelActor`·`FPackedLevelActorBuilder` | (후속 PF9 — 렌더 instancing으로 굽기) | |
+| `APackedLevelActor`·`FPackedLevelActorBuilder` | (PF9c — 렌더 instancing으로 굽기, Components CM6a2–a4 대기) | |
 | `ULevel::CreateCluster`·`ULevelActorContainer` | Level 클러스터(GCS 13.3절) | Rocks는 spawn Commit에서도 가입 |
 | Unity PropertyModification | 값 override 항목 | 경로는 문자열이 아니라 필드 ID Guid |
 | Unity Added/Removed Components·GameObjects | 노드 추가·삭제 | |

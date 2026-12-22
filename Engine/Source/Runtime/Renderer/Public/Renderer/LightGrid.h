@@ -28,9 +28,11 @@ struct ViewLights;
 // float4 위치 — 광원들 뒤에 붙는다, 그림자 view 수(0이면 그림자 없음), 해상도 fade alpha, sharpen
 // 배율), 32.14절 RS9e — 7: (rect barn door cos, 길이, IES slice(없으면 −1), 광원 함수 번호(없으면
 // 0)), 8: rect source texture atlas (UV offset, UV scale)), 34.2절 RS10e1 — 9: contact shadow (길이
-// — WS면 음수, 시전 세기, 비시전 세기, 평가 대상 1·0)), 40.5a절 VF1 — 10: 볼륨 안개 (산란 배율, 0,
-// 0, 0).
+// — WS면 음수, 시전 세기, 비시전 세기, 평가 대상 1·0)), 40.5a절 VF1 — 10: 볼륨 안개 (산란 배율, HV
+// 그림자 기록의 float4 위치(47.5e절 HV6a — 없으면 −1), 0, 0).
 inline constexpr uint32 ForwardLightFloat4Count = 11;
+// 광원 데이터 칸 10.y의 HV 그림자 없음 표지다(47.5e절 HV6a).
+inline constexpr float ForwardLightNoHeterogeneousVolumeShadow = -1.0f;
 // 광원 데이터 칸 7의 IES slice 없음 표지(UE IESAtlasIndex INDEX_NONE)다.
 inline constexpr float ForwardLightNoIesSlice = -1.0f;
 // 판정 데이터 칸 1의 w가 이 값이면 rect light다(32.14절 RS9e2b — 축은 비추는 방향, 셀이 광원 면

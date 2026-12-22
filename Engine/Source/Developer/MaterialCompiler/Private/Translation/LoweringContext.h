@@ -12,6 +12,7 @@
 #include <MaterialCompiler/MaterialSourceProvider.h>
 #include <MaterialCompiler/MaterialIrBuilder.h>
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
+#include <MaterialCompiler/MaterialSparseVolumeTextureFacts.h>
 #include <MaterialCompiler/MaterialTextureFacts.h>
 #include <MaterialCompiler/MaterialTargetField.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
@@ -197,6 +198,9 @@ public:
     // 번역 입력의 텍스처 사실이다(6.10절 MS2c3). 없으면 nullptr이다.
     const MaterialTextureFacts* FindTexture(Guid asset) const noexcept;
 
+    // 번역 입력의 sparse volume texture 사실이다(6.14절 6항). 없으면 nullptr이다.
+    const MaterialSparseVolumeTextureFacts* FindSparseVolumeTexture(Guid asset) const noexcept;
+
     // 번역 입력의 원본 공급이다(없으면 nullptr).
     const MaterialSourceProvider* Sources() const noexcept;
 
@@ -208,9 +212,9 @@ public:
     // 기록한다). 없거나 공급이 없으면 nullptr이다. 오류: 할당 실패.
     Result<const MaterialCurveAtlasSnapshot*> FindCurveAtlas(Guid asset) noexcept;
 
-    // 자기 샘플러를 쓰는 텍스처 slot(출처, id)을 센다. 번역 대상 maxSamplers를 넘으면 이 노드
-    // 위치에 V9를 진단하고 false다(6.10절 MS2c3).
-    Result<bool> UseSampler(IrTextureSource source, Guid id) noexcept;
+    // 자기 샘플러를 쓰는 텍스처 slot(출처, id)을 센다. samplers는 그 slot의 샘플러 수다(SVT slot은
+    // 둘). 번역 대상 maxSamplers를 넘으면 이 노드 위치에 V9를 진단하고 false다(6.10절 MS2c3).
+    Result<bool> UseSampler(IrTextureSource source, Guid id, uint32 samplers = 1) noexcept;
 
     // 컬렉션 하나를 참조한다(6.10절 MS2c2). 머티리얼당 상한(MaxMaterialCollections)을 넘으면 이
     // 노드 위치에 V9를 진단하고 false다.

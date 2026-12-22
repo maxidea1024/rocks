@@ -1,5 +1,6 @@
 #include "EditorFrameworkModule.h"
 
+#include "Home/HomeShell.h"
 #include "Projects/RecentProjects.h"
 #include "Rendering/EditorLaneProcessor.h"
 #include "Rendering/ShellSceneConnection.h"
@@ -12,6 +13,7 @@
 #include "Shell/ShellAssets.h"
 #include "Shell/AutosaveRestoreWindow.h"
 #include "Shell/ShellAutosave.h"
+#include "Shell/ShellBoot.h"
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
 #include "Shell/ShellSettingsSync.h"
@@ -71,6 +73,7 @@
 #include <EditorBackend/SourceCode/SourceCodeAccessSettings.h>
 #include <EditorBackend/WorldEditing/EditorWorldAssetNotices.h>
 #include <EditorFramework/SourceCode/SourceCodeAccess.h>
+#include <ScriptLevelHooks/ScriptAssetIndexLookup.h>
 #include <SourceCodeAccess/SourceCodeLauncher.h>
 #include <Graphics/GraphicsBackendRegistry.h>
 #include <HostConfig/HostSettings.h>
@@ -103,109 +106,21 @@ namespace rocks::editor {
 
 namespace {
 
-// 엔진 폴더 기준 에디터 그림 폴더다(UE Engine/Content/Editor/Slate — 엔진 UI 그림
-// Content/Ui/Icons와 나눈다, 22.5절 ST8a4 6).
-constexpr StringView EditorIconDirectory = "Content/Editor/Icons";
 // 사용자 단축키 파일 폴더다(UserDataDirectory 아래 — 배치 파일과 같은 사용자 층, 26장 STD87).
 constexpr StringView KeyBindingsDirectory = "/RocksStrata/Config";
-// 최근 프로젝트 파일 폴더다(UserDataDirectory 아래 — 30장 STD125).
-constexpr StringView RecentProjectsDirectory = "/RocksStrata";
 
-// 주 창 제목과 기본 크기(논리 픽셀)다.
-// 제품 이름이라 번역하지 않는다.
+// 주 창 제목이다. 제품 이름이라 번역하지 않는다.
 constexpr TextLiteral ShellTitle = Invariant("Rocks Strata");
-constexpr uint32 ShellWidth = 1600;
-constexpr uint32 ShellHeight = 900;
-// 시작 화면을 넘기기 전 그리지 않은 Step 뒤에 기다리는 시간(밀리초)이다(16.14절).
-constexpr uint32 SplashPollMilliseconds = 16;
-// 글자 레이블을 패널 셰이퍼로 묶어 만드는 함수다(창 제목·메뉴·탭·상태 표시줄·패널 — 그 창의
-// 언어로 풀린다, Docs/Design/Localization 9.2c절 LZ2c2). 실패는 원인을 남긴다. Delegate는 복사되지
-// 않으므로 쓰는 곳마다 새로 만든다.
-PanelLabelFactory MakeLabelFactory(Allocator& allocator,
-                                   const SharedPtr<ui::TextShaper>& shaper) noexcept {
-    Allocator* labels = &allocator;
-    return PanelLabelFactory::CreateLambda(
-        [labels, shaper](const Text& text, const ui::FontStyle& style) noexcept {
-            auto label = ui::MakeStyledLabel(*labels, shaper, text, style);
-            if (!label) {
-                Log::Error(LogEditorFramework, "A shell label could not be made ({Error}): {Text}",
-                           ErrorCodeName(label.Error()), text.SourcePattern());
-            }
-
-            return label;
-        });
-}
-
-// 셸 스타일 등록부와 그 안의 StrataStyle 집합이다(집합은 셸 수명 동안 SharedPtr로 쥔다 — 등록부의
-// FindSetRaw 주소는 다음 등록까지만 유효하다).
-struct ShellStyles {
-    SharedPtr<ui::StyleRegistry> registry;
-    SharedPtr<ui::StyleSet> strata;
-};
-
-// 셸 스타일 등록부를 만든다: 표준 집합 위에 StrataStyle(부모 EditorStyle)을 등록한다(16.13절).
-Result<ShellStyles> MakeShellStyles(Allocator& allocator) noexcept {
-    auto registry = ui::CreateStandardStyleRegistry(allocator);
-    if (!registry) {
-        return Result<ShellStyles>::Failure(registry.Error());
-    }
-
-    auto strata = SharedPtr<ui::StyleSet>::TryMake(allocator, allocator);
-    if (!strata) {
-        return Result<ShellStyles>::Failure(strata.Error());
-    }
-
-    Result<void> added = AddStrataStyles(*strata.Value());
-    if (added) {
-        added = registry.Value()->Register(StrataStyleName, strata.Value());
-    }
-
-    if (!added) {
-        return Result<ShellStyles>::Failure(added.Error());
-    }
-
-    return Result<ShellStyles>::Success({.registry = registry.Value(), .strata = strata.Value()});
-}
-
-// 시작 화면을 넘긴다(16.14절, Docs/Design/SplashScreen 9.4절 2): 숨긴 주 창을 한 번 그리고 시작
-// 화면의 최소 표시 시간이 지나면 주 창을 보인다. 보인 뒤 한 프레임을 더 그린 다음 시작 화면을
-// 닫는다 (숨긴 창에 낸 present가 보이는 순간 남는다는 보장이 없다 — 빈 창 틈을 없앤다). UE는 게임
-// 경로가 첫 프레임 뒤 닫고 에디터는 주 창을 만들기 전에 닫는다 — Strata는 게임 경로처럼 늦게
-// 닫는다. 주 창이 그 사이 닫히면 시작 화면만 닫는다. 어느 길이든 시작 화면은 닫힌다.
-Result<void> ShowAfterSplash(const EditorShellArgs& args, ui::UiWindowSet& windows,
-                             ui::UiWindow& primary) noexcept {
-    bool painted = false;
-    bool shown = false;
-    while (!primary.NativeWindow().IsCloseRequested()) {
-        auto stepped = windows.Step();
-        if (!stepped) {
-            Log::Error(LogEditorFramework, "The shell frame failed before showing ({Error})",
-                       ErrorCodeName(stepped.Error()));
-            args.hideSplash(args.splash);
-            return Result<void>::Failure(stepped.Error());
-        }
-
-        if (shown && stepped.Value()) {
-            args.hideSplash(args.splash);
-            return Result<void>::Success();
-        }
-
-        painted = painted || stepped.Value();
-        if (!shown && painted && args.canHideSplash(args.splash)) {
-            // 보이면 창이 다시 그리기를 요청하므로 다음 Step이 그린다.
-            primary.NativeWindow().ShowAndActivate();
-            shown = true;
-            continue;
-        }
-
-        if (!stepped.Value()) {
-            platform::WaitForMessages(SplashPollMilliseconds);
-        }
-    }
-
-    args.hideSplash(args.splash);
-    return Result<void>::Success();
-}
+// 사람 실행 주 창의 복원 크기(논리 픽셀)다. 창은 처음 최대화로 연다(20장 STD279 — UE
+// FRootWindowLocation 기본 WindowSize 1280×720·InitiallyMaximized 참).
+constexpr uint32 ShellWidth = 1280;
+constexpr uint32 ShellHeight = 720;
+// 사람 없는 실행(self-test·snapshot)의 숨긴 주 창 크기다. 배치·캡처 검사가 모니터와 무관한
+// 크기를 보게 고정한다.
+constexpr uint32 ShellHeadlessWidth = 1600;
+constexpr uint32 ShellHeadlessHeight = 900;
+// 단조 시계 ns를 초로 바꾸는 배율이다(편집 World 프레임 시간 — 37.18절 STD278).
+constexpr double NanosecondsToSeconds = 1.0e-9;
 
 // 사용자 단축키 파일을 켠다(26장 STD87 — UserDataDirectory/RocksStrata/Config). 뿌리를 얻지
 // 못하면 Warning 뒤 파일 없이 간다(바꾼 단축키가 남지 않는다).
@@ -229,32 +144,6 @@ void EnableKeyBindingsFile(Allocator& allocator, EditorCommands& commands) noexc
                      "are not saved",
                      ErrorCodeName(enabled.Error()));
     }
-}
-
-// 최근 프로젝트 파일을 읽는다(30장 STD125 — UserDataDirectory/RocksStrata). 참이면 읽었다(형식
-// 오류·읽기 실패는 저장소가 원인을 남기고 빈 목록이다). 뿌리를 얻지 못하면 Warning 뒤 거짓이다(최근
-// 목록 없이 간다).
-bool LoadRecentProjects(Allocator& allocator, RecentProjects& recent) noexcept {
-    String directory(allocator);
-    auto found = UserDataDirectory(directory);
-    if (found) {
-        found = directory.TryAppend(RecentProjectsDirectory);
-    }
-
-    if (found) {
-        auto loaded = recent.Load(directory.View());
-        found = loaded ? Result<void>::Success() : Result<void>::Failure(loaded.Error());
-    }
-
-    if (!found) {
-        Log::Warning(LogEditorFramework,
-                     "The recent project list could not be loaded ({Error}); it is not kept this "
-                     "run",
-                     ErrorCodeName(found.Error()));
-        return false;
-    }
-
-    return true;
 }
 
 // 지금 프로젝트를 최근 목록 맨 앞에 넣고 저장한다(30.4절 8 ST7c2). 실패는 Warning이다(저장소가 쓰기
@@ -391,6 +280,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 나중에, 표보다 먼저 부순다(연결 World가 먼저 빠진다). 시작은 원천 Start 바로 뒤다.
     ShellSceneConnection sceneConnection(allocator, *args.modules, assets.Types(), assets.Names(),
                                          scenes, outerSubsystems);
+    // 편집 World Sparks의 에셋 리터럴·필드 값은 저작 색인이 답한다(ScriptRuntime 51장 ea-D5). 편집
+    // session보다 나중에 부순다.
+    const ScriptAssetIndexLookup sparksAssetLookup(allocator, assets.Session().Service().Index());
     ShellSparksEditScripts sparksEditScripts(allocator, outerSubsystems, notifications);
     ShellLevels levels(allocator, assets, shaper.Value(),
                        args.modules->Services().Find<WorldSubsystemCatalog>(), args.settings,
@@ -423,16 +315,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             : ShellTryoutScripts{.projectDirectory = projectDirectory,
                                  .projectName = args.projectName,
                                  .configuration = args.buildConfiguration};
-    // 편집 World의 Sparks 프로그램은 Tryout과 같은 목록이다(32.128절 b-D1). 첫 레벨은 프레임
-    // 루프에서 열린다(시작 레벨·자동 저장 복구). 셸에는 아직 AssetManager가 없다(Strata ST9b4 —
-    // 그때까지 에셋 리터럴을 쓰는 프로그램은 편집 World에 묶이지 않는다, b-D2·EI6f3b3).
-    // 레벨 사본의 임시 Registry는 셸 hook 표의 binder가 같은 프로그램으로 묶는다(32.129절 c-D2 —
-    // 셸 타입·태그 사전·설정 문맥).
-    sparksEditScripts.Start(tryoutScripts, assets.Session().Layout(), nullptr,
-                            {.hooks = &assets.Hooks(),
-                             .types = &assets.Types(),
-                             .tags = shellTags.Dictionary(),
-                             .settings = args.settings});
     ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings,
                        assets.Session().Layout(), &assetSource,
                        {args.bootTryoutSettings, args.bootTryoutState}, tryoutScripts,
@@ -516,7 +398,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        [&levels]() noexcept { return levels.SaveLevel(); }));
     // Advanced Copy Here 앞 저장 물음은 나가기와 같은 사슬이다(36장 36.3절 23).
     folderSaving.SetPrompts(&exits);
-    ShellProjectSwitch projectSwitch(allocator, exits, notifications, args.executablePath,
+    ShellProjectSwitch projectSwitch(allocator, &exits, notifications, args.executablePath,
                                      args.launchArguments, currentDescriptor.View());
     projectSwitch.SetTextContextProvider(args.textService);
 
@@ -999,19 +881,21 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 4b STD232 — UE도 편집 World Tick 뒤 viewport를 그린다). 같은 프레임 입력의 편집과 앞선 프레임
     // 갱신의 메시 로드 통지가 이번 장면에 실린다. 그 사이에 구운 조명이 아직 맞는지 다시 물어, 고친
     // 광원이 닿는 물체가 같은 프레임에 라이트맵을 놓는다(Ignis 14.9.10절).
-    struct PreDrawTargets {
-        ShellSceneRendering* scenes;
-        EditorLevelSession* levels;
-        ShellLightingValidity* lightingValidity;
-    };
-    PreDrawTargets preDrawTargets{
-        .scenes = &scenes, .levels = &levels.Session(), .lightingValidity = &lightingValidity};
-    PreDrawTargets* preDraw = &preDrawTargets;
-    windows.SetPreDrawUpdate(Delegate<void()>::CreateLambda([preDraw]() noexcept {
-        preDraw->levels->UpdateWorldFrame();
-        preDraw->lightingValidity->UpdateWorld(preDraw->levels->GetWorld());
-        preDraw->scenes->Frame();
-    }));
+    // 편집 World 시계는 hook 사이의 실제 시간만큼 흐른다(37.18절 STD278 — UE LEVELTICK_TimeOnly).
+    // 첫 hook은 0이고, 긴 멈춤 뒤의 큰 값은 World 게임 프레임 시간 최대가 view delta를 자른다.
+    ShellSceneRendering* sceneRendering = &scenes;
+    EditorLevelSession* levelSession = &levels.Session();
+    ShellLightingValidity* bakedLighting = &lightingValidity;
+    windows.SetPreDrawUpdate(Delegate<void()>::CreateLambda(
+        [sceneRendering, levelSession, bakedLighting, lastFrame = uint64{0}]() mutable noexcept {
+            const uint64 now = platform::MonotonicNanoseconds();
+            const double frameSeconds =
+                lastFrame == 0 ? 0.0 : static_cast<double>(now - lastFrame) * NanosecondsToSeconds;
+            lastFrame = now;
+            levelSession->UpdateWorldFrame(frameSeconds);
+            bakedLighting->UpdateWorld(levelSession->GetWorld());
+            sceneRendering->Frame();
+        }));
     ROCKS_ON_SCOPE_EXIT {
         progress.DetachWindows();
     };
@@ -1132,9 +1016,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     platform::WindowDesc desc;
     desc.title = ShellTitle.Source();
-    desc.width = ShellWidth;
-    desc.height = ShellHeight;
+    desc.width = headless ? ShellHeadlessWidth : ShellWidth;
+    desc.height = headless ? ShellHeadlessHeight : ShellHeight;
     desc.centerInWorkArea = true;
+    desc.initiallyMaximized = !headless;
     // 사람 없는 실행과 시작 화면이 있는 실행은 숨긴 채 만든다(시작 화면은 첫 프레임 뒤 넘긴다).
     const bool splash = args.splash != nullptr;
     desc.visible = !headless && !splash;
@@ -1271,6 +1156,16 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // viewport 장면 재료는 원천 바로 뒤, 레벨이 열리기 전에 선다(37.13절 1 — 시작·복구 레벨은
     // 루프 안에서 열린다).
     sceneConnection.Start(assetSource, levels.Session());
+    // 편집 World의 Sparks 프로그램은 Tryout과 같은 목록이다(32.128절 b-D1). viewport AssetManager가
+    // 선 뒤이고 첫 레벨이 열리기 전이다(시작 레벨·자동 저장 복구는 프레임 루프). 알림 서비스가 붙은
+    // 뒤라 프로그램 읽기 실패도 알림으로 보인다(51장 ea-D5). 레벨 사본의 임시 Registry는 셸 hook
+    // 표의 binder가 같은 프로그램으로 묶는다(32.129절 c-D2 — 셸 타입·태그 사전·설정 문맥).
+    sparksEditScripts.Start(tryoutScripts, assets.Session().Layout(),
+                            {.manager = sceneConnection.Manager(), .lookup = &sparksAssetLookup},
+                            {.hooks = &assets.Hooks(),
+                             .types = &assets.Types(),
+                             .tags = shellTags.Dictionary(),
+                             .settings = args.settings});
     shellTags.NotifyIfFailed(notifications);
     assets.WorldSettingsClass().NotifyIfFailed(notifications);
 
@@ -1461,16 +1356,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         projectsWindow.Refresh();
     }
 
-    // 엔진 전용 사람 실행은 Open Project 창을 연다(30장 STD126 개정 17 — 프로젝트를 고르는 자리,
-    // 주 창을 보인 뒤).
-    if (!headless && projectDirectory.IsEmpty()) {
-        if (auto opened = projectsWindow.Open(); !opened) {
-            Log::Warning(LogEditorFramework,
-                         "The Open Project window could not be opened ({Error})",
-                         ErrorCodeName(opened.Error()));
-        }
-    }
-
     if (auto ran = windows.Run(); !ran) {
         Log::Error(LogEditorFramework, "The shell loop stopped ({Error})",
                    ErrorCodeName(ran.Error()));
@@ -1529,6 +1414,11 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
 
     if (args.selfTest && args.snapshot) {
         Log::Error(LogEditorFramework, "--self-test and --snapshot cannot be combined");
+        return ExitCode(ShellExit::InvalidArguments);
+    }
+
+    if (args.homeTest && !args.selfTest) {
+        Log::Error(LogEditorFramework, "--home-test needs --self-test");
         return ExitCode(ShellExit::InvalidArguments);
     }
 
@@ -1661,6 +1551,12 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         Log::Error(LogEditorFramework, "The shell font could not be initialized ({Error})",
                    ErrorCodeName(initialized.Error()));
         return ExitCode(ShellExit::FontsFailed);
+    }
+
+    // 프로젝트 없는 사람 실행과 홈 self-test는 홈 창이다(43장 STD259·43.4.1절 1 — 주 창 재료를
+    // 만들지 않는다).
+    if ((!headless && args.projectDirectory.IsEmpty()) || (args.selfTest && args.homeTest)) {
+        return RunHome(args, renderer, font, notifications_);
     }
 
     return RunWindows(args, renderer, font, scenes, extensions_, kinds_, menus_, commands_,

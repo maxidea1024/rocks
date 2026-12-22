@@ -1095,6 +1095,14 @@ TEST(StreamedBulk_LeaseAndThreadRules) {
                 &off) == platform::ThreadStatus::Success);
     (void)thread.Join();
     CHECK(off.error == ErrorCode::WrongThread);
+    // 다른 문맥의 접근 scope 안(World Tick 안의 Subsystem 등)에서도 열린다(20절 3 — 매니저
+    // 문맥으로 Package를 빌린다).
+    {
+        constexpr ContextId ForeignContext{0x464f524549474eull, 1};
+        ObjectAccessScope foreign(ObjectAccessContext{ForeignContext});
+        auto inForeign = manager.OpenStreamedBulk(other, pixels);
+        CHECK(inForeign.IsOk());
+    }
 
     AssetEnv zeroEnv;
     REQUIRE(zeroEnv.Ready());

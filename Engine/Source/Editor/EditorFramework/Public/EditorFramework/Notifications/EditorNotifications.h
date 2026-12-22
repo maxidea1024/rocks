@@ -57,6 +57,9 @@ public:
     // info에 하이퍼링크 "Show Log"(UE 기본 글 — hyperlinkText를 비운다)를 달아 누르면 Output Log
     // 패널을 열게 한다. Show Log 동작이 없으면(셸 밖) 달지 않고 Warning과 거짓이다.
     bool AddShowLogLink(ui::NotificationInfo& info) noexcept;
+    // Show Log 동작이 달려 있는지다(주 창 셸 — 홈 창은 Output Log가 없어 거짓, Docs/Design/
+    // RocksStrata 43.4.1절 2).
+    bool HasShowLog() const noexcept;
 
     // Show Log 동작을 부른다(하이퍼링크·self-test). 동작이 없으면 Warning과 거짓이다.
     bool ShowLog() noexcept;

@@ -12,8 +12,8 @@ namespace rocks::render {
 namespace {
 
 // section 하나가 만드는 그리기 항목 상한이다(depth·velocity·base pass·그림자 depth·Wireframe —
-// 42.5c절 RN6c).
-constexpr usize DrawItemsPerSection = 5;
+// 42.5c절 RN6c, 편집 hit proxy — 49.4절 SP-RN2a).
+constexpr usize DrawItemsPerSection = 6;
 
 // 편집 Wireframe 항목(42.5c절 RN6c)이다: WPO section은 section 머티리얼과 그 컬(UE 원래 머티리얼
 // 경로 — 정점 변형·마스크가 남는다), 나머지는 머티리얼 없음·컬 없음(UE WireframeMaterial)이다.
@@ -23,6 +23,16 @@ DrawItemKey WireframeItem(const material::MaterialShaderTraitsFixed& traits, Ren
     return WireframeMaterialNeeded(traits)
                ? DrawItemKey{MeshPass::Wireframe, mesh, cull, material, section}
                : DrawItemKey{MeshPass::Wireframe, mesh, graphics::CullMode::None, {}, section};
+}
+
+// 편집 hit proxy 항목(49.4절 SP-RN2a — UE TryAddMeshBatch)이다: 마스크·양면·WPO·PDO section은
+// section 머티리얼과 그 컬, 나머지는 머티리얼 없이 물체 컬(UE 기본 머티리얼 대체 — 양면은 머티리얼
+// 경로라 여기 오는 컬은 늘 물체 컬이다)이다.
+DrawItemKey HitProxyItem(MeshPass pass, const material::MaterialShaderTraitsFixed& traits,
+                         RenderMeshId mesh, graphics::CullMode cull, RenderMaterialId material,
+                         uint32 section) noexcept {
+    return HitProxyMaterialNeeded(traits) ? DrawItemKey{pass, mesh, cull, material, section}
+                                          : DrawItemKey{pass, mesh, cull, {}, section};
 }
 
 // 아래 둘은 용량을 먼저 확보한 배열만 부른다(실패하지 않는다 — Reserve).
@@ -107,7 +117,7 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
       removedRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
       lights_(allocator), captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
-      terrains_(allocator) {
+      heterogeneousVolumes_(allocator), terrains_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -124,6 +134,10 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     }
 
     if (auto reserved = localFogVolumes_.Reserve(changes); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = heterogeneousVolumes_.Reserve(changes); !reserved) {
         return reserved;
     }
 
@@ -401,6 +415,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             (void)sections.states.TryPushBack(
                 SectionState{RenderMaterialVerdict::Draw, RenderMaterialReason::None});
         }
+
         for (const RenderMaterialId material : desc.sectionMaterials) {
             if (!material.IsNull()) {
                 materials.AddUser(material);
@@ -1029,6 +1044,8 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
 
             (void)sections.items.TryPushBack(
                 WireframeItem(material->traits, mesh_[row], cull, id, section));
+            (void)sections.items.TryPushBack(HitProxyItem(
+                MeshPass::HitProxyTranslucent, material->traits, mesh_[row], cull, id, section));
             continue;
         }
 
@@ -1043,6 +1060,8 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                     : DrawItemKey{MeshPass::ShadowDepth, mesh_[row], cull, {}, section});
             (void)sections.items.TryPushBack(
                 WireframeItem(material->traits, mesh_[row], cull, id, section));
+            (void)sections.items.TryPushBack(
+                HitProxyItem(MeshPass::HitProxy, material->traits, mesh_[row], cull, id, section));
             continue;
         }
 
@@ -1067,6 +1086,8 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                 ? DrawItemKey{MeshPass::ShadowMaterial, mesh, cull, id, section}
                 : DrawItemKey{MeshPass::ShadowDepth, mesh, cull, {}, section});
         (void)sections.items.TryPushBack(WireframeItem(material->traits, mesh, cull, id, section));
+        (void)sections.items.TryPushBack(
+            HitProxyItem(MeshPass::HitProxy, material->traits, mesh, cull, id, section));
     }
 
     velocityExcluded_ += sections.velocityExcluded;

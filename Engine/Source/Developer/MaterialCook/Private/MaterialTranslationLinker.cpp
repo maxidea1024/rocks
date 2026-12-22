@@ -24,11 +24,12 @@ namespace {
 enum class LinkTable : uint8 {
     Textures,
     Collections,
-    SubsurfaceProfiles
+    SubsurfaceProfiles,
+    SparseVolumeTextures
 };
 
 // role이 table의 참조인가(텍스처는 Texture·CurveAtlas, 컬렉션은 Collection, profile은
-// SubsurfaceProfile 역할).
+// SubsurfaceProfile, SVT는 SparseVolumeTexture 역할).
 bool InLinkTable(material::MaterialAssetReferenceRole role, LinkTable table) noexcept {
     switch (table) {
     case LinkTable::Textures:
@@ -38,6 +39,8 @@ bool InLinkTable(material::MaterialAssetReferenceRole role, LinkTable table) noe
         return role == material::MaterialAssetReferenceRole::Collection;
     case LinkTable::SubsurfaceProfiles:
         return role == material::MaterialAssetReferenceRole::SubsurfaceProfile;
+    case LinkTable::SparseVolumeTextures:
+        return role == material::MaterialAssetReferenceRole::SparseVolumeTexture;
     }
 
     return false;
@@ -60,6 +63,15 @@ uint32 ReferenceIndex(const MaterialTranslationLinkInputs& inputs, Span<const Ob
     }
 
     return material::NoMaterialReference;
+}
+
+// 텍스처 asset의 번호다. 번호 공간은 종류가 정한다(SVT는 SVT 표 — MaterialSystem 6.14절 2항).
+uint32 TextureReferenceIndex(const MaterialTranslationLinkInputs& inputs, bool sparseVolume,
+                             Guid asset) noexcept {
+    return sparseVolume ? ReferenceIndex(inputs, inputs.references->sparseVolumeTextures.View(),
+                                         asset, LinkTable::SparseVolumeTextures)
+                        : ReferenceIndex(inputs, inputs.references->textures.View(), asset,
+                                         LinkTable::Textures);
 }
 
 // 정체의 출처다(정체 순 — 이진 탐색). 없으면 null이다.
@@ -166,9 +178,9 @@ MaterialTranslationLinker::Finish(NamePool& names,
         return Result<bool>::Success(true);
     }
 
-    const auto textureIndex = [this](Guid asset) noexcept {
-        return ReferenceIndex(inputs_, inputs_.references->textures.View(), asset,
-                              LinkTable::Textures);
+    const auto textureIndex = [this](material::MaterialParameterType type, Guid asset) noexcept {
+        return TextureReferenceIndex(
+            inputs_, type == material::MaterialParameterType::SparseVolumeTexture, asset);
     };
     if (auto emitted = table_->Emit(names, textureIndex, parameters); !emitted) {
         return Result<bool>::Failure(emitted.Error());
@@ -227,13 +239,14 @@ MaterialTranslationLinker::LinkTextures(const MaterialTranslationLinkSource& sou
             textureAsset = table_->DefaultTexture(parameter);
         }
 
-        const uint32 texture = ReferenceIndex(inputs_, inputs_.references->textures.View(),
-                                              textureAsset, LinkTable::Textures);
+        const bool sparseVolume = slot.kind == material::IrTextureKind::SparseVolumeTexture;
+        const uint32 texture = TextureReferenceIndex(inputs_, sparseVolume, textureAsset);
         if (texture == material::NoMaterialReference) {
             Log::Error(LogMaterialCook,
                        "Material {Asset}: texture {Texture} of slot {Slot} is not in the "
-                       "material's referenced textures",
-                       inputs_.asset, textureAsset, slot.id);
+                       "material's referenced {Table}",
+                       inputs_.asset, textureAsset, slot.id,
+                       sparseVolume ? "sparse volume textures" : "textures");
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 

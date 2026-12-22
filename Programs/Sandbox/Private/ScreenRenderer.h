@@ -15,6 +15,7 @@
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RendererLaneScenes.h>
+#include <Renderer/TemporalUpscalerRegistry.h>
 #include <Task/WorkerScheduler.h>
 #include <UiRender/UiFramePacket.h>
 #include <UiRender/UiLaneRenderer.h>
@@ -78,8 +79,9 @@ inline constexpr uint32 InspectorViewCount = 7;
 // HDR 표시 텍스처의 값이다(장면 가운데 cube와 같은 색 — self-test가 같은 CPU 기준을 쓴다).
 inline constexpr float InspectorHdrColor[3] = {2.0f, 1.0f, 0.5f};
 
-// lane이 남길 수 있는 capture 자리 수다(self-test가 프레임마다 다른 표시를 읽는다).
-inline constexpr uint32 MaxCaptureSlots = 64;
+// lane이 남길 수 있는 capture 자리 수다(self-test가 프레임마다 다른 표시를 읽는다 — 쿠킹
+// 텍스처 시험이 텍스처마다 두 자리를 쓰므로 TestContent 텍스처가 늘면 함께 늘린다).
+inline constexpr uint32 MaxCaptureSlots = 128;
 
 // 표시하는 텍스처의 셰이더 성분 계열이다(PixelFormatInfo::shaderType — 정수 형식은 Load 엔트리).
 enum class InspectorComponent : uint8 {
@@ -134,9 +136,17 @@ struct ScreenPacket {
         render::SubsurfaceSamplingChannel::MaxMeanFreePath;
     // 장치 기본 이방성이다(Renderer 33.2절 — 게임 lane이 render.max_anisotropy를 읽어 싣는다).
     uint32 maxAnisotropy = graphics::DefaultDeviceMaxAnisotropy;
+    // sparse volume texture GPU 자원을 만드는가다(Renderer 48.8절 4 —
+    // render.sparse_volume_texture).
+    bool sparseVolumeTextures = true;
+    // 스트리밍 설정이다(Renderer 48.9절 9 — render.sparse_volume_texture.streaming.*).
+    render::SparseVolumeTextureStreamingSettings sparseVolumeTextureStreaming;
     // 지형 렌더 설정이다(Renderer 45.2.9절 TNR1b3 — 게임 lane이 TerrainRenderSettingsFromCVars()로
     // 싣는다).
     render::TerrainRenderSettings terrain;
+    // 후처리 사슬 설정이다(Renderer 41.6c절 개정 606 — 게임 lane이 PostChainSettingsFromCVars()로
+    // 싣는다).
+    render::PostChainSettings postChain;
     graphics::ClearColor clear;
     render::TonemapConstants tonemap;
     // null이 아니면 마지막 pass 뒤 스왑체인 내용(UI 포함)을 이 텍스처(RGBA8UnormSrgb RenderTarget,
@@ -202,10 +212,12 @@ struct ScreenRendererStats {
 };
 
 // 렌더 lane 처리기다. 엔진 렌더 자원·파이프라인 캐시·그래프 풀·UI 렌더러를 lane에서 만들고 lane에서
-// 정리한다. allocator와 host는 이 객체보다 오래 산다.
+// 정리한다. allocator와 host는 이 객체보다 오래 산다. upscalers는 플러그인 업스케일러 공장
+// 등록부(호스트 서비스 — Renderer 50.7절 UP3c, null이면 엔진 FSR만)이고 이 객체보다 오래 산다.
 class ScreenRenderer final : public render::RenderLaneProcessor {
 public:
-    ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host) noexcept;
+    ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host,
+                   const render::TemporalUpscalerRegistry* upscalers = nullptr) noexcept;
     ~ScreenRenderer() noexcept;
     ScreenRenderer(const ScreenRenderer&) = delete;
     ScreenRenderer& operator=(const ScreenRenderer&) = delete;
@@ -273,6 +285,9 @@ private:
                         graphics::SwapChainHandle swapChain, const ScreenPacket& packet) noexcept;
     // 그래프 실행 뒤 장면 도우미가 넘긴 handle을 lane Retire한다.
     void RetireSceneHandles(render::RenderLaneContext& context) noexcept;
+    // 그래프 없이 끝나는 프레임의 장면 프레임을 닫는다(SVT 소스 놓기·picking 거부 결과 —
+    // RendererLaneScenes::FinishFrame) 뒤 장면 handle을 회수한다.
+    void DropSceneFrame(render::RenderLaneContext& context, const ScreenPacket& packet) noexcept;
     // 장면 pass(BasePass·Tonemap)를 더한다. 실패하면 false다(통계를 올렸다).
     bool AddScenePasses(render::RenderFrameContext& context, render::RenderGraph& graph,
                         graphics::SwapChainHandle swapChain, const ScreenPacket& packet) noexcept;
@@ -290,7 +305,8 @@ private:
                                            const ScreenPacket& packet) noexcept;
     // 그래프를 실행하고 capture를 slot 자리에 읽는다. 그래프가 실패하면 false다.
     bool FinishFrame(render::RenderFrameContext& context, render::RenderGraph& graph,
-                     graphics::TextureHandle capture, uint32 slot) noexcept;
+                     graphics::TextureHandle capture, uint32 slot,
+                     Span<const render::RendererFramePacket> scenes) noexcept;
 
     Allocator& allocator_;
     const render::EngineShaderHost& host_;

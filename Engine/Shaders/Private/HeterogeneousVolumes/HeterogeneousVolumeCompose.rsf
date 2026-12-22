@@ -1,0 +1,50 @@
+// 이종 볼륨 합성 PS다(엔진 셰이더 타입 HeterogeneousVolumeComposePixel — Docs/Design/Renderer 47.5b절 HV2, UE
+// HeterogeneousVolumesComposite.usf HeterogeneousVolumesCompositeCS). FullscreenTriangleVertex와 짝이고 장면 색에
+// 색 One·SrcAlpha, alpha Zero·SrcAlpha로 섞는다: 장면 rgb = 휘도 + 장면 rgb × T, 장면 a = 장면 a × T(UE RWColor.rgb =
+// Radiance.rgb + Color.rgb × Transmittance, RWColor.a = Color.a × Transmittance). 휘도는 단일 산란 CS가 노출 전 배율을
+// 곱해 둔 값이다. 휘도는 view 픽셀 ÷ 남은 배율(47.5d절 HV5 — 업샘플 뒤, 그리기별 상수 factors.x)에서 읽는다(UE
+// ViewPixelCoord / DownsampleFactor).
+//
+// 반투명 합성(47.5e절 HV6c1 — UE HeterogeneousVolumesCompositeCS bUseAVSM)이 켜진 view(factors.w ≠ 0)는 T를 장면 깊이
+// 점(하늘은 최소 깊이)의 카메라 맵(factors.z — 기록 위치) 투과율로 바꾼다. 맵이 없으면(−1) T = 1이다(UE 그대로 — 해상도 0
+// 맵은 투과율 1).
+//
+// HeterogeneousVolumeHoldoutComposePixel(47.5d절 HV5 — UE :207–216)은 합성 뒤 alpha만 더한다(색 쓰기 mask A, One·One —
+// 결과 a = 장면 a × T + holdout). holdout은 view 픽셀 ÷ 처음 축소 배율(factors.y)에서 읽는다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/HeterogeneousVolumeComposeParameters.rsh"
+#include "/Engine/Generated/RendererShaders/HeterogeneousVolumeComposeConstants.rsh"
+
+#define HETEROGENEOUS_VOLUME_SHADOW_DATA heterogeneousVolumeComposeLightData
+#define HETEROGENEOUS_VOLUME_SHADOW_AVSM heterogeneousVolumeShadowAvsm
+#include "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeShadowSampling.rsh"
+
+// reversed-Z 하늘(0)을 대신하는 최소 깊이다(UE HAS_INVERTED_Z_BUFFER max(0.000000000001, DeviceZ)).
+static const float HeterogeneousVolumeComposeMinDeviceZ = 0.000000000001;
+
+float4 HeterogeneousVolumeComposePixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int factor = max(HeterogeneousVolumeComposeRoot.factors.x, 1);
+    float4 radiance = heterogeneousVolumeRadiance.Load(int3(int2(uint2(svPosition.xy) / uint(factor)), 0));
+    const int record = HeterogeneousVolumeComposeRoot.factors.z;
+    if (HeterogeneousVolumeComposeRoot.factors.w != 0) {
+        radiance.a = 1.0;
+    }
+
+    if (HeterogeneousVolumeComposeRoot.factors.w != 0 && record >= 0) {
+        // 픽셀 중심 → view 사각형 안 ndc(위가 +y) → clip → translated world(UE SvPositionToTranslatedWorld)다.
+        const float deviceZ =
+            max(heterogeneousVolumeSceneDepth.Load(int3(int2(svPosition.xy), 0)), HeterogeneousVolumeComposeMinDeviceZ);
+        const float2 viewUv = (svPosition.xy - viewRectMin) * invRenderSize;
+        const float4 clip = float4(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0, deviceZ, 1.0);
+        const float4 homogeneous = mul(clip, clipToTranslatedWorld);
+        radiance.a = SampleHeterogeneousVolumeCameraMap(uint(record), homogeneous.xyz / homogeneous.w);
+    }
+
+    return radiance;
+}
+
+float4 HeterogeneousVolumeHoldoutComposePixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int factor = max(HeterogeneousVolumeComposeRoot.factors.y, 1);
+    return float4(0.0, 0.0, 0.0, heterogeneousVolumeHoldout.Load(int3(int2(uint2(svPosition.xy) / uint(factor)), 0)));
+}

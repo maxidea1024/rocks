@@ -10,6 +10,7 @@
 #include <MaterialSchema/MaterialUnrealClassEntry.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
 #include <NodeGraph/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyWriter.h>
 #include <Meta/TypeSchema.h>
 #include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphIdSource.h>
@@ -618,18 +619,11 @@ TEST(MaterialSchema_VocabularyNames) {
 TEST(MaterialSchema_PrerequisiteIdsMatchTable) {
     // 19.4.1절 표의 행 순서다.
     const StringView table[] = {
-        "MPQ-TextureCollection",
-        "MPQ-SparseVolumeTexture",
-        "MPQ-VirtualTexture",
-        "MPQ-ExternalTexture",
-        "MPQ-Font",
-        "MPQ-SpecularProfile",
-        "MPQ-ToonShading",
-        "MPQ-NeuralProfile",
-        "MPQ-PhysicalMaterial",
-        "MPQ-VirtualizedGeometry",
-        "MPQ-ColoredTransmittance",
-        "MPQ-AlphaHoldout",
+        "MPQ-TextureCollection",   "MPQ-VirtualTexture",
+        "MPQ-ExternalTexture",     "MPQ-Font",
+        "MPQ-SpecularProfile",     "MPQ-ToonShading",
+        "MPQ-NeuralProfile",       "MPQ-PhysicalMaterial",
+        "MPQ-VirtualizedGeometry", "MPQ-ColoredTransmittance",
         "MPQ-LightBake",
     };
     static_assert(sizeof(table) / sizeof(table[0]) + 1 == MaterialPrerequisiteCount,
@@ -1334,6 +1328,295 @@ TEST(MaterialSchema_UnrealClassTableMatchesCatalogFile) {
 
         CHECK(defined);
     }
+}
+
+// 새 노드 속성(Docs/Design/MaterialEditor 5.8절 ME1e 세부 2·5 — UE CreateMaterialExpressionEx):
+// 쓴 Record의 schema가 정의와 같고 쓰지 않은 값은 struct 기본값, textDefaults, 파라미터 Guid와 같은
+// 종류끼리 겹치지 않는 이름("Param" → "Param_1"), 함수 입력 id, UE가 새 노드에서 켜는 bool 칸.
+// ids가 null(시험 노드)이면 Guid·이름 겹침 피하기를 하지 않는다.
+struct NewNodeEnv {
+    NewNodeEnv() noexcept : document(env.allocator), view(document, env.registry) {
+        ready = env.ready &&
+                env.catalog
+                    .RegisterGroups(env.registry, env.material, BuiltinMaterialNodeGroups(),
+                                    ModuleLease())
+                    .IsOk() &&
+                env.catalog
+                    .RegisterGroups(env.registry, env.function, BuiltinMaterialNodeGroups(),
+                                    ModuleLease())
+                    .IsOk();
+        document.domain = env.material.Domain();
+        nodegraph::Graph main(env.allocator);
+        main.id = Guid{1, 1};
+        document.mainGraph = main.id;
+        ready = ready && document.graphs.TryPushBack(Move(main)).IsOk();
+    }
+
+    // type 종류의 서술과 새 속성이다(실패하면 빈 Record·written 거짓).
+    Array<uint8> Write(const MaterialGraphSchema& schema, StringView type,
+                       nodegraph::GraphIdSource* ids, bool& written) noexcept {
+        Array<uint8> out(env.allocator);
+        written = false;
+        const nodegraph::RegisteredNodeType* registered =
+            env.registry.FindNodeType(schema.Domain(), env.Intern(type));
+        if (registered == nullptr) {
+            return out;
+        }
+
+        written = static_cast<bool>(
+            schema.WriteNewNodeProperties(view, registered->descriptor, ids, env.allocator, out));
+        return out;
+    }
+
+    const TypeSchema& PropertiesOf(StringView type) noexcept {
+        return env.catalog.Find(env.Intern(type))->propertiesSchema();
+    }
+
+    // 주 그래프에 type 노드를 속성 bytes로 더한다.
+    bool AddNode(Guid id, StringView type, const Array<uint8>& bytes) noexcept {
+        nodegraph::GraphNode node = MakeNode(env, id, env.Intern(type));
+        return node.properties.bytes.TryAppend(bytes.View()) &&
+               document.graphs[0].nodes.TryPushBack(Move(node));
+    }
+
+    SchemaEnv env;
+    nodegraph::GraphDocument document;
+    nodegraph::GraphReadView view;
+    bool ready = false;
+};
+
+TEST(MaterialNewNodeProperties_DefaultsAndText) {
+    NewNodeEnv node;
+    REQUIRE(node.ready);
+    nodegraph::SeededGraphIdSource ids(0x4e4e5031ull, Guid{0x4e4e50, 1});
+
+    // Constant: schema가 정의와 같고 값은 기본(0)이다.
+    bool written = false;
+    const Array<uint8> constant = node.Write(node.env.material, "Material.Constant", &ids, written);
+    REQUIRE(written);
+    const TypeSchema& constantSchema = node.PropertiesOf("Material.Constant");
+    auto header = ReadRecordHeader(constant.View());
+    REQUIRE(header);
+    CHECK(header.Value().schema == constantSchema.id);
+    auto constantReader =
+        nodegraph::NodePropertyReader::Open(node.env.allocator, constant.View(), constantSchema);
+    REQUIRE(constantReader);
+    // 쓰지 않은 필드는 읽는 쪽 기준값이다(누락 = 기준): r은 쓰지 않는다.
+    auto r = constantReader.Value().ReadFloat("r", -1.0f);
+    REQUIRE(r);
+    CHECK(r.Value() == -1.0f);
+
+    // Custom: textDefaults(description "Custom").
+    const Array<uint8> custom = node.Write(node.env.material, "Material.CustomHlsl", &ids, written);
+    REQUIRE(written);
+    auto customReader = nodegraph::NodePropertyReader::Open(
+        node.env.allocator, custom.View(), node.PropertiesOf("Material.CustomHlsl"));
+    REQUIRE(customReader);
+    auto description = customReader.Value().ReadText("description");
+    REQUIRE(description);
+    CHECK(description.Value() == "Custom");
+
+    // ComponentMask r·g 참, b·a 거짓. StaticComponentMaskParameter defaultR 참.
+    const Array<uint8> mask =
+        node.Write(node.env.material, "Material.ComponentMask", &ids, written);
+    REQUIRE(written);
+    auto maskReader = nodegraph::NodePropertyReader::Open(
+        node.env.allocator, mask.View(), node.PropertiesOf("Material.ComponentMask"));
+    REQUIRE(maskReader);
+    CHECK(maskReader.Value().ReadBool("r", false).Value());
+    CHECK(maskReader.Value().ReadBool("g", false).Value());
+    CHECK(!maskReader.Value().ReadBool("b", false).Value());
+    CHECK(!maskReader.Value().ReadBool("a", false).Value());
+    const Array<uint8> staticMask =
+        node.Write(node.env.material, "Material.StaticComponentMaskParameter", &ids, written);
+    REQUIRE(written);
+    auto staticReader = nodegraph::NodePropertyReader::Open(
+        node.env.allocator, staticMask.View(),
+        node.PropertiesOf("Material.StaticComponentMaskParameter"));
+    REQUIRE(staticReader);
+    CHECK(staticReader.Value().ReadBool("defaultR", false).Value());
+    CHECK(!staticReader.Value().ReadBool("defaultG", false).Value());
+
+    // 모르는 종류는 NotFound다(서술만 있고 catalog에 없음).
+    nodegraph::NodeTypeDescriptor unknown;
+    unknown.type = node.env.Intern("Material.NotRegistered");
+    unknown.propertiesStruct = constantSchema.id;
+    Array<uint8> out(node.env.allocator);
+    CHECK(
+        node.env.material.WriteNewNodeProperties(node.view, unknown, &ids, node.env.allocator, out)
+            .Error() == ErrorCode::NotFound);
+}
+
+TEST(MaterialNewNodeProperties_ParameterIdsAndNames) {
+    NewNodeEnv node;
+    REQUIRE(node.ready);
+    nodegraph::SeededGraphIdSource ids(0x4e4e5032ull, Guid{0x4e4e50, 2});
+    const TypeSchema& scalarSchema = node.PropertiesOf("Material.ScalarParameter");
+    const auto read = [&](const Array<uint8>& bytes, Guid& id, StringView& name) noexcept {
+        auto reader =
+            nodegraph::NodePropertyReader::Open(node.env.allocator, bytes.View(), scalarSchema);
+        if (!reader) {
+            return false;
+        }
+
+        auto readId = reader.Value().ReadGuid("parameterId", Guid{});
+        auto readName = reader.Value().ReadText("parameterName");
+        if (!readId || !readName) {
+            return false;
+        }
+
+        id = readId.Value();
+        name = readName.Value();
+        return true;
+    };
+
+    // 첫 노드: 기본 이름 "Param", 새 Guid.
+    bool written = false;
+    const Array<uint8> first =
+        node.Write(node.env.material, "Material.ScalarParameter", &ids, written);
+    REQUIRE(written);
+    Guid firstId{};
+    StringView firstName;
+    REQUIRE(read(first, firstId, firstName));
+    CHECK(firstName == "Param");
+    CHECK((firstId.high != 0 || firstId.low != 0));
+    REQUIRE(node.AddNode(Guid{10, 0}, "Material.ScalarParameter", first));
+
+    // 둘째: "Param_1", 다른 Guid. 셋째: "Param_2".
+    const Array<uint8> second =
+        node.Write(node.env.material, "Material.ScalarParameter", &ids, written);
+    REQUIRE(written);
+    Guid secondId{};
+    StringView secondName;
+    REQUIRE(read(second, secondId, secondName));
+    CHECK(secondName == "Param_1");
+    CHECK(secondId != firstId);
+    REQUIRE(node.AddNode(Guid{11, 0}, "Material.ScalarParameter", second));
+    const Array<uint8> third =
+        node.Write(node.env.material, "Material.ScalarParameter", &ids, written);
+    REQUIRE(written);
+    Guid thirdId{};
+    StringView thirdName;
+    REQUIRE(read(third, thirdId, thirdName));
+    CHECK(thirdName == "Param_2");
+
+    // 다른 종류(VectorParameter)는 겹침으로 치지 않는다(UE 같은 클래스 규칙).
+    const Array<uint8> vector =
+        node.Write(node.env.material, "Material.VectorParameter", &ids, written);
+    REQUIRE(written);
+    auto vectorReader = nodegraph::NodePropertyReader::Open(
+        node.env.allocator, vector.View(), node.PropertiesOf("Material.VectorParameter"));
+    REQUIRE(vectorReader);
+    CHECK(vectorReader.Value().ReadText("parameterName").Value() == "Param");
+
+    // 시험 노드(ids null): Guid는 0, 이름은 기본 그대로다(겹침 피하기 없음).
+    const Array<uint8> probe =
+        node.Write(node.env.material, "Material.ScalarParameter", nullptr, written);
+    REQUIRE(written);
+    Guid probeId{1, 1};
+    StringView probeName;
+    REQUIRE(read(probe, probeId, probeName));
+    CHECK((probeId.high == 0 && probeId.low == 0));
+    CHECK(probeName == "Param");
+
+    // 함수 입력(함수 그래프): id 새 Guid, inputName "In".
+    const Array<uint8> input =
+        node.Write(node.env.function, "Material.FunctionInput", &ids, written);
+    REQUIRE(written);
+    auto inputReader = nodegraph::NodePropertyReader::Open(
+        node.env.allocator, input.View(), node.PropertiesOf("Material.FunctionInput"));
+    REQUIRE(inputReader);
+    const Guid inputId = inputReader.Value().ReadGuid("id", Guid{}).Value();
+    CHECK((inputId.high != 0 || inputId.low != 0));
+    CHECK(inputReader.Value().ReadText("inputName").Value() == "In");
+
+    // 함수 출력·레이어 출력도 id를 새로 받는다(UE ConditionallyGenerateId — LayerOutput은
+    // FunctionOutput 파생).
+    const StringView outputTypes[] = {"Material.FunctionOutput", "Material.LayerOutput"};
+    for (StringView outputType : outputTypes) {
+        const Array<uint8> output = node.Write(node.env.function, outputType, &ids, written);
+        REQUIRE(written);
+        auto outputReader = nodegraph::NodePropertyReader::Open(node.env.allocator, output.View(),
+                                                                node.PropertiesOf(outputType));
+        REQUIRE(outputReader);
+        const Guid outputId = outputReader.Value().ReadGuid("id", Guid{}).Value();
+        CHECK((outputId.high != 0 || outputId.low != 0));
+        CHECK(outputId != inputId);
+    }
+}
+
+// 이름 겹침 규칙: UE HasClassAndNameCollision 재정의 짝(Scalar ↔ CurveAtlasRow, Vector ↔
+// ChannelMask), FName처럼 대소문자 무시, 주 그래프 밖 노드도 센다.
+TEST(MaterialNewNodeProperties_NameCollisionRules) {
+    NewNodeEnv node;
+    REQUIRE(node.ready);
+    nodegraph::SeededGraphIdSource ids(0x4e4e5033ull, Guid{0x4e4e50, 3});
+    // type 노드를 parameterName name으로 graph 칸 그래프에 넣는다.
+    uint64 nextId = 20;
+    const auto add = [&](usize graph, StringView type, StringView name) noexcept {
+        nodegraph::NodePropertyWriter writer(node.env.allocator, node.PropertiesOf(type));
+        if (!writer.WriteText("parameterName", name)) {
+            return false;
+        }
+
+        auto bytes = writer.Finish();
+        if (!bytes) {
+            return false;
+        }
+
+        nodegraph::GraphNode created = MakeNode(node.env, Guid{nextId++, 0}, node.env.Intern(type));
+        return created.properties.bytes.TryAppend(bytes.Value().View()) &&
+               node.document.graphs[graph].nodes.TryPushBack(Move(created));
+    };
+    const auto nameOf = [&](StringView type) noexcept {
+        bool written = false;
+        const Array<uint8> bytes = node.Write(node.env.material, type, &ids, written);
+        String name(node.env.allocator);
+        if (!written) {
+            return name;
+        }
+
+        auto reader = nodegraph::NodePropertyReader::Open(node.env.allocator, bytes.View(),
+                                                          node.PropertiesOf(type));
+        if (reader) {
+            auto text = reader.Value().ReadText("parameterName");
+            if (text) {
+                (void)name.TryAppend(text.Value());
+            }
+        }
+
+        return name;
+    };
+
+    // Scalar "Param"이 있으면 CurveAtlasRowParameter는 "Param_1"이다(반대도 같다).
+    REQUIRE(add(0, "Material.ScalarParameter", "Param"));
+    CHECK(nameOf("Material.CurveAtlasRowParameter").View() == "Param_1");
+    // Vector와 ChannelMask도 짝이다.
+    REQUIRE(add(0, "Material.ChannelMaskParameter", "Param"));
+    CHECK(nameOf("Material.VectorParameter").View() == "Param_1");
+    // 짝이 아닌 종류는 겹치지 않는다(DoubleVectorParameter는 Vector 파생이 아니다).
+    CHECK(nameOf("Material.DoubleVectorParameter").View() == "Param");
+
+    // 대소문자만 다른 이름도 겹친다("param_1" → 다음은 "Param_2").
+    REQUIRE(add(0, "Material.ScalarParameter", "param_1"));
+    CHECK(nameOf("Material.ScalarParameter").View() == "Param_2");
+
+    // 주 그래프 밖(다른 그래프)의 같은 이름도 센다.
+    nodegraph::Graph other(node.env.allocator);
+    other.id = Guid{2, 2};
+    REQUIRE(node.document.graphs.TryPushBack(Move(other)));
+    REQUIRE(add(1, "Material.ScalarParameter", "Param_2"));
+    CHECK(nameOf("Material.ScalarParameter").View() == "Param_3");
+
+    // 겹치는 종류의 노드를 읽지 못하면(손상 Record) 이름을 정하지 않고 실패한다.
+    nodegraph::GraphNode broken =
+        MakeNode(node.env, Guid{99, 0}, node.env.Intern("Material.ScalarParameter"));
+    const uint8 garbage[] = {0xde, 0xad};
+    REQUIRE(broken.properties.bytes.TryAppend(Span<const uint8>(garbage)));
+    REQUIRE(node.document.graphs[0].nodes.TryPushBack(Move(broken)));
+    bool written = true;
+    (void)node.Write(node.env.material, "Material.ScalarParameter", &ids, written);
+    CHECK(!written);
 }
 
 } // namespace material_schema_tests_file

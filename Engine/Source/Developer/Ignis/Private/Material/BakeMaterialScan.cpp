@@ -62,9 +62,16 @@ bool UsedResult(const IrResult& result, bool normalChannel) noexcept {
     return false;
 }
 
+// sparse volume texture 표본의 조각인가다(노드 하나가 네 연산을 만든다).
+bool IsSparseVolumeOperation(IrOp op) noexcept {
+    return op == IrOp::SparseVolumeMipLevel || op == IrOp::SparseVolumePageTable ||
+           op == IrOp::SparseVolumeTileData || op == IrOp::SparseVolumeCombine;
+}
+
+// 값의 진단 자리다. sparse volume 조각은 모두 SparseVolumeTileData로 적어 노드마다 진단이 하나다.
 BakeScanSite SiteOf(const IrValue& value) noexcept {
     BakeScanSite site;
-    site.op = value.op;
+    site.op = IsSparseVolumeOperation(value.op) ? IrOp::SparseVolumeTileData : value.op;
     site.context = value.op == IrOp::Extern ? static_cast<uint32>(value.immediate[0])
                                             : bake_material::NoContextValue;
     site.node = value.site.node;
@@ -167,7 +174,7 @@ Result<void> ReachStages(const material::IrModule& module, bool normalChannel, S
 
 // 텍스처를 읽는 값(TextureSample·TextureSize)의 slot을 남긴다. 피연산자가 텍스처가 아니면 계약
 // 위반이고(slots 밖 번호도), 외부(미디어) 텍스처는 미지원이라 slot을 남기지 않는다(Texture 값이
-// IGN005를 낸다).
+// IGN005를 낸다). sparse volume texture는 SparseVolume* 연산만 읽으므로 여기 오면 계약 위반이다.
 void AddTexture(Span<const IrValue> values, usize slots, const IrValue& value,
                 BakeMaterialScan& out) noexcept {
     if (value.operandCount == 0 || value.operands[0] >= values.Size() ||
@@ -181,7 +188,8 @@ void AddTexture(Span<const IrValue> values, usize slots, const IrValue& value,
         return;
     }
 
-    if (bake_material::BakeTextureSlotOf(texture) >= slots) {
+    if (texture.type.texture == material::IrTextureKind::SparseVolumeTexture ||
+        bake_material::BakeTextureSlotOf(texture) >= slots) {
         Remember(out.contract, SiteOf(value));
         return;
     }

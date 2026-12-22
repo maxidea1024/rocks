@@ -126,8 +126,12 @@ struct PipelineRecord {
     DrawBufferSlots writeSlots;
     // 선언한 그리기별 상수 byte 수다(SetDrawConstants 크기 검사).
     uint32 drawConstantBytes = 0;
-    // compute가 텍스처 UAV로 쓰는 쓰기 slot 비트다(SetWritableTexture가 묶여야 한다).
+    // compute(또는 PS storage image)가 텍스처 UAV로 쓰는 쓰기 slot 비트다(SetWritableTexture가
+    // 묶여야 한다).
     uint32 writeTextures = 0;
+    // PS UAV register 범위 [pixelUavFirst, pixelUavEnd)다(없으면 빈 범위 — RenderBase 개정 93).
+    uint32 pixelUavFirst = 0;
+    uint32 pixelUavEnd = 0;
     bool compute = false;
     // 깊이·스텐실을 쓴다(읽기 전용 깊이 attachment에서 그리기를 거른다).
     bool writesDepthStencil = false;
@@ -260,6 +264,8 @@ public:
 
     DeviceInfo Info() const noexcept override;
     const DeviceCaps& Caps() const noexcept override;
+
+    Result<NativeDevice> GetNativeDevice() const noexcept override;
     uint32 GetPixelFormatSampleCounts(PixelFormat format) const noexcept override;
     Result<BufferViewHandle> CreateBufferView(BufferHandle buffer,
                                               const BufferViewDesc& desc) noexcept override;
@@ -429,6 +435,13 @@ private:
     void PushMarker(StringView name) noexcept override;
     void PopMarker() noexcept override;
 
+    // native 접근(Docs/Design/Renderer 50.7절 UP3a1)이다. D3D11Native.cpp.
+    Result<NativeTexture> GetNativeTexture(TextureHandle texture) noexcept override;
+    Result<NativeCommands> BeginNativeCommands() noexcept override;
+    void EndNativeCommands() noexcept override;
+    // 외부 기록이 연 timestamp disjoint 구간을 닫는다(EndFrame 실패 경로 — 잠금 안).
+    void CloseOpenDisjoint() noexcept;
+
     // --- GX3·GX4(D3D11Commands.cpp) ---
 
     void SetWritableBufferView(uint32 slot, BufferViewHandle view) noexcept override;
@@ -457,6 +470,9 @@ private:
     ID3D11Buffer* BoundConstantBuffer(uint32 stage, uint32 slot, uint32& bytes) const noexcept;
     // dispatch 뒤 CS view를 풀어 다음 그리기가 같은 버퍼를 읽을 수 있게 한다.
     void FinishDispatch() noexcept;
+    // 묶인 PS storage image(OM UAV slot [색 대상 수, MaxBoundUnorderedViews))를 푼다(render
+    // target은 그대로).
+    void UnbindPixelUavs() noexcept;
     // 간접 인자 버퍼(Indirect 용도, offset 4 byte 배수, 범위 안)다. 아니면 null이다.
     ID3D11Buffer* IndirectArguments(BufferHandle arguments, uint64 offset, uint64 bytes) noexcept;
 
@@ -624,6 +640,12 @@ private:
 
     Allocator& allocator_;
     String adapterName_;
+    // adapter LUID다(NativeDevice::adapterLuid — 읽지 못하면 0).
+    uint64 adapterLuid_ = 0;
+    // 외부 기록(BeginNativeCommands)이 열려 있다. 기록 시작이 끈다.
+    bool nativeOpen_ = false;
+    // 외부 기록이 연 이 프레임의 timestamp disjoint query다(EndFrame이 닫는다).
+    ID3D11Query* openDisjoint_ = nullptr;
     String lastError_;
     SlotArray<BufferRecord> buffers_;
     SlotArray<TextureRecord> textures_;
@@ -703,6 +725,14 @@ private:
     // dispatch가 OM attachment를 풀었다(다음 그리기가 target_으로 다시 묶는다 — 같은 기록의
     // attachment를 compute가 SRV·UAV로 읽을 때 런타임이 그 view를 null로 바꾸는 hazard를 없앤다).
     bool targetsUnbound_ = false;
+    // 그리기가 PS storage image를 OM UAV로 묶었다(RenderBase 개정 93 — PS UAV 없는 그리기·dispatch·
+    // 다음 패스 앞에서 푼다).
+    bool pixelUavsBound_ = false;
+    // 묶인 PS storage image 묶음이다(pixelUavsBound_일 때만 뜻이 있다 — 같은 묶음 다시 걸기를
+    // 건너뛴다).
+    ID3D11UnorderedAccessView* pixelUavViews_[MaxBoundUnorderedViews] = {};
+    uint32 pixelUavFirst_ = 0;
+    uint32 pixelUavCount_ = 0;
     uint64 ignoredDraws_ = 0;
     // SetTexture가 흰 텍스처로 대신 묶은 수다(NullTextureBindings).
     uint64 nullTextureBindings_ = 0;

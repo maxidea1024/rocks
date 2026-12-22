@@ -123,6 +123,7 @@ float GBufferStoredSpecular(SurfaceAttributes surface) {
     return surface.specular;
 }
 
+// return은 하나다 — FXC는 inline된 이른 return의 합류점에서 X4000(초기화 안 된 변수)을 낸다.
 GBufferTargets EncodeGBuffer(GBufferData data) {
     GBufferTargets targets;
     if (data.shadingModel == ShadingModelUnlit) {
@@ -131,13 +132,13 @@ GBufferTargets EncodeGBuffer(GBufferData data) {
         targets.b = float4(0.0, 0.0, 0.0, EncodeGBufferShadingModel(ShadingModelUnlit));
         targets.c = float4(0.0, 0.0, 0.0, 0.0);
         targets.d = float4(0.0, 0.0, 0.0, 0.0);
-        return targets;
+    } else {
+        targets.a = float4(data.normal * 0.5 + 0.5, data.perObjectData);
+        targets.b = float4(data.metallic, data.specular, data.roughness, EncodeGBufferShadingModel(data.shadingModel));
+        targets.c = float4(data.baseColor, data.ambientOcclusion);
+        targets.d = data.customData;
     }
 
-    targets.a = float4(data.normal * 0.5 + 0.5, data.perObjectData);
-    targets.b = float4(data.metallic, data.specular, data.roughness, EncodeGBufferShadingModel(data.shadingModel));
-    targets.c = float4(data.baseColor, data.ambientOcclusion);
-    targets.d = data.customData;
     return targets;
 }
 
