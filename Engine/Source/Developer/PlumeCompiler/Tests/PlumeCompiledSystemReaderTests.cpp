@@ -119,6 +119,22 @@ enum class ReaderFault : uint32 {
     EngineNameCase,
     // 결함이 아니라 받는 변형이다: 이미터 A의 제어 열 이름을 소문자 a.로 쓴다.
     ControlColumnCase,
+    // PU5a 인스턴스 매개변수 표(8.15.4절): 입자 단계 스크립트의 매개변수, 근원 종류
+    // InstanceAttribute·LiveConstant, 같은 이름(대소문자만 다름), 열이 될 수 없는
+    // 타입(half·object), 근원 이미터 번호 범위, Unbound 번호, 엔진 타입 어긋남, 이름 표 번호 범위,
+    // User 근원이 Engine 이름 표 줄을 가리킴, 이미터 번호 없는 이미터 엔진 값.
+    ParameterInParticleStage,
+    ParameterKindInstance,
+    ParameterKindLive,
+    ParameterTwice,
+    ParameterHalfType,
+    ParameterObjectType,
+    ParameterEmitterRange,
+    ParameterUnboundIndex,
+    ParameterEngineType,
+    ParameterNameIndexRange,
+    ParameterKindName,
+    ParameterEmitterNoEmitter,
 };
 
 // 구역 하나의 byte를 쌓는다(정렬은 구역 처음 기준 — 읽기 cursor와 같다).
@@ -169,6 +185,16 @@ struct ReaderSection {
         U32(size);
         Fill(size, ReaderCodeFill);
         Pad(ReaderCodeAlignment, 0);
+    }
+
+    // 인스턴스 매개변수 표 한 줄이다(이름·타입·근원 종류·번호·이미터 — 8.15.4절).
+    void Parameter(StringView name, StringView type, uint32 kind, int32 index,
+                   int32 emitter) noexcept {
+        Text(name);
+        Text(type);
+        U32(kind);
+        I32(index);
+        I32(emitter);
     }
 
     void Uniform(StringView name, StringView type, uint32 firstSlot, uint32 slotCount, uint32 kind,
@@ -316,13 +342,52 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
     }
 
     // ParameterLayouts: 시스템 생성(Engine·User), 시스템 갱신(없음), A 생성(인스턴스·즉시 상수·
-    // 근원 없음), A 갱신(없음), 이름 표(Engine.DeltaTime, User.Scale).
+    // 근원 없음), A 갱신(없음), 이름 표(Engine.DeltaTime, User.Scale). 스크립트마다 uniform 표 뒤에
+    // 인스턴스 매개변수 표가 있다: 시스템 갱신만 User.Scale(User — 이름 표 1) 하나다.
+    const auto parameterTable = [&](ReaderSection& section, bool owner) noexcept {
+        const bool twice = is(F::ParameterTwice);
+        section.U32(owner ? (twice ? 2 : 1) : 0);
+        if (!owner) {
+            return;
+        }
+
+        const uint32 kind =
+            is(F::ParameterKindInstance)   ? ReaderKind(PlumeUniformSourceKind::InstanceAttribute)
+            : is(F::ParameterKindLive)     ? ReaderKind(PlumeUniformSourceKind::LiveConstant)
+            : is(F::ParameterUnboundIndex) ? ReaderKind(PlumeUniformSourceKind::Unbound)
+            : is(F::ParameterEngineType) || is(F::ParameterEmitterNoEmitter)
+                ? ReaderKind(PlumeUniformSourceKind::Engine)
+                : ReaderKind(PlumeUniformSourceKind::User);
+        const StringView type = is(F::ParameterHalfType)     ? "half"
+                                : is(F::ParameterObjectType) ? "object"
+                                : is(F::ParameterEngineType) || is(F::ParameterEmitterNoEmitter)
+                                    ? "int"
+                                    : "float";
+        const int32 index = is(F::ParameterEngineType) || is(F::ParameterKindName) ||
+                                    is(F::ParameterEmitterNoEmitter)
+                                ? 0
+                            : is(F::ParameterNameIndexRange) ? 7
+                            : is(F::ParameterKindLive)       ? 0
+                            : is(F::ParameterKindInstance)   ? 1
+                                                             : 1;
+        const StringView name = is(F::ParameterEngineType)         ? "Engine.DeltaTime"
+                                : is(F::ParameterEmitterNoEmitter) ? "Engine.A.NumParticles"
+                                                                   : "User.Scale";
+        section.Parameter(name, type, kind, index, is(F::ParameterEmitterRange) ? 5 : ReaderNone);
+        if (twice) {
+            section.Parameter("user.SCALE", "float", ReaderKind(PlumeUniformSourceKind::User), 1,
+                              ReaderNone);
+        }
+    };
     ReaderSection parameters;
     parameters.U32(is(F::UniformScriptCount) ? ReaderScriptCount - 1 : ReaderScriptCount);
     parameters.U32(2);
-    // 이미터 값 엔진 이름(Engine.Emitter.·Emitter. — int)은 이미터 번호가 있어야 한다.
-    const bool emitterEngine = is(F::EmitterEngineNoEmitter) || is(F::EmitterValueNoEmitter);
-    const StringView engineName = is(F::EmitterEngineNoEmitter)  ? "Engine.Emitter.NumParticles"
+    // 이미터 값 엔진 이름(Engine.Emitter.·Emitter. — int)은 이미터 번호가 있어야 한다
+    // (ParameterEmitterNoEmitter는 uniform에 이미터 A를 주고 매개변수에만 빠뜨린다).
+    const bool emitterEngine = is(F::EmitterEngineNoEmitter) || is(F::EmitterValueNoEmitter) ||
+                               is(F::ParameterEmitterNoEmitter);
+    const StringView engineName = is(F::EmitterEngineNoEmitter) || is(F::ParameterEmitterNoEmitter)
+                                      ? "Engine.Emitter.NumParticles"
                                   : is(F::EmitterValueNoEmitter) ? "Emitter.RandomSeed"
                                                                  : "Engine.DeltaTime";
     parameters.Uniform(engineName, emitterEngine || is(F::EngineTypeMismatch) ? "int" : "float", 0,
@@ -331,10 +396,12 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
                        : is(F::NameIndexRange)    ? 5
                        : is(F::NameIndexNegative) ? -2
                                                   : 0,
-                       ReaderNone);
+                       is(F::ParameterEmitterNoEmitter) ? 0 : ReaderNone);
     parameters.Uniform("User.Scale", "float", 1, 1, ReaderKind(PlumeUniformSourceKind::User),
                        is(F::UserToEngine) ? 0 : 1, ReaderNone);
+    parameterTable(parameters, false);
     parameters.U32(0);
+    parameterTable(parameters, !is(F::ParameterInParticleStage));
     parameters.U32(3);
     parameters.Uniform("A.Rate", is(F::InstanceTypeMismatch) ? "int" : "float", 0,
                        is(F::SlotCountWrong) ? 2 : 1,
@@ -351,7 +418,9 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
     parameters.Uniform("User.Missing", "float", 2, 1, ReaderKind(PlumeUniformSourceKind::Unbound),
                        is(F::UnboundIndex) ? 0 : ReaderNone,
                        is(F::EmitterFieldUnbound) ? 0 : ReaderNone);
+    parameterTable(parameters, false);
     parameters.U32(0);
+    parameterTable(parameters, is(F::ParameterInParticleStage));
     parameters.U32(is(F::NameTableTwice) || is(F::UnusedNameEntry) ? 3 : 2);
     parameters.Text(is(F::EngineNameMissing)    ? "Engine.Nope"
                     : is(F::EmitterNameMissing) ? "Emitter.Nope"
@@ -479,6 +548,46 @@ TEST(PlumeCompiler_CompiledReaderBaseline) {
     CHECK(a.particleSpawn.uniforms[2].source.kind == PlumeUniformSourceKind::Unbound);
     CHECK(a.particleSpawn.uniforms[2].source.index == ReaderNone);
     CHECK(a.particleUpdate.uniforms.IsEmpty());
+
+    // 인스턴스 매개변수(PU5a): 시스템 갱신의 User.Scale — User 근원은 userNames 번호, layout은
+    // float 열 하나다. 다른 스크립트는 비어 있다.
+    REQUIRE(data.systemUpdate.parameters.Size() == 1);
+    CHECK(data.systemUpdate.parameters[0].name.View() == "User.Scale");
+    CHECK(data.systemUpdate.parameters[0].type == PlumeTypes::Float);
+    CHECK(data.systemUpdate.parameters[0].source.kind == PlumeUniformSourceKind::User);
+    CHECK(data.systemUpdate.parameters[0].source.index == 0);
+    CHECK(data.systemUpdate.parameterLayout.VariableCount() == 1);
+    CHECK(data.systemUpdate.parameterLayout.FloatComponentCount() == 1);
+    CHECK(data.systemSpawn.parameters.IsEmpty());
+    CHECK(a.particleSpawn.parameters.IsEmpty() && a.particleUpdate.parameters.IsEmpty());
+}
+
+TEST(PlumeCompiler_CompiledReaderParameterChecks) {
+    // PU5a 인스턴스 매개변수 표 검사(8.15.4절)마다 CorruptData·Error 로그 하나다.
+    using F = ReaderFault;
+    constexpr StringView section = "ParameterLayouts";
+    CHECK(ReaderRejects(F::ParameterInParticleStage, section,
+                        "a particle stage script has instance parameters"));
+    CHECK(
+        ReaderRejects(F::ParameterKindInstance, section, "a parameter source kind is not allowed"));
+    CHECK(ReaderRejects(F::ParameterKindLive, section, "a parameter source kind is not allowed"));
+    CHECK(ReaderRejects(F::ParameterTwice, section, "a parameter name appears twice in a script"));
+    CHECK(ReaderRejects(F::ParameterHalfType, section,
+                        "a parameter type cannot be a parameter column"));
+    CHECK(ReaderRejects(F::ParameterObjectType, section,
+                        "a parameter type cannot be a parameter column"));
+    CHECK(ReaderRejects(F::ParameterEmitterRange, section,
+                        "a parameter source emitter does not match its kind"));
+    CHECK(ReaderRejects(F::ParameterUnboundIndex, section,
+                        "a parameter source index is out of range (unbound)"));
+    CHECK(ReaderRejects(F::ParameterEngineType, section,
+                        "an engine constant type differs from the declared type"));
+    CHECK(ReaderRejects(F::ParameterNameIndexRange, section,
+                        "a source index is out of range (name table)"));
+    CHECK(ReaderRejects(F::ParameterKindName, section,
+                        "a source kind does not match its name table entry"));
+    CHECK(ReaderRejects(F::ParameterEmitterNoEmitter, section,
+                        "an emitter engine value has no emitter"));
 }
 
 TEST(PlumeCompiler_CompiledReaderCommonChecks) {
@@ -590,10 +699,9 @@ TEST(PlumeCompiler_CompiledReaderUniformChecks) {
                         "a name table entry is neither an engine constant nor a User name"));
     CHECK(ReaderRejects(F::EngineNameMissing, section,
                         "an engine name is not in the engine constant table"));
-    CHECK(ReaderRejects(F::NameIndexRange, section,
-                        "a uniform source index is out of range (name table)"));
+    CHECK(ReaderRejects(F::NameIndexRange, section, "a source index is out of range (name table)"));
     CHECK(ReaderRejects(F::KindNameMismatch, section,
-                        "a uniform source kind does not match its name table entry"));
+                        "a source kind does not match its name table entry"));
 }
 
 TEST(PlumeCompiler_CompiledReaderSectionChecks) {
@@ -620,7 +728,7 @@ TEST(PlumeCompiler_CompiledReaderRuntimeSafetyChecks) {
     CHECK(ReaderRejects(F::LiveConstantTypeMismatch, section,
                         "a live constant type differs from its uniform"));
     CHECK(ReaderRejects(F::EngineTypeMismatch, section,
-                        "an engine constant type differs from its uniform"));
+                        "an engine constant type differs from the declared type"));
     CHECK(ReaderRejects(F::EmitterEngineNoEmitter, section,
                         "an emitter engine value has no emitter"));
     CHECK(ReaderRejects(F::SlotsPastStats, "Stats",
@@ -651,9 +759,9 @@ TEST(PlumeCompiler_CompiledReaderMoreChecks) {
     using F = ReaderFault;
     CHECK(ReaderRejects(F::EmitterUnknownRole, "EmitterScripts", "a script role is unknown"));
     CHECK(ReaderRejects(F::NameIndexNegative, "ParameterLayouts",
-                        "a uniform source index is out of range (name table)"));
+                        "a source index is out of range (name table)"));
     CHECK(ReaderRejects(F::UserToEngine, "ParameterLayouts",
-                        "a uniform source kind does not match its name table entry"));
+                        "a source kind does not match its name table entry"));
     CHECK(ReaderRejects(F::LiveUnknownType, "LiveConstants", "a type name is not registered"));
     CHECK(ReaderRejects(F::LowercaseUser, "ParameterLayouts",
                         "a name table entry is neither an engine constant nor a User name"));

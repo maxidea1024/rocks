@@ -95,6 +95,44 @@ Result<int32> CompiledWriteNameIndex(Array<StringView>& names, StringView name) 
     return Result<int32>::Success(static_cast<int32>(names.Size() - 1));
 }
 
+// 근원 하나의 형식 번호다(엔진·User는 이름 표 번호, 인스턴스 속성·즉시 상수는 그 번호, Unbound는
+// -1). name은 근원을 읽는 이름이다(User 근원의 이름).
+Result<int32> CompiledWriteSourceIndex(const PlumeCompiledSystem& compiled, StringView name,
+                                       const PlumeUniformSource& source,
+                                       Array<StringView>& names) noexcept {
+    const Span<const PlumeEngineConstant> engine = PlumeEngineConstants();
+    switch (source.kind) {
+    case PlumeUniformSourceKind::InstanceAttribute:
+        if (source.index < 0 || source.index >= compiled.instanceLayout.VariableCount()) {
+            return Result<int32>::Failure(
+                CompiledWriteInvalid("instance attribute source is out of range").Error());
+        }
+
+        return Result<int32>::Success(source.index);
+    case PlumeUniformSourceKind::Engine:
+        if (source.index < 0 || static_cast<usize>(source.index) >= engine.Size()) {
+            return Result<int32>::Failure(
+                CompiledWriteInvalid("engine source is out of range").Error());
+        }
+
+        return CompiledWriteNameIndex(names, engine[source.index].name);
+    case PlumeUniformSourceKind::User:
+        return CompiledWriteNameIndex(names, name);
+    case PlumeUniformSourceKind::LiveConstant:
+        if (source.index < 0 || static_cast<usize>(source.index) >= compiled.liveConstants.Size()) {
+            return Result<int32>::Failure(
+                CompiledWriteInvalid("live constant source is out of range").Error());
+        }
+
+        return Result<int32>::Success(source.index);
+    case PlumeUniformSourceKind::Unbound:
+        return Result<int32>::Success(-1);
+    default:
+        return Result<int32>::Failure(
+            CompiledWriteInvalid("uniform source kind is unknown").Error());
+    }
+}
+
 // 스크립트 하나의 uniform 표다(근원 index는 형식 뜻으로 바꾼다).
 Result<void> CompiledWriteUniforms(ByteWriter& writer, const PlumeCompiledSystem& compiled,
                                    const PlumeCompiledScript& script,
@@ -103,54 +141,13 @@ Result<void> CompiledWriteUniforms(ByteWriter& writer, const PlumeCompiledSystem
         return CompiledWriteInvalid("uniform sources do not match the uniforms");
     }
 
-    const Span<const PlumeEngineConstant> engine = PlumeEngineConstants();
     writer.WriteU32LE(static_cast<uint32>(script.uniforms.Size()));
     for (usize index = 0; index < script.uniforms.Size(); ++index) {
         const PlumeCompiledUniform& uniform = script.uniforms[index];
         const PlumeUniformSource& source = script.uniformSources[index];
-        int32 written = -1;
-        switch (source.kind) {
-        case PlumeUniformSourceKind::InstanceAttribute:
-            if (source.index < 0 || source.index >= compiled.instanceLayout.VariableCount()) {
-                return CompiledWriteInvalid("instance attribute source is out of range");
-            }
-
-            written = source.index;
-            break;
-        case PlumeUniformSourceKind::Engine: {
-            if (source.index < 0 || static_cast<usize>(source.index) >= engine.Size()) {
-                return CompiledWriteInvalid("engine source is out of range");
-            }
-
-            auto named = CompiledWriteNameIndex(names, engine[source.index].name);
-            if (!named) {
-                return Result<void>::Failure(named.Error());
-            }
-
-            written = named.Value();
-            break;
-        }
-        case PlumeUniformSourceKind::User: {
-            auto named = CompiledWriteNameIndex(names, uniform.name.View());
-            if (!named) {
-                return Result<void>::Failure(named.Error());
-            }
-
-            written = named.Value();
-            break;
-        }
-        case PlumeUniformSourceKind::LiveConstant:
-            if (source.index < 0 ||
-                static_cast<usize>(source.index) >= compiled.liveConstants.Size()) {
-                return CompiledWriteInvalid("live constant source is out of range");
-            }
-
-            written = source.index;
-            break;
-        case PlumeUniformSourceKind::Unbound:
-            break;
-        default:
-            return CompiledWriteInvalid("uniform source kind is unknown");
+        auto written = CompiledWriteSourceIndex(compiled, uniform.name.View(), source, names);
+        if (!written) {
+            return Result<void>::Failure(written.Error());
         }
 
         CompiledWriteText(writer, uniform.name.View());
@@ -161,7 +158,44 @@ Result<void> CompiledWriteUniforms(ByteWriter& writer, const PlumeCompiledSystem
         writer.WriteU32LE(uniform.firstSlot);
         writer.WriteU32LE(uniform.slotCount);
         writer.WriteU32LE(static_cast<uint32>(source.kind));
-        writer.WriteU32LE(static_cast<uint32>(written));
+        writer.WriteU32LE(static_cast<uint32>(written.Value()));
+        writer.WriteU32LE(static_cast<uint32>(source.emitter));
+    }
+
+    return Result<void>::Success();
+}
+
+// 스크립트 하나의 인스턴스 매개변수 표다(이름·타입·근원 — 8.15.4절). 근원은 Engine·User·
+// Unbound만이다.
+Result<void> CompiledWriteInstanceParameters(ByteWriter& writer,
+                                             const PlumeCompiledSystem& compiled,
+                                             const PlumeCompiledScript& script,
+                                             Array<StringView>& names) noexcept {
+    if (script.parameterSources.Size() != script.parameters.Size()) {
+        return CompiledWriteInvalid("parameter sources do not match the parameters");
+    }
+
+    writer.WriteU32LE(static_cast<uint32>(script.parameters.Size()));
+    for (usize index = 0; index < script.parameters.Size(); ++index) {
+        const PlumeCompiledParameter& parameter = script.parameters[index];
+        const PlumeUniformSource& source = script.parameterSources[index];
+        if (source.kind == PlumeUniformSourceKind::InstanceAttribute ||
+            source.kind == PlumeUniformSourceKind::LiveConstant) {
+            return CompiledWriteInvalid("parameter source kind is not allowed");
+        }
+
+        auto written = CompiledWriteSourceIndex(compiled, parameter.name.View(), source, names);
+        if (!written) {
+            return Result<void>::Failure(written.Error());
+        }
+
+        CompiledWriteText(writer, parameter.name.View());
+        if (!CompiledWriteType(writer, parameter.type)) {
+            return CompiledWriteInvalid("parameter type is not registered");
+        }
+
+        writer.WriteU32LE(static_cast<uint32>(source.kind));
+        writer.WriteU32LE(static_cast<uint32>(written.Value()));
         writer.WriteU32LE(static_cast<uint32>(source.emitter));
     }
 
@@ -256,6 +290,11 @@ Result<void> CompiledWriteParameters(const PlumeCompiledSystem& compiled,
     stats.WriteU32LE(static_cast<uint32>(scripts.Size()));
     for (const PlumeCompiledScript* script : scripts) {
         if (auto written = CompiledWriteUniforms(parameters, compiled, *script, names); !written) {
+            return written;
+        }
+
+        if (auto written = CompiledWriteInstanceParameters(parameters, compiled, *script, names);
+            !written) {
             return written;
         }
 
