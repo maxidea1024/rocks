@@ -168,7 +168,7 @@ UE 원본:
    - 뿌리 frame이 없으면 Error `State Tree ({Asset}) has no root state`와 `InvalidArgument`다.
 2. **evaluator**(`CreateEvaluators`): 노드 배열 맨 앞. 빈 참조는 Warning `State Tree ({Asset}) has a missing evaluator` 뒤 건너뛴다(UE는 말없이 — 다른 점).
 3. **전역 task**(`CreateGlobalTasks`): 그다음. 빈 참조는 Warning `State Tree ({Asset}) has a missing global task` 뒤 건너뛴다(UE는 말없이). 전역 task 수 > 32면 Error `State Tree ({Asset}) exceeds the maximum number of global tasks (32)`. 완료 mask는 시작 bit 0이다(아래).
-4. **상태 task와 매개변수 자리**(`CreateStateTasksAndParameters`): 상태 번호 순. 상태마다 활성 자리 첫 번호 = 부모 첫 번호 + 부모 자리 수(뿌리는 0)이고, 자리는 매개변수(3.8절) → (SR3: 필요 event) → task 순이다. 빈 task 참조는 Warning `State Tree ({Asset}) state ({State}) has a missing task` 뒤 건너뛴다(UE는 말없이). task 수 > 32면 Error `State Tree ({Asset}) state ({State}) exceeds the maximum number of tasks (32)`, 자리 수 > 255는 `CapacityExceeded`. 완료 mask는 부모의 다음 bit(뿌리는 전역 task 끝 bit)에서 시작하고 frame의 mask 수를 갱신한다.
+4. **상태 task와 매개변수 자리**(`CreateStateTasksAndParameters`): 상태 번호 순. 상태마다 활성 자리 첫 번호 = 부모 첫 번호 + 부모 자리 수(뿌리는 0)이고, 자리는 매개변수(3.8절) → task 순이다(필요 event는 자리를 쓰지 않는다 — SRD61). 빈 task 참조는 Warning `State Tree ({Asset}) state ({State}) has a missing task` 뒤 건너뛴다(UE는 말없이). task 수 > 32면 Error `State Tree ({Asset}) state ({State}) exceeds the maximum number of tasks (32)`, 자리 수 > 255는 `CapacityExceeded`. 완료 mask는 부모의 다음 bit(뿌리는 전역 task 끝 bit)에서 시작하고 frame의 mask 수를 갱신한다.
 5. **전환과 enter condition**(`CreateStateTransitions`): 상태 번호 순으로 상태마다 enter condition(노드 배열에 이어 붙임) → 전환마다 [압축 전환 → 그 condition]이다.
    - enter condition 중 실행 condition의 `ShouldCallStateChangeEvents()`가 하나라도 참이면 상태 마커 `hasStateChangeConditions`(UE 1458–1470).
    - 빈 전환 참조는 Warning `State Tree ({Asset}) state ({State}) has a missing transition` 뒤 건너뛴다(UE struct 배열에는 빈 원소가 없다). 같은 전환 객체가 두 자리에 나오면 Error `State Tree ({Asset}) transition ({Transition}) is used twice`.
@@ -218,7 +218,7 @@ UE 원본:
 
 **자리 번호 규칙**(UE 그대로 — 종류마다 다르다):
 - **전역 자리**(`GlobalInstanceData`): 번호 = 지금까지의 전역 자리 수다(UE `InstanceStructs.Num()`). instance data가 없는 evaluator·전역 task는 자리를 차지하지 않고 handle이 무효다 — 다음 노드가 그 번호를 쓴다. Start가 모두 만들고 Stop이 소멸한다(SR1b).
-- **활성 자리**(`ActiveInstanceData`): 상태마다 [매개변수 자리 → (SR3 필요 event 자리 — 상태에 필요 event가 있을 때) → task 자리들]. 빈 참조가 아닌 task는 instance data가 없어도 늘 자리 하나를 차지하고(UE `InstanceDataIndex++`) 자리 수에 든다. instance가 없으면 그 task의 handle과 기본값 번호만 무효다. 상태 첫 번호 규칙(3.7절 4) 때문에 활성 경로 하나의 자리는 겹치지 않는 연속 번호다. 들어갈 때 만들고 나갈 때 소멸한다(SR1b).
+- **활성 자리**(`ActiveInstanceData`): 상태마다 [매개변수 자리 → task 자리들]. 빈 참조가 아닌 task는 instance data가 없어도 늘 자리 하나를 차지하고(UE `InstanceDataIndex++`) 자리 수에 든다. instance가 없으면 그 task의 handle과 기본값 번호만 무효다. 상태 첫 번호 규칙(3.7절 4) 때문에 활성 경로 하나의 자리는 겹치지 않는 연속 번호다. 들어갈 때 만들고 나갈 때 소멸한다(SR1b).
   - 매개변수 자리: UE는 상태마다 `FCompactStateTreeParameters` 자리를 늘 만든다. Rocks는 리플렉션 struct `StateTreeCompactParameters { ROCKS_PROPERTY() PropertyBag parameters; }`(UE `FCompactStateTreeParameters`)를 자리 형식으로 두고, 기본값은 에셋 상태 묶음의 사본이다(SR2c2 — 8.3절). 매개변수가 없는 상태는 빈 묶음이다.
 - **condition 자리**(`EvaluationScopeInstanceData`): UE 5.8 기본(`bEnableConditionWithEvaluationScopeInstanceData` 참)처럼 condition instance data는 평가하는 동안만 산다. 번호 = 지금까지의 평가 범위 자리 수이고 instance가 없으면 자리가 없다. 평가 범위 버퍼(식 하나의 크기·정렬 합 — enter condition 목록·전환마다)는 SR1b 실행기가 쓴다.
 
@@ -272,7 +272,7 @@ SR4 시험 예정(지금 규칙만 정함): 둘째 차례 순서(형제 Subtree 
 - **컴파일러 파일**: `StateTreeCompiler`(rocks 이름공간 클래스 — template·실행 노드·빌드 문맥의 friend)를 `Private/StateTreeCompilerInternal.h`에 선언하고 본문을 셋으로 나눈다 — `StateTreeCompiler.cpp`(순서·상태·id 테이블·이름), `StateTreeCompilerNodes.cpp`(evaluator·전역 task·상태 task·노드 하나·완료 mask), `StateTreeCompilerTransitions.cpp`(enter condition·전환·condition 식).
 - **오류 흐름**: 데이터 오류는 로그하고 첫 코드를 기억한 뒤 단계를 이어 가고, 단계 끝에서 실패한다(3.7절). 이어 갈 번호가 없는 상한(상태 0xFFFC·노드 0xFFFF·전환 0xFFFF·기본값 테이블 0xFFFF)과 할당·빌리기 실패는 바로 멈춘다. 상한으로 멈출 때도 반환 오류는 기억한 첫 코드다.
 - **상한 추가**: 기본값 테이블 번호(`StateTreeIndex16`)와 전환 번호(`FindTransition`)가 16 bit라 넘으면 Error `State Tree ({Asset}) has more than {Limit} instance defaults`·`... transitions`와 `CapacityExceeded`다(UE도 같은 16 bit 번호를 쓴다). 목록 상한(3.7절 5 — uint8 칸)은 `State Tree ({Asset}) {Where} has more than {Limit} conditions`·`... transitions`다.
-- **상태 자리 수**: 매개변수 하나 + task(≤ 32)라 255를 넘을 수 없다(SR3 필요 event 자리를 더해도). 3.7절 4의 "자리 수 > 255는 `CapacityExceeded`"는 실행 검사 대신 정적 확인(`static_assert`)으로 둔다.
+- **상태 자리 수**: 매개변수 하나 + task(≤ 32)라 255를 넘을 수 없다. 3.7절 4의 "자리 수 > 255는 `CapacityExceeded`"는 실행 검사 대신 정적 확인(`static_assert`)으로 둔다.
 - **진단 자리 문구**: `{Where}`는 `state (이름)`·`state (이름) transition (객체 이름)`·`global tasks`다. 상태 이름은 `name`(비면 객체 이름), 전환은 객체 이름이다. UE 문구를 옮긴 전환 진단은 `State Tree ({Asset}) {Where}: <UE 문구>`다.
 - **시험 파일**: 3.10절 시험을 셋으로 나눈다 — `StateTreeCompileTests.cpp`(StateOrder·NodeOrder·InstanceLayout·CompletionMask·Limits), `StateTreeCompileTransitionTests.cpp`(Transitions·ConditionExpression·Unsupported·Failures — 할당 실패 전 자리 누수 없음 포함), `StateTreeAssetTests.cpp`(Deterministic·InstanceData_GlobalSlots·PackageRoundTrip). 공용은 `StateTreeTestSupport.h`(로그 기록·생존 블록을 세는 실패 allocator·트리 만들기)와 기대 문구 `StateTreeCompileMessages.h`다.
 - **실행 노드 기반 생성자**: `StateTreeRuntimeNode` 생성자는 private이고 종류 기반 셋(`StateTreeRuntimeTask`·`StateTreeRuntimeCondition`·`StateTreeRuntimeEvaluator`)만 friend다. 그래서 `Kind()`와 실제 형식이 늘 맞아 컴파일러가 종류를 확인한 뒤 그 기반으로 바꿀 수 있다.

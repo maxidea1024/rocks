@@ -167,6 +167,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 - 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push다. 세부는 그 단계 장에 쓴다(SR0 = 2장).
 - SR1은 UE 실행기 몫이 커서 SR1a(에셋·컴파일·instance data 배치 — 3장)·SR1b(실행기 핵심)·SR1c(시작 인자·나눠 부르는 Tick·요청 API)로 나눈다(SRD16).
 - SR2는 SR2a(스키마·문맥·외부 data — 6장)·SR2b(property binding — 7장)·SR2c(매개변수·property ref — 8장)로 나눈다(SRD41). SR2b는 다시 SR2b1(Core 값 자리·용도 플래그)·SR2b2(편집 데이터·컴파일)·SR2b3(실행 복사)로 나눈다(SRD47). SR2c는 SR2c1(Core 묶음 멤버의 값 자리)·SR2c2(전역·상태 매개변수)·SR2c3(property ref)로 나눈다(8.1절).
+- SR3은 SR3a(event)·SR3b(전환 지연과 실행 난수)·SR3c(delegate)·SR3d(약한 실행 문맥·일정 tick)로 나눈다(9.1절).
 
 ### 1.7 결정
 
@@ -185,6 +186,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 27(2026-12-22): SR3 나눔과 SR3a event 설계(9장) — event 값·서술 판정·대기열, 필요 event와 OnEvent 전환, event binding 소스, 선택·전환의 소비, OnlyOnEvents Tick, 결정 SRD61–SRD64. 3장의 "SR3 필요 event 자리"를 없앰(SRD61).
 - 개정 26(2026-12-22): SR2c3 property ref 구현(8.7절) — 기대 형식을 `To<T...>()`로 선언(SRD60), 참조 표 `PropertyReferences()`, 연쇄, 읽기·쓰기 오류 코드. 3장 template 표에 반영.
 - 개정 25(2026-12-22): SR2c2 구현(8.3–8.6절) — 전역·상태 매개변수의 에셋 칸과 binding, Start 인자와 `SetGlobalParameters`, 선택 때 임시 자리, Tick 복사, `CopyBatch`의 결과 셋. 8.6절 2의 까닭과 8.8절 시험 줄을 정정(같은 id로 다시 고르는 경우는 에셋으로 만들 수 없다). 3·4·5·7장에 반영.
 - 개정 24(2026-12-22): SR2c1 구현(8.2절) — 칸 접근 표, 형식 지움 컨테이너 복사 함수, 복사 종류 `BagContainer`. 리뷰 반영: 복사 연산이 없는 struct는 묶음에 담지 않음(2.3절), 형식 지움 Map·Set ↔ C++는 `TypeMismatch`, `PromoteArray` 실패의 예외. 2·7장에 참조를 더함.
