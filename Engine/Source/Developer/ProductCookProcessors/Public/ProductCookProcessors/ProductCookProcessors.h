@@ -18,6 +18,7 @@
 #include <PrefabEditor/PrefabCook.h>
 #include <SoundGraphTools/SoundGraphCook.h>
 #include <StaticLightingCook/LevelLightingDataCook.h>
+#include <TerrainMaterial/TerrainMaterialCombination.h>
 #include <TextureTools/TextureCook.h>
 #include <UiAssetTools/WidgetAssetCook.h>
 
@@ -78,6 +79,8 @@ struct ProductCookProcessors {
     MaterialEditorShaderSetRebuilder rebuilder{material};
     // 변형 인스턴스 쿠킹은 머티리얼 처리기를 빌린다(MaterialSystem 12.9절 MS6b2).
     MaterialInstanceCookProcessor materialInstance{material};
+    // 지형 조합 머티리얼을 만드는 파생 에셋 생성기다(Docs/Design/Terrain 14.5.1절).
+    TerrainMaterialCombination terrainCombination;
     // 머티리얼 처리기가 빌리는 형식 사실과 실행 안 셰이더 묶음 표다.
     Array<shader::ShaderFormatFacts> formats;
     MaterialShaderBundleTable bundles;

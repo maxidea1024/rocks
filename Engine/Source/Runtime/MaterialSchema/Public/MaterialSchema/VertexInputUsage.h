@@ -27,6 +27,11 @@ inline constexpr StringView SkinnedMeshMorphVertexInputName = "SkinnedMeshMorph"
 // 천 섹션이 있는 skinned 메시의 천 정점 입력 타입 이름이다(UE bUsedWithClothing — 천 정점 팩토리,
 // Docs/Design/Renderer 38.5e절 RS12e). 천 섹션이 있는 메시는 이 이름도 VertexInputType 태그로 낸다.
 inline constexpr StringView SkinnedMeshClothVertexInputName = "SkinnedMeshCloth";
+// 메시가 쓰는 정점 입력 타입 이름 전부다. 메시에 쓰지 않는 머티리얼 변형(지형 조합)이 사용 대상에서
+// 뺄 때 쓴다. 메시 정점 입력을 더하면 여기에도 더한다.
+inline constexpr StringView MeshVertexInputNames[] = {
+    StaticMeshVertexInputName, SkinnedMeshVertexInputName, SkinnedMeshMorphVertexInputName,
+    SkinnedMeshClothVertexInputName};
 // 지형 정점 입력 타입 이름이다(UE bIsUsedWithLandscape — 지형 정점 팩토리,
 // Docs/Design/MaterialSystem 8.4절 개정 143·Renderer 45장). 렌더러가 같은 이름으로 정점 입력 타입을
 // 등록한다(TNR1b).

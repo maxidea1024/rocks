@@ -16,10 +16,12 @@ public sealed class TerrainMaterial : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // MaterialCompiler: the node module descriptor and the lowering API. MaterialSchema: the node definitions and the asset reference value.
-    // CoreTypeBindings: the reflected vector type of the constant layer inputs.
-    protected override string[] PublicDependencies => ["Core", "CoreTypeBindings", "MaterialCompiler", "MaterialSchema"];
+    // CoreTypeBindings: the reflected vector type of the constant layer inputs. AssetDatabase and Terrain: the derived asset generator of the
+    // terrain material combinations and its recipe text (section 14.5.1, stage TN5d1).
+    protected override string[] PublicDependencies => ["AssetDatabase", "Core", "CoreTypeBindings", "MaterialCompiler", "MaterialSchema", "Terrain"];
 
-    // Terrain: the name of the hole layer the visibility mask reads. DeterministicMath: the rotation constants of the layer coordinates have
-    // the same bytes on every cooking host. ModuleLoader: the module lifetime object.
-    protected override string[] PrivateDependencies => ["DeterministicMath", "ModuleLoader", "NodeGraph", "Terrain"];
+    // DeterministicMath: the rotation constants of the layer coordinates have the same bytes on every cooking host. ModuleLoader: the module
+    // lifetime object. AssetCooker, Material and MaterialCook: the material instance a combination is, and the synchronization of its asset
+    // references.
+    protected override string[] PrivateDependencies => ["AssetCooker", "AssetRuntime", "DeterministicMath", "Material", "MaterialCook", "ModuleLoader", "NodeGraph", "ObjectRuntime"];
 }

@@ -118,7 +118,13 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
-    return RegisterMaterialInstanceCookProcessor(&processors.materialInstance, table);
+    if (auto registered =
+            RegisterMaterialInstanceCookProcessor(&processors.materialInstance, table);
+        !registered) {
+        return registered;
+    }
+
+    return table.AddDerivedGenerator(processors.terrainCombination);
 }
 
 } // namespace rocks
