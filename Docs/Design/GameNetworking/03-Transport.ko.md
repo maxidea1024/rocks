@@ -6,21 +6,32 @@
 
 ```cpp
 namespace rocks::net {   // NetSocket/NetSocket.h
-struct NetDatagram { NetAddress address; Span<uint8> bytes; uint64 receiveTimeNs; };
+struct NetReceiveSlot { Span<uint8> buffer; NetAddress address; uint32 byteCount; uint64 receiveTimeNs; };
+struct NetSendDatagram { NetAddress address; Span<const uint8> bytes; };
+enum class NetWaitOutcome : uint8 { Readable, TimedOut, Woken };
 
 class NetSocket {        // UDP 소켓 하나. move-only
 public:
     static Result<NetSocket> TryOpen(const NetSocketDesc& desc) noexcept;   // bind 주소, 버퍼 크기, backend
-    Result<uint32> TryReceive(Span<NetDatagram> datagrams) noexcept;        // 받은 개수. 없으면 0
-    Result<uint32> TrySend(Span<const NetDatagram> datagrams) noexcept;     // 보낸 개수. 버퍼가 차면 나머지는 호출자가 다시
-    Result<void> TryWaitReadable(uint32 timeoutMs) noexcept;                // 수신 lane의 대기
+    Result<uint32> TryReceive(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept;          // 받은 개수. 없으면 0
+    Result<uint32> TrySend(Span<const NetSendDatagram> datagrams, NetStatBlock& stats) noexcept;  // 처리한 개수
+    Result<NetWaitOutcome> TryWaitReadable(uint32 timeoutMs) noexcept;      // 수신 lane의 대기
+    void Wake() noexcept;                                                   // 다른 스레드에서 대기를 깨운다(lane 종료)
+    Result<void> TryRebind() noexcept;                                      // 새 port로 다시 연다(주소 이동 시험)
     NetAddress LocalAddress() const noexcept;
+    NetConditionSimulator* Simulator() noexcept;                            // 10.9절. 빠진 빌드에서는 null
 };
 }
 ```
 
-- `NetAddress`는 IPv4·IPv6 주소와 port, 또는 플랫폼 provider의 peer 식별자(불투명 32 byte 이하)다. 종류 tag로 가른다.
-- 소켓은 IPv6 dual-stack 하나를 연다(IPv4는 mapped 주소). dual-stack을 못 쓰는 환경에서만 둘을 연다. 호스트 이름은 OS resolver로 푼다(NAT64 망에서 합성 주소를 받기 위해 IPv4 literal을 직접 쓰지 않는다).
+- 통계 블록은 호출마다 받는다. 수신 lane과 송신 lane이 같은 소켓을 쓰므로 소켓이 블록 하나를 갖고 있으면 쓰는 스레드가 둘이 된다(10.2절).
+- `TrySend`가 돌려주는 것은 **처리한** 개수다. 송신 버퍼가 차면 거기서 멈추고(`socket.send_blocked`) 호출자가 나머지를 다음에 다시 넘긴다. 한 datagram만의 실패(닿을 수 없는 주소, 너무 큰 길이)는 그 하나를 세고(`socket.send_failed`) 넘어간다. 한 목적지의 오류가 같은 묶음의 다른 연결을 막지 않게 하기 위해서다.
+- 받는 buffer보다 긴 datagram은 버리고 센다(`socket.recv_truncated`). 그 자리를 메우느라 slot끼리 buffer가 바뀔 수 있다.
+- 받는 스레드 하나와 보내는 스레드 하나가 동시에 쓴다. `TimedOut`은 제한 시간보다 이를 수 있다(가상 시각이 바뀜). `Readable`은 시뮬레이터가 내보낼 때가 된 것도 뜻한다.
+- `bindAddress`를 주면 그 주소 체계만 쓰는 소켓이다. `reusePort`는 Linux·Android만 된다(그 밖은 `Unsupported`).
+
+- `NetAddress`는 IPv4·IPv6 주소(link-local은 scope 번호 포함)와 port, 메모리 소켓의 번호, 또는 플랫폼 provider의 peer 식별자(불투명 32 byte 이하)다. 종류 tag로 가른다. IPv4-mapped IPv6 주소는 만들 때 IPv4로 바꾼다. 주소 문자열의 해석은 `Core/Text/IpAddressText.h`(URI와 같이 쓴다)다. 같은 상대가 두 값으로 보이지 않게 하기 위해서다.
+- 소켓은 IPv6 dual-stack 하나를 연다(IPv4는 mapped 주소). IPv6이 꺼진 환경에서는 IPv4 소켓을 연다. 호스트 이름은 OS resolver로 푼다(`TryResolveNetHost` — 막히는 호출이라 I/O task에서 부른다. NAT64 망에서 합성 주소를 받기 위해 IPv4 literal을 직접 쓰지 않는다).
 - backend:
 
 | backend | 수신 | 송신 | 비고 |
@@ -31,7 +42,7 @@ public:
 
 - 소켓 옵션: 수신·송신 버퍼(서버 기본 4 MiB, 클라이언트 512 KiB — `net.socket.recv_buffer`·`net.socket.send_buffer`), IP 조각 금지(DF), 수신 시각은 수신 lane이 monotonic clock으로 찍는다.
 - 조건 시뮬레이터(10.9절)는 backend와 `NetSocket` 사이에 끼는 층이다. 모든 backend에서 같게 동작한다.
-- 통계: `net.socket.*`(10.3절). 송신 버퍼가 차서 밀린 횟수와 수신 버퍼 넘침(OS가 알려 주는 플랫폼에서)은 항상 센다.
+- 통계: `net.socket.*`(10.3절). 송신 버퍼가 차서 밀린 횟수와 수신 버퍼 넘침은 항상 센다. 넘침은 Linux·Android(`SO_RXQ_OVFL`)와 메모리 소켓에서만 알 수 있다. Windows와 Apple은 소켓별 값을 주지 않는다.
 
 ## 3.2 datagram 형식
 

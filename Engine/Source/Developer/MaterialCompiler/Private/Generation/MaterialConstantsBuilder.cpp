@@ -84,6 +84,10 @@ Result<void> BuildMaterialConstants(const IrModule& module, MaterialConstants& o
 
     for (usize index = 0; index < values.Size(); ++index) {
         const IrValue& value = values[index];
+        if (value.operandCount > MaxIrOperands) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         output[index] = false;
         bool can =
             value.op != IrOp::Constant &&
@@ -126,6 +130,10 @@ Result<void> BuildMaterialConstants(const IrModule& module, MaterialConstants& o
     }
 
     for (const IrResult& result : module.Results()) {
+        if (result.value >= values.Size()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         if (programmable[result.value] && values[result.value].frequency == IrFrequency::Uniform) {
             output[result.value] = true;
         }

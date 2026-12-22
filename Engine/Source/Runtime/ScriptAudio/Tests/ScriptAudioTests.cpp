@@ -1,5 +1,6 @@
 #include "../../AssetRuntime/Tests/ManagerTestSupport.h"
 #include "../../EngineAudio/Tests/AudioEngineTestSupport.h"
+#include "../../EngineAudio/Tests/CookedClipTestSupport.h"
 
 #include <AudioAssets/AudioAssetsTypes.h>
 #include <AudioAssets/SoundClip.generated.h>
@@ -293,8 +294,9 @@ struct Scene {
         assetBridge.Reset();
     }
 
-    // source Registry에 빈 SoundClip의 쿠킹 패키지를 만들어 byte로 쓴다.
-    bool WriteClip(uint64 id, Array<uint8>& out) noexcept {
+    // source Registry에 SoundClip의 쿠킹 패키지를 만들어 byte로 쓴다. platform이 비면 빈 clip이고,
+    // 아니면 그것을 쿠킹 데이터로 가진 반복 clip(LoopingFrames)이다.
+    bool WriteClip(uint64 id, Array<uint8>& out, Span<const uint8> platform = {}) noexcept {
         ObjectRegistry& source = *env.source;
         auto made = NewPackage(source, source.OwnerAccess(), FixedId(id), PackageKind::Cooked);
         if (!made) {
@@ -307,7 +309,23 @@ struct Scene {
             return false;
         }
 
-        Array<uint8> bytes = Write(env.allocator, source, made.Value().Handle(), CookedOptions());
+        TestBulkSource bulk;
+        PackageWriteOptions options = CookedOptions();
+        if (!platform.IsEmpty()) {
+            SoundClip* clip = Pointer<SoundClip>(source, asset);
+            if (clip == nullptr) {
+                return false;
+            }
+
+            clip->looping = true;
+            clip->platformData = bulk.Add(1, platform);
+            clip->channelCount = 1;
+            clip->sampleRate = engine_audio_test::TestRate;
+            clip->frameCount = LoopingFrames;
+            options.bulkSource = &bulk;
+        }
+
+        Array<uint8> bytes = Write(env.allocator, source, made.Value().Handle(), options);
         return !bytes.IsEmpty() && out.TryAppend(bytes.View());
     }
 
@@ -323,7 +341,15 @@ struct Scene {
             return FailWith("register", "types");
         }
 
-        if (!WriteClip(Looping, looping) || !WriteClip(Short, shorter) ||
+        Array<uint8> platform(env.allocator);
+        if (cookedLoop) {
+            platform = engine_audio_test::ConstantPlatformData(env.allocator, Level, LoopingFrames);
+            if (platform.IsEmpty()) {
+                return FailWith("clip", "platform data");
+            }
+        }
+
+        if (!WriteClip(Looping, looping, platform.View()) || !WriteClip(Short, shorter) ||
             !WriteClip(Absent, absent) || !WriteClip(Silent, silent)) {
             return FailWith("clip", "cooked packages");
         }
@@ -374,7 +400,7 @@ struct Scene {
     // 게임 World를 만든다(BeginPlay는 하지 않는다). initialize가 참이면 초기화도 한다.
     bool MakeWorld(bool initialize = true) noexcept {
         outer.session = &session;
-        outer.audio = audio.audio;
+        outer.audio = engineAudio ? audio.audio : nullptr;
         WorldDesc desc;
         desc.name = "ScriptAudio";
         desc.kind = WorldKind::Game;
@@ -403,7 +429,14 @@ struct Scene {
             return FailWith("rig", "preload");
         }
 
-        return SetPcm(Looping, true, LoopingFrames) && SetPcm(Short, false, ShortFrames);
+        return (cookedLoop || SetPcm(Looping, true, LoopingFrames)) &&
+               SetPcm(Short, false, ShortFrames);
+    }
+
+    // 상주한 clip에 재생 데이터가 있는지다.
+    bool HasPcm(uint64 id) noexcept {
+        SoundClip* clip = Pointer<SoundClip>(rig.manager->Registry(), rig.AssetObject(id));
+        return clip != nullptr && clip->Pcm();
     }
 
     bool SetPcm(uint64 id, bool loop, uint32 frames) noexcept {
@@ -465,6 +498,10 @@ struct Scene {
         return stats.activeVoices + stats.stoppingVoices;
     }
 
+    // Prepare 전에 정한다: P1을 쿠킹 데이터로 만들고 PCM을 넣지 않는다(첫 재생이 준비한다).
+    bool cookedLoop = false;
+    // MakeWorld 전에 정한다: 거짓이면 World 바깥에 엔진 오디오 Subsystem이 없다.
+    bool engineAudio = true;
     engine_audio_test::AudioEngine audio;
     AssetEnv& env;
     ManagerRig rig;
@@ -681,6 +718,61 @@ TEST(ScriptAudio_NoAudioOutput) {
     REQUIRE(scene.Tick());
     CHECK(scene.audioBridge->LoopCount() == 2);
     CHECK(scene.audioBridge->PlayFailures() == 0);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 쿠킹한 clip은 호스트가 데이터를 올리지 않아도 첫 재생이 준비해 소리가
+// 난다(Docs/Design/AudioSystem 3.60.4절).
+TEST(ScriptAudio_CookedClipPlays) {
+    Logs logs;
+    AssetEnv env;
+    Scene scene(env, true);
+    scene.cookedLoop = true;
+    REQUIRE(scene.Prepare());
+    REQUIRE(scene.AddModule());
+    REQUIRE(scene.MakeWorld());
+    REQUIRE(scene.world->BeginPlay());
+    REQUIRE(scene.Preload());
+    CHECK(!scene.HasPcm(Looping));
+    auto actor = scene.world->SpawnActor<Actor>();
+    REQUIRE(actor);
+    const ObjectHandle looper = scene.Add(actor.Value(), LooperType);
+    REQUIRE(!looper.IsNull());
+    REQUIRE(scene.Tick(4));
+    CHECK(scene.HasPcm(Looping));
+    CHECK(scene.audioBridge->LoopCount() == 1);
+    CHECK(scene.Voices() == 1);
+    REQUIRE(scene.Tick());
+    CHECK(scene.IntOf(looper, LooperPlayingId) == 1);
+    CHECK(scene.audioBridge->PlayFailures() == 0);
+    CHECK(scene.session.Runtime()->Session().Faults().Size() == 0);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 엔진 오디오 Subsystem 자체가 없는 실행이다: 데이터를 올리지 않고, 데이터 없는 사운드도 실패로
+// 세지 않으며 Warning이 없다.
+TEST(ScriptAudio_NoEngineAudioSubsystem) {
+    Logs logs;
+    AssetEnv env;
+    Scene scene(env, false);
+    scene.cookedLoop = true;
+    scene.engineAudio = false;
+    REQUIRE(scene.Prepare());
+    REQUIRE(scene.AddModule());
+    REQUIRE(scene.MakeWorld());
+    REQUIRE(scene.world->BeginPlay());
+    REQUIRE(scene.Preload());
+    auto actor = scene.world->SpawnActor<Actor>();
+    REQUIRE(actor);
+    const ObjectHandle looper = scene.Add(actor.Value(), LooperType);
+    REQUIRE(!looper.IsNull());
+    REQUIRE(scene.Tick(2));
+    REQUIRE(scene.Tick());
+    CHECK(!scene.HasPcm(Looping));
+    CHECK(scene.audioBridge->LoopCount() == 1);
+    CHECK(scene.IntOf(looper, LooperPlayingId) == 0);
+    CHECK(scene.audioBridge->PlayFailures() == 0);
+    CHECK(scene.session.Runtime()->Session().Faults().Size() == 0);
     CHECK(logs.Warnings() == 0);
 }
 

@@ -279,7 +279,22 @@ void ProgressJsonlWriter::WriteProgress(const ProgressTaskView& view, Known& kno
     Emit(line.Finish());
 }
 
+void ProgressJsonlWriter::WriteAlive(uint64 nowNanoseconds) noexcept {
+    if (desc_.workCounter == nullptr ||
+        (wroteAlive_ && nowNanoseconds - lastAliveNanoseconds_ < desc_.aliveIntervalNanoseconds)) {
+        return;
+    }
+
+    wroteAlive_ = true;
+    lastAliveNanoseconds_ = nowNanoseconds;
+    JsonlLine line(allocator_);
+    line.Head("alive");
+    line.Unsigned("work", desc_.workCounter->Load<platform::MemoryOrder::Relaxed>());
+    Emit(line.Finish());
+}
+
 Result<void> ProgressJsonlWriter::Run(uint64 nowNanoseconds, bool force) noexcept {
+    WriteAlive(nowNanoseconds);
     if (auto taken = ProgressHub::Get().Snapshot(snapshot_, cursor_); !taken) {
         return taken;
     }

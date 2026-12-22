@@ -1,0 +1,19 @@
+# The 'Validate:' function of an '@rpc' (S1009, 14.4) at its name: a function of the class chain that is not 'async', takes the
+# same parameter types, returns 'bool' and has only the effects of an '@pure fn', directly, through calls or in an override. An
+# effect inside an '@pure' check is reported once, in its body (S0602). 'Caller' and 'RpcTime' do not exist in the check.
+error S1009 13:28
+error S1009 66:28
+error S1009 69:28
+error S1009 72:28
+error S1009 75:28
+error S1009 78:28
+error S1009 81:28
+error S1009 84:28
+error S1009 88:28
+error S1009 92:28
+error S1009 95:28
+error S1009 98:28
+error S1009 101:28
+error S0602 142:9
+error S0321 147:13
+error S0321 148:13

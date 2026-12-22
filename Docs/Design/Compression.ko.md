@@ -84,6 +84,7 @@ Core/Source/Runtime/Compression/   Compression.Build.cs  Public/Compression/  Pr
 | `pragmaDirectives` | 원본의 컴파일러 지시문 전체: `#pragma`(`once` 제외, MSVC 번호 형식 포함)·`_Pragma`·`__pragma`·경고/deprecation 억제 define. 줄 이음을 합친 논리 줄 기준(파일·시작 줄·원문). 3.6 참고 |
 | `notes` | 실험 API 고정 사유, 설정 매크로 근거 등 |
 | `rtti`(선택, code 전용) | `true`면 이 라이브러리의 C++ 번역 단위만 RTTI를 켜고 컴파일한다(3.3절 C++ 서드파티). 생략하면 `false`. C++ 번역 단위가 없는데 `true`면 manifest 오류 |
+| `exceptions`(선택, code 전용) | `true`면 이 라이브러리의 C++ 번역 단위만 C++ 예외를 켜고 컴파일한다. 내부 실패를 `throw`로 알리고 C API 경계에서 모두 잡는 라이브러리(Embree)에만 쓴다. 예외가 라이브러리 밖으로 나가면 안 된다. 규칙과 오류는 `rtti`와 같다([Ignis 14.10.2절](Ignis/14-Stages/14.10-IG5Details.ko.md), 결정 IGD69) |
 
 라이선스(`licenses`) 규칙:
 
@@ -115,7 +116,8 @@ Core/Source/Runtime/Compression/   Compression.Build.cs  Public/Compression/  Pr
 **C++ 서드파티(2026-11-24, [글꼴 설계](Font/08-ThirdParty.ko.md) FT1 — HarfBuzz·ICU·msdfgen).**
 - `kind: code`의 번역 단위로 `.cpp`·`.cc`(원본 파일 또는 Rocks 글루)도 받는다. 엔진 C++ 번역 단위와 같은 인자(C++23, 경고 규칙, FP 축약 금지, 구성 매크로, CRT, 최적화, 디버그 정보, ASan 프로필)로 컴파일하며 RTTI·예외는 끈다.
 - 예외: manifest `rtti: true`인 라이브러리는 그 라이브러리의 C++ 번역 단위에만 RTTI를 켠다(Windows clang-cl `/GR`을 `/GR-` 뒤에, macOS·Android `-frtti`를 `-fno-rtti` 뒤에). 모듈 인자(`AdditionalCompileArguments`)로 RTTI·예외를 켜는 것은 계속 거부하며, 표지(`NativeModuleInput.RuntimeTypeInformation`)는 서드파티 모듈만 가질 수 있다. 지금 `rtti: true`는 ICU 하나다(ICU4C common이 자기 클래스 계층에서 `dynamic_cast`·`typeid`를 쓴다 — 사용자 결정 2026-11-24 "ICU만 RTTI 예외"). RTTI를 켠 object와 끈 object는 함께 링크된다. ICU 타입은 엔진 공개 API에 나오지 않고 소비 모듈은 C API만 쓰므로 RTTI가 엔진 쪽으로 번지지 않는다.
-- 예외(exception)를 쓰는 C++ 라이브러리는 받지 않는다(켤 manifest 필드가 없다).
+- C++ 예외도 같은 방식으로 `exceptions: true`인 라이브러리만 켠다(`/EHsc`를 `/EHs-c-` 뒤에, 그 밖 `-fexceptions`를 `-fno-exceptions` 뒤에, 표지는 `NativeModuleInput.Exceptions`). C API 경계에서 예외를 모두 잡는 라이브러리만 쓴다(Embree).
+- `exceptions: true` 없이 예외(exception)가 필요한 C++ 라이브러리는 받지 않는다. 예외를 C API 경계 밖으로 내보내는 라이브러리도 받지 않는다.
 - 서드파티 C++ 원본의 STL 사용은 정책 검사 대상이 아니다(원본 디렉터리는 원래 검사하지 않는다). 엔진 소유 adapter 번역 단위가 서드파티 공개 형식의 STL(예: msdfgen `std::vector`)을 다루면 그 adapter만 STL 정책의 좁은 예외로 등록한다.
 - AST·reflection 생성은 C++만 다룬다.
 - ThirdParty 모듈은 `CodeOptimization.Always`다(Debug에서도 `-O2`). UE가 외부 라이브러리를 최적화 빌드로 쓰는 것과 같은

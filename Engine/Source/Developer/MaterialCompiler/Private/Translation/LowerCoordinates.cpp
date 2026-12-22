@@ -675,7 +675,24 @@ Result<void> LowerReflectionVector(LoweringContext& context) noexcept {
     }
 
     auto normal = context.CoerceTo(input.Value(), IrFloat(3), "CustomWorldNormal");
-    if (normal && normalize) {
+    if (!normal) {
+        return Result<void>::Failure(normal.Error());
+    }
+
+    // 조명 굽기 컴파일러는 입력을 번역한 뒤 상수 (0, 0, −1)이다(UE
+    // FLightmassMaterialCompiler::ReflectionAboutCustomWorldNormal — LightmassRender.cpp:168–171,
+    // Docs/Design/Ignis 14.9.1절). 계산식을 남기면 CameraVector 굽기 상수로 다른 값이 된다.
+    if (context.Target(MaterialTargetField::LightBake).lightBake) {
+        const float down[] = {0.0f, 0.0f, -1.0f};
+        auto constant = context.FloatConstant(Span<const float>(down), StringView());
+        if (!constant) {
+            return Result<void>::Failure(constant.Error());
+        }
+
+        return context.Output("Result", constant.Value());
+    }
+
+    if (normalize) {
         normal = context.Unary(IrOp::Normalize, normal.Value(), NumberRule::FloatOnly);
     }
 

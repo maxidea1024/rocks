@@ -73,6 +73,12 @@
     "SettingsEditor.Panel.Unavailable": {
       "source": "Settings are not available in this run"
     },
+    "SettingsEditor.StartupProject.Filter": {
+      "source": "Load on Startup Home Panel Most Recent Project"
+    },
+    "SettingsEditor.StartupProject.LoadOnStartup": {
+      "source": "Load on Startup"
+    },
     "SettingsEditor.View.Empty": {
       "source": "No settings in this container"
     },

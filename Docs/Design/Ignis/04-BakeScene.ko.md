@@ -83,7 +83,7 @@
   2. **볼륨 구름**: 구름 머티리얼(볼륨 도메인)을 `BakeMaterialEvaluator`로 3D 점에서 평가하고(6.4절), 렌더러 CPU 참조식(`Renderer/VolumetricCloud.h` — 층 범위·표본 수·위상 함수·octave)으로 ray march한다. 런타임 capture와 같은 식이다.
   3. **먼 기하**: Mobility와 관계없이 보이는 primitive 가운데 sky light에서 `skyDistanceThreshold`보다 먼 것을 "하늘 전용 기하"로 `BakeScene`에 넣는다. worker가 하늘 capture 커널(8.3.2절 `IgnisSkyCapture`, CPU도 같은 식)로 cube 방향마다 광선을 쏘아 닿은 표면의 나가는 휘도를 7.4절 경로 추적으로 계산한다(emissive + 직접광 + 간접광, diffuse). 하늘 전용 기하는 라이트맵을 받지 않고 장면 경로 추적의 가림에도 들지 않는다(capture에만 쓴다).
   4. 런타임 capture와 다른 점은 먼 표면의 specular를 넣지 않는 것 하나다(굽기는 diffuse만 계산 — 6.2절). 이 차이는 15.2절 UE 차이 표에 적는다.
-- 하늘 cube에서 중요도 표본용 CDF(면마다 휘도 × 입체각)를 만든다. 하반구를 섞은 cube로 만든다. 두 백엔드가 같은 표를 쓴다.
+- 하늘 cube에서 중요도 표본용 등면적 맵과 밉 사슬을 만든다(14.10.7절). 하반구를 섞은 cube로 만든다. 두 백엔드가 같은 표를 쓴다.
 
 ### 4.4 기하
 
@@ -133,7 +133,7 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN022` 투과 층 초과 | Info | 8.1.1절. 8층을 넘어 막힘으로 친 광선 수 |
 | `IGN023` 텍스처 원본 없음 | Warning | 6.4절. 쿠킹 데이터(손실 압축)를 풀어 평가함(텍스처 경로) |
 | `IGN024` 볼륨 벽돌 거둠 | Warning | 10.5절. 메모리 상한으로 거둔 벽돌 수 |
-| `IGN025` 재개 불가 | Info | 12.3절. manifest와 다른 항목 이름과 함께 처음부터 굽는다 |
+| `IGN025` 재개 불가 | Info | 12.3절. 단위 파일 헤더와 다른 항목 이름과 함께 그 단위를 다시 굽는다 |
 | `IGN026` 굽기 설정 범위 밖 | Error | `LightBakeWorldSettings` 필드 값이 범위 밖(14.8.1절). detail = 필드 번호 |
 | `IGN027` 미리 계산한 조명 끔 | Info | WorldSettings `forceNoPrecomputedLighting` — 굽지 않음 |
 | `IGN028` 볼륨 형상 없음 | Warning | 볼륨 역할 컴포넌트의 부모가 Shape가 아니거나 형상을 얻지 못함(14.8.2절). 그 볼륨은 쓰지 않음 |
@@ -141,3 +141,5 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN030` 참조 텍스처 없음 | Error | 하늘 cubemap·IES 텍스처가 비었거나, 형이 다르거나, 읽거나 빌드할 수 없음(14.8.4절) |
 | `IGN031` 라이트맵 설정 제약 적용 | Warning | 추출이 메시 라이트맵 좌표 번호·해상도를 제약으로 바꿈(14.7.3절 (3)항 `LightmapSettingAdjusted`). 메시 에셋마다 |
 | `IGN032` 메시 원본 없음 | Error | 컴포넌트가 쓰는 메시 패키지를 에디터 집합에서 열 수 없거나 원본 LOD 빌드가 실패함(14.8.4절 "원본 열기"). 메시 에셋마다 |
+| `IGN033` 머티리얼 번역 실패 | Error | detail 1 번역 대상 형식 사실 없음, 2 의존 누락, 3 평가기 계약 위반, 4 머티리얼을 열 수 없음·머티리얼 아님, 100 + 번역 오류 코드(14.9.1·14.9.8절). 조합마다 |
+| `IGN034` 머티리얼 텍스처 없음 | Error | detail 아래 32 bit: 1 빈 slot, 2 형 다름, 3 열기·빌드 실패, 4 원본·쿠킹 데이터 없음. 위 32 bit: 원인 코드(14.9.4절). (텍스처, 조합)마다 |

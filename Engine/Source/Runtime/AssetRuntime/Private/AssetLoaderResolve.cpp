@@ -258,6 +258,41 @@ AssetId AssetLoader::Impl::RedirectDependency(AssetId asset) const noexcept {
     return redirects != nullptr ? redirects->Resolve(asset) : asset;
 }
 
+Result<void>
+AssetLoader::Impl::KeepMemberRedirects(const LoaderUnit& unit,
+                                       Array<Array<LocalizedAssetRedirect>>& out) const noexcept {
+    for (uint32 member : unit.members) {
+        auto kept = out.TryEmplaceBack(allocator);
+        if (!kept) {
+            return Result<void>::Failure(kept.Error());
+        }
+
+        if (unit.redirects.IsEmpty()) {
+            continue;
+        }
+
+        for (const CookedManifestDependency& dependency : Entry(member).dependencies) {
+            if (dependency.kind != PackageDependencyKind::Hard) {
+                continue;
+            }
+
+            for (const LocalizedAssetRedirect& pair : unit.redirects) {
+                if (pair.source != dependency.asset) {
+                    continue;
+                }
+
+                if (auto pushed = kept.Value()->TryPushBack(pair); !pushed) {
+                    return pushed;
+                }
+
+                break;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> AssetLoader::Impl::PinRedirects(LoaderUnit& unit) noexcept {
     if (redirects == nullptr || redirects->Entries().IsEmpty()) {
         return Result<void>::Success();

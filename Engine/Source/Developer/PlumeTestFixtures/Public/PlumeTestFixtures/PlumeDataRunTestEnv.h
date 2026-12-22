@@ -23,11 +23,13 @@ inline constexpr usize DataRunInstanceRow = 0;
 // uniform 성분 하나의 byte 수다.
 inline constexpr usize DataRunComponentBytes = sizeof(uint32);
 
-// 읽은 스크립트를 rows행 실행한다. 입자 열·uniform은 이름으로 채우고 읽는다.
+// 읽은 스크립트를 rows행 실행한다. 입자 열·uniform·매개변수는 이름으로 채우고 읽는다(매개변수
+// 열은 읽은 parameterLayout — 08.15.5절).
 struct DataRun : VmRun {
     DataRun(const PlumeCompiledScriptData& scriptIn, const PlumeDataSetLayout& layoutIn,
             usize rows) noexcept
-        : VmRun(scriptIn.bytecode.View(), layoutIn, rows), script(scriptIn) {
+        : VmRun(scriptIn.bytecode.View(), layoutIn, rows, &scriptIn.parameterLayout),
+          script(scriptIn) {
     }
 
     void SetUniform(StringView name, uint32 component, uint32 bits) noexcept {
@@ -82,10 +84,25 @@ inline bool DataRunSourceFits(const PlumeCompiledUniformData& uniform,
     }
 }
 
+// 엔진·User 값 하나의 bit다. 값 함수가 받는 인자에 맞춰 부른다: (kind, name, component,
+// emitter, row) → (kind, name, component, emitter) → (kind, name, component). emitter는 엔진 값의
+// 근원 이미터 번호(없으면 −1)이고 row는 인스턴스 행(매개변수 — uniform은 DataRunInstanceRow)이다.
+template <class Values>
+uint32 DataRunValue(Values& values, PlumeUniformSourceKind kind, StringView name, uint32 component,
+                    int32 emitter, usize row) noexcept {
+    if constexpr (requires { values(kind, name, component, emitter, row); }) {
+        return values(kind, name, component, emitter, row);
+    } else if constexpr (requires { values(kind, name, component, emitter); }) {
+        return values(kind, name, component, emitter);
+    } else {
+        return values(kind, name, component);
+    }
+}
+
 // run의 uniform을 근원으로 채운다. instance는 인스턴스 속성을 읽을 시스템 갱신 실행이다(없으면
 // 인스턴스 근원이 없어야 한다). values(kind, name, component)는 엔진 값(name = 엔진 상수 표 이름)과
-// User 값(name = userNames 원소)의 bit다. 값 함수가 넷째 인자(int32 emitter — 엔진 값의 근원 이미터
-// 번호, 없으면 −1)를 받으면 엔진 값에 넘긴다. Unbound는 0이다. 근원이 맞지
+// User 값(name = userNames 원소)의 bit다(인자 꼴은 DataRunValue — 넷째 emitter, 다섯째 row).
+// 시스템 단계 인스턴스 매개변수 열도 행마다 같은 값 함수로 채운다. Unbound는 0이다. 근원이 맞지
 // 않으면(DataRunSourceFits가 판정 실패로 보고) 그 uniform 칸 전부를 0으로 둔다(읽은 형식이 시험
 // 대상이다).
 template <class Values>
@@ -109,21 +126,14 @@ void DataRunFill(DataRun& run, const PlumeCompiledSystemData& data, VmRun* insta
                                                                       DataRunInstanceRow));
                     break;
                 }
-                case PlumeUniformSourceKind::Engine: {
-                    const StringView name = PlumeEngineConstants()[source.index].name;
-                    // 값 함수가 이미터 번호도 받으면 넘긴다(이미터 값의 근원 이미터 — 없으면 −1).
-                    if constexpr (requires {
-                                      values(source.kind, name, component, source.emitter);
-                                  }) {
-                        bits = values(source.kind, name, component, source.emitter);
-                    } else {
-                        bits = values(source.kind, name, component);
-                    }
-
+                case PlumeUniformSourceKind::Engine:
+                    bits =
+                        DataRunValue(values, source.kind, PlumeEngineConstants()[source.index].name,
+                                     component, source.emitter, DataRunInstanceRow);
                     break;
-                }
                 case PlumeUniformSourceKind::User:
-                    bits = values(source.kind, data.userNames[source.index].View(), component);
+                    bits = DataRunValue(values, source.kind, data.userNames[source.index].View(),
+                                        component, source.emitter, DataRunInstanceRow);
                     break;
                 case PlumeUniformSourceKind::LiveConstant:
                     platform::MemoryCopy(&bits,
@@ -137,6 +147,40 @@ void DataRunFill(DataRun& run, const PlumeCompiledSystemData& data, VmRun* insta
             }
 
             run.SetSlot(uniform.firstSlot + component, bits);
+        }
+    }
+
+    // 시스템 단계 인스턴스 매개변수: 행마다 근원 값(Engine·User), Unbound는 0이다(08.15.5절).
+    for (usize index = 0; index < run.script.parameters.Size(); ++index) {
+        const PlumeCompiledParameterData& parameter = run.script.parameters[index];
+        const PlumeUniformSource& source = parameter.source;
+        const PlumeDataSetVariable column =
+            run.script.parameterLayout.Variable(static_cast<int32>(index));
+        const uint32 components = column.floatCount + column.int32Count;
+        const bool fits =
+            source.kind == PlumeUniformSourceKind::Unbound ||
+            (source.kind == PlumeUniformSourceKind::Engine
+                 ? Expect(source.index >= 0 &&
+                              static_cast<usize>(source.index) < PlumeEngineConstants().Size(),
+                          "Plume data run engine parameter is out of range", __FILE__, __LINE__)
+             : source.kind == PlumeUniformSourceKind::User
+                 ? Expect(source.index >= 0 &&
+                              static_cast<usize>(source.index) < data.userNames.Size(),
+                          "Plume data run user parameter is out of range", __FILE__, __LINE__)
+                 : Expect(false, "Plume data run parameter source kind is not allowed", __FILE__,
+                          __LINE__));
+        for (usize row = 0; row < run.data.rowCount; ++row) {
+            for (uint32 component = 0; component < components; ++component) {
+                uint32 bits = 0;
+                if (fits && source.kind != PlumeUniformSourceKind::Unbound) {
+                    const StringView name = source.kind == PlumeUniformSourceKind::Engine
+                                                ? PlumeEngineConstants()[source.index].name
+                                                : data.userNames[source.index].View();
+                    bits = DataRunValue(values, source.kind, name, component, source.emitter, row);
+                }
+
+                run.SetParameter(parameter.name.View(), component, row, bits);
+            }
         }
     }
 }

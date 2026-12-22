@@ -38,6 +38,9 @@ struct ToolBarBlock {
     Delegate<void(bool)> onToggled{};
     // ComboButton 블록의 메뉴 채우기다(넘침 메뉴의 하위 메뉴와 나눠 쓴다).
     SharedPtr<MenuFill> fill{};
+    // ComboButton 블록이 앞 단추의 선택지 콤보다(AddSettingsComboButton — 툴바에서는 세로 말줄임만,
+    // 넘침 메뉴에서는 label 하위 메뉴).
+    bool settings = false;
     // Widget 블록의 factory다.
     SharedPtr<ToolBarWidgetFactory> widget{};
 };
