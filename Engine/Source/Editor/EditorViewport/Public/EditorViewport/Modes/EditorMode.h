@@ -21,7 +21,9 @@ namespace rocks::editor {
 
 class EditorViewportView;
 class SceneViewElements;
+class EditorViewportGizmoTarget;
 struct PanelContext;
+struct PanelServices;
 
 // 편집 모드 하나다(Docs/Design/RocksStrata/51-EditorModes.ko.md 51.4절 — UE UEdMode). 레벨
 // viewport 입력을 먼저 받고, 장면 위에 표시를 그리고, Modes 패널에 자기 화면을 넣는다. 필요한
@@ -31,7 +33,7 @@ struct PanelContext;
 //   class TerrainEditMode final : public EditorMode {
 //       Result<void> Enter() noexcept override;
 //       void Exit() noexcept override;
-//       bool OnLeftDown(EditorViewportView& view,
+//       bool OnPress(EditorViewportView& view,
 //                       const EditorViewportPointer& pointer) noexcept override;
 //       ...
 //   };
@@ -45,41 +47,52 @@ class ROCKS_EDITORVIEWPORT_API EditorMode {
 public:
     virtual ~EditorMode() = default;
 
-    // 모드를 켠다. 실패하면 모드는 켜지지 않고 Selection이 된다(Exit는 불리지 않는다 — 실패하기
+    // 모드를 켠다. services는 셸 재료다(편집 세션, 에셋, 설정, 알림 등 — Exit가 끝날 때까지 산다).
+    // 실패하면 모드는 켜지지 않고 Selection이 된다(Exit는 불리지 않는다 — 실패하기
     // 전에 한 일은 스스로 되돌린다).
-    virtual Result<void> Enter() noexcept = 0;
-    // 모드를 끝낸다. 진행 중이던 누름은 이미 OnLeftLost를 받았다. 레벨이 바뀔 때는 앞 World와 그
+    virtual Result<void> Enter(const PanelServices& services) noexcept = 0;
+    // 모드를 끝낸다. 진행 중이던 누름은 이미 OnPressLost를 받았다. 레벨이 바뀔 때는 앞 World와 그
     // 기록부가 아직 살아 있다.
+    // 여기서 문서를 새로 편집하지 않는다(레벨을 닫을 때는 저장 물음이 이미 끝났다).
     virtual void Exit() noexcept = 0;
 
     // 키다. 받으면 참이고 비행 조작과 명령에는 가지 않는다. 카메라를 끄는 중에는 오지 않는다.
     // 누름을 받은 키의 뗌은 늘 온다.
     virtual bool OnKey(EditorViewportView& view, const EditorViewportKey& key) noexcept;
 
-    // 왼쪽 누름이다. 받으면 참이고 그 누름의 끌기와 뗌도 여기로 온다.
-    virtual bool OnLeftDown(EditorViewportView& view,
-                            const EditorViewportPointer& pointer) noexcept;
-    virtual void OnLeftDrag(EditorViewportView& view,
-                            const EditorViewportPointer& pointer) noexcept;
-    virtual void OnLeftUp(EditorViewportView& view, const EditorViewportPointer& pointer) noexcept;
+    // 누름이다(pointer.button이 단추다). 받으면 참이고 그 누름의 끌기와 뗌도 여기로 온다. 받지
+    // 않으면 gizmo, 선택, 카메라 순서로 간다.
+    virtual bool OnPress(EditorViewportView& view, const EditorViewportPointer& pointer) noexcept;
+    virtual void OnDrag(EditorViewportView& view, const EditorViewportPointer& pointer) noexcept;
+    virtual void OnRelease(EditorViewportView& view, const EditorViewportPointer& pointer) noexcept;
     // 받은 누름이 뗌 없이 끝났다(창 전환, 모드 바뀜). 마지막으로 받은 값으로 마무리한다.
-    virtual void OnLeftLost(EditorViewportView& view) noexcept;
-    // 단추 없이 움직인 자리다. 빈 값이면 포인터가 viewport를 떠났거나 모드가 끝난다.
+    virtual void OnPressLost(EditorViewportView& view) noexcept;
+    // 단추 없이 움직인 자리다. 표시를 바꿨으면 view.RequestRedraw()를 부른다. 빈 값이면 포인터가
+    // viewport를 떠났거나 모드가 끝난다.
     virtual void OnHover(EditorViewportView& view,
                          const Optional<EditorViewportPointer>& pointer) noexcept;
     // 클릭과 사각형이다. 받으면 참이고 Actor 선택은 일어나지 않는다.
     virtual bool OnClick(EditorViewportView& view, const EditorViewportClick& click) noexcept;
     virtual bool OnMarquee(EditorViewportView& view, const EditorViewportMarquee& marquee) noexcept;
 
-    // 참인 동안 프레임마다 Tick이 불린다(지금 viewport에서만). 할 일이 없을 때 거짓을 돌려주면
-    // 편집기가 프레임을 돌리지 않고 쉰다.
+    // 참인 동안 프레임마다 Tick이 불린다(지금 viewport에서만). 입력을 준 뒤와 Tick 뒤에 다시
+    // 묻는다. 그 밖의 때(패널 단추, 다른 스레드의 결과)에 바뀌면 EditorModeManager::RequestUpdate를
+    // 부른다. 할 일이 없을 때 거짓을 돌려주면 편집기가 프레임을 돌리지 않고 쉰다.
     virtual bool NeedsTick() const noexcept;
     // seconds는 앞 프레임부터 지난 시간이다.
     virtual void Tick(EditorViewportView& view, double seconds) noexcept;
 
+    // pointer 자리의 커서 모양이다(빈 값이면 기본).
+    virtual Optional<input::MouseCursor>
+    Cursor(const EditorViewportView& view, const EditorViewportPointer& pointer) const noexcept;
+
     // 고른 Actor의 이동·회전·크기 gizmo를 그대로 쓰는가다. 거짓이면 그리지도 맞히지도 않는다.
     virtual bool UsesTransformGizmo() const noexcept;
-    // actor를 새로 고를 수 있는가다. 거부한 까닭은 모드가 알린다.
+    // gizmo로 Actor 대신 움직일 대상이다. 있으면 UsesTransformGizmo와 무관하게 이것을 쓴다. 모드가
+    // 켜진 동안 산다.
+    virtual EditorViewportGizmoTarget* GizmoTarget() noexcept;
+    // actor를 새로 고를 수 있는가다. 거부한 까닭은 모드가 알린다. 고른 Actor를 따라 자기 대상을
+    // 바꾸는 모드는 문서의 선택을 구독한다.
     virtual bool AllowsSelection(ObjectHandle actor) const noexcept;
 
     // 편집 명령을 어떻게 할지다. 메뉴와 툴바가 켜짐을 물을 때도 불리므로 빠르고 부수 효과가 없어야

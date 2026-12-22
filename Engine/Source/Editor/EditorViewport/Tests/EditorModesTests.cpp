@@ -1,6 +1,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/Modes/EditorModeCall.h>
 #include <EditorViewport/Modes/EditorModeListener.h>
@@ -16,6 +17,7 @@ using namespace rocks;
 namespace editor_modes_tests_file {
 
 using editor::EditorMode;
+using editor::EditorModeBlock;
 using editor::EditorModeCall;
 using editor::EditorModeDesc;
 using editor::EditorModeListener;
@@ -62,7 +64,7 @@ public:
         ++log_.destroyed;
     }
 
-    Result<void> Enter() noexcept override {
+    Result<void> Enter(const editor::PanelServices&) noexcept override {
         log_.Add('E');
         if (log_.activateInEnter != nullptr) {
             const auto activated = log_.activateInEnter->Activate(SelectionModeId);
@@ -80,6 +82,13 @@ public:
 private:
     ModeLog& log_;
 };
+
+// 빈 셸 재료를 준다(시험 모드는 쓰지 않는다).
+void ProvideServices(EditorModeManager& modes) noexcept {
+    static const editor::PanelServices services;
+    modes.SetServices(Delegate<const editor::PanelServices*()>::CreateLambda(
+        []() noexcept { return &services; }));
+}
 
 Result<EditorModeToken> RegisterMode(EditorModeManager& modes, ModeLog& log, StringView id,
                                      uint64 command, int32 order) noexcept {
@@ -133,6 +142,11 @@ struct CountingListener final : public EditorModeListener {
         failure = error;
     }
 
+    void OnUpdateRequested(EditorModeManager&) noexcept override {
+        ++updates;
+    }
+
+    int32 updates = 0;
     int32 lists = 0;
     int32 leaving = 0;
     int32 changes = 0;
@@ -205,6 +219,7 @@ TEST(EditorModes_SwitchOrderAndReuse) {
     ModeLog b(allocator);
     CountingListener listener(allocator);
     EditorModeManager modes(allocator);
+    ProvideServices(modes);
     auto first = RegisterMode(modes, a, "A", 1, 0);
     auto second = RegisterMode(modes, b, "B", 2, 1);
     REQUIRE(first && second);
@@ -256,6 +271,7 @@ TEST(EditorModes_FailedStart) {
     ModeLog b(allocator);
     CountingListener listener(allocator);
     EditorModeManager modes(allocator);
+    ProvideServices(modes);
     auto first = RegisterMode(modes, a, "A", 1, 0);
     auto second = RegisterMode(modes, b, "B", 2, 1);
     REQUIRE(first && second);
@@ -293,6 +309,7 @@ TEST(EditorModes_ReleaseActive) {
     ModeLog log(allocator);
     CountingListener listener(allocator);
     EditorModeManager modes(allocator);
+    ProvideServices(modes);
     REQUIRE(modes.AddListener(listener));
     {
         auto token = RegisterMode(modes, log, "A", 1, 0);
@@ -319,6 +336,7 @@ TEST(EditorModes_ActivateInsideCall) {
     ModeLog a(allocator);
     ModeLog b(allocator);
     EditorModeManager modes(allocator);
+    ProvideServices(modes);
     auto first = RegisterMode(modes, a, "A", 1, 0);
     auto second = RegisterMode(modes, b, "B", 2, 1);
     REQUIRE(first && second);
@@ -365,6 +383,7 @@ TEST(EditorModes_WorldEnd) {
     SystemAllocator allocator;
     ModeLog log(allocator);
     EditorModeManager modes(allocator);
+    ProvideServices(modes);
     auto token = RegisterMode(modes, log, "A", 1, 0);
     REQUIRE(token);
     modes.LeaveForWorldEnd();
@@ -382,6 +401,7 @@ TEST(EditorModes_ListenerRemovalInsideNotice) {
     CountingListener second(allocator);
     first.removeSelf = true;
     EditorModeManager modes(allocator);
+    ProvideServices(modes);
     auto token = RegisterMode(modes, log, "A", 1, 0);
     REQUIRE(token);
     REQUIRE(modes.AddListener(first) && modes.AddListener(second));
@@ -395,16 +415,38 @@ TEST(EditorModes_ListenerRemovalInsideNotice) {
     modes.RemoveListener(second);
 }
 
-TEST(EditorModes_CanEdit) {
+TEST(EditorModes_BlockAndUpdate) {
     SystemAllocator allocator;
+    ModeLog log(allocator);
+    CountingListener listener(allocator);
     EditorModeManager modes(allocator);
+    auto token = RegisterMode(modes, log, "A", 1, 0);
+    REQUIRE(token);
+    REQUIRE(modes.AddListener(listener));
+    // 셸 재료가 없으면 켤 수 없다. Selection은 된다.
     CHECK(modes.CanEdit());
-    bool allowed = false;
-    bool* value = &allowed;
-    modes.SetCanEdit(Delegate<bool()>::CreateLambda([value]() noexcept { return *value; }));
+    CHECK(modes.Activate("A").Error() == ErrorCode::NotReady);
+    CHECK(listener.failures == 1);
+    CHECK(log.made == 0);
+    CHECK(modes.Activate(SelectionModeId));
+
+    ProvideServices(modes);
+    EditorModeBlock block = EditorModeBlock::NoLevel;
+    EditorModeBlock* value = &block;
+    modes.SetBlockQuery(
+        Delegate<EditorModeBlock()>::CreateLambda([value]() noexcept { return *value; }));
+    CHECK(modes.Activate("A").Error() == ErrorCode::NotReady);
+    // Tryout 중에는 켤 수 있지만 편집할 수 없다.
+    block = EditorModeBlock::Tryout;
+    REQUIRE(modes.Activate("A"));
     CHECK(!modes.CanEdit());
-    allowed = true;
+    CHECK(modes.Block() == EditorModeBlock::Tryout);
+    block = EditorModeBlock::None;
     CHECK(modes.CanEdit());
+    CHECK(listener.updates == 0);
+    modes.RequestUpdate();
+    CHECK(listener.updates == 1);
+    modes.RemoveListener(listener);
 }
 
 TEST(EditorModes_DefaultHooks) {
@@ -413,11 +455,13 @@ TEST(EditorModes_DefaultHooks) {
     RecordingMode mode(log);
     editor::EditorViewportView view(allocator, nullptr, editor::EditorViewportType::Perspective);
     CHECK(!mode.OnKey(view, {}));
-    CHECK(!mode.OnLeftDown(view, {}));
+    CHECK(!mode.OnPress(view, {}));
     CHECK(!mode.OnClick(view, {}));
     CHECK(!mode.OnMarquee(view, {}));
     CHECK(!mode.NeedsTick());
     CHECK(mode.UsesTransformGizmo());
+    CHECK(mode.GizmoTarget() == nullptr);
+    CHECK(!mode.Cursor(view, {}));
     CHECK(mode.AllowsSelection({}));
     CHECK(mode.EditCommandState(editor::EditorModeEdit::Delete) ==
           editor::EditorModeEditState::Skip);

@@ -38,6 +38,12 @@ public:
         (void)previous;
     }
 
+    // viewport를 다시 그리고 Tick 여부와 편집 가능 여부를 다시 본다(EditorModeManager::
+    // RequestUpdate).
+    virtual void OnUpdateRequested(EditorModeManager& modes) noexcept {
+        (void)modes;
+    }
+
     // id 모드를 켜지 못했다(만들기나 Enter의 실패). Error 로그는 관리자가 남겼다.
     virtual void OnModeActivationFailed(EditorModeManager& modes, StringView id,
                                         ErrorCode error) noexcept {

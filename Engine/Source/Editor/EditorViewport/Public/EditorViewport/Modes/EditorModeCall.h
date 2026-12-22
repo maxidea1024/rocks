@@ -11,7 +11,7 @@ class EditorModeManager;
 //
 // 사용 예:
 //   EditorModeCall call(modes);
-//   if (EditorMode* mode = call.Mode(); mode != nullptr && mode->OnLeftDown(view, pointer)) {
+//   if (EditorMode* mode = call.Mode(); mode != nullptr && mode->OnPress(view, pointer)) {
 //       ...
 //   }
 class ROCKS_EDITORVIEWPORT_API EditorModeCall {

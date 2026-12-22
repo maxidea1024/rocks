@@ -19,6 +19,13 @@ class EditorLevelSessionListener {
 public:
     virtual void OnLevelChanged(EditorLevelSession& session) noexcept = 0;
 
+    // 열린 레벨을 곧 놓는다(51장 STD333 — UE 맵 읽기 앞의 DeactivateAllModes 자리). 문서, 기록부,
+    // World, 편집 World 서비스가 모두 살아 있다. 저장 물음은 이미 끝났으므로 문서를 새로 편집하지
+    // 않는다. 세션이 부서질 때도 불린다. 기본은 아무 일도 없다.
+    virtual void OnLevelClosing(EditorLevelSession& session) noexcept {
+        (void)session;
+    }
+
 protected:
     ~EditorLevelSessionListener() = default;
 };

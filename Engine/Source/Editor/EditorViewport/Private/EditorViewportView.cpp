@@ -309,20 +309,24 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
         return reply;
     }
 
-    // 입력 hook이 받은 왼쪽 누름은 뗄 때까지 hook 몫이다(42.8절 2 STD251 — 다른 단추는 삼킨다).
+    // 입력 hook이 받은 누름은 뗄 때까지 hook 몫이다(42.8절 2 STD251 — 다른 단추는 삼킨다).
     if (interactionPress_) {
         reply.handled = true;
-        const Optional<EditorViewportPointer> pointer = PointerOf(event.position, event.userId);
+        Optional<EditorViewportPointer> pointer = PointerOf(event.position, event.userId);
+        if (pointer) {
+            pointer->button = interactionButton_;
+        }
+
         if (event.type == ui::PointerEventType::Move) {
             // 자리를 모르는 걸음은 건너뛴다(다음 걸음이 시작 대비로 다시 셈한다).
             if (pointer) {
-                interaction_->OnLeftDrag(*pointer);
+                interaction_->OnDrag(*pointer);
             }
         } else if (event.type == ui::PointerEventType::Up &&
-                   event.button == input::MouseButton::Left) {
+                   ViewportButtonOf(event.button) == interactionButton_) {
             if (pointer) {
                 interactionPress_ = false;
-                interaction_->OnLeftUp(*pointer);
+                interaction_->OnRelease(*pointer);
             } else {
                 // 뗀 자리를 모르면 마지막 걸음 값으로 닫는다.
                 LoseInteractionPress();
@@ -352,10 +356,13 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
             }
         }
 
-        const bool hookFirst =
-            *button == EditorViewportButton::Left && !pressOpen_ && interaction_ != nullptr;
-        const Optional<EditorViewportPointer> pointer =
+        const bool hookFirst = !pressOpen_ && interaction_ != nullptr;
+        Optional<EditorViewportPointer> pointer =
             hookFirst ? PointerOf(event.position, event.userId) : Optional<EditorViewportPointer>();
+        if (pointer) {
+            pointer->button = *button;
+        }
+
         if (hookFirst && !pointer) {
             // 자기 창 자리를 모르면(배치 전) hook이 판단할 수 없다 — 카메라 끌기로 돌리지 않고
             // 삼킨다(잡을 gizmo 위였을 수 있다).
@@ -363,8 +370,9 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
             return reply;
         }
 
-        if (pointer && interaction_->OnLeftDown(*pointer)) {
+        if (pointer && interaction_->OnPress(*pointer)) {
             interactionPress_ = true;
+            interactionButton_ = *button;
             reply.handled = true;
             reply.capture = true;
             return reply;
@@ -608,6 +616,19 @@ void EditorViewportView::OnMouseLeave(uint32 user) noexcept {
     }
 }
 
+input::MouseCursor EditorViewportView::QueryMouseCursor(Vec2 position) const noexcept {
+    if (interaction_ != nullptr && !pressOpen_) {
+        // 사용자는 하나다(커서 질의에는 사용자 인자가 없다).
+        if (const Optional<EditorViewportPointer> pointer = PointerOf(position, user_)) {
+            if (const Optional<input::MouseCursor> cursor = interaction_->Cursor(*pointer)) {
+                return *cursor;
+            }
+        }
+    }
+
+    return Super::QueryMouseCursor(position);
+}
+
 void EditorViewportView::SetInteraction(EditorViewportInteraction* interaction) noexcept {
     if (interaction == interaction_) {
         return;
@@ -645,8 +666,9 @@ bool EditorViewportView::GiveKeyToInteraction(const ui::KeyEvent& key) noexcept 
         return true;
     }
 
-    // 카메라나 사각형을 끄는 중에 새로 누른 키는 조작 몫이다(비행 키와 도구 단축키가 겹친다).
-    if (!interactionKeys_[index] && (pressOpen_ || navigation_.AnyButtonDown())) {
+    // 카메라나 사각형을 끄는 중에 새로 누른 키는 조작 몫이다(비행 키와 도구 단축키가 겹친다). 그때
+    // 누른 키는 단추를 놓은 뒤의 되풀이도 조작 몫이다 — hook이 가져가면 조작이 뗌을 못 받는다.
+    if (!interactionKeys_[index] && (given.repeat || pressOpen_ || navigation_.AnyButtonDown())) {
         return false;
     }
 
@@ -757,7 +779,7 @@ void EditorViewportView::LoseInteractionPress() noexcept {
 
     interactionPress_ = false;
     if (interaction_ != nullptr) {
-        interaction_->OnLeftLost();
+        interaction_->OnPressLost();
     }
 }
 

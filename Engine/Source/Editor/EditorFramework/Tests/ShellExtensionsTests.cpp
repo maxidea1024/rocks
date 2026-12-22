@@ -14,6 +14,7 @@
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -232,7 +233,8 @@ struct ShellScene {
         }
 
         auto made = UniquePtr<PanelRegistry>::TryMake(allocator, allocator, *area.Value(),
-                                                      MakeLabels(allocator, shaper));
+                                                      MakeLabels(allocator, shaper),
+                                                      editor::PanelServices{.shaper = shaper});
         if (!made) {
             return false;
         }
@@ -1243,6 +1245,141 @@ TEST(ShellExtensions_PanelOpenFollowsTheUnrealOrder) {
     CHECK(area.IsOpen(SmallId) && windows.newWindows == 3);
     token.Value().Reset();
     extensions.Detach();
+}
+
+// 내용이 바뀌는 패널의 탭 이름과 되살아나지 않는 패널이다(Docs/Design/RocksStrata/
+// 51-EditorModes.ko.md 51.7절).
+TEST(ShellExtensions_PanelTitleAndTransient) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    PanelRegistry& panels = *scene.panels;
+    ui::DockManager& area = scene.Area();
+    Counters counters;
+    ShellExtensions extensions(allocator);
+    CHECK(extensions.SetPanelTitle(ClosedId, Text()).Error() == ErrorCode::NotReady);
+    CHECK(extensions.Services() == nullptr);
+    extensions.CloseTransientPanels();
+
+    PanelExtension closed = MakeExtension(ClosedId, LogId, counters);
+    closed.placement.side = ui::DockSide::Left;
+    closed.openOnRegister = false;
+    closed.transient = true;
+    auto token = extensions.RegisterPanel(Move(closed));
+    auto kept = extensions.RegisterPanel(MakeExtension(BrowserId, LogId, counters));
+    REQUIRE(token && kept);
+    extensions.Attach(panels);
+    CHECK(!panels.IsOpen(ClosedId));
+    CHECK(extensions.Services() == &panels.Services());
+    CHECK(extensions.SetPanelTitle("Missing", Text()).Error() == ErrorCode::NotFound);
+
+    // 닫힌 동안 정한 이름도 열 때 보인다. 등록한 이름은 그대로다.
+    constexpr TextLiteral ModeTitle = Loc("ShellExtensionsTests.Panel.Mode", "Terrain");
+    REQUIRE(extensions.SetPanelTitle(ClosedId, Text(ModeTitle)));
+    REQUIRE(extensions.OpenPanel(ClosedId));
+    const auto shown = [&area]() noexcept {
+        const ui::Element* header = area.TabHeader(ClosedId);
+        const ui::TextLabel* label = header != nullptr ? FindLabel(*header) : nullptr;
+        return label != nullptr ? label->GetText() : StringView();
+    };
+    CHECK(shown() == "Terrain");
+    CHECK(!panels.DisplayNameAt(1).IsEmpty());
+
+    // 열린 탭은 바로 바뀌고, 빈 이름이면 등록한 이름이다.
+    constexpr TextLiteral OtherTitle = Loc("ShellExtensionsTests.Panel.OtherMode", "Foliage");
+    REQUIRE(extensions.SetPanelTitle(ClosedId, Text(OtherTitle)));
+    CHECK(shown() == "Foliage");
+    REQUIRE(extensions.SetPanelTitle(ClosedId, Text()));
+    CHECK(shown() == "Test Panel");
+
+    // transient 패널만 닫히고, 다시 열면 정한 자리에 열린다.
+    extensions.CloseTransientPanels();
+    CHECK(!panels.IsOpen(ClosedId));
+    CHECK(panels.IsOpen(BrowserId));
+    CHECK(area.CanRestoreTab(ClosedId));
+    REQUIRE(extensions.OpenPanel(ClosedId));
+    CHECK(area.IsOpen(ClosedId));
+
+    token.Value().Reset();
+    kept.Value().Reset();
+    // 끝나기 직전 알림에서는 셸 재료가 아직 있다.
+    bool live = false;
+    bool* seen = &live;
+    const ShellExtensions* shell = &extensions;
+    REQUIRE(extensions.OnDetaching().TryAdd(Delegate<void()>::CreateLambda(
+        [seen, shell]() noexcept { *seen = shell->Services() != nullptr; })));
+    extensions.Detach();
+    CHECK(live);
+    CHECK(extensions.Services() == nullptr);
+}
+
+// 주 창 명령 목록이다(51장 51.6절): 붙기 전에 더한 것은 붙을 때, 뒤에 더한 것은 바로 듣고, 토큰을
+// 놓거나 Detach하면 듣지 않는다.
+TEST(ShellExtensions_WindowCommands) {
+    SystemAllocator allocator;
+    constexpr Guid EarlyCommand{0x5748454C4C54ull, 1};
+    constexpr Guid LateCommand{0x5748454C4C54ull, 2};
+    ui::CommandSet set(allocator);
+    const TextLiteral name = Loc("ShellExtensionsTests.Command", "Command");
+    REQUIRE(set.Add(EarlyCommand, Text(name), Text(name),
+                    {.primary = {.key = input::Key::Digit1, .shift = true}, .secondary = {}},
+                    Text(name)));
+    REQUIRE(set.Add(LateCommand, Text(name), Text(name),
+                    {.primary = {.key = input::Key::Digit2, .shift = true}, .secondary = {}},
+                    Text(name)));
+    ui::BindingManager bindings(allocator);
+    REQUIRE(bindings.Register(set));
+    int32 early = 0;
+    int32 late = 0;
+    const auto makeList = [&](Guid id, int32& count) noexcept {
+        auto list = SharedPtr<ui::CommandList>::TryMake(allocator, allocator, set, bindings);
+        int32* target = &count;
+        if (list) {
+            (void)list.Value()->Map(id, {.execute = Delegate<void()>::CreateLambda(
+                                             [target]() noexcept { ++*target; })});
+        }
+
+        return list ? list.Value() : SharedPtr<ui::CommandList>();
+    };
+    const SharedPtr<ui::CommandList> earlyList = makeList(EarlyCommand, early);
+    const SharedPtr<ui::CommandList> lateList = makeList(LateCommand, late);
+    REQUIRE(earlyList && lateList);
+
+    ui::Application app(allocator);
+    auto root = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    REQUIRE(root);
+    app.SetRoot(root.Value());
+    const auto press = [&app](input::Key key) noexcept {
+        (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift));
+        (void)app.RouteKey(0, input::InputEvent::KeyDown(key));
+        (void)app.RouteKey(0, input::InputEvent::KeyUp(key));
+        (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift));
+    };
+
+    ShellExtensions extensions(allocator);
+    CHECK(extensions.RegisterWindowCommands({}, {}).Error() == ErrorCode::InvalidArgument);
+    auto first = extensions.RegisterWindowCommands(earlyList, {});
+    REQUIRE(first);
+    CHECK(extensions.RegisterWindowCommands(earlyList, {}).Error() == ErrorCode::AlreadyExists);
+    press(input::Key::Digit1);
+    CHECK(early == 0);
+
+    extensions.AttachWindowCommands(app);
+    press(input::Key::Digit1);
+    CHECK(early == 1);
+    auto second = extensions.RegisterWindowCommands(lateList, {});
+    REQUIRE(second);
+    press(input::Key::Digit2);
+    CHECK(late == 1);
+
+    first.Value().Reset();
+    press(input::Key::Digit1);
+    CHECK(early == 1);
+    extensions.Detach();
+    press(input::Key::Digit2);
+    CHECK(late == 1);
+    second.Value().Reset();
+    app.SetRoot({});
 }
 
 // 저장 전 hook 확장(Docs/Design/MaterialEditor 5.4절): 등록하면 AssetPreSave() 표에 들고, 빈

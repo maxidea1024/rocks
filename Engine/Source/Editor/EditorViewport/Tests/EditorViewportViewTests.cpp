@@ -104,6 +104,11 @@ struct ViewportBench {
         return routed && routed.Value();
     }
 
+    bool Repeat(input::Key key) noexcept {
+        const Result<bool> routed = app.RouteKey(0, input::InputEvent::KeyDown(key, true));
+        return routed && routed.Value();
+    }
+
     SystemAllocator allocator;
     ui::ManualClock clock;
     ui::Application app;
@@ -114,15 +119,15 @@ struct ViewportBench {
 
 // 클릭·사각형 hook 기록이다(42.9절 2). takeLeft면 왼쪽 누름을 받는다(gizmo 흉내).
 struct RecordingInteraction final : public editor::EditorViewportInteraction {
-    bool OnLeftDown(const editor::EditorViewportPointer&) noexcept override {
+    bool OnPress(const editor::EditorViewportPointer&) noexcept override {
         return takeLeft;
     }
 
-    void OnLeftDrag(const editor::EditorViewportPointer&) noexcept override {
+    void OnDrag(const editor::EditorViewportPointer&) noexcept override {
     }
-    void OnLeftUp(const editor::EditorViewportPointer&) noexcept override {
+    void OnRelease(const editor::EditorViewportPointer&) noexcept override {
     }
-    void OnLeftLost() noexcept override {
+    void OnPressLost() noexcept override {
     }
     void OnHover(const Optional<editor::EditorViewportPointer>&) noexcept override {
     }
@@ -664,16 +669,24 @@ struct KeyInteraction final : public editor::EditorViewportInteraction {
         return take;
     }
 
-    bool OnLeftDown(const editor::EditorViewportPointer& pointer) noexcept override {
+    bool OnPress(const editor::EditorViewportPointer& pointer) noexcept override {
         pressure = pointer.pressure;
+        button = pointer.button;
         return takeLeft;
     }
 
-    void OnLeftDrag(const editor::EditorViewportPointer&) noexcept override {
+    void OnDrag(const editor::EditorViewportPointer& pointer) noexcept override {
+        drags += pointer.button == button ? 1 : 0;
     }
-    void OnLeftUp(const editor::EditorViewportPointer&) noexcept override {
+    void OnRelease(const editor::EditorViewportPointer& pointer) noexcept override {
+        releases += pointer.button == button ? 1 : 0;
     }
-    void OnLeftLost() noexcept override {
+
+    Optional<input::MouseCursor>
+    Cursor(const editor::EditorViewportPointer&) const noexcept override {
+        return cursor;
+    }
+    void OnPressLost() noexcept override {
     }
     void OnHover(const Optional<editor::EditorViewportPointer>&) noexcept override {
     }
@@ -684,6 +697,10 @@ struct KeyInteraction final : public editor::EditorViewportInteraction {
     int32 ups = 0;
     int32 repeats = 0;
     float pressure = 0.0f;
+    EditorViewportButton button = EditorViewportButton::Middle;
+    int32 drags = 0;
+    int32 releases = 0;
+    Optional<input::MouseCursor> cursor{};
     editor::EditorViewportKey last{};
 };
 
@@ -721,8 +738,12 @@ TEST(EditorViewportView_KeyHookFirst) {
     (void)bench.Key(input::Key::W, true);
     CHECK(hook.downs == 2);
     CHECK(view.Navigation().IsKeyDown(input::Key::W));
-    (void)bench.Key(input::Key::W, false);
     REQUIRE(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Right));
+    // 단추를 놓은 뒤의 되풀이와 뗌도 조작 몫이다. 조작에 눌린 키가 남지 않는다.
+    CHECK(!bench.Repeat(input::Key::W) || hook.repeats == 0);
+    CHECK(hook.downs == 2);
+    (void)bench.Key(input::Key::W, false);
+    CHECK(!view.Navigation().IsKeyDown(input::Key::W));
 
     // hook이 받은 누름(붓 끌기) 중에는 키가 온다. 마우스 압력은 1이다.
     hook.takeLeft = true;
@@ -742,6 +763,42 @@ TEST(EditorViewportView_KeyHookFirst) {
     view.SetInteraction(nullptr);
     CHECK(hook.ups == upsBefore + 2);
     CHECK(hook.last.key == input::Key::A);
+}
+
+TEST(EditorViewportView_HookTakesAnyButton) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    KeyInteraction hook;
+    hook.takeLeft = true;
+    view.SetInteraction(&hook);
+
+    // 받은 오른쪽 누름은 카메라를 돌리지 않는다. 다른 단추의 뗌은 누름을 끝내지 않는다.
+    const uint64 revision = view.Navigation().Revision();
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
+    CHECK(hook.button == EditorViewportButton::Right);
+    CHECK(bench.MoveBy(ViewTestCenter + Vec2{30, 0}, Vec2{30, 0}));
+    CHECK(hook.drags == 1);
+    (void)bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left);
+    CHECK(hook.releases == 0);
+    CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Right));
+    CHECK(hook.releases == 1);
+    CHECK(view.Navigation().Revision() == revision);
+
+    // 받지 않으면 카메라 몫이다.
+    hook.takeLeft = false;
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Middle));
+    CHECK(hook.button == EditorViewportButton::Middle);
+    CHECK(view.Navigation().IsButtonDown(EditorViewportButton::Middle));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Middle));
+
+    // 커서도 hook이 먼저다.
+    const input::MouseCursor plain = view.QueryMouseCursor(ViewTestCenter);
+    CHECK(plain == input::MouseCursor::Arrow);
+    hook.cursor = input::MouseCursor::Crosshair;
+    CHECK(view.QueryMouseCursor(ViewTestCenter) == input::MouseCursor::Crosshair);
+    view.SetInteraction(nullptr);
+    CHECK(view.QueryMouseCursor(ViewTestCenter) == plain);
 }
 
 } // namespace editor_viewport_view_tests_file

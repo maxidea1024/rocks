@@ -12,25 +12,24 @@ bool EditorMode::OnKey(EditorViewportView& view, const EditorViewportKey& key) n
     return false;
 }
 
-bool EditorMode::OnLeftDown(EditorViewportView& view,
-                            const EditorViewportPointer& pointer) noexcept {
+bool EditorMode::OnPress(EditorViewportView& view, const EditorViewportPointer& pointer) noexcept {
     (void)view;
     (void)pointer;
     return false;
 }
 
-void EditorMode::OnLeftDrag(EditorViewportView& view,
-                            const EditorViewportPointer& pointer) noexcept {
+void EditorMode::OnDrag(EditorViewportView& view, const EditorViewportPointer& pointer) noexcept {
     (void)view;
     (void)pointer;
 }
 
-void EditorMode::OnLeftUp(EditorViewportView& view, const EditorViewportPointer& pointer) noexcept {
+void EditorMode::OnRelease(EditorViewportView& view,
+                           const EditorViewportPointer& pointer) noexcept {
     (void)view;
     (void)pointer;
 }
 
-void EditorMode::OnLeftLost(EditorViewportView& view) noexcept {
+void EditorMode::OnPressLost(EditorViewportView& view) noexcept {
     (void)view;
 }
 
@@ -60,6 +59,18 @@ bool EditorMode::NeedsTick() const noexcept {
 void EditorMode::Tick(EditorViewportView& view, double seconds) noexcept {
     (void)view;
     (void)seconds;
+}
+
+Optional<input::MouseCursor>
+EditorMode::Cursor(const EditorViewportView& view,
+                   const EditorViewportPointer& pointer) const noexcept {
+    (void)view;
+    (void)pointer;
+    return {};
+}
+
+EditorViewportGizmoTarget* EditorMode::GizmoTarget() noexcept {
+    return nullptr;
 }
 
 bool EditorMode::UsesTransformGizmo() const noexcept {

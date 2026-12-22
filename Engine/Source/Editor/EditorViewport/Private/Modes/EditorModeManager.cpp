@@ -151,12 +151,20 @@ EditorMode* EditorModeManager::Active() const noexcept {
     return active_ != nullptr ? active_->mode.Get() : nullptr;
 }
 
-void EditorModeManager::SetCanEdit(Delegate<bool()>&& canEdit) noexcept {
-    canEdit_ = Move(canEdit);
+void EditorModeManager::SetServices(Delegate<const PanelServices*()>&& services) noexcept {
+    services_ = Move(services);
 }
 
-bool EditorModeManager::CanEdit() const noexcept {
-    return !canEdit_.IsBound() || canEdit_.Execute();
+void EditorModeManager::SetBlockQuery(Delegate<EditorModeBlock()>&& query) noexcept {
+    blockQuery_ = Move(query);
+}
+
+EditorModeBlock EditorModeManager::Block() const noexcept {
+    return blockQuery_.IsBound() ? blockQuery_.Execute() : EditorModeBlock::None;
+}
+
+void EditorModeManager::RequestUpdate() noexcept {
+    Notify([this](EditorModeListener& listener) noexcept { listener.OnUpdateRequested(*this); });
 }
 
 Result<void> EditorModeManager::AddListener(EditorModeListener& listener) noexcept {
@@ -233,6 +241,11 @@ Result<void> EditorModeManager::Switch(Entry* next) noexcept {
         return Result<void>::Failure(error);
     };
 
+    const PanelServices* services = services_.IsBound() ? services_.Execute() : nullptr;
+    if (next != nullptr && (services == nullptr || Block() == EditorModeBlock::NoLevel)) {
+        return fail(*next, ErrorCode::NotReady);
+    }
+
     // 객체를 만들지 못하면 앞 모드를 그대로 둔다.
     switching_ = true;
     if (next != nullptr && !next->mode) {
@@ -260,7 +273,7 @@ Result<void> EditorModeManager::Switch(Entry* next) noexcept {
 
     Result<void> entered = Result<void>::Success();
     if (next != nullptr) {
-        entered = next->mode->Enter();
+        entered = next->mode->Enter(*services);
         if (entered) {
             active_ = next;
         }

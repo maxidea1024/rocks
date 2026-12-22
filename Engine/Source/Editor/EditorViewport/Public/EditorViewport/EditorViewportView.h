@@ -194,6 +194,8 @@ public:
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
     void OnFocusLost(uint32 user) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;
+    // hook이 고른 커서다(카메라나 사각형을 끄는 중이면 기본).
+    input::MouseCursor QueryMouseCursor(Vec2 position) const noexcept override;
 
 private:
     // 사각형 선택 상태다(42.9절 2): 후보(왼쪽을 눌렀고 문턱 전) → 켜짐(문턱을 넘음).
@@ -264,9 +266,10 @@ private:
     bool gridVisible_ = true;
     // 이번 끌기에서 커서 잠금을 요청했는가다(처음 Move에 한 번 — capture가 풀리면 지운다).
     bool cursorLocked_ = false;
-    // 입력 hook과 그것이 받은 왼쪽 누름이 진행 중인가다.
+    // 입력 hook과 그것이 받은 누름이 진행 중인가다.
     EditorViewportInteraction* interaction_ = nullptr;
     bool interactionPress_ = false;
+    EditorViewportButton interactionButton_ = EditorViewportButton::Left;
     // hook이 누름을 받은 키다(뗌도 hook에 준다 — 자리 번호가 Key 값이다).
     bool interactionKeys_[input::KeyCount]{};
     // 카메라·사각형 누름이다(42.9절 2 — hook이 받은 누름은 따로 센다). 첫 단추·문턱 전 쌓인 움직임

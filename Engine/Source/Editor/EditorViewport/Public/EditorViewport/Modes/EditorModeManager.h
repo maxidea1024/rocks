@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <EditorViewport/Modes/EditorModeBlock.h>
 #include <EditorViewport/Modes/EditorModeDesc.h>
 #include <EditorViewport/Modes/EditorModeIds.h>
 #include <EditorViewport/Modes/EditorModeItem.h>
@@ -16,6 +17,7 @@
 namespace rocks::editor {
 
 class EditorModeListener;
+struct PanelServices;
 
 // 편집기 창 하나의 편집 모드 목록과 활성 모드다(Docs/Design/RocksStrata/51-EditorModes.ko.md
 // STD330 — UE FEditorModeRegistry와 FEditorModeTools). 기능 모듈이 모드를 등록하고, 콤보와 명령이
@@ -60,8 +62,9 @@ public:
 
     // id 모드를 켠다. 이미 켜졌으면 아무 일도 없다. 앞 모드를 끝낸 뒤 켠다. 모드의 함수 안에서
     // 부르면(EditorModeCall) 그 함수가 끝난 뒤에 하고 여기서는 성공을 돌려준다. 그때의 실패는
-    // 관찰자가 받는다. 오류: 모르는 id NotFound, 전환·알림 중 Busy, 객체 만들기 실패(앞 모드를
-    // 그대로 둔다), Enter 실패(Selection이 된다).
+    // 관찰자가 받는다. 오류: 모르는 id NotFound, 전환·알림 중 Busy, 열린 레벨이나 셸 재료가 없음
+    // NotReady(Selection은 된다), 객체 만들기 실패(앞 모드를 그대로 둔다), Enter 실패(Selection이
+    // 된다).
     Result<void> Activate(StringView id) noexcept;
 
     // 편집하던 World가 곧 사라진다. 활성 모드를 바로 끝내고 미뤄 둔 전환을 버린다. 모드의 함수나
@@ -74,10 +77,21 @@ public:
     // EditorModeCall로 부른다.
     EditorMode* Active() const noexcept;
 
-    // 지금 레벨을 편집할 수 있는지를 묻는 함수를 단다(레벨 편집기 — Tryout 중 거짓). 비면 늘
-    // 참이다.
-    void SetCanEdit(Delegate<bool()>&& canEdit) noexcept;
-    bool CanEdit() const noexcept;
+    // Enter에 넘길 셸 재료를 묻는 함수를 단다(레벨 편집기 — 셸이 실행 중이 아니면 null).
+    void SetServices(Delegate<const PanelServices*()>&& services) noexcept;
+
+    // 편집할 수 없는 까닭을 묻는 함수를 단다(레벨 편집기). 비면 늘 None이다.
+    void SetBlockQuery(Delegate<EditorModeBlock()>&& query) noexcept;
+    EditorModeBlock Block() const noexcept;
+    bool CanEdit() const noexcept {
+        return Block() == EditorModeBlock::None;
+    }
+    // 까닭이 바뀌었을 수 있음을 알린다(레벨 편집기 — Tryout 시작·끝). 관찰자의 OnUpdateRequested가
+    // 불린다.
+    //
+    // 모드도 부른다: 입력과 Tick 밖에서 표시나 NeedsTick이 바뀌었을 때다. viewport를 다시 그리고
+    // Tick 여부를 다시 본다.
+    void RequestUpdate() noexcept;
 
     // 관찰자를 더한다. 알림은 더한 순서대로다. 오류: 이미 더한 것 AlreadyExists, 할당 실패.
     Result<void> AddListener(EditorModeListener& listener) noexcept;
@@ -128,7 +142,8 @@ private:
     // 미뤄 둔 전환과 그 대상이다(0은 Selection).
     bool pending_ = false;
     uint64 pendingHandle_ = 0;
-    Delegate<bool()> canEdit_;
+    Delegate<const PanelServices*()> services_;
+    Delegate<EditorModeBlock()> blockQuery_;
     // 뗀 자리는 알림이 끝날 때까지 null이다.
     Array<EditorModeListener*> listeners_;
 };

@@ -6,6 +6,7 @@
 #include <Core/Optional.h>
 #include <EditorViewport/EditorViewportKey.h>
 #include <EditorViewport/EditorViewportNavigation.h>
+#include <Input/InputTypes.h>
 
 namespace rocks::editor {
 
@@ -20,6 +21,8 @@ struct EditorViewportPointer {
     float dpiScale = 1.0f;
     EditorViewportModifiers modifiers{};
     uint32 user = 0;
+    // 누름·끌기·뗌의 단추다(hover에서는 뜻이 없다).
+    EditorViewportButton button = EditorViewportButton::Left;
     // 펜 압력(0–1)이다. 압력이 없는 장치는 1이다.
     float pressure = 1.0f;
 };
@@ -44,7 +47,7 @@ struct EditorViewportMarquee {
 };
 
 // viewport 입력 hook이다(Docs/Design/RocksStrata 42.8절 2 STD251 — UE FEditorViewportClient::
-// InputKey가 모드 도구·gizmo에 먼저 주는 자리). EditorViewportView가 카메라 조작보다 먼저 왼쪽
+// InputKey가 모드 도구·gizmo에 먼저 주는 자리). EditorViewportView가 카메라 조작보다 먼저
 // 누름을 준다. 받으면(참) 그 누름의 끌기·뗌도 여기로 오고 카메라 조작은 그 누름을 모른다.
 //
 // 사용 예(레벨 viewport gizmo):
@@ -64,19 +67,27 @@ public:
         return false;
     }
 
-    // 왼쪽 단추 누름이다(다른 단추가 눌려 있지 않을 때만 온다). 받으면 참이다.
-    virtual bool OnLeftDown(const EditorViewportPointer& pointer) noexcept = 0;
+    // 단추 누름이다(다른 단추가 눌려 있지 않을 때만 온다 — pointer.button이 왼쪽·오른쪽·가운데).
+    // 받으면 참이고, 그 단추를 뗄 때까지 다른 단추는 아무 데도 가지 않는다.
+    virtual bool OnPress(const EditorViewportPointer& pointer) noexcept = 0;
     // 받은 누름의 끌기다.
-    virtual void OnLeftDrag(const EditorViewportPointer& pointer) noexcept = 0;
+    virtual void OnDrag(const EditorViewportPointer& pointer) noexcept = 0;
     // 받은 누름의 뗌이다.
-    virtual void OnLeftUp(const EditorViewportPointer& pointer) noexcept = 0;
+    virtual void OnRelease(const EditorViewportPointer& pointer) noexcept = 0;
     // 받은 누름이 뗌 없이 끝났다(capture·초점을 잃음 — 지금 값으로 끝낸다).
-    virtual void OnLeftLost() noexcept = 0;
+    virtual void OnPressLost() noexcept = 0;
     // 단추 없이 움직인 자리다. 빈 값이면 포인터가 viewport를 떠났다.
     virtual void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept = 0;
-    // 클릭이다(42.9절 2). OnLeftDown이 받은 누름은 클릭이 아니다. 기본은 아무 일도 없다.
+    // 클릭이다(42.9절 2). OnPress가 받은 누름은 클릭이 아니다. 기본은 아무 일도 없다.
     virtual void OnClick(const EditorViewportClick& click) noexcept {
         (void)click;
+    }
+
+    // pointer 자리의 커서 모양이다(빈 값이면 기본). 끄는 중이 아닐 때 묻는다.
+    virtual Optional<input::MouseCursor>
+    Cursor(const EditorViewportPointer& pointer) const noexcept {
+        (void)pointer;
+        return {};
     }
 
     // 사각형 선택이다(42.9절 2 — 원근 Ctrl+Alt 왼쪽 끌기, 직교 왼쪽 끌기). 기본은 아무 일도 없다.
