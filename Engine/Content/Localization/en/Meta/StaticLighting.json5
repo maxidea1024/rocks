@@ -64,6 +64,10 @@
       "source": "Light Bake Light Entry",
       "context": "rocks::LightBakeLightEntry DisplayName"
     },
+    "42876d05-420b-c3b3-a24a-c7f2fa64576e": {
+      "source": "Baked Level Instances",
+      "context": "rocks::LevelLightingData::bakedLevelInstances DisplayName"
+    },
     "46d6ecc6-39f4-6bab-d445-333d5e357274": {
       "source": "High",
       "context": "rocks::LightBakeKey::high DisplayName"
@@ -79,6 +83,10 @@
     "583d1a54-6bb0-6ef5-ce80-21a0ae4fb795": {
       "source": "Relevant Static Lights",
       "context": "rocks::LightmapInstanceEntry::relevantStaticLights DisplayName"
+    },
+    "585586d3-a1ce-ac68-3055-535ec9f791f3": {
+      "source": "Baked Levels",
+      "context": "rocks::LevelLightingData::bakedLevels DisplayName"
     },
     "5af3b7b4-ebce-a0d1-c00c-733fa10f95c3": {
       "source": "Low",
@@ -275,6 +283,10 @@
     "e0a5e6bc-4eb2-fd76-4084-d87616ac6d62": {
       "source": "Has Static Lighting",
       "context": "rocks::LightBakeLightEntry::hasStaticLighting DisplayName"
+    },
+    "e1e06724-c4ab-8b11-7bb6-6ddcb4a19321": {
+      "source": "Fingerprint Version",
+      "context": "rocks::LevelLightingData::fingerprintVersion DisplayName"
     },
     "e74282e7-af88-81d4-9f80-47957fac1e5b": {
       "source": "Low quality directional lightmap coefficients (BGRA8, color on top, direction below).",
