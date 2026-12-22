@@ -269,7 +269,7 @@ TEST(BakeSurfaceNugget_KeyInputs) {
         Input input;
         uint32 evaluated;
     } cases[] = {
-        {Input::EmissiveBoost, 1},      {Input::DiffuseBoost, 1}, {Input::ExportScale, 1},
+        {Input::EmissiveBoost, 0},      {Input::DiffuseBoost, 0}, {Input::ExportScale, 1},
         {Input::CastShadowAsMasked, 1}, {Input::Clip, 0},         {Input::TwoSided, 0},
         {Input::Instance, 1},           {Input::Resolution, 1},   {Input::LightmapChannel, 2},
         {Input::MeshShape, 2}};

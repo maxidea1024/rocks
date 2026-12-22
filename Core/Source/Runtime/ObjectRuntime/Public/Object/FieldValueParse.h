@@ -773,6 +773,16 @@ inline Result<void> SkipUnknownField(FieldDecodeContext& context, Guid fieldId) 
     return context.ReportUnknownField(fieldId);
 }
 
+// 저장된 필드가 지금은 Transient다: transientField 정책이 Reject면 Unsupported, 아니면
+// 진단(UnknownField — 경로 규칙은 SkipUnknownField와 같다) 뒤 건너뛴다.
+inline Result<void> SkipTransientField(FieldDecodeContext& context, Guid fieldId) noexcept {
+    if (context.Policy().transientField == TransientFieldPolicy::Reject) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    return context.ReportUnknownField(fieldId);
+}
+
 // 스키마에 있는 필드(또는 struct 멤버) field의 저장 wire(storedWire)가 지금 wire와 다르고
 // 다른 안쪽 tag가 없음(판정하지 않음)을 뜻하는 tag다(0은 어느 자리에서도 받지 않는 tag다).
 inline constexpr uint32 NoRetypedWire = 0;

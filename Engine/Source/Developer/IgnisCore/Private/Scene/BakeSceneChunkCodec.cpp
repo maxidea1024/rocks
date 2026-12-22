@@ -353,7 +353,7 @@ constexpr usize VolumeShapeMinBytes = 1 + 8 * 12;
 constexpr usize PortalMinBytes = 16 + 12 * 4;
 // 없는 채널도 크기 u32·성분 u8·개수 u64를 쓴다.
 constexpr usize ChannelsMinBytes = 5 * (4 + 1 + 8);
-constexpr usize MaterialSurfaceMinBytes = 3 + 4 + ChannelsMinBytes;
+constexpr usize MaterialSurfaceMinBytes = 3 + 3 * 4 + ChannelsMinBytes;
 constexpr usize InstanceSurfaceMinBytes = 4 + 4 + 1 + ChannelsMinBytes;
 
 void EncodeSettings(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
@@ -545,6 +545,8 @@ void EncodeMaterialSurfaces(const BakeScene& scene, ChunkEncoder& encoder) noexc
         encoder.Bool(surface.twoSided);
         encoder.Bool(surface.castShadowAsMasked);
         encoder.F32(surface.opacityClip);
+        encoder.F32(surface.diffuseBoost);
+        encoder.F32(surface.emissiveBoost);
         encoder.Channels(surface.channels);
     }
 
@@ -577,6 +579,8 @@ void DecodeMaterialSurfaces(ChunkDecoder& decoder, BakeScene& scene) noexcept {
         surface.twoSided = decoder.Bool();
         surface.castShadowAsMasked = decoder.Bool();
         surface.opacityClip = decoder.F32();
+        surface.diffuseBoost = decoder.F32();
+        surface.emissiveBoost = decoder.F32();
         // 재질 공간은 늘 격자다(인스턴스 공간 조합은 채널이 없어 방식과 관계없다).
         decoder.Channels(BakeSurfaceSampling::Grid, surface.channels);
     }

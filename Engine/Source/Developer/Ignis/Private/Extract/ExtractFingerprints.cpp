@@ -18,6 +18,9 @@ namespace {
 // 묶음 안에서 인스턴스와 광원을 가르는 표지다.
 constexpr uint32 InstanceItem = 1;
 constexpr uint32 LightItem = 2;
+constexpr uint32 SkyOnlyLightItem = 3;
+// 하늘 capture의 식이 바뀌면 올린다. 찍은 texel은 지문에 넣지 않는다(결정 IGD88).
+constexpr uint32 SkyCaptureVersion = 1;
 
 // Level 하나(또는 Level 인스턴스 하나) 몫의 해시다.
 struct LevelGroup {
@@ -87,6 +90,61 @@ void WriteAtmosphere(NuggetKeyWriter& writer,
     WriteReal(writer, value.transmittanceMinLightElevationAngle);
 }
 
+// 하늘 capture가 쓰는 대기의 모든 값이다.
+void WriteSkyAtmosphere(NuggetKeyWriter& writer,
+                        const render::RenderSkyAtmosphereDesc& value) noexcept {
+    writer.WriteBool(value.present);
+    if (!value.present) {
+        return;
+    }
+
+    WriteAtmosphere(writer, value);
+    WriteReals(writer, value.groundAlbedo);
+    WriteReal(writer, value.multiScatteringFactor);
+    WriteReals(writer, value.mieScattering);
+    WriteReals(writer, value.mieAbsorption);
+    WriteReal(writer, value.miePhaseG);
+    WriteReals(writer, value.planetCenterKm);
+    WriteReals(writer, value.skyLuminanceFactor);
+    WriteReals(writer, value.skyAndAerialPerspectiveLuminanceFactor);
+    WriteReal(writer, value.aerialPerspectiveViewDistanceScale);
+    WriteReal(writer, value.heightFogContribution);
+    WriteReal(writer, value.aerialPerspectiveStartDepthKm);
+    WriteReal(writer, value.traceSampleCountScale);
+}
+
+// 하늘 capture가 쓰는 안개 값이다. 볼륨 안개의 값은 쓰지 않는다.
+void WriteFog(NuggetKeyWriter& writer, const render::RenderHeightFogDesc& value) noexcept {
+    writer.WriteBool(value.present);
+    if (!value.present) {
+        return;
+    }
+
+    for (uint32 layer = 0; layer < 2; ++layer) {
+        WriteReal(writer, value.density[layer]);
+        WriteReal(writer, value.heightFalloff[layer]);
+        WriteReal(writer, value.height[layer]);
+    }
+
+    WriteReals(writer, value.inscatteringColor);
+    WriteReals(writer, value.directionalInscatteringColor);
+    WriteReals(writer, value.skyAtmosphereAmbientContributionColorScale);
+    WriteReal(writer, value.directionalInscatteringExponent);
+    WriteReal(writer, value.directionalInscatteringStartDistance);
+    WriteReal(writer, value.maxOpacity);
+    WriteReal(writer, value.startDistance);
+    WriteReal(writer, value.endDistance);
+    WriteReal(writer, value.cutoffDistance);
+}
+
+void WriteSun(NuggetKeyWriter& writer, const DirectionalRecord* sun) noexcept {
+    writer.WriteBool(sun != nullptr);
+    if (sun != nullptr) {
+        WriteReals(writer, sun->desc.direction);
+        WriteReals(writer, sun->desc.color);
+    }
+}
+
 class LevelFingerprints {
 public:
     LevelFingerprints(ExtractState& state, BakeExtractResult& out) noexcept
@@ -108,7 +166,14 @@ public:
         }
 
         for (usize number = 0; number < state_.lights.Size(); ++number) {
-            WriteLight(state_.lights[number], out_.scene.lights[number]);
+            WriteLight(state_.lights[number], out_.scene.lights[number], LightItem);
+        }
+
+        // 하늘에 보이는 표면이 없으면 하늘 전용 광원은 비추는 것이 없다.
+        if (HasSkyTarget()) {
+            for (const LightRecord& record : state_.skyOnlyLights) {
+                WriteLight(record, record.light, SkyOnlyLightItem);
+            }
         }
 
         for (const UniquePtr<LevelGroup>& group : groups_) {
@@ -204,6 +269,16 @@ private:
         return Result<void>::Success();
     }
 
+    bool HasSkyTarget() const noexcept {
+        for (const InstanceRecord& record : state_.instances) {
+            if ((record.flags & BakeInstanceFlagBit(BakeInstanceFlags::SkyCapture)) != 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // 장면 인스턴스 number다. 플래그와 해상도는 굽기 집합 판정 전의 값이다(고른 Level만 구워도
     // 지문이 같다).
     void WriteInstance(usize number) noexcept {
@@ -219,6 +294,9 @@ private:
         WriteReals(writer, InstanceWorld(component, record.subIndex));
         WriteReals(writer, component.actorPosition);
         writer.WriteU32(component.flags);
+        // 굽는 물체가 하늘 전용이 되면(또는 그 반대) 라이트맵과 그림자가 바뀐다.
+        writer.WriteBool(component.skyOnly);
+        writer.WriteBool((record.flags & BakeInstanceFlagBit(BakeInstanceFlags::SkyCapture)) != 0);
         WriteReal(writer, component.diffuseBoost);
         WriteReal(writer, component.emissiveBoost);
         writer.WriteU32(static_cast<uint32>(component.lightmapType));
@@ -236,9 +314,9 @@ private:
         }
     }
 
-    void WriteLight(const LightRecord& record, const BakeLight& light) noexcept {
+    void WriteLight(const LightRecord& record, const BakeLight& light, uint32 item) noexcept {
         NuggetKeyWriter& writer = WriterOf(record.level);
-        writer.WriteU32(LightItem);
+        writer.WriteU32(item);
         WriteKey(writer, light.key);
         writer.WriteU64(record.fingerprint);
         // 항목 지문에 없는 값이다. 채널 후보는 광원 함수를 붙이거나 떼면 바뀐다(14.11.2절).
@@ -273,6 +351,24 @@ private:
         }
     }
 
+    // CapturedScene 하늘을 정하는 값이다. 먼 기하는 인스턴스와 광원 항목에 있다.
+    void WriteSkyCapture(NuggetKeyWriter& writer) noexcept {
+        const SkyRecord& sky = state_.skies[0];
+        writer.WriteU32(SkyCaptureVersion);
+        WriteReals(writer, sky.position);
+        WriteReal(writer, sky.distanceThreshold);
+        writer.WriteBool(sky.emissiveOnly);
+        WriteReal(writer, out_.scene.sky.Value().lowerHemisphereColor.a);
+        WriteSkyAtmosphere(writer, state_.atmosphere);
+        WriteFog(writer, state_.fog);
+        // 쓰는 매질이 없는 태양은 하늘을 바꾸지 않는다.
+        for (const DirectionalRecord* sun : state_.atmosphereSuns) {
+            WriteSun(writer, state_.atmosphere.present ? sun : nullptr);
+        }
+
+        WriteSun(writer, state_.fog.present ? state_.fogSun : nullptr);
+    }
+
     // World 전체에 걸친 값이다: 답을 바꾸는 설정, 하늘, 볼륨, portal.
     Result<ContentHash> EnvironmentDigest() noexcept {
         const BakeSceneSettings& settings = state_.settings;
@@ -289,7 +385,13 @@ private:
             writer.WriteU32(static_cast<uint32>(sky.mobility));
             writer.WriteBool(sky.castShadow);
             writer.WriteU32(sky.resolution);
-            WriteArray(writer, sky.faces);
+            writer.WriteBool(state_.CapturesSky());
+            if (state_.CapturesSky()) {
+                WriteSkyCapture(writer);
+            } else {
+                WriteArray(writer, sky.faces);
+            }
+
             writer.WriteBool(sky.lowerHemisphereIsBlack);
             WriteColor(writer, sky.lowerHemisphereColor);
             WriteColor(writer, sky.color);

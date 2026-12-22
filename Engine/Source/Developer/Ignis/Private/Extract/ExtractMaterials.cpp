@@ -47,11 +47,17 @@ struct MaterialUse {
     LightBakeKey key;
     ObjectHandle component{};
     bool vertex = false;
+    bool skyOnly = false;
 };
 
 bool UseLess(const MaterialUse& left, const MaterialUse& right) noexcept {
     if (!(left.material == right.material)) {
         return GuidLess(left.material.value, right.material.value);
+    }
+
+    // 진단의 object는 굽는 사용자를 먼저 고른다.
+    if (left.skyOnly != right.skyOnly) {
+        return right.skyOnly;
     }
 
     return LightBakeKeyLess(left.key, right.key);
@@ -70,6 +76,7 @@ Result<void> CollectMaterials(ExtractState& state) noexcept {
             use.key = component.key;
             use.component = component.component;
             use.vertex = instance.resolution == 0;
+            use.skyOnly = component.skyOnly;
             if (auto pushed = uses.TryPushBack(use); !pushed) {
                 return pushed;
             }
@@ -77,11 +84,14 @@ Result<void> CollectMaterials(ExtractState& state) noexcept {
     }
 
     algo::Sort(uses.View(), UseLess);
+    bool isSkyOnlyMaterial = false;
     for (const MaterialUse& use : uses) {
         const usize count = state.materials.Size();
         if (count > 0 && state.materials[count - 1].material == use.material) {
             MaterialRecord& last = state.materials[count - 1];
-            last.vertexUser = last.vertexUser || use.vertex;
+            // 하늘 전용은 뒤에 오므로, 첫 사용자가 굽는 물체면 여기서 걸러진다.
+            last.vertexUser =
+                last.vertexUser || (use.vertex && (!use.skyOnly || isSkyOnlyMaterial));
             continue;
         }
 
@@ -90,6 +100,7 @@ Result<void> CollectMaterials(ExtractState& state) noexcept {
         record.firstUser = use.component;
         record.firstUserKey = use.key;
         record.vertexUser = use.vertex;
+        isSkyOnlyMaterial = use.skyOnly;
         if (auto pushed = state.materials.TryPushBack(Move(record)); !pushed) {
             return pushed;
         }
