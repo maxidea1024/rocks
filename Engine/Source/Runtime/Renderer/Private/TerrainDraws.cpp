@@ -40,7 +40,7 @@ Result<uint32> AppendTerrainViewDraws(const RenderTerrainTable& table,
                                       const RenderMaterialTable& materials,
                                       Span<const uint32> visibleRows, Span<const float> lodBlock,
                                       bool wireframe, Array<TerrainDrawItem>& out,
-                                      Array<TerrainDrawItem>& batched) noexcept {
+                                      Array<TerrainDrawItem>& batched, bool editorView) noexcept {
     const usize perRow = wireframe ? 1 : 2;
     if (auto reserved = out.TryEnsureCapacity(out.Size() + visibleRows.Size() * perRow);
         !reserved) {
@@ -62,7 +62,16 @@ Result<uint32> AppendTerrainViewDraws(const RenderTerrainTable& table,
         }
 
         const uint32 lod = TerrainDrawLod(table.Desc(row), lodBlock[cell]);
-        const TerrainMaterialPick pick = table.ChooseMaterial(row, lod, materials);
+        // Wireframe view는 모서리 색만 보이므로 바탕을 바꾸지 않는다.
+        TerrainMaterialPick pick;
+        if (editorView && !wireframe) {
+            pick = table.EditorDisplays().ChooseBase(row, lod, materials);
+        }
+
+        if (pick.outcome != TerrainMaterialOutcome::Draw) {
+            pick = table.ChooseMaterial(row, lod, materials);
+        }
+
         if (pick.outcome == TerrainMaterialOutcome::Wait) {
             ++waiting;
             continue;
@@ -120,6 +129,53 @@ Result<uint32> AppendTerrainViewDraws(const RenderTerrainTable& table,
     }
 
     return Result<uint32>::Success(waiting);
+}
+
+Result<uint32> AppendTerrainOverlayDraws(const RenderTerrainTable& table,
+                                         const RenderMaterialTable& materials,
+                                         Span<const uint32> visibleRows, Span<const float> lodBlock,
+                                         bool wireframeFill,
+                                         Array<TerrainDrawItem>& batched) noexcept {
+    const RenderTerrainEditorDisplays& displays = table.EditorDisplays();
+    if (displays.Count() == 0) {
+        return Result<uint32>::Success(0);
+    }
+
+    uint32 skipped = 0;
+    for (const uint32 row : visibleRows) {
+        const uint32 overlayCount = displays.OverlayCount(row);
+        const uint32 cell = table.LodCell(row);
+        if (overlayCount == 0 || cell == NoTerrainLodCell || cell >= lodBlock.Size()) {
+            continue;
+        }
+
+        const uint32 lod = TerrainDrawLod(table.Desc(row), lodBlock[cell]);
+        for (uint32 index = 0; index < overlayCount; ++index) {
+            const bool wireframe = displays.OverlayWireframe(row, index);
+            if (wireframe && !wireframeFill) {
+                ++skipped;
+                continue;
+            }
+
+            const TerrainMaterialPick pick = displays.ChooseOverlay(row, index, materials);
+            if (pick.outcome != TerrainMaterialOutcome::Draw) {
+                continue;
+            }
+
+            TerrainDrawItem item;
+            item.row = row;
+            item.lod = lod;
+            item.material = pick.id;
+            item.pass = MeshPass::Translucent;
+            item.cull = TerrainCull(table, row, *pick.material);
+            item.wireframe = wireframe;
+            if (auto pushed = batched.TryPushBack(item); !pushed) {
+                return Result<uint32>::Failure(pushed.Error());
+            }
+        }
+    }
+
+    return Result<uint32>::Success(skipped);
 }
 
 Result<uint32> AppendTerrainVolumeBatches(const TerrainBatchSource& terrain, usize maxIndices,

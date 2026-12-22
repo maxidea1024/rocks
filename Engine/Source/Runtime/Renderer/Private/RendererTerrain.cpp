@@ -12,7 +12,8 @@
 // 항목, 그림자 caster, 프레임 자료 — 45.2.12절 TNR1d3b voxel LOD 블록).
 namespace rocks::render {
 
-Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult& result) noexcept {
+Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult& result,
+                                      bool editorView) noexcept {
     result.visibleTerrain.Clear();
     result.terrainLods.Clear();
     result.terrainDraws.Clear();
@@ -51,14 +52,31 @@ Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult
         return visible;
     }
 
-    auto appended = AppendTerrainViewDraws(table, materials_, result.visibleTerrain.View(),
-                                           result.terrainLods.View(), result.view.wireframe,
-                                           result.terrainDraws, result.terrainBatchDraws);
+    auto appended = AppendTerrainViewDraws(
+        table, materials_, result.visibleTerrain.View(), result.terrainLods.View(),
+        result.view.wireframe, result.terrainDraws, result.terrainBatchDraws, editorView);
     if (!appended) {
         return Result<void>::Failure(appended.Error());
     }
 
     result.terrainWaiting = appended.Value();
+    if (!editorView) {
+        return Result<void>::Success();
+    }
+
+    auto skipped = AppendTerrainOverlayDraws(table, materials_, result.visibleTerrain.View(),
+                                             result.terrainLods.View(), wireframeFill_,
+                                             result.terrainBatchDraws);
+    if (!skipped) {
+        return Result<void>::Failure(skipped.Error());
+    }
+
+    if (skipped.Value() != 0 && !terrainWireframeOverlayReported_) {
+        terrainWireframeOverlayReported_ = true;
+        Log::Warning(LogRenderer, "Terrain editor wireframe overlays need "
+                                  "DeviceFeatures::wireframeFill; they are not drawn");
+    }
+
     return Result<void>::Success();
 }
 

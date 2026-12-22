@@ -123,7 +123,7 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
     // 재질 voxel화는 양면이다(slice 안 조각은 어느 쪽 면이든 표면이다).
     state.raster =
         RasterFor(desc.pass == MeshPass::VoxelMaterial ? graphics::CullMode::None : desc.cull);
-    if (desc.pass == MeshPass::Wireframe) {
+    if (desc.pass == MeshPass::Wireframe || desc.wireframe) {
         state.raster.fillMode = graphics::FillMode::Wireframe;
     }
 

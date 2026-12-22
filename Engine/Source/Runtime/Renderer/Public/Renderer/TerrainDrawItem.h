@@ -40,6 +40,8 @@ struct TerrainDrawItem {
     // InstanceIndices 안 이 항목의 자리다(view의 depth·base 항목 — AppendTerrainCullEntries가
     // 정한다). 간접 인자의 instance 수가 이 자리의 간추린 결과(0 또는 1)다.
     uint32 listEntry = NoTerrainListEntry;
+    // 삼각형 모서리만 그린다(편집 덧그리기 — 45.2.14절. 장치에 wireframeFill이 있을 때만 만든다).
+    bool wireframe = false;
 };
 
 } // namespace rocks::render

@@ -222,6 +222,10 @@ RenderSceneSubsystem::FindTerrain(SlotHandle component) noexcept {
     return entry.live && entry.generation == component.generation ? &entry : nullptr;
 }
 
+bool RenderSceneSubsystem::IsKnownTerrainMaterial(const SceneMaterialRef& material) const noexcept {
+    return !material.IsRuntime() || runtimeMaterials_.Find(material.runtime) != nullptr;
+}
+
 Result<void>
 RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry, const render::TerrainRenderDesc& desc,
                                        Span<const SceneMaterialRef> materials) noexcept {
@@ -236,13 +240,9 @@ RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry, const render::Terrai
         }
     }
 
-    // 다른 World의 번호는 받지 않는다(연결 하나에 World가 여럿 붙을 수 있다).
-    const auto known = [this](const SceneMaterialRef& material) noexcept {
-        return !material.IsRuntime() || runtimeMaterials_.Find(material.runtime) != nullptr;
-    };
     bool allKnown = true;
     for (const SceneMaterialRef& material : materials) {
-        allKnown = allKnown && known(material);
+        allKnown = allKnown && IsKnownTerrainMaterial(material);
     }
 
     if (!allKnown) {
@@ -387,6 +387,39 @@ RenderSceneSubsystem::UpdateComponent(SlotHandle component, const render::Terrai
     return SetTerrainValues(*entry, desc, materials);
 }
 
+Result<void>
+RenderSceneSubsystem::SetEditorDisplay(SlotHandle component,
+                                       Span<const SceneMaterialRef> baseMaterials,
+                                       Span<const SceneTerrainOverlay> overlays) noexcept {
+    if (connection_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (FindTerrain(component) == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (connection_->IsBuildOpen()) {
+        Log::Fatal(LogRenderSceneTerrain,
+                   "A terrain editor display was set between BuildFrame and Commit");
+    }
+
+    bool allKnown = true;
+    for (const SceneMaterialRef& material : baseMaterials) {
+        allKnown = allKnown && IsKnownTerrainMaterial(material);
+    }
+
+    for (const SceneTerrainOverlay& overlay : overlays) {
+        allKnown = allKnown && IsKnownTerrainMaterial(overlay.material);
+    }
+
+    if (!allKnown) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return terrainEditorDisplays_.Set(component, baseMaterials, overlays, *connection_);
+}
+
 void RenderSceneSubsystem::RemoveComponent(SlotHandle component) noexcept {
     TerrainEntry* entry = connection_ != nullptr ? FindTerrain(component) : nullptr;
     if (entry == nullptr) {
@@ -406,6 +439,7 @@ void RenderSceneSubsystem::RemoveComponent(SlotHandle component) noexcept {
     // 머티리얼은 바로 놓는다(연결이 머티리얼 제거를 이 제거와 같거나 뒤 packet에 싣는다 — 렌더러는
     // 지형 제거를 머티리얼 제거보다 먼저 적용한다).
     ReleaseTerrainMaterials(*entry);
+    terrainEditorDisplays_.Remove(component, *connection_);
     entry->live = false;
     entry->addSent = false;
     entry->dirty = false;
@@ -638,6 +672,37 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
     out.terrainEditorFlagUpdates =
         Span<const render::RenderTerrainEditorFlagsUpdate>(flags.Value().Data(), flagCount);
     out.pendingLoads += waiting;
+    return BuildTerrainEditorDisplays(arena, out);
+}
+
+Result<void>
+RenderSceneSubsystem::BuildTerrainEditorDisplays(FrameArena& arena,
+                                                 render::SceneChangeList& out) noexcept {
+    const usize pending = terrainEditorDisplays_.PendingCount();
+    if (pending == 0 || connection_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 렌더러에 있거나 이번 packet이 더하는 component의 generation이다(아니면 0).
+    auto added = arena.TryNewArray<uint32>(terrains_.Size());
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    for (usize index = 0; index < terrains_.Size(); ++index) {
+        const TerrainEntry& entry = terrains_[index];
+        added.Value()[index] =
+            entry.live && (entry.addSent || entry.inFlight) ? entry.generation : 0u;
+    }
+
+    auto built = terrainEditorDisplays_.Build(arena, *connection_, added.Value());
+    if (!built) {
+        return Result<void>::Failure(built.Error());
+    }
+
+    out.terrainEditorDisplayUpdates = built.Value();
+    // 머티리얼을 기다리는 표시가 있으면 editor viewport가 다음 프레임도 그려야 한다.
+    out.pendingLoads += static_cast<uint32>(pending - built.Value().Size());
     return Result<void>::Success();
 }
 
@@ -672,6 +737,10 @@ void RenderSceneSubsystem::CommitTerrain(bool accepted) noexcept {
         entry.materialsUsed = false;
         entry.addSent = true;
         entry.dirty = false;
+    }
+
+    if (connection_ != nullptr) {
+        terrainEditorDisplays_.Commit(accepted, *connection_);
     }
 
     if (!accepted) {
@@ -784,6 +853,10 @@ void RenderSceneSubsystem::ClearTerrain() noexcept {
 
     terrainRemoves_.Clear();
     terrainRemovesInFlight_ = 0;
+    if (connection_ != nullptr) {
+        terrainEditorDisplays_.Clear(*connection_);
+    }
+
     // 장면이 사라지므로 텍스처는 바로 회수한다.
     if (connection_ != nullptr) {
         for (const render::RenderHandle handle : terrainTextureRetires_) {

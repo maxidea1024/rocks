@@ -667,6 +667,13 @@ Result<void> TerrainComponent::TrySendRenderValues(RenderTerrainScene& scene,
         subsystem->lodGroups_.Leave(previous.lodGroupKey);
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 값 바꾸기는 표시를 남긴다(RenderTerrainScene::SetEditorDisplay).
+    if (!sent) {
+        ResendEditorDisplay(scene);
+    }
+#endif
+
     return Result<void>::Success();
 }
 
@@ -698,6 +705,60 @@ void TerrainComponent::RemoveRenderValues() noexcept {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+Result<void> TerrainComponent::SetEditorDisplay(Span<const SceneMaterialRef> baseMaterials,
+                                                Span<const SceneTerrainOverlay> overlays) noexcept {
+    bool valid = true;
+    for (const SceneMaterialRef& material : baseMaterials) {
+        valid = valid && !material.IsNull();
+    }
+
+    for (const SceneTerrainOverlay& overlay : overlays) {
+        valid = valid && !overlay.material.IsNull();
+    }
+
+    if (!valid) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TerrainEditorDisplayState next;
+    if (auto copied = next.baseMaterials.TryAppend(baseMaterials); !copied) {
+        return copied;
+    }
+
+    if (auto copied = next.overlays.TryAppend(overlays); !copied) {
+        return copied;
+    }
+
+    // 그리고 있지 않거나 연결이 바뀌었으면 새로 넣을 때 보낸다.
+    RenderTerrainScene* scene = HasWorld() ? GetWorld().GetRenderTerrainScene() : nullptr;
+    if (scene != nullptr && renderState_.IsSent() &&
+        renderState_.connectionSerial == scene->ConnectionSerial()) {
+        if (auto shown = scene->SetEditorDisplay(renderState_.component, baseMaterials, overlays);
+            !shown) {
+            return shown;
+        }
+    }
+
+    editorDisplay_ = Move(next);
+    return Result<void>::Success();
+}
+
+void TerrainComponent::ResendEditorDisplay(RenderTerrainScene& scene) noexcept {
+    if (editorDisplay_.IsEmpty()) {
+        return;
+    }
+
+    if (auto shown =
+            scene.SetEditorDisplay(renderState_.component, editorDisplay_.baseMaterials.View(),
+                                   editorDisplay_.overlays.View());
+        !shown) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain component at section ({X}, {Y}) is drawn without its editor display: "
+                   "{Error}",
+                   sectionBase.x, sectionBase.y, ErrorCodeName(shown.Error()));
+    }
+}
+
 void TerrainComponent::AfterEdit(const EditChange& change) noexcept {
     // 쓰기가 모두 끝난 뒤라 객체마다 한 번만 보낸다(TerrainProxy::AfterEdit와 같다).
     if (change.pathIndex != 0 || !HasWorld()) {

@@ -75,6 +75,8 @@ struct InstanceBatch {
     uint32 terrainRow = NoTerrainRow;
     uint32 terrainLod = 0;
     uint32 terrainLodBlock = 0;
+    // 삼각형 모서리만 그리는 지형 편집 덧그리기다(TerrainDrawItem::wireframe).
+    bool terrainWireframe = false;
 };
 
 // visibleRows(오름차순 장면 행)를 pass의 그리기 항목 키로 묶어 indices·batches 끝에 붙인다.

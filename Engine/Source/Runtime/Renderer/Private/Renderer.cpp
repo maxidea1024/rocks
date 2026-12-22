@@ -1696,7 +1696,10 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     // 지형(45.2.9절 TNR1b3 — Wireframe view도 Wireframe 항목을 만든다)이다.
-    if (auto terrain = AddViewTerrain(scene, result); !terrain) {
+    // 편집 표시(45.2.14절)는 editor view에만 보인다. 그 view가 갱신하는 반사 capture에는 넣지
+    // 않는다.
+    if (auto terrain = AddViewTerrain(scene, result, result.view.editorView && !reflectionCapture);
+        !terrain) {
         return terrain;
     }
 
@@ -1728,6 +1731,18 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         }
 
         skipped += wire.Value();
+        // Wireframe view의 섞는 항목은 지형 편집 덧그리기뿐이다(45.2.14절). 메시 행은 넣지 않는다.
+        const TerrainBatchSource overlays{&scene.Terrains(), result.terrainBatchDraws.View(),
+                                          static_cast<uint32>(&result - views_.Data())};
+        auto drawn = AppendTranslucentBatches(
+            scene, gpuScene, {}, MeshPass::Translucent, result.view.cameraLocation,
+            maxInstanceIndices_, *allocator_, instanceIndices_, result.translucentBatches,
+            &instanceCandidates_, overlays);
+        if (!drawn) {
+            return Result<void>::Failure(drawn.Error());
+        }
+
+        skipped += drawn.Value();
         return Result<void>::Success();
     }
 

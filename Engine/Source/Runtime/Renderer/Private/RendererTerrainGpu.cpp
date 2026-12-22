@@ -185,6 +185,7 @@ Result<graphics::PipelineHandle> RendererGpu::TerrainMaterialPipelineFor(
     MaterialPassStateDesc passState;
     passState.pass = item.pass;
     passState.cull = item.cull;
+    passState.wireframe = item.wireframe;
     passState.material = renderer_->Materials().Find(owner.id);
     passState.hasDepth = passes.hasDepth;
     passState.gbuffer = request.gbuffer;

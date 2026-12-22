@@ -36,7 +36,7 @@ GpuSceneExternalEntry TerrainGpuEntry(const TerrainRenderDesc& desc) noexcept {
 
 RenderTerrainTable::RenderTerrainTable(Allocator& allocator) noexcept
     : allocator_(&allocator), rows_(allocator), lodGroups_(allocator), lodCells_(allocator),
-      lodGroupOf_(allocator) {
+      lodGroupOf_(allocator), editorDisplays_(allocator) {
 }
 
 const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noexcept {
@@ -290,6 +290,7 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         }
 
         Row& row = rows_[id.slot.index];
+        editorDisplays_.Remove(id.slot.index, materials);
         RemoveUsers(row.desc, materials);
         if (row.gpuRow != NoTerrainGpuRow) {
             gpuScene.ReleaseExternalRow(row.gpuRow);
@@ -411,6 +412,10 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         SyncGpuRow(row, gpuScene);
     }
 
+    for (const RenderTerrainEditorDisplayUpdate& update : changes.terrainEditorDisplayUpdates) {
+        ApplyEditorDisplay(update, materials);
+    }
+
     // GPU 행이 모자라 기다리던 component를 다시 잡는다(지형 component 수는 작다 — 전체를 본다).
     waitingCount_ = 0;
     for (Row& row : rows_) {
@@ -429,6 +434,38 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
 
     if (lodGroupsDirty_) {
         RebuildLodGroups();
+    }
+}
+
+void RenderTerrainTable::ApplyEditorDisplay(const RenderTerrainEditorDisplayUpdate& update,
+                                            RenderMaterialTable& materials) noexcept {
+    if (!IsLive(update.id)) {
+        Violation("editor display update", update.id, "terrain id is not live");
+        return;
+    }
+
+    // null을 받지 않는다. 엔진 기본으로 바꿔 그리면 편집 표시가 지형을 덮어 버린다.
+    bool live = true;
+    for (const RenderMaterialId material : update.baseMaterials) {
+        live = live && materials.Find(material) != nullptr;
+    }
+
+    for (const TerrainEditorOverlay& overlay : update.overlays) {
+        live = live && materials.Find(overlay.material) != nullptr;
+    }
+
+    if (!live) {
+        Violation("editor display update", update.id, "a display material id is not live");
+        return;
+    }
+
+    if (auto set = editorDisplays_.Set(update.id.slot.index, update.baseMaterials, update.overlays,
+                                       materials);
+        !set) {
+        Log::Error(LogRenderer,
+                   "Render terrain editor display dropped for terrain {Index}:{Generation}: "
+                   "{Error}",
+                   update.id.slot.index, update.id.slot.generation, ErrorCodeName(set.Error()));
     }
 }
 
@@ -645,6 +682,7 @@ RenderTerrainTable::ChooseMaterial(uint32 row, uint32 lod,
 }
 
 void RenderTerrainTable::Clear(RenderMaterialTable& materials) noexcept {
+    editorDisplays_.Clear(materials);
     for (Row& row : rows_) {
         if (row.alive) {
             RemoveUsers(row.desc, materials);

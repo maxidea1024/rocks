@@ -190,6 +190,28 @@ render::TerrainRenderDesc TerrainSceneDesc(uint32 cx, uint32 cy, render::RenderH
     return desc;
 }
 
+void PlaceTerrainSceneUpright(const Vec3d& center, double quad,
+                              render::TerrainRenderDesc& desc) noexcept {
+    // 행렬식이 양수라 윗면이 카메라를 본다.
+    Mat4d placed = Mat4d::Identity();
+    placed.At(0, 0) = 0.0;
+    placed.At(0, 2) = quad;
+    placed.At(1, 1) = quad;
+    placed.At(2, 0) = -quad;
+    placed.At(2, 2) = 0.0;
+    const Vec3d local = desc.localBounds.center;
+    const Vec3d origin = center - Vec3d(-local.z * quad, local.y * quad, local.x * quad);
+    placed.At(3, 0) = origin.x;
+    placed.At(3, 1) = origin.y;
+    placed.At(3, 2) = origin.z;
+    desc.localToWorld = placed;
+    desc.actorWorldPosition = origin;
+    const Vec3d extent = desc.localBounds.extent;
+    desc.bounds.origin = center;
+    desc.bounds.boxExtent = Vec3d(extent.z, extent.y, extent.x) * quad;
+    desc.bounds.sphereRadius = desc.localBounds.sphereRadius * quad;
+}
+
 graphics::TextureDesc TerrainSceneSharedHeightmapDesc() noexcept {
     graphics::TextureDesc desc = TerrainSceneHeightmapDesc();
     desc.width = TerrainSceneHeightmapTexels * TerrainSceneComponentGrid;

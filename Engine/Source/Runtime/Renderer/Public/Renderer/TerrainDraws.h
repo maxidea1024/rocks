@@ -33,7 +33,9 @@ ROCKS_RENDERER_API uint64 TerrainShadowShapeFrame(uint64 revision, uint32 height
 // - batched(메시 묶음과 섞는 항목 — TerrainBatchSource): 투명은 Translucent(굴절이면 Distortion도),
 //   물은 SingleLayerWater, Volume 영역은 VolumetricFogVoxelize다. wireframe이면 없다.
 //
-// velocity는 없다. 머티리얼이 Wait인 행은 빼고 센다(capture view 다시 찍기).
+// velocity는 없다. 머티리얼이 Wait인 행은 빼고 센다(capture view 다시 찍기). editorView이고
+// wireframe이 아니면 편집 표시의 바탕 머티리얼(RenderTerrainEditorDisplays::ChooseBase)이 행의
+// 머티리얼을 대신한다.
 // 반환: Wait로 뺀 행 수. 오류: 할당 실패.
 //
 // 사용 예:
@@ -43,7 +45,24 @@ ROCKS_RENDERER_API uint64 TerrainShadowShapeFrame(uint64 revision, uint32 height
 ROCKS_RENDERER_API Result<uint32>
 AppendTerrainViewDraws(const RenderTerrainTable& table, const RenderMaterialTable& materials,
                        Span<const uint32> visibleRows, Span<const float> lodBlock, bool wireframe,
-                       Array<TerrainDrawItem>& out, Array<TerrainDrawItem>& batched) noexcept;
+                       Array<TerrainDrawItem>& out, Array<TerrainDrawItem>& batched,
+                       bool editorView = false) noexcept;
+
+// view 하나의 지형 편집 덧그리기 항목을 batched 끝에 붙인다(45.2.14절 TNR5). editor view에서만
+// AppendTerrainViewDraws 다음에 부른다. 행마다 표시 목록 순서로 Translucent 항목을 하나씩 만든다.
+// AppendTranslucentBatches가 한 행의 항목 순서를 지키므로 뒤 항목이 위에 보인다. 행의 원래
+// 머티리얼이 무엇이든(기다리는 중이나 Volume이라도) 그린다. visibleRows와 lodBlock은
+// AppendTerrainViewDraws와 같다. 반환: wireframeFill이 거짓이라 뺀 wireframe 항목 수. 오류: 할당
+// 실패.
+//
+// 사용 예:
+//   auto skipped = AppendTerrainOverlayDraws(scene.Terrains(), materials, visible.View(),
+//                                            block.View(), wireframeFill,
+//                                            result.terrainBatchDraws);
+ROCKS_RENDERER_API Result<uint32>
+AppendTerrainOverlayDraws(const RenderTerrainTable& table, const RenderMaterialTable& materials,
+                          Span<const uint32> visibleRows, Span<const float> lodBlock,
+                          bool wireframeFill, Array<TerrainDrawItem>& batched) noexcept;
 
 // Volume 영역 지형의 볼륨 안개 voxel화 묶음을 붙인다(45.2.12절 TNR1d2). 항목마다 묶음 하나이고
 // indices의 값은 GPU Scene 행이다 — voxel화 셰이더는 그 행의 local bounds 상자를 slice마다

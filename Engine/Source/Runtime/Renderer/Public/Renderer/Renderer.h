@@ -898,7 +898,8 @@ private:
     // RendererHeterogeneousVolumeShadow.cpp, BuildShadows 뒤).
     Result<void> BuildHeterogeneousVolumeShadows(const RenderScene& scene) noexcept;
     // view 하나의 지형 가시성·LOD 블록·그리기 항목을 만든다(45.2.9절 TNR1b3 — RendererTerrain.cpp).
-    Result<void> AddViewTerrain(const RenderScene& scene, RenderViewResult& result) noexcept;
+    Result<void> AddViewTerrain(const RenderScene& scene, RenderViewResult& result,
+                                bool editorView) noexcept;
     // voxel 단계마다 지형 LOD 블록을 만든다(45.2.12절 TNR1d3b — BuildViews 뒤, BuildShadows 앞).
     Result<void> BuildTerrainVoxelLods(const RenderScene& scene) noexcept;
     // 그림자 view 하나의 지형 caster를 붙인다(45.2.9절 — BuildShadows가 정적 서명 끝에서 부른다).
@@ -1023,6 +1024,8 @@ private:
     // 번 — 42.5c절 RN6c)다.
     bool wireframeFill_ = false;
     bool wireframeUnsupportedReported_ = false;
+    // 지형 편집 덧그리기의 wireframe을 그리지 못한다고 알렸는가다(45.2.14절).
+    bool terrainWireframeOverlayReported_ = false;
     // 직전 노출 값을 주는 쪽이다(51.4.1절 PP1a).
     const ExposureFeedbackSource* exposureFeedback_ = nullptr;
     // 마스크·WPO·PDO section의 velocity 제외를 알렸는가(렌더러마다 Info 한 번 — 결정 RB7).

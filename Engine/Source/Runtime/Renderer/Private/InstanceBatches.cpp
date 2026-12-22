@@ -180,6 +180,7 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
             batch.terrainRow = item.row;
             batch.terrainLod = item.lod;
             batch.terrainLodBlock = terrain.lodBlock;
+            batch.terrainWireframe = item.wireframe;
         } else {
             const DrawItemKey& key = scene.DrawItems(entry.row)[entry.item];
             batch.mesh = key.mesh;

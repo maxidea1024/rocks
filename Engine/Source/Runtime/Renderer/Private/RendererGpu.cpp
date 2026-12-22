@@ -6421,6 +6421,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 item.material = batch.material;
                 item.pass = pass;
                 item.cull = batch.cull;
+                item.wireframe = batch.terrainWireframe;
                 TerrainDrawRequest terrainRequest;
                 terrainRequest.blockStart = batch.terrainLodBlock * terrainLodCells;
                 terrainRequest.sampleCount = viewSamples;

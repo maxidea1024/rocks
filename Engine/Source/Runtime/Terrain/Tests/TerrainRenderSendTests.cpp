@@ -126,6 +126,75 @@ TEST(Terrain_RenderSendFollowsTheConnection) {
     REQUIRE(rig.GetWorld().Shutdown());
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+// 편집 표시(Renderer 45.2.14절): 그리는 중이면 바로 보내고, 그리지 않을 때 준 표시와 앞서 준 표시는
+// 렌더 장면에 새로 들어갈 때 다시 보낸다. 값 바꾸기는 다시 보내지 않는다.
+TEST(Terrain_RenderSendEditorDisplay) {
+    SendPair pair;
+    SendRig& rig = pair.rig;
+    constexpr AssetId baseAsset{Guid{0x73656e6462617365ull, 1}};
+    constexpr AssetId brushAsset{Guid{0x73656e6462727573ull, 1}};
+    const SceneMaterialRef base[] = {SceneMaterialRef(baseAsset)};
+    const SceneTerrainOverlay overlays[] = {{SceneMaterialRef(brushAsset)},
+                                            {SceneMaterialRef(baseAsset), true}};
+    const ObjectHandle component = pair.components[0];
+    const auto show = [&](Span<const SceneMaterialRef> baseMaterials,
+                          Span<const SceneTerrainOverlay> list) noexcept {
+        auto shown = rig.On(component, [&](TerrainComponent& value) noexcept {
+            return value.SetEditorDisplay(baseMaterials, list);
+        });
+        return shown ? ErrorCode::None : shown.Error();
+    };
+    const auto setVisible = [&](bool visible) noexcept {
+        SendMust(rig.On(component,
+                        [&](TerrainComponent& value) noexcept { value.SetVisibility(visible); }));
+        SendMust(rig.Tick());
+    };
+    const auto isShown = [&]() noexcept {
+        const SendFakeScene::Item* item = rig.scene.Find(SendPairBases[0]);
+        return item != nullptr && item->baseCount == 1 && item->overlayCount == 2 &&
+               item->baseMaterials[0] == base[0] && item->overlays[0] == overlays[0] &&
+               item->overlays[1] == overlays[1];
+    };
+    CHECK(show(base, overlays) == ErrorCode::None);
+    CHECK(isShown() && rig.scene.Count(SendCall::SetEditorDisplay) == 1);
+
+    // 값 바꾸기는 표시를 그대로 둔다.
+    REQUIRE(
+        rig.On(component, [](TerrainComponent& value) noexcept { value.ResendRenderValues(); }));
+    REQUIRE(rig.Tick());
+    CHECK(isShown() && rig.scene.Count(SendCall::SetEditorDisplay) == 1);
+
+    // 숨겼다가 보이면 새로 넣은 component에 다시 보낸다.
+    setVisible(false);
+    CHECK(rig.scene.Find(SendPairBases[0]) == nullptr);
+    setVisible(true);
+    CHECK(isShown() && rig.scene.Count(SendCall::SetEditorDisplay) == 2);
+
+    // 실패와 잘못된 값은 앞 표시를 남긴다.
+    const SceneTerrainOverlay null[] = {{}};
+    CHECK(show({}, null) == ErrorCode::InvalidArgument);
+    rig.scene.failEditorDisplay = true;
+    CHECK(show({}, {}) == ErrorCode::OutOfMemory && isShown());
+    CHECK(rig.logs.Errors() == 0);
+
+    // 다시 보내기가 실패하면 Error를 남기고 지형은 그린다.
+    setVisible(false);
+    setVisible(true);
+    CHECK(rig.IsSent(component) && !isShown() && rig.logs.Errors() == 1);
+    rig.scene.failEditorDisplay = false;
+
+    // 그리지 않는 동안 없앤 표시는 돌아오지 않는다.
+    setVisible(false);
+    CHECK(show({}, {}) == ErrorCode::None);
+    const usize sentDisplays = rig.scene.Count(SendCall::SetEditorDisplay);
+    setVisible(true);
+    CHECK(rig.IsSent(component) && rig.scene.Count(SendCall::SetEditorDisplay) == sentDisplays);
+    CHECK(rig.scene.unknownHandles == 0);
+    REQUIRE(rig.GetWorld().Shutdown());
+}
+#endif
+
 // 텍스처를 바꾸면 새 텍스처를 만들고 값을 바꾼 뒤에 옛 텍스처를 놓는다.
 TEST(Terrain_RenderSendReleasesTheOldHeightmapLast) {
     SendPair pair;

@@ -290,6 +290,44 @@ TEST(WorldIntegration_RuntimeMaterialSceneTerrain) {
           frame.packets[0].changes.materialUpdates.Size() == 1);
     rig.connection->Commit(true);
 
+    // 편집 표시(Renderer 45.2.14절)도 런타임 머티리얼을 쓴다. 표시를 없앤 뒤에는 부르는 쪽이 바로
+    // 놓아도 되고, 렌더러가 새 표시를 받을 때까지 그 머티리얼을 빼지 않는다.
+    auto brush = materials.CreateRuntimeMaterial(ParentAsset);
+    REQUIRE(brush);
+    const SceneTerrainOverlay overlay[] = {{SceneMaterialRef(brush.Value())}};
+    const SceneTerrainOverlay wrongOverlay[] = {{wrong[0]}};
+    CHECK(scenes.terrain->SetEditorDisplay(component.Value(), {}, wrongOverlay).Error() ==
+          ErrorCode::NotFound);
+    REQUIRE(scenes.terrain->SetEditorDisplay(component.Value(), {}, overlay));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.terrainEditorDisplayUpdates.Size() == 1);
+    const render::RenderTerrainEditorDisplayUpdate& shown =
+        frame.packets[0].changes.terrainEditorDisplayUpdates[0];
+    REQUIRE(shown.overlays.Size() == 1);
+    const render::RenderMaterialId brushId = shown.overlays[0].material;
+    CHECK(FindAdd(frame, brushId) != nullptr);
+    rig.connection->Commit(true);
+
+    REQUIRE(scenes.terrain->SetEditorDisplay(component.Value(), {}, {}));
+    materials.ReleaseRuntimeMaterial(brush.Value());
+    const auto removesBrush = [&]() noexcept {
+        bool removed = false;
+        for (const render::RenderMaterialId material : frame.packets[0].changes.materialRemoves) {
+            removed = removed || material == brushId;
+        }
+
+        return removed;
+    };
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.terrainEditorDisplayUpdates.Size() == 1 && !removesBrush());
+    rig.connection->Commit(false);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.terrainEditorDisplayUpdates.Size() == 1 && !removesBrush());
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(removesBrush());
+    rig.connection->Commit(true);
+
     scenes.terrain->RemoveComponent(component.Value());
     scenes.terrain->RemoveTexture(texture.Value());
     REQUIRE(rig.Frame(frame));

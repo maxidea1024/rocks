@@ -14,6 +14,7 @@
 #include <TestSupport/Test.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <World/Terrain/RenderTerrainScene.h>
+#include <World/Terrain/SceneTerrainOverlay.h>
 
 namespace rocks::test::terrain_render_send {
 
@@ -25,6 +26,7 @@ enum class SendCall : uint8 {
     AddComponent,
     UpdateComponent,
     RemoveComponent,
+    SetEditorDisplay,
     // 머티리얼 접점(SendFakeMaterials)의 호출이다.
     CreateMaterial,
     ReleaseMaterial,
@@ -52,6 +54,11 @@ public:
         usize deltaCount = 0;
         usize blockCount = 0;
         Vec2 firstBlock{};
+        // 마지막 편집 표시다.
+        usize baseCount = 0;
+        SceneMaterialRef baseMaterials[MaxItemMaterials]{};
+        usize overlayCount = 0;
+        SceneTerrainOverlay overlays[MaxItemMaterials]{};
     };
 
     // 텍스처 하나와 지금까지 올린 내용이다(mip 0부터 꽉 찬 행).
@@ -158,6 +165,8 @@ public:
         }
 
         Item& item = components[componentCount++];
+        item.baseCount = 0;
+        item.overlayCount = 0;
         item.handle = SlotHandle{++lastIndex, 1};
         item.owner = owner;
         Store(item, desc, materials);
@@ -176,6 +185,37 @@ public:
                 Store(components[index], desc, materials);
                 return Result<void>::Success();
             }
+        }
+
+        ++unknownHandles;
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    Result<void> SetEditorDisplay(SlotHandle component, Span<const SceneMaterialRef> baseMaterials,
+                                  Span<const SceneTerrainOverlay> overlays) noexcept override {
+        Record(SendCall::SetEditorDisplay);
+        if (failEditorDisplay) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        CHECK(baseMaterials.Size() <= MaxItemMaterials && overlays.Size() <= MaxItemMaterials);
+        for (usize index = 0; index < componentCount; ++index) {
+            Item& item = components[index];
+            if (item.handle != component) {
+                continue;
+            }
+
+            item.baseCount = baseMaterials.Size();
+            for (usize slot = 0; slot < baseMaterials.Size() && slot < MaxItemMaterials; ++slot) {
+                item.baseMaterials[slot] = baseMaterials[slot];
+            }
+
+            item.overlayCount = overlays.Size();
+            for (usize slot = 0; slot < overlays.Size() && slot < MaxItemMaterials; ++slot) {
+                item.overlays[slot] = overlays[slot];
+            }
+
+            return Result<void>::Success();
         }
 
         ++unknownHandles;
@@ -245,6 +285,7 @@ public:
     bool failAddTexture = false;
     bool failAddComponent = false;
     bool failUpdateComponent = false;
+    bool failEditorDisplay = false;
     int32 failRegionMip = -1;
     // UpdateTextureRegion이 올린 texel 수(모든 mip)와 잘못된 사각형의 수다.
     usize uploadedTexels = 0;

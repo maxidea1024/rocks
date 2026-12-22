@@ -525,6 +525,10 @@
   - 태양 재주입: 준비된 행이 바뀌거나 지형 voxel이 dirty가 되면 `terrainShadowChanged`가 모든 단계의 태양 radiance를 다시 주입하게 한다.
   - 시험: `TerrainVoxelPatchTests.cpp`(조각의 voxel이 정점 셰이더가 그리는 메시의 voxel과 같음, 칸 범위와 mip, VoxelSun의 voxel LOD 블록).
   - Sandbox: 장면 TX(`MaterialSceneTerrainVoxel.h/.cpp`). 지형만 있는 run은 세 단계의 opacity를 CPU 참조와 비교하고 재질 색과 법선을 본다. 바닥이 있는 run은 heightmap이 준비되기 전, 준비된 뒤, 지형 그림자를 끈 뒤의 바닥 radiance를 비교한다. 시험 머티리얼 `M_LitConstant`의 사용 대상에 `Terrain`을 더했다(TestContent를 다시 쿠킹해야 한다). 재질 pass의 GPU 시간은 빌드한 뒤 재서 적는다. 값이 프레임마다 변하는 지형 머티리얼은 stale 페이지가 매 프레임 생겨 그 단계와 더 가까운 단계의 태양 radiance를 다시 주입하므로, 그 경우의 GPU 시간도 함께 잰다.
+- **TNR5(2026-12-23, 개정 654).** 45.2.14절대로 구현했다(문법 검사만 함, 빌드 전).
+  - 표시는 렌더러 `RenderTerrainEditorDisplays`가 행마다 갖고, 게임 쪽에서는 `TerrainEditorDisplaySender`가 준비된 표시만 보낸다. 준비를 기다리는 표시는 `RenderSceneSubsystem`의 로드 대기 수에 들어간다.
+  - 머티리얼 pass의 채우기 방식은 `MaterialPassStateDesc::wireframe`이 정한다. Wireframe view와 wireframe 덧그리기가 같은 값을 쓴다.
+  - 장면 TE는 view 셋(편집 Forward+, 편집 Deferred, 게임)으로 판 열 개를 그린다. 그림자가 그대로인지는 벽에 드리운 그림자 픽셀로 보고, 그림자를 끈 판으로 그 픽셀이 실제 그림자인지 확인한다. 이 장면을 위해 `M_UnlitConstant`와 `M_AlphaComposite`에 `Terrain` 사용을 더했다. 지형을 카메라 앞에 세우는 배치는 장면 TB와 함께 쓰도록 `PlaceTerrainSceneUpright`로 옮겼다.
 - **TNR1e(2026-12-23, 개정 652).** 45.2.13절대로 구현했다(문법 검사만 함, 빌드 전).
   - 렌더러: `AppendTerrainEditorBatches`(`TerrainDraws.h/.cpp`), `RenderTerrainTable`의 `editorFlags`(행 revision을 올리지 않는다), GPU Scene 표시 bit 4–8의 외곽선 번호, `EditorPickPlan`의 지형 행 id. 결과 형식은 3이다.
   - 게임 쪽: `EditorSelectionOutlineIds.h/.cpp`(새), `RenderSceneSubsystem`이 메시·편집 요소·지형에 같은 번호표를 쓴다. 레벨 편집기는 `EditorPickResult::terrains`를 component로 바꾸고, 직접 고른 component에 `SelectedComponent`를 준다.

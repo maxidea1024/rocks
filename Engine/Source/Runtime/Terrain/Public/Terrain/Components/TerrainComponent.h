@@ -14,6 +14,7 @@
 #include <Object/SoftObjectRef.h>
 #include <Terrain/Components/TerrainWeightmapAllocation.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
+#include <Terrain/Render/TerrainEditorDisplayState.h>
 #include <Terrain/Render/TerrainHeightmapSlot.h>
 #include <Terrain/Render/TerrainPerLodMaterial.h>
 #include <Terrain/Render/TerrainMaterialParameterValue.h>
@@ -213,6 +214,29 @@ public:
     // TerrainProxy::SetTerrainMaterialScalarParameterValue 등으로 준다.
     RuntimeMaterialId RuntimeMaterial(int32 index) const noexcept;
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 에디터 viewport에만 보이는 표시를 바꾼다(Docs/Design/Renderer 45.2.14절 — 붓, 선택 영역, 보기
+    // 모드). 값의 뜻은 RenderTerrainScene::SetEditorDisplay와 같다. component가 값을 기억해
+    // 두었다가 렌더 장면에 새로 들어갈 때(보이기, 연결 바뀜) 다시 보낸다. 저장하지 않고 undo에도
+    // 들어가지 않는다. 런타임 머티리얼은 표시를 바꾸거나 component가 사라질 때까지 부르는 쪽이
+    // 잡는다.
+    //
+    // 오류(앞 표시 그대로): null 머티리얼 InvalidArgument, 이 World가 모르는 런타임 머티리얼
+    // NotFound(그리고 있을 때), 할당 실패. 다시 보내기가 실패하면 Error를 남기고 표시 없이 그린다.
+    //
+    // 사용 예:
+    //   const SceneTerrainOverlay brush[] = {{SceneMaterialRef(brushMaterial)}};
+    //   component.SetEditorDisplay({}, brush);
+    //   component.SetEditorDisplay({}, {});
+    Result<void> SetEditorDisplay(Span<const SceneMaterialRef> baseMaterials,
+                                  Span<const SceneTerrainOverlay> overlays) noexcept;
+
+    // 기억하는 편집 표시다.
+    const TerrainEditorDisplayState& EditorDisplay() const noexcept {
+        return editorDisplay_;
+    }
+#endif
+
     // 바뀐 proxy 값 하나를 그리고 있는 머티리얼에 넣는다(TerrainProxy가 부른다). previousRevision은
     // 바뀌기 전의 번호다. 그 번호까지 넣은 상태가 아니거나 넣지 못하면 모두 다시 보낸다.
     void ApplyMaterialParameter(const TerrainMaterialParameterValue& value, uint64 previousRevision,
@@ -299,6 +323,9 @@ private:
     void AfterEdit(const EditChange& change) noexcept;
     void AfterUndo(const UndoEvent& event) noexcept;
 
+    // 새로 넣은 component에 기억한 편집 표시를 보낸다.
+    void ResendEditorDisplay(RenderTerrainScene& scene) noexcept;
+
     // 편집 소스가 바뀌었음을 지형 subsystem에 알린다(World 밖 객체는 할 일이 없다).
     void NotifyEditDataReplaced() noexcept;
 #endif
@@ -315,6 +342,8 @@ private:
     // None으로 되돌려 또 알린다.
     ROCKS_NATIVE() ErrorCode sendError_ = ErrorCode::None;
     ROCKS_NATIVE() uint64 sendErrorSerial_ = 0;
+    // 편집 표시다. 자리는 모든 빌드에 있고 에디터 데이터 빌드에서만 채워진다(editData_와 같다).
+    ROCKS_NATIVE() TerrainEditorDisplayState editorDisplay_;
 };
 
 } // namespace rocks

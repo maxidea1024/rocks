@@ -18,6 +18,8 @@ struct RenderMaterial;
 struct MaterialPassStateDesc {
     MeshPass pass = MeshPass::BasePass;
     graphics::CullMode cull = graphics::CullMode::Back;
+    // 삼각형 모서리만 그리는가다(Wireframe pass는 늘 그렇다). 장치에 wireframeFill이 있어야 한다.
+    bool wireframe = false;
     // 그리는 머티리얼의 테이블 값이다(블렌드 모드·shading model·마스크). 테이블에서 빠졌으면
     // null이고 보통 투명·마스크 없음으로 본다.
     const RenderMaterial* material = nullptr;

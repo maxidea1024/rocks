@@ -18,6 +18,7 @@
 #include <RenderData/RenderSkinBone.h>
 #include <RenderData/RenderSubsurfaceProfileDesc.h>
 #include <RenderData/RenderTerrainDesc.h>
+#include <RenderData/TerrainEditorDisplay.h>
 
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
 // 프레임 arena에 만들어 프레임 packet으로 넘긴다. 렌더러의 적용 순서는 멤버 순서와 같다: subsurface
@@ -199,6 +200,9 @@ struct SceneChangeList {
     // 지형 component의 편집 선택 표시만 바꾼다(값 교체 다음에 적용한다). 행 revision이 오르지 않아
     // 그림자 캐시가 그대로다(Docs/Design/Renderer 45.2.13절).
     Span<const RenderTerrainEditorFlagsUpdate> terrainEditorFlagUpdates;
+    // 지형 component의 편집 표시를 바꾼다(지형 명령의 마지막). editor view에만 보이고 행 revision은
+    // 오르지 않는다(Docs/Design/Renderer 45.2.14절).
+    Span<const RenderTerrainEditorDisplayUpdate> terrainEditorDisplayUpdates;
     // 참이면 skyLight로 장면 sky light 값을 바꾼다(present 거짓이면 없앰).
     bool skyLightChanged = false;
     RenderSkyLightDesc skyLight;
@@ -256,8 +260,9 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.heterogeneousVolumeAdds.IsEmpty() ||
         !changes.heterogeneousVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
         !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
-        !changes.terrainEditorFlagUpdates.IsEmpty() || !changes.sparseVolumeTextureAdds.IsEmpty() ||
-        !changes.sparseVolumeTextureRemoves.IsEmpty();
+        !changes.terrainEditorFlagUpdates.IsEmpty() ||
+        !changes.terrainEditorDisplayUpdates.IsEmpty() ||
+        !changes.sparseVolumeTextureAdds.IsEmpty() || !changes.sparseVolumeTextureRemoves.IsEmpty();
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
            changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull() ||
            changes.releaseEngineDefaultMaterial;

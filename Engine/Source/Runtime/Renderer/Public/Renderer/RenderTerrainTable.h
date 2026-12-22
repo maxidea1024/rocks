@@ -10,6 +10,7 @@
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/RenderMaterialTable.h>
+#include <Renderer/RenderTerrainEditorDisplays.h>
 #include <Renderer/TerrainMaterialPick.h>
 
 namespace rocks::render {
@@ -58,9 +59,10 @@ public:
     // 추가 id의 행까지 용량을 확보한다(Apply 전에 부른다 — 실패는 OutOfMemory, 테이블은 그대로).
     Result<void> Reserve(const SceneChangeList& changes) noexcept;
 
-    // 제거 → 추가 → 값 교체 순으로 적용하고 GPU 행이 없는 component의 행을 다시 잡는다(Reserve가
-    // 성공한 뒤에만 부른다). 머티리얼 사용자는 materials에, GPU 행은 gpuScene에 잡고 놓는다. 값
-    // 사본(머티리얼·LOD 머티리얼 번호·mip 높이 차)을 만들지 못하면 그 명령을 버리고 Error다.
+    // 제거 → 추가 → 값 교체 → 편집 선택 표시 → 편집 표시 순으로 적용하고 GPU 행이 없는 component의
+    // 행을 다시 잡는다(Reserve가 성공한 뒤에만 부른다). 머티리얼 사용자는 materials에, GPU 행은
+    // gpuScene에 잡고 놓는다. 값 사본(머티리얼·LOD 머티리얼 번호·mip 높이 차)을 만들지 못하면 그
+    // 명령을 버리고 Error다.
     void Apply(const SceneChangeList& changes, RenderMaterialTable& materials,
                GpuScene& gpuScene) noexcept;
 
@@ -112,6 +114,11 @@ public:
     // 스레드: 렌더러 lane 전용이다(로그 기억을 바꾼다).
     TerrainMaterialPick ChooseMaterial(uint32 row, uint32 lod,
                                        const RenderMaterialTable& materials) const noexcept;
+
+    // 행의 편집 표시다(45.2.14절 TNR5). editor view를 그리는 쪽만 읽는다.
+    const RenderTerrainEditorDisplays& EditorDisplays() const noexcept {
+        return editorDisplays_;
+    }
 
     RenderTerrainId IdOf(uint32 row) const noexcept {
         return RenderTerrainId{SlotHandle{row, rows_[row].generation}};
@@ -195,6 +202,9 @@ private:
     };
 
     bool IsLive(RenderTerrainId id) const noexcept;
+    // 편집 표시 하나를 적용한다. 계약에 어긋나거나 할당하지 못하면 앞 표시가 남는다.
+    void ApplyEditorDisplay(const RenderTerrainEditorDisplayUpdate& update,
+                            RenderMaterialTable& materials) noexcept;
     void Violation(const char* command, RenderTerrainId id, const char* reason) noexcept;
     // 머티리얼이 모두 살아 있는가(null은 허용)다.
     static bool MaterialsLive(const TerrainRenderDesc& desc,
@@ -222,6 +232,7 @@ private:
     bool lodGroupsDirty_ = false;
     // 행 값 revision counter다(Revision).
     uint64 revisionCounter_ = 0;
+    RenderTerrainEditorDisplays editorDisplays_;
 };
 
 } // namespace rocks::render

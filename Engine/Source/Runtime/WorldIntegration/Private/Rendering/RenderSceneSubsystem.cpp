@@ -67,7 +67,7 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       visualizerPickFrames_(allocator), visualizerBuiltComponents_(allocator),
       editorSelections_(allocator), editorOutlines_(allocator), terrainTextures_(allocator),
       terrainTextureRetires_(allocator), terrains_(allocator), freeTerrains_(allocator),
-      terrainRemoves_(allocator) {
+      terrainRemoves_(allocator), terrainEditorDisplays_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -555,6 +555,8 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
             (void)PrepareTerrain(entry);
         }
     }
+
+    terrainEditorDisplays_.Prepare(*connection_);
 
     // 지정 cube 텍스처 사용자를 잡는다(BuildFrame 전 — Use·Unuse는 build 창 밖에서만, 30.3절
     // RS7b5a).

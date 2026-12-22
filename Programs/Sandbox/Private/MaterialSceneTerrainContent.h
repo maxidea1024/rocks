@@ -56,6 +56,11 @@ TerrainSceneDesc(rocks::uint32 cx, rocks::uint32 cy, rocks::render::RenderHandle
                  rocks::Span<const rocks::render::RenderMaterialId> materials,
                  rocks::Span<const rocks::uint8> lodToMaterial) noexcept;
 
+// desc의 component를 카메라(+X를 본다) 앞에 세운다: local X는 위(+Z), Y는 +Y, 높이는 카메라 쪽(−X)
+// 이다. 상자의 중심이 center이고 칸 하나와 높이 1 단위가 quad cm다. 변환과 world 경계만 바꾼다.
+void PlaceTerrainSceneUpright(const rocks::Vec3d& center, double quad,
+                              rocks::render::TerrainRenderDesc& desc) noexcept;
+
 // 네 component가 나눠 읽는 heightmap 텍스처(BGRA8 32 × 32, mip 5)다. component (cx, cy)의 mip
 // 사슬은 mip마다 (cx, cy) 번째 사분면에 있다.
 rocks::graphics::TextureDesc TerrainSceneSharedHeightmapDesc() noexcept;

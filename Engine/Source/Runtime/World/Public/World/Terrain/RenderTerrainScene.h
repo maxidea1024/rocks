@@ -6,6 +6,7 @@
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 #include <World/Materials/SceneMaterialRef.h>
+#include <World/Terrain/SceneTerrainOverlay.h>
 
 namespace rocks::render {
 
@@ -86,7 +87,26 @@ public:
                                          const render::TerrainRenderDesc& desc,
                                          Span<const SceneMaterialRef> materials) noexcept = 0;
 
-    // component를 뺀다. 모르는 handle은 무동작이다.
+    // component의 편집 표시를 바꾼다(Renderer 45.2.14절 TNR5). 에디터 viewport에만 보이고 그림자와
+    // picking은 그대로다. baseMaterials는 원래 머티리얼 대신 그릴 불투명·마스크 머티리얼이고 LOD
+    // n은 min(n, 수 - 1)번을 쓴다. overlays는 그 위에 차례로 덧그릴 투명 머티리얼이다. 둘 다 비면
+    // 표시를 없앤다.
+    //
+    // 새 표시는 머티리얼이 모두 준비된 프레임에 보이고 그때까지 앞 표시가 남는다. 준비하지 못한
+    // 머티리얼은 Warning과 함께 표시에서 빠진다. UpdateComponent는 표시를 바꾸지 않는다. 런타임
+    // 머티리얼은 표시를 바꾸거나 component를 뺄 때까지 부르는 쪽이 잡는다. 오류: 모르는 handle
+    // StaleHandle, null 머티리얼 InvalidArgument, 이 World가 모르는 런타임 머티리얼 NotFound, 할당
+    // 실패(모두 앞 표시 그대로).
+    //
+    // 사용 예(붓이 닿은 component):
+    //   const SceneTerrainOverlay brush[] = {{SceneMaterialRef(brushMaterial)}};
+    //   scene->SetEditorDisplay(component, {}, brush);
+    //   scene->SetEditorDisplay(component, {}, {});   // 붓이 떠났다
+    virtual Result<void> SetEditorDisplay(SlotHandle component,
+                                          Span<const SceneMaterialRef> baseMaterials,
+                                          Span<const SceneTerrainOverlay> overlays) noexcept = 0;
+
+    // component를 뺀다(편집 표시도 사라진다). 모르는 handle은 무동작이다.
     virtual void RemoveComponent(SlotHandle component) noexcept = 0;
 };
 

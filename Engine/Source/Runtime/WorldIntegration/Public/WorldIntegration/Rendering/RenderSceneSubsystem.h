@@ -18,6 +18,7 @@
 #include <World/Primitives/RenderVisualizerScene.h>
 #include <World/Terrain/RenderTerrainScene.h>
 #include <WorldIntegration/Rendering/EditorSelectionOutlineIds.h>
+#include <WorldIntegration/Rendering/TerrainEditorDisplaySender.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
 #include <WorldIntegration/Materials/RuntimeMaterialScene.h>
@@ -128,10 +129,10 @@ public:
     // --- 편집 선택(Docs/Design/Renderer 49장 SP-RN2 — 에디터가 부른다) ---
     // component의 선택 표시를 정한다(선택 깊이·외곽선). 표시는 컴포넌트 handle 테이블에 남아
     // 프리미티브 재시작·빼고 다시 넣기에도 이어진다: 인스턴스 추가 때 플래그에 넣고, 이미 보낸
-    // 인스턴스는 다음 packet의 플래그 갱신으로 보낸다. 프리미티브가 아닌 컴포넌트(광원 등)는 표에만
-    // 남고 그리기는 없다. None은 테이블에서 뺀다. 사라진 컴포넌트의 항목은 Prepare가 지운다. 연결이
-    // 없어도 테이블은 남는다(붙으면 쓴다). 테이블 할당 실패는 Error 한 번이고 전의 표시가
-    // 그대로 남는다.
+    // 인스턴스는 다음 packet의 플래그 갱신으로 보낸다. 프리미티브가 아닌 컴포넌트(광원 등)는
+    // 테이블에만 남고 그리기는 없다. None은 테이블에서 뺀다. 사라진 컴포넌트의 항목은 Prepare가
+    // 지운다. 연결이 없어도 테이블은 남는다(붙으면 쓴다). 테이블 할당 실패는 Error 한 번이고 전의
+    // 표시가 그대로 남는다.
     //
     // 사용 예(Strata 선택 변경):
     //   scene->SetEditorSelection(component, EditorSelectionMark::Selected);
@@ -213,6 +214,8 @@ public:
                                     Span<const SceneMaterialRef> materials) noexcept override;
     Result<void> UpdateComponent(SlotHandle component, const render::TerrainRenderDesc& desc,
                                  Span<const SceneMaterialRef> materials) noexcept override;
+    Result<void> SetEditorDisplay(SlotHandle component, Span<const SceneMaterialRef> baseMaterials,
+                                  Span<const SceneTerrainOverlay> overlays) noexcept override;
     void RemoveComponent(SlotHandle component) noexcept override;
     // 장면에 들어온 지형 component 수(보내기 전 포함)와 살아 있는 삽입 텍스처 수다.
     uint32 LiveTerrainComponents() const noexcept;
@@ -513,6 +516,9 @@ private:
 
     // 지형 항목을 찾는다(모르는 handle은 null).
     TerrainEntry* FindTerrain(SlotHandle component) noexcept;
+    // 이 World가 아는 머티리얼인가다. 다른 World의 런타임 머티리얼 번호는 받지 않는다(연결 하나에
+    // World가 여럿 붙을 수 있다).
+    bool IsKnownTerrainMaterial(const SceneMaterialRef& material) const noexcept;
     // 머티리얼 인자를 검사하고 항목의 보낼 값으로 둔다(옛 보낼 머티리얼 사용자는 놓는다). 오류:
     // InvalidArgument, 할당 실패(항목 그대로).
     Result<void> SetTerrainValues(TerrainEntry& entry, const render::TerrainRenderDesc& desc,
@@ -529,6 +535,9 @@ private:
     // 받아들여진 packet에 실은 회수 대기 텍스처 가운데 아무도 쓰지 않는 것을 회수한다.
     void RetireTerrainTextures() noexcept;
     Result<void> BuildTerrainChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    // 편집 표시(45.2.14절)를 out에 싣는다(BuildTerrainChanges가 추가를 정한 뒤 부른다).
+    Result<void> BuildTerrainEditorDisplays(FrameArena& arena,
+                                            render::SceneChangeList& out) noexcept;
     void CommitTerrain(bool accepted) noexcept;
     // 연결을 뗄 때 모든 지형 항목·텍스처를 놓는다(텍스처는 바로 회수한다).
     void ClearTerrain() noexcept;
@@ -656,6 +665,7 @@ private:
     Array<uint32> freeTerrains_;
     Array<render::RenderTerrainId> terrainRemoves_;
     usize terrainRemovesInFlight_ = 0;
+    TerrainEditorDisplaySender terrainEditorDisplays_;
     bool planeCaptureReported_ = false;
     bool multipleSkyReported_ = false;
     bool multipleCloudReported_ = false;
