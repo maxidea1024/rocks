@@ -518,8 +518,8 @@ Result<void> RenderMaterialTable::ReplacePostProcess(
 bool RenderMaterialTable::SparseVolumeTexturesLive(
     Span<const RenderSparseVolumeTextureId> ids) const noexcept {
     for (const RenderSparseVolumeTextureId id : ids) {
-        if (!id.IsNull() && (sparseVolumeTextureTable_ == nullptr ||
-                             sparseVolumeTextureTable_->Find(id) == nullptr)) {
+        if (!id.IsNull() &&
+            (sparseVolumeTextureTable_ == nullptr || !sparseVolumeTextureTable_->IsKnown(id))) {
             return false;
         }
     }

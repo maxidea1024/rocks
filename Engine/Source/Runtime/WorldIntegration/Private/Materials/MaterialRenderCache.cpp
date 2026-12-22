@@ -12,6 +12,7 @@
 #include <Material/MaterialInstanceParameters.h>
 #include <Material/MaterialPostProcessResolution.h>
 #include <Material/MaterialReferenceTables.h>
+#include <Material/MaterialSparseVolumeTextureParameter.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Texture/SparseVolumeTexture.generated.h>
@@ -186,6 +187,7 @@ uint32 MaterialRenderCache::Update() noexcept {
             entry.info.subsurfaceProfileOverrideSettings =
                 profiles.overrideProfile.IsNull() ? nullptr : &profiles.overrideSettings;
             entry.info.sparseVolumeTextureAssets = entry.storage->sparseVolumeTextureAssets.View();
+            entry.info.firstSparseVolumeTexture = entry.storage->firstSparseVolumeTexture;
             if (entry.storage->hasPostProcess) {
                 entry.info.rootMaterial = entry.storage->rootMaterial;
                 entry.info.isInstance = entry.storage->isInstance;
@@ -312,6 +314,26 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
             storage.sparseVolumeTextureAssets[index] = asset.Value();
         }
 
+        // 이종 볼륨이 쓰는 첫 SVT 파라미터다(Renderer 47.5g절 6). SVT를 쓰지 않는 머티리얼은 찾지
+        // 않는다.
+        if (!volumes.IsEmpty()) {
+            auto first = FindFirstSparseVolumeTextureParameter(registry, access, object);
+            if (!first) {
+                error = first.Error();
+                return;
+            }
+
+            if (!first.Value().IsNull()) {
+                auto asset = AssetIdOf<SparseVolumeTexture>(registry, access, first.Value());
+                if (!asset) {
+                    error = asset.Error();
+                    return;
+                }
+
+                storage.firstSparseVolumeTexture = asset.Value();
+            }
+        }
+
         // subsurface profile 칸과 override다(Renderer 32.6.12절 — 칸 수 = 쿠킹 데이터 검증의
         // profile 표 크기).
         if (auto profiles = BuildMaterialProfileTable(
@@ -345,6 +367,7 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
         storage.textureErrors.Clear();
         storage.profiles.Clear();
         storage.sparseVolumeTextureAssets.Clear();
+        storage.firstSparseVolumeTexture = AssetId{};
         Fail(material, entry, error);
         return;
     }
@@ -467,6 +490,7 @@ void MaterialRenderCache::Fail(AssetId material, Entry& entry, ErrorCode error) 
     entry.info.isInstance = false;
     entry.info.baseValues = {};
     entry.info.sparseVolumeTextureAssets = {};
+    entry.info.firstSparseVolumeTexture = AssetId{};
     Log::Warning(LogMaterialRenderCache,
                  "Material {Asset} could not be prepared for rendering: {Error}; the engine "
                  "default material is drawn instead",

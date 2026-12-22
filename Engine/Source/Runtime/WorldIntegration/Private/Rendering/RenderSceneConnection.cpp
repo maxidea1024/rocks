@@ -1214,6 +1214,12 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             packet.views = Span<const render::ViewDesc>(slots.Value().Data(), filled);
         }
 
+        // 다음 프레임 스트리밍 요청이 이번 view를 쓴다(Renderer 47.5g절 6).
+        if (auto stored = world.SetStreamingViews(packet.views); !stored) {
+            ClearAddsInFlight();
+            return stored;
+        }
+
         // World 디버그 그리기·시각화 컴포넌트(Renderer 39.5d·39.5e절)는 프레임마다 싣는다(화면 크기
         // 배율은 이 World의 view로).
         if (auto simple = world.BuildSimpleElements(

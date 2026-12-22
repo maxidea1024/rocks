@@ -63,6 +63,10 @@ struct MaterialRenderInfo {
     // sparseVolumeTextures는 비워 두므로, SVT가 있는 머티리얼의 desc를 그대로 렌더러에 넘기면
     // InvalidArgument(수 불일치)다 — id를 채운 복사본을 넘긴다. 수명은 textureAssets와 같다.
     Span<const AssetId> sparseVolumeTextureAssets;
+    // 첫 SVT 파라미터의 유효 값이다(FindFirstSparseVolumeTextureParameter — Docs/Design/Renderer
+    // 47.5g절 6). 이종 볼륨이 해상도·프레임을 받고 스트리밍을 요청할 SVT다. 파라미터가 없거나 값이
+    // null이면 null이다.
+    AssetId firstSparseVolumeTexture;
 };
 
 } // namespace rocks

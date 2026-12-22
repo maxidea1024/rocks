@@ -20,6 +20,8 @@
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 #include <WorldIntegration/Rendering/PostProcessAssetCache.h>
+#include <WorldIntegration/Rendering/SparseVolumeStreamingMip.h>
+#include <WorldIntegration/Textures/SparseVolumeTextureRenderInfo.h>
 
 namespace rocks {
 
@@ -169,6 +171,11 @@ public:
     //                                     render::RenderSparseVolumeTextureRequestHasFrameRate);
     Result<void> RequestSparseVolumeTexture(AssetId svt, uint32 instanceKey, float frameRate,
                                             float frame, float mip, uint8 flags) noexcept;
+
+    // 이번 프레임 view들을 다음 Prepare가 쓸 스트리밍 view로 둔다(47.5g절 6 — UE 스트리밍 관리자가
+    // 앞 프레임 view를 쓴다). 연결이 BuildFrame에서 view를 채운 뒤 부른다. view가 없는 프레임은 빈
+    // 목록이다(가장 거친 mip을 요청한다). 오류: 할당 실패(목록은 비어 있다).
+    Result<void> SetStreamingViews(Span<const render::ViewDesc> views) noexcept;
 
     // --- 광원(RenderLightScene — 광원 컴포넌트가 부른다) ---
     Result<SlotHandle> AddLight(ObjectHandle component) noexcept override;
@@ -339,6 +346,13 @@ private:
         bool hasInFlight = false;
     };
 
+    // 이종 볼륨이 스트리밍하는 SVT의 사용 상태다(Renderer 47.5g절 6). used면 연결 사용자를 잡았다.
+    struct SparseVolumeUse {
+        AssetId texture{};
+        bool used = false;
+        bool reported = false;
+    };
+
     // 광원 하나다(역할은 송신 때 정한다).
     struct Light {
         bool live = false;
@@ -361,6 +375,8 @@ private:
         LightTextureUse textures[LightTextureSlotCount];
         // 광원 함수 머티리얼(32.14.7절 RS9e4) 또는 볼륨 구름 머티리얼(44.5a절 VC1)이다.
         LightMaterialUse material;
+        // 이종 볼륨의 SVT다(머티리얼의 첫 SVT 파라미터).
+        SparseVolumeUse sparseVolume;
         bool texturePrepared = false;
     };
 
@@ -391,6 +407,15 @@ private:
                                                  render::SceneChangeList& out) noexcept;
     void ReportUnsupported(const RenderLightRead& read) noexcept;
     void PrepareLightTextures() noexcept;
+    // 이종 볼륨마다 머티리얼의 첫 SVT를 잡고, 컴포넌트에 SVT·프레임 배치를 넣고, 스트리밍을
+    // 요청한다(Renderer 47.5g절 6 — UE TickComponent).
+    void PrepareSparseVolumes() noexcept;
+    // 볼륨이 쓸 SVT 사용자를 wanted로 바꾼다(null이면 놓기만 한다).
+    void UseVolumeTexture(Light& light, AssetId wanted) noexcept;
+    // Ready인 SVT의 값을 컴포넌트에 넣고 요청 하나를 더한다.
+    void StreamVolumeTexture(Light& light, const render::RenderSparseVolumeTextureDesc& desc,
+                             Span<const SparseVolumeTextureFramePlacement> placements,
+                             float mipBias) noexcept;
     // 광원 texture 자리 하나를 푼다. Ready면 out·outMips(GPU mip 수)와 (outInfo가 있으면) 텍스처
     // 정보를 채운다.
     LightTextureState ResolveLightTexture(Light& light, LightTextureSlot slot,
@@ -508,6 +533,8 @@ private:
         render::RenderSparseVolumeTextureRequest request;
     };
     Array<SparseVolumeTextureRequest> sparseVolumeTextureRequests_;
+    // 앞 프레임 view들이다(SetStreamingViews).
+    Array<SparseVolumeStreamingView> streamingViews_;
     bool defaultSent_ = false;
     bool defaultInFlight_ = false;
     Array<Light> lights_;

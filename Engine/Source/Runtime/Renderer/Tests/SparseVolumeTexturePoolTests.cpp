@@ -554,6 +554,20 @@ TEST(SparseVolumeTexturePool_MaterialReferences) {
     update.sparseVolumeTextures = {};
     CHECK(materials.Update(update).Error() == ErrorCode::InvalidArgument);
     CHECK(material->sparseVolumeTextures[0].IsNull());
+
+    // 렌더러가 거부한 SVT는 자원 없이 참조할 수 있고, 제거하면 다시 모르는 id다.
+    CHECK(table.Refuse(Svt(2)).Error() == ErrorCode::AlreadyExists);
+    CHECK(table.Refuse(RenderSparseVolumeTextureId{}).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(table.Refuse(Svt(5)));
+    CHECK(table.IsKnown(Svt(5)) && table.Find(Svt(5)) == nullptr);
+    CHECK(table.LiveCount() == 1);
+    update.sparseVolumeTextures = missing;
+    REQUIRE(materials.Update(update));
+    CHECK(material->sparseVolumeTextures[0] == Svt(5));
+    REQUIRE(table.Remove(Svt(5)));
+    CHECK(!table.IsKnown(Svt(5)));
+    CHECK(table.Remove(Svt(5)).Error() == ErrorCode::StaleHandle);
+    CHECK(materials.Update(update).Error() == ErrorCode::NotFound);
     REQUIRE(materials.Remove(first));
 
     // SVT 표가 없으면 null만 받는다.

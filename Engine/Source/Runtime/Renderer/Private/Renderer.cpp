@@ -539,7 +539,13 @@ Result<void> Renderer::AddSparseVolumeTextures(const SceneChangeList& changes,
             return added;
         }
 
-        // UE는 잘못된 SVT를 경고로 건너뛴다(그 SVT를 쓰는 머티리얼은 검정 3D를 읽는다).
+        // UE는 잘못된 SVT를 경고로 건너뛴다. 그 SVT를 쓰는 머티리얼은 그대로 그리고 검정 볼륨을
+        // 읽는다.
+        if (auto refused = sparseVolumeTextures_.Refuse(add.id);
+            !refused && refused.Error() == ErrorCode::OutOfMemory) {
+            return refused;
+        }
+
         Log::Warning(LogRenderer,
                      "Sparse volume texture add ignored for texture {Index}:{Generation}: {Error}",
                      add.id.slot.index, add.id.slot.generation, ErrorCodeName(added.Error()));

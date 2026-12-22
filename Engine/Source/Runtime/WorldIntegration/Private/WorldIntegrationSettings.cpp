@@ -6,6 +6,7 @@
 #include "Physics/RagdollSettings.h"
 #include "RenderLodSettings.h"
 #include "Rendering/PostProcessDefaultSettings.h"
+#include "Rendering/SparseVolumeStreamingSettings.h"
 
 namespace rocks {
 
@@ -31,6 +32,15 @@ constinit CVar<int32> ForceLodVar =
               "r.ForceLOD).");
 
 } // namespace render_lod_settings
+
+namespace sparse_volume_streaming_settings {
+
+constinit CVar<float> RequestMipBiasVar =
+    cvar::Var("render.sparse_volume_texture.streaming.request_mip_bias", DefaultRequestMipBias)
+        .Help("Bias added to the mip level that volumes request from sparse volume texture "
+              "streaming (UE r.SparseVolumeTexture.Streaming.RequestMipBias).");
+
+} // namespace sparse_volume_streaming_settings
 
 namespace skeletal_mesh_cloth_settings {
 

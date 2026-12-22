@@ -70,9 +70,9 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), postProcessAssets_(allocator), primitives_(allocator),
       clothScratch_(allocator), freePrimitives_(allocator), instanceGenerations_(allocator),
       instancePrimitives_(allocator), freeInstances_(allocator), removes_(allocator),
-      sparseVolumeTextureRequests_(allocator), lights_(allocator), freeLights_(allocator),
-      lightIdGenerations_(allocator), freeLightIds_(allocator), lightRemoves_(allocator),
-      captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
+      sparseVolumeTextureRequests_(allocator), streamingViews_(allocator), lights_(allocator),
+      freeLights_(allocator), lightIdGenerations_(allocator), freeLightIds_(allocator),
+      lightRemoves_(allocator), captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
       heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
       visualizerLines_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerPickFrames_(allocator), visualizerBuiltComponents_(allocator),
@@ -468,6 +468,7 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     // RS7b5a).
     ResolveLights();
     PrepareLightTextures();
+    PrepareSparseVolumes();
     postProcessAssets_.Prepare(*world_, *connection_);
     return Result<void>::Success();
 }
@@ -1542,6 +1543,7 @@ void RenderSceneSubsystem::ReleaseLightTextures(Light& light) noexcept {
     }
 
     function = LightMaterialUse{};
+    UseVolumeTexture(light, AssetId{});
     light.texturePrepared = false;
 }
 

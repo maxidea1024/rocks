@@ -94,6 +94,8 @@ struct FakeResources final : public RenderSceneResources {
         // Ready 머티리얼의 SVT 표 칸이다(MaterialSystem 6.14절 8항).
         AssetId volumes[MaxVolumeSlots] = {};
         usize volumeCount = 0;
+        // Ready 머티리얼의 첫 SVT 파라미터 값이다(Renderer 47.5g절 6).
+        AssetId firstVolume{};
     };
 
     Result<void> AcquireMesh(const RenderMeshKey& mesh) noexcept override {
@@ -160,6 +162,7 @@ struct FakeResources final : public RenderSceneResources {
             ready && !entry->profileOverride.IsNull() ? &entry->overrideSettings : nullptr;
         out.sparseVolumeTextureAssets =
             Span<const AssetId>(entry->volumes, ready ? entry->volumeCount : 0);
+        out.firstSparseVolumeTexture = ready ? entry->firstVolume : AssetId{};
         return true;
     }
 
@@ -212,6 +215,8 @@ struct FakeResources final : public RenderSceneResources {
 
         out.state = entry->svtState;
         out.desc = entry->svtState == SparseVolumeTextureRenderState::Ready ? &svtDesc : nullptr;
+        out.placements =
+            out.desc != nullptr ? svtPlacements : Span<const SparseVolumeTextureFramePlacement>{};
         return true;
     }
 
@@ -283,6 +288,8 @@ struct FakeResources final : public RenderSceneResources {
     RenderMeshKey lastMeshKey{};
     render::RenderMaterialDesc materialDesc;
     render::RenderSparseVolumeTextureDesc svtDesc;
+    // Ready인 SVT의 프레임 배치다(svtDesc.frames와 같은 순서 — 시험이 가진 배열).
+    Span<const SparseVolumeTextureFramePlacement> svtPlacements;
 };
 
 inline bool IsTrue(const Result<bool>& result) noexcept {
