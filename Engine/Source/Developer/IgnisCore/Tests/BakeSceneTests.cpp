@@ -562,11 +562,12 @@ TEST(BakeScene_DamagedFileIsCorruptData) {
                   ErrorCode::CorruptData);
         }
 
-        // chunk 몸 가운데 byte.
+        // chunk 몸 가운데 byte다. 빈 chunk에서는 zstd frame 헤더라, 압축 형식이 무시하라고 정한
+        // 0x10 bit(unused bit)는 바꿔도 내용이 같다. 그래서 뜻이 있는 bit를 바꾼다.
         const uint64 offset = ReadU64At(written.Data() + entry + 4);
         const uint64 size = ReadU64At(written.Data() + entry + 12);
         CHECK(readCopy([&](Array<uint8>& bytes) noexcept {
-                  bytes[static_cast<usize>(offset + size / 2)] ^= 0x10;
+                  bytes[static_cast<usize>(offset + size / 2)] ^= 0x01;
               }) == ErrorCode::CorruptData);
     }
 

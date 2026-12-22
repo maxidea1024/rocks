@@ -117,7 +117,8 @@ const WarpCase LibraryCases[] = {
     IGNIS_WARP_NOISE("Noise.f1", NoiseWord(1, 1, true, false, 3, UnusedRepeat), 0, nullptr),
     IGNIS_WARP_NOISE("Noise.f2", NoiseWord(2, 1, true, false, 3, UnusedRepeat), 0, nullptr),
     IGNIS_WARP_NOISE("Noise.f3", NoiseWord(3, 1, true, false, 3, UnusedRepeat), 0, nullptr),
-    IGNIS_WARP_NOISE("Noise.f4", NoiseWord(4, 1, true, false, 3, UnusedRepeat), 0, nullptr),
+    // 함수 4(value noise)는 대조하지 않는다. 난수가 frac(s² × 4093)의 되풀이라 첫 나누기의 1 ulp
+    // 차이가 전혀 다른 값이 된다. GPU마다 무늬가 다르므로 CPU 시험(BakeMaterialNoise_*)만 본다.
     IGNIS_WARP_NOISE("Noise.f5", NoiseWord(5, 1, true, false, 3, UnusedRepeat), 0, nullptr),
     // 범위 밖 함수 번호(MaterialNoise3D 기본 0)다.
     IGNIS_WARP_NOISE("Noise.f6", NoiseWord(6, 1, true, false, 3, UnusedRepeat), 0, nullptr),
@@ -128,8 +129,6 @@ const WarpCase LibraryCases[] = {
                      nullptr),
     IGNIS_WARP_NOISE("Noise.f1.tiling", NoiseWord(1, 1, true, true, 3, 32), 0, nullptr),
     IGNIS_WARP_NOISE("Noise.f3.tiling", NoiseWord(3, 2, true, true, 3, 16), 0, nullptr),
-    IGNIS_WARP_NOISE("Noise.f4.levels6", NoiseWord(4, 1, false, false, 6, UnusedRepeat), 0,
-                     nullptr),
     IGNIS_WARP_NOISE("Noise.f0.levels1", NoiseWord(0, 1, false, false, 1, UnusedRepeat), 0,
                      nullptr),
     IGNIS_WARP_NOISE("Noise.f3.double", NoiseWord(3, 1, true, false, 3, UnusedRepeat),

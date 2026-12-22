@@ -95,7 +95,7 @@ void FillAway(const WarpCase& item, WarpInputs& inputs) noexcept {
 }
 
 // world 위치 + Double 상수다(IrBuilder는 Double을 접지 않는다).
-material::IrValueId BuildConstantAdd(WarpCaseBuilder& b, const WarpCase& item) noexcept {
+material::IrValueId BuildConstantAdd(WarpCaseBuilder& b, const WarpCase&) noexcept {
     const double addend[] = {ConstantAddend, -ConstantAddend};
     const material::IrValueId constant =
         b.Take(b.Ir().DoubleConstant(Span<const double>(addend, DoubleComponents)));
@@ -104,7 +104,7 @@ material::IrValueId BuildConstantAdd(WarpCaseBuilder& b, const WarpCase& item) n
 }
 
 // 조건(피연산자 2 > 0)으로 Double 둘 가운데 하나를 고른다.
-material::IrValueId BuildDoubleSelect(WarpCaseBuilder& b, const WarpCase& item) noexcept {
+material::IrValueId BuildDoubleSelect(WarpCaseBuilder& b, const WarpCase&) noexcept {
     const material::IrValueId condition = b.Typed(2, DoubleComponents, IrScalar::Bool);
     const material::IrValueId x = b.Typed(0, DoubleComponents, IrScalar::Double);
     const material::IrValueId y = b.Typed(1, DoubleComponents, IrScalar::Double);

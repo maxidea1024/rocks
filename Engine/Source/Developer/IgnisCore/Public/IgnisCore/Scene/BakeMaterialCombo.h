@@ -17,7 +17,7 @@ namespace rocks {
 // - space: 표면 데이터 공간(번역 모듈 훑기 결과)이다.
 struct BakeMaterialCombo {
     AssetId material;
-    ContentHash variantHash;
+    ContentHash variantHash = {};
     BakeMaterialSpace space = BakeMaterialSpace::Material;
 
     friend constexpr bool operator==(const BakeMaterialCombo&,

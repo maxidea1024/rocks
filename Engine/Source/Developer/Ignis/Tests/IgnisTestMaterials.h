@@ -5,6 +5,7 @@
 #include <Core/Math/Color.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialBase.generated.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <MaterialSchema/Nodes/Constants/Constant3Properties.generated.h>

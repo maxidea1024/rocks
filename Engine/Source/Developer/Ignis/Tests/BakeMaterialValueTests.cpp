@@ -702,7 +702,9 @@ TEST(BakeMaterialValues_ConstantsMatchCook) {
             material::DoubleVectorParameterProperties offset;
             offset.parameterName = scene.Intern("Offset");
             offset.parameterId = OffsetId;
-            offset.defaultValue = Vec4d(1.0, 2.0, 3.0, 4.0);
+            // BaseColor는 saturate하므로 루트 값(0.1 / 0.25 + 0.0625)은 1보다 작게 둔다. 1을 넘는
+            // 인스턴스 값과 달라야 override를 볼 수 있다.
+            offset.defaultValue = Vec4d(0.0625, 2.0, 3.0, 4.0);
             const Guid tintNode = TestMaterialNode(1);
             const Guid glossNode = TestMaterialNode(2);
             const Guid offsetNode = TestMaterialNode(3);

@@ -40,6 +40,8 @@ struct SurfaceFixture {
     uint32 shadingModels = LitModels;
     material::IrResult outputs[MaxSurfaceOutputs];
     uint32 outputCount = 0;
+    // CustomizedUv0 결과를 이미 냈는지다.
+    bool writesUv0 = false;
     bake_surface::BakeSurfacePlan plan;
     bake_surface::BakeSurfaceGrid grid{supply.allocator};
     BakeSurfaceChannels channels{supply.allocator};
@@ -85,10 +87,17 @@ struct SurfaceFixture {
             builder.Extern(index, material::IrExternVariant::Current, type, frequency, arguments));
     }
 
-    // UV0이다.
+    // UV0이다. 번역기처럼 정점 결과 CustomizedUv0도 처음 한 번 낸다(픽셀 TexCoord는 그 값의
+    // 보간이다 — 없으면 0이다).
     material::IrValueId Uv0() noexcept {
         const material::IrValueId channel[] = {UInt(0)};
-        return Context("TexCoord", material::IrFrequency::Vertex, channel);
+        const material::IrValueId uv = Context("TexCoord", material::IrFrequency::Vertex, channel);
+        if (!writesUv0) {
+            writesUv0 = true;
+            Output(material::IrEntry::Vertex, "CustomizedUv0", uv);
+        }
+
+        return uv;
     }
 
     // 격자 texel 중심(x + 0.5, y + 0.5)이다.

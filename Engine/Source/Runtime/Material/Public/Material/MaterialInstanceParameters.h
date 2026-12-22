@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Material/MaterialInstanceResolution.h>
+#include <Material/MaterialReferenceTables.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <Object/ObjectHandle.h>
 

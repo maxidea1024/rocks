@@ -103,7 +103,7 @@ namespace rocks::bake_material {
 
 Result<void> OpDoubleUnary(const BakeMaterialEvalContext& context, const material::IrValue& value,
                            BakeMaterialSlot out) noexcept {
-    MaterialDoubleParts probe;
+    material::MaterialDoubleParts probe;
     if (!bake_material_double::Unary(value.op, probe, probe)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -112,7 +112,7 @@ Result<void> OpDoubleUnary(const BakeMaterialEvalContext& context, const materia
     const uint32 lanes = context.Lanes(out);
     for (uint32 lane = 0; lane < lanes; ++lane) {
         for (uint32 component = 0; component < value.type.components; ++component) {
-            MaterialDoubleParts result;
+            material::MaterialDoubleParts result;
             bake_material_double::Unary(value.op, EvalReadDouble(source.Lane(lane), component),
                                         result);
             EvalWriteDouble(out.Lane(lane), component, result);
@@ -124,7 +124,7 @@ Result<void> OpDoubleUnary(const BakeMaterialEvalContext& context, const materia
 
 Result<void> OpDoubleBinary(const BakeMaterialEvalContext& context, const material::IrValue& value,
                             BakeMaterialSlot out) noexcept {
-    MaterialDoubleParts probe;
+    material::MaterialDoubleParts probe;
     if (!bake_material_double::Binary(value.op, probe, probe, probe)) {
         // Modulo는 IrBuilder가 Double에 허용하지 않는다.
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -135,7 +135,7 @@ Result<void> OpDoubleBinary(const BakeMaterialEvalContext& context, const materi
     const uint32 lanes = context.Lanes(out);
     for (uint32 lane = 0; lane < lanes; ++lane) {
         for (uint32 component = 0; component < value.type.components; ++component) {
-            MaterialDoubleParts result;
+            material::MaterialDoubleParts result;
             bake_material_double::Binary(value.op, EvalReadDouble(left.Lane(lane), component),
                                          EvalReadDouble(right.Lane(lane), component), result);
             EvalWriteDouble(out.Lane(lane), component, result);

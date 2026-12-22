@@ -384,7 +384,7 @@ TEST(LightBakeVolume_DensitySaveRoundTrip) {
     const ObjectHandle loadedLevel = loaded.Value().Handle();
     LevelAdoptOptions adoptOptions;
     adoptOptions.levelInstanceGuid = ReloadInstance;
-    auto adopted = world.AdoptLevel(Move(loaded.Value()), adoptOptions);
+    auto adopted = world.AdoptLevel(Move(loaded.Value()), Move(adoptOptions));
     permit.Value().Release();
     REQUIRE(adopted);
     CHECK(adopted.Value().droppedEntries == 0);

@@ -200,27 +200,6 @@ void FillGradient(const WarpCase& item, WarpInputs& inputs) noexcept {
     }
 }
 
-// 두 축의 절댓값이 같은 방향이다(면 고르기 순서 Z, Y, X — 결정 전 규칙은 14.9.4절). 점 표본이라
-// 고른 면이 값으로 드러난다.
-void FillCubeTies(const WarpCase& item, WarpInputs& inputs) noexcept {
-    (void)item;
-    constexpr uint32 TiePairs = 3;
-    constexpr uint32 SignCombinations = 4;
-    constexpr uint32 FreeSteps = 5;
-    constexpr float FreeFirst = -0.6875f;
-    constexpr float FreeStep = 0.25f;
-    for (uint32 pixel = 0; pixel < WarpPixelCount; ++pixel) {
-        const uint32 freeAxis = pixel % TiePairs;
-        const uint32 signs = pixel / TiePairs % SignCombinations;
-        const uint32 step = pixel / (TiePairs * SignCombinations) % FreeSteps;
-        float* values = inputs.pixels[pixel];
-        values[(freeAxis + 1) % 3] = (signs & 1u) != 0 ? -1.0f : 1.0f;
-        values[(freeAxis + 2) % 3] = (signs & 2u) != 0 ? -1.0f : 1.0f;
-        values[freeAxis] = FreeFirst + FreeStep * static_cast<float>(step);
-        values[LevelFloat] = 0.0f;
-    }
-}
-
 material::IrValueId TextureOf(WarpCaseBuilder& b, const WarpCase& item) noexcept {
     material::IrTexture texture;
     texture.id = TextureId;
@@ -443,7 +422,8 @@ const WarpCase TextureCases[] = {
     SampleCase("TextureSample.cube.point", CubePoint, LevelSample, FillSample, WarpExact),
     SampleCase("TextureSample.cube.trilinear", CubeTrilinear, LevelSample, FillSample,
                CubeTolerance),
-    SampleCase("TextureSample.cube.ties", CubePoint, LevelSample, FillCubeTies, WarpExact),
+    // 절댓값이 같은 축의 면 고르기는 대조하지 않는다: D3D11.3 명세 7.18.7절은 Z, Y, X 순이고
+    // 해석기도 그렇다. WARP는 다른 순서로 고른다. 순서는 BakeTexture_CubeFaceSelection이 본다.
     SampleCase("TextureSample.cubeArray.bilinear", CubeArrayBilinear, LevelSample, FillSample,
                CubeTolerance),
     // mip 방식이다.

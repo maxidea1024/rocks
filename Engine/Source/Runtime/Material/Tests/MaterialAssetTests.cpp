@@ -1356,7 +1356,7 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              i.toonProfileOverride = material::MaterialAssetReference{};
          },
          MaterialPrerequisite::ToonShading, "toonProfileOverride"},
-        {[](MaterialInstance& i, Allocator&) noexcept {};
+    };
 
     for (const InstanceCase& testCase : instanceCases) {
         MaterialInstance instance(allocator);

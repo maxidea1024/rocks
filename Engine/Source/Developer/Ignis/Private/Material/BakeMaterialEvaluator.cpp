@@ -717,7 +717,7 @@ Result<void> BakeMaterialEvaluator::Compute(material::IrValueId id) noexcept {
     const material::IrValue& value = values_[id];
     const BakeMaterialEvalFunction function = OperationEvalFunction(value.op);
     if (function == nullptr) {
-        // 평가 함수가 아직 없는 텍스처 둘(IG4a4 몫), Custom 셋(상태 검사가 먼저 막는다 — IGN005),
+        // 평가 함수가 없는 Custom 셋(상태 검사가 먼저 막는다 — IGN005),
         // 상수 블록을 거치지 않은 상수 프로그램 전용 셋(빌더 계약 위반)이다.
         return Result<void>::Failure(ErrorCode::Unsupported);
     }

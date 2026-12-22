@@ -23,6 +23,7 @@ constexpr uint32 FunctionValueAlu = 4;
 constexpr uint32 FunctionVoronoi = 5;
 constexpr uint32 NoiseFunctionCount = 6;
 constexpr uint32 VectorFunctionCount = 5;
+constexpr uint32 VectorFunctionVoronoi = 4;
 constexpr float NoiseBound = 4.0f;
 
 uint32 Bits(float value) noexcept {
@@ -214,7 +215,11 @@ TEST(BakeMaterialNoise_AllFunctionsDeterministic) {
             const NoiseFloat4 second = BakeMaterialVectorNoise(
                 position, quality, static_cast<int32>(function), true, 8.0f);
             CHECK(SameBits(first, second));
-            CHECK(Finite(first.x) && Finite(first.y) && Finite(first.z) && Finite(first.w));
+            // Voronoi의 xyz는 가장 가까운 점의 위치다(값 범위는 넣은 위치에서 잰다).
+            const NoiseFloat3 origin =
+                function == VectorFunctionVoronoi ? position : NoiseFloat3{0.0f, 0.0f, 0.0f};
+            CHECK(Finite(first.x - origin.x) && Finite(first.y - origin.y) &&
+                  Finite(first.z - origin.z) && Finite(first.w));
         }
     }
 

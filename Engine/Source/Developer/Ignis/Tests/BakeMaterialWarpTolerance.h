@@ -13,7 +13,7 @@
 // - (b) DXC 전개와 곱한 뒤 더하기(축약 여부를 드라이버가 정한다): 전개식에 (a) 오차를 전파한
 // 값이다.
 // - (c) 드라이버가 값을 정하는 연산: WARP에서 잰 오차에 여유를 둔 값이다.
-// 값은 IG4a2c 첫 실행에서 재고(묶음 끝 검증) 14.9.7절에 개정으로 옮긴다.
+// 값은 IG4 묶음 끝 첫 실행에서 쟀다(14.9.7절 "첫 실행 결과" — 개정 64).
 namespace rocks::bake_material_warp {
 
 struct WarpTolerance {
@@ -38,8 +38,11 @@ inline constexpr WarpTolerance WarpSinCos{0, 0.0008f};
 inline constexpr WarpTolerance WarpExpanded{64, 1.0e-6f};
 // (b) 초월 전개(exp·log·log10·pow·atan2 — 안의 exp2·log2 오차가 결과 크기에 비례해 커진다)다.
 inline constexpr WarpTolerance WarpTranscendentalExpanded{256, 1.0e-5f};
-// (c) 드라이버가 정하는 연산(tan·asin·acos·atan·sinh·cosh·tanh·float %)이다(첫 실행 값에 여유).
+// (c) 드라이버가 정하는 연산(tan·asin·acos·atan·float %)이다(첫 실행 값에 여유).
 inline constexpr WarpTolerance WarpDriverDefined{4096, 1.0e-4f};
+// (c) 쌍곡 함수(sinh·cosh·tanh)다. D3D는 정밀도를 정하지 않고 WARP는 근사식을 쓴다: 잰 값은 상대
+// 9.5e-4(cosh), 절대 7.9e-4(tanh)다. 상대 2^-10–2^-9(16384칸)와 절대 2^-10을 함께 준다.
+inline constexpr WarpTolerance WarpHyperbolic{16384, 0.0009765625f};
 // (c) Noise LUT 3D(함수 2 — 3D bilinear 표본)다. D3D는 filter 무게를 최소 8 bit subtexel로만
 // 정한다: 축마다 무게 오차 2^-9 × 축 셋 × 이웃 texel 평면 값 차(6 이하) → 표본 한 번 약 0.035,
 // × levels 합(1 + 1/2 + 1/4) × 출력 폭 2 → 0.125다(14.9.7절 "허용 오차", 개정 40 — 첫 실행에서

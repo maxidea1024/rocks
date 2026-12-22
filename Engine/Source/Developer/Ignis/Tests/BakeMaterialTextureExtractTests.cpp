@@ -258,7 +258,7 @@ struct BuiltTexture {
 
 } // namespace
 
-// 원본 텍스처: mip 사슬 전체이고, 저장 형식이 R32F라 머티리얼 값은 (r, 0, 0, 1)이다.
+// 원본 텍스처: mip 사슬 전체이고, 저장 형식이 RGBA32F라 머티리얼 값은 원본 texel 그대로다.
 TEST(BakeMaterialTextureExtract_BuildFromSource) {
     Fixture fixture;
     REQUIRE(fixture.ready);
@@ -277,7 +277,7 @@ TEST(BakeMaterialTextureExtract_BuildFromSource) {
     REQUIRE(built.texture.mips.Size() == 3);
     REQUIRE(built.texture.texels.Size() == 16 + 4 + 1);
     for (usize index = 0; index < texels.Size(); ++index) {
-        CHECK(built.texture.texels[index] == LinearColor(texels[index].r, 0.0f, 0.0f, 1.0f));
+        CHECK(built.texture.texels[index] == texels[index]);
     }
 
     // 첫 mip만 만드는 방식이다(하늘·IES).

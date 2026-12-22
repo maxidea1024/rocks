@@ -175,9 +175,11 @@ TEST(BakeSurfaceEvaluate_PerTexel) {
     }
 }
 
-// 투과색도 칸마다 고른다: Unlit 칸은 Emissive, lit 칸은 BaseColor다.
+// 투과색도 칸마다 고른다: Unlit 칸은 Emissive, lit 칸은 BaseColor다. 투과 채널은 세부 크기(색의 두
+// 배)로 굽는다.
 TEST(BakeSurfaceEvaluate_PerTexelTransmission) {
     constexpr uint32 Split = 6;
+    constexpr uint32 DetailSide = ColorSide * 2;
     SurfaceFixture f;
     const uint8 x[] = {0};
     const IrValueId unlit = f.Binary(IrOp::LessThan, f.Take(f.builder.Swizzle(f.Texel(), x)),
@@ -195,9 +197,9 @@ TEST(BakeSurfaceEvaluate_PerTexelTransmission) {
     f.settings.exportResolutionScale = SmallScale;
     REQUIRE(f.Build(BakeMaterialSpace::Material));
     REQUIRE(f.EvaluateCanvas());
-    REQUIRE(f.channels.transmission.size == ColorSide);
-    for (uint32 element = 0; element < ColorSide * ColorSide; ++element) {
-        const float* expected = element % ColorSide < Split ? glow : lit;
+    REQUIRE(f.channels.transmission.size == DetailSide);
+    for (uint32 element = 0; element < DetailSide * DetailSide; ++element) {
+        const float* expected = element % DetailSide < Split ? glow : lit;
         for (uint32 component = 0; component < 3; ++component) {
             CHECK(SurfaceFixture::At(f.channels.transmission, element, component) ==
                   expected[component]);

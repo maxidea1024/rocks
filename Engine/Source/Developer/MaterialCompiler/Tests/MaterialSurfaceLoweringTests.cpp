@@ -634,6 +634,8 @@ TEST(MaterialSurface_LightBakeCanvasBasis) {
     {
         GraphFixture slabFixture(env);
         const Guid slab = slabFixture.Add("Material.SurfaceSlab");
+        // F90을 연결해야 slab export가 NoV를 쓴다(없으면 시야를 읽지 않는다).
+        slabFixture.Connect(AddConstant(slabFixture, 0.5f), "Result", slab, "F90");
         slabFixture.Connect(slab, "Result", OutputNodeId, "Surface");
         MaterialTranslation baked(env.allocator);
         REQUIRE(Translate(slabFixture, Traits(), baked, bake));

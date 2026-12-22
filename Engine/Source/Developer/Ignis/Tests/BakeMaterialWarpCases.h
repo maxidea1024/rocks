@@ -61,7 +61,7 @@ struct WarpCase {
     // 참이면 값을 가장 가까운 정수로 둔다(Int·UInt 피연산자는 Float에서 Convert로 만든다 — 정확).
     bool integral = false;
     // 특수값 줄이다(arity개씩).
-    Span<const float> specials;
+    Span<const float> specials = {};
     // 피연산자 수(특수값 줄 폭)와 피연산자 성분 수다.
     uint8 arity = 1;
     uint8 components = 1;
@@ -77,7 +77,7 @@ struct WarpCase {
     uint32 profileRow = 0;
     // 텍스처 경우의 텍스처와 표본 방식이다. 모듈의 모든 텍스처 slot이 이 텍스처를 읽는다.
     const WarpTexture* texture = nullptr;
-    material::IrTextureSampleDesc sample;
+    material::IrTextureSampleDesc sample = {};
 };
 
 // 묶음마다의 경우 표다(BakeMaterialWarp<묶음>Cases.cpp).

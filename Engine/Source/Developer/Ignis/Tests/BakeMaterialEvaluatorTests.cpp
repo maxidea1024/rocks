@@ -601,7 +601,7 @@ TEST(BakeMaterialEvaluator_FailuresNameTheValue) {
 
     {
         // 텍스처 크기는 상수 블록 값이다. 멤버(Negate)를 거치지 않고 크기 값을 바로 평가하면
-        // 피연산자 Texture 값이 먼저 Unsupported다.
+        // 크기 값이 Unsupported다(피연산자 Texture 값은 slot 번호라 평가된다).
         EvalFixture f;
         IrTexture texture;
         texture.id = Guid{1, 2};
@@ -616,7 +616,7 @@ TEST(BakeMaterialEvaluator_FailuresNameTheValue) {
         REQUIRE(f.Prepare().IsOk());
         CHECK(f.Run(BakeMaterialLanes).Error() == ErrorCode::Unsupported);
         REQUIRE(f.evaluator.FailedValue() != NoIrValue);
-        CHECK(f.module.Values()[f.evaluator.FailedValue()].op == IrOp::Texture);
+        CHECK(f.module.Values()[f.evaluator.FailedValue()].op == IrOp::TextureSize);
     }
 
     {
@@ -905,12 +905,10 @@ TEST(BakeMaterialEvaluator_LogicArgumentsAndNarrowBranch) {
     CHECK(f.inputs.Calls("VertexColor") == 0u);
 }
 
-// 연산 테이블의 평가 함수 칸: 빈 칸은 텍스처 둘(IG4a4 몫), Custom 셋, SparseVolume 넷(IGD77), 상수
+// 연산 테이블의 평가 함수 칸: 빈 칸은 Custom 셋, SparseVolume 넷(IGD77), 상수
 // 블록 연산 셋 (Parameter·SubsurfaceProfile·TextureSize — 14.9.3절 "상수 블록")뿐이다.
 TEST(BakeMaterialEvaluator_OperationFunctions) {
-    const IrOp expected[] = {IrOp::Texture,
-                             IrOp::TextureSample,
-                             IrOp::TextureSize,
+    const IrOp expected[] = {IrOp::TextureSize,
                              IrOp::CustomArguments,
                              IrOp::CustomCall,
                              IrOp::CustomOutput,
