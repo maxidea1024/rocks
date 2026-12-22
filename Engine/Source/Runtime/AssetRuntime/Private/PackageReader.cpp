@@ -1241,6 +1241,18 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "LightmapSettingAdjusted";
     case AssetDiagnosticCode::InvalidStreamingSettings:
         return "InvalidStreamingSettings";
+    case AssetDiagnosticCode::StreamingDescriptorsStale:
+        return "StreamingDescriptorsStale";
+    case AssetDiagnosticCode::StreamingCellTooLarge:
+        return "StreamingCellTooLarge";
+    case AssetDiagnosticCode::StreamingClusterFixed:
+        return "StreamingClusterFixed";
+    case AssetDiagnosticCode::StreamingPlacementStale:
+        return "StreamingPlacementStale";
+    case AssetDiagnosticCode::StreamingUnknownGrid:
+        return "StreamingUnknownGrid";
+    case AssetDiagnosticCode::StreamingUnknownLayer:
+        return "StreamingUnknownLayer";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:

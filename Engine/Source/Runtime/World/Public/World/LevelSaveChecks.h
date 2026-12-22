@@ -17,7 +17,10 @@ enum class LevelCheckPoint : uint8 {
     // 쿠킹(쿠커·Strip 전 — 임시 Registry의 사본).
     Cook,
     // 쿠킹 본문 로드(LD5만 — 출시 빌드도 끄지 않는다).
-    CookedLoad
+    CookedLoad,
+    // 스트리밍 셀 본문이다(쿠킹과 로드 — Docs/Design/WorldStreaming 3.6절). WorldSettings와 레벨
+    // 스크립트는 주 본문에만 있다.
+    CookedCell
 };
 
 // 저장 검증 위반 종류다. World는 AssetRuntime에 의존하지 않으므로 World enum이고, LevelAssets가
@@ -54,6 +57,7 @@ enum class LevelDiagnosticCode : uint16 {
     // object는 Level, fieldPath는 "actors").
     MissingWorldSettings,
     // 둘째 이후 WorldSettings다(그 Actor마다 하나 — object는 그 Actor, fieldPath는 "actors[i]").
+    // 셀 본문은 주 본문에 이미 있으므로 하나라도 이 진단이다.
     DuplicateWorldSettings,
     // 첫 WorldSettings가 actors 0번이 아니다(object는 그 Actor, fieldPath는 "actors[i]").
     WorldSettingsNotFirst,
@@ -94,7 +98,10 @@ struct LevelDiagnostic {
 //   EditorOnly 규칙을 본다(두 번 훑는다). 편집 구성 훑기가 펼친 노드 참조 행도 만든다(아래).
 // - Cook: 쿠킹 구성 한 번으로 LD6과 EditorOnly 규칙을 본다.
 // - CookedLoad: 아래 세 지점 공통 규칙만 본다.
-// 세 지점 모두 WorldSettings 규칙(정확히 하나·actors 0번 — Docs/Design/WorldSettings 4.2절,
+// - CookedCell: WorldSettings도 레벨 스크립트도 없는지만 본다(있으면 Actor마다
+//   DuplicateWorldSettings·DuplicateLevelScript — 주 본문에 이미 있다).
+// CookedCell이 아닌 세 지점 모두 WorldSettings 규칙(정확히 하나·actors 0번 —
+// Docs/Design/WorldSettings 4.2절,
 // MissingWorldSettings·DuplicateWorldSettings·WorldSettingsNotFirst)과 레벨 스크립트 LD5
 // (DuplicateLevelScript·LevelScriptNotInLevel)·LD18(LevelScriptCollider)을 본다. 레벨 스크립트와 그
 // Component의 SoftEntityId 값이 이 Level Actor의 entity가 아니면 편집기 저장·쿠킹의

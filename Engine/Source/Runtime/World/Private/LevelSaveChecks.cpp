@@ -422,6 +422,72 @@ Result<void> CheckLevelActors(ObjectRegistry& registry, const ObjectAccessContex
     return Result<void>::Success();
 }
 
+// 셀 본문의 규칙이다(Docs/Design/WorldStreaming 3.6절): WorldSettings도 레벨 스크립트도 없다.
+// 위반을 out 끝에 담는다.
+Result<void> CheckCellActors(ObjectRegistry& registry, const ObjectAccessContext& access,
+                             ObjectHandle level, Allocator& allocator,
+                             Array<LevelDiagnostic>& out) noexcept {
+    Array<ObjectHandle> actors(allocator);
+    ObjectHandle named;
+    {
+        auto borrowed = registry.Resolve<Level>(access, level);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto owner = borrowed.Value().Get();
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
+        named = owner.Value()->LevelScriptActor();
+        if (auto copied = actors.TryAppend(owner.Value()->Actors()); !copied) {
+            return copied;
+        }
+    }
+
+    if (!named.IsNull()) {
+        if (auto added = AddFieldDiagnostic(LevelDiagnosticCode::DuplicateLevelScript, level, named,
+                                            "levelScript", nullptr, out);
+            !added) {
+            return added;
+        }
+    }
+
+    for (usize index = 0; index < actors.Size(); ++index) {
+        if (actors[index].IsNull()) {
+            continue;
+        }
+
+        auto type = registry.AcquireType(access, actors[index]);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        if (type.Value().IsA(ObjectTypeIdOf<WorldSettings>())) {
+            if (auto added = AddWorldSettingsDiagnostic(LevelDiagnosticCode::DuplicateWorldSettings,
+                                                        actors[index], &index, out);
+                !added) {
+                return added;
+            }
+
+            continue;
+        }
+
+        if (!type.Value().IsA(ObjectTypeIdOf<LevelScript>())) {
+            continue;
+        }
+
+        if (auto added = AddFieldDiagnostic(LevelDiagnosticCode::DuplicateLevelScript,
+                                            actors[index], ObjectHandle{}, "actors", &index, out);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 진단 하나를 out에 더한다. 경로를 텍스트로 쓸 수 없으면 맨 위 필드 이름 뒤에 표지를 붙인다.
 Result<void> AddDiagnostic(ObjectRegistry& registry, const ObjectAccessContext& access,
                            LevelDiagnosticCode code, ObjectHandle object, ObjectHandle target,
@@ -1025,6 +1091,16 @@ Result<void> ValidateLevelForSave(ObjectRegistry& registry, TypeRegistry& types,
         point == LevelCheckPoint::EditorSave ? references : nullptr;
     if (rows != nullptr) {
         rows->Clear();
+    }
+
+    if (point == LevelCheckPoint::CookedCell) {
+        const usize known = out.Size();
+        if (auto checked = CheckCellActors(registry, access, level, allocator, out); !checked) {
+            return checked;
+        }
+
+        return out.Size() == known ? Result<void>::Success()
+                                   : Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     LevelMembershipMap membership(allocator);

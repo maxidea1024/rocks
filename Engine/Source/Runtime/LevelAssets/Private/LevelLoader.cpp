@@ -969,6 +969,16 @@ void LevelLoader::StartRead(Request& request) noexcept {
             return;
         }
 
+        // 셀을 읽는 기능이 아직 없다(WS5). 셀 Actor가 조용히 빠진 맵을 열지 않는다.
+        if (!level.streamingCells.IsEmpty()) {
+            Log::Error(LogLevelLoader,
+                       "Level {Level} was cooked with {Cells} streaming cells, which this build "
+                       "cannot load yet",
+                       request.asset.value, level.streamingCells.Size());
+            error = ErrorCode::Unsupported;
+            return;
+        }
+
         request.body = level.body;
         request.codec = level.bodyCodec;
         request.rawBytes = level.bodyRawBytes;

@@ -16,6 +16,8 @@ StringView LevelCheckPointName(LevelCheckPoint point) noexcept {
         return "cook";
     case LevelCheckPoint::CookedLoad:
         return "cooked load";
+    case LevelCheckPoint::CookedCell:
+        return "cooked cell";
     }
 
     return "unknown";

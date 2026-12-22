@@ -15,6 +15,7 @@
 #include <World/ActorReferences.h>
 #include <World/EntityRemap.h>
 #include <World/Level.generated.h>
+#include <World/LevelScript.generated.h>
 #include <World/LevelStrip.h>
 #include <World/LevelTransform.h>
 #include <World/SceneComponent.generated.h>
@@ -267,6 +268,16 @@ private:
         return Result<bool>::Success(!unsaveable.Value());
     }
 
+    Result<bool> IsMapSingleton(ObjectHandle actor) const noexcept {
+        auto type = registry_.AcquireType(access_, actor);
+        if (!type) {
+            return Result<bool>::Failure(type.Error());
+        }
+
+        return Result<bool>::Success(type.Value().IsA(ObjectTypeIdOf<WorldSettings>()) ||
+                                     type.Value().IsA(ObjectTypeIdOf<LevelScript>()));
+    }
+
     Result<void> ReadActor(ObjectHandle handle, ActorFacts& facts) noexcept {
         return world_.With<Actor>(handle, [&](Actor& actor) noexcept -> Result<void> {
             facts.entity = actor.GetEntityGuid();
@@ -432,6 +443,16 @@ private:
         ActorFacts facts(allocator_);
         if (auto read = ReadActor(actor, facts); !read) {
             return read;
+        }
+
+        // WorldSettings와 레벨 스크립트는 맵에 늘 있어야 하므로 층으로 끌 수 없다.
+        auto fixed = IsMapSingleton(actor);
+        if (!fixed) {
+            return Result<void>::Failure(fixed.Error());
+        }
+
+        if (fixed.Value()) {
+            facts.layers.Clear();
         }
 
         auto row = AddRow(StreamingDescriptorKind::Actor, facts.entity, type);

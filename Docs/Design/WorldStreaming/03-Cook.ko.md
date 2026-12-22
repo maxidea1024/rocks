@@ -12,7 +12,7 @@
    - 본문에 있는 Actor 사이 강한·weak 참조는 모두 표의 `references`에 있어야 한다(표에만 있는 것은 괜찮다 — 묶음이 커질 뿐이다). 펼친 노드에서 나가는 참조는 본문에 없어 표만 믿는다.
    - 펼친 노드 참조 행이 있는 Actor는 표의 `references`에 `Placement` 행이 하나는 있어야 한다. 행의 대상은 펼친 Actor의 entity라서 쿠킹이 배치를 펼치지 않고는 어느 배치인지 알 수 없다.
    - 인스턴스 Guid를 읽는 hook이 없거나 Guid가 빈 배치 원소는 행이 없고 주 본문에 남는다.
-   - 배치의 prefab이 레벨 저장 뒤에 바뀌면 bounds와 나가는 참조가 낡을 수 있다. 배치 기록의 `baseRevision`이 지금 원형과 다르면 Warning `StreamingPlacementStale`이다 — 레벨마다 한 줄이고 수와 첫 배치를 적는다. 배치 쿠커의 `LevelPlacementCooker::IsPlacementStale`이 답한다(쿠킹은 계속한다 — prefab 하나를 고칠 때마다 모든 레벨을 다시 저장하게 하지 않는다).
+   - 배치의 prefab이 레벨 저장 뒤에 바뀌면 bounds와 나가는 참조가 낡을 수 있다. 배치 기록의 `baseRevision`이 지금 원형과 다르면 Warning `StreamingPlacementStale`이다 — 레벨마다 한 줄이고 수와 첫 배치(인스턴스와 에셋 — 진단의 `related`도 그 에셋)를 적는다. 배치 쿠커의 `LevelPlacementCooker::FindStalePlacement`가 답한다(쿠킹은 계속한다 — prefab 하나를 고칠 때마다 모든 레벨을 다시 저장하게 하지 않는다).
 3. 배치는 묶음·셀 규칙에서 Actor와 같게 다룬다.
 4. 같은 Level 안이라 지형 이웃 조회(LP-D24)는 스트리밍 레벨이면 레벨 하나 안에서 끝난다 — 쿠커가 행을 셀로 나누는 것은 행 쿠킹 뒤다(3.7절).
 
@@ -86,7 +86,8 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 3. 셀 표는 entity가 셀 하나에만 든다(셀 사이 중복 없음). 주 본문 entity와도 겹치지 않는다. 본문 인코딩은 강한 참조로 닿는 객체를 모두 담으므로, 인코딩 뒤 본문 노드의 Actor 집합이 그 셀(또는 주 본문)의 소속과 정확히 같은지 검사한다. 다르면 `CorruptData`(`StreamingDescriptorsStale`)다. 셀 Actor가 자기 `Level` 객체를 강한 참조로 가리켜도 같다(셀마다 `Level`이 다르다). weak로 가리키면 본문에서 null이 되므로 Warning이다.
 4. `entityLevels`(SoftEntityId가 가리키는 레벨 — Prefab 14.8절)는 주 Level 것 그대로다(셀은 같은 레벨 에셋의 일부다 — 4.8절).
 5. navigation 자료·`lightingData`는 이번 개정에서 주 Level에 그대로 둔다(셀별 나누기는 Navigation·Ignis 요청 — 5.4절 WS8).
-6. 쿠킹 키: 본문·기술자 표·WorldSettings 값은 이미 패키지 콘텐츠 해시에 든다. 처리기 버전 Guid를 올린다(출력 모양이 바뀜).
+6. 쿠킹 키: 본문·기술자 표·WorldSettings 값은 이미 패키지 콘텐츠 해시에 든다. 처리기 버전 Guid를 올린다(출력 모양이 바뀜). 층 에셋은 Soft 의존이라 콘텐츠 해시에 들지 않는데 셀 나누기는 층의 종류(`layerType`)를 읽는다. 그래서 레벨 처리기의 유도 키에 저장한 의존 가운데 지금 색인에 있는 `WorldLayerAsset`의 수와 층마다 (id, 색인의 패키지 지문)을 쓴다. 층을 고치면 지문이, 지우면 수가 바뀌어 레벨을 다시 쿠킹한다. 저장할 때 없던 층은 의존 표에 없으므로, 나중에 만들면 레벨을 다시 저장해야 한다.
+7. 상한: `streamingDescriptors`·`streamingCells`·`componentData`(레벨과 셀)는 원소 1,048,576개까지다(`Level::actors`·`MaxLevelObjects`와 같다). 배열 필드의 기본 상한 65,536이면 그보다 Actor가 많은 레벨을 저장하지 못한다.
 
 셀 본문의 로드 검증: 지금 쿠킹 로드 검증(`CheckLevelActors`)은 모든 `Level`에 WorldSettings 하나를 요구한다. 셀 본문용 검증 지점 `LevelCheckPoint::CookedCell`을 더해 WorldSettings 0개·레벨 스크립트 0개를 요구한다(하나라도 있으면 진단 `DuplicateWorldSettings`·`DuplicateLevelScript` — 주 본문에 이미 있다 — 이고 로드는 `CorruptData`). 쿠킹도 셀 본문을 쓰기 전에 같은 검증을 돌린다. 편입 쪽은 주가 아닌 `Level`의 WorldSettings 0개를 이미 받는다.
 

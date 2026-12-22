@@ -371,7 +371,20 @@ enum class AssetDiagnosticCode : uint16 {
     // 레벨 저장 검증의 스트리밍 설정 규칙(Docs/Design/WorldStreaming 2.1절 — World
     // LevelDiagnosticCode의 같은 이름 값, 오류): 켠 WorldSettings::streaming의 격자·층 값이 규칙에
     // 어긋난다. 편집기 저장·쿠킹이 낸다.
-    InvalidStreamingSettings
+    InvalidStreamingSettings,
+    // 스트리밍 레벨 쿠킹의 진단이다(Docs/Design/WorldStreaming 3.9절).
+    // 오류: 저장한 스트리밍 행이 본문과 다르다. 레벨을 다시 저장한다.
+    StreamingDescriptorsStale,
+    // 오류: 서로 가리키는 Actor 묶음이 격자에 놓기에 너무 크거나 멀다.
+    StreamingCellTooLarge,
+    // 경고: 묶음 안 공간 로드·층·격자가 달라 하나로 맞췄다.
+    StreamingClusterFixed,
+    // 경고: 배치한 에셋이 레벨을 저장한 뒤 바뀌어 저장한 bounds와 참조가 낡았을 수 있다.
+    StreamingPlacementStale,
+    // 경고: Actor가 고른 격자가 맵에 없어 주 격자를 쓴다.
+    StreamingUnknownGrid,
+    // 경고: Actor의 층이 맵 층 목록에 없어 무시한다(related = 층 에셋).
+    StreamingUnknownLayer
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

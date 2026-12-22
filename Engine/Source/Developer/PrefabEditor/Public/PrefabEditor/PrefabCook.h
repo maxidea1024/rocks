@@ -92,6 +92,11 @@ public:
     Result<void> WritePlacementKey(NuggetKeyWriter& writer, const AssetIndexEntry& level,
                                    const AssetIndex& index) const noexcept override;
 
+    // 저장한 기준 revision이 지금 원형과 다른 배치면 그 prefab과 인스턴스를 돌려준다.
+    Result<LevelStalePlacement>
+    FindStalePlacement(CookContext& context,
+                       const InstancedStruct<>& element) const noexcept override;
+
     // PrefabPlacement 원소 element를 쿠킹 값으로 고친다(16.37.3절 B3 — context는 레벨 쿠킹
     // 문맥). 실패하면 context.failure는 asset = 레벨, related = 원인 prefab이다. 오류: 원소가
     // PrefabPlacement가 아니거나 prefab이 빔·등록 전 InvalidArgument(Error 로그), 쿠킹 원천의 오류

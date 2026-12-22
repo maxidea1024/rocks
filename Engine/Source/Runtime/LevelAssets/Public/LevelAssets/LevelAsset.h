@@ -5,9 +5,9 @@
 #include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
-#include <Core/Hash/ContentHash.h>
-#include <Core/Text/String.h>
+#include <LevelAssets/LevelComponentData.h>
 #include <LevelAssets/StreamingActorDescriptor.h>
+#include <LevelAssets/StreamingCellRecord.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/SoftObjectRef.h>
 #include <StaticLighting/LevelLightingData.h>
@@ -36,31 +36,6 @@ struct LevelEntityLevel {
     ROCKS_PROPERTY() SoftObjectRef<LevelAsset> level;
 };
 
-// Actor 아래 객체(Actor 자신 포함) 하나의 리플렉션 밖 데이터 행이다(Docs/Design/LevelPackage/
-// 07-ComponentData.ko.md 7.2절 — (entity, subPath) byte 순·중복 없음). 에디터 패키지 행은 native
-// 편집 데이터(NativeEditDataPurpose::LevelSave — 7.3절), 쿠킹 패키지 행은 쿠킹 데이터(7.4절)다.
-ROCKS_STRUCT()
-struct LevelComponentData {
-    ROCKS_GENERATED_BODY()
-
-    explicit LevelComponentData(Allocator& allocator) noexcept : subPath(allocator) {
-    }
-
-    // 소유 Actor의 entityGuid(이 레벨 본문 값)다.
-    ROCKS_PROPERTY() Guid entity;
-    // Actor 아래 객체 경로다('.'로 이은 이름 — 빈 값이면 Actor 자신, World MakeEntityRef).
-    ROCKS_PROPERTY() String subPath;
-    // 저장 때 그 노드의 TypeId다(열기·쿠킹이 대조한다).
-    ROCKS_PROPERTY() Guid type;
-    // 행 byte다(0 byte면 빈 ref).
-    ROCKS_PROPERTY() BulkDataRef data;
-    // data byte의 codec과 푼 byte 수다(None이면 0 — DecodeWorldBodyBytes).
-    ROCKS_PROPERTY() WorldBodyCodec codec = WorldBodyCodec::None;
-    ROCKS_PROPERTY() uint64 rawBytes = 0;
-    // 푼 byte의 BLAKE3다(저장 재사용·쿠킹 키 입력 — 열기·로드는 다시 대조하지 않는다).
-    ROCKS_PROPERTY() ContentHash hash;
-};
-
 // 레벨 패키지의 대표 에셋이다. 사용 예(로더 — 3.3절):
 //   auto asset = manager.RequestAsset(...);           // assetReferences(Hard)가 먼저 상주한다
 //   auto stage = BeginLevelBody(..., bytes, WorldBodyTables{asset->bodyTypes.View(), ...}, ...);
@@ -76,7 +51,7 @@ public:
           streamingDescriptors(allocator),
 #endif
           softReferences(allocator), entityLevels(allocator), componentData(allocator),
-          lightingData(allocator) {
+          lightingData(allocator), streamingCells(allocator) {
     }
 
     // 레벨 본문 — graph v2 byte(2.3절). 에디터 패키지는 패키지 안 bulk(Zstd), 쿠킹 패키지는
@@ -101,8 +76,9 @@ public:
     ROCKS_PROPERTY(ReadOnly, EditorOnly) Array<Guid> placementTypes;
     // 저장 Actor·배치마다의 스트리밍 기술자다(Docs/Design/WorldStreaming 2.5절 —
     // StreamingDescriptorLess 순·중복 없음). 스트리밍을 켜지 않은 레벨도 적는다(다른 스트리밍
-    // 레벨의 셀에 구워질 수 있다 — 3.8절). 쿠킹 패키지에는 없다.
-    ROCKS_PROPERTY(ReadOnly, EditorOnly) Array<StreamingActorDescriptor> streamingDescriptors;
+    // 레벨의 셀에 구워질 수 있다 — 3.8절). 쿠킹 패키지에는 없다. 상한은 Level::actors와 같다.
+    ROCKS_PROPERTY(ReadOnly, EditorOnly, MaxElements = 1048576)
+    Array<StreamingActorDescriptor> streamingDescriptors;
 #endif
     // 스트리밍 레벨인지다(본문 WorldSettings::streaming.enabled를 저장이 옮겨 적는다 —
     // Docs/Design/WorldStreaming 2.1절 규칙 1). 로더가 본문을 해석하기 전에 본다: 스트리밍 레벨은
@@ -123,14 +99,18 @@ public:
     ROCKS_PROPERTY(ReadOnly) WorldBodyCodec navigationCodec = WorldBodyCodec::None;
     ROCKS_PROPERTY(ReadOnly) uint64 navigationRawBytes = 0;
     // Actor·Component마다의 리플렉션 밖 데이터 표다(07-ComponentData.ko.md 7.2절 — (entity,
-    // subPath) 순). 배치·codec은 body와 같은 규칙이다.
-    ROCKS_PROPERTY(ReadOnly) Array<LevelComponentData> componentData;
+    // subPath) 순). 배치·codec은 body와 같은 규칙이다. 상한은 MaxLevelObjects다.
+    ROCKS_PROPERTY(ReadOnly, MaxElements = 1048576) Array<LevelComponentData> componentData;
     // 레벨 조명 자료다(Docs/Design/Ignis 14.6.7절 IGD25 — UE ULevel::MapBuildData). Soft라 자료가
     // 없거나 손상돼도 레벨 적재는 실패하지 않는다(미구움으로 그린다). 쿠킹은 레벨 쿠킹 처리기가 이
     // 간선을 Follow로 판정해 cookSoftReferences와 무관하게 레벨과 함께 한다(태그
     // LightBake.LevelData — 14.6.9절 IG1c2).
     // 굽기 게시(IG7)만 바꾼다 — 편집 저장은 그대로 두고 복제는 비운다.
     ROCKS_PROPERTY(ReadOnly) SoftObjectRef<LevelLightingData> lightingData;
+    // 스트리밍 레벨의 셀 표다(Docs/Design/WorldStreaming 3.6절 — (격자, 공간 셀 먼저, 단계, 칸, 층)
+    // 순). 쿠킹 패키지에만 있다. 셀이 있으면 위 본문 필드와 componentData는 늘 읽는 Actor의 것이다.
+    // 셀은 Actor보다 많을 수 없어 상한이 Level::actors와 같다.
+    ROCKS_PROPERTY(ReadOnly, MaxElements = 1048576) Array<StreamingCellRecord> streamingCells;
 };
 
 } // namespace rocks

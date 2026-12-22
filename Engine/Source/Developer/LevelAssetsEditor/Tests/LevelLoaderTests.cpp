@@ -26,8 +26,11 @@
 #include <Navigation/NavigationSettings.h>
 #include <Object/NativeEditData.h>
 #include <Task/WorkerScheduler.h>
+#include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 #include <WorldTestFixtures/CookedComponentFixture.generated.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
@@ -73,8 +76,9 @@ struct LevelFields {
     Span<const LevelComponentData> componentData{};
     // lightingData 대상이다(비면 없음 — Docs/Design/Ignis 14.6.7절).
     AssetId lighting{};
-    // LevelAsset::streaming과 기술자 행 하나다(Docs/Design/WorldStreaming 2.5절).
+    // LevelAsset::streaming과 기술자 행이다(Docs/Design/WorldStreaming 2.5절).
     bool streaming = false;
+    Span<const StreamingActorDescriptor> descriptors{};
 };
 
 Result<void> WriteFields(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -123,12 +127,9 @@ Result<void> WriteFields(ObjectRegistry& registry, const ObjectAccessContext& ac
     level.streaming = fields.streaming;
 #if ROCKS_WITH_EDITOR_DATA
     level.streamingDescriptors.Clear();
-    if (fields.streaming) {
-        StreamingActorDescriptor row(level.streamingDescriptors.GetAllocator());
-        row.entity = Guid{1, 1};
-        if (auto pushed = level.streamingDescriptors.TryPushBack(Move(row)); !pushed) {
-            return pushed;
-        }
+    if (auto copied = CopyStreamingDescriptors(fields.descriptors, level.streamingDescriptors);
+        !copied) {
+        return copied;
     }
 #endif
 
@@ -219,8 +220,11 @@ struct CookSetup {
     bool editorNoteSettings = false;
     // 비지 않으면 LevelAsset.lightingData 대상이다(Docs/Design/Ignis 14.6.7절).
     AssetId lightingData{};
-    // 참이면 스트리밍 레벨이다(LevelAsset::streaming·기술자 행 하나).
+    // 참이면 스트리밍 레벨이다(맵 설정·LevelAsset::streaming·Actor마다 늘 읽는 기술자 행 — 셀이
+    // 없다).
     bool streaming = false;
+    // streaming과 함께 참이면 SaveActor 행을 원점에 두어 셀 하나로 나눈다.
+    bool streamingCell = false;
 };
 
 constexpr int32 EditorNoteValue = 7;
@@ -260,6 +264,39 @@ bool AddComponentRow(Allocator& allocator, World& world, ObjectHandle level, Obj
 
 constexpr int32 PlacementValue = 17;
 
+// level의 스트리밍을 켜고 Actor마다 행을 rows에 둔다(저장이 만드는 표 자리). cell이면 SaveActor를
+// 원점에 둔다.
+bool DescribeStreaming(World& world, ObjectHandle level, bool cell,
+                       Array<StreamingActorDescriptor>& rows) noexcept {
+    if (!world.With<WorldSettings>(
+            world.LevelWorldSettings(level),
+            [](WorldSettings& settings) noexcept { settings.streaming.enabled = true; })) {
+        return false;
+    }
+
+    auto described = world.With<Level>(level, [&](Level& value) noexcept {
+        for (const ObjectHandle actor : value.Actors()) {
+            StreamingActorDescriptor row(rows.GetAllocator());
+            auto type = world.Objects().AcquireType(world.Access(), actor);
+            auto entity =
+                world.With<Actor>(actor, [](Actor& each) noexcept { return each.GetEntityGuid(); });
+            if (!type || !entity) {
+                return false;
+            }
+
+            row.type = type.Value().Id();
+            row.entity = entity.Value();
+            row.spatiallyLoaded = cell && row.type == ObjectTypeIdOf<SaveActor>();
+            if (!rows.TryPushBack(Move(row))) {
+                return false;
+            }
+        }
+
+        return true;
+    });
+    return described && described.Value();
+}
+
 // 편집 World 레벨(SaveActor LevelActors개 — 값·Component)을 에디터 패키지로 저장하고 쿠킹한다.
 // 쿠킹 패키지·sidecar byte를 package·sidecar에, withHard면 Base 쿠킹 패키지를 basePackage에 둔다.
 bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Array<uint8>& sidecar,
@@ -272,6 +309,7 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
     LevelBodyEncodeResult editor(env.allocator);
     Array<LevelComponentData> componentRows(env.allocator);
     Array<Array<uint8>> componentBytes(env.allocator);
+    Array<StreamingActorDescriptor> streamingRows(env.allocator);
     {
         WorldDesc desc;
         desc.name = "LevelLoaderSource";
@@ -418,6 +456,11 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
             }
         }
 
+        if (setup.streaming &&
+            !DescribeStreaming(world, level.Value(), setup.streamingCell, streamingRows)) {
+            return false;
+        }
+
         if (!EncodeLevelBody(env.allocator, world.Objects(), env.types, world.Access(),
                              level.Value(), LevelSaveConfig::Editor, editor) ||
             !world.Shutdown()) {
@@ -475,6 +518,7 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
     LevelFields fields{staged ? staged.Value() : BulkDataRef{}, &editor, base};
     fields.lighting = setup.lightingData;
     fields.streaming = setup.streaming;
+    fields.descriptors = streamingRows.View();
     if (!setup.navigation.IsEmpty()) {
         Array<uint8> navigation(env.allocator);
         if (!navigation.TryAppend(setup.navigation)) {
@@ -2103,6 +2147,31 @@ TEST(LevelLoader_StreamingLevelLoadsOnlyAsMain) {
     auto prepared = scene.loader->PrepareLevelNow(MapRef(env, LevelId), options);
     REQUIRE(prepared);
     CHECK(prepared.Value().IsMain());
+}
+
+// 셀을 읽는 기능이 없는 동안(Docs/Design/WorldStreaming 5.3절 WS5 전) 셀이 있는 레벨은 주
+// Level로도 거절한다: 셀 Actor가 조용히 빠진 맵을 열지 않는다.
+TEST(LevelLoader_RefusesLevelWithStreamingCells) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LevelLoadScene scene(env);
+    CookSetup setup{CookBulkCodec::Zstd, true};
+    setup.streaming = true;
+    setup.streamingCell = true;
+    REQUIRE(scene.Start(setup));
+    const usize levels = LevelCountOf(*scene.world);
+    LevelLoadOptions options;
+    options.main = true;
+    LoadRecord record;
+    auto ticket =
+        scene.loader->RequestLevel(MapRef(env, LevelId), options, Record(env.allocator, record));
+    REQUIRE(ticket);
+    REQUIRE(scene.Run());
+    CHECK(record.calls == 1 && record.error == ErrorCode::Unsupported);
+    CHECK(scene.loader->PrepareLevelNow(MapRef(env, LevelId), options).Error() ==
+          ErrorCode::Unsupported);
+    CHECK(LevelCountOf(*scene.world) == levels);
+    CHECK(scene.world->ExternalCreationPermits() == 0);
 }
 
 // 동기 준비(LevelLoader::PrepareLevelNow — Docs/Design/WorldSettings 4.4절 1, WT2): Advance 없이 한
