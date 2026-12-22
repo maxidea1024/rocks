@@ -16,7 +16,7 @@ class World;
 // - Unregistering: 그 Level의 조명이 곧 사라진다(사본은 아직 유효). 렌더러는 볼륨을 빼고 쥔 결과를
 //   놓는다.
 // - ValidityChanged: 에디터 유효성 판정이 달라졌을 수 있다(UpdateValidity — 14.9.10절). 자료는
-// 그대로다. 렌더러는 그 Level의 proxy마다 FindValid…를 다시 물어 결과가
+//   그대로다. 렌더러는 그 Level의 proxy마다 FindValid…를 다시 물어 결과가
 //   달라진 것만 다시 만든다. 인스턴스 자신의 transform 변화는 알리지 않으므로 렌더러가 transform
 //   갱신을 처리할 때 다시 묻는다. 쿠킹한 게임은 보내지 않는다.
 enum class LevelLightingChange : uint8 {
