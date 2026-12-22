@@ -1,13 +1,15 @@
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <IgnisCore/Scene/BakeSceneFile.h>
+#include <IgnisCore/Scene/BakeShadowChannels.h>
 #include <IgnisCore/Scene/BakeSurfaceChannelInfo.h>
 #include <IgnisCore/Scene/BakeSurfaceSize.h>
+#include <StaticLighting/Lightmap/LightmapConstants.h>
 #include <StaticLightingTypes/LightBakeWorldSettings.h>
 #include "BakeSurfaceCheck.h"
 
 // BakeScene 내용 검사(Docs/Design/Ignis 14.8.3절): 정렬·중복, 번호 범위, 상호 참조, 길이, 값 범위,
-// 표면(14.9.6절).
+// 표면(14.9.6절), 그림자 채널(14.11.2절).
 namespace rocks {
 
 namespace {
@@ -86,10 +88,20 @@ Result<void> ValidateMesh(const BakeMesh& mesh) noexcept {
     return Result<void>::Success();
 }
 
+// 위치·방향과 닿는 범위가 유한한 수이고 원뿔이 반구보다 좁은지다. 깊이 맵의 투영과 경계 구가 이
+// 값을 나눗수로 쓴다.
+bool HasValidReach(const BakeLight& light) noexcept {
+    constexpr float RightAngle = 90.0f;
+    return light.position.IsFinite() && light.direction.IsFinite() && light.tangent.IsFinite() &&
+           math::IsFinite(light.attenuationRadius) && light.attenuationRadius >= 0.0f &&
+           light.outerConeAngle >= 0.0f && light.outerConeAngle < RightAngle;
+}
+
 Result<void> ValidateLight(const BakeLight& light) noexcept {
     if (static_cast<uint8>(light.type) > static_cast<uint8>(BakeLightType::Rect) ||
         static_cast<uint8>(light.mobility) > static_cast<uint8>(BakeLightMobility::Stationary) ||
-        !(light.brightness >= 0.0f && light.brightness <= NumericLimits<float>::Max())) {
+        !(light.brightness >= 0.0f && light.brightness <= NumericLimits<float>::Max()) ||
+        !HasValidReach(light)) {
         return Invalid();
     }
 
@@ -108,6 +120,35 @@ Result<void> ValidateLight(const BakeLight& light) noexcept {
             image.texels.Size() !=
                 static_cast<uint64>(image.width) * static_cast<uint64>(image.height)) {
             return Invalid();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 길이·범위, 후보가 아닌 광원은 채널 없음, 겹치는 두 광원은 다른 채널이다.
+Result<void> ValidateShadowChannels(const BakeScene& scene) noexcept {
+    const Array<int32>& channels = scene.shadowChannels;
+    if (channels.Size() != scene.lights.Size()) {
+        return Invalid();
+    }
+
+    for (usize index = 0; index < channels.Size(); ++index) {
+        const int32 channel = channels[index];
+        if (channel == NoShadowMapChannel) {
+            continue;
+        }
+
+        if (channel < 0 || channel >= static_cast<int32>(StaticShadowChannelCount) ||
+            !IsShadowChannelCandidate(scene.lights[index])) {
+            return Invalid();
+        }
+
+        for (usize other = 0; other < index; ++other) {
+            if (channels[other] == channel &&
+                DoBakeLightsOverlap(scene.lights[other], scene.lights[index])) {
+                return Invalid();
+            }
         }
     }
 
@@ -336,6 +377,10 @@ Result<void> ValidateBakeScene(const BakeScene& scene) noexcept {
         if (auto valid = bake_scene_validate::ValidateLight(light); !valid) {
             return valid;
         }
+    }
+
+    if (auto valid = bake_scene_validate::ValidateShadowChannels(scene); !valid) {
+        return valid;
     }
 
     if (scene.sky.HasValue()) {

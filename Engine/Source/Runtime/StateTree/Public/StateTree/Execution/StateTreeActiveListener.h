@@ -22,6 +22,8 @@ using StateTreeDelegateCallback = Delegate<void(StateTreeExecutionContext&)>;
 struct StateTreeActiveListener {
     StateTreeDelegateListener listener;
     StateTreeDelegateCallback callback;
+    // 묶은 노드의 실행 tree id다. listener·dispatcher·노드 번호는 그 안의 번호다.
+    uint32 tree = 0;
     // 묶은 노드가 속한 활성 상태의 id다(전역 노드는 0).
     uint32 stateId = 0;
     // 묶은 노드 번호다.

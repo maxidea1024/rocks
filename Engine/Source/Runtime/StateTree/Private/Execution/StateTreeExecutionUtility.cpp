@@ -65,8 +65,8 @@ bool StateTreeExecutionCore::EvaluateUtility(StateTreeStateHandle handle, float&
 
     const EvaluationScopeLease lease(data_);
     uint32 made = 0;
-    if (!MakeScopeInstances(data_.evaluationScope_, begin, count, made)) {
-        DestroyScopeInstances(data_.evaluationScope_, begin, made);
+    if (!MakeScopeInstances(data_.evaluationScope_.Data(), begin, count, made)) {
+        DestroyScopeInstances(data_.evaluationScope_.Data(), begin, made);
         RequestStop(StateTreeRunStatus::Failed);
         return false;
     }
@@ -79,7 +79,7 @@ bool StateTreeExecutionCore::EvaluateUtility(StateTreeStateHandle handle, float&
             Log::Warning(LogStateTree,
                          "State Tree ({Asset}) state ({State}): utility score is 0 because source "
                          "data cannot be accessed",
-                         templ_.AssetName(), StateNameOf(handle));
+                         templ_->AssetName(), StateNameOf(handle));
             forcedZero = true;
             break;
         }
@@ -92,7 +92,7 @@ bool StateTreeExecutionCore::EvaluateUtility(StateTreeStateHandle handle, float&
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) consideration ({Node}) returned a score that is not "
                        "a number",
-                       templ_.AssetName(), consideration.NodeName());
+                       templ_->AssetName(), consideration.NodeName());
             forcedZero = true;
             break;
         }
@@ -101,7 +101,7 @@ bool StateTreeExecutionCore::EvaluateUtility(StateTreeStateHandle handle, float&
                         StateTreeCombineScores);
     }
 
-    DestroyScopeInstances(data_.evaluationScope_, begin, count);
+    DestroyScopeInstances(data_.evaluationScope_.Data(), begin, count);
     if (!forcedZero) {
         score = state.weight * expression.Result();
     }
@@ -114,7 +114,7 @@ bool StateTreeExecutionCore::AddCandidate(StateTreeStateHandle child, float scor
     if (!added) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) state ({State}) can't be added to the selection: {Code}",
-                   templ_.AssetName(), StateNameOf(child), ErrorCodeName(added.Error()));
+                   templ_->AssetName(), StateNameOf(child), ErrorCodeName(added.Error()));
         RequestStop(StateTreeRunStatus::Failed);
         return false;
     }

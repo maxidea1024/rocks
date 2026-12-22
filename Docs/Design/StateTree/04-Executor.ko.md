@@ -24,7 +24,7 @@ SR1b가 하지 않는 것과 그 단계:
 | binding 복사(`CopyBatch`·출력 binding·`bShouldCopyBoundProperties*`의 효과), 문맥 data·외부 data 수집 | SR2 |
 | event | SR3a(9장) |
 | delegate, 약한 문맥과 일정 tick(`cachedRequestTick` 소비) | SR3c, SR3d(전환 지연은 SR3b — 9.11절) |
-| 여러 frame(Linked·Subtree는 SR4c1 — 10.9절, LinkedAsset은 SR4d), 스키마의 선택 규칙 | SR4c–SR4e·SR6 |
+| 여러 frame(Linked·Subtree — 10.9절, LinkedAsset — 10.10절), 스키마의 선택 규칙(10.12절) | SR4c–SR4e |
 | utility·무작위 선택 | SR4a(10장) |
 | 기록 전환·debugger trace·실행 확장 | SR5·SR8 |
 
@@ -84,7 +84,7 @@ SR1b가 하지 않는 것과 그 단계:
 | `hasFrame`·`frameListed`·`rootState` | 실행 중인지, 들어가기가 시작됐는지(5.4절 3), 첫 frame의 뿌리 |
 | `activeStates`·`stateEvents` | 모든 frame을 이은 활성 경로와 상태마다의 event(10.9절) |
 
-frame(`StateTreeExecutionFrame` — UE `FStateTreeExecutionFrame`, `StateTreeInstanceData::frames_`의 원소): `slotsBegin`(활성 자리의 시작 번호), 완료 칸 두 버퍼 `uint32 firstCompletionBits[9]`·`secondCompletionBits[9]`(4.4절), `activeNodeIndex`(`StateTreeIndex16` — 들어가기를 부른 마지막 노드 번호), `haveEntered`(전역 노드 시작됨). 전역 자리(`globals_`)·활성 자리(`slots_`)·평가 범위 버퍼는 `StateTreeInstanceData`가 갖는다(활성 자리는 모든 frame을 이어 두고 frame은 시작 번호만 가진다 — 10.9절).
+frame(`StateTreeExecutionFrame` — UE `FStateTreeExecutionFrame`, `StateTreeInstanceData::frames_`의 원소): `slotsBegin`(활성 자리의 시작 번호), 상태 task의 완료 칸 두 버퍼 `uint32 firstCompletionBits[9]`·`secondCompletionBits[9]`(4.4절), `activeNodeIndex`(`StateTreeIndex16` — 들어가기를 부른 마지막 상태 task 번호). 전역 노드의 칸(전역 자리 `globals`, 전역 task의 완료 칸, `activeNodeIndex`, `haveEntered`)은 실행 tree(`StateTreeInstanceTree` — 10.10절)가 갖는다. 활성 자리(`slots_`)·평가 범위 버퍼는 `StateTreeInstanceData`가 갖는다(활성 자리는 모든 frame을 이어 두고 frame은 시작 번호만 가진다 — 10.9절).
 
 - **frame 하나**(SRD22): SR1b는 frame을 하나만 둔다. 다른 맨 위 뿌리로 가는 전환은 첫 frame의 뿌리를 바꾸고 전역 노드·전역 자리·전역 완료 칸을 그대로 둔다(4.8절 6). SR4c1이 연결 상태 아래의 frame을 더했다(최대 8 — 10.9절).
 - **`Initialize(templ)`**: template만 쥐고 실행 상태를 초기값으로 둔다(SRD25 — SR1a의 전역 자리 만들기는 Start로 옮긴다). `Reset`은 자리를 모두 소멸하고 template을 놓는다.
@@ -102,8 +102,8 @@ UE `TTasksCompletionStatus`를 그대로 옮긴다 — `StateTreeTasksCompletion
 - task 하나 = 두 bit(첫 버퍼 bit·둘째 버퍼 bit): 00 Running, 01 Stopped(첫 버퍼만), 10 Succeeded(둘째만), 11 Failed. 값은 `StateTreeTaskStatus { Running, Stopped, Succeeded, Failed }`(UE `ETaskCompletionStatus`).
 - 함수: `Status(i)`, `CompletionStatus()`(Failed 우선, All: 모두 Succeeded면 Succeeded·모두 Stopped면 Stopped·섞여 다 끝났으면 Succeeded·아니면 Running, Any: Succeeded 하나라도 → Succeeded·아니면 Stopped 하나라도 → Stopped·아니면 Running), `IsConsideredForCompletion(i)`, `IsRunning(i)`, `HasAnyFailed()`, `IsCompleted()`(All: 실패 있거나 모두 끝, Any: 하나라도 끝), `SetStatusWithPriority(i, s)`(높은 값만 덮어씀 — 결과는 남은 값), `SetCompletionStatus(s)`(mask 전체), `ResetStatus()`(task bit 전체와 mask — 아래).
 - **ResetStatus 고침**(SRD31): UE `ResetStatus(TasksNum)`(`Private/StateTreeTasksStatus.cpp:177–181`)는 task 수만큼(0개면 첫 bit 하나) 지워, task가 있지만 완료에 드는 것이 없는 상태의 자기 bit(상대 위치 N — 3.7절 완료 mask)를 남긴다. "켜진 task 0개" 길(4.10절 3)이 세운 그 bit 때문에 다시 들어간 같은 상태가 완료된 것처럼 보인다. Rocks는 task bit 전체(`((1 << task 수) − 1) << 첫 bit`)와 상태 mask(완료 제외 묶음의 자기 bit 포함)를 함께 지운다. 시프트는 `uint32`로 한다.
-- 상태 view = 상태의 `completionTasksMask`·`completionTasksMaskBufferIndex`·`completionTasksMaskBitsOffset`·`completionTasksControl`. 전역 view = template `CompletionGlobalTasksMask()`·버퍼 0·bit 0·`CompletionGlobalTasksControl()`.
-- **버퍼 수 9**(SRD30): 전역이 버퍼 0, 상태는 부모 끝 bit에서 시작해 넘치면 다음 버퍼로 가므로(3.7절 완료 mask) 깊이 한 단계가 버퍼를 많아야 하나 늘린다. 깊이 ≤ 7(3.7절 1 — 8 이상 Error)이라 버퍼 번호 ≤ 8이다. frame의 `numberOfTasksStatusMasks`가 9를 넘는 template은 만들어지지 않는다(컴파일이 `static_assert`와 검사로 보장 — 4.15절).
+- 상태 view = 상태의 `completionTasksMask`·`completionTasksMaskBufferIndex`·`completionTasksMaskBitsOffset`·`completionTasksControl`. 전역 view = template `CompletionGlobalTasksMask()`·실행 tree의 완료 칸·bit 0·`CompletionGlobalTasksControl()`.
+- **버퍼 수 9**(SRD30): 전역 몫이 버퍼 0(번호는 컴파일 그대로고 실행 때는 실행 tree의 칸을 쓴다), 상태는 부모 끝 bit에서 시작해 넘치면 다음 버퍼로 가므로(3.7절 완료 mask) 깊이 한 단계가 버퍼를 많아야 하나 늘린다. 깊이 ≤ 7(3.7절 1 — 8 이상 Error)이라 버퍼 번호 ≤ 8이다. frame의 `numberOfTasksStatusMasks`가 9를 넘는 template은 만들어지지 않는다(컴파일이 `static_assert`와 검사로 보장 — 4.15절).
 - run status ↔ task status: Running·Stopped·Succeeded·Failed는 같은 값, Unset → Running(UE `CastToTaskStatus`).
 - **우선순위**(UE `GetPriorityRunStatus`): Unset < Running < Stopped < Succeeded < Failed, 높은 쪽을 고른다.
 
@@ -157,7 +157,7 @@ UE 1754–2000:
 
 선택 결과는 `{ rootState, newRoot(뿌리를 바꿈), states: 경로(handle·id), target: 선택 대상(handle·id) }`이다. `target`은 걷기가 처음 대상에 닿을 때 한 번만 정한다(UE `SelectionResult.TargetState` 7294–7296). fallback이 대상을 형제로 바꾸면 그 형제, TryFollowTransitions가 따라간 곳은 바깥 대상(follow 상태 자신)이다. 실패한 걷기는 넣은 상태와 함께 그 걷기가 정한 `target`도 되돌린다(SRD32). 전환 결과의 `targetState`는 요청 대상 그대로다. 선택은 활성 상태를 바꾸지 않는다(UE `FSelectStateResult` 임시 결과). 적용은 나가기·들어가기가 한다.
 
-1. **인자**: 소스 경로(활성 경로의 앞부분 — 전환을 낸 상태까지, 시작·뿌리 되돌림은 빈 경로 또는 뿌리까지), 대상 handle, fallback, 규칙(Default — SRD23, 전환의 `changeTypeTargetStateRule`이 ForceChanged면 `ReselectedStateCreatesNewStates`를 더하고 ForceSustained면 뺀다 — UE `GetStateSelectionRulesForTransition`).
+1. **인자**: 소스 경로(활성 경로의 앞부분 — 전환을 낸 상태까지, 시작·뿌리 되돌림은 빈 경로 또는 뿌리까지), 대상 handle, fallback, 규칙(에셋의 것 — 10.12절, 전환의 `changeTypeTargetStateRule`이 ForceChanged면 `ReselectedStateCreatesNewStates`를 더하고 ForceSustained면 뺀다 — UE `GetStateSelectionRulesForTransition`).
 2. **대상 경로**: 대상에서 부모를 따라 frame 뿌리까지 올라가 뒤집은 목록(UE `GetStatesListToState`). 경로 뿌리가 활성 frame 뿌리와 같으면 같은 뿌리, 다르면(또는 frame이 없으면) 새 뿌리다.
 3. **경로 걷기**(UE `SelectStateInternal` — 남은 대상 경로 P, 남은 활성 A, 남은 소스 S):
    - 다음 상태 = P[0]. 꺼졌으면 Trace `Ignoring disabled state '{State}'` 뒤 실패. 선택 방식 None이면 Trace `Ignoring state '{State}' with selection behavior None` 뒤 실패.
@@ -210,7 +210,7 @@ UE 1754–2000:
    - evaluator 순서대로: `activeNodeIndex` = 번호, Debug `  Start: '{Node}'`, `TreeStart(ctx)`.
    - 전역 task 순서대로: 꺼진 것 Trace, `activeNodeIndex` = 번호, Debug `  Start: '{Node}'`, `EnterState(ctx, 전환)` → 전역 칸 `SetStatusWithPriority`의 남은 값. 완료에 들면 결과 = 우선순위(결과, ·), Failed면 끝.
 2. **전역 멈춤**(UE `StopGlobalsForFrameInternal`): `haveEntered`가 아니면 끝. 전역 task 역순(끝 = min(`activeNodeIndex` + 1, 전역 task 끝)): 꺼진 것 Trace, 켜진 것 Debug `  Stop: '{Node}'` 뒤 `ExitState(ctx, 전환)`, 매번 `activeNodeIndex` = 번호 − 1. evaluator 역순(끝 = min(`activeNodeIndex` + 1, evaluator 끝)): `TreeStop(ctx)`, 같은 갱신. 끝에 `activeNodeIndex` = 무효, `haveEntered` = 거짓.
-   - 노드 번호가 evaluator → 전역 task → 상태 task라(3.7절) `activeNodeIndex` 하나로 "어디까지 시작했나"를 판정한다. 상태 task 번호가 들어 있으면 전역은 모두 시작된 것이다.
+   - 노드 번호가 evaluator → 전역 task → 상태 task라(3.7절) `activeNodeIndex`로 "어디까지 시작했나"를 판정한다. 전역 노드는 실행 tree의 것, 상태 task는 그 frame의 것을 본다.
 3. **task tick**(UE `TickTasks` 4747–4921): `hasPendingCompletedState` = 거짓. frame이 없으면 Failed.
    - evaluator를 순서대로 Trace `  Tick: '{Node}'` 뒤 `Tick(ctx, dt)`. 전역 칸에 Failed가 없고 template `hasGlobalTickTasks`이면 전역 task 범위를 tick한다(아래 범위 tick). 전역 칸 결과가 Running이 아니면 `requestedStop` = 우선순위(`requestedStop`, 결과)이고 상태 tick을 하지 않는다.
    - 아니면 tick 여부 = 참으로 활성 상태를 뿌리부터: task가 있으면 Trace `{Indent}State '{State}'`. `copyParameterBindingsOnTick`이면 그 상태의 매개변수 binding을 복사한다(tick할 task가 없어도 — 8.6절, SR2c2). 상태 `hasTickTasks`이면 범위 tick(tick 여부를 넘김) → tick 여부 = 범위 결과 && 상태 칸에 Failed 없음, 범위 결과가 거짓이면 이 상태의 켜진 task 수를 더한 뒤 상태 반복을 끝낸다. 켜진 task 수(`enabledTasksNum`)는 `hasTickTasks`와 상관없이 모은다.
@@ -303,7 +303,7 @@ OnlyOnEvents 마커(`hasTickTasksOnlyOnEvents`·`cachedRequestTickOnlyOnEvents`)
 | 번호 | 결정 | 까닭 |
 |---|---|---|
 | SRD22 | SR1b는 frame 하나만 둔다. 다른 맨 위 뿌리로 가는 전환은 frame 뿌리만 바꾸고 전역 노드·전역 자리·전역 완료 칸을 둔다 | UE 결과(시험 `GlobalTasksShouldStay`)와 같다. UE는 새 뿌리 frame이 `bHaveEntered`를 넘겨받아 전역을 멈추지 않지만 전역 instance는 기본값으로 다시 만들고(들어가기 없이) 선택이 실패해도 앞 frame의 `bHaveEntered`를 지운다 — 우연한 동작이라 들이지 않는다. UE 새 frame은 완료 칸도 새로 만들고(975 — 전역 완료 칸 0) `ActiveNodeIndex`가 무효로 시작해 새 뿌리 상태에 task가 없으면 Stop 때 전역 `ExitState`가 빠진다(4650). Rocks는 전역 완료 칸·`activeNodeIndex`를 이어 받아 모두 멈춘다. UE 시험(`StateTreeTransitionTest.cpp:2586–2670`)은 전역 ExitState가 없음과 Stop 순서만 본다. 여러 frame은 SR4가 시험과 함께 넣는다(쓰이지 않는 반복은 시험할 수 없다) |
-| SRD23 | 선택 규칙은 UE Default(`CompletedTransitionStatesCreateNewStates` + `CompletedStateBeforeTransitionSourceFailsTransition`) 고정, 전환 `changeTypeTargetStateRule`만 적용한다 | 스키마 규칙은 SR6이다. 5.8 CVar 기본이 Default다 |
+| SRD23 | 선택 규칙은 UE Default(`CompletedTransitionStatesCreateNewStates` + `CompletedStateBeforeTransitionSourceFailsTransition`) 고정, 전환 `changeTypeTargetStateRule`만 적용한다 | 5.8 CVar 기본이 Default다. SR4e부터는 스키마가 정한다(10.12절) |
 | SRD24 | 노드 함수는 `StateTreeExecutionContext&`를 받고 instance는 문맥 `InstanceDataOf`·`InstanceDataAs<T>`로 읽는다. 형식이 틀리면 Fatal | UE `Context.GetInstanceData(*this)`와 같은 길. 형식 오류는 노드 코드의 계약 위반이라 조용한 nullptr로 숨기지 않는다 |
 | SRD25 | 전역 자리는 Start가 만들고 frame이 사라질 때 소멸한다. `Initialize`는 template만 쥔다 | UE도 Start가 만들고 Stop이 `Reset`한다. 시작 전·멈춘 뒤 전역 instance가 없다 |
 | SRD26 | 실행 중 할당·복사 실패는 Error 로그 뒤 `requestedStop` = 우선순위(·, Failed)다. 들어가기는 결과 Failed로 경로 반복을 끝내고, condition 목록은 거짓이다. Start의 frame 만들기(4.5절 4)만 그 자리에서 Failed다 — 그 뒤의 실패는 Start·Tick 끝의 `Stop(Failed)`가 들어간 것을 나가게 한다 | UE는 할당 실패가 없다(crash). Rocks는 결과로 돌려 조용히 잘못된 상태로 가지 않게 한다(SRD8) |

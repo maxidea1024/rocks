@@ -1,6 +1,7 @@
 #include <Platform/Fatal.h>
 #include <StateTree/Execution/StateTreeExecutionContext.h>
 #include <StateTree/StateTreeBuildContext.h>
+#include <StateTree/StateTreeLinker.h>
 #include <StateTreeTestFixtures/ProbeCondition.h>
 #include <StateTreeTestFixtures/ProbeConditionRuntime.h>
 #include <StateTreeTestFixtures/ProbeConsideration.h>
@@ -62,6 +63,23 @@ ProbeTask::CreateRuntimeNode(StateTreeBuildContext& context) const noexcept {
 
 StateTreeInstanceDefaults ProbeTask::InstanceDefaults() const noexcept {
     return StateTreeInstanceDefaults::Of(instance);
+}
+
+Result<void> ProbeTask::CompileInstance(StateTreeBuildContext& context,
+                                        void* compiled) const noexcept {
+    static_cast<TestTaskInstanceData*>(compiled)->value += compileAdds;
+    if (compileLinkFails) {
+        static_cast<void>(context.Linker().LinkExternalData(
+            TypeId{}, StateTreeExternalDataRequirement::Required));
+    }
+
+    if (compileNeedsAccess) {
+        context.RequireTagDictionary();
+        context.RequireObjectAccess();
+    }
+
+    return compileError == ErrorCode::None ? Result<void>::Success()
+                                           : Result<void>::Failure(compileError);
 }
 
 Result<UniquePtr<StateTreeRuntimeNode>>

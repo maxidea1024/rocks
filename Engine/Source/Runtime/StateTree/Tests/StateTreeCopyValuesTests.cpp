@@ -369,9 +369,9 @@ TEST(StateTreeCopyValues_BagContainers) {
     CHECK(types.PropertyBags().Collect());
 }
 
-// 다른 struct 안의 묶음은 통째 값이다. 그 멤버로 내려가는 경로는 NotStruct로 거부한다(묶음이 root일
-// 때만 멤버를 푼다 — 7.2·8.2절).
-TEST(StateTreeCopyValues_NestedBagPathRejected) {
+// 다른 struct 안의 묶음은 배치가 저마다라 경로에 그 형식이 없으면 멤버로 내려가지
+// 못한다(7.2·8.2절).
+TEST(StateTreeCopyValues_NestedBagPathNeedsItsType) {
     state_tree_test::TreeLogs logs;
     LogInstallScope installed(logs.logs);
     TreeScene scene;
@@ -389,8 +389,8 @@ TEST(StateTreeCopyValues_NestedBagPathRejected) {
     auto resolved =
         ResolveValueLocation(types, root.Value(), PropertyPath{Span<const PathStep>(steps)},
                              Span<const TypeId>(), location, &failure);
-    CHECK(!resolved && resolved.Error() == ErrorCode::TypeMismatch);
-    CHECK(failure.reason == PropertyPathError::NotStruct && failure.step == 1);
+    CHECK(!resolved && resolved.Error() == ErrorCode::NotFound);
+    CHECK(failure.reason == PropertyPathError::InstancedEmpty && failure.step == 0);
 }
 
 // 할당이 실패한 복사는 OutOfMemory이고 대상 칸·상자는 그대로다. 실패 자리를 처음부터 하나씩 옮겨

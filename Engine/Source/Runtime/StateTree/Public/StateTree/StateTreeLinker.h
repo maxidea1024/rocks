@@ -1,7 +1,11 @@
 #pragma once
 
+#include <Base/Guid.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Meta/GeneratedType.h>
+#include <Object/ObjectHandle.h>
+#include <Object/PropertyBag.h>
 #include <StateTree/StateTreeExternalDataHandle.h>
 
 namespace rocks {
@@ -34,6 +38,22 @@ public:
     LinkExternalData(StateTreeExternalDataRequirement requirement) noexcept {
         return LinkExternalData(TypeIdOf<T>(), requirement);
     }
+
+    // 노드가 실행 중에 돌릴 다른 StateTree 에셋을 연결한다(Docs/Design/StateTree 11.17절). 그
+    // 에셋은 StateTreeTemplate::LinkedAssets에 든다. 오류(Error 로그 뒤): 자기 에셋이나 스키마 없는
+    // 에셋 InvalidArgument, 스키마 클래스가 다름 TypeMismatch, 빌리기·할당 실패는 그 오류.
+    //
+    // 사용 예(CreateRuntimeNode):
+    //   if (auto linked = context.Linker().LinkTree(asset); !linked) {
+    //       return Result<UniquePtr<StateTreeRuntimeNode>>::Failure(linked.Error());
+    //   }
+    Result<void> LinkTree(ObjectHandle asset) noexcept;
+
+    // asset의 전역 매개변수 가운데 overrides가 가리킨 서술만 든 묶음이다. 값은 values의 것이다.
+    // asset과 맞지 않는 id는 Warning이고 넣지 않는다. 실행 쪽이 이 값을 부른 template의 기본값에
+    // 얹는다. 오류(Error 로그 뒤): 빌리기·할당 실패.
+    Result<PropertyBag> LinkTreeParameters(ObjectHandle asset, const PropertyBag& values,
+                                           Span<const Guid> overrides) noexcept;
 
     // 지금까지 실패한 연결 수다(UE GetStatus — 컴파일이 노드 앞뒤로 비교한다).
     uint32 FailureCount() const noexcept {

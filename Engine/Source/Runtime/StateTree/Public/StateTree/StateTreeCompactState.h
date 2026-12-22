@@ -17,6 +17,9 @@ struct StateTreeCompactState {
     StateTreeStateHandle parent;
     // Linked 상태가 부르는 Subtree다(그 밖의 종류는 무효).
     StateTreeStateHandle linkedState;
+    // LinkedAsset 상태가 부르는 에셋의 StateTreeTemplate::LinkedAssets() 번호다(에셋이 비었거나
+    // 다른 종류면 무효).
+    StateTreeIndex16 linkedAssetIndex;
     // 자식 범위 [childrenBegin, childrenEnd)다(childrenEnd는 다음 형제 번호).
     uint16 childrenBegin = 0;
     uint16 childrenEnd = 0;
@@ -48,6 +51,9 @@ struct StateTreeCompactState {
     StateTreeStateSelectionBehavior selectionBehavior =
         StateTreeStateSelectionBehavior::TrySelectChildrenInOrder;
     bool enabled = true;
+    // 상태 태그로 부를 에셋을 바꿀 수 있는 LinkedAsset 상태다(태그가 있고 매개변수에 binding이
+    // 없다 — 10.11절, UE bCanOverrideLinkedAssetAtRuntime).
+    bool canOverrideLinkedAsset = false;
     bool checkPrerequisitesWhenActivatingChildDirectly = true;
     // Tick마다 그 상태 task 앞에서 매개변수 묶음을 다시 복사한다(UE bCopyParameterBindingsOnTick).
     bool copyParameterBindingsOnTick = false;

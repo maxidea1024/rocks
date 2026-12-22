@@ -6,9 +6,16 @@
 #include <IgnisCore/Backend/BakeBackendKind.h>
 #include <IgnisCore/Backend/BakeRowRange.h>
 #include <IgnisCore/Backend/BakeUnitData.h>
+#include <IgnisCore/Estimate/BakeBuriedProbe.h>
+#include <IgnisCore/Estimate/BakeRay.h>
+#include <IgnisCore/Estimate/BakeTraceScene.h>
 #include <IgnisCore/Scene/BakeScene.h>
 
 namespace rocks::ignis {
+
+// TraceOccluders와 FindBuriedPoints에 한 번에 넘기는 수의 상한이다.
+inline constexpr usize BakeMaxRayBatch = 4096;
+inline constexpr usize BakeMaxProbeBatch = 512;
 
 // 굽기 백엔드 하나다(Docs/Design/Ignis 3.3·14.10.11절). worker가 만들고 장면 하나를 굽는 동안
 // 쓴다. 표본을 항마다 더하기만 하고 인코딩·후처리는 하지 않는다.
@@ -41,6 +48,25 @@ public:
     // 스레드: 줄 구간이 겹치지 않으면 여러 스레드가 함께 부른다.
     virtual Result<void> Accumulate(BakeRowRange rows, uint32 firstSample, uint32 sampleCount,
                                     BakeUnitData& data, const CancelToken& cancel) noexcept = 0;
+
+    // Prepare가 만든 장면 테이블이다(컴포넌트 번호·광선 길이 상한·표면). Prepare를 마친 뒤에만
+    // 부른다.
+    virtual const BakeTraceScene& TraceScene() const noexcept = 0;
+
+    // 광선마다 막는 가장 가까운 표면의 거리를 distances에 쓴다. 없으면 BakeNoOccluder(−1)다.
+    // DirectShadow 규칙이고 반투명은 막지 않는다(14.11.5절). 정적 그림자의 식은 IgnisCore에 있고
+    // 백엔드는 가림만 답한다.
+    //
+    // 실패: InvalidArgument(수가 다르거나 BakeMaxRayBatch를 넘음), NotReady(Prepare 전), Cancelled.
+    // 스레드: 여러 스레드가 함께 부른다.
+    virtual Result<void> TraceOccluders(Span<const BakeRay> rays, Span<float> distances,
+                                        const CancelToken& cancel) noexcept = 0;
+
+    // 점마다 다른 물체 안에 묻혔으면 1, 아니면 0을 isBuried에 쓴다(IsBakePointBuried와 같은 판정).
+    //
+    // 실패와 스레드: TraceOccluders와 같다. 수의 상한은 BakeMaxProbeBatch다.
+    virtual Result<void> FindBuriedPoints(Span<const BakeBuriedProbe> probes, Span<uint8> isBuried,
+                                          const CancelToken& cancel) noexcept = 0;
 };
 
 } // namespace rocks::ignis

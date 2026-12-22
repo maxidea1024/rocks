@@ -13,12 +13,12 @@ struct NetHandshakeLimits {
     // 부하 상태로 보고 모두에게 쿠키를 요구하는 기준이다(net.handshake.cookie_threshold).
     uint32 cookieHalfOpen = 256;
     uint32 cookieHellosPerSecond = 200;
-    // 주소 prefix(IPv4 /32, IPv6 /64)마다 초당 Hello 수와 몰아서 쓸 수 있는 수다. 쿠키로 확인되지
+    // 주소 prefix(NetPrefixLimiter)마다 초당 Hello 수와 몰아서 쓸 수 있는 수다. 쿠키로 확인되지
     // 않은 주소가 넘으면 쿠키를 요구하고, 확인된 주소가 넘으면 버린다.
     uint32 prefixPerSecond = 20;
     uint32 prefixBurst = 40;
     // handshake 하나를 기억하는 시간이다(net.conn.handshake_timeout과 같게 둔다).
-    uint64 halfOpenNs = 5'000'000'000;
+    uint32 halfOpenMs = 5'000;
 };
 
 } // namespace rocks::net

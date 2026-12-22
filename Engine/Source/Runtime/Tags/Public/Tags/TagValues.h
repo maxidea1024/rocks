@@ -41,4 +41,16 @@ ROCKS_TAGS_API Result<void> TryFromTagIdSet(const TagIdSet& set, TagSet& out) no
 // 찾으므로 느리다 — 편집기·도구용이고 게임 코드는 TagIdSet으로 바꿔 판정한다. tag가 0이면 false다.
 ROCKS_TAGS_API bool HasTag(const TagDictionary& dictionary, const TagSet& tags, TagId tag) noexcept;
 
+// tags에 tag 자신이 있는지다(TagIdSet::HasExact와 같은 뜻). 그 밖은 HasTag와 같다.
+ROCKS_TAGS_API bool HasTagExact(const TagDictionary& dictionary, const TagSet& tags,
+                                TagId tag) noexcept;
+
+// other의 태그를 하나라도·모두 가졌는지다(TagIdSet의 같은 이름과 같은 뜻, exact면 그 태그 자신).
+// 비면 Any는 거짓, All은 참이다. 사전에 없는 태그는 아무도 갖지 않은 것이다 — other에 하나라도
+// 있으면 All은 거짓이다(TryToTagIdSet이 빼고 바꾼 집합과 다른 점). 느린 까닭은 HasTag와 같다.
+ROCKS_TAGS_API bool HasAnyTag(const TagDictionary& dictionary, const TagSet& tags,
+                              const TagSet& other, bool exact) noexcept;
+ROCKS_TAGS_API bool HasAllTags(const TagDictionary& dictionary, const TagSet& tags,
+                               const TagSet& other, bool exact) noexcept;
+
 } // namespace rocks::tags

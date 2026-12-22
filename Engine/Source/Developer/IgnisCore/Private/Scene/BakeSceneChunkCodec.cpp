@@ -630,6 +630,7 @@ void EncodeLights(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
         encoder.F32(light.indirectLightingIntensity);
         encoder.F32(light.indirectLightingSaturation);
         encoder.Bool(light.castShadow);
+        encoder.Bool(light.usesShadowChannel);
         encoder.Bool(light.useAreaShadowsForStationaryLight);
         encoder.Bool(light.iesProfile.HasValue());
         if (light.iesProfile.HasValue()) {
@@ -698,6 +699,7 @@ void DecodeLights(ChunkDecoder& decoder, BakeScene& scene) noexcept {
         light.indirectLightingIntensity = decoder.F32();
         light.indirectLightingSaturation = decoder.F32();
         light.castShadow = decoder.Bool();
+        light.usesShadowChannel = decoder.Bool();
         light.useAreaShadowsForStationaryLight = decoder.Bool();
         if (decoder.Bool()) {
             BakeIesProfile& profile = light.iesProfile.Emplace(allocator);
@@ -808,7 +810,19 @@ void DecodePortals(ChunkDecoder& decoder, BakeScene& scene) noexcept {
     });
 }
 
-// chunk의 schema 판이다(Lights 3 — IG5b, MaterialCombos 2 — IG4a1, MaterialSurfaces 2 — IG4a5).
+void EncodeStationaryChannels(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
+    encoder.Count(scene.shadowChannels.Size());
+    for (const int32 channel : scene.shadowChannels) {
+        encoder.I32(channel);
+    }
+}
+
+void DecodeStationaryChannels(ChunkDecoder& decoder, BakeScene& scene) noexcept {
+    decoder.Elements(scene.shadowChannels, sizeof(int32), [&]() noexcept { return decoder.I32(); });
+}
+
+// chunk의 schema 판이다(Lights 4·StationaryChannels 2 — IG6a, MaterialCombos 2 — IG4a1,
+// MaterialSurfaces 2 — IG4a5).
 uint32 SchemaOf(BakeSceneChunk kind) noexcept {
     switch (kind) {
     case BakeSceneChunk::Lights:
@@ -817,6 +831,8 @@ uint32 SchemaOf(BakeSceneChunk kind) noexcept {
         return BakeSceneMaterialCombosSchemaVersion;
     case BakeSceneChunk::MaterialSurfaces:
         return BakeSceneMaterialSurfacesSchemaVersion;
+    case BakeSceneChunk::StationaryChannels:
+        return BakeSceneStationaryChannelsSchemaVersion;
     default:
         return BakeSceneChunkSchemaVersion;
     }
@@ -860,8 +876,7 @@ Result<void> EncodeChunk(const BakeScene& scene, BakeSceneChunk kind,
         EncodeMaterialSurfaces(scene, encoder);
         break;
     case BakeSceneChunk::StationaryChannels:
-        // IG6이 채운다. schema 1은 개수 0만 있다.
-        encoder.Count(0);
+        EncodeStationaryChannels(scene, encoder);
         break;
     }
 
@@ -907,10 +922,7 @@ Result<void> DecodeChunk(BakeSceneChunk kind, ArchiveReader& reader, BakeScene& 
         DecodeMaterialSurfaces(decoder, scene);
         break;
     case BakeSceneChunk::StationaryChannels:
-        if (decoder.U64() != 0) {
-            decoder.Fail(ErrorCode::CorruptData);
-        }
-
+        DecodeStationaryChannels(decoder, scene);
         break;
     }
 
