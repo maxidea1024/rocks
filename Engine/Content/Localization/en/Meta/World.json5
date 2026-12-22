@@ -529,7 +529,7 @@
       "context": "rocks::HeightFogSettings::visibleInReflectionCaptures DisplayName"
     },
     "174a5524-5345-5493-aace-a85d9ba6ce3f": {
-      "source": "Rect Light Component",
+      "source": "Rect Light",
       "context": "rocks::RectLightComponent DisplayName"
     },
     "175f6aff-5dd0-65c2-8c1c-55e6827946cd": {
@@ -837,7 +837,7 @@
       "context": "rocks::SpringArmComponent::socketOffset_ Help"
     },
     "22d594f4-9ff1-bf77-f626-98d2bfce6275": {
-      "source": "Post Process Component",
+      "source": "Post Process",
       "context": "rocks::PostProcessComponent DisplayName"
     },
     "22df5660-0851-34c2-61a4-9fd183f3ae71": {
@@ -1213,7 +1213,7 @@
       "context": "rocks::VolumetricCloudComponent::layerHeight_ Help"
     },
     "328b2533-63df-63bb-cd9d-a2add0572b71": {
-      "source": "Plane Reflection Capture Component",
+      "source": "Plane Reflection Capture",
       "context": "rocks::PlaneReflectionCaptureComponent DisplayName"
     },
     "3290d383-3be2-f9f2-3fff-41e5ea80db5d": {
@@ -1265,7 +1265,7 @@
       "context": "rocks::VolumetricCloudComponent::holdout_ Help"
     },
     "3506656a-d3e0-2efb-8a33-32ede1e06dbf": {
-      "source": "Physics Spring Component",
+      "source": "Physics Spring",
       "context": "rocks::PhysicsSpringComponent DisplayName"
     },
     "357f0db0-de75-9530-b64b-651c844b15bd": {
@@ -1317,7 +1317,7 @@
       "context": "rocks::NavCrowdAvoidanceConfig::impactTimeWeight DisplayName"
     },
     "36c06edc-7ea2-847a-2d44-49ae7bce7ea3": {
-      "source": "Physics Handle Component",
+      "source": "Physics Handle",
       "context": "rocks::PhysicsHandleComponent DisplayName"
     },
     "36c4999a-02df-b502-c602-b26051b8c2a6": {
@@ -1501,7 +1501,7 @@
       "context": "rocks::DirectionalLightComponent::dynamicShadowDistanceMovableLight_ Help"
     },
     "3d18f510-7739-8f86-7ade-c22ea170af63": {
-      "source": "Spline Component",
+      "source": "Spline",
       "context": "rocks::SplineComponent DisplayName"
     },
     "3d1a108f-5aaf-4094-bc93-e2cbc2c9b1fd": {
@@ -2117,7 +2117,7 @@
       "context": "rocks::SpringArmComponent::useCameraLagSubstepping_ DisplayName"
     },
     "57b83ddb-3590-1752-2559-c507293c5308": {
-      "source": "Radial Force Component",
+      "source": "Radial Force",
       "context": "rocks::RadialForceComponent DisplayName"
     },
     "57e26a13-7ad8-385b-8394-fc134e42b35c": {
@@ -2909,7 +2909,7 @@
       "context": "rocks::RotatingMovementComponent::rotationRate_ DisplayName"
     },
     "7be85c66-7b76-a795-66e3-de54013ab4a4": {
-      "source": "Light Bake Importance Volume Component",
+      "source": "Light Bake Importance Volume",
       "context": "rocks::LightBakeImportanceVolumeComponent DisplayName"
     },
     "7bfa4221-9d6f-ecb8-edfd-ac85f0ea8e44": {
@@ -2985,7 +2985,7 @@
       "context": "rocks::MovementComponent::tickBeforeOwner_ DisplayName"
     },
     "7ed74ebb-c951-6430-bdb0-c45e63b68c72": {
-      "source": "Physics Thruster Component",
+      "source": "Physics Thruster",
       "context": "rocks::PhysicsThrusterComponent DisplayName"
     },
     "7ee2729a-ed80-80e5-ff73-fa27628bbc8e": {
@@ -3005,7 +3005,7 @@
       "context": "rocks::PostProcessSettings::overrideFilmGrainIntensity DisplayName"
     },
     "7f0c845c-093d-da8d-8478-7e19a4f6043d": {
-      "source": "Box Reflection Capture Component",
+      "source": "Box Reflection Capture",
       "context": "rocks::BoxReflectionCaptureComponent DisplayName"
     },
     "7f11ae15-8076-13b4-5efe-6e9ec55b515d": {
@@ -3045,7 +3045,7 @@
       "context": "rocks::HitResult::startPenetrating DisplayName"
     },
     "807ea991-50da-52c7-e613-da3d29d6a625": {
-      "source": "Heterogeneous Volume Component",
+      "source": "Heterogeneous Volume",
       "context": "rocks::HeterogeneousVolumeComponent DisplayName"
     },
     "807edbea-1f89-b818-02cc-0bcc57204ed8": {
@@ -3117,7 +3117,7 @@
       "context": "rocks::PathMoverComponent::sweep_ Help"
     },
     "82be4ed5-b452-f605-8de8-a1ed30b24e4c": {
-      "source": "Point Light Component",
+      "source": "Point Light",
       "context": "rocks::PointLightComponent DisplayName"
     },
     "83265c51-4ecb-bf0a-f50c-ade3c4dfb088": {
@@ -3473,7 +3473,7 @@
       "context": "rocks::AvoidanceSettings::deltaTimeToPredict Help"
     },
     "90c8f3e3-db0d-cb0c-de89-3b560234c99c": {
-      "source": "Movement Component",
+      "source": "Movement",
       "context": "rocks::MovementComponent DisplayName"
     },
     "90e2f1d7-3384-d400-8b36-7b41ef7aaec7": {
@@ -3633,7 +3633,7 @@
       "context": "rocks::LightComponent::bloomThreshold_ Help"
     },
     "97230949-fbd4-7dbe-f0c8-0aa6ae688c6b": {
-      "source": "Sky Light Component",
+      "source": "Sky Light",
       "context": "rocks::SkyLightComponent DisplayName"
     },
     "9788dafd-a4fa-ef68-0642-32e5f17b0651": {
@@ -3861,7 +3861,7 @@
       "context": "rocks::PathMoverComponent::forceSubStepping_ DisplayName"
     },
     "a22a77be-2642-7420-1d58-d12efa412c25": {
-      "source": "Physics Constraint Component",
+      "source": "Physics Constraint",
       "context": "rocks::PhysicsConstraintComponent DisplayName"
     },
     "a2345e91-f3a2-fa93-6f14-914480e1e752": {
@@ -4204,6 +4204,10 @@
       "source": "Height offset of the layer.",
       "context": "rocks::HeightFogData::fogHeightOffset Help"
     },
+    "af665c56-07e4-fb6e-3565-f0f7756c0da9": {
+      "source": "Display name of the component in the editor. It does not have to be unique.",
+      "context": "rocks::Component::label_ Help"
+    },
     "af842251-f52a-7ebf-961c-9749b3221aec": {
       "source": "Settings of the light bake.",
       "context": "rocks::LightComponent::lightBakeSettings_ Help"
@@ -4297,7 +4301,7 @@
       "context": "rocks::LightUnits::Nits DisplayName"
     },
     "b3451c9f-19ca-1cf7-cf0e-8baee02ad251": {
-      "source": "Spring Arm Component",
+      "source": "Spring Arm",
       "context": "rocks::SpringArmComponent DisplayName"
     },
     "b37411d7-c4b0-7de8-66d5-b96c08c0d272": {
@@ -4461,7 +4465,7 @@
       "context": "rocks::WorldSettings::directorOverride DisplayName"
     },
     "bae77b9c-d14c-0e40-9251-e4f1d0baf981": {
-      "source": "Camera Component",
+      "source": "Camera",
       "context": "rocks::CameraComponent DisplayName"
     },
     "bb0e9fae-ed79-0187-32c9-edecc7f6983f": {
@@ -4473,7 +4477,7 @@
       "context": "rocks::LightComponent::contactShadowLengthInWorldSpace_ DisplayName"
     },
     "bb35232c-173b-fd81-f9c8-d13b4a26a3e9": {
-      "source": "Height Fog Component",
+      "source": "Height Fog",
       "context": "rocks::HeightFogComponent DisplayName"
     },
     "bb5a8b2a-0aeb-a234-29be-af175bc96622": {
@@ -4489,7 +4493,7 @@
       "context": "rocks::SceneComponent::absoluteRotation_ Help"
     },
     "bb6d1410-cb90-1659-19ee-b067ce77085f": {
-      "source": "Light Bake Portal Component",
+      "source": "Light Bake Portal",
       "context": "rocks::LightBakePortalComponent DisplayName"
     },
     "bc07e549-371c-e238-cc43-c3ca7c5148af": {
@@ -4521,7 +4525,7 @@
       "context": "rocks::TickSettings::priority Help"
     },
     "bd63614d-3e47-089e-501c-184303e43499": {
-      "source": "Spot Light Component",
+      "source": "Spot Light",
       "context": "rocks::SpotLightComponent DisplayName"
     },
     "bdc3461f-9d64-13e8-0793-4689b016eca1": {
@@ -4551,6 +4555,10 @@
     "be14914e-e71a-0d7d-f541-7013e03c02bb": {
       "source": "Source Soft Angle",
       "context": "rocks::DirectionalLightComponent::lightSourceSoftAngle_ DisplayName"
+    },
+    "be1f4ecc-2beb-9606-ff8d-c64be2d4d028": {
+      "source": "Label",
+      "context": "rocks::Component::label_ DisplayName"
     },
     "be45407c-e256-9483-5649-1991825d2c19": {
       "source": "Override Auto Exposure Bias",
@@ -4753,7 +4761,7 @@
       "context": "rocks::NavAvoidanceMask::Group13 DisplayName"
     },
     "c7ef753b-9f7d-f3f0-bb18-22772e1e8f39": {
-      "source": "Sky Atmosphere Component",
+      "source": "Sky Atmosphere",
       "context": "rocks::SkyAtmosphereComponent DisplayName"
     },
     "c819a08c-5296-bc92-2288-fc835471f3e4": {
@@ -4797,7 +4805,7 @@
       "context": "rocks::DecalComponent::fadeStartDelay_ Help"
     },
     "c9d82323-0965-d7e1-148b-11766b90e512": {
-      "source": "Volumetric Cloud Component",
+      "source": "Volumetric Cloud",
       "context": "rocks::VolumetricCloudComponent DisplayName"
     },
     "ca0505f4-5436-b4f0-9e67-910e88fb0a4b": {
@@ -5009,7 +5017,7 @@
       "context": "rocks::PhysicsHandleComponent::angularDamping_ DisplayName"
     },
     "d1a0c495-cb98-5d5f-3828-fff5578d2650": {
-      "source": "Projectile Movement Component",
+      "source": "Projectile Movement",
       "context": "rocks::ProjectileMovementComponent DisplayName"
     },
     "d1ba88a5-55d5-724c-b3e7-0b7dc99cfaba": {
@@ -5089,7 +5097,7 @@
       "context": "rocks::LocalFogVolumeComponent::fogAlbedo_ DisplayName"
     },
     "d411dbd9-20ba-2ba8-9a6f-b6f5897ff175": {
-      "source": "Sphere Component",
+      "source": "Sphere Collision",
       "context": "rocks::SphereComponent DisplayName"
     },
     "d430dfce-29cf-62d2-4a8f-a22d68eea3f7": {
@@ -5136,6 +5144,10 @@
       "source": "Light Component Base",
       "context": "rocks::LightComponentBase DisplayName"
     },
+    "d7642a21-5862-c75c-e8b5-74d6debb1664": {
+      "source": "Utility",
+      "context": "Category Utility"
+    },
     "d774f608-875d-336d-2f90-011406e0e9e5": {
       "source": "Crop preset a new cinematic camera starts with.",
       "context": "rocks::CinematicCameraSettings::defaultCropPresetName Help"
@@ -5177,7 +5189,7 @@
       "context": "Category Reflection Capture"
     },
     "d8f61a21-f3b8-1106-457f-d0410fa7bfc2": {
-      "source": "Volume Lightmap Density Volume Component",
+      "source": "Volume Lightmap Density Volume",
       "context": "rocks::VolumeLightmapDensityVolumeComponent DisplayName"
     },
     "d910364c-acfb-d52e-8ee7-b3f77ec6ba2c": {
@@ -5216,8 +5228,12 @@
       "source": "Override Tonemapping Method",
       "context": "rocks::PostProcessSettings::overrideTonemappingMethod DisplayName"
     },
+    "db08784f-7bc3-0bc4-173f-97e7f9ffef2b": {
+      "source": "Lights",
+      "context": "Category Lights"
+    },
     "db96aef3-5de0-7c80-bf58-a5dee970332c": {
-      "source": "Rotating Movement Component",
+      "source": "Rotating Movement",
       "context": "rocks::RotatingMovementComponent DisplayName"
     },
     "dbbfd495-dd08-edd9-4e85-4233b046f442": {
@@ -5325,7 +5341,7 @@
       "context": "Category Projectile Bounces"
     },
     "e001ca83-c53b-7436-e957-922d7f7ab946": {
-      "source": "Scene Component",
+      "source": "Scene",
       "context": "rocks::SceneComponent DisplayName"
     },
     "e0621332-4343-283b-ca1f-64903ece37bf": {
@@ -5333,7 +5349,7 @@
       "context": "rocks::CameraComponent::orthoWidth_ DisplayName"
     },
     "e0705c1e-3da3-12ba-ee68-d9885e68f054": {
-      "source": "Box Component",
+      "source": "Box Collision",
       "context": "rocks::BoxComponent DisplayName"
     },
     "e092cb10-77ef-f12b-7a4a-d781726f9910": {
@@ -5469,7 +5485,7 @@
       "context": "rocks::VolumetricCloudComponent::planetRadius_ DisplayName"
     },
     "e5b3072c-8cd8-deb5-ee11-8c9a28691755": {
-      "source": "Cinematic Camera Component",
+      "source": "Cinematic Camera",
       "context": "rocks::CinematicCameraComponent DisplayName"
     },
     "e5cd2456-e2df-7695-769e-c30f062f5a6d": {
@@ -5501,7 +5517,7 @@
       "context": "rocks::DirectionalLightComponent::occlusionMaskDarkness_ Help"
     },
     "e6ddd566-9d35-4d01-c84a-e642d5dba346": {
-      "source": "Decal Component",
+      "source": "Decal",
       "context": "rocks::DecalComponent DisplayName"
     },
     "e6ee225e-fae2-e25f-2001-c0695fa0949e": {
@@ -5509,7 +5525,7 @@
       "context": "rocks::LightComponent::contactShadowLength_ DisplayName"
     },
     "e72219f5-c0a2-0add-1063-cbd6015b8150": {
-      "source": "Capsule Component",
+      "source": "Capsule Collision",
       "context": "rocks::CapsuleComponent DisplayName"
     },
     "e726200d-5dff-1bbe-1c50-8a980637ea7b": {
@@ -5519,6 +5535,10 @@
     "e7800d99-643f-1f13-2707-b0e0da090e96": {
       "source": "Group 1",
       "context": "rocks::NavAvoidanceMask::Group1 DisplayName"
+    },
+    "e7a38342-f5ae-bb7a-a0eb-7838fd3ab0b5": {
+      "source": "Component",
+      "context": "Category Component"
     },
     "e82c9e1d-8ad9-f0dd-4308-d5cf0970f497": {
       "source": "Fog Cutoff Distance",
@@ -5537,7 +5557,7 @@
       "context": "rocks::DirectionalLightComponent::cloudShadowOnSurfaceStrength_ Help"
     },
     "e9296dd5-1c63-9c3a-261e-59201a69bad5": {
-      "source": "Sphere Reflection Capture Component",
+      "source": "Sphere Reflection Capture",
       "context": "rocks::SphereReflectionCaptureComponent DisplayName"
     },
     "e9678de1-0210-dab3-c350-4e7d76659fa6": {
@@ -5697,7 +5717,7 @@
       "context": "rocks::RendererStencilMask::Mask4 DisplayName"
     },
     "f008fc90-f081-c65f-336e-0f0e5f946124": {
-      "source": "Local Fog Volume Component",
+      "source": "Local Fog Volume",
       "context": "rocks::LocalFogVolumeComponent DisplayName"
     },
     "f03a16ce-7087-1522-5961-c1d9578b3b42": {
@@ -5845,7 +5865,7 @@
       "context": "rocks::PointLightComponent::sourceRadius_ Help"
     },
     "f52693b2-35a2-e45b-6745-ce013a9b6632": {
-      "source": "Directional Light Component",
+      "source": "Directional Light",
       "context": "rocks::DirectionalLightComponent DisplayName"
     },
     "f52c161b-f6cf-63e0-2f53-404dd62ac9c4": {
@@ -6101,7 +6121,7 @@
       "context": "rocks::NavMovementComponent DisplayName"
     },
     "ffea2b33-1860-1df7-24ca-8e074e2a5019": {
-      "source": "Path Mover Component",
+      "source": "Path Mover",
       "context": "rocks::PathMoverComponent DisplayName"
     }
   }

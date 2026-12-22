@@ -105,7 +105,7 @@
       "context": "rocks::PathFollowingComponent::minAgentHalfHeightPct_ Help"
     },
     "10a07835-1dc2-af33-8db9-a78910c8eebd": {
-      "source": "Character Movement Component",
+      "source": "Character Movement",
       "context": "rocks::CharacterMovementComponent DisplayName"
     },
     "117514a7-710f-c457-6bf7-adb4f460221a": {
@@ -433,7 +433,7 @@
       "context": "Category Oscillation"
     },
     "41238f13-6d01-4f7e-0e61-97351d396275": {
-      "source": "Camera Shake Source Component",
+      "source": "Camera Shake Source",
       "context": "rocks::CameraShakeSourceComponent DisplayName"
     },
     "4188bf4d-abf3-2f90-9959-ae3c6bf48bf6": {
@@ -613,7 +613,7 @@
       "context": "rocks::CrowdFollowingComponent::slowdownAtGoal_ DisplayName"
     },
     "5ea411c6-4472-24c4-fd96-8c28992d09c3": {
-      "source": "Path Following Component",
+      "source": "Path Following",
       "context": "rocks::PathFollowingComponent DisplayName"
     },
     "5ed70028-5641-cb1a-74ce-37aeb89f2bcc": {
@@ -1409,7 +1409,7 @@
       "context": "rocks::CameraShakePlaySpace::CameraLocal DisplayName"
     },
     "e6bac949-2891-767f-8266-db628d96670b": {
-      "source": "Crowd Following Component",
+      "source": "Crowd Following",
       "context": "rocks::CrowdFollowingComponent DisplayName"
     },
     "e6f640f0-a2b4-4c31-333e-4c0566a5c48e": {
@@ -1425,7 +1425,7 @@
       "context": "rocks::PathFollowingResultCode::Aborted DisplayName"
     },
     "e9f84d70-2927-dfc1-23eb-4f7970f64c73": {
-      "source": "Input Component",
+      "source": "Input",
       "context": "rocks::InputComponent DisplayName"
     },
     "eaf01fca-6451-f3fd-3dd0-db98e63db09f": {

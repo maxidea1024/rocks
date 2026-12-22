@@ -5,6 +5,12 @@
   "domain": "Inspector",
   "use": "tools",
   "texts": {
+    "Inspector.AddComponent": {
+      "source": "Add"
+    },
+    "Inspector.AddComponentToolTip": {
+      "source": "Adds a new component to this actor"
+    },
     "Inspector.Asset.Browse": {
       "source": "Browse"
     },
@@ -47,6 +53,18 @@
     "Inspector.Combo.None": {
       "source": "None"
     },
+    "Inspector.ComponentCatalog.BasicShapes": {
+      "source": "Basic Shapes"
+    },
+    "Inspector.ComponentCatalog.Common": {
+      "source": "Common"
+    },
+    "Inspector.ComponentCatalog.Custom": {
+      "source": "Custom"
+    },
+    "Inspector.ComponentPicker.Search": {
+      "source": "Search Components"
+    },
     "Inspector.ComponentTree.ActorName": {
       "source": "{Name} (Instance)"
     },
@@ -55,6 +73,45 @@
     },
     "Inspector.ComponentTree.DeclaredName": {
       "source": "{Type} ({Field})"
+    },
+    "Inspector.ComponentTree.Drag.Many": {
+      "source": "the selected components"
+    },
+    "Inspector.ComponentTree.Drop.Attach": {
+      "source": "Drop here to attach {Name} to {Target}."
+    },
+    "Inspector.ComponentTree.Drop.Attached": {
+      "source": "{Name} is already attached to {Target}."
+    },
+    "Inspector.ComponentTree.Drop.Child": {
+      "source": "Cannot attach {Name} to one of its children."
+    },
+    "Inspector.ComponentTree.Drop.ClassComponent": {
+      "source": "The selected component is part of the actor class and cannot be moved."
+    },
+    "Inspector.ComponentTree.Drop.Detach": {
+      "source": "Drop here to detach {Name} from {Target}."
+    },
+    "Inspector.ComponentTree.Drop.EditorOnly": {
+      "source": "Cannot attach game components to editor-only ones."
+    },
+    "Inspector.ComponentTree.Drop.NotScene": {
+      "source": "The selected component is not a scene component and cannot be attached to other components."
+    },
+    "Inspector.ComponentTree.Drop.Self": {
+      "source": "Cannot attach {Name} to itself."
+    },
+    "Inspector.ComponentTree.Drop.Some": {
+      "source": "One or more of the selected components cannot be attached."
+    },
+    "Inspector.ComponentTree.Drop.Static": {
+      "source": "Cannot attach Static components to movable ones."
+    },
+    "Inspector.ComponentTree.Drop.Stationary": {
+      "source": "Cannot attach Stationary components to movable ones."
+    },
+    "Inspector.ComponentTree.Drop.TargetNotScene": {
+      "source": "Cannot attach to this component as it is not a scene component."
     },
     "Inspector.ComponentTree.False": {
       "source": "False"
@@ -67,6 +124,12 @@
     },
     "Inspector.ComponentTree.Mobility.Stationary": {
       "source": "Stationary"
+    },
+    "Inspector.ComponentTree.Rename.Taken": {
+      "source": "This name is already in use."
+    },
+    "Inspector.ComponentTree.Rename.TooLong": {
+      "source": "The name is too long."
     },
     "Inspector.ComponentTree.SceneToolTip": {
       "source": "Class: {Class}\nSource: {Source}\nMobility: {Mobility}\nEditor Only: {EditorOnly}"
