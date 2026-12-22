@@ -2,6 +2,7 @@
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetReimportObserver.h>
 #include <AssetDatabase/EditorCopyFields.h>
 #include <AssetDatabase/EditorPackageCloseGuard.h>
 #include <AssetDatabase/EditorPackageUndoRetention.h>
@@ -185,6 +186,24 @@ enum class EditorFileCheck : uint8 {
     NotSaved
 };
 
+// 열린 패키지 하나의 임포트 상태다(Docs/Design/MeshEditor 10.10절 4): 임포트 기록과 저장 순서로,
+// 열린 채 재임포트가 바꾸고 실행 취소가 되돌린다. 칸의 뜻은 EditorPackageInfo의 같은 이름이다.
+struct EditorImportState {
+    explicit EditorImportState(Allocator& allocator) noexcept
+        : record(allocator), importOwner(allocator), saveFirst(allocator) {
+    }
+
+    EditorImportState(EditorImportState&&) noexcept = default;
+    EditorImportState& operator=(EditorImportState&&) noexcept = default;
+
+    // other를 복사한다. 오류: 할당 실패(바꾸지 않는다).
+    ROCKS_ASSETDATABASE_API Result<void> TryAssign(const EditorImportState& other) noexcept;
+
+    Array<uint8> record;
+    Array<PackageDependencyEntry> importOwner;
+    Array<AssetId> saveFirst;
+};
+
 // 새 대표 에셋의 공개 전 초기화다(EditorPackageSet::Create — asset-new의 대입 묶음, 7.1절 15
 // A2c3). Create가 패키지·대표 에셋을 만든 트랜잭션에서 공개 전에 한 번 부른다.
 //
@@ -231,7 +250,8 @@ inline constexpr BulkCodec EditorPackageBulkCodec = BulkCodec::Zstd;
 struct EditorPackageInfo {
     explicit EditorPackageInfo(Allocator& allocator) noexcept
         : fileName(allocator), logicalPath(allocator), unresolved(allocator),
-          importRecord(allocator), importOwner(allocator), overrides(allocator) {
+          importRecord(allocator), importOwner(allocator), saveFirst(allocator),
+          overrides(allocator) {
     }
 
     EditorPackageInfo(EditorPackageInfo&&) noexcept = default;
@@ -260,6 +280,10 @@ struct EditorPackageInfo {
     // 만든다).
     Array<uint8> importRecord;
     Array<PackageDependencyEntry> importOwner;
+    // 이 패키지보다 먼저 저장해야 하는 패키지다(Docs/Design/MeshEditor 10.10절 5 — 열린 채
+    // 재임포트가 주 출력에 넣는다, 저장이 성공하면 비운다). 지금 실제로 먼저 저장할 것은
+    // PendingSaves가 준다.
+    Array<AssetId> saveFirst;
     // 편집 세대(MarkDirty·SetDirty마다 오른다)와 dirty, 아직 파일이 없는 새 패키지인지다.
     uint64 generation = 0;
     // 열기가 끝났을 때의 세대다. dirty여도 세대가 이 값이면 여는 동안의 원본 재구성만 있었다(다시
@@ -484,7 +508,8 @@ public:
     // InvalidArgument(related = 첫 대상), 새 패키지의 대상이 이미 있거나 색인에 같은 경로 키
     // DuplicatePath / AlreadyExists, 외부 변경(대상의 지문이 열 때와 다름·대상 없음·대상 헤더 손상)
     // ExternalModification / StaleHandle, 대표 에셋 찾기·타입 조회·hook 오류(진단 None),
-    // Create의 초기화 안에서 부르면 Busy, WritePackage의 진단, 파일
+    // Create의 초기화 안에서 부르면 Busy(related 없음), 먼저 저장해야 하는 패키지가 남음 Busy(진단
+    // None, related = 그 패키지 — PendingSaves), WritePackage의 진단, 파일
     // 만들기·쓰기·Flush·Close·Replace·디렉터리 만들기의 IO(진단 None과 그 오류 — 임시 파일을
     // 지운다), 재검증 실패(그 진단 — writer·sink 결함), 할당 실패. 교체 뒤의 일(저장소 다시
     // 잇기·색인 갱신)은 교체 전에 준비하므로 교체가 끝나면 실패하지 않는다(7.1절 15).
@@ -680,12 +705,14 @@ public:
     // 부른다. hook 표가 없거나 hook이 없으면 아무것도 하지 않는다. 경고는 warnings(있으면)에
     // SourceRebuildWarning으로 붙는다. cause·changed는 sink의 Cause·ChangedSource다(changed는
     // Propagate일 때 재임포트한 원소). rebuilt가 있으면 hook이 원본을 실제로 다시 썼는지를 둔다
-    // (sink MarkRebuilt). 오류: asset이 열려 있지 않음 NotFound, 타입 조회 오류, hook의 오류(진단은
-    // failure).
+    // (sink MarkRebuilt). observer가 있으면 hook이 object를 쓰기 직전(sink BeforeWrite)에 한 번
+    // 알린다. 오류: asset이 열려 있지 않음 NotFound, 타입 조회 오류, hook·observer의 오류(진단은
+    // failure), observer가 있는데 hook이 알리지 않고 씀 InvalidArgument(Error 로그 — hook 버그).
     Result<void> RebuildSource(ObjectHandle object, AssetId asset,
                                Span<const StringView> assignedFields, AssetSourceRebuildCause cause,
                                ObjectHandle changed, Array<EditorWarning>* warnings,
-                               AssetDiagnostic* failure, bool* rebuilt = nullptr) noexcept;
+                               AssetDiagnostic* failure, bool* rebuilt = nullptr,
+                               AssetReimportObserver* observer = nullptr) noexcept;
 
     // 이동하는 열린 패키지의 경로를 바꿀 준비를 한다(7.1절 17 A2e2). 저장된 패키지는 from과 같은
     // 마운트이고 fileName이 fromFile(그 마운트 Content 상대 OS 이름 — 파일 또는 디렉터리, 이동하는
@@ -821,6 +848,47 @@ public:
     // 것이다 (검증하지 않는다 — 저장의 writer가 쓴다). 오류: Initialize 전 InvalidArgument, 열리지
     // 않음 NotFound, 할당 실패(바꾸지 않는다).
     Result<void> SetImportRecord(AssetId id, Span<const uint8> bytes, AssetId owner) noexcept;
+
+    // 열린 패키지 id의 임포트 상태를 out에 복사한다(Docs/Design/MeshEditor 10.10절 4). 오류:
+    // 열리지 않음 NotFound, 할당 실패(out 그대로).
+    Result<void> CopyImportState(AssetId id, EditorImportState& out) const noexcept;
+    // 열린 패키지 id의 임포트 상태를 state로 바꾼다. 할당하지 않고 dirty도 바꾸지 않는다(부르는
+    // 쪽이 MarkDirty하거나, 실행 취소면 기록부가 dirty를 정한다). 오류: 열리지 않음 NotFound(state
+    // 그대로).
+    //
+    // 사용 예(되돌리기):
+    //   EditorImportState old(allocator);
+    //   if (auto copied = set.CopyImportState(id, old); !copied) { return copied; }
+    //   ... 바꾼다 ...
+    //   (void)set.SetImportState(id, Move(old));
+    Result<void> SetImportState(AssetId id, EditorImportState&& state) noexcept;
+
+    // id를 저장하기 전에 저장해야 하는 패키지를 저장할 순서로 out에 둔다(Docs/Design/MeshEditor
+    // 10.10절 5): saveFirst의 열려 있고 dirty인 패키지와, 그 패키지들이 다시 먼저 저장할 것이다. id
+    // 자신은 넣지 않는다. 서로 가리키는 패키지끼리는 앞뒤가 없으므로 한 번씩만 넣고, 그 가운데 id와
+    // 서로 가리키는 것은 out의 끝 mutual개다. 그 앞에 하나라도 있으면 Save(id)가 Busy다(서로
+    // 가리키는 것은 막지 않는다 — 막으면 어느 것도 저장할 수 없다). 열리지 않은 id는 빈 목록이다.
+    // 오류: 할당 실패(out은 비운다).
+    //
+    // 사용 예(함께 저장):
+    //   Array<AssetId> first(allocator);
+    //   if (auto listed = set.PendingSaves(id, first); !listed) { return listed; }
+    //   for (AssetId each : first) { ... set.Save(each, lock, {}) ... }
+    //   ... set.Save(id, lock, options) ...
+    Result<void> PendingSaves(AssetId id, Array<AssetId>& out,
+                              usize* mutual = nullptr) const noexcept;
+
+    // 열린 패키지 id를 지금 저장할 수 있는지 디스크와 함께 본다(쓰지 않는다 — 열린 채 재임포트가
+    // 객체를 고치기 전에 부른다). 오류(failure 진단, asset = id): 열리지 않음 NotFound, 더 새 형식
+    // NewerVersion / Unsupported, 쓰기 보호·OS 읽기 전용 파일 PermissionDenied(진단 None), 미해결
+    // 참조 MissingDependency / InvalidArgument(related), 파일이 밖에서 바뀌었거나 사라짐
+    // ExternalModification / StaleHandle, 파일 읽기 오류, 할당 실패. 저장하지 않은 새 패키지는
+    // 파일을 보지 않는다.
+    Result<void> CheckWritable(AssetId id, AssetDiagnostic* failure = nullptr) const noexcept;
+
+    // 지금 열린 패키지 id를 모두 out에 둔다(id 순 — CloseOpened·CloseTemporary의 before). 오류:
+    // 할당 실패(out은 정해지지 않는다 — before로 쓰지 않는다).
+    Result<void> CollectOpen(Array<AssetId>& out) const noexcept;
 
     // 열린 패키지 수와 id 순 i번째 정보다.
     usize Count() const noexcept {

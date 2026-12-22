@@ -357,6 +357,85 @@ TEST(AssetEditing_BusyDuringDrag) {
     CHECK(scene.History().UndoCount() == 2);
 }
 
+// 먼저 저장할 패키지가 있는 저장(Docs/Design/MeshEditor 10.10절 5): 집합의 저장은 Busy로 거부하고,
+// AssetEditing::Save가 그것부터 저장해 alsoSaved로 준다. 앞선 저장이 실패하면 거기서 멈추고 순서가
+// 남는다. 앞선 패키지가 깨끗하면 함께 저장하지 않는다.
+TEST(AssetEditing_SavesPendingPackagesFirst) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    AssetDocument* hero = scene.Open(HeroEditId);
+    AssetDocument* other = scene.Open(OtherEditId);
+    REQUIRE(hero != nullptr && other != nullptr);
+    const auto edit = [&](int32 value) noexcept {
+        EditorImportState state(env.allocator);
+        return scene.SetLevel(*hero, HeroEditId, value).IsSuccess() &&
+               scene.SetLevel(*other, OtherEditId, value).IsSuccess() &&
+               scene.set->CopyImportState(FixedId(HeroEditId), state) &&
+               state.saveFirst.TryPushBack(FixedId(OtherEditId)) &&
+               scene.set->SetImportState(FixedId(HeroEditId), Move(state));
+    };
+    REQUIRE(edit(EditedLevel));
+    AssetDiagnostic failure;
+    CHECK(ErrorOf(scene.set->Save(FixedId(HeroEditId), scene.lock, EditorSaveOptions{}, nullptr,
+                                  &failure)) == ErrorCode::Busy);
+    CHECK(failure.related == FixedId(OtherEditId));
+
+    Array<AssetId> also(env.allocator);
+    scene.project.files.faults.replace = asset_database_test::MemoryError;
+    CHECK(ErrorOf(scene.editing->Save(FixedId(HeroEditId), scene.lock, EditorSaveOptions{}, nullptr,
+                                      nullptr, &also)) != ErrorCode::None);
+    scene.project.files.faults.replace = platform::FileStatus{};
+    CHECK(also.IsEmpty() && scene.Info(OtherEditId).saves == 1);
+    CHECK(scene.Info(HeroEditId).dirty && scene.Info(HeroEditId).saves == 1);
+    CHECK(scene.Info(HeroEditId).saveFirst.Size() == 1);
+
+    REQUIRE(scene.editing->Save(FixedId(HeroEditId), scene.lock, EditorSaveOptions{}, nullptr,
+                                nullptr, &also));
+    CHECK(also.Size() == 1 && also[0] == FixedId(OtherEditId));
+    CHECK(!scene.Info(HeroEditId).dirty && !scene.Info(OtherEditId).dirty);
+    CHECK(scene.Info(HeroEditId).saves == 2 && scene.Info(OtherEditId).saves == 2);
+    CHECK(scene.Info(HeroEditId).saveFirst.IsEmpty());
+
+    REQUIRE(edit(EditedLevel + 1));
+    REQUIRE(scene.editing->Save(FixedId(OtherEditId), scene.lock));
+    REQUIRE(scene.editing->Save(FixedId(HeroEditId), scene.lock, EditorSaveOptions{}, nullptr,
+                                nullptr, &also));
+    CHECK(also.IsEmpty() && scene.Info(OtherEditId).saves == 3);
+
+    // 서로 먼저 저장하라고 가리켜도 어느 쪽에서 시작하든 둘 다 저장된다.
+    const auto pointBack = [&]() noexcept {
+        EditorImportState state(env.allocator);
+        return scene.set->CopyImportState(FixedId(OtherEditId), state) &&
+               state.saveFirst.TryPushBack(FixedId(HeroEditId)) &&
+               scene.set->SetImportState(FixedId(OtherEditId), Move(state));
+    };
+    const uint64 starts[] = {HeroEditId, OtherEditId};
+    int32 level = EditedLevel + 2;
+    for (uint64 start : starts) {
+        REQUIRE(edit(level++) && pointBack());
+        REQUIRE(scene.editing->Save(FixedId(start), scene.lock, EditorSaveOptions{}, nullptr,
+                                    nullptr, &also));
+        CHECK(also.Size() == 1 && !scene.Info(HeroEditId).dirty && !scene.Info(OtherEditId).dirty);
+        CHECK(scene.Info(HeroEditId).saveFirst.IsEmpty() &&
+              scene.Info(OtherEditId).saveFirst.IsEmpty());
+    }
+
+    // 먼저 저장할 문서가 끌기 중이면 아무것도 저장하지 않는다.
+    REQUIRE(edit(level));
+    PropertyPathBuffer path;
+    REQUIRE(scene.LevelPath(OtherEditId, path));
+    const ObjectHandle targets[] = {scene.Representative(OtherEditId)};
+    auto begun = scene.commands.BeginInteractive(scene.Header(*other), targets, path.View());
+    REQUIRE(begun.IsSuccess());
+    const uint64 saves = scene.Info(HeroEditId).saves;
+    CHECK(ErrorOf(scene.editing->Save(FixedId(HeroEditId), scene.lock, EditorSaveOptions{}, nullptr,
+                                      nullptr, &also)) == ErrorCode::Busy);
+    CHECK(also.IsEmpty() && scene.Info(HeroEditId).saves == saves && scene.Info(OtherEditId).dirty);
+    REQUIRE(scene.commands.CancelDocumentDrags(other->Id()));
+}
+
 // 문서 닫기는 그 문서의 선택 단계를 뗀다: 선택만 있던 기록(되돌린 것 포함)은 빠지고 장벽은
 // 내려간다. 내용 단계가 함께 든 기록은 남아 undo된다(뗀 선택은 바꾸지 않는다).
 TEST(AssetEditing_CloseDocumentDetachesSelection) {

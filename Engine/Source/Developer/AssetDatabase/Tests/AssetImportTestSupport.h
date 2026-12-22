@@ -25,6 +25,7 @@
 //   edit=<AssetId>,…          EditAsset(그 id)로 연 TestAsset의 value를 1 늘린다(A2f4 — 같은 id를
 //   다시 적으면 또 늘린다, 실패하면 그 오류로 끝낸다)
 //   editmember=<번호>         EditAsset(MemberAsset(번호))(A2f4 거부 시험)
+//   ignoreedit=1              edit의 거부를 무시하고 성공한다(잘못된 임포터 대역)
 // 옵션 TestImportOptions{scale, failAt}: failAt 1이면 원본을 읽은 뒤 Fail(InvalidSource,
 // InvalidArgument, 5), 2면 주 출력을 만든 뒤 Failure(Busy)(진단 없이), 3이면 모든 출력 뒤 Fail.
 // 역할 변형(roles px·nx)은 두 원본의 value를 더한다.
@@ -301,6 +302,11 @@ public:
                 auto edited = context.EditAsset(id.Value());
                 if (!edited) {
                     lastEditError = edited.Error();
+                    StringView ignored;
+                    if (FindLine(first, "ignoreedit", ignored)) {
+                        return Result<void>::Success();
+                    }
+
                     return Result<void>::Failure(edited.Error());
                 }
 

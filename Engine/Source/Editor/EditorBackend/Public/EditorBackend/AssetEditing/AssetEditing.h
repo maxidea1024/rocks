@@ -109,10 +109,16 @@ public:
     // 오류다(failure 진단은 code None·error·asset). 오류: 시작 전 NotReady, 앞검사 Busy, 대표 객체
     // 타입 조회 오류, 기록하지 않는 편집 구간을 열지 못함(그 오류 — hook을 부르지 않는다), hook의
     // 오류, 집합 Save의 오류(ExternalModification 포함 — failure 진단).
+    //
+    // id보다 먼저 저장해야 하는 패키지(EditorPackageSet::PendingSaves — 재임포트의 주 출력)가
+    // 있으면 그 순서로 함께 저장하고 그 id를 alsoSaved에 둔다(Docs/Design/MeshEditor 10.10절 5).
+    // 앞검사는 모든 대상에 먼저 하고, 하나라도 저장하지 못하면 id를 저장하지 않고 그 오류다(먼저
+    // 저장한 것은 저장된 채이고 alsoSaved에 있다). options는 id에만 쓴다(함께 저장하는 것은 기본
+    // 옵션이다 — 사용자가 id에 한 선택으로 다른 파일을 덮지 않는다).
     Result<void> Save(AssetId id, const AssetDatabaseLock& lock,
                       const EditorSaveOptions& options = {},
-                      Array<EditorWarning>* warnings = nullptr,
-                      AssetDiagnostic* failure = nullptr) noexcept;
+                      Array<EditorWarning>* warnings = nullptr, AssetDiagnostic* failure = nullptr,
+                      Array<AssetId>* alsoSaved = nullptr) noexcept;
 
     // 열린 패키지 id를 닫는다(19.5절 — 앞검사를 모두 끝낸 뒤 바꾼다). dirty(저장하지 않은 새 패키지
     // 포함)면 discard가 참이어야 한다. 닫기는 집합 Close가 하고 guard가 기록부를 Reset하고 그

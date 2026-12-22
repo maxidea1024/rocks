@@ -2275,6 +2275,23 @@ Result<void> EditorPackageSet::PlanSave(EditorPackageInfo& info, const EditorSav
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 먼저 저장해야 하는 패키지가 남아 있으면 거부한다(주 출력만 저장되면 다음 최신 판정이 틀린다 —
+    // Docs/Design/MeshEditor 10.10절 5). 서로 먼저 저장하라고 가리키는 것끼리는 막지 않는다.
+    if (!info.saveFirst.IsEmpty()) {
+        Array<AssetId> pending(allocator);
+        usize mutual = 0;
+        if (auto listed = PendingSaves(id, pending, &mutual); !listed) {
+            return fail(AssetDiagnosticCode::None, listed.Error());
+        }
+
+        if (pending.Size() > mutual) {
+            diagnostic = editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::None,
+                                                                 ErrorCode::Busy, id);
+            diagnostic.related = pending[0];
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+    }
+
     plan.startGeneration = info.generation;
     plan.mount = info.mount;
     if (info.unsaved) {
@@ -2767,10 +2784,12 @@ class RebuildSink final : public AssetSourceRebuildSink {
 public:
     RebuildSink(ObjectRegistry& registry, const ObjectAccessContext& access,
                 Span<const EditorPackageInfo> open, const EditorPackageInfo& target,
-                AssetSourceRebuildCause cause, ObjectHandle changed, Array<EditorWarning>* warnings,
-                AssetDiagnostic* failure) noexcept
-        : registry_(registry), access_(access), open_(open), target_(target), cause_(cause),
-          changed_(changed), warnings_(warnings), failure_(failure) {
+                ObjectHandle object, AssetSourceRebuildCause cause, ObjectHandle changed,
+                Array<EditorWarning>* warnings, AssetDiagnostic* failure,
+                AssetReimportObserver* observer) noexcept
+        : registry_(registry), access_(access), open_(open), target_(target), object_(object),
+          cause_(cause), changed_(changed), warnings_(warnings), failure_(failure),
+          observer_(observer) {
     }
 
     Result<Span<const uint8>> ReadBulk(ObjectHandle object,
@@ -2813,8 +2832,23 @@ public:
         return changed_;
     }
 
+    Result<void> BeforeWrite() noexcept override {
+        if (observer_ == nullptr || announced_) {
+            return Result<void>::Success();
+        }
+
+        auto allowed = observer_->OnBeforeWrite(target_.id, object_);
+        announced_ = static_cast<bool>(allowed);
+        return allowed;
+    }
+
     void MarkRebuilt() noexcept override {
         rebuilt_ = true;
+    }
+
+    // 알릴 곳이 있는데 알리지 않고 다시 썼는지다(hook 버그).
+    bool WroteUnannounced() const noexcept {
+        return rebuilt_ && observer_ != nullptr && !announced_;
     }
 
     bool Rebuilt() const noexcept {
@@ -2855,11 +2889,14 @@ private:
     const ObjectAccessContext& access_;
     Span<const EditorPackageInfo> open_;
     const EditorPackageInfo& target_;
+    ObjectHandle object_;
     AssetSourceRebuildCause cause_;
     ObjectHandle changed_;
     bool rebuilt_ = false;
+    bool announced_ = false;
     Array<EditorWarning>* warnings_;
     AssetDiagnostic* failure_;
+    AssetReimportObserver* observer_;
 };
 
 } // namespace
@@ -2868,7 +2905,8 @@ Result<void> EditorPackageSet::RebuildSource(ObjectHandle object, AssetId asset,
                                              Span<const StringView> assignedFields,
                                              AssetSourceRebuildCause cause, ObjectHandle changed,
                                              Array<EditorWarning>* warnings,
-                                             AssetDiagnostic* failure, bool* rebuilt) noexcept {
+                                             AssetDiagnostic* failure, bool* rebuilt,
+                                             AssetReimportObserver* observer) noexcept {
     if (rebuilt != nullptr) {
         *rebuilt = false;
     }
@@ -2888,11 +2926,20 @@ Result<void> EditorPackageSet::RebuildSource(ObjectHandle object, AssetId asset,
         return Result<void>::Failure(type.Error());
     }
 
-    RebuildSink sink(*registry_, access, open_.View(), *target, cause, changed, warnings, failure);
+    RebuildSink sink(*registry_, access, open_.View(), *target, object, cause, changed, warnings,
+                     failure, observer);
     Result<void> done = config_.hooks->RebuildSource(*registry_, access, object, type.Value().Id(),
                                                      asset, assignedFields, sink);
     if (rebuilt != nullptr) {
         *rebuilt = sink.Rebuilt();
+    }
+
+    if (done && sink.WroteUnannounced()) {
+        Log::Error(LogEditorPackageSet,
+                   "The source rebuild hook of type {Type} wrote asset {Asset} without calling "
+                   "BeforeWrite; its old value was not recorded",
+                   type.Value().Id(), asset.value);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     return done;
@@ -3352,6 +3399,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     info.mount = plan.mount;
     info.unsaved = false;
     info.missing = false;
+    info.saveFirst.Clear();
     info.logicalPath.Clear();
     if (warnings != nullptr) {
         if (notDurable) {

@@ -6,6 +6,7 @@
 #include <AssetDatabase/AssetClock.h>
 #include <AssetDatabase/AssetImporter.h>
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetReimportObserver.h>
 #include <AssetDatabase/AssetTextResolver.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/ProjectLayout.h>
@@ -85,6 +86,35 @@ struct AssetImportResult {
     String path;
     Array<AssetImportOutput> outputs;
     Array<AssetImportOutput> edited;
+};
+
+// 열린 채 재임포트가 바꾼 임포트 상태 하나다(Docs/Design/MeshEditor 10.10절 4 — 실행 취소 단계가
+// before로, 다시 하기가 after로 EditorPackageSet::SetImportState를 부른다).
+struct AssetImportStateChange {
+    explicit AssetImportStateChange(Allocator& allocator) noexcept
+        : before(allocator), after(allocator) {
+    }
+
+    AssetImportStateChange(AssetImportStateChange&&) noexcept = default;
+    AssetImportStateChange& operator=(AssetImportStateChange&&) noexcept = default;
+
+    AssetId id{};
+    EditorImportState before;
+    EditorImportState after;
+};
+
+// 열린 채 재임포트의 결과다(ReimportOpen).
+struct AssetReimportOpenResult {
+    explicit AssetReimportOpenResult(Allocator& allocator) noexcept
+        : imported(allocator), propagated(allocator), states(allocator) {
+    }
+
+    // 주 출력·다른 출력·임포터가 고친 다른 에셋이다(Reimport의 결과와 같다 — 저장하지는 않았다).
+    AssetImportResult imported;
+    // 재임포트가 퍼져 원본을 다시 만든 에셋이다(묶음 텍스처 등).
+    Array<AssetId> propagated;
+    // 전부터 있던 출력의 임포트 상태 변화다(이번에 만든 출력은 없다 — 실행 취소해도 남는다).
+    Array<AssetImportStateChange> states;
 };
 
 // 추가 출력 키 하나의 지정 id다(7.1절 22 A2g). key는 출력 키 규칙(1–MaxImportOutputKeyBytes
@@ -531,6 +561,39 @@ public:
                           Array<EditorWarning>* warnings = nullptr,
                           AssetDiagnostic* failure = nullptr, bool replaceSources = false) noexcept;
 
+    // 열린 채 재임포트(Docs/Design/MeshEditor 10.10절): Reimport와 같은 일을 열린 객체에 하고
+    // 저장하지 않는다. 고친 패키지는 열린 채 dirty로 남고 저장은 사용자가 한다. 이번에 열었지만
+    // 고치지 않은 패키지(의존, OpenAsset 대상, 다시 쓰지 않은 참조자, 고아 출력)도 열린 채 남는다 —
+    // 실행 취소 기록이 그 객체를 가리킬 수 있어 닫지 않는다. 저장하지 않은 앞선
+    // 재임포트 위에 다시 할 수 있다(기록·출력을 디스크 색인보다 열린 패키지에서 먼저 찾는다).
+    // assignments는 임포트 옵션만이다. 이미 있던 객체마다 쓰기 직전에 observer를 부른다.
+    //
+    // 실패하면 이미 쓴 객체와 이번에 연·만든 패키지를 그대로 두고 돌아온다(임포트 상태는 바뀌지
+    // 않는다). 부르는 쪽이 observer에서 기록한 옛 값으로 되돌린 뒤, 부르기 전에 CollectOpen으로
+    // 적어 둔 before로 EditorPackageSet::CloseTemporary를 부른다. result는 비운다.
+    //
+    // 오류(failure 진단): Reimport와 같되 열려 있음·저장하지 않은 편집의 Busy가 없고, 출력 설정
+    // 대입은 UnknownProperty / InvalidArgument, 고칠 패키지가 EditorPackageSet::CheckWritable을
+    // 통과하지 못함(그 진단 — 출력은 임포터를 부르기 전에 모두 본다), observer의 오류(진단 None).
+    //
+    // 사용 예:
+    //   Array<AssetId> before(allocator);
+    //   if (auto open = set.CollectOpen(before); !open) { return open; }
+    //   AssetReimportOpenResult result(allocator);
+    //   if (auto done = service.ReimportOpen(lock, "/Game/Rock", {}, {}, recorder, diagnostics,
+    //                                        result, &warnings, &failure); !done) {
+    //       recorder.Restore();
+    //       (void)set.CloseTemporary(before.View());
+    //       return done;
+    //   }
+    Result<void>
+    ReimportOpen(const AssetDatabaseLock& lock, StringView path,
+                 Span<const AssetImportSourceInput> overrides,
+                 Span<const reflection_text::TextAssignment> assignments,
+                 AssetReimportObserver& observer, reflection_text::TextDiagnostics& diagnostics,
+                 AssetReimportOpenResult& result, Array<EditorWarning>* warnings = nullptr,
+                 AssetDiagnostic* failure = nullptr, bool replaceSources = false) noexcept;
+
     // 묶음 임포트(7.1절 19 A2f3d UXR11): 서로 Hard로 참조하는 주 출력들(Unreal 교환의 Hard 순환
     // 단위 등)을 한 번에 임포트·재임포트하고 저장한다. 순서: 구성원마다 Import·Reimport와 같은
     // 판정(하나라도 실패하면 아무것도 쓰지 않는다) → 새 구성원의 주 출력을 먼저 만든다(임포터가
@@ -709,11 +772,29 @@ private:
     // 저장·되돌리기). 단일 Import·Reimport는 구성원 하나(group 거짓 — 진단을 묶음 표기로 바꾸지
     // 않는다)다. ImportRun은 구성원 하나의 상태다.
     struct ImportRun;
+    // 열린 채 재임포트의 입력과 결과다(null이면 보통 임포트 — 저장하고 닫는다).
+    struct OpenReimport {
+        AssetReimportObserver& observer;
+        AssetReimportOpenResult& result;
+    };
     Result<void> RunImportGroup(const AssetDatabaseLock& lock,
                                 Span<const AssetImportGroupMember> members,
                                 reflection_text::TextDiagnostics& diagnostics,
                                 Span<AssetImportResult> results, Array<EditorWarning>* warnings,
-                                AssetDiagnostic* failure, bool group) noexcept;
+                                AssetDiagnostic* failure, bool group,
+                                const OpenReimport* open = nullptr) noexcept;
+    // 열린 채 재임포트의 끝이다(MeshEditor 10.10절 4·5): 출력의 임포트 상태와 저장 순서를 만들어
+    // 한꺼번에 넣고 고친 패키지를 dirty로 둔다. 실패하면 아무것도 바꾸지 않는다.
+    Result<void> CommitOpenReimport(ImportRun& run, Span<const AssetId> edited,
+                                    Span<const AssetId> propagated, AssetReimportOpenResult& result,
+                                    Array<EditorWarning>* warnings,
+                                    AssetDiagnostic* failure) noexcept;
+    // 열린 채 재임포트의 기록 출력·고아 입양이다(열린 패키지를 색인보다 먼저 본다).
+    Result<void> CollectOpenOutputs(ImportRun& run, const AssetIndexEntry& main,
+                                    Array<EditorWarning>* warnings,
+                                    AssetDiagnostic* failure) noexcept;
+    Result<void> AddOpenOutput(ImportRun& run, StringView key, AssetId id, TypeId type,
+                               Array<EditorWarning>* warnings, AssetDiagnostic* failure) noexcept;
     Result<void> PrepareImport(ImportRun& run, AssetDiagnostic* failure) noexcept;
     // 새 임포트 경로의 디스크 파일 점유(색인 밖 — 7.1절 22 A2g)다. 있으면 DuplicatePath /
     // AlreadyExists(detail), Stat 오류는 그 오류다.
@@ -731,7 +812,14 @@ private:
     Result<void> CheckRequestedIds(const ImportRun& run, const LogicalPath& path,
                                    const AssetAliasTable& aliases,
                                    AssetDiagnostic* failure) noexcept;
-    Result<void> PrepareReimport(ImportRun& run, Span<const AssetId> before,
+    // 기록의 임포터를 표에서 찾는다(없음 UnsupportedSourceFormat, 기록 버전이 더 새
+    // NewerVersion).
+    Result<void> FindRecordedImporter(Guid importerId, uint32 version, AssetId mainId,
+                                      AssetImporter*& importer, AssetDiagnostic* failure) noexcept;
+    // 색인 요약으로 하는 재임포트 판정이다(소유 기록·임포터·기록 출력의 상태와 열림).
+    Result<void> JudgeIndexedReimport(const AssetIndexEntry& main, Span<const AssetId> before,
+                                      AssetImporter*& importer, AssetDiagnostic* failure) noexcept;
+    Result<void> PrepareReimport(ImportRun& run, Span<const AssetId> before, bool open,
                                  Array<EditorWarning>* warnings, AssetDiagnostic* failure) noexcept;
     Result<void> StageImport(ImportRun& run,
                              Span<const asset_database_detail::ImportGroupMember> members,

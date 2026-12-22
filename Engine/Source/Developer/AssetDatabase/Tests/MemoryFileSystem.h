@@ -64,6 +64,8 @@ struct MemoryFaults {
     platform::FileStatus move{};
     platform::FileStatus stat{};
     const char* statPath = nullptr;
+    // 이 경로(statPath와 같은 형식)의 Stat가 읽기 전용 파일로 답한다.
+    const char* readOnlyPath = nullptr;
     // SyncDirectory의 결과다(NotDurable은 성공처럼 세고 그 상태를 돌려준다).
     platform::FileStatus sync{};
 };
@@ -392,6 +394,8 @@ public:
         info.isLink = node->isLink;
         info.size = node->content.Get() != nullptr ? node->content.Get()->Size() : 0;
         info.modifiedTicks = static_cast<int64>(info.size) + 1 + modifiedShift;
+        info.readOnly =
+            faults.readOnlyPath != nullptr && RelativeOf(target) == StringView(faults.readOnlyPath);
         return {};
     }
 

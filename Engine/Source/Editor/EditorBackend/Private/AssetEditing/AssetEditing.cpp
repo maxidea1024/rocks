@@ -221,7 +221,11 @@ Result<void> AssetEditing::CloseDocument(AssetDocument& document) noexcept {
 
 Result<void> AssetEditing::Save(AssetId id, const AssetDatabaseLock& lock,
                                 const EditorSaveOptions& options, Array<EditorWarning>* warnings,
-                                AssetDiagnostic* failure) noexcept {
+                                AssetDiagnostic* failure, Array<AssetId>* alsoSaved) noexcept {
+    if (alsoSaved != nullptr) {
+        alsoSaved->Clear();
+    }
+
     if (!started_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -235,16 +239,48 @@ Result<void> AssetEditing::Save(AssetId id, const AssetDatabaseLock& lock,
         return idle;
     }
 
-    if (const AssetDocument* document = FindDocument(id);
-        document != nullptr && document->OpenDrags() != 0) {
+    const auto dragging = [this](AssetId one) noexcept {
+        const AssetDocument* document = FindDocument(one);
+        return document != nullptr && document->OpenDrags() != 0;
+    };
+    Array<AssetId> first(allocator_);
+    if (auto listed = set_.PendingSaves(id, first); !listed) {
+        return listed;
+    }
+
+    bool blocked = dragging(id);
+    for (AssetId one : first) {
+        blocked = blocked || dragging(one);
+    }
+
+    if (blocked) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (auto prepared = RunPreSave(id, warnings, failure); !prepared) {
-        return prepared;
+    if (alsoSaved != nullptr) {
+        if (auto reserved = alsoSaved->TryReserve(first.Size()); !reserved) {
+            return reserved;
+        }
     }
 
-    return set_.Save(id, lock, options, warnings, failure);
+    const auto saveOne = [&](AssetId one, const EditorSaveOptions& chosen) noexcept {
+        if (auto prepared = RunPreSave(one, warnings, failure); !prepared) {
+            return prepared;
+        }
+
+        return set_.Save(one, lock, chosen, warnings, failure);
+    };
+    for (AssetId one : first) {
+        if (auto saved = saveOne(one, EditorSaveOptions{}); !saved) {
+            return saved;
+        }
+
+        if (alsoSaved != nullptr) {
+            (void)alsoSaved->TryPushBack(one);
+        }
+    }
+
+    return saveOne(id, options);
 }
 
 Result<void> AssetEditing::RunPreSave(AssetId id, Array<EditorWarning>* warnings,

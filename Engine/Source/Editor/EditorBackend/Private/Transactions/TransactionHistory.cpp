@@ -2614,7 +2614,6 @@ Result<void> TransactionHistory::RecordObject(ObjectHandle object) noexcept {
         } else {
             (void)step->targets.TryPushBack(Move(recorded.Value()));
         }
-
     }
 
     NotePackage(&transaction, object);

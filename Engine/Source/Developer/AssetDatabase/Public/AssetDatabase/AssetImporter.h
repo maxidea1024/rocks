@@ -147,7 +147,8 @@ public:
     // 끝나면(성공·실패 모두) 닫힌다(이미 열려 있던 것은 그대로). 대상 타입은 임포터가 확인한다.
     // 오류: 이 임포트의 자기 출력(Output으로 받는다) InvalidArgument, 색인에 없음 NotFound(진단
     // MissingDependency, related = id), 같은 id 둘 AlreadyExists(진단 DuplicateAssetId), 열기 오류,
-    // 할당 실패.
+    // 할당 실패. 열린 채 재임포트(AssetService::ReimportOpen)는 열린 패키지를 색인보다 먼저
+    // 보고(아직 저장하지 않은 것도 준다), 연 패키지를 닫지 않는다.
     virtual Result<ObjectHandle> OpenAsset(AssetId asset) noexcept = 0;
     // 이번 실행의 출력·묶음 구성원이 아닌 기존 에셋을 고칠 대상으로 열어 대표 객체를 준다
     // (Docs/Design/AssetSystem 7.1절 20 A2f4 — 스킨 메시 임포트가 스켈레톤에 본을 더할 때, UE
@@ -156,6 +157,11 @@ public:
     // (필요하면 같은 id로 OpenAsset — 같은 객체). 같은 id를 다시 부르면 같은 객체다. 고친 에셋의
     // ImportRecord는 바뀌지 않는다. 임포트가 실패하면 고친 값은 저장되지 않는다(이번 실행이 연
     // 패키지는 버리고, 전부터 열려 있던 패키지는 dirty로 남는다).
+    //
+    // 열린 채 재임포트(AssetService::ReimportOpen)에서는 저장하지 않고 열린 채 dirty로 둔다. 아직
+    // 저장하지 않은 새 패키지와 저장하지 않은 편집이 있는 패키지도 준다(Busy가 없다). 대신 지금
+    // 저장할 수 없는 패키지(EditorPackageSet::CheckWritable)와 옛 값을 기록하지 못한 패키지를
+    // 거부한다. 이 거부를 무시해도 재임포트는 실패한다.
     //
     // 사용 예(스켈레톤에 모자란 본 더하기):
     //   auto skeleton = context.EditAsset(skeletonId);
