@@ -8,6 +8,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Object/ObjectBatchPublish.h>
 #include <Object/PreparedReferences.h>
+#include <Object/PreparedStructElements.h>
 
 // undo 참조 기록의 적용 준비다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 ST4c3a):
 // ApplyUndo의 대상 하나(SwapTarget)가 값 자리와 같은 묶음 게시 구간에서 참조 필드를 바꾼다.
@@ -29,6 +30,7 @@ inline bool SameFieldShape(const FieldSchema& left, const FieldSchema& right) no
 
 // 대상 하나의 참조 필드 교환 준비다. 준비는 객체를 바꾸지 않는다: 단일 참조는 자리를 찾고(되쓰기 —
 // ReadOnly 허용), 컨테이너는 살아 있는 컨테이너에 준비 사본을 묶은 뒤 사본 내용을 기록과 맞바꾼다.
+// StructRefArray는 기록 블록을 추가 원소로 넣고, 게시가 떼어 낸 옛 블록을 Commit이 기록에 준다.
 // 간선 변경(옛·새 내용의 다중집합 차이)과 새 대상 재확인을 Targets()·Edges()로 내고, 구간 안
 // Publish 뒤 Commit이 기록을 적용 전 내용으로 바꾼다. 실패하면 Abandon이 기록을 그대로 돌려 놓는다.
 // 단위는 이동할 수 없어 Reserve가 한 번 확보한 자리를 대상마다 다시 쓴다.
@@ -69,12 +71,20 @@ public:
     void Abandon() noexcept;
 
 private:
+    struct Unit;
+
+    // StructRefArray 필드 하나를 준비한다(17.11절 ST4c3a2): 배열에 묶고 기록 블록을 추가 원소로
+    // 넣은 뒤 간선 변경을 붙인다. 실패하면 Abandon이 블록을 기록에 돌려 놓는다.
+    Result<void> PrepareElements(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                 ObjectHandle object, PropertyPath path, Unit& unit) noexcept;
+
     struct Unit {
-        explicit Unit(Allocator& allocator) noexcept : stage(allocator) {
+        explicit Unit(Allocator& allocator) noexcept : stage(allocator), elements(allocator) {
         }
 
         PreparedReference single;
         PreparedReferences stage;
+        PreparedStructElements elements;
         UndoReferenceValue* record = nullptr;
         ObjectHandle previous{};
         bool swapped = false;

@@ -268,7 +268,7 @@ ST4c3는 네 묶음이다. 앞 묶음이 뒤 묶음의 기반이다.
 
 강한 참조 필드는 값 상자(`DetachedValue`)에 담을 수 없다. 간선은 Registry가 관리하므로 복사·무할당 교환이 없다(`NotCopyable`). 그래서 참조는 handle 내용만 따로 기록하고, 적용은 대입 묶음(리플렉션 B9i3c)의 참조 게시 경로로 한다.
 
-- **대상 모양:** 최상위 필드가 `ObjectRef<T>`, `ObjectRefArray<T>`, `ObjectRefMap<K, T>`인 경우다. 강한 참조 멤버를 담은 struct 값, `StructRefArray`, 정적 배열 원소는 이 묶음에 넣지 않는다(지금처럼 `Unsupported` — 기록 불완전 표지). 필요해지면 `PreparedStructElements`로 같은 방식을 더한다.
+- **대상 모양:** 최상위 필드가 `ObjectRef<T>`, `ObjectRefArray<T>`, `ObjectRefMap<K, T>`인 경우다. `StructRefArray<S>`는 ST4c3a2가 더한다(개정 24). 강한 참조 멤버를 담은 struct 값과 정적 배열 원소는 넣지 않는다(지금처럼 `Unsupported` — 기록 불완전 표지).
 - **기록:** `CaptureUndoReferences(registry, access, object, field, UndoReferenceValue& out)`. 내용은 단일 handle, 배열 handle 목록(null 포함), Map 사본(`OrderedMap<K, ObjectHandle>` — 키 순서 그대로) 중 하나다. 참조를 소유하지 않는다. 상자는 GC root가 아니고 간선도 아니다. 그래서 기록 뒤 대상이 죽으면 적용 때 드러난다. 값 필드에는 `Unsupported`다(값 상자는 `CaptureUndoValue`).
 - **적용:** `UndoTarget`에 `referenceFields`·`references`를 더한다. `ApplyUndo`의 대상 하나는 값 필드와 참조 필드를 함께 원자 교환한다.
   1. 참조 필드마다 살아 있는 자리를 찾는다. 단일은 `PathPrepareReference`, 컨테이너는 준비 사본을 묶는다. 이때 되쓰기 규칙으로 ReadOnly를 막지 않고 검증 hook도 없다.
@@ -283,6 +283,21 @@ ST4c3는 네 묶음이다. 앞 묶음이 뒤 묶음의 기반이다.
 
   새 대상이 죽었거나(`StaleHandle`·`Destroyed` — `Held` 포함) 타입이 맞지 않으면, 묶음 게시가 실패하므로 그 객체 전체가 대상별 실패다. 기록은 그대로다. 필드 하나만 건너뛰지 않는다. 값 필드와 같은 객체 원자 규칙이다. 17.6절 "그 필드만 대상별 실패"를 이것으로 바로잡는다.
 - **통지:** `UndoEvent`에 `referenceFields`를 더한다. Apply·필드 통지·`AfterUndo`는 값 필드와 같은 순서로 받는다. 옛 참조 값은 넘기지 않는다(hook은 지금 값을 읽는다).
+
+**ST4c3a2 — 코어: 원소 struct 배열 기록(`StructRefArray`, 개정 24)**
+
+메시의 `materialSlots`처럼 강한 참조를 담은 struct의 배열을 한 번에 기록하고 되돌린다(MeshEditor MX2b1의 선행). 이것이 없으면 슬롯 추가·삭제·이름·머티리얼 변경이 undo에 남지 않는다.
+
+- **대상:** 최상위 필드가 `StructRefArray<S>`이고 S의 멤버가 다음 중 하나다. 값 연산 표로 깊은 복사가 되는 값, bit 멤버, `ObjectRef<T>`, 그 정적 배열, 이 규칙을 지키는 중첩 struct와 그 정적 배열. 그 밖의 멤버가 있으면 `Unsupported`다(기록 불완전 표지). weak 참조를 담은 S도 `Unsupported`다. 기록 안의 weak는 reload remap(15.13절)이 바꿀 수 없기 때문이다.
+- **기록:** 원소마다 블록 하나를 배열의 allocator로 만들어 기본 생성한 뒤 멤버마다 복사한다(`RuntimeStructFieldOps`의 `address`·`value`·`readBit`). 강한 참조는 handle만 옮긴다. 다른 참조 기록처럼 소유하지 않는다(GC root도 간선도 아님). 복사하는 동안 객체를 encode 고정으로 묶어 할당 콜백이 배열을 바꾸지 못하게 한다.
+- **NATIVE 멤버:** 기록하지 않는다. 되살린 원소의 NATIVE 멤버는 기본값이다. UE Transaction도 `UPROPERTY`만 직렬화하므로 되살린 배열 원소의 일반 멤버가 기본값인 것과 같다.
+- **적용:** `PreparedStructElements`를 묶고 지금 원소를 모두 지운 뒤 기록 블록을 추가 원소로 넣는다. 블록을 복사하지 않고 소유만 옮긴다. 게시가 떼어 낸 옛 블록은 소멸하지 않고 기록이 받는다. 그래서 같은 기록을 다시 적용하면 redo다. 게시 전에 실패하면 블록을 기록에 돌려 놓는다(4·5단계와 같은 객체 원자 규칙).
+- **간선·재확인:** 지울 원소와 넣을 원소의 handle 다중집합 차이만 선언한다. 그대로 남는 대상은 죽어 있어도 받는다(`AppendReferenceChanges`와 같은 규칙). 게시도 지운 원소에 있던 대상은 재확인에 실패해도 받아들인다. 살아 있는 대상은 남는 것이든 새로 들어오는 것이든 멤버의 기대 타입(`SatisfiesReference`)을 본다. 원소 struct는 멤버마다 기대 타입이 달라 같은 대상이 다른 멤버로 옮겨 갈 수 있기 때문이다. 다르면 `TypeMismatch`다.
+- **형식 대조:** 원소 연산 표나 원소 struct 등록이 다르면 `TypeMismatch`, 배열 allocator가 다르면 `InvalidArgument`다.
+- **검증 hook:** 부르지 않는다. 기록 당시 유효했던 값이다(값 상자와 같은 되쓰기 규칙).
+- **참조자 찾기:** `CollectStrongReferrers`가 이 모양(`StructArray`)도 낸다. 원소를 복사하지 않고 센다. 맞은 멤버나 필드가 Required면 `required`다. 그래서 강제 참조 끊기와 참조 교체(`ReplaceReferences`)도 원소 안 참조를 처리한다. 기록할 수 없는 S는 전처럼 모양 `None`이다.
+- **한계(원소 블록 교체):** 끊기·교체는 배열의 원소 블록을 모두 새 블록으로 바꾼다(UE `FArchiveReplaceObjectRef`는 제자리에서 고친다). 그래서 대상을 가리키지 않는 원소도 NATIVE 멤버가 기본값이 되고, 잡아 둔 원소 주소는 무효가 된다. 원소 struct에 되살릴 수 없는 NATIVE 상태를 두지 않는다.
+- **끊기 되돌리기의 변경 감지:** `RevertCut`은 끊은 뒤 내용과 지금 내용의 handle을 비교해 hook 변경을 알린다. 원소의 값 멤버 변경은 handle에 드러나지 않는다. 그래서 이 모양은 owner의 변경 표지(`MutationStamp`)도 비교하고, 달라졌으면 원소 변경을 덮을 수 있다고 Warning을 남긴다(표지는 객체 전체의 것이라 보수적이다).
 
 **ST4c3b — EditorBackend: 참조 기록·순번·봉인**
 
@@ -315,7 +330,7 @@ ST4c3는 네 묶음이다. 앞 묶음이 뒤 묶음의 기반이다.
 
 - **모듈 의존:** EditorBackend가 World에 기댄다(17.9절).
 - **진입점:** `EditorBackend/WorldEditing/StructuralEdits.h`의 17.9절 함수들이다. 삭제는 17.3절 1–5단계 그대로다.
-  - 1단계 들어오는 강한 참조 찾기는 Registry 훑기다. 코어에 참조자 찾기 API를 더한다(간선 수는 `ObjectRegistry::FindStrongReferrers`, 필드 대응은 `CollectStrongReferrers` — 결과마다 owner·최상위 FieldId·모양, ST4c3c c1). GC trace는 필드를 알려 주지 않기 때문이다. 모양이 ST4c3a 밖(struct 멤버·StructRefArray·정적 배열 안)이면 삭제 전체가 `Unsupported`다. 끊지 못한 참조를 남긴 채 지우지 않는다.
+  - 1단계 들어오는 강한 참조 찾기는 Registry 훑기다. 코어에 참조자 찾기 API를 더한다(간선 수는 `ObjectRegistry::FindStrongReferrers`, 필드 대응은 `CollectStrongReferrers` — 결과마다 owner·최상위 FieldId·모양, ST4c3c c1). GC trace는 필드를 알려 주지 않기 때문이다. 모양이 ST4c3a·ST4c3a2 밖(struct 멤버·정적 배열 안)이면 삭제 전체가 `Unsupported`다. 끊지 못한 참조를 남긴 채 지우지 않는다.
   - **World 장부 간선은 뺀다:** Level `actors_`(Level → Actor), Actor `components_`·`rootComponent_`처럼 World가 관리하는 소유 간선은 1단계 대상이 아니다. 구조 기록의 위치(17.5절)가 맡는다. 값 기록으로 끊으면 undo 때 `RestoreActor`가 넣은 항목을 값 단계가 다시 써 중복된다.
   - **함께 지우는 루트 사이 참조도 끊는다:** 여러 루트를 함께 지울 때 서로 다른 삭제 루트 사이의 강한 참조도 들어오는 참조처럼 기록하고 null로 쓴다. 스냅샷은 루트마다 따로라, 먼저 되살리는 쪽의 강한 import가 아직 `Held`인 다른 루트를 가리키면 로드가 `StaleHandle`이기 때문이다. 값 단계는 모든 되살리기 뒤에 적용되므로 되쓰기가 성립한다.
   - **null 쓰기는 강제다:** 끊기는 편집 진입점(EditField)이 아니라 참조 기록을 만든 뒤 null 내용을 적용하는 되쓰기다(ReadOnly·Required·CanEdit·검증 hook을 보지 않는다 — UE 강제 삭제가 ReadOnly 참조도 null로 만드는 것과 같다). 기록은 값 단계에 확정 기록으로 넣는다.
@@ -329,7 +344,7 @@ ST4c3는 네 묶음이다. 앞 묶음이 뒤 묶음의 기반이다.
 
 - **c1 — 참조자 찾기·강제 끊기(World 비의존):**
   - 코어 `ObjectRegistry::FindStrongReferrers(access, targets, out)`(편집 데이터와 무관한 일반 API): 공개된 살아 있는 객체(파괴 요청·cutoff 제외)를 모두 돌며 GC와 같은 강한 간선 방문(`VisitStrongEdges` — 표 또는 Trace)으로 targets에 닿는 간선 수를 센다. 결과는 (owner, 간선 수)다. 처리 표시 아래 잠금 밖에서 돈다(그 사이 변경은 `Busy`). Outer 간선은 필드가 아니라 세지 않는다. 생성 트랜잭션이 열려 있으면 `Busy`다(staged 객체는 순회에서 빠져 그 참조를 못 본 채 끊고 지우면 Commit이 지운 대상을 가리키는 참조를 게시한다 — `Collect`와 같은 조건, 개정 12).
-  - `CollectStrongReferrers(registry, access, targets, out)`(`Object/EditObjects.h`, 편집 데이터 전용): 위 결과의 owner마다 최상위 참조 필드(ObjectRef·ObjectRefArray·ObjectRefMap — 기록과 같은 읽기)를 읽어 필드마다 (owner, FieldId, 모양, 간선 수)를 낸다. 필드로 설명되지 않은 간선(struct 멤버·StructRefArray·정적 배열·수동 Trace 간선)이 남으면 그 수를 모양 `None`·빈 FieldId 항목으로 낸다. 같은 handle이 여러 번 들어 있으면 그 수만큼 센다.
+  - `CollectStrongReferrers(registry, access, targets, out)`(`Object/EditObjects.h`, 편집 데이터 전용): 위 결과의 owner마다 최상위 참조 필드(ObjectRef·ObjectRefArray·ObjectRefMap·StructRefArray — 기록과 같은 모양)를 읽어 필드마다 (owner, FieldId, 모양, 간선 수)를 낸다. 필드로 설명되지 않은 간선(struct 멤버·정적 배열·기록할 수 없는 StructRefArray·수동 Trace 간선)이 남으면 그 수를 모양 `None`·빈 FieldId 항목으로 낸다. 같은 handle이 여러 번 들어 있으면 그 수만큼 센다.
   - 참조 기록 끊기: `UndoReferenceValue::NullTargets(match, user)`(ScriptRuntime 30장 32.32절 EI6c2a에서 `ReplaceTargets(replace, user)`로 일반화 — 끊기는 null을 돌려주는 replace, Map 연산 `replaceMatching`) — 기록 안의 handle 중 match가 참인 것을 null로 바꾸고 그 수를 낸다(Map은 연산 표에 `nullMatching` 칸을 더한다 — 키는 그대로, 값만 null).
   - 기록부 `TransactionHistory::CutStrongReferences(targets, filter, user)`: `CheckStructuralEntry` 뒤 `CollectStrongReferrers`로 찾고 filter(진입점이 World 장부 간선·같은 부분 트리 안 참조를 뺀다)를 통과한 항목을 끊는다. 하나라도 모양 `None`이면 아무것도 쓰지 않고 `Unsupported`다. owner마다 필드를 모아 참조 기록을 찍고(`CaptureUndoReferences`) `NullTargets`로 끊은 내용으로 바꾼 뒤 `ApplyUndo` 한 번으로 강제 되쓴다(ReadOnly 포함 — 기록은 적용 전 내용을 담게 된다). 쓰인 owner의 기록은 열린 값 단계에 확정 기록으로 넣는다(같은 (owner, 필드)의 기록이 이미 있으면 그 옛 기록을 두고 새 기록은 버린다 — 첫 기록 규칙). 대상별 실패가 있으면 쓰인 owner를 그 기록으로 곧바로 되돌리고(기록은 그때 끊기 전 내용을 담는다) 첫 오류로 실패한다 — 실패는 "아무것도 쓰지 않음"이다(진입점이 `TransactionScope`로 닫아도 끊기만 남은 Transaction이 생기지 않는다, 개정 12). 되돌리지 못한 owner만 Error 로그와 함께 기록으로 남아 Transaction의 undo·Cancel이 되돌린다.
   - **Required 필드는 끊지 않는다(개정 12):** 거른 항목 중 Required 필드(값·원소마다 non-null — 저장이 null을 거부한다)가 있으면 `Unsupported`다(owner의 패키지를 저장할 수 없게 만들지 않는다 — 사용자가 먼저 참조를 바꾼다). `StrongReferenceField::required`가 알린다. World 장부 간선(Level `actors` 등 Required)은 거르기가 먼저 뺀다.
@@ -475,6 +490,7 @@ UE 기준(5.8): 편집 Actor 삭제는 `UWorld::DestroyActor`가 붙은 자식 A
 |---|---|---|
 | 23 | 2026-12-16 | 17.9절: 일반 하위 객체 진입점 `NewSubobjectRecorded`·`DestroySubobjectsRecorded`(40장 개정 23 — SO1, 지형 TNR20) |
 | 21 | 2026-12-16 | 17.5절: 스냅샷이 리플렉션 graph 뒤 native 부가 byte 블록을 함께 쥔다(40장 40.6절 NP1) |
+| 24 | 2026-12-22 | 17.11절 ST4c3a2: `StructRefArray` 필드의 undo 기록(원소 블록을 멤버마다 복사, 적용은 블록 소유 교환). 참조 끊기·교체도 원소 안 참조를 처리한다. MeshEditor MX2b1 머티리얼 슬롯 편집의 선행 |
 | 22 | 2026-12-16 | 17.5절: 부가 byte는 `World::RestoreActor`·`RestoreComponent`의 로드 뒤·편입 전 콜백에서 읽는다(40장 개정 7 — UE 등록 전 순서) |
 | 20 | 2026-12-09 | 17.11절 c3: 루트 없는 Actor에 SceneComponent를 더하면 루트로 둔다(UE `AddNewSubobject`), 기록 `RootRecord`(Rocks Strata 24장 STD70 — Outliner self-test의 부착) |
 | 19 | 2026-12-08 | ST4c3c c3 재확인(17.11절): 되돌린 `Detach` 실패의 옮긴 수 0, 승격 자리 없음 `InvalidArgument`, 건너뛴 항목 뒤 형제 순서 한계, World 시험. 15.4절 대상 순서(값 단계 대상을 Outer 깊이 순으로 안정 정렬) 구현 |

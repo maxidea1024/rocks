@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "PropertyPathInternal.h"
+#include "UndoStructElements.h"
 
 #include <Base/PlacementNew.h>
 #include <Core/Algorithms.h>
@@ -49,22 +50,45 @@ struct UndoReferenceAccess {
     static Allocator*& ContainerAllocator(UndoReferenceValue& value) noexcept {
         return value.containerAllocator_;
     }
+
+    static Array<void*>& Blocks(UndoReferenceValue& value) noexcept {
+        return value.blocks_;
+    }
+
+    static const StructElementOps*& Element(UndoReferenceValue& value) noexcept {
+        return value.element_;
+    }
+
+    static TypeLease& ElementType(UndoReferenceValue& value) noexcept {
+        return value.elementType_;
+    }
 };
 
 } // namespace detail
 
 namespace {
 
+using detail::PreparedStructElementsAccess;
 using detail::UndoReferenceAccess;
 
-// 필드 스키마의 강한 참조 모양이다(받지 않는 모양은 None).
-UndoReferenceShape ShapeOf(const FieldSchema& field) noexcept {
+// 최상위 필드 position의 강한 참조 모양이다(받지 않는 모양은 None). 강한 참조를 담은 struct의
+// 배열은 StructRefArray뿐이다(값 배열 Array<S>는 강한 참조를 담지 못한다).
+UndoReferenceShape ShapeOf(const TypeLease& type, usize position) noexcept {
+    const FieldSchema& field = type.Schema().fields[position];
     switch (field.value.kind) {
     case ValueKind::ObjectReference:
         return UndoReferenceShape::Single;
-    case ValueKind::Array:
-        return field.element.kind == ValueKind::ObjectReference ? UndoReferenceShape::Array
-                                                                : UndoReferenceShape::None;
+    case ValueKind::Array: {
+        if (field.element.kind == ValueKind::ObjectReference) {
+            return UndoReferenceShape::Array;
+        }
+
+        const StructView element = type.FieldStruct(position);
+        return field.element.kind == ValueKind::Struct && !element.IsEmpty() &&
+                       element.ContainsStrongReference()
+                   ? UndoReferenceShape::StructArray
+                   : UndoReferenceShape::None;
+    }
     case ValueKind::Map:
         return field.element.kind == ValueKind::ObjectReference ? UndoReferenceShape::Map
                                                                 : UndoReferenceShape::None;
@@ -78,6 +102,94 @@ PropertyPath FieldPath(const PathStep& step) noexcept {
     return PropertyPath{Span<const PathStep>(&step, 1), {}};
 }
 
+// object의 StructRefArray 필드에 stage를 묶고 원소를 기록할 수 있는지 본다. 돌려준 고정이 사는
+// 동안 배열은 바뀌지 않는다(고정을 먼저 잡고 묶는다). 오류: 고정·묶기 오류, 원소가 대상 밖이면
+// Unsupported.
+Result<EncodePin> BindRecordedElements(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                       ObjectHandle object, Guid field,
+                                       PreparedStructElements& stage) noexcept {
+    auto pin = registry.PinForEncode(access, object);
+    if (!pin) {
+        return pin;
+    }
+
+    const PathStep step{field, 0, PathSelector::None};
+    if (auto bound = PathPrepareStructElements(registry, access, object, FieldPath(step), stage);
+        !bound) {
+        return Result<EncodePin>::Failure(bound.Error());
+    }
+
+    if (!detail::CanRecordStructElement(
+            PreparedStructElementsAccess::ElementType(stage).Struct())) {
+        return Result<EncodePin>::Failure(ErrorCode::Unsupported);
+    }
+
+    return pin;
+}
+
+// StructRefArray 필드의 원소를 복사해 기록한다(17.11절 ST4c3a2). 실패하면 out은 빈 기록이다.
+Result<void> CaptureStructElements(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                   ObjectHandle object, Guid field,
+                                   UndoReferenceValue& out) noexcept {
+    PreparedStructElements stage(out.GetAllocator());
+    auto pin = BindRecordedElements(registry, access, object, field, stage);
+    if (!pin) {
+        return Result<void>::Failure(pin.Error());
+    }
+
+    auto elementType = PreparedStructElementsAccess::ElementType(stage).Clone();
+    if (!elementType) {
+        return Result<void>::Failure(elementType.Error());
+    }
+
+    // 도중에 실패해도 Reset이 붙인 블록을 반환할 수 있게 연산 표를 먼저 담는다.
+    UndoReferenceAccess::Element(out) = PreparedStructElementsAccess::Element(stage);
+    UndoReferenceAccess::ElementType(out) = Move(elementType.Value());
+    UndoReferenceAccess::ContainerAllocator(out) =
+        PreparedStructElementsAccess::ElementAllocator(stage);
+    auto cloned = detail::CloneStructElements(stage, UndoReferenceAccess::Blocks(out));
+    if (!cloned) {
+        out.Reset();
+    }
+
+    return cloned;
+}
+
+// 원소 안 handle을 out에 붙이는 방문 상태다.
+struct HandleCollector {
+    Array<ObjectHandle>& out;
+    ErrorCode error = ErrorCode::None;
+};
+
+void CollectHandle(void* user, ObjectHandle& handle, const FieldSchema&, TypeId) noexcept {
+    auto& state = *static_cast<HandleCollector*>(user);
+    if (state.error == ErrorCode::None) {
+        if (auto pushed = state.out.TryPushBack(handle); !pushed) {
+            state.error = pushed.Error();
+        }
+    }
+}
+
+// 원소 안 handle을 바꾸는 방문 상태다(ReplaceTargets).
+struct HandleReplacer {
+    ObjectHandle (*replace)(void* user, ObjectHandle handle) noexcept;
+    void* user;
+    usize count = 0;
+};
+
+void ReplaceHandle(void* user, ObjectHandle& handle, const FieldSchema&, TypeId) noexcept {
+    auto& state = *static_cast<HandleReplacer*>(user);
+    if (handle.IsNull()) {
+        return;
+    }
+
+    const ObjectHandle next = state.replace(state.user, handle);
+    if (!(next == handle)) {
+        handle = next;
+        ++state.count;
+    }
+}
+
 } // namespace
 
 void UndoReferenceValue::Reset() noexcept {
@@ -86,6 +198,12 @@ void UndoReferenceValue::Reset() noexcept {
         clone_ = nullptr;
     }
 
+    if (element_ != nullptr) {
+        detail::DestroyStructElements(blocks_, *element_, *containerAllocator_);
+        element_ = nullptr;
+    }
+
+    elementType_ = TypeLease{};
     ops_ = nullptr;
     containerAllocator_ = nullptr;
     elements_.Clear();
@@ -98,6 +216,16 @@ void UndoReferenceValue::Reset() noexcept {
 Result<void> UndoReferenceValue::AppendHandles(Array<ObjectHandle>& out) const noexcept {
     if (shape_ == UndoReferenceShape::Map) {
         return clone_ != nullptr ? ops_->collect(clone_, out) : Result<void>::Success();
+    }
+
+    if (shape_ == UndoReferenceShape::StructArray) {
+        HandleCollector state{out};
+        for (void* const block : blocks_) {
+            detail::VisitStructReferences(elementType_.Struct(), block, &CollectHandle, &state);
+        }
+
+        return state.error == ErrorCode::None ? Result<void>::Success()
+                                              : Result<void>::Failure(state.error);
     }
 
     return out.TryAppend(Handles());
@@ -132,6 +260,14 @@ usize UndoReferenceValue::ReplaceTargets(ObjectHandle (*replace)(void* user,
     }
     case UndoReferenceShape::Map:
         return clone_ != nullptr ? ops_->replaceMatching(clone_, replace, user) : 0;
+    case UndoReferenceShape::StructArray: {
+        HandleReplacer state{replace, user};
+        for (void* const block : blocks_) {
+            detail::VisitStructReferences(elementType_.Struct(), block, &ReplaceHandle, &state);
+        }
+
+        return state.count;
+    }
     case UndoReferenceShape::None:
         break;
     }
@@ -145,6 +281,42 @@ namespace {
 bool InSortedTargets(void* user, ObjectHandle handle) noexcept {
     const auto& targets = *static_cast<const Span<const ObjectHandle>*>(user);
     return algo::BinarySearch(targets, handle, &ObjectHandleLess) != algo::NotFound;
+}
+
+// 원소 안에서 대상 집합을 가리키는 handle을 센다.
+struct ReferenceCounter {
+    const Span<const ObjectHandle>* sorted;
+    uint32 hits = 0;
+    // 맞은 멤버 중 Required가 있는지다.
+    bool required = false;
+};
+
+void CountTarget(void* user, ObjectHandle& handle, const FieldSchema& field, TypeId) noexcept {
+    auto& state = *static_cast<ReferenceCounter*>(user);
+    if (!handle.IsNull() &&
+        InSortedTargets(const_cast<Span<const ObjectHandle>*>(state.sorted), handle)) {
+        ++state.hits;
+        state.required =
+            state.required || (field.flags & static_cast<uint32>(FieldFlags::Required)) != 0;
+    }
+}
+
+// StructRefArray 필드 하나에서 센다(원소를 복사하지 않는다). 기록할 수 없는 원소면 Unsupported다.
+Result<void> CountStructTargets(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                ObjectHandle object, Guid field, ReferenceCounter& out) noexcept {
+    PreparedStructElements stage(registry.ObjectAllocator());
+    auto pin = BindRecordedElements(registry, access, object, field, stage);
+    if (!pin) {
+        return Result<void>::Failure(pin.Error());
+    }
+
+    const StructView type = PreparedStructElementsAccess::ElementType(stage).Struct();
+    const detail::StructRefArrayStorage& storage = PreparedStructElementsAccess::Storage(stage);
+    for (uint32 index = 0; index < storage.size; ++index) {
+        detail::VisitStructReferences(type, storage.blocks[index], &CountTarget, &out);
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -183,28 +355,47 @@ Result<void> CollectStrongReferrers(ObjectRegistry& registry, const ObjectAccess
 
         uint64 accounted = 0;
         const Span<const FieldSchema> fields = lease.Value().Schema().fields;
-        for (const FieldSchema& schema : fields) {
-            const UndoReferenceShape shape = ShapeOf(schema);
+        for (usize position = 0; position < fields.Size(); ++position) {
+            const FieldSchema& schema = fields[position];
+            const UndoReferenceShape shape = ShapeOf(lease.Value(), position);
             if (shape == UndoReferenceShape::None) {
                 continue;
             }
 
-            UndoReferenceValue record(registry.ObjectAllocator());
-            if (auto captured =
-                    CaptureUndoReferences(registry, access, referrer.owner, schema.id, record);
-                !captured) {
-                return fail(captured.Error());
-            }
-
-            handles.Clear();
-            if (auto appended = record.AppendHandles(handles); !appended) {
-                return fail(appended.Error());
-            }
-
             uint32 hits = 0;
-            for (const ObjectHandle handle : handles) {
-                if (!handle.IsNull() && InSortedTargets(&sortedView, handle)) {
-                    ++hits;
+            bool required = false;
+            if (shape == UndoReferenceShape::StructArray) {
+                ReferenceCounter counter{&sortedView};
+                if (auto counted =
+                        CountStructTargets(registry, access, referrer.owner, schema.id, counter);
+                    !counted) {
+                    // 기록할 수 없는 원소의 간선은 아래에서 모양 None으로 남는다.
+                    if (counted.Error() == ErrorCode::Unsupported) {
+                        continue;
+                    }
+
+                    return fail(counted.Error());
+                }
+
+                hits = counter.hits;
+                required = counter.required;
+            } else {
+                UndoReferenceValue record(registry.ObjectAllocator());
+                if (auto captured =
+                        CaptureUndoReferences(registry, access, referrer.owner, schema.id, record);
+                    !captured) {
+                    return fail(captured.Error());
+                }
+
+                handles.Clear();
+                if (auto appended = record.AppendHandles(handles); !appended) {
+                    return fail(appended.Error());
+                }
+
+                for (const ObjectHandle handle : handles) {
+                    if (!handle.IsNull() && InSortedTargets(&sortedView, handle)) {
+                        ++hits;
+                    }
                 }
             }
 
@@ -213,7 +404,7 @@ Result<void> CollectStrongReferrers(ObjectRegistry& registry, const ObjectAccess
             }
 
             accounted += hits;
-            const bool required = (schema.flags & static_cast<uint32>(FieldFlags::Required)) != 0;
+            required = required || (schema.flags & static_cast<uint32>(FieldFlags::Required)) != 0;
             if (auto pushed = out.TryPushBack(
                     StrongReferenceField{referrer.owner, schema.id, shape, hits, required});
                 !pushed) {
@@ -255,7 +446,7 @@ Result<void> CaptureUndoReferences(ObjectRegistry& registry, const ObjectAccessC
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    const UndoReferenceShape shape = ShapeOf(lease.Value().Schema().fields[position]);
+    const UndoReferenceShape shape = ShapeOf(lease.Value(), position);
     if (shape == UndoReferenceShape::None) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
@@ -268,6 +459,11 @@ Result<void> CaptureUndoReferences(ObjectRegistry& registry, const ObjectAccessC
         }
 
         UndoReferenceAccess::Single(out) = value.reference;
+    } else if (shape == UndoReferenceShape::StructArray) {
+        if (auto captured = CaptureStructElements(registry, access, object, field, out);
+            !captured) {
+            return captured;
+        }
     } else {
         // 준비 사본을 원소 수 읽기로 묶으면 지금 내용(배열 원소·Map 사본)이 사본에 담긴다.
         PreparedReferences stage(out.GetAllocator());
@@ -323,9 +519,25 @@ Result<void> RebindUndoReferences(ObjectRegistry& registry, const ObjectAccessCo
     }
 
     const FieldSchema& current = lease.Value().Schema().fields[position];
-    if (ShapeOf(current) != record.Shape() ||
+    if (ShapeOf(lease.Value(), position) != record.Shape() ||
         !detail::SameFieldShape(held.Schema().fields[recorded], current)) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (record.Shape() == UndoReferenceShape::StructArray) {
+        // 원소 struct가 다시 적재됐으면 기록 블록은 옛 배치다 — 배열에 넣을 수 없다.
+        PreparedStructElements probe(record.GetAllocator());
+        auto pin = BindRecordedElements(registry, access, object, record.FieldId(), probe);
+        if (!pin) {
+            return Result<void>::Failure(pin.Error());
+        }
+
+        if (!detail::MatchesRecordedElements(probe, *UndoReferenceAccess::Element(record),
+                                             UndoReferenceAccess::ElementType(record)) ||
+            PreparedStructElementsAccess::ElementAllocator(probe) !=
+                UndoReferenceAccess::ContainerAllocator(record)) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
     }
 
     if (record.Shape() == UndoReferenceShape::Array || record.Shape() == UndoReferenceShape::Map) {
@@ -447,6 +659,15 @@ Result<void> UndoReferencePlan::Prepare(ObjectRegistry& registry, const ObjectAc
             continue;
         }
 
+        if (record->Shape() == UndoReferenceShape::StructArray) {
+            if (auto planned = PrepareElements(registry, access, object, FieldPath(step), unit);
+                !planned) {
+                return planned;
+            }
+
+            continue;
+        }
+
         // 살아 있는 컨테이너에 사본을 묶고(지금 내용) 사본 내용을 기록과 맞바꾼다.
         auto counted = PathCount(registry, access, PathTarget(object).WithReferences(unit.stage),
                                  FieldPath(step));
@@ -485,6 +706,50 @@ Result<void> UndoReferencePlan::Prepare(ObjectRegistry& registry, const ObjectAc
     return Result<void>::Success();
 }
 
+Result<void> UndoReferencePlan::PrepareElements(ObjectRegistry& registry,
+                                                const ObjectAccessContext& access,
+                                                ObjectHandle object, PropertyPath path,
+                                                Unit& unit) noexcept {
+    UndoReferenceValue& record = *unit.record;
+    PreparedStructElements& elements = unit.elements;
+    if (auto bound = PathPrepareStructElements(registry, access, object, path, elements); !bound) {
+        return bound;
+    }
+
+    if (!MatchesRecordedElements(elements, *UndoReferenceAccess::Element(record),
+                                 UndoReferenceAccess::ElementType(record))) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    // 블록은 배열 allocator로 만들었다 — 다른 Registry의 기록이면 게시할 수 없다.
+    if (PreparedStructElementsAccess::ElementAllocator(elements) !=
+        UndoReferenceAccess::ContainerAllocator(record)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (&record.GetAllocator() != allocator_) {
+        platform::Fatal("Undo reference record allocator differs from the apply allocator");
+    }
+
+    if (auto installed =
+            PreparedStructElementsAccess::Install(elements, UndoReferenceAccess::Blocks(record));
+        !installed) {
+        return installed;
+    }
+
+    unit.swapped = true;
+    // 다시 묶기가 지울 원소와 넣을 원소의 참조를 모은다.
+    if (auto bound = PathPrepareStructElements(registry, access, object, path, elements); !bound) {
+        return bound;
+    }
+
+    if (auto prepared = elements.PreparePublish(); !prepared) {
+        return prepared;
+    }
+
+    return AppendStructReferenceChanges(registry, access, elements, counts_, targets_, edges_);
+}
+
 void UndoReferencePlan::Publish(ObjectBatchPublish& batch) noexcept {
     for (usize index = 0; index < count_; ++index) {
         Unit& unit = units_[index];
@@ -494,6 +759,8 @@ void UndoReferencePlan::Publish(ObjectBatchPublish& batch) noexcept {
 
         if (unit.record->Shape() == UndoReferenceShape::Single) {
             unit.single.Publish(batch, UndoReferenceAccess::Single(*unit.record));
+        } else if (unit.record->Shape() == UndoReferenceShape::StructArray) {
+            unit.elements.Publish(batch);
         } else {
             unit.stage.Publish(batch);
         }
@@ -505,11 +772,15 @@ void UndoReferencePlan::Commit() noexcept {
         Unit& unit = units_[index];
         if (unit.record->Shape() == UndoReferenceShape::Single) {
             UndoReferenceAccess::Single(*unit.record) = unit.previous;
+        } else if (unit.record->Shape() == UndoReferenceShape::StructArray) {
+            PreparedStructElementsAccess::TakeRemoved(unit.elements,
+                                                      UndoReferenceAccess::Blocks(*unit.record));
         }
 
         // 컨테이너 기록은 맞바꿀 때 이미 지금 내용을 받았다. 사본은 옛 버퍼·옛 Map을 반환한다.
         unit.swapped = false;
         unit.stage.Reset();
+        unit.elements.Reset();
         unit.single.~PreparedReference();
         ::new (&unit.single) PreparedReference();
         unit.record = nullptr;
@@ -525,7 +796,11 @@ void UndoReferencePlan::Commit() noexcept {
 void UndoReferencePlan::Abandon() noexcept {
     for (usize index = 0; index < count_; ++index) {
         Unit& unit = units_[index];
-        if (unit.swapped) {
+        if (unit.swapped && unit.record->Shape() == UndoReferenceShape::StructArray) {
+            PreparedStructElementsAccess::Withdraw(unit.elements,
+                                                   UndoReferenceAccess::Blocks(*unit.record));
+            unit.swapped = false;
+        } else if (unit.swapped) {
             PreparedReferencesAccess::SwapContent(unit.stage,
                                                   UndoReferenceAccess::Elements(*unit.record),
                                                   UndoReferenceAccess::Clone(*unit.record));
@@ -533,6 +808,7 @@ void UndoReferencePlan::Abandon() noexcept {
         }
 
         unit.stage.Reset();
+        unit.elements.Reset();
         unit.single.~PreparedReference();
         ::new (&unit.single) PreparedReference();
         unit.record = nullptr;

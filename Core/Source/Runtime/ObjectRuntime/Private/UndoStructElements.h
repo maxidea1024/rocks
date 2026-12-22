@@ -1,0 +1,90 @@
+#pragma once
+
+#include <Base/Compiler.h>
+#include <Object/EditObjects.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <Core/Containers/HashMap.h>
+#include <Object/ObjectBatchPublish.h>
+#include <Object/PreparedStructElements.h>
+
+// StructRefArray 필드의 undo 기록이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절
+// ST4c3a2). 원소 블록을 멤버마다 복사해 기록하고, 적용은 블록 소유를 배열과 맞바꾼다. 블록 안의
+// 강한 참조는 handle 값일 뿐이다(간선도 root도 아니다).
+namespace rocks::detail {
+
+// PreparedStructElements의 묶음 정보와 블록을 undo 기록과 주고받는 통로다.
+struct PreparedStructElementsAccess {
+    static const StructRefArrayStorage& Storage(const PreparedStructElements& stage) noexcept {
+        return *stage.storage_;
+    }
+
+    static const StructElementOps* Element(const PreparedStructElements& stage) noexcept {
+        return stage.element_;
+    }
+
+    static Allocator* ElementAllocator(const PreparedStructElements& stage) noexcept {
+        return stage.elementAllocator_;
+    }
+
+    static const TypeLease& ElementType(const PreparedStructElements& stage) noexcept {
+        return stage.elementType_;
+    }
+
+    // Install로 넣은 블록이다(게시·Withdraw 전까지).
+    static Span<void* const> Added(const PreparedStructElements& stage) noexcept {
+        return stage.added_.View();
+    }
+
+    // 묶을 때 있던 원소를 모두 지우고 blocks를 추가 원소로 넣는다(blocks는 빈다). 막 묶은
+    // 준비물에만 쓴다. 검증 hook은 부르지 않는다(기록 당시 유효했던 값). 오류: 원소 수 Overflow,
+    // 할당 실패. 그때 준비물과 blocks는 그대로다.
+    static Result<void> Install(PreparedStructElements& stage, Array<void*>& blocks) noexcept;
+
+    // 게시하지 않은 Install의 블록을 blocks에 돌려 놓는다(할당하지 않는다).
+    static void Withdraw(PreparedStructElements& stage, Array<void*>& blocks) noexcept;
+
+    // 게시로 떼어 낸 옛 원소 블록을 blocks로 옮긴다(소멸하지 않는다 — 원소 순서 그대로).
+    static void TakeRemoved(PreparedStructElements& stage, Array<void*>& blocks) noexcept;
+};
+
+// 원소 struct를 멤버마다 복사할 수 있는지다(17.11절 ST4c3a2 대상 규칙).
+bool CanRecordStructElement(const StructView& type) noexcept;
+
+// stage의 원소가 element·type으로 기록한 블록과 같은 형인지다(같은 연산 표와 같은 struct 등록).
+bool MatchesRecordedElements(const PreparedStructElements& stage, const StructElementOps& element,
+                             const TypeLease& type) noexcept;
+
+// 막 묶은 stage의 원소를 모두 복사해 blocks 끝에 붙인다. 호출자가 owner를 encode 고정으로
+// 묶어 둔다. 오류: 할당·멤버 복사 실패(그때 붙인 블록은 blocks에 남는다 — 호출자가 반환한다).
+Result<void> CloneStructElements(const PreparedStructElements& stage,
+                                 Array<void*>& blocks) noexcept;
+
+// 블록을 역순으로 소멸하고 반환한다(blocks는 빈다).
+void DestroyStructElements(Array<void*>& blocks, const StructElementOps& element,
+                           Allocator& allocator) noexcept;
+
+// 원소 블록 안의 강한 참조 자리 하나를 받는 함수다. field는 참조를 담은 멤버의 스키마이고 target은
+// 기대 타입이다. handle을 바꿔도 된다(블록이 배열에 들어 있지 않을 때만).
+using StructReferenceVisitor = void (*)(void* user, ObjectHandle& handle, const FieldSchema& field,
+                                        TypeId target) noexcept;
+
+// 블록의 강한 참조 자리를 멤버 순서로 방문한다(null 포함, 할당하지 않는다).
+void VisitStructReferences(const StructView& type, void* block, StructReferenceVisitor visit,
+                           void* user) noexcept;
+
+// Install 뒤 다시 묶은 stage의 묶음 게시 선언을 붙인다: 지울 원소와 넣을 원소의 handle 다중집합
+// 차이만 선언한다. 살아 있는 대상은 모두 멤버의 기대 타입을 확인하고, 그대로 남는 대상은 죽어
+// 있어도 받는다. 오류: 새로 들어오는 죽은 대상 StaleHandle, 기대 타입이 아니면 TypeMismatch, 할당
+// 실패.
+Result<void> AppendStructReferenceChanges(ObjectRegistry& registry,
+                                          const ObjectAccessContext& access,
+                                          const PreparedStructElements& stage,
+                                          HashMap<ObjectHandle, usize>& counts,
+                                          Array<BatchTargetCheck>& targets,
+                                          Array<BatchEdgeChange>& edges) noexcept;
+
+} // namespace rocks::detail
+
+#endif

@@ -1128,7 +1128,9 @@ Result<usize> TransactionHistory::CutStrongReferences(Span<const ObjectHandle> t
         receipt->transaction_ = transaction.Id();
         // 끊은 뒤 내용을 찍어 둔다 — 되돌리기 전에 그 사이 hook이 같은 필드를 바꿨는지 본다(찍지
         // 못한 항목은 보지 않는다).
-        for (const CutReceipt::Entry& entry : receipt->entries_) {
+        for (CutReceipt::Entry& entry : receipt->entries_) {
+            const auto stamp = registry_.MutationStamp(access_, entry.owner);
+            entry.stamp = stamp ? stamp.Value() : 0;
             auto state =
                 UniquePtr<UndoReferenceValue>::TryMake(allocator_, registry_.ObjectAllocator());
             if (state && !CaptureUndoReferences(registry_, access_, entry.owner, entry.field,
@@ -1230,13 +1232,27 @@ Result<void> TransactionHistory::RevertCut(CutReceipt& receipt) noexcept {
             continue;
         }
 
+        // 기록을 찍기 전에 읽는다(찍기는 표지를 올리지 않지만 순서에 기대지 않는다).
+        const auto stamp = registry_.MutationStamp(access_, entry.owner);
         UndoReferenceValue current(registry_.ObjectAllocator());
-        if (CaptureUndoReferences(registry_, access_, entry.owner, entry.field, current) &&
-            !SameHandles(allocator_, current, *receipt.cutStates_[index])) {
+        if (!CaptureUndoReferences(registry_, access_, entry.owner, entry.field, current)) {
+            continue;
+        }
+
+        if (!SameHandles(allocator_, current, *receipt.cutStates_[index])) {
             Log::Warning(LogEditorBackend,
                          "References in object #{Slot} changed after they were cut for a failed "
                          "delete; restoring them discards that change",
                          entry.owner.slot);
+        } else if (current.Shape() == UndoReferenceShape::StructArray && stamp &&
+                   stamp.Value() != entry.stamp) {
+            // 원소의 값 멤버는 handle에 드러나지 않고 표지는 객체 전체의 것이라 "바뀌었을 수
+            // 있다"까지만 안다.
+            Log::Warning(
+                LogEditorBackend,
+                "Object #{Slot} changed after references in its struct elements were cut "
+                "for a failed delete; restoring them discards any change to those elements",
+                entry.owner.slot);
         }
     }
 

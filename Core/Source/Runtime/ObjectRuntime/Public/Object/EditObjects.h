@@ -279,6 +279,7 @@ ROCKS_OBJECTRUNTIME_API bool EditValueDiffers(ObjectRegistry& registry,
 namespace detail {
 
 struct ReferenceStageOps;
+struct StructElementOps;
 struct UndoReferenceAccess;
 
 } // namespace detail
@@ -292,7 +293,9 @@ enum class UndoReferenceShape : uint8 {
     // ObjectRefArray<T> — 원소 순서의 handle 목록(null 포함).
     Array,
     // ObjectRefMap<K, T> — 항목 순서의 키·handle 사본.
-    Map
+    Map,
+    // StructRefArray<S> — 원소 순서의 struct 사본(값 멤버와 handle — 17.11절 ST4c3a2).
+    StructArray
 };
 
 // 강한 참조 필드 하나의 undo 기록이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절
@@ -312,7 +315,7 @@ enum class UndoReferenceShape : uint8 {
 class ROCKS_OBJECTRUNTIME_API UndoReferenceValue {
 public:
     explicit UndoReferenceValue(Allocator& allocator) noexcept
-        : allocator_(&allocator), elements_(allocator) {
+        : allocator_(&allocator), elements_(allocator), blocks_(allocator) {
     }
 
     ~UndoReferenceValue() {
@@ -341,8 +344,8 @@ public:
         return *allocator_;
     }
 
-    // 담은 handle이다(Single은 하나, Array는 원소 순서 — Map은 빈 view: 항목은 키 사본과 함께
-    // 담겨 있고 값 목록을 따로 두지 않는다).
+    // 담은 handle이다(Single은 하나, Array는 원소 순서 — Map·StructArray는 빈 view: handle이 키나
+    // 다른 멤버와 함께 담겨 있고 값 목록을 따로 두지 않는다. AppendHandles를 쓴다).
     Span<const ObjectHandle> Handles() const noexcept {
         if (shape_ == UndoReferenceShape::Single) {
             return Span<const ObjectHandle>(&single_, 1);
@@ -351,7 +354,8 @@ public:
         return shape_ == UndoReferenceShape::Array ? elements_.View() : Span<const ObjectHandle>();
     }
 
-    // 담은 handle을 모양과 관계없이 out 끝에 붙인다(Map은 항목 순서의 값 — null 포함, 빈 기록은
+    // 담은 handle을 모양과 관계없이 out 끝에 붙인다(Map은 항목 순서의 값, StructArray는 원소·멤버
+    // 순서 — null 포함, 빈 기록은
     // 무동작). 기록부가 반대쪽 handle을 고정할 때 쓴다(17.11절 ST4c3b). 오류: 할당 실패(그때 out
     // 끝에 일부가 붙어 있을 수 있다).
     //
@@ -393,6 +397,10 @@ private:
     // 기록한 컨테이너의 allocator다(적용할 컨테이너와 다르면 사본을 게시할 수 없다).
     Allocator* containerAllocator_ = nullptr;
     const detail::ReferenceStageOps* ops_ = nullptr;
+    // StructArray 원소 블록(containerAllocator_로 할당)과 그 연산 표·원소 struct 등록이다.
+    Array<void*> blocks_;
+    const detail::StructElementOps* element_ = nullptr;
+    TypeLease elementType_;
 };
 
 // undo 기록 하나다(객체 하나 — Docs/Design/ChangeNotification.ko.md CN-D28). fields는 최상위
@@ -434,11 +442,13 @@ ROCKS_OBJECTRUNTIME_API Result<void> CaptureUndoValue(ObjectRegistry& registry,
 
 // 객체의 강한 참조 최상위 필드 field의 지금 내용을 out에 기록한다(undo 참조 기록 —
 // Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 ST4c3a). 받는 모양은
-// ObjectRef·ObjectRefArray·ObjectRefMap 필드다(UndoReferenceShape). 읽기라 진행 중
+// ObjectRef·ObjectRefArray·ObjectRefMap·StructRefArray 필드다(UndoReferenceShape — StructRefArray는
+// 원소의 값 멤버도 함께 담고, NATIVE 멤버는 담지 않아 되살린 원소에서 기본값이다). 읽기라 진행 중
 // Interactive·편집 hook·관찰자 안에서도 된다. out의 allocator는 registry.ObjectAllocator()여야
 // 한다. 오류: out이 비어 있지 않거나 allocator가 다르면 InvalidArgument, 접근(WrongThread·
 // WrongContext), StaleHandle·Destroyed, 타입에 없는 필드 NotFound, 다른 모양(값 필드·
-// StructRefArray·강한 참조 멤버를 담은 struct·정적 배열) Unsupported, 할당 실패 OutOfMemory.
+// 강한 참조 멤버를 담은 struct·정적 배열·복사할 수 없는 멤버나 weak 참조를 담은 StructRefArray
+// 원소) Unsupported, 할당 실패 OutOfMemory.
 // 실패하면 out은 빈 기록이다.
 //
 // 사용 예(값 상자가 강한 참조라 거부되면 참조 기록으로):
@@ -515,8 +525,9 @@ ROCKS_OBJECTRUNTIME_API Result<usize> ReplaceUndoValueHandles(
 // 강한 참조자 찾기의 필드 하나다(CollectStrongReferrers의 결과). field·shape는 대상을 가리키는
 // 최상위 참조 필드와 그 모양이고, edgeCount는 그 필드 안에서 대상 집합을 가리키는 handle 수다.
 // shape가 None이면 field는 0 Guid이고 edgeCount는 그 owner의 Trace 간선 중 최상위 참조 필드로
-// 설명되지 않은 수다(struct 멤버·StructRefArray·정적 배열·수동 Trace 간선 — 기록할 수 없는 모양).
-// required는 필드가 Required(값·원소마다 non-null — 저장이 null을 거부한다)인지다.
+// 설명되지 않은 수다(struct 멤버·정적 배열·기록할 수 없는 StructRefArray·수동 Trace 간선).
+// required는 필드(StructArray면 대상을 가리키는 원소 멤버도)가 Required(값·원소마다 non-null —
+// 저장이 null을 거부한다)인지다.
 struct StrongReferenceField {
     ObjectHandle owner{};
     Guid field{};
@@ -528,7 +539,8 @@ struct StrongReferenceField {
 // targets를 강한 간선으로 가리키는 owner의 참조 필드를 out 끝에 붙인다(Docs/Design/RocksStrata/
 // 17-StructuralChanges.ko.md 17.11절 ST4c3c — 삭제 전 참조 끊기의 찾기 단계, UE
 // FReferenceFinder로 속성까지 찾는 것에 대응). ObjectRegistry::FindStrongReferrers의 owner마다
-// 스키마 순서로 최상위 참조 필드(ObjectRef·ObjectRefArray·ObjectRefMap — CaptureUndoReferences와
+// 스키마 순서로 최상위 참조 필드(CaptureUndoReferences가 받는 모양 — StructRefArray 포함 —
+// CaptureUndoReferences와
 // 같은 읽기)를 읽어 대상 handle이 든 필드마다 항목 하나를 내고, 필드로 설명되지 않은 간선이
 // 남으면 그 수로 모양 None 항목 하나를 더 낸다(owner 순서는 슬롯 순서). 읽기라 진행 중
 // Interactive·편집 hook 안에서도 된다. 대상 자신의 참조도 결과에 든다(거르기는 호출자 몫).
@@ -584,7 +596,7 @@ using ReferenceFieldFilter = bool (*)(void* user, ObjectHandle owner, Guid field
 // OnUndoApplied(origin Undo)가 나간다, c2-D5). 그동안 from·to 객체를 고정한다.
 //
 // 오류: 빈 replacements·null handle·from 중복·from = to·to가 from 집합에 있음 InvalidArgument,
-// 필드로 설명되지 않은 강한 간선(struct 멤버·StructRefArray·정적 배열·수동 Trace — 모양 None)이나
+// 필드로 설명되지 않은 강한 간선(struct 멤버·정적 배열·수동 Trace — 모양 None)이나
 // 기록할 수 없는 필드(강한 참조를 담은 struct) 안의 weak가 from을 가리키면 Unsupported(owner를
 // Warning 로그로 남기고 아무것도 쓰지 않는다), weak 자리의 기대 타입이 아닌 to는
 // TypeMismatch(아무것도 쓰지 않는다), CollectStrongReferrers·CollectObjects(생성 트랜잭션 진행 중

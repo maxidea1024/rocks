@@ -12,9 +12,9 @@
 
 // undo 참조 기록 시험이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 ST4c3a): 강한
 // 참조 최상위 필드(ObjectRef — ReadOnly 포함, ObjectRefArray, ObjectRefMap)의 기록·적용(undo →
-// redo → undo), 받지 않는 모양(정적 배열·StructRefArray·값 필드)과 기록 인자 거부, 대상 하나의 원자
-// 실패(죽은 대상 — 객체와 기록이 그대로, 값 자리와 함께), 참조만 있는 대상, 두 목록에 걸친 같은
-// 필드, 클러스터 소속 owner의 장부(GC 설계 13.4절 묶음 게시).
+// redo → undo), StructRefArray 원소의 기록·적용(ST4c3a2), 받지 않는 모양(정적 배열·값 필드)과 기록
+// 인자 거부, 대상 하나의 원자 실패(죽은 대상 — 객체와 기록이 그대로, 값 자리와 함께), 참조만 있는
+// 대상, 두 목록에 걸친 같은 필드, 클러스터 소속 owner의 장부(GC 설계 13.4절 묶음 게시).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -447,7 +447,7 @@ TEST(UndoReferences_ClusterMemberKeepsLedger) {
     REQUIRE(fixture.registry.Collect(fixture.access));
 }
 
-// 기록 거부: 정적 배열 안 참조(slots)·StructRefArray(items)·값 필드(count) Unsupported, 없는 필드
+// 기록 거부: 정적 배열 안 참조(slots)·값 필드(count) Unsupported, 없는 필드
 // NotFound, 비어 있지 않은 기록·다른 allocator 기록 InvalidArgument(앞 기록은 그대로).
 TEST(UndoReferences_CaptureRejectsShapesAndRecords) {
     SystemAllocator allocator;
@@ -462,7 +462,6 @@ TEST(UndoReferences_CaptureRejectsShapesAndRecords) {
 
     UndoReferenceValue empty(objects);
     CHECK(capture("slots", empty) == ErrorCode::Unsupported);
-    CHECK(capture("items", empty) == ErrorCode::Unsupported);
     CHECK(capture("count", empty) == ErrorCode::Unsupported);
     CHECK(capture(nullptr, empty) == ErrorCode::NotFound);
     CHECK(empty.IsEmpty());
@@ -855,6 +854,263 @@ TEST(UndoReferences_AssignDetachedValuesRejects) {
         CHECK(holder.count == 0);
         return Result<void>::Success();
     }) == ErrorCode::None);
+}
+
+// StructRefArray(items)의 기대 원소 하나다.
+struct ItemState {
+    int32 weight = 0;
+    StringView note;
+    ObjectHandle link{};
+};
+
+bool ItemsAre(Fixture& fixture, Span<const ItemState> expected) noexcept {
+    AssignHolder* object = fixture.Holder();
+    if (!object || object->items.Size() != expected.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < expected.Size(); ++index) {
+        const auto& item = object->items[index];
+        if (item.weight != expected[index].weight || !(item.note.View() == expected[index].note) ||
+            !(item.link.Handle() == expected[index].link)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// items를 비우고 states로 채운다.
+ErrorCode SetItems(Fixture& fixture, Span<const ItemState> states) noexcept {
+    return fixture.EditHolder(fixture.holder, [&](AssignHolder& object) noexcept -> Result<void> {
+        ObjectRegistry& registry = fixture.registry;
+        while (object.items.Size() != 0) {
+            if (auto removed = registry.RemoveElementAt(fixture.access, fixture.holder,
+                                                        object.items, object.items.Size() - 1);
+                !removed) {
+                return removed;
+            }
+        }
+
+        for (const ItemState& state : states) {
+            auto index = registry.AddElement(fixture.access, fixture.holder, object.items);
+            if (!index) {
+                return Result<void>::Failure(index.Error());
+            }
+
+            auto& item = object.items[index.Value()];
+            item.weight = state.weight;
+            if (auto noted = item.note.TryAssign(state.note); !noted) {
+                return noted;
+            }
+
+            if (auto linked =
+                    registry.SetElementReference(fixture.access, fixture.holder, object.items,
+                                                 index.Value(), item.link, state.link);
+                !linked) {
+                return linked;
+            }
+        }
+
+        return Result<void>::Success();
+    });
+}
+
+// StructRefArray 왕복: 원소 수·값 멤버·String·참조가 undo → redo → undo로 돌아온다. 기록은 원소의
+// 깊은 복사라 편집에 물들지 않고, 빈 배열과 용량을 넘는 복원도 된다. 기록은 간선이 아니므로 적용
+// 뒤의 GC 계수가 맞아야 Collect가 통과한다.
+TEST(UndoReferences_StructArrayRoundTrip) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    Allocator& objects = fixture.registry.ObjectAllocator();
+    const ObjectHandle* t = fixture.targets;
+    const Guid fields[] = {fixture.Id("items")};
+    const ItemState start[] = {
+        {1, "a", t[0]}, {2, "b", {}}, {3, "c", t[0]}, {4, "d", t[1]}, {5, "e", t[2]}};
+    const ItemState edited[] = {{9, "a long note that needs its own buffer", t[1]}};
+    REQUIRE(SetItems(fixture, start) == ErrorCode::None);
+
+    UndoReferenceValue record(objects);
+    REQUIRE(
+        CaptureUndoReferences(fixture.registry, fixture.access, fixture.holder, fields[0], record));
+    CHECK(record.Shape() == UndoReferenceShape::StructArray && record.Handles().IsEmpty());
+    Array<ObjectHandle> handles(allocator);
+    REQUIRE(record.AppendHandles(handles));
+    REQUIRE(handles.Size() == 5);
+    CHECK(handles[0] == t[0] && handles[1].IsNull() && handles[4] == t[2]);
+
+    REQUIRE(SetItems(fixture, edited) == ErrorCode::None);
+    UndoReferenceValue* const boxes[] = {&record};
+    const UndoTarget targets[] = {{fixture.holder, {}, {}, fields, boxes}};
+    for (uint32 round = 0; round < 2; ++round) {
+        auto undone = ApplyUndo(fixture.registry, fixture.access, targets);
+        REQUIRE(undone);
+        CHECK(undone.Value().written == 1 && undone.Value().failed == 0);
+        CHECK(ItemsAre(fixture, start));
+        REQUIRE(fixture.registry.Collect(fixture.access));
+        REQUIRE(ApplyUndo(fixture.registry, fixture.access, targets));
+        CHECK(ItemsAre(fixture, edited));
+        REQUIRE(fixture.registry.Collect(fixture.access));
+    }
+
+    // 빈 배열도 기록하고 되돌린다.
+    REQUIRE(SetItems(fixture, {}) == ErrorCode::None);
+    UndoReferenceValue none(objects);
+    REQUIRE(
+        CaptureUndoReferences(fixture.registry, fixture.access, fixture.holder, fields[0], none));
+    CHECK(none.Shape() == UndoReferenceShape::StructArray);
+    REQUIRE(SetItems(fixture, start) == ErrorCode::None);
+    UndoReferenceValue* const noneBox[] = {&none};
+    const UndoTarget clear[] = {{fixture.holder, {}, {}, fields, noneBox}};
+    REQUIRE(ApplyUndo(fixture.registry, fixture.access, clear));
+    CHECK(ItemsAre(fixture, {}));
+    REQUIRE(ApplyUndo(fixture.registry, fixture.access, clear));
+    CHECK(ItemsAre(fixture, start));
+    REQUIRE(fixture.registry.Collect(fixture.access));
+}
+
+// StructRefArray의 객체 원자성: 새로 들어오는 대상이 죽었거나 기대 타입이 아니면 같은 객체의 다른
+// 필드(count)까지 그대로이고 기록도 그대로다. 원인을 없애면 같은 기록이 적용된다.
+TEST(UndoReferences_StructArrayFailureKeepsObjectAndRecord) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    Allocator& objects = fixture.registry.ObjectAllocator();
+    const ObjectHandle* t = fixture.targets;
+    const ItemState start[] = {{1, "a", t[0]}, {2, "b", t[1]}};
+    const ItemState edited[] = {{7, "z", t[2]}};
+    REQUIRE(SetItems(fixture, start) == ErrorCode::None);
+    fixture.Holder()->count = 1;
+
+    const Guid valueFields[] = {fixture.count};
+    const Guid fields[] = {fixture.Id("items")};
+    DetachedValue countValue(objects);
+    UndoReferenceValue record(objects);
+    REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, fixture.holder, fixture.count,
+                             countValue));
+    REQUIRE(
+        CaptureUndoReferences(fixture.registry, fixture.access, fixture.holder, fields[0], record));
+    REQUIRE(SetItems(fixture, edited) == ErrorCode::None);
+    fixture.Holder()->count = 5;
+    DetachedValue* const values[] = {&countValue};
+    UndoReferenceValue* const boxes[] = {&record};
+    const UndoTarget targets[] = {{fixture.holder, valueFields, values, fields, boxes}};
+
+    // t0 → holder(AssignHolder): AssignTarget 자리에 넣을 수 없다.
+    struct Pair {
+        ObjectHandle from;
+        ObjectHandle to;
+    };
+    const auto replace = +[](void* user, ObjectHandle handle) noexcept {
+        const auto& pair = *static_cast<const Pair*>(user);
+        return handle == pair.from ? pair.to : handle;
+    };
+    Pair wrong{t[0], fixture.holder};
+    REQUIRE(record.ReplaceTargets(replace, &wrong) == 1);
+    auto refused = ApplyUndo(fixture.registry, fixture.access, targets);
+    REQUIRE(refused);
+    CHECK(refused.Value().written == 0 && refused.Value().failed == 1);
+    CHECK(refused.Value().firstError == ErrorCode::TypeMismatch);
+    CHECK(ItemsAre(fixture, edited) && fixture.Holder()->count == 5);
+
+    Pair back{fixture.holder, t[0]};
+    REQUIRE(record.ReplaceTargets(replace, &back) == 1);
+    fixture.targetRoots[1] = RootRef<AssignTarget>();
+    REQUIRE(fixture.registry.Discard(fixture.access, t[1]));
+    auto dead = ApplyUndo(fixture.registry, fixture.access, targets);
+    REQUIRE(dead);
+    CHECK(dead.Value().written == 0 && dead.Value().failed == 1);
+    CHECK(dead.Value().firstError == ErrorCode::StaleHandle ||
+          dead.Value().firstError == ErrorCode::Destroyed);
+    CHECK(ItemsAre(fixture, edited) && fixture.Holder()->count == 5);
+    Array<ObjectHandle> handles(allocator);
+    REQUIRE(record.AppendHandles(handles));
+    REQUIRE(handles.Size() == 2);
+    CHECK(handles[0] == t[0] && handles[1] == t[1]);
+
+    // 죽은 대상을 끊으면 적용된다.
+    Pair cut{t[1], ObjectHandle{}};
+    REQUIRE(record.ReplaceTargets(replace, &cut) == 1);
+    auto applied = ApplyUndo(fixture.registry, fixture.access, targets);
+    REQUIRE(applied);
+    CHECK(applied.Value().written == 1 && applied.Value().failed == 0);
+    const ItemState restored[] = {{1, "a", t[0]}, {2, "b", {}}};
+    CHECK(ItemsAre(fixture, restored) && fixture.Holder()->count == 1);
+    REQUIRE(fixture.registry.Collect(fixture.access));
+}
+
+// 지금 배열과 기록에 모두 있는 대상은 재확인하지 않는다: Discard된 대상을 그대로 쥔 원소가 다른
+// 멤버(weight)의 되돌리기를 막지 않는다.
+TEST(UndoReferences_StructArrayKeepsHeldDeadTarget) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    const ObjectHandle* t = fixture.targets;
+    const ItemState start[] = {{1, "a", t[1]}, {2, "b", t[0]}};
+    REQUIRE(SetItems(fixture, start) == ErrorCode::None);
+    const Guid fields[] = {fixture.Id("items")};
+    UndoReferenceValue record(fixture.registry.ObjectAllocator());
+    REQUIRE(
+        CaptureUndoReferences(fixture.registry, fixture.access, fixture.holder, fields[0], record));
+    REQUIRE(fixture.EditHolder(fixture.holder, [](AssignHolder& object) noexcept {
+        object.items[0].weight = 8;
+        return Result<void>::Success();
+    }) == ErrorCode::None);
+    fixture.targetRoots[1] = RootRef<AssignTarget>();
+    REQUIRE(fixture.registry.Discard(fixture.access, t[1]));
+
+    UndoReferenceValue* const boxes[] = {&record};
+    const UndoTarget targets[] = {{fixture.holder, {}, {}, fields, boxes}};
+    auto applied = ApplyUndo(fixture.registry, fixture.access, targets);
+    REQUIRE(applied);
+    CHECK(applied.Value().written == 1 && applied.Value().failed == 0);
+    CHECK(ItemsAre(fixture, start));
+}
+
+// 클러스터 소속 owner: 원소 교체의 장부(빠지는 간선과 들어오는 간선)가 맞아야 이탈과 Collect가
+// Fatal 없이 끝난다.
+TEST(UndoReferences_StructArrayClusterLedger) {
+    SystemAllocator allocator;
+    RegistryOptions options;
+    options.clusters = true;
+    Fixture fixture(allocator, options);
+    REQUIRE(fixture.StartClustered());
+    const ObjectHandle* t = fixture.targets;
+    const ItemState start[] = {{1, "a", t[0]}, {2, "b", t[2]}, {3, "c", t[0]}};
+    const ItemState edited[] = {{4, "d", t[1]}, {5, "e", t[2]}};
+    REQUIRE(SetItems(fixture, start) == ErrorCode::None);
+    const Guid fields[] = {fixture.Id("items")};
+    UndoReferenceValue record(fixture.registry.ObjectAllocator());
+    REQUIRE(
+        CaptureUndoReferences(fixture.registry, fixture.access, fixture.holder, fields[0], record));
+    REQUIRE(SetItems(fixture, edited) == ErrorCode::None);
+    UndoReferenceValue* const boxes[] = {&record};
+    const UndoTarget targets[] = {{fixture.holder, {}, {}, fields, boxes}};
+    REQUIRE(ApplyUndo(fixture.registry, fixture.access, targets));
+    CHECK(ItemsAre(fixture, start));
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    REQUIRE(ApplyUndo(fixture.registry, fixture.access, targets));
+    CHECK(ItemsAre(fixture, edited));
+    REQUIRE(fixture.registry.RequestDestroy(fixture.access, fixture.holder));
+    REQUIRE(fixture.registry.Collect(fixture.access));
+}
+
+// 참조자 찾기: items 안 참조는 모양 StructArray로 필드와 수가 나온다.
+TEST(UndoReferences_StructArrayReferrers) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    const ObjectHandle* t = fixture.targets;
+    const ItemState start[] = {{1, "a", t[0]}, {2, "b", t[1]}, {3, "c", t[0]}};
+    REQUIRE(SetItems(fixture, start) == ErrorCode::None);
+    Array<StrongReferenceField> found(allocator);
+    const ObjectHandle doomed[] = {t[0]};
+    REQUIRE(CollectStrongReferrers(fixture.registry, fixture.access, doomed, found));
+    REQUIRE(found.Size() == 1);
+    CHECK(found[0].owner == fixture.holder && found[0].field == fixture.Id("items"));
+    CHECK(found[0].shape == UndoReferenceShape::StructArray && found[0].edgeCount == 2);
+    CHECK(!found[0].required);
 }
 
 } // namespace edit_undo_reference_tests_file

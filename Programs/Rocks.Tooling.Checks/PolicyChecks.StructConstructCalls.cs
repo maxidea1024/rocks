@@ -23,6 +23,7 @@ public static partial class PolicyChecks
         // StructRefArray 원소 표(StructElementOps — C++ 참조 struct만; 런타임 struct는 강한 참조가 없어 오지 않는다).
         "Core/Source/Runtime/ObjectRuntime/Private/ObjectRegistryStructElements.cpp",
         "Core/Source/Runtime/ObjectRuntime/Private/PreparedStructElements.cpp",
+        "Core/Source/Runtime/ObjectRuntime/Private/UndoStructElements.cpp",
         // C++ 형식의 정적 값 표(ValueOpsOf<T> — 이벤트·함수 묶기 칸).
         "Core/Source/Runtime/ObjectRuntime/Public/Object/EventOps.h",
         "Core/Source/Runtime/ObjectRuntime/Public/Object/FunctionBinding.h"

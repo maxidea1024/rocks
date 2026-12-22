@@ -95,6 +95,9 @@ private:
         Guid field{};
         // spares_ 색인 또는 NoSpare(열린 값 단계의 기록).
         usize spare = NoSpare;
+        // 끊은 뒤 owner의 변경 표지다(ObjectRegistry::MutationStamp — 원소 struct 배열의 값 멤버
+        // 변경은 handle 비교로 드러나지 않는다). 읽지 못했으면 0이다.
+        uint64 stamp = 0;
     };
 
     Array<Entry> entries_;

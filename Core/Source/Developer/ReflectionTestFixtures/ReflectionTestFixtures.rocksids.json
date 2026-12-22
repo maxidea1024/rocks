@@ -489,6 +489,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::AssignLink::link",
+      "id": "b820059419c94f2bab19a40760795100",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::AssignLink::n",
+      "id": "ce817957e37347f8a222868765922d34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::AssignMixed::link",
       "id": "7c1081763b9f402d887864c21c4ad339",
       "aliases": [],
@@ -531,6 +545,69 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::AssignPart::any",
+      "id": "6b939e32ada14fb7bfb26d34616f4c4b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::AssignPart::inner",
+      "id": "d60a41449ee64c6db9a3db31f1479e48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::AssignPart::needed",
+      "id": "93fc231ccdbd41bb9d5575362c03b953",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::AssignPart::on",
+      "id": "6af6f4f98a6b450e8555c46bf4c77e70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::AssignPart::pair",
+      "id": "dbd928cffdc14eb4a79f71e0c76e74ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::AssignPart::twins",
+      "id": "5d1494e25c704c1eabd529933bc4b698",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::AssignPart::typed",
+      "id": "95079334b0dc482599c5a117e26d83e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::AssignPartHolder::parts",
+      "id": "ac103c3a2c834a64874b4ea47e2c86b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::AssignPartHolder::weakParts",
+      "id": "9e4d703ba534420da80eccae0ec2c4cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::AssignPoint::x",
       "id": "04d63c64e9df4c0c8848490471163bd6",
       "aliases": [],
@@ -547,6 +624,20 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::AssignShelf::byKey",
       "id": "f25ef9775b6d4c42ab8e7b2f2dd57514",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::AssignWeakPart::strong",
+      "id": "d7dab7ed68ba4cd7bb2a0b1c80648b1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::AssignWeakPart::weak",
+      "id": "6055acadad3b4930a0a2af8ae776f945",
       "aliases": [],
       "retired": false
     },
@@ -7190,6 +7281,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::AssignLink",
+      "id": "6146120ffcb44dc68ffad84df4664ac9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::AssignMixed",
       "id": "e30ee8188839419ca0b8873d60ad7921",
       "aliases": [],
@@ -7211,6 +7309,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::AssignPart",
+      "id": "abf8c804526e43c7b49d2e8d73994459",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::AssignPartHolder",
+      "id": "e8c66d478fd84a4da58853a2920d7187",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::AssignPoint",
       "id": "dbae8f09d9a4495a8a665beb9110e24e",
       "aliases": [],
@@ -7227,6 +7339,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::AssignTarget",
       "id": "def46cc9deab46979bdef739425aac9c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::AssignWeakPart",
+      "id": "fd881d73666241eb8eabafe6d038cbbb",
       "aliases": [],
       "retired": false
     },

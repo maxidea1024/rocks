@@ -96,8 +96,8 @@ Result<void> ReplaceReferences(ObjectRegistry& registry, const ObjectAccessConte
         if (entry.shape == UndoReferenceShape::None) {
             Log::Warning(LogObjectReplace,
                          "Object #{Slot} holds {Count} strong reference(s) to a replaced object "
-                         "outside top-level reference fields (struct member, struct array, static "
-                         "array or hand-written Trace); the references are not replaced",
+                         "outside top-level reference fields (struct member, static array or "
+                         "hand-written Trace); the references are not replaced",
                          entry.owner.slot, entry.edgeCount);
             unsupported = true;
             continue;

@@ -206,4 +206,49 @@ struct AssignWholeHolder final : Object {
     ROCKS_PROPERTY() Optional<AssignShelf> spare;
 };
 
+// StructRefArray undo 기록의 원소 모양 fixture다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md
+// 17.11절 ST4c3a2): 기대 타입이 다른 두 참조, 정적 배열 참조, bit 멤버, 참조를 담은 중첩 struct와
+// 그 정적 배열, Required 참조.
+ROCKS_STRUCT()
+struct AssignLink {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() int32 n = 0;
+    ROCKS_PROPERTY() ObjectRef<AssignTarget> link;
+};
+
+ROCKS_STRUCT()
+struct AssignPart {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() uint8 on : 1 = 0;
+    ROCKS_PROPERTY() ObjectRef<AssignTarget> typed;
+    ROCKS_PROPERTY() ObjectRef<Object> any;
+    ROCKS_PROPERTY() ObjectRef<AssignTarget> pair[2];
+    ROCKS_PROPERTY() AssignLink inner;
+    ROCKS_PROPERTY() AssignLink twins[2];
+    ROCKS_PROPERTY(Required) ObjectRef<AssignTarget> needed;
+};
+
+// weak 참조를 담아 기록할 수 없는 원소다(reload remap이 기록 안 weak를 바꿀 수 없다).
+ROCKS_STRUCT()
+struct AssignWeakPart {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() ObjectRef<AssignTarget> strong;
+    ROCKS_PROPERTY() WeakObjectRef<AssignTarget> weak;
+};
+
+ROCKS_CLASS()
+struct AssignPartHolder final : Object {
+    ROCKS_GENERATED_BODY()
+
+    explicit AssignPartHolder(Allocator& allocator) noexcept
+        : parts(allocator), weakParts(allocator) {
+    }
+
+    ROCKS_PROPERTY() StructRefArray<AssignPart> parts;
+    ROCKS_PROPERTY() StructRefArray<AssignWeakPart> weakParts;
+};
+
 } // namespace rocks::reflection_fixture
