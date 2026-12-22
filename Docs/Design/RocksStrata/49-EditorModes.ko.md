@@ -1,0 +1,213 @@
+# Rocks Strata — 49. 편집 모드 틀(TNR11 상세 설계)
+
+[목차](README.ko.md)
+
+## 49. 편집 모드 틀(TNR11 상세 설계)
+
+레벨 편집기에서 한 가지 일에 집중하는 상태(지형 편집, 식생 칠하기 등)를 기능 모듈이 더하는 틀이다. 모드는 viewport 입력을 먼저 받고, 자기 화면을 Modes 패널에 넣고, 장면 위에 표시를 그리고, 편집 명령을 가로챌 수 있다. 첫 사용자는 지형 편집 모드다([지형](../Terrain/07-EditorMode.ko.md) 7.3절의 요구, 요청 번호 TNR11).
+
+상태: 개정 1(2026-12-23 — 첫 판, 지형 세션이 쓰고 구현한다). 결정 번호는 STD320부터 쓴다.
+
+### 49.1 확인한 UE 5.8 사실
+
+경로는 `Engine/Source/Editor` 아래다.
+
+| 사실 | 근거 |
+|---|---|
+| 모드는 id, 이름, 아이콘, 보임, 우선순위로 등록한다. 목록은 우선순위 순이다. 등록을 떼면 그 모드를 끝낸다 | `UnrealEd/Public/EditorModeRegistry.h`, `UnrealEd/Private/Subsystems/AssetEditorSubsystem.cpp:986` |
+| 기본 모드의 이름은 "Selection"이고 우선순위 0이다. 자기 화면이 없다 | `UnrealEd/Private/Tools/DefaultEdMode.cpp:31–45` |
+| Landscape는 우선순위 300이다 | `LandscapeEditor/Private/LandscapeEditorModule.cpp:87–94` |
+| 보이는 모드마다 명령 `EditorMode.<ID>`를 만든다. 툴팁은 "Activate Mode: {Mode}"이고 기본 단축키는 우선순위 순서대로 Shift+1…Shift+9다. 모드 목록이 바뀌면 다시 만든다 | `LevelEditor/Private/LevelEditorModesActions.cpp:18–42`, `SLevelEditor.cpp:1914–1957` |
+| 이미 켜진 모드의 명령은 아무 일도 하지 않는다(끄지 않는다) | `UnrealEd/Private/EditorModeManager.cpp:891–997` |
+| 다른 보이는 모드를 켜면 앞 모드를 끝낸다. 켜진 모드가 없으면 기본 모드를 켠다 | 같은 곳, `:1375–1399` |
+| 모드 객체는 끝낸 뒤에도 보관했다가 다시 쓴다 | 같은 파일 `ExitMode` |
+| 레벨을 열거나 새로 만들면 모든 모드를 끝낸다. Tryout(PIE)은 모드를 끝내지 않고, 모드가 스스로 편집을 거절한다 | `UnrealEd/Private/EditorServer.cpp:2174`, `FileHelpers.cpp:3297·5862`, `LandscapeEditor/Private/LandscapeEdMode.cpp:4050–4063` |
+| 메인 툴바의 Save·Browse 뒤에 모드 콤보가 있다. 16 × 16 아이콘과 "{0} Mode" 글을 보인다. 메뉴는 기본 모드가 먼저이고 나머지는 우선순위 순이다. 콤보 뒤에 구분선이 있다 | `LevelEditor/Private/LevelEditorToolBar.cpp:1272–1467` |
+| 모드의 화면은 왼쪽 위 탭에 나온다. 기본 배치에서 닫힌 자리이고 왼쪽 기둥과 viewport의 몫은 0.3 : 1.0이다. 화면이 있는 모드를 켜면 열리고 끝내면 닫힌다. 탭 이름과 아이콘은 모드의 것이다 | `SLevelEditor.cpp:1700–1755`, `SLevelEditorToolBox.cpp:44–51`, `UnrealEd/Private/Toolkits/BaseToolkit.cpp:391–430·535–549` |
+| viewport 키와 단추는 모드가 가장 먼저 받는다. 그다음이 gizmo, 카메라, 선택이다 | `UnrealEd/Private/EditorViewportClient.cpp:3625–3660` |
+| Delete·Cut·Copy·Paste·Duplicate는 모드에 먼저 묻는다. 답은 셋이다: 넘김(Skip), 처리(Process), 막음(Halt) | `UnrealEd/Private/UnrealEdSrv.cpp:1527–2913`, `LevelEditor/Private/LevelEditorActions.cpp:2075–2350` |
+| 모드가 Actor 선택을 거부할 수 있다. 화면과 Outliner 모두 적용된다 | `EditorModeManager.cpp:287–315` |
+
+### 49.2 Rocks 쪽 사실
+
+| 사실 | 근거 |
+|---|---|
+| viewport 요소는 입력 hook `EditorViewportInteraction` 하나를 받는다. 왼쪽 누름·끌기·뗌·hover·클릭·사각형을 카메라보다 먼저 준다. 키와 휠은 없다 | `EditorViewportInteraction.h`, 42.8절 |
+| `LevelViewportInteraction`이 gizmo와 picking을 묶어 그 hook이 된다 | `LevelEditor/Private/Viewport/LevelViewportInteraction.h` |
+| 화면 자리와 ray를 서로 바꾸는 `EditorViewportProjection`이 있다 | 42.8절 |
+| 장면 위 선과 삼각형은 `DrawSceneViewElements`가 낸다 | 37.14절 2 |
+| 명령 셋은 이름으로 등록한다. 셋을 떼어도 사용자가 고친 단축키는 남고, 같은 id가 다시 등록되면 적용된다 | 26장, `ui::BindingManager` |
+| 메뉴 등록부가 바뀌면 메인 툴바가 다음 프레임에 다시 짓는다 | 20.11절 STD165 |
+| 레벨 viewport에는 Delete가 없다. Outliner에만 있다. Actor 복제·복사·붙이기는 아직 어디에도 없다 | `LevelViewportPanel::BuildCommands`, `OutlinerView::BuildCommands` |
+| 창 단위 명령 목록은 셸만 더한다(`ui::Application::AddWindowCommands`) | `ShellLevels.cpp:247` |
+
+### 49.3 결정
+
+- **STD320 자리와 소유.** 모드의 틀(`EditorMode`, `EditorModeDesc`, `EditorModeManager`)은 `EditorViewport` 모듈의 `Modes` 폴더에 둔다. 레벨 편집기를 모르므로 에셋 편집기 창도 나중에 자기 관리자 하나를 만들어 쓸 수 있다(UE도 창마다 `FEditorModeTools`가 있다). 레벨 편집기의 관리자는 `LevelEditor` 모듈 객체가 갖고, 다른 모듈은 `LevelEditorModuleApi::Modes()`로 얻는다(`SettingsEditorModuleApi`와 같은 방법).
+- **STD321 활성 모드는 하나다.** UE는 여러 모드가 함께 켜질 수 있지만 보이는 모드는 서로 배타다. Rocks는 처음부터 하나만 둔다. Selection은 관리자가 가진 기본 모드이고 `EditorMode` 객체가 없다. 그래서 모드를 등록하지 않은 편집기는 지금과 똑같이 움직인다.
+- **STD322 모드 객체의 수명.** 처음 켤 때 만들고, 등록을 뗄 때까지 보관한다. 도구에서 고른 값이 모드를 바꿔도 남는다. `Enter`가 실패하면 Selection으로 돌아가고 Error와 알림을 남긴다.
+- **STD323 레벨이 바뀌면 Selection이다.** 레벨을 열거나 새로 만들거나 닫으면, 앞 World를 놓기 전에 활성 모드를 끝낸다. 자리는 편집 World 서비스(40.16절 4)의 `ended`다. World와 기록부가 아직 살아 있어 모드가 편집을 마무리할 수 있다. 새 레벨에서 다시 켜지 않는다(UE와 같다). 이 콜백 안에서 못 하는 일(레벨 열기, 저장, 서비스 토큰 놓기)은 모드의 `Exit`에서도 하지 않는다.
+- **STD324 Tryout 중에도 모드는 남는다.** 입력도 준다. 모드는 `EditorModeManager::CanEdit()`이 거짓이면 편집하지 않고 까닭을 자기 화면에 보인다. 모드마다 거절하는 방법이 다르므로 틀이 입력을 막지 않는다.
+- **STD325 입력은 모드가 먼저다.** 순서는 모드 → gizmo → picking → 카메라다. 모드가 받은 누름은 끌기와 뗌도 모드에 간다. 카메라를 끄는 중에는 키를 모드에 주지 않는다. UE는 이때도 주지만 지형 모드를 포함해 쓰는 곳이 없고, 비행 키(WASD)와 도구 단축키가 겹친다.
+- **STD326 편집 명령은 모드에 먼저 묻는다.** 다섯 명령(Delete, Cut, Copy, Paste, Duplicate)이다. viewport, Modes 패널, Outliner 모두 묻는다. 넘기면 지금의 동작을 한다: Delete는 고른 Actor를 지우고, 나머지 넷은 Actor 복사가 생길 때까지 꺼져 있다. 이번에 레벨 viewport에도 Delete를 단다.
+- **STD327 선택 막기는 선택 명령이 거른다.** 새로 고르려는 대상을 하나씩 모드에 묻고, 거부된 것만 뺀다. 화면과 Outliner가 모두 `EditCommands::Select`를 쓰므로 한 곳이면 된다. 이미 고른 것을 빼는 일과 실행 취소는 묻지 않는다.
+- **STD328 화면은 Modes 패널 하나다.** 패널 id는 `EditorModes`이고 탭 이름과 아이콘은 활성 모드의 것이다. 화면이 있는 모드를 켜면 열고, 끝내면 닫는다. 사용자가 탭을 닫아도 모드는 그대로이고 Window 메뉴로 다시 연다.
+- **STD329 화면 자리는 UE와 같다.** viewport 왼쪽의 닫힌 자리, 몫 0.23(0.3 ÷ 1.3)이다. 모드 콤보는 `Shell.MainToolBar`의 File 묶음과 Content 묶음 사이다. 하위 도구 묶음(UE integrated palette)은 모드 화면이 `SegmentedControl`로 직접 그린다.
+
+### 49.4 API
+
+`EditorViewport/Modes/EditorModeDesc.h`:
+
+```cpp
+// 모드 등록 정보다. id·lease는 등록을 놓을 때까지 산다.
+struct EditorModeDesc {
+    StringView id{};              // "Terrain" — 공백 없음
+    Text displayName{};           // 콤보와 탭 이름. "Terrain" → 콤보 글 "Terrain Mode"
+    ui::VectorImageKey icon{};    // 16 × 16
+    Guid command{};               // 켜기 명령 id. 사용자 단축키가 이 id로 저장된다
+    int32 order = 0;              // 작은 것이 먼저다. 같으면 등록 순서다
+    Delegate<Result<UniquePtr<EditorMode>>(Allocator&)> make{};
+    ModuleLease lease{};
+};
+```
+
+`EditorViewport/Modes/EditorMode.h`:
+
+```cpp
+class EditorMode {
+public:
+    virtual ~EditorMode() = default;
+
+    virtual Result<void> Enter() noexcept = 0;
+    virtual void Exit() noexcept = 0;               // 진행 중인 누름은 이미 끝났다(OnLeftLost)
+
+    // 입력. 받으면 참이다. 기본은 모두 받지 않는다.
+    virtual bool OnKey(EditorViewportView&, const EditorViewportKey&) noexcept;
+    virtual bool OnLeftDown(EditorViewportView&, const EditorViewportPointer&) noexcept;
+    virtual void OnLeftDrag(EditorViewportView&, const EditorViewportPointer&) noexcept;
+    virtual void OnLeftUp(EditorViewportView&, const EditorViewportPointer&) noexcept;
+    virtual void OnLeftLost(EditorViewportView&) noexcept;
+    virtual void OnHover(EditorViewportView&, const Optional<EditorViewportPointer>&) noexcept;
+    virtual bool OnClick(EditorViewportView&, const EditorViewportClick&) noexcept;
+    virtual bool OnMarquee(EditorViewportView&, const EditorViewportMarquee&) noexcept;
+
+    virtual bool NeedsTick() const noexcept;        // 참인 동안 프레임마다 Tick
+    virtual void Tick(EditorViewportView&, double seconds) noexcept;
+    virtual bool UsesTransformGizmo() const noexcept;                 // 기본 참
+    virtual bool AllowsSelection(ObjectHandle actor) const noexcept;  // 기본 참
+    virtual EditorModeEditState CanEditCommand(EditorModeEdit) const noexcept;  // 기본 Skip
+    virtual void RunEditCommand(EditorModeEdit) noexcept;             // Process일 때만 온다
+
+    virtual Result<void> DrawElements(const EditorViewportView&, SceneViewElements&) noexcept;
+    virtual SharedPtr<const ui::CommandList> Commands() const noexcept;  // null이면 없음
+    virtual bool HasPanel() const noexcept;
+    virtual Result<SharedPtr<ui::Element>> MakePanel(const PanelContext&) noexcept;
+};
+```
+
+- `EditorViewportKey`는 키, 누름·반복·뗌, 수정키, 사용자다. `EditorViewportPointer`에 펜 압력 `pressure`(없으면 1)를 더한다. 지금 UI 포인터 이벤트에는 압력이 없으므로 값은 늘 1이다. 압력 입력은 지형 TN7의 태블릿 지원 때 UI 쪽에 더한다.
+- `EditorModeEdit`은 Delete, Cut, Copy, Paste, Duplicate다. `EditorModeEditState`는 Skip(지금 동작을 한다), Process(모드가 한다), Halt(명령을 끈다)다.
+- `EditorMode`는 `EditorFramework`의 `PanelContext`와 `SceneViewElements`를 앞선 선언으로만 쓴다.
+
+`EditorViewport/Modes/EditorModeManager.h`:
+
+```cpp
+class EditorModeManager {
+public:
+    Result<EditorModeToken> Register(EditorModeDesc&&) noexcept;  // 빈 칸 InvalidArgument, 같은 id·명령 AlreadyExists
+    usize Count() const noexcept;                 // 순서대로. 0번은 늘 Selection이다
+    EditorModeItem At(usize) const noexcept;      // id, 이름, 아이콘, 명령, 화면이 있는지
+    Result<void> Activate(StringView id) noexcept;  // 이미 켜졌으면 아무 일도 없다. 모르는 id NotFound
+    void ActivateDefault() noexcept;
+    StringView ActiveId() const noexcept;
+    EditorMode* Active() const noexcept;          // Selection이면 null
+    void SetCanEdit(Delegate<bool()>&&) noexcept;
+    bool CanEdit() const noexcept;
+    Result<void> AddListener(EditorModeListener&) noexcept;
+    void RemoveListener(EditorModeListener&) noexcept;
+};
+```
+
+- `EditorModeListener`는 `OnModesChanged`(목록)와 `OnActiveModeChanged(previous)`를 받는다.
+- 토큰을 놓으면 그 모드가 켜져 있을 때 Selection으로 돌아간 뒤 객체를 부순다.
+- 모드의 함수 안에서 `Activate`를 불러도 된다(예: Esc로 모드 끝내기). 바꾸기는 그 함수가 끝난 뒤에 한다. `Enter`와 `Exit` 안의 `Activate`는 `Busy`다.
+- 소유 스레드(셸 UI 스레드) 전용이다.
+
+### 49.5 입력 길
+
+`EditorViewportInteraction`에 `OnKey(const EditorViewportKey&)`를 더한다(기본은 받지 않음). `EditorViewportView::OnKeyEvent`가 비행 조작보다 먼저 부른다. 단, 카메라 단추가 눌려 있으면 부르지 않는다. 누름을 받은 키의 뗌은 늘 준다.
+
+`LevelViewportInteraction`이 순서를 정한다.
+
+| 입력 | 순서 |
+|---|---|
+| 키 | 모드 `OnKey` → 모드 명령 목록 → viewport 비행 키 → viewport 명령 목록 |
+| 왼쪽 누름 | 모드 → gizmo(모드가 쓴다고 할 때) → 사각형·클릭 후보 → 카메라 |
+| 끌기·뗌·잃음 | 누름을 받은 쪽만 |
+| hover | 모드 → gizmo. 모드가 바뀌면 앞 모드에 빈 hover를 준다 |
+| 클릭·사각형 | 모드 → picking |
+
+- `UsesTransformGizmo`가 거짓이면 gizmo를 그리지도, 맞히지도 않는다.
+- 누름을 받은 모드가 끝나거나 바뀌면 먼저 `OnLeftLost`를 준다.
+- Tick은 레벨 viewport 패널이 돌린다. `NeedsTick`이 참이면 프레임 타이머를 걸고, 입력을 준 뒤와 Tick 뒤에 다시 본다. 거짓이면 타이머를 놓아 편집기가 쉴 때 프레임을 돌리지 않는다. viewport가 여럿이면 지금 viewport(`LevelViewportTracker`)만 Tick한다.
+- 모드가 바뀌거나 모드가 입력을 받으면 viewport를 다시 그린다(Realtime이 꺼져 있어도).
+
+### 49.6 명령과 콤보
+
+- 명령 셋 `LevelEditor.Modes`는 `LevelEditor` 모듈이 만든다. 모드마다 명령 하나이고 글은 모드 이름, 설명은 "Activate Mode: {0}", 묶음은 "Editor Modes"다. 기본 단축키는 목록 순서대로 Shift+1…Shift+9이고 열째부터는 없다. 부모 셋은 `Strata.Generic`이다.
+- 모드 목록이 바뀌면 셋과 명령 목록을 새로 만든다. 앞의 셋을 먼저 뗀다. 사용자가 고친 단축키는 명령 id로 남는다(49.2절).
+- 이 명령은 레벨 편집기 창 어디서든 듣는다. `ShellExtensions::AddWindowCommands(SharedPtr<ui::CommandList>, ModuleLease) → ShellExtensionToken`을 더해, 셸이 주 창의 명령 목록으로 건다. 글자 입력 칸은 키를 먼저 받으므로 Shift+1은 글자로 들어간다.
+- 콤보는 메뉴 `LevelEditor.ModesMenu`를 여는 SubMenu 항목이다. 글은 "{0} Mode", 아이콘은 활성 모드의 것이다. 글이 보이는 칸 스타일을 쓴다(44.4.1절 `styleName`). 활성 모드가 바뀌면 항목을 다시 등록해 툴바를 새로 짓는다.
+- 메뉴 항목은 모드 명령이고 활성 모드에 라디오 표시를 한다.
+- 콤보 묶음 이름은 `ShellToolBarModesSection`("EditorModes")이다.
+
+### 49.7 Modes 패널
+
+- `EditorModesPanel`(LevelEditor)은 활성 모드가 만든 화면 하나를 담는다. 모드가 바뀌면 `MakePanel`을 다시 부른다. 실패하면 Error를 남기고 그 까닭을 글로 보인다.
+- 활성 모드에 화면이 없으면 "This mode has no settings."를 보인다. 사용자가 Selection에서 Window 메뉴로 패널을 열었을 때다.
+- 모드를 켜면 `ShellExtensions::OpenPanel`, Selection으로 돌아가면 `ClosePanel`을 부른다. 화면이 없는 모드로 바뀌어도 닫는다.
+- 탭 이름과 아이콘을 바꾸려고 `PanelRegistry::SetHeader(id, Text, ui::VectorImageKey)`를 더한다. 열려 있는 탭은 바로 바뀌고 Window 메뉴의 이름("Modes")은 그대로다.
+- 다음 실행은 Selection으로 시작하므로 이 패널을 열린 채로 되살리지 않는다. `PanelExtension::transient`를 더한다. 셸은 끝낼 때 배치를 저장하기 전과 저장한 배치를 되살린 뒤에 transient 패널을 닫는다. 뒤의 것은 메뉴 Save Layout이 열린 상태로 저장한 배치 때문이다. 닫힌 자리는 등록 때 정하므로(`SetClosedPlace` — 20.12절 STD168) 다음에 켜면 같은 자리에 열린다.
+
+### 49.8 선택 거르기
+
+`EditCommands::SetSelectionFilter(Delegate<bool(DocumentId, ObjectHandle)>&&)`를 더한다. `EditCommands::Select`가 새로 고르는 대상마다 부른다. 레벨 편집기가 단다.
+
+- 레벨 편집기의 거르기는 레벨 문서만 본다. 다른 문서(에셋)의 선택은 늘 통과한다.
+- 컴포넌트 handle은 그 주인 Actor로 모드에 묻는다.
+- `Replace`에서 지금도 골라져 있는 대상은 묻지 않는다.
+- 거르고 남은 것으로 명령을 한다. 결과가 지금 선택과 같으면 기록을 만들지 않는다.
+- 거부한 까닭은 모드가 알린다. 선택 명령의 결과는 성공이다.
+
+### 49.9 시험
+
+- **EditorViewport 단위 시험**(EditorTests `EditorModes_*`)
+  - 등록: 순서, 같은 순서일 때 등록 순, 빈 칸과 겹침 거부, 토큰을 놓으면 목록에서 빠짐.
+  - 전환: `Exit` → `Enter` 순서, 같은 모드 다시 켜기, `Enter` 실패 뒤 Selection, 켜진 모드의 등록을 뗌, 객체를 다시 씀, 모드 함수 안의 `Activate`가 뒤로 밀림, `Enter` 안의 `Activate`는 `Busy`.
+  - 알림: 관찰자가 앞 모드 id를 받고, 알림 안에서 관찰자를 떼도 안전함.
+  - viewport 키 hook: 비행 키보다 먼저, 카메라 끌기 중에는 오지 않음, 받은 키의 뗌이 옴.
+- **LevelEditor 단위 시험**
+  - 입력 순서: 모드가 받으면 gizmo와 picking이 모름, 모드가 받지 않으면 지금과 같음, gizmo 끄기, 모드가 바뀔 때 `OnLeftLost`와 빈 hover.
+  - 명령: 단축키 배정(아홉 개까지), 목록이 바뀔 때 사용자 단축키 유지, 편집 명령의 Skip·Process·Halt(viewport와 Outliner).
+  - 선택 거르기: Replace·Add·Toggle, 컴포넌트 handle, 모두 거부, 실행 취소는 묻지 않음.
+  - 레벨이 바뀌면 World를 놓기 전에 `Exit`.
+- **셸 단위 시험**: transient 패널은 저장 전과 되살린 뒤에 닫히고, 다시 열면 정한 자리에 열린다. `SetHeader`는 열린 탭의 글과 아이콘을 바꾸고 Window 메뉴 이름은 그대로 둔다.
+- **셸 self-test**: 시험 모드 하나를 등록한다. 콤보 글과 아이콘, 메뉴의 라디오 표시, Shift+2로 켜기, Modes 패널이 viewport 왼쪽에 열림, 탭 이름, Selection으로 돌아가면 닫힘을 본다. 캡처 `EditorModes.ppm`을 직접 확인한다.
+
+### 49.10 단계
+
+| 단계 | 내용 | 확인 |
+|---|---|---|
+| TNR11a | `EditorViewport/Modes`(모드, 관리자, 토큰, 관찰자), `EditorViewportKey`와 키 hook, `pressure` | EditorTests `EditorModes_*`, `EditorViewportView_*` |
+| TNR11b | `LevelEditorModuleApi`, 입력 순서, Tick, 장면 표시, 편집 명령, 선택 거르기, 레벨 바뀜 | LevelEditor 시험 |
+| TNR11c | 모드 명령 셋, 창 명령 확장, 콤보, Modes 패널, 탭 이름, 배치 저장, 아이콘 `Modes/Select.svg` | 셸 self-test와 캡처 |
+
+지형 TN6a가 바로 이 위에 `TerrainEditMode`를 등록한다.
+
+### 49.11 넣지 않는 것
+
+- 여러 모드를 함께 켜기, 에셋 편집기 창의 모드. 관리자를 창마다 만들 수 있게만 해 둔다.
+- UE Interactive Tools Framework에 해당하는 도구 관리자. 지형 도구는 지형 모듈이 갖는다(지형 7.4절). 둘째 사용자(메시 편집, 식생)가 생기면 공통 몫을 뽑는다.
+- 메인 툴바 아래의 보조 모드 툴바. 쓰는 모드가 생기면 더한다.
+- 휠과 가운데·오른쪽 단추를 모드가 먼저 받기. 지형 모드는 쓰지 않는다.
+- Actor의 Cut·Copy·Paste·Duplicate. Strata의 별도 단계다.
