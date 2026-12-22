@@ -20,9 +20,13 @@ enum class NetConnectionEventKind : uint8 {
     Stable = 8,         // (끊겼던 ms)
     ReceiveLimited = 9, // (그 초에 받은 수)
     RecordsFull = 10,   // (결말이 없는 패킷 수)
+    RateChanged = 11,   // (전 byte/s, 후 byte/s)
+    PathProbe = 12,     // 다른 주소에서 패킷이 와 확인을 시작했다
+    PathChanged = 13,   // 확인한 주소로 옮겼다
+    PathProbeFailed = 14,
 };
 
-inline constexpr uint8 NetConnectionEventKindCount = 11;
+inline constexpr uint8 NetConnectionEventKindCount = 15;
 
 ROCKS_NETTRANSPORT_API const char* NetConnectionEventName(NetConnectionEventKind kind) noexcept;
 

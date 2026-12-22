@@ -211,6 +211,22 @@ inline Result<void> StageRef(EditorPackageSet& set, AssetId id, MemoryBulkSource
     return Result<void>::Success();
 }
 
+// 모든 모서리를 hard로 표시한다. 그러지 않으면 법선 재계산이 만나는 면들의 평균 법선을 만들어
+// 상자의 면이 둥글게 셰이딩된다.
+inline bool MarkEdgesHard(MeshSource& mesh) noexcept {
+    auto isHard =
+        mesh.AddAttribute(MeshElement::Edge, MeshAttributeName::IsHard, MeshValueType::Bool, 1);
+    if (!isHard) {
+        return false;
+    }
+
+    for (uint8& value : mesh.BoolValues(isHard.Value(), 0)) {
+        value = 1;
+    }
+
+    return true;
+}
+
 // 단위 정육면체 원본을 data에 쓰고 bulk를 id 패키지로 옮긴다.
 inline Result<void> StoreCube(EditorPackageSet& set, AssetId id, BakeTestUvs uvs,
                               MeshSourceData& data) noexcept {
@@ -223,7 +239,7 @@ inline Result<void> StoreCube(EditorPackageSet& set, AssetId id, BakeTestUvs uvs
     MeshSource cube(allocator);
     const bool built = uvs == BakeTestUvs::None ? mesh_tools_test::BuildCubeShape(cube, 1.0f)
                                                 : mesh_tools_test::BuildCube(cube, 1.0f);
-    if (!built) {
+    if (!built || !MarkEdgesHard(cube)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

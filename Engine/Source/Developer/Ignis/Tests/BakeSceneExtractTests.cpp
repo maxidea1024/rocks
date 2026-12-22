@@ -770,6 +770,20 @@ TEST(BakeSceneExtract_LodInstances) {
         CHECK(result.scene.meshes.Size() == 2);
         CHECK(result.scene.instances.Size() == CornellInstances * 2);
         CHECK(result.scene.allocations.Size() == CornellInstances * 2);
+        // LOD가 달라도 컴포넌트는 하나이므로 객체 참조를 함께 쓴다.
+        CHECK(result.bakedObjects.Size() == CornellInstances);
+        REQUIRE(result.allocationObjects.Size() == CornellInstances * 2);
+        for (usize a = 0; a < result.scene.allocations.Size(); ++a) {
+            for (usize b = 0; b < a; ++b) {
+                const BakeInstance& left =
+                    result.scene.instances[result.scene.allocations[a].instance];
+                const BakeInstance& right =
+                    result.scene.instances[result.scene.allocations[b].instance];
+                CHECK((left.key == right.key) ==
+                      (result.allocationObjects[a] == result.allocationObjects[b]));
+            }
+        }
+
         const LightBakeKey key = fixture.PartKey(CornellPart::ShortBlock);
         const BakeInstance* lod0 = FindInstance(result, key, 0);
         const BakeInstance* lod1 = FindInstance(result, key, 1);

@@ -54,6 +54,22 @@ extern ROCKS_NETTRANSPORT_API constinit NetStat StatConnRecvLimitDropped;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatConnRecvQueueFull;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatConnUnstableSeconds;
 
+// 신뢰 메시지, 송신 속도와 예산, 주소 이동이다. 연결 범위다.
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatReliableSent;
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatReliableResent;
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatReliableDelivered;
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatReliableQueuedBytes;
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatReliableWindowFull;
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatReliableReorderDepth;
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatRateCurrent;
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatRateAdjustDown;
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatRateAdjustUp;
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatBudgetUsedBytes;
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatBudgetDeferredBytes;
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatBudgetExhaustedTicks;
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatPathMigrated;
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatPathProbeFailed;
+
 // 보낸 frame의 종류별 byte와 수다. Padding은 없다(넘기면 Fatal).
 ROCKS_NETTRANSPORT_API const NetStat& NetFrameBytesStat(NetFrameKind kind) noexcept;
 ROCKS_NETTRANSPORT_API const NetStat& NetFrameCountStat(NetFrameKind kind) noexcept;

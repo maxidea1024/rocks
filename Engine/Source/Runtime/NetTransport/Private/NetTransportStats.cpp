@@ -164,6 +164,57 @@ constinit NetStat StatConnUnstableSeconds{
     "net.conn.unstable_seconds", NetStatKind::Counter,
     NetStatScope::Connection,    NetStatAlways,
     NetStatUnit::Seconds,        "Whole seconds without a received packet"};
+constinit NetStat StatReliableSent{
+    "net.reliable.sent",      NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Reliable message fragments sent for the first time"};
+constinit NetStat StatReliableResent{
+    "net.reliable.resent",    NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Reliable message fragments sent again after a loss"};
+constinit NetStat StatReliableDelivered{
+    "net.reliable.delivered", NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Reliable messages received and handed over in order"};
+constinit NetStat StatReliableQueuedBytes{
+    "net.reliable.queued_bytes", NetStatKind::Gauge,
+    NetStatScope::Connection,    NetStatAlways,
+    NetStatUnit::Bytes,          "Reliable message bytes waiting or unacknowledged"};
+constinit NetStat StatReliableWindowFull{
+    "net.reliable.window_full", NetStatKind::Counter,
+    NetStatScope::Connection,   NetStatAlways,
+    NetStatUnit::Count,         "Send passes with messages held back by the window"};
+constinit NetStat StatReliableReorderDepth{
+    "net.reliable.reorder_depth", NetStatKind::Gauge,
+    NetStatScope::Connection,     NetStatAlways,
+    NetStatUnit::Count,           "Received messages waiting for an earlier one"};
+constinit NetStat StatRateCurrent{"net.rate.current",       NetStatKind::Gauge,
+                                  NetStatScope::Connection, NetStatAlways,
+                                  NetStatUnit::Bytes,       "Send rate limit in bytes per second"};
+constinit NetStat StatRateAdjustDown{
+    "net.rate.adjust_down", NetStatKind::Counter, NetStatScope::Connection,
+    NetStatAlways,          NetStatUnit::Count,   "Times loss or delay lowered the send rate"};
+constinit NetStat StatRateAdjustUp{
+    "net.rate.adjust_up", NetStatKind::Counter, NetStatScope::Connection,
+    NetStatAlways,        NetStatUnit::Count,   "Times the send rate was raised again"};
+constinit NetStat StatBudgetUsedBytes{
+    "net.budget.used_bytes",  NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Bytes,       "Bytes charged to the send budget, IP and UDP headers included"};
+constinit NetStat StatBudgetDeferredBytes{
+    "net.budget.deferred_bytes", NetStatKind::Counter,
+    NetStatScope::Connection,    NetStatAlways,
+    NetStatUnit::Bytes,          "Reliable bytes held back per send pass by the budget"};
+constinit NetStat StatBudgetExhaustedTicks{
+    "net.budget.exhausted_ticks", NetStatKind::Counter,
+    NetStatScope::Connection,     NetStatAlways,
+    NetStatUnit::Count,           "Send passes that ended with an exhausted budget"};
+constinit NetStat StatPathMigrated{
+    "net.path.migrated", NetStatKind::Counter, NetStatScope::Connection,
+    NetStatAlways,       NetStatUnit::Count,   "Times the peer moved to another address"};
+constinit NetStat StatPathProbeFailed{
+    "net.path.probe_failed", NetStatKind::Counter, NetStatScope::Connection,
+    NetStatAlways,           NetStatUnit::Count,   "Address checks that were not answered"};
 
 namespace {
 
@@ -290,7 +341,21 @@ Result<void> TryRegisterNetTransportStats() noexcept {
                               &StatConnOpenFailed,
                               &StatConnRecvLimitDropped,
                               &StatConnRecvQueueFull,
-                              &StatConnUnstableSeconds};
+                              &StatConnUnstableSeconds,
+                              &StatReliableSent,
+                              &StatReliableResent,
+                              &StatReliableDelivered,
+                              &StatReliableQueuedBytes,
+                              &StatReliableWindowFull,
+                              &StatReliableReorderDepth,
+                              &StatRateCurrent,
+                              &StatRateAdjustDown,
+                              &StatRateAdjustUp,
+                              &StatBudgetUsedBytes,
+                              &StatBudgetDeferredBytes,
+                              &StatBudgetExhaustedTicks,
+                              &StatPathMigrated,
+                              &StatPathProbeFailed};
     if (auto registered = NetStatRegistry::TryRegister(Span<NetStat* const>(stats)); !registered) {
         return registered;
     }

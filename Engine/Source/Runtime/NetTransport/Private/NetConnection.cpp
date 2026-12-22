@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Core/Assert.h>
 #include <Core/Move.h>
+#include <Crypto/Random.h>
 #include <NetBase/NetMemory.h>
 #include <NetTransport/NetFrameReader.h>
 #include <NetTransport/NetTransportStats.h>
@@ -22,12 +23,46 @@ constexpr uint64 AckDelayNanosecondsPerMicrosecond = 1000;
 // 상대가 첫 패킷을 받았는지 모르는 동안 Open을 다시 보내는 간격이다.
 constexpr uint64 OpenRepeatNs = 100'000'000;
 constexpr uint32 CloseSendCount = 3;
+// CloseAfterMessages가 도착을 기다리는 시간이다.
+constexpr uint64 CloseFlushNs = 2'000'000'000;
 constexpr uint32 LossBurstLength = 3;
 // 표본이 평활값의 이 배를 넘고 차이가 최소 폭보다 크면 급증이다.
 constexpr uint64 RttSpikeFactor = 2;
 constexpr uint64 RttSpikeMinimumNs = 20'000'000;
 // 봉인·열기 시간은 이만큼에 한 번 잰다(시계를 읽는 값이 재는 값과 비슷하다).
 constexpr uint32 CryptoSampleInterval = 64;
+// 난수 하나만 든 확인 패킷의 크기다: 머리, 종류 1, 난수 8, tag.
+constexpr usize PathPacketBytes = NetTransportHeaderBytes + 1 + 8 + crypto::DatagramTagBytes;
+
+// 0이 아닌 난수다. 실패하면 0이다.
+uint64 MakeNonce() noexcept {
+    uint8 bytes[sizeof(uint64)];
+    uint64 value = 0;
+    while (value == 0) {
+        if (!crypto::TryFillRandom(Span<uint8>(bytes))) {
+            return 0;
+        }
+
+        value = LoadLittleEndian<uint64>(bytes);
+    }
+
+    return value;
+}
+
+// 항목 가운데 위 계층의 것이다. 연결의 메시지 조각은 앞과 뒤에만 있다.
+Span<const NetPacketItem> ClientItems(Span<const NetPacketItem> items) noexcept {
+    usize begin = 0;
+    usize end = items.Size();
+    while (begin != end && items[begin].kind == NetPacketItemMessage) {
+        ++begin;
+    }
+
+    while (end != begin && items[end - 1].kind == NetPacketItemMessage) {
+        --end;
+    }
+
+    return Span<const NetPacketItem>(items.Data() + begin, end - begin);
+}
 
 double ToMilliseconds(uint64 nanoseconds) noexcept {
     return static_cast<double>(nanoseconds) / ConnectionNanosecondsPerMillisecond;
@@ -68,6 +103,10 @@ Result<void> NetConnection::TryInitialize() noexcept {
         return ready;
     }
 
+    if (auto ready = reliable_.TryInitialize(settings_.reliable); !ready) {
+        return ready;
+    }
+
     capture_.SetCapacity(settings_.captureBytes);
     return stats_.TryInitialize(NetStatScope::Connection);
 }
@@ -80,6 +119,12 @@ void NetConnection::AttachSession(crypto::ChannelSession session, uint32 remoteI
     lastReceiveNs_ = nowNs;
     violationStartNs_ = nowNs;
     receiveWindowNs_ = nowNs;
+    // 열리기 전에 정한 상한은 지킨다.
+    if (maximumRate_ == 0) {
+        maximumRate_ = accepted_ ? settings_.rate.maximum : settings_.clientMaximumRate;
+    }
+
+    ResetRate(nowNs);
 }
 
 void NetConnection::AddEvent(NetConnectionEventKind kind, uint32 first, uint32 second) noexcept {
@@ -100,7 +145,9 @@ void NetConnection::SetState(NetConnectionState state) noexcept {
 }
 
 void NetConnection::Close(NetCloseReason reason, StringView text) noexcept {
-    if (state_ == NetConnectionState::Closing || state_ == NetConnectionState::Closed) {
+    // 남은 항목을 놓는 동안 위 계층이 부른 것이면 이미 닫히고 있다.
+    if (state_ == NetConnectionState::Closing || state_ == NetConnectionState::Closed ||
+        dropping_) {
         return;
     }
 
@@ -113,6 +160,73 @@ void NetConnection::Close(NetCloseReason reason, StringView text) noexcept {
     }
 
     SetState(NetConnectionState::Closing);
+}
+
+Result<uint32> NetConnection::TrySendMessage(Span<const uint8> message) noexcept {
+    if (state_ != NetConnectionState::Open || dropping_ || closeAfterMessages_) {
+        return Result<uint32>::Failure(ErrorCode::NotReady);
+    }
+
+    auto queued = reliable_.TryQueue(message);
+    if (!queued && queued.Error() == ErrorCode::CapacityExceeded) {
+        // 하나라도 빠지면 순서 보장이 깨지므로 이어 갈 수 없다.
+        Close(NetCloseReason::ReliableOverflow);
+    }
+
+    return queued;
+}
+
+void NetConnection::SetMaxSendRate(uint32 bytesPerSecond) noexcept {
+    const uint32 limit = accepted_ ? settings_.rate.maximum : settings_.clientMaximumRate;
+    const uint32 floor = settings_.rate.minimum < limit ? settings_.rate.minimum : limit;
+    maximumRate_ = bytesPerSecond < limit ? bytesPerSecond : limit;
+    maximumRate_ = maximumRate_ > floor ? maximumRate_ : floor;
+    ResetRate(nowNs_);
+}
+
+void NetConnection::CloseAfterMessages(NetCloseReason reason, StringView text) noexcept {
+    if (state_ != NetConnectionState::Open || reliable_.QueuedBytes() == 0) {
+        Close(reason, text);
+        return;
+    }
+
+    if (closeAfterMessages_ || dropping_) {
+        return;
+    }
+
+    closeAfterMessages_ = true;
+    closeDeadlineNs_ = nowNs_ + CloseFlushNs;
+    closeReason_ = reason;
+    StoreCloseText(text);
+}
+
+void NetConnection::ResetRate(uint64 nowNs) noexcept {
+    NetRateLimits limits = settings_.rate;
+    limits.maximum = maximumRate_;
+    rate_.Reset(limits, nowNs);
+    stats_.Set(StatRateCurrent, static_cast<double>(rate_.BytesPerSecond()));
+}
+
+void NetConnection::UpdateRate(uint64 nowNs) noexcept {
+    if (rate_.IsDue(nowNs)) {
+        NetRateSample sample;
+        sample.lossPercent = loss_.Percent(nowNs, NetLossWindow::ShortBuckets);
+        sample.lossSampleCount = loss_.SampleCount(nowNs, NetLossWindow::ShortBuckets);
+        if (rtt_.HasSample()) {
+            sample.smoothedRttNs = rtt_.SmoothedNs();
+            sample.minimumRttNs = rtt_.MinimumNs();
+        }
+
+        const uint32 before = rate_.BytesPerSecond();
+        const NetRateChange change = rate_.Evaluate(sample, nowNs);
+        if (change != NetRateChange::None) {
+            stats_.Add(change == NetRateChange::Lowered ? StatRateAdjustDown : StatRateAdjustUp);
+            stats_.Set(StatRateCurrent, static_cast<double>(rate_.BytesPerSecond()));
+            AddEvent(NetConnectionEventKind::RateChanged, before, rate_.BytesPerSecond());
+        }
+    }
+
+    budget_.Refill(nowNs, rate_.BytesPerSecond(), settings_.messageSharePercent);
 }
 
 void NetConnection::StoreCloseText(StringView text) noexcept {
@@ -236,6 +350,7 @@ bool NetConnection::AdmitReceive(usize datagramBytes, uint64 nowNs) noexcept {
 void NetConnection::ProcessPacket(const NetReceivedPacket& packet, NetTick tick) noexcept {
     nowNs_ = packet.receiveNs;
     tick_ = tick;
+    receiveAddress_ = packet.address;
     if (!history_.TryBegin(packet.number)) {
         stats_.Add(StatPacketLate);
         return;
@@ -251,6 +366,7 @@ void NetConnection::ProcessPacket(const NetReceivedPacket& packet, NetTick tick)
     lastReceiveNs_ = packet.receiveNs;
     stats_.Add(StatPacketRecv);
     stats_.Add(StatPacketRecvBytes, packet.datagramBytes);
+    receivedWindow_.Add(packet.receiveNs, packet.datagramBytes);
     const Span<const uint8> body(packet.body, packet.bodyBytes);
     if (capture_.IsEnabled()) {
         NetCapturedPacket captured;
@@ -270,6 +386,10 @@ void NetConnection::ProcessPacket(const NetReceivedPacket& packet, NetTick tick)
         return;
     }
 
+    if (!(packet.address == remote_)) {
+        ObserveAddress(packet);
+    }
+
     bool eliciting = false;
     if (ReadBody(body, packet.receiveNs, eliciting)) {
         history_.Confirm(packet.number, packet.receiveNs, eliciting);
@@ -283,7 +403,11 @@ bool NetConnection::ReadBody(Span<const uint8> body, uint64 receiveNs, bool& eli
     NetFrameView frame;
     while (frames.Next(frame)) {
         eliciting = eliciting || IsAckEliciting(frame.kind);
-        if (HasFrameLength(frame.kind)) {
+        if (frame.kind == NetFrameKind::Message) {
+            if (!HandleMessage(frame.content)) {
+                return false;
+            }
+        } else if (HasFrameLength(frame.kind)) {
             NetBitReader content(frame.content);
             if (!client_->OnFrame(*this, frame.kind, content) || content.HasFailed()) {
                 ReportViolation(NetViolation::ClientRejected, static_cast<uint32>(frame.kind));
@@ -309,6 +433,64 @@ bool NetConnection::ReadBody(Span<const uint8> body, uint64 receiveNs, bool& eli
     return true;
 }
 
+bool NetConnection::HandleMessage(Span<const uint8> content) noexcept {
+    NetBitReader reader(content);
+    const NetReliableOutcome outcome = reliable_.Receive(reader);
+    if (outcome == NetReliableOutcome::Invalid) {
+        ReportViolation(NetViolation::InvalidMessage, static_cast<uint32>(content.Size()));
+        return false;
+    }
+
+    if (outcome == NetReliableOutcome::OutOfMemory) {
+        // ACK하지 않으면 상대가 다시 보낸다.
+        return false;
+    }
+
+    while (state_ == NetConnectionState::Open) {
+        const Array<uint8> message = reliable_.TakeReady();
+        if (message.IsEmpty()) {
+            break;
+        }
+
+        stats_.Add(StatReliableDelivered);
+        if (!client_->OnMessage(*this, message.View())) {
+            ReportViolation(NetViolation::ClientRejected,
+                            static_cast<uint32>(NetFrameKind::Message));
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void NetConnection::ObserveAddress(const NetReceivedPacket& packet) noexcept {
+    if (!candidate_.IsCandidate(packet.address)) {
+        const uint64 nonce = MakeNonce();
+        if (nonce == 0) {
+            return;
+        }
+
+        candidate_.Begin(packet.address, nonce, packet.receiveNs);
+        AddEvent(NetConnectionEventKind::PathProbe);
+    }
+
+    candidate_.AddReceived(packet.datagramBytes);
+}
+
+void NetConnection::MoveTo(const NetAddress& address) noexcept {
+    remote_ = address;
+    // 다른 길이므로 잰 값이 맞지 않는다. 옛 주소로 보낸 것의 결말도 새 길의 값에 넣지 않는다.
+    pathStartNs_ = nowNs_;
+    lossRun_ = 0;
+    rtt_.Reset();
+    loss_.Reset();
+    budget_.Reset();
+    ResetRate(nowNs_);
+    stats_.Add(StatPathMigrated);
+    AddEvent(NetConnectionEventKind::PathChanged);
+    Log::Info(LogNetConn, "Connection {Id} moved to another address of its peer", id_);
+}
+
 bool NetConnection::HandleControlFrame(const NetFrameView& frame, uint64 receiveNs) noexcept {
     switch (frame.kind) {
     case NetFrameKind::Ack:
@@ -328,12 +510,17 @@ bool NetConnection::HandleControlFrame(const NetFrameView& frame, uint64 receive
         // 난수 0은 keep-alive다. ACK로 충분하다.
         if (frame.nonce != 0) {
             pongNonce_ = frame.nonce;
+            pongAddress_ = receiveAddress_;
             hasPong_ = true;
         }
 
         return true;
     default:
-        // Pong은 경로 확인(NW3)이 쓴다. 바라지 않은 것은 늦게 온 것일 수 있어 위반이 아니다.
+        // 바라지 않은 Pong은 늦게 온 것일 수 있어 위반이 아니다.
+        if (candidate_.Accept(receiveAddress_, frame.nonce)) {
+            MoveTo(receiveAddress_);
+        }
+
         return true;
     }
 }
@@ -364,7 +551,7 @@ bool NetConnection::HandleAck(const NetAckFrame& frame, uint64 receiveNs) noexce
         rtt_.AddPeerDelay(delayNs, receiveNs);
     }
 
-    if (result.hasRttSample) {
+    if (result.hasRttSample && result.largestSentNs >= pathStartNs_) {
         const uint64 before = rtt_.SmoothedNs();
         const uint64 elapsed =
             receiveNs > result.largestSentNs ? receiveNs - result.largestSentNs : 0;
@@ -400,7 +587,12 @@ bool NetConnection::HandleClose(const NetFrameView& frame) noexcept {
 }
 
 void NetConnection::OnPacketFate(const NetPacketFate& fate) noexcept {
-    if (fate.eliciting && !dropping_) {
+    const bool ownPath = fate.sentNs >= pathStartNs_;
+    if (fate.eliciting && !dropping_ && !ownPath && !fate.delivered) {
+        stats_.Add(StatPacketLost);
+    }
+
+    if (fate.eliciting && !dropping_ && ownPath) {
         if (fate.delivered) {
             loss_.AddDelivered(nowNs_);
             lossRun_ = 0;
@@ -413,8 +605,20 @@ void NetConnection::OnPacketFate(const NetPacketFate& fate) noexcept {
         }
     }
 
-    if (fate.items.Size() != 0) {
-        client_->OnPacketFate(*this, fate);
+    // 메시지의 도착을 알리다가 연결이 닫힐 수 있으므로 위 계층의 항목이 먼저다. Closed를 알린
+    // 뒤에는 아무것도 알리지 않는다.
+    NetPacketFate forwarded = fate;
+    forwarded.items = ClientItems(fate.items);
+    if (!forwarded.items.IsEmpty()) {
+        client_->OnPacketFate(*this, forwarded);
+    }
+
+    for (const NetPacketItem& item : fate.items) {
+        // 닫는 중이면 다시 보낼 일도 알릴 일도 없다.
+        if (item.kind == NetPacketItemMessage && !dropping_ &&
+            reliable_.OnFragmentFate(item, fate.delivered)) {
+            client_->OnMessageDelivered(*this, item.first);
+        }
     }
 }
 
@@ -449,6 +653,18 @@ void NetConnection::UpdateTime(uint64 nowNs, NetTick tick) noexcept {
         unstableSecondsCounted_ = seconds;
     }
 
+    if (closeAfterMessages_ && state_ == NetConnectionState::Open &&
+        (reliable_.QueuedBytes() == 0 || nowNs >= closeDeadlineNs_)) {
+        Close(closeReason_, CloseText());
+        return;
+    }
+
+    if (candidate_.TakeExpired(nowNs)) {
+        stats_.Add(StatPathProbeFailed);
+        AddEvent(NetConnectionEventKind::PathProbeFailed);
+    }
+
+    UpdateRate(nowNs);
     PublishGauges(nowNs);
 }
 
@@ -459,6 +675,8 @@ void NetConnection::PublishGauges(uint64 nowNs) noexcept {
         stats_.Set(StatConnRttMinMs, ToMilliseconds(rtt_.MinimumNs()));
     }
 
+    stats_.Set(StatReliableQueuedBytes, static_cast<double>(reliable_.QueuedBytes()));
+    stats_.Set(StatReliableReorderDepth, static_cast<double>(reliable_.HeldCount()));
     stats_.Set(StatConnLossPct, loss_.Percent(nowNs, NetLossWindow::ShortBuckets));
     stats_.Set(StatConnLossLongPct, loss_.Percent(nowNs, NetLossWindow::LongBuckets));
 }
@@ -474,7 +692,7 @@ uint32 NetConnection::WriteControlFrames(NetPacketWriter& packet, uint64 nowNs) 
         (void)packet.EndFrame();
     }
 
-    if (hasPong_) {
+    if (hasPong_ && pongAddress_ == remote_) {
         packet.BeginFrame(NetFrameKind::Pong).WriteBits(pongNonce_, NetPingNonceBits);
         hasPong_ = !packet.EndFrame();
     }
@@ -490,61 +708,76 @@ void NetConnection::WriteClose(NetPacketWriter& packet) noexcept {
     (void)packet.EndFrame();
 }
 
-usize NetConnection::BuildPacket(uint64 nowNs, NetTick tick, NetStatBlock& lane,
-                                 Span<uint8> datagram, bool& more) noexcept {
-    more = false;
-    if (session_.send.IsExhausted()) {
-        Abandon();
+bool NetConnection::WriteContent(NetPacketWriter& packet) noexcept {
+    // 큰 메시지가 나머지를 굶기지 않도록 먼저 자기 몫만큼만 쓴다.
+    uint32 written = packet.BytesOf(NetFrameKind::Message);
+    while (budget_.CanSendMessages() && reliable_.WriteNext(packet, stats_)) {
+        const uint32 total = packet.BytesOf(NetFrameKind::Message);
+        budget_.SpendMessages(total - written);
+        written = total;
+    }
+
+    if (client_->WriteFrames(*this, packet)) {
+        return true;
+    }
+
+    // 다른 보낼 것이 없으면 남은 자리는 몫과 무관하다.
+    while (state_ == NetConnectionState::Open && reliable_.WriteNext(packet, stats_)) {
+    }
+
+    return reliable_.HasPending();
+}
+
+void NetConnection::FinishSend() noexcept {
+    if (state_ != NetConnectionState::Open) {
+        return;
+    }
+
+    if (reliable_.IsWindowFull()) {
+        stats_.Add(StatReliableWindowFull);
+    }
+
+    sendLimited_ = !budget_.CanSend() && (hasUnsent_ || reliable_.HasPending());
+    if (sendLimited_) {
+        stats_.Add(StatBudgetExhaustedTicks);
+        stats_.Add(StatBudgetDeferredBytes, reliable_.PendingBytes());
+    }
+}
+
+usize NetConnection::BuildPathPacket(uint64 nowNs, NetTick tick, NetStatBlock& lane,
+                                     Span<uint8> datagram, NetAddress& target) noexcept {
+    // 결말을 적을 자리가 없으면 다음 송신으로 미룬다.
+    if (session_.send.IsExhausted() || !ledger_.CanSend(session_.send.NextCounter(), 0)) {
         return 0;
     }
 
-    const uint64 number = session_.send.NextCounter();
-    // 장부가 차면 결말을 알아야 하는 것을 싣지 않는다. ACK와 닫기는 계속 보낸다.
-    const bool canRecord = ledger_.CanSend(number, 0);
-    if (!canRecord) {
-        stats_.Add(StatPacketRecordPoolFull);
-        if (!recordsFull_) {
-            AddEvent(NetConnectionEventKind::RecordsFull, ledger_.InFlightCount());
-        }
+    NetFrameKind kind = NetFrameKind::Pong;
+    uint64 nonce = pongNonce_;
+    // 확인하지 않은 주소이므로 답도 거기서 받은 byte 안에서만 보낸다. 모자라면 버린다.
+    const bool wantsPong = hasPong_ && !(pongAddress_ == remote_);
+    hasPong_ = hasPong_ && !wantsPong;
+    if (wantsPong && candidate_.TrySpend(pongAddress_, PathPacketBytes)) {
+        target = pongAddress_;
+    } else if (candidate_.TakeProbe(nowNs, PathPacketBytes)) {
+        kind = NetFrameKind::Ping;
+        nonce = candidate_.Nonce();
+        target = candidate_.Address();
+    } else {
+        return 0;
     }
 
-    recordsFull_ = !canRecord;
     NetPacketWriter packet(Span<uint8>(datagram.Data() + NetTransportHeaderBytes, NetMaxBodyBytes),
-                           canRecord ? ledger_.FreeItemCount() : 0);
-    const bool hasAck = history_.HasReceived();
-    if (hasAck) {
-        packet.BeginFrame(NetFrameKind::Ack);
-        history_.MakeAck(nowNs).Write(packet.Bits());
-        (void)packet.EndFrame();
-    }
+                           0);
+    packet.BeginFrame(kind).WriteBits(nonce, NetPingNonceBits);
+    (void)packet.EndFrame();
+    // 확인되지 않은 길의 손실은 이 연결의 손실률과 왕복 시간에 넣지 않는다.
+    return SealPacket(packet, nowNs, tick, lane, datagram, false, false, true);
+}
 
-    // 이만큼만 있으면 보낼 까닭이 없는 frame 수다.
-    uint32 optionalFrames = packet.FrameCount();
-    const bool closing = state_ == NetConnectionState::Closing;
-    if (closing) {
-        WriteClose(packet);
-    } else if (canRecord) {
-        optionalFrames += WriteControlFrames(packet, nowNs);
-        more = client_->WriteFrames(*this, packet);
-        // 바로 닫혔으면(Timeout) 이 패킷의 항목은 결말을 들을 연결이 없다.
-        if (state_ == NetConnectionState::Closed) {
-            more = false;
-            return 0;
-        }
-
-        // 위 계층이 쓰다가 연결을 닫았으면 다음 송신에서 Close가 나간다.
-        more = more && state_ == NetConnectionState::Open;
-        if (packet.FrameCount() == optionalFrames && nowNs >= lastSendNs_ + settings_.keepAliveNs) {
-            packet.BeginFrame(NetFrameKind::Ping).WriteBits(0, NetPingNonceBits);
-            (void)packet.EndFrame();
-        }
-    }
-
-    if (packet.FrameCount() == optionalFrames && !history_.IsAckDue(nowNs, settings_.ackDelayNs)) {
-        more = false;
-        return 0;
-    }
-
+usize NetConnection::SealPacket(const NetPacketWriter& packet, uint64 nowNs, NetTick tick,
+                                NetStatBlock& lane, Span<uint8> datagram, bool hasAck,
+                                bool eliciting, bool shouldRecord) noexcept {
+    const uint64 number = session_.send.NextCounter();
     const Span<const uint8> body = packet.Body();
     datagram[0] = static_cast<uint8>(NetDatagramKind::Transport);
     StoreLittleEndian<uint32>(datagram.Data() + NetTransportIndexOffset, remoteIndex_);
@@ -582,12 +815,12 @@ usize NetConnection::BuildPacket(uint64 nowNs, NetTick tick, NetStatBlock& lane,
                     static_cast<double>(platform::MonotonicNanoseconds() - begin));
     }
 
-    if (canRecord) {
+    if (shouldRecord) {
         NetSendLedger::Packet record;
         record.number = number;
         record.sentNs = nowNs;
         record.datagramBytes = static_cast<uint32>(datagramBytes);
-        record.eliciting = packet.HasElicitingFrame();
+        record.eliciting = eliciting;
         record.hasAck = hasAck;
         record.ackLargest = hasAck ? history_.Largest() : 0;
         ledger_.Record(record, packet.Items());
@@ -597,9 +830,13 @@ usize NetConnection::BuildPacket(uint64 nowNs, NetTick tick, NetStatBlock& lane,
         history_.MarkAcked();
     }
 
-    lastSendNs_ = nowNs;
+    const usize overhead =
+        remote_.Kind() == NetAddressKind::Ipv6 ? NetIpv6OverheadBytes : NetIpv4OverheadBytes;
+    budget_.Spend(datagramBytes + overhead);
+    stats_.Add(StatBudgetUsedBytes, datagramBytes + overhead);
     stats_.Add(StatPacketSent);
     stats_.Add(StatPacketSentBytes, datagramBytes);
+    sentWindow_.Add(nowNs, datagramBytes);
     stats_.Record(StatPacketSize, static_cast<double>(datagramBytes));
     if (stats_.Detail() >= NetStatDetailed) {
         for (uint8 value = 1; value < NetFrameKindCount; ++value) {
@@ -611,6 +848,79 @@ usize NetConnection::BuildPacket(uint64 nowNs, NetTick tick, NetStatBlock& lane,
         }
     }
 
+    return datagramBytes;
+}
+
+usize NetConnection::BuildPacket(uint64 nowNs, NetTick tick, NetStatBlock& lane,
+                                 Span<uint8> datagram, bool& more) noexcept {
+    more = false;
+    if (session_.send.IsExhausted()) {
+        Abandon();
+        return 0;
+    }
+
+    const uint64 number = session_.send.NextCounter();
+    // 장부가 차면 결말을 알아야 하는 것을 싣지 않는다. ACK와 닫기는 계속 보낸다.
+    const bool canRecord = ledger_.CanSend(number, 0);
+    const bool full = !canRecord || ledger_.FreeItemCount() == 0;
+    if (full) {
+        stats_.Add(StatPacketRecordPoolFull);
+        if (!recordsFull_) {
+            AddEvent(NetConnectionEventKind::RecordsFull, ledger_.InFlightCount());
+        }
+    }
+
+    recordsFull_ = full;
+    NetPacketWriter packet(Span<uint8>(datagram.Data() + NetTransportHeaderBytes, NetMaxBodyBytes),
+                           canRecord ? ledger_.FreeItemCount() : 0);
+    const bool hasAck = history_.HasReceived();
+    if (hasAck) {
+        packet.BeginFrame(NetFrameKind::Ack);
+        history_.MakeAck(nowNs).Write(packet.Bits());
+        (void)packet.EndFrame();
+    }
+
+    // 이만큼만 있으면 보낼 까닭이 없는 frame 수다.
+    uint32 optionalFrames = packet.FrameCount();
+    const bool closing = state_ == NetConnectionState::Closing;
+    if (closing) {
+        WriteClose(packet);
+    } else if (canRecord) {
+        optionalFrames += WriteControlFrames(packet, nowNs);
+        // 예산이 없으면 확인·ACK·keep-alive만 나간다.
+        if (budget_.CanSend()) {
+            hasUnsent_ = WriteContent(packet);
+            more = hasUnsent_;
+        }
+
+        // 바로 닫혔으면(Timeout) 이 패킷의 항목은 결말을 들을 연결이 없다.
+        if (state_ == NetConnectionState::Closed) {
+            more = false;
+            return 0;
+        }
+
+        // 위 계층이 쓰다가 연결을 닫았으면 다음 송신에서 Close가 나간다.
+        more = more && state_ == NetConnectionState::Open;
+        if (packet.FrameCount() == optionalFrames && nowNs >= lastSendNs_ + settings_.keepAliveNs) {
+            packet.BeginFrame(NetFrameKind::Ping).WriteBits(0, NetPingNonceBits);
+            (void)packet.EndFrame();
+        }
+    }
+
+    if (packet.FrameCount() == optionalFrames && !history_.IsAckDue(nowNs, settings_.ackDelayNs)) {
+        more = false;
+        return 0;
+    }
+
+    const usize datagramBytes = SealPacket(packet, nowNs, tick, lane, datagram, hasAck,
+                                           packet.HasElicitingFrame(), canRecord);
+    if (datagramBytes == 0) {
+        more = false;
+        return 0;
+    }
+
+    // 다른 주소로 보낸 확인 패킷은 여기에 들지 않는다. 지금 주소의 keep-alive를 미루지 않는다.
+    lastSendNs_ = nowNs;
     if (closing && ++closeSends_ >= CloseSendCount) {
         FinishClose();
     }
