@@ -18,7 +18,8 @@ namespace {
 void SlSphereInputs(BenchChain& chain, const SlSphereCase& test) noexcept {
     const SlSphereCase base;
     SlWriteOrigin(chain, test.origin);
-    SlWriteInt(chain, "ShapeLocation.Random Seed", "int", test.randomSeed, base.randomSeed);
+    BenchWriteIntIfChanged(chain, "ShapeLocation.Random Seed", "int", test.randomSeed,
+                           base.randomSeed);
     SlWrite(chain, "ShapeLocation.Sphere Radius", "float", &test.sphereRadius, &base.sphereRadius,
             1);
     if (test.overrideCount) {
