@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Vector2.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>

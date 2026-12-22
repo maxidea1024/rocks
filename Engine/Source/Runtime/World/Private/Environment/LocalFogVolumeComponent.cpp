@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>

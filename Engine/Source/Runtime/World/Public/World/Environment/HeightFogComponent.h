@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Meta/Annotations.h>
 #include <World/Environment/HeightFogSettings.h>
 #include <World/SceneComponent.h>

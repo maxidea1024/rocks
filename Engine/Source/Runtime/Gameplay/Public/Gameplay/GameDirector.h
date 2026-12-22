@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Text/String.h>
 #include <Gameplay/GameplayTypes.h>

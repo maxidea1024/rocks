@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
 #include <World/Lights/LightUnits.h>

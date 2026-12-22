@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Vector3.h>
 #include <Meta/Annotations.h>
 #include <World/Environment/SkyAtmosphereSettings.h>

@@ -1,5 +1,6 @@
 #include "RenderSceneTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Core/FileRead.h>
 #include <Core/Math/MathUtility.h>
