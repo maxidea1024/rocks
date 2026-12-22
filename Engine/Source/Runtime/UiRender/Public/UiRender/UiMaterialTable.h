@@ -107,6 +107,7 @@ struct ROCKS_UIRENDER_API UiMaterialSource {
     Array<material::MaterialFormatArtifact> formatArtifacts;
     uint32 referencedTextureCount = 0;
     uint32 parameterCollectionCount = 0;
+    uint32 referencedSparseVolumeTextureCount = 0;
 };
 
 // 판정 문맥이다(41.11절 5항). hook이 null이면 기본값을 쓴다.

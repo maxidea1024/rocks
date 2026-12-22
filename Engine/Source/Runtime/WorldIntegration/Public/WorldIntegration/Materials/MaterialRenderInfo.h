@@ -49,6 +49,12 @@ struct MaterialRenderInfo {
     // subsurfaceProfileOverrideSettings는 override가 있을 때만 가리킨다.
     AssetId subsurfaceProfileOverride;
     const material::SubsurfaceProfileSettings* subsurfaceProfileOverrideSettings = nullptr;
+    // sparse volume texture 표 칸마다 SVT 에셋 id다(null이면 없음 —
+    // BuildMaterialSparseVolumeTextureTable, Docs/Design/MaterialSystem 6.14절 8항). 렌더러 SVT
+    // id는 장면 연결이 매긴다: desc는 referencedSparseVolumeTextureCount만 채우고
+    // sparseVolumeTextures는 비워 두므로, SVT가 있는 머티리얼의 desc를 그대로 렌더러에 넘기면
+    // InvalidArgument(수 불일치)다 — id를 채운 복사본을 넘긴다. 수명은 textureAssets와 같다.
+    Span<const AssetId> sparseVolumeTextureAssets;
 };
 
 } // namespace rocks

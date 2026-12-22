@@ -154,6 +154,7 @@ Result<UiMaterialSource> UiMaterialSource::TryCopy(const UiMaterialDesc& desc,
     source.formatArtifacts = Move(formats);
     source.referencedTextureCount = desc.referencedTextureCount;
     source.parameterCollectionCount = desc.parameterCollectionCount;
+    source.referencedSparseVolumeTextureCount = desc.referencedSparseVolumeTextureCount;
     return Result<UiMaterialSource>::Success(Move(source));
 }
 
@@ -428,7 +429,8 @@ void UiMaterialTable::Evaluate(uint32 index, bool texturesChanged) noexcept {
     // 거부한다.
     if (!material::ValidateCookedMaterial(
             source.parameters.View(), source.artifacts.View(), source.formatArtifacts.View(),
-            source.referencedTextureCount, source.parameterCollectionCount, 0)) {
+            source.referencedTextureCount, source.parameterCollectionCount, 0,
+            source.referencedSparseVolumeTextureCount)) {
         set(UiMaterialVerdict::Skip, UiMaterialReason::Failed, "cooked material data is corrupt");
         return;
     }
@@ -466,6 +468,13 @@ void UiMaterialTable::Evaluate(uint32 index, bool texturesChanged) noexcept {
 
     for (usize slot = 0; slot < artifact.textures.Size(); ++slot) {
         extents_[slot] = material::MaterialTextureExtent{};
+        // SVT slot의 번호는 텍스처 칸이 아니다(번호 공간이 따로 — MaterialSystem 6.14절 8항).
+        if (artifact.textures[slot].kind == material::MaterialTextureKind::SparseVolumeTexture) {
+            set(UiMaterialVerdict::Skip, UiMaterialReason::Failed,
+                "a UI material cannot sample a sparse volume texture");
+            return;
+        }
+
         const uint32 reference =
             material::MaterialTextureReference(artifact, source.parameters.View(), slot);
         if (reference == material::NoMaterialReference) {

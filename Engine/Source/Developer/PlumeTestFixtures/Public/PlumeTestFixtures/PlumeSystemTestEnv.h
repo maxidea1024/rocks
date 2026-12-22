@@ -94,9 +94,12 @@ struct SystemEmitterDoc {
 // 시스템 그래프다: 생성·갱신 사슬이 이미터 A의 EmitterRef를 지난다.
 struct SystemDoc {
     // writeState면 시스템 생성이 EmitterRef 앞에서 System.ExecutionState를 쓴다. probeRead가 있으면
-    // 시스템 생성이 그 이름(float)을 읽어 System.Probe에 쓴다(시스템 틀 읽기).
+    // 시스템 생성이 그 이름(float)을 읽어 System.Probe에 쓴다(시스템 틀 읽기). spawnZeros의 속성은
+    // 시스템 생성이 EmitterRef 앞에서 0(성분 하나 — float 0·int 0·bool 거짓)으로 써 인스턴스
+    // 속성으로 만든다(System State 대신 시험이 프레임마다 값을 고치는 System. 값 — 06.12.24절).
     explicit SystemDoc(ScriptEnv& environment, bool writeState = true,
-                       StringView probeRead = StringView()) noexcept
+                       StringView probeRead = StringView(),
+                       std::initializer_list<ScriptPin> spawnZeros = {}) noexcept
         : doc(environment) {
         const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
         spawn = doc.Output(PlumeScriptRole::SystemSpawn);
@@ -120,11 +123,18 @@ struct SystemDoc {
             frontPin = "Dest";
         }
 
-        StageChain(doc, front, frontPin,
-                   {StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterSpawn)}, spawn);
-        update =
-            StageSystem(doc, PlumeScriptRole::SystemUpdate,
-                        {StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterUpdate)});
+        for (const ScriptPin& zero : spawnZeros) {
+            const Guid set = doc.MapSet({zero});
+            doc.SetValue(set, zero.name, IntBytes({0}));
+            doc.Connect(front, frontPin, set, "Source");
+            front = set;
+            frontPin = "Dest";
+        }
+
+        spawnEmitterRef = StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterSpawn);
+        StageChain(doc, front, frontPin, {spawnEmitterRef}, spawn);
+        updateEmitterRef = StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterUpdate);
+        update = StageSystem(doc, PlumeScriptRole::SystemUpdate, {updateEmitterRef});
     }
 
     // 이 문서와 필드로 만든 요청이다(문서를 정규 순서로 둔다 — 키 시험도 같은 요청을 쓴다).
@@ -156,6 +166,9 @@ struct SystemDoc {
     ScriptDoc doc;
     Guid spawn;
     Guid update;
+    // 이미터 A의 EmitterRef 노드다(시스템 생성·갱신 — 메시지 callPath의 바깥 원소).
+    Guid spawnEmitterRef;
+    Guid updateEmitterRef;
     // 요청 trimAttributes다(PU4e2b).
     bool trim = false;
     // 요청 compressAttributes다(PU4e2b2).

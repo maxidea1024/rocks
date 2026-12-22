@@ -44,6 +44,10 @@
       "source": "Layer Usage Debug Color",
       "context": "rocks::TerrainLayerInfo::layerUsageDebugColor DisplayName"
     },
+    "0de6a055-8aff-3278-e4cf-a60fa4c8889e": {
+      "source": "Heightmap mip level used to generate the simple collision. It is used only when greater than the collision mip level.",
+      "context": "rocks::TerrainProxy::simpleCollisionMipLevel Help"
+    },
     "0e3db382-e04e-d7d6-6dd6-3d79895f6168": {
       "source": "Terrain editing settings.",
       "context": "rocks::TerrainSettings Help"
@@ -164,6 +168,10 @@
       "source": "LOD level bias to use when rendering.",
       "context": "rocks::TerrainComponent::lodBias Help"
     },
+    "38a8f0bd-4cf5-5c24-85e6-01c6bce45a88": {
+      "source": "Collision settings of the terrain collision components.",
+      "context": "rocks::TerrainProxy::bodyCollision Help"
+    },
     "39b813d9-15b3-7952-c883-d628a2eb3c3a": {
       "source": "Spline Icon Scale",
       "context": "rocks::TerrainSettings::splineIconScale DisplayName"
@@ -184,9 +192,17 @@
       "source": "Scale",
       "context": "rocks::TerrainLayerInfo::splineFalloffModulationScale DisplayName"
     },
+    "40a536be-50a0-e43b-d7d0-1f2e1d63bc0c": {
+      "source": "Whether the terrain collision components generate overlap events.",
+      "context": "rocks::TerrainProxy::generateOverlapEvents Help"
+    },
     "414036c8-07de-cee9-acbf-22d681c2940b": {
       "source": "Hidden Shadow",
       "context": "rocks::TerrainProxy::castHiddenShadow DisplayName"
+    },
+    "41c621dc-99a5-0c25-0c2e-67652cc67feb": {
+      "source": "Collision Mip Level",
+      "context": "rocks::TerrainProxy::collisionMipLevel DisplayName"
     },
     "425353fc-9cfc-6e53-0a97-4dac8fd8fbca": {
       "source": "None",
@@ -420,6 +436,10 @@
       "source": "Edit Layer",
       "context": "Category Edit Layer"
     },
+    "8b3d2e9c-6e75-faa0-c9b3-9b4a0a097fdc": {
+      "source": "Simple Collision Mip Level",
+      "context": "rocks::TerrainProxy::simpleCollisionMipLevel DisplayName"
+    },
     "8bb3c6d6-3401-f459-5ec4-29040d7dd812": {
       "source": "LOD Distribution",
       "context": "Category LOD Distribution"
@@ -448,6 +468,10 @@
       "source": "Exponent for the Paint Tool Strength.",
       "context": "rocks::TerrainSettings::paintStrengthGamma Help"
     },
+    "98d4a1d5-3c69-a92c-d2c4-82d28e98e591": {
+      "source": "Terrain Collision Component",
+      "context": "rocks::TerrainCollisionComponent DisplayName"
+    },
     "98fe9a23-8ca4-e129-4613-3e0fe655c17a": {
       "source": "Extends this component's bounds downward.",
       "context": "rocks::TerrainComponent::negativeZBoundsExtension Help"
@@ -468,6 +492,10 @@
       "source": "Spline Falloff Modulation",
       "context": "Category Spline Falloff Modulation"
     },
+    "a0c1b43b-422a-9cfd-3dae-d8f70e052533": {
+      "source": "Default Physical Material",
+      "context": "rocks::TerrainProxy::defaultPhysicalMaterial DisplayName"
+    },
     "a178592c-90d2-cada-7975-ef5355f8d2f9": {
       "source": "Premultiplied Alpha Blending",
       "context": "rocks::TerrainLayerBlendMethod::PremultipliedAlphaBlending DisplayName"
@@ -483,6 +511,14 @@
     "a95b1043-6658-9ff6-7599-519900082f80": {
       "source": "Target Layer",
       "context": "Category Target Layer"
+    },
+    "acd485c8-c824-be1e-946a-708298f58216": {
+      "source": "Generate Overlap Events",
+      "context": "rocks::TerrainProxy::generateOverlapEvents DisplayName"
+    },
+    "aef2a4f6-c251-3153-4470-00fde6478aa9": {
+      "source": "Section Base",
+      "context": "rocks::TerrainCollisionComponent::sectionBase DisplayName"
     },
     "b01fc5ea-b3c0-f4a8-306c-6f30d42efaa0": {
       "source": "Whether the terrain casts shadows from dynamic shadowing.",
@@ -507,6 +543,10 @@
     "b3a9ad8a-3fa3-8b01-176e-1d650e88757c": {
       "source": "Allows the Terrain to be updated when performing an interactive change (e.g. when changing an edit layer's alpha).",
       "context": "rocks::TerrainSettings::updateEditLayersDuringInteractiveChanges Help"
+    },
+    "b507712f-73eb-5d24-7c9b-297b8af638b9": {
+      "source": "Collision",
+      "context": "rocks::TerrainProxy::bodyCollision DisplayName"
     },
     "b65d370a-afc1-92d7-7d43-fa077ec1d35b": {
       "source": "Holdout",
@@ -624,6 +664,10 @@
       "source": "Terrain",
       "context": "rocks::TerrainSettings DisplayName"
     },
+    "d8da305e-108e-a802-3ab0-8b7f3dd675e3": {
+      "source": "Default physical material, used when no per-layer physical material is set.",
+      "context": "rocks::TerrainProxy::defaultPhysicalMaterial Help"
+    },
     "da3a1922-3546-b601-9305-a598ee2a7087": {
       "source": "Defines the tiling to use when sampling the Spline Falloff Modulation Texture.",
       "context": "rocks::TerrainLayerInfo::splineFalloffModulationTiling Help"
@@ -731,6 +775,10 @@
     "f57edc0c-5251-b9db-6cce-3e5eeadbd841": {
       "source": "Positive ZBounds Extension",
       "context": "rocks::TerrainComponent::positiveZBoundsExtension DisplayName"
+    },
+    "f69ba41d-fd75-ae7d-2365-8a8d92f759b8": {
+      "source": "Heightmap mip level used to generate the complex collision (0 is the full resolution).",
+      "context": "rocks::TerrainProxy::collisionMipLevel Help"
     },
     "f93d03cb-8291-183d-a6e4-fb11be6e9594": {
       "source": "The color to use for layer usage debug.",

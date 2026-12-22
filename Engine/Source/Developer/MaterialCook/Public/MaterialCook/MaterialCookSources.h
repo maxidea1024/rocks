@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <MaterialCompiler/MaterialCollectionLayout.h>
 #include <MaterialCompiler/MaterialSourceProvider.h>
+#include <MaterialCompiler/MaterialSparseVolumeTextureFacts.h>
 #include <MaterialCompiler/MaterialTextureFacts.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialCookReference.h>
@@ -25,6 +26,7 @@
 //   if (auto gathered = sources.Gather(gather, material.graph); !gathered) { ... }
 //   input.sources = &sources;
 //   input.textures = sources.Textures();
+//   input.sparseVolumeTextures = sources.SparseVolumeTextures();
 //   input.collections = sources.Collections();
 //
 // 수명: 번역이 끝날 때까지 산다. 스레드: Registry 소유 스레드 전용이다.
@@ -58,6 +60,11 @@ public:
         return textures_.View();
     }
 
+    // sparse volume texture 사실이다(참조마다 하나, AssetId 순 — 6.14절 6항).
+    Span<const material::MaterialSparseVolumeTextureFacts> SparseVolumeTextures() const noexcept {
+        return sparseVolumeTextures_.View();
+    }
+
     // 파라미터 컬렉션 layout이다(AssetId 순).
     Span<const material::MaterialCollectionLayout> Collections() const noexcept {
         return collections_.View();
@@ -74,6 +81,10 @@ public:
 
     // asset 텍스처의 사실이다(없으면 nullptr).
     const material::MaterialTextureFacts* FindTexture(Guid asset) const noexcept;
+
+    // asset sparse volume texture의 사실이다(없으면 nullptr).
+    const material::MaterialSparseVolumeTextureFacts*
+    FindSparseVolumeTexture(Guid asset) const noexcept;
 
     // asset 컬렉션의 layout이다(없으면 nullptr).
     const material::MaterialCollectionLayout* FindCollection(Guid asset) const noexcept;
@@ -103,6 +114,8 @@ private:
                               ObjectHandle object, Array<MaterialCookReference>& pending) noexcept;
     Result<void> AddTexture(const MaterialCookGatherContext& context, Guid asset,
                             ObjectHandle object) noexcept;
+    Result<void> AddSparseVolumeTexture(const MaterialCookGatherContext& context, Guid asset,
+                                        ObjectHandle object) noexcept;
     Result<void> AddCollection(const MaterialCookGatherContext& context, Guid asset,
                                ObjectHandle object, MaterialCookReference& reference) noexcept;
     void Clear() noexcept;
@@ -114,6 +127,7 @@ private:
     Array<UniquePtr<OwnedCollection>> ownedCollections_;
     Array<UniquePtr<OwnedAggregate>> aggregates_;
     Array<material::MaterialTextureFacts> textures_;
+    Array<material::MaterialSparseVolumeTextureFacts> sparseVolumeTextures_;
     Array<material::MaterialCollectionLayout> collections_;
     Array<MaterialCookReference> references_;
 };
