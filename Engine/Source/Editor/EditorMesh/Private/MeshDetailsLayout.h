@@ -7,11 +7,13 @@
 #include <Inspector/InspectorLayoutBuilder.h>
 
 #include <AssetRuntime/BulkData.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <Mesh/Common/MeshSectionInfo.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -21,6 +23,7 @@ class JsonWriter;
 class SkeletalMesh;
 class StaticMesh;
 struct MeshMaterialSlot;
+struct MeshSectionInfoEntry;
 struct MeshSourceData;
 struct SectionSlot;
 template <class S>
@@ -31,9 +34,13 @@ class StructRefArray;
 namespace rocks::ui {
 
 class Button;
+class CheckBox;
+class ComboButton;
 class EditableTextBox;
 class Element;
 class MessageDialog;
+class NumericEntryBox;
+class TextLabel;
 
 } // namespace rocks::ui
 
@@ -45,13 +52,13 @@ class InspectorObjectEntryBox;
 
 // 메시 편집기 창의 Details 상태다(Docs/Design/MeshEditor 8.2절 — UE FPersonaMeshDetails·
 // FStaticMeshDetails + FMeshMaterialsLayout). 창이 만들어 쥐고, 세부 공장에 인스턴스 배치
-// (AssetDetailsArgs::instanceLayouts — 메시 타입, Customize)로 건다. MX2b1은 Material Slots
-// 범주(머리 행·슬롯 행 — 8.3절)와 범주 순서(8.4절)다.
+// (AssetDetailsArgs::instanceLayouts — 메시 타입, Customize)로 건다. Material Slots 범주(머리 행·
+// 슬롯 행 — 8.3절), 범주 순서(8.4절), LOD마다 "LOD n" 범주와 섹션 행(8.6절)이다.
 //
-// 값 맞추기: 문서 revision마다 지금 모양(슬롯 수·슬롯 사용·덧씌움 줄 보임·LOD마다 섹션 수)을 다시
-// 구한다. 모양이 바뀌면 보기 다시 짓기를 요청하고, 그대로면 살아 있는 행 요소의 값만 맞춘다(이름
-// 칸은 초점이 있고 편집 중이면 그대로). 원본 LOD의 묶음 슬롯 이름은 원본 정체(위상과 묶음 이름
-// 속성의 bulk 내용)로 기억해 이름·머티리얼 바꾸기에 원본을 다시 열지 않는다.
+// 값 맞추기: 문서 revision마다 지금 모양을 다시 구한다. 행 구성(슬롯 수·덧씌움 줄 보임·LOD마다
+// 머리 글·섹션 수·꺼진 섹션)이 바뀌면 보기 다시 짓기를 요청하고, 그대로면 살아 있는 행 요소의
+// 값만 맞춘다(이름 칸은 초점이 있고 편집 중이면 그대로). 원본 LOD의 묶음 슬롯 이름은 원본
+// 정체(위상과 묶음 이름 속성의 bulk 내용)로 기억해 이름·머티리얼 바꾸기에 원본을 다시 열지 않는다.
 //
 // 쓰기: 모두 EditFields 한 번(UE Transaction 제목 — 8.3절 6 표)이다. 같은 값이면 기록이 없다.
 // 명령이 Success가 아니면 Warning 로그다.
@@ -122,7 +129,55 @@ public:
     void CopyList() noexcept;
     void PasteList() noexcept;
 
+    // ---- 섹션 행이 부르는 동작(시험도 부른다 — 8.6절 5) ----
+
+    // 섹션 체크 값이다(스킨 메시는 CastShadow·VisibleInRayTracing만 보인다).
+    enum class SectionFlag : uint8 {
+        CastShadow,
+        EnableCollision,
+        VisibleInRayTracing,
+        AffectDistanceFieldLighting,
+        ForceOpaque,
+    };
+
+    // 섹션이 쓸 슬롯을 바꾼다: 정적 메시는 섹션 정보 materialIndex, 스킨 메시는 그 LOD
+    // lodMaterialMap(기본 슬롯이면 -1)이다. 천에 묶인 섹션·원본을 읽지 못한 LOD·없는 슬롯이면
+    // Warning이다(콤보가 꺼져 있다).
+    void SetSectionSlot(uint32 lod, uint32 section, uint32 slot) noexcept;
+    void SetSectionFlag(uint32 lod, uint32 section, SectionFlag flag, bool on) noexcept;
+    // Generate Up To 값이다(-1 = 제한 없음, 그 밖은 lod 이상 127 이하 — 벗어나면 Warning).
+    void SetGenerateUpTo(uint32 lod, uint32 section, int32 value) noexcept;
+    // Recompute Tangents 항목 번호다(0 끔, 1 마스크 없음, 2–4 빨강·초록·파랑 마스크 — UE
+    // SetCurrentRecomputeTangentsSetting).
+    void SetRecomputeTangents(uint32 lod, uint32 section, uint32 choice) noexcept;
+    // 문맥 메뉴 Enable·Disable이다(스킨 메시).
+    void SetSectionEnabled(uint32 lod, uint32 section, bool enabled) noexcept;
+    void CopySection(uint32 lod, uint32 section) noexcept;
+    void PasteSection(uint32 lod, uint32 section) noexcept;
+    void CopySections(uint32 lod) noexcept;
+    void PasteSections(uint32 lod) noexcept;
+
     // ---- 읽기(행·시험) ----
+
+    // 섹션 슬롯을 모르는 값이다(원본을 읽지 못한 LOD의 이름 대응 섹션).
+    static constexpr uint32 UnknownSlot = NumericLimits<uint32>::Max();
+
+    // 섹션 하나의 지금 값이다(마지막 모양). info.materialIndex는 쓰지 않는다 — 슬롯은 slot이다.
+    struct SectionState {
+        uint32 slot = UnknownSlot;
+        // lodMaterialMap 덮어쓰기를 뺀 슬롯이다(정적 메시는 slot과 같다).
+        uint32 defaultSlot = UnknownSlot;
+        // 천에 묶였는지다(그 LOD clothBindings에 있음 — 슬롯을 바꿀 수 없다).
+        bool cloth = false;
+        MeshSectionInfo info{};
+    };
+
+    uint32 LodCount() const noexcept;
+    uint32 SectionCount(uint32 lod) const noexcept;
+    // 없는 LOD·섹션이면 null이다. 다음 문서 변경·다시 짓기까지 유효하다.
+    const SectionState* FindSection(uint32 lod, uint32 section) const noexcept;
+    // 섹션 슬롯을 바꿀 수 있는지다(콤보 켜짐).
+    bool CanChangeSectionSlot(uint32 lod, uint32 section) const noexcept;
 
     uint32 SlotCount() const noexcept;
     // 슬롯을 쓰는 섹션이 있는지다(마지막 모양 — 8.5절 사용 표).
@@ -164,20 +219,40 @@ private:
         Array<String> names;
     };
 
-    // 행 모양이다(바뀌면 다시 짓는다).
-    struct Shape {
-        explicit Shape(Allocator& allocator) noexcept
-            : used(allocator), overlay(allocator), sections(allocator) {
+    // 원본 LOD 하나의 지금 값이다.
+    struct LodState {
+        explicit LodState(Allocator& allocator) noexcept : sections(allocator) {
         }
 
-        bool operator==(const Shape& other) const noexcept;
+        // 생성 LOD인지다(Mesh 모듈 IsStaticMeshLodGenerated·IsSkeletalMeshLodGenerated).
+        bool generated = false;
+        bool hasSource = false;
+        // 섹션이 읽는 원본 자료가 있는지·그 자료를 읽었는지다.
+        bool hasData = false;
+        bool readable = false;
+        // 섹션이 읽는 원본의 삼각형 수다.
+        uint32 triangles = 0;
+        Array<SectionState> sections;
+    };
+
+    // 메시의 지금 모양이다.
+    struct Shape {
+        explicit Shape(Allocator& allocator) noexcept
+            : used(allocator), overlay(allocator), lods(allocator) {
+        }
+
+        // 행 구성이 같은지다(다르면 다시 짓는다). 슬롯 사용·섹션 슬롯·플래그처럼 살아 있는 요소에
+        // 맞출 수 있는 값은 보지 않는다(SyncWidgets).
+        bool SameRows(const Shape& other) const noexcept;
 
         uint32 slots = 0;
         // 모든 LOD의 원본을 읽어 used가 완전한지다.
         bool usageKnown = true;
+        // 충돌에 쓰는 LOD 번호다(정적 메시 lodForCollision — 그 LOD만 Enable Collision이 켜진다).
+        int32 collisionLod = 0;
         Array<bool> used;
         Array<bool> overlay;
-        Array<uint32> sections;
+        Array<LodState> lods;
     };
 
     // 슬롯 행의 살아 있는 요소다(마지막으로 만든 것 — 약한 참조).
@@ -190,6 +265,20 @@ private:
         Name shownName;
     };
 
+    static constexpr usize SectionFlagCount = 5;
+
+    // 섹션 행의 살아 있는 요소다(마지막으로 만든 것 — 약한 참조, 그 종류에 없는 칸은 빈다).
+    struct SectionWidgets {
+        WeakPtr<InspectorObjectEntryBox> material;
+        WeakPtr<ui::ComboButton> slot;
+        WeakPtr<ui::TextLabel> slotText;
+        WeakPtr<ui::TextLabel> recomputeText;
+        // SectionFlag 차례다.
+        WeakPtr<ui::CheckBox> flags[SectionFlagCount];
+        WeakPtr<ui::CheckBox> generate;
+        WeakPtr<ui::NumericEntryBox> generateUpTo;
+    };
+
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
 
     // 지금 모양을 out에 구한다(사용 표 — 원본 LOD마다 ResolveSectionSlots). resolved가 있으면
@@ -200,8 +289,10 @@ private:
     // 원본 LOD lod의 묶음 슬롯 이름을 기억에서 주거나(정체가 같으면) 원본을 열어 읽는다. 원본을
     // 읽지 못하면 Warning 뒤 readable이 거짓인 항목이다(오류는 할당 실패·준비 안 됨뿐이다).
     Result<const LodNames*> GroupNames(uint32 lod, const MeshSourceData& data) noexcept;
-    // 지금 값으로 살아 있는 요소를 맞춘다.
+    // 지금 값으로 살아 있는 요소를 맞춘다(슬롯 행·섹션 행).
     void SyncWidgets() noexcept;
+    void SyncSlots() noexcept;
+    void SyncSection(uint32 lod, uint32 section) noexcept;
     // 이름 칸 box의 확정이다. box가 슬롯의 살아 있는 칸이 아니면(다시 지어 번호가 다른 슬롯일 수
     // 있다) 쓰지 않는다.
     void CommitSlotName(uint32 slot, const WeakPtr<ui::EditableTextBox>& box,
@@ -220,6 +311,53 @@ private:
     Result<SharedPtr<ui::Element>> MakeNoMaterials(Allocator& allocator,
                                                    const InspectorRowUi& ui) noexcept;
 
+    // LOD 범주·섹션 행 공장이다(MeshDetailsSections.cpp — 8.6절 1–4).
+    Result<void> AddLodCategory(InspectorLayoutBuilder& layout, uint32 lod) noexcept;
+    Result<void> AddSectionRows(InspectorLayoutBuilder& layout, StringView category,
+                                uint32 lod) noexcept;
+    Result<SharedPtr<ui::Element>> MakeLodHeader(Allocator& allocator, uint32 lod) noexcept;
+    Result<SharedPtr<ui::Element>> MakeNoSections(Allocator& allocator) noexcept;
+    Result<SharedPtr<ui::Element>> MakeSectionName(Allocator& allocator, uint32 lod,
+                                                   uint32 section) noexcept;
+    Result<SharedPtr<ui::Element>> MakeSectionValue(Allocator& allocator, uint32 lod,
+                                                    uint32 section) noexcept;
+    // 섹션 체크 하나다(글은 상자 오른쪽).
+    Result<SharedPtr<ui::CheckBox>> MakeSectionFlag(Allocator& allocator, uint32 lod,
+                                                    uint32 section, SectionFlag flag,
+                                                    const Text& label) noexcept;
+    Result<SharedPtr<ui::Element>> MakeSectionSlotMenu(ui::ComboButton& combo, uint32 lod,
+                                                       uint32 section) noexcept;
+    Result<SharedPtr<ui::Element>> MakeRecomputeMenu(ui::ComboButton& combo, uint32 lod,
+                                                     uint32 section) noexcept;
+    // 섹션의 살아 있는 요소 자리다(없으면 null).
+    SectionWidgets* FindSectionWidgets(uint32 lod, uint32 section) noexcept;
+    // Material Slot 콤보 글·툴팁이다(툴팁은 없으면 빈 Text).
+    Text SectionSlotText(const SectionState& state) const noexcept;
+    Text SectionSlotToolTip(uint32 lod, const SectionState& state) const noexcept;
+    // 슬롯 이름이다(None·없는 슬롯은 "None").
+    Text SlotNameText(uint32 slot) const noexcept;
+    // Generate Up To 숫자 칸 box의 확정이다(살아 있는 칸이 아니거나 값이 꺼졌으면 쓰지 않는다).
+    void CommitGenerateUpTo(uint32 lod, uint32 section, const WeakPtr<ui::NumericEntryBox>& box,
+                            double value) noexcept;
+    // 섹션 정보 하나를 change로 고쳐 쓴다(8.6절 5 — 없던 항목은 LOD 0 사본에서 시작한다).
+    using SectionChange = Delegate<void(MeshSectionInfo&)>;
+    void EditSection(uint32 lod, uint32 section, StringView title,
+                     const SectionChange& change) noexcept;
+    // 섹션 하나의 JSON 객체를 쓴다.
+    Result<void> WriteSectionJson(JsonWriter& writer, const SectionState& state) const noexcept;
+    // 클립보드 글의 섹션 하나다. info는 지금 값에 있는 키만 덮은 값이고(materialIndex는 쓰지
+    // 않는다), slot은 쓸 슬롯이다(UnknownSlot이면 쓰지 않는다).
+    struct PastedSection {
+        uint32 section = 0;
+        uint32 slot = UnknownSlot;
+        MeshSectionInfo info{};
+    };
+    Result<void> ReadPastedSection(JsonValue value, uint32 lod, PastedSection& out) noexcept;
+    void ApplyPastedSections(uint32 lod, Span<const PastedSection> pasted,
+                             StringView title) noexcept;
+    // 클립보드 글을 읽어 parse(뿌리 객체)를 부른다. 실패는 Warning이다.
+    void PasteJson(StringView action, const Delegate<Result<void>(JsonValue root)>& parse) noexcept;
+
     // 슬롯의 지금 머티리얼·덧씌움이다(에셋 칸이 읽는다 — 없는 슬롯은 빈 값).
     struct Materials {
         ObjectHandle material{};
@@ -235,6 +373,11 @@ private:
     };
     using MeshVisitor = Delegate<Result<bool>(const MeshView&)>;
     Result<bool> VisitMesh(bool write, const MeshVisitor& visit) const noexcept;
+    // 메시의 섹션 정보 표다.
+    static Array<MeshSectionInfoEntry>& SectionTable(const MeshView& view) noexcept;
+    // 섹션 슬롯을 쓴다(SetSectionSlot 규칙 — 바꿨으면 참).
+    static Result<bool> WriteSectionSlot(const MeshView& view, uint32 lod, uint32 section,
+                                         uint32 slot, uint32 defaultSlot) noexcept;
     // EditFields 한 번이다(fields는 도구 이름 — 8.3절 6). apply는 쓰기 Borrow 안에서 불린다
     // (바꿨으면 참).
     void Edit(Span<const StringView> fields, StringView title, const MeshVisitor& apply) noexcept;
@@ -269,6 +412,8 @@ private:
     Shape shape_;
     Array<LodNames> lodNames_;
     Array<SlotWidgets> slotWidgets_;
+    // LOD마다 섹션 행 요소다(Customize가 모양대로 잡는다).
+    Array<Array<SectionWidgets>> sectionWidgets_;
     ConfirmHook confirmDelete_{};
     // 열린 지우기 경고다(답할 때까지 쥔다).
     SharedPtr<ui::MessageDialog> dialog_;

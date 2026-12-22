@@ -1,0 +1,662 @@
+#pragma once
+
+#include "../../../Developer/MeshTools/Tests/MeshToolsTestSupport.h"
+#include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
+#include "../Private/MeshDetailsLayout.h"
+#include "../Private/MeshEditorCVars.h"
+
+#include <EditorBackend/AssetEditing/AssetDocument.h>
+#include <EditorBackend/AssetEditing/AssetEditing.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Documents/EditDocuments.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorFramework/Shell/AssetDetailsLayout.h>
+#include <Inspector/InspectorObjectEntryBox.h>
+#include <Inspector/InspectorValueEditors.h>
+#include <Inspector/InspectorView.h>
+#include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <ToolElements/PropertyGrid/PropertyGridSource.h>
+
+#include <Base/NumericLimits.h>
+#include <AssetRuntime/MemoryBulkSource.h>
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/Package.h>
+#include <Config/CVarAccess.h>
+#include <Config/ConfigContext.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/NamePool.h>
+#include <Localization/Text.h>
+#include <Localization/TextContext.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
+#include <Material/MaterialBase.generated.h>
+#include <Material/MaterialModule.h>
+#include <Mesh/Common/MeshMaterialSlot.generated.h>
+#include <Mesh/Common/MeshMaterialSlot.h>
+#include <Mesh/MeshBuildSettings.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
+#include <Mesh/StaticMesh/StaticMeshSourceLod.h>
+#include <MeshSource/MeshSource.h>
+#include <Object/NativeClass.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/TypeRegistry.h>
+#include <TestSupport/Test.h>
+#include <UiCore/ModalWindowService.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShapeRun.h>
+#include <UiFramework/Text/TextShaper.h>
+
+// 메시 편집기 Details 시험의 공용 장면이다(Docs/Design/MeshEditor 8.10절 —
+// MeshDetailsLayoutTests.cpp· MeshDetailsSectionTests.cpp).
+namespace mesh_details_test {
+
+using namespace rocks;
+using asset_test::AssetEnv;
+using asset_test::FixedId;
+using editor::AssetDocument;
+using editor::AssetEditing;
+using editor::CommandHeader;
+using editor::EditCommands;
+using editor::EditDocuments;
+using editor::InspectorInstanceLayout;
+using editor::InspectorLayoutBuilder;
+using editor::InspectorValueEditors;
+using editor::InspectorView;
+using editor::MeshDetailsLayout;
+using editor::MeshEditorKind;
+using editor_session_test::SessionScene;
+using editor_set_test::RepresentativeOf;
+using mesh_tools_test::BuildPolygonMesh;
+using mesh_tools_test::PolygonSpec;
+using mesh_tools_test::SlotNames;
+
+constexpr uint64 BoxId = 7301;
+constexpr uint64 RedId = 7302;
+constexpr uint64 BlueId = 7303;
+constexpr uint64 RigId = 7304;
+constexpr uint64 BodyId = 7305;
+
+constexpr StringView CategoryName = "Material Slots";
+constexpr StringView StaticOverlayVar = "mesh.static.ui_show_material_slot_overlay";
+// 시험 설정 문맥 ID다(고정 값).
+constexpr ContextId MeshDetailsSettingContext{0x4d45534844455453, 1};
+constexpr float TestGlyphAdvance = 7.0f;
+
+// 슬롯 행 값 칸의 자식 순서다(에셋 칸: 위 줄·customContent, 아래 줄: 슬롯 줄·덧씌움 줄, 슬롯 줄:
+// "Slot"·이름 칸·지우기 단추).
+constexpr usize EntryContentChild = 1;
+constexpr usize SlotLineChild = 0;
+constexpr usize NameBoxChild = 1;
+constexpr usize RemoveChild = 2;
+
+inline String& TestClipboard() noexcept {
+    static SystemAllocator allocator;
+    static String text(allocator);
+    return text;
+}
+
+inline Result<void> ReadTestClipboard(String& out) noexcept {
+    out.Clear();
+    return out.TryAppend(TestClipboard().View());
+}
+
+inline Result<void> WriteTestClipboard(StringView text) noexcept {
+    return TestClipboard().TryAssign(text);
+}
+
+// 글자마다 고정 폭인 시험 셰이퍼다(Inspector 시험 셰이퍼와 같다).
+class MeshDetailsTestShaper final : public ui::TextShaper {
+public:
+    explicit MeshDetailsTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
+    }
+
+    Result<void> ShapeStyled(ui::TextLabel& label, StringView resolved,
+                             const ui::FontStyle& style) noexcept override {
+        return Shape(label, Text::FromValue(resolved), style.size);
+    }
+
+    Result<void> Shape(ui::TextLabel& label, const Text& text, float size) noexcept override {
+        TextPersistentView view;
+        auto got = text.TryGetPersistentForm(view);
+        if (!got) {
+            return got;
+        }
+
+        return ShapePlain(label, view.source, size);
+    }
+
+    Result<void> ShapeRuns(Allocator&, ui::TextLabel& label, StringView plain,
+                           Span<const ui::TextShapeRun> runs,
+                           const ui::ParagraphShapeOptions&) noexcept override {
+        return ShapePlain(label, plain, runs.IsEmpty() ? ui::SmallFontSize : runs[0].font.size);
+    }
+
+private:
+    Result<void> ShapePlain(ui::TextLabel& label, StringView plain, float size) noexcept {
+        Array<text::TextCluster> clusters(allocator_);
+        for (usize i = 0; i < plain.ByteCount(); ++i) {
+            const bool continuation = (static_cast<uint8>(plain.Data()[i]) & 0xC0) == 0x80;
+            if (continuation && !clusters.IsEmpty()) {
+                clusters[clusters.Size() - 1].byteEnd = i + 1;
+                continue;
+            }
+
+            if (auto added = clusters.TryPushBack({.byteEnd = i + 1, .advance = TestGlyphAdvance});
+                !added) {
+                return added;
+            }
+        }
+
+        return label.SetShapedText(plain, clusters.View(), {}, size + 4, false);
+    }
+
+    Allocator& allocator_;
+};
+
+// 문구를 원문 문맥으로 풀어 expected와 비교한다.
+inline bool ShowsAs(const Text& text, StringView expected) noexcept {
+    SourceTextContextProvider source;
+    auto shown = ResolveText(text, source.Acquire());
+    return shown && shown.Value().value.View() == expected;
+}
+
+inline bool EndsWith(StringView text, StringView tail) noexcept {
+    if (text.ByteCount() < tail.ByteCount()) {
+        return false;
+    }
+
+    return text.SliceBytes(text.ByteCount() - tail.ByteCount(), tail.ByteCount()) == tail;
+}
+
+// 시험 장면이다: 에셋 세션(Box·M_Red·M_Blue·Rig·Body — 모두 열림), 편집 기반, 시험 셰이퍼.
+struct Scene {
+    Scene() noexcept
+        : allocator(env.allocator), assets(env, "mesh-details", "mesh-details-engine"),
+          documents(env.allocator), commands(env.allocator, documents), bulk(env.allocator) {
+        ready = env.Ready() && RegisterMaterialTypes(env.modules).IsOk() &&
+                RegisterMeshTypes(env.modules).IsOk() && assets.Prepare(env, nullptr) &&
+                WriteBox() && WriteBody() && assets.Open(env) &&
+                assets.session.Packages().Open(FixedId(BoxId)).IsOk() &&
+                assets.session.Packages().Open(FixedId(BodyId)).IsOk() &&
+                Create("/Game/M_Red", ObjectTypeIdOf<Material>(), RedId) &&
+                Create("/Game/M_Blue", ObjectTypeIdOf<Material>(), BlueId) &&
+                Create("/Game/Rig", ObjectTypeIdOf<SkeletalMesh>(), RigId);
+        if (!ready) {
+            return;
+        }
+
+        auto made = UniquePtr<AssetEditing>::TryMake(allocator, allocator,
+                                                     assets.session.Packages(), documents);
+        auto madeShaper = SharedPtr<MeshDetailsTestShaper>::TryMake(allocator, allocator);
+        ready = made.IsOk() && made.Value()->Start().IsOk() && madeShaper.IsOk();
+        if (!ready) {
+            return;
+        }
+
+        editing = Move(made.Value());
+        shaper = madeShaper.Value();
+        box = RepresentativeOf(assets.session.Packages(), BoxId);
+        rig = RepresentativeOf(assets.session.Packages(), RigId);
+        body = RepresentativeOf(assets.session.Packages(), BodyId);
+        red = RepresentativeOf(assets.session.Packages(), RedId);
+        blue = RepresentativeOf(assets.session.Packages(), BlueId);
+        auto boxDocument = editing->OpenDocument(FixedId(BoxId));
+        auto rigDocument = editing->OpenDocument(FixedId(RigId));
+        auto bodyDocument = editing->OpenDocument(FixedId(BodyId));
+        ready = boxDocument.IsOk() && rigDocument.IsOk() && bodyDocument.IsOk() && !box.IsNull() &&
+                !rig.IsNull() && !body.IsNull() && !red.IsNull() && !blue.IsNull();
+        if (ready) {
+            boxDoc = boxDocument.Value();
+            rigDoc = rigDocument.Value();
+            bodyDoc = bodyDocument.Value();
+        }
+    }
+
+    ~Scene() noexcept {
+        editing.Reset();
+    }
+
+    Name Intern(StringView text) noexcept {
+        if (text.IsEmpty()) {
+            return Name{};
+        }
+
+        auto interned = env.names.TryIntern(text);
+        return interned ? interned.Value() : Name{};
+    }
+
+    bool Create(StringView text, TypeId type, uint64 id) noexcept {
+        auto path = ParseLogicalPath(allocator, text);
+        auto scope = assets.session.BeginWrite();
+        return path && scope && assets.session.Packages().Create(path.Value(), type, FixedId(id)) &&
+               assets.session.Packages().Save(FixedId(id), scope.Value().Lock(),
+                                              EditorSaveOptions{});
+    }
+
+    // Box 패키지를 원본 Registry에 짓고 프로젝트 Content에 쓴다: 슬롯 넷(이름/가져온 이름 —
+    // Red/Red, Green/Green, None/None, Extra/M_Red), 원본 LOD 하나(삼각형 묶음 둘 — Red·Green),
+    // 섹션 1 항목(materialIndex 3). 사용: 슬롯 0(이름)·3(항목), 슬롯 1·2는 쓰지 않는다.
+    bool WriteBox() noexcept {
+        ObjectRegistry& registry = *env.source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(BoxId), PackageKind::Editor);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle packageHandle = package.Value().Handle();
+        auto created =
+            registry.NewObject<StaticMesh>(access, ObjectTypeIdOf<StaticMesh>(), packageHandle, "");
+        if (!created) {
+            return false;
+        }
+
+        const ObjectHandle mesh = created.Value().Handle();
+        MeshSource source(allocator);
+        const Vec3 points[] = {Vec3(0, 0, 0), Vec3(100, 0, 0), Vec3(0, 100, 0)};
+        const uint32 triangle[] = {0, 1, 2};
+        const PolygonSpec polygons[] = {{Span<const uint32>(triangle, 3), 0},
+                                        {Span<const uint32>(triangle, 3), 1}};
+        const StringView groupNames[] = {"Red", "Green"};
+        if (!BuildPolygonMesh(source, points, polygons, 2, false) ||
+            !SlotNames(source, groupNames)) {
+            return false;
+        }
+
+        {
+            auto borrowed = registry.ResolveForWrite<StaticMesh>(access, mesh);
+            if (!borrowed) {
+                return false;
+            }
+
+            auto value = borrowed.Value().Get();
+            if (!value) {
+                return false;
+            }
+
+            StaticMesh& target = *value.Value();
+            const StringView slotNames[] = {"Red", "Green", "", "Extra"};
+            const StringView importedNames[] = {"Red", "Green", "", "M_Red"};
+            for (usize index = 0; index < 4; ++index) {
+                if (!registry.AddElement(access, mesh, target.materialSlots)) {
+                    return false;
+                }
+
+                target.materialSlots[index].slotName = Intern(slotNames[index]);
+                target.materialSlots[index].importedSlotName = Intern(importedNames[index]);
+            }
+
+            StaticMeshSourceLod lod(allocator);
+            lod.hasSource = true;
+            // baked 자리에는 묶음 이름만 다른 원본을 둔다(hasBakedSource 거짓 — 이름만 바뀐 원본
+            // 시험이 source로 옮긴다).
+            MeshSource renamed(allocator);
+            const StringView otherNames[] = {"Red", "M_Red"};
+            if (!BuildPolygonMesh(renamed, points, polygons, 2, false) ||
+                !SlotNames(renamed, otherNames) || !source.Store(bulk, env.names, lod.source) ||
+                !renamed.Store(bulk, env.names, lod.bakedSource) ||
+                !target.sourceLods.TryPushBack(Move(lod))) {
+                return false;
+            }
+
+            MeshSectionInfoEntry entry;
+            entry.lod = 0;
+            entry.section = 1;
+            entry.info.materialIndex = 3;
+            if (!target.sectionInfo.TryPushBack(entry)) {
+                return false;
+            }
+        }
+
+        PackageWriteOptions options = asset_test::EditorOptions();
+        options.bulkSource = &bulk;
+        Array<uint8> bytes = asset_test::Write(allocator, registry, packageHandle, options);
+        return !bytes.IsEmpty() && asset_database_test::WriteContentFile(
+                                       allocator, assets.project, "Box.rasset", bytes.View());
+    }
+
+    // Body 스킨 메시 패키지를 같은 방법으로 쓴다: 슬롯 셋(Red·Green·Extra), 원본 LOD 셋 — LOD 0·1은
+    // 같은 원본(묶음 "Red"·"Green", 삼각형 둘), LOD 1은 자기 원본을 반으로 줄이는 설정(생성 LOD),
+    // LOD 2는 원본이 없다. 섹션 정보는 비어 있다.
+    bool WriteBody() noexcept {
+        ObjectRegistry& registry = *env.source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(BodyId), PackageKind::Editor);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle packageHandle = package.Value().Handle();
+        auto created = registry.NewObject<SkeletalMesh>(access, ObjectTypeIdOf<SkeletalMesh>(),
+                                                        packageHandle, "");
+        MeshSource source(allocator);
+        const Vec3 points[] = {Vec3(0, 0, 0), Vec3(100, 0, 0), Vec3(0, 100, 0)};
+        const uint32 triangle[] = {0, 1, 2};
+        const PolygonSpec polygons[] = {{Span<const uint32>(triangle, 3), 0},
+                                        {Span<const uint32>(triangle, 3), 1}};
+        const StringView groupNames[] = {"Red", "Green"};
+        if (!created || !BuildPolygonMesh(source, points, polygons, 2, false) ||
+            !SlotNames(source, groupNames)) {
+            return false;
+        }
+
+        const ObjectHandle mesh = created.Value().Handle();
+        {
+            auto borrowed = registry.ResolveForWrite<SkeletalMesh>(access, mesh);
+            if (!borrowed) {
+                return false;
+            }
+
+            auto value = borrowed.Value().Get();
+            if (!value) {
+                return false;
+            }
+
+            SkeletalMesh& target = *value.Value();
+            const StringView slotNames[] = {"Red", "Green", "Extra"};
+            for (usize index = 0; index < 3; ++index) {
+                if (!registry.AddElement(access, mesh, target.materialSlots)) {
+                    return false;
+                }
+
+                target.materialSlots[index].slotName = Intern(slotNames[index]);
+                target.materialSlots[index].importedSlotName = Intern(slotNames[index]);
+            }
+
+            for (int32 index = 0; index < 3; ++index) {
+                SkeletalMeshSourceLod lod(allocator);
+                lod.hasSource = index < 2;
+                lod.reduction.baseLod = index == 1 ? 1 : 0;
+                if (index == 1) {
+                    lod.reduction.percentTriangles = 0.5f;
+                }
+
+                if ((lod.hasSource && !source.Store(bulk, env.names, lod.source)) ||
+                    !target.sourceLods.TryPushBack(Move(lod))) {
+                    return false;
+                }
+            }
+        }
+
+        PackageWriteOptions options = asset_test::EditorOptions();
+        options.bulkSource = &bulk;
+        Array<uint8> bytes = asset_test::Write(allocator, registry, packageHandle, options);
+        return !bytes.IsEmpty() && asset_database_test::WriteContentFile(
+                                       allocator, assets.project, "Body.rasset", bytes.View());
+    }
+
+    ObjectRegistry& Registry() noexcept {
+        return boxDoc->History().Registry();
+    }
+
+    const ObjectAccessContext& Access() noexcept {
+        return boxDoc->History().Access();
+    }
+
+    // mesh 값을 fn(값)으로 읽는다(읽기 Borrow 동안).
+    template <class T, class Fn>
+    bool ReadMesh(ObjectHandle mesh, Fn&& fn) noexcept {
+        auto borrowed = Registry().Resolve<T>(Access(), mesh);
+        if (!borrowed) {
+            return false;
+        }
+
+        auto value = borrowed.Value().Get();
+        return value && fn(*value.Value());
+    }
+
+    template <class Fn>
+    bool ReadBox(Fn&& fn) noexcept {
+        return ReadMesh<StaticMesh>(box, fn);
+    }
+
+    template <class Fn>
+    bool ReadBody(Fn&& fn) noexcept {
+        return ReadMesh<SkeletalMesh>(body, fn);
+    }
+
+    // mesh의 fields를 fn(값)으로 한 번 고친다(다른 쪽 편집 — 명령 하나, 실행 취소 하나).
+    template <class T, class Fn>
+    bool EditMesh(AssetDocument* document, ObjectHandle mesh, Span<const StringView> names,
+                  Fn&& fn) noexcept {
+        Guid ids[3] = {};
+        for (usize index = 0; index < names.Size(); ++index) {
+            for (const FieldSchema& field : GeneratedType<T>::Schema().fields) {
+                if (StringView(field.name.Data(), field.name.Size()) == names[index]) {
+                    ids[index] = field.id;
+                }
+            }
+        }
+
+        const auto write = Delegate<Result<bool>(ObjectHandle, uint32)>::CreateLambda(
+            [&](ObjectHandle object, uint32) noexcept -> Result<bool> {
+                auto borrowed = Registry().ResolveForWrite<T>(Access(), object);
+                if (!borrowed) {
+                    return Result<bool>::Failure(borrowed.Error());
+                }
+
+                auto value = borrowed.Value().Get();
+                if (!value) {
+                    return Result<bool>::Failure(value.Error());
+                }
+
+                fn(*value.Value());
+                return Result<bool>::Success(true);
+            });
+        return commands
+            .EditFields(Header(document), Span<const ObjectHandle>(&mesh, 1),
+                        Span<const Guid>(ids, names.Size()), write, "Outside edit")
+            .IsSuccess();
+    }
+
+    template <class Fn>
+    bool EditBox(Span<const StringView> names, Fn&& fn) noexcept {
+        return EditMesh<StaticMesh>(boxDoc, box, names, fn);
+    }
+
+    template <class Fn>
+    bool EditBody(Span<const StringView> names, Fn&& fn) noexcept {
+        return EditMesh<SkeletalMesh>(bodyDoc, body, names, fn);
+    }
+
+    uint32 RigSlots() noexcept {
+        auto borrowed = Registry().Resolve<SkeletalMesh>(Access(), rig);
+        if (!borrowed) {
+            return NumericLimits<uint32>::Max();
+        }
+
+        auto value = borrowed.Value().Get();
+        return value ? static_cast<uint32>(value.Value()->materialSlots.Size())
+                     : NumericLimits<uint32>::Max();
+    }
+
+    CommandHeader Header(AssetDocument* document) noexcept {
+        CommandHeader header;
+        header.requestId = ++requests;
+        header.document = document->Id();
+        return header;
+    }
+
+    AssetEnv env;
+    Allocator& allocator;
+    SessionScene assets;
+    EditDocuments documents;
+    EditCommands commands;
+    MemoryBulkSource bulk;
+    UniquePtr<AssetEditing> editing;
+    SharedPtr<ui::TextShaper> shaper;
+    AssetDocument* boxDoc = nullptr;
+    AssetDocument* rigDoc = nullptr;
+    AssetDocument* bodyDoc = nullptr;
+    ObjectHandle box;
+    ObjectHandle rig;
+    ObjectHandle body;
+    ObjectHandle red;
+    ObjectHandle blue;
+    uint64 requests = 0;
+    bool ready = false;
+};
+
+// 메시 문서 하나의 Details다(창 자리 — 배치 상태·인스턴스 배치·보기). 소멸: 보기 → 배치.
+struct Details {
+    Details(Scene& scene, MeshEditorKind kind, AssetDocument* document, ObjectHandle mesh) noexcept
+        : editors(scene.allocator) {
+        auto state = SharedPtr<MeshDetailsLayout>::TryMake(scene.allocator, scene.allocator);
+        if (!state) {
+            return;
+        }
+
+        layout = state.Value();
+        ready =
+            layout
+                ->Start(
+                    {.kind = kind, .document = document, .commands = &scene.commands, .mesh = mesh})
+                .IsOk() &&
+            editor::RegisterDefaultValueEditors(editors).IsOk();
+        if (!ready) {
+            return;
+        }
+
+        layout->SetConfirmDeleteHook(
+            MeshDetailsLayout::ConfirmHook::CreateRaw(this, &Details::Ask));
+        instances[0] = {.type = kind == MeshEditorKind::Skeletal ? ObjectTypeIdOf<SkeletalMesh>()
+                                                                 : ObjectTypeIdOf<StaticMesh>(),
+                        .customize = Delegate<Result<void>(InspectorLayoutBuilder&)>::CreateRaw(
+                            layout.Get(), &MeshDetailsLayout::Customize)};
+        auto made = SharedPtr<InspectorView>::TryMake(
+            scene.allocator, scene.allocator, scene.shaper,
+            ui::Platform{.readClipboardText = &ReadTestClipboard,
+                         .writeClipboardText = &WriteTestClipboard});
+        if (!made) {
+            ready = false;
+            return;
+        }
+
+        view = made.Value();
+        view->SetAssetContext({.assets = &scene.assets.session});
+        targets[0] = mesh;
+        args = {.document = document, .commands = &scene.commands, .objects = targets};
+        ready = view->Initialize({.editors = &editors, .instanceLayouts = instances}).IsOk() &&
+                view->SetTargets(args).IsOk();
+    }
+
+    ~Details() noexcept {
+        view.Reset();
+        if (layout) {
+            layout->Release();
+        }
+    }
+
+    void Ask(MeshDetailsLayout::ConfirmReply&& reply) noexcept {
+        ++asks;
+        if (defer) {
+            pending = Move(reply);
+            return;
+        }
+
+        reply.Execute(accept);
+    }
+
+    ui::PropertyGridSource& Source() noexcept {
+        return view->Grid()->Source();
+    }
+
+    // index번 범주 이름이다.
+    StringView RootName(uint32 index) noexcept {
+        ui::PropertyGridItem item;
+        if (!Source().Describe(Source().RootKey(index), item)) {
+            return {};
+        }
+
+        return item.displayName.text.SourcePattern();
+    }
+
+    // name 범주의 차례다(없으면 IndexNone).
+    usize RootIndex(StringView name) noexcept {
+        for (uint32 index = 0; index < Source().RootCount(); ++index) {
+            if (RootName(index) == name) {
+                return index;
+            }
+        }
+
+        return IndexNone;
+    }
+
+    uint64 CategoryKey() noexcept {
+        for (uint32 index = 0; index < Source().RootCount(); ++index) {
+            if (RootName(index) == CategoryName) {
+                return Source().RootKey(index);
+            }
+        }
+
+        return 0;
+    }
+
+    uint32 CategoryRows() noexcept {
+        const uint64 category = CategoryKey();
+        return category == 0 ? 0 : Source().ChildCount(category);
+    }
+
+    // Material Slots 범주의 tag 행 key다(없으면 0).
+    uint64 RowKey(StringView tag) noexcept {
+        const uint64 category = CategoryKey();
+        if (category == 0) {
+            return 0;
+        }
+
+        for (uint32 index = 0; index < Source().ChildCount(category); ++index) {
+            const uint64 key = Source().ChildKey(category, index);
+            ui::PropertyGridItem item;
+            if (Source().Describe(key, item) && item.persistId.ByteCount() > tag.ByteCount() &&
+                EndsWith(item.persistId, tag) &&
+                item.persistId.Data()[item.persistId.ByteCount() - tag.ByteCount() - 1] == '/') {
+                return key;
+            }
+        }
+
+        return 0;
+    }
+
+    // tag 행의 값 칸을 새로 만든다(격자가 행을 묶을 때와 같다 — 배치가 이 요소를 살아 있는 요소로
+    // 기억한다).
+    SharedPtr<ui::Element> MakeValue(Allocator& allocator, StringView tag) noexcept {
+        ui::PropertyGridItem item;
+        const uint64 key = RowKey(tag);
+        if (key == 0 || !Source().Describe(key, item)) {
+            return {};
+        }
+
+        auto made = Source().MakeValueElement(item, allocator);
+        return made ? made.Value() : SharedPtr<ui::Element>{};
+    }
+
+    bool HeaderShows(Allocator& allocator, StringView expected) noexcept {
+        SharedPtr<ui::Element> value = MakeValue(allocator, "MaterialSlots");
+        auto* label = value ? ui::ElementCast<ui::TextLabel>(value->ChildAt(0)) : nullptr;
+        return label != nullptr && ShowsAs(label->BoundText(), expected);
+    }
+
+    SharedPtr<MeshDetailsLayout> layout;
+    InspectorValueEditors editors;
+    InspectorInstanceLayout instances[1];
+    ObjectHandle targets[1];
+    editor::InspectorTargets args{};
+    SharedPtr<InspectorView> view;
+    uint32 asks = 0;
+    bool accept = true;
+    // 참이면 답하지 않고 pending에 둔다.
+    bool defer = false;
+    MeshDetailsLayout::ConfirmReply pending{};
+    bool ready = false;
+};
+
+} // namespace mesh_details_test

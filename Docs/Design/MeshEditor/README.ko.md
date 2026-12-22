@@ -1,12 +1,12 @@
 # 메시 편집기(MeshEditor) 설계
 
-기준일: 2026-12-20, 개정 12. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
+기준일: 2026-12-22, 개정 14. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
 
 기준은 UE 5.8 `ED/StaticMeshEditor`·`ED/SkeletalMeshEditor`(Persona 위)·`ED/ClothPainter`다. 목표는 UE와 같은 수준으로 메시를 살펴보고 고칠 수 있는 편집기다. 축소하지 않고 단계로 나눈다. 천 패널(천 시뮬레이션 CX9d — 요청 CXR4)이 이 문서의 첫 구현 목표다. 맡을 세션이 없어 물리 세션이 쓴다(2026-12-18 사용자).
 
 UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **설계(개정 12)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, 다음은 MX2b1 Details다.
+상태: **설계(개정 14)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1·MX2b2(Details — 슬롯·LOD 섹션 행)는 구현했다. 다음은 MX2b3이다.
 
 ## 장
 
@@ -41,6 +41,7 @@ UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 14 | 2026-12-22 | MX2b2b 구현 맞춤(8.6절 8): `sectionInfo` 필드 행 숨김, 읽지 못한 원본의 모르는 슬롯 "Unknown"·콤보 툴팁·복사에서 뺌, 원본 자료 없는 LOD는 Triangles 없음, 범위 밖 `generateUpToLodIndex`·맞는 섹션 없는 목록 붙여넣기는 Warning |
 | 13 | 2026-12-22 | MX2b2 세부(8.6절): MX2b2a(섹션 값 `generateUpToLodIndex`·`recomputeTangent`·채널 — MeshAnimationAssets 개정 36, Inspector 보강 MXR10 — 29장 ST6d6)와 MX2b2b(LOD 범주 머리 글, 섹션 행의 UE 글·툴팁·제목·쓰기, 복사·붙여넣기, UE와 다른 점, 시험)로 나눔. 요청 MXR10·MXR11 |
 | 12 | 2026-12-20 | MX2b1 구현 세부(8.2절 7·8.3절 9): 복사 JSON은 `JsonWriter`·`AssetTextResolver`로 같은 표기(참조 struct는 `ExportJson` Value 대상 불가), 지우기 경고 hook, CVar 등록 자리, 시험은 `InspectorView` + `instanceLayouts`. MXR8 끝(ST6d5 push ee552f912) |
 | 11 | 2026-12-19 | 8장 리뷰 반영: `SetSectionInfo`가 넣는 항목 `materialIndex = -1`(LOD 0 항목 없을 때), 되돌리기는 두 종류 모두(UE `GetResetToBaseVisibility` — null 쓰기, 사용자 정의 행 `reset` — 29장 개정 48), 슬롯 지우기 번호 고침에 묶음 번호 대체 섹션 포함(UE P 5400행과 같은 결과 — `ResolveSectionSlots` 출처), `SectionSourceOf`, 원본 묶음 슬롯 이름 기억, 쓰기 순서(`SetElementReference`), 더하기 단추 아이콘만·정적 메시 글 차이·목록 복사 조건(`canCopy`), 범주 순서 Mirroring·Import Settings |

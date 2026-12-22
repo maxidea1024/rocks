@@ -199,6 +199,10 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    - 붙여넣기는 있는 키만 쓴다. 슬롯은 위 5의 슬롯 쓰기와 같은 규칙이다. 슬롯 수 밖이면 그 키만 건너뛰고 Warning이다. 천에 묶인 섹션의 슬롯도 건너뛴다(콤보가 꺼진 것과 같다).
    - 목록 붙여넣기에서 지금 LOD에 없는 섹션 번호는 무시한다(UE와 같다).
 8. **보임·다시 짓기**: `MeshDetailsLayout`의 모양(`Shape`)에 LOD마다 섹션 수·슬롯·기본 슬롯·천 묶임·꺼짐·생성 여부·삼각형 수를 더한다. 섹션 수·꺼짐·LOD 수·머리 글이 바뀌면 다시 짓고, 슬롯·플래그·숫자는 값만 맞춘다(`SyncWidgets`). 원본을 읽지 못한 LOD는 8.5절처럼 다룬다: 섹션 수를 원본 헤더 값(`polygonGroupCount`)으로 보이고 슬롯 콤보를 끈다(기본 슬롯을 모른다). 플래그는 원본과 상관없으므로 쓸 수 있다.
+   - `sectionInfo` 필드 행은 숨긴다(섹션 행이 대신한다).
+   - 원본을 읽지 못한 LOD에서 이름이나 묶음 번호로 고르던 섹션은 슬롯을 모른다. 콤보 글은 "Unknown"이고, 복사는 `materialIndex`를 적지 않는다. 명시 번호(`lodMaterialMap`·항목 `materialIndex`)인 섹션은 그 번호를 보인다. 두 경우 모두 콤보 툴팁은 "Cannot change the material slot because the source mesh of this LOD could not be read."다.
+   - 원본 자료가 없는 LOD는 머리에 "Triangles"를 보이지 않는다.
+   - 붙여넣은 `generateUpToLodIndex`가 그 LOD 번호보다 작거나 127보다 크면 그 키만 건너뛰고 Warning이다. 목록 붙여넣기에 맞는 섹션이 하나도 없으면 쓰지 않고 Warning이다.
 9. **UE와 다른 점**:
    - 슬롯 번호가 슬롯 수 밖인 섹션: UE는 행을 만들지 않는다(P 5177행, S 2228행 — 화면에서 고칠 수 없다). Rocks는 머티리얼 "None"과 "[{번호}]" 글로 보이고 콤보로 고칠 수 있다.
    - 정적 메시 복사: UE는 셋(`MaterialIndex`·`EnableCollision`·`CastShadow`)만 복사한다. Rocks는 행에 보이는 값을 모두 복사한다.
