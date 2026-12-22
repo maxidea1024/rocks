@@ -20,6 +20,12 @@ class ConfigContext;
 
 } // namespace rocks::config
 
+namespace rocks::graphics {
+
+class Device;
+
+} // namespace rocks::graphics
+
 namespace rocks::editor {
 
 // EditorFramework 모듈의 수명 객체이자 셸 구현이다(Docs/Design/RocksStrata 16.2·16.3절).
