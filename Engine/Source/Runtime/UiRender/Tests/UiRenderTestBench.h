@@ -38,9 +38,13 @@ struct LaneBench {
 };
 
 // UI 렌더러 고정 파이프라인 수다(UiLaneRenderer::Pipelines — 묶음 하나).
-inline constexpr uint64 UiFixedPipelineCount = 13;
-inline constexpr graphics::PixelFormat BgraWindow = graphics::PixelFormat::BGRA8UnormSrgb;
-inline constexpr graphics::PixelFormat SurfaceFormat = graphics::PixelFormat::RGBA8UnormSrgb;
+inline constexpr uint64 UiFixedPipelineCount = 15;
+// 렌더러가 열려 있을 때의 고정 파이프라인 수다(감마·선형 두 묶음 — 53.8절 4항).
+inline constexpr uint64 UiOpenPipelineCount = 2 * UiFixedPipelineCount;
+// 기본 렌더 타깃(감마)의 형식과, 그와 다른 묶음으로 그리는 창(선형)의 형식이다. 창과 표면의 묶음을
+// 가려 보는 시험은 렌더러를 LinearWindow로 연다.
+inline constexpr graphics::PixelFormat SurfaceFormat = graphics::PixelFormat::RGBA8Unorm;
+inline constexpr graphics::PixelFormat LinearWindow = graphics::PixelFormat::RGBA8UnormSrgb;
 // 바인딩 layout 상수 버퍼 크기다(유리 모양 배열 자리 — 기록 장치는 내용을 보지 않는다).
 inline constexpr uint32 FakeConstantBufferBytes = 16;
 

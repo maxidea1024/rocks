@@ -69,7 +69,8 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
     }
 
     if (surface_.IsNull()) {
-        auto made = renderer_.CreateRenderTarget(width, height, UiTextureSampling::Premultiplied);
+        auto made = renderer_.CreateRenderTarget(width, height, UiTextureSampling::Premultiplied,
+                                                 UiTargetBlendSpace::Linear);
         if (!made) {
             return Result<bool>::Failure(made.Error());
         }

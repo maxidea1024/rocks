@@ -91,7 +91,7 @@ TEST(UiRender_DistanceFieldCommandsPickTheDistanceFieldPipeline) {
                                                &testing::FillUiLayout);
     REQUIRE(shaders.ready);
     REQUIRE(bench.Start());
-    REQUIRE(bench.laneRenderer.Open(bench.device, shaders.set, testing::BgraWindow));
+    REQUIRE(bench.laneRenderer.Open(bench.device, shaders.set, testing::LinearWindow));
     {
         LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
         // 기록 장치는 OS 창을 보지 않는다(null이 아니기만 하면 된다).
