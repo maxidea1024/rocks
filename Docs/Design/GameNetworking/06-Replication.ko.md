@@ -243,7 +243,7 @@ enum class NetRole : uint8 {
 };
 ```
 
-- `HasAuthority()`는 `NetRole::Authority`이거나 **복제 클래스가 아닌 타입**의 객체일 때 참이다(지금의 `GameplayWorldSubsystem::HasAuthority`를 객체 단위로 넓힌다). **클라이언트 World에 있는 복제 클래스의 instance는 언제나 거짓이다(NWD57)**: `StopReplication(keepOnClients)`로 남은 객체, 클라이언트가 로컬로 spawn한 복제 클래스 instance(`IsNetLocal()`이 참이고 개발 빌드는 경고한다)도 그렇다. 판정이 타입으로 정해지므로 권한 구역을 클래스 단위로 빼는 빌드(8.6절)와 빼지 않는 빌드의 동작이 같다. 클라이언트에서 권한 구역이 돌아야 하는 로컬 객체(미리보기, 연출)는 복제되지 않는 클래스로 만든다.
+- `HasAuthority()`(지금의 `GameplayWorldSubsystem::HasAuthority`를 객체 단위로 넓힌다): 권한 World(서버, 단독 실행)에서는 참이다. **클라이언트 World에서는 로컬 묶음만 참이다(NWD57).** 로컬 묶음은 서버에서 복제로 받은 것이 아니고, 루트 Actor와 그 component·소유 객체 어디에도 **복제 클래스**(복제 필드나 RPC가 있는 클래스 사슬)가 없는 묶음이다. 판정의 단위는 루트 Actor다: 묶음에 복제 클래스가 하나라도 있으면 Actor와 모든 component가 함께 거짓이다(복제 클래스 component 안에서 `Owner.HasAuthority()`를 물어도 자기와 같은 답이 나온다). 그래서 클라이언트 World에 있는 복제 클래스의 instance는 언제나 거짓이다: `StopReplication(keepOnClients)`로 남은 객체, 클라이언트가 로컬로 spawn한 복제 클래스 instance, 로컬 Actor에 붙인 복제 클래스 component(붙는 순간 그 Actor도 거짓이 된다)가 모두 그렇다. 뒤의 둘은 `IsNetLocal()`이 참이고 개발 빌드가 한 번 경고한다(`net.repl.local_replicated_class` — 오류로 막지는 않는다. 복제되지 않을 뿐 동작은 한다). 답이 타입 구성으로 정해지므로 권한 구역을 클래스 단위로 빼는 빌드(8.6절)와 빼지 않는 빌드의 동작이 같다. 클라이언트에서 권한 구역이 돌아야 하는 로컬 객체(미리보기, 연출)는 복제 클래스가 섞이지 않은 묶음으로 만든다.
 - `Controlling`은 서버가 정한다: 연결의 PlayerController가 Possess한 Pawn과, 게임이 그 연결에 조종을 맡긴 객체. 생성 레코드와 역할 변경 레코드로 알린다.
 - UE의 `RemoteRole`은 두지 않는다. 서버에서 "이 객체를 조종하는 연결"은 `NetObjectRegistry::ControllerOf(객체)`로 얻는다.
 
