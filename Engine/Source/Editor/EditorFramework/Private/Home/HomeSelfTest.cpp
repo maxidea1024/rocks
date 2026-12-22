@@ -10,12 +10,15 @@
 #include "../Shell/ShellProjectSwitch.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Shell/StartupProject.h>
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Input/InputEvent.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/ComboBox.h>
+#include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Lists/TileView.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiWindowHost/Window/UiWindow.h>
@@ -28,6 +31,7 @@ namespace {
 // 홈 창 캡처 파일 이름이다(ShellSnapshotDirectory 안).
 constexpr StringView HomeWindowFileName = "HomeWindow.ppm";
 constexpr StringView HomeWindowEmptyFileName = "HomeWindowEmpty.ppm";
+constexpr StringView HomeWindowStartupFileName = "HomeWindowStartup.ppm";
 
 // element 가운데를 눌렀다 뗀다(왼쪽 단추). 둘 다 전달되면 참이다.
 bool ClickCenter(ui::UiWindow& window, const ui::Element& element) noexcept {
@@ -63,7 +67,7 @@ void CaptureHome(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& w
 
 int32 RunHomeSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& home,
                       HomeView& view, ProjectsWindow& projectsWindow, RecentProjects& recent,
-                      const ShellProjectSwitch& projects) noexcept {
+                      const ShellProjectSwitch& projects, StartupProject& startup) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
         if (!condition) {
@@ -122,6 +126,25 @@ int32 RunHomeSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
     }
 
     CaptureHome(allocator, windows, home, *tiles, HomeWindowFileName, expect);
+
+    // "Load on Startup"은 Home Panel로 시작하고 고르면 바로 바뀐다(목록은 콤보 위로 펼친다).
+    ui::TextComboBox* startupCombo = view.StartupCombo();
+    expect(startupCombo != nullptr && startupCombo->OptionCount() == 2 &&
+               startupCombo->SelectedIndex() == 0 && startupCombo->Combo()->IsEnabled(),
+           "Load on Startup shows the home panel choice");
+    if (startupCombo != nullptr) {
+        expect(ClickCenter(home, *startupCombo) && startupCombo->Combo()->IsOpen(),
+               "Load on Startup opens its menu");
+        CaptureHome(allocator, windows, home, *tiles, HomeWindowStartupFileName, expect);
+        startupCombo->Combo()->Close();
+        expect(startupCombo->Select(1, ui::SelectionCause::Pointer).IsOk() &&
+                   startup.Mode() == StartupProjectMode::MostRecentProject,
+               "choosing Most Recent Project changes the startup setting");
+        expect(startupCombo->Select(0, ui::SelectionCause::Pointer).IsOk() &&
+                   startup.Mode() == StartupProjectMode::HomePanel,
+               "choosing Home Panel changes the startup setting back");
+        (void)DrawShellFrames(windows);
+    }
 
     // My Projects는 Project Browser 창(owner 홈 창)을 열고 Escape가 닫는다.
     expect(view.MyProjectsButton() != nullptr && ClickCenter(home, *view.MyProjectsButton()) &&

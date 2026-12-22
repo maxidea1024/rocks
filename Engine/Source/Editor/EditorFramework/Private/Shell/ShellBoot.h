@@ -56,6 +56,12 @@ PanelLabelFactory MakeLabelFactory(Allocator& allocator,
 Result<void> ShowAfterSplash(const EditorShellArgs& args, ui::UiWindowSet& windows,
                              ui::UiWindow& primary) noexcept;
 
+// 첫 화면을 그릴 때까지 돈다: 시작 화면이 있으면 ShowAfterSplash, 없으면 primary를 그린 첫
+// Step까지다. 이 뒤는 "시작에 성공했다"로 본다(자동 로드 진행 표지를 지우는 자리 — 43장 STD263).
+// primary가 그 전에 닫혀도 성공이다. 오류: 프레임 실패(Error 로그).
+Result<void> ShowFirstFrame(const EditorShellArgs& args, ui::UiWindowSet& windows,
+                            ui::UiWindow& primary) noexcept;
+
 // 최근 프로젝트 파일을 읽는다(30장 STD125 — UserDataDirectory/RocksStrata). 참이면 읽었다(형식
 // 오류·읽기 실패는 저장소가 원인을 남기고 빈 목록이다). 뿌리를 얻지 못하면 Warning 뒤 거짓이다(최근
 // 목록 없이 간다).

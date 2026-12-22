@@ -65,6 +65,11 @@ struct ShellSettingAssignment {
 // 경로다).
 inline constexpr StringView StartupLevelArgument = "--level=";
 
+// "Load on Startup" 자동 로드 파일이다(사용자 데이터 폴더 아래 — Docs/Design/RocksStrata 43장
+// STD262). 호스트가 ApplicationDescription::autoLoadProjectFile에 넣어 Launch가 읽고, 셸이 설정을
+// 바꿀 때 고친다.
+inline constexpr StringView ShellAutoLoadProjectFile = "RocksStrata/AutoLoadProject.txt";
+
 // 에디터 UI 언어 설정의 콘솔 이름이다(Docs/Design/Localization 8.4절 LZ5e5a2 — EditorBackend
 // RegionAndLanguageSettings::editorLanguage의 ConsoleName). 호스트가 에디터 UI 번역 서비스를 만들
 // 때 읽고 따른다(HostTextServiceDesc::cultureSettingName). 빈 값이면 OS 언어 → 원문 언어다.

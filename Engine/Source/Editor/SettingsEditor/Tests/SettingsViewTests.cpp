@@ -1,4 +1,5 @@
 #include "SettingsEditorTestFixture.h"
+#include "SettingsViewTestShaper.h"
 
 #include "../Private/SettingsSession.h"
 #include "../Private/SettingsView.h"
@@ -9,7 +10,6 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Text/TextLabel.h>
-#include <UiFramework/Text/TextShaper.h>
 
 // 설정 보기 시험이다(Docs/Design/RocksStrata 31장 세부 13): 컨테이너마다 범주·절 트리와 첫 절
 // 보이기, 범주·절 고르기, 프로젝트 없음 읽기 전용 안내.
@@ -23,52 +23,6 @@ using world_fixture::SettingsProbeRender;
 using world_fixture::SettingsProbeRules;
 
 namespace {
-
-// 시험 글꼴 대역이다: 코드 포인트마다 고정 폭 클러스터 하나(배치·글자만 본다 — 모듈 시험마다 둔
-// 대역과 같은 꼴).
-constexpr float ViewTestGlyphAdvance = 8.0f;
-
-class SettingsViewTestShaper final : public ui::TextShaper {
-public:
-    explicit SettingsViewTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
-    }
-
-    Result<void> ShapeStyled(ui::TextLabel& label, StringView resolved,
-                             const ui::FontStyle& style) noexcept override {
-        return Shape(label, Text::FromValue(resolved), style.size);
-    }
-
-    Result<void> Shape(ui::TextLabel& label, const Text& text, float size) noexcept override {
-        TextPersistentView view;
-        if (auto got = text.TryGetPersistentForm(view); !got) {
-            return got;
-        }
-
-        Array<text::TextCluster> clusters(allocator_);
-        auto count = view.source.TryCountCodePoints();
-        if (!count) {
-            return Result<void>::Failure(count.Error());
-        }
-
-        for (usize index = 1; index <= count.Value(); ++index) {
-            auto offset = view.source.TryByteOffsetOfCodePoint(index);
-            if (!offset) {
-                return Result<void>::Failure(offset.Error());
-            }
-
-            if (auto added = clusters.TryPushBack(
-                    {.byteEnd = offset.Value(), .advance = ViewTestGlyphAdvance});
-                !added) {
-                return added;
-            }
-        }
-
-        return label.SetShapedText(view.source, clusters.View(), {}, size, false);
-    }
-
-private:
-    Allocator& allocator_;
-};
 
 // 시험 문맥 폴더다(쓰지 않는다 — 쓸 층이 있는지만 정한다).
 constexpr StringView ViewProbeEngine = "rocks-settings-view-probe/Engine";

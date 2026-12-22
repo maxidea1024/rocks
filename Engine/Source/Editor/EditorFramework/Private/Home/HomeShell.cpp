@@ -11,6 +11,7 @@
 
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Shell/StartupProject.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
 #include <Core/Build/BuildInfo.h>
@@ -113,6 +114,12 @@ int32 RunHome(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontTex
         (void)LoadRecentProjects(allocator, recent);
     }
 
+    // "Load on Startup"이다(43장 STD262). self-test는 파일에 붙지 않아 값이 메모리에만 있다.
+    StartupProject startup(allocator);
+    if (!headless) {
+        startup.OpenUserFile();
+    }
+
     auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator, allocator, font);
     if (!shaper) {
         Log::Error(LogEditorFramework, "The home text shaper could not be made ({Error})",
@@ -129,7 +136,7 @@ int32 RunHome(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontTex
     projectSwitch.SetTextContextProvider(args.textService);
     ProjectsWindow projectsWindow(allocator, labelShaper, recent, projectSwitch, headless);
     auto view = SharedPtr<HomeView>::TryMake(allocator, allocator, labelShaper, recent,
-                                             projectSwitch, notifications);
+                                             projectSwitch, notifications, startup);
     if (!view) {
         Log::Error(LogEditorFramework, "The home view could not be made ({Error})",
                    ErrorCodeName(view.Error()));
@@ -245,15 +252,15 @@ int32 RunHome(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontTex
 
     if (args.selfTest) {
         return RunHomeSelfTest(allocator, windows, *primary.Value(), *view.Value(), projectsWindow,
-                               recent, projectSwitch);
+                               recent, projectSwitch, startup);
     }
 
-    if (splash) {
-        if (auto shown = ShowAfterSplash(args, windows, *primary.Value()); !shown) {
-            return ExitCode(ShellExit::LoopFailed);
-        }
+    if (auto shown = ShowFirstFrame(args, windows, *primary.Value()); !shown) {
+        return ExitCode(ShellExit::LoopFailed);
     }
 
+    // 첫 화면까지 왔다 — 지난 자동 로드가 남긴 실패 표지를 지운다(다음 시작은 다시 자동 로드한다).
+    startup.FinishStartup();
     if (auto ran = windows.Run(); !ran) {
         Log::Error(LogEditorFramework, "The home loop stopped ({Error})",
                    ErrorCodeName(ran.Error()));

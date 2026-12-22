@@ -33,6 +33,7 @@
 #include "Shell/ShellPreviewText.h"
 #include "Shell/ShellProgress.h"
 #include "Shell/ShellProjectSwitch.h"
+#include "Shell/ShellRelaunch.h"
 #include "Shell/ShellSelfTest.h"
 #include "Shell/ShellFolderSaving.h"
 #include "Shell/ShellSaveContent.h"
@@ -55,6 +56,7 @@
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
+#include <EditorFramework/Shell/StartupProject.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
 #include <Core/Diagnostics/Log.h>
@@ -381,6 +383,23 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     RecentProjects recent(allocator);
     const bool recentLoaded = !headless && LoadRecentProjects(allocator, recent);
+    // "Load on Startup"이다(43장 STD262 — Editor Preferences가 보이고 바꾼다). 사람 없는 실행은
+    // 파일에 붙지 않는다.
+    StartupProject startup(allocator);
+    if (!headless) {
+        startup.OpenUserFile();
+    }
+
+    // 다시 띄우기 인자다. 자동 로드로 연 프로젝트는 위치 인자가 없어 여기서 더한다.
+    Array<StringView> restartArguments(allocator);
+    if (auto built =
+            BuildRestartArguments(args.launchArguments, currentDescriptor.View(), restartArguments);
+        !built) {
+        Log::Error(LogEditorFramework, "The restart arguments could not be built ({Error})",
+                   ErrorCodeName(built.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 나가기·프로젝트 바꾸기 저장 물음이다(33.10절 10 ST8d2c — 레벨 물음 다음 Save Content). 에셋
     // 편집이 시작되지 않았으면 에셋 패키지를 묻지 않는다(열린 에셋 문서가 없다).
     ShellSaveContent saveContent(allocator, assetEditing, shaper.Value());
@@ -393,7 +412,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // Advanced Copy Here 앞 저장 물음은 나가기와 같은 사슬이다(36장 36.3절 23).
     folderSaving.SetPrompts(&exits);
     ShellProjectSwitch projectSwitch(allocator, &exits, notifications, args.executablePath,
-                                     args.launchArguments, currentDescriptor.View());
+                                     restartArguments.View(), currentDescriptor.View());
     projectSwitch.SetTextContextProvider(args.textService);
 
     auto content = BuildShellContent(allocator, makeLabel, resources, shaper.Value());
@@ -459,7 +478,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .modules = args.modules,
                                        .sourceCode = &sourceCode,
                                        .messageLogs = &messageLogs,
-                                       .scenes = &scenes});
+                                       .scenes = &scenes,
+                                       .startupProject = &startup});
     // 에셋 편집기 host다(33장 STD150·MaterialEditor 5.7절 — 여는 함수가 없는 종류의 대체 여는 쪽,
     // 등록 편집기 또는 기본 공장). 에셋 편집 세션 뒤에 만들어 먼저 부순다. 창 집합에는 주 창을 만든
     // 뒤 붙고 집합보다 먼저 뗀다.
@@ -636,7 +656,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     if (args.projectRebuild.failed && !headless) {
         auto made = UniquePtr<ProjectRebuildWindow>::TryMake(
             allocator, allocator, shaper.Value(), args.projectRebuild, args.executablePath,
-            args.launchArguments);
+            restartArguments.View());
         if (!made) {
             Log::Error(LogEditorFramework, "The project rebuild window could not be made ({Error})",
                        ErrorCodeName(made.Error()));
@@ -1325,16 +1345,17 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         startupLevel.Begin(args.startupLevel, autosave && autosave->HasPendingRestore());
     }
 
-    if (splash) {
-        if (auto shown = ShowAfterSplash(args, windows, *primary.Value()); !shown) {
-            return ExitCode(ShellExit::LoopFailed);
-        }
+    if (auto shown = ShowFirstFrame(args, windows, *primary.Value()); !shown) {
+        return ExitCode(ShellExit::LoopFailed);
     }
 
+    // 첫 화면까지 왔다 — 자동 로드 실패 표지를 지운다(43장 STD263).
+    startup.FinishStartup();
     // 연 프로젝트를 최근 목록 맨 앞에 넣는다(30.4절 8 ST7c2 — 창을 보인 뒤). 게임 모듈을 붙이지
     // 못한 실행은 넣지 않는다(다시 빌드 뒤 다시 띄운 실행이 넣는다).
     if (recentLoaded && !currentDescriptor.IsEmpty() && !args.projectRebuild.failed) {
         RememberRecentProject(recent, currentDescriptor.View());
+        startup.SetCurrentProject(currentDescriptor.View());
         // 열린 Open Project 창은 새 목록으로 다시 묶는다.
         projectsWindow.Refresh();
     }

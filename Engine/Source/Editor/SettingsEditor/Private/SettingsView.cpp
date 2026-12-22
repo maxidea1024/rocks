@@ -195,13 +195,16 @@ Result<void> SettingsView::BuildParts() noexcept {
         return Result<void>::Failure(tree.Error());
     }
 
+    startupLayout_.Initialize(args_.startupProject, args_.notifications);
+    instanceLayouts_[0] = startupLayout_.MakeLayout();
     auto ready = tree.Value()->SetRowHeight(SettingsTreeRowHeight);
     if (ready) {
         ready = inspector.Value()->Initialize({.editors = args_.editors,
                                                .viewId = args_.viewId,
                                                .layouts = args_.layouts,
                                                .defaults = args_.session,
-                                               .editGate = args_.session});
+                                               .editGate = args_.session,
+                                               .instanceLayouts = instanceLayouts_});
     }
 
     if (ready) {
@@ -470,6 +473,7 @@ void SettingsView::ShowSectionBody(const SettingsCatalogSection& section) noexce
     }
 
     shown_ = opened.Value();
+    startupLayout_.SetSection(section.type);
     const SettingsDocument::Proxy* proxy = session.Document().Find(shown_);
     editable_ = proxy != nullptr && proxy->writable;
     SetNotice(editable_ ? Text{} : Text(SettingsViewNoProjectText));

@@ -89,4 +89,24 @@ Result<void> BuildProjectSwitchArguments(Span<const StringView> original, String
     return Result<void>::Success();
 }
 
+Result<void> BuildRestartArguments(Span<const StringView> original, StringView descriptorPath,
+                                   Array<StringView>& out) noexcept {
+    out.Clear();
+    if (auto reserved = out.TryReserve(original.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    bool hasProject = false;
+    for (const StringView argument : original) {
+        hasProject = hasProject || !argument.StartsWith(RelaunchOptionPrefix);
+        (void)out.TryPushBack(argument);
+    }
+
+    if (!hasProject && !descriptorPath.IsEmpty()) {
+        (void)out.TryPushBack(descriptorPath);
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks::editor

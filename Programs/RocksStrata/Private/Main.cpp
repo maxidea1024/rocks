@@ -40,6 +40,12 @@ constexpr rocks::StringView SnapshotArgument = "--snapshot";
 constexpr rocks::StringView HomeTestArgument = "--home-test";
 constexpr rocks::StringView FrameStatsArgument = "--frame-stats";
 constexpr rocks::StringView NoSplashArgument = "--no-splash";
+// 자동 로드 파일을 보지 않고 홈 창으로 시작한다(43장 STD263 — UE -norecentproject).
+constexpr rocks::StringView NoRecentProjectArgument = "--no-recent-project";
+// 자동 로드를 건너뛰는 인자다: 시험·캡처·명령 모드가 사람의 "Load on Startup"에 따라 달라지지
+// 않는다.
+constexpr rocks::StringView AutoLoadSkipArguments[] = {
+    SelfTestArgument, SnapshotArgument, NoRecentProjectArgument, rocks::editor::StrataRunArgument};
 // self-test가 Inspector에 보일지 볼 게임 타입 인자다(30.4절 9 ST7e2 — `--self-test-type=<도구
 // 이름>`).
 constexpr rocks::StringView SelfTestTypeArgument = "--self-test-type=";
@@ -800,7 +806,9 @@ const rocks::launch::ApplicationDescription& Describe() noexcept {
         .configure = &Configure,
         .run = &Run,
         .opensProject = true,
-        .projectOpenFailureExitCode = rocks::editor::ShellProjectOpenFailedExitCode};
+        .projectOpenFailureExitCode = rocks::editor::ShellProjectOpenFailedExitCode,
+        .autoLoadProjectFile = rocks::editor::ShellAutoLoadProjectFile,
+        .autoLoadSkipArguments = AutoLoadSkipArguments};
     return description;
 }
 
