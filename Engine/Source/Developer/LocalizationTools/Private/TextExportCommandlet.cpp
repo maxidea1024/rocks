@@ -375,7 +375,8 @@ public:
         // 메모·쓰인 자리가 빠진 파일을 주지 않는다(오류 줄은 이미 냈다).
         if (tool_.ScanErrors() != 0) {
             return tool_.Finish(CommandletStream::Error,
-                                "text-export: {} errors in code texts; nothing was exported\n",
+                                "text-export: {} errors in code texts or module descriptors; "
+                                "nothing was exported\n",
                                 tool_.ScanErrors());
         }
 

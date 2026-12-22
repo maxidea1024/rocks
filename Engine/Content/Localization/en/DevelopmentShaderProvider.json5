@@ -3,6 +3,7 @@
   "format": 1,
   "culture": "en",
   "domain": "DevelopmentShaderProvider",
+  "use": "tools",
   "texts": {
     "DevelopmentShaderProvider.Progress.Compiling": {
       "source": "Compiling shaders"

@@ -56,11 +56,11 @@ void MakeRepository(const CommandScratch& scratch) {
                   "auto f = Loc(\"Fixture.X\", \"x\");\n");
     scratch.Write("Programs/Tool/Tool.Build.cs", rules);
     scratch.Write("Programs/Tool/Private/Mac/Main.mm", "auto r = Loc(\"Tool.Run\", \"Run\");\n");
-    scratch.Write("Engine/Plugins/Group/Zed/Zed.rocksplugin", "{}\n");
+    scratch.Write("Engine/Plugins/Group/Zed/Zed.rocksplugin", PluginDescriptorText);
     scratch.Write("Engine/Plugins/Group/Zed/Source/ZedMod/ZedMod.Build.cs", rules);
     scratch.Write("Engine/Plugins/Group/Zed/Source/ZedMod/ZedMod.cpp",
                   "auto z = Loc(\"Zed.Name\", \"Zed\");\n");
-    scratch.Write("Engine/Plugins/Zgroup/Aplug/Aplug.rocksplugin", "{}\n");
+    scratch.Write("Engine/Plugins/Zgroup/Aplug/Aplug.rocksplugin", PluginDescriptorText);
     scratch.Write("Engine/Plugins/Zgroup/Aplug/Source/AMod/AMod.Build.cs", rules);
     scratch.Write("Engine/Plugins/Zgroup/Aplug/Source/AMod/A.cpp",
                   "auto a = Loc(\"Ap.Name\", \"Ap\");\n");
@@ -70,7 +70,7 @@ void MakeRepository(const CommandScratch& scratch) {
                   "auto d = Loc(\"Odd.X\", \"x\");\n");
     scratch.Write("Proj/Source/Game/Game.Build.cs", rules);
     scratch.Write("Proj/Source/Game/Game.cpp", "auto g = Loc(\"Game.Start\", \"Start\");\n");
-    scratch.Write("Proj/Plugins/Pp/Pp.rocksplugin", "{}\n");
+    scratch.Write("Proj/Plugins/Pp/Pp.rocksplugin", PluginDescriptorText);
     scratch.Write("Proj/Plugins/Pp/Source/PpMod/PpMod.Build.cs", rules);
     scratch.Write("Proj/Plugins/Pp/Source/PpMod/Pp.cpp", "auto p = Loc(\"Pp.X\", \"X\");\n");
 }
@@ -133,6 +133,63 @@ TEST(TextSyncCommand_FindsModulesAndWritesFiles) {
     CHECK(scratch.Read("Engine/Content/Localization/en/Alpha.json5").View() == before.View());
 }
 
+// 쓰임 판정(7.6절 "LZ5b2b 구현 규칙"): 엔진은 폴더, 플러그인·프로젝트는 기술자의 모듈 종류다.
+TEST(TextSyncCommand_MarksToolModules) {
+    CommandScratch scratch;
+    MakeRepository(scratch);
+    const StringView rules = "// rules\n";
+    scratch.Write("Engine/Source/Developer/Dev/Dev.Build.cs", rules);
+    scratch.Write("Engine/Source/Developer/Dev/Dev.cpp", "auto d = Loc(\"Dev.X\", \"X\");\n");
+    scratch.Write("Engine/Plugins/Group/Zed/Zed.rocksplugin",
+                  "{\"fileVersion\": 1, \"version\": 1, \"versionName\": \"1\", "
+                  "\"friendlyName\": \"Zed\", \"modules\": ["
+                  "{\"name\": \"ZedMod\", \"type\": \"Developer\"}]}\n");
+    scratch.Write("Proj/Proj.rocksproject",
+                  "{\"fileVersion\": 1, \"engineVersion\": \"0.1\", \"modules\": ["
+                  "{\"name\": \"Game\", \"type\": \"ClientOnly\"}, "
+                  "{\"name\": \"GameEditor\", \"type\": \"Editor\"}]}\n");
+    scratch.Write("Proj/Source/GameEditor/GameEditor.Build.cs", rules);
+    scratch.Write("Proj/Source/GameEditor/GameEditor.cpp",
+                  "auto e = Loc(\"GameEditor.X\", \"X\");\n");
+    const String root = RootArgument(scratch);
+    const String project = RootArgument(scratch, "--project=", "Proj");
+    const StringView args[] = {root.View(), project.View(), Today};
+    CapturedOutput captured;
+    CHECK(RunCommand(Span<const StringView>(args), captured) == TextSyncCommandSuccess);
+    CHECK(captured.err.View().IsEmpty());
+
+    constexpr StringView toolUse = "\"use\": \"tools\"";
+    const StringView tools[] = {"Engine/Content/Localization/en/Beta.json5",
+                                "Engine/Content/Localization/en/Dev.json5",
+                                "Engine/Content/Localization/en/Tool.json5",
+                                "Engine/Plugins/Group/Zed/Content/Localization/en/ZedMod.json5",
+                                "Proj/Content/Localization/en/GameEditor.json5"};
+    for (const StringView path : tools) {
+        CHECK(scratch.Read(path).View().Contains(toolUse));
+    }
+
+    const StringView games[] = {"Engine/Content/Localization/en/Alpha.json5",
+                                "Engine/Content/Localization/en/Nested.json5",
+                                "Engine/Plugins/Zgroup/Aplug/Content/Localization/en/AMod.json5",
+                                "Proj/Content/Localization/en/Game.json5"};
+    for (const StringView path : games) {
+        const String file = scratch.Read(path);
+        CHECK(file.View() != StringView("<missing>"));
+        CHECK(!file.View().Contains(toolUse));
+    }
+
+    // 깨진 프로젝트 기술자는 오류이고 아무 파일도 바꾸지 않는다.
+    const String before = scratch.Read("Proj/Content/Localization/en/GameEditor.json5");
+    scratch.Write("Proj/Proj.rocksproject", "{\n");
+    scratch.Write("Proj/Source/GameEditor/GameEditor.cpp",
+                  "auto e = Loc(\"GameEditor.X\", \"Changed\");\n");
+    CapturedOutput broken;
+    CHECK(RunCommand(Span<const StringView>(args), broken) == TextSyncCommandFailed);
+    CHECK(broken.err.View().StartsWith("Proj.rocksproject: error: ",
+                                       StringComparison::CaseSensitive));
+    CHECK(scratch.Read("Proj/Content/Localization/en/GameEditor.json5").View() == before.View());
+}
+
 TEST(TextSyncCommand_ErrorsChangeNothing) {
     CommandScratch scratch;
     MakeRepository(scratch);
@@ -153,7 +210,7 @@ TEST(TextSyncCommand_ErrorsChangeNothing) {
     CHECK(scanned.err.View() ==
           "Core/Source/Runtime/Alpha/Private/Alpha.cpp:1:14: error: argument 1 (key) of Loc is "
           "not a string literal\n"
-          "text-sync: 1 errors in code texts; no file was changed\n");
+          "text-sync: 1 errors in code texts or module descriptors; no file was changed\n");
     CHECK(scratch.Read("Engine/Content/Localization/en/Alpha.json5").View() == english.View());
     CHECK(scratch.Read("Engine/Content/Localization/ko/Alpha.json5").View() == korean.View());
     scratch.Write("Core/Source/Runtime/Alpha/Private/Alpha.cpp",
