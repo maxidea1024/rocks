@@ -22,6 +22,7 @@ namespace {
 
 constexpr uint64 LevelId = 2830;
 constexpr uint64 UnusedLevelId = 2831;
+constexpr uint64 OtherLevelId = 2832;
 constexpr int32 ChangedLeafValue = 40;
 
 // 선언한 파생 에셋을 hardList로 참조하게 하고 기본 쿠킹을 하는 처리기다. 참조는 쿠킹 뒤 비운다.
@@ -157,9 +158,31 @@ struct DerivedProjectScene {
                Rebuild();
     }
 
-    // 쿠킹하고 (쿠킹한 수, 재사용한 수)와 게시를 본다.
-    void CheckCook(uint64 cooked, uint64 reused) noexcept {
-        CookProjectRequest request = project.Request();
+    // file을 target Registry로 다시 쓴다(내용이 바뀐 파일). id마다 한 번만 부를 수 있다. value가
+    // null이면 선언이 없다.
+    bool Redeclare(StringView file, uint64 id, const StringView* value) noexcept {
+        project.files.Remove(file);
+        ++project.files.modifiedShift;
+        const bool added = value != nullptr ? AddLevel(*env.target, file, id, *value)
+                                            : AddTaggedAsset(env.allocator, *env.target,
+                                                             project.files, file, FixedId(id), {});
+        return added && Rebuild();
+    }
+
+    // 게시된 매니페스트에 ids만 있는지 본다.
+    void CheckManifest(Span<const AssetId> ids) noexcept {
+        auto manifest =
+            ReadCookedManifest(env.allocator, project.files.Bytes(cook_project_test::Manifest));
+        REQUIRE(manifest);
+        CHECK(manifest.Value().entries.Size() == ids.Size());
+        for (AssetId id : ids) {
+            CHECK(manifest.Value().Find(id) != nullptr);
+        }
+    }
+
+    // 쿠킹하고 (쿠킹한 수, 재사용한 수)와 게시를 본다. paths가 있으면 부분 쿠킹이다.
+    void CheckCook(uint64 cooked, uint64 reused, Span<const StringView> paths = {}) noexcept {
+        CookProjectRequest request = project.Request(paths);
         request.processors = &table;
         CookProjectResult result(env.allocator);
         REQUIRE(CookProject(env.allocator, request, result));
@@ -236,17 +259,92 @@ TEST(CookDerived_RecooksWhenInputsChange) {
     ++scene.generator.version;
     scene.CheckCook(2, 1);
 
-    scene.project.files.Remove("Content/Levels/Level.rasset");
-    ++scene.project.files.modifiedShift;
-    REQUIRE(scene.AddLevel(*env.target, "Content/Levels/Level.rasset", LevelId, "3"));
-    REQUIRE(scene.Rebuild());
+    const StringView value("3");
+    REQUIRE(scene.Redeclare("Content/Levels/Level.rasset", LevelId, &value));
     scene.CheckCook(2, 1);
-    auto manifest =
-        ReadCookedManifest(env.allocator, scene.project.files.Bytes(cook_project_test::Manifest));
-    REQUIRE(manifest);
-    CHECK(manifest.Value().entries.Size() == 3);
-    CHECK(manifest.Value().Find(DerivedTestId(LeafId, "1")) == nullptr);
-    CHECK(manifest.Value().Find(DerivedTestId(LeafId, "3")) != nullptr);
+    const AssetId ids[] = {FixedId(LevelId), FixedId(LeafId), DerivedTestId(LeafId, "3")};
+    scene.CheckManifest(ids);
+}
+
+// 부분 쿠킹: 기존 레벨의 조합은 남고, 새로 쿠킹한 레벨의 조합이 더해진다. 기존 레벨이 선언을 지우면
+// 그 조합도 매니페스트에서 빠진다. 결과는 같은 레벨 둘을 전체 쿠킹한 것과 같다.
+TEST(CookDerived_PartialCookKeepsAndDrops) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DerivedProjectScene scene(env, "cook-derived-partial");
+    REQUIRE(scene.ready);
+    scene.CheckCook(3, 0);
+    const AssetId one = DerivedTestId(LeafId, "1");
+    const AssetId two = DerivedTestId(LeafId, "2");
+    const StringView unused[] = {"/Game/Unused/Level"};
+    scene.CheckCook(2, 3, unused);
+    const AssetId both[] = {FixedId(LevelId), FixedId(UnusedLevelId), FixedId(LeafId), one, two};
+    scene.CheckManifest(both);
+
+    REQUIRE(scene.Redeclare("Content/Unused/Level.rasset", UnusedLevelId, nullptr));
+    const StringView level[] = {"/Game/Levels/Level"};
+    scene.CheckCook(1, 3, level);
+    const AssetId kept[] = {FixedId(LevelId), FixedId(UnusedLevelId), FixedId(LeafId), one};
+    scene.CheckManifest(kept);
+
+    const Array<uint8> partial = scene.project.Copy(cook_project_test::Manifest);
+    REQUIRE(cook_test::Push(scene.project.settings.alwaysCook, "/Game/Unused/"));
+    scene.CheckCook(0, 4);
+    CHECK(SameBytes(scene.project.files.Bytes(cook_project_test::Manifest), partial.View()));
+}
+
+// 쿠킹하지 않는 레벨이 아직 선언해 색인에 남은 조합이라도, 쿠킹한 레벨이 쓰지 않으면 부분 쿠킹
+// 뒤의 매니페스트에 없다.
+TEST(CookDerived_PartialCookIgnoresUncookedDeclarers) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DerivedProjectScene scene(env, "cook-derived-stale");
+    REQUIRE(scene.ready);
+    scene.project.files.Remove("Content/Levels/Level.rasset");
+    REQUIRE(scene.AddLevel(*env.source, "Content/Levels/Other.rasset", OtherLevelId, "2") &&
+            scene.Rebuild());
+    scene.CheckCook(3, 0);
+    const AssetId two = DerivedTestId(LeafId, "2");
+    const AssetId before[] = {FixedId(OtherLevelId), FixedId(LeafId), two};
+    scene.CheckManifest(before);
+
+    const StringView value("1");
+    REQUIRE(scene.Redeclare("Content/Levels/Other.rasset", OtherLevelId, &value));
+    const StringView other[] = {"/Game/Levels/Other"};
+    scene.CheckCook(2, 1, other);
+    CHECK(scene.project.index.FindById(two));
+    const AssetId after[] = {FixedId(OtherLevelId), FixedId(LeafId), DerivedTestId(LeafId, "1")};
+    scene.CheckManifest(after);
+}
+
+// 원본이 사라지거나 NeverCook이 되면 게시하지 않고 앞의 결과를 둔다.
+TEST(CookDerived_LostSourceKeepsPublished) {
+    for (const bool never : {false, true}) {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        DerivedProjectScene scene(env, never ? "cook-derived-never" : "cook-derived-lost");
+        REQUIRE(scene.ready);
+        scene.CheckCook(3, 0);
+        const Array<uint8> published = scene.project.Copy(cook_project_test::Manifest);
+        if (never) {
+            REQUIRE(cook_test::Push(scene.project.settings.neverCook, "/Game/Leaf"));
+        } else {
+            scene.project.files.Remove("Content/Leaf.rasset");
+            REQUIRE(scene.Rebuild());
+        }
+
+        const StringView level[] = {"/Game/Levels/Level"};
+        CookProjectRequest request = scene.project.Request(level);
+        request.processors = &scene.table;
+        CookProjectResult result(env.allocator);
+        REQUIRE(CookProject(env.allocator, request, result));
+        CHECK(!result.published && result.HasErrors());
+        CHECK(HasDiagnostic(result.diagnostics,
+                            never ? AssetDiagnosticCode::NeverCookReferenced
+                                  : AssetDiagnosticCode::MissingDependency,
+                            DerivedTestId(LeafId, "1"), FixedId(LeafId)));
+        CHECK(SameBytes(scene.project.files.Bytes(cook_project_test::Manifest), published.View()));
+    }
 }
 
 // 원본 → 파생 에셋 → 선언한 레벨 순서로 쿠킹하고 같은 byte가 나온다.
