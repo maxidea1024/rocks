@@ -422,11 +422,13 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
     - **debug CS** `TranslucencyLightingVolumeDebugCompute`(4³ group): 스레드 0이 두 볼륨 상자(초록·노랑)와 글자를 (50, 50)에서 쓰고, 표지된 voxel마다 상자를 그린다. 글자·폭·색은 UE와 같다. 표지는 소비 표지(blur면 dilate 결과)와 목록 수다. 표지가 꺼졌으면 수 = Dim³이고 표지 CVar는 켰는데 목록이 없으면 0이다(UE dummy와 같다). 표지가 없으면 group 하나만 돌린다(그릴 상자가 없다 — 결과 같음).
     - **specular 방향 선.** UE는 Lumen 반투명 텍스처가 있을 때만 그린다. Rocks에는 그 텍스처가 없어 해당 없음이다.
     - **CPU 참조·시험.** `DebugPrintLayout`(칸 자리·자르기), `DebugPrintFormatUint`·`DebugPrintFormatFloat`(펼치기 자릿수) 단위 시험. 장면 TY: 장면 TV의 Deferred run을 debug 켬으로 한 번 더 그려 볼륨·장면 색이 끔 run과 같은지, 항목 버퍼 readback의 선 수(볼륨 상자 둘 — 표지 끔)·문자와 보이는 voxel 수(CPU 평면 시험과 대조, 경계 voxel 허용)·전체 voxel 수·배경 삼각형 둘·glyph 수를 대조하고, 표시 색에서 글자 영역이 바뀌었는지 본다.
+  - **TLV7 리뷰 반영(개정 601).** (1) 끈 print 문맥(`context.enabled` 거짓)은 `if`로 거른다. HLSL `&&`는 오른쪽을 늘 계산해(FXC·HLSL 2021 앞 DXC) 카운터가 올랐다. (2) 상수 없는 compute pass(`NoComputeRootConstants`)는 `SetDrawConstants` 자리를 컴파일에서 뺀다(빈 구조체는 16 byte 배수 규칙을 지키지 못한다). 설정 CVar의 호스트 연결은 다른 렌더 설정과 같이 RS-T6 묶음이다.
 
 ### 52.13 개정
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 601 | 2026-12-22 | TLV7 리뷰 반영(52.12절): 끈 print 문맥의 카운터, 상수 없는 compute pass 도우미. |
 | 599 | 2026-12-22 | TLV7b 구현 규칙(52.12절): TLV7b1 셰이더 print 기반(버퍼 하나·CVar 일곱·pass 다섯 단계·넘친 칸 지움·그리기 식·이름 있는 차이), TLV7b2 debug 출력(보이는 voxel 수 CS·debug CS·평면 부호), 장면 TY. |
 | 598 | 2026-12-22 | (48장) SVT 머티리얼 slot의 tile 샘플러를 `TileASampler`·`TileBSampler` 둘로 나눔 — 텍스처마다 짝 샘플러 하나(ShaderSystem 7.2절 9항). |
 | 597 | 2026-12-22 | TLV7 구현 규칙(52.12절): TLV7a voxel 구 시각화(CVar 셋·자리·정육면체 인스턴스·구 교차 PS·root 상수·장면 TX), TLV7b는 셰이더 print 기반(TLV7b1)을 먼저 만들고 debug 출력(TLV7b2). |

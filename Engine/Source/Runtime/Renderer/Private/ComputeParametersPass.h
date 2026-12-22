@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/TypeTraits.h>
 #include <Base/Types.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Result.h>
@@ -85,9 +86,12 @@ Result<void> AddComputeParametersPass(RenderGraph& graph, PipelineCache& cache, 
             graphics::CommandContext& commands = pass.Commands();
             commands.SetPipeline(record.pipeline);
             bool bound = pass.SetParameters(*record.resourceMap, record.parameters).IsOk();
-            if (bound && record.rootConstants) {
-                bound =
-                    commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk();
+            // 상수가 없는 판은 빈 구조체라 상수 크기 규칙(16의 배수)을 지키지 못한다.
+            if constexpr (!IsSameV<Constants, NoComputeRootConstants>) {
+                if (bound && record.rootConstants) {
+                    bound = commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants))
+                                .IsOk();
+                }
             }
 
             if (!bound) {

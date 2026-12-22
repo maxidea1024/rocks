@@ -129,11 +129,17 @@ void DebugPrintFloat3(inout DebugPrintContext context, float3 value, float3 colo
     DebugPrintFloat(context, value.z, color, DebugPrintDefaultDigits, DebugPrintMaxDecimals);
 }
 
-// 텍스트 자리를 확보한다(DEBUG_PRINT_TEXT가 쓴다).
+// 텍스트 자리를 확보한다(DEBUG_PRINT_TEXT가 쓴다). HLSL의 &&는 오른쪽을 늘 계산하므로(FXC — 카운터가 오른다)
+// 끈 문맥은 if로 거른다(아래 도형도 같다).
 bool DebugPrintAllocateText(DebugPrintContext context, uint count, out uint first) {
     first = 0u;
-    return context.enabled && DebugPrintAllocate(DebugPrintCharacterCountWord, DebugPrintCharacterBase(),
-                                                DebugPrintCharacterWords, context.maxCharacters, count, first);
+    bool allocated = false;
+    if (context.enabled) {
+        allocated = DebugPrintAllocate(DebugPrintCharacterCountWord, DebugPrintCharacterBase(),
+                                       DebugPrintCharacterWords, context.maxCharacters, count, first);
+    }
+
+    return allocated;
 }
 
 // words(글자 넷씩 묶은 uint 배열)의 앞 count 글자를 쓴다. 버퍼가 차면 통째로 빠지고 커서도 그대로다(UE).
@@ -170,11 +176,22 @@ void DebugPrintWriteLine(DebugPrintContext context, uint index, float3 from, flo
     DEBUG_PRINT_ENTRIES.Store4(at + 16u, uint4(asuint(to), packed & ~1u));
 }
 
+// 선 자리를 확보한다.
+bool DebugPrintAllocateLines(DebugPrintContext context, uint count, out uint first) {
+    first = 0u;
+    bool allocated = false;
+    if (context.enabled) {
+        allocated = DebugPrintAllocate(DebugPrintLineCountWord, DebugPrintLineBase(context.maxCharacters),
+                                       DebugPrintLineWords, context.maxLines, count, first);
+    }
+
+    return allocated;
+}
+
 // translated world(cm) 선분이다.
 void DebugPrintLine(DebugPrintContext context, float3 from, float3 to, float4 color) {
     uint first;
-    if (context.enabled && DebugPrintAllocate(DebugPrintLineCountWord, DebugPrintLineBase(context.maxCharacters),
-                                             DebugPrintLineWords, context.maxLines, 1u, first)) {
+    if (DebugPrintAllocateLines(context, 1u, first)) {
         DebugPrintWriteLine(context, first, from, to, color);
     }
 }
@@ -185,8 +202,7 @@ static const uint DebugPrintBoxEdges[24] = {0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 
 // translated world(cm) 축 정렬 상자다. 선 열둘의 자리를 한 번에 확보한다.
 void DebugPrintBox(DebugPrintContext context, float3 boxMin, float3 boxMax, float4 color) {
     uint first;
-    if (context.enabled && DebugPrintAllocate(DebugPrintLineCountWord, DebugPrintLineBase(context.maxCharacters),
-                                             DebugPrintLineWords, context.maxLines, 12u, first)) {
+    if (DebugPrintAllocateLines(context, 12u, first)) {
         for (uint edge = 0u; edge < 12u; ++edge) {
             const uint a = DebugPrintBoxEdges[edge * 2u];
             const uint b = DebugPrintBoxEdges[edge * 2u + 1u];
@@ -211,10 +227,15 @@ void DebugPrintWriteScreenTriangle(DebugPrintContext context, uint index, float2
 
 // 채운 화면 사각형(출력 사각형 정규 좌표)이다.
 void DebugPrintFilledQuad(DebugPrintContext context, float2 rectMin, float2 rectMax, float4 color) {
-    uint first;
-    if (context.enabled &&
-        DebugPrintAllocate(DebugPrintTriangleCountWord, DebugPrintTriangleBase(context.maxCharacters, context.maxLines),
-                           DebugPrintTriangleWords, context.maxTriangles, 2u, first)) {
+    uint first = 0u;
+    bool allocated = false;
+    if (context.enabled) {
+        allocated = DebugPrintAllocate(DebugPrintTriangleCountWord,
+                                       DebugPrintTriangleBase(context.maxCharacters, context.maxLines),
+                                       DebugPrintTriangleWords, context.maxTriangles, 2u, first);
+    }
+
+    if (allocated) {
         const float2 right = float2(rectMax.x, rectMin.y);
         const float2 left = float2(rectMin.x, rectMax.y);
         DebugPrintWriteScreenTriangle(context, first, rectMin, right, rectMax, color);
