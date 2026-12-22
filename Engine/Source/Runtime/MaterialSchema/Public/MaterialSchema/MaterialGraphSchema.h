@@ -62,6 +62,18 @@ public:
                                     nodegraph::GraphIdSource& ids,
                                     nodegraph::GraphCommandList& out) const noexcept override;
 
+    // 메뉴로 만드는 새 노드의 속성 Record다(Docs/Design/MaterialEditor 5.8절 ME1e 세부 2 — UE
+    // UMaterialEditingLibrary::CreateMaterialExpressionEx). 쓰지 않은 필드는 struct 기본값(UE
+    // 생성자 값)이다. 쓰는 것: 정의 textDefaults, 파라미터 노드의 parameterId(ids 새 Guid)와 같은
+    // 종류 노드끼리 겹치지 않는 parameterName(기본 이름, 겹치면 "_1"·"_2"…), 함수 입출력 노드
+    // id(ids 새 Guid), UE가 새 노드에서 덮는 값(ComponentMask r·g, StaticComponentMaskParameter
+    // defaultR). ids가 null(메뉴 거르기 시험 노드)이면 Guid 칸과 이름 겹침 피하기를 하지 않는다.
+    // 오류: 모르는 종류 NotFound, Record 쓰기·읽기·할당 오류.
+    Result<void> WriteNewNodeProperties(const nodegraph::GraphReadView& view,
+                                        const nodegraph::NodeTypeDescriptor& type,
+                                        nodegraph::GraphIdSource* ids, Allocator& allocator,
+                                        Array<uint8>& out) const noexcept override;
+
     // 입력 핀 값 편집기 서술이다(NodeGraph 11.4.7절 GD-V57): Numeric·Float1·Double1 → Float,
     // Float2–4·Double2–4 → Vector2–4, Int1·UInt1 → Integer(범위 ±MaterialPinIntegerLimit), Bool →
     // Bool, 그 밖 None. 정의의 정적 핀이면 기본값은 정의의 MaterialPinDefault이고(Numeric 핀은 그

@@ -97,7 +97,7 @@ Renderer 스펙 14.6절 경계표와 같은 나눔이다. 아래는 그 표에 �
 - **shading model이 하나인 머티리얼.** 트리가 static으로 shading model 하나로 정해지면 생성 원문에 `MATERIAL_SINGLE_SHADING_MODEL`을 내고, Renderer는 그 분기만 컴파일한다(Renderer 14.4절). 실행 중 선택(`SurfaceSelect`의 dynamic 입력)이면 픽셀마다 `shadingModel` 값을 쓴다.
 - **여러 closure 저장은 계획 14.4절 연구 gate**다(Renderer 7.1절도 Blendable과 같은 고정 배치로 시작한다). IR의 `Surface` 타입은 처음부터 트리이므로, gate를 통과하면 접기·내보내기 단계만 기능 등급별로 바꾸면 된다. 그래프·에셋 migration은 필요 없다.
 
-**블렌드 모드.** Renderer 스펙 14.2절 목록(`Opaque`·`Masked`·`Translucent`·`Additive`·`Modulate`·`AlphaComposite`)을 쓴다. UE 5.8의 `AlphaHoldout`(활성)은 Renderer 14.2절에 후속 값으로 있다. 필드 값은 지금 두고 그 단계 전에는 TODO 진단(`MPQ-AlphaHoldout`)이다. 들일 때 UE처럼 `Unlit` 전용 검사를 V5에 더한다(UE `RE/Private/Materials/MaterialShared.cpp:6378–6382`). Substrate 전용 색 투과 반투명(`TranslucentColoredTransmittance`)도 필드 값은 지금 두고 TODO 진단(`MPQ-ColoredTransmittance` — dual-source blending 경로)이다(10.4절 D4).
+**블렌드 모드.** Renderer 스펙 14.2절 목록(`Opaque`·`Masked`·`Translucent`·`Additive`·`Modulate`·`AlphaComposite`)을 쓴다. UE 5.8의 `AlphaHoldout`(활성)은 Renderer 46.7절 HO4가 그린다. 번역기가 UE처럼 `Unlit` 전용·BeforeDOF pass를 검사한다(Surface 영역 — UE `RE/Private/Materials/MaterialShared.cpp:6378–6396`). Substrate 전용 색 투과 반투명(`TranslucentColoredTransmittance`)도 필드 값은 지금 두고 TODO 진단(`MPQ-ColoredTransmittance` — dual-source blending 경로)이다(10.4절 D4).
 
 **GBufferD가 필요한 shading model.** `ClearCoat` 등은 GBufferD를 쓰므로 Deferred에서는 MRT 8 형식에서만 지원된다(Renderer 7.1절, 결정 RN3·RN4). GLES Deferred에서는 `Unsupported`이고 Forward+에서는 지원된다. 한 경로만 되는 조합은 그 경로의 쿠킹 오류다(Renderer 14.2절). 머티리얼 컴파일러는 이 조건을 V6 capability 검사로 진단한다.
 

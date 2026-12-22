@@ -18,7 +18,8 @@ void World::RequestFullCollection() noexcept {
 void World::StepGarbageCollection() noexcept {
     // World API 밖에서 파괴된 Actor·Component·Level의 복구와 정리는 Tick이 이 조각 앞(엔진 단계
     // ScriptFrameEnd 앞)에서 한다(엔진 런타임 7.4절 ERD102 — 프레임 끝 자리 뒤에 수명 hook이 돌지
-    // 않게). 정리가 프레임 예산으로 다음 프레임에 넘긴 항목은 World 간선이 붙잡아 여기서 회수되지
+    // 않게. 예외는 LevelStreaming 편입 hook이고 그 파괴 요청은 다음 프레임 정리 몫이다 — 15.4절
+    // ERD169). 정리가 프레임 예산으로 다음 프레임에 넘긴 항목은 World 간선이 붙잡아 여기서 회수되지
     // 않는다.
 
     // 회수 대기를 예산만큼 먼저 회수한다(GC 설계 17.3절). 전체 수집의 회수가 이 프레임에 다

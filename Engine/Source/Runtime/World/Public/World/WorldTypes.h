@@ -2,6 +2,7 @@
 
 #include <Core/Assert.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Transform.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Meta/TypeSchema.h>
@@ -256,7 +257,7 @@ enum class TickEdgeSource : uint8 {
 // 사용자 Fixed hook 앞)·PhysicsSimulate(Fixed hook 뒤) → Physics 단계 끝(프레임에 한 번)
 // PhysicsResults → SkeletalPhysicsFinalize → ScriptResume(PostPhysics 단계 시작) → LateUpdate 단계
 // 시작 Timers → TickableSubsystems → CameraUpdate → ScriptFrameEnd(PreRender 끝 파괴 정리 뒤, GC
-// 앞). 열거 값은 등록 번호다(실행 순서와 다르다).
+// 앞) → LevelStreaming(ScriptFrameEnd 뒤, GC 앞). 열거 값은 등록 번호다(실행 순서와 다르다).
 enum class EngineStage : uint8 {
     // 물리 장면을 고정 스텝 하나만큼 진행한다(UE FStartPhysicsTickFunction). 문맥은 그 고정 스텝의
     // 것이다(deltaSeconds = 고정 스텝 길이, fixedStepIndex = 스텝 번호).
@@ -283,6 +284,11 @@ enum class EngineStage : uint8 {
     // 앞에 도는 것). PrePhysics 단계 시작, 시작 처리 뒤·PrePhysics Tick 항목 앞이다. pause 중에도
     // 부르고 진행 여부는 콜백이 context.paused로 정한다.
     CrowdUpdate,
+    // 레벨 편입 자리다(15.4절 ERD169 — UE가 World Tick 밖에서 UpdateLevelStreaming으로 편입하는
+    // 자리). PreRender 끝, ScriptFrameEnd 뒤·GC 조각 앞이다. 이 자리 콜백 안에서만 Tick 중
+    // World::AdoptLevel을 받는다(다른 hook 안은 Busy). 문맥 phase는 PreRender이고 pause 중에도
+    // 돈다.
+    LevelStreaming,
     Count
 };
 
@@ -458,6 +464,12 @@ struct LevelAdoptOptions {
     // ULevel::MapBuildData). World는 형식을 모르고 Level 레코드에 두어
     // World::GetLevelLightingData로 돌려주기만 한다(로드는 조명 등록부가 한다).
     AssetId lightingData{};
+    // 레벨 Transform이다(Docs/Design/Prefab/34-Pf9LevelInstance.ko.md 16.42.2절 — UE AddToWorld의
+    // LevelTransform). identity가 아니면 편입이 정리 뒤 최종 부모가 없는 Scene Component의 모든
+    // 성분과 부모 있는 Component의 absolute 성분을 ApplyLevelTransformTo로 옮긴다(T2). 받을 수 없는
+    // 값(IsAcceptableLevelTransform 위반)이나 main과 함께인 identity 아닌 값은
+    // InvalidArgument다(T3). Level 레코드가 기억하고 World::GetLevelTransform으로 돌려준다.
+    Transform levelTransform{};
 };
 
 // 레벨 편입 결과다(World::AdoptLevel — Docs/Design/EngineRuntime 29절).

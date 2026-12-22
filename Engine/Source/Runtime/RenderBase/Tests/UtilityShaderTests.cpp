@@ -110,14 +110,15 @@ TEST(RenderBase_StorageImageFormatOf) {
                             {PixelFormat::RG16Float, StorageImageFormat::Rg16f},
                             {PixelFormat::R16Float, StorageImageFormat::R16f},
                             {PixelFormat::RG32Float, StorageImageFormat::Rg32f},
-                            {PixelFormat::RG11B10Ufloat, StorageImageFormat::R11g11b10f}};
+                            {PixelFormat::RG11B10Ufloat, StorageImageFormat::R11g11b10f},
+                            {PixelFormat::R8Unorm, StorageImageFormat::R8}};
     for (const Row& row : Rows) {
         auto storage = StorageImageFormatOf(row.format);
         CHECK(storage && storage.Value() == row.storage);
     }
 
     for (const PixelFormat format :
-         {PixelFormat::RGBA8UnormSrgb, PixelFormat::BGRA8Unorm, PixelFormat::R8Unorm,
+         {PixelFormat::RGBA8UnormSrgb, PixelFormat::BGRA8Unorm, PixelFormat::R8Uint,
           PixelFormat::RGBA16Uint, PixelFormat::D32Float, PixelFormat::BC1Unorm,
           PixelFormat::Unknown}) {
         CHECK(StorageImageFormatOf(format).Error() == ErrorCode::Unsupported);
@@ -125,6 +126,7 @@ TEST(RenderBase_StorageImageFormatOf) {
 
     CHECK(IsFloatStorageImageFormat(StorageImageFormat::Rgba8) &&
           IsFloatStorageImageFormat(StorageImageFormat::R11g11b10f) &&
+          IsFloatStorageImageFormat(StorageImageFormat::R8) &&
           !IsFloatStorageImageFormat(StorageImageFormat::R32ui) &&
           !IsFloatStorageImageFormat(StorageImageFormat::R32i) &&
           !IsFloatStorageImageFormat(StorageImageFormat::Rgba32ui));
@@ -201,7 +203,7 @@ TEST(RenderBase_UtilityShaderTypesRegistered) {
         mipsGles += mips->shouldCompile(shader::NoVertexInputType, id, gles) ? 1u : 0u;
     }
 
-    CHECK(mipsD3D == GenerateMipsComputeDimensionCount * 9u);
+    CHECK(mipsD3D == GenerateMipsComputeDimensionCount * 10u);
     CHECK(mipsGles == GenerateMipsComputeDimensionCount * 5u);
     CHECK(
         !mips->shouldCompile(shader::NoVertexInputType,

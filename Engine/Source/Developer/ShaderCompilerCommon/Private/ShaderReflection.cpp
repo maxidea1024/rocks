@@ -134,13 +134,20 @@ private:
                (format_.features & ShaderFeatureSampleRateShading) != 0;
     }
 
-    // 단계 사이 변수(TEXCOORDn)와 SV_Position이다. interStage는 TEXCOORD 수다.
+    // PS storage image 쓰기가 열렸는가(PS job, 요구 기능과 형식 기능 둘 다 — 7.2절 13항 개정 88).
+    bool PixelStorageAllowed() const noexcept {
+        return reflection_.stage == ShaderStagePixel &&
+               (reflection_.requiredFeatures & ShaderFeaturePixelStorage) != 0 &&
+               (format_.features & ShaderFeaturePixelStorage) != 0;
+    }
+
     // VS layer·viewport 출력이 열렸는가(job 요구 기능과 형식 기능 둘 다 — 16.1절 SSD35).
     bool LayerOutputAllowed() const noexcept {
         return (reflection_.requiredFeatures & ShaderFeatureVertexViewportLayerOutput) != 0 &&
                (format_.features & ShaderFeatureVertexViewportLayerOutput) != 0;
     }
 
+    // 단계 사이 변수(TEXCOORDn)와 SV_Position이다. interStage는 TEXCOORD 수다.
     bool CheckInterStage(Span<const ShaderReflectedSignature> elements, StringView where,
                          bool pixelInput, uint32& interStage) noexcept {
         uint32 used = 0;
@@ -849,6 +856,21 @@ private:
         return Fail(" (ShaderSystem 7.2 item 4)");
     }
 
+    // Over 뒤에 그 종류의 바인딩 이름을 붙인다(어느 자원이 상한을 넘겼는지 쿠킹 로그에서 바로
+    // 본다).
+    bool OverNamed(StringView what, ShaderResourceKind kind, uint64 value, uint32 limit) noexcept {
+        (void)Over(what, value, limit);
+        Text(":");
+        for (const ShaderBindingResource& binding : pending_) {
+            if (binding.kind == kind && !(debugBuffer_ && binding.name == DebugBufferName)) {
+                Text(" ");
+                Text(binding.name);
+            }
+        }
+
+        return false;
+    }
+
     bool CheckLimits() noexcept {
         const ShaderFormatLimits& limits = format_.limits;
         uint32 counts[ShaderResourceKindCount] = {};
@@ -896,8 +918,8 @@ private:
         }
 
         if (count(ShaderResourceKind::SampledTexture) > limits.sampledTextures) {
-            return Over("sampled texture count", count(ShaderResourceKind::SampledTexture),
-                        limits.sampledTextures);
+            return OverNamed("sampled texture count", ShaderResourceKind::SampledTexture,
+                             count(ShaderResourceKind::SampledTexture), limits.sampledTextures);
         }
 
         if (storage > limits.storageBuffers) {
@@ -910,12 +932,32 @@ private:
         }
 
         if (count(ShaderResourceKind::Sampler) > limits.samplers) {
-            return Over("sampler count", count(ShaderResourceKind::Sampler), limits.samplers);
+            return OverNamed("sampler count", ShaderResourceKind::Sampler,
+                             count(ShaderResourceKind::Sampler), limits.samplers);
         }
 
-        if (unordered > 0 && (reflection_.stage & limits.uavStages) == 0) {
-            return Fail("unordered access (RW buffers and storage images) is only allowed in the "
-                        "format's uavStages (ShaderSystem 7.2 item 4)");
+        // pixelStorage를 요구한 PS의 RWTexture2D·RWTexture2DArray·RWTexture3D storage image만
+        // uavStages 밖 예외다(7.2절 13항 개정 88 — 1D·cube 모양은 예외가 아니다).
+        uint32 pixelImages = 0;
+        if (PixelStorageAllowed()) {
+            for (const ShaderBindingResource& binding : pending_) {
+                pixelImages += binding.kind == ShaderResourceKind::StorageImage &&
+                                       (binding.shape == ShaderResourceShape::Texture2D ||
+                                        binding.shape == ShaderResourceShape::Texture2DArray ||
+                                        binding.shape == ShaderResourceShape::Texture3D)
+                                   ? 1u
+                                   : 0u;
+            }
+        }
+
+        if (unordered > pixelImages && (reflection_.stage & limits.uavStages) == 0) {
+            return Fail(reflection_.stage == ShaderStagePixel
+                            ? "unordered access (RW buffers and storage images) is only allowed in "
+                              "the format's uavStages; pixel shaders may write storage textures "
+                              "only with pixelStorage in both the shader type's required features "
+                              "and the format's features (ShaderSystem 7.2 items 4 and 13)"
+                            : "unordered access (RW buffers and storage images) is only allowed in "
+                              "the format's uavStages (ShaderSystem 7.2 item 4)");
         }
 
         if (limits.uavTotal != NoShaderLimit && unordered > limits.uavTotal) {

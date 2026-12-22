@@ -92,11 +92,16 @@ void VulkanDevice::QueryDeviceCaps() noexcept {
     // 늘 된다(배율은 samplerAnisotropy 한도로 줄인다).
     features.textureViewSwizzle = true;
     features.textureViewRanges = true;
+    features.nativeInterop = true;
     features.anisotropicPointFilter = true;
     // sRGB 짝 형식은 MUTABLE_FORMAT 이미지의 view로 읽는다(Docs/Design/PixelFormat 14.2절).
     features.srgbPairView = true;
     features.vertexStores = enabledFeatures_.vertexPipelineStoresAndAtomics == VK_TRUE;
     features.pixelStores = enabledFeatures_.fragmentStoresAndAtomics == VK_TRUE;
+    features.storageImageExtendedFormats =
+        enabledFeatures_.shaderStorageImageExtendedFormats == VK_TRUE;
+    // 형식을 선언한 storage image 읽기는 core다(형식 능력은 형식 질의가 판정한다).
+    features.typedUavLoadAdditionalFormats = true;
     // HDR 출력은 surface 형식·색 공간 질의가 필요하다(스왑체인 HDR 단계). 장치만으로는 모른다.
     features.hdrOutput = false;
     features.resourceBindingTier = 0;

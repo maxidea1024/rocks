@@ -81,7 +81,7 @@ TEST(AssetPluginModules_StartsEnabledPlugin) {
     run.context.typeModule = StringView();
     EditSession session(run.context);
     const int32 opened = run.Open(scene.root.Root(), session);
-    INFO(run.Error());
+    CHECK(run.Error().IsEmpty());
     REQUIRE(opened == 0);
     REQUIRE(session.pluginModules.Size() == 1);
     CHECK(session.pluginModules[0] == "UiInventorySample");
@@ -89,7 +89,6 @@ TEST(AssetPluginModules_StartsEnabledPlugin) {
     const StringView names[] = {"InventoryItemViewModel", "InventoryViewModel", "InventoryScreen",
                                 "InventoryEntryWidget"};
     for (const StringView name : names) {
-        INFO(name);
         CHECK(static_cast<bool>(session.types.Types().AcquireByToolName(
             Span<const char>(name.Data(), name.ByteCount()))));
     }

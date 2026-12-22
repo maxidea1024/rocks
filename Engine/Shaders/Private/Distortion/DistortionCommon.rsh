@@ -28,6 +28,13 @@ float2 DistortionViewportOffset(MaterialInputs inputs, float3 viewNormal, float 
     return viewportOffset;
 }
 
+// IndexOfRefractionFromF0 방식의 IOR이다(UE DielectricF0RGBToIor(ComputeF0(Specular, BaseColor,
+// Metallic)) — 굴절 누적 pass와 반투명 holdout 덮개(46.8절 HO5)가 같이 쓴다).
+float DistortionIorFromF0(SurfaceAttributes surface) {
+    const float3 f0 = lerp((0.08 * surface.specular).xxx, surface.baseColor, surface.metallic);
+    return 2.0 / (1.0 - sqrt(min(max(f0.r, max(f0.g, f0.b)), 0.99))) - 1.0;
+}
+
 // 머티리얼 굴절 depth bias다(굴절 방식이 없으면 0).
 float DistortionDepthBias() {
 #if defined(MATERIAL_REFRACTION_DEPTH_BIAS)

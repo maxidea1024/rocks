@@ -1,0 +1,22 @@
+// 반투명 조명 볼륨 clear CS다(엔진 셰이더 타입 TranslucencyLightingVolumeClearCompute — Docs/Design/Renderer 52.5절
+// TLV1, UE TranslucentLightInjectionShaders.usf ClearTranslucentLightingVolumeCS). cascade 둘의 ambient·directional
+// RGBA16Float 3D 넷을 0으로 쓴다. C++ 기록은 Renderer/TranslucencyLightingVolumeGpu.h
+// AddTranslucencyLightingVolumeClearPass다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeClearParameters.rsh"
+
+// voxel 하나가 스레드 하나다(UE CLEAR_BLOCK_SIZE 4). Dim이 4의 배수가 아니면 남는 스레드는 쓰지 않는다.
+[numthreads(4, 4, 4)]
+void TranslucencyLightingVolumeClearCompute(uint3 voxel : SV_DispatchThreadID) {
+    uint width;
+    uint height;
+    uint depth;
+    ambientInnerTarget.GetDimensions(width, height, depth);
+    if (all(voxel < uint3(width, height, depth))) {
+        const float4 zero = float4(0.0, 0.0, 0.0, 0.0);
+        ambientInnerTarget[voxel] = zero;
+        ambientOuterTarget[voxel] = zero;
+        directionalInnerTarget[voxel] = zero;
+        directionalOuterTarget[voxel] = zero;
+    }
+}

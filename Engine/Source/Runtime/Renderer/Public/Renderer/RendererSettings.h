@@ -3,14 +3,19 @@
 #include <Base/Types.h>
 #include <Core/Result.h>
 #include <GraphicsTypes/Sampler.h>
+#include <RenderData/PostSettings.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/HeterogeneousVolume.h>
+#include <Renderer/PostBloom.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightShaft.h>
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyLightTimeSlice.h>
+#include <Renderer/SparseVolumeTextureStreamingSettings.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
 #include <Renderer/TerrainRenderSettings.h>
+#include <Renderer/TranslucencyLightingVolume.h>
 #include <Renderer/VolumetricCloud.h>
 #include <Renderer/VolumetricFogGrid.h>
 #include <Renderer/VoxelConeTracing.h>
@@ -40,6 +45,24 @@
 // - render.temporal_aa.upsampling(실행 중 변경, 0·1, 기본 1): 호스트 장면 view의 TAA 방식이다
 //   (29.9절 RS6d2 — UE r.TemporalAA.Upsampling). 1은 MainUpsampling(출력 크기), 0은 Main(render
 //   크기) 뒤 spatial upscale이다. 호스트가 PostSettings::temporalUpsampling에 준다.
+// - render.temporal_upscaler(실행 중 변경, 0–3, 기본 0): 호스트 장면 view의 TemporalAA 자리
+//   업스케일러다(50.5절 UP1 — 0 내장, 1 FSR, 2 DLSS, 3 XeSS, UE plugin r.FidelityFX.FSR3.Enabled·
+//   r.NGX.DLSS.Enable 대응). 쓸 수 없으면 내장 TAA와 Warning 한 번이다. 호스트가
+//   PostSettings::temporalUpscaler에 준다.
+// - render.upscaler_quality(실행 중 변경, 0–5, 기본 0): 외부 업스케일러 품질 모드다(0 Custom —
+//   render.screen_percentage, 1 NativeAA, 2 Quality, 3 Balanced, 4 Performance, 5
+//   UltraPerformance). 호스트가 PostSettings::upscalerQuality에 주고 Custom이 아니면 그 비율로
+//   render 크기를 정한다.
+// - render.fsr.sharpness(실행 중 변경, 0–1, 기본 0): FSR RCAS 세기다(50.6절 UP2d — UE
+//   r.FidelityFX.FSR3.Sharpness). 0이면 RCAS를 끄고 사슬 tone map sharpen만 둔다. 호스트가
+//   PostSettings::upscalerSharpness에 준다.
+// - render.post_processing.propagate_alpha(실행 중 변경, 0·1, 기본 0): 장면 색 알파(배경 보임)를
+//   TAA·tone map·FXAA·upscale을 거쳐 출력 알파로 넘긴다(46.4절 HO1 — UE
+//   r.PostProcessing.PropagateAlpha). 0이면 출력 알파는 1이다. 호스트가
+//   PostSettings::propagateAlpha에 준다.
+// - render.deferred.support_primitive_alpha_holdout(Boot, 0·1, 기본 0): holdout 인스턴스가 알파를
+//   전파하는 view에서 장면을 뚫는다(46.5절 HO2 — UE r.Deferred.SupportPrimitiveAlphaHoldout).
+//   호스트가 RendererDesc::supportPrimitiveAlphaHoldout에 준다.
 // - render.subsurface.transmittance_distance(실행 중 변경, m, 0.05–1, 기본 0.15): Subsurface 모델의
 //   subsurface 색을 이 거리의 투과율로 본다(32.3절 RS9a1 — UE
 //   r.SSS.SubSurfaceColorAsTansmittanceAtDistance). 호스트가
@@ -49,6 +72,49 @@
 //   0은 DMFP가 가장 큰 채널, 1은 MFP가 가장 큰 채널이다. 호스트가 게임 lane에서 읽어 렌더 lane에
 //   넘기고 RendererLaneScenes::SetSubsurfaceSamplingChannel에 준다(바뀌면 atlas 전체를 다시
 //   만든다).
+// - render.eye_adaptation.pre_exposure_override(실행 중 변경, 0 이상, 기본 0): Automatic 노출 전
+//   배율 view의 고정값이다(51.4.1절 PP1a — UE r.EyeAdaptation.PreExposureOverride, 0이면 직전
+//   노출로 정한다). 호스트가 ViewDesc::preExposureOverride에 준다.
+// - render.bloom.apply_local_exposure(실행 중 변경, 0·1, 기본 1): bilateral 지역 노출을 bloom
+//   setup에도 곱한다(51.4.3절 PP1c2 — UE r.Bloom.ApplyLocalExposure). 렌더러가 post 사슬 입력에
+//   준다.
+// - render.local_exposure.fusion_target_luminance(실행 중 변경, 유한 float, 기본 0.5)·
+//   render.local_exposure.fusion_levels(실행 중 변경, int, 기본 16 — 쓸 때 UE처럼 uint32로 보고
+//   [1, 단 상한]으로 자른다, 음수는 단 상한): exposure fusion 지역 노출의 목표 휘도와 피라미드 단
+//   수다(51.4.4절 PP1d — UE r.LocalExposure.ExposureFusion.TargetLuminance·NumLevels). 렌더러가
+//   post 사슬 입력에 준다.
+// - render.local_exposure.visualization_mode(실행 중 변경, int, 기본 0 — 쓸 때 UE처럼 [0, 9]로
+//   자른다): 지역 노출 가시화 view의 방식이다(51.4.5절 PP1e2 — UE
+//   r.LocalExposure.VisualizationMode: 0 Overview, 1 지역 노출, 2 threshold, 3 밑 휘도, 4 detail
+//   휘도, 5 grid 유효, 6–9 Fusion 노출 셋·가중). 렌더러가 post 사슬 입력에 준다.
+// - render.eye_adaptation.method_override(실행 중 변경, int, 기본 −1, [−2, 3])·
+//   render.eye_adaptation_quality(실행 중 변경, int, 기본 2, [0, 3])·
+//   render.eye_adaptation.lens_attenuation(실행 중 변경, float, 기본 0.78, 0 이상)·
+//   render.eye_adaptation.black_histogram_bucket_influence(실행 중 변경, float, 기본 0, 0 이상)·
+//   render.eye_adaptation.exponential_transition_distance(실행 중 변경, float, 기본 1.5, 0.001
+//   이상)·render.auto_exposure.extend_default_luminance_range(실행 중 변경, 0·1, 기본 1 — 끄면
+//   밝기·histogram 설정을 휘도·log2 휘도로 읽으므로 호스트가 그 단위의 PostSettings를 준다; UE는
+//   이 프로젝트 설정이 FPostProcessSettings 기본값 자체를 바꾸고 실행 중에 바뀌지 않는다):
+//   노출 방식 결정과 view 노출 선택이다(51.4.6절 PP1f1 — UE r.EyeAdaptation.MethodOverride·
+//   r.EyeAdaptationQuality·LensAttenuation·BlackHistogramBucketInfluence·
+//   ExponentialTransitionDistance·r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange).
+// - render.post_processing.quarter_resolution_downsample(실행 중 변경, int, 기본 0, [0, 2])·
+//   render.post_processing.downsample_quality(실행 중 변경, 0·1, 기본 0)·
+//   render.post_processing.downsample_chain_quality(실행 중 변경, 0·1, 기본 1): 노출·지역 노출·
+//   bloom 입력의 처리 해상도(0 1/2, 1 1/4, 2 1/8)와 half·quarter·eighth 축소, 사슬 단의 품질(0
+//   bilinear 하나, 1 넷 평균)이다(51.4.6절 PP1f3 — UE r.PostProcessing.QuarterResolutionDownsample·
+//   DownsampleQuality·DownsampleChainQuality). 렌더러가 post 사슬 입력에 준다.
+// - render.auto_exposure.luminance_method(실행 중 변경, int, 기본 0, [0, 2])·
+//   render.eye_adaptation.exposure_compensation_curve_lut(실행 중 변경, 0·1, 기본 1)·
+//   .num_samples(실행 중 변경, int, 기본 64, [1, 4096])·.min_x(실행 중 변경, float, 기본 −10)·
+//   .max_x(실행 중 변경, float, 기본 20): 노출 휘도 가중 방식과 보정 커브 LUT다(51.4.6절 PP1f2 —
+//   UE r.AutoExposure.LuminanceMethod·r.EyeAdaptation.ExposureCompensationCurveLUT·NumSamples·
+//   MinX·MaxX). 위 열한 값은 호스트가 FillViewExposureSettings로 ViewDesc::exposureSettings에
+//   준다(렌더러는 view 만들기에서 CVar를 읽지 않는다).
+// - render.eye_adaptation.visualize_debug_type(실행 중 변경, int, 기본 0 — 0·1·2 밖은 검정)·
+//   render.eye_adaptation.visualize_luminance_scale(실행 중 변경, float, 기본 1): HDR 가시화 view의
+//   방식(0 LDR, 1 histogram 백분위, 2 휘도 × 배율)이다(51.4.5절 PP1e3 — UE r.EyeAdaptation.
+//   VisualizeDebugType·VisualizeLuminanceScale). 렌더러가 post 사슬 입력에 준다.
 // - render.subsurface.enable(실행 중 변경, 0·1, 기본 1)·render.subsurface.scale(실행 중 변경, 0–1,
 //   기본 1): SubsurfaceProfile 화면 공간 산란이다(32.6.13절 RS9b2b — UE r.SubsurfaceScattering·
 //   r.SSS.Scale). 호스트가 ViewDesc::subsurfaceEnable·subsurfaceScale에 준다. Deferred view만
@@ -91,6 +157,8 @@ class ConfigContext;
 
 namespace rocks::render {
 
+struct PostChainInputs;
+
 // GPU Scene 상한 설정의 범위 끝이다(장치 상한 2^27 원소 ÷ 11 — D3D typed buffer).
 inline constexpr uint32 MaxGpuSceneInstancesSetting = (1u << 27) / 11;
 
@@ -104,6 +172,17 @@ inline constexpr int32 DefaultTextureQualityLevel = 3;
 // 설정 render.max_anisotropy 값이다(1–16, 등록 전이면 기본값 4). 게임 lane에서 읽어
 // RendererLaneScenes::SetMaxAnisotropy에 준다(CVar snapshot이 있는 스레드).
 ROCKS_RENDERER_API uint32 MaxAnisotropySetting() noexcept;
+
+// 설정 render.sparse_volume_texture 값이다(0·1, 기본 1 — Renderer 48.8절 4, UE
+// r.SparseVolumeTexture). 게임 lane에서 읽어 RendererLaneScenes::SetSparseVolumeTexturesEnabled에
+// 준다.
+ROCKS_RENDERER_API bool SparseVolumeTextureSetting() noexcept;
+
+// 설정 render.sparse_volume_texture.streaming.* 값이다(Renderer 48.9절 9 — UE
+// r.SparseVolumeTexture.Streaming.*). 게임 lane에서 읽어
+// RendererLaneScenes::SetSparseVolumeTextureStreamingSettings에 준다.
+ROCKS_RENDERER_API SparseVolumeTextureStreamingSettings
+SparseVolumeTextureStreamingSetting() noexcept;
 
 // 머티리얼 공유 샘플러(SharedWrapSampler·SharedClampSampler) desc다(33.2절). 필터는 World 텍스처
 // 그룹 값 AnisotropicPoint(다섯 target profile 공통 — UE 기본 World 그룹), maxAnisotropy 0(장치
@@ -125,6 +204,10 @@ ROCKS_RENDERER_API bool DepthPrepassSetting() noexcept;
 // RendererGpuDesc::dbufferDecals에 준다.
 ROCKS_RENDERER_API bool DBufferDecalsSetting() noexcept;
 
+// 설정 render.deferred.support_primitive_alpha_holdout 값이다(등록 전이면 기본값 — 끔, 46.5절
+// HO2). 호스트가 RendererDesc::supportPrimitiveAlphaHoldout에 준다.
+ROCKS_RENDERER_API bool SupportPrimitiveAlphaHoldoutSetting() noexcept;
+
 // 설정 render.msaa_count 값이다(등록 전이면 기본값 1 — 1·2·4). RendererGpuDesc::msaaSampleCount에
 // 준다.
 ROCKS_RENDERER_API uint32 MsaaCountSetting() noexcept;
@@ -138,6 +221,18 @@ ROCKS_RENDERER_API float ScreenPercentageSetting() noexcept;
 // 설정 render.temporal_aa.upsampling 값이다(등록 전이면 기본값 — MainUpsampling).
 ROCKS_RENDERER_API bool TemporalUpsamplingSetting() noexcept;
 
+// 설정 render.temporal_upscaler·render.upscaler_quality 값이다(등록 전이면 기본값 — Builtin·
+// Custom).
+ROCKS_RENDERER_API TemporalUpscalerMethod TemporalUpscalerSetting() noexcept;
+ROCKS_RENDERER_API UpscalerQualityMode UpscalerQualitySetting() noexcept;
+
+// 설정 render.fsr.sharpness 값이다(0–1, 등록 전이면 기본값 0 — 끔).
+ROCKS_RENDERER_API float FsrSharpnessSetting() noexcept;
+
+// 설정 render.post_processing.propagate_alpha 값이다(등록 전이면 기본값 — 끔, 46.4절 HO1). 호스트가
+// PostSettings::propagateAlpha에 준다.
+ROCKS_RENDERER_API bool PropagateAlphaSetting() noexcept;
+
 // 설정 render.subsurface.transmittance_distance 값이다(m, 등록 전이면 기본값 0.15 — 범위는
 // RenderData/ViewDesc.h). 호스트가 ViewDesc::subsurfaceTransmittanceDistance에 준다.
 ROCKS_RENDERER_API float SubsurfaceTransmittanceDistanceSetting() noexcept;
@@ -149,6 +244,61 @@ ROCKS_RENDERER_API bool SubsurfaceEnableSetting() noexcept;
 // 설정 render.subsurface.scale 값이다(0–1, 등록 전이면 기본값 1). 호스트가
 // ViewDesc::subsurfaceScale에 준다.
 ROCKS_RENDERER_API float SubsurfaceScaleSetting() noexcept;
+
+// 설정 render.eye_adaptation.pre_exposure_override 값이다(0 이상, 등록 전이면 기본값 0 — 51.4.1절
+// PP1a). 호스트가 ViewDesc::preExposureOverride에 준다(Automatic view만 읽는다).
+ROCKS_RENDERER_API float PreExposureOverrideSetting() noexcept;
+
+// 설정 render.bloom.apply_local_exposure 값이다(0·1, 등록 전이면 기본값 1 — 51.4.3절 PP1c2).
+// 렌더러가 PostChainInputs::applyLocalExposureToBloom에 준다.
+ROCKS_RENDERER_API bool ApplyLocalExposureToBloomSetting() noexcept;
+// 처리 해상도와 축소 품질 둘(51.4.6절 PP1f3 — render.post_processing.*; 0은 Bilinear, 1은
+// High)이다.
+ROCKS_RENDERER_API PostProcessingResolution PostProcessingResolutionSetting() noexcept;
+ROCKS_RENDERER_API BloomDownsampleMode PostDownsampleQualitySetting() noexcept;
+ROCKS_RENDERER_API BloomDownsampleMode PostDownsampleChainQualitySetting() noexcept;
+
+// 설정 render.local_exposure.fusion_target_luminance·fusion_levels 값이다(등록 전이면 기본값 0.5·16
+// — 51.4.4절 PP1d). 렌더러가 PostChainInputs::exposureFusionTargetLuminance·exposureFusionLevels에
+// 준다.
+ROCKS_RENDERER_API float ExposureFusionTargetLuminanceSetting() noexcept;
+ROCKS_RENDERER_API int32 ExposureFusionLevelsSetting() noexcept;
+
+// 사슬 입력의 설정 칸(bloom 지역 노출 적용·처리 해상도·축소 품질 둘·fusion 목표 휘도·단 수 — 위
+// 접근자 값)을 채운다. 렌더러가 view마다 부른다(51.4.6절 PP1f3 리뷰 — 전달을 단위 시험이 본다).
+ROCKS_RENDERER_API void FillPostChainSettings(PostChainInputs& inputs) noexcept;
+
+// 설정 render.local_exposure.visualization_mode 값이다(int 전체, 등록 전이면 기본값 0 — 51.4.5절
+// PP1e2). 렌더러가 PostChainInputs::localExposureVisualizationMode에 준다(사슬이 자른다).
+ROCKS_RENDERER_API int32 LocalExposureVisualizationModeSetting() noexcept;
+
+// 설정 render.eye_adaptation.visualize_debug_type(int 전체, 기본 0 — 0·1·2 밖은 검정)과
+// visualize_luminance_scale(float, 기본 1) 값이다(51.4.5절 PP1e3 — UE r.EyeAdaptation.
+// VisualizeDebugType·VisualizeLuminanceScale). 렌더러가 PostChainInputs::
+// eyeAdaptationVisualizeDebugType·visualizeLuminanceScale에 준다.
+ROCKS_RENDERER_API int32 EyeAdaptationVisualizeDebugTypeSetting() noexcept;
+ROCKS_RENDERER_API float EyeAdaptationVisualizeLuminanceScaleSetting() noexcept;
+
+// view 노출 선택 설정 값이다(51.4.6절 PP1f1 — UE r.EyeAdaptation.MethodOverride·
+// r.EyeAdaptationQuality·LensAttenuation·BlackHistogramBucketInfluence·
+// ExponentialTransitionDistance·r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange).
+// MakeRenderView가 RenderView::eyeAdaptation에 담는다.
+ROCKS_RENDERER_API int32 EyeAdaptationMethodOverrideSetting() noexcept;
+ROCKS_RENDERER_API int32 EyeAdaptationQualitySetting() noexcept;
+ROCKS_RENDERER_API double EyeAdaptationLensAttenuationSetting() noexcept;
+ROCKS_RENDERER_API double EyeAdaptationBlackHistogramBucketInfluenceSetting() noexcept;
+ROCKS_RENDERER_API double EyeAdaptationExponentialTransitionDistanceSetting() noexcept;
+ROCKS_RENDERER_API bool AutoExposureExtendLuminanceRangeSetting() noexcept;
+// 휘도 가중 방식·커브 LUT 설정 값이다(51.4.6절 PP1f2 — UE r.AutoExposure.LuminanceMethod·
+// r.EyeAdaptation.ExposureCompensationCurveLUT·NumSamples·MinX·MaxX).
+ROCKS_RENDERER_API int32 AutoExposureLuminanceMethodSetting() noexcept;
+ROCKS_RENDERER_API bool EyeAdaptationCurveLutSetting() noexcept;
+ROCKS_RENDERER_API int32 EyeAdaptationCurveLutSamplesSetting() noexcept;
+ROCKS_RENDERER_API double EyeAdaptationCurveLutMinXSetting() noexcept;
+ROCKS_RENDERER_API double EyeAdaptationCurveLutMaxXSetting() noexcept;
+// 위 열한 값을 view 노출 설정에 담는다(호스트가 ViewDesc::exposureSettings를 채운다 — 렌더러는
+// view 만들기에서 CVar를 읽지 않는다, 51.4.6절 개정 549).
+ROCKS_RENDERER_API void FillViewExposureSettings(ViewExposureSettings& out) noexcept;
 
 // 설정 render.subsurface.half_res(0·1, 기본 1 — 32.8.3절 RS9b3a)·subpixel_threshold(0 이상, 기본
 // 1) 값이다(등록 전이면 기본값). 호스트가 ViewDesc::subsurfaceHalfRes·subsurfaceSubpixelThreshold에
@@ -200,12 +350,21 @@ ROCKS_RENDERER_API LocalFogVolumeSettings LocalFogVolumeSettingsFromCVars() noex
 // 광선 축 설정(render.light_shaft.* — Renderer 40.5g절 LS1)이다.
 ROCKS_RENDERER_API LightShaftSettings LightShaftSettingsFromCVars() noexcept;
 
+// 반투명 조명 볼륨 설정(render.translucency_lighting_volume.* — 52.5절 TLV1)이다. 렌더 lane에서
+// 읽는다.
+ROCKS_RENDERER_API TranslucencyLightingVolumeSettings
+TranslucencyLightingVolumeSettingsFromCVars() noexcept;
+
 // 설정 render.sky_atmosphere.sample_light_shadowmap(0·1, 기본 1 — Renderer 44.5d절 VC4b2) 값이다
 // (등록 전이면 기본값). 호스트가 RendererDesc::shadows.atmosphereSampleLightShadowmap에 준다.
 ROCKS_RENDERER_API bool SkyAtmosphereSampleLightShadowmapSetting() noexcept;
 
 // 볼륨 구름 설정(render.volumetric_cloud.* — Renderer 44.5a절 VC1)이다.
 ROCKS_RENDERER_API VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept;
+
+// 이종 볼륨 설정(render.heterogeneous_volumes.* — Renderer 47.5a절 HV1)이다. enabled는
+// render.heterogeneous_volumes ∧ .allowed다.
+ROCKS_RENDERER_API HeterogeneousVolumeSettings HeterogeneousVolumeSettingsFromCVars() noexcept;
 
 // whole-scene 그림자 캐시 설정(render.shadow.cache_whole_scene·whole_scene_cache_mb·csm_caching —
 // Renderer 43.5c절 BW3a·43.5d절 BW3b)이다. RendererDesc::shadows.cache에 준다.

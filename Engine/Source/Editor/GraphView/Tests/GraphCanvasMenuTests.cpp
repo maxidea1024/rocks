@@ -399,8 +399,8 @@ TEST(GraphView_CanvasMenuClosesAndFails) {
     CHECK(!canvas.ActionMenuOpen());
     CHECK(AddedNode(menu, before.View()) == Guid{});
     CHECK(logs.Count(LogLevel::Warning,
-                     "A graph canvas could not run node menu entry '{Name}' (issue "
-                     "{Issue}, {Error}); the graph is unchanged") == 1);
+                     "A graph canvas could not run node menu entry '{Name}' ({Issue}, reason "
+                     "{Reason} at command {Command}, {Error}); the graph is unchanged") == 1);
     CHECK(canvas.Selection().Count() == 0);
 }
 

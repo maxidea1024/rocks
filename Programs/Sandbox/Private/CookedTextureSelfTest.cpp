@@ -380,7 +380,14 @@ bool RunMode(const char* name, render::RenderLaneMode mode, graphics::Device& de
                 name, "lane drained with no remaining handles or device retires");
     CookedCheck(device.ValidationErrorCount() == validationBefore, name,
                 "no validation errors from cooked textures");
+    CookedCheck(requested * FramesPerTexture <= screen::MaxCaptureSlots, name,
+                "every cooked texture frame has a capture slot (raise MaxCaptureSlots)");
     for (const SceneCheck& check : checks) {
+        // 자리가 모자라 그리지 못한 프레임은 위 검사가 실패로 알린다.
+        if (check.slot >= screen::MaxCaptureSlots) {
+            continue;
+        }
+
         CheckCapturePixel(screen.Renderer().CapturedPixels(check.slot), check.x, check.y,
                           check.expected, SceneCaptureTolerance, name, modeName, check.what,
                           cookedFailures);

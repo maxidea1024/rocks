@@ -1,0 +1,32 @@
+// 가시화 칸 섞기 PS다(엔진 셰이더 타입 VisualizeBufferPixel — Docs/Design/Renderer 51.4.5절 PP1e2, UE
+// PostProcessVisualizeBuffer.usf MainPS — 선택색 투명, InvGamma 1). FullscreenTriangleVertex와 짝을 이루어 칸
+// 사각형(VisualizeBuffer.area) 픽셀마다 칸 텍스처(InputTexture — 원점 사각형)를 칸 UV로 bilinear 표본하고, 칸 안쪽
+// 10 px 사각형까지 거리 d로 테두리 알파(d ≤ 8 → 1, 1 − saturate((d − 8) × 0.5), d > 10 → 0)와 색 감쇠(1 −
+// saturate(d − 8))를 쓴다. 파이프라인이 SourceAlpha·InverseSourceAlpha rgb 쓰기(UE CW_RGB)로 섞는다. CPU 참조는
+// Renderer/PostVisualizeLocalExposure.h VisualizeBufferBorderDistance·VisualizeBufferBlendFactors다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/VisualizeBufferConstants.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+
+Texture2D<float4> InputTexture;
+
+// UE Border1·Border2다.
+static const int VisualizeBufferBorder1 = 10;
+static const int VisualizeBufferBorder2 = 8;
+
+float4 VisualizeBufferPixel(float4 position : SV_Position, float2 texcoord : TEXCOORD0) : SV_Target0 {
+    const int2 tileMin = VisualizeBuffer.area.xy;
+    const int2 tileSize = VisualizeBuffer.area.zw;
+    const int2 pixel = int2(position.xy) - tileMin;
+    const int2 border = int2(VisualizeBufferBorder1, VisualizeBufferBorder1);
+    const float borderDistance = PostDistanceToRect(pixel, border, tileSize - 2 * border);
+    float alpha = 1.0 - saturate((borderDistance - float(VisualizeBufferBorder2)) * 0.5);
+    const float2 uv = (float2(pixel) + 0.5) / float2(tileSize);
+    float3 color = PostLoadBilinear(InputTexture, VisualizeBuffer.source.xy, uv).rgb;
+    // 선택색 투명(UE FLinearColor::Transparent)으로 테두리를 지운다.
+    const float borderFactor = saturate(borderDistance - float(VisualizeBufferBorder2));
+    color = lerp(color, float3(0.0, 0.0, 0.0), borderFactor);
+    alpha = lerp(alpha, 0.0, borderFactor);
+    alpha = lerp(alpha, 0.0, saturate(borderDistance - float(VisualizeBufferBorder1)));
+    return float4(color, alpha);
+}

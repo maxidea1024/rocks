@@ -347,9 +347,9 @@ TEST(RenderMaterial_SkipSectionLeavesEveryPass) {
     const RenderMaterialId sections[] = {Material(0), Material(1)};
     const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
     REQUIRE(bench.Add(adds));
-    // section 0만 항목이 있다(위치 전용 depth·velocity·base pass·그림자 depth·Wireframe — 26.5절,
-    // 42.5c절 RN6c).
-    REQUIRE(bench.scene.DrawItems(0).Size() == 5);
+    // section 0만 항목이 있다(위치 전용 depth·velocity·base pass·그림자 depth·Wireframe·HitProxy —
+    // 26.5절, 42.5c절 RN6c, 49.4절 SP-RN2a).
+    REQUIRE(bench.scene.DrawItems(0).Size() == 6);
     for (const DrawItemKey& item : bench.scene.DrawItems(0)) {
         CHECK(item.section == 0);
     }
@@ -411,7 +411,8 @@ TEST(RenderMaterial_MaskedSectionLeavesVelocity) {
     REQUIRE(bench.Add(adds));
     const Span<const DrawItemKey> items = bench.scene.DrawItems(0);
     // 마스크 section의 그림자는 머티리얼 그림자 depth다(26.5절 — 마스크·WPO).
-    REQUIRE(items.Size() == 9);
+    // section 0은 다섯(HitProxy 포함 — 49.4절 SP-RN2a), section 1은 여섯이다.
+    REQUIRE(items.Size() == 11);
     CHECK(items[0] ==
           (DrawItemKey{MeshPass::MaterialDepth, Mesh, graphics::CullMode::Back, Material(0), 0}));
     CHECK(items[1].pass == MeshPass::BasePass && items[1].section == 0);
@@ -420,10 +421,15 @@ TEST(RenderMaterial_MaskedSectionLeavesVelocity) {
     // 마스크만인(WPO 아님) section의 Wireframe은 머티리얼 없음이다(42.5c절 RN6c — UE도 위치를
     // 바꾸지 않는 머티리얼은 WireframeMaterial로 바꾼다).
     CHECK(items[3] == (DrawItemKey{MeshPass::Wireframe, Mesh, graphics::CullMode::None, {}, 0}));
-    CHECK(items[4].pass == MeshPass::PositionDepth && items[5].pass == MeshPass::Velocity &&
-          items[5].section == 1);
-    CHECK(items[7].pass == MeshPass::ShadowDepth && items[7].material.IsNull());
-    CHECK(items[8].pass == MeshPass::Wireframe && items[8].section == 1);
+    // 마스크 section의 hit proxy는 section 머티리얼이다(49.4절 — UE TryAddMeshBatch).
+    CHECK(items[4] ==
+          (DrawItemKey{MeshPass::HitProxy, Mesh, graphics::CullMode::Back, Material(0), 0}));
+    CHECK(items[5].pass == MeshPass::PositionDepth && items[6].pass == MeshPass::Velocity &&
+          items[6].section == 1);
+    CHECK(items[8].pass == MeshPass::ShadowDepth && items[8].material.IsNull());
+    CHECK(items[9].pass == MeshPass::Wireframe && items[9].section == 1);
+    CHECK(items[10].pass == MeshPass::HitProxy && items[10].section == 1 &&
+          items[10].material.IsNull());
     CHECK(bench.scene.VelocityExcludedSections() == 1);
     CHECK(bench.Batches(MeshPass::Velocity).Size() == 1);
 }
@@ -448,12 +454,13 @@ TEST(RenderMaterial_TranslucentSectionsSortBackToFront) {
         {Instance(2), InstanceWith(both, Mat4d::Translation(Vec3d(-500.0, 0.0, 0.0)))}};
     REQUIRE(bench.Add(adds));
     const Span<const DrawItemKey> items = bench.scene.DrawItems(0);
-    REQUIRE(items.Size() == 7);
+    REQUIRE(items.Size() == 9);
     CHECK(items[0] ==
           (DrawItemKey{MeshPass::Translucent, Mesh, graphics::CullMode::Back, Material(0), 0}));
-    // 투명 section도 Wireframe 항목을 갖는다(42.5c절 RN6c).
+    // 투명 section도 Wireframe 항목과 반투명 hit proxy 항목을 갖는다(42.5c절 RN6c, 49.4절).
     CHECK(items[1] == (DrawItemKey{MeshPass::Wireframe, Mesh, graphics::CullMode::None, {}, 0}));
-    CHECK(items[2].pass == MeshPass::PositionDepth && items[2].section == 1);
+    CHECK(items[2].pass == MeshPass::HitProxyTranslucent && items[2].section == 0);
+    CHECK(items[3].pass == MeshPass::PositionDepth && items[3].section == 1);
     CHECK(bench.Batches(MeshPass::BasePass).Size() == 1);
 
     Array<uint32> rows(bench.allocator);
@@ -590,8 +597,8 @@ TEST(RenderMaterial_ContextAndTextureChangesRebuild) {
     render::RendererFramePacket next;
     next.scene = Scene;
     REQUIRE(renderer.ApplyFrame(next, 2));
-    // section 둘 × (depth·velocity·base·그림자·Wireframe — 42.5c절 RN6c)이다.
-    CHECK(scene->DrawItems(0).Size() == 10);
+    // section 둘 × (depth·velocity·base·그림자·Wireframe·HitProxy — 42.5c절 RN6c, 49.4절)이다.
+    CHECK(scene->DrawItems(0).Size() == 12);
 
     // 묶음이 불완전해지면 section 머티리얼은 Skip이고 엔진 기본 머티리얼(다른 묶음 — 늘 Complete)로
     // 그린다(23.6절). 기본 머티리얼은 packet으로 정한다.
@@ -611,7 +618,7 @@ TEST(RenderMaterial_ContextAndTextureChangesRebuild) {
     REQUIRE(renderer.ApplyFrame(next, 4));
     CHECK(scene->SectionStates(0)[1].reason == RenderMaterialReason::Incomplete);
     CHECK(scene->SectionStates(0)[1].choice == render::SectionMaterialChoice::EngineDefault);
-    REQUIRE(scene->DrawItems(0).Size() == 10);
+    REQUIRE(scene->DrawItems(0).Size() == 12);
     for (const DrawItemKey& item : scene->DrawItems(0)) {
         CHECK(item.material.IsNull() || item.material == Material(1));
     }
@@ -992,6 +999,95 @@ TEST(RenderMaterial_BasePassBatchesSplitByContactShadowCast) {
     // 위치 depth는 나누지 않고 시전 표지가 없다.
     for (const render::InstanceBatch& batch : bench.Batches(MeshPass::PositionDepth)) {
         CHECK(batch.count == 3 && !batch.castContactShadow);
+    }
+}
+
+// 시험: holdout(46.5절 HO2 — RenderInstanceAlphaHoldout)도 base pass 묶음만 나눈다(그리기 flag
+// 하나). 위치 depth는 holdout 인스턴스도 같이 그린다(UE도 깊이는 그대로다).
+TEST(RenderMaterial_BasePassBatchesSplitByAlphaHoldout) {
+    Bench bench;
+    renderer_test::TestMaterial unlit(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), unlit));
+    const RenderMaterialId both[] = {Material(0), Material(0)};
+    RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(both)},
+                                {Instance(1), InstanceWith(both)},
+                                {Instance(2), InstanceWith(both)}};
+    adds[0].desc.flags |= render::RenderInstanceAlphaHoldout;
+    REQUIRE(bench.Add(adds));
+
+    // section마다 holdout 묶음(인스턴스 0 하나)과 보통 묶음(인스턴스 1·2)이다.
+    Array<render::InstanceBatch> base = bench.Batches(MeshPass::BasePass);
+    REQUIRE(!base.IsEmpty());
+    uint32 holdout = 0;
+    uint32 other = 0;
+    for (const render::InstanceBatch& batch : base) {
+        holdout += batch.alphaHoldout ? 1u : 0u;
+        other += batch.alphaHoldout ? 0u : 1u;
+        CHECK(batch.count == (batch.alphaHoldout ? 1u : 2u));
+    }
+
+    CHECK(holdout > 0 && holdout == other);
+    for (const render::InstanceBatch& batch : bench.Batches(MeshPass::PositionDepth)) {
+        CHECK(batch.count == 3 && !batch.alphaHoldout);
+    }
+}
+
+// 시험: 물 묶음(46.8절 HO5)도 holdout 인스턴스를 나눠 플래그를 싣는다(UE 물도 불투명 base pass).
+TEST(RenderMaterial_WaterBatchesSplitByAlphaHoldout) {
+    Bench bench;
+    renderer_test::TestMaterialOptions waterOptions;
+    waterOptions.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+    renderer_test::TestMaterial water(bench.allocator, waterOptions);
+    REQUIRE(bench.AddMaterial(Material(0), water));
+    const RenderMaterialId both[] = {Material(0), Material(0)};
+    RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(both)},
+                                {Instance(1), InstanceWith(both)},
+                                {Instance(2), InstanceWith(both)}};
+    adds[0].desc.flags |= render::RenderInstanceAlphaHoldout;
+    REQUIRE(bench.Add(adds));
+
+    Array<render::InstanceBatch> batches = bench.Batches(MeshPass::SingleLayerWater);
+    REQUIRE(!batches.IsEmpty());
+    uint32 holdout = 0;
+    uint32 other = 0;
+    for (const render::InstanceBatch& batch : batches) {
+        holdout += batch.alphaHoldout ? 1u : 0u;
+        other += batch.alphaHoldout ? 0u : 1u;
+        CHECK(batch.count == (batch.alphaHoldout ? 1u : 2u));
+    }
+
+    CHECK(holdout > 0 && holdout == other);
+}
+
+// 반투명 묶음(46.7절 HO4)은 인스턴스마다 하나라 holdout 플래그를 그대로 싣는다.
+TEST(RenderMaterial_TranslucentBatchesCarryAlphaHoldout) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions translucentOptions;
+    translucentOptions.blendMode = BlendMode::Translucent;
+    renderer_test::TestMaterial translucent(bench.allocator, translucentOptions);
+    REQUIRE(bench.AddMaterial(Material(0), translucent));
+    // 시험 메시는 section 둘이라 section 머티리얼도 둘이다.
+    const RenderMaterialId both[] = {Material(0), Material(0)};
+    RenderInstanceAdd adds[] = {
+        {Instance(0), InstanceWith(both, Mat4d::Translation(Vec3d(100.0, 0.0, 0.0)))},
+        {Instance(1), InstanceWith(both, Mat4d::Translation(Vec3d(500.0, 0.0, 0.0)))}};
+    adds[0].desc.flags |= render::RenderInstanceAlphaHoldout;
+    REQUIRE(bench.Add(adds));
+
+    Array<uint32> rows(bench.allocator);
+    REQUIRE(rows.TryPushBack(0u) && rows.TryPushBack(1u));
+    Array<uint32> indices(bench.allocator);
+    Array<render::InstanceBatch> batches(bench.allocator);
+    auto appended = render::AppendTranslucentBatches(bench.scene, bench.gpu, rows.View(),
+                                                     render::MeshPass::Translucent, Vec3d(), 1024,
+                                                     bench.allocator, indices, batches);
+    REQUIRE(appended && appended.Value() == 0u);
+    // 뒤 → 앞: 행 1(멂, 보통)의 section 둘 다음 행 0(가까움, holdout)의 section 둘이다.
+    REQUIRE(batches.Size() == 4);
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(indices[index] == bench.gpu.GpuRowOf(1) && !batches[index].alphaHoldout);
+        CHECK(indices[index + 2] == bench.gpu.GpuRowOf(0) && batches[index + 2].alphaHoldout);
     }
 }
 

@@ -24,6 +24,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/GraphEditing/GraphBinding.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
+#include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphEditorCommandIds.h>
 #include <GraphView/GraphSessionModel.h>
@@ -63,6 +64,9 @@ constexpr float MaterialEditorDetailsShare = 0.5f;
 constexpr float MaterialEditorHintWrapWidth = 0.0f;
 // self-test Home 검사의 보기 가운데 허용 차이다(그래프 단위 — 배율 단계 반올림).
 constexpr float MaterialEditorSelfCheckTolerance = 1.0f;
+// 노드 메뉴 self-check가 고르는 항목 이름이다(속성 struct가 있는 상수 종류 — ME1e 세부 5).
+constexpr StringView MaterialEditorSelfCheckConstant = "Constant";
+constexpr StringView MaterialEditorSelfCheckConstant3 = "Constant3";
 
 constexpr TextLiteral MaterialEditorViewportText = Loc("MaterialEditor.Tab.Viewport", "Viewport");
 constexpr TextLiteral MaterialEditorDetailsText = Loc("MaterialEditor.Tab.Details", "Details");
@@ -542,6 +546,142 @@ bool MaterialEditorWindow::SelfCheckClipboard() noexcept {
     return passed;
 }
 
+Optional<GraphPinRef> MaterialEditorWindow::ResultFirstInput() const noexcept {
+    if (!HasModel()) {
+        return {};
+    }
+
+    auto read = canvas_->Model()->Read();
+    if (!read) {
+        return {};
+    }
+
+    const nodegraph::GraphReadView view = read.Value().View();
+    const Guid shown = canvas_->Graph();
+    for (const nodegraph::Graph& graph : read.Value().Document().graphs) {
+        if (!(graph.id == shown)) {
+            continue;
+        }
+
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            if (node.type != outputType_) {
+                continue;
+            }
+
+            nodegraph::PinList pins(allocator_);
+            if (!view.CollectPins(graph, node, pins)) {
+                return {};
+            }
+
+            for (const nodegraph::PinDescriptor& pin : pins.View()) {
+                if (pin.direction == nodegraph::PinDirection::Input) {
+                    return GraphPinRef{node.id, pin.key, nodegraph::PinDirection::Input};
+                }
+            }
+        }
+    }
+
+    return {};
+}
+
+bool MaterialEditorWindow::HasEdge(Guid from, const GraphPinRef& to) const noexcept {
+    if (!HasModel()) {
+        return false;
+    }
+
+    auto read = canvas_->Model()->Read();
+    if (!read) {
+        return false;
+    }
+
+    const Guid shown = canvas_->Graph();
+    for (const nodegraph::Graph& graph : read.Value().Document().graphs) {
+        if (!(graph.id == shown)) {
+            continue;
+        }
+
+        for (const nodegraph::GraphEdge& edge : graph.edges) {
+            if (edge.fromNode == from && edge.toNode == to.node && edge.toPin == to.pin) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+bool MaterialEditorWindow::SelfCheckNodeMenu() noexcept {
+    bool passed = true;
+    usize nodes = 0;
+    usize results = 0;
+    if (!MaterialEditorSelfExpect(CountNodes(nodes, results),
+                                  "the material graph can be read for the node menu check",
+                                  passed)) {
+        return false;
+    }
+
+    const usize before = nodes;
+    // 보기 가운데에서 메뉴를 열고 이름이 name인 항목을 고른다(오른쪽 클릭·핀 끌기와 같은 길).
+    const auto choose = [this](Span<const GraphPinRef> pins, StringView name) noexcept {
+        const Vec2 center = canvas_->View().PanelToGraph(canvas_->GetGeometry().size * 0.5f);
+        if (!canvas_->OpenActionMenu(center, pins)) {
+            return false;
+        }
+
+        GraphActionMenu* menu = canvas_->OpenedActionMenu();
+        if (menu == nullptr) {
+            canvas_->CloseActionMenu();
+            return false;
+        }
+
+        for (usize index = 0; index < menu->EntryCount(); ++index) {
+            if (menu->EntryAt(index).displayName == name) {
+                return menu->ChooseEntry(index);
+            }
+        }
+
+        canvas_->CloseActionMenu();
+        return false;
+    };
+    const auto chosenNode = [this]() noexcept {
+        const OrderedSet<Guid>& selection = canvas_->Selection();
+        return selection.Count() == 1 ? *selection.begin() : Guid{};
+    };
+
+    // 빈 곳 메뉴: Constant(속성 있는 종류)가 하나 늘고 골라진다.
+    canvas_->ClearSelection();
+    const bool added = choose({}, MaterialEditorSelfCheckConstant) && CountNodes(nodes, results) &&
+                       nodes == before + 1;
+    MaterialEditorSelfExpect(added && !(chosenNode() == Guid{}) && !canvas_->ActionMenuOpen(),
+                             "the node menu adds one selected Constant node", passed);
+    if (added) {
+        MaterialEditorSelfExpect(canvas_->UndoEdit() && CountNodes(nodes, results) &&
+                                     nodes == before,
+                                 "one undo removes the Constant node", passed);
+    }
+
+    // 결과 노드 첫 입력에서 연 메뉴: Constant3이 그 입력에 이어진다.
+    const Optional<GraphPinRef> input = ResultFirstInput();
+    if (MaterialEditorSelfExpect(input.HasValue(), "the result node has an input pin", passed)) {
+        const GraphPinRef pins[] = {*input};
+        canvas_->ClearSelection();
+        const bool wired = choose(pins, MaterialEditorSelfCheckConstant3) &&
+                           CountNodes(nodes, results) && nodes == before + 1;
+        const Guid created = chosenNode();
+        MaterialEditorSelfExpect(wired && !(created == Guid{}) && HasEdge(created, *input),
+                                 "the node menu from the result input wires a new Constant3",
+                                 passed);
+        if (wired) {
+            MaterialEditorSelfExpect(canvas_->UndoEdit() && CountNodes(nodes, results) &&
+                                         nodes == before,
+                                     "one undo removes the wired Constant3 node", passed);
+        }
+    }
+
+    canvas_->ClearSelection();
+    return passed;
+}
+
 bool MaterialEditorWindow::SelfCheckReadOnly() noexcept {
     bool passed = true;
     const GraphCanvasClipboard original = canvas_->Clipboard();
@@ -653,6 +793,11 @@ bool MaterialEditorWindow::SelfCheck() noexcept {
 
     // 클립보드(ME1c2b2): 노드 하나 복사·붙여넣기, 결과 노드는 빠진다.
     if (!SelfCheckClipboard()) {
+        passed = false;
+    }
+
+    // 노드 메뉴(ME1e): 속성 있는 노드를 빈 곳·핀 끌기 메뉴로 만든다.
+    if (!SelfCheckNodeMenu()) {
         passed = false;
     }
 

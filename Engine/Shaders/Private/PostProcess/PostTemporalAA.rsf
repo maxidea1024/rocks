@@ -8,7 +8,9 @@
 //   따로 한다(아래).
 // 공통: AA_BICUBIC·AA_DYNAMIC·AA_DYNAMIC_ANTIGHOST·AA_MANUALLY_CLAMP_HISTORY_UV·AA_TONE·AA_YCOCG·AA_FILTERED·AA_CLAMP·
 // AA_NAN. 새 history(TemporalTarget — 원점 사각형 RGBA16Float)가 그 뒤 사슬의 장면 색이다. 알파는 가운데 표본의 동적
-// 여부(1·0)다 — 다음 프레임 antighost가 읽는다. history 알파 밖의 알파 계산은 결과에 들어가지 않으므로 하지 않는다.
+// 여부(1·0)다 — 다음 프레임 antighost가 읽는다. 알파 전파 bit(TemporalFlagAlpha — Renderer 46.4절 HO1, UE
+// TAA_ALPHA_CHANNEL)가 켜지면 알파는 장면 색 a다: 이웃 상자·필터·섞기를 색과 같은 가중치로 하고(YCoCg 아님 — 선형)
+// antighost는 끈다(UE — antighost는 payload 성분 셋일 때만).
 // NaN은 D3D 의미(TemporalSaturate·TemporalPositive)로 모든 backend에서 같다. Sandbox CPU 참조(TemporalAASelfTest)가
 // 같은 식을 float로 옮긴다 — 식을 바꾸면 둘 다 바꾼다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -51,6 +53,7 @@ static const uint TemporalMantissaMask = 0x007FFFFFu;
 static const uint TemporalFlagCut = 1u;
 static const uint TemporalFlagExposure = 2u;
 static const uint TemporalFlagNoVelocity = 4u;
+static const uint TemporalFlagAlpha = 8u;
 
 // 3×3 이웃 offset(UE kOffsets3x3 — 4가 가운데 K)이다.
 static const int2 TemporalOffsets[9] = {int2(-1, -1), int2(0, -1), int2(1, -1), int2(-1, 0), int2(0, 0),
@@ -159,6 +162,7 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
     const uint flags = uint(PostTemporalAA.history.w);
     const bool cut = (flags & TemporalFlagCut) != 0u;
     const bool hasVelocity = (flags & TemporalFlagNoVelocity) == 0u;
+    const bool alphaChannel = (flags & TemporalFlagAlpha) != 0u;
     const float upscaleFactor = outputSizeF.x / renderSizeF.x;
     const float screenPercentage = renderSizeF.x / outputSizeF.x;
     const bool downsample = upsampling && (renderSize.x > outputSize.x || renderSize.y > outputSize.y);
@@ -223,14 +227,19 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
 
     // 장면 색 이웃(view 사각형 clamp, YCoCg)과 상자(MainUpsampling SAMPLE_DISTANCE, Main MIN_MAX + 모양)다.
     float3 neighbors[9];
+    float neighborAlphas[9];
     const int2 rectMax = viewMin + renderSize - 1;
     for (uint index = 0; index < 9; ++index) {
         const int2 coord = clamp(nearest + TemporalOffsets[index], viewMin, rectMax);
-        neighbors[index] = TemporalRgbToYCoCg(SceneColor.Load(int3(coord, 0)).rgb);
+        const float4 sceneSample = SceneColor.Load(int3(coord, 0));
+        neighbors[index] = TemporalRgbToYCoCg(sceneSample.rgb);
+        neighborAlphas[index] = sceneSample.a;
     }
 
     float3 neighborMin = neighbors[4];
     float3 neighborMax = neighbors[4];
+    float alphaMin = neighborAlphas[4];
+    float alphaMax = neighborAlphas[4];
     if (upsampling) {
         const float threshold = lerp(TemporalDistanceThresholdLow, TemporalDistanceThresholdHigh, upscaleFactor - 1.0);
         for (uint neighbor = 0; neighbor < 9; ++neighbor) {
@@ -239,6 +248,8 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
                 if (dot(delta, delta) < threshold * threshold) {
                     neighborMin = min(neighborMin, neighbors[neighbor]);
                     neighborMax = max(neighborMax, neighbors[neighbor]);
+                    alphaMin = min(alphaMin, neighborAlphas[neighbor]);
+                    alphaMax = max(alphaMax, neighborAlphas[neighbor]);
                 }
             }
         }
@@ -247,6 +258,10 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
         neighborMin = min(min(neighborMin, neighbors[5]), neighbors[7]);
         neighborMax = max(max(neighbors[1], neighbors[3]), neighbors[4]);
         neighborMax = max(max(neighborMax, neighbors[5]), neighbors[7]);
+        alphaMin = min(min(min(neighborAlphas[1], neighborAlphas[3]), neighborAlphas[4]),
+                       min(neighborAlphas[5], neighborAlphas[7]));
+        alphaMax = max(max(max(neighborAlphas[1], neighborAlphas[3]), neighborAlphas[4]),
+                       max(neighborAlphas[5], neighborAlphas[7]));
     }
 
     // history: 원점 사각형이라 UV = screen pos × (0.5, −0.5) + 0.5, 범위는 history 안쪽 texel 중심이다.
@@ -257,18 +272,21 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
         TemporalSampleHistory(historyUv, historySize, 0.5 * historyRcp, (historySize - 0.5) * historyRcp);
     float3 history = TemporalRgbToYCoCg(rawHistory.rgb * PostTemporalAA.history.z);
 
-    // antighost: + 모양 다섯이 모두 정적이고 history가 동적이었으면 history를 버린다.
+    // antighost: + 모양 다섯이 모두 정적이고 history가 동적이었으면 history를 버린다(알파 전파면 history 알파가
+    // 장면 a라 하지 않는다).
     const bool dynamic4 = TemporalIsDynamic(nearest, sceneExtent, hasVelocity);
     const bool dynamicAny = TemporalIsDynamic(nearest + int2(0, -1), sceneExtent, hasVelocity) ||
                             TemporalIsDynamic(nearest + int2(-1, 0), sceneExtent, hasVelocity) || dynamic4 ||
                             TemporalIsDynamic(nearest + int2(1, 0), sceneExtent, hasVelocity) ||
                             TemporalIsDynamic(nearest + int2(0, 1), sceneExtent, hasVelocity);
-    const bool ignoreHistory = offScreen || cut || (!dynamicAny && rawHistory.a > 0.0);
+    const bool ignoreHistory = offScreen || cut || (!alphaChannel && !dynamicAny && rawHistory.a > 0.0);
 
     const float lumaHistory = history.x;
     history = clamp(history, neighborMin, neighborMax);
+    float historyAlpha = clamp(rawHistory.a, alphaMin, alphaMax);
 
     float3 filteredSum = float3(0.0, 0.0, 0.0);
+    float filteredAlphaSum = 0.0;
     float weightSum = 0.0;
     float filteredTemporalWeight = 1.0;
     if (upsampling) {
@@ -285,6 +303,7 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
             const float spatial = TemporalKernel(u2, float2(TemporalOffsets[tap]) - dko);
             const float weight = spatial * TemporalHdrWeight(neighbors[tap].x, exposure);
             filteredSum += weight * neighbors[tap];
+            filteredAlphaSum += weight * neighborAlphas[tap];
             weightSum += weight;
         }
 
@@ -298,11 +317,13 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
             const float spatial = exp(-TemporalMainGaussianScale * dot(delta, delta));
             const float weight = spatial * TemporalHdrWeight(neighbors[tap].x, exposure);
             filteredSum += weight * neighbors[tap];
+            filteredAlphaSum += weight * neighborAlphas[tap];
             weightSum += weight;
         }
     }
 
     const float3 filtered = filteredSum * (1.0 / weightSum);
+    const float filteredAlpha = filteredAlphaSum * (1.0 / weightSum);
 
     float blendFinal = filteredTemporalWeight * TemporalCurrentFrameWeight;
     blendFinal = lerp(blendFinal, TemporalVelocityBlend, TemporalSaturate(velocity / TemporalVelocityBlendRange));
@@ -314,6 +335,7 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
 
     if (ignoreHistory) {
         history = filtered;
+        historyAlpha = filteredAlpha;
     }
 
     // HDR 가중 blend(UE WeightedLerpFactors)다.
@@ -326,7 +348,9 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
     blendB *= rcpBlend;
     const float3 blended = history * blendA + filtered * blendB;
 
-    float4 result = float4(TemporalPositive(TemporalYCoCgToRgb(blended)), dynamic4 ? 1.0 : 0.0);
+    const float blendedAlpha = TemporalSaturate(historyAlpha * blendA + filteredAlpha * blendB);
+    const float resultAlpha = alphaChannel ? blendedAlpha : (dynamic4 ? 1.0 : 0.0);
+    float4 result = float4(TemporalPositive(TemporalYCoCgToRgb(blended)), resultAlpha);
     result = min(float4(TemporalMaxHalf, TemporalMaxHalf, TemporalMaxHalf, TemporalMaxHalf), result);
 
     // 확률 양자화(UE QuantizeFloatColor Hammersley — 프레임 번호 mod 8)다.

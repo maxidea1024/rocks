@@ -143,12 +143,104 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     CloudCaptureShadowSpace,
     CloudSkyLightCapture,
     NoCloudSkyLightCapture,
+    // 장면 CL 실시간 sky light capture(44.5f절 VC6d1): 장면 CL 구름 run(위를 보는 카메라, 대기·안개
+    // 없음)에 원점 실시간 capture sky light(128 cube, 색 0)를 둔다 — capture가 저해상도 face
+    // view(64)로 구름을 추적해 합성한다. 먼 sky light 표본은 끈다(CVar
+    // render.volumetric_cloud.enable_distant_sky_light_sampling — 직전 SH가 프레임마다 바뀌지
+    // 않게). 구름(시간 분할 끔), 구름 visibleInRealTimeSkyCaptures 끔, 구름 없음, 아래 반구 단색,
+    // 시간 분할 켬(한 바퀴)이다.
+    CloudSkyRealTime,
+    CloudSkyRealTimeHidden,
+    NoCloudSkyRealTime,
+    CloudSkyRealTimeLowerHemisphere,
+    CloudSkyRealTimeSliced,
+    // 장면 CS capture 표면(개정 453이 미룬 시험 — 44.5f절 VC6d1): 표면 run(CloudSurface — 바닥·기운
+    // 해·반공간 구름, 해가 구름 그림자 맵을 만든다)에 반사 capture를 표면 카메라 위치에 둔다. 아래
+    // face가 바닥을 보고 capture job 맵으로 표면 구름 그림자를 받는다. 표면 강도 1과 0이다.
+    CloudCaptureSurface,
+    CloudCaptureSurfaceNone,
+    // 장면 CL 실시간 capture 대기(44.5f절 VC6d2): 실시간 capture run(CloudSkyRealTime)에 장면 E
+    // 대기를 두어 capture 구름 face가 capture 위치 360 AP 볼륨을 읽는다. 공중 원근 켬과 끔(CVar
+    // render.volumetric_cloud.enable_aerial_perspective_sampling)이다.
+    CloudSkyRealTimeAtmosphere,
+    CloudSkyRealTimeAtmosphereAerialOff,
+    // 장면 CS 실시간 capture 불투명 그림자(44.5f절 VC6d3): 불투명 그림자 run(CloudOpaqueShadow —
+    // 기운 해의 CSM, 층 위 그림자 상자)에 원점 실시간 capture sky light를 둔다. CVar
+    // render.sky_light.real_time_capture.shadow_from_opaque 켬과 끔이다.
+    CloudOpaqueShadowRealTime,
+    CloudOpaqueShadowRealTimeOff,
     // 장면 CS 반투명 안개(44.5f절 VC6c1 리뷰 반영 — 개정 451): 정점 반투명 run(CloudTranslucent)에
     // 장면 CL height fog를 둔 run과 그 안개의 renderInMainPass를 끈 run이다. 숨김 run은 안개 없는
     // run과 byte 같다(반투명 forward 안개 적분을 건너뛴다).
     CloudTranslucentFog,
-    CloudTranslucentFogHidden
+    CloudTranslucentFogHidden,
+    // 장면 CL 직교(44.5f절 VC6e): 층 꼭대기 높이(2 km) 카메라가 30° 아래를 보는 1 km 폭 직교
+    // view다. 근평면 위쪽 픽셀은 광선 원점이 꼭대기 구 밖(구름 있음), 아래쪽은 안(UE 이른 끝 — 구름
+    // 없음)이다.
+    CloudOrtho,
+    // 장면 CL 지면 기여(44.5f절 VC6f): 장면 CL 구름 run(위를 보는 카메라, 바로 위 해)의 구름이 지면
+    // 기여 머티리얼(M_VolumeGroundContribution)이다.
+    CloudGround,
+    // 장면 CL 표본마다 대기 투과율(44.5f절 VC6f): 공중 원근 끔 run(CloudAerialOff — 대기, 기운 해·
+    // 카메라)에 구름 usePerSampleAtmosphericLightTransmittance 켬, 먼 sky light 표본 끔(CVar
+    // render.volumetric_cloud.enable_distant_sky_light_sampling)이다.
+    CloudPerSample,
+    // 장면 CL MSAA(44.5f절 VC6g): 구름 run(Cloud)과 직교 run(CloudOrtho)을 MSAA 4×(Forward+)로
+    // 그린다.
+    CloudMsaa,
+    CloudOrthoMsaa,
+    // 장면 CL 고품질 공중 원근(44.5f절 VC6h1): 공중 원근 run(CloudAerial — 대기, 낮게 보는 카메라,
+    // 기운 해)에 CVar render.volumetric_cloud.high_quality_aerial_perspective를 켠 run과, 그것에
+    // 장면 CL height fog를 둔 run이다(구름 위 안개 pass).
+    CloudHighQualityAerial,
+    CloudHighQualityFog,
+    // 장면 CL 반투명 위 구름(44.5f절 VC6h2): 구름 run(Cloud — 위를 봄, Mode 1)에 가림 상자 대신
+    // 구름 층 위 5 km에 Unlit 반투명 판(M_TranslucentCloudFogging — applyCloudFogging)을 둔다. soft
+    // blending 기본(0.5 km)과 CVar render.volumetric_cloud.soft_blending_distance_on_translucent
+    // 1e5 km(섞음이 1e-4 아래 — 거의 덮지 않는다)다.
+    CloudOnTranslucent,
+    CloudOnTranslucentSoft,
+    // 장면 CL 늦은 안개의 반투명 위 구름(44.5f절 VC6h3): 안개 늦게 run(CloudFogLate — Mode 0,
+    // height fog)에 CVar render.volumetric_cloud.apply_fog_late.cloud_on_translucent를 켠
+    // run이다(재구성 안개 판).
+    CloudOnTranslucentFogLate,
+    // 장면 CL 구름 holdout(44.5f절 VC6i): 구름 run(Cloud — 위를 봄, 대기 없음)에 출력 알파 전파를
+    // 켠 run, 그것에 렌더러 primitive alpha holdout 지원과 구름 holdout을 켠 run, 전파 없이
+    // 지원·구름 holdout만 켠 run이다.
+    CloudPropagate,
+    CloudPropagateHoldout,
+    CloudHoldoutNoPropagate,
+    // 장면 CL 물 위 구름(44.5f절 VC6j): 구름 run과 구름 없음 run의 가림 상자를 물 상자(M_Water —
+    // 굴절 없음)로 바꾼 run이다.
+    CloudAboveWater,
+    NoCloudAboveWater,
+    // 장면 CL 추적 CS(44.5g절 VC8a): 구름 run에 CVar render.volumetric_cloud.disable_compute를 켠
+    // run이다(PS 추적 — 구름 run은 형식이 지원하면 CS다).
+    CloudPixelShader,
+    // 장면 CL 직접 배치 CS(44.5g절 VC8b): 직교 run(CloudOrtho — 형식이 지원하면 장면 색에 섞는
+    // CS)에 CVar render.volumetric_cloud.disable_compute를 켠 run이다(PS 고정 섞기).
+    CloudOrthoPixelShader,
+    // 장면 CL 볼륨 렌더 타깃 Mode 3·2(44.5g절 VC8e1): 구름 run(Cloud)을 Mode 3(view 크기 추적 —
+    // 재구성 없음, 한 표본 합성)으로 그린 run과, 시간 run(CloudTemporal)과 같은 장면을 Mode 2(view
+    // 크기 재구성 — 1/4 추적, 4 × 4 순환)로 순환 한 번 넘게 그린 run이다.
+    CloudFullTrace,
+    CloudTemporalFull,
+    // 장면 CL Mode 3 holdout 덮개(44.5g절 VC8e2): Mode 3 run(CloudFullTrace)에 출력 알파 전파,
+    // 렌더러 primitive alpha holdout 지원과 구름 holdout을 켠 run이다(CS 추적이면 덮개 누적).
+    CloudFullTraceHoldout,
+    // 장면 CL 빈 공간 건너뛰기(44.5h절 VC7a): 구름 run(Cloud)에 CVar
+    // render.volumetric_cloud.empty_space_skipping을 켜고 구름을 빈 공간 출력 노드 머티리얼(모든
+    // slice에 매질 — M_VolumeEmptySpaceFull, 매질 없음 — M_VolumeEmptySpaceNone)로 바꾼 run이다.
+    CloudEmptySpaceFull,
+    CloudEmptySpaceNone,
+    // 장면 CL local 광원(44.5h절 VC7b): 구름 run(Cloud)에 층 바닥 50 m 아래 point light를 두고 CVar
+    // render.volumetric_cloud.enable_local_lights_sampling을 켠 run과 끈 run이다.
+    CloudLocalLight,
+    CloudLocalLightOff
 };
+
+// 장면 CL MSAA run의 요청 표본 수다(44.5f절 VC6g).
+inline constexpr rocks::uint32 VolumetricCloudSceneMsaaSamples = 4;
 
 // 장면 CS run 수와 1/2 추적 run 프레임 수(오프셋 넷을 한 바퀴 돈다)다.
 inline constexpr rocks::uint32 VolumetricCloudShadowSceneRunCount = 9;
@@ -166,6 +258,70 @@ inline constexpr rocks::uint32 VolumetricCloudSkyAoSceneRunCount = 6;
 // 장면 CL 공중 원근 run 수(44.5f절 VC6a — 켬·끔·시작 거리·대기 없는 끔)와 시작 거리 run의 대기
 // AP 시작 거리(km)다.
 inline constexpr rocks::uint32 VolumetricCloudAerialSceneRunCount = 6;
+// 장면 CL 고품질 공중 원근 run 수다(44.5f절 VC6h1).
+inline constexpr rocks::uint32 VolumetricCloudHighQualitySceneRunCount = 2;
+// 장면 CL 물 위 구름 run 수와, 가림 상자가 물 상자인 run인가다(44.5f절 VC6j).
+inline constexpr rocks::uint32 VolumetricCloudWaterSceneRunCount = 2;
+
+constexpr bool VolumetricCloudSceneWater(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudAboveWater ||
+           mode == VolumetricCloudSceneMode::NoCloudAboveWater;
+}
+
+// 장면 CL 추적 CS run 수다(44.5g절 VC8a — PS 강제 run 하나).
+inline constexpr rocks::uint32 VolumetricCloudComputeSceneRunCount = 1;
+
+// 장면 CL 볼륨 렌더 타깃 run 수(44.5g절 VC8e1 — Mode 3·Mode 2, VC8e2 — Mode 3 holdout)와 Mode 2
+// run 프레임 수(4 × 4 순환 한 번 + 1 — 마지막 프레임 번호가 다시 1이다)다.
+inline constexpr rocks::uint32 VolumetricCloudRenderTargetSceneRunCount = 3;
+inline constexpr rocks::uint32 VolumetricCloudSceneFullTemporalFrames = 17;
+
+// 장면 CL 빈 공간 건너뛰기 run 수와, CVar를 켜는 run인가다(44.5h절 VC7a).
+inline constexpr rocks::uint32 VolumetricCloudEmptySpaceSceneRunCount = 2;
+
+constexpr bool VolumetricCloudSceneEmptySpace(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudEmptySpaceFull ||
+           mode == VolumetricCloudSceneMode::CloudEmptySpaceNone;
+}
+
+// 장면 CL local 광원 run 수, 광원을 두는 run인가, 그 광원(cm·선형 색·반경 — 바닥 1 km 층 아래 50 m,
+// 산란 배율 1, 그림자 없음 — 색은 개정 515에서 10⁹, 10⁸은 밝아진 텍셀이 7%였다)이다(44.5h절 VC7b).
+inline constexpr rocks::uint32 VolumetricCloudLocalLightSceneRunCount = 2;
+inline const rocks::Vec3d VolumetricCloudLocalLightPosition(0.0, 0.0, 95000.0);
+inline constexpr double VolumetricCloudLocalLightLevel = 1.0e9;
+inline constexpr double VolumetricCloudLocalLightRadius = 200000.0;
+
+constexpr bool VolumetricCloudSceneLocalLight(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudLocalLight ||
+           mode == VolumetricCloudSceneMode::CloudLocalLightOff;
+}
+
+// 장면 CL 구름 holdout run 수다(44.5f절 VC6i).
+inline constexpr rocks::uint32 VolumetricCloudHoldoutSceneRunCount = 3;
+
+// 구름 holdout run의 view가 출력 알파를 전파하는가, 렌더러가 primitive alpha holdout을 지원하고
+// 구름이 holdout인가다(44.5f절 VC6i).
+constexpr bool VolumetricCloudScenePropagate(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudPropagate ||
+           mode == VolumetricCloudSceneMode::CloudPropagateHoldout ||
+           mode == VolumetricCloudSceneMode::CloudFullTraceHoldout;
+}
+
+constexpr bool VolumetricCloudSceneHoldout(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudPropagateHoldout ||
+           mode == VolumetricCloudSceneMode::CloudHoldoutNoPropagate ||
+           mode == VolumetricCloudSceneMode::CloudFullTraceHoldout;
+}
+
+// 장면 CL 반투명 위 구름 run 수와 soft run의 soft blending 거리(km)다(44.5f절 VC6h2).
+inline constexpr rocks::uint32 VolumetricCloudOnTranslucentSceneRunCount = 2;
+inline constexpr float VolumetricCloudOnTranslucentSoftKm = 100000.0f;
+// 반투명 위 구름 run의 판(cm — 중심 높이 5 km, 한 변 40 km라 화면을 다 덮는다, 아랫면이 카메라
+// 쪽)과 판 머티리얼(M_TranslucentCloudFogging 원본)의 발광·opacity다.
+inline const rocks::Vec3d VolumetricCloudSceneCloudPlateCenter(0.0, 0.0, 500000.0);
+inline const rocks::Vec3d VolumetricCloudSceneCloudPlateHalf(2000000.0, 2000000.0, 1000.0);
+inline const rocks::Vec3d VolumetricCloudOnTranslucentEmissive(0.2, 0.3, 0.4);
+inline constexpr double VolumetricCloudOnTranslucentOpacity = 0.5;
 // 장면 CL 안개 run 수다(44.5f절 VC6b).
 inline constexpr rocks::uint32 VolumetricCloudFogSceneRunCount = 13;
 inline constexpr float VolumetricCloudAerialStartKm = 3.0f;
@@ -177,9 +333,23 @@ inline constexpr rocks::uint32 VolumetricCloudCaptureSceneRunCount = 6;
 inline constexpr rocks::uint32 VolumetricCloudCaptureResolution = 128;
 inline constexpr rocks::uint32 VolumetricCloudCaptureFaceCount = 6;
 inline constexpr rocks::uint32 VolumetricCloudCaptureUpFace = 4;
+// 아래를 보는 face(−Z) 번호다.
+inline constexpr rocks::uint32 VolumetricCloudCaptureDownFace = 5;
+// 장면 CL 실시간 capture run 수(44.5f절 VC6d1), 시간 분할 run 프레임 수(첫 프레임 전부 + 한 바퀴
+// 16 — 마지막이 irradiance 상태라 capture cube mip 0은 첫 바퀴 값이다)와 아래 반구 단색·덮는
+// 비율이다.
+inline constexpr rocks::uint32 VolumetricCloudRealTimeCaptureSceneRunCount = 7;
+inline constexpr rocks::uint32 VolumetricCloudRealTimeSlicedFrames = 17;
+inline const rocks::Vec3d VolumetricCloudRealTimeLowerHemisphere(8.0, 4.0, 2.0);
+inline constexpr double VolumetricCloudRealTimeLowerHemisphereCoverage = 0.75;
 // 반사 capture 영향 반경(cm)과 맵 공간 run의 주 카메라(cm — capture(원점)에서 옆으로 30 km)다.
 inline constexpr double VolumetricCloudCaptureInfluenceRadius = 100000.0;
 inline const rocks::Vec3d VolumetricCloudCaptureShadowCamera(3000000.0, 0.0, 0.0);
+
+// 직교 run(44.5f절 VC6e)의 카메라(cm — 층 꼭대기 높이), pitch(도), 보이는 폭(cm)이다.
+inline const rocks::Vec3d VolumetricCloudOrthoCamera(0.0, 0.0, 200000.0);
+inline constexpr double VolumetricCloudOrthoPitch = -30.0;
+inline constexpr double VolumetricCloudOrthoWidth = 100000.0;
 
 // 가림 상자 중심(cm)과 반 크기(cm)다.
 inline const rocks::Vec3d VolumetricCloudSceneBoxCenter(0.0, 0.0, 50000.0);
@@ -210,6 +380,10 @@ bool VolumetricCloudSceneTranslucentFlag(VolumetricCloudSceneMode mode) noexcept
 bool VolumetricCloudSceneWaterFlag(VolumetricCloudSceneMode mode) noexcept;
 bool VolumetricCloudSceneDeferred(VolumetricCloudSceneMode mode) noexcept;
 rocks::Vec3d VolumetricCloudSceneCamera(VolumetricCloudSceneMode mode) noexcept;
+// 직교 run(44.5f절 VC6e — MSAA 판 VC6g 포함)인가와 run의 렌더러 MSAA 표본 수(1 또는
+// VolumetricCloudSceneMsaaSamples)다.
+bool VolumetricCloudSceneOrtho(VolumetricCloudSceneMode mode) noexcept;
+rocks::uint32 VolumetricCloudSceneSampleCount(VolumetricCloudSceneMode mode) noexcept;
 // run에 그림자 상자가 있는가다(불투명 그림자 run 둘).
 bool VolumetricCloudSceneOpaqueCaster(VolumetricCloudSceneMode mode) noexcept;
 // run이 대기 run인가(44.5d절 VC4b5 — 장면 E 대기, 물체 없음)와 해의 대기 광원 번호(구름 그림자 맵을
@@ -226,6 +400,10 @@ bool VolumetricCloudSceneSkyAoSpace(VolumetricCloudSceneMode mode) noexcept;
 // CloudTiltedAerialOff)인가다.
 bool VolumetricCloudSceneAerial(VolumetricCloudSceneMode mode) noexcept;
 bool VolumetricCloudSceneAerialDisabled(VolumetricCloudSceneMode mode) noexcept;
+// 고품질 공중 원근 CVar를 켜는 run(44.5f절 VC6h1)인가다.
+bool VolumetricCloudSceneHighQuality(VolumetricCloudSceneMode mode) noexcept;
+// 반투명 위 구름 run(44.5f절 VC6h2 — 판을 두는 run)인가다.
+bool VolumetricCloudSceneOnTranslucent(VolumetricCloudSceneMode mode) noexcept;
 rocks::render::RenderSkyLightDesc
 VolumetricCloudSceneSkyLight(VolumetricCloudSceneMode mode) noexcept;
 rocks::uint32 VolumetricCloudSceneSunIndex(VolumetricCloudSceneMode mode) noexcept;
@@ -275,17 +453,26 @@ bool VolumetricCloudSceneCapturedSky(VolumetricCloudSceneMode mode) noexcept;
 rocks::render::VolumetricCloudLayerReferenceResult
 VolumetricCloudSceneCaptureReference(VolumetricCloudSceneMode mode, const rocks::Vec3d& cameraCm,
                                      const rocks::Vec3d& direction, double jitter) noexcept;
+// 직교 광선의 CPU 층 참조다(44.5f절 VC6e — 주 표본 수, 하늘 깊이, 광원 ray march). originCm은 픽셀
+// 근평면 점(world cm), orthoFarPlaneCm은 view 먼 평면이다.
+rocks::render::VolumetricCloudLayerReferenceResult
+VolumetricCloudSceneOrthoReference(VolumetricCloudSceneMode mode, const rocks::Vec3d& originCm,
+                                   const rocks::Vec3d& direction, double jitter,
+                                   double orthoFarPlaneCm) noexcept;
 
 // run readback이다(마지막 프레임): 장면 색(RGBA16Float), 추적 결과 둘(RGBA16Float·RG16Float — 구름
 // run만), 재구성 결과 둘(시간 run만 — 1/2 크기)과 그 프레임 번호, 첫 렌더러 프레임 번호, view다.
 struct VolumetricCloudSceneReadback {
     explicit VolumetricCloudSceneReadback(rocks::Allocator& allocator) noexcept
         : color(allocator), cloudColor(allocator), cloudDepth(allocator),
-          reconstructColor(allocator), reconstructDepth(allocator), shadowTraced(allocator),
-          shadowMap(allocator), skyViewLut(allocator), skyAerialPerspective(allocator),
-          skyCaptureClear(allocator), skyCaptureClouded(allocator), skyAoTraced(allocator),
-          skyAoMap(allocator), skyAerialPerspectiveSeparated(allocator), localFogVolumes(allocator),
-          captureFaces(allocator), captureViews(allocator) {
+          reconstructColor(allocator), reconstructDepth(allocator), reconstructSecondary(allocator),
+          reconstructDepthMinMax(allocator), cloudOnTranslucentColor(allocator),
+          shadowTraced(allocator), shadowMap(allocator), skyViewLut(allocator),
+          skyAerialPerspective(allocator), skyCaptureClear(allocator), skyCaptureClouded(allocator),
+          skyAoTraced(allocator), skyAoMap(allocator), skyAerialPerspectiveSeparated(allocator),
+          localFogVolumes(allocator), captureFaces(allocator), captureViews(allocator),
+          captureAerialPerspective(allocator), captureCloudColor(allocator),
+          captureCloudDepth(allocator) {
     }
 
     bool present = false;
@@ -295,11 +482,27 @@ struct VolumetricCloudSceneReadback {
     rocks::IntVec2 reconstructSize;
     rocks::uint64 firstFrame = 0;
     rocks::uint32 reconstructFrameId = 0;
+    // 장면 출력의 표본 수(44.5f절 VC6g — MSAA run은 4)다.
+    rocks::uint32 sampleCount = 1;
     rocks::Array<rocks::uint8> color;
     rocks::Array<rocks::uint8> cloudColor;
     rocks::Array<rocks::uint8> cloudDepth;
     rocks::Array<rocks::uint8> reconstructColor;
     rocks::Array<rocks::uint8> reconstructDepth;
+    // min/max 갈래(44.5g절 VC8c)인가(렌더러 history 표지)와 기대하는가(재구성 run ∧ OpenGL 아닌
+    // backend — CS 추적), 재구성 closest 색(RGBA16Float)과 재구성 깊이 넷(RGBA16Float (앞, 장면,
+    // closest, furthest) km)이다. min/max면 cloudDepth·reconstructDepth는 깊이 넷의 (x, y)를
+    // RG16Float로 다시 묶은 것이라 다른 대조가 그대로 읽는다.
+    bool minMax = false;
+    bool minMaxExpected = false;
+    // 주 view 추적을 CS로 기대하는가다(44.5g절 VC8a·VC8d — OpenGL 아닌 backend ∧ CS를 끄지 않음;
+    // 추적 텍스처 갈래만 뜻이 있다). CS면 추적 안 안개가 지역 안개 볼륨을 덮는다.
+    bool traceComputeExpected = false;
+    rocks::Array<rocks::uint8> reconstructSecondary;
+    rocks::Array<rocks::uint8> reconstructDepthMinMax;
+    // 반투명 위 구름이 묶은 안개 든 재구성 색(44.5f절 VC6h3 — CloudOnTranslucentFogLate run만,
+    // RGBA16Float 재구성 크기)이다.
+    rocks::Array<rocks::uint8> cloudOnTranslucentColor;
     rocks::render::RenderView view;
     // 대기 광원 0의 구름 그림자 맵(44.5d절 VC4a — 렌더러 export, RGBA16Float)이다: 있는가, 추적
     // 결과·최종 맵과 그 크기, 렌더러가 쓴 맵 공간, 마지막 렌더러 frame 번호다.
@@ -340,6 +543,9 @@ struct VolumetricCloudSceneReadback {
     // 안개 run(44.5f절 VC6b)의 렌더러 view 볼륨 안개 격자, 지역 안개 볼륨 목록(tile 목록은
     // 비운다)과 그 조명이다.
     rocks::render::VolumetricFogView volumetricFog;
+    // 렌더러 view의 height fog 상수(44.5f절 VC6h1 — 구름 위 안개 CPU 대조, 안개 없으면
+    // NoHeightFogConstants)다.
+    rocks::render::HeightFogConstants fogConstants = rocks::render::NoHeightFogConstants();
     rocks::render::LocalFogVolumeView localFogVolumes;
     rocks::render::LocalFogVolumeLighting localFogVolumeLighting;
     // capture run(44.5f절 VC6c2)이다: face 여섯 장(RGBA16Float, face 우선 — 렌더러가 시험
@@ -356,6 +562,16 @@ struct VolumetricCloudSceneReadback {
     rocks::IntVec2 captureShadowMapSize;
     rocks::uint32 captureShadowOtherFaces = 0;
     rocks::render::VolumetricCloudSettings captureCloudSettings;
+    // 실시간 capture run(44.5f절 VC6d1)의 capture 노출이다(captureViews는 저해상도 구름 face
+    // view, captureFaces는 필터 전 capture cube mip 0).
+    float captureExposure = 0.0f;
+    // 실시간 capture 대기 run(44.5f절 VC6d2)의 capture 위치 360 AP 볼륨(RGBA16Float), export face
+    // (SkyCloudCaptureExportFace)의 구름 추적 결과(휘도·투과율 RGBA16Float, 앞 깊이·추적 깊이
+    // RG16Float — face 크기)와 capture 위치 대기 view 값이다.
+    rocks::Array<rocks::uint8> captureAerialPerspective;
+    rocks::Array<rocks::uint8> captureCloudColor;
+    rocks::Array<rocks::uint8> captureCloudDepth;
+    rocks::render::SkyAtmosphereViewData captureSkyView;
     // 1/2 추적 run의 프레임별 렌더러 오프셋과 그 프레임의 최종 맵이 추적 맵의 CPU 복제·2×2
     // 축소와 같았는가다.
     rocks::uint32 shadowFrameCount = 0;
@@ -373,9 +589,19 @@ struct VolumetricCloudSceneGridResult {
     rocks::uint32 boundary = 0;
     double lowest = 1.0e30;
     double highest = 0.0;
+    // 구름 텍셀(투과 a < 0.9, 기대 R·B > 0) 수와 B/R 비 상대 오차 합이다(44.5f절 개정 516 —
+    // 해 조도 색 판별).
+    rocks::uint32 cloudy = 0;
+    double blueRatioError = 0.0;
+    // 구름이 있는(투과 a < 0.9) 첫 대조 텍셀과 그 실제·기대 값이다(실패 문구용).
+    bool sampled = false;
+    rocks::IntVec2 sample;
+    rocks::Vec4d sampleActual;
+    rocks::Vec4d sampleExpected;
 };
 
-// Mode 1 run의 격자 추적 텍셀(시작 8·간격 16)을 회전 기저 광선의 CPU 층 참조와 대조한다.
+// 재구성 없는 run(Mode 1·3 — 추적 배율은 장면 크기 ÷ 추적 크기, 44.5g절 VC8e1)의 격자 추적
+// 텍셀(시작 8·간격 16)을 회전 기저 광선의 CPU 층 참조와 대조한다.
 // transmittance가 ShadowMap이면 opticalDepth·context가 맵 표본이다(44.5d절 VC4b). label은 첫 틀림
 // 출력의 헤더다. 추적 결과를 읽지 못했으면 matches 거짓·대조 0이다.
 VolumetricCloudSceneGridResult CompareVolumetricCloudSceneGrid(
@@ -563,6 +789,167 @@ void CheckVolumetricCloudSkyAoScene(
 void CheckVolumetricCloudCaptureScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudCaptureSceneRunCount],
     const VolumetricCloudSceneReadback& cloud, const VolumetricCloudSceneReadback& noCloud,
+    VolumetricCloudSceneCheck check) noexcept;
+
+// 실시간 sky light capture run인가다(44.5f절 VC6d1).
+bool VolumetricCloudSceneRealTimeCapture(VolumetricCloudSceneMode mode) noexcept;
+
+// 추적 픽셀 (x, y)의 파란 잡음 jitter다(셰이더 BlueNoiseScalar 복제 — scale은 추적 → 장면 픽셀
+// 배율, 첫 프레임).
+double VolumetricCloudSceneBlueNoiseJitter(const VolumetricCloudSceneReadback& run, rocks::int32 x,
+                                           rocks::int32 y, double scale) noexcept;
+
+// 장면 CL 직교 run(44.5f절 VC6e)을 대조한다: 장면 색 격자 텍셀 가운데 광선 원점(픽셀 근평면 점)이
+// 층 꼭대기 구 밖인 것은 그 원점·view forward 광선의 CPU 층 참조(주 표본 수, 파란 잡음 jitter,
+// 직교, 노출 — 배경 0 위)와 맞고, 안인 것은 배경(구름 없음 — UE 이른 끝)이다. 꼭대기에서 5 m 안인
+// 원점은 뺀다.
+void CheckVolumetricCloudOrthoScene(const VolumetricCloudSceneReadback& run,
+                                    VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL MSAA run(44.5f절 VC6g)을 같은 설정 1표본 run(single)과 대조한다: 출력 표본 수가 4이고,
+// resolve된 장면 색 rgb가 1표본 run과 상대 1%·절대 1e-3 × 노출 안인 픽셀이 98% 이상(나머지는 물체
+// 가장자리), 그 가운데 구름이 있는 것이 100 이상이다. edges면 1표본 run과 다른 픽셀(상자
+// 가장자리)이 하나 이상이다.
+void CheckVolumetricCloudMsaaScene(const VolumetricCloudSceneReadback& msaa,
+                                   const VolumetricCloudSceneReadback& single, bool edges,
+                                   VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 고품질 공중 원근 run 둘(44.5f절 VC6h1 — CloudHighQualityAerial·CloudHighQualityFog)을
+// 대조한다: 격자 추적 텍셀의 투과율·앞 깊이가 공중 원근 끔 run(off — CloudAerialOff)과 byte 같고,
+// 휘도가 끔 run 텍셀에 CPU 대기 ray march(앞 깊이까지 — EvaluateSkyAtmosphereRayMarch 선택 인자)를
+// 덮은 값(안개 run은 그 위에 CPU height fog)과 상대 2%·절대 2e-3 × 노출 안이다. 구름 없는 텍셀은
+// (0, 0, 0, 1)이다.
+void CheckVolumetricCloudHighQualityScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudHighQualitySceneRunCount],
+    const VolumetricCloudSceneReadback& off, rocks::Allocator& allocator,
+    VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 반투명 위 구름 run 둘(44.5f절 VC6h2 — CloudOnTranslucent·CloudOnTranslucentSoft)을
+// 대조한다: 두 run의 추적 결과가 byte 같고, 장면 픽셀마다 두 run 색의 차가 α × (발광 × 노출 ×
+// (위A.a − 위B.a) + 위A.rgb − 위B.rgb)다(위는 CPU 덮기 식 — 판까지 거리 = 판 아랫면 높이 ÷ 광선 z,
+// 추적 텍셀 bilinear·Gather 최소, run마다 soft). 구름이 분명히 덮은 픽셀이 충분하다.
+void CheckVolumetricCloudOnTranslucentScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudOnTranslucentSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 구름 holdout run 셋(44.5f절 VC6i — CloudPropagate·CloudPropagateHoldout·
+// CloudHoldoutNoPropagate)을 구름 없음·구름 run(cloudRuns 0·1)과 대조한다. 상자 픽셀은 구름 없음
+// run의 색이 있는 픽셀이다. 전파 run은 RGB가 구름 run과 같고 상자 알파가 0, 하늘의 알파 < 0.98
+// 픽셀은 구름이 있다. holdout run은 알파가 전파 run과 같고 하늘 RGB가 0, 상자 RGB가 구름 run과
+// 같다. 전파 끔 holdout run은 구름 run과 장면 색이 byte 같다.
+void CheckVolumetricCloudHoldoutScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudHoldoutSceneRunCount],
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 물 위 구름 run 둘(44.5f절 VC6j — CloudAboveWater·NoCloudAboveWater)을 구름 없음·구름
+// run(cloudRuns 0·1)과 대조한다. 물 픽셀은 구름 없음 run의 색이 있는 픽셀이다. 물 픽셀 색은 두
+// run이 같고(구름이 물 위·물 없는 장면에 들지 않는다), 하늘 픽셀 색은 구름 run과 같으며, 물 픽셀
+// 위 추적 텍셀에 구름이 있다(1/2 깊이가 물을 뺀다).
+void CheckVolumetricCloudWaterScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudWaterSceneRunCount],
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL PS 강제 run(44.5g절 VC8a — CloudPixelShader)을 구름 run(cloudRuns 1 — 형식이 지원하면
+// CS)과 대조한다. 두 run의 설정 표지가 맞고, 추적 텍스처(휘도·투과율)와 장면 색이 같다(같은 본문을
+// 두 단계로 컴파일 — 텍셀마다 상대 1%·절대 1e-3 × 노출, 어긋남 1% 이하).
+void CheckVolumetricCloudComputeScene(
+    const VolumetricCloudSceneReadback& pixelRun,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 빈 공간 건너뛰기 run 둘(44.5h절 VC7a — CloudEmptySpaceFull·None)을 기본 묶음(cloudRuns
+// 0 구름 없음·1 구름)과 대조한다. 두 run의 CVar 표지가 켜져 있다. Full은 추적 텍스처가 구름 run과
+// 같다(모든 slice에 매질 — 앞 깊이 0). None은 CS 추적이면 추적 텍셀마다 휘도 0·투과율 1이고 장면
+// 색이 구름 없음 run과 같다(앞 깊이 40 km가 층 구간보다 멀다), PS 추적(OpenGL)이면 구름 run과
+// 같다. 허용은 VC8a 대조와 같다(텍셀마다 상대 1%·절대 1e-3 × 노출, 어긋남 1% 이하).
+void CheckVolumetricCloudEmptySpaceScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudEmptySpaceSceneRunCount],
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL local 광원 run 둘(44.5h절 VC7b — CloudLocalLight·Off)을 구름 run(cloudRuns 1)과 대조한다.
+// 켬 run만 CVar 표지가 켜져 있다. 끔 run은 추적 텍스처가 구름 run과 같다(광원은 Unlit 상자·빈
+// 하늘에 닿지 않는다). 켬 run은 CS 추적이면 투과율이 구름 run과 같고(1e-3), G 휘도가 구름 run보다
+// 어두운 텍셀이 없으며(1e-3 × 노출), 텍셀 10% 이상이 1e-3 × 노출보다 밝다(구름 run의 바닥 표본은
+// 해가 닿지 않아 발광 R뿐이다). PS 추적(OpenGL)이면 구름 run과 같다. 어긋남 허용은 VC8a 대조와
+// 같다(1%).
+void CheckVolumetricCloudLocalLightScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudLocalLightSceneRunCount],
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 직교 PS 강제 run(44.5g절 VC8b — CloudOrthoPixelShader)을 직교 run(CS 직접 배치)과
+// 대조한다. 장면 색 rgb가 같다(텍셀마다 상대 1%·절대 1e-3 × 노출, 어긋남 1% 이하). 알파는 UE처럼
+// 갈래마다 다르다(CS는 그대로, PS는 × 투과율)라 보지 않는다.
+void CheckVolumetricCloudOrthoComputeScene(const VolumetricCloudSceneReadback& pixelRun,
+                                           const VolumetricCloudSceneReadback& ortho,
+                                           VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 볼륨 렌더 타깃 run 둘(44.5g절 VC8e1)을 대조한다. Mode 3 run(runs 0)은 추적이 view
+// 크기이고 격자 CPU 참조(추적 배율 1)와 맞으며, 합성의 하늘 픽셀은 제 추적 텍셀, 상자 픽셀은 구름
+// 없음 run(cloudRuns 0)과 같다. Mode 2 run(runs 1)은 재구성이 view 크기·추적이 1/4이고 마지막
+// 프레임 번호가 1이며, 그 오프셋 (0, 2) 자리의 재구성 텍셀이 추적 텍셀과 byte 같고, 합성의 하늘
+// 픽셀은 제 재구성 텍셀이다. Mode 3 holdout run(runs 2 — 44.5g절 VC8e2)은 추적 투과율 T가
+// 0 < T < 0.98인 하늘 픽셀의 장면 알파가 CS 추적이면 1(배경 1 × T + 덮개 1 − T), PS 추적이면 T이고,
+// 하늘 RGB는 0, 상자 픽셀 알파는 0이다.
+void CheckVolumetricCloudRenderTargetScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudRenderTargetSceneRunCount],
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 늦은 안개의 반투명 위 구름 run(44.5f절 VC6h3 — CloudOnTranslucentFogLate)을 안개 늦게
+// run(late — CloudFogLate)과 대조한다: 추적·재구성·장면 색이 byte 같고, 반투명이 묶은 색이 재구성
+// 텍셀마다 rgb × fog.a + (1 − T) × fog.rgb × 노출(fog는 텍셀 중심의 전체 해상도 픽셀 방향·앞 깊이
+// CPU 안개 — 합성 대조와 같은 식), 투과율은 재구성과 같다. 구름 텍셀이 충분하고 안개가 분명히 바꾼
+// 텍셀이 있다.
+void CheckVolumetricCloudOnTranslucentFogScene(const VolumetricCloudSceneReadback& fogged,
+                                               const VolumetricCloudSceneReadback& late,
+                                               VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 지면 기여 run(44.5f절 VC6f)을 대조한다: 격자 추적 텍셀이 지면 기여 CPU 층 참조(구름 지면
+// albedo, 해 raw 조도)와 맞고, 장면 CL 대조 텍셀이 구름 run(cloud)보다 2% 넘게 밝다.
+void CheckVolumetricCloudGroundScene(const VolumetricCloudSceneReadback& ground,
+                                     const VolumetricCloudSceneReadback& cloud,
+                                     VolumetricCloudSceneCheck check) noexcept;
+// 장면 CL 표본마다 대기 투과율 run(44.5f절 VC6f)을 대조한다: 격자 추적 텍셀이 대기 밖 조도 × CPU
+// 투과율 LUT(run 대기로 만든다) 참조와 맞고, 지면 조도 참조(표본마다 끔)와는 맞지 않는 텍셀이
+// 있다(시험이 두 방식을 가른다).
+void CheckVolumetricCloudPerSampleScene(const VolumetricCloudSceneReadback& run,
+                                        rocks::Allocator& allocator,
+                                        VolumetricCloudSceneCheck check) noexcept;
+
+// 실시간 sky light capture 대기 run인가다(44.5f절 VC6d2).
+bool VolumetricCloudSceneRealTimeAtmosphere(VolumetricCloudSceneMode mode) noexcept;
+
+// 장면 CL 실시간 capture 대기 run 둘(공중 원근 켬 on·끔 off — 44.5f절 VC6d2)을 대조한다: (1)
+// readback 360 AP 볼륨이 CPU 360 볼륨(BuildSkyAerialPerspectiveVolume360 — capture 위치 대기 view
+// 값, 구름 그림자 없는 해)과 맞는다(지평선 아래 voxel 경계 몇 texel 제외), (2) export face 구름
+// 추적 텍셀의 켬 값이 끔 run의 (L, T)와 앞 깊이 tAP에서 readback 360 볼륨을 방향으로 표본한 AP로
+// 예측한 값(AP.rgb × 노출 × (1 − T) + AP.a × L)과 맞고, 먼 텍셀에서 AP가 휘도를 분명히 바꾼다.
+// 장면 CS 실시간 capture 불투명 그림자 run 둘(CVar 켬 on·끔 off — 44.5f절 VC6d3)을 대조한다:
+// capture cube 위 face에서 켬 run이 끔 run보다 분명히 어두운 텍셀(그림자 상자 그림자)이 있고 밝은
+// 텍셀은 없다(불투명 그림자는 광원 0 산란만 줄인다).
+void CheckVolumetricCloudRealTimeOpaqueScene(const VolumetricCloudSceneReadback& on,
+                                             const VolumetricCloudSceneReadback& off,
+                                             VolumetricCloudSceneCheck check) noexcept;
+
+void CheckVolumetricCloudRealTimeAerialScene(const VolumetricCloudSceneReadback& on,
+                                             const VolumetricCloudSceneReadback& off,
+                                             rocks::Allocator& allocator,
+                                             VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 실시간 capture run을 대조한다(44.5f절 VC6d1 — runs는 CloudSkyRealTime부터
+// CloudSkyRealTimeSliced까지 순서): (1) 필터 전 위 face 격자 텍셀이 저해상도 face view 광선 넷의
+// CPU 층 참조(jitter 0.5·반사 표본 수)를 bilinear로 섞고 capture 노출을 곱한 값과 맞는다, (2)
+// 구름 표시 끔 run의 capture cube는 구름 없는 run과 byte 같고 구름 run과 다르다, (3) 아래 반구
+// run의 아래 face는 모두 단색 × 노출 × 비율(구름 없는 하늘 0 위 — UE ApplyLowerHemisphereColor)이고
+// 위 face는 (1)과 byte 같다, (4) 시간 분할 run의 첫 바퀴 뒤 capture cube는 (1)과 byte 같다, (5)
+// capture 표면 run의 아래 face(바닥) 평균이 표면 강도 0 run보다 어둡다(capture view가 capture job
+// 구름 그림자 맵을 표면에 적용 — 개정 453이 미룬 시험).
+void CheckVolumetricCloudRealTimeCaptureScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudRealTimeCaptureSceneRunCount],
     VolumetricCloudSceneCheck check) noexcept;
 
 } // namespace sandbox

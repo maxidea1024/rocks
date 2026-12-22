@@ -11,6 +11,8 @@ static const float4 EnvironmentBrdfRoughnessScale = float4(-1.0, -0.0275, -0.572
 static const float4 EnvironmentBrdfRoughnessBias = float4(1.0, 0.0425, 1.04, -0.04);
 static const float EnvironmentBrdfFalloff = -9.28;
 static const float2 EnvironmentBrdfSlope = float2(-1.04, 1.04);
+// EnvBRDF의 F90 배율(UE saturate(50 F0.g) — 2% 미만 F0은 그림자로 본다)이다.
+static const float EnvironmentBrdfF90Scale = 50.0;
 
 // (scale, bias)다. NoV ∈ [0, 1], roughness ∈ [0, 1].
 float2 EnvironmentBrdfApprox(float NoV, float roughness) {

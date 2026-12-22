@@ -15,5 +15,10 @@ public sealed class RenderData : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    protected override string[] PublicDependencies => ["ObjectRuntime", "GraphicsTypes", "MetaSchema"];
+    // Curves provides the key type of the fixed-capacity post-process curve PostCurve (Docs/Design/Renderer section 51.3).
+    protected override string[] PublicDependencies => ["ObjectRuntime", "GraphicsTypes", "MetaSchema", "Curves"];
+
+    // C++ and HLSL shared layout headers (Engine/Shaders/Shared): the editor picking result layout (Docs/Design/Renderer section
+    // 49.4) is decoded here and written by the picking compute shaders, included as <Shared/EditorPickLayout.h>.
+    protected override IReadOnlyList<string> PrivateIncludeDirectories(BuildContext context) => [context.PathInRoot("Engine/Shaders")];
 }

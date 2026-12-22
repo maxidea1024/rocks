@@ -175,6 +175,12 @@ Result<void> D3D11Device::Initialize(const DeviceDesc& desc) noexcept {
     // 이름은 진단용이라 읽지 못해도(빈 이름) 장치 생성은 계속한다.
     auto named = dxgi::AssignAdapterName(adapter.Get(), adapterName_);
     (void)named;
+    DXGI_ADAPTER_DESC1 adapterDesc = {};
+    if (SUCCEEDED(adapter->GetDesc1(&adapterDesc))) {
+        adapterLuid_ =
+            (static_cast<uint64>(static_cast<uint32>(adapterDesc.AdapterLuid.HighPart)) << 32) |
+            static_cast<uint64>(adapterDesc.AdapterLuid.LowPart);
+    }
 
     if (validation_) {
         ConfigureValidationQueues();

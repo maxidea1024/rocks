@@ -119,4 +119,60 @@ rocks::int32 WireframeSceneExpectedByte(rocks::uint8 srgb) noexcept;
 // 장치에 wireframe 채우기가 없으면 Wireframe Forward+ view가 Lit view와 byte 같은지만 본다.
 void CheckWireframeScene(const WireframeSceneReadback& run, ViewModeSceneCheck check) noexcept;
 
+// 장면 IM(illuminance 계 stamp — Docs/Design/Renderer 51.4.5절 PP1e4)이다. directional 광원 하나
+// 아래 상자 하나를 320 × 240 view 넷으로 그린다: Deferred + HDR 가시화(stamp), Deferred 기준(가시화
+// 끔), Forward+ + HDR 가시화(계 없음), Deferred + HDR 가시화 + TAA upsampling(render 160 × 120 →
+// 출력 320 × 240 — 계 자리에 해상도 비 0.5). run은 둘이다: depth prepass 켬 + M_LitConstant(GBuffer
+// D 없음 — stamp PS 넷 대상), prepass 끔 + M_ClearCoat(GBuffer D — 다섯 대상). 둘째 프레임 표시와
+// Deferred view의 GBuffer를 읽는다.
+inline constexpr rocks::uint32 IlluminanceMeterSceneStampDeferred = 0;
+inline constexpr rocks::uint32 IlluminanceMeterSceneBaseDeferred = 1;
+inline constexpr rocks::uint32 IlluminanceMeterSceneHdrForward = 2;
+inline constexpr rocks::uint32 IlluminanceMeterSceneTemporal = 3;
+inline constexpr rocks::uint32 IlluminanceMeterSceneViewCount = 4;
+inline constexpr rocks::uint32 IlluminanceMeterSceneDeferredViews = 2;
+inline constexpr rocks::int32 IlluminanceMeterSceneWidth = 320;
+inline constexpr rocks::int32 IlluminanceMeterSceneHeight = 240;
+inline constexpr rocks::int32 IlluminanceMeterSceneTemporalWidth = 160;
+inline constexpr rocks::int32 IlluminanceMeterSceneTemporalHeight = 120;
+
+// run readback이다: view마다 표시(출력 크기 RGBA8 sRGB 행), Deferred view 둘(stamp 0·기준 1)의
+// GBuffer A·B·C·D(픽셀마다 4 byte — A RGB10A2, B RGBA8, C RGBA8 sRGB, D RGBA8 — D는 gbufferD
+// run만), TAA view의 GBuffer B(render 크기)다.
+struct IlluminanceMeterSceneReadback {
+    explicit IlluminanceMeterSceneReadback(rocks::Allocator& allocator) noexcept
+        : displays{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
+                   rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
+          gbufferA{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
+          gbufferB{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
+          gbufferC{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
+          gbufferD{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
+          temporalGBufferB(allocator) {
+    }
+
+    bool present = false;
+    // prepass를 켰는가, GBuffer D를 쓰는 머티리얼인가다(출력 이름).
+    bool prepass = true;
+    bool gbufferDPresent = false;
+    rocks::IntVec2 size;
+    rocks::Array<rocks::uint8> displays[IlluminanceMeterSceneViewCount];
+    rocks::Array<rocks::uint8> gbufferA[IlluminanceMeterSceneDeferredViews];
+    rocks::Array<rocks::uint8> gbufferB[IlluminanceMeterSceneDeferredViews];
+    rocks::Array<rocks::uint8> gbufferC[IlluminanceMeterSceneDeferredViews];
+    rocks::Array<rocks::uint8> gbufferD[IlluminanceMeterSceneDeferredViews];
+    rocks::Array<rocks::uint8> temporalGBufferB;
+};
+
+// 장면 IM 대조다:
+// (a) stamp view의 GBuffer B·C(·D)는 계 사각형 안(Renderer IlluminanceMeterStampCovers) =
+//     (0, 0, 255, 1)·(255, 255, 255, 0)(·(0, 0, 0, 0)) 정확, 밖 = 기준 view byte 동일. A(법선)는
+//     전체가 기준 view와 byte 같다.
+// (b) stamp view 표시의 계 테두리 픽셀(계 가운데 ± (9, 0))이 흰(255)이다(PostChainInputs::
+//     illuminanceMeter = Deferred). Forward+ 가시화 view의 같은 픽셀은 흰이 아니다(계 꺼짐).
+// (c) TAA view: GBuffer B가 해상도 비 0.5의 계 사각형(가운데 (80, 10), 반변 5) 안 = stamp 값, 그
+//     사각형 밖 바로 옆 줄은 stamp 값이 아니다. 출력 표시의 계 테두리(출력 좌표 가운데 ± (9, 0))가
+//     흰이다(stamp와 가시화 계가 같은 자리).
+void CheckIlluminanceMeterScene(const IlluminanceMeterSceneReadback& run,
+                                ViewModeSceneCheck check) noexcept;
+
 } // namespace sandbox

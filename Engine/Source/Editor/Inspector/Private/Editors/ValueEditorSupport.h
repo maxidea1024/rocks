@@ -12,7 +12,8 @@
 
 namespace rocks::ui {
 class Button;
-}
+class TextShaper;
+} // namespace rocks::ui
 
 namespace rocks::editor {
 
@@ -26,6 +27,13 @@ inline constexpr float InspectorValueButtonGap = 2.0f;
 // MakeUseSelectedButton·MakeBrowseButton): SimpleButton 모양, 아이콘 icon(전경색), 툴팁 toolTip,
 // 누르면 onClicked. 켜고 끄기는 부르는 쪽 몫이다. 오류: 할당·스타일·툴팁 실패.
 Result<SharedPtr<ui::Button>> MakeValueIconButton(const InspectorValueArgs& args,
+                                                  ui::VectorImageKey icon, const Text& toolTip,
+                                                  Delegate<void()>&& onClicked) noexcept;
+
+// 값 칸 인자 없이 만드는 같은 단추다(공개 에셋 칸 InspectorObjectEntryBox — 29장 ST6d5). shaper는
+// 툴팁 글자용이다.
+Result<SharedPtr<ui::Button>> MakeValueIconButton(Allocator& allocator,
+                                                  const SharedPtr<ui::TextShaper>& shaper,
                                                   ui::VectorImageKey icon, const Text& toolTip,
                                                   Delegate<void()>&& onClicked) noexcept;
 

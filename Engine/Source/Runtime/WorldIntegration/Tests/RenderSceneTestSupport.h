@@ -64,6 +64,10 @@ struct FakeResources final : public RenderSceneResources {
         int32 releases = 0;
         MaterialRenderState state = MaterialRenderState::Loading;
         TextureRenderState textureState = TextureRenderState::Loading;
+        // SVT 상태와 렌더러에 간·거부된 추가 수다(48.9절 10 — Ready면 svtDesc를 준다).
+        SparseVolumeTextureRenderState svtState = SparseVolumeTextureRenderState::Loading;
+        int32 svtAddsSent = 0;
+        int32 svtAddsUnsent = 0;
         graphics::TextureDimension dimension = graphics::TextureDimension::TextureCube;
         // 쿠킹 mip 수와 건너뛴 선택 mip 수다(GPU mip 수 = 차).
         uint32 textureMips = 3;
@@ -112,6 +116,7 @@ struct FakeResources final : public RenderSceneResources {
             skinned.morphTargetCount = mesh.lod + 1;
             out.desc = &skinned;
         }
+
         out.sectionMaterialIndices = Span<const uint32>(sectionSlots, 1);
         return true;
     }
@@ -171,6 +176,34 @@ struct FakeResources final : public RenderSceneResources {
         return true;
     }
 
+    Result<void> AcquireSparseVolumeTexture(AssetId svt) noexcept override {
+        return Acquire(svt);
+    }
+
+    void ReleaseSparseVolumeTexture(AssetId svt) noexcept override {
+        Release(svt);
+    }
+
+    bool FindSparseVolumeTexture(AssetId svt,
+                                 SparseVolumeTextureRenderInfo& out) const noexcept override {
+        const Entry* entry = Find(svt);
+        if (entry == nullptr) {
+            return false;
+        }
+
+        out.state = entry->svtState;
+        out.desc = entry->svtState == SparseVolumeTextureRenderState::Ready ? &svtDesc : nullptr;
+        return true;
+    }
+
+    void NoteSparseVolumeTextureAddSent(AssetId svt) noexcept override {
+        ++Ensure(svt).svtAddsSent;
+    }
+
+    void NoteSparseVolumeTextureAddUnsent(AssetId svt) noexcept override {
+        ++Ensure(svt).svtAddsUnsent;
+    }
+
     // 텍스처 항목의 가짜 lane handle이다(항목 index + 1).
     SlotHandle TextureSlot(AssetId texture) const noexcept {
         const Entry* entry = Find(texture);
@@ -228,6 +261,7 @@ struct FakeResources final : public RenderSceneResources {
     mutable render::RenderMeshDesc skinnedDescs[MaxSkinnedLods];
     RenderMeshKey lastMeshKey{};
     render::RenderMaterialDesc materialDesc;
+    render::RenderSparseVolumeTextureDesc svtDesc;
 };
 
 inline bool IsTrue(const Result<bool>& result) noexcept {

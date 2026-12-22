@@ -3,37 +3,59 @@
 #include <Renderer/TemporalAA.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/ScopeExit.h>
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
+#include <Renderer/AlphaHoldout.h>
 #include <Renderer/HeightFog.h>
 #include <Renderer/IndirectLighting.h>
+#include <Renderer/PostExposure.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneVisibility.h>
 #include <Renderer/SkyLightGpu.h>
+#include <Renderer/TemporalUpscalerSelection.h>
+#include <Shared/AlphaHoldoutDefinitions.h>
 
 namespace rocks::render {
 
+// primitive alpha holdout bit(HLSL Shared/AlphaHoldoutDefinitions.h — 46.5절 HO2)와 같은 값이다.
+static_assert(ViewFlagPrimitiveAlphaHoldout == VIEW_FLAG_PRIMITIVE_ALPHA_HOLDOUT);
+static_assert(MeshDrawFlagAlphaHoldout == MESH_DRAW_FLAG_ALPHA_HOLDOUT);
+static_assert(MeshDrawFlagTranslucentHoldoutPass == MESH_DRAW_FLAG_TRANSLUCENT_HOLDOUT_PASS);
+static_assert(ViewFlagPropagateAlpha == VIEW_FLAG_PROPAGATE_ALPHA);
+static_assert(ViewFlagSkyAtmosphereHoldout == VIEW_FLAG_SKY_ATMOSPHERE_HOLDOUT);
+static_assert(ViewFlagVolumetricCloudHoldout == VIEW_FLAG_VOLUMETRIC_CLOUD_HOLDOUT);
+static_assert(ViewFlagHeightFogHoldout == VIEW_FLAG_HEIGHT_FOG_HOLDOUT);
+
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
-      meshes_(allocator), subsurfaceProfiles_(allocator), materials_(allocator), scenes_(allocator),
-      gpuScenes_(allocator), instanceIndices_(allocator), instanceCandidates_(allocator),
-      gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
+      meshes_(allocator), subsurfaceProfiles_(allocator), materials_(allocator),
+      sparseVolumeTextures_(allocator), sparseVolumeTextureStreaming_(allocator),
+      scenes_(allocator), gpuScenes_(allocator), instanceIndices_(allocator),
+      instanceCandidates_(allocator), editorPicks_(allocator), editorPickInstanceIds_(allocator),
+      editorSelectedRows_(allocator), gpuSceneCapacity_(desc.gpuSceneCapacity),
+      maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
-      localFogVolume_(desc.localFogVolume), lightShaft_(desc.lightShaft),
+      localFogVolume_(desc.localFogVolume), heterogeneousVolume_(desc.heterogeneousVolume),
+      translucencyLightingVolume_(desc.translucencyLightingVolume), lightShaft_(desc.lightShaft),
       volumetricCloud_(desc.volumetricCloud), views_(allocator), history_(allocator),
-      shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
-      shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), terrain_(allocator),
-      capturePlan_(allocator), reflectionCaptures_(allocator), rectLightAtlasSources_(allocator),
-      rectLightAtlas_(allocator), rectLightAtlasSlotOfRow_(allocator),
-      lightProfileAtlas_(allocator), lightProfileSliceOfRow_(allocator),
-      lightFunctionSlots_(allocator), lightFunctionSlotOfRow_(allocator),
-      lightFunctionCandidates_(allocator), lightFunctionReported_(allocator),
-      maxReflectionCaptures_(desc.maxReflectionCaptures), reflectionCaptureResolution_(0),
+      heterogeneousVolumeGrid_(allocator), shadowSettings_(desc.shadows),
+      occlusion_(desc.occlusion), supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
+      shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator),
+      translucentShadows_(allocator), terrain_(allocator), capturePlan_(allocator),
+      reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
+      rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
+      lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
+      lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
+      lightFunctionReported_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
+      reflectionCaptureResolution_(0),
       reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
+    materials_.SetSparseVolumeTextures(&sparseVolumeTextures_);
     // capture cube 크기(30.3절 — sky light와 같은 규칙: 2의 거듭제곱으로 올림, [16, 1024])다.
     bool clamped = false;
     reflectionCaptureResolution_ =
@@ -43,6 +65,14 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
                      "Reflection capture resolution {Requested} is not a power of two in "
                      "[16, 1024]; {Resolution} is used",
                      desc.reflectionCaptureResolution, reflectionCaptureResolution_);
+    }
+
+    // desc 값은 CVar 범위를 거치지 않는다(52.6절 개정 562 — 범위 밖 Dim은 매 프레임 clear 실패다).
+    if (ClampTranslucencyLightingVolumeSettings(translucencyLightingVolume_)) {
+        Log::Warning(LogRenderer,
+                     "Translucency lighting volume settings are outside the CVar ranges; they are "
+                     "clamped (dim {Dim})",
+                     translucencyLightingVolume_.dim);
     }
 
     if (desc.scheduler == nullptr || desc.frameSlots < MinFrameSlots ||
@@ -68,10 +98,32 @@ Renderer::~Renderer() {
     }
 }
 
+void ReleaseUnappliedSparseVolumeTextureSources(const RendererFramePacket& packet) noexcept {
+    for (const RenderSparseVolumeTextureAdd& add : packet.changes.sparseVolumeTextureAdds) {
+        if (add.desc.streamSource != nullptr) {
+            add.desc.streamSource->OnRendererReleased();
+        }
+    }
+}
+
 Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept {
+    // 넘겨받은 SVT 스트리밍 소스는 추가를 거쳐 관리자가 갖거나 그 자리에서 놓는다. 추가 전에 실패해
+    // 돌아가면 남은 추가의 소스를 놓는다(48.9절 1 수명 — 어느 길에서도 정확히 한 번).
+    usize sparseVolumeTextureAddsConsumed = 0;
+    ROCKS_ON_SCOPE_EXIT {
+        const Span<const RenderSparseVolumeTextureAdd> adds =
+            packet.changes.sparseVolumeTextureAdds;
+        for (usize add = sparseVolumeTextureAddsConsumed; add < adds.Size(); ++add) {
+            if (adds[add].desc.streamSource != nullptr) {
+                adds[add].desc.streamSource->OnRendererReleased();
+            }
+        }
+    };
     viewCount_ = 0;
     instanceIndices_.Clear();
     instanceCandidates_.Clear();
+    editorPicks_.Clear();
+    editorPickInstanceIds_.Clear();
     sceneConstants_ = SceneConstants{};
     // 프레임 번호는 장면마다 단조 증가한다(장면을 만들거나 메시를 추가하기 전에 본다 — 실패하면
     // 아무것도 바꾸지 않는다).
@@ -106,12 +158,28 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return reserved;
     }
 
-    // 23.4절 적용 순서: profile 추가·갱신(32.6.5절) → 머티리얼 추가·갱신 → 메시 추가 →
-    // 장면(인스턴스 제거·추가·변환·플래그·머티리얼 배정) → 메시 제거 → 머티리얼 제거 → profile
-    // 제거.
+    if (auto reserved = sparseVolumeTextures_.Reserve(packet.changes.sparseVolumeTextureAdds);
+        !reserved) {
+        return reserved;
+    }
+
+    // 23.4절 적용 순서: profile 추가·갱신(32.6.5절) → SVT 추가(48.8절 2) → 머티리얼 추가·갱신 →
+    // 메시 추가 → 장면(인스턴스 제거·추가·변환·플래그·머티리얼 배정) → 메시 제거 → 머티리얼 제거
+    // → SVT 제거 → profile 제거.
     const uint64 frame = frameNumber;
     if (auto updated = AddAndUpdateSubsurfaceProfiles(packet.changes); !updated) {
         return updated;
+    }
+
+    if (auto added = AddSparseVolumeTextures(packet.changes, sparseVolumeTextureAddsConsumed);
+        !added) {
+        return added;
+    }
+
+    // 스트리밍 요청(48.9절 2 — 같은 packet의 SVT 추가 뒤)이다. 다음 Update가 계획한다.
+    for (const RenderSparseVolumeTextureRequest& request :
+         packet.changes.sparseVolumeTextureRequests) {
+        sparseVolumeTextureStreaming_.Request(request);
     }
 
     if (auto updated = AddAndUpdateMaterials(packet.changes); !updated) {
@@ -156,11 +224,14 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     scene.Decals().Apply(packet.changes);
     // 지역 안개 볼륨(40.5e절 LFV1 — 제거 → 추가 → 값 교체)이다.
     scene.LocalFogVolumes().Apply(packet.changes);
+    // 이종 볼륨(47.5a절 HV1 — 제거 → 추가 → 값 교체)이다.
+    scene.HeterogeneousVolumes().Apply(packet.changes);
     // 지형 component(45.2.3절 TNR1 — 제거 → 추가 → 값 교체, 머티리얼 제거 앞)다. GPU Scene 바깥
     // 행은 아래 gpuScene.Update가 올린다.
     scene.Terrains().Apply(packet.changes, materials_, gpuScene);
     RemoveMeshes(packet.changes);
     RemoveMaterials(packet.changes);
+    RemoveSparseVolumeTextures(packet.changes);
     RemoveSubsurfaceProfiles(packet.changes);
     ApplyMaterialChanges();
     frame_ = frame;
@@ -216,7 +287,14 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     }
 
     BuildSimpleElements(packet);
-    if (auto shadows = BuildShadows(scene, gpuScene); !shadows) {
+    auto shadows = BuildShadows(scene, gpuScene);
+    if (shadows) {
+        shadows = BuildTranslucentShadows(scene);
+    }
+
+    if (!shadows) {
+        translucentShadows_.shadows.Clear();
+        translucentShadows_.atlasCount = 0;
         viewCount_ = 0;
         instanceIndices_.Clear();
         instanceCandidates_.Clear();
@@ -226,6 +304,18 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         shadows_.terrainDraws.Clear();
         terrain_.Clear();
         return shadows;
+    }
+
+    if (auto volumeShadows = BuildHeterogeneousVolumeShadows(scene); !volumeShadows) {
+        viewCount_ = 0;
+        instanceIndices_.Clear();
+        instanceCandidates_.Clear();
+        shadows_.views.Clear();
+        shadows_.batches.Clear();
+        shadows_.ranges.Clear();
+        shadows_.terrainDraws.Clear();
+        terrain_.Clear();
+        return volumeShadows;
     }
 
     // 지형 프레임 자료(45.2.9절 TNR1b3 — view LOD 블록과 레코드)다.
@@ -408,6 +498,55 @@ void Renderer::RemoveMaterials(const SceneChangeList& changes) noexcept {
     }
 }
 
+Result<void> Renderer::AddSparseVolumeTextures(const SceneChangeList& changes,
+                                               usize& consumed) noexcept {
+    for (const RenderSparseVolumeTextureAdd& add : changes.sparseVolumeTextureAdds) {
+        ++consumed;
+        auto added = sparseVolumeTextures_.Add(add.id, add.desc);
+        if (added) {
+            // 관리자가 소스를 받는다. 받지 못하면 행도 빼고 소스를 놓는다.
+            auto tracked = sparseVolumeTextureStreaming_.Track(*sparseVolumeTextures_.Find(add.id));
+            if (tracked) {
+                continue;
+            }
+
+            (void)sparseVolumeTextures_.Remove(add.id);
+            added = Move(tracked);
+        }
+
+        if (add.desc.streamSource != nullptr) {
+            add.desc.streamSource->OnRendererReleased();
+        }
+
+        if (added.Error() == ErrorCode::OutOfMemory) {
+            return added;
+        }
+
+        // UE는 잘못된 SVT를 경고로 건너뛴다(그 SVT를 쓰는 머티리얼은 검정 3D를 읽는다).
+        Log::Warning(LogRenderer,
+                     "Sparse volume texture add ignored for texture {Index}:{Generation}: {Error}",
+                     add.id.slot.index, add.id.slot.generation, ErrorCodeName(added.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+void Renderer::RemoveSparseVolumeTextures(const SceneChangeList& changes) noexcept {
+    for (const RenderSparseVolumeTextureId id : changes.sparseVolumeTextureRemoves) {
+        // 진행 읽기를 Cancel하고 소스를 놓을 차례에 둔다(행을 지우기 전 — 48.9절 3).
+        if (sparseVolumeTextures_.Find(id) != nullptr) {
+            sparseVolumeTextureStreaming_.Untrack(id.slot.index);
+        }
+
+        if (auto removed = sparseVolumeTextures_.Remove(id); !removed) {
+            Log::Warning(LogRenderer,
+                         "Sparse volume texture remove ignored for texture {Index}:{Generation}: "
+                         "{Error}",
+                         id.slot.index, id.slot.generation, ErrorCodeName(removed.Error()));
+        }
+    }
+}
+
 Result<void> Renderer::AddAndUpdateSubsurfaceProfiles(const SceneChangeList& changes) noexcept {
     for (const RenderSubsurfaceProfileAdd& add : changes.subsurfaceProfileAdds) {
         auto added = subsurfaceProfiles_.Add(add.id, add.desc);
@@ -555,6 +694,34 @@ const RenderLightDesc* HeightFogSunOf(const RenderLightTable& lights) noexcept {
     return sun != nullptr ? sun : lights.FirstDirectionalLight();
 }
 
+// 구름 view 입력의 대기 광원이다(44.5b절 VC2·44.5f절 VC6f — UE :644–663). 표본마다 대기
+// 투과율(구름 usePerSampleAtmosphericLightTransmittance ∧ 대기 있음)이면 raw 조도는 대기 밖 조도,
+// 아니면 지면 투과율 뒤 조도이고, 구름 조도는 raw × 광원 구름 산란 배율(대기 광원 표본을 끄면
+// 0)이다. 주 view와 실시간 capture face가 같다.
+void FillVolumetricCloudLights(const RenderLightTable& lights,
+                               const RenderVolumetricCloudDesc& cloud,
+                               const VolumetricCloudSettings& settings,
+                               VolumetricCloudViewInputs& view) noexcept {
+    view.perSampleAtmosphereTransmittance =
+        cloud.usePerSampleAtmosphericLightTransmittance && lights.SkyAtmosphere().present;
+    for (uint32 index = 0; index < RenderAtmosphereLightCount; ++index) {
+        const RenderLightDesc* light = lights.AtmosphereLight(index);
+        if (light == nullptr) {
+            continue;
+        }
+
+        VolumetricCloudLight& out = view.lights[index];
+        out.enabled = true;
+        out.toLight = light->direction;
+        out.rawIlluminance = view.perSampleAtmosphereTransmittance
+                                 ? lights.AtmosphereLightIlluminanceOuterSpace(index)
+                                 : lights.AtmosphereLightIlluminanceOnGround(index);
+        out.illuminance = settings.atmosphericLightsSampling
+                              ? out.rawIlluminance * light->cloudScatteredLuminanceScale
+                              : Vec3d();
+    }
+}
+
 } // namespace
 
 bool SameSkyLightCapture(const RenderSkyLightDesc& left, const RenderSkyLightDesc& right) noexcept {
@@ -675,6 +842,7 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
         const SkyAtmosphereViewData view = ComputeSkyAtmosphereViewData(
             atmosphere, sky.capturePosition, Vec3d(1.0, 0.0, 0.0), SkyLightCaptureNearPlane);
         skyLight_.atmosphere = true;
+        skyLight_.atmosphereView = view;
         skyLight_.atmosphereConstants = ComputeSkyAtmosphereConstants(atmosphere, view, lights);
         // sky light capture는 반사 capture view다(표면 AP — 44.5f절).
         skyLight_.atmosphereConstants.atmosphereFlags.x |=
@@ -689,6 +857,95 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
         skyLight_.fogConstants =
             ComputeHeightFogConstants(fog, sky.capturePosition.z, HeightFogSunOf(scene.Lights()),
                                       HeightFogAtmosphereOf(scene.Lights()));
+    }
+
+    BuildSkyCloudCaptureFaces(scene);
+}
+
+void Renderer::BuildSkyCloudCaptureFaces(const RenderScene& scene) noexcept {
+    const RenderLightTable& lights = scene.Lights();
+    const RenderVolumetricCloudDesc& cloud = lights.VolumetricCloud();
+    // UE는 표시 끔이면 저해상도 텍스처를 (0, 0, 0, 1)로 지워 합성한다(:681) — 구름 없음과 같다.
+    skyLight_.cloud = cloud.present && cloud.visibleInRealTimeSkyCaptures &&
+                      volumetricCloud_.enabled && !cloud.material.IsNull();
+    if (!skyLight_.cloud) {
+        return;
+    }
+
+    skyLight_.cloudMaterial = cloud.material;
+    skyLight_.cloudSettings = volumetricCloud_;
+    const Vec3d capture = skyLight_.desc.capturePosition;
+    // 추적 안 height fog는 장면 height fog 있음만 본다(UE :744 — 안개 표시 마커를 보지 않는다).
+    const RenderHeightFogDesc& fog = lights.HeightFog();
+    if (fog.present) {
+        skyLight_.cloudFogConstants = ComputeHeightFogConstants(
+            fog, capture.z, HeightFogSunOf(lights), HeightFogAtmosphereOf(lights));
+    }
+
+    const RenderSkyAtmosphereDesc& atmosphere = lights.SkyAtmosphere();
+    // face 크기는 cube 크기 ÷ 나눔(UE 정수 나눗셈, 하한 1)이다.
+    const uint32 divider = math::Clamp(volumetricCloud_.skyCaptureResolutionDivider, 1u,
+                                       VolumetricCloudSkyCaptureMaxResolutionDivider);
+    const int32 size = static_cast<int32>(math::Max(1u, skyLight_.resolution / divider));
+    VolumetricCloudViewInputs cloudView;
+    cloudView.cameraLocationCm = capture;
+    cloudView.traceSize = IntVec2(size, size);
+    // 반사 표본 수(UE :2352–2362 — 실시간 capture도 반사 렌더링)다.
+    cloudView.reflection = true;
+    FillVolumetricCloudLights(lights, cloud, volumetricCloud_, cloudView);
+
+    const VolumetricCloudRenderTarget target =
+        VolumetricCloudDirectTargetOf(IntVec2(), IntVec2(size, size));
+    for (uint32 face = 0; face < ReflectionCaptureFaceCount; ++face) {
+        // UE 저해상도 capture view(주 view snapshot, 90°, near GReflectionCaptureNearPlane)다.
+        // 노출은 capture 노출(UE RealTimeReflectionCapturePreExposure)이다.
+        ViewDesc desc;
+        desc.id = ViewId{SlotHandle{RenderIdIndexLimit + face, 2}};
+        desc.cameraLocation = capture;
+        desc.horizontalFov = math::HalfPi<double>;
+        desc.nearPlane = ReflectionCaptureNearPlane;
+        desc.renderSize = IntVec2(size, size);
+        desc.bufferSize = IntVec2(size, size);
+        desc.outputSize = IntVec2(size, size);
+        desc.preExposure = skyLight_.exposure;
+        desc.renderPath = RenderPath::ForwardPlus;
+        desc.post.antiAliasing = AntiAliasingMethod::None;
+        auto made = MakeRenderView(desc, ReflectionCaptureFaceRotation(face));
+        if (!made) {
+            if (!skyCloudViewReported_) {
+                skyCloudViewReported_ = true;
+                Log::Error(LogRenderer,
+                           "The real-time sky light capture cloud views could not be made "
+                           "({Error}); the capture has no clouds",
+                           ErrorCodeName(made.Error()));
+            }
+
+            skyLight_.cloud = false;
+            return;
+        }
+
+        SkyCloudCaptureFace& out = skyLight_.cloudFaces[face];
+        out.view = made.Value();
+        FillViewConstants(out.view, out.view, frame_, out.constants);
+        out.constants.msaaSampleCount = 1;
+        out.cloudConstants =
+            ComputeVolumetricCloudConstants(cloud, atmosphere, volumetricCloud_, cloudView);
+        // 직접 배치·jitter 없음(첫 표본 0.5 × step — UE VolumetricCloud.usf:797–805)이다.
+        VolumetricCloudReconstructInputs inputs;
+        inputs.jitter = false;
+        inputs.clipToTranslatedWorld = out.view.clipToTranslatedWorldNoJitter;
+        ApplyVolumetricCloudRenderTarget(out.cloudConstants, target, volumetricCloud_, inputs);
+        // 추적 안 height fog만(UE :2377–2381 — 늦은 적용 없음, 볼륨 안개 끔, LFV 없음)이다.
+        ApplyVolumetricCloudFog(out.cloudConstants, volumetricCloud_, fog.present, fog.present,
+                                false, target.mode);
+        out.cloudConstants.cloudFog.w = static_cast<float>(VolumetricCloudSkyCaptureMaxEmissive);
+    }
+
+    // 공중 원근은 capture 위치 360 방식 AP 볼륨이다(44.5f절 VC6d2 — UE :613–622). capture
+    // SkyAtmosphere 상수(capture CS·구름 face가 같이 묶는다 — CS는 AP 볼륨을 읽지 않는다)에 360
+    // 마커를 켜고, 분리 표지는 켜지 않는다(UE :1725 — 360 볼륨은 분리하지 않는다).
+    if (skyLight_.atmosphere) {
+        skyLight_.atmosphereConstants.atmosphereFlags.x |= SkyAtmosphereFlag360AerialPerspective;
     }
 }
 
@@ -735,8 +992,11 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
         }
     }
 
+    uint32 outOfRange = 0;
     for (uint32 index = 0; index < viewCount_; ++index) {
         RenderViewResult& result = views_[index];
+        result.hitProxyElements.Clear();
+        result.hitProxyElementMax = 0;
         if (result.reflectionCapture) {
             result.simpleElements.Clear();
             continue;
@@ -761,13 +1021,23 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
         result.simpleElements.Clear();
         // 장면 안 수집은 jitter 행렬로 TAA가 함께 거르고, PostChain 뒤 합성 수집은 jitter를 뺀
         // 행렬로 그린다(39.5b절 — 아니면 멈춘 카메라에서도 편집 선이 프레임마다 흔들린다).
-        const uint32 dropped =
+        uint32 dropped =
             BuildSimpleElementVertices(result.view, packet.simpleElements, result.view.renderSize,
                                        normalMask, SimpleElementProjection::Jittered,
                                        maxSimpleElementVertices_, result.simpleElements) +
             BuildSimpleElementVertices(result.view, packet.simpleElements, outputSize,
                                        compositeMask, SimpleElementProjection::NoJitter,
                                        maxSimpleElementVertices_, result.simpleElements);
+        // 편집 hit proxy 요소(49.8절 SP-RN2c — view가 그리는 수집 전부, hit proxy 대상 크기)다.
+        if (result.editorHitProxy) {
+            const SimpleElementHitProxyBuild built = BuildSimpleElementHitProxyVertices(
+                result.view, packet.simpleElements, EditorPickOutputSize(result.view),
+                normalMask | compositeMask, maxSimpleElementVertices_, result.hitProxyElements);
+            result.hitProxyElementMax = built.maxElementId;
+            dropped += built.dropped;
+            outOfRange += built.outOfRange;
+        }
+
         if (dropped != 0 && !simpleElementDroppedReported_) {
             simpleElementDroppedReported_ = true;
             Log::Warning(LogRenderer,
@@ -776,12 +1046,24 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
                          maxSimpleElementVertices_, dropped);
         }
     }
+
+    // 범위 밖 요소 id는 picking 요청이 실린 packet마다 한 번이다(49.8절 SP-RN2c 1).
+    if (outOfRange != 0) {
+        Log::Warning(LogRenderer,
+                     "{Count} simple elements have a hit proxy id above the limit {Limit}; they "
+                     "cannot be picked this frame",
+                     outOfRange, EditorPickMaxElementProxies);
+    }
 }
 
 Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const RenderScene& scene,
                                   const GpuScene& gpuScene, uint64 frame) noexcept {
     uint32 skipped = 0;
     const uint64 sceneFrame = scene.ApplyCount();
+    if (auto picks = PrepareEditorPicks(packet); !picks) {
+        return picks;
+    }
+
     for (usize index = 0; index < packet.views.Size(); ++index) {
         if (!CheckView(packet, index)) {
             continue;
@@ -851,6 +1133,38 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
                     static_cast<uint32>(resolved.requestedReflection),
                     IndirectLightingLoweringText(resolved.reflectionLowering));
             }
+
+            // Automatic 노출 전 배율은 View 상수를 채우기 전에 정한다(51.4.1절 PP1a — UE
+            // UpdatePreExposure, 직전 노출은 앞 프레임 readback).
+            RenderView& built = made.Value();
+            const EyeAdaptationParameters exposure =
+                ComputeEyeAdaptationParameters(built.post, built.eyeAdaptation);
+            if (built.preExposureMode == PreExposureMode::Automatic) {
+                PreExposureInputs inputs;
+                inputs.mode = PreExposureMode::Automatic;
+                inputs.relevant = built.postProcessing;
+                inputs.overrideValue = built.preExposureOverride;
+                inputs.manualExposure = exposure.manual;
+                inputs.fixedExposure = static_cast<float>(FixedExposureScale(exposure));
+                if (exposureFeedback_ != nullptr) {
+                    inputs.feedback = exposureFeedback_->ExposureFeedbackOf(packet.scene, built.id);
+                }
+
+                const PreExposureDecision decided = DecidePreExposure(inputs);
+                built.preExposure = decided.preExposure;
+                built.exposureReadback = decided.readback;
+            }
+
+            // 빈 커브 LUT 범위(min_x == max_x)는 배율·치우침 0이라 LUT 첫 표본을 읽는다(51.4.6절
+            // PP1f2 — 개정 552, LUT를 실제로 쓰는 view만 — debug 보기·고정 노출은 쓰지 않는다).
+            if (exposure.curveLut && exposure.curveLutMaxX == exposure.curveLutMinX &&
+                !curveLutRangeReported_) {
+                curveLutRangeReported_ = true;
+                Log::Warning(LogRenderer,
+                             "The exposure compensation curve LUT range is empty (min_x {Min} == "
+                             "max_x {Max}); the curve uses its value at min_x",
+                             exposure.curveLutMinX, exposure.curveLutMaxX);
+            }
         }
 
         if (!made) {
@@ -875,7 +1189,8 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         // TAA jitter(29.9절 RS6d1·RS6d2 — MainUpsampling은 균일, Main은 Gaussian, 표본 번호는 이전
         // view에서 잇는다)다.
         if (view.post.antiAliasing == AntiAliasingMethod::TemporalAA) {
-            const bool upsampling = view.post.temporalUpsampling;
+            // 외부 어댑터를 고르면 늘 upsampling jitter다(50.5절 UP1).
+            const bool upsampling = UsesTemporalUpsampling(view.post);
             const double fraction =
                 static_cast<double>(view.renderSize.x) / static_cast<double>(view.outputSize.x);
             const uint32 count = TemporalSampleCount(upsampling, fraction);
@@ -901,6 +1216,10 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             !added) {
             return added;
         }
+    }
+
+    if (auto picks = FinishEditorPicks(scene, gpuScene); !picks) {
+        return picks;
     }
 
     // 장면 capture sky face view(30.3절 RS7b5c2)와 반사 capture face view(30.3절 RS7b2)다(packet
@@ -954,6 +1273,11 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     RenderViewResult& result = *next.Value();
     result.view = view;
     result.historyReset = historyReset;
+    result.editorHitProxy = false;
+    if (!reflectionCapture) {
+        ResolveEditorPicks(result, static_cast<uint32>(viewCount_ - 1));
+    }
+
     result.reflectionCapture = false;
     result.skyLightCapture = false;
     result.clipToPrevClip =
@@ -962,6 +1286,25 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.occlusionFromHistory =
         occlusion_ && !result.historyReset && previous.renderSize == result.view.renderSize;
     FillViewConstants(result.view, previous, frame, result.constants);
+    // primitive alpha holdout(46.5절 HO2 — UE View.bPrimitiveAlphaHoldoutEnabled)이다. 반사·하늘빛
+    // capture view는 끈다(UE capture 끔).
+    if (PrimitiveAlphaHoldoutEnabled(supportPrimitiveAlphaHoldout_, result.view.post.propagateAlpha,
+                                     result.view.allowPrimitiveAlphaHoldout, reflectionCapture)) {
+        result.constants.viewFlags |= ViewFlagPrimitiveAlphaHoldout;
+    }
+
+    // 출력 알파 전파 표지와 환경 holdout(46.6절 HO3 — UE bPropagateAlphaNonReflection·
+    // EnvironmentComponentsFlags)이다. capture view는 둘 다 0이다.
+    if (result.view.post.propagateAlpha && !reflectionCapture) {
+        result.constants.viewFlags |= ViewFlagPropagateAlpha;
+    }
+
+    const RenderLightTable& environment = scene.Lights();
+    result.constants.viewFlags |= EnvironmentHoldoutViewFlags(
+        environment.SkyAtmosphere().present && environment.SkyAtmosphere().holdout,
+        environment.VolumetricCloud().present && environment.VolumetricCloud().holdout,
+        environment.HeightFog().present && environment.HeightFog().holdout,
+        result.view.allowPrimitiveAlphaHoldout, reflectionCapture);
     if (auto gathered = scene.Lights().GatherViewLights(result.view, result.lights); !gathered) {
         return gathered;
     }
@@ -977,6 +1320,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                                lightGrid_, maxLightGridEntries_, result.lightGrid);
         !grid) {
         return grid;
+    }
+
+    // 반투명 조명 볼륨 주입 후보(52.6절 TLV2)다.
+    if (auto gathered = GatherTranslucencyLightingVolumeLights(
+            result.lights, result.lightGrid, scene.Lights(), result.translucencyLights);
+        !gathered) {
+        return gathered;
     }
 
     // rect source texture 슬롯(32.14.5절 RS9e2c — 칸 8 UV offset·scale, 칸 5.w 최대 mip)과 IES
@@ -1121,6 +1471,26 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                                static_cast<double>(skyDesc.volumetricScatteringIntensity))
             : Vec3d();
 
+    // 이종 볼륨(47.5b절 HV2 — UE ShouldRenderHeterogeneousVolumesForView·GatherLights)이다. 광원
+    // 번호는 light grid 광원 데이터 순서(directional, 실린 local)다.
+    if (auto built = BuildHeterogeneousVolumeView(
+            scene.HeterogeneousVolumes(), scene.Lights(), result.lights,
+            result.lightGrid.localCount, heterogeneousVolume_, result.view,
+            HeterogeneousVolumesWanted(heterogeneousVolume_, result.view, reflectionCapture),
+            result.heterogeneousVolumes);
+        !built) {
+        return built;
+    }
+
+    // Forward+ view는 그리지 않는다(UE는 Deferred만 — 47.5b절, 조용히 빠지지 않게 한 번 알린다).
+    if (result.view.renderPath == RenderPath::ForwardPlus && heterogeneousVolume_.enabled &&
+        result.view.heterogeneousVolumes && !reflectionCapture &&
+        scene.HeterogeneousVolumes().LiveCount() > 0 && !heterogeneousVolumeForwardReported_) {
+        heterogeneousVolumeForwardReported_ = true;
+        Log::Warning(LogRenderer, "Renderer heterogeneous volumes are drawn only in Deferred "
+                                  "views; the Forward+ view draws none (reported once)");
+    }
+
     // 광선 축(40.5g절 LS1b — UE ShouldRenderLightShafts·ShouldRenderLightShaftsForLight)이다.
     result.lightShaftOcclusion = LightShaftParameters{};
     result.lightShaftBlooms.Clear();
@@ -1174,23 +1544,19 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         // 볼륨 렌더 타깃 방식과 추적 크기다(44.5c절 VC3 — 오프셋·history는 GPU가 정한다).
         result.volumetricCloudMode =
             VolumetricCloudRenderTargetMode(volumetricCloud_.renderTargetMode);
-        if (result.volumetricCloud &&
-            result.volumetricCloudMode != volumetricCloud_.renderTargetMode &&
-            !volumetricCloudModeReported_) {
-            volumetricCloudModeReported_ = true;
-            Log::Warning(LogRenderer,
-                         "Volumetric render target mode {Mode} is not supported yet; clouds are "
-                         "drawn with mode 0 (Renderer 44.5c VC3)",
-                         volumetricCloud_.renderTargetMode);
-        }
 
         result.volumetricCloudSettings = volumetricCloud_;
-        // capture view는 직접 배치다(44.5f절 VC6c2 — 추적 크기 = view 크기).
+        // capture view(44.5f절 VC6c2)와 직교 view(VC6e — UE는 직교에 볼륨 렌더 타깃을 쓰지
+        // 않는다)는 직접 배치다(추적 크기 = view 크기).
+        const bool orthographic = result.view.projection == ViewProjection::Orthographic;
         result.volumetricCloudTraceSize =
-            reflectionCapture ? VolumetricCloudDirectTargetOf(result.view.renderSize).traceSize
-                              : VolumetricCloudRenderTargetOf(result.view.renderSize,
-                                                              result.volumetricCloudMode, 0u)
-                                    .traceSize;
+            reflectionCapture || orthographic
+                ? VolumetricCloudDirectTargetOf(result.view.viewRectMin, result.view.renderSize)
+                      .traceSize
+                : VolumetricCloudRenderTargetOf(result.view.viewRectMin, result.view.renderSize,
+                                                result.volumetricCloudMode, 0u,
+                                                volumetricCloud_.renderTargetScale)
+                      .traceSize;
         result.volumetricCloudConstants = VolumetricCloudConstants{};
         // 구름 그림자 맵(44.5d절 VC4)은 주 pass 그리기와 따로 본다.
         result.volumetricCloudShadow = false;
@@ -1211,6 +1577,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                     result.volumetricCloudShadowDirectional[index] = static_cast<int32>(position);
                 }
             }
+
             result.volumetricCloudShadow =
                 result.volumetricCloudShadow || result.volumetricCloudShadowWanted[index];
         }
@@ -1223,30 +1590,16 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             VolumetricCloudSkyAoWanted(result.volumetricCloudSkyAoLight, volumetricCloud_);
 
         if (result.volumetricCloud) {
-            if (cloud.usePerSampleAtmosphericLightTransmittance &&
-                !volumetricCloudPerSampleTransmittanceReported_) {
-                volumetricCloudPerSampleTransmittanceReported_ = true;
-                Log::Warning(LogRenderer,
-                             "Volumetric cloud per-sample atmospheric light transmittance is not "
-                             "supported yet; the ground transmittance is used for every sample");
-            }
-
             VolumetricCloudViewInputs cloudView;
             cloudView.cameraLocationCm = result.view.cameraLocation;
             cloudView.traceSize = result.volumetricCloudTraceSize;
             // 반사 표본 수(44.5f절 VC6c2 — UE :2352–2362)다.
             cloudView.reflection = reflectionCapture;
-            for (uint32 index = 0; index < RenderAtmosphereLightCount; ++index) {
-                if (const RenderLightDesc* light = cloudLights.AtmosphereLight(index)) {
-                    cloudView.lights[index].enabled = true;
-                    cloudView.lights[index].toLight = light->direction;
-                    cloudView.lights[index].illuminance =
-                        volumetricCloud_.atmosphericLightsSampling
-                            ? cloudLights.AtmosphereLightIlluminanceOnGround(index) *
-                                  light->cloudScatteredLuminanceScale
-                            : Vec3d();
-                }
-            }
+            // 직교 광선 원점·먼 평면(44.5f절 VC6e)이다.
+            cloudView.orthographic = orthographic;
+            cloudView.orthoFarPlaneCm = result.view.orthoFarPlane;
+            // 대기 광원·표본마다 대기 투과율(44.5f절 VC6f)이다.
+            FillVolumetricCloudLights(cloudLights, cloud, volumetricCloud_, cloudView);
 
             result.volumetricCloudConstants = ComputeVolumetricCloudConstants(
                 cloud, cloudLights.SkyAtmosphere(), volumetricCloud_, cloudView);
@@ -1260,6 +1613,15 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         atmosphere.present && atmosphere.renderInMainPass && result.view.lighting;
     result.skyAtmosphereView = SkyAtmosphereViewData{};
     result.skyAtmosphereConstants = SkyAtmosphereConstants{};
+    // 직교 view의 대기 보정(UE IsOrthoProjection 갈래 — 하늘·AP·sky view LUT)은 28.5절 RS-T13이다
+    // (44.5f절 VC6e — 구름 AP도 그때까지 원근 식).
+    if (atmosphere.present && result.view.projection == ViewProjection::Orthographic &&
+        !skyAtmosphereOrthoReported_) {
+        skyAtmosphereOrthoReported_ = true;
+        Log::Warning(LogRenderer, "Sky atmosphere is not corrected for orthographic views yet "
+                                  "(Renderer RS-T13)");
+    }
+
     if (atmosphere.present) {
         const SkyAtmosphereLight atmosphereLights[RenderAtmosphereLightCount] = {
             MakeSkyAtmosphereLight(scene.Lights().AtmosphereLight(0)),
@@ -1341,6 +1703,12 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.waterBatches.Clear();
     result.wireframeBatches.Clear();
     result.volumetricFogVoxelizeBatches.Clear();
+    // 편집 hit proxy·선택 묶음(49.4·49.5절 SP-RN2 — 간추리지 않는다, Wireframe view에도 있다)이다.
+    if (auto editor = AppendEditorBatches(scene, gpuScene, result, reflectionCapture, skipped);
+        !editor) {
+        return editor;
+    }
+
     // Wireframe view(42.5c절 RN6c)는 Wireframe 묶음만 만든다(간추리지 않는다 — 투명과 같다). 다른
     // pass 목록이 비어 그 pass들은 그리지 않는다.
     if (result.view.wireframe) {
@@ -1436,6 +1804,167 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         }
 
         skipped += voxelize.Value();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Renderer::PrepareEditorPicks(const RendererFramePacket& packet) noexcept {
+    if (auto reserved = editorPicks_.TryReserve(packet.editorPicks.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const EditorPickRequest& request : packet.editorPicks) {
+        EditorPickPlan plan;
+        plan.request = request;
+        (void)editorPicks_.TryPushBack(plan);
+    }
+
+    return Result<void>::Success();
+}
+
+void Renderer::RejectEditorPick(EditorPickPlan& plan, const char* reason) noexcept {
+    plan.status = EditorPickStatus::Rejected;
+    plan.resolved = true;
+    ++editorPickRejections_;
+    Log::Warning(LogRenderer,
+                 "Editor pick request {Request} for view {Index}:{Generation} is rejected: "
+                 "{Reason}",
+                 plan.request.request, plan.request.view.slot.index,
+                 plan.request.view.slot.generation, StringView(reason));
+}
+
+void Renderer::ResolveEditorPicks(RenderViewResult& result, uint32 viewResult) noexcept {
+    for (EditorPickPlan& plan : editorPicks_) {
+        if (plan.resolved || plan.request.view != result.view.id) {
+            continue;
+        }
+
+        if (!result.view.editorView) {
+            RejectEditorPick(plan, "the view is not an editor view");
+            continue;
+        }
+
+        if (!ClipEditorPickRequest(plan.request, EditorPickOutputSize(result.view), plan.region)) {
+            RejectEditorPick(plan, plan.request.kind == EditorPickKind::Point
+                                       ? "the point is outside the view output rectangle"
+                                       : "the rectangle is empty inside the view output "
+                                         "rectangle");
+            continue;
+        }
+
+        plan.status = EditorPickStatus::Ok;
+        plan.resolved = true;
+        plan.viewResult = viewResult;
+        result.editorHitProxy = true;
+    }
+}
+
+Result<void> Renderer::FinishEditorPicks(const RenderScene& scene,
+                                         const GpuScene& gpuScene) noexcept {
+    bool any = false;
+    for (EditorPickPlan& plan : editorPicks_) {
+        if (!plan.resolved) {
+            RejectEditorPick(plan, "the view is not in the frame packet or is not drawn");
+        }
+
+        any = any || plan.status == EditorPickStatus::Ok;
+    }
+
+    if (!any) {
+        return Result<void>::Success();
+    }
+
+    // GPU Scene 행 → (장면 행, generation)이다(모음 CS가 hit proxy 값을 인스턴스 id로 바꾼다).
+    const uint32 gpuRows = gpuScene.InstanceCount();
+    if (auto resized = editorPickInstanceIds_.TryResize(static_cast<usize>(gpuRows) * 2u);
+        !resized) {
+        return resized;
+    }
+
+    for (uint32 row = 0; row < scene.RowCount(); ++row) {
+        const uint32 gpuRow = gpuScene.GpuRowOf(row);
+        if (scene.IsRowAlive(row) && gpuRow != NoGpuSceneRow && gpuRow < gpuRows) {
+            editorPickInstanceIds_[static_cast<usize>(gpuRow) * 2u] = row;
+            editorPickInstanceIds_[static_cast<usize>(gpuRow) * 2u + 1u] = scene.Generation(row);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuScene& gpuScene,
+                                           RenderViewResult& result, bool reflectionCapture,
+                                           uint32& skipped) noexcept {
+    result.hitProxyBatches.Clear();
+    result.selectionBatches.Clear();
+    result.editorSelection = false;
+    if (reflectionCapture || !result.view.editorView) {
+        result.editorHitProxy = false;
+        return Result<void>::Success();
+    }
+
+    // 반투명 section은 view가 허용할 때만이다(UE bAllowTranslucentPrimitivesInHitProxy — 49.4절).
+    const auto append = [&](Span<const uint32> rows, MeshPass pass,
+                            Array<InstanceBatch>& out) noexcept -> Result<void> {
+        auto appended = AppendInstanceBatches(scene, gpuScene, rows, pass, maxInstanceIndices_,
+                                              *allocator_, instanceIndices_, out, false,
+                                              &instanceCandidates_, InstanceCandidateUnculledGroup);
+        if (!appended) {
+            return Result<void>::Failure(appended.Error());
+        }
+
+        skipped += appended.Value();
+        return Result<void>::Success();
+    };
+    if (result.editorHitProxy) {
+        if (auto opaque =
+                append(result.visibleRows.View(), MeshPass::HitProxy, result.hitProxyBatches);
+            !opaque) {
+            return opaque;
+        }
+
+        if (result.view.editorAllowSelectTranslucent) {
+            if (auto translucent = append(result.visibleRows.View(), MeshPass::HitProxyTranslucent,
+                                          result.hitProxyBatches);
+                !translucent) {
+                return translucent;
+            }
+        }
+    }
+
+    // 선택 깊이(49.5절)는 보이는 선택·하위 선택 행의 hit proxy 항목 전부다(반투명 포함 — UE
+    // bUseSelectionOutline 기본 참).
+    editorSelectedRows_.Clear();
+    for (const uint32 row : result.visibleRows) {
+        if ((scene.Flags(row) & (RenderInstanceEditorSelected | RenderInstanceEditorSubdued)) !=
+            0) {
+            if (auto pushed = editorSelectedRows_.TryPushBack(row); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    if (!editorSelectedRows_.IsEmpty()) {
+        const MeshPass passes[] = {MeshPass::HitProxy, MeshPass::HitProxyTranslucent};
+        for (const MeshPass pass : passes) {
+            if (auto appended = append(editorSelectedRows_.View(), pass, result.selectionBatches);
+                !appended) {
+                return appended;
+            }
+        }
+
+        // UE EditorSelectionDepth는 컬하지 않는다(CM_None).
+        for (InstanceBatch& batch : result.selectionBatches) {
+            batch.pass = MeshPass::EditorSelection;
+            batch.cull = graphics::CullMode::None;
+        }
+
+        result.editorSelection = !result.selectionBatches.IsEmpty();
+    }
+
+    if (result.editorHitProxy || result.editorSelection) {
+        MakeEditorViewConstants(result.view, result.constants, result.editorConstants);
     }
 
     return Result<void>::Success();

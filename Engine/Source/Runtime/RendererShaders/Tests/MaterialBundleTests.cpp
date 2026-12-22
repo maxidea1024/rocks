@@ -148,11 +148,17 @@ TEST(RendererShaders_MaterialBundleCompleteness) {
                                        render::StaticMeshVertexInputName.hash,
                                        traits) == render::MaterialBundleState::Incomplete);
 
-    // 마스크·WPO는 그림자 depth 둘도 요구한다(26.5절 RS3b).
-    const shader::ShaderTypeName allPasses[] = {
-        render::DepthPassVertexType,     render::DepthPassPixelType,
-        render::ForwardOpaqueVertexType, render::ForwardOpaquePixelType,
-        render::ShadowDepthVertexType,   render::ShadowDepthPixelType};
+    // 마스크·WPO는 그림자 depth 둘도 요구한다(26.5절 RS3b). 마스크·양면·WPO·PDO는 hit proxy
+    // 머티리얼 셋도 요구한다(49장 SP-RN2 — HitProxyMaterialNeeded).
+    const shader::ShaderTypeName allPasses[] = {render::DepthPassVertexType,
+                                                render::DepthPassPixelType,
+                                                render::ForwardOpaqueVertexType,
+                                                render::ForwardOpaquePixelType,
+                                                render::ShadowDepthVertexType,
+                                                render::ShadowDepthPixelType,
+                                                render::HitProxyMaterialVertexType,
+                                                render::HitProxyMaterialPixelType,
+                                                render::EditorSelectionMaterialPixelType};
     BundleSet full(allPasses);
     REQUIRE(full.ready);
     CHECK(Judge(full, masked) == render::MaterialBundleState::Complete);
@@ -167,8 +173,8 @@ TEST(RendererShaders_MaterialBundleCompleteness) {
     CHECK(Judge(noShadow, masked) == render::MaterialBundleState::Incomplete);
     CHECK(Judge(noShadow, traits) == render::MaterialBundleState::Complete);
 
-    // WPO만 쓰면 DepthPassVertex와 Wireframe 머티리얼 둘(42.5c절 RN6c)만 있으면 되고, PDO는 depth
-    // 둘을 요구한다. 엔진 기본 머티리얼은 depth 넷을 모두 요구한다.
+    // WPO만 쓰면 DepthPassVertex와 Wireframe 머티리얼 둘(42.5c절 RN6c)·hit proxy 머티리얼 셋만
+    // 있으면 되고, PDO는 depth 둘을 요구한다. 엔진 기본 머티리얼은 depth 넷을 모두 요구한다.
     material::MaterialShaderTraitsFixed wpo = UnlitTraits();
     wpo.usesWpo = true;
     material::MaterialShaderTraitsFixed pdo = UnlitTraits();
@@ -176,10 +182,11 @@ TEST(RendererShaders_MaterialBundleCompleteness) {
     material::MaterialShaderTraitsFixed engineDefault = UnlitTraits();
     engineDefault.engineDefaultMaterial = true;
     const shader::ShaderTypeName vertexDepth[] = {
-        render::DepthPassVertexType,       render::ForwardOpaqueVertexType,
-        render::ForwardOpaquePixelType,    render::ShadowDepthVertexType,
-        render::ShadowDepthPixelType,      render::WireframeMaterialVertexType,
-        render::WireframeMaterialPixelType};
+        render::DepthPassVertexType,        render::ForwardOpaqueVertexType,
+        render::ForwardOpaquePixelType,     render::ShadowDepthVertexType,
+        render::ShadowDepthPixelType,       render::WireframeMaterialVertexType,
+        render::WireframeMaterialPixelType, render::HitProxyMaterialVertexType,
+        render::HitProxyMaterialPixelType,  render::EditorSelectionMaterialPixelType};
     BundleSet vertexOnly(vertexDepth);
     REQUIRE(vertexOnly.ready);
     CHECK(Judge(vertexOnly, wpo) == render::MaterialBundleState::Complete);

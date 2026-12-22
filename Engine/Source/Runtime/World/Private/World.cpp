@@ -385,6 +385,10 @@ bool World::CanMutate() const noexcept {
            state_ == WorldState::EndingPlay;
 }
 
+bool World::CanAdoptLevelNow() const noexcept {
+    return hookDepth_ == 0 || hookDepth_ == levelStreamingHookDepth_;
+}
+
 // --- 초기화·시작 ---
 
 Result<void> World::Initialize() noexcept {

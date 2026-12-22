@@ -70,6 +70,12 @@ TEST(ShaderCore_VirtualPathGrammar) {
     CHECK(info.root == ShaderVirtualRoot::Plugin && info.pluginName == "Sample" && info.shared);
     REQUIRE(CheckShaderVirtualPath("/Project/Lib/Common.rsh", info));
     CHECK(info.root == ShaderVirtualRoot::Project && info.extension == "rsh");
+    // 외부 원문 루트: include 대상(.h·.rsh)만, Shared 판정 없음(ShaderSystem 개정 84).
+    REQUIRE(CheckShaderVirtualPath("/ThirdParty/FidelityFX/api/internal/gpu/ffx_core.h", info));
+    CHECK(info.root == ShaderVirtualRoot::ThirdParty && info.pluginName == "FidelityFX" &&
+          info.extension == "h" && !info.shared);
+    REQUIRE(CheckShaderVirtualPath("/ThirdParty/Lib/Shared/A.rsh", info));
+    CHECK(info.root == ShaderVirtualRoot::ThirdParty && !info.shared);
 
     const struct {
         const char* path;
@@ -84,7 +90,11 @@ TEST(ShaderCore_VirtualPathGrammar) {
                    {"/Plugin/Bad.Name/Test.rsf", ShaderVirtualPathError::InvalidPath},
                    {"/Plugin/Sample", ShaderVirtualPathError::InvalidPath},
                    {"/Engine/Test.usf", ShaderVirtualPathError::InvalidExtension},
-                   {"/Engine/Shared/Types.rsh", ShaderVirtualPathError::InvalidExtension}};
+                   {"/Engine/Shared/Types.rsh", ShaderVirtualPathError::InvalidExtension},
+                   {"/ThirdParty/Lib/Entry.rsf", ShaderVirtualPathError::InvalidExtension},
+                   {"/ThirdParty/Lib/a.hlsl", ShaderVirtualPathError::InvalidExtension},
+                   {"/ThirdParty/Bad.Name/a.h", ShaderVirtualPathError::InvalidPath},
+                   {"/ThirdParty/Lib", ShaderVirtualPathError::InvalidPath}};
     for (const auto& entry : invalid) {
         const ShaderVirtualPathCheck checked = CheckShaderVirtualPath(entry.path, info);
         CHECK(checked.error == entry.error && checked.reason[0] != '\0' && !checked.pathTooLong);
@@ -102,6 +112,11 @@ TEST(ShaderCore_VirtualPathGrammar) {
     CHECK(CheckShaderVirtualDirectory("/Engine/").error ==
           ShaderVirtualPathError::InvalidDirectory);
     CHECK(CheckShaderVirtualDirectory("/Plugin/").error ==
+          ShaderVirtualPathError::InvalidDirectory);
+    CHECK(CheckShaderVirtualDirectory("/ThirdParty/FidelityFX"));
+    CHECK(CheckShaderVirtualDirectory("/ThirdParty/").error ==
+          ShaderVirtualPathError::InvalidDirectory);
+    CHECK(CheckShaderVirtualDirectory("/ThirdParty/Fidelity.FX").error ==
           ShaderVirtualPathError::InvalidDirectory);
 }
 

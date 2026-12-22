@@ -1,0 +1,18 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "1.0",
+  "friendlyName": "NVIDIA DLSS",
+  "description": "NVIDIA DLSS Super Resolution as the Dlss temporal upscaler (D3D11, D3D12 and Vulkan). Needs the NVIDIA DLSS SDK from ThirdPartyBootstrap and render.dlss.project_id.",
+  "category": "Rendering",
+  "enabledByDefault": false,
+  "modules": [
+    {
+      "name": "NvidiaDlssUpscaler",
+      "type": "Runtime",
+      "loadingPhase": "Default",
+      "platforms": ["Windows"]
+    }
+  ],
+  "platforms": ["Windows"]
+}

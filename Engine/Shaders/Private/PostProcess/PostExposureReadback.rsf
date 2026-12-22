@@ -1,0 +1,34 @@
+// 노출 readback 판 CS다(엔진 셰이더 타입 PostExposureReadbackCompute — Docs/Design/Renderer 51.4.1절 PP1a, UE
+// EnqueueExposureBufferReadback이 복사하는 EyeAdaptationBuffer 두 칸). 노출 texel(RGBA32Float 1×1 — float 넷)과 평균
+// 지역 노출(AverageLocalExposure 1×1의 x — 51.4.3절 PP1c1)을 bit 그대로 RGBA8 8×1 판에 쓴다: texel i = float i의 byte 넷(R = 하위, 작은 끝) ÷ 255,
+// 쓰지 않는 texel은 0. 장치 readback(4 byte texel RenderTarget)으로 CPU가 읽는다. CPU 부호화는
+// Renderer/PostExposureReadback.h다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+
+#define POST_EXPOSURE_READBACK_WIDTH 8
+#define POST_EXPOSURE_READBACK_FLOATS 5
+
+Texture2D<float4> Exposure;
+Texture2D<float4> AverageLocalExposure;
+ROCKS_IMAGE_FORMAT(rgba8) RWTexture2D<float4> ExposureReadbackTarget;
+
+[numthreads(POST_EXPOSURE_READBACK_WIDTH, 1, 1)]
+void PostExposureReadbackCompute(uint groupIndex : SV_GroupIndex) {
+    const float4 exposure = Exposure.Load(int3(0, 0, 0));
+    float value = 0.0;
+    if (groupIndex == 0u) {
+        value = exposure.x;
+    } else if (groupIndex == 1u) {
+        value = exposure.y;
+    } else if (groupIndex == 2u) {
+        value = exposure.z;
+    } else if (groupIndex == 3u) {
+        value = exposure.w;
+    } else if (groupIndex == 4u) {
+        value = AverageLocalExposure.Load(int3(0, 0, 0)).x;
+    }
+
+    const uint bits = groupIndex < POST_EXPOSURE_READBACK_FLOATS ? asuint(value) : 0u;
+    const uint4 bytes = uint4(bits & 0xFFu, (bits >> 8) & 0xFFu, (bits >> 16) & 0xFFu, bits >> 24);
+    ExposureReadbackTarget[uint2(groupIndex, 0)] = float4(bytes) / 255.0;
+}

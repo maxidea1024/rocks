@@ -30,6 +30,8 @@ Result<StorageImageFormat> StorageImageFormatOf(graphics::PixelFormat format) no
         return Result<StorageImageFormat>::Success(StorageImageFormat::Rg32f);
     case PixelFormat::RG11B10Ufloat:
         return Result<StorageImageFormat>::Success(StorageImageFormat::R11g11b10f);
+    case PixelFormat::R8Unorm:
+        return Result<StorageImageFormat>::Success(StorageImageFormat::R8);
     default:
         return Result<StorageImageFormat>::Failure(ErrorCode::Unsupported);
     }

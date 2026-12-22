@@ -161,10 +161,17 @@ Result<void> RendererGpu::AddLightFunctionAtlasPasses(
         auto pipeline = cache.FindOrCreate(request);
         auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
         auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-            material->textures.Size() * MaterialStageCount + 1);
-        bool recorded = pipeline && drawMaterial && textureBindings;
+            material->textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1);
+        auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
+            material->sparseVolumeSlots.Size() * MaterialStageCount + 1);
+        bool recorded = pipeline && drawMaterial && textureBindings && sparseBindings;
         uint32 textureCount = 0;
         for (usize index = 0; recorded && index < material->textures.Size(); ++index) {
+            // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
+            if (material->textures[index].IsNull()) {
+                continue;
+            }
+
             auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
                                              material->textures[index]);
             recorded = texture.IsOk();
@@ -182,6 +189,14 @@ Result<void> RendererGpu::AddLightFunctionAtlasPasses(
             }
         }
 
+        // SVT는 프레임 0이다(48.10절 4).
+        uint32 sparseVolumeCount = 0;
+        recorded =
+            recorded && AppendMaterialSparseVolumeBindings(
+                            graph, accesses, graphics::ResourceAccess::SrvGraphics, *material,
+                            shaders, 0, textureBindings.Value().Data(), textureCount,
+                            sparseBindings.Value().Data(), sparseVolumeCount, nullptr)
+                            .IsOk();
         if (!recorded) {
             if (!material->recordFailureReported) {
                 Log::Error(LogRenderer,
@@ -226,6 +241,8 @@ Result<void> RendererGpu::AddLightFunctionAtlasPasses(
 
         bound.textures = textureBindings.Value().Data();
         bound.textureCount = textureCount;
+        bound.sparseVolumes = sparseBindings.Value().Data();
+        bound.sparseVolumeCount = sparseVolumeCount;
         // slot 밖 texel은 읽지 않으므로 남은 slice는 그대로 둔다(DontCare).
         target.load = GraphLoadAction::DontCare;
         accesses.ColorTarget(target);

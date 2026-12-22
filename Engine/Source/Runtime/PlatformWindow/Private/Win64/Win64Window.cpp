@@ -791,6 +791,7 @@ public:
         resizable_ = desc.resizable;
         minimizable_ = desc.minimizable;
         maximizable_ = desc.maximizable;
+        showMaximizedPending_ = desc.initiallyMaximized && desc.resizable && desc.maximizable;
         DWORD style = desc.resizable ? WS_OVERLAPPEDWINDOW
                                      : (WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX);
         // 모달 창은 최소화·최대화 단추가 없다(owner가 막힌 채 숨으면 돌아올 길이 없다 — 41.3절,
@@ -933,7 +934,7 @@ public:
         }
 
         if (desc.visible) {
-            ShowWindow(window_, SW_SHOW);
+            ShowWindow(window_, TakeFirstShowCommand(SW_SHOW));
             UpdateWindow(window_);
         }
 
@@ -1591,9 +1592,20 @@ public:
         // 허용하고, 사용자가 다른 앱으로 옮겼으면 SetForegroundWindow가 실패해 작업 표시줄 단추만
         // 깜빡인다(강제하지 않는다 — Docs/Design/SplashScreen 9.4절).
         // 최소화된 창은 되살린다(모달을 앞으로 가져올 때 — 41.3절).
-        ShowWindow(window_, IsIconic(window_) ? SW_RESTORE : SW_SHOW);
+        ShowWindow(window_, TakeFirstShowCommand(IsIconic(window_) ? SW_RESTORE : SW_SHOW));
         UpdateWindow(window_);
         (void)SetForegroundWindow(window_);
+    }
+
+    // 처음 보이는 명령이다: 처음 최대화가 남았으면 SW_SHOWMAXIMIZED로 한 번만 바꾼다
+    // (WindowDesc::initiallyMaximized).
+    int TakeFirstShowCommand(int command) noexcept {
+        if (!showMaximizedPending_) {
+            return command;
+        }
+
+        showMaximizedPending_ = false;
+        return SW_SHOWMAXIMIZED;
     }
 
     Result<void> DrawAttention(WindowAttention request) noexcept override {
@@ -2796,6 +2808,8 @@ private:
     bool resizable_ = true;
     bool minimizable_ = true;
     bool maximizable_ = true;
+    // 처음 보일 때 최대화할지다(WindowDesc::initiallyMaximized — 한 번 보이면 끈다).
+    bool showMaximizedPending_ = false;
     bool active_ = false;
     input::MouseCursor cursorShape_ = input::MouseCursor::Arrow;
     HINSTANCE instance_ = nullptr;

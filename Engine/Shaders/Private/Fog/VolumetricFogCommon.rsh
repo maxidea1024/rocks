@@ -5,6 +5,7 @@
 #define ROCKS_VOLUMETRIC_FOG_COMMON_RSH
 
 #include "/Engine/Generated/RendererShaders/HeightFogConstants.rsh"
+#include "/Engine/Private/Common/AlphaHoldout.rsh"
 #include "/Engine/Private/Common/TextureLoadFilter.rsh"
 
 // 볼륨 안개를 적용하는가다(꺼지면 나머지 칸은 읽지 않는다).
@@ -100,6 +101,12 @@ float4 CombineVolumetricFog(float4 fog, float2 svPosInView, float viewDepth, flo
 #endif
         volume.rgb /= max(preExposure, 1.0e-10);
         result = float4(volume.rgb + fog.rgb * volume.a, volume.a * fog.a);
+    }
+
+    // 안개 holdout(46.6절 HO3 — UE CombineVolumetricFog HeightFogCommon.ush:576–581, 볼륨 안개가 없어도)은
+    // 볼륨 조회와 받은 안개의 색을 버린다(투과 그대로).
+    if (HeightFogHoldoutActive()) {
+        result.rgb = float3(0.0, 0.0, 0.0);
     }
 
     return result;

@@ -122,6 +122,10 @@ struct RenderLightDesc {
     // 빛이 subsurface profile 표면을 지나가는가(UE bTransmission — Renderer 32.6.19절)다. 그림자
     // 광원에서만 효과가 있다(UE Transmission()).
     bool transmission = false;
+    // 물체별 반투명 그림자를 만드는가(UE bCastTranslucentShadows — Renderer 52.12절 TLV6c, 그림자
+    // 광원에서만 효과가 있다)다. 컴포넌트를 읽는 쪽이 채운다(World 기본 directional 참·나머지
+    // 거짓).
+    bool castTranslucentShadows = false;
     // 사용자 bias·slope bias(UE GetUserShadowBias·GetUserShadowSlopeBias — 0–10), 해상도 배율,
     // 그림자 경계 선명도(UE ShadowSharpen 0–1)다.
     float shadowBias = RenderLightDefaultShadowBias;
@@ -139,6 +143,8 @@ struct RenderLightDesc {
     // bCastVolumetricShadow)다(Renderer 40.5a절 VF1).
     float volumetricScatteringIntensity = 1.0f;
     bool castVolumetricShadow = false;
+    // 반투명 조명 볼륨에 주입하는가다(UE bAffectTranslucentLighting — Renderer 52.6절 TLV2).
+    bool affectTranslucentLighting = true;
     // directional CSM(UE DynamicShadowDistanceMovableLight·DynamicShadowCascades·
     // CascadeDistributionExponent·CascadeTransitionFraction·ShadowCascadeBiasDistribution)이다.
     double dynamicShadowDistance = RenderLightDefaultDynamicShadowDistance;
@@ -257,6 +263,9 @@ struct RenderHeightFogDesc {
     bool renderInMainPass = true;
     bool visibleInReflectionCaptures = true;
     bool visibleInRealTimeSkyCaptures = true;
+    // holdout이다(UE bHoldout — Renderer 46.6절 HO3). 출력 알파를 전파하고 primitive holdout을 켠
+    // view에서 안개 색을 버리고(투과 그대로) 안개 자리를 뚫는다.
+    bool holdout = false;
 };
 
 // 장면 sky atmosphere 값이다(Renderer 28.5절 RS5d — UE FAtmosphereSetup::InternalInit 변환 뒤 값,
@@ -300,6 +309,9 @@ struct RenderSkyAtmosphereDesc {
     float transmittanceMinLightElevationAngle = -90.0f;
     // 거짓이면 하늘 pass를 그리지 않는다(LUT는 만든다 — UE bRenderInMainPass).
     bool renderInMainPass = true;
+    // holdout이다(UE bHoldout — Renderer 46.6절 HO3). 출력 알파를 전파하는 view에서 하늘 자리를
+    // 뚫고(holdout을 켠 view는 하늘·AP 빛도 버린다), AP 볼륨 내산란은 늘 0이다(UE와 같다).
+    bool holdout = false;
 };
 
 // 볼륨 구름 추적 최대 거리 방식이다(UE EVolumetricCloudTracingMaxDistanceMode).

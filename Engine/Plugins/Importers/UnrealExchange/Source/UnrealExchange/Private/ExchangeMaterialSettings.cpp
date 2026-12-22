@@ -83,8 +83,8 @@ constexpr ExchangeSettingRow DomainValues[] = {
     Unmapped("MD_RuntimeVirtualTexture"),
 };
 
-// UE EBlendMode(EngineTypes.h — 별칭 값 이름 둘 포함) → BlendMode. AlphaHoldout은 Rocks 값이
-// TODO(MPQ-AlphaHoldout)라 없는 값, ColoredTransmittance는 Translucent다(8.8절 3번).
+// UE EBlendMode(EngineTypes.h — 별칭 값 이름 둘 포함) → BlendMode. ColoredTransmittance는
+// Translucent다(8.8절 3번).
 constexpr ExchangeSettingRow BlendValues[] = {
     EnumValue("BLEND_Opaque", "Opaque"),
     EnumValue("BLEND_Masked", "Masked"),
@@ -92,7 +92,7 @@ constexpr ExchangeSettingRow BlendValues[] = {
     EnumValue("BLEND_Additive", "Additive"),
     EnumValue("BLEND_Modulate", "Modulate"),
     EnumValue("BLEND_AlphaComposite", "AlphaComposite"),
-    Unmapped("BLEND_AlphaHoldout"),
+    EnumValue("BLEND_AlphaHoldout", "AlphaHoldout"),
     EnumValue(ColoredTransmittanceName, "Translucent"),
     EnumValue("BLEND_TranslucentGreyTransmittance", "Translucent"),
     EnumValue("BLEND_ColoredTransmittanceOnly", "Modulate"),

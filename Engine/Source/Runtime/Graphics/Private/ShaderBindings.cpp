@@ -333,12 +333,20 @@ Result<void> ResolvePipelineSlots(Span<const DeviceShaderCode* const> stages,
                     continue;
                 }
 
-                if (!compute) {
-                    why = "is a UAV in a graphics stage (UAVs are compute only)";
+                const bool texture = IsTextureShape(resource.shape);
+                // 그래픽 단계 UAV는 PS storage image만이다(ShaderSystem 7.2절 13항 개정 88 —
+                // 워커가 pixelStorage 요구 타입에만 허용한다).
+                if (!compute && (stage != ShaderStage::Pixel || !texture ||
+                                 resource.kind != ShaderResourceKind::StorageImage)) {
+                    why = "is a UAV in a graphics stage (only pixel shader storage textures may "
+                          "write outside compute)";
                     break;
                 }
 
-                const bool texture = IsTextureShape(resource.shape);
+                if (!compute) {
+                    out.pixelWriteTextures = true;
+                }
+
                 const int32 slot = texture ? FindName(names.writableTextures, name)
                                            : FindName(names.writableBuffers, name);
                 if (slot < 0) {
@@ -388,6 +396,32 @@ Result<void> ResolvePipelineSlots(Span<const DeviceShaderCode* const> stages,
 
             out.bindings[out.count++] = binding;
         }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> CheckPixelWriteTextures(const DeviceCaps& caps, const PipelineSlots& slots,
+                                     char (&error)[PipelineSlotErrorBytes]) noexcept {
+    if (!slots.pixelWriteTextures) {
+        return Result<void>::Success();
+    }
+
+    uint32 images = 0;
+    for (uint32 index = 0; index < slots.count; ++index) {
+        const PipelineSlotBinding& binding = slots.bindings[index];
+        images +=
+            binding.stage == ShaderStage::Pixel && binding.role == PipelineSlotRole::WritableTexture
+                ? 1u
+                : 0u;
+    }
+
+    if (!caps.features.pixelStores || images > caps.limits.pixel.storageImages) {
+        (void)snprintf(error, sizeof(error),
+                       "the pixel shader writes %u storage textures but the device %s", images,
+                       caps.features.pixelStores ? "allows fewer pixel storage images"
+                                                 : "has no pixel shader storage writes");
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     return Result<void>::Success();

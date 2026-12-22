@@ -1,0 +1,33 @@
+// 편집 hit proxy·선택 깊이 pass다(엔진 셰이더 타입 HitProxyVertex·HitProxyPixel·EditorSelectionPixel —
+// Docs/Design/Renderer 49.4·49.5절 SP-RN2, UE FHitProxyVS·FHitProxyPS의 기본 머티리얼 경로). 마스크·양면·WPO·PDO가
+// 아닌 section을 머티리얼 없이 그린다(위치 식은 위치 전용 depth와 같다). View 상수는 jitter 없는 편집 view
+// 상수(출력 크기)다.
+
+#define VERTEX_INPUT_POSITION_ONLY 1
+#define VERTEX_INPUT_MATERIAL_PASS 0
+#include "/Engine/Generated/VertexInput.rsh"
+#include "/Engine/Private/Editor/EditorPickCommon.rsh"
+
+// 위치와 GPU Scene 행이다(단계 사이 struct 규칙 — 셰이더 시스템 7.2절 7항).
+struct HitProxyVaryings {
+    precise float4 position : SV_Position;
+    nointerpolation uint instanceIndex : TEXCOORD0;
+};
+
+HitProxyVaryings HitProxyVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    const uint instanceIndex = GpuSceneInstanceIndex(instanceId);
+    const GpuSceneInstance instance = LoadGpuSceneInstance(instanceIndex);
+    HitProxyVaryings varyings;
+    varyings.position =
+        GpuSceneClipPosition(GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input)));
+    varyings.instanceIndex = instanceIndex;
+    return varyings;
+}
+
+float4 HitProxyPixel(HitProxyVaryings varyings) : SV_Target0 {
+    return EditorHitProxyColor(varyings.instanceIndex);
+}
+
+float4 EditorSelectionPixel(HitProxyVaryings varyings) : SV_Target0 {
+    return EditorSelectionCodeColor(varyings.instanceIndex);
+}

@@ -5,6 +5,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Renderer/MaterialVertexLayout.h>
 
 namespace rocks::render {
 
@@ -35,7 +36,8 @@ struct TerrainLodIndexRange {
 // (Docs/Design/Renderer 45.2.3·45.2.7절 TNR1b1 — UE FLandscapeSharedBuffers). 정점은 UByte4(x, y,
 // subX, subY)이고 순서는 subY → subX → y → x다. LOD n의 index는 xy가 0…(SubsectionSizeVerts >> n)
 // − 1인 정점 격자의 사각형마다 삼각형 둘 (i00, i11, i10)·(i00, i01, i11)이다(UE winding 그대로).
-// index 자료는 LOD 순으로 이어 두고 lods[n]이 그 범위다. GPU 버퍼는 TNR1b3이 LOD마다 만든다.
+// index 자료는 LOD 순으로 이어 두고 lods[n]이 그 범위다. GPU에는 이은 index 버퍼 하나로
+// 올린다(TerrainGeometryCache — 45.2.10절).
 //
 // 사용 예:
 //   TerrainSharedGeometry geometry(allocator);
@@ -62,5 +64,17 @@ struct TerrainSharedGeometry {
 ROCKS_RENDERER_API Result<void> BuildTerrainSharedGeometry(uint32 subsectionSizeQuads,
                                                            uint32 numSubsections,
                                                            TerrainSharedGeometry& out) noexcept;
+
+// 지형 정점 하나의 byte 수다(UByte4 — x, y, subX, subY).
+inline constexpr uint32 TerrainVertexStride = 4;
+
+// 지형 정점 입력의 장치 정점 배치다(Docs/Design/Renderer 45.2.10절 TNR1b3b1): location 0(위치)
+// UByte4(정수 — 셰이더 uint4), stride 4, 공유 기하 정점 버퍼 stream 하나다. 위치 전용·머티리얼
+// pass가 같은 배치를 쓴다(지형 셰이더는 location 0만 읽는다).
+//
+// 사용 예:
+//   MaterialVertexLayout layout;
+//   BuildTerrainVertexLayout(layout);   // layout.attributes[0].format == UByte4
+ROCKS_RENDERER_API void BuildTerrainVertexLayout(MaterialVertexLayout& out) noexcept;
 
 } // namespace rocks::render

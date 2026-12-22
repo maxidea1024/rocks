@@ -95,7 +95,9 @@ float4 HeightFogShade(float2 pixelCenter, float depth) {
         fog = float4(localFog.rgb + fog.rgb * localFog.a, localFog.a * fog.a);
     }
 
-    return float4(fog.rgb * preExposure, fog.a);
+    // 출력 알파 전파(46.6절 HO3 — UE HeightFogPixelShader.usf:207–216)면 alpha는 coverage(1 − 투과)다(blend가
+    // InvSrcAlpha — EnvironmentAlphaBlend).
+    return float4(fog.rgb * preExposure, ViewPropagatesAlpha() ? 1.0 - fog.a : fog.a);
 }
 
 #if defined(MSAA_SAMPLE_COUNT)

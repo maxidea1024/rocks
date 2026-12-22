@@ -140,6 +140,42 @@ TEST(Plume_EngineTypes) {
     REQUIRE(members.Size() == 1);
     CHECK(members[0].name == "ID");
     CHECK(members[0].type == PlumeTypes::Int);
+    CHECK(!PlumeTypeRegistry::ClearsEachFrame(emitterId.Value()));
+}
+
+TEST(Plume_EngineSpawnTypes) {
+    // 생성 정보(UE FNiagaraSpawnInfo — clearEachFrame)와 난수 정보(UE FNiagaraRandInfo — 마커
+    // 없음) struct의 성분 차례·offset·크기다(06.12.23절 PU4f5a).
+    REQUIRE(RegisterPlumeEngineTypes());
+    auto spawnInfo = PlumeTypeRegistry::Find(PlumeSpawnInfoTypeName);
+    REQUIRE(spawnInfo);
+    const Span<const PlumeStructMember> spawn = PlumeTypeRegistry::StructMembers(spawnInfo.Value());
+    REQUIRE(spawn.Size() == 4);
+    CHECK(spawn[0].name == "Count" && spawn[0].type == PlumeTypes::Int);
+    CHECK(spawn[1].name == "InterpStartDt" && spawn[1].type == PlumeTypes::Float);
+    CHECK(spawn[2].name == "IntervalDt" && spawn[2].type == PlumeTypes::Float);
+    CHECK(spawn[3].name == "SpawnGroup" && spawn[3].type == PlumeTypes::Int);
+    const PlumeTypeLayout* spawnLayout = PlumeTypeRegistry::Layout(spawnInfo.Value());
+    REQUIRE(spawnLayout != nullptr);
+    CHECK(spawnLayout->valueBytes == 16);
+    REQUIRE(spawnLayout->int32Offsets.Size() == 2 && spawnLayout->floatOffsets.Size() == 2);
+    CHECK(spawnLayout->int32Offsets[0] == 0 && spawnLayout->int32Offsets[1] == 12);
+    CHECK(spawnLayout->floatOffsets[0] == 4 && spawnLayout->floatOffsets[1] == 8);
+    CHECK(PlumeTypeRegistry::ClearsEachFrame(spawnInfo.Value()));
+
+    auto randInfo = PlumeTypeRegistry::Find(PlumeRandInfoTypeName);
+    REQUIRE(randInfo);
+    const Span<const PlumeStructMember> rand = PlumeTypeRegistry::StructMembers(randInfo.Value());
+    REQUIRE(rand.Size() == 3);
+    CHECK(rand[0].name == "Seed1" && rand[1].name == "Seed2" && rand[2].name == "Seed3");
+    for (const PlumeStructMember& member : rand) {
+        CHECK(member.type == PlumeTypes::Int);
+    }
+
+    const PlumeTypeLayout* randLayout = PlumeTypeRegistry::Layout(randInfo.Value());
+    REQUIRE(randLayout != nullptr);
+    CHECK(randLayout->valueBytes == 12);
+    CHECK(!PlumeTypeRegistry::ClearsEachFrame(randInfo.Value()));
 }
 
 TEST(Plume_AttributeDefaultTable) {

@@ -57,6 +57,16 @@ internal static class PublicHeaderCheckTests
             gammaCheck.Unity == UnityMode.Off && gammaCheck.PchUsage == PchUsage.Off,
             "a check module depends only on its module and compiles each header alone without unity or PCH");
 
+        // Public 폴더가 없는 모듈(공개 헤더 없음 — git은 빈 폴더를 두지 않는다)은 검사 모듈이 없고 오류도 아니다.
+        string deltaSource = Write("delta/delta.cpp", "int DeltaValue() noexcept { return 4; }\n");
+        List<NativeModuleInput> withoutPublic =
+        [
+            Library("Delta", deltaSource),
+            new() { Name = "DeltaApp", Kind = NativeModuleKind.Executable, Sources = [appSource], PublicDependencies = ["Delta"] }
+        ];
+        IReadOnlyList<string> deltaChecks = PublicHeaderChecks.Add(withoutPublic, ["DeltaApp"], Path.Combine(root, "out-delta"), toolchain);
+        Require(deltaChecks.Count == 0, "a module without a Public folder gets no check module: " + string.Join(", ", deltaChecks));
+
         var builder = new NativeBuildEngine();
         NativeBuildRequest Request(List<NativeModuleInput> modules, IReadOnlyList<string> checkNames, string folder) => new()
         {

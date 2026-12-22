@@ -7,17 +7,20 @@
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorTargets.h>
 #include <Localization/Loc.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <ToolElements/PropertyGrid/PropertyGridValueWidth.h>
+#include <UiFramework/Application/Platform.h>
 
 // 클래스 배치 함수가 받는 작성기다(Docs/Design/RocksStrata 29장 STD112·ST6d 세부 2 — UE
 // IDetailLayoutBuilder). 등록부는 InspectorClassLayout.h다.
 namespace rocks::ui {
 
 class Element;
+class TextShaper;
 
 } // namespace rocks::ui
 
@@ -62,9 +65,13 @@ using InspectorRowFactory = Delegate<Result<SharedPtr<ui::Element>>(Allocator&)>
 // makeWholeRow가 있으면 이름·값 칸 대신 한 행 전체다. 없으면 makeValue가 필수이고 makeName이 비면
 // 기본 이름 칸 (name)이다. visible·enabled(비면 참)는 짓기와 다시 읽기(revision 통지)마다 묻는다 —
 // 보임이 바뀌면 다시 짓고 활성만 바뀌면 행 상태만 고친다. copy·paste(비면 메뉴 없음)·canPaste(비면
-// paste가 있으면 참)는 행 메뉴·Shift 누름 복사·붙여넣기다. 사용자 정의 행에는 되돌리기·편집 조건이
-// 없다. 값은 Inspector가 모른다 — 요소 안 값 갱신은 배치 주인이 자기 문서 구독으로 한다. delegate는
-// 보기가 놓일 때까지 불릴 수 있다(잡은 상태의 수명은 배치 주인 몫 — 인스턴스 배치).
+// paste가 있으면 참)는 행 메뉴·Shift 누름 복사·붙여넣기이고 canCopy(비면 copy가 있으면 참 — UE
+// CopyAction의 CanExecute)가 복사 켜짐이다. reset이 있으면 행에 되돌리기 화살표가 생기고
+// resetVisible(비면 참)이 보임이다(UE OverrideResetToDefault — 29장 ST6d5). 누르면 reset을
+// 부른다(쓰기와 Transaction 제목은 배치 주인 몫). 행이 꺼지면 화살표도 꺼진다. 사용자 정의 행에는
+// 편집 조건이 없다. 값은 Inspector가 모른다 — 요소 안 값 갱신은 배치 주인이 자기 문서 구독으로
+// 한다. delegate는 보기가 놓일 때까지 불릴 수 있다(잡은 상태의 수명은 배치 주인 몫 — 인스턴스
+// 배치).
 //
 // 사용 예(섹션 행 — 이름 칸은 기본, 값 칸은 콤보):
 //   InspectorCustomRow row;
@@ -87,6 +94,21 @@ struct InspectorCustomRow {
     Delegate<void()> copy{};
     Delegate<void()> paste{};
     Delegate<bool()> canPaste{};
+    Delegate<bool()> canCopy{};
+    Delegate<void()> reset{};
+    Delegate<bool()> resetVisible{};
+};
+
+// 사용자 정의 행 공장이 보기와 같은 모양으로 위젯을 만들 재료다(29장 ST6d5 — UE
+// IDetailLayoutBuilder::GetDetailFont·GetThumbnailPool). 짓기 동안 원본이 채운다. shaper는
+// SharedPtr 사본이라 행 위젯이 보기보다 오래 살아도 안전하다. 보기가 다시 지어지면 행 공장이 다시
+// 불리므로 배치 함수는 짓기마다 RowUi()를 다시 읽는다(지난 짓기의 값을 쥐지 않는다). assets는 에셋
+// 칸 (InspectorObjectEntryBox)이 쓰는 에셋 문맥이다.
+struct InspectorRowUi {
+    SharedPtr<ui::TextShaper> shaper{};
+    ui::Platform platform{};
+    float fontSize = 0;
+    InspectorAssetContext assets{};
 };
 
 // 사용자 정의 묶음이다(29장 ST6d4 — UE IDetailCategoryBuilder::AddCustomBuilder 한 단계). 머리 행은
@@ -244,6 +266,21 @@ public:
         refreshSignal_ = Move(signal);
     }
 
+    // 사용자 정의 행 공장의 UI 재료다(짓기마다 원본이 채운다 — 비었으면 shaper가 null).
+    //
+    // 사용 예(배치 함수가 행 공장에 넘김):
+    //   const InspectorRowUi ui = layout.RowUi();
+    //   row.makeValue = InspectorRowFactory::CreateLambda(
+    //       [this, ui](Allocator& allocator) noexcept { return MakeSlotValue(allocator, ui); });
+    const InspectorRowUi& RowUi() const noexcept {
+        return rowUi_;
+    }
+
+    // 원본이 짓기 전에 부른다(배치 함수가 부르지 않는다).
+    void SetRowUi(const InspectorRowUi& ui) noexcept {
+        rowUi_ = ui;
+    }
+
     const TypeLease& BaseType() const noexcept {
         return base_;
     }
@@ -374,6 +411,7 @@ private:
     Array<Section> sections_;
     Array<Custom> customs_;
     WeakPtr<InspectorRefreshSignal> refreshSignal_;
+    InspectorRowUi rowUi_{};
 };
 
 } // namespace rocks::editor

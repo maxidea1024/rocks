@@ -71,7 +71,7 @@ ROCKS_SUBSURFACE_FLOAT SubsurfaceDualSpecularOpacityThreshold = 0.1f;
 ROCKS_SUBSURFACE_FLOAT SubsurfaceDualSpecularFadeScale = 10.0f;
 ROCKS_SUBSURFACE_FLOAT SubsurfaceDualSpecularMinRoughness = 0.02f;
 
-// View 상수 subsurfaceViewFlags bit다(32.6.13절 RS9b2a). DualSpecular: profile 반사가 atlas의 이중
+// View 상수 viewFlags의 subsurface bit다(32.6.13절 RS9b2a). DualSpecular: profile 반사가 atlas의 이중
 // lobe다(Deferred view — UE FORWARD_SHADING 0, 그 view의 반투명 pass 포함). Forward+ view는 단일
 // lobe다. Scattering: 산란 분리·재합성이 켜진 view다(RS9b2b).
 ROCKS_SUBSURFACE_UINT SubsurfaceViewDualSpecular = 1;

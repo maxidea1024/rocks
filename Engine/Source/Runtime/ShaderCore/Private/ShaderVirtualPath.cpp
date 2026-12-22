@@ -8,6 +8,7 @@ namespace virtual_path_detail {
 constexpr StringView EngineRootName("Engine");
 constexpr StringView ProjectRootName("Project");
 constexpr StringView PluginRootName("Plugin");
+constexpr StringView ThirdPartyRootName("ThirdParty");
 constexpr StringView EntryExtension("rsf");
 constexpr StringView IncludeExtension("rsh");
 constexpr StringView SharedExtension("h");
@@ -18,7 +19,7 @@ bool IsVirtualPathCharacter(char value) noexcept {
            (value >= '0' && value <= '9') || value == '_' || value == '.' || value == '-';
 }
 
-// 플러그인 이름이다(가상 디렉터리에 '.'이 없어야 하므로 '.'를 뺀다).
+// 플러그인·외부 라이브러리 이름이다(가상 디렉터리에 '.'이 없어야 하므로 '.'를 뺀다).
 bool IsPluginName(StringView name) noexcept {
     if (name.IsEmpty() || name.ByteCount() > MaxShaderPluginNameBytes) {
         return false;
@@ -126,13 +127,16 @@ ShaderVirtualPathCheck CheckShaderVirtualPath(StringView path,
         rootCount = 1;
         info.root =
             first == EngineRootName ? ShaderVirtualRoot::Engine : ShaderVirtualRoot::Project;
-    } else if (first == PluginRootName && count > 1 && IsPluginName(second)) {
+    } else if ((first == PluginRootName || first == ThirdPartyRootName) && count > 1 &&
+               IsPluginName(second)) {
         rootCount = 2;
-        info.root = ShaderVirtualRoot::Plugin;
+        info.root =
+            first == PluginRootName ? ShaderVirtualRoot::Plugin : ShaderVirtualRoot::ThirdParty;
         info.pluginName = second;
     } else {
         return Fail(ShaderVirtualPathError::InvalidPath,
-                    "virtual shader path must be under /Engine, /Project or /Plugin/<name>");
+                    "virtual shader path must be under /Engine, /Project, /Plugin/<name> or "
+                    "/ThirdParty/<name>");
     }
 
     if (count <= rootCount) {
@@ -141,8 +145,18 @@ ShaderVirtualPathCheck CheckShaderVirtualPath(StringView path,
     }
 
     const StringView afterRoot = rootCount == 1 ? second : third;
-    info.shared = count > rootCount + 1 && afterRoot == StringView(SharedShaderDirectoryName);
     info.extension = ExtensionOf(last);
+    if (info.root == ShaderVirtualRoot::ThirdParty) {
+        // 외부 원문은 디렉터리 이름을 고르지 않으므로 Shared 판정을 하지 않는다.
+        if (info.extension != SharedExtension && info.extension != IncludeExtension) {
+            return Fail(ShaderVirtualPathError::InvalidExtension,
+                        "third-party shader sources are include files (.h or .rsh)");
+        }
+
+        return ShaderVirtualPathCheck{};
+    }
+
+    info.shared = count > rootCount + 1 && afterRoot == StringView(SharedShaderDirectoryName);
     if (info.shared) {
         if (info.extension != SharedExtension) {
             return Fail(ShaderVirtualPathError::InvalidExtension,
@@ -163,16 +177,19 @@ ShaderVirtualPathCheck CheckShaderVirtualDirectory(StringView directory) noexcep
         return ShaderVirtualPathCheck{};
     }
 
-    const StringView prefix(PluginShaderVirtualPrefix);
-    if (directory.StartsWith(prefix, StringComparison::CaseSensitive) &&
-        IsPluginName(StringView(directory.Data() + prefix.ByteCount(),
-                                directory.ByteCount() - prefix.ByteCount()))) {
-        return ShaderVirtualPathCheck{};
+    const StringView prefixes[] = {StringView(PluginShaderVirtualPrefix),
+                                   StringView(ThirdPartyShaderVirtualPrefix)};
+    for (const StringView prefix : prefixes) {
+        if (directory.StartsWith(prefix, StringComparison::CaseSensitive) &&
+            IsPluginName(StringView(directory.Data() + prefix.ByteCount(),
+                                    directory.ByteCount() - prefix.ByteCount()))) {
+            return ShaderVirtualPathCheck{};
+        }
     }
 
     return Fail(ShaderVirtualPathError::InvalidDirectory,
-                "virtual shader directory must be /Engine, /Project or /Plugin/<name> with "
-                "[A-Za-z0-9_-] names and no trailing '/'");
+                "virtual shader directory must be /Engine, /Project, /Plugin/<name> or "
+                "/ThirdParty/<name> with [A-Za-z0-9_-] names and no trailing '/'");
 }
 
 } // namespace rocks::shader

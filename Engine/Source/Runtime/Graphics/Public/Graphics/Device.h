@@ -5,6 +5,7 @@
 #include <Graphics/ConstantBuffer.h>
 #include <Graphics/DeviceCaps.h>
 #include <Graphics/DeviceTypes.h>
+#include <Graphics/NativeInterop.h>
 #include <Graphics/ResourceAccess.h>
 #include <Platform/Sync.h>
 
@@ -367,6 +368,34 @@ public:
     // 가장 최근 구간을 닫는다. 열린 구간이 없으면 무시하고 IgnoredDraws를 올린다.
     virtual void PopMarker() noexcept = 0;
 
+    // --- native 접근(Docs/Design/Renderer 50.7절 UP3a1, DeviceFeatures::nativeInterop) ---
+
+    // texture(view handle이면 그 view)의 native 객체와 이 기록 안 지금 상태다(그래프가 pass 앞에
+    // 넣은 전이 뒤). 오류: 기록 중이 아니면 WrongContext, 무효·stale handle InvalidArgument,
+    // nativeInterop이 없는 장치·기록 목록(병렬 기록) Unsupported.
+    virtual Result<NativeTexture> GetNativeTexture(TextureHandle texture) noexcept {
+        (void)texture;
+        return Result<NativeTexture>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 외부 기록을 연다: 쌓인 전이를 내보내고 native 명령 목록을 준다(D3D11은 지금까지의 기록을
+    // 실행하고 immediate context를 준다 — SDK가 deferred context를 받지 않는다). 외부 코드는
+    // EndNativeCommands 전까지 자원 상태를 기록 전 상태로 돌려놓는다. 이 사이에 다른
+    // CommandContext 호출을 하지 않는다. attachment가 묶인 기록에서도 연다(렌더 그래프는 compute
+    // pass를 앞 raster 기록에 이어 쓴다 — Vulkan은 열린 render pass를 닫고 다음 그리기가 다시 연다,
+    // Renderer 50.7절 개정 517). 오류: 이미 열림·기록 중이 아님 WrongContext, nativeInterop이 없는
+    // 장치·기록 목록 Unsupported.
+    virtual Result<NativeCommands> BeginNativeCommands() noexcept {
+        return Result<NativeCommands>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 외부 기록을 닫는다: backend 상태 캐시(pipeline·root signature·descriptor heap)를 무효로 해
+    // 다음 명령이 다시 건다(UE RHIFinishExternalComputeWork). 묶음(pipeline·텍스처·view·상수
+    // 버퍼)은 backend마다 남거나 풀리므로 호출자가 다시 묶는다(그리기별 상수 값은 남는다). 열지
+    // 않았으면 무시하고 Error 로그를 남긴다.
+    virtual void EndNativeCommands() noexcept {
+    }
+
 protected:
     ~CommandContext() = default;
 };
@@ -435,6 +464,12 @@ public:
     // 사용 예:
     //   if (device.Caps().limits.colorAttachments < 8) { ... Deferred D·E를 끈다 ... }
     virtual const DeviceCaps& Caps() const noexcept = 0;
+
+    // 장치의 native 객체다(Docs/Design/Renderer 50.7절 UP3a1). 장치 수명 동안 유효하다. 스레드
+    // 안전. 오류: nativeInterop이 없는 장치(OpenGL ES·Metal·시험 장치) Unsupported.
+    virtual Result<NativeDevice> GetNativeDevice() const noexcept {
+        return Result<NativeDevice>::Failure(ErrorCode::Unsupported);
+    }
 
     // 창 표면에 스왑체인을 만든다. 크기 0이나 빈 표면은 InvalidArgument, OS·API 실패는
     // DependencyFailed다.

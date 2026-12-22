@@ -335,6 +335,9 @@ private:
     void ReadCustoms() noexcept;
     // 사용자 정의 마디의 기록이다(아니면 null).
     const InspectorLayoutBuilder::Custom* CustomOf(uint64 key) const noexcept;
+    // key가 사용자 정의 행이면 그 되돌리기를 부르고 참이다(reset이 없거나 숨었거나 꺼졌으면
+    // Warning). 다른 행이면 거짓이다(29장 ST6d5).
+    bool ResetCustom(uint64 key) noexcept;
     // 사용자 정의 행 항목 서술이다(Describe 뒤 — 이름·검색 글자·활성·값 폭).
     void DescribeCustom(const InspectorNode& node, ui::PropertyGridItem& out) const noexcept;
     // 공장을 불러 요소를 만든다(required면 빈 결과가 InvalidArgument).

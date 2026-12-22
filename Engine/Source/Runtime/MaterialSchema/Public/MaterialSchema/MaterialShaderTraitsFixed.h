@@ -71,6 +71,9 @@ enum class ForwardScreenSpaceReflectionUse : uint8 {
     On = 2
 };
 inline constexpr uint8 LastForwardScreenSpaceReflectionUse = 2;
+// 반투명 조명 방식의 마지막 값이다(TranslucencyLightingMode — 읽기 검사).
+inline constexpr uint8 LastTranslucencyLightingMode =
+    static_cast<uint8>(TranslucencyLightingMode::SurfacePerPixelLighting);
 
 struct MaterialShaderTraitsFixed {
     MaterialDomain domain = MaterialDomain::Surface;
@@ -103,6 +106,8 @@ struct MaterialShaderTraitsFixed {
     ForwardScreenSpaceReflectionUse forwardScreenSpaceReflections =
         ForwardScreenSpaceReflectionUse::None;
     bool contactShadows = false;
+    TranslucencyLightingMode translucencyLightingMode =
+        TranslucencyLightingMode::SurfacePerPixelLighting;
 };
 
 } // namespace rocks::material

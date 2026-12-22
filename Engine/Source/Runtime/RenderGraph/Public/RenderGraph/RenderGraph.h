@@ -270,12 +270,11 @@ MakeRenderGraphDesc(RenderFrameContext& frame, GraphResourcePool& pool, GpuTrace
 //   연 기록이 닫힐 때, Immediate는 Execute 끝의 그리기 없는 present 기록에서 낸다. 실행이 실패하면
 //   (마지막 pass 기록이 이미 열린 경우가 아니면) present하지 않는다(RenderBase 8절 "스왑체인 공유
 //   설계").
-// - 검증(항상): 생산 전 읽기, 한 pass 안 같은 subresource의 상충 접근, Raster pass의 UAV, pass
-// 종류에
-//   맞지 않는 접근, Retire된 자원 import, 생산 전 export, 다른 그래프의 handle, 그래프의 첫
-//   스왑체인 pass가 Load. 실패한 호출은
-//   InvalidArgument(import는 lease 오류)를 돌려주고 LastError에 영어 문구를 남기며, 그 뒤 Execute는
-//   InvalidArgument다(그래프 전체를 버린다).
+// - 검증(항상): 생산 전 읽기, 한 pass 안 같은 subresource의 상충 접근, Raster pass의 버퍼 UAV·
+//   UavCompute, pass 종류에 맞지 않는 접근, Retire된 자원 import, 생산 전 export, 다른 그래프의
+//   handle, 그래프의 첫 스왑체인 pass가 Load. 실패한 호출은 InvalidArgument(import는 lease 오류)를
+//   돌려주고 LastError에 영어 문구를 남기며, 그 뒤 Execute는 InvalidArgument다(그래프 전체를
+//   버린다).
 //
 // 스레드: 장치 소유 스레드(렌더 lane) 전용이다. 수명: 렌더 lane 프레임 작업 안에서 만들고 부순다.
 // 파괴는 pass 실행기를 부수고 남은 lease를 놓는다(Execute하지 않았으면 풀 자원·export handle도

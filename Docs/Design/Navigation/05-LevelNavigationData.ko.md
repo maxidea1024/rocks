@@ -135,6 +135,7 @@ World는 형식을 모르고 byte만 넘긴다.
 
 ## 5.5 subsystem 동작(NV5a)
 
+- **옮긴 레벨**(Prefab 16.42.2절 T6, 개정 94): `World::GetLevelTransform(level)`이 identity가 아니고 데이터가 비어 있지 않으면 tile을 붙이지 않는다. Warning 한 줄("Level {Level} was adopted with a level transform; its saved navigation tiles are in the level's own coordinates and were not attached; generate navigation at runtime for moved levels")을 낸 뒤 쓸 데이터가 없는 레벨(ND20)로 다룬다. **UE와 다르다**(UE는 그대로 붙여 원래 자리에 길이 생긴다). 저장 tile은 축 정렬 격자라 임의 회전으로 옮길 수 없다. 런타임 생성(NV8)이 생기면 그쪽이 옮긴 레벨을 다시 만든다.
 - **붙이기**(`OnLevelAdopting`, ND19 조건일 때):
   1. byte를 열고 agent마다 이름으로 설정 agent를 찾는다. 없으면 Warning을 내고 건너뛴다.
   2. 지문이 다르면 Warning("…was built with different navigation settings; rebuild the level's navigation data")을 내고 건너뛴다.

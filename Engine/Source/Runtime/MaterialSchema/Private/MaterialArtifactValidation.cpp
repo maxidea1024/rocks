@@ -112,13 +112,17 @@ Result<void> ValidateMaterialArtifact(const MaterialArtifact& artifact,
 
     for (const MaterialTextureSlot& slot : artifact.textures) {
         const bool parameterSlot = slot.source == MaterialTextureSource::Parameter;
+        const usize references = slot.kind == MaterialTextureKind::SparseVolumeTexture
+                                     ? tables.sparseVolumeTextures
+                                     : tables.textures;
         if (static_cast<uint8>(slot.source) >
                 static_cast<uint8>(MaterialTextureSource::Parameter) ||
             slot.kind == MaterialTextureKind::None ||
-            static_cast<uint8>(slot.kind) > static_cast<uint8>(MaterialTextureKind::External) ||
+            static_cast<uint8>(slot.kind) >
+                static_cast<uint8>(MaterialTextureKind::SparseVolumeTexture) ||
             static_cast<uint8>(slot.sampler) >
                 static_cast<uint8>(MaterialSamplerSource::SharedClamp) ||
-            slot.texture >= tables.textures ||
+            slot.texture >= references ||
             parameterSlot != (slot.parameter != NoMaterialReference) ||
             (parameterSlot && slot.parameter >= tables.parameters)) {
             return corrupt();

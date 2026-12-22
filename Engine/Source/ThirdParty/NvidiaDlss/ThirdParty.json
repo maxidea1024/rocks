@@ -1,0 +1,118 @@
+{
+  "schema": 1,
+  "kind": "binary",
+  "name": "NvidiaDlss",
+  "version": "310.9.16",
+  "download": {
+    "repository": "https://github.com/NVIDIA/DLSS",
+    "commit": "9981c6350dc58c0ce21f024fd65e31e851c31689",
+    "includeDirectories": [
+      "include"
+    ]
+  },
+  "hosts": {
+    "windows-x64": {
+      "files": [
+        {
+          "path": "LICENSE.txt",
+          "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/LICENSE.txt",
+          "sha256": "d4216e39ebef5f9b50a6712ebb37beeb5379862a67733a9999c651f21592aaf0",
+          "size": 26620,
+          "role": "notice"
+        },
+        {
+          "path": "include/nvsdk_ngx.h",
+          "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/include/nvsdk_ngx.h",
+          "sha256": "dc38e7467cf415379c9d12ae1b6e4a494c453ed92720fb53e92aecb523e7b848",
+          "size": 40289,
+          "role": "header"
+        },
+        {
+          "path": "include/nvsdk_ngx_defs.h",
+          "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/include/nvsdk_ngx_defs.h",
+          "sha256": "ea23f33497cd274860d1c25a97644fce807dcb0037c594547203343103fad03e",
+          "size": 44313,
+          "role": "header"
+        },
+        {
+          "path": "include/nvsdk_ngx_defs_vk.h",
+          "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/include/nvsdk_ngx_defs_vk.h",
+          "sha256": "0a24d0861ace7d6b9362a67b7f08bea1b33ea123c5ce730b19133de8a891d031",
+          "size": 3196,
+          "role": "header"
+        },
+        {
+          "path": "include/nvsdk_ngx_helpers.h",
+          "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/include/nvsdk_ngx_helpers.h",
+          "sha256": "5bcbadfe7478b802cf6d3aca4dc5ddd7d0889b99726e69c63f9e9bd555f44471",
+          "size": 5317,
+          "role": "header"
+        },
+        {
+          "path": "include/nvsdk_ngx_helpers_cuda.h",
+          "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/include/nvsdk_ngx_helpers_cuda.h",
+          "sha256": "f2851a76107bdf4fbcb7b261f3c35573c312d8ecb4bc18fb02d9e2cec7705042",
+          "size": 3593,
+          "role": "header"
+        },
+        {
+          "path": "include/nvsdk_ngx_helpers_d3d.h",
+          "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/include/nvsdk_ngx_helpers_d3d.h",
+          "sha256": "ec75224f36ed6580baaf250fa83620405ad81a1d98c2c436654a0c9cf6a6b8ba",
+          "size": 31976,
+          "role": "header"
+        },
+        {
+          "path": "include/nvsdk_ngx_helpers_vk.h",
+          "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/include/nvsdk_ngx_helpers_vk.h",
+          "sha256": "c192bff72138f12f770db48e12c1d8f712dfc81ea0e8e055ebb27d8dd1b31623",
+          "size": 19720,
+          "role": "header"
+        },
+        {
+          "path": "include/nvsdk_ngx_params.h",
+          "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/include/nvsdk_ngx_params.h",
+          "sha256": "943bc8cc5cdae03b6303016fbad3183636f2335ae27a2d18776798c3b4efabbc",
+          "size": 7744,
+          "role": "header"
+        },
+        {
+          "path": "include/nvsdk_ngx_vk.h",
+          "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/include/nvsdk_ngx_vk.h",
+          "sha256": "2d364ce7132881eb669e9498fd570d74cba563b1fbebc82c235f8e1ad2dd8b6d",
+          "size": 38382,
+          "role": "header"
+        },
+        {
+          "path": "lib/Windows_x86_64/x64/nvsdk_ngx_d.lib",
+          "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib",
+          "sha256": "bc43df9ec032004fde681d3e3afd01cde239e03a0125b822e88674c84287f99c",
+          "size": 4090658,
+          "role": "link",
+          "runtimeLibrary": "release"
+        },
+        {
+          "path": "lib/Windows_x86_64/x64/nvsdk_ngx_d_dbg.lib",
+          "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/x64/nvsdk_ngx_d_dbg.lib",
+          "sha256": "3f804d50b0323baa2c4976c4c94e2454c4a3f9c6c04e7d1f2302392d5add0009",
+          "size": 4266536,
+          "role": "link",
+          "runtimeLibrary": "debug"
+        },
+        {
+          "path": "lib/Windows_x86_64/rel/nvngx_dlss.dll",
+          "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/rel/nvngx_dlss.dll",
+          "sha256": "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
+          "size": 58956912,
+          "role": "redist"
+        }
+      ]
+    }
+  },
+  "notes": [
+    "NVIDIA DLSS Super Resolution SDK v310.9.16 (github.com/NVIDIA/DLSS, commit 9981c6350dc58c0ce21f024fd65e31e851c31689). Consumed by the NvidiaDlss runtime plugin (Docs/Design/Renderer section 50.7, UP3).",
+    "Download origin (Docs/Design/BuildTargets section 3.5, revision 45): no SDK file is committed. The repository is public and the NVIDIA RTX SDK license (sections 1c and 3b of LICENSE.txt) permits distribution only in object code form inside an application, so the headers must not be republished. bootstrap downloads each file from the commit-pinned URL, checks SHA-256 and size and keeps it in the user store.",
+    "Link libraries: nvsdk_ngx_d.lib (dynamic CRT /MD) for Development and Release, nvsdk_ngx_d_dbg.lib (/MDd, default _ITERATOR_DEBUG_LEVEL) for Debug. The D3D and Vulkan entry points need the static library; the header-only loader (NVSDK_NGX_HEADER_ONLY) serves only CUDA.",
+    "nvngx_dlss.dll is the DLSS feature library NGX loads from the application directory at run time; the build copies it next to linked executables (redist). nvsdk_ngx_loader.h (header-only loader) and the frame generation and ray reconstruction headers are not used and not listed."
+  ]
+}
