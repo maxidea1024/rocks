@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 45. 지형 설계(2026-12-19, 개정 460·464·467·476·478·491·600·601·640–648)
+## 45. 지형 설계(2026-12-19, 개정 460·464·467·476·478·491·600·601·640–653)
 
 [지형](../Terrain/README.ko.md) 10.3절이 보낸 요청 TNR1(17.3절)과 머티리얼 사용 대상 요청 TNR4의 사용 대상 몫을 접수한 설계다. 설계 근거는 [지형 3장](../Terrain/03-Rendering.ko.md)이다(UE 식·배치 확인 — 3.1절). 구현은 지형 세션이 한다(사용자 결정 2026-12-17 — 막힌 요청은 지형 세션이 직접 구현한다). 렌더 세션 소관 파일(Renderer·RendererShaders·RenderData·WorldIntegration)을 고치므로, 바꾸는 곳은 이 장에 모두 적고 렌더 세션에 알린다. 개정 번호 454–459는 렌더 세션의 볼륨 구름 단계(44장 VC6d)가 쓰므로 이 장은 460부터 쓴다.
 
@@ -412,6 +412,51 @@
 - 편집기 — 지형 칸을 누르면 소유 Actor가 골라짐, 사각형, 직접 고른 컴포넌트의 표시 값.
 - Sandbox(네 backend) — component 2×2인 지형: 점이 그 component id와 깊이를 준다. 구멍 자리에서는 뒤 물체가 나온다. 지형을 고르면 외곽선이 둘레에만 있고 component 경계에는 없다.
 
+### 45.2.14 TNR5 세부 — 편집 표시(2026-12-23, 개정 653)
+
+지형 편집 모드가 지형 표면에 그리는 것(붓, 선택 region, mask, 보기 모드)을 위한 렌더러 기능이다. 17.3절의 요청은 "view 상수로 붓과 mask를 받아 지형을 다시 그린다"였다. UE를 확인하고 바꾼다.
+
+**UE.** `FLandscapeComponentSceneProxy::GetDynamicMeshElements`(`LandscapeRender.cpp:2643–2958`)가 하는 일은 두 가지뿐이다.
+
+- **바탕 바꾸기.** 보기 모드 Layer Debug, Layer Density, Layer Usage, LOD는 component를 원래 머티리얼 대신 다른 머티리얼로 그린다(`:2645–2741`). LOD는 LOD마다 색이 다르다.
+- **덧그리기.** 나머지는 원래 머티리얼로 그린 뒤 같은 메시를 다른 머티리얼로 한 번씩 더 그린다: Wireframe on Top(`:2743` — wireframe 채우기), Layer Contribution(`:2766`), 바뀐 영역(`:2830`), 선택 region(`:2875`), 선택 component(`:2890`), mask(`:2904–2931`), 붓(`:2935`), gizmo 영역(`:2946`). 뒤의 다섯은 편집 모드가 켜져 있고 scene capture가 아닐 때만 그린다(`:2870`).
+
+붓의 원과 감쇠, mask 색은 모두 머티리얼 안의 식이다. 렌더러는 그 뜻을 모른다.
+
+**결정: UE처럼 머티리얼로 한다.** 렌더러는 component마다 "바탕 머티리얼"과 "덧그릴 머티리얼 목록"만 받는다. 이유는 셋이다. 런타임 머티리얼(45.2.11절)이 파라미터와 삽입 텍스처를 이미 다룬다. 붓이나 보기 모드를 더할 때 렌더러와 셰이더를 고치지 않는다. 프로젝트나 플러그인의 도구도 같은 길을 쓴다. 전용 view 상수, 전용 pass, 전용 셰이더는 만들지 않는다.
+
+**값.** RenderData `TerrainEditorDisplay.h`다.
+
+- `RenderTerrainEditorDisplayUpdate{id, baseMaterials, overlays}`: component 하나의 편집 표시 전체를 바꾼다. 둘 다 비면 표시를 없앤다.
+- `baseMaterials`(`Span<const RenderMaterialId>`): LOD n은 `min(n, 수 − 1)`번을 쓴다. 비면 원래 머티리얼이다. LOD 보기 모드는 LOD마다 하나를 넣고, 나머지는 하나만 넣는다.
+- `overlays`(`Span<const TerrainEditorOverlay>`): `{material, wireframe}`의 목록이고 이 순서로 그린다.
+- `SceneChangeList::terrainEditorDisplayUpdates`로 싣고, 지형의 추가와 값 교체 뒤에 적용한다. 행 revision을 올리지 않는다. 표시가 바뀌어도 그림자 캐시와 voxel은 그대로다.
+
+**그리기.** `ViewDesc::editorView`인 view만 표시를 본다. 게임 view, 장면 capture, 반사 capture는 원래 모습이다.
+
+- 바탕: `AppendTerrainViewDraws`가 원래 머티리얼 대신 `baseMaterials`의 것을 고른다. 표면이고 불투명 또는 마스크이며 그릴 준비가 된 머티리얼만 받는다. 아니면 원래 머티리얼로 그리고 Error를 한 번 남긴다(표시가 바뀌면 다시). 그림자, voxel, hit proxy, 선택 깊이는 늘 원래 머티리얼이다.
+- 덧그리기: 행의 다른 항목 뒤에 `Translucent` 항목을 차례로 붙인다(`TerrainDrawItem::wireframe`). 투명 묶음 정렬은 같은 행의 항목 순서를 지키므로 목록 순서대로 그려진다. 투명 머티리얼만 받는다. 아니면 빼고 Error를 한 번 남긴다.
+- 원래 머티리얼이 Volume이거나 기다리는 행에도 덧그리기는 그린다. 붓은 지형이 준비되기 전에도 보여야 한다.
+- `wireframe`인 덧그리기는 채우기만 wireframe인 파이프라인이다. 장치에 `wireframeFill`이 없으면(OpenGL ES) 그 덧그리기만 빼고 Warning을 한 번 남긴다.
+- Wireframe view: 바탕은 view의 wireframe 그대로이고 덧그리기는 그린다(UE도 덧그리는 메시에는 보기 모드를 적용하지 않는다).
+- 표시가 있는 행의 정점 자리는 원래 머티리얼과 같다. 단, 원래 머티리얼이 정점을 옮기면(WPO) 덧그리기는 옮기기 전 자리다. UE와 같다.
+
+**게임 쪽.** `RenderTerrainScene::SetEditorDisplay(component, baseMaterials, overlays)`를 더한다. 머티리얼은 `SceneMaterialRef`(에셋 또는 런타임)다.
+
+- 새 표시의 머티리얼이 모두 준비된 프레임에 보낸다. 그때까지는 앞의 표시가 남는다. 준비하지 못한 머티리얼은 표시에서 빼고 Warning을 남긴다. 엔진 기본 머티리얼로 바꾸면 지형을 덮으므로 바꾸지 않는다.
+- component의 추가가 렌더러에 가지 않았으면 추가와 같은 packet이나 그 뒤에 보낸다.
+- 받아들여지지 않은 packet의 표시는 다시 보낸다. 런타임 머티리얼은 표시를 바꾸거나 component를 뺄 때까지 부르는 쪽이 잡고, 그려지는 동안은 구현이 잡는다(`UpdateComponent`와 같은 규칙).
+- 지형 모듈 `TerrainComponent::SetEditorDisplay`가 값을 기억하고, Render 상태를 다시 만들거나 연결이 바뀌면 다시 보낸다. 저장하지 않는다(EditorOnly이고 transient다).
+- 붓이 움직일 때는 머티리얼 파라미터만 바꾼다. 붓에 걸린 component가 달라질 때만 표시를 다시 보낸다.
+
+**넣지 않는 것.** 붓과 보기 모드의 머티리얼, 어떤 표시를 언제 켜는지(지형 TN6a의 `TerrainEditorDisplay`). 충돌 보기의 강제 LOD(물리 디버그 보기와 함께). 선·원·상자는 기존 simple element 묶음이다.
+
+**완료 기준.**
+
+- 단위 — 바탕 바꾸기(LOD별 번호, 하나일 때, 투명·Volume·준비 안 됨 거부), 덧그리기 순서와 거부, wireframe 능력, editor view가 아닌 view와 그림자는 그대로, 표시만 바뀐 갱신이 행 revision과 그림자 서명을 바꾸지 않음, 지형 제거와 표시가 한 packet에 있음, 머티리얼 사용자 수(표시를 바꾸거나 지형을 빼면 놓는다).
+- WorldIntegration — 준비될 때까지 앞 표시 유지, 실패한 머티리얼 빼기, 추가 전에 준 표시, 거부된 packet 뒤 다시 보냄, 런타임 머티리얼을 바로 놓아도 안전함.
+- Sandbox(네 backend) — 장면 TE: 바탕을 바꾼 지형이 그 색이고 그림자는 그대로다. 덧그리기 둘의 섞인 색이 순서를 따른다. wireframe 덧그리기의 선이 표면에 보인다(OpenGL ES는 없음). 같은 장면의 게임 view에는 아무것도 없다.
+
 ### 45.3 나눔
 
 | 단계 | 내용 | 선행 |
@@ -431,6 +476,7 @@
 | TNR1d2 | 공통 묶음 변형, 투명·굴절·물·Volume 영역 지형, 반투명 볼륨 그림자(45.2.12) | TNR1d1(차례만) |
 | TNR1d3 | 지형 모듈의 묶음 최소·최대 높이, VoxelConeTracing voxel화·VoxelSun 그림자(45.2.12) | TNR1d2 |
 | TNR1e | 편집 picking·선택 외곽선(49장)의 지형: 결과에 지형 id, hit proxy·선택 깊이 항목, 외곽선을 소유 Actor마다 묶기(45.2.13절) | TNR1d2, 지형 TN6 전에 |
+| TNR5 | 편집 표시: editor view에서 component의 바탕 머티리얼 바꾸기와 덧그리기 목록(45.2.14절) | TNR1e, 지형 TN6 전에 |
 
 ### 45.4 완료 기준
 

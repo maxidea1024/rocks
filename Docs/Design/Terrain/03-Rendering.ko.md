@@ -93,11 +93,16 @@ Rocks CVar 이름은 소문자 snake_case 마디만 받는다(`Config/ConfigType
 | `terrain.allow_shadows` | `r.AllowLandscapeShadows` | 1 |
 | `terrain.async_lod_computation` | `r.LandscapeUseAsyncTasksForLODComputation` | 1 |
 | `terrain.forced_lod` | `r.ForceLOD`의 지형 몫(`GetViewLodOverride`) | −1 |
-| `terrain.debug_view_mode` | `Landscape.DebugViewMode` | 0(LOD 색·layer 사용·구멍) |
+| `terrain.debug_view_mode`(편집기 — TN6a) | `Landscape.DebugViewMode`(`LandscapeRender.cpp:298–302`) | 0(2 Layer Debug, 3 Layer Density, 4 Layer Usage, 5 LOD, 6 Wireframe on Top, 7 Layer Contribution) |
 
 ### 3.9 편집 표시
 
-에디터 view 전용: 브러시 원(감쇠 안·밖 두 원과 세기 색), 선택 component 외곽, 선택 영역 mask 색, 구멍 칸 표시, 보기 모드(LOD 색·layer 사용·Layer Density·Layer Debug·Layer Contribution·Wireframe on Top — UE `LE/Private/LandscapeEditorCommands.cpp:125–131`). UE는 지형 머티리얼에 도구 머티리얼을 덧그린다(`FLandscapeEditToolRenderData` — `LandscapeComponent.h:55–113`). Rocks 렌더러의 편집 표시는 RS13에서 프레임별 simple element 묶음으로 바뀌었다(렌더러 [4장](../Renderer/04-SceneRepresentation.ko.md) `:37`). 선·원·외곽은 그 묶음으로 내고, 지형 표면을 따라 칠하는 표시(붓 감쇠 색·mask·layer 보기)는 지형 처리기의 편집 표시 상태(view 상수 — 원 중심·반경·감쇠, 선택 mask는 component별 작은 텍스처, 보기 모드 번호)로 지형 정점 입력을 다시 그린다. 렌더 세션 요청 TNR5.
+에디터 view 전용이다. UE는 지형에 도구 머티리얼을 덧그리거나(붓·선택 region·mask·Layer Contribution·Wireframe on Top) 바탕 머티리얼을 바꾼다(Layer Debug·Layer Density·Layer Usage·LOD — `LandscapeRender.cpp:2643–2958`, `FLandscapeEditToolRenderData`). Rocks도 같다.
+
+- **렌더러 몫(TNR5 — 렌더러 45.2.14절).** component마다 바탕 머티리얼과 덧그릴 머티리얼 목록을 받는다. 붓이나 보기 모드의 뜻은 모른다. 지형 모듈의 입구는 `TerrainComponent::SetEditorDisplay`다.
+- **지형 편집기 몫(TN6a).** 보기 모드·붓·선택·mask의 머티리얼은 엔진 콘텐츠이고, `TerrainEditor`의 `TerrainEditorDisplay`가 지금 상태에서 component마다 표시를 정한다. 선택 mask는 component마다 삽입 텍스처 하나다(UE `DataTexture`).
+- 선·원·상자(gizmo, 붓 바깥 모양의 보조선, component 경계)는 렌더러의 simple element 묶음(RS13)이다.
+- 구멍 칸을 따로 표시하지 않는다. UE에도 없다(Visibility 도구는 구멍 머티리얼로 뚫린 모습을 바로 보인다).
 
 ### 3.10 TN4 세부 — 지형 component의 렌더 송신
 
