@@ -172,7 +172,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | TNR1c0 | 렌더러 머티리얼 revision 나누기, GPU 자원 slot 찾기 | 값만 바꾸면 그림자 캐시가 유지됨(Masked·정점 이동 머티리얼은 그 항목만 다시). instance 1024개에서 하나를 바꾼 프레임의 CPU 시간과 만든 GPU 자원 수 기록 |
 | TNR1c1 | 런타임 머티리얼 instance, `SceneMaterialRef`, 값 사본·수명 | 단위: 갱신, packet 거부, 늦은 회수, 부모 실패, 연결 없음·늦은 연결·다시 연결, 준비 전 값, 텍스처 칸 |
 | TNR1c2 | `MeshComponent`·지형 접점 연결, World API | 메시와 지형이 같은 길을 씀. 같은 부모의 instance 둘이 다른 색. 값만 바꾸면 컴파일 0·컴포넌트 재전송 0 |
-| TNR1d | 후속 그리기(렌더러 45.3절 표) | 렌더러 45장 기준 |
+| TNR1d1–d3 | HZB 가림·holdout, 투명·물·Volume, VoxelConeTracing(렌더러 45.2.12) | 렌더러 45.2.12 |
 | TN5a | 노드 등록 테이블, 공개 lowering 문맥 | 변하는 핀·Material Attributes·늦은 입력·사용자 출력을 쓰는 시험 노드. lowering 판을 올리면 키가 바뀜. 모듈 내리기 |
 | TN5b | layer weight 정적 값과 번역 함수, 공유 sampler, 빈 weightmap | 형식 넷 컴파일, 조합마다 다른 키, 대소문자만 다른 이름은 같은 키, 함수 둘에서 같은 layer, GL ES slot 측정 |
 | TN5c | `TerrainMaterial` 노드 8개와 이름 바꿈(10.4절) | 노드마다 UE 식 대조("layer 없음"과 미리보기 포함), 옛 이름 문서 읽기 |
