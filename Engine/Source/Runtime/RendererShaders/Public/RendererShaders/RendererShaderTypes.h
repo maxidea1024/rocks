@@ -34,6 +34,12 @@ ROCKS_SHADER_TYPE_NAME(ForwardOpaquePixelType, "ForwardOpaquePixel");
 // 출력은 SV_Target0 SceneColor(emissive)·1–3 GBuffer A·B·C(Renderer/GBufferEncoding.h 배치)다.
 ROCKS_SHADER_TYPE_NAME(GBufferVertexType, "GBufferVertex");
 ROCKS_SHADER_TYPE_NAME(GBufferPixelType, "GBufferPixel");
+// 다층 표면 base pass다(LayeredSurface 8.6절, 원문
+// /Engine/Private/BasePass/LayeredGBufferPass.rsf). 렌더 경로 DeferredLayered에서 GBuffer base
+// pass를 대신한다. PS 출력은 SV_Target0 SceneColor, 1–3 화소 데이터 단어 0–2, 4 최상층 데이터다.
+// 넷째 단어부터와 산란 데이터는 저장 이미지 LayeredStorage에 쓴다(그런 머티리얼만 선언한다).
+ROCKS_SHADER_TYPE_NAME(LayeredGBufferVertexType, "LayeredGBufferVertex");
+ROCKS_SHADER_TYPE_NAME(LayeredGBufferPixelType, "LayeredGBufferPixel");
 // Deferred 조명 pass PS다(25.4절 RS2b, 원문 /Engine/Private/Deferred/DeferredLighting.rsf — 엔진
 // 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
 // View·DeferredLighting, 출력은 SceneColor 가산이다.

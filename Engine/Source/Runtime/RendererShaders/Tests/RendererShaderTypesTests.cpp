@@ -284,7 +284,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                      {"ForwardOpaqueVertex", shader::ShaderRenderPathForwardPlus},
                      {"ForwardOpaquePixel", shader::ShaderRenderPathForwardPlus},
                      {"GBufferVertex", shader::ShaderRenderPathDeferred},
-                     {"GBufferPixel", shader::ShaderRenderPathDeferred}};
+                     {"GBufferPixel", shader::ShaderRenderPathDeferred},
+                     {"LayeredGBufferVertex", shader::ShaderRenderPathDeferredLayered},
+                     {"LayeredGBufferPixel", shader::ShaderRenderPathDeferredLayered}};
     for (const auto& expected : pathTypes) {
         const shader::ShaderTypeDesc* type = FindType(expected.name);
         REQUIRE(type != nullptr);
@@ -309,7 +311,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // SSR 시간 필터 PS(34.2절 RS10c)도 Deferred 전용, 퍼뮤테이션 없음이다.
     const shader::ShaderTypeDesc* ssrTemporal = FindType("ScreenSpaceReflectionsTemporalPixel");
     REQUIRE(ssrTemporal != nullptr);
-    CHECK(ssrTemporal->renderPaths == shader::ShaderRenderPathDeferred);
+    CHECK(ssrTemporal->renderPaths == shader::DeferredShaderRenderPaths);
     CHECK(ssrTemporal->permutation.dimensions.Size() == 0);
     REQUIRE(reflectionEnvironment != nullptr);
     CHECK(reflectionEnvironment->renderPaths == shader::ShaderRenderPathDeferred);
@@ -845,7 +847,7 @@ TEST(RendererShaders_TranslucentVolumePassLayouts) {
         REQUIRE(type != nullptr && forward != nullptr);
         CHECK(type->entryPoint == entries[index]);
         CHECK(type->sourcePath == StringView("/Engine/Private/BasePass/TranslucentVolumePass.rsf"));
-        CHECK(type->renderPaths == shader::ShaderRenderPathDeferred);
+        CHECK(type->renderPaths == shader::DeferredShaderRenderPaths);
         CHECK(type->stage == forward->stage);
         CHECK((type->flags & shader::ShaderTypeMaterialShader) != 0);
         REQUIRE(type->parameterLayouts.Size() == 9);
@@ -1153,7 +1155,7 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
 
     const struct {
         uint32 renderPaths;
-        const char* unlitTypes[6];
+        const char* unlitTypes[8];
         usize unlitCount;
         usize defaultCount;
     } cases[] = {
@@ -1168,11 +1170,23 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
          {"GBufferVertex", "GBufferPixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
          23},
-        {shader::AllShaderRenderPaths,
+        // DeferredLayered(LayeredSurface 8.4절)는 GBuffer 둘을 다층 표면 둘로 바꾼다.
+        {shader::ShaderRenderPathDeferredLayered,
+         {"LayeredGBufferVertex", "LayeredGBufferPixel", "VoxelMaterialVertex",
+          "VoxelMaterialPixel"},
+         4,
+         23},
+        {shader::ShaderRenderPathForwardPlus | shader::ShaderRenderPathDeferred,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel",
           "VoxelMaterialVertex", "VoxelMaterialPixel"},
          6,
-         25}};
+         25},
+        {shader::AllShaderRenderPaths,
+         {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel",
+          "LayeredGBufferVertex", "LayeredGBufferPixel", "VoxelMaterialVertex",
+          "VoxelMaterialPixel"},
+         8,
+         27}};
     // 메시 정점 입력 둘(StaticMesh·SkinnedMesh — 38.5a절 RS12a)마다 같은 조합이다.
     const usize meshInputs = render::RendererVertexInputTypes().Size();
     constexpr uint64 Bundle = 7;
@@ -1209,6 +1223,17 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
     CHECK(shader::ShaderTypeAvailableInFormat(*FindType("DepthPassVertex"), deferred));
     CHECK(!shader::ShaderTypeAvailableInFormat(*FindType("ForwardOpaquePixel"), deferred));
     CHECK(shader::ShaderTypeAvailableInFormat(*FindType("GBufferPixel"), deferred));
+    CHECK(!shader::ShaderTypeAvailableInFormat(*FindType("LayeredGBufferPixel"), deferred));
+
+    // 다층 표면 base pass는 경로와 함께 형식 기능 둘(PS는 저장 이미지까지)을 요구한다.
+    shader::ShaderFormatFacts layered = FormatFacts("D3D12_SM6");
+    layered.renderPaths = shader::ShaderRenderPathDeferredLayered;
+    CHECK(shader::ShaderTypeAvailableInFormat(*FindType("LayeredGBufferPixel"), layered));
+    layered.features &= ~static_cast<uint32>(shader::ShaderFeaturePixelStorage);
+    CHECK(!shader::ShaderTypeAvailableInFormat(*FindType("LayeredGBufferPixel"), layered));
+    CHECK(shader::ShaderTypeAvailableInFormat(*FindType("LayeredGBufferVertex"), layered));
+    layered.features &= ~static_cast<uint32>(shader::ShaderFeatureAdaptiveSurface);
+    CHECK(!shader::ShaderTypeAvailableInFormat(*FindType("LayeredGBufferVertex"), layered));
 }
 
 namespace {

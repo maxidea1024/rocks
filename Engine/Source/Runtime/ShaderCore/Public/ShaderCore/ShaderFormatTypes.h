@@ -64,14 +64,18 @@ enum ShaderFeatureBits : uint32 {
     // PS storage image 쓰기(7.2절 13항 개정 88 — VS·PS UAV 금지의 둘째 예외, Renderer 52.11절
     // TLV5b1). 런타임 확인 기능이다(Vulkan 선택 기능 fragmentStoresAndAtomics, ES 3.2 PS storage
     // 최소 보장 0). 장치 쪽 값은 DeviceCaps의 pixelStores다.
-    ShaderFeaturePixelStorage = 1u << 6
+    ShaderFeaturePixelStorage = 1u << 6,
+    // 다층 표면 화소 데이터(Docs/Design/LayeredSurface 8.4절 LSD13, UE bSupportsAdaptiveGBuffer).
+    // 장치 능력이 아니라 플랫폼 결정이다: 켠 형식만 렌더 경로 DeferredLayered를 쿠킹한다. 화소
+    // 저장 이미지는 pixelStorage가 따로 요구한다.
+    ShaderFeatureAdaptiveSurface = 1u << 7
 };
 
 // 모든 기능 비트다(SC10이 기능마다 ROCKS_FEATURE_<이름>을 정의한다 — 어휘를 더하면 이 값도 바꾼다).
 inline constexpr uint32 AllShaderFeatures =
     ShaderFeatureCompute | ShaderFeatureWaveOperations | ShaderFeatureVertexViewportLayerOutput |
     ShaderFeatureTypedUavLoad | ShaderFeatureDebugPixelUav | ShaderFeatureSampleRateShading |
-    ShaderFeaturePixelStorage;
+    ShaderFeaturePixelStorage | ShaderFeatureAdaptiveSurface;
 
 // 런타임 확인 기능 비트 묶음이다. 나머지 기능은 장치 보장 기능이다. 셰이더 라이브러리 항목은
 // 요구 기능 가운데 이 비트만 담는다(12.2절).
@@ -128,12 +132,31 @@ enum class ShaderCapabilityTier : uint8 {
 // r.ForwardShading처럼 쓰지 않는 경로의 base pass 타입을 거른다). 프로젝트 쿠킹 설정이 정한다.
 enum ShaderRenderPathBits : uint32 {
     ShaderRenderPathForwardPlus = 1u << 0,
-    ShaderRenderPathDeferred = 1u << 1
+    ShaderRenderPathDeferred = 1u << 1,
+    // base pass가 GBuffer 대신 다층 표면 화소 데이터를 쓰는 Deferred다(Docs/Design/LayeredSurface
+    // 8.4절). 기능 adaptiveSurface가 있는 형식에만 있다(ShaderRenderPathsForFormat).
+    ShaderRenderPathDeferredLayered = 1u << 2
 };
 
 // 모든 렌더 경로 비트다(라이브러리 머리의 u8 칸에 들어간다).
 inline constexpr uint32 AllShaderRenderPaths =
-    ShaderRenderPathForwardPlus | ShaderRenderPathDeferred;
+    ShaderRenderPathForwardPlus | ShaderRenderPathDeferred | ShaderRenderPathDeferredLayered;
+
+// Deferred view가 쓰는 경로 비트다. GBuffer를 읽지 않는 Deferred 전용 타입은 이 값을 적는다.
+inline constexpr uint32 DeferredShaderRenderPaths =
+    ShaderRenderPathDeferred | ShaderRenderPathDeferredLayered;
+
+// 쿠킹 설정의 렌더 경로를 features를 가진 형식에 맞춘다. adaptiveSurface가 없는 형식은
+// DeferredLayered 대신 Deferred를 쿠킹한다(UE도 그런 플랫폼에서 Blendable GBuffer로 간다).
+constexpr uint32 ShaderRenderPathsForFormat(uint32 renderPaths, uint32 features) noexcept {
+    if ((renderPaths & ShaderRenderPathDeferredLayered) == 0 ||
+        (features & ShaderFeatureAdaptiveSurface) != 0) {
+        return renderPaths;
+    }
+
+    return (renderPaths & ~static_cast<uint32>(ShaderRenderPathDeferredLayered)) |
+           ShaderRenderPathDeferred;
+}
 
 // 모든 플랫폼 분류 비트다(라이브러리 머리의 u8 칸에 들어간다).
 inline constexpr uint32 AllShaderPlatformClasses =

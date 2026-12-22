@@ -247,8 +247,9 @@ Result<void> AppendConfigField(StringBuilderBase& out, const CookConfigFailure& 
             failure.item < RequiredAssetFieldCount ? RequiredAssetFieldNames[failure.item] : "?");
     }
     case CookConfigField::RenderPaths:
-        return out.TryAppendFormat("invalid renderPaths[{}] (ForwardPlus or Deferred, once each)",
-                                   failure.index);
+        return out.TryAppendFormat(
+            "invalid renderPaths[{}] (ForwardPlus, Deferred or DeferredLayered, once each)",
+            failure.index);
     case CookConfigField::Cultures:
         // item은 LocalizedCultureFolder다(Valid면 앞 원소와 같은 이름).
         return failure.item == static_cast<uint32>(LocalizedCultureFolder::Valid)

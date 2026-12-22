@@ -53,8 +53,9 @@ void RunComputeProbes(ProbeContext& context, rocks::graphics::Device& device) no
 // 대조한다.
 void RunLayeredSurfaceProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
 
-// LayeredOperatorProbes.rsf(연산 트리의 마디와 closure 자리)를 돌리고 미리 푼 값과 대조한다.
-void RunLayeredOperatorProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
+// LayeredOperatorProbes.rsf(연산 트리의 마디와 closure 자리)와 LayeredConversionProbes.rsf(셰이딩
+// 모델 표면 → 화소 데이터)를 돌리고 미리 푼 값과 대조한다.
+void RunLayeredTableProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
 
 // UtilityProbes.rsf PS probe(Catmull–Rom 5 tap·정수 bilinear·texel 중심·LUT 표본)를 돌리고
 // 대조한다.

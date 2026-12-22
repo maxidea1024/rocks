@@ -19,6 +19,11 @@ ROCKS_LAYERED_UINT LayeredMaxOperators = 15;
 ROCKS_LAYERED_UINT LayeredMaxBases = 4;
 // base pass가 렌더 타깃으로 내는 uint 수다. 그 뒤는 배열 텍스처로 간다.
 ROCKS_LAYERED_UINT LayeredTargetWords = 3;
+// 화소 데이터 배열 텍스처의 장(Docs/Design/LayeredSurface 8.6절)이다: 단어 0–2, 산란 데이터 두 단어, 단어 3부터.
+ROCKS_LAYERED_UINT LayeredScatterSlice = 3;
+ROCKS_LAYERED_UINT LayeredExtraWordSlice = 5;
+// PS 저장 이미지 view는 렌더 타깃 장을 빼고 이 장부터 본다.
+ROCKS_LAYERED_UINT LayeredStorageFirstSlice = 3;
 // 산란 데이터 uint 수다.
 ROCKS_LAYERED_UINT LayeredScatterWords = 2;
 // 화소당 byte 범위다.
@@ -126,6 +131,11 @@ ROCKS_LAYERED_UINT LayeredTopRoughnessShift = 2;
 ROCKS_LAYERED_UINT LayeredTopNormalShift = 10;
 ROCKS_LAYERED_UINT LayeredTopNormalBits = 11;
 
+ROCKS_SHADER_STATIC_ASSERT(LayeredScatterSlice == LayeredTargetWords &&
+                               LayeredExtraWordSlice == LayeredScatterSlice + LayeredScatterWords,
+                           "the scatter slices follow the render target slices");
+ROCKS_SHADER_STATIC_ASSERT(LayeredStorageFirstSlice == LayeredTargetWords,
+                           "the storage view starts after the render target slices");
 ROCKS_SHADER_STATIC_ASSERT(LayeredMaxClosures < (1u << LayeredClosureCountBits),
                            "the closure count fits its header field");
 ROCKS_SHADER_STATIC_ASSERT(LayeredMaxBases < (1u << LayeredBasisCountBits),

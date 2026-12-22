@@ -1,5 +1,5 @@
 // 다층 표면 연산 트리 probe다(Docs/Design/LayeredSurface 8.5절 LS2b). 정해진 입력으로 마디와 자리를 만들어
-// 기록하면 CPU(Sandbox LayeredOperatorSelfTest.cpp)가 손으로 푼 값과 대조한다.
+// 기록하면 CPU(Sandbox LayeredTableSelfTest.cpp)가 손으로 푼 값과 대조한다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
 

@@ -29,6 +29,7 @@ constexpr LogCategory LogRendererShaders{"RendererShaders"};
 constexpr char DepthPassSource[] = "/Engine/Private/BasePass/DepthPasses.rsf";
 constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePass.rsf";
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
+constexpr char LayeredGBufferSource[] = "/Engine/Private/BasePass/LayeredGBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
 constexpr char ScreenSpaceReflectionsSource[] =
     "/Engine/Private/Deferred/ScreenSpaceReflections.rsf";
@@ -392,6 +393,25 @@ constexpr shader::ShaderTypeDesc GBufferVertexDesc =
 constexpr shader::ShaderTypeDesc GBufferPixelDesc =
     MakeMaterialPass(GBufferPixelType, GBufferSource, "GBufferPixel", shader::ShaderStagePixel,
                      &GBufferPassShouldCompile, shader::ShaderRenderPathDeferred);
+
+// 다층 표면 base pass(LayeredSurface 8.6절 LS2c — DeferredLayered만, 기능 adaptiveSurface). 저장
+// 이미지는 머티리얼에 따라 쓰지만 요구 기능은 타입 단위이므로 PS에 늘 적는다.
+constexpr shader::ShaderTypeDesc MakeLayeredGBufferPass(shader::ShaderTypeName name,
+                                                        StringView entry, uint32 stage,
+                                                        uint32 requiredFeatures) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(name, LayeredGBufferSource, entry, stage,
+                                                   &MaterialPassShouldCompile<&OpaquePassNeeded>,
+                                                   shader::ShaderRenderPathDeferredLayered);
+    desc.requiredFeatures = requiredFeatures;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LayeredGBufferVertexDesc =
+    MakeLayeredGBufferPass(LayeredGBufferVertexType, "LayeredGBufferVertex",
+                           shader::ShaderStageVertex, shader::ShaderFeatureAdaptiveSurface);
+constexpr shader::ShaderTypeDesc LayeredGBufferPixelDesc = MakeLayeredGBufferPass(
+    LayeredGBufferPixelType, "LayeredGBufferPixel", shader::ShaderStagePixel,
+    shader::ShaderFeatureAdaptiveSurface | shader::ShaderFeaturePixelStorage);
 constexpr shader::ShaderTypeDesc DepthPositionOnlyVertexDesc =
     MakeEngineMeshPass(DepthPositionOnlyVertexType, PositionOnlyDepthSource,
                        "DepthPositionOnlyVertex", shader::ShaderStageVertex);
@@ -814,7 +834,7 @@ constexpr shader::ShaderTypeDesc MakeScreenSpaceReflectionsTemporalPixel() noexc
         ScreenSpaceReflectionsTemporalPixelType, ScreenSpaceReflectionsTemporalSource,
         "ScreenSpaceReflectionsTemporalPixel", shader::ShaderStagePixel,
         shader::ShaderTypeOwner::Engine);
-    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
     desc.parameterLayouts = ScreenSpaceReflectionTemporalLayouts;
     return desc;
 }
@@ -1189,9 +1209,10 @@ constexpr shader::ShaderParameterLayout TranslucentVolumeLayouts[] = {
 
 constexpr shader::ShaderTypeDesc
 MakeTranslucentVolumePass(shader::ShaderTypeName name, StringView entry, uint32 stage) noexcept {
-    shader::ShaderTypeDesc desc = MakeMaterialPass(
-        name, TranslucentVolumeSource, entry, stage,
-        &MaterialPassShouldCompile<&TranslucentVolumePassNeeded>, shader::ShaderRenderPathDeferred);
+    shader::ShaderTypeDesc desc =
+        MakeMaterialPass(name, TranslucentVolumeSource, entry, stage,
+                         &MaterialPassShouldCompile<&TranslucentVolumePassNeeded>,
+                         shader::DeferredShaderRenderPaths);
     desc.parameterLayouts = TranslucentVolumeLayouts;
     return desc;
 }
@@ -1216,7 +1237,7 @@ constexpr shader::ShaderTypeDesc MakeTranslucencyVolumeMarkPass(shader::ShaderTy
                                                                 uint32 stage) noexcept {
     shader::ShaderTypeDesc desc = MakeMaterialPass(
         name, TranslucencyVolumeMarkSource, entry, stage,
-        &MaterialPassShouldCompile<&TranslucentPassNeeded>, shader::ShaderRenderPathDeferred);
+        &MaterialPassShouldCompile<&TranslucentPassNeeded>, shader::DeferredShaderRenderPaths);
     desc.requiredFeatures = shader::ShaderFeaturePixelStorage;
     desc.parameterLayouts = TranslucencyVolumeMarkLayouts;
     return desc;
@@ -1985,7 +2006,7 @@ constexpr shader::ShaderTypeDesc MakeTranslucencyLightingVolumeCompute(
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
         name, source, name.name, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
     desc.requiredFeatures = shader::ShaderFeatureCompute;
-    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
     desc.parameterLayouts = layouts;
     desc.permutation.dimensions = dimensions;
     return desc;
@@ -2072,7 +2093,7 @@ MakeTranslucencyLightingVolumeVisualize(shader::ShaderTypeName name, uint32 stag
     shader::ShaderTypeDesc desc =
         shader::MakeShaderTypeDesc(name, TranslucencyLightingVolumeVisualizeSource, name.name,
                                    stage, shader::ShaderTypeOwner::Engine);
-    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
     desc.parameterLayouts = TranslucencyLightingVolumeVisualizeLayouts;
     return desc;
 }
@@ -2791,6 +2812,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &ForwardOpaquePixelDesc,
     &GBufferVertexDesc,
     &GBufferPixelDesc,
+    &LayeredGBufferVertexDesc,
+    &LayeredGBufferPixelDesc,
     &DepthPositionOnlyVertexDesc,
     &VelocityPositionOnlyVertexDesc,
     &VelocityPositionOnlyPixelDesc,
@@ -3333,8 +3356,10 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         present(SingleLayerWaterVertexDesc, water) &&
         present(SingleLayerWaterForwardPixelDesc, water) &&
         present(SingleLayerWaterGBufferPixelDesc, water) && present(GBufferVertexDesc, gbuffer) &&
-        present(GBufferPixelDesc, gbuffer) && present(TranslucentVertexDesc, translucent) &&
-        present(TranslucentPixelDesc, translucent) &&
+        present(GBufferPixelDesc, gbuffer) &&
+        present(LayeredGBufferVertexDesc, !translucent && !water) &&
+        present(LayeredGBufferPixelDesc, !translucent && !water) &&
+        present(TranslucentVertexDesc, translucent) && present(TranslucentPixelDesc, translucent) &&
         present(TranslucentVolumeVertexDesc, TranslucentVolumePassNeeded(traits)) &&
         present(TranslucentVolumePixelDesc, TranslucentVolumePassNeeded(traits)) &&
         present(DistortionVertexDesc, DistortionPassNeeded(traits)) &&

@@ -26,6 +26,12 @@
      (1 << SHADINGMODEL_SUBSURFACE_PROFILE) | (1 << SHADINGMODEL_TWOSIDED_FOLIAGE) |               \
      (1 << SHADINGMODEL_CLOTH) | (1 << SHADINGMODEL_EYE) | (1 << SHADINGMODEL_HAIR))
 
+// 다층 표면 base pass(Docs/Design/LayeredSurface 8.6절)에서 화소 데이터가 네 단어인 모델(Cloth의 fuzz)과 PS 저장
+// 이미지에 쓰는 모델(넷째 단어, Eye의 산란 데이터)의 비트 집합이다. 나머지 모델은 세 단어 안이다.
+#define SHADINGMODEL_LAYERED_FOUR_WORD_MASK (1 << SHADINGMODEL_CLOTH)
+#define SHADINGMODEL_LAYERED_STORAGE_MASK                                                          \
+    ((1 << SHADINGMODEL_CLOTH) | (1 << SHADINGMODEL_EYE))
+
 // SubsurfaceProfile 표면의 opacity가 이 값 이하이면 DefaultLit로 바꾸고 D를 0으로 둔다(UE
 // SSSS_OPACITY_THRESHOLD_EPS — SubsurfaceProfileCommon.ush:32, SetGBufferForShadingModel
 // ShadingModelsMaterial.ush:61–88, Docs/Design/Renderer 32.6.5절). 값이다(UE의

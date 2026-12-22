@@ -218,6 +218,9 @@ inline constexpr ShaderTypeDesc LayeredSurfaceProbe =
 inline constexpr ShaderTypeDesc LayeredOperatorProbe =
     EngineShaderComputeProbeType("EngineShaderLayeredOperatorProbe", "LayeredOperatorProbe",
                                  "/Plugin/EngineShaderTests/Layered/LayeredOperatorProbes.rsf");
+inline constexpr ShaderTypeDesc LayeredConversionProbe =
+    EngineShaderComputeProbeType("EngineShaderLayeredConversionProbe", "LayeredConversionProbe",
+                                 "/Plugin/EngineShaderTests/Layered/LayeredConversionProbes.rsf");
 
 // 그룹 연산 probe의 그룹 스레드 수(PROBE_GROUP_SIZE 값 순서)다.
 inline constexpr rocks::uint32 GroupOperationProbeSizes[] = {64, 256, 100};

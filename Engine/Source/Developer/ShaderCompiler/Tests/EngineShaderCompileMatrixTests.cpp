@@ -58,6 +58,7 @@ constexpr ShaderDefine GroupProbe100Forced[] = {{"PROBE_GROUP_SIZE", "2"},
                                                 {"PROBE_FORCE_GROUPSHARED", "1"}};
 constexpr char LayeredProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredSurfaceProbes.rsf";
 constexpr char OperatorProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredOperatorProbes.rsf";
+constexpr char ConversionProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredConversionProbes.rsf";
 constexpr char ComputeProbes[] = "/Plugin/EngineShaderTests/Common/ComputeProbes.rsf";
 constexpr char UtilityProbes[] = "/Plugin/EngineShaderTests/Utility/UtilityProbes.rsf";
 
@@ -90,6 +91,7 @@ constexpr TestEntry TestEntries[] = {
     {ComputeProbes, "WrappedDispatchProbe", ShaderStageCompute, {}},
     {LayeredProbes, "LayeredSurfaceProbe", ShaderStageCompute, {}},
     {OperatorProbes, "LayeredOperatorProbe", ShaderStageCompute, {}},
+    {ConversionProbes, "LayeredConversionProbe", ShaderStageCompute, {}},
     {ComputeProbes, "WriteDispatchArgumentsProbe", ShaderStageCompute, {}},
     {ComputeProbes, "GroupOperationsProbe", ShaderStageCompute, GroupProbe64},
     {ComputeProbes, "GroupOperationsProbe", ShaderStageCompute, GroupProbe256},

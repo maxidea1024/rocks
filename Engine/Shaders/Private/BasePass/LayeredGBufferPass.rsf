@@ -1,0 +1,108 @@
+// 다층 표면 base pass다(머티리얼 셰이더 타입 LayeredGBufferVertex·LayeredGBufferPixel — Docs/Design/LayeredSurface
+// 8.6절 LS2c, UE BasePassPixelShader.usf의 Substrate Adaptive 출력). GBufferPass.rsf와 같은 표면을 평가해 MRT0
+// SceneColor에 emissive × pre-exposure를, MRT1–3에 화소 데이터 단어 0–2를, MRT4에 최상층 데이터를 쓴다. 넷째
+// 단어부터와 산란 데이터는 PS 저장 이미지 LayeredStorage(배열 텍스처의 장 3부터)에 쓴다. 렌더 경로 집합에
+// DeferredLayered가 있고 형식에 기능 adaptiveSurface가 있을 때만 컴파일한다.
+
+#define RENDER_PATH_DEFERRED 1
+#define RENDER_PATH_FORWARD_PLUS 0
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Common/ViewMode.rsh"
+#include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/Shading/AmbientOcclusion.rsh"
+#include "/Engine/Private/Shading/SurfaceShading.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Shared/DecalDefinitions.h"
+#include "/Engine/Shared/LayeredSurfaceLayout.h"
+
+// 단일 slab은 전용 배치면 3단어, fuzz만 넷째 단어를 쓴다(8.6절 표).
+#if (MATERIAL_SHADING_MODELS & SHADINGMODEL_LAYERED_FOUR_WORD_MASK) != 0
+#define ROCKS_LAYERED_SURFACE_WORDS 4
+#else
+#define ROCKS_LAYERED_SURFACE_WORDS 3
+#endif
+
+// 저장 이미지에 쓰는 머티리얼인가다. 그 밖의 머티리얼은 저장 이미지를 선언하지 않는다(파이프라인에 묶기가 없다).
+#if (MATERIAL_SHADING_MODELS & SHADINGMODEL_LAYERED_STORAGE_MASK) != 0
+#define LAYERED_PASS_WRITES_STORAGE 1
+#else
+#define LAYERED_PASS_WRITES_STORAGE 0
+#endif
+
+#include "/Engine/Private/Layered/LayeredSurfaceFromAttributes.rsh"
+
+#if LAYERED_PASS_WRITES_STORAGE
+ROCKS_IMAGE_FORMAT(r32ui) RWTexture2DArray<uint> LayeredStorage;
+
+void WriteLayeredStorage(uint2 pixel, LayeredPixelData data) {
+    if (data.scatter.x != 0u) {
+        LayeredStorage[uint3(pixel, LayeredScatterSlice - LayeredStorageFirstSlice)] = data.scatter.x;
+        LayeredStorage[uint3(pixel, LayeredScatterSlice - LayeredStorageFirstSlice + 1u)] = data.scatter.y;
+    }
+
+    [unroll]
+    for (uint word = LayeredTargetWords; word < ROCKS_LAYERED_SURFACE_WORDS; ++word) {
+        if (word < data.words.count) {
+            LayeredStorage[uint3(pixel, LayeredWordSlice(word) - LayeredStorageFirstSlice)] = data.words.values[word];
+        }
+    }
+}
+#endif
+
+VertexInputVaryings LayeredGBufferVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    return MeshPassMaterialVertex(input, instanceId);
+}
+
+// 저장 이미지 쓰기는 그리기 순서를 지키지 않으므로 깊이 시험을 앞당긴다. PDO는 PS가 깊이를 내서 앞당길 수 없고
+// 아래에서 깊이 사본과 직접 비교한다.
+#if LAYERED_PASS_WRITES_STORAGE && !MATERIAL_USES_PIXEL_DEPTH_OFFSET
+[earlydepthstencil]
+#endif
+void LayeredGBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
+                         out float4 sceneColor : SV_Target0, out uint word0 : SV_Target1, out uint word1 : SV_Target2,
+                         out uint word2 : SV_Target3, out uint topLayer : SV_Target4
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+                         ,
+                         out float depth : SV_Depth
+#endif
+) {
+    MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    MeshPassClipMask(inputs);
+    SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
+    ApplyViewModeOpaqueSurface(surface);
+    surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+    depth = MeshPassApplyPixelDepthOffset(inputs);
+#endif
+    const uint2 pixel = uint2(varyings.position.xy);
+    const ShadingParameters shading = MakeShadingParameters(surface);
+    const float3 unlitColor = ViewModeUnlit() ? ViewModeUnlitColor(shading) : float3(0.0, 0.0, 0.0);
+    sceneColor = float4((surface.emissive + unlitColor) * preExposure, 0.0);
+    LayeredSurfaceFrame frame;
+    frame.normal = inputs.pixelNormal;
+    EvaluateMaterialEyeNormals(inputs, frame.irisNormal, frame.irisPlaneNormal);
+    frame.flags = (MeshDraw.drawFlags & MESH_DRAW_FLAG_CAST_CONTACT_SHADOW) != 0u ? LayeredFlagContactShadow : 0u;
+    frame.ambientOcclusion = GBufferAmbientOcclusion(shading.f0, saturate(surface.ambientOcclusion));
+    frame.noise = InterleavedGradientNoise(float2(pixel), frameIndexMod8);
+    // holdout은 화소 데이터가 없는 화소(Unlit)로 두고 SceneColor alpha만 1로 쓴다(GBufferPass.rsf와 같다).
+    if (MeshPassPrimitiveAlphaHoldout()) {
+        sceneColor = float4(0.0, 0.0, 0.0, 1.0);
+        surface.shadingModel = ShadingModelUnlit;
+    }
+
+    const LayeredPixelData data = LayeredPixelFromSurface(surface, frame);
+    word0 = data.words.values[0];
+    word1 = data.words.values[1];
+    word2 = data.words.values[2];
+    topLayer = data.topLayer;
+#if LAYERED_PASS_WRITES_STORAGE
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+    // prepass가 남긴 깊이와 같은 화소만 쓴다. 두 pass가 같은 식으로 깊이를 내므로 정확히 같다.
+    if (sceneDepth.Load(int3(pixel, 0)) == depth) {
+        WriteLayeredStorage(pixel, data);
+    }
+#else
+    WriteLayeredStorage(pixel, data);
+#endif
+#endif
+}

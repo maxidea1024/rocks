@@ -63,12 +63,13 @@ struct CookSettings {
     // 참이면 셰이더 라이브러리 단계가 개발 전용 퍼뮤테이션을 넣는다(기본 false — AssetSystem 10.3절
     // 2항). CookSettings SHA-256에 들어가고, 단계의 cookKey도 이 값을 담는다(10.3.1절 A4f3 1번).
     ROCKS_PROPERTY() bool cookDevelopmentShaders = false;
-    // 쿠킹할 렌더 경로 이름("ForwardPlus"·"Deferred" — Docs/Design/Renderer 25.2절, UE
-    // r.ForwardShading처럼 쓰지 않는 경로의 base pass 셰이더를 컴파일하지 않는다). 비면
-    // ForwardPlus다. 셰이더 라이브러리 단계가 형식 사실 renderPaths로 옮긴다(ShaderSystem 12.2절
-    // SSD25 개정 75).
-    // 순서는 뜻이 없다(비트 집합) — 순서만 바꿔도 설정 파일 SHA가 바뀌어 재쿠킹 판정이 달라질 수
-    // 있으니 한 순서(ForwardPlus, Deferred)로 쓴다.
+    // 쿠킹할 렌더 경로 이름("ForwardPlus"·"Deferred"·"DeferredLayered" — Docs/Design/Renderer
+    // 25.2절, UE r.ForwardShading처럼 쓰지 않는 경로의 base pass 셰이더를 컴파일하지 않는다).
+    // DeferredLayered는 GBuffer 대신 다층 표면 화소 데이터를 쓰는 Deferred다(LayeredSurface 8.4절
+    // — 기능 adaptiveSurface가 없는 형식은 Deferred로 쿠킹한다). 비면 ForwardPlus다. 셰이더
+    // 라이브러리 단계가 형식 사실 renderPaths로 옮긴다(ShaderSystem 12.2절 SSD25 개정 75). 순서는
+    // 뜻이 없다(비트 집합) — 순서만 바꿔도 설정 파일 SHA가 바뀌어 재쿠킹 판정이 달라질 수 있으니 한
+    // 순서(ForwardPlus, Deferred, DeferredLayered)로 쓴다.
     ROCKS_PROPERTY() Array<String> renderPaths;
     // 쿠킹할 언어별 에셋 판의 언어다(Docs/Design/Localization 6.5절 "LZ5d2b 구현 규칙" — UE
     // UProjectPackagingSettings::CulturesToStage). 원소는 정규화한 번역 언어 태그(예 "ko",

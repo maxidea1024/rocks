@@ -29,11 +29,11 @@ constexpr uint64 Bundle = 11;
 constexpr uint8 Code[] = {1, 2, 3, 4};
 
 // 머티리얼 묶음 하나의 Project 라이브러리를 types 항목으로 만들어 연다(라이브러리 렌더 경로
-// renderPaths, 형식의 MRT 수 renderTargets).
+// renderPaths, 형식의 MRT 수 renderTargets, 형식 기능 features).
 struct BundleSet {
     explicit BundleSet(Span<const shader::ShaderTypeName> types,
                        uint32 renderPaths = shader::ShaderRenderPathForwardPlus,
-                       uint32 renderTargets = 0) noexcept
+                       uint32 renderTargets = 0, uint32 features = 0) noexcept
         : registry(Allocator_()), device(Allocator_()) {
         if (!registry.Freeze()) {
             return;
@@ -50,6 +50,7 @@ struct BundleSet {
         for (const shader::ShaderTypeName& type : types) {
             const bool pixel = type.hash == render::ForwardOpaquePixelType.hash ||
                                type.hash == render::GBufferPixelType.hash ||
+                               type.hash == render::LayeredGBufferPixelType.hash ||
                                type.hash == render::ShadowDepthPixelType.hash ||
                                type.hash == render::DepthPassPixelType.hash;
             const uint32 stage = pixel ? shader::ShaderStagePixel : shader::ShaderStageVertex;
@@ -88,6 +89,7 @@ struct BundleSet {
         library.facts.backend = shader::ShaderBackend::D3D12;
         library.facts.renderPaths = renderPaths;
         library.facts.limits.renderTargets = renderTargets;
+        library.facts.features = features;
         library.typeSetHash = registry.TypeSetDigest();
         library.entries = entries.View();
         Array<uint8> bytes(Allocator_());
@@ -269,6 +271,31 @@ TEST(RendererShaders_MaterialBundleRenderPaths) {
     BundleSet deferredDefault(deferredAll, shader::ShaderRenderPathDeferred);
     REQUIRE(deferredDefault.ready);
     CHECK(Judge(deferredDefault, engineDefault) == render::MaterialBundleState::Complete);
+}
+
+// 다층 표면 라이브러리는 GBuffer 대신 다층 표면 base pass 둘을 요구한다(LayeredSurface 8.4절).
+TEST(RendererShaders_MaterialBundleLayeredRenderPath) {
+    constexpr uint32 EightTargets = 8;
+    constexpr uint32 Features =
+        shader::ShaderFeatureAdaptiveSurface | shader::ShaderFeaturePixelStorage;
+    material::MaterialShaderTraitsFixed subsurface = UnlitTraits();
+    subsurface.shadingModels = 1u << static_cast<uint32>(ShadingModel::Subsurface);
+
+    const shader::ShaderTypeName layered[] = {render::LayeredGBufferVertexType,
+                                              render::LayeredGBufferPixelType};
+    BundleSet complete(layered, shader::ShaderRenderPathDeferredLayered, EightTargets, Features);
+    REQUIRE(complete.ready);
+    CHECK(Judge(complete, UnlitTraits()) == render::MaterialBundleState::Complete);
+    CHECK(Judge(complete, subsurface) == render::MaterialBundleState::Complete);
+    const shader::ShaderTypeName vertexOnly[] = {render::LayeredGBufferVertexType};
+    BundleSet broken(vertexOnly, shader::ShaderRenderPathDeferredLayered, EightTargets, Features);
+    REQUIRE(broken.ready);
+    CHECK(Judge(broken, UnlitTraits()) == render::MaterialBundleState::Incomplete);
+
+    // 두 저장 방식을 함께 쿠킹하면 넷 모두다.
+    BundleSet both(layered, shader::DeferredShaderRenderPaths, EightTargets, Features);
+    REQUIRE(both.ready);
+    CHECK(Judge(both, UnlitTraits()) == render::MaterialBundleState::Incomplete);
 }
 
 // GBuffer D 모델 머티리얼은 MRT 4 형식(GLES)에 GBuffer pass가 없으므로 두 경로 라이브러리에서도

@@ -130,7 +130,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 - **EngineShaders 4.24절 A29 행:** 이 문서를 잇는다(이번 개정).
 - **Renderer:** GBuffer 절(14.1절)에 Adaptive 저장 후속을 잇는다. RS 단계가 진행될 때 렌더 세션이 함께 고친다.
 
-## 8. LS2 세부(개정 5)
+## 8. LS2 세부(개정 5–7)
 
 근거는 UE 5.8 `SH/Private/Substrate/Substrate.ush`(머리·상태 비트 325–620행, 색·법선 묶기 4100–4380행, 풀기 4455–5145행), `SubstrateExport.ush`(묶기 100–1010행), `SH/Shared/SubstrateDefinitions.h`, `Substrate.cpp`, `RenderCore/Private/RenderUtils.cpp:2085–2390`이다.
 
@@ -139,9 +139,10 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 | 단계 | 내용 | 완료 조건 |
 |---|---|---|
 | LS2a(구현, 빌드·시험 전) | 바이트 배치: 공용 상수(`LayeredSurfaceLayout.h`), 묶기·풀기 셰이더(`Layered/LayeredSurfaceData.rsh`), 최상층 데이터, 산란 데이터 2 uint | Sandbox `--self-test`의 엔진 셰이더 probe `LayeredSurface.*`: 11,264 사례가 모든 화소 종류와 전용 배치를 거치고, 종류·단어 수·머리·상태가 CPU 계산과 같고, 값마다 왕복 오차가 bit 수로 정한 한도 안. 칸이 겹치지 않음은 공용 헤더의 static_assert |
-| LS2b | 연산 트리: closure마다 coverage·위층 투과·시선 무게를 셰이더에서 계산(UE `SubstrateTree.ush`) | GPU 시험: 연산 다섯의 손 계산 값 |
-| LS2c0 | 기반: 픽셀 단계 storage image 쓰기(D3D12·Vulkan·D3D11 FL 11.0 이상). 지금 Rocks는 UAV를 CS에서만 쓴다 | Sandbox 자원 시험: PS가 배열 텍스처에 쓴 값을 CS가 읽음 |
-| LS2c | 저장 설정(8.4절), 화소 데이터 배열 텍스처, base pass 출력 | 화면 시험: 단순·단일·복합 머티리얼의 단어를 되읽음 |
+| LS2b(구현, 빌드·시험 전) | 연산 트리(8.5절): closure마다 coverage·위층 투과·시선 무게를 셰이더에서 계산(UE `SubstrateTree.ush`) | GPU 시험: 연산 다섯의 손 계산 값 |
+| LS2c0(끝남) | 픽셀 단계 storage image 쓰기. 반투명 조명 볼륨의 표지 pass가 이미 넣었다([렌더러](Renderer/52-TranslucencyLightingVolumeDesign.ko.md) 52.11절 TLV5b1 — 형식 기능 `pixelStorage`, 그래프 접근 `UavGraphics`, 배열 텍스처의 장마다 상태 추적). 더할 것이 없다 | Sandbox self-test `pixel storage` |
+| LS2c1(구현, 빌드·시험 전) | 쿠킹과 셰이더(8.4·8.6절): 렌더 경로 `DeferredLayered`, 형식 기능 `adaptiveSurface`, 표면 → 화소 데이터 변환, base pass 셰이더 타입 | 형식·쿠킹 설정·타입 거르기 단위 시험, 변환 GPU 시험(셰이딩 모델마다 — Sandbox `LayeredSurface.Conversion`) |
+| LS2c2 | 렌더러(8.6절): 화소 데이터 배열 텍스처, 렌더 타깃과 저장 이미지 묶기, 저장 방식 고르기 | 화면 시험: 셰이딩 모델마다 단어를 되읽음 |
 | LS2d | 타일 분류(8×8)와 간접 인자(UE `SubstrateMaterialClassification.usf`) | CPU 대조 |
 | LS2e | closure별 deferred 직접광·간접광. 타일 종류마다 다른 셰이더 | Blendable 경로와 단일 slab 화면 비교, 층 재질 화면 |
 | LS2f | 다른 GBuffer 읽기(SSR·AO·접촉 그림자·시각화·SSS)를 최상층 데이터와 산란 데이터로 | 기능마다 Adaptive 화면 시험 |
@@ -197,18 +198,26 @@ glint(2 bit 경로와 4 uint)는 LS-F1, specular profile(1 uint)은 LS-F2, Toon�
 
 ### 8.4 저장 설정
 
-UE와 이름만 다르다. 모두 셰이더와 자원 모양을 바꾸므로 시작할 때 읽는다.
+저장 방식은 base pass 셰이더를 바꾸므로 쿠킹이 정한다(LSD13). 프로젝트 쿠킹 설정 `CookSettings.json5`의 `renderPaths`에 이름 하나를 더한다.
 
-| CVar | 기본 | UE |
+| `renderPaths` 이름 | 뜻 | UE |
 |---|---|---|
-| `render.layered.storage` | adaptive | `r.Substrate.ProjectGBufferFormat` 1 |
-| `render.layered.bytes_per_pixel` | 80(20–256, 4의 배수로 올림) | `r.Substrate.BytesPerPixel` |
-| `render.layered.closures_per_pixel` | 4(1–8) | `r.Substrate.ProjectClosuresPerPixel` |
-| `render.layered.force_project_closures` | false | `r.Substrate.ProjectClosuresPerPixelOverride` |
+| `Deferred` | Blendable GBuffer | `r.Substrate.ProjectGBufferFormat` 0 |
+| `DeferredLayered` | Adaptive 화소 데이터 | `r.Substrate.ProjectGBufferFormat` 1 |
 
-- Adaptive는 셰이더 형식 정의가 `adaptiveSurface`를 켠 플랫폼에서만 쓴다(UE `bSupportsAdaptiveGBuffer`). 켜는 곳은 D3D12·D3D11·Vulkan·Metal 데스크톱이다. GLES와 모바일은 늘 Blendable이다(LSD3 — UE도 형식 정의로 켜고 모바일은 Blendable이다).
-- closure 수는 플랫폼 상한과 프로젝트 값의 작은 쪽이다. 품질 등급별 상한은 플랫폼 상한을 더 낮추기만 한다.
-- 설정이 Adaptive를 요청했는데 플랫폼이 지원하지 않으면 시작할 때 로그에 적고 Blendable로 간다(UE와 같음).
+- 둘 다 적으면 두 base pass를 모두 쿠킹한다. 이때 CVar `render.layered.storage`(기본 adaptive, 시작할 때 읽음)가 고른다. 하나만 적었으면 그것을 쓴다.
+- Adaptive는 셰이더 형식 정의가 기능 `adaptiveSurface`를 켠 플랫폼에서만 쓴다(UE `bSupportsAdaptiveGBuffer`). 켜는 곳은 D3D12·D3D11·Vulkan이다. Metal 데스크톱은 PS 저장 이미지 묶기(SH5)와 함께 켠다. GLES와 모바일은 늘 Blendable이다(LSD3).
+- 그 기능이 없는 형식을 쿠킹할 때 `DeferredLayered`는 `Deferred`로 바뀐다(UE도 Blendable로 간다). 쿠킹 로그에 적는다.
+- 기능이 있는 형식인데 장치가 PS 저장 이미지를 못 쓰면(Vulkan `fragmentStoresAndAtomics` 없음) 함께 쿠킹한 Blendable을 쓰고, 없으면 Deferred view를 오류로 보고한다.
+
+단어 예산은 번역기가 closure 여럿을 낼 때 쓴다(LS2g). 모두 쿠킹 설정이고 형식별로 다르게 둘 수 있다.
+
+| 쿠킹 설정 | 기본 | UE |
+|---|---|---|
+| `layeredBytesPerPixel` | 80(20–256, 4의 배수로 올림) | `r.Substrate.BytesPerPixel` |
+| `layeredClosuresPerPixel` | 4(1–8) | `r.Substrate.ProjectClosuresPerPixel` |
+
+closure 수는 플랫폼 상한과 프로젝트 값의 작은 쪽이다. 품질 등급별 상한은 플랫폼 상한을 더 낮추기만 한다.
 
 ### 8.5 연산 트리
 
@@ -232,7 +241,40 @@ closure의 자리는 잎에서 뿌리로 올라가며 고친다.
 
 Var(r) = a ÷ (1 − a), a = r^1.1이다(Belcour 2018 식 6). 바닥이 아닌 slab은 MFP가 있으면 부피가 된다. MFP 4 cm까지는 불투명한 확산 표면으로 보고 그 위로 1/3 m 동안 부피로 넘어간다. 거친 굴절의 lobe와 두께는 LS4에서 더한다.
 
-### 8.6 결정
+### 8.6 base pass 출력
+
+**자원.** `LayeredSurface`는 R32Uint 2D 배열 텍스처다. 화면 크기는 SceneColor와 같다.
+
+| 장 | 내용 | 쓰는 방법 |
+|---|---|---|
+| 0–2 | 단어 0–2 | 렌더 타깃 |
+| 3–4 | 산란 데이터 두 단어 | PS 저장 이미지 |
+| 5부터 | 단어 3부터 | PS 저장 이미지 |
+
+`LayeredTopLayer`는 R32Uint 2D 텍스처다(최상층 데이터).
+
+- base pass의 렌더 타깃은 SceneColor, 단어 0–2, 최상층 데이터 다섯이다. 단어 0과 최상층 데이터만 0으로 지운다. 종류 0이면 나머지를 읽지 않으므로 단어 1·2는 지우지 않는다.
+- 장 수는 5 + (그 렌더러가 만난 머티리얼의 가장 많은 단어 수 − 3)이고 최소 5다. 줄이지 않는다(UE `r.Substrate.AllocationMode` 1).
+- 저장 이미지에 쓰는 것은 단어가 넷 이상이거나 산란 데이터를 내는 머티리얼뿐이다. 지금 모델 가운데 Cloth(4단어)와 Eye(산란 데이터)다. 나머지는 저장 이미지 묶기가 없다.
+- 같은 화소의 저장 이미지 쓰기는 그리기 순서를 지키지 않으므로 앞 화소만 써야 한다. 그래서 `DeferredLayered`는 depth prepass를 요구하고, 저장 이미지에 쓰는 PS는 `earlydepthstencil`이다. PDO 머티리얼은 PS가 깊이를 내서 앞당길 수 없으므로 깊이 사본과 직접 비교하고 다르면 쓰지 않는다(UE `ManualDepthTestEqual`).
+
+**표면 → 화소 데이터.** 셰이딩 모델 머티리얼은 표면 값을 slab 하나로 바꾼다(`LayeredSurfaceFromAttributes.rsh`, UE `SubstrateLegacyConversion.ush`).
+
+| 모델 | slab | 배치 |
+|---|---|---|
+| Unlit | 없음. 단어와 최상층 데이터가 모두 0 | 없음 |
+| DefaultLit | 확산·F0·거칠기 | 단순 2 |
+| Subsurface | wrap 산란. MFP = −1 m ÷ ln(subsurface 색), 위상 이방성 = 1 − opacity | 전용 wrap 3 |
+| TwoSidedFoliage | 양면 wrap. 나머지는 위와 같음 | 전용 양면 wrap 3 |
+| SubsurfaceProfile | profile 번호, 반경 = opacity | 전용 profile 3 |
+| ClearCoat | 흐린 광택 = (clear coat 거칠기, clear coat 양), 아래 법선 | 전용 clear coat 3. clear coat가 0이고 아래 법선이 없으면 단순 |
+| Cloth | F0 · (1 − cloth), fuzz = (색, cloth, 0.5 + 0.5 · 거칠기) | 단일 4. cloth가 0이면 단순 |
+| Hair | 색·거칠기·산란(metallic)·specular·backlit | Hair 3 |
+| Eye | 색·거칠기·홍채 mask·거리·홍채 법선·홍채 평면 법선 | Eye 3 + 산란 데이터 |
+
+최상층 데이터의 법선은 픽셀 법선이다. 거칠기는 slab 거칠기이고, clear coat면 clear coat 거칠기와 양만큼 섞는다. 전용 clear coat 배치는 clear coat 거칠기를 이 값에서 되읽으므로, 양이 1보다 작으면 두 거칠기가 섞인 값이 된다(UE와 같다). SingleLayerWater는 자기 pass가 쓴다(LS2f).
+
+### 8.7 결정
 
 | ID | 결정 |
 |---|---|
@@ -243,6 +285,9 @@ Var(r) = a ÷ (1 − a), a = r^1.1이다(Belcour 2018 식 6). 바닥이 아닌 s
 | LSD10 | 단어를 화소마다 지역 배열에 모은 뒤 렌더 타깃 3개와 배열 텍스처에 나눠 쓴다. UE는 매크로로 자리마다 바로 쓴다. 배열 길이는 머티리얼의 단어 수라 컴파일할 때 정해진다 |
 | LSD11 | 세로 연산의 투과를 합친 coverage로 나눈다. UE는 마디를 만들 때는 나누지 않고 위층 투과를 쌓을 때만 나눈다. 그래서 세로 결과를 다시 위층으로 쓰면 coverage가 두 번 곱해져 아래층이 어두워진다. 위층이 늘 slab 하나인 머티리얼은 UE와 같은 값이다 |
 | LSD12 | 경계면 굴절률로 분산을 줄이는 항은 넣지 않는다. UE 코드에는 있으나 물과 공기의 굴절률을 모두 1로 정의해(`SubstrateTree.ush` 13–14행) 값이 바뀌지 않는다 |
+| LSD13 | 저장 방식을 CVar가 아니라 쿠킹 렌더 경로로 정한다. 어떤 base pass를 쿠킹했는지와 실행 설정이 어긋날 수 없고, 형식 사실·라이브러리·개발 셰이더 공급자의 통로를 그대로 쓴다 |
+| LSD14 | 산란 데이터를 배열의 정해진 장(3–4)에 둔다. UE는 배열 끝에 두고 자리를 상수로 넘긴다 |
+| LSD15 | SubsurfaceProfile의 이중 반사 lobe는 base pass가 흐린 광택으로 굽지 않고 조명이 profile에서 읽는다. Blendable 경로와 같은 식을 쓴다 |
 
 ## 9. 개정 기록
 
@@ -251,4 +296,5 @@ Var(r) = a ÷ (1 − a), a = r^1.1이다(Belcour 2018 식 6). 바닥이 아닌 s
 - 개정 3(2026-12-04): LS-G3을 Blendable에서 끝난 것으로 정리하고(UE Blendable은 closure 1·byte 20이라 완전 단순화 — Rocks 접기와 같다) Adaptive 점진 단순화를 LS2로 옮겼다. LS1 끝.
 - 개정 4(2026-12-04): LS0 Adaptive byte 배치를 UE 5.8 그대로로 기록했다(렌더 rocks-23 결정). 번역기 Adaptive 예산 루프를 끝냈다(MaterialSystem 개정 84).
 - 개정 5(2026-12-23): LS2를 하위 단계 여덟으로 나누고(8.1절) 화소 데이터의 비트 자리·단어 수·저장 설정을 적었다. LSD3을 확정했다(형식 정의로 켬). 결정 LSD6–LSD10을 더했다.
-- 개정 6(2026-12-23): LS2b 연산 트리의 식(8.5절)과 결정 LSD11·LSD12를 더했다. 결정 표는 8.6절로 옮겼다.
+- 개정 6(2026-12-23): LS2b 연산 트리의 식(8.5절)과 결정 LSD11·LSD12를 더했다.
+- 개정 7(2026-12-23): LS2c0이 이미 있음을 확인하고 LS2c를 둘로 나눴다. 저장 방식을 CVar에서 쿠킹 렌더 경로 `DeferredLayered`로 바꾸고(8.4절, LSD13), base pass 출력(8.6절)과 LSD14·LSD15를 더했다. 결정 표는 8.7절이다.

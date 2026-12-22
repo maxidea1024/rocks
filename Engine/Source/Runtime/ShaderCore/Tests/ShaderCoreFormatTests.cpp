@@ -529,6 +529,7 @@ TEST(ShaderCore_BindingLayoutRoundTrip) {
     for (usize index = 0; index < layout.resources.Size(); ++index) {
         CHECK(decoded.resources[index].memberOffset == layout.resources[index].memberOffset);
     }
+
     CHECK(decoded.stage == layout.stage && decoded.rootConstantBytes == 64 &&
           decoded.renderTargetMask == 0b101 && decoded.attributeMask == 0);
     REQUIRE(decoded.resources.Size() == layout.resources.Size());
@@ -673,6 +674,7 @@ TEST(ShaderCore_BindingLayoutRules) {
         });
         CHECK(rejected == (shape == ShaderResourceShape::Texture2DMultisample));
     }
+
     {
         ShaderBindingLayout typed(TestAllocator());
         typed.stage = ShaderStageVertex;
@@ -961,7 +963,7 @@ TEST(ShaderCore_LibraryBuildRejectsInvalidInput) {
     CHECK(BuildRejects([](E&, D& d) noexcept { d.facts.platformClasses = 1u << 7; }));
     // 렌더 경로는 하나 이상이고 아는 비트만이다(개정 75).
     CHECK(BuildRejects([](E&, D& d) noexcept { d.facts.renderPaths = 0; }));
-    CHECK(BuildRejects([](E&, D& d) noexcept { d.facts.renderPaths = 1u << 2; }));
+    CHECK(BuildRejects([](E&, D& d) noexcept { d.facts.renderPaths = 1u << 3; }));
     // Engine 라이브러리는 묶음 id 0만 담는다(표본의 넷째 항목은 묶음 9 — 16.5절 SSD85).
     CHECK(BuildRejects([](E&, D& d) noexcept { d.kind = ShaderLibraryKind::Engine; }));
     CHECK(!BuildRejects([](E& e, D& d) noexcept {

@@ -139,6 +139,11 @@ LayeredSlab DefaultLayeredSlab() {
     return slab;
 }
 
+// 단어 번호 → 배열 텍스처의 장이다(산란 데이터 두 장을 건너뛴다).
+uint LayeredWordSlice(uint index) {
+    return index < LayeredTargetWords ? index : index - LayeredTargetWords + LayeredExtraWordSlice;
+}
+
 bool HasLayeredState(uint state, uint bit) {
     return (state & bit) != 0u;
 }

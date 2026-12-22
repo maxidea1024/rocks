@@ -1,0 +1,234 @@
+#include "EngineShaderComputeProbes.h"
+#include "SandboxShaders.h"
+
+#include <Core/Math/MathUtility.h>
+
+// 미리 푼 표와 대조하는 다층 표면 probe의 CPU 쪽이다(Docs/Design/LayeredSurface 8.5·8.6절 LS2b·
+// LS2c1). 기대값은 셰이더 식을 옮기지 않고 따로 푼 값이다. 연산 트리는 위층과 아래층이 덮거나 덮지
+// 않는 네 조각의 빛을 하나씩 더했고, 모델 변환은 모델 정의에서 바로 냈다.
+namespace sandbox::engine_shaders {
+
+namespace {
+
+using namespace rocks;
+using namespace rocks::graphics;
+
+constexpr uint32 TableRecordWords = 4;
+
+// 이어진 기록 묶음의 이름과 끝(그 다음 기록 번호)이다.
+struct TableGroup {
+    const char* name;
+    uint32 end;
+};
+
+// CS 한 그룹이 채우는 기록 표 하나다.
+struct ProbeTable {
+    const char* name;
+    const shaders::ShaderTypeDesc* type;
+    const float (*expected)[TableRecordWords];
+    uint32 records;
+    Span<const TableGroup> groups;
+    float tolerance;
+};
+
+// pow·exp를 거친 값의 허용 오차다.
+constexpr float OperatorTolerance = 2.0e-4f;
+
+constexpr float ExpectedOperators[][TableRecordWords] = {
+    {0.3678794f, 0.1353353f, 0.0183156f, 1.0000000f},
+    {0.3678794f, 0.1353353f, 0.0183156f, 0.2781801f},
+    {0.2115595f, 0.0621631f, 0.0053670f, 0.5000000f},
+    {0.3678794f, 0.1353353f, 0.0183156f, 0.1390901f},
+    {0.0000000f, 0.0000000f, 0.0000000f, 1.0000000f},
+    {0.0000000f, 0.0000000f, 0.0000000f, 0.8744722f},
+    {0.0019793f, 0.0019793f, 0.0019793f, 1.0000000f},
+    {0.0019793f, 0.0019793f, 0.0019793f, 0.2781801f},
+    {0.8000000f, 0.4000000f, 0.0000000f, 0.2500000f},
+    {0.6000000f, 0.2000000f, 1.0000000f, 0.1500000f},
+    {0.5520000f, 0.5200000f, 0.1000000f, 0.6250000f},
+    {0.4880000f, 0.3120000f, 0.6000000f, 0.4000000f},
+    {0.7142857f, 0.4857143f, 0.0714286f, 0.4375000f},
+    {0.5714286f, 0.2857143f, 0.8571429f, 0.2500000f},
+    {0.6000000f, 0.6000000f, 0.1666667f, 0.7500000f},
+    {0.5333333f, 0.4000000f, 0.6666667f, 0.2000000f},
+    {0.5000000f, 0.7000000f, 0.2500000f, 1.0000000f},
+    {0.5000000f, 0.5000000f, 0.5000000f, 0.2000000f},
+    {0.0000000f, 0.0000000f, 0.0000000f, 0.0000000f},
+    {0.0000000f, 0.0000000f, 0.0000000f, 0.0000000f},
+    {0.7200000f, 0.7000000f, 0.4375000f, 1.0000000f},
+    {0.4880000f, 0.3120000f, 0.6000000f, 0.6250000f},
+    {0.3750000f, 0.5262578f, 0.0000000f, 0.0000000f},
+    {0.4500000f, 0.3500000f, 0.2500000f, 0.5000000f},
+    {0.6000000f, 0.2000000f, 1.0000000f, 0.5000000f},
+    {0.2500000f, 0.5000000f, 0.0000000f, 0.0000000f},
+    {0.4500000f, 0.3500000f, 0.2500000f, 0.5000000f},
+    {0.6000000f, 0.2000000f, 1.0000000f, 0.5000000f},
+    {0.2500000f, 0.5000000f, 0.0000000f, 0.0000000f},
+    {0.7200000f, 0.7000000f, 0.4375000f, 1.0000000f},
+    {0.4880000f, 0.3120000f, 0.6000000f, 0.6250000f},
+    {0.3750000f, 0.5000000f, 0.0000000f, 0.0000000f},
+};
+
+constexpr uint32 OperatorRecords =
+    static_cast<uint32>(sizeof(ExpectedOperators) / sizeof(ExpectedOperators[0]));
+
+constexpr TableGroup OperatorGroups[] = {
+    {"slab transmission", 8},
+    {"weight", 10},
+    {"vertical", 12},
+    {"horizontal", 14},
+    {"add", 18},
+    {"empty vertical", 20},
+    {"placement below two layers", 23},
+    {"placement weights", 29},
+    {"placement below grouped layers", OperatorRecords},
+};
+
+// 색 20 bit(감마 2, 파랑 6 bit)의 반 칸은 값 1에서 0.016이고 8 bit 아래 법선 차이도 그 안이다.
+// 정수 칸(종류·단어 수·표지)은 이 한도에서 정확히 같아야 한다.
+constexpr float ConversionTolerance = 0.02f;
+
+constexpr float ExpectedConversions[][TableRecordWords] = {
+    {1.0000f, 2.0000f, 32.0000f, 0.6000f},  {0.2500f, 0.1250f, 0.3750f, 0.3000f},
+    {0.2700f, 0.1450f, 0.3950f, 0.3000f},   {0.0000f, 0.0000f, 0.0000f, 0.0000f},
+    {0.3600f, 0.4800f, 0.8000f, 1.0000f},   {0.0000f, 0.0000f, 0.0000f, 0.0000f},
+    {0.0000f, 0.0000f, 0.0000f, 0.0000f},   {0.0000f, 0.0000f, 0.0000f, 0.0000f},
+    {0.0000f, 0.0000f, 0.0000f, 0.0000f},   {0.0000f, 0.0000f, 0.0000f, 0.0000f},
+    {0.0000f, 0.0000f, 0.0000f, 0.0000f},   {0.0000f, 0.0000f, 0.0000f, 0.0000f},
+    {2.0000f, 3.0000f, 160.0000f, 0.6000f}, {0.5000f, 0.2500f, 0.7500f, 0.3000f},
+    {0.0400f, 0.0400f, 0.0400f, 0.3000f},   {0.8000f, 0.4000f, 0.2000f, 0.7500f},
+    {0.3600f, 0.4800f, 0.8000f, 1.0000f},   {0.0000f, 0.0000f, 0.0000f, 0.0000f},
+    {2.0000f, 3.0000f, 160.0000f, 0.6000f}, {0.5000f, 0.2500f, 0.7500f, 0.3000f},
+    {0.0400f, 0.0400f, 0.0400f, 0.3000f},   {0.8000f, 0.4000f, 0.2000f, 0.2500f},
+    {0.3600f, 0.4800f, 0.8000f, 1.0000f},   {0.0000f, 0.0000f, 0.0000f, 0.0000f},
+    {2.0000f, 3.0000f, 160.0000f, 0.6000f}, {0.5000f, 0.2500f, 0.7500f, 0.3000f},
+    {0.0400f, 0.0400f, 0.0400f, 0.3000f},   {37.0000f, 0.5000f, 1.0000f, 0.0000f},
+    {0.3600f, 0.4800f, 0.8000f, 1.0000f},   {0.0000f, 0.0000f, 0.0000f, 0.0000f},
+    {2.0000f, 3.0000f, 32.0000f, 0.6000f},  {0.5000f, 0.2500f, 0.7500f, 0.6000f},
+    {0.0400f, 0.0400f, 0.0400f, 0.2250f},   {0.7500f, 0.2250f, -0.4800f, 0.6000f},
+    {0.3600f, 0.4800f, 0.8000f, 1.0000f},   {0.0000f, 0.0000f, 0.0000f, 0.0000f},
+    {1.0000f, 2.0000f, 32.0000f, 0.6000f},  {0.5000f, 0.2500f, 0.7500f, 0.3000f},
+    {0.0400f, 0.0400f, 0.0400f, 0.3000f},   {0.0000f, 0.0000f, 0.0000f, 0.0000f},
+    {0.3600f, 0.4800f, 0.8000f, 1.0000f},   {0.0000f, 0.0000f, 0.0000f, 0.0000f},
+    {2.0000f, 4.0000f, 32.0000f, 0.6000f},  {0.5000f, 0.2500f, 0.7500f, 0.3000f},
+    {0.0200f, 0.0200f, 0.0200f, 0.3000f},   {0.5000f, 0.6500f, 0.8000f, 0.2000f},
+    {0.3600f, 0.4800f, 0.8000f, 1.0000f},   {0.0000f, 0.0000f, 0.0000f, 0.0000f},
+    {1.0000f, 2.0000f, 32.0000f, 0.6000f},  {0.5000f, 0.2500f, 0.7500f, 0.3000f},
+    {0.0400f, 0.0400f, 0.0400f, 0.3000f},   {0.0000f, 0.0000f, 0.0000f, 0.0000f},
+    {0.3600f, 0.4800f, 0.8000f, 1.0000f},   {0.0000f, 0.0000f, 0.0000f, 0.0000f},
+    {5.0000f, 3.0000f, 32.0000f, 0.6000f},  {0.5000f, 0.2500f, 0.7500f, 0.3000f},
+    {0.7000f, 0.5000f, 0.2000f, 0.3000f},   {0.0000f, 0.0000f, 0.0000f, 0.0000f},
+    {0.3600f, 0.4800f, 0.8000f, 1.0000f},   {0.0000f, 0.0000f, 0.0000f, 0.0000f},
+    {6.0000f, 3.0000f, 160.0000f, 0.6000f}, {0.5000f, 0.2500f, 0.7500f, 0.3000f},
+    {0.9000f, 0.4000f, 0.0000f, 0.3000f},   {0.6000f, 0.0000f, 0.8000f, 0.6000f},
+    {0.3600f, 0.4800f, 0.8000f, 1.0000f},   {4.0000f, 1.0000f, 201.0000f, 0.2500f},
+};
+
+constexpr uint32 ConversionRecords =
+    static_cast<uint32>(sizeof(ExpectedConversions) / sizeof(ExpectedConversions[0]));
+
+// 모델마다 기록 여섯이다(LayeredConversionProbes.rsf).
+constexpr TableGroup ConversionGroups[] = {
+    {"DefaultLit", 6},
+    {"Unlit", 12},
+    {"Subsurface", 18},
+    {"TwoSidedFoliage", 24},
+    {"SubsurfaceProfile", 30},
+    {"ClearCoat", 36},
+    {"ClearCoat without coat", 42},
+    {"Cloth", 48},
+    {"Cloth without fuzz", 54},
+    {"Hair", 60},
+    {"Eye", ConversionRecords},
+};
+
+void CheckTable(ProbeContext& context, const ProbeTable& table,
+                const Array<uint32>& words) noexcept {
+    uint32 record = 0;
+    for (const TableGroup& group : table.groups) {
+        float worst = 0.0f;
+        uint32 worstRecord = record;
+        uint32 worstLane = 0;
+        for (; record < group.end; ++record) {
+            for (uint32 lane = 0; lane < TableRecordWords; ++lane) {
+                const usize word = static_cast<usize>(record) * TableRecordWords + lane;
+                const float value = BitsToFloat(words[word]);
+                const float error = math::Abs(value - table.expected[record][lane]);
+                // NaN도 가장 큰 오차로 센다.
+                if (!(error <= worst)) {
+                    worst = error;
+                    worstRecord = record;
+                    worstLane = lane;
+                }
+            }
+        }
+
+        char label[96];
+        char detail[160];
+        const usize worstWord = static_cast<usize>(worstRecord) * TableRecordWords + worstLane;
+        snprintf(label, sizeof(label), "%s %s", table.name, group.name);
+        snprintf(detail, sizeof(detail),
+                 "worst error %.6f in record %u lane %u (got %.6f, expected %.6f, limit %.6f)",
+                 static_cast<double>(worst), worstRecord, worstLane,
+                 static_cast<double>(BitsToFloat(words[worstWord])),
+                 static_cast<double>(table.expected[worstRecord][worstLane]),
+                 static_cast<double>(table.tolerance));
+        ReportProbe(context, label, worst <= table.tolerance, detail);
+    }
+}
+
+void RunTable(ProbeContext& context, Device& device, const ProbeTable& table) noexcept {
+    auto pipeline = ComputePipeline(device, *table.type, 0, "ProbeRecords");
+    if (!pipeline) {
+        ReportProbe(context, table.name, false, "pipeline creation failed");
+        PrintDeviceError(device);
+        return;
+    }
+
+    constexpr uint32 RecordBytes = TableRecordWords * sizeof(uint32);
+    StorageBuffer records;
+    Array<uint32> words(context.allocator);
+    bool ok = CreateStorage(device, context.allocator, table.records * RecordBytes, RecordBytes,
+                            false, records);
+    auto frame = ok ? device.BeginPass(PassDesc{})
+                    : Result<CommandContext*>::Failure(ErrorCode::OutOfMemory);
+    if (frame) {
+        ProbeConstants constants;
+        constants.parameters.x = 1.0f;
+        CommandContext& commands = *frame.Value();
+        commands.SetPipeline(pipeline.Value());
+        commands.SetWritableBufferView(0, records.view);
+        ok = commands.SetDrawConstants(ConstantBytes(constants)).IsOk();
+        commands.Dispatch(1);
+        ok = device.EndFrame().IsOk() && ok &&
+             ReadWords(device, records.buffer, words,
+                       static_cast<usize>(table.records) * TableRecordWords);
+    } else {
+        ok = false;
+    }
+
+    Release(device, records);
+    device.Retire(pipeline.Value());
+    if (!ok) {
+        ReportProbe(context, table.name, false, "dispatch or readback failed");
+        PrintDeviceError(device);
+        return;
+    }
+
+    CheckTable(context, table, words);
+}
+
+} // namespace
+
+void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
+    const ProbeTable tables[] = {
+        {"LayeredSurface.Operators", &shaders::LayeredOperatorProbe, ExpectedOperators,
+         OperatorRecords, Span<const TableGroup>(OperatorGroups), OperatorTolerance},
+        {"LayeredSurface.Conversion", &shaders::LayeredConversionProbe, ExpectedConversions,
+         ConversionRecords, Span<const TableGroup>(ConversionGroups), ConversionTolerance}};
+    for (const ProbeTable& table : tables) {
+        RunTable(context, device, table);
+    }
+}
+
+} // namespace sandbox::engine_shaders
