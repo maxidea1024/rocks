@@ -22,6 +22,13 @@ constexpr uint8 NearestCoverage = 1;
 // texel 사각형과 겹친 넓이(texel²)가 이보다 커야 겹친 것이다. 차트가 texel 경계에 딱 맞을 때 옆
 // texel이 반올림으로 켜지지 않게 한다.
 constexpr double MinimumOverlapArea = 1.0 / 65536;
+// 삼각형의 변에서 이보다(texel) 가까운 표본점은 안쪽으로 옮긴다. 맞닿은 두 벽의 모서리에 점이
+// 놓이면 옆 벽이 거리 0에 있어, 반올림에 따라 광선이 막히거나 새어 나간다. 어느 변이 면의
+// 가장자리인지 가리지 않으므로 두 삼각형이 함께 쓰는 변 가까이의 점도 옮긴다.
+constexpr double EdgeInset = 1.0 / 16;
+// 옮길 때 보는 상자의 반폭이다. 축에 나란한 변 위의 점은 이 반만큼 안으로 들어가고, 기울어진 변과
+// 꼭짓점에서는 조금 덜 들어간다.
+constexpr double InsetBoxExtent = 2.0 * EdgeInset;
 // 삼각형을 반평면 넷으로 자른 다각형의 최대 꼭짓점 수다.
 constexpr usize MaxClippedVertices = 7;
 
@@ -120,6 +127,65 @@ Vec2d ClosestOnSegment(const Vec2d& from, const Vec2d& to, const Vec2d& point) n
     return Vec2d(from.x + x * t, from.y + y * t);
 }
 
+// 삼각형에서 두 모서리가 low와 high인 사각형 안의 부분이다.
+ClippedPolygon ClipToBox(const BakeTexelTriangle& triangle, const Vec2d& low,
+                         const Vec2d& high) noexcept {
+    ClippedPolygon polygon;
+    for (const Vec2d& corner : triangle.corners) {
+        polygon.vertices[polygon.count] = corner;
+        ++polygon.count;
+    }
+
+    polygon = ClipHalfPlane(polygon, 0, low.x, 1.0);
+    polygon = ClipHalfPlane(polygon, 0, high.x, -1.0);
+    polygon = ClipHalfPlane(polygon, 1, low.y, 1.0);
+    return ClipHalfPlane(polygon, 1, high.y, -1.0);
+}
+
+bool IsNearEdge(const BakeTexelTriangle& triangle, const Vec2d& point) noexcept {
+    for (uint32 corner = 0; corner < 3; ++corner) {
+        const Vec2d& from = triangle.corners[corner];
+        const Vec2d& to = triangle.corners[(corner + 1) % 3];
+        // 변까지의 거리 × 변의 길이다.
+        const double scaled = BakeTexelEdge(from, to, point);
+        if (scaled * scaled < EdgeInset * EdgeInset * DistanceSquaredOf(from, to)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 변에 가까운 점을 삼각형 안쪽으로 옮긴다. 둘레의 작은 상자와 삼각형이 겹친 부분의 무게중심이라,
+// 길고 얇은 삼각형에서도 InsetBoxExtent보다 멀리 가지 않는다.
+Vec2d InsetFromEdges(const BakeTexelTriangle& triangle, const Vec2d& point) noexcept {
+    if (!IsNearEdge(triangle, point)) {
+        return point;
+    }
+
+    const ClippedPolygon polygon =
+        ClipToBox(triangle, Vec2d(point.x - InsetBoxExtent, point.y - InsetBoxExtent),
+                  Vec2d(point.x + InsetBoxExtent, point.y + InsetBoxExtent));
+    double areaSum = 0.0;
+    Vec2d weighted;
+    for (usize index = 2; index < polygon.count; ++index) {
+        const Vec2d& a = polygon.vertices[0];
+        const Vec2d& b = polygon.vertices[index - 1];
+        const Vec2d& c = polygon.vertices[index];
+        const double area = BakeTexelEdge(a, b, c);
+        areaSum += area;
+        // 상자 중심 기준으로 더해 자릿수를 지킨다.
+        weighted.x += area * ((a.x - point.x) + (b.x - point.x) + (c.x - point.x));
+        weighted.y += area * ((a.y - point.y) + (b.y - point.y) + (c.y - point.y));
+    }
+
+    if (areaSum == 0.0) {
+        return point;
+    }
+
+    return Vec2d(point.x + weighted.x / (3.0 * areaSum), point.y + weighted.y / (3.0 * areaSum));
+}
+
 // 부분 위치를 하나도 덮지 못한 texel의 후보다.
 struct NearestPoint {
     double distanceSquared = 0.0;
@@ -130,16 +196,7 @@ struct NearestPoint {
 // 삼각형과 texel 사각형이 겹친 부분에서 중심과 가장 가까운 점이다. 겹치지 않으면 false다.
 bool FindNearest(const BakeTexelTriangle& triangle, uint32 x, uint32 y,
                  NearestPoint& out) noexcept {
-    ClippedPolygon polygon;
-    for (const Vec2d& corner : triangle.corners) {
-        polygon.vertices[polygon.count] = corner;
-        ++polygon.count;
-    }
-
-    polygon = ClipHalfPlane(polygon, 0, x, 1.0);
-    polygon = ClipHalfPlane(polygon, 0, x + 1.0, -1.0);
-    polygon = ClipHalfPlane(polygon, 1, y, 1.0);
-    polygon = ClipHalfPlane(polygon, 1, y + 1.0, -1.0);
+    const ClippedPolygon polygon = ClipToBox(triangle, Vec2d(x, y), Vec2d(x + 1.0, y + 1.0));
     if (polygon.count < 3 || !(DoubleAreaOf(polygon) > 2.0 * MinimumOverlapArea)) {
         return false;
     }
@@ -340,8 +397,8 @@ private:
     BakeTexelPoint MakePoint(uint32 triangle, const Vec2d& at) const noexcept {
         BakeTexelTriangle texels;
         (void)reader_.Read(triangle, texels);
-        TriangleWeights weights = WeightsAt(texels, at);
-        // 가장 가까운 점은 변 위에 있어 반올림으로 조금 벗어날 수 있다.
+        TriangleWeights weights = WeightsAt(texels, InsetFromEdges(texels, at));
+        // 아주 얇은 삼각형에서는 반올림으로 조금 벗어날 수 있다.
         for (double& weight : weights.values) {
             weight = math::Max(weight, 0.0);
         }

@@ -41,6 +41,7 @@ struct BakeTexelPoints {
 // 할당 안 사각형 하나의 texel 표본점을 만든다. 할당을 어떻게 나눠도 texel의 표본점은 같다.
 // 라이트맵 UV를 여백 안쪽에 맞추고, texel마다 부분 위치 넷이 놓인 삼각형을 찾는다. 겹치면 번호가
 // 작은 삼각형이고, 넷이 모두 비었는데 삼각형이 texel과 겹치면 중심에서 가장 가까운 점 하나를 쓴다.
+// 삼각형의 변에 너무 가까운 점은 안쪽으로 옮긴다.
 //
 // 사용 예:
 //   auto points = BuildTexelSamplePoints(scene, unit.allocation, unit.rect, allocator);
