@@ -864,6 +864,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::InspectorLimitedEntry::free",
+      "id": "ec3831d87d724ccbbac725155fe976f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorLimitedEntry::low",
+      "id": "49a9136160b245cfb7042b1a2dd7610e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::InspectorMathProbeComponent::cell",
       "id": "80ca65503e524ded9055e5cbce193739",
       "aliases": [],
@@ -1095,6 +1109,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::InspectorPlatformProbeComponent::area",
+      "id": "366015167f974ad6a021e076d0d0a7af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::InspectorPlatformProbeComponent::entries",
       "id": "9472c3c5a44d4ae0bde00e237450f40c",
       "aliases": [],
@@ -1109,6 +1130,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::InspectorPlatformProbeComponent::limited",
+      "id": "632f19850ed047d58449dc986f245656",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::InspectorPlatformProbeComponent::maybe",
       "id": "196d8b9187624fcbb86e126fe2045e19",
       "aliases": [],
@@ -1118,6 +1146,13 @@
       "kind": "field",
       "name": "rocks::world_fixture::InspectorPlatformProbeComponent::minLod",
       "id": "4ffd3eefd086497fa2c2217b50f95052",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPlatformProbeComponent::nested",
+      "id": "30e257287b0b4f7db6a9dae12eddf828",
       "aliases": [],
       "retired": false
     },
@@ -2751,6 +2786,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::InspectorConditionProbeComponent",
       "id": "2db224cb5253494a8e57533c0b9f919b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorLimitedEntry",
+      "id": "f95c557c4ef54438aec533806d8c599f",
       "aliases": [],
       "retired": false
     },

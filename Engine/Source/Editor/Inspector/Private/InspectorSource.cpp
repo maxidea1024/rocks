@@ -742,6 +742,31 @@ const FieldSchema* InspectorSource::FieldOf(uint64 key) const noexcept {
     return node != nullptr ? node->field : nullptr;
 }
 
+Result<void> InspectorSource::PathMetasOf(uint64 key,
+                                          Array<const FieldEditorMeta*>& out) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr || TargetsOf(*node).IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    PathFieldChain chain;
+    if (auto resolved = ResolvePathFields(Registry(), Access(), TargetsOf(*node)[0],
+                                          table_.PathOf(*node), chain);
+        !resolved) {
+        return resolved;
+    }
+
+    for (usize index = 0; index < chain.count; ++index) {
+        if (const FieldEditorMeta* meta = chain.fields[index]->editor) {
+            if (auto pushed = out.TryPushBack(meta); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<InspectorValueState> InspectorSource::ReadField(uint64 key, FieldValue& out) const noexcept {
     const InspectorNode* node = table_.Find(key);
     if (node == nullptr) {

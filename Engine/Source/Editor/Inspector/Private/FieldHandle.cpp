@@ -20,6 +20,12 @@ const FieldSchema* FieldHandle::Field() const noexcept {
     return source_ != nullptr ? source_->FieldOf(key_) : nullptr;
 }
 
+Result<void> FieldHandle::PathMetas(Array<const FieldEditorMeta*>& out) const noexcept {
+    out.Clear();
+    return source_ != nullptr ? source_->PathMetasOf(key_, out)
+                              : Result<void>::Failure(ErrorCode::NotFound);
+}
+
 ValueType FieldHandle::Type() const noexcept {
     return source_ != nullptr ? source_->TypeOf(key_) : ValueType{};
 }

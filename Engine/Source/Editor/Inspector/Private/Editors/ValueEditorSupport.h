@@ -14,7 +14,9 @@
 namespace rocks::ui {
 class Button;
 class Element;
+class NumericEntryBox;
 class TextShaper;
+class VectorInputBox;
 } // namespace rocks::ui
 
 namespace rocks::editor {
@@ -76,6 +78,32 @@ ui::NumericKind NumericKindOf(ValueKind kind) noexcept;
 // 단위, 아니면 크기 맞춤(편집기 표시 단위 설정은 29.7절 후속). Units가 없거나 field가 null이면 단위
 // 없음(Unspecified)이다.
 ui::NumericUnitOptions FieldUnitOptions(const FieldSchema* field) noexcept;
+
+// 숫자 칸의 범위·끌기 범위·Step·지수다(EditorMetadata 2.3절).
+struct InspectorNumberLimits {
+    Optional<double> minimum;
+    Optional<double> maximum;
+    // 양 끝이 다 정해졌을 때만 있다(범위 슬라이더).
+    Optional<double> sliderMinimum;
+    Optional<double> sliderMaximum;
+    Optional<double> step;
+    double sliderExponent = 0.0;
+};
+
+// handle 행의 kind 숫자에 적용되는 범위다: 경로에 있는 모든 필드의 범위를 겹친다(편집 명령이
+// 자르는 것과 같은 규칙 — 칸의 수와 저장 값이 어긋나지 않는다). 끝을 뺀 범위(ExclusiveMin·Max)는
+// 그 안쪽 첫 값이 끝이다. 끌기 범위·Step·지수는 정한 필드 가운데 가장 안쪽 것이다. 경로를 풀지
+// 못하면 잎 필드 메타만 본다(그 행은 쓰기도 거절된다).
+InspectorNumberLimits NumberLimitsOf(const FieldHandle& handle, ValueKind kind,
+                                     Allocator& allocator) noexcept;
+
+// limits를 칸에 건다. 값을 보이기 전에 부른다. 오류: 칸이 거절한 범위.
+Result<void> ApplyNumberLimits(ui::NumericEntryBox& entry,
+                               const InspectorNumberLimits& limits) noexcept;
+
+// 벡터 칸의 모든 성분에 건다(struct 필드의 범위는 성분마다 — UE FMathStructCustomization).
+Result<void> ApplyNumberLimits(ui::VectorInputBox& box,
+                               const InspectorNumberLimits& limits) noexcept;
 
 // value(숫자 종류)의 수다. 숫자 종류가 아니면 빈 값이다.
 Optional<double> FieldNumber(const FieldValue& value) noexcept;

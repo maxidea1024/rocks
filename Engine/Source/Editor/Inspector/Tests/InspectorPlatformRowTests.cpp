@@ -7,8 +7,11 @@
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
+#include <Object/PropertyPath.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/NumericEntryBox.h>
+#include <UiFramework/Controls/VectorInputBox.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Popups/MenuAnchor.h>
@@ -879,6 +882,110 @@ TEST(InspectorPlatform_OutsideChanges) {
     REQUIRE(source.Rebuild().IsOk());
     CHECK(source.ChildCount(RowKey(source, "scale")) == 2u);
     CHECK(RowKey(source, "scale/Mac") == mac);
+}
+
+// struct 필드의 범위는 안의 모든 숫자에 적용된다(EditorMetadata 2.3절 5): 기본값·덮어쓰기·벡터 성분
+// 쓰기와 끌기를 자르고, 안팎 범위가 있으면 둘 다 지킨다. 스크립트 출처는 자르지 않는다.
+TEST(InspectorPlatform_OuterRangeClamps) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorPlatformProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    WithPlatforms(fixture, probe, [&](InspectorPlatformProbeComponent& value) noexcept {
+        CHECK(value.limited.perPlatform.Insert(NameOf(fixture, "Mac"), 1.0f).IsOk());
+    });
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    constexpr StringView LimitsRoot = "InspectorPlatformProbeComponent/Limits/";
+    const auto handle = [&](StringView rest) noexcept {
+        String id(fixture.allocator);
+        CHECK(id.TryAssign(LimitsRoot).IsOk() && id.TryAppend(rest).IsOk());
+        return source.Handle(source.FindKey(id.View()));
+    };
+    const auto write = [&](const FieldHandle& field, float number, bool clamped) noexcept {
+        auto result = field.Set(FloatValue(fixture.allocator, number));
+        return Succeeded(result) && result.Value().clamped == clamped;
+    };
+
+    REQUIRE(handle("limited").IsValid());
+    REQUIRE(handle("limited/Mac").IsValid());
+    REQUIRE(handle("area").Child("x").IsValid());
+    REQUIRE(handle("nested").Child("low").IsValid());
+    CHECK(write(handle("limited"), 20.0f, true));
+    CHECK(write(handle("limited/Mac"), -3.0f, true));
+    CHECK(write(handle("area").Child("x"), 50.0f, true));
+    CHECK(write(handle("area").Child("y"), 4.0f, false));
+    // 안쪽 Min = 2, 바깥 Min = 0·Max = 5다.
+    CHECK(write(handle("nested").Child("low"), 1.0f, true));
+    CHECK(write(handle("nested").Child("free"), 9.0f, true));
+    WithPlatforms(fixture, probe, [&](InspectorPlatformProbeComponent& value) noexcept {
+        CHECK(value.limited.defaultValue == 8.0f);
+        const float* mac = value.limited.perPlatform.Find(NameOf(fixture, "Mac"));
+        CHECK(mac != nullptr && *mac == 0.0f);
+        CHECK(value.area.x == 10.0f);
+        CHECK(value.area.y == 4.0f);
+        CHECK(value.nested.low == 2.0f);
+        CHECK(value.nested.free == 5.0f);
+    });
+
+    // 칸도 같은 범위를 안다: 범위 밖 수를 보이거나 확정하지 않는다(칸과 저장 값이 어긋나지 않게).
+    Editors editors(fixture);
+    REQUIRE(editors.ready);
+    editors.Attach(source);
+    const auto cell = [&](const FieldHandle& row) noexcept {
+        auto element = source.MakeValueElement(Describe(source, row.Key()), fixture.allocator);
+        CHECK(element.IsOk());
+        return element ? element.Value() : SharedPtr<ui::Element>{};
+    };
+    const auto limits = [](ui::NumericEntryBox& entry, double low, double high) noexcept {
+        const bool lower = entry.SetValue(-1000.0).IsOk() && entry.Value() == Optional<double>(low);
+        const bool upper = entry.SetValue(1000.0).IsOk() && entry.Value() == Optional<double>(high);
+        return lower && upper;
+    };
+    const SharedPtr<ui::Element> area = cell(handle("area"));
+    REQUIRE(area);
+    auto* vector = ui::ElementCast<ui::VectorInputBox>(area.Get());
+    REQUIRE(vector != nullptr);
+    for (uint32 component = 0; component < 3; ++component) {
+        REQUIRE(vector->Entry(component) != nullptr);
+        CHECK(limits(*vector->Entry(component), 0.0, 10.0));
+    }
+
+    const SharedPtr<ui::Element> low = cell(handle("nested").Child("low"));
+    REQUIRE(low);
+    auto* number = ui::ElementCast<ui::NumericEntryBox>(low.Get());
+    REQUIRE(number != nullptr);
+    CHECK(limits(*number, 2.0, 5.0));
+    const SharedPtr<ui::Element> platformCell = cell(handle("limited/Mac"));
+    REQUIRE(platformCell);
+    usize first = 0;
+    auto* platform = FindNth<ui::NumericEntryBox>(*platformCell, first);
+    REQUIRE(platform != nullptr);
+    CHECK(limits(*platform, 0.0, 8.0));
+
+    const FieldHandle mac = handle("limited/Mac");
+    REQUIRE(Succeeded(mac.BeginDrag()));
+    auto dragged = mac.UpdateDrag(FloatValue(fixture.allocator, 12.0f));
+    CHECK(Succeeded(dragged) && dragged.Value().clamped);
+    REQUIRE(Succeeded(mac.CommitDrag(FloatValue(fixture.allocator, 12.0f))));
+    WithPlatforms(fixture, probe, [&](InspectorPlatformProbeComponent& value) noexcept {
+        const float* number = value.limited.perPlatform.Find(NameOf(fixture, "Mac"));
+        CHECK(number != nullptr && *number == 8.0f);
+    });
+
+    PropertyPathBuffer path;
+    REQUIRE(
+        ParsePropertyPath(fixture.world->Objects(), fixture.world->Access(), probe, "area.x", path)
+            .IsOk());
+    editor::CommandHeader script = UndoHeader(fixture);
+    script.origin = editor::CommandOrigin::Script;
+    const auto raw = fixture.commands.SetProperty(script, targets, path.View(),
+                                                  FloatValue(fixture.allocator, 70.0f));
+    CHECK(raw.IsSuccess() && !raw.clamped);
+    WithPlatforms(fixture, probe, [](InspectorPlatformProbeComponent& value) noexcept {
+        CHECK(value.area.x == 70.0f);
+    });
 }
 
 // 등록부의 플랫폼 이름 목록은 하나다. 주인을 해제하면 다시 등록할 수 있고, 등록이 없으면 더하기가

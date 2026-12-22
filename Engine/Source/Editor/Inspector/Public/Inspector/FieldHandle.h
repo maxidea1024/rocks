@@ -132,6 +132,13 @@ public:
     // 잎 필드 스키마다(없는 행·범주 행은 null). 원본이 다시 지을 때까지 유효하다.
     const FieldSchema* Field() const noexcept;
 
+    // 행 값의 경로에 있는 필드들의 편집 메타다(바깥부터 — struct 행 안의 멤버면 바깥 struct 필드의
+    // 메타가 먼저). struct 필드의 범위는 안의 모든 숫자에 적용되므로(EditorMetadata 2.3절 5) 숫자
+    // 칸은 Field()의 메타만이 아니라 이것을 모두 본다. out을 비우고 채운다. 포인터는 원본이 다시
+    // 지을 때까지 유효하다. 오류: 없는 행·대상 없음 NotFound, 경로를 풀 수 없음(그 오류), 할당
+    // 실패.
+    Result<void> PathMetas(Array<const FieldEditorMeta*>& out) const noexcept;
+
     // 행 값 형식이다(필드 행은 필드 값 형식, 배열 원소 행은 원소 형식 — 29장 ST6b3b 세부 3. 값 칸
     // 공장은 이것으로 고르고 읽는다). 없는 행·범주 행은 Opaque다. Field()는 원소 행에서도 컨테이너
     // 필드다(메타 — 범위·단위·노출).

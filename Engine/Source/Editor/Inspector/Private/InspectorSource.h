@@ -146,6 +146,7 @@ public:
 
     // FieldHandle의 몫이다(29장 STD109·STD110 — 오류·결과 규칙은 FieldHandle 주석).
     const FieldSchema* FieldOf(uint64 key) const noexcept;
+    Result<void> PathMetasOf(uint64 key, Array<const FieldEditorMeta*>& out) const noexcept;
     ValueType TypeOf(uint64 key) const noexcept;
     Result<CommandResult> EditContainer(uint64 key, ContainerOp op) noexcept;
     Result<InspectorShape> ShapeOf(uint64 key) const noexcept;
