@@ -78,11 +78,11 @@
 `BakeScene`의 하늘은 RGBA32F cube 하나(한 변 = sky light `cubemapResolution`)와 Static·Stationary 구분이다.
 
 - **SpecifiedCubemap**: 텍스처 빌드 값(쿠킹과 같은 빌드에서 손실 부호화만 뺀 값)을 UE scratch cube 규칙으로 다시 표본한다(14.8.4절 — 하반구 섞기 포함).
-- **CapturedScene**: 런타임 capture(렌더러 RS7a)가 sky light 위치에서 보는 것 전부를 Ignis가 CPU로 계산한다. CPU-only 굽기는 GPU 래스터에 기대면 안 되기 때문이다(계획 14.10절). UE도 capture에 대기·안개·구름·`SkyDistanceThreshold` 밖의 모든 기하를 넣는다.
-  1. **대기·안개**: 렌더러의 CPU 참조 함수(`Renderer/SkyAtmosphere.h` — LUT·투과율·`EvaluateSkyAtmospherePixel`, `Renderer/HeightFog.h`)로 cube texel마다 계산한다.
-  2. **볼륨 구름**: 구름 머티리얼(볼륨 도메인)을 `BakeMaterialEvaluator`로 3D 점에서 평가하고(6.4절), 렌더러 CPU 참조식(`Renderer/VolumetricCloud.h` — 층 범위·표본 수·위상 함수·octave)으로 ray march한다. 런타임 capture와 같은 식이다.
-  3. **먼 기하**: Mobility와 관계없이 보이는 primitive 가운데 sky light에서 `skyDistanceThreshold`보다 먼 것을 "하늘 전용 기하"로 `BakeScene`에 넣는다. worker가 하늘 capture 커널(8.3.2절 `IgnisSkyCapture`, CPU도 같은 식)로 cube 방향마다 광선을 쏘아 닿은 표면의 나가는 휘도를 7.4절 경로 추적으로 계산한다(emissive + 직접광 + 간접광, diffuse). 하늘 전용 기하는 라이트맵을 받지 않고 장면 경로 추적의 가림에도 들지 않는다(capture에만 쓴다).
-  4. 런타임 capture와 다른 점은 먼 표면의 specular를 넣지 않는 것 하나다(굽기는 diffuse만 계산 — 6.2절). 이 차이는 15.2절 UE 차이 표에 적는다.
+- **CapturedScene**: 런타임 capture(렌더러 RS7a·RS7b5c2)가 sky light 위치에서 보는 것을 추출(부모 process)이 CPU로 계산한다(14.12절, 결정 IGD86). CPU-only 굽기는 GPU 래스터에 기대면 안 되기 때문이다(계획 14.10절). UE도 capture에 대기·안개·구름·`SkyDistanceThreshold` 밖의 기하를 넣는다.
+  1. **대기·안개**(IG6d1): 렌더러의 CPU 참조 함수(`Renderer/SkyAtmosphere.h`·`Renderer/HeightFog.h`)로 cube texel마다 계산한다.
+  2. **먼 기하**(IG6d2): sky light에서 `skyDistanceThreshold`보다 먼 표면을 하늘 전용 장면으로 모아 경로 추적한다(발광 + 직접광 + 간접광, diffuse). Static sky light면 정적 장면만, Stationary면 Mobility와 관계없이 넣는다. 하늘 전용 장면은 라이트맵을 받지 않고 굽기 장면의 가림에도 들지 않는다.
+  3. **볼륨 구름**(IG6d3): 구름 머티리얼(볼륨 도메인)을 `BakeMaterialEvaluator`로 3D 점에서 평가하고(6.4절) 렌더러 CPU 참조식(`Renderer/VolumetricCloud.h`)으로 ray march한다.
+  4. 먼 표면의 specular는 넣지 않는다(굽기는 diffuse만 계산 — 6.2절, 15.2절).
 - 하늘 cube에서 중요도 표본용 등면적 맵과 밉 사슬을 만든다(14.10.7절). 하반구를 섞은 cube로 만든다. 두 백엔드가 같은 표를 쓴다.
 
 ### 4.4 기하
@@ -116,7 +116,7 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN005` 머티리얼 미지원 연산 | Error | 6.5절 |
 | `IGN006` 중요도 볼륨 없음 | Warning | 볼륨 라이트맵 범위를 Static 기하 경계로 대신함 |
 | `IGN007` Stationary 채널 넘침 | Warning | 9.3절 |
-| `IGN008` 하늘 capture 자원 없음 | Error | CapturedScene인데 구름 머티리얼·대기 설정을 읽지 못함(원인 포함). 사유 1 = CapturedScene 미구현(IG6 전 — 14.8.4절) |
+| `IGN008` 하늘 capture 자원 없음 | Error | CapturedScene인데 하늘을 계산할 수 없음. 사유 2 = 보이는 볼륨 구름(IG6d3 전 — 14.12절) |
 | `IGN009` LOD 사이 라이트맵 UV 불일치 | Warning | LOD가 라이트맵을 공유하는데(4.1절) UV가 맞지 않음 |
 | `IGN010` 아직 굽지 않는 대상 | Info | Terrain·인스턴스 메시·Polyte(IG10 전) |
 | `IGN011` 광원 함수 무시 | Warning | 7.4.1절 |

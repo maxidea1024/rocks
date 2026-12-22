@@ -68,7 +68,6 @@ GPU 셰이더는 같은 식을 HLSL로 다시 쓴다(C++와 HLSL을 한 원본�
 | `IgnisTexelPath` | texel 하나(표본 구간을 번호 순서로) | 7.4절 경로 하나, 항별 누적 버퍼에 더함 |
 | `IgnisTraceOccluders` | 광선 하나 | 막는 표면까지의 거리(`BakeBackend::TraceOccluders`, 14.11.5절). 정적 그림자와 깊이 맵이 쓴다 |
 | `IgnisVolumeProbe` | 볼륨 표본점 하나(표본 구간을 번호 순서로) | 7.4절 경로(방향 SH 투영) |
-| `IgnisSkyCapture` | 하늘 cube texel | 4.3절 하늘 capture |
 
 - 누적은 texel마다 thread 하나가 이번 dispatch의 표본 구간 [first, first + count)을 번호 순서로 지속 누적 버퍼(작업 단위가 끝날 때까지 장치에 남는 float 합)에 바로 더한다. 구간마다 부분합을 따로 만들어 나중에 더하지 않고, 원자 더하기도 없다. 그래서 구간을 어떻게 나눠도 더하는 순서는 표본 0, 1, 2, …이다.
 - LOD 거르기(8.1.1절): LOD를 따로 굽는 컴포넌트는 LOD마다 TLAS instance를 두고 instance custom index에 (컴포넌트 번호, LOD)를 담는다. LOD 0이 아닌 instance와 그 컴포넌트의 LOD 0 instance는 non-opaque로 올려 candidate 루프에서 규칙대로 거부한다. 나머지 instance는 opaque 그대로다.
