@@ -43,6 +43,7 @@
 #include <Renderer/TerrainFrame.h>
 #include <Renderer/TerrainRenderSettings.h>
 #include <Renderer/TranslucencyLightingVolume.h>
+#include <Renderer/TranslucentShadows.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
 // 렌더러다(Docs/Design/Renderer 22장, 4.2절). 렌더 lane이 프레임 packet을 받아 장면 변경을 적용하고
@@ -274,6 +275,21 @@ struct ShadowFrame {
     // 그림자를 켠 가시 directional 가운데 고르지 않은 수와 local 상한으로 뺀 수다.
     uint32 droppedDirectional = 0;
     uint32 droppedLocal = 0;
+};
+
+// 장면 하나의 물체별 반투명 그림자 프레임이다(52.12절 TLV6c1 — 마지막 ApplyFrame).
+struct TranslucentShadowFrame {
+    explicit TranslucentShadowFrame(Allocator& allocator) noexcept : shadows(allocator) {
+    }
+
+    // 광원 순(그림자 directional → 그림자 local 행 순)·인스턴스 행 순이다. placed가 거짓이면
+    // atlas에 못 들어가 그 그림자를 뺀다.
+    Array<TranslucentShadowSetup> shadows;
+    // 쓴 atlas 수와 한 변이다.
+    uint32 atlasCount = 0;
+    uint32 atlasSize = 0;
+    // atlas에 못 들어가 뺀 그림자 수다.
+    uint32 dropped = 0;
 };
 
 // view 하나의 프레임 결과다(packet view 순서).
@@ -655,6 +671,12 @@ public:
         return shadows_;
     }
 
+    // 마지막 ApplyFrame의 물체별 반투명 그림자 프레임이다(52.12절 TLV6c1 — 다음 ApplyFrame 전까지
+    // 유효).
+    const TranslucentShadowFrame& TranslucentShadows() const noexcept {
+        return translucentShadows_;
+    }
+
     // 마지막 ApplyFrame의 지형 프레임 자료다(45.2.9절 TNR1b3 — LOD 영역 + 레코드, 다음 ApplyFrame
     // 전까지 유효).
     const TerrainFrame& Terrain() const noexcept {
@@ -843,6 +865,9 @@ private:
     // view마다 단순 요소 정점을 만든다(39.5a절 RS13a — BuildViews 뒤).
     void BuildSimpleElements(const RendererFramePacket& packet) noexcept;
     Result<void> BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
+    // 물체별 반투명 그림자 목록·atlas 배치를 만든다(52.12절 TLV6c1 —
+    // RendererTranslucentShadows.cpp, BuildShadows 뒤).
+    Result<void> BuildTranslucentShadows(const RenderScene& scene) noexcept;
     // view마다 HV 그림자 맵을 만들고 기록을 광원 데이터 뒤에 붙인다(47.5e절 HV6a —
     // RendererHeterogeneousVolumeShadow.cpp, BuildShadows 뒤).
     Result<void> BuildHeterogeneousVolumeShadows(const RenderScene& scene) noexcept;
@@ -982,6 +1007,9 @@ private:
     // 설정의 atlas 한 변 상한(장치 한도와 짝 — SetShadowAtlasDeviceLimit)이다.
     uint32 shadowAtlasMaxSize_ = 0;
     ShadowFrame shadows_;
+    TranslucentShadowFrame translucentShadows_;
+    // 반투명 그림자 atlas 넘침 수(바뀔 때 Warning 한 번)다.
+    uint32 lastTranslucentShadowDropped_ = 0;
     TerrainFrame terrain_;
     // 지형 자료가 typed buffer 상한을 넘은 Error를 냈다(넘는 동안 한 번).
     bool terrainOverLimitLogged_ = false;

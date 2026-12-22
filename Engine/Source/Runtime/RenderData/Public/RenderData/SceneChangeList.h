@@ -61,7 +61,12 @@ enum RenderInstanceFlagBits : uint32 {
     RenderInstanceEditorSelected = 1u << 6,
     // 하위 선택이다(UE IsParentSelected의 하위 선택색 — ViewDesc::editorSubduedSelectionColor).
     // Selected와 함께 켜지면 하위 선택색이다.
-    RenderInstanceEditorSubdued = 1u << 7
+    RenderInstanceEditorSubdued = 1u << 7,
+    // 볼륨 반투명 그림자 시전이다(Renderer 52.12절 TLV6c — UE bCastVolumetricTranslucentShadow ∧
+    // CastShadow ∧ bCastDynamicShadow, PrimitiveSceneProxy.cpp:363). 반투명 그림자 켠 광원마다
+    // 물체별 반투명 그림자(Fourier opacity)를 만들고 볼륨 조명 반투명 self-shadow·불투명 받기가
+    // 읽는다.
+    RenderInstanceCastVolumetricTranslucentShadow = 1u << 8
 };
 
 struct RenderInstanceDesc {

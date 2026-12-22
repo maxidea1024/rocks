@@ -724,6 +724,13 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 if (component.IsHoldout()) {
                     flags |= render::RenderInstanceAlphaHoldout;
                 }
+
+                // 볼륨 반투명 그림자 시전(Renderer 52.12절 TLV6c — UE PrimitiveSceneProxy.cpp:363
+                // bCastDynamicShadow ∧ CastShadow ∧ bCastVolumetricTranslucentShadow)이다.
+                if (component.CastsShadow() && component.CastsDynamicShadow() &&
+                    component.CastsVolumetricTranslucentShadow()) {
+                    flags |= render::RenderInstanceCastVolumetricTranslucentShadow;
+                }
             });
         // 편집 선택(Renderer 49.5절 SP-RN2b): 하위 선택은 선택과 함께 켠다.
         if (mark != EditorSelectionMark::None) {

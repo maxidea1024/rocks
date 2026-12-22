@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568·569·570·571·572·573·574·575·576·577·578·579·580·581·582·583·584·585·586·587·588·589·590·591)
+## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568·569·570·571·572·573·574·575·576·577·578·579·580·581·582·583·584·585·586·587·588·589·590·591·592)
 
 UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라가는 3D 텍스처 두 cascade에 광원·ambient 조명을 SH 두 band로 모아 두는 구조)을 Rocks에 세우는 설계다. 10장(투명·하늘·안개)이 "반투명 조명 볼륨은 후속"으로 남긴 자리이고, 51.4.6절 PP1f4(illuminance 노출)의 기반이다(PP1f4 계산 pass가 재구성 불가 픽셀의 illuminance를 이 볼륨에서 읽는다 — 기반을 먼저 만든다). 머티리얼 쪽 반투명 조명 방식(`TranslucencyLightingMode` — Volumetric NonDirectional·Directional·PerVertex 둘·Surface 둘, 기본 Volumetric NonDirectional)은 MaterialSchema에 이미 있지만 렌더러는 지금 모든 반투명을 픽셀마다 Forward 조명으로 평가한다(10.3절) — TLV6이 UE대로 방식별 평가를 들인다.
 
@@ -25,7 +25,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 | TLV5b3 | 스펙(개정 576·579)·코드(개정 581) | 스펙(개정 576), 구현 규칙 보강 `3e138644a`, 구현·결정 `bd1b87122`(개정 581), 빌드 고침 `67fb0ac30`(원문 타입마다 하나)·`ec4c94a99`(Gather mip 수 out 인자)·`e5901f288`(목록 버퍼 usage Raw)·`5d0749e19`(장면 TM clear 둘) | 남은 시험 구현(개정 582)·리뷰 반영(개정 585 — 아직 빌드 전), 형식 넷(빌드·단위 시험·self-test d3d12는 batch567 통과 — "inject marked"·"inject marked and blurred" CPU 일치, 장면 TM 표지 대조 그대로·dilate·gather·간접 인자 pass) |
 | TLV6a | 스펙(개정 584·586·587)·코드(개정 586·587) | 52.12절, 1단계 traits·번역 정의(개정 586), 2단계 볼륨 타입·셰이더·렌더러·TestContent·장면 TV(개정 587 — 아직 빌드 전) | 빌드·쿠킹·import·시험(형식 넷) |
 | TLV6b | 스펙·코드(개정 588) | 52.12절 TLV6b 항, TLV6b1 볼륨 타입 방식 2·3·정점 보간자·장면 TV plane 다섯, TLV6b2 투명 타입 정점 forward 확산(`ForwardVertexDirectLighting`)·Forward+ 정점 CPU 대조(아직 빌드 전) | 빌드·시험(형식 넷) |
-| TLV6c | 스펙(개정 590) | 52.12절 TLV6c 항 | TLV6c1 데이터·물체별 투영·atlas → c2 깊이 pass → c3 self-shadow → c4 불투명 받기 |
+| TLV6c | TLV6c1 CPU 구현(개정 592 — 미빌드) | 52.12절 TLV6c 항 | c2 깊이 pass → c3 self-shadow → c4 불투명 받기 |
 | TLV7 | 시작 전 | 52.12절 개요 | TLV6c 뒤 |
 
 ### 52.1 UE 근거와 범위
@@ -373,6 +373,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
   - **self-shadow.** 볼륨 조명(NonDirectional·Directional·Surface TranslucencyVolume, Deferred) lit 반투명 프리미티브가 `CastsVolumetricTranslucentShadow`면 그 프리미티브의 반투명 그림자(view별 표 — 프리미티브의 마지막 것) 상수(`WorldToShadowMatrix`·`ShadowUVMinMax`·광원 방향·색 × fade ÷ π, a = fade)를 묶고 PS가 볼륨 확산을 바꾼다: 위치(+ 위치 offset × voxel 크기)의 그림자 uv·z(1 − z)에서 밀도 ÷ `MultipleScatteringExtinction`, self = saturate(exp(−밀도 × `SelfShadowDensityScale`)) × lerp(1, saturate(exp(−밀도 × `SelfShadowSecondDensityScale`)), `SelfShadowSecondOpacity`), uv 범위 밖은 1; 확산 = backscatter(Subsurface만 — subsurface 색 × pow(saturate(L·V), `BackscatteringExponent`) × 광원 색 × (지수 + 2)/8 × self² × 볼륨 a) + 확산 색 × max(볼륨 rgb − 광원 색 × 볼륨 a × (1 − self), 0). 볼륨 a는 directional 감쇠 합이다(Rocks 주입 `ambient.a` — 52.8절, 같은 뜻). fade a ≤ 0이면 끈다.
 - **TLV6c — Rocks 구현 규칙(개정 590).** Rocks에는 물체별 그림자가 없다 — 반투명 그림자만 쓰는 물체별 투영을 새로 만든다(불투명 물체별 그림자는 범위 밖, 이름 있는 차이 아님: UE도 불투명 물체별 그림자는 정적 광원·inset 용도).
   - **TLV6c1 — 데이터·투영·atlas.** 렌더 인스턴스 flag `RenderInstanceCastVolumetricTranslucentShadow`(World `PrimitiveComponent::castVolumetricTranslucentShadow` → 렌더 proxy), 렌더 광원 `castTranslucentShadows`(UE `bCastTranslucentShadows` 기본 true — 없으면 더한다). CPU 설정(`TranslucentShadows.cpp` — 렌더러 그림자 설정 뒤): view에 보이는 반투명 인스턴스 ∧ flag와 그림자 시전 광원 ∧ 반투명 그림자 켬 쌍마다 경계 구 맞춤 투영(UE `SetupPerObjectProjection` 식 — directional 직교, spot·point·rect 원근 — 광원에서 구 중심 방향, MinSubjectZ·MaxSubjectZ), 해상도 = 화면 크기 기반 불투명 그림자 크기 식(Rocks 그림자 해상도 규칙 26장) ÷ 2, 테두리 `ShadowBorder`, fade = 해상도 fade(26장 식). atlas = `shadows.translucentAtlasSize`(기본 그림자 atlas 크기 ÷ 2) RGBA16F 두 장, 행 채움 배치, 넘치면 새 atlas(장면 수 상한 4 — 넘치면 Warning 한 번과 그 그림자 뺌). 결과는 그림자마다 (atlas, 사각형, worldToShadow·uv 범위, 광원, 인스턴스, fade).
+  - **TLV6c1 구현 세부(개정 592).** 코드는 `Renderer/TranslucentShadows.h`·`TranslucentShadows.cpp`(투영·해상도·atlas·GPU 데이터·Fourier CPU 식)와 `RendererTranslucentShadows.cpp`(`Renderer::BuildTranslucentShadows` — `BuildShadows` 뒤, 결과 `Renderer::TranslucentShadows()`). 광원은 이번 프레임 배치된 그림자 view가 있는 광원(그림자 목록 순서 — 고른 directional 하나와 local 상한 안) ∧ `castTranslucentShadows`, 인스턴스는 capture가 아닌 view의 `visibleRows` 가운데 flag ∧ 반투명 그리기 항목(UE bTranslucentRelevance)이 있는 행, local은 반경 구와 겹치는 행만이다. 깊이는 두 종류 모두 선형 정규화 깊이 d = (z − MinSubjectZ) ÷ (MaxSubjectZ − MinSubjectZ)(varying — rasterizer 깊이는 쓰지 않는다)다(UE local은 원근 z ÷ MinSubjectZ — 이름 있는 차이). 구 맞춤은 UE 상자 꼭짓점 맞춤(`GetBestShadowTransform`) 대신 경계 구이고 타일은 정사각형이다(차이). fade는 view별 값 대신 view 최대 화면 반지름의 값 하나다(UE `FadeAlphas`는 view별 — 차이, 이 값으로만 생성 여부가 같다). 해상도 설정은 `ShadowSettings::texelsPerPixel`(UE r.Shadow.TexelsPerPixel 1.27324)·`translucentAtlasSize`(1024)이고 GPU 데이터는 그림자당 `TranslucentShadowFloat4Count`(9) float4(헤더 주석)다. 단위 시험 `TranslucentShadows_*` 여섯.
   - **TLV6c2 — 깊이 pass.** 머티리얼 셰이더 타입 `TranslucentShadowDepthVertex`·`…Pixel`(원문 `Shadow/TranslucentShadowDepth.rsf`, 반투명 blend 머티리얼, 두 경로, 묶음 필수 아님 — 없으면 그 그림자 뺌·Warning 한 번). PS는 위 UE 식으로 RT 둘에 덧셈 blend, 대상은 atlas 사각형(viewport·scissor), atlas는 0으로 clear 후 그림자마다 그 인스턴스만 그린다. 머티리얼 traits `translucentShadowDensityScale`·`translucentShadowStartOffset`을 셰이더 traits에 싣는다(필요하면 버전 12).
   - **TLV6c3 — self-shadow.** 볼륨 조명 투명 타입(TLV6a)에 self-shadow 갈래: 인스턴스별 그림자 번호(GPU Scene 인스턴스 칸 또는 view 표 buffer — 없으면 −1)와 그림자 표(StructuredBuffer — 위 상수), atlas 두 장(bilinear clamp). 식은 위 UE와 같고 traits의 self-shadow 값 다섯을 번역 정의 또는 셰이더 traits로 싣는다. PerVertex(TLV6b1)는 UE처럼 self-shadow 없음(UE 조건 `:336`에 PerVertex 없음).
   - **TLV6c4 — 불투명 받기.** Deferred 조명·Forward+ 직접광의 그 광원 그림자 항에 그 광원 반투명 그림자들의 투과 곱을 곱한다(광원 데이터에 반투명 그림자 목록 시작·수 — 표면 위치가 uv 범위 안인 것만). 볼륨 주입·반투명 Forward 직접광은 UE처럼 곱하지 않는다.
@@ -383,6 +384,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 592 | 2026-12-22 | TLV6c1 구현 세부(52.12절): 파일·광원·인스턴스 고르기, 선형 깊이·구 맞춤·fade 하나(이름 있는 차이), 설정 `texelsPerPixel`·`translucentAtlasSize`, GPU 데이터 9 float4, 단위 시험. |
 | 591 | 2026-12-22 | TLV6b 리뷰 반영(52.12절): 정점 반투명 보간자를 TEXCOORD16·17에서 사용자 보간자 맨 위 자리(14·15)로 옮기고 자리 수만큼 머티리얼 보간자 상한을 줄임(`#error`), 방식 매크로 산술식, 정점 forward 직접광의 조명 채널 거르기(이름 있는 차이), 정점 world 법선은 정점 입력 계약 `VertexInputGetWorldNormal`. |
 | 590 | 2026-12-22 | TLV6c 구현 규칙(52.12절): UE 물체별 반투명 그림자 동작(대상·해상도·atlas·Fourier 깊이 pass·밀도·불투명 받기·self-shadow 식), Rocks 단계 c1 데이터·투영·atlas, c2 깊이 pass 타입, c3 self-shadow, c4 불투명 받기, 시험(장면 TW). |
 | 589 | 2026-12-22 | TLV6a 리뷰 반영(52.12절): 볼륨 그리기 있는 투명 pass만 파란 잡음·볼륨 묶기, `asfloat(uint(…))`, 장면 TV plane 거리·항 크기 허용 오차·null 묶음 단언, 번역 정의·기본 머티리얼 조합 수 단위 시험, GLES 유닛은 쿠킹 반영 검사로 확인. |

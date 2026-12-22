@@ -91,6 +91,8 @@ void FillCommon(const LightComponent& light, render::RenderLightDesc& desc,
     desc.castShadows = light.CastsShadows() && light.CastsDynamicShadows() &&
                        light.Mobility() != ComponentMobility::Static;
     desc.transmission = light.HasTransmission();
+    // 물체별 반투명 그림자(Renderer 52.12절 TLV6c — UE CastTranslucentShadows)다.
+    desc.castTranslucentShadows = light.CastsTranslucentShadows();
     // 볼륨 안개(Renderer 40.5a절 VF1 — UE LightComponent.cpp:1714 ≥ 0)다.
     desc.volumetricScatteringIntensity = math::Max(light.VolumetricScatteringIntensity(), 0.0f);
     desc.castVolumetricShadow = light.CastsVolumetricShadow();
