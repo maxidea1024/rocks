@@ -433,6 +433,7 @@ TEST(NetConnection_SustainedFloodIsClosed) {
     Pair pair;
     NetConnectionBedDesc desc;
     desc.connection.maxReceivePackets = 100;
+    desc.connection.clientMaximumRate = 10'000'000;
     desc.connection.maxPacketsPerSend = 8;
     REQUIRE(pair.Open(desc));
     pair.client.burst = true;
@@ -452,6 +453,7 @@ TEST(NetConnection_SeparateBurstsAreNotAFlood) {
     Pair pair;
     NetConnectionBedDesc desc;
     desc.connection.maxReceivePackets = 30;
+    desc.connection.clientMaximumRate = 10'000'000;
     desc.connection.maxPacketsPerSend = 40;
     // 급증 사이에 keep-alive가 구간을 잇지 않게 한다.
     desc.connection.keepAliveNs = 4 * Second;
