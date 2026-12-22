@@ -637,6 +637,12 @@ TEST(MaterialCook_EditorSourceBundlesRebuildOnlyWithSameNodes) {
         const uint64 collects = bundles->Stats().collects;
         REQUIRE(bundles->Prepared(world.Request(EntryList())));
         CHECK(bundles->Stats().collects == collects);
+        // 같은 키가 준비에 다시 나왔다(모듈을 다시 등록했다). 만들지 않고 비워 둔 후보만 읽는다.
+        REQUIRE(bundles->Prepared(world.Request(EntryList(missingOnly))));
+        CHECK(rebuilder.calls == 2);
+        CHECK(bundles->Stats().collects == collects + (later == 1 ? 0u : 1u));
+        REQUIRE(bundles->Prepared(world.Request(EntryList(missingOnly))));
+        CHECK(rebuilder.calls == 2);
     }
 
     shader::DevelopmentMaterialBundleTable output;

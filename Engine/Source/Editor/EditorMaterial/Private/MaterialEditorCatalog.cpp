@@ -109,6 +109,8 @@ MaterialEditorCatalog::Build(NamePool& names, CatalogPtr& outCatalog,
 
     auto storage = allocator_->Allocate(sizeof(MaterialCookCatalog), alignof(MaterialCookCatalog));
     if (!storage) {
+        Log::Error(LogEditorMaterial, "The material node catalog could not be allocated ({Error})",
+                   ErrorCodeName(storage.Error()));
         return Result<void>::Failure(storage.Error());
     }
 

@@ -7,6 +7,7 @@
 #include <MaterialCompiler/MaterialLoweringTable.h>
 #include <MaterialSchema/MaterialPrerequisite.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
+#include <NodeGraph/NodeTypeRegistry.h>
 #include <RenderData/MaterialEnums.h>
 
 #include "LoweringContext.h"
@@ -258,6 +259,49 @@ Result<void> Translator::ReportMissingOutput(Guid node,
 
     return Report(nodegraph::GraphDiagnosticSeverity::Error,
                   MaterialDiagnosticCode::PrerequisiteMissing, node, Name(), message.View());
+}
+
+bool Translator::NamesRegisteredOutput(StringView name) const noexcept {
+    for (const CustomOutputState& candidate : customOutputs_) {
+        if (candidate.registered && EqualsIgnoringAsciiCase(candidate.kind->name, name)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> Translator::WarnUnknownEndNode(const nodegraph::GraphNode& node) noexcept {
+    if (input_.catalog.Find(node.type) != nullptr) {
+        return Result<void>::Success();
+    }
+
+    for (const nodegraph::GraphEdge& edge : graph_->edges) {
+        if (edge.fromNode == node.id) {
+            return Result<void>::Success();
+        }
+    }
+
+    auto type = input_.names.Acquire(node.type);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    if (type.Value().View().StartsWith(nodegraph::CommonNodeTypePrefix)) {
+        return Result<void>::Success();
+    }
+
+    SystemAllocator scratch;
+    StringBuilder<> message(scratch);
+    message << "Node type '" << type.Value().View()
+            << "' is not registered and nothing reads the node. If it is an output node, its "
+               "output is missing from the material; load the module that registers it";
+    if (auto status = message.Status(); !status) {
+        return status;
+    }
+
+    return Report(nodegraph::GraphDiagnosticSeverity::Warning, MaterialDiagnosticCode::UnknownNode,
+                  node.id, Name(), message.View());
 }
 
 Result<void> Translator::TranslateDynamicOutputs(LoweringContext& context,
@@ -617,6 +661,22 @@ Result<void> Translator::AttributeCustomOutputs() noexcept {
                 }
             }
 
+            // 등록한 출력은 자기 노드만 준다(지형 14.6.1절). 선행 작업을 기다리는 것이 아니다.
+            if (state == nullptr && NamesRegisteredOutput(attribute->customOutput)) {
+                if (evaluation == EvaluationContext::Pixel) {
+                    if (auto reported = Report(
+                            nodegraph::GraphDiagnosticSeverity::Error,
+                            MaterialDiagnosticCode::UnsupportedCapability, outputNode_->id, Name(),
+                            "A material attribute cannot feed an output that a module registered; "
+                            "use the output node");
+                        !reported) {
+                        return reported;
+                    }
+                }
+
+                continue;
+            }
+
             if (state == nullptr) {
                 // TODO(MPQ-VirtualTexture): 머티리얼 캐시 custom 출력이 생기면 그 칸을 낸다.
                 if (evaluation == EvaluationContext::Pixel) {
@@ -737,6 +797,10 @@ Result<void> Translator::TranslateCustomOutputs() noexcept {
         }
 
         if (state == nullptr) {
+            if (auto warned = WarnUnknownEndNode(node); !warned) {
+                return warned;
+            }
+
             continue;
         }
 

@@ -41,6 +41,9 @@ struct SourceBundleCandidate {
 
     SourceBundleKey key;
     Array<SharedPtr<const shader::DevelopmentMaterialBundle>> bundles;
+    // 노드 번호가 달라 다시 만들지 않고 비워 둔 후보다. 같은 키가 준비에 다시 나오면(모듈을 다시
+    // 등록하면 옛 키로 돌아온다) 지금 노드로 만든 키이므로 그때 읽는다.
+    bool rebuildSkipped = false;
 };
 
 // 두 cookKey의 byte 순서다.
@@ -121,6 +124,8 @@ struct SourceCollectedCandidate {
 
     SourceBundleKey key;
     Array<SharedPtr<const shader::DevelopmentMaterialBundle>> bundles;
+    // SourceBundleCandidate::rebuildSkipped가 된다.
+    bool rebuildSkipped = false;
 };
 
 // 노드 번호를 모르는 키다(라이브러리 번호는 1부터다).
@@ -204,8 +209,13 @@ struct EditorSourceMaterialBundles::State {
                              entry->asset);
             }
 
+            const usize first = collected.Size();
             outcome = CollectFresh(request, Span<const CookedManifestEntry* const>(&entry, 1),
                                    sameNodes ? desc.rebuilder : nullptr, collected, tally);
+            for (usize made = first; made < collected.Size(); ++made) {
+                collected[made].rebuildSkipped =
+                    !sameNodes && desc.rebuilder != nullptr && collected[made].bundles.IsEmpty();
+            }
         }
 
         platform::LockGuard lock(gate);
@@ -246,7 +256,8 @@ struct EditorSourceMaterialBundles::State {
                 return updated;
             }
 
-            if (candidates.Find(SourceEntryKey(*entry)) != nullptr) {
+            const SourceBundleCandidate* known = candidates.Find(SourceEntryKey(*entry));
+            if (known != nullptr && !known->rebuildSkipped) {
                 continue;
             }
 
@@ -309,7 +320,8 @@ struct EditorSourceMaterialBundles::State {
     // 중이고 묶음이 있으면 changed다.
     Result<void> Commit(Span<const SourceCollectedCandidate> collected, bool& changed) noexcept {
         for (const SourceCollectedCandidate& made : collected) {
-            if (candidates.Find(made.key) != nullptr) {
+            const SourceBundleCandidate* known = candidates.Find(made.key);
+            if (known != nullptr && (!known->rebuildSkipped || made.rebuildSkipped)) {
                 continue;
             }
 
@@ -323,6 +335,7 @@ struct EditorSourceMaterialBundles::State {
 
             SourceBundleCandidate candidate(detail::MaterialCookAllocator());
             candidate.key = made.key;
+            candidate.rebuildSkipped = made.rebuildSkipped;
             if (auto appended = candidate.bundles.TryAppend(made.bundles.View()); !appended) {
                 return appended;
             }
@@ -331,7 +344,7 @@ struct EditorSourceMaterialBundles::State {
                 holders.Find(made.key) != nullptr && !candidate.bundles.IsEmpty();
             // 키는 값 밖의 사본으로 넘긴다(HashMap Insert는 값 안을 가리키는 키를 거부한다).
             const SourceBundleKey key = made.key;
-            auto inserted = candidates.Insert(key, Move(candidate));
+            auto inserted = candidates.InsertOrAssign(key, Move(candidate));
             if (!inserted) {
                 return Result<void>::Failure(inserted.Error());
             }

@@ -682,7 +682,9 @@ Result<Name> LoweringContext::PinName(StringView key) noexcept {
 
 const MaterialPinDefinition* LoweringContext::FindPin(StringView key) const noexcept {
     for (const MaterialPinDefinition& pin : definition_.pins) {
-        if (pin.direction == nodegraph::PinDirection::Input && pin.key == key) {
+        // 등록 검사와 같은 비교다(ASCII 대소문자를 구분하지 않는다).
+        if (pin.direction == nodegraph::PinDirection::Input &&
+            EqualsIgnoringAsciiCase(pin.key, key)) {
             return &pin;
         }
     }

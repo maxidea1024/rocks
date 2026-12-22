@@ -465,6 +465,11 @@ private:
     Result<void> RecordCustomOutputs() noexcept;
     // 선행이 없어 번역하지 않는 출력 노드의 진단이다. 뿌리 노드라 자리 값이 결과에 닿지 않는다.
     Result<void> ReportMissingOutput(Guid node, MaterialPrerequisite prerequisite) noexcept;
+    // 등록한 출력의 이름인가다.
+    bool NamesRegisteredOutput(StringView name) const noexcept;
+    // 종류를 모르고 아무도 읽지 않는 노드면 Warning을 남긴다. 모듈이 없는 출력 노드가 그렇게
+    // 보인다(값 노드인지 출력 노드인지는 종류를 모르면 알 수 없다).
+    Result<void> WarnUnknownEndNode(const nodegraph::GraphNode& node) noexcept;
     // 출력 노드 속성 집합의 custom 속성 칸이 주는 출력이다(6.12절 MS2e1).
     Result<void> AttributeCustomOutputs() noexcept;
     // 노드가 없는 종류에 뿌리 표면이 주는 출력이다.

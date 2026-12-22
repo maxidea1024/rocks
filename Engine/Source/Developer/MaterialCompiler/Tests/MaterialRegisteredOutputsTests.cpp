@@ -251,6 +251,58 @@ TEST(MaterialRegisteredOutputs_UpstreamErrorAndEmpty) {
     CHECK(!SourceHas(source, "TESTWEIGHTS"));
 }
 
+// 모듈이 없어 종류를 모르는 출력 노드는 아무것도 읽지 않는 노드로 보인다. 출력이 빠진 것을
+// Warning으로 알린다. 다른 노드가 읽는 모르는 노드와 꺼 둔 노드는 알리지 않는다.
+TEST(MaterialRegisteredOutputs_UnknownOutputNodeWarns) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid output = fixture.Add("Unregistered.Output");
+    const Guid read = fixture.Add("Unregistered.Node");
+    const Guid sine = fixture.Add("Material.Sine");
+    fixture.Connect(read, "Out", sine, "Input");
+    fixture.Connect(AddVarying(fixture, 0.5f), "Result", output, "Color");
+    REQUIRE(fixture.ready);
+    MaterialTranslation out(env.allocator);
+    REQUIRE(Translate(fixture, Traits(), out));
+    CHECK(out.succeeded);
+    usize warnings = 0;
+    for (const nodegraph::GraphDiagnostic& item : out.diagnostics.items) {
+        if (item.code == static_cast<uint32>(MaterialDiagnosticCode::UnknownNode)) {
+            ++warnings;
+            CHECK(item.severity == nodegraph::GraphDiagnosticSeverity::Warning);
+            CHECK(item.node == output);
+            CHECK(item.message.View().Contains("Unregistered.Output"));
+        }
+    }
+
+    CHECK(warnings == 1);
+}
+
+// 정의의 입력 키와 핀 키가 대소문자만 다르면 같은 핀이다(등록 검사와 번역이 같은 비교를 쓴다).
+TEST(MaterialRegisteredOutputs_InputKeyIgnoresCase) {
+    const MaterialCustomOutputKind base = TestGlowKind();
+    MaterialCustomOutputInput inputs[3];
+    REQUIRE(base.inputs.Size() == 3);
+    for (usize index = 0; index < 3; ++index) {
+        inputs[index] = base.inputs[index];
+    }
+
+    inputs[0].key = "cOLOR";
+    MaterialCustomOutputKind mixed = base;
+    mixed.inputs = inputs;
+    const MaterialCustomOutputKind outputs[] = {TestWeightsKind(MaterialCustomOutputMissing::Zero),
+                                                mixed};
+    RegisteredEnv scene(ModuleWithOutputs(outputs));
+    REQUIRE(scene.ready);
+    GraphFixture fixture(scene.env);
+    fixture.Connect(AddVarying(fixture, 0.5f), "Result", fixture.Add(GlowOutputType), "Color");
+    MaterialTranslation out(scene.env.allocator);
+    REQUIRE(scene.Translate(fixture, out));
+    REQUIRE(out.succeeded);
+    CHECK(OutputResult(out, IrEntry::CustomOutput, "TestGlow", 0) != nullptr);
+}
+
 // 정적 출력: 필수 입력이 없으면 오류, 기본값이 있으면 그 값, 선택 입력은 연결했을 때만 만든다.
 TEST(MaterialRegisteredOutputs_StaticInputs) {
     RegisteredEnv scene;

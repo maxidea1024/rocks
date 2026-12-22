@@ -143,7 +143,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - **공개 lowering 문맥.** 외부 노드에 필요한 연산만 공개 interface로 낸다: 입력·속성 읽기, 산술, UV, 진단, 개수가 변하는 핀(LayerBlend), Material Attributes 만들기·기본값·섞기와 ShadingModel 섞기, 고르지 않은 입력을 번역하지 않는 늦은 입력(LayerSwitch), 사용자 출력(GrassOutput·PhysicalMaterialOutput).
 - **정적 값.** `MaterialStaticLayerWeight{ layerName, weightmapIndex }` 목록을 번역 입력, `MaterialInstance` 정적 override, 번역 키에 더한다. 이름이 키인 별도 목록이고, 상속은 가장 가까운 instance의 목록 전체가 이긴다. 하나라도 있으면 static 변형이고 `Material.StaticVariant` 태그도 이 목록을 센다. 정적 값은 종류마다 자기 정규형으로 키에 쓰고 모르는 종류는 오류다(지금은 Bool이 아니면 모두 mask로 쓴다).
 - **이름.** layer 이름은 대소문자를 구분하지 않는다(NamePool·UE FName과 같다). 키·레시피·파라미터 id에는 같은 규칙으로 소문자화한 byte를 쓴다.
-- **번역 함수** `LowerStaticLayerWeight(이름, 기본값)`의 결과는 "식" 또는 "layer 없음"이고 14.2절 규칙을 따른다. 미리보기 마커는 번역 입력이며 키에 들어간다.
+- **번역 함수** `StaticLayerWeight(이름, 미리보기 weight)`(14.6.2절)의 결과는 "식" 또는 "layer 없음"이고 14.2절 규칙을 따른다. 미리보기 마커는 번역 입력이며 키에 들어간다.
 - **만들어지는 파라미터.** `Weightmap<i>`·`LayerMask_<이름>`은 전역 scope이고 owner는 정해진 상수, `parameterId`는 이름에서 정해지는 고정 Guid다. 함수 호출 경로를 섞지 않는다. 그래서 머티리얼 함수 여럿이 같은 layer를 써도 파라미터는 하나다. `Weightmap<i>`의 기본값은 전용 빈 weightmap 텍스처다(UE `WeightMapPlaceholderTexture`. 엔진 기본 흰색을 쓰면 weight가 1이 된다). `LayerMask_*`의 기본값은 (1, 0, 0, 0)이다.
 - **노드별 "layer 없음".**
 
@@ -156,7 +156,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | `Terrain.LayerBlend` | 그 layer를 뺀다 |
 
 - **LayerBlend.** 높이 섞기 weight는 `clamp(lerp(-1, 1, w) + h, 0.0001, 1)`이다. 합으로 다시 나누는 것은 weight가 있는 높이 섞기 layer가 하나라도 있을 때만이다. alpha 섞기 layer는 마지막에 순서대로 얹는다. Material Attributes는 기본값과의 차이를 더한다.
-- **sampler.** `MaterialSamplerSource`에 weightmap용 공유 sampler를 더한다(Clamp, 필터는 지형 weightmap 텍스처 설정). GL ES는 텍스처마다 결합 sampler를 쓰므로 slot이 줄지 않는다. 넘으면 쿠킹 오류다.
+- **sampler.** 공유 Clamp sampler를 쓴다(14.6.2절). GL ES는 텍스처마다 결합 sampler를 쓰므로 slot이 줄지 않는다. 넘으면 쿠킹 오류다.
 
 ### 14.6.1 TN5a 세부(2026-12-22, 개정 112, 리뷰 반영 113)
 
@@ -196,7 +196,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - `CookProcessor`에 `virtual Result<void> BeginPass() const noexcept`와 `virtual void EndPass() const noexcept`를 더한다(기본은 아무 일도 하지 않는다). 처리기가 색인 밖의 설정을 pass 동안 고정하는 자리다.
 - `CookPassScope`(AssetCooker)가 처리기 테이블을 돌며(`CookProcessorTable`에 순회를 더한다. 기본 처리기도 포함한다) 처리기마다 한 번씩 `BeginPass`를 부르고, 없어질 때 부른 것만 역순으로 `EndPass`를 부른다. 같은 처리기를 여러 타입에 등록했어도 한 번이다. 하나라도 실패하면 pass를 시작하지 않는다. 테이블이 `const CookProcessor*`를 쥐므로 두 함수는 const이고 처리기의 고정 상태는 mutable이다(지금 `catalog_`와 같다).
 - pass의 범위는 키 계산부터 그 키로 저장하는 마지막 일까지다. `CookProject`는 함수 전체다. 에디터는 `PerformEditorJob` 전체다: 쿠킹이 끝난 뒤의 `OnPrepared` 알림이 셰이더 묶음을 옛 `cookKey`로 다시 만들 수 있으므로(`MaterialEditorShaderSetRebuilder`) 알림까지 덮는다.
-- 앞선 준비에서 남은 "아직 읽지 않은" 묶음 항목(`EditorSourceMaterialBundles`)에는 그 키를 만든 노드 revision을 함께 둔다. 번호는 `MaterialShaderSetRebuilder::NodeRevision`으로 읽는다. 지금 pass의 revision과 다르면 다시 만들지 않고 없는 묶음으로 보고한다. 이미 새 판으로 대체된 키와 준비에 나온 적이 없는 키도 revision을 모르므로 다시 만들지 않는다. 실행 안 테이블과 너겟에 있으면 그대로 쓴다. 다음 준비가 새 키로 쿠킹한다.
+- 앞선 준비에서 남은 "아직 읽지 않은" 묶음 항목(`EditorSourceMaterialBundles`)에는 그 키를 만든 노드 revision을 함께 둔다. 번호는 `MaterialShaderSetRebuilder::NodeRevision`으로 읽는다. 지금 pass의 revision과 다르면 다시 만들지 않고 없는 묶음으로 보고한다. 이미 새 판으로 대체된 키와 준비에 나온 적이 없는 키도 revision을 모르므로 다시 만들지 않는다. 실행 안 테이블과 너겟에 있으면 그대로 쓴다. 다음 준비가 새 키로 쿠킹한다. 비워 둔 항목의 키가 준비에 다시 나오면(모듈을 다시 등록해 옛 키로 돌아온 경우) 그때 읽는다.
 - 머티리얼 처리기는 `BeginPass`에서 `Current()`를 고정한다. 만들어 둔 catalog의 revision이 다르면 버린다. `EndPass`는 고정을 푼다. 그 사이 revision이 바뀌었으면 catalog도 버리고, 아니면 다음 pass에 다시 쓰도록 남긴다. 쉬는 동안 바뀌면 구독 알림에서 바로 버린다(처리기 mutex 아래. pass 중이면 `EndPass`가 버린다). 머티리얼 instance 처리기는 머티리얼 처리기에 넘긴다. 두 처리기가 함께 등록되므로 고정은 횟수를 센다.
 - pass 밖에서 `WriteSettingsKey`, `Cook`, `BuildBundles`를 부르면 그 호출만 `Current()`를 쓴다(처리기를 직접 부르는 시험).
 - 등록이 0개면 설정 키의 byte는 지금과 같다. 등록이 있으면 묶음 등록 순서와 무관하게 종류 이름 순으로 내장 뒤에 쓴다. 모듈을 올리는 순서가 달라도 재쿠킹하지 않는다.
@@ -234,7 +234,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - `InputIsAttributes(핀)`은 입력을 내리지 않고 연결된 출력 핀의 타입만 보고 답한다(UE `IsResultMaterialAttributes`). 타입이 Any인 출력(정적 스위치, layer 섞기)은 그 노드의 Any 입력 가운데 하나라도 속성 집합이면 속성 집합이다. 재경유, 함수 호출, 비활성 노드의 통과 쌍은 따라간다. 연결이 없으면 거짓이다. 이미 내린 값에 묻는 것은 `IsAttributes(값)`이다. layer가 모두 빠진 조합에서도 LayerBlend의 결과 종류를 정할 수 있다.
 - `ChooseInput(고른 핀, 고르지 않은 핀들)`은 고른 쪽만 내리고, 고르지 않은 쪽은 내장 정적 스위치와 같은 방식으로 도달 판정과 정적 대안 기록에만 넣는다(`AllStaticBranches`·`KeepStaticAlternative`). LayerSwitch가 쓴다.
 - Surface 타입 속성 칸은 섞지 않는다. 내장 속성 섞기와 같다.
-- **노드 없는 파라미터는 여기에 없다.** 쿠킹 파라미터 테이블은 출처의 파라미터 노드를 문서에서 찾고, 없으면 실패한다(`ParameterTable::AddOrigin`). 지형 weightmap·layer mask 파라미터는 TN5b의 `LowerStaticLayerWeight` 하나가 만든다. 출처에 타입과 기본값을 싣는 것, 파라미터 테이블과 너겟, 기본 텍스처의 참조를 그 단계에서 함께 정한다.
+- **노드 없는 파라미터는 여기에 없다.** 쿠킹 파라미터 테이블은 출처의 파라미터 노드를 문서에서 찾고, 없으면 실패한다(`ParameterTable::AddOrigin`). 지형 weightmap·layer mask 파라미터는 `StaticLayerWeight` 하나가 만든다(TN5b, 14.6.2절).
 - 속성 집합의 칸은 공개 타입 `MaterialAttributeEntry{ id, value }`로 준다. 비공개 `AttributeEntry`를 이 이름으로 옮기고 내장도 이것을 쓴다.
 - `BlendShadingModel`은 지금 `LowerAttributes.cpp`의 `AttributeBlend` 안에 있는 식을 함수로 빼서 내장과 함께 쓴다.
 
@@ -253,7 +253,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - 같은 출력 종류의 노드가 둘이면 내장과 같은 진단이다.
 - 표면에서 유도하는 출력(`SurfaceCustomOutputs`)과 속성 집합 칸의 출력(`AttributeCustomOutputs`)은 내장 출력만 본다.
 
-**모듈이 없을 때.** 지금 규칙 그대로다: 속성 byte를 보존하고, 살아 있으면 V12 쿠킹 오류다. 에셋 hook이 모르는 노드를 만나면 그 노드의 에셋 참조를 알 수 없으므로 저장 때 Warning을 낸다(의존이 빠진 채 저장되는 것을 숨기지 않는다). 모르는 노드가 하나라도 있으면 참조 동기화(`SyncMaterialReferences`)는 참조를 더하기만 하고 지우지 않는다. 지우면 모듈 없이 저장한 것만으로 그 노드가 쓰던 텍스처 의존이 사라진다. 모듈이 있을 때 다시 저장하면 정확한 목록이 된다. `Graph.Reroute`처럼 NodeGraph가 정의한 공용 종류는 모르는 노드가 아니다. (TN5a4 구현) 판정은 `FindUnknownMaterialNodes`(Material) 하나다. Warning은 저장하는 에셋마다 하나이고 에셋, 노드 수, 처음 나온 노드와 종류를 적는다. 동기화는 머티리얼 그래프뿐 아니라 모은 함수와 레이어 그래프도 보며, 새 참조를 목록 끝에 붙인다. 레이어 instance의 `SyncMaterialInstanceReferences`도 같다.
+**모듈이 없을 때.** 지금 규칙 그대로다: 속성 byte를 보존하고, 살아 있으면 V12 쿠킹 오류다. 에셋 hook이 모르는 노드를 만나면 그 노드의 에셋 참조를 알 수 없으므로 저장 때 Warning을 낸다(의존이 빠진 채 저장되는 것을 숨기지 않는다). 모르는 노드가 하나라도 있으면 참조 동기화(`SyncMaterialReferences`)는 참조를 더하기만 하고 지우지 않는다. 지우면 모듈 없이 저장한 것만으로 그 노드가 쓰던 텍스처 의존이 사라진다. 모듈이 있을 때 다시 저장하면 정확한 목록이 된다. `Graph.Reroute`처럼 NodeGraph가 정의한 공용 종류는 모르는 노드가 아니다. (TN5a4 구현) 판정은 `FindUnknownMaterialNodes`(Material) 하나다. Warning은 저장하는 에셋마다 하나이고 에셋, 노드 수, 처음 나온 노드와 종류를 적는다. 동기화는 머티리얼 그래프뿐 아니라 모은 함수와 레이어 그래프도 보며, 새 참조를 목록 끝에 붙인다. 레이어 instance의 `SyncMaterialInstanceReferences`도 같다. 출력 노드는 읽는 노드가 없어서 살아 있는지를 간선으로 알 수 없고, 종류를 모르면 값 노드와 구별되지 않는다. 그래서 번역은 켜져 있는데 읽는 노드가 없는 모르는 노드마다 Warning(UnknownNode)을 낸다. 오류로 하면 쓰지 않고 남겨 둔 값 노드까지 쿠킹을 막는다.
 
 **시험.** 시험 노드 다섯 개(`Test.WeightedBlend` 변하는 핀·속성 집합·늦은 입력, `Test.Choose` 늦은 입력, `Test.Checker` UV와 상수, `Test.WeightsOutput` 동적 사용자 출력, `Test.GlowOutput` 정적 사용자 출력)와 등록 도우미를 헤더 하나(`MaterialCompiler/Tests/MaterialNodeTestSupport.h`)에 둔다. 에디터 시험은 다른 실행 파일이라 따로 컴파일하는 소스를 두지 않는다. 키·쿠킹·에디터 시험은 다른 모듈의 시험 지원 헤더처럼 상대 경로로 include한다.
 
@@ -272,6 +272,73 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | 에디터 | 창을 열었다 닫은 뒤 등록하면 다음 창의 팔레트에 새 노드. 창이 열린 동안에는 옛 catalog |
 
 **나누기.** TN5a1 라이브러리·스냅숏·읽는 쪽·쿠킹 pass → TN5a2 공개 문맥·lowering 테이블 → TN5a3 사용자 출력 → TN5a4 에디터 catalog와 저장 Warning. 리뷰는 TN5a 전체에 한 번이다.
+
+### 14.6.2 TN5b 세부(2026-12-22, 개정 119)
+
+**정적 값.** `StaticLayerWeightOverride{ Name layerName; uint32 weightmapIndex }`(ROCKS_STRUCT, 모듈 MaterialSchema)를 두고 `MaterialInstance`에 `Array<StaticLayerWeightOverride> staticLayerWeights`를 더한다. 다른 정적 override처럼 `ParameterKey`를 갖지 않는다. 노드의 id가 아니라 layer 이름이 키이기 때문이다. 머티리얼 함수 instance에는 두지 않는다(UE도 머티리얼 instance에만 있다).
+
+- 하나라도 있으면 static 변형이다. `HasMaterialStaticVariantOverrides`가 세므로 `Material.StaticVariant` 태그, 쿠킹 판정, 런타임 경고가 함께 따라온다.
+- 상속: 잎에서 루트로 올라가며 목록이 비지 않은 첫 instance의 목록 전체를 쓴다. 이름마다 합치지 않는다. 자식이 조합의 일부만 바꾸면 부모의 weightmap 번호와 섞여 없는 텍스처를 읽기 때문이다.
+- 번역 입력은 `MaterialStaticLayerWeight{ String layerName, uint32 weightmapIndex }`(모듈 MaterialCompiler)이고 `MaterialStaticVariantInputs::layerWeights`에 정규형으로 담는다. 정규형은 이름을 ASCII 소문자로 접고 (이름 byte, 번호) 순으로 세운 뒤 같은 항목을 하나로 줄인 것이다. 만드는 함수는 `NormalizeStaticLayerWeights` 하나이고 순서와 대소문자가 다른 목록은 같은 byte가 된다.
+- 이름이 비었으면 쿠킹 오류다(InvalidArgument, 에셋과 항목 번호를 적은 Error).
+- 같은 이름이 번호를 달리해 여러 번 나오는 것은 오류가 아니다. UE처럼 더한 뒤 0–1로 자른다.
+- `KeepChangedStatics`는 이 목록을 거르지 않는다. 노드 기본값이라는 것이 없다.
+
+**키.** 번역 키는 레이어 스택 다음에 `preview`, 항목 수, 항목마다 (접은 이름, 번호)를 쓴다. 비지 않으면 빈 weightmap 텍스처의 사실(텍스처 위치 목록과 같은 칸)도 쓴다. 이 텍스처를 가리키는 노드가 없어서 텍스처 위치 목록에 나오지 않기 때문이다. `MaterialTranslationKeyLayoutVersion`을 올린다. 정적 파라미터 값은 종류마다 `switch`로 자기 정규형을 쓰고, 모르는 종류는 Error와 InvalidArgument다.
+
+**번역 함수.** 공개 문맥에 하나를 더한다.
+
+`Result<bool> StaticLayerWeight(StringView layerName, Optional<float> previewWeight, IrValueId& out)`
+
+- 참이면 `out`이 weight(Float 스칼라)다. 거짓이면 이 변형에 그 layer가 없다. 오류를 진단했으면 참이고 `out`은 NoIrValue다. 그래야 부르는 노드가 "layer 없음" 결과로 조용히 넘어가지 않는다.
+- 목록에서 이름이 같은 항목(대소문자를 구분하지 않는다)마다 `dot(Weightmap<i> 샘플, LayerMask_<이름>)`을 더한다. 둘 이상이면 0–1로 자른다.
+- 맞는 항목이 없고 `MaterialTranslationInput::preview`가 참이며 `previewWeight`가 있으면 그 상수다. 그 밖은 "없음"이다. UE의 순서(목록 먼저, 미리보기 다음)와 같다.
+- 샘플은 텍스처 좌표 3(지형 정점 입력의 weightmap UV), sampler 종류 Masks, 공유 Clamp sampler, view mip bias 있음, 정점 문맥의 mip 0이다. sampler 종류와 텍스처 압축 설정의 대조(V10)는 하지 않는다. UE도 이 샘플은 검사하지 않고, 실제로 꽂히는 것은 런타임 weightmap이다.
+- 도달 판정 모드(`allStaticBranches`)에서 맞는 항목이 없으면 상수 1이다. 다른 조합에서는 그 layer가 있을 수 있으므로 섞는 노드의 입력을 모두 닿는 것으로 본다.
+- 이름이 빈 노드는 오류다(InvalidProperty).
+- `preview`를 켜는 쪽은 머티리얼 에디터 미리보기(ME2)다. 쿠킹은 늘 거짓이다.
+
+**sampler.** 새 공유 sampler를 만들지 않는다(14.6절의 초안을 바꾼다). UE `LandscapeWeightmapSampler`는 AnisotropicPoint 필터, Clamp, view mip bias다(`SceneRendering.cpp:1871–1890`). Rocks의 공유 Clamp sampler가 이미 같은 필터와 주소 방식이고 bias는 셰이더가 준다. 그래서 `IrSamplerSource::SharedClamp`를 그대로 쓴다.
+
+**만들어지는 파라미터.** `StaticLayerWeightParameters.h`(MaterialSchema)가 이름과 키의 유일한 정의다. 번역기와 지형 런타임(TN5e2)이 같은 함수를 쓴다.
+
+| 항목 | weightmap | layer mask |
+| --- | --- | --- |
+| 이름 | `Weightmap<i>` | `LayerMask_<접은 이름>` |
+| 종류 | 텍스처(2D) | 벡터 |
+| 기본값 | 빈 weightmap 텍스처 | (1, 0, 0, 0) |
+| `ParameterKey` | owner = `GeneratedMaterialParameterOwner`, scope = Global, 호출 경로 없음 | 같음 |
+| `parameterId` | 이름 byte의 BLAKE3 앞 128 bit | 같음 |
+
+- `GeneratedMaterialParameterOwner`는 고정 AssetId 상수다. 이 id를 가진 에셋은 없다.
+- IR 정체(`IrParameter::id`, 파라미터 텍스처의 `IrTexture::id`)도 같은 Guid다. 함수 호출 경로를 섞지 않으므로 함수 여럿이 같은 layer를 써도 파라미터와 텍스처 slot은 하나다.
+- 노드가 없으므로 `IrParameterOrigin`에 `generated`와 그때만 쓰는 `type`, `defaults[4]`, `texture`를 더한다. `ParameterTable::AddOrigin`은 `generated`면 문서를 찾지 않고 이 값으로 항목을 만든다. 번역 너겟에도 쓰고 `MaterialTranslationValueVersion`을 올린다. 읽을 때 owner, scope, 빈 호출 경로, 종류별로 쓰지 않는 칸이 비었는지를 검사하고 어긋나면 CorruptData다.
+- **이름 충돌.** 그래프의 파라미터 이름이 만들어진 이름과 같으면(대소문자를 구분하지 않는다) 쿠킹 오류 ParameterConflict다. UE는 이름이 키라 둘이 하나로 합쳐진다. Rocks는 키가 달라 이름으로 찾을 때 어느 쪽인지 정해지지 않으므로 숨기지 않는다. 목록이 비면 만들어지는 이름이 없으므로 막지 않는다.
+
+**빈 weightmap.** 엔진 에셋 `/Engine/Materials/T_EmptyWeightmap`(4×4, 네 채널 모두 0, 선형, 압축 없음, mip 없음)을 더한다. id 상수 `EmptyWeightmapTextureId`는 MaterialSchema에 두고 `Engine/Config/EngineContent.json5`의 필수 항목에 넣는다. 원본은 `Engine/SourceArt/Materials/T_EmptyWeightmap.png`다.
+
+- 유효 목록이 비지 않은 변형은 `Gather`가 이 텍스처를 추가 참조로 연다. 그래서 텍스처 사실, 번역 의존 대조, artifact의 텍스처 번호가 노드 참조와 같은 길을 탄다.
+- 번호 공간에 들어가려면 instance가 하드 참조를 쥐어야 한다. `SyncMaterialInstanceReferences`는 레이어 스택을 덮는 instance와 함께 `staticLayerWeights`가 있는 instance도 다룬다. 조상의 테이블에 없는 것만 `layerTextures`에 넣는다. 목록을 물려받기만 하는 자식은 부모의 테이블을 쓴다.
+- 목록을 비우면 다음 동기화가 참조를 지운다.
+- 저장하지 않고 만들어진 instance(파생 에셋)도 같은 함수를 부른다(TN5d1).
+
+**GL ES.** 결합 sampler라 weightmap마다 텍스처 slot을 하나 쓴다. 한도를 넘으면 기존 검사의 쿠킹 오류다(`MaterialCook_TextureBudgetPerFormat`과 같은 길). 셰이더가 쓰는 엔진 텍스처를 뺀 남은 slot 수는 시험이 잰다.
+
+**Unreal 교환.** UE instance의 `TerrainLayerWeightParameters`는 지금처럼 UnsupportedSetting 경고로 남긴다. 이 값은 UE가 레벨 안에서 만드는 조합 instance에만 있고, Rocks는 레시피에서 조합을 다시 만든다(TN5d).
+
+**시험.**
+
+| 항목 | 단언 |
+| --- | --- |
+| 정규형 | 순서와 대소문자가 다른 목록 넷이 같은 결과. 같은 항목은 하나, 같은 이름의 다른 번호는 둘 |
+| 번역 | 항목 하나면 dot 하나, 둘이면 합과 0–1 자르기. 목록에 없으면 "없음", 미리보기면 상수. 미리보기여도 목록이 먼저. 빈 이름은 진단. 정점 문맥은 mip 0 |
+| 파라미터 | 함수 둘이 대소문자만 다른 같은 layer를 쓰면 mask 파라미터 하나, 같은 번호면 텍스처 하나. 키가 `StaticLayerWeightParameters.h`의 함수와 같음 |
+| 키 | 조합마다 다르고, 대소문자와 순서만 다르면 같음. `preview`가 다르면 다름. 빈 weightmap의 사실이 바뀌면 다름. 모르는 정적 종류는 InvalidArgument |
+| 상속 | 부모의 목록을 자식이 물려받음. 자식 목록이 있으면 부모 항목은 하나도 남지 않음 |
+| 너겟 | 만들어진 출처의 왕복. 손상된 owner·종류·쓰지 않는 칸은 CorruptData |
+| 쿠킹 | 형식 넷(D3D12·Vulkan·D3D11·GL ES)이 컴파일됨. 쿠킹한 테이블에 두 파라미터와 기본값이 있음. 예약된 이름과 겹치면 ParameterConflict. 참조가 빠지면 MaterialReferencesOutOfSync |
+| 참조 | 목록을 넣고 동기화하면 `layerTextures`에 빈 weightmap 하나, 비우면 0. 자식은 0 |
+| GL ES | weightmap을 하나씩 늘려 처음 실패하는 수를 재고 그 수를 고정. 실패는 예산 오류 |
 
 ## 14.7 지형 쪽(TN5)
 
@@ -295,7 +362,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | TNR1c2 | `MeshComponent`·지형 접점 연결, World API | 메시와 지형이 같은 길을 씀. 같은 부모의 instance 둘이 다른 색. 값만 바꾸면 컴파일 0·컴포넌트 재전송 0 |
 | TNR1d1–d3 | HZB 가림·holdout, 투명·물·Volume, VoxelConeTracing(렌더러 45.2.12) | 렌더러 45.2.12 |
 | TN5a1–a4 | 노드 라이브러리와 쿠킹 pass, 공개 lowering 문맥, 사용자 출력, 에디터 catalog(14.6.1절) | 변하는 핀·Material Attributes·늦은 입력·사용자 출력을 쓰는 시험 노드. lowering 판을 올리면 키가 바뀜. 모듈 내리기 |
-| TN5b | layer weight 정적 값과 번역 함수, 공유 sampler, 빈 weightmap | 형식 넷 컴파일, 조합마다 다른 키, 대소문자만 다른 이름은 같은 키, 함수 둘에서 같은 layer, GL ES slot 측정 |
+| TN5b | layer weight 정적 값과 번역 함수, 노드 없는 파라미터, 빈 weightmap(14.6.2절) | 형식 넷 컴파일, 조합마다 다른 키, 대소문자만 다른 이름은 같은 키, 함수 둘에서 같은 layer, GL ES slot 측정 |
 | TN5c | `TerrainMaterial` 노드 8개와 이름 바꿈(10.4절) | 노드마다 UE 식 대조("layer 없음"과 미리보기 포함), 옛 이름 문서 읽기 |
 | TN5d1 | 파생 에셋: 레시피·생성기·가상 색인 항목·키·전체 쿠킹 | 같은 레시피는 같은 id와 byte. 쓰는 조합만 쿠킹. 원본이나 생성기 판이 바뀌면 다시 쿠킹 |
 | TN5d2 | 부분 쿠킹, 사라진 조합, 묶음 복제, 게임 로드 | 기존 조합이 있는 부분 쿠킹, 부모 없음·NeverCook 오류, 복제한 레벨이 복제한 머티리얼의 조합을 씀 |

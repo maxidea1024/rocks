@@ -1405,6 +1405,11 @@ TEST(MaterialCook_ProcessorCooksRegisteredNode) {
         REQUIRE(processor.BeginPass());
         registered.Value().Reset();
         CHECK(cook(first));
+        // 준비 알림이 묶음을 다시 만들 때도 같은 pass라 시작할 때의 노드다.
+        CookOut again(scene.env.allocator);
+        CookContext context = scene.Context(scene.packages[0].Handle(), MaterialIdValue, again);
+        MaterialShaderBundleRecord rebuilt(scene.env.allocator);
+        CHECK(processor.BuildBundles(context, rebuilt).IsOk());
         processor.EndPass();
     }
 

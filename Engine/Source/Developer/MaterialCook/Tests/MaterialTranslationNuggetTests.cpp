@@ -311,6 +311,50 @@ TEST(MaterialCook_TranslationKeyFollowsOutputDefinition) {
     }
 }
 
+// 등록한 노드의 loweringVersion을 올리면 그 노드를 쓰는 그래프의 키만 바뀐다(지형 14.6.1절).
+TEST(MaterialCook_TranslationKeyFollowsLoweringVersion) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture checker(env);
+    checker.Add(material_node_test_support::CheckerType);
+    GraphFixture other(env);
+    AddConstant(other, 0.5f);
+    REQUIRE(checker.ready && other.ready);
+    const auto keyWith = [&](uint32 raise, GraphFixture& fixture) noexcept {
+        MaterialNodeModuleDesc desc = material_node_test_support::TestNodeModule();
+        Array<MaterialNodeDefinition> definitions(env.allocator);
+        for (const Span<const MaterialNodeDefinition> list : desc.definitions) {
+            if (!definitions.TryAppend(list)) {
+                return ContentHash{};
+            }
+        }
+
+        for (MaterialNodeDefinition& definition : definitions) {
+            definition.loweringVersion += raise;
+        }
+
+        const Span<const MaterialNodeDefinition> lists[] = {definitions.View()};
+        desc.definitions = lists;
+        MaterialNodeLibrary library(env.allocator);
+        auto registered = RegisterMaterialNodes(Move(desc), library);
+        auto nodes = library.Current();
+        if (!registered || !nodes) {
+            return ContentHash{};
+        }
+
+        KeyEnv keys(env, nodes.Value());
+        auto key = keys.ready ? KeyOf(env, keys, fixture.document, Traits())
+                              : Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
+        return key ? key.Value() : ContentHash{};
+    };
+    const ContentHash first = keyWith(0, checker);
+    CHECK(!(first == ContentHash{}));
+    CHECK(keyWith(0, checker) == first);
+    CHECK(!(keyWith(1, checker) == ContentHash{}));
+    CHECK(!(keyWith(1, checker) == first));
+    CHECK(keyWith(1, other) == keyWith(0, other));
+}
+
 // 값 왕복·손상·셰이더 집합 id다.
 TEST(MaterialCook_TranslationValueRoundTrip) {
     TranslatorEnv env;

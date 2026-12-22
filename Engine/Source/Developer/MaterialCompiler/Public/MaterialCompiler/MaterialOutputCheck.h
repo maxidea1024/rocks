@@ -10,7 +10,8 @@ namespace rocks::material {
 struct MaterialOutputCheck {
     // MaterialCustomOutputKind::type과 같은 이름이다(ASCII 대소문자를 구분하지 않는다).
     StringView type;
-    // 노드의 입력을 번역하기 전에 한 번 부른다. 진단만 남기고 출력을 내지 않는다.
+    // 출력마다 한 번, 입력에 이어진 위쪽 노드를 번역한 뒤 출력 값을 만들기 전에 부른다. 진단만
+    // 남기고 출력을 내지 않는다.
     MaterialLoweringFn fn = nullptr;
 };
 
