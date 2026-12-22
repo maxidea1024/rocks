@@ -2,6 +2,7 @@
 #include "AssetImportSceneTestSupport.h"
 
 #include <AssetDatabase/ImportRecord.h>
+#include <Core/FileError.h>
 
 // 원본 미리 보기 시험이다(Docs/Design/MeshEditor 10.12절 3·5·9): 내용으로 임포터 고르기, 문서가
 // 가리키는 외부 원본의 순서(준 것 → 문서 옆 → 기록 → 없음), 재임포트에서 늘고 준 참조, 새 파일로
