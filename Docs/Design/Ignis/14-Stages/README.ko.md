@@ -15,6 +15,7 @@
 - [14.9.4 IG4 텍스처·표면 데이터·시험](14.9.4-IG4Surfaces.ko.md)
 - [14.9.9 IG4 표면 굽기 구현](14.9.9-IG4SurfaceBaking.ko.md)
 - [14.9.10 IG4b 입력 지문·유효성](14.9.10-IG4bFingerprints.ko.md)
+- [14.10 IG5 세부](14.10-IG5Details.ko.md)
 
 ### 14.1 선행 WT: WorldSettings 정식 구현
 
@@ -54,6 +55,8 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | 머티리얼 6장 IR 노드 규칙(`06-IR/ContextAndSupply`)·12장 쿠킹 | `lightBake` 대상이면 `GlobalIlluminationPassSwitch`는 StaticIndirect, CustomWorldNormal이 이어진 `ReflectionVector`는 (0, 0, −1)(UE `FLightmassMaterialCompiler`, 14.9.1절). 번역 입력 조립 공개 클래스 `MaterialTranslationPrepared`(모으기는 쿠킹과 같은 함수) | — | IG4a1 |
 | 텍스처 시스템(TextureTools)·MaterialCook | `BuildTextureLinear` 인자 `TextureLinearChannels`, `DescribeTextureLinear`, `TextureCookSampler`, MaterialCook 텍스처 종류 함수 공개(14.9.4절, 개정 49) | — | IG4a4 |
 | [WorldSettings](../../WorldSettings/README.ko.md)(개정 1) | 14.1절 | — | WT |
+| 진행 보고 10장(소식 끊김 감시) | `ChildProgressReaderDesc::silenceLimitMilliseconds`(기본 0 = 끔 — 14.10.12절) | — | IG5e |
+| 압축 3.3절·빌드 타깃·컴파일러 진단 | 서드파티 manifest `exceptions`(14.10.2절, IGD69) | — | IG5a |
 | 진행 보고 10장(프로세스 경계) | `ParentControlListener` 확장 명령 처리기 등록(지금은 `cancel`만, 모르는 줄은 Warning 뒤 버림), `ChildProgressReader` 확장 사건 처리기 등록 — Ignis 명령 `ignis.priority`·`ignis.viewportRealtime`·`ignis.restart`, 사건 `ignis.previewTile`(3.6·12.7절) | RQ-IG6 | IG-V |
 | 에셋 시스템 쿠커(TargetProfile) | `highQualityLightmaps`·`lowQualityLightmaps`(UE 대상 플랫폼 기능 `HighQualityLightmaps`·`LowQualityLightmaps` — 14.6.9절, LQ 칸은 Rocks 확장) | — | IG1c1 |
 | 에셋 시스템 10.2절(쿠킹 폐포) | 쿠킹 처리기의 의존 판정 `ClassifyCookDependency`(Skip·Follow) — 대상 색인 태그로 프로파일별 의존 제외, Soft 조명 자료 함께 쿠킹(14.6.9절, 에셋 시스템 개정 32) | — | IG1c1 |
@@ -65,7 +68,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 
 | 라이브러리 | 쓰는 곳 | 판 | 비고 |
 | --- | --- | --- | --- |
-| Embree 4 | `IgnisCpu` | 4.x 최신 고정 | 내부 tasking(TBB 없이) 빌드. x64(SSE4.2·AVX2·AVX-512)·Arm64(NEON) |
+| Embree 4 | `IgnisCpu` | 4.5.0 | 내부 tasking(TBB 없이), x64 SSE2·Arm64 NEON 하나씩, `exceptions` 선언(14.10.2절) |
 | Open Image Denoise 2 | `IgnisWorker`(10.3절) | 2.x 최신 고정 | CPU 장치만 빌드(GPU 장치 모듈 빼기). 필터 `maxMemoryMB` 고정(10.3절) |
 | oneTBB | OIDN 의존(OIDN CPU 장치가 요구) | OIDN이 지정한 판 | `IgnisWorker`에만 링크. Ignis 코드는 TBB를 직접 쓰지 않는다. denoise는 추적이 끝난 뒤 따로 도는 단계라 엔진 Task 풀과 동시에 바쁘지 않다. TBB 동시성 상한은 worker 스레드 수와 같게 둔다(IGD17) |
 
@@ -80,7 +83,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | IG2 | `LightmapUvLayout`(5장), 검사기, 라이트맵 제약, LOD 규칙 | IG0 | 13.2절 배치 시험 |
 | IG3 | `BakeScene` 추출·형식·revision·진단(4장), 볼륨·portal 컴포넌트, primitive·광원 설정 필드, 가림 전용 대상(ISM — IG3e1, Terrain은 IG3e2로 따로 — RQ-IG9). 세부 IG3a–IG3e2는 14.8절 | WT1·WT2, IG1, IG2 | 13.2절 직렬화, Cornell box 장면 함수(13.3.1절). 지문 시험(13.8절 첫 항)은 IG4b로 옮김(14.8절) |
 | IG4 | `BakeMaterialProfile` 평가기(6장), 표면 데이터 캐시. 세부 IG4a1–IG4a5는 14.9절. IG4b: 입력 지문(11.3.1절)·유효성 hook 등록·광원 키 테이블(IG3에서 옮김 — 머티리얼 굽기 캐시 키가 지문에 들어가서) | IG3 | 13.2절 머티리얼 시험 전 연산, 지문 시험(13.8절 첫 항) |
-| IG5 | IgnisCore 추정식(7장) + CPU 백엔드(Embree) + `IgnisWorker` 프로세스·진행·취소, 라이트맵 직접·간접 | IG4, Embree | 13.3절 해석 장면, 13.5절 항 분리(라이트맵 몫) |
+| IG5 | IgnisCore 추정식(7장) + CPU 백엔드(Embree) + `IgnisWorker` 프로세스·진행·취소, 라이트맵 직접·간접. 세부 IG5a–IG5f는 14.10절 | IG4, Embree | 13.3절 해석 장면, 13.5절 항 분리(라이트맵 몫) |
 | IG6 | Stationary 정적 그림자 SDF·채널 배정, 하늘 가림, 하늘 CapturedScene(4.3절) | IG5 | 13.3절 그림자 장면, 13.5절 |
 | IG7 | 후처리(10장), atlas 배치, 원자 게시, `bake-lighting` commandlet, Strata Build 메뉴·stale·시각화(12장) | IG6, OIDN | 13.8·13.10절 |
 | IG8 | 볼륨 라이트맵(9.5절) + 레벨 나누기 | IG5 | 13.7절 |

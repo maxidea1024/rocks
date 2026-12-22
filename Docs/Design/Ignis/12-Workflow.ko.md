@@ -28,8 +28,8 @@ Commandlet bake-lighting --project=<.rproject> --level=<레벨 경로>[,<레벨 
 
 ### 12.3 중단·재개
 
-- 취소하면 worker가 진행 중인 작업 단위를 버리고, 끝난 단위는 manifest에 남긴 채 끝난다(3.4절).
-- 같은 레벨을 다시 구우면, `BakeScene` revision·설정 해시·백엔드·판이 manifest와 같을 때 끝난 단위를 이어 쓴다. 하나라도 다르면 처음부터다(이유를 IGN025 Info로 남긴다).
+- 취소하면 worker가 진행 중인 작업 단위를 버리고, 끝난 단위는 파일로 남긴 채 끝난다(3.4절).
+- 같은 레벨을 다시 구우면, `BakeScene` revision·설정 해시·백엔드·판이 단위 파일과 같을 때 그 단위를 이어 쓴다. 다른 단위는 다시 계산한다(이유를 IGN025 Info로 남긴다).
 - 결과 폴더는 `<Project>/Intermediate/Ignis/<레벨 ID>/<revision>/`이다. 게시가 끝나면 지운다. 오래된 폴더는 `--purge`로 지운다.
 
 ### 12.4 원자 게시

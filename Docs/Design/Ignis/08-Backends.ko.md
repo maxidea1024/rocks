@@ -21,9 +21,9 @@ GPU 셰이더는 같은 식을 HLSL로 다시 쓴다(C++와 HLSL을 한 원본�
 
 #### 8.1.1 광선 규칙
 
-- **시작점 offset**: 표면 위 시작점은 기하 법선 방향으로 `max(0.01 cm, 1e-5 × |p|)`만큼 민다(|p|는 world 좌표 크기). 광선 방향이 면 아래로 가면 반대쪽으로 민다.
+- **시작점 offset**: 표면 위 시작점은 기하 법선 방향으로 `max(2^-8 cm, 16 ulp)`만큼 민다(ulp는 위치 성분과 앞 hit 거리 가운데 큰 값에서 — UE `ApplyRayBias`, 14.10.8절). 광선 방향이 면 아래로 가면 반대쪽으로 민다.
 - **closest hit**: 간접·하늘·볼륨 표본 광선. 결과는 (인스턴스, 삼각형, 무게중심 좌표, 앞·뒷면, 거리)다.
-- **any hit**: 그림자 광선. 막힘이 확인되면 끝난다. Translucent 표면은 transmission을 곱하며 계속 간다(최대 8층, 넘으면 막힘으로 치고 IGN022로 센다).
+- **any hit**: 그림자 광선. 막힘이 확인되면 끝난다. Translucent 표면은 transmission을 곱하며 계속 간다(최대 8층, 넘으면 막힘으로 치고 IGN022로 센다. 곱하는 순서와 초과 판정은 후보가 오는 순서와 무관하다 — 14.10.8절).
 - **alpha test**: Masked 표면의 후보 hit은 표면 데이터 opacity를 표본해 머티리얼 clip 값보다 작으면 무시한다(6.6절). CPU는 Embree filter 함수, GPU는 ray query 후보 루프에서 한다.
 - **앞·뒷면**: 직접 그림자 광선은 한면 표면의 뒷면을 지나가고(two-sided·`castShadowAsTwoSided`면 막음), 그 밖의 광선은 앞·뒷면 모두에 닿는다(6.6절, UE `LM/Lighting/Embree.cpp:243–256`).
 - **그림자 끔**: `castStaticShadow` 거짓인 primitive는 모든 광선이 지나간다(4.1절, UE `:526–530`).
@@ -34,7 +34,7 @@ GPU 셰이더는 같은 식을 HLSL로 다시 쓴다(C++와 HLSL을 한 원본�
 
 - **광선 질의**: Embree 4(Apache-2.0, ThirdParty로 원본 포함). UE CPU Lightmass도 Embree를 쓴다(`LM/Lighting/Embree.cpp`). 직접 BVH를 만들지 않는 이유는 성능·정확성 검증 비용이 크기 때문이다("어려우면 외부 lib").
   - 빌드 설정: 내부 tasking(`EMBREE_TASKING_SYSTEM=INTERNAL` — TBB 없음), ISPC API 끔, 기하 종류는 삼각형만, `RTC_SCENE_FLAG_ROBUST`, BVH 품질 high.
-  - 대상: Win64(x64), Mac(Arm64 — Embree 4의 NEON 경로), Linux x64. ISA 등급(SSE4.2·AVX2·AVX-512·NEON — 14.4절)은 결정성 키에 들어간다(3.5절).
+  - 대상: Win64(x64), Mac(Arm64 — Embree 4의 NEON 경로), Linux x64. 명령 집합은 x64 SSE2, Arm64 NEON 하나씩이고 근사 명령을 정확한 나눗셈으로 바꾸므로 x64 CPU 종류는 결과를 바꾸지 않는다(14.10.2절, IGD68).
   - alpha test·transmission·LOD 거르기는 Embree filter 함수로 한다.
   - **동률 hit**: closest hit 거리가 같은 후보(겹친 동일 평면 기하)는 (인스턴스 번호, 삼각형 번호)가 작은 쪽을 고른다. intersect filter가 질의 context에 둔 현재 최선 (거리, 번호)와 비교한다. 그래서 BVH 모양(병렬 빌드라 스레드 수에 따라 다를 수 있음)과 무관하게 같은 hit이 나온다(3.5절).
 - **병렬**: `Task` 모듈 `ParallelFor`로 작업 단위를 나눈다. 작업 단위 안 texel 순서는 고정이다. 진행은 `ProgressCounter`로 올린다.

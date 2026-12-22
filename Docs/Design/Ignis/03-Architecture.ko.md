@@ -56,9 +56,11 @@ public:
     virtual BakeBackendKind Kind() const noexcept = 0;
     // 장면을 올린다(BVH·가속 구조·표면 데이터). 실패하면 이유를 담은 오류다.
     virtual Result<void> Prepare(const BakeScene& scene, const BakeSettings& settings) = 0;
-    // 작업 단위 하나를 표본 구간 [first, first + count)만큼 누적한다(7.7절 수렴 단위).
-    virtual Result<void> Accumulate(const WorkUnit& unit, uint32 firstSample, uint32 sampleCount,
-                                    WorkUnitAccumulator& accumulator, const CancelToken& cancel) = 0;
+    // 작업 단위의 줄 구간을 표본 구간 [first, first + count)만큼 누적한다(7.7절 수렴 단위). 줄
+    // 구간이 겹치지 않으면 여러 스레드가 함께 부를 수 있다(14.10.11절).
+    virtual Result<void> Accumulate(const WorkUnit& unit, RowRange rows, uint32 firstSample,
+                                    uint32 sampleCount, WorkUnitAccumulator& accumulator,
+                                    const CancelToken& cancel) = 0;
 };
 
 } // namespace rocks::ignis
@@ -73,13 +75,13 @@ public:
 - **볼륨 벽돌 묶음**: 볼륨 라이트맵 벽돌 64개씩(9.5절).
 - **광원 그림자 tile**: Stationary 광원 하나 × 라이트맵 tile(정적 그림자 mask — 7.5절).
 - 작업 단위 ID는 (종류, 할당 번호, tile 번호)로 정하고 기본 순서는 ID 오름차순이다(미리보기 중에는 보이는 할당이 먼저 — 12.7절). 표본 seed는 단위 ID가 아니라 (scene seed, 굽기 키·LOD(9.6절), 할당 안 texel 위치, 표본 번호)에서 만든다(7.3절). 그래서 어떤 순서·어떤 스레드에서 돌아도, 관계없는 메시를 더해 할당 번호가 바뀌어도 같은 표본열이다.
-- **manifest**: worker는 작업 단위마다 완료 표본 수와 누적 값 파일을 `<결과 폴더>/units/`에 쓴다. 다시 시작하면 manifest의 `BakeScene` revision·설정 해시·백엔드·백엔드 판이 같을 때만 이어서 굽는다(중단·재개, 12.3절).
+- **단위 파일**: worker는 작업 단위마다 누적 값 파일 하나를 `<결과 폴더>/units/`에 원자로 쓴다. 파일이 `BakeScene` revision·설정 해시·백엔드·백엔드 판·표본 수를 담으므로 따로 고쳐 쓰는 manifest는 없다(14.10.12절, IGD75). 다시 시작하면 모두 같은 파일만 이어 쓴다(중단·재개, 12.3절).
 
 ### 3.5 결정성
 
 | 조건 | 약속 |
 | --- | --- |
-| 같은 `BakeScene` revision·설정·백엔드·백엔드 판·CPU ISA 등급(CPU) 또는 장치·드라이버(GPU) | 결과 파일 checksum이 같다 |
+| 같은 `BakeScene` revision·설정·백엔드·백엔드 판·CPU 구조(x64·Arm64) 또는 장치·드라이버(GPU) | 결과 파일 checksum이 같다 |
 | CPU ↔ GPU | 같은 기댓값. texel별 차이가 표본 분산으로 설명된다(13.4절 통계 대조) |
 | 중단 뒤 재개 | 한 번에 구운 것과 checksum이 같다(작업 단위 경계에서만 끊기 때문) |
 

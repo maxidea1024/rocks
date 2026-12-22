@@ -26,8 +26,8 @@ GPU Lightmass와 같은 계열의 경로 추적이다(2.2절). photon map·radio
 
 **texel 표본점.** `IgnisCore`가 라이트맵 할당마다 라이트맵 UV 공간에서 삼각형을 래스터해 만든다(GPU Lightmass의 GBuffer pass에 해당 — `GLS/LightmapGBuffer.usf`).
 
-- texel 하나에 부분 표본 위치 4개(2 × 2 층화, 위치는 Halton(2,3)의 앞 4점 — GPU Lightmass jitter와 같은 수열)를 두고, 그 위치를 덮는 삼각형의 점을 표본점으로 쓴다. 아무 부분 위치도 덮이지 않았지만 삼각형이 texel에 걸친 경우(보수 래스터 — 덮음 > 0)는 texel 중심에서 가장 가까운 삼각형 위 점 하나를 쓴다.
-- 표본점마다: world 위치, 기하 법선, shading 법선(정점 법선 보간 + 표면 데이터 법선 맵), 접선 기저, 인스턴스·삼각형 번호, 덮음 비율.
+- texel 하나에 부분 표본 위치 4개(2 × 2 칸마다 하나 — 위치는 14.10.6절, IGD72)를 두고, 그 위치를 덮는 삼각형의 점을 표본점으로 쓴다. 아무 부분 위치도 덮이지 않았지만 삼각형이 texel에 걸친 경우(보수 래스터 — 덮음 > 0)는 texel 중심에서 가장 가까운 삼각형 위 점 하나를 쓴다.
+- 표본점마다: world 위치, 기하 법선, shading 법선(정점 법선 보간 — 법선 맵은 넣지 않는다, IGD73), 접선 기저, 인스턴스·삼각형 번호, 덮음 비율.
 - 표본 번호 i는 표본점 (i mod 개수)를 쓴다. 그래서 표본 수가 늘면 부분 위치가 고르게 섞인다(GPU Lightmass가 8 pass마다 jitter를 바꾸는 것과 같은 효과).
 - 덮이지 않은 texel은 표본점이 없고 덮음 0으로 끝난다(10.1절 dilation 대상).
 
@@ -38,8 +38,8 @@ GPU Lightmass와 같은 계열의 경로 추적이다(2.2절). photon map·radio
 ### 7.3 표본열
 
 - 정수 연산만 쓴다. C++와 HLSL이 비트까지 같은 값을 낸다.
-- 차원 d의 값 = Owen 뒤섞음 Sobol(Burley 2020, "Practical Hash-based Owen Scrambling")의 (표본 번호, d)이고, 뒤섞음 seed = hash(scene seed, 굽기 키·LOD(9.6절), 할당 안 texel 위치). 볼륨 표본점은 굽기 키·texel 대신 셀의 world 격자 좌표를 쓴다. hash는 PCG(`pcg3d` 계열)다.
-- 차원 배정은 정점마다 고정 블록이다: 정점 k의 (광원 고르기, 광원 위 점 2, 방향 2, 룰렛 1) = 6차원. 정점 0–3(24차원)은 Sobol이고, 정점 4부터(최대 32 반사까지)는 같은 seed의 PCG hash 난수다. 대부분의 경로는 룰렛으로 그 전에 끝난다.
+- 정점마다 4차원 Sobol 점 하나를 Owen 뒤섞음(Burley 2020, "Practical Hash-based Owen Scrambling")으로 뽑고, 다음 정점은 seed를 갈아 새 묶음을 쓴다(UE path tracer와 같은 구조 — 14.10.5절, IGD71). seed = hash(scene seed, 굽기 키·LOD(9.6절), 할당 안 texel 위치)이고, 볼륨 표본점은 굽기 키·texel 대신 셀의 world 격자 좌표를 쓴다.
+- 차원 배정: x 광원 고르기, yz 광원 위 점, xy 다음 방향, w 룰렛.
 - texel 위치는 GPU Lightmass와 같이 라이트맵 안 위치(y × 너비 + x — `LightmapPathTracing.usf:897–898`)다. 그 주석의 seam은 tile 경계 seam이다. 할당 번호 대신 굽기 키를 쓰므로 관계없는 메시를 더하거나 빼도 다른 메시의 잡음이 바뀌지 않는다.
 
 ### 7.4 경로 하나
@@ -49,7 +49,7 @@ GPU Lightmass와 같은 계열의 경로 추적이다(2.2절). photon map·radio
 1. **첫 방향**: n 반구 cosine 표본(라이트맵). 볼륨 표본점은 위·아래 반구 균일 표본(GPU Lightmass와 같다 — `PathTracingRadianceProbe.ush:126–132`).
 2. **첫 정점 NEE**: 광원 하나를 광원 고르기 분포(7.4.1)로 골라 광원 위 점을 표본하고 그림자 광선을 쏜다. Static 광원이면 직접 항에 더한다. Static sky light는 하늘 cube 중요도 표본 + cosine 표본을 MIS(power heuristic)로 합친다.
 3. **간접**: 방향 광선의 closest hit y에서
-   - y가 무효(한면 표면의 뒷면, 6.6절)면 표본을 "뒷면"으로 세고 이 경로를 끝낸다(값 0).
+   - y가 무효(한면 표면의 뒷면, 6.6절)면 그 표본을 직접 항까지 버리고 표본 수에 넣지 않는다(뒷면 수에 센다 — 14.10.9절, IGD74).
    - y의 emissive를 더한다(발광 표면 규칙 7.1절, 이 방향이 광원 표본과 겹치는 경우 MIS 가중).
    - y에서 NEE: 모든 Static·Stationary 광원 대상, 같은 방식. 기여 = throughput × albedo(y) / π × 광원 기여 × cos.
    - 다음 방향: y의 법선 반구 cosine 표본. throughput *= albedo(y).
@@ -86,10 +86,10 @@ UE 기본(SDF, `bUseAreaShadowsForStationaryLight` 거짓)을 따른다. CPU Lig
 | 칸 | 뜻 |
 | --- | --- |
 | `shHq[3][4]`, `shLq[3][4]` | RGB SH L1 입사 휘도(HQ·LQ) |
-| `incidentHq[3]`, `incidentLq[3]` | 법선 방향 조도(cos 가중 / π) |
+| `incidentHq[3]`, `incidentLq[3]` | 법선 방향 조도(cos 가중 합 — `/ π`는 9.1절 인코딩이 한다, 14.10.10절) |
 | `shCorrection` | 법선으로 표본한 SH 값(9.1절 정규화용) |
 | `skyBentNormal[3]`, `skyVisibility` | Stationary sky light 가림 |
-| `sampleCount`, `backfaceCount`, `rejectedCount` | 표본 수·뒷면 hit 수·버린 수 |
+| `sampleCount`, `backfaceCount`, `laterBackfaceCount`, `rejectedCount` | 누적한 표본 수·첫 광선이 뒷면·둘째부터 뒷면·NaN 등으로 버린 수(14.10.9절) |
 | `shadow[ch]`, `shadowCount[ch]` | 면적 그림자일 때 광원 채널별 가시 합 |
 
 - 값은 표본 번호 오름차순으로 더한다(3.5절).
@@ -106,4 +106,4 @@ UE 기본(SDF, `bUseAreaShadowsForStationaryLight` 거짓)을 따른다. CPU Lig
 
 - 등급은 설정 묶음이다. 개별 값은 World `LightBakeSettings`로 덮어쓸 수 있다(`giSamples`·`stationaryLightShadowSamples`·`volumeLightmapQualityMultiplier`). 최대 반사 수는 등급과 무관하게 `maxBounces`(기본 32)다.
 - 수렴 = texel의 `sampleCount`가 목표에 닿음. 진행률 = 끝난 표본 합 / 목표 표본 합(라이트맵 + 그림자 + 볼륨을 광선 수로 가중).
-- texel 유효성: `backfaceCount / sampleCount > 0.5`면 무효 texel이다(CPU Lightmass 50% 규칙 — `TextureMapping.cpp:2994`). 양면 lighting(`useTwoSidedLighting`)이면 양쪽 모두 넘을 때만 무효다.
+- texel 유효성: `backfaceCount / (네 칸의 합) > 0.5`면 무효 texel이다(CPU Lightmass 50% 규칙 — `TextureMapping.cpp:2994`). 양면 lighting(`useTwoSidedLighting`)이면 양쪽 모두 넘을 때만 무효다.
