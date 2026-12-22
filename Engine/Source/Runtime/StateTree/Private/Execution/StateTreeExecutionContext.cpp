@@ -137,6 +137,10 @@ void StateTreeExecutionContext::FinishTask(const StateTreeRuntimeTask& task,
     StateTreeExecutionCore(*this).FinishTask(task, type);
 }
 
+RandomStream& StateTreeExecutionContext::Random() noexcept {
+    return data_.state_.random;
+}
+
 StateTreeRunStatus StateTreeExecutionContext::RunStatus() const noexcept {
     return data_.ExecutionState().treeRunStatus;
 }

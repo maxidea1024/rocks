@@ -75,6 +75,18 @@ enum class StateTreeStateSelectionBehavior : uint8 {
     TryFollowTransitions
 };
 
+// 두 값을 견주는 연산자다(UE UE::StateTree::EComparisonOperator — 비교 condition의 `left (연산자)
+// right`).
+ROCKS_ENUM()
+enum class StateTreeComparisonOperator : uint8 {
+    Less,
+    LessOrEqual,
+    Equal,
+    NotEqual,
+    GreaterOrEqual,
+    Greater
+};
+
 // task 묶음의 완료 방식이다(UE EStateTreeTaskCompletionType).
 ROCKS_ENUM()
 enum class StateTreeTaskCompletionType : uint8 {

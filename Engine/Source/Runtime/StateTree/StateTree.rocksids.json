@@ -66,6 +66,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeAbsoluteFloatPropertyFunction::instance",
+      "id": "de65147091274909a59ce05c60db5b09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeAbsoluteIntPropertyFunction::instance",
+      "id": "a3e6aae4445645c9b94778a161639507",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeAddFloatPropertyFunction::instance",
+      "id": "1924916019a44ca2a4b29c048478d674",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeAddIntPropertyFunction::instance",
+      "id": "adb5eb4f94184c90ae36eaca7bae23c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeBindingPath::segments",
       "id": "8fde457d1dc6445f8a7414725da9e9dc",
       "aliases": [],
@@ -101,8 +129,267 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeBooleanAndPropertyFunction::instance",
+      "id": "ffff14bba5da4d9f86d2b23363d46ec7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeBooleanNotOperationPropertyFunctionInstanceData::input",
+      "id": "6c68f800debe402b8cda690470f2b46a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeBooleanNotOperationPropertyFunctionInstanceData::result",
+      "id": "7a72133936764fb081008f0a16af83ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeBooleanNotPropertyFunction::instance",
+      "id": "55ccf1377196492c8c1ced1a3526ee0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeBooleanOperationPropertyFunctionInstanceData::left",
+      "id": "7841771dd4b44ec68c8346e9131d2214",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeBooleanOperationPropertyFunctionInstanceData::result",
+      "id": "454d9d19c55e4c2493f088d1b52ff3a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeBooleanOperationPropertyFunctionInstanceData::right",
+      "id": "e383a85c7e1f45c7b91d8928c141d3a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeBooleanOrPropertyFunction::instance",
+      "id": "d98d627eba174373ae4e75b1b48822ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeBooleanXOrPropertyFunction::instance",
+      "id": "5179c4095a1244eaa629ffb0c50878a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeBreakTransformPropertyFunction::instance",
+      "id": "39b9ff9ba744404498aead29e72b1226",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeBreakTransformPropertyFunctionInstanceData::rotation",
+      "id": "c5482a1a14b24d399aed30a98e80a44d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeBreakTransformPropertyFunctionInstanceData::transform",
+      "id": "b79b5d54ed394d029270122766b3461b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeBreakTransformPropertyFunctionInstanceData::translation",
+      "id": "1913f84e15e84a33980b0093320b3927",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeCompactParameters::parameters",
       "id": "5375a00392eb4c738962314d1eb6c64e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareBoolCondition::instance",
+      "id": "2141db9f4f5a49ac864e1082ef7ca7f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareBoolCondition::invert",
+      "id": "b159056d4b014010b97481485e713457",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareBoolConditionInstanceData::left",
+      "id": "1b000f695f0742cc9d8db0599d917bff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareBoolConditionInstanceData::right",
+      "id": "84205b05187740ada25fd931c39c50a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareDistanceCondition::comparison",
+      "id": "1c5e2adc437a465b8e2add53137e0282",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareDistanceCondition::instance",
+      "id": "401ef125573e42d38a81ba063eb58035",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareDistanceCondition::invert",
+      "id": "82e7f626672a494bb0ee313e1bf51b5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareDistanceConditionInstanceData::distance",
+      "id": "0ba75a2f08f24d608657199a35c97006",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareDistanceConditionInstanceData::source",
+      "id": "7642359842064656905e6304e6b78a69",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareDistanceConditionInstanceData::target",
+      "id": "cda19a8512f94344bdbc6bef00a8ed98",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareFloatCondition::comparison",
+      "id": "568f85a66aa44dd7bb958bfefbcc9b9e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareFloatCondition::instance",
+      "id": "2b7bb88f0bdd42ae98856f5c1ee6235a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareFloatCondition::invert",
+      "id": "028f2dcee2434bdeb8ac1c68303b270e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareFloatConditionInstanceData::left",
+      "id": "c4a266ebb3794e12bc583a2bc6078a26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareFloatConditionInstanceData::right",
+      "id": "f77e6784603d494b95b5c152ecf5089a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareIntCondition::comparison",
+      "id": "7f7a3ce3bd1e4df3aa366838aa626411",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareIntCondition::instance",
+      "id": "6e1e998cfb64499790282af249083f19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareIntCondition::invert",
+      "id": "8860df2983344f3ebc0df73e00bdb8e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareIntConditionInstanceData::left",
+      "id": "b57c6e6d031f44a69adc5699d2ce7391",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareIntConditionInstanceData::right",
+      "id": "0b34f233cffd4b91aa4312d44de75fb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareNameCondition::instance",
+      "id": "8edb3e8f56954c7d9dc4034615d8469a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareNameCondition::invert",
+      "id": "a6c9bf462e394e2cb5cfa10de1f0096a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareNameConditionInstanceData::left",
+      "id": "694b95ac4e06462aaf93ffa83bc78a14",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompareNameConditionInstanceData::right",
+      "id": "787df69656fd46c2af64a402bd92cfaf",
       "aliases": [],
       "retired": false
     },
@@ -138,6 +425,34 @@
       "kind": "field",
       "name": "rocks::StateTreeConsideration::expressionOperand",
       "id": "22789607ddd64787881466432ebeda16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeConstantConsideration::instance",
+      "id": "e994e6a0c66b43238125a5822f0d7b95",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeConstantConsiderationInstanceData::constant",
+      "id": "cd890b8b563e4329af0b7fec360a86e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeDivideFloatPropertyFunction::instance",
+      "id": "78d2225039794abfa48fee4dad026c6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeDivideIntPropertyFunction::instance",
+      "id": "5ffe64eaeacb408fa04734224c2e7b9a",
       "aliases": [],
       "retired": false
     },
@@ -180,6 +495,160 @@
       "kind": "field",
       "name": "rocks::StateTreeEventDesc::tag",
       "id": "cc8b3bbe562e40f0b93dfe53efbf7df5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeFloatCombinationPropertyFunctionInstanceData::left",
+      "id": "6e0f5d6c86e04da68507d9b160741121",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeFloatCombinationPropertyFunctionInstanceData::result",
+      "id": "c6e8b83894504f18bfa860b4cfed5bbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeFloatCombinationPropertyFunctionInstanceData::right",
+      "id": "969d8cb371df4f65bf14627f06b55cc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeFloatInputConsideration::instance",
+      "id": "7bd2351cc5a544e0ac6edcc2f29cfc75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeFloatInputConsideration::responseCurve",
+      "id": "7203600ccc76418380934b7a4b925078",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeFloatInputConsiderationInstanceData::input",
+      "id": "c182625f676b4ce9b91c66df093511cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeFloatInputConsiderationInstanceData::interval",
+      "id": "a05ff701d6604676b311eea96186a1c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeIntCombinationPropertyFunctionInstanceData::left",
+      "id": "6fcadb12d9dc409ebb95e0c72ca7be60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeIntCombinationPropertyFunctionInstanceData::result",
+      "id": "9a5071ff55614fcc918c5334ad072050",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeIntCombinationPropertyFunctionInstanceData::right",
+      "id": "18e654ffe9064653be611de0f079a890",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeInvertFloatPropertyFunction::instance",
+      "id": "486de866ea17481593581b30541b2148",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeInvertIntPropertyFunction::instance",
+      "id": "1b5c8448ae8f49169dae3861b6b45151",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeMakeIntervalPropertyFunction::instance",
+      "id": "b2514d4b0ff94ca49af16dc4d72b4a7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeMakeIntervalPropertyFunctionInstanceData::max",
+      "id": "c1b82d933ad54d2f95dd28972af66035",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeMakeIntervalPropertyFunctionInstanceData::min",
+      "id": "fb6dcfab1c6b41f5b7e6993f3677a217",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeMakeIntervalPropertyFunctionInstanceData::result",
+      "id": "3fa641da2be34cfc9a5e40c130f71bb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeMakeTransformPropertyFunction::instance",
+      "id": "8c98efa037ef4f57b0ce758e2095fc89",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeMakeTransformPropertyFunctionInstanceData::rotation",
+      "id": "fc7aa3dbe74d4c3785bf84beddca69fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeMakeTransformPropertyFunctionInstanceData::transform",
+      "id": "5c9bb9290ad54e48871025771cd11571",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeMakeTransformPropertyFunctionInstanceData::translation",
+      "id": "866de345d8264447a72a02cc2bce8163",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeMultiplyFloatPropertyFunction::instance",
+      "id": "8a5acc5d2f09431ba841abb14825e168",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeMultiplyIntPropertyFunction::instance",
+      "id": "479958b078194f26af60b8be566d2c06",
       "aliases": [],
       "retired": false
     },
@@ -243,6 +712,48 @@
       "kind": "field",
       "name": "rocks::StateTreePropertyBinding::target",
       "id": "2a9c1f8b4d6044ca9a8906968036b621",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeRandomCondition::instance",
+      "id": "440b1a4e19a24af18f410080fcc4fbf5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeRandomConditionInstanceData::threshold",
+      "id": "bc2d2362700a4ddcaa2b62077229243c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeSingleFloatPropertyFunctionInstanceData::input",
+      "id": "9ca20adf65f54c4a9557a98b24f70356",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeSingleFloatPropertyFunctionInstanceData::result",
+      "id": "b28f8340ec90404386dd3cd64118c406",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeSingleIntPropertyFunctionInstanceData::input",
+      "id": "06cc73e7a56e4515a2a03fb7c39882cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeSingleIntPropertyFunctionInstanceData::result",
+      "id": "9a7657d618e64a299e9c5176a8270341",
       "aliases": [],
       "retired": false
     },
@@ -430,6 +941,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeSubtractFloatPropertyFunction::instance",
+      "id": "b50ae8e4fac649af86e095af43d52cb3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeSubtractIntPropertyFunction::instance",
+      "id": "df550d12ce6c4839872515e0f49f913b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeTask::consideredForCompletion",
       "id": "a3fa85a387094229afebddbe8369c45a",
       "aliases": [],
@@ -542,6 +1067,34 @@
     },
     {
       "kind": "type",
+      "name": "rocks::StateTreeAbsoluteFloatPropertyFunction",
+      "id": "c1f6c173c96245e584f874dcc742ab6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeAbsoluteIntPropertyFunction",
+      "id": "ed64d321eb3f461c962806041228f4f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeAddFloatPropertyFunction",
+      "id": "c793105cb711468fa9272bc8ce6b7ea3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeAddIntPropertyFunction",
+      "id": "6ff8b2b855864effb4b318d45d2251d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::StateTreeBindingPath",
       "id": "872a7eca525047c3bde16efcbdf6818c",
       "aliases": [],
@@ -556,8 +1109,141 @@
     },
     {
       "kind": "type",
+      "name": "rocks::StateTreeBooleanAndPropertyFunction",
+      "id": "418d8f3bf7954e10959f15b2ca23cdbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeBooleanNotOperationPropertyFunctionInstanceData",
+      "id": "bd88456a299f446aa898fe171f30caba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeBooleanNotPropertyFunction",
+      "id": "4938df255c9e486badfc1443dccc5f6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeBooleanOperationPropertyFunctionInstanceData",
+      "id": "68c8ce3dc18d4f80ac7b537174923fbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeBooleanOrPropertyFunction",
+      "id": "05ed3023a0af4b19b74f65966a37d19d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeBooleanXOrPropertyFunction",
+      "id": "ea32302c70e948d6a6cb9a172a7d1b9e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeBreakTransformPropertyFunction",
+      "id": "ab968bd3c57642b8b0c32f8d8295640a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeBreakTransformPropertyFunctionInstanceData",
+      "id": "52b1958505494c599b1d7d7abe948dbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::StateTreeCompactParameters",
       "id": "622a5ce984c54e858e09d9c901c10acc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeCompareBoolCondition",
+      "id": "7d416003491d4f899bc26dbed5961567",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeCompareBoolConditionInstanceData",
+      "id": "6f05e36a09124c05b8f86384cf3a67a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeCompareDistanceCondition",
+      "id": "c38b44f7461f4ae0800c670f91888e51",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeCompareDistanceConditionInstanceData",
+      "id": "6b476b12c1514b9e9f6bb7b94ea36795",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeCompareFloatCondition",
+      "id": "8419980d6fd34ce889c57317389cd093",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeCompareFloatConditionInstanceData",
+      "id": "c66a157eeee949dcb38be4fd140d8528",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeCompareIntCondition",
+      "id": "b7c5dd050853444bb3aefe4c7f1f2501",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeCompareIntConditionInstanceData",
+      "id": "73ce33de947949e8a0d55cd7359a75a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeCompareNameCondition",
+      "id": "306946dc83194c21863bc0551dccd07d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeCompareNameConditionInstanceData",
+      "id": "424e0b8e540f424994abd84d3b00f683",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeComparisonOperator",
+      "id": "2e35aa2076af4bb2a6b8210007769776",
       "aliases": [],
       "retired": false
     },
@@ -584,6 +1270,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::StateTreeConstantConsideration",
+      "id": "c6a2a020b2334e69bffb23b834a2f3fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeConstantConsiderationInstanceData",
+      "id": "e11b209cb049402eb025fc0850593ae2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::StateTreeDelegateDispatcher",
       "id": "2e741fa687814425bc1c509dac68d5df",
       "aliases": [],
@@ -593,6 +1293,20 @@
       "kind": "type",
       "name": "rocks::StateTreeDelegateListener",
       "id": "ccdfded957fd42a2bfab267af8cdc646",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeDivideFloatPropertyFunction",
+      "id": "c16d585db8734ff8b664efcfae896a97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeDivideIntPropertyFunction",
+      "id": "f21b4701b5de49cdb8383349e5ddb439",
       "aliases": [],
       "retired": false
     },
@@ -633,6 +1347,90 @@
     },
     {
       "kind": "type",
+      "name": "rocks::StateTreeFloatCombinationPropertyFunctionInstanceData",
+      "id": "469c3fbd9716484f848cf9e3a8e87b43",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeFloatInputConsideration",
+      "id": "213665c1c1a54868b6303241e69930ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeFloatInputConsiderationInstanceData",
+      "id": "8c212f36dcd04e6992b72f9738813f3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeIntCombinationPropertyFunctionInstanceData",
+      "id": "45c1dfa9f16b48458dfe7b8983fd2d08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeInvertFloatPropertyFunction",
+      "id": "dfb39a2882e94404af83fa90148bac82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeInvertIntPropertyFunction",
+      "id": "a7cdd72483734bfc9774900cd4c54e6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeMakeIntervalPropertyFunction",
+      "id": "d5a42bb567ec4750805383b5b37b8881",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeMakeIntervalPropertyFunctionInstanceData",
+      "id": "d509a3fdaf9b4e0382bf919aa59cac2a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeMakeTransformPropertyFunction",
+      "id": "210ffa6120d74aa99bd0d6e9b689c123",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeMakeTransformPropertyFunctionInstanceData",
+      "id": "bb0a37ead5d94efba3e6bb16c18c9966",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeMultiplyFloatPropertyFunction",
+      "id": "71273fb60eaa44068c2f77b8fd0f25dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeMultiplyIntPropertyFunction",
+      "id": "249b403858b24fd9842c55e38ca5e164",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::StateTreeNode",
       "id": "93698001bda04ca4bc79cb42beef1a15",
       "aliases": [],
@@ -668,6 +1466,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::StateTreeRandomCondition",
+      "id": "1774b3951e104d45b84bbc432ba88f7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeRandomConditionInstanceData",
+      "id": "2e4debd99fcb4c5995162ed1a2667f5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::StateTreeRefValueType",
       "id": "99492b4682724e34be626d5aa47f276a",
       "aliases": [],
@@ -691,6 +1503,20 @@
       "kind": "type",
       "name": "rocks::StateTreeSelectionFallback",
       "id": "bf0283fd4b3c4babaee67ec43d976f3b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeSingleFloatPropertyFunctionInstanceData",
+      "id": "ec498ac3a6aa409796691b64ee06aa9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeSingleIntPropertyFunctionInstanceData",
+      "id": "1005e27ae121482199735a0f1318698f",
       "aliases": [],
       "retired": false
     },
@@ -726,6 +1552,20 @@
       "kind": "type",
       "name": "rocks::StateTreeStateType",
       "id": "6c3a19c4b8374aa0bc41685d427d0ba8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeSubtractFloatPropertyFunction",
+      "id": "cf9e9a6b59ce428a9148e5a7943da3c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeSubtractIntPropertyFunction",
+      "id": "ead709b372a64ba3b0948aa3ce1efe92",
       "aliases": [],
       "retired": false
     },

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Math/RandomStream.h>
 #include <Core/Containers/InlineArray.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -226,6 +227,15 @@ public:
     bool UpdateScheduledTickRequest(StateTreeScheduledTickHandle handle,
                                     StateTreeScheduledTick tick) noexcept;
     bool RemoveScheduledTickRequest(StateTreeScheduledTickHandle handle) noexcept;
+
+    // 이 실행의 난수다(Docs/Design/StateTree 9.11절). 노드가 뽑으면 같은 seed와 같은 입력에서 같은
+    // 결과가 나온다. 전환 지연과 무작위 선택도 같은 순서에서 뽑으므로, 뽑는 횟수가 바뀌면 그 뒤의
+    // 결과도 바뀐다. seed는 StateTreeStartParameters::randomSeed이고, 비우면 모든 instance가 같은
+    // 순서로 뽑는다.
+    //
+    // 사용 예(task 노드):
+    //   const float wait = context.Random().NextFloatInRange(1.0f, 3.0f);
+    RandomStream& Random() noexcept;
 
     // tree 실행 상태다(UE GetStateTreeRunStatus — 시작 전·Stop 뒤 Unset).
     StateTreeRunStatus RunStatus() const noexcept;
