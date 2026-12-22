@@ -12,6 +12,9 @@
 #include <RasterCodec/RasterEncode.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderData/ViewDesc.h>
+#include <Terrain/Render/TerrainLodConsoleValues.h>
+#include <Terrain/Render/TerrainLodInput.h>
+#include <Terrain/Render/TerrainLodSettings.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -30,14 +33,18 @@ constexpr int32 TerrainWorldSize = 256;
 constexpr double TerrainWorldPi = 3.14159265358979323846;
 // 깊이 비교 view의 지형 픽셀 하한이다(장면 TR과 같다 — 지형이 화면 아래쪽을 덮는다).
 constexpr usize TerrainWorldMinTerrainPixels = 4096;
-// (b)의 component(행 우선)마다 강제 LOD다. 모든 이웃 경계가 0과 2다.
-constexpr int32 TerrainWorldSeamLods[TerrainWorldComponents] = {0, 2, 2, 0};
+// 이음매 실행의 component(행 우선)마다 강제 LOD다. 모든 이웃 경계가 LOD 0과 2다. 고운 쪽은 강제하지
+// 않는다 — LOD를 강제한 component는 이웃 LOD도 그 값으로 잘라 가장자리를 맞추지 않는다(UE와 같다).
+constexpr int32 TerrainWorldSeamLods[TerrainWorldComponents] = {-1, 2, 2, -1};
 constexpr int32 TerrainWorldFlatLods[TerrainWorldComponents] = {0, 0, 0, 0};
+// 강제하지 않은 component가 이 장면 거리에서 늘 LOD 0이 되는 작은 LOD 0 화면 크기다.
+constexpr float TerrainWorldLod0ScreenSize = 0.1f;
 
 // 깊이 비교 카메라다(장면 TR과 같은 자리 — 지형 앞 위에서 수평으로 본다).
 const Vec3d TerrainWorldFrontCamera(100.0, 0.0, 0.0);
 // 이음매 카메라다: 화각 60도로 비스듬히 내려다보면 화면이 지형(x 200–1600, y −700–700) 안에 든다.
-const Vec3d TerrainWorldSeamCamera(550.0, 0.0, 200.0);
+// component 경계 평면(y = 0)에서 비켜 두어 두 경계의 세로 틈이 모두 보이게 한다.
+const Vec3d TerrainWorldSeamCamera(550.0, -150.0, 200.0);
 constexpr double TerrainWorldSeamPitch = -75.0;
 constexpr double TerrainWorldSeamFov = TerrainWorldPi / 3.0;
 
@@ -121,7 +128,7 @@ bool RunTerrainWorldRun(const TerrainWorldSceneInput& input, const render::ViewD
     }
 
     if (ready) {
-        ready = world.AddTerrain(params, heights.View(), forcedLods);
+        ready = world.AddTerrain(params, heights.View(), TerrainWorldLod0ScreenSize, forcedLods);
     }
 
     if (!ready) {
@@ -141,6 +148,16 @@ bool RunTerrainWorldRun(const TerrainWorldSceneInput& input, const render::ViewD
     return world.Close().IsOk() && ok;
 }
 
+void ApplyTerrainWorldLod(const TerrainLodSettings& lod, render::TerrainRenderDesc& desc) noexcept {
+    desc.lod0ScreenSizeSquared = lod.lod0ScreenSizeSquared;
+    desc.lod1ScreenSizeSquared = lod.lod1ScreenSizeSquared;
+    desc.lodOnePlusDistributionScalarSquared = lod.lodOnePlusDistributionScalarSquared;
+    desc.lastLodScreenSizeSquared = lod.lastLodScreenSizeSquared;
+    desc.lastLodIndex = lod.lastLodIndex;
+    desc.forcedLod = lod.forcedLod;
+    desc.lodBlendRange = lod.lodBlendRange;
+}
+
 // 직접 packet 지형을 강제 LOD로 그린다. shareLodGroup이 거짓이면 component마다 LOD 그룹이 달라
 // 이웃 LOD를 모른다.
 bool RunTerrainDirectRun(const TerrainWorldSceneInput& input, const render::ViewDesc& view,
@@ -149,6 +166,7 @@ bool RunTerrainDirectRun(const TerrainWorldSceneInput& input, const render::View
     graphics::Device& device = *input.device;
     render::RenderHandleTable& handles = input.lane->Handles();
     render::RenderHandle heightmaps[TerrainWorldComponents] = {};
+    bool bound[TerrainWorldComponents] = {};
     render::RenderTerrainAdd adds[TerrainWorldComponents];
     const render::RenderMaterialId materials[1] = {render::RenderMaterialId{}};
     const uint8 lodToMaterial[TerrainSceneLastLod + 1] = {};
@@ -167,11 +185,19 @@ bool RunTerrainDirectRun(const TerrainWorldSceneInput& input, const render::View
             device.Retire(texture.Value());
         }
 
+        bound[index] = ok;
+        // World component와 같은 계산이다(강제하면 마지막 LOD도 그 값이다).
+        TerrainLodInput lodInput;
+        lodInput.lod0ScreenSize = TerrainWorldLod0ScreenSize;
+        lodInput.forcedLod = forcedLods[index];
+        lodInput.subsectionSizeQuads = static_cast<int32>(TerrainSceneSubsectionQuads);
+        const TerrainLodSettings lod =
+            TerrainLodSettings::Compute(lodInput, TerrainLodConsoleValues::Current());
         adds[index].id = render::RenderTerrainId{SlotHandle{index, 1}};
         adds[index].desc = TerrainSceneDesc(
             cx, cy, heightmaps[index], Span<const render::RenderMaterialId>(materials, 1),
-            Span<const uint8>(lodToMaterial, TerrainSceneLastLod + 1));
-        adds[index].desc.forcedLod = forcedLods[index];
+            Span<const uint8>(lodToMaterial, static_cast<usize>(lod.lastLodIndex) + 1));
+        ApplyTerrainWorldLod(lod, adds[index].desc);
         if (!shareLodGroup) {
             adds[index].desc.lodGroupKey = uint64{index} + 1;
         }
@@ -196,8 +222,13 @@ bool RunTerrainDirectRun(const TerrainWorldSceneInput& input, const render::View
     }
 
     renderer.Close();
-    for (const render::RenderHandle heightmap : heightmaps) {
-        renderer.Retire(heightmap);
+    for (uint32 index = 0; index < TerrainWorldComponents; ++index) {
+        if (bound[index]) {
+            renderer.Retire(heightmaps[index]);
+        } else if (!heightmaps[index].IsNull() && handles.BeginRetire(heightmaps[index])) {
+            // 텍스처를 잇지 못한 예약이다.
+            (void)handles.Remove(heightmaps[index]);
+        }
     }
 
     return ok;
@@ -290,7 +321,10 @@ void RunTerrainWorldPicture(const TerrainWorldSceneInput& input,
                          TerrainPictureFov, IntVec2(TerrainPictureWidth, TerrainPictureHeight));
     view.post.exposureBias = TerrainPictureExposureBias;
     bool ok = FillTerrainPictureHeights(params.sizing, heights).IsOk() && world.Open().IsOk() &&
-              world.AddTerrain(params, heights.View(), Span<const int32>()).IsOk() &&
+              world
+                  .AddTerrain(params, heights.View(), TerrainLodInput{}.lod0ScreenSize,
+                              Span<const int32>())
+                  .IsOk() &&
               world.AddSky().IsOk() && renderer.Open();
     for (uint32 step = 0; ok && step < TerrainWorldFrames; ++step) {
         RenderSceneFrame frame;
@@ -337,6 +371,11 @@ void RunTerrainWorldScene(const TerrainWorldSceneInput& input,
     check(world.HeightmapsReady() && direct.HeightmapsReady() && seams.HeightmapsReady() &&
               gaps.HeightmapsReady(),
           "scene TW terrains draw with their own heightmaps");
+    check(world.DrawnComponents() == TerrainWorldComponents &&
+              direct.DrawnComponents() == TerrainWorldComponents &&
+              seams.DrawnComponents() == TerrainWorldComponents &&
+              gaps.DrawnComponents() == TerrainWorldComponents,
+          "scene TW draws every terrain component");
     usize different = 0;
     for (usize pixel = 0; pixel < world.depth.Size(); ++pixel) {
         different += world.depth[pixel] != direct.depth[pixel] ? 1 : 0;

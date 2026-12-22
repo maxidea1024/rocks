@@ -281,7 +281,7 @@
 ### 45.4 완료 기준
 
 - 형식 넷(D3D12·D3D11·OpenGL ES·Vulkan software)에서 Sandbox 지형 장면(절차 heightmap 2×2 component, subsection 2, 기울기와 봉우리)의 깊이·장면 색이 같은 입력이면 같은 이미지 해시(지형 TN4 완료 기준)이고, 공허 방지(지형 픽셀 하한).
-- LOD 이음매: 이웃 component가 LOD 0과 LOD 2인 강제 설정에서 경계 정점 위치가 양쪽이 같다(깊이 buffer 경계 틈 픽셀 0 — 배경 색이 지형 경계에서 보이지 않는다).
+- LOD 이음매: 이웃 component가 LOD 0(화면 크기로 고름)과 강제 LOD 2일 때(LOD 0을 강제하면 마지막 LOD도 0이라 이웃에 맞추지 않는다 — UE와 같다) 경계 정점 위치가 양쪽이 같다(깊이 buffer 경계 틈 픽셀 0 — 배경 색이 지형 경계에서 보이지 않는다).
 - 단위: LOD 식(지형 3.1절 2·3 — 강제 우선순위·자르기), 화면 반경²(원근·정사영 — UE 식 값), 격자 업로드(빠진 이웃 −1, view 블록 시작), `RenderTerrainTable` 적용·거부(모르는 id, 텍스처 null, 머티리얼 목록 밖 `lodToMaterial`, 살아 있지 않은 머티리얼, UE가 받지 않는 subsection 배치), 바깥 GPU Scene 행(잡기·갱신·놓기·격리·재동기화·용량), 공유 index 수(UE 식 `NumSubsections² × ((SubsectionSizeVerts >> mip) − 1)² × 6`)와 index 형식 경계(정점 65535·65536).
 - 머티리얼 쿠킹이 지형이 쓰는 머티리얼만 `Terrain` 퍼뮤테이션을 만들고(같은 레벨이 참조하는 다른 머티리얼은 만들지 않는다), 없는 머티리얼로 그리면 기본 머티리얼 + Warning 한 번.
 

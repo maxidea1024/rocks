@@ -52,7 +52,8 @@ struct TerrainWorldSceneInput {
 using TerrainWorldSceneCheck = void (*)(bool, const char*) noexcept;
 
 // 실행 넷과 그림 하나를 그리고 대조한다: (a) World와 직접 packet의 깊이가 같고 지형 픽셀이 하한
-// 이상, (b) 강제 LOD 0·2를 엇갈린 World 지형에 틈 픽셀 0, (c) 이웃을 모르는 직접 지형은 틈이 보임.
+// 이상, (b) LOD 0과 강제 LOD 2를 엇갈린 World 지형에 틈 픽셀 0, (c) 이웃을 모르는 직접 지형은 틈이
+// 보임.
 void RunTerrainWorldScene(const TerrainWorldSceneInput& input,
                           TerrainWorldSceneCheck check) noexcept;
 

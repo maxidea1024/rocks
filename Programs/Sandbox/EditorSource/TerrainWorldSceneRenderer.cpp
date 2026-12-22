@@ -51,6 +51,20 @@ bool TerrainWorldSceneFrame::HeightmapsReady() const noexcept {
     return !draws.IsEmpty();
 }
 
+uint32 TerrainWorldSceneFrame::DrawnComponents() const noexcept {
+    uint32 count = 0;
+    for (usize index = 0; index < draws.Size(); ++index) {
+        bool first = true;
+        for (usize before = 0; first && before < index; ++before) {
+            first = draws[before].row != draws[index].row;
+        }
+
+        count += first ? 1 : 0;
+    }
+
+    return count;
+}
+
 render::RendererDesc TerrainWorldSceneRenderer::MakeDesc(WorkerScheduler& scheduler) noexcept {
     render::RendererDesc desc;
     desc.scheduler = &scheduler;
