@@ -1,6 +1,6 @@
 ## 22. 에디터 패키지 원천 — SP-AS5
 
-개정 23(2026-12-15, 설계 — 리뷰 3차 반영 확정 뒤 SP-AS6 요청 MAS14 반영, AS5a 구현 리뷰 반영, AS5b 세부, AS5c 세부, AS5d 세부, AS5d2 세부, AS5d2b 구현 맞춤, AS5d3 세부, AS5e 세부, AS5e1 구현 맞춤, AS5e2 구현 맞춤, AS5e3 구현 맞춤, AS5f 세부, AS5f1 구현 맞춤, AS5f2 구현 맞춤, AS5f3 나누기, AS5f3b 구현 맞춤, AS5f3c 세부, AS5f4 세부). Rocks Strata 선행 SP-AS5([08장](../../RocksStrata/08-Prerequisites.ko.md), [35장](../../RocksStrata/35-Tryout.ko.md) STD177, [37장](../../RocksStrata/37-LevelViewport.ko.md) 37.8절)를 정한다.
+개정 24(2026-12-23 — 22.9절 AS5g 설계. 그 앞은 2026-12-15, 설계 — 리뷰 3차 반영 확정 뒤 SP-AS6 요청 MAS14 반영, AS5a 구현 리뷰 반영, AS5b 세부, AS5c 세부, AS5d 세부, AS5d2 세부, AS5d2b 구현 맞춤, AS5d3 세부, AS5e 세부, AS5e1 구현 맞춤, AS5e2 구현 맞춤, AS5e3 구현 맞춤, AS5f 세부, AS5f1 구현 맞춤, AS5f2 구현 맞춤, AS5f3 나누기, AS5f3b 구현 맞춤, AS5f3c 세부, AS5f4 세부). Rocks Strata 선행 SP-AS5([08장](../../RocksStrata/08-Prerequisites.ko.md), [35장](../../RocksStrata/35-Tryout.ko.md) STD177, [37장](../../RocksStrata/37-LevelViewport.ko.md) 37.8절)를 정한다.
 
 요청:
 - 에디터 프로세스의 `AssetManager`가 쿠킹 결과 없이 프로젝트·`/Engine` 에디터 패키지의 에셋을 읽는다. EditorOnly는 빠진다.
@@ -19,3 +19,4 @@
 - [22.6 한계·UE와 다른 점](22.6-Limits.ko.md)
 - [22.7 단계와 시험](22.7-StagesTests.ko.md)
 - [22.8 개정 이력](22.8-Revisions.ko.md)
+- [22.9 상주 에셋을 새 판으로 바꾸기 — AS5g](22.9-RefreshAssets.ko.md)
