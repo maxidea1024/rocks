@@ -23,6 +23,7 @@
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightShaft.h>
 #include <Renderer/LocalFogVolume.h>
+#include <Renderer/PostMotionBlur.h>
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/HeterogeneousVolumeShadow.h>
 #include <Renderer/HeterogeneousVolumeVoxelGrid.h>
@@ -326,6 +327,9 @@ struct RenderViewResult {
     bool historyReset = true;
     // TAA 재투영 행렬(현재 → 이전 jitter 없는 clip — 29.9절, historyReset이면 항등)이다.
     Mat4d clipToPrevClip = Mat4d::Identity();
+    // motion blur 흐림 길이를 목표 프레임 시간에 맞추는 상태다(51.6.3절 PP3 — view 이력에서
+    // 잇는다).
+    MotionBlurTimeState motionBlurTime;
     // CPU가 아는 occlusion 허용 조건(27.5절 — 설정 켬 ∧ historyReset 아님 ∧ 직전 renderSize가
     // 같음)이다. GPU 쪽이 depth prepass·직전 HZB 있음을 더 본다.
     bool occlusionFromHistory = false;
@@ -842,6 +846,7 @@ private:
         RenderView previous;
         // 이 view가 마지막으로 온 장면 적용 번호(RenderScene::ApplyCount)다.
         uint64 sceneFrame = 0;
+        MotionBlurTimeState motionBlurTime;
     };
 
     Result<usize> FindOrCreateScene(RenderSceneId id) noexcept;

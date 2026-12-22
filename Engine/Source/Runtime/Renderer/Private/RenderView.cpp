@@ -6,6 +6,7 @@
 #include <Core/Math/MatrixFactory.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/PostDepthOfField.h>
+#include <Renderer/PostMotionBlur.h>
 #include <Renderer/TemporalAA.h>
 #include <Renderer/ViewResolution.h>
 #include <Shared/SubsurfaceProfileLayout.h>
@@ -123,6 +124,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "camera or time is not finite";
     }
 
+    if (!(desc.realDeltaTime >= 0.0f) || !math::IsFinite(desc.realDeltaTime)) {
+        return "real delta time is negative or not finite";
+    }
+
     if (desc.cullingSign != 1.0f) {
         return "mirrored views (cullingSign -1) are not supported before planar reflections";
     }
@@ -183,6 +188,11 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
     // DOF 품질 설정과 렌즈 값(51.5.2절 PP2)이다.
     if (const char* reason =
             ValidateDepthOfFieldSettings(desc.depthOfFieldSettings, desc.post.depthOfField)) {
+        return reason;
+    }
+
+    if (const char* reason =
+            ValidateMotionBlurSettings(desc.motionBlurSettings, desc.post.motionBlur)) {
         return reason;
     }
 
@@ -324,6 +334,13 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.visualizeDepthOfField = desc.visualizeDepthOfField;
     view.depthOfFieldInFocusDistance = desc.depthOfFieldInFocusDistance;
     view.depthOfFieldSettings = desc.depthOfFieldSettings;
+    view.realtimeUpdate = desc.realtimeUpdate;
+    view.motionBlur = desc.motionBlur;
+    view.visualizeMotionBlur = desc.visualizeMotionBlur;
+    view.visualizeReprojection = desc.visualizeReprojection;
+    view.cameraMotionBlur = desc.cameraMotionBlur;
+    view.motionBlurSettings = desc.motionBlurSettings;
+    view.post.motionBlur = ResolveMotionBlurSettings(desc.motionBlurSettings, desc.post.motionBlur);
     // 노출 선택(51.4.6절 PP1f1 — UE GetAutoExposureMethod·GetEyeAdaptationScalarParameters가 읽는
     // CVar·show flag·FExposureSettings·IsAutoExposureDebugMode의 !Lighting)이다. 결정된 방식을
     // post.exposureMethod에 써서 렌더러의 모든 소비자가 같은 방식을 본다.
@@ -476,6 +493,8 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.time = desc.time;
     view.realTime = desc.realTime;
     view.deltaTime = desc.deltaTime;
+    view.realDeltaTime = desc.realDeltaTime;
+    view.worldPaused = desc.worldPaused;
     view.preExposure = desc.preExposure;
     view.preExposureMode = desc.preExposureMode;
     view.preExposureOverride = desc.preExposureOverride;

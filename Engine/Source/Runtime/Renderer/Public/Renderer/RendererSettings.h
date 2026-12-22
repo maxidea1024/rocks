@@ -122,6 +122,9 @@
 //   r.DepthOfFieldQuality·r.DepthOfField.DepthBlur.*·r.DOF.*, 이름·기본·범위는
 //   Private/PostDepthOfFieldCVars.cpp). 호스트가 FillViewDepthOfFieldSettings로
 //   ViewDesc::depthOfFieldSettings에 준다.
+// - render.motion_blur.*(실행 중 변경): motion blur의 품질·방식·덮어쓰기·가시화 열하나다(51.6.2절
+//   PP3 — UE r.MotionBlurQuality·r.MotionBlur.*, 이름·기본·범위는 Private/PostMotionBlurCVars.cpp).
+//   호스트가 FillViewMotionBlurSettings로 ViewDesc::motionBlurSettings에 준다.
 // - render.eye_adaptation.visualize_debug_type(실행 중 변경, int, 기본 0 — 0·1·2 밖은 검정)·
 //   render.eye_adaptation.visualize_luminance_scale(실행 중 변경, float, 기본 1): HDR 가시화 view의
 //   방식(0 LDR, 1 histogram 백분위, 2 휘도 × 배율)이다(51.4.5절 PP1e3 — UE r.EyeAdaptation.
@@ -318,6 +321,10 @@ ROCKS_RENDERER_API void FillViewExposureSettings(ViewExposureSettings& out) noex
 // 설정 render.depth_of_field.* 값을 view DOF 설정에 담는다(51.5.2절 PP2 — 호스트가
 // ViewDesc::depthOfFieldSettings를 채운다. 등록 전이면 기본값이다).
 ROCKS_RENDERER_API void FillViewDepthOfFieldSettings(ViewDepthOfFieldSettings& out) noexcept;
+
+// 설정 render.motion_blur.* 값을 view motion blur 설정에 담는다(51.6.2절 PP3 — 호스트가
+// ViewDesc::motionBlurSettings를 채운다. 등록 전이면 기본값이다).
+ROCKS_RENDERER_API void FillViewMotionBlurSettings(ViewMotionBlurSettings& out) noexcept;
 
 // 설정 render.subsurface.half_res(0·1, 기본 1 — 32.8.3절 RS9b3a)·subpixel_threshold(0 이상, 기본
 // 1) 값이다(등록 전이면 기본값). 호스트가 ViewDesc::subsurfaceHalfRes·subsurfaceSubpixelThreshold에

@@ -85,6 +85,8 @@ struct RenderView {
     float time = 0.0f;
     float realTime = 0.0f;
     float deltaTime = 0.0f;
+    float realDeltaTime = 0.0f;
+    bool worldPaused = false;
     // 이번 프레임 노출 전 배율이다. Automatic이면 MakeRenderView 뒤 렌더러가 정한다(51.4.1절 PP1a —
     // Renderer::BuildViews, View 상수를 채우기 전).
     float preExposure = 1.0f;
@@ -103,6 +105,15 @@ struct RenderView {
     bool visualizeDepthOfField = false;
     float depthOfFieldInFocusDistance = 0.0f;
     ViewDepthOfFieldSettings depthOfFieldSettings;
+    // motion blur 값(ViewDesc 같은 이름 — 51.6.2절 PP3)이다. post.motionBlur는
+    // ResolveMotionBlurSettings로 덮어쓴 값이고, 그리는가는
+    // MotionBlurEnabled(Renderer/PostMotionBlur.h)다.
+    bool realtimeUpdate = false;
+    bool motionBlur = true;
+    bool visualizeMotionBlur = false;
+    bool visualizeReprojection = false;
+    bool cameraMotionBlur = true;
+    ViewMotionBlurSettings motionBlurSettings;
     // 편집 보기 모드와 파생값이다(42.5a절 RN6a): lighting이 거짓이면 조명·AO·SSR·subsurface·GI·
     // 안개·대기 하늘을 그리지 않고, postProcessing이 거짓이면 post를
     // AA·bloom·sharpen·vignette·grain·dither 없음·수동 노출로 바꾸고 tone map은 gamma만이다(UE

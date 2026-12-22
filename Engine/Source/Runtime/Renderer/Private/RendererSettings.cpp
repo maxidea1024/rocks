@@ -1,6 +1,7 @@
 #include <Renderer/RendererSettings.h>
 
 #include "PostDepthOfFieldCVars.h"
+#include "PostMotionBlurCVars.h"
 
 #include <Base/NumericLimits.h>
 #include <Config/CVar.h>
@@ -1868,6 +1869,10 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
     }
 
     if (auto registered = RegisterDepthOfFieldCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterMotionBlurCVars(context); !registered) {
         return registered;
     }
 

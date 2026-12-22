@@ -9,6 +9,7 @@
 #include <RenderData/PostSettings.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/ViewDepthOfFieldSettings.h>
+#include <RenderData/ViewMotionBlurSettings.h>
 
 // view 기술이다(Docs/Design/Renderer 22.2·22.4절, 5.1절). 렌더러가 행렬·View 상수를 만든다(UE 좌표
 // — translated world = world − 카메라, view 공간 +X 오른쪽·+Y 위·+Z 전방, reversed-Z).
@@ -159,6 +160,10 @@ struct ViewDesc {
     float time = 0.0f;
     float realTime = 0.0f;
     float deltaTime = 0.0f;
+    // 게임 시간 배율과 멈춤을 빼고 잰 프레임 간격(초 — UE RealDeltaTime, motion blur가 흐림 길이를
+    // 맞추는 데 쓴다)과 월드가 멈췄는가(UE bWorldIsPaused)다. 0 이상이고 유한해야 한다.
+    float realDeltaTime = 0.0f;
+    bool worldPaused = false;
     // 호스트가 view마다 늘리는 프레임 번호(UE ViewState 프레임 번호 — 양자화 dither grain, RS6d
     // jitter)다.
     uint32 frameIndex = 0;
@@ -248,6 +253,21 @@ struct ViewDesc {
     float depthOfFieldInFocusDistance = 0.0f;
     // DOF 품질·방식(CVar 값 — 호스트가 render::FillViewDepthOfFieldSettings로 채운다)이다.
     ViewDepthOfFieldSettings depthOfFieldSettings;
+    // 화면이 매 프레임 이어서 갱신되는가(UE FSceneViewFamily::bRealtimeUpdate — Renderer 51.6.2절
+    // PP3)다. 거짓이면 motion blur를 그리지 않는다. 게임 화면과 realtime viewport가 켠다.
+    bool realtimeUpdate = false;
+    // motion blur(UE show flag MotionBlur)다. 끄면 post.motionBlur와 상관없이 그리지 않는다.
+    bool motionBlur = true;
+    // motion blur 가시화(UE show flag VisualizeMotionBlur — PP3d)다. 켜면 그 view는 motion blur를
+    // 그리지 않는다.
+    bool visualizeMotionBlur = false;
+    // 이전 프레임 재투영 가시화(UE show flag VisualizeReprojection — PP3e)다.
+    bool visualizeReprojection = false;
+    // 카메라 움직임으로도 흐리는가(UE FSceneView::bCameraMotionBlur)다. 거짓이면 물체 움직임에서
+    // 카메라 몫을 뺀다.
+    bool cameraMotionBlur = true;
+    // motion blur 품질·방식(CVar 값 — 호스트가 render::FillViewMotionBlurSettings로 채운다)이다.
+    ViewMotionBlurSettings motionBlurSettings;
     // 분리형 산란의 표본 집합(UE r.SSS.SampleSet)과 입력 bilinear 필터(UE r.SSS.Filter — 거짓이면
     // point)다(32.8.4절 RS9b3b). 호스트가 설정 render.subsurface.sample_set·filter를 준다.
     uint32 subsurfaceSampleSet = DefaultSubsurfaceSampleSet;

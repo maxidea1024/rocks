@@ -547,6 +547,76 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
     }
 }
 
+// motion blur 설정 열하나는 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 범위를 지킨다(51.6.2절
+// PP3).
+TEST(RendererSettings_MotionBlurDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewMotionBlurSettings filled;
+        filled.quality = 0;
+        filled.visualizeDebugInformation = false;
+        render::FillViewMotionBlurSettings(filled);
+        CHECK(filled == render::ViewMotionBlurSettings{});
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {
+            {"render.motion_blur.quality", "2"},
+            {"render.motion_blur.scale", "0.5"},
+            {"render.motion_blur.amount", "0.25"},
+            {"render.motion_blur.max", "10"},
+            {"render.motion_blur.target_fps", "0"},
+            {"render.motion_blur.directions", "2"},
+            {"render.motion_blur.separable", "1"},
+            {"render.motion_blur.scatter", "1"},
+            {"render.motion_blur.half_res_gather", "0"},
+            {"render.motion_blur.visualize", "2"},
+            {"render.motion_blur.visualize_debug_information", "0"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewMotionBlurSettings expected;
+        expected.quality = 2;
+        expected.scale = 0.5f;
+        expected.amount = 0.25f;
+        expected.max = 10.0f;
+        expected.targetFps = 0;
+        expected.directions = 2;
+        expected.separable = true;
+        expected.scatter = true;
+        expected.halfResGather = false;
+        expected.visualizeMode = 2;
+        expected.visualizeDebugInformation = false;
+        render::ViewMotionBlurSettings filled;
+        render::FillViewMotionBlurSettings(filled);
+        CHECK(filled == expected);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const rejected[][2] = {
+        {"render.motion_blur.quality", "5"},      {"render.motion_blur.scale", "51"},
+        {"render.motion_blur.amount", "1.5"},     {"render.motion_blur.max", "101"},
+        {"render.motion_blur.target_fps", "121"}, {"render.motion_blur.directions", "0"},
+        {"render.motion_blur.directions", "3"},   {"render.motion_blur.visualize", "3"}};
+    for (const auto& assignment : rejected) {
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+}
+
 // DOF 설정 스물다섯은 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 범위를 지킨다(51.5.2절 PP2).
 TEST(RendererSettings_DepthOfFieldDefaultsAndRange) {
     {

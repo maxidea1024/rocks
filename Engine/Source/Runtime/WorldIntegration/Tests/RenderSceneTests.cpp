@@ -331,6 +331,7 @@ TEST(WorldIntegration_RenderSceneFillsViewTimeFromWorldClock) {
     CHECK(NearSeconds(running.time, RunningSteps * Step));
     CHECK(NearSeconds(running.realTime, rig.world->Clock().UnscaledTimeSeconds()));
     CHECK(NearSeconds(running.deltaTime, Step));
+    CHECK(NearSeconds(running.realDeltaTime, Step) && !running.worldPaused);
     const float runningTime = running.time;
     const float runningRealTime = running.realTime;
     rig.connection->Commit(true);
@@ -345,6 +346,7 @@ TEST(WorldIntegration_RenderSceneFillsViewTimeFromWorldClock) {
     const render::ViewDesc& paused = frame.packets[0].views[0];
     CHECK(paused.time == runningTime);
     CHECK(NearSeconds(paused.deltaTime, Step));
+    CHECK(NearSeconds(paused.realDeltaTime, Step) && paused.worldPaused);
     CHECK(NearSeconds(paused.realTime, runningRealTime + Step));
     rig.connection->Commit(true);
 
@@ -359,6 +361,7 @@ TEST(WorldIntegration_RenderSceneFillsViewTimeFromWorldClock) {
     REQUIRE(frame.packets[0].views.Size() == 1);
     const render::ViewDesc& scaled = frame.packets[0].views[0];
     CHECK(NearSeconds(scaled.deltaTime, Step * HalfScale));
+    CHECK(NearSeconds(scaled.realDeltaTime, Step) && !scaled.worldPaused);
     CHECK(NearSeconds(scaled.time, runningTime + Step * HalfScale));
     rig.connection->Commit(true);
 

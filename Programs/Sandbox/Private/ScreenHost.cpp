@@ -841,6 +841,9 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     // 노출 설정(51.4.6절 PP1f1·PP1f2 — render.eye_adaptation.*·render.auto_exposure.*)이다.
     render::FillViewExposureSettings(out.exposureSettings);
     render::FillViewDepthOfFieldSettings(out.depthOfFieldSettings);
+    // 게임 화면은 매 프레임 이어서 갱신되므로 motion blur를 그린다(51.6.2절 PP3).
+    render::FillViewMotionBlurSettings(out.motionBlurSettings);
+    out.realtimeUpdate = true;
     // 산란 해상도·passthrough 문턱은 설정
     // render.subsurface.half_res·subpixel_threshold다(32.8.3절).
     out.subsurfaceHalfRes = render::SubsurfaceHalfResSetting();

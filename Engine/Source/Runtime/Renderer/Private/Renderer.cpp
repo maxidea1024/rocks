@@ -1227,6 +1227,12 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             !added) {
             return added;
         }
+
+        // motion blur 시간 배율은 cut에도 이어진다(51.6.3절 PP3 — UE ViewState).
+        views_[viewCount_ - 1].motionBlurTime =
+            NextMotionBlurTime(entry != nullptr ? entry->motionBlurTime : MotionBlurTimeState{},
+                               view.post.motionBlur.targetFps, view.realDeltaTime, view.worldPaused,
+                               view.offlineRender);
     }
 
     if (auto picks = FinishEditorPicks(scene, gpuScene); !picks) {
@@ -1262,9 +1268,11 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         if (ViewHistoryEntry* entry = FindHistory(scene.Id(), view.id)) {
             entry->previous = view;
             entry->sceneFrame = sceneFrame;
+            entry->motionBlurTime = views_[index].motionBlurTime;
         } else {
             // 용량을 먼저 확보했으므로 실패하지 않는다.
-            (void)history_.TryPushBack(ViewHistoryEntry{scene.Id(), view.id, view, sceneFrame});
+            (void)history_.TryPushBack(ViewHistoryEntry{scene.Id(), view.id, view, sceneFrame,
+                                                        views_[index].motionBlurTime});
         }
     }
 
@@ -1284,6 +1292,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     RenderViewResult& result = *next.Value();
     result.view = view;
     result.historyReset = historyReset;
+    result.motionBlurTime = MotionBlurTimeState{};
     result.editorHitProxy = false;
     if (!reflectionCapture) {
         ResolveEditorPicks(result, static_cast<uint32>(viewCount_ - 1));

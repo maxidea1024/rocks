@@ -126,11 +126,13 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
                  post.depthOfField.focalDistance);
     counter.Copy(s.overrideDepthOfFieldSensorWidth, s.depthOfFieldSensorWidth,
                  post.depthOfField.sensorWidth);
-    // motion blur는 렌더러 후속(Renderer 51.6절 PP3)이다.
-    counter.Unsupported(s.overrideMotionBlurAmount, "MotionBlurAmount");
-    counter.Unsupported(s.overrideMotionBlurMax, "MotionBlurMax");
-    counter.Unsupported(s.overrideMotionBlurTargetFps, "MotionBlurTargetFPS");
-    counter.Unsupported(s.overrideMotionBlurPerObjectSize, "MotionBlurPerObjectSize");
+    // motion blur 세기·최대 길이(화면 폭 %)·목표 프레임 속도·물체 크기 문턱이다(Renderer 51.6.2절
+    // PP3).
+    counter.Copy(s.overrideMotionBlurAmount, s.motionBlurAmount, post.motionBlur.amount);
+    counter.Copy(s.overrideMotionBlurMax, s.motionBlurMax, post.motionBlur.max);
+    counter.Copy(s.overrideMotionBlurTargetFps, s.motionBlurTargetFps, post.motionBlur.targetFps);
+    counter.Copy(s.overrideMotionBlurPerObjectSize, s.motionBlurPerObjectSize,
+                 post.motionBlur.perObjectSize);
     return counter.result;
 }
 

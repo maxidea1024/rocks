@@ -178,6 +178,10 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
     }
 
     FillEditorViewSettings(view);
+    // 편집 view는 motion blur를 그리지 않고 Tryout 게임 view는 그린다(Docs/Design/Renderer 51.6.2절
+    // PP3 — UE 에디터 show flag 초기값). 게임 view는 늘 이어서 갱신된다.
+    view.realtimeUpdate = realtime_ || !editorView;
+    view.motionBlur = !editorView;
     const EditorViewportViewInput input{.id = id,
                                         .size = pixelSize_,
                                         .target = handle,

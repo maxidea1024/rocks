@@ -1,6 +1,7 @@
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Config/ConfigSnapshot.h>
 #include <Core/Time/GameClock.h>
@@ -999,6 +1000,9 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
                 slot.deltaTime = static_cast<float>(
                     clock.ClampGameFrameSeconds(host->LastStep().unscaledDeltaSeconds) *
                     clock.TimeScale());
+                slot.realDeltaTime =
+                    static_cast<float>(math::Max(host->LastStep().unscaledDeltaSeconds, 0.0));
+                slot.worldPaused = host->IsFramePaused();
             }
 
             const uint32 filled =
