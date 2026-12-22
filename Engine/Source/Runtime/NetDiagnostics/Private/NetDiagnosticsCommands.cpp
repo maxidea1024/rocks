@@ -148,6 +148,42 @@ Result<void> RunFreeze(cvar::CommandContext& context, int32 milliseconds) noexce
     return Result<void>::Success();
 }
 
+Result<void> RunRebind(cvar::CommandContext& context, StringView endpointName) noexcept {
+    NetDiagnostics* diagnostics = DiagnosticsOf(context);
+    if (diagnostics == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 이름을 빠뜨렸을 때 서버의 소켓을 바꾸지 않는다.
+    if (endpointName.IsEmpty()) {
+        return context.Write("usage: net.sim.rebind <endpoint>\n");
+    }
+
+    auto rebound = diagnostics->TryRebind(endpointName);
+    if (rebound) {
+        return Result<void>::Success();
+    }
+
+    return context.Write(rebound.Error() == ErrorCode::NotFound ? "no such endpoint\n"
+                                                                : "the socket did not reopen\n");
+}
+
+Result<void> RunFailPath(cvar::CommandContext& context, StringView target) noexcept {
+    NetDiagnostics* diagnostics = DiagnosticsOf(context);
+    if (diagnostics == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto failed = diagnostics->TryFailPath(target);
+    if (failed) {
+        return Result<void>::Success();
+    }
+
+    return context.Write(failed.Error() == ErrorCode::NotFound
+                             ? "no such connection\n"
+                             : "the condition simulator is not available\n");
+}
+
 // "start [끝점|연결]", "stop", "dump <연결>"
 Result<void> RunCapture(cvar::CommandContext& context, StringView arguments) noexcept {
     NetDiagnostics* diagnostics = DiagnosticsOf(context);
@@ -209,6 +245,15 @@ constinit cvar::ConsoleCommand FreezeCommand =
     cvar::Command<&RunFreeze>("net.sim.freeze")
         .Help("Send and receive nothing for some milliseconds: net.sim.freeze 500")
         .Cheat();
+constinit cvar::ConsoleCommand RebindCommand =
+    cvar::Command<&RunRebind>("net.sim.rebind")
+        .Help("Reopen the socket of an endpoint on another port: net.sim.rebind client")
+        .Cheat();
+constinit cvar::ConsoleCommand FailPathCommand =
+    cvar::Command<&RunFailPath>("net.sim.fail_path")
+        .Help("Drop everything to and from the current address of a connection: net.sim.fail_path "
+              "3. net.sim.conn 3 None ends it.")
+        .Cheat();
 constinit cvar::ConsoleCommand CaptureCommand =
     cvar::Command<&RunCapture>("net.capture")
         .Help("Record plain packets to a file: net.capture start [endpoint], net.capture stop, "
@@ -218,8 +263,10 @@ constinit cvar::ConsoleCommand CaptureCommand =
 
 Span<cvar::ConsoleCommand* const> Commands() noexcept {
     static cvar::ConsoleCommand* const List[] = {
-        &ConnectionsCommand, &ConnectionCommand,           &StatsCommand,  &ResetStatsCommand,
-        &SimulationCommand,  &ConnectionSimulationCommand, &FreezeCommand, &CaptureCommand,
+        &ConnectionsCommand, &ConnectionCommand, &StatsCommand,
+        &ResetStatsCommand,  &SimulationCommand, &ConnectionSimulationCommand,
+        &FreezeCommand,      &CaptureCommand,    &RebindCommand,
+        &FailPathCommand,
     };
     return Span<cvar::ConsoleCommand* const>(List);
 }
@@ -238,7 +285,8 @@ Result<void> RegisterNetDiagnosticsSettings(config::ConfigContext& context) noex
     using namespace net_diagnostics_detail;
     return context.Register(CaptureDirectoryVar, MaxDumpsVar, ConnectionsCommand, ConnectionCommand,
                             StatsCommand, ResetStatsCommand, SimulationCommand,
-                            ConnectionSimulationCommand, FreezeCommand, CaptureCommand);
+                            ConnectionSimulationCommand, FreezeCommand, CaptureCommand,
+                            RebindCommand, FailPathCommand);
 }
 
 } // namespace rocks::net

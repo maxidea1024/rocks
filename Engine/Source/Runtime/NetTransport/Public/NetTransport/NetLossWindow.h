@@ -19,6 +19,9 @@ public:
     // 0–100이다. 그 구간에 결말이 난 패킷이 없으면 0이다. bucketCount는 LongBuckets 이하다.
     double Percent(uint64 nowNs, uint32 bucketCount) const noexcept;
 
+    // 그 구간에 결말이 난 패킷 수다. 적으면 손실률이 우연에 흔들린다.
+    uint32 SampleCount(uint64 nowNs, uint32 bucketCount) const noexcept;
+
 private:
     static constexpr uint64 BucketNs = 100'000'000;
 
@@ -30,6 +33,7 @@ private:
     };
 
     Bucket& At(uint64 nowNs) noexcept;
+    Bucket Sum(uint64 nowNs, uint32 bucketCount) const noexcept;
 
     Bucket buckets_[LongBuckets] = {};
 };
