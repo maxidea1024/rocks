@@ -46,17 +46,17 @@ const char* NetPlatformName(NetPlatform platform) noexcept {
 }
 
 NetPlatform NetLocalPlatform() noexcept {
-#if ROCKS_PLATFORM_WINDOWS
-    return NetPlatform::Windows;
-#elif ROCKS_PLATFORM_ANDROID
-    return NetPlatform::Android;
-#elif ROCKS_PLATFORM_IOS
-    return NetPlatform::Ios;
-#elif ROCKS_PLATFORM_MAC
-    return NetPlatform::Mac;
-#else
-    return NetPlatform::Linux;
-#endif
+    if constexpr (IsWindows) {
+        return NetPlatform::Windows;
+    } else if constexpr (IsAndroid) {
+        return NetPlatform::Android;
+    } else if constexpr (IsIOS) {
+        return NetPlatform::Ios;
+    } else if constexpr (IsMac) {
+        return NetPlatform::Mac;
+    } else {
+        return NetPlatform::Linux;
+    }
 }
 
 bool IsNetSessionText(StringView text, usize maxBytes) noexcept {
