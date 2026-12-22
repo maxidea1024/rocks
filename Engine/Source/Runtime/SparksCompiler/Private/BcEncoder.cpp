@@ -1590,7 +1590,11 @@ bool BytecodeEncoder::Encode(const IrFunction& function, uint32 index, StringVie
     result.awaitCount = static_cast<uint32>(out_.awaits.Size()) - firstAwait;
     for (uint32 bank = 0; bank < BytecodeBankCount; ++bank) {
         result.registers[bank] = static_cast<uint16>(registers_[bank]);
-        result.frame[bank] = static_cast<uint16>(registers_[bank] + window_[bank]);
+        // 돌아가지 않는 본문(뺀 본문의 `FAULT` 하나)은 반환값 레지스터가 없다. 호출이 결과를 쓸
+        // 자리는 그래도 프레임에 있어야 한다(적재 검증의 반환 slot 규칙).
+        const uint32 returned = bank == result.returnBank ? result.returnSlots : 0;
+        const uint32 used = registers_[bank] + window_[bank];
+        result.frame[bank] = static_cast<uint16>(used < returned ? returned : used);
         if (result.frame[bank] > MaxBankRegisters) {
             TooLarge();
             return false;

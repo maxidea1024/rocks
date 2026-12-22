@@ -1,13 +1,17 @@
 #include <Inspector/InspectorLayoutBuilder.h>
 
+#include "InspectorFieldLookup.h"
+
 namespace rocks::editor {
 
 InspectorLayoutBuilder::InspectorLayoutBuilder(Allocator& allocator, const TypeLease& base,
                                                Span<const ObjectHandle> targets,
                                                ObjectRegistry& registry,
-                                               const ObjectAccessContext& access) noexcept
+                                               const ObjectAccessContext& access,
+                                               StringView instance) noexcept
     : allocator_(allocator), base_(base), targets_(targets), registry_(registry), access_(access),
-      edits_(allocator), sections_(allocator), customs_(allocator) {
+      instance_(instance), edits_(allocator), sections_(allocator), objectFields_(allocator),
+      customs_(allocator) {
 }
 
 void InspectorRefreshRequest::Request() const noexcept {
@@ -136,6 +140,11 @@ Result<void> InspectorLayoutBuilder::Record(EditKind kind, StringView name,
 }
 
 InspectorCategoryPriority InspectorLayoutBuilder::PriorityOf(StringView category) const noexcept {
+    return FindPriority(category).ValueOr(InspectorCategoryPriority::Default);
+}
+
+Optional<InspectorCategoryPriority>
+InspectorLayoutBuilder::FindPriority(StringView category) const noexcept {
     // 마지막 기록이 이긴다(파생 배치가 부모 뒤에 불린다).
     for (usize index = edits_.Size(); index > 0; --index) {
         const Edit& edit = edits_[index - 1];
@@ -144,7 +153,7 @@ InspectorCategoryPriority InspectorLayoutBuilder::PriorityOf(StringView category
         }
     }
 
-    return InspectorCategoryPriority::Default;
+    return {};
 }
 
 const Text* InspectorLayoutBuilder::CategoryDisplayNameOf(StringView category) const noexcept {
@@ -241,6 +250,39 @@ InspectorLayoutBuilder::AddObjectSection(const InspectorObjectSection& section) 
     }
 
     return sections_.TryPushBack(Move(recorded));
+}
+
+Result<void> InspectorLayoutBuilder::AddObjectFields(const InspectorObjectFields& fields) noexcept {
+    if (fields.field.IsEmpty() || fields.objects.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!instance_.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    const usize field = FindFieldByToolName(base_.Schema(), fields.field);
+    if (field == TypeLease::NoField) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    for (const ObjectFields& recorded : objectFields_) {
+        if (recorded.field == field) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    if (objectFields_.Size() >= InspectorMaxObjectFields ||
+        fields.objects.Size() > InspectorMaxTargets) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    ObjectFields recorded{.field = field, .objects = Array<ObjectHandle>(allocator_)};
+    if (auto copied = recorded.objects.TryAppend(fields.objects); !copied) {
+        return copied;
+    }
+
+    return objectFields_.TryPushBack(Move(recorded));
 }
 
 Result<void> InspectorLayoutBuilder::SortCategories(Span<const StringView> names) noexcept {
@@ -556,6 +598,11 @@ void InspectorLayoutBuilder::Rollback(Marker mark) noexcept {
 
     if (mark.sections < sections_.Size()) {
         (void)sections_.TryRemoveAt(mark.sections, sections_.Size() - mark.sections);
+    }
+
+    if (mark.objectFields < objectFields_.Size()) {
+        (void)objectFields_.TryRemoveAt(mark.objectFields,
+                                        objectFields_.Size() - mark.objectFields);
     }
 
     if (mark.customs < customs_.Size()) {

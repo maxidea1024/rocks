@@ -23,6 +23,10 @@ constexpr TextLiteral NameAreaLockToolTip =
 // 잠금 아이콘 크기다(UE PropertyWindow.Locked — 16).
 constexpr Vec2 NameAreaLockIconSize{16.0f, 16.0f};
 
+// 클래스 아이콘 크기와 이름까지의 간격이다(컴포넌트 트리 행과 같다).
+constexpr Vec2 NameAreaClassIconSize{16.0f, 16.0f};
+constexpr float NameAreaClassIconGap = 6.0f;
+
 ui::StyleBrush NameAreaLockBrush(bool locked) noexcept {
     return ui::StyleBrush::SvgForeground(locked ? ui::icons::Lock : ui::icons::Unlock,
                                          NameAreaLockIconSize);
@@ -32,7 +36,7 @@ ui::StyleBrush NameAreaLockBrush(bool locked) noexcept {
 
 InspectorNameArea::InspectorNameArea(Allocator& allocator,
                                      SharedPtr<ui::TextShaper> shaper) noexcept
-    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)) {
+    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), icons_(allocator) {
 }
 
 InspectorNameArea::~InspectorNameArea() noexcept = default;
@@ -52,14 +56,18 @@ Result<void> InspectorNameArea::Initialize() noexcept {
         ui::MakePlainLabel(allocator_, shaper_, Text::FromValue(StringView()), ui::NormalFontSize);
     auto lock = SharedPtr<ui::Button>::TryMake(allocator_, allocator_);
     auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    auto classIcon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
     if (!name) {
         return Result<void>::Failure(name.Error());
     }
 
-    if (!stack || !lock || !icon) {
+    if (!stack || !lock || !icon || !classIcon) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    classIcon.Value()->SetDesiredSize(NameAreaClassIconSize);
+    // 대상이 정해질 때 SetClassIcon이 보인다.
+    classIcon.Value()->SetVisibility(ui::Visibility::Collapsed);
     icon.Value()->SetDesiredSize(NameAreaLockIconSize);
     icon.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
     auto built = icon.Value()->SetStyleBrush(NameAreaLockBrush(false));
@@ -81,6 +89,12 @@ Result<void> InspectorNameArea::Initialize() noexcept {
 
     if (built) {
         built = ui::SetTextToolTip(*lock.Value(), allocator_, shaper_, Text(NameAreaLockToolTip));
+    }
+
+    if (built) {
+        built = stack.Value()->TryAddSlot(
+            classIcon.Value(),
+            ui::StackSlot{.before = NameAreaClassIconGap, .alignment = ui::StackAlignment::Center});
     }
 
     if (built) {
@@ -109,6 +123,7 @@ Result<void> InspectorNameArea::Initialize() noexcept {
 
     name.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
     stack_ = stack.Value();
+    classIcon_ = classIcon.Value();
     name_ = name.Value();
     lock_ = lock.Value();
     lockIcon_ = icon.Value();
@@ -126,6 +141,28 @@ Result<void> InspectorNameArea::SetSelectionName(const Text& name) noexcept {
     }
 
     return bound;
+}
+
+void InspectorNameArea::SetClassIcon(TypeRegistry* types, TypeId type) noexcept {
+    if (!classIcon_) {
+        return;
+    }
+
+    if (types == nullptr) {
+        classIcon_->SetVisibility(ui::Visibility::Collapsed);
+        InvalidateLayout();
+        return;
+    }
+
+    if (auto set = classIcon_->SetStyleBrush(ui::StyleBrush::Svg(
+            icons_.Find(types, type), NameAreaClassIconSize, ui::ThemeSlot::White));
+        !set) {
+        Log::Warning(LogInspector, "The Inspector class icon could not be set ({Error})",
+                     ErrorCodeName(set.Error()));
+    }
+
+    classIcon_->SetVisibility(ui::Visibility::HitTestInvisible);
+    InvalidateLayout();
 }
 
 void InspectorNameArea::SetLocked(bool locked) noexcept {
@@ -149,6 +186,10 @@ ui::TextLabel* InspectorNameArea::NameLabel() const noexcept {
 
 ui::Button* InspectorNameArea::LockButton() const noexcept {
     return lock_.Get();
+}
+
+ui::Frame* InspectorNameArea::ClassIcon() const noexcept {
+    return classIcon_.Get();
 }
 
 Vec2 InspectorNameArea::ComputeDesiredSize(float) const noexcept {

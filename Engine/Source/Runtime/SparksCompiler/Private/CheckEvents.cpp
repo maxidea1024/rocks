@@ -469,6 +469,8 @@ void TypeChecker::CheckPathHandler(const CheckContext& context, uint32 handler) 
     uint32 hidden = NoModule;
     uint32 other = NoModule;
     uint32 element = NoType; // 배열 원천의 원소 타입
+    // 발행자의 클래스다(14.7절). 자기 묶음(`this`, component의 `Owner`)이면 이 클래스다.
+    uint32 publisher = NoSymbol;
     bool changed = false;
     if (tree.Node(first).kind == SyntaxKind::This) {
         if (!binder_.EngineChainHas(context.owner, binder_.actor_)) {
@@ -483,6 +485,7 @@ void TypeChecker::CheckPathHandler(const CheckContext& context, uint32 handler) 
             return;
         }
 
+        publisher = context.owner;
         event = FindEvent(context.module, TypeOfSymbol(context.owner), name, &hidden, &other, true);
     } else if (tree.Node(first).kind == SyntaxKind::Name) {
         const uint32 symbol = c.NodeSymbol(context.module, first);
@@ -560,6 +563,9 @@ void TypeChecker::CheckPathHandler(const CheckContext& context, uint32 handler) 
                     type = element;
                 }
 
+                const bool ownBundle = entry.kind == SymbolKind::EngineField &&
+                                       entry.owner == binder_.component_ && entry.name == "Owner";
+                publisher = ownBundle ? context.owner : SymbolOf(type);
                 event = FindEvent(context.module, type, name, &hidden, &other, false);
             } else if (count == 3 && name == ChangedEventName) {
                 const uint32 inner =
@@ -694,11 +700,17 @@ void TypeChecker::CheckPathHandler(const CheckContext& context, uint32 handler) 
              c.schemas_[resolved.index].schema.Events()[resolved.item].publisher ==
                  SchemaPublisher::Server);
         if (authority) {
-            if (auto pushed =
-                    authorityHandlers_.TryPushBack((uint64(context.module) << 32) | handler);
-                !pushed) {
+            const uint64 key = (uint64(context.module) << 32) | handler;
+            if (auto pushed = authorityHandlers_.TryPushBack(key); !pushed) {
                 binder_.error_ = pushed.Error();
                 return;
+            }
+
+            if (IsReplicatedClass(publisher)) {
+                if (auto pushed = replicatedAuthorityHandlers_.TryPushBack(key); !pushed) {
+                    binder_.error_ = pushed.Error();
+                    return;
+                }
             }
         }
     }

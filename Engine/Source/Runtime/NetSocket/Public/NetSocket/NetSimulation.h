@@ -46,6 +46,9 @@ struct NetSimulationConditions {
     // 모든 패킷을 버린다(경로가 끊긴 상황).
     bool blocked = false;
     NetSimulationDirection direction = NetSimulationDirection::Both;
+
+    friend bool operator==(const NetSimulationConditions&,
+                           const NetSimulationConditions&) noexcept = default;
 };
 
 enum class NetSimulationPreset : uint8 {
@@ -56,6 +59,11 @@ enum class NetSimulationPreset : uint8 {
     Mobile,   // 90 ± 40 ms, 손실 2%, 넷씩, 순서 바뀜 1%
     Terrible, // 250 ± 80 ms, 손실 10%, 넷씩, 중복 1%
 };
+
+inline constexpr uint8 NetSimulationPresetCount = 6;
+
+// 콘솔에 쓰는 이름이다("None", "Good" …). 모르는 값은 "Unknown"이다.
+ROCKS_NETSOCKET_API const char* NetSimulationPresetName(NetSimulationPreset preset) noexcept;
 
 ROCKS_NETSOCKET_API NetSimulationConditions
 NetSimulationPresetConditions(NetSimulationPreset preset) noexcept;

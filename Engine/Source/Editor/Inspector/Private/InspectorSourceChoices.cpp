@@ -464,27 +464,67 @@ Result<ObjectHandle> InspectorSource::SelectedObject(uint64 key) const noexcept 
     return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
 }
 
+ObjectHandle InspectorSource::NamedObject() const noexcept {
+    if (targets_.IsEmpty() || document_ == nullptr) {
+        return {};
+    }
+
+    WorldDocument* document = document_->AsWorldDocument();
+    if (document == nullptr) {
+        return targets_.Size() == 1 ? targets_[0] : ObjectHandle{};
+    }
+
+    World& world = document->GetWorld();
+    const ObjectHandle owner = world.GetOwningActor(targets_[0]);
+    for (const ObjectHandle target : targets_) {
+        if (owner.IsNull() || world.GetOwningActor(target) != owner) {
+            return targets_.Size() == 1 ? targets_[0] : ObjectHandle{};
+        }
+    }
+
+    return owner;
+}
+
+TypeRegistry* InspectorSource::NamedType(TypeId& type) const noexcept {
+    const ObjectHandle named = NamedObject();
+    WorldDocument* document = document_ != nullptr ? document_->AsWorldDocument() : nullptr;
+    if (named.IsNull() || document == nullptr) {
+        return nullptr;
+    }
+
+    World& world = document->GetWorld();
+    auto lease = world.Objects().AcquireType(world.Access(), named);
+    if (!lease) {
+        return nullptr;
+    }
+
+    type = lease.Value().Schema().id;
+    return &world.Objects().Types();
+}
+
 Result<Text> InspectorSource::TargetName() const noexcept {
-    if (targets_.Size() != 1 || !base_.IsValid()) {
+    const ObjectHandle named = NamedObject();
+    if (named.IsNull() || !base_.IsValid()) {
         return Result<Text>::Failure(ErrorCode::WrongContext);
     }
 
-    // Actor면 label이다(Outliner 행과 같다 — 레벨 문서의 Actor만, 값이라 번역하지 않는다).
     WorldDocument* document = document_->AsWorldDocument();
-    if (document != nullptr && base_.IsA(ObjectTypeIdOf<Actor>())) {
-        auto borrowed = document->GetWorld().Resolve<Actor>(targets_[0]);
-        if (!borrowed) {
-            return Result<Text>::Failure(borrowed.Error());
+    if (document == nullptr) {
+        return TypeDisplayName(base_.Schema());
+    }
+
+    // Actor면 label이다(Outliner 행과 같다 — 값이라 번역하지 않는다).
+    World& world = document->GetWorld();
+    if (world.GetOwningActor(named) == named) {
+        String label(allocator_);
+        auto read = world.With<Actor>(
+            named, [&label](Actor& value) noexcept { return label.TryAssign(value.Label()); });
+        if (!read) {
+            return Result<Text>::Failure(read.Error());
         }
 
-        auto resolved = borrowed.Value().Get();
-        if (!resolved) {
-            return Result<Text>::Failure(resolved.Error());
-        }
-
-        const StringView label = resolved.Value()->Label();
-        if (!label.IsEmpty()) {
-            Text text = Text::FromValue(label);
+        if (!label.View().IsEmpty()) {
+            Text text = Text::FromValue(label.View());
             if (!text.IsValid()) {
                 return Result<Text>::Failure(ErrorCode::OutOfMemory);
             }
@@ -494,7 +534,12 @@ Result<Text> InspectorSource::TargetName() const noexcept {
     }
 
     // 빈 label·Actor가 아닌 대상은 형식 표시 이름 Text다(Docs/Design/Localization 6.2절 LZ5a3b2).
-    return TypeDisplayName(base_.Schema());
+    auto lease = world.Objects().AcquireType(world.Access(), named);
+    if (!lease) {
+        return Result<Text>::Failure(lease.Error());
+    }
+
+    return TypeDisplayName(lease.Value().Schema());
 }
 
 Result<CommandResult> InspectorSource::SelectReferenced(uint64 key) noexcept {

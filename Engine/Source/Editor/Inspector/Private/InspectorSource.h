@@ -166,10 +166,16 @@ public:
     Result<void> ObjectChoices(uint64 key, Array<InspectorObjectChoice>& out) const noexcept;
     Result<ObjectHandle> SelectedObject(uint64 key) const noexcept;
     Result<CommandResult> SelectReferenced(uint64 key) noexcept;
-    // 대상 하나의 이름 줄 Text다(29장 ST6d3a — Outliner 행과 같은 규칙: Actor면 label 값, 비었거나
-    // Actor가 아니면 형식 표시 이름 Text — Docs/Design/Localization 6.2절 LZ5a3b2). 대상이 하나가
-    // 아니면 WrongContext, 그 밖은 Actor 읽기·TypeDisplayName 오류, 할당 실패 OutOfMemory.
+    // 이름 줄이 보일 객체다(47장 47.1절 — UE ComponentsAndActorsUseNameArea): World 문서면 대상이
+    // 모두 속한 Actor, 아니면 하나뿐인 대상이다. 하나로 정해지지 않으면 null이다.
+    ObjectHandle NamedObject() const noexcept;
+    // NamedObject의 이름 Text다(29장 ST6d3a — Outliner 행과 같은 규칙: Actor면 label 값, 비었거나
+    // Actor가 아니면 형식 표시 이름 Text — Docs/Design/Localization 6.2절 LZ5a3b2). 그 객체가
+    // 없으면 WrongContext, 그 밖은 Actor 읽기·TypeDisplayName 오류, 할당 실패 OutOfMemory.
     Result<Text> TargetName() const noexcept;
+    // NamedObject의 타입과 그 등록부다(World 문서가 아니거나 읽지 못하면 등록부가 null — 아이콘이
+    // 없다).
+    TypeRegistry* NamedType(TypeId& type) const noexcept;
     Result<void> AssetChoices(uint64 key, Array<InspectorAssetChoice>& out) const noexcept;
     Result<AssetId> SelectedAsset(uint64 key) const noexcept;
     Result<void> BrowseToAsset(uint64 key) const noexcept;
@@ -348,9 +354,9 @@ public:
     }
 
 private:
-    // 사용자 정의 행 기록을 배치에서 옮기고 짓는 쪽 뷰를 만든다(29장 ST6d4 — 보임 delegate를
-    // 묻는다).
-    Result<void> TakeCustoms(InspectorLayoutBuilder& layout,
+    // 사용자 정의 행 기록을 배치들에서 옮기고 짓는 쪽 뷰를 만든다(29장 ST6d4 — 보임 delegate를
+    // 묻는다). layouts의 번호가 뷰의 source다.
+    Result<void> TakeCustoms(Span<InspectorLayoutBuilder* const> layouts,
                              Array<InspectorBuildCustom>& out) noexcept;
     // 사용자 정의 행 하나가 보이는지다(visible이 비면 참, 묶음 자식은 묶음도 보여야 한다).
     bool CustomShown(uint32 custom) const noexcept;
@@ -417,9 +423,39 @@ private:
     // base를 type과의 가장 깊은 공통 조상으로 올린다(없으면 base를 비우고 거짓). 오류는 조상 조회
     // 오류다.
     Result<bool> WidenBase(TypeLease& base, const TypeLease& type) const noexcept;
-    // 배치가 기록한 객체 구획을 확인해 묶음(groups_)과 짓는 쪽 구획으로 바꾼다(맞지 않는 구획·행은
-    // Warning 뒤 뺀다). 오류는 할당 실패다.
-    Result<void> ResolveSections(const InspectorLayoutBuilder& layout,
+    // 객체 필드 묶음 하나의 배치다(47장 CT2 — 짓기 동안만 산다). layout이 type을 가리키므로 옮기지
+    // 않는다(UniquePtr로 쥔다).
+    struct ObjectLayout {
+        ObjectLayout(Allocator& allocator, TypeLease&& groupType, Span<const ObjectHandle> objects,
+                     ObjectRegistry& registry, const ObjectAccessContext& access,
+                     StringView instance) noexcept
+            : type(Move(groupType)), layout(allocator, type, objects, registry, access, instance) {
+        }
+
+        ObjectLayout(const ObjectLayout&) = delete;
+        ObjectLayout& operator=(const ObjectLayout&) = delete;
+
+        TypeLease type;
+        InspectorLayoutBuilder layout;
+        uint32 group = 0;
+        usize field = 0;
+    };
+
+    // 배치가 준 objects를 거르고(중복·문서 밖·타입을 읽지 못함은 뺀다 — what 이름으로 Warning)
+    // 공통 타입을 정해 group에 둔다. 남은 객체나 공통 타입이 없으면 Warning 뒤 거짓이다. 오류는
+    // 할당·조상 조회 오류다.
+    Result<bool> FillGroup(Span<const ObjectHandle> objects, StringView what,
+                           TargetGroup& group) const noexcept;
+    // 배치에 다시 짓기 신호와 행 공장 재료를 준다.
+    void PrepareLayout(InspectorLayoutBuilder& layout) noexcept;
+    // layout이 기록한 객체 필드 묶음을 확인해 묶음(groups_)과 그 배치를 만들고, 묶음 타입의 배치
+    // 함수를 부른다(맞지 않는 묶음은 Warning 뒤 뺀다). 오류는 할당·타입 조회 오류다.
+    Result<void> ResolveObjectFields(const InspectorLayoutBuilder& layout,
+                                     const InspectorClassLayouts& registry,
+                                     Array<UniquePtr<ObjectLayout>>& objects) noexcept;
+    // 배치들(0은 보기 대상, 그다음은 객체 필드 묶음)이 기록한 객체 구획을 확인해 묶음(groups_)과
+    // 짓는 쪽 구획으로 바꾼다(맞지 않는 구획·행은 Warning 뒤 뺀다). 오류는 할당 실패다.
+    Result<void> ResolveSections(Span<InspectorLayoutBuilder* const> layouts,
                                  Array<InspectorBuildSection>& sections,
                                  Array<InspectorBuildSectionRow>& rows) noexcept;
     // 구획 행(또는 그 자식) node의 행 이름이다(구획 행이 아니면 빈 글자).

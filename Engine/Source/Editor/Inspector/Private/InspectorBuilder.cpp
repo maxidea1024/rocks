@@ -37,6 +37,11 @@ constexpr uint64 MoreKeyTag = 0x4d4f5245ull;
 constexpr uint64 CustomKeyTag = 0x43555354ull;
 // 필드 경로 행 키 씨앗 표시다(29장 ST6d7 — "PATH").
 constexpr uint64 PathKeyTag = 0x50415448ull;
+// 객체 필드 묶음 행의 키 씨앗 표지다(47장 CT2 — "INST").
+constexpr uint64 InstanceKeyTag = 0x494e5354ull;
+// 고급 필드를 모은 묶음 행의 키 씨앗 표지("ADVN")와 persistId 끝 글자다.
+constexpr uint64 AdvancedKeyTag = 0x4144564eull;
+constexpr StringView AdvancedPersistSuffix = ".advanced";
 constexpr StringView MorePersistName = "more";
 // 남은 원소 수 행의 표시 문구다(Docs/Design/Localization 6.2절 LZ5a3b1).
 constexpr TextLiteral MoreElementsText = Loc(
@@ -380,6 +385,8 @@ Result<void> MemberOrder(StructView view, Array<uint32>& order, Allocator& alloc
 // 멤버면 struct 단계를 지난다), 범주 경로.
 struct InspectorBuilder::Entry {
     const FieldSchema* field = nullptr;
+    // 이 필드를 낸 source 번호다(0은 보기 대상).
+    uint32 source = 0;
     // field를 가진 타입이다(기준 클래스, FlattenStruct로 올린 멤버면 그 struct).
     const TypeSchema* owner = nullptr;
     StructView fieldStruct{};
@@ -393,7 +400,9 @@ Result<void> InspectorBuilder::Build(const TypeLease& base) noexcept {
     table_.Clear();
     truncated_ = false;
     auto built = BuildTable(base);
-    ancestors_.Clear();
+    sources_.Clear();
+    currentSource_ = 0;
+    currentGroup_ = 0;
     if (!built) {
         table_.Clear();
         return built;
@@ -414,31 +423,107 @@ Result<void> InspectorBuilder::Build(const TypeLease& base) noexcept {
 }
 
 Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
-    if (auto collected = CollectAncestors(base); !collected) {
+    const TypeSchema& schema = base.Schema();
+    typeHash_ = Hash<Guid>{}(base.Id());
+    typeTool_ = BuilderTextView(schema.toolName.Size() != 0 ? schema.toolName : schema.name);
+    sources_.Clear();
+    currentSource_ = 0;
+    currentGroup_ = 0;
+    if (auto added = AddSource(base, layout_, 0, nullptr); !added) {
+        return added;
+    }
+
+    for (const InspectorBuildObject& object : objects_) {
+        if (auto added =
+                AddSource(*object.type, object.layout, object.group, &schema.fields[object.field]);
+            !added) {
+            return added;
+        }
+    }
+
+    // 보이는 순서로 모은다 — 같은 범주의 행 순서와 처음 나온 범주 순서가 여기서 정해진다.
+    Array<Entry> entries(allocator_);
+    for (usize position = 0; position < sources_.Size(); ++position) {
+        currentSource_ = ShownSource(position);
+        if (auto collected = CollectFields(entries); !collected) {
+            return collected;
+        }
+    }
+
+    currentSource_ = 0;
+    Array<StringView> tops(allocator_);
+    if (auto collected = CollectTops(entries.View(), tops); !collected) {
         return collected;
     }
 
-    const TypeSchema& schema = base.Schema();
-    typeMeta_ = schema.editor;
-    typeHash_ = Hash<Guid>{}(base.Id());
-    typeTool_ = BuilderTextView(schema.toolName.Size() != 0 ? schema.toolName : schema.name);
+    if (auto sorted = SortTops(tops); !sorted) {
+        return sorted;
+    }
 
+    for (const StringView top : tops) {
+        if (auto added = AddCategoryFields(top, entries.View()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> InspectorBuilder::AddSource(const TypeLease& type,
+                                         const InspectorLayoutBuilder* layout, uint32 group,
+                                         const FieldSchema* field) noexcept {
+    Source source(allocator_);
+    source.type = &type;
+    source.layout = layout;
+    source.group = group;
+    source.field = field;
+    if (field != nullptr) {
+        source.instance = BuilderTextView(EffectiveToolName(*field));
+    }
+
+    auto first = type.Clone();
+    if (!first) {
+        return Result<void>::Failure(first.Error());
+    }
+
+    if (auto pushed = source.ancestors.TryPushBack(Move(first.Value())); !pushed) {
+        return pushed;
+    }
+
+    while (source.ancestors.Last().Schema().baseType != TypeId{}) {
+        auto parent = types_.Acquire(source.ancestors.Last().Schema().baseType);
+        if (!parent) {
+            return Result<void>::Failure(parent.Error());
+        }
+
+        if (auto pushed = source.ancestors.TryPushBack(Move(parent.Value())); !pushed) {
+            return pushed;
+        }
+    }
+
+    return sources_.TryPushBack(Move(source));
+}
+
+Result<void> InspectorBuilder::CollectFields(Array<Entry>& entries) noexcept {
+    const Source& source = sources_[currentSource_];
+    const TypeLease& type = *source.type;
+    const TypeSchema& schema = type.Schema();
     Array<uint32> order(allocator_);
-    if (auto ordered = ClassOrder(base, order); !ordered) {
+    if (auto ordered = ClassOrder(type, order); !ordered) {
         return ordered;
     }
 
-    Array<Entry> entries(allocator_);
     String category(allocator_);
     for (const uint32 index : order) {
         const FieldSchema& field = schema.fields[index];
         Frame frame;
+        frame.group = source.group;
         if (!Shown(field, frame)) {
             continue;
         }
 
-        if (layout_ != nullptr &&
-            layout_->IsFieldHidden(BuilderTextView(EffectiveToolName(field)))) {
+        const StringView tool = BuilderTextView(EffectiveToolName(field));
+        if (source.layout != nullptr && source.layout->IsFieldHidden(tool)) {
             continue;
         }
 
@@ -447,21 +532,25 @@ Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
             return Result<void>::Failure(named.Error());
         }
 
-        const RuntimeFieldOps* ops = base.FieldOps(index);
+        const RuntimeFieldOps* ops = type.FieldOps(index);
         frame.topSetter = ops != nullptr && ops->setter != nullptr;
-        if (layout_ != nullptr) {
-            frame.fieldClass = layout_->FieldClassOf(BuilderTextView(EffectiveToolName(field)));
+        if (source.layout != nullptr) {
+            frame.fieldClass = source.layout->FieldClassOf(tool);
         }
 
-        if (auto collected = CollectEntry(field, schema, base.FieldStruct(index), frame,
+        if (auto collected = CollectEntry(field, schema, type.FieldStruct(index), frame,
                                           category.View(), named.Value(), entries);
             !collected) {
             return collected;
         }
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> InspectorBuilder::CollectTops(Span<const Entry> entries,
+                                           Array<StringView>& tops) noexcept {
     // 범주 순서: PrioritizeCategories 목록 순서(필드가 있는 범주만), 그 뒤 처음 나온 순서.
-    Array<StringView> tops(allocator_);
     auto addTop = [&](StringView top) noexcept {
         for (const StringView known : tops) {
             if (known == top) {
@@ -472,8 +561,13 @@ Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
         return tops.TryPushBack(top);
     };
 
-    if (typeMeta_ != nullptr) {
-        const StringView list = BuilderTextView(typeMeta_->prioritizeCategories);
+    for (const Source& source : sources_) {
+        const TypeEditorMeta* meta = source.type->Schema().editor;
+        if (meta == nullptr) {
+            continue;
+        }
+
+        const StringView list = BuilderTextView(meta->prioritizeCategories);
         usize start = 0;
         while (start < list.ByteCount()) {
             usize end = start;
@@ -502,13 +596,13 @@ Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
         }
     }
 
-    if (auto resolved = ResolvePathRows(base); !resolved) {
+    if (auto resolved = ResolvePathRows(); !resolved) {
         return resolved;
     }
 
     // 객체 구획만 있는 범주는 필드 범주 뒤다(우선순위 정렬이 자리를 정한다).
     for (const InspectorBuildSection& section : sections_) {
-        if (CategoryHidden(section.category)) {
+        if (CategoryHidden(section.source, section.category)) {
             continue;
         }
 
@@ -521,7 +615,7 @@ Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
     for (uint32 index = 0; index < customs_.Size(); ++index) {
         const InspectorBuildCustom& custom = customs_[index];
         if (custom.parent != InspectorNoCustom || !CustomVisible(index) ||
-            CategoryHidden(custom.category)) {
+            CategoryHidden(custom.source, custom.category)) {
             continue;
         }
 
@@ -530,29 +624,37 @@ Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
         }
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> InspectorBuilder::SortTops(Array<StringView>& tops) noexcept {
     // 배치 우선순위로 안정 정렬한다(같은 우선순위는 위 순서 — 29장 ST6d 세부 2). 범주 수가 적어
     // 삽입 정렬이다.
-    if (layout_ != nullptr) {
-        for (usize index = 1; index < tops.Size(); ++index) {
-            const StringView moving = tops[index];
-            const InspectorCategoryPriority priority = layout_->PriorityOf(moving);
-            usize slot = index;
-            while (slot > 0 && priority < layout_->PriorityOf(tops[slot - 1])) {
-                tops[slot] = tops[slot - 1];
-                --slot;
-            }
-
-            tops[slot] = moving;
+    for (usize index = 1; index < tops.Size(); ++index) {
+        const StringView moving = tops[index];
+        const InspectorCategoryPriority priority = PriorityOf(moving);
+        usize slot = index;
+        while (slot > 0 && priority < PriorityOf(tops[slot - 1])) {
+            tops[slot] = tops[slot - 1];
+            --slot;
         }
 
-        // SortCategories로 나열한 범주를 그 순서로 맨 앞에 둔다(29장 ST6d4 — 없는 이름은 무시,
-        // 나머지는 지금 순서).
-        Array<StringView> sorted(allocator_);
-        if (auto read = layout_->SortedCategories(sorted); !read) {
+        tops[slot] = moving;
+    }
+
+    // SortCategories로 나열한 범주를 그 순서로 맨 앞에 둔다(29장 ST6d4 — 없는 이름은 무시,
+    // 나머지는 지금 순서). 보기 대상 배치의 목록 뒤에 객체 필드 묶음 배치의 목록이 온다.
+    usize front = 0;
+    Array<StringView> sorted(allocator_);
+    for (const Source& source : sources_) {
+        if (source.layout == nullptr) {
+            continue;
+        }
+
+        if (auto read = source.layout->SortedCategories(sorted); !read) {
             return read;
         }
 
-        usize front = 0;
         for (const StringView name : sorted) {
             for (usize index = front; index < tops.Size(); ++index) {
                 if (tops[index] != name) {
@@ -571,38 +673,47 @@ Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
         }
     }
 
-    for (const StringView top : tops) {
-        if (auto added = AddCategoryFields(top, entries.View()); !added) {
-            return added;
-        }
-    }
-
     return Result<void>::Success();
 }
 
-Result<void> InspectorBuilder::CollectAncestors(const TypeLease& base) noexcept {
-    ancestors_.Clear();
-    auto first = base.Clone();
-    if (!first) {
-        return Result<void>::Failure(first.Error());
-    }
-
-    if (auto pushed = ancestors_.TryPushBack(Move(first.Value())); !pushed) {
-        return pushed;
-    }
-
-    while (ancestors_.Last().Schema().baseType != TypeId{}) {
-        auto parent = types_.Acquire(ancestors_.Last().Schema().baseType);
-        if (!parent) {
-            return Result<void>::Failure(parent.Error());
+InspectorCategoryPriority InspectorBuilder::PriorityOf(StringView top) const noexcept {
+    for (const Source& source : sources_) {
+        if (source.layout == nullptr) {
+            continue;
         }
 
-        if (auto pushed = ancestors_.TryPushBack(Move(parent.Value())); !pushed) {
-            return pushed;
+        if (const auto priority = source.layout->FindPriority(top)) {
+            return priority.Value();
         }
     }
 
-    return Result<void>::Success();
+    return InspectorCategoryPriority::Default;
+}
+
+const Text* InspectorBuilder::CategoryNameOf(StringView top) const noexcept {
+    for (const Source& source : sources_) {
+        const Text* name =
+            source.layout != nullptr ? source.layout->CategoryDisplayNameOf(top) : nullptr;
+        if (name != nullptr) {
+            return name;
+        }
+    }
+
+    return nullptr;
+}
+
+Optional<bool> InspectorBuilder::ShowAdvancedOf(StringView top) const noexcept {
+    for (const Source& source : sources_) {
+        if (source.layout == nullptr) {
+            continue;
+        }
+
+        if (const auto shown = source.layout->ShowAdvancedOf(top)) {
+            return shown;
+        }
+    }
+
+    return {};
 }
 
 Result<const TypeSchema*> InspectorBuilder::CategoryOf(const FieldSchema& field,
@@ -627,13 +738,14 @@ Result<const TypeSchema*> InspectorBuilder::CategoryOf(const FieldSchema& field,
 
 const TypeSchema& InspectorBuilder::DeclaringAncestor(const FieldSchema& field,
                                                       usize from) const noexcept {
-    const TypeSchema* declaring = &ancestors_[from].Schema();
-    for (usize index = from + 1; index < ancestors_.Size(); ++index) {
-        if (ancestors_[index].FieldIndex(field.id) == TypeLease::NoField) {
+    const Array<TypeLease>& ancestors = sources_[currentSource_].ancestors;
+    const TypeSchema* declaring = &ancestors[from].Schema();
+    for (usize index = from + 1; index < ancestors.Size(); ++index) {
+        if (ancestors[index].FieldIndex(field.id) == TypeLease::NoField) {
             break;
         }
 
-        declaring = &ancestors_[index].Schema();
+        declaring = &ancestors[index].Schema();
     }
 
     return *declaring;
@@ -643,14 +755,15 @@ Result<void> InspectorBuilder::FillFieldTexts(InspectorNode& node, const FieldSc
                                               const TypeSchema& owner) noexcept {
     // 상속 필드는 그 필드를 가진 가장 먼 조상이 선언 타입이다(파생마다 id가 달라지지 않게 —
     // 수집기 GatherMetadataTexts와 같은 타입). 기준 클래스 사슬은 쥔 조상 lease로 찾는다.
+    const Array<TypeLease>& ancestors = sources_[currentSource_].ancestors;
     const TypeSchema* declaring = &owner;
     TypeLease held;
     usize ancestor = 0;
-    while (ancestor < ancestors_.Size() && &ancestors_[ancestor].Schema() != &owner) {
+    while (ancestor < ancestors.Size() && &ancestors[ancestor].Schema() != &owner) {
         ++ancestor;
     }
 
-    if (ancestor < ancestors_.Size()) {
+    if (ancestor < ancestors.Size()) {
         declaring = &DeclaringAncestor(field, ancestor);
     } else {
         // struct 멤버(펼침·FlattenStruct·객체 구획·InstancedStruct)는 기반 struct 사슬을 연다.
@@ -686,10 +799,11 @@ Result<void> InspectorBuilder::FillFieldTexts(InspectorNode& node, const FieldSc
 
 Result<void> InspectorBuilder::ClassOrder(const TypeLease& base,
                                           Array<uint32>& order) const noexcept {
-    // 기반부터 각 타입의 선언 순서 목록을 잇는다(ancestors_는 기준 타입부터 위로).
+    // 기반부터 각 타입의 선언 순서 목록을 잇는다(ancestors는 기준 타입부터 위로).
+    const Array<TypeLease>& ancestors = sources_[currentSource_].ancestors;
     Array<const TypeEditorMeta*> metas(allocator_);
-    for (usize index = ancestors_.Size(); index-- > 0;) {
-        if (auto pushed = metas.TryPushBack(ancestors_[index].Schema().editor); !pushed) {
+    for (usize index = ancestors.Size(); index-- > 0;) {
+        if (auto pushed = metas.TryPushBack(ancestors[index].Schema().editor); !pushed) {
             return pushed;
         }
     }
@@ -725,11 +839,12 @@ Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, const Type
     const bool flatten = (field.value.kind == ValueKind::Struct || instanced) &&
                          HasFlag(field.editor->flags, FieldEditFlags::FlattenStruct);
     if (!flatten) {
-        if (CategoryHidden(category)) {
+        if (CategoryHidden(currentSource_, category)) {
             return Result<void>::Success();
         }
 
         Entry entry{.field = &field,
+                    .source = currentSource_,
                     .owner = &owner,
                     .fieldStruct = fieldStruct,
                     .frame = frame,
@@ -828,13 +943,18 @@ Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, const Type
     return Result<void>::Success();
 }
 
-bool InspectorBuilder::CategoryHidden(StringView category) const noexcept {
-    // 배치 함수가 숨긴 맨 위 범주는 메타 보임 목록보다 먼저다(코드로 정한 배치가 이긴다).
-    if (layout_ != nullptr && layout_->IsCategoryHidden(TopCategory(category))) {
+bool InspectorBuilder::CategoryHidden(uint32 source, StringView category) const noexcept {
+    // 배치 함수가 숨긴 맨 위 범주는 메타 보임 목록보다 먼저다(코드로 정한 배치가 이긴다). 객체 필드
+    // 묶음은 자기 배치와 보기 대상 배치를 모두 본다(47.5.1절 3).
+    const StringView top = TopCategory(category);
+    const InspectorLayoutBuilder* own = sources_[source].layout;
+    if ((own != nullptr && own->IsCategoryHidden(top)) ||
+        (layout_ != nullptr && layout_->IsCategoryHidden(top))) {
         return true;
     }
 
-    if (typeMeta_ == nullptr) {
+    const TypeEditorMeta* meta = sources_[source].type->Schema().editor;
+    if (meta == nullptr) {
         return false;
     }
 
@@ -842,11 +962,11 @@ bool InspectorBuilder::CategoryHidden(StringView category) const noexcept {
     // 보인다 — EditorMetadata 2.9절).
     StringView current = category;
     while (true) {
-        if (CategoryListContains(typeMeta_->showCategories, SpanOf(current))) {
+        if (CategoryListContains(meta->showCategories, SpanOf(current))) {
             return false;
         }
 
-        if (CategoryListContains(typeMeta_->hideCategories, SpanOf(current))) {
+        if (CategoryListContains(meta->hideCategories, SpanOf(current))) {
             return true;
         }
 
@@ -861,11 +981,198 @@ bool InspectorBuilder::CategoryHidden(StringView category) const noexcept {
     }
 }
 
+bool InspectorBuilder::HasRows(uint32 source, StringView top,
+                               Span<const Entry> entries) const noexcept {
+    for (const Entry& entry : entries) {
+        if (entry.source == source && TopCategory(entry.category.View()) == top) {
+            return true;
+        }
+    }
+
+    return HasLayoutRows(source, top);
+}
+
+bool InspectorBuilder::HasLayoutRows(uint32 source, StringView top) const noexcept {
+    if (CategoryHidden(source, top)) {
+        return false;
+    }
+
+    for (const InspectorBuildSection& section : sections_) {
+        if (section.source == source && section.category == top) {
+            return true;
+        }
+    }
+
+    for (uint32 index = 0; index < customs_.Size(); ++index) {
+        const InspectorBuildCustom& custom = customs_[index];
+        if (custom.source == source && custom.parent == InspectorNoCustom && CustomVisible(index) &&
+            custom.category == top) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<void> InspectorBuilder::AddCategoryFields(StringView top,
                                                  Span<const Entry> entries) noexcept {
+    const uint64 seed = HashCombine(HashCombine(typeHash_, CategoryKeyTag), HashStringBytes(top));
+    auto category = AddNode(InspectorNodeKind::Category, InspectorNoNode, seed);
+    if (!category || category.Value() == InspectorNoNode) {
+        return category ? Result<void>::Success() : Result<void>::Failure(category.Error());
+    }
+
+    if (auto filled = FillCategory(category.Value(), top, entries); !filled) {
+        return filled;
+    }
+
+    // 객체 필드 묶음이 둘 이상이면 어느 컴포넌트의 행인지 묶음 행으로 가른다(UE
+    // FDetailLayoutMap::ShouldShowGroup — 보기 대상은 세지 않는다).
+    usize instances = 0;
+    for (uint32 source = 1; source < sources_.Size(); ++source) {
+        instances += HasRows(source, top, entries) ? 1 : 0;
+    }
+
+    const bool grouped = instances > 1;
+    for (usize position = 0; position < sources_.Size(); ++position) {
+        currentSource_ = ShownSource(position);
+        auto added = AddSourceRows(top, category.Value(), grouped, entries);
+        currentSource_ = 0;
+        currentGroup_ = 0;
+        if (!added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> InspectorBuilder::FillCategory(uint32 category, StringView top,
+                                            Span<const Entry> entries) noexcept {
+    // 범주 행 Text: 배치가 EditCategory로 준 표시 이름이 먼저다(LZ5a3d — UE
+    // NewLocalizedDisplayName). 없으면 범주 없는 필드의 범주(선언 타입 표시 이름)는
+    // TypeDisplayName, 그 밖은 CategoryText(맨 위 조각)다. 같은 맨 위 범주의 첫 항목이
+    // 정한다(LZ5a3b1).
+    const Entry* first = nullptr;
+    for (const Entry& entry : entries) {
+        if (TopCategory(entry.category.View()) == top) {
+            first = &entry;
+            break;
+        }
+    }
+
+    bool sectioned = false;
+    for (const InspectorBuildSection& section : sections_) {
+        sectioned = sectioned || section.category == top;
+    }
+
+    Text headingText;
+    if (const Text* layoutName = CategoryNameOf(top); layoutName != nullptr) {
+        headingText = layoutName->Clone();
+    } else if (first == nullptr && !sectioned) {
+        // 사용자 정의 행만 있는 범주에 표시 이름이 없다 — 수집된 범주 Text가 없으므로 이름을
+        // 그대로 보이고 알린다(29장 ST6d4 — 배치가 EditCategory로 Loc을 줘야 한다). 다시
+        // 짓기마다 되풀이하지 않는다.
+        bool fresh = true;
+        if (warned_ != nullptr) {
+            auto added = warned_->Add(HashCombine(typeHash_, HashStringBytes(top)));
+            fresh = !added || added.Value() == InsertOutcome::Inserted;
+        }
+
+        if (fresh) {
+            Log::Warning(LogInspector,
+                         "The Inspector category {Category} of {Type} has only custom rows and "
+                         "no display name; it shows its name",
+                         top, typeTool_);
+        }
+
+        headingText = Text::FromValue(top);
+    } else {
+        const TypeSchema* categoryType = first != nullptr ? first->categoryType : nullptr;
+        auto heading = categoryType != nullptr ? TypeDisplayName(*categoryType) : CategoryText(top);
+        if (!heading) {
+            return Result<void>::Failure(heading.Error());
+        }
+
+        headingText = Move(heading.Value());
+    }
+
+    InspectorNode& node = table_.nodes[category];
+    node.nameText = Move(headingText);
+    node.showAdvanced = ShowAdvancedOf(top);
+    if (auto named = node.displayName.TryAssign(top); !named) {
+        return named;
+    }
+
+    return AssignJoined(node.persistId, typeTool_, PersistSeparator, top);
+}
+
+Result<uint32> InspectorBuilder::AddInstanceGroup(StringView top, uint32 category,
+                                                  bool advanced) noexcept {
+    const Source& source = sources_[currentSource_];
+    const uint64 seed =
+        HashCombine(HashCombine(HashCombine(typeHash_, InstanceKeyTag), HashStringBytes(top)),
+                    HashStringBytes(source.instance));
+    auto added = AddNode(InspectorNodeKind::Group, category,
+                         advanced ? HashCombine(seed, AdvancedKeyTag) : seed);
+    if (!added || added.Value() == InspectorNoNode) {
+        return added;
+    }
+
+    // 묶음 행 이름은 컴포넌트를 담은 Actor 필드의 표시 이름이다. 그 필드는 보기 대상 타입의 것이라
+    // 선언 타입도 거기서 찾는다.
+    const Array<TypeLease>& ancestors = sources_[0].ancestors;
+    const TypeSchema* declaring = &ancestors[0].Schema();
+    for (usize index = 1; index < ancestors.Size(); ++index) {
+        if (ancestors[index].FieldIndex(source.field->id) == TypeLease::NoField) {
+            break;
+        }
+
+        declaring = &ancestors[index].Schema();
+    }
+
+    auto name = FieldDisplayName(*declaring, *source.field);
+    if (!name) {
+        return Result<uint32>::Failure(name.Error());
+    }
+
+    InspectorNode& node = table_.nodes[added.Value()];
+    node.instanceGroup = true;
+    node.advanced = advanced;
+    node.nameText = Move(name.Value());
+    if (auto named = node.displayName.TryAssign(source.instance); !named) {
+        return Result<uint32>::Failure(named.Error());
+    }
+
+    auto persisted = AssignCategoryPath(node.persistId, top);
+    if (persisted && advanced) {
+        persisted = node.persistId.TryAppend(AdvancedPersistSuffix);
+    }
+
+    if (!persisted) {
+        return Result<uint32>::Failure(persisted.Error());
+    }
+
+    return added;
+}
+
+Result<void> InspectorBuilder::AssignCategoryPath(String& out, StringView category) const noexcept {
+    const StringView instance = sources_[currentSource_].instance;
+    return instance.IsEmpty() ? AssignJoined(out, typeTool_, PersistSeparator, category)
+                              : AssignJoined(out, typeTool_, PersistSeparator, category,
+                                             PersistSeparator, instance);
+}
+
+Result<void> InspectorBuilder::AddSourceRows(StringView top, uint32 category, bool grouped,
+                                             Span<const Entry> entries) noexcept {
+    if (!HasRows(currentSource_, top, entries)) {
+        return Result<void>::Success();
+    }
+
     Array<uint32> order(allocator_);
     for (uint32 index = 0; index < entries.Size(); ++index) {
-        if (TopCategory(entries[index].category.View()) == top) {
+        const Entry& entry = entries[index];
+        if (entry.source == currentSource_ && TopCategory(entry.category.View()) == top) {
             if (auto pushed = order.TryPushBack(index); !pushed) {
                 return pushed;
             }
@@ -878,115 +1185,80 @@ Result<void> InspectorBuilder::AddCategoryFields(StringView top,
         return ordered;
     }
 
-    const uint64 seed = HashCombine(HashCombine(typeHash_, CategoryKeyTag), HashStringBytes(top));
-    auto category = AddNode(InspectorNodeKind::Category, InspectorNoNode, seed);
-    if (!category || category.Value() == InspectorNoNode) {
-        return category ? Result<void>::Success() : Result<void>::Failure(category.Error());
+    // 격자는 범주 바로 아래의 고급 행만 고급 자리로 옮긴다. 묶음 행을 쓰면 고급 필드는 고급 묶음 행
+    // 아래에 따로 둔다(UE GenerateChildrenForLayouts — instance마다 보통·고급 묶음).
+    const bool split = grouped && currentSource_ != 0;
+    const auto goesAdvanced = [&](const Entry& entry) noexcept {
+        return split && entry.category.View() == top &&
+               HasFlag(entry.field->editor->flags, FieldEditFlags::Advanced);
+    };
+    const bool layoutRows = HasLayoutRows(currentSource_, top);
+    bool plainRows = layoutRows;
+    for (const uint32 item : order) {
+        plainRows = plainRows || !goesAdvanced(entries[item]);
     }
 
-    {
-        // 범주 행 Text: 배치가 EditCategory로 준 표시 이름이 먼저다(LZ5a3d — UE
-        // NewLocalizedDisplayName). 없으면 범주 없는 필드의 범주(선언 타입 표시 이름)는
-        // TypeDisplayName, 그 밖은 CategoryText(맨 위 조각)다. 같은 맨 위 범주의 첫 항목이
-        // 정한다(LZ5a3b1).
-        const Text* layoutName = nullptr;
-        if (layout_ != nullptr) {
-            layoutName = layout_->CategoryDisplayNameOf(top);
+    uint32 parent = category;
+    if (split && plainRows) {
+        auto group = AddInstanceGroup(top, category, false);
+        if (!group || group.Value() == InspectorNoNode) {
+            return group ? Result<void>::Success() : Result<void>::Failure(group.Error());
         }
 
-        bool sectioned = false;
-        for (const InspectorBuildSection& section : sections_) {
-            sectioned = sectioned || section.category == top;
-        }
+        parent = group.Value();
+    }
 
-        Text headingText;
-        if (layoutName != nullptr) {
-            headingText = layoutName->Clone();
-        } else if (order.IsEmpty() && !sectioned) {
-            // 사용자 정의 행만 있는 범주에 표시 이름이 없다 — 수집된 범주 Text가 없으므로 이름을
-            // 그대로 보이고 알린다(29장 ST6d4 — 배치가 EditCategory로 Loc을 줘야 한다). 다시
-            // 짓기마다 되풀이하지 않는다.
-            bool first = true;
-            if (warned_ != nullptr) {
-                auto added = warned_->Add(HashCombine(typeHash_, HashStringBytes(top)));
-                first = !added || added.Value() == InsertOutcome::Inserted;
-            }
-
-            if (first) {
-                Log::Warning(LogInspector,
-                             "The Inspector category {Category} of {Type} has only custom rows and "
-                             "no display name; it shows its name",
-                             top, typeTool_);
-            }
-
-            headingText = Text::FromValue(top);
-        } else {
-            const TypeSchema* categoryType = nullptr;
-            if (!order.IsEmpty()) {
-                categoryType = entries[order[0]].categoryType;
-            }
-
-            auto heading =
-                categoryType != nullptr ? TypeDisplayName(*categoryType) : CategoryText(top);
-            if (!heading) {
-                return Result<void>::Failure(heading.Error());
-            }
-
-            headingText = Move(heading.Value());
-        }
-
-        InspectorNode& node = table_.nodes[category.Value()];
-        node.nameText = Move(headingText);
-        if (auto named = node.displayName.TryAssign(top); !named) {
-            return named;
-        }
-
-        if (auto persisted = AssignJoined(node.persistId, typeTool_, PersistSeparator, top);
-            !persisted) {
-            return persisted;
-        }
-
-        if (layout_ != nullptr) {
-            node.showAdvanced = layout_->ShowAdvancedOf(top);
+    if (layoutRows) {
+        if (auto added = AddSections(top, parent); !added) {
+            return added;
         }
     }
 
-    if (auto added = AddSections(top, category.Value()); !added) {
-        return added;
+    const usize firstCustom = table_.nodes[parent].children.Size();
+    if (layoutRows) {
+        if (auto added = AddCustoms(top, parent); !added) {
+            return added;
+        }
     }
 
-    const usize firstCustom = table_.nodes[category.Value()].children.Size();
-    if (auto added = AddCustoms(top, category.Value()); !added) {
-        return added;
-    }
-
-    const usize customEnd = table_.nodes[category.Value()].children.Size();
-
+    const usize customEnd = table_.nodes[parent].children.Size();
+    uint32 advancedParent = InspectorNoNode;
     for (const uint32 item : order) {
         const Entry& entry = entries[item];
-        auto parent = FindOrAddGroups(category.Value(), entry.category.View());
-        if (!parent) {
-            return Result<void>::Failure(parent.Error());
+        const bool advanced = goesAdvanced(entry);
+        if (advanced && advancedParent == InspectorNoNode) {
+            auto group = AddInstanceGroup(top, category, true);
+            if (!group || group.Value() == InspectorNoNode) {
+                return group ? Result<void>::Success() : Result<void>::Failure(group.Error());
+            }
+
+            advancedParent = group.Value();
         }
 
-        if (parent.Value() == InspectorNoNode) {
+        auto place = FindOrAddGroups(advanced ? advancedParent : parent, entry.category.View());
+        if (!place) {
+            return Result<void>::Failure(place.Error());
+        }
+
+        if (place.Value() == InspectorNoNode) {
             return Result<void>::Success();
         }
 
         Frame frame = entry.frame;
         frame.category = entry.category.View();
-        if (auto added = AddField(*entry.field, *entry.owner, entry.fieldStruct, parent.Value(),
-                                  frame, true);
-            !added) {
+        currentGroup_ = frame.group;
+        auto added =
+            AddField(*entry.field, *entry.owner, entry.fieldStruct, place.Value(), frame, true);
+        currentGroup_ = 0;
+        if (!added) {
             return added;
         }
     }
 
     // 사용자 정의 tag가 같은 범주 필드 행 persistId와 겹치면 알린다(29장 ST6d4 — FindKey·펼침
     // 기억이 앞의 사용자 정의 행으로 간다).
-    const InspectorNode& heading = table_.nodes[category.Value()];
-    for (usize custom = firstCustom; custom < customEnd && custom < heading.children.Size();
-         ++custom) {
+    const InspectorNode& heading = table_.nodes[parent];
+    for (usize custom = firstCustom; custom < customEnd; ++custom) {
         const InspectorNode& row = table_.nodes[heading.children[custom]];
         for (usize field = customEnd; field < heading.children.Size(); ++field) {
             if (table_.nodes[heading.children[field]].persistId.View() == row.persistId.View()) {
@@ -1001,14 +1273,15 @@ Result<void> InspectorBuilder::AddCategoryFields(StringView top,
     return Result<void>::Success();
 }
 
-Result<void> InspectorBuilder::AddCustoms(StringView top, uint32 category) noexcept {
+Result<void> InspectorBuilder::AddCustoms(StringView top, uint32 parent) noexcept {
     for (uint32 index = 0; index < customs_.Size(); ++index) {
         const InspectorBuildCustom& custom = customs_[index];
-        if (custom.parent != InspectorNoCustom || !CustomVisible(index) || custom.category != top) {
+        if (custom.source != currentSource_ || custom.parent != InspectorNoCustom ||
+            !CustomVisible(index) || custom.category != top) {
             continue;
         }
 
-        auto added = AddCustomNode(index, category, top, StringView());
+        auto added = AddCustomNode(index, parent, top, StringView());
         if (!added) {
             return Result<void>::Failure(added.Error());
         }
@@ -1059,6 +1332,7 @@ Result<uint32> InspectorBuilder::AddCustomNode(uint32 custom, uint32 parent, Str
     node.advanced = built.row->advanced;
     node.nameText = built.row->name.Clone();
     auto named = node.displayName.TryAssign(built.tag);
+    // "{범주 자리}/{tag}"(묶음 자식은 "{범주 자리}/{묶음 tag}/{tag}")다.
     if (named) {
         named = CustomPersistId(custom, top, groupTag, node.persistId);
     }
@@ -1073,6 +1347,11 @@ Result<uint32> InspectorBuilder::AddCustomNode(uint32 custom, uint32 parent, Str
 uint64 InspectorBuilder::CustomSeed(uint64 keyTag, uint32 custom, StringView top,
                                     StringView groupTag) const noexcept {
     uint64 seed = HashCombine(HashCombine(typeHash_, keyTag), HashStringBytes(top));
+    if (const StringView instance = sources_[customs_[custom].source].instance;
+        !instance.IsEmpty()) {
+        seed = HashCombine(seed, HashStringBytes(instance));
+    }
+
     if (!groupTag.IsEmpty()) {
         seed = HashCombine(seed, HashStringBytes(groupTag));
     }
@@ -1082,13 +1361,23 @@ uint64 InspectorBuilder::CustomSeed(uint64 keyTag, uint32 custom, StringView top
 
 Result<void> InspectorBuilder::CustomPersistId(uint32 custom, StringView top, StringView groupTag,
                                                String& out) const noexcept {
-    const StringView tag = customs_[custom].tag;
-    if (groupTag.IsEmpty()) {
-        return AssignJoined(out, typeTool_, PersistSeparator, top, PersistSeparator, tag);
+    auto named = AssignCategoryPath(out, top);
+    const StringView tags[] = {groupTag, customs_[custom].tag};
+    for (const StringView tag : tags) {
+        if (tag.IsEmpty()) {
+            continue;
+        }
+
+        if (named) {
+            named = out.TryAppend(PersistSeparator);
+        }
+
+        if (named) {
+            named = out.TryAppend(tag);
+        }
     }
 
-    return AssignJoined(out, typeTool_, PersistSeparator, top, PersistSeparator, groupTag,
-                        PersistSeparator, tag);
+    return named;
 }
 
 bool InspectorBuilder::CustomVisible(uint32 custom) const noexcept {
@@ -1108,13 +1397,16 @@ void InspectorBuilder::WarnPathRow(uint32 custom, StringView reason) noexcept {
         }
     }
 
+    const TypeSchema& owner = sources_[built.source].type->Schema();
     Log::Warning(LogInspector,
                  "The Inspector field row {Row} of {Type} in {Category} is not shown; {Path} "
                  "{Reason}",
-                 built.tag, typeTool_, built.category, built.field, reason);
+                 built.tag,
+                 BuilderTextView(owner.toolName.Size() != 0 ? owner.toolName : owner.name),
+                 built.category, built.field, reason);
 }
 
-Result<void> InspectorBuilder::ResolvePathRows(const TypeLease& base) noexcept {
+Result<void> InspectorBuilder::ResolvePathRows() noexcept {
     pathRows_.Clear();
     pathSlots_.Clear();
     if (auto reserved = pathSlots_.TryReserve(customs_.Size()); !reserved) {
@@ -1125,11 +1417,12 @@ Result<void> InspectorBuilder::ResolvePathRows(const TypeLease& base) noexcept {
         // 예약했으므로 실패하지 않는다.
         (void)pathSlots_.TryPushBack(NoPathRow);
         const InspectorBuildCustom& custom = customs_[index];
-        if (custom.field.IsEmpty() || !custom.shown || CategoryHidden(custom.category)) {
+        if (custom.field.IsEmpty() || !custom.shown ||
+            CategoryHidden(custom.source, custom.category)) {
             continue;
         }
 
-        if (auto resolved = ResolvePathRow(base, index); !resolved) {
+        if (auto resolved = ResolvePathRow(index); !resolved) {
             return resolved;
         }
     }
@@ -1137,7 +1430,10 @@ Result<void> InspectorBuilder::ResolvePathRows(const TypeLease& base) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> InspectorBuilder::ResolvePathRow(const TypeLease& base, uint32 custom) noexcept {
+Result<void> InspectorBuilder::ResolvePathRow(uint32 custom) noexcept {
+    // 경로는 행을 기록한 작성기의 타입에서 푼다(컴포넌트 배치의 행이면 그 컴포넌트).
+    const Source& source = sources_[customs_[custom].source];
+    const TypeLease& base = *source.type;
     PropertyPathBuffer path;
     if (auto parsed = ParsePropertyPath(base, customs_[custom].field, path); !parsed) {
         WarnPathRow(custom, "is not a path of fields and array indices");
@@ -1146,6 +1442,7 @@ Result<void> InspectorBuilder::ResolvePathRow(const TypeLease& base, uint32 cust
 
     PathRow row;
     Frame& frame = row.frame;
+    frame.group = source.group;
     StructView view;
     for (uint32 step = 0; step < path.count; ++step) {
         const PathStep& at = path.steps[step];
@@ -1167,7 +1464,8 @@ Result<void> InspectorBuilder::ResolvePathRow(const TypeLease& base, uint32 cust
         if (step == 0) {
             const RuntimeFieldOps* ops = base.FieldOps(index);
             frame.topSetter = ops != nullptr && ops->setter != nullptr;
-            frame.fieldClass = layout_ != nullptr ? layout_->FieldClassOf(tool) : TypeId{};
+            frame.fieldClass =
+                source.layout != nullptr ? source.layout->FieldClassOf(tool) : TypeId{};
         }
 
         const StructView inner = step == 0 ? base.FieldStruct(index) : view.FieldStruct(index);
@@ -1274,8 +1572,10 @@ Result<uint32> InspectorBuilder::AddPathNode(uint32 custom, uint32 parent, Strin
     frame.rowSeed = HashCombine(CustomSeed(PathKeyTag, custom, top, groupTag), row.counts);
     frame.rowPersist = persistId.View();
     const usize first = table_.nodes.Size();
-    if (auto added = AddField(*row.field, *row.owner, row.fieldStruct, parent, frame, false);
-        !added) {
+    currentGroup_ = frame.group;
+    auto added = AddField(*row.field, *row.owner, row.fieldStruct, parent, frame, false);
+    currentGroup_ = 0;
+    if (!added) {
         return Result<uint32>::Failure(added.Error());
     }
 
@@ -1296,9 +1596,10 @@ Result<uint32> InspectorBuilder::AddPathNode(uint32 custom, uint32 parent, Strin
     return Result<uint32>::Success(static_cast<uint32>(first));
 }
 
-Result<void> InspectorBuilder::AddSections(StringView top, uint32 category) noexcept {
+Result<void> InspectorBuilder::AddSections(StringView top, uint32 parent) noexcept {
     for (const InspectorBuildSection& section : sections_) {
-        if (section.category != top || section.field == nullptr || section.fieldStruct.IsEmpty()) {
+        if (section.source != currentSource_ || section.category != top ||
+            section.field == nullptr || section.fieldStruct.IsEmpty()) {
             continue;
         }
 
@@ -1324,7 +1625,7 @@ Result<void> InspectorBuilder::AddSections(StringView top, uint32 category) noex
 
             const usize first = table_.nodes.Size();
             if (auto added = AddField(member, schema, section.fieldStruct.FieldStruct(row.member),
-                                      category, frame, false);
+                                      parent, frame, false);
                 !added) {
                 currentGroup_ = 0;
                 return added;
@@ -1332,7 +1633,7 @@ Result<void> InspectorBuilder::AddSections(StringView top, uint32 category) noex
 
             // 멤버 마디(FlattenStruct 멤버가 아니면 첫 새 마디)에 행 이름·persistId를 둔다.
             if (first >= table_.nodes.Size() || table_.nodes[first].field != &member ||
-                table_.nodes[first].parent != category) {
+                table_.nodes[first].parent != parent) {
                 continue;
             }
 
@@ -1342,10 +1643,16 @@ Result<void> InspectorBuilder::AddSections(StringView top, uint32 category) noex
             node.nameText = row.text.Clone();
             auto named = node.displayName.TryAssign(row.name);
             if (named) {
-                // "{기준 타입}/{범주}/{field}.{member}"다(대상 필드 행과 겹치지 않는다).
-                named = AssignJoined(node.persistId, typeTool_, PersistSeparator, top,
-                                     PersistSeparator, frame.tools[0], SectionMemberSeparator,
-                                     BuilderTextView(EffectiveToolName(member)));
+                // "{범주 자리}/{field}.{member}"다(대상 필드 행과 겹치지 않는다).
+                named = AssignCategoryPath(node.persistId, top);
+            }
+
+            const StringView parts[] = {PersistSeparator, frame.tools[0], SectionMemberSeparator,
+                                        BuilderTextView(EffectiveToolName(member))};
+            for (const StringView part : parts) {
+                if (named) {
+                    named = node.persistId.TryAppend(part);
+                }
             }
 
             if (!named) {
@@ -1360,14 +1667,17 @@ Result<void> InspectorBuilder::AddSections(StringView top, uint32 category) noex
     return Result<void>::Success();
 }
 
-Result<uint32> InspectorBuilder::FindOrAddGroups(uint32 category, StringView path) noexcept {
+Result<uint32> InspectorBuilder::FindOrAddGroups(uint32 parent, StringView path) noexcept {
     StringView head;
     StringView rest;
     if (!path.Split(CategorySeparator, head, rest, StringComparison::CaseSensitive)) {
-        return Result<uint32>::Success(category);
+        return Result<uint32>::Success(parent);
     }
 
-    uint32 current = category;
+    // instance 묶음 행 아래의 하위 범주는 그 instance의 것이다(다른 컴포넌트와 이름이 같아도 키와
+    // 펼침 기억이 갈린다).
+    const bool owned = table_.nodes[parent].instanceGroup;
+    uint32 current = parent;
     usize consumed = head.ByteCount();
     while (true) {
         StringView segment;
@@ -1383,15 +1693,20 @@ Result<uint32> InspectorBuilder::FindOrAddGroups(uint32 category, StringView pat
         uint32 found = InspectorNoNode;
         for (const uint32 child : table_.nodes[current].children) {
             const InspectorNode& node = table_.nodes[child];
-            if (node.kind == InspectorNodeKind::Group && node.displayName.View() == segment) {
+            if (node.kind == InspectorNodeKind::Group && !node.instanceGroup &&
+                node.displayName.View() == segment) {
                 found = child;
                 break;
             }
         }
 
         if (found == InspectorNoNode) {
-            const uint64 seed =
+            uint64 seed =
                 HashCombine(HashCombine(typeHash_, CategoryKeyTag), HashStringBytes(prefix));
+            if (owned) {
+                seed = HashCombine(seed, HashStringBytes(sources_[currentSource_].instance));
+            }
+
             auto added = AddNode(InspectorNodeKind::Group, current, seed);
             if (!added || added.Value() == InspectorNoNode) {
                 return added;
@@ -1410,8 +1725,10 @@ Result<uint32> InspectorBuilder::FindOrAddGroups(uint32 category, StringView pat
                 return Result<uint32>::Failure(named.Error());
             }
 
-            if (auto persisted = AssignJoined(node.persistId, typeTool_, PersistSeparator, prefix);
-                !persisted) {
+            auto persisted =
+                owned ? AssignCategoryPath(node.persistId, prefix)
+                      : AssignJoined(node.persistId, typeTool_, PersistSeparator, prefix);
+            if (!persisted) {
                 return Result<uint32>::Failure(persisted.Error());
             }
         }
@@ -1543,12 +1860,12 @@ Result<void> InspectorBuilder::FillFieldNode(uint32 index, const FieldSchema& fi
         return texts;
     }
 
-    // persistId는 "타입 도구 이름/범주 경로/필드/멤버…"다(29.4절 2). 필드 경로 행은 배치가 정한
-    // persistId가 그 행 필드까지를 대신하고 자식 마디가 뒤를 잇는다(29장 ST6d7).
+    // persistId는 "타입 도구 이름/범주 경로[/instance]/필드/멤버…"다(29.4절 2, 47.5.1절 6). 필드
+    // 경로 행은 배치가 정한 persistId가 그 행 필드까지를 대신하고 자식 마디가 뒤를 잇는다(29장
+    // ST6d7).
     const bool inPathRow = frame.rowDepth != 0;
-    auto persisted =
-        inPathRow ? AssignJoined(node.persistId, frame.rowPersist)
-                  : AssignJoined(node.persistId, typeTool_, PersistSeparator, frame.category);
+    auto persisted = inPathRow ? AssignJoined(node.persistId, frame.rowPersist)
+                               : AssignCategoryPath(node.persistId, frame.category);
     if (!persisted) {
         return persisted;
     }

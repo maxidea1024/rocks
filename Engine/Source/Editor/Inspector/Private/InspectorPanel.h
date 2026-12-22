@@ -3,8 +3,10 @@
 #include "InspectorPreferencesUse.h"
 
 #include <Core/Memory/SharedPtr.h>
+#include <EditorBackend/Documents/DocumentListener.h>
 #include <EditorBackend/Selection/SelectionListener.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
+#include <EditorBackend/WorldEditing/LevelSelectionView.h>
 #include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorPreferences.h>
 #include <Inspector/InspectorViewState.h>
@@ -14,6 +16,7 @@
 
 namespace rocks::ui {
 
+class Splitter;
 class TextShaper;
 
 } // namespace rocks::ui
@@ -24,11 +27,13 @@ namespace rocks::editor {
 // 같은 글).
 inline constexpr TextLiteral InspectorNoLevelText = Loc("Inspector.NoLevel", "No level is open");
 
+class ComponentTreeView;
 class EditDocument;
 class EditorLevelSession;
 class InspectorClassLayouts;
 class InspectorValueEditors;
 class InspectorView;
+class WorldDocument;
 struct PanelSelfCheckContext;
 
 // 셸 Inspector 패널 내용이다(Docs/Design/RocksStrata 29장 STD107 — UE Details 탭). 열린 레벨
@@ -37,9 +42,14 @@ struct PanelSelfCheckContext;
 // 묶는다. 쓰기는 레벨 세션의 편집 명령이다. 보기는 잠글 수 있고(잠기면 선택을 따르지 않는다 — 29장
 // ST6d3a) 탭(Inspector·Inspector 2–4)마다 패널 하나다(viewId는 탭 패널 ID, state는 그 탭 기억 —
 // ST6d3b).
+//
+// Actor가 정확히 하나면 이름 줄과 속성 사이에 컴포넌트 트리를 둔다(47장 STD293 — UE SActorDetails:
+// 이름 줄, 세로 splitter의 트리와 속성). 속성 대상은 고른 컴포넌트들이고 없으면 Actor다. 트리에서
+// 고르면 편집기 선택이 `[Actor, 컴포넌트…]`로 바뀐다. 잠긴 탭의 트리는 자기 속성만 바꾼다.
 class InspectorPanel final : public ui::Element,
                              private EditorLevelSessionListener,
-                             private SelectionListener {
+                             private SelectionListener,
+                             private DocumentListener {
     ROCKS_UI_ELEMENT(InspectorPanel, ui::Element)
 
 public:
@@ -63,6 +73,11 @@ public:
         return view_.Get();
     }
 
+    // 컴포넌트 트리다(시험 — Actor가 하나가 아니면 접혀 있다).
+    ComponentTreeView* Components() const noexcept {
+        return components_.Get();
+    }
+
     // 셸 self-test 검사다(29.5절): 레벨 상태와 보기가 맞는지, self-test 프로젝트면 레벨을 만들어
     // Actor 하나를 고르고 값을 바꿔 Transaction 제목·Undo·다시 보이기를 보고
     // 캡처(Inspector.ppm)한다. 실패마다 Error 로그다.
@@ -75,12 +90,32 @@ private:
     void OnLevelChanged(EditorLevelSession& session) noexcept override;
     void OnSelectionChanged(const SelectionSet& selection,
                             const SelectionEvent& event) noexcept override;
+    void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
 
+    // 트리와 속성을 나누는 splitter를 만든다. 오류: 할당 실패.
+    Result<void> BuildSplit() noexcept;
+    // actor의 트리를 짓고 보이면 참이다. 짓지 못하면 Warning을 남기고 접는다(다음 문서 바뀜에서
+    // 다시 짓는다).
+    bool ShowTree(World& world, ObjectHandle actor) noexcept;
+    // 잠긴 탭의 속성 대상을 components(비면 actor)로 바꾼다(편집기 선택은 그대로다).
+    void ShowOwnTargets(WorldDocument& document, ObjectHandle actor,
+                        Span<const ObjectHandle> components) noexcept;
+    // 트리에 actor와 고른 components를 보인다(actor가 null이면 접는다).
+    void ShowComponents(ObjectHandle actor, Span<const ObjectHandle> components) noexcept;
+    // 사용자가 트리에서 골랐다(비면 Actor 행).
+    void OnComponentsPicked(Span<const ObjectHandle> components) noexcept;
+    // 사용자 설정의 트리 높이 몫이다(0.05–0.95로 자른다).
+    float ComponentTreeRatio() const noexcept;
+    void SaveSplit() noexcept;
     void WatchSelection() noexcept;
     void Follow() noexcept;
     bool CheckLevelFlow(const PanelSelfCheckContext& context) noexcept;
     // 잠금 흐름이다(열린 레벨에서 보기가 Actor 하나를 보일 때 — 29장 ST6d3a).
     bool CheckLock() noexcept;
+    bool CheckComponentTree(const PanelSelfCheckContext& context, ObjectHandle actor) noexcept;
+    // Actor 속성의 컴포넌트 범주 흐름이다(47.5절 CT2): 점 광원을 Spawn해 고르면 컴포넌트 필드가
+    // Actor 행과 같은 격자에 보인다.
+    bool CheckComponentFields(const PanelSelfCheckContext& context) noexcept;
     // 게임 타입 검사다(30장 30.4절 9 ST7e2 — `--self-test-type`): 메모리 World에서 그 타입
     // Component를 보기에 놓아 필드 행을 보고 레벨 본문 메모리 왕복을 본다. 끝나면 보기를 레벨
     // 선택으로 되돌린다.
@@ -102,6 +137,15 @@ private:
     InspectorPreferences& preferences_;
     InspectorPreferencesUse preferencesUse_;
     SharedPtr<InspectorView> view_;
+    SharedPtr<ui::Element> nameArea_;
+    SharedPtr<ui::Splitter> split_;
+    SharedPtr<ComponentTreeView> components_;
+    // 레벨 선택을 나눠 읽는 칸이다.
+    LevelSelectionView selected_;
+    // 끄는 동안의 splitter 칸 값이다(끝나면 설정에 한 번 쓴다).
+    float treeShare_ = 0.0f;
+    float viewShare_ = 0.0f;
+    bool resizing_ = false;
     EditDocument* document_ = nullptr;
     uint64 requestId_ = 0;
     bool listening_ = false;

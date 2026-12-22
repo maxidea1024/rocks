@@ -324,15 +324,11 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
         // 클래스 배치(29장 ST6d 세부 2)를 짓기 전에 부른다. 배치 기록은 짓기 동안만 산다. 객체
         // 구획은 묶음으로 확인한다(세부 3).
         InspectorLayoutBuilder layout(allocator_, base_, targets_.View(), Registry(), Access());
-        if (refreshSignal_) {
-            layout.SetRefreshSignal(WeakPtr<InspectorRefreshSignal>(refreshSignal_));
-        }
-
-        layout.SetRowUi(InspectorRowUi{.shaper = ui_.shaper,
-                                       .platform = ui_.platform,
-                                       .fontSize = ui_.fontSize,
-                                       .assets = assets_});
-
+        PrepareLayout(layout);
+        // 객체 필드 묶음의 배치는 묶음 번호 순서다(47장 CT2). layouts는 보기 대상 배치가 0이다.
+        Array<UniquePtr<ObjectLayout>> objectLayouts(allocator_);
+        Array<InspectorLayoutBuilder*> layouts(allocator_);
+        Array<InspectorBuildObject> objects(allocator_);
         Array<InspectorBuildSection> sections(allocator_);
         Array<InspectorBuildSectionRow> sectionRows(allocator_);
         Array<InspectorBuildCustom> customs(allocator_);
@@ -342,11 +338,30 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
             const InspectorClassLayouts& registry = layouts_ != nullptr ? *layouts_ : none;
             auto applied = registry.Apply(layout, types, instanceLayouts_);
             if (applied) {
-                applied = ResolveSections(layout, sections, sectionRows);
+                applied = ResolveObjectFields(layout, registry, objectLayouts);
             }
 
             if (applied) {
-                applied = TakeCustoms(layout, customs);
+                applied = layouts.TryPushBack(&layout);
+            }
+
+            for (usize index = 0; applied && index < objectLayouts.Size(); ++index) {
+                ObjectLayout& object = *objectLayouts[index];
+                applied = layouts.TryPushBack(&object.layout);
+                if (applied) {
+                    applied = objects.TryPushBack(InspectorBuildObject{.group = object.group,
+                                                                       .field = object.field,
+                                                                       .type = &object.type,
+                                                                       .layout = &object.layout});
+                }
+            }
+
+            if (applied) {
+                applied = ResolveSections(layouts.View(), sections, sectionRows);
+            }
+
+            if (applied) {
+                applied = TakeCustoms(layouts.View(), customs);
             }
 
             if (!applied) {
@@ -358,6 +373,7 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
             }
 
             builder.SetLayout(&layout);
+            builder.SetObjects(objects.View());
             builder.SetSections(sections.View());
             builder.SetCustoms(customs.View());
             builder.SetWarned(&warnedLayout_);

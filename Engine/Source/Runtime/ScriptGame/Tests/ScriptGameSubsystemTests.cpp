@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Error.h>
@@ -411,6 +412,23 @@ TEST(ScriptGame_ConfiguredProgramMustLoad) {
     }
 }
 
+// 이 실행 파일(서버·클라이언트 코드가 모두 있다)이 돌릴 코드를 뺀 프로그램은 시작하지 않는다
+// (SparksLanguage 14.7절). 실패한 초기화 뒤에도 session은 깨끗이 닫힌다.
+TEST(ScriptGame_StrippedProgramIsRefused) {
+    ProgramFolder folder("stripped");
+    for (const StringView side : {StringView("server"), StringView("client")}) {
+        Logs logs;
+        folder.strip = side;
+        REQUIRE(folder.Write(FirstProgram));
+        GameHarness harness(folder.listPath.View());
+        REQUIRE(harness.configured);
+        CHECK(!harness.Start());
+        StringBuilder<64> message(folder.allocator);
+        message.AppendFormat("was built without {} code", side);
+        CHECK(logs.Contains(message.View()));
+    }
+}
+
 // 프로그램이 게임 World에서 돌고 travel(OpenWorld)을 넘어 같은 runtime이 다음 World에 묶인다.
 TEST(ScriptGame_ProgramRunsAcrossTravel) {
     Logs logs;
@@ -571,6 +589,33 @@ TEST(ScriptGame_RejectedReloadKeepsTheProgram) {
     REQUIRE(harness.ReadTrace(before));
     REQUIRE(harness.Frames(1));
     CHECK(harness.TraceIs(before + 1));
+}
+
+// host는 뺀 프로그램도 연다(쿠킹 — 실행하지 않는다). 뺀 코드가 다른 목록으로 reload하지 않는다.
+TEST(ScriptProgramHost_ReloadKeepsStrip) {
+    Logs logs;
+    ProgramFolder folder("strip-reload");
+    folder.strip = "server";
+    REQUIRE(folder.Write(FirstProgram));
+    SystemAllocator allocator;
+    ScriptProgramHost host(allocator);
+    REQUIRE(host.Open(folder.listPath.View(), ScriptProgramBridges(), ScriptProgramMissing::Fail));
+    const ScriptProgram* first = host.CurrentProgram();
+    REQUIRE(first != nullptr);
+    CHECK(first->Strip() == sparks::CodeStrip::Server);
+
+    folder.strip = {};
+    REQUIRE(folder.Write(SecondProgram));
+    CHECK(host.ReloadProgram().Error() == ErrorCode::Unsupported);
+    CHECK(logs.Contains("was built with no code left out, but the current program has server code "
+                        "left out"));
+    CHECK(host.CurrentProgram() == first);
+    CHECK(host.ProgramGenerationCount() == 1);
+
+    folder.strip = "server";
+    REQUIRE(folder.Write(SecondProgram));
+    CHECK(host.ReloadProgram());
+    CHECK(host.Close());
 }
 
 // ScriptProgramHost(35-EI6f.ko.md 32.103절 f3-D1 — 레벨 편집기가 World 없이 쓰는 모양): 묶이지

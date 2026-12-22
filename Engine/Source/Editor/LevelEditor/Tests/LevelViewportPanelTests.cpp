@@ -689,6 +689,31 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     REQUIRE(scene.levels->Commands().Undo(header).IsSuccess());
     world->FlushDeferredEditEffects();
 
+    // 컴포넌트를 고르면 그 컴포넌트만 옮긴다(47장 STD295) — Actor 루트는 그대로다.
+    const CommandResult part = scene.levels->StructureCommands().AddComponent(
+        header, child.created, ObjectTypeIdOf<SceneComponent>());
+    REQUIRE(part.IsSuccess());
+    world->FlushDeferredEditEffects();
+    const Vec3d partWorld = ViewportPanelWorldLocation(*world, part.created);
+    const Transform partStart = ViewportPanelRelative(*world, part.created);
+    const ObjectHandle withPart[] = {child.created, part.created};
+    REQUIRE(OutlinerActions::Select(target, withPart).IsSuccess());
+    const Optional<Vec2d> partHandle =
+        ViewportPanelGizmoPixel(*projection, partWorld, Vec3d::UnitX(),
+                                ViewportPanelTranslateHandleUnits, pointer.dpiScale);
+    REQUIRE(partHandle);
+    pointer.pixel = *partHandle;
+    REQUIRE(gizmo->OnLeftDown(pointer));
+    pointer.pixel.x += 30.0;
+    gizmo->OnLeftDrag(pointer);
+    gizmo->OnLeftUp(pointer);
+    world->FlushDeferredEditEffects();
+    CHECK(ViewportPanelWorldLocation(*world, part.created).x > partWorld.x);
+    CHECK(ViewportPanelRelative(*world, childRoot).translation == childStart.translation);
+    REQUIRE(scene.levels->Commands().Undo(header).IsSuccess());
+    world->FlushDeferredEditEffects();
+    CHECK(ViewportPanelRelative(*world, part.created).translation == partStart.translation);
+
     // 균일 크기: 화면 오른쪽 위로 나눗수만큼 끌면 상대 크기가 두 배다("Scale Actors" — UE
     // FromStart·Directional). 혼자 키운 pivot actor는 위치를 쓰지 않는다(상대 위치 그대로).
     REQUIRE(OutlinerActions::Select(target, dragged).IsSuccess());

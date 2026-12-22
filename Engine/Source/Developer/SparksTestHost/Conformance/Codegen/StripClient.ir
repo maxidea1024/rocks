@@ -1,0 +1,85 @@
+function GoneSound()
+L0:
+    FAULT 5    ; 2:21
+
+function KeptRate()
+  s0: int [I64]
+L0:
+    s0 = LOADINT 5    ; 7:12
+    RETURN s0    ; 7:5
+
+handler Chest.on Enable()
+  r0 this: Chest
+  r1: Actor
+  s2: bool [Bool]
+  s3: int [I64]
+  s4: int [I64]
+L0:
+    r1 = GETF r0.Component.Owner    ; 15:13
+    s2 = GETF r1.Actor.HasAuthority    ; 15:13
+    BRANCH s2, L1, L2    ; 15:13
+L1:
+    s3 = CALL KeptRate()    ; 16:21
+    SETF r0.Chest.Local, s3    ; 16:13
+    JUMP L3    ; 15:9
+L2:
+    s4 = LOADINT 1    ; 18:21
+    SETF r0.Chest.Local, s4    ; 18:13
+    JUMP L3    ; 15:9
+L3:
+    RETURN    ; 20:5
+
+function Chest.KeptRequest(s1)
+  r0 this: Chest
+  s1 roll: int [I64]
+  s2: int [I64]
+  s3: bool [Bool]
+L0:
+    s2 = CALL KeptRate()    ; 24:23
+    s3 = GT s1, s2    ; 24:16
+    SETF r0.Chest.Open, s3    ; 24:9
+    RETURN    ; 25:5
+
+function Chest.KeptCheck(s1)
+  r0 this: Chest
+  s1 roll: int [I64]
+  s2: int [I64]
+  s3: bool [Bool]
+L0:
+    s2 = LOADINT 100    ; 28:23
+    s3 = LT s1, s2    ; 28:16
+    RETURN s3    ; 28:9
+
+function Chest.GoneAnnounce(s1)
+  r0 this: Chest
+  s1 level: int [I64]
+L0:
+    FAULT 5    ; 32:33
+
+function Chest.GoneTell(s1)
+  r0 this: Chest
+  s1 level: int [I64]
+L0:
+    FAULT 5    ; 37:29
+
+handler Chest.on Tick()
+  r0 this: Chest
+  s1: int [I64]
+  s2: int [I64]
+L0:
+    s1 = LOADINT 1    ; 42:33
+    CALL.RPC Chest.GoneAnnounce(r0, s1)    ; 42:9
+    s2 = LOADINT 2    ; 43:30
+    CALL.RPC Chest.GoneTell(r0, s2)    ; 43:9
+    RETURN    ; 44:5
+
+function Chest.$init()
+  r0 this: Chest
+  s1: bool [Bool]
+  s2: int [I64]
+L0:
+    s1 = LOADINT 0    ; 11:5
+    SETF r0.Chest.Open, s1    ; 11:5
+    s2 = LOADINT 0    ; 12:5
+    SETF r0.Chest.Local, s2    ; 12:5
+    RETURN    ; 45:1

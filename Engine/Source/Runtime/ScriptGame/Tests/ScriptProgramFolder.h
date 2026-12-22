@@ -53,7 +53,12 @@ struct ProgramFolderFiles {
     bool WriteProgram(Span<const sparks::BytecodeModule* const> modules,
                       Span<const uint8> hashOf) noexcept {
         StringBuilder<1024> list(allocator);
-        list.Append("{\"format\": 1, \"modules\": [");
+        list.Append("{\"format\": 1, ");
+        if (!strip.IsEmpty()) {
+            list.AppendFormat("\"strip\": \"{}\", ", strip);
+        }
+
+        list.Append("\"modules\": [");
         Array<uint8> first(allocator);
         for (usize at = 0; at < modules.Size(); ++at) {
             const sparks::BytecodeModule& module = *modules[at];
@@ -115,6 +120,8 @@ struct ProgramFolderFiles {
     SystemAllocator allocator;
     StringBuilder<192> listPath;
     Array<uint8> lastBytes;
+    // 다음 WriteProgram이 목록에 적을 뺀 코드(`server`·`client`)다. 비면 적지 않는다.
+    StringView strip;
     char root[96]{};
     usize rootBytes = 0;
     bool made = false;

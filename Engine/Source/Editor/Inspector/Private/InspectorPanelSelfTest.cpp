@@ -1,5 +1,6 @@
 #include "InspectorPanel.h"
 
+#include "ComponentTree/ComponentTreeView.h"
 #include "InspectorLog.h"
 #include "InspectorNameArea.h"
 
@@ -16,8 +17,11 @@
 #include <Inspector/InspectorView.h>
 #include <ToolElements/Inputs/TransformRowValue.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <World/Actor.generated.h>
+#include <World/Lights/PointLight.generated.h>
+#include <World/Lights/PointLight.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
@@ -27,7 +31,9 @@
 // 뒤 Inspector가 그 Actor를 보이고(Transform 구획 행·Enabled 행), 값 칸 handle로 값을 바꾸면 Actor
 // 값·Transaction 제목("Edit Enabled")이 맞고, 캡처(Inspector.ppm)한 프레임의 Scale 행 이름 뒤에
 // 배율 잠금이 있고, Undo로 돌아가 값 칸이 다시 읽는지, 잠그면 다른 선택(label 붙은 Actor)에도 첫
-// Actor를 보이고 풀면 지금 선택을 따르는지, 선택을 비우면 대상 없음 안내인지 확인하고 레벨을 닫는다
+// Actor를 보이고 풀면 지금 선택을 따르는지, 컴포넌트 트리에서 고르면 선택·속성·이름 줄이
+// 맞는지(47장 — InspectorComponents.ppm), 점 광원을 고르면 컴포넌트 행이 함께 보이는지
+// (InspectorActorFields.ppm), 선택을 비우면 대상 없음 안내인지 확인하고 레벨을 닫는다
 // (셸 self-test는 레벨 없는 상태를 다시 본다).
 namespace rocks::editor {
 
@@ -46,6 +52,11 @@ constexpr StringView TransformRows[] = {"Actor/Transform/relativeTransform.trans
 constexpr StringView ScaleRow = TransformRows[2];
 // 캡처 파일 이름이다.
 constexpr StringView InspectorCaptureFileName = "Inspector.ppm";
+constexpr StringView InspectorTreeCaptureFileName = "InspectorComponents.ppm";
+constexpr StringView InspectorFieldsCaptureFileName = "InspectorActorFields.ppm";
+// 점 광원 Actor를 골랐을 때의 컴포넌트 행과 Actor 자신의 행이다(47.5절 CT2 — 같은 범주).
+constexpr StringView LightComponentRow = "PointLight/Rendering/pointLightComponent/visible";
+constexpr StringView LightActorRow = "PointLight/Rendering/hidden";
 // 잠금 흐름에서 두 번째로 고를 Actor의 label이다(이름 줄로 보는 Actor를 가린다).
 constexpr StringView SelfTestLockLabel = "Inspector Lock Probe";
 
@@ -98,8 +109,16 @@ bool InspectorPanel::SelfCheck(const PanelSelfCheckContext& context) noexcept {
     expect(open || (!view_->IsShowingGrid() && view_->TargetCount() == 0),
            "the Inspector shows its empty text without a level");
     if (open && session_.Document() != nullptr) {
-        expect(view_->TargetCount() == session_.Document()->Selection().Count(),
-               "the Inspector shows the level selection");
+        // 컴포넌트를 골랐으면 그것이, 아니면 Actor가 대상이다(47장 STD292).
+        LevelSelectionView selected(allocator_);
+        const bool read = expect(
+            selected
+                .Read(session_.Document()->GetWorld(), session_.Document()->Selection().Elements())
+                .IsOk(),
+            "the level selection is read");
+        const usize wanted = selected.Components().IsEmpty() ? selected.Actors().Size()
+                                                             : selected.Components().Size();
+        expect(!read || view_->TargetCount() == wanted, "the Inspector shows the level selection");
     }
 
     // 레벨 흐름은 콘텐츠를 만드므로 self-test 프로젝트에서만 한다(23장 STD58과 같다).
@@ -229,6 +248,16 @@ bool InspectorPanel::CheckLevelFlow(const PanelSelfCheckContext& context) noexce
                    "the Inspector keeps its drawn value cells for the reread");
         }
 
+        passed = CheckComponentTree(context, actor) && passed;
+        passed = CheckComponentFields(context) && passed;
+        // 다음 흐름은 첫 Actor에서 시작한다.
+        const ObjectHandle first[] = {actor};
+        expect(session_.Commands()
+                       .Select(header(), {.mode = SelectionMode::Replace, .handles = first})
+                       .status == CommandStatus::Success,
+               "the Inspector self-test selects its first actor again");
+        view_->FlushPending();
+
         // 잠그면 다른 선택에도 첫 Actor를 보이고, 풀면 지금 선택을 따른다(29장 ST6d3a).
         passed = CheckLock() && passed;
 
@@ -245,6 +274,88 @@ bool InspectorPanel::CheckLevelFlow(const PanelSelfCheckContext& context) noexce
     expect(session_.Close(true).IsOk(), "the Inspector self-test level closes");
     expect(!view_->IsShowingGrid() && view_->TargetCount() == 0,
            "the Inspector shows its empty text after the level closes");
+    return passed;
+}
+
+bool InspectorPanel::CheckComponentTree(const PanelSelfCheckContext& context,
+                                        ObjectHandle actor) noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView check) noexcept {
+        if (!condition) {
+            Log::Error(LogInspector, "Shell self-test check failed: {Check}", check);
+            passed = false;
+        }
+
+        return condition;
+    };
+    const ComponentTreeModel& model = components_->Model();
+    if (!expect(components_->GetVisibility() == ui::Visibility::Visible && model.Actor() == actor &&
+                    model.ItemCount() == 2,
+                "the Inspector shows the component tree of the selected actor")) {
+        return passed;
+    }
+
+    // 행을 키보드로 옮겨 고른 것과 같은 길이다.
+    ui::TreeView& tree = *components_->Tree();
+    const auto pick = [&tree, &model](uint32 item) noexcept {
+        auto row = tree.FindIndex(model.Item(item).key);
+        return row.IsOk() && tree.NavigateToIndex(row.Value(), 0).IsOk();
+    };
+    // 루트 컴포넌트 행을 고른다.
+    constexpr uint32 RootItem = ComponentTreeActorItem + 1;
+    const ObjectHandle component = model.Item(RootItem).object;
+    expect(pick(RootItem), "the component tree selects a component row");
+    view_->FlushPending();
+    const SelectionSet& selection = session_.Document()->Selection();
+    expect(selection.Count() == 2 && selection.Contains(actor) && selection.Contains(component),
+           "a component tree pick selects the actor and the component");
+    expect(view_->TargetCount() == 1 && view_->IsShowingGrid(),
+           "the Inspector shows the picked component");
+    if (context.capture.IsBound()) {
+        expect(context.capture.Execute(InspectorTreeCaptureFileName),
+               "the Inspector component tree is captured");
+    }
+
+    expect(pick(ComponentTreeActorItem), "the component tree selects the actor row");
+    view_->FlushPending();
+    expect(selection.Count() == 1 && selection.Contains(actor),
+           "the actor row clears the component selection");
+    return passed;
+}
+
+bool InspectorPanel::CheckComponentFields(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView check) noexcept {
+        if (!condition) {
+            Log::Error(LogInspector, "Shell self-test check failed: {Check}", check);
+            passed = false;
+        }
+
+        return condition;
+    };
+    WorldDocument& document = *session_.Document();
+    SpawnParams params;
+    params.level = session_.Level();
+    const CommandResult spawned = session_.StructureCommands().SpawnActor(
+        CommandHeader{.requestId = ++requestId_,
+                      .document = document.Id(),
+                      .expectedRevision = document.Revision()},
+        ObjectTypeIdOf<PointLight>(), params, true);
+    if (!expect(spawned.status == CommandStatus::Success,
+                "the Inspector self-test spawns and selects a point light")) {
+        return passed;
+    }
+
+    view_->FlushPending();
+    expect(view_->TargetCount() == 1 && view_->FindField(LightComponentRow).IsValid(),
+           "the Inspector shows the component rows of the selected actor");
+    expect(view_->FindField(LightActorRow).IsValid(),
+           "the Inspector keeps the actor rows next to the component rows");
+    if (context.capture.IsBound()) {
+        expect(context.capture.Execute(InspectorFieldsCaptureFileName),
+               "the Inspector component rows are captured");
+    }
+
     return passed;
 }
 

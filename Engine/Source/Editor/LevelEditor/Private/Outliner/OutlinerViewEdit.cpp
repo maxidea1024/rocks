@@ -12,6 +12,7 @@
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/LevelSelectionView.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/EditorCommands.h>
@@ -151,8 +152,16 @@ void OutlinerView::SelectOnlyRow(uint64 key) noexcept {
 }
 
 bool OutlinerView::TreeShowsDocumentSelection(Span<const uint64> wanted) const noexcept {
-    // 문서 선택에 보이지 않는 Actor가 있으면(검색·접힘) 트리가 다 보이지 않는다.
-    if (document_ == nullptr || wanted.Size() != document_->Selection().Count()) {
+    if (document_ == nullptr) {
+        return false;
+    }
+
+    // 문서 선택에 보이지 않는 Actor가 있으면(검색·접힘) 트리가 다 보이지 않는다. 컴포넌트는 행이
+    // 없으므로 세지 않는다(47장 STD292).
+    LevelSelectionView selected(allocator_);
+    World* world = Target().world;
+    if (world == nullptr || !selected.Read(*world, document_->Selection().Elements()) ||
+        wanted.Size() != selected.Actors().Size()) {
         return false;
     }
 
@@ -217,12 +226,13 @@ void OutlinerView::RevealLastSelected() noexcept {
         return;
     }
 
+    // 행이 있는 마지막 것이다(컴포넌트를 골랐으면 그 앞의 소유 Actor — 47장 STD292).
     const Span<const ObjectHandle> selected = document_->Selection().Elements();
-    if (selected.IsEmpty()) {
-        return;
+    uint32 index = OutlinerNoItem;
+    for (usize at = selected.Size(); at > 0 && index == OutlinerNoItem; --at) {
+        index = model_.FindByActor(selected[at - 1]);
     }
 
-    const uint32 index = model_.FindByActor(selected[selected.Size() - 1]);
     if (index == OutlinerNoItem) {
         return;
     }

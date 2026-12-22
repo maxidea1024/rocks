@@ -364,10 +364,15 @@ bool InspectorSource::InitialExpansion(const ui::PropertyGridItem& item, bool ad
         defaultExpanded = !custom->initiallyCollapsed;
     }
 
+    const InspectorNode* node = table_.Find(item.key);
     // 배치가 정한 고급 펼침은 펼침 기억보다 먼저다(29장 ST6d7).
-    const InspectorNode* node = advanced ? table_.Find(item.key) : nullptr;
-    if (node != nullptr && node->showAdvanced) {
+    if (advanced && node != nullptr && node->showAdvanced) {
         return node->showAdvanced.Value();
+    }
+
+    // 컴포넌트 묶음 행도 처음 펼친다(UE FDetailCategoryGroupNode::ShouldBeExpanded — 47.5.1절 5).
+    if (!advanced && node != nullptr && node->instanceGroup) {
+        defaultExpanded = true;
     }
 
     if (state_ == nullptr || item.persistId.IsEmpty()) {

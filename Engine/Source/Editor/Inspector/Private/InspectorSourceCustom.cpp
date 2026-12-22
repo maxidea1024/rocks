@@ -41,7 +41,7 @@ void InspectorSource::ReleaseCustoms() noexcept {
     customs_.Reset();
 }
 
-Result<void> InspectorSource::TakeCustoms(InspectorLayoutBuilder& layout,
+Result<void> InspectorSource::TakeCustoms(Span<InspectorLayoutBuilder* const> layouts,
                                           Array<InspectorBuildCustom>& out) noexcept {
     ReleaseCustoms();
     auto records =
@@ -50,8 +50,24 @@ Result<void> InspectorSource::TakeCustoms(InspectorLayoutBuilder& layout,
         return Result<void>::Failure(records.Error());
     }
 
-    if (auto taken = layout.TakeCustoms(*records.Value()); !taken) {
-        return taken;
+    // 배치마다 끝 번호다. 묶음 번호는 그 배치 안 번호이므로 저장소 번호로 옮긴다.
+    Array<usize> ends(allocator_);
+    Array<InspectorLayoutBuilder::Custom>& taking = *records.Value();
+    for (InspectorLayoutBuilder* layout : layouts) {
+        const auto start = static_cast<uint32>(taking.Size());
+        if (auto taken = layout->TakeCustoms(taking); !taken) {
+            return taken;
+        }
+
+        for (usize index = start; index < taking.Size(); ++index) {
+            if (taking[index].parent != InspectorLayoutBuilder::NoCustomParent) {
+                taking[index].parent += start;
+            }
+        }
+
+        if (auto pushed = ends.TryPushBack(taking.Size()); !pushed) {
+            return pushed;
+        }
     }
 
     if (!records.Value()->IsEmpty()) {
@@ -64,8 +80,12 @@ Result<void> InspectorSource::TakeCustoms(InspectorLayoutBuilder& layout,
         return Result<void>::Failure(headers.Error());
     }
 
-    if (auto taken = layout.TakeCategoryHeaders(*headers.Value()); !taken) {
-        return taken;
+    // 같은 범주의 머리는 마지막 기록이 이긴다. 보기 대상(0번) 배치를 끝에 넣어 컴포넌트보다
+    // 앞세운다.
+    for (usize index = layouts.Size(); index > 0; --index) {
+        if (auto taken = layouts[index - 1]->TakeCategoryHeaders(*headers.Value()); !taken) {
+            return taken;
+        }
     }
 
     if (!headers.Value()->IsEmpty()) {
@@ -85,13 +105,19 @@ Result<void> InspectorSource::TakeCustoms(InspectorLayoutBuilder& layout,
         return reserved;
     }
 
+    uint32 source = 0;
     for (uint32 index = 0; index < customs.Size(); ++index) {
+        while (index >= ends[source]) {
+            ++source;
+        }
+
         const InspectorLayoutBuilder::Custom& custom = customs[index];
         const bool shown = CustomShown(index);
         // 예약했으므로 실패하지 않는다.
         (void)customShown_.TryPushBack(static_cast<uint8>(shown));
         (void)customOff_.TryPushBack(uint8{0});
         (void)out.TryPushBack(InspectorBuildCustom{.category = custom.category.View(),
+                                                   .source = source,
                                                    .tag = custom.tag.View(),
                                                    .field = custom.field.View(),
                                                    .parent = custom.parent,

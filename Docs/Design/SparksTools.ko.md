@@ -2,6 +2,7 @@
 
 이 문서는 Sparks 언어 코어의 LC8(도구)을 정한다: CLI `sparks`(`check`·`dump`·`build`·`ids`·`fmt`·`test`), 공식 formatter, `@test` 실행기, 언어 서버 `sparks-lsp`(진단·의미 강조 → 자동완성·hover·정의 이동·빠른 수정·서식). 언어 의미·진단 형식은 SparksLanguage(SL) §8.1·§13이 정본이고, 이 문서는 그것을 어떤 모듈·프로그램·형식으로 실현하는지 정한다. 선행은 표준 입출력 API(SparksEngineIntegration SE-B7)뿐이며 LC8a가 함께 만든다.
 
+- 개정 34(2026-12-22): 7.5절 — `build`·`dump`의 `--strip server|client`와 프로그램 목록의 `strip`(SL 14.7절 EI7c).
 - 개정 33(2026-12-22): 11.3·11.6절 — attribute 인자의 완성과 hover, `Validate:` 함수의 완성·hover·정의 이동(SL 14.9절 EI7a).
 - 개정 32(2026-12-18): 11.6절 — `base.|` 완성: `override fn F` 본문 안에서만 기반 사슬의 같은 이름 F 하나(추상 엔진 함수는 빼고), 그 밖 자리는 후보 없음(ScriptRuntime 41장 33.8.3 — S0327과 같은 범위).
 - 개정 31(2026-12-16): 7.6절 — result 객체에 그 명령의 종료 코드 `exit`(0·1)를 싣는다(본문에서 끝난 실패도 진단 0인 result를 쓰므로 — ScriptRuntime 36장 32.120절).
@@ -147,16 +148,17 @@ Rocks.Build compile action(ScriptRuntime 33장 32.83절)이 쓰는 모드다. �
 
 - **발급 대기 거부:** `build`는 발급 대기가 있으면 아무것도 쓰지 않고 1이다(`sparks: N stable IDs are pending; run 'sparks build --issue-ids' or 'sparks ids' to issue them`). 7.1절의 "대기 선언은 ID 0으로 쓴다"를 바꾼다(실행 중 등록이 ID 0을 받지 않게).
 - **`--issue-ids`:** `build`만, 한 번. 대기가 있으면 `ids`와 같은 편집·확인 컴파일·잠금 쓰기를 하고(manifest마다 `<경로>: N new, R renamed` 줄), 확인 컴파일의 결과로 모듈을 쓴다. 대기가 없으면 발급하지 않는다.
+- **`--strip server|client`(개정 34):** `build`·`dump`만, 한 번. 대상 빌드가 돌리지 않는 코드의 본문을 뺀다(SL 14.7절). 진단과 발급은 이 값과 무관하다. `--issue-ids`의 확인 컴파일도 같은 값이다.
 - **`--program <파일>`(관리 출력 모드):** `build`만, 한 번.
   - 모듈 이름은 내용 주소 `<out>/<패키지>/<모듈 경로>.<h>.sparkc`(`h`는 파일 byte BLAKE3의 앞 32 hex)다.
-  - 모듈을 모두 쓴 뒤 프로그램 목록(`{"format": 1, "modules": [...]}` — 적재 순서, `package`·`path`·`file`·`fileHash`·`contentHash`·`interfaceHash`, 순환 묶음 `cycle`)을 원자적으로 교체한다.
+  - 모듈을 모두 쓴 뒤 프로그램 목록(`{"format": 1, "modules": [...]}` — 적재 순서, `package`·`path`·`file`·`fileHash`·`contentHash`·`interfaceHash`, 순환 묶음 `cycle`)을 원자적으로 교체한다. `--strip`을 줬으면 `format` 다음에 `"strip": "server"|"client"`를 적는다(개정 34 — 없으면 뺀 코드가 없는 프로그램이다).
   - `file`은 목록 파일 폴더 기준 상대 경로(`/` 구분 — 예: 목록 `<출력>/Sparks/Program.sparkprogram.json`, `--out` `<출력>/Sparks/Modules`이면 `Modules/<패키지>/<모듈 경로>.<h>.sparkc`)다(개정 24). 그래서 `--out`은 목록 폴더이거나 그 아래여야 한다. 두 경로는 작업 폴더 기준으로 절대 경로로 만든 뒤 구간 단위로 비교한다(링크를 따라가지 않는다). Windows는 ASCII 대소문자를 가리지 않는다(호출자마다 표기가 다를 수 있다 — `file` 앞 폴더는 `--out` 표기를 따른다). 경로로 쓸 수 없는 값(형식 거부)은 사용법 오류가 아니라 실패 1과 "the '--out' and '--program' paths could not be compared (<오류>)"다(EI6e2 리뷰 반영).
   - 새 목록과 바로 앞 목록 어디에도 없는 `.sparkc`를 파일 이름으로 비교해 지운다.
   - `<out>/.lock`을 CreateNew로 잡고 끝에 지운다(있으면 1).
   - 출력 줄: `wrote K of M modules` 다음에 `program changed`·`program unchanged`, 지운 것이 있으면 `removed N modules that are not in the program`.
   - 목록의 수정 시각은 작업 공간을 읽기 전에 잡은 시각으로 찍는다(개정 26 — 새로 쓴 목록도, compile 도중 저장한 원천이 목록보다 늦게 남아 원천보다 오래됨으로 보이게). `program unchanged`여도 그렇다(개정 25 — 목록 시각은 마지막 성공한 compile 시각이다. 주석만 고친 저장도 원천보다 오래된 목록으로 보이지 않게). 바꾸지 못하면 "cannot update the file time"과 1이다.
   - 경로가 없으면(개정 23) 작업 공간을 읽지 않고 빈 프로그램(`"modules": []`)을 쓰고 정리한다(`0 errors in 0 modules`). 경로를 줬는데 패키지가 없으면 지금처럼 오류다(`no package found`). 관리 출력이 아닌 명령은 지금처럼 `no path given`이다.
-- **사용법 오류:** `'--program' is only for 'build'`, `'build' takes one --program`, `'--program' needs a file`, `'--issue-ids' is only for 'build'`, `'--issue-ids' is given twice`, `'--out' must be the folder of the --program file or a folder below it`(개정 24 — 작업 공간을 읽기 전에 본다).
+- **사용법 오류:** `'--program' is only for 'build'`, `'build' takes one --program`, `'--program' needs a file`, `'--issue-ids' is only for 'build'`, `'--issue-ids' is given twice`, `'--strip' is only for 'build' and 'dump'`, `'--strip' is given twice`, `'--strip' needs 'server' or 'client'`, `'--out' must be the folder of the --program file or a folder below it`(개정 24 — 작업 공간을 읽기 전에 본다).
 
 ### 7.6 구조 출력·은퇴·링크 거부(개정 27 — EI6f4a)
 

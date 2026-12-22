@@ -1,0 +1,218 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Crypto/Channel.h>
+#include <NetBase/NetStatPublisher.h>
+#include <NetSocket/NetSocket.h>
+#include <NetTransport/NetConnection.h>
+#include <NetTransport/NetHandshakeLimits.h>
+
+namespace rocks::net {
+
+class NetHandshakeServer;
+
+struct NetEndpointDesc {
+    NetSocketDesc socket;
+    NetConnectionSettings connection;
+    NetStatPublisherDesc stats;
+    // 있으면 연결을 받는다. 비었으면 TryConnect만 된다.
+    crypto::ChannelServerKey serverKey;
+    NetHandshakeLimits handshake;
+    // 동시에 열어 두는 연결 수다. 넘으면 ServerFull로 닫는다.
+    uint32 maxConnections = 128;
+    // 로그에 주소를 가려서 적는다(net.log.mask_address).
+    bool maskAddresses = true;
+};
+
+// 끝난 연결의 요약과 이벤트 이력이다. 연결이 없어진 뒤에도 진단이 본다.
+struct NetClosedConnection {
+    uint32 id = 0;
+    NetAddress address;
+    uint64 startNs = 0;
+    uint64 endNs = 0;
+    uint64 sentPackets = 0;
+    uint64 receivedPackets = 0;
+    uint64 sentBytes = 0;
+    uint64 receivedBytes = 0;
+    uint64 lostPackets = 0;
+    double rttMs = 0.0;
+    NetCloseReason reason = NetCloseReason::None;
+    bool closedByPeer = false;
+    NetConnectionEventLog events;
+};
+
+inline constexpr uint32 NetClosedConnectionHistory = 32;
+
+class NetEndpoint;
+
+// 연결이 없어지기 직전에 알림을 받는다. 진단 도구가 캡처를 남기는 데 쓴다.
+class NetEndpointObserver {
+public:
+    virtual void OnConnectionClosed(NetEndpoint& endpoint, NetConnection& connection) noexcept = 0;
+
+protected:
+    ~NetEndpointObserver() = default;
+};
+
+// 소켓 하나와 그 위의 연결들이다(Docs/Design/GameNetworking 3.3절). handshake, 연결 조회, 송수신
+// 묶음, 닫힌 연결 정리를 맡는다. 게임 서버·클라이언트, relay, 매치메이킹이 이것을 갖는다.
+//
+// 사용 예(서버):
+//   NetEndpointDesc desc;
+//   desc.socket.port = 7777;
+//   desc.serverKey = Move(key);
+//   NetEndpoint endpoint;
+//   if (auto ready = endpoint.TryInitialize(Move(desc), session); !ready) { return ready; }
+//   for (;;) {                       // tick마다
+//       if (auto received = endpoint.Receive(tick); !received) { break; }
+//       Simulate();
+//       if (auto sent = endpoint.Send(tick); !sent) { break; }
+//   }
+//
+// 사용 예(클라이언트):
+//   auto connection = endpoint.TryConnect(address, serverPublicKey);
+//
+// 모든 함수는 한 스레드에서 부른다. 콜백 안에서 Receive·Send·TryConnect를 부르지 않는다.
+// 소멸하면 연결을 알림 없이 없앤다. 상대에게 알리려면 CloseAll 뒤 Send를 세 번 부른다.
+class ROCKS_NETTRANSPORT_API NetEndpoint {
+public:
+    NetEndpoint() noexcept;
+    ~NetEndpoint() noexcept;
+
+    NetEndpoint(const NetEndpoint&) = delete;
+    NetEndpoint& operator=(const NetEndpoint&) = delete;
+
+    // 소켓을 열고 자리를 잡는다. client는 끝점보다 오래 산다. 한 번만 부른다(두 번째는
+    // AlreadyExists). 오류: NetSocket::TryOpen의 것, OutOfMemory, 설정이 잘못됐으면
+    // InvalidArgument, 난수 실패는 DependencyFailed. 실패한 끝점은 버린다.
+    Result<void> TryInitialize(NetEndpointDesc desc, NetConnectionClient& client) noexcept;
+
+    // 서버에 연결을 시작한다. 결과는 OnStateChanged로 온다(Open이나 Closed). 오류: 키가 잘못됐으면
+    // AuthenticationFailed, 자리가 없으면 CapacityExceeded,
+    // OutOfMemory.
+    Result<NetConnection*> TryConnect(const NetAddress& address,
+                                      const crypto::ChannelPublicKey& serverKey) noexcept;
+
+    // 도착한 것을 모두 읽어 처리한다. 연결마다 패킷 번호 순서로 처리한다. 처리한 datagram 수를
+    // 돌려준다. 오류는 소켓을 더 쓸 수 없을 때(IoError)뿐이다.
+    Result<uint32> Receive(NetTick tick) noexcept;
+
+    // 연결마다 보낼 패킷을 만들어 보내고 시간에 따른 일을 한다. 보낸 datagram 수를 돌려준다.
+    // 오류는 Receive와 같다.
+    Result<uint32> Send(NetTick tick) noexcept;
+
+    // 모든 연결을 닫기 시작한다.
+    void CloseAll(NetCloseReason reason, StringView text = {}) noexcept;
+
+    uint32 ConnectionCount() const noexcept {
+        return static_cast<uint32>(connections_.Size());
+    }
+
+    // 표시 번호로 찾는다. 없으면 null이다.
+    NetConnection* FindConnection(uint32 id) noexcept;
+
+    // visitor는 void(NetConnection&) noexcept다. 이 안에서 Close는 된다.
+    template <class Visitor>
+    void ForEachConnection(Visitor&& visitor) noexcept {
+        for (UniquePtr<NetConnection>& connection : connections_) {
+            visitor(*connection);
+        }
+    }
+
+    // 최근에 끝난 연결이다. age 0이 가장 최근이다. 없으면 null이다.
+    const NetClosedConnection* ClosedConnection(uint32 age) const noexcept;
+
+    // 끝나지 않은 handshake 수다(서버).
+    uint32 HalfOpenCount() const noexcept;
+
+    bool IsServer() const noexcept {
+        return static_cast<bool>(server_);
+    }
+
+    // 서버의 공개키다. 서버가 아니면 비어 있다.
+    crypto::ChannelPublicKey PublicKey() const noexcept;
+
+    NetAddress LocalAddress() const noexcept;
+    uint64 NowNs() const noexcept;
+    NetConditionSimulator* Simulator() noexcept;
+
+    // 표시 글에 주소를 가리는지다.
+    bool MasksAddresses() const noexcept {
+        return maskAddresses_;
+    }
+
+    // 통계 모음이다. 발행은 Send가 부른다.
+    NetStatPublisher& Stats() noexcept {
+        return publisher_;
+    }
+
+    // 한 번에 하나다. null이면 뗀다.
+    void SetObserver(NetEndpointObserver* observer) noexcept {
+        observer_ = observer;
+    }
+
+private:
+    static constexpr uint32 BatchCount = 64;
+
+    struct Buffers;
+
+    bool IsReady() const noexcept {
+        return static_cast<bool>(socket_);
+    }
+
+    void HandleDatagram(const NetReceiveSlot& slot) noexcept;
+    void HandleHello(const NetReceiveSlot& slot, Span<const uint8> datagram) noexcept;
+    void HandleHandshakeReply(const NetReceiveSlot& slot, Span<const uint8> datagram) noexcept;
+    void HandleTransport(const NetReceiveSlot& slot, Span<const uint8> datagram) noexcept;
+    // half-open으로 온 첫 패킷이면 연결로 올린다.
+    void PromoteHalfOpen(uint32 index, const NetReceiveSlot& slot,
+                         Span<const uint8> datagram) noexcept;
+    void RefuseSession(crypto::ChannelSession& session, NetCloseReason reason, uint32 remoteIndex,
+                       const NetAddress& address) noexcept;
+    void ProcessQueue(NetConnection& connection, NetTick tick) noexcept;
+
+    Result<NetConnection*> TryAddConnection(uint32 localIndex, const NetAddress& address) noexcept;
+    uint32 MakeIndex() noexcept;
+    NetReceivedPacket* BorrowPacket() noexcept;
+    void ReturnPacket(NetReceivedPacket* packet) noexcept;
+
+    void SendConnection(NetConnection& connection, uint64 nowNs, NetTick tick) noexcept;
+    // 다음 송신 묶음의 buffer다. 가득 찼으면 먼저 내보낸다.
+    Span<uint8> NextSendBuffer() noexcept;
+    void CommitSend(const NetAddress& address, usize byteCount) noexcept;
+    void Flush() noexcept;
+    // 지난번에 보내지 못한 것부터 보낸다. 남으면 거짓이다.
+    bool FlushBacklog() noexcept;
+    uint32 SendDatagrams(Span<const NetSendDatagram> datagrams) noexcept;
+    void RemoveClosed(uint64 nowNs) noexcept;
+    void LogState(const NetConnection& connection, const char* text) const noexcept;
+    void RecordClosed(NetConnection& connection, uint64 nowNs) noexcept;
+
+    NetConnectionClient* client_ = nullptr;
+    NetEndpointObserver* observer_ = nullptr;
+    NetConnectionSettings settings_;
+    uint32 maxConnections_ = 0;
+    bool maskAddresses_ = true;
+    uint32 nextId_ = 1;
+    UniquePtr<NetSocket> socket_;
+    UniquePtr<NetHandshakeServer> server_;
+    UniquePtr<Buffers> buffers_;
+    NetStatPublisher publisher_;
+    NetStatBlock lane_;
+    Array<UniquePtr<NetConnection>> connections_;
+    HashMap<uint32, NetConnection*, SeededHash<uint32>> byIndex_;
+    Array<UniquePtr<NetReceivedPacket>> packets_;
+    Array<NetReceivedPacket*> freePackets_;
+    Array<NetClosedConnection> closed_;
+    uint32 closedCount_ = 0; // 지금까지 끝난 수
+    uint32 sendCount_ = 0;
+    uint32 backlogCount_ = 0;
+    uint32 sentThisCall_ = 0;
+    uint32 welcomeCount_ = 0; // 이번 Receive에서 읽어 본 Welcome
+    ErrorCode socketError_ = ErrorCode::None;
+};
+
+} // namespace rocks::net

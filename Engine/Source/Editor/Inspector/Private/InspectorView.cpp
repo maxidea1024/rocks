@@ -62,7 +62,8 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
 
     const bool ratioValid = math::IsFinite(args.valueColumnRatio) && args.valueColumnRatio > 0.0f &&
                             args.valueColumnRatio < 1.0f;
-    if (!shaper_ || args.editors == nullptr || !ratioValid) {
+    if (!shaper_ || args.editors == nullptr || !ratioValid ||
+        (args.customNameArea && !args.lockable)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -138,7 +139,8 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
         }
 
         built = area.Value()->Initialize();
-        if (built) {
+        customNameArea_ = args.customNameArea;
+        if (built && !customNameArea_) {
             built = TryAddChild(area.Value());
         }
 
@@ -239,7 +241,7 @@ void InspectorView::UpdateName() noexcept {
     }
 
     Text name;
-    if (source_->Targets().Size() > 1) {
+    if (source_->NamedObject().IsNull()) {
         name = Text::Format(MultipleObjectsText,
                             {{"Count", static_cast<int64>(source_->Targets().Size())}});
     } else {
@@ -253,6 +255,9 @@ void InspectorView::UpdateName() noexcept {
         }
     }
 
+    TypeId type{};
+    TypeRegistry* types = source_->NamedType(type);
+    nameArea_->SetClassIcon(types, type);
     if (auto shown = nameArea_->SetSelectionName(name); !shown) {
         Log::Warning(LogInspector, "The Inspector could not show the selection name ({Error})",
                      ErrorCodeName(shown.Error()));
@@ -534,9 +539,17 @@ InspectorNameArea* InspectorView::NameArea() const noexcept {
     return nameArea_.Get();
 }
 
+SharedPtr<ui::Element> InspectorView::SharedNameArea() const noexcept {
+    return nameArea_;
+}
+
+bool InspectorView::PlacesNameArea() const noexcept {
+    return nameArea_ && !customNameArea_ && nameArea_->GetVisibility() != ui::Visibility::Collapsed;
+}
+
 Vec2 InspectorView::ComputeDesiredSize(float) const noexcept {
     Vec2 size = grid_ ? grid_->GetDesiredSize() : Vec2{};
-    if (nameArea_ && nameArea_->GetVisibility() != ui::Visibility::Collapsed) {
+    if (PlacesNameArea()) {
         const Vec2 name = nameArea_->GetDesiredSize();
         size.x = size.x > name.x ? size.x : name.x;
         size.y += name.y;
@@ -554,7 +567,7 @@ Result<void> InspectorView::Arrange(const ui::Geometry& geometry) noexcept {
     if (grid_->GetVisibility() != ui::Visibility::Collapsed) {
         // 이름 줄은 위, 격자는 그 아래 나머지다(UE SDetailsView 이름 줄 → 검색 줄 → 트리).
         float top = 0;
-        if (nameArea_ && nameArea_->GetVisibility() != ui::Visibility::Collapsed) {
+        if (PlacesNameArea()) {
             top = nameArea_->GetDesiredSize().y;
             top = top < geometry.size.y ? top : geometry.size.y;
             if (auto placed = nameArea_->ArrangeIfNeeded(
