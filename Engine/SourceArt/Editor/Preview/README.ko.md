@@ -6,7 +6,7 @@
 |---|---|
 | `T_PreviewStudio.hdr` | 1024 × 512 위도·경도 HDR. 회색 바탕(아래 0.10, 지평선 0.30, 위 0.55)과 면광원 셋(key 14, fill 3, rim 7). 색을 넣지 않아 미리보는 에셋의 색이 물들지 않는다 |
 | `T_PreviewGrid.png` | 512 × 512 sRGB 격자. 한 장이 100 cm이고 10 cm마다 가는 선이 있다 |
-| `M_PreviewSky.rmaterial` | Unlit, isSky, 양면. 하늘 메시의 로컬 방향으로 표본하므로 메시를 돌리면 하늘이 돈다. 파라미터 `Intensity`(기본 0.88 — 기본 프로필의 sky light 세기) |
+| `M_PreviewSky.rmaterial` | Unlit, isSky. 구의 안쪽 면만 그린다(양면 + `TwoSidedSign` 마스크) — 구 밖의 카메라(직교 보기, 먼 원근)에서도 앞쪽 반구가 에셋을 가리지 않는다. 하늘 메시의 로컬 방향으로 표본하므로 메시를 돌리면 하늘이 돈다. 파라미터 `Intensity`(기본 0.88 — 기본 프로필의 sky light 세기) |
 | `M_PreviewFloor.rmaterial` | DefaultLit, 거칠기 0.8. world XY로 격자를 표본한다 |
 
 ## 그림 다시 만들기

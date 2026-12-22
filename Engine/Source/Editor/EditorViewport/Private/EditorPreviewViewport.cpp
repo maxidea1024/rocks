@@ -381,6 +381,11 @@ void EditorPreviewViewport::UpdateHint() noexcept {
 }
 
 bool EditorPreviewViewport::TryFrame() noexcept {
+    // 첫 배치 전에는 화면비를 모른다(맞추기 거리가 화면비에 달렸다).
+    if (view_->PixelSize().x <= 0 || view_->PixelSize().y <= 0) {
+        return false;
+    }
+
     const Optional<Box<double>> bounds =
         targetBounds_.IsBound() ? targetBounds_.Execute() : Optional<Box<double>>();
     if (!bounds.HasValue()) {
@@ -388,7 +393,7 @@ bool EditorPreviewViewport::TryFrame() noexcept {
     }
 
     const Box<double>& box = bounds.Value();
-    Result<void> framed = scene_->FitFloor(box);
+    Result<void> framed = scene_->FitToTarget(box);
     if (framed) {
         framed = view_->FrameBox(box.Center(), box.HalfExtents());
     }
@@ -415,7 +420,9 @@ bool EditorPreviewViewport::FillSceneView(render::ViewDesc& view, render::ViewId
         return false;
     }
 
-    return view_->FillView(view, id, false);
+    // 편집 view라야 격자(DrawSceneViewElements)를 받는다. 광원 아이콘은 편집 World에만 생기므로
+    // 미리보기에는 보이지 않는다.
+    return view_->FillView(view, id, true);
 }
 
 void EditorPreviewViewport::OnSceneViewDrawn() noexcept {
@@ -457,10 +464,10 @@ ui::KeyReply EditorPreviewViewport::OnKeyEvent(const ui::KeyEvent& key) noexcept
     return Element::OnKeyEvent(key);
 }
 
-void EditorPreviewViewport::OnFocusLost(uint32 user) noexcept {
+void EditorPreviewViewport::OnViewFocusLost() noexcept {
+    // 뗌이 오지 않는다. 눌린 채로 두면 돌아온 뒤의 왼쪽 끌기가 카메라 대신 하늘·빛을 돌린다.
     skyKeyDown_ = false;
     lightKeyDown_ = false;
-    Element::OnFocusLost(user);
 }
 
 bool EditorPreviewViewport::OnLeftDown(const EditorViewportPointer& pointer) noexcept {

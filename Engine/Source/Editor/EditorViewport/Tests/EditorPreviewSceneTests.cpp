@@ -367,21 +367,29 @@ TEST(EditorPreviewScene_FloorFitsTarget) {
     };
 
     // 작은 물체는 최소 지름을 쓰고, 바닥은 물체 아래로 0.1 cm 내려간다.
-    REQUIRE(scene.FitFloor(Box<double>{Vec3d(-10.0, -10.0, 5.0), Vec3d(10.0, 10.0, 25.0)}));
+    REQUIRE(scene.FitToTarget(Box<double>{Vec3d(-10.0, -10.0, 5.0), Vec3d(10.0, 10.0, 25.0)}));
     CHECK(Near(top(), 4.9));
     CHECK(Near(RelativeOf(world, scene.Floor()).scale.x * shape,
                EditorPreviewScene::MinimumFloorDiameter));
+    CHECK(Near(RelativeOf(world, scene.Sky()).scale.x * shape,
+               EditorPreviewScene::MinimumSkyDiameter));
 
     // 큰 물체는 반지름의 열두 배다.
-    REQUIRE(scene.FitFloor(Box<double>{Vec3d(-300.0, 0.0, -400.0), Vec3d(300.0, 0.0, 400.0)}));
+    REQUIRE(scene.FitToTarget(Box<double>{Vec3d(-300.0, 0.0, -400.0), Vec3d(300.0, 0.0, 400.0)}));
     CHECK(Near(top(), -400.1));
     CHECK(Near(RelativeOf(world, scene.Floor()).scale.x * shape,
                500.0 * EditorPreviewScene::FloorDiameterPerRadius));
 
+    // 하늘 구는 아주 큰 물체도 안에 두게 큰다(반지름 1 km — 최소 구의 반지름과 같다).
+    constexpr double huge = 100000.0;
+    REQUIRE(scene.FitToTarget(Box<double>{Vec3d(-huge, 0.0, -400.0), Vec3d(huge, 0.0, 400.0)}));
+    CHECK(RelativeOf(world, scene.Sky()).scale.x * shape >=
+          huge * EditorPreviewScene::SkyDiameterPerRadius);
+
     const double invalid = platform::PlatformMath::QuietNaN<double>();
-    CHECK(scene.FitFloor(Box<double>{Vec3d(0.0, 0.0, invalid), Vec3d(1.0, 1.0, 1.0)}).Error() ==
+    CHECK(scene.FitToTarget(Box<double>{Vec3d(0.0, 0.0, invalid), Vec3d(1.0, 1.0, 1.0)}).Error() ==
           ErrorCode::InvalidArgument);
-    CHECK(scene.FitFloor(Box<double>{Vec3d(1.0, 1.0, 1.0), Vec3d(0.0, 0.0, 0.0)}).Error() ==
+    CHECK(scene.FitToTarget(Box<double>{Vec3d(1.0, 1.0, 1.0), Vec3d(0.0, 0.0, 0.0)}).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(Near(top(), -400.1));
 }
@@ -514,6 +522,41 @@ TEST(EditorPreviewViewport_RotatesSkyAndLight) {
     CHECK(bench.Key(input::Key::L, false));
     CHECK(Near(bench.scene->LightYaw(), yaw - turn));
     CHECK(Near(bench.scene->SkyRotation(), sky - turn));
+}
+
+// K를 누른 채 초점이 떠나면 뗌이 오지 않는다. 돌아온 뒤의 왼쪽 끌기는 카메라 조작이다.
+TEST(EditorPreviewViewport_ForgetsRigKeysWithoutFocus) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    bench.viewport->SetScene(bench.scene.Get());
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Up, PreviewViewCenter));
+    CHECK(bench.Key(input::Key::K, true));
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<ui::Element>()));
+
+    const double sky = bench.scene->SkyRotation();
+    const Vec2 moved{PreviewViewCenter.x + PreviewDragPixels, PreviewViewCenter.y};
+    CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
+    CHECK(bench.Pointer(ui::PointerEventType::Move, moved));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, moved));
+    CHECK(bench.scene->SkyRotation() == sky);
+}
+
+// 격자를 켜면 그 view가 격자 선을 낸다. 편집 view가 아니면 셸이 선을 묻지 않는다.
+TEST(EditorPreviewViewport_GridAddsLines) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    viewport.SetScene(bench.scene.Get());
+    const render::ViewDesc view;
+    editor::SceneViewElements elements(bench.host.allocator);
+    REQUIRE(viewport.DrawSceneViewElements(view, elements));
+    CHECK(elements.IsEmpty());
+    REQUIRE(viewport.Commands() != nullptr);
+    CHECK(viewport.Commands()->Execute(editor::EditorViewportToggleGridCommand));
+    REQUIRE(viewport.DrawSceneViewElements(view, elements));
+    CHECK(!elements.IsEmpty());
 }
 
 } // namespace editor_preview_scene_tests_file

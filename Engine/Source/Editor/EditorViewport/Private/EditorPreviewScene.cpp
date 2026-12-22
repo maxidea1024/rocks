@@ -27,8 +27,6 @@ namespace rocks::editor {
 
 namespace {
 
-// 하늘 구의 배율이다(지름 100 cm 구 → 지름 2 km, UE AdvancedPreviewScene.cpp SphereTransform).
-constexpr double PreviewSkyScale = 2000.0;
 // 바닥 원판(높이 100 cm 원기둥)의 두께(cm)와 대상 아래로 띄우는 틈(cm)이다.
 constexpr double PreviewFloorThickness = 10.0;
 constexpr double PreviewFloorGap = 0.1;
@@ -196,9 +194,7 @@ Result<void> EditorPreviewScene::Build() noexcept {
     }
 
     if (set) {
-        set = world_->With<SceneComponent>(sky_, [](SceneComponent& scene) noexcept {
-            return scene.SetRelativeScale(Vec3d(PreviewSkyScale, PreviewSkyScale, PreviewSkyScale));
-        });
+        set = ScaleSky(MinimumSkyDiameter);
     }
 
     if (set) {
@@ -355,7 +351,7 @@ void EditorPreviewScene::SetFloorVisible(bool visible) noexcept {
         floor_, [visible](SceneComponent& scene) noexcept { scene.SetVisibility(visible); });
 }
 
-Result<void> EditorPreviewScene::FitFloor(const Box<double>& bounds) noexcept {
+Result<void> EditorPreviewScene::FitToTarget(const Box<double>& bounds) noexcept {
     const Vec3d center = bounds.Center();
     const Vec3d half = bounds.HalfExtents();
     const bool finite = math::IsFinite(center.x) && math::IsFinite(center.y) &&
@@ -367,8 +363,20 @@ Result<void> EditorPreviewScene::FitFloor(const Box<double>& bounds) noexcept {
 
     const double radius = math::Sqrt(half.x * half.x + half.y * half.y + half.z * half.z);
     const double reach = math::Max(math::Abs(center.x), math::Abs(center.y)) + radius;
-    return PlaceFloor(center.z - half.z - PreviewFloorGap,
-                      math::Max(MinimumFloorDiameter, reach * FloorDiameterPerRadius));
+    if (auto placed = PlaceFloor(center.z - half.z - PreviewFloorGap,
+                                 math::Max(MinimumFloorDiameter, reach * FloorDiameterPerRadius));
+        !placed) {
+        return placed;
+    }
+
+    return ScaleSky(math::Max(MinimumSkyDiameter, math::Max(reach, math::Abs(center.z) + radius) *
+                                                      SkyDiameterPerRadius));
+}
+
+Result<void> EditorPreviewScene::ScaleSky(double diameter) noexcept {
+    const Vec3d scale = Vec3d::Splat(diameter / PreviewShapeSize);
+    return world_->With<SceneComponent>(
+        sky_, [&scale](SceneComponent& scene) noexcept { return scene.SetRelativeScale(scale); });
 }
 
 Result<void> EditorPreviewScene::PlaceFloor(double top, double diameter) noexcept {

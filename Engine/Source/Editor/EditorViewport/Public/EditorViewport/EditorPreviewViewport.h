@@ -151,7 +151,6 @@ public:
     Vec2 ComputeDesiredSize(float layoutScale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
-    void OnFocusLost(uint32 user) noexcept override;
 
     // --- SceneViewProvider ---
     bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept override;
@@ -174,6 +173,7 @@ private:
     void OnLeftUp(const EditorViewportPointer& pointer) noexcept override;
     void OnLeftLost() noexcept override;
     void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override;
+    void OnViewFocusLost() noexcept override;
 
     Result<void> BuildCommands() noexcept;
     void BuildToolBar() noexcept;

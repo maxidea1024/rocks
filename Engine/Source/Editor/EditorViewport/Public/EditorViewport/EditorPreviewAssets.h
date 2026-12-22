@@ -3,9 +3,9 @@
 #include <Object/AssetId.h>
 
 // 미리보기 장면이 쓰는 엔진 에셋의 고정 AssetId다(Docs/Design/RocksStrata 48.4절 1). 원본은
-// Engine/SourceArt/Editor/Preview이고 다시 만드는 방법은 그 폴더의 README.ko.md에 있다. 셋 모두
-// `Engine/Config/EngineContent.json5`의 필수 항목이다. 이 값과 표 항목은 그대로 둔다(시험
-// EditorPreviewScene_AssetsAreRequired가 대조한다).
+// Engine/SourceArt/Editor/Preview이고 다시 만드는 방법은 그 폴더의 README.ko.md에 있다. 아래
+// 다섯은 `Engine/Config/EngineContent.json5`의 필수 항목이다. 이 값과 표 항목은 그대로 둔다(시험
+// EditorPreviewAssets_AreRequiredEngineContent가 대조한다).
 namespace rocks::editor {
 
 // `/Engine/Editor/Preview/T_PreviewStudio` — 하늘빛 cubemap이다.

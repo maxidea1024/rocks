@@ -1,11 +1,13 @@
-// Asset preview sky (Docs/Design/RocksStrata chapter 48 AP1): Unlit, isSky, two-sided (seen from
-// inside). Emissive = T_PreviewStudio along -CameraVector in the local space of the sky mesh, times
+// Asset preview sky (Docs/Design/RocksStrata chapter 48 AP1): Unlit, isSky. Only the inside of the
+// sphere is drawn (two-sided, masked by TwoSidedSign), so a camera outside it - orthographic views and
+// far cameras - still sees the asset with the far half of the sky behind it. Emissive = T_PreviewStudio along -CameraVector in the local space of the sky mesh, times
 // Intensity, so turning the mesh turns the sky. Editor-only content under /Engine/Editor (never cooked).
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
   "properties": {
     "usage.vertexInputs": "StaticMesh",
+    "traits.blendMode": "Masked",
     "traits.isSky": true,
     "traits.twoSided": true
   },
@@ -32,7 +34,9 @@
            "properties": {"type": "TextureSampleProperties", "value": {"texture": {"assetId": "a6934670-fbed-42f1-86c9-1a372ce4eee2", "expectedClass": "TextureCube"}, "samplerType": "LinearColor", "samplerSource": "FromTextureAsset"}}},
           {"id": "00000000-0000-0a48-0001-000000000008", "type": "Material.ScalarParameter", "typeVersion": 1, "layout": {"x": -700.0, "y": 240.0},
            "properties": {"type": "ScalarParameterProperties", "value": {"parameterName": "Intensity", "parameterId": "c26f1064-e91c-4c97-8ca3-2244c9d47141", "defaultValue": 0.88}}},
-          {"id": "00000000-0000-0a48-0001-000000000009", "type": "Material.Multiply", "typeVersion": 1, "layout": {"x": -480.0, "y": 0.0}}
+          {"id": "00000000-0000-0a48-0001-000000000009", "type": "Material.Multiply", "typeVersion": 1, "layout": {"x": -480.0, "y": 0.0}},
+          {"id": "00000000-0000-0a48-0001-00000000000a", "type": "Material.TwoSidedSign", "typeVersion": 1, "layout": {"x": -480.0, "y": 300.0}},
+          {"id": "00000000-0000-0a48-0001-00000000000b", "type": "Material.Multiply", "typeVersion": 1, "layout": {"x": -300.0, "y": 300.0}}
         ],
         "edges": [
           {"from": ["00000000-0000-0a48-0001-000000000002", "Result"], "to": ["00000000-0000-0a48-0001-000000000001", "Surface"]},
@@ -42,7 +46,10 @@
           {"from": ["00000000-0000-0a48-0001-000000000006", "Result"], "to": ["00000000-0000-0a48-0001-000000000007", "Coordinates"]},
           {"from": ["00000000-0000-0a48-0001-000000000007", "RGB"], "to": ["00000000-0000-0a48-0001-000000000009", "A"]},
           {"from": ["00000000-0000-0a48-0001-000000000008", "Result"], "to": ["00000000-0000-0a48-0001-000000000009", "B"]},
-          {"from": ["00000000-0000-0a48-0001-000000000009", "Result"], "to": ["00000000-0000-0a48-0001-000000000002", "EmissiveColor"]}
+          {"from": ["00000000-0000-0a48-0001-000000000009", "Result"], "to": ["00000000-0000-0a48-0001-000000000002", "EmissiveColor"]},
+          {"from": ["00000000-0000-0a48-0001-00000000000a", "Result"], "to": ["00000000-0000-0a48-0001-00000000000b", "A"]},
+          {"from": ["00000000-0000-0a48-0001-000000000004", "Result"], "to": ["00000000-0000-0a48-0001-00000000000b", "B"]},
+          {"from": ["00000000-0000-0a48-0001-00000000000b", "Result"], "to": ["00000000-0000-0a48-0001-000000000001", "OpacityMask"]}
         ],
         "comments": [],
         "bookmarks": []

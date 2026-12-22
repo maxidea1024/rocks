@@ -57,7 +57,7 @@
    | 에셋 | 내용 |
    |---|---|
    | `T_PreviewStudio` | 1024 × 512 위도·경도 HDR → TextureCube(면 256, HDR 압축). 생성 스크립트와 값을 README에 적는다 |
-   | `M_PreviewSky` | Unlit, `isSky`, 양면. 하늘 메시의 로컬 방향으로 cube를 표본한다. 하늘은 메시를 돌려서 돌린다. 파라미터는 `Intensity` 하나다(기본 0.88) |
+   | `M_PreviewSky` | Unlit, `isSky`. 구의 안쪽 면만 그린다(양면 + `TwoSidedSign` 마스크). 직교 보기와 먼 원근은 카메라가 구 밖에 있어, 앞쪽 반구를 그리면 대상이 가려진다. 하늘 메시의 로컬 방향으로 cube를 표본한다. 하늘은 메시를 돌려서 돌린다. 파라미터는 `Intensity` 하나다(기본 0.88) |
    | `T_PreviewGrid` | 512 × 512, 한 장이 100 cm, 10 cm마다 가는 선. sRGB, mip 전부 |
    | `M_PreviewFloor` | DefaultLit, 거칠기 0.8. World XY로 격자를 표본한다. 바닥을 움직이거나 키워도 칸 크기가 같다 |
 
@@ -71,16 +71,18 @@
 3. **`EditorPreviewScene`.**
    - `Create(PreviewWorldHost&, const AssetPreviewProfile&)`: World를 만들고 Actor 하나에 directional light, sky light, 하늘 구, 바닥, 범위 없는 후처리를 붙인다. 하나라도 실패하면 World를 놓고 그 오류를 돌려준다. 빛이 빠진 장면을 조용히 쓰지 않는다.
    - `GetWorld()`: 편집기가 여기에 대상 Actor를 놓는다. 대상 컴포넌트는 편집기가 갖고 고친다.
-   - `FitFloor(bounds)`: 바닥을 대상 경계의 아래쪽에 맞춘다. 같은 면이 겹쳐 깜박이지 않게 0.1 cm 내린다. 바닥은 두께 10 cm 원판이고, 지름은 20 m와 대상 반지름의 12배 중 큰 쪽이다. 격자 칸 크기는 그대로다.
+   - `FitToTarget(bounds)`: 바닥과 하늘 구를 대상에 맞춘다. 하늘 구의 지름은 2 km와 대상 반지름의 40배 중 큰 쪽이라 대상이 늘 안에 있다. 바닥은 대상 경계의 아래쪽에 둔다. 같은 면이 겹쳐 깜박이지 않게 0.1 cm 내린다. 바닥은 두께 10 cm 원판이고, 지름은 20 m와 대상 반지름의 12배 중 큰 쪽이다. 격자 칸 크기는 그대로다.
    - `ApplyProfile(profile)`, `SetSkyRotation(degrees)`, `SetLightDirection(pitch, yaw)`, `SetEnvironmentVisible`, `SetFloorVisible`. 하늘 회전은 하늘 메시와 sky light의 cube 각을 함께 돌린다.
    - `UpdateFrame(seconds)`: host의 프레임 갱신이다. 장면이 `Create`에서 등록하고 소멸자에서 뺀다. 편집기가 부르지 않는다.
 4. **`EditorPreviewViewport`.** `EditorViewportView`와 등록 토큰, 안내 글을 묶은 요소다.
-   - `SetTargetBounds(delegate)`·`RequestFrame()`: 편집기가 대상 경계를 답하는 함수를 준다. 로드 전에는 빈 값이다. 경계가 나오는 첫 장면 프레임에 바닥과 카메라를 한 번 맞춘다(시간으로 기다리지 않는다).
+   - `SetTargetBounds(delegate)`·`RequestFrame()`: 편집기가 대상 경계를 답하는 함수를 준다. 로드 전에는 빈 값이다. 크기가 정해지고 경계가 나오는 첫 장면 프레임에 바닥과 카메라를 한 번 맞춘다(시간으로 기다리지 않는다).
    - 재료: `EditorPreviewViewportArgs`(scenes·views·commands·menus)다. `SetScene(scene)`이 view 등록 토큰을 걸고 `SetScene(nullptr)`이 놓는다. 장면은 viewport보다 오래 산다.
    - 처음 방향은 UE 썸네일 궤도 기본값(Pitch −11.25°, Yaw −157.5°)이다. 에셋마다 저장하는 궤도 값은 ST8b가 더한다.
    - 키: 레벨 viewport와 같은 카메라 조작, F(대상 맞추기), K·L 끌기(하늘·빛 회전, 0.22°/픽셀).
    - 툴바: 메뉴 `AssetEditor.PreviewToolbar`의 묶음 `View`다. 편집기는 같은 메뉴에 자기 묶음을 더한다(LOD 메뉴 등).
      - 레벨 viewport와 같은 항목을 `AppendEditorViewportToolbar`가 짓고, 같은 명령을 `MapEditorViewportViewCommands`가 묶는다. 두 viewport는 `EditorViewportToolbarTarget`으로 자기 view를 알린다.
+     - 편집 view로 그린다(`editorView`). 그래야 격자를 받는다. 처음에는 격자를 끈다(바닥이 격자다).
+     - K·L 눌림은 viewport가 초점을 잃으면 푼다(`EditorViewportInteraction::OnViewFocusLost`). 뗌이 오지 않기 때문이다.
      - Show 메뉴에 미리보기만의 명령 둘을 더한다: Toggle Floor(O), Toggle Environment(I). UE 이름·단축키 그대로다.
      - 레벨 viewport의 가운데 끌기 반전 설정은 아직 미리보기에 닿지 않는다. 그 설정이 LevelEditor에 있어서다. 공용 자리로 옮길 때 함께 잇는다.
    - 대상이 없거나 재료가 서지 않았으면 가운데에 글을 보인다. 대상 준비 중이면 "Preparing preview"와 진행 표시를 보인다. 실패하면 그 까닭을 보인다.
@@ -116,7 +118,7 @@
 - AP1: 엔진 콘텐츠 검사, 하늘 cube의 여섯 면·mip, 스크립트를 다시 돌린 결과의 byte 일치.
 - AP2(EditorTests): 재료가 없을 때 `NotReady`, 장면 구성(컴포넌트 다섯·값), 만들기 단계마다 할당 실패 뒤 World가 남지 않음, 바닥 높이, 프로필 적용, K·L 회전, 가린 탭은 view를 내지 않음, 준비 통지에 맞추기 한 번, World가 렌더 재료보다 먼저 부서짐.
 - AP3: 두 판 공존과 교체 순서, Hard로 가리키는 쪽의 함께 바꾸기, 새 판 실패 때 옛 판 유지, 편집본 우선·지우기·지문, 쿠킹 도중 바뀜, 시작 때 폴더 비우기.
-- AP4 self-test(`CheckStaticMeshPreview`): `/Engine/BasicShapes/Cube`를 정적 메시 편집기로 연다. 안내 글이 없고 장면 그림이 있고 콘텐츠 로드가 끝난 뒤(`ShellSceneRendering::IsContentLoading`) 창을 `StaticMeshPreview.ppm`으로 찍는다. 렌더 장면 연결의 World 수가 열 때 하나 늘고 닫은 뒤 되돌아오는지 본다. 바닥·하늘·음영은 이 그림으로 본다.
+- AP4 self-test(`CheckStaticMeshPreview`): `/Engine/BasicShapes/Cube`를 정적 메시 편집기로 연다. 안내 글이 없고 장면 그림이 있고 콘텐츠 로드가 끝난 뒤(`ShellSceneRendering::IsContentLoading`) 창을 `StaticMeshPreview.ppm`으로 찍고, 위에서 본 직교 보기와 격자를 `StaticMeshPreviewTop.ppm`으로 찍는다. 렌더 장면 연결의 World 수가 열 때 하나 늘고 닫은 뒤 되돌아오는지 본다. 바닥·하늘·음영은 이 그림으로 본다.
 - 머티리얼 창 캡처는 AP5가 더한다.
 
 ### 48.8 단계
@@ -139,9 +141,11 @@ ShaderBall 도형은 직접 만든 메시가 있어야 하므로 AP5 뒤로 둔�
 2. 저장 전 변경이 메모리 객체 공유가 아니라 편집본 쿠킹으로 보인다. 쿠킹 시간만큼 늦고, 그동안 옛 모습을 보인다.
 3. 미리보기 World는 `BeginPlay`하지 않는다(UE도 편집 미리보기는 같다). 움직임은 편집기가 진행한다.
 
+4. 프로필의 Sky Light Intensity는 빛에만 적용되고 배경 그림의 밝기는 0.88에 머문다. UE는 둘을 함께 바꾼다. 컴포넌트마다 머티리얼 파라미터를 바꾸는 길이 생기면 맞춘다.
+
 ### 48.10 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 2 | 2026-12-22 | 구현에 맞춤: 하늘은 메시를 돌려 돌림, `WorldSubsystemWithPreview`, 프레임 갱신 등록(`AddFrameClient`), `AssetEditorPreviewArgs`, 바닥 원판 크기, 경계 함수로 맞추기, 레벨 viewport와 툴바·명령 공용, 바닥·하늘 켜고 끄기 명령, 배경색 칸 미룸, 정적 메시 self-test |
+| 2 | 2026-12-22 | 구현에 맞춤: 하늘은 메시를 돌려 돌림, `WorldSubsystemWithPreview`, 프레임 갱신 등록(`AddFrameClient`), `AssetEditorPreviewArgs`, 바닥 원판 크기, 경계 함수로 맞추기, 레벨 viewport와 툴바·명령 공용, 바닥·하늘 켜고 끄기 명령, 배경색 칸 미룸, 정적 메시 self-test. 리뷰 반영: 하늘은 안쪽 면만, 하늘 구 크기, 편집 view로 격자, 초점을 잃으면 K·L 풀기 |
 | 1 | 2026-12-22 | 첫 판: 결정 STD302–STD309, 단계 AP1–AP5 |

@@ -24,7 +24,7 @@ struct AssetPreviewProfile;
 //   if (!scene) { return Result<...>::Failure(scene.Error()); }
 //   auto actor = scene.Value()->GetWorld().SpawnActor<StaticMeshActor>();
 //   ...메시를 넣고 경계를 알면...
-//   (void)scene.Value()->FitFloor(bounds);
+//   (void)scene.Value()->FitToTarget(bounds);
 //
 // 수명: host는 장면보다 오래 산다. viewport는 장면보다 먼저 부순다. 스레드: UI 스레드 전용이다.
 class ROCKS_EDITORVIEWPORT_API EditorPreviewScene final : public PreviewWorldFrameClient {
@@ -32,6 +32,9 @@ public:
     // 바닥 지름의 최솟값(cm)과 대상 반지름에 곱하는 배수다(큰 물체도 바닥 안에 선다).
     static constexpr double MinimumFloorDiameter = 2000.0;
     static constexpr double FloorDiameterPerRadius = 12.0;
+    // 하늘 구 지름의 최솟값(cm)과 대상 반지름에 곱하는 배수다(맞춘 카메라가 구 안에 있다).
+    static constexpr double MinimumSkyDiameter = 200000.0;
+    static constexpr double SkyDiameterPerRadius = 40.0;
 
     // World와 구성요소를 만들고 profile을 적용한 뒤 host의 프레임 갱신을 받는다. 하나라도 실패하면
     // World를 놓고 그 오류를 돌려준다(빛이 빠진 장면을 쓰지 않는다). 오류: 재료가 서지 않음
@@ -86,10 +89,10 @@ public:
         return floorVisible_;
     }
 
-    // 바닥 윗면을 대상 경계의 아래에 두고 대상보다 넉넉히 키운다(격자 칸 크기는 그대로다 —
-    // 머티리얼이 World 좌표로 그린다). 면이 겹쳐 깜박이지 않게 FloorGap만큼 내린다. 오류: 비유한·
-    // 뒤집힌 경계 InvalidArgument.
-    Result<void> FitFloor(const Box<double>& bounds) noexcept;
+    // 바닥과 하늘 구를 대상 경계에 맞춘다. 바닥 윗면은 대상 아래에 두고(면이 겹쳐 깜박이지 않게
+    // 조금 내린다) 대상보다 넉넉히 키운다. 격자 칸 크기는 그대로다(머티리얼이 World 좌표로 그린다).
+    // 하늘 구는 대상이 늘 안에 있게 키운다. 오류: 비유한·뒤집힌 경계 InvalidArgument.
+    Result<void> FitToTarget(const Box<double>& bounds) noexcept;
 
     // 프레임 갱신이다(World::UpdateEditorFrame — host가 그리기 전에 프레임마다 부른다). 실패는 같은
     // 오류가 이어지면 처음 한 번 Error로 남긴다.
@@ -124,6 +127,7 @@ private:
     // 메시·머티리얼을 넣고 그림자·충돌을 끈다(하늘 구·바닥 공통).
     Result<void> SetUpMesh(ObjectHandle component, AssetId mesh, AssetId material) noexcept;
     Result<void> PlaceFloor(double top, double diameter) noexcept;
+    Result<void> ScaleSky(double diameter) noexcept;
 
     Allocator& allocator_;
     PreviewWorldHost& host_;

@@ -34,6 +34,7 @@ constexpr TextLiteral StaticMeshPreviewFailedText =
     Loc("MeshEditor.Preview.LoadFailed",
         "The mesh could not be shown. See the Output Log for details.");
 constexpr StringView StaticMeshPreviewCaptureName = "StaticMeshPreview.ppm";
+constexpr StringView StaticMeshPreviewTopCaptureName = "StaticMeshPreviewTop.ppm";
 // self-test가 메시·셰이더 준비를 기다리는 상한(초)이다(실패 판정만 — 준비 신호로 끝난다).
 constexpr double StaticMeshPreviewReadySeconds = 300.0;
 
@@ -193,7 +194,28 @@ bool StaticMeshPreview::SelfCheck(const PanelSelfCheckContext& context) const no
     }
 
     // 마지막으로 올라온 자원까지 그린 다음 프레임을 찍는다.
-    return context.drawFrames.Execute() && context.capture.Execute(StaticMeshPreviewCaptureName);
+    if (!context.drawFrames.Execute() || !context.capture.Execute(StaticMeshPreviewCaptureName)) {
+        return false;
+    }
+
+    // 위에서 본 직교 화면과 격자다(하늘 구가 메시를 가리지 않고 격자 선이 나와야 한다).
+    EditorViewportView& view = viewport_->View();
+    const bool grid = view.IsGridVisible();
+    const uint64 linesBefore = scenes_->LastEditorElementLines();
+    view.SetViewportType(EditorViewportType::Top);
+    view.SetGridVisible(true);
+    viewport_->RequestFrame();
+    const bool framed = context.drawFrames.Execute() && context.drawFrames.Execute();
+    const bool lines = scenes_->LastEditorElementLines() > linesBefore;
+    const bool captured = framed && context.capture.Execute(StaticMeshPreviewTopCaptureName);
+    view.SetGridVisible(grid);
+    view.SetViewportType(EditorViewportType::Perspective);
+    viewport_->RequestFrame();
+    if (!lines) {
+        Log::Error(LogEditorMesh, "The static mesh preview drew no grid lines");
+    }
+
+    return captured && lines && context.drawFrames.Execute();
 }
 
 } // namespace rocks::editor
