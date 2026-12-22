@@ -12,7 +12,7 @@ SR4를 다섯으로 나눈다. 단계마다 세부 설계 → 구현 → 리뷰�
 |---|---|---|
 | SR4a | consideration 노드와 점수 식, 상태 `weight`·`considerations`, 선택 방식 셋(무작위·가장 높은 utility·utility 비례 무작위) | 10.2–10.6 |
 | SR4b | property function과 그 평가 범위 data(SR4b1), 실행 runtime data(SR4b2) | 10.7–10.8 |
-| SR4c | 여러 frame, Subtree·Linked 상태, 연결 상태의 매개변수(`SubtreeParameterData`), 부모 frame으로 건너가는 property ref | 착수 때 |
+| SR4c | 여러 frame, Subtree·Linked 상태, 연결 상태의 매개변수(`SubtreeParameterData`), 부모 frame으로 건너가는 property ref | 10.9 |
 | SR4d | LinkedAsset 상태, 연결 에셋 override, frame마다 전역 노드·외부 data | 착수 때 |
 | SR4e | 스키마의 선택 규칙(`GetStateSelectionRules` — SRD23이 고정한 값을 스키마가 정한다) | 착수 때 |
 
@@ -181,3 +181,88 @@ binding.target = {moveTask.id, "distance"};
 - 연결 에셋(SR4d)의 frame은 template마다 한 벌을 가진다. 같은 template을 다시 연결하면 같은 값을 쓴다(UE).
 
 **시험**: `StateTreeRuntimeData_*`(상태를 다시 들어가도 남음, Stop 뒤 새 Start는 기본값, 노드 종류마다, 없는 노드의 읽기, 스스로 끝난 뒤와 다시 시작, 같은 template의 실행 둘, 약한 문맥, 할당 실패, 누수, 쓸 수 없는 형식), 저장 왕복.
+
+### 10.9 SR4c — 여러 frame, Subtree·Linked 상태
+
+Subtree는 다른 상태가 함수처럼 부르는 상태 묶음이고, Linked는 그것을 부르는 상태다. 부르는 쪽은 매개변수를 넘기고, 묶음이 Succeeded나 Failed로 끝나면 그 결과로 완료된다.
+
+예: "문 열기"를 순찰과 추격이 함께 쓴다.
+
+```cpp
+openDoor->type = StateTreeStateType::Subtree;    // 매개변수: Door(기본값 비어 있음), Speed(1)
+patrolOpen->type = StateTreeStateType::Linked;
+patrolOpen->linkedSubtree = openDoor->id;
+patrolOpen->parameters = /* Door, Speed의 사본 */;
+patrolOpen->parameterOverrides = {speedId};      // Speed만 바꾼다. Door는 binding이 채운다
+```
+
+나눔: SR4c1은 컴파일과 실행(여러 frame), SR4c2는 매개변수(override·`SubtreeParameterData`·부모 frame으로 이어지는 property ref)다.
+
+| UE 5.8 | Rocks |
+|---|---|
+| `UStateTreeState::LinkedSubtree` | `StateTreeState::linkedSubtree`(대상 상태 id) |
+| `FCompactStateTreeState::LinkedState` | `StateTreeCompactState::linkedState` |
+| `FStateTreeStateParameters::PropertyOverrides` | `StateTreeState::parameterOverrides`(바꾼 매개변수의 id 배열) |
+| `FStateTreeExecutionState::ActiveFrames` | `StateTreeInstanceData::frames_`(예약한 배열) + 경로의 frame 경계 |
+| `FStateTreeExecutionFrame::ActiveStates`(frame마다) | `StateTreeExecutionState::activeStates`(모든 frame을 이은 경로 하나) |
+| `EStateTreeDataSourceType::SubtreeParameterData` | `StateTreeDataSourceType::SubtreeParameterData` |
+| `SelectStateInternal_Linked` | `StateTreeExecutionCore::SelectLinked` |
+| `TriggerTransitions({ .CompletedSubtreeParentFrameIndex })` | `TriggerTransitions` 안의 반복 |
+
+**활성 경로**
+
+- 연결 상태는 늘 자기 frame의 잎이고 그 아래에 다음 frame이 온다. 그래서 모든 frame의 활성 상태는 경로 하나로 이어진다. Rocks는 상태와 event를 이 경로 하나에 두고, frame은 경로의 어디서 시작하는지만 적는다(SRD81). UE의 frame별 배열을 이은 것과 순서가 같다.
+- 상태 실행 id는 frame을 통틀어 하나뿐이다. 재귀는 막으므로(아래) 상태 handle도 경로에 한 번만 나온다. 그래서 지연 전환·delegate·약한 문맥·전환 요청은 지금처럼 id로 찾는다.
+- frame마다 따로인 것: 뿌리, 활성 자리의 시작 번호, 완료 bit, 들어간 마지막 노드 번호. 활성 자리는 경로 순으로 이어지고, 컴파일이 준 자리 번호는 frame의 시작에서 센다.
+- 상한: frame 하나의 깊이는 8(그대로), 경로 전체는 32, frame은 8이다(SRD82). 넘는 선택은 Error 뒤 실패다. `frames_`는 Start가 template이 쓸 수 있는 수만큼(연결 상태가 없으면 1) 예약하므로 실행 중 할당이 없다.
+
+**컴파일**
+
+- 첫 차례는 맨 위 상태와 그 자손이다(지금과 같다). 둘째 차례는 위계 전체를 stack으로 돌며 Subtree를 만나면 부모 없는 상태로 번호를 주고 frame을 연다. 일반 상태 아래의 Subtree도, Subtree 아래의 Subtree도 같다. 편집 부모는 그대로 적어 binding의 볼 수 있는 범위와 "다른 subtree" 판정에 쓴다.
+- 연결 상태의 선택 방식은 `TryEnterState`로 고정하고 스키마에 묻지 않는다. 자식이 있으면 Warning `State Tree ({Asset}) state ({State}) is linked and can't have child states, they are ignored`이고 자식은 번호를 받지 않는다. 그 자식 아래의 Subtree는 둘째 차례가 찾는다.
+- 연결 대상 오류: 빈 id나 없는 상태는 Error `State Tree ({Asset}) state ({State}): Failed to resolve linked subtree '{Target}'`, Subtree가 아니면 Error `State Tree ({Asset}) state ({State}) is linked to '{Target}', which is not a subtree`, 자기나 편집 조상이면 Error `State Tree ({Asset}) state ({State}) is linked to its parent subtree '{Target}', which would create an infinite loop`이다.
+- 전환의 대상이 Subtree면 Warning `State Tree ({Asset}) {Where}: Target state '{Target}' is a subtree. Transitions should not target subtrees directly.`다. 막지는 않는다(UE와 같다). `NextState` 계열은 Subtree 형제를 건너뛴다.
+- 깊이는 frame 뿌리에서 센다.
+
+**선택**
+
+1. 대상의 뿌리를 뿌리로 하는 frame을 소스의 frame에서 위로 찾는다. 찾으면 그 앞 frame들의 상태를 그대로 선택에 넣고 그 frame부터 걷는다. 찾지 못하면 첫 frame의 뿌리를 바꾼다(SRD22). 더 깊은 frame은 찾지 않는다.
+2. 연결 상태가 enter condition을 지나면 자식 대신 연결 대상을 걷는다. 연결 상태가 유지되면(실행 id가 같으면) 아래 frame의 상태도 유지할 수 있고, 새로 들어가면 모두 새로 고른다.
+3. 연결 대상이 이미 선택한 frame의 뿌리면 Error `State Tree ({Asset}) state '{State}' can't recursively enter subtree '{Target}'` 뒤 그 연결 상태는 실패다. 부모는 다음 자식을 시도한다.
+
+- 새로 여는 frame의 상태는 옛 frame의 instance를 읽지 않는다. 같은 Subtree가 활성이어도 연결 상태를 새로 들어가면 그 안의 condition은 소스가 없는 것으로 본다(UE와 같다).
+- `NextSelectableSibling` fallback은 1에서 frame을 찾았으면 쓴다(SRD83).
+
+**들어가기·나가기·Tick**
+
+- 순서는 경로 순(들어가기·Tick)과 그 역순(나가기·상태 완료)이다. frame의 첫 상태에 들어갈 때 frame을 열고, 그 상태에서 나온 뒤 frame을 없앤다. 전역 노드는 첫 frame에만 있다(SR4d 전까지).
+- 연결 상태는 들어갈 때(유지 포함) 매개변수 묶음을 다시 복사한다. 앞 상태의 task가 바꾼 값을 아래 frame이 보게 하기 위해서다. 나가기 처음의 전체 복사에도 든다.
+- task가 하나도 없는 활성 경로는 경로의 마지막 상태가 끝난다. Tick에서 한 상태가 실패하면 그 뒤 상태의 매개변수 복사도 하지 않는다. UE는 다음 frame의 것은 복사하지만, 그 값을 읽는 노드는 그 Tick에 불리지 않는다.
+- `StateCompleted`와 `ActiveStates()`는 이은 경로 전체를 준다. UE는 그 노드의 frame 것만 준다.
+
+**전환**
+
+- 판정 순서는 경로의 잎에서 뿌리로, 끝에 전역 task다. 완료 전환은 뿌리에서 처음 만난 완료된 상태에서 시작해 위로 올라가며, 부모 frame도 이어서 본다.
+- 대상이 Succeeded·Failed·Stopped인 전환이 둘째 frame부터 나오면 tree를 끝내지 않는다. 그 frame을 부른 연결 상태를 그 결과로 끝내고, 부모 frame까지만 놓고 판정을 다시 한다. 이때 연결 상태의 완료 전환이 돈다. 이 반복 동안 event와 알림은 비우지 않는다. 뿌리 선택이 실패해 tree를 끝낼 때는 하지 않는다.
+- 다시 판정할 때 부모 frame의 전환 task와 전역 task는 한 번 더 불린다(UE와 같다).
+
+**매개변수(SR4c2)**
+
+- Subtree의 매개변수는 부르는 쪽이 채우므로 binding의 대상이 될 수 없다. Error `State Tree ({Asset}) {Owner}: subtree parameters can't be bound, the linked state provides them`이다.
+- 연결 상태의 매개변수는 컴파일이 Subtree의 서술과 기본값에서 만들고, `parameterOverrides`에 든 id의 값만 `parameters`에서 가져온다. 편집기가 `parameters`의 서술을 늦게 고쳐도 결과의 배치는 늘 Subtree와 같다. override의 id가 Subtree에 없거나 값을 옮길 수 없으면 Warning `State Tree ({Asset}) state ({State}) parameter override {Id} does not match subtree '{Target}'. The default value is used`다(SRD84).
+- 연결 상태의 매개변수에는 binding을 걸 수 있다(`parametersId`가 대상). binding은 override보다 나중이므로 override한 값도 덮는다.
+- Subtree 안의 노드가 읽는 소스는 `SubtreeParameterData`다. frame이 연결 상태 아래면 그 연결 상태의 묶음(고르는 중이면 선택의 것 먼저)이고, 아니면(태그로 시작했거나 전환이 바로 골랐다) Subtree 자신의 기본값 자리다. 연결 상태 아래의 Subtree는 자기 자리를 만들지 않는다.
+- 연결 상태의 매개변수에 든 property ref는 부르는 쪽의 값을 가리킨다. Subtree 안의 노드 ref가 그 ref에 묶이면 부르는 frame에서 푼다. 세부는 SR4c2 착수 때 8.7절에 더한다.
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| SRD81 | 모든 frame의 활성 상태를 경로 하나에 이어 두고 frame은 시작 번호만 가진다 | 연결 상태는 늘 잎이라 잃는 것이 없다. 선택·나가기·전환이 frame 하나일 때와 같은 loop로 돈다 |
+| SRD82 | 활성 경로는 32개, frame은 8개까지다 | UE는 frame 수를 막지 않고 배열을 늘린다. 실행 중 할당을 없애고 agent 하나의 크기를 묶는다. 넘으면 Error로 알린다 |
+| SRD83 | fallback은 대상의 frame을 찾았으면 늘 쓴다 | UE는 찾은 frame이 첫 frame이고 소스가 더 깊으면 fallback을 건너뛴다. `TargetFrameID`를 한 frame 늦게 정하는 구현의 결과이고, 주석이 말하는 뜻(새 frame을 고를 때만 뺀다)과 다르다 |
+| SRD84 | 맞지 않는 override는 Warning 뒤 기본값이다 | UE는 편집기가 조용히 지운다. Subtree의 매개변수를 고친 뒤 부르는 쪽을 열지 않아도 컴파일은 되고, 빠진 값은 보인다 |
+
+**시험**
+
+- 컴파일(`StateTreeLinkedCompile_*`): 번호 순서(둘째 차례의 stack 순), 일반 상태 아래와 Subtree 아래의 Subtree, frame 표, 자식 있는 연결 상태, 연결 오류 셋, Subtree로 가는 전환, `NextState`가 건너뜀, 볼 수 있는 소스, 스키마 제한, 저장 왕복.
+- 실행(`StateTreeLinked_*`): 들어가기·나가기 순서와 변화 종류, 연결 상태 유지와 새로 들어가기, 같은 Subtree를 두 상태가 차례로 부름, 세 frame, 재귀, frame·경로 상한, 부모 frame으로 가는 전환과 fallback, 완료 전파(성공·실패·중첩·부모에 완료 전환 없음), 전환 우선순위, 지연·delegate·event·약한 문맥, 태그로 Subtree에서 시작, 새 frame의 condition이 옛 값을 읽지 않음, 할당 실패, 누수.
+- 매개변수(`StateTreeLinkedParameter_*`): 기본값·override·binding, Tick 복사, 고르는 중의 값, 연결 없이 시작, 맞지 않는 override, property ref 연쇄.

@@ -186,6 +186,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 36(2026-12-22): SR4c 여러 frame·Subtree·Linked 상태 설계(10.9절, SRD81–SRD84) — 활성 경로 하나와 frame 경계, 선택·완료 전파, 연결 상태의 매개변수. SR4c1(실행)과 SR4c2(매개변수)로 나눈다.
 - 개정 35(2026-12-22): SR4b2 실행 runtime data 설계·구현(10.8절) — 상태에 드나들어도 남고 tree가 스스로 끝난 뒤에도 다음 Start·Stop까지 읽히는 노드의 값.
 - 개정 34(2026-12-22): SR4b1 property function 설계·구현(10.7절) — 에셋의 함수 목록과 binding 소스 id, 복사 앞의 함수 실행, 소스 실패의 전파, 결정 SRD77–SRD80. 3·5·7장 반영.
 - 개정 33(2026-12-22): SR4 나눔과 SR4a 설계·구현(10장) — consideration 노드와 점수 식, 상태 `weight`, 무작위·가장 높은 utility·utility 비례 선택, 결정 SRD74–SRD76. 3·4·7장 반영.
