@@ -84,17 +84,32 @@ struct HoleScene {
 
     // 주인 component의 forcedLod를 편집한다(관찰자가 보는 편집).
     bool Edit(int64 number) noexcept {
-        World& world = editor.GetWorld();
-        auto lease = world.Objects().Types().Acquire(ObjectTypeIdOf<TerrainComponent>());
-        PropertyPathBuffer path;
-        if (!lease || !ParsePropertyPath(lease.Value(), StringView("forcedLod"), path)) {
-            return false;
-        }
-
         FieldValue value(editor.allocator);
         value.kind = ValueKind::Int32;
         value.signedInteger = number;
-        const ObjectHandle targets[] = {editor.scene.component};
+        return EditOne(editor.scene.component, ObjectTypeIdOf<TerrainComponent>(), "forcedLod",
+                       value);
+    }
+
+    // 주인 proxy의 negativeZBoundsExtension을 편집한다.
+    bool EditProxy(float number) noexcept {
+        FieldValue value(editor.allocator);
+        value.kind = ValueKind::Float32;
+        value.float32 = number;
+        return EditOne(editor.scene.owner, ObjectTypeIdOf<TerrainProxy>(),
+                       "negativeZBoundsExtension", value);
+    }
+
+    bool EditOne(ObjectHandle object, const TypeId& type, StringView field,
+                 const FieldValue& value) noexcept {
+        World& world = editor.GetWorld();
+        auto lease = world.Objects().Types().Acquire(type);
+        PropertyPathBuffer path;
+        if (!lease || !ParsePropertyPath(lease.Value(), field, path)) {
+            return false;
+        }
+
+        const ObjectHandle targets[] = {object};
         return EditField(world.Objects(), world.Access(), targets, path.View(), value,
                          EditChangeKind::Committed, EditOrigin::User)
             .IsOk();
@@ -192,6 +207,20 @@ TEST(TerrainEditor_HoleCheckWaitsForEdits) {
     CHECK(!scene.holes.Tick(1));
     REQUIRE(drag.Value().Cancel());
     CHECK(scene.holes.Tick(1));
+
+    // 렌더 자료 처리가 없어도 취소만으로 다시 본다.
+    scene.SetHole(component, false);
+    auto cancelled =
+        InteractiveEdit::Begin(world.Objects(), world.Access(), {objects, items, EditOrigin::Tool});
+    REQUIRE(cancelled);
+    REQUIRE(cancelled.Value().Cancel());
+    CHECK(!scene.holes.Tick(1) && scene.holes.InvisibleCount() == 0);
+
+    // 지형 proxy의 편집도 본다.
+    scene.SetHole(component, true);
+    CHECK(!scene.holes.Tick(1));
+    REQUIRE(scene.EditProxy(1.0f));
+    CHECK(scene.holes.Tick(1));
     CHECK(scene.editor.EditorErrors() == 0 && scene.editor.EditorWarnings() == 0);
     scene.holes.Detach();
     REQUIRE(world.Shutdown());
@@ -218,8 +247,35 @@ TEST(TerrainEditor_HoleCheckWarnsOncePerUnreadableMaterial) {
     REQUIRE(scene.editor.GetWorld().Shutdown());
 }
 
-// 셸 알림의 내용이다. 셸 목록이 없으면 띄우지 못하고, 다음에 다시 시도한다(알림이 목록에 쌓이는
-// 것은 창이 있어야 한다).
+// 볼 수 없는 component 하나가 다른 component의 알림을 막지 않는다. Warning은 새로 생겼을 때
+// 한 번이다.
+TEST(TerrainEditor_HoleCheckSkipsBrokenComponents) {
+    HoleScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle broken = scene.editor.scene.component;
+    scene.SetHole(broken, true);
+    scene.SetHole(scene.editor.scene.regionComponent, true);
+    int32 quads = 0;
+    const auto setQuads = [&](int32 value) noexcept {
+        CHECK(scene.editor.GetWorld().With<TerrainComponent>(
+            broken, [&](TerrainComponent& component) noexcept {
+                quads = component.subsectionSizeQuads;
+                component.subsectionSizeQuads = value;
+            }));
+    };
+    setQuads(0);
+    CHECK(scene.holes.Tick(1) && scene.holes.InvisibleCount() == 1);
+    CHECK(scene.editor.EditorWarnings() == 1);
+    CHECK(!scene.holes.Tick(2) && scene.editor.EditorWarnings() == 1);
+    setQuads(quads);
+    CHECK(scene.holes.Tick(3) && scene.holes.InvisibleCount() == 2);
+    CHECK(scene.editor.EditorWarnings() == 1 && scene.editor.EditorErrors() == 0);
+    scene.holes.Detach();
+    REQUIRE(scene.editor.GetWorld().Shutdown());
+}
+
+// 셸 알림의 내용이다. 셸 목록이 없으면 그 알림은 버린다(알림이 목록에 쌓이는 것은 창이 있어야
+// 한다).
 TEST(TerrainEditor_HoleNoticeContent) {
     const ui::NotificationInfo info = TerrainEditorHoleNotice::MakeInfo();
     CHECK(info.text.SourcePattern() ==

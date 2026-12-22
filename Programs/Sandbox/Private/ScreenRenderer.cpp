@@ -433,6 +433,16 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
         return false;
     }
 
+    ScreenTerrainShadowDraws terrainShadows;
+    for (const render::TerrainDrawRecord& draw : scenes_.LastFrameTerrainDraws()) {
+        if (draw.pass == render::MeshPass::ShadowDepth ||
+            draw.pass == render::MeshPass::ShadowMaterial) {
+            ++(draw.shadowCache ? terrainShadows.cache : terrainShadows.atlas);
+        }
+    }
+
+    terrainShadowCacheDraws_ += terrainShadows.cache;
+    terrainShadows.cacheTotal = terrainShadowCacheDraws_;
     ++stats_.framesRendered;
     stats_.presents += graph.Stats().presents;
     stats_.devicePresents += device.PresentCount() - presentsBefore;
@@ -442,6 +452,7 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
         if (pixels.TryResize(bytes) && device.ReadPixels(capture, pixels.View())) {
             captureWidth_ = width_;
             captureHeight_ = height_;
+            capturedTerrainShadows_[slot] = terrainShadows;
             ++stats_.captures;
         }
     }

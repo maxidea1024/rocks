@@ -77,6 +77,7 @@
 #if SANDBOX_EDITOR_SOURCE
 #include "MaterialShowcaseSupply.h"
 #include "SandboxEditorSource.h"
+#include "TerrainHolesShowcase.h"
 
 #include <GraphicsTypes/GraphicsBackend.h>
 #endif
@@ -389,6 +390,14 @@ public:
         supplyConnection_ = connection;
     }
 
+    // 소스 쇼케이스를 붙인다(Docs/Design/Terrain 14.7.4절). 장면 연결이 열린 뒤 부르고, 그 뒤
+    // EndFrame마다 화면 SubmitFrame 앞에서 부른다. showcase·connection은 hook보다 오래 산다.
+    void AttachSourceShowcase(SourceShowcase* showcase,
+                              const RenderSceneConnection* connection) noexcept {
+        sourceShowcase_ = showcase;
+        sourceConnection_ = connection;
+    }
+
     // 공급 판정 캡처가 계획한 프레임(S + K + 1)에 종료를 요청했는가다. 거짓이면 상한·창 닫기·종료
     // 요청으로 그 전에 끝났다.
     bool SupplyExitRequested() const noexcept {
@@ -551,6 +560,9 @@ public:
                 }
             }
 
+#if SANDBOX_EDITOR_SOURCE
+            UpdateSourceShowcase(engine);
+#endif
             screen_->SubmitFrame(options_.client);
         }
 
@@ -786,6 +798,31 @@ private:
     }
 
 #endif
+#if SANDBOX_EDITOR_SOURCE
+    // 소스 쇼케이스의 프레임 끝 일을 부른다. World가 없으면(맵 여는 중) 건너뛴다.
+    void UpdateSourceShowcase(Engine& engine) noexcept {
+        if (sourceShowcase_ == nullptr || sourceConnection_ == nullptr) {
+            return;
+        }
+
+        ++sourceShowcaseFrames_;
+        (void)options_.client->WithInstance([&](GameInstance& instance) noexcept {
+            World* world = instance.CurrentWorld();
+            if (world == nullptr) {
+                return;
+            }
+
+            const bool busy =
+                options_.editorSource != nullptr && options_.editorSource->HasPendingWork();
+            const SourceShowcaseFrame frame{*world, *sourceConnection_,   shaders::Host(), *screen_,
+                                            busy,   sourceShowcaseFrames_};
+            if (sourceShowcase_->Update(frame)) {
+                engine.RequestExit();
+            }
+        });
+    }
+
+#endif
     static void PumpWindow(void* raw) noexcept {
         auto* self = static_cast<HostLoopBridge*>(raw);
         if (self->options_.window != nullptr) {
@@ -831,6 +868,10 @@ private:
     // 공급 판정 캡처의 종료 프레임(S + K + 1)이다. 0이면 아직 가라앉지 않았다.
     uint64 supplyExitFrame_ = 0;
     bool supplyExitRequested_ = false;
+    // 소스 쇼케이스와 그 장면 연결, 붙인 뒤의 프레임 수다. 붙이지 않았으면 null이다.
+    SourceShowcase* sourceShowcase_ = nullptr;
+    const RenderSceneConnection* sourceConnection_ = nullptr;
+    uint64 sourceShowcaseFrames_ = 0;
 #endif
 };
 
@@ -1236,6 +1277,12 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         game.showcaseMaterials = &showcaseMaterials;
     }
 
+    // 지형 구멍 장면(Docs/Design/Terrain 14.7.4절)은 화면을 남기는 실행이면 판정까지 한다.
+    // World보다 오래 산다.
+    TerrainHolesShowcase terrainHoles(allocator, options.capturePath != nullptr);
+    SourceShowcase* const sourceShowcase =
+        options.showcase == SandboxShowcase::TerrainHoles ? &terrainHoles : nullptr;
+    game.sourceShowcase = sourceShowcase;
 #endif
     // 플레이어 화면 layer(51.5절 — GameViewportUiSubsystem과 함께 넣는다).
     game.config.localPlayerSubsystems = Span<const LocalPlayerSubsystemType>(playerSubsystems);
@@ -1281,6 +1328,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     if (supplyCapture) {
         hookOptions.captureAtFrame = 0;
         hookOptions.captureAfterSupply = options.captureAfterSupply;
+    }
+
+    // 소스 쇼케이스는 capture를 스스로 요청한다.
+    if (sourceShowcase != nullptr) {
+        hookOptions.captureAtFrame = 0;
     }
 #endif
 
@@ -1520,6 +1572,17 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         bridge.AttachShowcaseSupply(&showcaseSupply, sceneConnection.Get());
     }
 
+    if (sourceShowcase != nullptr) {
+        if (!sceneConnection) {
+            Log::Error(LogSandboxHost, "This showcase needs the window render path and its render "
+                                       "scene connection");
+            (void)engine.Shutdown();
+            return 1;
+        }
+
+        bridge.AttachSourceShowcase(sourceShowcase, sceneConnection.Get());
+    }
+
 #endif
     // 렌더 경로가 열리지 않았으면 첫 프레임을 기다리지 않고 Shaders 단계를 닫는다.
     if (shaderStepDeclared && !screenHost) {
@@ -1643,6 +1706,10 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                        counts.failed);
             exitCode = 1;
         }
+    }
+
+    if (sourceShowcase != nullptr && !sourceShowcase->Finish(screenHost->Renderer())) {
+        exitCode = 1;
     }
 
 #endif

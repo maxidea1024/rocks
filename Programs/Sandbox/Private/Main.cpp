@@ -68,6 +68,11 @@
 //                                  --showcase materials는 기본 맵 대신 머티리얼 쇼케이스 맵을
 //                                  채운다(Docs/Design/MaterialSystem 20장). asset.cooked_root를
 //                                  주지 않으면 TestContent 쿠킹을 쓰고, 그 쿠킹이 없으면 실패다.
+//                                  --showcase terrain-holes는 지형 구멍 장면이다(Docs/Design/
+//                                  Terrain 14.7.4절 — --editor-source·--window가 있어야 한다).
+//                                  --capture를 주면 구멍과 충돌, 캐시한 그림자를 판정하고 스스로
+//                                  끝낸다(--frames는 상한이라 꼭 준다, 어긋나면 종료 1). 사용자가
+//                                  주지 않았으면 --set=render.shadow.csm_caching=1을 넣는다.
 //                                  --sky hdri는 대기 하늘 대신 HDRI 돔·지정 cube sky light·HDRI 해
 //                                  directional을 둔다(Docs/Design/Renderer 28.10.2절 — 기본
 //                                  atmosphere, 쇼케이스는 기본 hdri — MaterialSystem 20.20절,
@@ -162,7 +167,7 @@ int Usage() noexcept {
             "[--export-sparks-dictionary <path>] "
             "[--camera-path rotate|fast|cut|cut-reference] "
             "[--showcase materials [--showcase-tour | --showcase-focus <name> "
-            "[--showcase-focus-recolor]]] "
+            "[--showcase-focus-recolor]] | --showcase terrain-holes] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "
             "[--config <file>] [--culture=<tag>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
@@ -173,6 +178,9 @@ int Usage() noexcept {
 constexpr StringView CookedRootSetting = "--set=asset.cooked_root=";
 // 에디터 에셋 소스 모드 인자의 앞부분이다(뒤가 프로젝트 디렉터리).
 constexpr StringView EditorSourcePrefix = "--editor-source=";
+// 지형 구멍 장면이 켜는 해 그림자 캐시 설정 인자와 그 앞부분이다.
+constexpr StringView CsmCachingSetting = "--set=render.shadow.csm_caching=";
+constexpr StringView CsmCachingOnSetting = "--set=render.shadow.csm_caching=1";
 // --inject-key-at-frame을 받는 횟수다(EngineHostOptions::injectKeyAtFrames).
 constexpr rocks::usize InjectKeyFrameCount = 2;
 
@@ -415,11 +423,20 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.previewPlacement.scale = rocks::Vec3d(values[6], values[6], values[6]);
             previewGiven = true;
         } else if (Is(argument, "--showcase") && hasValue) {
-            if (!Is(arguments[++index], "materials")) {
+            const StringView showcase = arguments[++index];
+            if (Is(showcase, "materials")) {
+                options.showcase = sandbox::SandboxShowcase::Materials;
+            } else if (Is(showcase, "terrain-holes")) {
+#if SANDBOX_EDITOR_SOURCE
+                options.showcase = sandbox::SandboxShowcase::TerrainHoles;
+#else
+                fprintf(stderr, "error: --showcase terrain-holes needs the SandboxSource target "
+                                "outside Release builds\n");
+                return 2;
+#endif
+            } else {
                 return Usage();
             }
-
-            options.showcase = sandbox::SandboxShowcase::Materials;
         } else if (Is(argument, "--sky") && hasValue) {
             skyGiven = true;
             const StringView sky = arguments[++index];
@@ -513,6 +530,32 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
+    // 지형 구멍 장면은 소스 모드의 창 렌더 경로에서만 돌고 하늘·미리보기 메시·캡처 프레임을 받지
+    // 않는다(지형 14.7.4절 — 장면이 스스로 정한다). 화면을 남기는 실행은 프레임 상한이 있어야 한다.
+    if (options.showcase == sandbox::SandboxShowcase::TerrainHoles) {
+        if (options.editorSourceProject == nullptr || !options.window || !options.render ||
+            options.captureFrame != 0 || options.captureAfterHudReady != 0 || options.hud ||
+            skyGiven || previewGiven || (options.capturePath != nullptr && !framesGiven)) {
+            return Usage();
+        }
+
+        bool cachingGiven = false;
+        for (rocks::usize index = 0; index < settingCount; ++index) {
+            cachingGiven |= settingArguments[index].StartsWith(
+                CsmCachingSetting, rocks::StringComparison::CaseSensitive);
+        }
+
+        if (!cachingGiven) {
+            if (settingCount == MaxSettingArguments) {
+                fprintf(stderr, "error: --showcase terrain-holes could not turn on the shadow "
+                                "cache setting\n");
+                return 1;
+            }
+
+            settingArguments[settingCount++] = CsmCachingOnSetting;
+        }
+    }
+
     // 게임 HUD는 창 렌더 경로가 있는 엔진 실행에서만 쓴다(UiToolkit 51.5절). HUD 입력 모드 시험은
     // --hud가 있어야 한다(51.6절 "UG2b 세부").
     if (options.hud && (!engine || !options.window || !options.render)) {
@@ -578,13 +621,13 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     rocks::SystemAllocator showcaseAllocator;
     rocks::String showcaseCookedRoot(showcaseAllocator);
     // 자동 투어는 쇼케이스 맵에만 있다(20.12절).
-    if (options.showcaseTour && options.showcase == sandbox::SandboxShowcase::None) {
+    if (options.showcaseTour && options.showcase != sandbox::SandboxShowcase::Materials) {
         return Usage();
     }
 
     // 전시물 바로 보기도 쇼케이스 맵에만 있고, 투어와 같이 줄 수 없다(20.23절).
     if (options.showcaseFocus &&
-        (options.showcase == sandbox::SandboxShowcase::None || options.showcaseTour)) {
+        (options.showcase != sandbox::SandboxShowcase::Materials || options.showcaseTour)) {
         return Usage();
     }
 
@@ -594,7 +637,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     }
 
     // 쇼케이스는 --sky를 주지 않으면 HDRI 하늘이다(MaterialSystem 20.20절 — 사용자 요청).
-    const bool showcaseMap = options.showcase != sandbox::SandboxShowcase::None;
+    const bool showcaseMap = options.showcase == sandbox::SandboxShowcase::Materials;
     if (showcaseMap && !skyGiven) {
         options.sky = sandbox::SandboxSky::Hdri;
     }

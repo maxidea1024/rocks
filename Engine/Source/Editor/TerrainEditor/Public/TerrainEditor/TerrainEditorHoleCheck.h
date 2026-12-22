@@ -67,7 +67,7 @@ public:
 
     // 마지막으로 보았을 때 구멍이 보이지 않던 component 수다.
     usize InvisibleCount() const noexcept {
-        return invisible_.Count();
+        return found_.invisible.Count();
     }
 
     // EditObserver다. OnBeforeEdit는 아무것도 하지 않는다.
@@ -83,15 +83,28 @@ private:
     // batch에 지형 proxy나 component가 있으면 다시 볼 것으로 둔다.
     void NoteEdit(const EditBatch& batch) noexcept;
 
-    // 지금 구멍이 보이지 않는 component와 읽지 못한 머티리얼을 모은다.
-    Result<void> Collect(ComponentSet& invisible, MaterialSet& unreadable) noexcept;
+    // 한 번 본 결과다.
+    struct Findings {
+        // 구멍이 보이지 않는 component다.
+        ComponentSet invisible;
+        // 조합을 만들지 못해 보지 못한 component다.
+        ComponentSet unchecked;
+        // 읽지 못한 머티리얼이다.
+        MaterialSet unreadable;
+
+        Findings() noexcept;
+        void Clear() noexcept;
+    };
+
+    // 지금 상태를 found에 모은다. 앞 결과(found_)에 없던 문제만 Warning을 남긴다. component나
+    // 머티리얼 하나의 실패는 그것만 빼고 이어 가며, 할당 실패만 전체의 실패다.
+    Result<void> Collect(Findings& found) noexcept;
 
     World& world_;
     const editor::TransactionHistory& history_;
     TerrainHoleMaterialSource& materials_;
     EditObservers* observers_ = nullptr;
-    ComponentSet invisible_;
-    MaterialSet unreadable_;
+    Findings found_;
     // 마지막으로 본 렌더 자료 처리 번호다.
     uint64 checkedRenderCount_ = 0;
     bool changed_ = true;

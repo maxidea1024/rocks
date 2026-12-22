@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ScreenTerrainShadowDraws.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
@@ -241,6 +243,11 @@ public:
         return captured_[slot < captured_.Size() ? slot : 0];
     }
 
+    // 그 자리의 마지막 capture 프레임이 지형을 그림자에 그린 수다(capture가 없었으면 모두 0).
+    const ScreenTerrainShadowDraws& CapturedTerrainShadowDraws(uint32 slot) const noexcept {
+        return capturedTerrainShadows_[slot < MaxCaptureSlots ? slot : 0];
+    }
+
     uint32 CaptureWidth() const noexcept {
         return captureWidth_;
     }
@@ -329,6 +336,9 @@ private:
     uint32 tonemapTextureSlot_ = graphics::MaxResourceSlots;
     uint32 inspectorTextureSlots_[InspectorKindCount] = {};
     Array<Array<uint8>> captured_;
+    // capture 자리마다의 지형 그림자 그리기 수와, 지금까지 캐시에 그린 수의 합이다.
+    ScreenTerrainShadowDraws capturedTerrainShadows_[MaxCaptureSlots];
+    uint64 terrainShadowCacheDraws_ = 0;
     uint32 captureWidth_ = 0;
     uint32 captureHeight_ = 0;
     ScreenRendererStats stats_;

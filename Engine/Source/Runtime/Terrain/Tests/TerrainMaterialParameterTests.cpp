@@ -284,6 +284,10 @@ TEST(Terrain_MaterialParametersRecoverFromFailures) {
     REQUIRE(scene.SetWetness(ParameterWetter));
     CHECK(scene.Drawn(0, 0) == nullptr && scene.Drawn(1, 0) != nullptr);
     CHECK(scene.rig.logs.Errors() == 1);
+    // 계속 실패하는 동안 값을 되풀이해 주어도 같은 Error를 다시 남기지 않는다.
+    REQUIRE(scene.SetWetness(ParameterWet) && scene.rig.Tick());
+    REQUIRE(scene.SetWetness(ParameterWetter) && scene.rig.Tick());
+    CHECK(scene.Drawn(0, 0) == nullptr && scene.rig.logs.Errors() == 1);
     scene.rig.materials.failCreate = false;
     REQUIRE(scene.SetWetness(ParameterWetter));
     REQUIRE(scene.rig.Tick());

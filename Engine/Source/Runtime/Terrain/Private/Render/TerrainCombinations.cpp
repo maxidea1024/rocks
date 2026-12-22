@@ -84,11 +84,11 @@ Result<void> TerrainCombinations::Build(const TerrainCombinationSource& source,
     sources.materials.Clear();
     sources.lodToMaterial.Clear();
     layers.Clear();
+    masksHoles = false;
     if (!TerrainSizing::IsValidSubsectionSizeQuads(subsectionSizeQuads)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    masksHoles = false;
     const bool holes = source.HasHoles();
     const AssetId holeMaterial = !source.componentHoleMaterial.IsNull()
                                      ? source.componentHoleMaterial

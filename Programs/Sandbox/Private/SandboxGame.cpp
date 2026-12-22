@@ -4,6 +4,8 @@
 #include "SandboxPadSettings.h"
 #include "SandboxSounds.h"
 #include "SandboxSpawn.h"
+#include "SandboxTestAssets.h"
+#include "SourceShowcase.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -21,6 +23,9 @@
 #include <Gameplay/PlayerController.h>
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <Physics/PhysicsWorldSubsystem.h>
+#if SANDBOX_EDITOR_SOURCE
+#include <Terrain/World/TerrainWorldSubsystem.h>
+#endif
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
@@ -403,15 +408,6 @@ public:
     }
 };
 
-// 기본 맵: 원점의 PlayerStart 하나.
-// 시험 콘텐츠 정적 메시다(Programs/Sandbox/TestContent/Content/Meshes — rocks-43 교환 임포트).
-// 쿠킹에 없으면(엔진 전용 쿠킹) 메시 로드가 Warning을 남기고 그리지 않는다.
-constexpr AssetId SandboxCubeMesh{Guid{0x47af4bbbfb354535ull, 0x956f52a01b8ca40aull}};
-constexpr AssetId SandboxPlaneMesh{Guid{0x74d9c9a9762f436aull, 0xaa3460b541a78ff7ull}};
-// DefaultLit 상수 머티리얼이다(Programs/Sandbox/TestContent/Content/Materials/M_LitConstant —
-// Renderer 24.5절 RS1d·RS1e).
-constexpr AssetId SandboxLitMaterial{Guid{0x11402a51dd1d41ebull, 0x9a5307fe364c439dull}};
-
 // 기본 맵: 원점의 PlayerStart 하나와 카메라(+X를 본다) 앞 정적 메시 둘(DefaultLit cube·DefaultLit
 // 바닥 plane), 광원 셋(Movable — 동적 그림자)(RS1e 24.5절 — 위에서 비스듬히 내리쬐는
 // directional(pitch −46°, yaw 25°), cube 왼쪽 앞 point, 오른쪽 위에서 cube를 비추는 spot). 기본
@@ -421,6 +417,10 @@ constexpr AssetId SandboxLitMaterial{Guid{0x11402a51dd1d41ebull, 0x9a5307fe364c4
 // 채운다(Docs/Design/MaterialSystem 20장).
 Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept {
     const auto& game = *static_cast<const SandboxGame*>(context);
+    if (game.sourceShowcase != nullptr) {
+        return game.sourceShowcase->Populate(world);
+    }
+
     if (game.showcase == SandboxShowcase::Materials) {
         return PopulateMaterialShowcase(world, game.showcaseTour, game.sky, game.showcaseFocus,
                                         game.showcaseRecolor, game.showcaseMaterials);
@@ -510,6 +510,10 @@ SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowca
     worldSubsystems[5] = rocks::NavigationWorldSubsystem::Type();
     // World 디버그 그리기(Docs/Design/Renderer 39.5d절 RS13d1 — DrawDebug*)다.
     worldSubsystems[6] = rocks::LineBatchSubsystem::Type();
+#if SANDBOX_EDITOR_SOURCE
+    // 지형 색인(Docs/Design/Terrain 2.7절)이다.
+    worldSubsystems[7] = rocks::TerrainWorldSubsystem::Type();
+#endif
     config.worldSubsystems = rocks::Span<const rocks::WorldSubsystemType>(worldSubsystems);
     config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();
     config.defaultMap.name = "Main";

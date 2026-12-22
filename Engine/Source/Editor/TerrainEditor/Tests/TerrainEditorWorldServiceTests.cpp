@@ -719,6 +719,30 @@ TEST(TerrainEditor_WorldServiceInvisibleHoles) {
     setup.services.NotifyPackagesChanged(changed);
     setup.services.Tick();
     CHECK(notices == 1);
+
+    // 칠이 렌더 자료를 예약하면 다른 알림이 없어도 처리한 tick에 본다. heightmap만 예약해 시험이
+    // 넣은 배치를 병합이 바꾸지 않게 한다.
+    const auto setHole = [&](bool painted) noexcept {
+        return world.With<TerrainComponent>(
+            setup.spawned.component, [painted](TerrainComponent& value) noexcept {
+                value.weightmapLayerAllocations.Clear();
+                if (painted) {
+                    TerrainWeightmapAllocation hole(TerrainAllocator());
+                    hole.layerInfo.asset = EngineTerrainHoleLayerId;
+                    CHECK(value.weightmapLayerAllocations.TryPushBack(Move(hole)));
+                }
+            });
+    };
+    REQUIRE(setHole(false));
+    REQUIRE(setup.Subsystem().RequestRenderHeightmap(OpsTerrainGuid(), setup.spawned.component));
+    setup.services.Tick();
+    CHECK(notices == 1 && holes->InvisibleCount() == 0);
+    REQUIRE(setHole(true));
+    setup.services.Tick();
+    CHECK(notices == 1);
+    REQUIRE(setup.Subsystem().RequestRenderHeightmap(OpsTerrainGuid(), setup.spawned.component));
+    setup.services.Tick();
+    CHECK(notices == 2 && holes->InvisibleCount() == 1);
     setup.token.Reset();
     CHECK(setup.service.FindHoleCheck(world) == nullptr);
     CHECK(setup.EditorErrors() == 0);

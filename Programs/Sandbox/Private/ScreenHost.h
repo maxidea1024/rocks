@@ -335,6 +335,11 @@ public:
     // 목록 이전·다음, `[`·`]`·패드 어깨 버튼 층, `-`·`=` mip, F1 상태 패널 켜고 끄기).
     void HandleInspectorInput(const input::InputState& input) noexcept;
 
+    // 마지막으로 넘긴 장면 프레임의 플레이어 카메라다(넘기기 전에는 기본값).
+    const CameraView& SceneCamera() const noexcept {
+        return sceneCamera_;
+    }
+
     // 노출 배율이다(tone map, 기본 1).
     void SetExposureScale(float scale) noexcept {
         tonemap_.exposure[0] = scale;

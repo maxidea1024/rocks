@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Error.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/UniquePtr.h>
@@ -34,8 +35,8 @@ class RenderTerrainScene;
 // 렌더(3.10.2절): Render 상태가 지형 렌더 접점(World::GetRenderTerrainScene)에 heightmap과 값을
 // 보낸다. heightmap 자리(SetHeightmapSlot)·접점·렌더 연결 가운데 하나라도 없거나 숨었으면 보내지
 // 않는다(정상이다). 보내기가 실패하면 Error 하나를 남기고 보내지 않은 상태로 두며, 다음 값 변경이나
-// 자료 갱신이 다시 보낸다. 필드를 코드로 직접 바꿨으면 ResendRenderValues를 부른다(편집·undo·
-// transform 변경은 스스로 부른다).
+// 자료 갱신이 다시 보낸다. 보내기가 성공할 때까지 같은 오류는 다시 알리지 않는다. 필드를 코드로
+// 직접 바꿨으면 ResendRenderValues를 부른다(편집·undo· transform 변경은 스스로 부른다).
 //
 // 생성 기본은 UE 생성자와 같다: Mobility Static, occluder, cull distance volume 무시, 반투명 정렬
 // −1, overlap 사건 없음, 충돌 profile NoCollision(충돌은 짝 TerrainCollisionComponent — 4.6절).
@@ -282,7 +283,8 @@ protected:
 private:
     // 연결 번호가 connectionSerial일 때 보낼 조건인지다(연결, heightmap, 가시성).
     bool WantsRenderValues(uint64 connectionSerial) const noexcept;
-    // 지금 값을 보낸다(보내지 않을 조건이면 뺀다). 실패하면 빼고 Error를 남긴다.
+    // 지금 값을 보낸다(보내지 않을 조건이면 뺀다). 실패하면 빼고, 앞 실패와 다른 오류면 Error를
+    // 남긴다.
     void SendRenderValues() noexcept;
     // 추가하거나 값을 바꾼다. 실패하면 새로 잡은 것만 되돌린다(보낸 상태는 부른 쪽이 뺀다).
     Result<void> TrySendRenderValues(RenderTerrainScene& scene, uint64 serial) noexcept;
@@ -306,6 +308,8 @@ private:
     ROCKS_NATIVE() TerrainHeightmapSlot heightmapSlot_;
     ROCKS_NATIVE() SharedPtr<const TerrainWeightmaps> weightmaps_;
     ROCKS_NATIVE() TerrainRenderState renderState_;
+    // 마지막 보내기가 실패한 오류다(성공했거나 보낼 조건이 아니면 None).
+    ROCKS_NATIVE() ErrorCode sendError_ = ErrorCode::None;
 };
 
 } // namespace rocks

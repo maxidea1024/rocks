@@ -40,7 +40,8 @@ public:
     // 띄울 내용이다.
     static ui::NotificationInfo MakeInfo() noexcept;
 
-    // 앞의 알림이 떠 있지 않으면 띄운다. 띄우지 못하면 알림 서비스가 Warning을 남긴다.
+    // 앞의 알림이 떠 있지 않으면 띄운다. 띄우지 못하면 알림 서비스가 Warning을 남기고 이
+    // 알림은 버린다(구멍이 새로 생기면 다시 부른다).
     void Show() noexcept;
 
 private:

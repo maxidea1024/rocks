@@ -471,6 +471,7 @@ void TerrainComponent::SendRenderValues() noexcept {
     RenderTerrainScene* scene = GetWorld().GetRenderTerrainScene();
     const uint64 serial = scene != nullptr ? scene->ConnectionSerial() : 0;
     if (!WantsRenderValues(serial)) {
+        sendError_ = ErrorCode::None;
         RemoveRenderValues();
         return;
     }
@@ -480,12 +481,20 @@ void TerrainComponent::SendRenderValues() noexcept {
         RemoveRenderValues();
     }
 
-    if (auto sent = TrySendRenderValues(*scene, serial); !sent) {
-        RemoveRenderValues();
+    const Result<void> sent = TrySendRenderValues(*scene, serial);
+    const ErrorCode previousError = sendError_;
+    sendError_ = sent ? ErrorCode::None : sent.Error();
+    if (sent) {
+        return;
+    }
+
+    RemoveRenderValues();
+    // 머티리얼 값을 프레임마다 주면 실패도 프레임마다 되풀이된다. 같은 오류는 한 번만 알린다.
+    if (sendError_ != previousError) {
         Log::Error(terrain::LogTerrain,
                    "Terrain component at section ({X}, {Y}) is not drawn: its render values could "
                    "not be sent: {Error}",
-                   sectionBase.x, sectionBase.y, ErrorCodeName(sent.Error()));
+                   sectionBase.x, sectionBase.y, ErrorCodeName(sendError_));
     }
 }
 

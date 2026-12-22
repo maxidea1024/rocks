@@ -431,6 +431,7 @@
   - 태양 재주입: 준비된 행이 바뀌거나 지형 voxel이 dirty가 되면 `terrainShadowChanged`가 모든 단계의 태양 radiance를 다시 주입하게 한다.
   - 시험: `TerrainVoxelPatchTests.cpp`(조각의 voxel이 정점 셰이더가 그리는 메시의 voxel과 같음, 칸 범위와 mip, VoxelSun의 voxel LOD 블록).
   - Sandbox: 장면 TX(`MaterialSceneTerrainVoxel.h/.cpp`). 지형만 있는 run은 세 단계의 opacity를 CPU 참조와 비교하고 재질 색과 법선을 본다. 바닥이 있는 run은 heightmap이 준비되기 전, 준비된 뒤, 지형 그림자를 끈 뒤의 바닥 radiance를 비교한다. 시험 머티리얼 `M_LitConstant`의 사용 대상에 `Terrain`을 더했다(TestContent를 다시 쿠킹해야 한다). 재질 pass의 GPU 시간은 빌드한 뒤 재서 적는다. 값이 프레임마다 변하는 지형 머티리얼은 stale 페이지가 매 프레임 생겨 그 단계와 더 가까운 단계의 태양 radiance를 다시 주입하므로, 그 경우의 GPU 시간도 함께 잰다.
+- **지형 그리기 기록의 접근자(2026-12-23, 개정 651).** 지형 TN5f3이다. 엔진 호스트의 장면이 그림자 캐시에 지형을 다시 그렸는지 볼 수 있도록 `RendererLaneScenes::LastFrameTerrainDraws`가 `RendererGpu`의 기록을 그대로 돌려준다. 그리는 방식은 바뀌지 않는다.
 - **삽입 텍스처 내용의 번호(2026-12-23, 개정 650).** 지형 TN5e2다. 지형에 칠하면 weightmap의 id는 그대로이고 내용만 바뀐다. 그래서 `RenderMaterialDesc`와 `RenderMaterialUpdate`에 `textureContentRevision`을 더했다. 갱신에서 값이 다르면 `RenderMaterialTable`은 텍스처를 교체한 것과 같이 다룬다.
   - 값 revision이 오르고, 그림자에 영향을 주는 머티리얼(Masked, 정점 이동)은 `shadowRevision`도 오른다. 간접광 voxel은 그 component를 다시 넣는다. Opaque의 그림자 캐시는 그대로다.
   - 올리는 쪽은 WorldIntegration이다. `RenderSceneConnection::UpdateLaneTextureRegion`이 `RuntimeMaterialRenderCache::NoteLaneTextureContent`를 부르고, 다음 `Update`가 그 텍스처를 읽는 런타임 머티리얼만 다시 보낸다. 한 프레임에 여러 번 올려도 한 번이다.

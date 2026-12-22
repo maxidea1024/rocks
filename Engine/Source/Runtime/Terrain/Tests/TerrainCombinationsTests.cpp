@@ -194,9 +194,13 @@ TEST(TerrainCombinations_NullSourceAndBadValues) {
     const auto rejected = [&](int32 quads) noexcept {
         const Result<void> built = combinations.Build(scene.source, quads, scene.names);
         return !built && built.Error() == ErrorCode::InvalidArgument && combinations.Count() == 0 &&
-               combinations.sources.lodToMaterial.IsEmpty() && combinations.layers.IsEmpty();
+               combinations.sources.lodToMaterial.IsEmpty() && combinations.layers.IsEmpty() &&
+               !combinations.masksHoles;
     };
+    // 앞 결과의 구멍 마커도 남지 않는다.
+    combinations.masksHoles = true;
     CHECK(rejected(0));
+    combinations.masksHoles = true;
     CHECK(rejected(PickQuads + 1));
     scene.allocations[0].textureIndex = -1;
     CHECK(rejected(PickQuads));

@@ -50,11 +50,20 @@ Result<void> HoleCheckCombinations(World& world, ObjectHandle component,
 
 } // namespace
 
+TerrainEditorHoleCheck::Findings::Findings() noexcept
+    : invisible(TerrainAllocator()), unchecked(TerrainAllocator()), unreadable(TerrainAllocator()) {
+}
+
+void TerrainEditorHoleCheck::Findings::Clear() noexcept {
+    invisible.Clear();
+    unchecked.Clear();
+    unreadable.Clear();
+}
+
 TerrainEditorHoleCheck::TerrainEditorHoleCheck(World& world,
                                                const editor::TransactionHistory& history,
                                                TerrainHoleMaterialSource& materials) noexcept
-    : world_(world), history_(history), materials_(materials), invisible_(TerrainAllocator()),
-      unreadable_(TerrainAllocator()) {
+    : world_(world), history_(history), materials_(materials) {
 }
 
 TerrainEditorHoleCheck::~TerrainEditorHoleCheck() {
@@ -91,8 +100,7 @@ void TerrainEditorHoleCheck::Detach() noexcept {
 
     observers_->Remove(*this);
     observers_ = nullptr;
-    invisible_.Clear();
-    unreadable_.Clear();
+    found_.Clear();
     changed_ = true;
 }
 
@@ -105,26 +113,23 @@ bool TerrainEditorHoleCheck::Tick(uint64 renderProcessCount) noexcept {
     // 실패해도 프레임마다 되풀이하지 않는다. 다음 변경이 다시 본다.
     changed_ = false;
     checkedRenderCount_ = renderProcessCount;
-    ComponentSet invisible(TerrainAllocator());
-    MaterialSet unreadable(TerrainAllocator());
-    if (auto collected = Collect(invisible, unreadable); !collected) {
+    Findings found;
+    if (auto collected = Collect(found); !collected) {
         Log::Error(LogTerrainEditor, "Terrain holes could not be checked: {Error}",
                    ErrorCodeName(collected.Error()));
         return false;
     }
 
     bool appeared = false;
-    for (const ObjectHandle component : invisible) {
-        appeared = appeared || !invisible_.Contains(component);
+    for (const ObjectHandle component : found.invisible) {
+        appeared = appeared || !found_.invisible.Contains(component);
     }
 
-    invisible_ = Move(invisible);
-    unreadable_ = Move(unreadable);
+    found_ = Move(found);
     return appeared;
 }
 
-Result<void> TerrainEditorHoleCheck::Collect(ComponentSet& invisible,
-                                             MaterialSet& unreadable) noexcept {
+Result<void> TerrainEditorHoleCheck::Collect(Findings& found) noexcept {
     const auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
     if (subsystem == nullptr) {
         return Result<void>::Success();
@@ -149,7 +154,27 @@ Result<void> TerrainEditorHoleCheck::Collect(ComponentSet& invisible,
     for (const ObjectHandle component : components) {
         combinations.masksHoles = false;
         if (auto built = HoleCheckCombinations(world_, component, combinations); !built) {
-            return built;
+            if (built.Error() == ErrorCode::OutOfMemory) {
+                return built;
+            }
+
+            // 모은 뒤 사라진 객체는 볼 구멍이 없다.
+            if (built.Error() == ErrorCode::StaleHandle || built.Error() == ErrorCode::Destroyed) {
+                continue;
+            }
+
+            if (!found_.unchecked.Contains(component)) {
+                Log::Warning(LogTerrainEditor,
+                             "Terrain component {Slot}:{Generation} was skipped while checking "
+                             "painted holes: {Error}",
+                             component.slot, component.generation, ErrorCodeName(built.Error()));
+            }
+
+            if (auto added = found.unchecked.Add(component); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            continue;
         }
 
         if (!combinations.masksHoles) {
@@ -171,14 +196,14 @@ Result<void> TerrainEditorHoleCheck::Collect(ComponentSet& invisible,
 
             auto masking = materials_.Find(material);
             if (!masking) {
-                if (!unreadable_.Contains(material)) {
+                if (!found_.unreadable.Contains(material)) {
                     Log::Warning(LogTerrainEditor,
                                  "Terrain material {Asset} could not be read while checking "
                                  "painted holes: {Error}",
                                  material, ErrorCodeName(masking.Error()));
                 }
 
-                if (auto added = unreadable.Add(material); !added) {
+                if (auto added = found.unreadable.Add(material); !added) {
                     return Result<void>::Failure(added.Error());
                 }
             }
@@ -192,7 +217,7 @@ Result<void> TerrainEditorHoleCheck::Collect(ComponentSet& invisible,
         }
 
         if (hidden) {
-            if (auto added = invisible.Add(component); !added) {
+            if (auto added = found.invisible.Add(component); !added) {
                 return Result<void>::Failure(added.Error());
             }
         }
