@@ -42,6 +42,9 @@ UPDATE_MODULE_HEADER = "particle update module, converted from the UE graph"
 SOLVE_MODULE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.20-UpdateForceModules.ko.md PU4f3d"
 APPEARANCE_MODULE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.21-UpdateAppearanceModules.ko.md PU4f4a"
 SUBUV_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.22-SubUvAnimation.ko.md PU4f4b"
+EMITTER_SPAWN_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.23-EmitterSpawnModules.ko.md PU4f5b"
+RANDOM_HEADER = "random number function, converted from the UE graph"
+EMITTER_MODULE_HEADER = "emitter spawn module, converted from the UE graph"
 HELPER_HEADER = "helper function, converted from the UE graph"
 # UE FNiagaraModuleDependency 기본 OnlyEvaluateInScriptUsage(Spawn·Update·Event·SimulationStage bit 1–4)다.
 ALL_DEPENDENCY_USAGES = 30
@@ -54,6 +57,11 @@ SCRIPTS = [
     # 갱신 해석기 함수(06.12.20 PU4f3b).
     {"path": "Functions/Drag/DragVelocity", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 248,
      "visibility": "Unexposed", "doc": UPDATE_DOC, "header": UPDATE_HEADER},
+    # 이미터 생성 모듈의 난수 함수(06.12.23 PU4f5b) — Random Range Float가 Get Random Info를 부른다.
+    {"path": "Functions/GetRandomInfo", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 504,
+     "category": "Math", "keywords": "Random",
+     "description": "Calculates info needed by other RNG functions about seeds and determinism,",
+     "doc": EMITTER_SPAWN_DOC, "header": RANDOM_HEADER},
     # SubUV Animation이 부르는 timer 함수(06.12.22 PU4f4b) — SubUV보다 먼저 만든다(부르는 쪽 인터페이스).
     {"path": "Functions/Helpers/SetBoolByTimer", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 1,
      "category": "Helpers", "keywords": "Bool Timer",
@@ -76,11 +84,29 @@ SCRIPTS = [
      "category": "Coordinate Spaces", "keywords": "Coordinates, conversions, coords, polar, cylindrical, cylinder",
      "description": "Converts Polar Space coordinates to cartesian. Also provides the derivatives(tangents)."},
     {"path": "Functions/RandomPointInBox", "source": "NiagaraScriptSource_1", "minor": 1, "mask": 249},
+    {"path": "Functions/RandomRangeFloat", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 504,
+     "visibility": "Hidden", "category": "Math", "keywords": "Random",
+     "description": "Generates uniform random numbers in an interval for floating point types.\r\n\r\n"
+                    "Returns values between the Min and Max values, including Min but not Max.\r\n\r\n"
+                    "If \"Override Seed\" is checked, which allows a manual seed input, the user can "
+                    "optionally check \"Fixed Override Seed\" which will remove all additional seeding of the "
+                    "random number w/ Unique Particle ID or Engine.System.TickCount, allowing for a 100% stable "
+                    "random number based on the integer into the \"Seed\" input.",
+     "doc": EMITTER_SPAWN_DOC, "header": RANDOM_HEADER},
     {"path": "Functions/Rotation/RotateVector2D", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 249},
     {"path": "Functions/SphericalToCartesianCoordinates", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 1,
      "description": "Generates Cartesian Coordinates from a spherical coordinate using normalized 0-1 angles, or radians.\n\nBy default, uses \nX = Cos(a) * Cos(p)\nY = Sin(a) * Cos(p)\nZ = Sin(p)\n\nToggling \"Use Polar Coordinate Form\"\nX = Cos(a) * Sin(a)\nY = Sin(p) * Sin(a)\nZ = Cos(a)"},
     {"path": "Functions/V2/RemapRange", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 7,
      "category": "Utility", "description": "Remaps an input value from the input range to the output range."},
+    # 이미터 생성 모듈(06.12.23 PU4f5b): 노출 판 소스는 Spawn Burst Instantaneous 1.1 = _1, Spawn Rate 1.0 = _0이다.
+    {"path": "Modules/Emitter/SpawnBurst_Instantaneous", "source": "NiagaraScriptSource_1", "minor": 1,
+     "mask": 3074, "role": "Module", "suggested": True, "category": "Spawning",
+     "description": "Spawns a burst of particles instantaneously.",
+     "doc": EMITTER_SPAWN_DOC, "header": EMITTER_MODULE_HEADER},
+    {"path": "Modules/Emitter/SpawnRate", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 1536,
+     "role": "Module", "suggested": True, "category": "Spawning",
+     "description": "Spawns particles continuously at a particular rate.",
+     "doc": EMITTER_SPAWN_DOC, "header": EMITTER_MODULE_HEADER},
     # UE Modules/ 폴더의 함수(usage Function — 06.12.20 PU4f3b).
     {"path": "Modules/Solvers/ApplyRotationVector", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 249,
      "category": "Rotation", "keywords": "Rotation update velocity rate",
