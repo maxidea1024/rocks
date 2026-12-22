@@ -36,6 +36,17 @@ struct RevisedValue {
 
 constexpr TypeId RevisedValueId{0x5352326332000000ull, 1};
 
+// RevisedValue의 등록 연산이다. 묶음은 값으로 복사되므로 복사 연산이 있어야 멤버로 받는다(생성
+// 코드가 채우는 칸이라 손 등록에서는 직접 둔다).
+RuntimeStructOps RevisedValueOps() noexcept {
+    RuntimeStructOps ops = MakeRuntimeStructOps<RevisedValue>();
+    ops.copy = [](void* destination, const void* source, Allocator&) noexcept -> Result<void> {
+        *static_cast<RevisedValue*>(destination) = *static_cast<const RevisedValue*>(source);
+        return Result<void>::Success();
+    };
+    return ops;
+}
+
 // 전역 매개변수(기본값 5)를 evaluator E와 Root task T가 읽는 트리다.
 struct GlobalTree {
     GlobalTree() noexcept : exec(1) {
@@ -126,7 +137,7 @@ TEST(StateTreeParameters_GlobalStartOldRevision) {
     Allocator& allocator = exec.scene.env.allocator;
     TypeSchema schema;
     schema.id = RevisedValueId;
-    auto registered = types.RegisterStruct(schema, MakeRuntimeStructOps<RevisedValue>());
+    auto registered = types.RegisterStruct(schema, RevisedValueOps());
     REQUIRE(registered);
     TypeRegistrationToken token = registered.Value();
     const BagMember members[] = {{"Value", PropertyBagPropertyType::Int32},
@@ -140,7 +151,7 @@ TEST(StateTreeParameters_GlobalStartOldRevision) {
         PropertyBag old;
         REQUIRE(MakeBag(types, allocator, members, old));
         REQUIRE(old.SetInt64(ValueName, ArgumentValue));
-        auto next = types.RegisterRevision(token, schema, MakeRuntimeStructOps<RevisedValue>());
+        auto next = types.RegisterRevision(token, schema, RevisedValueOps());
         REQUIRE(next);
         token = next.Value();
         PropertyBag current;

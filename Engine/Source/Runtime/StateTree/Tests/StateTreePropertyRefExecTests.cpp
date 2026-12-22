@@ -507,6 +507,7 @@ TEST(StateTreePropertyRef_ExecArrayFailure) {
     Allocator* allocator = nullptr;
     bool written = false;
     bool partial = false;
+    uint32 writeFailures = 0;
     uint32 readFailures = 0;
     bool read = false;
     CallbackOf onTask([&](StateTreeExecutionContext& context, const StateTreeRuntimeNode& node,
@@ -519,6 +520,14 @@ TEST(StateTreePropertyRef_ExecArrayFailure) {
         const Array<PropertyRefLine> empty(*allocator);
         Array<PropertyRefLine> lines(*allocator);
         REQUIRE(FillLines(lines, *allocator));
+        // 저장소가 아직 없는 배열: 첫 할당이 배열이고, 실패하면 길이도 그대로다.
+        live->FailOnce(1);
+        CHECK(FailsWith(ref.TryWrite(context, lines), ErrorCode::OutOfMemory));
+        live->FailFrom(0);
+        Array<PropertyRefLine> untouched(*allocator);
+        CHECK(ref.TryRead(context, untouched) && untouched.IsEmpty());
+        // 비워도 저장소는 남으므로, 한 번 쓰고 나면 아래 할당은 줄마다의 문자열뿐이다.
+        REQUIRE(ref.TryWrite(context, lines));
         for (uint64 attempt = 1; attempt <= MaxFailureAttempts && !written; ++attempt) {
             REQUIRE(ref.TryWrite(context, empty));
             live->FailOnce(attempt);
@@ -527,6 +536,7 @@ TEST(StateTreePropertyRef_ExecArrayFailure) {
             Array<PropertyRefLine> seen(*allocator);
             REQUIRE(ref.TryRead(context, seen));
             written = result.IsOk();
+            writeFailures += written ? 0 : 1;
             CHECK(written ? HasLines(seen) : result.Error() == ErrorCode::OutOfMemory);
             partial = partial || (!written && seen.Size() == LineCount &&
                                   seen[0].text.View() == LongText && seen[1].text.IsEmpty());
@@ -552,6 +562,7 @@ TEST(StateTreePropertyRef_ExecArrayFailure) {
         REQUIRE(run.ready);
         REQUIRE(run.context.Start() == Status::Running);
         CHECK(written && partial);
+        CHECK(writeFailures == LineCount);
         // 배열 하나와 줄마다 문자열 하나를 할당한다.
         CHECK(read && readFailures == LineCount + 1);
         CHECK(run.context.Stop() == Status::Stopped);
