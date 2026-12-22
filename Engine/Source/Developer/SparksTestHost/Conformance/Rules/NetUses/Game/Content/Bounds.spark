@@ -1,0 +1,2 @@
+const Low: int = 0;
+const High: int = 9;

@@ -2010,6 +2010,11 @@ try
         first.StdOut.StartsWith("asset-cook: Windows published targets 1 cooked 1 reused 0 bytes ", StringComparison.Ordinal) &&
         first.StdErr.Length == 0 && File.Exists(Path.Combine(project, "Saved", "Cooked", "Windows", "CookedManifest.rman")) &&
         File.Exists(Path.Combine(project, "Saved", "Cooked", "Windows", "CookReport.json")), first);
+
+    // 이 프로필에는 셰이더 backend가 없어도 원문 언어의 문구 파일은 실린다(Localization 7.6절 LZ5b2c3a).
+    string cookedTexts = Path.Combine(project, "Saved", "Cooked", "Windows", "Localization");
+    ReportCook("asset-cook texts", Directory.Exists(cookedTexts) &&
+        Directory.GetFiles(cookedTexts, "en-*.textcat").Length == 1, first);
     ProcessResult second = await RunCook("asset-cook", "--profile=Windows", projectOption);
     ReportCook("asset-cook reuses", second.ExitCode == 0 &&
         second.StdOut == "asset-cook: Windows published targets 1 cooked 0 reused 1 bytes 0\n", second);
@@ -2021,6 +2026,18 @@ try
         missing.StdErr.Contains("asset-cook: InvalidPath: /Game/Nope: error", StringComparison.Ordinal), missing);
     ProcessResult usage = await RunCook("asset-cook", projectOption);
     ReportCook("asset-cook usage", usage.ExitCode == 2 && usage.StdErr.StartsWith("usage: asset-cook", StringComparison.Ordinal), usage);
+
+    // 문구 폴더 자리에 파일이 있으면 문구를 쓰지 못한다: 게시하지 않고 언어를 알린다(지난 매니페스트는 그대로다).
+    string cookedManifest = Path.Combine(project, "Saved", "Cooked", "Windows", "CookedManifest.rman");
+    byte[] manifestBefore = File.ReadAllBytes(cookedManifest);
+    Directory.Delete(cookedTexts, recursive: true);
+    File.WriteAllText(cookedTexts, "not a directory");
+    ProcessResult blocked = await RunCook("asset-cook", "--profile=Windows", projectOption);
+    ReportCook("asset-cook texts blocked", blocked.ExitCode == 1 &&
+        blocked.StdErr.Contains(": could not write the texts of the culture 'en'", StringComparison.Ordinal) &&
+        manifestBefore.AsSpan().SequenceEqual(File.ReadAllBytes(cookedManifest)), blocked);
+    File.Delete(cookedTexts);
+
     ProcessResult help = await RunCook("asset-cook", "--help");
     ReportCook("asset-cook help", help.ExitCode == 0 && help.StdOut.StartsWith("usage: asset-cook", StringComparison.Ordinal), help);
 
@@ -2445,9 +2462,9 @@ static string ShaderlessEngineLayout(string executable, string root)
     return copied;
 }
 
-// 항목이 없는 쿠킹 매니페스트 byte다(AssetSystem 10.3절 4항·10.4절·21.1 4, Renderer 32.4절, Localization 6.5절 LZ5d2a 형식 v9): magic, 형식 버전,
+// 항목이 없는 쿠킹 매니페스트 byte다(AssetSystem 10.3절 4항·10.4절·21.1 4, Renderer 32.4절, Localization 6.5절 LZ5d2a·7.6절 LZ5b2c3a 형식 v10): magic, 형식 버전,
 // 항목 수, 프로파일 id(LE64 길이 + byte), 프로파일·쿠킹 설정·엔진 콘텐츠 설정 digest, 프로젝트 셰이더 설정 비트(0), 쿠커 버전, 쿠킹한
-// 엔진 버전 셋, backend 수(0 — 셰이더 없는 프로필), artifact 수(0), 언어별 에셋 판 짝 수(0), 앞 모든 byte의 CRC32. 형식 버전은 AssetRuntime
+// 엔진 버전 셋, backend 수(0 — 셰이더 없는 프로필), artifact 수(0), 언어별 에셋 판 짝 수(0), 문구 파일 수(0), 앞 모든 byte의 CRC32. 형식 버전은 AssetRuntime
 // CookedManifestFormatVersion과 같아야 한다.
 static byte[] EmptyCookedManifest(string profile)
 {
@@ -2455,7 +2472,7 @@ static byte[] EmptyCookedManifest(string profile)
     using (BinaryWriter writer = new(stream, System.Text.Encoding.UTF8, true))
     {
         writer.Write("RMAN"u8);
-        writer.Write(9u);
+        writer.Write(10u);
         writer.Write(0u);
         byte[] profileBytes = System.Text.Encoding.UTF8.GetBytes(profile);
         writer.Write((ulong)profileBytes.Length);
@@ -2465,6 +2482,7 @@ static byte[] EmptyCookedManifest(string profile)
         writer.Write(1u);
         writer.Write(0u);
         writer.Write(1u);
+        writer.Write(0u);
         writer.Write(0u);
         writer.Write(0u);
         writer.Write(0u);

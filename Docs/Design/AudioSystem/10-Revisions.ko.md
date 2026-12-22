@@ -1,5 +1,22 @@
 ## 10. 개정 이력
 
+- 개정 192(2026-12-22): 3.60.4a절 — 파라미터 값·배열이 stream clip을 버리던 결함 수정(clip 유무와 내용 비교를 PCM이 아니라 소스 주소로)
+- 개정 191(2026-12-22): 3.60.5절 Asset Browser 미리듣기 — Space를 명령 `AssetBrowserPreviewAssetsCommand`로(키를 바꿀 수 있음), 타일 단추는 썸네일 위 부품 `AssetPreviewOverlay`이고 에셋 선택기에도 있음, Sound 묶음은 메뉴 끝, 메뉴 문맥은 고른 id만. 열린 패키지에 닿은 사운드는 스냅숏을 늘 다시 만듦(끄는 중인 값은 편집 세대를 올리지 않음)
+- 개정 190(2026-12-22): 3.60.5절 AU10h2 구현 세부 — `EditorPackageSet::References`(하드로 닿는 패키지, 저장하지 않은 편집 포함), 다시 쓰기 판정은 콘텐츠 해시 대신 색인의 파일 지문, `ShellExtensions::EngineContext`(미리듣기 `Engine`이 빌리는 셸 설정·태그 사전)
+- 개정 189(2026-12-22): 3.60.4a절 AU10h1b 구현과 리뷰 반영 — 인스턴스 `Reset`도 청크를 놓음, `CancelPrefetch`는 미리 읽기만 놓음, `Release` 계약에 `Pending` 추가, 기다리는 읽기가 없으면 디코드 스레드를 깨우지 않음, 종료·loop·Reset 시험. 7장에 `Maintain Audio Sync` 차이.
+- 개정 188(2026-12-22): 3.60.4a절 AU10h1b — SoundGraph가 sidecar 스트리밍 clip을 재생. AudioRT 디코드는 그대로 두고 청크 전달기 `AudioChunkRelay`가 디코드 서비스 스레드에서 청크를 받아 준다. 청크가 없으면 무음으로 기다린다(UE `FSoundWaveProxyReader` 대응). 3.57.34절의 sidecar `Unsupported`를 거둔다.
+- 개정 187(2026-12-22): 3.60.4절 AU10h1 리뷰 반영 — 형식은 읽기로만 빌려 봄, 준비 실패는 단계와 상관없이 Warning, Sparks는 World의 `EngineAudio()`를 쓰고 엔진 오디오가 없으면 조용히 넘어감, 시험 보강(스트리밍 clip·대사·버스 효과·디코더 없음·고친 뒤 재시도·소스 모드·다시 로드·행동 트리). 쿠킹한 게임에서 그래프가 기본 설정의 clip을 재생하지 못하는 것을 찾아 단계 AU10h1b(그래프의 스트리밍 clip)를 h2 앞에 둠.
+- 개정 186(2026-12-22): 3.60.4절 AU10h1 구현 — 준비 기록은 `AssetId`마다 하나를 덮어씀(따로 지우지 않음), 쿠킹 데이터가 없는 에셋은 지나감.
+- 개정 185(2026-12-22): 3.60절 AU10h 사운드 준비·에디터 미리듣기 설계와 리뷰 반영 — 제품 경로에 사운드 데이터를 올리는 곳이 없음을 찾아 h1(`PrepareAudioData`·`MakeLoadedPlayable`, 로드할 때 고른 언어별 판의 의존 목록)을 앞에 둠, h2 `EditorAudio`(편집 패키지에서 준비, 편집 기록을 지키는 `CloseTransient`, 자기 `Engine`, Space·타일 단추·Play/Restart/Stop 메뉴), h3–h5 나눔. 7장 차이 셋.
+- 개정 184(2026-12-22): 3.59.5절 AU10g4 리뷰 반영 — 번역문 검사에 오류가 있는 번역은 싣지 않음, `recorded`는 단위 코드로 끝나는 clip만, 걸린 clip을 열지 못하는 줄은 실패. 7장 녹음 나눠 쓰기 정정, 성우 지시·녹음 여부 추가.
+- 개정 183(2026-12-22): 3.59.5절 AU10g4 구현 — 명령은 새 Developer 모듈 `DialogueTools`(AudioBench가 에디터 데이터 없이 AudioTools를 링크), 번역 파일 오류는 경고 뒤 계속, 성·수 열은 열거자 이름, 요약의 세는 단위. 3.59.6절 언어별 음성 시험 범위.
+- 개정 182(2026-12-22): 3.59.4절 AU10g3 리뷰 반영 — 자막 Widget은 엔진 Registry에 만듦(`GameViewportUiSubsystem::Objects`), 설정 Widget을 붙이지 못해도 기본 Widget으로, 실패는 목록·창이 바뀔 때만 다시, 다른 World가 쥔 화면은 떨어져 있어도 AlreadyExists, `SetTextShaper`를 부르는 호스트 상태.
+- 개정 181(2026-12-22): 3.59.5절 AU10g4 세부 — 녹음 단위와 12자리 코드, 대본 CSV 열, `dialogue-script-export`·`dialogue-script-import`, 새 clip·판이 걸린 clip의 설정을 물려받음, 바뀐 파일만 재임포트. 3.59.6절 시험, 7장 차이 다섯.
+- 개정 180(2026-12-22): 3.59.4절 AU10g3 세부 — 모듈 `SubtitleUi`, `SubtitleWidget`(이름 있는 자식 여섯·기본 트리), World마다 `SubtitleDisplaySubsystem`, 설정 `SubtitleUiSettings`, 실행 중 교체, viewport 글꼴 서비스 칸.
+- 개정 179(2026-12-22): 3.59절 리뷰 반영 — 대사 문맥을 다시 struct로(목소리는 Soft 참조·에셋 ID 비교, 하위 객체는 Details에서 편집할 수 없어 버림), voice를 받지 못한 재생도 자막을 띄우고 제때 끝냄, UE 근거 정정, 관찰자·의존·정렬 규칙 명시, 7장 차이 다섯 추가, 자막 CVar 이름은 `audio.subtitles.enabled`(콘솔 이름은 등록된 영역으로 시작한다), 항목이 빈 자막 목록은 자막이 없는 것으로 봄, 길이를 모르는 생성기 원본은 자막 때문에 voice 없이 남기지 않음.
+- 개정 178(2026-12-22): 3.59.3절 AU10g2 세부 — 코드 scene 일시정지와 묶인 항목의 시간, 조회 API, `Show`의 빈 handle, 끄고 켤 때, 들리지 않을 때 유지는 관찰자가 있는 scene만.
+- 개정 177(2026-12-22): 3.59.2절 대사 문맥을 하위 객체로 — `StructRefArray` 원소는 `ObjectRefArray`를 담지 못해(RMC2304) `DialogueContextMapping`을 struct에서 ROCKS_CLASS로 바꿈. `FindContext`·`SubtitleFor`가 Registry를 받음. 7장 차이 하나.
+- 개정 176(2026-12-22): 3.59절 AU10g 지역화 대사·자막 설계 — 현지화 LZ5d(언어별 에셋 판)로 PR20이 풀림. AU10g1 데이터(`SubtitleEntry`·`DialogueVoice`·`DialogueLine`), AU10g2 재생 handle에 묶는 자막(`SubtitleWorldSubsystem`·`subtitles.enabled`·들리지 않을 때 유지), AU10g3 표시(`SubtitleUi`), AU10g4 녹음 대본. 6.1절 PR17·PR20 상태, 7장 차이 여섯.
 - 개정 175(2026-12-18): 3.17.1절 — Sparks `LoopHandle.Pause()`·`Resume()`·`IsPaused()`를 ScriptAudio가 `SetPlaybackPaused`·`IsPlaybackPaused`로 묶었다(ScriptRuntime 30.5절 EI5f3). 오디오 코드는 바뀌지 않았다.
 - 개정 174(2026-12-18): AU7e3 리뷰 반영 — 컴포넌트 `SetPaused`는 재생 중이면 같은 값도 다시 보냄(실패 뒤 재시도), 재생 상태·알림 없음을 3.58.1·3.58.3절과 7장에, 분리 voice가 UE와 같음을 3.58.2절에, 비교 실행·경계 시험을 3.58.4절에.
 - 개정 173(2026-12-18): 3.58.5절 AU7e3 구현 반영 — `audio.playback`은 요청 값 `paused=`, 실효·수동 수는 `audio.stats` 줄, `AudioComponent::SetPaused`는 `Result<void>`.

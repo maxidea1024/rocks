@@ -37,6 +37,7 @@ public static partial class PolicyChecks
         "Core/Source/Runtime/Crypto/Private/ChannelInternal.h",
         "Core/Source/Runtime/Crypto/Private/SecretArena.h",
         "Core/Source/Runtime/Crypto/Private/SegmentStreamInternal.h",
+        "Core/Source/Runtime/Launch/Private/AutoLoadChoice.h",
         "Core/Source/Runtime/Launch/Private/BuildIdentity.h",
         "Core/Source/Runtime/Launch/Private/TerminationRequest.h",
         "Core/Source/Runtime/ModuleLoader/Private/ModuleManifest.h",
@@ -49,6 +50,7 @@ public static partial class PolicyChecks
         "Core/Source/Runtime/PlatformBase/Private/Win64/CrashFiles.h",
         "Core/Source/Runtime/PlatformBase/Private/Win64/CrashHelper.h",
         "Core/Source/Runtime/ReflectionText/Private/TextAssignInternal.h",
+        "Engine/Source/Runtime/AssetRuntime/Private/CookedManifestFileInternal.h",
         "Engine/Source/Runtime/AssetRuntime/Private/PackageInternal.h",
         "Engine/Source/Runtime/AudioMiniaudio/Private/MiniaudioSupport.h",
         "Engine/Source/Runtime/EngineAssets/Private/EngineAssetsInternal.h",
@@ -78,6 +80,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/PlatformWindow/Private/Common/RawMouseDelta.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/TextInputDocument.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/TextInputSession.h",
+        // 시험이 Embree 질의를 추정식 없이 직접 돌린다(Ignis IG5d — 14.10.11절).
+        "Engine/Source/Developer/IgnisCpu/Private/CpuRayScene.h",
         "Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h",
         // 시험이 라이트맵 UV 배치를 빌더 없이 직접 돌린다(Ignis IG2a — 14.7.5절).
         "Engine/Source/Developer/MeshTools/Private/LightmapUvLayout.h",

@@ -1,0 +1,73 @@
+const Low: int = -5;
+const Step: float = 0.25;
+const Big: int = 3000000000;
+
+class Good : ScriptableComponent {
+    @net var Plain = 0;
+    @net() var Empty = 0;
+    @net(OwnerOnly) var Owned = 0;
+    @net(SkipOwner) var Skipped = 0;
+    @net(InitialOnly) var First = 0;
+    @net(Predicted) var Guessed = 0;
+    @net(OwnerOnly, Predicted) var Both = 0;
+    @net(Group: "Team") var Marked = false;
+    @net(Group: @"Team") var Verbatim = false;
+    @net(SkipOwner, Group: "Team") var Hidden = false;
+    @net(Min: Low, Max: 10) var Ranged = 0;
+    @net(Max: 10, Min: 10) var Same = 0;
+    @net(Min: -1.5, Max: 1.5, Precision: Step) var Moved = 0.0;
+    @net(Precision: 1) var Where: vec3;
+    @net(Precision: 0.5) var Flat: vec2?;
+    @net(Min: 0, Max: 3) var Maybe: int?;
+    @net(Min: 0, Max: 255) var Small: uint8;
+    @net(MaxCount: 64) var Label = "";
+    @net(MaxCount: 1) var Word: string?;
+    @net(MaxCount: 8) var Marks: Array<int> = [];
+    @net(MaxCount: 8) var Names: Map<string, int> = [];
+    @net(MaxCount: 2147483647) var Tags2: Set<Tag>;
+    @net(OwnerOnly, Predicted, Min: 0, Max: 1, Precision: 0.01) var Charge = 1.0;
+    @edit(Min: 0, Max: 5) @net(Min: 0, Max: 10) var Tuned = 1;
+}
+
+class Order : ScriptableComponent {
+    @net(Everyone) var Unknown = 0;
+    @net(1) var Number = 0;
+    @net(OwnerOnly, SkipOwner) var TwoConditions = 0;
+    @net(Predicted, OwnerOnly) var Reversed = 0;
+    @net(Predicted, Predicted) var Twice = 0;
+    @net(Min: 0, OwnerOnly) var Late = 0;
+    @net(Group: "A", Predicted) var LatePrediction = 0;
+    @net(SkipOwner, Predicted) var SkipPredicted = 0;
+    @net(InitialOnly, Predicted) var InitialPredicted = 0;
+    @net(Predicted, Group: "A") var GroupPredicted = 0;
+    @net(Limit: 3) var UnknownName = 0;
+    @net(OwnerOnly: true) var NamedCondition = 0;
+    @net(Min: 0, Max: 1, Min: 0) var AgainMin = 0;
+    @net(Group: "A", Group: "B") var AgainGroup = 0;
+}
+
+class Values : ScriptableComponent {
+    @net(Group: "") var EmptyGroup = 0;
+    @net(Group: "a${Low}") var Interpolated = 0;
+    @net(Group: Team) var NameGroup = 0;
+    @net(Min: 0) var OnlyMin = 0;
+    @net(Max: 9) var OnlyMax = 0;
+    @net(Min: 5, Max: 4) var Swapped = 0;
+    @net(Max: 4, Min: 5) var SwappedBack = 0;
+    @net(Min: 0, Max: 1) var RangeOnText = "";
+    @net(Min: 0, Max: 1) var RangeOnVector: vec3;
+    @net(Min: 0.5, Max: 1) var FloatOnInt = 0;
+    @net(Min: -1, Max: 1) var NegativeUnsigned: uint8;
+    @net(Min: 0, Max: 256) var TooBig: uint8;
+    @net(Min: "a", Max: 1) var TextBound = 0;
+    @net(Precision: 1) var PrecisionOnInt = 0;
+    @net(Precision: 1) var PrecisionOnText = "";
+    @net(Precision: 0) var ZeroPrecision = 0.0;
+    @net(Precision: -0.5) var NegativePrecision = 0.0;
+    @net(Precision: "a") var TextPrecision = 0.0;
+    @net(MaxCount: 3) var CountOnInt = 0;
+    @net(MaxCount: 0) var ZeroCount = "";
+    @net(MaxCount: 1.5) var FloatCount = "";
+    @net(MaxCount: Low) var NegativeCount = "";
+    @net(MaxCount: Big) var HugeCount = "";
+}

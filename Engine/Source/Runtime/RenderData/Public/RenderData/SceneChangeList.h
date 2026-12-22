@@ -203,6 +203,10 @@ struct SceneChangeList {
     // 그린다). null이면 그대로다. 같은 packet의 머티리얼 추가 뒤에 받으며, 렌더러가 붙잡아 지워지지
     // 않는다. 게임 lane은 엔진 시작 gate에서 로드를 끝낸 뒤 첫 packet에 보낸다.
     RenderMaterialId engineDefaultMaterial;
+    // 참이면 렌더러가 붙잡은 엔진 기본 머티리얼을 놓는다(같은 packet의 머티리얼 제거 바로 앞).
+    // 렌더러는 계속 도는데 머티리얼 데이터를 빌려준 연결이 먼저 사라질 때 쓴다(에디터 셸 종료 —
+    // Docs/Design/RocksStrata 37.13절 5). 모든 장면이 빠진 뒤에만 보낸다.
+    bool releaseEngineDefaultMaterial = false;
 };
 
 // 변경 목록에 렌더러가 장면을 바꿀 항목이 있는가다. 렌더러 PathTracing 장면 무효화(Docs/Design/
@@ -238,7 +242,8 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
         !changes.sparseVolumeTextureAdds.IsEmpty() || !changes.sparseVolumeTextureRemoves.IsEmpty();
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
-           changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull();
+           changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull() ||
+           changes.releaseEngineDefaultMaterial;
 }
 
 } // namespace rocks::render

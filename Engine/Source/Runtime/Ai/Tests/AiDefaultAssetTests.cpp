@@ -1,14 +1,22 @@
 #include <Ai/Tests/AiCookedSceneSupport.h>
 #include <Ai/Tests/BehaviorTreeTestSupport.h>
 
+#include <EngineAudio/Tests/AudioEngineTestSupport.h>
+#include <EngineAudio/Tests/CookedClipTestSupport.h>
+
 #include <Ai/BehaviorTree/BehaviorTreeComponent.generated.h>
 #include <Ai/BehaviorTree/BehaviorTreeComponent.h>
 #include <Ai/BehaviorTree/Composites/BtSequence.generated.h>
 #include <Ai/BehaviorTree/Composites/BtSequence.h>
+#include <Ai/BehaviorTree/Tasks/BtTaskPlaySound.generated.h>
+#include <Ai/BehaviorTree/Tasks/BtTaskPlaySound.h>
 #include <Ai/Blackboard/BlackboardComponent.generated.h>
 #include <Ai/Blackboard/BlackboardComponent.h>
 #include <AiTestFixtures/TestTask.generated.h>
 #include <AiTestFixtures/TestTask.h>
+#include <AudioAssets/SoundClip.generated.h>
+#include <AudioAssets/SoundClip.h>
+#include <AudioAssets/SoundSource.generated.h>
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
@@ -35,12 +43,19 @@ constexpr uint64 GuardBoard = 1;
 // 매니페스트에 없는 트리 번호다.
 constexpr uint64 MissingTree = 0x3f;
 
+// 트리가 재생하는 쿠킹 사운드의 패키지 번호·길이(frame)·크기다.
+constexpr uint64 SoundAsset = 0x6300;
+constexpr uint32 SoundFrames = 4800;
+constexpr float SoundLevel = 0.25f;
+
 constexpr const char* WaitsTemplate = "Behavior tree start waits for the default tree asset";
 constexpr const char* SkippingTemplate = "StartLogic: Skipping, logic already started.";
 constexpr const char* NotFoundTemplate = "StartLogic: Could not find BehaviorTree asset to run.";
 constexpr const char* LoadFailedTemplate = "Behavior tree {Asset} failed to load: {Error}";
 constexpr const char* RequestFailedTemplate =
     "Behavior tree {Asset} could not be requested: {Error}";
+constexpr const char* CantUseSoundTemplate =
+    "Behavior tree ({Tree}) task ({Node}) can't use sound ({Sound}): {Error}";
 
 // 지연 Spawn한 actorType Actor에 T를 붙이고 setup(component)을 부른 뒤 FinishSpawning한다.
 template <class ActorType, class T, class Setup>
@@ -198,6 +213,61 @@ TEST(BehaviorTreeAsset_DefaultTreeLoads) {
         CHECK(logs.Count(LogLevel::Info, NotFoundTemplate) == 2);
         CHECK(DefaultSet(world, wrong) == nullptr);
         CHECK(!Started(world, wrong));
+    }
+}
+
+// 기본 트리의 로드가 트리가 가리키는 쿠킹 사운드를 먼저 준비한다(Docs/Design/AudioSystem 3.60.4절):
+// PlaySound 노드가 재생 스냅숏을 만들고 Warning이 없다.
+TEST(BehaviorTreeAsset_DefaultTreePreparesSounds) {
+    ai_bt_test::TreeLogs logs;
+    LogInstallScope installed(logs.logs);
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+    scene.packageKind = PackageKind::Cooked;
+    const Array<uint8> platform =
+        engine_audio_test::ConstantPlatformData(scene.env.allocator, SoundLevel, SoundFrames);
+    REQUIRE(!platform.IsEmpty());
+
+    const ObjectHandle tree = scene.Tree(GuardTree);
+    const ObjectHandle root = scene.Node<BtSequence>(tree, "Root");
+    const ObjectHandle play = scene.Node<BtTaskPlaySound>(tree, "S");
+    const ObjectHandle sound = scene.MakeAsset<SoundClip>(SoundAsset);
+    SoundClip* clip = scene.Get<SoundClip>(sound);
+    BtTaskPlaySound* task = scene.Get<BtTaskPlaySound>(play);
+    REQUIRE(clip != nullptr && task != nullptr);
+    asset_test::TestBulkSource bulk;
+    clip->platformData = bulk.Add(1, platform.View());
+    clip->channelCount = 1;
+    clip->sampleRate = engine_audio_test::TestRate;
+    clip->frameCount = SoundFrames;
+    REQUIRE(scene.registry.SetReference(scene.access, play, task->soundToPlay, sound));
+    REQUIRE(scene.SetRoot(tree, root));
+    REQUIRE(scene.AddChild(root, play));
+    ai_cooked::AiCookedScene cooked(scene.env, ManagerContextHigh);
+    REQUIRE(cooked.Add(Move(scene.packages[0]), ai_bt_test::TreeIdBase + GuardTree));
+    REQUIRE(cooked.Add(Move(scene.packages[1]), SoundAsset, &bulk));
+    REQUIRE(cooked.Publish());
+    {
+        engine_audio_test::HostOptionsScope options(engine_audio_test::DeterministicOptions(true));
+        REQUIRE(options.Registered());
+        const EngineSubsystemType audio[] = {AudioEngineSubsystemType()};
+        ai_cooked::AiAssetWorld world(&scene.env.allocator);
+        world.config.subsystems = Span<const EngineSubsystemType>(audio, 1);
+        REQUIRE(world.Start(*cooked.manager));
+        ObjectHandle actor;
+        ObjectHandle brain;
+        REQUIRE(SpawnBrain(world, ai_bt_test::TreeIdBase + GuardTree, actor, brain));
+        REQUIRE(cooked.Settle());
+        CHECK(DefaultSet(world, brain) != nullptr);
+        CHECK(logs.Count(LogLevel::Warning, CantUseSoundTemplate) == 0);
+
+        ObjectRegistry& registry = cooked.manager->Registry();
+        auto package = cooked.manager->Loader().FindPackage(asset_test::FixedId(SoundAsset));
+        REQUIRE(package);
+        auto loaded = registry.FindObject(registry.OwnerAccess(), package.Value(), "");
+        REQUIRE(loaded);
+        const SoundClip* prepared = asset_test::Pointer<SoundClip>(registry, loaded.Value());
+        CHECK(prepared != nullptr && prepared->HasCookedData());
     }
 }
 

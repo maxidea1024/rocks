@@ -1186,6 +1186,104 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DialogueContextMapping::clip",
+      "id": "8db19dda81ac4153a4a2cf508aba3416",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DialogueContextMapping::overrideText",
+      "id": "e9a210d89fae478893e9a710ec5c1019",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DialogueContextMapping::speaker",
+      "id": "841bc8c656d84cf28ee5d7822aad8860",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DialogueContextMapping::targets",
+      "id": "06cf495abd4f42e68b907f54d50a07da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DialogueContextMapping::text",
+      "id": "683c528080ec46faa6577b1ef9fdd74c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DialogueLine::contexts",
+      "id": "2834ea67a56549febb8c09eee21ee788",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DialogueLine::mature",
+      "id": "2d1822bb84174194a14483f99ee7b387",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DialogueLine::overrideSubtitle",
+      "id": "dafbfa3b455a4e839ec90311ac7f3824",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DialogueLine::spokenText",
+      "id": "80b3c1b9d47846b69db1161124bd4f1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DialogueLine::subtitlePriority",
+      "id": "eb99e4df57894dd5b2005975a4185c9d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DialogueLine::subtitleText",
+      "id": "b0d227e33415459a96fcddc61ce9acf4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DialogueLine::voiceActorDirection",
+      "id": "fdeaeafcdff449ff9f2564f99ccf7788",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DialogueVoice::gender",
+      "id": "49cf0ac733ec4fe29595a84363629227",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DialogueVoice::plurality",
+      "id": "34adb4135587484bb08e4c3a9c81509e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ImpulseResponse::channelCount",
       "id": "466a30ca5901468a825d7e333f0a26c7",
       "aliases": [],
@@ -2376,6 +2474,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SoundSource::subtitles",
+      "id": "c715af9cc62f4624bd5443de324f6c08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SoundSource::virtualizationMode",
       "id": "2ba429372ed440c8b0b8ca080aa389ce",
       "aliases": [],
@@ -2385,6 +2490,55 @@
       "kind": "field",
       "name": "rocks::SoundSource::volume",
       "id": "321945e501ff456ab8b015dba9e849c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SubtitleEntry::comment",
+      "id": "13e5babc39f94249baa1234caf092003",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SubtitleEntry::duration",
+      "id": "2f61687843cb49f5971bdbb2526f1e09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SubtitleEntry::durationMode",
+      "id": "5c986e7068424e18bbdb9c9174122263",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SubtitleEntry::priority",
+      "id": "d35b4ecb66ac42998304a3d7486dba8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SubtitleEntry::startOffset",
+      "id": "06145b9eeb1b45f3ba8d227cd8250fb2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SubtitleEntry::text",
+      "id": "a183ac14be3d4cfab32f65fa510123f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SubtitleEntry::type",
+      "id": "94e86d1152a64ff9a1a1bf1fbdd42418",
       "aliases": [],
       "retired": false
     },
@@ -2810,6 +2964,41 @@
     },
     {
       "kind": "type",
+      "name": "rocks::DialogueContextMapping",
+      "id": "73a171cd0e854f3382323d28989e64cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::DialogueLine",
+      "id": "53287c8e6d2d466d8bfe67e159847e5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::DialogueVoice",
+      "id": "de8c7292f8344e669b40d9b30c493ff8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GrammaticalGender",
+      "id": "9e3f0182f9bc4a4c83463203ea19c889",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GrammaticalNumber",
+      "id": "7ea6de467e14490f9e4aaf03b7b174e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ImpulseResponse",
       "id": "2e45c6c0e66648ffbfec8a9192557107",
       "aliases": [],
@@ -3148,6 +3337,27 @@
       "kind": "type",
       "name": "rocks::SpatializerSourceSettings",
       "id": "9e6a75f0ed944803b3444ec5fb4b830a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SubtitleDurationMode",
+      "id": "b810833ca2d547969ac79866fa460a9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SubtitleEntry",
+      "id": "3d763dbc32c642949d20e9ae8b96815e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SubtitleType",
+      "id": "54b60f70205e472fb923d76effed001e",
       "aliases": [],
       "retired": false
     },

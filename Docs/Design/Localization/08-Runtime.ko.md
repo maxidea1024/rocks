@@ -52,6 +52,9 @@ struct TextServiceDesc {
     // 쿠킹한 이진 catalog 폴더(7.6절 "LZ5b1c 구현 규칙"). 비어 있지 않으면 쿠킹 방식이다(roots는
     // 비어야 하고 mode는 보지 않으며 감시하지 않는다). Create가 복사한다.
     StringView cookedFolder;
+    // 매니페스트가 묶은 이진 catalog 목록(7.6절 "LZ5b2c3 구현 규칙"). 읽은 byte의 크기와 해시를
+    // 대조한다. roots·cookedFolder와 함께 줄 수 없다. Create가 복사한다.
+    Span<const CookedTextFile> cookedTexts;
     // nullptr이면 platform::PhysicalFileSystem(). 서비스보다 오래 살아야 한다.
     platform::FileSystem* files = nullptr;
     TextCatalogReadMode mode = TextCatalogReadMode::Preview;
@@ -60,7 +63,8 @@ struct TextServiceDesc {
 class TextService final : public TextContextProvider {
 public:
     // 원문 언어(en)로 시작하는 서비스를 만든다(문구 allocator — 쓰는 쪽이 allocator를 넘기지
-    // 않는다). 오류: 빈 root, roots와 cookedFolder를 함께 줌 InvalidArgument, root가 MaxTextCatalogRoots보다 많음
+    // 않는다). 오류: 빈 root, roots·cookedFolder·cookedTexts 가운데 둘 이상을 줌
+    // InvalidArgument, root가 MaxTextCatalogRoots보다 많음
     // CapacityExceeded, 할당 실패(기본 문구 allocator면 Fatal).
     static Result<UniquePtr<TextService>> Create(const TextServiceDesc& desc) noexcept;
     // 언어를 바꾼다. 사슬의 catalog를 읽어 게시하고 알린다. 같은 언어로 다시 불러도 다시 읽어 새
@@ -99,8 +103,9 @@ public:
       HostTextServiceRole role = HostTextServiceRole::Ui;  // GamePreview는 8.4절 — 고르기·따르기 없음
       StringView engineDir;              // 엔진 디렉터리(Projects FindEngineDirectory) — 비면 Warning, 엔진 번역 없음
       StringView projectDir;             // 프로젝트 디렉터리(비면 엔진만)
-      StringView cookedRoot;             // 쿠킹 루트(비면 늘 JSON5) — 고르는 규칙은 7.6절 "LZ5b2c 구현 규칙"
-      bool cookedRootConfigured = false; // cookedRoot가 asset.cooked_root로 정한 값인지
+      Span<const CookedTextFile> cookedTexts;  // 매니페스트가 묶은 문구(EngineAssets HostCookedTexts) — 고르는 규칙은 7.6절 "LZ5b2c3 구현 규칙"
+      bool cookedRootConfigured = false; // cookedTexts의 쿠킹 루트가 asset.cooked_root로 정한 값인지
+      bool release = IsReleaseBuild;     // 출시 규칙(번역 파일을 읽지 않음) — 시험만 바꾼다
       Span<const StringView> arguments;  // 호스트 명령줄(--culture=)
       StringView setting;                // 설정 문맥이 없는 호스트만(config가 있는 Ui 역할은 비움 — 따르는 설정에서 읽음, LZ5e5a1)
       StringView cultureSettingName;     // 따를 설정의 콘솔 이름(LZ5e5a1 — 게임 CultureSettingName, Strata EditorCultureSettingName)

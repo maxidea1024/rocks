@@ -26,7 +26,7 @@
 **시스템 상태(CR1, UE `CreateRenderState_Concurrent`·`CreatePhysicsState`·`MarkRenderStateDirty`).**
 
 ```cpp
-enum class SystemStateKind : uint8 { Render, Physics, Audio, Count };
+enum class SystemStateKind : uint8 { Render, Physics, Audio, EditorSprite, Count };
 
 class Component {
 protected:
@@ -42,7 +42,7 @@ public:
 };
 ```
 
-- **만드는 때.** `OnRegister`가 성공하면 그 바로 뒤에 종류 순서(Render → Physics → Audio)대로, `WantsSystemState`가 참인 것만 만든다. 하나라도 실패하면 이미 만든 것을 역순으로 지우고 `OnUnregister`를 부른 뒤 등록을 실패로 돌린다(부분 등록 해제 — UE `RegisterComponentWithWorld` 실패 경로와 같은 짝 맞춤).
+- **만드는 때.** `OnRegister`가 성공하면 그 바로 뒤에 종류 순서(Render → Physics → Audio → EditorSprite)대로, `WantsSystemState`가 참인 것만 만든다. 하나라도 실패하면 이미 만든 것을 역순으로 지우고 `OnUnregister`를 부른 뒤 등록을 실패로 돌린다(부분 등록 해제 — UE `RegisterComponentWithWorld` 실패 경로와 같은 짝 맞춤).
 - **지우는 때.** 등록 해제(파괴·Actor 정리)에서 `OnUnregister` 전에 역순으로 지운다. 꺼짐(`OnDisable`)은 시스템 상태를 지우지 않는다. 등록은 유지되기 때문이다. 다만 Render는 가시성으로 감춘다(23.4절).
 - **다시 보내기.** `MarkSystemStateDirty`는 World의 갱신 목록에 한 번만 넣는다(중복 무시 — 목록에 들어 있는지는 표시 비트와 따로 둔다. 즉시 다시 만들기가 비트를 지워도 두 번 들어가지 않는다). 처리 지점은 PreRender 단계 끝, 파괴 정리 전이다. UE `SendAllEndOfFrameUpdates`와 같은 자리다. Tick하지 않는 편집 World는 `World::UpdateEditorFrame`이 같은 처리를 한다(Rocks Strata 37.14절 4b STD232). 처리는 그 종류가 있으면 Destroy → Create이고, Create가 실패하면 그 종류가 없는 채로 둔다(Warning 진단 `SystemStateRecreateFailed`). 등록 전이거나 파괴 대기인 Component에서 부르면 아무것도 하지 않고 성공한다.
 - **즉시 다시 만들기.** `RecreateSystemStateNow(kind)`는 갱신 지점을 기다리지 않고 그 자리에서 다시 만든다(UE `RecreatePhysicsState` — `ActorComponent.cpp:2594-2605`, `EnsurePhysicsStateCreated` — `PrimitiveComponent.cpp:998-1005`). 같은 프레임의 다음 질의·이동이 바뀐 상태를 봐야 하는 setter(충돌 켜기·형상 바꾸기·simulate 켜기 — PhysicsModule 2.3.1절)가 부른다.
@@ -55,6 +55,7 @@ public:
 - **처리 중 표시.** 다시 만들기 hook(Create·Destroy)이 다른 종류나 다른 Component를 표시하면, 그것은 다음 갱신 지점(다음 프레임)에 처리한다. 종류 사이의 표시가 순환해도 한 지점에서 끝없이 돌지 않게 하려는 것이다.
 - **한계 — 우회 파괴.** World API를 거치지 않고 `Object::Destroy`로 파괴된 Component는 World가 다음 정리에서 장부와 간선만 고친다(7.4절). 객체가 이미 죽어 hook을 부를 수 없으므로 시스템 상태를 지우지 못한다. 시스템 상태를 갖는 Component는 반드시 World API(`DestroyComponent`·Actor 파괴)로 지운다. 시스템 쪽 장부(렌더·물리)는 자기 쪽 handle 만료로 정리한다. 이 계약은 RS0·물리 연결 때 그 시스템 문서에 함께 적는다.
 - **대량 등록 묶음.** CR1의 대량 등록 묶음(UE `FRegisterComponentContext`)은 등록이 많은 렌더 경로가 생길 때(CM1a·RS0) 측정과 함께 더한다. 지금은 Component마다 바로 만든다.
+- **EditorSprite.** 에디터 World의 뷰포트 아이콘이다(Rocks Strata 45.3절). SceneComponent가 만들고 지우므로, `SceneComponent` 파생이 이 hook을 재정의하면 모르는 종류를 기반으로 넘긴다.
 - 시스템 상태를 갖는 Component는 아직 없다. 시험용 파생으로 계약만 확인한다. 실제 사용처는 CM1a(정적 메시)·CM3(충돌)·CM4(오디오)다.
 
 **타입 규칙(CR6).** 규칙은 Component 타입의 정적 정보다. Unity `DisallowMultipleComponent`·`RequireComponent`에 대응하고 UE에는 없다.
@@ -162,7 +163,7 @@ Result<void> Detach(AttachmentRule rule = AttachmentRule::KeepWorld) noexcept;  
 
 | ID | 항목 | 결정 | 근거 |
 |---|---|---|---|
-| ERD25 | 시스템 상태 종류 | Render·Physics·Audio 고정 enum, 등록 직후 생성·해제 직전 삭제, 다시 보내기는 PreRender 끝 | UE 등록 안 생성과 프레임 끝 갱신 |
+| ERD25 | 시스템 상태 종류 | Render·Physics·Audio·EditorSprite 고정 enum, 등록 직후 생성·해제 직전 삭제, 다시 보내기는 PreRender 끝 | UE 등록 안 생성과 프레임 끝 갱신 |
 | ERD26 | 시스템 상태 실패 | 등록 실패로 되돌림(역순 삭제 → OnUnregister) | CR1 부분 등록 해제 |
 | ERD27 | 타입 규칙 | 거부(자동 추가 없음), 파괴는 막지 않음 | 명시적 순서, Unity와 다른 점 문서화 |
 | ERD28 | EditorOnly | Game·Tryout World에서 AddComponent가 Unsupported | UE 게임 World에 EditorOnly 없음 |

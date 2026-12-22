@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Vector2.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
@@ -36,6 +37,11 @@ public:
     explicit RectLightComponent(Allocator& allocator) noexcept
         : LocalLightComponent(allocator), sourceTexture_(allocator) {
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절).
+    AssetId EditorSprite() const noexcept override;
+#endif
 
     // 단위별 배율이다(UE RectLightComponent.cpp:181 — Nits는 면적 W·H, Lumens는 1e4/π).
     float BrightnessFromIntensity(float intensity) const noexcept override;

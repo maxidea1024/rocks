@@ -62,6 +62,18 @@ const Limit: int = 3;
 fn Top(p: int): int {
     return p + Limit;
 }
+
+class Shop : ScriptableComponent {
+    @net(OwnerOnly, Max: 9, Min: 0) var Coins = 0;
+    @rpc(Server, Reliable, Validate: CanBuy) fn Buy(slot: int) {
+        _ = slot;
+        _ = RpcTime.Tick;
+    }
+
+    fn CanBuy(slot: int): bool {
+        return slot >= 0;
+    }
+}
 )";
 
 struct LspProbe {
@@ -119,6 +131,14 @@ constexpr LspProbe LspQueryProbes[] = {
     {"name end", "Limit;", 0, 5},
     {"keyword", "return Mood", 0, 1},
     {"string", "\"door\"", 0, 2},
+    {"attribute condition", "OwnerOnly,", 0, 1},
+    {"attribute named argument", "Min:", 0, 1},
+    {"attribute target", "Server,", 0, 1},
+    {"attribute validate name", "Validate:", 0, 1},
+    {"attribute validate function", "CanBuy)", 0, 1},
+    {"attribute number", "9,", 0, 0},
+    {"rpc time", "RpcTime", 0, 1},
+    {"rpc time field", "Tick;", 0, 1},
 };
 
 // hover·정의 이동 golden이다(검토한 출력 — 종류마다 선언 모양·문서 주석·추론 타입·선언 위치).
@@ -476,6 +496,65 @@ hover null
 == string
 definition null
 hover null
+== attribute condition
+definition null
+hover 54:9-54:18 markdown
+```sparks
+@net(OwnerOnly)
+```
+
+Replicates only to the connection that owns the object.
+== attribute named argument
+definition null
+hover 54:28-54:31 markdown
+```sparks
+@net(Min:)
+```
+
+The smallest value sent. Written together with 'Max:'.
+== attribute target
+definition null
+hover 55:9-55:15 markdown
+```sparks
+@rpc(Server)
+```
+
+The owning client calls it and the server runs it.
+== attribute validate name
+definition null
+hover 55:27-55:35 markdown
+```sparks
+@rpc(Validate:)
+```
+
+The server runs this check before the body. 'false' means a normal client could never send these arguments, and the caller is disconnected. To refuse a request by a game rule, 'return' from the RPC body instead.
+== attribute validate function
+definition Game/Main.spark 60:7-60:13
+hover 55:37-55:43 markdown
+```sparks
+fn Shop.CanBuy(slot: int): bool
+```
+
+Declared at `Game/Main.spark:61`.
+
+The server runs this check before the body. 'false' means a normal client could never send these arguments, and the caller is disconnected. To refuse a request by a game rule, 'return' from the RPC body instead.
+== attribute number
+definition null
+hover null
+== rpc time
+definition null
+hover 57:12-57:19 markdown
+```sparks
+RpcTime: NetRpcTime
+```
+== rpc time field
+definition Engine.sparkbind.json 719:18-719:24
+hover 57:20-57:24 markdown
+```sparks
+let Rocks.NetRpcTime.Tick: int
+```
+
+Declared in the engine schema at `Engine.sparkbind.json:720`.
 )";
 
 constexpr StringView LspQueryLib = "fn G(): int {\n    return 1;\n}\n";

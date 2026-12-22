@@ -239,6 +239,10 @@ public:
         resident_.Prefetch(index);
     }
 
+    void CancelPrefetch(uint32 index) noexcept override {
+        resident_.CancelPrefetch(index);
+    }
+
     struct Ask {
         uint32 index = 0;
         AudioChunkUrgency urgency = AudioChunkUrgency::Playback;

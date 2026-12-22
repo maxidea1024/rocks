@@ -24,7 +24,7 @@
       "source": "Cycle Transform Coordinate System"
     },
     "EditorViewport.Commands.CycleTransformGizmoCoordSystemToolTip": {
-      "source": "Cycles the transform gizmo coordinate systems between world and local (object) space"
+      "source": "Cycles the transform gizmo coordinate systems between world, local, and parent space"
     },
     "EditorViewport.Commands.CycleTransformGizmos": {
       "source": "Cycle Between Translate, Rotate, and Scale"
@@ -79,6 +79,24 @@
     },
     "EditorViewport.Commands.ReflectionsModeToolTip": {
       "source": "Renders the scene with reflections only"
+    },
+    "EditorViewport.Commands.RelativeCoordinateSystemLocal": {
+      "source": "Local Space"
+    },
+    "EditorViewport.Commands.RelativeCoordinateSystemLocalToolTip": {
+      "source": "Move and rotate objects relative to the object's local axes"
+    },
+    "EditorViewport.Commands.RelativeCoordinateSystemParent": {
+      "source": "Parent Space"
+    },
+    "EditorViewport.Commands.RelativeCoordinateSystemParentToolTip": {
+      "source": "Move and rotate objects relative to the parent's axes"
+    },
+    "EditorViewport.Commands.RelativeCoordinateSystemWorld": {
+      "source": "World Space"
+    },
+    "EditorViewport.Commands.RelativeCoordinateSystemWorldToolTip": {
+      "source": "Move and rotate objects relative to the cardinal world axes"
     },
     "EditorViewport.Commands.Right": {
       "source": "Right"

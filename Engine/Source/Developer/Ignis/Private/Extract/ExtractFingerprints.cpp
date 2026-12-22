@@ -1,0 +1,415 @@
+#include "../Fingerprint/BakeFingerprints.h"
+#include "ExtractState.h"
+#include "ExtractSurfaceKeys.h"
+
+#include <AssetNugget/NuggetKey.h>
+#include <Core/Algorithms.h>
+#include <Core/Memory/UniquePtr.h>
+
+// 레벨 지문이다(Docs/Design/Ignis 14.9.10절 "레벨"). 장면 원점과 굽기 집합에 기대지 않도록 조립한
+// 장면이 아니라 모은 값(world 좌표, 판정 전 플래그)을 쓴다. 순서는 조립이 정한 키 순이다.
+namespace rocks::bake_extract {
+
+namespace extract_fingerprints {
+
+namespace {
+
+// 묶음 안에서 인스턴스와 광원을 가르는 표지다.
+constexpr uint32 InstanceItem = 1;
+constexpr uint32 LightItem = 2;
+
+// Level 하나(또는 Level 인스턴스 하나) 몫의 해시다.
+struct LevelGroup {
+    BakeTargetLevel target;
+    bool main = false;
+    NuggetKeyWriter writer;
+    ContentHash digest{};
+};
+
+bool TargetLess(const BakeTargetLevel& left, const BakeTargetLevel& right) noexcept {
+    if (!(left.level == right.level)) {
+        return GuidLess(left.level.value, right.level.value);
+    }
+
+    return GuidLess(left.levelInstance, right.levelInstance);
+}
+
+template <typename T>
+void WriteArray(NuggetKeyWriter& writer, const Array<T>& values) noexcept {
+    writer.WriteBytes(Span<const uint8>(reinterpret_cast<const uint8*>(values.Data()),
+                                        values.Size() * sizeof(T)));
+}
+
+void WriteColor(NuggetKeyWriter& writer, const LinearColor& color) noexcept {
+    WriteReal(writer, color.r);
+    WriteReal(writer, color.g);
+    WriteReal(writer, color.b);
+}
+
+void WriteKey(NuggetKeyWriter& writer, const LightBakeKey& key) noexcept {
+    writer.WriteU64(key.high);
+    writer.WriteU64(key.low);
+}
+
+void WriteVolume(NuggetKeyWriter& writer, const VolumeRecord& volume) noexcept {
+    const VolumeShape& shape = volume.shape;
+    WriteKey(writer, volume.key);
+    writer.WriteU32(static_cast<uint32>(shape.kind));
+    WriteReals(writer, shape.center);
+    WriteReal(writer, shape.rotation.x);
+    WriteReal(writer, shape.rotation.y);
+    WriteReal(writer, shape.rotation.z);
+    WriteReal(writer, shape.rotation.w);
+    WriteReals(writer, shape.boxHalfExtent);
+    WriteReal(writer, shape.radius);
+    WriteReal(writer, shape.halfHeight);
+    writer.WriteU32(volume.allowedMipLevelMin);
+    writer.WriteU32(volume.allowedMipLevelMax);
+}
+
+// 지면 투과율을 정하는 대기 값이다. 투과율 자체는 넣지 않는다: 지수 함수의 끝자리가 CPU마다 다를 수
+// 있다(결정 IGD79).
+void WriteAtmosphere(NuggetKeyWriter& writer,
+                     const render::RenderSkyAtmosphereDesc& value) noexcept {
+    WriteReal(writer, value.bottomRadiusKm);
+    WriteReal(writer, value.topRadiusKm);
+    WriteReals(writer, value.rayleighScattering);
+    WriteReal(writer, value.rayleighDensityExpScale);
+    WriteReals(writer, value.mieExtinction);
+    WriteReal(writer, value.mieDensityExpScale);
+    WriteReals(writer, value.absorptionExtinction);
+    WriteReal(writer, value.absorptionDensity0LayerWidth);
+    WriteReal(writer, value.absorptionDensity0ConstantTerm);
+    WriteReal(writer, value.absorptionDensity0LinearTerm);
+    WriteReal(writer, value.absorptionDensity1ConstantTerm);
+    WriteReal(writer, value.absorptionDensity1LinearTerm);
+    WriteReal(writer, value.transmittanceMinLightElevationAngle);
+}
+
+class LevelFingerprints {
+public:
+    LevelFingerprints(ExtractState& state, BakeExtractResult& out) noexcept
+        : state_(state), out_(out), groups_(state.allocator), keys_(state),
+          meshBase_(state.allocator), meshes_(state.allocator) {
+    }
+
+    Result<void> Run() noexcept {
+        if (auto grouped = MakeGroups(); !grouped) {
+            return grouped;
+        }
+
+        if (auto digested = DigestMeshes(); !digested) {
+            return digested;
+        }
+
+        for (usize number = 0; number < state_.instanceOrder.Size(); ++number) {
+            WriteInstance(number);
+        }
+
+        for (usize number = 0; number < state_.lights.Size(); ++number) {
+            WriteLight(state_.lights[number], out_.scene.lights[number]);
+        }
+
+        for (const UniquePtr<LevelGroup>& group : groups_) {
+            auto digest = group->writer.Finish();
+            if (!digest) {
+                return Result<void>::Failure(digest.Error());
+            }
+
+            group->digest = digest.Value();
+        }
+
+        if (auto finished = FinishLevels(); !finished) {
+            return finished;
+        }
+
+        return ListInstances();
+    }
+
+private:
+    // 대상 Level마다 묶음 하나다((에셋 id, 인스턴스 Guid) 순, 겹치지 않음).
+    Result<void> MakeGroups() noexcept {
+        algo::Sort(state_.levels.View(),
+                   [](const TargetLevelRecord& left, const TargetLevelRecord& right) noexcept {
+                       return TargetLess(left.target, right.target);
+                   });
+        for (const TargetLevelRecord& level : state_.levels) {
+            if (!groups_.IsEmpty() && groups_[groups_.Size() - 1]->target == level.target) {
+                groups_[groups_.Size() - 1]->main |= level.main;
+                continue;
+            }
+
+            auto made = UniquePtr<LevelGroup>::TryMake(state_.allocator);
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            made.Value()->target = level.target;
+            made.Value()->main = level.main;
+            if (auto pushed = groups_.TryPushBack(Move(made.Value())); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 원소는 모두 순회한 Level에서 왔으므로 늘 있다.
+    NuggetKeyWriter& WriterOf(const BakeTargetLevel& target) noexcept {
+        const usize at = algo::LowerBound(
+            groups_.View(), target,
+            [](const UniquePtr<LevelGroup>& group, const BakeTargetLevel& key) noexcept {
+                return TargetLess(group->target, key);
+            });
+        return groups_[at]->writer;
+    }
+
+    // (메시, LOD)마다 빌드 결과와 section 범위, 라이트맵 채널의 해시다.
+    Result<void> DigestMeshes() noexcept {
+        if (auto reserved = meshBase_.TryReserve(state_.meshes.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (uint32 number = 0; number < state_.meshes.Size(); ++number) {
+            const MeshAsset& mesh = state_.meshes[number];
+            (void)meshBase_.TryPushBack(meshes_.Size());
+            for (uint32 lod = 0; lod < mesh.lods.Size(); ++lod) {
+                auto built = keys_.MeshDigest(number, lod);
+                if (!built) {
+                    return Result<void>::Failure(built.Error());
+                }
+
+                NuggetKeyWriter writer;
+                writer.WriteDigest(built.Value());
+                writer.WriteU32(mesh.lightmapChannel);
+                writer.WriteList(mesh.lods[lod].sections.Size());
+                for (const MeshBuildSection& section : mesh.lods[lod].sections) {
+                    writer.WriteU32(section.firstIndex);
+                    writer.WriteU32(section.triangleCount);
+                    writer.WriteBool(section.castShadow);
+                }
+
+                auto digest = writer.Finish();
+                if (!digest) {
+                    return Result<void>::Failure(digest.Error());
+                }
+
+                if (auto pushed = meshes_.TryPushBack(digest.Value()); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 장면 인스턴스 number다. 플래그와 해상도는 굽기 집합 판정 전의 값이다(고른 Level만 구워도
+    // 지문이 같다).
+    void WriteInstance(usize number) noexcept {
+        const BakeScene& scene = out_.scene;
+        const InstanceRecord& record = state_.instances[state_.instanceOrder[number]];
+        const MeshComponent& component = state_.meshComponents[record.component];
+        const MeshAsset& mesh = state_.meshes[component.mesh];
+        NuggetKeyWriter& writer = WriterOf(component.level);
+        writer.WriteU32(InstanceItem);
+        WriteKey(writer, record.key);
+        writer.WriteU32(record.subIndex);
+        writer.WriteU32(record.lod);
+        WriteReals(writer, InstanceWorld(component, record.subIndex));
+        WriteReals(writer, component.actorPosition);
+        writer.WriteU32(component.flags);
+        WriteReal(writer, component.diffuseBoost);
+        WriteReal(writer, component.emissiveBoost);
+        writer.WriteU32(static_cast<uint32>(component.lightmapType));
+        writer.WriteI64(component.overridesResolution ? component.overriddenResolution
+                                                      : mesh.resolution);
+        // 항목 지문에만 드는 값이다. 항목이 달라지면 레벨도 달라져야 한다(라이트맵이 떨어졌는데
+        // 다시 구우라는 알림이 없으면 안 된다).
+        writer.WriteBool(component.overridesResolution);
+        writer.WriteDigest(mesh.shapeKey);
+        writer.WriteDigest(meshes_[meshBase_[component.mesh] + record.lod]);
+        const usize sections = mesh.lods[record.lod].sections.Size();
+        const uint32 first = scene.instances[number].firstMaterial;
+        for (usize section = 0; section < sections; ++section) {
+            writer.WriteDigest(state_.materials[scene.instanceMaterials[first + section]].digest);
+        }
+    }
+
+    void WriteLight(const LightRecord& record, const BakeLight& light) noexcept {
+        NuggetKeyWriter& writer = WriterOf(record.level);
+        writer.WriteU32(LightItem);
+        WriteKey(writer, light.key);
+        writer.WriteU64(record.fingerprint);
+        // 항목 지문에 없는 값이다.
+        WriteReals(writer, record.worldPosition);
+        WriteReal(writer, record.intensity);
+        WriteColor(writer, record.color);
+        WriteReal(writer, light.sourceRadius);
+        WriteReal(writer, light.softSourceRadius);
+        WriteReal(writer, light.sourceLength);
+        WriteReal(writer, light.lightSourceAngle);
+        writer.WriteBool(light.iesProfile.HasValue());
+        if (light.iesProfile.HasValue()) {
+            writer.WriteU32(light.iesProfile.Value().width);
+            writer.WriteU32(light.iesProfile.Value().height);
+            WriteArray(writer, light.iesProfile.Value().values);
+        }
+
+        writer.WriteBool(record.iesBrightness.present);
+        WriteReal(writer, record.iesBrightness.brightness);
+        WriteReal(writer, record.iesBrightness.textureMultiplier);
+        writer.WriteBool(light.sourceTexture.HasValue());
+        if (light.sourceTexture.HasValue()) {
+            writer.WriteU32(light.sourceTexture.Value().width);
+            writer.WriteU32(light.sourceTexture.Value().height);
+            WriteArray(writer, light.sourceTexture.Value().texels);
+        }
+
+        writer.WriteBool(record.isAtmosphereSun);
+        if (record.isAtmosphereSun) {
+            WriteAtmosphere(writer, state_.atmosphere);
+        }
+    }
+
+    // World 전체에 걸친 값이다: 답을 바꾸는 설정, 하늘, 볼륨, portal.
+    Result<ContentHash> EnvironmentDigest() noexcept {
+        const BakeSceneSettings& settings = state_.settings;
+        NuggetKeyWriter writer;
+        writer.WriteI64(settings.maxBounces);
+        WriteColor(writer, settings.environmentColor);
+        WriteReal(writer, settings.environmentIntensity);
+        WriteReal(writer, settings.maxRayDistance);
+        writer.WriteBool(settings.forceVolumeLightmapsOnly);
+        writer.WriteBool(out_.scene.sky.HasValue());
+        if (out_.scene.sky.HasValue()) {
+            const BakeSky& sky = out_.scene.sky.Value();
+            WriteKey(writer, sky.key);
+            writer.WriteU32(static_cast<uint32>(sky.mobility));
+            writer.WriteBool(sky.castShadow);
+            writer.WriteU32(sky.resolution);
+            WriteArray(writer, sky.faces);
+            writer.WriteBool(sky.lowerHemisphereIsBlack);
+            WriteColor(writer, sky.lowerHemisphereColor);
+            WriteColor(writer, sky.color);
+            WriteReal(writer, sky.intensity);
+            WriteReal(writer, sky.indirectLightingIntensity);
+        }
+
+        writer.WriteList(state_.importanceVolumes.Size());
+        for (const VolumeRecord& volume : state_.importanceVolumes) {
+            WriteVolume(writer, volume);
+        }
+
+        writer.WriteList(state_.densityVolumes.Size());
+        for (const VolumeRecord& volume : state_.densityVolumes) {
+            WriteVolume(writer, volume);
+        }
+
+        writer.WriteList(state_.portals.Size());
+        for (const PortalRecord& portal : state_.portals) {
+            WriteKey(writer, portal.key);
+            WriteReals(writer, portal.world);
+        }
+
+        return writer.Finish();
+    }
+
+    // Level 인스턴스가 아닌 Level마다 지문을 낸다. 인스턴스의 결과는 주 Level 자료에
+    // 있으므로(9.6절) 주 Level 지문에 이어 쓴다.
+    Result<void> FinishLevels() noexcept {
+        auto environment = EnvironmentDigest();
+        if (!environment) {
+            return Result<void>::Failure(environment.Error());
+        }
+
+        for (const UniquePtr<LevelGroup>& group : groups_) {
+            if (!(group->target.levelInstance == Guid{})) {
+                continue;
+            }
+
+            NuggetKeyWriter writer;
+            WriteFingerprintHead(writer, FingerprintKind::Level);
+            writer.WriteDigest(environment.Value());
+            writer.WriteDigest(group->digest);
+            if (group->main) {
+                WriteInstanceGroups(writer);
+            }
+
+            auto fingerprint = FinishFingerprint(writer);
+            if (!fingerprint) {
+                return Result<void>::Failure(fingerprint.Error());
+            }
+
+            const BakeLevelFingerprint made{group->target.level, fingerprint.Value()};
+            if (auto pushed = out_.levelFingerprints.TryPushBack(made); !pushed) {
+                return pushed;
+            }
+
+            if (group->target.level.IsNull()) {
+                continue;
+            }
+
+            if (auto pushed = out_.bakedLevels.TryPushBack(group->target.level); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> ListInstances() noexcept {
+        for (const UniquePtr<LevelGroup>& group : groups_) {
+            if (group->target.levelInstance == Guid{}) {
+                continue;
+            }
+
+            if (auto pushed = out_.bakedLevelInstances.TryPushBack(group->target.levelInstance);
+                !pushed) {
+                return pushed;
+            }
+        }
+
+        // 묶음은 에셋 id가 먼저라 Guid 순이 아니다.
+        algo::Sort(
+            out_.bakedLevelInstances.View(),
+            [](const Guid& left, const Guid& right) noexcept { return GuidLess(left, right); });
+        return Result<void>::Success();
+    }
+
+    // 묶음 순((에셋 id, 인스턴스 Guid))이라 편입 순서와 관계없다.
+    void WriteInstanceGroups(NuggetKeyWriter& writer) noexcept {
+        for (const UniquePtr<LevelGroup>& group : groups_) {
+            if (group->target.levelInstance == Guid{}) {
+                continue;
+            }
+
+            writer.WriteGuid(group->target.level.value);
+            writer.WriteGuid(group->target.levelInstance);
+            writer.WriteDigest(group->digest);
+        }
+    }
+
+    ExtractState& state_;
+    BakeExtractResult& out_;
+    Array<UniquePtr<LevelGroup>> groups_;
+    SurfaceKeys keys_;
+    // 메시마다 meshes_에서의 시작 자리와 (메시, LOD) 해시다.
+    Array<usize> meshBase_;
+    Array<ContentHash> meshes_;
+};
+
+} // namespace
+
+} // namespace extract_fingerprints
+
+Result<void> FingerprintLevels(ExtractState& state, BakeExtractResult& out) noexcept {
+    if (HasError(state)) {
+        out.instanceFingerprints.Clear();
+        out.lightFingerprints.Clear();
+        return Result<void>::Success();
+    }
+
+    return extract_fingerprints::LevelFingerprints(state, out).Run();
+}
+
+} // namespace rocks::bake_extract

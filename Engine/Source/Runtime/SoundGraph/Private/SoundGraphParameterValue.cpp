@@ -24,10 +24,6 @@ bool SameParameterText(const SoundGraphString* left, const SoundGraphString* rig
     return leftText == rightText;
 }
 
-const SoundPcm* ParameterClipPcm(const SoundGraphClip* clip) noexcept {
-    return clip != nullptr ? clip->pcm.Get() : nullptr;
-}
-
 } // namespace
 
 SoundGraphParameterValue::SoundGraphParameterValue(Allocator& allocator) noexcept
@@ -43,7 +39,7 @@ Made SoundGraphParameterValue::MakeClip(Allocator& allocator, SoundGraphClip cli
 
     SoundGraphParameterValue& holder = *made.Value().Get();
     holder.value_ = SoundValue::Of(SoundPinType::Clip);
-    if (clip.pcm) {
+    if (clip.HasSource()) {
         holder.clip_ = Move(clip);
         holder.value_.clipValue = &holder.clip_;
     }
@@ -149,7 +145,7 @@ Made SoundGraphParameterValue::MakeClipArray(Allocator& allocator,
 
     for (const SoundGraphClip& clip : clips) {
         SoundValue value = SoundValue::Of(SoundPinType::Clip);
-        if (clip.pcm) {
+        if (clip.HasSource()) {
             (void)holder.clips_.TryPushBack(clip);
             value.clipValue = &holder.clips_[holder.clips_.Size() - 1];
         }
@@ -261,7 +257,8 @@ bool SoundGraphParameterValue::SameContent(const SoundGraphParameterValue& other
     }
 
     if (type == SoundPinType::Clip) {
-        return ParameterClipPcm(value_.clipValue) == ParameterClipPcm(other.value_.clipValue);
+        return SoundGraphClipSource(value_.clipValue) ==
+               SoundGraphClipSource(other.value_.clipValue);
     }
 
     if (type == SoundPinType::String) {
@@ -293,7 +290,7 @@ bool SoundGraphParameterValue::SameContent(const SoundGraphParameterValue& other
             same = left.timeValue == right.timeValue;
             break;
         case SoundPinType::Clip:
-            same = ParameterClipPcm(left.clipValue) == ParameterClipPcm(right.clipValue);
+            same = SoundGraphClipSource(left.clipValue) == SoundGraphClipSource(right.clipValue);
             break;
         case SoundPinType::WaveTableBank:
             same = left.waveTableBankValue == right.waveTableBankValue;

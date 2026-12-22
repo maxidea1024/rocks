@@ -1,0 +1,8 @@
+// `RpcTime`은 실행부가 생길 때까지(EI7d) 읽는 자리에서 멈춘다: FAULT 하나와 도달하지 않는 뒤 코드.
+class Gun : ScriptableComponent {
+    @rpc(Server)
+    fn Fire(count: int) {
+        _ = count;
+        _ = RpcTime.Tick;
+    }
+}

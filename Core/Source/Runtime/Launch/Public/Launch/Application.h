@@ -251,13 +251,25 @@ struct ApplicationDescription {
     int commandLineFailureExitCode = CommandLineFailureExitCode;
     // 프로젝트를 여는 앱인지다(Rocks Strata — Docs/Design/RocksStrata 30.4절 6, STD120). 참이면
     // "Launch.Project" 단계가 위치 인자(`--`로 시작하지 않는 것) 하나를 프로젝트 폴더나
-    // `.rocksproject`로 풀고 기술자 modules를 읽는다. 그다음 "Launch.Modules"가 부트 모듈을 시작하기
-    // 전에 프로젝트 manifest(`<프로젝트>/out/<호스트>-<프로젝트 소문자>editor-<구성 소문자>/bin/<실행
-    // 파일 manifest 파일 이름>`)를 로더에 붙인다. 결과는 ApplicationContext::Project()다.
+    // `.rocksproject`로 풀고 기술자 modules를 읽는다. 그다음 "Launch.Modules"가 부트 모듈을
+    // 시작하기 전에 프로젝트 manifest(`<프로젝트>/out/<호스트>-<프로젝트 소문자>editor-<구성
+    // 소문자>/bin/<실행 파일 manifest 파일 이름>`)를 로더에 붙인다. 결과는
+    // ApplicationContext::Project()다.
     bool opensProject = false;
     // opensProject 앱이 프로젝트 인자를 풀지 못했을 때(인자 둘 이상, 폴더·기술자 없음, 기술자 읽기
     // 실패)의 종료 코드다. 본문 없이 끝난다.
     int projectOpenFailureExitCode = ProjectOpenFailureExitCode;
+    // 선택. opensProject 앱이 프로젝트 인자 없이 시작했을 때 보는 자동 로드 파일이다(사용자 데이터
+    // 폴더 아래 상대 경로 — Docs/Design/RocksStrata 43장 STD263, UE AutoLoadProject.txt). 파일에
+    // 적힌 기술자가 있으면 위치 인자처럼 그 프로젝트로 부트하고 `<파일>.InProgress`를 쓴다. 앱은 첫
+    // 화면을 그린 뒤 그 표지를 지워야 한다(남아 있으면 다음 시작이 자동 로드를 건너뛴다). 읽지
+    // 못하는 기술자는 Warning만 남기고 프로젝트 없이 시작한다. 빈 값이면 자동 로드가 없다. 파일
+    // 읽기·쓰기는 <Projects/AutoLoadProject.h>다. 예: "RocksStrata/AutoLoadProject.txt".
+    StringView autoLoadProjectFile{};
+    // 자동 로드를 건너뛰는 인자들이다(하나라도 있으면 파일을 읽지 않는다 — 시험·캡처 실행이 사람의
+    // 설정에 따라 달라지지 않게 한다). '='로 끝나는 것은 값이 붙는 옵션의 머리다(접두로 견준다).
+    // 정적 배열이어야 한다. 예: {"--self-test", "--run="}.
+    Span<const StringView> autoLoadSkipArguments{};
     // Android APK가 Intent extra(rocks.args) 없이 시작했을 때의 프로그램 인자다(실행 파일 이름
     // 제외, Docs/Design/AndroidPlatform.ko.md 6절). 런처 아이콘으로 띄우면 extra가 없다. 다른
     // 플랫폼은 쓰지 않는다.
@@ -267,14 +279,13 @@ struct ApplicationDescription {
 // 진입점 공통 본문이다. 실행 파일은 직접 부르지 않고 EntryPoint.h의 매크로를 쓴다.
 // 순서(설계 8.1절): 도우미 모드 분기 → 이른 크래시 수집 설치 → 보호 프레임 안에서 명령줄 캡처 →
 // configure → 설정 적용(대화상자·크래시 설정·도우미 시작) → 종료 요청 처리기 → 범용 할당자 → 도구
-// 로그 → 프로젝트(opensProject 앱) → 모듈 로더(프로젝트 manifest 붙이기·부트 모듈) → 본문 → 시작한
-// 단계만 역순 정리 → 보호 프레임 밖에서 크래시 수집 해제 → 종료 코드. 프로젝트 단계가 실패하면 본문
-// 없이 description.projectOpenFailureExitCode, 모듈 로더 단계가 실패하면 본문 없이
-// ModuleStartupFailureExitCode다.
-// 초기화 실패(명령줄 캡처)는 성공한 단계만 역순으로 정리하고 종료 코드는
-// description.commandLineFailureExitCode다(stderr 한 줄에 원인과 상한을 적는다). 정리는 반환 경로
-// 하나에서 한 번만 한다. 크래시 종료는 이 경로를 타지 않는다. description.name이나 run이 없으면
-// platform::Fatal이다(프로그램 버그).
+// 로그 → 프로젝트(opensProject 앱 — 인자나 자동 로드 파일) → 모듈 로더(프로젝트 manifest
+// 붙이기·부트 모듈) → 본문 → 시작한 단계만 역순 정리 → 보호 프레임 밖에서 크래시 수집 해제 → 종료
+// 코드. 프로젝트 단계가 실패하면 본문 없이 description.projectOpenFailureExitCode, 모듈 로더 단계가
+// 실패하면 본문 없이 ModuleStartupFailureExitCode다. 초기화 실패(명령줄 캡처)는 성공한 단계만
+// 역순으로 정리하고 종료 코드는 description.commandLineFailureExitCode다(stderr 한 줄에 원인과
+// 상한을 적는다). 정리는 반환 경로 하나에서 한 번만 한다. 크래시 종료는 이 경로를 타지 않는다.
+// description.name이나 run이 없으면 platform::Fatal이다(프로그램 버그).
 int RunApplication(const ApplicationDescription& description, int argc, wchar_t** argv) noexcept;
 int RunApplication(const ApplicationDescription& description, int argc, char** argv) noexcept;
 

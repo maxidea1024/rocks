@@ -189,7 +189,10 @@ Result<bool> DockWindowController::RevealTab(StringView id) noexcept {
             return Result<bool>::Failure(activated.Error());
         }
 
-        entry->window->NativeWindow().ShowAndActivate();
+        if (!windows_.AreWindowsHidden()) {
+            entry->window->NativeWindow().ShowAndActivate();
+        }
+
         return Result<bool>::Success(true);
     }
 
@@ -306,6 +309,7 @@ Result<void> DockWindowController::OpenTabWindow(Entry& source, StringView id,
     desc.desktopPosition = {desktop.x - static_cast<int32>(inset.x * scale),
                             desktop.y - static_cast<int32>((inset.y + barHeight) * scale)};
     desc.frame = platform::WindowFrame::Custom;
+    desc.visible = !windows_.AreWindowsHidden();
     desc.icons = windows_.WindowIcons();
     // 떠 있는 탭 창은 주 창이 OS owner다(UE Nomad 탭 창은 루트 창 native child — 주 창 위에 있고
     // 작업 표시줄 단추가 없다, 33.19절). 주 창은 모든 떠 있는 창보다 오래 산다.
@@ -372,7 +376,8 @@ void DockWindowController::ResetDragImage(Entry& entry) noexcept {
 
 Result<void> DockWindowController::UpdateDragImage(Entry& entry) noexcept {
     FloatingTabPreview preview;
-    if (!entry.area->GetFloatingPreview(preview)) {
+    // 창을 숨기는 집합은 끌기 미리보기 창도 띄우지 않는다(UiToolkit 33.23절).
+    if (windows_.AreWindowsHidden() || !entry.area->GetFloatingPreview(preview)) {
         ResetDragImage(entry);
         return Result<void>::Success();
     }

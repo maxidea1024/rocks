@@ -761,6 +761,47 @@ Result<ObjectHandle> AssetLoader::FindPackage(AssetId asset) noexcept {
     return Result<ObjectHandle>::Success(impl_->loadedHandles[loaded]);
 }
 
+Result<void> AssetLoader::AppendLoadedHardDependencies(AssetId asset,
+                                                       Array<AssetId>& out) const noexcept {
+    if (impl_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    const uint32 entry = impl.FindEntry(asset);
+    if (entry == LoaderNoIndex || impl.entryLoaded[entry] == LoaderNoIndex) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const usize before = out.Size();
+    const Span<const LocalizedAssetRedirect> pairs =
+        impl.slotRedirects[impl.entryLoaded[entry]].View();
+    for (const CookedManifestDependency& dependency : impl.Entry(entry).dependencies) {
+        if (dependency.kind != PackageDependencyKind::Hard) {
+            continue;
+        }
+
+        AssetId loaded = dependency.asset;
+        for (const LocalizedAssetRedirect& pair : pairs) {
+            if (pair.source == dependency.asset) {
+                loaded = pair.variant;
+                break;
+            }
+        }
+
+        if (auto pushed = out.TryPushBack(loaded); !pushed) {
+            (void)out.TryResize(before);
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> AssetLoader::TakePublished(Array<AssetLoaderPublished>& out) noexcept {
     if (impl_ == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -886,6 +927,7 @@ Result<void> AssetLoader::ReleaseRetired(Span<const uint32> slots) noexcept {
     for (uint32 slot : slots) {
         impl.loadedRoots[slot].Reset();
         impl.loadedHandles[slot] = ObjectHandle{};
+        impl.slotRedirects[slot].Reset();
         impl.slotStates[slot] = static_cast<uint8>(LoaderSlot::Free);
         (void)impl.freeLoadedSlots.TryPushBack(slot);
     }

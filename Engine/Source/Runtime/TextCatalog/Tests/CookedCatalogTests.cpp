@@ -1,5 +1,7 @@
 #include "TextServiceTestSupport.h"
 
+#include <ContentHashing/ContentHasher.h>
+#include <Core/FileRead.h>
 #include <Localization/CatalogBinary.h>
 #include <Localization/CodeTextRegistry.h>
 
@@ -423,6 +425,177 @@ TEST(CookedCatalog_DoesNotMixSourcesOrWatch) {
     auto reloaded = service->ReloadChangedFiles();
     REQUIRE(reloaded);
     CHECK(!reloaded.Value());
+}
+
+constexpr const char* MismatchTemplate =
+    "Cooked text file '{File}' does not match the cooked manifest; it was changed after the cook";
+
+// WriteFrench의 세 파일을 매니페스트가 묶은 목록으로 만든다. 만들 수 없으면 ready가 거짓이다.
+struct ListedFrench {
+    explicit ListedFrench(const CatalogScratchDirectory& folder) noexcept
+        : paths{CatalogRootPath(folder, "Cooked/en.textcat"),
+                CatalogRootPath(folder, "Cooked/fr.textcat"),
+                CatalogRootPath(folder, "Cooked/fr-CA.textcat")} {
+        const StringView cultures[] = {"en", "fr", "fr-CA"};
+        ready = true;
+        for (usize index = 0; index < 3; ++index) {
+            Array<uint8> bytes(TextAllocator());
+            bool existed = false;
+            ready = ready &&
+                    ReadWholeFile(platform::PhysicalFileSystem(), paths[index].View(),
+                                  MaxCatalogBinaryBytes, bytes, existed) &&
+                    existed;
+            files[index] = {cultures[index], paths[index].View(), bytes.Size(),
+                            ContentHasher::Hash(bytes.View())};
+        }
+    }
+
+    String paths[3];
+    CookedTextFile files[3];
+    bool ready = false;
+};
+
+ErrorCode CreateErrorOf(Span<const CookedTextFile> files) noexcept {
+    TextServiceDesc desc;
+    desc.cookedTexts = files;
+    auto created = TextService::Create(desc);
+    return created ? ErrorCode::None : created.Error();
+}
+
+// 매니페스트가 묶은 목록으로 사슬·언어 목록·등록부를 읽는다. 언어는 파일 이름이 아니라 행이 정하고,
+// 목록에 없는 파일은 보지 않는다. 감시하지 않는다.
+TEST(CookedCatalog_ReadsTheListedTexts) {
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteFrench(folder));
+    const CatalogEntry german[] = {CodeEntry("Edit.Copy", "Copy", "Kopieren")};
+    REQUIRE(WriteBytes(folder, "Cooked/de.textcat",
+                       CookedBytes("de", Span<const CatalogEntry>(german))));
+    const ListedFrench listed(folder);
+    REQUIRE(listed.ready);
+    TextServiceDesc desc;
+    desc.cookedTexts = Span<const CookedTextFile>(listed.files);
+    auto created = TextService::Create(desc);
+    REQUIRE(created);
+    TextService& service = *created.Value();
+    REQUIRE(service.SetCulture("fr-CA"));
+    REQUIRE(service.Acquire().Chain().Size() == 2);
+    CHECK(ShowWith(service.Acquire(), "Edit.Copy", "Copy").View() == "Copier (CA)");
+    CHECK(ShowWith(service.Acquire(), "Edit.Paste", "Paste").View() == "Coller");
+    CHECK(service.SetCulture("de").Error() == ErrorCode::NotFound);
+    Array<CultureTag> cultures(TextAllocator());
+    REQUIRE(service.LocalizedCultures(cultures));
+    REQUIRE(cultures.Size() == 2);
+    CHECK(cultures[0].View() == "fr" && cultures[1].View() == "fr-CA");
+    REQUIRE(service.FillCodeTextRegistry());
+    CHECK(RegisteredSource("Edit.Copy").View() == "Copy (cooked)");
+    CHECK(service.StartWatching().Error() == ErrorCode::Unsupported);
+    CHECK(logs.Count(LogLevel::Error, MismatchTemplate) == 0);
+
+    // 원문 행이 없으면 등록부를 비우고 성공한다.
+    created.Value().Reset();
+    desc.cookedTexts = Span<const CookedTextFile>(listed.files + 1, 2);
+    auto sourceless = TextService::Create(desc);
+    REQUIRE(sourceless && sourceless.Value()->FillCodeTextRegistry());
+    CHECK(CodeTextRegistrySize() == 0);
+    CHECK(logs.Count(LogLevel::Info, NoSourceTemplate) == 1);
+}
+
+// 묶인 파일을 1 byte 바꾸거나, 자르거나, 늘리거나, 다른 온전한 catalog로 바꾸면 CorruptData, 없으면
+// IoError다. 언어와 문맥은 그대로이고 등록부도 그대로다.
+TEST(CookedCatalog_ListedTextsMustMatch) {
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteFrench(folder));
+    const ListedFrench listed(folder);
+    REQUIRE(listed.ready);
+    TextServiceDesc desc;
+    desc.cookedTexts = Span<const CookedTextFile>(listed.files);
+    auto created = TextService::Create(desc);
+    REQUIRE(created);
+    TextService& service = *created.Value();
+    REQUIRE(service.SetCulture("fr") && service.FillCodeTextRegistry());
+    const uint64 revision = service.Acquire().Revision();
+
+    const CatalogEntry french[] = {CodeEntry("Edit.Copy", "Copy", "Copier"),
+                                   CodeEntry("Edit.Paste", "Paste", "Coller")};
+    const CatalogEntry forged[] = {CodeEntry("Edit.Copy", "Copy", "Copiez"),
+                                   CodeEntry("Edit.Paste", "Paste", "Coller")};
+    const Array<uint8> original = CookedBytes("fr", Span<const CatalogEntry>(french));
+    REQUIRE(original.Size() == listed.files[1].bytes);
+    uint32 mismatches = 0;
+    for (uint32 kind = 0; kind < 4; ++kind) {
+        Array<uint8> changed(TextAllocator());
+        REQUIRE(changed.TryAppend(original.View()));
+        if (kind == 0) {
+            changed[changed.Size() / 2] ^= 1;
+        } else if (kind == 1) {
+            REQUIRE(changed.TryResize(changed.Size() - 1));
+        } else if (kind == 2) {
+            REQUIRE(changed.TryPushBack(uint8{0}));
+        } else {
+            // 형식과 크기가 모두 맞는 다른 번역이다. 매니페스트의 해시만 잡는다.
+            changed = CookedBytes("fr", Span<const CatalogEntry>(forged));
+            REQUIRE(changed.Size() == original.Size());
+        }
+
+        REQUIRE(WriteBytes(folder, "Cooked/fr.textcat", changed));
+        CHECK(service.SetCulture("fr").Error() == ErrorCode::CorruptData);
+        CHECK(logs.Count(LogLevel::Error, MismatchTemplate) == ++mismatches);
+    }
+
+    REQUIRE(platform::PhysicalFileSystem().Delete(listed.paths[1].View().Data(),
+                                                  listed.paths[1].View().ByteCount()));
+    CHECK(service.SetCulture("fr").Error() == ErrorCode::IoError);
+    CHECK(logs.Count(LogLevel::Error, ReadFailedTemplate) == mismatches + 1);
+    CHECK(service.Culture() == "fr" && service.Acquire().Revision() == revision);
+
+    const CatalogEntry source[] = {CodeEntry("Edit.Copy", "Copy (forged)", "Copy (forged)")};
+    const StringView sourceKeys[] = {"Edit.Copy"};
+    REQUIRE(WriteBytes(folder, "Cooked/en.textcat",
+                       CookedBytes("en", Span<const CatalogEntry>(source), true,
+                                   Span<const StringView>(sourceKeys))));
+    CHECK(service.FillCodeTextRegistry().Error() == ErrorCode::CorruptData);
+    CHECK(RegisteredSource("Edit.Copy").View() == "Copy (cooked)");
+    REQUIRE(platform::PhysicalFileSystem().Delete(listed.paths[0].View().Data(),
+                                                  listed.paths[0].View().ByteCount()));
+    CHECK(service.FillCodeTextRegistry().Error() == ErrorCode::IoError);
+}
+
+// 틀린 행과 다른 소스를 함께 준 것은 Create가 거부한다.
+TEST(CookedCatalog_RejectsWrongListedTexts) {
+    const ContentHash hash{};
+    const CookedTextFile good{"fr", "Cooked/fr.textcat", 1, hash};
+    CHECK(CreateErrorOf(Span<const CookedTextFile>(&good, 1)) == ErrorCode::None);
+    const CookedTextFile bad[] = {
+        {"", "Cooked/fr.textcat", 1, hash},
+        {"FR", "Cooked/fr.textcat", 1, hash},
+        {"fr_CA", "Cooked/fr.textcat", 1, hash},
+        {"not a tag", "Cooked/fr.textcat", 1, hash},
+        {"xx", "Cooked/fr.textcat", 1, hash},
+        {"fr", "", 1, hash},
+        {"fr", "Cooked/fr.textcat", 0, hash},
+        {"fr", "Cooked/fr.textcat", MaxCatalogBinaryBytes + 1, hash},
+    };
+    for (const CookedTextFile& row : bad) {
+        CHECK(CreateErrorOf(Span<const CookedTextFile>(&row, 1)) == ErrorCode::InvalidArgument);
+    }
+
+    const CookedTextFile twice[] = {good, good};
+    CHECK(CreateErrorOf(Span<const CookedTextFile>(twice)) == ErrorCode::InvalidArgument);
+
+    const StringView roots[] = {"Content/Localization"};
+    TextServiceDesc mixed;
+    mixed.cookedTexts = Span<const CookedTextFile>(&good, 1);
+    mixed.roots = Span<const StringView>(roots);
+    CHECK(TextService::Create(mixed).Error() == ErrorCode::InvalidArgument);
+    mixed.roots = {};
+    mixed.cookedFolder = "Cooked";
+    CHECK(TextService::Create(mixed).Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace cooked_catalog_tests_file
