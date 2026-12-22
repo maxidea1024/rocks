@@ -18,14 +18,14 @@ StateTreeExecutionCore::FunctionScope::FunctionScope(StateTreeExecutionCore& cor
                                                      const StateTreeCopyBatch& batch) noexcept
     : core_(core), previous_(core.functions_) {
     StateTreeInstanceData& data = core.data_;
-    void* memory = data.functionScope_;
+    void* memory = data.functionScope_.Data();
     if (data.functionScopeInUse_) {
         auto allocated = data.allocator_.Allocate(
             batch.functionScopeSize, batch.functionScopeAlignment, StateTreeNestedFunctionScopeTag);
         if (!allocated) {
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) property function instances can't be made: {Code}",
-                       core.templ_.AssetName(), ErrorCodeName(allocated.Error()));
+                       core.templ_->AssetName(), ErrorCodeName(allocated.Error()));
             return;
         }
 
@@ -85,7 +85,7 @@ bool StateTreeExecutionCore::ExecuteFunctions() noexcept {
 
 const StateTreeRuntimePropertyFunction&
 StateTreeExecutionCore::FunctionAt(uint32 nodeIndex) const noexcept {
-    const StateTreeRuntimeNode& node = templ_.Node(nodeIndex);
+    const StateTreeRuntimeNode& node = templ_->Node(nodeIndex);
     if (node.Kind() != StateTreeNodeKind::PropertyFunction) {
         platform::Fatal("StateTree node is not a property function");
     }
@@ -99,7 +99,7 @@ bool StateTreeExecutionCore::FindFunctionResult(StateTreeDataHandle handle,
     const StateTreeCopyBatch* const batch = functions_.batch;
     const uint32 count = batch != nullptr ? batch->functionsEnd - batch->functionsBegin : 0u;
     for (uint32 offset = 0; offset < count; ++offset) {
-        const StateTreeRuntimeNode& node = templ_.Node(batch->functionsBegin + offset);
+        const StateTreeRuntimeNode& node = templ_->Node(batch->functionsBegin + offset);
         if (node.InstanceDataHandle().index != handle.index) {
             continue;
         }
@@ -118,7 +118,7 @@ bool StateTreeExecutionCore::FindFunctionResult(StateTreeDataHandle handle,
 uint8* StateTreeExecutionCore::ScopeOf(const StateTreeRuntimeNode& node) const noexcept {
     return node.Kind() == StateTreeNodeKind::PropertyFunction
                ? functions_.memory
-               : static_cast<uint8*>(data_.evaluationScope_);
+               : static_cast<uint8*>(data_.evaluationScope_.Data());
 }
 
 } // namespace rocks

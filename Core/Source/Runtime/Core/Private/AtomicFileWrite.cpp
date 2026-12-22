@@ -30,15 +30,13 @@ Result<AtomicWriteOutcome> WriteFileAtomically(platform::FileSystem& files, Allo
 
     StringBuilder<AtomicPathTextBytes> target(allocator);
     StringBuilder<AtomicPathTextBytes> temp(allocator);
-    static_cast<void>(target.TryAppendFormat("{}/{}", directory, fileName));
-    static_cast<void>(
-        temp.TryAppendFormat("{}.{}{}", target.View(), guid.Value(), AtomicTempSuffix));
-    if (auto status = target.Status(); !status) {
-        return Result<Out>::Failure(status.Error());
+    if (auto built = target.TryAppendFormat("{}/{}", directory, fileName); !built) {
+        return Result<Out>::Failure(built.Error());
     }
 
-    if (auto status = temp.Status(); !status) {
-        return Result<Out>::Failure(status.Error());
+    if (auto built = temp.TryAppendFormat("{}.{}{}", target.View(), guid.Value(), AtomicTempSuffix);
+        !built) {
+        return Result<Out>::Failure(built.Error());
     }
 
     auto discard = [&]() noexcept {

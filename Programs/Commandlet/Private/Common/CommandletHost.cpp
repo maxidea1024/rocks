@@ -25,6 +25,7 @@
 #include <LocalizationTools/TextStatusCommandlet.h>
 #include <LocalizationTools/TextSyncCommandlet.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <NetCommandlets/NetQueryCommandlet.h>
 #include <NetCommandlets/NetReportCommandlet.h>
 #include <NodeGraphTools/GraphCommandlets.h>
 #include <Platform/File.h>
@@ -389,6 +390,12 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     registered = registry.Register(
         {"net-report", "Summarize a network packet capture (.rnetcap): traffic, loss, RTT, frames.",
          &net::RunNetReportCommand, nullptr});
+    if (!registered) {
+        return 1;
+    }
+    registered = registry.Register(
+        {"net-query", "Ask a game server for its status, or find servers on the LAN (--lan).",
+         &net::RunNetQueryCommand, nullptr});
     if (!registered) {
         return 1;
     }

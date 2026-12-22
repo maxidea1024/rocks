@@ -77,7 +77,7 @@ struct Scene {
         NetConnectionBedDesc desc;
         desc.clientCount = clients;
         desc.connection.captureBytes = captureBytes;
-        desc.connection.timeoutNs = 3'000'000'000;
+        desc.connection.timeoutMs = 3'000;
         if (!scratch.Make() || !bed.TryInitialize(desc, quiet, quiet) || !bed.TryConnectAll()) {
             return false;
         }
@@ -308,6 +308,8 @@ TEST(NetDiagnostics_CommandsReachTheBoundObject) {
 #if ROCKS_WITH_NET_SIMULATION && !ROCKS_BUILD_RELEASE
     CHECK(Contains(run("net.sim.conn 1 Nope"), "usage:"));
     CHECK(run("net.sim.conn 1 Poor").IsEmpty());
+    CHECK(Contains(run("net.sim.rebind nobody"), "no such endpoint"));
+    CHECK(Contains(run("net.sim.fail_path 77"), "no such connection"));
     REQUIRE(settings.AddAssignment(config::ConfigLayer::Session, "test", "net.sim.loss", "25"));
     REQUIRE(settings.Sync());
     scene.diagnostics.Update();
@@ -319,7 +321,46 @@ TEST(NetDiagnostics_CommandsReachTheBoundObject) {
 }
 #endif
 
+TEST(NetDiagnostics_OverlayShowsTheFirstOpenConnection) {
+    Scene scene;
+    REQUIRE(scene.Start());
+    auto overlay = scene.diagnostics.TryMakeOverlay();
+    REQUIRE(overlay);
+    CHECK(overlay.Value().rttMs > 0.0 && !overlay.Value().isUnstable);
+    CHECK(overlay.Value().sentKilobitsPerSecond > 0.0);
+    CHECK(overlay.Value().sendLimitKilobitsPerSecond == 512.0);
+    CHECK(scene.diagnostics.TryMakeOverlay("client:1").Value().sendLimitKilobitsPerSecond == 128.0);
+    CHECK(scene.diagnostics.TryMakeOverlay("server:9").Error() == ErrorCode::NotFound);
+    StringBuilder<> text(NetAllocator());
+    NetOverlay value;
+    value.rttMs = 45.4;
+    value.isSendLimited = true;
+    REQUIRE(AppendNetOverlay(text, value));
+    CHECK(text.View() ==
+          StringView("ping 45 ms loss 0.0% in 0 kbps out 0 kbps direct SEND LIMITED"));
+
+    scene.bed.ClientConnection(0)->Close(NetCloseReason::Quit);
+    scene.Run(5);
+    CHECK(scene.diagnostics.TryMakeOverlay().Error() == ErrorCode::NotFound);
+}
+
 #if ROCKS_WITH_NET_SIMULATION
+TEST(NetDiagnostics_AFailedPathRecoversOnANewAddress) {
+    Scene scene;
+    REQUIRE(scene.Start());
+    NetConnection* connection = scene.bed.Server().FindConnection(1);
+    REQUIRE(connection != nullptr);
+    CHECK(scene.diagnostics.TryFailPath("server:9").Error() == ErrorCode::NotFound);
+    REQUIRE(scene.diagnostics.TryFailPath("server:1"));
+    scene.Run(TicksPerSecond + TicksPerSecond / 2);
+    CHECK(connection->IsUnstable());
+    CHECK(scene.diagnostics.TryRebind("nobody").Error() == ErrorCode::NotFound);
+    REQUIRE(scene.diagnostics.TryRebind("client"));
+    scene.Run(TicksPerSecond);
+    CHECK(!connection->IsUnstable());
+    CHECK(connection->RemoteAddress() == scene.bed.Client(0).LocalAddress());
+}
+
 TEST(NetDiagnostics_FreezeStopsTraffic) {
     Scene scene;
     REQUIRE(scene.Start());

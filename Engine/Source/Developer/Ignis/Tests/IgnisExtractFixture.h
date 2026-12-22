@@ -484,6 +484,19 @@ inline void PrintDiagnostics(const BakeExtractResult& result) noexcept {
     }
 }
 
+// 진단 하나가 code·detail·수준·object로 있는지다.
+inline bool HasDiagnostic(const BakeExtractResult& result, IgnisDiagnosticCode code, uint64 detail,
+                          IgnisDiagnosticSeverity severity, const LightBakeKey& object) noexcept {
+    for (const BakeDiagnostic& diagnostic : result.diagnostics) {
+        if (diagnostic.code == code && diagnostic.detail == detail &&
+            diagnostic.severity == severity && diagnostic.objectKey == object) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 inline const BakeInstance* FindInstance(const BakeExtractResult& result, const LightBakeKey& key,
                                         uint32 lod = 0) noexcept {
     for (const BakeInstance& instance : result.scene.instances) {

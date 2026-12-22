@@ -25,12 +25,13 @@ const StateTreeTemplate::IdEntry* FindStateTreeIdEntry(Span<const StateTreeTempl
 } // namespace
 
 StateTreeTemplate::StateTreeTemplate(Allocator& allocator) noexcept
-    : states_(allocator), transitions_(allocator), frames_(allocator), nodes_(allocator),
-      instanceTemplates_(allocator), executionRuntimeTemplates_(allocator), stateIds_(allocator),
-      nodeIds_(allocator), transitionIds_(allocator), contextDataDescs_(allocator),
-      externalDataDescs_(allocator), copies_(allocator), copyBatches_(allocator),
-      copySteps_(allocator), propertyReferences_(allocator), completionDispatchers_(allocator),
-      bindingTypes_(allocator), stateNames_(allocator), text_(allocator), assetName_(allocator) {
+    : states_(allocator), transitions_(allocator), frames_(allocator), linkedAssets_(allocator),
+      nodes_(allocator), instanceTemplates_(allocator), executionRuntimeTemplates_(allocator),
+      stateIds_(allocator), nodeIds_(allocator), transitionIds_(allocator),
+      contextDataDescs_(allocator), externalDataDescs_(allocator), copies_(allocator),
+      copyBatches_(allocator), copySteps_(allocator), propertyReferences_(allocator),
+      completionDispatchers_(allocator), bindingTypes_(allocator), objectServices_(allocator),
+      stateNames_(allocator), text_(allocator), assetName_(allocator) {
 }
 
 StateTreeTemplate::~StateTreeTemplate() noexcept = default;

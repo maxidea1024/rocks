@@ -45,8 +45,11 @@ Result<void> StateTreeExecutionContext::BindDelegate(const StateTreeDelegateList
 }
 
 void StateTreeExecutionContext::UnbindDelegate(const StateTreeDelegateListener& listener) noexcept {
-    if (listener.IsBound()) {
-        data_.listeners_.Remove(listener);
+    // 노드 콜백 밖이면 첫 tree의 것이다.
+    const StateTreeExecutionCore* const core = CallbackCore();
+    if (listener.IsBound() && !data_.trees_.IsEmpty()) {
+        data_.listeners_.Remove(core != nullptr ? core->CurrentTreeId() : data_.trees_[0]->id,
+                                listener);
     }
 }
 
@@ -90,7 +93,8 @@ Result<void> StateTreeExecutionCore::BindDelegate(const StateTreeDelegateListene
     StateTreeActiveListener entry;
     entry.listener = listener;
     entry.callback = Move(callback);
-    entry.stateId = state_.activeStates.IdOfReverse(context_.currentState_);
+    entry.tree = CurrentTreeId();
+    entry.stateId = state_.activeStates.IdOf(context_.currentState_, CurrentTreeId());
     entry.node = StateTreeIndex16{context_.currentNode_->NodeIndex()};
     return data_.listeners_.TryAdd(Move(entry));
 }
@@ -108,12 +112,12 @@ void StateTreeExecutionCore::CallListeners(StateTreeIndex16 dispatcher) noexcept
     const usize count = listeners.Size();
     for (usize index = 0; index < count; ++index) {
         StateTreeActiveListener& entry = listeners.At(index);
-        if (entry.removed || entry.listener.dispatcher != dispatcher) {
+        if (entry.removed || entry.tree != tree_->id || entry.listener.dispatcher != dispatcher) {
             continue;
         }
 
         StateTreeStateHandle state;
-        const StateTreeExecutionFrame* frame = &GlobalFrame();
+        StateTreeIndex16 entered = tree_->activeNodeIndex;
         if (entry.stateId != 0) {
             const uint32 activeIndex = active.IndexOfReverse(entry.stateId);
             if (activeIndex >= active.Num()) {
@@ -121,14 +125,14 @@ void StateTreeExecutionCore::CallListeners(StateTreeIndex16 dispatcher) noexcept
             }
 
             state = active[activeIndex].state;
-            frame = &FrameOf(activeIndex);
+            entered = FrameOf(activeIndex).activeNodeIndex;
         }
 
-        if (!HasEntered(*frame, entry.node.value)) {
+        if (!HasEntered(entered, entry.node.value)) {
             continue;
         }
 
-        CallNode(state, templ_.Node(entry.node.value), [&]() noexcept {
+        CallNode(state, templ_->Node(entry.node.value), [&]() noexcept {
             context_.afterEvaluation_ = true;
             static_cast<void>(entry.callback.ExecuteIfBound(context_));
         });
@@ -136,16 +140,22 @@ void StateTreeExecutionCore::CallListeners(StateTreeIndex16 dispatcher) noexcept
 }
 
 void StateTreeExecutionCore::MarkBroadcast(StateTreeIndex16 dispatcher) noexcept {
-    Array<StateTreeIndex16>& broadcasts = data_.broadcasts_;
+    Array<StateTreeBroadcast>& broadcasts = data_.broadcasts_;
+    const StateTreeBroadcast broadcast{tree_->id, dispatcher};
     for (usize index = data_.processingBroadcasts_; index < broadcasts.Size(); ++index) {
-        if (broadcasts[index] == dispatcher) {
+        if (broadcasts[index] == broadcast) {
             return;
         }
     }
 
-    const Span<const StateTreeCompactTransition> transitions = templ_.Transitions();
+    const Span<const StateTreeCompactTransition> transitions = templ_->Transitions();
     const StateTreeActiveStates& active = state_.activeStates;
     for (uint32 index = 0; index < active.Num(); ++index) {
+        // dispatcher는 자기 tree의 전환만 듣는다.
+        if (active.TreeOf(index) != tree_->id) {
+            continue;
+        }
+
         const StateTreeCompactState& state = StateOf(active[index].state);
         if (!state.hasDelegateTriggerTransitions) {
             continue;
@@ -155,8 +165,8 @@ void StateTreeExecutionCore::MarkBroadcast(StateTreeIndex16 dispatcher) noexcept
             const StateTreeCompactTransition& transition =
                 transitions[static_cast<uint32>(state.transitionsBegin) + offset];
             if (transition.transitionEnabled && transition.requiredDelegate == dispatcher) {
-                // CreateFrame이 자리를 잡아 두었으므로 실패하지 않는다.
-                static_cast<void>(broadcasts.TryPushBack(dispatcher));
+                // 실행 tree를 만들 때 자리를 잡아 두었으므로 실패하지 않는다.
+                static_cast<void>(broadcasts.TryPushBack(broadcast));
                 data_.WakeFor(StateTreeTickReason::Delegate);
                 return;
             }
@@ -170,7 +180,7 @@ bool StateTreeExecutionCore::HasBroadcasts() const noexcept {
 
 bool StateTreeExecutionCore::IsProcessingBroadcast(StateTreeIndex16 dispatcher) const noexcept {
     for (usize index = 0; index < data_.processingBroadcasts_; ++index) {
-        if (data_.broadcasts_[index] == dispatcher) {
+        if (data_.broadcasts_[index] == StateTreeBroadcast{tree_->id, dispatcher}) {
             return true;
         }
     }
@@ -186,7 +196,7 @@ void StateTreeExecutionCore::BroadcastCompletion(const StateTreeRuntimeTask& tas
         return;
     }
 
-    for (const StateTreeCompletionDispatcher& entry : templ_.CompletionDispatchers()) {
+    for (const StateTreeCompletionDispatcher& entry : templ_->CompletionDispatchers()) {
         if (entry.node.value == task.NodeIndex() &&
             StateTreeCompletionMatches(entry.condition, status)) {
             BroadcastDelegate(entry.dispatcher);

@@ -57,6 +57,19 @@ protected:
     ~NetEndpointObserver() = default;
 };
 
+// 연결에 속하지 않는 datagram(종류 NetFirstRawDatagramKind 이상)을 받는다. 상태 질의와 홀펀칭,
+// relay가 쓴다. 내용은 인증되지 않았다.
+class NetRawDatagramHandler {
+public:
+    // datagram은 비어 있지 않고 이 호출 동안만 유효하다. Receive 안에서 불린다. 이 안에서
+    // TrySendRaw는 된다. 모르는 종류면 거짓을 돌려준다(net.socket.unknown_type으로 센다).
+    virtual bool OnRawDatagram(NetEndpoint& endpoint, const NetAddress& address,
+                               Span<const uint8> datagram, uint64 receiveTimeNs) noexcept = 0;
+
+protected:
+    ~NetRawDatagramHandler() = default;
+};
+
 // 소켓 하나와 그 위의 연결들이다(Docs/Design/GameNetworking 3.3절). handshake, 연결 조회, 송수신
 // 묶음, 닫힌 연결 정리를 맡는다. 게임 서버·클라이언트, relay, 매치메이킹이 이것을 갖는다.
 //
@@ -103,6 +116,22 @@ public:
     // 연결마다 보낼 패킷을 만들어 보내고 시간에 따른 일을 한다. 보낸 datagram 수를 돌려준다.
     // 오류는 Receive와 같다.
     Result<uint32> Send(NetTick tick) noexcept;
+
+    // 소켓을 새 포트로 다시 연다. 연결은 그대로 두고, 상대가 새 주소를 확인하면 이어진다. NAT가
+    // 주소를 바꾸거나 망을 옮긴 상황을 만드는 데 쓴다. 실패하면 이전 소켓이 그대로다. 오류:
+    // InvalidArgument(초기화 전), NetSocket::TryRebind의 것.
+    Result<void> TryRebind() noexcept;
+
+    // 한 번에 하나다. null이면 뗀다. handler는 끝점보다 오래 살거나 먼저 뗀다.
+    void SetRawHandler(NetRawDatagramHandler* handler) noexcept {
+        rawHandler_ = handler;
+    }
+
+    // 연결 없이 datagram 하나를 보낸다. 실제로 나가는 것은 진행 중이거나 다음인 Receive나 Send의
+    // 끝이다. 이 끝점이 부르는 어느 콜백에서나 부를 수 있다(WriteFrames 포함). 송신 버퍼가 차
+    // 있으면 손실로 두고 센다. 오류: 초기화 전이거나, 비었거나 NetMaxDatagramBytes보다 길거나, 첫
+    // byte가 NetFirstRawDatagramKind보다 작으면 InvalidArgument.
+    Result<void> TrySendRaw(const NetAddress& address, Span<const uint8> datagram) noexcept;
 
     // 모든 연결을 닫기 시작한다.
     void CloseAll(NetCloseReason reason, StringView text = {}) noexcept;
@@ -183,6 +212,8 @@ private:
     // 다음 송신 묶음의 buffer다. 가득 찼으면 먼저 내보낸다.
     Span<uint8> NextSendBuffer() noexcept;
     void CommitSend(const NetAddress& address, usize byteCount) noexcept;
+    // 다음 Flush가 먼저 보낼 것에 더한다. 자리가 없으면 거짓이다.
+    bool PushBacklog(const NetAddress& address, Span<const uint8> datagram) noexcept;
     void Flush() noexcept;
     // 지난번에 보내지 못한 것부터 보낸다. 남으면 거짓이다.
     bool FlushBacklog() noexcept;
@@ -193,6 +224,7 @@ private:
 
     NetConnectionClient* client_ = nullptr;
     NetEndpointObserver* observer_ = nullptr;
+    NetRawDatagramHandler* rawHandler_ = nullptr;
     NetConnectionSettings settings_;
     uint32 maxConnections_ = 0;
     bool maskAddresses_ = true;
@@ -212,6 +244,7 @@ private:
     uint32 backlogCount_ = 0;
     uint32 sentThisCall_ = 0;
     uint32 welcomeCount_ = 0; // 이번 Receive에서 읽어 본 Welcome
+    bool isBuilding_ = false; // 연결이 NextSendBuffer에 패킷을 쓰는 중이다
     ErrorCode socketError_ = ErrorCode::None;
 };
 

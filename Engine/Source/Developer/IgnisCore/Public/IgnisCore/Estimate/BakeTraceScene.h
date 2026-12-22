@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Result.h>
@@ -9,6 +10,8 @@
 #include <IgnisCore/Estimate/BakeRayHit.h>
 #include <IgnisCore/Estimate/BakeRayKind.h>
 #include <IgnisCore/Estimate/BakeSurfacePoint.h>
+#include <IgnisCore/Estimate/BakeSurfaceView.h>
+#include <IgnisCore/Estimate/BakeVisibleLayer.h>
 #include <IgnisCore/Scene/BakeScene.h>
 
 namespace rocks::ignis {
@@ -55,8 +58,21 @@ public:
 
     // 막는 표면에 닿은 자리의 위치·법선·반사율·발광이다. hit.IsHit()이어야 한다. direction은
     // 광선 방향이다.
-    ROCKS_IGNISCORE_API BakeSurfacePoint EvaluateHit(const BakeRayHit& hit,
-                                                     const Vec3& direction) const noexcept;
+    ROCKS_IGNISCORE_API BakeSurfacePoint
+    EvaluateHit(const BakeRayHit& hit, const Vec3& direction,
+                BakeSurfaceView view = BakeSurfaceView::Baked) const noexcept;
+
+    // 화면에 보이는 반투명 층의 합성 값이다. 후보의 표면이 Translucent 계열이어야 한다.
+    ROCKS_IGNISCORE_API BakeVisibleLayer
+    VisibleLayer(const BakeRayCandidate& candidate) const noexcept;
+
+    // 삼각형의 머티리얼 조합 번호(BakeScene::materialCombos)다. 삼각형이 section에 들어 있어야
+    // 한다(BakeRayQuery가 답한 표면은 늘 그렇다).
+    ROCKS_IGNISCORE_API uint32 ComboOf(uint32 instance, uint32 triangle) const noexcept;
+
+    // 그림자 계산에서 양면으로 보는 삼각형인지다: 양면 머티리얼이거나 인스턴스가 양면 조명을
+    // 받는다(UE LightingMesh.h IsTwoSided).
+    ROCKS_IGNISCORE_API bool IsTwoSided(uint32 instance, uint32 triangle) const noexcept;
 
     // 장면 공간의 앞면 쪽 벡터다(길이는 삼각형 넓이의 두 배).
     ROCKS_IGNISCORE_API Vec3d FrontOf(uint32 instance, uint32 triangle) const noexcept;
@@ -75,6 +91,8 @@ private:
         const BakeInstanceSurface* instance = nullptr;
     };
 
+    static constexpr uint32 NoSlot = NumericLimits<uint32>::Max();
+
     explicit BakeTraceScene(const BakeScene& scene, Allocator& allocator) noexcept
         : scene_(&scene), components_(allocator), surfaces_(allocator) {
     }
@@ -83,11 +101,14 @@ private:
     Result<void> BuildSurfaces() noexcept;
     float MeasureDiagonal() const noexcept;
 
+    // 삼각형의 BakeScene::instanceMaterials 번호다. 어느 section에도 없으면 NoSlot이다.
+    uint32 SlotOf(uint32 instance, uint32 triangle) const noexcept;
     // 삼각형이 어느 section에도 없으면 material이 nullptr이다.
     Surface SurfaceOf(uint32 instance, uint32 triangle) const noexcept;
     Vec3 SampleChannel(const Surface& surface, BakeSurfaceImage BakeSurfaceChannels::* channel,
                        const BakeRayCandidate& at) const noexcept;
-    Vec3 SampleEmission(const Surface& surface, const BakeRayCandidate& at) const noexcept;
+    Vec3 SampleEmission(const Surface& surface, const BakeRayCandidate& at,
+                        BakeSurfaceView view) const noexcept;
     Vec3 MapNormal(const Surface& surface, const BakeRayCandidate& at,
                    const Vec3& normal) const noexcept;
 

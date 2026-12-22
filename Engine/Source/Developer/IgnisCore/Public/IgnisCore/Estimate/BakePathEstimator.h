@@ -4,6 +4,7 @@
 #include <IgnisCore/Estimate/BakePathSample.h>
 #include <IgnisCore/Estimate/BakePathStart.h>
 #include <IgnisCore/Estimate/BakeRayQuery.h>
+#include <IgnisCore/Estimate/BakeReflectedSample.h>
 #include <IgnisCore/Estimate/BakeSequence.h>
 #include <IgnisCore/Estimate/BakeTraceScene.h>
 
@@ -30,9 +31,18 @@ public:
     ROCKS_IGNISCORE_API BakePathSample Estimate(const BakePathStart& start,
                                                 BakeSequence sequence) const noexcept;
 
+    // 눈에 보이는 표면의 한 점이 반사하는 휘도다(하늘 capture의 먼 표면 — 14.12.5절). surface는
+    // BakeSurfaceView::Visible로 읽은 값이고 hitDistance는 그 점에 닿은 광선의 길이다. 직접광은
+    // BakeLightUse::Direct, 그 뒤의 반사(최대 settings.maxBounces)는 Indirect다.
+    ROCKS_IGNISCORE_API BakeReflectedSample EstimateReflected(const BakeSurfacePoint& surface,
+                                                              float hitDistance,
+                                                              BakeSequence sequence) const noexcept;
+
 private:
     struct Path;
 
+    // 경로가 끝날 때까지 정점마다 빛을 더한다.
+    void Walk(Path& path, BakeSequence sequence) const noexcept;
     // 다음 정점으로 광선을 쏘고 발광을 더한다. 경로가 끝났으면 거짓이다.
     bool Advance(Path& path) const noexcept;
     // 광원 하나를 골라 그 위의 점에서 오는 빛을 더한다.

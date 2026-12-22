@@ -42,6 +42,10 @@ public:
         return allowScheduledTick;
     }
 
+    StateTreeStateSelectionRules StateSelectionRules() const noexcept override {
+        return selectionRules;
+    }
+
     Span<const StateTreeExternalDataDesc> ContextDataDescs() const noexcept override {
         return contextDescs;
     }
@@ -67,6 +71,8 @@ public:
     ROCKS_NATIVE()
     StateTreeStateSelectionBehavior rejectedSelection = StateTreeStateSelectionBehavior::None;
     ROCKS_NATIVE() bool allowTasksCompletion = true;
+    ROCKS_NATIVE()
+    StateTreeStateSelectionRules selectionRules = StateTreeStateSelectionRules::Default;
     // 저장한다(패키지 왕복 뒤 다시 컴파일한 template을 견준다).
     ROCKS_PROPERTY() bool allowScheduledTick = false;
     // 문맥 서술이다(시험이 가진 배열 — 컴파일 동안 살아야 한다).

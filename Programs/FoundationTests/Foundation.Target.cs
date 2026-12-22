@@ -45,8 +45,9 @@ public sealed class EngineTestsTarget : TargetRules
 
     public override string TestExecutable => "EngineTests";
 
-    // The shader worker channel tests start ShaderCompileWorker next to the test executable (Docs/Design/ShaderSystem section 11.1 SC14).
-    public override IReadOnlyList<string> CompanionTargets => ["ShaderCompileWorker"];
+    // The shader worker channel tests start ShaderCompileWorker next to the test executable (Docs/Design/ShaderSystem section 11.1 SC14). The
+    // lighting bake tests start IgnisWorker (Docs/Design/Ignis section 14.10.12).
+    public override IReadOnlyList<string> CompanionTargets => ["ShaderCompileWorker", "IgnisWorker"];
 }
 
 // Editor module test target (Docs/Design/RocksStrata section 6.4, ST1b): a CompileWithEditor program, so Editor group modules link into it and
@@ -188,6 +189,13 @@ public sealed class EngineModularTarget : TargetRules
     public override IReadOnlyList<PrerequisiteTarget> PrerequisiteTargets =>
     [
         new("ShaderCompileWorker")
+        {
+            Platforms = [NativePlatform.Windows, NativePlatform.MacOS],
+            Configurations = [NativeConfiguration.Debug, NativeConfiguration.Development]
+        },
+
+        // The lighting bake tests start IgnisWorker (Docs/Design/Ignis section 14.10.12).
+        new("IgnisWorker")
         {
             Platforms = [NativePlatform.Windows, NativePlatform.MacOS],
             Configurations = [NativeConfiguration.Debug, NativeConfiguration.Development]

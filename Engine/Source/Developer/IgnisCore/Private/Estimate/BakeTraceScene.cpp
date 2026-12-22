@@ -5,33 +5,13 @@
 #include <IgnisCore/Estimate/BakeGeometry.h>
 #include <IgnisCore/Scene/BakeSurfaceSample.h>
 
+#include "../Scene/BakeBox.h"
+
 namespace rocks::ignis {
 
 namespace BakeTraceScene_cpp {
 
 constexpr usize Corners = 3;
-constexpr uint32 BoxCorners = 8;
-
-bool IsTranslucent(BakeBlendMode mode) noexcept {
-    return mode != BakeBlendMode::Opaque && mode != BakeBlendMode::Masked;
-}
-
-// 장면을 감싸는 상자다.
-struct Bounds {
-    void Add(const Vec3d& point) noexcept {
-        low = isEmpty ? point
-                      : Vec3d(math::Min(low.x, point.x), math::Min(low.y, point.y),
-                              math::Min(low.z, point.z));
-        high = isEmpty ? point
-                       : Vec3d(math::Max(high.x, point.x), math::Max(high.y, point.y),
-                               math::Max(high.z, point.z));
-        isEmpty = false;
-    }
-
-    Vec3d low;
-    Vec3d high;
-    bool isEmpty = true;
-};
 
 // 무게중심 좌표가 이보다 작으면 그 꼭짓점의 맞은편 변 위다. 변을 정확히 지난 교차는 0이거나
 // 나눗셈 반올림(몇 ulp)만큼 벗어난다.
@@ -119,19 +99,13 @@ Result<void> BakeTraceScene::BuildSurfaces() noexcept {
 }
 
 float BakeTraceScene::MeasureDiagonal() const noexcept {
-    using namespace BakeTraceScene_cpp;
-    Bounds scene;
+    BakeBox scene;
     for (const BakeInstance& instance : scene_->instances) {
-        Bounds mesh;
-        for (const Vec3& position : scene_->meshes[instance.mesh].positions) {
-            mesh.Add(Vec3d(position));
-        }
-
-        for (uint32 corner = 0; corner < BoxCorners && !mesh.isEmpty; ++corner) {
-            const Vec3 local(static_cast<float>((corner & 1u) != 0 ? mesh.high.x : mesh.low.x),
-                             static_cast<float>((corner & 2u) != 0 ? mesh.high.y : mesh.low.y),
-                             static_cast<float>((corner & 4u) != 0 ? mesh.high.z : mesh.low.z));
-            scene.Add(Vec3d(TransformBakePoint(instance.localToWorld, local)));
+        const BakeBox box =
+            TransformBakeBox(instance.localToWorld, BakeMeshBox(scene_->meshes[instance.mesh]));
+        if (!box.isEmpty) {
+            scene.Add(box.low);
+            scene.Add(box.high);
         }
     }
 
@@ -139,7 +113,7 @@ float BakeTraceScene::MeasureDiagonal() const noexcept {
     return static_cast<float>(math::Sqrt(Dot(size, size)));
 }
 
-BakeTraceScene::Surface BakeTraceScene::SurfaceOf(uint32 instance, uint32 triangle) const noexcept {
+uint32 BakeTraceScene::SlotOf(uint32 instance, uint32 triangle) const noexcept {
     const BakeInstance& owner = scene_->instances[instance];
     const Array<BakeMeshSection>& sections = scene_->meshes[owner.mesh].sections;
     // section은 몇 개뿐이라 차례로 본다.
@@ -147,11 +121,27 @@ BakeTraceScene::Surface BakeTraceScene::SurfaceOf(uint32 instance, uint32 triang
         const uint32 first =
             sections[index].firstIndex / static_cast<uint32>(BakeTraceScene_cpp::Corners);
         if (triangle >= first && triangle - first < sections[index].triangleCount) {
-            return surfaces_[owner.firstMaterial + index];
+            return owner.firstMaterial + static_cast<uint32>(index);
         }
     }
 
-    return Surface{};
+    return NoSlot;
+}
+
+BakeTraceScene::Surface BakeTraceScene::SurfaceOf(uint32 instance, uint32 triangle) const noexcept {
+    const uint32 slot = SlotOf(instance, triangle);
+    return slot != NoSlot ? surfaces_[slot] : Surface{};
+}
+
+uint32 BakeTraceScene::ComboOf(uint32 instance, uint32 triangle) const noexcept {
+    return scene_->instanceMaterials[SlotOf(instance, triangle)];
+}
+
+bool BakeTraceScene::IsTwoSided(uint32 instance, uint32 triangle) const noexcept {
+    const Surface surface = SurfaceOf(instance, triangle);
+    return HasBakeInstanceFlag(scene_->instances[instance],
+                               BakeInstanceFlags::UseTwoSidedLighting) ||
+           (surface.material != nullptr && surface.material->twoSided);
 }
 
 Vec3d BakeTraceScene::FrontOf(uint32 instance, uint32 triangle) const noexcept {
@@ -192,7 +182,9 @@ BakeRayAction BakeTraceScene::Classify(const BakeRay& ray, const BakeRayCandidat
                                        BakeRayKind kind) const noexcept {
     using namespace BakeTraceScene_cpp;
     const BakeInstance& instance = scene_->instances[candidate.instance];
-    if (!HasBakeInstanceFlag(instance, BakeInstanceFlags::CastShadow)) {
+    const bool isSkyCapture = kind == BakeRayKind::SkyCapture;
+    if (!HasBakeInstanceFlag(instance, isSkyCapture ? BakeInstanceFlags::SkyCapture
+                                                    : BakeInstanceFlags::CastShadow)) {
         return BakeRayAction::Pass;
     }
 
@@ -214,19 +206,25 @@ BakeRayAction BakeTraceScene::Classify(const BakeRay& ray, const BakeRayCandidat
         }
 
         // 한면 표면은 앞면이 빛을 볼 때만 가린다. 광선이 표본점에서 빛으로 가므로 뒷면으로 들어온
-        // 광선이 막히고 앞면으로 들어온 광선이 지나간다.
+        // 광선이 막히고 앞면으로 들어온 광선이 지나간다. 빛에서 출발한 광선은 반대다.
         const bool isTwoSided =
             surface.material->twoSided ||
             HasBakeInstanceFlag(instance, BakeInstanceFlags::CastShadowAsTwoSided);
-        if (!isTwoSided &&
-            Dot(FrontOf(candidate.instance, candidate.triangle), Vec3d(ray.direction)) < 0.0) {
+        const Vec3d toLight(ray.isFromLight ? -ray.direction : ray.direction);
+        if (!isTwoSided && Dot(FrontOf(candidate.instance, candidate.triangle), toLight) < 0.0) {
             return BakeRayAction::Pass;
         }
     }
 
-    const bool isTranslucent = IsTranslucent(surface.material->blendMode);
+    // 화면은 한면 표면의 뒷면을 그리지 않는다.
+    if (isSkyCapture && !surface.material->twoSided &&
+        Dot(FrontOf(candidate.instance, candidate.triangle), Vec3d(ray.direction)) >= 0.0) {
+        return BakeRayAction::Pass;
+    }
+
+    const bool isTranslucent = IsTranslucentBakeBlend(surface.material->blendMode);
     if (isTranslucent && !(isDirect && surface.material->castShadowAsMasked)) {
-        return BakeRayAction::Transmit;
+        return isSkyCapture ? BakeRayAction::Block : BakeRayAction::Transmit;
     }
 
     if (surface.material->blendMode == BakeBlendMode::Opaque) {
@@ -257,14 +255,19 @@ Vec3 BakeTraceScene::SampleChannel(const Surface& surface,
                   : SampleBakeSurfaceWrap(surface.material->channels.*channel, uv);
 }
 
-Vec3 BakeTraceScene::SampleEmission(const Surface& surface,
-                                    const BakeRayCandidate& at) const noexcept {
+Vec3 BakeTraceScene::SampleEmission(const Surface& surface, const BakeRayCandidate& at,
+                                    BakeSurfaceView view) const noexcept {
+    if (view == BakeSurfaceView::Visible) {
+        return SampleChannel(surface, &BakeSurfaceChannels::emissive, at);
+    }
+
     const BakeInstance& instance = scene_->instances[at.instance];
     if (!HasBakeInstanceFlag(instance, BakeInstanceFlags::UseEmissiveForStaticLighting)) {
         return Vec3(0.0f, 0.0f, 0.0f);
     }
 
-    return SampleChannel(surface, &BakeSurfaceChannels::emissive, at) * instance.emissiveBoost;
+    return SampleChannel(surface, &BakeSurfaceChannels::emissive, at) *
+           (instance.emissiveBoost * surface.material->emissiveBoost);
 }
 
 Vec3 BakeTraceScene::LayerTransmittance(const BakeRayCandidate& candidate) const noexcept {
@@ -273,7 +276,32 @@ Vec3 BakeTraceScene::LayerTransmittance(const BakeRayCandidate& candidate) const
 }
 
 Vec3 BakeTraceScene::LayerEmission(const BakeRayCandidate& candidate) const noexcept {
-    return SampleEmission(SurfaceOf(candidate.instance, candidate.triangle), candidate);
+    return SampleEmission(SurfaceOf(candidate.instance, candidate.triangle), candidate,
+                          BakeSurfaceView::Baked);
+}
+
+BakeVisibleLayer BakeTraceScene::VisibleLayer(const BakeRayCandidate& candidate) const noexcept {
+    const Surface surface = SurfaceOf(candidate.instance, candidate.triangle);
+    const BakeBlendMode mode = surface.material->blendMode;
+    BakeVisibleLayer out;
+    if (mode == BakeBlendMode::Modulate) {
+        out.background = SampleChannel(surface, &BakeSurfaceChannels::transmission, candidate);
+        return out;
+    }
+
+    const float opacity =
+        math::Clamp(SampleChannel(surface, &BakeSurfaceChannels::opacity, candidate).x, 0.0f, 1.0f);
+    const float remaining = mode == BakeBlendMode::Additive ? 1.0f : 1.0f - opacity;
+    out.background = Vec3(remaining, remaining, remaining);
+    if (mode == BakeBlendMode::AlphaHoldout) {
+        return out;
+    }
+
+    // AlphaComposite의 색은 이미 opacity를 곱한 값이다.
+    const Vec3 emission = SampleEmission(surface, candidate, BakeSurfaceView::Visible);
+    out.emission = mode == BakeBlendMode::AlphaComposite ? emission : emission * opacity;
+    out.coverage = mode == BakeBlendMode::Additive ? 0.0f : opacity;
+    return out;
 }
 
 Vec3 BakeTraceScene::MapNormal(const Surface& surface, const BakeRayCandidate& at,
@@ -300,8 +328,8 @@ Vec3 BakeTraceScene::MapNormal(const Surface& surface, const BakeRayCandidate& a
     return (tangent * mapped.x + bitangent * mapped.y + normal * mapped.z).NormalizedOr(normal);
 }
 
-BakeSurfacePoint BakeTraceScene::EvaluateHit(const BakeRayHit& hit,
-                                             const Vec3& direction) const noexcept {
+BakeSurfacePoint BakeTraceScene::EvaluateHit(const BakeRayHit& hit, const Vec3& direction,
+                                             BakeSurfaceView view) const noexcept {
     const BakeRayCandidate at{hit.distance, hit.instance, hit.triangle, hit.weightB, hit.weightC};
     const Surface surface = SurfaceOf(hit.instance, hit.triangle);
     const Vec3d front = FrontOf(hit.instance, hit.triangle);
@@ -327,13 +355,16 @@ BakeSurfacePoint BakeTraceScene::EvaluateHit(const BakeRayHit& hit,
     const Vec3 shading = MapNormal(surface, at, smooth);
     out.geometricNormal = isBack ? -geometric : geometric;
     out.shadingNormal = isBack ? -shading : shading;
-    out.albedo = SampleChannel(surface, &BakeSurfaceChannels::albedo, at) * instance.diffuseBoost;
+    const float diffuseBoost = view == BakeSurfaceView::Baked
+                                   ? instance.diffuseBoost * surface.material->diffuseBoost
+                                   : 1.0f;
+    out.albedo = SampleChannel(surface, &BakeSurfaceChannels::albedo, at) * diffuseBoost;
     const float luminance = LinearColor(out.albedo.x, out.albedo.y, out.albedo.z).Luminance();
     if (luminance > 1.0f) {
         out.albedo = out.albedo * (1.0f / luminance);
     }
 
-    out.emissive = SampleEmission(surface, at);
+    out.emissive = SampleEmission(surface, at, view);
     return out;
 }
 

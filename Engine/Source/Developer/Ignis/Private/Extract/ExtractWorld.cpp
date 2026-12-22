@@ -1,13 +1,22 @@
 #include "../Fingerprint/BakeFingerprints.h"
 #include "../Fingerprint/InstanceValues.h"
+#include "ExtractMeshUse.h"
 #include "ExtractState.h"
 #include "LightValues.h"
 
+#include <Core/Math/MathUtility.h>
+#include <Renderer/SkyLightGpu.h>
 #include <StaticLightingWorld/ComponentLightBakeKey.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.h>
+#include <World/Environment/HeightFogComponent.generated.h>
+#include <World/Environment/HeightFogComponent.h>
+#include <World/Environment/HeterogeneousVolumeComponent.generated.h>
+#include <World/Environment/HeterogeneousVolumeComponent.h>
 #include <World/Environment/SkyAtmosphereComponent.generated.h>
 #include <World/Environment/SkyAtmosphereComponent.h>
+#include <World/Environment/VolumetricCloudComponent.generated.h>
+#include <World/Environment/VolumetricCloudComponent.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Level.generated.h>
@@ -23,9 +32,12 @@
 #include <World/Lights/SkyLightComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldIntegration/Rendering/RenderHeightFogReader.h>
 #include <WorldIntegration/Rendering/RenderSkyAtmosphereReader.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
+#include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkinnedMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 
@@ -46,6 +58,8 @@ struct LevelScope {
 
 // IGN010 detail이다: 2 Terrain(IG3e2 전 — 가림에도 없음).
 constexpr uint64 TerrainTarget = 2;
+// 하늘 capture의 문턱 하한(cm)이다. 0이면 sky light를 둘러싼 표면에서 근평면이 사라진다.
+constexpr double MinSkyDistanceThreshold = 5.0;
 
 bool InBuildSet(Span<const ObjectHandle> buildLevels, ObjectHandle level) noexcept {
     if (buildLevels.IsEmpty()) {
@@ -111,14 +125,22 @@ Result<void> CollectInstanceWorlds(ExtractState& state, ObjectHandle component,
         });
 }
 
+// 하늘 capture가 찍는 설정인지다(14.12.5절). 소유자나 scene capture에만 보이는 것은 화면의 하늘에도
+// 없다.
+bool IsVisibleInSkyCapture(const PrimitiveComponent& value) noexcept {
+    return value.IsVisibleInReflectionCaptures() && value.RendersInMainPass() &&
+           !value.IsVisibleInSceneCaptureOnly() && !value.IsOnlyOwnerSee();
+}
+
 // 정적 메시 컴포넌트를 snapshot으로 모은다(14.8.4절 메시 인스턴스 1항 — 보임, 메시 있음, Static
 // 또는 ForceSurface). instanced면 ISM이다(인스턴스마다 가림 인스턴스 — IG3e1, 인스턴스가 없으면
-// 넣지 않는다).
+// 넣지 않는다). Movable이면 하늘에만 보일 수 있는 후보다.
 Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHandle actor,
                          ObjectHandle component, bool instanced) noexcept {
     MeshComponent snapshot(state.allocator);
     AssetId mesh;
     bool visible = false;
+    bool castsRealTimeShadow = false;
     ComponentMobility mobility = ComponentMobility::Static;
     auto read = state.world.With<StaticMeshComponent>(
         component, [&](StaticMeshComponent& value) noexcept -> Result<void> {
@@ -131,6 +153,8 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
             visible = value.GetVisibleFlag();
             mobility = value.Mobility();
             snapshot.lightmapType = value.LightmapType();
+            snapshot.visibleInSkyCapture = IsVisibleInSkyCapture(value);
+            castsRealTimeShadow = value.CastsShadow() && value.CastsDynamicShadow();
             const LightBakePrimitiveSettings& bake = value.LightBakeSettings();
             snapshot.diffuseBoost = bake.diffuseBoost;
             snapshot.emissiveBoost = bake.emissiveBoost;
@@ -180,8 +204,16 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
 
     const bool surface = mobility == ComponentMobility::Static ||
                          snapshot.lightmapType == LightmapType::ForceSurface;
-    if (!visible || state.world.IsActorHiddenInGame(actor) || mesh.IsNull() || !surface) {
+    if (!visible || state.world.IsActorHiddenInGame(actor) || mesh.IsNull() ||
+        (!surface && !snapshot.visibleInSkyCapture)) {
         return Result<void>::Success();
+    }
+
+    if (!surface) {
+        // 굽지 않는 물체의 그림자는 실시간 그림자다.
+        constexpr uint32 ShadowBit = BakeInstanceFlagBit(BakeInstanceFlags::CastShadow);
+        snapshot.skyOnly = true;
+        snapshot.flags = (snapshot.flags & ~ShadowBit) | (castsRealTimeShadow ? ShadowBit : 0u);
     }
 
     if (instanced) {
@@ -200,39 +232,6 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
         return Result<void>::Failure(key.Error());
     }
 
-    // 메시 에셋 번호다(처음 만난 순서 — 조립이 정렬한다).
-    uint32 meshNumber = 0;
-    if (const uint32* found = state.meshIndex.Find(mesh.value)) {
-        meshNumber = *found;
-    } else {
-        meshNumber = static_cast<uint32>(state.meshes.Size());
-        auto added = state.meshes.TryEmplaceBack(state.allocator);
-        if (!added) {
-            return Result<void>::Failure(added.Error());
-        }
-
-        added.Value()->asset = mesh;
-        if (auto inserted = state.meshIndex.Insert(mesh.value, meshNumber); !inserted) {
-            return Result<void>::Failure(inserted.Error());
-        }
-    }
-
-    // 메시 단위 진단(IGN032)의 object는 그 메시를 쓰는 컴포넌트 가운데 키가 가장 작은 것이다.
-    MeshAsset& asset = state.meshes[meshNumber];
-    if (!asset.hasUser || LightBakeKeyLess(key.Value(), asset.firstUserKey)) {
-        asset.hasUser = true;
-        asset.firstUser = component;
-        asset.firstUserKey = key.Value();
-    }
-
-    // 메시 단위 라이트맵 진단의 object는 ISM이 아닌 사용자 가운데 고른다(IG3e1).
-    if (!instanced &&
-        (!asset.hasLightmapUser || LightBakeKeyLess(key.Value(), asset.firstLightmapUserKey))) {
-        asset.hasLightmapUser = true;
-        asset.firstLightmapUser = component;
-        asset.firstLightmapUserKey = key.Value();
-    }
-
     auto location =
         state.world.With<Actor>(actor, [](Actor& value) noexcept { return value.ActorLocation(); });
     if (!location) {
@@ -242,41 +241,89 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
     snapshot.actorPosition = location.Value();
     snapshot.component = component;
     snapshot.key = key.Value();
-    snapshot.mesh = meshNumber;
     snapshot.inBuildSet = scope.inBuildSet;
     snapshot.level = scope.target;
-    if (auto pushed = state.meshComponents.TryPushBack(Move(snapshot)); !pushed) {
-        return pushed;
+    return snapshot.skyOnly ? state.skyMeshes.TryPushBack(SkyMeshCandidate{mesh, Move(snapshot)})
+                            : AddMeshComponent(state, mesh, Move(snapshot));
+}
+
+// 굽기가 다루지 않는 종류의 컴포넌트다. 하늘에 보이면 IGN036으로 알린다(14.12.5절).
+template <class T>
+Result<void> CollectSkipped(ExtractState& state, ObjectHandle actor,
+                            ObjectHandle component) noexcept {
+    SkySkippedPrimitive record;
+    bool visible = false;
+    auto read = state.world.With<T>(component, [&](T& value) noexcept {
+        visible = value.GetVisibleFlag() && IsVisibleInSkyCapture(value);
+        record.isStatic = value.Mobility() == ComponentMobility::Static;
+        const ComponentBounds& bounds = value.Bounds();
+        record.boxCenter = bounds.origin;
+        record.boxExtent = bounds.boxExtent;
+    });
+    if (!read) {
+        return read;
     }
 
-    return Result<void>::Success();
-}
-
-// 대기 컴포넌트를 읽는다(여럿이면 마지막 것이다).
-Result<void> CollectAtmosphere(ExtractState& state, ObjectHandle component) noexcept {
-    return state.world.With<SkyAtmosphereComponent>(
-        component, [&](SkyAtmosphereComponent& value) noexcept {
-            state.atmosphere = MakeRenderSkyAtmosphereDesc(value);
-        });
-}
-
-// 대기 태양 후보를 적는다. light는 굽는 광원의 번호다.
-Result<void> CollectSun(ExtractState& state, const LightValues& values, uint32 light) noexcept {
-    if (values.atmosphereSunIndex < 0 || !values.inRenderScene) {
+    if (!visible || state.world.IsActorHiddenInGame(actor)) {
         return Result<void>::Success();
     }
 
-    AtmosphereSunRecord sun;
-    sun.desc.kind = render::RenderLightKind::Directional;
-    sun.desc.direction = -Vec3d(values.light.direction);
-    const LinearColor color = values.light.color * values.light.brightness;
-    sun.desc.color = Vec3d(color.r, color.g, color.b);
-    sun.desc.atmosphereSunLightIndex = values.atmosphereSunIndex;
-    sun.light = light;
-    return state.suns.TryPushBack(sun);
+    auto key = MakeLightBakeKey(state.world, state.allocator, component);
+    if (!key) {
+        return Result<void>::Failure(key.Error());
+    }
+
+    record.component = component;
+    record.key = key.Value();
+    return state.skySkipped.TryPushBack(record);
 }
 
-// 광원 하나를 모은다(14.8.4절 광원 — Static·Stationary, affectsWorld, 세기 있음).
+// 대기·높이 안개·구름 컴포넌트 하나를 records에 넣는다. fill(T&, Record&)이 값을 읽고 화면에
+// 보이는지 돌려준다.
+template <class T, class Record, class Fill>
+Result<void> CollectMedium(ExtractState& state, ObjectHandle actor, ObjectHandle component,
+                           Array<Record>& records, Fill&& fill) noexcept {
+    Record record;
+    bool visible = false;
+    auto read = state.world.With<T>(
+        component, [&](T& value) noexcept { visible = value.IsVisible() && fill(value, record); });
+    if (!read) {
+        return read;
+    }
+
+    if (!visible || state.world.IsActorHiddenInGame(actor)) {
+        return Result<void>::Success();
+    }
+
+    auto key = MakeLightBakeKey(state.world, state.allocator, component);
+    if (!key) {
+        return Result<void>::Failure(key.Error());
+    }
+
+    record.component = component;
+    record.key = key.Value();
+    return records.TryPushBack(record);
+}
+
+// 렌더 장면에 있는 directional을 적는다. light와 skyOnlyLight는 그 광원의 번호다.
+Result<void> CollectDirectional(ExtractState& state, const LightValues& values,
+                                const LightBakeKey& key, uint32 light,
+                                uint32 skyOnlyLight) noexcept {
+    DirectionalRecord record;
+    record.key = key;
+    record.desc.kind = render::RenderLightKind::Directional;
+    record.desc.direction = -Vec3d(values.light.direction);
+    const LinearColor color = values.light.color * values.light.brightness;
+    record.desc.color = Vec3d(color.r, color.g, color.b);
+    record.desc.atmosphereSunLightIndex = values.atmosphereSunIndex;
+    record.desc.forwardShadingPriority = values.forwardShadingPriority;
+    record.light = light;
+    record.skyOnlyLight = skyOnlyLight;
+    return state.directionals.TryPushBack(record);
+}
+
+// 광원 하나를 모은다(14.8.4절 광원 — Static·Stationary, affectsWorld, 세기 있음). Movable은 하늘에
+// 보이는 먼 표면만 비춘다(14.12.5절).
 Result<void> CollectLight(ExtractState& state, const LevelScope& scope,
                           ObjectHandle component) noexcept {
     LightValues values;
@@ -285,15 +332,37 @@ Result<void> CollectLight(ExtractState& state, const LevelScope& scope,
     }
 
     const bool isBaked = values.bakeable && values.hasIntensity;
-    const uint32 number =
-        isBaked ? static_cast<uint32>(state.lights.Size()) : AtmosphereSunRecord::NotBaked;
-    if (auto sun = CollectSun(state, values, number); !sun || !isBaked) {
-        return sun;
+    const bool isSkyOnly = !values.bakeable && values.inRenderScene && values.hasIntensity;
+    const bool isDirectional =
+        values.light.type == BakeLightType::Directional && values.inRenderScene;
+    if (!isBaked && !isSkyOnly && !isDirectional) {
+        return Result<void>::Success();
     }
 
     auto key = MakeLightBakeKey(state.world, state.allocator, component);
     if (!key) {
         return Result<void>::Failure(key.Error());
+    }
+
+    if (isDirectional) {
+        const uint32 light =
+            isBaked ? static_cast<uint32>(state.lights.Size()) : DirectionalRecord::NotUsed;
+        const uint32 skyOnlyLight = isSkyOnly ? static_cast<uint32>(state.skyOnlyLights.Size())
+                                              : DirectionalRecord::NotUsed;
+        if (auto added = CollectDirectional(state, values, key.Value(), light, skyOnlyLight);
+            !added) {
+            return added;
+        }
+    }
+
+    if (!isBaked && !isSkyOnly) {
+        return Result<void>::Success();
+    }
+
+    if (isSkyOnly) {
+        // 하늘 안에서는 Static 광원처럼 쓴다. 지문도 Static처럼 모든 값을 담는다.
+        values.bakeable = true;
+        values.light.castShadow = values.castsRealTimeShadow;
     }
 
     // 지문은 IES 테이블을 채우기 전 값으로 만든다(편집기의 판정이 같은 값을 읽는다).
@@ -315,6 +384,10 @@ Result<void> CollectLight(ExtractState& state, const LevelScope& scope,
     record.intensity = values.intensity;
     record.color = record.light.color;
     record.fingerprint = fingerprint.Value();
+    if (isSkyOnly) {
+        return state.skyOnlyLights.TryPushBack(Move(record));
+    }
+
     // 광원 함수는 굽기가 쓰지 않는다(UE와 같다 — 7.4.1절).
     if (values.lightFunction) {
         if (auto added =
@@ -333,7 +406,6 @@ Result<void> CollectSky(ExtractState& state, ObjectHandle component) noexcept {
     SkyRecord record(state.allocator);
     BakeSky& sky = record.sky;
     bool included = false;
-    bool captured = false;
     bool emptyCubemap = false;
     auto read =
         state.world.With<SkyLightComponent>(component, [&](SkyLightComponent& value) noexcept {
@@ -346,7 +418,11 @@ Result<void> CollectSky(ExtractState& state, ObjectHandle component) noexcept {
             sky.color = value.LinearLightColor();
             sky.intensity = value.Intensity();
             sky.indirectLightingIntensity = value.IndirectLightingIntensity();
-            captured = value.SourceType() == SkyLightSourceType::CapturedScene;
+            record.isCaptured = value.SourceType() == SkyLightSourceType::CapturedScene;
+            record.position = value.WorldLocation();
+            record.distanceThreshold = math::Max(static_cast<double>(value.SkyDistanceThreshold()),
+                                                 MinSkyDistanceThreshold);
+            record.emissiveOnly = value.CapturesEmissiveOnly();
             record.cubemap = value.Cubemap().asset;
             record.cubemapAngle = value.SourceCubemapAngle();
             record.cubemapResolution = static_cast<uint32>(value.CubemapResolution());
@@ -367,14 +443,13 @@ Result<void> CollectSky(ExtractState& state, ObjectHandle component) noexcept {
 
     sky.key = key.Value();
     record.component = component;
-    // CapturedScene 계산은 IG6이다(조용히 하늘을 빼지 않는다 — IGN008 사유 1). 빈 cubemap은
-    // IGN030이다(UE GPU Lightmass는 log만 남기고 뺀다 — Scene.cpp:600–603).
-    if (captured) {
-        if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::SkyCaptureSourceMissing,
-                                       IgnisDiagnosticSeverity::Error, component, sky.key, 1);
-            !added) {
-            return added;
-        }
+    // 빈 cubemap은 IGN030이다(UE GPU Lightmass는 log만 남기고 뺀다 — Scene.cpp:600–603).
+    if (record.isCaptured) {
+        // 런타임 capture와 같은 크기다.
+        bool clamped = false;
+        sky.resolution =
+            render::ResolveSkyLightCubemapResolution(record.cubemapResolution, clamped);
+        record.usable = true;
     } else if (emptyCubemap) {
         if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::ReferencedTextureMissing,
                                        IgnisDiagnosticSeverity::Error, component, sky.key, 1);
@@ -513,7 +588,38 @@ Result<void> CollectComponent(ExtractState& state, const LevelScope& scope, Obje
     }
 
     if (IsA<SkyAtmosphereComponent>(world, component)) {
-        return CollectAtmosphere(state, component);
+        return CollectMedium<SkyAtmosphereComponent>(
+            state, actor, component, state.atmospheres,
+            [](SkyAtmosphereComponent& value, AtmosphereRecord& record) noexcept {
+                record.desc = MakeRenderSkyAtmosphereDesc(value);
+                return record.desc.present;
+            });
+    }
+
+    if (IsA<HeightFogComponent>(world, component)) {
+        return CollectMedium<HeightFogComponent>(
+            state, actor, component, state.fogs,
+            [](HeightFogComponent& value, FogRecord& record) noexcept {
+                record.desc = MakeRenderHeightFogDesc(value);
+                return record.desc.present && value.IsFogVisible();
+            });
+    }
+
+    if (IsA<VolumetricCloudComponent>(world, component)) {
+        return CollectMedium<VolumetricCloudComponent>(
+            state, actor, component, state.clouds,
+            [](VolumetricCloudComponent& value, CloudRecord& record) noexcept {
+                record.hasMaterial = !value.Material().asset.IsNull();
+                return true;
+            });
+    }
+
+    if (IsA<SkinnedMeshComponent>(world, component)) {
+        return CollectSkipped<SkinnedMeshComponent>(state, actor, component);
+    }
+
+    if (IsA<HeterogeneousVolumeComponent>(world, component)) {
+        return CollectSkipped<HeterogeneousVolumeComponent>(state, actor, component);
     }
 
     if (IsBakeLightComponent(world, component)) {

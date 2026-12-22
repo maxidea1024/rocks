@@ -18,6 +18,8 @@ using state_tree_fixture::TestTaskInstanceData;
 using state_tree_fixture::TestTaskNoInstance;
 
 constexpr uint16 NoState = StateTreeStateHandle::InvalidIndex;
+// 컴파일이 받지 않는 상태 종류다.
+constexpr StateTreeStateType UnknownStateType = static_cast<StateTreeStateType>(0xFF);
 
 // 상태의 frame 안 부모·자식 범위·깊이가 맞는가.
 bool Placed(const StateTreeCompactState& state, uint16 parent, uint16 childrenBegin,
@@ -141,7 +143,9 @@ TEST(StateTreeCompile_StateOrder) {
     REQUIRE(scene.AddChild(twiceRoot, twiceChild));
     const ObjectHandle twiceSubtree = scene.State(twice, "S", StateTreeStateType::Subtree);
     REQUIRE(scene.AddChild(twiceRoot, twiceSubtree));
-    REQUIRE(scene.AddChild(twiceSubtree, scene.State(twice, "L", StateTreeStateType::LinkedAsset)));
+    const ObjectHandle twiceUnknown = scene.State(twice, "U");
+    scene.Get<StateTreeState>(twiceUnknown)->type = UnknownStateType;
+    REQUIRE(scene.AddChild(twiceSubtree, twiceUnknown));
     auto twiceBuilt = scene.Build(twice);
     REQUIRE(!twiceBuilt);
     CHECK(twiceBuilt.Error() == ErrorCode::InvalidArgument);
@@ -185,13 +189,15 @@ TEST(StateTreeCompile_StateOrder) {
     CHECK(sharedBuilt.Error() == ErrorCode::InvalidArgument);
     CHECK(logs.Count(LogLevel::Error, state_tree_test::ReachedTwiceTemplate) == 4);
 
-    // 한 단계에서 다른 Error가 이어 나면 반환 오류는 첫 Error의 것이다(LinkedAsset 자식의
+    // 한 단계에서 다른 Error가 이어 나면 반환 오류는 첫 Error의 것이다(모르는 종류의 자식이 낸
     // Unsupported 뒤 reached twice의 InvalidArgument).
     const ObjectHandle mixed = scene.Tree(13);
     const ObjectHandle mixedRoot = scene.State(mixed, "R");
     const ObjectHandle mixedChild = scene.State(mixed, "X");
     REQUIRE(scene.AddRoot(mixed, mixedRoot));
-    REQUIRE(scene.AddChild(mixedRoot, scene.State(mixed, "L", StateTreeStateType::LinkedAsset)));
+    const ObjectHandle mixedUnknown = scene.State(mixed, "U");
+    scene.Get<StateTreeState>(mixedUnknown)->type = UnknownStateType;
+    REQUIRE(scene.AddChild(mixedRoot, mixedUnknown));
     REQUIRE(scene.AddChild(mixedRoot, mixedChild));
     REQUIRE(scene.AddChild(mixedRoot, mixedChild));
     auto mixedBuilt = scene.Build(mixed);

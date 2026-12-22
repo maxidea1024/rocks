@@ -22,6 +22,9 @@ enum class NetDatagramKind : uint8 {
     Reject = 5,
 };
 
+// 이 값부터는 끝점이 읽지 않고 NetRawDatagramHandler로 넘긴다.
+inline constexpr uint8 NetFirstRawDatagramKind = 16;
+
 // Transport 머리: 종류 1, receiverIndex LE32, counter LE64. 봉인의 AD다.
 inline constexpr usize NetTransportHeaderBytes = 13;
 inline constexpr usize NetMaxBodyBytes =
@@ -46,6 +49,10 @@ enum class NetFrameKind : uint8 {
 };
 
 inline constexpr uint8 NetFrameKindCount = 14;
+
+// UDP와 IP 머리의 크기다. 대역을 셀 때 더한다.
+inline constexpr usize NetIpv4OverheadBytes = 28;
+inline constexpr usize NetIpv6OverheadBytes = 48;
 
 // 로그와 보고에 쓰는 snake_case 이름이다. 모르는 값은 "unknown"이다.
 ROCKS_NETTRANSPORT_API const char* NetFrameKindName(NetFrameKind kind) noexcept;
@@ -81,9 +88,10 @@ enum class NetCloseReason : uint8 {
     PathLost = 19,
     Superseded = 20,
     InternalError = 21,
+    JoinTimeout = 22,
 };
 
-inline constexpr uint8 NetCloseReasonCount = 22;
+inline constexpr uint8 NetCloseReasonCount = 23;
 
 // 로그와 통계에 쓰는 snake_case 이름이다. 모르는 값은 "unknown"이다.
 ROCKS_NETTRANSPORT_API const char* NetCloseReasonName(NetCloseReason reason) noexcept;

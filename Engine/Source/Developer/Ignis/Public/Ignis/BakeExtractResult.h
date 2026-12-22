@@ -22,6 +22,8 @@ namespace rocks {
 //   (14.9.10절 — 게시가 결과 항목의 inputFingerprint에 넣는다). 라이트맵 할당이 없는 인스턴스는
 //   0이다. status가 Ok가 아니면 지문 배열이 모두 빈다.
 // - levelFingerprints: Level 인스턴스가 아닌 Level마다의 레벨 지문이다(에셋 id 순).
+// - bakedObjects·allocationObjects: 라이트맵을 굽는 컴포넌트의 참조와, scene.allocations마다 그
+//   안의 번호다. worker의 진단을 객체로 바꾸는 데 쓴다(MergeBakeRunDiagnostics).
 // - bakedLevels: 추출 때 World에 있던 Level의 에셋 id다(id 순, 저장하지 않은 Level과 Level
 //   인스턴스는 뺀다).
 // - bakedLevelInstances: 추출 때 World에 있던 Level 인스턴스의 Guid다(GuidLess 순).
@@ -45,6 +47,8 @@ struct ROCKS_IGNIS_API BakeExtractResult {
     Array<uint64> instanceFingerprints;
     Array<uint64> lightFingerprints;
     Array<BakeLevelFingerprint> levelFingerprints;
+    Array<EntityRef> bakedObjects;
+    Array<uint32> allocationObjects;
     Array<AssetId> bakedLevels;
     Array<Guid> bakedLevelInstances;
 };

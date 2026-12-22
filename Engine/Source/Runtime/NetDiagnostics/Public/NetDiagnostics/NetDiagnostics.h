@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <NetDiagnostics/NetOverlay.h>
 #include <NetSocket/NetSimulation.h>
 #include <NetTransport/NetCapture.h>
 #include <NetTransport/NetEndpoint.h>
@@ -88,6 +89,9 @@ public:
     Result<void> DescribeSimulation(StringBuilderBase& out) const noexcept;
     void ResetStats() noexcept;
 
+    // 화면에 띄울 연결 상태다. target이 비면 열려 있는 첫 연결이다. 오류: 없으면 NotFound.
+    Result<NetOverlay> TryMakeOverlay(StringView target = {}) const noexcept;
+
     // 연결 하나의 ring과 이벤트 이력을 파일로 쓰고 경로를 준다. 오류: NotFound, 폴더·파일
     // 오류(FileErrorCode), OutOfMemory.
     Result<String> TryDumpCapture(StringView target) noexcept;
@@ -113,6 +117,14 @@ public:
     // 시뮬레이터가 없으면 Unsupported.
     Result<void> TrySetConnectionSimulation(StringView target,
                                             const NetSimulationConditions& conditions) noexcept;
+
+    // 그 연결의 지금 주소와 오가는 것을 모두 버린다(경로가 끊긴 상황). 상대가 다른 주소로 옮기면
+    // 이어지고 옛 주소는 막힌 채로 남는다. 옮기기 전이면 TrySetConnectionSimulation으로 푼다.
+    // 오류도 그것과 같다.
+    Result<void> TryFailPath(StringView target) noexcept;
+
+    // 끝점의 소켓을 새 포트로 다시 연다(주소 이동). 오류: NotFound, NetEndpoint::TryRebind의 것.
+    Result<void> TryRebind(StringView endpointName) noexcept;
 
     // 모든 끝점이 이 시간 동안 아무것도 주고받지 않게 한다(hitch, 짧은 단절).
     void FreezeSimulation(uint32 milliseconds) noexcept;

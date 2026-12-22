@@ -213,6 +213,8 @@ inline constexpr const char* NegativeIndexTemplate =
     "negative";
 inline constexpr const char* PathFailedTemplate =
     "State Tree ({Asset}) {Owner}: failed to resolve binding path {Path}: {Reason}";
+inline constexpr const char* BagOutdatedTemplate =
+    "State Tree ({Asset}) {Owner}: property bag in binding path {Path} has an outdated layout";
 inline constexpr const char* InputExpectedTemplate =
     "State Tree ({Asset}): input property '{Property}' on {Node} is expected to have a binding";
 inline constexpr const char* ContextTypeTemplate =
@@ -285,13 +287,34 @@ inline constexpr const char* DelegateTransitionPathTemplate =
 
 // 연결 상태의 매개변수 진단이다(Docs/Design/StateTree 10.9절, SR4c2a).
 inline constexpr const char* ParameterOverrideTemplate =
-    "State Tree ({Asset}) state ({State}) parameter override {Id} does not match subtree "
-    "'{Target}'. The default value is used";
+    "State Tree ({Asset}) {Where} parameter override {Id} does not match {Kind} '{Target}'. The "
+    "default value is used";
 inline constexpr const char* ParameterOverrideReferenceTemplate =
-    "State Tree ({Asset}) state ({State}) parameter override {Id} holds a property reference. The "
-    "default value of subtree '{Target}' is used";
+    "State Tree ({Asset}) {Where} parameter override {Id} holds a property reference. The "
+    "default value of {Kind} '{Target}' is used";
 inline constexpr const char* SubtreeParametersBoundTemplate =
     "State Tree ({Asset}) state ({State}) parameters: subtree parameters can't be bound, the "
     "linked state provides them";
+
+// 다른 에셋을 부르는 상태의 진단이다(Docs/Design/StateTree 10.10절, SR4d1b).
+inline constexpr const char* GlobalReferenceCopyTemplate =
+    "State Tree ({Asset}) {Owner}: global parameter {Source} holds a property reference and can't "
+    "be copied";
+inline constexpr const char* NoLinkedAssetBoundTemplate =
+    "State Tree ({Asset}) state ({State}) has no linked asset and can't be overridden because its "
+    "parameters have bindings, it can never be entered";
+inline constexpr const char* NoLinkedAssetTemplate =
+    "State Tree ({Asset}) state ({State}) has no linked asset and no tag to override it, it can "
+    "never be entered";
+inline constexpr const char* NodeReferenceOverrideTemplate =
+    "State Tree ({Asset}) {Where} parameter override {Id} is a property reference, which a node "
+    "can't set. The default value of {Kind} '{Target}' is used";
+inline constexpr const char* LinkedToOwnAssetTemplate =
+    "State Tree ({Asset}) {Where} is linked to its own asset, which would create an infinite loop";
+inline constexpr const char* LinkedAssetNoSchemaTemplate =
+    "State Tree ({Asset}) {Where}: linked asset '{Target}' has no schema";
+inline constexpr const char* LinkedAssetSchemaTemplate =
+    "State Tree ({Asset}) {Where}: linked asset '{Target}' has schema {TargetSchema}, "
+    "expected {Schema}";
 
 } // namespace rocks::state_tree_test

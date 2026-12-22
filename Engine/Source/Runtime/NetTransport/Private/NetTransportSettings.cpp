@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Config/CVar.h>
 #include <Config/ConfigContext.h>
+#include <NetBase/NetTime.h>
 
 namespace rocks::net {
 
@@ -30,8 +31,6 @@ constexpr Span<const cvar::EnumEntry> CVarEnumNames(NetSimulationDirection) noex
 
 namespace {
 
-constexpr uint64 SettingNanosecondsPerMillisecond = 1'000'000;
-constexpr double SettingNanosecondsPerSecond = 1e9;
 constexpr int32 SettingBytesPerKibibyte = 1024;
 
 // 배포 빌드의 기본값은 주소를 가리고 캡처를 끈다.
@@ -84,6 +83,41 @@ constinit CVar<int32> MaxSendPacketsVar =
     cvar::Var("net.send.max_packets", 4)
         .Help("Packets one connection may send per send pass.")
         .Range(1, 64)
+        .Clamp();
+
+constinit CVar<int32> ReliableMaxMessageVar = cvar::Var("net.reliable.max_message", 256)
+                                                  .Help("Largest reliable message in KiB.")
+                                                  .Range(1, 256)
+                                                  .Clamp();
+constinit CVar<int32> ReliableMaxQueuedVar =
+    cvar::Var("net.reliable.max_queued", 1024)
+        .Help("KiB of reliable messages one connection may hold before it closes with "
+              "reliable_overflow.")
+        .Range(16, 65'536)
+        .Clamp();
+constinit CVar<int32> ReliableShareVar =
+    cvar::Var("net.reliable.tick_share", 50)
+        .Help("Percentage of the send budget reliable messages may use while other content waits.")
+        .Range(1, 100)
+        .Clamp();
+constinit CVar<int32> RateMaxVar =
+    cvar::Var("net.rate.max", 64'000)
+        .Help("Bytes per second a server sends to one client at most.")
+        .Range(1'000, 100'000'000)
+        .Clamp();
+constinit CVar<int32> RateMinVar =
+    cvar::Var("net.rate.min", 8'000)
+        .Help("Bytes per second a connection may always send, however bad the network is.")
+        .Range(1'000, 100'000'000)
+        .Clamp();
+constinit CVar<int32> RateClientMaxVar = cvar::Var("net.rate.client_max", 16'000)
+                                             .Help("Bytes per second a client sends at most.")
+                                             .Range(1'000, 100'000'000)
+                                             .Clamp();
+constinit CVar<int32> RateIntervalVar =
+    cvar::Var("net.rate.eval_interval", 500)
+        .Help("Milliseconds between two adjustments of the send rate.")
+        .Range(50, 10'000)
         .Clamp();
 
 constinit CVar<int32> MaxHalfOpenVar = cvar::Var("net.handshake.max_half_open", 1024)
@@ -202,10 +236,6 @@ constinit CVar<int32> SimulationRateLimitVar =
 constinit CVar<int32> SimulationSeedVar =
     cvar::Var("net.sim.seed", 1).Help("Seed of the simulated conditions.").Cheat();
 
-uint64 SecondsToNanoseconds(float seconds) noexcept {
-    return static_cast<uint64>(static_cast<double>(seconds) * SettingNanosecondsPerSecond);
-}
-
 void OverrideWith(float& target, float value) noexcept {
     target = value > 0.0F ? value : target;
 }
@@ -222,6 +252,13 @@ Result<void> RegisterNetTransportSettings(config::ConfigContext& context) noexce
         return registered;
     }
 
+    if (auto registered =
+            context.Register(ReliableMaxMessageVar, ReliableMaxQueuedVar, ReliableShareVar,
+                             RateMaxVar, RateMinVar, RateClientMaxVar, RateIntervalVar);
+        !registered) {
+        return registered;
+    }
+
     return context.Register(SocketReceiveBufferVar, SocketSendBufferVar, CaptureRingBytesVar,
                             StatsDetailVar, StatsIntervalVar, MaskAddressVar, SimulationPresetVar,
                             SimulationDirectionVar, SimulationLossVar, SimulationLossBurstVar,
@@ -233,17 +270,25 @@ Result<void> RegisterNetTransportSettings(config::ConfigContext& context) noexce
 void ApplyNetTransportSettings(NetEndpointDesc& desc) noexcept {
     const bool isServer = !desc.serverKey.IsEmpty();
     NetConnectionSettings& connection = desc.connection;
-    connection.keepAliveNs =
-        static_cast<uint64>(KeepAliveVar.Get()) * SettingNanosecondsPerMillisecond;
-    connection.timeoutNs = SecondsToNanoseconds(TimeoutVar.Get());
-    connection.handshakeTimeoutNs = SecondsToNanoseconds(HandshakeTimeoutVar.Get());
-    connection.unstableAfterNs = SecondsToNanoseconds(UnstableAfterVar.Get());
+    connection.keepAliveMs = static_cast<uint32>(KeepAliveVar.Get());
+    connection.timeoutMs = NetSecondsToMs(TimeoutVar.Get());
+    connection.handshakeTimeoutMs = NetSecondsToMs(HandshakeTimeoutVar.Get());
+    connection.unstableAfterMs = NetSecondsToMs(UnstableAfterVar.Get());
     connection.receiveQueueCapacity = static_cast<uint32>(ReceiveQueueVar.Get());
     connection.maxReceivePackets = static_cast<uint32>(MaxReceivePacketsVar.Get());
     connection.maxReceiveBytes = static_cast<uint32>(MaxReceiveBytesVar.Get());
     connection.maxViolations = static_cast<uint32>(MaxViolationsVar.Get());
     connection.maxPacketsPerSend = static_cast<uint32>(MaxSendPacketsVar.Get());
     connection.captureBytes = NetCaptureRingBytesSetting();
+    connection.reliable.maxMessageBytes =
+        static_cast<usize>(ReliableMaxMessageVar.Get()) * SettingBytesPerKibibyte;
+    connection.reliable.maxQueuedBytes =
+        static_cast<usize>(ReliableMaxQueuedVar.Get()) * SettingBytesPerKibibyte;
+    connection.messageSharePercent = static_cast<uint32>(ReliableShareVar.Get());
+    connection.rate.maximum = static_cast<uint32>(RateMaxVar.Get());
+    connection.rate.minimum = static_cast<uint32>(RateMinVar.Get());
+    connection.rate.intervalMs = static_cast<uint32>(RateIntervalVar.Get());
+    connection.clientMaximumRate = static_cast<uint32>(RateClientMaxVar.Get());
 
     NetHandshakeLimits& handshake = desc.handshake;
     handshake.maxHalfOpen = static_cast<uint32>(MaxHalfOpenVar.Get());
@@ -252,7 +297,7 @@ void ApplyNetTransportSettings(NetEndpointDesc& desc) noexcept {
     handshake.cookieHellosPerSecond = static_cast<uint32>(CookieRateVar.Get());
     handshake.prefixPerSecond = static_cast<uint32>(PrefixRateVar.Get());
     handshake.prefixBurst = static_cast<uint32>(PrefixBurstVar.Get());
-    handshake.halfOpenNs = connection.handshakeTimeoutNs;
+    handshake.halfOpenMs = connection.handshakeTimeoutMs;
 
     const uint32 defaultBuffer = isServer ? NetServerSocketBufferBytes : NetClientSocketBufferBytes;
     const int32 receiveKibibytes = SocketReceiveBufferVar.Get();
@@ -265,7 +310,7 @@ void ApplyNetTransportSettings(NetEndpointDesc& desc) noexcept {
                                       : defaultBuffer;
     desc.stats.role = isServer ? NetStatRole::Server : NetStatRole::Client;
     desc.stats.detail = static_cast<uint8>(StatsDetailVar.Get());
-    desc.stats.intervalNs = SecondsToNanoseconds(StatsIntervalVar.Get());
+    desc.stats.intervalMs = NetSecondsToMs(StatsIntervalVar.Get());
     desc.maskAddresses = MaskAddressVar.Get();
 }
 

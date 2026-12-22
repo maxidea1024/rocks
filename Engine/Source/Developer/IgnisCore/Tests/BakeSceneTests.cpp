@@ -6,10 +6,12 @@
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Math/Float16.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/PlatformMath.h>
 #include <IgnisCore/IgnisDiagnosticCode.h>
 #include <IgnisCore/Scene/BakeSceneFile.h>
 #include <IgnisCore/Scene/BakeSurfaceChannelInfo.h>
 #include <IgnisCore/Scene/BakeSurfaceSize.h>
+#include <StaticLighting/Lightmap/LightmapConstants.h>
 #include <TestSupport/Test.h>
 #include <string.h>
 
@@ -94,6 +96,8 @@ void AddSurfaces(BakeScene& scene) noexcept {
     masked.blendMode = BakeBlendMode::Masked;
     masked.twoSided = true;
     masked.opacityClip = 0.25f;
+    masked.diffuseBoost = 0.5f;
+    masked.emissiveBoost = 3.0f;
     FillChannels(masked.channels, BakeChannelsOf(BakeBlendMode::Masked, false), MaterialSize,
                  MaterialSize * MaterialSize, 0.5f);
     BakeMaterialSurface& translucent =
@@ -230,7 +234,10 @@ void MakeScene(BakeScene& scene, bool optional) noexcept {
     sun.type = BakeLightType::Directional;
     sun.mobility = BakeLightMobility::Stationary;
     sun.lightSourceAngle = 0.5357f;
+    // 그림자를 끄고 광원 함수만 있는 광원이다(채널을 받는다).
     sun.castShadow = false;
+    CHECK(scene.shadowChannels.TryPushBack(NoShadowMapChannel).IsOk());
+    CHECK(scene.shadowChannels.TryPushBack(0).IsOk());
 
     if (optional) {
         BakeSky& sky = scene.sky.Emplace(allocator);
@@ -418,6 +425,8 @@ TEST(BakeScene_RoundTripIsExactAndDeterministic) {
             CHECK(actual.twoSided == expected.twoSided);
             CHECK(actual.castShadowAsMasked == expected.castShadowAsMasked);
             CHECK(actual.opacityClip == expected.opacityClip);
+            CHECK(actual.diffuseBoost == expected.diffuseBoost);
+            CHECK(actual.emissiveBoost == expected.emissiveBoost);
             CHECK(SameChannels(actual.channels, expected.channels));
         }
 
@@ -436,6 +445,10 @@ TEST(BakeScene_RoundTripIsExactAndDeterministic) {
         CHECK(loaded.lights[0].tangent == Vec3(1.0f, 0.0f, 0.0f));
         CHECK(loaded.lights[1].mobility == BakeLightMobility::Stationary);
         CHECK(!loaded.lights[1].castShadow);
+        CHECK(loaded.lights[1].usesShadowChannel);
+        REQUIRE(loaded.shadowChannels.Size() == 2);
+        CHECK(loaded.shadowChannels[0] == NoShadowMapChannel);
+        CHECK(loaded.shadowChannels[1] == 0);
         CHECK(loaded.lights[0].iesProfile.HasValue() == optional);
         CHECK(loaded.lights[0].brightness == 16.0f);
         CHECK(loaded.lights[0].sourceTexture.HasValue() == optional);
@@ -502,6 +515,10 @@ TEST(BakeScene_RevisionFollowsContentOnly) {
         [](BakeScene& value) noexcept { value.materialCombos[0].variantHash.bytes[9] = 1; }));
     CHECK(changed([](BakeScene& value) noexcept { value.materialSurfaces[0].twoSided = false; }));
     CHECK(changed([](BakeScene& value) noexcept { value.materialSurfaces[1].opacityClip = 0.5f; }));
+    CHECK(
+        changed([](BakeScene& value) noexcept { value.materialSurfaces[1].diffuseBoost = 0.5f; }));
+    CHECK(
+        changed([](BakeScene& value) noexcept { value.materialSurfaces[1].emissiveBoost = 0.5f; }));
     CHECK(changed([](BakeScene& value) noexcept {
         value.materialSurfaces[0].channels.normal.values[4] = 0;
     }));
@@ -528,6 +545,8 @@ TEST(BakeScene_RevisionFollowsContentOnly) {
     };
     CHECK(withUnused(BakeMaterialSpace::Material) != withUnused(BakeMaterialSpace::Instance));
     CHECK(changed([](BakeScene& value) noexcept { value.lights[1].brightness = 3.0f; }));
+    CHECK(changed([](BakeScene& value) noexcept { value.lights[0].usesShadowChannel = false; }));
+    CHECK(changed([](BakeScene& value) noexcept { value.shadowChannels[1] = 1; }));
     CHECK(changed([](BakeScene& value) noexcept {
         value.lights[0].sourceTexture.Value().texels[1].z = 7.0f;
     }));
@@ -644,13 +663,13 @@ TEST(BakeScene_InvalidChunkContentIsCorruptData) {
     CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Portals, 0, swapped.View()) ==
           ErrorCode::CorruptData);
 
-    // Lights는 schema 3이다(IG5b — 계산한 밝기·source texture). 옛 판은 읽지 않는다(IGD32).
+    // Lights는 schema 4다(IG6a — usesShadowChannel). 옛 판은 읽지 않는다(IGD32).
     const uint8 lightsOld[] = {1, 0, 0, 0};
     CHECK(raw.Chunk(static_cast<uint32>(BakeSceneChunk::Lights) - 1)[0] ==
           BakeSceneLightsSchemaVersion);
     CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Lights, 0, Span<const uint8>(lightsOld)) ==
           ErrorCode::CorruptData);
-    const uint8 lightsPrevious[] = {2, 0, 0, 0};
+    const uint8 lightsPrevious[] = {3, 0, 0, 0};
     CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Lights, 0,
                       Span<const uint8>(lightsPrevious)) == ErrorCode::CorruptData);
 
@@ -668,9 +687,21 @@ TEST(BakeScene_InvalidChunkContentIsCorruptData) {
     CHECK(ReadPatched(allocator, raw, BakeSceneChunk::MaterialCombos, 60, Span<const uint8>(one)) ==
           ErrorCode::CorruptData);
 
-    // 빈 chunk(StationaryChannels)의 개수가 0이 아니면 schema 1 위반이다.
-    CHECK(ReadPatched(allocator, raw, BakeSceneChunk::StationaryChannels, 4,
-                      Span<const uint8>(one)) == ErrorCode::CorruptData);
+    // StationaryChannels는 schema 2다(IG6a). 옛 판, lights와 다른 개수, 범위 밖 채널, 후보가 아닌
+    // 광원의 채널: schema 4 · 개수 8 · 채널 4 둘(rect @12, 태양 @16).
+    const uint32 channels = static_cast<uint32>(BakeSceneChunk::StationaryChannels) - 1;
+    REQUIRE(raw.Chunk(channels).Size() == 12 + 2 * 4);
+    CHECK(raw.Chunk(channels)[0] == BakeSceneStationaryChannelsSchemaVersion);
+    const auto channelPatch = [&](usize offset, Span<const uint8> bytes) noexcept {
+        return ReadPatched(allocator, raw, BakeSceneChunk::StationaryChannels, offset, bytes);
+    };
+    const uint8 four[] = {4, 0, 0, 0};
+    const uint8 zero[] = {0, 0, 0, 0};
+    CHECK(channelPatch(0, Span<const uint8>(lightsOld)) == ErrorCode::CorruptData);
+    CHECK(channelPatch(4, Span<const uint8>(one)) == ErrorCode::CorruptData);
+    CHECK(channelPatch(16, Span<const uint8>(four)) == ErrorCode::CorruptData);
+    CHECK(channelPatch(12, Span<const uint8>(zero)) == ErrorCode::CorruptData);
+    CHECK(channelPatch(16, Span<const uint8>(one)) == ErrorCode::None);
     // 손대지 않으면 읽힌다(패치 경로 자체는 맞다).
     CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Portals, 0, portals.Slice(0, 4)) ==
           ErrorCode::None);
@@ -690,14 +721,16 @@ TEST(BakeScene_InvalidSurfaceChunkIsCorruptData) {
         raw.Chunk(static_cast<uint32>(BakeSceneChunk::MaterialSurfaces) - 1);
 
     // 첫 조합: schema 4 · 개수 8 · blendMode @12 · twoSided @13 · castShadowAsMasked @14 · clip @15
-    // · albedo size @19 · components @23 · 개수 @24 · 값 @32.
+    // · diffuseBoost @19 · emissiveBoost @23 · albedo size @27 · components @31 · 개수 @32 · 값
+    // @40.
     constexpr usize BlendModeAt = 12;
-    constexpr usize AlbedoAt = 19;
-    constexpr usize AlbedoValuesAt = 32;
+    constexpr usize AlbedoAt = 27;
+    constexpr usize AlbedoValuesAt = 40;
     constexpr usize ImageHeader = 4 + 1 + 8;
+    constexpr usize SurfaceHeader = 3 + 3 * 4;
     // 16² 격자의 albedo·opacity·emissive·normal(성분 3·1·3·3)과 없는 transmission이다.
-    constexpr usize FirstSurface = 7 + 5 * ImageHeader + 256 * (3 + 1 + 3 + 3) * 2;
-    constexpr usize SecondSurface = 7 + 5 * ImageHeader;
+    constexpr usize FirstSurface = SurfaceHeader + 5 * ImageHeader + 256 * (3 + 1 + 3 + 3) * 2;
+    constexpr usize SecondSurface = SurfaceHeader + 5 * ImageHeader;
     constexpr usize InstancesAt = BlendModeAt + FirstSurface + SecondSurface;
     REQUIRE(chunk.Size() > InstancesAt + 8);
     CHECK(chunk[0] == BakeSceneMaterialSurfacesSchemaVersion);
@@ -786,6 +819,23 @@ TEST(BakeScene_WriteRejectsInvalidScene) {
         [](BakeScene& value) noexcept { value.lights[0].type = static_cast<BakeLightType>(4); }));
     CHECK(rejected([](BakeScene& value) noexcept {
         (void)value.lights[0].iesProfile.Value().values.TryPopBack();
+    }));
+    const float infinity = platform::PlatformMath::Infinity<float>();
+    CHECK(rejected([&](BakeScene& value) noexcept { value.lights[0].position.y = infinity; }));
+    CHECK(rejected([&](BakeScene& value) noexcept { value.lights[0].direction.x = infinity; }));
+    CHECK(
+        rejected([&](BakeScene& value) noexcept { value.lights[0].attenuationRadius = infinity; }));
+    CHECK(rejected([](BakeScene& value) noexcept { value.lights[0].attenuationRadius = -1.0f; }));
+    CHECK(rejected([](BakeScene& value) noexcept { value.lights[0].outerConeAngle = 90.0f; }));
+    // 그림자 채널: 길이, 범위, 후보가 아닌 광원, 겹치는 두 광원의 같은 채널.
+    CHECK(rejected([](BakeScene& value) noexcept { (void)value.shadowChannels.TryPopBack(); }));
+    CHECK(rejected([](BakeScene& value) noexcept { value.shadowChannels[1] = 4; }));
+    CHECK(rejected([](BakeScene& value) noexcept { value.shadowChannels[1] = -2; }));
+    CHECK(rejected([](BakeScene& value) noexcept { value.shadowChannels[0] = 1; }));
+    CHECK(rejected([](BakeScene& value) noexcept { value.lights[1].usesShadowChannel = false; }));
+    CHECK(rejected([](BakeScene& value) noexcept {
+        value.lights[0].mobility = BakeLightMobility::Stationary;
+        value.shadowChannels[0] = 0;
     }));
     CHECK(rejected([](BakeScene& value) noexcept { value.sky.Value().resolution = 3; }));
     CHECK(rejected(
@@ -891,9 +941,29 @@ TEST(BakeScene_WriteRejectsInvalidSurfaces) {
         FillChannels(value.instanceSurfaces[1].channels,
                      BakeChannelsOf(BakeBlendMode::Translucent, false), 4, 4, 0.0f);
     }));
-    // castShadowAsMasked면 opacity도 있어야 한다.
-    CHECK(rejected(
-        [](BakeScene& value) noexcept { value.materialSurfaces[1].castShadowAsMasked = true; }));
+    // Modulate는 castShadowAsMasked일 때만 opacity가 있다.
+    const auto modulated = [&](bool castShadowAsMasked) noexcept {
+        return errorAfter([castShadowAsMasked](BakeScene& value) noexcept {
+            value.materialSurfaces[1].blendMode = BakeBlendMode::Modulate;
+            value.materialSurfaces[1].castShadowAsMasked = castShadowAsMasked;
+        });
+    };
+    CHECK(modulated(false) == ErrorCode::InvalidArgument);
+    CHECK(modulated(true) == ErrorCode::None);
+    // 배율은 유한한 0 이상이다.
+    const auto boosted = [&](uint16 bits) noexcept {
+        return errorAfter([bits](BakeScene& value) noexcept {
+            value.materialSurfaces[1].emissiveBoost = Float16::FromBits(bits).ToFloat();
+        });
+    };
+    CHECK(boosted(0x0000) == ErrorCode::None);
+    CHECK(boosted(0xbc00) == ErrorCode::InvalidArgument);
+    CHECK(boosted(0x7c00) == ErrorCode::InvalidArgument);
+    CHECK(boosted(0x7e00) == ErrorCode::InvalidArgument);
+    // 하늘 capture의 표시는 추출 동안만 있다.
+    CHECK(rejected([](BakeScene& value) noexcept {
+        value.instances[0].flags |= BakeInstanceFlagBit(BakeInstanceFlags::SkyCapture);
+    }));
     // 하한으로 잘린 격자(할당 4 → 16)와 같은 크기가 되는 할당 8은 된다.
     CHECK(errorAfter([](BakeScene& value) noexcept { value.allocations[1].resolution = 8; }) ==
           ErrorCode::None);
@@ -907,10 +977,12 @@ TEST(BakeScene_DiagnosticCodesMatchTable) {
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::VolumeShapeMissing) == 28);
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::MeshSourceUnavailable) == 32);
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::MaterialTranslationFailed) == 33);
-    CHECK(static_cast<uint16>(IgnisDiagnosticCode::MaterialTextureMissing) ==
-          IgnisDiagnosticCodeMax);
-    CHECK(!IsKnownIgnisDiagnosticCode(0) && IsKnownIgnisDiagnosticCode(34) &&
-          !IsKnownIgnisDiagnosticCode(35));
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::MaterialTextureMissing) == 34);
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::SkyCaptureEmpty) == 35);
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::SkyCapturePrimitiveSkipped) == 36);
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::MultipleSkyMedia) == IgnisDiagnosticCodeMax);
+    CHECK(!IsKnownIgnisDiagnosticCode(0) && IsKnownIgnisDiagnosticCode(37) &&
+          !IsKnownIgnisDiagnosticCode(38));
 }
 
 } // namespace rocks::test::bake_scene_tests_file

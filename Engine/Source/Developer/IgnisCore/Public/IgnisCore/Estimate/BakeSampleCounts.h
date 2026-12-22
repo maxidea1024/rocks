@@ -20,4 +20,18 @@ constexpr uint32 BakeTargetSamples(const BakeSceneSettings& settings) noexcept {
                                   : BakeQualityPathCount(settings.quality);
 }
 
+// 품질 등급마다 면적 그림자 하나의 표본 수다(7.7절).
+constexpr uint32 BakeQualityShadowSamples(LightBakeQuality quality) noexcept {
+    constexpr uint32 Counts[] = {32, 64, 128, 256};
+    return Counts[static_cast<uint32>(quality)];
+}
+
+// texel 하나가 면적 그림자 광원마다 쏘는 표본 수다. 설정의 stationaryLightShadowSamples가 0이면
+// 등급 값이다. 크기가 없는 광원은 이 값과 관계없이 하나다.
+constexpr uint32 BakeShadowSamples(const BakeSceneSettings& settings) noexcept {
+    return settings.stationaryLightShadowSamples > 0
+               ? static_cast<uint32>(settings.stationaryLightShadowSamples)
+               : BakeQualityShadowSamples(settings.quality);
+}
+
 } // namespace rocks::ignis

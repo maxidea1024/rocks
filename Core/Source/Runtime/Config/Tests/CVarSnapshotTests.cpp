@@ -3,10 +3,10 @@
 #include <Config/CVar.h>
 #include <Platform/Memory.h>
 
-// CVar CVR2 시험이다(Docs/Design/CVarSystem/README.ko.md 6·7·10·19절): 게임 lane의 `Get()`(등록 즉시 게시
-// — VD17, 값은 Sync에서만 바뀐다), 조각 snapshot(바뀐 것이 없으면 재사용, 바뀐 칸만 세대 +1), 층
-// 순서 (Hotfix·Session·Code·Scoped·Console·Server), `Set`·`Clear`·`ClearLayer`, `ScopedOverride`
-// 중첩, `Watcher`·`OnSynced`. 여러 스레드 시험은 CVarThreadTests.cpp다.
+// CVar CVR2 시험이다(Docs/Design/CVarSystem/README.ko.md 6·7·10·19절): 게임 lane의 `Get()`(등록
+// 즉시 게시 — VD17, 값은 Sync에서만 바뀐다), 조각 snapshot(바뀐 것이 없으면 재사용, 바뀐 칸만 세대
+// +1), 층 순서 (Hotfix·Session·Code·Scoped·Console·Server), `Set`·`Clear`·`ClearLayer`,
+// `ScopedOverride` 중첩, `Watcher`·`OnSynced`. 여러 스레드 시험은 CVarThreadTests.cpp다.
 using namespace rocks;
 namespace c_var_snapshot_tests_file {
 
@@ -46,6 +46,10 @@ constinit CVar<int32> SnapLocked =
 constinit BootCVar<int32> SnapThreads = cvar::Boot("render.snap.threads", 2).Help("SnapThreads");
 
 constinit CVar<int32> SnapLate = cvar::Var("render.snap.late", 7).Help("Registered later");
+
+constinit CVar<int32> SnapNever = cvar::Var("render.snap.never", 9).Help("Never registered");
+
+constinit CVar<int32> SnapFallback = cvar::Var("render.snap.fallback", 3).Help("GetOrDefault");
 
 } // namespace cvar_snapshot_test
 
@@ -89,6 +93,24 @@ TEST(CVar_GetReadsTheGameLaneSnapshot) {
     auto beta = fixture.names.TryIntern("Beta");
     REQUIRE(beta);
     CHECK(SnapTag.Get() == beta.Value());
+}
+
+// GetOrDefault는 묶음이 없거나 등록된 적 없는 핸들이면 기본값이고, 있으면 Get과 같다.
+TEST(CVar_GetOrDefaultWithoutAContext) {
+    CHECK(SnapFallback.GetOrDefault() == 3);
+    {
+        ConfigFixture fixture;
+        ConfigContext& context = fixture.Context();
+        CHECK(SnapNever.GetOrDefault() == 9 && !SnapNever.Index().IsValid());
+        REQUIRE(context.Register(SnapFallback));
+        CHECK(SnapFallback.GetOrDefault() == 3);
+        REQUIRE(SnapFallback.Set(5));
+        CHECK(SnapFallback.GetOrDefault() == 3);
+        REQUIRE(context.Sync());
+        CHECK(SnapFallback.GetOrDefault() == 5 && SnapFallback.Get() == 5);
+    }
+
+    CHECK(SnapFallback.GetOrDefault() == 3);
 }
 
 // 등록은 기존 칸을 바꾸지 않고 새 칸만 더한 snapshot을 바로 게시한다(VD17). 등록 전 snapshot에는 그

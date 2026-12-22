@@ -7,6 +7,7 @@
 #include "../NetSockaddr.h"
 #include "../NetSocketBackend.h"
 #include "../NetSocketLog.h"
+#include "../NetSocketOptions.h"
 #include "NetUdpPlatform.h"
 #include "SocketApi.h"
 
@@ -407,7 +408,12 @@ private:
             return EAFNOSUPPORT;
         }
 
-        return bind(opened.Get(), address.Get(), address.length) == 0 ? 0 : errno;
+        if (bind(opened.Get(), address.Get(), address.length) != 0) {
+            return errno;
+        }
+
+        ApplyLanOptions(opened.Get(), family, desc_);
+        return 0;
     }
 
     static void ApplyBufferSize(int descriptor, int option, uint32 bytes) noexcept {

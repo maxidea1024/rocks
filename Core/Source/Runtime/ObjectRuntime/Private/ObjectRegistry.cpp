@@ -821,6 +821,11 @@ Result<void> ObjectRegistry::Shutdown(const ObjectAccessContext& access) noexcep
     return Result<void>::Success();
 }
 
+bool ObjectRegistry::IsClosed() const noexcept {
+    platform::LockGuard lock(gate_);
+    return closed_;
+}
+
 ObjectStats ObjectRegistry::Stats() const noexcept {
     platform::LockGuard lock(gate_);
     // 상태 전이·계수 변경마다 맞춘 합이라 슬롯을 훑지 않는다(O(1)).

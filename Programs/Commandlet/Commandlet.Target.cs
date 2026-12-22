@@ -23,5 +23,6 @@ public sealed class CommandletTarget : TargetRules
 
     // shader-compile starts ShaderCompileWorker next to the commandlet (Docs/Design/ShaderSystem section 11.1 SC13 and SC14). Commandlet is a
     // Monolithic Program, so the worker is a companion target, not a TestPrograms entry (that list is for Modular test targets).
-    public override IReadOnlyList<string> CompanionTargets => ["ShaderCompileWorker"];
+    // The lighting bake starts IgnisWorker the same way (Docs/Design/Ignis section 14.10.12).
+    public override IReadOnlyList<string> CompanionTargets => ["ShaderCompileWorker", "IgnisWorker"];
 }

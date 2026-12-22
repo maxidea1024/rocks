@@ -35,31 +35,46 @@ StateTreeExecutionCore::ResolveReference(StateTreeIndex16 index,
     return value != nullptr ? Resolved::Success(value) : Resolved::Failure(ErrorCode::NotFound);
 }
 
-Result<StateTreeIndex16> StateTreeExecutionCore::FollowReference(StateTreeIndex16 index) noexcept {
-    using Followed = Result<StateTreeIndex16>;
+Result<StateTreeExecutionCore::FollowedReference>
+StateTreeExecutionCore::FollowReference(StateTreeIndex16 index) noexcept {
+    using Followed = Result<FollowedReference>;
     // ref를 담은 struct를 통째로 복사하면 번호도 따라가므로 ref가 돌아서 자기를 가리킬 수 있다.
-    // 참조 표의 줄마다 자리가 하나라 줄 수보다 많이 이어 가면 순환이다.
-    const usize limit = templ_.PropertyReferences().Size();
-    for (usize count = 0; ReferenceAt(index).indirect; ++count) {
+    // 참조 표의 줄마다 자리가 하나라 모든 표의 줄 수보다 많이 이어 가면 순환이다.
+    usize limit = 0;
+    for (const UniquePtr<StateTreeInstanceTree>& tree : data_.trees_) {
+        limit += tree->templ->PropertyReferences().Size();
+    }
+
+    FollowedReference followed{tree_->id, index};
+    for (usize count = 0;; ++count) {
+        const TreeScope scope(*this, followed.tree);
+        const StateTreePropertyReference& reference = ReferenceAt(followed.index);
+        if (!reference.indirect) {
+            return Followed::Success(followed);
+        }
+
         if (count == limit) {
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) property reference {Index} refers back to itself",
-                       templ_.AssetName(), index.value);
+                       templ_->AssetName(), followed.index.value);
             return Followed::Failure(ErrorCode::NotReady);
         }
 
-        const void* const value = ReferenceValue(ReferenceAt(index));
+        const void* const value = ReferenceValue(reference);
         if (value == nullptr) {
             return Followed::Failure(ErrorCode::NotFound);
         }
 
-        index = static_cast<const StateTreeParameterRef*>(value)->index;
-        if (!index.IsValid()) {
+        followed.index = static_cast<const StateTreeParameterRef*>(value)->index;
+        if (reference.sourceHandle.source == StateTreeDataSourceType::GlobalParameterData) {
+            // 첫 tree의 전역 매개변수에는 ref를 채울 상태가 없다.
+            followed.tree = tree_->callerTreeId;
+        }
+
+        if (!followed.index.IsValid() || followed.tree == 0) {
             return Followed::Failure(ErrorCode::NotReady);
         }
     }
-
-    return Followed::Success(index);
 }
 
 void* StateTreeExecutionCore::ReferenceValue(const StateTreePropertyReference& reference) noexcept {
@@ -75,7 +90,7 @@ void* StateTreeExecutionCore::ReferenceValue(const StateTreePropertyReference& r
     }
 
     return ResolveValueSteps(
-        templ_.CopySteps().Slice(reference.source.stepsBegin, reference.source.stepsCount), root);
+        templ_->CopySteps().Slice(reference.source.stepsBegin, reference.source.stepsCount), root);
 }
 
 Result<void> StateTreeExecutionCore::ReadReference(StateTreeIndex16 index,
@@ -87,7 +102,8 @@ Result<void> StateTreeExecutionCore::ReadReference(StateTreeIndex16 index,
         return Result<void>::Failure(followed.Error());
     }
 
-    index = followed.Value();
+    const TreeScope scope(*this, followed.Value().tree);
+    index = followed.Value().index;
     auto source = ResolveReference(index, type);
     if (!source) {
         return Result<void>::Failure(source.Error());
@@ -109,7 +125,8 @@ Result<void> StateTreeExecutionCore::WriteReference(StateTreeIndex16 index,
         return Result<void>::Failure(followed.Error());
     }
 
-    index = followed.Value();
+    const TreeScope scope(*this, followed.Value().tree);
+    index = followed.Value().index;
     auto target = ResolveReference(index, type);
     if (!target) {
         return Result<void>::Failure(target.Error());
@@ -134,7 +151,8 @@ void* StateTreeExecutionCore::ReferenceAddress(StateTreeIndex16 index,
         return nullptr;
     }
 
-    index = followed.Value();
+    const TreeScope scope(*this, followed.Value().tree);
+    index = followed.Value().index;
     const StateTreePropertyReference& reference = ReferenceAt(index);
     if (IsEventReference(reference) || reference.source.slotAccess != nullptr ||
         reference.source.readBit != nullptr || reference.kind == StateTreeCopyKind::PromoteArray) {
@@ -147,7 +165,7 @@ void* StateTreeExecutionCore::ReferenceAddress(StateTreeIndex16 index,
 
 const StateTreePropertyReference&
 StateTreeExecutionCore::ReferenceAt(StateTreeIndex16 index) const noexcept {
-    const Span<const StateTreePropertyReference> references = templ_.PropertyReferences();
+    const Span<const StateTreePropertyReference> references = templ_->PropertyReferences();
     if (index.value >= references.Size()) {
         platform::Fatal("StateTree property reference is out of range");
     }

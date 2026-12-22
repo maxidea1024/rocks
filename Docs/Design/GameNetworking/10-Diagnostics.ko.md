@@ -62,15 +62,16 @@ public:
 | 영역 | 이름(`net.` 생략) | 범위·단계 |
 | --- | --- | --- |
 | 소켓 | `socket.recv_datagrams`·`recv_bytes`·`sent_datagrams`·`sent_bytes`, `socket.send_blocked`(송신 버퍼 참), `socket.send_failed`(그 datagram만의 실패), `socket.recv_overflow`(OS 버림), `socket.recv_truncated`(buffer보다 김), `socket.batch_size`(히스토그램), `socket.send_dropped`(송신 버퍼가 풀리지 않아 끝점이 버림), `socket.sim_dropped`(조건 시뮬레이터가 버림), `socket.unknown_type`, `socket.unknown_index` | L·0 |
-| handshake | `handshake.hello`·`cookie_sent`·`cookie_forced`·`welcome`·`completed`, `handshake.dropped.rate`·`.format`·`.half_open_full`·`.bad_key`, `handshake.time_ms`(히스토그램) | H·0 |
+| handshake | `handshake.hello`·`cookie_sent`·`cookie_forced`·`welcome`·`completed`, `handshake.dropped.rate`·`.format`·`.half_open_full`·`.bad_key`·`.full`(연결 수 상한), `handshake.time_ms`(히스토그램) | H·0 |
 | 암호 | `crypto.seal_ns`·`open_ns`(표본 측정), `crypto.open_failed`, `crypto.replay_rejected` | L·1 |
 | 패킷 | `packet.sent`·`recv`·`sent_bytes`·`recv_bytes`·`lost`·`late`·`duplicate`, `packet.ack_unknown`, `packet.record_pool_full`, `packet.size`(히스토그램), `packet.wasted_bits`(NW5 — bit 단위로 채우는 frame이 생길 때), `packet.per_tick`(히스토그램) | C·0 |
 | frame | `frame.<종류>.bytes`·`count`(종류 13개, 3.5절) | C·1 |
 | 연결 품질 | `conn.rtt_ms`·`rtt_var_ms`·`rtt_min_ms`, `conn.loss_pct`(1 s)·`conn.loss_long_pct`(10 s), `conn.ack_delay_ms`, `conn.violations`, `conn.open_failed`, `conn.recv_limit_dropped`, `conn.recv_queue_full`, `conn.unstable_seconds` | C·0 |
 | 대역 | `rate.current`, `rate.adjust_down`·`adjust_up`, `budget.used_bytes`·`budget.deferred_bytes`, `budget.exhausted_ticks` | C·0 |
 | 신뢰 | `reliable.sent`·`resent`·`delivered`, `reliable.queued_bytes`, `reliable.window_full`, `reliable.reorder_depth` | C·0 |
-| 경로·NAT | `path.kind.<종류>`(연결 수), `path.switch.up`·`down`, `path.probe_failed`, `nat.type.<종류>`, `nat.punch.success`·`timeout`·`skipped_symmetric`·`no_candidate`, `nat.punch.time_ms`, `relay.bytes_in`·`bytes_out`, `relay.slot_dropped` | H·0, P·0 |
-| 세션 | `session.join.accepted`·`rejected.<사유>`, `session.join.pending`(gauge)·`pending_timeout`, `session.join.verify_ms`·`auth_ms`·`approve_ms`·`time_ms`, `session.initial_sync.ms`·`bytes`·`objects`, `session.close.<사유>`, `session.reconnect.ok`·`expired`, `session.connections`(gauge) | H·0 |
+| 주소 이동 | `path.migrated`(같은 종류에서 주소만 바뀜), `path.probe_failed` | C·0 |
+| 경로·NAT | `path.kind.<종류>`(연결 수), `path.switch.up`·`down`, `nat.type.<종류>`, `nat.punch.success`·`timeout`·`skipped_symmetric`·`no_candidate`, `nat.punch.time_ms`, `relay.bytes_in`·`bytes_out`, `relay.slot_dropped` | H·0, P·0 |
+| 세션 | `session.join.accepted`·`rejected.<사유>`, `session.join.pending`(gauge)·`pending_timeout`, `session.join.auth_ms`·`time_ms`, `session.initial_sync.ms`·`bytes`·`objects`, `session.close.<사유>`·`by_peer`, `session.reconnect.ok`·`expired`, `session.players`(gauge — 참가했거나 승인을 기다리는 수), `query.recv`·`answered`·`limited` | H·0 |
 | 복제 | `repl.objects`(gauge), `repl.dirty_objects`, `repl.quantized`·`repl.unchanged_after_quantize`, `repl.created`·`destroyed`, `repl.create_replaced`·`destroy_unknown`, `repl.stale_block_records`, `repl.epoch_skipped`, `repl.level_block_pending`(gauge), `repl.asset_waiting`(gauge), `repl.slots_awaiting_reuse`(gauge), `repl.records_sent`, `repl.shared_hits`·`shared_misses`, `repl.oversize`, `repl.resent_records`, `repl.tokens`·`token_bytes`·`tokens_full`·`token_unresolved`, `repl.local_replicated_class`, `repl.unresolved_refs`, `quantize.clamped` | H·0, C·0 |
 | 복제(타입) | `schema.<타입>.bytes`·`records`·`creates`·`resent`, `schema.<타입>.field.<필드>.bits`·`count` | S·1, 필드는 2 |
 | 관심 | `interest.scope_size`(gauge), `interest.entered`·`left`·`leave_pending`, `interest.candidates`, `interest.refine_checks`, `interest.cell_moves`, `filter.<이름>.checks`·`ns` | C·0, F·1 |
@@ -148,7 +149,7 @@ public:
 
 - 명령은 살아 있는 끝점을 알아야 한다. 끝점의 소유자가 `NetDiagnostics` 객체를 두고 이름과 함께 끝점을 넣었다 뺀다. 콘솔 명령의 대상도 소유자가 이 객체로 묶는다(`TryBindCommands`). 전역 목록은 없다. 통신 동작은 이 객체를 보지 않는다.
 - 연결을 가리키는 글은 `3`(어느 끝점이든 3번 연결)이나 `server:3`(그 끝점의 3번 연결)이다. 번호만 주면 살아 있는 연결을 먼저 찾는다. 끝점만 가리킬 때는 `server`다. 끝난 연결도 끝점마다 최근 32개까지 이벤트 이력과 함께 볼 수 있다.
-- NW2의 명령은 `net.conns`·`net.conn`·`net.stats [영역]`·`net.stats.reset`·`net.sim`·`net.sim.conn`·`net.sim.freeze`·`net.capture`다. 나머지는 그 기능의 단계에서 더한다.
+- NW2의 명령은 `net.conns`·`net.conn`·`net.stats [영역]`·`net.stats.reset`·`net.sim`·`net.sim.conn`·`net.sim.freeze`·`net.capture`다. NW3은 `net.sim.rebind`·`net.sim.fail_path`를 더한다. 나머지는 그 기능의 단계에서 더한다.
 - 진단 CVar는 `net.debug.*`(검증·그리기), `net.stats.*`, `net.capture.*`, `net.sim.*`, `net.log.*`다. 각 절에 적었다. 기능 CVar는 해당 장에 있다. 전체 목록은 `cvar.list net.`로 본다(Help 문구가 있다).
 - `net.debug.*`와 `net.sim.*`는 `Cheat` 표시 CVar다(배포 클라이언트에서 바꿀 수 없다).
 
@@ -162,6 +163,7 @@ public:
 | 2 | + 60 s 그래프: RTT·흔들림, 손실, tick별 송수신 byte(frame 종류별 쌓기), 입력 여유, 보간 지연, 보정 크기 |
 | 3 | + 타입별 byte 상위, RPC 빈도, 범위 크기·보낼 것·굶음, 서버 tick 시간 |
 
+- NW3은 단계 1의 값과 한 줄 글(`NetDiagnostics::TryMakeOverlay`)을 만든다. 있는 값(RTT, 손실, kbps, `rate`, 경로 종류, 불안정)만 싣고 입력 여유·보정은 그 기능의 단계(NW11)에서 더한다. 손실은 보낸 쪽만이다(상대의 손실률은 `Clock` frame이 생기는 NW11에서 받는다). `net.overlay` CVar와 화면에 붙이는 것은 게임이 연결을 갖는 NW4 뒤다.
 - 단계 1은 배포 빌드에도 있다(게임의 "네트워크 상태 표시" 옵션용). 2·3은 개발 빌드다.
 - 클라이언트 overlay의 서버 쪽 값(서버 tick 시간, 그 연결의 굶음)은 `Clock` frame과 개발 빌드 `Debug` frame으로 온다.
 
@@ -193,7 +195,7 @@ public:
 | `net.sim.preset` | 묶음: `Good`(20±2 ms, 0%), `Average`(60±10, 1%), `Poor`(120±30, 3%, burst 2), `Mobile`(90±40, 2%, burst 4, reorder 1%), `Terrible`(250±80, 10%, burst 4, dup 1%). 출발값이고 프로젝트 설정으로 바꾼다 |
 
 - 서버에서는 연결별로 건다: `net.sim.conn <번호> <설정…>`. 클라이언트마다 다른 조건을 한 서버에서 시험한다. NW2에서 설정은 묶음 이름 하나다(`net.sim.conn 3 Poor`).
-- 그 밖의 주입: `net.sim.freeze <ms>`(그 시간 동안 송수신 멈춤 — hitch·일시 단절), `net.sim.rebind`(클라이언트 소켓을 새 port로 다시 연다 — 주소 이동), `net.sim.fail_path`(지금 경로의 패킷을 전부 버림 — 경로 전환). `rebind`와 `fail_path`는 주소 이동과 함께 NW3에서 만든다.
+- 그 밖의 주입: `net.sim.freeze <ms>`(그 시간 동안 송수신 멈춤 — hitch·일시 단절), `net.sim.rebind [끝점]`(소켓을 새 port로 다시 연다 — 주소 이동), `net.sim.fail_path <연결>`(그 연결의 지금 주소와 오가는 패킷을 전부 버림 — 경로 전환. `net.sim.conn <연결>`에 다른 조건을 걸면 풀린다. 상대가 주소를 옮긴 뒤에는 옛 주소만 막힌 채로 남는다).
 - 지연은 한쪽 방향의 값이다. `both`면 왕복 시간이 두 배만큼 는다.
 - 붙잡는 패킷은 65,536개까지다(넘치면 버리고 센다). 상태를 따로 갖는 상대는 4,096개까지이고 넘친 상대는 한 상태를 나눠 쓴다(위조한 출발 주소가 메모리를 채우지 못하게).
 - 난수는 방향·상대마다 다른 stream이고 패킷마다 같은 수를 뽑는다. 한 항목의 값을 바꿔도 다른 항목의 결과(어느 패킷이 손실되는지)는 그대로다.
@@ -225,6 +227,12 @@ public:
 - 단계: NW2는 (기본)의 패킷·frame 종류·크기·손실·RTT, `--packet`의 frame 구조, `--conn-events`, `--format`을 만든다. 타입·필드·RPC·객체는 그 기능의 단계(NW5–NW7)에서, `--diff`는 NW6에서 더한다. 캡처 형식의 읽기·쓰기 코드는 `NetTransport`에 있다.
 - 캡처 파일은 기록 재생의 source(5.10절)와 사전 학습 압축의 학습 자료(7.8절)로도 쓴다. 형식을 하나로 둔다.
 - wire 형식 회귀 시험의 golden도 이 형식이다(11.4절).
+
+`net-query` Commandlet(같은 모듈)은 서버 상태 질의(5.9절)를 보낸다. 운영 감시 스크립트와 LAN 확인에 쓴다.
+
+- `net-query <주소[:port]>`: 서버 하나를 묻는다. 이름이면 푼 주소(최대 4개)를 모두 묻고 첫 답을 쓴다. 답이 없으면 종료 코드 1이다.
+- `net-query --lan [--port <port>] [--port-count <수>]`: LAN의 서버를 모두 적는다.
+- `--format text|json`. RTT, 인원·정원, 월드, 빌드 ID, 해시, 공개키, 속성을 낸다.
 
 ## 10.11 질의와 검증 도구
 

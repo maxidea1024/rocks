@@ -8,31 +8,24 @@
 // 약한 실행 문맥이다(UE FStateTreeWeakExecutionContext — Docs/Design/StateTree 9.13절).
 namespace rocks {
 
-namespace {
-
-// 갱신 밖에서 부른 Run 동안 단계를 External로 둔다. 갱신 중이면 그 단계 그대로다.
-class StateTreeExternalPhaseScope {
-public:
-    explicit StateTreeExternalPhaseScope(StateTreeUpdatePhase& phase) noexcept
-        : phase_(phase), previous_(phase) {
-        if (phase_ == StateTreeUpdatePhase::Unset) {
-            phase_ = StateTreeUpdatePhase::External;
+StateTreeInstanceData::ExternalRunScope::ExternalRunScope(StateTreeInstanceData& data) noexcept
+    : data_(data) {
+    for (StateTreeInstanceData* at = &data_; at != nullptr; at = at->host_) {
+        ++at->externalRuns_;
+        if (at->state_.phase == StateTreeUpdatePhase::Unset) {
+            at->state_.phase = StateTreeUpdatePhase::External;
         }
     }
+}
 
-    ~StateTreeExternalPhaseScope() noexcept {
-        phase_ = previous_;
+StateTreeInstanceData::ExternalRunScope::~ExternalRunScope() noexcept {
+    for (StateTreeInstanceData* at = &data_; at != nullptr; at = at->host_) {
+        --at->externalRuns_;
+        if (at->externalRuns_ == 0 && at->state_.phase == StateTreeUpdatePhase::External) {
+            at->state_.phase = StateTreeUpdatePhase::Unset;
+        }
     }
-
-    StateTreeExternalPhaseScope(const StateTreeExternalPhaseScope&) = delete;
-    StateTreeExternalPhaseScope& operator=(const StateTreeExternalPhaseScope&) = delete;
-
-private:
-    StateTreeUpdatePhase& phase_;
-    StateTreeUpdatePhase previous_;
-};
-
-} // namespace
+}
 
 StateTreeWeakExecutionContext StateTreeExecutionContext::MakeWeakExecutionContext() const noexcept {
     StateTreeWeakExecutionContext weak;
@@ -49,11 +42,13 @@ StateTreeWeakExecutionContext StateTreeExecutionContext::MakeWeakExecutionContex
         }
 
         weak.executionId_ = data_.executionId_;
+        weak.treeId_ = core != nullptr ? core->CurrentTreeId() : 0;
         weak.node_ = StateTreeIndex16{currentNode_->NodeIndex()};
     }
 
     weak.anchor_ = data_.anchor_;
     weak.tags_ = tags_;
+    weak.objects_ = objects_;
     return weak;
 }
 
@@ -72,6 +67,11 @@ bool StateTreeWeakExecutionContext::IsNodeActive(const StateTreeInstanceData& da
         return false;
     }
 
+    const StateTreeInstanceTree* const tree = data.FindTree(treeId_);
+    if (tree == nullptr) {
+        return false;
+    }
+
     const StateTreeActiveStates& active = state.activeStates;
     const uint32 activeIndex = stateId_ != 0 ? active.IndexOfReverse(stateId_) : 0;
     if (stateId_ != 0 && activeIndex == active.Num()) {
@@ -79,12 +79,13 @@ bool StateTreeWeakExecutionContext::IsNodeActive(const StateTreeInstanceData& da
     }
 
     // condition·consideration은 들어가기를 받지 않는다.
-    if (StateTreeIsEvaluationNode(data.Template()->Node(node_.value).Kind())) {
+    if (StateTreeIsEvaluationNode(tree->templ->Node(node_.value).Kind())) {
         return true;
     }
 
-    const uint32 frame = stateId_ != 0 ? active.FrameOf(activeIndex) : 0;
-    const StateTreeIndex16 entered = data.frames_[frame].activeNodeIndex;
+    const StateTreeIndex16 entered = stateId_ != 0
+                                         ? data.frames_[active.FrameOf(activeIndex)].activeNodeIndex
+                                         : tree->activeNodeIndex;
     return entered.IsValid() && node_.value <= entered.value;
 }
 
@@ -98,8 +99,9 @@ bool StateTreeWeakExecutionContext::RunTarget(RunFunction function, void* target
     StateTreeInstanceData& data = *anchor->data;
     StateTreeExecutionContext context(data, tags_);
     context.lent_ = true;
+    context.objects_ = objects_;
     if (node_.IsValid()) {
-        context.currentNode_ = &data.Template()->Node(node_.value);
+        context.currentNode_ = &data.FindTree(treeId_)->templ->Node(node_.value);
         context.afterEvaluation_ = true;
         if (stateId_ != 0) {
             const StateTreeActiveStates& active = data.ExecutionState().activeStates;
@@ -108,8 +110,17 @@ bool StateTreeWeakExecutionContext::RunTarget(RunFunction function, void* target
     }
 
     StateTreeExecutionCore core(context);
+    if (node_.IsValid()) {
+        core.UseTree(treeId_);
+    }
+
+    // 부르는 동안 노드의 콜백이 돌 수 있다(BroadcastDelegate).
+    if (!core.CheckOpenTrees()) {
+        return false;
+    }
+
     const StateTreeActiveCoreScope coreScope(context.core_, core);
-    const StateTreeExternalPhaseScope phase(data.state_.phase);
+    const StateTreeInstanceData::ExternalRunScope phase(data);
     function(context, target);
     return true;
 }
