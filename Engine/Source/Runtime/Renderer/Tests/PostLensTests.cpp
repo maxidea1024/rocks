@@ -6,6 +6,7 @@
 #include <Renderer/PostLensFlareGpu.h>
 #include <Renderer/PostLensGpu.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/TextureReportSet.h>
 #include <TestSupport/Test.h>
 
 // 렌즈·필름 효과의 설정 규칙과 tone map 상수 시험이다(Docs/Design/Renderer 51.7절 PP4 — UE
@@ -379,6 +380,31 @@ TEST(Renderer_LensFlareCompositeConstants) {
     CHECK(constants.flareTintsRg0.z == 0u && (constants.flareTintsB.y & 0xFFFFu) == 0u);
     CHECK(render::MakeLensFlareCompositeConstants(lens, 0.5f, IntVec2(320, 180), false)
               .flareCompositeSize.z == 0);
+}
+
+// 두 view가 서로 다른 못 쓰는 텍스처를 번갈아 써도 텍스처마다 한 번만 알린다.
+TEST(Renderer_TextureReportSetReportsOnce) {
+    const auto texture = [](uint32 index) noexcept {
+        render::RenderTextureRef ref;
+        ref.slot = SlotHandle{index, 1};
+        return ref;
+    };
+    render::TextureReportSet reports;
+    CHECK(!reports.Report(render::RenderTextureRef{}));
+    CHECK(reports.Report(texture(1)));
+    CHECK(reports.Report(texture(2)));
+    CHECK(!reports.Report(texture(1)));
+    CHECK(!reports.Report(texture(2)));
+    // 다시 쓸 수 있게 됐다가 또 못 쓰면 새로 알린다.
+    reports.Forget(texture(1));
+    CHECK(!reports.Contains(texture(1)));
+    CHECK(reports.Report(texture(1)));
+    // 자리를 넘으면 가장 오래된 것부터 잊는다.
+    for (uint32 index = 0; index < render::TextureReportSet::Capacity; ++index) {
+        CHECK(reports.Report(texture(100 + index)));
+    }
+
+    CHECK(!reports.Contains(texture(2)));
 }
 
 } // namespace post_lens_tests_file

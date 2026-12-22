@@ -950,9 +950,11 @@ bool ScreenHost::SceneContentStarting(World& world) noexcept {
         contentScene_ = scene->SceneId();
         contentReady_ = false;
         contentDrawn_ = false;
+        contentLoadSeen_ = false;
     }
 
     const bool loading = cache_ != nullptr && SceneLoadsInFlight(*sceneCaches_, *cache_);
+    contentLoadSeen_ = contentLoadSeen_ || loading;
     if (loading && !contentDrawn_) {
         contentReady_ = false;
     }
@@ -964,7 +966,11 @@ bool ScreenHost::SceneContentStarting(World& world) noexcept {
     if (!loading) {
         contentReady_ = true;
         contentReadyThisFrame_ = true;
-        contentDrawn_ = sceneCaches_->Meshes().CountIn(MeshRenderState::Ready) != 0;
+        // 메시가 없는 장면(지형·하늘만)은 광원이나 지형이 들어온 뒤 끝난 로드가 첫 내용이다.
+        const bool meshes = sceneCaches_->Meshes().CountIn(MeshRenderState::Ready) != 0;
+        const bool anyPrimitives = scene->LivePrimitives() != 0 || scene->PendingPrimitives() != 0;
+        const bool otherContent = scene->LiveLights() != 0 || scene->LiveTerrainComponents() != 0;
+        contentDrawn_ = meshes || (contentLoadSeen_ && !anyPrimitives && otherContent);
     }
 
     return true;
@@ -1449,6 +1455,15 @@ void ScreenHost::BlockFrames() noexcept {
     if (started_) {
         lane_.BlockFrames();
     }
+}
+
+Result<void> ScreenHost::FinishFrames() noexcept {
+    if (!started_) {
+        return Result<void>::Success();
+    }
+
+    lane_.BlockFrames();
+    return lane_.WaitFramesIdle();
 }
 
 Result<void> ScreenHost::WaitFramesIdle() noexcept {

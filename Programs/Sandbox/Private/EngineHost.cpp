@@ -612,6 +612,16 @@ public:
 
     // 엔진 종료 hook을 렌더 lane 종료 단계에 잇는다(Docs/Design/RenderBase 5.5절).
     void BeginShutdown(Engine&) noexcept override {
+        // 낸 프레임이 끝난 뒤에 캐시를 놓는다. packet의 메시 추가는 캐시가 쥔 section 목록을
+        // 가리킨다.
+        if (screen_ != nullptr) {
+            if (auto finished = screen_->FinishFrames(); !finished) {
+                Log::Error(LogSandboxHost,
+                           "The render lane did not finish its frames at shutdown ({Error})",
+                           ErrorCodeName(finished.Error()));
+            }
+        }
+
         // UI 해석기가 먼저 놓는다(머티리얼이 잡은 텍스처 → 캐시 Release — UiAssetBrushes 수명).
         if (brushes_ != nullptr) {
             brushes_->Shutdown();
@@ -623,10 +633,6 @@ public:
 
         if (textures_ != nullptr) {
             textures_->Release();
-        }
-
-        if (screen_ != nullptr) {
-            screen_->BlockFrames();
         }
     }
 

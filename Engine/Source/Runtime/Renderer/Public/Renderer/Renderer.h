@@ -502,6 +502,14 @@ public:
     // 번호를 올리고 실패를 돌려준다(view 결과 없음).
     Result<void> ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept;
 
+    // InstanceIndices 목록 전체 상한(장치 texelBufferElements)을 바꾼다. 다음 ApplyFrame부터 쓴다.
+    // 0이면 무시한다. 반사 캡처를 한 프레임에 여럿 찍으면 그림자 묶음까지 최소 보장 65536을 넘는다.
+    void SetMaxInstanceIndices(uint32 entries) noexcept {
+        if (entries != 0) {
+            maxInstanceIndices_ = entries;
+        }
+    }
+
     // light grid grid 버퍼 원소 상한(장치 texelBufferElements — 24.4절 RS1c2)을 바꾼다. 다음
     // ApplyFrame부터 쓴다. 0이면 무시한다.
     void SetMaxLightGridEntries(uint32 entries) noexcept {

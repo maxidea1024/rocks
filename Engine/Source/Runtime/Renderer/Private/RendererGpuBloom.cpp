@@ -32,7 +32,13 @@ Result<void> RendererGpu::PrepareBloom(graphics::Device& device, const RenderHan
         return Result<void>::Success();
     }
 
-    if (!PlanConvolutionBloom(view.view.renderSize, settings, view.view.bloomSettings,
+    // bloom은 시간 upsampling 뒤에 돈다. 계획도 그때의 장면 색 크기로 세운다(UE는 TAA 뒤
+    // SceneColor 사각형 — 사슬의 조건과 같다).
+    const bool temporalOutput = TemporalOutputAtOutputSize(
+        view.view.temporalAA, view.view.temporalUpsampling,
+        buffers.temporalUpscalerViews.MethodOf(view.view.id) != TemporalUpscalerMethod::Builtin);
+    const IntVec2 sourceSize = temporalOutput ? view.view.outputSize : view.view.renderSize;
+    if (!PlanConvolutionBloom(sourceSize, settings, view.view.bloomSettings,
                               ConvolutionBloomMaxLength(device.Caps()), inputs.plan)) {
         return Result<void>::Success();
     }
@@ -53,11 +59,8 @@ Result<void> RendererGpu::PrepareBloom(graphics::Device& device, const RenderHan
             inputs.kernel.texture = found.texture;
             inputs.kernel.size = found.size;
             inputs.kernel.mips = found.mips;
-            if (bloomKernelReported_ == source) {
-                bloomKernelReported_ = RenderTextureRef{};
-            }
-        } else if (!(bloomKernelReported_ == source)) {
-            bloomKernelReported_ = source;
+            bloomKernelReported_.Forget(source);
+        } else if (bloomKernelReported_.Report(source)) {
             Log::Warning(LogRenderer,
                          "The convolution bloom kernel of view {Index} {Reason}; the built-in "
                          "kernel is used",

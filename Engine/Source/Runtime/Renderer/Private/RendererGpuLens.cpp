@@ -64,16 +64,13 @@ Result<void> RendererGpu::PrepareLens(graphics::Device& device, const RenderHand
             found.reason = "has an unknown size on this device";
         }
 
-        RenderTextureRef& reported = lensTexturesReported_[index];
+        TextureReportSet& reported = lensTexturesReported_[index];
         if (found.reason == nullptr) {
             slot.target->texture = found.texture;
             slot.target->size = found.size;
             slot.target->mips = found.mips;
-            if (reported == slot.source) {
-                reported = RenderTextureRef{};
-            }
-        } else if (!(reported == slot.source)) {
-            reported = slot.source;
+            reported.Forget(slot.source);
+        } else if (reported.Report(slot.source)) {
             Log::Warning(LogRenderer, "The {Name} of view {Index} {Reason}; {Fallback}", slot.name,
                          view.view.id.slot.index, found.reason, slot.fallback);
         }

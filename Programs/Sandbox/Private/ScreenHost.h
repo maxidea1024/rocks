@@ -347,6 +347,11 @@ public:
 
     // --- 종료(엔진 종료 hook, 5.5절) ---
     void BlockFrames() noexcept;
+
+    // 새 프레임을 막고 이미 낸 프레임이 렌더 lane에서 끝나기를 기다린다. 프레임 packet은 메시·
+    // 머티리얼 캐시의 메모리를 빌리므로, 엔진 종료 hook은 캐시를 놓기 전에 이것을 부른다. 여러 번
+    // 불러도 된다. 오류는 lane 실패다.
+    Result<void> FinishFrames() noexcept;
     Result<void> WaitFramesIdle() noexcept;
     Result<uint64> DrainRetires() noexcept;
     Result<void> CloseResources() noexcept;
@@ -416,8 +421,11 @@ private:
     render::RenderSceneId contentScene_{};
     // 그 장면의 내용이 처음 다 준비됐다.
     bool contentReady_ = false;
-    // 준비됐을 때 그릴 메시가 있었다(없었으면 뒤에 시작한 로드가 첫 내용이다).
+    // 준비됐을 때 그릴 내용이 있었다(없었으면 뒤에 시작한 로드가 첫 내용이다). 참이 되면 이
+    // 장면에서는 뒤의 로드가 이력을 다시 시작하지 않는다.
     bool contentDrawn_ = false;
+    // 이 장면이 로드를 한 번이라도 기다렸다.
+    bool contentLoadSeen_ = false;
     // 이번 프레임에 처음 준비됐다(제출이 실패하면 다음 프레임이 다시 첫 프레임이다).
     bool contentReadyThisFrame_ = false;
     // 이번 프레임 카메라 쪽 후처리 층이다(CameraDirector 값을 가리킨다 — 프레임 안에서만 쓴다).

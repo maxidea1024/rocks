@@ -1,5 +1,6 @@
 #include <EditorFramework/Rendering/EditorViewSettings.h>
 
+#include <Renderer/DisplayOutput.h>
 #include <Renderer/RendererSettings.h>
 
 namespace rocks::editor {
@@ -27,6 +28,12 @@ void FillEditorViewSettings(render::ViewDesc& view) noexcept {
     render::FillViewBloomSettings(view.bloomSettings);
     render::FillViewColorSettings(view.colorSettings);
     render::FillViewDisplayOutput(view.displayOutput, nullptr);
+    // 편집 viewport는 UI가 합성하는 SDR 텍스처에 그린다. HDR·선형 출력을 강제한 설정은 게임
+    // 화면에만 닿고 여기서는 sRGB다(51.8.5절 — UE도 에디터 viewport는 LDR 타깃이다).
+    if (render::DisplayOutputFormat(view.displayOutput) != render::RendererDisplayFormat) {
+        view.displayOutput.encoding = render::DisplayEncoding::Srgb;
+    }
+
     view.subsurfaceHalfRes = render::SubsurfaceHalfResSetting();
     view.subsurfaceSubpixelThreshold = render::SubsurfaceSubpixelThresholdSetting();
     view.subsurfaceSampleSet = render::SubsurfaceSampleSetSetting();
