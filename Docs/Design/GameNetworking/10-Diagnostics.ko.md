@@ -70,9 +70,9 @@ public:
 | 관심 | `interest.scope_size`(gauge), `interest.entered`·`left`·`leave_pending`, `interest.candidates`, `interest.refine_checks`, `interest.cell_moves`, `filter.<이름>.checks`·`ns` | C·0, F·1 |
 | 우선순위 | `priority.pending`(gauge), `priority.starved`(gauge), `priority.max_wait_ticks`, `priority.eval_capped`, `lod.skipped` | C·0 |
 | delta | `delta.baseline_used`·`baseline_miss`, `delta.saved_bits`, `delta.history_bytes` | H·1 |
-| RPC | `rpc.sent`·`executed`·`paused_executed`, `rpc.queue_depth`(gauge), `rpc.dropped.rate`·`.not_owner`·`.no_object`·`.unreliable_expired`·`.out_of_scope`, `rpc.validation_failed`, `rpc.<이름>.calls`·`bytes`·`drops` | C·0, R·1 |
+| RPC | `rpc.sent`·`executed`·`paused_executed`, `rpc.queue_depth`(gauge), `rpc.dropped.rate`·`.not_owner`·`.no_object`·`.unreliable_expired`·`.out_of_scope`·`.arg_unresolved`, `rpc.validation_failed`, `rpc.<이름>.calls`·`bytes`·`drops` | C·0, R·1 |
 | 시계 | `clock.margin_ticks`(최소·평균·히스토그램), `clock.scale`, `clock.resets`, `clock.server_lag_ms`, `interp.delay_ms`, `interp.extrapolated`·`starved` | C·0 |
-| 입력 | `input.sent`·`redundant`, `input.missed`·`late`·`too_early`, `input.queue_depth`(히스토그램), `input.repeat_run` | C·0 |
+| 입력 | `input.sent`·`redundant`, `input.missed`·`late`·`too_early`·`layout_mismatch`, `input.queue_depth`(히스토그램), `input.repeat_run` | C·0 |
 | 예측 | `predict.matched`·`corrections`·`snaps`·`skipped`, `predict.resim_ticks`(히스토그램), `predict.error_cm`(히스토그램), `predict.resim_ms` | C·0 |
 | 되감기 | `rewind.queries`, `rewind.clamped`·`clamped_ms`, `rewind.candidates`, `rewind.ns`, `rewind.history_bytes` | H·0 |
 | tick | `tick.measured_hz`, `tick.duration_ms`(히스토그램), `tick.dropped`, `tick.overrun`, `tick.stage.<단계>.ms`(2.6·7.9절의 단계마다) | H·0, 단계별은 1 |

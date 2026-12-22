@@ -32,7 +32,7 @@
 
 1. **프로토콜 번호.** 정확히 같아야 한다. wire 형식(3–9장)이 바뀌면 올린다.
 2. **schema 묶음 해시.** 모든 복제 schema와 RPC 서명의 해시(6.2절)를 이름순으로 모아 BLAKE3로 묶은 값이다. 다르면 `SchemaMismatch`다. 개발 빌드는 클라이언트가 이어서 schema별 해시 목록을 보내고 서버가 다른 schema 이름을 돌려준다(어느 타입의 어느 필드가 다른지 양쪽 로그에 남는다). 배포 빌드는 이름을 보내지 않는다.
-3. **콘텐츠 manifest 해시.** 쿠킹 manifest의 네트워크 관련 부분(레벨 패키지의 복제 객체 목록, 정적 토큰 테이블)의 해시다. 다르면 `ContentMismatch`. 에디터·개발 빌드는 `net.dev.skip_content_check 1`로 건너뛸 수 있다(쿠킹하지 않은 콘텐츠로 시험할 때).
+3. **콘텐츠 manifest 해시.** 쿠킹 manifest의 네트워크 관련 부분(레벨 패키지의 복제 객체 목록, 정적 토큰 테이블)의 해시다. 이 부분은 쿠킹 대상과 무관한 입력으로 만든다(6.9절). 다르면 `ContentMismatch`. 에디터·개발 빌드는 `net.dev.skip_content_check 1`로 건너뛸 수 있다(쿠킹하지 않은 콘텐츠로 시험할 때).
 4. **정원.** 접속 수가 정원(`net.session.max_players`)에 닿았으면 `ServerFull`이다. 외부 호출이 드는 다음 단계보다 먼저 본다.
 5. **승인 토큰.** `NetAuthProvider`가 검증한다(5.4절).
 6. **게임 규칙 승인.** GameDirector의 `ApproveJoin`(5.3절).

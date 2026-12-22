@@ -7,7 +7,7 @@
 ## 8.1 선언
 
 ```cpp
-ROCKS_FUNCTION(Rpc = Server, Reliable, NetRateLimit = "10/s")
+ROCKS_FUNCTION(Rpc = Server, Reliable, NetRateLimit = 10, NetBurst = 20)
 void RequestOpen(bool open) noexcept;           // 본문: 서버에서 실행된다
 ROCKS_RPC_SENDER(SendRequestOpen, RequestOpen)  // 보내는 함수의 선언. 본문은 생성 코드다
 
@@ -17,11 +17,11 @@ ROCKS_RPC_SENDER(SendPlayOpenEffect, PlayOpenEffect)
 ```
 
 - RPC 함수마다 보내는 함수 `Send<이름>(인자…)`를 둔다. `ROCKS_RPC_SENDER(보내는 이름, RPC 이름)`으로 선언하고 본문은 메타 컴파일러가 만든다(생성 멤버를 매크로로 드러내 선언하는 것은 `ROCKS_SETTER`와 같은 규칙이다 — 변경 통지 CN-D13). 게임 코드는 `SendRequestOpen(true)`를 부른다. 선언한 함수 자체를 직접 부르면 그 자리에서 본문이 도는 보통의 C++ 호출이다(네트워크를 타지 않는다).
-- `Send<이름>`의 동작은 부른 쪽에 따라 정해진다(8.2절). 이미 실행 쪽이면 본문을 바로 부른다.
+- `Send<이름>`의 동작은 부른 쪽에 따라 정해진다(8.2절). 이미 실행 쪽이면 본문을 바로 부른다. Sparks의 `Server.F()`는 이 경우 본문을 지금 실행 조각이 끝난 뒤로 미룬다(Sparks 14.4절 SD83 — 언어의 효과 규칙 때문이고 wire와 무관하다).
 - Sparks는 `@rpc(Server, Reliable) fn …`으로 선언하고 `Server.`·`AllClients.`·`OwnerClient.` 접두로 부른다(Sparks 14장). 뜻이 같고 실행부(`ScriptNet`)가 같은 RPC 표를 쓴다.
 - 인자는 복제 필드와 같은 직렬화기를 쓴다. 인자마다 `NetRange`·`NetPrecision`·`NetMaxCount`를 줄 수 있다. 매개변수에 지정자를 다는 기구는 함수 리플렉션에 아직 없어 개정을 요청한다(문법은 그 문서가 정한다 — 11.5절). 반환값은 `void`만 된다.
 - RPC는 schema의 RPC 표에 든다(6.2절). 번호는 타입 안의 선언 순서이고 schema 해시에 포함된다.
-- 지정자(`Rpc`·`Reliable`·`Unreliable`·`SkipOwner`·`NetRateLimit`·`Validate`)는 함수 리플렉션 FD12의 이름 공간에 더한다. FD12가 네트워크 단계 몫으로 예약해 둔 `Server`·`Client`·`NetMulticast`는 쓰지 않고 `Rpc = …` 하나로 바꾼다(11.5절).
+- 지정자(`Rpc`·`Reliable`·`Unreliable`·`SkipOwner`·`NetRateLimit`·`NetBurst`·`Validate`)는 함수 리플렉션 FD12의 이름 공간에 더한다. FD12가 네트워크 단계 몫으로 예약해 둔 `Server`·`Client`·`NetMulticast`는 쓰지 않고 `Rpc = …` 하나로 바꾼다(11.5절).
 
 ## 8.2 방향
 
@@ -66,26 +66,27 @@ ROCKS_RPC_SENDER(SendPlayOpenEffect, PlayOpenEffect)
 
 | 항목 | 뜻 |
 | --- | --- |
-| `caller` | 보낸 연결(서버에서만). Sparks의 `Caller` |
-| `clientTick`·`clientTickFraction` | 보낸 쪽이 그 호출을 했을 때의 tick 시각 |
-| `viewTime` | 보낸 클라이언트가 그때 화면에 보던 관찰 객체의 보간 시각(tick + 비율). 되감기 판정에 쓴다(9.10절) |
+| `caller` | 호출한 플레이어(`Player*` — `NetPlayer`와 `LocalPlayer`의 공통 기반, 5.3절). 서버 RPC에만 있다. Sparks의 `Caller` |
+| `connection` | 보낸 연결. 네트워크로 온 호출에만 있다 |
+| `time` | `NetRpcTime { NetTick tick; float fraction; NetViewTime viewTime; }` — 보낸 쪽이 호출한 tick, tick 안 진행률(0–1), 그때 화면에 보던 관찰 객체의 보간 시각(되감기 판정에 넘긴다 — 9.10절). Sparks의 `RpcTime`(`Tick`·`Fraction`·`ViewTime`) |
 | `serverTick` | 서버가 받은 tick |
 
-- `viewTime`과 `clientTick`은 클라이언트가 주장한 값이다. 서버는 허용 범위로 자른 뒤 넘긴다(9.10절).
+- `time`은 클라이언트가 주장한 값이다. 서버는 허용 범위로 자른 뒤 넘긴다(9.10절).
+- **`caller`의 값.** 네트워크로 온 호출은 보낸 연결의 `NetPlayer`다(8.2절의 소유 검사를 지났으므로 그 객체의 소유 플레이어와 같다). 권한 측이 스스로 부른 호출(서버 코드의 `Send`, 단독 실행)은 그 객체의 소유 플레이어다: 단독 실행이면 `LocalPlayer`, 서버면 소유 연결의 `NetPlayer`. **소유 플레이어가 없는 객체에서 권한 측이 스스로 부르면 `caller`는 null이다**(AI가 플레이어와 같은 요청 함수를 쓰는 경우). 그래서 Sparks의 `Caller` 타입은 `Player?`다. 이때 `time`은 지금 tick, 진행률 0, `viewTime`은 지금 시각이다.
 
 ## 8.5 검증과 빈도 제한
 
 서버가 `Server` RPC를 받았을 때의 순서:
 
 1. 객체가 있고 보낸 연결이 소유자인가(8.2절).
-2. 인자가 선언한 범위 안인가(직렬화기가 읽으면서 검사한다. 범위 밖 bit 패턴은 위반).
+2. 인자가 선언한 범위 안인가(직렬화기가 읽으면서 검사한다. 범위 밖 bit 패턴은 위반). **객체 참조 인자**는 보낸 연결의 범위에서 "있음"·"멈춤" 상태인 복제 객체(index와 generation이 맞는 것)로만 풀린다. 풀리지 않는 참조가 하나라도 있으면 그 호출을 버리고 센다(`net.rpc.dropped.arg_unresolved`). 보낸 뒤에 대상이 파괴되거나 범위를 벗어난 엇갈림일 수 있으므로 위반으로 치지 않는다. 클라이언트가 자기 범위 밖 객체의 번호를 추측해 넣어도 서버 객체에 닿지 못한다. 클라이언트가 null로 보낸 참조는 null 그대로다. 에셋 참조 인자는 정적 토큰 표에 있는 것만 받고 자동으로 로드하지 않는다.
 3. 빈도 제한을 넘지 않았나.
 4. `Validate = 함수`가 있으면 그 함수(같은 인자, `bool` 반환)를 부른다. 거짓이면 `RpcValidationFailed`로 연결을 닫는다(UE `WithValidation`과 같은 처리 — 정상 클라이언트가 보낼 수 없는 값일 때만 거짓을 돌려준다. 게임 규칙상 거절은 본문에서 무시한다).
 5. 대기열에 넣는다.
 
 빈도 제한:
 
-- RPC마다 token bucket(`NetRateLimit = "초당/burst"`). 지정하지 않으면 방향 기본값이다: `Server` RPC는 `net.rpc.default_rate`(기본 초당 60, burst 120).
+- RPC마다 token bucket. `NetRateLimit = 값`은 초당 허용 횟수(양의 실수), `NetBurst = 값`은 한꺼번에 허용하는 횟수(1 이상의 정수)다. `NetBurst`를 생략하면 `NetRateLimit`의 2배를 올림한 값이고, `NetBurst`만 쓸 수는 없다. 둘 다 없으면 방향 기본값이다: `Server` RPC는 `net.rpc.default_rate`(기본 초당 60)와 `net.rpc.default_burst`(기본 120).
 - 연결마다 전체 한도: 초당 RPC 수 `net.rpc.max_per_second`(기본 240), 초당 인자 byte `net.rpc.max_bytes_per_second`(기본 8 KiB — 클라이언트 송신 상한 16,000 byte/s 안에 든다).
 - 넘친 호출은 버리고 센다(`net.rpc.dropped.rate`, RPC 이름별은 상세 통계). 한도의 `net.rpc.flood_factor`(기본 4)배를 1 s 넘게 지속하면 `RpcFlood`로 닫는다.
 - 클라이언트 쪽에도 같은 bucket을 둬서 정상 클라이언트는 한도를 넘는 호출을 보내기 전에 버리고 개발 빌드에서 경고한다(서버에서 끊기기 전에 개발자가 안다).
@@ -94,7 +95,7 @@ ROCKS_RPC_SENDER(SendPlayOpenEffect, PlayOpenEffect)
 
 ## 8.6 빌드별 코드 제거
 
-- **Sparks.** 컴파일러가 대상 빌드에 따라 본문을 뺀다: 클라이언트 전용 쿠킹(`ROCKS_WITH_SERVER_CODE=0` 구성)에서는 `Server` RPC의 본문과 권한 구역(`if HasAuthority` 블록으로 분석된 구역 — Sparks 14장의 권한 구역 분석)을, 서버 쿠킹에서는 `OwnerClient`·`AllClients` RPC의 본문을 뺀다. 호출 stub과 RPC 표는 남는다(번호가 같아야 한다). 뺀 본문만 참조하던 함수·상수도 도달 불가로 지운다.
+- **Sparks.** 컴파일러가 대상 빌드에 따라 본문을 뺀다: 클라이언트 전용 쿠킹(`ROCKS_WITH_SERVER_CODE=0` 구성)에서는 `Server` RPC의 본문과 권한 구역(`if HasAuthority` 블록으로 분석된 구역 — Sparks 14장의 권한 구역 분석)을, 서버 쿠킹에서는 `OwnerClient`·`AllClients` RPC의 본문을 뺀다. 권한 구역은 **복제 클래스**(복제 필드나 RPC가 있는 클래스 사슬)에서만 뺀다. 복제되지 않는 로컬 객체는 클라이언트에서도 `HasAuthority()`가 참이라(6.14절) 그 구역이 클라이언트에서 실제로 돌기 때문이다(Sparks 14.7절). 호출 stub과 RPC 표는 남는다(번호가 같아야 한다). 뺀 본문만 참조하던 함수·상수도 도달 불가로 지운다.
 - **C++.** 자동으로 빼지 않는다. 서버 전용 구현은 `#if ROCKS_WITH_SERVER_CODE`, 클라이언트 전용 구현은 `#if ROCKS_WITH_CLIENT_CODE` 안에 둔다. 메타 컴파일러는 RPC 본문이 가드 밖에 있어도 오류로 보지 않는다(플레이어 호스팅을 쓰는 게임은 양쪽 다 필요하다).
 - 목적은 클라이언트 실행 파일에 서버 로직(판정식, 드롭 표)이 실리지 않게 하는 것이다. schema 해시는 본문과 무관하므로 양쪽 빌드가 서로 붙는다.
 
@@ -111,9 +112,25 @@ ROCKS_RPC_SENDER(SendPlayOpenEffect, PlayOpenEffect)
 ## 8.8 Sparks 14장 개정 요청 요약
 
 - 조건: `@net(OwnerOnly)`에 더해 `SkipOwner`·`InitialOnly`·`Group(이름)`(6.10절).
-- `@rpc`의 `SkipOwner`, `RateLimit(초당, burst)`, `Validate(fn)`.
+- `@rpc`의 `SkipOwner`, `RateLimit:`·`Burst:`(8.5절의 `NetRateLimit`·`NetBurst`), `Validate:`.
 - 신뢰 RPC의 순서 보장은 "같은 루트 객체 안"임을 명시(8.3절).
-- 문맥 이름 `Caller`에 더해 `RpcTime`(8.4절의 tick 시각).
+- 문맥 이름 `Caller`(`Player?`)에 더해 `RpcTime`(8.4절의 `NetRpcTime`).
 - 빌드별 본문 제거(8.6절)와 그 진단: 제거된 구역에서만 쓰는 import는 경고하지 않는다.
 - `@deterministic`과 예측 실행 문맥의 연결(9.6절).
 - `@net` 표준 타입: `NetArray`·`NetList`·`NetMap`·`NetSet`·`NetTimer`·`NetStopwatch`(6.12절).
+
+Sparks 14.10절의 질문 Q1–Q11에 대한 답(개정 3):
+
+| 질문 | 답 | 자리 |
+| --- | --- | --- |
+| Q1 빈도 제한 표기 | 초당과 burst를 따로 받는다. burst 생략은 2배 올림 | 8.1·8.5절 |
+| Q2 스스로 부른 서버 RPC의 `Caller` | 타입을 `Player?`로 한다. 소유 플레이어가 있으면 그 플레이어, 없으면 null | 8.4절 |
+| Q3 권한 구역 제거의 범위 | 복제 클래스에서만 뺀다 | 8.6절 |
+| Q4 초기 상태의 통지 시점 | BeginPlay 앞이 맞다. 초기 적용은 `OnReplicated`만 부르고 변경 통지를 내지 않는다. 통지 문맥에 적용 종류(`Initial`·`Update`·`Reconcile`)가 있다 | 6.6·7.11절 |
+| Q5 보통 `Array`·`Map`·`Set` | 필드 전체를 보내는 직렬화기 | 6.12절 |
+| Q6 `RpcTime` | `NetRpcTime { tick, fraction, viewTime }` | 8.4절 |
+| Q7 보정 뒤 `Changed` 묶기 | 재실행 중 통지를 미루고 `NetReconcile` 끝에 필드마다 한 번 | 9.5절 |
+| Q8 정적 토큰 표 | 쿠킹 대상과 무관한 입력(본문 제거·대상별 제외 전)으로 만든다 | 6.9절 |
+| Q9 RPC 객체 인자의 범위 검사 | 받는 쪽 검사에 더했다. 풀리지 않으면 호출을 버린다 | 8.5절 |
+| Q10 schema 해시 | 이름이 아니라 안정 ID로 해시한다 | 6.2절 |
+| Q11 Sparks의 예측 입력 | 묶음 구성원마다 입력 조각 하나. 표기는 Sparks가 정한다 | 9.2절 |

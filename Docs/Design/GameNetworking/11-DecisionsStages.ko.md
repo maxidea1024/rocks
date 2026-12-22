@@ -160,11 +160,11 @@
 | 엔진 런타임 19–21장 | `ApproveJoin`, `Login(NetPlayer&)`, `OnPlayerDisconnected`·`OnPlayerReconnected`, `Player` 공통 기반, 클라이언트 World의 BeginPlay 시점, `CopyForTravel`, 월드 전환의 `OpenWorld` 정리에서 `Logout` 대신 `OnTravelDetach`(21.3절), 정원 설정(5.2–5.7절) |
 | 엔진 런타임 35장 | CR28: 이동을 `NetStep` 고정 스텝 경로 하나로(9.11절) |
 | ObjectRuntime | hot 레코드의 "복제 등록됨" bit(6.4절) |
-| [변경 통지](../ChangeNotification.ko.md) 3.2절·CN-D10 | 생성 setter 끝과 중앙 쓰기 지점(Registry 참조 API, 리플렉션·경로 쓰기)에 복제 dirty hook(6.4절), `ROCKS_NET_DIRTY`, 생성 setter의 "대입 뒤" 부분(반영·통지)만 부르는 복제 적용 입구(7.11절) |
-| 리플렉션 확장·[함수 리플렉션](../FunctionReflection.ko.md) FD12 | 필드 지정자(6.2절 표), 타입 지정자 `NetDelta`·`NetLod`·`NetInput`, 함수 지정자 `Rpc`·`Reliable`·`Unreliable`·`SkipOwner`·`NetRateLimit`·`Validate`(FD12가 예약해 둔 `Server`·`Client`·`NetMulticast`를 대체), 매개변수에 지정자를 다는 기구와 `NetRange`·`NetPrecision`·`NetMaxCount`·`NetSensitive`, 선언 매크로 `ROCKS_RPC_SENDER`. 메타 컴파일러의 schema·보내는 함수 생성 |
-| [Sparks 14장](../SparksLanguage/14-Network.ko.md)·6장·12장 | 8.8절 목록, 6.2절의 schema 생성과 hot reload 규칙 |
+| [변경 통지](../ChangeNotification.ko.md) 3.2절·CN-D10 | 생성 setter 끝과 중앙 쓰기 지점(Registry 참조 API, 리플렉션·경로 쓰기)에 복제 dirty hook(6.4절), `ROCKS_NET_DIRTY`, 생성 setter의 "대입 뒤" 부분(반영·통지)만 부르는 복제 적용 입구(7.11절), 재실행 중 통지를 미뤘다가 한 번 내는 입구(9.5절) |
+| 리플렉션 확장·[함수 리플렉션](../FunctionReflection.ko.md) FD12 | 필드 지정자(6.2절 표), 타입 지정자 `NetDelta`·`NetLod`·`NetInput`, 함수 지정자 `Rpc`·`Reliable`·`Unreliable`·`SkipOwner`·`NetRateLimit`·`NetBurst`·`Validate`(FD12가 예약해 둔 `Server`·`Client`·`NetMulticast`를 대체), 매개변수에 지정자를 다는 기구와 `NetRange`·`NetPrecision`·`NetMaxCount`·`NetSensitive`, 선언 매크로 `ROCKS_RPC_SENDER`. 메타 컴파일러의 schema·보내는 함수 생성 |
+| [Sparks 14장](../SparksLanguage/14-Network.ko.md)·6장·12장 | 8.8절 목록, 6.2절의 schema 생성과 hot reload 규칙. 반영됨(Sparks 14장 2026-12-22 개정). 14.10절의 질문 Q1–Q11은 8.8절의 표로 답했다 |
 | [월드 스트리밍](../WorldStreaming/04-Runtime.ko.md) 4.9·5.2절 | 클라이언트 셀 보고와 `LevelBlock`(7.4절), listen server 언급 삭제, 쿠킹이 셀별 복제 객체 목록을 낸다 |
-| 레벨 패키지·쿠킹 | 복제 배치 객체의 안정 순서 목록, 정적 토큰 표, 콘텐츠 manifest 해시(5.2·6.1·6.9절) |
+| 레벨 패키지·쿠킹 | 복제 배치 객체의 안정 순서 목록, 정적 토큰 표, 콘텐츠 manifest 해시(5.2·6.1·6.9절). 표와 해시는 쿠킹 대상(클라이언트·서버)과 무관한 입력으로 만든다 |
 | 물리 | 판정 도형의 tick별 transform 읽기(9.10절), 관찰 객체의 kinematic 전환(9.12절), 네트워크 권한 World에서 고정 스텝마다 결과 반영(2.5절) |
 | [Trace](../TraceSystem.ko.md) | `net.*` 채널, 역할을 붙인 counter 이름 `net.sv.*`·`net.cl.*`(10.2절), `trace-report --net`(10.4절) |
 | CVar 13.2절·24장 | `Authority` 치트의 전달 경로(8.7절). `ConfigContext::SetNetworkRole`을 `NetHost`가 부른다. 문맥의 네트워크 역할을 GameInstance 단위로(한 프로세스에 서버와 클라이언트가 함께 있을 때) |
