@@ -112,7 +112,8 @@ private:
     friend class World;
     // 편입 시험이 장부 밖 그래프를 손상시킨다(Private/LevelGraphTestAccess.h — Tests/ 전용).
     friend struct detail::LevelGraphTestAccess;
-    // 쿠킹 전처리가 소유 배열에서 EditorOnly 객체를 뺀다(LevelStrip.cpp — LevelPackage 6.2절).
+    // 쿠킹 전처리가 소유 배열에서 EditorOnly 객체를 빼고(LevelStrip.cpp — LevelPackage 6.2절) 셀로
+    // 나눈다(LevelCellSplit.cpp — WorldStreaming 3.6절).
     friend struct detail::LevelStripAccess;
     // 레벨 인코딩이 저장 검증의 행을 잠시 넣는다(World/LevelExpandedReference.h).
     friend class LevelExpandedReferenceSwap;

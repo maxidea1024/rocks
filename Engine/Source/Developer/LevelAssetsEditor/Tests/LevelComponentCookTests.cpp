@@ -1,5 +1,6 @@
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
+#include "CookedLevelTestSupport.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
@@ -42,6 +43,7 @@
 // cookKey 입력(쿠커 수·형·WriteLevelKey·등록 순서 무관).
 using namespace rocks;
 using namespace rocks::editor_set_test;
+using namespace rocks::cooked_level_test;
 using world_fixture::CookedEditorPayloadComponent;
 using world_fixture::CookedPayloadChildComponent;
 using world_fixture::CookedPayloadComponent;
@@ -515,104 +517,6 @@ struct ComponentCookScene {
     const AssetIndexEntry* indexEntry = nullptr;
 };
 
-// 쿠킹 패키지를 읽을 패키지 정책 Registry다(쿠킹 결과마다 새로 — 같은 에셋을 여러 번 읽는다).
-UniquePtr<ObjectRegistry> MakeLoadRegistry(AssetEnv& env, uint64 serial) noexcept {
-    RegistryOptions options;
-    options.names = &env.names;
-    options.policy.packageNativeType = NativeTypeKey<Package>();
-    options.policy.rejectWorldOnly = true;
-    auto made = UniquePtr<ObjectRegistry>::TryMake(env.allocator, env.allocator, env.types,
-                                                   ContextId{0x4c43434cull, serial}, options);
-    return made ? Move(made.Value()) : UniquePtr<ObjectRegistry>();
-}
-
-// 쿠킹 패키지를 registry로 읽은 결과다.
-struct LoadedCookedLevel {
-    RootRef<Object> root;
-    ObjectHandle package{};
-    ObjectHandle asset{};
-};
-
-bool LoadCooked(AssetEnv& env, ObjectRegistry& registry, Span<const uint8> bytes,
-                LoadedCookedLevel& out) noexcept {
-    Array<uint8> copy(env.allocator);
-    if (!copy.TryAppend(bytes)) {
-        return false;
-    }
-
-    PackageLoadOptions options;
-    options.read.expectedKind = PackageKind::Cooked;
-    auto made = UniquePtr<PackageLoadState>::TryMake(env.allocator, env.allocator, registry,
-                                                     env.types, registry.OwnerAccess(), options);
-    if (!made || !made.Value()->Prepare(Move(copy), nullptr)) {
-        return false;
-    }
-
-    ConstructionContext transaction(registry, registry.OwnerAccess());
-    PackageLoadState* pointers[1] = {made.Value().Get()};
-    ObjectHandle handles[1] = {};
-    RootRef<Object> roots[1];
-    if (!InstantiatePackages(transaction, Span<PackageLoadState* const>(pointers, 1), nullptr,
-                             Span<ObjectHandle>(handles), nullptr) ||
-        !transaction.Commit(Span<ObjectHandle>(handles), Span<RootRef<Object>>(roots))) {
-        return false;
-    }
-
-    out.root = Move(roots[0]);
-    out.package = handles[0];
-    auto child = registry.FindChild(registry.OwnerAccess(), out.package, StringView());
-    out.asset = child ? child.Value() : ObjectHandle{};
-    return !out.asset.IsNull();
-}
-
-// 쿠킹 행 byte를 푼다: sidecar 배치면 sidecar 파일 안 entry 자리에서, 아니면 패키지 bulk에서.
-// inPackage에 행이 패키지 안인지 둔다.
-bool CookedRowBytes(AssetEnv& env, ObjectRegistry& registry, const LoadedCookedLevel& loaded,
-                    Span<const uint8> packageBytes, Span<const uint8> sidecar,
-                    const LevelComponentData& row, Array<uint8>& out, bool& inPackage) noexcept {
-    out.Clear();
-    PackageReadOptions read;
-    auto contents = ReadPackage(env.allocator, packageBytes, read);
-    if (!contents) {
-        return false;
-    }
-
-    Span<const uint8> stored{};
-    bool found = false;
-    for (const PackageBulkEntry& entry : contents.Value().bulkEntries) {
-        if (entry.bulkId != row.data.bulkId) {
-            continue;
-        }
-
-        found = true;
-        inPackage = !IsBulkOutsidePackage(entry.flags);
-        if (!inPackage) {
-            if (entry.offset + entry.storedBytes > sidecar.Size()) {
-                return false;
-            }
-
-            stored = sidecar.Slice(static_cast<usize>(entry.offset),
-                                   static_cast<usize>(entry.storedBytes));
-        } else {
-            const Package* owner = Pointer<Package>(registry, loaded.package);
-            if (owner == nullptr) {
-                return false;
-            }
-
-            auto bytes = owner->BulkBytes(row.data);
-            if (!bytes) {
-                return false;
-            }
-
-            stored = bytes.Value();
-        }
-    }
-
-    Array<uint8> scratch(env.allocator);
-    auto bytes = DecodeWorldBodyBytes(row.codec, row.rawBytes, MaxLevelBodyBytes, stored, scratch);
-    return found && bytes && out.TryAppend(bytes.Value()).IsOk();
-}
-
 // 에디터 payload에서 기대하는 쿠킹 byte다({CookedTag, 판, payload...}).
 bool ExpectedCooked(Span<const uint8> payload, Array<uint8>& out) noexcept {
     out.Clear();
@@ -660,8 +564,8 @@ void CheckCookedRows(ComponentCookScene& scene, uint64 serial, const ComponentCo
         CHECK(FindLevelComponentData(editor->componentData.View(), row.entity,
                                      row.subPath.View()) != nullptr);
         bool inPackage = false;
-        REQUIRE(CookedRowBytes(scene.env, *registry, loaded, out.sink.Bytes(), out.sidecar.Bytes(),
-                               row, bytes, inPackage));
+        REQUIRE(CookedBulkBytes(scene.env, *registry, loaded, out.sink.Bytes(), out.sidecar.Bytes(),
+                                row.data, row.codec, row.rawBytes, bytes, inPackage));
         CHECK(inPackage == (placement == RowPlacement::InPackage));
         CHECK(row.hash == ContentHasher::Hash(bytes.View()));
         CHECK(row.codec == (packed ? WorldBodyCodec::Zstd : WorldBodyCodec::None));

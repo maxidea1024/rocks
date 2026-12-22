@@ -43,6 +43,7 @@
 ### 21.3 종료·전환 정리 규칙
 
 - **전환(OpenWorld).** UE `LoadMap`처럼 LocalPlayer마다 Pawn을 먼저, 그다음 PlayerController를 `DestroyActor`로 지운다(사유 `Destroyed` — UE `UnrealEngine.cpp:16245–16250`, `Actor.cpp:3313`). PlayerController의 `OnFrameworkEndPlay`가 `Logout`을 부른다(UE `Controller.cpp:595–605` — Logout이 PlayerController EndPlay보다 먼저).
+  - 접속을 유지하는 전환(`MapDesc::keepPlayers`)은 `Logout` 대신 `OnTravelDetach`를 부른다([44.7절](44-NetworkWorld.ko.md), 설계만).
   - Pawn은 Spawn한 것(`SpawnDefaultPawnFor` 등)만 지운다. Level에 배치된 Pawn은 UnPossess만 하고 `EndPlay`에 맡긴다 — LevelScript가 자기 Level의 다른 Actor보다 먼저 정리돼야 하므로(LD8). UE는 possess 중인 Pawn을 배치 여부와 관계없이 지운다(문서화된 차이).
 - **종료(OnEngineShutdown).** 같은 정리를 `EndPlay(Quit)` 전에 한다. UE는 `EndPlay(Quit)` 뒤 `RemoveLocalPlayer`가 PlayerController를 지운다(18.2절). Rocks는 GameDirector가 살아 있을 때 `Logout`이 돌게 앞에 둔다(문서화된 차이).
 - 남은 Actor는 `World::EndPlay`가 그 사유(`LevelTransition`·`Quit`)로 LevelScript 먼저 정리한다(17.6절).
