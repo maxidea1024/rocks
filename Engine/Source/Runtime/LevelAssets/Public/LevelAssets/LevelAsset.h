@@ -35,6 +35,19 @@ struct LevelEntityLevel {
     ROCKS_PROPERTY() SoftObjectRef<LevelAsset> level;
 };
 
+// 본문 노드가 낸 색인 태그 하나다(Docs/Design/Terrain 3.10.4절 TN4d — (key, value) byte 순·중복
+// 없음).
+ROCKS_STRUCT()
+struct LevelNodeTag {
+    ROCKS_GENERATED_BODY()
+
+    explicit LevelNodeTag(Allocator& allocator) noexcept : key(allocator), value(allocator) {
+    }
+
+    ROCKS_PROPERTY() String key;
+    ROCKS_PROPERTY() String value;
+};
+
 // Actor 아래 객체(Actor 자신 포함) 하나의 리플렉션 밖 데이터 행이다(Docs/Design/LevelPackage/
 // 07-ComponentData.ko.md 7.2절 — (entity, subPath) byte 순·중복 없음). 에디터 패키지 행은 native
 // 편집 데이터(NativeEditDataPurpose::LevelSave — 7.3절), 쿠킹 패키지 행은 쿠킹 데이터(7.4절)다.
@@ -71,7 +84,7 @@ public:
     explicit LevelAsset(Allocator& allocator) noexcept
         : bodyTypes(allocator), bodySubobjects(allocator), assetReferences(allocator),
 #if ROCKS_WITH_EDITOR_DATA
-          editorAssetReferences(allocator), placementTypes(allocator),
+          editorAssetReferences(allocator), placementTypes(allocator), nodeTags(allocator),
 #endif
           softReferences(allocator), entityLevels(allocator), componentData(allocator),
           lightingData(allocator) {
@@ -97,6 +110,9 @@ public:
     // hook으로 채운다, Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B5). 색인 태그
     // Level.BodyType이 bodyTypes에 없는 것을 함께 내 레벨 쿠킹 키가 그 타입 기본값을 본다.
     ROCKS_PROPERTY(ReadOnly, EditorOnly) Array<Guid> placementTypes;
+    // 본문 노드가 낸 색인 태그다(저장이 노드 타입의 태그 hook으로 채운다 — LevelNodeTags.h). 레벨
+    // 태그 hook이 그대로 낸다.
+    ROCKS_PROPERTY(ReadOnly, EditorOnly) Array<LevelNodeTag> nodeTags;
 #endif
     // 함께 읽지 않는 대상(다른 레벨, LazyLoad 필드 값 — 2.4절) — Soft 의존이다.
     ROCKS_PROPERTY(ReadOnly) Array<SoftObjectRef<>> softReferences;

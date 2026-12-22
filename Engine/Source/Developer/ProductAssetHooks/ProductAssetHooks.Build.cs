@@ -21,6 +21,6 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // assets, input icon sets, screen and game screen widgets — Docs/Design/UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4a): linked
     // here for the same reason.
     protected override string[] PrivateDependencies =>
-        ["AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "PlumeSchema", "TextureTools",
+        ["AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "TerrainTools", "PlumeSchema", "TextureTools",
             "InputActions", "UiScreens", "UiWorld"];
 }

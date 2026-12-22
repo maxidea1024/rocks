@@ -119,6 +119,12 @@ Result<void> LevelTags(const AssetTypeHookContext& context, AssetTagSink& sink) 
             return added;
         }
     }
+
+    for (const LevelNodeTag& tag : value.Value()->nodeTags) {
+        if (auto added = sink.Add(tag.key.View(), tag.value.View()); !added) {
+            return added;
+        }
+    }
 #endif
 
     return Result<void>::Success();

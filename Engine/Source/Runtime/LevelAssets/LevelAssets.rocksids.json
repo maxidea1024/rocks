@@ -101,6 +101,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelAsset::nodeTags",
+      "id": "3ebe3acc056c48f2a99fe879ab5e9810",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelAsset::objectCount",
       "id": "44452225bf62438189f7742d2c8007cf",
       "aliases": [],
@@ -192,6 +199,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelNodeTag::key",
+      "id": "ebb70ead46154e738102311ff9f81ae0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelNodeTag::value",
+      "id": "86f591473ebe4fadba286b008e041c4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MapsSettings::editorStartupLevel",
       "id": "05720aacbfe24d38944b8ef86d0189e6",
       "aliases": [],
@@ -264,6 +285,13 @@
       "kind": "type",
       "name": "rocks::LevelInstanceActor",
       "id": "782b831f46d9408f82588f5abc413f8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelNodeTag",
+      "id": "552f571f86734b3c87f4f7f093fed6d0",
       "aliases": [],
       "retired": false
     },

@@ -7,6 +7,7 @@
 #include <LevelAssets/LevelDiagnostics.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
+#include <LevelAssetsEditor/LevelNodeTags.h>
 #include <World/Level.generated.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
@@ -44,6 +45,31 @@ Result<ObjectHandle> OpenPackage(EditorPackageSet& set, AssetId id,
     return set.Open(id, nullptr, failure);
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+// 노드 태그 행을 out 끝에 더한다(Tag는 PackageTag이거나 LevelNodeTag다).
+template <typename Tag>
+Result<void> CopyLevelNodeTags(Span<const Tag> tags, Array<LevelNodeTag>& out) noexcept {
+    if (auto reserved = out.TryReserve(out.Size() + tags.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const Tag& tag : tags) {
+        LevelNodeTag copy(out.GetAllocator());
+        if (auto assigned = copy.key.TryAssign(tag.key.View()); !assigned) {
+            return assigned;
+        }
+
+        if (auto assigned = copy.value.TryAssign(tag.value.View()); !assigned) {
+            return assigned;
+        }
+
+        (void)out.TryPushBack(Move(copy));
+    }
+
+    return Result<void>::Success();
+}
+#endif
+
 // 저장 단계가 LevelAsset에 쓰는 값이다(WriteSaveFields 입력).
 struct LevelSaveFields {
     BulkDataRef body{};
@@ -55,6 +81,8 @@ struct LevelSaveFields {
     // 배치 원소가 더하는 노드 타입이다(TypeId 순 — Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절
     // B5).
     Span<const TypeId> placementTypes;
+    // 본문 노드가 낸 색인 태그다((키, 값) 순 — Docs/Design/Terrain 3.10.4절 TN4d).
+    Span<const PackageTag> nodeTags;
     // 옛 참조 원소를 받을 자리다(사본 모드의 Restore — null이면 쓰기 안에서만 둔다).
     Array<ObjectHandle>* previousHard = nullptr;
     Array<ObjectHandle>* previousEditorOnly = nullptr;
@@ -102,6 +130,11 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
     Array<Guid> placementTypes(level.placementTypes.GetAllocator());
     if (!placementTypes.TryAppend(fields.placementTypes)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    Array<LevelNodeTag> nodeTags(level.nodeTags.GetAllocator());
+    if (auto copied = CopyLevelNodeTags(fields.nodeTags, nodeTags); !copied) {
+        return copied;
     }
 #endif
 
@@ -157,6 +190,7 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
     level.componentData = Move(componentData);
 #if ROCKS_WITH_EDITOR_DATA
     level.placementTypes = Move(placementTypes);
+    level.nodeTags = Move(nodeTags);
 #endif
     level.objectCount = fields.encoded->description.objectCount;
     level.actorCount = fields.encoded->actorCount;
@@ -188,7 +222,8 @@ public:
 struct PreparedLevelSave {
     explicit PreparedLevelSave(Allocator& allocator) noexcept
         : encoded(allocator), dependencies(allocator), entities(allocator),
-          placementTypes(allocator), previousComponentData(allocator), componentDrafts(allocator) {
+          placementTypes(allocator), nodeTags(allocator), previousComponentData(allocator),
+          componentDrafts(allocator) {
     }
 
     // body로 LevelAsset 저장 필드 입력을 만든다.
@@ -201,6 +236,7 @@ struct PreparedLevelSave {
         fields.soft = dependencies.soft.View();
         fields.entities = entities.View();
         fields.placementTypes = placementTypes.View();
+        fields.nodeTags = nodeTags.Tags();
         return fields;
     }
 
@@ -208,6 +244,7 @@ struct PreparedLevelSave {
     WorldBodyDependencies dependencies;
     Array<LevelEntityLevel> entities;
     Array<TypeId> placementTypes;
+    AssetTagSink nodeTags;
     // 이전 저장의 componentData 행과 이번 저장 행(07-ComponentData.ko.md 7.3절)이다.
     Array<LevelComponentData> previousComponentData;
     Array<level_detail::LevelComponentDraft> componentDrafts;
@@ -220,8 +257,11 @@ class LevelCopyFields final : public EditorCopyFields {
 public:
     LevelCopyFields(Allocator& allocator, const LevelSaveFields& fields) noexcept
         : fields_(fields), types_(allocator), subobjects_(allocator), soft_(allocator),
-          entities_(allocator), placementTypes_(allocator), componentData_(allocator),
-          hard_(allocator), editorOnly_(allocator) {
+          entities_(allocator), placementTypes_(allocator),
+#if ROCKS_WITH_EDITOR_DATA
+          nodeTags_(allocator),
+#endif
+          componentData_(allocator), hard_(allocator), editorOnly_(allocator) {
         fields_.previousHard = &hard_;
         fields_.previousEditorOnly = &editorOnly_;
     }
@@ -277,7 +317,13 @@ public:
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
 
+            Array<LevelNodeTag> nodeTags(level.nodeTags.GetAllocator());
+            if (auto copied = CopyLevelNodeTags(level.nodeTags.View(), nodeTags); !copied) {
+                return copied;
+            }
+
             placementTypes_ = Move(placementTypes);
+            nodeTags_ = Move(nodeTags);
 #endif
             Array<LevelComponentData> componentData(level.componentData.GetAllocator());
             if (auto copied =
@@ -335,6 +381,7 @@ public:
         level.componentData = Move(componentData_);
 #if ROCKS_WITH_EDITOR_DATA
         level.placementTypes = Move(placementTypes_);
+        level.nodeTags = Move(nodeTags_);
 #endif
         level.objectCount = objectCount_;
         level.actorCount = actorCount_;
@@ -356,6 +403,9 @@ private:
     Array<SoftObjectRef<>> soft_;
     Array<LevelEntityLevel> entities_;
     Array<Guid> placementTypes_;
+#if ROCKS_WITH_EDITOR_DATA
+    Array<LevelNodeTag> nodeTags_;
+#endif
     Array<LevelComponentData> componentData_;
     Array<ObjectHandle> hard_;
     Array<ObjectHandle> editorOnly_;
@@ -632,6 +682,14 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
     }
 
     level_detail::WarnExpandedLevelComponentData(world, level, asset);
+
+    // 본문 노드가 내는 색인 태그다(Docs/Design/Terrain 3.10.4절 TN4d — hook 오류면 저장하지
+    // 않는다).
+    if (auto tagged = CollectLevelNodeTags(allocator, *set.Hooks(), world.Objects(), world.Access(),
+                                           encoded.nodes.View(), out.nodeTags);
+        !tagged) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, tagged.Error(), asset);
+    }
 
     // 배치 원소 payload 안 Soft 값(인코딩이 보지 못한다)을 plain 쓰임으로 합친다(Docs/Design/
     // Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N4).
