@@ -271,6 +271,9 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
     // 에디터 데이터 빌드는 Actor에 편집 전용 label 필드가 하나 더 있다(Docs/Design/LevelPackage/
     // 06-World.ko.md 6.1절 LP-W2).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
+    // Component에도 편집 전용 이름(componentLabel)이 하나 더 있다(Docs/Design/RocksStrata 47장
+    // CT3).
+    constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         // tickSettings(A5c)가 Actor·Component에 하나씩, 태그(31.4절 tags·componentTags)가 하나씩,
         // Actor 이벤트 필드 셋(actorHit·actorOverlapBegan·actorOverlapEnded — PhysicsModule
@@ -281,14 +284,15 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         // 레벨 스크립트 levelScript(LevelScript LS1).
         {ObjectTypeIdOf<Level>(), TypeId{}, 6},
         {ObjectTypeIdOf<Actor>(), TypeId{}, 12 + ActorEditorFields},
-        {ObjectTypeIdOf<Component>(), TypeId{}, 3},
+        {ObjectTypeIdOf<Component>(), TypeId{}, 3 + ComponentEditorFields},
         // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 변환
         // 사건
         // transformUpdated(Navigation 2.7.3절) + 상속
         // tickSettings·enabled·componentTags.
-        {ObjectTypeIdOf<SceneComponent>(), ObjectTypeIdOf<Component>(), 15},
+        {ObjectTypeIdOf<SceneComponent>(), ObjectTypeIdOf<Component>(), 15 + ComponentEditorFields},
         {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
-        {ObjectTypeIdOf<SaveComponent>(), ObjectTypeIdOf<SceneComponent>(), 17},
+        {ObjectTypeIdOf<SaveComponent>(), ObjectTypeIdOf<SceneComponent>(),
+         17 + ComponentEditorFields},
     };
     for (const Expected& entry : expected) {
         auto lease = types.Acquire(entry.id);
