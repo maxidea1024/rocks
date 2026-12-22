@@ -203,6 +203,7 @@ TEST(PlumeCompiler_StageCodeReadsCompileConstant) {
             REQUIRE(compiled.succeeded);
             CHECK(compiled.messages.IsEmpty());
             CHECK(compiled.uniforms.IsEmpty());
+            CHECK(compiled.parameters.IsEmpty());
             ScriptRun run(compiled, StageRows);
             run.Execute();
             CHECK(run.OutFloat("Particles.Out", 0, 0) ==

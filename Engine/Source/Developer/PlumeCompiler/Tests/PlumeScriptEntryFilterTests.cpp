@@ -143,7 +143,7 @@ TEST(PlumeCompiler_EntrySkipsStatic) {
             EntryCompile(env, scripts, PlumeScriptRole::ParticleUpdate);
         REQUIRE(compiled.succeeded);
         CHECK(compiled.messages.IsEmpty());
-        CHECK(EntryUniform(compiled, EntryLinkedName) == nullptr);
+        CHECK(!EntryExternal(compiled, EntryLinkedName));
         CHECK(EntryRun(compiled, "Particles.Age") == EntryOtherLinked);
     }
 }
@@ -369,7 +369,7 @@ TEST(PlumeCompiler_EntrySpawnCustomAttribute) {
     const PlumeCompiledScript compiled = EntryCompile(env, scripts, PlumeScriptRole::ParticleSpawn);
     REQUIRE(compiled.succeeded);
     CHECK(compiled.messages.IsEmpty());
-    CHECK(EntryUniform(compiled, EntryLinkedName) != nullptr);
+    CHECK(EntryExternal(compiled, EntryLinkedName));
     CHECK(EntryReads(compiled, env.Intern("Particles.Foo")));
     // 정해진 값은 생성 값이라 쓴 속성이기도 하다(시스템 합성 layout에 든다).
     CHECK(EntryWrites(compiled, env.Intern("Particles.Foo")));
@@ -408,7 +408,7 @@ TEST(PlumeCompiler_EntryAssignmentWriteTouch) {
         EntryCompileDoc(env, doc, output, PlumeScriptRole::ParticleSpawn);
     REQUIRE(compiled.succeeded);
     CHECK(compiled.messages.IsEmpty());
-    CHECK(EntryUniform(compiled, EntryLinkedName) == nullptr);
+    CHECK(!EntryExternal(compiled, EntryLinkedName));
     REQUIRE(EntryUniform(compiled, FilterAssignmentBinding) != nullptr);
     ScriptRun run(compiled, EntryRows);
     run.SetUniform(FilterAssignmentBinding, 0, FloatBits(EntryBound));

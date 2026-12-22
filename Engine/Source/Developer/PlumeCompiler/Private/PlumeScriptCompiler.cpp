@@ -416,6 +416,7 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
     result.succeeded = !translator.HasErrors();
     result.messages = Move(translator.Messages());
     result.uniforms = Move(translator.Uniforms());
+    result.parameters = Move(translator.Parameters());
     result.particleLayout = Move(layout);
     if (!result.attributesRead.TryAppend(translator.Read())) {
         return Out::Failure(ErrorCode::OutOfMemory);
