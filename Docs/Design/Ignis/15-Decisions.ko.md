@@ -63,7 +63,7 @@
 | IGD53 | `SubsurfaceProfile` 값은 늘 행 0(기본 profile)으로 굽는다. 인스턴스 override도 null 아닌 profile 연산도 없는 조합만 정확이고, 나머지는 근사(IGN021)다(개정 42) | 런타임 행을 흉내 내기: 렌더러 profile 표 행은 등록 순서가 정해 굽기 때 알 수 없다. UE 내보내기도 그때 에디터 장면 표의 행을 읽어 결정적이지 않다 |
 | IGD54 | 컬렉션 기본값 펼치기(base 사슬·override·UE 배치)는 Material 모듈 공용 함수 `FlattenParameterCollection` 하나이고 쿠킹 layout 계산도 이 함수를 쓴다 | 굽기에 따로 두기: 같은 배치를 두 곳에서 계산한다(공용 유틸리티 중복 금지). 런타임 렌더러가 컬렉션 버퍼를 채울 때도 같은 함수다 |
 | IGD55 | 굽기의 파라미터 표·연결은 쿠킹 처리기에서 뺀 공용 클래스 `MaterialTranslationLinker`(MaterialCook)와 `ApplyMaterialInstanceOverrides`(Material)로 만든다. 연결 실패는 오류(IGN033)다(개정 42) | `ResolveMaterialInstanceParameters`만 부르기: 에디터 패키지의 쿠킹 표가 비어 인스턴스 override가 조용히 빠진다. 굽기 전에 머티리얼을 쿠킹하기: 셰이더 묶음까지 만들어야 하고 쿠킹 대상에는 `lightBake` 번역이 없다. IR 기본값으로 대신하기: 틀린 값을 조용히 굽는다 |
-| IGD56 | 파라미터에 기대는 Uniform 식은 해석기가 계산하지 않고, 런타임 함수 `EvaluateMaterialConstants`가 만든 상수 블록 칸을 읽는다. 그 함수의 초월 함수는 DeterministicMath로 바꾼다(개정 46) | 셰이더 규칙으로 계산하고 오차 줄로 대조(개정 41–45): 0 제수·반올림·나머지의 뜻이 달라 구운 값이 화면과 다르다. 해석기에 preshader 규칙을 한 벌 더 두기: 같은 규칙이 두 곳에 생긴다. CRT를 그대로 두기: 구운 결과가 기계마다 다르다 |
+| IGD56 | 파라미터에 기대는 Uniform 식 가운데 상수 프로그램이 접는 부분은 해석기가 계산하지 않고, 런타임 함수 `EvaluateMaterialConstants`가 만든 상수 블록 칸을 읽는다. 그 함수의 초월 함수는 DeterministicMath로 바꾼다(개정 46) | 셰이더 규칙으로 계산하고 오차 줄로 대조(개정 41–45): 0 제수·반올림·나머지의 뜻이 달라 구운 값이 화면과 다르다. 해석기에 preshader 규칙을 한 벌 더 두기: 같은 규칙이 두 곳에 생긴다. CRT를 그대로 두기: 구운 결과가 기계마다 다르다 |
 
 ### 15.2 UE와 다른 점
 
@@ -119,6 +119,7 @@
 
 ### 15.3 개정 기록
 
+- 개정 47(2026-12-22): IG4a3b·IG4a3c 리뷰 반영 — 상수 블록을 만들기(번역 직후)와 평가(텍스처 크기를 안 뒤)로 나눔, 닿은 `TextureSize`만 크기 요구, profile 연결은 기본 행 하나, NaN bit 고정, 캐시 키에 닿은 멤버의 배치와 값, 손상 모듈 범위 검사, 시험 보충
 - 개정 46(2026-12-22): IG4a3c 설계 바꿈 — 파라미터 식은 런타임 상수 프로그램 값을 그대로 읽는다(IGD56). `EvaluateMaterialConstants` 초월 함수의 결정성, 공용 함수 `MakeMaterialArtifactConstants`, 공급의 `Parameter`·`SubsurfaceProfile`을 `Constants`로 바꿈, Uniform 오차 줄 없앰
 - 개정 45(2026-12-22): IG4a3b 구현 — 공용 linker·override 적용·컬렉션 펼치기의 실제 모양, 조합마다의 값 `BakeMaterialValues`(텍스처 slot 포함), IGN021 순서, 레이어 scope 시험은 쿠킹 시험이 맡음
 - 개정 44(2026-12-22): IG4a3a 리뷰 반영 — 라이트맵 UV 채널이 없는 메시의 격자 묶음 거부와 정점 묶음 규칙, 역이 없는 인스턴스 행렬의 고정값, 넓은 칸 설명을 `perLane`까지 맞춤, 시험 보충(출처 개수·상수 전부·Double → Float 통과·넓은 조건 `Branch`·정점 단계 격자 위치)
