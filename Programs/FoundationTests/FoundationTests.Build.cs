@@ -313,8 +313,9 @@ public abstract class TestsModule : ModuleRules
         ["Terrain"] = ["AssetTestFixtures", "ConfigTestFixtures", "Gameplay", "Navigation", "ObjectSerialization", "Physics", "RenderBase", "WorldIntegration"],
         // The terrain material node tests (Docs/Design/Terrain section 14.6.3, TN5c1) compare the translation of the nodes with graphs of
         // built-in nodes through the translator test fixtures, and cook a terrain material for the real shader formats with the material
-        // cook test support, so they use the same modules as the MaterialCook tests. PhysicsAssets: the referenced physical material.
-        ["TerrainMaterial"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "Material", "MaterialCook", "NodeGraph", "ObjectSerialization", "PhysicsAssets", "RendererShaders", "ShaderCompiler", "ShaderCompilerCommon", "Terrain", "Texture"],
+        // cook test support, so they use the same modules as the MaterialCook tests (that support header also includes Mesh, MeshTools,
+        // NodeGraphTools and UiRender). PhysicsAssets: the referenced physical material.
+        ["TerrainMaterial"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "Material", "MaterialCook", "Mesh", "MeshTools", "NodeGraph", "NodeGraphTools", "ObjectSerialization", "PhysicsAssets", "RendererShaders", "ShaderCompiler", "ShaderCompilerCommon", "Terrain", "Texture", "UiRender"],
         // The terrain tryout copy test (Docs/Design/Terrain section 12.1 "edit source hook", TN2f) encodes an edit World level with
         // LevelAssetsEditor and adopts it into a Tryout World with types registered by the asset test support; TN3c3 traces the copied
         // collision pairs in both Worlds with the physics subsystem.

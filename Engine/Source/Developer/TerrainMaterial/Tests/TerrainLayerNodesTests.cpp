@@ -9,6 +9,8 @@
 // 14.6.3절): layer가 있을 때, 없을 때, 미리보기를 엔진 노드로 짠 식과 대조한다.
 namespace rocks::terrain_material_test {
 
+namespace terrain_layer_nodes_tests_file {
+
 namespace {
 
 constexpr float BaseValue = 0.3f;
@@ -263,5 +265,7 @@ TEST(TerrainVisibilityMask_HoleLayer) {
     CHECK(MatchesBuiltin(scene, WeightInput{PaintedLayers}, terrain, visible));
     CHECK(MatchesBuiltin(scene, WeightInput{{}, true}, terrain, visible));
 }
+
+} // namespace terrain_layer_nodes_tests_file
 
 } // namespace rocks::terrain_material_test

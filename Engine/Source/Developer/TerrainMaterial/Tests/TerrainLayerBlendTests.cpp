@@ -4,6 +4,8 @@
 // IR hash 대조.
 namespace rocks::terrain_material_test {
 
+namespace terrain_layer_blend_tests_file {
+
 namespace {
 
 constexpr float GrassValue = 0.3f;
@@ -213,5 +215,7 @@ TEST(TerrainLayerBlend_RepeatedLayerName) {
             return math.Add(first, math.Multiply(math.Varying(RockValue), weight));
         }));
 }
+
+} // namespace terrain_layer_blend_tests_file
 
 } // namespace rocks::terrain_material_test

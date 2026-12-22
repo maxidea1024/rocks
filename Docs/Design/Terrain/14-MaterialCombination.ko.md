@@ -384,9 +384,9 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - 연결이 없는 layer는 `constLayerInput`(float3), 연결이 없는 height는 `constHeightInput`이다.
 - 없는 layer의 layer 입력과 height 입력은 번역하지 않는다. UE는 없는 layer의 height도 번역하지만 결과에는 쓰지 않는다. Rocks는 쓰지 않는 텍스처를 셰이더에 남기지 않는다.
 - 없는 layer만 있으면 결과는 0(숫자) 또는 빈 속성 집합이다.
-- **속성 집합.** 연결된 layer 입력 가운데 하나라도 속성 집합이면 결과도 속성 집합이다. 이어진 핀의 타입만 보고 정하므로 layer가 모두 없는 조합에서도 종류가 같다. 속성마다 `기본값 + Σ (layer − 기본값) * w`를 쓰고, 나누기와 AlphaBlend는 숫자와 같다. 어느 layer도 설정하지 않은 속성은 설정하지 않은 채로 둔다. 값은 같고(모든 차이가 0) IR이 작다.
+- **속성 집합.** 연결된 layer 입력 가운데 하나라도 속성 집합이면 결과도 속성 집합이다. 이어진 핀의 타입만 보고 정하므로 layer가 모두 없는 조합에서도 종류가 같다. 속성마다 `기본값 + Σ (layer − 기본값) * w`를 쓰고, 나누기와 AlphaBlend는 숫자와 같다. 있는 layer가 모두 이어져 있으면 아무도 설정하지 않은 속성은 설정하지 않은 채로 둔다. 모든 차이가 0이라 값은 같고 IR이 작다.
 - UE에는 0에서 시작하는 옛 식이 있고 `landscape.UseLegacyLayerBlendMaterialExpressionBehavior`의 기본값이 그쪽이다. UE 도움말이 이 식을 옳지 않다고 적는다(Specular의 기본값은 0.5인데 0과 섞인다). Rocks에는 옛 콘텐츠가 없으므로 옳은 식만 둔다. weight의 합이 1인 곳에서는 두 식이 같다.
-- 연결이 없는 layer는 속성마다 `constLayerInput`의 앞 성분이다. 넷째 성분은 0이다.
+- 연결이 없는 layer는 속성마다 `constLayerInput`의 앞 성분이다. 넷째 성분은 0이다. 있는 layer 가운데 하나라도 연결이 없으면 아무도 설정하지 않은 엔진 속성에도 이 상수가 섞인다(UE와 같다). 상수가 기본값과 같은 속성은 설정하지 않은 채로 둔다. custom 출력을 내는 속성은 어느 입력이 설정했을 때만 섞는다. UE도 입력 사슬에 그 속성을 설정한 노드가 있을 때만 그 출력을 만든다.
 - ShadingModel은 DefaultLit에서 시작해 `BlendShadingModel`로 고른다. Surface 타입 속성은 섞지 않는다(내장 속성 섞기와 같다).
 - 오류 문구는 UE와 같다. "Height input (<이름>) does not accept MaterialAttributes", "Cannot mix MaterialAttributes and non MaterialAttributes nodes". 없는 layer의 연결도 검사한다.
 

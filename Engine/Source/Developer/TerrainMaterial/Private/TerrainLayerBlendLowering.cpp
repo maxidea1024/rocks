@@ -333,13 +333,14 @@ Result<IrValueId> BlendAttribute(MaterialLoweringContext& context, const Array<B
 
             const IrValueId value =
                 values.Take(LayerAttribute(context, layer, definition, defaultValue));
-            if (alpha) {
-                total = values.Take(context.Lerp(total, value, layer.weight));
+            // 같은 값으로 섞거나 차이 0을 더하는 식은 만들지 않는다. IR은 같은 상수에 같은 id를
+            // 준다. layer가 설정하지 않은 속성은 기본값이라 여기서 걸러진다.
+            if (value == (alpha ? total : defaultValue)) {
                 continue;
             }
 
-            // 설정하지 않은 layer는 기본값과 차이가 0이다.
-            if (layer.connected && !HasAttribute(layer.attributes.View(), definition.id)) {
+            if (alpha) {
+                total = values.Take(context.Lerp(total, value, layer.weight));
                 continue;
             }
 
@@ -358,7 +359,9 @@ Result<IrValueId> BlendAttributeSets(MaterialLoweringContext& context,
                                      IrValueId scale) noexcept {
     SystemAllocator scratch;
     Array<Guid> ids(scratch);
+    bool constantLayer = false;
     for (const BlendLayer& layer : layers) {
+        constantLayer = constantLayer || (layer.present && !layer.connected);
         if (layer.present && layer.connected && layer.value == NoIrValue) {
             // 입력의 오류를 이미 진단했다.
             return Result<IrValueId>::Success(NoIrValue);
@@ -369,8 +372,17 @@ Result<IrValueId> BlendAttributeSets(MaterialLoweringContext& context,
         }
     }
 
+    // 연결하지 않은 layer의 상수는 아무도 설정하지 않은 속성에도 든다(UE와 같다).
+    const usize connectedCount = ids.Size();
+    if (constantLayer) {
+        if (auto collected = CollectConstantAttributes(ids); !collected) {
+            return Result<IrValueId>::Failure(collected.Error());
+        }
+    }
+
     Array<MaterialAttributeEntry> blended(scratch);
-    for (const Guid& id : ids) {
+    for (usize index = 0; index < ids.Size(); ++index) {
+        const Guid id = ids[index];
         const MaterialAttributeDefinition* definition = context.FindAttribute(id);
         if (definition == nullptr || definition->type == MaterialPinType::Surface) {
             continue;
@@ -379,6 +391,18 @@ Result<IrValueId> BlendAttributeSets(MaterialLoweringContext& context,
         auto value = BlendAttribute(context, layers, *definition, divide, scale);
         if (!value || value.Value() == NoIrValue) {
             return value;
+        }
+
+        if (index >= connectedCount) {
+            // 상수가 기본값과 같으면 설정하지 않은 채로 둔다.
+            auto defaultValue = context.AttributeDefault(*definition);
+            if (!defaultValue) {
+                return defaultValue;
+            }
+
+            if (value.Value() == defaultValue.Value()) {
+                continue;
+            }
         }
 
         if (auto added = blended.TryPushBack(MaterialAttributeEntry{id, value.Value()}); !added) {

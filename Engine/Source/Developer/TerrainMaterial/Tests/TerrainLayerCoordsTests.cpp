@@ -6,6 +6,8 @@
 // scale, 이동을 엔진 노드로 짠 식과 대조한다.
 namespace rocks::terrain_material_test {
 
+namespace terrain_layer_coords_tests_file {
+
 namespace {
 
 constexpr float QuarterTurnDegrees = 90.0f;
@@ -151,5 +153,7 @@ TEST(TerrainLayerCoords_RotationScalePan) {
         return TransformTerm(fixture, TextureCoordinate(fixture, 0), axis);
     }));
 }
+
+} // namespace terrain_layer_coords_tests_file
 
 } // namespace rocks::terrain_material_test

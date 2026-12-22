@@ -7,6 +7,8 @@
 // 시작하는 식, 설정하지 않은 속성, shading model 고르기, 없는 layer, 종류가 섞인 입력의 오류.
 namespace rocks::terrain_material_test {
 
+namespace terrain_attribute_blend_tests_file {
+
 namespace {
 
 constexpr float GrassSpecular = 0.9f;
@@ -99,27 +101,92 @@ TEST(TerrainAttributeBlend_AlphaAndConstantLayers) {
         }));
 }
 
-// 아무도 설정하지 않은 속성은 결과에 없다: 읽으면 기본값 상수이고 weightmap을 읽지 않는다. layer가
-// 모두 없어도 결과는 속성 집합이다.
+// 이어진 layer 가운데 아무도 설정하지 않은 속성은 결과에 없다: 읽으면 기본값 상수이고 weightmap을
+// 읽지 않는다. 연결이 없는 layer의 상수가 기본값과 같을 때도 그렇다. layer가 모두 없어도 결과는
+// 속성 집합이다.
 TEST(TerrainAttributeBlend_UnsetAndAbsent) {
     TerrainNodeEnv scene;
     REQUIRE(scene.ready);
-    const Span<const TestWeight> lists[] = {PaintedLayers, {}};
-    for (const Span<const TestWeight> weights : lists) {
+    struct Case {
+        Span<const TestWeight> weights;
+        bool rockConnected;
+        float rockConstant;
+    };
+    const Case cases[] = {
+        {PaintedLayers, true, 0.0f}, {PaintedLayers, false, DefaultSpecular}, {{}, false, 0.0f}};
+    for (const Case& item : cases) {
         GraphFixture fixture(scene.env);
         GraphMath math(fixture);
-        const BlendSpec specs[] = {{"Grass"}, {"Rock"}};
+        BlendSpec rock{"Rock"};
+        rock.constLayer = Vec3{item.rockConstant, item.rockConstant, item.rockConstant};
+        const BlendSpec specs[] = {{"Grass"}, rock};
         const Guid blend = AddLayerBlend(fixture, specs);
-        math.Connect(math.Attributes("Metallic", math.Varying(GrassSpecular)), blend,
-                     TerrainPinKey(scene.env, LayerPinPrefix, 0));
+        const Term metallic = math.Attributes("Metallic", math.Varying(GrassSpecular));
+        math.Connect(metallic, blend, TerrainPinKey(scene.env, LayerPinPrefix, 0));
+        if (item.rockConnected) {
+            math.Connect(metallic, blend, TerrainPinKey(scene.env, LayerPinPrefix, 1));
+        }
+
         math.Emit(math.ReadAttribute(Term{blend}, "Specular"));
         MaterialTranslation out(scene.env.allocator);
-        REQUIRE(TranslateWeights(scene, fixture, WeightInput{weights}, out));
+        REQUIRE(TranslateWeights(scene, fixture, WeightInput{item.weights}, out));
         REQUIRE(out.succeeded);
-        // 연결이 없는 Rock의 상수는 layer가 설정한 속성에만 든다.
         CHECK(EmissiveConstant(out) == DefaultSpecular);
         CHECK(out.module.Textures().IsEmpty());
     }
+}
+
+// 연결이 없는 layer의 상수는 아무도 설정하지 않은 속성에도 든다. AlphaBlend도 같다.
+TEST(TerrainAttributeBlend_ConstantReachesUnsetAttributes) {
+    TerrainNodeEnv scene;
+    REQUIRE(scene.ready);
+    for (const TerrainLayerBlendType type :
+         {TerrainLayerBlendType::WeightBlend, TerrainLayerBlendType::AlphaBlend}) {
+        CHECK(MatchesBuiltin(
+            scene, WeightInput{PaintedLayers},
+            [&](GraphFixture& fixture, GraphMath& math) noexcept {
+                BlendSpec rock{"Rock", type};
+                rock.constLayer = LayerConstant;
+                const BlendSpec specs[] = {{"Grass"}, rock};
+                const Guid blend = AddLayerBlend(fixture, specs);
+                math.Connect(math.Attributes("Metallic", math.Varying(GrassSpecular)), blend,
+                             TerrainPinKey(scene.env, LayerPinPrefix, 0));
+                return math.ReadAttribute(Term{blend}, "Specular");
+            },
+            [&](GraphMath& math) noexcept {
+                const Term base = math.Constant(DefaultSpecular);
+                const Term constant = math.Constant(LayerConstant.x);
+                const Term weight = math.Weight("Rock", RockWeightmap);
+                return type == TerrainLayerBlendType::AlphaBlend
+                           ? math.Lerp(base, constant, weight)
+                           : AddDifference(math, base, constant, weight);
+            }));
+    }
+}
+
+// 연결이 없는 layer의 상수는 custom 출력을 만들지 않고 shading model을 바꾸지 않는다. 정점 단계의
+// 속성(WorldPositionOffset)에도 들므로 집합 전체를 출력에 이어 번역한다.
+TEST(TerrainAttributeBlend_ConstantAddsNoCustomOutput) {
+    TerrainNodeEnv scene;
+    REQUIRE(scene.ready);
+    GraphFixture fixture(scene.env);
+    GraphMath math(fixture);
+    BlendSpec rock{"Rock"};
+    rock.constLayer = LayerConstant;
+    const BlendSpec specs[] = {{"Grass"}, rock};
+    const Guid blend = AddLayerBlend(fixture, specs);
+    math.Connect(math.Attributes("Metallic", math.Varying(GrassSpecular)), blend,
+                 TerrainPinKey(scene.env, LayerPinPrefix, 0));
+    fixture.Connect(blend, "Result", OutputNodeId, "Attributes");
+    MaterialTraitsDesc traits = Traits();
+    traits.useMaterialAttributes = true;
+    MaterialTranslationInput input = scene.InputOf(fixture, traits);
+    MaterialTranslation out(scene.env.allocator);
+    REQUIRE(fixture.ready);
+    REQUIRE(TranslateMaterial(scene.env.allocator, input, out));
+    REQUIRE(out.succeeded);
+    CHECK(out.module.CustomOutputs().IsEmpty());
+    CHECK(out.shadingModels == ShadingModelBit(rocks::ShadingModel::DefaultLit));
 }
 
 // shading model은 섞지 않고 weight가 0.5 이상인 layer의 것을 고른다.
@@ -190,5 +257,7 @@ TEST(TerrainAttributeBlend_InputErrors) {
         CHECK(HasMessage(heightOut, "Height input (Grass) does not accept MaterialAttributes"));
     }
 }
+
+} // namespace terrain_attribute_blend_tests_file
 
 } // namespace rocks::terrain_material_test

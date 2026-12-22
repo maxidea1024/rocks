@@ -12,6 +12,8 @@
 // 지형 노드의 정의와 핀, 새 노드 속성의 시험이다(Docs/Design/Terrain 14.6.3절).
 namespace rocks::terrain_material_test {
 
+namespace terrain_node_definition_tests_file {
+
 namespace {
 
 constexpr usize TerrainNodeCount = 8;
@@ -237,5 +239,7 @@ TEST(TerrainNodes_NewGrassOutput) {
         CHECK(name.Value() == StringView("Grass"));
     }
 }
+
+} // namespace terrain_node_definition_tests_file
 
 } // namespace rocks::terrain_material_test

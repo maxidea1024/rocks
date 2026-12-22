@@ -9,6 +9,8 @@
 // 입력, 최대 수, 물리 재질이 빈 원소, 읽는 곳이 없다는 Warning.
 namespace rocks::terrain_material_test {
 
+namespace terrain_output_tests_file {
+
 namespace {
 
 constexpr float OutputValue = 0.75f;
@@ -143,5 +145,7 @@ TEST(TerrainOutputs_InputLimits) {
         }
     }
 }
+
+} // namespace terrain_output_tests_file
 
 } // namespace rocks::terrain_material_test

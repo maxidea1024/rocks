@@ -242,9 +242,13 @@ struct SourceNode {
 
 // 노드의 핀 목록(입력·출력)이다.
 struct NodePins {
-    explicit NodePins(Allocator& allocator) noexcept : inputs(allocator), outputs(allocator) {
+    explicit NodePins(Allocator& allocator) noexcept
+        : collected(allocator), inputs(allocator), outputs(allocator) {
     }
 
+    // 노드 종류가 계산한 핀이다. inputs와 outputs의 표시 이름이 이 목록의 글자를 가리킬 수 있어
+    // 함께 둔다(PinList::AddWithName). 자리 노드에서는 비어 있다.
+    nodegraph::PinList collected;
     Array<nodegraph::PinDescriptor> inputs;
     Array<nodegraph::PinDescriptor> outputs;
 };
@@ -2454,14 +2458,13 @@ struct ExchangeMaterialGraphBuilder {
 
     // 노드의 핀 목록이다(정적 + 동적 — CollectPins).
     Result<void> CollectNodePins(usize slot, exchange_material_graph::NodePins& out) noexcept {
-        nodegraph::PinList pins(allocator);
         if (auto collected =
-                input.nodeTypes->CollectPins(document, Main(), Main().nodes[slot], pins);
+                input.nodeTypes->CollectPins(document, Main(), Main().nodes[slot], out.collected);
             !collected) {
             return collected;
         }
 
-        for (const nodegraph::PinDescriptor& pin : pins.View()) {
+        for (const nodegraph::PinDescriptor& pin : out.collected.View()) {
             Array<nodegraph::PinDescriptor>& side =
                 pin.direction == nodegraph::PinDirection::Input ? out.inputs : out.outputs;
             if (auto pushed = side.TryPushBack(pin); !pushed) {
