@@ -15,6 +15,8 @@
 #include "MaterialSceneSupply.h"
 #include "MaterialSceneShadowCache.h"
 #include "MaterialSceneTerrain.h"
+#include "MaterialSceneTerrainContent.h"
+#include "MaterialSceneTerrainWorld.h"
 #include "MaterialSceneSkyTimeSlice.h"
 #include "MaterialSceneVoxelRelight.h"
 #include "MaterialSceneViewModes.h"
@@ -13269,164 +13271,8 @@ void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
 // heightmap은 handle만 예약해 Pending으로 두었다가 TerrainSceneHeightmapFrame 앞에 잇는다(시간에
 // 기대지 않는 gate).
 constexpr render::RenderSceneId TerrainSceneId{47, 1, 0};
-constexpr uint32 TerrainSceneSubsectionQuads = 7;
-constexpr uint32 TerrainSceneSubsections = 2;
-constexpr uint32 TerrainSceneComponentQuads = TerrainSceneSubsectionQuads * TerrainSceneSubsections;
-constexpr uint32 TerrainSceneComponentGrid = 2;
-constexpr uint32 TerrainSceneHeightmapTexels =
-    (TerrainSceneSubsectionQuads + 1) * TerrainSceneSubsections;
-constexpr uint32 TerrainSceneHeightmapMips = 5;
-constexpr int32 TerrainSceneLastLod = 2;
-// local → world 배율(칸 하나와 높이 1 단위의 cm)과 지형 원점이다(카메라 앞 아래 — 화면 아래쪽).
-constexpr double TerrainSceneQuadSize = 50.0;
-const Vec3d TerrainSceneOrigin(200.0, -700.0, -350.0);
-// 높이 식(local 단위): 언덕 진폭·x·y 파수(칸마다 rad)와 x 방향 기울기다.
-constexpr double TerrainSceneHillHeight = 3.0;
-constexpr double TerrainSceneWaveX = 0.35;
-constexpr double TerrainSceneWaveY = 0.3;
-constexpr double TerrainSceneSlope = 0.08;
-// heightmap 16 bit 높이의 0 높이 값과 local 단위당 값이다(UE DecodePackedHeight — LANDSCAPE_ZSCALE
-// 1/128).
-constexpr double TerrainSceneHeightZero = 32768.0;
-constexpr double TerrainSceneHeightPerUnit = 128.0;
-constexpr double TerrainSceneHeightMax = 65535.0;
-// 법선 byte 부호화(n × 127.5 + 127.5)다.
-constexpr double TerrainSceneNormalHalfRange = 127.5;
 // 상한 초과 프레임의 지형 자료 원소 상한이다(LOD 블록만으로 넘는다).
 constexpr uint32 TerrainSceneDataLimitLow = 1;
-constexpr uint32 TerrainSceneHeightmapTexelBytes = 4;
-// 16 bit 높이를 나누는 아래 byte 마스크와 위 byte 자리다.
-constexpr uint32 TerrainSceneHeightLowMask = 0xFFu;
-constexpr uint32 TerrainSceneHeightHighShift = 8;
-
-// 지형 격자 좌표(칸 — 지형 원점부터)의 local 높이다.
-double TerrainSceneHeight(double x, double y) noexcept {
-    return TerrainSceneHillHeight * math::Sin(x * TerrainSceneWaveX) *
-               math::Cos(y * TerrainSceneWaveY) +
-           TerrainSceneSlope * x;
-}
-
-// local 법선이다(높이 식의 기울기 — 칸과 높이 단위가 같은 배율이다).
-Vec3d TerrainSceneNormal(double x, double y) noexcept {
-    const double dx = TerrainSceneHillHeight * TerrainSceneWaveX *
-                          math::Cos(x * TerrainSceneWaveX) * math::Cos(y * TerrainSceneWaveY) +
-                      TerrainSceneSlope;
-    const double dy = -TerrainSceneHillHeight * TerrainSceneWaveY *
-                      math::Sin(x * TerrainSceneWaveX) * math::Sin(y * TerrainSceneWaveY);
-    return Vec3d(-dx, -dy, 1.0).TryNormalize().Value();
-}
-
-uint8 TerrainSceneByte(double value) noexcept {
-    const double clamped = math::Clamp(math::Round(value), 0.0, 255.0);
-    return static_cast<uint8>(clamped);
-}
-
-// mip 한 축의 texel 번호를 component 안 칸 좌표로 바꾼다. subsectionVerts는 그 mip의 subsection
-// 정점 수(8 >> mip)다: LOD 정점 간격은 7 / (정점 수 − 1)칸이다(UE LOD 정점 배치). 정점이 하나뿐인
-// mip(그리지 않는 LOD)은 subsection 시작이다.
-double TerrainSceneMipCoord(uint32 texel, uint32 subsectionVerts) noexcept {
-    if (subsectionVerts <= 1) {
-        return subsectionVerts == 1 ? static_cast<double>(texel * TerrainSceneSubsectionQuads)
-                                    : 0.0;
-    }
-
-    const uint32 subsection = texel / subsectionVerts;
-    const uint32 vertex = texel % subsectionVerts;
-    return static_cast<double>(subsection * TerrainSceneSubsectionQuads) +
-           static_cast<double>(vertex) * static_cast<double>(TerrainSceneSubsectionQuads) /
-               static_cast<double>(subsectionVerts - 1);
-}
-
-graphics::TextureDesc TerrainSceneHeightmapDesc() noexcept {
-    graphics::TextureDesc desc;
-    desc.width = TerrainSceneHeightmapTexels;
-    desc.height = TerrainSceneHeightmapTexels;
-    desc.mipLevels = TerrainSceneHeightmapMips;
-    desc.format = graphics::PixelFormat::BGRA8Unorm;
-    desc.usage = graphics::TextureUsage::Sampled;
-    desc.sampler.addressU = graphics::AddressMode::Clamp;
-    desc.sampler.addressV = graphics::AddressMode::Clamp;
-    desc.sampler.addressW = graphics::AddressMode::Clamp;
-    return desc;
-}
-
-// component (cx, cy)의 heightmap mip 사슬이다(BGRA8 — B 법선 x, G 높이 아래 byte, R 높이 위 byte,
-// A 법선 y, 지형 2.2절). 이웃 component의 경계 정점은 같은 식을 같은 좌표에서 읽어 값이 같다.
-bool FillTerrainSceneHeightmap(uint32 cx, uint32 cy, Array<uint8>& out) noexcept {
-    const graphics::TextureDesc desc = TerrainSceneHeightmapDesc();
-    if (!out.TryResize(graphics::TextureDataBytes(desc))) {
-        return false;
-    }
-
-    usize at = 0;
-    for (uint32 mip = 0; mip < TerrainSceneHeightmapMips; ++mip) {
-        const uint32 size = TerrainSceneHeightmapTexels >> mip;
-        const uint32 subsectionVerts = size / TerrainSceneSubsections;
-        for (uint32 ty = 0; ty < size; ++ty) {
-            for (uint32 tx = 0; tx < size; ++tx) {
-                const double x = static_cast<double>(cx * TerrainSceneComponentQuads) +
-                                 TerrainSceneMipCoord(tx, subsectionVerts);
-                const double y = static_cast<double>(cy * TerrainSceneComponentQuads) +
-                                 TerrainSceneMipCoord(ty, subsectionVerts);
-                const double packed =
-                    math::Clamp(math::Round(TerrainSceneHeight(x, y) * TerrainSceneHeightPerUnit +
-                                            TerrainSceneHeightZero),
-                                0.0, TerrainSceneHeightMax);
-                const uint32 height = static_cast<uint32>(packed);
-                const Vec3d normal = TerrainSceneNormal(x, y);
-                out[at + 0] = TerrainSceneByte(normal.x * TerrainSceneNormalHalfRange +
-                                               TerrainSceneNormalHalfRange);
-                out[at + 1] = static_cast<uint8>(height & TerrainSceneHeightLowMask);
-                out[at + 2] = static_cast<uint8>(height >> TerrainSceneHeightHighShift);
-                out[at + 3] = TerrainSceneByte(normal.y * TerrainSceneNormalHalfRange +
-                                               TerrainSceneNormalHalfRange);
-                at += TerrainSceneHeightmapTexelBytes;
-            }
-        }
-    }
-
-    return at == out.Size();
-}
-
-// component (cx, cy)의 렌더 값이다(UE HeightmapScaleBias = (1/크기, 1/크기, 0, 0) — component마다
-// 제 heightmap).
-render::TerrainRenderDesc TerrainSceneDesc(uint32 cx, uint32 cy, render::RenderHandle heightmap,
-                                           Span<const render::RenderMaterialId> materials,
-                                           Span<const uint8> lodToMaterial) noexcept {
-    const double half = static_cast<double>(TerrainSceneComponentQuads) * 0.5;
-    const double centerX = static_cast<double>(cx * TerrainSceneComponentQuads) + half;
-    const Vec3d corner =
-        TerrainSceneOrigin + Vec3d(static_cast<double>(cx * TerrainSceneComponentQuads),
-                                   static_cast<double>(cy * TerrainSceneComponentQuads), 0.0) *
-                                 TerrainSceneQuadSize;
-    const double heightExtent = TerrainSceneHillHeight + TerrainSceneSlope * half;
-    render::TerrainRenderDesc desc;
-    desc.gridCoord = IntVec2(static_cast<int32>(cx), static_cast<int32>(cy));
-    desc.sectionBase = IntVec2(static_cast<int32>(cx * TerrainSceneComponentQuads),
-                               static_cast<int32>(cy * TerrainSceneComponentQuads));
-    desc.componentSizeQuads = TerrainSceneComponentQuads;
-    desc.subsectionSizeQuads = TerrainSceneSubsectionQuads;
-    desc.numSubsections = TerrainSceneSubsections;
-    desc.localToWorld =
-        Mat4d::Scale(Vec3d(TerrainSceneQuadSize, TerrainSceneQuadSize, TerrainSceneQuadSize)) *
-        Mat4d::Translation(corner);
-    desc.actorWorldPosition = TerrainSceneOrigin;
-    desc.localBounds.center = Vec3d(half, half, TerrainSceneSlope * centerX);
-    desc.localBounds.extent = Vec3d(half, half, heightExtent);
-    desc.localBounds.sphereRadius = desc.localBounds.extent.Length();
-    desc.bounds.origin = corner + desc.localBounds.center * TerrainSceneQuadSize;
-    desc.bounds.boxExtent = desc.localBounds.extent * TerrainSceneQuadSize;
-    desc.bounds.sphereRadius = desc.localBounds.sphereRadius * TerrainSceneQuadSize;
-    desc.heightmap = render::RenderTextureRef{heightmap.slot};
-    const float texel = 1.0f / static_cast<float>(TerrainSceneHeightmapTexels);
-    desc.heightmapScaleBias = Vec4(texel, texel, 0.0f, 0.0f);
-    desc.heightmapSize = IntVec2(static_cast<int32>(TerrainSceneHeightmapTexels),
-                                 static_cast<int32>(TerrainSceneHeightmapTexels));
-    desc.materials = materials;
-    desc.lodToMaterial = lodToMaterial;
-    desc.lastLodIndex = TerrainSceneLastLod;
-    return desc;
-}
 
 void RunTerrainScene(graphics::Device& device, Allocator& allocator,
                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
@@ -13686,6 +13532,39 @@ void RunTerrainScene(graphics::Device& device, Allocator& allocator,
 
     close();
 }
+
+#if SANDBOX_EDITOR_SOURCE
+// 장면 TW(MaterialSceneTerrainWorld.h)에 이 self-test의 장치·lane·쿠킹 콘텐츠를 넘긴다.
+void RunTerrainWorldContent(const char* name, graphics::Device& device, Allocator& allocator,
+                            render::RenderLane& lane, render::EngineRenderResources& resources,
+                            const render::EngineShaderHost& shaderHost, LoadedContent& content,
+                            config::ConfigContext& settings, StringView cookRoot,
+                            Array<render::RenderHandle>& removals) noexcept {
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    TerrainWorldSceneInput input;
+    input.name = name;
+    input.device = &device;
+    input.allocator = &allocator;
+    input.lane = &lane;
+    input.engineShaders = resources.Shaders();
+    input.projectShaders = resources.ProjectShaders();
+    input.slots = &shaderHost.SharedConstantSlots();
+    input.gpuDesc.screenSpaceReflectionQuality = 0;
+    input.gpuDesc.builtinResources = content.builtins;
+    input.gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    input.gpuDesc.irisNormal = content.irisNormal;
+    input.gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    input.gpuDesc.depthPrepass = true;
+    input.materialHooks = {&content, &TextureExtentOf};
+    // 엔진 기본 머티리얼이 늘 마지막이다.
+    input.defaultMaterial = materialAdds[materialAddCount - 1].desc;
+    input.settings = &settings;
+    input.cookRoot = cookRoot;
+    input.removals = &removals;
+    RunTerrainWorldScene(input, &Check);
+}
+#endif
 
 // 장면 SK(실시간 sky light capture 시간 분할 — 43.5e절 BW4)다: 대기와 대기 광원(해 — 장면 E의
 // 일곱째 프레임 광원)이 있는 실시간 capture sky만 있는 장면을 그린다(메시 없음 — sky 자원만 본다).
@@ -22845,6 +22724,18 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckTerrainScene(cachedTerrain, uncachedTerrain, &Check);
+            }
+
+            // 장면 TW(World 지형 — 지형 3.10.4절 TN4d, 45.4절 TNR1b4): World에서 만든 지형의 깊이가
+            // 직접 packet 지형과 같고 LOD 이음매에 틈이 없다.
+            if (testContent) {
+#if SANDBOX_EDITOR_SOURCE
+                RunTerrainWorldContent(name, device, allocator, lane, resources, cooked.Host(),
+                                       content, host.Context(), root.View(), removals);
+#else
+                printf("  [NOT RUN] %s scene TW: World terrain needs editor data (SandboxSource)\n",
+                       name);
+#endif
             }
 
             // 장면 SK(실시간 sky light capture 시간 분할 — 43.5e절 BW4): 한 바퀴 뒤 시간 분할

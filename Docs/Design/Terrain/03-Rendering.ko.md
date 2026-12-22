@@ -202,7 +202,15 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
   - 배치(prefab)로 펼친 지형은 태그를 내지 않는다. `encoded.nodes`에 들지 않고, 그 편집 데이터도 레벨에 저장되지 않는다(저장이 Warning을 남긴다 — `WarnExpandedLevelComponentData`). 지형 Actor는 레벨에 직접 놓는다.
 - Sandbox 장면은 두 가지다. 렌더러 장면 TR(desc를 직접 넣음)은 그대로 두고, World 장면은 `CreateTerrain`으로 만든 지형을 병합·렌더 자료 처리까지 거쳐 그린다. 같은 높이면 두 장면의 깊이가 같아야 한다.
   - World 장면은 편집 데이터와 TerrainTools(Developer)가 있어야 하므로 `SandboxSource`(같은 소스를 에디터 데이터로 빌드하는 Program 타깃)에서만 돈다. Game 타깃 `Sandbox`는 그 장면을 NOT RUN으로 알린다(쿠킹 게임의 렌더 자료는 TN12다).
-- 이음매 시험은 이웃 component `forcedLod` 0과 2에서 경계 틈 픽셀 0이다(렌더러 45.4절).
+  - **장면 TW(World 지형)의 구성.** self-test 장치마다 실행 넷과 그림 하나를 그린다. 실행마다 렌더러·연결·World를 새로 만들고 프레임 둘을 그려 둘째 프레임을 본다(시간에 기대지 않는다).
+    - World 쪽: 편집 World에 `RenderSceneSubsystem`·`TerrainWorldSubsystem`을 두고, `CreateTerrain` → `TerrainWorldMerge::Process` → `TerrainWorldRenderData::Process` → `World::Tick` → `RenderSceneConnection::BuildFrame` → 렌더러 순으로 간다. 렌더 자원은 엔진 기본 머티리얼만 답하는 시험 구현이다.
+    - 직접 쪽: 장면 TR과 같은 높이 식·`TerrainRenderDesc`를 packet에 바로 넣는다. 높이 식·heightmap·desc 만들기는 두 장면이 나눠 쓰는 파일로 옮긴다.
+    - (a) 깊이 비교: 두 쪽 모두 `forcedLod` 0, 같은 카메라다. 깊이 byte가 같고(D24면 깊이 24 bit), 지형 픽셀이 하한 이상이다. 법선과 거친 mip을 만드는 식이 서로 달라 색은 비교하지 않는다.
+    - (b) 이음매: 비스듬히 내려다보는 카메라로 화면을 지형으로 채우고 component `forcedLod`를 0과 2로 엇갈려 둔다. 깊이가 지우기 값인 픽셀이 0이고, 그린 LOD에 0과 2가 모두 있다.
+    - (c) 음성 대조: 직접 쪽 component마다 `lodGroupKey`를 다르게 둔다(이웃 LOD를 모른다). 같은 카메라에서 지우기 값 픽셀이 0보다 많아야 한다. (b)가 틈을 볼 수 있음을 확인하는 것이다.
+    - 네 실행 모두 둘째 프레임의 지형 그리기에 검정 fallback heightmap이 없다.
+    - 그림: 63 quad component 4 × 4 지형에 해·하늘 대기·실시간 capture sky light를 놓은 World를 그려 `TerrainWorld_<장치>.png`로 쿠킹 루트 옆(`HdriSky.png`와 같은 곳)에 쓴다. 사람이 볼 화면이고, 시험은 지형 픽셀이 단색이 아닌지만 본다.
+- 이음매 시험은 이웃 component `forcedLod` 0과 2에서 경계 틈 픽셀 0이다(렌더러 45.4절). 장면 TW의 (b)·(c)가 이것이다.
 
 #### 3.10.5 시험
 

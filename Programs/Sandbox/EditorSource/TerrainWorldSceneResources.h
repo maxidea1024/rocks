@@ -1,0 +1,104 @@
+#pragma once
+
+#include <Core/Error.h>
+#include <Core/Result.h>
+#include <Material/EngineMaterialIds.h>
+#include <Object/AssetId.h>
+#include <RenderData/RenderMaterialDesc.h>
+#include <WorldIntegration/Rendering/RenderSceneResources.h>
+
+namespace sandbox {
+
+// 장면 TW의 렌더 자원이다. 엔진 기본 머티리얼만 있고(늘 Ready) 나머지 요청은 NotFound다 — 장면에
+// 지형과 광원만 있어 다른 자원을 요청하지 않는다. defaultMaterial이 가리키는 값은 이 객체보다 오래
+// 산다.
+class TerrainWorldSceneResources final : public rocks::RenderSceneResources {
+public:
+    explicit TerrainWorldSceneResources(
+        const rocks::render::RenderMaterialDesc& defaultMaterial) noexcept
+        : defaultMaterial_(defaultMaterial) {
+    }
+
+    rocks::Result<void> AcquireMesh(const rocks::RenderMeshKey& mesh) noexcept override {
+        (void)mesh;
+        return rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);
+    }
+
+    void ReleaseMesh(const rocks::RenderMeshKey& mesh) noexcept override {
+        (void)mesh;
+    }
+
+    bool FindMesh(const rocks::RenderMeshKey& mesh,
+                  rocks::MeshRenderInfo& out) const noexcept override {
+        (void)mesh;
+        (void)out;
+        return false;
+    }
+
+    rocks::Result<void> AcquireMaterial(rocks::AssetId material) noexcept override {
+        return material == rocks::EngineDefaultSurfaceMaterialId
+                   ? rocks::Result<void>::Success()
+                   : rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);
+    }
+
+    void ReleaseMaterial(rocks::AssetId material) noexcept override {
+        (void)material;
+    }
+
+    bool FindMaterial(rocks::AssetId material,
+                      rocks::MaterialRenderInfo& out) const noexcept override {
+        if (material != rocks::EngineDefaultSurfaceMaterialId) {
+            return false;
+        }
+
+        out.state = rocks::MaterialRenderState::Ready;
+        out.desc = &defaultMaterial_;
+        return true;
+    }
+
+    rocks::Result<void> AcquireTexture(rocks::AssetId texture) noexcept override {
+        (void)texture;
+        return rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);
+    }
+
+    void ReleaseTexture(rocks::AssetId texture) noexcept override {
+        (void)texture;
+    }
+
+    bool FindTexture(rocks::AssetId texture,
+                     rocks::TextureRenderInfo& out) const noexcept override {
+        (void)texture;
+        (void)out;
+        return false;
+    }
+
+    rocks::Result<void> AcquireSparseVolumeTexture(rocks::AssetId svt) noexcept override {
+        (void)svt;
+        return rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);
+    }
+
+    void ReleaseSparseVolumeTexture(rocks::AssetId svt) noexcept override {
+        (void)svt;
+    }
+
+    bool
+    FindSparseVolumeTexture(rocks::AssetId svt,
+                            rocks::SparseVolumeTextureRenderInfo& out) const noexcept override {
+        (void)svt;
+        (void)out;
+        return false;
+    }
+
+    void NoteSparseVolumeTextureAddSent(rocks::AssetId svt) noexcept override {
+        (void)svt;
+    }
+
+    void NoteSparseVolumeTextureAddUnsent(rocks::AssetId svt) noexcept override {
+        (void)svt;
+    }
+
+private:
+    rocks::render::RenderMaterialDesc defaultMaterial_;
+};
+
+} // namespace sandbox
