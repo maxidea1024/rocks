@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 180(2026-12-22): 3.59.4절 AU10g3 세부 — 모듈 `SubtitleUi`, `SubtitleWidget`(이름 있는 자식 여섯·기본 트리), World마다 `SubtitleDisplaySubsystem`, 설정 `SubtitleUiSettings`, 실행 중 교체, viewport 글꼴 서비스 칸.
 - 개정 179(2026-12-22): 3.59절 리뷰 반영 — 대사 문맥을 다시 struct로(목소리는 Soft 참조·에셋 ID 비교, 하위 객체는 Details에서 편집할 수 없어 버림), voice를 받지 못한 재생도 자막을 띄우고 제때 끝냄, UE 근거 정정, 관찰자·의존·정렬 규칙 명시, 7장 차이 다섯 추가, 자막 CVar 이름은 `audio.subtitles.enabled`(콘솔 이름은 등록된 영역으로 시작한다), 항목이 빈 자막 목록은 자막이 없는 것으로 봄, 길이를 모르는 생성기 원본은 자막 때문에 voice 없이 남기지 않음.
 - 개정 178(2026-12-22): 3.59.3절 AU10g2 세부 — 코드 scene 일시정지와 묶인 항목의 시간, 조회 API, `Show`의 빈 handle, 끄고 켤 때, 들리지 않을 때 유지는 관찰자가 있는 scene만.
 - 개정 177(2026-12-22): 3.59.2절 대사 문맥을 하위 객체로 — `StructRefArray` 원소는 `ObjectRefArray`를 담지 못해(RMC2304) `DialogueContextMapping`을 struct에서 ROCKS_CLASS로 바꿈. `FindContext`·`SubtitleFor`가 Registry를 받음. 7장 차이 하나.

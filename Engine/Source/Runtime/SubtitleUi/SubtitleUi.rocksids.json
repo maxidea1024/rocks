@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::SubtitleUiSettings::widget",
+      "id": "b053f4d8638e494cabf1d6dc84269866",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SubtitleUiSettings",
+      "id": "021bfd11cd08484696832934c31e4ba4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SubtitleWidget",
+      "id": "ab6a3e681926407d8e17e18a76d2c8df",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}
