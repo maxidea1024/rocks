@@ -344,6 +344,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 부순다). 시작하지 못하면 에셋 문서를 열지 못한 채 계속한다(원인은 Error).
     ShellAssetEditing assetEditing(allocator, assets.Session(), levels.Session(),
                                    &extensions.AssetPreSave());
+    assetEditing.SetNotifications(&notifications);
     if (auto started = assetEditing.Start(); !started) {
         Log::Error(LogEditorFramework,
                    "Asset editing could not start ({Error}); asset windows cannot open",

@@ -50,6 +50,12 @@ constexpr TextLiteral AssetEditorOpenFailedText =
 constexpr TextLiteral AssetEditorSaveFailedText =
     Loc("AssetWindow.Error.Save", "The asset could not be saved ({Error}, {Diagnostic}).");
 
+// 재임포트가 함께 고쳐 먼저 저장해야 하는 다른 에셋이 실패했다(MeshEditor 10장 MXD20).
+constexpr TextLiteral AssetEditorSaveFirstFailedText =
+    Loc("AssetWindow.Error.SaveFirst",
+        "The asset could not be saved. {Other} must be saved first, but it could not be saved "
+        "({Error}, {Diagnostic}).");
+
 Text AssetEditorFailureText(const TextLiteral& pattern, ErrorCode error,
                             const AssetDiagnostic& diagnostic) noexcept {
     return Text::Format(pattern,
@@ -1245,11 +1251,30 @@ void ShellAssetEditors::Save(AssetId id) noexcept {
     }
 
     AssetDiagnostic failure;
-    if (auto saved = editing_.Save(id, &failure); !saved) {
-        Log::Error(LogEditorFramework, "The asset {Id} could not be saved ({Error}, {Diagnostic})",
-                   id, ErrorCodeName(saved.Error()), AssetDiagnosticName(failure.code));
-        ShowError(AssetEditorFailureText(AssetEditorSaveFailedText, saved.Error(), failure));
+    Array<AssetId> also(allocator_);
+    auto saved = editing_.Save(id, &failure, &also);
+    editing_.ReportAlsoSaved(id, also.View(), static_cast<bool>(saved));
+    if (saved) {
+        return;
     }
+
+    if (const StringView other = editing_.FailedFirstPath(id, failure); !other.IsEmpty()) {
+        Log::Error(
+            LogEditorFramework,
+            "The asset {Id} could not be saved because '{Other}', which must be saved first, "
+            "failed ({Error}, {Diagnostic})",
+            id, other, ErrorCodeName(saved.Error()), AssetDiagnosticName(failure.code));
+        ShowError(
+            Text::Format(AssetEditorSaveFirstFailedText,
+                         {{"Other", Text::FromValue(other)},
+                          {"Error", Text::FromValue(ErrorCodeName(saved.Error()))},
+                          {"Diagnostic", Text::FromValue(AssetDiagnosticName(failure.code))}}));
+        return;
+    }
+
+    Log::Error(LogEditorFramework, "The asset {Id} could not be saved ({Error}, {Diagnostic})", id,
+               ErrorCodeName(saved.Error()), AssetDiagnosticName(failure.code));
+    ShowError(AssetEditorFailureText(AssetEditorSaveFailedText, saved.Error(), failure));
 }
 
 bool ShellAssetEditors::CanSave(AssetId id) const noexcept {

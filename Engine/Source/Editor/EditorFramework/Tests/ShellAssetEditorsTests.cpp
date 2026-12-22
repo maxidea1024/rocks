@@ -49,6 +49,7 @@
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
@@ -2428,6 +2429,44 @@ TEST(ShellExitPrompts_OffersWhatWasApplied) {
     CHECK(scene.log.asks == 1);
     REQUIRE(scene.Press(SaveContentButton::DontSave));
     CHECK(scene.exits->IsExitConfirmed() && scene.Primary().closeRequested);
+}
+
+// 재임포트가 함께 저장하라고 한 패키지의 행은 이어져 있다(Docs/Design/MeshEditor 10.11절 5): 먼저
+// 저장할 행을 끄면 기다리는 행도 꺼지고, 기다리는 행을 켜면 먼저 저장할 행도 켜진다. 기다리는 행만
+// 끄는 것은 다른 행을 바꾸지 않는다.
+TEST(ShellExitPrompts_LinkedSaveRows) {
+    HostExitBench scene;
+    REQUIRE(scene.Start());
+    EditorPackageSet& set = scene.bench.scene.session.Packages();
+    const AssetId plain = FixedId(PlainHostId);
+    const AssetId graph = FixedId(GraphHostId);
+    REQUIRE(set.Open(plain));
+    EditorImportState state(scene.bench.env.allocator);
+    REQUIRE(set.CopyImportState(graph, state) && state.saveFirst.TryPushBack(plain) &&
+            set.SetImportState(graph, Move(state)) && set.MarkDirty(plain) && scene.MarkDirty());
+    CHECK(!scene.exits->RequestExit());
+    REQUIRE(scene.content->Dialog() != nullptr && scene.content->RowCount() == 2);
+
+    // 행은 집합 순서(id)다.
+    ui::CheckBox& first = *scene.content->RowCheck(0);
+    ui::CheckBox& waiting = *scene.content->RowCheck(1);
+    const auto toggle = [](ui::CheckBox& check) noexcept {
+        (void)check.SendKey(0, input::InputEvent::KeyDown(input::Key::Space));
+        (void)check.SendKey(0, input::InputEvent::KeyUp(input::Key::Space));
+    };
+    const auto chosen = [&](bool plainRow, bool graphRow) noexcept {
+        return (first.GetState() == ui::CheckState::Checked) == plainRow &&
+               (waiting.GetState() == ui::CheckState::Checked) == graphRow;
+    };
+    CHECK(chosen(true, true));
+    toggle(first);
+    CHECK(chosen(false, false));
+    toggle(waiting);
+    CHECK(chosen(true, true));
+    toggle(waiting);
+    CHECK(chosen(true, false));
+    REQUIRE(scene.Press(SaveContentButton::Save));
+    CHECK(!set.Find(plain)->dirty && set.Find(graph)->dirty && scene.exits->IsExitConfirmed());
 }
 
 // 치던 칸의 확정이 문서를 dirty로 만들면 그 끝내기에서 저장을 묻는다(dirty는 확정 뒤에 본다).

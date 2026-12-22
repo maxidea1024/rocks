@@ -656,6 +656,22 @@ public:
                  Array<EditorWarning>* warnings = nullptr, AssetDiagnostic* failure = nullptr,
                  AssetImportSourceCheck check = AssetImportSourceCheck::Content) noexcept;
 
+    // 열린 패키지 id의 메모리에 있는 임포트 기록으로 상태를 본다(Docs/Design/MeshEditor 10.11절 3).
+    // 저장하지 않은 재임포트(ReimportOpen)가 원본을 바꿨으면 디스크의 기록과 다르다. 결과와 원본
+    // 검사는 ImportStatus와 같다.
+    //
+    // 오류(failure 진단): Initialize 전 InvalidArgument, 열리지 않음 NotFound(진단 None), 기록
+    // 없음과 그 뒤는 ImportStatus와 같다. 실패하면 out은 정해지지 않는다.
+    //
+    // 사용 예:
+    //   AssetImportStatus status(allocator);
+    //   if (auto shown = service.OpenImportStatus(id, status, nullptr,
+    //                                             AssetImportSourceCheck::Presence); !shown) { ...
+    //                                             }
+    Result<void>
+    OpenImportStatus(AssetId id, AssetImportStatus& out, AssetDiagnostic* failure = nullptr,
+                     AssetImportSourceCheck check = AssetImportSourceCheck::Content) noexcept;
+
     // asset-fix-duplicate-id <path>: 같은 id 파일 둘 이상 가운데 path의 파일을 새 id로 다시 쓴다
     // (7.1절 17 A2e4b — EditorPackageSet::FixDuplicateId). 경로는 지금 이름이다(별칭으로 풀지
     // 않는다). 고아가 생기면 경고 OrphanedOutput.
@@ -783,6 +799,9 @@ private:
                                 Span<AssetImportResult> results, Array<EditorWarning>* warnings,
                                 AssetDiagnostic* failure, bool group,
                                 const OpenReimport* open = nullptr) noexcept;
+    // id의 임포트 기록 byte로 out을 채운다(ImportStatus·OpenImportStatus 공용 — 기록 읽기부터).
+    Result<void> FillImportStatus(AssetId id, Span<const uint8> bytes, AssetImportStatus& out,
+                                  AssetDiagnostic* failure, AssetImportSourceCheck check) noexcept;
     // 열린 채 재임포트의 끝이다(MeshEditor 10.10절 4·5): 출력의 임포트 상태와 저장 순서를 만들어
     // 한꺼번에 넣고 고친 패키지를 dirty로 둔다. 실패하면 아무것도 바꾸지 않는다.
     Result<void> CommitOpenReimport(ImportRun& run, Span<const AssetId> edited,

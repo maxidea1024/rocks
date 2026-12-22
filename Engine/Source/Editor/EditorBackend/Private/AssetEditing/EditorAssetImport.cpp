@@ -1,4 +1,5 @@
-#include <AssetDatabase/LogicalPath.h>
+#include "EditorAssetImportSupport.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -10,17 +11,6 @@
 namespace rocks::editor {
 
 namespace {
-
-// text를 논리 경로로 푼다. 규칙 위반은 report 진단 InvalidPath다.
-Result<LogicalPath> ParseImportPath(Allocator& allocator, StringView text,
-                                    AssetOperationReport& report) noexcept {
-    auto path = ParseLogicalPath(allocator, text);
-    if (!path && path.Error() == ErrorCode::InvalidArgument) {
-        report.diagnostic.code = AssetDiagnosticCode::InvalidPath;
-    }
-
-    return path;
-}
 
 // OS 경로의 마지막 확장자(점 없음)다. 파일 이름에 점이 없으면 빈 view다.
 StringView FileExtension(StringView file) noexcept {
@@ -39,7 +29,18 @@ StringView FileExtension(StringView file) noexcept {
     return StringView();
 }
 
-// 결과의 주 출력·추가 출력을 report에 옮긴다(경로는 imported, id는 ids — 주 출력 먼저).
+} // namespace
+
+Result<LogicalPath> ParseImportPath(Allocator& allocator, StringView text,
+                                    AssetOperationReport& report) noexcept {
+    auto path = ParseLogicalPath(allocator, text);
+    if (!path && path.Error() == ErrorCode::InvalidArgument) {
+        report.diagnostic.code = AssetDiagnosticCode::InvalidPath;
+    }
+
+    return path;
+}
+
 Result<void> TakeImportResult(AssetImportResult& result, AssetOperationReport& report,
                               Array<AssetId>* ids) noexcept {
     report.id = result.id;
@@ -70,8 +71,6 @@ Result<void> TakeImportResult(AssetImportResult& result, AssetOperationReport& r
 
     return Result<void>::Success();
 }
-
-} // namespace
 
 Result<void> EditorAssetSession::ChooseImporter(StringView sourceFile,
                                                 AssetImportTranslation& translation,

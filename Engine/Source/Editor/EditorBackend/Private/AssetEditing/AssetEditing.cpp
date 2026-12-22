@@ -524,21 +524,29 @@ void AssetEditing::SetDirty(AssetId package, bool dirty) noexcept {
 }
 
 bool AssetEditing::AutosaveBlocked() noexcept {
+    return started_ && !CheckIdle();
+}
+
+Result<void> AssetEditing::CheckIdle() const noexcept {
     if (!started_) {
-        return false;
+        return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (notifying_ != 0 || !History().CheckIdle()) {
-        return true;
+    if (notifying_ != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (auto idle = History().CheckIdle(); !idle) {
+        return idle;
     }
 
     for (const UniquePtr<AssetDocument>& document : documents_) {
         if (document->OpenDrags() != 0) {
-            return true;
+            return Result<void>::Failure(ErrorCode::Busy);
         }
     }
 
-    return false;
+    return Result<void>::Success();
 }
 
 Result<void> AssetEditing::CheckClose(Span<const AssetId> ids) noexcept {

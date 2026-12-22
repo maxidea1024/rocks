@@ -70,6 +70,18 @@ public:
         return editing_.History();
     }
 
+    const TransactionHistory& History() const noexcept {
+        return editing_.History();
+    }
+
+    // 여러 에셋을 한꺼번에 고치는 조작(열린 채 재임포트 — Docs/Design/MeshEditor 10.11절)을 지금
+    // 시작할 수 있는지다. 오류: 시작 전 NotReady, 문서 닫기 통지 중·기록부가 쉬지 않음(열린
+    // Transaction·적용·통지 중)·어느 문서에 끝나지 않은 명령 끌기가 있음 Busy.
+    //
+    // 사용 예:
+    //   if (auto idle = editing.CheckIdle(); !idle) { return idle; }
+    Result<void> CheckIdle() const noexcept;
+
     // 자동 저장 참여자다(19.7절): 시작했고 기록부가 쉬지 않거나(열린 Transaction·적용·통지 중)
     // 문서 닫기 통지 중이거나 어느 문서에 끝나지 않은 명령 끌기가 있으면 미룬다. 에셋 패키지는
     // 집합의 WriteCopy가 쓰므로 레벨을 갖지 않는다.
