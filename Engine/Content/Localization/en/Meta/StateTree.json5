@@ -4,9 +4,17 @@
   "culture": "en",
   "domain": "StateTree",
   "texts": {
+    "00124e30-87be-ba20-1776-2294d3f3352f": {
+      "source": "State Tree Compare Enum Condition",
+      "context": "rocks::StateTreeCompareEnumCondition DisplayName"
+    },
     "021d8f5a-2372-8653-3d1d-e5fe6db71f6f": {
       "source": "Delay Random Variance",
       "context": "rocks::StateTreeTransition::delayRandomVariance DisplayName"
+    },
+    "02ef4424-b587-c5f5-5024-a2033735462d": {
+      "source": "State Tree Override Tag",
+      "context": "rocks::StateTreeRunParallelStateTreeTask::stateTreeOverrideTag DisplayName"
     },
     "0358ce15-a98e-9ab9-662f-0cd250a19097": {
       "source": "Transition Handling Priority",
@@ -16,6 +24,22 @@
       "source": "Target",
       "context": "rocks::StateTreePropertyBinding::target DisplayName"
     },
+    "03d82510-8550-9142-3aa7-8708b17efab5": {
+      "source": "State Tree Enum Value Score Pair",
+      "context": "rocks::StateTreeEnumValueScorePair DisplayName"
+    },
+    "05e45f8b-bfcd-9f5e-d50d-8d10ab80d280": {
+      "source": "Invert",
+      "context": "rocks::StateTreeTagQueryCondition::invert DisplayName"
+    },
+    "06b0ba2d-a7aa-d6f7-f2ac-e6a767dc6ed7": {
+      "source": "Rotation",
+      "context": "rocks::StateTreeBreakTransformPropertyFunctionInstanceData::rotation DisplayName"
+    },
+    "07321844-b702-6057-5a05-79215a1b20b7": {
+      "source": "Instance",
+      "context": "rocks::StateTreeRandomCondition::instance DisplayName"
+    },
     "0780de07-9161-7ddb-90d0-be1927cd7f72": {
       "source": "Succeeds",
       "context": "rocks::StateTreeTaskCompletionCondition::Succeeds DisplayName"
@@ -24,13 +48,37 @@
       "source": "Evaluators",
       "context": "rocks::StateTree::evaluators DisplayName"
     },
+    "081417c7-3a15-769e-3d90-dcfe67caf2ac": {
+      "source": "Enum Type",
+      "context": "rocks::StateTreeEnumValueScorePairs::enumType DisplayName"
+    },
+    "0abfd787-bfa3-508d-a757-0e932ec918a5": {
+      "source": "Instance",
+      "context": "rocks::StateTreeDivideIntPropertyFunction::instance DisplayName"
+    },
+    "0b7f0700-18c4-6949-29da-8c39b41306bc": {
+      "source": "Parameters",
+      "context": "rocks::StateTreeRunParallelStateTreeTaskInstanceData::parameters DisplayName"
+    },
     "0b8311fa-4127-cde5-76d3-ea0622802c5d": {
       "source": "State Tree Ref Value Type",
       "context": "rocks::StateTreeRefValueType DisplayName"
     },
+    "0bb3ad5a-1968-8b0a-e229-557f488c4e83": {
+      "source": "State Tree Break Transform Property Function",
+      "context": "rocks::StateTreeBreakTransformPropertyFunction DisplayName"
+    },
     "0bbc257a-10db-f822-98ca-2970e2f9ee10": {
       "source": "Forced True",
       "context": "rocks::StateTreeConditionEvaluationMode::ForcedTrue DisplayName"
+    },
+    "0d89535b-b125-9b6d-090d-92448e16d8e4": {
+      "source": "Score",
+      "context": "rocks::StateTreeEnumValueScorePair::score DisplayName"
+    },
+    "0e58a981-8a19-6960-1d9b-cd44aa6f717a": {
+      "source": "State Tree Constant Consideration",
+      "context": "rocks::StateTreeConstantConsideration DisplayName"
     },
     "0f0e7663-6dc7-e62f-183e-f77ffa9ac48a": {
       "source": "Try Select Children in Order",
@@ -40,9 +88,21 @@
       "source": "Id",
       "context": "rocks::StateTreeNode::id DisplayName"
     },
+    "111fab12-3d98-10df-6237-9dabc88de193": {
+      "source": "Target",
+      "context": "rocks::StateTreeCompareDistanceConditionInstanceData::target DisplayName"
+    },
+    "1163ea31-10ca-f8ff-f99a-dd489509f755": {
+      "source": "Instance",
+      "context": "rocks::StateTreeObjectEqualsCondition::instance DisplayName"
+    },
     "117c7152-c4bb-7388-190b-c92d9738c645": {
       "source": "Array Index",
       "context": "rocks::StateTreeBindingSegment::arrayIndex DisplayName"
+    },
+    "11e9ae82-63e4-e660-6b28-882460651fa1": {
+      "source": "State Tree Compare Bool Condition",
+      "context": "rocks::StateTreeCompareBoolCondition DisplayName"
     },
     "12945812-a824-b848-ef73-1dad9201e33e": {
       "source": "Try Select Children with Highest Utility",
@@ -56,9 +116,29 @@
       "source": "Tasks Completion",
       "context": "rocks::StateTreeState::tasksCompletion DisplayName"
     },
+    "13904d26-5a19-dfc8-5458-84fe04ccc123": {
+      "source": "Instance",
+      "context": "rocks::StateTreeInvertFloatPropertyFunction::instance DisplayName"
+    },
+    "1520f4bc-3f2e-fb83-359a-30c980885f94": {
+      "source": "Right",
+      "context": "rocks::StateTreeCompareNameConditionInstanceData::right DisplayName"
+    },
+    "153ba529-0900-15fe-f199-26568350ccc7": {
+      "source": "State Tree Absolute Int Property Function",
+      "context": "rocks::StateTreeAbsoluteIntPropertyFunction DisplayName"
+    },
+    "15f73870-9325-4358-4141-a2be2fa58415": {
+      "source": "Tags",
+      "context": "rocks::StateTreeTagQueryConditionInstanceData::tags DisplayName"
+    },
     "166c6bc5-9846-d36d-306f-2224832de7ec": {
       "source": "Global Tasks",
       "context": "rocks::StateTree::globalTasks DisplayName"
+    },
+    "167425ba-3468-8116-d0ba-b6826a9c644c": {
+      "source": "Not Equal",
+      "context": "rocks::StateTreeComparisonOperator::NotEqual DisplayName"
     },
     "16fe2abc-1120-3223-0ffb-c21c7a61d8f6": {
       "source": "State Tree Condition Evaluation Mode",
@@ -92,9 +172,21 @@
       "source": "Tag",
       "context": "rocks::StateTreeState::tag DisplayName"
     },
+    "1d0a38cd-b798-20de-584d-a5143c94d53b": {
+      "source": "Source",
+      "context": "rocks::StateTreeCompareDistanceConditionInstanceData::source DisplayName"
+    },
     "1d202c2c-28ea-1319-c953-e58803d1ac18": {
       "source": "Int 64",
       "context": "rocks::StateTreeRefValueType::Int64 DisplayName"
+    },
+    "1d5e41ce-1c8b-349f-a315-59275284bc89": {
+      "source": "Object",
+      "context": "rocks::StateTreeObjectIsChildOfClassConditionInstanceData::object DisplayName"
+    },
+    "1dfb2c2e-b68c-66db-5e37-6efc0bc061ee": {
+      "source": "Tags",
+      "context": "rocks::StateTreeTagSetMatchConditionInstanceData::tags DisplayName"
     },
     "1e6dab1b-e55d-6a98-cea5-c8552dc3b915": {
       "source": "Succeeded",
@@ -104,6 +196,10 @@
       "source": "Parameters",
       "context": "rocks::StateTreeCompactParameters::parameters DisplayName"
     },
+    "1eb67bdd-560a-8987-5ed7-f604edeee12a": {
+      "source": "Enum Type",
+      "context": "rocks::StateTreeAnyEnum::enumType DisplayName"
+    },
     "1edc8aa1-5b07-ea38-3c89-e8a222ad6046": {
       "source": "Id",
       "context": "rocks::StateTreeStateLink::id DisplayName"
@@ -111,6 +207,14 @@
     "1ee7030f-51d9-e85e-7134-3c2181b000df": {
       "source": "State Tree Event",
       "context": "rocks::StateTreeEvent DisplayName"
+    },
+    "1ef8af5b-15e7-0733-a52a-d80238587e02": {
+      "source": "Input",
+      "context": "rocks::StateTreeSingleIntPropertyFunctionInstanceData::input DisplayName"
+    },
+    "1f0d95ae-1912-6aa2-f13b-980338680681": {
+      "source": "State Tree Boolean Not Property Function",
+      "context": "rocks::StateTreeBooleanNotPropertyFunction DisplayName"
     },
     "1f3f1bc8-b40e-9dc6-040a-dc87cde9d978": {
       "source": "Soft Object",
@@ -128,6 +232,10 @@
       "source": "Has Required Event to Enter",
       "context": "rocks::StateTreeState::hasRequiredEventToEnter DisplayName"
     },
+    "23f50616-62b7-8365-5d04-264efa387ed5": {
+      "source": "Min",
+      "context": "rocks::StateTreeMakeIntervalPropertyFunctionInstanceData::min DisplayName"
+    },
     "24d4fa21-aafa-f2fa-ee3b-c797d130f376": {
       "source": "Low",
       "context": "rocks::StateTreeTransitionPriority::Low DisplayName"
@@ -136,9 +244,33 @@
       "source": "Name",
       "context": "rocks::StateTreeRefValueType::Name DisplayName"
     },
+    "25952c49-90a5-60d2-4187-fc08fd4708ac": {
+      "source": "Instance",
+      "context": "rocks::StateTreeCompareNameCondition::instance DisplayName"
+    },
+    "25cf9eb3-a5fd-9934-df75-89f38f35f3c2": {
+      "source": "Input",
+      "context": "rocks::StateTreeBooleanNotOperationPropertyFunctionInstanceData::input DisplayName"
+    },
+    "2620a301-a753-0639-9afc-1cab10484e10": {
+      "source": "State Tree Add Float Property Function",
+      "context": "rocks::StateTreeAddFloatPropertyFunction DisplayName"
+    },
     "268923ee-be1c-64bf-27e3-934fbb94f1e6": {
       "source": "Linked",
       "context": "rocks::StateTreeStateType::Linked DisplayName"
+    },
+    "27945c3a-8531-97b4-f684-aeabff60365a": {
+      "source": "Comparison",
+      "context": "rocks::StateTreeCompareIntCondition::comparison DisplayName"
+    },
+    "2819a51e-dedc-91c2-efc0-83d926c76f84": {
+      "source": "Right",
+      "context": "rocks::StateTreeTagSingleMatchConditionInstanceData::right DisplayName"
+    },
+    "288111e9-90b2-3e40-97b3-ee6c6a895309": {
+      "source": "State Tree Run Parallel State Tree Task Instance Data",
+      "context": "rocks::StateTreeRunParallelStateTreeTaskInstanceData DisplayName"
     },
     "295133ac-12d2-45df-2614-970fec4c5f8b": {
       "source": "None",
@@ -147,6 +279,26 @@
     "29bc06bb-d403-f31d-8984-faf7eb881c34": {
       "source": "Any",
       "context": "rocks::StateTreeTaskCompletionType::Any DisplayName"
+    },
+    "2aad192c-11f9-f1c8-9abf-29b58b05e61a": {
+      "source": "Threshold",
+      "context": "rocks::StateTreeRandomConditionInstanceData::threshold DisplayName"
+    },
+    "2b1fad49-2c77-8652-e714-da12874bd20d": {
+      "source": "Instance",
+      "context": "rocks::StateTreeBreakTransformPropertyFunction::instance DisplayName"
+    },
+    "2b5aab06-bcba-b75d-2005-d0bf26c40ab4": {
+      "source": "State Tree Boolean and Property Function",
+      "context": "rocks::StateTreeBooleanAndPropertyFunction DisplayName"
+    },
+    "2c396c70-7706-b3eb-f151-4bcb6f018ceb": {
+      "source": "Left",
+      "context": "rocks::StateTreeObjectEqualsConditionInstanceData::left DisplayName"
+    },
+    "2c59d71a-6dbb-17fa-09a4-7d67718dc7db": {
+      "source": "Right",
+      "context": "rocks::StateTreeObjectEqualsConditionInstanceData::right DisplayName"
     },
     "2dd15dae-8c95-e416-36a5-cff3a2bb2d7e": {
       "source": "Next Selectable Sibling",
@@ -160,17 +312,69 @@
       "source": "State Tree Transition Type",
       "context": "rocks::StateTreeTransitionType DisplayName"
     },
+    "307cc41c-dcb2-e041-1c13-6bc6086c9ae2": {
+      "source": "Instance",
+      "context": "rocks::StateTreeEnumInputConsideration::instance DisplayName"
+    },
+    "322c7014-d43d-76c0-acb5-0c3824a7ca2b": {
+      "source": "Instance",
+      "context": "rocks::StateTreeInvertIntPropertyFunction::instance DisplayName"
+    },
+    "32ee0faf-746b-ee31-9a76-d61bd99122e3": {
+      "source": "Parameters",
+      "context": "rocks::StateTreeReference::parameters DisplayName"
+    },
+    "33a60753-732e-1fab-c451-dec1b6e044ce": {
+      "source": "Value",
+      "context": "rocks::StateTreeAnyEnum::value DisplayName"
+    },
+    "33c022b2-a202-20cd-b79e-7187576f593f": {
+      "source": "State Tree Enum Input Consideration",
+      "context": "rocks::StateTreeEnumInputConsideration DisplayName"
+    },
+    "33d398a1-2085-21ae-3a18-3ef99c8e40ee": {
+      "source": "Instance",
+      "context": "rocks::StateTreeObjectIsChildOfClassCondition::instance DisplayName"
+    },
+    "34f7d6e8-c446-813c-410a-694a1f7ea077": {
+      "source": "Instance",
+      "context": "rocks::StateTreeSubtractFloatPropertyFunction::instance DisplayName"
+    },
     "35232925-65f4-0f4f-ffe4-8792f345abc3": {
       "source": "Considerations",
       "context": "rocks::StateTreeState::considerations DisplayName"
+    },
+    "35c4d7d6-82c9-d87a-08dd-a0b9cd582645": {
+      "source": "Class Type",
+      "context": "rocks::StateTreeObjectIsChildOfClassConditionInstanceData::classType DisplayName"
     },
     "363fa59a-d349-6f55-083e-b201d88b8fba": {
       "source": "Parameters",
       "context": "rocks::StateTreeState::parameters DisplayName"
     },
+    "368c98e8-81b7-fd62-4479-893980f006e2": {
+      "source": "Instance",
+      "context": "rocks::StateTreeTagSingleMatchCondition::instance DisplayName"
+    },
     "36d4530f-51a0-b8fe-190f-66f498ee5f33": {
       "source": "Copy Parameter Bindings on Tick",
       "context": "rocks::StateTreeState::copyParameterBindingsOnTick DisplayName"
+    },
+    "380713c2-591b-4f37-c747-da318d61afd6": {
+      "source": "Parameter Overrides",
+      "context": "rocks::StateTreeReference::parameterOverrides DisplayName"
+    },
+    "395bb7b5-1f9d-28ef-8276-b79ff4c67bb3": {
+      "source": "Copy Parameters on Tick",
+      "context": "rocks::StateTreeRunParallelStateTreeTask::copyParametersOnTick DisplayName"
+    },
+    "396b9ac5-4e54-3571-adf8-141c5df64615": {
+      "source": "Right",
+      "context": "rocks::StateTreeIntCombinationPropertyFunctionInstanceData::right DisplayName"
+    },
+    "39bff20c-0fd7-e950-3665-7926dc5432d7": {
+      "source": "State Tree Divide Int Property Function",
+      "context": "rocks::StateTreeDivideIntPropertyFunction DisplayName"
     },
     "3a0893b7-2c4d-ba91-0796-888b53ee5243": {
       "source": "Class",
@@ -188,9 +392,17 @@
       "source": "Next State",
       "context": "rocks::StateTreeTransitionType::NextState DisplayName"
     },
+    "3e28e376-f9d3-ad9d-ec76-b6f7f63576f0": {
+      "source": "Left",
+      "context": "rocks::StateTreeFloatCombinationPropertyFunctionInstanceData::left DisplayName"
+    },
     "4115785e-e47f-3582-cbbf-db66e9942fad": {
       "source": "Consume Event on Select",
       "context": "rocks::StateTreeEventDesc::consumeEventOnSelect DisplayName"
+    },
+    "4169b36b-6162-9d1a-44da-58d20c63202e": {
+      "source": "Input Range",
+      "context": "rocks::StateTreeFloatInputConsiderationInstanceData::interval DisplayName"
     },
     "41ff8984-86bc-af55-d4c8-29bd8158932d": {
       "source": "Parameters Id",
@@ -208,6 +420,18 @@
       "source": "State Tree Parameter Ref",
       "context": "rocks::StateTreeParameterRef DisplayName"
     },
+    "44512620-5181-59bc-6d87-9f044d7589b9": {
+      "source": "State Tree Add Int Property Function",
+      "context": "rocks::StateTreeAddIntPropertyFunction DisplayName"
+    },
+    "457f813a-5510-3674-549b-b5565f946952": {
+      "source": "State Tree Break Transform Property Function Instance Data",
+      "context": "rocks::StateTreeBreakTransformPropertyFunctionInstanceData DisplayName"
+    },
+    "475b1a1d-ae24-6ad7-457a-87e1f11c7e7c": {
+      "source": "State Tree Any Enum",
+      "context": "rocks::StateTreeAnyEnum DisplayName"
+    },
     "4894dca7-bfcf-c91b-153b-7c4c1fab3d0a": {
       "source": "Type",
       "context": "rocks::StateTreeState::type DisplayName"
@@ -224,6 +448,10 @@
       "source": "Parameter Overrides",
       "context": "rocks::StateTreeState::parameterOverrides DisplayName"
     },
+    "4ac902a6-bd37-9aa1-a13f-e26b81b80d13": {
+      "source": "State Tree Tag Set Match Condition",
+      "context": "rocks::StateTreeTagSetMatchCondition DisplayName"
+    },
     "4b08ab2b-6ac1-9c36-e067-7a1ad62e9ba8": {
       "source": "State",
       "context": "Category State"
@@ -232,13 +460,69 @@
       "source": "Medium",
       "context": "rocks::StateTreeTransitionPriority::Medium DisplayName"
     },
+    "4cbcb3b6-c2f2-b4a9-b265-8778c13be8d6": {
+      "source": "State Tree Object Equals Condition Instance Data",
+      "context": "rocks::StateTreeObjectEqualsConditionInstanceData DisplayName"
+    },
+    "4d6e9593-09e3-f770-9e67-4ce7580dc077": {
+      "source": "Copy Parameters on Exit State",
+      "context": "rocks::StateTreeRunParallelStateTreeTask::copyParametersOnExitState DisplayName"
+    },
+    "4d9306ed-e715-d7c0-0144-3c64800ae073": {
+      "source": "State Tree Boolean Operation Property Function Instance Data",
+      "context": "rocks::StateTreeBooleanOperationPropertyFunctionInstanceData DisplayName"
+    },
+    "4e691e65-a658-467b-2026-84635467e2f4": {
+      "source": "Invert",
+      "context": "rocks::StateTreeCompareIntCondition::invert DisplayName"
+    },
+    "4e6ed247-848e-7873-ffd8-c1b8d63051d1": {
+      "source": "State Tree Invert Float Property Function",
+      "context": "rocks::StateTreeInvertFloatPropertyFunction DisplayName"
+    },
+    "4e806ffc-bbf3-ba65-0399-d4934b1a2761": {
+      "source": "Instance",
+      "context": "rocks::StateTreeAbsoluteFloatPropertyFunction::instance DisplayName"
+    },
     "508198d1-7206-91c7-b0b4-2b9f0150d321": {
       "source": "State Tree Property Function",
       "context": "rocks::StateTreePropertyFunction DisplayName"
     },
+    "5183d202-3be0-f97b-8d08-515ad1cff587": {
+      "source": "State Tree Boolean Not Operation Property Function Instance Data",
+      "context": "rocks::StateTreeBooleanNotOperationPropertyFunctionInstanceData DisplayName"
+    },
+    "523ad1c5-2593-ca86-d02c-386fce7d68ad": {
+      "source": "Input",
+      "context": "rocks::StateTreeFloatInputConsiderationInstanceData::input DisplayName"
+    },
+    "52401a51-6f41-c701-dfed-2e9531eab885": {
+      "source": "State Tree Tag Single Match Condition Instance Data",
+      "context": "rocks::StateTreeTagSingleMatchConditionInstanceData DisplayName"
+    },
+    "52cd22fc-d25e-85a3-b8b2-d08aa525d1c1": {
+      "source": "Less",
+      "context": "rocks::StateTreeComparisonOperator::Less DisplayName"
+    },
+    "530af067-b127-1c37-dab1-7e3f8b6e7544": {
+      "source": "Invert",
+      "context": "rocks::StateTreeObjectEqualsCondition::invert DisplayName"
+    },
     "5392ff21-d1ca-514f-e2db-9f1e74f5de89": {
       "source": "Int 16",
       "context": "rocks::StateTreeRefValueType::Int16 DisplayName"
+    },
+    "53c7075a-5853-e1d7-558a-76c282316887": {
+      "source": "State Tree Make Interval Property Function",
+      "context": "rocks::StateTreeMakeIntervalPropertyFunction DisplayName"
+    },
+    "54394d70-ef6a-7bc3-1f97-7d67f0a327c4": {
+      "source": "State Tree Float Input Consideration Instance Data",
+      "context": "rocks::StateTreeFloatInputConsiderationInstanceData DisplayName"
+    },
+    "54810ffb-73d7-cfb2-dad6-40b71385f90e": {
+      "source": "State Tree Object Equals Condition",
+      "context": "rocks::StateTreeObjectEqualsCondition DisplayName"
     },
     "55414541-244d-459a-74fd-7a6a8914569e": {
       "source": "State Tree State Change Type",
@@ -260,13 +544,45 @@
       "source": "Failed",
       "context": "rocks::StateTreeFinishTaskType::Failed DisplayName"
     },
+    "58133d25-fd08-d521-6a9c-c7eba3bcca0d": {
+      "source": "Equal",
+      "context": "rocks::StateTreeComparisonOperator::Equal DisplayName"
+    },
+    "5961b9b8-2bec-7c25-187e-f5b1a794278e": {
+      "source": "Instance",
+      "context": "rocks::StateTreeObjectIsValidCondition::instance DisplayName"
+    },
+    "5a524052-4ca9-a771-b9ba-6283f0f485a7": {
+      "source": "State Tree Delay Task",
+      "context": "rocks::StateTreeDelayTask DisplayName"
+    },
     "5ad7aa70-6edd-083c-f170-0f1372a6d763": {
       "source": "Float 32",
       "context": "rocks::StateTreeRefValueType::Float32 DisplayName"
     },
+    "5bf39f35-1917-d1c1-b609-51c137b5c835": {
+      "source": "State Tree Float Input Consideration",
+      "context": "rocks::StateTreeFloatInputConsideration DisplayName"
+    },
+    "5cb6ec53-91c4-3493-5e45-dd9b5beef64e": {
+      "source": "Asset",
+      "context": "rocks::StateTreeReference::asset DisplayName"
+    },
+    "5def53cc-4cca-a71b-2983-30fe953b2555": {
+      "source": "Result",
+      "context": "rocks::StateTreeBooleanNotOperationPropertyFunctionInstanceData::result DisplayName"
+    },
     "5e61f3fc-02d2-0183-2023-59e7b6149b5f": {
       "source": "Copy",
       "context": "rocks::StateTreeExpressionOperand::Copy DisplayName"
+    },
+    "5f5f665d-4298-a0e1-cd1a-9098419c1191": {
+      "source": "Invert",
+      "context": "rocks::StateTreeCompareFloatCondition::invert DisplayName"
+    },
+    "6012ce99-e419-08f4-1f54-10554d1f728e": {
+      "source": "State Tree Make Interval Property Function Instance Data",
+      "context": "rocks::StateTreeMakeIntervalPropertyFunctionInstanceData DisplayName"
     },
     "603acb22-567e-c185-efaf-85e0a660d29c": {
       "source": "Running",
@@ -276,9 +592,17 @@
       "source": "Fails",
       "context": "rocks::StateTreeTaskCompletionCondition::Fails DisplayName"
     },
+    "6102961e-774d-fc16-eea7-4526be6c03c8": {
+      "source": "State Tree Comparison Operator",
+      "context": "rocks::StateTreeComparisonOperator DisplayName"
+    },
     "61bbcffa-7b72-126e-846c-d5d3ec29167e": {
       "source": "Tag",
       "context": "rocks::StateTreeEventDesc::tag DisplayName"
+    },
+    "62a33b0a-0917-15cc-5f32-b808be833bf0": {
+      "source": "Instance",
+      "context": "rocks::StateTreeDivideFloatPropertyFunction::instance DisplayName"
     },
     "63569f4c-b3e7-cf4f-2697-0a94a69828fa": {
       "source": "None",
@@ -288,9 +612,29 @@
       "source": "Next Selectable Parent",
       "context": "rocks::StateTreeTransitionType::NextSelectableParent DisplayName"
     },
+    "63a801bf-ccb7-6e36-05cc-730f5e9ff0a0": {
+      "source": "Right",
+      "context": "rocks::StateTreeCompareEnumConditionInstanceData::right DisplayName"
+    },
+    "650f3c46-0d4b-2a4c-1832-91ab366cdb99": {
+      "source": "Enum Value Score Pairs",
+      "context": "rocks::StateTreeEnumInputConsideration::enumValueScorePairs DisplayName"
+    },
     "656df6d9-3979-b09f-e748-9cecd6a51cc0": {
       "source": "Id",
       "context": "rocks::StateTreeTransition::id DisplayName"
+    },
+    "65ce26ae-7ae7-9cfa-2727-cf102df06d49": {
+      "source": "Result",
+      "context": "rocks::StateTreeBooleanOperationPropertyFunctionInstanceData::result DisplayName"
+    },
+    "66d4bf96-ec97-a2c6-c3f7-de4739353173": {
+      "source": "Right",
+      "context": "rocks::StateTreeFloatCombinationPropertyFunctionInstanceData::right DisplayName"
+    },
+    "66efc01f-0b70-8a2e-cbf4-acb03fe3e3a7": {
+      "source": "Input",
+      "context": "rocks::StateTreeSingleFloatPropertyFunctionInstanceData::input DisplayName"
     },
     "67728c12-beb1-e5b8-95b2-edc7d7c0fa65": {
       "source": "Delegate Listener",
@@ -308,6 +652,14 @@
       "source": "State",
       "context": "rocks::StateTreeStateType::State DisplayName"
     },
+    "68a941c1-c36f-20fb-3432-f10c71fcd1c9": {
+      "source": "Instance",
+      "context": "rocks::StateTreeSubtractIntPropertyFunction::instance DisplayName"
+    },
+    "69393392-14fc-f981-7bdb-56e8c9935549": {
+      "source": "State Tree Float Combination Property Function Instance Data",
+      "context": "rocks::StateTreeFloatCombinationPropertyFunctionInstanceData DisplayName"
+    },
     "695df362-a2e1-f2da-e9db-7f6ba8067683": {
       "source": "State Tree Consideration",
       "context": "rocks::StateTreeConsideration DisplayName"
@@ -320,6 +672,10 @@
       "source": "State Tree Selection Fallback",
       "context": "rocks::StateTreeSelectionFallback DisplayName"
     },
+    "6c5b1648-3feb-437f-11a4-5b180b2063f4": {
+      "source": "Exact Match",
+      "context": "rocks::StateTreeTagSetMatchCondition::exactMatch DisplayName"
+    },
     "6c7772fd-a3e7-6075-6cbd-06573d70ef54": {
       "source": "On State Failed",
       "context": "rocks::StateTreeTransitionTrigger::OnStateFailed DisplayName"
@@ -327,6 +683,10 @@
     "6f5e0409-3d14-3bd6-8a32-8d63852c45a7": {
       "source": "Schema",
       "context": "rocks::StateTree::schema DisplayName"
+    },
+    "6fd5559b-4d9d-9ffa-aa4b-b7a39d9c449b": {
+      "source": "Instance",
+      "context": "rocks::StateTreeAddIntPropertyFunction::instance DisplayName"
     },
     "720f55ed-ab41-b67e-c668-31310aa86c42": {
       "source": "State Tree State Link",
@@ -340,6 +700,26 @@
       "source": "Try Select Children at Random Weighted by Utility",
       "context": "rocks::StateTreeStateSelectionBehavior::TrySelectChildrenAtRandomWeightedByUtility DisplayName"
     },
+    "752a327e-62bf-5ae6-fdbb-93109fcf5d2b": {
+      "source": "State Tree Subtract Float Property Function",
+      "context": "rocks::StateTreeSubtractFloatPropertyFunction DisplayName"
+    },
+    "75424aec-2778-077c-5ce1-03e66b36816e": {
+      "source": "Exact Match",
+      "context": "rocks::StateTreeTagMatchCondition::exactMatch DisplayName"
+    },
+    "760c10e1-bbc1-e4de-0751-94d0c3a121f0": {
+      "source": "Instance",
+      "context": "rocks::StateTreeAbsoluteIntPropertyFunction::instance DisplayName"
+    },
+    "76a07130-0d20-fdfe-79fe-ae9778428543": {
+      "source": "State Tree Compare Float Condition Instance Data",
+      "context": "rocks::StateTreeCompareFloatConditionInstanceData DisplayName"
+    },
+    "7748f5cd-7314-fb95-2731-76a048fe59f4": {
+      "source": "State Tree Compare Bool Condition Instance Data",
+      "context": "rocks::StateTreeCompareBoolConditionInstanceData DisplayName"
+    },
     "783a6acd-afec-9529-800c-08d24d531312": {
       "source": "State Tree Binding Segment",
       "context": "rocks::StateTreeBindingSegment DisplayName"
@@ -352,6 +732,10 @@
       "source": "Critical",
       "context": "rocks::StateTreeTransitionPriority::Critical DisplayName"
     },
+    "7ec4d054-5d52-9a3f-67df-2b7e24a1a2bd": {
+      "source": "State Tree Multiply Float Property Function",
+      "context": "rocks::StateTreeMultiplyFloatPropertyFunction DisplayName"
+    },
     "7f613163-c1c9-aff7-0d41-d204ebfc9d42": {
       "source": "Weight",
       "context": "rocks::StateTreeState::weight DisplayName"
@@ -359,6 +743,10 @@
     "80532476-4a47-db5b-0811-493ed9e41b38": {
       "source": "State Tree Transition Priority",
       "context": "rocks::StateTreeTransitionPriority DisplayName"
+    },
+    "80566c3e-1922-7d3a-901d-3bda98414cb0": {
+      "source": "Invert",
+      "context": "rocks::StateTreeCompareNameCondition::invert DisplayName"
     },
     "80c3e5bf-5af5-1959-a7f4-8b0eaa3e7e34": {
       "source": "Global Tasks Completion",
@@ -368,13 +756,33 @@
       "source": "Reactivate Target State",
       "context": "rocks::StateTreeTransition::reactivateTargetState DisplayName"
     },
+    "82dc8fa9-f233-02ef-24ce-b5d26abe6e32": {
+      "source": "State Tree Reference",
+      "context": "rocks::StateTreeReference DisplayName"
+    },
     "82dddfdd-d7ee-7e0c-2d72-cd11243ba984": {
       "source": "Binding",
       "context": "Category Binding"
     },
+    "82fd2f47-7da7-e891-c82a-7c063b2151bf": {
+      "source": "Match Type",
+      "context": "rocks::StateTreeTagSetMatchCondition::matchType DisplayName"
+    },
+    "83007229-be82-4b27-78e7-6b596868ae3f": {
+      "source": "Other Tags",
+      "context": "rocks::StateTreeTagSetMatchConditionInstanceData::otherTags DisplayName"
+    },
     "8300d4b9-b37e-8133-4316-94b3454d97d1": {
       "source": "State Tree Binding Path",
       "context": "rocks::StateTreeBindingPath DisplayName"
+    },
+    "83167951-7361-723e-2d48-d9fe86c2b7cc": {
+      "source": "State Tree Boolean or Property Function",
+      "context": "rocks::StateTreeBooleanOrPropertyFunction DisplayName"
+    },
+    "8369b94c-a816-e796-16c8-1479367e2262": {
+      "source": "Invert",
+      "context": "rocks::StateTreeTagSingleMatchCondition::invert DisplayName"
     },
     "83d73d85-6e17-49d2-255b-22c3c81bc8b1": {
       "source": "Forced False",
@@ -384,9 +792,21 @@
       "source": "Expression Operand",
       "context": "rocks::StateTreeConsideration::expressionOperand DisplayName"
     },
+    "845b7ed9-9d9f-cd1e-047f-c9a3a1633c81": {
+      "source": "State Tree Single Int Property Function Instance Data",
+      "context": "rocks::StateTreeSingleIntPropertyFunctionInstanceData DisplayName"
+    },
     "8671ca9d-3413-ef3e-5617-1f3552bc0165": {
       "source": "Check Prerequisites when Activating Child Directly",
       "context": "rocks::StateTreeState::checkPrerequisitesWhenActivatingChildDirectly DisplayName"
+    },
+    "869579d3-a06e-110d-8d7b-3dfef5fc6070": {
+      "source": "Right",
+      "context": "rocks::StateTreeCompareIntConditionInstanceData::right DisplayName"
+    },
+    "878ce8b2-c2b2-8a2f-1482-1874f4850bf6": {
+      "source": "State Tree Tag Set Match Condition Instance Data",
+      "context": "rocks::StateTreeTagSetMatchConditionInstanceData DisplayName"
     },
     "87c9d500-428a-776f-e6da-f01acb575413": {
       "source": "Payload Type",
@@ -400,6 +820,18 @@
       "source": "Children",
       "context": "rocks::StateTreeState::children DisplayName"
     },
+    "88fe212f-9e25-efee-d20c-75c74a1c125a": {
+      "source": "State Tree Compare Name Condition Instance Data",
+      "context": "rocks::StateTreeCompareNameConditionInstanceData DisplayName"
+    },
+    "89832452-b908-0ce1-8fd2-25b57b5c582e": {
+      "source": "Translation",
+      "context": "rocks::StateTreeMakeTransformPropertyFunctionInstanceData::translation DisplayName"
+    },
+    "8b02f2ef-e815-5985-7581-5dcbb88a0ace": {
+      "source": "State Tree",
+      "context": "rocks::StateTreeRunParallelStateTreeTask::stateTree DisplayName"
+    },
     "8cc7f899-4e03-4c4d-a777-f7825fc54e51": {
       "source": "State Tree Expression Operand",
       "context": "rocks::StateTreeExpressionOperand DisplayName"
@@ -411,6 +843,18 @@
     "8dbed8a9-52d0-514a-e044-92d2ceeed3d5": {
       "source": "Multiply",
       "context": "rocks::StateTreeExpressionOperand::Multiply DisplayName"
+    },
+    "8e032fc0-39b6-41da-ff70-b38b6b112619": {
+      "source": "Tag",
+      "context": "rocks::StateTreeTagMatchConditionInstanceData::tag DisplayName"
+    },
+    "8e03a3f5-ce83-0c5e-c9f7-fad4b435a0a8": {
+      "source": "Instance",
+      "context": "rocks::StateTreeAddFloatPropertyFunction::instance DisplayName"
+    },
+    "8e2db8e9-1c7d-a0fc-e7f6-03bdbbacd09f": {
+      "source": "Tags",
+      "context": "rocks::StateTreeTagMatchConditionInstanceData::tags DisplayName"
     },
     "8f55c43f-4074-8b1a-1f85-d770255db7b7": {
       "source": "Try Select Children at Random",
@@ -424,6 +868,18 @@
       "source": "UInt 64",
       "context": "rocks::StateTreeRefValueType::UInt64 DisplayName"
     },
+    "90ab1b84-a0f4-0ac7-d26d-53e7441c1549": {
+      "source": "Left",
+      "context": "rocks::StateTreeCompareNameConditionInstanceData::left DisplayName"
+    },
+    "93b32f8f-2c5c-0c81-bff6-25a794f64759": {
+      "source": "Instance",
+      "context": "rocks::StateTreeCompareBoolCondition::instance DisplayName"
+    },
+    "946cd61d-40a9-698f-ecc4-34bebc54b4e2": {
+      "source": "Value",
+      "context": "rocks::StateTreeEnumValueScorePair::value DisplayName"
+    },
     "9478c10c-00f0-c83f-cd6b-4f8887bfe34c": {
       "source": "None",
       "context": "rocks::StateTreeTaskCompletionCondition::None DisplayName"
@@ -436,13 +892,37 @@
       "source": "State Tree Task Completion Type",
       "context": "rocks::StateTreeTaskCompletionType DisplayName"
     },
+    "95b795c8-9504-2940-5cc8-ddc5bca8b9f6": {
+      "source": "Instance",
+      "context": "rocks::StateTreeBooleanAndPropertyFunction::instance DisplayName"
+    },
+    "95f913d1-d5a9-ee68-cc33-b32c5a92e799": {
+      "source": "Invert",
+      "context": "rocks::StateTreeCompareBoolCondition::invert DisplayName"
+    },
     "972f2ea7-8f45-8b8b-5901-4164704e4ec4": {
       "source": "Optional",
       "context": "rocks::StateTreeParameterRef::optional DisplayName"
     },
+    "974ce45e-0ec0-9086-bec6-10564eb2fe50": {
+      "source": "State Tree Enum Input Consideration Instance Data",
+      "context": "rocks::StateTreeEnumInputConsiderationInstanceData DisplayName"
+    },
+    "97ea7549-20d6-f192-9f3e-57d6268db3db": {
+      "source": "Transform",
+      "context": "rocks::StateTreeMakeTransformPropertyFunctionInstanceData::transform DisplayName"
+    },
     "97f38733-fdee-2125-6beb-bb9a599afdc0": {
       "source": "Evaluation Mode",
       "context": "rocks::StateTreeCondition::evaluationMode DisplayName"
+    },
+    "98634b0b-8db3-42c6-b185-94daa632db2c": {
+      "source": "Instance",
+      "context": "rocks::StateTreeBooleanOrPropertyFunction::instance DisplayName"
+    },
+    "992d560e-78ad-aca1-35f7-ea4f76a1d1b0": {
+      "source": "Instance",
+      "context": "rocks::StateTreeCompareEnumCondition::instance DisplayName"
     },
     "99ac24a4-86be-fde9-ca05-0b34072feada": {
       "source": "Failed",
@@ -452,6 +932,14 @@
       "source": "Is Array",
       "context": "rocks::StateTreeParameterRef::isArray DisplayName"
     },
+    "99c5d10b-acf3-e7da-f98f-c12ab09e1c59": {
+      "source": "Distance",
+      "context": "rocks::StateTreeCompareDistanceConditionInstanceData::distance DisplayName"
+    },
+    "99df57f3-69ca-35e1-1363-ba9a13b8fd10": {
+      "source": "Object",
+      "context": "rocks::StateTreeObjectIsValidConditionInstanceData::object DisplayName"
+    },
     "9a3eff0a-8131-00d4-4829-901b43ddddf7": {
       "source": "Failed",
       "context": "rocks::StateTreeTransitionType::Failed DisplayName"
@@ -460,13 +948,33 @@
       "source": "Stopped",
       "context": "rocks::StateTreeRunStatus::Stopped DisplayName"
     },
+    "9dae45aa-36c6-cec5-e795-4f538fe639c9": {
+      "source": "State Tree Single Float Property Function Instance Data",
+      "context": "rocks::StateTreeSingleFloatPropertyFunctionInstanceData DisplayName"
+    },
     "9dd47eef-ca7e-9efa-e33f-4609b554af4a": {
       "source": "Group",
       "context": "rocks::StateTreeStateType::Group DisplayName"
     },
+    "9ede9ab7-6443-8c3b-a1b7-3336d29d94ce": {
+      "source": "Left",
+      "context": "rocks::StateTreeCompareIntConditionInstanceData::left DisplayName"
+    },
+    "9f197729-5a8e-43b5-5775-c9f7c661c3be": {
+      "source": "Instance",
+      "context": "rocks::StateTreeTagSetMatchCondition::instance DisplayName"
+    },
+    "a0b8e583-6e37-6d9d-f954-13372da7ee29": {
+      "source": "State Tree Subtract Int Property Function",
+      "context": "rocks::StateTreeSubtractIntPropertyFunction DisplayName"
+    },
     "a248a1ec-c4a9-06fc-2cde-0c62eab37231": {
       "source": "Field",
       "context": "rocks::StateTreeBindingSegment::field DisplayName"
+    },
+    "a257e139-cbbd-6cd7-9415-54aaadabaeab": {
+      "source": "State Tree Divide Float Property Function",
+      "context": "rocks::StateTreeDivideFloatPropertyFunction DisplayName"
     },
     "a40b187a-f3af-fa2d-6233-45575e957c20": {
       "source": "StateTree",
@@ -476,9 +984,45 @@
       "source": "Linked Subtree",
       "context": "rocks::StateTreeState::linkedSubtree DisplayName"
     },
+    "a49f5115-1cf2-b01f-4b7f-308fcff00451": {
+      "source": "Instance",
+      "context": "rocks::StateTreeCompareDistanceCondition::instance DisplayName"
+    },
     "a55bd907-b614-0b6b-cc2a-71f315f13533": {
       "source": "State Tree Delegate Dispatcher",
       "context": "rocks::StateTreeDelegateDispatcher DisplayName"
+    },
+    "a69a505b-46ae-353a-7eda-f98cefbdbdb2": {
+      "source": "Instance",
+      "context": "rocks::StateTreeMultiplyFloatPropertyFunction::instance DisplayName"
+    },
+    "a84ebf94-794c-a141-7725-dd913b1a2e5a": {
+      "source": "Instance",
+      "context": "rocks::StateTreeDelayTask::instance DisplayName"
+    },
+    "a87f01c9-3c08-a03f-f295-65de0985c66d": {
+      "source": "State Tree Invert Int Property Function",
+      "context": "rocks::StateTreeInvertIntPropertyFunction DisplayName"
+    },
+    "a95c2a0a-b82f-fb03-d1c1-2c83d02ef66a": {
+      "source": "Pairs",
+      "context": "rocks::StateTreeEnumValueScorePairs::pairs DisplayName"
+    },
+    "ab3ff8af-c568-c6f3-fc86-622da26ad77f": {
+      "source": "Right",
+      "context": "rocks::StateTreeBooleanOperationPropertyFunctionInstanceData::right DisplayName"
+    },
+    "ab86810c-104b-8ac5-c8cb-e5986c2727ac": {
+      "source": "State Tree Multiply Int Property Function",
+      "context": "rocks::StateTreeMultiplyIntPropertyFunction DisplayName"
+    },
+    "abac7aeb-42e1-e71e-9b65-7e022c7e03db": {
+      "source": "State Tree Compare Float Condition",
+      "context": "rocks::StateTreeCompareFloatCondition DisplayName"
+    },
+    "abf58187-0688-de5a-9fc7-e8a222c4de37": {
+      "source": "Instance",
+      "context": "rocks::StateTreeFloatInputConsideration::instance DisplayName"
     },
     "ac8f5b42-bb38-7133-86b1-781836eca2ad": {
       "source": "Task Enabled",
@@ -488,13 +1032,29 @@
       "source": "Sustained",
       "context": "rocks::StateTreeStateChangeType::Sustained DisplayName"
     },
+    "ad158e28-5d50-ccff-88d2-e64a5c476fe6": {
+      "source": "Greater or Equal",
+      "context": "rocks::StateTreeComparisonOperator::GreaterOrEqual DisplayName"
+    },
+    "ad199964-f4ff-16ec-a7af-bcfb01210e91": {
+      "source": "State Tree Tag Match Condition Instance Data",
+      "context": "rocks::StateTreeTagMatchConditionInstanceData DisplayName"
+    },
     "adeb0b15-6da4-2ad5-0c62-d381196ace87": {
       "source": "Property Functions",
       "context": "rocks::StateTree::propertyFunctions DisplayName"
     },
+    "ae330a92-472b-77ed-5521-57c3632a88d5": {
+      "source": "Duration",
+      "context": "rocks::StateTreeDelayTaskInstanceData::duration DisplayName"
+    },
     "afd949c0-cd68-379f-5256-cbd719132cac": {
       "source": "Bool",
       "context": "rocks::StateTreeRefValueType::Bool DisplayName"
+    },
+    "afdcc9a4-4cbc-df04-0c37-58e5d907b51b": {
+      "source": "Rotation",
+      "context": "rocks::StateTreeMakeTransformPropertyFunctionInstanceData::rotation DisplayName"
     },
     "b16869c3-28b0-ba5c-4fce-e40a37dee4ae": {
       "source": "Expression Indent",
@@ -508,9 +1068,17 @@
       "source": "Force Changed",
       "context": "rocks::StateTreeTransitionChangeTypeRules::ForceChanged DisplayName"
     },
+    "b3a220d4-9bd7-03b1-4a0d-793872136447": {
+      "source": "State Tree Object Is Valid Condition",
+      "context": "rocks::StateTreeObjectIsValidCondition DisplayName"
+    },
     "b3a39889-14b1-87e2-69c0-d3e836239874": {
       "source": "Transitions",
       "context": "rocks::StateTreeState::transitions DisplayName"
+    },
+    "b4d66869-c669-b720-ec9c-9586819f9c77": {
+      "source": "Max",
+      "context": "rocks::StateTreeMakeIntervalPropertyFunctionInstanceData::max DisplayName"
     },
     "b62d1939-ec95-aa76-1d52-d67e3e3a4dd1": {
       "source": "State Tree Schema",
@@ -519,6 +1087,18 @@
     "b7f673c6-0b60-c3a8-16b5-909735a2d783": {
       "source": "State Tree Event Desc",
       "context": "rocks::StateTreeEventDesc DisplayName"
+    },
+    "b82bef68-1f8b-a3a5-92e3-0ac4fc6fb9bf": {
+      "source": "Instance",
+      "context": "rocks::StateTreeBooleanXOrPropertyFunction::instance DisplayName"
+    },
+    "b85b9c7b-4f73-61a8-ff2c-0c3ef4eefbb7": {
+      "source": "State Tree Compare Name Condition",
+      "context": "rocks::StateTreeCompareNameCondition DisplayName"
+    },
+    "b91f9549-6bf3-314b-e1b9-b862c7d7d5df": {
+      "source": "State Tree Compare Int Condition",
+      "context": "rocks::StateTreeCompareIntCondition DisplayName"
     },
     "baa0ad44-d3cd-685f-d588-e1b247ebb3cf": {
       "source": "State Tree Finish Task Type",
@@ -548,6 +1128,22 @@
       "source": "State Tree Evaluator",
       "context": "rocks::StateTreeEvaluator DisplayName"
     },
+    "bee30e71-4d14-506f-2b18-87e515591bda": {
+      "source": "Exact Match",
+      "context": "rocks::StateTreeTagSingleMatchCondition::exactMatch DisplayName"
+    },
+    "c01b2a11-1344-7414-fa05-6955abf31e89": {
+      "source": "State Tree Compare Enum Condition Instance Data",
+      "context": "rocks::StateTreeCompareEnumConditionInstanceData DisplayName"
+    },
+    "c0a26789-5d60-3312-75ed-f080f32faeae": {
+      "source": "Greater",
+      "context": "rocks::StateTreeComparisonOperator::Greater DisplayName"
+    },
+    "c10b7737-abce-d7a8-39dc-86dcee746176": {
+      "source": "State Tree Int Combination Property Function Instance Data",
+      "context": "rocks::StateTreeIntCombinationPropertyFunctionInstanceData DisplayName"
+    },
     "c2c5e269-fb8a-d68d-8d56-1b21809e453d": {
       "source": "State Tree State Type",
       "context": "rocks::StateTreeStateType DisplayName"
@@ -572,13 +1168,53 @@
       "source": "Delay Transition",
       "context": "rocks::StateTreeTransition::delayTransition DisplayName"
     },
+    "c5764c41-a2cf-0ba1-71c4-4c3260021161": {
+      "source": "Linked Asset",
+      "context": "rocks::StateTreeState::linkedAsset DisplayName"
+    },
     "c623880e-c921-895e-ddf2-c28b1585b7b3": {
       "source": "State Tree Task",
       "context": "rocks::StateTreeTask DisplayName"
     },
+    "c6ae6001-dfbe-6505-ae0a-d23d8f1d93b4": {
+      "source": "Instance",
+      "context": "rocks::StateTreeCompareFloatCondition::instance DisplayName"
+    },
+    "c7e9e908-d51c-983c-26aa-c78d8d6b1c63": {
+      "source": "Right",
+      "context": "rocks::StateTreeCompareBoolConditionInstanceData::right DisplayName"
+    },
+    "c8802e05-12b0-01d1-86eb-328f31c5b947": {
+      "source": "Random Deviation",
+      "context": "rocks::StateTreeDelayTaskInstanceData::randomDeviation DisplayName"
+    },
+    "c9bb1930-4285-8b73-6181-f2408279959e": {
+      "source": "State Tree Make Transform Property Function",
+      "context": "rocks::StateTreeMakeTransformPropertyFunction DisplayName"
+    },
     "ca6063a7-4a15-89be-dd0f-4eee43a76847": {
       "source": "State Tree Delegate Listener",
       "context": "rocks::StateTreeDelegateListener DisplayName"
+    },
+    "cb98bc9b-536e-d85a-fdd0-842ea07be9ed": {
+      "source": "Comparison",
+      "context": "rocks::StateTreeCompareDistanceCondition::comparison DisplayName"
+    },
+    "cc204be5-ae10-92c6-a742-b15dc945db73": {
+      "source": "Result",
+      "context": "rocks::StateTreeFloatCombinationPropertyFunctionInstanceData::result DisplayName"
+    },
+    "cc216d8d-5824-5779-3c2d-fb1c0ae14152": {
+      "source": "Result",
+      "context": "rocks::StateTreeMakeIntervalPropertyFunctionInstanceData::result DisplayName"
+    },
+    "cc2a3ba5-2a63-5502-9abc-cf5f553c4dcb": {
+      "source": "Result",
+      "context": "rocks::StateTreeIntCombinationPropertyFunctionInstanceData::result DisplayName"
+    },
+    "cc6ca16d-22a4-f905-32cb-e999246ed99f": {
+      "source": "Invert",
+      "context": "rocks::StateTreeCompareEnumCondition::invert DisplayName"
     },
     "cca311b5-6a74-1071-963b-08177e31ebab": {
       "source": "Value Type",
@@ -588,6 +1224,22 @@
       "source": "None",
       "context": "rocks::StateTreeRefValueType::None DisplayName"
     },
+    "cce69bf9-938a-e481-54a1-c43c612fb81d": {
+      "source": "Left",
+      "context": "rocks::StateTreeCompareBoolConditionInstanceData::left DisplayName"
+    },
+    "ccf77e01-02c7-05dc-cf2f-61ac6b556894": {
+      "source": "Comparison",
+      "context": "rocks::StateTreeCompareFloatCondition::comparison DisplayName"
+    },
+    "cd42fdf8-d7b2-77cb-f9cf-48cf23a2f83a": {
+      "source": "Instance",
+      "context": "rocks::StateTreeConstantConsideration::instance DisplayName"
+    },
+    "cd737e35-d72d-bd48-1839-0e4b34029ed0": {
+      "source": "Invert",
+      "context": "rocks::StateTreeTagMatchCondition::invert DisplayName"
+    },
     "cd8564ba-617b-040f-6731-57c5e32d8515": {
       "source": "Name",
       "context": "rocks::StateTreeNode::name DisplayName"
@@ -595,6 +1247,10 @@
     "cd9c30c6-ea4e-7e73-d038-03297e3020ba": {
       "source": "Changed",
       "context": "rocks::StateTreeStateChangeType::Changed DisplayName"
+    },
+    "ce2fa7e3-e63b-5fb5-c3d5-16ea775f4a45": {
+      "source": "Invert",
+      "context": "rocks::StateTreeObjectIsValidCondition::invert DisplayName"
     },
     "ceccd65f-a6f3-cff8-328a-11ff4318e76a": {
       "source": "Normal",
@@ -608,13 +1264,33 @@
       "source": "Completion",
       "context": "rocks::StateTreePropertyBinding::completion DisplayName"
     },
+    "d06d3334-414c-8653-ca37-563950c1fb18": {
+      "source": "State Tree Compare Distance Condition Instance Data",
+      "context": "rocks::StateTreeCompareDistanceConditionInstanceData DisplayName"
+    },
+    "d092b544-8787-1c81-dcc3-1f0901f351f0": {
+      "source": "State Tree Object Is Child Of Class Condition Instance Data",
+      "context": "rocks::StateTreeObjectIsChildOfClassConditionInstanceData DisplayName"
+    },
     "d0c6eba4-ad8a-3082-8fb8-7ccc7d08bec7": {
       "source": "Or",
       "context": "rocks::StateTreeExpressionOperand::Or DisplayName"
     },
+    "d0f4b9af-4535-62b7-9720-44c18a399d68": {
+      "source": "Translation",
+      "context": "rocks::StateTreeBreakTransformPropertyFunctionInstanceData::translation DisplayName"
+    },
     "d26dd3f6-0918-aad5-860c-8bd336fe2ee4": {
       "source": "Succeeded",
       "context": "rocks::StateTreeFinishTaskType::Succeeded DisplayName"
+    },
+    "d31e1d7c-f044-8199-1310-b956be8b477f": {
+      "source": "State Tree Run Parallel State Tree Task",
+      "context": "rocks::StateTreeRunParallelStateTreeTask DisplayName"
+    },
+    "d3655e58-bedd-b8d4-9ef6-f7e7ecc6d6dc": {
+      "source": "State Tree Delay Task Instance Data",
+      "context": "rocks::StateTreeDelayTaskInstanceData DisplayName"
     },
     "d44e0525-f5ea-74f6-84b5-5e9cbf8dad37": {
       "source": "State Tree Compact Parameters",
@@ -624,6 +1300,10 @@
       "source": "Subtree",
       "context": "rocks::StateTreeStateType::Subtree DisplayName"
     },
+    "d5f3d9bf-d017-b673-5229-92a649ee218f": {
+      "source": "State Tree Tag Single Match Condition",
+      "context": "rocks::StateTreeTagSingleMatchCondition DisplayName"
+    },
     "d5f676a5-8388-2e5e-17ba-1bd3bcc2742d": {
       "source": "Event",
       "context": "Category Event"
@@ -632,21 +1312,65 @@
       "source": "High",
       "context": "rocks::StateTreeTransitionPriority::High DisplayName"
     },
+    "d7c5da61-0b84-926b-1fc4-3ec2711077ac": {
+      "source": "Left",
+      "context": "rocks::StateTreeBooleanOperationPropertyFunctionInstanceData::left DisplayName"
+    },
+    "d8545dfc-f854-e566-a1b2-2e1a1c357694": {
+      "source": "State Tree Random Condition Instance Data",
+      "context": "rocks::StateTreeRandomConditionInstanceData DisplayName"
+    },
     "d966321e-ff9d-ef9c-31d0-a9d4e5c3207f": {
       "source": "Link Type",
       "context": "rocks::StateTreeStateLink::linkType DisplayName"
+    },
+    "d9fe5176-52f6-18f7-103c-05abfe31badb": {
+      "source": "Result",
+      "context": "rocks::StateTreeSingleFloatPropertyFunctionInstanceData::result DisplayName"
+    },
+    "da223733-1733-34a7-81b5-7be7db3de0e8": {
+      "source": "Result",
+      "context": "rocks::StateTreeSingleIntPropertyFunctionInstanceData::result DisplayName"
+    },
+    "daab3960-69de-0894-c86c-302889bdb3f3": {
+      "source": "Invert",
+      "context": "rocks::StateTreeTagSetMatchCondition::invert DisplayName"
+    },
+    "daefa498-25fc-8823-ee97-d300de3acefb": {
+      "source": "Instance",
+      "context": "rocks::StateTreeMultiplyIntPropertyFunction::instance DisplayName"
     },
     "db5a3e76-5b5b-b2f2-e3f4-90eaf57c4002": {
       "source": "State Tree Transition",
       "context": "rocks::StateTreeTransition DisplayName"
     },
+    "db789ff5-4253-3543-0a84-c797ae459637": {
+      "source": "Instance",
+      "context": "rocks::StateTreeBooleanNotPropertyFunction::instance DisplayName"
+    },
+    "db8da070-0b65-73df-de0f-6e5abb2e3ae6": {
+      "source": "Enum",
+      "context": "Category Enum"
+    },
     "dc92b9e0-ba15-0b03-3ecb-d468d5484abd": {
       "source": "Text",
       "context": "rocks::StateTreeRefValueType::Text DisplayName"
     },
+    "dd314917-b8ff-15c5-48dc-cf9f1b9f4fbf": {
+      "source": "Response Curve",
+      "context": "rocks::StateTreeFloatInputConsideration::responseCurve DisplayName"
+    },
     "ddea9b1d-bbf8-dd49-77aa-ccea65bc6299": {
       "source": "None",
       "context": "rocks::StateTreeSelectionFallback::None DisplayName"
+    },
+    "de29ea9d-59b1-1158-0106-3e621acd918a": {
+      "source": "State Tree Make Transform Property Function Instance Data",
+      "context": "rocks::StateTreeMakeTransformPropertyFunctionInstanceData DisplayName"
+    },
+    "deba6706-e994-5815-e6a4-ef6f8e6b225a": {
+      "source": "State Tree Compare Distance Condition",
+      "context": "rocks::StateTreeCompareDistanceCondition DisplayName"
     },
     "defeb3a7-4480-6021-9349-0e1407792844": {
       "source": "Force Sustained",
@@ -664,13 +1388,45 @@
       "source": "Consideration",
       "context": "Category Consideration"
     },
+    "e27017e9-c752-aea9-f37a-e7b746077047": {
+      "source": "Right",
+      "context": "rocks::StateTreeCompareFloatConditionInstanceData::right DisplayName"
+    },
+    "e2ce5881-c303-37c3-fd45-d7c61cb6262e": {
+      "source": "Transform",
+      "context": "rocks::StateTreeBreakTransformPropertyFunctionInstanceData::transform DisplayName"
+    },
+    "e2e1a7d1-c5ba-32a6-d1a4-6a9f3999e5ae": {
+      "source": "State Tree Constant Consideration Instance Data",
+      "context": "rocks::StateTreeConstantConsiderationInstanceData DisplayName"
+    },
     "e33945ff-5522-7809-d7b5-f35302bbaa42": {
       "source": "UInt 8",
       "context": "rocks::StateTreeRefValueType::UInt8 DisplayName"
     },
+    "e343cd9c-2560-9493-b3d0-0bdc6f320d1a": {
+      "source": "State Tree Boolean XOr Property Function",
+      "context": "rocks::StateTreeBooleanXOrPropertyFunction DisplayName"
+    },
+    "e3b9c520-5117-e154-40c4-523d48901daa": {
+      "source": "Left",
+      "context": "rocks::StateTreeIntCombinationPropertyFunctionInstanceData::left DisplayName"
+    },
+    "e3dd543a-cd3b-bb7c-6bc2-c95eed6346bf": {
+      "source": "Left",
+      "context": "rocks::StateTreeTagSingleMatchConditionInstanceData::left DisplayName"
+    },
+    "e418fa49-5f47-ab2f-61db-0040a3f6b148": {
+      "source": "Run Forever",
+      "context": "rocks::StateTreeDelayTaskInstanceData::runForever DisplayName"
+    },
     "e50f2b38-9cf4-93cd-53c4-21e942bed8a8": {
       "source": "Delay Duration",
       "context": "rocks::StateTreeTransition::delayDuration DisplayName"
+    },
+    "e555effa-4201-ec2e-48a2-461f3a792e61": {
+      "source": "State Tree Tag Query Condition Instance Data",
+      "context": "rocks::StateTreeTagQueryConditionInstanceData DisplayName"
     },
     "e5de6a91-81e5-b6dd-65b8-77671d4c6ed2": {
       "source": "On State Completed",
@@ -692,6 +1448,22 @@
       "source": "Object",
       "context": "rocks::StateTreeRefValueType::Object DisplayName"
     },
+    "e8d5dabd-91e6-db27-6b65-a4c513ee8b1e": {
+      "source": "Left",
+      "context": "rocks::StateTreeCompareEnumConditionInstanceData::left DisplayName"
+    },
+    "e9569fde-fd2c-e258-010b-1294b5ae9712": {
+      "source": "State Tree Compare Int Condition Instance Data",
+      "context": "rocks::StateTreeCompareIntConditionInstanceData DisplayName"
+    },
+    "e9db9bec-bc22-f804-033e-1a573c1652d8": {
+      "source": "Query",
+      "context": "rocks::StateTreeTagQueryCondition::query DisplayName"
+    },
+    "eaebb47c-795c-2a9e-6498-d18067a928b4": {
+      "source": "Instance",
+      "context": "rocks::StateTreeTagQueryCondition::instance DisplayName"
+    },
     "eafca358-200b-917f-1c10-68c5e13d0929": {
       "source": "State Tree Run Status",
       "context": "rocks::StateTreeRunStatus DisplayName"
@@ -703,6 +1475,14 @@
     "ec01ae8d-a82e-8167-faa8-ca654ec368a1": {
       "source": "State Tree Condition",
       "context": "rocks::StateTreeCondition DisplayName"
+    },
+    "ec458bca-3010-45e3-5311-6aeab07a2b17": {
+      "source": "State Tree Enum Value Score Pairs",
+      "context": "rocks::StateTreeEnumValueScorePairs DisplayName"
+    },
+    "ec7266a0-8573-26b4-cf07-ba94c8354a87": {
+      "source": "Instance",
+      "context": "rocks::StateTreeMakeTransformPropertyFunction::instance DisplayName"
     },
     "ed39d9c8-f79b-3c56-e7e4-8be0933ff266": {
       "source": "Expression Operand",
@@ -736,6 +1516,10 @@
       "source": "Priority",
       "context": "rocks::StateTreeTransition::priority DisplayName"
     },
+    "f02e7844-551e-ae56-6561-3bffe5998c7f": {
+      "source": "State Tree Tag Match Condition",
+      "context": "rocks::StateTreeTagMatchCondition DisplayName"
+    },
     "f0f0c9c9-296c-7ce0-848d-4abadd6e14cc": {
       "source": "Completes",
       "context": "rocks::StateTreeTaskCompletionCondition::Completes DisplayName"
@@ -752,6 +1536,10 @@
       "source": "Struct",
       "context": "rocks::StateTreeRefValueType::Struct DisplayName"
     },
+    "f1a8d9a4-d21f-5614-abf8-c7d4acb207ef": {
+      "source": "Instance",
+      "context": "rocks::StateTreeMakeIntervalPropertyFunction::instance DisplayName"
+    },
     "f2f0e657-75cb-d648-d7f7-4dbac4e28b92": {
       "source": "Enabled",
       "context": "rocks::StateTreeState::enabled DisplayName"
@@ -759,6 +1547,18 @@
     "f2f633b1-2c47-1d42-3ecd-27209a554bd0": {
       "source": "Payload",
       "context": "rocks::StateTreeEvent::payload DisplayName"
+    },
+    "f2fb89eb-6b71-e09a-4a36-5c289fe1b5a8": {
+      "source": "Invert",
+      "context": "rocks::StateTreeCompareDistanceCondition::invert DisplayName"
+    },
+    "f307181a-1219-1892-d5e0-20f0a249ecc3": {
+      "source": "Left",
+      "context": "rocks::StateTreeCompareFloatConditionInstanceData::left DisplayName"
+    },
+    "f3682408-b867-0a46-5293-a89826eb459d": {
+      "source": "State Tree Object Is Valid Condition Instance Data",
+      "context": "rocks::StateTreeObjectIsValidConditionInstanceData DisplayName"
     },
     "f380c07f-d67e-7968-2542-df12f667333c": {
       "source": "Required Event to Enter",
@@ -768,21 +1568,49 @@
       "source": "Selection Behavior",
       "context": "rocks::StateTreeState::selectionBehavior DisplayName"
     },
+    "f4f8676b-eecd-3964-530a-2fb30d48af98": {
+      "source": "Constant",
+      "context": "rocks::StateTreeConstantConsiderationInstanceData::constant DisplayName"
+    },
     "f5478bd3-f1d3-34f2-4a9e-e8a81213d58f": {
       "source": "Has Custom Tick Rate",
       "context": "rocks::StateTreeState::hasCustomTickRate DisplayName"
+    },
+    "f5ac0ca8-c029-545b-47d3-a7497629b601": {
+      "source": "State Tree Absolute Float Property Function",
+      "context": "rocks::StateTreeAbsoluteFloatPropertyFunction DisplayName"
+    },
+    "f6958819-0598-7b0f-3ee9-67153d4740f2": {
+      "source": "Instance",
+      "context": "rocks::StateTreeCompareIntCondition::instance DisplayName"
     },
     "f7739404-f47e-5b14-2e28-199c6a8293d8": {
       "source": "State Tree Node",
       "context": "rocks::StateTreeNode DisplayName"
     },
+    "f853b6cb-3dfc-53e0-9642-6119331c51a5": {
+      "source": "Invert",
+      "context": "rocks::StateTreeObjectIsChildOfClassCondition::invert DisplayName"
+    },
+    "f97c3863-c2e3-fda3-0d36-e1c11694664d": {
+      "source": "State Tree Object Is Child Of Class Condition",
+      "context": "rocks::StateTreeObjectIsChildOfClassCondition DisplayName"
+    },
     "fa5641e1-ebb7-3293-1e2a-82134c80263d": {
       "source": "String",
       "context": "rocks::StateTreeRefValueType::String DisplayName"
     },
+    "fa865d11-4155-e4e5-430e-d4bc669ce3cf": {
+      "source": "Input",
+      "context": "rocks::StateTreeEnumInputConsiderationInstanceData::input DisplayName"
+    },
     "fac6c0d3-fc25-d4b5-fd83-d9a6d11388f6": {
       "source": "Transition",
       "context": "Category Transition"
+    },
+    "fb15fb7e-2b27-a8f9-e245-9ab38cc65ae2": {
+      "source": "Instance",
+      "context": "rocks::StateTreeTagMatchCondition::instance DisplayName"
     },
     "fb18a0e5-a23d-3741-2490-c67bae6f5542": {
       "source": "State Tree Transition Change Type Rules",
@@ -796,9 +1624,21 @@
       "source": "Goto State",
       "context": "rocks::StateTreeTransitionType::GotoState DisplayName"
     },
+    "fd515019-d14d-0dd1-3ec7-ce02ae2ca63c": {
+      "source": "State Tree Random Condition",
+      "context": "rocks::StateTreeRandomCondition DisplayName"
+    },
     "fd9d900e-3710-6d2d-dc2c-c6166cb52047": {
       "source": "Trigger",
       "context": "rocks::StateTreeTransition::trigger DisplayName"
+    },
+    "fe0c0560-15f2-6177-e55c-53a085b81f59": {
+      "source": "State Tree Tag Query Condition",
+      "context": "rocks::StateTreeTagQueryCondition DisplayName"
+    },
+    "ff294c4b-ff2e-82e9-9d69-fb0a22d4bfa3": {
+      "source": "Less or Equal",
+      "context": "rocks::StateTreeComparisonOperator::LessOrEqual DisplayName"
     }
   }
 }

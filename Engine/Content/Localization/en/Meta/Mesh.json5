@@ -80,6 +80,10 @@
       "source": "Velocity Scale Space",
       "context": "rocks::ClothConfig::velocityScaleSpace DisplayName"
     },
+    "0ba3f89f-8e54-54cf-24cc-b7c1c01bee62": {
+      "source": "Imported with Base",
+      "context": "rocks::StaticMeshSourceLod::importedWithBase DisplayName"
+    },
     "0c114d2e-ca74-5045-960c-940233f14352": {
       "source": "Uniform Mass",
       "context": "rocks::ClothConfig::uniformMass DisplayName"
@@ -440,6 +444,10 @@
       "source": "Data",
       "context": "rocks::SkinnedRenderLod::data DisplayName"
     },
+    "35b1e414-dd0f-c72a-960b-ef88ff81caf9": {
+      "source": "Path",
+      "context": "rocks::MeshLodImportFile::path DisplayName"
+    },
     "36fb41e7-9a55-12ab-4b13-44d53ed5769f": {
       "source": "Weighted Value",
       "context": "Category Weighted Value"
@@ -515,6 +523,10 @@
     "3f19251b-99bd-f558-6fcf-95f3a061bc78": {
       "source": "Clothing LOD",
       "context": "Category Clothing LOD"
+    },
+    "3f9e0486-3471-9587-952a-15a147fa2750": {
+      "source": "Imported with Base",
+      "context": "rocks::SkeletalMeshSourceLod::importedWithBase DisplayName"
     },
     "40bc300b-b526-c25e-00d3-b958d58e9a13": {
       "source": "Max Triangles Count",
@@ -803,6 +815,10 @@
     "63423c43-840d-3441-be0b-f472a8c38f53": {
       "source": "Total Mass",
       "context": "rocks::ClothConfig::totalMass DisplayName"
+    },
+    "650ea958-75dc-e8c4-ebe5-390862048bd5": {
+      "source": "Import File",
+      "context": "rocks::StaticMeshSourceLod::importFile DisplayName"
     },
     "650ebfaa-9646-0ed9-cac8-0f1f3fa15044": {
       "source": "Reduction Settings",
@@ -1588,6 +1604,10 @@
       "source": "Anim Drive Damping",
       "context": "rocks::ClothWeightTarget::AnimDriveDamping DisplayName"
     },
+    "cdc3c3b6-be39-44e9-9142-371ce0717dca": {
+      "source": "Mesh Lod Import File",
+      "context": "rocks::MeshLodImportFile DisplayName"
+    },
     "cde79d10-03b6-45ba-32e9-3108556f6355": {
       "source": "Mesh Feature Importance",
       "context": "rocks::MeshFeatureImportance DisplayName"
@@ -1703,6 +1723,10 @@
     "df2b0c89-8a6d-fac6-2d1b-399f0da13c51": {
       "source": "Gravity Scale",
       "context": "rocks::ClothConfig::gravityScale DisplayName"
+    },
+    "e0268eac-3b23-927c-0bcc-7d04588db582": {
+      "source": "Root",
+      "context": "rocks::MeshLodImportFile::root DisplayName"
     },
     "e08de895-c1b3-b835-1eb3-a2d4b325d4c9": {
       "source": "Disabled",
@@ -1883,6 +1907,10 @@
     "f43a1683-78f1-679c-6e56-e74283efd38a": {
       "source": "Offset",
       "context": "rocks::MeshRenderStream::offset DisplayName"
+    },
+    "f47a7b6e-3036-6e7d-e749-0b1a0ecd1183": {
+      "source": "Import File",
+      "context": "rocks::SkeletalMeshSourceLod::importFile DisplayName"
     },
     "f48b979a-7d6e-c9a9-1e90-5d14d937ecf5": {
       "source": "Merge Coincident Vertices Bones",
