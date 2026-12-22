@@ -30,6 +30,8 @@ struct BakeDiagnostic {
     LightBakeKey objectKey;
     // 코드마다 뜻이 정해진 값이다(14.8.5절).
     uint64 detail = 0;
+    // 문구에 더 넣는 값이다. worker의 진단만 쓴다(ignis::BakeRunDiagnostic::values).
+    uint64 values[2] = {};
     // 진단이 가리키는 에셋이다(머티리얼 진단은 조합 머티리얼 — 14.9.8절). 없으면 빈 값이다.
     AssetId asset;
     // 머티리얼 그래프 노드다(IR 값의 원인 위치 — 14.9.8절). 없으면 빈 값이다.

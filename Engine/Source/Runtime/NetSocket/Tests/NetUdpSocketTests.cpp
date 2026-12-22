@@ -1,4 +1,6 @@
 #include <TestSupport/Test.h>
+#include <NetBase/NetMemory.h>
+#include <NetSocket/NetInterfaces.h>
 #include <NetSocket/NetResolver.h>
 #include <NetSocket/NetSocket.h>
 #include <NetSocket/NetSocketStats.h>
@@ -171,6 +173,43 @@ TEST(NetUdpSocket_OpenErrorsAndRebind) {
     REQUIRE(first.Value().TryRebind());
     const NetAddress after = first.Value().LocalAddress();
     CHECK(after.Port() != before.Port() && after.WithPort(1) == before.WithPort(1));
+}
+
+// 망의 수와 주소는 기계마다 다르다. 어디서나 참인 것만 본다.
+TEST(NetInterfaces_EntriesAreConsistent) {
+    Array<NetInterface> interfaces(NetAllocator());
+    REQUIRE(TryListNetInterfaces(interfaces));
+    bool hasLoopback = false;
+    for (const NetInterface& entry : interfaces) {
+        CHECK(entry.address.IsIp() && entry.address.Port() == 0 && entry.index != 0);
+        CHECK(entry.isLoopback || !entry.address.IsLoopback());
+        CHECK(!entry.broadcast.IsValid() || (entry.broadcast.Kind() == NetAddressKind::Ipv4 &&
+                                             !(entry.broadcast == entry.address)));
+        hasLoopback = hasLoopback || entry.isLoopback;
+    }
+
+    CHECK(hasLoopback);
+}
+
+TEST(NetUdpSocket_LanOptionsDoNotBreakTheSocket) {
+    REQUIRE(TryRegisterNetSocketStats());
+    auto group = NetAddress::TryParse("[ff12::526f:636b]:1");
+    REQUIRE(group);
+    NetSocketDesc desc;
+    desc.allowBroadcast = true;
+    desc.multicastGroup = group.Value();
+    auto server = NetSocket::TryOpen(desc);
+    auto client = NetSocket::TryOpen(desc);
+    REQUIRE(server && client);
+    NetStatBlock stats;
+    const uint8 payload[] = {1, 2, 3};
+    const uint16 port = server.Value().LocalAddress().Port();
+    REQUIRE(
+        SendOne(client.Value(), NetAddress::Ipv4Loopback(port), Span<const uint8>(payload), stats));
+    uint8 buffer[16];
+    NetReceiveSlot slot;
+    REQUIRE(ReceiveOne(server.Value(), Span<uint8>(buffer), slot, stats));
+    CHECK(slot.byteCount == 3);
 }
 
 TEST(NetResolver_LiteralsAndErrors) {

@@ -24,12 +24,13 @@ using namespace material_graph_fixture;
 
 namespace {
 
-// 스위치가 읽은 번역 대상 칸이다(표면 번역은 늘 저장 방식을 읽는다 — 6.11절 LS-G3, 그 비트는 뺀다).
-// 스위치가 읽은 칸이다: 표면 번역이 늘 읽는 저장 방식과 불투명 lit 표면이 늘 읽는 Forward+ SSR
-// 설정(Renderer 34.2절 RS10d)은 뺀다.
+// 스위치가 읽은 번역 대상 칸이다. 스위치와 무관하게 표면 번역이 늘 읽는 칸은 뺀다: 저장 방식(6.11절
+// LS-G3), 불투명 lit 표면의 Forward+ SSR 설정(Renderer 34.2절 RS10d), 표면 기저를 정하는 조명 굽기
+// 여부(Ignis 14.9.1절). 조명 굽기 칸을 읽었는지는 consultedTarget을 직접 본다.
 MaterialTargetFieldMask SwitchConsulted(const MaterialTranslation& out) noexcept {
     return out.consultedTarget & ~(ToMask(MaterialTargetField::SurfaceStorage) |
-                                   ToMask(MaterialTargetField::ForwardScreenSpaceReflections));
+                                   ToMask(MaterialTargetField::ForwardScreenSpaceReflections) |
+                                   ToMask(MaterialTargetField::LightBake));
 }
 
 uint64 ContextIndex(StringView name) noexcept {
@@ -370,7 +371,7 @@ TEST(MaterialSwitch_RuntimeAndPlatformGated) {
         REQUIRE(Translate(fixture, Traits(), baked, bake));
         CHECK(baked.succeeded);
         CHECK(IsFloat(EntryValue(baked, IrEntry::Surface, "AmbientOcclusion"), 0.3f));
-        CHECK((SwitchConsulted(baked) & ToMask(MaterialTargetField::LightBake)) != 0);
+        CHECK((baked.consultedTarget & ToMask(MaterialTargetField::LightBake)) != 0);
 
         MaterialTranslation realtime(env.allocator);
         REQUIRE(Translate(fixture, Traits(), realtime));

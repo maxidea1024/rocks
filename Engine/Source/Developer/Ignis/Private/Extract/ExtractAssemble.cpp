@@ -130,6 +130,27 @@ void SortByKey(Array<T>& values, KeyOf keyOf) noexcept {
     });
 }
 
+// bakedObjects에 아직 없는 컴포넌트다.
+constexpr uint32 NoObject = NumericLimits<uint32>::Max();
+
+// 방금 더한 할당의 객체를 적는다. object는 그 컴포넌트의 bakedObjects 번호이고, 처음이면 만든다.
+Result<void> AddAllocationObject(ExtractState& state, ObjectHandle component, uint32& object,
+                                 BakeExtractResult& out) noexcept {
+    if (object == NoObject) {
+        auto reference = state.world.MakeEntityRef(out.bakedObjects.GetAllocator(), component);
+        if (!reference) {
+            return Result<void>::Failure(reference.Error());
+        }
+
+        object = static_cast<uint32>(out.bakedObjects.Size());
+        if (auto pushed = out.bakedObjects.TryPushBack(Move(reference.Value())); !pushed) {
+            return pushed;
+        }
+    }
+
+    return out.allocationObjects.TryPushBack(object);
+}
+
 // 메시·인스턴스·할당·머티리얼 조합을 채운다.
 Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noexcept {
     BakeScene& scene = out.scene;
@@ -249,9 +270,16 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
             }));
     };
 
+    // 컴포넌트마다 out.bakedObjects 번호다.
+    Array<uint32> componentObjects(state.allocator);
     if (!scene.instances.TryReserve(order.Size()) || !out.instanceLevels.TryReserve(order.Size()) ||
-        !out.instanceFingerprints.TryReserve(order.Size())) {
+        !out.instanceFingerprints.TryReserve(order.Size()) ||
+        !componentObjects.TryResize(state.meshComponents.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32& object : componentObjects) {
+        object = NoObject;
     }
 
     for (const uint32 recordNumber : order) {
@@ -293,6 +321,12 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
                                             record.resolution, mesh.lightmapChannel};
             if (auto pushed = scene.allocations.TryPushBack(allocation); !pushed) {
                 return pushed;
+            }
+
+            if (auto added = AddAllocationObject(state, component.component,
+                                                 componentObjects[record.component], out);
+                !added) {
+                return added;
             }
         }
 

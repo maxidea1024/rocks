@@ -243,6 +243,15 @@ Result<BakeUnitFileHeader> ReadBakeUnitFileHeader(Span<const uint8> bytes) noexc
                     : Result<BakeUnitFileHeader>::Failure(preamble.Error());
 }
 
+Result<ContentHash> ReadBakeUnitFileHash(Span<const uint8> bytes) noexcept {
+    if (bytes.Size() < BakeUnitFile_cpp::HeaderBytes + ContentHash::Bytes) {
+        return Result<ContentHash>::Failure(ErrorCode::CorruptData);
+    }
+
+    BakeFileReader reader(bytes.Slice(bytes.Size() - ContentHash::Bytes, ContentHash::Bytes));
+    return Result<ContentHash>::Success(reader.Hash());
+}
+
 Result<BakeUnitFile> ReadBakeUnitFile(Span<const uint8> bytes, Allocator& allocator) noexcept {
     using namespace BakeUnitFile_cpp;
     auto preamble = ReadPreamble(bytes);
