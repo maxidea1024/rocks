@@ -647,6 +647,7 @@ TEST(ShadowSetup_ShadowCacheModeTable) {
     valid.castersSame = true;
     valid.materialRevisionSame = true;
     valid.textureReady = true;
+    valid.entryComplete = true;
     valid.withinBudget = true;
     CHECK(render::ChooseShadowCacheMode(valid) == render::ShadowCacheMode::Reuse);
     // 예산은 Reuse에 상관없다(이미 있는 항목).
@@ -663,11 +664,12 @@ TEST(ShadowSetup_ShadowCacheModeTable) {
     CHECK(render::ChooseShadowCacheMode(query) == render::ShadowCacheMode::Uncached);
     query.entryExists = false;
     CHECK(render::ChooseShadowCacheMode(query) == render::ShadowCacheMode::Refresh);
-    // 항목 없음·서명 다름·텍스처 미준비는 예산 안이면 Refresh, 넘으면 Uncached다.
+    // 항목 없음·서명 다름·텍스처 미준비·불완전 항목(45.2.10절 TNR1b3b2)은 예산 안이면 Refresh,
+    // 넘으면 Uncached다.
     bool render::ShadowCacheQuery::* const breaks[] = {
-        &render::ShadowCacheQuery::entryExists, &render::ShadowCacheQuery::projectionSame,
-        &render::ShadowCacheQuery::castersSame, &render::ShadowCacheQuery::materialRevisionSame,
-        &render::ShadowCacheQuery::textureReady};
+        &render::ShadowCacheQuery::entryExists,  &render::ShadowCacheQuery::projectionSame,
+        &render::ShadowCacheQuery::castersSame,  &render::ShadowCacheQuery::materialRevisionSame,
+        &render::ShadowCacheQuery::textureReady, &render::ShadowCacheQuery::entryComplete};
     for (bool render::ShadowCacheQuery::* const field : breaks) {
         query = valid;
         query.*field = false;

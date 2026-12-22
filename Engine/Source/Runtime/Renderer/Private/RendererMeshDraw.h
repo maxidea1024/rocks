@@ -1,0 +1,107 @@
+// 메시 pass 그리기 하나의 기록 값과 그 pass 상태 도구다(Renderer 내부 — RendererGpu.cpp에서 옮겼다:
+// 메시 그리기와 지형 그리기(RendererTerrainGpu.cpp)가 같이 쓴다,
+// Docs/Design/Renderer 23.5절·45.2.10절).
+#pragma once
+
+#include "RendererMaterialDraw.h"
+
+#include <Base/Types.h>
+#include <Graphics/Device.h>
+#include <Graphics/PipelineState.h>
+#include <RenderBase/PipelineStatePresets.h>
+#include <RenderBase/SharedConstantBindings.h>
+#include <RenderData/RenderMeshDesc.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/RendererGpu.h>
+#include <Renderer/TerrainBindingSlots.h>
+#include <RendererShaders/RendererShaderParameters.h>
+
+namespace rocks::render {
+
+// pass 실행 때 그리기 하나다. 메시 값은 그래프 arena에 복사한다(실행은 기록 뒤 — 메시 테이블이 그
+// 사이 다른 장면 적용으로 바뀌어도 된다). 머티리얼 pass는 material이 있고 정점 stream이 여럿일 수
+// 있다.
+struct DrawBatch {
+    graphics::PipelineHandle pipeline;
+    GraphBuffer streams[graphics::MaxVertexStreams];
+    uint64 streamOffsets[graphics::MaxVertexStreams] = {};
+    uint32 streamCount = 0;
+    GraphBuffer indexBuffer;
+    uint64 indexOffset = 0;
+    graphics::IndexFormat indexFormat = graphics::IndexFormat::UInt16;
+    uint32 texCoordCount = 0;
+    const RenderMeshSection* sections = nullptr;
+    uint32 sectionCount = 0;
+    uint32 instanceOffset = 0;
+    uint32 instanceCount = 0;
+    const MaterialDraw* material = nullptr;
+    // 그리기마다 다른 viewport·scissor·공유 상수 묶음(그림자 atlas 타일 — 26.6절)이다. null이면
+    // pass 값이다.
+    const graphics::Viewport* viewport = nullptr;
+    const graphics::ScissorRect* scissor = nullptr;
+    const SharedConstantBindings* bindings = nullptr;
+    // 간접 그리기(27.7절 RS4b): 있으면 section마다 인자 버퍼의 (firstArg + section)번째
+    // DrawIndexedIndirectArguments로 그린다(instanceCount는 GPU 간추리기 수).
+    bool indirect = false;
+    GraphBuffer indirectArgs;
+    uint32 firstArg = 0;
+    // 스텐실 기준 값이다(base pass — decal을 받으면 RendererStencilReceiveDecal, 30.5절 RS7d0).
+    // 스텐실을 쓰지 않는 파이프라인은 무시한다.
+    uint32 stencilReference = 0;
+    // base pass 묶음의 인스턴스가 contact shadow를 드리운다(34.2절 RS10e1 — 그리기 flag).
+    bool castContactShadow = false;
+    // base pass·반투명 묶음의 인스턴스가 holdout이다(46.5절 HO2·46.7절 HO4 — 그리기 flag).
+    bool alphaHoldout = false;
+    // 반투명 holdout 누적 pass의 그리기다(46.7절 HO4 — 그리기 flag).
+    bool translucentHoldoutPass = false;
+    // 정점 입력 레코드 위치다(MeshDrawConstants::vertexInputRecord — skinned는 skin 레코드 헤더
+    // 원소 번호(38.5a절 RS12a), 지형은 지형 레코드 첫 원소(45.2.8), 정적은 0).
+    uint32 vertexInputRecord = 0;
+    // 머티리얼 없는 그리기의 상수 자리·자원 지도다(38.5a절 RS12a — skinned 위치 전용 셰이더는
+    // skin 자료 때문에 정적 셰이더와 자리가 다르다). 없으면 pass 값이다.
+    const SharedConstantSlotMap* slotMap = nullptr;
+    const ShaderResourceMap* resourceMap = nullptr;
+    // 지형 그리기의 heightmap 묶기 자리와 그 그래프 텍스처다(45.2.10절 TNR1b3b2 — 지형이 아니면
+    // null). 실행이 머티리얼 다음에 단계마다 묶고 그린 뒤 푼다(BindTerrainHeightmap).
+    const TerrainBindingSlots* terrainSlots = nullptr;
+    GraphTexture terrainHeightmap;
+};
+
+// base pass 깊이 상태에 decal 수신 스텐실 쓰기를 더한다(UE SetDepthStencilStateForBasePass —
+// 스텐실 Always·통과 Replace, 쓰기 mask는 수신 bit만, 기준 값은 그리기마다, 30.5절 RS7d0).
+inline graphics::DepthStencilState
+WithReceiveDecalStencil(graphics::DepthStencilState state) noexcept {
+    state.stencilTest = true;
+    state.stencilWriteMask = RendererStencilReceiveDecal;
+    graphics::StencilFace face;
+    face.compare = graphics::CompareFunction::Always;
+    face.pass = graphics::StencilOperation::Replace;
+    state.front = face;
+    state.back = face;
+    return state;
+}
+
+// 그림자 depth 상태다(보통 Z — LessEqual, 쓰기, 26.6절).
+inline graphics::DepthStencilState ShadowDepthState() noexcept {
+    graphics::DepthStencilState state = DepthReadWrite();
+    state.depthCompare = graphics::CompareFunction::LessEqual;
+    return state;
+}
+
+inline graphics::RasterState RasterFor(graphics::CullMode cull) noexcept {
+    graphics::RasterState raster;
+    raster.cullMode = cull;
+    return raster;
+}
+
+// 지형 그리기의 heightmap 텍스처·샘플러를 단계마다 묶는다(45.2.10절 TNR1b3b2 — 정점 point·clamp,
+// 픽셀 bilinear·clamp, UE LandscapeRender.cpp:2350–2352). draw.terrainSlots가 있어야 한다.
+// 샘플러 묶기가 실패하면 거짓이다(그 그리기는 건너뛴다).
+bool BindTerrainHeightmap(GraphPassContext& pass, const DrawBatch& draw) noexcept;
+
+// 지형 그리기 뒤 heightmap 텍스처·샘플러 자리를 기록 시작 상태로 푼다(다음 머티리얼 그리기의 같은
+// 자리 자기 샘플러가 지형 point·clamp를 쓰지 않게 — 45.2.10절).
+void UnbindTerrainHeightmap(graphics::CommandContext& commands,
+                            const TerrainBindingSlots& slots) noexcept;
+
+} // namespace rocks::render

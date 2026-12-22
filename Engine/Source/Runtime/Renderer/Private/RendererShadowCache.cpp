@@ -178,6 +178,7 @@ Result<void> RendererGpu::PrepareShadowCache(RenderHandleTable& handles, RenderG
                                    ? Result<RenderResourceState>::Failure(ErrorCode::NotFound)
                                    : handles.State(entry.depth);
             query.textureReady = state && state.Value() == RenderResourceState::Ready;
+            query.entryComplete = entry.complete;
         }
 
         const uint64 replaced = query.entryExists ? buffers.shadowCache[found]->bytes : 0u;
@@ -271,13 +272,16 @@ Result<void> RendererGpu::PrepareShadowCache(RenderHandleTable& handles, RenderG
 
 Result<void> RendererGpu::ExportShadowCacheEntry(RenderGraph& graph, SceneBuffers& buffers,
                                                  const ShadowFrame& frame,
-                                                 const ShadowCachePlan& plan, usize view) noexcept {
+                                                 const ShadowCachePlan& plan, usize view,
+                                                 bool complete) noexcept {
     ShadowCacheEntry& entry = *buffers.shadowCache[plan.entries[view]];
     auto exported = graph.ExportTexture(plan.textures[view]);
     if (!exported) {
         return Result<void>::Failure(exported.Error());
     }
 
+    // 값을 다 쓰기 전에 실패하면 재사용하지 않게 먼저 불완전으로 둔다(45.2.10절 TNR1b3b2).
+    entry.complete = false;
     const ShadowViewBatches& range = frame.ranges[view];
     entry.casters.Clear();
     if (auto copied = entry.casters.TryAppend(
@@ -288,6 +292,7 @@ Result<void> RendererGpu::ExportShadowCacheEntry(RenderGraph& graph, SceneBuffer
 
     entry.depth = exported.Value();
     entry.materialRevision = renderer_->MaterialRevision();
+    entry.complete = complete;
     return Result<void>::Success();
 }
 

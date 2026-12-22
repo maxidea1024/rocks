@@ -14,6 +14,7 @@
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
 #include "MaterialSceneShadowCache.h"
+#include "MaterialSceneTerrain.h"
 #include "MaterialSceneSkyTimeSlice.h"
 #include "MaterialSceneVoxelRelight.h"
 #include "MaterialSceneViewModes.h"
@@ -92,6 +93,8 @@
 #include <Renderer/ScreenSpaceReflections.h>
 #include <Renderer/SceneSupply.h>
 #include <Renderer/ShadowSetup.h>
+#include <Renderer/TerrainFrame.h>
+#include <Renderer/TerrainSharedGeometry.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Task/WorkerScheduler.h>
 #include <Texture/Texture.generated.h>
@@ -7651,7 +7654,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
         out.present = ReadExported(device, handles, exported[0], bytes, out.color);
         const usize texels = static_cast<usize>(out.traceSize.x) * out.traceSize.y;
-        // 재구성 run(Mode 0·2 — 44.5g절 VC8e1)은 렌더러 history를 읽고, 그 표지로 min/max
+        // 재구성 run(Mode 0·2 — 44.5g절 VC8e1)은 렌더러 history를 읽고, 그 마커로 min/max
         // 갈래(44.5g절 VC8c — Mode 0만, 깊이 넷)를 안다.
         const bool reconstructed =
             render::VolumetricCloudRenderTargetReconstructs(target.mode) && withCloud && !sky;
@@ -9536,6 +9539,424 @@ void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
         }
 
         out.present = step + 1 == ShadowCacheSceneFrames;
+    }
+
+    close();
+}
+
+// 장면 TR(지형 그리기 기록 — 45.2.10절 TNR1b3b2, MaterialSceneTerrain.h)이다. 지형 2×2 component를
+// 엔진 기본 머티리얼로 그린다(머티리얼 null — 엔진 기본 머티리얼은 모든 정점 입력으로 쿠킹된다).
+// heightmap은 handle만 예약해 Pending으로 두었다가 TerrainSceneHeightmapFrame 앞에 잇는다(시간에
+// 기대지 않는 gate).
+constexpr render::RenderSceneId TerrainSceneId{31, 1, 0};
+constexpr uint32 TerrainSceneSubsectionQuads = 7;
+constexpr uint32 TerrainSceneSubsections = 2;
+constexpr uint32 TerrainSceneComponentQuads = TerrainSceneSubsectionQuads * TerrainSceneSubsections;
+constexpr uint32 TerrainSceneComponentGrid = 2;
+constexpr uint32 TerrainSceneHeightmapTexels =
+    (TerrainSceneSubsectionQuads + 1) * TerrainSceneSubsections;
+constexpr uint32 TerrainSceneHeightmapMips = 5;
+constexpr int32 TerrainSceneLastLod = 2;
+// local → world 배율(칸 하나와 높이 1 단위의 cm)과 지형 원점이다(카메라 앞 아래 — 화면 아래쪽).
+constexpr double TerrainSceneQuadSize = 50.0;
+const Vec3d TerrainSceneOrigin(200.0, -700.0, -350.0);
+// 높이 식(local 단위): 언덕 진폭·x·y 파수(칸마다 rad)와 x 방향 기울기다.
+constexpr double TerrainSceneHillHeight = 3.0;
+constexpr double TerrainSceneWaveX = 0.35;
+constexpr double TerrainSceneWaveY = 0.3;
+constexpr double TerrainSceneSlope = 0.08;
+// heightmap 16 bit 높이의 0 높이 값과 local 단위당 값이다(UE DecodePackedHeight — LANDSCAPE_ZSCALE
+// 1/128).
+constexpr double TerrainSceneHeightZero = 32768.0;
+constexpr double TerrainSceneHeightPerUnit = 128.0;
+constexpr double TerrainSceneHeightMax = 65535.0;
+// 법선 byte 부호화(n × 127.5 + 127.5)다.
+constexpr double TerrainSceneNormalHalfRange = 127.5;
+// 상한 초과 프레임의 지형 자료 원소 상한이다(LOD 블록만으로 넘는다).
+constexpr uint32 TerrainSceneDataLimitLow = 1;
+constexpr uint32 TerrainSceneHeightmapTexelBytes = 4;
+// 16 bit 높이를 나누는 아래 byte 마스크와 위 byte 자리다.
+constexpr uint32 TerrainSceneHeightLowMask = 0xFFu;
+constexpr uint32 TerrainSceneHeightHighShift = 8;
+
+// 지형 격자 좌표(칸 — 지형 원점부터)의 local 높이다.
+double TerrainSceneHeight(double x, double y) noexcept {
+    return TerrainSceneHillHeight * math::Sin(x * TerrainSceneWaveX) *
+               math::Cos(y * TerrainSceneWaveY) +
+           TerrainSceneSlope * x;
+}
+
+// local 법선이다(높이 식의 기울기 — 칸과 높이 단위가 같은 배율이다).
+Vec3d TerrainSceneNormal(double x, double y) noexcept {
+    const double dx = TerrainSceneHillHeight * TerrainSceneWaveX *
+                          math::Cos(x * TerrainSceneWaveX) * math::Cos(y * TerrainSceneWaveY) +
+                      TerrainSceneSlope;
+    const double dy = -TerrainSceneHillHeight * TerrainSceneWaveY *
+                      math::Sin(x * TerrainSceneWaveX) * math::Sin(y * TerrainSceneWaveY);
+    return Vec3d(-dx, -dy, 1.0).TryNormalize().Value();
+}
+
+uint8 TerrainSceneByte(double value) noexcept {
+    const double clamped = math::Clamp(math::Round(value), 0.0, 255.0);
+    return static_cast<uint8>(clamped);
+}
+
+// mip 한 축의 texel 번호를 component 안 칸 좌표로 바꾼다. subsectionVerts는 그 mip의 subsection
+// 정점 수(8 >> mip)다: LOD 정점 간격은 7 / (정점 수 − 1)칸이다(UE LOD 정점 배치). 정점이 하나뿐인
+// mip(그리지 않는 LOD)은 subsection 시작이다.
+double TerrainSceneMipCoord(uint32 texel, uint32 subsectionVerts) noexcept {
+    if (subsectionVerts <= 1) {
+        return subsectionVerts == 1 ? static_cast<double>(texel * TerrainSceneSubsectionQuads)
+                                    : 0.0;
+    }
+
+    const uint32 subsection = texel / subsectionVerts;
+    const uint32 vertex = texel % subsectionVerts;
+    return static_cast<double>(subsection * TerrainSceneSubsectionQuads) +
+           static_cast<double>(vertex) * static_cast<double>(TerrainSceneSubsectionQuads) /
+               static_cast<double>(subsectionVerts - 1);
+}
+
+graphics::TextureDesc TerrainSceneHeightmapDesc() noexcept {
+    graphics::TextureDesc desc;
+    desc.width = TerrainSceneHeightmapTexels;
+    desc.height = TerrainSceneHeightmapTexels;
+    desc.mipLevels = TerrainSceneHeightmapMips;
+    desc.format = graphics::PixelFormat::BGRA8Unorm;
+    desc.usage = graphics::TextureUsage::Sampled;
+    desc.sampler.addressU = graphics::AddressMode::Clamp;
+    desc.sampler.addressV = graphics::AddressMode::Clamp;
+    desc.sampler.addressW = graphics::AddressMode::Clamp;
+    return desc;
+}
+
+// component (cx, cy)의 heightmap mip 사슬이다(BGRA8 — B 법선 x, G 높이 아래 byte, R 높이 위 byte,
+// A 법선 y, 지형 2.2절). 이웃 component의 경계 정점은 같은 식을 같은 좌표에서 읽어 값이 같다.
+bool FillTerrainSceneHeightmap(uint32 cx, uint32 cy, Array<uint8>& out) noexcept {
+    const graphics::TextureDesc desc = TerrainSceneHeightmapDesc();
+    if (!out.TryResize(graphics::TextureDataBytes(desc))) {
+        return false;
+    }
+
+    usize at = 0;
+    for (uint32 mip = 0; mip < TerrainSceneHeightmapMips; ++mip) {
+        const uint32 size = TerrainSceneHeightmapTexels >> mip;
+        const uint32 subsectionVerts = size / TerrainSceneSubsections;
+        for (uint32 ty = 0; ty < size; ++ty) {
+            for (uint32 tx = 0; tx < size; ++tx) {
+                const double x = static_cast<double>(cx * TerrainSceneComponentQuads) +
+                                 TerrainSceneMipCoord(tx, subsectionVerts);
+                const double y = static_cast<double>(cy * TerrainSceneComponentQuads) +
+                                 TerrainSceneMipCoord(ty, subsectionVerts);
+                const double packed =
+                    math::Clamp(math::Round(TerrainSceneHeight(x, y) * TerrainSceneHeightPerUnit +
+                                            TerrainSceneHeightZero),
+                                0.0, TerrainSceneHeightMax);
+                const uint32 height = static_cast<uint32>(packed);
+                const Vec3d normal = TerrainSceneNormal(x, y);
+                out[at + 0] = TerrainSceneByte(normal.x * TerrainSceneNormalHalfRange +
+                                               TerrainSceneNormalHalfRange);
+                out[at + 1] = static_cast<uint8>(height & TerrainSceneHeightLowMask);
+                out[at + 2] = static_cast<uint8>(height >> TerrainSceneHeightHighShift);
+                out[at + 3] = TerrainSceneByte(normal.y * TerrainSceneNormalHalfRange +
+                                               TerrainSceneNormalHalfRange);
+                at += TerrainSceneHeightmapTexelBytes;
+            }
+        }
+    }
+
+    return at == out.Size();
+}
+
+// component (cx, cy)의 렌더 값이다(UE HeightmapScaleBias = (1/크기, 1/크기, 0, 0) — component마다
+// 제 heightmap).
+render::TerrainRenderDesc TerrainSceneDesc(uint32 cx, uint32 cy, render::RenderHandle heightmap,
+                                           Span<const render::RenderMaterialId> materials,
+                                           Span<const uint8> lodToMaterial) noexcept {
+    const double half = static_cast<double>(TerrainSceneComponentQuads) * 0.5;
+    const double centerX = static_cast<double>(cx * TerrainSceneComponentQuads) + half;
+    const Vec3d corner =
+        TerrainSceneOrigin + Vec3d(static_cast<double>(cx * TerrainSceneComponentQuads),
+                                   static_cast<double>(cy * TerrainSceneComponentQuads), 0.0) *
+                                 TerrainSceneQuadSize;
+    const double heightExtent = TerrainSceneHillHeight + TerrainSceneSlope * half;
+    render::TerrainRenderDesc desc;
+    desc.gridCoord = IntVec2(static_cast<int32>(cx), static_cast<int32>(cy));
+    desc.sectionBase = IntVec2(static_cast<int32>(cx * TerrainSceneComponentQuads),
+                               static_cast<int32>(cy * TerrainSceneComponentQuads));
+    desc.componentSizeQuads = TerrainSceneComponentQuads;
+    desc.subsectionSizeQuads = TerrainSceneSubsectionQuads;
+    desc.numSubsections = TerrainSceneSubsections;
+    desc.localToWorld =
+        Mat4d::Scale(Vec3d(TerrainSceneQuadSize, TerrainSceneQuadSize, TerrainSceneQuadSize)) *
+        Mat4d::Translation(corner);
+    desc.actorWorldPosition = TerrainSceneOrigin;
+    desc.localBounds.center = Vec3d(half, half, TerrainSceneSlope * centerX);
+    desc.localBounds.extent = Vec3d(half, half, heightExtent);
+    desc.localBounds.sphereRadius = desc.localBounds.extent.Length();
+    desc.bounds.origin = corner + desc.localBounds.center * TerrainSceneQuadSize;
+    desc.bounds.boxExtent = desc.localBounds.extent * TerrainSceneQuadSize;
+    desc.bounds.sphereRadius = desc.localBounds.sphereRadius * TerrainSceneQuadSize;
+    desc.heightmap = render::RenderTextureRef{heightmap.slot};
+    const float texel = 1.0f / static_cast<float>(TerrainSceneHeightmapTexels);
+    desc.heightmapScaleBias = Vec4(texel, texel, 0.0f, 0.0f);
+    desc.heightmapSize = IntVec2(static_cast<int32>(TerrainSceneHeightmapTexels),
+                                 static_cast<int32>(TerrainSceneHeightmapTexels));
+    desc.materials = materials;
+    desc.lodToMaterial = lodToMaterial;
+    desc.lastLodIndex = TerrainSceneLastLod;
+    return desc;
+}
+
+void RunTerrainScene(graphics::Device& device, Allocator& allocator,
+                     render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                     render::ShaderSet& projectShaders,
+                     const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                     bool cacheEnabled, Array<render::RenderHandle>& removals,
+                     TerrainSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    out.cacheEnabled = cacheEnabled;
+    out.wireframeFill = device.Caps().features.wireframeFill;
+    render::TerrainSharedGeometry geometry(allocator);
+    const bool built = render::BuildTerrainSharedGeometry(TerrainSceneSubsectionQuads,
+                                                          TerrainSceneSubsections, geometry)
+                           .IsOk();
+    Check(built, "scene TR builds the expected shared terrain geometry");
+    if (!built) {
+        return;
+    }
+
+    out.lodCount = geometry.lodCount;
+    for (uint32 lod = 0; lod < geometry.lodCount; ++lod) {
+        out.lods[lod] = geometry.lods[lod];
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    desc.shadows.cache.cacheWholeScene = cacheEnabled;
+    desc.shadows.cache.csmCaching = cacheEnabled;
+    render::Renderer renderer(allocator, desc);
+    renderer.SetWireframeFill(out.wireframeFill);
+    renderer.SetMaxTerrainDataElements(TerrainSceneDataLimitLow);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene TR renderer opens with its material context");
+    // heightmap handle은 예약만 한다(Pending — 잇기 전 프레임은 검정 fallback).
+    render::RenderHandle heightmaps[TerrainSceneComponents] = {};
+    bool bound[TerrainSceneComponents] = {};
+    bool reserved = true;
+    for (render::RenderHandle& heightmap : heightmaps) {
+        auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+        reserved = reserved && handle.IsOk();
+        heightmap = handle ? handle.Value() : render::RenderHandle{};
+    }
+
+    Check(reserved, "scene TR reserves its heightmap handles");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (uint32 index = 0; index < TerrainSceneComponents; ++index) {
+            if (bound[index]) {
+                RetireHandle(device, handles, heightmaps[index], removals);
+            } else if (!heightmaps[index].IsNull()) {
+                AbandonHandle(handles, heightmaps[index]);
+            }
+        }
+    };
+    if (!opened || !reserved) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    // 머티리얼 null은 엔진 기본 머티리얼로 그린다(TerrainRenderDesc::materials).
+    const render::RenderMaterialId terrainMaterials[1] = {render::RenderMaterialId{}};
+    const uint8 lodToMaterial[TerrainSceneLastLod + 1] = {};
+    render::RenderTerrainAdd terrainAdds[TerrainSceneComponents];
+    for (uint32 index = 0; index < TerrainSceneComponents; ++index) {
+        const uint32 cx = index % TerrainSceneComponentGrid;
+        const uint32 cy = index / TerrainSceneComponentGrid;
+        terrainAdds[index].id = render::RenderTerrainId{SlotHandle{index, 1}};
+        terrainAdds[index].desc = TerrainSceneDesc(
+            cx, cy, heightmaps[index], Span<const render::RenderMaterialId>(terrainMaterials, 1),
+            Span<const uint8>(lodToMaterial, TerrainSceneLastLod + 1));
+    }
+
+    const render::RenderLightTransform sunPlaced =
+        ShadowCacheSceneSunTransform(ShadowCacheSceneSun);
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = sunPlaced.direction;
+    sun.tangent = sunPlaced.tangent;
+    sun.color = Vec3d(ShadowCacheSceneSunLevel, ShadowCacheSceneSunLevel, ShadowCacheSceneSunLevel);
+    sun.castShadows = true;
+    const render::RenderLightAdd light{sunPlaced.id, sun};
+    render::ViewDesc views[TerrainSceneViewCount];
+    const render::RenderViewMode modes[TerrainSceneViewCount] = {render::RenderViewMode::Lit,
+                                                                 render::RenderViewMode::Lit,
+                                                                 render::RenderViewMode::Wireframe};
+    const render::RenderPath paths[TerrainSceneViewCount] = {render::RenderPath::ForwardPlus,
+                                                             render::RenderPath::Deferred,
+                                                             render::RenderPath::ForwardPlus};
+    for (uint32 index = 0; index < TerrainSceneViewCount; ++index) {
+        views[index].id = render::ViewId{SlotHandle{index, 1}};
+        views[index].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+        views[index].renderSize = out.size;
+        views[index].bufferSize = out.size;
+        views[index].post.antiAliasing = render::AntiAliasingMethod::None;
+        views[index].post.ambientOcclusionIntensity = 0.0f;
+        views[index].viewMode = modes[index];
+        views[index].renderPath = paths[index];
+    }
+
+    out.frames.Clear();
+    for (uint32 step = 0; step < TerrainSceneFrames; ++step) {
+        if (!out.frames.TryPushBack(TerrainSceneReadback::Frame(allocator))) {
+            Check(false, "scene TR reserves its frame readbacks");
+            close();
+            return;
+        }
+    }
+
+    Array<uint8> pixels(allocator);
+    for (uint32 step = 0; step < TerrainSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererFramePacket packet;
+        packet.scene = TerrainSceneId;
+        packet.views = Span<const render::ViewDesc>(views, TerrainSceneViewCount);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.terrainAdds =
+                Span<const render::RenderTerrainAdd>(terrainAdds, TerrainSceneComponents);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+        } else if (step == TerrainSceneLimitLiftFrame) {
+            renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+        } else if (step == TerrainSceneHeightmapFrame) {
+            // heightmap을 잇는다(Pending → Ready).
+            bool created = true;
+            for (uint32 index = 0; created && index < TerrainSceneComponents; ++index) {
+                created = FillTerrainSceneHeightmap(index % TerrainSceneComponentGrid,
+                                                    index / TerrainSceneComponentGrid, pixels);
+                auto texture =
+                    created ? device.CreateTexture(TerrainSceneHeightmapDesc(), pixels.View())
+                            : Result<graphics::TextureHandle>::Failure(ErrorCode::InvalidArgument);
+                created = texture.IsOk() && handles.BindTexture(heightmaps[index], texture.Value());
+                if (texture && !created) {
+                    device.Retire(texture.Value());
+                }
+
+                bound[index] = created;
+            }
+
+            Check(created, "scene TR creates and binds its heightmap textures");
+            if (!created) {
+                break;
+            }
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, TerrainSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, TerrainSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == TerrainSceneViewCount;
+            Check(ok, "scene TR applies, uploads and adds the scene passes");
+            if (ok) {
+                auto handle = graph.ExportTexture(outputs[TerrainSceneForwardView].displayColor);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene TR display exports");
+                TerrainSceneReadback::Frame& record = out.frames[step];
+                record.draws.Clear();
+                record.kinds.Clear();
+                record.modes.Clear();
+                ok = ok && record.draws.TryAppend(gpu.LastFrameTerrainDraws()).IsOk();
+                const Span<const render::ShadowCacheMode> shadowModes =
+                    gpu.LastFrameShadowCacheModes();
+                const render::ShadowFrame& shadows = renderer.Shadows();
+                for (usize index = 0;
+                     ok && index < shadows.views.Size() && index < shadowModes.Size(); ++index) {
+                    ok = record.kinds.TryPushBack(static_cast<uint8>(shadows.views[index].kind)) &&
+                         record.modes.TryPushBack(static_cast<uint8>(shadowModes[index]));
+                }
+
+                const render::TerrainFrame& terrain = renderer.Terrain();
+                record.lodCellCount = terrain.lodCellCount;
+                for (uint32 row = 0; row < TerrainSceneComponents; ++row) {
+                    record.records[row] = row < terrain.recordOfRow.Size()
+                                              ? terrain.recordOfRow[row]
+                                              : render::NoTerrainRecord;
+                }
+
+                Check(ok, "scene TR records its terrain draws and shadow cache modes");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene TR graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene TR frame");
+        if (ok) {
+            const usize displayBytes = static_cast<usize>(SceneSize) * SceneSize * 4;
+            ok = ReadExported(device, handles, exported, displayBytes, out.frames[step].display);
+            Check(ok, "scene TR display reads back");
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+
+        out.present = step + 1 == TerrainSceneFrames;
     }
 
     close();
@@ -18599,6 +19020,22 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckShadowCacheScene(cachedRun, uncachedRun, &Check);
+            }
+
+            // 장면 TR(지형 그리기 기록 — 45.2.10절 TNR1b3b2): heightmap Pending fallback·상한 초과
+            // 뒤 그림자 캐시가 다시 그리고, 캐시 켬·끔 run의 화면이 같다.
+            if (testContent) {
+                TerrainSceneReadback cachedTerrain(allocator);
+                TerrainSceneReadback uncachedTerrain(allocator);
+                TerrainSceneReadback* const terrainRuns[] = {&cachedTerrain, &uncachedTerrain};
+                for (TerrainSceneReadback* terrainRun : terrainRuns) {
+                    RunTerrainScene(device, allocator, handles, *resources.Shaders(),
+                                    *resources.ProjectShaders(),
+                                    cooked.Host().SharedConstantSlots(), content,
+                                    terrainRun == &cachedTerrain, removals, *terrainRun);
+                }
+
+                CheckTerrainScene(cachedTerrain, uncachedTerrain, &Check);
             }
 
             // 장면 SK(실시간 sky light capture 시간 분할 — 43.5e절 BW4): 한 바퀴 뒤 시간 분할
