@@ -15,8 +15,8 @@ class ScreenRenderer;
 // 모듈만 컴파일한다.
 //
 // 사용 예(RunEngine):
-//   TerrainHolesShowcase showcase(allocator, judge);
-//   game.sourceShowcase = &showcase;              // 기본 맵 대신 Populate가 World를 채운다
+//   auto made = CreateSourceShowcase(allocator, options.showcase, source, options.capturePath);
+//   game.sourceShowcase = made.Value().Get();     // 기본 맵 대신 Populate가 World를 채운다
 //   ... 프레임마다 showcase.Update(frame) ...      // 참이면 실행을 끝낸다
 //   engine.Shutdown();
 //   exitCode = showcase.Finish(screen->Renderer()) ? 0 : 1;

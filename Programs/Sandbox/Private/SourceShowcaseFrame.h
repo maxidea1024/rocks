@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks {
 
@@ -25,6 +26,8 @@ struct SourceShowcaseFrame {
     const rocks::RenderSceneConnection& connection;
     const rocks::render::EngineShaderHost& shaders;
     screen::ScreenHost& screen;
+    // 첫 LocalPlayer의 PlayerController다. 아직 없으면 null이다.
+    rocks::ObjectHandle player;
     // 에셋 소스에 쿠킹할 일이 남았는지다.
     bool sourceBusy = false;
     // 쇼케이스를 붙인 뒤의 프레임 번호다(1부터).

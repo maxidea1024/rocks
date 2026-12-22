@@ -16,15 +16,16 @@ namespace {
 constexpr float SoilRepose = 0.66f;
 
 // 흙을 옮기는 횟수와, 그 가운데 바위를 부수는 앞쪽 횟수다. 나머지는 이미 있는 흙을 가라앉힌다.
-constexpr int32 SoilIterations = 120;
-constexpr int32 SoilWeatherIterations = 70;
+constexpr int32 SoilIterations = 220;
+constexpr int32 SoilWeatherIterations = 130;
 
 // 한 번에 부수는 두께다: 멈추는 기울기를 넘은 높이에 대한 비와 상한(m).
-constexpr float SoilWeatherRate = 0.03f;
-constexpr float SoilWeatherLimit = 0.10f;
+constexpr float SoilWeatherRate = 0.016f;
+constexpr float SoilWeatherLimit = 0.055f;
 
-// 한 번에 옮기는 양이다(넘은 높이에 대한 비).
-constexpr float SoilMoveRate = 0.35f;
+// 한 번에 옮기는 양이다(넘은 높이에 대한 비). 크면 이웃끼리 주고받는 양이 되풀이해 넘쳐, 한 칸
+// 건너 높고 낮은 격자 무늬가 남는다.
+constexpr float SoilMoveRate = 0.15f;
 
 constexpr uint32 HillSeed = 701;
 constexpr uint32 KnollSeed = 703;
@@ -47,6 +48,24 @@ float CragHeight(float x, float y, uint32 seed) noexcept {
     const float crags = RidgeNoise(x / 110.0f + warp, y / 110.0f, 4, seed + CragSeed) - 0.45f;
     const float stones = FractalNoise(x / 14.0f, y / 14.0f, 2, seed + StoneSeed);
     return 16.0f * crags + 3.0f * stones;
+}
+
+// 흙에 남은 한 칸짜리 진동을 지운다. 가로와 세로로 1:2:1을 섞으며, 안쪽에서는 흙의 양이 그대로다.
+void SmoothSoil(const MountainGrid& grid, Array<float>& soil, Array<float>& scratch) noexcept {
+    const auto rowSize = static_cast<usize>(grid.size);
+    for (const usize step : {usize{1}, rowSize}) {
+        for (usize index = 0; index < soil.Size(); ++index) {
+            scratch[index] = soil[index];
+        }
+
+        for (int32 y = 1; y < grid.size - 1; ++y) {
+            for (int32 x = 1; x < grid.size - 1; ++x) {
+                const auto index = static_cast<usize>(grid.IndexOf(x, y));
+                soil[index] = 0.25f * scratch[index - step] + 0.5f * scratch[index] +
+                              0.25f * scratch[index + step];
+            }
+        }
+    }
 }
 
 } // namespace
@@ -148,6 +167,7 @@ Result<void> DepositMountainSoil(const MountainGrid& grid, Array<float>& heights
         }
     }
 
+    SmoothSoil(grid, soil, moved);
     for (usize index = 0; index < soil.Size(); ++index) {
         heights[index] += soil[index];
     }

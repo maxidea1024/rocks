@@ -27,6 +27,10 @@ constexpr ErosionLevel ErosionLevels[MountainMaxLevels] = {
 constexpr float ErosionRate = 16.0e-6f;
 constexpr float MaxUpliftRate = 0.011f;
 
+// 비탈의 흙이 조금씩 흘러내려 고르게 되는 정도(m² / 년)다. 물길은 정점마다 이웃 하나로만
+// 이어지므로, 이것이 없으면 가파른 비탈에서 이웃한 물길이 번갈아 높아져 격자 무늬가 남는다.
+constexpr float HillslopeDiffusion = 1.6e-3f;
+
 // 물길 기울기의 한계다(0.55는 29°, 2.2는 66°).
 constexpr float MinimumSlopeLimit = 0.55f;
 constexpr float MaximumSlopeLimit = 2.2f;
@@ -125,6 +129,25 @@ Result<void> RefineGrid(MountainGrid& grid, Array<float>& heights, uint32 seed,
     return Result<void>::Success();
 }
 
+// 한 번의 시간 간격만큼 비탈을 고르게 한다(이웃 넷의 평균 쪽으로 옮긴다). before는 일하는 자리다.
+void DiffuseHillslopes(const MountainGrid& grid, float years, Array<float>& heights,
+                       Array<float>& before) noexcept {
+    for (usize index = 0; index < heights.Size(); ++index) {
+        before[index] = heights[index];
+    }
+
+    const float rate = HillslopeDiffusion * years / (grid.cell * grid.cell);
+    const auto rowSize = static_cast<usize>(grid.size);
+    for (int32 y = 1; y < grid.size - 1; ++y) {
+        for (int32 x = 1; x < grid.size - 1; ++x) {
+            const auto index = static_cast<usize>(grid.IndexOf(x, y));
+            heights[index] +=
+                rate * (before[index - 1] + before[index + 1] + before[index - rowSize] +
+                        before[index + rowSize] - 4.0f * before[index]);
+        }
+    }
+}
+
 // 한 격자에서 균형을 푼다.
 Result<void> ErodeLevel(uint32 seed, float extent, const ErosionLevel& level,
                         const MountainGrid& grid, Array<float>& heights,
@@ -132,7 +155,8 @@ Result<void> ErodeLevel(uint32 seed, float extent, const ErosionLevel& level,
     Array<float> uplift(allocator);
     Array<float> erosion(allocator);
     Array<float> slopes(allocator);
-    for (Array<float>* values : {&uplift, &erosion, &slopes}) {
+    Array<float> scratch(allocator);
+    for (Array<float>* values : {&uplift, &erosion, &slopes, &scratch}) {
         if (auto sized = values->TryResize(grid.Count()); !sized) {
             return sized;
         }
@@ -172,6 +196,8 @@ Result<void> ErodeLevel(uint32 seed, float extent, const ErosionLevel& level,
                 (heights[index] + level.years * uplift[index] + pull * below) / (1.0f + pull);
             heights[index] = math::Min(height, below + slopes[index] * lengths[index]);
         }
+
+        DiffuseHillslopes(grid, level.years, heights, scratch);
     }
 
     return Result<void>::Success();

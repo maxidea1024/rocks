@@ -28,3 +28,4 @@ run asset-new TerrainLayerInfo /Game/Terrain/LI_Rock layerName=Rock physicalMate
 run asset-new PhysicalMaterial /Game/Terrain/PM_TerrainSnow friction=0.2 staticFriction=0.2 --asset-id=ee965ddd-fbe2-515e-9e39-661d85b194fa
 run asset-new TerrainLayerInfo /Game/Terrain/LI_Snow layerName=Snow physicalMaterial=/Game/Terrain/PM_TerrainSnow blendMethod=FinalWeightBlending layerUsageDebugColor.r=0.9 layerUsageDebugColor.g=0.95 layerUsageDebugColor.b=1.0 layerUsageDebugColor.a=1 --asset-id=093c0116-509c-5593-920a-b66f86f7c9f0
 run asset-import /Game/Terrain/M_TerrainMountain "$src/M_TerrainMountain.rmaterial" --asset-id=02a50e13-ea8b-5ea0-a91e-6726f9502cce
+run asset-import /Game/Terrain/M_TerrainGap "$src/M_TerrainGap.rmaterial" --asset-id=b00ff9f3-9c20-5f6a-9a80-ede6b801230b

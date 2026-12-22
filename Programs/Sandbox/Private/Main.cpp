@@ -73,6 +73,12 @@
 //                                  --capture를 주면 구멍과 충돌, 캐시한 그림자를 판정하고 스스로
 //                                  끝낸다(--frames는 상한이라 꼭 준다, 어긋나면 종료 1). 사용자가
 //                                  주지 않았으면 --set=render.shadow.csm_caching=1을 넣는다.
+//                                  --showcase terrain-mountain은 산맥 장면이다(Docs/Design/Terrain
+//                                  14.7.5절 — 받는 인자는 terrain-holes와 같다). --capture를 주면
+//                                  세 화면과 그 layer weight 그림을 그 이름 뒤에 말을 붙여 남기고
+//                                  판정한 뒤 스스로 끝낸다.
+//                                  --window-size <W>x<H>는 창의 client 영역 크기(픽셀)다(기본
+//                                  1280x720, 변마다 16–16384, --window가 있어야 한다)
 //                                  --sky hdri는 대기 하늘 대신 HDRI 돔·지정 cube sky light·HDRI 해
 //                                  directional을 둔다(Docs/Design/Renderer 28.10.2절 — 기본
 //                                  atmosphere, 쇼케이스는 기본 hdri — MaterialSystem 20.20절,
@@ -167,7 +173,8 @@ int Usage() noexcept {
             "[--export-sparks-dictionary <path>] "
             "[--camera-path rotate|fast|cut|cut-reference] "
             "[--showcase materials [--showcase-tour | --showcase-focus <name> "
-            "[--showcase-focus-recolor]] | --showcase terrain-holes] "
+            "[--showcase-focus-recolor]] | --showcase terrain-holes | "
+            "--showcase terrain-mountain] [--window-size <W>x<H>] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "
             "[--config <file>] [--culture=<tag>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
@@ -178,6 +185,9 @@ int Usage() noexcept {
 constexpr StringView CookedRootSetting = "--set=asset.cooked_root=";
 // 에디터 에셋 소스 모드 인자의 앞부분이다(뒤가 프로젝트 디렉터리).
 constexpr StringView EditorSourcePrefix = "--editor-source=";
+// 받는 창 크기(변마다 픽셀)의 범위다.
+constexpr rocks::uint64 MinWindowExtent = 16;
+constexpr rocks::uint64 MaxWindowExtent = 16384;
 // 지형 구멍 장면이 켜는 해 그림자 캐시 설정 인자와 그 앞부분이다.
 constexpr StringView CsmCachingSetting = "--set=render.shadow.csm_caching=";
 constexpr StringView CsmCachingOnSetting = "--set=render.shadow.csm_caching=1";
@@ -214,6 +224,27 @@ bool ParseFrames(StringView text, rocks::uint64& frames) noexcept {
 
     frames = value;
     return value != 0;
+}
+
+// `<W>x<H>`를 읽는다(변마다 MinWindowExtent–MaxWindowExtent).
+bool ParseWindowSize(StringView text, rocks::uint32& width, rocks::uint32& height) noexcept {
+    const rocks::usize cross = text.Find("x", rocks::StringComparison::CaseSensitive);
+    if (cross == StringView::NotFound) {
+        return false;
+    }
+
+    rocks::uint64 parsedWidth = 0;
+    rocks::uint64 parsedHeight = 0;
+    if (!ParseFrames(text.SliceBytes(0, cross), parsedWidth) ||
+        !ParseFrames(text.SliceBytes(cross + 1, text.ByteCount() - cross - 1), parsedHeight) ||
+        parsedWidth < MinWindowExtent || parsedWidth > MaxWindowExtent ||
+        parsedHeight < MinWindowExtent || parsedHeight > MaxWindowExtent) {
+        return false;
+    }
+
+    width = static_cast<rocks::uint32>(parsedWidth);
+    height = static_cast<rocks::uint32>(parsedHeight);
+    return true;
 }
 
 // `N:<단추>`를 읽는다(N은 ParseFrames 규칙, 단추는 PadInjectionButtonNames 중 하나).
@@ -294,6 +325,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     bool shaderReload = false;
     bool rendererPasses = false;
     bool framesGiven = false;
+    bool windowSizeGiven = false;
     rocks::usize injectKeyCount = 0;
     bool audioTone = false;
     bool microphone = false;
@@ -426,17 +458,26 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             const StringView showcase = arguments[++index];
             if (Is(showcase, "materials")) {
                 options.showcase = sandbox::SandboxShowcase::Materials;
-            } else if (Is(showcase, "terrain-holes")) {
+            } else if (Is(showcase, "terrain-holes") || Is(showcase, "terrain-mountain")) {
 #if SANDBOX_EDITOR_SOURCE
-                options.showcase = sandbox::SandboxShowcase::TerrainHoles;
+                options.showcase = Is(showcase, "terrain-holes")
+                                       ? sandbox::SandboxShowcase::TerrainHoles
+                                       : sandbox::SandboxShowcase::TerrainMountain;
 #else
-                fprintf(stderr, "error: --showcase terrain-holes needs the SandboxSource target "
-                                "outside Release builds\n");
+                fprintf(stderr,
+                        "error: --showcase %.*s needs the SandboxSource target outside Release "
+                        "builds\n",
+                        static_cast<int>(showcase.ByteCount()), showcase.Data());
                 return 2;
 #endif
             } else {
                 return Usage();
             }
+        } else if (Is(argument, "--window-size") && hasValue &&
+                   ParseWindowSize(arguments[index + 1], options.windowWidth,
+                                   options.windowHeight)) {
+            windowSizeGiven = true;
+            ++index;
         } else if (Is(argument, "--sky") && hasValue) {
             skyGiven = true;
             const StringView sky = arguments[++index];
@@ -510,6 +551,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         options.frames = 0;
     }
 
+    if (windowSizeGiven && (!engine || !options.window)) {
+        return Usage();
+    }
+
     // 소스 모드는 엔진 실행에서만 쓴다. 엔진을 돌리지 않는 실행과 첫 프레임 전에 끝나는 사전
     // 내보내기와는 같이 줄 수 없다(39.3절 3 — 소스 옵션을 조용히 버리거나 헛되이 시작하지 않는다).
     if (options.editorSourceProject != nullptr &&
@@ -530,15 +575,18 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
-    // 지형 구멍 장면은 소스 모드의 창 렌더 경로에서만 돌고 하늘·미리보기 메시·캡처 프레임을 받지
-    // 않는다(지형 14.7.4절 — 장면이 스스로 정한다). 화면을 남기는 실행은 프레임 상한이 있어야 한다.
-    if (options.showcase == sandbox::SandboxShowcase::TerrainHoles) {
-        if (options.editorSourceProject == nullptr || !options.window || !options.render ||
-            options.captureFrame != 0 || options.captureAfterHudReady != 0 || options.hud ||
-            skyGiven || previewGiven || (options.capturePath != nullptr && !framesGiven)) {
-            return Usage();
-        }
+    // 지형 장면들은 소스 모드의 창 렌더 경로에서만 돌고 하늘·미리보기 메시·캡처 프레임을 받지
+    // 않는다(지형 14.7.4절과 14.7.5절 — 장면이 스스로 정한다). 화면을 남기는 실행은 프레임 상한이
+    // 있어야 한다.
+    if (sandbox::IsSourceShowcase(options.showcase) &&
+        (options.editorSourceProject == nullptr || !options.window || !options.render ||
+         options.captureFrame != 0 || options.captureAfterHudReady != 0 || options.hud ||
+         skyGiven || previewGiven || (options.capturePath != nullptr && !framesGiven))) {
+        return Usage();
+    }
 
+    // 구멍 장면은 해 그림자 캐시까지 본다. 사용자가 정했으면 그 값을 쓴다.
+    if (options.showcase == sandbox::SandboxShowcase::TerrainHoles) {
         bool cachingGiven = false;
         for (rocks::usize index = 0; index < settingCount; ++index) {
             cachingGiven |= settingArguments[index].StartsWith(

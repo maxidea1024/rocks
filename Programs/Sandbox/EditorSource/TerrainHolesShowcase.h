@@ -9,6 +9,12 @@
 #include <Core/Memory/Allocator.h>
 #include <Object/ObjectHandle.h>
 
+namespace rocks {
+
+class EditorPackageSet;
+
+} // namespace rocks
+
 namespace sandbox {
 
 // 구멍 장면이다(`--showcase terrain-holes` — Docs/Design/Terrain 14.7.4절). 바닥 위에 뜬 평평한
@@ -22,8 +28,9 @@ namespace sandbox {
 // 실패한다.
 class TerrainHolesShowcase final : public SourceShowcase {
 public:
-    // allocator는 이 객체보다 오래 산다.
-    TerrainHolesShowcase(rocks::Allocator& allocator, bool judge) noexcept;
+    // allocator와 packages(칠 layer 값을 읽는 에디터 패키지)는 이 객체보다 오래 산다.
+    TerrainHolesShowcase(rocks::Allocator& allocator, rocks::EditorPackageSet& packages,
+                         bool judge) noexcept;
 
     rocks::Result<void> Populate(rocks::World& world) noexcept override;
     bool Update(const SourceShowcaseFrame& frame) noexcept override;
@@ -51,12 +58,11 @@ private:
     rocks::Result<void> Enter(rocks::World& world, Stage stage) noexcept;
     rocks::Result<void> WatchMaterials(rocks::World& world) noexcept;
     rocks::Result<void> PaintHoles(rocks::World& world) noexcept;
-    // 칠한 값을 병합하고 렌더 자료를 만든다.
-    rocks::Result<void> ProcessTerrain(rocks::World& world) noexcept;
     // 지금 카메라로 볼 칸을 모은다.
     rocks::Result<void> CollectProbes(const SourceShowcaseFrame& frame) noexcept;
 
     rocks::Allocator& allocator_;
+    rocks::EditorPackageSet& packages_;
     MaterialShowcaseSupply supply_;
     rocks::Array<TerrainHolesProbe> probes_;
     rocks::ObjectHandle terrain_;

@@ -39,6 +39,9 @@ struct EngineHostOptions {
     // 창을 열고 키보드·마우스·게임패드 입력을 첫 LocalPlayer로 넘긴다(Docs/Design/EngineRuntime
     // 21.5절). 실제 시간 delta로 돈다.
     bool window = false;
+    // 창의 client 영역 크기(픽셀)다(`--window-size <W>x<H>`).
+    rocks::uint32 windowWidth = 1280;
+    rocks::uint32 windowHeight = 720;
     // 카메라 앞에 자기 재질 슬롯으로 표시할 쿠킹된 정적 메시다.
     rocks::Guid previewMesh{};
     rocks::Transform previewPlacement{rocks::Quatd::Identity(), {400, 0, 0}, rocks::Vec3d::One()};
@@ -49,8 +52,8 @@ struct EngineHostOptions {
     // UiToolkit 51.5절 "Sandbox HUD"). 없으면 창 렌더 실행은 HUD가 쿠킹에 있을 때 띄우고
     // capture 실행은 띄우지 않는다.
     bool hud = false;
-    // 기본 맵 대신 채울 쇼케이스다(`--showcase <name>` — Docs/Design/MaterialSystem 20장, 지형 구멍
-    // 장면은 Docs/Design/Terrain 14.7.4절).
+    // 기본 맵 대신 채울 쇼케이스다(`--showcase <name>` — Docs/Design/MaterialSystem 20장, 지형
+    // 장면은 Docs/Design/Terrain 14.7.4절과 14.7.5절).
     SandboxShowcase showcase = SandboxShowcase::None;
     // 쇼케이스 자동 투어로 시작한다(`--showcase-tour` — Docs/Design/MaterialSystem 20.12절).
     bool showcaseTour = false;

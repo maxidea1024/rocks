@@ -340,6 +340,15 @@ public:
         return sceneCamera_;
     }
 
+    // 창 표면의 크기(픽셀)다. capture도 이 크기다(RequestCapture 뒤 창 크기가 그대로면).
+    uint32 Width() const noexcept {
+        return width_;
+    }
+
+    uint32 Height() const noexcept {
+        return height_;
+    }
+
     // 노출 배율이다(tone map, 기본 1).
     void SetExposureScale(float scale) noexcept {
         tonemap_.exposure[0] = scale;

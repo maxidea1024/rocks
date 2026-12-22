@@ -7,6 +7,7 @@
 #include "MaterialShowcaseLayout.h"
 #include "MaterialShowcaseTour.h"
 #include "MaterialShowcaseTrack.h"
+#include "PngFile.h"
 #include "SandboxGame.h"
 #include "SandboxShaders.h"
 #include "SandboxGameHud.h"
@@ -15,7 +16,6 @@
 
 #include <Platform/File.h>
 #include <RasterCodec/RasterDecode.h>
-#include <RasterCodec/RasterEncode.h>
 #include <World/Camera/CameraComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
@@ -77,7 +77,7 @@
 #if SANDBOX_EDITOR_SOURCE
 #include "MaterialShowcaseSupply.h"
 #include "SandboxEditorSource.h"
-#include "TerrainHolesShowcase.h"
+#include "SourceShowcases.h"
 
 #include <GraphicsTypes/GraphicsBackend.h>
 #endif
@@ -194,9 +194,9 @@ constexpr uint64 WindowFrameNanoseconds = NanosecondsPerSecond / WindowFramesPer
 // 낸 다음 스플래시를 숨긴다.
 constexpr uint64 ShowWindowAfterFrames = 1;
 
-// 창 크기다(client 영역 픽셀).
-constexpr uint32 WindowWidth = 1280;
-constexpr uint32 WindowHeight = 720;
+// 창 수명 시험의 창 크기다(client 영역 픽셀).
+constexpr uint32 TestWindowWidth = 1280;
+constexpr uint32 TestWindowHeight = 720;
 // `--resize-at-frame`의 시험 크기다(16:9가 아니고 8의 배수가 아닌 비율 결과를 낸다).
 constexpr uint32 ResizeTestWidth = 1000;
 constexpr uint32 ResizeTestHeight = 600;
@@ -814,8 +814,14 @@ private:
 
             const bool busy =
                 options_.editorSource != nullptr && options_.editorSource->HasPendingWork();
-            const SourceShowcaseFrame frame{*world, *sourceConnection_,   shaders::Host(), *screen_,
-                                            busy,   sourceShowcaseFrames_};
+            ObjectHandle player;
+            (void)instance.WithLocalPlayer(instance.LocalPlayerAt(0),
+                                           [&player](LocalPlayer& local) noexcept {
+                                               player = local.PlayerControllerHandle();
+                                           });
+            const SourceShowcaseFrame frame{
+                *world, *sourceConnection_,   shaders::Host(), *screen_, player,
+                busy,   sourceShowcaseFrames_};
             if (sourceShowcase_->Update(frame)) {
                 engine.RequestExit();
             }
@@ -877,12 +883,12 @@ private:
 
 // 창 모드의 창을 만든다. 스플래시가 떠 있으면 숨긴 채 만든다(첫 프레임 뒤 보인다 — HostLoopBridge).
 // 실패는 Error를 남기고 그대로 돌려준다(호스트는 실패 코드로 끝난다).
-Result<UniquePtr<platform::Window>> CreateSandboxWindow(Allocator& allocator,
-                                                        bool visible) noexcept {
+Result<UniquePtr<platform::Window>> CreateSandboxWindow(Allocator& allocator, uint32 width,
+                                                        uint32 height, bool visible) noexcept {
     platform::WindowDesc desc;
     desc.title = "Rocks Sandbox";
-    desc.width = WindowWidth;
-    desc.height = WindowHeight;
+    desc.width = width;
+    desc.height = height;
     desc.visible = visible;
     platform::WindowCreateReport report;
     auto window = platform::Window::Create(allocator, desc, &report);
@@ -1131,29 +1137,13 @@ bool WriteScreenCapture(Allocator& allocator, const screen::ScreenHost* screen,
         return false;
     }
 
-    raster::RasterImage image(allocator);
-    image.format = raster::PixelFormat::RGBA8;
-    image.width = renderer.CaptureWidth();
-    image.height = renderer.CaptureHeight();
-    Array<uint8> png(allocator);
-    platform::File file;
-    if (!image.pixels.TryAppend(pixels.View()) || !raster::EncodePng(image, allocator, png) ||
-        !file.Open(path, platform::FileOpenMode::CreateAlways)) {
-        Log::Error(LogSandboxHost, "The screen capture could not be encoded or opened: {Path}",
-                   StringView(path));
-        return false;
-    }
-
-    const platform::FileTransfer written = file.WriteAll(png.Data(), png.Size());
-    const bool closed = static_cast<bool>(file.Close());
-    if (!written.status || written.bytes != png.Size() || !closed) {
-        Log::Error(LogSandboxHost, "The screen capture could not be written: {Path}",
-                   StringView(path));
+    if (!WritePngFile(allocator, path, pixels.View(), renderer.CaptureWidth(),
+                      renderer.CaptureHeight())) {
         return false;
     }
 
     Log::Info(LogSandboxHost, "Screen capture written: {Path} ({Width}x{Height})", StringView(path),
-              image.width, image.height);
+              renderer.CaptureWidth(), renderer.CaptureHeight());
     return true;
 }
 
@@ -1248,7 +1238,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     UniquePtr<ui::UiAssetBrushes> uiBrushes;
     UniquePtr<RenderSceneConnection> sceneConnection;
     if (options.window) {
-        auto created = CreateSandboxWindow(allocator, splash == nullptr);
+        auto created = CreateSandboxWindow(allocator, options.windowWidth, options.windowHeight,
+                                           splash == nullptr);
         if (!created) {
             return 1;
         }
@@ -1276,13 +1267,6 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     if (supplyCapture) {
         game.showcaseMaterials = &showcaseMaterials;
     }
-
-    // 지형 구멍 장면(Docs/Design/Terrain 14.7.4절)은 화면을 남기는 실행이면 판정까지 한다.
-    // World보다 오래 산다.
-    TerrainHolesShowcase terrainHoles(allocator, options.capturePath != nullptr);
-    SourceShowcase* const sourceShowcase =
-        options.showcase == SandboxShowcase::TerrainHoles ? &terrainHoles : nullptr;
-    game.sourceShowcase = sourceShowcase;
 #endif
     // 플레이어 화면 layer(51.5절 — GameViewportUiSubsystem과 함께 넣는다).
     game.config.localPlayerSubsystems = Span<const LocalPlayerSubsystemType>(playerSubsystems);
@@ -1329,11 +1313,6 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         hookOptions.captureAtFrame = 0;
         hookOptions.captureAfterSupply = options.captureAfterSupply;
     }
-
-    // 소스 쇼케이스는 capture를 스스로 요청한다.
-    if (sourceShowcase != nullptr) {
-        hookOptions.captureAtFrame = 0;
-    }
 #endif
 
 #if SANDBOX_EDITOR_SOURCE
@@ -1349,6 +1328,23 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         }
 
         hookOptions.editorSource = &editorSource;
+    }
+
+    // 소스 쇼케이스(지형 장면들 — Docs/Design/Terrain 14.7절)다. 소스를 빌리므로 그 뒤에 만들고,
+    // World(엔진)보다 먼저 선언해 오래 산다. capture를 스스로 요청한다.
+    UniquePtr<SourceShowcase> sourceShowcase;
+    if (IsSourceShowcase(options.showcase)) {
+        auto made =
+            CreateSourceShowcase(allocator, options.showcase, editorSource, options.capturePath);
+        if (!made) {
+            Log::Error(LogSandboxHost, "The showcase could not be created: {Error}",
+                       ErrorCodeName(made.Error()));
+            return 1;
+        }
+
+        sourceShowcase = Move(made.Value());
+        game.sourceShowcase = sourceShowcase.Get();
+        hookOptions.captureAtFrame = 0;
     }
 #endif
 
@@ -1572,7 +1568,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         bridge.AttachShowcaseSupply(&showcaseSupply, sceneConnection.Get());
     }
 
-    if (sourceShowcase != nullptr) {
+    if (sourceShowcase) {
         if (!sceneConnection) {
             Log::Error(LogSandboxHost, "This showcase needs the window render path and its render "
                                        "scene connection");
@@ -1580,7 +1576,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             return 1;
         }
 
-        bridge.AttachSourceShowcase(sourceShowcase, sceneConnection.Get());
+        bridge.AttachSourceShowcase(sourceShowcase.Get(), sceneConnection.Get());
     }
 
 #endif
@@ -1708,7 +1704,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         }
     }
 
-    if (sourceShowcase != nullptr && !sourceShowcase->Finish(screenHost->Renderer())) {
+    if (sourceShowcase && !sourceShowcase->Finish(screenHost->Renderer())) {
         exitCode = 1;
     }
 
@@ -1946,8 +1942,8 @@ int CheckWindowLifecycle(Allocator& allocator) noexcept {
     constexpr uint32 PumpCount = 3;
     platform::WindowDesc desc;
     desc.title = "Rocks Sandbox self-test";
-    desc.width = WindowWidth;
-    desc.height = WindowHeight;
+    desc.width = TestWindowWidth;
+    desc.height = TestWindowHeight;
     auto window = platform::Window::Create(allocator, desc);
     if (!window) {
         return window.Error() == ErrorCode::Unsupported ||

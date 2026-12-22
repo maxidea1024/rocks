@@ -1,15 +1,13 @@
 #include "MaterialSceneTerrainWorld.h"
 
 #include "MaterialSceneTerrainContent.h"
+#include "PngFile.h"
 #include "TerrainWorldSceneRenderer.h"
 #include "TerrainWorldSceneWorld.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Text/String.h>
-#include <Platform/File.h>
-#include <RasterCodec/RasterDecode.h>
-#include <RasterCodec/RasterEncode.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderData/ViewDesc.h>
 #include <Terrain/Render/TerrainLodConsoleValues.h>
@@ -264,24 +262,15 @@ bool WriteTerrainPicture(const TerrainWorldSceneInput& input,
                          const TerrainWorldSceneFrame& frame) noexcept {
     Allocator& allocator = *input.allocator;
     String path(allocator);
-    raster::RasterImage image(allocator);
-    image.format = raster::PixelFormat::RGBA8;
-    image.width = static_cast<uint32>(TerrainPictureWidth);
-    image.height = static_cast<uint32>(TerrainPictureHeight);
-    Array<uint8> png(allocator);
-    platform::File file;
     if (!path.TryAppend(input.cookRoot) || !path.TryAppend("/../../TerrainWorld_") ||
-        !path.TryAppend(StringView(input.name)) || !path.TryAppend(".png") ||
-        !image.pixels.TryAppend(frame.display.View()) ||
-        !raster::EncodePng(image, allocator, png) ||
-        !file.Open(path.CStr(), platform::FileOpenMode::CreateAlways)) {
+        !path.TryAppend(StringView(input.name)) || !path.TryAppend(".png")) {
         return false;
     }
 
-    const platform::FileTransfer written = file.WriteAll(png.Data(), png.Size());
-    const bool closed = static_cast<bool>(file.Close());
     printf("    scene TW picture: %s\n", path.CStr());
-    return written.status && written.bytes == png.Size() && closed;
+    return WritePngFile(allocator, path.CStr(), frame.display.View(),
+                        static_cast<uint32>(TerrainPictureWidth),
+                        static_cast<uint32>(TerrainPictureHeight));
 }
 
 // 지형이 덮은 픽셀의 서로 다른 색 수다(RGB 채널마다 위 4 bit).

@@ -4,39 +4,26 @@
 #include "SandboxTestAssets.h"
 #include "ScreenHost.h"
 #include "ScreenTerrainShadowDraws.h"
+#include "ShowcasePicture.h"
+#include "TerrainShowcaseSupport.h"
 
-#include <AssetRuntime/DerivedAsset.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
-#include <Core/Text/NamePool.h>
 #include <Terrain/Actors/Terrain.generated.h>
-#include <Terrain/Actors/TerrainProxy.generated.h>
-#include <Terrain/Actors/TerrainProxy.h>
-#include <Terrain/Components/TerrainComponent.generated.h>
-#include <Terrain/Render/TerrainCombinationSource.h>
-#include <Terrain/Render/TerrainCombinations.h>
 #include <Terrain/TerrainEngineAssetIds.h>
-#include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
-#include <TerrainTools/Collision/TerrainCollisionSource.h>
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
 #include <TerrainTools/World/TerrainCreate.h>
 #include <TerrainTools/World/TerrainCreateParams.h>
-#include <TerrainTools/World/TerrainPaintLayerSource.h>
 #include <TerrainTools/World/TerrainWorldEdit.h>
-#include <TerrainTools/World/TerrainWorldMerge.h>
-#include <TerrainTools/World/TerrainWorldRenderData.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
 #include <World/Actor.generated.h>
-#include <World/Lights/DirectionalLight.generated.h>
-#include <World/Lights/DirectionalLightComponent.generated.h>
 #include <World/Physics/WorldCollision.h>
-#include <World/PostProcess/PostProcessComponent.generated.h>
 #include <World/World.h>
 
 namespace sandbox {
@@ -93,8 +80,7 @@ constexpr double HolesSunTraceLength = 200.0;
 
 // 칸마다 가운데 둘레의 픽셀을 평균한다(반지름 픽셀).
 constexpr int32 HolesPatchRadius = 3;
-constexpr usize HolesPixelBytes = 4;
-constexpr usize HolesColorChannels = 3;
+constexpr usize HolesColorChannels = ShowcasePicture::ColorChannels;
 
 // 같은 화면으로 보는 채널 평균 차이의 상한과, 지형과 바닥이 갈린다고 보는 하한이다(0–255).
 constexpr double HolesSameLimit = 8.0;
@@ -106,44 +92,6 @@ constexpr uint32 HolesMinimumGroundProbes = 600;
 
 // Error로 자세히 남기는 어긋난 칸 수의 상한이다.
 constexpr uint32 HolesMaxReported = 8;
-
-// 구멍 layer만 칠하는 지형의 섞기 값 소스다. 다른 layer를 물으면 NotFound다.
-class HolesPaintLayers final : public TerrainPaintLayerSource {
-public:
-    explicit HolesPaintLayers(Name holeName) noexcept : holeName_(holeName) {
-    }
-
-    Result<void> Find(const AssetId& layerInfo, TerrainPaintLayerBlend& out) noexcept override {
-        if (layerInfo != EngineTerrainHoleLayerId) {
-            return Result<void>::Failure(ErrorCode::NotFound);
-        }
-
-        out.layerInfo = layerInfo;
-        out.layerName = holeName_;
-        out.hole = true;
-        return Result<void>::Success();
-    }
-
-private:
-    Name holeName_;
-};
-
-// 구멍 layer와 기본 물리 재질만 쓰는 지형의 충돌 값 소스다. 구멍 layer는 묻지 않는다.
-class HolesCollisionAssets final : public TerrainCollisionSource {
-public:
-    Result<void> FindLayer(const AssetId& layerInfo, TerrainCollisionLayer& out) noexcept override {
-        (void)layerInfo;
-        (void)out;
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    Result<void> FindBodyMaterial(const AssetId& physicalMaterial,
-                                  BodyMaterial& out) noexcept override {
-        (void)physicalMaterial;
-        (void)out;
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-};
 
 // 정점이 구멍 원 안인지다.
 bool HolesVertexInside(int32 x, int32 y) noexcept {
@@ -166,64 +114,8 @@ int32 HolesInsideCorners(IntVec2 quad) noexcept {
 
 constexpr int32 HolesQuadCorners = 4;
 
-Result<void> SpawnHolesSun(World& world) noexcept {
-    auto sun = world.SpawnActorDeferred<DirectionalLight>(SpawnParams::At(Transform::Identity()));
-    if (!sun) {
-        return Result<void>::Failure(sun.Error());
-    }
-
-    auto root =
-        world.With<Actor>(sun.Value(), [](Actor& value) noexcept { return value.RootComponent(); });
-    if (!root) {
-        return Result<void>::Failure(root.Error());
-    }
-
-    auto set = world.With<DirectionalLightComponent>(
-        root.Value(), [](DirectionalLightComponent& value) noexcept {
-            value.SetMobility(ComponentMobility::Movable);
-            return value.SetRelativeRotation(
-                Rotator<double>(HolesSunPitch, 0.0, 0.0).ToQuaternion());
-        });
-    if (!set) {
-        return set;
-    }
-
-    return world.FinishSpawning(sun.Value());
-}
-
-// 범위 없는 후처리 볼륨으로 노출을 고정한다. 세 화면을 같은 노출로 찍어야 픽셀을 견줄 수 있다.
-Result<void> SpawnHolesExposure(World& world) noexcept {
-    auto actor = world.SpawnActor<Actor>();
-    if (!actor) {
-        return Result<void>::Failure(actor.Error());
-    }
-
-    auto volume = world.AddComponent<PostProcessComponent>(actor.Value());
-    if (!volume) {
-        return Result<void>::Failure(volume.Error());
-    }
-
-    PostProcessSettings settings;
-    settings.overrideAutoExposureMinBrightness = true;
-    settings.autoExposureMinBrightness = HolesExposureEv100;
-    settings.overrideAutoExposureMaxBrightness = true;
-    settings.autoExposureMaxBrightness = HolesExposureEv100;
-    return world.With<PostProcessComponent>(volume.Value(),
-                                            [&settings](PostProcessComponent& value) noexcept {
-                                                value.SetUnbound(true);
-                                                return value.SetSettings(settings);
-                                            });
-}
-
-// 화면 하나와 그 크기다. 픽셀은 행 우선 RGBA8이다.
-struct HolesPicture {
-    Span<const uint8> pixels;
-    int32 width = 0;
-    int32 height = 0;
-};
-
 // 칸 가운데 둘레의 채널마다 평균이다. 둘레가 화면을 벗어나면 거짓이다.
-bool HolesPatchMean(const HolesPicture& picture, const TerrainHolesProbe& probe,
+bool HolesPatchMean(const ShowcasePicture& picture, const TerrainHolesProbe& probe,
                     double (&mean)[HolesColorChannels]) noexcept {
     const double half = picture.width * 0.5;
     const auto centerX = static_cast<int32>(half + probe.screenX * half);
@@ -238,11 +130,9 @@ bool HolesPatchMean(const HolesPicture& picture, const TerrainHolesProbe& probe,
     uint32 count = 0;
     for (int32 y = centerY - HolesPatchRadius; y <= centerY + HolesPatchRadius; ++y) {
         for (int32 x = centerX - HolesPatchRadius; x <= centerX + HolesPatchRadius; ++x) {
-            const usize pixel = (static_cast<usize>(y) * static_cast<usize>(picture.width) +
-                                 static_cast<usize>(x)) *
-                                HolesPixelBytes;
+            const uint8* const pixel = picture.At(x, y);
             for (usize channel = 0; channel < HolesColorChannels; ++channel) {
-                sums[channel] += picture.pixels[pixel + channel];
+                sums[channel] += pixel[channel];
             }
 
             ++count;
@@ -267,44 +157,12 @@ double HolesDifference(const double (&a)[HolesColorChannels],
     return largest;
 }
 
-// component가 그리는 조합 머티리얼을 out에 더한다.
-Result<void> AddHolesCombinations(World& world, ObjectHandle component, Allocator& allocator,
-                                  Array<AssetId>& out) noexcept {
-    TerrainCombinations combinations(allocator);
-    auto built = world.With<TerrainComponent>(
-        component, [&](TerrainComponent& value) noexcept -> Result<void> {
-            return world.With<TerrainProxy>(
-                value.GetOwner(), [&](TerrainProxy& proxy) noexcept -> Result<void> {
-                    return combinations.Build(TerrainCombinationSource::Of(value, proxy),
-                                              value.subsectionSizeQuads, *world.Objects().Names());
-                });
-        });
-    if (!built) {
-        return built;
-    }
-
-    for (usize index = 0; index < combinations.Count(); ++index) {
-        if (!combinations.HasRecipe(index)) {
-            continue;
-        }
-
-        auto id = DerivedAssetId(combinations.Recipe(index));
-        if (!id) {
-            return Result<void>::Failure(id.Error());
-        }
-
-        if (auto pushed = out.TryPushBack(id.Value()); !pushed) {
-            return pushed;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 } // namespace
 
-TerrainHolesShowcase::TerrainHolesShowcase(Allocator& allocator, bool judge) noexcept
-    : allocator_(allocator), supply_(allocator), probes_(allocator), judge_(judge) {
+TerrainHolesShowcase::TerrainHolesShowcase(Allocator& allocator, EditorPackageSet& packages,
+                                           bool judge) noexcept
+    : allocator_(allocator), packages_(packages), supply_(allocator), probes_(allocator),
+      judge_(judge) {
 }
 
 uint32 TerrainHolesShowcase::CaptureSlotOf(Stage stage) noexcept {
@@ -331,11 +189,11 @@ Result<void> TerrainHolesShowcase::Populate(World& world) noexcept {
         return Result<void>::Failure(start.Error());
     }
 
-    if (auto sun = SpawnHolesSun(world); !sun) {
+    if (auto sun = SpawnShowcaseSun(world, Rotator<double>(HolesSunPitch, 0.0, 0.0)); !sun) {
         return sun;
     }
 
-    if (auto exposure = SpawnHolesExposure(world); !exposure) {
+    if (auto exposure = SpawnShowcaseExposure(world, HolesExposureEv100); !exposure) {
         return exposure;
     }
 
@@ -366,7 +224,7 @@ Result<void> TerrainHolesShowcase::Populate(World& world) noexcept {
 
     terrain_ = terrain.Value();
     terrainGuid_ = guid.Value();
-    if (auto processed = ProcessTerrain(world); !processed) {
+    if (auto processed = ProcessShowcaseTerrain(world, terrainGuid_, packages_); !processed) {
         return processed;
     }
 
@@ -454,22 +312,9 @@ Result<void> TerrainHolesShowcase::WatchMaterials(World& world) noexcept {
     }
 
     if (stage_ != Stage::Floor) {
-        const auto* terrains = world.GetSubsystem<TerrainWorldSubsystem>();
-        const TerrainInfo* info = terrains != nullptr ? terrains->FindInfo(terrainGuid_) : nullptr;
-        if (info == nullptr) {
-            return Result<void>::Failure(ErrorCode::NotFound);
-        }
-
-        Array<ObjectHandle> components(allocator_);
-        if (auto listed = info->ComponentsInRowMajorOrder(components); !listed) {
-            return listed;
-        }
-
-        for (const ObjectHandle component : components) {
-            if (auto added = AddHolesCombinations(world, component, allocator_, materials);
-                !added) {
-                return added;
-            }
+        if (auto added = CollectTerrainMaterials(world, terrainGuid_, allocator_, materials);
+            !added) {
+            return added;
         }
     }
 
@@ -515,25 +360,7 @@ Result<void> TerrainHolesShowcase::PaintHoles(World& world) noexcept {
         return requested;
     }
 
-    return ProcessTerrain(world);
-}
-
-Result<void> TerrainHolesShowcase::ProcessTerrain(World& world) noexcept {
-    auto holeName = world.Objects().Names()->TryIntern(EngineTerrainHoleLayerName);
-    if (!holeName) {
-        return Result<void>::Failure(holeName.Error());
-    }
-
-    HolesPaintLayers paintLayers(holeName.Value());
-    HolesCollisionAssets collision;
-    auto merged =
-        TerrainWorldMerge::Process(world, terrainGuid_, paintLayers, collision, world.Access());
-    if (!merged) {
-        return Result<void>::Failure(merged.Error());
-    }
-
-    auto built = TerrainWorldRenderData::Process(world, terrainGuid_);
-    return built ? Result<void>::Success() : Result<void>::Failure(built.Error());
+    return ProcessShowcaseTerrain(world, terrainGuid_, packages_);
 }
 
 Result<void> TerrainHolesShowcase::CollectProbes(const SourceShowcaseFrame& frame) noexcept {
@@ -625,20 +452,10 @@ bool TerrainHolesShowcase::Finish(const screen::ScreenRenderer& renderer) noexce
         return false;
     }
 
-    const auto pictureOf = [&renderer](Stage stage) noexcept {
-        HolesPicture picture;
-        picture.pixels = renderer.CapturedPixels(CaptureSlotOf(stage)).View();
-        picture.width = static_cast<int32>(renderer.CaptureWidth());
-        picture.height = static_cast<int32>(renderer.CaptureHeight());
-        return picture;
-    };
-    const HolesPicture covered = pictureOf(Stage::Covered);
-    const HolesPicture holes = pictureOf(Stage::Holes);
-    const HolesPicture floor = pictureOf(Stage::Floor);
-    const usize bytes =
-        static_cast<usize>(covered.width) * static_cast<usize>(covered.height) * HolesPixelBytes;
-    if (bytes == 0 || covered.pixels.Size() != bytes || holes.pixels.Size() != bytes ||
-        floor.pixels.Size() != bytes) {
+    const ShowcasePicture covered = ShowcasePicture::Of(renderer, CaptureSlotOf(Stage::Covered));
+    const ShowcasePicture holes = ShowcasePicture::Of(renderer, CaptureSlotOf(Stage::Holes));
+    const ShowcasePicture floor = ShowcasePicture::Of(renderer, CaptureSlotOf(Stage::Floor));
+    if (!covered.IsComplete() || !holes.IsComplete() || !floor.IsComplete()) {
         Log::Error(LogTerrainHoles, "A screen capture is missing (window resized or read failed)");
         return false;
     }

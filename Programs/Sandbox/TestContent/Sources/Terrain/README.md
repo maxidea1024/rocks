@@ -9,6 +9,7 @@ SandboxSource `--showcase terrain-mountain`이 쓰는 지면 텍스처, layer in
 | `T_Terrain<layer>_BH.png` | RGB 색(sRGB), A 높이. `pack_textures.py`가 만든다 |
 | `T_Terrain<layer>_NRA.png` | RG 법선 XY(+V 방향이 초록), B 거칠기, A 가림(선형). `pack_textures.py`가 만든다 |
 | `M_TerrainMountain.rmaterial` | 머티리얼 소스. `make_terrain.py`가 만든다 |
+| `M_TerrainGap.rmaterial` | 지형 아래에 깔아 틈을 찾는 판의 머티리얼 소스. `make_terrain.py`가 만든다 |
 | `import_terrain.sh` | `/Game/Terrain`을 지우고 다시 만드는 명령. `make_terrain.py`가 만든다 |
 
 `pack_textures.py`는 높이를 1과 99 백분위로 0과 1까지 펴고, 법선에서 평균 기울기를 뺀다. 나머지 값은 원본 그대로다. 색과 거칠기의 보정은 텍스처가 아니라 머티리얼 파라미터가 한다.
