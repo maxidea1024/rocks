@@ -93,6 +93,30 @@ Result<void> ShowAfterSplash(const EditorShellArgs& args, ui::UiWindowSet& windo
     return Result<void>::Success();
 }
 
+Result<void> ShowFirstFrame(const EditorShellArgs& args, ui::UiWindowSet& windows,
+                            ui::UiWindow& primary) noexcept {
+    if (args.splash != nullptr) {
+        return ShowAfterSplash(args, windows, primary);
+    }
+
+    while (!primary.NativeWindow().IsCloseRequested()) {
+        auto stepped = windows.Step();
+        if (!stepped) {
+            Log::Error(LogEditorFramework, "The first shell frame failed ({Error})",
+                       ErrorCodeName(stepped.Error()));
+            return Result<void>::Failure(stepped.Error());
+        }
+
+        if (stepped.Value()) {
+            break;
+        }
+
+        platform::WaitForMessages(SplashPollMilliseconds);
+    }
+
+    return Result<void>::Success();
+}
+
 bool LoadRecentProjects(Allocator& allocator, RecentProjects& recent) noexcept {
     String directory(allocator);
     auto found = UserDataDirectory(directory);

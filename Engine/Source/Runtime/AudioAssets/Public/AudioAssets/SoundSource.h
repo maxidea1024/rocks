@@ -9,6 +9,8 @@
 #include <AudioAssets/MixBusSend.h>
 #include <AudioAssets/SoundCategory.h>
 #include <AudioAssets/SoundSourceRef.h>
+#include <AudioAssets/SubtitleEntry.h>
+#include <Core/Containers/Array.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
@@ -31,7 +33,7 @@ public:
     explicit SoundSource(Allocator& allocator) noexcept
         : concurrency(allocator), busSends(allocator), modulation(allocator),
           preEffectSignalBusSends(allocator), signalBusSends(allocator),
-          postAttenuationSignalBusSends(allocator) {
+          postAttenuationSignalBusSends(allocator), subtitles(allocator) {
     }
 
     // [0, MaxVoiceGain]다.
@@ -91,6 +93,8 @@ public:
                    EnableIf = "enableSignalBusSends")
     StructRefArray<SignalBusSend> postAttenuationSignalBusSends;
     ROCKS_PROPERTY(Edit, Category = "Routing", InlineToggle) bool enableSignalBusSends = true;
+    // 재생에 붙는 자막이다(UE USubtitleAssetUserData — 3.59.2절, 최대 MaxSoundSubtitles).
+    ROCKS_PROPERTY(Edit, Category = "Subtitles", MaxElements = 64) Array<SubtitleEntry> subtitles;
 
     // 재생 스냅숏을 만든다(3.35.3절): 파생 클래스의 PCM·loop와 이 클래스의 volume·pitch, 감쇠
     // 참조·동시 발음 그룹이 가리키는 값을 복사한다. registry·access는 이 객체와 감쇠·그룹 객체를

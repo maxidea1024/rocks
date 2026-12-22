@@ -547,6 +547,10 @@ private:
     // Billboard sprite 텍스처 사용을 원하는 asset에 맞춘다(연결 UseTexture·UnuseTexture — 실패는
     // Warning 한 번).
     void UpdateVisualizerTexture(Visualizer& visualizer, AssetId wanted) noexcept;
+    // sprite 텍스처를 잡고, 지금 그릴 수 있으면 info를 채워 참을 돌려준다(Billboard·EditorSprite
+    // 공통). visible이 거짓이어도 텍스처는 잡는다. 그릴 수 없는 텍스처는 칸마다 한 번 Warning이다.
+    bool ResolveVisualizerSprite(Visualizer& visualizer, AssetId sprite, bool visible,
+                                 TextureRenderInfo& info) noexcept;
     // 모든 시각화 항목을 놓는다(텍스처 사용 포함 — 연결을 뗄 때).
     void ReleaseVisualizers() noexcept;
     usize captureRemovesInFlight_ = 0;

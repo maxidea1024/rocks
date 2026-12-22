@@ -519,6 +519,8 @@ TEST(TextServiceWatch_HostConfigWiring) {
         settings.AddAssignment(config::ConfigLayer::Console, "korean", CultureSettingName, "ko"));
     REQUIRE(settings.Sync());
     HostTextServiceDesc desc;
+    // 번역 파일을 읽는 규칙이다(출시 빌드 시험에서도).
+    desc.release = false;
     desc.engineDir = engine.View();
     desc.cultureSettingName = CultureSettingName;
     desc.useOsLanguages = false;
@@ -573,6 +575,8 @@ TEST(TextServiceWatch_GamePreviewRole) {
     REQUIRE(settings.Sync());
     const StringView arguments[] = {"--culture=ko"};
     HostTextServiceDesc desc;
+    // 번역 파일을 읽는 규칙이다(출시 빌드 시험에서도).
+    desc.release = false;
     desc.role = HostTextServiceRole::GamePreview;
     desc.engineDir = engine.View();
     desc.projectDir = project.View();
@@ -768,6 +772,8 @@ TEST(TextServiceSetting_HostNeedsASettingName) {
     REQUIRE(textcatalog::RegisterTextCatalogSettings(settings));
     REQUIRE(settings.Sync());
     HostTextServiceDesc desc;
+    // 번역 파일을 읽는 규칙이다(출시 빌드 시험에서도).
+    desc.release = false;
     desc.engineDir = engine.View();
     desc.useOsLanguages = false;
     desc.config = &settings;

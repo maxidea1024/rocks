@@ -396,8 +396,7 @@ uint64 ArrayContentHash(SoundPinType arrayType, const SoundArrayView& array) noe
             platform::MemoryCopy(&bits, &element.timeValue, sizeof(double));
             break;
         case SoundPinType::Clip:
-            bits = reinterpret_cast<usize>(
-                element.clipValue != nullptr ? element.clipValue->pcm.Get() : nullptr);
+            bits = reinterpret_cast<usize>(SoundGraphClipSource(element.clipValue));
             break;
         case SoundPinType::WaveTableBank:
             bits = reinterpret_cast<usize>(element.waveTableBankValue);

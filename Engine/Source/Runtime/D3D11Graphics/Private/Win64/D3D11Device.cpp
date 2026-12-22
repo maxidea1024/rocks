@@ -798,6 +798,17 @@ void D3D11Device::DrainValidationMessages() const noexcept {
                 message->Severity == DXGI_INFO_QUEUE_MESSAGE_SEVERITY_CORRUPTION) {
                 ++validationErrors_;
             }
+
+            // 원문을 메시지 ID마다 한 번 남긴다(DXGI ID는 D3D11 ID와 겹칠 수 있어 거르개가 따로다).
+            if (message != nullptr && message->pDescription != nullptr &&
+                dxgiValidationFilter_.First(static_cast<uint32>(message->ID))) {
+                Log::Warning(
+                    LogGraphicsD3D11Validation, "DXGI debug layer message {Id}: {Message}",
+                    static_cast<uint32>(message->ID),
+                    StringView(message->pDescription, message->DescriptionByteLength > 0
+                                                          ? message->DescriptionByteLength - 1
+                                                          : 0));
+            }
         }
 
         dxgiInfoQueue_->ClearStoredMessages(DxgiDebugDxgi);

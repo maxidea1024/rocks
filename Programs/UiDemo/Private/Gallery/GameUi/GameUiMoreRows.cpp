@@ -5,7 +5,9 @@
 #include <Curves/CurveTypes.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
+#include <SubtitleUi/SubtitleWidget.generated.h>
 #include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiScreens/HardwareVisibilityWidget.generated.h>
 #include <UiWidget/Animation/WidgetAnimation.generated.h>
@@ -38,6 +40,9 @@ constexpr Vec2 BoundBarSize{200, 16};
 constexpr Vec2 ModelSliderSize{160, 20};
 // 애니메이션 칸이다(값은 GameUiMoreRows.h).
 constexpr Vec2 AnimationPanelSize{200, 40};
+// 자막 견본 칸이다(기본 화면 여백 48이 들어가고, 자막의 최대 줄 폭 960보다 좁다 — 좁은 화면의 자동
+// 줄바꿈이 보인다).
+constexpr Vec2 SubtitlePanelSize{880, 280};
 
 // 목록 항목 객체(글자 위젯) 하나를 더한다. reveal이면 고르고 보이게 한다(목록 Element가 있을 때 —
 // 만들기 전 고르기·스크롤은 NotReady다).
@@ -421,6 +426,92 @@ void AddAnimationRow(GalleryContext& context, GameUiSample& sample, GalleryGrid&
     rows.AddRow("Widget Animation", "UserWidget::PlayAnimation", parts);
 }
 
+// 자막 화면(SubtitleWidget 기본 트리 — Docs/Design/AudioSystem 3.59.4절) 하나를 만들어 줄을 넣는다.
+// 빈 글자는 그 종류를 접는다.
+Result<SharedPtr<Element>> MakeSubtitlePanel(GalleryContext& context, GalleryWidgetHost& host,
+                                             StringView name,
+                                             const Text (&lines)[SubtitleTypeCount]) noexcept {
+    using Output = Result<SharedPtr<Element>>;
+    ObjectRegistry& objects = host.Objects();
+    auto screen = host.Construct(GeneratedType<SubtitleWidget>::Id(), name);
+    if (!screen) {
+        return Output::Failure(screen.Error());
+    }
+
+    // 트리는 Initialize가 만든다. 글자를 넣기 전에 글꼴을 준다.
+    auto ready = host.Edit<SubtitleWidget>(screen.Value(), [&](SubtitleWidget& widget) noexcept {
+        return widget.Initialize(objects);
+    });
+    if (ready) {
+        ready = host.ShareShaper(screen.Value());
+    }
+
+    if (!ready) {
+        return Output::Failure(ready.Error());
+    }
+
+    auto filled = host.Edit<SubtitleWidget>(screen.Value(), [&](SubtitleWidget& widget) noexcept {
+        auto set = Result<void>::Success();
+        for (usize type = 0; type < SubtitleTypeCount && set; ++type) {
+            set = widget.SetLine(objects, static_cast<SubtitleType>(type), lines[type]);
+        }
+
+        return set;
+    });
+    auto element = filled ? host.Take(screen.Value()) : Output::Failure(filled.Error());
+    if (!element) {
+        return element;
+    }
+
+    // 게임 화면처럼 크기가 정해진 칸에 넣는다(판의 크기는 최솟값이라 긴 줄이 판을 넓힌다).
+    auto box = SharedPtr<SizeBox>::TryMake(context.allocator, context.allocator);
+    if (!box) {
+        return Output::Failure(box.Error());
+    }
+
+    auto sized = box.Value()->SetWidthOverride(SubtitlePanelSize.x);
+    if (sized) {
+        sized = box.Value()->SetHeightOverride(SubtitlePanelSize.y);
+    }
+
+    if (sized) {
+        sized = box.Value()->TryAddChild(element.Value());
+    }
+
+    return sized ? MakeGameUiPanel(context, box.Value(), SubtitlePanelSize)
+                 : Output::Failure(sized.Error());
+}
+
+// 자막 견본 셋이다: 세 종류를 함께 띄운 것, 칸보다 긴 대사가 줄바꿈하는 것, 한국어 대사.
+void AddSubtitleRow(GalleryContext& context, GameUiSample& sample, GalleryGrid& rows,
+                    BuildStatus& status) noexcept {
+    const Text together[SubtitleTypeCount] = {
+        Loc("Gallery.GameUi.SubtitleDialogue", "Mira: Did you hear that?"),
+        Loc("Gallery.GameUi.SubtitleCaption", "[door creaks]"),
+        Loc("Gallery.GameUi.SubtitleDescription", "Mira lifts her lantern.")};
+    const Text wrapped[SubtitleTypeCount] = {
+        Loc("Gallery.GameUi.SubtitleLong",
+            "Mira: The bridge is out, so we take the river path and reach the mill before the "
+            "storm does. Stay close and keep the lantern low."),
+        Text(), Text()};
+    const Text korean[SubtitleTypeCount] = {Text::FromValue(context.strings.Get("subtitle.hangul")),
+                                            Text(), Text()};
+    auto all = MakeSubtitlePanel(context, sample.host, "SubtitleTogether", together);
+    auto wide = MakeSubtitlePanel(context, sample.host, "SubtitleWrapped", wrapped);
+    auto hangul = MakeSubtitlePanel(context, sample.host, "SubtitleKorean", korean);
+    if (!status.Take(all, "Game UI subtitles") || !status.Take(wide, "Game UI long subtitle") ||
+        !status.Take(hangul, "Game UI Korean subtitle")) {
+        return;
+    }
+
+    const SharedPtr<Element> allPart[] = {all.Value()};
+    rows.AddRow("Subtitles", "SubtitleWidget::SetLine", allPart);
+    const SharedPtr<Element> widePart[] = {wide.Value()};
+    rows.AddRow("Long Subtitle", "SubtitleWidget::SetLine", widePart);
+    const SharedPtr<Element> koreanPart[] = {hangul.Value()};
+    rows.AddRow("Subtitle in Korean", "SubtitleWidget::SetLine", koreanPart);
+}
+
 } // namespace
 
 void AddGameUiMoreRows(GalleryContext& context, GameUiSample& sample, GalleryGrid& rows,
@@ -436,6 +527,10 @@ void AddGameUiMoreRows(GalleryContext& context, GameUiSample& sample, GalleryGri
 
     if (status.Ok()) {
         AddAnimationRow(context, sample, rows, status);
+    }
+
+    if (status.Ok()) {
+        AddSubtitleRow(context, sample, rows, status);
     }
 }
 

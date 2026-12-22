@@ -3,6 +3,8 @@
 #include "HomeStyle.h"
 #include "HomeTiles.h"
 
+#include <EditorFramework/Shell/StartupProjectCombo.h>
+
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <UiCore/ColorRef.h>
@@ -10,6 +12,8 @@
 #include <UiCore/Styles/FontStyle.h>
 #include <UiCore/Styles/StyleBrush.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/ComboBox.h>
+#include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/Overlay.h>
@@ -47,6 +51,7 @@ constexpr TextLiteral HomeMyProjectsToolTipText =
     Loc("Shell.Home.MyProjectsToolTip", "Opens the Project Browser to choose a project");
 constexpr TextLiteral HomeRecentProjectsText = Loc("Shell.Home.RecentProjects", "Recent Projects");
 constexpr TextLiteral HomeSeeAllProjectsText = Loc("Shell.Home.SeeAllProjects", "See all projects");
+constexpr TextLiteral HomeLoadOnStartupText = Loc("Shell.Home.LoadOnStartup", "Load on Startup");
 
 // My Projects 아이콘이다(UE "Icons.FolderOpen" — Content/Ui/Icons/Common/FolderOpen.svg).
 constexpr ui::VectorImageKey HomeMyProjectsIcon = ui::VectorImageKey::FromPath("Common/FolderOpen");
@@ -70,9 +75,10 @@ Result<SharedPtr<ui::Frame>> MakePaddedFrame(Allocator& allocator, Vec4 padding)
 } // namespace
 
 HomeView::HomeView(Allocator& allocator, SharedPtr<ui::TextShaper> shaper, RecentProjects& recent,
-                   ShellProjectSwitch& projects, EditorNotifications& notifications) noexcept
+                   ShellProjectSwitch& projects, EditorNotifications& notifications,
+                   StartupProject& startup) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), recent_(recent),
-      projects_(projects), editorNotifications_(notifications) {
+      projects_(projects), editorNotifications_(notifications), startup_(startup) {
 }
 
 HomeView::~HomeView() noexcept = default;
@@ -284,6 +290,10 @@ Result<SharedPtr<ui::Element>> HomeView::BuildLeftColumn() noexcept {
     }
 
     if (built) {
+        built = AddStartupSection(*stack.Value());
+    }
+
+    if (built) {
         built = column.Value()->TryAddChild(stack.Value());
     }
 
@@ -303,6 +313,50 @@ Result<SharedPtr<ui::Element>> HomeView::BuildLeftColumn() noexcept {
     newProject_ = newProject.Value();
     myProjects_ = myProjects.Value();
     return Result<SharedPtr<ui::Element>>::Success(columnBox.Value());
+}
+
+Result<void> HomeView::AddStartupSection(ui::VerticalStack& stack) noexcept {
+    auto spacer = MakePaddedFrame(allocator_, {});
+    auto label = ui::MakeStyledLabel(
+        allocator_, shaper_, Text(HomeLoadOnStartupText),
+        ui::FontStyle{.typeface = ui::Typeface::Regular, .size = HomeDefaultFontSize});
+    if (!spacer || !label) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    auto combo = MakeStartupProjectCombo(allocator_, shaper_,
+                                         {.startup = &startup_,
+                                          .notifications = &editorNotifications_,
+                                          .fontSize = HomeDefaultFontSize});
+    if (!combo) {
+        return Result<void>::Failure(combo.Error());
+    }
+
+    // 목록은 콤보 위로 펼친다(콤보가 창 바닥에 있다 — UE MenuPlacement_CenteredAboveAnchor).
+    combo.Value()->Combo()->SetPlacement(ui::MenuPlacement::CenteredAbove);
+    Result<void> built = combo.Value()->Combo()->SetThemeComboStyle(HomeStyleKeys::ComboButton,
+                                                                    &HomeComboButtonStyle);
+    if (built) {
+        built = stack.TryAddSlot(spacer.Value(), ui::Fill(1));
+    }
+
+    if (built) {
+        built = stack.TryAddSlot(label.Value(), {.crossBefore = HomeStartupHorizontalPadding,
+                                                 .crossAfter = HomeStartupHorizontalPadding});
+    }
+
+    if (built) {
+        built = stack.TryAddSlot(combo.Value(), {.before = HomeStartupComboTop,
+                                                 .after = HomeStartupComboBottom,
+                                                 .crossBefore = HomeStartupHorizontalPadding,
+                                                 .crossAfter = HomeStartupHorizontalPadding});
+    }
+
+    if (built) {
+        startupCombo_ = combo.Value();
+    }
+
+    return built;
 }
 
 Result<SharedPtr<ui::Element>> HomeView::BuildRecentSection() noexcept {

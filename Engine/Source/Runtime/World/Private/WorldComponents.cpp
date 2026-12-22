@@ -649,6 +649,8 @@ const char* SystemStateKindName(SystemStateKind kind) noexcept {
         return "Physics";
     case SystemStateKind::Audio:
         return "Audio";
+    case SystemStateKind::EditorSprite:
+        return "EditorSprite";
     case SystemStateKind::Count:
         break;
     }
@@ -747,8 +749,8 @@ Result<void> World::RegisterComponentNow(ObjectHandle component) noexcept {
         return registered;
     }
 
-    // 시스템 상태(23.2절): Render → Physics → Audio. 실패하면 만든 것을 역순으로 지우고
-    // OnUnregister.
+    // 시스템 상태(23.2절): Render → Physics → Audio → EditorSprite. 실패하면 만든 것을 역순으로
+    // 지우고 OnUnregister.
     return With<Component>(component, [](Component& value) noexcept -> Result<void> {
         for (uint32 index = 0; index < SystemStateKindCount; ++index) {
             const auto kind = static_cast<SystemStateKind>(index);

@@ -15,7 +15,7 @@
 // PU4e3a 결과 형식 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
 // PU4e3, 시험 목록 06.12.12절): 컴파일 결과 → byte → PlumeCompiledSystemData 왕복(바이트 코드·
 // layout 배치·uniform 근원·User 이름·즉시 상수·통계·비활성 이미터), 읽은 바이트 코드 Load, 같은
-// 입력 같은 byte·형식 버전 2·빈 즉시 상수 구역 없음·실패 결과 쓰기, 타입 칸은 이름 문자열, 엔진
+// 입력 같은 byte·형식 버전 4·빈 즉시 상수 구역 없음·실패 결과 쓰기, 타입 칸은 이름 문자열, 엔진
 // 근원은 이름으로 결합, 읽기 실패면 out 그대로.
 namespace rocks::plume_compiler_test {
 
@@ -107,7 +107,25 @@ bool FormatSameLayout(const PlumeDataSetLayout& read, const PlumeDataSetLayout& 
     return true;
 }
 
-// 읽은 스크립트가 쓴 스크립트와 같은가(바이트 코드·통계·uniform, User는 userNames로 이름 비교).
+// 읽은 근원 하나가 쓴 근원과 같은가(이름·타입·종류·이미터 — User 번호는 userNames로 이름 비교).
+bool FormatSameSource(const PlumeCompiledSystemData& data, StringView readName,
+                      PlumeTypeId readType, const PlumeUniformSource& read, StringView writtenName,
+                      PlumeTypeId writtenType, const PlumeUniformSource& written) noexcept {
+    if (readName != writtenName || readType != writtenType || read.kind != written.kind ||
+        read.emitter != written.emitter) {
+        return false;
+    }
+
+    if (written.kind != PlumeUniformSourceKind::User) {
+        return read.index == written.index;
+    }
+
+    return read.index >= 0 && static_cast<usize>(read.index) < data.userNames.Size() &&
+           data.userNames[read.index].View() == writtenName;
+}
+
+// 읽은 스크립트가 쓴 스크립트와 같은가(바이트 코드·통계·uniform·매개변수, User는 userNames로 이름
+// 비교).
 bool FormatSameScript(const PlumeCompiledSystemData& data, const PlumeCompiledScriptData& read,
                       const PlumeCompiledScript& written, PlumeScriptRole role) noexcept {
     if (read.role != role || !SystemSameBytes(read.bytecode, written.vm.bytecode) ||
@@ -123,27 +141,39 @@ bool FormatSameScript(const PlumeCompiledSystemData& data, const PlumeCompiledSc
     for (usize index = 0; index < read.uniforms.Size(); ++index) {
         const PlumeCompiledUniformData& left = read.uniforms[index];
         const PlumeCompiledUniform& right = written.uniforms[index];
-        const PlumeUniformSource& source = written.uniformSources[index];
-        if (left.name.View() != right.name.View() || left.type != right.type ||
-            left.firstSlot != right.firstSlot || left.slotCount != right.slotCount ||
-            left.source.kind != source.kind || left.source.emitter != source.emitter) {
+        if (left.firstSlot != right.firstSlot || left.slotCount != right.slotCount ||
+            !FormatSameSource(data, left.name.View(), left.type, left.source, right.name.View(),
+                              right.type, written.uniformSources[index])) {
             return false;
         }
+    }
 
-        if (source.kind == PlumeUniformSourceKind::User) {
-            if (left.source.index < 0 ||
-                static_cast<usize>(left.source.index) >= data.userNames.Size() ||
-                data.userNames[left.source.index].View() != right.name.View()) {
-                return false;
-            }
-        } else if (left.source.index != source.index) {
+    // 인스턴스 매개변수(PU5a — 8.15.4절): 목록·근원이 같고, 읽은 layout은 목록 차례 열이며
+    // 프로그램 데이터셋 1 입력 수가 그 layout과 같다(매개변수가 없으면 데이터셋 하나).
+    if (read.parameters.Size() != written.parameters.Size() ||
+        read.parameterLayout.VariableCount() != static_cast<int32>(written.parameters.Size())) {
+        return false;
+    }
+
+    for (usize index = 0; index < read.parameters.Size(); ++index) {
+        const PlumeCompiledParameterData& left = read.parameters[index];
+        const PlumeCompiledParameter& right = written.parameters[index];
+        const PlumeDataSetVariable column =
+            read.parameterLayout.Variable(static_cast<int32>(index));
+        if (column.name != right.name.View() || column.type != right.type ||
+            !FormatSameSource(data, left.name.View(), left.type, left.source, right.name.View(),
+                              right.type, written.parameterSources[index])) {
             return false;
         }
     }
 
     PlumeVmProgram program;
     PlumeVmLoadRejection rejection;
-    return static_cast<bool>(PlumeVmProgram::Load(read.bytecode.View(), program, rejection));
+    if (!PlumeVmProgram::Load(read.bytecode.View(), program, rejection)) {
+        return false;
+    }
+
+    return ParameterProgramFits(program, read.parameterLayout);
 }
 
 // SystemLayout 구역의 변수 타입 칸이 타입 등록표 이름 문자열인가.
@@ -227,23 +257,33 @@ TEST(PlumeCompiler_CompiledFormatRoundTrip) {
     CHECK(SystemSameBytes(data.liveConstants[0].value, scene.gravityValue));
 
     // 엔진 근원: 이미터 별칭(Engine.A.NumParticles)은 표 이름 Engine.Emitter.NumParticles로
-    // 결합된다.
+    // 결합된다. 시스템 단계라 인스턴스 매개변수다(PU5a). User 값도 매개변수다.
     bool aliasFound = false;
-    for (const PlumeCompiledUniformData& uniform : data.systemSpawn.uniforms) {
-        if (uniform.name.View() == "Engine.A.NumParticles") {
+    for (const PlumeCompiledParameterData& parameter : data.systemSpawn.parameters) {
+        if (parameter.name.View() == "Engine.A.NumParticles") {
             aliasFound = true;
-            CHECK(uniform.source.kind == PlumeUniformSourceKind::Engine);
-            CHECK(uniform.source.emitter == 0);
-            CHECK(PlumeEngineConstants()[uniform.source.index].name ==
+            CHECK(parameter.source.kind == PlumeUniformSourceKind::Engine);
+            CHECK(parameter.source.emitter == 0);
+            CHECK(PlumeEngineConstants()[parameter.source.index].name ==
                   "Engine.Emitter.NumParticles");
         }
     }
 
     CHECK(aliasFound);
+    CHECK(data.systemSpawn.parameters.Size() == 3);
+    const PlumeCompiledParameterData* scale = FindParameter(data.systemSpawn, "User.Scale");
+    const PlumeCompiledParameterData* missing = FindParameter(data.systemSpawn, "User.Missing");
+    REQUIRE(scale != nullptr && missing != nullptr);
+    CHECK(scale->source.kind == PlumeUniformSourceKind::User);
+    CHECK(missing->source.kind == PlumeUniformSourceKind::Unbound);
+    CHECK(data.systemSpawn.parameterLayout.FloatComponentCount() == 2);
+    CHECK(data.systemSpawn.parameterLayout.Int32ComponentCount() == 1);
+    CHECK(data.systemUpdate.parameters.IsEmpty());
+    CHECK(a.particleUpdate.parameters.IsEmpty());
 }
 
 TEST(PlumeCompiler_CompiledFormatDeterministic) {
-    // 두 번 컴파일·두 번 쓰면 같은 byte, 형식 버전 2, 굽기(즉시 상수 없음)면 LiveConstants 구역이
+    // 두 번 컴파일·두 번 쓰면 같은 byte, 형식 버전 4, 굽기(즉시 상수 없음)면 LiveConstants 구역이
     // 없다. 타입 칸은 등록표 이름 문자열이다(타입 번호가 아님).
     ScriptEnv env;
     FormatScene scene(env);
@@ -253,7 +293,7 @@ TEST(PlumeCompiler_CompiledFormatDeterministic) {
     ByteReader version(first.View());
     REQUIRE(version.Skip(FormatVersionOffset));
     CHECK(version.ReadU32LE() == PlumeCompiledFormatVersion);
-    CHECK(PlumeCompiledFormatVersion == 3);
+    CHECK(PlumeCompiledFormatVersion == 4);
 
     PlumeCompiledSections sections;
     REQUIRE(static_cast<bool>(ReadPlumeCompiledSystem(first.View(), sections)));
