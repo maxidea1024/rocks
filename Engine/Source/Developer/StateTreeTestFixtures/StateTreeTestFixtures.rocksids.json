@@ -269,6 +269,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::ParameterRefCopyData::input",
+      "id": "0794fc6ba3ff440eacb3f70abe062ef0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ParameterRefCopyData::output",
+      "id": "a7c4f53bd0a54b0192a7f2f6ddcc9f54",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ParameterRefNodeData::reference",
+      "id": "ec59d234f22f4634b71f92bc94d59169",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::ProbeAllocatingInstanceData::payload",
       "id": "4a6c414359f84b57b9117f75bb7f891b",
       "aliases": [],
@@ -1139,6 +1160,20 @@
       "kind": "type",
       "name": "rocks::state_tree_fixture::ITestContextInterface",
       "id": "05e77ec3c3b24de4bb1f1e75e54218eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::ParameterRefCopyData",
+      "id": "b066dada729f499c959170feb89a373d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::ParameterRefNodeData",
+      "id": "a0632698b0e940b584bff80ae12e3c4a",
       "aliases": [],
       "retired": false
     },

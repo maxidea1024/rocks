@@ -6,6 +6,8 @@
 #include <StateTree/Runtime/StateTreeRuntimeCondition.h>
 #include <StateTree/StateTreeCompactParameters.h>
 #include <StateTree/StateTreeInstanceData.h>
+#include <StateTree/StateTreeParameterRef.generated.h>
+#include <StateTree/StateTreeParameterRef.h>
 #include <StateTree/StateTreePropertyFunction.generated.h>
 #include <StateTree/StateTreePropertyRef.generated.h>
 #include <StateTree/StateTreePropertyRef.h>
@@ -54,6 +56,7 @@ constexpr float DelayDuration = 1.5f;
 constexpr uint8 ConditionIndent = 2;
 // 전역·상태 매개변수의 int32 멤버 이름과 기본값이다.
 constexpr StringView ParameterName = "Value";
+constexpr StringView ReferenceName = "Ref";
 constexpr int32 GlobalParameterValue = 11;
 constexpr int32 StateParameterValue = 13;
 constexpr float CustomTickRate = 0.5f;
@@ -186,16 +189,29 @@ StateTreeIndex16 ReferenceOf(const StateTreeTemplate& templ) noexcept {
     return StateTreeIndex16{};
 }
 
-// 두 묶음이 같은 서술과 같은 Value인가(둘 다 비어 있어도 같다).
+// 두 묶음이 같은 서술과 같은 Value(또는 같은 Ref)인가(둘 다 비어 있어도 같다).
 bool SameParameters(const PropertyBag& a, const PropertyBag& b) noexcept {
     if (a.IsEmpty() || b.IsEmpty()) {
         return a.IsEmpty() && b.IsEmpty();
     }
 
+    if (a.StructType().Id() != b.StructType().Id()) {
+        return false;
+    }
+
+    const TypeId type = GeneratedType<StateTreeParameterRef>::Id();
+    const auto leftReference = a.GetStruct(ReferenceName, type);
+    const auto rightReference = b.GetStruct(ReferenceName, type);
+    if (leftReference && rightReference) {
+        const auto& left = *static_cast<const StateTreeParameterRef*>(leftReference.Value());
+        const auto& right = *static_cast<const StateTreeParameterRef*>(rightReference.Value());
+        return left.Type() == right.Type() && left.optional == right.optional &&
+               left.index == right.index;
+    }
+
     auto left = a.GetInt64(ParameterName);
     auto right = b.GetInt64(ParameterName);
-    return a.StructType().Id() == b.StructType().Id() && left && right &&
-           left.Value() == right.Value();
+    return left && right && left.Value() == right.Value();
 }
 
 // template의 index 상태 매개변수 기본값이다.
@@ -203,6 +219,19 @@ const PropertyBag& StateDefaults(const StateTreeTemplate& templ, usize index) no
     const StateTreeInstanceValue& value =
         templ.InstanceTemplates()[templ.States()[index].parameterTemplateIndex.value];
     return static_cast<const StateTreeCompactParameters*>(value.Data())->parameters;
+}
+
+// K의 매개변수다: 묶지 않아도 되는 매개변수 ref 하나(형식이 패키지에 남는지 본다 — 8.7절).
+bool FillParameterReference(state_tree_test::TreeScene& scene, StateTreeState& state) noexcept {
+    const TypeId type = GeneratedType<StateTreeParameterRef>::Id();
+    const state_tree_parameter_test::BagMember members[] = {
+        {"Ref", PropertyBagPropertyType::Struct, type}};
+    const StateTreeParameterRef reference =
+        StateTreeParameterRef::ToOptional<Array<TestContextValue>>();
+    state.parametersId = scene.NextId();
+    return state_tree_parameter_test::MakeBag(scene.registry.Types(), scene.env.allocator, members,
+                                              state.parameters) &&
+           state.parameters.SetStruct(ReferenceName, type, &reference).IsOk();
 }
 
 // 표본 트리를 채운다: evaluator 둘(instance 없음·있음), 전역 task, 뿌리 R[task·enter condition 둘·
@@ -257,6 +286,7 @@ bool FillSampleTree(state_tree_test::TreeScene& scene, ObjectHandle tree) noexce
            scene.AddChild(root, child) && scene.AddTask(root, task) &&
            scene.AddEnterCondition(root, first) && scene.AddEnterCondition(root, second) &&
            scene.AddCondition(transition, guard) && scene.AddTransition(root, transition) &&
+           FillParameterReference(scene, *scene.Get<StateTreeState>(child)) &&
            FillParameters(scene, tree, root) && AddReferenceTask(scene, tree, child) &&
            AddEvents(scene, tree, child) && AddConsiderations(scene, tree, root, child);
 }
@@ -580,6 +610,13 @@ TEST(StateTreeAsset_PackageRoundTrip) {
     CHECK(child->linkedSubtree == root->id);
     REQUIRE(child->parameterOverrides.Size() == 1);
     CHECK(child->parameterOverrides[0] == root->id);
+    const auto reference =
+        child->parameters.GetStruct(ReferenceName, GeneratedType<StateTreeParameterRef>::Id());
+    REQUIRE(reference);
+    const auto& loadedReference = *static_cast<const StateTreeParameterRef*>(reference.Value());
+    CHECK(loadedReference.valueType == StateTreeRefValueType::Struct);
+    CHECK(loadedReference.typeId == GeneratedType<TestContextValue>::Id());
+    CHECK(loadedReference.isArray && loadedReference.optional);
     CHECK(transition->trigger == StateTreeTransitionTrigger::OnStateCompleted);
     CHECK(transition->state.linkType == StateTreeTransitionType::GotoState);
     CHECK(transition->state.id == child->id);

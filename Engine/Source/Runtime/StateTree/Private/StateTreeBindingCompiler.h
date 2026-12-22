@@ -40,6 +40,11 @@ public:
 
     Result<void> Compile() noexcept;
 
+    using TypeMatch = bool (*)(const ValueType& type) noexcept;
+    // schema가 matches인 struct를 담는지다(안쪽 struct와 컨테이너의 값까지).
+    static Result<bool> HoldsType(TypeRegistry& types, Allocator& allocator,
+                                  const TypeSchema& schema, TypeMatch matches) noexcept;
+
 private:
     // 경로 한쪽(소스 또는 대상)을 푼 결과다. instanced는 경로 단계마다 InstancedStruct 단계의 담긴
     // 형식이다.
@@ -125,6 +130,21 @@ private:
         TransitionEvent
     };
 
+    // 기본값에 든 ref 하나다(노드의 property ref 또는 매개변수 ref).
+    struct ReferenceValue {
+        // 받는 형식이다. 매개변수 ref면 비고 parameterType 하나다.
+        Span<const StateTreePropertyRefType> nodeTypes;
+        StateTreePropertyRefType parameterType;
+        bool optional = false;
+        StateTreeIndex16* index = nullptr;
+
+        Span<const StateTreePropertyRefType> Types() const noexcept {
+            return parameterType.kind == ValueKind::Opaque
+                       ? nodeTypes
+                       : Span<const StateTreePropertyRefType>(&parameterType, 1);
+        }
+    };
+
     // 찾은 binding 소스다.
     struct Source {
         explicit Source(Allocator& allocator) noexcept : name(allocator) {
@@ -196,27 +216,37 @@ private:
     Result<void> VisitPathFields(Side& side, Visit&& visit) noexcept;
 
     // ---- StateTreeBindingReferences.cpp (8.7절)
-    // 끝 값이 property ref 하나인지다.
+    // 끝 값이 property ref나 매개변수 ref 하나인지다.
     static bool IsReference(const ValueLocation& location) noexcept;
+    static bool IsParameterReference(const ValueLocation& location) noexcept;
+    // 노드 instance의 property ref 멤버, 매개변수 묶음의 매개변수 ref 멤버인지다.
     static bool IsReferenceField(const FieldSchema& field) noexcept;
+    static bool IsParameterReferenceField(const FieldSchema& field) noexcept;
     // 대상이 property ref인 binding이다: 참조를 표에 넣고 번호를 대상 기본값에 쓴다. 데이터 오류는
     // 로그·Fail 뒤 성공이다.
     Result<void> CompileReference(Side& target, Side& source, const Source& info) noexcept;
-    // 소스가 property ref면 그 번호를 이어 쓴다.
-    void ChainReference(StateTreePropertyRef& reference, const Side& target, const Side& source,
+    // ref 종류가 놓인 자리에 맞는지다. 아니면 로그·Fail 뒤 거짓이다.
+    bool CheckReferencePlaces(const Side& target, const Side& source, const Source& info) noexcept;
+    // 소스가 노드의 property ref면 그 번호를 이어 쓴다.
+    void ChainReference(const ReferenceValue& reference, const Side& target, const Side& source,
                         const Source& info) noexcept;
     // 소스 자리의 참조 번호다(같은 자리가 이미 있으면 그 번호). 무효 값은 로그·Fail 뒤다.
     Result<StateTreeIndex16> AppendReference(Side& source, const Source& info,
                                              const StateTreePropertyRefType& type,
-                                             StateTreeCopyKind kind) noexcept;
+                                             StateTreeCopyKind kind, bool indirect) noexcept;
     StateTreeIndex16 FindReference(const Side& source, const Source& info) const noexcept;
     // 경로의 어느 멤버가 BindOutput인지다(UE IsPropertyAccessibleForPropertyRef).
     Result<bool> PassesOutput(Side& side) noexcept;
-    // 최상위 property ref 멤버의 용도 플래그와, 묶이지 않은 필수 ref를 본다.
+    // 최상위 ref 멤버의 용도 플래그와, 묶이지 않은 필수 ref를 본다. required가 거짓이면 번호만
+    // 비운다(Subtree 매개변수 — 부르는 쪽이 채운다).
     Result<void> CheckReferenceField(const TypeLease& instanceType, const FieldSchema& field,
-                                     bool bound) noexcept;
-    // side의 끝 값(property ref)이다. 기본값에 그 자리가 없으면(배열 원소 등) nullptr이다.
-    static StateTreePropertyRef* ReferenceIn(const Side& side, const void* value) noexcept;
+                                     bool bound, bool required) noexcept;
+    // 상태 매개변수의 최상위 매개변수 ref 멤버를 모두 본다.
+    Result<void> CheckParameterReferences(Span<const uint32> bindings) noexcept;
+    // side의 끝 값(ref)이다. 기본값에 그 자리가 없으면(배열 원소 등) index가 nullptr이다.
+    static ReferenceValue ReferenceIn(const Side& side, const void* value) noexcept;
+    // 최상위 멤버 field를 대상으로 하는 binding이 있는지다(안쪽을 가리켜도 참이다).
+    bool IsFieldBound(Span<const uint32> bindings, const Guid& field) const noexcept;
     void ReportIncompatibleReference(const Side& target, const Side& source,
                                      const Source& info) noexcept;
 
@@ -232,9 +262,6 @@ private:
     Result<bool> HoldsDelegate(const ValueType& type) noexcept;
     Result<bool> HoldsDelegate(const TypeSchema& schema) noexcept;
     Result<bool> HoldsDelegate(const Side& side) noexcept;
-    using TypeMatch = bool (*)(const ValueType& type) noexcept;
-    // schema가 matches인 struct를 담는지다(안쪽 struct와 컨테이너의 값까지).
-    Result<bool> HoldsType(const TypeSchema& schema, TypeMatch matches) noexcept;
     // schema의 멤버가 담는 struct 형식을 seen에 한 번씩 더한다. 참이면 matches인 멤버가 있다.
     static Result<bool> CollectInnerStructs(const TypeSchema& schema, TypeMatch matches,
                                             Array<TypeId>& seen) noexcept;

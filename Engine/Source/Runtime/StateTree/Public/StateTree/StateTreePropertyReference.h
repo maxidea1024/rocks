@@ -24,6 +24,8 @@ struct StateTreePropertyReference {
     // C++ 값과 주고받는 복사 종류다. PromoteArray면 묶음의 형식 지움 배열이라 C++ 배열의 주소가
     // 없다.
     StateTreeCopyKind kind = StateTreeCopyKind::Plain;
+    // 소스 자리에 든 것이 매개변수 ref(StateTreeParameterRef)다. 실행이 그 번호의 참조로 이어 간다.
+    bool indirect = false;
 };
 
 } // namespace rocks

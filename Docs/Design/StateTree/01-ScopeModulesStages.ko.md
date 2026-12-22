@@ -186,6 +186,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 42(2026-12-22): SR4c2 리뷰 반영(8.7절) — 돌아오는 매개변수 ref는 Error와 `NotReady`, ref를 담은 struct의 override는 Warning 뒤 Subtree의 값, 시험 목록 보강(8.8·10.9절).
 - 개정 41(2026-12-22): SR4d LinkedAsset 상태 설계(10.10절, SRD86–SRD90) — 에셋마다의 실행 tree, 넣어 둔 template 표, 고르는 동안의 전역 시작·정리, 전역 완료 전파, 외부 data 자리. SR4d1a(실행 tree로 정리)·SR4d1b(연결 에셋)·SR4d2(override)로 나눈다.
 - 개정 40(2026-12-22): SR4c2b 세부 확정(8.7절) — ref는 매개변수 묶음에만 두고 실행 runtime data에는 두지 않음, 시험 목록.
 - 개정 39(2026-12-22): SR4c2b 매개변수에 든 property ref 설계 — `StateTreeParameterRef`와 간접 참조(8.7절, SRD85).

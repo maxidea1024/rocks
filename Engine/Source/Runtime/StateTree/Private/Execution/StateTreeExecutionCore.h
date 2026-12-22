@@ -517,8 +517,12 @@ private:
     bool FindFunctionResult(StateTreeDataHandle handle, void*& memory) const noexcept;
 
     // ---- StateTreeExecutionReferences.cpp (8.7절)
-    // 참조가 가리키는 값(또는 칸·bit를 담은 struct) 주소다. 형식이 다르면 TypeMismatch, 자리가
-    // 없으면 NotFound다.
+    // 매개변수 ref를 가리키는 참조면 그 ref의 참조로 이어 간 마지막 번호다. 자리가 없으면 NotFound,
+    // 그 ref가 묶이지 않았거나 이어 간 ref가 돌아오면 NotReady다.
+    Result<StateTreeIndex16> FollowReference(StateTreeIndex16 index) noexcept;
+    // 참조가 가리키는 값(또는 칸·bit를 담은 struct) 주소다. 자리가 없으면 nullptr이다.
+    void* ReferenceValue(const StateTreePropertyReference& reference) noexcept;
+    // 이어 간 참조 index의 값 주소다. 형식이 다르면 TypeMismatch, 자리가 없으면 NotFound다.
     Result<void*> ResolveReference(StateTreeIndex16 index,
                                    const StateTreePropertyRefType& type) noexcept;
     const StateTreePropertyReference& ReferenceAt(StateTreeIndex16 index) const noexcept;

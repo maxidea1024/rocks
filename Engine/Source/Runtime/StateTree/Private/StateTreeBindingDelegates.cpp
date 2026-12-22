@@ -6,6 +6,8 @@
 #include <StateTree/StateTreeCompletionDispatcher.h>
 #include <StateTree/StateTreeDelegateDispatcher.generated.h>
 #include <StateTree/StateTreeDelegateListener.generated.h>
+#include <StateTree/StateTreeParameterRef.generated.h>
+#include <StateTree/StateTreeParameterRef.h>
 #include <StateTree/StateTreePropertyRef.generated.h>
 #include <StateTree/StateTreeTransition.generated.h>
 
@@ -80,17 +82,18 @@ Result<bool> StateTreeBindingCompiler::HoldsDelegate(const ValueType& type) noex
 }
 
 Result<bool> StateTreeBindingCompiler::HoldsDelegate(const TypeSchema& schema) noexcept {
-    return HoldsType(schema, IsDelegateType);
+    return HoldsType(types_, allocator_, schema, IsDelegateType);
 }
 
-Result<bool> StateTreeBindingCompiler::HoldsType(const TypeSchema& schema,
+Result<bool> StateTreeBindingCompiler::HoldsType(TypeRegistry& types, Allocator& allocator,
+                                                 const TypeSchema& schema,
                                                  TypeMatch matches) noexcept {
     using Held = Result<bool>;
     // 배열을 거쳐 자기를 담는 형식이 있으므로 본 형식을 기억한다.
-    Array<TypeId> seen(allocator_);
+    Array<TypeId> seen(allocator);
     auto found = CollectInnerStructs(schema, matches, seen);
     for (usize index = 0; found && !found.Value() && index < seen.Size(); ++index) {
-        auto lease = types_.AcquireValueType(seen[index], TypeKind::Struct);
+        auto lease = types.AcquireValueType(seen[index], TypeKind::Struct);
         if (!lease) {
             return Held::Failure(lease.Error());
         }
@@ -155,9 +158,11 @@ Result<void> StateTreeBindingCompiler::CheckExecutionRuntimeData() noexcept {
             template_.executionRuntimeTemplates_[node->ExecutionRuntimeIndex().value]
                 .Type()
                 .Schema();
-        auto held = HoldsType(schema, [](const ValueType& type) noexcept {
-            return IsDelegateType(type) || (type.kind == ValueKind::Struct &&
-                                            type.type == GeneratedType<StateTreePropertyRef>::Id());
+        auto held = HoldsType(types_, allocator_, schema, [](const ValueType& type) noexcept {
+            return IsDelegateType(type) ||
+                   (type.kind == ValueKind::Struct &&
+                    (type.type == GeneratedType<StateTreePropertyRef>::Id() ||
+                     type.type == GeneratedType<StateTreeParameterRef>::Id()));
         });
         if (!held) {
             return Done::Failure(held.Error());

@@ -312,6 +312,11 @@ Result<void> StateTreeBindingCompiler::CompileTarget(Span<const uint32> bindings
 
     // 묶음 멤버에는 용도 플래그가 없다(출력도 없다 — 8.2절).
     if (target_.IsParameters()) {
+        auto checked = CheckParameterReferences(bindings);
+        if (!checked) {
+            return checked;
+        }
+
         const StateTreeCompiler::StateBuild& build = compiler_.stateBuilds_[target_.state];
         StateTreeCopyBatch functions;
         functions.functionsBegin = build.functionsBegin;
@@ -923,7 +928,6 @@ Result<void> StateTreeBindingCompiler::CheckUsage(const TypeLease& instanceType,
                                                   Span<const uint32> bindings,
                                                   Array<PendingCopy>& inputs,
                                                   Array<PendingCopy>& outputs) noexcept {
-    const Span<const StateTreePropertyBinding> all = compiler_.tree_.object->bindings.View();
     const TypeSchema& schema = instanceType.Schema();
     for (const FieldSchema& field : schema.fields) {
         const bool input = HasFlag(field.flags, FieldFlags::BindInput) &&
@@ -938,18 +942,9 @@ Result<void> StateTreeBindingCompiler::CheckUsage(const TypeLease& instanceType,
         }
 
         // 그 멤버를 첫 세그먼트로 하는 binding이 있으면 묶였다(풀기에 실패했어도 — 오류는 한 번).
-        bool bound = false;
-        for (const uint32 binding : bindings) {
-            const Span<const StateTreeBindingSegment> segments =
-                all[binding].target.segments.View();
-            if (!segments.IsEmpty() && segments[0].field == field.id) {
-                bound = true;
-                break;
-            }
-        }
-
+        const bool bound = IsFieldBound(bindings, field.id);
         if (reference) {
-            auto checked = CheckReferenceField(instanceType, field, bound);
+            auto checked = CheckReferenceField(instanceType, field, bound, true);
             if (!checked) {
                 return checked;
             }
@@ -982,6 +977,19 @@ Result<void> StateTreeBindingCompiler::CheckUsage(const TypeLease& instanceType,
     }
 
     return Result<void>::Success();
+}
+
+bool StateTreeBindingCompiler::IsFieldBound(Span<const uint32> bindings,
+                                            const Guid& field) const noexcept {
+    const Span<const StateTreePropertyBinding> all = compiler_.tree_.object->bindings.View();
+    for (const uint32 binding : bindings) {
+        const Span<const StateTreeBindingSegment> segments = all[binding].target.segments.View();
+        if (!segments.IsEmpty() && segments[0].field == field) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // binding이 없는 Context 멤버를 형식·이름이 맞는 문맥 data 통째에 묶는다(UE FindContextData).

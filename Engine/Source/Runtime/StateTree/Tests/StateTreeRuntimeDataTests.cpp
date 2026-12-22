@@ -3,6 +3,8 @@
 
 #include <Base/InitializerList.h>
 #include <StateTree/Execution/StateTreeWeakExecutionContext.h>
+#include <StateTreeTestFixtures/ParameterRefNodeData.generated.h>
+#include <StateTreeTestFixtures/ParameterRefNodeData.h>
 #include <StateTreeTestFixtures/ProbeExecutionRuntimeData.generated.h>
 #include <StateTreeTestFixtures/ProbeExecutionRuntimeData.h>
 #include <StateTreeTestFixtures/DelegateLinkData.generated.h>
@@ -21,6 +23,7 @@ namespace {
 using namespace state_tree_function_test;
 using state_tree_exec_test::StateNamed;
 using state_tree_fixture::DelegateLinkData;
+using state_tree_fixture::ParameterRefNodeData;
 using state_tree_fixture::ProbeExecutionRuntimeData;
 using state_tree_fixture::PropertyRefRequiredData;
 using state_tree_fixture::TestStrongTask;
@@ -280,8 +283,10 @@ TEST(StateTreeRuntimeData_AllocationFailure) {
 // binding이 닿지 않으므로 property ref나 delegate를 담은 형식은 Error다.
 TEST(StateTreeRuntimeData_CantBind) {
     const PropertyRefRequiredData reference;
+    const ParameterRefNodeData parameterReference;
     const DelegateLinkData delegate;
     const StateTreeInstanceDefaults defaults[] = {StateTreeInstanceDefaults::Of(reference),
+                                                  StateTreeInstanceDefaults::Of(parameterReference),
                                                   StateTreeInstanceDefaults::Of(delegate)};
     for (const StateTreeInstanceDefaults& value : defaults) {
         TreeLogs logs(LogLevel::Warning);

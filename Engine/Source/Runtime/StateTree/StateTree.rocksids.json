@@ -199,6 +199,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeParameterRef::isArray",
+      "id": "c66a316482994a24b2495b6d972f33ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeParameterRef::optional",
+      "id": "2d89c4c83d7a4c02936e43067edec888",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeParameterRef::typeId",
+      "id": "3c9c697320974923bed91380d2435236",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeParameterRef::valueType",
+      "id": "baef7e43b0774c8fb0b0d157d4587a14",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreePropertyBinding::completion",
       "id": "0b00047c092b45488a2a42c7c09b3237",
       "aliases": [],
@@ -305,7 +333,7 @@
     {
       "kind": "field",
       "name": "rocks::StateTreeState::parameterOverrides",
-      "id": "6ea6468b2d3e4dfa9380c04f21160af7",
+      "id": "dc9be095e3ea49fb8b27446aeeccf151",
       "aliases": [],
       "retired": false
     },
@@ -605,6 +633,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::StateTreeParameterRef",
+      "id": "dcbcd550520446eabf20c5b373fe5edf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::StateTreePropertyBinding",
       "id": "62abda7838914f7f860d9bfe3416a90f",
       "aliases": [],
@@ -621,6 +656,13 @@
       "kind": "type",
       "name": "rocks::StateTreePropertyRef",
       "id": "5f559f8f146641d3a7a1c42b390823a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeRefValueType",
+      "id": "99492b4682724e34be626d5aa47f276a",
       "aliases": [],
       "retired": false
     },

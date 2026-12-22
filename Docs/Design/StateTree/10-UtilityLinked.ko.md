@@ -273,7 +273,7 @@ patrolOpen->parameterOverrides = {speedId};      // Speed만 바꾼다. Door는 
 
 - 컴파일(`StateTreeLinkedCompile_*`): 번호 순서(둘째 차례의 stack 순), 일반 상태 아래와 Subtree 아래의 Subtree, frame 표, 자식 있는 연결 상태, 연결 오류 셋, Subtree로 가는 전환(`NextState` 포함), 볼 수 있는 소스, 스키마 제한. 저장 왕복은 `StateTreeAsset_PackageRoundTrip`.
 - 실행(`StateTreeLinked_*`): 들어가기·나가기 순서와 변화 종류, 연결 상태 유지와 새로 들어가기, 같은 Subtree를 두 상태가 차례로 부름, 세 frame, 재귀, frame·경로 상한, 부모 frame으로 가는 전환과 fallback, 완료 전파(성공·실패·중첩·부모에 완료 전환 없음), 전환 우선순위, 지연·delegate·event·약한 문맥, 태그로 Subtree에서 시작, 새 frame의 condition이 옛 값을 읽지 않음, 할당 실패, 누수.
-- 매개변수(`StateTreeLinkedParameter_*`): 기본값·override·binding, Tick 복사, 고르는 중의 값, 연결 없이 시작, 맞지 않는 override, property ref 연쇄.
+- 매개변수(`StateTreeLinkedParameter_*`): 기본값·override·binding·property function, Tick 복사, 고르는 중의 값(condition과 자식의 점수), 상태 변경 condition이 읽는 값, Subtree 안 노드의 출력, 연결 없이 시작, 맞지 않는 override, 복사와 그 밖의 할당 실패, property ref 연쇄.
 
 ### 10.10 SR4d — LinkedAsset 상태
 

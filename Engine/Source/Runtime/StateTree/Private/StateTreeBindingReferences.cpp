@@ -5,6 +5,8 @@
 #include <Core/Move.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Platform/Fatal.h>
+#include <StateTree/StateTreeParameterRef.generated.h>
+#include <StateTree/StateTreeParameterRef.h>
 #include <StateTree/StateTreePropertyRef.generated.h>
 #include <StateTree/StateTreePropertyRef.h>
 
@@ -25,8 +27,9 @@ bool SameStep(const ValueLocationStep& left, const ValueLocationStep& right) noe
            left.instancedType == right.instancedType;
 }
 
-bool Accepts(const StateTreePropertyRef& reference, const StateTreePropertyRefType& type) noexcept {
-    for (const StateTreePropertyRefType& accepted : reference.Types()) {
+bool Accepts(Span<const StateTreePropertyRefType> types,
+             const StateTreePropertyRefType& type) noexcept {
+    for (const StateTreePropertyRefType& accepted : types) {
         if (accepted == type) {
             return true;
         }
@@ -78,8 +81,14 @@ bool CanReadAndWrite(const ValueLocation& location, StateTreeCopyKind kind) noex
 } // namespace
 
 bool StateTreeBindingCompiler::IsReference(const ValueLocation& location) noexcept {
+    return IsParameterReference(location) ||
+           (!location.IsWholeValue() && location.Kind() == ValueKind::Struct &&
+            location.TargetType() == GeneratedType<StateTreePropertyRef>::Id());
+}
+
+bool StateTreeBindingCompiler::IsParameterReference(const ValueLocation& location) noexcept {
     return !location.IsWholeValue() && location.Kind() == ValueKind::Struct &&
-           location.TargetType() == GeneratedType<StateTreePropertyRef>::Id();
+           location.TargetType() == GeneratedType<StateTreeParameterRef>::Id();
 }
 
 bool StateTreeBindingCompiler::IsReferenceField(const FieldSchema& field) noexcept {
@@ -87,25 +96,72 @@ bool StateTreeBindingCompiler::IsReferenceField(const FieldSchema& field) noexce
            field.value.type == GeneratedType<StateTreePropertyRef>::Id();
 }
 
-StateTreePropertyRef* StateTreeBindingCompiler::ReferenceIn(const Side& side,
-                                                            const void* value) noexcept {
-    // 값 자리 단계는 쓰기 가능한 주소를 받는다. 값은 이 컴파일이 만드는 template의 기본값이다.
-    return static_cast<StateTreePropertyRef*>(
-        ResolveValueSteps(side.location.Steps(), const_cast<void*>(value)));
+bool StateTreeBindingCompiler::IsParameterReferenceField(const FieldSchema& field) noexcept {
+    return field.value.kind == ValueKind::Struct &&
+           field.value.type == GeneratedType<StateTreeParameterRef>::Id();
 }
 
-Result<void> StateTreeBindingCompiler::CompileReference(Side& target, Side& source,
-                                                        const Source& info) noexcept {
-    using Done = Result<void>;
-    // 매개변수에 든 ref는 부모 frame으로 이어지는 연쇄에만 쓰인다(연결 상태 — SR4). event payload에
-    // 든 ref는 가리킬 노드가 없다.
+StateTreeBindingCompiler::ReferenceValue
+StateTreeBindingCompiler::ReferenceIn(const Side& side, const void* value) noexcept {
+    // 값 자리 단계는 쓰기 가능한 주소를 받는다. 값은 이 컴파일이 만드는 template의 기본값이다.
+    void* const at = ResolveValueSteps(side.location.Steps(), const_cast<void*>(value));
+    ReferenceValue found;
+    if (at == nullptr) {
+        return found;
+    }
+
+    if (IsParameterReference(side.location)) {
+        auto* const reference = static_cast<StateTreeParameterRef*>(at);
+        found.parameterType = reference->Type();
+        found.optional = reference->optional;
+        found.index = &reference->index;
+        return found;
+    }
+
+    auto* const reference = static_cast<StateTreePropertyRef*>(at);
+    found.nodeTypes = reference->Types();
+    found.optional = reference->optional;
+    found.index = &reference->index;
+    return found;
+}
+
+// 매개변수의 ref는 형식을 저장하는 StateTreeParameterRef이고, 노드의 ref는 StateTreePropertyRef다.
+// 전역 매개변수의 ref는 채울 부모가 없고(연결 에셋 — SR4d), event payload의 ref는 가리킬 노드가
+// 없다.
+bool StateTreeBindingCompiler::CheckReferencePlaces(const Side& target, const Side& source,
+                                                    const Source& info) noexcept {
     const bool sourceIsReference = !source.object && IsReference(source.location);
-    if (target_.IsParameters() || (sourceIsReference && info.kind != SourceKind::Node)) {
+    const bool misplacedTarget = !target_.IsParameters() && IsParameterReference(target.location);
+    if (misplacedTarget || (sourceIsReference && info.kind == SourceKind::Node &&
+                            IsParameterReference(source.location))) {
+        const String path = misplacedTarget ? PathText(target) : SideText(info.name.View(), source);
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) {Owner}: parameter reference {Path} can only be used in "
+                   "parameters",
+                   compiler_.AssetName(), target_.label.View(), path.View());
+        compiler_.Fail(ErrorCode::InvalidArgument);
+        return false;
+    }
+
+    const bool usableSource =
+        !sourceIsReference || info.kind == SourceKind::Node ||
+        (info.kind == SourceKind::StateParameters && IsParameterReference(source.location));
+    if (!usableSource || (target_.IsParameters() && !IsParameterReference(target.location))) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) {Owner}: property reference in parameters or an event "
                    "is not supported yet",
                    compiler_.AssetName(), target_.label.View());
         compiler_.Fail(ErrorCode::Unsupported);
+        return false;
+    }
+
+    return true;
+}
+
+Result<void> StateTreeBindingCompiler::CompileReference(Side& target, Side& source,
+                                                        const Source& info) noexcept {
+    using Done = Result<void>;
+    if (!CheckReferencePlaces(target, source, info)) {
         return Done::Success();
     }
 
@@ -130,8 +186,8 @@ Result<void> StateTreeBindingCompiler::CompileReference(Side& target, Side& sour
         return Done::Success();
     }
 
-    StateTreePropertyRef* const reference = ReferenceIn(target, target_.value);
-    if (reference == nullptr) {
+    const ReferenceValue reference = ReferenceIn(target, target_.value);
+    if (reference.index == nullptr) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) {Owner}: property reference {Path} is not in the default "
                    "value",
@@ -141,8 +197,8 @@ Result<void> StateTreeBindingCompiler::CompileReference(Side& target, Side& sour
     }
 
     // 에셋 기본값에 실행 중 값을 대입했으면 옛 번호가 들어 있다.
-    reference->index = StateTreeIndex16{};
-    if (reference->Types().IsEmpty()) {
+    *reference.index = StateTreeIndex16{};
+    if (reference.Types().IsEmpty()) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) {Owner}: property reference {Path} has no type",
                    compiler_.AssetName(), target_.label.View(), targetText.View());
@@ -150,8 +206,26 @@ Result<void> StateTreeBindingCompiler::CompileReference(Side& target, Side& sour
         return Done::Success();
     }
 
-    if (sourceIsReference) {
-        ChainReference(*reference, target, source, info);
+    if (!source.object && IsParameterReference(source.location)) {
+        // 번호는 부르는 연결 상태마다 다르므로 실행이 그 자리에서 읽는다(SRD85).
+        const ReferenceValue from = ReferenceIn(source, info.value);
+        if (from.index == nullptr || !Accepts(reference.Types(), from.parameterType)) {
+            ReportIncompatibleReference(target, source, info);
+            return Done::Success();
+        }
+
+        auto indirect =
+            AppendReference(source, info, from.parameterType, StateTreeCopyKind::Plain, true);
+        if (!indirect) {
+            return Done::Failure(indirect.Error());
+        }
+
+        *reference.index = indirect.Value();
+        return Done::Success();
+    }
+
+    if (!source.object && IsReference(source.location)) {
+        ChainReference(reference, target, source, info);
         return Done::Success();
     }
 
@@ -177,7 +251,7 @@ Result<void> StateTreeBindingCompiler::CompileReference(Side& target, Side& sour
     }
 
     const StateTreePropertyRefType type = ReferenceTypeOf(source.location);
-    if (!Accepts(*reference, type)) {
+    if (!Accepts(reference.Types(), type)) {
         ReportIncompatibleReference(target, source, info);
         return Done::Success();
     }
@@ -192,24 +266,25 @@ Result<void> StateTreeBindingCompiler::CompileReference(Side& target, Side& sour
         return Done::Success();
     }
 
-    auto index = AppendReference(source, info, type, kind);
+    auto index = AppendReference(source, info, type, kind, false);
     if (!index) {
         return Done::Failure(index.Error());
     }
 
-    reference->index = index.Value();
+    *reference.index = index.Value();
     return Done::Success();
 }
 
-void StateTreeBindingCompiler::ChainReference(StateTreePropertyRef& reference, const Side& target,
+void StateTreeBindingCompiler::ChainReference(const ReferenceValue& reference, const Side& target,
                                               const Side& source, const Source& info) noexcept {
-    if (info.index >= target_.node) {
+    // 노드를 모두 푼 뒤에 상태 매개변수를 푼다.
+    if (!target_.IsParameters() && info.index >= target_.node) {
         platform::Fatal("StateTree property reference source is compiled after its target");
     }
 
-    const StateTreePropertyRef* const from = ReferenceIn(source, info.value);
+    const ReferenceValue from = ReferenceIn(source, info.value);
     const String sourceText = SideText(info.name.View(), source);
-    if (from == nullptr || !from->IsBound()) {
+    if (from.index == nullptr || !from.index->IsValid()) {
         // 묶이지 않은 소스를 가리키는 선택 ref는 자기도 묶이지 않은 채다(UE :472).
         if (!reference.optional) {
             Log::Error(LogStateTree,
@@ -222,20 +297,20 @@ void StateTreeBindingCompiler::ChainReference(StateTreePropertyRef& reference, c
     }
 
     // 소스 ref가 받을 수 있는 형식은 모두 대상도 받아야 한다.
-    for (const StateTreePropertyRefType& type : from->Types()) {
-        if (!Accepts(reference, type)) {
+    for (const StateTreePropertyRefType& type : from.Types()) {
+        if (!Accepts(reference.Types(), type)) {
             ReportIncompatibleReference(target, source, info);
             return;
         }
     }
 
-    reference.index = from->index;
+    *reference.index = *from.index;
 }
 
 Result<StateTreeIndex16>
 StateTreeBindingCompiler::AppendReference(Side& source, const Source& info,
                                           const StateTreePropertyRefType& type,
-                                          StateTreeCopyKind kind) noexcept {
+                                          StateTreeCopyKind kind, bool indirect) noexcept {
     using Appended = Result<StateTreeIndex16>;
     const StateTreeIndex16 same = FindReference(source, info);
     if (same.IsValid()) {
@@ -252,6 +327,7 @@ StateTreeBindingCompiler::AppendReference(Side& source, const Source& info,
     reference.sourceType = source.root.Id();
     reference.type = type;
     reference.kind = kind;
+    reference.indirect = indirect;
     auto end = AppendEnd(source, reference.source);
     if (!end) {
         return Appended::Failure(end.Error());
@@ -306,8 +382,8 @@ Result<bool> StateTreeBindingCompiler::PassesOutput(Side& side) noexcept {
 }
 
 Result<void> StateTreeBindingCompiler::CheckReferenceField(const TypeLease& instanceType,
-                                                           const FieldSchema& field,
-                                                           bool bound) noexcept {
+                                                           const FieldSchema& field, bool bound,
+                                                           bool required) noexcept {
     using Checked = Result<void>;
     // 묶인 ref의 문제는 CompileReference가 이미 알렸다.
     if (bound) {
@@ -341,13 +417,13 @@ Result<void> StateTreeBindingCompiler::CheckReferenceField(const TypeLease& inst
         return Checked::Success();
     }
 
-    StateTreePropertyRef* const reference = ReferenceIn(side, target_.value);
-    if (reference == nullptr) {
+    const ReferenceValue reference = ReferenceIn(side, target_.value);
+    if (reference.index == nullptr) {
         platform::Fatal("StateTree property reference member has no address");
     }
 
-    reference->index = StateTreeIndex16{};
-    if (!reference->optional) {
+    *reference.index = StateTreeIndex16{};
+    if (required && !reference.optional) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) {Owner}: property reference {Path} is expected to have a "
                    "binding",
@@ -356,6 +432,24 @@ Result<void> StateTreeBindingCompiler::CheckReferenceField(const TypeLease& inst
     }
 
     return Checked::Success();
+}
+
+Result<void>
+StateTreeBindingCompiler::CheckParameterReferences(Span<const uint32> bindings) noexcept {
+    const bool required = template_.states_[target_.state].type != StateTreeStateType::Subtree;
+    for (const FieldSchema& field : target_.type->Schema().fields) {
+        if (!IsParameterReferenceField(field)) {
+            continue;
+        }
+
+        auto checked =
+            CheckReferenceField(*target_.type, field, IsFieldBound(bindings, field.id), required);
+        if (!checked) {
+            return checked;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 void StateTreeBindingCompiler::ReportIncompatibleReference(const Side& target, const Side& source,
