@@ -189,8 +189,8 @@ Result<void> MeshEditorRegistration::RegisterKind(const Shell& shell, MeshEditor
          .windowHeight = MeshEditorWindowHeight,
          .layoutVersion = MeshEditorLayoutVersion,
          .selfCheck = AssetEditorSelfCheck::CreateLambda(
-             [self, kind](ui::Element& content, const PanelSelfCheckContext&) noexcept {
-                 return self->SelfCheck(kind, content);
+             [self, kind](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
+                 return self->SelfCheck(kind, content, context);
              }),
          .lease = lease});
     if (!editor) {
@@ -246,11 +246,12 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
                                                 .release = Move(release.Value())});
 }
 
-bool MeshEditorRegistration::SelfCheck(MeshEditorKind kind, ui::Element& content) noexcept {
+bool MeshEditorRegistration::SelfCheck(MeshEditorKind kind, ui::Element& content,
+                                       const PanelSelfCheckContext& context) noexcept {
     for (const WeakPtr<MeshEditorWindow>& weak : windows_) {
         SharedPtr<MeshEditorWindow> window = weak.Lock();
         if (window && window->Kind() == kind && window->Docks().Get() == &content) {
-            return window->SelfCheck();
+            return window->SelfCheck(context);
         }
     }
 

@@ -29,6 +29,26 @@
       "path": "/Engine/BasicShapes/Plane",
       "id": "b60e37cb-c006-4d22-b0b1-3d53ff2ca547",
       "type": "StaticMesh"
+    },
+    {
+      "path": "/Engine/Editor/Preview/T_PreviewStudio",
+      "id": "a6934670-fbed-42f1-86c9-1a372ce4eee2",
+      "type": "TextureCube"
+    },
+    {
+      "path": "/Engine/Editor/Preview/T_PreviewGrid",
+      "id": "d2398a62-c58d-4e21-b717-9d1609eb739a",
+      "type": "Texture2D"
+    },
+    {
+      "path": "/Engine/Editor/Preview/M_PreviewSky",
+      "id": "d11e1493-0623-450e-8f7f-3556b8e43e9d",
+      "type": "Material"
+    },
+    {
+      "path": "/Engine/Editor/Preview/M_PreviewFloor",
+      "id": "ed8027a3-b27a-42f5-9911-f6f4765977f5",
+      "type": "Material"
     }
   ]
 }

@@ -11,6 +11,7 @@
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <EditorFramework/Rendering/SceneViewProvider.h>
 #include <EditorFramework/Rendering/SceneViewRegistration.h>
+#include <EditorViewport/EditorViewportToolbar.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <Localization/Loc.h>
 #include <UiCore/Element.h>
@@ -128,9 +129,9 @@ public:
         return commands_.Get();
     }
 
-    // 셸 글꼴 셰이퍼다(툴바 메뉴 숫자 칸).
-    const SharedPtr<ui::TextShaper>& Shaper() const noexcept {
-        return shaper_;
+    // 툴바 공용 콤보가 다루는 viewport다(보기 종류·보기 모드·설정).
+    const EditorViewportToolbarTarget& ToolbarTarget() const noexcept {
+        return toolbarTarget_;
     }
 
     // 툴바다(메뉴 등록부가 없거나 아직 붙지 않았으면 null — self-check·시험).
@@ -241,6 +242,7 @@ private:
     SceneViewRegistry* views_ = nullptr;
     // 툴바 채우기 문맥 객체다(툴바보다 먼저 선언 — 툴바가 가리킨다).
     LevelViewportToolbarContext toolbarContext_;
+    EditorViewportToolbarTarget toolbarTarget_;
     SharedPtr<ui::CommandList> commands_;
     // 넘겨 받는 키의 목록이다(같은 셋·바인딩, 동작은 commands_로 잇는다 — 37.17절 2).
     SharedPtr<ui::CommandList> forwardedCommands_;

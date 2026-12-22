@@ -103,12 +103,14 @@ public:
     using WindowMaker =
         Delegate<Result<UniquePtr<platform::Window>>(Allocator&, const platform::WindowDesc&)>;
 
-    // hidden이면 창을 숨긴 채 만든다(사람 없는 실행 — 캡처는 된다).
+    // hidden이면 창을 숨긴 채 만든다(사람 없는 실행 — 캡처는 된다). preview는 등록 편집기 공장에
+    // 그대로 넘기는 미리보기 재료다.
     ShellAssetEditors(Allocator& allocator, ShellAssetEditing& editing, ShellExtensions& extensions,
                       MenuRegistry& menus, const PanelLabelFactory& makeLabel,
                       const ui::CommandSet& generic, const ui::CommandSet& assetEditor,
                       const ui::BindingManager& bindings, SharedPtr<ui::TextShaper> shaper,
-                      ShellAssetBrowsing* browsing, bool hidden) noexcept;
+                      ShellAssetBrowsing* browsing, bool hidden,
+                      const AssetEditorPreviewArgs& preview = {}) noexcept;
     ~ShellAssetEditors() noexcept override;
 
     ShellAssetEditors(const ShellAssetEditors&) = delete;
@@ -354,6 +356,7 @@ private:
     const ui::BindingManager& bindings_;
     SharedPtr<ui::TextShaper> shaper_;
     ShellAssetBrowsing* browsing_ = nullptr;
+    AssetEditorPreviewArgs preview_{};
     WindowMaker makeWindow_;
     // 공통 메뉴 소유자다(RegisterMenus).
     MenuOwnerToken menuOwner_;

@@ -1,0 +1,212 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <Core/Math/Shapes.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
+#include <EditorFramework/Rendering/SceneViewProvider.h>
+#include <EditorFramework/Rendering/SceneViewRegistration.h>
+#include <EditorViewport/EditorViewportInteraction.h>
+#include <EditorViewport/EditorViewportToolbar.h>
+#include <Localization/Text.h>
+#include <UiCore/Element.h>
+#include <UiCore/KeyEvent.h>
+
+namespace rocks::ui {
+
+class CommandList;
+class Overlay;
+class TextLabel;
+class TextShaper;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class EditorCommands;
+class EditorPreviewScene;
+class EditorPreviewViewport;
+class EditorViewportView;
+class MenuRegistry;
+class SceneViewRegistry;
+class ShellMenuToolBar;
+class ShellSceneRendering;
+
+// 미리보기 툴바의 메뉴 이름과 공용 묶음이다(EditorViewport 모듈이 등록한다). 에셋 편집기는 같은
+// 메뉴에 자기 묶음을 더하고, 채우기 문맥의 EditorPreviewViewportContext로 자기 viewport인지 본다.
+inline constexpr StringView EditorPreviewToolbarMenuName = "AssetEditor.PreviewToolbar";
+inline constexpr StringView EditorPreviewToolbarViewSection = "View";
+
+// 미리보기 툴바 채우기 문맥이다(viewport 멤버 — 툴바보다 오래 산다).
+struct EditorPreviewViewportContext {
+    // 채우기 문맥이 형식을 찾는 이름이다(MenuFillContext::Find).
+    static constexpr StringView MenuContextName = "EditorPreviewViewportContext";
+
+    EditorPreviewViewport* viewport = nullptr;
+};
+
+// 미리보기 가운데 안내 글의 종류다.
+enum class EditorPreviewHint : uint8 {
+    // 글이 없다(장면이 보인다).
+    None,
+    // 장면이 없거나 렌더 재료가 서지 않았다.
+    Unavailable,
+    // 대상 로드를 기다린다.
+    Preparing,
+    // SetProblem의 글이다.
+    Problem
+};
+
+// 미리보기 viewport 재료다. 모두 viewport보다 오래 산다.
+struct EditorPreviewViewportArgs {
+    // 셸 장면 렌더 서비스다. null이면(셸 밖) 안내 글만 보인다.
+    ShellSceneRendering* scenes = nullptr;
+    // 선택 — view 등록부다(시험). 비면 scenes의 것이다.
+    SceneViewRegistry* views = nullptr;
+    // 선택 — 셸 명령 등록부다. 없으면 단축키와 툴바 명령이 빠진다.
+    EditorCommands* commands = nullptr;
+    // 선택 — 셸 메뉴 등록부다. 없으면 툴바가 없다.
+    MenuRegistry* menus = nullptr;
+};
+
+// 에셋 편집기의 미리보기 viewport다(Docs/Design/RocksStrata 48.4절 4 — UE SEditorViewport +
+// FAdvancedPreviewScene viewport client). 장면(EditorPreviewScene) 하나를 그리고 카메라 조작,
+// F(대상 맞추기), K·L 왼쪽 끌기(하늘·빛 회전), 툴바와 안내 글을 붙인다.
+//
+// 대상 맞추기: 쓰는 쪽은 대상 경계를 답하는 함수를 준다. RequestFrame 뒤 경계가 나오는 첫 장면
+// 프레임에 바닥과 카메라를 맞춘다. 로드가 끝나기 전에는 빈 값이라 안내 글이 남고, 끝난 프레임에
+// 한 번 맞춘다(시간으로 기다리지 않는다).
+//
+// 사용 예(정적 메시 편집기):
+//   auto viewport = SharedPtr<EditorPreviewViewport>::TryMake(allocator, allocator, shaper, args);
+//   viewport.Value()->SetTargetBounds(TargetBounds::CreateLambda(
+//       [this]() noexcept { return MeshBounds(); }));   // 로드 전이면 빈 값
+//   (void)viewport.Value()->Initialize();
+//   viewport.Value()->SetScene(scene.Get());
+//   ...창을 닫을 때(장면보다 먼저)...
+//   viewport.Value()->SetScene(nullptr);
+//
+// 수명: 장면은 SetScene(nullptr)이나 viewport 소멸까지 산다. 스레드: UI 스레드 전용이다.
+class ROCKS_EDITORVIEWPORT_API EditorPreviewViewport final : public ui::Element,
+                                                             public SceneViewProvider,
+                                                             private EditorViewportInteraction {
+    ROCKS_UI_ELEMENT(EditorPreviewViewport, Element)
+
+public:
+    // 대상의 World 경계다. 아직 모르면 빈 값이다.
+    using TargetBounds = Delegate<Optional<Box<double>>()>;
+    // 처음 카메라 방향(도)이다(UE USceneThumbnailInfo 기본 — 48.4절 4).
+    static constexpr double InitialPitch = -11.25;
+    static constexpr double InitialYaw = -157.5;
+    // K·L 끌기의 회전 속도(도/물리 픽셀)다(UE ViewportSkyRotationInteraction 0.22).
+    static constexpr double RigDegreesPerPixel = 0.22;
+
+    EditorPreviewViewport(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
+                          const EditorPreviewViewportArgs& args) noexcept;
+    ~EditorPreviewViewport() noexcept override;
+
+    // 안의 요소와 명령 목록을 짓는다(한 번). 오류: 셰이퍼가 null InvalidArgument, 두 번째 호출
+    // AlreadyExists, 할당 실패.
+    Result<void> Initialize() noexcept;
+
+    // 그릴 장면을 바꾼다(null이면 뗀다 — 마지막 그림도 지운다). 새 장면은 대상 맞추기를 기다린다.
+    void SetScene(EditorPreviewScene* scene) noexcept;
+
+    EditorPreviewScene* Scene() const noexcept {
+        return scene_;
+    }
+
+    void SetTargetBounds(TargetBounds&& bounds) noexcept;
+    // 다음에 경계를 알게 되는 장면 프레임에 바닥과 카메라를 맞춘다.
+    void RequestFrame() noexcept;
+
+    // 맞추기를 기다리는가다(대상 준비 중 — 안내 글이 보인다).
+    bool IsFramePending() const noexcept {
+        return framePending_;
+    }
+
+    // 장면을 보일 수 없는 까닭을 보인다(예: 대상 로드 실패). 빈 글이면 지운다.
+    void SetProblem(Text&& problem) noexcept;
+
+    // 가운데 보이는 안내 글의 종류다(시험·진단).
+    EditorPreviewHint Hint() const noexcept {
+        return hintShown_;
+    }
+
+    EditorViewportView& View() const noexcept {
+        return *view_;
+    }
+
+    // 명령 목록이다(셸 명령이 없으면 null). 에셋 편집기는 AssetEditorContent::elementCommands로
+    // 넘길 수 있다.
+    const ui::CommandList* Commands() const noexcept;
+
+    const EditorViewportToolbarTarget& ToolbarTarget() const noexcept {
+        return toolbarTarget_;
+    }
+
+    // --- ui::Element ---
+    Vec2 ComputeDesiredSize(float layoutScale) const noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+    ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
+    void OnFocusLost(uint32 user) noexcept override;
+
+    // --- SceneViewProvider ---
+    bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept override;
+    void OnSceneViewDrawn() noexcept override;
+    void OnSceneChanged() noexcept override;
+    Result<void> DrawSceneViewElements(const render::ViewDesc& view,
+                                       SceneViewElements& out) noexcept override;
+
+private:
+    // 끌고 있는 조명 부품이다.
+    enum class RigDrag : uint8 {
+        None,
+        Sky,
+        Light
+    };
+
+    // --- EditorViewportInteraction --- (K·L이 눌려 있을 때만 왼쪽 누름을 받는다)
+    bool OnLeftDown(const EditorViewportPointer& pointer) noexcept override;
+    void OnLeftDrag(const EditorViewportPointer& pointer) noexcept override;
+    void OnLeftUp(const EditorViewportPointer& pointer) noexcept override;
+    void OnLeftLost() noexcept override;
+    void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override;
+
+    Result<void> BuildCommands() noexcept;
+    void BuildToolBar() noexcept;
+    // 경계를 알면 바닥과 카메라를 맞춘다. 맞췄으면 참이다.
+    bool TryFrame() noexcept;
+    // 지금 상태의 안내 글 종류다.
+    EditorPreviewHint CurrentHint() const noexcept;
+    void UpdateHint() noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<ui::TextShaper> shaper_;
+    EditorPreviewViewportArgs args_;
+    SceneViewRegistry* views_ = nullptr;
+    EditorPreviewScene* scene_ = nullptr;
+    TargetBounds targetBounds_{};
+    Text problem_{};
+    SharedPtr<EditorViewportView> view_{};
+    SharedPtr<ui::Overlay> toolBarHost_{};
+    SharedPtr<ui::TextLabel> hint_{};
+    SharedPtr<ui::CommandList> commands_{};
+    EditorViewportToolbarTarget toolbarTarget_{};
+    EditorPreviewViewportContext toolbarContext_{};
+    // 툴바는 문맥·대상보다 나중에 선언해 먼저 부순다.
+    UniquePtr<ShellMenuToolBar> toolBar_;
+    SceneViewRegistration registration_{};
+    EditorPreviewHint hintShown_ = EditorPreviewHint::None;
+    bool toolBarTried_ = false;
+    bool initialized_ = false;
+    bool framePending_ = false;
+    bool skyKeyDown_ = false;
+    bool lightKeyDown_ = false;
+    RigDrag drag_ = RigDrag::None;
+    Vec2d dragPixel_{};
+};
+
+} // namespace rocks::editor

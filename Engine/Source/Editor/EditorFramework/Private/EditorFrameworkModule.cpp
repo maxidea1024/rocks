@@ -7,6 +7,7 @@
 #include "Shell/ProjectRebuildWindow.h"
 #include "Shell/ProjectsWindow.h"
 #include "Shell/ShellAssetEditing.h"
+#include "Rendering/ShellPreviewWorlds.h"
 #include "Shell/ShellAssetEditors.h"
 #include "Shell/ShellAssetKinds.h"
 #include "Shell/ShellAssetSource.h"
@@ -291,6 +292,16 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                        args.modules->Services().Find<WorldSubsystemCatalog>(), args.settings,
                        outerSubsystems.Lookup(), sparksEditScripts.WorldEndHook(), &worldServices,
                        shellTags.Dictionary());
+    // 에셋 편집기의 미리보기 World를 만든다(48장 48.4절 2). 장면 연결 뒤에 만들어 먼저 부순다. 에셋
+    // 편집기 창(미리보기 World)은 이보다 먼저 닫힌다.
+    ShellPreviewWorlds previewWorlds(
+        allocator, {.types = &assets.Types(),
+                    .scenes = &scenes,
+                    .outer = &outerSubsystems,
+                    .names = &assets.Names(),
+                    .tags = shellTags.Dictionary(),
+                    .subsystemCatalog = args.modules->Services().Find<WorldSubsystemCatalog>(),
+                    .settings = args.settings});
     ROCKS_ON_SCOPE_EXIT {
         sparksEditScripts.BeginShutdown();
     };
@@ -496,7 +507,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 뒤 붙고 집합보다 먼저 뗀다.
     ShellAssetEditors assetEditors(allocator, assetEditing, extensions, menus, makeLabel,
                                    shellCommands.Generic(), shellCommands.AssetEditor(),
-                                   commands.Bindings(), shaper.Value(), &assetBrowsing, headless);
+                                   commands.Bindings(), shaper.Value(), &assetBrowsing, headless,
+                                   {.worlds = &previewWorlds,
+                                    .scenes = &scenes,
+                                    .commands = &commands,
+                                    .menus = &menus,
+                                    .settings = args.settings});
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
     ShellLayout layout(allocator, *content.Value().area);
@@ -913,14 +929,18 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellSceneRendering* sceneRendering = &scenes;
     EditorLevelSession* levelSession = &levels.Session();
     ShellLightingValidity* bakedLighting = &lightingValidity;
-    windows.SetPreDrawUpdate(Delegate<void()>::CreateLambda(
-        [sceneRendering, levelSession, bakedLighting, lastFrame = uint64{0}]() mutable noexcept {
+    // 열린 에셋 미리보기 World도 같은 자리에서 갱신한다(48장 48.4절 2).
+    ShellPreviewWorlds* previews = &previewWorlds;
+    windows.SetPreDrawUpdate(
+        Delegate<void()>::CreateLambda([sceneRendering, levelSession, bakedLighting, previews,
+                                        lastFrame = uint64{0}]() mutable noexcept {
             const uint64 now = platform::MonotonicNanoseconds();
             const double frameSeconds =
                 lastFrame == 0 ? 0.0 : static_cast<double>(now - lastFrame) * NanosecondsToSeconds;
             lastFrame = now;
             levelSession->UpdateWorldFrame(frameSeconds);
             bakedLighting->UpdateWorld(levelSession->GetWorld());
+            previews->UpdateFrames(frameSeconds);
             sceneRendering->Frame();
         }));
     ROCKS_ON_SCOPE_EXIT {

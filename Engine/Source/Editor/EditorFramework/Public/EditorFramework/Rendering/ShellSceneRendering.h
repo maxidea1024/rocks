@@ -194,6 +194,10 @@ public:
         return connection_ != nullptr;
     }
 
+    // 장면이 쓰는 메시·머티리얼·텍스처의 로드나 업로드가 남았는가다(연결이 없으면 거짓).
+    // self-test가 다 갖춘 그림을 기다리는 gate다.
+    bool IsContentLoading() const noexcept;
+
     // 셸 렌더 lane과 그 장치다(재료가 캐시·연결을 만든다).
     render::RenderLane& Lane() const noexcept {
         return lane_;

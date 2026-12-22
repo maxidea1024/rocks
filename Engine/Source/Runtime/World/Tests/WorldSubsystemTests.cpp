@@ -258,27 +258,33 @@ TEST(WorldSubsystem_DefaultCreationFollowsWorldKind) {
 }
 
 // Docs/Design/RocksStrata 40.5절 1: 공용 판정 WorldSubsystemGameOnly는 Game·Tryout, Editor
-// Only는 Editor에서만 만든다(Preview·Inactive는 둘 다 거짓). 생략 이유는 NotWanted다.
-TEST(WorldSubsystem_GameOnlyAndEditorOnlyFollowWorldKind) {
+// Only는 Editor에서만, WithPreview(48.4절 2)는 Inactive가 아니면 만든다. 생략 이유는 NotWanted다.
+TEST(WorldSubsystem_SharedPredicatesFollowWorldKind) {
     const WorldSubsystemType types[] = {
         MakeSubsystemType<WorldSubsystem, AlphaRecorder>("GameOnly", {}, {},
                                                          &WorldSubsystemGameOnly),
         MakeSubsystemType<WorldSubsystem, GammaRecorder>("EditorOnly", {}, {},
                                                          &WorldSubsystemEditorOnly),
+        MakeSubsystemType<WorldSubsystem, BetaRecorder>("WithPreview", {}, {},
+                                                        &WorldSubsystemWithPreview),
     };
     const WorldKind kinds[] = {WorldKind::Game, WorldKind::Editor, WorldKind::Tryout,
                                WorldKind::Preview, WorldKind::Inactive};
     const bool gameExpected[] = {true, false, true, false, false};
     const bool editorExpected[] = {false, true, false, false, false};
+    const bool previewExpected[] = {true, true, true, true, false};
     for (uint32 at = 0; at < 5; ++at) {
         Fixture fixture(types, kinds[at]);
         REQUIRE(fixture.registered);
         CHECK(WorldSubsystemGameOnly(fixture.world.Get()) == gameExpected[at]);
         CHECK(WorldSubsystemEditorOnly(fixture.world.Get()) == editorExpected[at]);
+        CHECK(WorldSubsystemWithPreview(fixture.world.Get()) == previewExpected[at]);
         REQUIRE(fixture.world->Initialize());
         CHECK((fixture.world->GetSubsystem<AlphaRecorder>() != nullptr) == gameExpected[at]);
         CHECK((fixture.world->GetSubsystem<GammaRecorder>() != nullptr) == editorExpected[at]);
-        const uint32 skipped = (gameExpected[at] ? 0u : 1u) + (editorExpected[at] ? 0u : 1u);
+        CHECK((fixture.world->GetSubsystem<BetaRecorder>() != nullptr) == previewExpected[at]);
+        const uint32 skipped = (gameExpected[at] ? 0u : 1u) + (editorExpected[at] ? 0u : 1u) +
+                               (previewExpected[at] ? 0u : 1u);
         REQUIRE(fixture.world->SkippedSubsystems().Size() == skipped);
         for (const SkippedSubsystem& item : fixture.world->SkippedSubsystems()) {
             CHECK(item.reason == SubsystemSkipReason::NotWanted);

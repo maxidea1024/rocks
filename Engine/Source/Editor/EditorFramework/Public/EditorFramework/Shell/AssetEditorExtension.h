@@ -19,11 +19,35 @@ class Element;
 
 } // namespace rocks::ui
 
+namespace rocks::config {
+
+class ConfigContext;
+
+} // namespace rocks::config
+
 namespace rocks::editor {
 
 class AssetEditorWindow;
+class EditorCommands;
 class GraphCommands;
 class GraphEditing;
+class MenuRegistry;
+class PreviewWorldHost;
+class ShellSceneRendering;
+
+// 미리보기 viewport 재료다(Docs/Design/RocksStrata 48.4절). 셸 밖(시험)이면 모두 null일 수 있고,
+// 그때 편집기는 안내 글을 보인다. 모두 내용의 release보다 오래 산다.
+struct AssetEditorPreviewArgs {
+    // 미리보기 World를 만드는 서비스다.
+    PreviewWorldHost* worlds = nullptr;
+    // 장면을 그리는 셸 서비스다.
+    ShellSceneRendering* scenes = nullptr;
+    // 셸 명령·메뉴 등록부다(viewport 단축키와 툴바).
+    EditorCommands* commands = nullptr;
+    MenuRegistry* menus = nullptr;
+    // 사용자 설정이다(AssetPreviewSettings).
+    config::ConfigContext* settings = nullptr;
+};
 
 // 에셋 편집기 메뉴·툴바 이름이다(Docs/Design/RocksStrata 25장 25.5절 9·MaterialEditor 5.7절 —
 // UE 에셋 편집기 메뉴). 셸 host가 공통 부모를 등록하고, 편집기마다 `AssetEditor.<name>.MainMenu`·
@@ -63,8 +87,8 @@ inline constexpr StringView AssetEditorTabsSection = "AssetEditorTabs";
 // 에셋 편집기 창 내용을 만들 재료다(MaterialEditor 5.7절 `AssetEditorArgs`). details는 일반 에셋
 // 창과 같은 재료(문서·편집 명령·대표 객체·에셋 세션·찾아가기·종류 등록부·셰이퍼)다. graphs·
 // graphCommands는 셸 그래프 편집 기반(없으면 null — 5.6절), bindings는 편집기가 자기 명령 셋으로 창
-// 명령 목록을 만들 바인딩 관리자다. mainMenu·toolBar는 이 편집기 메뉴 이름, window는 창 서비스다.
-// 모두 내용의 release까지 산다.
+// 명령 목록을 만들 바인딩 관리자다. mainMenu·toolBar는 이 편집기 메뉴 이름, window는 창 서비스,
+// preview는 미리보기 viewport 재료다. 모두 내용의 release까지 산다.
 struct AssetEditorArgs {
     AssetDetailsArgs details{};
     GraphEditing* graphs = nullptr;
@@ -73,6 +97,7 @@ struct AssetEditorArgs {
     StringView mainMenu{};
     StringView toolBar{};
     AssetEditorWindow* window = nullptr;
+    AssetEditorPreviewArgs preview{};
 };
 
 // 공장이 만든 창 내용이다. element는 창 틀의 내용 칸에 들어간다(창이 쥐므로 문서보다 오래 살 수

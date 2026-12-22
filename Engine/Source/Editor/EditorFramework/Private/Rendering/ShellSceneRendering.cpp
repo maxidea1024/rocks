@@ -748,12 +748,11 @@ void ShellSceneRendering::NotifyAccepted(Span<const render::RendererFramePacket>
 }
 
 bool ShellSceneRendering::ContentLoading(void* user) noexcept {
-    const auto* self = static_cast<const ShellSceneRendering*>(user);
-    if (self->connection_ == nullptr) {
-        return false;
-    }
+    return static_cast<const ShellSceneRendering*>(user)->IsContentLoading();
+}
 
-    return SceneLoadsInFlight(*self->caches_, *self->textures_);
+bool ShellSceneRendering::IsContentLoading() const noexcept {
+    return connection_ != nullptr && SceneLoadsInFlight(*caches_, *textures_);
 }
 
 void ShellSceneRendering::ReportConnectionError(ErrorCode error) noexcept {

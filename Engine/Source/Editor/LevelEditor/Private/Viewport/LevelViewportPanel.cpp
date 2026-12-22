@@ -26,6 +26,7 @@
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportGrid.h>
+#include <EditorViewport/EditorViewportViewCommands.h>
 #include <LevelEditor/LevelViewportControlSettings.generated.h>
 #include <Platform/File.h>
 #include <PlatformWindow/RemoteSession.h>
@@ -206,6 +207,7 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     }
 
     Result<void> built = BuildCommands();
+    toolbarTarget_ = {.view = viewport_.Get(), .commands = commands_.Get(), .shaper = shaper_};
     if (built) {
         built = BuildGenericCommands();
     }
@@ -580,60 +582,14 @@ Result<void> LevelViewportPanel::BuildCommands() noexcept {
     }
 
     LevelViewportPanel* self = this;
-    Result<void> mapped = Result<void>::Success();
-    for (const EditorViewportTypeCommand& command : EditorViewportTypeCommands) {
-        const EditorViewportType type = command.type;
-        mapped = list.Value()->Map(
-            command.id, {.execute = Delegate<void()>::CreateLambda(
-                             [self, type]() noexcept { self->viewport_->SetViewportType(type); }),
-                         .isChecked = Delegate<bool()>::CreateLambda([self, type]() noexcept {
-                             return self->viewport_->ViewportType() == type;
-                         })});
-        if (!mapped) {
-            return mapped;
-        }
-    }
-
-    for (const EditorViewportViewModeCommand& command : EditorViewportViewModeCommands) {
-        const render::RenderViewMode mode = command.mode;
-        mapped = list.Value()->Map(
-            command.id, {.execute = Delegate<void()>::CreateLambda([self, mode]() noexcept {
-                             if (auto changed = self->viewport_->SetViewMode(mode); !changed) {
-                                 Log::Warning(LogLevelEditor,
-                                              "The view mode could not be changed ({Error})",
-                                              ErrorCodeName(changed.Error()));
-                             }
-                         }),
-                         .isChecked = Delegate<bool()>::CreateLambda([self, mode]() noexcept {
-                             return self->viewport_->ViewMode() == mode;
-                         })});
-        if (!mapped) {
-            return mapped;
-        }
-    }
-
-    mapped = list.Value()->Map(EditorViewportToggleRealtimeCommand,
-                               {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
-                                    self->viewport_->SetRealtime(!self->viewport_->IsRealtime());
-                                }),
-                                .isChecked = Delegate<bool()>::CreateLambda(
-                                    [self]() noexcept { return self->viewport_->IsRealtime(); })});
+    // 보기 명령은 에셋 미리보기와 같다(48.4절 4).
+    Result<void> mapped = MapEditorViewportViewCommands(*list.Value(), *viewport_);
     if (mapped) {
         mapped = list.Value()->Map(EditorViewportFrameSelectedCommand,
                                    {.execute = Delegate<void()>::CreateLambda(
                                         [self]() noexcept { self->FrameSelection(); }),
                                     .canExecute = Delegate<bool()>::CreateLambda(
                                         [self]() noexcept { return self->CanFrameSelection(); })});
-    }
-
-    if (mapped) {
-        mapped = list.Value()->Map(
-            EditorViewportToggleGridCommand,
-            {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
-                 self->viewport_->SetGridVisible(!self->viewport_->IsGridVisible());
-             }),
-             .isChecked = Delegate<bool()>::CreateLambda(
-                 [self]() noexcept { return self->viewport_->IsGridVisible(); })});
     }
 
     // gizmo 모드·좌표계다(42.8절 5 — UE SelectMode·TranslateMode·RotateMode·ScaleMode·Cycle 명령).
