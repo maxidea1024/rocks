@@ -1,11 +1,15 @@
 #pragma once
 
-// 지형 렌더 송신 시험의 가짜 지형 렌더 장면이다(Docs/Design/Terrain 3.10.5절): 부른 순서와
-// component의 마지막 값을 기억한다.
+// 지형 렌더 송신 시험의 가짜 지형 렌더 장면이다(Docs/Design/Terrain 3.10.5절): 부른 순서,
+// component의 마지막 값, 텍스처의 내용을 기억한다.
+#include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector2.h>
+#include <Core/Move.h>
+#include <Platform/Memory.h>
 #include <RenderData/RenderTerrainDesc.h>
 #include <Terrain/Render/TerrainRenderTexture.h>
+#include <Terrain/TerrainAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <World/Terrain/RenderTerrainScene.h>
@@ -47,6 +51,14 @@ public:
         Vec2 firstBlock{};
     };
 
+    // 텍스처 하나와 지금까지 올린 내용이다(mip 0부터 꽉 찬 행).
+    struct Texture {
+        SlotHandle handle{};
+        IntVec2 size{};
+        int32 mipCount = 0;
+        Array<uint8> pixels{TerrainAllocator()};
+    };
+
     uint64 ConnectionSerial() const noexcept override {
         return connected ? serial : 0;
     }
@@ -66,24 +78,32 @@ public:
     Result<SlotHandle> AddTexture(const render::TerrainTextureDesc& desc,
                                   Span<const uint8> pixels) noexcept override {
         Record(SendCall::AddTexture);
-        CHECK(pixels.Size() ==
-              TerrainRenderTexture::MipChainByteSize(
-                  IntVec2(static_cast<int32>(desc.width), static_cast<int32>(desc.height)),
-                  static_cast<int32>(desc.mipCount)));
+        const IntVec2 size(static_cast<int32>(desc.width), static_cast<int32>(desc.height));
+        const int32 mipCount = static_cast<int32>(desc.mipCount);
+        CHECK(pixels.Size() == TerrainRenderTexture::MipChainByteSize(size, mipCount));
         if (failAddTexture || textureCount == MaxItems) {
             return Result<SlotHandle>::Failure(ErrorCode::OutOfMemory);
         }
 
         const SlotHandle handle{++lastIndex, 1};
-        textures[textureCount++] = handle;
+        Texture& texture = textures[textureCount++];
+        texture.handle = handle;
+        texture.size = size;
+        texture.mipCount = mipCount;
+        texture.pixels.Clear();
+        CHECK(texture.pixels.TryAppend(pixels));
         return Result<SlotHandle>::Success(handle);
     }
 
     void RemoveTexture(SlotHandle texture) noexcept override {
         Record(SendCall::RemoveTexture);
         for (usize index = 0; index < textureCount; ++index) {
-            if (textures[index] == texture) {
-                textures[index] = textures[--textureCount];
+            if (textures[index].handle == texture) {
+                --textureCount;
+                if (index != textureCount) {
+                    textures[index] = Move(textures[textureCount]);
+                }
+
                 return;
             }
         }
@@ -91,12 +111,40 @@ public:
         ++unknownHandles;
     }
 
-    Result<void> UpdateTextureRegion(SlotHandle, uint32 mipLevel, uint32, uint32, uint32, uint32,
-                                     Span<const uint8>) noexcept override {
+    Result<void> UpdateTextureRegion(SlotHandle handle, uint32 mipLevel, uint32 x, uint32 y,
+                                     uint32 width, uint32 height,
+                                     Span<const uint8> pixels) noexcept override {
         Record(SendCall::UpdateRegion);
-        return static_cast<int32>(mipLevel) == failRegionMip
-                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
-                   : Result<void>::Success();
+        if (static_cast<int32>(mipLevel) == failRegionMip) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        Texture* texture = FindTexture(handle);
+        if (texture == nullptr || static_cast<int32>(mipLevel) >= texture->mipCount) {
+            ++unknownHandles;
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        constexpr usize texelBytes = TerrainRenderTexture::BytesPerTexel;
+        const usize mipWidth = static_cast<usize>(texture->size.x) >> mipLevel;
+        const usize mipHeight = static_cast<usize>(texture->size.y) >> mipLevel;
+        const usize rowBytes = static_cast<usize>(width) * texelBytes;
+        if (width == 0 || height == 0 || static_cast<usize>(x) + width > mipWidth ||
+            static_cast<usize>(y) + height > mipHeight || pixels.Size() != rowBytes * height) {
+            ++badRegions;
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const usize start =
+            TerrainRenderTexture::MipChainByteSize(texture->size, static_cast<int32>(mipLevel));
+        for (usize row = 0; row < height; ++row) {
+            platform::MemoryCopy(texture->pixels.Data() + start +
+                                     ((y + row) * mipWidth + x) * texelBytes,
+                                 pixels.Data() + row * rowBytes, rowBytes);
+        }
+
+        uploadedTexels += static_cast<usize>(width) * height;
+        return Result<void>::Success();
     }
 
     Result<SlotHandle> AddComponent(const render::TerrainRenderDesc& desc,
@@ -145,12 +193,20 @@ public:
     // 지금 연결에 있는 텍스처인지다.
     bool HasTexture(SlotHandle texture) const noexcept {
         for (usize index = 0; index < textureCount; ++index) {
-            if (textures[index] == texture) {
+            if (textures[index].handle == texture) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    // 렌더 쪽 내용이 texture의 CPU 사슬과 byte까지 같은지다(렌더 텍스처가 없으면 false).
+    bool HasContentOf(const TerrainRenderTexture& texture) noexcept {
+        const Texture* found = FindTexture(texture.RenderTexture());
+        const Span<const uint8> chain = texture.MipChain();
+        return found != nullptr && found->pixels.Size() == chain.Size() &&
+               platform::MemoryEquals(found->pixels.Data(), chain.Data(), chain.Size());
     }
 
     // 머티리얼 접점의 호출을 순서에 넣는다. 런타임 머티리얼은 World의 것이라 연결이 없어도 온다.
@@ -186,7 +242,10 @@ public:
     bool failAddComponent = false;
     bool failUpdateComponent = false;
     int32 failRegionMip = -1;
-    SlotHandle textures[MaxItems]{};
+    // UpdateTextureRegion이 올린 texel 수(모든 mip)와 잘못된 사각형의 수다.
+    usize uploadedTexels = 0;
+    uint32 badRegions = 0;
+    Texture textures[MaxItems]{};
     usize textureCount = 0;
     Item components[MaxItems]{};
     usize componentCount = 0;
@@ -196,6 +255,16 @@ public:
     uint32 unknownHandles = 0;
 
 private:
+    Texture* FindTexture(SlotHandle handle) noexcept {
+        for (usize index = 0; index < textureCount; ++index) {
+            if (textures[index].handle == handle) {
+                return &textures[index];
+            }
+        }
+
+        return nullptr;
+    }
+
     void Record(SendCall call) noexcept {
         REQUIRE(callCount < MaxCalls);
         CHECK(connected);

@@ -83,15 +83,32 @@ public:
 
     // 정사각 영역 하나를 모든 mip에서 바꾼다(편집 붓). texelOffset·texels는 mip 0 값이고 mip m은 둘
     // 다 >> m이다. mips는 영역의 mip 사슬(꽉 찬 행)이다. CPU 사슬을 먼저 바꾸고, 지금 연결에 렌더
-    // 텍스처가 있으면 mip마다 사각형을 올린다.
+    // 텍스처가 있으면 mip마다 값이 달라진 texel을 감싸는 사각형만 올린다(14.7.3절). 달라진 것이
+    // 없으면 렌더 장면을 부르지 않는다.
     //
     // 오류: 영역이 텍스처 밖·mip마다 나누어떨어지지 않음·byte 수가 다름 InvalidArgument(아무것도
-    // 바뀌지 않는다). 올리기 실패는 그 오류다 — CPU 사슬은 새 값이고 렌더 텍스처는 일부 mip만 새
-    // 값이므로 같은 영역을 다시 올려야 한다.
+    // 바뀌지 않는다). 올리기 실패는 그 오류다. CPU 사슬은 새 값이고, 올리지 못한 사각형은 텍스처가
+    // 기억했다가 다음 UpdateRegion이 (같은 값이어도) 함께 올린다.
     Result<void> UpdateRegion(RenderTerrainScene* scene, IntVec2 texelOffset, int32 texels,
                               Span<const uint8> mips) noexcept;
 
 private:
+    // 마지막 mip 한 변이 1 이상이므로 int32 크기의 mip은 이보다 많을 수 없다.
+    static constexpr int32 MaxMips = 31;
+
+    // 아직 올리지 못한 사각형이다(그 mip의 texel, max는 뺀 끝). 비었으면 min = max다.
+    struct PendingRegion {
+        IntVec2 min{};
+        IntVec2 max{};
+    };
+
+    // CPU 사슬의 mip 하나에서 영역을 바꾸고, track이면 달라진 사각형을 pending_에 더한다. pixels는
+    // 영역의 그 mip, mipStart는 그 mip이 사슬에서 시작하는 byte다.
+    void ReplaceMip(int32 mip, IntVec2 offset, int32 side, const uint8* pixels, usize mipStart,
+                    bool track) noexcept;
+    // pending_의 사각형을 모두 올린다. 실패한 것부터는 남는다.
+    Result<void> UploadPending(RenderTerrainScene& scene) noexcept;
+
     IntVec2 size_{};
     int32 mipCount_ = 0;
     Array<uint8> mipChain_;
@@ -99,6 +116,7 @@ private:
     // texture_를 만든 렌더 연결 번호다.
     uint64 serial_ = 0;
     uint32 users_ = 0;
+    PendingRegion pending_[MaxMips]{};
 };
 
 } // namespace rocks

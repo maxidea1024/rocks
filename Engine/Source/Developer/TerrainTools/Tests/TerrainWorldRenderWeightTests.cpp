@@ -274,6 +274,32 @@ TEST(TerrainTools_RenderWeightsRebuildOnlyTheSharedTextures) {
     REQUIRE(scene.data.GetWorld().Shutdown());
 }
 
+// 배치가 바뀐 것과 weight만 바뀐 것을 함께 처리한다. weight만 바뀐 component는 이웃과 나누지 않는
+// 한 텍스처 객체와 묶음을 지키고 내용만 새 값이다.
+TEST(TerrainTools_RenderWeightsMixAllocationAndContentChanges) {
+    WeightScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Process());
+    const SharedPtr<const TerrainWeightmaps> before[] = {scene.SetOf(0), scene.SetOf(1),
+                                                         scene.SetOf(2)};
+    const WeightPlace grown[] = {{WeightGrass, 0, 0}, {WeightRock, 0, 1}, {WeightSand, 0, 2}};
+    REQUIRE(scene.Place(1, grown) && scene.Paint(1, WeightSand, 60));
+    REQUIRE(scene.Paint(0, WeightRock, 77) && scene.Paint(2, WeightGrass, 99));
+    REQUIRE(scene.Request(0) && scene.Request(1) && scene.Request(2));
+    auto mixed = scene.Process();
+    REQUIRE(mixed);
+    CHECK(mixed.Value().weightProxies == 1 && mixed.Value().builtWeightmaps == 2);
+    CHECK(mixed.Value().replacedWeights == 2 && mixed.Value().updatedWeights == 2);
+    CHECK(!(scene.SetOf(0) == before[0]) && !(scene.SetOf(1) == before[1]));
+    CHECK(scene.SetOf(2) == before[2]);
+    for (usize index = 0; index < DataComponents; ++index) {
+        CHECK(scene.MatchesMerged(index));
+    }
+
+    CHECK(!scene.data.Subsystem().HasRenderRequests(DataGuid));
+    REQUIRE(scene.data.GetWorld().Shutdown());
+}
+
 // 텍스처 둘을 쓰는 component는 이웃과 나누던 것만 새로 받는다.
 TEST(TerrainTools_RenderWeightsKeepUnsharedTextures) {
     WeightScene scene;

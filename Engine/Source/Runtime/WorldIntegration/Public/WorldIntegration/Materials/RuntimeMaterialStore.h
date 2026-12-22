@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Containers/SlotArray.h>
 #include <Core/Math/Color.h>
 #include <Core/Memory/Allocator.h>
@@ -8,6 +9,7 @@
 #include <Object/AssetId.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <WorldIntegration/Materials/RuntimeMaterialValue.h>
+#include <WorldIntegration/Materials/SlotHandleHash.h>
 
 namespace rocks {
 
@@ -89,7 +91,9 @@ public:
     // 텍스처가 사라졌을 때 부른다.
     void DropLaneTextures() noexcept;
     // texture를 가리키는 값이 있는가다. 삽입 텍스처를 회수하기 전에 묻는다.
-    bool UsesLaneTexture(render::RenderHandle texture) const noexcept;
+    bool UsesLaneTexture(render::RenderHandle texture) const noexcept {
+        return !texture.IsNull() && laneUses_.Find(texture.slot) != nullptr;
+    }
 
     // id의 기록이다(모르는 번호면 null). 다음 Create·Release까지 유효하다.
     const Record* Find(RuntimeMaterialId id) const noexcept;
@@ -103,6 +107,11 @@ public:
 
 private:
     Record* FindRecord(RuntimeMaterialId id) noexcept;
+    // 값 하나가 삽입 텍스처를 가리키기 시작하거나 그만둔다(삽입 텍스처가 아니면 무동작). 오류: 할당
+    // 실패.
+    Result<void> AddLaneUse(const RuntimeMaterialTexture& texture) noexcept;
+    void DropLaneUse(const RuntimeMaterialTexture& texture) noexcept;
+    void DropLaneUses(const Array<RuntimeMaterialValue>& values) noexcept;
     Result<void> Store(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
                        material::MaterialParameterType type, const double* numbers,
                        usize components, const RuntimeMaterialTexture& texture,
@@ -111,6 +120,8 @@ private:
     Allocator& allocator_;
     uint32 storeId_ = 0;
     SlotArray<Record> records_;
+    // 삽입 텍스처마다 그것을 가리키는 값의 수다.
+    HashMap<SlotHandle, uint32, SlotHandleHash> laneUses_;
 };
 
 } // namespace rocks

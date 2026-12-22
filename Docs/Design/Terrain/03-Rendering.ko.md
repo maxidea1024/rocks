@@ -150,7 +150,7 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
   - 보이면 `visibleInMainPass` 참이다. 숨었으면 `castHiddenShadow`·`castShadow`·`castDynamicShadow`가 모두 참일 때만 `visibleInMainPass` 거짓으로 보내고, 아니면 보내지 않는다.
   - desc `castShadow` = `castShadow` && `castDynamicShadow`. contact shadow·custom depth·stencil 값·최대 그리기 거리는 component 값 그대로다.
   - `holdout`은 desc 칸이 생기는 TNR1d가 보낸다.
-- **다시 보내기.** 보낸 component의 필드·transform·머티리얼·CVar 변경은 `UpdateComponent`(값 전체)다. 새 머티리얼이 준비될 때까지 옛 값이 남아 지형이 깜빡이지 않는다. 보이기 변경과 "보내지 않음"에서 넘어올 때만 Render 상태를 다시 만든다. 텍스처를 바꿀 때 순서는 새 텍스처 잡기 → `UpdateComponent` → 옛 텍스처 놓기다. 그림자·custom depth처럼 `PrimitiveComponent` setter를 거치는 값은 예외다. setter가 모든 primitive와 같이 Render 상태를 다시 만들게 표시하므로 다음 PreRender에 뺐다가 다시 넣는다.
+- **다시 보내기.** 보낸 component의 필드·transform·머티리얼·CVar 변경은 `UpdateComponent`(값 전체)다. 새 머티리얼이 준비될 때까지 옛 값이 남아 지형이 깜빡이지 않는다. 보이기 변경과 "보내지 않음"에서 넘어올 때만 Render 상태를 다시 만든다. 텍스처를 바꿀 때 순서는 새 텍스처 잡기 → `UpdateComponent` → 옛 텍스처 놓기다. 그림자·custom depth처럼 `PrimitiveComponent` setter를 거치는 값은 모든 primitive와 같이 Render 상태를 다시 만들게 표시한다. 지형은 다시 만드는 동안(`Component::IsRecreatingSystemState`) 보낸 값을 빼지 않고 남겨 두었다가, 다음 PreRender의 다시 만들기에서 `UpdateComponent`로 고친다(개정 132 — 전에는 뺐다가 다시 넣어 머티리얼 instance도 새로 만들었다). 보내지 않게 되면(숨음, 연결 없음) 그때 뺀다.
 - **보내기를 부르는 곳.** proxy의 `AfterEdit`·`AfterUndo`, region 맞춤(`SyncTerrainRegionWithOwner` — 필드를 직접 써서 hook이 불리지 않는다), component의 `AfterEdit`·`AfterUndo`(새로 더한다), transform 통지, CVar 변경이다. 모두 같은 함수 `TerrainComponent::ResendRenderValues`를 부른다.
 - `localToWorld`는 component world transform, `actorWorldPosition`은 proxy Actor 위치, `sectionBase`는 component 값이다.
 - `lodGroupKey` desc 값: proxy 키가 0이면 지형 GUID에서 만든 64 bit 값이고(UE `ComputeLandscapeKey`), 아니면 proxy 키다. 두 종류가 겹치지 않게 최상위 bit로 가른다.
@@ -179,8 +179,8 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
   - 실패로 되돌린 예약은 번호를 올리지 않는다. 프레임마다 다시 하지 않고 다음 편집·Transaction 닫기·저장 전이 다시 한다(병합과 같은 규칙).
   - 렌더 자료는 필드를 쓰지 않으므로 기록하지 않는 편집 구간이 필요 없다. 게임 스레드의 Tick에서 하므로 렌더 연결의 BuildFrame과 Commit 사이에 들지 않는다.
 - **부분 갱신**(`TerrainComponent::UpdateHeightmap`). 단위는 component 영역 전체이고 mip마다 사각형 하나다(UE GPU 병합도 component·mip 단위로 복사한다 — `LandscapeEditLayers.cpp:4690–4728`). 더 작은 사각형은 붓 비용을 잰 뒤 판단한다.
-  1. 넘어온 mip 사슬의 크기를 검사한다. 2. CPU 사슬에 복사한다(할당 없음 — 실패하지 않는다). 3. handle이 있으면 mip마다 `UpdateTextureRegion`을 부른다. 4. 상자나 LOD 오차가 마지막에 보낸 값과 다르면 `UpdateComponent`를 부른다.
-  - 3이 실패하면 CPU는 새 값이고 lane은 섞인 상태다. Error를 남기고 그 component의 Heightmap 예약을 되돌린다(다시 처리하면 모든 mip을 다시 올린다).
+  1. 넘어온 mip 사슬의 크기를 검사한다. 2. CPU 사슬에 복사한다(할당 없음 — 실패하지 않는다). 3. handle이 있으면 달라진 mip마다 `UpdateTextureRegion`으로 달라진 사각형을 올린다(14.7.3절). 4. 상자나 LOD 오차가 마지막에 보낸 값과 다르면 `UpdateComponent`를 부른다.
+  - 3이 실패하면 CPU는 새 값이고 lane은 섞인 상태다. Error를 남기고 그 component의 Heightmap 예약을 되돌린다(다시 처리하면 올리지 못한 mip부터 올린다).
 - **Tryout.** Tryout World에는 병합 처리기가 없다(편집 World 서비스 전용). 렌더 자료는 `TerrainProxy`의 native 편집 데이터 hook 짝이 복제한다: 용도 Tryout일 때만 heightmap과 weightmap(크기·mip 사슬), component 자리(`sectionBase`로 찾는다)와 weightmap 배치를 쓰고, 읽는 쪽이 component에 넣는다. 다른 용도에서는 아무것도 쓰지 않는다(편집 World가 예약으로 다시 만든다).
   - 읽기는 World 등록 전이라 component를 찾을 수 없다. proxy가 자리를 `sectionBase`별로 들고 있다가(`TerrainPendingRenderData`), component가 등록될 때(`TerrainComponent::OnRegister`) 자기 자리를 가져간다. 그래서 첫 Render 상태가 바로 보낸다. 가져간 자리가 그 component에 맞지 않으면 Error를 남기고 자료 없이 등록한다. Actor의 component 등록이 끝나면 남은 자리를 버린다.
   - hook은 타입에 붙으므로 다른 용도에서도 지형 Actor가 "native 데이터가 있는 노드"로 잡힌다. 레벨 저장에는 Actor마다 0 byte 행이 하나 생긴다. 배치로 펼친 지형의 저장 Warning도 Actor 몫이 하나 더 나온다(같은 지형의 component가 이미 내는 Warning이다). 용도별 hook 판정은 메타 형식을 바꿔야 해서 두지 않는다.

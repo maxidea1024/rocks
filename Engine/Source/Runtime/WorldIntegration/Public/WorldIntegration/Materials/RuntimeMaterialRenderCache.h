@@ -2,7 +2,6 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
-#include <Core/Hash/TypeHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -12,6 +11,7 @@
 #include <World/Materials/SceneMaterialRef.h>
 #include <WorldIntegration/Materials/MaterialRenderInfo.h>
 #include <WorldIntegration/Materials/RuntimeMaterialStore.h>
+#include <WorldIntegration/Materials/SlotHandleHash.h>
 #include <WorldIntegration/Materials/RuntimeMaterialValue.h>
 
 namespace rocks::material {
@@ -141,12 +141,6 @@ private:
     struct AttachedStore {
         const RuntimeMaterialStore* store = nullptr;
         NamePool* names = nullptr;
-    };
-
-    struct SlotHandleHash {
-        uint64 operator()(const SlotHandle& value) const noexcept {
-            return MixHash((static_cast<uint64>(value.generation) << 32) | value.index);
-        }
     };
 
     // 삽입 텍스처 하나의 사용이다.

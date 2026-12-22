@@ -123,12 +123,14 @@ TEST(TerrainEditor_MergeRenderDataAfterOpenAndBrush) {
     CHECK(rig.scene.Count(SendCall::AddComponent, from) == 0);
     // 경계 필드 쓰기(AfterEdit)와 새 상자가 한 번씩 보낸다.
     CHECK(rig.scene.Count(SendCall::UpdateComponent, from) == 2);
-    int32 mips = 0;
+    // 바뀐 mip마다 한 번씩만 올리고, 렌더 쪽 내용은 CPU 사슬과 같다.
     REQUIRE(
         world.With<TerrainComponent>(scene.regionComponent, [&](TerrainComponent& value) noexcept {
-            mips = value.HeightmapSlot().heightmap->MipCount();
+            const TerrainRenderTexture& texture = *value.HeightmapSlot().heightmap;
+            const usize uploads = rig.scene.Count(SendCall::UpdateRegion, from);
+            CHECK(uploads > 0 && uploads <= static_cast<usize>(texture.MipCount()));
+            CHECK(rig.scene.HasContentOf(texture));
         }));
-    CHECK(rig.scene.Count(SendCall::UpdateRegion, from) == static_cast<usize>(mips));
     CHECK(rig.editor.EditorErrors() == 0 && scene.logs.ToolErrors() == 0);
     merge.Detach();
     REQUIRE(world.Shutdown());
@@ -198,13 +200,26 @@ TEST(TerrainEditor_MergeRenderPaintsWeightmaps) {
     REQUIRE(
         world.With<TerrainComponent>(scene.regionComponent, [&](TerrainComponent& value) noexcept {
             REQUIRE(value.Weightmaps() && value.Weightmaps()->textures.Size() == 1);
-            CHECK(rig.scene.Count(SendCall::UpdateRegion, from) ==
-                  static_cast<usize>(value.Weightmaps()->textures[0]->MipCount()));
+            const TerrainRenderTexture& texture = *value.Weightmaps()->textures[0];
+            const usize uploads = rig.scene.Count(SendCall::UpdateRegion, from);
+            CHECK(uploads > 0 && uploads <= static_cast<usize>(texture.MipCount()));
+            CHECK(rig.scene.HasContentOf(texture));
         }));
 
-    // 올리기가 실패하면 예약이 남고, 다시 처리하면 이어 간다.
+    // 바뀐 weight가 없으면 올리지 않는다.
     REQUIRE(rig.Tick(merge));
-    rig.scene.failRegionMip = 1;
+    from = rig.scene.callCount;
+    REQUIRE(scene.Subsystem().RequestRenderWeightmap(OpsTerrainGuid(), scene.regionComponent));
+    REQUIRE(rig.Tick(merge));
+    CHECK(rig.scene.callCount == from && !scene.Subsystem().HasRenderRequests(OpsTerrainGuid()));
+
+    // 올리기가 실패하면 예약이 남고, 다시 처리하면 이어 간다.
+    REQUIRE(
+        world.With<TerrainComponent>(scene.regionComponent, [](TerrainComponent& value) noexcept {
+            uint8& weight = value.EditData()->merged.weights[0].weights[0];
+            weight = static_cast<uint8>(weight ^ 0xffu);
+        }));
+    rig.scene.failRegionMip = 0;
     REQUIRE(scene.Subsystem().RequestRenderWeightmap(OpsTerrainGuid(), scene.regionComponent));
     REQUIRE(rig.Tick(merge));
     CHECK(scene.logs.ToolErrors() == 1 && scene.Subsystem().HasRenderRequests(OpsTerrainGuid()));
@@ -228,7 +243,11 @@ TEST(TerrainEditor_MergeRenderFailureWaits) {
     REQUIRE(merge.Attach());
     REQUIRE(rig.Tick(merge));
 
-    rig.scene.failRegionMip = 1;
+    REQUIRE(world.With<TerrainComponent>(scene.component, [](TerrainComponent& value) noexcept {
+        uint16& height = value.EditData()->merged.heights[0];
+        height = static_cast<uint16>(height ^ 0xffu);
+    }));
+    rig.scene.failRegionMip = 0;
     REQUIRE(subsystem.RequestRenderHeightmap(OpsTerrainGuid(), scene.component));
     REQUIRE(rig.Tick(merge) && rig.Tick(merge) && rig.Tick(merge));
     CHECK(scene.logs.ToolErrors() == 1 && subsystem.HasRenderRequests(OpsTerrainGuid()));

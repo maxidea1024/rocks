@@ -54,7 +54,7 @@ void NoteRuntimeValueChange(RuntimeMaterialStore::Record& record, bool texture) 
 RuntimeMaterialStore::RuntimeMaterialStore(Allocator& allocator) noexcept
     : allocator_(allocator),
       storeId_(nextRuntimeMaterialStore.FetchAdd<platform::MemoryOrder::Relaxed>(1)),
-      records_(allocator) {
+      records_(allocator), laneUses_(allocator) {
 }
 
 Result<RuntimeMaterialId> RuntimeMaterialStore::Create(AssetId parent) noexcept {
@@ -88,7 +88,39 @@ Result<void> RuntimeMaterialStore::Release(RuntimeMaterialId id) noexcept {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    return --record->users != 0 ? Result<void>::Success() : records_.TryRemove(id.slot);
+    if (--record->users != 0) {
+        return Result<void>::Success();
+    }
+
+    DropLaneUses(record->values);
+    return records_.TryRemove(id.slot);
+}
+
+Result<void> RuntimeMaterialStore::AddLaneUse(const RuntimeMaterialTexture& texture) noexcept {
+    if (texture.lane.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto uses = laneUses_.FindOrAdd(texture.lane.slot, 0u);
+    if (!uses) {
+        return Result<void>::Failure(uses.Error());
+    }
+
+    ++*uses.Value().value;
+    return Result<void>::Success();
+}
+
+void RuntimeMaterialStore::DropLaneUse(const RuntimeMaterialTexture& texture) noexcept {
+    uint32* uses = texture.lane.IsNull() ? nullptr : laneUses_.Find(texture.lane.slot);
+    if (uses != nullptr && --*uses == 0) {
+        (void)laneUses_.Erase(texture.lane.slot);
+    }
+}
+
+void RuntimeMaterialStore::DropLaneUses(const Array<RuntimeMaterialValue>& values) noexcept {
+    for (const RuntimeMaterialValue& value : values) {
+        DropLaneUse(value.texture);
+    }
 }
 
 Result<void> RuntimeMaterialStore::SetScalar(RuntimeMaterialId id,
@@ -165,6 +197,11 @@ Result<void> RuntimeMaterialStore::Store(RuntimeMaterialId id,
             return Result<void>::Success();
         }
 
+        if (auto used = AddLaneUse(texture); !used) {
+            return used;
+        }
+
+        DropLaneUse(value.texture);
         const bool texturesChange =
             isTexture || value.type == material::MaterialParameterType::Texture;
         if (value.type != type) {
@@ -200,7 +237,12 @@ Result<void> RuntimeMaterialStore::Store(RuntimeMaterialId id,
     value.texture = texture;
     value.optional = optional;
     value.serial = record->nextSerial;
+    if (auto used = AddLaneUse(texture); !used) {
+        return used;
+    }
+
     if (auto pushed = record->values.TryPushBack(Move(value)); !pushed) {
+        DropLaneUse(texture);
         return Result<void>::Failure(pushed.Error());
     }
 
@@ -220,6 +262,7 @@ Result<void> RuntimeMaterialStore::Clear(RuntimeMaterialId id,
         if (RuntimeValueIs(record->values[index], parameter)) {
             const bool texture =
                 record->values[index].type == material::MaterialParameterType::Texture;
+            DropLaneUse(record->values[index].texture);
             (void)record->values.TryRemoveAt(index);
             NoteRuntimeValueChange(*record, texture);
             break;
@@ -236,6 +279,7 @@ Result<void> RuntimeMaterialStore::ClearAll(RuntimeMaterialId id) noexcept {
     }
 
     if (!record->values.IsEmpty()) {
+        DropLaneUses(record->values);
         record->values.Clear();
         NoteRuntimeValueChange(*record, true);
     }
@@ -277,6 +321,17 @@ Result<void> RuntimeMaterialStore::CopyValues(RuntimeMaterialId from,
         (void)values.TryPushBack(Move(copy));
     }
 
+    for (usize index = 0; index < values.Size(); ++index) {
+        if (auto used = AddLaneUse(values[index].texture); !used) {
+            while (index-- > 0) {
+                DropLaneUse(values[index].texture);
+            }
+
+            return used;
+        }
+    }
+
+    DropLaneUses(target->values);
     target->values = Move(values);
     target->nextSerial = serial;
     NoteRuntimeValueChange(*target, true);
@@ -284,6 +339,7 @@ Result<void> RuntimeMaterialStore::CopyValues(RuntimeMaterialId from,
 }
 
 void RuntimeMaterialStore::DropLaneTextures() noexcept {
+    laneUses_.Clear();
     for (Record& record : records_) {
         const usize before = record.values.Size();
         for (usize index = before; index > 0; --index) {
@@ -296,18 +352,6 @@ void RuntimeMaterialStore::DropLaneTextures() noexcept {
             NoteRuntimeValueChange(record, true);
         }
     }
-}
-
-bool RuntimeMaterialStore::UsesLaneTexture(render::RenderHandle texture) const noexcept {
-    for (const Record& record : records_) {
-        for (const RuntimeMaterialValue& value : record.values) {
-            if (!texture.IsNull() && value.texture.lane == texture) {
-                return true;
-            }
-        }
-    }
-
-    return false;
 }
 
 RuntimeMaterialStore::Record* RuntimeMaterialStore::FindRecord(RuntimeMaterialId id) noexcept {

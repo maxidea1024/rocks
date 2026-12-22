@@ -393,6 +393,13 @@ void TerrainComponent::DestroySystemState(SystemStateKind kind) noexcept {
         return;
     }
 
+    // 그림자 같은 값의 setter는 다시 만들기를 표시한다. 보낸 값을 남겨 두면 이어지는
+    // CreateSystemState가 UpdateComponent로 고친다: 지형이 빠지는 프레임이 없고 머티리얼
+    // instance도 다시 쓴다(3.10.2절 "다시 보내기").
+    if (IsRecreatingSystemState(kind)) {
+        return;
+    }
+
     RemoveRenderValues();
 }
 

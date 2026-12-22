@@ -135,6 +135,27 @@ TEST(WorldIntegration_RuntimeMaterialStoreLaneTextures) {
     CHECK(store.Find(id)->textureVersion == textures);
     CHECK(!store.FindValue(id, wetness)->optional);
 
+    // 가리키는 값이 하나라도 남으면 쓰는 것이다: 옮겨 적은 값, 두 칸, 지우기, 마지막 사용자 놓기.
+    auto other = store.Create(ParentAsset);
+    REQUIRE(other);
+    REQUIRE(store.CopyValues(id, other.Value()));
+    REQUIRE(store.CopyValues(id, other.Value()));
+    REQUIRE(store.SetTexture(id, weights, RuntimeMaterialTexture(FirstTexture)));
+    CHECK(store.UsesLaneTexture(lane));
+    REQUIRE(store.SetTexture(other.Value(), detail, RuntimeMaterialTexture(lane)));
+    REQUIRE(store.Clear(other.Value(), weights));
+    CHECK(store.UsesLaneTexture(lane));
+    REQUIRE(store.SetScalar(other.Value(), detail, 1.0f));
+    CHECK(!store.UsesLaneTexture(lane));
+    REQUIRE(store.SetTexture(other.Value(), weights, RuntimeMaterialTexture(lane)));
+    REQUIRE(store.ClearAll(other.Value()));
+    CHECK(!store.UsesLaneTexture(lane));
+    REQUIRE(store.SetTexture(other.Value(), weights, RuntimeMaterialTexture(lane)));
+    REQUIRE(store.Release(other.Value()));
+    CHECK(!store.UsesLaneTexture(lane));
+    REQUIRE(store.SetTexture(id, weights, RuntimeMaterialTexture(lane)));
+    CHECK(store.UsesLaneTexture(lane));
+
     const uint64 version = store.Find(id)->version;
     store.DropLaneTextures();
     CHECK(store.FindValue(id, weights) == nullptr && !store.UsesLaneTexture(lane));

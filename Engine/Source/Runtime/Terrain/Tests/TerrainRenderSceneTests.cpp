@@ -96,6 +96,10 @@ TEST(Terrain_RenderSceneLateConnectionAndReattach) {
     Array<uint8> mips(TerrainAllocator());
     REQUIRE(mips.TryResize(
         TerrainRenderTexture::MipChainByteSize(IntVec2(SendTexels, SendTexels), SendMips)));
+    for (uint8& texel : mips) {
+        texel = 5;
+    }
+
     const TerrainHeightmapSlot slot = SendSlot(heightmap, 1);
     REQUIRE(world.With<TerrainComponent>(components[1], [&](TerrainComponent& value) noexcept {
         return value.UpdateHeightmap(mips.View(), slot.localBox, slot.mipToMipMaxDeltas.View(),

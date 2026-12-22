@@ -324,8 +324,8 @@ Result<void> WeightReplaceSet(TerrainRenderProcess& state, TerrainRenderWeightMe
         });
 }
 
-// proxy의 weightmap만 다시 만들어 넣는다. requested는 이 proxy의 weight 예약이다. 오류면 어느
-// component도 바뀌지 않았다.
+// proxy의 weightmap만 다시 만들어 넣는다. requested는 이 proxy의 weight 예약 가운데 배치가 바뀐
+// component다. 오류면 어느 component도 바뀌지 않았다.
 Result<void> WeightRebuildProxy(TerrainRenderProcess& state, ObjectHandle proxy,
                                 Span<const ObjectHandle> requested) noexcept {
     Array<TerrainRenderListed> listed(TerrainAllocator());
@@ -357,7 +357,7 @@ Result<void> WeightRebuildProxy(TerrainRenderProcess& state, ObjectHandle proxy,
         TerrainRenderWeightMember member;
         member.component = entry.component;
         member.key = entry.key;
-        member.changed = changed;
+        member.changed = false;
         if (auto added = members.TryPushBack(Move(member)); !added) {
             return added;
         }
@@ -541,6 +541,8 @@ void TerrainRenderUpdateWeights(TerrainRenderProcess& state,
     struct Pending {
         ObjectHandle component{};
         ObjectHandle owner{};
+        // 필드의 배치가 그리는 묶음의 배치와 같다.
+        bool sameAllocations = false;
     };
 
     Array<Pending> pending(TerrainAllocator());
@@ -551,13 +553,14 @@ void TerrainRenderUpdateWeights(TerrainRenderProcess& state,
     }
 
     for (const ObjectHandle component : components) {
-        Pending entry{component, {}};
-        bool sameAllocations = false;
+        Pending entry;
+        entry.component = component;
         auto read =
             state.world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
                 entry.owner = value.GetOwner();
-                sameAllocations = value.Weightmaps() && value.Weightmaps()->HasAllocations(
-                                                            value.weightmapLayerAllocations.View());
+                entry.sameAllocations =
+                    value.Weightmaps() &&
+                    value.Weightmaps()->HasAllocations(value.weightmapLayerAllocations.View());
             });
         if (!read) {
             // World API 밖에서 파괴된 component는 할 일이 없다(색인 정리가 Warning을 남긴다).
@@ -571,7 +574,7 @@ void TerrainRenderUpdateWeights(TerrainRenderProcess& state,
         }
 
         (void)pending.TryPushBack(entry);
-        if (!sameAllocations && !proxies.Contains(entry.owner)) {
+        if (!entry.sameAllocations && !proxies.Contains(entry.owner)) {
             if (auto added = proxies.TryPushBack(entry.owner); !added) {
                 return failAll(added.Error());
             }
@@ -590,7 +593,7 @@ void TerrainRenderUpdateWeights(TerrainRenderProcess& state,
     for (const ObjectHandle proxy : proxies) {
         requested.Clear();
         for (const Pending& entry : pending) {
-            if (entry.owner == proxy) {
+            if (entry.owner == proxy && !entry.sameAllocations) {
                 (void)requested.TryPushBack(entry.component);
             }
         }
@@ -610,10 +613,11 @@ void TerrainRenderUpdateWeights(TerrainRenderProcess& state,
 
     requested.Clear();
     for (const Pending& entry : pending) {
-        if (proxies.Contains(entry.owner)) {
+        if (!entry.sameAllocations) {
             continue;
         }
 
+        // 위에서 이웃과 나누던 텍스처를 새로 받았을 수 있으므로 지금 묶음을 읽는다.
         WeightContentEntry content;
         content.component = entry.component;
         bool present = false;

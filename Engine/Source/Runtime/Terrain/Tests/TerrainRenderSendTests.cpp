@@ -217,6 +217,9 @@ TEST(Terrain_RenderSendVisibilityAndShadow) {
     REQUIRE(hidden != nullptr);
     CHECK(!hidden->desc.visibleInMainPass && hidden->desc.castShadow);
 
+    // 이미 보낸 component의 setter는 빼지 않고 값만 바꾼다.
+    const usize removed = rig.scene.Count(SendCall::RemoveComponent);
+    const usize added = rig.scene.Count(SendCall::AddComponent);
     REQUIRE(rig.On(pair.components[1],
                    [](TerrainComponent& value) noexcept { value.SetCastShadow(false); }));
     REQUIRE(rig.Tick());
@@ -231,7 +234,10 @@ TEST(Terrain_RenderSendVisibilityAndShadow) {
     const SendFakeScene::Item* heldOut = rig.scene.Find(SendPairBases[1]);
     REQUIRE(heldOut != nullptr);
     CHECK(heldOut->desc.holdout);
+    CHECK(rig.scene.Count(SendCall::RemoveComponent) == removed);
+    CHECK(rig.scene.Count(SendCall::AddComponent) == added);
     REQUIRE(rig.GetWorld().Shutdown());
+    CHECK(rig.scene.componentCount == 0 && rig.scene.textureCount == 0);
 }
 
 // transform과 콘솔 변수 변경은 값만 바꾼다(빼지 않는다). 같은 콘솔 변수 값은 다시 보내지 않는다.
@@ -324,13 +330,24 @@ TEST(Terrain_RenderSendPartialUpdate) {
               .Error() == ErrorCode::InvalidArgument);
     CHECK(rig.scene.callCount == from);
 
-    // mip 하나가 실패하면 오류이고, 같은 갱신을 다시 하면 모든 mip을 다시 올린다.
+    // 값이 같으면 올리지 않는다.
+    from = rig.scene.callCount;
+    REQUIRE(update(tallBox, mips.View()));
+    CHECK(rig.scene.callCount == from);
+
+    // mip 하나가 실패하면 오류이고, 같은 갱신을 다시 하면 올리지 못한 mip부터 이어서 올린다.
+    for (uint8& texel : mips) {
+        texel = 9;
+    }
+
     rig.scene.failRegionMip = 1;
     CHECK(update(tallBox, mips.View()).Error() == ErrorCode::OutOfMemory);
+    CHECK(!rig.scene.HasContentOf(*pair.heightmap));
     rig.scene.failRegionMip = -1;
     from = rig.scene.callCount;
     REQUIRE(update(tallBox, mips.View()));
-    CHECK(rig.scene.Count(SendCall::UpdateRegion, from) == SendMips);
+    CHECK(rig.scene.Count(SendCall::UpdateRegion, from) == SendMips - 1);
+    CHECK(rig.scene.HasContentOf(*pair.heightmap) && rig.scene.badRegions == 0);
 
     // 잘못된 자리는 거부하고 있던 자리를 지킨다.
     REQUIRE(rig.On(second, [&](TerrainComponent& value) noexcept {

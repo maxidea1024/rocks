@@ -47,7 +47,8 @@ struct TerrainRenderWeightMember {
     IntVec2 key{};
     // 부르는 쪽의 번호다(만드는 쪽은 순서를 바꾼다).
     usize index = 0;
-    // weight가 바뀌었을 수 있다. 이 component가 쓰던 텍스처는 다시 쓰지 않는다.
+    // 묶음을 새로 만든다. 이 component가 쓰던 텍스처는 다시 쓰지 않는다. 만드는 쪽이 필드의 배치가
+    // 묶음과 다른 component도 참으로 바꾼다.
     bool changed = true;
     // 묶음을 새로 만들었다(거짓이면 weightmaps는 지금 묶음 그대로다).
     bool replaced = false;
@@ -76,17 +77,17 @@ void TerrainRenderFail(TerrainRenderProcess& state, Array<ObjectHandle>& list,
                        ErrorCode error) noexcept;
 
 // members의 weightmap 묶음을 만든다(행 우선으로 다시 놓는다). members는 한 proxy의 병합 결과가 있는
-// component 전부여야 한다. 바뀌지 않은 component끼리만 쓰는 텍스처는 그 객체를 다시 쓰고, 나머지는
-// 새 텍스처에 만든다. component에 넣지는 않는다. builtTextures는 새로 만든 장수다. 오류:
+// component 전부여야 한다. 배치가 그대로인 component끼리만 쓰는 텍스처는 그 객체를 다시 쓰고,
+// 나머지는 새 텍스처에 만든다. component에 넣지는 않는다. builtTextures는 새로 만든 장수다. 오류:
 // component를 빌리지 못함, weight 평면의 크기가 틀림 CorruptData, 할당 실패(어느 component도 바뀌지
 // 않았다).
 Result<void> TerrainRenderBuildWeightmaps(TerrainRenderProcess& state,
                                           Array<TerrainRenderWeightMember>& members,
                                           uint32& builtTextures) noexcept;
 
-// weight 예약을 처리한다: 배치가 바뀐 component의 proxy는 weightmap만 다시 만들고, 나머지는
-// 텍스처의 내용만 갱신한다. components에는 heightmap 자리가 없거나 proxy 전체로 만든 component가
-// 없어야 한다.
+// weight 예약을 처리한다: 배치가 바뀐 component가 있는 proxy는 그 component와 텍스처를 나누던
+// 이웃의 weightmap을 다시 만들고, 배치가 그대로인 component는 텍스처의 내용만 갱신한다.
+// components에는 heightmap 자리가 없거나 proxy 전체로 만든 component가 없어야 한다.
 void TerrainRenderUpdateWeights(TerrainRenderProcess& state,
                                 Span<const ObjectHandle> components) noexcept;
 

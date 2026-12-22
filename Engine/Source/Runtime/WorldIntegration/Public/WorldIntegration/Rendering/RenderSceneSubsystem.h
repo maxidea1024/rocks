@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/FrameArena.h>
 #include <Core/Optional.h>
@@ -495,8 +496,13 @@ private:
     bool PrepareTerrain(TerrainEntry& entry) noexcept;
     void ReleaseStaleTerrainMaterials(TerrainEntry& entry) noexcept;
     void ReleaseTerrainMaterials(TerrainEntry& entry) noexcept;
-    // 렌더러에 간 산 값이나 런타임 머티리얼(값·사본)이 그 텍스처를 가리키는가다.
-    bool IsTerrainTextureUsed(render::RenderHandle texture) const noexcept;
+    // 렌더러에 간 산 component 값이 가리키는 heightmap들이다(TerrainTextureKey 값). 오류: 할당
+    // 실패.
+    Result<void> CollectSentHeightmaps(HashSet<uint64>& out) const noexcept;
+    // 런타임 머티리얼의 값이나 렌더러가 아직 빌린 사본이 그 텍스처를 가리키는가다.
+    bool IsRuntimeMaterialTexture(render::RenderHandle texture) const noexcept;
+    // 받아들여진 packet에 실은 회수 대기 텍스처 가운데 아무도 쓰지 않는 것을 회수한다.
+    void RetireTerrainTextures() noexcept;
     Result<void> BuildTerrainChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
     void CommitTerrain(bool accepted) noexcept;
     // 연결을 뗄 때 모든 지형 항목·텍스처를 놓는다(텍스처는 바로 회수한다).

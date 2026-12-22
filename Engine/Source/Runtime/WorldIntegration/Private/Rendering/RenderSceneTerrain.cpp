@@ -649,13 +649,31 @@ void RenderSceneSubsystem::CommitTerrain(bool accepted) noexcept {
 
     terrainRemoves_ = Move(keptRemoves);
     terrainRemovesInFlight_ = 0;
+    RetireTerrainTextures();
+}
+
+void RenderSceneSubsystem::RetireTerrainTextures() noexcept {
+    if (terrainTextureRetiresInFlight_ == 0) {
+        return;
+    }
+
     // 받아들여진 packet 뒤 렌더러에 간 값이 더는 가리키지 않는 텍스처를 lane에서 회수한다(lane
     // FIFO에서 그 프레임 뒤다). 아직 가리키면(교체 값이 새 머티리얼을 기다린다) 남겨 다음 packet
-    // 뒤에 다시 본다. 순서를 지키며 제자리에서 줄인다(할당 없음).
+    // 뒤에 다시 본다. 큰 지형을 다시 만들면 component 수만큼 대기하므로 가리키는 heightmap은 한
+    // 번만 모은다. 모으지 못하면 모두 남긴다(다음 packet이 다시 본다).
+    HashSet<uint64> heightmaps(allocator_);
+    if (!CollectSentHeightmaps(heightmaps)) {
+        terrainTextureRetiresInFlight_ = 0;
+        return;
+    }
+
+    // 순서를 지키며 제자리에서 줄인다.
     usize kept = 0;
     for (usize index = 0; index < terrainTextureRetires_.Size(); ++index) {
         const render::RenderHandle handle = terrainTextureRetires_[index];
-        if (index < terrainTextureRetiresInFlight_ && !IsTerrainTextureUsed(handle)) {
+        if (index < terrainTextureRetiresInFlight_ &&
+            !heightmaps.Contains(TerrainTextureKey(handle.slot)) &&
+            !IsRuntimeMaterialTexture(handle)) {
             connection_->RetireLaneTexture(handle);
         } else {
             terrainTextureRetires_[kept++] = handle;
@@ -666,14 +684,21 @@ void RenderSceneSubsystem::CommitTerrain(bool accepted) noexcept {
     terrainTextureRetiresInFlight_ = 0;
 }
 
-bool RenderSceneSubsystem::IsTerrainTextureUsed(render::RenderHandle texture) const noexcept {
+Result<void> RenderSceneSubsystem::CollectSentHeightmaps(HashSet<uint64>& out) const noexcept {
     for (const TerrainEntry& entry : terrains_) {
-        if (entry.live && entry.addSent && entry.sentHeightmap.slot == texture.slot) {
-            return true;
+        if (!entry.live || !entry.addSent || entry.sentHeightmap.slot.IsNull()) {
+            continue;
+        }
+
+        if (auto added = out.Add(TerrainTextureKey(entry.sentHeightmap.slot)); !added) {
+            return Result<void>::Failure(added.Error());
         }
     }
 
-    // 런타임 머티리얼은 값이 남아 있거나 렌더러가 아직 빌린 사본이 있으면 쓰는 것이다.
+    return Result<void>::Success();
+}
+
+bool RenderSceneSubsystem::IsRuntimeMaterialTexture(render::RenderHandle texture) const noexcept {
     return runtimeMaterials_.UsesLaneTexture(texture) ||
            (connection_ != nullptr && connection_->RuntimeMaterials().UsesLaneTexture(texture));
 }
