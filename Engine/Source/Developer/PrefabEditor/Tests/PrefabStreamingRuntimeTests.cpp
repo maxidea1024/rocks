@@ -12,14 +12,19 @@
 #include <World/Streaming/IStreamingSourceProvider.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
+#include <WorldSave/WorldSaveSubsystem.h>
 #include <WorldStreaming/WorldStreamingSubsystem.h>
+#include <WorldTestFixtures/WorldSaveFixture.generated.h>
+#include <WorldTestFixtures/WorldSaveFixture.h>
 
 // prefab 배치가 든 셀을 내리고 다시 읽는 시험이다(Docs/Design/WorldStreaming 4.4.3절·5.5절 WS5):
 // 옛 셀 Level이 파괴를 기다리는 동안 같은 셀을 다시 바라도 펼친 Actor의 Entity ID와 배치 열쇠가
-// 겹치지 않는다.
+// 겹치지 않는다. 셀이 다시 올라오면 게임이 바꾼 값·위치·파괴가 남아 있다(Docs/Design/SaveGame.ko.md
+// 7절 SV5a).
 namespace rocks::prefab_streaming_runtime_tests_file {
 
 using namespace prefab_level_cook_test;
+using world_fixture::WorldSaveCrate;
 
 namespace {
 
@@ -42,6 +47,30 @@ bool SavePlacedCells(PlacementScene& scene) noexcept {
         side.world->LevelWorldSettings(side.level),
         [](WorldSettings& settings) noexcept { settings.streaming.enabled = true; });
     return close && distant && enabled && side.Save().IsOk();
+}
+
+// prefab 원형을 루트 있는 저장 상자(coins가 1)로 바꾼다.
+bool AuthorCratePrefab(PlacementScene& scene) noexcept {
+    World& world = *scene.author;
+    auto level = world.GetActorLevel(scene.authored);
+    if (!level) {
+        return false;
+    }
+
+    SpawnParams params;
+    params.level = level.Value();
+    auto crate = world.SpawnActor<WorldSaveCrate>(params);
+    auto root = crate ? world.AddComponent<SceneComponent>(crate.Value())
+                      : Result<ObjectHandle>::Failure(crate.Error());
+    if (!root || !world.With<WorldSaveCrate>(crate.Value(), [&](WorldSaveCrate& value) noexcept {
+            value.coins = 1;
+            return value.SetRootComponent(root.Value());
+        })) {
+        return false;
+    }
+
+    scene.authored = crate.Value();
+    return scene.SaveAuthored();
 }
 
 class PointSource final : public IStreamingSourceProvider {
@@ -108,13 +137,14 @@ struct StreamedPrefabGame {
         subsystems[0] = LevelLoader::Type();
         subsystems[1] = PrefabSubsystem::Type();
         subsystems[2] = WorldStreamingSubsystem::Type();
+        subsystems[3] = WorldSaveSubsystem::Type();
         WorldDesc desc;
         desc.name = "PrefabStreamingGame";
         desc.kind = WorldKind::Game;
         desc.context = {0x50535447ull, 1};
         desc.objects.names = &scene.names;
         desc.timeStep = {FrameSeconds, 0.25, 8};
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 3);
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 4);
         auto made = UniquePtr<World>::TryMake(scene.env.allocator, scene.env.allocator,
                                               scene.env.types, desc);
         if (!made || !made.Value()->Initialize()) {
@@ -125,7 +155,8 @@ struct StreamedPrefabGame {
         loader = world->GetSubsystem<LevelLoader>();
         prefabs = world->GetSubsystem<PrefabSubsystem>();
         streaming = world->GetSubsystem<WorldStreamingSubsystem>();
-        return loader != nullptr && prefabs != nullptr && streaming != nullptr &&
+        save = world->GetSubsystem<WorldSaveSubsystem>();
+        return loader != nullptr && prefabs != nullptr && streaming != nullptr && save != nullptr &&
                loader->BindManager(*rig.manager) && prefabs->BindManager(*rig.manager) &&
                world->AddStreamingSourceProvider(source);
     }
@@ -166,17 +197,28 @@ struct StreamedPrefabGame {
         return record != nullptr && record->actors.Size() == 1 ? record->actors[0] : ObjectHandle{};
     }
 
+    // World에 있는 스트리밍 셀 Level 수다.
+    uint32 CellCount() const noexcept {
+        uint32 count = 0;
+        world->ForEachLevel([&](ObjectHandle level) noexcept {
+            auto cell = world->GetLevelStreamingCell(level);
+            count += cell && cell.Value() != NoStreamingCell ? 1 : 0;
+        });
+        return count;
+    }
+
     PlacementScene& scene;
     CookOutput level;
     CookOutput prefab;
     asset_test::ManagerRig rig;
     asset_test::GateStreamedIo io;
     PointSource source;
-    WorldSubsystemType subsystems[3];
+    WorldSubsystemType subsystems[4];
     UniquePtr<World> world;
     LevelLoader* loader = nullptr;
     PrefabSubsystem* prefabs = nullptr;
     WorldStreamingSubsystem* streaming = nullptr;
+    WorldSaveSubsystem* save = nullptr;
     bool ready = false;
 };
 
@@ -211,6 +253,63 @@ TEST(PrefabStreaming_ReloadsPlacedCellWhileOldLevelLeaves) {
     game.source.location = Vec3d{};
     REQUIRE(game.RunUntil([&]() noexcept { return !game.ExpandedOf(FirstInstance).IsNull(); }));
     CHECK(game.world->GetEntityId(game.ExpandedOf(FirstInstance)) == entity);
+    CHECK(game.streaming->Stats().failedCells == 0);
+}
+
+// 셀이 내려갔다 올라와도 배치가 펼친 Actor의 값과 위치가 남고, 게임이 파괴한 Actor는 돌아오지
+// 않는다. 되돌린 루트는 배치의 앵커를 지킨다.
+TEST(PrefabStreaming_ReloadedCellKeepsSavedState) {
+    PlacementScene scene("prefab-streaming-save");
+    REQUIRE(scene.ready && AuthorCratePrefab(scene) && SavePlacedCells(scene));
+    StreamedPrefabGame game(scene);
+    REQUIRE(game.ready);
+    World& world = *game.world;
+    const auto firstShown = [&]() noexcept { return !game.ExpandedOf(FirstInstance).IsNull(); };
+    const auto leaveAndReturn = [&](auto returned) noexcept {
+        game.source.location = Vec3d(DistantX, 0.0, 0.0);
+        if (!game.RunUntil([&]() noexcept {
+                return !game.ExpandedOf(SecondInstance).IsNull() && !firstShown();
+            })) {
+            return false;
+        }
+
+        game.source.location = Vec3d{};
+        return game.RunUntil(returned);
+    };
+    REQUIRE(game.RunUntil(firstShown));
+    const Guid entity = world.GetEntityId(game.ExpandedOf(FirstInstance));
+    const Vec3d moved(FirstX + 25.0, 3.0, 0.0);
+    const auto moveRoot = [&](SceneComponent& root) noexcept -> Result<void> {
+        return root.SetWorldLocationAndRotation(moved, Quatd::Identity());
+    };
+    CHECK(world.With<WorldSaveCrate>(game.ExpandedOf(FirstInstance),
+                                     [](WorldSaveCrate& crate) noexcept {
+                                         CHECK(crate.coins == 1);
+                                         crate.coins = 9;
+                                     }));
+    REQUIRE(world.With<SceneComponent>(RootOf(world, game.ExpandedOf(FirstInstance)), moveRoot));
+
+    REQUIRE(leaveAndReturn(firstShown));
+    const ObjectHandle again = game.ExpandedOf(FirstInstance);
+    CHECK(world.GetEntityId(again) == entity);
+    CHECK(world.With<WorldSaveCrate>(again, [](WorldSaveCrate& crate) noexcept {
+        CHECK(crate.coins == 9 && crate.coinsAtAwake == 9);
+    }));
+    CHECK(world.With<SceneComponent>(RootOf(world, again), [&](SceneComponent& root) noexcept {
+        auto at = root.TryWorldTransform();
+        CHECK(at && at.Value().translation == moved);
+    }));
+    CHECK(world.GetComponentAnchor(RootOf(world, again)));
+
+    // 둘째 배치가 내려가면 첫 셀이 다시 올라온 것이다.
+    REQUIRE(world.DestroyActor(again));
+    REQUIRE(game.RunUntil([&]() noexcept { return world.FindActorByEntityId(entity).IsNull(); }));
+    CHECK(game.save->IsActorRemoved(entity));
+    const uint32 loaded = game.CellCount();
+    REQUIRE(leaveAndReturn([&]() noexcept {
+        return game.ExpandedOf(SecondInstance).IsNull() && game.CellCount() == loaded;
+    }));
+    CHECK(world.FindActorByEntityId(entity).IsNull());
     CHECK(game.streaming->Stats().failedCells == 0);
 }
 

@@ -507,7 +507,8 @@ Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
 bool World::RegenerationPlaceAllowed() const noexcept {
     // 스크립트 프레임 끝 단계(그 단계의 hook 깊이 — 안의 hook은 더 깊다)는 Tick 안이어도 된다
     // (프레임의 파괴 정리 뒤 hook 밖 — hot reload 적용 자리, ScriptRuntime 30장 32.40절).
-    const bool frameEnd = frameEndHookDepth_ != NoEngineStageDepth && hookDepth_ == frameEndHookDepth_;
+    const bool frameEnd =
+        frameEndHookDepth_ != NoEngineStageDepth && hookDepth_ == frameEndHookDepth_;
     return frameEnd || (!inTick_ && hookDepth_ == 0);
 }
 
@@ -792,6 +793,7 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         slot.actor = actor;
         slot.position = OriginalRegenerationPosition(entry->level, entry->levelPosition, first);
         slot.spawnedList = entry->spawnedList;
+        slot.fromLevel = entry->fromLevel;
         slot.origin = origin.Value();
         slot.ledgerEntry = entry->ledgerEntry;
         slot.ledgerInstance = entry->ledgerInstance;
@@ -1044,6 +1046,8 @@ Result<void> World::EndActorsNow(Span<const ObjectHandle> actors) noexcept {
         // Design/WorldSettings 2.5절, LevelScript 11.7절 — 레벨 스크립트 간선은 여기서 끊긴다).
         const bool teardown = levelActorTeardown_;
         levelActorTeardown_ = true;
+        // 새 Actor가 자리를 잇는다. 게임이 지운 것으로 기록하지 않는다(재생성 자리가 값을 옮긴다).
+        FindActorRecord(actor)->fromLevel = false;
         auto requested = DestroyActorFor(actor, EndPlayReason::Destroyed);
         levelActorTeardown_ = teardown;
         if (!requested) {
@@ -1158,6 +1162,7 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     ActorRecord* fresh = FindActorRecord(spawned.Value());
     fresh->ledgerEntry = filled.ledgerEntry;
     fresh->ledgerInstance = filled.ledgerInstance;
+    fresh->fromLevel = filled.fromLevel;
     filled.ledgerEntry = 0;
     filled.ledgerInstance = 0;
     filled.filled = true;

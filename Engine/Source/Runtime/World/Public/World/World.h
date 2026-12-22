@@ -48,6 +48,7 @@ class ObjectSlotHold;
 class WorldCreationPermit;
 class PhysicsScene;
 class NavigationSystem;
+class WorldSaveSource;
 class BodyMaterialResolver;
 class ScriptObjectHost;
 class IStreamingSourceProvider;
@@ -336,6 +337,8 @@ struct ActorAdoptOptions {
     Span<const ComponentAnchorFrame> rootFrames;
     // 선택 — 주면 들어올 때 None으로 비우고, 실패에 세부 원인이 있으면 적는다.
     ActorAdoptFailure* failureCause = nullptr;
+    // 레벨의 배치를 펼친 Actor다. 저장 상태 접점(WorldSaveSource)이 레벨 본문의 Actor처럼 다룬다.
+    bool fromLevel = false;
 };
 
 // World::AdoptActors 결과다.
@@ -627,6 +630,29 @@ public:
     // TearingDown에서만 받고 다른 상태는 InvalidArgument, 다른 접점이 꽂혀 있으면 AlreadyExists다.
     // 접점은 뗄 때까지 살아 있어야 한다.
     Result<void> SetNavigationSystem(NavigationSystem* system) noexcept;
+
+    // 이 World의 저장 상태 접점이다(Docs/Design/SaveGame.ko.md 7절). WorldSave 모듈의
+    // WorldSaveSubsystem이 꽂고, 없으면 nullptr이다(레벨은 늘 처음 상태로 올라온다).
+    WorldSaveSource* GetSaveSource() const noexcept {
+        return saveSource_;
+    }
+
+    // 저장 상태 접점을 꽂거나(source) 뗀다(nullptr). 규칙은 SetNavigationSystem과 같다.
+    Result<void> SetSaveSource(WorldSaveSource* source) noexcept;
+
+    // 공개 전 노드에 저장된 값을 쓴다(레벨 본문과 prefab을 만드는 모듈이 Commit 전에 부른다). nodes
+    // 가운데 Actor만 보고 null은 건너뛴다. localEntities는 노드마다 레벨 지역 Entity ID이고, 비면
+    // Actor의 저장 값을 쓴다. 접점이나 저장된 값이 없으면 할 일 없이 성공이다.
+    //
+    // 사용 예:
+    //   auto applied = world.ApplySavedActorValues(transaction, options.levelInstanceGuid, nodes);
+    //   if (!applied) { return applied; }   // transaction을 버린다
+    //
+    // 오류: 두 목록의 길이가 다름 InvalidArgument, 할당 실패, 접점의 오류.
+    Result<void> ApplySavedActorValues(ConstructionContext& transaction,
+                                       const Guid& levelInstanceGuid,
+                                       Span<const ObjectHandle> nodes,
+                                       Span<const Guid> localEntities = {}) noexcept;
 
     // --- 스크립트 객체(Docs/Design/ScriptRuntime/46-ScriptObjects.ko.md 33.12절 so-D2) ---
 
@@ -2568,6 +2594,8 @@ private:
         uint32 levelPosition = 0;
         // Level의 spawnedActors_ 소속이다(AdoptActors Spawned — Docs/Design/Prefab 12.2절).
         bool spawnedList = false;
+        // 레벨이 준 Actor다(레벨 본문이나 배치 prefab). 게임이 지우면 저장 상태 접점에 알린다.
+        bool fromLevel = false;
         // 외부 장부 칸이다(BindActorLedger — 0이면 없음).
         uint32 ledgerEntry = 0;
         // 외부 장부 둘째 칸이다(ActorAdoptGroup::ledgerInstance — 0이면 없음).
@@ -3110,6 +3138,11 @@ private:
     // 정리 뒤 최종 부모 기준, 알림 없음). 부착 재구성 전에 부른다.
     void ApplyLevelTransformToBatch(detail::ActorBatch& batch,
                                     const Transform& levelTransform) noexcept;
+    // 레벨이 준 Actor를 깨우기 전에 저장 상태 접점에 알리고, 지울 것을 지우고 옮길 것을 옮긴다
+    // (Docs/Design/SaveGame.ko.md 7.1절 SV-D28·D29). 부착 재구성 뒤, 수명 앞에 부른다.
+    void ReceiveSavedActorState(detail::ActorBatch& batch) noexcept;
+    // 부모 없는 root를 World 위치 world에 둔다(등록 전 — 알림 없음).
+    void PlaceSavedRoot(ObjectHandle root, const Transform& world) noexcept;
     uint32 FinishActorBatchLifetimes(detail::ActorBatch& batch,
                                      Span<uint8> groupFailed = {}) noexcept;
     // 구간 하나의 수명이다(12.2.2절). 실패면 구간 Actor를 모두 파괴 요청하고 거짓이다.
@@ -3338,6 +3371,7 @@ private:
         ObjectHandle actor;
         uint32 position = 0;
         bool spawnedList = false;
+        bool fromLevel = false;
         ObjectOrigin origin = ObjectOrigin::Default;
         uint32 ledgerEntry = 0;
         uint32 ledgerInstance = 0;
@@ -3476,6 +3510,8 @@ private:
     PhysicsScene* physicsScene_ = nullptr;
     // 내비게이션 접점이다(빌림 — NavigationWorldSubsystem이 소유).
     NavigationSystem* navigationSystem_ = nullptr;
+    // 저장 상태 접점이다(빌림 — WorldSaveSubsystem이 소유).
+    WorldSaveSource* saveSource_ = nullptr;
     // 스크립트 객체 host다(빌림 — ScriptWorld의 ScriptWorldSubsystem이 소유).
     ScriptObjectHost* scriptObjectHost_ = nullptr;
     // body 물리 재질 해석 접점이다(빌림 — BodyMaterialResolverSubsystem이 소유).

@@ -13,17 +13,19 @@ namespace {
 
 constexpr LogCategory LogLevelAdopt{"LevelAssets"};
 
-// Commit 전 클러스터 가입 상태다(06-World 6.9절).
+// Commit 전 클러스터 가입(06-World 6.9절)과 저장 상태 적용(Docs/Design/SaveGame.ko.md 7.1절
+// SV-D27)의 상태다.
 struct ClusterJoin {
     Allocator& allocator;
-    const World& world;
+    World& world;
+    Guid levelInstanceGuid;
     bool clustered = false;
 };
 
-// nodes의 건너뛴 노드(null) 자리를 빼고 World::JoinLevelCluster에 넘긴다(Outer가 앞인 순서는
-// 그대로다).
-Result<void> JoinCluster(ConstructionContext& transaction, Span<const ObjectHandle> nodes,
-                         void* user) noexcept {
+// nodes의 건너뛴 노드(null) 자리를 빼고 World::JoinLevelCluster에 넘긴 뒤(Outer가 앞인 순서는
+// 그대로다) 저장된 값을 쓴다.
+Result<void> PrepareNodes(ConstructionContext& transaction, Span<const ObjectHandle> nodes,
+                          void* user) noexcept {
     auto& join = *static_cast<ClusterJoin*>(user);
     Array<ObjectHandle> present(join.allocator);
     if (auto reserved = present.TryReserve(nodes.Size()); !reserved) {
@@ -42,7 +44,7 @@ Result<void> JoinCluster(ConstructionContext& transaction, Span<const ObjectHand
     }
 
     join.clustered = joined.Value();
-    return Result<void>::Success();
+    return join.world.ApplySavedActorValues(transaction, join.levelInstanceGuid, present.View());
 }
 
 } // namespace
@@ -64,9 +66,9 @@ Result<PreparedLevel> PrepareLevelBody(Allocator& allocator, World& world, World
             return Out::Failure(context.Error());
         }
 
-        ClusterJoin join{allocator, world};
+        ClusterJoin join{allocator, world, options.levelInstanceGuid};
         WorldBodyPrepare prepare;
-        prepare.prepare = &JoinCluster;
+        prepare.prepare = &PrepareNodes;
         prepare.user = &join;
         auto committed = CommitLevelBody(stage, *context.Value(), prepare);
         if (!committed) {

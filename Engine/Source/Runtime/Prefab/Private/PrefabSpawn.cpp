@@ -896,6 +896,24 @@ struct PrefabSpawnAccess {
                 (void)roots.TryPushBack(nodes[root]);
             }
 
+            // 저장된 값은 원형과 override 뒤에 쓴다(Docs/Design/SaveGame.ko.md 7.1절 SV-D27).
+            if (params[instance].fromLevel) {
+                const usize first = rootStart[instance];
+                const usize rootCount = rootCountOf(instance);
+                auto owner = world.GetLevelInstanceGuid(params[instance].level.IsNull()
+                                                            ? world.PersistentLevel()
+                                                            : params[instance].level);
+                auto restored =
+                    owner ? world.ApplySavedActorValues(transaction, owner.Value(),
+                                                        roots.View().Slice(first, rootCount),
+                                                        entityIds.View().Slice(first, rootCount))
+                          : Result<void>::Failure(owner.Error());
+                if (!restored) {
+                    (void)transaction.Fail(restored.Error());
+                    return failBody(restored.Error());
+                }
+            }
+
             (void)stages.TryPushBack(Move(stage));
         }
 
@@ -1136,6 +1154,7 @@ struct PrefabSpawnAccess {
             options.failureCause = &cause;
             options.level = param.level;
             options.list = placed ? ActorAdoptList::Placed : ActorAdoptList::Spawned;
+            options.fromLevel = param.fromLevel;
             options.entityIds = entityIds.View().Slice(first, instanceRoots);
             options.groups = Span<const ActorAdoptGroup>(&group, 1);
             if (!rootFrames.IsEmpty()) {

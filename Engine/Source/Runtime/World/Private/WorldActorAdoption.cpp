@@ -185,6 +185,7 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
     batch.clustered = levelRecord->clustered;
     batch.spawned = spawned;
     batch.inspectMembership = true;
+    batch.fromLevel = options.fromLevel;
     batch.entityIds = options.entityIds;
     // 레벨 인스턴스 Level이면 entityIds(레벨 지역 값)를 레벨 편입과 같은 식으로 유도한다(14.7절).
     batch.instanceGuid = levelRecord->instanceGuid;

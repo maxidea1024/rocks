@@ -101,6 +101,8 @@ struct ActorBatch {
     // 구간(groups)마다 구움·바깥 부착·원자 hook, 클러스터 소속은 실제 소속 질의로 적는다.
     bool spawned = false;
     bool inspectMembership = false;
+    // 레벨이 준 Actor들이다(레벨 본문이나 배치 prefab — ActorRecord::fromLevel).
+    bool fromLevel = false;
     Span<const Guid> entityIds;
     Span<const ActorAdoptGroup> groups;
     // Actor마다 앵커 frame이다(ActorAdoptOptions::rootFrames — 비면 모두 항등).

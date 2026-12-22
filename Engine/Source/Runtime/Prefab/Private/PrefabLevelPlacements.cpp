@@ -595,6 +595,7 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
     params.instanceGuid = placement.instanceGuid;
     params.entityFrame = placement.entityFrame.View();
     params.tracked = true;
+    params.fromLevel = true;
     params.overrides =
         prefab_level_placements::IsEmptySet(placement.overrides) ? nullptr : &placement.overrides;
     params.issues = issues;

@@ -12,6 +12,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
+#include <World/WorldSaveSource.h>
 
 namespace rocks {
 
@@ -1387,6 +1388,12 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
     CutLevelScriptEdge(actor);
 
     ObjectAccessScope scope(Access());
+    // 깨우는 중에 실패한 Actor는 게임이 지운 것이 아니다. 다음에 다시 만들 수 있게 알리지 않는다.
+    if (saveSource_ != nullptr && record->fromLevel && reason == EndPlayReason::Destroyed &&
+        record->state != ActorState::Constructed) {
+        saveSource_->OnActorDestroyed(*this, actor, record->entityId);
+    }
+
     record->state = ActorState::PendingDestroy;
     record->endReason = reason;
     // 파괴는 프레임 끝까지 미뤄지지만 Entity 색인에서는 요청 때 뺀다 — 같은 값으로 다시 만들기(삭제

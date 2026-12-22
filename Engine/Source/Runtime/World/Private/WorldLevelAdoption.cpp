@@ -148,6 +148,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     batch.level = level;
     batch.instanceGuid = options.levelInstanceGuid;
     batch.clustered = options.clustered;
+    batch.fromLevel = true;
     if (auto collected = CollectActorBatch(batch, actors.View()); !collected) {
         return Result<LevelAdoption>::Failure(collected.Error());
     }
@@ -263,6 +264,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
 
     // --- 5. Actor 정리·부착 재구성(29.2절 3·5) ---
     RebuildActorBatchGraph(batch);
+    ReceiveSavedActorState(batch);
 
     // 그래프를 고친 뒤 WorldSettings를 다른 Actor보다 먼저 FinishSpawning하고 알린 뒤 나머지를
     // 깨운다 — 배치 Actor의 OnAwake가 맵의 값을 본다(Docs/Design/WorldSettings 2.5절).
@@ -594,6 +596,7 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
         record.spawnOrder = ++spawnedTotal_;
         record.entityId = actor.entityId;
         record.spawnedList = batch.spawned;
+        record.fromLevel = batch.fromLevel;
         // 디코드로 만든 Actor다 — 외부 통로 Awake의 fresh는 거짓이다(EI3b1a).
         record.decoded = true;
         // 숨김·충돌·initialLifeSpan 사본(저장 값)이다.
@@ -705,6 +708,7 @@ void World::ForgetActorBatch(detail::ActorBatch& batch) noexcept {
 
 uint32 World::FinishActorBatch(detail::ActorBatch& batch, Span<uint8> groupFailed) noexcept {
     RebuildActorBatchGraph(batch);
+    ReceiveSavedActorState(batch);
     return FinishActorBatchLifetimes(batch, groupFailed);
 }
 
