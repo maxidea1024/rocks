@@ -388,6 +388,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     StartupProject startup(allocator);
     if (!headless) {
         startup.OpenUserFile();
+        startup.SetCurrentProject(currentDescriptor.View());
     }
 
     // 다시 띄우기 인자다. 자동 로드로 연 프로젝트는 위치 인자가 없어 여기서 더한다.
@@ -1351,11 +1352,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     // 첫 화면까지 왔다 — 자동 로드 실패 표지를 지운다(43장 STD263).
     startup.FinishStartup();
-    // 연 프로젝트를 최근 목록 맨 앞에 넣는다(30.4절 8 ST7c2 — 창을 보인 뒤). 게임 모듈을 붙이지
-    // 못한 실행은 넣지 않는다(다시 빌드 뒤 다시 띄운 실행이 넣는다).
+    // 연 프로젝트를 다음 시작 프로젝트로 남기고 최근 목록 맨 앞에 넣는다(30.4절 8 ST7c2 — 창을 보인
+    // 뒤). 게임 모듈을 붙이지 못한 실행은 넣지 않는다(다시 빌드 뒤 다시 띄운 실행이 넣는다).
+    if (!args.projectRebuild.failed) {
+        startup.StoreCurrentProject();
+    }
+
     if (recentLoaded && !currentDescriptor.IsEmpty() && !args.projectRebuild.failed) {
         RememberRecentProject(recent, currentDescriptor.View());
-        startup.SetCurrentProject(currentDescriptor.View());
         // 열린 Open Project 창은 새 목록으로 다시 묶는다.
         projectsWindow.Refresh();
     }

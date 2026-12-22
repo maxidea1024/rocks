@@ -1,5 +1,6 @@
 #include <Launch/Private/AutoLoadChoice.h>
 
+#include <Core/Diagnostics/LogSystem.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
@@ -52,14 +53,56 @@ struct ChoiceFolder {
 
     bool IsMarked() const noexcept {
         auto marked = HasAutoLoadInProgress(file.View());
-        REQUIRE(marked);
-        return marked.Value();
+        CHECK(marked);
+        return marked && marked.Value();
     }
 
     SystemAllocator allocator;
     String root;
     String file;
     String descriptor;
+};
+
+// Warning 수를 센다.
+class WarningCountSink final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        warnings += event.level == LogLevel::Warning ? 1u : 0u;
+        return Result<void>::Success();
+    }
+
+    Result<void> Flush() noexcept override {
+        return Result<void>::Success();
+    }
+
+    uint32 warnings = 0;
+};
+
+// 시험 하나 동안 설치하는 Manual LogSystem이다.
+struct WarningCapture {
+    WarningCapture() noexcept : logs(allocator, MakeConfig()) {
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Trace;
+        return config;
+    }
+
+    bool Start() noexcept {
+        return logs.AddSink(sink).IsOk() && logs.Start().IsOk();
+    }
+
+    // 지금까지 남은 Warning 수다.
+    uint32 Count() noexcept {
+        logs.Pump();
+        return sink.warnings;
+    }
+
+    SystemAllocator allocator;
+    WarningCountSink sink;
+    LogSystem logs;
 };
 
 } // namespace
@@ -132,6 +175,30 @@ TEST(AutoLoadChoice_BrokenFilesAndProjectsOpenNothing) {
           AutoLoadChoice::UnreadableProject);
     CHECK(project.IsEmpty());
     CHECK(!folder.IsMarked());
+}
+
+// 사람이 알아야 하는 결과(틀린 파일·지난 실패·읽지 못한 기술자)만 Warning을 하나씩 남긴다.
+TEST(AutoLoadChoice_WarnsOnlyAboutProblems) {
+    ChoiceFolder folder;
+    String project(folder.allocator);
+    WarningCapture capture;
+    REQUIRE(capture.Start());
+    LogInstallScope installed(capture.logs);
+
+    (void)ChooseAutoLoadProject(folder.file.View(), {}, SkipArguments, project);
+    CHECK(capture.Count() == 0);
+    folder.Write(folder.file.View(), "one\ntwo");
+    (void)ChooseAutoLoadProject(folder.file.View(), {}, SkipArguments, project);
+    CHECK(capture.Count() == 1);
+    REQUIRE(WriteAutoLoadProject(folder.file.View(), folder.descriptor.View()));
+    (void)ChooseAutoLoadProject(folder.file.View(), {}, SkipArguments, project);
+    CHECK(capture.Count() == 2);
+    folder.Write(folder.descriptor.View(), ValidDescriptor);
+    (void)ChooseAutoLoadProject(folder.file.View(), {}, SkipArguments, project);
+    CHECK(capture.Count() == 2);
+    // 방금 쓴 표지가 남아 있다.
+    (void)ChooseAutoLoadProject(folder.file.View(), {}, SkipArguments, project);
+    CHECK(capture.Count() == 3);
 }
 
 } // namespace auto_load_choice_tests_file

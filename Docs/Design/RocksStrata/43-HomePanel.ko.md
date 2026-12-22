@@ -1,6 +1,6 @@
 ## 43. 홈 패널(ST7f 상세 설계)
 
-상태: 개정 5(2026-12-22 — 43.4.2 ST7f2 세부: 자동 로드 파일·설정 객체·콤보·첫 화면). 개정 4(2026-12-20 — ST7f1 구현 반영: 타일 파일 이름, 툴팁은 공용 모양, `--home-test` 확인은 셸, 캡처 도우미 이동). 개정 3(2026-12-19 — 43.4.1 ST7f1 세부: 셸 시작 분기, 홈 창, 홈 화면 수치(UE 값), 타일, 프로젝트 바꾸기, 시험. 개정 2 리뷰 반영, 개정 1 초안). 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 6(2026-12-22 — ST7f2 리뷰 반영). 개정 5(2026-12-22 — 43.4.2 ST7f2 세부: 자동 로드 파일·설정 객체·콤보·첫 화면). 개정 4(2026-12-20 — ST7f1 구현 반영: 타일 파일 이름, 툴팁은 공용 모양, `--home-test` 확인은 셸, 캡처 도우미 이동). 개정 3(2026-12-19 — 43.4.1 ST7f1 세부: 셸 시작 분기, 홈 창, 홈 화면 수치(UE 값), 타일, 프로젝트 바꾸기, 시험. 개정 2 리뷰 반영, 개정 1 초안). 단계마다 구현 전에 세부 절을 덧붙인다.
 
 사용자 보고(2026-12-19)가 범위를 정했다: "언리얼은 홈 패널이 먼저 뜬다. 최근 프로젝트를 열지 홈 패널을 열지 설정할 수 있다. 지금은 밑에 에디터가 뜨고 위에서 프로젝트를 고르면 에디터가 다시 열려 부자연스럽다."
 
@@ -74,7 +74,7 @@ Rocks 코드(`feature/rocks-strata` 2026-12-19):
 | STD260 | **홈 화면은 UE `SHomeScreen`에서 웹 구획만 뺀 것이다.** 왼쪽 열은 로고(SVG), "New Project"(주 단추), "My Projects", 맨 아래 "Load on Startup" 콤보다. 구획 체크 행은 두지 않는다(UE는 웹 링크가 있을 때만 보인다 — 43.4.1 3). 오른쪽 Home 구획은 "Recent Projects" 타일 줄과 "See all projects"다. New Project·My Projects·See all projects는 UE와 같이 Project Browser 창(STD126 `ProjectsWindow`)을 홈 창의 native child로 연다. New Project는 만들기 모드("New Project" — STD263), 나머지는 열기 모드("Open Project")다. 이미 열려 있으면 앞으로 가져와 깜박인다. 수치(여백·타일 크기·글자)는 UE 값으로 ST7f1 세부 절에서 정한다 | News·Getting Started·Sample Projects·Resources & Community·소셜 아이콘 — Epic 웹 콘텐츠이고 Rocks에는 웹 보기와 사이트가 없다(11장 차이표). 빈 자리로 두기 — 누를 수 없는 항목은 두지 않는다. My Projects·만들기를 홈 안 구획으로(개정 1) — UE와 다르다 | 권장안 |
 | STD261 | **타일 조작은 UE에 Rocks 최근 목록 규칙을 더한 것이다.** 타일은 그림(STD264), 이름, 판 라벨("Current" 또는 `{주}.{부}`)이다. 툴팁은 UE와 같이 이름 칸과 Description·Path·Engine 줄이다(43.4.1 6). 두 번 누르기와 Enter로 열고, 화살표로 고르기를 옮긴다. 오른쪽 클릭 메뉴는 "Show in Explorer"(편집기의 다른 같은 메뉴와 한 문구 — macOS 문구는 Mac 확인 단계)와 "Remove from List"(STD125)다. 없는 경로의 타일은 흐리고, 열 수 없고, 메뉴는 Remove from List만 켜진다. 목록이 비면 "You don't have any projects yet :("다 | 한 번 누르기로 열기 — UE는 두 번 누르기다 | 권장안 |
 | STD262 | **"시작 시 로드"는 UE와 같은 파일 규칙이다.** 파일은 `<UserData>/RocksStrata/AutoLoadProject.txt`다(UTF-8 기술자 경로 한 줄, 끝 줄바꿈 무시). 파일이 **있으면** Most Recent Project, 없으면 Home Panel이다(기본 Home Panel). 홈 창 콤보와 Editor Preferences › Loading & Saving › Startup "Load on Startup"이 이 값을 보이고 바꾼다. Editor Preferences 쪽은 사용자 정의 행(`AddCustomRow` — UE `FEditorLoadingSavingSettingsCustomization`)이다. 바꾸면 셸이 파일을 고친다. Most Recent Project는 지금 프로젝트 경로를 쓰고 홈에서는 빈 파일을 쓴다. Home Panel은 파일을 지운다. 프로젝트로 시작한 셸은 파일이 있으면 지금 프로젝트 경로로 고쳐 쓴다(UE `UpdateAutoLoadProject`). 값은 설정 사용자 층에 저장하지 않는다(UE도 `UPROPERTY()`만이다). 사람 없는 실행은 이 파일을 읽지도 쓰지도 않는다(STD36) | 프로젝트별 사용자 층 — 프로젝트를 열기 전에 읽지 못한다. 프로젝트와 무관한 설정 층 새로 만들기 — 값 하나 때문에 설정 시스템 층을 늘린다. 빈 파일 = Home Panel(개정 1) — UE와 뜻이 반대이고 홈에서 Most Recent를 고른 경우가 비어 버린다 | 권장안 |
-| STD263 | **자동 로드는 Launch가 한다.** `ApplicationDescription`에 `autoLoadProjectFile`(UserData 아래 상대 경로 — Strata는 `RocksStrata/AutoLoadProject.txt`)과 `autoLoadSkipArguments`(이 인자가 있으면 읽지 않는다 — Strata는 `--self-test`·`--snapshot`·`--no-recent-project`, UE `-norecentproject`·`-BUILDMACHINE`)를 더한다. UserData는 `platform::StandardDirectory::UserData`로 구한다. 조건은 위치 인자 없음, 이 칸 있음, 건너뛰기 인자 없음이다. 내용이 비어 있지 않고 그 기술자가 있으면 위치 인자처럼 그 프로젝트로 부트하고 `.InProgress`를 쓴다. `.InProgress`가 이미 있으면 Display "There was a problem auto-loading '{Project}'; auto-load is skipped until the editor starts"를 남기고 프로젝트 없이 부트한다. 자동 로드한 기술자를 읽지 못하면 종료하지 않고 Warning을 남긴 뒤 프로젝트 없이 부트한다(홈 창 — 위치 인자의 종료 코드 12와 다르다). 셸은 첫 프레임을 그린 뒤 `.InProgress`를 지운다. 홈 창·프로젝트 주 창·STD124 엔진 전용 모두 같다(UE `InitEditor`) | 셸이 시작 뒤 다시 띄우기 — 프로세스를 두 번 부트한다. 실패 표지 없이 늘 자동 로드 — 깨진 프로젝트에서 빠져나올 길이 없다 | 권장안 |
+| STD263 | **자동 로드는 Launch가 한다.** `ApplicationDescription`에 `autoLoadProjectFile`(UserData 아래 상대 경로 — Strata는 `RocksStrata/AutoLoadProject.txt`)과 `autoLoadSkipArguments`(이 인자가 있으면 읽지 않는다 — Strata는 `--self-test`·`--snapshot`·`--no-recent-project`·`--run=`, UE `-norecentproject`·`-BUILDMACHINE`)를 더한다. UserData는 `platform::StandardDirectory::UserData`로 구한다. 조건은 위치 인자 없음, 이 칸 있음, 건너뛰기 인자 없음이다. 내용이 비어 있지 않고 그 기술자가 있으면 위치 인자처럼 그 프로젝트로 부트하고 `.InProgress`를 쓴다. `.InProgress`가 이미 있으면 Display "There was a problem auto-loading '{Project}'; auto-load is skipped until the editor starts"를 남기고 프로젝트 없이 부트한다. 자동 로드한 기술자를 읽지 못하면 종료하지 않고 Warning을 남긴 뒤 프로젝트 없이 부트한다(홈 창 — 위치 인자의 종료 코드 12와 다르다). 셸은 첫 프레임을 그린 뒤 `.InProgress`를 지운다. 홈 창·프로젝트 주 창·STD124 엔진 전용 모두 같다(UE `InitEditor`) | 셸이 시작 뒤 다시 띄우기 — 프로세스를 두 번 부트한다. 실패 표지 없이 늘 자동 로드 — 깨진 프로젝트에서 빠져나올 길이 없다 | 권장안 |
 | STD264 | **프로젝트 썸네일은 UE 규칙이다.** 타일 그림은 `<프로젝트>/<이름>.png`, 없으면 `<프로젝트>/Saved/AutoScreenshot.png`, 둘 다 없으면 기본 SVG(Rocks 로고)다. 에디터를 닫을 때 `<이름>.png`가 없으면 활성 레벨 viewport를 192×192 가운데 정사각으로 잘라 `Saved/AutoScreenshot.png`에 쓴다(UE `CaptureProjectThumbnail`) | 썸네일 없음 — 타일이 모두 같은 그림이라 구분이 어렵다 | 권장안 |
 | STD265 | **New Project는 Project Browser 창의 만들기 모드다(UE `SProjectDialog` — 30.7절 후속을 당긴다).** 템플릿 고르기(`Templates/Game/*`), 프로젝트 이름, 위치(폴더 대화상자)와 "Create" 단추다. 만들기는 SDK 도구 `new-project`를 자식 프로세스로 돌린다(STD124 다시 빌드와 같은 실행 기반). 성공하면 최근 목록에 넣고 STD119로 연다. 실패하면 출력 로그 대화상자를 보인다(UE `SOutputLogDialog` "Create Project"). File 메뉴에 "New Project..."를 더한다(UE File › New Project) | 빌드 CLI만 — 사람이 쓰는 기본 조작이 빠진다 | 권장안 |
 | STD266 | **프로젝트를 연 주 창에도 Home 탭을 둔다(UE `FixLayoutLoadingPrimaryArea`).** 주 영역의 0번 메이저 탭이고 LevelEditor 앞이다. 잠겨 있어 닫거나 옮기지 못하고 아이콘만 보인다. 내용은 홈 화면과 같다(왼쪽 열·Recent Projects·Load on Startup). 배치 저장(20장)에 고정 탭으로 들어간다 | 홈 창에만 두기 — 프로젝트를 연 뒤 다른 최근 프로젝트로 가는 길이 메뉴뿐이다 | 권장안 |
@@ -99,7 +99,7 @@ RocksStrata.exe (위치 인자 없음)
 - 모듈 배치:
   - 홈 화면 View(왼쪽 열·타일 줄·콤보)는 EditorFramework(셸, `Private/Home/`)에 둔다. 홈 창과 Home 탭이 같은 View를 담는다.
   - Project Browser 창은 지금 `ProjectsWindow`다. owner를 주 창 또는 홈 창으로 받게 하고 만들기 모드를 더한다(ST7f3).
-  - 자동 로드 파일 읽기는 Launch, 쓰기는 EditorFramework다. 파일 이름·읽기 규칙은 Launch 공개 헤더의 상수·함수 하나로 두어 양쪽이 같은 규칙을 쓴다.
+  - 자동 로드 파일 읽기는 Launch, 쓰기는 EditorFramework다. 읽기·쓰기 규칙은 Projects 모듈의 함수 하나로 두어 양쪽이 같은 규칙을 쓴다(43.4.2 1).
   - `new-project` 실행(자식 프로세스·출력 수집)은 EditorBackend의 다시 빌드 실행 옆에 둔다.
 - 셸 시작 분기: 홈 창 경로는 주 창 경로보다 앞에서 갈린다. 홈 창에 필요한 것(창 집합·렌더러·글꼴·아이콘·최근 목록·프로젝트 바꾸기)만 만든다. 에셋·레벨·Tryout·패널은 만들지 않는다.
 
@@ -202,11 +202,11 @@ UE 값의 출처는 `Editor/MainFrame/Private/HomeScreen/SHomeScreen.cpp`(아래
    - 사람 없는 실행은 파일에 붙지 않는다. 값은 메모리에만 있다.
    - 내용이 틀린 파일도 "있는" 것이므로 Most Recent Project다. 다음에 연 프로젝트가 고쳐 쓴다.
    - 파일을 읽지 못하면(권한 등) 콤보를 끈다. 모르는 파일을 덮어쓰지 않는다.
-   - 바꾸기가 실패하면 Warning을 남기고 콤보를 앞 값으로 되돌리며 알림을 띄운다.
+   - 바꾸기가 실패하면 Warning을 남기고 콤보를 앞 값으로 되돌리며 알림을 띄운다. 되돌리기 화살표도 같다.
 4. **콤보는 하나를 두 곳이 쓴다**(`MakeStartupProjectCombo`). 항목은 "Home Panel"·"Most Recent Project"다. 지금 값은 목록에서 고른 행으로 보인다(UE는 체크 아이콘).
    - 홈 창: 왼쪽 열 남는 높이의 바닥이다. 글 12, 좌우 여백 16, 콤보 위 8·아래 36, 모양 `HomeScreen.ComboButton`(바탕 #FFFFFF0D, 테두리 #FFFFFF59 1 px, 반경 6, 단추 여백 (12,4), 내용 여백 (0,2)), 목록은 콤보 위로 펼친다.
    - Editor Preferences › Loading & Saving › Startup: 사용자 정의 행 "Load on Startup"이다. 되돌리기 화살표는 Home Panel로 돌린다. 설정 보기는 절마다 같은 대리 형식을 쓰므로, 보이는 절이 `LoadingSavingSettings`일 때만 행을 더한다(보기 하나에만 거는 인스턴스 배치).
-5. **첫 화면**: 셸은 첫 프레임을 그린 뒤(시작 화면이 있으면 넘긴 뒤) 표지를 지운다. 홈 창과 주 창이 같다. 게임 모듈을 붙이지 못한 실행도 지우지만, 그 프로젝트를 다음 시작 프로젝트로 쓰지는 않는다(최근 목록과 같은 조건).
+5. **첫 화면**: 셸은 첫 프레임을 그린 뒤(시작 화면이 있으면 넘긴 뒤) 표지를 지운다. 홈 창과 주 창이 같다. 자동 로드 파일을 읽지 못한 실행과 게임 모듈을 붙이지 못한 실행도 지운다. 게임 모듈을 붙이지 못한 실행은 그 프로젝트를 다음 시작 프로젝트로 저절로 쓰지 않는다. 그 실행에서 사람이 Most Recent Project를 고르면 지금 프로젝트를 쓴다.
 6. **다시 띄우기**: 자동 로드로 연 프로젝트는 위치 인자가 없다. Restart Now와 다시 빌드 창은 지금 기술자를 인자에 더해 띄운다. 그 사이 Home Panel로 바꿔도 같은 프로젝트가 다시 열린다.
 
 ### 43.5 시험
@@ -257,3 +257,4 @@ UE 값의 출처는 `Editor/MainFrame/Private/HomeScreen/SHomeScreen.cpp`(아래
 | 3 | 2026-12-19 | 43.4.1 ST7f1 세부: 셸 시작 분기(RunHome·ShellBoot 이동), 홈 창(primary·복원 1280×720·처음 최대화 `WindowDesc::initiallyMaximized`·제목·알림 목록), 홈 화면 UE 수치(왼쪽 열·단추 스타일·Recent Projects 머리·타일 판, 구획 체크 행 없음), Project Browser owner 홈 창, `ShellProjectSwitch` 저장 물음 없는 바꾸기·새 판 프로젝트 막기, 타일 줄(TileView 111×162·첫 타일 고름·상태 겉모습·판 라벨·UE 툴팁·F5·오른쪽 클릭·빈 목록), 키 초점, self-test `--home-test`. 리뷰 반영: 단추 상태 색(AccentBlue 셋·DropdownOutline 바탕), See all projects 여백 (16,12), 구획 체크 행 제거(STD260), 툴팁 Description(STD261), 복원 크기, self-test 빈 실행 파일 경로, 차이표 항목 |
 | 4 | 2026-12-20 | ST7f1 구현 반영: 타일 파일 `HomeTiles`·`HomeTile`·`HomeTileSource`, 이름 줄바꿈은 칸 안 폭, 툴팁은 공용 모양(제목 이름 + Description·Path·Engine 줄 — 11장 차이표), `--home-test` 확인은 RunShell(장치 전), 캡처 도우미 `ShellCapture` 이동, self-test에 문맥 메뉴·꺼진 Show in Explorer·툴팁 검사 |
 | 5 | 2026-12-22 | 43.4.2 ST7f2 세부: 파일 다루기는 Projects 모듈, Launch 결정 순서, `--run=`도 건너뜀(접두 견주기), 설정 객체 `StartupProject`와 공용 콤보, 첫 화면 뒤 표지 지우기, 자동 로드 프로젝트의 다시 띄우기 인자 |
+| 6 | 2026-12-22 | ST7f2 리뷰 반영: 파일을 읽지 못한 실행도 표지를 지움, 지금 프로젝트 알리기와 쓰기를 나눔(게임 모듈 실패 때 사람이 고르면 씀), 되돌리기 실패도 알림, 파일 규칙은 Projects 모듈 |

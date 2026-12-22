@@ -96,20 +96,30 @@ Result<void> StartupProject::SetMode(StartupProjectMode mode) noexcept {
 }
 
 void StartupProject::SetCurrentProject(StringView descriptorPath) noexcept {
-    Result<void> stored = current_.TryAssign(descriptorPath);
-    if (stored && state_ == State::File && mode_ == StartupProjectMode::MostRecentProject) {
-        stored = WriteAutoLoadProject(file_.View(), current_.View());
-    }
-
-    if (!stored) {
+    if (auto stored = current_.TryAssign(descriptorPath); !stored) {
+        current_.Clear();
         Log::Warning(LogEditorFramework,
                      "The project '{Project}' could not be kept for the next start ({Error})",
                      descriptorPath, ErrorCodeName(stored.Error()));
     }
 }
 
+void StartupProject::StoreCurrentProject() noexcept {
+    if (state_ != State::File || mode_ != StartupProjectMode::MostRecentProject ||
+        current_.IsEmpty()) {
+        return;
+    }
+
+    if (auto stored = WriteAutoLoadProject(file_.View(), current_.View()); !stored) {
+        Log::Warning(LogEditorFramework,
+                     "The project '{Project}' could not be kept for the next start ({Error})",
+                     current_.View(), ErrorCodeName(stored.Error()));
+    }
+}
+
 void StartupProject::FinishStartup() noexcept {
-    if (state_ != State::File) {
+    // 파일을 읽지 못한 실행(Unavailable)도 첫 화면까지 왔으면 표지를 지운다.
+    if (file_.IsEmpty()) {
         return;
     }
 

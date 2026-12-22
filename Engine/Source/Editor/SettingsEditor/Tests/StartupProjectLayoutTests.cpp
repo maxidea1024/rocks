@@ -115,7 +115,7 @@ TEST(StartupProjectLayout_ComboAndResetChangeTheSetting) {
     SettingsFixture fixture;
     StartupProject startup(fixture.allocator);
     StartupProjectLayout layout;
-    layout.Initialize(&startup, nullptr);
+    layout.Initialize(fixture.allocator, &startup, nullptr);
     layout.SetSection(GeneratedType<LoadingSavingSettings>::Id());
     auto base = fixture.types.Acquire(TypeIdOf<SettingsSectionObject>());
     REQUIRE(base);

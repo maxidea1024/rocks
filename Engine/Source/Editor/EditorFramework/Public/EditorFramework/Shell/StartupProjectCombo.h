@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Types.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -16,6 +17,13 @@ namespace rocks::editor {
 
 class EditorNotifications;
 class StartupProject;
+enum class StartupProjectMode : uint8;
+
+// 설정을 mode로 바꾸고, 바꾸지 못하면 notifications(null이면 로그만)에 실패를 알린다. 콤보 고르기와
+// Editor Preferences의 되돌리기 화살표가 함께 쓴다. 오류: StartupProject::SetMode의 것.
+ROCKS_EDITORFRAMEWORK_API Result<void>
+ChangeStartupProject(Allocator& allocator, StartupProject& startup, StartupProjectMode mode,
+                     EditorNotifications* notifications) noexcept;
 
 // "Load on Startup" 콤보의 재료다. startup·notifications와 onChanged가 잡은 대상은 콤보보다 오래
 // 산다.

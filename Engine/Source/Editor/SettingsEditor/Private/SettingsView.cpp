@@ -195,7 +195,7 @@ Result<void> SettingsView::BuildParts() noexcept {
         return Result<void>::Failure(tree.Error());
     }
 
-    startupLayout_.Initialize(args_.startupProject, args_.notifications);
+    startupLayout_.Initialize(allocator_, args_.startupProject, args_.notifications);
     instanceLayouts_[0] = startupLayout_.MakeLayout();
     auto ready = tree.Value()->SetRowHeight(SettingsTreeRowHeight);
     if (ready) {

@@ -28,8 +28,11 @@ class StartupProject;
 // 전용이다.
 class StartupProjectLayout {
 public:
-    // startup이 null이면 행이 없다(셸 밖 시험 보기).
-    void Initialize(StartupProject* startup, EditorNotifications* notifications) noexcept {
+    // startup이 null이면 행이 없다(셸 밖 시험 보기). allocator는 실패 알림을 만들 때 쓴다(이
+    // 객체보다 오래 산다).
+    void Initialize(Allocator& allocator, StartupProject* startup,
+                    EditorNotifications* notifications) noexcept {
+        allocator_ = &allocator;
         startup_ = startup;
         notifications_ = notifications;
     }
@@ -48,6 +51,7 @@ private:
     void Reset() noexcept;
     bool IsResetVisible() const noexcept;
 
+    Allocator* allocator_ = nullptr;
     StartupProject* startup_ = nullptr;
     EditorNotifications* notifications_ = nullptr;
     TypeId section_{};

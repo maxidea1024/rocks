@@ -26,9 +26,10 @@ enum class StartupProjectMode : uint8 {
 // 사용 예(셸):
 //   StartupProject startup(allocator);
 //   startup.OpenUserFile();                    // 사람이 보는 실행만
+//   startup.SetCurrentProject("D:/Games/Scene/Scene.rocksproject");
 //   ...첫 화면을 그린 뒤...
 //   startup.FinishStartup();                   // 실패 표지를 지운다
-//   startup.SetCurrentProject("D:/Games/Scene/Scene.rocksproject");
+//   startup.StoreCurrentProject();             // 다음 시작 프로젝트로 남긴다
 //
 // 수명: 셸 실행 동안 산다(PanelContext::startupProject). 스레드: 셸(UI) 스레드 전용이다.
 class ROCKS_EDITORFRAMEWORK_API StartupProject final {
@@ -61,9 +62,12 @@ public:
     // Unsupported, 쓰기·지우기 실패는 그 오류.
     Result<void> SetMode(StartupProjectMode mode) noexcept;
 
-    // 연 프로젝트의 기술자 경로를 알린다(절대 경로). Most Recent Project면 파일을 이 경로로 고쳐
-    // 쓴다(실패는 Warning). 셸이 첫 화면을 그린 뒤 부른다.
+    // 연 프로젝트의 기술자 경로를 알린다(절대 경로). 파일은 쓰지 않는다 — 사람이 Most Recent
+    // Project를 고를 때(SetMode)와 StoreCurrentProject가 이 경로를 쓴다.
     void SetCurrentProject(StringView descriptorPath) noexcept;
+    // Most Recent Project면 파일을 지금 프로젝트로 고쳐 쓴다(실패는 Warning). 지금 프로젝트가
+    // 없으면 아무것도 하지 않는다. 셸이 첫 화면을 그린 뒤, 게임 모듈까지 붙인 실행만 부른다.
+    void StoreCurrentProject() noexcept;
 
     // 첫 화면까지 왔다: 자동 로드 진행 표지(`<파일>.InProgress`)를 지운다(실패는 Warning — 다음
     // 시작이 자동 로드를 건너뛴다).

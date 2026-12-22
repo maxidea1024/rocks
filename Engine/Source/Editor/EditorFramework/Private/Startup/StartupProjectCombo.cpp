@@ -46,6 +46,17 @@ void NotifySaveFailed(Allocator& allocator, EditorNotifications* notifications) 
 
 } // namespace
 
+Result<void> ChangeStartupProject(Allocator& allocator, StartupProject& startup,
+                                  StartupProjectMode mode,
+                                  EditorNotifications* notifications) noexcept {
+    const Result<void> changed = startup.SetMode(mode);
+    if (!changed) {
+        NotifySaveFailed(allocator, notifications);
+    }
+
+    return changed;
+}
+
 Result<SharedPtr<ui::TextComboBox>>
 MakeStartupProjectCombo(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
                         StartupProjectComboArgs&& args) noexcept {
@@ -70,13 +81,13 @@ MakeStartupProjectCombo(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
             return;
         }
 
-        if (startup->SetMode(static_cast<StartupProjectMode>(index))) {
+        if (ChangeStartupProject(*memory, *startup, static_cast<StartupProjectMode>(index),
+                                 notifications)) {
             onChanged.ExecuteIfBound();
             return;
         }
 
         (void)self->Select(OptionIndex(startup->Mode()), ui::SelectionCause::Direct);
-        NotifySaveFailed(*memory, notifications);
     };
     // 콜백 상태가 delegate 안 칸보다 크다(onChanged) — allocator에 담는다.
     auto selected = ui::TextComboBox::SelectionHandler::TryCreateLambda(allocator, Move(changed));

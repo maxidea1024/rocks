@@ -41,8 +41,8 @@ struct StartupFolder {
     // 파일이 있으면 참이고 project에 내용을 둔다.
     bool Read(String& project) const noexcept {
         auto exists = ReadAutoLoadProject(file.View(), project);
-        REQUIRE(exists);
-        return exists.Value();
+        CHECK(exists);
+        return exists && exists.Value();
     }
 
     SystemAllocator allocator;
@@ -80,11 +80,17 @@ TEST(StartupProject_CurrentProjectIsKeptOnlyWhenChosen) {
     REQUIRE(startup.Open(folder.file.View()));
     // Home Panel이면 프로젝트를 열어도 파일을 만들지 않는다.
     startup.SetCurrentProject(ScenePath);
+    startup.StoreCurrentProject();
     CHECK(!folder.Read(project));
+    // 사람이 고르면 바로 지금 프로젝트를 쓴다.
     REQUIRE(startup.SetMode(StartupProjectMode::MostRecentProject));
     CHECK(folder.Read(project));
     CHECK(project.View() == ScenePath);
+    // 알리기만 하면 파일은 그대로다(게임 모듈을 붙이지 못한 실행).
     startup.SetCurrentProject(OtherPath);
+    CHECK(folder.Read(project));
+    CHECK(project.View() == ScenePath);
+    startup.StoreCurrentProject();
     CHECK(folder.Read(project));
     CHECK(project.View() == OtherPath);
 }
@@ -118,22 +124,41 @@ TEST(StartupProject_BrokenFileIsReplacedByTheNextProject) {
     REQUIRE(startup.Open(folder.file.View()));
     CHECK(startup.Mode() == StartupProjectMode::MostRecentProject);
     startup.SetCurrentProject(ScenePath);
+    startup.StoreCurrentProject();
+    String project(folder.allocator);
+    CHECK(folder.Read(project));
+    CHECK(project.View() == ScenePath);
+}
+
+// 프로젝트 없이 켠 실행은 남아 있는 다음 프로젝트를 지우지 않는다.
+TEST(StartupProject_NoCurrentProjectKeepsTheFile) {
+    StartupFolder folder("nocurrent");
+    REQUIRE(WriteAutoLoadProject(folder.file.View(), ScenePath));
+    StartupProject startup(folder.allocator);
+    REQUIRE(startup.Open(folder.file.View()));
+    startup.StoreCurrentProject();
     String project(folder.allocator);
     CHECK(folder.Read(project));
     CHECK(project.View() == ScenePath);
 }
 
 // 자동 로드 파일 자리에 폴더가 있으면 읽지 못한다: 값을 바꾸지 못하고 아무것도 덮어쓰지 않는다.
+// 진행 표지는 그래도 지운다(첫 화면까지 왔다).
 TEST(StartupProject_UnreadableFileCannotBeChanged) {
     StartupFolder folder("unreadable");
     REQUIRE(platform::MakeDirectoryTree(platform::PhysicalFileSystem(), folder.file.View().Data(),
                                         folder.file.View().ByteCount()));
+    REQUIRE(WriteAutoLoadInProgress(folder.file.View()));
     StartupProject startup(folder.allocator);
     REQUIRE(startup.Open(folder.file.View()));
     CHECK(!startup.CanChange());
     CHECK(startup.Mode() == StartupProjectMode::HomePanel);
     CHECK(startup.SetMode(StartupProjectMode::MostRecentProject).Error() == ErrorCode::Unsupported);
     CHECK(startup.Mode() == StartupProjectMode::HomePanel);
+    startup.FinishStartup();
+    auto marked = HasAutoLoadInProgress(folder.file.View());
+    REQUIRE(marked);
+    CHECK(!marked.Value());
 }
 
 TEST(StartupProject_WithoutFileKeepsTheValueInMemory) {

@@ -60,8 +60,9 @@ Result<SharedPtr<ui::Element>> StartupProjectLayout::MakeCombo(Allocator& alloca
 }
 
 void StartupProjectLayout::Reset() noexcept {
-    // 실패는 StartupProject가 Warning으로 남기고 값은 그대로다(다시 지은 행이 지금 값을 보인다).
-    (void)startup_->SetMode(StartupProjectMode::HomePanel);
+    // 실패하면 알리고 값은 그대로다(다시 지은 행이 지금 값을 보인다).
+    (void)ChangeStartupProject(*allocator_, *startup_, StartupProjectMode::HomePanel,
+                               notifications_);
     refresh_.Request();
 }
 
