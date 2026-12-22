@@ -34,8 +34,9 @@ constexpr usize PlacementCount = 3;
 // 편입한 원본 레벨과, 그 그래프를 편입하지 않은 채 읽은 사본(쿠커의 임시 Registry 자리)이다.
 struct SplitFixture {
     SplitFixture() noexcept
-        : modules(types, allocator), scratch(allocator, types, ContextId{0x4c435354ull, 2}),
-          access(scratch.OwnerAccess()), actors(allocator), cells(allocator) {
+        : types(allocator), modules(types, allocator),
+          scratch(allocator, types, ContextId{0x4c435354ull, 2}), access(scratch.OwnerAccess()),
+          actors(allocator), cells(allocator) {
         ready = RegisterWorldTypes(modules).IsOk() &&
                 generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk() && Author() &&
                 Detach();

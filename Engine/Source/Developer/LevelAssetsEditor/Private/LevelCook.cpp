@@ -489,7 +489,10 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     Array<level_detail::LevelRecodePart> parts(allocator);
     {
         Array<SoftObjectRef<>> placementSoft(allocator);
-        LevelPlacementCookRun run{&context, placementCookers_.View(), streaming.enabled};
+        LevelPlacementCookRun run;
+        run.context = &context;
+        run.cookers = placementCookers_.View();
+        run.countStale = streaming.enabled;
         level_detail::LevelRecodePlacements placements;
         placements.cook = &CookLevelPlacements;
         placements.user = &run;

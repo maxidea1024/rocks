@@ -1,6 +1,7 @@
 #include "../../LevelAssetsEditor/Tests/CookedLevelTestSupport.h"
 #include "PrefabLevelCookTestRig.h"
 
+#include <Base/InitializerList.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
