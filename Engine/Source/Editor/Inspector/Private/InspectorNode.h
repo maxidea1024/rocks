@@ -127,6 +127,9 @@ struct InspectorNode {
     // 대상 묶음 번호다(29장 ST6d 세부 3 — 0은 원본 대상, 1부터는 객체 구획 묶음, 자식은 부모 것).
     // 경로는 그 묶음 객체 기준이다.
     uint32 group = 0;
+    // 객체 필드 묶음의 머리 행이다(47장 CT2 — 한 범주에 컴포넌트가 둘 이상일 때의 Group 마디).
+    // 같은 이름의 하위 범주 묶음과 섞이지 않게 한다.
+    bool instanceGroup = false;
     // 객체 구획 행이다(Transaction 제목이 "Set {이름}"·"Reset {이름}" — 그 자식은 이 행 이름을
     // 쓴다).
     bool sectionRow = false;

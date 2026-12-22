@@ -4,6 +4,8 @@
 #include <Config/ConfigContext.h>
 #include <Config/UserConfig.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Text/StringBuilder.h>
 #include <Inspector/InspectorPreferences.h>
 #include <Inspector/InspectorUserSettings.generated.h>
 #include <Platform/Fatal.h>
@@ -21,6 +23,8 @@ constexpr StringView InspectorPreferencesSourceName = "<Inspector>";
 constexpr StringView InspectorPreserveScaleRatioOn = R"({"Inspector":{"preserveScaleRatio":true}})";
 constexpr StringView InspectorPreserveScaleRatioOff =
     R"({"Inspector":{"preserveScaleRatio":false}})";
+// 컴포넌트 트리 비율 입력의 버퍼 크기다(섹션·필드 이름과 가장 긴 float 글자가 들어간다).
+constexpr usize ComponentTreeRatioTextBytes = 128;
 
 // from 뒤에 쌓인 Error 진단을 남긴다(층 입력 거부 이유).
 void ReportPreferencesDiagnostics(config::ConfigContext& config, usize from) noexcept {
@@ -52,9 +56,33 @@ Result<void> InspectorPreferences::SetPreserveScaleRatio(bool preserve) noexcept
         return Result<void>::Success();
     }
 
+    return WriteUserLayer(preserve ? InspectorPreserveScaleRatioOn
+                                   : InspectorPreserveScaleRatioOff);
+}
+
+Result<void> InspectorPreferences::SetComponentTreeRatio(float ratio) noexcept {
+    if (!math::IsFinite(ratio)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (config_ == nullptr) {
+        own_.componentTreeRatio = ratio;
+        return Result<void>::Success();
+    }
+
+    char bytes[ComponentTreeRatioTextBytes];
+    FixedStringBuilder text{Span<char>(bytes)};
+    if (auto written =
+            text.TryAppendFormat("{{\"Inspector\":{{\"componentTreeRatio\":{}}}}}", ratio);
+        !written) {
+        return written;
+    }
+
+    return WriteUserLayer(text.View());
+}
+
+Result<void> InspectorPreferences::WriteUserLayer(StringView text) noexcept {
     const usize from = config_->Diagnostics().Count();
-    const StringView text =
-        preserve ? InspectorPreserveScaleRatioOn : InspectorPreserveScaleRatioOff;
     if (auto added =
             config_->AddLayerText(config::ConfigLayer::User, config::UserChangeTag,
                                   InspectorPreferencesBranch, InspectorPreferencesSourceName, text);
