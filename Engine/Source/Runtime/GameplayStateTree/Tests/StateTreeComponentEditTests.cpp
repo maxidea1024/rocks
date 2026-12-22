@@ -187,7 +187,8 @@ TEST(StateTreeComponentEdit_StartsAfterTheNotification) {
         return component.SetStateTree(code).IsOk() && component.IsRunning();
     }));
     CHECK(heard == 1);
-    CHECK(scene.PathIs("Root.Call.Root.Low"));
+    // 부를 에셋의 template은 주지 않았다.
+    CHECK(scene.PathIs("Root.Fallback"));
     CHECK(world.Objects().Unsubscribe(world.Access(), watch.Value()));
 }
 

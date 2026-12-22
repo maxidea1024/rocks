@@ -211,7 +211,10 @@ inline bool ActivePathIs(const StateTreeInstanceData& data, StringView path) noe
 
 // 쿠킹한 에셋들과 그것을 로드하는 World다.
 struct AssetBrainScene {
-    AssetBrainScene() noexcept : installed(logs.logs), trees(tags) {
+    // 로드 중에 끝난 요청의 통지 함수는 엔진보다 오래 사는 AssetManager가 쥔다. 그래서 엔진
+    // 메모리도 에셋 쪽 allocator에서 받는다.
+    AssetBrainScene() noexcept
+        : installed(logs.logs), trees(tags), world(&trees.scene.env.allocator) {
     }
 
     bool Open() noexcept {

@@ -30,7 +30,8 @@ struct SourceWorld {
         desc.timeStep = {FrameSeconds, 0.25, 8};
         desc.kind = kind;
         desc.objects.names = &names;
-        if (!RegisterWorldTypes(modules) || !RegisterWorldStreamingTypes(modules)) {
+        if (!names.Initialize() || !RegisterWorldTypes(modules) ||
+            !RegisterWorldStreamingTypes(modules)) {
             return;
         }
 
@@ -47,6 +48,7 @@ struct SourceWorld {
 
         world.Reset();
         CHECK(modules.Unregister().IsOk());
+        CHECK(names.Shutdown().IsOk());
     }
 
     // 지금 모이는 소스 수다. 모으지 못하면 큰 값이다.
@@ -212,6 +214,7 @@ TEST(StreamingSourceComponent_RejectsForeignNamesAndNonFiniteShapes) {
     auto source = world.AddComponent<StreamingSourceComponent>(actor.Value());
     REQUIRE(source);
     NamePool foreign(fixture.allocator);
+    REQUIRE(foreign.Initialize());
     auto stranger = foreign.TryIntern("Stranger");
     REQUIRE(stranger);
     REQUIRE(world.With<StreamingSourceComponent>(
