@@ -93,8 +93,25 @@ struct LevelRecodeCells {
                           ObjectHandle level, Array<RootRef<Level>>& cells,
                           void* user) noexcept = nullptr;
     void* user = nullptr;
+    // split 바로 앞에 부른다(null이면 건너뛴다): level의 레벨 인스턴스가 가리키는 안쪽 레벨을
+    // level에 합친다(Docs/Design/WorldStreaming 3.8절). 실패하면 다시 쓰기가 그 오류로
+    // 실패한다(진단은 embed가 둔다).
+    Result<void> (*embed)(ObjectRegistry& registry, const ObjectAccessContext& access,
+                          ObjectHandle level, void* user) noexcept = nullptr;
+    void* embedUser = nullptr;
+    // 남은 주 본문을 인코딩하는 구성이다. Editor는 합치기만 하고 본문을 다시 편집 본문으로 쓰는
+    // 길이며(Tryout — 3.8절 11), 그때 split은 null이어야 한다(셀은 늘 Cooked다).
+    LevelSaveConfig config = LevelSaveConfig::Cooked;
+    // split을 주면 null이 아니다.
     Array<LevelRecodePart>* parts = nullptr;
 };
+
+// level(임시 Registry의 Strip한 Level)의 배치 기록을 꺼내 placements.cook으로 고친 뒤 다시 넣는다.
+// 고치기가 실패해도 기록은 다시 넣는다(임시 Registry는 버리지만 Level 상태를 섞지 않는다). 오류:
+// cook의 오류, 객체 접근 오류.
+Result<void> CookRecodedPlacements(Allocator& allocator, ObjectRegistry& registry,
+                                   const ObjectAccessContext& access, ObjectHandle level,
+                                   const LevelRecodePlacements& placements) noexcept;
 
 // editorBytes(편집 구성 graph v2 본문, tables는 그 타입 표)를 registry의 타입·이름 pool로 정책 없는
 // 임시 Registry에 해석하고 EditorOnly 클래스 객체를 뺀 뒤(StripEditorOnlyLevelObjects) Cooked

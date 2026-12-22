@@ -20,7 +20,8 @@ namespace rocks {
 
 namespace detail {
 struct LevelGraphTestAccess;
-}
+struct LevelStripAccess;
+} // namespace detail
 
 class ScopedMovementUpdate;
 
@@ -467,6 +468,8 @@ private:
     // 옮긴 Level 저장이 상대 Transform을 잠시 레벨 좌표로 바꾼다(World/LevelTransformSaveSwap.h —
     // Prefab 16.42절 T5).
     friend class LevelTransformSaveSwap;
+    // 레벨 쿠커가 편입하지 않은 사본의 자리와 부착을 고친다(World/LevelEmbed.h).
+    friend struct detail::LevelStripAccess;
 
     // 파괴 직전에 World가 부른다(등록 여부·파생 재정의와 무관). 부모에서 떼고 자식들을 루트로
     // 만든다(자식의 상대 Transform 유지, 월드 행렬은 다시 계산).
@@ -684,8 +687,8 @@ private:
     // 월드 행렬 캐시다(Component::world_를 가리지 않게 worldMatrix_라 한다).
     ROCKS_NATIVE() mutable Mat4d worldMatrix_;
     ROCKS_NATIVE() mutable bool worldDirty_ = true;
-    // EditorSprite 상태의 렌더 장면 항목이다. 만들고 지우는 코드는 에디터 데이터 빌드에만 있고, 다른
-    // 빌드에서는 늘 비어 있다(리플렉션 선언은 조건 블록 안에 둘 수 없다 — RMC2501).
+    // EditorSprite 상태의 렌더 장면 항목이다. 만들고 지우는 코드는 에디터 데이터 빌드에만 있고,
+    // 다른 빌드에서는 늘 비어 있다(리플렉션 선언은 조건 블록 안에 둘 수 없다 — RMC2501).
     ROCKS_NATIVE() RenderVisualizerSlot editorSprite_;
     // World 앵커 표에 항목이 있다(World::SetComponentAnchor — 월드 행렬 계산이 표를 볼지).
     ROCKS_NATIVE() bool anchored_ = false;

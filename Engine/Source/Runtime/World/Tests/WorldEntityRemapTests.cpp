@@ -167,6 +167,25 @@ const EntityRemapPlacementHook* FindSavePlacementHook(void* user, TypeId type) n
                                                                           : nullptr;
 }
 
+// 굽기 hook의 시험판이다: SavePlacement에는 레벨 인스턴스 칸과 Transform이 없어 레벨 인스턴스
+// Guid를 target.entity에, 옮긴 원점의 x를 value에 적는다.
+Result<void> SavePlacementEmbed(Allocator&, InstancedStruct<>& element,
+                                const EntityRemapEmbed& embed, Span<const EntityRemap>) noexcept {
+    SavePlacement& placement = *element.Get<SavePlacement>();
+    placement.target.entity = embed.levelInstance;
+    placement.value = static_cast<int32>(embed.levelTransform.translation.x);
+    return Result<void>::Success();
+}
+
+constexpr EntityRemapPlacementHook EmbedPlacementHook{&SavePlacementInstance, &SavePlacementDerive,
+                                                      nullptr, nullptr, &SavePlacementEmbed};
+
+const EntityRemapPlacementHook* FindEmbedHook(void* user, TypeId type) noexcept {
+    return *static_cast<const bool*>(user) && type == GeneratedType<SavePlacement>::Id()
+               ? &EmbedPlacementHook
+               : &SavePlacementHook;
+}
+
 // 배치 원소 하나다(instance·target).
 InstancedStruct<> MakeSavePlacement(TypeRegistry& types, Allocator& allocator, Guid instance,
                                     Guid target) noexcept {
@@ -798,6 +817,102 @@ TEST(WorldEntityRemap_LevelPlacementsAndRows) {
                             issued)
                   .Error() == ErrorCode::InvalidArgument);
     }
+}
+
+// 레벨 인스턴스 굽기(Docs/Design/WorldStreaming 3.8절 8·9): Actor와 펼친 노드의 새 값은 별도
+// Level로 편입했을 때와 같은 유도 값이고, 배치 인스턴스 Guid는 그대로이며, 배치 원소는 apply 대신
+// embed가 고친다. 같은 레벨을 다른 인스턴스로 구우면 겹치지 않는다. 다른 레벨의 값은 그대로다.
+TEST(WorldEntityRemap_EmbedsLevelInstance) {
+    RemapFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto level = world.CreateLevel("Embedded");
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    auto first = world.SpawnActor<SaveActor>(params);
+    auto second = world.SpawnActor<SaveActor>(params);
+    REQUIRE(first && second);
+    const Guid firstEntity = world.GetEntityId(first.Value());
+    const Guid secondEntity = world.GetEntityId(second.Value());
+    const Guid instance{0x1257a1ce00000000ull, 0x21};
+    REQUIRE(world.With<SaveActor>(first.Value(), [&](SaveActor& actor) noexcept {
+        actor.target.entity = DerivedOf(instance);
+        return true;
+    }));
+    REQUIRE(world.With<SaveActor>(second.Value(), [](SaveActor& actor) noexcept {
+        actor.target.entity = OtherLevelEntity;
+        return true;
+    }));
+    Array<InstancedStruct<>> placements(fixture.allocator);
+    REQUIRE(placements.TryPushBack(
+        MakeSavePlacement(fixture.types, fixture.allocator, instance, secondEntity)));
+    REQUIRE(world.SetLevelPlacements(level.Value(), Move(placements)));
+
+    bool hooks = true;
+    EntityRemapEmbed embed;
+    embed.levelTransform.translation = Vec3d(300.0, 0.0, 0.0);
+    EntityRemapCallbacks callbacks;
+    callbacks.placement = &FindEmbedHook;
+    callbacks.user = &hooks;
+    callbacks.embed = &embed;
+    uint32 salt = 21;
+    for (const Guid levelInstance :
+         {Guid{0xe3bed00000000000ull, 1}, Guid{0xe3bed00000000000ull, 2}}) {
+        const auto derived = [&](Guid local) noexcept {
+            return DeriveGuid(World::LevelInstanceEntityDomain, levelInstance, local);
+        };
+        embed.levelInstance = levelInstance;
+        DetachedCopy copy(fixture, salt++);
+        REQUIRE(copy.Load(fixture, level.Value()));
+        Array<EntityRemap> issued(fixture.allocator);
+        REQUIRE(RemapEntities(copy.registry, fixture.types, copy.registry.OwnerAccess(),
+                              copy.nodes.View(), callbacks, issued));
+        CHECK(issued.Size() == 4);
+        for (const EntityRemap& row : issued) {
+            CHECK(row.to == derived(row.from));
+        }
+
+        Array<Guid> entities(fixture.allocator);
+        Array<Guid> targets(fixture.allocator);
+        REQUIRE(copy.Actors(entities, targets));
+        REQUIRE(entities.Size() == 2);
+        CHECK(entities[0] == derived(firstEntity) && entities[1] == derived(secondEntity));
+        CHECK(targets[0] == derived(DerivedOf(instance)) && targets[1] == OtherLevelEntity);
+        auto copied = copy.registry.Resolve<Level>(copy.registry.OwnerAccess(), copy.root.Handle());
+        REQUIRE(copied);
+        const Level* copiedLevel = copied.Value().Get().Value();
+        REQUIRE(copiedLevel->Placements().Size() == 1);
+        const SavePlacement* placed = copiedLevel->Placements()[0].Get<SavePlacement>();
+        REQUIRE(placed != nullptr);
+        CHECK(placed->instance == instance);
+        CHECK(placed->target.entity == levelInstance);
+        CHECK(placed->value == 300);
+    }
+
+    // 거부는 사본을 바꾸지 않는다: 빈 레벨 인스턴스 Guid, 받을 수 없는 Transform, embed가 없는
+    // hook.
+    DetachedCopy copy(fixture, salt);
+    REQUIRE(copy.Load(fixture, level.Value()));
+    Array<EntityRemap> issued(fixture.allocator);
+    const auto refused = [&]() noexcept {
+        return RemapEntities(copy.registry, fixture.types, copy.registry.OwnerAccess(),
+                             copy.nodes.View(), callbacks, issued)
+            .Error();
+    };
+    embed.levelInstance = Guid{};
+    CHECK(refused() == ErrorCode::InvalidArgument);
+    embed.levelInstance = Guid{0xe3bed00000000000ull, 3};
+    embed.levelTransform.scale = Vec3d(1.0, 0.0, 1.0);
+    CHECK(refused() == ErrorCode::InvalidArgument);
+    embed.levelTransform.scale = Vec3d(1.0, 1.0, 1.0);
+    hooks = false;
+    CHECK(refused() == ErrorCode::NotFound);
+    Array<Guid> entities(fixture.allocator);
+    Array<Guid> targets(fixture.allocator);
+    REQUIRE(copy.Actors(entities, targets));
+    CHECK(entities[0] == firstEntity && targets[0] == DerivedOf(instance));
 }
 
 namespace {

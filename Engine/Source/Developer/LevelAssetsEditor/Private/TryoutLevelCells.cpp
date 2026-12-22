@@ -14,6 +14,7 @@
 #include "LevelRecode.h"
 #include "LevelStreamingDescriptors.h"
 #include "LevelStreamingSplit.h"
+#include "TryoutLevelEmbed.h"
 #include "TryoutLevelPrepare.h"
 
 // Tryout 레벨의 셀 나누기다(Docs/Design/WorldStreaming 4.12절).
@@ -286,6 +287,16 @@ Result<void> EncodeLevelStreamingForTryout(Allocator& allocator, World& edit, Ob
     }
 
 #if ROCKS_WITH_EDITOR_DATA
+    // 이미 열려 있던 패키지다(id 순). 층과 안쪽 레벨을 읽으려고 연 것만 끝에서 닫는다.
+    Array<AssetId> opened(allocator);
+    if (auto reserved = opened.TryReserve(packages.Count()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < packages.Count(); ++index) {
+        (void)opened.TryPushBack(packages.At(index).id);
+    }
+
     level_detail::LevelStreamingDraft draft(allocator);
     auto drafted =
         level_detail::DraftLevelStreaming(allocator, edit, level, body.level, &hooks, draft);
@@ -304,6 +315,18 @@ Result<void> EncodeLevelStreamingForTryout(Allocator& allocator, World& edit, Ob
                                                  body.streaming.layers);
     }
 
+    if (drafted) {
+        body.streaming.descriptors = Move(draft.descriptors);
+        drafted = level_detail::EmbedTryoutLevels(allocator, edit, packages, hooks,
+                                                  draft.embeddedLevels.View(),
+                                                  draft.standaloneLevels.View(), body);
+    }
+
+    // 읽은 값은 모두 body에 옮겼다. 열어 두면 다음 Tryout이 파일의 새 저장을 보지 못한다.
+    if (auto closed = packages.CloseTemporary(opened.View()); !closed && drafted) {
+        drafted = closed;
+    }
+
     if (!drafted) {
         Log::Error(tryout_level_cells::LogTryoutLevelCells,
                    "Level {Level} streaming data could not be copied for tryout: {Error}",
@@ -312,7 +335,6 @@ Result<void> EncodeLevelStreamingForTryout(Allocator& allocator, World& edit, Ob
         return drafted;
     }
 
-    body.streaming.descriptors = Move(draft.descriptors);
     body.streaming.hooks = &hooks;
     body.streaming.enabled = true;
 #else

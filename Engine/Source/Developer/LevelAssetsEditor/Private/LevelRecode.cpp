@@ -20,30 +20,6 @@ namespace {
 
 constexpr LogCategory LogLevelRecode{"LevelAssets"};
 
-// level(임시 Registry의 Strip한 Level)의 배치 기록을 꺼내 placements.cook으로 고친 뒤 다시 넣는다.
-// 고치기가 실패해도 기록은 다시 넣는다(임시 Registry는 버리지만 Level 상태를 섞지 않는다).
-Result<void> CookRecodedPlacements(Allocator& allocator, ObjectRegistry& registry,
-                                   const ObjectAccessContext& access, ObjectHandle level,
-                                   const LevelRecodePlacements& placements) noexcept {
-    Array<InstancedStruct<>> held(allocator);
-    if (auto taken = ExchangeUnadoptedLevelPlacements(registry, access, level, held); !taken) {
-        return taken;
-    }
-
-    ErrorCode cooked = ErrorCode::None;
-    if (!held.IsEmpty()) {
-        if (auto done = placements.cook(held, placements.user); !done) {
-            cooked = done.Error();
-        }
-    }
-
-    if (auto put = ExchangeUnadoptedLevelPlacements(registry, access, level, held); !put) {
-        return put;
-    }
-
-    return cooked == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(cooked);
-}
-
 // level(임시 Registry의 Strip한 Level)의 배치 원소 payload 안 Soft 값·Entity 값을 placements가
 // 준 배열 끝에 모은다(null 배열은 건너뛴다).
 Result<void> CollectRecodedPlacementValues(Allocator& allocator, ObjectRegistry& registry,
@@ -132,14 +108,14 @@ Result<void> CheckRecodedNodes(Allocator& allocator, ObjectRegistry& registry,
     return Result<void>::Success();
 }
 
-// 배치 값까지 모아 level 하나를 Cooked 본문으로 인코딩한다.
+// 배치 값까지 모아 level 하나를 config 구성 본문으로 인코딩한다.
 Result<void> EncodeRecodedLevel(Allocator& allocator, ObjectRegistry& registry,
                                 const ObjectAccessContext& access, ObjectHandle level,
-                                AssetId asset, StringView use,
+                                AssetId asset, StringView use, LevelSaveConfig config,
                                 const LevelRecodePlacements* placements,
                                 LevelBodyEncodeResult& out) noexcept {
-    if (auto encoded = EncodeLevelBody(allocator, registry, registry.Types(), access, level,
-                                       LevelSaveConfig::Cooked, out);
+    if (auto encoded =
+            EncodeLevelBody(allocator, registry, registry.Types(), access, level, config, out);
         !encoded) {
         return encoded;
     }
@@ -215,6 +191,7 @@ Result<void> EncodeRecodedCell(Allocator& allocator, ObjectRegistry& registry,
     }
 
     if (auto encoded = EncodeRecodedLevel(allocator, registry, access, cell, asset, use,
+                                          LevelSaveConfig::Cooked,
                                           placements != nullptr ? &own : nullptr, part.body);
         !encoded) {
         return encoded;
@@ -264,6 +241,28 @@ Result<void> EncodeRecodedCells(Allocator& allocator, ObjectRegistry& registry,
 }
 
 } // namespace
+
+Result<void> CookRecodedPlacements(Allocator& allocator, ObjectRegistry& registry,
+                                   const ObjectAccessContext& access, ObjectHandle level,
+                                   const LevelRecodePlacements& placements) noexcept {
+    Array<InstancedStruct<>> held(allocator);
+    if (auto taken = ExchangeUnadoptedLevelPlacements(registry, access, level, held); !taken) {
+        return taken;
+    }
+
+    ErrorCode cooked = ErrorCode::None;
+    if (!held.IsEmpty()) {
+        if (auto done = placements.cook(held, placements.user); !done) {
+            cooked = done.Error();
+        }
+    }
+
+    if (auto put = ExchangeUnadoptedLevelPlacements(registry, access, level, held); !put) {
+        return put;
+    }
+
+    return cooked == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(cooked);
+}
 
 Result<void> RecodeLevelBodyCooked(
     Allocator& allocator, ObjectRegistry& registry, AssetId asset, Span<const uint8> editorBytes,
@@ -361,6 +360,14 @@ Result<void> RecodeLevelBodyCooked(
                     }
                 }
 
+                // 레벨 인스턴스의 안쪽 레벨을 합친다(WorldStreaming 3.8절).
+                if (error == ErrorCode::None && cells != nullptr && cells->embed != nullptr) {
+                    if (auto embedded = cells->embed(temporary, access, level, cells->embedUser);
+                        !embedded) {
+                        error = embedded.Error();
+                    }
+                }
+
                 // 셀 Level은 임시 Registry를 닫기 전에 놓는다.
                 Array<RootRef<Level>> cellLevels(allocator);
                 Array<ObjectHandle> allNodes(allocator);
@@ -373,8 +380,10 @@ Result<void> RecodeLevelBodyCooked(
                 }
 
                 if (error == ErrorCode::None) {
+                    const LevelSaveConfig config =
+                        cells != nullptr ? cells->config : LevelSaveConfig::Cooked;
                     if (auto encoded = EncodeRecodedLevel(allocator, temporary, access, level,
-                                                          asset, use, placements, out);
+                                                          asset, use, config, placements, out);
                         !encoded) {
                         error = encoded.Error();
                     }

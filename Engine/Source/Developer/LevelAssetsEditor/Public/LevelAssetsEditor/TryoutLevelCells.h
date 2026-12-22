@@ -43,8 +43,13 @@ struct TryoutLevelCells {
 // hooks는 packages와 같은 편집기의 표이고 Tryout이 끝날 때까지 산다. 층 에셋은 packages에서 연다
 // (저장하지 않은 편집도 보인다). 색인에 없는 층은 쿠킹처럼 없는 층으로 다루고 Warning을 남긴다.
 //
-// 오류(Error 로그): 월드 층이 아닌 에셋을 층으로 씀 TypeMismatch, 층 에셋 열기 오류, 객체 접근
-// 오류, 할당 실패. 실패하면 body.streaming은 빈다.
+// 나누는 레벨에 Embedded 레벨 인스턴스가 있으면 안쪽 레벨을 body의 본문과 native 데이터에 굽는다
+// (Docs/Design/WorldStreaming 3.8절 11). 안쪽 레벨은 packages의 레벨 에셋, 곧 마지막으로 저장한
+// 상태다. 이때 본문의 EditorOnly 객체도 여기서 빠지므로, 그 뒤 준비의 report는 세지 않는다.
+//
+// 오류(Error 로그): 월드 층이 아닌 에셋을 층으로 씀 TypeMismatch, 층 에셋 열기 오류, 안쪽 레벨을
+// 구울 수 없음(쿠킹과 같은 오류 — 낡은 저장 CorruptData, 고리·강한 참조 InvalidArgument 등), 객체
+// 접근 오류, 할당 실패. 실패하면 body.streaming은 비고 본문은 그대로다.
 //
 // 사용 예:
 //   auto encoded = EncodeLevelForTryout(allocator, edit, level, binder, body);

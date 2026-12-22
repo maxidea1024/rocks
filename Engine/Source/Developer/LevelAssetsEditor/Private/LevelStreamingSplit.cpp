@@ -1,5 +1,6 @@
 #include "LevelStreamingSplit.h"
 
+#include <ContentHashing/DeriveGuid.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/StreamingActorDescriptor.generated.h>
 #include <LevelAssets/StreamingCellLimits.h>
@@ -11,6 +12,7 @@
 #include <World/Level.generated.h>
 #include <World/LevelCellSplit.h>
 #include <World/LevelStrip.h>
+#include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 
@@ -75,11 +77,30 @@ public:
         return Result<void>::Success();
     }
 
+    // 스트리밍 행을 본문과 대조만 한다.
+    Result<void> Check() noexcept {
+        if (auto read = ReadLevel(); !read) {
+            return Forward(read.Error());
+        }
+
+        if (auto read = ReadRecords(); !read) {
+            return Forward(read.Error());
+        }
+
+        auto checked = CheckRows();
+        if (!checked) {
+            return Forward(checked.Error());
+        }
+
+        return checked;
+    }
+
 private:
     // 배치 원소 하나다.
     struct PlacementFact {
         TypeId type{};
-        // 원소의 인스턴스 Guid다. 원소가 비었거나 읽을 hook이 없으면 빈 값이다.
+        // 원소의 행 값이다(구운 배치가 아니면 인스턴스 Guid). 원소가 비었거나 읽을 hook이 없으면 빈
+        // 값이다.
         Guid instance;
     };
 
@@ -173,6 +194,21 @@ private:
         }
 
         fact.instance = instance.Value();
+        if (hook->embeddedIn == nullptr || fact.instance == Guid{}) {
+            return Result<PlacementFact>::Success(fact);
+        }
+
+        // 구운 배치는 인스턴스 Guid가 안쪽 레벨의 값 그대로라 행과 같은 식으로 감싼다(3.8절 10).
+        auto embedded = hook->embeddedIn(element);
+        if (!embedded) {
+            return Result<PlacementFact>::Failure(embedded.Error());
+        }
+
+        if (embedded.Value() != Guid{}) {
+            fact.instance =
+                DeriveGuid(World::LevelInstanceEntityDomain, embedded.Value(), fact.instance);
+        }
+
         return Result<PlacementFact>::Success(fact);
     }
 
@@ -664,6 +700,12 @@ Result<void> DescribeStreamingCell(const LevelStreamingSplitState& state, usize 
     record.blockOnSlowStreaming = state.blockingGrids[plan.grid];
     record.clientOnlyVisible = state.clientOnlyGrids[plan.grid];
     return record.layers.TryAppend(plan.layers.View());
+}
+
+Result<void> CheckStreamingRows(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                ObjectHandle level, LevelStreamingSplitState& state) noexcept {
+    level_streaming_split::LevelSplitter splitter(registry, access, level, state);
+    return splitter.Check();
 }
 
 Result<void> SplitLevelForStreaming(ObjectRegistry& registry, const ObjectAccessContext& access,

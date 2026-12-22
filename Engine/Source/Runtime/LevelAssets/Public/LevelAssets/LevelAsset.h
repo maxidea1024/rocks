@@ -5,6 +5,7 @@
 #include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <LevelAssets/LevelInstanceRow.h>
 #include <LevelAssets/LevelComponentData.h>
 #include <LevelAssets/StreamingActorDescriptor.h>
 #include <LevelAssets/StreamingCellRecord.h>
@@ -49,7 +50,7 @@ public:
         : bodyTypes(allocator), bodySubobjects(allocator), assetReferences(allocator),
 #if ROCKS_WITH_EDITOR_DATA
           editorAssetReferences(allocator), placementTypes(allocator),
-          streamingDescriptors(allocator),
+          streamingDescriptors(allocator), embeddedLevels(allocator), standaloneLevels(allocator),
 #endif
           softReferences(allocator), entityLevels(allocator), componentData(allocator),
           lightingData(allocator), streamingCells(allocator), streamingLayerTypes(allocator) {
@@ -80,6 +81,19 @@ public:
     // 레벨의 셀에 구워질 수 있다 — 3.8절). 쿠킹 패키지에는 없다. 상한은 Level::actors와 같다.
     ROCKS_PROPERTY(ReadOnly, EditorOnly, MaxElements = 1048576)
     Array<StreamingActorDescriptor> streamingDescriptors;
+    // runtimeBehavior가 Embedded인 레벨 인스턴스마다 한 행이다(entity 순·중복 없음 —
+    // Docs/Design/WorldStreaming 3.8절 7). 저장이 채운다. 쿠킹은 행의 Transform에 안쪽 레벨을 굽고,
+    // 행의 레벨은 색인 태그 Level.EmbeddedLevel이 되어 레벨 쿠킹의 대상과 키를 정한다. 배치가 펼친
+    // 레벨 인스턴스는 굽지 않으므로 들지 않는다.
+    ROCKS_PROPERTY(ReadOnly, EditorOnly, MaxElements = 1048576)
+    Array<LevelInstanceRow> embeddedLevels;
+    // 실행 때 자기 레벨을 따로 읽는 레벨 인스턴스마다 한 행이다(Docs/Design/WorldStreaming 3.10절).
+    // runtimeBehavior가 Standalone인 Actor와, 배치가 펼친 레벨 인스턴스(entity = 배치의
+    // 인스턴스 Guid라 여러 행일 수 있다)가 든다. 저장이 채운다. 쿠킹은 그 레벨을 대상에
+    // 넣고(색인 태그 Level.StandaloneLevel), 스트리밍 레벨이면 인스턴스 행의 상자를 안쪽
+    // 레벨의 크기로 바꾼다.
+    ROCKS_PROPERTY(ReadOnly, EditorOnly, MaxElements = 1048576)
+    Array<LevelInstanceRow> standaloneLevels;
 #endif
     // 스트리밍 레벨인지다(본문 WorldSettings::streaming.enabled를 저장이 옮겨 적는다 —
     // Docs/Design/WorldStreaming 2.1절 규칙 1). 로더가 본문을 해석하기 전에 본다: 스트리밍 레벨은

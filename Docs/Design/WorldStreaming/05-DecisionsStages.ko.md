@@ -51,7 +51,7 @@
 | WS4 | 기반: `EngineBlockingSection`과 실행 중 맵 이동 고침, `RequestPreparedLevel`·`FinishRequest`·셀 요청, 우선순위 바꾸기 API, 준비 시간 한도, `LevelStreamingDriver`, `LevelAdoptOptions::streamingCell` | WS3 |
 | WS5 | 런타임: World 제공자 목록, `StreamingSource`, `PlayerController` 제공자, `WorldStreamingSubsystem`(판정·정렬·예산·편입·내림·실패·재생성·끝), 측정 | WS4 |
 | WS6 | 층 상태 API·완료 질의·막고 기다리기·느린 스트리밍 판정·서버 방식·진단·Tryout | WS5 |
-| WS7 | 레벨 인스턴스 굽기(Prefab PF9d) | WS3 |
+| WS7 | 레벨 인스턴스 굽기(Prefab PF9d). WS7a: `runtimeBehavior`, 배치의 `levelInstanceGuid`와 spawn 유도(3.8절 1·9). WS7b: 색인 태그·쿠킹 대상·쿠킹 키(7). WS7c: 안쪽 레벨 합치기(2–6·8·10). WS7d: Tryout 셀(11). WS7e: `Standalone` 인스턴스의 레벨도 쿠킹 대상에 넣기(지금은 Soft 참조라 기본 설정에서 빠지고 실행 때 `NotFound`다 — PF9b부터 있던 결함)와, 그 인스턴스 행의 상자를 안쪽 레벨 행의 합으로 바꾸기(2.5절) | WS3, WS6d(나누기 코드를 함께 쓴다) |
 | WS8 | 소비자 맞춤: 셀별 navigation·조명 자료, 지형 region, `StreamingSourceComponent`, Sparks EI4e. 각 문서의 세션이 구현하고 이 문서는 셀 쪽 자리를 준다 | WS5·WS6 |
 
 ## 5.4 다른 문서 개정과 요청

@@ -72,6 +72,12 @@ Result<void> SplitLevelForStreaming(ObjectRegistry& registry, const ObjectAccess
                                     ObjectHandle level, Array<RootRef<Level>>& cells,
                                     void* user) noexcept;
 
+// state의 스트리밍 행을 level의 본문과 대조만 한다(3.1절 2 — 나누기가 하는 대조와 같다). state를
+// 바꾸지 않는다. 오류(진단은 host): 행이 본문과 다름 CorruptData(StreamingDescriptorsStale), 객체
+// 접근 오류, 할당 실패.
+Result<void> CheckStreamingRows(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                ObjectHandle level, LevelStreamingSplitState& state) noexcept;
+
 // 나눈 셀 cell의 이름과 자리를 record에 적는다. 본문과 에셋 목록은 부르는 쪽이 채운다. 오류: 할당
 // 실패.
 Result<void> DescribeStreamingCell(const LevelStreamingSplitState& state, usize cell,

@@ -9,6 +9,7 @@
 #include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabDuplicateRecord.h>
 #include <PrefabEditor/PrefabPlacementRemap.h>
+#include <World/LevelTransform.h>
 #include "PrefabOverrideEntityRemap.h"
 #include "PrefabPlacementEntities.h"
 
@@ -693,7 +694,41 @@ Result<usize> ReissueTexts(Allocator& scratch, InstancedStruct<>& element, Asset
     return RewritePrefabOverrideTextIds(scratch, placement->overrides, owner, chosen);
 }
 
-constexpr EntityRemapPlacementHook PlacementRemapHook{&Instance, &Derive, &Apply, &ReissueTexts};
+// 레벨 인스턴스 굽기다(Docs/Design/WorldStreaming 3.8절 9): instanceGuid와 파생 틀은 그대로 두어
+// spawn이 별도 Level로 편입했을 때와 같은 펼친 값을 내게 하고, 레벨 인스턴스 Guid를 적는다.
+Result<void> Embed(Allocator& scratch, InstancedStruct<>& element, const EntityRemapEmbed& embed,
+                   Span<const EntityRemap> table) noexcept {
+    PrefabPlacement* placement = element.Get<PrefabPlacement>();
+    if (placement == nullptr) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    // 이미 구운 배치는 저장 레벨에 없다(쿠커만 적는다).
+    if (placement->levelInstanceGuid != Guid{}) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto remapped = prefab_editor_detail::RemapPrefabOverrideSetEntities(
+            scratch, placement->overrides, table);
+        !remapped) {
+        return remapped;
+    }
+
+    placement->levelInstanceGuid = embed.levelInstance;
+    placement->transform = ApplyLevelTransformTo(embed.levelTransform, placement->transform,
+                                                 LevelTransformParts::All());
+    return Result<void>::Success();
+}
+
+// 구운 배치의 레벨 인스턴스다.
+Result<Guid> EmbeddedIn(const InstancedStruct<>& element) noexcept {
+    const PrefabPlacement* placement = element.Get<PrefabPlacement>();
+    return placement != nullptr ? Result<Guid>::Success(placement->levelInstanceGuid)
+                                : Result<Guid>::Failure(ErrorCode::TypeMismatch);
+}
+
+constexpr EntityRemapPlacementHook PlacementRemapHook{&Instance,     &Derive, &Apply,
+                                                      &ReissueTexts, &Embed,  &EmbeddedIn};
 
 // 걷기 쌍 정렬 차례다(from, 같으면 to).
 bool EntityPairLess(const EntityRemap& left, const EntityRemap& right) noexcept {
