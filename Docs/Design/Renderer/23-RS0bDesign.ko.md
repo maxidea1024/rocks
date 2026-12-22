@@ -205,7 +205,7 @@
       - `ScreenPacket`에 `scenes`·`removedScenes`를 싣는다. `ScreenRenderer`는 `RendererLaneScenes`를 lane 시작에 열고(못 열면 Warning 후 내장 장면), 장면 색이 나오면 그것을 tone map한다(없으면 내장 장면). 그래프 실행 뒤 장면 도우미의 handle을 lane Retire한다. 통계 `rendererSceneFrames`.
       - `ScreenHost::AttachRenderScenes(connection, caches)`: 통지를 캐시에도 넘기고, 프레임마다 캐시 Update → 연결 Update → `BuildFrame`(view = 플레이어 카메라) → `SubmitFrame` 결과로 `Commit`.
       - `EngineHost`: 엔진 서브시스템 목록에 `RenderSceneEngineSubsystem`, 렌더 lane과 텍스처 목록이 생긴 뒤 `RenderSceneCaches`·`RenderSceneConnection`을 만들어 화면·엔진 서브시스템·이미 있는 월드에 붙인다. 종료 hook은 장면 캐시를 텍스처 목록보다 먼저 끝낸다.
-      - 월드가 연결보다 먼저 생기면(엔진 초기화 뒤에 lane을 연다) `AttachConnection`이 이미 등록된 정적 메시 컴포넌트의 Render 상태를 다시 만들게 표시한다(액터마다 `RenderSceneRescanComponents` 개까지 — 넘으면 Warning).
+      - 월드가 연결보다 먼저 생기면(엔진 초기화 뒤에 lane을 연다) `AttachConnection`이 이미 등록된 정적 메시 컴포넌트의 Render 상태를 다시 만들게 표시한다(처음에는 액터마다 64개까지였고 개정 601이 제한을 없앴다 — 45.2.1절).
       - Sandbox 기본 맵: PlayerStart 앞 400 cm에 TestContent `SM_Cube`, 바닥에 `SM_Plane`(×6)을 지연 스폰으로 둔다(Static mobility라 스폰 전에 메시를 넣는다). 시험 콘텐츠 쿠킹(`--set=asset.cooked_root=<TestContent 쿠킹>`)으로 돌리면 두 인스턴스가 엔진 기본 머티리얼로 그려진다(메시 slot 머티리얼이 비어 있다). 엔진 전용 쿠킹에서는 메시 로드 Warning 뒤 내장 장면이다.
       - 확인: `--engine --window --frames 240`(TestContent 쿠킹, D3D12) 무오류, `--self-test` 전체 PASS(화면·engine host 포함), `--renderer-self-test` 장치 6개 PASS. 화면 픽셀 대조는 RS0b4e 기준 영상(사람 확인)이다.
     - **RS0b4e — 기준 영상 설계(개정 44).**

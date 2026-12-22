@@ -8,6 +8,7 @@
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Transform.h>
 #include <Core/Move.h>
+#include <Platform/Fatal.h>
 #include <RenderData/RenderTerrainDesc.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
@@ -32,6 +33,14 @@ inline constexpr int32 SendMips = 4;
 inline constexpr usize SendDeltas = 3;
 inline constexpr double SendStep = 1.0 / 60.0;
 inline constexpr uint64 SendGuidHigh = 0x7465727273656e64ull;
+
+// 시험 준비가 실패하면 멈춘다(값을 돌려주는 준비 함수는 REQUIRE를 쓸 수 없다).
+template <class Outcome>
+void SendMust(const Outcome& outcome) noexcept {
+    if (!outcome) {
+        platform::Fatal("The terrain render send test setup failed");
+    }
+}
 
 // 가짜 장면이 받은 호출의 종류다.
 enum class SendCall : uint8 {
@@ -218,7 +227,46 @@ struct SendTerrain {
     uint32 lodGroupKey = 0;
     int32 quads = SendQuads;
     Transform root = Transform::Identity();
+    AssetId material{};
 };
+
+// 주인 지형 하나와 bases마다 component 하나를 만든다. handle은 components 끝에 붙인다.
+inline ObjectHandle SendSpawn(World& world, const SendTerrain& desc, Span<const IntVec2> bases,
+                              Array<ObjectHandle>& components) noexcept {
+    auto spawned = world.SpawnActorDeferred<Terrain>();
+    SendMust(spawned);
+    const ObjectHandle actor = spawned.Value();
+    auto root = world.With<TerrainProxy>(actor, [&](TerrainProxy& proxy) noexcept {
+        proxy.terrainGuid = Guid{SendGuidHigh, desc.guidLow};
+        proxy.componentSizeQuads = desc.quads;
+        proxy.subsectionSizeQuads = desc.quads;
+        proxy.numSubsections = 1;
+        proxy.lodGroupKey = desc.lodGroupKey;
+        proxy.terrainMaterial.asset = desc.material;
+        return proxy.SceneRootHandle();
+    });
+    SendMust(root);
+    SendMust(world.With<SceneComponent>(root.Value(), [&](SceneComponent& value) noexcept {
+        return value.SetRelativeTransform(desc.root);
+    }));
+    for (const IntVec2 base : bases) {
+        auto added = world.AddComponent<TerrainComponent>(actor);
+        SendMust(added);
+        SendMust(world.With<TerrainComponent>(added.Value(), [&](TerrainComponent& value) noexcept {
+            value.sectionBase = base;
+            value.componentSizeQuads = desc.quads;
+            value.subsectionSizeQuads = desc.quads;
+            value.numSubsections = 1;
+            return value.SetRelativeTransform(Transform(
+                Quatd::Identity(), TerrainComponent::ExpectedRelativeLocation(base, IntVec2{}),
+                Vec3d::One()));
+        }));
+        SendMust(components.TryPushBack(added.Value()));
+    }
+
+    SendMust(world.FinishSpawning(actor));
+    return actor;
+}
 
 // 로그·설정 문맥·가짜 장면·편집 World다. Ready가 장면을 꽂는다(연결은 시험이 Connect로 붙인다).
 struct SendRig {
@@ -245,40 +293,7 @@ struct SendRig {
     // 주인 지형 하나와 bases마다 component 하나를 만든다. handle은 components 끝에 붙인다.
     ObjectHandle Spawn(const SendTerrain& desc, Span<const IntVec2> bases,
                        Array<ObjectHandle>& components) noexcept {
-        World& world = *fixture.world;
-        auto spawned = world.SpawnActorDeferred<Terrain>();
-        REQUIRE(spawned);
-        const ObjectHandle actor = spawned.Value();
-        auto root = world.With<TerrainProxy>(actor, [&](TerrainProxy& proxy) noexcept {
-            proxy.terrainGuid = Guid{SendGuidHigh, desc.guidLow};
-            proxy.componentSizeQuads = desc.quads;
-            proxy.subsectionSizeQuads = desc.quads;
-            proxy.numSubsections = 1;
-            proxy.lodGroupKey = desc.lodGroupKey;
-            return proxy.SceneRootHandle();
-        });
-        REQUIRE(root);
-        REQUIRE(world.With<SceneComponent>(root.Value(), [&](SceneComponent& value) noexcept {
-            return value.SetRelativeTransform(desc.root);
-        }));
-        for (const IntVec2 base : bases) {
-            auto added = world.AddComponent<TerrainComponent>(actor);
-            REQUIRE(added);
-            REQUIRE(
-                world.With<TerrainComponent>(added.Value(), [&](TerrainComponent& value) noexcept {
-                    value.sectionBase = base;
-                    value.componentSizeQuads = desc.quads;
-                    value.subsectionSizeQuads = desc.quads;
-                    value.numSubsections = 1;
-                    return value.SetRelativeTransform(Transform(
-                        Quatd::Identity(),
-                        TerrainComponent::ExpectedRelativeLocation(base, IntVec2{}), Vec3d::One()));
-                }));
-            REQUIRE(components.TryPushBack(added.Value()));
-        }
-
-        REQUIRE(world.FinishSpawning(actor));
-        return actor;
+        return SendSpawn(*fixture.world, desc, bases, components);
     }
 
     // component의 멤버 함수·값을 읽는다.
@@ -303,13 +318,13 @@ struct SendRig {
 inline SharedPtr<TerrainHeightmap> SendHeightmap(int32 columns, uint8 value = 0) noexcept {
     const IntVec2 size(SendTexels * columns, SendTexels);
     Array<uint8> chain(TerrainAllocator());
-    REQUIRE(chain.TryResize(TerrainHeightmap::MipChainByteSize(size, SendMips)));
+    SendMust(chain.TryResize(TerrainHeightmap::MipChainByteSize(size, SendMips)));
     for (uint8& texel : chain) {
         texel = value;
     }
 
     auto made = TerrainHeightmap::Create(size, SendMips, Move(chain));
-    REQUIRE(made);
+    SendMust(made);
     return Move(made.Value());
 }
 
@@ -320,7 +335,7 @@ inline TerrainHeightmapSlot SendSlot(const SharedPtr<TerrainHeightmap>& heightma
     slot.heightmap = heightmap;
     slot.texelOffset = IntVec2(SendTexels * column, 0);
     slot.localBox = Box<double>(Vec3d(0.0, 0.0, 0.0), Vec3d(SendQuads, SendQuads, top));
-    REQUIRE(slot.mipToMipMaxDeltas.TryResize(SendDeltas));
+    SendMust(slot.mipToMipMaxDeltas.TryResize(SendDeltas));
     for (float& delta : slot.mipToMipMaxDeltas) {
         delta = 0.0f;
     }
@@ -329,7 +344,7 @@ inline TerrainHeightmapSlot SendSlot(const SharedPtr<TerrainHeightmap>& heightma
 }
 
 // 두 component가 한 텍스처를 나누게 넣는다.
-inline Result<void> SendAssignPair(SendRig& rig, ObjectHandle terrain,
+inline Result<void> SendAssignPair(World& world, ObjectHandle terrain,
                                    Span<const ObjectHandle> pair,
                                    const SharedPtr<TerrainHeightmap>& heightmap) noexcept {
     TerrainHeightmapAssignment slots[2];
@@ -338,7 +353,7 @@ inline Result<void> SendAssignPair(SendRig& rig, ObjectHandle terrain,
         slots[index].slot = SendSlot(heightmap, static_cast<int32>(index));
     }
 
-    return rig.GetWorld().With<TerrainProxy>(terrain, [&](TerrainProxy& proxy) noexcept {
+    return world.With<TerrainProxy>(terrain, [&](TerrainProxy& proxy) noexcept {
         return proxy.SetHeightmaps(Span<TerrainHeightmapAssignment>(slots));
     });
 }

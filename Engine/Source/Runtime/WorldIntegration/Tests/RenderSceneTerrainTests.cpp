@@ -272,16 +272,17 @@ TEST(WorldIntegration_RenderSceneTerrainConnectionSerial) {
     for (usize index = 1; index < LateConnectionComponents; ++index) {
         auto added = rig.world->AddComponent<StaticMeshComponent>(actor);
         REQUIRE(added);
-        REQUIRE(rig.world->With<StaticMeshComponent>(
+        auto applied = rig.world->With<StaticMeshComponent>(
             added.Value(), [&](StaticMeshComponent& component) noexcept {
                 SoftObjectRef<StaticMesh> mesh(rig.allocator);
                 mesh.asset = MeshAsset;
                 StaticMeshLoadInfo info(rig.allocator);
                 info.materialSlotCount = 1;
-                REQUIRE(component.SetStaticMesh(mesh));
-                REQUIRE(info.renderSlotMaterials.TryPushBack(MaterialAsset));
-                return component.ApplyLoadedMeshInfo(MeshAsset, info);
-            }));
+                return component.SetStaticMesh(mesh).IsOk() &&
+                       info.renderSlotMaterials.TryPushBack(MaterialAsset).IsOk() &&
+                       component.ApplyLoadedMeshInfo(MeshAsset, info).IsOk();
+            });
+        REQUIRE(applied && applied.Value());
     }
 
     REQUIRE(rig.scene->AttachConnection(rig.connection.Get()));

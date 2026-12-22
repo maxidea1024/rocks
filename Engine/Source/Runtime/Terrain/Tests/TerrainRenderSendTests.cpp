@@ -17,6 +17,7 @@ namespace {
 
 constexpr uint32 SendLodGroup = 9;
 constexpr double SendTolerance = 1e-6;
+constexpr AssetId SendMaterial{Guid{0x73656e646d617400ull, 1}};
 constexpr IntVec2 SendPairBases[] = {IntVec2{0, 0}, IntVec2{SendQuads, 0}};
 
 bool SendNear(double left, double right) noexcept {
@@ -27,13 +28,13 @@ bool SendNear(double left, double right) noexcept {
 // 연결된 장면에 두 component 지형을 그린 상태까지 만든다.
 struct SendPair {
     explicit SendPair(const SendTerrain& desc = {}) noexcept : components(TerrainAllocator()) {
-        REQUIRE(rig.Ready());
+        SendMust(rig.Ready());
         rig.scene.Connect();
         terrain = rig.Spawn(desc, SendPairBases, components);
         heightmap = SendHeightmap(2);
-        REQUIRE(SendAssignPair(rig, terrain, components.View(), heightmap));
-        REQUIRE(rig.Tick());
-        REQUIRE(rig.scene.componentCount == 2 && rig.scene.textureCount == 1);
+        SendMust(SendAssignPair(rig.GetWorld(), terrain, components.View(), heightmap));
+        SendMust(rig.Tick());
+        SendMust(rig.scene.componentCount == 2 && rig.scene.textureCount == 1);
     }
 
     SendRig rig;
@@ -55,7 +56,7 @@ TEST(Terrain_RenderSendSharesOneHeightmap) {
     CHECK(rig.scene.callCount == 0 && !rig.IsSent(components[0]));
 
     const SharedPtr<TerrainHeightmap> heightmap = SendHeightmap(2);
-    REQUIRE(SendAssignPair(rig, terrain, components.View(), heightmap));
+    REQUIRE(SendAssignPair(rig.GetWorld(), terrain, components.View(), heightmap));
     REQUIRE(rig.Tick());
     CHECK(rig.scene.Count(SendCall::AddTexture) == 1 && rig.scene.textureCount == 1);
     CHECK(rig.scene.componentCount == 2 && heightmap->UserCount() == 2);
@@ -92,7 +93,7 @@ TEST(Terrain_RenderSendFollowsTheConnection) {
     Array<ObjectHandle> components(TerrainAllocator());
     const ObjectHandle terrain = rig.Spawn({}, SendPairBases, components);
     const SharedPtr<TerrainHeightmap> heightmap = SendHeightmap(2);
-    REQUIRE(SendAssignPair(rig, terrain, components.View(), heightmap));
+    REQUIRE(SendAssignPair(rig.GetWorld(), terrain, components.View(), heightmap));
     REQUIRE(rig.Tick());
     CHECK(rig.scene.callCount == 0);
 
@@ -238,16 +239,17 @@ TEST(Terrain_RenderSendUpdatesInPlace) {
     CHECK(SendNear(moved->desc.actorWorldPosition.x, 500.0));
     CHECK(SendNear(moved->desc.bounds.origin.z, 20.5));
 
+    const float distribution = moved->desc.lodOnePlusDistributionScalarSquared;
     config::ConfigContext& context = rig.settings.Context();
     REQUIRE(context.AddAssignment(config::ConfigLayer::Console, "console",
-                                  "terrain.override_lod0_screen_size", "0.8"));
+                                  "terrain.lod_distribution_scale", "2.0"));
     REQUIRE(context.Sync());
     from = rig.scene.callCount;
     REQUIRE(rig.Tick());
     CHECK(rig.scene.Count(SendCall::UpdateComponent, from) == 2);
     const SendFakeScene::Item* tuned = rig.scene.Find(SendPairBases[0]);
     REQUIRE(tuned != nullptr);
-    CHECK(SendNear(tuned->desc.lod0ScreenSizeSquared, 0.8f * 0.8f));
+    CHECK(tuned->desc.lodOnePlusDistributionScalarSquared > distribution);
     from = rig.scene.callCount;
     REQUIRE(rig.Tick());
     CHECK(rig.scene.callCount == from);
@@ -382,6 +384,101 @@ TEST(Terrain_RenderSendBounds) {
     REQUIRE(rig.GetWorld().Shutdown());
 }
 
+// 여러 자리를 함께 바꾸다 하나라도 맞지 않으면 아무것도 바뀌지 않는다.
+TEST(Terrain_RenderSendSetHeightmapsIsAtomic) {
+    SendPair pair;
+    SendRig& rig = pair.rig;
+    Array<ObjectHandle> others(TerrainAllocator());
+    SendTerrain desc;
+    desc.guidLow = 2;
+    const IntVec2 bases[] = {IntVec2{0, 0}};
+    REQUIRE(!rig.Spawn(desc, bases, others).IsNull());
+
+    const SharedPtr<TerrainHeightmap> next = SendHeightmap(2);
+    const usize from = rig.scene.callCount;
+    // 둘째 항목이 텍스처 밖이다.
+    TerrainHeightmapAssignment outside[2];
+    outside[0].component = pair.components[0];
+    outside[0].slot = SendSlot(next, 0);
+    outside[1].component = pair.components[1];
+    outside[1].slot = SendSlot(next, 2);
+    // 둘째 항목이 다른 지형의 component다.
+    TerrainHeightmapAssignment foreign[2];
+    foreign[0].component = pair.components[0];
+    foreign[0].slot = SendSlot(next, 0);
+    foreign[1].component = others[0];
+    foreign[1].slot = SendSlot(next, 1);
+    REQUIRE(rig.GetWorld().With<TerrainProxy>(pair.terrain, [&](TerrainProxy& proxy) noexcept {
+        CHECK(proxy.SetHeightmaps(Span<TerrainHeightmapAssignment>(outside)).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(proxy.SetHeightmaps(Span<TerrainHeightmapAssignment>(foreign)).Error() ==
+              ErrorCode::InvalidArgument);
+    }));
+    // 넘긴 값도 그대로다.
+    CHECK(outside[0].slot.heightmap == next && foreign[0].slot.heightmap == next);
+    for (const ObjectHandle component : pair.components) {
+        REQUIRE(rig.On(component, [&](TerrainComponent& value) noexcept {
+            CHECK(value.HeightmapSlot().heightmap == pair.heightmap);
+        }));
+    }
+
+    CHECK(rig.scene.callCount == from && next->UserCount() == 0);
+    REQUIRE(rig.GetWorld().Shutdown());
+}
+
+// 텍스처와 LOD 그룹을 함께 바꾸다 값 넣기가 실패하면 새로 잡은 것을 되돌리고 옛 것도 놓는다.
+TEST(Terrain_RenderSendSwapFailureReleasesBoth) {
+    SendTerrain desc;
+    desc.lodGroupKey = SendLodGroup;
+    SendPair pair(desc);
+    SendRig& rig = pair.rig;
+    const SharedPtr<TerrainHeightmap> next = SendHeightmap(1);
+    REQUIRE(rig.GetWorld().With<TerrainProxy>(
+        pair.terrain, [](TerrainProxy& proxy) noexcept { proxy.lodGroupKey = SendLodGroup + 1; }));
+    rig.scene.failUpdateComponent = true;
+    REQUIRE(rig.On(pair.components[0], [&](TerrainComponent& value) noexcept {
+        return value.SetHeightmapSlot(SendSlot(next, 0));
+    }));
+    CHECK(!rig.IsSent(pair.components[0]) && rig.logs.Errors() == 1);
+    CHECK(next->UserCount() == 0 && pair.heightmap->UserCount() == 1);
+    CHECK(rig.scene.textureCount == 1 && rig.scene.componentCount == 1);
+
+    // 다음 변경이 새 값으로 다시 보낸다. 새 그룹의 첫 component가 원점이다.
+    rig.scene.failUpdateComponent = false;
+    for (usize index = pair.components.Size(); index-- > 0;) {
+        REQUIRE(rig.On(pair.components[index],
+                       [](TerrainComponent& value) noexcept { value.ResendRenderValues(); }));
+    }
+
+    REQUIRE(rig.Tick());
+    const SendFakeScene::Item* first = rig.scene.Find(SendPairBases[0]);
+    const SendFakeScene::Item* second = rig.scene.Find(SendPairBases[1]);
+    REQUIRE(first != nullptr && second != nullptr);
+    CHECK(first->desc.lodGroupKey == SendLodGroup + 1);
+    CHECK(second->desc.lodGroupKey == SendLodGroup + 1);
+    CHECK(second->desc.gridCoord == IntVec2(0, 0) && first->desc.gridCoord == IntVec2(-1, 0));
+    CHECK(rig.scene.unknownHandles == 0 && rig.logs.Errors() == 1);
+    REQUIRE(rig.GetWorld().Shutdown());
+}
+
+// 렌더 연결이 없으면 콘솔 변수를 읽지 않는다: 설정 문맥이 없는 World도 자료를 받고 Tick한다
+// (읽으면 Fatal이다).
+TEST(Terrain_RenderSendWithoutConsoleSettings) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    Array<ObjectHandle> components(TerrainAllocator());
+    const ObjectHandle terrain = SendSpawn(world, {}, SendPairBases, components);
+    REQUIRE(SendAssignPair(world, terrain, components.View(), SendHeightmap(2)));
+    REQUIRE(world.Tick(SendStep));
+    REQUIRE(world.With<TerrainProxy>(
+        terrain, [](TerrainProxy& proxy) noexcept { return proxy.ResendRenderValues(); }));
+    REQUIRE(world.Tick(SendStep));
+    CHECK(logs.Errors() == 0 && logs.Warnings() == 0);
+    REQUIRE(world.Shutdown());
+}
+
 #if ROCKS_WITH_EDITOR_DATA
 // component와 proxy 필드 편집은 값만 다시 보낸다(AfterEdit).
 TEST(Terrain_RenderSendAfterFieldEdits) {
@@ -408,6 +505,13 @@ TEST(Terrain_RenderSendAfterFieldEdits) {
     CHECK(rig.scene.Find(SendPairBases[1])->desc.forcedLod == -1);
     edit(ObjectTypeIdOf<Terrain>(), pair.terrain, "maxLodLevel", 0);
     CHECK(rig.scene.Find(SendPairBases[1])->desc.lastLodIndex == 0);
+
+    // 머티리얼을 바꿔도 빼지 않고 그 자리에서 바꾼다.
+    REQUIRE(world.With<TerrainProxy>(pair.terrain, [](TerrainProxy& proxy) noexcept {
+        proxy.terrainMaterial.asset = SendMaterial;
+        return proxy.ResendRenderValues();
+    }));
+    CHECK(rig.scene.Find(SendPairBases[0])->firstMaterial == SendMaterial);
     CHECK(rig.scene.Count(SendCall::RemoveComponent, from) == 0);
     REQUIRE(world.Shutdown());
 }
