@@ -46,6 +46,7 @@
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextOverflow.h>
 
 namespace rocks::editor {
 
@@ -297,10 +298,17 @@ MeshDetailsLayout::MakeHeaderValue(Allocator& allocator, const InspectorRowUi& u
                                    layout->AddSlot();
                                }
                            }));
-    if (!line || !count || !add) {
-        return ElementResult::Failure(!line ? line.Error() : !count ? count.Error() : add.Error());
+    auto marker = ui::MakeEllipsisMarker(allocator, ui.shaper, ui.fontSize);
+    if (!line || !count || !add || !marker) {
+        return ElementResult::Failure(!line    ? line.Error()
+                                      : !count ? count.Error()
+                                      : !add   ? add.Error()
+                                               : marker.Error());
     }
 
+    // 값 칸이 좁으면 끝을 "…"로 줄인다(배열 헤더 행의 원소 수와 같다 — 넣기 버튼과 겹치지 않게).
+    count.Value()->SetEllipsisMarker(marker.Value());
+    count.Value()->SetOverflow(ui::TextOverflow::End);
     ui::StackPanel& panel = *line.Value();
     auto placed = panel.TryAddSlot(
         count.Value(), {.rule = ui::StackSizeRule::Fill, .alignment = ui::StackAlignment::Center});
