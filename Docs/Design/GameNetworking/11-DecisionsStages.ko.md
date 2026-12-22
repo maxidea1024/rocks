@@ -64,7 +64,7 @@
 | NWD54 | 매치 결과는 저장소가 매치 ID와 함께 원자적·멱등으로 반영하고, 그 뒤에 host에 답한다. 평점 갱신은 한 줄로 순서대로 처리한다 | 답 앞뒤 어느 시점에 죽어도 결과가 없어지거나 두 번 들어가지 않는다(12.10절) |
 | NWD55 | matcher의 예산은 시간이 아니라 작업 단위다. 주기의 입력은 시작 때의 요청 집합으로 고정하고 조각으로 나눠 돈다 | 기기 속도와 무관하게 출력이 같아야 순수 함수(NWD47)다. 서비스 스레드의 응답이 밀리지 않는다(12.5·13.4절) |
 | NWD56 | 재접속은 재개 토큰, 대기 시간과 파티의 복원은 `NetMatch`만 검증하는 HMAC 증명으로 한다. 직전 부팅의 것을 복구 창 안에서 한 번만 받는다 | 일회용 증명을 재접속에 다시 쓸 수 없다. 증명이 요청·구성원·재시작에 묶이지 않으면 대기 시간을 꾸밀 수 있다(12.2·13.3절) |
-| NWD57 | 클라이언트 World에 있는 복제 클래스의 instance는 `HasAuthority()`가 언제나 거짓이다(복제가 끊겨 남은 객체 포함). UE `TearOff`와 다르다 | 권한 구역을 클래스 단위로 뺀 빌드와 빼지 않은 빌드의 동작이 같아야 한다(6.14·8.6절) |
+| NWD57 | 클라이언트 World에서 `HasAuthority()`는 로컬 묶음(복제로 받지 않았고 루트 Actor와 그 component에 복제 클래스가 없는 묶음)만 참이다. 복제 클래스의 instance는 언제나 거짓이다(복제가 끊겨 남은 객체 포함). UE `TearOff`와 다르다 | 권한 구역을 클래스 단위로 뺀 빌드와 빼지 않은 빌드의 동작이 같아야 한다(6.14·8.6절) |
 | NWD58 | 예측 입력은 구성원 자리 번호가 붙은 조각의 목록이다. 묶음 구성이 바뀌어도 남은 구성원의 입력은 그대로 쓰인다 | 구성 전체를 번호 하나로 묶으면 무기를 바꿀 때마다 이동 입력까지 버려진다(9.2절) |
 | NWD59 | 접속 검증에 빌드 ID를 쓰지 않는다. 빈도 제한 값은 schema 해시에 넣지 않는다. schema 묶음은 안정 타입 ID 순으로 모은다 | 서버만 고친 빌드와 플랫폼별 빌드가 붙어야 한다. 호환은 해시가 정한다(5.2·6.2절) |
 
@@ -175,7 +175,7 @@
 | [엔진 런타임](../EngineRuntime/README.ko.md) 5장 | 누적 배율(2.5절). 엔진 런타임 44장이 `GameClock`의 `SetFixedAccumulationScale`·`SetFixedAccumulationHeld`로 설계했다 |
 | 엔진 런타임 15장 | `EngineStage`에 `NetReceive`·`NetReconcile`·`NetInterpolate`·`NetStepBegin`·`NetStepEnd`·`NetSend`(2.6절). `NetSend`는 `LevelStreaming` 뒤, `NetInterpolate`는 첫 가변 Tick 앞. 네트워크 권한 World에서는 물리 결과 반영을 고정 스텝마다(2.5절) |
 | 엔진 런타임 18장 | `NetMode::ListenServer` 삭제(NWD3), `Client` 경로(5.3절), `NetHost` 소유. 한 Engine에 GameInstance 여럿(인스턴스마다 `NetMode`·World·`NetHost`) — 플레이어 호스팅, Tryout 다중 클라이언트, `NetBot`의 `full` 방식(2.7절) |
-| 엔진 런타임 19–21장 | `ApproveJoin(const PlayerJoinInfo&)`, `NetPlayer`를 받는 `Login`, `OnPlayerDisconnected`·`OnPlayerReconnected`, `Player` 공통 기반, 클라이언트 World의 BeginPlay 시점, 월드 전환 이어받기(`SaveForTravel`·`RestoreFromTravel`), 월드 전환의 `OpenWorld` 정리에서 `Logout` 대신 `OnTravelDetach`(21.3절), 정원 설정(5.2–5.7절). 엔진 런타임 44장(네트워크 World, 2026-12-22 설계)이 받았고 그 장이 다르게 정한 것 여덟 가지는 이 문서 개정 5에 맞췄다. **추가 요청**: `GameInstance::OnMatchAssigned`와 결과 보고·보충 요청 입구(13.6절 — World가 열리기 전의 일이라 GameDirector가 아니라 GameInstance) |
+| 엔진 런타임 19–21장 | `ApproveJoin(const PlayerJoinInfo&)`, `NetPlayer`를 받는 `Login`, `OnPlayerDisconnected`·`OnPlayerReconnected`, `Player` 공통 기반(Sparks 이름 `SessionPlayer` — `ScriptName` 지정), 클라이언트 World의 BeginPlay 시점, 월드 전환 이어받기(`SaveForTravel`·`RestoreFromTravel`), 월드 전환의 `OpenWorld` 정리에서 `Logout` 대신 `OnTravelDetach`(21.3절), 정원 설정(5.2–5.7절). 엔진 런타임 44장(네트워크 World, 2026-12-22 설계)이 받았고 그 장이 다르게 정한 것 여덟 가지는 이 문서 개정 5에 맞췄다. **추가 요청**: `GameInstance::OnMatchAssigned`와 결과 보고·보충 요청 입구(13.6절 — World가 열리기 전의 일이라 GameDirector가 아니라 GameInstance) |
 | 엔진 런타임 35장 | CR28: 이동을 `NetStep` 고정 스텝 경로 하나로(9.11절) |
 | ObjectRuntime | hot 레코드의 "복제 등록됨" bit(6.4절) |
 | [변경 통지](../ChangeNotification.ko.md) 3.2절·CN-D10 | 생성 setter 끝과 중앙 쓰기 지점(Registry 참조 API, 리플렉션·경로 쓰기)에 복제 dirty hook(6.4절), `ROCKS_NET_DIRTY`, 생성 setter의 "대입 뒤" 부분(반영·통지)만 부르는 복제 적용 입구(7.11절), 재실행 중 통지를 미뤘다가 한 번 내는 입구(9.5절) |
