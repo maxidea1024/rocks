@@ -47,6 +47,10 @@ enum class NetFrameKind : uint8 {
 
 inline constexpr uint8 NetFrameKindCount = 14;
 
+// UDP와 IP 머리의 크기다. 대역을 셀 때 더한다.
+inline constexpr usize NetIpv4OverheadBytes = 28;
+inline constexpr usize NetIpv6OverheadBytes = 48;
+
 // 로그와 보고에 쓰는 snake_case 이름이다. 모르는 값은 "unknown"이다.
 ROCKS_NETTRANSPORT_API const char* NetFrameKindName(NetFrameKind kind) noexcept;
 

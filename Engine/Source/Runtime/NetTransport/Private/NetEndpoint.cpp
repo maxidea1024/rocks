@@ -445,7 +445,7 @@ void NetEndpoint::HandleTransport(const NetReceiveSlot& slot, Span<const uint8> 
         return;
     }
 
-    // 주소가 달라도 받는다. 경로를 옮기는 것은 확인한 뒤다(3.10절, NW3).
+    // 주소가 달라도 받는다. 경로를 옮기는 것은 확인한 뒤다(3.10절).
     NetConnection& connection = **found;
     if (connection.state_ != NetConnectionState::Open) {
         return;
@@ -634,6 +634,17 @@ void NetEndpoint::SendConnection(NetConnection& connection, uint64 nowNs, NetTic
     }
 
     connection.UpdateTime(nowNs, tick);
+    NetAddress target;
+    while (connection.state_ == NetConnectionState::Open) {
+        const usize byteCount =
+            connection.BuildPathPacket(nowNs, tick, lane_, NextSendBuffer(), target);
+        if (byteCount == 0) {
+            break;
+        }
+
+        CommitSend(target, byteCount);
+    }
+
     uint32 count = 0;
     bool more = true;
     while (more && count < settings_.maxPacketsPerSend &&
@@ -647,6 +658,7 @@ void NetEndpoint::SendConnection(NetConnection& connection, uint64 nowNs, NetTic
         ++count;
     }
 
+    connection.FinishSend();
     connection.stats_.Record(StatPacketPerTick, count);
 }
 
@@ -722,6 +734,10 @@ void NetEndpoint::Flush() noexcept {
     }
 
     sendCount_ = 0;
+}
+
+Result<void> NetEndpoint::TryRebind() noexcept {
+    return IsReady() ? socket_->TryRebind() : Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
 void NetEndpoint::CloseAll(NetCloseReason reason, StringView text) noexcept {

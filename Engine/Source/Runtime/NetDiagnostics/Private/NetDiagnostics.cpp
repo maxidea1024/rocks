@@ -23,6 +23,8 @@ namespace {
 
 constexpr double DiagnosticsNanosecondsPerMillisecond = 1e6;
 constexpr double DiagnosticsNanosecondsPerSecond = 1e9;
+constexpr double DiagnosticsBitsPerByte = 8.0;
+constexpr double DiagnosticsBitsPerKilobit = 1000.0;
 constexpr uint64 DiagnosticsNanosecondsPerMinute = 60'000'000'000;
 constexpr uint64 FreezeNanosecondsPerMillisecond = 1'000'000;
 // ring이 꺼진 연결을 연속 캡처할 때 잠시 켜는 크기다. tick마다 비우므로 한 tick 치면 된다.
@@ -46,6 +48,10 @@ const char* StateName(NetConnectionState state) noexcept {
 
 double Milliseconds(uint64 nanoseconds) noexcept {
     return static_cast<double>(nanoseconds) / DiagnosticsNanosecondsPerMillisecond;
+}
+
+double Kilobits(uint64 bytes) noexcept {
+    return static_cast<double>(bytes) * DiagnosticsBitsPerByte / DiagnosticsBitsPerKilobit;
 }
 
 // 10진 숫자만 받는다. 아니면 거짓이다.
@@ -342,6 +348,62 @@ NetDiagnostics::TrySetConnectionSimulation(StringView target,
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
+Result<void> NetDiagnostics::TryFailPath(StringView target) noexcept {
+    NetSimulationConditions conditions;
+    conditions.blocked = true;
+    return TrySetConnectionSimulation(target, conditions);
+}
+
+Result<void> NetDiagnostics::TryRebind(StringView endpointName) noexcept {
+    auto found = TryResolve(endpointName, false);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    return found.Value().entry->endpoint->TryRebind();
+}
+
+Result<NetOverlay> NetDiagnostics::TryMakeOverlay(StringView target) const noexcept {
+    const NetConnection* connection = nullptr;
+    uint64 nowNs = 0;
+    if (!target.IsEmpty()) {
+        auto found = TryResolve(target, true);
+        if (!found) {
+            return Result<NetOverlay>::Failure(found.Error());
+        }
+
+        connection = found.Value().connection;
+        nowNs = found.Value().entry->endpoint->NowNs();
+    }
+
+    for (usize index = 0; target.IsEmpty() && connection == nullptr && index < entries_.Size();
+         ++index) {
+        NetEndpoint& endpoint = *entries_[index]->endpoint;
+        nowNs = endpoint.NowNs();
+        endpoint.ForEachConnection([&](const NetConnection& candidate) noexcept {
+            if (connection == nullptr && candidate.State() == NetConnectionState::Open) {
+                connection = &candidate;
+            }
+        });
+    }
+
+    if (connection == nullptr) {
+        return Result<NetOverlay>::Failure(ErrorCode::NotFound);
+    }
+
+    NetOverlay overlay;
+    overlay.rttMs =
+        connection->Rtt().HasSample() ? Milliseconds(connection->Rtt().SmoothedNs()) : 0.0;
+    overlay.lossPercent = connection->LossPercent(nowNs);
+    overlay.sentKilobitsPerSecond = Kilobits(connection->SentBytesPerSecond(nowNs));
+    overlay.receivedKilobitsPerSecond = Kilobits(connection->ReceivedBytesPerSecond(nowNs));
+    overlay.sendLimitKilobitsPerSecond = Kilobits(connection->SendRate());
+    overlay.path = connection->PathKind();
+    overlay.isUnstable = connection->IsUnstable();
+    overlay.isSendLimited = connection->IsSendLimited();
+    return Result<NetOverlay>::Success(overlay);
+}
+
 const NetDiagnostics::Entry* NetDiagnostics::FindEntry(const NetEndpoint& endpoint) const noexcept {
     for (const UniquePtr<Entry>& entry : entries_) {
         if (entry->endpoint == &endpoint) {
@@ -432,13 +494,18 @@ Result<void> NetDiagnostics::DescribeConnections(StringBuilderBase& out) const n
 
             const NetStatBlock& stats = connection.Stats();
             outcome = out.TryAppendFormat(
-                "  #{} {} {} {} rtt {:.1f} ms loss {:.1f}% sent {} ({} B) recv {} ({} B){}\n",
+                "  #{} {} {} {} rtt {:.1f} ms loss {:.1f}% out {:.0f}/{:.0f} kbps in {:.0f} kbps "
+                "sent {} "
+                "({} B) recv {} ({} B){}{}\n",
                 connection.Id(), connection.RemoteAddress(), StateName(connection.State()),
                 NetPathKindName(connection.PathKind()),
                 connection.Rtt().HasSample() ? Milliseconds(connection.Rtt().SmoothedNs()) : 0.0,
-                connection.LossPercent(nowNs), stats.Total(StatPacketSent),
-                stats.Total(StatPacketSentBytes), stats.Total(StatPacketRecv),
-                stats.Total(StatPacketRecvBytes), connection.IsUnstable() ? " unstable" : "");
+                connection.LossPercent(nowNs), Kilobits(connection.SentBytesPerSecond(nowNs)),
+                Kilobits(connection.SendRate()), Kilobits(connection.ReceivedBytesPerSecond(nowNs)),
+                stats.Total(StatPacketSent), stats.Total(StatPacketSentBytes),
+                stats.Total(StatPacketRecv), stats.Total(StatPacketRecvBytes),
+                connection.IsUnstable() ? " unstable" : "",
+                connection.IsSendLimited() ? " send_limited" : "");
         });
         if (!outcome) {
             return outcome;
@@ -500,6 +567,18 @@ Result<void> NetDiagnostics::DescribeConnection(StringBuilderBase& out,
             stats.Total(StatPacketLost), stats.Total(StatPacketLate),
             stats.Total(StatPacketDuplicate), stats.Total(StatConnViolations),
             connection.Capture().Count());
+        !written) {
+        return written;
+    }
+
+    const NetReliableChannel& messages = connection.Messages();
+    if (auto written = out.TryAppendFormat(
+            "  send rate {} B/s of {}, exhausted {} passes; messages queued {} B, fragments sent "
+            "{} "
+            "resent {}, delivered {}, waiting for order {}\n",
+            connection.SendRate(), connection.MaxSendRate(), stats.Total(StatBudgetExhaustedTicks),
+            messages.QueuedBytes(), stats.Total(StatReliableSent), stats.Total(StatReliableResent),
+            stats.Total(StatReliableDelivered), messages.HeldCount());
         !written) {
         return written;
     }
