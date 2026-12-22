@@ -5,8 +5,9 @@
 
 namespace rocks {
 
-// 노드 instance data의 형식과 기본값이다(Docs/Design/StateTree 3.6절 — SRD17). 노드 클래스가
-// instance data struct를 자기 필드로 가지고 InstanceDefaults가 Of(field)를 돌려준다. 컴파일이
+// 노드 instance data나 실행 runtime data의 형식과 기본값이다(Docs/Design/StateTree 3.6·10.8절 —
+// SRD17). 노드 클래스가 그 struct를 자기 필드로 가지고 InstanceDefaults·ExecutionRuntimeDefaults가
+// Of(field)를 돌려준다. 컴파일이
 // 형식의 복사 op로 template 기본값 표에 복사한다(복사 op가 없는 형식은 컴파일 Error). 값은 노드
 // 객체 안을 가리키므로 컴파일 동안만 쓴다(보관하지 않는다).
 //
@@ -15,7 +16,7 @@ namespace rocks {
 //       return StateTreeInstanceDefaults::Of(instance);
 //   }
 struct StateTreeInstanceDefaults {
-    // instance data struct 형식이다(비면 instance data가 없다).
+    // data struct 형식이다(비면 그 data가 없다).
     TypeId type;
     const void* value = nullptr;
 

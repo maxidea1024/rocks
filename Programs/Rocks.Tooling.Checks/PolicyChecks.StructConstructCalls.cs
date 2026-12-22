@@ -25,7 +25,9 @@ public static partial class PolicyChecks
         "Core/Source/Runtime/ObjectRuntime/Private/PreparedStructElements.cpp",
         // C++ 형식의 정적 값 표(ValueOpsOf<T> — 이벤트·함수 묶기 칸).
         "Core/Source/Runtime/ObjectRuntime/Public/Object/EventOps.h",
-        "Core/Source/Runtime/ObjectRuntime/Public/Object/FunctionBinding.h"
+        "Core/Source/Runtime/ObjectRuntime/Public/Object/FunctionBinding.h",
+        // C++ 형식의 정적 값 표(ValueOpsOf<T> — 묶음 칸의 native 값, ValueSlotAccess::native).
+        "Engine/Source/Runtime/StateTree/Private/StateTreeCopyValues.cpp"
     ];
 
     private static readonly Regex DirectConstruct = Pattern("(?:\\.|->)construct\\s*\\(");

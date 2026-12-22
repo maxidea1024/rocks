@@ -1,7 +1,7 @@
 #include <Platform/Fatal.h>
 #include <StateTree/Execution/StateTreeActiveStates.h>
 
-// 활성 상태 경로다(UE FStateTreeActiveStates — Docs/Design/StateTree 4.3절).
+// 활성 상태 경로다(UE FStateTreeActiveStates — Docs/Design/StateTree 4.3·10.9절).
 namespace rocks {
 
 const StateTreeActiveState& StateTreeActiveStates::operator[](uint32 index) const noexcept {
@@ -49,7 +49,12 @@ uint32 StateTreeActiveStates::IdOfReverse(StateTreeStateHandle state) const noex
 }
 
 bool StateTreeActiveStates::Push(StateTreeActiveState state) noexcept {
-    if (num_ == StateTreeMaxActiveStates) {
+    if (frameCount_ == 0) {
+        platform::Fatal("StateTreeActiveStates::Push without a frame");
+    }
+
+    if (num_ == StateTreeMaxActivePathStates ||
+        num_ - frames_[frameCount_ - 1].statesBegin == StateTreeMaxActiveStates) {
         return false;
     }
 
@@ -64,14 +69,53 @@ void StateTreeActiveStates::Pop() noexcept {
     }
 
     --num_;
+    if (frames_[frameCount_ - 1].statesBegin == num_) {
+        --frameCount_;
+    }
 }
 
-void StateTreeActiveStates::Truncate(uint32 count) noexcept {
-    if (count > num_) {
+bool StateTreeActiveStates::PushFrame(StateTreeStateHandle rootState) noexcept {
+    if (frameCount_ == StateTreeMaxActiveFrames) {
+        return false;
+    }
+
+    frames_[frameCount_] = StateTreeActiveFrame{rootState, static_cast<uint16>(num_)};
+    ++frameCount_;
+    return true;
+}
+
+void StateTreeActiveStates::Truncate(uint32 stateCount, uint32 frameCount) noexcept {
+    if (stateCount > num_ || frameCount > frameCount_ ||
+        (frameCount != 0 && frames_[frameCount - 1].statesBegin > stateCount)) {
         platform::Fatal("StateTreeActiveStates::Truncate past the end");
     }
 
-    num_ = count;
+    num_ = stateCount;
+    frameCount_ = frameCount;
+}
+
+void StateTreeActiveStates::KeepFrames(uint32 frameCount) noexcept {
+    if (frameCount > frameCount_) {
+        platform::Fatal("StateTreeActiveStates::KeepFrames past the end");
+    }
+
+    if (frameCount != frameCount_) {
+        num_ = frames_[frameCount].statesBegin;
+        frameCount_ = frameCount;
+    }
+}
+
+uint32 StateTreeActiveStates::FrameOf(uint32 index) const noexcept {
+    if (index >= num_) {
+        platform::Fatal("StateTreeActiveStates::FrameOf index is out of range");
+    }
+
+    uint32 frame = frameCount_ - 1;
+    while (frames_[frame].statesBegin > index) {
+        --frame;
+    }
+
+    return frame;
 }
 
 } // namespace rocks

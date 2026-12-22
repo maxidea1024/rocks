@@ -1,6 +1,7 @@
 #include <Core/Text/Uri.h>
 
 #include <Base/Checked.h>
+#include <Core/Text/IpAddressText.h>
 
 namespace rocks {
 namespace {
@@ -98,30 +99,6 @@ bool ValidateComponent(const char* data, usize begin, usize end, Component compo
     return true;
 }
 
-// dec-octet: 0–255, 앞자리 0 금지(RFC 3986).
-bool ValidateIpv4(const char* data, usize begin, usize end) noexcept {
-    usize index = begin;
-    for (int part = 0; part < 4; ++part) {
-        if (part != 0) {
-            if (index >= end || data[index] != '.') {
-                return false;
-            }
-            ++index;
-        }
-        const usize start = index;
-        uint32 value = 0;
-        while (index < end && UriIsDigit(data[index]) && index - start < 3) {
-            value = value * 10 + static_cast<uint32>(data[index] - '0');
-            ++index;
-        }
-        const usize digits = index - start;
-        if (digits == 0 || value > 255 || (digits > 1 && data[start] == '0')) {
-            return false;
-        }
-    }
-    return index == end;
-}
-
 // IPv6address 또는 IPvFuture(대괄호 안 내용).
 bool ValidateIpLiteral(const char* data, usize begin, usize end) noexcept {
     if (begin < end && (data[begin] == 'v' || data[begin] == 'V')) {
@@ -145,59 +122,7 @@ bool ValidateIpLiteral(const char* data, usize begin, usize end) noexcept {
         }
         return true;
     }
-    usize index = begin;
-    bool compressed = false;
-    uint32 pieces = 0;
-    if (end - begin >= 2 && data[begin] == ':' && data[begin + 1] == ':') {
-        compressed = true;
-        index = begin + 2;
-    } else if (begin < end && data[begin] == ':') {
-        return false;
-    }
-    while (index < end) {
-        usize tokenEnd = index;
-        bool dotted = false;
-        while (tokenEnd < end && data[tokenEnd] != ':') {
-            dotted = dotted || data[tokenEnd] == '.';
-            ++tokenEnd;
-        }
-        if (dotted) {
-            // 끝의 IPv4 표기는 16-bit 조각 두 개에 해당한다.
-            if (tokenEnd != end || !ValidateIpv4(data, index, tokenEnd)) {
-                return false;
-            }
-            pieces += 2;
-            index = end;
-            break;
-        }
-        const usize digits = tokenEnd - index;
-        if (digits == 0 || digits > 4) {
-            return false;
-        }
-        for (usize position = index; position < tokenEnd; ++position) {
-            if (UriHexValue(data[position]) < 0) {
-                return false;
-            }
-        }
-        ++pieces;
-        if (tokenEnd == end) {
-            index = end;
-            break;
-        }
-        if (tokenEnd + 1 < end && data[tokenEnd + 1] == ':') {
-            if (compressed) {
-                return false; // "::"는 한 번만 허용한다.
-            }
-            compressed = true;
-            index = tokenEnd + 2;
-        } else {
-            index = tokenEnd + 1;
-            if (index == end) {
-                return false; // 끝의 단일 ':'
-            }
-        }
-    }
-    return compressed ? pieces <= 7 : pieces == 8;
+    return TryParseIpv6Text(StringView(data + begin, end - begin)).IsOk();
 }
 
 bool ParseAuthority(const char* data, usize begin, usize end, UriView& uri) noexcept {

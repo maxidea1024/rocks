@@ -1,0 +1,423 @@
+#include "PlumeAllocator.h"
+#include "PlumeLog.h"
+
+#include <Core/Math/Float16.h>
+#include <Platform/Fatal.h>
+#include <Platform/Memory.h>
+#include <Plume/ParticleBuffer.h>
+#include <Plume/PlumeCompiledSystemData.h>
+#include <Plume/PlumeEngineConstants.h>
+#include <Plume/PlumeParameterStore.h>
+#include <Plume/PlumeScriptInputPlan.h>
+#include <Plume/PlumeTypeRegistry.h>
+
+// 스크립트 입력 채우기 계획이다(Docs/Design/Plume/08-Simulation/08.16-Pu5bSimulationCore.ko.md
+// 8.16.5절).
+namespace rocks {
+
+namespace {
+
+// uniform 성분 하나의 byte 수다.
+constexpr usize ComponentBytes = sizeof(uint32);
+
+// 타입 layout의 성분 수(float + int32 + half)다. layout이 없거나 데이터셋 타입이 아니면 없다.
+const PlumeTypeLayout* SlotLayout(PlumeTypeId type) noexcept {
+    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
+    return layout != nullptr && layout->IsDataSetType() ? layout : nullptr;
+}
+
+uint32 LayoutComponents(const PlumeTypeLayout& layout) noexcept {
+    return static_cast<uint32>(layout.floatOffsets.Size() + layout.int32Offsets.Size() +
+                               layout.halfOffsets.Size());
+}
+
+bool IsRunEngineValue(PlumeEngineValue value) noexcept {
+    return value == PlumeEngineValue::ExecutionCount ||
+           value == PlumeEngineValue::EmitterTotalSpawnedParticles ||
+           value == PlumeEngineValue::EmitterSpawnGroup;
+}
+
+// 값 byte의 offset에서 4 byte를 읽는다. 범위 밖이면 0이다.
+uint32 ReadWord(Span<const uint8> bytes, usize offset) noexcept {
+    uint32 bits = 0;
+    if (offset + ComponentBytes <= bytes.Size()) {
+        platform::MemoryCopy(&bits, bytes.Data() + offset, ComponentBytes);
+    }
+
+    return bits;
+}
+
+// 저장소 값 byte의 성분 하나다(float → int32 → half 차례, half는 float32로 넓힘).
+uint32 StoreComponentBits(const PlumeTypeLayout& layout, Span<const uint8> bytes,
+                          uint32 component) noexcept {
+    const usize floats = layout.floatOffsets.Size();
+    const usize ints = layout.int32Offsets.Size();
+    if (component < floats) {
+        return ReadWord(bytes, layout.floatOffsets[component]);
+    }
+
+    if (component < floats + ints) {
+        return ReadWord(bytes, layout.int32Offsets[component - floats]);
+    }
+
+    const usize half = component - floats - ints;
+    if (half >= layout.halfOffsets.Size()) {
+        return 0u;
+    }
+
+    const usize offset = layout.halfOffsets[half];
+    if (offset + sizeof(uint16) > bytes.Size()) {
+        return 0u;
+    }
+
+    uint16 halfBits = 0;
+    platform::MemoryCopy(&halfBits, bytes.Data() + offset, sizeof(halfBits));
+    return platform::BitCast<uint32>(Float16::FromBits(halfBits).ToFloat());
+}
+
+// 인스턴스 데이터셋 행의 성분 하나다(float → int32 → half 차례).
+uint32 InstanceComponentBits(const PlumeDataSetVariable& variable,
+                             const PlumeScriptInputSources& sources, uint32 component) noexcept {
+    const ParticleBuffer* buffer = sources.instances;
+    if (buffer == nullptr || sources.instanceRow < 0 ||
+        sources.instanceRow >= buffer->InstanceCount()) {
+        return 0u;
+    }
+
+    // 인스턴스 layout이 아닌 버퍼(열이 모자람)는 호출 결함이다.
+    if (variable.floatStart + variable.floatCount > buffer->FloatColumns().Size() ||
+        variable.int32Start + variable.int32Count > buffer->Int32Columns().Size() ||
+        variable.halfStart + variable.halfCount > buffer->HalfColumns().Size()) {
+        platform::Fatal("Plume input plan instance buffer does not match the instance layout");
+    }
+
+    const usize row = static_cast<usize>(sources.instanceRow);
+    if (component < variable.floatCount) {
+        return platform::BitCast<uint32>(
+            buffer->FloatComponent(variable.floatStart + component)[row]);
+    }
+
+    if (component < variable.floatCount + variable.int32Count) {
+        return static_cast<uint32>(
+            buffer->Int32Component(variable.int32Start + component - variable.floatCount)[row]);
+    }
+
+    const uint32 half = component - variable.floatCount - variable.int32Count;
+    if (half >= variable.halfCount) {
+        return 0u;
+    }
+
+    const uint16 halfBits = buffer->HalfComponent(variable.halfStart + half)[row];
+    return platform::BitCast<uint32>(Float16::FromBits(halfBits).ToFloat());
+}
+
+// User 값 성분이다. 없거나 타입이 다르면 0이고 인스턴스마다 이름 하나에 경고 한 번이다.
+uint32 UserComponentBits(const PlumeScriptInputItem& item, const PlumeCompiledSystemData* data,
+                         const PlumeScriptInputSources& sources, uint32 component) noexcept {
+    const usize index = static_cast<usize>(item.index);
+    const int32 storeIndex = index < sources.userIndices.Size() ? sources.userIndices[index] : -1;
+    const PlumeParameterStore* users = sources.users;
+    const bool found = users != nullptr && storeIndex >= 0 && storeIndex < users->Count();
+    const bool typeMatches = found && users->TypeAt(storeIndex) == item.type;
+    const PlumeTypeLayout* layout = SlotLayout(item.type);
+    if (typeMatches && layout != nullptr) {
+        return StoreComponentBits(*layout, users->ValueAt(storeIndex), component);
+    }
+
+    if (index < sources.userWarnings.Size() && sources.userWarnings[index] == PlumeUserNotWarned) {
+        sources.userWarnings[index] = PlumeUserWarned;
+        const StringView name = data != nullptr && index < data->userNames.Size()
+                                    ? data->userNames[index].View()
+                                    : StringView("?");
+        if (found) {
+            Log::Warning(LogPlume, "User parameter {Name} has a different type; using 0", name);
+        } else {
+            Log::Warning(LogPlume, "User parameter {Name} is missing; using 0", name);
+        }
+    }
+
+    return 0u;
+}
+
+} // namespace
+
+PlumeScriptInputPlan::PlumeScriptInputPlan() noexcept
+    : uniforms_(detail::PlumeAllocator()), parameters_(detail::PlumeAllocator()),
+      runUniforms_(detail::PlumeAllocator()), parameterColumns_(detail::PlumeAllocator()) {
+}
+
+Result<PlumeScriptInputPlan> PlumeScriptInputPlan::Build(const PlumeCompiledScriptData& script,
+                                                         const PlumeCompiledSystemData& data,
+                                                         int32 scriptEmitter) noexcept {
+    using PlanResult = Result<PlumeScriptInputPlan>;
+    PlumeScriptInputPlan plan;
+    plan.uniformCount_ = script.stats.uniformCount;
+    plan.systemStage_ = scriptEmitter < 0;
+    plan.data_ = &data;
+    const Span<const PlumeEngineConstant> constants = PlumeEngineConstants();
+    for (const PlumeCompiledUniformData& uniform : script.uniforms) {
+        if (uniform.firstSlot > plan.uniformCount_ ||
+            uniform.slotCount > plan.uniformCount_ - uniform.firstSlot) {
+            return PlanResult::Failure(ErrorCode::CorruptData);
+        }
+
+        PlumeScriptInputItem item;
+        item.kind = uniform.source.kind;
+        item.first = uniform.firstSlot;
+        item.count = uniform.slotCount;
+        item.index = uniform.source.index;
+        item.emitter = uniform.source.emitter >= 0 ? uniform.source.emitter : scriptEmitter;
+        item.type = uniform.type;
+        const usize index = static_cast<usize>(uniform.source.index);
+        const bool indexed = uniform.source.index >= 0;
+        switch (item.kind) {
+        case PlumeUniformSourceKind::InstanceAttribute: {
+            if (!indexed || uniform.source.index >= data.instanceLayout.VariableCount()) {
+                return PlanResult::Failure(ErrorCode::CorruptData);
+            }
+
+            const PlumeDataSetVariable variable =
+                data.instanceLayout.Variable(uniform.source.index);
+            if (variable.floatCount + variable.int32Count + variable.halfCount !=
+                uniform.slotCount) {
+                return PlanResult::Failure(ErrorCode::CorruptData);
+            }
+
+            break;
+        }
+        case PlumeUniformSourceKind::Engine: {
+            if (!indexed || index >= constants.Size()) {
+                return PlanResult::Failure(ErrorCode::CorruptData);
+            }
+
+            auto value = PlumeFindEngineValue(constants[index].name);
+            if (!value) {
+                return PlanResult::Failure(ErrorCode::Unsupported);
+            }
+
+            item.engineValue = value.Value();
+            if (IsRunEngineValue(item.engineValue) &&
+                !plan.runUniforms_.TryPushBack(static_cast<uint32>(plan.uniforms_.Size()))) {
+                return PlanResult::Failure(ErrorCode::OutOfMemory);
+            }
+
+            break;
+        }
+        case PlumeUniformSourceKind::User: {
+            if (!indexed || index >= data.userNames.Size()) {
+                return PlanResult::Failure(ErrorCode::CorruptData);
+            }
+
+            const PlumeTypeLayout* layout = SlotLayout(uniform.type);
+            if (layout == nullptr || LayoutComponents(*layout) != uniform.slotCount) {
+                return PlanResult::Failure(ErrorCode::TypeMismatch);
+            }
+
+            break;
+        }
+        case PlumeUniformSourceKind::LiveConstant:
+            if (!indexed || index >= data.liveConstants.Size() ||
+                data.liveConstants[index].value.Size() != uniform.slotCount * ComponentBytes) {
+                return PlanResult::Failure(ErrorCode::CorruptData);
+            }
+
+            break;
+        case PlumeUniformSourceKind::Unbound:
+            break;
+        default:
+            return PlanResult::Failure(ErrorCode::CorruptData);
+        }
+
+        if (!plan.uniforms_.TryPushBack(item)) {
+            return PlanResult::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    if (script.parameters.Size() != static_cast<usize>(script.parameterLayout.VariableCount())) {
+        return PlanResult::Failure(ErrorCode::CorruptData);
+    }
+
+    for (usize parameterIndex = 0; parameterIndex < script.parameters.Size(); ++parameterIndex) {
+        const PlumeCompiledParameterData& parameter = script.parameters[parameterIndex];
+        PlumeDataSetVariable column =
+            script.parameterLayout.Variable(static_cast<int32>(parameterIndex));
+        column.name = StringView();
+        if (column.halfCount != 0) {
+            return PlanResult::Failure(ErrorCode::CorruptData);
+        }
+
+        PlumeScriptInputItem item;
+        item.kind = parameter.source.kind;
+        item.first = static_cast<uint32>(parameterIndex);
+        item.count = column.floatCount + column.int32Count;
+        item.index = parameter.source.index;
+        item.emitter = parameter.source.emitter >= 0 ? parameter.source.emitter : scriptEmitter;
+        item.type = parameter.type;
+        const usize index = static_cast<usize>(parameter.source.index);
+        const bool indexed = parameter.source.index >= 0;
+        switch (item.kind) {
+        case PlumeUniformSourceKind::Engine: {
+            if (!indexed || index >= constants.Size()) {
+                return PlanResult::Failure(ErrorCode::CorruptData);
+            }
+
+            auto value = PlumeFindEngineValue(constants[index].name);
+            if (!value) {
+                return PlanResult::Failure(ErrorCode::Unsupported);
+            }
+
+            item.engineValue = value.Value();
+            break;
+        }
+        case PlumeUniformSourceKind::User: {
+            if (!indexed || index >= data.userNames.Size()) {
+                return PlanResult::Failure(ErrorCode::CorruptData);
+            }
+
+            const PlumeTypeLayout* layout = SlotLayout(parameter.type);
+            if (layout == nullptr || !layout->halfOffsets.IsEmpty() ||
+                LayoutComponents(*layout) != item.count) {
+                return PlanResult::Failure(ErrorCode::TypeMismatch);
+            }
+
+            break;
+        }
+        case PlumeUniformSourceKind::Unbound:
+            break;
+        default:
+            return PlanResult::Failure(ErrorCode::CorruptData);
+        }
+
+        if (!plan.parameters_.TryPushBack(item) || !plan.parameterColumns_.TryPushBack(column)) {
+            return PlanResult::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return PlanResult::Success(Move(plan));
+}
+
+void PlumeScriptInputPlan::FillConstants(Span<uint32> uniforms) const noexcept {
+    if (uniforms.Size() < uniformCount_) {
+        platform::Fatal("Plume input plan uniform span is too small");
+    }
+
+    for (const PlumeScriptInputItem& item : uniforms_) {
+        if (item.kind != PlumeUniformSourceKind::LiveConstant) {
+            continue;
+        }
+
+        const Span<const uint8> value =
+            data_->liveConstants[static_cast<usize>(item.index)].value.View();
+        for (uint32 component = 0; component < item.count; ++component) {
+            uniforms[item.first + component] = ReadWord(value, component * ComponentBytes);
+        }
+    }
+}
+
+void PlumeScriptInputPlan::FillUniforms(Span<uint32> uniforms,
+                                        const PlumeScriptInputSources& sources) const noexcept {
+    if (uniforms.Size() < uniformCount_) {
+        platform::Fatal("Plume input plan uniform span is too small");
+    }
+
+    for (const PlumeScriptInputItem& item : uniforms_) {
+        if (item.kind == PlumeUniformSourceKind::LiveConstant) {
+            continue;
+        }
+
+        const PlumeEngineValueContext context{sources.frame, item.emitter, systemStage_};
+        const PlumeDataSetVariable variable = item.kind == PlumeUniformSourceKind::InstanceAttribute
+                                                  ? data_->instanceLayout.Variable(item.index)
+                                                  : PlumeDataSetVariable{};
+        for (uint32 component = 0; component < item.count; ++component) {
+            uint32 bits = 0;
+            switch (item.kind) {
+            case PlumeUniformSourceKind::InstanceAttribute:
+                bits = InstanceComponentBits(variable, sources, component);
+                break;
+            case PlumeUniformSourceKind::Engine:
+                bits = PlumeEngineValueBits(item.engineValue, context, component);
+                break;
+            case PlumeUniformSourceKind::User:
+                bits = UserComponentBits(item, data_, sources, component);
+                break;
+            default:
+                break;
+            }
+
+            uniforms[item.first + component] = bits;
+        }
+    }
+}
+
+void PlumeScriptInputPlan::RefillRunUniforms(Span<uint32> uniforms,
+                                             const PlumeEngineFrame& frame) const noexcept {
+    if (uniforms.Size() < uniformCount_) {
+        platform::Fatal("Plume input plan uniform span is too small");
+    }
+
+    for (const uint32 itemIndex : runUniforms_) {
+        const PlumeScriptInputItem& item = uniforms_[itemIndex];
+        const PlumeEngineValueContext context{&frame, item.emitter, systemStage_};
+        for (uint32 component = 0; component < item.count; ++component) {
+            uniforms[item.first + component] =
+                PlumeEngineValueBits(item.engineValue, context, component);
+        }
+    }
+}
+
+void PlumeScriptInputPlan::FillParameterRow(Span<float* const> floatColumns,
+                                            Span<int32* const> int32Columns, usize row,
+                                            const PlumeScriptInputSources& sources) const noexcept {
+    for (usize index = 0; index < parameters_.Size(); ++index) {
+        const PlumeScriptInputItem& item = parameters_[index];
+        const PlumeDataSetVariable& column = parameterColumns_[index];
+        if (column.floatStart + column.floatCount > floatColumns.Size() ||
+            column.int32Start + column.int32Count > int32Columns.Size()) {
+            platform::Fatal("Plume input plan parameter columns are too few");
+        }
+
+        const PlumeEngineValueContext context{sources.frame, item.emitter, systemStage_};
+        for (uint32 component = 0; component < item.count; ++component) {
+            uint32 bits = 0;
+            if (item.kind == PlumeUniformSourceKind::Engine) {
+                bits = PlumeEngineValueBits(item.engineValue, context, component);
+            } else if (item.kind == PlumeUniformSourceKind::User) {
+                bits = UserComponentBits(item, data_, sources, component);
+            }
+
+            if (component < column.floatCount) {
+                floatColumns[column.floatStart + component][row] = platform::BitCast<float>(bits);
+            } else {
+                int32Columns[column.int32Start + component - column.floatCount][row] =
+                    static_cast<int32>(bits);
+            }
+        }
+    }
+}
+
+uint32 PlumeScriptInputPlan::UniformCount() const noexcept {
+    return uniformCount_;
+}
+
+Span<const PlumeScriptInputItem> PlumeScriptInputPlan::Uniforms() const noexcept {
+    return uniforms_.View();
+}
+
+Span<const PlumeScriptInputItem> PlumeScriptInputPlan::Parameters() const noexcept {
+    return parameters_.View();
+}
+
+void PlumeResolveUserIndices(const PlumeCompiledSystemData& data, const PlumeParameterStore& users,
+                             Span<int32> out) noexcept {
+    if (out.Size() != data.userNames.Size()) {
+        platform::Fatal("Plume user index span differs from the user name count");
+    }
+
+    for (usize index = 0; index < out.Size(); ++index) {
+        auto found = users.FindIndex(data.userNames[index].View());
+        out[index] = found ? found.Value() : -1;
+    }
+}
+
+} // namespace rocks
