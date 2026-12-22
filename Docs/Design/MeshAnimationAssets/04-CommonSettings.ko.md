@@ -49,6 +49,11 @@ struct MeshMaterialSlot {                                            // 참조 s
 
 `disabled`(기본 거짓)는 스킨 메시 섹션을 그리지 않는 표시다(UE `FSkelMeshSourceSectionUserData::bDisabled` — 천 "Remove From Mesh", [MeshEditor](../MeshEditor/03-Clothing.ko.md) MXC15). UE 정적 메시에는 없는 값이라 정적 메시 Details는 숨긴다(MeshEditor MX2). 빌드는 바꾸지 않고(삼각형·충돌·천 매핑 그대로) 쿠킹 섹션에 옮긴다. 렌더러가 건너뛰는 것은 MeshEditor 요청 MXR6이다. **LOD 0 대체로 물려받지 않는다**: 다른 다섯 값은 (lod, 섹션) 항목이 없으면 LOD 0 항목을 쓰지만(5.5.2절 6), `disabled`는 UE처럼 LOD마다라 대체 항목을 쓸 때 거짓이다.
 
+스킨 메시 섹션 값 셋(개정 36 — MeshEditor MX2b2a, UE `FSkelMeshSourceSectionUserData`)도 둔다. 정적 메시에는 없는 값이라 정적 메시 Details는 보이지 않는다.
+
+- `generateUpToLodIndex`(int32, 기본 -1): 축소로 만드는 LOD가 이 섹션을 쓰는 마지막 LOD 번호다. -1은 제한 없음이다. 스킨 메시 축소기가 읽는다(축소기가 생길 때). LOD 0 대체로 물려받지 않는다(-1). 쿠킹 결과를 바꾸지 않으므로 쿠킹 섹션·쿠킹 키에 넣지 않는다.
+- `recomputeTangent`(기본 거짓)·`recomputeTangentsVertexMaskChannel`(`SkinVertexColorChannel` — Red 0, Green 1, Blue 2, None 3, 기본 None): skinning 뒤 접선을 다시 구할지와 섞는 정점 색 채널이다. LOD 0 대체로 물려받는다. 쿠킹 섹션과 쿠킹 키에 넣는다(**보존** — 소비자는 렌더 skin cache, MeshEditor MXR11). 쿠킹 섹션 항목은 채널 1 byte에 담는다: 0 = 끔, 1 = 마스크 없음, 2–4 = Red·Green·Blue(UE 콤보 순서). 그 밖의 값은 CorruptData다. 너겟 머리 형식을 하나 올린다(정적·스킨 모두 — TestContent 재쿠킹).
+
 ### 4.5 소켓 `MeshSocket`
 
 `name`, `relativeLocation Vec3d`, `relativeRotation Rotator<double>`, `relativeScale Vec3d`, `tag String`. UE `UStaticMeshSocket`(StaticMeshSocket.h:26-38)은 UObject지만 Rocks는 값 구조체 배열로 둔다. 소켓마다 하위 객체 정체성이 필요하지 않기 때문이다. 미리보기 메시는 에디터 UI 범위라 넣지 않는다.

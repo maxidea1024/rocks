@@ -44,6 +44,8 @@
 | MXR7 | Strata(18장 편집 명령) | 함수 편집 명령 `EditFields`(UE `FScopedTransaction` + `Modify` + 직접 쓰기): 고칠 최상위 필드를 밝히고 쓰기 함수로 고친다(undo 하나). 섹션 정보 테이블 항목 넣기(MX2b — `MeshSectionInfoEntry::lod`·`section`은 DisplayOnly라 `SetProperty`로 쓰지 못함), 천 묶기·풀기(MX4), LOD 적용(MX2c), 칠하기 한 획(MX6)이 쓴다. **물리 세션이 18장 개정 24(ST4d6)으로 구현**(Strata 확인) | MX2b |
 | MXR8 | Strata(29장 Inspector) | 공개 에셋 칸 `InspectorObjectEntryBox`(UE `SObjectPropertyEntryBox` — 지금 값 getter·바뀜 콜백·허용 타입·비우기·아래 줄 요소), 에셋 메뉴 값 연결 분리(`FieldHandle`·delegate), 배치 UI 재료 `InspectorLayoutBuilder::RowUi()`. 세부 8.9절. **물리 세션이 29장 ST6d5로 개정·구현**(구현 전 diff를 Strata에 보임) | MX2b1 |
 | MXR9 | Strata(29장 Inspector) | 사용자 정의 범주·묶음의 필드 경로 행(UE `GetChildHandle` + `AddPropertyRow` — LOD Info·빌드·축소 묶음). MX2b3 시작 때 29장 개정안으로 적는다 | MX2b3 |
+| MXR10 | Strata(29장 Inspector) | 범주 머리 오른쪽 내용(UE `HeaderContent`), 사용자 정의 행 문맥 메뉴 항목(UE `AddCustomContextMenuAction`), 사용자 정의 묶음 머리 복사·붙여넣기(UE 머리 행 `CopyAction`·`PasteAction`). **물리 세션이 29장 ST6d6으로 개정·구현**(구현 전 diff를 Strata에 보임) | MX2b2a |
+| MXR11 | 렌더(Renderer 38장 skin cache 후속) | 쿠킹 섹션 `recomputeTangent`·`recomputeTangentsVertexMaskChannel`을 읽어 skinning 뒤 접선 다시 구하기(UE `RecomputeTangentsPerTrianglePass`). skin cache를 만들 때 함께 한다(급하지 않음) | — |
 | MXR6 | 렌더 | 쿠킹 `MeshRenderSection::disabled`(MXC15) 섹션을 그리지 않기(정적·스킨 공통 렌더 섹션 — 그림자·hit proxy 포함) | MX5 |
 
 ### 4.4 시험

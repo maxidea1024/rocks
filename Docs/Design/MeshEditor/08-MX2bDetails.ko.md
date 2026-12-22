@@ -7,7 +7,7 @@ MX2b는 7.3절 방향의 구현이다. UE 근거는 `ED/Persona/Private/PersonaM
 | 단계 | 내용 | 선행 | 검증 |
 |---|---|---|---|
 | MX2b1 | Details 상태 객체(8.2절), 범주 순서, Material Slots 범주(8.3절), MeshTools 공개 섹션 함수(8.5절) | MX2a, MXR7, MXR8 | EditorTests, self-test 캡처 |
-| MX2b2 | LOD n 범주와 섹션 행(8.6절): 머티리얼 슬롯 콤보, 섹션 플래그 체크, Disabled 표시, 스킨 메시 Generate Up To·Recompute Tangents(데이터 먼저) | MX2b1 | EditorTests, self-test 캡처 |
+| MX2b2 | LOD n 범주와 섹션 행(8.6절): **MX2b2a** 섹션 값 셋(MeshAnimationAssets 개정 36)·Inspector 보강(MXR10 — Strata 29장 ST6d6), **MX2b2b** 범주 머리 글, 머티리얼 슬롯 콤보, 섹션 플래그 체크, Disabled 표시, Generate Up To·Recompute Tangents, 복사·붙여넣기 | MX2b1 | EditorTests, self-test 캡처 |
 | MX2b3 | LOD Picker 범주, LOD n 범주의 LOD Info·빌드·축소 묶음(필드 경로 행 — 요청 MXR9), 정적 메시 LOD Settings 범주 | MX2b2 | EditorTests, self-test 캡처 |
 | MX2b4 | 머티리얼 행의 텍스처 메뉴(UE `bShowUsedTextures` — ML 216행 콤보) | MX2b1 | EditorTests |
 
@@ -163,21 +163,51 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
 
 ### 8.6 MX2b2 — LOD n 범주와 섹션 행
 
-UE 사실은 지금까지 읽은 것이다. 세부 표(행 순서·툴팁·`IsEnabled` 조건)는 MX2b2 시작 때 이 절에 채운다.
+두 묶음으로 한다. **MX2b2a**는 데이터(아래 6)와 Inspector 보강(요청 MXR10 — Strata 29장 ST6d6)이고, **MX2b2b**는 범주와 섹션 행이다. 줄 번호는 UE 5.8이다(P = `PersonaMeshDetails.cpp`, S = `StaticMeshEditorTools.cpp`, PCH = `PropertyCustomizationHelpers.cpp`).
 
-1. **범주**: UE 이름은 `LOD{n}`이고 우선순위는 Important다. 범주 머리 오른쪽에 가져옴 여부 글이 기울임꼴로 붙는다(P `GetLODImportedText`, `HeaderContent`).
-2. **섹션 목록**(UE `FSectionList` — PCH): 머리 "Sections"(스킨 메시는 접기 없음), 섹션이 없으면 "No Sections" 행, 섹션 행마다 복사·붙여넣기와 Enable·Disable 문맥 메뉴가 있다.
-3. **섹션 행 이름 칸**: "Section {SectionIndex}"이고, 섹션이 꺼져 있으면 "Disabled" 글이 붙는다(P 5619행 — 툴팁 "The section will not be rendered."). 스킨 메시 LOD 0에는 Generate Up To 체크·값이 있다(P 5577행).
-4. **섹션 행 값 칸**: 머티리얼 칸 모양(읽기 전용 — 고르기 없음)과 "Material Slot" 콤보(슬롯 이름 목록, 천에 묶인 섹션이면 끔)다. 그 아래에 종류별 칸이 있다.
-   - 스킨 메시(P 5626행 아래): Clothing 콤보(MX4), Recompute Tangents 콤보, "Cast Shadows", "Visible In RayTracing".
-   - 정적 메시(S 2331행): "Enable Collision"(충돌 켜짐일 때만), "Cast Shadow", "Visible In Ray Tracing", "Affect Distance Field Lighting", "Force Opaque".
-5. **쓰기**: 섹션 플래그는 `SetSectionInfo`로 `sectionInfo`에 쓴다. 슬롯은 종류마다 다르다.
-   - 정적 메시: `sectionInfo` 항목의 `materialIndex`(S 2250행 — "Staticmesh editor: Section material slot changed").
-   - 스킨 메시: 그 LOD `lodMaterialMap[section]`이다(P 6615행). 기본 슬롯(덮어쓰기 없는 `ResolveSectionSlots` 값)과 같으면 -1로 두고, 다르면 배열을 -1로 늘려 쓴다. 제목은 "Persona editor: Section material slot changed"다.
-   - 제목: 정적 메시는 "Staticmesh editor: Set … For section"·"Clear … For section"(S 2414–2555행), 스킨 메시는 "Persona editor: Set Shadow Casting For Section"·"Clear …"·"Set Visible In RayTracing For Section"이다.
-6. **데이터 먼저**: 스킨 메시 Generate Up To(UE `FSkelMeshSection::GenerateUpToLodIndex`)와 Recompute Tangents(UE `ESkinVertexColorChannel`·`bRecomputeTangent`)는 지금 Rocks 섹션 데이터에 없다.
-   - MX2b2에서 MeshAnimationAssets 개정으로 `MeshSectionInfo`에 칸을 더하고 쿠킹 키에 넣는다.
-   - 효과의 몫: Generate Up To는 LOD 생성(축소)이 그 LOD보다 낮은 품질 LOD에서 섹션을 빼는 것이고 MeshTools다. Recompute Tangents는 실행 중 스킨 캐시가 접선을 다시 구하는 것이고 렌더 몫이다(MX2b2 시작 때 요청 번호를 정한다).
+1. **범주**: 이름 `LOD{n}`, 표시 "LOD {n}", 우선순위 Important다(P 150행, S 3993행). 원본 LOD마다 하나다.
+   - 머리 오른쪽 글(기울임꼴): 스킨 메시는 "[inline reduced]"(생성 LOD이고 원본이 있음)·"[generated]"(생성 LOD이고 원본이 없음)다(P 4640행). 정적 메시는 생성 LOD면 "[generated]"다(S 3997행). 생성 LOD 판정은 Mesh 모듈의 공용 함수(`StaticMeshSourceLod.h`·`SkeletalMeshSourceLod.h`)다.
+   - 정적 메시는 그 옆 오른쪽 끝에 "Triangles: {n}"이 있다(S 4031행). 값은 섹션이 읽는 원본의 삼각형 수다. "Vertices"와 화면 크기 글은 빌드 결과가 필요하므로 viewport와 함께(MX5) 더한다. 빈 칸이나 꺼진 글로 두지 않는다.
+   - UE는 고른 LOD 하나만 보인다(`SetCategoryVisibility`). LOD 고르기(LOD Picker)는 MX2b3이므로 MX2b2에서는 모든 LOD 범주를 보인다(UE Custom Mode를 켠 모양).
+2. **섹션 목록**(UE `FSectionList` — PCH 1792행): 묶음 `Sections`, 머리 "Sections"다. 정적 메시는 처음에 접혀 있고(S 2006행), 스킨 메시는 펼쳐 있다(P 3125행).
+   - 머리 행 복사·붙여넣기: 목록 전체다. 섹션이 없으면 복사가 꺼진다.
+   - 섹션이 없으면 "No Sections" 행 하나(가운데)다.
+3. **섹션 행 이름 칸**: "Section {SectionIndex}"다.
+   - UE의 Highlight·Isolate 체크(P 5548행, S 2300행)는 viewport가 있어야 하므로 MX5에서 더한다.
+   - 스킨 메시 LOD 0: "Generate Up To" 체크, 켜져 있으면 숫자 칸이다. 툴팁은 "Generated LODs will use section {0} up to the specified value, and ignore it for lower quality LODs"다. 최솟값은 그 LOD 번호, 슬라이더 최댓값은 max(8, LOD 수)다. 체크를 켜면 그 LOD 번호, 끄면 -1을 쓴다. 숫자는 확정할 때만 쓴다(슬라이더를 움직이는 동안은 칸 안의 값만 바뀐다 — undo 하나).
+   - 꺼진 섹션(스킨 메시 `disabled`): 위 칸 대신 "Disabled" 글이다. 툴팁은 "The section will not be rendered."다.
+4. **섹션 행 값 칸**: 머티리얼 칸(지금 머티리얼 — 고르기·비우기 없음) 아래에 줄이 있다.
+   - "Material Slot" 콤보: 글은 "[{번호}] {슬롯 이름}"이다. 스킨 메시는 기본 슬롯과 다르면 끝에 " (Modified)"가 붙는다. 메뉴는 지금 슬롯을 뺀 모든 슬롯이고, 기본 슬롯은 이름 끝에 " (Default)"가 붙는다(P 5195행). 항목 툴팁은 "Set the material slot name for this section"이다.
+   - 콤보 툴팁: 기본과 다르면 "This section material slot was change from the default value [{DefaultMaterialIndex}]."다. 천에 묶인 섹션이면 콤보가 꺼지고 "Cannot change the material slot when the mesh section use the cloth system."이다. 묶임은 그 LOD `clothBindings`에 섹션이 있는지다.
+   - 정적 메시 줄(S 2331행, 한 줄에 이어 놓음): "Cast Shadow", "Enable Collision", "Visible In Ray Tracing", "Affect Distance Field Lighting", "Force Opaque" 체크다. "Enable Collision"은 `lodForCollision`이 이 LOD일 때만 켜진다. 툴팁은 꺼졌으면 "This LOD is not used for collision, see the LODForCollision setting."이고, 켜졌으면 "Controls whether this section ever has per-poly collision. Disabling this where possible will lower memory usage for this mesh."다.
+   - 스킨 메시 줄(P 5626행, 한 줄에 하나): Clothing 콤보(MX4에서 더함), "Recompute Tangents" 콤보, "Cast Shadows" 체크, "Visible In RayTracing" 체크다. Recompute Tangents 툴팁은 "Specifies how tangents are recomputed after skinning, at runtime. Requires skin cache to be enabled for this mesh."다.
+   - Recompute Tangents 항목(P 6390행): "Disabled", "Enabled with no mask", "Enabled using red mask", "Enabled using green mask", "Enabled using blue mask"다. 항목 툴팁도 UE 글이다.
+5. **쓰기**: 모두 `EditFields` 하나(undo 하나)다. 같은 값이면 기록이 없다.
+   - 플래그는 `SectionInfoForEdit` → 고침 → `SetSectionInfo`로 `sectionInfo`에 쓴다. 항목이 없던 LOD는 LOD 0 항목 사본에서 시작하므로 다른 값이 바뀌지 않는다.
+   - 정적 메시 슬롯: 항목 `materialIndex`다(S 2250행).
+   - 스킨 메시 슬롯: 그 LOD `lodMaterialMap[section]`이다(P 6615행). 기본 슬롯은 덮어쓰기를 뺀(`lodMaterialMap` 빈 Span) `ResolveSectionSlots` 값이다. 고른 값이 기본과 같으면 -1로 두고(배열이 짧으면 그대로), 다르면 배열을 -1로 늘려 쓴다.
+   - 제목(정적 메시, 앞에 "Staticmesh editor: "): "Section material slot changed", "Set·Clear Shadow Casting For section", "Set·Clear Collision For section", "Set VisibleInRayTracing For section, the section will be visible in ray tracing effects"·"Clear VisibleInRayTracing For section", "Set AffectDistanceFieldLighting For section, the section will be affect distance field lighting"·"Clear AffectDistanceFieldLighting For section", "Set Force Opaque For section, the section will be considered opaque in ray tracing effects"·"Clear Force Opaque For section", "Pasted section list", "Pasted section item"이다.
+   - 제목(스킨 메시, 앞에 "Persona editor: "): "Section material slot changed", "Set·Clear Shadow Casting For Section", "Set·Clear Visible In RayTracing For Section", "Set Recompute Tangent Vertex Color Mask For Section", "Pasted section list", "Pasted section item"이다. 앞말이 없는 제목은 "Set Generate Up To"와 "Set section disabled flag."다.
+   - Enable·Disable 문맥 메뉴(스킨 메시만 — UE는 delegate가 묶인 목록만 보인다, PCH 2018행): `disabled`를 쓴다.
+6. **데이터**(MX2b2a — MeshAnimationAssets 개정 36, 4.4절): `MeshSectionInfo`에 셋을 더한다.
+   - `generateUpToLodIndex`(int32, 기본 -1, -1–127 — UE int8), `recomputeTangent`(bool, 기본 거짓), `recomputeTangentsVertexMaskChannel`(`SkinVertexColorChannel` — Red 0, Green 1, Blue 2, None 3, 기본 None. UE `ESkinVertexColorChannel` 값과 같다)이다.
+   - `generateUpToLodIndex`는 LOD 0 대체로 물려받지 않는다(-1 — UE는 축소로 만든 LOD를 -1로 둔다). 나머지 둘은 `castShadow`처럼 물려받는다(UE 축소는 원본 LOD의 섹션 값을 옮긴다).
+   - 쿠킹: `recomputeTangent`·채널은 쿠킹 섹션(`MeshRenderSection`)과 쿠킹 키에 들어간다. `generateUpToLodIndex`는 쿠킹 결과를 바꾸지 않으므로 둘 다 넣지 않는다.
+   - 효과의 몫: Generate Up To는 스킨 메시 LOD 축소가 읽는다(LOD n을 만들 때 값이 -1이 아니고 n보다 작은 섹션을 뺀다 — UE `SkeletalMeshReductionPlugin.cpp` 625행). Rocks 스킨 메시 축소기는 아직 없으므로 그 단계의 조건으로 적는다. Recompute Tangents는 skin cache가 읽는다. Rocks skin cache는 렌더러 38장 후속이라 요청 MXR11로 남긴다.
+7. **복사·붙여넣기**(JSON — P 2310·2448행, S 2011·2116행): 행은 객체 하나, 목록은 `"Section_{n}"`마다 객체 하나다.
+   - 키: 정적 메시는 `materialIndex`·`enableCollision`·`castShadow`·`visibleInRayTracing`·`affectDistanceFieldLighting`·`forceOpaque`, 스킨 메시는 `materialIndex`·`disabled`·`recomputeTangent`·`recomputeTangentsVertexMaskChannel`(enum 이름)·`castShadow`·`visibleInRayTracing`·`generateUpToLodIndex`다. `materialIndex`는 보이는 슬롯 번호다.
+   - 붙여넣기는 있는 키만 쓴다. 슬롯은 위 5의 슬롯 쓰기와 같은 규칙이다. 슬롯 수 밖이면 그 키만 건너뛰고 Warning이다. 천에 묶인 섹션의 슬롯도 건너뛴다(콤보가 꺼진 것과 같다).
+   - 목록 붙여넣기에서 지금 LOD에 없는 섹션 번호는 무시한다(UE와 같다).
+8. **보임·다시 짓기**: `MeshDetailsLayout`의 모양(`Shape`)에 LOD마다 섹션 수·슬롯·기본 슬롯·천 묶임·꺼짐·생성 여부·삼각형 수를 더한다. 섹션 수·꺼짐·LOD 수·머리 글이 바뀌면 다시 짓고, 슬롯·플래그·숫자는 값만 맞춘다(`SyncWidgets`). 원본을 읽지 못한 LOD는 8.5절처럼 다룬다: 섹션 수를 원본 헤더 값(`polygonGroupCount`)으로 보이고 슬롯 콤보를 끈다(기본 슬롯을 모른다). 플래그는 원본과 상관없으므로 쓸 수 있다.
+9. **UE와 다른 점**:
+   - 슬롯 번호가 슬롯 수 밖인 섹션: UE는 행을 만들지 않는다(P 5177행, S 2228행 — 화면에서 고칠 수 없다). Rocks는 머티리얼 "None"과 "[{번호}]" 글로 보이고 콤보로 고칠 수 있다.
+   - 정적 메시 복사: UE는 셋(`MaterialIndex`·`EnableCollision`·`CastShadow`)만 복사한다. Rocks는 행에 보이는 값을 모두 복사한다.
+   - 스킨 메시 복사: UE의 천 자료(`ClothingData.AssetGuid`·`AssetLodIndex`)는 넣지 않는다. UE 붙여넣기는 매핑 없이 번호만 바꾼다. Rocks에서 묶기는 `BindCloth`(MX4)만 한다.
+   - 섹션 쪼갬("Chunked" — 본 수 제한)이 없다. Rocks 섹션은 원본 다각형 묶음 하나다.
+10. **시험**:
+    - MX2b2a — MeshTools: 새 값의 `SetSectionInfo`·`SectionInfoForEdit`(LOD 0 대체에서 `generateUpToLodIndex` -1), 쿠킹 섹션 왕복, `recomputeTangent`·채널을 바꾸면 쿠킹 키가 바뀜, `generateUpToLodIndex`를 바꾸면 그대로, 손상된 채널 값은 CorruptData. Inspector는 29장 ST6d6이 정한다.
+    - MX2b2b — `MeshDetailsLayoutTests.cpp`: 범주 이름·머리 글(원본·생성), 섹션 수·"No Sections", 정적 메시 묶음 처음 접힘, 슬롯 콤보(글·Modified·Default·기본으로 되돌리면 -1·천에 묶이면 꺼짐·범위 밖 번호), 플래그마다 쓰기·제목·undo와 다른 LOD 값 그대로, 충돌 체크 켜짐 조건, Generate Up To 체크·확정, Recompute Tangents 다섯 항목, Enable·Disable, 행·목록 붙여넣기(빠진 키·범위 밖 슬롯·없는 섹션), 원본을 읽지 못한 LOD.
+    - self-test: 정적·스킨 메시 창 스냅샷(push 전 직접 확인). 섹션이 있는 메시로 본다.
 
 ### 8.7 MX2b3·MX2b4 — 방향
 

@@ -41,6 +41,7 @@ UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 13 | 2026-12-22 | MX2b2 세부(8.6절): MX2b2a(섹션 값 `generateUpToLodIndex`·`recomputeTangent`·채널 — MeshAnimationAssets 개정 36, Inspector 보강 MXR10 — 29장 ST6d6)와 MX2b2b(LOD 범주 머리 글, 섹션 행의 UE 글·툴팁·제목·쓰기, 복사·붙여넣기, UE와 다른 점, 시험)로 나눔. 요청 MXR10·MXR11 |
 | 12 | 2026-12-20 | MX2b1 구현 세부(8.2절 7·8.3절 9): 복사 JSON은 `JsonWriter`·`AssetTextResolver`로 같은 표기(참조 struct는 `ExportJson` Value 대상 불가), 지우기 경고 hook, CVar 등록 자리, 시험은 `InspectorView` + `instanceLayouts`. MXR8 끝(ST6d5 push ee552f912) |
 | 11 | 2026-12-19 | 8장 리뷰 반영: `SetSectionInfo`가 넣는 항목 `materialIndex = -1`(LOD 0 항목 없을 때), 되돌리기는 두 종류 모두(UE `GetResetToBaseVisibility` — null 쓰기, 사용자 정의 행 `reset` — 29장 개정 48), 슬롯 지우기 번호 고침에 묶음 번호 대체 섹션 포함(UE P 5400행과 같은 결과 — `ResolveSectionSlots` 출처), `SectionSourceOf`, 원본 묶음 슬롯 이름 기억, 쓰기 순서(`SetElementReference`), 더하기 단추 아이콘만·정적 메시 글 차이·목록 복사 조건(`canCopy`), 범주 순서 Mirroring·Import Settings |
 | 10 | 2026-12-19 | MX2b 세부(8장): MX2b1(Details 상태 객체·범주 순서·Material Slots — UE `FPersonaMeshDetails`·`FMeshMaterialsLayout`·`FMaterialList`·`SMaterialSlotWidget`의 행·글·제목, 지우기 경고·번호 고침, 머티리얼 바꾸기 이름 채우기, JSON 복사), MX2b2(섹션 행 — Generate Up To·Recompute Tangents 데이터 먼저), MX2b3(LOD Picker·LOD Info — 요청 MXR9 필드 경로 행), MX2b4(텍스처 메뉴). MeshTools 공개 섹션 함수(쿠킹 섹션 고르기·슬롯 대응 이동). 요청 MXR8(Strata 29장 ST6d5 `InspectorObjectEntryBox` — UE `SObjectPropertyEntryBox`). MXR7 끝(18장 개정 24, push 3aa33914f) |

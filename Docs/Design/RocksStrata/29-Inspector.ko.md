@@ -131,6 +131,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | ST6d3c | 단일 속성 보기 `InspectorSinglePropertyView` | EditorTests |
 | ST6d4 | 사용자 정의 행·묶음·새 범주·범주 순서·인스턴스 배치·다시 짓기 요청, 셸 `AssetDetailsArgs::instanceLayouts`(아래 ST6d 세부 6 — MeshEditor MXR1) | EditorTests |
 | ST6d5 | 공개 에셋 칸 `InspectorObjectEntryBox`, 에셋 메뉴 값 연결 분리, 배치 UI 재료 `RowUi`, 사용자 정의 행 되돌리기·복사 조건(아래 ST6d 세부 7 — MeshEditor MXR8) | EditorTests |
+| ST6d6 | 범주 머리 오른쪽 내용, 사용자 정의 행 문맥 메뉴 항목, 사용자 정의 묶음 머리 복사·붙여넣기(아래 ST6d 세부 8 — MeshEditor MXR10) | EditorTests |
 | ST6e1 | 셸 부품 갤러리 쪽 등록(`RegisterGalleryPage`)과 ToolParts 패널 쪽 고르기(아래 ST6d 세부 5) | EditorTests, self-test |
 | ST6e2 | 갤러리 객체(Developer `InspectorGallery`)와 갤러리 장면(자기 World·문서) | EditorTests |
 | ST6e3 | Inspector 갤러리 쪽(보기·대상 하나·둘·단일 속성 줄) | self-test, 캡처 |
@@ -412,6 +413,15 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
        - `InspectorAssetTarget::expected`는 `const Result<TypeLease>&`다. 기대 타입 오류를 각 함수의 원래 자리(Accepts는 처음, Open은 FindById 뒤, Selected는 탐색 중 검사 뒤, Parse는 FindByPath 뒤)에서 보므로 `InspectorSourceAssets.cpp` 감싸기의 오류 순서가 ST6d5 전과 같다. `AssetChoices`는 전처럼 먼저 본다.
      - 시험 `InspectorObjectEntry_LabelAndPick`(대표 파일을 지운 패키지 열기 실패 Warning·닫힌 패키지의 남은 객체 → Missing Asset 포함)·`_ClearTypeAndEnabled`(Refresh 전 꺼짐에서 Pick → 콜백 없음 포함)·`_RefreshAndContent`(등록 안 된 allowedType → Make 실패 포함)·`_RowUiFromView`, `InspectorCustomRow_ResetAndCanCopy`(EditorTests 3386개 통과). "Missing Asset"은 저장하지 않은 새 패키지의 대표 객체로도 본다(패키지는 알지만 색인에 없음). 화면 확인은 첫 사용처인 메시 편집기 Material Slots(MeshEditor MX2b1) 때 한다.
 
+8. **ST6d6 — 범주 머리 내용·행 메뉴 항목·묶음 복사(MeshEditor MXR10 — 물리 세션이 개정·구현, Strata 확인).** 메시 편집기 LOD 범주와 섹션 목록(MeshEditor 8.6절)이 쓴다.
+   - 확인한 UE 5.8 사실: `IDetailCategoryBuilder::HeaderContent`는 범주 머리 이름 뒤에 위젯을 놓는다(PersonaMeshDetails.cpp 3108행, StaticMeshEditorTools.cpp 4003행). `FDetailWidgetRow::AddCustomContextMenuAction(동작, 이름)`은 행 메뉴에 항목을 더한다(PropertyCustomizationHelpers.cpp 2020행). 사용자 정의 빌더의 머리 행도 `CopyAction`·`PasteAction`을 받는다(같은 파일 1867행).
+   - **범주 머리 내용.** `InspectorLayoutBuilder::SetCategoryHeader(StringView category, InspectorRowFactory)`다. 마지막 기록이 이긴다. 그 범주에 보일 행이 없으면 아무 일도 없다. 오류는 `EditCategory`와 같고 빈 공장은 InvalidArgument다.
+     - 격자(ToolElements)는 `PropertyGridSource::MakeCategoryHeader(item, allocator)`(기본은 빈 요소)를 범주 행을 묶을 때 부르고, 이름 뒤 남은 폭 전체에 놓는다. 머리 누름(펼침)은 그대로다 — 내용이 입력을 받지 않으면 누름이 행으로 간다.
+   - **행 메뉴 항목.** `InspectorCustomRow::menuItems`(`Span<InspectorRowMenuItem>` — `label` Text, `execute`, `enabled`(비면 참). 성공하면 기록이 원소를 옮긴다)다. 격자 `CustomMenuItems`(Edit 묶음 끝)가 그 순서로 더한다. 행이 꺼지면 항목도 꺼진다. 빈 label·execute는 InvalidArgument, 상한은 행마다 `InspectorMaxRowMenuItems`(16)다.
+   - **묶음 머리 복사·붙여넣기.** `InspectorCustomGroup`에 `copy`·`canCopy`·`paste`·`canPaste`를 더한다. 뜻은 사용자 정의 행과 같다.
+   - `Request()` 미루기 규칙의 사용자 정의 delegate에 새 delegate가 모두 들어간다.
+   - 시험(EditorTests): 머리 내용이 범주 행에 보임·머리 누름 펼침 그대로·마지막 기록·행 없는 범주, 메뉴 항목 순서·켜짐·실행·꺼진 행, 묶음 머리 Copy·Paste 켜짐과 실행(Shift 누름 포함), 오류(빈 공장·빈 label·상한), 실패한 배치 함수의 기록이 `Rollback`으로 버려짐.
+
 ### 29.9 개정 이력
 
 | 개정 | 날짜 | 내용 |
@@ -465,3 +475,4 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 49 | 2026-12-19 | ST6d5 구현 기록: 에셋 문맥은 `InspectorRowUi::assets`(인자 `assets` 대신), `Menu()`, `InspectorAssetValue`·`ForField`, `InspectorAssetLookup`, `InspectorAssetLine`, `MakeValueIconButton` overload, `ResetCustom`, 시험 이름. 리뷰 반영: `Current::missing`(모르는 객체는 필드 행도 Missing Asset), 쓰기 때 enabled 다시 보기, Make의 allowedType 확인, `Result<TypeLease>` 대상으로 감싸기 오류 순서 유지 |
 | 48 | 2026-12-19 | ST6d5 리뷰 반영(MeshEditor 8장 리뷰): 사용자 정의 행 `canCopy`·`reset`·`resetVisible`(UE `CopyAction` CanExecute·`OverrideResetToDefault` — MaterialList.cpp 788행), `FMaterialItemView` 위치 정정(PropertyEditor MaterialList.cpp 182–202행 — `DisplayCompactSize`), 행 canCopy 근거 795행(Strata 확인), getter가 handle인 까닭과 Missing Asset 규칙(필드 행 객체 참조 칸과 같음), 시험 |
 | 47 | 2026-12-19 | ST6d 세부 7 ST6d5(MeshEditor MXR8 — 물리 세션 개정): UE `SObjectPropertyEntryBox` 확인 사실, 공개 에셋 칸 `InspectorObjectEntryBox`(객체 handle getter·바뀜 콜백·허용 타입·비우기·켜짐·아래 줄), 에셋 메뉴 값 연결 분리(`FieldHandle`·delegate — 에셋 문맥 함수 공용화, LZ5e 병합 뒤), 배치 UI 재료 `RowUi`(수명), 열기 실패 규칙, 시험. Strata 확인 |
+| 50 | 2026-12-22 | ST6d 세부 8 ST6d6(MeshEditor MXR10 — 물리 세션 개정): 범주 머리 내용 `SetCategoryHeader`(격자 `MakeCategoryHeader`), 사용자 정의 행 `menuItems`, 사용자 정의 묶음 머리 `copy`·`canCopy`·`paste`·`canPaste`. 구현은 MeshEditor MX2b2a |
