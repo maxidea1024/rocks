@@ -87,6 +87,11 @@ constexpr uint64 BrickTwinIdValue = 0x9b3;
 constexpr uint64 AggregateMaterialIdValue = 0x9c0;
 constexpr uint64 OuterAggregateIdValue = 0x9c1;
 constexpr uint64 InnerAggregateIdValue = 0x9c2;
+// 등록되지 않은 노드 시험의 에셋 id와 노드 종류다.
+constexpr uint64 UnknownMaterialIdValue = 0x9d0;
+constexpr uint64 UnknownFunctionIdValue = 0x9d1;
+constexpr StringView TextureLayerNodeType = "Test.TextureLayer";
+constexpr Guid SkyNodeId{0x50, 2};
 // 텍스처 파라미터 노드 id다(기본 텍스처를 바꿔 본다).
 constexpr Guid TextureParameterNodeId{0x40, 3};
 
@@ -398,6 +403,139 @@ TEST(MaterialCook_GatherAndSyncReferences) {
     REQUIRE(inSync);
     CHECK(!inSync.Value());
     CHECK(missing == asset_test::FixedId(BrickIdValue));
+}
+
+// 등록되지 않은 종류의 노드가 있으면 참조를 더하기만 한다(지형 14.6.1절 "모듈이 없을 때"): 그
+// 노드가 쓰던 텍스처가 남고, 등록한 뒤 다시 맞추면 정확한 목록이 된다. 함수 안의 노드도 같다.
+// 재경유 노드("Graph." 종류)는 등록되지 않은 노드로 보지 않는다.
+TEST(MaterialCook_SyncKeepsReferencesOfUnknownNodes) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    TestOpener opener(env.allocator);
+    RootRef<Package> packages[5];
+    const ObjectHandle material =
+        MakeAsset<Material>(env, UnknownMaterialIdValue, packages[0], opener);
+    const ObjectHandle function =
+        MakeAsset<MaterialFunction>(env, UnknownFunctionIdValue, packages[1], opener);
+    const ObjectHandle brick = MakeAsset<Texture2D>(env, BrickIdValue, packages[2], opener);
+    const ObjectHandle sky = MakeAsset<Texture2D>(env, SkyIdValue, packages[3], opener);
+    const ObjectHandle twin = MakeAsset<Texture2D>(env, BrickTwinIdValue, packages[4], opener);
+    REQUIRE(!material.IsNull() && !function.IsNull() && !brick.IsNull() && !sky.IsNull() &&
+            !twin.IsNull());
+
+    const auto layerOf = [&](uint64 texture) noexcept {
+        material::TextureSampleProperties layer(source.ObjectAllocator());
+        layer.texture.assetId = asset_test::FixedId(texture);
+        return layer;
+    };
+    const auto objectOf = [](uint64 texture) noexcept {
+        material::TextureObjectProperties object;
+        object.texture.assetId = asset_test::FixedId(texture);
+        return object;
+    };
+    // 등록할 노드(벽돌), 텍스처 객체(하늘), 재경유.
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        value.graph.domain = source.Names()->TryIntern("Material").Value();
+        return AddNode(env, value.graph, Guid{0x50, 1}, TextureLayerNodeType,
+                       layerOf(BrickIdValue)) &&
+               AddNode(env, value.graph, SkyNodeId, "Material.TextureObject",
+                       objectOf(SkyIdValue)) &&
+               AddNode(env, value.graph, Guid{0x50, 3}, "Graph.Reroute", objectOf(MissingIdValue));
+    }));
+
+    const material::MaterialAssetReferenceField fields[] = {
+        {"texture", material::MaterialAssetReferenceRole::Texture}};
+    const material::MaterialNodeDefinition definitions[] = {
+        material::MaterialNode(TextureLayerNodeType)
+            .Properties(&GeneratedType<material::TextureSampleProperties>::Schema)
+            .AssetReferences(fields)
+            .Menu("Texture Layer", "Test", "", "A test node.")};
+    const Span<const material::MaterialNodeDefinition> lists[] = {definitions};
+    material::MaterialNodeLibrary& library = material::MaterialNodeLibrary::Get();
+    const auto registerLayer = [&]() noexcept {
+        return library.Register(
+            material::MaterialNodeGroup{"SyncUnknownNodes", lists, {}, nullptr, {}});
+    };
+    // 지금 등록으로 맞춘다.
+    const auto sync = [&](bool& changed) noexcept {
+        auto nodes = library.Current();
+        if (!nodes) {
+            return false;
+        }
+
+        const MaterialCookGatherContext gather{&source, access, &opener, nodes.Value().Get()};
+        return SyncMaterialReferences(gather, material, changed).IsOk();
+    };
+    const auto texturesAre = [&](Span<const ObjectHandle> expected) noexcept {
+        return asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+            bool same = value.referencedTextures.Size() == expected.Size();
+            for (usize index = 0; same && index < expected.Size(); ++index) {
+                same = value.referencedTextures[index] == expected[index];
+            }
+
+            return same;
+        });
+    };
+
+    bool changed = false;
+    const ObjectHandle both[] = {brick, sky};
+    {
+        auto registered = registerLayer();
+        REQUIRE(registered);
+        REQUIRE(sync(changed));
+        CHECK(changed);
+        CHECK(texturesAre(both));
+    }
+
+    // 모듈이 없다: 벽돌이 남는다.
+    REQUIRE(sync(changed));
+    CHECK(!changed);
+    CHECK(texturesAre(both));
+
+    // 아는 노드의 텍스처를 바꾸면 새것이 끝에 붙고, 옛것이 누구 것인지 모르므로 남는다.
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return SetNode(env, value.graph, SkyNodeId, objectOf(BrickTwinIdValue));
+    }));
+    REQUIRE(sync(changed));
+    CHECK(changed);
+    const ObjectHandle appended[] = {brick, sky, twin};
+    CHECK(texturesAre(appended));
+    REQUIRE(sync(changed));
+    CHECK(!changed);
+
+    // 다시 등록하면 정확한 목록이다(재경유 노드는 판정에 들지 않는다).
+    const ObjectHandle exact[] = {brick, twin};
+    {
+        auto registered = registerLayer();
+        REQUIRE(registered);
+        REQUIRE(sync(changed));
+        CHECK(changed);
+        CHECK(texturesAre(exact));
+
+        // 등록할 노드를 함수 안으로 옮긴다.
+        REQUIRE(asset_test::WithBorrow<MaterialFunction>(
+            source, function, [&](MaterialFunction& value) noexcept {
+                value.graph.domain = source.Names()->TryIntern("MaterialFunction").Value();
+                return AddNode(env, value.graph, Guid{0x51, 1}, TextureLayerNodeType,
+                               layerOf(SkyIdValue));
+            }));
+        REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+            material::FunctionCallProperties call(source.ObjectAllocator());
+            call.materialFunction.assetId = asset_test::FixedId(UnknownFunctionIdValue);
+            value.graph.graphs.Clear();
+            return AddNode(env, value.graph, Guid{0x50, 4}, "Material.FunctionCall", call);
+        }));
+        REQUIRE(sync(changed));
+        CHECK(changed);
+        CHECK(texturesAre(Span<const ObjectHandle>(&sky, 1)));
+    }
+
+    REQUIRE(sync(changed));
+    CHECK(!changed);
+    CHECK(texturesAre(Span<const ObjectHandle>(&sky, 1)));
 }
 
 // 모으기 경계(opener 없음·함수 순환·잘못된 형)와 실제 소스 위 번역 키 무효화다.

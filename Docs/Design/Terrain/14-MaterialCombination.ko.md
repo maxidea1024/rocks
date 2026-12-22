@@ -202,7 +202,11 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - 등록이 0개면 설정 키의 byte는 지금과 같다. 등록이 있으면 묶음 등록 순서와 무관하게 종류 이름 순으로 내장 뒤에 쓴다. 모듈을 올리는 순서가 달라도 재쿠킹하지 않는다.
 - 에디터 소스는 등록이 바뀌어도 이미 준비한 에셋을 스스로 다시 쿠킹하지 않는다. 다음 요청이나 Refresh 때 새 키로 판정한다. 실행 중에 모듈을 올리고 내리는 기능은 ML6 몫이고, 그때 이 자리에 알림을 더한다.
 
-**에디터 catalog.** `EnsureCatalog`는 스냅숏 revision을 함께 본다. 다르면, 열린 머티리얼 창이 없을 때 catalog와 그래프 색 테이블을 다시 만든다. 그래프 세션은 창을 닫아도 남아 옛 등록부를 가리키므로 먼저 `CloseSessions(옛 등록부)`를 부른다. 실패하면 옛 catalog를 유지하고 Error를 남긴다. 세션을 닫으면 닫힌 그래프의 실행 취소 기록도 사라진다. 등록이 바뀐 때에만 일어나므로 받아들인다. 창이 열려 있으면 그 창들이 등록부를 구독하고 있으므로 옛 catalog를 계속 쓰고 Warning을 한 번 남긴다. 모든 창이 닫힌 뒤 처음 여는 창부터 새 노드가 보인다.
+**에디터 catalog.** `EnsureCatalog`는 스냅숏 revision을 함께 본다. 다르면, 열린 머티리얼 창이 없을 때 catalog와 그래프 색 테이블을 다시 만든다. 그래프 세션은 창을 닫아도 남아 옛 등록부를 가리키므로 먼저 `CloseSessions(옛 등록부)`를 부른다. 실패하면 옛 catalog를 유지하고 Error를 남긴다. 세션을 닫으면 닫힌 그래프의 실행 취소 기록도 사라진다. 등록이 바뀐 때에만 일어나므로 받아들인다. 창이 열려 있으면 그 창들이 등록부를 구독하고 있으므로 옛 catalog를 계속 쓰고 Warning을 한 번 남긴다. 모든 창이 닫힌 뒤 처음 여는 창부터 새 노드가 보인다. (TN5a4 구현) `EditorMaterial`의 내부 클래스 `MaterialEditorCatalog`가 catalog와 색 테이블을 함께 쥐고 이 규칙을 맡는다:
+
+- 새 catalog와 색 테이블을 먼저 만들고, 그다음 옛 세션을 닫고 바꾼다. 만들기나 닫기가 실패하면 옛것이 그대로다. 옛것이 있으면 `Ensure`는 성공이라 창은 열린다.
+- Warning은 등록 번호마다 한 번이다.
+- 열린 창이 없을 때 등록이 바뀌면 구독 알림이 옛 세션을 닫고 catalog를 바로 놓는다. 내려가는 모듈의 lease를 쉬는 에디터가 붙잡지 않는다. 만든 스레드가 아닌 곳에서 온 알림은 다음 `Ensure`가 반영한다.
 
 **lowering 테이블.** 공개 헤더 `MaterialCompiler/MaterialLoweringTable.h`와 `MaterialLoweringEntry.h`에 둔다.
 
@@ -249,7 +253,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - 같은 출력 종류의 노드가 둘이면 내장과 같은 진단이다.
 - 표면에서 유도하는 출력(`SurfaceCustomOutputs`)과 속성 집합 칸의 출력(`AttributeCustomOutputs`)은 내장 출력만 본다.
 
-**모듈이 없을 때.** 지금 규칙 그대로다: 속성 byte를 보존하고, 살아 있으면 V12 쿠킹 오류다. 에셋 hook이 모르는 노드를 만나면 그 노드의 에셋 참조를 알 수 없으므로 저장 때 Warning을 낸다(의존이 빠진 채 저장되는 것을 숨기지 않는다). 모르는 노드가 하나라도 있으면 참조 동기화(`SyncMaterialReferences`)는 참조를 더하기만 하고 지우지 않는다. 지우면 모듈 없이 저장한 것만으로 그 노드가 쓰던 텍스처 의존이 사라진다. 모듈이 있을 때 다시 저장하면 정확한 목록이 된다. `Graph.Reroute`처럼 NodeGraph가 정의한 공용 종류는 모르는 노드가 아니다.
+**모듈이 없을 때.** 지금 규칙 그대로다: 속성 byte를 보존하고, 살아 있으면 V12 쿠킹 오류다. 에셋 hook이 모르는 노드를 만나면 그 노드의 에셋 참조를 알 수 없으므로 저장 때 Warning을 낸다(의존이 빠진 채 저장되는 것을 숨기지 않는다). 모르는 노드가 하나라도 있으면 참조 동기화(`SyncMaterialReferences`)는 참조를 더하기만 하고 지우지 않는다. 지우면 모듈 없이 저장한 것만으로 그 노드가 쓰던 텍스처 의존이 사라진다. 모듈이 있을 때 다시 저장하면 정확한 목록이 된다. `Graph.Reroute`처럼 NodeGraph가 정의한 공용 종류는 모르는 노드가 아니다. (TN5a4 구현) 판정은 `FindUnknownMaterialNodes`(Material) 하나다. Warning은 저장하는 에셋마다 하나이고 에셋, 노드 수, 처음 나온 노드와 종류를 적는다. 동기화는 머티리얼 그래프뿐 아니라 모은 함수와 레이어 그래프도 보며, 새 참조를 목록 끝에 붙인다. 레이어 instance의 `SyncMaterialInstanceReferences`도 같다.
 
 **시험.** 시험 노드 다섯 개(`Test.WeightedBlend` 변하는 핀·속성 집합·늦은 입력, `Test.Choose` 늦은 입력, `Test.Checker` UV와 상수, `Test.WeightsOutput` 동적 사용자 출력, `Test.GlowOutput` 정적 사용자 출력)와 등록 도우미를 헤더 하나(`MaterialCompiler/Tests/MaterialNodeTestSupport.h`)에 둔다. 에디터 시험은 다른 실행 파일이라 따로 컴파일하는 소스를 두지 않는다. 키·쿠킹·에디터 시험은 다른 모듈의 시험 지원 헤더처럼 상대 경로로 include한다.
 

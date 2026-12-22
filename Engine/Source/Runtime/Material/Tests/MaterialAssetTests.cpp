@@ -1,6 +1,7 @@
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/Compiler.h>
+#include <Core/Diagnostics/LogSystem.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
@@ -24,6 +25,7 @@
 #include <Material/ParameterCollection.h>
 #include <Material/MaterialReferenceTables.h>
 #include <Material/SubsurfaceProfile.generated.h>
+#include <Material/MaterialUnknownNodes.h>
 #include <Material/SubsurfaceProfile.h>
 #include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.generated.h>
@@ -84,6 +86,27 @@ ObjectHandle MakeAsset(asset_test::AssetEnv& env, uint64 id, RootRef<Package>& p
     package = Move(made.Value());
     return asset_test::Make<T>(source, TypeOf<T>(), package.Handle(), "");
 }
+
+// 등록되지 않은 노드의 저장 Warning을 센다.
+class UnknownNodeLogSink final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        warnings += event.level == LogLevel::Warning &&
+                            event.category == StringView("Material.Dependencies")
+                        ? 1u
+                        : 0u;
+        namesType = namesType || event.message.Contains("'Test.ArrayReferences'");
+        return Result<void>::Success();
+    }
+
+    Result<void> Flush() noexcept override {
+        return Result<void>::Success();
+    }
+
+    uint32 warnings = 0;
+    // 메시지에 노드 종류 이름이 있었는가다.
+    bool namesType = false;
+};
 
 // 한 번에 로드하는 파일의 최대 수다.
 constexpr usize MaxLoadedFiles = 3;
@@ -822,7 +845,7 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
 
 // 등록한 노드가 struct 배열의 원소로 선언한 참조다(지형 14.6.1절): 원소마다 하나씩 배열 순서로
 // 모으고 null 원소는 건너뛴다. 역할 규칙(Build 의존)은 최상위 필드와 같다. 등록을 빼면 모르는
-// 노드라 모으지 않는다.
+// 노드라 모으지 않고, 저장이 에셋마다 Warning 하나로 알린다.
 TEST(Material_ArrayElementReferencesAreCollected) {
     asset_test::AssetEnv env;
     REQUIRE(env.Ready());
@@ -868,6 +891,13 @@ TEST(Material_ArrayElementReferencesAreCollected) {
     AssetTypeHookTable table(env.allocator, env.types);
     Array<AssetTypeHookRegistration> registrations(env.allocator);
     REQUIRE(RegisterMaterialAssetHooks(table, registrations));
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    UnknownNodeLogSink logSink;
+    LogSystem logs(env.allocator, logConfig);
+    REQUIRE(logs.AddSink(logSink));
+    REQUIRE(logs.Start());
+    LogInstallScope installed(logs);
     const auto collect = [&](AssetDependencySink& sink) noexcept {
         return table
             .CollectBuildDependencies(source, access, material, TypeOf<Material>(),
@@ -908,9 +938,29 @@ TEST(Material_ArrayElementReferencesAreCollected) {
         }
     }
 
+    logs.Pump();
+    CHECK(logSink.warnings == 0);
+
+    // 노드를 하나 더 두어도 Warning은 하나다. 재경유 노드는 세지 않는다.
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        const material::LayerStackDefaults properties(source.ObjectAllocator());
+        return AddGraphNode(env, value.graph, Guid{0x21, 2}, NodeType, properties) &&
+               AddGraphNode(env, value.graph, Guid{0x21, 3}, "Graph.Reroute", properties);
+    }));
     AssetDependencySink unknown(env.allocator);
     REQUIRE(collect(unknown));
     CHECK(unknown.Dependencies().IsEmpty());
+    logs.Pump();
+    CHECK(logSink.warnings == 1);
+    CHECK(logSink.namesType);
+
+    auto remaining = material::MaterialNodeLibrary::Get().Current();
+    REQUIRE(remaining);
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        auto found = FindUnknownMaterialNodes(*remaining.Value(), *source.Names(), value.graph);
+        return found && found.Value().count == 2 && found.Value().node == Guid(0x21, 1) &&
+               found.Value().type == source.Names()->TryIntern(NodeType).Value();
+    }));
     registrations.Clear();
 }
 
