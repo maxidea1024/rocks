@@ -36,6 +36,18 @@ Result<void> AssetTypeSession::Start() noexcept {
         }
     }
 
+    // 프로젝트가 켠 플러그인의 Runtime 모듈이다(53.7.5절 6항 b). 실행 파일에 없는 모듈은 로더 표에
+    // 없어 NotFound다.
+    for (StringView name : extraModules_) {
+        if (auto loaded = modules_->Load(name); !loaded.IsOk()) {
+            module_ = name;
+            const ErrorCode error = loaded.code == ModuleLoadCode::NotFound ? ErrorCode::NotFound
+                                    : loaded.error != ErrorCode::None       ? loaded.error
+                                                                      : ErrorCode::Unsupported;
+            return Result<void>::Failure(error);
+        }
+    }
+
     if (auto attached = modules_->AttachTypeRegistrar(registrations_); !attached.IsOk()) {
         return Result<void>::Failure(attached.error != ErrorCode::None ? attached.error
                                                                        : ErrorCode::Unsupported);

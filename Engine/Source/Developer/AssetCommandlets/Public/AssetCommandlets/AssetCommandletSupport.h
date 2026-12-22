@@ -10,6 +10,7 @@
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Commandlet/Commandlet.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <ReflectionText/TextDiagnostics.h>
 #include <Task/WorkerScheduler.h>
@@ -235,6 +236,7 @@ private:
 struct EditSession {
     explicit EditSession(const AssetCommandContext& command) noexcept
         : context(&command), layout(*command.allocator), scan(*command.allocator),
+          pluginModuleNames(*command.allocator), pluginModules(*command.allocator),
           types(*command.allocator, *command.modules, command.typeModule),
           hooks(*command.allocator, types.Types()), hookTokens(*command.allocator),
           importers(*command.allocator, types.Types()), importerTokens(*command.allocator),
@@ -245,6 +247,11 @@ struct EditSession {
     ProjectLayout layout;
     // 서비스(색인)보다 먼저 만들고 나중에 없앤다(서비스가 빌린다).
     ScanScheduler scan;
+    // 프로젝트가 켠 플러그인의 Runtime 모듈 이름과 그 view다(OpenSession이 채운다 — types가
+    // 빌리므로 types보다 먼저 선언한다,
+    // Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md 53.7.5절 6항 b).
+    Array<String> pluginModuleNames;
+    Array<StringView> pluginModules;
     AssetTypeSession types;
     AssetTypeHookTable hooks;
     // hook 등록 토큰이다(표보다 먼저 사라진다 — 선언 순서).

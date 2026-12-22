@@ -1,0 +1,10 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "0.1",
+  "friendlyName": "UI Inventory Sample",
+  "description": "Sample inventory screen for the UI toolkit: item view models, a screen that switches between a tile view and a list view, and a list entry widget.",
+  "category": "Samples",
+  "enabledByDefault": false,
+  "modules": [ { "name": "UiInventorySample", "type": "Runtime" } ]
+}

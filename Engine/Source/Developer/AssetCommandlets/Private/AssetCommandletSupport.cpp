@@ -7,6 +7,10 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <Platform/File.h>
 #include <Platform/Thread.h>
+#include <Projects/EnabledPluginSet.h>
+#include <Projects/PluginCatalog.h>
+#include <Projects/PluginResolveContext.h>
+#include <Projects/ProjectDescriptor.h>
 #include <Projects/ProjectLocation.h>
 
 // 에셋 명령의 공용 도구 구현이다(Docs/Design/AssetSystem 13절).
@@ -21,6 +25,130 @@ bool FailOnOutOfMemory(ErrorCode error, Result<int32>& failure) noexcept {
     }
 
     failure = Result<int32>::Failure(error);
+    return true;
+}
+
+// names에 name이 있는지다(대소문자 구분 — 로더 표 이름).
+bool ContainsModuleName(const Array<StringView>& names, StringView name) noexcept {
+    for (const StringView candidate : names) {
+        if (candidate == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 프로젝트 플러그인 해석 문맥이다(Launch ProjectPluginContext와 같다 — 에셋 명령은 에디터 자료를
+// 읽는 도구라 Editor 타깃, 호스트 플랫폼, 이 빌드의 구성).
+constexpr PluginResolveContext AssetPluginContext{
+    .targetType = DescriptorTargetType::Editor,
+    .platform = ROCKS_PLATFORM_WINDOWS ? DescriptorPlatform::Windows : DescriptorPlatform::MacOS,
+    .configuration = ROCKS_BUILD_DEBUG         ? DescriptorConfiguration::Debug
+                     : ROCKS_BUILD_DEVELOPMENT ? DescriptorConfiguration::Development
+                                               : DescriptorConfiguration::Release};
+// Editor 타깃 이름 끝(`<프로젝트>Editor` — Launch와 같다)과 플러그인 폴더 이름이다.
+constexpr StringView AssetPluginTargetSuffix = "Editor";
+constexpr StringView AssetPluginsFolder = "/Plugins";
+
+// 프로젝트가 켠 플러그인의 Runtime 모듈 이름을 session.pluginModules에
+// 모은다(Docs/Design/UiToolkit/ 53-Ut6Completion/53.07-Uh3Design.ko.md 53.7.5절 6항 b — UE
+// commandlet이 프로젝트가 켠 플러그인 모듈을 올리는 것과 같다). 기술자·플러그인 해석 실패는 `<오류
+// 코드>: <경로>: <이유>` 줄이다. 거짓이면 failure를 채웠다.
+bool CollectProjectPluginModules(CommandletOutput& output, Allocator& allocator, StringView command,
+                                 EditSession& session, Result<int32>& failure) noexcept {
+    String directory(allocator);
+    String name(allocator);
+    if (auto found = FindProjectFrom(session.layout.Root(), directory, name); !found) {
+        if (!FailOnOutOfMemory(found.Error(), failure)) {
+            failure = Fail(output, allocator, command, 1, "{}: {}: cannot find the project file",
+                           ErrorCodeName(found.Error()), session.layout.Root());
+        }
+
+        return false;
+    }
+
+    String descriptorPath(allocator);
+    String target(allocator);
+    String projectPlugins(allocator);
+    String enginePlugins(allocator);
+    const StringView engine = session.layout.EngineDirectory();
+    if (!descriptorPath.TryAppend(directory.View()) || !descriptorPath.TryAppend("/") ||
+        !descriptorPath.TryAppend(name.View()) ||
+        !descriptorPath.TryAppend(ProjectDescriptorExtension) || !target.TryAppend(name.View()) ||
+        !target.TryAppend(AssetPluginTargetSuffix) || !projectPlugins.TryAppend(directory.View()) ||
+        !projectPlugins.TryAppend(AssetPluginsFolder) ||
+        (!engine.IsEmpty() &&
+         (!enginePlugins.TryAppend(engine) || !enginePlugins.TryAppend(AssetPluginsFolder)))) {
+        failure = Result<int32>::Failure(ErrorCode::OutOfMemory);
+        return false;
+    }
+
+    ProjectDescriptor descriptor;
+    if (auto read = descriptor.TryRead(descriptorPath.View()); !read) {
+        if (!FailOnOutOfMemory(read.Error(), failure)) {
+            failure = Fail(output, allocator, command, 1, "{}: {}: {}", ErrorCodeName(read.Error()),
+                           descriptorPath.View(), descriptor.ErrorText());
+        }
+
+        return false;
+    }
+
+    // 엔진 디렉터리가 없는 구성(단위 시험)은 프로젝트 플러그인만 찾는다.
+    const StringView engineRoots[] = {enginePlugins.View()};
+    const Span<const StringView> roots =
+        engine.IsEmpty() ? Span<const StringView>() : Span<const StringView>(engineRoots);
+    PluginCatalog catalog;
+    if (auto discovered = catalog.TryDiscover(roots, projectPlugins.View()); !discovered) {
+        if (!FailOnOutOfMemory(discovered.Error(), failure)) {
+            failure =
+                Fail(output, allocator, command, 1, "{}: {}: {}", ErrorCodeName(discovered.Error()),
+                     directory.View(), catalog.ErrorText());
+        }
+
+        return false;
+    }
+
+    EnabledPluginSet enabled;
+    if (auto resolved = enabled.TryResolve(AssetPluginContext, target.View(),
+                                           Span<const PluginReference>(), descriptor, catalog);
+        !resolved) {
+        if (!FailOnOutOfMemory(resolved.Error(), failure)) {
+            failure = Fail(output, allocator, command, 1, "{}: {}: {}",
+                           ErrorCodeName(resolved.Error()), directory.View(), enabled.ErrorText());
+        }
+
+        return false;
+    }
+
+    for (usize index = 0; index < enabled.Count(); ++index) {
+        const PluginDescriptor& plugin = enabled.At(index);
+        for (usize module = 0; module < plugin.ModuleCount(); ++module) {
+            const ModuleDescriptor& entry = plugin.Module(module);
+            if (entry.type != DescriptorModuleType::Runtime ||
+                !EnabledPluginSet::IncludesModule(entry, AssetPluginContext)) {
+                continue;
+            }
+
+            String copied(allocator);
+            if (!copied.TryAppend(entry.name) ||
+                !session.pluginModuleNames.TryPushBack(Move(copied))) {
+                failure = Result<int32>::Failure(ErrorCode::OutOfMemory);
+                return false;
+            }
+        }
+    }
+
+    // 이름 배열이 다 찬 뒤 view를 만든다(배열이 자라면 String이 옮겨진다).
+    for (const String& moduleName : session.pluginModuleNames) {
+        if (!session.pluginModules.TryPushBack(moduleName.View())) {
+            failure = Result<int32>::Failure(ErrorCode::OutOfMemory);
+            return false;
+        }
+    }
+
+    session.types.SetExtraModules(
+        Span<const StringView>(session.pluginModules.Data(), session.pluginModules.Size()));
     return true;
 }
 
@@ -253,10 +381,22 @@ bool OpenSession(CommandletOutput& output, Allocator& allocator, StringView comm
         }
     }
 
+    if (scope != AssetSessionScope::EngineOnly &&
+        !CollectProjectPluginModules(output, allocator, command, session, failure)) {
+        return false;
+    }
+
     if (auto started = session.types.Start(); !started) {
+        // 프로젝트가 켠 플러그인 모듈이 이 실행 파일에 없다(타깃이 그 플러그인을 참조하지 않았다).
+        const bool pluginMissing =
+            started.Error() == ErrorCode::NotFound &&
+            ContainsModuleName(session.pluginModules, session.types.Module());
         failure =
-            started.Error() == ErrorCode::OutOfMemory
-                ? Result<int32>::Failure(started.Error())
+            started.Error() == ErrorCode::OutOfMemory ? Result<int32>::Failure(started.Error())
+            : pluginMissing
+                ? Fail(output, allocator, command, 1,
+                       "NotFound: {}: plugin module is not linked into this host",
+                       session.types.Module())
                 : Fail(output, allocator, command, 1, "{}: {}: cannot register the asset types",
                        ErrorCodeName(started.Error()), session.types.Module());
         return false;

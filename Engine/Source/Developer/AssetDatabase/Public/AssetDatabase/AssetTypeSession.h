@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringView.h>
@@ -62,8 +63,19 @@ public:
     AssetTypeSession(const AssetTypeSession&) = delete;
     AssetTypeSession& operator=(const AssetTypeSession&) = delete;
 
-    // 모듈을 시작하고 등록기를 붙인 뒤 pool을 연다. 실패하면 오류(모듈 시작 실패는 그 report의
-    // 오류 — 없으면 Unsupported)다.
+    // Start 전에 부른다: 에셋 타입 모듈 다음, 타입 등록기를 붙이기 전에 시작할 모듈 이름이다(에셋
+    // 명령이 모은 프로젝트가 켠 플러그인의 Runtime 모듈 — Docs/Design/UiToolkit/53-Ut6Completion/
+    // 53.07-Uh3Design.ko.md 53.7.5절 6항 b). 이름은 복사하지 않으므로 그 문자열과 배열이 이
+    // 객체보다 오래 산다. 다시 부르면 바꾼다.
+    //
+    // 사용 예: types.SetExtraModules(pluginModules); (void)types.Start();
+    void SetExtraModules(Span<const StringView> names) noexcept {
+        extraModules_ = names;
+    }
+
+    // 모듈(에셋 타입 모듈, 그다음 SetExtraModules 목록)을 시작하고 등록기를 붙인 뒤 pool을 연다.
+    // 실패하면 오류(모듈 시작 실패는 그 report의 오류 — 없으면 Unsupported, 링크되지 않은 모듈은
+    // NotFound)이고 Module()이 실패한 모듈이다.
     Result<void> Start() noexcept;
 
     TypeRegistry& Types() noexcept {
@@ -85,6 +97,8 @@ private:
     StringView module_;
     // module이 비어 AssetTypeModules 전부를 시작하는지다.
     bool defaultModules_ = false;
+    // 타입 모듈 다음에 시작할 모듈이다(빌림 — SetExtraModules).
+    Span<const StringView> extraModules_{};
     TypeRegistry types_;
     ModuleTypeRegistrations registrations_;
     NamePool names_;

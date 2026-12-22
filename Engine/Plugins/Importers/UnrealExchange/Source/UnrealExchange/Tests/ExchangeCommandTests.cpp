@@ -131,7 +131,7 @@ struct CommandScene {
         : root(tag), bundle(allocator), project(allocator) {
         ready = root.made && exchange_test::FixtureSourcePath("Basic.rxbundle", bundle) &&
                 project.TryAppendFormat("--project={}", root.Root()) &&
-                WriteText("Scene.rocksproject", "{}\n");
+                WriteText("Scene.rocksproject", "{ \"fileVersion\": 1 }\n");
     }
 
     bool WriteText(StringView relative, StringView text) noexcept {

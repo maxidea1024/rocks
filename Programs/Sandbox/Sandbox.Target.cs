@@ -1,4 +1,5 @@
 using Rocks.Build;
+using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 // Engine sample executable target. Build with `dotnet msbuild Rocks.proj /t:Build /p:RocksTarget=Sandbox`.
@@ -9,6 +10,10 @@ public sealed class SandboxTarget : TargetRules
     public override IReadOnlyList<string> Modules => ["Sandbox"];
 
     public override bool CheckPublicHeaders => true;
+
+    // Engine plugins linked into the sample (Docs/Design/BuildTargets section 3.9): UiInventorySample, the inventory screen types the test
+    // content project enables (Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md section 53.7.5 item 6 b).
+    public override IReadOnlyList<PluginReference> Plugins => [new("UiInventorySample", true)];
 
     // The development shader provider starts ShaderCompileWorker (Docs/Design/ShaderSystem section 16.1 SSD19). Sandbox is a Game target, so the
     // worker is built before it with its own rules and output (Docs/Design/BuildTargets section 3.11); Sandbox finds it in the sibling output.

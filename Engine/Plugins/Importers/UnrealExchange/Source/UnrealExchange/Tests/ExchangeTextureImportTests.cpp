@@ -160,7 +160,7 @@ struct Scene {
         const ContentHash digest = ContentHasher::Hash(Span<const uint8>(PixelBytes));
         digest.ToHex(hex);
         ready = root.made && project.TryAppendFormat("--project={}", root.Root()) &&
-                WriteText("Scene.rocksproject", "{}\n");
+                WriteText("Scene.rocksproject", "{ \"fileVersion\": 1 }\n");
     }
 
     bool WriteBytes(StringView relative, Span<const uint8> bytes) noexcept {

@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::inventory_sample::InventoryItemViewModel::iconColor_",
+      "id": "f7cbf2115ab741f0967003ba82285c43",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inventory_sample::InventoryItemViewModel::name_",
+      "id": "4f21eb52ac8e4c2a9a51baba09a2a592",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inventory_sample::InventoryItemViewModel::quantity_",
+      "id": "01636a308fb54f62b8840b0a2f26fa43",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inventory_sample::InventoryViewModel::items_",
+      "id": "902c58e60ec54a75bf35f1e1abc43fc9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::inventory_sample::InventoryEntryWidget",
+      "id": "9da649e64fae4333ad482e84bdc8c3c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::inventory_sample::InventoryItemViewModel",
+      "id": "a4945b18ac3f4a488946011f00b2f5ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::inventory_sample::InventoryScreen",
+      "id": "0154a966e70c4627871578d5c01ebf0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::inventory_sample::InventoryViewModel",
+      "id": "18b7675952004c24a5be9cf0b27a5047",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

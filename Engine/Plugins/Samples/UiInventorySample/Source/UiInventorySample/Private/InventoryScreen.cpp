@@ -1,0 +1,213 @@
+#include <Core/Diagnostics/Log.h>
+#include <Object/ObjectRegistry.h>
+#include <UiInventorySample/InventoryItemViewModel.generated.h>
+#include <UiInventorySample/InventorySampleNames.h>
+#include <UiInventorySample/InventoryScreen.generated.h>
+#include <UiInventorySample/InventoryScreen.h>
+#include <UiScreens/Screen.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWidget/Layout/WidgetSwitcherWidget.generated.h>
+#include <UiWidget/Lists/ListViewWidget.generated.h>
+
+namespace rocks::inventory_sample {
+
+namespace {
+
+constexpr LogCategory LogInventorySample{"InventorySample"};
+
+} // namespace
+
+InventoryScreen::InventoryScreen(Allocator& allocator) noexcept : ui::Screen(allocator) {
+}
+
+Result<void> InventoryScreen::OnInitializeTree(ObjectRegistry& objects) noexcept {
+    objects_ = &objects;
+    return ui::Screen::OnInitializeTree(objects);
+}
+
+void InventoryScreen::OnInitialized() noexcept {
+    ui::Screen::OnInitialized();
+    // 동작 표시줄에 보이는 두 동작이다(이름은 액션 설명 — UE FBindUIActionArgs 기본).
+    if (auto bound =
+            BindAction(InventoryUseActionId,
+                       Delegate<bool()>::CreateLambda([this]() noexcept { return UseSelected(); }));
+        !bound) {
+        Log::Error(LogInventorySample, "Could not bind the use action ({Error})", bound.Error());
+    }
+
+    if (auto bound =
+            BindAction(InventoryViewActionId,
+                       Delegate<bool()>::CreateLambda([this]() noexcept { return ToggleView(); }));
+        !bound) {
+        Log::Error(LogInventorySample, "Could not bind the view action ({Error})", bound.Error());
+    }
+}
+
+void InventoryScreen::OnActivated() noexcept {
+    ui::Screen::OnActivated();
+    Log::Info(LogInventorySample, "Inventory opened (view {View})", ActiveView());
+}
+
+void InventoryScreen::OnDeactivated() noexcept {
+    ui::Screen::OnDeactivated();
+    Log::Info(LogInventorySample, "Inventory closed");
+}
+
+ObjectHandle InventoryScreen::FindNamed(StringView name) const noexcept {
+    if (objects_ == nullptr) {
+        return {};
+    }
+
+    auto tree = objects_->Resolve<ui::WidgetTree>(objects_->OwnerAccess(), Tree());
+    if (!tree) {
+        return {};
+    }
+
+    auto found = tree.Value().Get().Value()->FindWidget(*objects_, name);
+    return found ? found.Value() : ObjectHandle{};
+}
+
+ObjectHandle InventoryScreen::ListOf(uint32 view) const noexcept {
+    return FindNamed(view == InventoryRowsIndex ? InventoryRowsName : InventoryTilesName);
+}
+
+uint32 InventoryScreen::ActiveView() const noexcept {
+    const ObjectHandle views = FindNamed(InventoryViewsName);
+    if (views == ObjectHandle{}) {
+        return InventoryTilesIndex;
+    }
+
+    auto switcher = objects_->Resolve<ui::WidgetSwitcherWidget>(objects_->OwnerAccess(), views);
+    return switcher ? switcher.Value().Get().Value()->ActiveIndex() : InventoryTilesIndex;
+}
+
+bool InventoryScreen::UseSelected() noexcept {
+    const uint32 view = ActiveView();
+    const ObjectHandle listHandle = ListOf(view);
+    if (listHandle == ObjectHandle{}) {
+        Log::Error(LogInventorySample, "The inventory screen has no list for view {View}", view);
+        return false;
+    }
+
+    const ObjectAccessContext access = objects_->OwnerAccess();
+    ObjectHandle selected{};
+    uint32 index = 0;
+    {
+        auto list = objects_->Resolve<ui::ListViewWidget>(access, listHandle);
+        if (!list) {
+            Log::Error(LogInventorySample, "The inventory list could not be read ({Error})",
+                       list.Error());
+            return false;
+        }
+
+        const ui::ListViewWidget& value = *list.Value().Get().Value();
+        selected = value.SelectedItem();
+        if (selected != ObjectHandle{}) {
+            const Optional<uint32> found = value.FindItem(selected);
+            index = found ? *found : 0;
+        }
+    }
+
+    if (selected == ObjectHandle{}) {
+        Log::Info(LogInventorySample, "No item is selected to use");
+        return true;
+    }
+
+    auto item = objects_->ResolveForWrite<InventoryItemViewModel>(access, selected);
+    if (!item) {
+        Log::Error(LogInventorySample, "Item {Index} is not an inventory item ({Error})", index,
+                   item.Error());
+        return false;
+    }
+
+    InventoryItemViewModel& value = *item.Value().Get().Value();
+    const int32 before = value.Quantity();
+    auto used = value.Use();
+    if (!used) {
+        Log::Error(LogInventorySample, "Item {Index} could not be used ({Error})", index,
+                   used.Error());
+        return false;
+    }
+
+    if (!used.Value()) {
+        Log::Info(LogInventorySample, "Item {Index} has no quantity left to use", index);
+        return true;
+    }
+
+    Log::Info(LogInventorySample, "Used item {Index}: quantity {Before} -> {After}", index, before,
+              value.Quantity());
+    return true;
+}
+
+bool InventoryScreen::ToggleView() noexcept {
+    const ObjectHandle views = FindNamed(InventoryViewsName);
+    if (views == ObjectHandle{}) {
+        Log::Error(LogInventorySample, "The inventory screen has no view switcher '{Name}'",
+                   InventoryViewsName);
+        return false;
+    }
+
+    const uint32 from = ActiveView();
+    const uint32 to = from == InventoryTilesIndex ? InventoryRowsIndex : InventoryTilesIndex;
+    const ObjectHandle fromList = ListOf(from);
+    const ObjectHandle toList = ListOf(to);
+    if (fromList == ObjectHandle{} || toList == ObjectHandle{}) {
+        Log::Error(LogInventorySample, "The inventory screen is missing a list view");
+        return false;
+    }
+
+    const ObjectAccessContext access = objects_->OwnerAccess();
+    ObjectHandle selected{};
+    if (auto list = objects_->Resolve<ui::ListViewWidget>(access, fromList); list) {
+        selected = list.Value().Get().Value()->SelectedItem();
+    }
+
+    {
+        auto switcher = objects_->ResolveForWrite<ui::WidgetSwitcherWidget>(access, views);
+        if (!switcher) {
+            Log::Error(LogInventorySample, "The view switcher could not be written ({Error})",
+                       switcher.Error());
+            return false;
+        }
+
+        if (auto set = switcher.Value().Get().Value()->SetActiveIndex(to); !set) {
+            Log::Error(LogInventorySample, "The view could not be switched ({Error})", set.Error());
+            return false;
+        }
+    }
+
+    // 고른 항목을 새 목록에서도 고르고 그 행으로 navigation한다(UE NavigateToItem — 초점이 따른다).
+    if (selected != ObjectHandle{}) {
+        auto list = objects_->ResolveForWrite<ui::ListViewWidget>(access, toList);
+        if (!list) {
+            Log::Error(LogInventorySample, "The new view could not be written ({Error})",
+                       list.Error());
+            return true;
+        }
+
+        ui::ListViewWidget& value = *list.Value().Get().Value();
+        const Optional<uint32> index = value.FindItem(selected);
+        if (index) {
+            if (auto picked = value.SetSelectedItem(selected); !picked) {
+                Log::Warning(LogInventorySample, "The selection was not carried over ({Error})",
+                             picked.Error());
+            }
+
+            if (auto moved = value.NavigateToIndex(*index); !moved) {
+                Log::Warning(LogInventorySample, "The new view could not take focus ({Error})",
+                             moved.Error());
+            }
+        }
+    }
+
+    if (auto target = SetFocusTarget(*objects_, toList); !target) {
+        Log::Warning(LogInventorySample, "The focus target was not changed ({Error})",
+                     target.Error());
+    }
+
+    Log::Info(LogInventorySample, "Inventory view {View}",
+              to == InventoryTilesIndex ? InventoryTilesName : InventoryRowsName);
+    return true;
+}
+
+} // namespace rocks::inventory_sample
