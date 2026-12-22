@@ -33,12 +33,6 @@ constexpr usize StateTreeNoContext = NumericLimits<usize>::Max();
 // 진단에 쓰는 전역 매개변수 소스 이름이다.
 constexpr StringView StateTreeGlobalParametersLabel = "global parameters";
 
-// 필드의 실효 이름이다(도구 이름, 없으면 C++ 이름).
-StringView FieldName(const FieldSchema& field) noexcept {
-    const Span<const char> name = field.toolName.Size() != 0 ? field.toolName : field.name;
-    return StringView(name.Data(), name.Size());
-}
-
 // 두 대상 경로가 같은 자리인지다(InstancedStruct 형식은 보지 않는다 — 같은 멤버다).
 bool SameTargetPath(Span<const StateTreeBindingSegment> left,
                     Span<const StateTreeBindingSegment> right) noexcept {
@@ -357,6 +351,11 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
         }
     }
 
+    // 대상이 property ref면 복사가 아니라 참조다(8.7절).
+    if (IsReference(target.location)) {
+        return CompileReference(target, source, info);
+    }
+
     // 3. 출력 binding(대상 첫 멤버 BindOutput — 7.6절 3).
     const bool output = HasFlag(target.location.RootFieldFlags(), FieldFlags::BindOutput);
     if (output && IsConditionTarget()) {
@@ -376,6 +375,16 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
                    "to object {Source}",
                    compiler_.AssetName(), target_.label.View(), targetText.View(),
                    sourceText.View());
+        compiler_.Fail(ErrorCode::InvalidArgument);
+        return Result<void>::Success();
+    }
+
+    // 참조가 가리키는 자리는 컴파일이 정하므로 출력으로 덮을 수 없다(UE :2997).
+    if (output && IsReference(source.location)) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) {Owner}: output binding can not write to property "
+                   "reference {Source}",
+                   compiler_.AssetName(), target_.label.View(), sourceText.View());
         compiler_.Fail(ErrorCode::InvalidArgument);
         return Result<void>::Success();
     }
@@ -723,7 +732,8 @@ Result<void> StateTreeBindingCompiler::CheckUsage(const TypeLease& instanceType,
         const bool input = HasFlag(field.flags, FieldFlags::BindInput) &&
                            !HasFlag(field.flags, FieldFlags::BindOptional);
         const bool context = HasFlag(field.flags, FieldFlags::BindContext);
-        if (!input && !context) {
+        const bool reference = IsReferenceField(field);
+        if (!input && !context && !reference) {
             continue;
         }
 
@@ -736,6 +746,15 @@ Result<void> StateTreeBindingCompiler::CheckUsage(const TypeLease& instanceType,
                 bound = true;
                 break;
             }
+        }
+
+        if (reference) {
+            auto checked = CheckReferenceField(instanceType, field, bound);
+            if (!checked) {
+                return checked;
+            }
+
+            continue;
         }
 
         if (bound) {
@@ -938,34 +957,12 @@ Result<bool> StateTreeBindingCompiler::AppendEnd(Side& side, StateTreeCopyEnd& e
 Result<void> StateTreeBindingCompiler::AppendSortKeys(Side& target, PendingCopy& pending) noexcept {
     pending.keyBegin = static_cast<uint32>(sortKeys_.Size());
     pending.keyCount = static_cast<uint32>(target.stepCount);
-    StructView view = target.root.Struct();
-    usize instancedAt = 0;
-    for (usize index = 0; index < target.stepCount; ++index) {
-        const PathStep& step = target.steps[index];
-        const usize member = view.FieldIndex(step.fieldId);
+    return VisitPathFields(target, [this](const PathStep& step, usize member,
+                                          const FieldSchema&) noexcept {
         const bool element = step.selector == PathSelector::Index;
-        const uint64 key = (static_cast<uint64>(member) << StateTreeSortKeyMemberShift) |
-                           (element ? static_cast<uint64>(step.index) + 1 : 0);
-        auto pushed = sortKeys_.TryPushBack(key);
-        if (!pushed) {
-            return pushed;
-        }
-
-        if (index + 1 == target.stepCount) {
-            break;
-        }
-
-        // 풀기가 성공한 경로라 다음 단계는 struct 멤버이거나 InstancedStruct 담긴 형식이다.
-        const FieldSchema& field = view.Schema().fields[member];
-        const ValueType value = element ? field.element : field.value;
-        if (value.kind == ValueKind::Struct) {
-            view = view.FieldStruct(member);
-        } else {
-            view = target.location.InstancedLeases()[instancedAt++].Struct();
-        }
-    }
-
-    return Result<void>::Success();
+        return sortKeys_.TryPushBack((static_cast<uint64>(member) << StateTreeSortKeyMemberShift) |
+                                     (element ? static_cast<uint64>(step.index) + 1 : 0));
+    });
 }
 
 bool StateTreeBindingCompiler::IsConditionTarget() const noexcept {
@@ -1080,6 +1077,11 @@ String StateTreeBindingCompiler::SideText(StringView owner, const Side& side) no
     }
 
     return text;
+}
+
+StringView StateTreeBindingCompiler::FieldName(const FieldSchema& field) noexcept {
+    const Span<const char> name = field.toolName.Size() != 0 ? field.toolName : field.name;
+    return StringView(name.Data(), name.Size());
 }
 
 StringView StateTreeBindingCompiler::NodeName(uint16 nodeIndex) const noexcept {

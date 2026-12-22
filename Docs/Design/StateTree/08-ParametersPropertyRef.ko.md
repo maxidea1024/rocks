@@ -191,13 +191,88 @@ UE는 상태를 고르는 동안, enter condition을 평가하기 전에 그 상
 
 ### 8.7 property ref(SR2c3)
 
-노드가 값의 사본이 아니라 소스 자리를 가리키고 실행 중 읽고 쓴다. 세부(필드 형식 지정자, MetaCompiler 변경)는 SR2c3 착수 때 이 절에 더한다. 지금 정하는 것은 뼈대다.
+노드가 값의 사본이 아니라 소스 자리를 가리키고 실행 중 읽고 쓴다(UE `FStateTreePropertyRef` — 큰 struct를 복사하지 않거나 매개변수에 바로 쓸 때).
 
-- 노드 instance data 멤버 `StateTreePropertyRef`가 template 참조 표의 번호를 가진다. 컴파일이 instance 기본값에 번호를 써 넣는다(UE `RefAccessIndex`).
-- 가리킬 수 있는 소스(UE `IsPropertyAccessibleForPropertyRef`): 전역·상태 매개변수, 그리고 evaluator·전역 task·상태 task의 `BindOutput` 멤버와 그 자체가 property ref인 멤버. event 소스는 SR3이 더한다. 문맥 data·condition은 안 된다. 대상 형식은 정확히 같아야 한다(파생·승격 없음).
-- 다른 property ref를 가리키는 연쇄는 그 ref의 번호를 다시 쓴다. frame을 건너는 연쇄(연결 상태)는 SR4다.
-- 묶음의 수·enum·참조 멤버는 C++ 값의 주소가 없다(8.2절). 그래서 UE `GetMutablePtr<T>` 하나 대신, 어디서나 되는 `TryRead`·`TryWrite`와 주소가 있는 값만 주는 `GetMutablePtr`를 둔다(SRD59).
-- 묶이지 않은 ref는 Optional이 아니면 컴파일 Error다. 연쇄가 가리킨 ref가 묶이지 않았을 때도 대상 ref가 Optional이 아니면 Error다.
+**선언**
+
+```cpp
+ROCKS_STRUCT()
+struct StoreResultInstance {
+    ROCKS_GENERATED_BODY()
+
+    // int32 매개변수나 출력 하나를 가리킨다(묶이지 않으면 컴파일 Error).
+    ROCKS_PROPERTY(Edit) StateTreePropertyRef target = StateTreePropertyRef::To<int32>();
+    // float 또는 Array<float>, 묶지 않아도 된다.
+    ROCKS_PROPERTY(Edit) StateTreePropertyRef samples =
+        StateTreePropertyRef::ToOptional<float, Array<float>>();
+};
+
+// 노드 콜백 안:
+auto* instance = context.InstanceDataAs<StoreResultInstance>(*this);
+int32 value = 0;
+if (instance->target.TryRead(context, value)) {
+    static_cast<void>(instance->target.TryWrite(context, value + 1));
+}
+```
+
+- `StateTreePropertyRef`는 리플렉션 struct이고 저장하는 멤버가 없다. 형식 id가 정확히 같은 멤버만 ref로 알아보므로 `final`이다(UE `IsPropertyRef`는 `IsChildOf`). 값은 기대 형식 표(정적 수명)의 주소·수, Optional 여부, template 참조 번호다. 네 칸 모두 `ROCKS_NATIVE`다. binding은 에셋 `bindings`에 있고 번호는 컴파일이 쓴다.
+- 기대 형식은 C++ 선언의 `To<T...>()`가 준다. 표의 칸은 {`ValueKind`, 대상 `TypeId`, 원소 종류, 원소 대상 `TypeId`}이고 `detail::FieldValueKind<T>()`와 생성 형식 id로 만든다. 여러 형식은 UE `RefType`의 쉼표 목록, `Array<T>`는 `IsRefToArray`, `T, Array<T>`는 `CanRefToArray`에 해당한다.
+- 받는 형식은 경로의 끝 값이 될 수 있는 단일 값·enum·값 struct와 그 `Array`다(UE 목록: bool·정수·실수·Name·String·Text·struct·객체 참조). 그 밖은 `static_assert`다.
+- `To`는 형식의 생성 헤더가 보이는 번역 단위에서 쓴다. enum·struct·참조 대상이 있는 ref는 instance struct의 생성자를 .cpp에 두고 거기서 만든다. 수·`String`만이면 멤버 초기값에 바로 쓴다.
+- 패키지 읽기는 struct 멤버를 제자리에 채우므로 생성자가 넣은 기대 형식이 남는다.
+- `To` 없이 기본 생성된 ref는 기대 형식이 없다. binding이 있으면 Error `property reference {Path} has no type`이다. 묶이지 않으면 필수 ref와 같은 Error다.
+
+**컴파일**
+
+binding 컴파일이 대상 경로의 끝 값 형식이 `StateTreePropertyRef`인 binding을 복사가 아닌 참조로 처리한다(UE `ReferenceBindings`).
+
+| 규칙 | 진단 |
+|---|---|
+| 소스 접근은 복사와 같다(8.4절·7.5절 — 앞서 갱신되는 것만) | 7.5절 "not updated before" |
+| 가리킬 수 있는 소스: 전역·상태 매개변수의 멤버, evaluator·전역 task·상태 task의 `BindOutput` 멤버(경로 중 하나라도), 그 노드의 property ref 멤버. event는 SR3. 문맥 data·condition은 안 된다 | Error `... {Target} cannot reference {Source}, it is not an output or a parameter` |
+| 형식은 기대 형식 가운데 하나와 정확히 같다(종류·대상 형식·원소까지 — 파생·승격 없음) | Error `... {Target} cannot reference {Source}, types are incompatible` |
+| 소스가 ref면 소스 ref의 기대 형식이 모두 대상 ref의 기대 형식에 들어야 한다 | 위와 같다 |
+| 소스 경로가 비면(통째) 안 된다. 노드 instance 통째는 출력이 아니고, 묶음 통째는 맞는 형식이 없다 | 접근 Error 또는 형식 Error |
+| 출력 binding의 소스가 ref거나 ref 안이면 안 된다(UE `:2997`) | Error `... output binding can not write to property reference {Source}` |
+| ref를 소스로 하는 보통 복사(대상이 ref가 아님)는 안 된다(UE는 struct 형식이 달라 비호환이 된다) | 7.7절 비호환 Error |
+| instance의 첫 단계 멤버인 ref가 Optional이 아닌데 묶이지 않았다(UE `:3095`). 안쪽 struct·배열의 ref는 검사하지 않는다(UE와 같다) | Error `... property reference {Path} is expected to have a binding` |
+| ref 멤버(경로의 마지막 멤버)에 `BindInput`·`BindOutput`·`BindContext`가 있다. 바깥 struct의 플래그는 보지 않는다 | Error `... property reference {Path} can not have a binding usage` |
+| 매개변수 묶음 안의 ref(부모 frame 연쇄용)는 SR4 전에는 binding의 대상도 소스도 될 수 없다. 묶지 않은 채 묶음에 있는 것은 아무 일도 하지 않는다 | Error `... property reference in parameters is not supported yet`(Unsupported) |
+| 대상 경로가 기본값에 없는 자리를 지난다(빈 InstancedStruct·짧은 배열) | Error `... property reference {Path} is not in the default value` |
+| 소스 값에 값 복사 연산이 없다(노드 instance와 묶음이 될 수 있는 형식은 모두 copy가 있어 지금은 닿지 않는다 — 7.10절) | 7.7절 `can't be copied` Error(Unsupported) |
+
+- 참조 하나는 template 표 `PropertyReferences()`의 칸 {소스 handle, 소스 root 형식, 끝 값 정보(`StateTreeCopyEnd`), 형식 칸, 복사 종류}이다. 단계는 공용 단계 pool을 쓴다. 같은 소스 자리를 가리키는 ref는 번호를 같이 쓴다(handle·단계·bit 읽기 함수가 같은지로 판정 — 이웃한 bit 멤버는 단계가 같다). 표 상한은 uint16 번호 범위이고 넘으면 복사 표와 같은 Error다. 복사 종류는 소스 값과 같은 형식의 C++ 값 사이의 종류다(7.7절 규칙 — 묶음의 형식 지움 배열이면 `PromoteArray`).
+- 컴파일은 번호를 instance 기본값(template 자리)의 ref 값에 써 넣는다. instance 자리는 기본값의 사본이라 실행 중 따로 할 일이 없다. 묶이지 않은 Optional ref는 번호가 무효다. 첫 단계 ref와 묶는 ref는 번호를 먼저 지우므로, 실행 중 값을 에셋 기본값에 대입해 옛 번호가 남아 있어도 된다. 묶지 않은 안쪽 ref는 지우지 않으므로 그런 값을 기본값으로 쓰지 않는다.
+- **연쇄**: 소스가 ref면 새 칸을 만들지 않고 소스 ref가 받은 번호를 쓴다. 참조는 노드 번호 순으로 푼다. 노드 번호는 evaluator → 전역 task → 상태 task(깊이 우선) → condition 순(3.7절)이고 소스는 evaluator·task뿐이므로, 볼 수 있는 소스 ref는 늘 먼저 풀려 있다. 아니면 Fatal(내부 오류)이다. 소스 ref가 묶이지 않았으면 대상이 Optional일 때 대상도 무효로 두고, 아니면 Error `... referenced {Source} is not bound`다. 소스 ref의 binding이 오류로 풀리지 않은 때도 같은 Error가 이어서 나온다(UE는 첫 오류에서 멈춘다).
+- 연쇄의 형식 비교는 UE와 다르다. UE `ArePropertyRefsCompatible`은 pin 형식 하나로 비교해 여러 형식을 받는 ref끼리는 늘 맞다고 본다. Rocks는 소스 ref가 받는 형식을 대상이 모두 받아야 하므로 실행 중 형식이 어긋나지 않는다.
+- 부모 frame으로 건너가는 연쇄(연결 상태의 매개변수에 든 ref)는 SR4다.
+
+**실행**
+
+| 함수 | 결과 |
+|---|---|
+| `TryRead<T>(context, T& out)` | 값을 복사한다. 실패는 아래 표 |
+| `TryWrite<T>(context, const T&)` | 값을 쓴다 |
+| `GetMutablePtr<T>(context)` | 값의 주소. 주소가 없거나 자리가 없으면 `nullptr` |
+| `IsBound()` | 번호가 유효한지 |
+
+| 실패 | 코드 |
+|---|---|
+| 묶이지 않음, 노드 콜백 밖, 콜백이 받은 것이 아닌 문맥(같은 instance data로 만든 새 문맥 포함) | `NotReady` |
+| 소스 자리가 지금 없음(상태가 활성이 아님), 배열 원소 범위 밖, InstancedStruct 형식 다름 | `NotFound` |
+| `T`가 묶인 형식이 아님 | `TypeMismatch` |
+| 복사 할당 실패 | `OutOfMemory`(대상 그대로. 묶음의 struct 배열만은 길이와 앞 원소가 이미 바뀌어 있을 수 있다 — 8.2절 `PromoteArray`) |
+
+- 소스 root는 복사와 같은 `FindSourceRoot`로 찾는다. 그래서 enter condition 안의 ref는 선택 중인 상태의 임시 자리를 본다(8.6절, UE `GetDataViewOrTemporary`).
+- 묶음의 수·enum·참조 멤버와 묶음의 enum·struct 배열(형식 지움), bit 멤버는 C++ 값의 주소가 없다(8.2절). `TryRead`·`TryWrite`가 칸 접근 표나 bit 함수로 읽고 쓴다. 이것이 UE `GetMutablePtr<T>` 하나 대신 읽기·쓰기 함수를 두는 까닭이다(SRD59).
+- `GetMutablePtr`의 주소는 그 노드 콜백이 끝날 때까지만 쓴다. 그 안에서도 다른 곳에 쓰기, `SetGlobalParameters`, `Stop` 뒤에는 다시 얻는다.
+- 쓴 값은 바로 소스 자리에 있다. 그 자리를 소스로 하는 뒤 노드의 입력 복사가 새 값을 읽는다.
+- 노드 콜백 밖에서 쓰는 것(UE `GetPtrFromStrongExecutionContext`)은 약한 실행 문맥과 함께 SR3이다.
+
+- struct 값을 통째로 복사하면 그 안의 ref도 번호까지 복사된다(UE와 같다). 번호는 template의 것이라 같은 template의 instance 안에서는 뜻이 같다. 다른 template의 instance로 옮기지 않는다(막지 않는다 — 번호가 범위 밖이면 Fatal이고 안이면 다른 자리를 가리킨다).
+- C++ 쪽 배열을 늘릴 때 원소는 `MakeAllocatedValue`로 만든다. allocator로만 만드는 struct의 배열도 `TryRead`한다.
+
+**결정적 결과**: 참조 번호는 (대상 노드 번호, 에셋 binding 순번) 순으로 매긴다.
 
 ### 8.8 시험
 
@@ -209,7 +284,9 @@ UE는 상태를 고르는 동안, enter condition을 평가하기 전에 그 상
 | `StateTreeParameters_Global*`(SR2c2) | 기본값, Start 인자, 배치가 다른 인자(Error 뒤 기본값 — 같은 id의 옛 revision 포함), 자기 `GlobalParameters()`로 다시 시작, `SetGlobalParameters`(다음 복사부터·형식 다름·시작 전·멈춘 뒤·`TreeStart`와 전역 `EnterState` 안에서 바꾼 값을 첫 선택이 읽음), 노드 출력으로 쓰기, Stop 뒤 다시 Start하면 기본값 |
 | `StateTreeParameters_State*`(SR2c2) | enter condition이 새 값을 읽음, 자식 매개변수가 부모 임시 자리를 읽음, 실패한 후보의 임시 자리가 다음 후보에 보이지 않음, 유지되는 상태는 활성 자리 갱신, 완료된 상태를 다시 고르거나 `ForceChanged`로 다시 고르면 새 값(나가는 task와 나가는 동안의 condition은 옛 값), 조상 task 소스가 아직 없으면 기본값으로 들어감, Tick 마커 켬·끔(tick할 task가 없는 상태, 앞 상태의 완료 판정에 드는 실패·들지 않는 실패), TryFollowTransitions(따라간 자식이 follow 상태의 임시 자리를 읽음, 사슬에서 같은 상태가 새 id로 다시 후보가 되고 선택 도중 바뀐 전역 값을 받음), 다시 고르기가 실패해도 활성 자리에 복사한 값은 남음 |
 | `StateTreeParameters_Failure*`(SR2c2) | 전역 사본·상태마다 임시 자리 만들기 실패, 선택 때 문자열 복사의 할당 하나만 실패(enter condition을 부르지 않고 뒤 형제로 감, tree는 Failed), Tick 복사 실패 |
-| `StateTreeCompile_Deterministic`·`StateTreeAsset_PackageRoundTrip`(SR2c2) | 표본 트리에 전역·상태 매개변수, 그 사이 binding, Tick 복사 마커를 넣어 결정적 결과와 저장·복원을 본다 |
+| `StateTreePropertyRef_Compile*`(SR2c3) | 소스 종류마다 양성·음성(전역·상태 매개변수, evaluator·전역 task·상태 task의 출력·출력 아닌 멤버, 문맥 data, condition, 앞서 갱신되지 않는 노드), 형식(정확히 같음·파생·승격·enum·배열·여러 형식), 같은 자리의 번호 공유와 다른 배열 원소, 연쇄(형식 일부만 겹침 포함)와 묶이지 않은 연쇄(Optional·필수), 남은 옛 번호 지우기, 안쪽 struct·배열 원소의 ref(필수 검사 없음·기본값에 없는 원소·플래그), 필수 ref 누락, 기대 형식 없음, 용도 플래그, 출력 binding의 소스가 ref, 결정적 결과 |
+| `StateTreePropertyRef_Exec*`(SR2c3) | 자리마다 읽기·쓰기(매개변수 수·enum·weak·String·struct·Array와 allocator로만 만드는 struct의 Array, 출력 멤버, bit, InstancedStruct 안), 자기 값 쓰기, 쓴 값이 같은 tick 뒤 노드 입력에 보임, enter condition이 임시 자리를 봄, 소스 상태가 아직 활성이 아님(`NotFound`), 실행 밖(`NotReady`), 형식 틀림, 배열 범위 밖, 쓰기 할당 실패 때 대상 그대로(struct 배열은 앞 원소만 바뀜), 담긴 InstancedStruct 형식이 다름, 주소 없는 값의 `GetMutablePtr`는 null, 다시 시작한 뒤 번호 유지 |
+| `StateTreeCompile_Deterministic`·`StateTreeAsset_PackageRoundTrip`(SR2c2) | 표본 트리에 전역·상태 매개변수, 그 사이 binding, Tick 복사 마커를 넣어 결정적 결과와 저장·복원을 본다. SR2c3은 묶인 필수 ref를 가진 task를 더해, 읽어 온 노드에서도 기대 형식과 번호가 그대로인지 본다 |
 
 걷기가 실패할 때 임시 자리를 지우는 것(8.6절)은 시험으로 가리지 않는다. id가 겹치지 않아 남아도 값이 달라지지 않고, 호출이 끝나면 함께 사라진다. 코드 검토로 확인한다.
 
@@ -217,6 +294,7 @@ UE는 상태를 고르는 동안, enter condition을 평가하기 전에 그 상
 
 - 1.7절 표: SR2c를 SR2c1–SR2c3으로 나눈다.
 - 3.4·3.5절 에셋 칸, 3.7절 id 검사, 3.8절 `DefaultParameters()`·상태 자리 기본값·`StateTreeCompactState` 칸.
+- 3.8절 template 표 `PropertyReferences()`(SR2c3).
 - 4.8절 걷기(임시 자리), 4.9절 들어가기(자리 채우기), 4.10절 Tick, 5.2절 Start 인자.
 - 7.2절 "묶음 안으로는 내려가지 않는다"는 묶음 멤버 이야기다. 묶음 배치가 root인 경우는 8.2절이다. 7.5절 소스 표, 7.7절 복사 종류. 7.9절의 UE `WithValidation` 이야기(첫 무효 소스에서 묶음을 멈추는 차이가 드러나는 곳)에 선택 때의 매개변수 복사를 더하고, `CopyBatch`의 결과를 셋으로 고친다.
 
@@ -230,3 +308,4 @@ UE는 상태를 고르는 동안, enter condition을 평가하기 전에 그 상
 | SRD57 | 묶음 멤버는 단계 `RuntimeMember`와 칸 접근 표(`load`·`store`)로 푼다. 칸 저장 모양은 바꾸지 않는다. 묶음의 형식 지움 Map·Set ↔ C++ Map·Set은 Error다 | 칸 정규형은 해시·같음·wire가 기대므로 native 주소로 쓰면 깨진다. Map·Set의 C++ 쪽은 원소를 형식 없이 넣는 함수가 없다. 필요해지면 값 자리에 그 함수를 더한다 |
 | SRD58 | 선택 때 임시 자리를 활성 상태 id로 가리키고 활성 자리보다 먼저 본다 | UE는 활성인 상태를 새로 고를 때 곧 사라질 자리에 복사하고 새 상태에 기본값을 준다. binding한 값이 조용히 사라지는 결과라 따르지 않는다 |
 | SRD59 | property ref는 `TryRead`·`TryWrite`를 기본으로 하고 `GetMutablePtr`는 주소가 있는 값만 준다 | 묶음의 수·enum·참조 멤버에는 C++ 값의 주소가 없다 |
+| SRD60 | property ref의 기대 형식은 ref 값이 가진 정적 표(`To<T...>()`)로 선언한다 | UE의 `meta=(RefType)`은 문자열이고 C++ 읽기 형식과 따로 적는다. UE `BlueprintPropertyRef`도 형식을 값으로 가진다. 필드 지정자로 하면 `FieldSchema`와 MetaCompiler descriptor 형식을 올려 모든 모듈을 다시 만들지만 얻는 것이 없다. 스크립트 노드(SR7)는 실행 중에 표를 만든다 |

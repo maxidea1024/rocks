@@ -19,6 +19,7 @@
 #include <StateTree/StateTreeDataDesc.h>
 #include <StateTree/StateTreeInstanceValue.h>
 #include <StateTree/StateTreePropertyCopy.h>
+#include <StateTree/StateTreePropertyReference.h>
 #include <StateTree/StateTreeTypes.h>
 
 namespace rocks {
@@ -182,6 +183,11 @@ public:
         return copySteps_.View();
     }
 
+    // property ref가 가리키는 소스 자리 표다(StateTreePropertyRef::index의 번호 순 — 8.7절).
+    Span<const StateTreePropertyReference> PropertyReferences() const noexcept {
+        return propertyReferences_.View();
+    }
+
     // binding이 쓰는 형식 lease다(소스·대상 root와 InstancedStruct 단계의 담긴 형식 — 단계의
     // thunk와 값 연산 표가 가리키는 등록을 template이 사는 동안 붙잡는다, 7.2절 수명).
     Span<const TypeLease> BindingTypes() const noexcept {
@@ -217,6 +223,7 @@ private:
     Array<StateTreePropertyCopy> copies_;
     Array<StateTreeCopyBatch> copyBatches_;
     Array<ValueLocationStep> copySteps_;
+    Array<StateTreePropertyReference> propertyReferences_;
     Array<TypeLease> bindingTypes_;
     // 상태 이름 범위다(states_와 같은 번호).
     Array<TextRange> stateNames_;

@@ -54,6 +54,16 @@ public:
     // 노드가 아니면 Fatal이다.
     void* NodeInstance(const StateTreeRuntimeNode& node, TypeId& type) noexcept;
 
+    // ---- StateTreeExecutionReferences.cpp (8.7절 — StateTreePropertyRef가 부른다)
+    // 참조 index가 가리키는 값을 value(end가 말하는 C++ 형식 값)에 복사하거나 value에서 쓴다.
+    // 오류는 StateTreePropertyRef의 것이다.
+    Result<void> ReadReference(StateTreeIndex16 index, const StateTreePropertyRefType& type,
+                               const StateTreeCopyEnd& end, void* value) noexcept;
+    Result<void> WriteReference(StateTreeIndex16 index, const StateTreePropertyRefType& type,
+                                const StateTreeCopyEnd& end, const void* value) noexcept;
+    // 참조 값의 주소다(C++ 형식 값의 주소가 없거나 자리가 없으면 nullptr).
+    void* ReferenceAddress(StateTreeIndex16 index, const StateTreePropertyRefType& type) noexcept;
+
 private:
     // 선택 인자다(4.8절 1).
     struct SelectArgs {
@@ -256,11 +266,19 @@ private:
     // 나가기 처음의 전체 복사다(UE CopyAllBindingsOnActiveInstances(ExitState) — 7.8절).
     void CopyAllBindingsOnExit() noexcept;
     StateTreeCopyBatchResult CopyBatch(StateTreeIndex16 batch, void* target) noexcept;
-    // copy 소스 root 값 주소(객체 소스면 object)를 찾는다. 거짓은 소스 자리 무효다(7.9절).
-    bool FindSourceRoot(const StateTreePropertyCopy& copy, void*& memory,
+    // binding 소스 handle의 root 값 주소(객체 소스면 object)를 찾는다. type은 컴파일 때의 root
+    // 형식이다. 거짓은 소스 자리 무효다(7.9절).
+    bool FindSourceRoot(StateTreeDataHandle handle, TypeId type, void*& memory,
                         ObjectHandle& object) noexcept;
     // node의 instance 값 주소다(없으면 Fatal — 묶음이 있는 노드는 데이터가 있다).
     void* BindingTarget(const StateTreeRuntimeNode& node) noexcept;
+
+    // ---- StateTreeExecutionReferences.cpp (8.7절)
+    // 참조가 가리키는 값(또는 칸·bit를 담은 struct) 주소다. 형식이 다르면 TypeMismatch, 자리가
+    // 없으면 NotFound다.
+    Result<void*> ResolveReference(StateTreeIndex16 index,
+                                   const StateTreePropertyRefType& type) noexcept;
+    const StateTreePropertyReference& ReferenceAt(StateTreeIndex16 index) const noexcept;
 
     // ---- StateTreeExecutionParameters.cpp (8.6절)
     // 선택에 넣은 selected의 매개변수 자리를 준비하고(없으면 기본값으로 임시 자리를 만든다) 입력

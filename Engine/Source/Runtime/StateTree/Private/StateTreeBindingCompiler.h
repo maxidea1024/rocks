@@ -15,8 +15,11 @@
 #include <Object/ValueLocation.h>
 #include <StateTree/StateTreeBindingSegment.h>
 #include <StateTree/StateTreePropertyCopy.h>
+#include <StateTree/StateTreePropertyRefType.h>
 
 namespace rocks {
+
+struct StateTreePropertyRef;
 
 // StateTree 컴파일 8a단계, property binding이다(UE StateTreePropertyBindingCompiler·
 // GetAndValidateBindings — Docs/Design/StateTree 7.4–7.7절). StateTreeCompiler::Compile이 id 검사
@@ -24,6 +27,8 @@ namespace rocks {
 //
 // 대상 순(노드 번호 → 상태 매개변수)으로 binding을 풀고(소스 접근 규칙·경로·호환·출력 판정),
 // 용도 검사(Input 필수·Context 자동 binding)를 한 뒤 입력·출력 복사 묶음을 template에 붙인다.
+// 대상이 property ref인 binding은 복사가 아니라 참조 표에 넣는다(8.7절 —
+// StateTreeBindingReferences.cpp).
 //
 // 오류 규칙은 컴파일러와 같다: 데이터 오류는 로그하고 Fail로 첫 코드를 기억한 뒤 이어 가고(Compile
 // 끝이 실패로 바꾼다), 할당 실패만 Failure로 돌려준다.
@@ -153,6 +158,35 @@ private:
     // 값 자리 단계를 template pool에 붙이고 끝 값을 채운다. 데이터 오류(pool 상한)는 거짓이다.
     Result<bool> AppendEnd(Side& side, StateTreeCopyEnd& end) noexcept;
     Result<void> AppendSortKeys(Side& target, PendingCopy& pending) noexcept;
+    // 푼 경로의 단계마다 visit(단계, 그 단계가 찾은 struct의 멤버 순번, 필드 스키마)를 부른다.
+    // InstancedStruct 단계의 lease를 쓰므로 AppendEnd 앞에서만 부른다. visit의 오류면 멈춘다.
+    template <class Visit>
+    Result<void> VisitPathFields(Side& side, Visit&& visit) noexcept;
+
+    // ---- StateTreeBindingReferences.cpp (8.7절)
+    // 끝 값이 property ref 하나인지다.
+    static bool IsReference(const ValueLocation& location) noexcept;
+    static bool IsReferenceField(const FieldSchema& field) noexcept;
+    // 대상이 property ref인 binding이다: 참조를 표에 넣고 번호를 대상 기본값에 쓴다. 데이터 오류는
+    // 로그·Fail 뒤 성공이다.
+    Result<void> CompileReference(Side& target, Side& source, const Source& info) noexcept;
+    // 소스가 property ref면 그 번호를 이어 쓴다.
+    void ChainReference(StateTreePropertyRef& reference, const Side& target, const Side& source,
+                        const Source& info) noexcept;
+    // 소스 자리의 참조 번호다(같은 자리가 이미 있으면 그 번호). 무효 값은 로그·Fail 뒤다.
+    Result<StateTreeIndex16> AppendReference(Side& source, const Source& info,
+                                             const StateTreePropertyRefType& type,
+                                             StateTreeCopyKind kind) noexcept;
+    StateTreeIndex16 FindReference(const Side& source, const Source& info) const noexcept;
+    // 경로의 어느 멤버가 BindOutput인지다(UE IsPropertyAccessibleForPropertyRef).
+    Result<bool> PassesOutput(Side& side) noexcept;
+    // 최상위 property ref 멤버의 용도 플래그와, 묶이지 않은 필수 ref를 본다.
+    Result<void> CheckReferenceField(const TypeLease& instanceType, const FieldSchema& field,
+                                     bool bound) noexcept;
+    // side의 끝 값(property ref)이다. 기본값에 그 자리가 없으면(배열 원소 등) nullptr이다.
+    static StateTreePropertyRef* ReferenceIn(const Side& side, const void* value) noexcept;
+    void ReportIncompatibleReference(const Side& target, const Side& source,
+                                     const Source& info) noexcept;
 
     bool IsConditionTarget() const noexcept;
     // 소스가 target_보다 먼저 갱신되는지다(UE GetBindableStructs — 7.5·8.4절).
@@ -165,6 +199,8 @@ private:
     String PathText(const Side& side) noexcept;
     String SideText(StringView owner, const Side& side) noexcept;
     StringView NodeName(uint16 nodeIndex) const noexcept;
+    // 필드의 실효 이름이다(도구 이름, 없으면 C++ 이름).
+    static StringView FieldName(const FieldSchema& field) noexcept;
     void ReportTooManyCopies() noexcept;
 
     StateTreeCompiler& compiler_;
@@ -178,5 +214,30 @@ private:
     // "too many property copies"를 이미 알렸는지다(한 번만 알린다).
     bool copiesExceeded_ = false;
 };
+
+template <class Visit>
+Result<void> StateTreeBindingCompiler::VisitPathFields(Side& side, Visit&& visit) noexcept {
+    StructView view = side.root.Struct();
+    usize instancedAt = 0;
+    for (usize index = 0; index < side.stepCount; ++index) {
+        const PathStep& step = side.steps[index];
+        const usize member = view.FieldIndex(step.fieldId);
+        const FieldSchema& field = view.Schema().fields[member];
+        Result<void> visited = visit(step, member, field);
+        if (!visited || index + 1 == side.stepCount) {
+            return visited;
+        }
+
+        // 풀기가 성공한 경로라 다음 단계는 struct 멤버이거나 InstancedStruct 담긴 형식이다.
+        const ValueType value = step.selector == PathSelector::Index ? field.element : field.value;
+        if (value.kind == ValueKind::Struct) {
+            view = view.FieldStruct(member);
+        } else {
+            view = side.location.InstancedLeases()[instancedAt++].Struct();
+        }
+    }
+
+    return Result<void>::Success();
+}
 
 } // namespace rocks

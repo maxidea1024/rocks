@@ -437,6 +437,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::StateTreePropertyRef",
+      "id": "5f559f8f146641d3a7a1c42b390823a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::StateTreeRunStatus",
       "id": "e9e80a6a65104af9ad3659aeb4a7a731",
       "aliases": [],

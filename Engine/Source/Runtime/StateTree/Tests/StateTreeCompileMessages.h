@@ -176,4 +176,26 @@ inline constexpr const char* ContextNotFoundTemplate =
     "State Tree ({Asset}): could not find matching context data for context property "
     "'{Property}' on '{Node}'. Property must have manual binding";
 
+// property ref 진단이다(Docs/Design/StateTree 8.7절).
+inline constexpr const char* ReferenceSourceTemplate =
+    "State Tree ({Asset}) {Owner}: property {Target} cannot reference {Source}, it is not an "
+    "output or a parameter";
+inline constexpr const char* ReferenceTypeTemplate =
+    "State Tree ({Asset}) {Owner}: property {Target} cannot reference {Source}, types are "
+    "incompatible";
+inline constexpr const char* ReferenceExpectedTemplate =
+    "State Tree ({Asset}) {Owner}: property reference {Path} is expected to have a binding";
+inline constexpr const char* ReferenceUsageTemplate =
+    "State Tree ({Asset}) {Owner}: property reference {Path} can not have a binding usage";
+inline constexpr const char* ReferenceNotInDefaultTemplate =
+    "State Tree ({Asset}) {Owner}: property reference {Path} is not in the default value";
+inline constexpr const char* ReferenceNoTypeTemplate =
+    "State Tree ({Asset}) {Owner}: property reference {Path} has no type";
+inline constexpr const char* ReferenceNotBoundTemplate =
+    "State Tree ({Asset}) {Owner}: referenced {Source} is not bound";
+inline constexpr const char* ReferenceInParametersTemplate =
+    "State Tree ({Asset}) {Owner}: property reference in parameters is not supported yet";
+inline constexpr const char* OutputToReferenceTemplate =
+    "State Tree ({Asset}) {Owner}: output binding can not write to property reference {Source}";
+
 } // namespace rocks::state_tree_test

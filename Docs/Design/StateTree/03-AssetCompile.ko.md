@@ -212,6 +212,7 @@ UE 원본:
 | `AssetName()`·`Asset()` | 설명·같은 에셋 판정 |
 | `NeedsTagDictionary()` | SRD6 마커(SR3이 켠다 — 태그 시작 상태는 Start 인자라 사전 필요를 Start가 판정한다, SRD36) |
 | `Copies()`·`CopyBatches()`·`CopySteps()`·`BindingTypes()` | property binding 복사 표·묶음·공용 값 자리 단계 pool·binding이 쓰는 형식 lease(7.7절 — SR2b2) |
+| `PropertyReferences()` | property ref가 가리키는 소스 자리 표(ref의 번호가 이 표의 칸 — 8.7절, SR2c3) |
 
 **instance 기본값 테이블**: 항목마다 `{ TypeLease type; 기본값(type 크기·정렬로 template allocator에 만든 값) }`. 노드의 `InstanceDefaults()`를 형식의 복사 op로 복사해 만든다(복사 op가 없는 형식은 Error `State Tree ({Asset}) node ({Node}) instance data type {Type} can't be copied`). template 소멸이 값을 소멸한다.
 

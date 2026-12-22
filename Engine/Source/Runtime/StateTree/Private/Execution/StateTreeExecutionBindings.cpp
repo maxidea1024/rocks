@@ -106,7 +106,7 @@ StateTreeCopyBatchResult StateTreeExecutionCore::CopyBatch(StateTreeIndex16 batc
         ObjectHandle object;
         // 7.9절: 소스 자리가 무효면 그 복사만 빼고 나머지는 계속한다(UE 활성 경로 — 빈 선택 문맥
         // data 하나가 같은 노드의 다른 입력을 막지 않는다).
-        if (!FindSourceRoot(copy, sourceRoot, object)) {
+        if (!FindSourceRoot(copy.sourceHandle, copy.sourceType, sourceRoot, object)) {
             result = StateTreeCopyBatchResult::Skipped;
             continue;
         }
@@ -157,9 +157,8 @@ StateTreeCopyBatchResult StateTreeExecutionCore::CopyBatch(StateTreeIndex16 batc
     return result;
 }
 
-bool StateTreeExecutionCore::FindSourceRoot(const StateTreePropertyCopy& copy, void*& memory,
+bool StateTreeExecutionCore::FindSourceRoot(StateTreeDataHandle handle, TypeId type, void*& memory,
                                             ObjectHandle& object) noexcept {
-    const StateTreeDataHandle handle = copy.sourceHandle;
     switch (handle.source) {
     case StateTreeDataSourceType::ContextData: {
         const StateTreeDataView view = context_.ContextView(handle.index);
@@ -174,17 +173,17 @@ bool StateTreeExecutionCore::FindSourceRoot(const StateTreePropertyCopy& copy, v
 
         memory = view.Memory();
         // 파생 struct view는 컴파일 형식 하위 객체로 옮긴다(offset이 0이 아닐 수 있다 — SR2b1).
-        if (memory != nullptr && view.Type()->Id() != copy.sourceType) {
+        if (memory != nullptr && view.Type()->Id() != type) {
             const auto toBase = view.Type()->StructOps().reflectedBase;
-            memory = toBase != nullptr ? toBase(memory, copy.sourceType) : nullptr;
+            memory = toBase != nullptr ? toBase(memory, type) : nullptr;
         }
 
         return memory != nullptr;
     }
     case StateTreeDataSourceType::GlobalParameterData:
-        return OpenParameterSource(&data_.globalParameters_, copy.sourceType, memory);
+        return OpenParameterSource(&data_.globalParameters_, type, memory);
     case StateTreeDataSourceType::StateParameterData:
-        return OpenParameterSource(FindStateParameters(handle.state), copy.sourceType, memory);
+        return OpenParameterSource(FindStateParameters(handle.state), type, memory);
     case StateTreeDataSourceType::GlobalInstanceData:
     case StateTreeDataSourceType::ActiveInstanceData: {
         // 전역 자리는 frame이 있으면, 활성 자리는 그 상태가 활성이면 있다(UE IsHandleSourceValid).
@@ -193,7 +192,7 @@ bool StateTreeExecutionCore::FindSourceRoot(const StateTreePropertyCopy& copy, v
             return false;
         }
 
-        if (slot->Type().Id() != copy.sourceType) {
+        if (slot->Type().Id() != type) {
             platform::Fatal("StateTree binding source type changed");
         }
 

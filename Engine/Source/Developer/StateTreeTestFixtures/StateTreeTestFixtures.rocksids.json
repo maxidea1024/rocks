@@ -423,6 +423,230 @@
     },
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefBadData::input",
+      "id": "18ea8d550b3040e5ad4a88d346182902",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefBadData::untyped",
+      "id": "b0eba178353640d780946456e584e2c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefData::count",
+      "id": "d873fcc105c745378153926856d57920",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefData::counts",
+      "id": "bd2d1d22b1184af084d0fff4c8bf7b4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefData::derived",
+      "id": "8b64fd1a08734b778e8032ccd79bcb0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefData::flag",
+      "id": "15c85d0bed754b10a3fe2ba4382e2919",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefData::inner",
+      "id": "8f86511d469643f78bba19c74d704f73",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefData::labels",
+      "id": "9a174b557734440085d32369200a2a5c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefData::lines",
+      "id": "c4ac87a821af4d49989356f4bcc49a87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefData::mode",
+      "id": "0dfa3a8d0bbb4b5b8bd2f9d351d98fe4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefData::modes",
+      "id": "36aa99b4d156442686d207ddd7a6d18b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefData::number",
+      "id": "5820cb750cef4fe6964c539c535c0627",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefData::owner",
+      "id": "dc106f8d785c4704a5fc2a1f805358d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefData::softOwner",
+      "id": "9b67bf021aee478f86efc5f0e8211c0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefData::text",
+      "id": "66a6a47fa736417ea6e083dc990a01eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefLine::text",
+      "id": "12d25678564548c993f31fd557af79ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefNestedData::bad",
+      "id": "a0ecd3dcd6304566ac911e96814852af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefNestedData::box",
+      "id": "804f5c67be6b4c5584f95639e667f2c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefNestedData::input",
+      "id": "7feb1bbb3db947efb80c8f1b6ebf5c39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefNestedData::items",
+      "id": "5eee58e6df03461ba1a0132d14ee175c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefRequiredData::count",
+      "id": "9b2910e8c16c4c21a261f70fde197532",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefSourceData::amount",
+      "id": "50b3101d5faa49bea76ab520ff758a83",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefSourceData::chain",
+      "id": "29ccc4da5c7c4755b29508c4e87bd0cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefSourceData::counts",
+      "id": "8c189f461038446e8d1e3f3712ec6cbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefSourceData::derived",
+      "id": "a661401efbc44cf28383cd2525d6c6b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefSourceData::done",
+      "id": "4fca07389ba041e08924a4635bdfaf1a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefSourceData::inner",
+      "id": "c72f2e8969b74ee7a3ee58874cccf504",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefSourceData::plain",
+      "id": "02c7e73da65c461897472e0e84d947eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefSourceData::ready",
+      "id": "025af143c20c4bafafed9aa76bea0448",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefSourceData::result",
+      "id": "c227669c35c9494fa8efc7eaded0fbc7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefSourceData::usage",
+      "id": "13bd6216c2fe40288f8348a3862528f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::PropertyRefTask::saved",
+      "id": "19942583eab5426c9a02941b1532abb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::TestCondition::failCreate",
       "id": "041cb51a55d649d6a83b97264a1d80ae",
       "aliases": [],
@@ -733,6 +957,62 @@
       "kind": "type",
       "name": "rocks::state_tree_fixture::ProbeTask",
       "id": "b8dab4b0ec1345e3854205626c0e15dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::PropertyRefBadData",
+      "id": "b812504ae5ec460eb6dde595e05b5be8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::PropertyRefCondition",
+      "id": "f18e349959a745b1a64f974ba36bc902",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::PropertyRefData",
+      "id": "7575dff6d2e74c6baad653d7b79a09ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::PropertyRefLine",
+      "id": "7e2d703e754a49f599b0b74f064d7b63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::PropertyRefNestedData",
+      "id": "d2a8b505dceb4a02b23b1fe9620e30f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::PropertyRefRequiredData",
+      "id": "4e540eba3da34e9292b56e8e0ac207b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::PropertyRefSourceData",
+      "id": "d56ecc40ee334cb39deeab09e59eea4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::PropertyRefTask",
+      "id": "20088cef055f4f5d97638320e1e3220c",
       "aliases": [],
       "retired": false
     },

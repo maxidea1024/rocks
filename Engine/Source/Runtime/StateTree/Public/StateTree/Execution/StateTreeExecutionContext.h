@@ -24,6 +24,7 @@ class StateTreeInstanceData;
 class StateTreeRuntimeNode;
 class StateTreeRuntimeTask;
 class StateTreeTemplate;
+struct StateTreePropertyRef;
 
 // StateTree 실행 문맥이다(UE FStateTreeExecutionContext — Docs/Design/StateTree 4.2절). 실행
 // 상태를 가진 StateTreeInstanceData를 빌려 그 template으로 실행한다. 문맥 자신은 호출 중인
@@ -187,6 +188,7 @@ public:
 
 private:
     friend class StateTreeExecutionCore;
+    friend struct StateTreePropertyRef;
 
     // 외부 data 수집 결과다(문맥마다 한 번 — UE CollectedExternalCache, 6.6절 2).
     enum class ExternalCollection : uint8 {
@@ -204,6 +206,10 @@ private:
     void OpenDataViews() noexcept;
     // 번호의 문맥 data view다(칸을 아직 열지 않았으면 빈 view).
     StateTreeDataView ContextView(usize index) const noexcept;
+    // 지금 노드 콜백을 부르고 있는 실행 핵심이다(콜백 밖이면 nullptr — property ref가 쓴다).
+    StateTreeExecutionCore* CallbackCore() const noexcept {
+        return currentNode_ != nullptr ? core_ : nullptr;
+    }
 
     StateTreeInstanceData& data_;
     const tags::TagDictionary* tags_ = nullptr;

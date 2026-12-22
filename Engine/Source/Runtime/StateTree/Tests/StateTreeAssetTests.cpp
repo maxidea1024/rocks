@@ -4,6 +4,12 @@
 
 #include <StateTree/StateTreeCompactParameters.h>
 #include <StateTree/StateTreeInstanceData.h>
+#include <StateTree/StateTreePropertyRef.generated.h>
+#include <StateTree/StateTreePropertyRef.h>
+#include <StateTreeTestFixtures/PropertyRefRequiredData.generated.h>
+#include <StateTreeTestFixtures/PropertyRefRequiredData.h>
+#include <StateTreeTestFixtures/PropertyRefTask.generated.h>
+#include <StateTreeTestFixtures/PropertyRefTask.h>
 
 // StateTree 에셋·template 시험이다(Docs/Design/StateTree 3.10절, SR1a): 같은 에셋의 template
 // 결정성(패키지 왕복 뒤 포함), instance data Initialize(template만 쥔다 — SRD25), 에디터 패키지
@@ -14,6 +20,8 @@ namespace state_tree_asset_tests_file {
 
 namespace {
 
+using state_tree_fixture::PropertyRefRequiredData;
+using state_tree_fixture::PropertyRefTask;
 using state_tree_fixture::TestCondition;
 using state_tree_fixture::TestEvaluator;
 using state_tree_fixture::TestEvaluatorNoInstance;
@@ -60,6 +68,36 @@ bool FillParameters(state_tree_test::TreeScene& scene, ObjectHandle tree,
         rootData->parametersId, Span<const StateTreeBindingSegment>(value));
 }
 
+// 전역 매개변수를 가리키는 property ref task를 child에 더한다.
+bool AddReferenceTask(state_tree_test::TreeScene& scene, ObjectHandle tree,
+                      ObjectHandle child) noexcept {
+    const ObjectHandle task = scene.Node<PropertyRefTask>(tree, "Ref");
+    if (task.IsNull() || !scene.AddTask(child, task)) {
+        return false;
+    }
+
+    const StateTreeBindingSegment value[] = {
+        state_tree_binding_test::Segment(state_tree_parameter_test::BagField(0))};
+    const StateTreeBindingSegment count[] = {
+        state_tree_binding_test::Segment(state_tree_binding_test::FieldOf(
+            scene, GeneratedType<PropertyRefRequiredData>::Id(), "count"))};
+    return state_tree_binding_test::Bind(scene, tree, scene.Get<StateTree>(tree)->parametersId,
+                                         Span<const StateTreeBindingSegment>(value),
+                                         scene.Get<PropertyRefTask>(task)->id,
+                                         Span<const StateTreeBindingSegment>(count));
+}
+
+// property ref task의 ref 번호다(그 task가 없으면 무효).
+StateTreeIndex16 ReferenceOf(const StateTreeTemplate& templ) noexcept {
+    for (const StateTreeInstanceValue& value : templ.InstanceTemplates()) {
+        if (value.Type().Id() == GeneratedType<PropertyRefRequiredData>::Id()) {
+            return static_cast<const PropertyRefRequiredData*>(value.Data())->count.index;
+        }
+    }
+
+    return StateTreeIndex16{};
+}
+
 // 두 묶음이 같은 서술과 같은 Value인가(둘 다 비어 있어도 같다).
 bool SameParameters(const PropertyBag& a, const PropertyBag& b) noexcept {
     if (a.IsEmpty() || b.IsEmpty()) {
@@ -80,7 +118,8 @@ const PropertyBag& StateDefaults(const StateTreeTemplate& templ, usize index) no
 }
 
 // 표본 트리를 채운다: evaluator 둘(instance 없음·있음), 전역 task, 뿌리 R[task·enter condition 둘·
-// 전환(condition 하나)·매개변수] 아래 K. 전역 매개변수가 R 매개변수에 묶여 있다.
+// 전환(condition 하나)·매개변수] 아래 K[property ref task]. 전역 매개변수가 R 매개변수에 묶여 있고
+// K의 ref가 가리킨다.
 bool FillSampleTree(state_tree_test::TreeScene& scene, ObjectHandle tree) noexcept {
     const ObjectHandle plain = scene.Node<TestEvaluatorNoInstance>(tree, "Plain");
     const ObjectHandle evaluator = scene.Node<TestEvaluator>(tree, "Eval");
@@ -122,7 +161,7 @@ bool FillSampleTree(state_tree_test::TreeScene& scene, ObjectHandle tree) noexce
            scene.AddChild(root, child) && scene.AddTask(root, task) &&
            scene.AddEnterCondition(root, first) && scene.AddEnterCondition(root, second) &&
            scene.AddCondition(transition, guard) && scene.AddTransition(root, transition) &&
-           FillParameters(scene, tree, root);
+           FillParameters(scene, tree, root) && AddReferenceTask(scene, tree, child);
 }
 
 bool SameState(const StateTreeCompactState& a, const StateTreeCompactState& b) noexcept {
@@ -179,6 +218,8 @@ bool SameTemplates(const StateTreeTemplate& a, const StateTreeTemplate& b) noexc
         a.CompletionGlobalTasksMask() != b.CompletionGlobalTasksMask() ||
         a.CompletionGlobalTasksControl() != b.CompletionGlobalTasksControl() ||
         a.GlobalInstanceDataNum() != b.GlobalInstanceDataNum() ||
+        a.PropertyReferences().Size() != b.PropertyReferences().Size() ||
+        ReferenceOf(a) != ReferenceOf(b) ||
         !SameParameters(a.DefaultParameters(), b.DefaultParameters())) {
         return false;
     }
@@ -237,6 +278,7 @@ TEST(StateTreeCompile_Deterministic) {
     CHECK(!templ.DefaultParameters().IsEmpty() && !StateDefaults(templ, 0).IsEmpty());
     CHECK(templ.States()[0].parameterBindingsBatch.IsValid());
     CHECK(templ.States()[0].copyParameterBindingsOnTick);
+    CHECK(templ.PropertyReferences().Size() == 1 && ReferenceOf(templ).value == 0);
     // 이름 테이블이 같은 번호를 준다.
     for (usize index = 0; index < templ.NodeCount(); ++index) {
         CHECK(second.Value()->FindNode(templ.Node(index).NodeId()).value == index);
@@ -346,7 +388,8 @@ TEST(StateTreeAsset_PackageRoundTrip) {
     CHECK(root->parametersId == source->parametersId);
     CHECK(!root->parameters.IsEmpty() && SameParameters(root->parameters, source->parameters));
     CHECK(root->copyParameterBindingsOnTick);
-    CHECK(loadedTree->bindings.Size() == 1);
+    // 전역 → R 매개변수 복사와 K의 property ref다.
+    CHECK(loadedTree->bindings.Size() == 2);
     REQUIRE(root->children.Size() == 1 && root->tasks.Size() == 1);
     REQUIRE(root->enterConditions.Size() == 2 && root->transitions.Size() == 1);
     const TestTask* task = asset_test::Pointer<TestTask>(target, root->tasks[0]);
