@@ -1,5 +1,5 @@
 #include <Base/InitializerList.h>
-#include <Base/NumericLimits.h>
+#include <Platform/PlatformMath.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -107,7 +107,7 @@ TEST(StreamingVolume_Radius) {
 
 // 고를 수 없는 모양은 값이 없다. 부채꼴이 아니면 각은 보지 않는다.
 TEST(StreamingVolume_RejectsEmptyShapes) {
-    const float bad = NumericLimits<float>::Infinity();
+    const float bad = platform::PlatformMath::Infinity<float>();
     const struct {
         bool gridRange;
         float scale;
@@ -136,7 +136,7 @@ TEST(StreamingVolume_RejectsEmptyShapes) {
 
     SourceFixture f;
     StreamingSourceShape shape;
-    shape.location.x = NumericLimits<double>::Infinity();
+    shape.location.x = platform::PlatformMath::Infinity<double>();
     REQUIRE(f.source.shapes.TryPushBack(shape));
     CHECK(!f.First(true));
 }

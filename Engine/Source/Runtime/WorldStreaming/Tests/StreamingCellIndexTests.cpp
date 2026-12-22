@@ -1,6 +1,6 @@
 #include "StreamingCellTestSupport.h"
 
-#include <Base/NumericLimits.h>
+#include <Platform/PlatformMath.h>
 #include <Core/Math/RandomStream.h>
 #include <TestSupport/NFailAllocator.h>
 
@@ -93,7 +93,7 @@ TEST(StreamingCellIndex_RejectsWrongTables) {
             setLayers(1, 1);
             break;
         case Fault::ContentBounds:
-            cell.contentBounds.max.x = NumericLimits<double>::Infinity();
+            cell.contentBounds.max.x = platform::PlatformMath::Infinity<double>();
             break;
         case Fault::CellBounds:
             cell.cellBounds.min.y = cell.cellBounds.max.y + 1.0;

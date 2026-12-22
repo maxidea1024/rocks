@@ -1,7 +1,9 @@
 #include "StreamingWorldTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 #include <Core/Math/MathUtility.h>
-#include <Core/NumericLimits.h>
+#include <Platform/PlatformMath.h>
 
 // WorldStreamingSubsystem 시험이다(Docs/Design/WorldStreaming 4.1.2·4.4–4.6·4.11절, 5.5절 WS5).
 namespace rocks::world_streaming_subsystem_tests_file {
@@ -24,6 +26,27 @@ struct StepClock {
 
     uint64 now = 0;
     uint64 step = 0;
+};
+
+// 셀의 Actor가 깰 때 주 Level을 내린다.
+struct MapRemover {
+    explicit MapRemover(World& owner) noexcept : world(owner) {
+        world_fixture::PrefabHookActor::SetAwakeHook(&OnActorAwake, this);
+    }
+
+    ~MapRemover() {
+        world_fixture::PrefabHookActor::SetAwakeHook(nullptr, nullptr);
+    }
+
+    static void OnActorAwake(world_fixture::PrefabHookActor&, void* user) noexcept {
+        MapRemover& self = *static_cast<MapRemover*>(user);
+        ++self.awakes;
+        self.removed = self.world.DestroyLevel(self.world.MainLevel()).IsOk();
+    }
+
+    World& world;
+    uint32 awakes = 0;
+    bool removed = false;
 };
 
 } // namespace
@@ -175,6 +198,56 @@ TEST(WorldStreaming_LimitsConcurrentPrepares) {
     CHECK(scene.StateOf(5) == StreamingCellState::Unloaded);
 }
 
+// 한도가 차 있으면 활성을 바라는 셀이 먼저다. 로드만 바라는 셀은 번호가 작아도 나중이다.
+TEST(WorldStreaming_PreparesActiveCellsFirst) {
+    constexpr uint32 LoadedCells = 3;
+    StreamingScene scene({.cells = MaxCells, .split = LoadedCells});
+    scene.control.instant = false;
+    scene.provider.count = 2;
+    scene.provider.firstLoads = true;
+    scene.provider.places[1] = Vec3d(CellSpacing, 0.0, 0.0);
+    REQUIRE(scene.ready && scene.Frame());
+    CHECK(scene.control.PendingCount() == DefaultMaxLoading);
+    for (uint32 index = 0; index < DefaultMaxLoading; ++index) {
+        CHECK(scene.control.started[index] == LoadedCells + index);
+    }
+
+    // 빈자리는 남은 활성 셀이 먼저 채우고, 활성 셀이 없을 때 로드 셀이 채운다.
+    scene.control.cells[LoadedCells].ready = true;
+    REQUIRE(scene.Frames(2));
+    CHECK(scene.StateOf(MaxCells - 1) == StreamingCellState::Loading);
+    CHECK(scene.StateOf(0) == StreamingCellState::Unloaded);
+    scene.control.cells[LoadedCells + 1].ready = true;
+    REQUIRE(scene.Frames(2));
+    CHECK(scene.StateOf(0) == StreamingCellState::Loading);
+    CHECK(scene.StateOf(1) == StreamingCellState::Unloaded);
+    CHECK(scene.control.cells[0].priority == LoadPriority::Low);
+    CHECK(scene.control.cells[MaxCells - 1].priority == LoadPriority::Normal);
+}
+
+// 편입에 실패한 셀은 Failed이고 World에 흔적이 없다. 놓았다가 다시 바라면 다시 읽는다.
+TEST(WorldStreaming_FailsCellThatCannotJoinWorld) {
+    StreamingScene scene({.cells = 2, .stacked = true});
+    scene.control.sharedBody = true;
+    REQUIRE(scene.ready && scene.Frames(2));
+    CHECK(scene.StateOf(0) == StreamingCellState::Activated);
+    CHECK(scene.StateOf(1) == StreamingCellState::Failed);
+    CHECK(scene.streaming->CellError(1) == ErrorCode::AlreadyExists);
+    CHECK(scene.streaming->CellLevel(1).IsNull());
+    CHECK(scene.CellLevels() == 1);
+    CHECK(scene.control.cells[1].starts == 1);
+    CHECK(scene.streaming->Stats().failedCells == 1);
+
+    scene.control.sharedBody = false;
+    scene.MoveTo(1);
+    REQUIRE(scene.Frame());
+    CHECK(scene.CellLevels() == 0);
+    scene.MoveTo(0);
+    REQUIRE(scene.Frames(2));
+    CHECK(scene.StateOf(0) == StreamingCellState::Activated);
+    CHECK(scene.StateOf(1) == StreamingCellState::Activated);
+}
+
 TEST(WorldStreaming_RetriesFailedCellOnlyAfterRelease) {
     StreamingScene scene({.cells = 2});
     scene.control.cells[0].error = ErrorCode::CorruptData;
@@ -309,7 +382,7 @@ TEST(WorldStreaming_WaitsForFirstSelection) {
 TEST(WorldStreaming_IgnoresInvalidSource) {
     StreamingScene scene({.cells = 2});
     scene.provider.count = 2;
-    scene.provider.places[0].x = NumericLimits<double>::QuietNaN();
+    scene.provider.places[0].x = platform::PlatformMath::QuietNaN<double>();
     scene.provider.places[1] = Vec3d(CellSpacing, 0.0, 0.0);
     REQUIRE(scene.ready && scene.Frame());
     CHECK(scene.StateOf(0) == StreamingCellState::Unloaded);
@@ -374,6 +447,23 @@ TEST(WorldStreaming_StopsWithMainLevel) {
     CHECK(scene.CellLevels() == 1);
 }
 
+// 셀을 편입하는 도중에 주 Level을 내리면 남은 셀을 편입하지 않고, 이미 편입한 셀은 다음 프레임에
+// 내린다.
+TEST(WorldStreaming_StopsAdoptingWhenMapLeaves) {
+    StreamingScene scene({.cells = 2, .stacked = true, .hooked = true});
+    REQUIRE(scene.ready && scene.world->BeginPlay());
+    MapRemover remover(*scene.world);
+    REQUIRE(scene.Frame());
+    CHECK(remover.awakes == 1);
+    CHECK(remover.removed);
+    CHECK(scene.streaming->State() == WorldStreamingState::Idle);
+    REQUIRE(scene.Frame());
+    CHECK(remover.awakes == 1);
+    CHECK(scene.CellLevels() == 0);
+    CHECK(scene.streaming->Cells().IsEmpty());
+    CHECK(scene.control.sources == 0);
+}
+
 TEST(WorldStreaming_ReplacesMainLevelBetweenFrames) {
     StreamingScene scene;
     REQUIRE(scene.ready && scene.Frame());
@@ -417,6 +507,27 @@ TEST(WorldStreaming_ShutsDownInEveryState) {
             scene.provider.targetState = target;
             REQUIRE(scene.ready && scene.Frame());
         }
+    }
+
+    // 실패한 셀이 있다.
+    {
+        StreamingScene scene;
+        scene.control.cells[0].error = ErrorCode::CorruptData;
+        REQUIRE(scene.ready && scene.Frame());
+        CHECK(scene.StateOf(0) == StreamingCellState::Failed);
+    }
+
+    // 내린 셀의 Level이 파괴를 기다리고, 같은 셀을 다시 준비해 두었다.
+    {
+        StreamingScene scene;
+        REQUIRE(scene.ready && scene.Frame());
+        scene.provider.targetState = StreamingSourceTargetState::Loaded;
+        REQUIRE(scene.Frame());
+        CHECK(scene.StateOf(0) == StreamingCellState::Loaded);
+        scene.provider.targetState = StreamingSourceTargetState::Activated;
+        REQUIRE(scene.Frame());
+        REQUIRE(scene.world->DestroyLevel(scene.streaming->CellLevel(0)));
+        CHECK(scene.StateOf(0) == StreamingCellState::Unloaded);
     }
 
     // 시작하기 전에 끝난다.

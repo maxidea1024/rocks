@@ -129,9 +129,10 @@ private:
     bool stopping_ = false;
     // 셀을 한 번이라도 골랐다(selection_과 usedSources_가 뜻이 있다).
     bool selected_ = false;
-    // 앞 판정이 실패했거나 소스를 뺐다. 되풀이되는 동안 경고는 한 번만 낸다.
+    // 앞 판정이 실패했다. 되풀이되는 동안 경고는 한 번만 낸다.
     bool selectionFailed_ = false;
-    bool sourceRejected_ = false;
+    // 앞 판정에서 뺀 소스 수다. 이보다 늘 때만 경고한다.
+    uint32 rejectedSources_ = 0;
     // 이번 프레임에 쓸 수 있는 시간이다(0이면 한도 없음).
     uint64 frameNanoseconds_ = 0;
     uint64 (*clock_)(void* context) noexcept = nullptr;

@@ -237,7 +237,7 @@ Result<WorldLayerState> GetEffectiveLayerState(AssetId layer) const noexcept;
 // Activated도 만족한다. 공간 밖 셀은 층 상태만큼 늘 본다. 등록된 제공자는 보지 않는다.
 //
 // 사용 예(순간 이동 전 목적지 준비):
-//   StreamingSource target;
+//   StreamingSource target(allocator);
 //   target.location = destination;
 //   const bool ready = streaming->IsStreamingCompleted(Span<const StreamingSource>(&target, 1));
 bool IsStreamingCompleted(Span<const StreamingSource> sources) const noexcept;

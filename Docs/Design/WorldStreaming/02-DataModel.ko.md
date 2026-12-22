@@ -141,7 +141,7 @@ bounds 규칙:
 | --- | --- | --- | --- |
 | `name` | `Name` | 빈 값 | 진단 이름 |
 | `location` | `Vec3d` | 0 | 월드 위치 |
-| `rotation` | `Quat` | 항등 | 부채꼴 모양 방향 |
+| `rotation` | `Quatd` | 항등 | 부채꼴 모양 방향 |
 | `targetState` | `StreamingSourceTargetState` | `Activated` | `Loaded`·`Activated` |
 | `blockOnSlowLoading` | `bool` | 거짓 | 4.7절 |
 | `priority` | `uint8` | 128 | 작을수록 먼저(상수 `StreamingSourcePriority::Highest 0·High 64·Normal 128·Low 192·Lowest 255` — `WorldPartitionStreamingSource.h:328-337`) |

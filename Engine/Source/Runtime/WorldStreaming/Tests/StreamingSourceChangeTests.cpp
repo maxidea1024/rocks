@@ -1,5 +1,5 @@
 #include <Base/InitializerList.h>
-#include <Base/NumericLimits.h>
+#include <Platform/PlatformMath.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
@@ -161,7 +161,7 @@ TEST(StreamingSourceChange_Count) {
 
 // 유한하지 않은 값과 단위가 아닌 회전은 쓸 수 없다.
 TEST(StreamingSourceChange_Usable) {
-    const double bad = NumericLimits<double>::Infinity();
+    const double bad = platform::PlatformMath::Infinity<double>();
     SystemAllocator allocator;
     StreamingSource source(allocator);
     CHECK(IsUsableStreamingSource(source));

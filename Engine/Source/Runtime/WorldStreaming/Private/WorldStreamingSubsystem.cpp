@@ -7,6 +7,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
 #include <LevelAssets/LevelLoader.h>
+#include <Object/NameField.h>
 #include <Platform/Clock.h>
 #include <World/Streaming/WorldLayerEntry.h>
 #include <World/Streaming/WorldStreamingSettings.h>
@@ -175,7 +176,7 @@ void WorldStreamingSubsystem::Clear() noexcept {
     sources_.Clear();
     selected_ = false;
     selectionFailed_ = false;
-    sourceRejected_ = false;
+    rejectedSources_ = 0;
 }
 
 void WorldStreamingSubsystem::Start(World& world) noexcept {
@@ -237,7 +238,11 @@ Result<void> WorldStreamingSubsystem::Begin(World& world, ObjectHandle settings)
 
         return ReadLayers(value.streaming.layers.View(), value.streaming.layerOperator);
     });
-    return read ? table_->Start(*source_, index_.Cells()) : read;
+    if (!read) {
+        return read;
+    }
+
+    return table_->Start(*source_, index_.Cells());
 }
 
 Result<void> WorldStreamingSubsystem::ReadLayers(Span<const WorldLayerEntry> layers,
@@ -271,27 +276,32 @@ Result<void> WorldStreamingSubsystem::CollectSources(World& world) noexcept {
         return collected;
     }
 
-    bool rejected = false;
+    uint32 rejected = 0;
     for (usize index = 0; index < sources_.Size();) {
         if (IsUsableStreamingSource(sources_[index])) {
             ++index;
             continue;
         }
 
-        if (!sourceRejected_ && !rejected) {
+        ++rejected;
+        ++stats_.rejectedSources;
+        // 앞 프레임보다 늘었을 때만 알린다. 늘어난 뒤쪽 소스를 알리므로 하나가 다른 것을 가리지
+        // 않는다.
+        if (rejected > rejectedSources_) {
+            auto name =
+                AcquireNameFieldText(world.Objects().Names(), sources_[index].name, *allocator_);
             Log::Warning(LogWorldStreaming,
-                         "Streaming source {Index} has an invalid location, rotation "
-                         "or velocity "
-                         "and is ignored",
-                         static_cast<uint32>(index));
+                         "Streaming source {Name} has an invalid location, rotation or velocity "
+                         "and is ignored ({Count} ignored this frame)",
+                         name && !name.Value().View().IsEmpty() ? name.Value().View()
+                                                                : StringView("(unnamed)"),
+                         rejected);
         }
 
-        rejected = true;
-        ++stats_.rejectedSources;
         (void)sources_.TryRemoveAt(index);
     }
 
-    sourceRejected_ = rejected;
+    rejectedSources_ = rejected;
     return Result<void>::Success();
 }
 

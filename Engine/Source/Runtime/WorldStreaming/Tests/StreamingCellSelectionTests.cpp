@@ -1,5 +1,6 @@
 #include "StreamingCellTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/Rotator.h>
 #include <TestSupport/NFailAllocator.h>
 
@@ -107,18 +108,18 @@ TEST(StreamingCellSelection_CombinesShapes) {
     (void)f.AddAt(5000.0);
     REQUIRE(f.Build());
     StreamingSource source = f.SourceAt(0.0);
-    StreamingSourceShape near;
-    StreamingSourceShape far;
-    far.useGridLoadingRange = false;
-    far.radius = 200.0f;
-    far.location = Vec3d(9000.0, 0.0, 0.0);
-    REQUIRE(source.shapes.TryPushBack(near) && source.shapes.TryPushBack(far));
+    StreamingSourceShape around;
+    StreamingSourceShape distant;
+    distant.useGridLoadingRange = false;
+    distant.radius = 200.0f;
+    distant.location = Vec3d(9000.0, 0.0, 0.0);
+    REQUIRE(source.shapes.TryPushBack(around) && source.shapes.TryPushBack(distant));
     REQUIRE(f.Select(source));
     CHECK(f.OrderIs({0, 1}));
     CHECK(f.selection.Demands()[1].spatialOrder == 0.0);
     source.shapes.Clear();
-    near.loadingRangeScale = 0.0f;
-    REQUIRE(source.shapes.TryPushBack(near));
+    around.loadingRangeScale = 0.0f;
+    REQUIRE(source.shapes.TryPushBack(around));
     REQUIRE(f.Select(source));
     CHECK(f.selection.Order().IsEmpty());
 }

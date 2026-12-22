@@ -237,8 +237,13 @@ bool StreamingCellTable::WaitsForOldLevel(World& world, uint32 cell) noexcept {
         world.ForEachLevel([&](ObjectHandle level) noexcept {
             const auto streamed = world.GetLevelStreamingCell(level);
             const auto leaving = world.IsLevelPendingDestroy(level);
-            found = found ||
-                    (streamed && streamed.Value() != NoStreamingCell && leaving && leaving.Value());
+            if (!streamed || streamed.Value() == NoStreamingCell || !leaving || !leaving.Value()) {
+                return;
+            }
+
+            // 이 맵이 내린 셀은 앞 맵의 것이 아니다. 그 셀만 아래에서 기다린다.
+            const usize number = static_cast<usize>(streamed.Value());
+            found = found || number >= cells_.Size() || cells_[number].leaving != level;
         });
         if (found) {
             return true;

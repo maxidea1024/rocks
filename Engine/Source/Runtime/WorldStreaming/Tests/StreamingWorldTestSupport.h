@@ -14,6 +14,8 @@
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 #include <WorldStreaming/WorldStreamingSubsystem.h>
+#include <WorldTestFixtures/PrefabFixture.generated.h>
+#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 셀을 스트리밍하는 게임 World다. 셀 준비가 끝나는 때를 시험이
 // 정한다(WorldStreamingSubsystemTests).
@@ -46,7 +48,8 @@ public:
         for (uint32 index = 0; index < count; ++index) {
             StreamingSource source(allocator);
             source.location = places[index];
-            source.targetState = targetState;
+            source.targetState =
+                index == 0 && firstLoads ? StreamingSourceTargetState::Loaded : targetState;
             source.priority = priority;
             if (auto added = out.TryPushBack(Move(source)); !added) {
                 return added;
@@ -66,6 +69,8 @@ public:
     Vec3d places[Capacity]{};
     uint32 count = 1;
     StreamingSourceTargetState targetState = StreamingSourceTargetState::Activated;
+    // 참이면 첫 소스는 targetState와 무관하게 Loaded를 바란다.
+    bool firstLoads = false;
     uint8 priority = StreamingSourcePriority::Normal;
     ErrorCode error = ErrorCode::None;
 };
@@ -90,6 +95,8 @@ struct CellControl {
     ErrorCode startError = ErrorCode::None;
     // 준비한 레벨에 적는 셀 번호를 이만큼 어긋나게 한다.
     int32 numberOffset = 0;
+    // 참이면 모든 셀이 첫 셀의 본문을 읽는다. Actor의 Entity ID가 겹쳐 둘째 셀부터 편입에 실패한다.
+    bool sharedBody = false;
     uint64 budget = 0;
     uint64 lastPrepare = 0;
     uint32 sources = 0;
@@ -129,6 +136,10 @@ struct SceneOptions {
     bool streaming = true;
     // 참이면 셀이 모두 x = 0에 모인다.
     bool stacked = false;
+    // 0이 아니면 앞의 이 수만큼은 x = 0에, 나머지는 x = CellSpacing에 모인다.
+    uint32 split = 0;
+    // 참이면 셀의 Actor가 PrefabHookActor다(깨울 때 시험 함수를 부른다).
+    bool hooked = false;
     // 셀이 쓰는 격자 번호다(없는 번호면 셀 표가 잘못된 것이다).
     uint16 grid = 0;
     // null이 아니면 WorldStreamingSubsystem을 이 함수로 만든다(할당 실패 시험).
@@ -142,8 +153,9 @@ struct StreamingScene {
     explicit StreamingScene(const SceneOptions& sceneOptions = {}) noexcept
         : options(sceneOptions), types(allocator), modules(types, allocator), names(allocator),
           mapBody(allocator), cellBodies(allocator), provider(allocator) {
-        ready =
-            RegisterWorldTypes(modules).IsOk() && names.Initialize().IsOk() && Encode() && Start();
+        ready = RegisterWorldTypes(modules).IsOk() &&
+                generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk() &&
+                names.Initialize().IsOk() && Encode() && Start();
     }
 
     ~StreamingScene() {
@@ -206,10 +218,12 @@ struct StreamingScene {
 
         for (uint32 cell = 0; cell < options.cells; ++cell) {
             LevelBodyEncodeResult body(allocator);
-            const auto writeCell = [](World& source, ObjectHandle level) noexcept {
+            const auto writeCell = [&](World& source, ObjectHandle level) noexcept {
                 SpawnParams params;
                 params.level = level;
-                return source.SpawnActor<Actor>(params).IsOk();
+                return options.hooked
+                           ? source.SpawnActor<world_fixture::PrefabHookActor>(params).IsOk()
+                           : source.SpawnActor<Actor>(params).IsOk();
             };
             if (!EncodeLevel(WorldKind::Game, body, writeCell) ||
                 !cellBodies.TryPushBack(Move(body))) {
@@ -355,7 +369,10 @@ inline Result<Array<StreamingCellInfo>> TestCellSource::MakeCells(Allocator& all
             }
         }
 
-        const double x = options.stacked ? 0.0 : static_cast<double>(index) * CellSpacing;
+        const uint32 place = options.stacked      ? 0
+                             : options.split != 0 ? (index < options.split ? 0u : 1u)
+                                                  : index;
+        const double x = static_cast<double>(place) * CellSpacing;
         cell.grid = options.grid;
         cell.cellBounds =
             Box<double>(Vec3d(x, 0.0, 0.0), Vec3d(x + CellExtent, CellExtent, CellExtent));
@@ -420,7 +437,7 @@ inline bool TestCellSource::TakePrepared(uint32 cell, Result<PreparedLevel>& out
     LevelAdoptOptions adopt;
     adopt.levelAsset = MapAsset;
     adopt.streamingCell = static_cast<int32>(cell) + scene_.control.numberOffset;
-    out = scene_.Prepare(scene_.cellBodies[cell], Move(adopt));
+    out = scene_.Prepare(scene_.cellBodies[scene_.control.sharedBody ? 0 : cell], Move(adopt));
     return true;
 }
 
