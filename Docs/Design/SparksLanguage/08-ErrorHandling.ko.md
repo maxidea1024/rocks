@@ -132,7 +132,7 @@ Characters/PlayerCharacter.spark:42:5: error S0731: Cannot assign to a function 
 | S0318 | `unknown-type` | 타입 이름을 찾지 못했다(별칭 아닌 한정 경로 `Weapons.Sword` 포함) | import 추가, 짧은 이름, 비슷한 이름 |
 | S0319 | `not-a-type` | 타입 자리의 이름이 타입이 아니다(prelude 값·문맥 이름·const·fn·멤버 등) | 그 대상의 타입을 쓴다 |
 | S0320 | `type-argument-count` | 제네릭 타입의 타입 인자 수가 틀리거나 제네릭이 아닌 타입에 타입 인자가 있다 | `Map<string, int>`처럼 정한 수로 |
-| S0321 | `context-name-unavailable` | 그 위치에서 쓸 수 없는 문맥 이름(§3.9 — struct·최상위 fn·필드 초기값의 `World`, `WorldService`의 `Input`, 서버 RPC 밖의 `Caller`), 또는 엔진 schema가 그 타입을 선언하지 않은 문맥 이름 | 문맥 이름이 있는 class 함수로 옮긴다(schema가 없으면 그 타입을 선언한 엔진 schema로 빌드한다) |
+| S0321 | `context-name-unavailable` | 그 위치에서 쓸 수 없는 문맥 이름(§3.9 — struct·최상위 fn·필드 초기값의 `World`, `WorldService`의 `Input`, 서버 RPC 밖의 `Caller`·`RpcTime`), 또는 엔진 schema가 그 타입을 선언하지 않은 문맥 이름 | 문맥 이름이 있는 class 함수로 옮긴다(schema가 없으면 그 타입을 선언한 엔진 schema로 빌드한다) |
 | S0322 | `invalid-base` | 첫 기반이 상속할 수 있는 엔진 타입(`scriptExtensible`)이나 `open class`가 아니거나, 나머지 기반이 interface가 아니거나 거듭된다 | 기반 타입을 고친다 |
 | S0323 | `inheritance-cycle` | Sparks 클래스 상속이 순환한다(순환 하나에 하나) | 순환을 끊는다 |
 | S0324 | `interface-not-implemented` | class가 기반 interface의 메서드를 같은 이름·시그니처로 구현하지 않았다. 이름·시그니처가 맞는 구현이 엔진(C++) 함수인 경우도 같다 | 그 시그니처의 `fn`을 더한다. 엔진 함수면 overridable일 때 `override fn`, 아니면 interface를 base 목록에서 뺀다 |
@@ -221,6 +221,10 @@ Characters/PlayerCharacter.spark:42:5: error S0731: Cannot assign to a function 
 | S1005 | `data-id-lost` | 패키지 ID manifest의 활성 `type`·`field`·`subobject`·`enumCase` 항목이 현재 선언에도 `@formerly`에도 없다(저장·복제·편집 데이터가 연결을 잃는다 — [SparksBytecode](../SparksBytecode.ko.md) 6.1절, LC4d). 위치는 manifest의 그 `name` 값 | 새 이름에 `@formerly("<옛 이름>")`(모듈 이동이면 전체 옛 키)을 붙이거나, `rocks ids rename`으로 옮기거나, `rocks ids retire`로 은퇴시킨다. field와 subobject 사이로 형태만 바뀌었으면 형태를 되돌리거나 은퇴·데이터 이전 |
 | S1006 | `invalid-id-manifest` | 패키지 ID manifest(`<패키지>.rocksids.json`)가 공유 형식(`schema: 1`, 항목의 kind·name·id·aliases·retired — 다른 키 없음)이 아니거나, 다른 패키지의 이름·alias, 같은 이름·ID 둘, 주인 type 없는 활성 멤버를 담는다 | 도구로 다시 만든다(손으로 고치지 않는다) |
 | S1007 | `id-name-reserved` | 선언의 이름 키가 ID manifest의 alias(다른 ID의 옛 이름)이거나 은퇴한 이름이다([SparksBytecode](../SparksBytecode.ko.md) 6.1절). 위치는 선언 이름 | 다른 이름을 쓴다 |
+| S1009 | `rpc-validate` | (EI7a) `@rpc`의 `Validate:` 함수가 없다, `async`다, 매개변수 타입이 RPC와 다르다, 반환이 `bool`이 아니다, `@pure`가 막는 효과를 쓴다. 위치는 그 인자 | RPC와 같은 매개변수의 `fn ...: bool` |
+| S1010 | `predicted-step` | (EI7b) `NetStep` 구현이 `@deterministic`이 아니다, `NetStep`에서 예측 필드가 아닌 필드 쓰기·객체 쓰기·생성·자원 획득·로드·엔진 호출이 권한 구역 밖에 있다 | `@net(Predicted)`, `if (Owner.HasAuthority) { ... }` |
+| S1011 | `net-type-place` | (EI7b) 표준 복제 타입(`NetArray` 등)을 class의 `@net let` 필드 밖에 쓴다 | `@net let Items = NetArray<T>();` |
+| S1012 | `net-schema-limit` | (EI7b) Sparks 클래스 사슬의 `@net` 필드가 256개, 또는 서로 다른 `Group:`이 8개를 넘는다. 위치는 넘은 첫 필드 | 관련 필드를 struct로 묶는다 |
 | S1008 | `id-claimed-twice` | `@formerly`가 가리키는 ID를 다른 선언이 이미 쓴다(옛 이름이 아직 선언돼 있거나 두 `@formerly`가 같은 이름). 위치는 `@formerly`를 단 선언 이름 | `@formerly`를 빼거나 다른 선언의 이름을 먼저 바꾼다 |
 
 - **유지 자원·로드(S09xx, LC3c):** 규칙과 위치는 §3.14다.
@@ -339,4 +343,4 @@ Characters/PlayerCharacter.spark:42:5: error S0731: Cannot assign to a function 
 | 편집기 | `on Validate` fault는 그 instance의 미리보기를 새 revision까지 끄고 에셋을 바꾸지 않는다. `@editorButton`·`@cheat` 실행의 fault·`try` 실패는 Undo transaction 전체를 취소하므로 에셋이 반쯤 바뀐 채 저장되지 않는다. "외부 효과를 되돌리지 않는다"(§8.3)는 게임 실행에만 적용한다 |
 | 저장 데이터 | 저장 로드는 RPC와 같은 길이·값 검사를 거치고 범위 밖 값은 고쳐 보고한다(§15). 변환할 수 없는 값은 기본값으로 두고 보고하며 로드를 실패시키지 않는다 |
 | 복구 | 개발 빌드에서는 격리된 instance를 그 클래스 모듈의 새 revision으로 재생성하는 편집기 명령을 제공한다(§12.4 instance 재생성 경로). 출시 빌드는 엔진 이벤트 `World.ScriptFaulted(instance, kind)`를 발행하므로 C++·WorldService가 checkpoint 복귀·메뉴 복귀로 softlock을 피할 수 있다 |
-| 원격 | 원격 client가 유발한 fault는 그 connection에만 집계하고, 60초 안에 100회를 넘으면 connection을 끊는다(값은 프로젝트 설정) |
+| 원격 | 원격 client가 유발한 fault는 그 connection에만 집계하고, 60초 안에 100회를 넘으면 connection을 끊는다(값은 프로젝트 설정). `Validate:` 함수의 fault는 세지 않는다(§14.4) |
