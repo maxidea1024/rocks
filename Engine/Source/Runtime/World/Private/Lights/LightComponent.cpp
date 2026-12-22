@@ -1,6 +1,5 @@
 #include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
-#include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Lights/LightComponentBase.generated.h>
@@ -10,31 +9,12 @@
 #include <World/Lights/LightingChannels.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/ComponentValueChecks.h>
+#include "../SchemaFieldId.h"
 #include "LightUnitMath.h"
 
 // 광원 컴포넌트다(Docs/Design/EngineRuntime 24.2절, D1). 데이터·순수 계산만 있고 렌더 연결은 RS
 // 단계다.
 namespace rocks {
-
-#if ROCKS_WITH_EDITOR_DATA
-namespace {
-
-// lightBakeSettings의 id다. EditorOnly 필드는 통지 id를 갖지 않아 스키마에서 찾는다.
-Guid LightBakeSettingsField() noexcept {
-    static const Guid field = [] noexcept {
-        for (const FieldSchema& schema : GeneratedType<LightComponent>::Schema().fields) {
-            if (StringView(schema.name.Data(), schema.name.Size()) == "lightBakeSettings_") {
-                return schema.id;
-            }
-        }
-
-        platform::Fatal("LightComponent has no lightBakeSettings field");
-    }();
-    return field;
-}
-
-} // namespace
-#endif
 
 bool LightComponent::ShouldAddToRenderScene() const noexcept {
     return LightComponentBase::ShouldAddToRenderScene() &&
@@ -334,7 +314,9 @@ Result<void> LightComponent::SettleEditedField(Guid field) noexcept {
         return AssignDisabledBrightness(math::Max(disabledBrightness_, 0.0f));
     }
 
-    if (field == LightBakeSettingsField() && lightBakeSettings_.indirectLightingSaturation < 0.0f) {
+    // EditorOnly 필드는 통지 id가 없다.
+    static const Guid lightBake = SchemaFieldId<LightComponent>("lightBakeSettings_");
+    if (field == lightBake && lightBakeSettings_.indirectLightingSaturation < 0.0f) {
         LightBakeLightSettings settings = lightBakeSettings_;
         settings.indirectLightingSaturation = 0.0f;
         return AssignLightBakeSettings(settings);

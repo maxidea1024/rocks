@@ -171,18 +171,7 @@ protected:
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    // 편집 hook이다(Docs/Design/EngineRuntime 24.2.9절). 파생 광원은 hook을 다시 선언하지 않고 아래
-    // 가상 함수를 override한다. field는 최상위 필드 id다. 파생은 자기 필드가 아니면 기반을 부른다.
-    bool CanEdit(const EditQuery& query) const noexcept;
-    Result<void> CollectEditCompanions(EditCompanions& out) const noexcept;
-    void AfterEdit(const EditChange& change) noexcept;
-
-    // 지금 편집할 수 있는 필드인지다(UE CanEditChange).
-    virtual bool CanEditLightField(Guid field) const noexcept;
-    // 그 필드의 편집이 함께 바꾸는 필드를 알린다. undo가 같이 되돌린다.
-    virtual Result<void> AddLinkedFields(Guid field, EditCompanions& out) const noexcept;
-    // 편집된 값을 범위 안으로 옮기고 함께 바뀌는 필드를 쓴다(UE PostEditChangeProperty).
-    virtual Result<void> SettleEditedField(Guid field) noexcept;
+    Result<void> SettleEditedField(Guid field) noexcept override;
 #endif
 
     // 파생 생성자가 기본값을 바꾼다(UE 파생 생성자처럼).

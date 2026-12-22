@@ -42,6 +42,7 @@
 #include <World/Physics/QueryFilter.h>
 #include <World/Physics/QueryParams.h>
 #include <World/Physics/WorldCollision.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
@@ -56,6 +57,9 @@
 namespace static_mesh_load_tests_file {
 
 using namespace rocks;
+#if ROCKS_WITH_EDITOR_DATA
+using namespace component_edit_test_support;
+#endif
 using namespace rocks::asset_test;
 
 constexpr double FrameSeconds = 1.0 / 60.0;
@@ -2803,6 +2807,160 @@ TEST(MeshMaterial_OverrideMaterialSlotZero) {
     REQUIRE(rig.SetSurface(mesh, 0, 0));
     CHECK(IsIce(rig.Material(mesh).material));
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 24.3.10절: override 머티리얼 편집은 바뀐 슬롯만 다시 요청하고 물리 재질을 바꾼다. 메시 슬롯보다
+// 많은 override는 지운다. undo는 옛 머티리얼을 다시 요청한다.
+TEST(MeshMaterial_EditedOverrideIsRequestedAgain) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshA, actor, mesh));
+    REQUIRE(rig.SetSurface(mesh, 0, MaterialSurfaceIce) && rig.Settle());
+    REQUIRE(IsIce(rig.Material(mesh).material));
+    REQUIRE(rig.SetSurface(mesh, static_cast<int32>(SlotsA), 0));
+    const auto overrides = [&]() noexcept {
+        auto count = rig.world->With<MeshComponent>(
+            mesh, [](MeshComponent& target) noexcept { return target.NumOverrideMaterials(); });
+        return count ? count.Value() : usize{0};
+    };
+    REQUIRE(overrides() == SlotsA + 1);
+
+    ComponentEditTarget target{rig.world.Get(), &rig.types, &rig.allocator, mesh,
+                               ObjectTypeIdOf<StaticMeshComponent>()};
+    EditRecorder recorder(target);
+    REQUIRE(target.EditAsset("overrideMaterials[0]", FixedId(MaterialSurfacePlain)));
+    CHECK(overrides() == SlotsA);
+    rig.world->FlushDeferredEditEffects();
+    REQUIRE(rig.Settle());
+    CHECK(rig.HasBody(mesh) && rig.Material(mesh).material == BodyMaterial{});
+
+    // 다른 필드의 편집은 머티리얼을 다시 요청하지 않는다.
+    const auto requests = rig.Loader()->Stats().requests;
+    REQUIRE(recorder.ready && recorder.Undo());
+    rig.world->FlushDeferredEditEffects();
+    REQUIRE(rig.Settle());
+    CHECK(IsIce(rig.Material(mesh).material));
+    CHECK(rig.Loader()->Stats().requests == requests + 1);
+    REQUIRE(target.Edit("multiBodyOverlap", true));
+    rig.world->FlushDeferredEditEffects();
+    CHECK(rig.Loader()->Stats().requests == requests + 1);
+}
+
+// 24.3.10절: 편집하고 효과를 내기 전에 옛 요청이 끝나도 그 결과를 받는다. 참조를 되돌리면 다시
+// 요청하지 않고 준비를 마친다.
+TEST(MeshMaterial_EditDuringLoadStillSettles) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshA, actor, mesh) && rig.Settle());
+    REQUIRE(rig.SetSurface(mesh, 0, MaterialSurfaceIce));
+    ComponentEditTarget target{rig.world.Get(), &rig.types, &rig.allocator, mesh,
+                               ObjectTypeIdOf<StaticMeshComponent>()};
+    const auto pending = [](const MeshComponent& value) noexcept {
+        return value.IsMaterialLoadPending();
+    };
+    REQUIRE(target.Of<MeshComponent>(pending));
+    REQUIRE(target.EditAsset("overrideMaterials[0]", FixedId(MaterialSurfacePlain)));
+    REQUIRE(rig.Settle());
+    REQUIRE(target.EditAsset("overrideMaterials[0]", FixedId(MaterialSurfaceIce)));
+    rig.world->FlushDeferredEditEffects();
+    REQUIRE(rig.Settle());
+    CHECK(!target.Of<MeshComponent>(pending));
+    CHECK(rig.HasBody(mesh) && IsIce(rig.Material(mesh).material));
+}
+
+// 24.3.10절: 편집한 override의 재질이 오면 body를 다시 만들어 밀도도 바뀐다(실행 중 SetMaterial은
+// 질량을 둔다 — MeshMaterial_OverrideMaterialSlotZero).
+TEST(MeshMaterial_EditedOverrideUpdatesTheMass) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    auto spawned = rig.world->SpawnActorDeferred<EmptyActor>();
+    REQUIRE(spawned);
+    auto added = rig.world->AddComponent<StaticMeshComponent>(spawned.Value());
+    REQUIRE(added);
+    const ObjectHandle mesh = added.Value();
+    REQUIRE(rig.SetMesh(mesh, MeshA) && rig.SetSurface(mesh, 0, MaterialSurfaceIce));
+    REQUIRE(rig.world->With<StaticMeshComponent>(mesh, [](StaticMeshComponent& target) noexcept {
+        target.SetMobility(ComponentMobility::Movable);
+        target.SetSimulatePhysics(true);
+        return Result<void>::Success();
+    }));
+    REQUIRE(rig.world->FinishSpawning(spawned.Value()) && rig.Settle());
+    const double iceMass = rig.BodyMass(mesh);
+    REQUIRE(iceMass > 0.0);
+
+    ComponentEditTarget target{rig.world.Get(), &rig.types, &rig.allocator, mesh,
+                               ObjectTypeIdOf<StaticMeshComponent>()};
+    REQUIRE(target.EditAsset("overrideMaterials[0]", FixedId(MaterialSurfacePlain)));
+    rig.world->FlushDeferredEditEffects();
+    CHECK(rig.BodyMass(mesh) == iceMass);
+    REQUIRE(rig.Settle());
+    CHECK(rig.Material(mesh).material == BodyMaterial{});
+    CHECK(rig.BodyMass(mesh) > 0.0 && rig.BodyMass(mesh) < iceMass);
+}
+
+// 24.3.10절: 메시의 bounds 배율 편집·undo는 bounds를 바꾼다.
+TEST(StaticMeshEdit_BoundsScaleMovesTheBounds) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshA, actor, mesh) && rig.Settle());
+    ComponentEditTarget target{rig.world.Get(), &rig.types, &rig.allocator, mesh,
+                               ObjectTypeIdOf<StaticMeshComponent>()};
+    const auto radius = [](StaticMeshComponent& value) noexcept {
+        return value.Bounds().sphereRadius;
+    };
+    const double initial = target.Of<StaticMeshComponent>(radius);
+    REQUIRE(initial > 0.0);
+    EditRecorder recorder(target);
+    REQUIRE(target.Edit("boundsScale", 2.0f));
+    CHECK(target.Of<StaticMeshComponent>(radius) == initial * 2.0);
+    REQUIRE(recorder.ready && recorder.Undo());
+    CHECK(target.Of<StaticMeshComponent>(radius) == initial);
+}
+
+// 24.3.10절: 메시 기본 충돌을 켜는 편집은 메시 값을 바로 들이고, undo는 이름과 값을 같이 되돌린다.
+// 켜져 있는 동안 채널은 편집할 수 없고, profile을 고르면 꺼진다.
+TEST(MeshCollision_EditedUseDefaultCollision) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshF, actor, mesh) && rig.Settle());
+    ComponentEditTarget target{rig.world.Get(), &rig.types, &rig.allocator, mesh,
+                               ObjectTypeIdOf<StaticMeshComponent>()};
+    const auto enabled = [](const StaticMeshComponent& value) noexcept {
+        return value.GetBodySettings().collisionEnabled;
+    };
+    const auto usesDefault = [](const StaticMeshComponent& value) noexcept {
+        return value.UsesDefaultCollision();
+    };
+    const CollisionEnabled initial = target.Of<StaticMeshComponent>(enabled);
+    REQUIRE(initial != CollisionEnabled::QueryOnly);
+    EditRecorder recorder(target);
+    REQUIRE(target.Edit("useDefaultCollision", true));
+    CHECK(recorder.ready && recorder.count == 3);
+    CHECK(target.Of<StaticMeshComponent>(enabled) == CollisionEnabled::QueryOnly);
+    CHECK(!target.CanEdit("bodySettings.objectType"));
+    rig.world->FlushDeferredEditEffects();
+    CHECK(rig.HasBody(mesh));
+    REQUIRE(recorder.Undo());
+    CHECK(target.Of<StaticMeshComponent>(enabled) == initial);
+    CHECK(!target.Of<StaticMeshComponent>(usesDefault));
+
+    REQUIRE(target.Edit("useDefaultCollision", true));
+    REQUIRE(target.EditText("collisionProfileName", "Pawn"));
+    CHECK(recorder.ready && recorder.count == 3);
+    CHECK(!target.Of<StaticMeshComponent>(usesDefault));
+    REQUIRE(recorder.Undo());
+    CHECK(target.Of<StaticMeshComponent>(usesDefault));
+    CHECK(target.Of<StaticMeshComponent>(enabled) == CollisionEnabled::QueryOnly);
+}
+#endif
 
 // PhysicsModule 7.1.32절 PH7b1b override 수 상한: override가 ComponentMaterialSlotCount를 넘으면
 // 등록을 거부한다(오류 로그 — 조용히 자르지 않는다). 등록된 동안 상한 밖 슬롯을 정하면

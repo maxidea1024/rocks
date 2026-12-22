@@ -27,14 +27,23 @@ Result<void> SphereComponent::SetSphereRadius(float radius) noexcept {
     }
 
     if (sphereRadius_ != radius) {
-        sphereRadius_ = radius;
-        InvalidateBounds();
-        MarkRenderStateDirtyIfPresent();
+        ChangeFieldNow(EditEffect::Physics, &SphereComponent::AssignSphereRadius, radius);
         UpdateBodyGeometry();
     }
 
     return Result<void>::Success();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> SphereComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<SphereComponent>;
+    if (field == Type::NotifyId<&SphereComponent::sphereRadius_>()) {
+        return AssignSphereRadius(math::Max(sphereRadius_, 0.0f));
+    }
+
+    return ShapeComponent::SettleEditedField(field);
+}
+#endif
 
 bool SphereComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
     const double radius = static_cast<double>(sphereRadius_);

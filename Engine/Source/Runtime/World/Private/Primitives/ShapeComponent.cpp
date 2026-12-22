@@ -16,9 +16,24 @@ Result<void> ShapeComponent::SetLineThickness(float thickness) noexcept {
         return component_checks::Invalid();
     }
 
-    Change(lineThickness_, thickness);
-    return Result<void>::Success();
+    return AssignLineThickness(thickness);
 }
+
+void ShapeComponent::OnShapeSizeAssigned() noexcept {
+    InvalidateBounds();
+    MarkRenderStateDirtyIfPresent();
+    OnPhysicsFieldAssigned();
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> ShapeComponent::SettleEditedField(Guid field) noexcept {
+    if (field == GeneratedType<ShapeComponent>::NotifyId<&ShapeComponent::lineThickness_>()) {
+        return AssignLineThickness(math::Max(lineThickness_, 0.0f));
+    }
+
+    return PrimitiveComponent::SettleEditedField(field);
+}
+#endif
 
 bool ShapeComponent::WantsSystemState(SystemStateKind kind) const noexcept {
     return kind == SystemStateKind::Render || PrimitiveComponent::WantsSystemState(kind);

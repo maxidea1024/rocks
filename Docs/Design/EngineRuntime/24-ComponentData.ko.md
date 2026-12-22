@@ -457,3 +457,82 @@ UE `TriggerBase.cpp:12`, `TriggerActors.cpp:20–180`.
 4. Shape 크기 검증·캡슐 반 높이 올림, scaled 값(비균일·음수 scale — 부호가 원래 축에), bounds(회전·비균일 scale·0 scale 축 — UE 식 손계산 대조), 크기만 바꾼 뒤 bounds 갱신.
 5. Trigger Actor root·크기·색·profile, 선언 root(Spawn 전부터 있음·root 교체 뒤 접근자 — PF1e).
 6. 리플렉션 형태(Abstract·base·필드 수)와 저장 왕복.
+
+#### 24.3.10 Primitive 필드 편집(CR8)
+
+광원(24.2.9절)과 같은 길을 `PrimitiveComponent`, Shape(Box·Sphere·Capsule), `MeshComponent`, `StaticMeshComponent`에 연다. 인스턴스 정적 메시는 43.2절에 이미 있는 필드 말고 나머지 여섯을 더한다. 필드마다 `ROCKS_SETTER(Assign…)`와 `Notify`를 두고 `ReadOnly`는 그대로 둔다. 실행 중 API도 검사 뒤 같은 생성 setter를 부른다.
+
+**편집 hook.** 광원에 두었던 세 virtual(편집할 수 있는지, 함께 바뀌는 필드, 범위 맞춤)을 `Component`로 올린다. 사용자와 도구의 편집에만 부른다. 파생은 자기 필드만 보고 나머지는 상위에 넘긴다.
+
+| virtual | 하는 일 |
+|---|---|
+| `CanEditField(const EditQuery&)` | 상태 때문에 막을 필드(UE `CanEditChange` 가운데 `EnableIf`로 쓸 수 없는 것) |
+| `AddLinkedFields(Guid, EditCompanions&)` | 편집이 함께 바꾸는 필드를 알린다. undo가 같이 되돌린다 |
+| `SettleEditedField(Guid)` | 편집한 값을 범위 안으로 옮긴다 |
+
+**`Apply`가 하는 일.** 쓰기 Borrow 안에서 돌므로 다른 객체를 부르는 일은 미룬 편집 효과(WorldEditing 3.1절 3항)로 둔다.
+
+| 필드 | `Apply` |
+|---|---|
+| 그리기, 그림자, 렌더 pass, 정렬, 조명 채널 | Render 다시 보내기 표시 |
+| `boundsScale`, Shape 크기 | bounds 버림, Render 다시 보내기 표시. Shape 크기는 물리 효과도 미룬다 |
+| `bodySettings`, `collisionProfileName`, `alwaysCreatePhysicsState`, `multiBodyOverlap`, `generateOverlapEvents`, `useDefaultCollision` | 물리 효과를 미룬다 |
+| `overrideMaterials` | Render 다시 보내기 표시. 물리 효과를 미룬다(재질이 바뀔 수 있다) |
+| `canEverAffectNavigation`, Shape의 `dynamicObstacle`·`dynamicObstacleArea` | 내비게이션 효과를 미룬다 |
+| `staticMesh` | 메시를 다시 요청한다(33.3절) |
+| `canCharacterStepUpOn`, `ignoreRadialImpulse`, `ignoreRadialForce`, `returnMaterialOnMove`, `traceComplexOnMove` | 없음(쓸 때 읽는다) |
+| `lightBakeSettings` | 없음(굽기만 읽는다. EditorOnly라 `Notify`도 없다 — RMC2901) |
+
+- `EditEffect`에 `Physics`와 `Navigation`을 더한다. 8비트를 모두 쓴다.
+- 물리 효과: 재질 override가 바뀌었으면 다시 요청하고, body를 지금 값으로 다시 만들고, 겹침을 다시 계산하고, 내비게이션에 알린다. UE는 편집마다 컴포넌트를 다시 등록해 같은 결과가 된다. 등록 전 컴포넌트는 할 일이 없다.
+- `MeshComponent`는 물리 효과에 앞서 요청해 둔 에셋과 지금 참조가 다른 override 슬롯만 다시 요청한다. 새 재질이 올 때까지 옛 값을 쓰고, 기다리던 것이 모두 오면 body를 다시 만든다(밀도까지 바뀐다. 실행 중 `SetMaterial`은 접촉 값만 바꾼다).
+- 편집과 물리 효과 사이에 옛 요청이 끝나면 그 결과를 요청한 에셋의 값으로 받는다. 효과가 올 때 참조가 다르면 다시 요청한다.
+- weld 부분의 body를 다시 만들면 그 아래 자손도 풀린다. 다시 합쳐진 뒤 루트가 자손을 합친다.
+- 실행 중 API는 지금의 좁은 갱신(필터만 바꾸기 등)을 그대로 쓴다. 값을 쓰는 동안 물리 비트를 쥐고 있어 body를 다시 만들지 않는다. 질량·감쇠처럼 `bodySettings` 멤버 하나를 바꾸는 API는 전처럼 통지하지 않는다.
+
+**충돌 profile.** UE 속성 창의 규칙을 컴포넌트에 둔다(`BodyInstanceCustomization.cpp:1009`).
+
+- `bodySettings`의 `objectType`과 `customResponses`는 실효 profile이 `Custom`일 때만 편집할 수 있다. 다른 profile에서는 profile 값이 이긴다.
+- `collisionProfileName`을 편집하면 그 profile의 값을 `bodySettings`에 옮긴다. 클래스 기본과 같은 이름은 빈 값으로 둔다. StaticMesh는 `useDefaultCollision`도 끈다. 모두 함께 바뀌는 필드로 알린다.
+- StaticMesh의 `useDefaultCollision`을 켜면 메시 값을 바로 `collisionProfileName`과 `bodySettings`에 옮긴다. 메시를 아직 읽지 않았으면 읽을 때 옮긴다. 켜져 있는 동안 채널과 응답은 편집할 수 없다(UE `AreAllCollisionUsingDefault`). `bodySettings`를 편집하면 메시 값을 다시 옮기므로 `collisionProfileName`도 함께 바뀌는 필드로 알린다. 실행 중 `SetUseDefaultCollision`은 전처럼 다음에 읽을 때 옮긴다.
+- `bodySettings` 전체를 쓰면(붙여넣기) profile이 `Custom`이 아닐 때 profile 값을 다시 옮긴다.
+
+**범위.** 실행 중 API가 거부하는 값은 편집 뒤 가까운 값으로 옮긴다.
+
+| 필드 | 범위 |
+|---|---|
+| `minDrawDistance`, `desiredMaxDrawDistance` | 0 이상 |
+| `customDepthStencilValue` | 0–255 |
+| `boundsScale` | 0.0001 이상 |
+| `bodySettings`의 `massInKgOverride`·`massScale` | 0.001 이상(UE `ClampMin`) |
+| `bodySettings`의 `linearDamping`·`angularDamping`·`maxAngularVelocity` | 0 이상(음수는 Jolt가 assert한다) |
+| `lightBakeSettings`의 두 boost | 0 이상(UE `StaticMeshComponent.cpp:2015`) |
+| Box 반 크기, Sphere 반지름, Capsule 반지름·반 높이 | 0 이상. Capsule은 반지름을 바꾸면 반 높이까지로, 반 높이를 바꾸면 반지름 이상으로 맞춘다(UE `CapsuleComponent.cpp` — 다른 쪽은 옮기지 않는다) |
+| StaticMesh의 거리·LOD·배율 | 0 이상 |
+| `overriddenLightMapRes` | 4–4096, 4의 배수로 올림(UE `:1956`) |
+| `distanceFieldIndirectShadowMinVisibility` | 0–1 |
+| `overlayMaterialMaxDrawDistance` | 0 이상 |
+| `overrideMaterials`, `materialSlotsOverlayMaterial` | 메시 슬롯보다 많은 원소를 지운다(UE `CleanUpOverrideMaterials`). 메시를 아직 모르면 요청할 수 있는 수까지 둔다 |
+
+**UE와 다른 점.** UE는 `simulatePhysics`를 켜면 Mobility도 Movable로 바꾼다. Rocks에서 `mobility`는 구조 명령이라(WE-D9) 바꾸지 않고, 지금처럼 정적 body를 만들며 경고한다.
+
+UE는 `staticMesh`를 편집하면 슬롯 수를 넘는 override 머티리얼도 지운다. Rocks는 메시를 나중에 읽으므로 그때 레벨 값을 고치면 undo 밖의 변경이 된다. 남겨 두고, 그리지 않으며, `overrideMaterials`를 편집할 때 지운다.
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| ERD171 | 편집 hook 셋을 `Component`의 virtual로 두고, 물리와 내비게이션은 미룬 편집 효과로 한다 | 계열마다 같은 거르기와 경고를 되풀이하지 않는다. body 만들기는 물리 장면과 부모를 부르므로 쓰기 Borrow 안에서 할 수 없다 |
+
+시험:
+
+| 시험 | 보는 것 |
+|---|---|
+| `PrimitiveEdit_EveryEditFieldHasASetter`·`StaticMeshEdit_FieldsHaveSettersAndClamp` | 형식마다 `Edit` 필드가 모두 setter와 통지를 갖는다. 쓸 때 읽는 다섯을 빼면 `Apply`도 갖는다. 메시 필드의 범위 |
+| `PrimitiveEdit_SizeMovesTheBounds`·`StaticMeshEdit_BoundsScaleMovesTheBounds` | 크기와 메시의 배율 편집·undo가 bounds를 바꾼다(Shape는 배율을 쓰지 않는다 — UE와 같다) |
+| `PrimitiveEdit_ClampsToTheUnrealRange` | 범위 밖 값, Capsule은 편집한 쪽만 |
+| `PrimitiveEdit_ProfileWritesTheBodyValues`·`PrimitiveEdit_ProfileLocksChannelAndResponses` | profile 편집과 undo, 막히는 필드 |
+| `WorldNavigation_EditsNotifyAfterTheBatch` | 편집은 묶음 뒤 한 번, 실행 중 API는 바로 한 번 알린다 |
+| `PhysicsBodyEdit_RebuildsTheBodyOncePerFlush`·`PhysicsBodyEdit_RuntimeApiKeepsTheBody` | 여러 편집에 body 다시 만들기 한 번, undo, 실행 중 API는 body를 둔다 |
+| `PhysicsWeld_EditedMiddleKeepsTheChain` | weld 사슬 가운데를 편집해도 자손이 루트에 남는다 |
+| `MeshMaterial_EditDuringLoadStillSettles`·`MeshMaterial_EditedOverrideUpdatesTheMass` | 로드 중 편집과 되돌리기, 편집한 재질의 밀도 |
+| `MeshMaterial_EditedOverrideIsRequestedAgain`·`MeshCollision_EditedUseDefaultCollision` | 바뀐 슬롯만 다시 요청, 남는 override 지우기, 메시 기본 충돌과 undo |
+| `InstancedStaticMeshEdit_DrawFieldsAcceptEdits` | 인스턴스 메시의 그리기 필드 여섯 |

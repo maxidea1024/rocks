@@ -75,14 +75,14 @@ Result<void> PointLightComponent::ResetUnitsForFalloff() noexcept {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-bool PointLightComponent::CanEditLightField(Guid field) const noexcept {
+bool PointLightComponent::CanEditField(const EditQuery& query) const noexcept {
     // UE UPointLightComponent::CanEditChange.
-    if (field ==
+    if (query.memberField ==
         GeneratedType<LocalLightComponent>::NotifyId<&PointLightComponent::intensityUnits_>()) {
         return useInverseSquaredFalloff_;
     }
 
-    return LocalLightComponent::CanEditLightField(field);
+    return LocalLightComponent::CanEditField(query);
 }
 
 Result<void> PointLightComponent::AddLinkedFields(Guid field, EditCompanions& out) const noexcept {

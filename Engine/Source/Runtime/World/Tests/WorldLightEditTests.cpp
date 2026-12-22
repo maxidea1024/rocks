@@ -22,17 +22,17 @@
 #include <World/Lights/SpotLightComponent.generated.h>
 #include <World/Lights/SpotLightComponent.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 #include <World/World.h>
 
 // 광원 필드 편집 시험이다(Docs/Design/EngineRuntime 24.2.9절 — CR8, ERD170): 필드마다 setter, 편집·
 // undo의 값과 렌더 광원 갱신, Static 광원, 범위 맞춤, 함께 바뀌는 필드, 편집할 수 없는 단위.
 #if ROCKS_WITH_EDITOR_DATA
 using namespace rocks;
+using namespace component_edit_test_support;
 namespace world_light_edit_tests_file {
 
 namespace {
-
-constexpr usize MaxUndoFields = 4;
 
 // 넣고 뺀 광원 수와 값 dirty 수를 센다.
 class CountingLightScene final : public RenderLightScene {
@@ -59,31 +59,34 @@ public:
 };
 
 // World 하나와 광원 하나다.
-struct LightRig {
+struct LightRig : ComponentEditTarget {
     explicit LightRig(WorldKind kind = WorldKind::Editor) noexcept
-        : types(allocator), modules(types, allocator) {
+        : ownedTypes(ownedAllocator), modules(ownedTypes, ownedAllocator) {
         WorldDesc desc;
         desc.name = "LightEdit";
         desc.context = {0x4c494748544544ull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.kind = kind;
         ready = RegisterWorldTypes(modules).IsOk();
-        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        auto created = UniquePtr<World>::TryMake(ownedAllocator, ownedAllocator, ownedTypes, desc);
         if (!ready || !created) {
             ready = false;
             return;
         }
 
-        world = Move(created.Value());
+        ownedWorld = Move(created.Value());
+        world = ownedWorld.Get();
+        types = &ownedTypes;
+        allocator = &ownedAllocator;
         ready = world->Initialize().IsOk() && world->SetRenderLightScene(&scene).IsOk();
     }
 
     ~LightRig() {
-        if (world) {
-            CHECK(world->Shutdown().IsOk());
+        if (ownedWorld) {
+            CHECK(ownedWorld->Shutdown().IsOk());
         }
 
-        world.Reset();
+        ownedWorld.Reset();
         CHECK(modules.Unregister().IsOk());
     }
 
@@ -95,69 +98,9 @@ struct LightRig {
         }
 
         auto added = world->AddComponent<T>(actor.Value());
-        light = added ? added.Value() : ObjectHandle{};
-        lightType = GeneratedType<T>::Id();
-        return !light.IsNull();
-    }
-
-    template <class T, class Read>
-    auto Of(Read&& read) noexcept {
-        auto value = world->With<T>(light, [&](T& component) noexcept { return read(component); });
-        return value ? value.Value() : decltype(read(*static_cast<T*>(nullptr))){};
-    }
-
-    bool PathOf(StringView field, PropertyPathBuffer& out) noexcept {
-        auto type = types.Acquire(lightType);
-        return type && ParsePropertyPath(type.Value(), field, out).IsOk();
-    }
-
-    // 사용자가 field를 value로 바꾼다. 쓰지 않았으면(같은 값) 거짓이다.
-    bool Edit(StringView field, const FieldValue& value) noexcept {
-        PropertyPathBuffer path;
-        if (!PathOf(field, path)) {
-            return false;
-        }
-
-        const ObjectHandle targets[] = {light};
-        auto edited = EditField(world->Objects(), world->Access(), targets, path.View(), value,
-                                EditChangeKind::Committed, EditOrigin::User);
-        return edited && edited.Value().written == 1 && edited.Value().failed == 0;
-    }
-
-    bool Edit(StringView field, float number) noexcept {
-        FieldValue value(allocator);
-        value.kind = ValueKind::Float32;
-        value.float32 = number;
-        return Edit(field, value);
-    }
-
-    bool Edit(StringView field, double number) noexcept {
-        FieldValue value(allocator);
-        value.kind = ValueKind::Float64;
-        value.float64 = number;
-        return Edit(field, value);
-    }
-
-    bool Edit(StringView field, int32 number) noexcept {
-        FieldValue value(allocator);
-        value.kind = ValueKind::Int32;
-        value.signedInteger = number;
-        return Edit(field, value);
-    }
-
-    bool Edit(StringView field, bool on) noexcept {
-        FieldValue value(allocator);
-        value.kind = ValueKind::Bool;
-        value.boolean = on;
-        return Edit(field, value);
-    }
-
-    bool Edit(StringView field, LightUnits units) noexcept {
-        FieldValue value(allocator);
-        value.kind = ValueKind::Enum;
-        value.type = GeneratedType<LightUnits>::Id();
-        value.signedInteger = static_cast<int64>(units);
-        return Edit(field, value);
+        component = added ? added.Value() : ObjectHandle{};
+        type = GeneratedType<T>::Id();
+        return !component.IsNull();
     }
 
     // 렌더 광원을 만들거나 없앤다(편집 frame 하나).
@@ -165,128 +108,13 @@ struct LightRig {
         return world->UpdateEditorFrame(0.0).IsOk();
     }
 
-    SystemAllocator allocator;
-    TypeRegistry types;
+    SystemAllocator ownedAllocator;
+    TypeRegistry ownedTypes;
     ModuleRegistration modules;
     CountingLightScene scene;
-    UniquePtr<World> world;
-    ObjectHandle light;
-    TypeId lightType{};
+    UniquePtr<World> ownedWorld;
     bool ready = false;
 };
-
-// 편집이 바꾼다고 알린 필드(항목과 동반 필드)의 전 값을 두었다가 되돌린다.
-class EditRecorder final : public EditObserver {
-public:
-    explicit EditRecorder(LightRig& rig) noexcept : rig_(rig), observers_(rig.allocator) {
-        ready = observers_.Add(*this).IsOk();
-        rig_.world->Objects().SetEditObservers(&observers_);
-    }
-
-    ~EditRecorder() {
-        rig_.world->Objects().SetEditObservers(nullptr);
-    }
-
-    void OnBeforeEdit(const EditBatch& batch) noexcept override {
-        count = 0;
-        Record(batch.items[0].path.steps[0].fieldId);
-        for (const EditCompanion& companion : batch.companions) {
-            Record(companion.field);
-        }
-    }
-
-    void OnAfterEdit(const EditBatch&) noexcept override {
-    }
-
-    void OnEditCancelled(const EditBatch&) noexcept override {
-    }
-
-    bool Undo() noexcept {
-        DetachedValue* boxes[MaxUndoFields] = {};
-        for (usize index = 0; index < count; ++index) {
-            boxes[index] = values_[index].Get();
-        }
-
-        const UndoTarget targets[] = {{rig_.light, Span<const Guid>(fields_, count),
-                                       Span<DetachedValue* const>(boxes, count)}};
-        return ApplyUndo(rig_.world->Objects(), rig_.world->Access(),
-                         Span<const UndoTarget>(targets, 1))
-            .IsOk();
-    }
-
-    bool ready = false;
-    usize count = 0;
-
-private:
-    void Record(Guid field) noexcept {
-        auto box = UniquePtr<DetachedValue>::TryMake(rig_.allocator,
-                                                     rig_.world->Objects().ObjectAllocator());
-        ready = ready && count < MaxUndoFields && box &&
-                CaptureUndoValue(rig_.world->Objects(), rig_.world->Access(), rig_.light, field,
-                                 *box.Value())
-                    .IsOk();
-        if (!ready) {
-            return;
-        }
-
-        fields_[count] = field;
-        values_[count] = Move(box.Value());
-        ++count;
-    }
-
-    LightRig& rig_;
-    EditObservers observers_;
-    Guid fields_[MaxUndoFields];
-    UniquePtr<DetachedValue> values_[MaxUndoFields];
-};
-
-// T의 광원 편집 필드 가운데 setter, 통지, Apply가 없는 것의 수다(편집 필드가 없으면 1). 이름을 시험
-// 출력에 남긴다. EditorOnly 필드는 통지와 Apply를 갖지 않는다(RMC2901).
-template <class T>
-uint32 BrokenEditFields(LightRig& rig) noexcept {
-    auto type = rig.types.Acquire(GeneratedType<T>::Id());
-    auto scene = rig.types.Acquire(GeneratedType<SceneComponent>::Id());
-    if (!type || !scene) {
-        test::RecordFailure("light type is not registered", __FILE__, __LINE__);
-        return 1;
-    }
-
-    uint32 edited = 0;
-    uint32 broken = 0;
-    const Span<const FieldSchema> fields = type.Value().Schema().fields;
-    for (usize index = 0; index < fields.Size(); ++index) {
-        const FieldSchema& field = fields[index];
-        const bool editable =
-            field.editor != nullptr && field.editor->exposure == EditExposure::Edit;
-        // SceneComponent의 필드는 이 시험의 몫이 아니다(mobility는 구조 명령이다 — WE-D9).
-        if (!editable || scene.Value().FieldIndex(field.id) != TypeLease::NoField) {
-            continue;
-        }
-
-        ++edited;
-        const RuntimeFieldOps* const ops = type.Value().FieldOps(index);
-        const bool updates =
-            ops != nullptr && (HasFlag(field.flags, FieldFlags::EditorOnly) ||
-                               (HasFlag(field.flags, FieldFlags::Notify) && ops->apply != nullptr));
-        if (ops == nullptr || ops->setter == nullptr || !updates) {
-            ++broken;
-            test::RecordFailure(field.name.Data(), __FILE__, __LINE__);
-        }
-    }
-
-    if (edited == 0) {
-        test::RecordFailure("light type has no edit fields", __FILE__, __LINE__);
-        return 1;
-    }
-
-    return broken;
-}
-
-// 편집한 값이 범위 안의 값으로 끝나는지다.
-template <class T, class Value, class Read>
-bool Settles(LightRig& rig, StringView field, Value given, Value expected, Read&& read) noexcept {
-    return rig.Edit(field, given) && rig.Of<T>(read) == expected;
-}
 
 } // namespace
 
@@ -380,7 +208,7 @@ TEST(LightEdit_ClampsToTheUnrealRange) {
                                  return light.LightBakeSettings().indirectLightingSaturation;
                              }));
         // EV는 음수가 뜻이 있는 값이다.
-        REQUIRE(rig.Edit("intensityUnits", LightUnits::EV));
+        REQUIRE(rig.EditEnum("intensityUnits", LightUnits::EV));
         CHECK(Settles<Light>(rig, "intensity", -2.0f, -2.0f,
                              [](const Light& light) noexcept { return light.Intensity(); }));
     }
@@ -453,8 +281,8 @@ TEST(LightEdit_LinkedFieldsUndoTogether) {
     REQUIRE(rig.Edit("innerConeAngle", firstInner) && rig.Edit("outerConeAngle", firstOuter));
 
     // EV의 음수 세기는 다른 단위에서 0이 된다.
-    REQUIRE(rig.Edit("intensityUnits", LightUnits::EV) && rig.Edit("intensity", -3.0f));
-    REQUIRE(rig.Edit("intensityUnits", LightUnits::Candelas));
+    REQUIRE(rig.EditEnum("intensityUnits", LightUnits::EV) && rig.Edit("intensity", -3.0f));
+    REQUIRE(rig.EditEnum("intensityUnits", LightUnits::Candelas));
     CHECK(recorder.ready && recorder.count == 2);
     CHECK(rig.Of<Light>(intensity) == 0.0f);
     REQUIRE(recorder.Undo());
@@ -470,17 +298,10 @@ TEST(LightEdit_LinkedFieldsUndoTogether) {
 TEST(LightEdit_UnitsNeedInverseSquaredFalloff) {
     LightRig rig;
     REQUIRE(rig.ready && rig.Add<PointLightComponent>());
-    PropertyPathBuffer path;
-    REQUIRE(rig.PathOf("intensityUnits", path));
-    const ObjectHandle targets[] = {rig.light};
-    auto refused = CanEditTargets(rig.world->Objects(), rig.world->Access(), targets, path.View());
-    REQUIRE(refused);
-    CHECK(refused.Value() == NoTargetIndex);
+    CHECK(rig.CanEdit("intensityUnits"));
     REQUIRE(rig.Edit("useInverseSquaredFalloff", false));
-    refused = CanEditTargets(rig.world->Objects(), rig.world->Access(), targets, path.View());
-    REQUIRE(refused);
-    CHECK(refused.Value() == 0);
-    CHECK(!rig.Edit("intensityUnits", LightUnits::Candelas));
+    CHECK(!rig.CanEdit("intensityUnits"));
+    CHECK(!rig.EditEnum("intensityUnits", LightUnits::Candelas));
 }
 
 } // namespace world_light_edit_tests_file

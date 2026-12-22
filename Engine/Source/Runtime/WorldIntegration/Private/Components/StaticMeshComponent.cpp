@@ -540,8 +540,97 @@ Result<void> StaticMeshComponent::SetStaticMesh(const SoftObjectRef<StaticMesh>&
     }
 
     RestartMeshLoad();
-    return Result<void>::Success();
+    return NotifyChanged<&StaticMeshComponent::staticMesh_>();
 }
+
+Result<void> StaticMeshComponent::AlignOwnCollision() noexcept {
+    if (!useDefaultCollision_) {
+        return MeshComponent::AlignOwnCollision();
+    }
+
+    return loadedMeshInfo_ ? CopyExternalCollision(loadedMesh_.defaultCollision)
+                           : Result<void>::Success();
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> StaticMeshComponent::AddLinkedFields(Guid field, EditCompanions& out) const noexcept {
+    const Guid useDefault =
+        GeneratedType<StaticMeshComponent>::NotifyId<&StaticMeshComponent::useDefaultCollision_>();
+    if (field == useDefault) {
+        // 켜면 메시 값이 자기 값으로 들어온다.
+        return AddCollisionFields(out);
+    }
+
+    if (IsCollisionProfileField(field)) {
+        if (auto added = out.Add(useDefault); !added) {
+            return added;
+        }
+    } else if (useDefaultCollision_) {
+        // bodySettings를 쓰면 메시 값을 다시 옮기며 profile 이름도 맞춘다(AlignOwnCollision).
+        if (field == PrimitiveComponent::BodySettingsField()) {
+            return AddCollisionFields(out);
+        }
+    }
+
+    return MeshComponent::AddLinkedFields(field, out);
+}
+
+Result<void> StaticMeshComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<StaticMeshComponent>;
+    if (field == Type::NotifyId<&StaticMeshComponent::forcedLodModel_>()) {
+        return AssignForcedLodModel(math::Max(forcedLodModel_, 0));
+    }
+
+    if (field == Type::NotifyId<&StaticMeshComponent::minLod_>()) {
+        return AssignMinLod(math::Max(minLod_, 0));
+    }
+
+    if (field == Type::NotifyId<&StaticMeshComponent::worldPositionOffsetDisableDistance_>()) {
+        return AssignWorldPositionOffsetDisableDistance(
+            math::Max(worldPositionOffsetDisableDistance_, 0));
+    }
+
+    if (field == Type::NotifyId<&StaticMeshComponent::nanitePixelProgrammableDistance_>()) {
+        return AssignNanitePixelProgrammableDistance(
+            math::Max(nanitePixelProgrammableDistance_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&StaticMeshComponent::overriddenLightMapRes_>()) {
+        // UE StaticMeshComponent.cpp:1956: 4의 배수로 올린다.
+        const int32 clamped =
+            math::Clamp(overriddenLightMapRes_, MinOverriddenLightMapRes, MaxOverriddenLightMapRes);
+        return AssignOverriddenLightMapRes((clamped + OverriddenLightMapResAlignment - 1) /
+                                           OverriddenLightMapResAlignment *
+                                           OverriddenLightMapResAlignment);
+    }
+
+    if (field ==
+        Type::NotifyId<&StaticMeshComponent::distanceFieldIndirectShadowMinVisibility_>()) {
+        return AssignDistanceFieldIndirectShadowMinVisibility(
+            math::Clamp(distanceFieldIndirectShadowMinVisibility_, 0.0f, 1.0f));
+    }
+
+    if (field == Type::NotifyId<&StaticMeshComponent::distanceFieldSelfShadowBias_>()) {
+        return AssignDistanceFieldSelfShadowBias(math::Max(distanceFieldSelfShadowBias_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&StaticMeshComponent::subDivisionStepSize_>()) {
+        return AssignSubDivisionStepSize(
+            math::Clamp(subDivisionStepSize_, MinSubDivisionStepSize, MaxSubDivisionStepSize));
+    }
+
+    if (field == Type::NotifyId<&StaticMeshComponent::streamingDistanceMultiplier_>()) {
+        return AssignStreamingDistanceMultiplier(math::Max(streamingDistanceMultiplier_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&StaticMeshComponent::useDefaultCollision_>() &&
+        useDefaultCollision_) {
+        return AlignOwnCollision();
+    }
+
+    return MeshComponent::SettleEditedField(field);
+}
+#endif
 
 void StaticMeshComponent::RestartMeshLoad() noexcept {
     // 옛 요청을 놓고 사본을 지운 뒤 새 메시를 요청한다(33.3절 3 — 등록된 동안만).
@@ -925,8 +1014,7 @@ Result<void> StaticMeshComponent::SetForcedLodModel(int32 model) noexcept {
         return component_checks::Invalid();
     }
 
-    Change(forcedLodModel_, model);
-    return Result<void>::Success();
+    return AssignForcedLodModel(model);
 }
 
 Result<void> StaticMeshComponent::SetMinLod(int32 lod) noexcept {
@@ -934,8 +1022,7 @@ Result<void> StaticMeshComponent::SetMinLod(int32 lod) noexcept {
         return component_checks::Invalid();
     }
 
-    Change(minLod_, lod);
-    return Result<void>::Success();
+    return AssignMinLod(lod);
 }
 
 Result<void> StaticMeshComponent::SetWorldPositionOffsetDisableDistance(int32 distance) noexcept {
@@ -943,8 +1030,7 @@ Result<void> StaticMeshComponent::SetWorldPositionOffsetDisableDistance(int32 di
         return component_checks::Invalid();
     }
 
-    Change(worldPositionOffsetDisableDistance_, distance);
-    return Result<void>::Success();
+    return AssignWorldPositionOffsetDisableDistance(distance);
 }
 
 Result<void> StaticMeshComponent::SetNanitePixelProgrammableDistance(float distance) noexcept {
@@ -952,8 +1038,7 @@ Result<void> StaticMeshComponent::SetNanitePixelProgrammableDistance(float dista
         return component_checks::Invalid();
     }
 
-    Change(nanitePixelProgrammableDistance_, distance);
-    return Result<void>::Success();
+    return AssignNanitePixelProgrammableDistance(distance);
 }
 
 Result<void> StaticMeshComponent::SetOverriddenLightMapRes(int32 resolution) noexcept {
@@ -962,8 +1047,7 @@ Result<void> StaticMeshComponent::SetOverriddenLightMapRes(int32 resolution) noe
         return component_checks::Invalid();
     }
 
-    Change(overriddenLightMapRes_, resolution);
-    return Result<void>::Success();
+    return AssignOverriddenLightMapRes(resolution);
 }
 
 Result<void>
@@ -972,8 +1056,7 @@ StaticMeshComponent::SetDistanceFieldIndirectShadowMinVisibility(float visibilit
         return component_checks::Invalid();
     }
 
-    Change(distanceFieldIndirectShadowMinVisibility_, visibility);
-    return Result<void>::Success();
+    return AssignDistanceFieldIndirectShadowMinVisibility(visibility);
 }
 
 Result<void> StaticMeshComponent::SetDistanceFieldSelfShadowBias(float bias) noexcept {
@@ -981,8 +1064,7 @@ Result<void> StaticMeshComponent::SetDistanceFieldSelfShadowBias(float bias) noe
         return component_checks::Invalid();
     }
 
-    Change(distanceFieldSelfShadowBias_, bias);
-    return Result<void>::Success();
+    return AssignDistanceFieldSelfShadowBias(bias);
 }
 
 Result<void> StaticMeshComponent::SetSubDivisionStepSize(int32 step) noexcept {
@@ -990,8 +1072,7 @@ Result<void> StaticMeshComponent::SetSubDivisionStepSize(int32 step) noexcept {
         return component_checks::Invalid();
     }
 
-    Change(subDivisionStepSize_, step);
-    return Result<void>::Success();
+    return AssignSubDivisionStepSize(step);
 }
 
 Result<void> StaticMeshComponent::SetStreamingDistanceMultiplier(float multiplier) noexcept {
@@ -999,8 +1080,7 @@ Result<void> StaticMeshComponent::SetStreamingDistanceMultiplier(float multiplie
         return component_checks::Invalid();
     }
 
-    Change(streamingDistanceMultiplier_, multiplier);
-    return Result<void>::Success();
+    return AssignStreamingDistanceMultiplier(multiplier);
 }
 
 ComponentBounds StaticMeshComponent::CalcBounds(const Transform& world) const noexcept {

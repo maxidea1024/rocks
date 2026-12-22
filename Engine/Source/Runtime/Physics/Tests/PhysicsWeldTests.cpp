@@ -7,6 +7,7 @@
 
 #include <World/Physics/QueryFilter.h>
 #include <World/Physics/WorldCollision.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 
 using namespace rocks;
 namespace physics_weld_tests_file {
@@ -133,6 +134,28 @@ bool IsWelded(BodyWorldFixture& fixture, ObjectHandle component) noexcept {
 }
 
 } // namespace
+
+#if ROCKS_WITH_EDITOR_DATA
+// EngineRuntime 24.3.10절: weld 사슬 가운데 컴포넌트의 물리 값을 편집해 body를 다시 만들어도 그
+// 아래 자손이 루트에 남는다.
+TEST(PhysicsWeld_EditedMiddleKeepsTheChain) {
+    BodyWorldFixture fixture;
+    REQUIRE(StartWorld(fixture));
+    ObjectHandle root;
+    ObjectHandle middle;
+    ObjectHandle leaf;
+    REQUIRE(SpawnChain(fixture, root, middle, leaf,
+                       [](BoxComponent& box) noexcept { box.SetAutoWeld(true); }));
+    REQUIRE(WeldRootOf(fixture, middle) == root && WeldRootOf(fixture, leaf) == root);
+    component_edit_test_support::ComponentEditTarget target{fixture.world.Get(), &fixture.types,
+                                                            &fixture.allocator, middle,
+                                                            GeneratedType<BoxComponent>::Id()};
+    REQUIRE(target.Edit("boxExtent.x", ChildHalf * 2.0));
+    fixture.world->FlushDeferredEditEffects();
+    CHECK(WeldRootOf(fixture, middle) == root && WeldRootOf(fixture, leaf) == root);
+    CHECK(fixture.BodyCount() == 1u);
+}
+#endif
 
 // autoWeld 자식은 시뮬레이션하는 루트 body에 합쳐진다: 자기 body가 없고 위에서 쏜 ray가 자식 윗면을
 // 자식 컴포넌트로 맞힌다.

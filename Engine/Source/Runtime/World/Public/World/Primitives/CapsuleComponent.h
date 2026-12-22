@@ -85,13 +85,19 @@ protected:
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "capsuleRadius", Edit, Category = "Shape", Min = 0,
-                   Units = "Centimeters")
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnShapeSizeAssigned", Name = "capsuleRadius", Edit,
+                   Category = "Shape", Min = 0, Units = "Centimeters")
     float capsuleRadius_ = DefaultCapsuleRadius;
-    ROCKS_PROPERTY(ReadOnly, Name = "capsuleHalfHeight", Edit, Category = "Shape", Min = 0,
-                   Units = "Centimeters",
+    ROCKS_SETTER(AssignCapsuleRadius, capsuleRadius_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnShapeSizeAssigned", Name = "capsuleHalfHeight",
+                   Edit, Category = "Shape", Min = 0, Units = "Centimeters",
                    Help = "Half height including the hemisphere caps. Never less than the radius.")
     float capsuleHalfHeight_ = DefaultCapsuleHalfHeight;
+    ROCKS_SETTER(AssignCapsuleHalfHeight, capsuleHalfHeight_)
 };
 
 } // namespace rocks

@@ -327,6 +327,21 @@ protected:
     // 편집을 Destroyed로 거부한다(실행 중 API와 같다). 파생 클래스의 BeforeEdit는 이것을 먼저
     // 부른다.
     Result<void> BeforeEdit(const EditChange& change) noexcept;
+
+    // 편집 hook이다(Docs/Design/EngineRuntime 24.3.10절). 사용자·도구 편집에서만 아래 가상 함수를
+    // 부른다. 코드가 값을 옮기는 편집은 이미 맞춘 값을 쓴다. hook을 다시 선언하는 파생은 기반 것을
+    // 부른다.
+    bool CanEdit(const EditQuery& query) const noexcept;
+    Result<void> CollectEditCompanions(EditCompanions& out) const noexcept;
+    void AfterEdit(const EditChange& change) noexcept;
+
+    // 아래 셋은 파생이 자기 필드가 아니면 기반을 부른다. field는 최상위 필드 id다.
+    // 지금 편집할 수 있는 필드인지다(UE CanEditChange 가운데 EnableIf로 쓸 수 없는 조건).
+    virtual bool CanEditField(const EditQuery& query) const noexcept;
+    // 그 필드의 편집이 함께 바꾸는 필드를 알린다. undo가 같이 되돌린다.
+    virtual Result<void> AddLinkedFields(Guid field, EditCompanions& out) const noexcept;
+    // 편집된 값을 범위 안으로 옮기고 함께 바뀌는 필드를 쓴다(UE PostEditChangeProperty).
+    virtual Result<void> SettleEditedField(Guid field) noexcept;
 #endif
 
 private:

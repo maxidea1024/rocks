@@ -58,7 +58,7 @@ public:
     }
 
     void SetShapeColor(Color color) noexcept {
-        Change(shapeColor_, color);
+        ChangeField(&ShapeComponent::AssignShapeColor, color);
     }
 
     float LineThickness() const noexcept {
@@ -81,7 +81,8 @@ public:
     // 렌더와 무관하다. 바뀌면 navigation system에 DataChanged를 알린다(Navigation 2.5절).
     void SetDynamicObstacle(bool obstacle) noexcept {
         if (dynamicObstacle_ != obstacle) {
-            dynamicObstacle_ = obstacle;
+            ChangeFieldNow(EditEffect::Navigation, &ShapeComponent::AssignDynamicObstacle,
+                           obstacle);
             NotifyNavigationDataChanged();
         }
     }
@@ -95,7 +96,8 @@ public:
 
     void SetDynamicObstacleArea(Name area) noexcept {
         if (!(dynamicObstacleArea_ == area)) {
-            dynamicObstacleArea_ = area;
+            ChangeFieldNow(EditEffect::Navigation, &ShapeComponent::AssignDynamicObstacleArea,
+                           area);
             NotifyNavigationDataChanged();
         }
     }
@@ -123,18 +125,32 @@ protected:
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "shapeColor", Edit, Advanced, Category = "Shape",
-                   Help = "Color used to draw the shape.")
+    // 크기 필드의 Apply다(bounds·Render를 표시하고 body 다시 만들기를 미룬다). 실행 중 API는 물리
+    // 효과를 쥐고 쓴 뒤 UpdateBodyGeometry로 형상만 바꾼다.
+    void OnShapeSizeAssigned() noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "shapeColor",
+                   Edit, Advanced, Category = "Shape", Help = "Color used to draw the shape.")
     Color shapeColor_ = DefaultShapeColor;
-    ROCKS_PROPERTY(ReadOnly, Name = "lineThickness", Edit, Category = "Shape", Min = 0,
+    ROCKS_SETTER(AssignShapeColor, shapeColor_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "lineThickness", Edit, Category = "Shape", Min = 0,
                    Help = "Line thickness used to draw the shape.")
     float lineThickness_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "dynamicObstacle", Edit, Category = "Navigation",
+    ROCKS_SETTER(AssignLineThickness, lineThickness_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnNavigationFieldAssigned", Name = "dynamicObstacle",
+                   Edit, Category = "Navigation",
                    Help = "Treat the shape as a dynamic obstacle for navigation.")
     bool dynamicObstacle_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "dynamicObstacleArea", Edit, Category = "Navigation",
+    ROCKS_SETTER(AssignDynamicObstacle, dynamicObstacle_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnNavigationFieldAssigned",
+                   Name = "dynamicObstacleArea", Edit, Category = "Navigation",
                    Help = "Navigation area painted by the dynamic obstacle; empty uses Obstacle.")
     Name dynamicObstacleArea_;
+    ROCKS_SETTER(AssignDynamicObstacleArea, dynamicObstacleArea_)
 
 private:
     ROCKS_NATIVE() RenderVisualizerSlot visualizer_;

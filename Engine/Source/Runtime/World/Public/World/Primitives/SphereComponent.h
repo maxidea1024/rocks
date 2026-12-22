@@ -54,9 +54,14 @@ protected:
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "sphereRadius", Edit, Category = "Shape", Min = 0,
-                   Units = "Centimeters")
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnShapeSizeAssigned", Name = "sphereRadius", Edit,
+                   Category = "Shape", Min = 0, Units = "Centimeters")
     float sphereRadius_ = DefaultSphereRadius;
+    ROCKS_SETTER(AssignSphereRadius, sphereRadius_)
 };
 
 } // namespace rocks

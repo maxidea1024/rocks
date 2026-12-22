@@ -170,44 +170,6 @@ void LightComponentBase::MarkLightDataChanged() noexcept {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-namespace {
-
-// 코드가 값을 옮기는 편집(Propagation 등)은 이미 맞춘 값을 쓴다.
-bool IsAuthoredEdit(EditOrigin origin) noexcept {
-    return origin == EditOrigin::User || origin == EditOrigin::Tool;
-}
-
-} // namespace
-
-bool LightComponentBase::CanEdit(const EditQuery& query) const noexcept {
-    return !IsAuthoredEdit(query.origin) || CanEditLightField(query.memberField);
-}
-
-Result<void> LightComponentBase::CollectEditCompanions(EditCompanions& out) const noexcept {
-    const EditChange& change = out.Change();
-    return IsAuthoredEdit(change.origin) ? AddLinkedFields(change.memberField, out)
-                                         : Result<void>::Success();
-}
-
-void LightComponentBase::AfterEdit(const EditChange& change) noexcept {
-    if (change.write == EditWriteState::NotWritten || !IsAuthoredEdit(change.origin)) {
-        return;
-    }
-
-    if (auto settled = SettleEditedField(change.memberField); !settled) {
-        Log::Warning(LogWorld, "Light component #{Slot} could not settle an edited value ({Error})",
-                     Handle().slot, ErrorCodeName(settled.Error()));
-    }
-}
-
-bool LightComponentBase::CanEditLightField(Guid) const noexcept {
-    return true;
-}
-
-Result<void> LightComponentBase::AddLinkedFields(Guid, EditCompanions&) const noexcept {
-    return Result<void>::Success();
-}
-
 Result<void> LightComponentBase::SettleEditedField(Guid field) noexcept {
     // UE는 EV가 아니면 세기를 0 이상으로 둔다(LightComponent.cpp:781).
     using Type = GeneratedType<LightComponentBase>;
@@ -216,7 +178,7 @@ Result<void> LightComponentBase::SettleEditedField(Guid field) noexcept {
         return AssignIntensity(0.0f);
     }
 
-    return Result<void>::Success();
+    return SceneComponent::SettleEditedField(field);
 }
 #endif
 

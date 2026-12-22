@@ -51,7 +51,7 @@ public:
     explicit MeshComponent(Allocator& allocator) noexcept
         : PrimitiveComponent(allocator), overrideMaterials_(allocator), overlayMaterial_(allocator),
           materialSlotsOverlayMaterial_(allocator), overrideSlotMaterials_(allocator),
-          overrideSlotStates_(allocator) {
+          overrideSlotStates_(allocator), overrideSlotRequests_(allocator) {
         castShadow_ = true;
         useAsOccluder_ = true;
         // UE MeshComponent.cpp:32 bCanEverAffectNavigation = true.
@@ -176,6 +176,13 @@ protected:
         return NumMaterials();
     }
 
+    // 물리 효과에 앞서 편집된 override 머티리얼을 다시
+    // 요청한다(Docs/Design/EngineRuntime 24.3.10절).
+    void ApplyEditEffects(uint8 effects) noexcept override;
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
     // slots[index]를 material로 정한다(짧으면 null로 늘린다).
     Result<void> AssignSlot(Array<SoftObjectRef<MaterialBase>>& slots, usize index,
@@ -184,34 +191,55 @@ private:
     // override 슬롯 index를 요청·놓는다(null override면 요청하지 않는다, 실패는 Warning).
     void RequestMaterialSlot(usize index) noexcept;
     void ReleaseMaterialSlot(usize index) noexcept;
+    // override 슬롯 index의 요청을 지금 참조에 맞춘다(옛 요청을 놓고 새로 요청한다). 받은 값은 새
+    // 값이 올 때까지 둔다.
+    void RestartMaterialSlot(usize index) noexcept;
+    // 요청한 머티리얼과 참조가 다른 슬롯만 다시 요청한다(등록된 동안만 — 편집 뒤).
+    void SyncMaterialSlots() noexcept;
+    // overrideMaterials의 Apply다(Render를 표시하고 물리 효과를 미룬다).
+    void OnOverrideMaterialsAssigned() noexcept;
     // 상태 배열을 count 이상으로 늘린다. 오류: 할당 실패.
     Result<void> SizeMaterialSlots(usize count) noexcept;
     // 상태가 바뀐 뒤 부른다: 등록 때 요청을 기다리는 중이면 끝났는지 보고, 아니면 접촉 값을 보낸다.
     void OnMaterialSlotChanged() noexcept;
     // 등록 때 요청이 모두 끝났으면 기다림을 풀고 body를 만든다.
     void FinishMaterialSettling() noexcept;
+    // 아직 받지 못한 override 슬롯이 있는지다.
+    bool HasPendingMaterialSlot() const noexcept;
     static void OnMaterialReady(const ComponentAssetReady& ready) noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "overrideMaterials", Edit, Advanced, Category = "Rendering",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnOverrideMaterialsAssigned",
+                   Name = "overrideMaterials", Edit, Advanced, Category = "Rendering",
                    Help = "Materials used instead of the mesh materials, by slot.")
     Array<SoftObjectRef<MaterialBase>> overrideMaterials_;
-    ROCKS_PROPERTY(ReadOnly, Name = "overlayMaterial", Edit, Advanced, Category = "Rendering",
+    ROCKS_SETTER(AssignOverrideMaterials, overrideMaterials_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "overlayMaterial", Edit, Advanced, Category = "Rendering",
                    Help = "Material drawn over the whole mesh.")
     SoftObjectRef<MaterialBase> overlayMaterial_;
+    ROCKS_SETTER(AssignOverlayMaterial, overlayMaterial_)
     ROCKS_PROPERTY(
-        ReadOnly, Name = "overlayMaterialMaxDrawDistance", Edit, Advanced, Category = "Rendering",
-        Min = 0, Units = "Centimeters",
+        ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+        Name = "overlayMaterialMaxDrawDistance", Edit, Advanced, Category = "Rendering", Min = 0,
+        Units = "Centimeters",
         Help = "Distance beyond which the overlay material is not drawn. Zero means no limit.")
     float overlayMaterialMaxDrawDistance_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "materialSlotsOverlayMaterial", Edit, Advanced,
-                   Category = "Rendering", Help = "Overlay materials by slot.")
+    ROCKS_SETTER(AssignOverlayMaterialMaxDrawDistance, overlayMaterialMaxDrawDistance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "materialSlotsOverlayMaterial", Edit, Advanced, Category = "Rendering",
+                   Help = "Overlay materials by slot.")
     Array<SoftObjectRef<MaterialBase>> materialSlotsOverlayMaterial_;
+    ROCKS_SETTER(AssignMaterialSlotsOverlayMaterial, materialSlotsOverlayMaterial_)
     // override 슬롯마다의 물리 재질 값과 상태다(실행 상태 — 상태 값은 MeshComponent.cpp
     // MaterialSlotState).
     ROCKS_NATIVE() Array<BodyMaterial> overrideSlotMaterials_;
     ROCKS_NATIVE() Array<uint8> overrideSlotStates_;
+    // 슬롯마다 지금 요청해 둔 머티리얼이다(없으면 null).
+    ROCKS_NATIVE() Array<AssetId> overrideSlotRequests_;
     // 등록 때 낸 요청을 기다리는 중이다(body를 만들지 않는다).
     ROCKS_NATIVE() bool materialsSettling_ = false;
+    // 편집으로 다시 요청한 재질이 모두 오면 body를 다시 만든다(질량에 새 밀도가 들어간다).
+    ROCKS_NATIVE() bool rebuildOnMaterials_ = false;
     // 렌더 장면 프리미티브 id(slot index·generation — 0이면 없음)다.
     ROCKS_NATIVE() uint32 renderPrimitiveIndex_ = 0;
     ROCKS_NATIVE() uint32 renderPrimitiveGeneration_ = 0;

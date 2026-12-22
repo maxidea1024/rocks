@@ -45,15 +45,32 @@ Result<void> CapsuleComponent::SetCapsuleSize(float radius, float halfHeight) no
     // UE: 반 높이는 반지름 이상(반구 둘이 들어간다).
     const float raisedHalfHeight = math::Max(halfHeight, radius);
     if (capsuleRadius_ != radius || capsuleHalfHeight_ != raisedHalfHeight) {
-        capsuleRadius_ = radius;
-        capsuleHalfHeight_ = raisedHalfHeight;
-        InvalidateBounds();
-        MarkRenderStateDirtyIfPresent();
+        ChangeFieldNow(EditEffect::Physics, &CapsuleComponent::AssignCapsuleRadius, radius);
+        ChangeFieldNow(EditEffect::Physics, &CapsuleComponent::AssignCapsuleHalfHeight,
+                       raisedHalfHeight);
         UpdateBodyGeometry();
     }
 
     return Result<void>::Success();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> CapsuleComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<CapsuleComponent>;
+    // UE UCapsuleComponent::PostEditChangeProperty: 편집한 쪽만 맞춘다.
+    if (field == Type::NotifyId<&CapsuleComponent::capsuleRadius_>()) {
+        return AssignCapsuleRadius(
+            math::Clamp(capsuleRadius_, 0.0f, math::Max(capsuleHalfHeight_, 0.0f)));
+    }
+
+    if (field == Type::NotifyId<&CapsuleComponent::capsuleHalfHeight_>()) {
+        return AssignCapsuleHalfHeight(
+            math::Max(capsuleHalfHeight_, math::Max(capsuleRadius_, 0.0f)));
+    }
+
+    return ShapeComponent::SettleEditedField(field);
+}
+#endif
 
 bool CapsuleComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
     const double radius = static_cast<double>(capsuleRadius_);

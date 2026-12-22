@@ -84,7 +84,7 @@ protected:
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    bool CanEditLightField(Guid field) const noexcept override;
+    bool CanEditField(const EditQuery& query) const noexcept override;
     Result<void> AddLinkedFields(Guid field, EditCompanions& out) const noexcept override;
     Result<void> SettleEditedField(Guid field) noexcept override;
 #endif

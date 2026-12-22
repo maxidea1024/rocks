@@ -72,7 +72,8 @@ Result<void> SceneComponent::SetRelativeTransform(const Transform& transform) no
     }
 
     ReleaseEditEffect(EditEffect::Transform);
-    ApplyEditEffects(EditEffectBit(EditEffect::Transform));
+    // 이동마다 지나므로 가상 호출을 피한다(변환 비트는 이 클래스 몫이다).
+    SceneComponent::ApplyEditEffects(EditEffectBit(EditEffect::Transform));
     return assigned;
 }
 

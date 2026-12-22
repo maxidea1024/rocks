@@ -52,9 +52,15 @@ protected:
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "boxExtent", Edit, Category = "Shape", Min = 0,
-                   Units = "Centimeters", Help = "Half extent of the box on each axis.")
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnShapeSizeAssigned", Name = "boxExtent", Edit,
+                   Category = "Shape", Min = 0, Units = "Centimeters",
+                   Help = "Half extent of the box on each axis.")
     Vec3d boxExtent_ = Vec3d(DefaultBoxHalfExtent, DefaultBoxHalfExtent, DefaultBoxHalfExtent);
+    ROCKS_SETTER(AssignBoxExtent, boxExtent_)
 };
 
 } // namespace rocks
