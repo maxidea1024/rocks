@@ -289,6 +289,10 @@ private:
     };
 
     Result<void> JoinPath(StringView directory, StringView name, String& out) const noexcept;
+    // PrintDiagnostic과 같은 줄을 쓰되 shown은 이미 줄인 경로(base_ 기준)라 그대로 쓴다. 상대
+    // 경로를 Shown에 다시 넣으면 프로젝트 폴더와 이름이 같은 안쪽 폴더가 잘린다.
+    Result<void> PrintShownDiagnostic(bool error, StringView shown, uint32 line, uint32 column,
+                                      StringView message) noexcept;
     // 루트를 찾고 walkCode_면 코드 문구도 모은다(Collect·CollectRoots).
     Result<void> Gather() noexcept;
     Result<void> AddRoot(StringView localization, StringView plugin) noexcept;
@@ -329,7 +333,7 @@ private:
     Result<void> PrintScriptDiagnostics(const sparks::SourceSet& sources,
                                         const sparks::DiagnosticList& diagnostics) noexcept;
     // 패키지 폴더(base_를 붙인 경로)가 속한 roots_ 자리다: 그 폴더를 담는 프로젝트 플러그인, 없으면
-    // 프로젝트 루트.
+    // 프로젝트 루트. 최상위 `Plugins`의 대소문자는 가리지 않는다.
     usize ScriptRoot(StringView package) const noexcept;
     // 에셋 하나를 모아 root의 domain에 붙인다(GatherAssets — TextToolAssets.cpp).
     Result<int32> GatherAssetEntry(TextSyncAssetSource& source, const TextSyncAssetEntry& entry,

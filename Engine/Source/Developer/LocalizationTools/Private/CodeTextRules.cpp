@@ -54,10 +54,7 @@ Result<bool> CheckCodeTextValues(const CodeTextValues& values, const CodeTextPar
     message.Clear();
     part = CodeTextPart::Key;
     if (!IsValidTextKey(values.key)) {
-        return CodeTextViolation(message,
-                                 "the key is not a valid text key (segments of A-Z, a-z, 0-9 and _ "
-                                 "joined by '.', at most {} bytes)",
-                                 MaxTextKeyBytes);
+        return CodeTextViolation(message, CodeTextKeyFormat, MaxTextKeyBytes);
     }
 
     part = CodeTextPart::Note;

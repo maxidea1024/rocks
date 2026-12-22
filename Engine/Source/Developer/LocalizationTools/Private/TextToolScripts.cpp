@@ -15,7 +15,8 @@
 
 // text-* 명령의 Sparks 스크립트 문구 모으기다(Docs/Design/Localization 7.3절 "LZ6 구현 규칙" —
 // 패키지 찾기, 루트와 domain, 진단). 패키지 찾기 범위는 게임 빌드(Rocks.Build.Cli
-// SparksCompileRunner.PackageRoots)와 같다.
+// SparksCompileRunner.PackageRoots)를 따른다. 다만 게임 빌드가 인자로 받아 빼는 출력·SDK 폴더는 이
+// 도구가 모르므로 보통 폴더로 본다.
 namespace rocks {
 
 namespace {
@@ -74,6 +75,24 @@ bool ToolScriptIsExcludedTopFolder(StringView name) noexcept {
     return false;
 }
 
+// path가 folder이거나 그 아래면 참이다. 둘은 처음 baseBytes가 같은 기준 폴더이고, 그 바로 아래
+// 이름까지는 ASCII 대소문자를 무시하고 나머지는 그대로 비교한다.
+bool ToolScriptIsAtOrUnder(StringView path, StringView folder, usize baseBytes) noexcept {
+    const usize bytes = folder.ByteCount();
+    if (path.ByteCount() < bytes || (path.ByteCount() > bytes && path.Data()[bytes] != '/')) {
+        return false;
+    }
+
+    // 기준 폴더 뒤 구분자(기준이 구분자로 끝나면 없다)를 지나 첫 이름의 끝을 찾는다.
+    usize top = baseBytes + 1;
+    while (top < bytes && folder.Data()[top] != '/') {
+        ++top;
+    }
+
+    return EqualsIgnoringAsciiCase(path.SliceBytes(0, top), folder.SliceBytes(0, top)) &&
+           path.SliceBytes(top, bytes - top) == folder.SliceBytes(top, bytes - top);
+}
+
 // 위반한 값의 자리다.
 sparks::SourceSpan ToolScriptPartSpan(const sparks::LocCall& call, CodeTextPart part) noexcept {
     switch (part) {
@@ -114,7 +133,8 @@ TextToolCommand::PrintScriptDiagnostics(const sparks::SourceSet& sources,
             at = file.Locate(diagnostic.Span().begin);
         }
 
-        if (auto printed = PrintDiagnostic(true, file.Path(), at.line, at.column, message.View());
+        if (auto printed =
+                PrintShownDiagnostic(true, file.Path(), at.line, at.column, message.View());
             !printed) {
             return printed;
         }
@@ -124,15 +144,14 @@ TextToolCommand::PrintScriptDiagnostics(const sparks::SourceSet& sources,
 }
 
 usize TextToolCommand::ScriptRoot(StringView package) const noexcept {
-    // 플러그인 안의 플러그인은 없으므로(FindPlugins) 맞는 플러그인은 하나뿐이다.
+    // 플러그인 안의 플러그인은 없으므로(FindPlugins) 맞는 플러그인은 하나뿐이다. FindPlugins는 상수
+    // `Plugins`로 열고 WalkScripts는 디스크의 이름을 쓰므로, 대소문자를 가리지 않는 파일 시스템의
+    // `plugins/`도 맞도록 최상위 이름까지는 대소문자를 무시한다(그 앞 base_는 두 경로가 같다).
     for (usize index = projectRoot_ + 1; index < roots_.Size(); ++index) {
         const StringView localization = roots_[index].localizationFolder.View();
         const StringView plugin = localization.SliceBytes(
             0, localization.ByteCount() - ToolScriptLocalizationSuffix.ByteCount());
-        const bool inside = package.StartsWith(plugin, StringComparison::CaseSensitive) &&
-                            (package.ByteCount() == plugin.ByteCount() ||
-                             package.Data()[plugin.ByteCount()] == '/');
-        if (inside) {
+        if (ToolScriptIsAtOrUnder(package, plugin, base_.ByteCount())) {
             return index;
         }
     }
@@ -278,7 +297,8 @@ Result<void> TextToolCommand::ScanScript(StringView path, StringView shown,
         if (!checked.Value()) {
             ++scanErrors_;
             const sparks::SourceLocation at = file.Locate(ToolScriptPartSpan(call, part).begin);
-            if (auto printed = PrintDiagnostic(true, shown, at.line, at.column, message.View());
+            if (auto printed =
+                    PrintShownDiagnostic(true, shown, at.line, at.column, message.View());
                 !printed) {
                 return printed;
             }
@@ -326,7 +346,8 @@ Result<void> TextToolCommand::WalkScripts(StringView relative, const ScriptPacka
 
     ScriptPackage package = outer;
     for (const ToolScriptEntry& entry : entries) {
-        if (entry.folder || entry.link || entry.name.View() != sparks::ManifestFileName) {
+        if (entry.folder || entry.link ||
+            !EqualsIgnoringAsciiCase(entry.name.View(), sparks::ManifestFileName)) {
             continue;
         }
 
@@ -335,6 +356,32 @@ Result<void> TextToolCommand::WalkScripts(StringView relative, const ScriptPacka
             return PrintDiagnostic(true, full.View(), 0, 0,
                                    "the project root is a Sparks package; put the Sparks packages "
                                    "in folders below the project, such as Scripts/");
+        }
+
+        // 게임 빌드가 이 파일을 찾는지는 파일 시스템의 대소문자 규칙에 달렸으므로 이름을 고치게
+        // 한다. 안의 파일은 manifest를 읽지 못한 패키지처럼 읽지 않는다.
+        if (entry.name.View() != sparks::ManifestFileName) {
+            ++scanErrors_;
+            package = ScriptPackage{};
+            package.inside = true;
+            String shown(allocator_);
+            if (auto joined = JoinPath(relative, entry.name.View(), shown); !joined) {
+                return joined;
+            }
+
+            StringBuilder<ToolScriptMessageBytes> message(allocator_);
+            if (auto appended = message.TryAppendFormat("the Sparks manifest must be named {}",
+                                                        sparks::ManifestFileName);
+                !appended) {
+                return appended;
+            }
+
+            if (auto printed = PrintShownDiagnostic(true, shown.View(), 0, 0, message.View());
+                !printed) {
+                return printed;
+            }
+
+            continue;
         }
 
         if (auto added = AddScriptPackage(relative, full.View(), package); !added) {
@@ -350,7 +397,9 @@ Result<void> TextToolCommand::WalkScripts(StringView relative, const ScriptPacka
             continue;
         }
 
+        // 이름이 확장자뿐인 파일은 스크립트가 아니다(SparksTools와 같다).
         const bool script = package.inside && !entry.folder &&
+                            name.ByteCount() > ToolScriptExtension.ByteCount() &&
                             name.EndsWith(ToolScriptExtension, StringComparison::CaseSensitive);
         if (!mayBeFolder && !script) {
             continue;
@@ -363,8 +412,8 @@ Result<void> TextToolCommand::WalkScripts(StringView relative, const ScriptPacka
 
         if (entry.link) {
             ++scanErrors_;
-            if (auto printed = PrintDiagnostic(true, shown.View(), 0, 0,
-                                               "the Sparks package search does not follow links");
+            if (auto printed = PrintShownDiagnostic(
+                    true, shown.View(), 0, 0, "the Sparks package search does not follow links");
                 !printed) {
                 return printed;
             }

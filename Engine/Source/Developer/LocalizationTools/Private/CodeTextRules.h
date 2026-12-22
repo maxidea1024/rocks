@@ -9,6 +9,12 @@
 // (CodeTextScan.cpp)와 Sparks 수집(TextToolScripts.cpp)이 함께 쓴다. 모듈 안에서만 쓴다.
 namespace rocks {
 
+// 키 문법 오류 메시지의 서식이다. 인자는 MaxTextKeyBytes 하나다(UTF-8이 아닌 C++ 키도 같은 글로
+// 알린다 — CodeTextScan.cpp).
+inline constexpr StringView CodeTextKeyFormat =
+    "the key is not a valid text key (segments of A-Z, a-z, 0-9 and _ joined by '.', at most {} "
+    "bytes)";
+
 // 위반한 값이다(부른 쪽이 그 값의 자리에 알린다).
 enum class CodeTextPart : uint8 {
     Key,

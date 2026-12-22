@@ -606,10 +606,7 @@ private:
     bool FailValue(ScanValue value, const ScanToken& at) noexcept {
         switch (value) {
         case ScanValue::Key:
-            return Fail(at,
-                        "the key is not a valid text key (segments of A-Z, a-z, 0-9 and _ "
-                        "joined by '.', at most {} bytes)",
-                        MaxTextKeyBytes);
+            return Fail(at, CodeTextKeyFormat, MaxTextKeyBytes);
         case ScanValue::Source:
             return Fail(at, "the source text is not valid UTF-8");
         case ScanValue::Note:

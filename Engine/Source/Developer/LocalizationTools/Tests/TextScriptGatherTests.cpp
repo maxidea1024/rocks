@@ -2,6 +2,7 @@
 
 #include <LocalizationTools/TextCheckCommandlet.h>
 #include <LocalizationTools/TextSyncCommandlet.h>
+#include <SparksCompiler/Source.h>
 #include <TestSupport/FileLink.h>
 
 #include <stdio.h>
@@ -91,14 +92,20 @@ TEST(TextScriptGather_FindsPackages) {
     MakeProject(scratch);
     scratch.Write("Proj/Plugins/Pp/Pp.rocksplugin", PluginDescriptorText);
     scratch.Write("Proj/Plugins/Pp/Sparks/SparksPackage.json5", Manifest("Weapons").View());
-    WriteScript(scratch, "Proj/Plugins/Pp/Sparks/Gun.spark", "Gun.Name", "Gun");
+    WriteScript(scratch, "Proj/Plugins/Pp/Sparks/Gun.spark", "Pp.Gun.Name", "Gun");
+    // 플러그인 폴더 자신이 패키지다.
+    scratch.Write("Proj/Plugins/Self/Self.rocksplugin", PluginDescriptorText);
+    scratch.Write("Proj/Plugins/Self/SparksPackage.json5", Manifest("Self").View());
+    WriteScript(scratch, "Proj/Plugins/Self/Self.spark", "Self.Name", "Self");
+    // 플러그인과 이름 앞부분만 같은 보통 폴더다.
     scratch.Write("Proj/Plugins/PpOther/SparksPackage.json5", Manifest("Near").View());
     WriteScript(scratch, "Proj/Plugins/PpOther/Near.spark", "Near.Name", "Near");
     scratch.Write("Proj/Scripts/SparksPackage.json5", Manifest("Game").View());
-    scratch.Write("Proj/Scripts/Hud/Hud.spark",
-                  "fn Show(count: int): Text {\n"
-                  "    return Loc(\"Hud.Count\", \"{Count} items\", Count: count, Note: \"Bag.\", "
-                  "MaxChars: 16);\n}\n");
+    scratch.Write(
+        "Proj/Scripts/Hud/Hud.spark",
+        "fn Show(count: int): Text {\n"
+        "    return Loc(\"Hud.Count\", \"{Count, number} items\", Count: count, Note: \"Bag.\", "
+        "MaxChars: 16);\n}\n");
     scratch.Write("Proj/Scripts/Nested/SparksPackage.json5", Manifest("Inner").View());
     WriteScript(scratch, "Proj/Scripts/Nested/Deep/Inner.spark", "Inner.Name", "Inner");
     scratch.Write("Proj/Tests/Ai/SparksPackage.json5", Manifest("AiTests").View());
@@ -129,28 +136,37 @@ TEST(TextScriptGather_FindsPackages) {
                                  "wrote Content/Localization/en/Inner.sparks.json5\n"
                                  "wrote Content/Localization/en/Near.sparks.json5\n"
                                  "wrote Plugins/Pp/Content/Localization/en/Weapons.sparks.json5\n"
-                                 "text-sync: 7 modules, 7 texts, 6 written, 0 removed\n"));
+                                 "wrote Plugins/Self/Content/Localization/en/Self.sparks.json5\n"
+                                 "text-sync: 8 modules, 8 texts, 7 written, 0 removed\n"));
     const String game = scratch.Read("Proj/Content/Localization/en/Game.sparks.json5");
     CHECK(game.View().Contains("\"Hud.Count\""));
     CHECK(game.View().Contains("\"Hud.Deep\""));
     CHECK(game.View().Contains("Bag."));
     CHECK(game.View().Contains("16"));
-    CHECK(game.View().Contains("\"Count\": \"number\"") ||
-          game.View().Contains("\"Count\": \"any\""));
+    CHECK(game.View().Contains("\"Count\": \"number\""));
     CHECK(!game.View().Contains("tools"));
 
     CapturedOutput again;
     CHECK(Sync(scratch, again) == TextSyncCommandSuccess);
-    CHECK(Same(again.out.View(), "text-sync: 7 modules, 7 texts, 0 written, 0 removed\n"));
+    CHECK(Same(again.out.View(), "text-sync: 8 modules, 8 texts, 0 written, 0 removed\n"));
 
     // text-check도 같은 문구를 본다: 스크립트를 고치면 text-sync를 돌리라고 한다.
     CapturedOutput clean;
     CHECK(Run(&RunTextCheckCommand, scratch, clean) == TextCheckCommandSuccess);
-    WriteScript(scratch, "Proj/Plugins/Pp/Sparks/Gun.spark", "Gun.Name", "Rifle");
+    WriteScript(scratch, "Proj/Plugins/Pp/Sparks/Gun.spark", "Pp.Gun.Name", "Rifle");
     CapturedOutput stale;
     CHECK(Run(&RunTextCheckCommand, scratch, stale) == TextCheckCommandFailed);
     CHECK(stale.err.View().Contains("Plugins/Pp/Content/Localization/en/Weapons.sparks.json5"));
     CHECK(stale.err.View().Contains("run text-sync"));
+
+    // 플러그인의 키는 C++ 문구와 같이 플러그인 이름으로 시작해야 한다.
+    WriteScript(scratch, "Proj/Plugins/Pp/Sparks/Gun.spark", "Gun.Name", "Rifle");
+    CapturedOutput synced;
+    CHECK(Sync(scratch, synced) == TextSyncCommandSuccess);
+    CapturedOutput prefix;
+    CHECK(Run(&RunTextCheckCommand, scratch, prefix) == TextCheckCommandFailed);
+    CHECK(prefix.err.View().Contains("Plugins/Pp/Sparks/Gun.spark:2:12: error: text key 'Gun.Name' "
+                                     "must start with the plugin name 'Pp.'\n"));
 }
 
 // 프로젝트를 주지 않으면 스크립트를 찾지 않는다.
@@ -174,6 +190,10 @@ TEST(TextScriptGather_ReportsErrorsAndWritesNothing) {
     MakeProject(scratch);
     scratch.Write("Proj/A/SparksPackage.json5", "{ name: \"A\", sparks: 1, profile: \"half\" }\n");
     scratch.Write("Proj/A/NotRead.spark", "broken (\n");
+    // 깨진 패키지 안의 패키지는 읽는다.
+    scratch.Write("Proj/A/Inner/SparksPackage.json5", Manifest("Inner").View());
+    scratch.Write("Proj/A/Inner/Form.spark", "fn F(name: string) {\n    Use(Loc(name, \"x\"));\n"
+                                             "}\n");
     scratch.Write("Proj/B/SparksPackage.json5", Manifest("B").View());
     scratch.Write("Proj/B/Form.spark", "fn F(name: string): Text {\n    return Loc(name, \"x\");\n"
                                        "}\n");
@@ -187,11 +207,20 @@ TEST(TextScriptGather_ReportsErrorsAndWritesNothing) {
                                          "    Use(Loc(\"B.Long\", \"Hello\", MaxChars: 4));\n"
                                          "    Use(Loc(\"B.Good\", \"Good\"));\n"
                                          "}\n");
+    // BOM과 CRLF가 있는 파일이다. 열은 글자(code point) 수로 센다.
+    scratch.Write("Proj/B/Wide.spark", "\xEF\xBB\xBF"
+                                       "fn F(name: string) {\r\n"
+                                       "    Use(\"\xEA\xB0\x80\", Loc(name, \"x\"));\r\n"
+                                       "}\r\n");
+    // 이름의 대소문자가 다른 manifest다.
+    scratch.Write("Proj/C/sparkspackage.json5", Manifest("C").View());
+    scratch.Write("Proj/C/NotRead.spark", "broken (\n");
     CapturedOutput captured;
     CHECK(Sync(scratch, captured) == TextSyncCommandFailed);
     CHECK(captured.out.View().IsEmpty());
     const StringView expected[] = {
-        "A/SparksPackage.json5:1:32: error: S1101: ",
+        "A/Inner/Form.spark:2:13: error: S0424: ",
+        "A/SparksPackage.json5:1:34: error: S1104: ",
         "B/Form.spark:2:16: error: S0424: 'Loc' takes the key as a string literal without "
         "interpolation.\n",
         "B/Syntax.spark:1:6: error: S02",
@@ -201,6 +230,8 @@ TEST(TextScriptGather_ReportsErrorsAndWritesNothing) {
         "B/Values.spark:4:23: error: the source text has a format error: ",
         "B/Values.spark:5:33: error: the Note contains NUL\n",
         "B/Values.spark:6:42: error: the source text has 5 characters, more than MaxChars 4\n",
+        "B/Wide.spark:2:18: error: S0424: ",
+        "C/sparkspackage.json5: error: the Sparks manifest must be named SparksPackage.json5\n",
         " errors in code texts or module descriptors; no file was changed\n",
     };
     for (const StringView line : expected) {
@@ -230,26 +261,17 @@ TEST(TextScriptGather_RejectsAProjectRootPackage) {
         "text-sync: 1 errors in code texts or module descriptors; no file was changed\n"));
 }
 
-// 링크는 따라가지 않고 오류다(제외 폴더 안의 링크는 보지 않는다).
+// 링크(폴더·스크립트·manifest)는 따라가지 않고 오류다. 제외 폴더 안의 링크는 보지 않는다. 대상은
+// 링크 옆의 점 이름이다(걷기가 지나치고, 상대 링크라 어느 작업 폴더에서도 풀린다).
 TEST(TextScriptGather_RejectsLinks) {
     CommandScratch scratch;
     MakeProject(scratch);
-    scratch.MakeFolder("Shared");
-    scratch.MakeFolder("Proj/Scripts");
-    scratch.MakeFolder("Proj/Saved");
-    const String target = scratch.Path("Shared");
+    scratch.Write("Proj/Saved/.shared/SparksPackage.json5", "broken\n");
+    scratch.Write("Proj/Scripts/.shared/SparksPackage.json5", "broken\n");
+    scratch.Write("Proj/Scripts/.text", "broken (\n");
+    scratch.Write("Proj/Scripts/Pkg/.manifest", "broken\n");
     const String excluded = scratch.Path("Proj/Saved/Linked");
-    const String link = scratch.Path("Proj/Scripts/Linked");
-    char targetText[256];
-    char excludedText[256];
-    char linkText[256];
-    snprintf(targetText, sizeof(targetText), "%.*s", static_cast<int>(target.View().ByteCount()),
-             target.View().Data());
-    snprintf(excludedText, sizeof(excludedText), "%.*s",
-             static_cast<int>(excluded.View().ByteCount()), excluded.View().Data());
-    snprintf(linkText, sizeof(linkText), "%.*s", static_cast<int>(link.View().ByteCount()),
-             link.View().Data());
-    const test::FileLinkResult made = test::CreateDirectoryLink(excludedText, targetText);
+    const test::FileLinkResult made = test::CreateDirectoryLink(excluded.CStr(), ".shared");
     if (made == test::FileLinkResult::Unavailable) {
         printf("[SKIP] directory link unavailable on this host\n");
         return;
@@ -258,12 +280,106 @@ TEST(TextScriptGather_RejectsLinks) {
     REQUIRE(made == test::FileLinkResult::Created);
     CapturedOutput clean;
     CHECK(Sync(scratch, clean) == TextSyncCommandSuccess);
-    REQUIRE(test::CreateDirectoryLink(linkText, targetText) == test::FileLinkResult::Created);
+
+    const String folder = scratch.Path("Proj/Scripts/Linked");
+    const String script = scratch.Path("Proj/Scripts/Linked.spark");
+    const String manifest = scratch.Path("Proj/Scripts/Pkg/SparksPackage.json5");
+    REQUIRE(test::CreateDirectoryLink(folder.CStr(), ".shared") == test::FileLinkResult::Created);
+    REQUIRE(test::CreateFileLink(script.CStr(), ".text") == test::FileLinkResult::Created);
+    REQUIRE(test::CreateFileLink(manifest.CStr(), ".manifest") == test::FileLinkResult::Created);
+    // 링크가 실제로 풀린다(끊긴 링크로 시험하지 않는다).
+    CHECK(scratch.Read("Proj/Scripts/Linked/SparksPackage.json5").View() == "broken\n");
+    CHECK(scratch.Read("Proj/Scripts/Pkg/SparksPackage.json5").View() == "broken\n");
     CapturedOutput captured;
     CHECK(Sync(scratch, captured) == TextSyncCommandFailed);
     CHECK(Same(captured.err.View(),
                "Scripts/Linked: error: the Sparks package search does not follow links\n"
-               "text-sync: 1 errors in code texts or module descriptors; no file was changed\n"));
+               "Scripts/Linked.spark: error: the Sparks package search does not follow links\n"
+               "Scripts/Pkg/SparksPackage.json5: error: the Sparks package search does not follow "
+               "links\n"
+               "text-sync: 3 errors in code texts or module descriptors; no file was changed\n"));
+}
+
+// `--project`가 구분자로 끝나도 플러그인을 알아본다. 프로젝트 폴더와 같은 이름의 안쪽 폴더가 있어도
+// 진단 경로가 잘리지 않는다.
+TEST(TextScriptGather_ProjectPathForms) {
+    CommandScratch scratch;
+    MakeProject(scratch);
+    scratch.Write("Proj/Plugins/Pp/Pp.rocksplugin", PluginDescriptorText);
+    scratch.Write("Proj/Plugins/Pp/Sparks/SparksPackage.json5", Manifest("Weapons").View());
+    WriteScript(scratch, "Proj/Plugins/Pp/Sparks/Gun.spark", "Pp.Gun.Name", "Gun");
+    const String root = RootArgument(scratch);
+    const String project = RootArgument(scratch, "--project=", "Proj/");
+    const StringView args[] = {root.View(), project.View(), Today};
+    CapturedOutput captured;
+    CommandletOutput output{&CapturedOutput::Write, &captured};
+    auto ran = RunTextSyncCommand(nullptr, Span<const StringView>(args), output);
+    REQUIRE(ran);
+    CHECK(ran.Value() == TextSyncCommandSuccess);
+    CHECK(Same(captured.err.View(), StringView()));
+    CHECK(scratch.Read("Proj/Plugins/Pp/Content/Localization/en/Weapons.sparks.json5").View() !=
+          "<missing>");
+
+    // 안쪽 폴더의 상대 경로가 프로젝트 경로(`<scratch>/Proj`)로 시작한다.
+    StringBuilder<256> inner(TextAllocator());
+    inner.Append(scratch.View()).Append("/Proj");
+    StringBuilder<256> file(TextAllocator());
+    file.Append("Proj/").Append(inner.View()).Append("/SparksPackage.json5");
+    scratch.Write(file.View(), Manifest("Deep").View());
+    file.Clear();
+    file.Append("Proj/").Append(inner.View()).Append("/Form.spark");
+    scratch.Write(file.View(), "fn F(name: string) {\n    Use(Loc(name, \"x\"));\n}\n");
+    CapturedOutput nested;
+    CHECK(Sync(scratch, nested) == TextSyncCommandFailed);
+    StringBuilder<256> expected(TextAllocator());
+    expected.Append(inner.View()).Append("/Form.spark:2:13: error: S0424: ");
+    CHECK(nested.err.View().StartsWith(expected.View(), StringComparison::CaseSensitive));
+}
+
+// 디스크의 폴더 이름이 `plugins`여도 그 플러그인을 여는 파일 시스템(대소문자를 가리지 않음)에서는
+// 플러그인 루트에 적는다. 가리는 파일 시스템에서는 플러그인이 아니므로 프로젝트 루트다.
+TEST(TextScriptGather_LowerCasePluginsFolder) {
+    CommandScratch scratch;
+    MakeProject(scratch);
+    scratch.Write("Proj/plugins/Pp/Pp.rocksplugin", PluginDescriptorText);
+    scratch.Write("Proj/plugins/Pp/Sparks/SparksPackage.json5", Manifest("Weapons").View());
+    WriteScript(scratch, "Proj/plugins/Pp/Sparks/Gun.spark", "Pp.Gun.Name", "Gun");
+    const bool plugin = scratch.Read("Proj/Plugins/Pp/Pp.rocksplugin").View() != "<missing>";
+    CapturedOutput captured;
+    CHECK(Sync(scratch, captured) == TextSyncCommandSuccess);
+    const StringView folder = plugin ? StringView("Proj/Plugins/Pp/Content/Localization/en/")
+                                     : StringView("Proj/Content/Localization/en/");
+    StringBuilder<128> file(TextAllocator());
+    file.Append(folder).Append("Weapons.sparks.json5");
+    CHECK(scratch.Read(file.View()).View() != "<missing>");
+}
+
+// 원문 상한보다 큰 파일과 상한보다 깊은 폴더는 오류다.
+TEST(TextScriptGather_Limits) {
+    CommandScratch scratch;
+    MakeProject(scratch);
+    scratch.Write("Proj/Big/SparksPackage.json5", Manifest("Big").View());
+    Array<char> big(TextAllocator());
+    REQUIRE(big.TryResize(sparks::MaxSourceBytes + 1));
+    for (char& byte : big) {
+        byte = ' ';
+    }
+
+    scratch.Write("Proj/Big/Big.spark", StringView(big.Data(), big.Size()));
+    // 상한(32)보다 한 단계 깊은 폴더다.
+    StringBuilder<256> deep(TextAllocator());
+    deep.Append("Proj");
+    for (usize level = 0; level < 33; ++level) {
+        deep.Append("/d");
+    }
+
+    scratch.MakeFolder(deep.View());
+    CapturedOutput captured;
+    CHECK(Sync(scratch, captured) == TextSyncCommandFailed);
+    CHECK(captured.err.View().Contains("Big/Big.spark: error: the Sparks file is larger than "
+                                       "16777216 bytes and is not read\n"));
+    CHECK(captured.err.View().Contains("/d/d: error: folders are nested deeper than 32; "));
+    CHECK(captured.err.View().Contains("text-sync: 2 errors in code texts"));
 }
 
 // C++과 같은 키: 원문이 같으면 한 항목(이름 순으로 앞선 파일), 다르면 오류다.

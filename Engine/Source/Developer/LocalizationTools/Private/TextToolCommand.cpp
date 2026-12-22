@@ -968,12 +968,17 @@ Result<void> TextToolCommand::AddText(TextSyncDomain& domain, const CodeTextValu
 
 Result<void> TextToolCommand::PrintDiagnostic(bool error, StringView file, uint32 line,
                                               uint32 column, StringView message) noexcept {
+    return PrintShownDiagnostic(error, Shown(file), line, column, message);
+}
+
+Result<void> TextToolCommand::PrintShownDiagnostic(bool error, StringView shown, uint32 line,
+                                                   uint32 column, StringView message) noexcept {
     const StringView severity = error ? StringView("error") : StringView("warning");
     if (line == 0) {
-        return Print(CommandletStream::Error, "{}: {}: {}\n", Shown(file), severity, message);
+        return Print(CommandletStream::Error, "{}: {}: {}\n", shown, severity, message);
     }
 
-    return Print(CommandletStream::Error, "{}:{}:{}: {}: {}\n", Shown(file), line, column, severity,
+    return Print(CommandletStream::Error, "{}:{}:{}: {}: {}\n", shown, line, column, severity,
                  message);
 }
 
