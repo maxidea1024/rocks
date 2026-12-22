@@ -102,6 +102,7 @@
 | 99 | 2026-12-22 | PU5b2 구현(8.16.6절): 시스템 묶음 `PlumeSystemBatch`(만들기 검사·인스턴스 추가·제거·`Tick` — 생성·갱신·짧은 갱신·결과 옮기기·완료 처리), `PlumeSystemInstance`·`PlumeEmitterInstance`·`PlumeParameterColumns`, `ParticleSet` 입력 버퍼 선택·`RemoveRowSwap`. 이미터가 모두 끝나면 시스템 Complete(UE `HandleCompletion`), 완료 처리는 이미터 tick 뒤·앞 행부터(UE 차례), enum 밖 실행 상태·묶음 Disabled 마무리·Disabled 이미터 프레임 값·dt 계약을 구현 세부에 적음. 시험 기대 쪽은 독립 묶음 모델(8.16.9절), 할당 추정 지우기는 PU5b3로. 구현 리뷰 반영(24.79절) |
 | 100 | 2026-12-23 | PU5b3 구현(8.16.7·8.16.8절): 이미터 스크립트 `PlumeEmitterScripts`(입자 프로그램 적재·계약 검사 — 열을 모두 씀, ID 명령이 영속 ID layout과 맞음), 이미터 tick(`PreTick`·`Tick` — 실행 상태, 생성 합계, 할당·추정·전역 상한, 갱신 뒤 생성, 영속 ID, 실행 실패 때 그 이미터만 Disabled), 묶음 이미터 tick(UE `Tick_Concurrent` 차례)·`PlumeBatchTickArgs` `vmOptions`·`scheduler`, 호스트 `PlumeSimulationHost`. 전역 상한 판정을 자르기 전 할당 기준으로(UE `AllocationSize` — 5.8.3절), 버퍼 비우기 실패는 경고만, 생성 바인딩 입력 `Destination`·`None`. 손 조립 시험 시스템을 공용 헤더로, 호스트 golden. 구현 리뷰 반영(24.80절) |
 | 101 | 2026-12-23 | PU5c 인스턴스 상태 기계 설계(8.17절 — PU5c1 활성·비활성·재설정·재초기화·완료 알림, PU5c2 일시정지), 결정 PUD137(Spawning 상태 없음)·PUD138(Disabled 요청은 알리지 않고 이미터 객체는 남김)·PUD139(이미터 시드 한 번)·PUD140(알림 대기열). 8.16.3·8.16.4·8.16.6절 PU5c 이전 문구 정정. 설계 리뷰 반영(24.81절) |
+| 102 | 2026-12-23 | PU5c1 인스턴스 수명 조작 구현(`Activate`·`Deactivate`·`SetRequestedExecutionState`·`SetCompletionHandler`, 재설정 모드, 알림 대기열, 호스트 재진입 막기)·구현 리뷰 반영(24.82절 — 행 지우기 실패 때 빈 버퍼 실패는 경고, Disabled 요청이 대기 알림을 뺌, 지운 인스턴스 다시 쓰기 막음, 전이 표 검사, 호스트 묶음 이중 tick 막음). 8.17.2·8.17.6·8.17.8절 보강 |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 테이블): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 테이블): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
@@ -188,3 +189,4 @@
 - [24.79 PU5b2 시스템 묶음 구현 리뷰](24-Revisions/24.79-Pu5b2ImplementationReview.ko.md)
 - [24.80 PU5b3 이미터 tick·호스트 구현 리뷰](24-Revisions/24.80-Pu5b3ImplementationReview.ko.md)
 - [24.81 PU5c 인스턴스 상태 기계 설계 리뷰](24-Revisions/24.81-Pu5cDesignReview.ko.md)
+- [24.82 PU5c1 인스턴스 수명 조작 구현 리뷰](24-Revisions/24.82-Pu5c1ImplementationReview.ko.md)

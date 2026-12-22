@@ -39,7 +39,8 @@ public:
     PlumeEmitterInstance(const PlumeEmitterInstance&) = delete;
     PlumeEmitterInstance& operator=(const PlumeEmitterInstance&) = delete;
 
-    // 실행 상태다. Disabled는 재초기화(PU5c) 전까지 벗어나지 않는다(UE SetExecutionState).
+    // 실행 상태다. Disabled는 인스턴스 ReInit(PlumeSystemInstance::Activate) 전까지 벗어나지
+    // 않는다(UE SetExecutionState).
     PlumeExecutionState ExecutionState() const noexcept;
 
     // Complete 또는 Disabled다(UE IsComplete — 결과 옮기기가 건너뛴다).
@@ -85,6 +86,15 @@ private:
     // 강제 완료다(UE HandleCompletion(true)): Disabled면 아무것도 하지 않고, 아니면 Complete로 두고
     // 생성 요청과 입자 버퍼를 비운다.
     void HandleCompletion() noexcept;
+
+    // 재설정이다(UE ResetSimulation — 8.17.4절): 나이·tick 수 0, InstanceSeed = instanceSeed.
+    // Disabled면 거기까지다. 아니면 Active로 두고, killExisting이면 입자를 비우고 생성 누계를 0으로
+    // 둔다.
+    void ResetSimulation(bool killExisting, int32 instanceSeed) noexcept;
+
+    // Disabled 요청의 정리다(PUD138 — UE Cleanup은 이미터를 없앤다): 입자와 생성 요청을 비우고
+    // Disabled로 둔다.
+    void DisableAndClear() noexcept;
 
     // 이번 프레임 tick할 이미터인가(UE ShouldTick — Active이거나 입자가 있다. 입자 데이터셋이
     // 없으면 거짓).
