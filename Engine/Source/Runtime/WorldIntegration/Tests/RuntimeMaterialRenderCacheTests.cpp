@@ -1,0 +1,271 @@
+#include "RuntimeMaterialTestSupport.h"
+
+#include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/Test.h>
+#include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
+#include <WorldIntegration/Materials/RuntimeMaterialStore.h>
+
+// 런타임 머티리얼 렌더 사본 시험이다(Docs/Design/Terrain 14.4.1절 TNR1c1).
+using namespace rocks;
+using namespace rocks::test::runtime_material_test_support;
+using rocks::test::render_scene_test_support::FakeResources;
+
+namespace runtime_material_render_cache_tests_file {
+
+struct Bench {
+    Bench() noexcept : parent(allocator), store(allocator), cache(allocator, resources) {
+        parent.Install(resources);
+        ready = parent.ready && cache.AttachStore(store, &parent.names).IsOk();
+        auto made = store.Create(ParentAsset);
+        ready = ready && made.IsOk();
+        if (made) {
+            id = made.Value();
+        }
+    }
+
+    void ParentReady() noexcept {
+        resources.Ensure(ParentAsset).state = MaterialRenderState::Ready;
+    }
+
+    // 텍스처 에셋의 상태와 2D 여부를 정한다.
+    void SetTexture(
+        AssetId texture, TextureRenderState state,
+        graphics::TextureDimension dimension = graphics::TextureDimension::Texture2D) noexcept {
+        FakeResources::Entry& entry = resources.Ensure(texture);
+        entry.textureState = state;
+        entry.dimension = dimension;
+    }
+
+    MaterialRenderInfo Info() const noexcept {
+        MaterialRenderInfo info;
+        (void)cache.Find(id, info);
+        return info;
+    }
+
+    SystemAllocator allocator;
+    ParentMaterial parent;
+    FakeResources resources;
+    RuntimeMaterialStore store;
+    RuntimeMaterialRenderCache cache;
+    RuntimeMaterialId id;
+    bool ready = false;
+};
+
+} // namespace runtime_material_render_cache_tests_file
+
+using namespace runtime_material_render_cache_tests_file;
+
+// 부모가 준비되면 부모 표에 저장소의 값을 덮은 사본이 된다. 없는 이름·다른 종류는 빼고 나머지를
+// 넣는다. 저장소에 없는 번호는 NotFound다.
+TEST(WorldIntegration_RuntimeMaterialCacheValues) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.store.SetScalar(bench.id, bench.parent.Named("Wetness"), 0.5f));
+    REQUIRE(bench.store.SetVector(bench.id, bench.parent.Named("Missing"), LinearColor()));
+    REQUIRE(bench.store.SetScalar(bench.id, bench.parent.Named("Tint"), 1.0f));
+    REQUIRE(
+        bench.store.SetScalar(bench.id, bench.parent.parameters[CallWetnessParameter].key, 2.0f));
+    REQUIRE(bench.store.SetBool(bench.id, bench.parent.Named("Snow"), true));
+    REQUIRE(bench.cache.Acquire(bench.id));
+    CHECK(bench.Info().state == MaterialRenderState::Loading && bench.Info().desc == nullptr);
+    CHECK(bench.resources.Find(ParentAsset)->users == 1);
+    // 준비 전에는 확인할 수 없어 받아 둔다.
+    CHECK(bench.cache.Check(bench.id, bench.parent.Named("Missing"),
+                            material::MaterialParameterType::Vector));
+
+    bench.ParentReady();
+    bench.cache.Update();
+    const MaterialRenderInfo info = bench.Info();
+    REQUIRE((info.state == MaterialRenderState::Ready && info.desc != nullptr));
+    REQUIRE(info.desc->parameters.Size() == ParentParameterCount);
+    CHECK(info.desc->parameters[WetnessParameter].defaults[0] == 0.5);
+    CHECK(info.desc->parameters[TintParameter].defaults[0] == 0.0);
+    CHECK(info.desc->parameters[CallWetnessParameter].defaults[0] == 2.0);
+    CHECK(info.desc->parameters[SnowParameter].defaults[0] == 1.0);
+    CHECK(bench.parent.parameters[WetnessParameter].defaults[0] == 0.25);
+    // 텍스처 파라미터마다 런타임 칸이 붙고, 값이 없으면 부모 칸을 그대로 가리킨다.
+    REQUIRE(info.desc->textures.Size() == ParentTextureCount + 2);
+    CHECK(info.desc->referencedTextureCount == ParentTextureCount + 2);
+    CHECK(info.desc->textures[0].slot == ParentTextureSlot && info.desc->textures[1].IsNull());
+    CHECK(info.desc->parameters[WeightsParameter].texture == 0);
+
+    auto missing = bench.cache.Check(bench.id, bench.parent.Named("Missing"),
+                                     material::MaterialParameterType::Vector);
+    REQUIRE(!missing);
+    CHECK(missing.Error() == ErrorCode::NotFound);
+    auto mismatch = bench.cache.Check(bench.id, bench.parent.Named("Tint"),
+                                      material::MaterialParameterType::Scalar);
+    REQUIRE(!mismatch);
+    CHECK(mismatch.Error() == ErrorCode::TypeMismatch);
+
+    auto unknown = bench.cache.Acquire(RuntimeMaterialId{SlotHandle{40, 1}, bench.id.store});
+    REQUIRE(!unknown);
+    CHECK(unknown.Error() == ErrorCode::NotFound);
+
+    bench.cache.Release(bench.id);
+    CHECK(bench.resources.Find(ParentAsset)->users == 0 && bench.cache.Count() == 0);
+}
+
+// 값 사본의 수명: 보낸 적 없는 사본은 바로, 받아들여진 사본은 다음 것이 받아들여지고 마커가 도달한
+// 뒤에 놓는다. 값이 그대로면 사본도 그대로다.
+TEST(WorldIntegration_RuntimeMaterialCacheSnapshotLifetime) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.ParentReady();
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    bench.SetTexture(SecondTexture, TextureRenderState::Ready);
+    const RuntimeMaterialParameter weights = bench.parent.Named("Weights");
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(FirstTexture)));
+    // 부모가 이미 준비됐으면 잡을 때 바로 Ready다.
+    REQUIRE(bench.cache.Acquire(bench.id));
+    REQUIRE(bench.Info().desc != nullptr);
+    const render::RenderMaterialDesc* const first = bench.Info().desc;
+    CHECK(first->parameters[WeightsParameter].texture == ParentTextureCount);
+    CHECK(first->parameters[DetailParameter].texture == 0);
+    CHECK(first->textures[ParentTextureCount].slot == bench.resources.TextureSlot(FirstTexture));
+    CHECK(bench.cache.HasUnsentValues(bench.id));
+    bench.cache.Update();
+    CHECK(bench.Info().desc == first);
+
+    // 보낸 적 없는 사본은 새 값이 오면 바로 사라진다(마커를 기다리지 않는다).
+    REQUIRE(bench.store.SetScalar(bench.id, bench.parent.Named("Wetness"), 1.0f));
+    bench.cache.Update();
+    CHECK(!bench.cache.HasUnmarkedRetired());
+    bench.cache.MarkSent(bench.id);
+    CHECK(!bench.cache.HasUnsentValues(bench.id) && !bench.cache.HasUnmarkedRetired());
+
+    const render::RenderMaterialDesc* const sent = bench.Info().desc;
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(SecondTexture)));
+    bench.cache.Update();
+    CHECK(bench.Info().desc != sent && bench.cache.HasUnsentValues(bench.id));
+    // 렌더러가 아직 옛 사본을 빌린다 — 첫 텍스처 사용자가 남는다.
+    CHECK(sent->parameters[WetnessParameter].defaults[0] == 1.0);
+    CHECK(bench.resources.Find(FirstTexture)->users == 1);
+    // 거부된 뒤 또 바뀌어도 받아들여진 사본은 그대로다.
+    REQUIRE(bench.store.SetScalar(bench.id, bench.parent.Named("Wetness"), 2.0f));
+    bench.cache.Update();
+    CHECK(sent->parameters[WetnessParameter].defaults[0] == 1.0);
+    CHECK(!bench.cache.HasUnmarkedRetired());
+
+    bench.cache.MarkSent(bench.id);
+    REQUIRE(bench.cache.HasUnmarkedRetired());
+    CHECK(bench.resources.Find(FirstTexture)->users == 1);
+    render::testing::RecordingDevice device{bench.allocator};
+    render::RenderLane lane{bench.allocator, device};
+    render::RenderLaneConfig config;
+    config.mode = render::RenderLaneMode::Inline;
+    config.hangTimeoutMs = 0;
+    REQUIRE(lane.Start(config));
+    // 마커가 없으면 놓지 않는다.
+    bench.cache.ReleaseReached(lane);
+    CHECK(bench.resources.Find(FirstTexture)->users == 1);
+    auto marker = lane.PostMarker();
+    REQUIRE(marker);
+    bench.cache.MarkRetired(marker.Value());
+    CHECK(!bench.cache.HasUnmarkedRetired());
+    REQUIRE(lane.WaitMarker(marker.Value()));
+    bench.cache.ReleaseReached(lane);
+    CHECK(bench.resources.Find(FirstTexture)->users == 0);
+    CHECK(bench.resources.Find(SecondTexture)->users > 0);
+
+    // 마커 없는 옛 사본이 남은 채 놓아도 모두 돌려준다.
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(FirstTexture)));
+    bench.cache.Update();
+    bench.cache.MarkSent(bench.id);
+    CHECK(bench.cache.HasUnmarkedRetired());
+    bench.cache.Release(bench.id);
+    CHECK(!bench.cache.HasUnmarkedRetired());
+    CHECK(bench.resources.Find(FirstTexture)->users == 0 &&
+          bench.resources.Find(SecondTexture)->users == 0 &&
+          bench.resources.Find(ParentAsset)->users == 0);
+    CHECK(lane.Shutdown());
+}
+
+// 텍스처 칸: 처음에는 읽힐 때까지 기다리고, 그 뒤에는 읽힐 때까지 앞 텍스처를 쓰되 다른 값은 바로
+// 바뀐다. 실패·다른 차원은 앞 텍스처를 두고, 값을 지우면 부모 텍스처로 돌아간다.
+TEST(WorldIntegration_RuntimeMaterialCacheTextures) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.ParentReady();
+    bench.SetTexture(FirstTexture, TextureRenderState::Loading);
+    const RuntimeMaterialParameter weights = bench.parent.Named("Weights");
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(FirstTexture)));
+    REQUIRE(bench.cache.Acquire(bench.id));
+    CHECK(bench.Info().state == MaterialRenderState::WaitingTextures);
+    bench.SetTexture(FirstTexture, TextureRenderState::Uploading);
+    bench.cache.Update();
+    REQUIRE(bench.Info().state == MaterialRenderState::Ready);
+    const auto shown = [&bench]() noexcept {
+        const render::RenderMaterialDesc& desc = *bench.Info().desc;
+        return desc.textures[desc.parameters[WeightsParameter].texture].slot;
+    };
+    CHECK(shown() == bench.resources.TextureSlot(FirstTexture));
+
+    bench.SetTexture(SecondTexture, TextureRenderState::Loading);
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(SecondTexture)));
+    REQUIRE(bench.store.SetScalar(bench.id, bench.parent.Named("Wetness"), 0.75f));
+    bench.cache.Update();
+    CHECK(shown() == bench.resources.TextureSlot(FirstTexture));
+    CHECK(bench.Info().desc->parameters[WetnessParameter].defaults[0] == 0.75);
+    bench.SetTexture(SecondTexture, TextureRenderState::Ready);
+    bench.cache.Update();
+    CHECK(shown() == bench.resources.TextureSlot(SecondTexture));
+    CHECK(bench.resources.Find(FirstTexture)->users == 0);
+
+    // cube는 2D 칸에 묶지 않는다.
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready,
+                     graphics::TextureDimension::TextureCube);
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(FirstTexture)));
+    bench.cache.Update();
+    CHECK(shown() == bench.resources.TextureSlot(SecondTexture));
+
+    // 삽입 텍스처: 쓰는 동안 UsesLaneTexture가 참이다.
+    const render::RenderHandle lane{SlotHandle{70, 3}};
+    CHECK(!bench.cache.UsesLaneTexture(lane));
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(lane)));
+    bench.cache.Update();
+    CHECK(shown() == lane.slot && bench.cache.UsesLaneTexture(lane));
+    CHECK(bench.resources.Find(SecondTexture)->users == 0 &&
+          bench.resources.Find(FirstTexture)->users == 0);
+
+    bench.cache.MarkSent(bench.id);
+    REQUIRE(bench.store.Clear(bench.id, weights));
+    bench.cache.Update();
+    CHECK(shown() == ParentTextureSlot);
+    // 렌더러가 옛 사본을 놓을 때까지 삽입 텍스처를 회수하면 안 된다.
+    CHECK(bench.cache.UsesLaneTexture(lane));
+    bench.cache.MarkSent(bench.id);
+    CHECK(bench.cache.UsesLaneTexture(lane));
+    bench.cache.DropUnmarkedRetired();
+    CHECK(!bench.cache.UsesLaneTexture(lane));
+
+    // 없음은 부모 칸도 런타임 칸도 가리키지 않는다.
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture{}));
+    bench.cache.Update();
+    CHECK(bench.Info().desc->parameters[WeightsParameter].texture == material::NoMaterialReference);
+    bench.cache.Release(bench.id);
+}
+
+// 부모가 실패하면 실패다. 저장소가 떼이거나 값이 지워져도 놓을 때까지 마지막 값으로 남는다.
+TEST(WorldIntegration_RuntimeMaterialCacheParentFailureAndDetach) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.resources.Ensure(ParentAsset).state = MaterialRenderState::Failed;
+    REQUIRE(bench.cache.Acquire(bench.id));
+    CHECK(bench.Info().state == MaterialRenderState::Failed && bench.Info().desc == nullptr);
+    bench.cache.Release(bench.id);
+
+    bench.ParentReady();
+    REQUIRE(bench.store.SetScalar(bench.id, bench.parent.Named("Wetness"), 0.5f));
+    REQUIRE(bench.cache.Acquire(bench.id));
+    REQUIRE(bench.Info().desc != nullptr);
+    REQUIRE(bench.store.Release(bench.id));
+    bench.cache.Update();
+    REQUIRE(bench.Info().desc != nullptr);
+    CHECK(bench.Info().desc->parameters[WetnessParameter].defaults[0] == 0.5);
+    bench.cache.DetachStore(bench.store);
+    bench.cache.Update();
+    CHECK(bench.Info().desc->parameters[WetnessParameter].defaults[0] == 0.5);
+    bench.cache.Release(bench.id);
+    CHECK(bench.resources.Find(ParentAsset)->users == 0);
+}

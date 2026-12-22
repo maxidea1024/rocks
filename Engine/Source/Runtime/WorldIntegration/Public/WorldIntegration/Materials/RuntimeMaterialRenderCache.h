@@ -1,0 +1,152 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Hash/TypeHash.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <MaterialSchema/MaterialParameterType.h>
+#include <RenderBase/RenderHandle.h>
+#include <RenderBase/RenderLane.h>
+#include <World/Materials/SceneMaterialRef.h>
+#include <WorldIntegration/Materials/MaterialRenderInfo.h>
+#include <WorldIntegration/Materials/RuntimeMaterialStore.h>
+#include <WorldIntegration/Materials/RuntimeMaterialValue.h>
+
+namespace rocks {
+
+class NamePool;
+class RenderSceneResources;
+
+// 런타임 머티리얼의 렌더 쪽 사본이다(Docs/Design/Terrain 14.4.1절 TNR1c1 — UE
+// FMaterialInstanceResource). 장면 연결마다 하나이고, 연결이 MaterialRenderCache와 같은 방식
+// (Acquire·Release·Find)으로 쓴다.
+//
+// - 부모 에셋을 자원(RenderSceneResources)으로 잡고, 부모 파라미터 표에 저장소의 값을 덮은 값
+//   사본을 만든다. 렌더러는 사본의 parameters를 빌리므로 사본은 만든 뒤 바뀌지 않는다. 값이 바뀌면
+//   새 사본을 만들고, 받아들여진 옛 사본은 새 것이 받아들여진 뒤의 lane 마커가 도달하면 놓는다.
+// - 부모의 텍스처 파라미터마다 런타임 텍스처 칸 하나를 부모 텍스처 표 뒤에 붙인다(부모 표의 한
+//   칸을 여러 파라미터가 함께 쓸 수 있어 그 칸을 바꾸지 않는다). 값이 없는 칸은 null이고 아무도
+//   가리키지 않는다.
+// - 처음에는 정한 텍스처가 모두 읽힐 때까지 WaitingTextures다. 그 뒤에 바꾼 텍스처는 읽힐 때까지
+//   그 칸만 앞 텍스처를 쓰고 다른 값은 기다리지 않는다. 읽기 실패(Warning)·셰이더와 다른
+//   차원(Error)이면 앞 텍스처를 그대로 쓴다.
+// - 부모가 준비될 때 없는 이름·다른 종류의 값은 값마다 Warning 한 번을 남기고 뺀다.
+// - 부모가 Failed면 Failed다.
+//
+// 사용 예(장면 연결):
+//   cache.AttachStore(world.RuntimeMaterials(), names);
+//   (void)cache.Acquire(id);
+//   cache.Update();                         // 프레임마다, packet을 만들기 전
+//   if (cache.HasUnsentValues(id)) { ... Find(id, info)의 desc로 materialUpdates를 채운다 ... }
+//   cache.MarkSent(id);                     // packet이 받아들여졌다
+//   if (cache.HasUnmarkedRetired()) { cache.MarkRetired(lane.PostMarker().Value()); }
+//   cache.ReleaseReached(lane);
+//
+// 스레드: 게임 lane 전용이다. 수명: resources는 이 객체보다 오래 산다. 저장소는 DetachStore까지
+// 산다.
+class ROCKS_WORLDINTEGRATION_API RuntimeMaterialRenderCache {
+public:
+    RuntimeMaterialRenderCache(Allocator& allocator, RenderSceneResources& resources) noexcept;
+    // 남은 항목의 부모·텍스처 사용자를 놓는다(렌더 lane이 멈춘 뒤다).
+    ~RuntimeMaterialRenderCache() noexcept;
+
+    RuntimeMaterialRenderCache(const RuntimeMaterialRenderCache&) = delete;
+    RuntimeMaterialRenderCache& operator=(const RuntimeMaterialRenderCache&) = delete;
+
+    // 값 저장소를 잇고 뗀다. names는 로그에 파라미터 이름을 적을 때만 쓴다(null 가능). 뗀 저장소의
+    // 항목은 놓일 때까지 마지막 값으로 남는다. 오류: 할당 실패.
+    Result<void> AttachStore(const RuntimeMaterialStore& store, NamePool* names) noexcept;
+    void DetachStore(const RuntimeMaterialStore& store) noexcept;
+
+    // 사용자를 하나 더한다. 첫 사용자면 부모를 요청하고 이미 준비됐으면 바로 사본을 만든다. 오류:
+    // 이은 저장소에 없는 번호 NotFound, 부모 요청 오류, 할당 실패.
+    Result<void> Acquire(RuntimeMaterialId id) noexcept;
+    // 사용자를 하나 뺀다. 0이면 사본·텍스처·부모를 모두 놓는다. 그 머티리얼을 렌더러에서 지운
+    // packet 뒤의 lane 마커가 도달한 다음에 부른다(보낸 적이 없으면 바로). 모르는 번호는
+    // 무동작이다.
+    void Release(RuntimeMaterialId id) noexcept;
+
+    // 부모·텍스처 준비와 저장소의 새 값을 반영한다. packet을 만드는 중에는 부르지 않는다(desc가
+    // 바뀐다).
+    void Update() noexcept;
+    bool Find(RuntimeMaterialId id, MaterialRenderInfo& out) const noexcept;
+    // 부모 에셋이다(모르는 번호면 null id — 로그용).
+    AssetId ParentOf(RuntimeMaterialId id) const noexcept;
+    // parameter를 type 값으로 바꿀 수 있는지다. 부모가 준비되기 전이거나 장면이 쓰지 않는
+    // 머티리얼은 알 수 없어 성공이다. 오류: 없는 파라미터 NotFound, 종류가 다르면 TypeMismatch,
+    // 이름이 둘 이상이면 InvalidArgument, 다른 pool의 이름 WrongContext.
+    Result<void> Check(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
+                       material::MaterialParameterType type) const noexcept;
+
+    // 지금 사본을 렌더러가 아직 받지 않았는가다.
+    bool HasUnsentValues(RuntimeMaterialId id) const noexcept;
+    // 지금 사본을 실은 packet(추가나 값 교체)이 받아들여졌다.
+    void MarkSent(RuntimeMaterialId id) noexcept;
+    // 마커를 달아야 할 옛 사본이 있는가다.
+    bool HasUnmarkedRetired() const noexcept {
+        return unmarkedRetired_ != 0;
+    }
+
+    void MarkRetired(render::LaneMarker marker) noexcept;
+    // lane이 멈췄다 — 마커 없는 옛 사본을 바로 놓는다.
+    void DropUnmarkedRetired() noexcept;
+    // 마커가 도달한 옛 사본을 놓는다.
+    void ReleaseReached(const render::RenderLane& lane) noexcept;
+
+    // texture를 가리키는 값이나 아직 놓지 않은 사본이 있는가다. 삽입 텍스처를 회수하기 전에 묻는다.
+    bool UsesLaneTexture(render::RenderHandle texture) const noexcept {
+        return laneUsers_.Find(texture.slot) != nullptr;
+    }
+
+    uint32 Count() const noexcept {
+        return static_cast<uint32>(entries_.Count());
+    }
+
+private:
+    struct Snapshot;
+    struct Cell;
+    struct Entry;
+
+    struct AttachedStore {
+        const RuntimeMaterialStore* store = nullptr;
+        NamePool* names = nullptr;
+    };
+
+    struct SlotHandleHash {
+        uint64 operator()(const SlotHandle& value) const noexcept {
+            return MixHash((static_cast<uint64>(value.generation) << 32) | value.index);
+        }
+    };
+
+    const AttachedStore* StoreOf(RuntimeMaterialId id) const noexcept;
+    Entry* FindEntry(RuntimeMaterialId id) noexcept;
+    const Entry* FindEntry(RuntimeMaterialId id) const noexcept;
+    void UpdateEntry(Entry& entry) noexcept;
+    // 부모가 준비됐다: 부모 표 사본과 텍스처 칸을 만든다.
+    Result<void> Open(Entry& entry, const MaterialRenderInfo& parent) noexcept;
+    void Fail(Entry& entry, ErrorCode error) noexcept;
+    Result<uint32> FindParameter(const Entry& entry,
+                                 const RuntimeMaterialParameter& parameter) const noexcept;
+    // 저장소의 텍스처 값을 칸에 옮긴다.
+    void SyncCells(Entry& entry, const RuntimeMaterialStore::Record& record) noexcept;
+    // 칸이 바라는 텍스처를 보이게 할 수 있으면 바꾼다. 아직 읽는 중이면 참이다.
+    bool ResolveCell(Entry& entry, Cell& cell) noexcept;
+    Result<void> BuildSnapshot(Entry& entry, const RuntimeMaterialStore::Record* record) noexcept;
+    void ReportIgnored(Entry& entry, const RuntimeMaterialValue& value, ErrorCode error) noexcept;
+    Result<void> Hold(const RuntimeMaterialTexture& texture) noexcept;
+    void Drop(const RuntimeMaterialTexture& texture) noexcept;
+    void DropSnapshot(UniquePtr<Snapshot>& snapshot) noexcept;
+    void ReleaseEntry(Entry& entry) noexcept;
+
+    Allocator& allocator_;
+    RenderSceneResources& resources_;
+    Array<AttachedStore> stores_;
+    HashMap<RuntimeMaterialId, UniquePtr<Entry>> entries_;
+    // 삽입 텍스처마다 칸·사본의 사용 수다.
+    HashMap<SlotHandle, uint32, SlotHandleHash> laneUsers_;
+    uint32 unmarkedRetired_ = 0;
+};
+
+} // namespace rocks

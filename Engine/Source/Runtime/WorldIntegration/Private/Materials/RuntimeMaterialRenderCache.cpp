@@ -1,0 +1,778 @@
+#include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <GraphicsTypes/TextureDimension.h>
+#include <MaterialRuntime/DynamicMaterialInstance.h>
+#include <MaterialSchema/MaterialArtifact.h>
+#include <MaterialSchema/MaterialReferenceIndex.h>
+#include <MaterialSchema/MaterialTextureKind.h>
+#include <WorldIntegration/Rendering/RenderSceneResources.h>
+
+namespace rocks {
+
+namespace {
+
+inline constexpr LogCategory LogRuntimeMaterial{"WorldIntegration.Materials"};
+
+// 셰이더가 읽는 종류에 이 차원의 텍스처를 묶을 수 있는가다.
+bool RuntimeTextureFits(material::MaterialTextureKind kind,
+                        graphics::TextureDimension dimension) noexcept {
+    switch (kind) {
+    case material::MaterialTextureKind::None:
+    case material::MaterialTextureKind::External:
+        return true;
+    case material::MaterialTextureKind::Texture2D:
+        return dimension == graphics::TextureDimension::Texture2D;
+    case material::MaterialTextureKind::TextureCube:
+        return dimension == graphics::TextureDimension::TextureCube;
+    case material::MaterialTextureKind::Texture2DArray:
+        return dimension == graphics::TextureDimension::Texture2DArray;
+    case material::MaterialTextureKind::TextureCubeArray:
+        return dimension == graphics::TextureDimension::TextureCubeArray;
+    case material::MaterialTextureKind::Texture3D:
+        return dimension == graphics::TextureDimension::Texture3D;
+    case material::MaterialTextureKind::SparseVolumeTexture:
+        return false;
+    }
+
+    return false;
+}
+
+RuntimeMaterialParameter RuntimeParameterOf(const RuntimeMaterialValue& value) noexcept {
+    return value.byKey ? RuntimeMaterialParameter(value.key) : RuntimeMaterialParameter(value.name);
+}
+
+} // namespace
+
+// 렌더러가 빌리는 값 사본 하나다. 만든 뒤 바뀌지 않는다.
+struct RuntimeMaterialRenderCache::Snapshot {
+    Snapshot(Allocator& allocator, material::DynamicMaterialInstance&& instance) noexcept
+        : values(Move(instance)), textures(allocator), textureAssets(allocator),
+          textureErrors(allocator), held(allocator) {
+    }
+
+    material::DynamicMaterialInstance values;
+    Array<render::RenderTextureRef> textures;
+    Array<AssetId> textureAssets;
+    Array<ErrorCode> textureErrors;
+    // 이 사본이 사용자를 잡은 텍스처다(부모 칸은 부모가 잡고 있다).
+    Array<RuntimeMaterialTexture> held;
+    render::RenderMaterialDesc desc;
+    render::LaneMarker marker;
+    bool markerSet = false;
+    // 놓을 목록의 다음 사본이다.
+    UniquePtr<Snapshot> next;
+};
+
+// 부모의 텍스처 파라미터 하나에 붙인 런타임 텍스처 칸이다.
+struct RuntimeMaterialRenderCache::Cell {
+    // 부모 파라미터 표의 번호다.
+    uint32 parameter = 0;
+    // 그 파라미터를 읽는 셰이더 텍스처의 종류다(어느 artifact도 읽지 않으면 None).
+    material::MaterialTextureKind kind = material::MaterialTextureKind::None;
+    // 저장소가 바라는 값과 지금 보이는 값이다. 둘 다 텍스처 사용자를 하나씩 잡는다.
+    RuntimeMaterialTexture wanted;
+    RuntimeMaterialTexture shown;
+    render::RenderTextureRef shownRef;
+    bool hasWanted = false;
+    bool hasShown = false;
+    // wanted를 잡지 못했거나 쓸 수 없다(값이 바뀔 때까지 다시 보지 않는다).
+    bool rejected = false;
+    bool wantedHeld = false;
+};
+
+struct RuntimeMaterialRenderCache::Entry {
+    Entry(Allocator& allocator, RuntimeMaterialId ownId, AssetId parentAsset) noexcept
+        : id(ownId), parent(parentAsset), cells(allocator), reported(allocator) {
+    }
+
+    RuntimeMaterialId id;
+    AssetId parent;
+    uint32 users = 1;
+    // 부모 정보다(열린 뒤 부모 사용자를 놓을 때까지 유효하다).
+    MaterialRenderInfo parentInfo;
+    MaterialRenderInfo info;
+    // 부모 표 그대로의 instance다(이름·키 찾기).
+    UniquePtr<material::DynamicMaterialInstance> lookup;
+    Array<Cell> cells;
+    // 문제를 알린 값의 번호다(RuntimeMaterialValue::serial).
+    Array<uint32> reported;
+    uint64 seenVersion = 0;
+    bool seen = false;
+    // 새 사본을 만들어야 한다.
+    bool dirty = true;
+    // 읽는 중인 칸이 있다.
+    bool waiting = false;
+    bool failureReported = false;
+    // 지금 사본, 렌더러가 받아들인 앞 사본(current를 아직 받지 않았을 때만), 놓을 사본들이다.
+    UniquePtr<Snapshot> current;
+    UniquePtr<Snapshot> accepted;
+    UniquePtr<Snapshot> retired;
+    bool currentSent = false;
+};
+
+RuntimeMaterialRenderCache::RuntimeMaterialRenderCache(Allocator& allocator,
+                                                       RenderSceneResources& resources) noexcept
+    : allocator_(allocator), resources_(resources), stores_(allocator), entries_(allocator),
+      laneUsers_(allocator) {
+}
+
+RuntimeMaterialRenderCache::~RuntimeMaterialRenderCache() noexcept {
+    entries_.ForEach([this](const RuntimeMaterialId&, UniquePtr<Entry>& entry) noexcept {
+        ReleaseEntry(*entry);
+    });
+    entries_.Clear();
+}
+
+Result<void> RuntimeMaterialRenderCache::AttachStore(const RuntimeMaterialStore& store,
+                                                     NamePool* names) noexcept {
+    if (auto pushed = stores_.TryPushBack(AttachedStore{&store, names}); !pushed) {
+        return Result<void>::Failure(pushed.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+void RuntimeMaterialRenderCache::DetachStore(const RuntimeMaterialStore& store) noexcept {
+    for (usize index = 0; index < stores_.Size(); ++index) {
+        if (stores_[index].store == &store) {
+            (void)stores_.TryRemoveAtSwap(index);
+            return;
+        }
+    }
+}
+
+const RuntimeMaterialRenderCache::AttachedStore*
+RuntimeMaterialRenderCache::StoreOf(RuntimeMaterialId id) const noexcept {
+    for (const AttachedStore& attached : stores_) {
+        if (attached.store->StoreId() == id.store) {
+            return &attached;
+        }
+    }
+
+    return nullptr;
+}
+
+RuntimeMaterialRenderCache::Entry*
+RuntimeMaterialRenderCache::FindEntry(RuntimeMaterialId id) noexcept {
+    UniquePtr<Entry>* found = entries_.Find(id);
+    return found != nullptr ? found->Get() : nullptr;
+}
+
+const RuntimeMaterialRenderCache::Entry*
+RuntimeMaterialRenderCache::FindEntry(RuntimeMaterialId id) const noexcept {
+    const UniquePtr<Entry>* found = entries_.Find(id);
+    return found != nullptr ? found->Get() : nullptr;
+}
+
+Result<void> RuntimeMaterialRenderCache::Acquire(RuntimeMaterialId id) noexcept {
+    if (Entry* existing = FindEntry(id)) {
+        ++existing->users;
+        return Result<void>::Success();
+    }
+
+    const AttachedStore* attached = StoreOf(id);
+    const RuntimeMaterialStore::Record* record =
+        attached != nullptr ? attached->store->Find(id) : nullptr;
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto entry = UniquePtr<Entry>::TryMake(allocator_, allocator_, id, record->parent);
+    if (!entry) {
+        return Result<void>::Failure(entry.Error());
+    }
+
+    if (auto acquired = resources_.AcquireMaterial(record->parent); !acquired) {
+        return acquired;
+    }
+
+    Entry& made = *entry.Value();
+    if (auto inserted = entries_.Insert(id, Move(entry.Value())); !inserted) {
+        resources_.ReleaseMaterial(record->parent);
+        return Result<void>::Failure(inserted.Error());
+    }
+
+    // 부모가 이미 준비됐으면 이번 프레임에 바로 그릴 수 있게 한다.
+    UpdateEntry(made);
+    return Result<void>::Success();
+}
+
+void RuntimeMaterialRenderCache::Release(RuntimeMaterialId id) noexcept {
+    Entry* entry = FindEntry(id);
+    if (entry == nullptr || --entry->users != 0) {
+        return;
+    }
+
+    ReleaseEntry(*entry);
+    (void)entries_.Erase(id);
+}
+
+void RuntimeMaterialRenderCache::ReleaseEntry(Entry& entry) noexcept {
+    DropSnapshot(entry.current);
+    DropSnapshot(entry.accepted);
+    while (entry.retired) {
+        unmarkedRetired_ -= entry.retired->markerSet ? 0u : 1u;
+        UniquePtr<Snapshot> next = Move(entry.retired->next);
+        DropSnapshot(entry.retired);
+        entry.retired = Move(next);
+    }
+
+    for (Cell& cell : entry.cells) {
+        if (cell.wantedHeld) {
+            Drop(cell.wanted);
+        }
+
+        if (cell.hasShown) {
+            Drop(cell.shown);
+        }
+    }
+
+    entry.cells.Clear();
+    resources_.ReleaseMaterial(entry.parent);
+}
+
+Result<void> RuntimeMaterialRenderCache::Hold(const RuntimeMaterialTexture& texture) noexcept {
+    if (!texture.asset.IsNull()) {
+        return resources_.AcquireTexture(texture.asset);
+    }
+
+    if (!texture.lane.IsNull()) {
+        auto users = laneUsers_.FindOrAdd(texture.lane.slot, 0u);
+        if (!users) {
+            return Result<void>::Failure(users.Error());
+        }
+
+        ++*users.Value().value;
+    }
+
+    return Result<void>::Success();
+}
+
+void RuntimeMaterialRenderCache::Drop(const RuntimeMaterialTexture& texture) noexcept {
+    if (!texture.asset.IsNull()) {
+        resources_.ReleaseTexture(texture.asset);
+        return;
+    }
+
+    if (texture.lane.IsNull()) {
+        return;
+    }
+
+    if (uint32* users = laneUsers_.Find(texture.lane.slot); users != nullptr && --*users == 0) {
+        (void)laneUsers_.Erase(texture.lane.slot);
+    }
+}
+
+void RuntimeMaterialRenderCache::DropSnapshot(UniquePtr<Snapshot>& snapshot) noexcept {
+    if (!snapshot) {
+        return;
+    }
+
+    for (const RuntimeMaterialTexture& texture : snapshot->held) {
+        Drop(texture);
+    }
+
+    snapshot.Reset();
+}
+
+void RuntimeMaterialRenderCache::Update() noexcept {
+    entries_.ForEach([this](const RuntimeMaterialId&, UniquePtr<Entry>& entry) noexcept {
+        UpdateEntry(*entry);
+    });
+}
+
+void RuntimeMaterialRenderCache::UpdateEntry(Entry& entry) noexcept {
+    if (entry.info.state == MaterialRenderState::Failed) {
+        return;
+    }
+
+    if (!entry.lookup) {
+        MaterialRenderInfo parent;
+        if (!resources_.FindMaterial(entry.parent, parent)) {
+            return;
+        }
+
+        if (parent.state == MaterialRenderState::Failed) {
+            Fail(entry, parent.error);
+            return;
+        }
+
+        if (parent.desc == nullptr) {
+            return;
+        }
+
+        if (auto opened = Open(entry, parent); !opened) {
+            Fail(entry, opened.Error());
+            return;
+        }
+    }
+
+    const AttachedStore* attached = StoreOf(entry.id);
+    const RuntimeMaterialStore::Record* record =
+        attached != nullptr ? attached->store->Find(entry.id) : nullptr;
+    if (record != nullptr && (!entry.seen || record->version != entry.seenVersion)) {
+        SyncCells(entry, *record);
+        entry.seen = true;
+        entry.seenVersion = record->version;
+        entry.dirty = true;
+        entry.waiting = true;
+    }
+
+    if (entry.waiting) {
+        entry.waiting = false;
+        for (Cell& cell : entry.cells) {
+            const bool loading = ResolveCell(entry, cell);
+            entry.waiting = entry.waiting || loading;
+        }
+    }
+
+    // 처음에는 정한 텍스처를 모두 읽을 때까지 기다린다(그 뒤에는 칸마다 앞 텍스처를 쓴다).
+    if (!entry.current && entry.waiting) {
+        entry.info.state = MaterialRenderState::WaitingTextures;
+        return;
+    }
+
+    // 저장소에서 지워졌으면 마지막 사본으로 남는다(장면이 곧 놓는다).
+    if (!entry.dirty || (record == nullptr && entry.current)) {
+        return;
+    }
+
+    if (auto built = BuildSnapshot(entry, record); !built) {
+        // 할당 실패다. 앞 사본으로 그리고 다음 Update에서 다시 만든다.
+        if (!entry.failureReported) {
+            entry.failureReported = true;
+            Log::Error(LogRuntimeMaterial,
+                       "Runtime material values of {Asset} could not be prepared ({Error}); they "
+                       "are retried every frame",
+                       entry.parent, ErrorCodeName(built.Error()));
+        }
+
+        return;
+    }
+
+    entry.failureReported = false;
+    entry.dirty = false;
+}
+
+Result<void> RuntimeMaterialRenderCache::Open(Entry& entry,
+                                              const MaterialRenderInfo& parent) noexcept {
+    const render::RenderMaterialDesc& desc = *parent.desc;
+    auto created = material::DynamicMaterialInstance::TryCreate(
+        desc.parameters, desc.referencedTextureCount, desc.referencedSparseVolumeTextureCount,
+        allocator_);
+    if (!created) {
+        return Result<void>::Failure(created.Error());
+    }
+
+    for (usize index = 0; index < desc.parameters.Size(); ++index) {
+        if (desc.parameters[index].type != material::MaterialParameterType::Texture) {
+            continue;
+        }
+
+        Cell cell;
+        cell.parameter = static_cast<uint32>(index);
+        for (const material::MaterialArtifact& artifact : desc.artifacts) {
+            for (const material::MaterialTextureSlot& slot : artifact.textures) {
+                if (slot.parameter == cell.parameter &&
+                    cell.kind == material::MaterialTextureKind::None) {
+                    cell.kind = slot.kind;
+                }
+            }
+        }
+
+        if (auto pushed = entry.cells.TryPushBack(cell); !pushed) {
+            entry.cells.Clear();
+            return Result<void>::Failure(pushed.Error());
+        }
+    }
+
+    auto lookup =
+        UniquePtr<material::DynamicMaterialInstance>::TryMake(allocator_, Move(created.Value()));
+    if (!lookup) {
+        entry.cells.Clear();
+        return Result<void>::Failure(lookup.Error());
+    }
+
+    entry.lookup = Move(lookup.Value());
+    entry.parentInfo = parent;
+    return Result<void>::Success();
+}
+
+void RuntimeMaterialRenderCache::Fail(Entry& entry, ErrorCode error) noexcept {
+    entry.info = MaterialRenderInfo{};
+    entry.info.state = MaterialRenderState::Failed;
+    entry.info.error = error;
+    Log::Warning(LogRuntimeMaterial,
+                 "Runtime material of {Asset} could not be prepared for rendering: {Error}; the "
+                 "engine default material is drawn instead",
+                 entry.parent, ErrorCodeName(error));
+}
+
+Result<uint32> RuntimeMaterialRenderCache::FindParameter(
+    const Entry& entry, const RuntimeMaterialParameter& parameter) const noexcept {
+    return parameter.key != nullptr ? entry.lookup->FindSlot(*parameter.key)
+                                    : entry.lookup->FindSlot(parameter.name);
+}
+
+Result<void>
+RuntimeMaterialRenderCache::Check(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
+                                  material::MaterialParameterType type) const noexcept {
+    const Entry* entry = FindEntry(id);
+    if (entry == nullptr || !entry->lookup) {
+        return Result<void>::Success();
+    }
+
+    auto slot = FindParameter(*entry, parameter);
+    if (!slot) {
+        return Result<void>::Failure(slot.Error());
+    }
+
+    return entry->lookup->Parameters()[slot.Value()].type == type
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::TypeMismatch);
+}
+
+void RuntimeMaterialRenderCache::ReportIgnored(Entry& entry, const RuntimeMaterialValue& value,
+                                               ErrorCode error) noexcept {
+    for (const uint32 serial : entry.reported) {
+        if (serial == value.serial) {
+            return;
+        }
+    }
+
+    // 기억하지 못하면 되풀이해 알릴 뿐이다.
+    (void)entry.reported.TryPushBack(value.serial);
+    const AttachedStore* attached = StoreOf(entry.id);
+    const Name name = value.name;
+    if (attached != nullptr && attached->names != nullptr && !value.byKey) {
+        if (auto lease = attached->names->Acquire(name)) {
+            Log::Warning(LogRuntimeMaterial,
+                         "Runtime material of {Asset} ignores its value for parameter "
+                         "'{Parameter}': {Error}",
+                         entry.parent, lease.Value().View(), ErrorCodeName(error));
+            return;
+        }
+    }
+
+    Log::Warning(LogRuntimeMaterial,
+                 "Runtime material of {Asset} ignores one of its parameter values (parameter id "
+                 "{High}:{Low}, {Kind}): {Error}",
+                 entry.parent, value.byKey ? value.key.parameterId.high : name.domain,
+                 value.byKey ? value.key.parameterId.low : name.id, value.byKey ? "key" : "name",
+                 ErrorCodeName(error));
+}
+
+void RuntimeMaterialRenderCache::SyncCells(Entry& entry,
+                                           const RuntimeMaterialStore::Record& record) noexcept {
+    for (Cell& cell : entry.cells) {
+        const RuntimeMaterialValue* found = nullptr;
+        for (const RuntimeMaterialValue& value : record.values) {
+            if (value.type != material::MaterialParameterType::Texture) {
+                continue;
+            }
+
+            auto parameter = FindParameter(entry, RuntimeParameterOf(value));
+            if (parameter && parameter.Value() == cell.parameter) {
+                found = &value;
+            }
+        }
+
+        if (found != nullptr && cell.hasWanted && cell.wanted == found->texture) {
+            continue;
+        }
+
+        if (cell.wantedHeld) {
+            Drop(cell.wanted);
+        }
+
+        cell.wantedHeld = false;
+        cell.rejected = false;
+        cell.hasWanted = found != nullptr;
+        cell.wanted = found != nullptr ? found->texture : RuntimeMaterialTexture{};
+        if (found == nullptr) {
+            // 부모 텍스처로 되돌린다.
+            if (cell.hasShown) {
+                Drop(cell.shown);
+            }
+
+            cell.hasShown = false;
+            continue;
+        }
+
+        if (auto held = Hold(cell.wanted); held) {
+            cell.wantedHeld = true;
+        } else {
+            cell.rejected = true;
+            Log::Warning(LogRuntimeMaterial,
+                         "Runtime material of {Asset} could not request texture {Texture}: "
+                         "{Error}; the previous texture stays",
+                         entry.parent, cell.wanted.asset, ErrorCodeName(held.Error()));
+        }
+    }
+}
+
+bool RuntimeMaterialRenderCache::ResolveCell(Entry& entry, Cell& cell) noexcept {
+    if (!cell.hasWanted || cell.rejected || (cell.hasShown && cell.shown == cell.wanted)) {
+        return false;
+    }
+
+    render::RenderTextureRef reference;
+    graphics::TextureDimension dimension = graphics::TextureDimension::Texture2D;
+    if (!cell.wanted.asset.IsNull()) {
+        TextureRenderInfo info;
+        const bool found = resources_.FindTexture(cell.wanted.asset, info);
+        if (found && info.state == TextureRenderState::Loading) {
+            return true;
+        }
+
+        if (!found || info.handle.IsNull()) {
+            cell.rejected = true;
+            Log::Warning(LogRuntimeMaterial,
+                         "Runtime material of {Asset} cannot use texture {Texture} ({State}, "
+                         "{Error}); the previous texture stays",
+                         entry.parent, cell.wanted.asset,
+                         found ? TextureRenderStateName(info.state) : "missing",
+                         ErrorCodeName(info.error));
+            return false;
+        }
+
+        reference = render::RenderTextureRef{info.handle.slot};
+        dimension = info.dimension;
+    } else {
+        reference = render::RenderTextureRef{cell.wanted.lane.slot};
+    }
+
+    // 없음(null)은 렌더러의 기본 텍스처라 차원을 보지 않는다.
+    if (!cell.wanted.IsNull() && !RuntimeTextureFits(cell.kind, dimension)) {
+        cell.rejected = true;
+        Log::Error(LogRuntimeMaterial,
+                   "Runtime material of {Asset} cannot use texture {Texture}: its dimension "
+                   "{Dimension} does not match the shader texture kind {Kind}; the previous "
+                   "texture stays",
+                   entry.parent, cell.wanted.asset, static_cast<uint32>(dimension),
+                   static_cast<uint32>(cell.kind));
+        return false;
+    }
+
+    if (auto held = Hold(cell.wanted); !held) {
+        // 다음 Update에서 다시 한다.
+        return true;
+    }
+
+    if (cell.hasShown) {
+        Drop(cell.shown);
+    }
+
+    cell.shown = cell.wanted;
+    cell.shownRef = reference;
+    cell.hasShown = true;
+    entry.dirty = true;
+    return false;
+}
+
+Result<void>
+RuntimeMaterialRenderCache::BuildSnapshot(Entry& entry,
+                                          const RuntimeMaterialStore::Record* record) noexcept {
+    const render::RenderMaterialDesc& parent = *entry.parentInfo.desc;
+    auto created = material::DynamicMaterialInstance::TryCreate(
+        parent.parameters, parent.referencedTextureCount, parent.referencedSparseVolumeTextureCount,
+        allocator_);
+    if (!created) {
+        return Result<void>::Failure(created.Error());
+    }
+
+    auto made = UniquePtr<Snapshot>::TryMake(allocator_, allocator_, Move(created.Value()));
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    Snapshot& snapshot = *made.Value();
+    const usize base = parent.referencedTextureCount;
+    const usize total = base + entry.cells.Size();
+    if (!snapshot.textures.TryResize(total) || !snapshot.textureAssets.TryResize(total) ||
+        !snapshot.textureErrors.TryResize(total) ||
+        !snapshot.held.TryEnsureCapacity(entry.cells.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < total; ++index) {
+        snapshot.textures[index] =
+            index < parent.textures.Size() ? parent.textures[index] : render::RenderTextureRef{};
+        snapshot.textureAssets[index] = index < entry.parentInfo.textureAssets.Size()
+                                            ? entry.parentInfo.textureAssets[index]
+                                            : AssetId{};
+        snapshot.textureErrors[index] = index < entry.parentInfo.textureErrors.Size()
+                                            ? entry.parentInfo.textureErrors[index]
+                                            : ErrorCode::None;
+    }
+
+    material::DynamicMaterialInstance& values = snapshot.values;
+    if (auto counted = values.SetTextureCount(static_cast<uint32>(total)); !counted) {
+        return counted;
+    }
+
+    if (record != nullptr) {
+        for (const RuntimeMaterialValue& value : record->values) {
+            auto parameter = FindParameter(entry, RuntimeParameterOf(value));
+            Result<void> applied = Result<void>::Success();
+            if (!parameter) {
+                applied = Result<void>::Failure(parameter.Error());
+            } else if (value.type == material::MaterialParameterType::Scalar) {
+                applied = values.SetScalar(parameter.Value(), static_cast<float>(value.numbers[0]));
+            } else if (value.type == material::MaterialParameterType::Vector) {
+                applied = values.SetVector(parameter.Value(),
+                                           LinearColor(static_cast<float>(value.numbers[0]),
+                                                       static_cast<float>(value.numbers[1]),
+                                                       static_cast<float>(value.numbers[2]),
+                                                       static_cast<float>(value.numbers[3])));
+            } else if (value.type == material::MaterialParameterType::DoubleVector) {
+                applied = values.SetDoubleVector(parameter.Value(), value.numbers);
+            } else if (value.type == material::MaterialParameterType::DynamicBool) {
+                applied = values.SetBool(parameter.Value(), value.numbers[0] != 0.0);
+            } else if (values.Parameters()[parameter.Value()].type != value.type) {
+                // 텍스처 값은 아래에서 칸으로 넣는다 — 여기서는 종류만 본다.
+                applied = Result<void>::Failure(ErrorCode::TypeMismatch);
+            }
+
+            if (!applied) {
+                ReportIgnored(entry, value, applied.Error());
+            }
+        }
+    }
+
+    Result<void> held = Result<void>::Success();
+    for (usize index = 0; index < entry.cells.Size() && held; ++index) {
+        const Cell& cell = entry.cells[index];
+        if (!cell.hasShown) {
+            continue;
+        }
+
+        const uint32 slot = static_cast<uint32>(base + index);
+        held = values.SetTexture(cell.parameter,
+                                 cell.shown.IsNull() ? material::NoMaterialReference : slot);
+        if (held && !cell.shown.IsNull()) {
+            snapshot.textures[slot] = cell.shownRef;
+            snapshot.textureAssets[slot] = cell.shown.asset;
+            held = Hold(cell.shown);
+            if (held) {
+                (void)snapshot.held.TryPushBack(cell.shown);
+            }
+        }
+    }
+
+    if (!held) {
+        DropSnapshot(made.Value());
+        return held;
+    }
+
+    snapshot.desc = parent;
+    snapshot.desc.parameters = values.Parameters();
+    snapshot.desc.textures = snapshot.textures.View();
+    snapshot.desc.referencedTextureCount = static_cast<uint32>(total);
+
+    // 받아들여진 사본은 새 것이 받아들여질 때까지 렌더러가 빌린다. 보낸 적 없는 사본은 바로 놓는다.
+    if (entry.currentSent) {
+        entry.accepted = Move(entry.current);
+    } else {
+        DropSnapshot(entry.current);
+    }
+
+    entry.current = Move(made.Value());
+    entry.currentSent = false;
+    entry.info = entry.parentInfo;
+    entry.info.state = MaterialRenderState::Ready;
+    entry.info.desc = &entry.current->desc;
+    entry.info.textureAssets = entry.current->textureAssets.View();
+    entry.info.textureErrors = entry.current->textureErrors.View();
+    return Result<void>::Success();
+}
+
+bool RuntimeMaterialRenderCache::Find(RuntimeMaterialId id,
+                                      MaterialRenderInfo& out) const noexcept {
+    const Entry* entry = FindEntry(id);
+    if (entry == nullptr) {
+        return false;
+    }
+
+    out = entry->info;
+    return true;
+}
+
+AssetId RuntimeMaterialRenderCache::ParentOf(RuntimeMaterialId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr ? entry->parent : AssetId{};
+}
+
+bool RuntimeMaterialRenderCache::HasUnsentValues(RuntimeMaterialId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr && entry->current && !entry->currentSent;
+}
+
+void RuntimeMaterialRenderCache::MarkSent(RuntimeMaterialId id) noexcept {
+    Entry* entry = FindEntry(id);
+    if (entry == nullptr || !entry->current || entry->currentSent) {
+        return;
+    }
+
+    entry->currentSent = true;
+    if (entry->accepted) {
+        entry->accepted->next = Move(entry->retired);
+        entry->retired = Move(entry->accepted);
+        ++unmarkedRetired_;
+    }
+}
+
+void RuntimeMaterialRenderCache::MarkRetired(render::LaneMarker marker) noexcept {
+    if (unmarkedRetired_ == 0) {
+        return;
+    }
+
+    entries_.ForEach([marker](const RuntimeMaterialId&, UniquePtr<Entry>& entry) noexcept {
+        for (Snapshot* snapshot = entry->retired.Get(); snapshot != nullptr;
+             snapshot = snapshot->next.Get()) {
+            if (!snapshot->markerSet) {
+                snapshot->marker = marker;
+                snapshot->markerSet = true;
+            }
+        }
+    });
+    unmarkedRetired_ = 0;
+}
+
+void RuntimeMaterialRenderCache::DropUnmarkedRetired() noexcept {
+    if (unmarkedRetired_ == 0) {
+        return;
+    }
+
+    // 놓을 목록은 새것이 앞이다 — 마커 없는 것은 모두 앞쪽에 있다.
+    entries_.ForEach([this](const RuntimeMaterialId&, UniquePtr<Entry>& entry) noexcept {
+        while (entry->retired && !entry->retired->markerSet) {
+            UniquePtr<Snapshot> next = Move(entry->retired->next);
+            DropSnapshot(entry->retired);
+            entry->retired = Move(next);
+        }
+    });
+    unmarkedRetired_ = 0;
+}
+
+void RuntimeMaterialRenderCache::ReleaseReached(const render::RenderLane& lane) noexcept {
+    entries_.ForEach([this, &lane](const RuntimeMaterialId&, UniquePtr<Entry>& entry) noexcept {
+        UniquePtr<Snapshot>* link = &entry->retired;
+        while (*link) {
+            Snapshot& snapshot = **link;
+            if (!snapshot.markerSet || !lane.IsReached(snapshot.marker)) {
+                link = &snapshot.next;
+                continue;
+            }
+
+            UniquePtr<Snapshot> next = Move(snapshot.next);
+            DropSnapshot(*link);
+            *link = Move(next);
+        }
+    });
+}
+
+} // namespace rocks

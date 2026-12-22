@@ -1,0 +1,143 @@
+#include "RuntimeMaterialTestSupport.h"
+
+#include <Base/InitializerList.h>
+#include <TestSupport/Test.h>
+
+// 장면 연결의 런타임 머티리얼 시험이다(Docs/Design/Terrain 14.4.1절 TNR1c1): 추가, 값 교체 packet,
+// 거부, 늦게 붙은 연결과 다시 붙이기.
+using namespace rocks;
+using namespace rocks::test::render_scene_test_support;
+using namespace rocks::test::runtime_material_test_support;
+
+namespace render_scene_runtime_material_tests_file {
+
+// 이 id의 머티리얼 추가다(없으면 null).
+const render::RenderMaterialAdd* FindAdd(const RenderSceneFrame& frame,
+                                         render::RenderMaterialId id) noexcept {
+    for (const render::RendererFramePacket& packet : frame.packets) {
+        for (const render::RenderMaterialAdd& add : packet.changes.materialAdds) {
+            if (add.id == id) {
+                return &add;
+            }
+        }
+    }
+
+    return nullptr;
+}
+
+} // namespace render_scene_runtime_material_tests_file
+
+using namespace render_scene_runtime_material_tests_file;
+
+// 추가 뒤 값이 바뀌면 다시 추가하지 않고 값 교체만 싣는다. 거부되면 다음 packet에 다시 싣고, 제거가
+// 끝나면 자원을 모두 돌려준다.
+TEST(WorldIntegration_RenderSceneRuntimeMaterialUpdates) {
+    SceneRig rig;
+    ParentMaterial parent(rig.allocator);
+    REQUIRE(parent.ready);
+    parent.Install(rig.resources);
+    rig.resources.Ensure(ParentAsset).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Begin());
+    RuntimeMaterialStore& store = rig.scene->RuntimeMaterials();
+    auto made = store.Create(ParentAsset);
+    auto twin = store.Create(ParentAsset);
+    REQUIRE((made && twin));
+    REQUIRE(store.SetScalar(made.Value(), parent.Named("Wetness"), 0.5f));
+    auto used = rig.connection->UseMaterial(made.Value());
+    auto usedTwin = rig.connection->UseMaterial(twin.Value());
+    auto usedParent = rig.connection->UseMaterial(ParentAsset);
+    REQUIRE((used && usedTwin && usedParent));
+    // 부모와 두 런타임 머티리얼은 서로 다른 렌더 머티리얼이다.
+    CHECK(!(used.Value() == usedTwin.Value()) && !(used.Value() == usedParent.Value()));
+
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    const render::RenderMaterialAdd* add = FindAdd(frame, used.Value());
+    REQUIRE((add != nullptr && FindAdd(frame, usedTwin.Value()) != nullptr));
+    CHECK(add->desc.parameters[WetnessParameter].defaults[0] == 0.5);
+    CHECK(frame.packets[0].changes.materialUpdates.IsEmpty());
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.materialUpdates.IsEmpty() &&
+          frame.packets[0].changes.materialAdds.IsEmpty());
+    rig.connection->Commit(true);
+
+    REQUIRE(store.SetScalar(made.Value(), parent.Named("Wetness"), 0.75f));
+    for (const bool accepted : {false, true}) {
+        REQUIRE(rig.Frame(frame));
+        const auto updates = frame.packets[0].changes.materialUpdates;
+        REQUIRE(updates.Size() == 1);
+        CHECK(updates[0].id == used.Value());
+        CHECK(updates[0].parameters[WetnessParameter].defaults[0] == 0.75);
+        CHECK(updates[0].textures.Size() == ParentTextureCount + 2);
+        CHECK(frame.packets[0].changes.materialAdds.IsEmpty());
+        rig.connection->Commit(accepted);
+    }
+
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.materialUpdates.IsEmpty());
+    rig.connection->Commit(true);
+
+    rig.connection->UnuseMaterial(made.Value());
+    rig.connection->UnuseMaterial(twin.Value());
+    rig.connection->UnuseMaterial(ParentAsset);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.materialRemoves.Size() == 3);
+    CHECK(rig.resources.Find(ParentAsset)->users == 3);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    rig.connection->Update();
+    CHECK(rig.resources.Find(ParentAsset)->users == 0);
+    CHECK(rig.connection->RuntimeMaterials().Count() == 0);
+}
+
+// 값은 연결보다 먼저 정할 수 있고, 연결을 떼었다 다시 붙여도 남는다. 다른 World의 번호는 받지
+// 않는다.
+TEST(WorldIntegration_RenderSceneRuntimeMaterialReattach) {
+    SceneRig rig;
+    ParentMaterial parent(rig.allocator);
+    REQUIRE(parent.ready);
+    parent.Install(rig.resources);
+    rig.resources.Ensure(ParentAsset).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Begin());
+    REQUIRE(rig.scene->AttachConnection(nullptr));
+    RuntimeMaterialStore& store = rig.scene->RuntimeMaterials();
+    auto made = store.Create(ParentAsset);
+    REQUIRE(made);
+    REQUIRE(store.SetScalar(made.Value(), parent.Named("Wetness"), 0.5f));
+    auto detached = rig.connection->UseMaterial(made.Value());
+    REQUIRE(!detached);
+    CHECK(detached.Error() == ErrorCode::NotFound);
+
+    REQUIRE(rig.scene->AttachConnection(rig.connection.Get()));
+    RuntimeMaterialStore foreign(rig.allocator);
+    auto other = foreign.Create(ParentAsset);
+    REQUIRE(other);
+    CHECK(!rig.connection->UseMaterial(other.Value()));
+
+    render::RenderMaterialId previous;
+    for (int32 round = 0; round < 2; ++round) {
+        auto used = rig.connection->UseMaterial(made.Value());
+        REQUIRE(used);
+        // 앞 사용이 아직 놓이는 중이어도 새 렌더 머티리얼로 다시 추가한다.
+        CHECK(!(used.Value() == previous));
+        previous = used.Value();
+        RenderSceneFrame frame;
+        REQUIRE(rig.Frame(frame));
+        const render::RenderMaterialAdd* add = FindAdd(frame, used.Value());
+        REQUIRE(add != nullptr);
+        CHECK(add->desc.parameters[WetnessParameter].defaults[0] == 0.5);
+        rig.connection->Commit(true);
+        rig.connection->UnuseMaterial(made.Value());
+        REQUIRE(rig.scene->AttachConnection(nullptr));
+        REQUIRE(rig.scene->AttachConnection(rig.connection.Get()));
+    }
+
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    rig.connection->Update();
+    CHECK(rig.resources.Find(ParentAsset)->users == 0);
+}

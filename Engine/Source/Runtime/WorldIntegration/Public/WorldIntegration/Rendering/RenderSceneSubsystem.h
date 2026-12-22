@@ -18,6 +18,7 @@
 #include <World/Terrain/RenderTerrainScene.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
+#include <WorldIntegration/Materials/RuntimeMaterialStore.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 
 namespace rocks {
@@ -92,6 +93,15 @@ public:
     // 뗀다. 이미 등록된 모든 컴포넌트의 Render 상태를 다시 만들게 표시한다. 오류(연결은 붙지
     // 않는다): 할당 실패, 연결의 AddWorld 오류.
     Result<void> AttachConnection(RenderSceneConnection* connection) noexcept;
+
+    // 이 World의 런타임 머티리얼 값이다(지형 14.4.1절 TNR1c1 — 연결이 없어도 쓴다).
+    RuntimeMaterialStore& RuntimeMaterials() noexcept {
+        return runtimeMaterials_;
+    }
+
+    const RuntimeMaterialStore& RuntimeMaterials() const noexcept {
+        return runtimeMaterials_;
+    }
 
     // --- 컴포넌트 ---
     // component(StaticMeshComponent)를 대기 프리미티브로 넣는다. 연결이 없으면 null id다. 오류:
@@ -492,6 +502,7 @@ private:
     // 연결을 붙인 횟수다(ConnectionSerial — 1부터).
     uint64 connectionSerial_ = 0;
     render::RenderSceneId scene_{};
+    RuntimeMaterialStore runtimeMaterials_;
     Array<Primitive> primitives_;
     // 천 렌더 갱신을 만들 때 컴포넌트 천 값을 받는 자리다(천 14.3절 — 결과 배열 재사용).
     ClothSimulationUpdate clothScratch_;
