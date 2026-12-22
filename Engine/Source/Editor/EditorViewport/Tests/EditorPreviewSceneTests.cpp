@@ -54,6 +54,7 @@ constexpr double PreviewTolerance = 1.0e-6;
 constexpr Vec2 PreviewViewSize{320.0f, 240.0f};
 constexpr Vec2 PreviewViewCenter{160.0f, 120.0f};
 // 조명 끌기 시험이 움직이는 픽셀이다.
+constexpr double PreviewSkyStart = 90.0;
 constexpr float PreviewDragPixels = 50.0f;
 
 bool Near(double a, double b) noexcept {
@@ -505,6 +506,8 @@ TEST(EditorPreviewViewport_RotatesSkyAndLight) {
     REQUIRE(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
     REQUIRE(bench.Pointer(ui::PointerEventType::Up, PreviewViewCenter));
 
+    // 회전은 [0, 360)으로 감긴다. 끌기가 그 경계를 넘지 않는 각도에서 시작한다.
+    REQUIRE(bench.scene->SetSkyRotation(PreviewSkyStart));
     const double sky = bench.scene->SkyRotation();
     const double yaw = bench.scene->LightYaw();
     CHECK(bench.Key(input::Key::K, true));
