@@ -310,7 +310,7 @@ public:
     // 적용한다(메시 값을 자기 값으로 들인다 — UE UpdateCollisionFromStaticMesh는 등록 때,
     // PhysicsModule 7.1.28절).
     void SetUseDefaultCollision(bool use) noexcept {
-        ChangeFieldNow(EditEffect::Physics, &StaticMeshComponent::AssignUseDefaultCollision, use);
+        ChangeFieldNow(EditEffect::Rebuild, &StaticMeshComponent::AssignUseDefaultCollision, use);
     }
 
     bool SortsTriangles() const noexcept {

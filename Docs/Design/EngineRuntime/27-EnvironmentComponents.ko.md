@@ -4,7 +4,7 @@
 
 ## 27. 환경 컴포넌트 데이터(D5)
 
-설계일 2026-11-25. [24장](24-ComponentData.ko.md) 데이터 먼저 묶음의 마지막 D5다. 대기·높이 안개·decal·후처리·반사 캡처의 **데이터**(UE 5.8 속성·기본값·단위·Mobility)와 렌더 없이 정해지는 계산을 넣는다. 그리기는 렌더 단계(RS6·RS9 등)다. 모듈은 World이며 에셋을 참조하지 않는다(3절): 머티리얼·cubemap·텍스처 참조 필드는 그 참조가 World 위 모듈(`WorldIntegration`)에 생길 때 넣는다(27.7절). UE 경로 약어: `C` = `Engine/Source/Runtime/Engine/Private/Components/`.
+설계일 2026-11-25. [24장](24-ComponentData/README.ko.md) 데이터 먼저 묶음의 마지막 D5다. 대기·높이 안개·decal·후처리·반사 캡처의 **데이터**(UE 5.8 속성·기본값·단위·Mobility)와 렌더 없이 정해지는 계산을 넣는다. 그리기는 렌더 단계(RS6·RS9 등)다. 모듈은 World이며 에셋을 참조하지 않는다(3절): 머티리얼·cubemap·텍스처 참조 필드는 그 참조가 World 위 모듈(`WorldIntegration`)에 생길 때 넣는다(27.7절). UE 경로 약어: `C` = `Engine/Source/Runtime/Engine/Private/Components/`.
 
 ### 27.1 클래스
 
@@ -124,3 +124,63 @@ Actor: `SphereReflectionCapture`(root Sphere), `BoxReflectionCapture`(root 상�
 | ERD53 | 후처리 혼합 | 덮어쓰기 함수는 D5, 볼륨 모으기·가중은 28장(CR17 — 물리 없는 형상 거리), view 위치 공급은 RS6 | bounded 판정을 영역 형상이 물리 없이 정확히 한다 |
 
 시험 `World/Tests/WorldEnvironmentComponentTests.cpp`(`Environment_` 접두): 기본값(UE 값) 전부, `SetSettings` 범위 거부·값 유지, 대기 Static 거부·안개 허용, 행성 중심 세 모드, 안개 보임·높이, decal bounds·수명(파괴 시점·소유 Actor 파괴·취소·fade in/out), 후처리 덮어쓰기(Lerp·SET·플래그 꺼짐·weight clamp), 반사 캡처 반경(Sphere·Box·Plane)·Static, Actor root(회전·scale)·켜고 끄기, 리플렉션·저장 왕복.
+
+### 27.9 환경·카메라 필드 편집(CR8)
+
+광원([24.2.9절](24-ComponentData/24.2-Lights.ko.md))과 Primitive([24.3.10절](24-ComponentData/24.3-Primitives.ko.md))의 길을 이 장의 컴포넌트, 카메라([37장](37-CameraSystem.ko.md)), 스프링 암([26장](26-MovementComponents.ko.md)), 굽기 밀도 볼륨에 연다. 필드마다 `ROCKS_SETTER`와 `Notify`를 두고, 실행 중 API도 같은 setter로 쓴다. 값을 쓰고 통지 실패를 경고하는 도우미(`ChangeField`·`ChangeFieldNow`)는 `PrimitiveComponent`에서 `Component`로 올린다.
+
+**`Apply`가 하는 일.**
+
+| 필드 | `Apply` |
+|---|---|
+| 대기, 높이 안개, decal, 반사 캡처, 후처리 `settings` | Render 다시 보내기 표시 |
+| 지역 안개, 구름, 이종 볼륨의 `frame` | 렌더 값만 다시 보낸다 |
+| `decalSize`, 이종 볼륨의 해상도·프레임 변환·중심 | bounds 버림, Render 다시 보내기 표시 |
+| 스프링 암의 모든 필드 | 팔 끝 다시 계산을 `Rebuild` 효과로 미룬다 |
+| 카메라의 모든 필드, 후처리의 나머지, 밀도 볼륨의 밉 범위, 이종 볼륨의 시작·끝 프레임, `destroyOwnerAfterFade` | 없음(쓸 때 읽는다) |
+
+- `Rebuild`는 24.3.10절의 `Physics` 효과를 고친 이름이다. 물리 body뿐 아니라 컴포넌트가 스스로 다시 만드는 일에 쓴다.
+- 스프링 암을 편집하거나 undo하면 다음 편집 프레임에 자식이 새 팔 끝으로 간다. 충돌 검사와 지연은 하지 않는다. UE는 `bTickInEditor`가 참이라 편집기에서도 Tick마다 둘 다 하므로, 벽 앞의 팔 길이가 다르게 보인다. 실행 중 API는 다음 Tick에 맡긴다.
+- 이종 볼륨이 재생하며 프레임을 옮길 때는 통지하지 않는다. 매 프레임 일이고 저장할 편집이 아니다.
+
+**시네마틱 카메라.** UE `UCineCameraComponent::PostEditChangeProperty`와 같다.
+
+- 렌즈, 센서, 초점을 편집하면 초점 거리·조리개·수동 초점을 렌즈 범위에 맞춘다. 이 셋을 바꿀 수 있는 여섯 필드의 편집은 셋을 함께 바뀌는 필드로 알린다.
+- 편집한 초점은 보간하지 않고 바로 맞춘다.
+- `maxFocalLength`를 최소보다 작게 하면 최소를 내린다. `minFocalLength`를 최대보다 크게 하면 최대를 올린다.
+- `fieldOfView`와 `aspectRatio`는 렌즈와 센서가 정하므로 편집할 수 없다.
+
+**이종 볼륨.** 스파스 볼륨 텍스처가 있으면 해상도와 프레임 변환을 편집할 수 없다. 시작·끝 프레임을 편집하면 지금 프레임도 옮기고 함께 알린다. 재생하는 동안 `frame`은 편집할 수 없다.
+
+**범위.** 실행 중 API가 거부하는 유한한 값은 가까운 끝으로 옮긴다.
+
+| 필드 | 범위 |
+|---|---|
+| `fieldOfView`, `aspectRatio`, `orthoWidth` | 5–170, 0.1–100, 0.001 이상 |
+| 센서 크기, 초점 거리 한계 | 0.001 이상 |
+| `squeezeFactor`, `diaphragmBladeCount` | 1–2, 4–16 |
+| `customNearClippingPlane` | 0.001 이상 |
+| 스프링 암의 `probeSize`, 지연 속도, 최대 시간 간격, 최대 거리 | 0 이상, 0–1000, 0.005–0.5, 0 이상 |
+| 안개·대기·후처리 `settings` | 각 검사 함수가 받는 범위(`Clamp*Settings`) |
+| 지역 안개, 구름 | 실행 중 setter가 자르는 범위 |
+| 이종 볼륨의 네 배율, `frameRate`, 해상도 | 0.01 이상, 0 이상, 1 이상 |
+| 밀도 볼륨의 밉 범위 | 0–3. 편집한 쪽을 다른 쪽에 맞춘다 |
+| `blendRadius` | 0 이상 |
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| ERD185 | `settings` 구조체는 필드 하나로 두고, 편집 뒤 구조체 전체를 범위에 맞춘다 | ERD51과 같은 단위다. 한 멤버의 범위가 다른 멤버에 달린 경우(안개의 두 산란 거리)도 한 번에 맞는다 |
+
+시험:
+
+| 시험 | 보는 것 |
+|---|---|
+| `CameraEdit_EveryEditFieldHasASetter`·`EnvironmentEdit_EveryEditFieldHasASetter` | 형식마다 `Edit` 필드가 모두 setter와 통지를 갖는다. 쓸 때 읽는 필드를 빼면 `Apply`도 갖는다 |
+| `CameraEdit_`·`SpringArmEdit_ClampsToTheUnrealRange` | 범위 밖 값 |
+| `CinematicCameraEdit_FocalLengthStaysInsideTheLens` | 렌즈 편집이 옮기는 값과 undo, 최소와 최대가 엇갈릴 때 편집한 쪽 |
+| `CinematicCameraEdit_UndoRestoresDerivedFields` | 센서와 렌즈 편집의 undo가 함께 바뀐 값까지 되돌린다 |
+| `CinematicCameraEdit_ClampsAndLocksDerivedFields` | 막히는 필드, 센서와 near clip의 범위 |
+| `SpringArmEdit_MovesTheArmEnd` | 편집과 undo는 다음 편집 프레임에 팔 끝을 옮기고 실행 중 API는 옮기지 않는다 |
+| `EnvironmentEdit_UpdatesTheRenderItem` | 값만 다시 보내는 필드와 항목을 다시 만드는 필드 |
+| `EnvironmentEdit_FogAndSkyClamp`·`EnvironmentEdit_PostProcessAndDensityClamp` | 구조체 멤버와 필드의 범위 |
+| `EnvironmentEdit_DecalSizeMovesTheBounds`·`EnvironmentEdit_SparseVolumeOwnsTheGrid` | bounds와 undo, 스파스 볼륨이 막는 필드와 함께 바뀌는 프레임 |

@@ -230,6 +230,9 @@ private:
     Array<Record> records_;
     // Tick 안 등록이다(Tick 끝에 records_ 끝에 붙인다).
     Array<Record> pendingRecords_;
+    // Tick 끝에 records_와 바꿀 자리다. Tick은 records_의 원소를 쥔 채 콜백을 부르므로 그 안의
+    // 등록은 records_를 키우지 않고 여기에 자리를 잡는다.
+    Array<Record> nextRecords_;
     Array<Notice> notices_;
     // UE AgentFlags(Detour 번호마다 — 움직이는 목표 표시).
     Array<uint8> agentFlags_;

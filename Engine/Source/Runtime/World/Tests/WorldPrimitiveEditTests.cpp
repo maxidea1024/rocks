@@ -22,7 +22,7 @@
 #include <World/Tests/ComponentEditTestSupport.h>
 #include <World/World.h>
 
-// Primitive와 Shape 필드 편집 시험이다(Docs/Design/EngineRuntime 24.3.10절 — CR8, ERD171): 필드마다
+// Primitive와 Shape 필드 편집 시험이다(Docs/Design/EngineRuntime 24.3.10절 — CR8, ERD184): 필드마다
 // setter, bounds와 크기, 범위 맞춤, 충돌 profile 편집과 undo, profile이 막는 필드.
 #if ROCKS_WITH_EDITOR_DATA
 using namespace rocks;

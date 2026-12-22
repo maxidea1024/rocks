@@ -93,6 +93,7 @@ void SceneComponent::OnVisibilityAssigned() noexcept {
 }
 
 void SceneComponent::ApplyEditEffects(uint8 effects) noexcept {
+    Component::ApplyEditEffects(effects);
     constexpr uint8 TransformEffects =
         EditEffectBit(EditEffect::Transform) | EditEffectBit(EditEffect::AbsoluteFlags);
     if ((effects & TransformEffects) != 0) {

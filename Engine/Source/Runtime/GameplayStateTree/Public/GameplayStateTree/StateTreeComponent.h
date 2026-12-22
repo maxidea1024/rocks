@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
@@ -164,7 +165,7 @@ public:
 
     // 시작 뒤에 바꾸면 쓰이지 않는다.
     void SetStartLogicAutomatically(bool automatic) noexcept {
-        startLogicAutomatically_ = automatic;
+        ChangeField(&StateTreeComponent::AssignStartLogicAutomatically, automatic);
     }
 
     // 실행 상태가 바뀌었다(UE OnStateTreeRunStatusChanged). 갱신이 모두 끝난 뒤 알린다. 받는 쪽이
@@ -190,6 +191,14 @@ protected:
     void OnTick(const TickContext& context) noexcept override;
     void OnDestroy(EndPlayReason reason) noexcept override;
     void OnUnregister() noexcept override;
+    // 편집하거나 undo한 에셋과 표를 다시 로드한다.
+    void ApplyEditEffects(uint8 effects) noexcept override;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 도는 동안에는 stateTree를 바꿀 수 없다(SetStateTreeReference와 같다).
+    bool CanEditField(const EditQuery& query) const noexcept override;
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
 
 private:
     // 할 일이 생긴 tree가 부르면 다음 frame에 돌게 Tick만 켠다(UE
@@ -240,7 +249,7 @@ private:
 
     // --- 에셋(StateTreeComponentAssets.cpp) ---
 
-    Result<void> ReplaceOverrides(Array<StateTreeSoftReferenceOverride>&& overrides) noexcept;
+    Result<void> ReplaceOverrides(const Array<StateTreeSoftReferenceOverride>& overrides) noexcept;
     // 등록하면 로드할 에셋이 있는지다.
     bool WillLoad() const noexcept;
     bool IsSlotPending(uint32 slot) const noexcept;
@@ -267,6 +276,18 @@ private:
     // 에셋의 기본값에 stateTree_가 바꾼 값을 얹어 parameters_에 둔다.
     Result<void> MakeParameters() noexcept;
     void ClearTree() noexcept;
+    // stateTree의 Apply와 linkedStateTreeOverrides의 Apply다. 로드는 다른 객체를 부르므로 미룬다.
+    void OnTreeFieldAssigned() noexcept;
+    void OnOverridesFieldAssigned() noexcept;
+    // stateTree_에 쓰고 알린다. 알림을 들은 쪽이 부른 시작은 바꾸기가 끝날 때까지 기다린다. 오류면
+    // 값이 그대로다. 쓴 뒤의 통지 실패는 Warning이다.
+    Result<void> WriteStateTree(const StateTreeSoftReference& reference) noexcept;
+    // 가진 tree를 버리고 stateTree_를 로드한다. 등록 전이면 등록할 때 로드한다.
+    void ReloadTree() noexcept;
+    // 편집으로 바뀐 stateTree를 다시 로드한다. 도는 중이면 그대로 두고 다음 시작이 한다.
+    void ReloadEditedTree() noexcept;
+    // 바뀐 표를 다시 로드한다. 끝날 때까지 실행 data는 앞의 표를 쓴다.
+    void ReloadEditedOverrides() noexcept;
 
     // 다음 Tick을 next대로 잡는다. 돌지 않거나 일시정지면 끈다.
     void ApplySchedule(const StateTreeScheduledTick& next) noexcept;
@@ -279,19 +300,32 @@ private:
     double GameTimeSeconds() const noexcept;
 
     // 돌릴 에셋과 매개변수다(UE StateTreeRef).
-    ROCKS_PROPERTY(ReadOnly, Name = "stateTree", Edit, Category = "AI",
-                   Help = "State tree to run on this component.")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnTreeFieldAssigned", Name = "stateTree", Edit,
+                   Category = "AI", Help = "State tree to run on this component.")
     StateTreeSoftReference stateTree_;
+    ROCKS_SETTER(AssignStateTree, stateTree_)
     // 태그가 맞는 LinkedAsset 상태는 자기 에셋 대신 이 표의 것을 부른다.
-    ROCKS_PROPERTY(ReadOnly, Name = "linkedStateTreeOverrides", Edit, Category = "AI",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnOverridesFieldAssigned",
+                   Name = "linkedStateTreeOverrides", Edit, Category = "AI",
                    Help = "Replaces the state trees of linked states that have a matching tag.")
     Array<StateTreeSoftReferenceOverride> linkedStateTreeOverrides_;
+    ROCKS_SETTER(AssignLinkedStateTreeOverrides, linkedStateTreeOverrides_)
     // StartLogic을 부르지 않아도 시작할 때 돈다(UE bStartLogicAutomatically).
-    ROCKS_PROPERTY(ReadOnly, Name = "startLogicAutomatically", Edit, Category = "AI",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "startLogicAutomatically", Edit, Category = "AI",
                    Help = "Start the state tree when the component starts.")
     bool startLogicAutomatically_ = true;
+    ROCKS_SETTER(AssignStartLogicAutomatically, startLogicAutomatically_)
 
     ROCKS_NATIVE() SharedPtr<const StateTreeTemplate> tree_;
+    // tree_가 stateTree_에서 왔다. 거짓이면 코드가 두었다.
+    ROCKS_NATIVE() bool treeFromAsset_ = false;
+    // 필드가 바뀌었고 아직 다시 로드하지 않았다.
+    ROCKS_NATIVE() bool treeEdited_ = false;
+    // 도는 중이라 다시 로드하지 못했다고 이미 알렸다.
+    ROCKS_NATIVE() bool treeReloadWaits_ = false;
+    // stateTree_를 쓰고 알리는 중이다. 다시 바꾸기는 거부하고 시작은 미룬다.
+    ROCKS_NATIVE() bool writingTree_ = false;
+    ROCKS_NATIVE() bool overridesEdited_ = false;
     ROCKS_NATIVE() Array<SharedPtr<const StateTreeTemplate>> linkedTrees_;
     // linkedStateTreeOverrides_의 같은 번호가 로드한 template들이다. 로드 전이거나 못 했으면
     // 비었다.

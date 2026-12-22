@@ -137,7 +137,7 @@ void MeshComponent::OnOverrideMaterialsAssigned() noexcept {
 }
 
 void MeshComponent::ApplyEditEffects(uint8 effects) noexcept {
-    if ((effects & EditEffectBit(EditEffect::Physics)) != 0) {
+    if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0) {
         SyncMaterialSlots();
     }
 

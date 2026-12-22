@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
@@ -376,7 +377,7 @@ public:
     }
 
     void SetMoveToGoalOnLastSegment(bool move) noexcept {
-        moveToGoalOnLastSegment_ = move;
+        ChangeField(&PathFollowingComponent::AssignMoveToGoalOnLastSegment, move);
     }
 
     bool MovesToGoalClampedToNavigation() const noexcept {
@@ -384,7 +385,7 @@ public:
     }
 
     void SetMoveToGoalClampedToNavigation(bool clamp) noexcept {
-        moveToGoalClampedToNavigation_ = clamp;
+        ChangeField(&PathFollowingComponent::AssignMoveToGoalClampedToNavigation, clamp);
     }
 
     // 중간 경로점·link 시작점 도착 반경(cm)이다. 오류: 음수·비유한은 InvalidArgument.
@@ -431,6 +432,10 @@ public:
 protected:
     // 재생성 뒤 반사 밖 native handle을 새 객체로 옮긴다(Docs/Design/EngineRuntime 41장).
     uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
 
     // 요청을 끝낸다(UE OnPathFinished — PFC:578): 결과 기억 → Reset → move focus → 멈춤 →
     // requestFinished. 재정의는 PathFollowingComponent::OnPathFinished를 불러야 한다.
@@ -657,36 +662,50 @@ private:
     // 잠금 로그 문자열이 쓰는 할당기다(생성자 인자).
     ROCKS_NATIVE() Allocator* lockAllocator_ = nullptr;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "minAgentRadiusPct", Edit, Category = "AI",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "minAgentRadiusPct", Edit, Category = "AI",
                    Help = "Agent radius multiplier of the precise reach test.")
     double minAgentRadiusPct_ = DefaultMinAgentRadiusPct;
-    ROCKS_PROPERTY(ReadOnly, Name = "minAgentHalfHeightPct", Edit, Category = "AI",
+    ROCKS_SETTER(AssignMinAgentRadiusPct, minAgentRadiusPct_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "minAgentHalfHeightPct", Edit, Category = "AI",
                    Help = "Agent half height multiplier of the reach tests.")
     double minAgentHalfHeightPct_ = DefaultMinAgentHalfHeightPct;
-    ROCKS_PROPERTY(ReadOnly, Name = "blockDetectionDistance", Edit, Category = "AI",
+    ROCKS_SETTER(AssignMinAgentHalfHeightPct, minAgentHalfHeightPct_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "ResetBlockDetectionData",
+                   Name = "blockDetectionDistance", Edit, Category = "AI",
                    Help = "Blocked when every sample is within this distance (cm) of their center.")
     double blockDetectionDistance_ = DefaultBlockDetectionDistance;
-    ROCKS_PROPERTY(ReadOnly, Name = "blockDetectionInterval", Edit, Category = "AI",
+    ROCKS_SETTER(AssignBlockDetectionDistance, blockDetectionDistance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "ResetBlockDetectionData",
+                   Name = "blockDetectionInterval", Edit, Category = "AI",
                    Help = "Seconds between block detection samples.")
     double blockDetectionInterval_ = DefaultBlockDetectionInterval;
-    ROCKS_PROPERTY(ReadOnly, Name = "blockDetectionSampleCount", Edit, Category = "AI",
+    ROCKS_SETTER(AssignBlockDetectionInterval, blockDetectionInterval_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "ResetBlockDetectionData",
+                   Name = "blockDetectionSampleCount", Edit, Category = "AI",
                    Help = "Number of block detection samples (0 disables).")
     uint32 blockDetectionSampleCount_ = DefaultBlockDetectionSampleCount;
-    ROCKS_PROPERTY(ReadOnly, Name = "useBlockDetection", Edit, Category = "AI",
+    ROCKS_SETTER(AssignBlockDetectionSampleCount, blockDetectionSampleCount_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "ResetBlockDetectionData", Name = "useBlockDetection",
+                   Edit, Category = "AI",
                    Help = "Finish the move as Blocked when the agent stops moving.")
     bool useBlockDetection_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "moveToGoalOnLastSegment", Edit, Category = "AI",
+    ROCKS_SETTER(AssignUseBlockDetection, useBlockDetection_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "moveToGoalOnLastSegment", Edit, Category = "AI",
                    Help = "Move to the goal actor itself on the last path segment.")
     bool moveToGoalOnLastSegment_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "moveToGoalClampedToNavigation", Edit, Category = "AI",
+    ROCKS_SETTER(AssignMoveToGoalOnLastSegment, moveToGoalOnLastSegment_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "moveToGoalClampedToNavigation", Edit, Category = "AI",
                    Help = "Clamp the goal actor location of the last segment by a navmesh raycast.")
     bool moveToGoalClampedToNavigation_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "pathPointAcceptanceRadius", Edit, Category = "AI",
+    ROCKS_SETTER(AssignMoveToGoalClampedToNavigation, moveToGoalClampedToNavigation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "pathPointAcceptanceRadius", Edit, Category = "AI",
                    Help = "Acceptance radius (cm) of intermediate path points.")
     double pathPointAcceptanceRadius_ = 0.0;
-    ROCKS_PROPERTY(ReadOnly, Name = "navLinkAcceptanceRadius", Edit, Category = "AI",
+    ROCKS_SETTER(AssignPathPointAcceptanceRadius, pathPointAcceptanceRadius_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "navLinkAcceptanceRadius", Edit, Category = "AI",
                    Help = "Acceptance radius (cm) of off-mesh link start points.")
     double navLinkAcceptanceRadius_ = 0.0;
+    ROCKS_SETTER(AssignNavLinkAcceptanceRadius, navLinkAcceptanceRadius_)
 };
 
 } // namespace rocks

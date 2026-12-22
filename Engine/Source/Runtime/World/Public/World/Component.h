@@ -312,14 +312,47 @@ protected:
     // 돌려준다(편집이 미뤄 둔 효과를 실행 중 API가 대신하지 않을 때 끄지 않으려고).
     void DeferEditEffect(EditEffect effect) noexcept;
 
+    // 미룬 편집 효과 중 이 클래스 몫을 지금 한다. 편집과 undo 뒤 World::FlushDeferredEditEffects가
+    // 부른다. 파생은 자기 비트를 더하고 기반을 부른다.
+    virtual void ApplyEditEffects(uint8 effects) noexcept {
+        static_cast<void>(effects);
+    }
+
     bool HoldEditEffect(EditEffect effect) noexcept {
         const bool held = (pendingEditEffects_ & EditEffectBit(effect)) != 0;
         pendingEditEffects_ |= EditEffectBit(effect);
         return held;
     }
 
+    // 실행 중 API가 효과를 직접 하려고 쥐고 있거나 이미 미뤘는지다(Apply가 바로 하는 일에 쓴다).
+    bool IsEditEffectHeld(EditEffect effect) const noexcept {
+        return (pendingEditEffects_ & EditEffectBit(effect)) != 0;
+    }
+
     void ReleaseEditEffect(EditEffect effect) noexcept {
         pendingEditEffects_ &= static_cast<uint8>(~EditEffectBit(effect));
+    }
+
+    // 필드의 생성 setter(ROCKS_SETTER)를 부른다. 바뀌었으면 필드의 Apply와 통지가 따른다. 값을 쓴
+    // 뒤 통지가 실패하면 Warning을 남긴다. 예:
+    //   ChangeField(&PrimitiveComponent::AssignCastShadow, cast);
+    template <typename Owner, typename Param, typename Value>
+    void ChangeField(Result<void> (Owner::*assign)(Param) noexcept, const Value& value) noexcept {
+        if (auto assigned = (static_cast<Owner*>(this)->*assign)(value); !assigned) {
+            WarnFieldNotify(assigned.Error());
+        }
+    }
+
+    // 효과를 부른 쪽이 바로 하는 setter다. Apply가 effect를 미루지 않게 비트를 쥐고 쓴다(편집이
+    // 미뤄 둔 비트는 그대로 둔다 — Docs/Design/WorldEditing.ko.md 3.1절 3항).
+    template <typename Owner, typename Param, typename Value>
+    void ChangeFieldNow(EditEffect effect, Result<void> (Owner::*assign)(Param) noexcept,
+                        const Value& value) noexcept {
+        const bool held = HoldEditEffect(effect);
+        ChangeField(assign, value);
+        if (!held) {
+            ReleaseEditEffect(effect);
+        }
     }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -343,6 +376,9 @@ protected:
     // 편집된 값을 범위 안으로 옮기고 함께 바뀌는 필드를 쓴다(UE PostEditChangeProperty).
     virtual Result<void> SettleEditedField(Guid field) noexcept;
 #endif
+
+    // 값을 쓴 뒤 통지가 실패했음을 남긴다.
+    void WarnFieldNotify(ErrorCode error) const noexcept;
 
 private:
     friend class World;

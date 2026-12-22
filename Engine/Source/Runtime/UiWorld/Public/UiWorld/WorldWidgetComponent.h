@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <UiWidget/Core/UserWidget.h>
 #include <UiWorld/WidgetSpace.h>
 #include <UiFramework/Application/Application.h>
@@ -42,24 +43,42 @@ public:
     void OnDisable() noexcept override;
     void OnDestroy(EndPlayReason reason) noexcept override;
 
+protected:
+    // 편집한 공간과 플레이어로 다시 붙인다.
+    void ApplyEditEffects(uint8 effects) noexcept override;
+
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
     Result<void> EnsureRoot() noexcept;
+    // 지금 공간에 맞게 화면 층에서 떼고 창 root를 다시 정한다.
+    void RefreshLayer() noexcept;
+    // space·playerId의 Apply다.
+    void OnLayerFieldAssigned() noexcept;
     void DetachLayer() noexcept;
     // 창을 비운다. 가져온 Element는 owner 위젯의 명시 ReleaseElements로 푼다(UE
     // UWidgetComponent::ReleaseResources — Docs/Design/UiToolkit 21.4절).
     void ResetWindow(ObjectHandle owner) noexcept;
     ROCKS_PROPERTY(ReadOnly, Name = "widget", Edit, Category = "User Interface")
     ObjectRef<UserWidget> widget_;
-    ROCKS_PROPERTY(ReadOnly, Name = "drawSize", Edit, Category = "User Interface", Min = 1)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "drawSize", Edit, Category = "User Interface", Min = 1)
     Vec2 drawSize_{500, 500};
-    ROCKS_PROPERTY(ReadOnly, Name = "pivot", Edit, Category = "User Interface", Min = 0, Max = 1)
+    ROCKS_SETTER(AssignDrawSize, drawSize_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "pivot", Edit, Category = "User Interface", Min = 0,
+                   Max = 1)
     Vec2 pivot_{0.5f, 0.5f};
-    ROCKS_PROPERTY(ReadOnly, Name = "space", Edit, Category = "User Interface")
+    ROCKS_SETTER(AssignPivot, pivot_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLayerFieldAssigned", Name = "space", Edit,
+                   Category = "User Interface")
     WidgetSpace space_ = WidgetSpace::World;
-    ROCKS_PROPERTY(ReadOnly, Name = "playerId", Edit, Category = "Interaction",
-                   EnableIf = "space == WidgetSpace::Screen",
+    ROCKS_SETTER(AssignSpace, space_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLayerFieldAssigned", Name = "playerId", Edit,
+                   Category = "Interaction", EnableIf = "space == WidgetSpace::Screen",
                    Help = "Local player whose screen draws the widget in screen space.")
     uint32 playerId_ = 0;
+    ROCKS_SETTER(AssignPlayerId, playerId_)
     ROCKS_NATIVE() Application window_;
     ROCKS_NATIVE() SharedPtr<Element> root_;
     ROCKS_NATIVE() WeakPtr<AnchorCanvas> layer_;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <World/SceneComponent.h>
@@ -43,14 +44,22 @@ public:
     // InvalidArgument(값을 바꾸지 않는다).
     Result<void> SetAllowedMipLevelRange(int32 min, int32 max) noexcept;
 
+protected:
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "allowedMipLevelMin", Edit, Category = "Volumetric Lightmap",
-                   Min = 0, Max = 3, Help = "Finest volumetric lightmap brick level allowed here.")
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "allowedMipLevelMin", Edit,
+                   Category = "Volumetric Lightmap", Min = 0, Max = 3,
+                   Help = "Finest volumetric lightmap brick level allowed here.")
     int32 allowedMipLevelMin_ = DefaultMinMipLevel;
-    ROCKS_PROPERTY(ReadOnly, Name = "allowedMipLevelMax", Edit, Category = "Volumetric Lightmap",
-                   Min = 0, Max = 3,
+    ROCKS_SETTER(AssignAllowedMipLevelMin, allowedMipLevelMin_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "allowedMipLevelMax", Edit,
+                   Category = "Volumetric Lightmap", Min = 0, Max = 3,
                    Help = "Coarsest volumetric lightmap brick level allowed here.")
     int32 allowedMipLevelMax_ = DefaultMaxMipLevel;
+    ROCKS_SETTER(AssignAllowedMipLevelMax, allowedMipLevelMax_)
 };
 
 } // namespace rocks

@@ -409,9 +409,9 @@ enum class EditEffect : uint8 {
     // 번 — Docs/Design/WorldSettings 3.4.1절). Actor의 Visibility는 모든 SceneComponent의 가시성
     // 효과다.
     ActorCollision = 1u << 5,
-    // Primitive의 물리 값 변경이다(재질 요청, body 다시 만들기, overlap, 내비게이션 통지 —
-    // Docs/Design/EngineRuntime 24.3.10절).
-    Physics = 1u << 6,
+    // 다른 객체나 물리 장면을 불러 다시 만드는 일이다. 종류마다 하는 일이 다르다: Primitive는 body
+    // (Docs/Design/EngineRuntime 24.3.10절), 스프링 암은 팔 끝(27.9절), 물리 구속은 묶기(26.9절).
+    Rebuild = 1u << 6,
     // Primitive의 내비게이션 값 변경이다(내비게이션 통지).
     Navigation = 1u << 7
 };

@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
@@ -13,6 +14,7 @@
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include "../SchemaFieldId.h"
 #include <World/WorldLog.h>
 
 // 시네마틱 카메라다(Docs/Design/EngineRuntime 37.13절, CM15b).
@@ -93,22 +95,16 @@ void CinematicCameraComponent::RecalcDerivedData() noexcept {
 }
 
 void CinematicCameraComponent::WriteBackClamped(const CinematicLensSetup& clamped) noexcept {
-    // 값이 바뀐 칸만 쓴다. 변경 통지는 내지 않는다(UE RecalcDerivedData도 직접 쓴다 — 37.13.3절).
-    if (lensSettings_.maxFocalLength != clamped.lens.maxFocalLength) {
-        lensSettings_.maxFocalLength = clamped.lens.maxFocalLength;
-    }
-
-    if (currentFocalLength_ != clamped.focalLength) {
-        currentFocalLength_ = clamped.focalLength;
-    }
-
-    if (currentAperture_ != clamped.aperture) {
-        currentAperture_ = clamped.aperture;
-    }
-
-    if (focusSettings_.manualFocusDistance != clamped.focus.manualFocusDistance) {
-        focusSettings_.manualFocusDistance = clamped.focus.manualFocusDistance;
-    }
+    // 바뀐 필드만 쓰고 알린다(UE RecalcDerivedData).
+    CameraLensSettings lens = lensSettings_;
+    lens.minFocalLength = clamped.lens.minFocalLength;
+    lens.maxFocalLength = clamped.lens.maxFocalLength;
+    CameraFocusSettings focus = focusSettings_;
+    focus.manualFocusDistance = clamped.focus.manualFocusDistance;
+    ChangeField(&CinematicCameraComponent::AssignLensSettings, lens);
+    ChangeField(&CinematicCameraComponent::AssignCurrentFocalLength, clamped.focalLength);
+    ChangeField(&CinematicCameraComponent::AssignCurrentAperture, clamped.aperture);
+    ChangeField(&CinematicCameraComponent::AssignFocusSettings, focus);
 }
 
 Result<void>
@@ -117,9 +113,9 @@ CinematicCameraComponent::SetFilmback(const CameraFilmbackSettings& filmback) no
         return valid;
     }
 
-    filmback_ = filmback;
+    auto assigned = AssignFilmback(filmback);
     RecalcDerivedData();
-    return Result<void>::Success();
+    return assigned;
 }
 
 Result<void> CinematicCameraComponent::SetLensSettings(const CameraLensSettings& lens) noexcept {
@@ -127,9 +123,9 @@ Result<void> CinematicCameraComponent::SetLensSettings(const CameraLensSettings&
         return valid;
     }
 
-    lensSettings_ = lens;
+    auto assigned = AssignLensSettings(lens);
     RecalcDerivedData();
-    return Result<void>::Success();
+    return assigned;
 }
 
 Result<void> CinematicCameraComponent::SetFocusSettings(const CameraFocusSettings& focus) noexcept {
@@ -137,9 +133,9 @@ Result<void> CinematicCameraComponent::SetFocusSettings(const CameraFocusSetting
         return valid;
     }
 
-    focusSettings_ = focus;
+    auto assigned = AssignFocusSettings(focus);
     RecalcDerivedData();
-    return Result<void>::Success();
+    return assigned;
 }
 
 Result<void> CinematicCameraComponent::SetCropSettings(const PlateCropSettings& crop) noexcept {
@@ -147,9 +143,9 @@ Result<void> CinematicCameraComponent::SetCropSettings(const PlateCropSettings& 
         return valid;
     }
 
-    cropSettings_ = crop;
+    auto assigned = AssignCropSettings(crop);
     RecalcDerivedData();
-    return Result<void>::Success();
+    return assigned;
 }
 
 Result<void> CinematicCameraComponent::SetCurrentFocalLength(double focalLength) noexcept {
@@ -157,9 +153,9 @@ Result<void> CinematicCameraComponent::SetCurrentFocalLength(double focalLength)
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    currentFocalLength_ = focalLength;
+    auto assigned = AssignCurrentFocalLength(focalLength);
     RecalcDerivedData();
-    return Result<void>::Success();
+    return assigned;
 }
 
 Result<void> CinematicCameraComponent::SetCurrentAperture(double aperture) noexcept {
@@ -167,9 +163,9 @@ Result<void> CinematicCameraComponent::SetCurrentAperture(double aperture) noexc
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    currentAperture_ = aperture;
+    auto assigned = AssignCurrentAperture(aperture);
     RecalcDerivedData();
-    return Result<void>::Success();
+    return assigned;
 }
 
 Result<void> CinematicCameraComponent::SetCustomNearClippingPlane(double centimeters) noexcept {
@@ -177,8 +173,7 @@ Result<void> CinematicCameraComponent::SetCustomNearClippingPlane(double centime
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    customNearClippingPlane_ = centimeters;
-    return Result<void>::Success();
+    return AssignCustomNearClippingPlane(centimeters);
 }
 
 Result<void> CinematicCameraComponent::SetFieldOfView(double degrees) noexcept {
@@ -393,5 +388,88 @@ Result<void> CinematicCameraComponent::OnAwake() noexcept {
     RecalcDerivedData();
     return CameraComponent::OnAwake();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+void CinematicCameraComponent::AfterEdit(const EditChange& change) noexcept {
+    static const Guid maximum = SchemaFieldId<CameraLensSettings>("maxFocalLength");
+    const Span<const PathStep> steps = change.path.steps;
+    // 되돌리기와 전파는 이미 맞춘 값을 쓴다.
+    const bool authored = change.origin == EditOrigin::User || change.origin == EditOrigin::Tool;
+    if (authored && change.write != EditWriteState::NotWritten && steps.Size() > 1 &&
+        steps[1].fieldId == maximum) {
+        CameraLensSettings lens = lensSettings_;
+        lens.minFocalLength = math::Min(lens.minFocalLength, lens.maxFocalLength);
+        ChangeField(&CinematicCameraComponent::AssignLensSettings, lens);
+    }
+
+    // 편집한 초점은 보간하지 않고 바로 간다(UE PostEditChangeProperty의 bResetInterpolation).
+    focusState_.resetInterpolation = true;
+    CameraComponent::AfterEdit(change);
+}
+
+bool CinematicCameraComponent::CanEditField(const EditQuery& query) const noexcept {
+    // 시야각과 종횡비는 렌즈와 센서가 정한다(UE CineCamera 속성 창은 숨긴다).
+    if (query.memberField == CameraComponent::FieldOfViewField() ||
+        query.memberField == CameraComponent::AspectRatioField()) {
+        return false;
+    }
+
+    return CameraComponent::CanEditField(query);
+}
+
+Result<void> CinematicCameraComponent::AddLinkedFields(Guid field,
+                                                       EditCompanions& out) const noexcept {
+    using Type = GeneratedType<CinematicCameraComponent>;
+    // 렌즈에 맞추는 편집은 이 넷을 옮길 수 있다(RecalcDerivedData).
+    const Guid derived[] = {Type::NotifyId<&CinematicCameraComponent::lensSettings_>(),
+                            Type::NotifyId<&CinematicCameraComponent::currentFocalLength_>(),
+                            Type::NotifyId<&CinematicCameraComponent::currentAperture_>(),
+                            Type::NotifyId<&CinematicCameraComponent::focusSettings_>()};
+    bool recalculates = field == Type::NotifyId<&CinematicCameraComponent::filmback_>() ||
+                        field == Type::NotifyId<&CinematicCameraComponent::cropSettings_>();
+    for (const Guid other : derived) {
+        recalculates = recalculates || field == other;
+    }
+
+    for (const Guid other : derived) {
+        if (!recalculates || field == other) {
+            continue;
+        }
+
+        if (auto added = out.Add(other); !added) {
+            return added;
+        }
+    }
+
+    return CameraComponent::AddLinkedFields(field, out);
+}
+
+Result<void> CinematicCameraComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<CinematicCameraComponent>;
+    if (field == Type::NotifyId<&CinematicCameraComponent::customNearClippingPlane_>()) {
+        return AssignCustomNearClippingPlane(
+            math::Max(customNearClippingPlane_, MinCustomNearClippingPlane));
+    }
+
+    // 편집한 필드의 범위를 맞춘 뒤 렌즈에 맞춘다(UE PostEditChangeProperty → RecalcDerivedData).
+    CinematicLensSetup setup = LensSetup();
+    CinematicLens::ClampToValidRange(setup);
+    Result<void> settled = Result<void>::Success();
+    if (field == Type::NotifyId<&CinematicCameraComponent::filmback_>()) {
+        settled = AssignFilmback(setup.filmback);
+    } else if (field == Type::NotifyId<&CinematicCameraComponent::lensSettings_>()) {
+        settled = AssignLensSettings(setup.lens);
+    } else if (field == Type::NotifyId<&CinematicCameraComponent::cropSettings_>()) {
+        settled = AssignCropSettings(setup.crop);
+    } else if (field != Type::NotifyId<&CinematicCameraComponent::focusSettings_>() &&
+               field != Type::NotifyId<&CinematicCameraComponent::currentFocalLength_>() &&
+               field != Type::NotifyId<&CinematicCameraComponent::currentAperture_>()) {
+        return CameraComponent::SettleEditedField(field);
+    }
+
+    RecalcDerivedData();
+    return settled;
+}
+#endif
 
 } // namespace rocks

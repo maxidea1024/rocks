@@ -3,7 +3,7 @@
 
 #include "PhysicsBodyFixture.h"
 
-// 편집한 물리 값이 body에 닿는지 본다(Docs/Design/EngineRuntime 24.3.10절 — ERD171): 편집·undo는
+// 편집한 물리 값이 body에 닿는지 본다(Docs/Design/EngineRuntime 24.3.10절 — ERD184): 편집·undo는
 // 미룬 효과로 body를 다시 만들고, 실행 중 API는 body를 그대로 두고 값만 바꾼다.
 #if ROCKS_WITH_EDITOR_DATA
 using namespace rocks;

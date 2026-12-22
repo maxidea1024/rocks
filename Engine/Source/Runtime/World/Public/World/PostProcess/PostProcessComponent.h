@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Meta/Annotations.h>
 #include <World/PostProcess/PostProcessSettings.h>
 #include <World/PostProcess/PostProcessVolumeTypes.h>
@@ -59,7 +60,7 @@ public:
     }
 
     void SetPostProcessEnabled(bool enabled) noexcept {
-        postProcessEnabled_ = enabled;
+        ChangeField(&PostProcessComponent::AssignPostProcessEnabled, enabled);
     }
 
     // 참이면 경계 없이 어디서나 적용된다(UE bUnbound).
@@ -68,7 +69,7 @@ public:
     }
 
     void SetUnbound(bool unbound) noexcept {
-        unbound_ = unbound;
+        ChangeField(&PostProcessComponent::AssignUnbound, unbound);
     }
 
     // 영역 경계다(UE GetPostProcessBounds): unbound가 아니고 부착 부모가 PrimitiveComponent면 부모
@@ -88,26 +89,37 @@ public:
     // unbound = unbound이거나 경계 없음, size = 경계 상자 부피(경계 없으면 PostProcessUnboundSize).
     PostProcessVolumeProperties VolumeProperties() const noexcept;
 
+protected:
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "settings", Edit, Category = "Post Process Volume",
-                   FlattenStruct)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "settings",
+                   Edit, Category = "Post Process Volume", FlattenStruct)
     PostProcessSettings settings_;
-    ROCKS_PROPERTY(ReadOnly, Name = "priority", Edit, Category = "Post Process Volume",
+    ROCKS_SETTER(AssignSettings, settings_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "priority", Edit, Category = "Post Process Volume",
                    Help = "Order among overlapping volumes. Higher values win.")
     float priority_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "blendRadius", Edit, Category = "Post Process Volume", Min = 0,
-                   SliderMax = 6000, Units = "Centimeters",
+    ROCKS_SETTER(AssignPriority, priority_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "blendRadius", Edit, Category = "Post Process Volume",
+                   Min = 0, SliderMax = 6000, Units = "Centimeters",
                    Help = "Distance outside the volume over which settings blend in.")
     float blendRadius_ = DefaultBlendRadius;
-    ROCKS_PROPERTY(ReadOnly, Name = "blendWeight", Edit, Category = "Post Process Volume",
+    ROCKS_SETTER(AssignBlendRadius, blendRadius_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "blendWeight", Edit, Category = "Post Process Volume",
                    SliderMin = 0, SliderMax = 1, Help = "Weight of the settings. One is full.")
     float blendWeight_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "postProcessEnabled", Edit, Category = "Post Process Volume",
-                   DisplayName = "Enabled")
+    ROCKS_SETTER(AssignBlendWeight, blendWeight_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "postProcessEnabled", Edit,
+                   Category = "Post Process Volume", DisplayName = "Enabled")
     bool postProcessEnabled_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "unbound", Edit, Category = "Post Process Volume",
+    ROCKS_SETTER(AssignPostProcessEnabled, postProcessEnabled_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "unbound", Edit, Category = "Post Process Volume",
                    Help = "Affect the whole world instead of only the volume.")
     bool unbound_ = true;
+    ROCKS_SETTER(AssignUnbound, unbound_)
 };
 
 } // namespace rocks

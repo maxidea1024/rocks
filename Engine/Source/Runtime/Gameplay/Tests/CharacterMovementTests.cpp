@@ -1,6 +1,8 @@
 #include "CharacterMovementTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 
 // 캐릭터 이동 시험이다(Docs/Design/EngineRuntime 35장, CM13a). 앞쪽은 물리 장면 없는 World의
 // 상태·수식(설정·중력 방향·모드 상태 머신·날기·낙하·힘·회전), 뒤쪽은 PhysicsWorldSubsystem을 넣은
@@ -2748,5 +2750,43 @@ TEST(CharacterMovement_RvoInterfaceGroupSetters) {
         CHECK(value.Settings().avoidanceGroup == NavAvoidanceMask::Group1);
     }));
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 편집한 회피 켬과 undo는 다음 편집 효과에서 등록에 옮긴다.
+TEST(CharacterMovement_EditedAvoidanceMovesTheRegistration) {
+    Fixture fixture(true, true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(!fixture.Floor().IsNull());
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+    AvoidanceManager* avoidance = world.GetSubsystem<AvoidanceManager>();
+    REQUIRE(avoidance != nullptr);
+    avoidance->SetAutoPurgeOutdatedObjects(false);
+    SystemAllocator allocator;
+    component_edit_test_support::ComponentEditTarget target{
+        &world, &world.Objects().Types(), &allocator, movement,
+        GeneratedType<CharacterMovementComponent>::Id()};
+    int32 uid = 0;
+    const auto readUid = [&]() noexcept {
+        CHECK(WithMovement(world, movement, [&](CharacterMovementComponent& value) noexcept {
+            uid = value.RvoAvoidanceUid();
+        }));
+    };
+    const usize before = avoidance->ObjectCount();
+    component_edit_test_support::EditRecorder recorder(target);
+    REQUIRE(target.Edit("settings.useRvoAvoidance", true));
+    CHECK(avoidance->ObjectCount() == before);
+    world.FlushDeferredEditEffects();
+    CHECK(avoidance->ObjectCount() == before + 1);
+    readUid();
+    REQUIRE(avoidance->AvoidanceObject(uid) != nullptr);
+    CHECK(!avoidance->AvoidanceObject(uid)->ShouldBeIgnored());
+    REQUIRE(recorder.ready && recorder.Undo());
+    world.FlushDeferredEditEffects();
+    CHECK(avoidance->AvoidanceObject(uid)->ShouldBeIgnored());
+}
+#endif
 
 } // namespace gameplay_character_movement_tests_file

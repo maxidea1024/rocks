@@ -189,7 +189,7 @@ component.AddLinkedStateTreeOverride(combatTag, archer);
 
 - 도는 중에는 돌릴 에셋을 바꾸지 못한다(Warning 뒤 `Busy`). 멈추고 바꾼다.
 - `SetStateTree(template)`은 에셋 참조와 그 요청을 버린다. 바꾸기 표는 그대로다.
-- 인스펙터가 이 필드들을 고치는 길(setter)은 컴포넌트 필드 편집 작업에서 다른 컴포넌트와 함께 넣는다. 그때까지 setter를 거치지 않고 바꾼 값은 다시 등록할 때 로드한다.
+- 인스펙터의 편집과 undo는 12.11절이다.
 
 | 번호 | 결정 | 까닭 |
 |---|---|---|
@@ -390,3 +390,34 @@ binding 소스 경로가 객체 안으로 들어간다. 예: 문맥 Actor의 `ro
 | `StateTreeBindingObject_SkipsOnlyThatCopy`·`_NeedsObjectAccess`·`_AllocationFailure` | 건너뛰기, 객체 접근 요구, 할당 실패 |
 | `StateTreeBindingObject_CompileErrors`·`_RejectsWritesAndReferences`·`_RejectsOutputToStrongReferences` | 못 푸는 경로와 클래스, 출력·property ref·ref가 든 필드, 문맥 struct의 `ObjectRef`에 쓰는 출력 |
 | `StateTreeObjectBinding_ReadsTheRootComponent`·`_FindsLoadedAssets` | 문맥 Actor의 뿌리 컴포넌트 위치, World의 로드된 에셋(찾기, 클래스, World 문맥 안의 필드 읽기, 다시 참조로) |
+
+### 12.11 컴포넌트 필드 편집(CR8)
+
+[EngineRuntime 27.9절](../EngineRuntime/27-EnvironmentComponents.ko.md)과 같은 길을 `StateTreeComponent`의 세 필드에 연다. 필드마다 `ROCKS_SETTER`와 `Notify`를 두고, 실행 중 API도 같은 setter로 쓴다.
+
+| 필드 | `Apply` | 편집 효과에서 하는 일 |
+|---|---|---|
+| `stateTree` | 다시 로드 표시 | 앞의 요청과 tree를 버리고 새 에셋을 요청한다 |
+| `linkedStateTreeOverrides` | 다시 로드 표시 | 표의 에셋을 모두 다시 요청한다. 끝날 때까지 도는 tree는 앞의 표를 쓴다 |
+| `startLogicAutomatically` | 없음 | 시작할 때 읽는다 |
+
+- 로드는 다른 객체를 부르므로 `Rebuild` 효과로 미룬다. 효과가 돌기 전에 `StartLogic`을 부르면 먼저 다시 로드하고, 시작은 로드를 기다린다. 옛 tree로 시작하지 않는다.
+- 도는 동안 `stateTree`는 편집할 수 없다. `SetStateTreeReference`가 `Busy`를 돌려주는 조건과 같다. undo는 막을 수 없으므로 도는 tree를 그대로 두고 Warning을 한 번 남긴다. 다음 시작이 새 에셋을 로드한다. 노드 안에서 부른 `StopLogic`이 아직 끝나지 않았으면 그 시작이 멈춤을 먼저 끝낸다. 도는 중의 다시 시작은 지금 가진 tree로 한다.
+- 코드가 `SetStateTree`로 둔 tree는 에셋이 빈 채로 끝난 편집이 지우지 않는다. 빈 참조를 준 `SetStateTreeReference`는 지운다.
+- `SetStateTree`와 `SetStateTreeReference`가 `stateTree`의 변경을 알리는 동안, 들은 쪽이 부른 시작은 바꾸기가 끝난 뒤에 한다. 그 안에서 다시 바꾸면 `Busy`다.
+- World에서 빠졌다가 다시 등록하면 지금 값을 로드하므로 남은 편집 표시를 지운다.
+- 표를 편집하면 바뀌지 않은 항목도 다시 요청한다. 로드한 에셋은 공유되므로 다시 읽지 않는다. 실행 중 API는 전처럼 같은 자리의 같은 에셋을 이어 쓴다.
+- 표의 항목이 64개(`ComponentStateTreeOverrideSlotCount`)를 넘으면 앞의 64개만 남긴다.
+- `SetStateTree`, `SetStateTreeReference`와 표 함수는 값을 쓰지 못하면 그 오류를 돌려주고 아무것도 바꾸지 않는다. 값을 쓴 뒤 통지가 실패해도 성공이고, Warning을 남긴다.
+
+시험 `GameplayStateTree/Tests/StateTreeComponentEditTests.cpp`:
+
+| 시험 | 보는 것 |
+|---|---|
+| `StateTreeComponentEdit_EveryEditFieldHasASetter` | 두 컴포넌트의 `Edit` 필드가 모두 setter와 통지를 갖는다. `startLogicAutomatically`만 `Apply`가 없다 |
+| `StateTreeComponentEdit_ReloadsTheTree` | 도는 동안의 거부, 편집 뒤의 다시 로드, 도는 동안의 undo와 다음 시작 |
+| `StateTreeComponentEdit_StartsWithTheEditedTree` | 편집 효과 전의 시작이 새 에셋을 기다린다 |
+| `StateTreeComponentEdit_KeepsATreeFromCode` | 에셋을 비운 편집과 undo, 코드가 둔 tree, 빈 참조를 준 실행 중 API |
+| `StateTreeComponentEdit_StartsAfterTheNotification` | 바꾸기의 알림 안에서 부른 시작과 바꾸기 |
+| `StateTreeComponentEdit_ReloadsTheOverrides` | 도는 동안의 표 편집과 undo, 편집에 이은 실행 중 API |
+| `StateTreeComponentEdit_DropsOverridesOverTheLimit` | 64개를 넘긴 편집 |

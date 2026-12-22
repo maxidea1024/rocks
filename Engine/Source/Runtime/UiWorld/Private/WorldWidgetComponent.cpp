@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <UiWorld/WorldWidgetComponent.generated.h>
 #include <UiWorld/UiWorld.module.generated.h>
 #include <UiWidget/Core/UserWidget.generated.h>
@@ -8,6 +9,15 @@ namespace rocks::ui {
 Result<void> RegisterUiWorldTypes(ModuleRegistration& registration) noexcept {
     return generated::UiWorld::RegisterModuleTypes(registration);
 }
+
+namespace {
+
+#if ROCKS_WITH_EDITOR_DATA
+// 편집한 창 크기의 상한이다(픽셀 — GPU 텍스처 한 변의 상한).
+constexpr float MaxDrawSize = 16384.0f;
+#endif
+
+} // namespace
 
 WorldWidgetComponent::WorldWidgetComponent(Allocator& allocator) noexcept
     : SceneComponent(allocator), window_(allocator) {
@@ -64,8 +74,7 @@ Result<void> WorldWidgetComponent::SetDrawSize(Vec2 pixels) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    drawSize_ = pixels;
-    return Result<void>::Success();
+    return AssignDrawSize(pixels);
 }
 
 Result<void> WorldWidgetComponent::SetPivot(Vec2 pivot) noexcept {
@@ -73,8 +82,7 @@ Result<void> WorldWidgetComponent::SetPivot(Vec2 pivot) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    pivot_ = pivot;
-    return Result<void>::Success();
+    return AssignPivot(pivot);
 }
 
 void WorldWidgetComponent::DetachLayer() noexcept {
@@ -87,15 +95,49 @@ void WorldWidgetComponent::DetachLayer() noexcept {
 
 void WorldWidgetComponent::SetScreenSpace(bool enabled, uint32 playerId) noexcept {
     if (IsScreenSpace() != enabled || playerId_ != playerId) {
-        DetachLayer();
-        window_.SetRoot({});
-        space_ = enabled ? WidgetSpace::Screen : WidgetSpace::World;
-        playerId_ = playerId;
-        if (!enabled && root_) {
-            window_.SetRoot(root_);
-        }
+        ChangeFieldNow(EditEffect::Rebuild, &WorldWidgetComponent::AssignSpace,
+                       enabled ? WidgetSpace::Screen : WidgetSpace::World);
+        ChangeFieldNow(EditEffect::Rebuild, &WorldWidgetComponent::AssignPlayerId, playerId);
+        RefreshLayer();
     }
 }
+
+void WorldWidgetComponent::RefreshLayer() noexcept {
+    DetachLayer();
+    window_.SetRoot({});
+    if (!IsScreenSpace() && root_) {
+        window_.SetRoot(root_);
+    }
+}
+
+void WorldWidgetComponent::OnLayerFieldAssigned() noexcept {
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void WorldWidgetComponent::ApplyEditEffects(uint8 effects) noexcept {
+    SceneComponent::ApplyEditEffects(effects);
+    if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0) {
+        RefreshLayer();
+    }
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> WorldWidgetComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<WorldWidgetComponent>;
+    if (field == Type::NotifyId<&WorldWidgetComponent::drawSize_>()) {
+        // 창 크기는 1 이상인 정수 픽셀이다.
+        return AssignDrawSize(Vec2(math::Clamp(math::Floor(drawSize_.x), 1.0f, MaxDrawSize),
+                                   math::Clamp(math::Floor(drawSize_.y), 1.0f, MaxDrawSize)));
+    }
+
+    if (field == Type::NotifyId<&WorldWidgetComponent::pivot_>()) {
+        return AssignPivot(
+            Vec2(math::Clamp(pivot_.x, 0.0f, 1.0f), math::Clamp(pivot_.y, 0.0f, 1.0f)));
+    }
+
+    return SceneComponent::SettleEditedField(field);
+}
+#endif
 
 Result<void> WorldWidgetComponent::EnsureRoot() noexcept {
     if (!IsEnabled() || !HasWorld() || widget_.Handle().IsNull()) {

@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Gameplay/Ai/CrowdFollowingComponent.generated.h>
@@ -100,16 +101,15 @@ void CrowdFollowingComponent::Initialize() noexcept {
     // subsystem은 BeginPlay 전에 초기화된다(차이 14).
     PathFollowingComponent::Initialize();
     crowdInitialized_ = true;
-    if (simulationState_ != CrowdSimulationState::Disabled) {
-        RegisterCrowdAgent();
-    }
+    RefreshCrowdRegistration();
 }
 
 void CrowdFollowingComponent::Cleanup() noexcept {
-    // UE Cleanup(CFC:493). 필드(원하는 상태)는 그대로다(차이 22).
-    PathFollowingComponent::Cleanup();
+    // UE Cleanup(CFC:493). 필드(원하는 상태)는 그대로다(차이 22). 기반의 Cleanup이 부르는 Reset이
+    // 등록을 다시 맞추지 않게 먼저 뺀다.
     UnregisterCrowdAgent();
     crowdInitialized_ = false;
+    PathFollowingComponent::Cleanup();
 }
 
 NavCrowd* CrowdFollowingComponent::CurrentCrowd() const noexcept {
@@ -182,17 +182,16 @@ bool CrowdFollowingComponent::IsCrowdHookIgnored() const noexcept {
 }
 
 CrowdSimulationState CrowdFollowingComponent::EffectiveSimulationState() const noexcept {
-    if (simulationState_ == CrowdSimulationState::Disabled || !IsCrowdRegistered() ||
-        crowdRejected_) {
+    if (crowdState_ == CrowdSimulationState::Disabled || !IsCrowdRegistered() || crowdRejected_) {
         return CrowdSimulationState::Disabled;
     }
 
-    return simulationState_;
+    return crowdState_;
 }
 
 Result<void> CrowdFollowingComponent::SetCrowdSimulationState(CrowdSimulationState state) noexcept {
     // UE SetCrowdSimulationState(CFC:423).
-    if (state == simulationState_) {
+    if (state == simulationState_ && (!crowdInitialized_ || state == crowdState_)) {
         return Result<void>::Success();
     }
 
@@ -200,23 +199,43 @@ Result<void> CrowdFollowingComponent::SetCrowdSimulationState(CrowdSimulationSta
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    const bool wasRegistered = IsCrowdRegistered();
-    simulationState_ = state;
+    ChangeFieldNow(EditEffect::Rebuild, &CrowdFollowingComponent::AssignSimulationState, state);
+    RefreshCrowdRegistration();
+    return Result<void>::Success();
+}
+
+void CrowdFollowingComponent::RefreshCrowdRegistration() noexcept {
     if (!crowdInitialized_) {
-        return Result<void>::Success();
+        return;
     }
 
-    const bool needsRegistration = state != CrowdSimulationState::Disabled;
-    if (needsRegistration && !wasRegistered) {
+    crowdState_ = simulationState_;
+    const bool registered = IsCrowdRegistered();
+    const bool needsRegistration = crowdState_ != CrowdSimulationState::Disabled;
+    if (needsRegistration && !registered) {
         RegisterCrowdAgent();
-    } else if (!needsRegistration && wasRegistered) {
+    } else if (!needsRegistration && registered) {
         UnregisterCrowdAgent();
     } else if (needsRegistration) {
         // Enabled ↔ ObstacleOnly — 매개변수(갱신 표지)만 바뀐다.
         UpdateCrowdAgentParams();
     }
+}
 
-    return Result<void>::Success();
+void CrowdFollowingComponent::ApplyEditEffects(uint8 effects) noexcept {
+    PathFollowingComponent::ApplyEditEffects(effects);
+    if ((effects & EditEffectBit(EditEffect::Rebuild)) == 0) {
+        return;
+    }
+
+    if (crowdInitialized_ && Status() != PathFollowingStatus::Idle) {
+        // 움직이는 동안에는 등록을 바꾸지 않는다. undo로 바뀐 상태는 이동이 끝나면 Reset이
+        // 넣는다(편집은 CanEditField가 막는다).
+        UpdateCrowdAgentParams();
+        return;
+    }
+
+    RefreshCrowdRegistration();
 }
 
 void CrowdFollowingComponent::UpdateCrowdAgentParams() const noexcept {
@@ -232,86 +251,79 @@ void CrowdFollowingComponent::UpdateCrowdAgentParams() const noexcept {
 
 // --- 설정 ---
 
-void CrowdFollowingComponent::ApplyCrowdSetting(bool& field, bool value,
-                                                bool updateAgent) noexcept {
-    // UE SetCrowd…(CFC:93–170): 바뀔 때만 값을 넣고 updateAgent면 crowd 매개변수를 다시 읽힌다.
-    if (field != value) {
-        field = value;
-        if (updateAgent) {
-            UpdateCrowdAgentParams();
-        }
-    }
-}
-
-Result<void> CrowdFollowingComponent::ApplyCrowdSetting(float& field, float value,
-                                                        bool updateAgent) noexcept {
+Result<void> CrowdFollowingComponent::ApplyCrowdSetting(
+    Result<void> (CrowdFollowingComponent::*assign)(float) noexcept, float current, float value,
+    bool updateAgent) noexcept {
     // UE는 검사하지 않는다(차이 16 — 잘못된 값이 crowd 등록 거부로 늦게 드러난다).
     if (!CrowdFollowingFiniteNonNegative(value)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (field != value) {
-        field = value;
-        if (updateAgent) {
-            UpdateCrowdAgentParams();
-        }
-    }
-
+    ApplyCrowdSetting<float>(assign, current, value, updateAgent);
     return Result<void>::Success();
 }
 
+void CrowdFollowingComponent::OnCrowdFieldAssigned() noexcept {
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
 void CrowdFollowingComponent::SetCrowdAnticipateTurns(bool enable, bool updateAgent) noexcept {
-    ApplyCrowdSetting(anticipateTurns_, enable, updateAgent);
+    ApplyCrowdSetting(&CrowdFollowingComponent::AssignAnticipateTurns, anticipateTurns_, enable,
+                      updateAgent);
 }
 
 void CrowdFollowingComponent::SetCrowdObstacleAvoidance(bool enable, bool updateAgent) noexcept {
-    ApplyCrowdSetting(obstacleAvoidance_, enable, updateAgent);
+    ApplyCrowdSetting(&CrowdFollowingComponent::AssignObstacleAvoidance, obstacleAvoidance_, enable,
+                      updateAgent);
 }
 
 void CrowdFollowingComponent::SetCrowdSeparation(bool enable, bool updateAgent) noexcept {
-    ApplyCrowdSetting(separation_, enable, updateAgent);
+    ApplyCrowdSetting(&CrowdFollowingComponent::AssignSeparation, separation_, enable, updateAgent);
 }
 
 void CrowdFollowingComponent::SetCrowdOptimizeVisibility(bool enable, bool updateAgent) noexcept {
-    ApplyCrowdSetting(optimizeVisibility_, enable, updateAgent);
+    ApplyCrowdSetting(&CrowdFollowingComponent::AssignOptimizeVisibility, optimizeVisibility_,
+                      enable, updateAgent);
 }
 
 void CrowdFollowingComponent::SetCrowdOptimizeTopology(bool enable, bool updateAgent) noexcept {
-    ApplyCrowdSetting(optimizeTopology_, enable, updateAgent);
+    ApplyCrowdSetting(&CrowdFollowingComponent::AssignOptimizeTopology, optimizeTopology_, enable,
+                      updateAgent);
 }
 
 void CrowdFollowingComponent::SetCrowdSlowdownAtGoal(bool enable, bool updateAgent) noexcept {
-    ApplyCrowdSetting(slowdownAtGoal_, enable, updateAgent);
+    ApplyCrowdSetting(&CrowdFollowingComponent::AssignSlowdownAtGoal, slowdownAtGoal_, enable,
+                      updateAgent);
 }
 
 void CrowdFollowingComponent::SetCrowdAvoidanceQuality(NavCrowdAvoidanceQuality quality,
                                                        bool updateAgent) noexcept {
-    if (avoidanceQuality_ != quality) {
-        avoidanceQuality_ = quality;
-        if (updateAgent) {
-            UpdateCrowdAgentParams();
-        }
-    }
+    ApplyCrowdSetting(&CrowdFollowingComponent::AssignAvoidanceQuality, avoidanceQuality_, quality,
+                      updateAgent);
 }
 
 Result<void> CrowdFollowingComponent::SetCrowdSeparationWeight(float weight,
                                                                bool updateAgent) noexcept {
-    return ApplyCrowdSetting(separationWeight_, weight, updateAgent);
+    return ApplyCrowdSetting(&CrowdFollowingComponent::AssignSeparationWeight, separationWeight_,
+                             weight, updateAgent);
 }
 
 Result<void> CrowdFollowingComponent::SetCrowdCollisionQueryRange(float range,
                                                                   bool updateAgent) noexcept {
-    return ApplyCrowdSetting(collisionQueryRange_, range, updateAgent);
+    return ApplyCrowdSetting(&CrowdFollowingComponent::AssignCollisionQueryRange,
+                             collisionQueryRange_, range, updateAgent);
 }
 
 Result<void> CrowdFollowingComponent::SetCrowdPathOptimizationRange(float range,
                                                                     bool updateAgent) noexcept {
-    return ApplyCrowdSetting(pathOptimizationRange_, range, updateAgent);
+    return ApplyCrowdSetting(&CrowdFollowingComponent::AssignPathOptimizationRange,
+                             pathOptimizationRange_, range, updateAgent);
 }
 
 Result<void> CrowdFollowingComponent::SetCrowdAvoidanceRangeMultiplier(float multiplier,
                                                                        bool updateAgent) noexcept {
-    return ApplyCrowdSetting(avoidanceRangeMultiplier_, multiplier, updateAgent);
+    return ApplyCrowdSetting(&CrowdFollowingComponent::AssignAvoidanceRangeMultiplier,
+                             avoidanceRangeMultiplier_, multiplier, updateAgent);
 }
 
 void CrowdFollowingComponent::SetAvoidanceGroup(uint32 groupFlags, bool updateAgent) noexcept {
@@ -465,10 +477,10 @@ float CrowdFollowingComponent::CrowdMaxSpeed() const noexcept {
 }
 
 NavCrowdAgentParams CrowdFollowingComponent::CrowdParams() const noexcept {
-    // UE UCrowdManager::GetAgentParams(CrowdManager.cpp:749–767). 원하는 상태로 만든다(등록된
-    // agent만 읽힌다).
+    // UE UCrowdManager::GetAgentParams(CrowdManager.cpp:749–767). 등록 전이면 원하는 상태로 만든다.
+    const CrowdSimulationState state = IsCrowdRegistered() ? crowdState_ : simulationState_;
     NavCrowdAgentParams params;
-    params.simulation = simulationState_ == CrowdSimulationState::ObstacleOnly
+    params.simulation = state == CrowdSimulationState::ObstacleOnly
                             ? NavCrowdSimulation::ObstacleOnly
                             : NavCrowdSimulation::Enabled;
     params.avoidanceQuality = avoidanceQuality_;
@@ -476,7 +488,7 @@ NavCrowdAgentParams CrowdFollowingComponent::CrowdParams() const noexcept {
     params.pathOptimizationRange = pathOptimizationRange_;
     params.separationWeight = separationWeight_;
     params.avoidanceRangeMultiplier = avoidanceRangeMultiplier_;
-    if (simulationState_ == CrowdSimulationState::Enabled) {
+    if (state == CrowdSimulationState::Enabled) {
         // 조향 넷은 멈춤이면 뺀다(UE Is…Active). 가시 최적화·목표 감속은 멈춤과 무관하다.
         const bool steering = !suspendCrowdSteering_;
         NavCrowdUpdateFlags flags = NavCrowdUpdateFlags::None;
@@ -751,7 +763,8 @@ bool CrowdFollowingComponent::IsFollowingNavLink() const noexcept {
 void CrowdFollowingComponent::OnPathfindingQuery(NavPathQuery& query) noexcept {
     // UE OnPathfindingQuery(CFC:650) — 점 최적화가 조각 나누기를 방해한다.
     PathFollowingComponent::OnPathfindingQuery(query);
-    if (IsCrowdSimulationEnabled()) {
+    // 이동이 시작될 때 crowd에서 빠질 상태면 점 최적화가 필요하다(점만 따라 걷는다).
+    if (IsCrowdSimulationEnabled() && simulationState_ == CrowdSimulationState::Enabled) {
         query.skipStringPulling = true;
     }
 }
@@ -817,6 +830,10 @@ void CrowdFollowingComponent::Reset() noexcept {
     checkMovementAngle_ = false;
     updateDirectMoveVelocity_ = false;
     traversingLink_ = false;
+    // 움직이는 동안 undo로 바뀐 상태를 이제 넣는다.
+    if (simulationState_ != crowdState_) {
+        RefreshCrowdRegistration();
+    }
 }
 
 int64 CrowdFollowingComponent::DetermineStartingPathPoint(
@@ -1127,5 +1144,38 @@ Optional<Vec3d> CrowdFollowingComponent::MoveFocus(bool allowStrafe) const noexc
                                               : CrowdFollowingSafeNormal2D(crowdMoveDirection_);
     return pose.Value().location + forward * MoveFocusDistance;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+bool CrowdFollowingComponent::CanEditField(const EditQuery& query) const noexcept {
+    using Type = GeneratedType<CrowdFollowingComponent>;
+    if (query.memberField == Type::NotifyId<&CrowdFollowingComponent::simulationState_>() &&
+        Status() != PathFollowingStatus::Idle) {
+        return false;
+    }
+
+    return PathFollowingComponent::CanEditField(query);
+}
+
+Result<void> CrowdFollowingComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<CrowdFollowingComponent>;
+    if (field == Type::NotifyId<&CrowdFollowingComponent::separationWeight_>()) {
+        return AssignSeparationWeight(math::Max(separationWeight_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&CrowdFollowingComponent::collisionQueryRange_>()) {
+        return AssignCollisionQueryRange(math::Max(collisionQueryRange_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&CrowdFollowingComponent::pathOptimizationRange_>()) {
+        return AssignPathOptimizationRange(math::Max(pathOptimizationRange_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&CrowdFollowingComponent::avoidanceRangeMultiplier_>()) {
+        return AssignAvoidanceRangeMultiplier(math::Max(avoidanceRangeMultiplier_, 0.0f));
+    }
+
+    return PathFollowingComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

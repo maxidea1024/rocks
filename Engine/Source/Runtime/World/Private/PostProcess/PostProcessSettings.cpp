@@ -72,4 +72,33 @@ bool IsValidPostProcessSettings(const PostProcessSettings& s) noexcept {
            AtLeast(s.motionBlurPerObjectSize, 0.0f);
 }
 
+void ClampPostProcessSettings(PostProcessSettings& s) noexcept {
+    s.bloomIntensity = math::Max(s.bloomIntensity, 0.0f);
+    s.bloomThreshold = math::Max(s.bloomThreshold, PostProcessMinBloomThreshold);
+    s.bloomSizeScale = math::Max(s.bloomSizeScale, 0.0f);
+    s.autoExposureMinBrightness =
+        math::Max(s.autoExposureMinBrightness, PostProcessMinExposureBrightness);
+    s.autoExposureMaxBrightness =
+        math::Max(s.autoExposureMaxBrightness, PostProcessMinExposureBrightness);
+    s.autoExposureSpeedUp = math::Max(s.autoExposureSpeedUp, PostProcessMinExposureSpeed);
+    s.autoExposureSpeedDown = math::Max(s.autoExposureSpeedDown, PostProcessMinExposureSpeed);
+    s.autoExposureLowPercent = math::Clamp(s.autoExposureLowPercent, 0.0f, PostProcessMaxPercent);
+    s.autoExposureHighPercent = math::Clamp(s.autoExposureHighPercent, 0.0f, PostProcessMaxPercent);
+    s.cameraShutterSpeed =
+        math::Clamp(s.cameraShutterSpeed, PostProcessMinShutterSpeed, PostProcessMaxShutterSpeed);
+    s.cameraIso = math::Max(s.cameraIso, PostProcessMinCameraIso);
+    s.ambientOcclusionIntensity = math::Clamp(s.ambientOcclusionIntensity, 0.0f, 1.0f);
+    s.ambientOcclusionRadius =
+        math::Max(s.ambientOcclusionRadius, PostProcessMinAmbientOcclusionRadius);
+    s.depthOfFieldFocalDistance = math::Max(s.depthOfFieldFocalDistance, 0.0f);
+    s.depthOfFieldFstop =
+        math::Clamp(s.depthOfFieldFstop, PostProcessMinFstop, PostProcessMaxFstop);
+    s.depthOfFieldSensorWidth = math::Max(s.depthOfFieldSensorWidth, PostProcessMinSensorWidth);
+    s.motionBlurAmount = math::Clamp(s.motionBlurAmount, 0.0f, 1.0f);
+    s.motionBlurMax = math::Clamp(s.motionBlurMax, 0.0f, PostProcessMaxMotionBlurPercent);
+    s.motionBlurTargetFps =
+        math::Clamp(s.motionBlurTargetFps, 0, PostProcessMaxMotionBlurTargetFps);
+    s.motionBlurPerObjectSize = math::Max(s.motionBlurPerObjectSize, 0.0f);
+}
+
 } // namespace rocks

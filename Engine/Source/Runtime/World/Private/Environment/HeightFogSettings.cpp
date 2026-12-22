@@ -55,4 +55,27 @@ bool IsValidHeightFogSettings(const HeightFogSettings& s) noexcept {
            math::IsFinite(s.volumetricFogStaticLightingScatteringIntensity);
 }
 
+void ClampHeightFogSettings(HeightFogSettings& s) noexcept {
+    s.fogDensity = math::Clamp(s.fogDensity, 0.0f, FogMaxDensity);
+    s.fogHeightFalloff = math::Clamp(s.fogHeightFalloff, 0.0f, FogMaxHeightFalloff);
+    s.secondFogData.fogDensity = math::Clamp(s.secondFogData.fogDensity, 0.0f, FogMaxDensity);
+    s.secondFogData.fogHeightFalloff =
+        math::Clamp(s.secondFogData.fogHeightFalloff, 0.0f, FogMaxHeightFalloff);
+    s.skyLightCaptureAffectsHeightFogStrength =
+        math::Max(s.skyLightCaptureAffectsHeightFogStrength, 0.0f);
+    s.skyLightCaptureAffectsHeightFogRoughness =
+        math::Clamp(s.skyLightCaptureAffectsHeightFogRoughness, 0.0f, 1.0f);
+    s.inscatteringColorCubemapAngle =
+        math::Clamp(s.inscatteringColorCubemapAngle, 0.0f, FogMaxCubemapAngleDegrees);
+    s.fullyDirectionalInscatteringColorDistance =
+        math::Clamp(s.fullyDirectionalInscatteringColorDistance, 0.0f, FogWorldMax);
+    s.nonDirectionalInscatteringColorDistance =
+        math::Clamp(s.nonDirectionalInscatteringColorDistance, 0.0f,
+                    s.fullyDirectionalInscatteringColorDistance);
+    s.fogMaxOpacity = math::Clamp(s.fogMaxOpacity, 0.0f, 1.0f);
+    s.startDistance = math::Clamp(s.startDistance, 0.0f, FogWorldMax);
+    s.endDistance = math::Clamp(s.endDistance, 0.0f, FogFarDistanceScale * FogWorldMax);
+    s.fogCutoffDistance = math::Clamp(s.fogCutoffDistance, 0.0f, FogFarDistanceScale * FogWorldMax);
+}
+
 } // namespace rocks

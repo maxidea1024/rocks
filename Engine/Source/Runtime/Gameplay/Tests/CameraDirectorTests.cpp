@@ -1754,7 +1754,9 @@ TEST(CameraDirector_ShakeSourceLifetime) {
     const ObjectHandle emptySource = AddShakeSource(world, fixture.SpawnMarker(0.0));
     REQUIRE(!autoSource.IsNull() && !emptySource.IsNull());
     CHECK(WithSource(world, autoSource, [&](CameraShakeSourceComponent& shake) noexcept {
-        MakeWaveShake(shake.CameraShake(), 1.0, 0.0);
+        CameraShakeDefinition wave(world.Objects().ObjectAllocator());
+        MakeWaveShake(wave, 1.0, 0.0);
+        CHECK(shake.SetCameraShake(wave));
         CHECK(shake.SetOuterAttenuationRadius(0.0));
         shake.SetAutoStart(true);
     }));

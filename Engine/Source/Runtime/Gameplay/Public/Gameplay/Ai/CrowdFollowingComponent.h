@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Gameplay/Ai/CrowdSimulationState.h>
 #include <Gameplay/Ai/PathFollowingComponent.h>
 #include <World/Navigation/INavCrowdAgent.h>
@@ -83,8 +84,9 @@ public:
         return simulationState_;
     }
 
-    // 실효 상태다: 원하는 상태가 Disabled이거나 crowd에 들지 못했으면(등록 전·crowd 없음·거부)
-    // Disabled, 아니면 원하는 상태다.
+    // 실효 상태다: crowd에 넣은 상태가 Disabled이거나 crowd에 들지 못했으면(등록 전·crowd 없음·
+    // 거부) Disabled, 아니면 넣은 상태다. 움직이는 동안 undo로 바뀐 원하는 상태는 이동이 끝나야
+    // 들어간다.
     CrowdSimulationState EffectiveSimulationState() const noexcept;
 
     // 실효 상태가 Enabled인지다(UE IsCrowdSimulationEnabled).
@@ -124,11 +126,11 @@ public:
                                                   bool updateAgent = true) noexcept;
     // 떨어지는 중에도 crowd 속도를 넣는지·속도 방향으로 도는지다(crowd 매개변수가 아니다).
     void SetCrowdAffectFallingVelocity(bool enable) noexcept {
-        affectFallingVelocity_ = enable;
+        ChangeField(&CrowdFollowingComponent::AssignAffectFallingVelocity, enable);
     }
 
     void SetCrowdRotateToVelocity(bool enable) noexcept {
-        rotateToVelocity_ = enable;
+        ChangeField(&CrowdFollowingComponent::AssignRotateToVelocity, enable);
     }
 
     // 회피 그룹 bit를 연결한 이동의 IRvoAvoidance에 넘긴다(UE SetAvoidanceGroup — 이동이
@@ -185,7 +187,7 @@ public:
     }
 
     void SetCrowdReplanOnResume(bool replan) noexcept {
-        replanOnResume_ = replan;
+        ChangeField(&CrowdFollowingComponent::AssignReplanOnResume, replan);
     }
 
     float CrowdSeparationWeight() const noexcept {
@@ -301,11 +303,36 @@ protected:
 
     void OnUnregister() noexcept override;
 
+    // 편집한 상태와 설정을 crowd에 넣는다.
+    void ApplyEditEffects(uint8 effects) noexcept override;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 움직이는 동안에는 crowd 상태를 바꿀 수 없다(실행 중 API와 같다).
+    bool CanEditField(const EditQuery& query) const noexcept override;
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
     // 설정 필드를 바꾸고 updateAgent면 crowd 매개변수를 다시 읽힌다(같으면 아무것도). 수치는
     // 비유한·음수면 InvalidArgument(값 그대로)다.
-    void ApplyCrowdSetting(bool& field, bool value, bool updateAgent) noexcept;
-    Result<void> ApplyCrowdSetting(float& field, float value, bool updateAgent) noexcept;
+    template <typename Value>
+    void ApplyCrowdSetting(Result<void> (CrowdFollowingComponent::*assign)(Value) noexcept,
+                           Value current, Value value, bool updateAgent) noexcept {
+        // UE SetCrowd…(CFC:93–170): 바뀔 때만 값을 넣고 updateAgent면 crowd 매개변수를 다시 읽힌다.
+        if (current != value) {
+            ChangeFieldNow(EditEffect::Rebuild, assign, value);
+            if (updateAgent) {
+                UpdateCrowdAgentParams();
+            }
+        }
+    }
+
+    Result<void> ApplyCrowdSetting(Result<void> (CrowdFollowingComponent::*assign)(float) noexcept,
+                                   float current, float value, bool updateAgent) noexcept;
+    // crowd가 읽는 필드의 Apply다. 등록과 매개변수 읽기는 crowd를 부르므로 미룬다.
+    void OnCrowdFieldAssigned() noexcept;
+    // 원하는 상태에 맞게 등록하거나 빼고, 등록이 그대로면 매개변수를 다시 읽힌다.
+    void RefreshCrowdRegistration() noexcept;
     // 파괴 요청 뒤라 crowd hook을 무시하는지다.
     bool IsCrowdHookIgnored() const noexcept;
     // crowd에 등록한다(실패·거부는 실효 Disabled와 Warning).
@@ -336,6 +363,8 @@ private:
     ROCKS_NATIVE() bool crowdRejected_ = false;
     // Initialize ~ Cleanup(SetCrowdSimulationState가 등록을 바꿀지 정한다).
     ROCKS_NATIVE() bool crowdInitialized_ = false;
+    // crowd에 넣은 상태다. 움직이는 동안의 undo는 이동이 끝날 때까지 simulationState만 바꾼다.
+    ROCKS_NATIVE() CrowdSimulationState crowdState_ = CrowdSimulationState::Enabled;
     ROCKS_NATIVE() bool crowdUnavailableWarned_ = false;
     ROCKS_NATIVE() bool uninitializedMoveWarned_ = false;
     // 진행 중 이동이 거부됐다 — 다음 경로 추종 Tick이 끝낸다.
@@ -350,51 +379,72 @@ private:
     ROCKS_NATIVE() int64 lastPathPolyIndex_ = 0;
     ROCKS_NATIVE() Vec3d crowdMoveDirection_;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "simulationState", Edit, Category = "Crowd",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCrowdFieldAssigned", Name = "simulationState", Edit,
+                   Category = "Crowd",
                    Help = "Desired crowd simulation state (applied by Initialize).")
     CrowdSimulationState simulationState_ = CrowdSimulationState::Enabled;
-    ROCKS_PROPERTY(ReadOnly, Name = "affectFallingVelocity", Edit, Category = "Crowd",
+    ROCKS_SETTER(AssignSimulationState, simulationState_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "affectFallingVelocity", Edit, Category = "Crowd",
                    Help = "Apply crowd velocity while the movement is falling.")
     bool affectFallingVelocity_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "rotateToVelocity", Edit, Category = "Crowd",
+    ROCKS_SETTER(AssignAffectFallingVelocity, affectFallingVelocity_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "rotateToVelocity", Edit, Category = "Crowd",
                    Help = "Face the crowd velocity instead of the path direction.")
     bool rotateToVelocity_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "replanOnResume", Edit, Category = "Crowd",
+    ROCKS_SETTER(AssignRotateToVelocity, rotateToVelocity_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "replanOnResume", Edit, Category = "Crowd",
                    Help = "Replan the crowd path when resuming after moving during a pause.")
     bool replanOnResume_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "anticipateTurns", Edit, Category = "Crowd",
-                   Help = "Start turning before path corners.")
+    ROCKS_SETTER(AssignReplanOnResume, replanOnResume_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCrowdFieldAssigned", Name = "anticipateTurns", Edit,
+                   Category = "Crowd", Help = "Start turning before path corners.")
     bool anticipateTurns_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "obstacleAvoidance", Edit, Category = "Crowd",
+    ROCKS_SETTER(AssignAnticipateTurns, anticipateTurns_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCrowdFieldAssigned", Name = "obstacleAvoidance",
+                   Edit, Category = "Crowd",
                    Help = "Avoid other agents and walls by velocity sampling.")
     bool obstacleAvoidance_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "separation", Edit, Category = "Crowd",
-                   Help = "Keep distance from nearby agents.")
+    ROCKS_SETTER(AssignObstacleAvoidance, obstacleAvoidance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCrowdFieldAssigned", Name = "separation", Edit,
+                   Category = "Crowd", Help = "Keep distance from nearby agents.")
     bool separation_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "optimizeVisibility", Edit, Category = "Crowd",
+    ROCKS_SETTER(AssignSeparation, separation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCrowdFieldAssigned", Name = "optimizeVisibility",
+                   Edit, Category = "Crowd",
                    Help = "Shorten the path corridor to visible polygons.")
     bool optimizeVisibility_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "optimizeTopology", Edit, Category = "Crowd",
+    ROCKS_SETTER(AssignOptimizeVisibility, optimizeVisibility_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCrowdFieldAssigned", Name = "optimizeTopology",
+                   Edit, Category = "Crowd",
                    Help = "Refine the path corridor with short local searches.")
     bool optimizeTopology_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "slowdownAtGoal", Edit, Category = "Crowd",
-                   Help = "Slow down when approaching the goal.")
+    ROCKS_SETTER(AssignOptimizeTopology, optimizeTopology_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCrowdFieldAssigned", Name = "slowdownAtGoal", Edit,
+                   Category = "Crowd", Help = "Slow down when approaching the goal.")
     bool slowdownAtGoal_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "separationWeight", Edit, Category = "Crowd",
-                   Help = "Weight of the separation steering.")
+    ROCKS_SETTER(AssignSlowdownAtGoal, slowdownAtGoal_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCrowdFieldAssigned", Name = "separationWeight",
+                   Edit, Category = "Crowd", Help = "Weight of the separation steering.")
     float separationWeight_ = NavCrowdFollowerDefaults::SeparationWeight;
-    ROCKS_PROPERTY(ReadOnly, Name = "collisionQueryRange", Edit, Category = "Crowd",
-                   Help = "Radius (cm) that gathers neighbors and walls.")
+    ROCKS_SETTER(AssignSeparationWeight, separationWeight_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCrowdFieldAssigned", Name = "collisionQueryRange",
+                   Edit, Category = "Crowd", Help = "Radius (cm) that gathers neighbors and walls.")
     float collisionQueryRange_ = NavCrowdFollowerDefaults::CollisionQueryRange;
-    ROCKS_PROPERTY(ReadOnly, Name = "pathOptimizationRange", Edit, Category = "Crowd",
+    ROCKS_SETTER(AssignCollisionQueryRange, collisionQueryRange_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCrowdFieldAssigned", Name = "pathOptimizationRange",
+                   Edit, Category = "Crowd",
                    Help = "Distance (cm) of the visibility path optimization.")
     float pathOptimizationRange_ = NavCrowdFollowerDefaults::PathOptimizationRange;
-    ROCKS_PROPERTY(ReadOnly, Name = "avoidanceQuality", Edit, Category = "Crowd",
-                   Help = "Avoidance sampling configuration.")
+    ROCKS_SETTER(AssignPathOptimizationRange, pathOptimizationRange_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCrowdFieldAssigned", Name = "avoidanceQuality",
+                   Edit, Category = "Crowd", Help = "Avoidance sampling configuration.")
     NavCrowdAvoidanceQuality avoidanceQuality_ = NavCrowdFollowerDefaults::AvoidanceQuality;
-    ROCKS_PROPERTY(ReadOnly, Name = "avoidanceRangeMultiplier", Edit, Category = "Crowd",
+    ROCKS_SETTER(AssignAvoidanceQuality, avoidanceQuality_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCrowdFieldAssigned",
+                   Name = "avoidanceRangeMultiplier", Edit, Category = "Crowd",
                    Help = "Multiplier of the avoidance sampling range.")
     float avoidanceRangeMultiplier_ = NavCrowdFollowerDefaults::AvoidanceRangeMultiplier;
+    ROCKS_SETTER(AssignAvoidanceRangeMultiplier, avoidanceRangeMultiplier_)
 };
 
 } // namespace rocks

@@ -132,4 +132,8 @@ struct HeightFogSettings {
 // UE clamp 범위 안인지다(27.3절 — 비유한 값은 거짓).
 ROCKS_WORLD_API bool IsValidHeightFogSettings(const HeightFogSettings& settings) noexcept;
 
+// 범위를 벗어난 유한 값을 가까운 끝으로 옮긴다(편집한 값에 쓴다 — UE PostEditChangeProperty·
+// ClampMin·ClampMax). 비유한 값과 enum은 그대로 둔다.
+ROCKS_WORLD_API void ClampHeightFogSettings(HeightFogSettings& settings) noexcept;
+
 } // namespace rocks

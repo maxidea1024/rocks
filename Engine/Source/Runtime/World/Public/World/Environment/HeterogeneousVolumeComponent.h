@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Transform.h>
 #include <Core/Result.h>
@@ -36,6 +37,8 @@ public:
     static constexpr float DefaultShadowStepFactor = 2.0f;
     static constexpr float DefaultShadowBiasFactor = 0.5f;
     static constexpr float DefaultLightingDownsampleFactor = 2.0f;
+    // 편집한 배율(step·shadow·bias·downsample)의 최소다(0보다 커야 한다).
+    static constexpr float MinEditedFactor = 0.01f;
 
     explicit HeterogeneousVolumeComponent(Allocator& allocator) noexcept;
 
@@ -196,70 +199,108 @@ protected:
     // local bounds다(UE CalcBounds — 해상도 ÷ 2를 FrameTransform으로 옮긴 상자).
     bool TryLocalBounds(ComponentBounds& bounds) const noexcept override;
 
+#if ROCKS_WITH_EDITOR_DATA
+    bool CanEditField(const EditQuery& query) const noexcept override;
+    Result<void> AddLinkedFields(Guid field, EditCompanions& out) const noexcept override;
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
     // 유한하고 minimum보다 크면(exclusive면 초과, 아니면 이상) 넣는다.
-    Result<void> AssignChecked(float& field, float value, float minimum, bool exclusive) noexcept;
+    void OnVolumeBoundsAssigned() noexcept;
+    // 정수 프레임이 바뀔 때만 값을 다시 보낸다(47.5g절 2).
+    void OnFrameAssigned() noexcept;
     // Frame을 넣고 정수 프레임이 바뀌었으면 렌더 값을 다시 보낸다(47.5g절 2).
-    void AssignFrame(float frame) noexcept;
+    void AdvanceFrame(float frame) noexcept;
 
     bool HasSparseVolumeTexture() const noexcept {
         return sparseVolumeTextureFrameCount_ != 0;
     }
 
-    ROCKS_PROPERTY(ReadOnly, Name = "volumeResolution", Edit, Category = "Volume",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnVolumeBoundsAssigned", Name = "volumeResolution",
+                   Edit, Category = "Volume",
                    Help = "Voxel resolution of the volume; one voxel is one unit.")
     IntVec3 volumeResolution_{DefaultVolumeResolution, DefaultVolumeResolution,
                               DefaultVolumeResolution};
-    ROCKS_PROPERTY(ReadOnly, Name = "frameTransform", Edit, Advanced, Category = "Animation",
+    ROCKS_SETTER(AssignVolumeResolution, volumeResolution_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnVolumeBoundsAssigned", Name = "frameTransform",
+                   Edit, Advanced, Category = "Animation",
                    Help = "Transform from the voxel grid to the component.")
     Transform frameTransform_;
-    ROCKS_PROPERTY(ReadOnly, Name = "frame", Edit, Category = "Animation",
+    ROCKS_SETTER(AssignFrameTransform, frameTransform_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnFrameAssigned", Name = "frame", Edit,
+                   Category = "Animation", EnableIf = "!playing",
                    Help = "Current frame of the sparse volume texture animation.")
     float frame_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "frameRate", Edit, Category = "Animation", Min = 0,
+    ROCKS_SETTER(AssignFrame, frame_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "frameRate",
+                   Edit, Category = "Animation", Min = 0,
                    Help = "Frames per second of the animation.")
     float frameRate_ = DefaultFrameRate;
-    ROCKS_PROPERTY(ReadOnly, Name = "startFrame", Edit, Category = "Animation",
+    ROCKS_SETTER(AssignFrameRate, frameRate_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "startFrame", Edit, Category = "Animation",
                    Help = "First frame of the animation.")
     float startFrame_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "endFrame", Edit, Category = "Animation",
+    ROCKS_SETTER(AssignStartFrame, startFrame_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "endFrame", Edit, Category = "Animation",
                    Help = "Last frame of the animation.")
     float endFrame_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "playing", Edit, Category = "Animation",
-                   Help = "Advance the animation every frame.")
+    ROCKS_SETTER(AssignEndFrame, endFrame_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "playing",
+                   Edit, Category = "Animation", Help = "Advance the animation every frame.")
     bool playing_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "looping", Edit, Category = "Animation",
+    ROCKS_SETTER(AssignPlaying, playing_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "looping",
+                   Edit, Category = "Animation",
                    Help = "Restart the animation after the last frame.")
     bool looping_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "streamingMipBias", Edit, Advanced,
+    ROCKS_SETTER(AssignLooping, looping_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "streamingMipBias", Edit, Advanced,
                    Category = "Sparse Volume Texture Streaming",
                    Help = "Bias added to the mip level the volume streams at.")
     float streamingMipBias_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "issueBlockingRequests", Edit,
+    ROCKS_SETTER(AssignStreamingMipBias, streamingMipBias_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "issueBlockingRequests", Edit,
                    Category = "Sparse Volume Texture Streaming",
                    Help = "Wait for the requested mip levels before rendering.")
     bool issueBlockingRequests_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "pivotAtCentroid", Edit, Category = "Volume",
+    ROCKS_SETTER(AssignIssueBlockingRequests, issueBlockingRequests_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnVolumeBoundsAssigned", Name = "pivotAtCentroid",
+                   Edit, Category = "Volume",
                    Help = "Center the volume on the component origin instead of a corner.")
     bool pivotAtCentroid_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "stepFactor", Edit, Category = "Lighting",
+    ROCKS_SETTER(AssignPivotAtCentroid, pivotAtCentroid_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "stepFactor",
+                   Edit, Category = "Lighting",
                    Help = "Scale of the ray march step relative to the voxel size.")
     float stepFactor_ = DefaultStepFactor;
-    ROCKS_PROPERTY(ReadOnly, Name = "shadowStepFactor", Edit, Category = "Lighting",
+    ROCKS_SETTER(AssignStepFactor, stepFactor_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "shadowStepFactor", Edit, Category = "Lighting",
                    Help = "Scale of the shadow ray march step relative to the voxel size.")
     float shadowStepFactor_ = DefaultShadowStepFactor;
-    ROCKS_PROPERTY(ReadOnly, Name = "shadowBiasFactor", Edit, Category = "Lighting",
+    ROCKS_SETTER(AssignShadowStepFactor, shadowStepFactor_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "shadowBiasFactor", Edit, Category = "Lighting",
                    Help = "Bias of shadow rays in lighting cache voxels.")
     float shadowBiasFactor_ = DefaultShadowBiasFactor;
-    ROCKS_PROPERTY(ReadOnly, Name = "lightingDownsampleFactor", Edit, Category = "Lighting",
+    ROCKS_SETTER(AssignShadowBiasFactor, shadowBiasFactor_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "lightingDownsampleFactor", Edit, Category = "Lighting",
                    Help = "Downsample factor of the lighting cache.")
     float lightingDownsampleFactor_ = DefaultLightingDownsampleFactor;
-    ROCKS_PROPERTY(ReadOnly, Name = "material", Edit, Category = "Materials",
-                   Help = "Volume material that defines the medium.")
+    ROCKS_SETTER(AssignLightingDownsampleFactor, lightingDownsampleFactor_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "material",
+                   Edit, Category = "Materials", Help = "Volume material that defines the medium.")
     SoftObjectRef<Object> material_;
+    ROCKS_SETTER(AssignMaterial, material_)
     // 렌더 장면 항목(RenderLightScene — generation 0이면 없음)이다.
     ROCKS_NATIVE() uint32 renderVolumeIndex_ = 0;
     ROCKS_NATIVE() uint32 renderVolumeGeneration_ = 0;
+    // 렌더러가 가진 정수 프레임이다.
+    ROCKS_NATIVE() int32 sentFrameIndex_ = 0;
     // 소비하는 SVT와 그 프레임 수다(UE PreviousSVT — 0이면 SVT 없음, 47.5g절 3).
     ROCKS_NATIVE() AssetId sparseVolumeTexture_;
     ROCKS_NATIVE() uint32 sparseVolumeTextureFrameCount_ = 0;

@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/VectorUtility.h>
@@ -306,8 +307,7 @@ Result<void> FloatingPawnMovement::SetMaxSpeed(double speed) noexcept {
         return InvalidMovementValue();
     }
 
-    maxSpeed_ = speed;
-    return Result<void>::Success();
+    return AssignMaxSpeed(speed);
 }
 
 Result<void> FloatingPawnMovement::SetAcceleration(double acceleration) noexcept {
@@ -315,8 +315,7 @@ Result<void> FloatingPawnMovement::SetAcceleration(double acceleration) noexcept
         return InvalidMovementValue();
     }
 
-    acceleration_ = acceleration;
-    return Result<void>::Success();
+    return AssignAcceleration(acceleration);
 }
 
 Result<void> FloatingPawnMovement::SetDeceleration(double deceleration) noexcept {
@@ -324,8 +323,7 @@ Result<void> FloatingPawnMovement::SetDeceleration(double deceleration) noexcept
         return InvalidMovementValue();
     }
 
-    deceleration_ = deceleration;
-    return Result<void>::Success();
+    return AssignDeceleration(deceleration);
 }
 
 Result<void> FloatingPawnMovement::SetTurningBoost(double boost) noexcept {
@@ -333,8 +331,7 @@ Result<void> FloatingPawnMovement::SetTurningBoost(double boost) noexcept {
         return InvalidMovementValue();
     }
 
-    turningBoost_ = boost;
-    return Result<void>::Success();
+    return AssignTurningBoost(boost);
 }
 
 Result<bool> FloatingPawnMovement::ResolvePenetration(const Vec3d& adjustment, const HitResult& hit,
@@ -487,5 +484,20 @@ void SpectatorPawnMovement::OnTick(const TickContext& context) noexcept {
     TickFloating(context,
                  ignoreTimeDilation_ ? context.unscaledDeltaSeconds : context.deltaSeconds);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> FloatingPawnMovement::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<FloatingPawnMovement>;
+    if (field == Type::NotifyId<&FloatingPawnMovement::maxSpeed_>()) {
+        return AssignMaxSpeed(math::Max(maxSpeed_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&FloatingPawnMovement::turningBoost_>()) {
+        return AssignTurningBoost(math::Max(turningBoost_, 0.0));
+    }
+
+    return PawnMovementComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

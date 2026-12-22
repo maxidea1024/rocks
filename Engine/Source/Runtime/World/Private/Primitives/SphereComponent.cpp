@@ -28,7 +28,7 @@ Result<void> SphereComponent::SetSphereRadius(float radius) noexcept {
     }
 
     if (sphereRadius_ != radius) {
-        ChangeFieldNow(EditEffect::Physics, &SphereComponent::AssignSphereRadius, radius);
+        ChangeFieldNow(EditEffect::Rebuild, &SphereComponent::AssignSphereRadius, radius);
         UpdateBodyGeometry();
     }
 

@@ -4,7 +4,7 @@
 
 ## 30. 메시 컴포넌트 데이터(D2b)
 
-설계일 2026-11-25. [24장](24-ComponentData.ko.md) 데이터 먼저 묶음에서 StaticMesh 에셋(MA2b — [메시·애니메이션 에셋](../MeshAnimationAssets/13-Stages.ko.md))을 기다리던 D2b다(24.3.1절, ERD39). 기준은 24.1절과 같다: UE 5.8 속성·기본값·단위·Mobility 규칙을 리플렉션 영속 필드로 넣고(`ROCKS_PROPERTY(ReadOnly)`, 변경은 setter), 순수 계산만 구현하고, 시스템(렌더 proxy RS1·충돌 CR16·메시 로드)은 붙이지 않는다. UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8.4).
+설계일 2026-11-25. [24장](24-ComponentData/README.ko.md) 데이터 먼저 묶음에서 StaticMesh 에셋(MA2b — [메시·애니메이션 에셋](../MeshAnimationAssets/13-Stages.ko.md))을 기다리던 D2b다(24.3.1절, ERD39). 기준은 24.1절과 같다: UE 5.8 속성·기본값·단위·Mobility 규칙을 리플렉션 영속 필드로 넣고(`ROCKS_PROPERTY(ReadOnly)`, 변경은 setter), 순수 계산만 구현하고, 시스템(렌더 proxy RS1·충돌 CR16·메시 로드)은 붙이지 않는다. UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8.4).
 
 ### 30.1 모듈과 에셋 참조
 
@@ -122,3 +122,44 @@ bounds(UE `CalcBounds` — `:662`):
 4. bounds: 로드 정보 없음 = 위치 점, `ApplyLoadedMeshInfo`(에셋 Registry에서 만든 StaticMesh — 확장 bounds)·회전·비균일 scale·`boundsScale` 손계산 대조, `CalcBounds(Transform)`, 요청 참조 불일치·null 거부, `SetStaticMesh`·`ClearLoadedMeshInfo`가 정보와 캐시를 지움, `NumMaterials`.
 5. StaticMeshActor root·profile "BlockAll"·Static·overlap 꺼짐·useDefaultCollision, 선언 root(Spawn 전 메시 지정·root 교체 뒤 접근자·저장·편입 왕복 — PF1e).
 6. 리플렉션 형태(Abstract·base·필드 수)와 저장 왕복(soft 참조 AssetId·경로, override 배열 null 원소 포함).
+
+### 30.8 표시·보조 컴포넌트 필드 편집(CR8)
+
+[27.9절](27-EnvironmentComponents.ko.md)과 같은 길을 WorldIntegration의 작은 컴포넌트에 연다. 정적 메시는 [24.3.10절](24-ComponentData/24.3-Primitives.ko.md)에서 이미 열었고, skinned·skeletal 메시는 다음 단계다.
+
+| 컴포넌트 | 필드 | `Apply` |
+|---|---|---|
+| 화살표, 빌보드 | 자기 필드 전부 | Render 다시 보내기 표시 |
+| 절두체 | `texture`를 뺀 자기 필드 | Render 다시 보내기 표시 |
+| 절두체 | `texture` | 없음(그리기에 아직 쓰지 않는다) |
+| LOD 맞추기 | `numLods`, `componentsToSync`, `customLodMapping` | 대상 다시 찾기를 `Rebuild` 효과로 미룬다 |
+| LOD 맞추기 | `forcedLod`, `minLod` | 없음(Tick이 읽는다) |
+| 물리 애니메이션 | `strengthMultiplier` | 있는 constraint의 drive 다시 넣기를 `Rebuild` 효과로 미룬다 |
+| `SkeletalMeshActor` | `shouldDoAnimNotifies` | 없음(쓸 때 읽는다) |
+
+- 두 `Rebuild` 효과는 다른 컴포넌트나 물리를 부르므로 편집 중에 바로 하지 않는다. 실행 중 API는 지금처럼 바로 한다.
+- 실행 중에는 Tick이 다시 찾기보다 먼저 올 수 있다. 줄어든 `customLodMapping`의 밖을 가리키는 대상은 그동안 대응 없이 LOD를 쓴다.
+- LOD 맞추기의 다시 찾기가 실패하면 오류 코드를 Warning으로 남긴다.
+- LOD 맞추기와 물리 애니메이션은 Scene 컴포넌트가 아니다. 그래서 `ApplyEditEffects`를 `SceneComponent`에서 `Component`의 virtual로 올리고, `World::FlushDeferredEditEffects`가 모든 컴포넌트에 부른다. 파생은 자기 비트를 처리하고 기반을 부른다.
+
+**범위.** 실행 중 API가 거부하는 유한한 값은 가까운 끝으로 옮긴다.
+
+| 필드 | 범위 |
+|---|---|
+| 화살표의 `arrowSize`·`arrowLength`, 화살표와 빌보드의 `screenSize` | 0.001 이상, 0.0001 이상 |
+| 빌보드의 `u`·`ul`·`v`·`vl`, `opacityMaskRefVal` | 0 이상, 0–1 |
+| 절두체의 `frustumAngle`, `frustumAspectRatio`, 두 거리 | 179.9 이하, 0.001 이상, 0 이상 |
+| LOD 맞추기의 `numLods`, `forcedLod`, `minLod` | -1(대상에서 정함) 이상, -1(자동) 이상, 0 이상 |
+| `customLodMapping`의 LOD | 0 이상 |
+| `strengthMultiplier` | 0 이상 |
+
+시험(`WorldIntegration/Tests`):
+
+| 시험 | 보는 것 |
+|---|---|
+| `ComponentFieldEdit_EveryEditFieldHasASetter` | 다섯 컴포넌트의 `Edit` 필드가 모두 setter와 통지를 갖는다. 쓸 때 읽는 필드를 빼면 `Apply`도 갖는다 |
+| `ComponentFieldEdit_VisualizersClamp` | 범위 밖 값 |
+| `ComponentFieldEdit_SkeletalMeshActorNotifies` | 액터 필드의 편집과 undo |
+| `WorldIntegration_RenderSceneSendsVisualizers` | 화살표 길이의 편집과 undo가 다음 프레임에 보인다 |
+| `ComponentFieldEdit_LodSyncRefreshesAfterTheFlush` | 편집과 undo의 LOD 수가 다음 편집 효과에서 바뀐다. 음수 LOD |
+| `PhysicalAnimation_EditedStrengthScalesTheDrives` | 배율을 0으로 편집하면 붙들던 body가 떨어지고 undo하면 머문다. 음수 배율은 0이 된다 |

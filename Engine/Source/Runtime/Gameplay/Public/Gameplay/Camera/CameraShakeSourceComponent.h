@@ -38,7 +38,7 @@ public:
     }
 
     void SetAttenuation(CameraShakeAttenuation attenuation) noexcept {
-        attenuation_ = attenuation;
+        ChangeField(&CameraShakeSourceComponent::AssignAttenuation, attenuation);
     }
 
     double InnerAttenuationRadius() const noexcept {
@@ -55,13 +55,14 @@ public:
     // 이 거리(cm) 밖은 0이다. 오류: 비유한(InvalidArgument).
     Result<void> SetOuterAttenuationRadius(double radius) noexcept;
 
-    // 이 Component의 정의다(Start가 쓴다). 고친 값은 다음 시작부터 쓰인다.
-    CameraShakeDefinition& CameraShake() noexcept {
+    // 이 Component의 정의다(Start가 쓴다).
+    const CameraShakeDefinition& CameraShake() const noexcept {
         return cameraShake_;
     }
 
-    const CameraShakeDefinition& CameraShake() const noexcept {
-        return cameraShake_;
+    // 정의를 바꾼다. 다음 시작부터 쓰인다. 오류: 할당 실패, 통지의 오류.
+    Result<void> SetCameraShake(const CameraShakeDefinition& definition) noexcept {
+        return AssignCameraShake(definition);
     }
 
     bool AutoStart() const noexcept {
@@ -70,7 +71,7 @@ public:
 
     // 참이면 OnStart에 Start()한다(UE bAutoStart).
     void SetAutoStart(bool autoStart) noexcept {
-        autoStart_ = autoStart;
+        ChangeField(&CameraShakeSourceComponent::AssignAutoStart, autoStart);
     }
 
     // location에서의 감쇠 비율 [0, 1]이다(UE GetAttenuationFactor — 37.12.2절). inner < outer면
@@ -98,21 +99,28 @@ protected:
     void OnDestroy(EndPlayReason reason) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "attenuation", Edit, Category = "Attenuation",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "attenuation", Edit, Category = "Attenuation",
                    Help = "How the camera shake intensity falls off with distance.")
     CameraShakeAttenuation attenuation_ = CameraShakeAttenuation::Quadratic;
-    ROCKS_PROPERTY(ReadOnly, Name = "innerAttenuationRadius", Edit, Category = "Attenuation",
+    ROCKS_SETTER(AssignAttenuation, attenuation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "innerAttenuationRadius", Edit,
+                   Category = "Attenuation",
                    Help = "Under this distance from the source, shakes are at full intensity.")
     double innerAttenuationRadius_ = DefaultInnerAttenuationRadius;
-    ROCKS_PROPERTY(ReadOnly, Name = "outerAttenuationRadius", Edit, Category = "Attenuation",
+    ROCKS_SETTER(AssignInnerAttenuationRadius, innerAttenuationRadius_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "outerAttenuationRadius", Edit,
+                   Category = "Attenuation",
                    Help = "Outside of this distance from the source, shakes do not apply.")
     double outerAttenuationRadius_ = DefaultOuterAttenuationRadius;
-    ROCKS_PROPERTY(ReadOnly, Name = "cameraShake", Edit, Category = "Camera Shake",
+    ROCKS_SETTER(AssignOuterAttenuationRadius, outerAttenuationRadius_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "cameraShake", Edit, Category = "Camera Shake",
                    Help = "Camera shake this source starts.")
     CameraShakeDefinition cameraShake_;
-    ROCKS_PROPERTY(ReadOnly, Name = "autoStart", Edit, Category = "Camera Shake",
+    ROCKS_SETTER(AssignCameraShake, cameraShake_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "autoStart", Edit, Category = "Camera Shake",
                    Help = "Start the camera shake when gameplay starts.")
     bool autoStart_ = false;
+    ROCKS_SETTER(AssignAutoStart, autoStart_)
 };
 
 } // namespace rocks

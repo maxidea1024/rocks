@@ -23,10 +23,11 @@
 #include <World/Lights/SpotLightComponent.generated.h>
 #include <World/Lights/SpotLightComponent.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Tests/ComponentEditRig.h>
 #include <World/Tests/ComponentEditTestSupport.h>
 #include <World/World.h>
 
-// 광원 필드 편집 시험이다(Docs/Design/EngineRuntime 24.2.9절 — CR8, ERD170): 필드마다 setter, 편집·
+// 광원 필드 편집 시험이다(Docs/Design/EngineRuntime 24.2.9절 — CR8, ERD183): 필드마다 setter, 편집·
 // undo의 값과 렌더 광원 갱신, Static 광원, 범위 맞춤, 함께 바뀌는 필드, 편집할 수 없는 단위.
 #if ROCKS_WITH_EDITOR_DATA
 using namespace rocks;
@@ -34,94 +35,8 @@ namespace world_light_edit_tests_file {
 
 using namespace component_edit_test_support;
 
-namespace {
-
-// 넣고 뺀 광원 수와 값 dirty 수를 센다.
-class CountingLightScene final : public RenderLightScene {
-public:
-    Result<SlotHandle> AddLight(ObjectHandle) noexcept override {
-        ++added;
-        return Result<SlotHandle>::Success(SlotHandle{added, 1});
-    }
-
-    void RemoveLight(SlotHandle) noexcept override {
-        ++removed;
-    }
-
-    void MarkLightTransformDirty(SlotHandle) noexcept override {
-    }
-
-    void MarkLightValuesDirty(SlotHandle) noexcept override {
-        ++dirty;
-    }
-
-    uint32 added = 0;
-    uint32 removed = 0;
-    uint32 dirty = 0;
-};
-
-// World 하나와 광원 하나다.
-struct LightRig : ComponentEditTarget {
-    explicit LightRig(WorldKind kind = WorldKind::Editor) noexcept
-        : ownedTypes(ownedAllocator), modules(ownedTypes, ownedAllocator) {
-        WorldDesc desc;
-        desc.name = "LightEdit";
-        desc.context = {0x4c494748544544ull, 1};
-        desc.timeStep = {1.0 / 60.0, 0.25, 8};
-        desc.kind = kind;
-        ready = RegisterWorldTypes(modules).IsOk();
-        auto created = UniquePtr<World>::TryMake(ownedAllocator, ownedAllocator, ownedTypes, desc);
-        if (!ready || !created) {
-            ready = false;
-            return;
-        }
-
-        ownedWorld = Move(created.Value());
-        world = ownedWorld.Get();
-        types = &ownedTypes;
-        allocator = &ownedAllocator;
-        ready = world->Initialize().IsOk() && world->SetRenderLightScene(&scene).IsOk();
-    }
-
-    ~LightRig() {
-        if (ownedWorld) {
-            CHECK(ownedWorld->Shutdown().IsOk());
-        }
-
-        ownedWorld.Reset();
-        CHECK(modules.Unregister().IsOk());
-    }
-
-    template <class T>
-    bool Add() noexcept {
-        auto actor = world->SpawnActor<Actor>();
-        if (!actor) {
-            return false;
-        }
-
-        auto added = world->AddComponent<T>(actor.Value());
-        component = added ? added.Value() : ObjectHandle{};
-        type = GeneratedType<T>::Id();
-        return !component.IsNull();
-    }
-
-    // 렌더 광원을 만들거나 없앤다(편집 frame 하나).
-    bool Frame() noexcept {
-        return world->UpdateEditorFrame(0.0).IsOk();
-    }
-
-    SystemAllocator ownedAllocator;
-    TypeRegistry ownedTypes;
-    ModuleRegistration modules;
-    CountingLightScene scene;
-    UniquePtr<World> ownedWorld;
-    bool ready = false;
-};
-
-} // namespace
-
 TEST(LightEdit_EveryEditFieldHasASetter) {
-    LightRig rig;
+    ComponentEditRig rig;
     REQUIRE(rig.ready);
     CHECK(BrokenEditFields<DirectionalLightComponent>(rig) == 0);
     CHECK(BrokenEditFields<PointLightComponent>(rig) == 0);
@@ -132,7 +47,7 @@ TEST(LightEdit_EveryEditFieldHasASetter) {
 
 // 편집과 undo는 값과 렌더 광원을 함께 바꾼다. 세기 0은 광원을 빼고, 같은 값은 쓰지 않는다.
 TEST(LightEdit_WritesAndUpdatesTheRenderLight) {
-    LightRig rig;
+    ComponentEditRig rig;
     REQUIRE(rig.ready && rig.Add<PointLightComponent>() && rig.Frame());
     REQUIRE(rig.scene.added == 1);
     const auto intensity = [](const PointLightComponent& light) noexcept {
@@ -163,7 +78,7 @@ TEST(LightEdit_WritesAndUpdatesTheRenderLight) {
 
 // 실행 중 API가 거부하는 Static 광원에도 편집은 쓴다.
 TEST(LightEdit_StaticLightAcceptsEdits) {
-    LightRig rig(WorldKind::Game);
+    ComponentEditRig rig(WorldKind::Game);
     REQUIRE(rig.ready && rig.world->BeginPlay() && rig.Add<PointLightComponent>());
     const bool refused = rig.Of<PointLightComponent>([](PointLightComponent& light) noexcept {
         light.SetMobility(ComponentMobility::Static);
@@ -177,7 +92,7 @@ TEST(LightEdit_StaticLightAcceptsEdits) {
 
 TEST(LightEdit_ClampsToTheUnrealRange) {
     {
-        LightRig rig;
+        ComponentEditRig rig;
         REQUIRE(rig.ready && rig.Add<PointLightComponent>());
         using Light = PointLightComponent;
         CHECK(Settles<Light>(rig, "intensity", -1.0f, 0.0f,
@@ -216,7 +131,7 @@ TEST(LightEdit_ClampsToTheUnrealRange) {
     }
 
     {
-        LightRig rig;
+        ComponentEditRig rig;
         REQUIRE(rig.ready && rig.Add<RectLightComponent>());
         CHECK(Settles<RectLightComponent>(
             rig, "sourceWidth", 0.0f, RectLightComponent::MinSourceSize,
@@ -235,7 +150,7 @@ TEST(LightEdit_ClampsToTheUnrealRange) {
     }
 
     {
-        LightRig rig;
+        ComponentEditRig rig;
         REQUIRE(rig.ready && rig.Add<DirectionalLightComponent>());
         CHECK(Settles<DirectionalLightComponent>(
             rig, "dynamicShadowCascades", 99, DirectionalLightComponent::MaxShadowCascades,
@@ -250,7 +165,7 @@ TEST(LightEdit_ClampsToTheUnrealRange) {
     }
 
     {
-        LightRig rig;
+        ComponentEditRig rig;
         REQUIRE(rig.ready && rig.Add<SkyLightComponent>());
         CHECK(Settles<SkyLightComponent>(
             rig, "cubemapResolution", 100, 128,
@@ -260,7 +175,7 @@ TEST(LightEdit_ClampsToTheUnrealRange) {
 
 // 편집이 함께 바꾸는 필드는 동반 필드로 알려 undo가 같이 되돌린다.
 TEST(LightEdit_LinkedFieldsUndoTogether) {
-    LightRig rig;
+    ComponentEditRig rig;
     REQUIRE(rig.ready && rig.Add<SpotLightComponent>());
     using Light = SpotLightComponent;
     const auto inner = [](const Light& light) noexcept { return light.InnerConeAngle(); };
@@ -298,7 +213,7 @@ TEST(LightEdit_LinkedFieldsUndoTogether) {
 }
 
 TEST(LightEdit_UnitsNeedInverseSquaredFalloff) {
-    LightRig rig;
+    ComponentEditRig rig;
     REQUIRE(rig.ready && rig.Add<PointLightComponent>());
     CHECK(rig.CanEdit("intensityUnits"));
     REQUIRE(rig.Edit("useInverseSquaredFalloff", false));

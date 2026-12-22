@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/InterpCurve.h>
@@ -303,7 +304,30 @@ protected:
     // 월드 scale이 바뀌었으면 거리 표를 버린다(다음 질의가 다시 만든다).
     void OnTransformUpdated() noexcept override;
 
+    // 출처와 관계없이 점 수가 어긋난 편집을 맞춘다(전파는 곡선 하나만 쓸 수 있다).
+    void ApplyEditEffects(uint8 effects) noexcept override;
+
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> AddLinkedFields(Guid field, EditCompanions& out) const noexcept override;
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
+    // 편집한 필드의 Apply다. 루프 키와 자동 접선을 다시 계산하고 거리 표는 다음 질의가 만들게
+    // 버린다. 실행 중 API는 WriteSetting으로 쓴 뒤 FinishEdit로 한다.
+    void OnSplineFieldAssigned() noexcept;
+    // 회전과 크기 곡선의 점을 위치 곡선의 점 수와 키에 맞춘다(이미 맞으면 아무것도 하지 않는다).
+    Result<void> MatchCurvePoints() noexcept;
+
+    // 설정 필드 하나를 쓴다. 나머지 일은 부른 쪽이 FinishEdit로 한다.
+    template <typename Param, typename Value>
+    void WriteSetting(Result<void> (SplineComponent::*assign)(Param) noexcept,
+                      const Value& value) noexcept {
+        writingSetting_ = true;
+        ChangeField(assign, value);
+        writingSetting_ = false;
+    }
+
     // 거리 표 항목이다(UE ReparamTable의 Linear 키 — 거리 → 구간 번호, float).
     struct ReparamEntry {
         float distance = 0.0f;
@@ -316,7 +340,7 @@ private:
     void EnsureReparamTable() const noexcept;
     void BuildReparamTable() const noexcept;
     float SegmentLengthWithScale(usize segment, float param, const Vec3d& scale) const noexcept;
-    // 범위 밖이면 거짓이다.
+    // 범위 밖이면 거짓이다. 세 곡선 모두에 있는 점만 받는다(읽은 데이터는 점 수가 다를 수 있다).
     bool IsValidPoint(int32 index) const noexcept;
     // 루프 키를 건다(25.4절 1).
     void ApplyLoopKey() noexcept;
@@ -337,40 +361,57 @@ private:
     Result<Vec3d> ToLocalVector(const Vec3d& world) const noexcept;
     Quatd LocalQuaternionAtKey(float key) const noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "position", Edit, Category = "Points",
-                   Help = "Point positions in local space.")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSplineFieldAssigned", Name = "position", Edit,
+                   Category = "Points", Help = "Point positions in local space.")
     InterpCurve<Vec3d> position_;
-    ROCKS_PROPERTY(ReadOnly, Name = "rotation", Edit, Category = "Points",
-                   Help = "Point rotations in local space.")
+    ROCKS_SETTER(AssignPosition, position_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSplineFieldAssigned", Name = "rotation", Edit,
+                   Category = "Points", Help = "Point rotations in local space.")
     InterpCurve<Quatd> rotation_;
-    ROCKS_PROPERTY(ReadOnly, Name = "scale", Edit, Category = "Points", Help = "Point scales.")
+    ROCKS_SETTER(AssignRotation, rotation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSplineFieldAssigned", Name = "scale", Edit,
+                   Category = "Points", Help = "Point scales.")
     InterpCurve<Vec3d> scale_;
-    ROCKS_PROPERTY(ReadOnly, Name = "reparamStepsPerSegment", Edit, Advanced, Category = "Spline",
-                   Min = 4, Max = 100,
+    ROCKS_SETTER(AssignScale, scale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSplineFieldAssigned",
+                   Name = "reparamStepsPerSegment", Edit, Advanced, Category = "Spline", Min = 4,
+                   Max = 100,
                    Help = "Samples per segment used to map distance to the spline parameter.")
     int32 reparamStepsPerSegment_ = DefaultReparamStepsPerSegment;
-    ROCKS_PROPERTY(ReadOnly, Name = "duration", Edit, Category = "Spline", Min = 0,
+    ROCKS_SETTER(AssignReparamStepsPerSegment, reparamStepsPerSegment_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "duration", Edit, Category = "Spline", Min = 0,
                    Units = "Seconds", Help = "Time to travel the whole spline.")
     float duration_ = DefaultDuration;
-    ROCKS_PROPERTY(ReadOnly, Name = "stationaryEndpoints", Edit, Advanced, Category = "Spline",
-                   EnableIf = "!closedLoop", Help = "Keep the tangents at the end points at zero.")
+    ROCKS_SETTER(AssignDuration, duration_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSplineFieldAssigned", Name = "stationaryEndpoints",
+                   Edit, Advanced, Category = "Spline", EnableIf = "!closedLoop",
+                   Help = "Keep the tangents at the end points at zero.")
     bool stationaryEndpoints_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "closedLoop", Edit, Category = "Spline",
-                   Help = "Connect the last point back to the first.")
+    ROCKS_SETTER(AssignStationaryEndpoints, stationaryEndpoints_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSplineFieldAssigned", Name = "closedLoop", Edit,
+                   Category = "Spline", Help = "Connect the last point back to the first.")
     bool closedLoop_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "loopPositionOverride", Edit, Category = "Spline", InlineToggle)
+    ROCKS_SETTER(AssignClosedLoop, closedLoop_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSplineFieldAssigned", Name = "loopPositionOverride",
+                   Edit, Category = "Spline", InlineToggle)
     bool loopPositionOverride_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "loopPosition", Edit, Category = "Spline",
-                   EnableIf = "loopPositionOverride",
+    ROCKS_SETTER(AssignLoopPositionOverride, loopPositionOverride_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSplineFieldAssigned", Name = "loopPosition", Edit,
+                   Category = "Spline", EnableIf = "loopPositionOverride",
                    Help = "Input key at which a closed loop returns to the first point.")
     float loopPosition_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "defaultUpVector", Edit, Category = "Spline",
+    ROCKS_SETTER(AssignLoopPosition, loopPosition_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSplineFieldAssigned", Name = "defaultUpVector",
+                   Edit, Category = "Spline",
                    Help = "Up direction used when a point has no rotation.")
     Vec3d defaultUpVector_ = Vec3d(0.0, 0.0, 1.0);
+    ROCKS_SETTER(AssignDefaultUpVector, defaultUpVector_)
     // 유도 값이다(25.4절 — 영속하지 않는다).
     ROCKS_NATIVE() mutable Array<ReparamEntry> reparam_;
     ROCKS_NATIVE() mutable Vec3d reparamScale_;
     ROCKS_NATIVE() mutable bool reparamValid_ = false;
+    // WriteSetting이 쓰는 중이다(Apply가 나머지 일을 부른 쪽에 맡긴다).
+    ROCKS_NATIVE() bool writingSetting_ = false;
 };
 
 } // namespace rocks

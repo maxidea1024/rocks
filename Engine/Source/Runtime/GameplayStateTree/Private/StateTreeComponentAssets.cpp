@@ -1,6 +1,7 @@
 #include "GameplayStateTreeLog.h"
 #include "StateTreeTemplateLoad.h"
 
+#include <Base/Compiler.h>
 #include <Core/Move.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/ComponentAssetSlots.h>
@@ -77,24 +78,43 @@ bool SameAsset(const SoftObjectRef<StateTree>& left,
 
 Result<void>
 StateTreeComponent::SetStateTreeReference(const StateTreeSoftReference& reference) noexcept {
-    if (!CanChangeTree()) {
+    if (writingTree_ || !CanChangeTree()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    Allocator& allocator = linkedTrees_.GetAllocator();
-    StateTreeSoftReference copy(allocator);
-    if (auto copied = CopyReference(reference, copy, allocator); !copied) {
-        return copied;
+    if (auto written = WriteStateTree(reference); !written) {
+        return written;
     }
 
-    ReleaseSlot(ComponentStateTreeAssetSlot);
-    stateTree_ = Move(copy);
-    ClearTree();
-    if (IsRegistered()) {
-        RequestAsset(ComponentStateTreeAssetSlot, stateTree_.asset);
-        StartIfWaiting();
+    ReloadTree();
+    StartIfWaiting();
+    return Result<void>::Success();
+}
+
+Result<void> StateTreeComponent::WriteStateTree(const StateTreeSoftReference& reference) noexcept {
+    // Apply가 treeEdited_를 켰으면 값은 바뀌었다.
+    const bool pending = treeEdited_;
+    treeEdited_ = false;
+    writingTree_ = true;
+    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    Result<void> assigned = AssignStateTree(reference);
+    if (!held) {
+        ReleaseEditEffect(EditEffect::Rebuild);
     }
 
+    writingTree_ = false;
+    if (!assigned) {
+        if (!treeEdited_) {
+            treeEdited_ = pending;
+            return assigned;
+        }
+
+        WarnFieldNotify(assigned.Error());
+    }
+
+    // 부른 쪽이 tree를 바꾼다.
+    treeEdited_ = false;
+    treeReloadWaits_ = false;
     return Result<void>::Success();
 }
 
@@ -107,7 +127,7 @@ Result<void> StateTreeComponent::SetLinkedStateTreeOverrides(
         }
     }
 
-    return ReplaceOverrides(Move(list));
+    return ReplaceOverrides(list);
 }
 
 Result<void>
@@ -130,7 +150,7 @@ StateTreeComponent::AddLinkedStateTreeOverride(tags::Tag stateTag,
         }
     }
 
-    return ReplaceOverrides(Move(list));
+    return ReplaceOverrides(list);
 }
 
 Result<bool> StateTreeComponent::RemoveLinkedStateTreeOverride(tags::Tag stateTag) noexcept {
@@ -148,7 +168,7 @@ Result<bool> StateTreeComponent::RemoveLinkedStateTreeOverride(tags::Tag stateTa
     }
 
     if (removed) {
-        if (auto replaced = ReplaceOverrides(Move(list)); !replaced) {
+        if (auto replaced = ReplaceOverrides(list); !replaced) {
             return Result<bool>::Failure(replaced.Error());
         }
     }
@@ -156,23 +176,46 @@ Result<bool> StateTreeComponent::RemoveLinkedStateTreeOverride(tags::Tag stateTa
     return Result<bool>::Success(removed);
 }
 
-Result<void>
-StateTreeComponent::ReplaceOverrides(Array<StateTreeSoftReferenceOverride>&& overrides) noexcept {
+Result<void> StateTreeComponent::ReplaceOverrides(
+    const Array<StateTreeSoftReferenceOverride>& overrides) noexcept {
     if (overrides.Size() > ComponentStateTreeOverrideSlotCount) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    // 같은 자리에 같은 에셋이 남으면 로드한 것을 이어 쓴다.
+    // 같은 자리에 같은 에셋이 남으면 로드한 것을 이어 쓴다. 다시 로드하지 않은 편집이 있으면 지금
+    // 표는 로드한 것과 다르다.
+    const bool pending = overridesEdited_;
+    bool same[ComponentStateTreeOverrideSlotCount] = {};
+    for (usize index = 0; !pending && index < overrideTrees_.Size(); ++index) {
+        same[index] = index < overrides.Size() && index < linkedStateTreeOverrides_.Size() &&
+                      SameAsset(overrides[index].reference.asset,
+                                linkedStateTreeOverrides_[index].reference.asset);
+    }
+
+    overridesEdited_ = false;
+    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    Result<void> assigned = AssignLinkedStateTreeOverrides(overrides);
+    if (!held) {
+        ReleaseEditEffect(EditEffect::Rebuild);
+    }
+
+    if (!assigned) {
+        if (!overridesEdited_) {
+            overridesEdited_ = pending;
+            return assigned;
+        }
+
+        WarnFieldNotify(assigned.Error());
+    }
+
+    overridesEdited_ = false;
     for (usize index = 0; index < overrideTrees_.Size(); ++index) {
-        if (index >= overrides.Size() || index >= linkedStateTreeOverrides_.Size() ||
-            !SameAsset(overrides[index].reference.asset,
-                       linkedStateTreeOverrides_[index].reference.asset)) {
+        if (!same[index]) {
             ReleaseSlot(OverrideSlot(index));
             overrideTrees_[index].Empty();
         }
     }
 
-    linkedStateTreeOverrides_ = Move(overrides);
     overridesApplied_ = false;
     if (IsRegistered()) {
         RequestOverrides();
@@ -351,6 +394,7 @@ void StateTreeComponent::ApplyLoadedTree(
     }
 
     tree_ = templates[0];
+    treeFromAsset_ = true;
 }
 
 void StateTreeComponent::ApplyLoadedOverride(
@@ -374,7 +418,8 @@ void StateTreeComponent::ApplyLoadedOverride(
 
 void StateTreeComponent::ApplyLoadedOverrides() noexcept {
     // 준비 전이면 PrepareData가 넣는다. 다 모일 때까지는 앞의 표를 쓴다.
-    if (data_.Template() == nullptr || AreOverridesPending()) {
+    // 편집한 표는 다시 로드한 뒤에 넣는다.
+    if (data_.Template() == nullptr || overridesEdited_ || AreOverridesPending()) {
         return;
     }
 
@@ -452,6 +497,7 @@ Result<void> StateTreeComponent::MakeParameters() noexcept {
 void StateTreeComponent::ClearTree() noexcept {
     data_.Reset();
     tree_ = SharedPtr<const StateTreeTemplate>();
+    treeFromAsset_ = false;
     linkedTrees_.Empty();
     parameters_ = PropertyBag();
 }
@@ -461,5 +507,102 @@ void StateTreeComponent::StartIfWaiting() noexcept {
         StartTree();
     }
 }
+
+// --- 필드 편집(12.11절) ---
+
+void StateTreeComponent::OnTreeFieldAssigned() noexcept {
+    treeEdited_ = true;
+    treeReloadWaits_ = false;
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void StateTreeComponent::OnOverridesFieldAssigned() noexcept {
+    overridesEdited_ = true;
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void StateTreeComponent::ReloadTree() noexcept {
+    ReleaseSlot(ComponentStateTreeAssetSlot);
+    ClearTree();
+    if (IsRegistered()) {
+        RequestAsset(ComponentStateTreeAssetSlot, stateTree_.asset);
+    }
+}
+
+void StateTreeComponent::ReloadEditedTree() noexcept {
+    // 편집은 CanEditField가 막지만 undo는 도는 중에도 온다.
+    if (!CanChangeTree()) {
+        treeReloadWaits_ = true;
+        return;
+    }
+
+    treeEdited_ = false;
+    treeReloadWaits_ = false;
+    // 에셋이 없는 채로 매개변수만 바뀌었으면 코드가 둔 tree를 남긴다.
+    if (stateTree_.asset.IsNull() && !treeFromAsset_) {
+        ReleaseSlot(ComponentStateTreeAssetSlot);
+        return;
+    }
+
+    ReloadTree();
+}
+
+void StateTreeComponent::ReloadEditedOverrides() noexcept {
+    ReleaseOverrides();
+    overridesEdited_ = false;
+    if (IsRegistered()) {
+        RequestOverrides();
+        ApplyLoadedOverrides();
+    }
+}
+
+void StateTreeComponent::ApplyEditEffects(uint8 effects) noexcept {
+    BrainComponent::ApplyEditEffects(effects);
+    if ((effects & EditEffectBit(EditEffect::Rebuild)) == 0) {
+        return;
+    }
+
+    // 도는 중이라 미뤘으면 다음 시작이 한다.
+    if (treeEdited_ && !treeReloadWaits_) {
+        ReloadEditedTree();
+    }
+
+    if (overridesEdited_) {
+        ReloadEditedOverrides();
+    }
+
+    StartIfWaiting();
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+bool StateTreeComponent::CanEditField(const EditQuery& query) const noexcept {
+    using Type = GeneratedType<StateTreeComponent>;
+    if (query.memberField == Type::NotifyId<&StateTreeComponent::stateTree_>() &&
+        (RunStatus() == StateTreeRunStatus::Running || IsUpdating())) {
+        return false;
+    }
+
+    return BrainComponent::CanEditField(query);
+}
+
+Result<void> StateTreeComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<StateTreeComponent>;
+    if (field == Type::NotifyId<&StateTreeComponent::linkedStateTreeOverrides_>() &&
+        linkedStateTreeOverrides_.Size() > ComponentStateTreeOverrideSlotCount) {
+        // 로드할 수 있는 수까지만 남긴다.
+        Array<StateTreeSoftReferenceOverride> kept(linkedTrees_.GetAllocator());
+        for (usize index = 0; index < ComponentStateTreeOverrideSlotCount; ++index) {
+            const StateTreeSoftReferenceOverride& item = linkedStateTreeOverrides_[index];
+            if (auto copied = CopyOverride(item.stateTag, item.reference, kept); !copied) {
+                return copied;
+            }
+        }
+
+        return AssignLinkedStateTreeOverrides(kept);
+    }
+
+    return BrainComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

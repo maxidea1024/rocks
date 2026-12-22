@@ -197,7 +197,8 @@ NavCrowdManager::NavCrowdManager(NavigationWorldSubsystem& owner, World& world) 
     : owner_(owner), world_(world), defaults_(NavigationAllocator()),
       current_(NavigationAllocator()), lastRead_(NavigationAllocator()),
       records_(NavigationAllocator()), pendingRecords_(NavigationAllocator()),
-      notices_(NavigationAllocator()), agentFlags_(NavigationAllocator()) {
+      nextRecords_(NavigationAllocator()), notices_(NavigationAllocator()),
+      agentFlags_(NavigationAllocator()) {
 }
 
 NavCrowdManager::~NavCrowdManager() {
@@ -988,6 +989,15 @@ void NavCrowdManager::FlushPending() noexcept {
 
     Array<Record> pending = Move(pendingRecords_);
     pendingRecords_ = Array<Record>(NavigationAllocator());
+    // 등록할 때 모두 담을 자리를 잡아 두었다.
+    nextRecords_.Clear();
+    if (nextRecords_.TryAppend(records_.View())) {
+        Array<Record> previous = Move(records_);
+        records_ = Move(nextRecords_);
+        nextRecords_ = Move(previous);
+        nextRecords_.Clear();
+    }
+
     // Tick 콜백 안 자리 키우기 뒤 같은 Tick 등록도 여기서 다시 묶어 넣는다(다음 Tick EnsureCrowd는
     // 다시 묶은 crowd를 낡지 않았다고 보고 넣지 않는다 — 7.6절 NV7b2b2a).
     dtCrowd* crowd = ended_ ? nullptr : LiveCrowd();
@@ -1038,14 +1048,14 @@ NavCrowdAgentId NavCrowdManager::RegisterAgent(INavCrowdAgent& agent) noexcept {
     record.id = nextId_++;
     record.agent = &agent;
     // Tick 안이면 Tick 끝에 넣는다(그 Tick의 단계 목록을 바꾸지 않는다 — ND45).
-    // Tick 끝 반영이 실패하지 않게 records_ 자리도 미리 잡는다.
+    // Tick 끝 반영이 실패하지 않게 모두 담을 자리도 미리 잡는다.
     Array<Record>& target = ticking_ ? pendingRecords_ : records_;
     if (!target.TryPushBack(record)) {
         Log::Warning(LogNavigation, "Crowd agent registration failed: out of memory");
         return InvalidNavCrowdAgentId;
     }
 
-    if (ticking_ && !records_.TryEnsureCapacity(records_.Size() + pendingRecords_.Size())) {
+    if (ticking_ && !nextRecords_.TryEnsureCapacity(records_.Size() + pendingRecords_.Size())) {
         (void)pendingRecords_.TryPopBack();
         Log::Warning(LogNavigation, "Crowd agent registration failed: out of memory");
         return InvalidNavCrowdAgentId;

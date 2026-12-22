@@ -119,6 +119,11 @@ Result<void> Component::SettleEditedField(Guid) noexcept {
 }
 #endif
 
+void Component::WarnFieldNotify(ErrorCode error) const noexcept {
+    Log::Warning(LogWorld, "Component #{Slot} could not notify a field change ({Error})",
+                 Handle().slot, ErrorCodeName(error));
+}
+
 void Component::OnEnabledAssigned() noexcept {
     DeferEditEffect(EditEffect::Enabled);
 }

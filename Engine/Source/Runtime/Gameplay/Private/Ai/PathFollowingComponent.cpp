@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -1379,16 +1380,16 @@ Result<void> PathFollowingComponent::SetBlockDetection(double distance, double i
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    blockDetectionDistance_ = distance;
-    blockDetectionInterval_ = interval;
-    blockDetectionSampleCount_ = sampleCount;
+    ChangeField(&PathFollowingComponent::AssignBlockDetectionDistance, distance);
+    ChangeField(&PathFollowingComponent::AssignBlockDetectionInterval, interval);
+    ChangeField(&PathFollowingComponent::AssignBlockDetectionSampleCount, sampleCount);
     ResetBlockDetectionData();
     return Result<void>::Success();
 }
 
 void PathFollowingComponent::SetBlockDetectionState(bool enable) noexcept {
     // UE SetBlockDetectionState(PFC:1618).
-    useBlockDetection_ = enable;
+    ChangeField(&PathFollowingComponent::AssignUseBlockDetection, enable);
     ResetBlockDetectionData();
 }
 
@@ -1402,8 +1403,8 @@ Result<void> PathFollowingComponent::SetPreciseReachThreshold(double agentRadius
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    minAgentRadiusPct_ = agentRadiusPct;
-    minAgentHalfHeightPct_ = agentHalfHeightPct;
+    ChangeField(&PathFollowingComponent::AssignMinAgentRadiusPct, agentRadiusPct);
+    ChangeField(&PathFollowingComponent::AssignMinAgentHalfHeightPct, agentHalfHeightPct);
     return Result<void>::Success();
 }
 
@@ -1412,8 +1413,7 @@ Result<void> PathFollowingComponent::SetPathPointAcceptanceRadius(double radius)
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    pathPointAcceptanceRadius_ = radius;
-    return Result<void>::Success();
+    return AssignPathPointAcceptanceRadius(radius);
 }
 
 Result<void> PathFollowingComponent::SetNavLinkAcceptanceRadius(double radius) noexcept {
@@ -1421,8 +1421,7 @@ Result<void> PathFollowingComponent::SetNavLinkAcceptanceRadius(double radius) n
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    navLinkAcceptanceRadius_ = radius;
-    return Result<void>::Success();
+    return AssignNavLinkAcceptanceRadius(radius);
 }
 
 bool PathFollowingComponent::IsCurrentSegmentNavigationLink() const noexcept {
@@ -1828,5 +1827,36 @@ void PathFollowingComponent::OnStartedFalling() noexcept {
     // UE OnStartedFalling(PFC:1931).
     walkingNavLinkStart_ = false;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> PathFollowingComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<PathFollowingComponent>;
+    if (field == Type::NotifyId<&PathFollowingComponent::minAgentRadiusPct_>()) {
+        return AssignMinAgentRadiusPct(math::Max(minAgentRadiusPct_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&PathFollowingComponent::minAgentHalfHeightPct_>()) {
+        return AssignMinAgentHalfHeightPct(math::Max(minAgentHalfHeightPct_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&PathFollowingComponent::blockDetectionDistance_>()) {
+        return AssignBlockDetectionDistance(math::Max(blockDetectionDistance_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&PathFollowingComponent::blockDetectionInterval_>()) {
+        return AssignBlockDetectionInterval(math::Max(blockDetectionInterval_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&PathFollowingComponent::pathPointAcceptanceRadius_>()) {
+        return AssignPathPointAcceptanceRadius(math::Max(pathPointAcceptanceRadius_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&PathFollowingComponent::navLinkAcceptanceRadius_>()) {
+        return AssignNavLinkAcceptanceRadius(math::Max(navLinkAcceptanceRadius_, 0.0));
+    }
+
+    return PathFollowingAgentComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

@@ -26,7 +26,7 @@ Result<void> BoxComponent::SetBoxExtent(const Vec3d& extent) noexcept {
     }
 
     if (!(boxExtent_ == extent)) {
-        ChangeFieldNow(EditEffect::Physics, &BoxComponent::AssignBoxExtent, extent);
+        ChangeFieldNow(EditEffect::Rebuild, &BoxComponent::AssignBoxExtent, extent);
         UpdateBodyGeometry();
     }
 

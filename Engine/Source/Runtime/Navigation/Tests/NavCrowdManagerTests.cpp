@@ -33,6 +33,16 @@ void ResizeAndRegister(TestAgent& agent) noexcept {
     agent.otherId = agent.crowd->RegisterAgent(*agent.other);
 }
 
+constexpr usize JoiningCount = 48;
+
+// 콜백 안에서 other부터 JoiningCount개를 등록한다(한 번 — 기록 배열이 커질 만큼).
+void RegisterMany(TestAgent& agent) noexcept {
+    agent.onApplied = nullptr;
+    for (usize index = 0; index < JoiningCount; ++index) {
+        CHECK(agent.crowd->RegisterAgent(agent.other[index]) != InvalidNavCrowdAgentId);
+    }
+}
+
 // 콜백 안 Rebuild는 Busy다(옛 navmesh를 Tick 도중 풀지 않는다).
 void RebuildInCallback(TestAgent& agent) noexcept {
     agent.rebuildError = agent.navigation->Rebuild().Error();
@@ -238,6 +248,39 @@ TEST(NavCrowdManager_RegisterAndUnregisterInsideTick) {
     const NavCrowdAgentId again = crowd->RegisterAgent(leaving);
     CHECK(again != InvalidNavCrowdAgentId && again > leaving.otherId);
     CHECK(crowd->IsAgentValid(again));
+    REQUIRE(fixture.world->Shutdown());
+}
+
+// Tick 안 등록이 많아도 도는 단계의 기록을 옮기지 않는다: 남은 agent가 그 Tick의 콜백을 한 번씩
+// 받고, 등록한 것은 모두 Tick 끝에 든다.
+TEST(NavCrowdManager_ManyRegistrationsInsideTick) {
+    CrowdFixture fixture;
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.Start());
+    NavCrowd* crowd = fixture.Crowd();
+    REQUIRE(crowd != nullptr);
+    Array<TestAgent> joining(fixture.allocator);
+    for (usize index = 0; index < JoiningCount; ++index) {
+        REQUIRE(joining.TryPushBack(TestAgent(At(SpotC))));
+    }
+
+    TestAgent first(At(SpotA));
+    TestAgent second(At(SpotB));
+    first.crowd = crowd;
+    first.other = joining.Data();
+    first.onApplied = &RegisterMany;
+    REQUIRE(crowd->RegisterAgent(first) != InvalidNavCrowdAgentId);
+    REQUIRE(crowd->RegisterAgent(second) != InvalidNavCrowdAgentId);
+    REQUIRE(fixture.Tick());
+    CHECK(first.applied == 1u && second.applied == 1u);
+    CHECK(first.positions == second.positions);
+    CHECK(crowd->AgentCount() == JoiningCount + 2u);
+    REQUIRE(fixture.Tick());
+    CHECK(first.applied == 2u && second.applied == 2u);
+    for (const TestAgent& agent : joining) {
+        CHECK(agent.applied + agent.rejects != 0u);
+    }
+
     REQUIRE(fixture.world->Shutdown());
 }
 

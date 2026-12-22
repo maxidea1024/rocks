@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Collision/CollisionShape.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/RandomStream.h>
@@ -425,15 +426,15 @@ public:
     void SetAvoidanceEnabled(bool enabled) noexcept;
     // 그룹 bit를 바꾼다(UE SetAvoidanceGroupMask·SetGroupsToAvoidMask·SetGroupsToIgnoreMask).
     void SetAvoidanceGroupMask(NavAvoidanceMask mask) noexcept {
-        settings_.avoidanceGroup = mask;
+        ChangeSetting(&CharacterMovementSettings::avoidanceGroup, mask);
     }
 
     void SetGroupsToAvoidMask(NavAvoidanceMask mask) noexcept {
-        settings_.groupsToAvoid = mask;
+        ChangeSetting(&CharacterMovementSettings::groupsToAvoid, mask);
     }
 
     void SetGroupsToIgnoreMask(NavAvoidanceMask mask) noexcept {
-        settings_.groupsToIgnore = mask;
+        ChangeSetting(&CharacterMovementSettings::groupsToIgnore, mask);
     }
 
     // 회피로 고정한 속도·남은 고정 시간(초)이다(UE AvoidanceLockVelocity·AvoidanceLockTimer).
@@ -453,7 +454,7 @@ public:
     }
 
     void SetRvoAvoidanceWeight(float weight) noexcept override {
-        settings_.avoidanceWeight = weight;
+        ChangeSetting(&CharacterMovementSettings::avoidanceWeight, weight);
     }
 
     int32 RvoAvoidanceUid() const noexcept override {
@@ -488,22 +489,25 @@ public:
     }
 
     void SetAvoidanceGroupMask(uint32 bits) noexcept override {
-        settings_.avoidanceGroup = static_cast<NavAvoidanceMask>(bits);
+        ChangeSetting(&CharacterMovementSettings::avoidanceGroup,
+                      static_cast<NavAvoidanceMask>(bits));
     }
 
     void SetGroupsToAvoidMask(uint32 bits) noexcept override {
-        settings_.groupsToAvoid = static_cast<NavAvoidanceMask>(bits);
+        ChangeSetting(&CharacterMovementSettings::groupsToAvoid,
+                      static_cast<NavAvoidanceMask>(bits));
     }
 
     void SetGroupsToIgnoreMask(uint32 bits) noexcept override {
-        settings_.groupsToIgnore = static_cast<NavAvoidanceMask>(bits);
+        ChangeSetting(&CharacterMovementSettings::groupsToIgnore,
+                      static_cast<NavAvoidanceMask>(bits));
     }
 
     // 자주 바꾸는 값의 단축 setter다(오류는 SetSettings와 같다).
     Result<void> SetMaxWalkSpeed(double speed) noexcept;
     Result<void> SetJumpZVelocity(double velocity) noexcept;
     void SetOrientRotationToMovement(bool orient) noexcept {
-        settings_.orientRotationToMovement = orient;
+        ChangeSetting(&CharacterMovementSettings::orientRotationToMovement, orient);
     }
 
     // 걸을 수 있는 최대 경사(도, [0, 90])다(UE SetWalkableFloorAngle — walkableFloorZ = cos).
@@ -931,10 +935,43 @@ protected:
     // gravityDirection_에서 변환·customGravity를 다시 만든다(SetGravityDirection·OnRegister).
     void RefreshGravityTransforms() noexcept;
 
+    // 편집한 회피 켬을 등록에 옮긴다.
+    void ApplyEditEffects(uint8 effects) noexcept override;
+
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "settings", Edit,
+    // settings의 값 하나를 바꾸고 알린다. 단축 setter가 쓴다.
+    template <typename Value>
+    void ChangeSetting(Value CharacterMovementSettings::* member, Value value) noexcept {
+        CharacterMovementSettings settings = settings_;
+        settings.*member = value;
+        ChangeFieldNow(EditEffect::Rebuild, &CharacterMovementComponent::AssignSettings, settings);
+    }
+
+    // ChangeSetting과 같고, 쓸 수 없으면(다른 스레드, 종료한 World) 그 오류를 돌려준다. 쓴 뒤의
+    // 통지 실패는 Warning이다.
+    template <typename Value>
+    Result<void> StoreSetting(Value CharacterMovementSettings::* member, Value value) noexcept {
+        if (auto ready = CheckNotifyAccess(); !ready) {
+            return ready;
+        }
+
+        ChangeSetting(member, value);
+        return Result<void>::Success();
+    }
+
+    // settings의 Apply다. 회피 등록은 World를 부르므로 미룬다.
+    void OnSettingsAssigned() noexcept;
+    // 지금 useRvoAvoidance로 등록하거나 뺀다(SetAvoidanceEnabled의 나머지).
+    void ApplyAvoidanceEnabled() noexcept;
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSettingsAssigned", Name = "settings", Edit,
                    Category = "Character Movement (General Settings)", FlattenStruct)
     CharacterMovementSettings settings_;
+    ROCKS_SETTER(AssignSettings, settings_)
     ROCKS_PROPERTY(ReadOnly, Name = "gravityDirection", DisplayOnly,
                    Category = "Character Movement: Gravity")
     Vec3d gravityDirection_ = Vec3d(0.0, 0.0, -1.0);

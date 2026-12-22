@@ -41,9 +41,10 @@ protected:
     void OnTick(const TickContext& context) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "thrustStrength", Edit, Category = "Physics",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "thrustStrength", Edit, Category = "Physics",
                    Help = "Thrust force along -X applied to the attach parent (kg cm/s^2).")
     float thrustStrength_ = DefaultThrustStrength;
+    ROCKS_SETTER(AssignThrustStrength, thrustStrength_)
 };
 
 } // namespace rocks

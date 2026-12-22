@@ -101,21 +101,16 @@ void PrimitiveComponent::OnBoundsScaleAssigned() noexcept {
 }
 
 void PrimitiveComponent::OnPhysicsFieldAssigned() noexcept {
-    DeferEditEffect(EditEffect::Physics);
+    DeferEditEffect(EditEffect::Rebuild);
 }
 
 void PrimitiveComponent::OnNavigationFieldAssigned() noexcept {
     DeferEditEffect(EditEffect::Navigation);
 }
 
-void PrimitiveComponent::WarnFieldNotify(ErrorCode error) const noexcept {
-    Log::Warning(LogWorld, "Primitive component #{Slot} could not notify a field change ({Error})",
-                 Handle().slot, ErrorCodeName(error));
-}
-
 void PrimitiveComponent::ApplyEditEffects(uint8 effects) noexcept {
     SceneComponent::ApplyEditEffects(effects);
-    if ((effects & EditEffectBit(EditEffect::Physics)) != 0) {
+    if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0) {
         // 내비게이션 통지까지 한다.
         RebuildEditedBody();
     } else if ((effects & EditEffectBit(EditEffect::Navigation)) != 0) {
@@ -848,7 +843,7 @@ void PrimitiveComponent::SetAlwaysCreatePhysicsState(bool always) noexcept {
         return;
     }
 
-    ChangeFieldNow(EditEffect::Physics, &PrimitiveComponent::AssignAlwaysCreatePhysicsState,
+    ChangeFieldNow(EditEffect::Rebuild, &PrimitiveComponent::AssignAlwaysCreatePhysicsState,
                    always);
     // 등록 중이면 원함이 바뀐 물리 상태를 바로 맞춘다(UE는 다음 EnsurePhysicsStateCreated까지
     // 그대로다 — 9.9.10절).

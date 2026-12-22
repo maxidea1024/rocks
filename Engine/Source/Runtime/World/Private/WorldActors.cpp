@@ -1234,13 +1234,13 @@ void World::FlushEditEffects(ObjectHandle object) noexcept {
         return;
     }
 
-    constexpr uint8 SceneEffects =
+    constexpr uint8 ComponentEffects =
         EditEffectBit(EditEffect::Transform) | EditEffectBit(EditEffect::AbsoluteFlags) |
-        EditEffectBit(EditEffect::Visibility) | EditEffectBit(EditEffect::Physics) |
+        EditEffectBit(EditEffect::Visibility) | EditEffectBit(EditEffect::Rebuild) |
         EditEffectBit(EditEffect::Navigation);
-    if ((bits & SceneEffects) != 0) {
-        (void)With<SceneComponent>(
-            object, [bits](SceneComponent& value) noexcept { value.ApplyEditEffects(bits); });
+    if (!actor && (bits & ComponentEffects) != 0) {
+        (void)With<Component>(object,
+                              [bits](Component& value) noexcept { value.ApplyEditEffects(bits); });
     }
 
     if ((bits & EditEffectBit(EditEffect::Enabled)) != 0) {
@@ -1264,8 +1264,8 @@ void World::FlushEditEffects(ObjectHandle object) noexcept {
         RefreshTicks(object);
     }
 
-    // Actor의 숨김·충돌 표지 편집이다(Docs/Design/WorldSettings 3.4.1절 — 위 SceneComponent 분기는
-    // Actor handle에서 아무것도 하지 않는다).
+    // Actor의 숨김·충돌 표지 편집이다(Docs/Design/WorldSettings 3.4.1절 — 위 컴포넌트 분기는
+    // Actor handle을 받지 않는다).
     if (actor && (bits & EditEffectBit(EditEffect::Visibility)) != 0) {
         ApplyActorVisibility(object);
     }

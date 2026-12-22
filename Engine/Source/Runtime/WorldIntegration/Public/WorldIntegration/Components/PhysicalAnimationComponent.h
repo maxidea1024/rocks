@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Collision/ConstraintDrives.h>
 #include <Core/Containers/Array.h>
@@ -162,7 +163,17 @@ protected:
     // 사본이 생겼으면 대기 Apply를 다시 부르고, 갱신 대기면 constraint를 갱신한다.
     void OnTick(const TickContext& context) noexcept override;
 
+    // 편집한 배율을 있는 constraint에 다시 넣는다.
+    void ApplyEditEffects(uint8 effects) noexcept override;
+
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
+    // strengthMultiplier의 Apply다.
+    void OnStrengthAssigned() noexcept;
+
     // Apply 종류다(대기 목록 항목).
     enum class ApplyKind : uint8 {
         Settings,
@@ -226,9 +237,11 @@ private:
     void OnMeshPhysicsStateChanged(ObjectHandle source, bool created) noexcept;
     void OnMeshTeleported(ObjectHandle source) noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "strengthMultiplier", Edit, Category = "Physical Animation",
-                   Min = 0, Help = "Multiplies the strength of all drives.")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnStrengthAssigned", Name = "strengthMultiplier",
+                   Edit, Category = "Physical Animation", Min = 0,
+                   Help = "Multiplies the strength of all drives.")
     float strengthMultiplier_ = DefaultStrengthMultiplier;
+    ROCKS_SETTER(AssignStrengthMultiplier, strengthMultiplier_)
     ROCKS_PROPERTY(ReadOnly, Name = "skeletalMeshComponent")
     WeakObjectRef<SkeletalMeshComponent> skeletalMeshComponent_;
 

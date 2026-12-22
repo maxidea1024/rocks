@@ -122,7 +122,8 @@ constexpr rocks::StringView StrataRuntimeModules[] = {"Ai",
                                                       "UiScreens",
                                                       "UiWidget",
                                                       "UiWorld",
-                                                      "WorldIntegration"};
+                                                      "WorldIntegration",
+                                                      "WorldStreaming"};
 
 // 붙인 프로젝트 게임 모듈이 엔진 모듈 묶음과 함께 시작했는지 모듈마다 기록한다(Docs/Design/
 // RocksStrata 30.4절 6 — 완료 확인 근거). 붙인 행은 로더 테이블의 마지막 AttachedModuleCount()개다.

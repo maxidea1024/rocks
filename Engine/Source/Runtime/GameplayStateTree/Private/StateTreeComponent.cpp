@@ -80,7 +80,7 @@ StateTreeComponent::SetStateTree(SharedPtr<const StateTreeTemplate> templ,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (!CanChangeTree()) {
+    if (writingTree_ || !CanChangeTree()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -99,8 +99,12 @@ StateTreeComponent::SetStateTree(SharedPtr<const StateTreeTemplate> templ,
         }
     }
 
+    if (auto written = WriteStateTree(StateTreeSoftReference(linkedTrees_.GetAllocator()));
+        !written) {
+        return written;
+    }
+
     ReleaseSlot(ComponentStateTreeAssetSlot);
-    stateTree_ = StateTreeSoftReference(linkedTrees_.GetAllocator());
     ClearTree();
     tree_ = Move(templ);
     linkedTrees_ = Move(kept);
@@ -194,6 +198,25 @@ void StateTreeComponent::StartTree() noexcept {
                    "State Tree ({Asset}) can't be started from inside its own update",
                    data_.Template()->AssetName());
         return;
+    }
+
+    if (writingTree_) {
+        startWaitsForLoad_ = true;
+        return;
+    }
+
+    // 미룬 멈춤을 먼저 끝내야 편집한 tree로 바꿀 수 있다.
+    if (treeEdited_ && stopPending_) {
+        StopNow();
+    }
+
+    // 편집한 뒤 아직 다시 로드하지 않은 것으로 시작하지 않는다.
+    if (treeEdited_ && !running_) {
+        ReloadEditedTree();
+    }
+
+    if (overridesEdited_) {
+        ReloadEditedOverrides();
     }
 
     // 도는 중의 다시 시작은 지금 가진 것으로 한다.
@@ -394,6 +417,10 @@ Result<void> StateTreeComponent::OnRegister() noexcept {
     }
 
     ending_ = false;
+    // 지금 값을 로드하므로 앞의 편집은 끝난 것이다.
+    treeEdited_ = false;
+    treeReloadWaits_ = false;
+    overridesEdited_ = false;
     RequestAsset(ComponentStateTreeAssetSlot, stateTree_.asset);
     RequestOverrides();
     return Result<void>::Success();
@@ -490,8 +517,8 @@ void StateTreeComponent::OnUnregister() noexcept {
     access_.Reset();
     ReleaseSlot(ComponentStateTreeAssetSlot);
     ReleaseOverrides();
-    if (!stateTree_.asset.IsNull()) {
-        // 다시 등록하면 새로 로드한다.
+    if (!stateTree_.asset.IsNull() || treeFromAsset_) {
+        // 다시 등록하면 새로 로드한다. 코드가 둔 tree만 남긴다.
         ClearTree();
     }
 }

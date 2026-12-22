@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
 #include <World/Camera/CameraComponent.generated.h>
@@ -13,8 +14,7 @@ Result<void> CameraComponent::SetFieldOfView(double degrees) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    fieldOfView_ = degrees;
-    return Result<void>::Success();
+    return AssignFieldOfView(degrees);
 }
 
 Result<void> CameraComponent::SetOrthoWidth(double width) noexcept {
@@ -22,8 +22,7 @@ Result<void> CameraComponent::SetOrthoWidth(double width) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    orthoWidth_ = width;
-    return Result<void>::Success();
+    return AssignOrthoWidth(width);
 }
 
 Result<void> CameraComponent::SetAspectRatio(double ratio) noexcept {
@@ -31,8 +30,7 @@ Result<void> CameraComponent::SetAspectRatio(double ratio) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    aspectRatio_ = ratio;
-    return Result<void>::Success();
+    return AssignAspectRatio(ratio);
 }
 
 void CameraComponent::GetCameraView(double, CameraViewInfo& out) noexcept {
@@ -55,5 +53,33 @@ void CameraComponent::GetCameraView(double, CameraViewInfo& out) noexcept {
         out.rotation = out.controlRotation;
     }
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> CameraComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<CameraComponent>;
+    if (field == Type::NotifyId<&CameraComponent::fieldOfView_>()) {
+        return AssignFieldOfView(math::Clamp(fieldOfView_, MinFieldOfView, MaxFieldOfView));
+    }
+
+    if (field == Type::NotifyId<&CameraComponent::orthoWidth_>()) {
+        return AssignOrthoWidth(math::Max(orthoWidth_, MinOrthoWidth));
+    }
+
+    if (field == Type::NotifyId<&CameraComponent::aspectRatio_>()) {
+        return AssignAspectRatio(
+            math::Clamp(aspectRatio_, MinEditedAspectRatio, MaxEditedAspectRatio));
+    }
+
+    return SceneComponent::SettleEditedField(field);
+}
+
+Guid CameraComponent::FieldOfViewField() noexcept {
+    return GeneratedType<CameraComponent>::NotifyId<&CameraComponent::fieldOfView_>();
+}
+
+Guid CameraComponent::AspectRatioField() noexcept {
+    return GeneratedType<CameraComponent>::NotifyId<&CameraComponent::aspectRatio_>();
+}
+#endif
 
 } // namespace rocks

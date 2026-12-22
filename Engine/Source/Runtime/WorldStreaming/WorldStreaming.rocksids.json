@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSourceComponent::priority_",
+      "id": "a0e3209afea448b8bf9c4f650d1a06c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSourceComponent::shapes_",
+      "id": "88ea016727e04531996f24e6e54bf558",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSourceComponent::streamingSourceEnabled_",
+      "id": "09b77b0d7f114d35a6d1da150b24d325",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSourceComponent::targetBehavior_",
+      "id": "afd6d2f952ef499b892ca0aeb20e6bb5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSourceComponent::targetGrids_",
+      "id": "a3322147d16448f5a48cf2daa8c3d090",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSourceComponent::targetState_",
+      "id": "0ee931e723e54bcab3d1b4f4d08e06f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StreamingSourceComponent",
+      "id": "5d3e1a32a26646fc9e3d494848a52736",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

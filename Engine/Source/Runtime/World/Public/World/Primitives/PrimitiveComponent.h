@@ -425,7 +425,7 @@ public:
     }
 
     void SetGenerateOverlapEvents(bool generate) noexcept {
-        ChangeFieldNow(EditEffect::Physics, &PrimitiveComponent::AssignGenerateOverlapEvents,
+        ChangeFieldNow(EditEffect::Rebuild, &PrimitiveComponent::AssignGenerateOverlapEvents,
                        generate);
     }
 
@@ -437,7 +437,7 @@ public:
     }
 
     void SetMultiBodyOverlap(bool multiBody) noexcept {
-        ChangeFieldNow(EditEffect::Physics, &PrimitiveComponent::AssignMultiBodyOverlap, multiBody);
+        ChangeFieldNow(EditEffect::Rebuild, &PrimitiveComponent::AssignMultiBodyOverlap, multiBody);
     }
 
     // 충돌 켬이 NoCollision이어도 물리 상태(body)를 만들지다(UE bAlwaysCreatePhysicsState —
@@ -1255,28 +1255,6 @@ protected:
     // 재생성 뒤 native handle 옮기기(ScriptRuntime 31장 32.65절 c5d2-D2 표).
     uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
 
-    // 필드의 생성 setter(ROCKS_SETTER)를 부른다. 바뀌었으면 필드의 Apply와 통지가 따른다. 값을 쓴
-    // 뒤 통지가 실패하면 Warning을 남긴다. 예:
-    //   ChangeField(&PrimitiveComponent::AssignCastShadow, cast);
-    template <typename Owner, typename Param, typename Value>
-    void ChangeField(Result<void> (Owner::*assign)(Param) noexcept, const Value& value) noexcept {
-        if (auto assigned = (static_cast<Owner*>(this)->*assign)(value); !assigned) {
-            WarnFieldNotify(assigned.Error());
-        }
-    }
-
-    // 효과를 부른 쪽이 바로 하는 setter다. Apply가 effect를 미루지 않게 비트를 쥐고 쓴다(편집이
-    // 미뤄 둔 비트는 그대로 둔다 — Docs/Design/WorldEditing.ko.md 3.1절 3항).
-    template <typename Owner, typename Param, typename Value>
-    void ChangeFieldNow(EditEffect effect, Result<void> (Owner::*assign)(Param) noexcept,
-                        const Value& value) noexcept {
-        const bool held = HoldEditEffect(effect);
-        ChangeField(assign, value);
-        if (!held) {
-            ReleaseEditEffect(effect);
-        }
-    }
-
     // 물리·내비게이션 필드의 Apply다(효과를 미룬다 — Docs/Design/EngineRuntime 24.3.10절).
     void OnPhysicsFieldAssigned() noexcept;
     void OnNavigationFieldAssigned() noexcept;
@@ -1879,7 +1857,6 @@ private:
 
     // 빈 값 = 클래스 기본(DefaultCollisionProfileName).
     void OnBoundsScaleAssigned() noexcept;
-    void WarnFieldNotify(ErrorCode error) const noexcept;
     // 직접 바꾼 충돌 필드 둘을 통지한다(실행 중 API — 값은 이미 썼다).
     Result<void> NotifyCollisionFields() noexcept;
     void RebuildEditedBody() noexcept;

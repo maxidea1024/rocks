@@ -17,9 +17,7 @@ Result<void> ReflectionCaptureComponent::SetSourceType(ReflectionSourceType type
         return component_checks::Invalid();
     }
 
-    sourceType_ = type;
-    MarkRenderStateDirtyIfPresent();
-    return Result<void>::Success();
+    return AssignSourceType(type);
 }
 
 Result<void> ReflectionCaptureComponent::SetCubemap(const SoftObjectRef<Object>& cubemap) noexcept {
@@ -27,16 +25,7 @@ Result<void> ReflectionCaptureComponent::SetCubemap(const SoftObjectRef<Object>&
         return valid;
     }
 
-    if (cubemap_ == cubemap) {
-        return Result<void>::Success();
-    }
-
-    if (auto assigned = cubemap_.TryAssign(cubemap); !assigned) {
-        return assigned;
-    }
-
-    MarkRenderStateDirtyIfPresent();
-    return Result<void>::Success();
+    return AssignCubemap(cubemap);
 }
 
 Result<void> ReflectionCaptureComponent::SetSourceCubemapAngle(float degrees) noexcept {
@@ -44,9 +33,7 @@ Result<void> ReflectionCaptureComponent::SetSourceCubemapAngle(float degrees) no
         return component_checks::Invalid();
     }
 
-    sourceCubemapAngle_ = degrees;
-    MarkRenderStateDirtyIfPresent();
-    return Result<void>::Success();
+    return AssignSourceCubemapAngle(degrees);
 }
 
 Result<void> ReflectionCaptureComponent::SetBrightness(float brightness) noexcept {
@@ -54,9 +41,7 @@ Result<void> ReflectionCaptureComponent::SetBrightness(float brightness) noexcep
         return component_checks::Invalid();
     }
 
-    brightness_ = brightness;
-    MarkRenderStateDirtyIfPresent();
-    return Result<void>::Success();
+    return AssignBrightness(brightness);
 }
 
 Result<void> ReflectionCaptureComponent::SetCaptureOffset(const Vec3d& offset) noexcept {
@@ -64,9 +49,7 @@ Result<void> ReflectionCaptureComponent::SetCaptureOffset(const Vec3d& offset) n
         return component_checks::Invalid();
     }
 
-    captureOffset_ = offset;
-    MarkRenderStateDirtyIfPresent();
-    return Result<void>::Success();
+    return AssignCaptureOffset(offset);
 }
 
 Result<void>
@@ -75,19 +58,15 @@ ReflectionCaptureComponent::SetRuntimeSkylightScale(const LinearColor& scale) no
         return component_checks::Invalid();
     }
 
-    runtimeSkylightScale_ = scale;
-    MarkRenderStateDirtyIfPresent();
-    return Result<void>::Success();
+    return AssignRuntimeSkylightScale(scale);
 }
 
 void ReflectionCaptureComponent::SetFiniteFarPlane(bool finite) noexcept {
-    finiteFarPlane_ = finite;
-    MarkRenderStateDirtyIfPresent();
+    ChangeField(&ReflectionCaptureComponent::AssignFiniteFarPlane, finite);
 }
 
 void ReflectionCaptureComponent::SetRuntimeCapture(bool runtime) noexcept {
-    runtimeCapture_ = runtime;
-    MarkRenderStateDirtyIfPresent();
+    ChangeField(&ReflectionCaptureComponent::AssignRuntimeCapture, runtime);
 }
 
 bool ReflectionCaptureComponent::WantsSystemState(SystemStateKind kind) const noexcept {
@@ -146,9 +125,7 @@ Result<void> ReflectionCaptureComponent::SetMaxViewDistance(float distance) noex
         return component_checks::Invalid();
     }
 
-    maxViewDistance_ = distance;
-    MarkRenderStateDirtyIfPresent();
-    return Result<void>::Success();
+    return AssignMaxViewDistance(distance);
 }
 
 } // namespace rocks

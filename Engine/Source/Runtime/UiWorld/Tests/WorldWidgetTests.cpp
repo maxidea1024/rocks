@@ -1,9 +1,11 @@
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiWidget/Controls/ButtonWidget.generated.h>
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <World/Actor.generated.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 #include <UiWorld/WorldWidgetComponent.generated.h>
 #include <UiWorld/WorldWidgetInteraction.h>
 
@@ -93,4 +95,81 @@ TEST(UiWorld_WidgetRayUsesPivotPlayerCaptureAndProjectedPlayerLayer) {
 
     REQUIRE(world.Shutdown());
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+TEST(UiWorld_WidgetFieldsAcceptEdits) {
+    using component_edit_test_support::ComponentEditTarget;
+    using component_edit_test_support::EditRecorder;
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterUiWorldTypes(modules));
+    WorldDesc desc;
+    desc.name = "WorldWidgetEditTests";
+    desc.context = {0x574944, 2};
+    World world(allocator, types, desc);
+    REQUIRE(world.Initialize());
+    {
+        auto actor = world.SpawnActor<Actor>();
+        REQUIRE(actor);
+        auto added = world.AddComponent<WorldWidgetComponent>(actor.Value());
+        REQUIRE(added);
+        ComponentEditTarget target{&world, &types, &allocator, added.Value(),
+                                   GeneratedType<WorldWidgetComponent>::Id()};
+        REQUIRE(target.Edit("drawSize.x", 40.7f) && target.Edit("drawSize.y", -3.0f));
+        REQUIRE(target.Edit("pivot.x", 2.0f));
+
+        auto& objects = world.Objects();
+        const auto access = world.Access();
+        ObjectAccessScope scope(access);
+        auto owner = objects.NewObject<UserWidget>(access, GeneratedType<UserWidget>::Id());
+        REQUIRE(owner);
+        auto user = objects.ResolveForWrite<UserWidget>(access, owner.Value().Handle());
+        REQUIRE(user && user.Value().Get().Value()->Initialize(objects));
+        auto tree = objects.ResolveForWrite<WidgetTree>(access, user.Value().Get().Value()->Tree());
+        REQUIRE(tree);
+        auto button = tree.Value().Get().Value()->ConstructWidget(
+            objects, GeneratedType<ButtonWidget>::Id(), "Button");
+        REQUIRE(button &&
+                tree.Value().Get().Value()->SetRoot(objects, button.Value().Handle()).IsOk());
+        const auto inWindow = [&]() noexcept {
+            return target.Of<WorldWidgetComponent>([](WorldWidgetComponent& value) noexcept {
+                return static_cast<bool>(value.WindowApplication().GetRoot());
+            });
+        };
+        REQUIRE(target.Of<WorldWidgetComponent>([&](WorldWidgetComponent& value) noexcept {
+            return value.SetWidget(owner.Value().Handle()).IsOk() && value.PrepareWindow().IsOk();
+        }));
+        CHECK(inWindow());
+        auto layer = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
+        REQUIRE(layer);
+        const auto project = [&]() noexcept {
+            return target.Of<WorldWidgetComponent>([&](WorldWidgetComponent& value) noexcept {
+                auto placed =
+                    value.ProjectToPlayer(0, Mat4d::Identity(), Vec2(100.0f, 80.0f), layer.Value());
+                return placed && placed.Value();
+            });
+        };
+
+        EditRecorder recorder(target);
+        REQUIRE(target.EditEnum("space", WidgetSpace::Screen));
+        CHECK(inWindow());
+        world.FlushDeferredEditEffects();
+        CHECK(!inWindow());
+        CHECK(project() && layer.Value()->ChildCount() == 1);
+        CHECK(target.Of<WorldWidgetComponent>([](const WorldWidgetComponent& value) noexcept {
+            return value.DrawSize() == Vec2(40.0f, 1.0f) && value.Pivot().x == 1.0f &&
+                   value.IsScreenSpace();
+        }));
+        REQUIRE(recorder.ready && recorder.Undo());
+        CHECK(layer.Value()->ChildCount() == 1);
+        world.FlushDeferredEditEffects();
+        CHECK(layer.Value()->ChildCount() == 0 && inWindow());
+        CHECK(target.Of<WorldWidgetComponent>(
+            [](const WorldWidgetComponent& value) noexcept { return !value.IsScreenSpace(); }));
+    }
+
+    REQUIRE(world.Shutdown());
+}
+#endif
 } // namespace rocks::ui

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -33,6 +34,8 @@ class ROCKS_WORLDINTEGRATION_API BillboardComponent : public PrimitiveComponent 
 public:
     // 기본값(UE BillboardComponent.cpp:282–288, BillboardConstants::DefaultScreenSize)이다.
     static constexpr float DefaultScreenSize = 0.0025f;
+    // 편집한 값의 하한이다(0이면 그릴 것이 없다).
+    static constexpr float MinScreenSize = 0.0001f;
     static constexpr float DefaultOpacityMaskReference = 0.5f;
     // world 반 크기 = 최대 축 scale × 이 배율 × 텍셀 수다(UE SpriteScale 1 × 0.25).
     static constexpr double SpriteTexelScale = 0.25;
@@ -76,7 +79,7 @@ public:
     }
 
     void SetScreenSizeScaled(bool scaled) noexcept {
-        Change(screenSizeScaled_, scaled);
+        ChangeField(&BillboardComponent::AssignScreenSizeScaled, scaled);
     }
 
     float ScreenSize() const noexcept {
@@ -98,33 +101,49 @@ protected:
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
 
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "sprite", Edit, Category = "Sprite",
-                   Help = "Texture drawn as a camera facing sprite.")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "sprite", Edit,
+                   Category = "Sprite", Help = "Texture drawn as a camera facing sprite.")
     SoftObjectRef<Texture> sprite_;
-    ROCKS_PROPERTY(ReadOnly, Name = "isScreenSizeScaled", Edit, Category = "Sprite",
+    ROCKS_SETTER(AssignSprite, sprite_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "isScreenSizeScaled", Edit, Category = "Sprite",
                    Help = "Shrink the sprite with distance from the camera.")
     bool screenSizeScaled_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "screenSize", Edit, Category = "Sprite", Min = 0,
-                   EnableIf = "isScreenSizeScaled",
+    ROCKS_SETTER(AssignScreenSizeScaled, screenSizeScaled_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "screenSize",
+                   Edit, Category = "Sprite", Min = 0, EnableIf = "isScreenSizeScaled",
                    Help = "Screen size factor below which the sprite is scaled down.")
     float screenSize_ = DefaultScreenSize;
-    ROCKS_PROPERTY(ReadOnly, Name = "u", Edit, Category = "Sprite", Min = 0,
-                   Help = "Left of the texture rectangle in texels.")
+    ROCKS_SETTER(AssignScreenSize, screenSize_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "u", Edit,
+                   Category = "Sprite", Min = 0, Help = "Left of the texture rectangle in texels.")
     float u_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "ul", Edit, Category = "Sprite", Min = 0,
+    ROCKS_SETTER(AssignU, u_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "ul", Edit,
+                   Category = "Sprite", Min = 0,
                    Help = "Width of the texture rectangle in texels. Zero uses the texture width.")
     float ul_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "v", Edit, Category = "Sprite", Min = 0,
-                   Help = "Top of the texture rectangle in texels.")
+    ROCKS_SETTER(AssignUl, ul_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "v", Edit,
+                   Category = "Sprite", Min = 0, Help = "Top of the texture rectangle in texels.")
     float v_ = 0.0f;
+    ROCKS_SETTER(AssignV, v_)
     ROCKS_PROPERTY(
-        ReadOnly, Name = "vl", Edit, Category = "Sprite", Min = 0,
+        ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "vl", Edit,
+        Category = "Sprite", Min = 0,
         Help = "Height of the texture rectangle in texels. Zero uses the texture height.")
     float vl_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "opacityMaskRefVal", Edit, Category = "Sprite", Min = 0,
-                   Max = 1, Help = "Texels with alpha below this value are not drawn.")
+    ROCKS_SETTER(AssignVl, vl_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "opacityMaskRefVal", Edit, Category = "Sprite", Min = 0, Max = 1,
+                   Help = "Texels with alpha below this value are not drawn.")
     float opacityMaskReference_ = DefaultOpacityMaskReference;
+    ROCKS_SETTER(AssignOpacityMaskReference, opacityMaskReference_)
 
     ROCKS_NATIVE() RenderVisualizerSlot visualizer_;
 };

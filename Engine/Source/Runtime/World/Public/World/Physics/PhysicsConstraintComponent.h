@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Delegate.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
@@ -77,11 +78,13 @@ public:
 
     // 다음 InitComponentConstraint부터 쓴다.
     void SetConstraintActor1(const WeakObjectRef<Actor>& actor) noexcept {
-        constraintActor1_ = actor;
+        ChangeFieldNow(EditEffect::Rebuild, &PhysicsConstraintComponent::AssignConstraintActor1,
+                       actor);
     }
 
     void SetConstraintActor2(const WeakObjectRef<Actor>& actor) noexcept {
-        constraintActor2_ = actor;
+        ChangeFieldNow(EditEffect::Rebuild, &PhysicsConstraintComponent::AssignConstraintActor2,
+                       actor);
     }
 
     rocks::Name ComponentName1() const noexcept {
@@ -93,11 +96,13 @@ public:
     }
 
     void SetComponentName1(rocks::Name name) noexcept {
-        componentName1_ = name;
+        ChangeFieldNow(EditEffect::Rebuild, &PhysicsConstraintComponent::AssignComponentName1,
+                       name);
     }
 
     void SetComponentName2(rocks::Name name) noexcept {
-        componentName2_ = name;
+        ChangeFieldNow(EditEffect::Rebuild, &PhysicsConstraintComponent::AssignComponentName2,
+                       name);
     }
 
     // 대상이 skeletal 메시일 때 묶을 뼈다(UE ConstraintBone1/2 — None이면 루트 body, 다른
@@ -111,11 +116,13 @@ public:
     }
 
     void SetConstraintBone1(rocks::Name bone) noexcept {
-        constraintBone1_ = bone;
+        ChangeFieldNow(EditEffect::Rebuild, &PhysicsConstraintComponent::AssignConstraintBone1,
+                       bone);
     }
 
     void SetConstraintBone2(rocks::Name bone) noexcept {
-        constraintBone2_ = bone;
+        ChangeFieldNow(EditEffect::Rebuild, &PhysicsConstraintComponent::AssignConstraintBone2,
+                       bone);
     }
 
     // null이 아닌 쪽의 대상을 그 컴포넌트·뼈로 덮어쓰고 다시 묶는다(UE SetConstrainedComponents —
@@ -188,7 +195,8 @@ public:
 
     // 다음 InitComponentConstraint부터 쓴다.
     void SetScaleLinearLimits(bool scale) noexcept {
-        scaleLinearLimits_ = scale;
+        ChangeFieldNow(EditEffect::Rebuild, &PhysicsConstraintComponent::AssignScaleLinearLimits,
+                       scale);
     }
 
     const Rotator<double>& AngularRotationOffset() const noexcept {
@@ -303,7 +311,16 @@ protected:
     Result<void> OnAwake() noexcept override;
     void OnUnregister() noexcept override;
 
+    void ApplyEditEffects(uint8 effects) noexcept override;
+
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
+    // 필드의 Apply다. 다시 묶기는 두 대상을 부르므로 미룬다.
+    void OnConstraintFieldAssigned() noexcept;
+
     enum class Angle : uint8 {
         Twist,
         Swing1,
@@ -326,45 +343,69 @@ private:
                                 PhysicsConstraintHandle constraint) noexcept;
     double CurrentAngle(Angle angle) const noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "constraintActor1", Edit, Category = "Constraint",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnConstraintFieldAssigned", Name = "constraintActor1",
+                   Edit, Category = "Constraint",
                    Help = "Actor of the child body. Empty with an empty component name means the "
                           "world.")
     WeakObjectRef<Actor> constraintActor1_;
-    ROCKS_PROPERTY(ReadOnly, Name = "componentName1", Edit, Category = "Constraint",
+    ROCKS_SETTER(AssignConstraintActor1, constraintActor1_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnConstraintFieldAssigned", Name = "componentName1",
+                   Edit, Category = "Constraint",
                    Help = "Name of the child primitive component. Empty means the root.")
     rocks::Name componentName1_;
-    ROCKS_PROPERTY(ReadOnly, Name = "constraintBone1", Edit, Category = "Constraint",
+    ROCKS_SETTER(AssignComponentName1, componentName1_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnConstraintFieldAssigned", Name = "constraintBone1",
+                   Edit, Category = "Constraint",
                    Help = "Bone of the child body on a skeletal mesh. Empty means the root body.")
     rocks::Name constraintBone1_;
-    ROCKS_PROPERTY(ReadOnly, Name = "constraintActor2", Edit, Category = "Constraint",
+    ROCKS_SETTER(AssignConstraintBone1, constraintBone1_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnConstraintFieldAssigned", Name = "constraintActor2",
+                   Edit, Category = "Constraint",
                    Help = "Actor of the parent body. Empty with an empty component name means the "
                           "world.")
     WeakObjectRef<Actor> constraintActor2_;
-    ROCKS_PROPERTY(ReadOnly, Name = "componentName2", Edit, Category = "Constraint",
+    ROCKS_SETTER(AssignConstraintActor2, constraintActor2_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnConstraintFieldAssigned", Name = "componentName2",
+                   Edit, Category = "Constraint",
                    Help = "Name of the parent primitive component. Empty means the root.")
     rocks::Name componentName2_;
-    ROCKS_PROPERTY(ReadOnly, Name = "constraintBone2", Edit, Category = "Constraint",
+    ROCKS_SETTER(AssignComponentName2, componentName2_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnConstraintFieldAssigned", Name = "constraintBone2",
+                   Edit, Category = "Constraint",
                    Help = "Bone of the parent body on a skeletal mesh. Empty means the root "
                           "body.")
     rocks::Name constraintBone2_;
-    ROCKS_PROPERTY(ReadOnly, Name = "constraintLimits", Edit, Category = "Constraint",
+    ROCKS_SETTER(AssignConstraintBone2, constraintBone2_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnConstraintFieldAssigned", Name = "constraintLimits",
+                   Edit, Category = "Constraint",
                    Help = "Linear and angular limits of the constraint.")
     ConstraintLimits constraintLimits_;
-    ROCKS_PROPERTY(ReadOnly, Name = "constraintDrives", Edit, Category = "Constraint",
+    ROCKS_SETTER(AssignConstraintLimits, constraintLimits_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnConstraintFieldAssigned", Name = "constraintDrives",
+                   Edit, Category = "Constraint",
                    Help = "Linear and angular drives of the constraint.")
     ConstraintDrives constraintDrives_;
-    ROCKS_PROPERTY(ReadOnly, Name = "constraintBreak", Edit, Category = "Constraint",
+    ROCKS_SETTER(AssignConstraintDrives, constraintDrives_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnConstraintFieldAssigned", Name = "constraintBreak",
+                   Edit, Category = "Constraint",
                    Help = "Linear and angular break thresholds of the constraint.")
     ConstraintBreakSettings constraintBreak_;
-    ROCKS_PROPERTY(ReadOnly, Name = "disableCollision", Edit, Category = "Constraint",
+    ROCKS_SETTER(AssignConstraintBreak, constraintBreak_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnConstraintFieldAssigned", Name = "disableCollision",
+                   Edit, Category = "Constraint",
                    Help = "Disable collision between the two constrained bodies.")
     bool disableCollision_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "scaleLinearLimits", Edit, Category = "Constraint",
+    ROCKS_SETTER(AssignDisableCollision, disableCollision_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnConstraintFieldAssigned",
+                   Name = "scaleLinearLimits", Edit, Category = "Constraint",
                    Help = "Scale the linear limit by the component scale.")
     bool scaleLinearLimits_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "angularRotationOffset", Edit, Category = "Constraint",
-                   Units = "Degrees", Help = "Extra rotation of the parent frame.")
+    ROCKS_SETTER(AssignScaleLinearLimits, scaleLinearLimits_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnConstraintFieldAssigned",
+                   Name = "angularRotationOffset", Edit, Category = "Constraint", Units = "Degrees",
+                   Help = "Extra rotation of the parent frame.")
     Rotator<double> angularRotationOffset_;
+    ROCKS_SETTER(AssignAngularRotationOffset, angularRotationOffset_)
 
     // 실행 상태(영속하지 않는다).
     static constexpr uint32 TargetCount = 2;
@@ -379,6 +420,8 @@ private:
     // 이름 비교용 문자열 할당자다.
     ROCKS_NATIVE() Allocator* allocator_ = nullptr;
     ROCKS_NATIVE() bool framesValid_ = false;
+    // InitComponentConstraint 뒤 TermComponentConstraint 전이다.
+    ROCKS_NATIVE() bool initialized_ = false;
     // 칸마다 뼈 body 없음 Warning을 냈다(InitComponentConstraint까지 한 번 — 36.7절).
     ROCKS_NATIVE() bool boneWarned_[TargetCount] = { false, false };
     ROCKS_NATIVE() bool brokenLocal_ = false;

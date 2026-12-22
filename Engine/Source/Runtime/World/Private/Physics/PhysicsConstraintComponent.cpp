@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
@@ -75,6 +76,40 @@ bool ValidDrives(const ConstraintDrives& drives) noexcept {
            math::IsFinite(drives.orientationTarget.yaw) &&
            math::IsFinite(drives.orientationTarget.roll);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 유한하지만 위 검사가 거부하는 값을 가까운 끝으로 옮긴다.
+void ClampSoft(ConstraintSoftLimit& soft) noexcept {
+    soft.stiffness = math::Max(soft.stiffness, 0.0);
+    soft.damping = math::Max(soft.damping, 0.0);
+    soft.restitution = math::Clamp(soft.restitution, 0.0, 1.0);
+}
+
+void ClampLimits(ConstraintLimits& limits) noexcept {
+    limits.linearLimit = math::Max(limits.linearLimit, 0.0);
+    limits.swing1LimitDegrees = math::Clamp(limits.swing1LimitDegrees, 0.0, MaxLimitDegrees);
+    limits.swing2LimitDegrees = math::Clamp(limits.swing2LimitDegrees, 0.0, MaxLimitDegrees);
+    limits.twistLimitDegrees = math::Clamp(limits.twistLimitDegrees, 0.0, MaxLimitDegrees);
+    ClampSoft(limits.linearSoft);
+    ClampSoft(limits.swingSoft);
+    ClampSoft(limits.twistSoft);
+}
+
+void ClampDrive(ConstraintDrive& drive) noexcept {
+    drive.stiffness = math::Max(drive.stiffness, 0.0);
+    drive.damping = math::Max(drive.damping, 0.0);
+    drive.maxForce = math::Max(drive.maxForce, 0.0);
+}
+
+void ClampDrives(ConstraintDrives& drives) noexcept {
+    ClampDrive(drives.linearX);
+    ClampDrive(drives.linearY);
+    ClampDrive(drives.linearZ);
+    ClampDrive(drives.twist);
+    ClampDrive(drives.swing);
+    ClampDrive(drives.slerp);
+}
+#endif
 
 // body 원점 자세(scale 없음)의 역으로 월드 자세를 옮긴다.
 Transform ToBodySpace(const BodyKinematics& body, const Quatd& rotation,
@@ -163,7 +198,9 @@ void PhysicsConstraintComponent::SetConstrainedComponents(ObjectHandle component
     // UE SetConstrainedComponents: null이 아닌 쪽만 덮어쓴다(컴포넌트 이름은 그대로 — 36.8절
     // 12항, 뼈 이름은 UE처럼 바꾼다).
     const ObjectHandle components[TargetCount] = {component1, component2};
-    rocks::Name* const bones[TargetCount] = {&constraintBone1_, &constraintBone2_};
+    Result<void> (PhysicsConstraintComponent::* const bones[TargetCount])(
+        const rocks::Name&) noexcept = {&PhysicsConstraintComponent::AssignConstraintBone1,
+                                        &PhysicsConstraintComponent::AssignConstraintBone2};
     const rocks::Name names[TargetCount] = {bone1, bone2};
     for (uint32 slot = 0; slot < TargetCount; ++slot) {
         if (components[slot].IsNull()) {
@@ -171,7 +208,7 @@ void PhysicsConstraintComponent::SetConstrainedComponents(ObjectHandle component
         }
 
         overrideComponents_[slot] = components[slot];
-        *bones[slot] = names[slot];
+        ChangeFieldNow(EditEffect::Rebuild, bones[slot], names[slot]);
     }
 
     InitComponentConstraint();
@@ -226,6 +263,7 @@ void PhysicsConstraintComponent::InitComponentConstraint() noexcept {
     brokenLocal_ = false;
     physicsBroken_ = false;
     framesValid_ = false;
+    initialized_ = true;
     boneWarned_[ChildSlot] = boneWarned_[ParentSlot] = false;
     if (!IsRegistered() || GetWorld().GetPhysicsScene() == nullptr) {
         return;
@@ -243,6 +281,7 @@ void PhysicsConstraintComponent::InitComponentConstraint() noexcept {
 }
 
 void PhysicsConstraintComponent::TermComponentConstraint() noexcept {
+    initialized_ = false;
     DestroyConstraint();
     Unsubscribe();
     targets_[ChildSlot] = {};
@@ -456,6 +495,21 @@ void PhysicsConstraintComponent::OnUnregister() noexcept {
     TermComponentConstraint();
 }
 
+// --- 편집 ---
+
+void PhysicsConstraintComponent::OnConstraintFieldAssigned() noexcept {
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void PhysicsConstraintComponent::ApplyEditEffects(uint8 effects) noexcept {
+    SceneComponent::ApplyEditEffects(effects);
+    // 편집한 값으로 다시 묶고 frame도 지금 자세로 다시 잰다(UE PostEditChangeProperty →
+    // UpdateConstraintFrames). 만든 적 없거나 끊긴 constraint는 되살리지 않는다.
+    if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0 && initialized_ && !IsBroken()) {
+        InitComponentConstraint();
+    }
+}
+
 // --- 한계·설정 ---
 
 PhysicsScene* PhysicsConstraintComponent::LiveScene() noexcept {
@@ -497,7 +551,8 @@ Result<void> PhysicsConstraintComponent::ApplyLimits(const ConstraintLimits& lim
         }
     }
 
-    constraintLimits_ = limits;
+    ChangeFieldNow(EditEffect::Rebuild, &PhysicsConstraintComponent::AssignConstraintLimits,
+                   limits);
     return Result<void>::Success();
 }
 
@@ -555,7 +610,8 @@ Result<void> PhysicsConstraintComponent::SetAngularTwistLimit(ConstraintMotion m
 }
 
 void PhysicsConstraintComponent::SetDisableCollision(bool disable) noexcept {
-    disableCollision_ = disable;
+    ChangeFieldNow(EditEffect::Rebuild, &PhysicsConstraintComponent::AssignDisableCollision,
+                   disable);
     if (PhysicsScene* scene = LiveScene(); scene != nullptr) {
         auto applied = scene->SetConstraintDisableCollision(constraint_, disable);
         if (!applied) {
@@ -573,7 +629,8 @@ PhysicsConstraintComponent::SetAngularRotationOffset(const Rotator<double>& offs
         return component_checks::Invalid();
     }
 
-    angularRotationOffset_ = offset;
+    ChangeFieldNow(EditEffect::Rebuild, &PhysicsConstraintComponent::AssignAngularRotationOffset,
+                   offset);
     return Result<void>::Success();
 }
 
@@ -592,7 +649,8 @@ PhysicsConstraintComponent::SetConstraintBreak(const ConstraintBreakSettings& br
         }
     }
 
-    constraintBreak_ = breaking;
+    ChangeFieldNow(EditEffect::Rebuild, &PhysicsConstraintComponent::AssignConstraintBreak,
+                   breaking);
     return Result<void>::Success();
 }
 
@@ -626,7 +684,8 @@ Result<void> PhysicsConstraintComponent::ApplyDrives(const ConstraintDrives& dri
         }
     }
 
-    constraintDrives_ = drives;
+    ChangeFieldNow(EditEffect::Rebuild, &PhysicsConstraintComponent::AssignConstraintDrives,
+                   drives);
     return Result<void>::Success();
 }
 
@@ -939,5 +998,31 @@ uint32 PhysicsConstraintComponent::RemapRegenerationHandles(ActorRegenerationRem
 
     return changed;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> PhysicsConstraintComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<PhysicsConstraintComponent>;
+    if (field == Type::NotifyId<&PhysicsConstraintComponent::constraintLimits_>()) {
+        ConstraintLimits limits = constraintLimits_;
+        ClampLimits(limits);
+        return AssignConstraintLimits(limits);
+    }
+
+    if (field == Type::NotifyId<&PhysicsConstraintComponent::constraintDrives_>()) {
+        ConstraintDrives drives = constraintDrives_;
+        ClampDrives(drives);
+        return AssignConstraintDrives(drives);
+    }
+
+    if (field == Type::NotifyId<&PhysicsConstraintComponent::constraintBreak_>()) {
+        ConstraintBreakSettings breaking = constraintBreak_;
+        breaking.linearThreshold = math::Max(breaking.linearThreshold, 0.0);
+        breaking.angularThreshold = math::Max(breaking.angularThreshold, 0.0);
+        return AssignConstraintBreak(breaking);
+    }
+
+    return SceneComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

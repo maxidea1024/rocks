@@ -18,9 +18,7 @@ Result<void> SphereReflectionCaptureComponent::SetInfluenceRadius(float radius) 
         return component_checks::Invalid();
     }
 
-    influenceRadius_ = radius;
-    MarkRenderStateDirtyIfPresent();
-    return Result<void>::Success();
+    return AssignInfluenceRadius(radius);
 }
 
 #if ROCKS_WITH_EDITOR_DATA

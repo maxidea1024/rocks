@@ -46,8 +46,8 @@ Result<void> CapsuleComponent::SetCapsuleSize(float radius, float halfHeight) no
     // UE: 반 높이는 반지름 이상(반구 둘이 들어간다).
     const float raisedHalfHeight = math::Max(halfHeight, radius);
     if (capsuleRadius_ != radius || capsuleHalfHeight_ != raisedHalfHeight) {
-        ChangeFieldNow(EditEffect::Physics, &CapsuleComponent::AssignCapsuleRadius, radius);
-        ChangeFieldNow(EditEffect::Physics, &CapsuleComponent::AssignCapsuleHalfHeight,
+        ChangeFieldNow(EditEffect::Rebuild, &CapsuleComponent::AssignCapsuleRadius, radius);
+        ChangeFieldNow(EditEffect::Rebuild, &CapsuleComponent::AssignCapsuleHalfHeight,
                        raisedHalfHeight);
         UpdateBodyGeometry();
     }
