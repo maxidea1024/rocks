@@ -36,10 +36,11 @@ public:
 
     rocks::Result<void> Open() noexcept;
 
-    // 지형을 만들고 병합·렌더 자료를 처리한다. heights는 지형 전체 정점(행 우선),
-    // forcedLods는 component마다(행 우선) 강제 LOD다(비면 강제 없음).
+    // 지형을 만들고 병합·렌더 자료를 처리한다. heights는 지형 전체 정점(행 우선), lod0ScreenSize는
+    // 지형의 LOD 0 화면 크기, forcedLods는 component마다(행 우선) 강제 LOD다(−1이거나 비면 강제
+    // 없음).
     rocks::Result<void> AddTerrain(const rocks::TerrainCreateParams& params,
-                                   rocks::Span<const rocks::uint16> heights,
+                                   rocks::Span<const rocks::uint16> heights, float lod0ScreenSize,
                                    rocks::Span<const rocks::int32> forcedLods) noexcept;
 
     // 해(대기 태양·그림자), 하늘 대기, 실시간 capture sky light를 놓는다.

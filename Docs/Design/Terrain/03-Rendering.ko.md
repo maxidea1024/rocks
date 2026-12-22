@@ -206,11 +206,13 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
     - World 쪽: 편집 World에 `RenderSceneSubsystem`·`TerrainWorldSubsystem`을 두고, `CreateTerrain` → `TerrainWorldMerge::Process` → `TerrainWorldRenderData::Process` → `World::Tick` → `RenderSceneConnection::BuildFrame` → 렌더러 순으로 간다. 렌더 자원은 엔진 기본 머티리얼만 답하는 시험 구현이다.
     - 직접 쪽: 장면 TR과 같은 높이 식·`TerrainRenderDesc`를 packet에 바로 넣는다. 높이 식·heightmap·desc 만들기는 두 장면이 나눠 쓰는 파일로 옮긴다.
     - (a) 깊이 비교: 두 쪽 모두 `forcedLod` 0, 같은 카메라다. 깊이 byte가 같고(D24면 깊이 24 bit), 지형 픽셀이 하한 이상이다. 법선과 거친 mip을 만드는 식이 서로 달라 색은 비교하지 않는다.
-    - (b) 이음매: 비스듬히 내려다보는 카메라로 화면을 지형으로 채우고 component `forcedLod`를 0과 2로 엇갈려 둔다. 깊이가 지우기 값인 픽셀이 0이고, 그린 LOD에 0과 2가 모두 있다.
-    - (c) 음성 대조: 직접 쪽 component마다 `lodGroupKey`를 다르게 둔다(이웃 LOD를 모른다). 같은 카메라에서 지우기 값 픽셀이 0보다 많아야 한다. (b)가 틈을 볼 수 있음을 확인하는 것이다.
-    - 네 실행 모두 둘째 프레임의 지형 그리기에 검정 fallback heightmap이 없다.
+    - (b) 이음매: 비스듬히 내려다보는 카메라로 화면을 지형으로 채우고 component를 엇갈려 LOD 0과 강제 LOD 2로 둔다. 깊이가 지우기 값인 픽셀이 0이고, 그린 LOD에 0과 2가 모두 있다.
+      - 고운 쪽은 강제하지 않고 지형 `lod0ScreenSize`를 작게 두어 화면 크기로 LOD 0이 나오게 한다. LOD를 강제한 component는 마지막 LOD도 그 값이라 이웃 LOD를 자기 LOD로 자르고 가장자리를 맞추지 않는다(UE와 같다 — `LandscapeRender.cpp:1588–1592`, `LandscapeVertexFactory.ush` `GetSectionLod`). 그래서 강제 0과 강제 2 사이의 틈은 UE에도 있다.
+      - 카메라는 component 경계 평면(y = 0) 위에 두지 않는다. 그 위에서는 세로 틈이 옆날로만 보여 (b)가 늘 통과한다.
+    - (c) 음성 대조: 직접 쪽에 같은 LOD 값을 주고 component마다 `lodGroupKey`를 다르게 둔다(이웃 LOD를 모른다). 같은 카메라에서 지우기 값 픽셀이 0보다 많아야 한다. (b)가 틈을 볼 수 있음을 확인하는 것이다.
+    - 네 실행 모두 둘째 프레임에 component 넷이 다 그려지고(렌더러가 거부한 desc가 있으면 빠진다) 검정 fallback heightmap이 없다.
     - 그림: 63 quad component 4 × 4 지형에 해·하늘 대기·실시간 capture sky light를 놓은 World를 그려 `TerrainWorld_<장치>.png`로 쿠킹 루트 옆(`HdriSky.png`와 같은 곳)에 쓴다. 사람이 볼 화면이고, 시험은 지형 픽셀이 단색이 아닌지만 본다.
-- 이음매 시험은 이웃 component `forcedLod` 0과 2에서 경계 틈 픽셀 0이다(렌더러 45.4절). 장면 TW의 (b)·(c)가 이것이다.
+- 이음매 시험은 이웃 component LOD 0과 2에서 경계 틈 픽셀 0이다(렌더러 45.4절). 장면 TW의 (b)·(c)가 이것이다.
 
 #### 3.10.5 시험
 

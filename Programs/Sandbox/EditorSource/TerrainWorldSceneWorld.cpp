@@ -26,6 +26,8 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 
+#include <stdio.h>
+
 // 장면 TW의 World다(Docs/Design/Terrain 3.10.4절).
 namespace sandbox {
 
@@ -81,6 +83,9 @@ TerrainWorldSceneWorld::TerrainWorldSceneWorld(const TerrainWorldSceneInput& inp
 
 TerrainWorldSceneWorld::~TerrainWorldSceneWorld() noexcept {
     (void)Close();
+    if (!names_.Shutdown()) {
+        printf("    scene TW could not close its name pool\n");
+    }
 }
 
 Result<void> TerrainWorldSceneWorld::Open() noexcept {
@@ -133,7 +138,7 @@ Result<void> TerrainWorldSceneWorld::Open() noexcept {
 }
 
 Result<void> TerrainWorldSceneWorld::AddTerrain(const TerrainCreateParams& params,
-                                                Span<const uint16> heights,
+                                                Span<const uint16> heights, float lod0ScreenSize,
                                                 Span<const int32> forcedLods) noexcept {
     World& world = *world_;
     TerrainDiscardChangeSink sink;
@@ -142,8 +147,11 @@ Result<void> TerrainWorldSceneWorld::AddTerrain(const TerrainCreateParams& param
         return Result<void>::Failure(terrain.Error());
     }
 
-    auto guid = world.With<Terrain>(terrain.Value(),
-                                    [](Terrain& value) noexcept { return value.terrainGuid; });
+    // heightmap이 아직 없어 렌더 값을 보내기 전이다 — 필드만 쓰면 된다(강제 LOD도 같다).
+    auto guid = world.With<Terrain>(terrain.Value(), [&](Terrain& value) noexcept {
+        value.lod0ScreenSize = lod0ScreenSize;
+        return value.terrainGuid;
+    });
     if (!guid) {
         return Result<void>::Failure(guid.Error());
     }
@@ -164,7 +172,6 @@ Result<void> TerrainWorldSceneWorld::AddTerrain(const TerrainCreateParams& param
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        // heightmap이 아직 없어 렌더 값을 보내기 전이다 — 필드만 쓰면 된다.
         for (usize index = 0; index < components.Size(); ++index) {
             if (auto set = world.With<TerrainComponent>(
                     components[index],

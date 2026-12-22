@@ -27,6 +27,8 @@ struct TerrainWorldSceneFrame {
     bool HasLod(rocks::uint32 lod) const noexcept;
     // 모든 지형 그리기가 제 heightmap을 썼는가다(그리기가 없으면 거짓).
     bool HeightmapsReady() const noexcept;
+    // 그린 component 수다(지형 테이블 행의 가짓수 — 렌더러가 거부한 component는 빠진다).
+    rocks::uint32 DrawnComponents() const noexcept;
 
     // 픽셀마다 깊이 비트다(D24는 깊이 24 bit만 남긴다).
     rocks::Array<rocks::uint32> depth;
