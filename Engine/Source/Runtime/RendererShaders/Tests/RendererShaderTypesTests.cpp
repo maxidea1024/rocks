@@ -652,9 +652,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             VolumetricCloudTypeCount + expected.fsrCombinations + SkyCloudComposeTypeCount +
             EditorPickTypeCount + DebugPrintTypeCount + DepthOfFieldTypeCount +
             MotionBlurTypeCount + LensTypeCount + ConvolutionBloomTypeCount +
-            CustomStencilCopyTypeCount +
-            expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
-            expected.illuminanceMeterStampCombinations;
+            CustomStencilCopyTypeCount + expected.heterogeneousVolumeCombinations +
+            expected.sparseVolumeTextureCombinations + expected.illuminanceMeterStampCombinations;
         if (combinations.Size() != expectedCount) {
             PrintRendererShaderCombinationCounts(expected.format, combinations);
         }
@@ -1035,11 +1034,11 @@ TEST(RendererShaders_MaterialFilterTable) {
                                   (supported || otherDomainSupported));
                             // prepass 판정은 Surface 영역에서만 부른다(물·반투명 없음).
                             if (domain == MaterialDomain::Surface) {
-                                CHECK(render::DepthPassVertexNeeded(fixed) ==
-                                      (!translucent &&
-                                       models != Bit(ShadingModel::SingleLayerWater) &&
-                                       (traits.usesWpo || traits.usesPdo ||
-                                        traits.usesOpacityMask)));
+                                CHECK(
+                                    render::DepthPassVertexNeeded(fixed) ==
+                                    (!translucent &&
+                                     models != Bit(ShadingModel::SingleLayerWater) &&
+                                     (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask)));
                             }
 
                             CHECK(depthVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
@@ -1591,6 +1590,7 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
     };
 
     Array<UniquePtr<PermutationDefine>> defines(allocator);
+    Array<UniquePtr<Array<shader::ShaderDefine>>> defineLists(allocator);
     for (const UniquePtr<shader::ShaderFormatSnapshot>& snapshot : snapshots) {
         REQUIRE(formatBegins.TryPushBack(jobs.Size()));
         const shader::ShaderFormatFacts facts = shader::MakeShaderFormatFacts(snapshot->definition);
@@ -1657,12 +1657,42 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
             const shader::VertexInputTypeId mainInput =
                 vertexInputAxis ? render::RendererVertexInputTypes()[0].id
                                 : shader::NoVertexInputType;
-            if (type->shouldCompile != nullptr && !type->shouldCompile(mainInput, 0, facts)) {
+            // 차원이 둘 이상이면 거르기를 지난 첫 퍼뮤테이션만 컴파일한다(전부는 쿠킹이 본다).
+            uint32 permutation = 0;
+            while (permutation < permutationCount.Value() && type->shouldCompile != nullptr &&
+                   !type->shouldCompile(mainInput, permutation, facts)) {
+                ++permutation;
+            }
+
+            if (permutation == permutationCount.Value()) {
                 continue;
+            }
+
+            const usize dimensionCount = type->permutation.dimensions.Size();
+            auto permutationDefines =
+                UniquePtr<Array<shader::ShaderDefine>>::TryMake(allocator, allocator);
+            REQUIRE(permutationDefines);
+            uint32 valueIds[8] = {};
+            REQUIRE(dimensionCount <= 8);
+            REQUIRE(shader::DecodeShaderPermutation(type->permutation, permutation,
+                                                    Span<uint32>(valueIds, dimensionCount)));
+            for (usize at = 0; at < dimensionCount; ++at) {
+                const shader::ShaderPermutationDimension& dimension =
+                    type->permutation.dimensions[at];
+                auto made = UniquePtr<PermutationDefine>::TryMake(allocator);
+                REQUIRE(made);
+                auto value = shader::ShaderPermutationDefineValue(dimension, valueIds[at]);
+                REQUIRE(value);
+                (void)snprintf(made.Value()->value, sizeof(made.Value()->value), "%d",
+                               value.Value());
+                REQUIRE(permutationDefines.Value()->TryPushBack(
+                    shader::ShaderDefine{dimension.defineName, StringView(made.Value()->value)}));
+                REQUIRE(defines.TryPushBack(Move(made.Value())));
             }
 
             for (usize index = 0; index < materialCount; ++index) {
                 shader::ShaderCompileJob job;
+                job.defines = permutationDefines.Value()->View();
                 job.format = snapshot.Get();
                 job.entryPath = type->sourcePath;
                 job.entryPoint = type->entryPoint;
@@ -1679,11 +1709,12 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
 
                 REQUIRE(jobs.TryPushBack(job));
                 REQUIRE(infos.TryPushBack(JobInfo{materialType ? sourceNames[index] : "", type}));
-                const bool terrainEngineType = !materialType && type->shouldCompile != nullptr &&
-                                               type->shouldCompile(terrainInput.id, 0, facts);
+                const bool terrainEngineType =
+                    !materialType && type->shouldCompile != nullptr &&
+                    type->shouldCompile(terrainInput.id, permutation, facts);
                 const bool terrainMaterialType =
                     materialType && (type->shouldCompile == nullptr ||
-                                     type->shouldCompile(terrainInput.id, 0, facts));
+                                     type->shouldCompile(terrainInput.id, permutation, facts));
                 if (vertexInputAxis && (terrainMaterialType || terrainEngineType)) {
                     job.vertexInputSource = terrainInput.sourcePath;
                     REQUIRE(jobs.TryPushBack(job));
@@ -1691,6 +1722,8 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
                         JobInfo{materialType ? sourceNames[index] : "Terrain", type}));
                 }
             }
+
+            REQUIRE(defineLists.TryPushBack(Move(permutationDefines.Value())));
         }
     }
 
