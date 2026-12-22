@@ -1,0 +1,21 @@
+// 셰이더 print 항목 버퍼의 머리를 쓰는 CS다(엔진 셰이더 타입 DebugPrintClearCompute — Docs/Design/Renderer 52.12절
+// TLV7b1, UE ClearCounterCS와 uniform buffer 설정 자리). 쓰는 셰이더보다 먼저 view마다 한 번 돈다.
+//
+// root 상수 DebugPrintClearRoot(C++ DebugPrintClearConstants):
+//   - clearResolution: (출력 폭, 출력 높이, 0, 0),
+//   - clearFont: (글자 크기 xy, 글자 간격 xy — 해상도로 나눈 값),
+//   - clearLimits: 최대 (문자, 선, 삼각형, glyph).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Debug/DebugPrintCommon.rsh"
+#include "/Engine/Generated/RendererShaders/DebugPrintClearConstants.rsh"
+#include "/Engine/Generated/RendererShaders/DebugPrintClearParameters.rsh"
+
+[numthreads(1, 1, 1)]
+void DebugPrintClearCompute(uint3 threadId : SV_DispatchThreadID) {
+    printClearEntries.Store4(DebugPrintLineCountWord * 4u, uint4(0u, 0u, 0u, 0u));
+    printClearEntries.Store4(DebugPrintResolutionWord * 4u,
+                             uint4(DebugPrintClearRoot.clearResolution.xy, asuint(DebugPrintClearRoot.clearFont.xy)));
+    printClearEntries.Store4(DebugPrintFontSpacingWord * 4u,
+                             uint4(asuint(DebugPrintClearRoot.clearFont.zw), DebugPrintClearRoot.clearLimits.xy));
+    printClearEntries.Store4(DebugPrintMaxTrianglesWord * 4u, uint4(DebugPrintClearRoot.clearLimits.zw, 0u, 0u));
+}

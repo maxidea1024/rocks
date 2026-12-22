@@ -845,6 +845,7 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
         CHECK(!volume.markVoxels);
         CHECK(!volume.visualize && volume.visualizeRadiusScale == 2.0f &&
               volume.visualizeCascadeIndex == -1);
+        CHECK(!volume.debug);
     }
 
     {
@@ -870,7 +871,8 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
             {"render.translucency_lighting_volume.mark_voxels", "1"},
             {"render.translucency_lighting_volume.visualize", "1"},
             {"render.translucency_lighting_volume.visualize.radius_scale", "3.5"},
-            {"render.translucency_lighting_volume.visualize_cascade_index", "1"}};
+            {"render.translucency_lighting_volume.visualize_cascade_index", "1"},
+            {"render.translucency_lighting_volume.debug", "1"}};
         for (const auto& assignment : assignments) {
             REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                           assignment[1]));
@@ -891,6 +893,7 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
         CHECK(volume.markVoxels);
         CHECK(volume.visualize && volume.visualizeRadiusScale == 3.5f &&
               volume.visualizeCascadeIndex == 1);
+        CHECK(volume.debug);
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
@@ -932,6 +935,64 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
     CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
                                  "render.translucency_lighting_volume.visualize_cascade_index",
                                  "-2"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.debug", "2"));
+}
+
+// 셰이더 print(52.12절 TLV7b1)는 기본값(글자 8·간격 0·8·문자 2048·선 1024·삼각형 1024·가려진 선
+// 그림)이고 값을 따르며 범위 밖 값은 받지 않는다.
+TEST(RendererSettings_DebugPrintDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        const render::DebugPrintSettings print = render::DebugPrintSettingsFromCVars();
+        CHECK(print.fontSize == 8 && print.fontSpacingX == 0 && print.fontSpacingY == 8);
+        CHECK(print.maxCharacters == 2048 && print.maxLines == 1024 && print.maxTriangles == 1024);
+        CHECK(print.drawOccludedLines);
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {{"render.debug_print.font_size", "16"},
+                                              {"render.debug_print.font_spacing_x", "1"},
+                                              {"render.debug_print.font_spacing_y", "2"},
+                                              {"render.debug_print.max_characters", "100"},
+                                              {"render.debug_print.max_lines", "200"},
+                                              {"render.debug_print.max_triangles", "300"},
+                                              {"render.debug_print.draw_occluded_lines", "0"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        const render::DebugPrintSettings print = render::DebugPrintSettingsFromCVars();
+        CHECK(print.fontSize == 16 && print.fontSpacingX == 1 && print.fontSpacingY == 2);
+        CHECK(print.maxCharacters == 100 && print.maxLines == 200 && print.maxTriangles == 300);
+        CHECK(!print.drawOccludedLines);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const invalid[][2] = {{"render.debug_print.font_size", "0"},
+                                      {"render.debug_print.font_size", "65"},
+                                      {"render.debug_print.font_spacing_x", "-1"},
+                                      {"render.debug_print.font_spacing_y", "65"},
+                                      {"render.debug_print.max_characters", "65537"},
+                                      {"render.debug_print.max_lines", "1048577"},
+                                      {"render.debug_print.max_triangles", "-1"},
+                                      {"render.debug_print.draw_occluded_lines", "2"}};
+    for (const auto& assignment : invalid) {
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
 }
 
 } // namespace renderer_settings_tests_file

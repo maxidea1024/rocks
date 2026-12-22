@@ -170,7 +170,7 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `Ui/SimpleElements.rsf` | `SimpleElementVertexShader.usf`, `SimpleElementPixelShader.usf`, `SimpleElementHitProxyPixelShader.usf`, `SimpleElementColorChannelMaskPixelShader.usf`, `SimpleElementTexture2DPreviewPixelShader.usf`, `SimpleElementVolumeTexturePreviewPixelShader.usf` |
 | `Debug/TextureInspector.rsf` | `Tools/VisualizeTexture.usf`, `Tools/DebugAlphaChannel.usf` |
 | `Debug/GpuMessages.rsh`·`.rsf` | `GPUMessaging.usf`, `GPUMessaging.ush` |
-| `Debug/ShaderDebugPrint.rsh`·`DebugPrintDraw.rsf` | `ShaderPrint.ush`, `ShaderPrintCommon.ush`, `ShaderPrintDraw.usf`, `ShaderPrintDrawPrimitive.usf`, `MiniFontCommon.ush`, `PrintValue.ush` |
+| `Debug/ShaderDebugPrint.rsh`·`DebugPrintCommon.rsh`·`DebugPrint{Clear,Expand,Args,Primitive,Text}.rsf` | `ShaderPrint.ush`, `ShaderPrintCommon.ush`, `ShaderPrintDraw.usf`, `ShaderPrintDrawPrimitive.usf`, `MiniFontCommon.ush`, `PrintValue.ush` |
 | `Debug/VisualizeBuffers.rsf` | `PostProcessVisualizeBuffer.usf`, `PostProcessVisualizeHDR.usf`, `PostProcessGBufferHints.usf`, `PostProcessTestImage.usf` |
 | `Debug/DebugViewModes.rsf`·`.rsh` | `DebugViewModeCommon.ush`, `DebugViewModeVertexShader.usf`, `DebugViewModePixelShader.usf`, `ShaderComplexityApplyPixelShader.usf`, `QuadOverdraw.ush`, `QuadComplexityAccumulatePixelShader.usf`, `LightMapDensityShader.usf` |
 | `Debug/VisualizeLighting.rsf` | `VisualizeShadingModels.usf`, `StationaryLightOverlapShaders.usf`, `VisualizeVolumetricLightmap.usf`, `Tools/VisualizeLightShape.usf` |

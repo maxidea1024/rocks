@@ -52,6 +52,7 @@
 #include <Renderer/SkyLight.h>
 #include <Renderer/Distortion.h>
 #include <Renderer/HeightFog.h>
+#include <Renderer/HeterogeneousVolumeVoxelGrid.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/SkyLight.h>
 #include <Renderer/SkyLightGpu.h>
@@ -11294,11 +11295,18 @@ render::RenderLightDesc TranslucentVolumeSceneLight() noexcept {
 // half(Forward+ run은 비었다), color는 장면 색 RGBA16Float다.
 struct TranslucentVolumeSceneReadback {
     explicit TranslucentVolumeSceneReadback(Allocator& allocator) noexcept
-        : volume(allocator), color(allocator) {
+        : volume(allocator), color(allocator), display(allocator), printEntries(allocator) {
     }
 
     Array<uint16> volume;
     Array<uint8> color;
+    // debug 출력 run(장면 TY)만 채운다: 표시 색, print 항목 버퍼의 glyph 앞까지와 그 자리, 보이는
+    // voxel 수, frustum 평면이다. 표시 색은 끔 run(readDisplay)도 읽는다.
+    Array<uint8> display;
+    Array<uint32> printEntries;
+    render::DebugPrintLayout printLayout;
+    uint32 visibleVoxels[render::TranslucencyLightingVolumeCascadeCount] = {};
+    Vector4<double> frustum[render::HeterogeneousVolumeVoxelGridFrustumPlaneCount];
     render::TranslucencyLightingVolumeConstants space{};
     Mat4d clipToView;
     Mat4d viewToTranslatedWorld;
@@ -11307,12 +11315,20 @@ struct TranslucentVolumeSceneReadback {
     bool ok = false;
 };
 
+// 장면 TY(debug 출력)가 고르는 run이다.
+struct TranslucentVolumeSceneDebug {
+    bool readDisplay = false;
+    bool debug = false;
+    bool markVoxels = false;
+};
+
 void RenderTranslucentVolumeScene(
     graphics::Device& device, Allocator& allocator, render::RenderHandleTable& handles,
     render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
     const render::SharedConstantSlotTable& slots, LoadedContent& content, const MaterialMesh& plane,
     Array<render::RenderHandle>& removals, render::RenderPath path, float radius,
-    TranslucentVolumeSceneReadback& out, float visualizeRadiusScale = 0.0f) noexcept {
+    TranslucentVolumeSceneReadback& out, float visualizeRadiusScale = 0.0f,
+    const TranslucentVolumeSceneDebug& debug = {}) noexcept {
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
@@ -11328,7 +11344,8 @@ void RenderTranslucentVolumeScene(
     desc.translucencyLightingVolume.dim = TranslucencyVolumeMarkSceneDim;
     desc.translucencyLightingVolume.innerDistance = TranslucencyVolumeMarkSceneInnerDistance;
     desc.translucencyLightingVolume.outerDistance = TranslucencyVolumeMarkSceneOuterDistance;
-    desc.translucencyLightingVolume.markVoxels = false;
+    desc.translucencyLightingVolume.markVoxels = debug.markVoxels;
+    desc.translucencyLightingVolume.debug = debug.debug;
     desc.translucencyLightingVolume.blur = false;
     desc.translucencyLightingVolume.temporal = false;
     desc.translucencyLightingVolume.positionOffsetRadius = radius;
@@ -11409,6 +11426,9 @@ void RenderTranslucentVolumeScene(
     Array<render::RenderHandle> frameRetired(allocator);
     render::RenderHandle volumeExports[TranslucentVolumeSceneVolumes];
     render::RenderHandle colorExport;
+    render::RenderHandle displayExport;
+    render::RenderHandle printExport;
+    render::RenderHandle visibleExport;
     bool ok = true;
     {
         render::RenderGraph graph(graphDesc);
@@ -11432,6 +11452,35 @@ void RenderTranslucentVolumeScene(
             auto color = graph.ExportTexture(outputs[0].sceneColor);
             ok = color.IsOk();
             colorExport = color ? color.Value() : render::RenderHandle{};
+            render::HeterogeneousVolumeVoxelGridFrustumPlanes(result, out.frustum);
+        }
+
+        if (ok && (debug.readDisplay || debug.debug)) {
+            auto display = outputs[0].displayColor.IsNull()
+                               ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                               : graph.ExportTexture(outputs[0].displayColor);
+            ok = display.IsOk();
+            displayExport = display ? display.Value() : render::RenderHandle{};
+        }
+
+        if (ok && debug.debug) {
+            ok = !outputs[0].debugPrint.IsNull() &&
+                 !outputs[0].translucencyVolumeVisibleVoxels.IsNull();
+            Check(ok, "scene TY adds the debug print and visible voxel buffers");
+        } else if (ok) {
+            Check(outputs[0].debugPrint.IsNull(),
+                  "a view without debug output has no debug print buffer");
+        }
+
+        if (ok && debug.debug) {
+            out.printLayout = outputs[0].debugPrint.layout;
+            auto print = graph.ExportBuffer(outputs[0].debugPrint.entries,
+                                            graphics::ResourceAccess::SrvCompute);
+            auto visible = graph.ExportBuffer(outputs[0].translucencyVolumeVisibleVoxels,
+                                              graphics::ResourceAccess::SrvCompute);
+            ok = print.IsOk() && visible.IsOk();
+            printExport = print ? print.Value() : render::RenderHandle{};
+            visibleExport = visible ? visible.Value() : render::RenderHandle{};
         }
 
         for (uint32 cascade = 0;
@@ -11478,9 +11527,33 @@ void RenderTranslucentVolumeScene(
                    .IsOk();
     }
 
+    if (read && !displayExport.IsNull()) {
+        read = ReadExported(device, handles, displayExport, Pixels * 4, out.display);
+    }
+
+    if (read && debug.debug) {
+        auto printBuffer = handles.Buffer(printExport);
+        auto visibleBuffer = handles.Buffer(visibleExport);
+        const usize words = out.printLayout.GlyphBase();
+        read = printBuffer && visibleBuffer && out.printEntries.TryResize(words).IsOk() &&
+               device
+                   .ReadBuffer(printBuffer.Value(), 0,
+                               Span<uint8>(reinterpret_cast<uint8*>(out.printEntries.Data()),
+                                           words * sizeof(uint32)))
+                   .IsOk() &&
+               device
+                   .ReadBuffer(visibleBuffer.Value(), 0,
+                               Span<uint8>(reinterpret_cast<uint8*>(out.visibleVoxels),
+                                           sizeof(out.visibleVoxels)))
+                   .IsOk();
+    }
+
     Check(!ok || read, "scene TV scene color and volumes read back");
     out.ok = ok && read;
     RetireHandle(device, handles, colorExport, removals);
+    RetireHandle(device, handles, displayExport, removals);
+    RetireHandle(device, handles, printExport, removals);
+    RetireHandle(device, handles, visibleExport, removals);
     for (const render::RenderHandle handle : volumeExports) {
         RetireHandle(device, handles, handle, removals);
     }
@@ -12105,6 +12178,277 @@ void RunTranslucencyVisualizeScene(graphics::Device& device, Allocator& allocato
           "scene TX spheres are lit and depend on the sphere normal");
     Check(badHits == 0, "scene TX sphere pixels match the CPU voxel lighting");
     Check(badMisses == 0, "scene TX pixels without a sphere keep the scene color");
+}
+
+// 장면 TY(반투명 조명 볼륨 debug 출력·셰이더 print — Renderer 52.12절 TLV7b): 장면 TV의 Deferred
+// run을 debug 끔·켬·켬 + voxel 표지로 그린다.
+// - 켬 run의 볼륨·장면 색은 끔 run과 bit 같다(표시 색에만 덧그린다).
+// - 항목 버퍼 수: 문자 224(글자 206 + 숫자 18), 배경 삼각형 2, 선 24(볼륨 상자 둘), glyph는 CPU
+//   펼치기 합과 같다. 표지 run은 선이 24 + 12 × 표지된 voxel 수다.
+// - 기록된 숫자: 볼륨 크기, 보이는 voxel 수(readback 버퍼와 같고 CPU 평면 시험 범위 안 — 상자 반
+//   크기 ±여유), 전체 Dim³, 표지 수(끔이면 Dim³)다.
+// - 앞 선 24개는 두 볼륨 상자의 모서리다. 첫 글자 'T' 칸(픽셀 46–53)에 흰 픽셀이 있다.
+constexpr uint32 TranslucencyDebugSceneBoxLines = 12;
+constexpr uint32 TranslucencyDebugSceneCharacters = 224;
+constexpr uint32 TranslucencyDebugSceneValues = 18;
+// cascade 첫 글자(크기 줄)의 문자 번호와 그 안 숫자 자리다: 제목 28 + "- Cascade n:" 12, 크기 줄
+// 13 + 숫자 3, 보이는 수 줄 25 + (수, 3, 전체, 2, 백분율, 2), 표지 수 줄 25 + 같은 여섯 덩이.
+constexpr uint32 TranslucencyDebugSceneCascadeStart[2] = {40, 138};
+constexpr uint32 TranslucencyDebugSceneSizeEntry = 13;
+constexpr uint32 TranslucencyDebugSceneVisibleEntry = 41;
+constexpr uint32 TranslucencyDebugSceneMarkedEntry = 76;
+constexpr uint32 TranslucencyDebugSceneTotalOffset = 4;
+constexpr uint32 TranslucencyDebugScenePercentOffset = 7;
+constexpr double TranslucencyDebugSceneExtentMargin = 0.05;
+constexpr double TranslucencyDebugSceneCornerTolerance = 0.01;
+constexpr int32 TranslucencyDebugSceneGlyphMin = 46;
+constexpr int32 TranslucencyDebugSceneGlyphMax = 54;
+constexpr uint8 TranslucencyDebugSceneWhite = 250;
+
+// 문자 항목의 값 word다.
+uint32 TranslucencyDebugSceneValue(const TranslucentVolumeSceneReadback& run,
+                                   uint32 entry) noexcept {
+    return run
+        .printEntries[render::DebugPrintHeaderWords + entry * render::DebugPrintCharacterWords + 1];
+}
+
+float TranslucencyDebugSceneFloat(uint32 bits) noexcept {
+    float value = 0.0f;
+    platform::MemoryCopy(&value, &bits, sizeof(value));
+    return value;
+}
+
+// 켬 run 하나의 항목 버퍼를 대조한다. what은 run 이름이다.
+void CheckTranslucencyDebugRun(const TranslucentVolumeSceneReadback& run, bool marked,
+                               const char* what) noexcept {
+    char text[192];
+    constexpr uint32 Dim = static_cast<uint32>(TranslucencyVolumeMarkSceneDim);
+    constexpr uint32 Total = Dim * Dim * Dim;
+    const uint32 lines = run.printEntries[render::DebugPrintLineCountWord];
+    const uint32 triangles = run.printEntries[render::DebugPrintTriangleCountWord];
+    const uint32 characters = run.printEntries[render::DebugPrintCharacterCountWord];
+    const uint32 glyphs = run.printEntries[render::DebugPrintGlyphCountWord];
+    snprintf(text, sizeof(text), "scene TY %s prints 224 characters and 2 background triangles",
+             what);
+    const bool complete = characters == TranslucencyDebugSceneCharacters && triangles == 2 &&
+                          run.printLayout.maxCharacters >= characters &&
+                          run.printLayout.maxLines >= 24;
+    Check(complete, text);
+    if (!complete) {
+        printf("    scene TY %s: lines %u triangles %u characters %u glyphs %u\n", what, lines,
+               triangles, characters, glyphs);
+        return;
+    }
+
+    uint32 expectedGlyphs = TranslucencyDebugSceneCharacters - TranslucencyDebugSceneValues;
+    uint32 markedVoxels = 0;
+    for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        const shader::ShaderFloat4& volumeMin = cascade == 0
+                                                    ? run.space.translucencyLightingVolumeMinInner
+                                                    : run.space.translucencyLightingVolumeMinOuter;
+        const float voxel = cascade == 0 ? run.space.translucencyLightingVolumeInvSizeInner.w
+                                         : run.space.translucencyLightingVolumeInvSizeOuter.w;
+        const float size = static_cast<float>(Dim) * voxel;
+        const uint32 start = TranslucencyDebugSceneCascadeStart[cascade];
+        bool sizes = true;
+        for (uint32 axis = 0; axis < 3; ++axis) {
+            const float printed = TranslucencyDebugSceneFloat(
+                TranslucencyDebugSceneValue(run, start + TranslucencyDebugSceneSizeEntry + axis));
+            sizes = sizes && printed == size;
+            expectedGlyphs +=
+                render::DebugPrintFormatFloat(printed, render::DebugPrintMaxDecimals, {});
+        }
+
+        snprintf(text, sizeof(text), "scene TY %s cascade %u prints the volume size", what,
+                 cascade);
+        Check(sizes, text);
+
+        // 보이는 voxel 수의 CPU 범위(반 크기 −여유 … +여유)다.
+        uint32 low = 0;
+        uint32 high = 0;
+        for (uint32 z = 0; z < Dim; ++z) {
+            for (uint32 y = 0; y < Dim; ++y) {
+                for (uint32 x = 0; x < Dim; ++x) {
+                    const Vec3d center(volumeMin.x + (x + 0.5) * voxel,
+                                       volumeMin.y + (y + 0.5) * voxel,
+                                       volumeMin.z + (z + 0.5) * voxel);
+                    const double inner = voxel * 0.5 - TranslucencyDebugSceneExtentMargin;
+                    const double outer = voxel * 0.5 + TranslucencyDebugSceneExtentMargin;
+                    low += render::HeterogeneousVolumeVoxelGridBoxInFrustum(
+                               run.frustum, center, Vec3d(inner, inner, inner))
+                               ? 1u
+                               : 0u;
+                    high += render::HeterogeneousVolumeVoxelGridBoxInFrustum(
+                                run.frustum, center, Vec3d(outer, outer, outer))
+                                ? 1u
+                                : 0u;
+                }
+            }
+        }
+
+        const uint32 visible =
+            TranslucencyDebugSceneValue(run, start + TranslucencyDebugSceneVisibleEntry);
+        const uint32 marks =
+            TranslucencyDebugSceneValue(run, start + TranslucencyDebugSceneMarkedEntry);
+        printf("    scene TY %s cascade %u: visible %u (CPU %u to %u) marked %u of %u\n", what,
+               cascade, visible, low, high, marks, Total);
+        snprintf(text, sizeof(text), "scene TY %s cascade %u visible voxels match the CPU frustum",
+                 what, cascade);
+        Check(visible == run.visibleVoxels[cascade] && visible >= low && visible <= high &&
+                  low > 0 && high < Total,
+              text);
+        snprintf(text, sizeof(text), "scene TY %s cascade %u prints the marked voxel count", what,
+                 cascade);
+        Check(marked ? marks > 0 && marks < Total : marks == Total, text);
+        markedVoxels += marked ? marks : 0u;
+
+        bool totals = true;
+        const uint32 countEntries[] = {TranslucencyDebugSceneVisibleEntry,
+                                       TranslucencyDebugSceneMarkedEntry};
+        for (const uint32 entry : countEntries) {
+            const uint32 count = TranslucencyDebugSceneValue(run, start + entry);
+            const uint32 total =
+                TranslucencyDebugSceneValue(run, start + entry + TranslucencyDebugSceneTotalOffset);
+            const float percent = TranslucencyDebugSceneFloat(TranslucencyDebugSceneValue(
+                run, start + entry + TranslucencyDebugScenePercentOffset));
+            totals =
+                totals && total == Total && math::Abs(percent - 100.0 * count / Total) < 1.0e-3;
+            expectedGlyphs += render::DebugPrintFormatUint(count, {}) +
+                              render::DebugPrintFormatUint(total, {}) +
+                              render::DebugPrintFormatFloat(percent, 1, {});
+        }
+
+        snprintf(text, sizeof(text), "scene TY %s cascade %u prints totals and percentages", what,
+                 cascade);
+        Check(totals, text);
+        if (marked) {
+            continue;
+        }
+
+        // 상자 선의 끝점은 모두 상자 꼭짓점이고 두 끝이 다르다(표지 run은 voxel 상자와 순서가
+        // 섞일 수 있어 끔 run만 본다).
+        bool corners = true;
+        const double bounds[2][3] = {{volumeMin.x, volumeMin.y, volumeMin.z},
+                                     {volumeMin.x + size, volumeMin.y + size, volumeMin.z + size}};
+        for (uint32 line = 0; line < TranslucencyDebugSceneBoxLines; ++line) {
+            const uint32 at =
+                run.printLayout.LineBase() +
+                (cascade * TranslucencyDebugSceneBoxLines + line) * render::DebugPrintLineWords;
+            uint32 differing = 0;
+            for (uint32 axis = 0; axis < 3; ++axis) {
+                const double from = TranslucencyDebugSceneFloat(run.printEntries[at + axis]);
+                const double to = TranslucencyDebugSceneFloat(run.printEntries[at + 4 + axis]);
+                const double ends[] = {from, to};
+                for (const double value : ends) {
+                    corners = corners && (math::Abs(value - bounds[0][axis]) <=
+                                              TranslucencyDebugSceneCornerTolerance ||
+                                          math::Abs(value - bounds[1][axis]) <=
+                                              TranslucencyDebugSceneCornerTolerance);
+                }
+
+                differing += math::Abs(from - to) > TranslucencyDebugSceneCornerTolerance ? 1u : 0u;
+            }
+
+            corners = corners && differing == 1;
+        }
+
+        snprintf(text, sizeof(text), "scene TY %s cascade %u draws the volume box edges", what,
+                 cascade);
+        Check(corners, text);
+    }
+
+    const uint32 expectedLines =
+        2 * TranslucencyDebugSceneBoxLines + markedVoxels * TranslucencyDebugSceneBoxLines;
+    printf("    scene TY %s: lines %u (expected %u) glyphs %u (expected %u)\n", what, lines,
+           expectedLines, glyphs, expectedGlyphs);
+    snprintf(text, sizeof(text), "scene TY %s line count covers the volume and voxel boxes", what);
+    Check(lines == expectedLines, text);
+    snprintf(text, sizeof(text), "scene TY %s glyph count equals the CPU expansion", what);
+    Check(glyphs == expectedGlyphs, text);
+}
+
+void RunTranslucencyDebugScene(graphics::Device& device, Allocator& allocator,
+                               render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                               render::ShaderSet& projectShaders,
+                               const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                               const MaterialMesh& plane,
+                               Array<render::RenderHandle>& removals) noexcept {
+    if (!render::TranslucencyLightingVolumeSupported(device)) {
+        printf("    scene TY: translucency lighting volume storage is not supported; skipped\n");
+        return;
+    }
+
+    for (const TestMaterial material : TranslucentVolumeSceneMaterials) {
+        if (content.materials[static_cast<uint32>(material)] == nullptr) {
+            Check(false, "scene TY materials are cooked (M_TranslucentVolume*)");
+            return;
+        }
+    }
+
+    const uint64 nullBindingsBefore = device.NullTextureBindings();
+    TranslucentVolumeSceneReadback off(allocator);
+    TranslucentVolumeSceneReadback on(allocator);
+    TranslucentVolumeSceneDebug debug;
+    debug.readDisplay = true;
+    RenderTranslucentVolumeScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                 content, plane, removals, render::RenderPath::Deferred, 0.0f, off,
+                                 0.0f, debug);
+    debug.debug = true;
+    RenderTranslucentVolumeScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                 content, plane, removals, render::RenderPath::Deferred, 0.0f, on,
+                                 0.0f, debug);
+    if (!off.ok || !on.ok) {
+        return;
+    }
+
+    const bool sameVolume = on.volume.Size() == off.volume.Size() &&
+                            platform::MemoryCompare(on.volume.Data(), off.volume.Data(),
+                                                    on.volume.Size() * sizeof(uint16)) == 0;
+    const bool sameColor =
+        on.color.Size() == off.color.Size() &&
+        platform::MemoryCompare(on.color.Data(), off.color.Data(), on.color.Size()) == 0;
+    Check(sameVolume && sameColor, "scene TY debug output keeps the volumes and the scene color");
+    CheckTranslucencyDebugRun(on, false, "debug");
+
+    uint32 changed = 0;
+    uint32 white = 0;
+    for (int32 y = 0; y < TranslucentVolumeSceneSize; ++y) {
+        for (int32 x = 0; x < TranslucentVolumeSceneSize; ++x) {
+            const usize at = (static_cast<usize>(y) * TranslucentVolumeSceneSize + x) * 4;
+            const uint8* pixel = on.display.Data() + at;
+            const uint8* before = off.display.Data() + at;
+            changed +=
+                pixel[0] != before[0] || pixel[1] != before[1] || pixel[2] != before[2] ? 1u : 0u;
+            const bool glyph =
+                x >= TranslucencyDebugSceneGlyphMin && x < TranslucencyDebugSceneGlyphMax &&
+                y >= TranslucencyDebugSceneGlyphMin && y < TranslucencyDebugSceneGlyphMax;
+            white += glyph && pixel[0] >= TranslucencyDebugSceneWhite &&
+                             pixel[1] >= TranslucencyDebugSceneWhite &&
+                             pixel[2] >= TranslucencyDebugSceneWhite
+                         ? 1u
+                         : 0u;
+        }
+    }
+
+    printf("    scene TY display: changed pixels %u, white pixels in the first glyph %u\n", changed,
+           white);
+    Check(changed > 0 && white > 0, "scene TY draws the printed text over the display color");
+
+    if (!render::TranslucencyVolumeMarkSupported(device)) {
+        printf("    scene TY: voxel marks are not supported; the marked run is skipped\n");
+    } else {
+        TranslucentVolumeSceneReadback marked(allocator);
+        debug.markVoxels = true;
+        RenderTranslucentVolumeScene(device, allocator, handles, engineShaders, projectShaders,
+                                     slots, content, plane, removals, render::RenderPath::Deferred,
+                                     0.0f, marked, 0.0f, debug);
+        if (marked.ok) {
+            CheckTranslucencyDebugRun(marked, true, "marked debug");
+        }
+    }
+
+    Check(device.NullTextureBindings() == nullBindingsBefore,
+          "scene TY binds every debug input (no null texture fallback)");
 }
 
 // 장면 TW(물체별 반투명 그림자 — Renderer 52.12절 TLV6c3·c4): Deferred view 하나(96 × 96)에 그림자
@@ -23137,6 +23481,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     cooked.Host().SharedConstantSlots(), content, plane, removals);
                 // 장면 TX(반투명 조명 볼륨 voxel 구 시각화 — 52.12절 TLV7a).
                 RunTranslucencyVisualizeScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, plane, removals);
+                // 장면 TY(반투명 조명 볼륨 debug 출력·셰이더 print — 52.12절 TLV7b).
+                RunTranslucencyDebugScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, plane, removals);
                 // 장면 TW(물체별 반투명 그림자 — 52.12절 TLV6c).

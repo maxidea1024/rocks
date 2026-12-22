@@ -102,6 +102,15 @@ constexpr char TranslucencyLightingVolumeTemporalSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeTemporal.rsf";
 constexpr char TranslucencyLightingVolumeVisualizeSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeVisualize.rsf";
+constexpr char TranslucencyVolumeFrustumCullSource[] =
+    "/Engine/Private/Lighting/TranslucencyVolumeFrustumCull.rsf";
+constexpr char TranslucencyLightingVolumeDebugSource[] =
+    "/Engine/Private/Lighting/TranslucencyLightingVolumeDebug.rsf";
+constexpr char DebugPrintClearSource[] = "/Engine/Private/Debug/DebugPrintClear.rsf";
+constexpr char DebugPrintExpandSource[] = "/Engine/Private/Debug/DebugPrintExpand.rsf";
+constexpr char DebugPrintArgsSource[] = "/Engine/Private/Debug/DebugPrintArgs.rsf";
+constexpr char DebugPrintPrimitiveSource[] = "/Engine/Private/Debug/DebugPrintPrimitive.rsf";
+constexpr char DebugPrintTextSource[] = "/Engine/Private/Debug/DebugPrintText.rsf";
 constexpr char TranslucencyLightingVolumeAmbientCubemapSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeAmbientCubemap.rsf";
 constexpr char TranslucentShadowDepthSource[] = "/Engine/Private/Shadow/TranslucentShadowDepth.rsf";
@@ -2017,6 +2026,69 @@ constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeVisualizePixelDesc =
     MakeTranslucencyLightingVolumeVisualize(TranslucencyLightingVolumeVisualizePixelType,
                                             shader::ShaderStagePixel);
 
+// 보이는 voxel 수·debug 출력 CS(52.12절 TLV7b2 — Deferred만)다.
+constexpr shader::ShaderParameterLayout TranslucencyVolumeFrustumCullLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyVolumeFrustumCullParameters>(),
+    shader::ShaderParameterLayoutOf<TranslucencyVolumeFrustumCullConstants>()};
+constexpr shader::ShaderTypeDesc TranslucencyVolumeFrustumCullComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(TranslucencyVolumeFrustumCullComputeType,
+                                          TranslucencyVolumeFrustumCullSource,
+                                          TranslucencyVolumeFrustumCullLayouts);
+constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeDebugLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeDebugParameters>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeDebugConstants>()};
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeDebugComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeDebugComputeType,
+                                          TranslucencyLightingVolumeDebugSource,
+                                          TranslucencyLightingVolumeDebugLayouts);
+
+// 셰이더 print(52.12절 TLV7b1 — 두 렌더 경로, 퍼뮤테이션 없음)다. 머티리얼 view와 무관한 표시 단계라
+// 경로를 나누지 않는다.
+constexpr shader::ShaderTypeDesc
+MakeDebugPrint(shader::ShaderTypeName name, const char* source, uint32 stage,
+               Span<const shader::ShaderParameterLayout> layouts) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(name, source, name.name, stage,
+                                                             shader::ShaderTypeOwner::Engine);
+    // 항목은 CS가 쓰므로 CS 없는 형식에는 그릴 것도 없다.
+    desc.requiredFeatures = shader::ShaderFeatureCompute;
+    desc.parameterLayouts = layouts;
+    return desc;
+}
+
+constexpr shader::ShaderParameterLayout DebugPrintClearLayouts[] = {
+    shader::ShaderParameterLayoutOf<DebugPrintClearParameters>(),
+    shader::ShaderParameterLayoutOf<DebugPrintClearConstants>()};
+constexpr shader::ShaderParameterLayout DebugPrintExpandLayouts[] = {
+    shader::ShaderParameterLayoutOf<DebugPrintExpandParameters>()};
+constexpr shader::ShaderParameterLayout DebugPrintArgsLayouts[] = {
+    shader::ShaderParameterLayoutOf<DebugPrintArgsParameters>()};
+constexpr shader::ShaderParameterLayout DebugPrintPrimitiveLayouts[] = {
+    shader::ShaderParameterLayoutOf<DebugPrintPrimitiveParameters>(),
+    shader::ShaderParameterLayoutOf<DebugPrintPrimitiveConstants>()};
+constexpr shader::ShaderParameterLayout DebugPrintTextLayouts[] = {
+    shader::ShaderParameterLayoutOf<DebugPrintTextParameters>()};
+constexpr shader::ShaderTypeDesc DebugPrintClearComputeDesc =
+    MakeDebugPrint(DebugPrintClearComputeType, DebugPrintClearSource, shader::ShaderStageCompute,
+                   DebugPrintClearLayouts);
+constexpr shader::ShaderTypeDesc DebugPrintExpandComputeDesc =
+    MakeDebugPrint(DebugPrintExpandComputeType, DebugPrintExpandSource, shader::ShaderStageCompute,
+                   DebugPrintExpandLayouts);
+constexpr shader::ShaderTypeDesc DebugPrintArgsComputeDesc =
+    MakeDebugPrint(DebugPrintArgsComputeType, DebugPrintArgsSource, shader::ShaderStageCompute,
+                   DebugPrintArgsLayouts);
+constexpr shader::ShaderTypeDesc DebugPrintPrimitiveVertexDesc =
+    MakeDebugPrint(DebugPrintPrimitiveVertexType, DebugPrintPrimitiveSource,
+                   shader::ShaderStageVertex, DebugPrintPrimitiveLayouts);
+constexpr shader::ShaderTypeDesc DebugPrintPrimitivePixelDesc =
+    MakeDebugPrint(DebugPrintPrimitivePixelType, DebugPrintPrimitiveSource,
+                   shader::ShaderStagePixel, DebugPrintPrimitiveLayouts);
+constexpr shader::ShaderTypeDesc DebugPrintTextVertexDesc =
+    MakeDebugPrint(DebugPrintTextVertexType, DebugPrintTextSource, shader::ShaderStageVertex,
+                   DebugPrintTextLayouts);
+constexpr shader::ShaderTypeDesc DebugPrintTextPixelDesc =
+    MakeDebugPrint(DebugPrintTextPixelType, DebugPrintTextSource, shader::ShaderStagePixel,
+                   DebugPrintTextLayouts);
+
 // ambient cubemap 합성 PS(52.9절 TLV4b — Deferred만, Deferred 조명과 같은 퍼뮤테이션)다.
 constexpr shader::ShaderParameterLayout AmbientCubemapCompositeLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -2729,6 +2801,15 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &TranslucencyVolumeMarkCopyComputeDesc,
     &TranslucencyLightingVolumeVisualizeVertexDesc,
     &TranslucencyLightingVolumeVisualizePixelDesc,
+    &TranslucencyVolumeFrustumCullComputeDesc,
+    &TranslucencyLightingVolumeDebugComputeDesc,
+    &DebugPrintClearComputeDesc,
+    &DebugPrintExpandComputeDesc,
+    &DebugPrintArgsComputeDesc,
+    &DebugPrintPrimitiveVertexDesc,
+    &DebugPrintPrimitivePixelDesc,
+    &DebugPrintTextVertexDesc,
+    &DebugPrintTextPixelDesc,
     &AmbientCubemapCompositePixelDesc,
     &TranslucencyVolumeMarkVertexDesc,
     &TranslucencyVolumeMarkPixelDesc,

@@ -756,6 +756,48 @@ constinit CVar<int32> TranslucencyLightingVolumeVisualizeCascadeIndexVar =
               "r.TranslucencyLightingVolume.VisualizeCascadeIndex).")
         .Range(TranslucencyLightingVolumeVisualizeAllCascades,
                static_cast<int32>(TranslucencyLightingVolumeCascadeCount) - 1);
+// debug 출력(Renderer 52.12절 TLV7b2)이다.
+constinit CVar<int32> TranslucencyLightingVolumeDebugVar =
+    cvar::Var("render.translucency_lighting_volume.debug", 0)
+        .Help("Prints the volume boxes, sizes, visible voxel counts and marked voxels of each "
+              "cascade (UE r.TranslucencyLightingVolume.Debug).")
+        .Range(0, 1);
+
+// 셰이더 print(Renderer 52.12절 TLV7b1 — UE ShaderPrint.cpp r.ShaderPrint.*)다.
+constinit CVar<int32> DebugPrintFontSizeVar =
+    cvar::Var("render.debug_print.font_size", 8)
+        .Help("Glyph size of the shader print output in pixels (UE r.ShaderPrint.FontSize).")
+        .Range(1, 64);
+constinit CVar<int32> DebugPrintFontSpacingXVar =
+    cvar::Var("render.debug_print.font_spacing_x", 0)
+        .Help("Horizontal pixels added between shader print glyphs (UE "
+              "r.ShaderPrint.FontSpacingX).")
+        .Range(0, 64);
+constinit CVar<int32> DebugPrintFontSpacingYVar =
+    cvar::Var("render.debug_print.font_spacing_y", 8)
+        .Help("Vertical pixels added between shader print lines (UE "
+              "r.ShaderPrint.FontSpacingY).")
+        .Range(0, 64);
+constinit CVar<int32> DebugPrintMaxCharactersVar =
+    cvar::Var("render.debug_print.max_characters", 2048)
+        .Help("Shader print characters available on top of what each feature requests (UE "
+              "r.ShaderPrint.MaxCharacters).")
+        .Range(0, static_cast<int32>(DebugPrintCharacterLimit));
+constinit CVar<int32> DebugPrintMaxLinesVar =
+    cvar::Var("render.debug_print.max_lines", 1024)
+        .Help("Shader print lines available on top of what each feature requests (UE "
+              "r.ShaderPrint.MaxLine).")
+        .Range(0, static_cast<int32>(DebugPrintPrimitiveLimit));
+constinit CVar<int32> DebugPrintMaxTrianglesVar =
+    cvar::Var("render.debug_print.max_triangles", 1024)
+        .Help("Shader print triangles available on top of what each feature requests (UE "
+              "r.ShaderPrint.MaxTriangle).")
+        .Range(0, static_cast<int32>(DebugPrintPrimitiveLimit));
+constinit CVar<int32> DebugPrintDrawOccludedLinesVar =
+    cvar::Var("render.debug_print.draw_occluded_lines", 1)
+        .Help("Draws shader print lines and triangles hidden by the scene darker instead of "
+              "dropping them (UE r.ShaderPrint.DrawOccludedLines).")
+        .Range(0, 1);
 
 // 볼륨 구름(Renderer 44.5a절 VC1 — UE r.VolumetricCloud.* 기본값, VolumetricCloudRendering.cpp:
 // 46–80)이다.
@@ -1877,6 +1919,14 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::TranslucencyLightingVolumeVisualizeVar,
         renderer_settings_detail::TranslucencyLightingVolumeVisualizeRadiusScaleVar,
         renderer_settings_detail::TranslucencyLightingVolumeVisualizeCascadeIndexVar,
+        renderer_settings_detail::TranslucencyLightingVolumeDebugVar,
+        renderer_settings_detail::DebugPrintFontSizeVar,
+        renderer_settings_detail::DebugPrintFontSpacingXVar,
+        renderer_settings_detail::DebugPrintFontSpacingYVar,
+        renderer_settings_detail::DebugPrintMaxCharactersVar,
+        renderer_settings_detail::DebugPrintMaxLinesVar,
+        renderer_settings_detail::DebugPrintMaxTrianglesVar,
+        renderer_settings_detail::DebugPrintDrawOccludedLinesVar,
         renderer_settings_detail::VolumetricCloudVar,
         renderer_settings_detail::VolumetricCloudDistanceToSampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudSampleMinCountVar,
@@ -2211,6 +2261,20 @@ TranslucencyLightingVolumeSettings TranslucencyLightingVolumeSettingsFromCVars()
     settings.visualize = TranslucencyLightingVolumeVisualizeVar.Get() != 0;
     settings.visualizeRadiusScale = TranslucencyLightingVolumeVisualizeRadiusScaleVar.Get();
     settings.visualizeCascadeIndex = TranslucencyLightingVolumeVisualizeCascadeIndexVar.Get();
+    settings.debug = TranslucencyLightingVolumeDebugVar.Get() != 0;
+    return settings;
+}
+
+DebugPrintSettings DebugPrintSettingsFromCVars() noexcept {
+    using namespace renderer_settings_detail;
+    DebugPrintSettings settings;
+    settings.fontSize = DebugPrintFontSizeVar.Get();
+    settings.fontSpacingX = DebugPrintFontSpacingXVar.Get();
+    settings.fontSpacingY = DebugPrintFontSpacingYVar.Get();
+    settings.maxCharacters = DebugPrintMaxCharactersVar.Get();
+    settings.maxLines = DebugPrintMaxLinesVar.Get();
+    settings.maxTriangles = DebugPrintMaxTrianglesVar.Get();
+    settings.drawOccludedLines = DebugPrintDrawOccludedLinesVar.Get() != 0;
     return settings;
 }
 

@@ -41,9 +41,9 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
       localFogVolume_(desc.localFogVolume), heterogeneousVolume_(desc.heterogeneousVolume),
-      translucencyLightingVolume_(desc.translucencyLightingVolume), lightShaft_(desc.lightShaft),
-      volumetricCloud_(desc.volumetricCloud), views_(allocator), history_(allocator),
-      heterogeneousVolumeGrid_(allocator), shadowSettings_(desc.shadows),
+      translucencyLightingVolume_(desc.translucencyLightingVolume), debugPrint_(desc.debugPrint),
+      lightShaft_(desc.lightShaft), volumetricCloud_(desc.volumetricCloud), views_(allocator),
+      history_(allocator), heterogeneousVolumeGrid_(allocator), shadowSettings_(desc.shadows),
       occlusion_(desc.occlusion), supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator),
       translucentShadows_(allocator), terrain_(allocator), capturePlan_(allocator),
@@ -68,6 +68,11 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     }
 
     // desc 값은 CVar 범위를 거치지 않는다(52.6절 개정 562 — 범위 밖 Dim은 매 프레임 clear 실패다).
+    if (ClampDebugPrintSettings(debugPrint_)) {
+        Log::Warning(LogRenderer, "RendererDesc::debugPrint has values outside the CVar ranges; "
+                                  "they were clamped");
+    }
+
     if (ClampTranslucencyLightingVolumeSettings(translucencyLightingVolume_)) {
         Log::Warning(LogRenderer,
                      "Translucency lighting volume settings are outside the CVar ranges; they are "

@@ -114,6 +114,9 @@ struct TranslucencyLightingVolumeSettings {
     bool visualize = false;
     float visualizeRadiusScale = TranslucencyLightingVolumeDefaultVisualizeRadiusScale;
     int32 visualizeCascadeIndex = TranslucencyLightingVolumeVisualizeAllCascades;
+    // debug 출력(52.12절 TLV7b2 — UE r.TranslucencyLightingVolume.Debug): 볼륨 상자·크기·보이는
+    // voxel 수·표지된 voxel을 셰이더 print로 그린다.
+    bool debug = false;
 };
 
 // 설정을 CVar 범위(Dim [4, 256], 거리·반경 [0, 1e9], FOV [0, 89], history 가중 [0, 1], 시각화

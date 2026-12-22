@@ -1306,6 +1306,21 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 그 볼륨의 debug 출력(52.12절 TLV7b2)과 셰이더 print(TLV7b1)다. 없으면 켠 view에서 Error 한
+    // 번이다.
+    TranslucencyLightingVolumeDebugShaders translucencyLightingVolumeDebug;
+    if (auto opened = OpenTranslucencyLightingVolumeDebug(*allocator_, shaders,
+                                                          translucencyLightingVolumeDebug);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    DebugPrintShaders debugPrint;
+    if (auto opened = OpenDebugPrint(*allocator_, shaders, debugPrint);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // sky atmosphere(28.5절 RS5d2): 두 경로 모두 쓰는 엔진 타입이다.
     SkyAtmosphereShaders sky;
     if (auto opened = OpenSkyAtmosphere(*allocator_, shaders, slots, sky); !opened) {
@@ -1416,6 +1431,10 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     translucencyLightingVolumeUnsupportedReported_ = false;
     translucencyLightingVolumeVisualize_ = Move(translucencyLightingVolumeVisualize);
     translucencyLightingVolumeVisualizeMissingReported_ = false;
+    translucencyLightingVolumeDebug_ = Move(translucencyLightingVolumeDebug);
+    translucencyLightingVolumeDebugMissingReported_ = false;
+    debugPrint_ = Move(debugPrint);
+    debugPrintMissingReported_ = false;
     sparseVolumeTextureShadersMissingReported_ = false;
     heterogeneousVolumeVoxelGridDebugMissingReported_ = false;
     heterogeneousVolumeHoldoutMissingReported_ = false;
@@ -2640,6 +2659,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     sparseVolumeTextureShaders_ = SparseVolumeTextureShaders{};
     translucencyLightingVolume_ = TranslucencyLightingVolumeShaders{};
     translucencyLightingVolumeVisualize_ = TranslucencyLightingVolumeVisualizeShaders{};
+    translucencyLightingVolumeDebug_ = TranslucencyLightingVolumeDebugShaders{};
+    debugPrint_ = DebugPrintShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
     preintegratedGf_.Clear();
@@ -10035,6 +10056,40 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucencyVolumePreviousHistory = *translucencyVolumeHistory;
         }
 
+        // 셰이더 print(52.12절 TLV7b1 — UE ShaderPrint::BeginView): 이 view에서 print를 쓰는
+        // 셰이더들의 요청을 모아 쓰는 pass보다 먼저 항목 버퍼를 만든다. sky·반사 capture face는
+        // 표시 대상이 없어 쓰지 않는다.
+        const bool translucencyVolumeDebugged =
+            drawMaterials && deferred && view.view.lighting && view.view.directLighting &&
+            translucencyVolumeSettings.enabled && translucencyVolumeSettings.debug &&
+            !view.reflectionCapture;
+        DebugPrintRequest debugPrintRequest;
+        if (translucencyVolumeDebugged) {
+            RequestTranslucencyLightingVolumeDebugPrint(translucencyVolumeSettings.dim,
+                                                        debugPrintRequest);
+        }
+
+        if (debugPrintRequest.enabled) {
+            if (!debugPrint_.IsOpen()) {
+                if (!debugPrintMissingReported_) {
+                    debugPrintMissingReported_ = true;
+                    Log::Error(LogRenderer,
+                               "Renderer has no debug print shaders in the engine shader set "
+                               "(recook the engine shaders); shader print output is not drawn");
+                }
+            } else {
+                auto print = AddDebugPrintClearPass(
+                    graph, cache, *shaders_, debugPrint_, renderer_->GetDebugPrintSettings(),
+                    debugPrintRequest, EditorPickOutputSize(view.view),
+                    device.Caps().limits.texelBufferElements);
+                if (!print) {
+                    return Result<void>::Failure(print.Error());
+                }
+
+                output.debugPrint = print.Value();
+            }
+        }
+
         // 표지 소비 입력(52.11절 TLV5b3 — 표지 목록을 만든 view만)이다.
         TranslucencyVolumeMarkVoxelLists translucencyVolumeMarkLists;
         bool translucencyVolumeMarked = false;
@@ -10391,6 +10446,36 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         }
 
                         output.translucencyLightingVolume = filtered.Value();
+                    }
+
+                    // debug 출력(52.12절 TLV7b2 — UE RenderTranslucencyLightingVolume 끝)이다.
+                    if (translucencyVolumeDebugged && !output.debugPrint.IsNull()) {
+                        if (!translucencyLightingVolumeDebug_.IsOpen()) {
+                            if (!translucencyLightingVolumeDebugMissingReported_) {
+                                translucencyLightingVolumeDebugMissingReported_ = true;
+                                Log::Error(LogRenderer,
+                                           "Renderer has no translucency lighting volume debug "
+                                           "shaders in the engine shader set (recook the engine "
+                                           "shaders with the Deferred render path); the volume "
+                                           "debug output is not drawn");
+                            }
+                        } else {
+                            TranslucencyLightingVolumeDebugInputs debugInputs;
+                            debugInputs.view = &view.view;
+                            debugInputs.space = translucencyVolumeConstants;
+                            debugInputs.settings = translucencyVolumeSettings;
+                            debugInputs.marks =
+                                translucencyVolumeMarked ? &translucencyVolumeMarkLists : nullptr;
+                            debugInputs.print = &output.debugPrint;
+                            auto visible = AddTranslucencyLightingVolumeDebugPasses(
+                                graph, cache, *shaders_, translucencyLightingVolumeDebug_,
+                                debugInputs);
+                            if (!visible) {
+                                return Result<void>::Failure(visible.Error());
+                            }
+
+                            output.translucencyVolumeVisibleVoxels = visible.Value();
+                        }
                     }
                 }
             }
@@ -13724,6 +13809,29 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (ROCKS_DEBUG_DRAWING) {
                 if (auto added = composite(RenderSimpleElementCollection::Debug, false,
                                            lastFrameDebugComposites_);
+                    !added) {
+                    return added;
+                }
+            }
+
+            // 셰이더 print 그리기(52.12절 TLV7b1 — UE ShaderPrint::DrawView)다. 표시 대상에 가장
+            // 마지막으로 그린다.
+            if (!output.debugPrint.IsNull()) {
+                DebugPrintDrawInputs printInputs;
+                printInputs.swapChain = post.swapChain;
+                printInputs.outputTexture = post.outputTexture;
+                printInputs.outputRectMin = view.view.outputRectMin;
+                printInputs.outputSize = EditorPickOutputSize(view.view);
+                printInputs.sceneDepth = output.depth;
+                printInputs.viewRectMin = view.view.viewRectMin;
+                printInputs.renderSize = view.view.renderSize;
+                printInputs.sceneDepthJitter =
+                    view.view.temporalAA ? view.view.temporalJitter : Vec2(0.0f, 0.0f);
+                printInputs.translatedWorldToClip =
+                    ToShaderMatrix(view.view.temporalAA ? view.view.translatedWorldToClipNoJitter
+                                                        : view.view.translatedWorldToClip);
+                if (auto added = AddDebugPrintDrawPasses(graph, cache, *shaders_, debugPrint_,
+                                                         output.debugPrint, printInputs);
                     !added) {
                     return added;
                 }

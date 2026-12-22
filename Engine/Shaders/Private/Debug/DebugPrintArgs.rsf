@@ -1,0 +1,23 @@
+// 셰이더 print 간접 그리기 인자 CS다(엔진 셰이더 타입 DebugPrintArgsCompute — Docs/Design/Renderer 52.12절 TLV7b1, UE
+// ShaderDrawDebugCopyCS·BuildIndirectDrawArgsCS). DrawIndirectArguments 셋(선·삼각형·glyph)을 쓴다. glyph는 그림자와
+// 본체라 인스턴스가 두 배다. 쓴 수가 최대를 넘으면 최대로 자른다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Debug/DebugPrintCommon.rsh"
+#include "/Engine/Generated/RendererShaders/DebugPrintArgsParameters.rsh"
+
+void DebugPrintWriteArgs(uint at, uint vertexCount, uint instanceCount) {
+    printArgsTarget[at] = vertexCount;
+    printArgsTarget[at + 1u] = instanceCount;
+    printArgsTarget[at + 2u] = 0u;
+    printArgsTarget[at + 3u] = 0u;
+}
+
+[numthreads(1, 1, 1)]
+void DebugPrintArgsCompute(uint3 threadId : SV_DispatchThreadID) {
+    const uint4 counts = printArgsEntries.Load4(DebugPrintLineCountWord * 4u);
+    // limits = 최대 (문자, 선, 삼각형, glyph).
+    const uint4 limits = printArgsEntries.Load4(DebugPrintMaxCharactersWord * 4u);
+    DebugPrintWriteArgs(0u, 2u, min(counts.x, limits.y));
+    DebugPrintWriteArgs(4u, 3u, min(counts.y, limits.z));
+    DebugPrintWriteArgs(8u, 6u, 2u * min(counts.w, limits.w));
+}

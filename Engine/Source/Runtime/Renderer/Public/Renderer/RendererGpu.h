@@ -23,6 +23,7 @@
 #include <Renderer/AmbientCubemapGpu.h>
 #include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/ClothRecords.h>
+#include <Renderer/DebugPrintGpu.h>
 #include <Renderer/DecalRendering.h>
 #include <Renderer/DeferredLightingGpu.h>
 #include <Renderer/ScreenSpaceReflectionsGpu.h>
@@ -57,6 +58,7 @@
 #include <Renderer/TranslucencyComposeGpu.h>
 #include <Renderer/TranslucentHoldoutGpu.h>
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
+#include <Renderer/TranslucencyLightingVolumeDebugGpu.h>
 #include <Renderer/TranslucencyLightingVolumeVisualizeGpu.h>
 #include <Renderer/VoxelConeTracingGpu.h>
 #include <Renderer/DrawItemKey.h>
@@ -336,6 +338,11 @@ struct RendererSceneOutput {
     // 소비 표지(52.11절 TLV5b3 — 표지 목록을 만든 view만, blur 켬이면 dilate 결과, 아니면 표지와
     // 같다 — 시험·진단)다.
     GraphTexture translucencyVolumeMarkUsed[TranslucencyLightingVolumeCascadeCount] = {};
+    // 보이는 voxel 수(52.12절 TLV7b2 — debug 출력을 그린 view만, 아니면 null — uint 둘
+    // inner·outer)다.
+    GraphBuffer translucencyVolumeVisibleVoxels{};
+    // 셰이더 print 버퍼(52.12절 TLV7b1 — 요청이 있는 view만, 아니면 IsNull — 시험·진단)다.
+    DebugPrintBuffers debugPrint{};
     // screen-space 반사(34.2절 RS10b — Deferred view에서 SSR을 그렸을 때만, 장면 extent
     // RGBA16Float)와 그 추적 색(이전 TAA history 또는 현재 장면 색 — 시험·진단)이다.
     GraphTexture screenSpaceReflections{};
@@ -2567,6 +2574,12 @@ private:
     // voxel 구 시각화 VS·PS(52.12절 TLV7a — 옛 쿠킹이면 열리지 않고, 켠 view에서 Error 한 번)다.
     TranslucencyLightingVolumeVisualizeShaders translucencyLightingVolumeVisualize_;
     bool translucencyLightingVolumeVisualizeMissingReported_ = false;
+    // debug 출력 CS 둘(52.12절 TLV7b2)과 셰이더 print 셰이더 일곱(TLV7b1)이다. 옛 쿠킹이면 열리지
+    // 않고, 쓰려는 view에서 Error 한 번이다.
+    TranslucencyLightingVolumeDebugShaders translucencyLightingVolumeDebug_;
+    DebugPrintShaders debugPrint_;
+    bool translucencyLightingVolumeDebugMissingReported_ = false;
+    bool debugPrintMissingReported_ = false;
     // voxel 표지(52.11절 TLV5b2)를 장치가 그릴 수 없다고 알렸는가(한 번)다.
     bool translucencyVolumeMarkUnsupportedReported_ = false;
     // 표지 셰이더 없는 반투명 머티리얼을 알렸는가(한 번 — 52.11절 TLV5b3)다.

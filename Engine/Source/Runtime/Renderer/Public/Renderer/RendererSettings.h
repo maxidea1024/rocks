@@ -5,6 +5,7 @@
 #include <GraphicsTypes/Sampler.h>
 #include <RenderData/PostSettings.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/DebugPrint.h>
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/LightGrid.h>
@@ -354,6 +355,9 @@ ROCKS_RENDERER_API LightShaftSettings LightShaftSettingsFromCVars() noexcept;
 // 읽는다.
 ROCKS_RENDERER_API TranslucencyLightingVolumeSettings
 TranslucencyLightingVolumeSettingsFromCVars() noexcept;
+
+// 셰이더 print 설정(render.debug_print.* — 52.12절 TLV7b1)이다.
+ROCKS_RENDERER_API DebugPrintSettings DebugPrintSettingsFromCVars() noexcept;
 
 // 설정 render.sky_atmosphere.sample_light_shadowmap(0·1, 기본 1 — Renderer 44.5d절 VC4b2) 값이다
 // (등록 전이면 기본값). 호스트가 RendererDesc::shadows.atmosphereSampleLightShadowmap에 준다.

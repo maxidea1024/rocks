@@ -1739,6 +1739,100 @@ struct alignas(16) TranslucencyLightingVolumeVisualizeConstants {
     shader::ShaderFloat4 visualizeParameters;
 };
 
+// 보이는 voxel 수 CS의 자원·상수다(Renderer 52.12절 TLV7b2 — 엔진 타입
+// TranslucencyVolumeFrustumCullCompute, UE FFrustumCullVoxelsCS). 수는 raw 버퍼 uint 둘(inner·
+// outer)이다. 상수는 translated world 평면 다섯(n, d), cascade (min, voxel 크기), (Dim, 0, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyVolumeFrustumCull")
+struct alignas(16) TranslucencyVolumeFrustumCullParameters {
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> cullVisibleCounts;
+};
+
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyVolumeFrustumCullRoot", RootConstants)
+struct alignas(16) TranslucencyVolumeFrustumCullConstants {
+    shader::ShaderFloat4 cullPlane0;
+    shader::ShaderFloat4 cullPlane1;
+    shader::ShaderFloat4 cullPlane2;
+    shader::ShaderFloat4 cullPlane3;
+    shader::ShaderFloat4 cullPlane4;
+    shader::ShaderFloat4 cullMinInner;
+    shader::ShaderFloat4 cullMinOuter;
+    shader::ShaderUint4 cullControl;
+};
+
+// debug 출력 CS의 자원·상수다(Renderer 52.12절 TLV7b2 — 엔진 타입
+// TranslucencyLightingVolumeDebugCompute, UE FDebugTranslucencyLightingVolumeCS): cascade의 소비 표지
+// 둘, 표지된 voxel 목록 둘(원소 0 개수), 보이는 voxel 수, 셰이더 print 항목 버퍼다. 상수는 cascade
+// (min, voxel 크기)와 (Dim, 표지 있음, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeDebug")
+struct alignas(16) TranslucencyLightingVolumeDebugParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<uint32>> debugMarksInner;
+    GraphTextureParameter<shader::ShaderTexture3D<uint32>> debugMarksOuter;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> debugVoxelsInner;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> debugVoxelsOuter;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> debugVisibleCounts;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> debugPrintEntries;
+};
+
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeDebugRoot", RootConstants)
+struct alignas(16) TranslucencyLightingVolumeDebugConstants {
+    shader::ShaderFloat4 debugMinInner;
+    shader::ShaderFloat4 debugMinOuter;
+    shader::ShaderUint4 debugControl;
+};
+
+// 셰이더 print(Renderer 52.12절 TLV7b1 — 원문 Debug/DebugPrint*.rsf, 버퍼 배치
+// Shared/DebugPrintLayout.h) 타입들의 자원·상수다. 머리 쓰기 CS: 항목 버퍼(raw)와 (해상도 xy, 0, 0),
+// 글자 (크기 xy, 간격 xy — 해상도로 나눈 값), 최대 (문자, 선, 삼각형, glyph)다.
+ROCKS_SHADER_PARAMETERS(Name = "DebugPrintClear")
+struct alignas(16) DebugPrintClearParameters {
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> printClearEntries;
+};
+
+ROCKS_SHADER_PARAMETERS(Name = "DebugPrintClearRoot", RootConstants)
+struct alignas(16) DebugPrintClearConstants {
+    shader::ShaderUint4 clearResolution;
+    shader::ShaderFloat4 clearFont;
+    shader::ShaderUint4 clearLimits;
+};
+
+// 숫자 펼치기 CS: 문자 칸을 읽고 glyph 칸에 쓴다(같은 버퍼).
+ROCKS_SHADER_PARAMETERS(Name = "DebugPrintExpand")
+struct alignas(16) DebugPrintExpandParameters {
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> printExpandEntries;
+};
+
+// 간접 인자 CS: 수 칸에서 DrawIndirectArguments 셋(선·삼각형·glyph)을 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "DebugPrintArgs")
+struct alignas(16) DebugPrintArgsParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> printArgsEntries;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        printArgsTarget;
+};
+
+// 선·삼각형 VS·PS: 항목 버퍼는 typed R32Uint view(VS)고 장면 깊이는 PS가 Load로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "DebugPrintPrimitive")
+struct alignas(16) DebugPrintPrimitiveParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> printEntries;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> printSceneDepth;
+};
+
+// 선·삼각형 draw 상수다(112 byte): translated world → clip(jitter 없음), 출력·장면 사각형(min, 크기),
+// (장면 깊이 jitter 픽셀 xy, 종류 DebugPrintPrimitive*, 가려진 도형 그림 0·1)이다.
+ROCKS_SHADER_PARAMETERS(Name = "DebugPrintPrimitiveRoot", RootConstants)
+struct alignas(16) DebugPrintPrimitiveConstants {
+    shader::ShaderFloat4x4 printToClip;
+    shader::ShaderInt4 printOutputRect;
+    shader::ShaderInt4 printSceneRect;
+    shader::ShaderFloat4 printDraw;
+};
+
+// 글자 VS·PS: 항목 버퍼(VS)와 mini font(PS, R8Unorm 768 × 8)다.
+ROCKS_SHADER_PARAMETERS(Name = "DebugPrintText")
+struct alignas(16) DebugPrintTextParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> printTextEntries;
+    GraphTextureParameter<shader::ShaderTexture2D<>> printTextFont;
+};
+
 // 필터 CS의 dispatch별 상수다(16 byte — 셰이더는 TranslucencyLightingVolumeFilterRoot.<멤버>).
 // filterControl = (1 ÷ Dim, 0, 0, 0)이다(UE TexelSize).
 ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeFilterRoot", RootConstants)

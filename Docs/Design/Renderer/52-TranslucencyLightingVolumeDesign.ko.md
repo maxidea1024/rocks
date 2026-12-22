@@ -26,7 +26,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 | TLV6a | 스펙(개정 584·586·587)·코드(개정 586·587) | 52.12절, 1단계 traits·번역 정의(개정 586), 2단계 볼륨 타입·셰이더·렌더러·TestContent·장면 TV(개정 587 — 아직 빌드 전) | 빌드·쿠킹·import·시험(형식 넷) |
 | TLV6b | 스펙·코드(개정 588) | 52.12절 TLV6b 항, TLV6b1 볼륨 타입 방식 2·3·정점 보간자·장면 TV plane 다섯, TLV6b2 투명 타입 정점 forward 확산(`ForwardVertexDirectLighting`)·Forward+ 정점 CPU 대조(아직 빌드 전) | 빌드·시험(형식 넷) |
 | TLV6c | TLV6c1 CPU 검증, c2 깊이 pass·c3 self-shadow·c4 불투명 받기 구현(개정 593–596 — 미빌드) | 52.12절 TLV6c 항 | 묶음 빌드·장면 TW 검증 |
-| TLV7 | TLV7a 스펙·코드(개정 597 — 아직 빌드 전) | 52.12절 TLV7 항 | TLV7a 빌드·장면 TX, TLV7b1 셰이더 print 기반 → TLV7b2 debug 출력 |
+| TLV7 | TLV7a·TLV7b1·TLV7b2 스펙·코드(개정 597·599 — 아직 빌드 전) | 52.12절 TLV7 항 | 묶음 빌드·장면 TX·TY |
 
 ### 52.1 UE 근거와 범위
 
@@ -405,11 +405,29 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
   - **상수.** root 상수 `TranslucencyLightingVolumeVisualizeRoot`(96 byte): `visualizeToClip`(translated world → clip, jitter 포함), `visualizeMin`(cascade translated min, voxel 크기), `visualizeParameters`(반폭, preExposure, Dim, 0). 공유 상수 slot은 쓰지 않는다. 텍스처 둘(`visualizeAmbient`·`visualizeDirectional`)은 `Load`라 샘플러가 없다.
   - **파일.** R/`TranslucencyLightingVolumeVisualizeGpu.h/.cpp`(열기 `OpenTranslucencyLightingVolumeVisualize`, pass `AddTranslucencyLightingVolumeVisualizePasses`), CPU 참조는 R/`TranslucencyLightingVolume.h`(`TranslucencyVolumeProbeCenter`·`TranslucencyVolumeProbeRadius`·`TranslucencyVolumeVisualizesCascade`). 셰이더가 없는 옛 쿠킹이면 시각화를 켠 view에서 Error 한 번이고 볼륨 조명은 그대로다.
   - **장면 TX.** 장면 TV의 Deferred run을 시각화 켬으로 한 번 더 그린다(반지름 배율 4, cascade 둘). 픽셀(3칸 간격)마다 CPU가 모든 voxel 구와 광선을 교차해 면 깊이가 가장 가까운 구의 색을 구해 대조하고, 어느 구도 맞지 않는 픽셀은 끔 run과 같아야 한다. 구 테두리와 깊이가 거의 같은 두 구의 픽셀은 판정하지 않는다.
+  - **TLV7b1 — 셰이더 print 기반(개정 599 — `ShaderPrintCommon.ush`, `ShaderPrintDraw.usf`, `ShaderPrintDrawPrimitive.usf`, `ShaderPrint.cpp`; EngineShaders 4.20절).**
+    - **버퍼.** view마다 raw 버퍼 하나(`DebugPrint.Entries`)다. uint 16칸 머리: 0 선 수, 1 삼각형 수, 2 기록 문자 수, 3 펼친 glyph 수, 4·5 해상도, 6·7 글자 크기, 8·9 글자 간격(float bit, 해상도로 나눈 값 — 간격 = 크기 + CVar 간격), 10·11·12·13 최대 문자·선·삼각형·glyph, 14·15 0. 그 뒤 문자(4 uint) → 선(8) → 삼각형(12) → glyph(4) 순서다. 한 칸의 bit 배치는 UE와 같다. UE는 값 버퍼·glyph 버퍼·uniform buffer 셋이지만 Rocks는 하나로 합쳐 쓰는 셰이더가 UAV 하나만 묶는다(이름 있는 차이). 최대 glyph = 최대 문자 × 12다.
+    - **CVar.** `render.debug_print.font_size`(8, [1, 64]), `.font_spacing_x`(0, [0, 64]), `.font_spacing_y`(8, [0, 64]), `.max_characters`(2048, [0, 65536]), `.max_lines`(1024, [0, 1048576]), `.max_triangles`(1024, [0, 1048576]), `.draw_occluded_lines`(1). `DebugPrintSettings`(R/`DebugPrint.h`)·`RendererDesc::debugPrint`다. 요청(`DebugPrintRequest`)의 수를 CVar 값에 더한다(UE `RequestSpaceFor…`). 합은 문자 65536·선 2^20·삼각형 2^20과 장치 typed 버퍼 원소 한도로 자른다(이름 있는 차이 — UE는 자르지 않는다). 원소 한도를 넘으면 선, 삼각형, 문자 순으로 줄인다.
+    - **켜짐.** 그 view에서 요청이 있을 때만 버퍼와 pass가 생긴다(UE `r.ShaderPrint` 강제 켬은 없다 — 쓰는 셰이더가 없는 켬은 뜻이 없다).
+    - **pass.** ① 머리 쓰기 CS `DebugPrintClearCompute`(root 상수) → ② 쓰는 셰이더들 → ③ 숫자를 glyph로 펼치는 CS `DebugPrintExpandCompute`(64 스레드 — 최대 문자 수로 직접 dispatch, UE는 간접 — 결과 같음) → ④ 간접 인자 CS `DebugPrintArgsCompute`(선·삼각형·glyph `DrawIndirectArguments` 셋, glyph 인스턴스 = 수 × 2) → ⑤ 그리기 pass 하나(선 → 삼각형 → 글자).
+    - **쓰는 쪽 `Debug/ShaderDebugPrint.rsh`.** include 전에 `DEBUG_PRINT_ENTRIES`로 `RWByteAddressBuffer` 이름을 준다. `InitDebugPrint`·`DebugPrintNewline`·`DebugPrintUint`·`DebugPrintInt`·`DebugPrintFloat`·`DebugPrintHex`·`DebugPrintFloat3`·매크로 `DEBUG_PRINT_TEXT`(작은 끝 ASCII 네 글자씩 묶은 uint 표 + 글자 수)·`DebugPrintLine`·`DebugPrintBox`(선 12 — 한 번에 자리 확보)·`DebugPrintFilledQuad`(화면 픽셀)·`DebugPrintTextBackground`다. 자리 확보 규칙은 UE와 같다: 텍스트·선·삼각형은 `시작 + 수 < 최대`, 값 하나는 `자리 < 최대`일 때 쓰고 수는 계속 오르며, 읽는 쪽이 최대로 자른다. 값 하나의 기본 폭은 12칸, 소수는 5자리다.
+    - **자르기에서 생기는 빈칸(이름 있는 차이).** 수가 최대를 넘으면 쓰지 못한 칸이 그리는 범위에 남을 수 있다. UE는 그 칸의 묵은 값을 그대로 그린다. Rocks는 넘친 확보가 자기 몫 중 최대 안쪽 칸을 0으로 지우고, 0 칸은 크기 0으로 그린다(색 알파 0·type 0·글자 0).
+    - **그리기 자리·식.** 단순 요소 합성 뒤 맨 끝에 표시 대상의 출력 사각형에 그린다. 색은 저장된 값을 선형으로 되돌린 뒤 쓴다(표시 대상이 sRGB 형식이라 UE의 UNorm 대상에 쓴 것과 같은 화면 색이 된다). 섞기 색 One·InverseSourceAlpha, 알파 Zero·One. sRGB 형식이라 반투명 섞기는 선형 값에서 일어난다(이름 있는 차이 — UE는 부호화된 값에서 섞는다, 알파 1인 글자·선은 같다). 가려진 픽셀(장면 깊이가 더 가까움)은 색 × 0.4와 체커(선만), `draw_occluded_lines`가 0이면 버린다. 장면 깊이는 단순 요소 합성과 같은 겹선형 읽기(출력 → render 좌표, TAA jitter)다. 화면 공간 도형은 깊이 1이라 가려지지 않는다.
+    - **선끼리 깊이(이름 있는 차이).** UE는 임시 깊이 대상으로 print 도형끼리도 깊이를 가린다. Rocks 표시 대상은 스왑체인일 수 있고 그 크기를 그래프가 알지 못해 임시 깊이를 만들지 않는다. 겹친 도형은 기록 순서로 덮는다.
+    - **없는 것.** widget(slider·checkbox)·커서·그리기 잠금·확대·PS 기록은 후속이다(EngineShaders 4.20절).
+    - **옛 쿠킹.** 셰이더가 없으면 요청한 view에서 Error 한 번이고 print는 그리지 않는다.
+  - **TLV7b2 — debug 출력(개정 599).** CVar `render.translucency_lighting_volume.debug`(0·1, 0), `TranslucencyLightingVolumeSettings::debug`(R/`TranslucencyLightingVolumeDebugGpu.h`).
+    - **조건·자리.** 볼륨이 있는 Deferred view ∧ `directLighting` ∧ `debug`, 볼륨 필터 뒤(UE `RenderTranslucencyLightingVolume` 끝). 장면 capture face는 뺀다. 요청 = 선 12 × ⌊Dim³ × 0.1⌋, 문자 128(UE와 같다).
+    - **보이는 voxel 수 CS** `TranslucencyVolumeFrustumCullCompute`(4³ group): voxel 상자(반 크기 = voxel ÷ 2)가 frustum 평면 다섯(near·옆 넷)과 겹치면 cascade의 수를 올린다. 평면은 `HeterogeneousVolumeVoxelGridFrustumPlanes`(translated, n·P + d)다. UE는 `FPlane`의 W(부호가 반대)를 그대로 더해 near 평면이 near 거리의 두 배만큼 뒤로 밀린다 — Rocks는 옳은 부호를 쓴다(이름 있는 차이). 수는 raw 버퍼 uint 둘이다.
+    - **debug CS** `TranslucencyLightingVolumeDebugCompute`(4³ group): 스레드 0이 두 볼륨 상자(초록·노랑)와 글자를 (50, 50)에서 쓰고, 표지된 voxel마다 상자를 그린다. 글자·폭·색은 UE와 같다. 표지는 소비 표지(blur면 dilate 결과)와 목록 수다. 표지가 꺼졌으면 수 = Dim³이고 표지 CVar는 켰는데 목록이 없으면 0이다(UE dummy와 같다). 표지가 없으면 group 하나만 돌린다(그릴 상자가 없다 — 결과 같음).
+    - **specular 방향 선.** UE는 Lumen 반투명 텍스처가 있을 때만 그린다. Rocks에는 그 텍스처가 없어 해당 없음이다.
+    - **CPU 참조·시험.** `DebugPrintLayout`(칸 자리·자르기), `DebugPrintFormatUint`·`DebugPrintFormatFloat`(펼치기 자릿수) 단위 시험. 장면 TY: 장면 TV의 Deferred run을 debug 켬으로 한 번 더 그려 볼륨·장면 색이 끔 run과 같은지, 항목 버퍼 readback의 선 수(볼륨 상자 둘 — 표지 끔)·문자와 보이는 voxel 수(CPU 평면 시험과 대조, 경계 voxel 허용)·전체 voxel 수·배경 삼각형 둘·glyph 수를 대조하고, 표시 색에서 글자 영역이 바뀌었는지 본다.
 
 ### 52.13 개정
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 599 | 2026-12-22 | TLV7b 구현 규칙(52.12절): TLV7b1 셰이더 print 기반(버퍼 하나·CVar 일곱·pass 다섯 단계·넘친 칸 지움·그리기 식·이름 있는 차이), TLV7b2 debug 출력(보이는 voxel 수 CS·debug CS·평면 부호), 장면 TY. |
 | 598 | 2026-12-22 | (48장) SVT 머티리얼 slot의 tile 샘플러를 `TileASampler`·`TileBSampler` 둘로 나눔 — 텍스처마다 짝 샘플러 하나(ShaderSystem 7.2절 9항). |
 | 597 | 2026-12-22 | TLV7 구현 규칙(52.12절): TLV7a voxel 구 시각화(CVar 셋·자리·정육면체 인스턴스·구 교차 PS·root 상수·장면 TX), TLV7b는 셰이더 print 기반(TLV7b1)을 먼저 만들고 debug 출력(TLV7b2). |
 | 596 | 2026-12-22 | D3D11 Deferred 조명의 반투명 그림자 받기 끔(SRV 16장 — 이름 있는 차이), 장면 TW D3D11 벽 비율 1. |

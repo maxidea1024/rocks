@@ -1,9 +1,13 @@
 // 셰이더 안 글자·숫자 찍기다(Docs/Design/Renderer 51.4.5절 PP1e1 — UE MiniFontCommon.ush를 옮긴 것).
 // MiniFontTexture는 R8Unorm 768 × 8(ASCII 32–127, 글자마다 8 × 8 — Renderer/MiniFont.h 코드 표)이다.
+// 파라미터 구조체로 텍스처를 선언한 셰이더는 include 전에 MINI_FONT_TEXTURE로 그 이름을 준다.
 // UE와 다른 점 하나: 글자 칸 밖 표본(그림자 칸의 −1 열·행)은 장치마다 다른 범위 밖 Load 대신 0이다.
 #pragma once
 
+#if !defined(MINI_FONT_TEXTURE)
 Texture2D<float4> MiniFontTexture;
+#define MINI_FONT_TEXTURE MiniFontTexture
+#endif
 
 // 글자 한 변(픽셀 — UE NATIVE_CHARACTER_RES)과 글자 범위다.
 static const int MiniFontCharacterRes = 8;
@@ -61,7 +65,7 @@ float SampleMiniFont(int asciiCode, int2 position) {
     }
 
     const int textureCode = clamp(asciiCode, MiniFontFirstCode, MiniFontLastCode) - MiniFontFirstCode;
-    return MiniFontTexture.Load(int3(textureCode * MiniFontCharacterRes + position.x, position.y, 0)).r;
+    return MINI_FONT_TEXTURE.Load(int3(textureCode * MiniFontCharacterRes + position.x, position.y, 0)).r;
 }
 
 // 글자 하나를 찍고 leftTop을 글자 폭만큼 옮긴다(UE PrintCharacter — 그림자(검정, (1, 1) 밀림) 다음

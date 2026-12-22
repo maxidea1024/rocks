@@ -13,6 +13,7 @@
 #include <Renderer/ReflectionCaptureTable.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
+#include <Renderer/DebugPrint.h>
 #include <Renderer/EditorPickPlan.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/HeightFog.h>
@@ -226,6 +227,8 @@ struct RendererDesc {
     // 반투명 조명 볼륨 설정(52.5절 TLV1·52.6절 TLV2 — TranslucencyLightingVolumeSettingsFromCVars를
     // 게임 lane에서 부른다, 렌더 lane은 CVar를 읽지 않는다)이다.
     TranslucencyLightingVolumeSettings translucencyLightingVolume{};
+    // 셰이더 print 설정(52.12절 TLV7b1 — DebugPrintSettingsFromCVars를 게임 lane에서 부른다)이다.
+    DebugPrintSettings debugPrint{};
 };
 
 // 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다. local view(spot·point 면)는 정적 시전
@@ -752,6 +755,11 @@ public:
         return translucencyLightingVolume_;
     }
 
+    // 셰이더 print 설정이다(RendererDesc::debugPrint — 글자 크기는 1 이상으로 자른 값).
+    const DebugPrintSettings& GetDebugPrintSettings() const noexcept {
+        return debugPrint_;
+    }
+
     // 이번 장면 렌더의 voxel 격자다(47.5f절 HV7b1 — 격자 그림자 pipeline이 아니면 빈 격자,
     // BuildHeterogeneousVolumeShadows가 정한다). RendererGpu가 GPU 격자를 만든다.
     const HeterogeneousVolumeVoxelGrid& GetHeterogeneousVolumeVoxelGrid() const noexcept {
@@ -965,6 +973,7 @@ private:
     LocalFogVolumeSettings localFogVolume_;
     HeterogeneousVolumeSettings heterogeneousVolume_;
     TranslucencyLightingVolumeSettings translucencyLightingVolume_;
+    DebugPrintSettings debugPrint_;
     // Forward+ view에 이종 볼륨이 있어 그리지 않음을 알렸는가(Warning 한 번 — 47.5b절)다.
     bool heterogeneousVolumeForwardReported_ = false;
     LightShaftSettings lightShaft_;

@@ -511,6 +511,24 @@ ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeVisualizeVertexType,
                        "TranslucencyLightingVolumeVisualizeVertex");
 ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeVisualizePixelType,
                        "TranslucencyLightingVolumeVisualizePixel");
+// 반투명 조명 볼륨 debug 출력 CS 둘이다(52.12절 TLV7b2 — Deferred만, 원문
+// Lighting/TranslucencyVolumeFrustumCull.rsf·TranslucencyLightingVolumeDebug.rsf, UE
+// FFrustumCullVoxelsCS·FDebugTranslucencyLightingVolumeCS): 쓰기 버퍼 slot 0(보이는 voxel 수, print
+// 항목), debug CS의 버퍼 view slot 0·1·2(표지 목록 inner·outer, 보이는 수), root 상수.
+ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeFrustumCullComputeType,
+                       "TranslucencyVolumeFrustumCullCompute");
+ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeDebugComputeType,
+                       "TranslucencyLightingVolumeDebugCompute");
+// 셰이더 print 타입 일곱이다(52.12절 TLV7b1, 원문 Debug/DebugPrintClear·Expand·Args·Primitive·
+// Text.rsf — UE ShaderPrint): 머리 쓰기·숫자 펼치기·간접 인자 CS, 선·삼각형 VS·PS, 글자 VS·PS. CS는
+// 쓰기 버퍼 slot 0(간접 인자 CS는 버퍼 view slot 0도), VS는 버퍼 view slot 0(항목 typed view)이다.
+ROCKS_SHADER_TYPE_NAME(DebugPrintClearComputeType, "DebugPrintClearCompute");
+ROCKS_SHADER_TYPE_NAME(DebugPrintExpandComputeType, "DebugPrintExpandCompute");
+ROCKS_SHADER_TYPE_NAME(DebugPrintArgsComputeType, "DebugPrintArgsCompute");
+ROCKS_SHADER_TYPE_NAME(DebugPrintPrimitiveVertexType, "DebugPrintPrimitiveVertex");
+ROCKS_SHADER_TYPE_NAME(DebugPrintPrimitivePixelType, "DebugPrintPrimitivePixel");
+ROCKS_SHADER_TYPE_NAME(DebugPrintTextVertexType, "DebugPrintTextVertex");
+ROCKS_SHADER_TYPE_NAME(DebugPrintTextPixelType, "DebugPrintTextPixel");
 // ambient cubemap 합성 PS다(Renderer 52.9절 TLV4b, 원문
 // /Engine/Private/Deferred/AmbientCubemapComposite.rsf — Deferred만, FullscreenTriangleVertex와 짝,
 // 파라미터 View·AmbientCubemapComposite·root 상수 AmbientCubemapCompositeRoot, 퍼뮤테이션은
