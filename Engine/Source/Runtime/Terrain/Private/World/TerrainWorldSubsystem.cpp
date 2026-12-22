@@ -427,6 +427,7 @@ void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noe
             (void)info.componentKeys_.Erase(value.component);
 #if ROCKS_WITH_EDITOR_DATA
             (void)info.mergeRequests_.Erase(value.component);
+            (void)info.renderComponents_.Erase(value.component);
 #endif
             return true;
         });
@@ -468,6 +469,13 @@ void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noe
     }
 
 #if ROCKS_WITH_EDITOR_DATA
+    for (usize index = 0; index < info.renderProxies_.Size(); ++index) {
+        if (info.renderProxies_[index] == proxy) {
+            (void)info.renderProxies_.TryRemoveAt(index);
+            break;
+        }
+    }
+
     for (usize index = 0; index < info.modifiedProxies_.Size(); ++index) {
         if (info.modifiedProxies_[index] == proxy) {
             (void)info.modifiedProxies_.TryRemoveAt(index);
@@ -515,6 +523,7 @@ bool TerrainWorldSubsystem::PurgeGone(TerrainInfo& info) noexcept {
             (void)info.componentKeys_.Erase(value.component);
 #if ROCKS_WITH_EDITOR_DATA
             (void)info.mergeRequests_.Erase(value.component);
+            (void)info.renderComponents_.Erase(value.component);
 #endif
             if (ProxyEntry* entry = proxies_.Find(value.proxy);
                 entry != nullptr && entry->components != 0) {
@@ -689,6 +698,10 @@ void TerrainWorldSubsystem::AddComponent(TerrainInfo& info, ObjectHandle proxy,
     }
 
     info.ComponentsChanged();
+#if ROCKS_WITH_EDITOR_DATA
+    // 새 component는 그 proxy의 heightmap 배치에 자리가 있어야 한다.
+    ReserveRenderData(info, proxy, ObjectHandle{});
+#endif
     if (!info.hasBounds_) {
         info.boundsMin_ = key;
         info.boundsMax_ = key;
@@ -726,6 +739,9 @@ void TerrainWorldSubsystem::RemoveComponent(TerrainInfo& info, ObjectHandle comp
 
 #if ROCKS_WITH_EDITOR_DATA
     (void)info.mergeRequests_.Erase(component);
+    (void)info.renderComponents_.Erase(component);
+    // 남은 component의 배치를 다시 만든다(빈 텍스처와 자리를 돌려준다).
+    ReserveRenderData(info, proxy, ObjectHandle{});
 #endif
 
     // 칸을 빼면 범위를 다시 구한다(UE와 같다).

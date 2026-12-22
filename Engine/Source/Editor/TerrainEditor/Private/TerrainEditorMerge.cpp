@@ -46,6 +46,7 @@
 #include <TerrainTools/World/TerrainWorldEdit.h>
 #include <TerrainTools/World/TerrainWorldMerge.h>
 #include <TerrainTools/World/TerrainWorldMergeOptions.h>
+#include <TerrainTools/World/TerrainWorldRenderData.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -470,6 +471,7 @@ void TerrainEditorMerge::Detach() noexcept {
     newRequests_ = false;
     deferredPending_ = false;
     dragStopped_ = false;
+    renderedSerial_ = 0;
 }
 
 Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
@@ -528,11 +530,49 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
     }
 
     processing_ = false;
+    // 병합이 실패해도 바뀐 component가 있을 수 있다.
+    ProcessRenderData();
     if (first != ErrorCode::None) {
         return Result<usize>::Failure(first);
     }
 
     return Result<usize>::Success(processed);
+}
+
+bool TerrainEditorMerge::AnyRenderRequests() const noexcept {
+    const auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return false;
+    }
+
+    for (usize index = 0; index < subsystem->InfoCount(); ++index) {
+        if (subsystem->HasRenderRequests(subsystem->InfoAt(index).TerrainGuid())) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void TerrainEditorMerge::ProcessRenderData() noexcept {
+    auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return;
+    }
+
+    // 처리는 새 예약을 만들지 않으므로 먼저 맞춘다. 실패로 되돌린 예약은 번호를 올리지 않아
+    // 프레임마다 되풀이하지 않는다.
+    renderedSerial_ = subsystem->RenderRequestSerial();
+    processing_ = true;
+    for (usize index = 0; index < subsystem->InfoCount(); ++index) {
+        const Guid guid = subsystem->InfoAt(index).TerrainGuid();
+        if (subsystem->HasRenderRequests(guid)) {
+            // 처리가 항목마다 Error를 남긴다.
+            (void)TerrainWorldRenderData::Process(world_, guid);
+        }
+    }
+
+    processing_ = false;
 }
 
 void TerrainEditorMerge::OnBeforeEdit(const EditBatch& batch) noexcept {
@@ -970,7 +1010,20 @@ void TerrainEditorMerge::OnTransactionClosing(editor::TransactionHistory& histor
     (void)history;
     (void)id;
     constexpr const char* where = "at transaction closing";
-    if (processing_ || !AnyRequests() || !CanProcessNow(where)) {
+    if (processing_) {
+        return;
+    }
+
+    if (!AnyRequests()) {
+        // 앞서 실패해 남은 렌더 예약을 다시 한다.
+        if (AnyRenderRequests()) {
+            ProcessRenderData();
+        }
+
+        return;
+    }
+
+    if (!CanProcessNow(where)) {
         return;
     }
 
@@ -982,6 +1035,16 @@ void TerrainEditorMerge::Tick() noexcept {
         return;
     }
 
+    TickMerge();
+
+    // 병합할 것이 없어도(레벨 열기·component 추가와 제거) 렌더 자료는 만들어야 한다.
+    const auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem != nullptr && subsystem->RenderRequestSerial() != renderedSerial_) {
+        ProcessRenderData();
+    }
+}
+
+void TerrainEditorMerge::TickMerge() noexcept {
     if (history_.OpenEditCount() > 0) {
         if (!newRequests_ || dragStopped_) {
             return;

@@ -34,11 +34,14 @@
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Edit/TerrainEditDataFormat.h>
+#include <Terrain/Render/TerrainHeightmap.h>
+#include <Terrain/Render/TerrainHeightmapSlot.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainHeightCodec.h>
 #include <Terrain/TerrainModule.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainTools/World/TerrainWorldRenderData.h>
 #include <TestSupport/Test.h>
 #include <World/Physics/HitResult.h>
 #include <World/Physics/QueryFilter.h>
@@ -72,8 +75,9 @@ constexpr double TryoutMaxStep = 0.25;
 constexpr uint32 TryoutMaxSubsteps = 8;
 // 보간 높이와 평면 식 값의 허용 차이(cm — double 반올림)다.
 constexpr double TryoutHeightTolerance = 1e-9;
-// 칸마다 hook 블록이 있는 component 수다(편집 소스 component와 충돌 짝).
-constexpr usize TryoutNativeNodes = 2 * (sizeof(TryoutBases) / sizeof(TryoutBases[0]));
+// hook 블록이 있는 노드 수다(칸마다 편집 소스 component와 충돌 짝, 그리고 렌더 자료를 싣는 지형
+// Actor 하나).
+constexpr usize TryoutNativeNodes = 2 * (sizeof(TryoutBases) / sizeof(TryoutBases[0])) + 1;
 // trace를 쏘는 높이(cm)와 Jolt float 접점의 허용 오차(cm)다.
 constexpr double TryoutTraceTop = 5000.0;
 constexpr double TryoutHitTolerance = 0.05;
@@ -302,6 +306,29 @@ Optional<double> TryoutTraceDown(const World& world, double x, double y) noexcep
     return Optional<double>{hit.impactPoint.z};
 }
 
+// 칸 base component의 렌더 자료 자리 사본이다. 읽지 못하면 false.
+bool TryoutHeightmapSlot(World& world, IntVec2 base, TerrainHeightmapSlot& out) noexcept {
+    TerrainWorldSubsystem* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
+    const TerrainInfo* info = subsystem == nullptr ? nullptr : subsystem->FindInfo(TryoutGuid());
+    if (info == nullptr) {
+        return false;
+    }
+
+    const IntVec2 key{base.x / TryoutQuads, base.y / TryoutQuads};
+    return world
+        .With<TerrainComponent>(info->FindComponent(key),
+                                [&](TerrainComponent& value) noexcept -> Result<void> {
+                                    const TerrainHeightmapSlot& slot = value.HeightmapSlot();
+                                    out.heightmap = slot.heightmap;
+                                    out.texelOffset = slot.texelOffset;
+                                    out.scaleBias = slot.scaleBias;
+                                    out.localBox = slot.localBox;
+                                    return out.mipToMipMaxDeltas.TryAppend(
+                                        slot.mipToMipMaxDeltas.View());
+                                })
+        .IsOk();
+}
+
 bool TryoutSameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
     if (left.Size() != right.Size()) {
         return false;
@@ -336,10 +363,15 @@ TEST(TerrainTools_TryoutCopyCarriesEditData) {
     Array<ObjectHandle> components(editTypes.allocator);
     REQUIRE(TryoutBuildLevel(*edit, level, components));
 
+    // 렌더 자료를 만든다(셸에서는 병합 처리기의 Tick이 Tryout 시작 앞에서 한다).
+    auto built = TerrainWorldRenderData::Process(*edit, TryoutGuid());
+    REQUIRE(built);
+    CHECK(built.Value().builtHeightmaps == 1);
+
     REQUIRE(SyncLevelsForTryout(*edit));
     TryoutLevelBody body(editTypes.allocator);
     REQUIRE(EncodeLevelForTryout(editTypes.allocator, *edit, level, nullptr, body));
-    // native 노드는 hook이 있는 component 넷이다(편집 소스 component 둘과 충돌 짝 둘 — Actor·edit
+    // native 노드는 지형 Actor와 component 넷이다(편집 소스 component 둘과 충돌 짝 둘 — edit
     // layer는 hook이 없다).
     CHECK(body.nativeNodes.Size() == TryoutNativeNodes);
     CHECK(!body.nativeData.IsEmpty());
@@ -363,6 +395,24 @@ TEST(TerrainTools_TryoutCopyCarriesEditData) {
         REQUIRE(TryoutCollisionBytes(*edit, key, original));
         REQUIRE(TryoutCollisionBytes(*tryout, key, copied));
         CHECK(TryoutSameBytes(original.View(), copied.View()));
+    }
+
+    // 렌더 자료도 같다: 두 component가 사본 하나를 나누고 자리와 byte가 편집 World와 같다.
+    SharedPtr<TerrainHeightmap> shared;
+    for (const IntVec2 base : TryoutBases) {
+        TerrainHeightmapSlot source;
+        TerrainHeightmapSlot target;
+        REQUIRE(TryoutHeightmapSlot(*edit, base, source));
+        REQUIRE(TryoutHeightmapSlot(*tryout, base, target));
+        REQUIRE(source.heightmap && target.heightmap);
+        CHECK(!(source.heightmap == target.heightmap));
+        CHECK(!shared || shared == target.heightmap);
+        shared = target.heightmap;
+        CHECK(target.texelOffset == source.texelOffset);
+        CHECK(target.scaleBias.x == source.scaleBias.x && target.scaleBias.z == source.scaleBias.z);
+        CHECK(target.localBox.max.z == source.localBox.max.z);
+        CHECK(target.mipToMipMaxDeltas.Size() == source.mipToMipMaxDeltas.Size());
+        CHECK(TryoutSameBytes(target.heightmap->MipChain(), source.heightmap->MipChain()));
     }
 
     // Tryout World 높이 질의가 편집 World와 같고 평면 식의 값이다(병합 높이가 x·y에 선형이라

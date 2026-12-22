@@ -25,6 +25,7 @@
 #include <Terrain/Query/TerrainHeightfieldSource.h>
 #include <Terrain/Render/TerrainHeightmapAssignment.h>
 #include <Terrain/Render/TerrainLodInput.h>
+#include <Terrain/Render/TerrainPendingHeightmapSlot.h>
 #include <Terrain/Render/TerrainPerLodMaterial.h>
 #include <Terrain/Render/TerrainPerQualityFloat.h>
 #include <Terrain/TerrainSizing.h>
@@ -35,6 +36,8 @@
 
 namespace rocks {
 
+class NativeEditDataReader;
+class NativeEditDataWriter;
 class Terrain;
 class TerrainRegion;
 
@@ -356,6 +359,25 @@ public:
     // 이 Actor의 Borrow 범위에서 부른다. 오류: TerrainComponents의 오류.
     Result<void> ResendRenderValues() noexcept;
 
+#if ROCKS_WITH_EDITOR_DATA
+    // Tryout World 복제가 렌더 자료(공유 heightmap과 component 자리)를 싣는 hook 짝이다
+    // (Docs/Design/Terrain 3.10.3절 "Tryout", <Object/NativeEditData.h>). 직접 부르지 않는다 —
+    // AppendNativeEditData·ApplyNativeEditData가 부른다.
+    //
+    // 쓰기: 용도가 Tryout일 때만 쓰고 다른 용도에서는 아무것도 붙이지 않는다(편집 World는 병합
+    // 결과에서 다시 만든다). 오류: component를 빌리지 못한 오류, 할당 실패, 수가 uint32를 넘음
+    // Overflow.
+    Result<void> WriteNativeEditData(NativeEditDataWriter& out) const noexcept;
+
+    // 읽기: 자리를 들고 있다가 component가 등록될 때 TakePendingHeightmapSlot으로 준다. 0 byte면
+    // 들고 있던 것만 비운다. 오류(들고 있는 자리가 없다): 손상 CorruptData, 할당 OutOfMemory.
+    Result<void> ReadNativeEditData(NativeEditDataReader& in) noexcept;
+#endif
+
+    // sectionBase component에 주려고 들고 있는 heightmap 자리를 out으로 옮긴다. 있었으면 참이다
+    // (한 번만 준다). TerrainComponent가 등록될 때 부른다.
+    bool TakePendingHeightmapSlot(IntVec2 componentBase, TerrainHeightmapSlot& out) noexcept;
+
     // 충돌 component에 넣을 값이다(bodyCollision 깊은 사본·generateOverlapEvents — 4.6절 1). 오류:
     // 할당 실패 OutOfMemory.
     Result<TerrainSharedCollisionSettings> SharedCollisionSettings() const noexcept;
@@ -417,6 +439,9 @@ private:
     ROCKS_NATIVE() int32 reservedSimpleCollisionMipLevel_ = 0;
     ROCKS_NATIVE() AssetId reservedPhysicalMaterial_ {};
     ROCKS_NATIVE() bool collisionReserveFailed_ = false;
+
+    // 아직 등록되지 않은 component에 줄 heightmap 자리다(Tryout 복제 — ReadNativeEditData).
+    ROCKS_NATIVE() Array<TerrainPendingHeightmapSlot> pendingHeightmapSlots_;
 };
 
 } // namespace rocks

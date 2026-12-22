@@ -166,7 +166,8 @@ public:
     // 다시 만든다. 등록 전이면 bounds만 버린다.
     void ResendRenderValues() noexcept;
 
-    // 렌더 장면에 보낸 상태인지다(숨음·자료 없음·렌더 연결 없음·실패면 거짓).
+    // 렌더 장면에 보낸 상태인지다(숨음·자료 없음·실패면 거짓). 렌더 연결이 떨어지면 다음 보내기나
+    // Render 상태 다시 만들기까지 참으로 남는다.
     bool IsRenderSent() const noexcept {
         return renderState_.IsSent();
     }

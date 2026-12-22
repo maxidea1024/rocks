@@ -70,7 +70,8 @@ TerrainProxy::TerrainProxy(Allocator& allocator) noexcept
       scalableLod0DistributionSetting(allocator, TerrainLodInput{}.lod0Distribution),
       scalableLodDistributionSetting(allocator, TerrainLodInput{}.lodDistribution),
       targetLayers(allocator), terrainMaterial(allocator), perLodOverrideMaterials(allocator),
-      defaultPhysicalMaterial(allocator), bodyCollision(allocator) {
+      defaultPhysicalMaterial(allocator), bodyCollision(allocator),
+      pendingHeightmapSlots_(TerrainAllocator()) {
 }
 
 TerrainProxy::~TerrainProxy() noexcept = default;

@@ -4,6 +4,7 @@
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
@@ -23,9 +24,9 @@ class TerrainWorldSubsystem;
 // 같은 지형 GUID의 proxy·component 색인이다(Docs/Design/Terrain 2.7절 TN2c1 — UE ULandscapeInfo,
 // L/Private/Landscape.cpp:6570–7130). World 안에만 있고 저장하지 않는다. 주인(Terrain — 없을 수
 // 있다: region만 로드된 경우), sectionBase 순 region 목록, 칸 키(sectionBase / componentSizeQuads)
-// → TerrainComponent 표, 칸 범위를 갖는다. 크기 셋은 처음 등록된 proxy가 정한다(그래서 크기가 다른
-// 지형은 등록 순서에 따라 거부되는 쪽이 다르다 — 오류 상태다). LOD 그룹 키도 처음 proxy가 정하고
-// 주인이 등록되면 주인 값이 된다.
+// → TerrainComponent 테이블, 칸 범위를 갖는다. 크기 셋은 처음 등록된 proxy가 정한다(그래서 크기가
+// 다른 지형은 등록 순서에 따라 거부되는 쪽이 다르다 — 오류 상태다). LOD 그룹 키도 처음 proxy가
+// 정하고 주인이 등록되면 주인 값이 된다.
 //
 // 등록·해제는 TerrainWorldSubsystem만 한다(TerrainProxy의 Component 등록 hook 짝과
 // TerrainComponent의 OnRegister·OnUnregister가 부른다). 쓰는 쪽은 찾기만 한다.
@@ -95,16 +96,16 @@ public:
     // 같은 칸 키의 TerrainComponent와 짝). 없으면 null이다. O(1).
     ObjectHandle FindCollisionComponent(IntVec2 key) const noexcept;
 
-    // 충돌 칸 표에 넣은 충돌 component의 칸 키다(없으면 빈 값). O(1).
+    // 충돌 칸 테이블에 넣은 충돌 component의 칸 키다(없으면 빈 값). O(1).
     Optional<IntVec2> CollisionComponentKey(ObjectHandle component) const noexcept;
 
-    // 충돌 칸 표에 넣은 충돌 component 수다(렌더 칸 표와 따로 센다). O(1).
+    // 충돌 칸 테이블에 넣은 충돌 component 수다(렌더 칸 테이블과 따로 센다). O(1).
     usize CollisionComponentCount() const noexcept {
         return collisionComponents_.Count();
     }
 
-    // 칸 표에 넣은 component의 칸 키다(FindComponent의 역표). 표에 없는 component(null 포함)는 빈
-    // 값이다. O(1).
+    // 칸 테이블에 넣은 component의 칸 키다(FindComponent의 역방향 테이블). 테이블에 없는
+    // component(null 포함)는 빈 값이다. O(1).
     //
     // 사용 예:
     //   if (const Optional<IntVec2> key = info->ComponentKey(component); key.HasValue()) {
@@ -128,8 +129,8 @@ public:
     // 그대로다.
     bool ComponentBounds(IntVec2& minimum, IntVec2& maximum) const noexcept;
 
-    // 표의 component를 칸 키 행 우선 순서(y 먼저, 그다음 x — TerrainComponentGrid와 같은 규칙)로
-    // out에 담는다(먼저 비운다). 할당 실패는 OutOfMemory(out은 빈다).
+    // 테이블의 component를 칸 키 행 우선 순서(y 먼저, 그다음 x — TerrainComponentGrid와 같은
+    // 규칙)로 out에 담는다(먼저 비운다). 할당 실패는 OutOfMemory(out은 빈다).
     Result<void> ComponentsInRowMajorOrder(Array<ObjectHandle>& out) const noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -151,9 +152,9 @@ public:
         return modifiedProxies_.View();
     }
 
-    // 칠 layer 사용 표다(2.7절 TN2c2a — UE ULandscapeInfo::Layers): 주인 targetLayers 순서의
+    // 칠 layer 사용 테이블이다(2.7절 TN2c2a — UE ULandscapeInfo::Layers): 주인 targetLayers 순서의
     // 항목이고 주인이 없으면 비어 있다. index는 LayerCount()보다 작아야 한다(계약). 돌려준 참조는
-    // 표를 다시 만들 때(주인 등록·편집·undo·해제)까지 유효하다.
+    // 테이블을 다시 만들 때(주인 등록·편집·undo·해제)까지 유효하다.
     usize LayerCount() const noexcept {
         return layers_.Size();
     }
@@ -162,7 +163,7 @@ public:
         return layers_[index];
     }
 
-    // 이름의 항목이다. 없으면 nullptr이다. 포인터는 표를 다시 만들 때까지 유효하다.
+    // 이름의 항목이다. 없으면 nullptr이다. 포인터는 테이블을 다시 만들 때까지 유효하다.
     const TerrainInfoLayer* FindLayer(Name layerName) const noexcept;
 #endif
 
@@ -182,7 +183,7 @@ private:
     static uint64 PackKey(IntVec2 key) noexcept;
     static IntVec2 UnpackKey(uint64 packed) noexcept;
     void RecomputeBounds() noexcept;
-    // 칸 표가 바뀌었다(넣기·빼기). 에디터 데이터 빌드에서는 World 질의 묶음을 버린다.
+    // 칸 테이블이 바뀌었다(넣기·빼기). 에디터 데이터 빌드에서는 World 질의 묶음을 버린다.
     void ComponentsChanged() noexcept;
 #if ROCKS_WITH_EDITOR_DATA
     void DiscardHeightQuery() noexcept;
@@ -198,9 +199,10 @@ private:
     Array<ObjectHandle> proxies_{TerrainAllocator()};
     Array<RegionEntry> regions_{TerrainAllocator()};
     HashMap<uint64, ComponentEntry> components_{TerrainAllocator()};
-    // 칸 표의 역표다(component → 칸 키 — 해제·예약이 칸 표를 훑지 않게). components_와 늘 짝이다.
+    // 칸 테이블의 역방향 테이블다(component → 칸 키 — 해제·예약이 칸 테이블을 훑지 않게).
+    // components_와 늘 짝이다.
     HashMap<ObjectHandle, uint64> componentKeys_{TerrainAllocator()};
-    // 충돌 칸 표와 그 역표다(4.6절 1 — 범위·질의 묶음과 관계없다).
+    // 충돌 칸 테이블과 그 역방향 테이블다(4.6절 1 — 범위·질의 묶음과 관계없다).
     HashMap<uint64, ComponentEntry> collisionComponents_{TerrainAllocator()};
     HashMap<ObjectHandle, uint64> collisionKeys_{TerrainAllocator()};
     bool hasBounds_ = false;
@@ -209,12 +211,15 @@ private:
 #if ROCKS_WITH_EDITOR_DATA
     Array<ObjectHandle> modifiedProxies_{TerrainAllocator()};
     Array<TerrainInfoLayer> layers_{TerrainAllocator()};
-    // 병합 예약 표다(component → 종류, 지형 전체 종류 — 2.7절 TN2c2a).
+    // 병합 예약 테이블이다(component → 종류, 지형 전체 종류 — 2.7절 TN2c2a).
     HashMap<ObjectHandle, TerrainMergeKind> mergeRequests_{TerrainAllocator()};
     TerrainMergeKind fullMerge_ = TerrainMergeKind::None;
-    // World 질의 묶음이다(2.7절 TN2c2b — 첫 질의 때 만들고 칸 표·편집 원천이 바뀌면 버린다). 입력
-    // 번호마다 component handle, 병합 높이 사본 (CSQ + 1)²개, 구멍 칸 CSQ²개를 둔다. 질의 객체가
-    // 사본 배열을 빌리므로 묶음을 만든 뒤에는 두 배열의 크기를 바꾸지 않는다(값만 고친다).
+    // 렌더 자료 예약이다(3.10.3절): 모두 다시 만들 proxy와 자기 영역만 갱신할 component.
+    Array<ObjectHandle> renderProxies_{TerrainAllocator()};
+    HashSet<ObjectHandle> renderComponents_{TerrainAllocator()};
+    // World 질의 묶음이다(2.7절 TN2c2b — 첫 질의 때 만들고 칸 테이블·편집 소스가 바뀌면 버린다).
+    // 입력 번호마다 component handle, 병합 높이 사본 (CSQ + 1)²개, 구멍 칸 CSQ²개를 둔다. 질의
+    // 객체가 사본 배열을 빌리므로 묶음을 만든 뒤에는 두 배열의 크기를 바꾸지 않는다(값만 고친다).
     Optional<TerrainHeightQuery> heightQuery_;
     Array<ObjectHandle> queryComponents_{TerrainAllocator()};
     HashMap<ObjectHandle, int32> queryIndices_{TerrainAllocator()};
@@ -222,7 +227,7 @@ private:
     Array<uint8> queryHoles_{TerrainAllocator()};
     // 빌리지 못한 component를 빼고 만든 묶음이다(그 질의에만 쓰고 다음 질의가 다시 만든다).
     bool queryPartial_ = false;
-    // 만들기가 실패했다(칸 표·편집 원천이 바뀌어 묶음을 버릴 때까지 다시 시도하지 않는다).
+    // 만들기가 실패했다(칸 테이블·편집 소스가 바뀌어 묶음을 버릴 때까지 다시 시도하지 않는다).
     bool queryFailed_ = false;
 #endif
 };

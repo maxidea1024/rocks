@@ -68,6 +68,11 @@ class TransactionHistory;
 // - layer info·물리 재질 변경(ReservePaintLayersChanged·ReservePhysicalMaterialsChanged — 셸
 //   서비스 packagesChanged): 예약만 하고 다음 Tick이 처리한다.
 // - 저장 전(ProcessBeforeSave — 셸 서비스 saving, TN2d5): 남은 예약을 모두 처리한다.
+// - 렌더 자료(Docs/Design/Terrain 3.10.3절 TN4c): 병합 처리(ProcessPending)마다 바로 뒤에 지형
+// 색인의
+//   렌더 예약을 처리한다(병합이 실패해도 한다). 병합할 것이 없으면 Tick이 새 예약
+//   (TerrainWorldSubsystem::RenderRequestSerial)이 있을 때만 처리한다. 필드를 쓰지 않아 기록 없는
+//   구간이 필요 없고 끄는 동안에도 한다. 실패는 처리 쪽이 Error를 남기고 예약은 다음 처리가 한다.
 // - 닫기 직전·통지 뒤·프레임 처리가 실패하면 Warning, 저장 전 처리가 실패하면 Error를 남긴다
 //   (예약은 남아 다음 처리 지점이 다시 한다).
 //
@@ -117,7 +122,8 @@ public:
     // 로그이고 마커를 그대로 둔다. 열린 Transaction이 있으면 쓰기가 그 Transaction에 기록되고,
     // 없으면 부르는 쪽이 기록 없는 편집 구간을 연다. Interactive 편집이 열려 있으면(기록부
     // OpenEditCount) 미룸 처리다(TerrainWorldMergeOptions::deferFieldWrites — 경계·mip·배치 필드는
-    // 놓을 때 쓰고, 미룬 것이 있으면 미룸 마커를 켠다).
+    // 놓을 때 쓰고, 미룬 것이 있으면 미룸 마커를 켠다). 끝에 렌더 예약을 처리한다(실패는 이 결과에
+    // 넣지 않는다 — Error 로그만).
     //
     // 사용 예(도구 조작 뒤):
     //   sink.EndOperation();
@@ -131,6 +137,7 @@ public:
     // - 아니면: 새 예약 마커나 미룸 마커가 켜져 있을 때만, 열린 Transaction이 없으면 기록 없는
     //   구간에서 처리한다(있으면 닫기 직전 처리에 맡긴다). 구간이 열리지 않으면 Debug로 다음
     //   프레임에 다시 한다. 실패는 Warning이고 다시 하지 않는다(다음 조작·닫기·저장 전이 한다).
+    // - 이어서 마지막 처리 뒤 새 렌더 예약이 있으면 렌더 자료를 만든다(병합 여부와 상관없다).
     void Tick() noexcept;
 
     // 저장 전 처리다(5.7절 TN2d5 — UE ALandscapeProxy::PreSave의 FlushLayerContentThisFrame, 셸
@@ -231,6 +238,15 @@ public:
     void OnTransactionClosing(editor::TransactionHistory& history, uint64 id) noexcept override;
 
 private:
+    // Tick의 병합 몫이다.
+    void TickMerge() noexcept;
+
+    // 렌더 예약이 남은 지형이 있는지다.
+    bool AnyRenderRequests() const noexcept;
+
+    // 지형 색인의 렌더 예약을 모두 처리한다(TerrainWorldRenderData::Process — 실패는 Error 로그).
+    void ProcessRenderData() noexcept;
+
     // 편집·취소 규칙으로 object 하나를 본다(cancelled면 취소 — 설정과 상관없이 전체).
     void ReserveEdited(ObjectHandle object, const EditBatch& batch, bool cancelled) noexcept;
 
@@ -324,6 +340,9 @@ private:
     uint64 skippedSerial_ = 0;
     bool processing_ = false;
     bool newRequests_ = false;
+    // 마지막에 처리한 렌더 예약 번호다(TerrainWorldSubsystem::RenderRequestSerial). 달 때 0이라
+    // 이미 있던 예약도 첫 Tick이 처리한다.
+    uint64 renderedSerial_ = 0;
     // 끄는 동안 처리가 미룬 필드 쓰기의 예약이 남았다.
     bool deferredPending_ = false;
     // 끄는 동안 처리가 실패해 그 끄는 상태 동안 멈췄다.

@@ -1,0 +1,184 @@
+// 병합 처리기의 렌더 자료 시험이다(Docs/Design/Terrain 3.10.3절 TN4c·3.10.5절): 병합할 것이 없는
+// 지형도 첫 Tick에 그려지고, 편집 한 번은 바뀐 component만 갱신하며, 필드 undo와 region 맞춤이 값을
+// 다시 보내고, 실패한 처리는 프레임마다 되풀이하지 않는다.
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+#include <EditorBackend/Transactions/TransactionScope.h>
+#include <Object/EditObjects.h>
+#include <Object/PropertyPath.h>
+#include <Object/TypeLease.h>
+#include <Terrain/Render/TerrainHeightmap.h>
+#include <TerrainEditor/TerrainEditorMerge.h>
+#include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
+#include <TestSupport/Test.h>
+
+#include "../../../Runtime/Terrain/Tests/TerrainRenderSendTestSupport.h"
+#include "TerrainEditorTestSupport.h"
+
+namespace rocks::test::terrain_editor::merge_render_tests_file {
+
+using editor::TransactionScope;
+using terrain_render_send::SendCall;
+using terrain_render_send::SendFakeScene;
+using terrain_render_send::SendStep;
+
+namespace {
+
+constexpr uint16 RenderBrushHeight = 40000;
+constexpr IntVec2 RenderOwnerBase{0, 0};
+constexpr IntVec2 RenderRegionBase{OpsQuads, 0};
+
+// 콘솔 설정을 등록한 문맥이다(EditorScene보다 먼저 만든다).
+struct RenderSettings {
+    RenderSettings() noexcept : fixture(test::config::DevelopmentRules()) {
+        config::ConfigContext& context = fixture.Context();
+        ready = terrain::RegisterTerrainConsoleSettings(context).IsOk() && context.Sync().IsOk() &&
+                context.CompleteStartup().IsOk();
+    }
+
+    test::config::ConfigFixture fixture;
+    bool ready = false;
+};
+
+// 주인과 region에 component 하나씩 있는 지형과 연결된 가짜 렌더 장면이다.
+struct RenderEditor {
+    RenderEditor() noexcept : editor(OpsLayerCount, false, true, &settings.fixture.Context()) {
+        ready = settings.ready && editor.ready &&
+                editor.GetWorld().SetRenderTerrainScene(&scene).IsOk();
+        scene.Connect();
+    }
+
+    bool Tick(TerrainEditorMerge& merge) noexcept {
+        merge.Tick();
+        return editor.GetWorld().Tick(SendStep).IsOk();
+    }
+
+    // int32 필드를 Transaction 안에서 바꾼다.
+    bool EditInt(TypeId type, ObjectHandle target, const char* name, int64 number) noexcept {
+        World& world = editor.GetWorld();
+        auto lease = world.Objects().Types().Acquire(type);
+        PropertyPathBuffer path;
+        if (!lease || !ParsePropertyPath(lease.Value(), StringView(name), path)) {
+            return false;
+        }
+
+        FieldValue value(editor.allocator);
+        value.kind = ValueKind::Int32;
+        value.signedInteger = number;
+        const ObjectHandle targets[] = {target};
+        TransactionScope scope(editor.History(), "Edit Terrain");
+        return EditField(world.Objects(), world.Access(), targets, path.View(), value,
+                         EditChangeKind::Committed, EditOrigin::User)
+            .IsOk();
+    }
+
+    SendFakeScene scene;
+    RenderSettings settings;
+    EditorScene editor;
+    bool ready = false;
+};
+
+} // namespace
+
+TEST(TerrainEditor_MergeRenderDataAfterOpenAndBrush) {
+    RenderEditor rig;
+    REQUIRE(rig.ready);
+    OpsScene& scene = rig.editor.scene;
+    World& world = rig.editor.GetWorld();
+    OpsNoPaintLayers paint;
+    TerrainEditorMerge merge(world, rig.editor.History(), paint, TerrainTestCollision());
+    REQUIRE(merge.Attach());
+
+    // 병합 예약은 없지만 첫 Tick이 두 proxy의 자료를 만든다.
+    CHECK(!scene.HasMerge());
+    REQUIRE(rig.Tick(merge));
+    CHECK(rig.scene.componentCount == 2 && rig.scene.textureCount == 2);
+    usize from = rig.scene.callCount;
+    REQUIRE(rig.Tick(merge));
+    CHECK(rig.scene.callCount == from);
+
+    // region 안쪽 정점 하나를 올리면 region component만 텍스처 사각형을 올린다.
+    TerrainDiscardChangeSink sink;
+    TerrainVertexRect rect;
+    rect.min = IntVec2(OpsQuads + OpsQuads / 2, OpsQuads / 2);
+    rect.max = rect.min;
+    REQUIRE(rig.editor.WriteHeights(sink, OpsUpper, rect, RenderBrushHeight));
+    REQUIRE(scene.Subsystem().RequestMerge(OpsTerrainGuid(), scene.regionComponent,
+                                           TerrainMergeKind::Heightmap));
+    {
+        auto unrecorded = rig.editor.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        REQUIRE(merge.ProcessPending());
+    }
+
+    const SendFakeScene::Item* region = rig.scene.Find(RenderRegionBase);
+    REQUIRE(region != nullptr);
+    CHECK(region->desc.localBounds.extent.z > 0.0);
+    CHECK(rig.scene.Count(SendCall::AddTexture, from) == 0);
+    CHECK(rig.scene.Count(SendCall::AddComponent, from) == 0);
+    CHECK(rig.scene.Count(SendCall::UpdateComponent, from) == 1);
+    int32 mips = 0;
+    REQUIRE(
+        world.With<TerrainComponent>(scene.regionComponent, [&](TerrainComponent& value) noexcept {
+            mips = value.HeightmapSlot().heightmap->MipCount();
+        }));
+    CHECK(rig.scene.Count(SendCall::UpdateRegion, from) == static_cast<usize>(mips));
+    CHECK(rig.editor.EditorErrors() == 0 && scene.logs.ToolErrors() == 0);
+    merge.Detach();
+    REQUIRE(world.Shutdown());
+}
+
+TEST(TerrainEditor_MergeRenderResendsAfterUndoAndRegionSync) {
+    RenderEditor rig;
+    REQUIRE(rig.ready);
+    OpsScene& scene = rig.editor.scene;
+    World& world = rig.editor.GetWorld();
+    OpsNoPaintLayers paint;
+    TerrainEditorMerge merge(world, rig.editor.History(), paint, TerrainTestCollision());
+    REQUIRE(merge.Attach());
+    REQUIRE(rig.Tick(merge));
+
+    REQUIRE(rig.EditInt(ObjectTypeIdOf<TerrainComponent>(), scene.component, "forcedLod", 1));
+    REQUIRE(rig.scene.Find(RenderOwnerBase) != nullptr);
+    CHECK(rig.scene.Find(RenderOwnerBase)->desc.forcedLod == 1);
+    REQUIRE(rig.editor.History().Undo());
+    CHECK(rig.scene.Find(RenderOwnerBase)->desc.forcedLod == -1);
+
+    // 주인의 상속 값이 region component까지 간다.
+    REQUIRE(rig.EditInt(ObjectTypeIdOf<Terrain>(), scene.owner, "maxLodLevel", 0));
+    REQUIRE(rig.scene.Find(RenderRegionBase) != nullptr);
+    CHECK(rig.scene.Find(RenderRegionBase)->desc.lastLodIndex == 0);
+    CHECK(rig.scene.Count(SendCall::RemoveComponent) == 0);
+    merge.Detach();
+    REQUIRE(world.Shutdown());
+}
+
+// 올리기가 실패하면 예약이 남고 프레임마다 다시 하지 않는다. 다음 Transaction 닫기가 다시 한다.
+TEST(TerrainEditor_MergeRenderFailureWaits) {
+    RenderEditor rig;
+    REQUIRE(rig.ready);
+    OpsScene& scene = rig.editor.scene;
+    World& world = rig.editor.GetWorld();
+    TerrainWorldSubsystem& subsystem = scene.Subsystem();
+    OpsNoPaintLayers paint;
+    TerrainEditorMerge merge(world, rig.editor.History(), paint, TerrainTestCollision());
+    REQUIRE(merge.Attach());
+    REQUIRE(rig.Tick(merge));
+
+    rig.scene.failRegionMip = 1;
+    REQUIRE(subsystem.RequestRenderHeightmap(OpsTerrainGuid(), scene.component));
+    REQUIRE(rig.Tick(merge) && rig.Tick(merge) && rig.Tick(merge));
+    CHECK(scene.logs.ToolErrors() == 1 && subsystem.HasRenderRequests(OpsTerrainGuid()));
+
+    rig.scene.failRegionMip = -1;
+    REQUIRE(rig.EditInt(ObjectTypeIdOf<TerrainComponent>(), scene.component, "forcedLod", 0));
+    CHECK(!subsystem.HasRenderRequests(OpsTerrainGuid()));
+    CHECK(scene.logs.ToolErrors() == 1);
+    merge.Detach();
+    REQUIRE(world.Shutdown());
+}
+
+} // namespace rocks::test::terrain_editor::merge_render_tests_file
+
+#endif // ROCKS_WITH_EDITOR_DATA

@@ -32,6 +32,8 @@ struct TerrainComponentOwnerValues {
     int32 subsectionSizeQuads = 0;
     int32 numSubsections = 0;
     TerrainSharedRenderSettings renderSettings;
+    // 주인이 들고 있던 이 component의 heightmap 자리다(Tryout 복제 — 없으면 heightmap이 null).
+    TerrainHeightmapSlot heightmapSlot;
 };
 
 } // namespace
@@ -58,7 +60,7 @@ Vec3d TerrainComponent::ExpectedRelativeLocation(IntVec2 sectionBase,
 
 Result<void> TerrainComponent::OnRegister() noexcept {
     World& world = GetWorld();
-    auto owner = world.With<TerrainProxy>(GetOwner(), [](TerrainProxy& proxy) noexcept {
+    auto owner = world.With<TerrainProxy>(GetOwner(), [this](TerrainProxy& proxy) noexcept {
         TerrainComponentOwnerValues values;
         values.root = proxy.SceneRootHandle();
         values.sectionBase = proxy.sectionBase;
@@ -66,6 +68,7 @@ Result<void> TerrainComponent::OnRegister() noexcept {
         values.subsectionSizeQuads = proxy.subsectionSizeQuads;
         values.numSubsections = proxy.numSubsections;
         values.renderSettings = proxy.SharedRenderSettings();
+        (void)proxy.TakePendingHeightmapSlot(sectionBase, values.heightmapSlot);
         return values;
     });
     if (!owner) {
@@ -84,7 +87,7 @@ Result<void> TerrainComponent::OnRegister() noexcept {
         return Result<void>::Failure(owner.Error());
     }
 
-    const TerrainComponentOwnerValues& values = owner.Value();
+    TerrainComponentOwnerValues& values = owner.Value();
     const bool validSize = TerrainSizing::IsValidSubsectionSizeQuads(subsectionSizeQuads) &&
                            TerrainSizing::IsValidNumSubsections(numSubsections) &&
                            componentSizeQuads == subsectionSizeQuads * numSubsections;
@@ -117,6 +120,18 @@ Result<void> TerrainComponent::OnRegister() noexcept {
                    sectionBase.x, sectionBase.y, ErrorCodeName(applied.Error()));
     }
 #endif
+
+    // Render 상태를 만들기 전에 넣어 첫 상태가 바로 보낸다(3.10.3절 "Tryout").
+    if (values.heightmapSlot.heightmap) {
+        if (auto valid = ValidateHeightmapSlot(values.heightmapSlot); valid) {
+            heightmapSlot_ = Move(values.heightmapSlot);
+        } else {
+            Log::Error(terrain::LogTerrain,
+                       "Terrain component at section ({X}, {Y}) is not drawn: the copied render "
+                       "data does not fit it: {Error}",
+                       sectionBase.x, sectionBase.y, ErrorCodeName(valid.Error()));
+        }
+    }
 
     auto registered = PrimitiveComponent::OnRegister();
     if (!registered) {
