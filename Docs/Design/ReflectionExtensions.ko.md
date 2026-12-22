@@ -1791,7 +1791,7 @@ B9j–B9m 묶음 리뷰(2026-11-18 — 코드만 읽은 리뷰, 각 항목은 �
 
 ## 27. 배열 원소 복제 PathDuplicateElement(Strata ST6b3b4)
 
-[Rocks Strata Inspector](RocksStrata/29-Inspector.ko.md) ST6b3b4의 원소 메뉴 Duplicate가 struct·InstancedStruct 원소도 복제하려면 원소를 깊게 복사해 넣는 경로 연산이 필요하다. 지금은 단일 값 원소만 "PathRead → PathInsertElement(값)"로 복제할 수 있다(`PathDetach`는 끝 단계에 선택자를 받지 않고, struct 원소의 PathInsertElement는 기본 값만 넣는다). UE 대응은 `FPropertyNode::DuplicateArrayEntry`(UE 5.8 `Editor/PropertyEditor/Private/PropertyNode.cpp:3993` — `InsertValues(Index)` 뒤 `CopyCompleteValue`로 원본 값을 새 자리에 복사)다.
+[Rocks Strata Inspector](RocksStrata/29-Inspector/README.ko.md) ST6b3b4의 원소 메뉴 Duplicate가 struct·InstancedStruct 원소도 복제하려면 원소를 깊게 복사해 넣는 경로 연산이 필요하다. 지금은 단일 값 원소만 "PathRead → PathInsertElement(값)"로 복제할 수 있다(`PathDetach`는 끝 단계에 선택자를 받지 않고, struct 원소의 PathInsertElement는 기본 값만 넣는다). UE 대응은 `FPropertyNode::DuplicateArrayEntry`(UE 5.8 `Editor/PropertyEditor/Private/PropertyNode.cpp:3993` — `InsertValues(Index)` 뒤 `CopyCompleteValue`로 원본 값을 새 자리에 복사)다.
 
 **API**(ObjectRuntime `Object/PropertyPath.h`).
 - `PathDuplicateElement(ObjectRegistry&, const ObjectAccessContext&, const PathTarget&, PropertyPath path, PropertyPathFailure* failure = nullptr) -> Result<void>`: path 끝(배열 원소 — index 단계)의 원소를 그 배열의 allocator로 깊게 복사해 바로 뒤(index + 1)에 넣는다. 결과 배열은 UE와 같다(같은 값 두 개가 index·index + 1에 있다).

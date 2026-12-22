@@ -1,0 +1,20 @@
+# Rocks Strata — 29. Inspector(ST6 상세 설계)
+
+[목차](../README.ko.md)
+
+## 29. Inspector(ST6 상세 설계)
+
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 49(2026-12-19 — ST6d5 구현 기록). 개정 48(2026-12-19 — ST6d5 리뷰 반영: 사용자 정의 행 되돌리기·복사 조건). 개정 47(2026-12-19 — ST6d5 공개 에셋 칸 설계, MeshEditor MXR8). 개정 46(2026-12-19 — ST6d4 사용자 정의 행·인스턴스 배치 설계, MeshEditor MXR1). 개정 45(2026-12-17 — 배치 `RestrictFieldClass`, 41.6절 2 WSP1d2). 개정 44(2026-12-12 — ST6b3d1–ST6b3d4 끝(ST6b3d), ST6c1·ST6c2·ST6d1·ST6d2a·ST6d2b·ST6d2c1·ST6d2c2 끝(ST6d2), ST6d3a·ST6d3b·ST6d3c 끝(ST6d3), ST6e1·ST6e2·ST6e3 끝(ST6e), ST6b3b4 끝(ST6b3b), ST6 교차검증 반영).
+
+- [29.1 확인한 사실](29.01-Facts.ko.md)
+- [29.2 결정](29.02-Decisions.ko.md)
+- [29.3 구조](29.03-Structure.ko.md)
+- [29.4 세부](29.04-Details.ko.md)
+- [29.5 시험](29.05-Tests.ko.md)
+- [29.6 선행](29.06-Prerequisites.ko.md)
+- [29.7 한계와 후속](29.07-Limits.ko.md)
+- [29.8 단계](29.08-Stages.ko.md)
+- [29.8 세부: ST6b 값 칸·컨테이너·참조](29.08b-ValueCellsAndContainers.ko.md)
+- [29.8 세부: ST6c 편집 조건·기본값](29.08c-ConditionsAndDefaults.ko.md)
+- [29.8 세부: ST6d 사용자 정의 배치·갤러리](29.08d-CustomLayouts.ko.md)
+- [29.9 개정 이력](29.09-Revisions.ko.md)
