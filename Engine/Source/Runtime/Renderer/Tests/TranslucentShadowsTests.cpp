@@ -256,6 +256,23 @@ TEST(TranslucentShadows_PackedRowsMatchProjection) {
     }
 }
 
+TEST(TranslucentShadows_StartOffsetScaleUsesMaxAxis) {
+    // UE: StartOffset × LocalToWorld.GetScaleVector().GetMax() ÷ (MaxSubjectZ − MinSubjectZ).
+    Mat4d localToWorld = Mat4d::Identity();
+    localToWorld.m[0] = 2.0;
+    localToWorld.m[5] = -5.0;
+    localToWorld.m[10] = 0.5;
+    const double largest = render::TranslucentShadowMaxAxisScale(localToWorld);
+    CHECK(Near(largest, 5.0, 1e-12));
+    CHECK(Near(render::TranslucentShadowMaxAxisScale(Mat4d::Identity()), 1.0, 1e-12));
+
+    TranslucentShadowSetup setup;
+    setup.minSubjectZ = -40.0;
+    setup.maxSubjectZ = 60.0;
+    setup.maxAxisScale = largest;
+    CHECK(Near(render::TranslucentShadowStartOffsetScale(setup), 0.05, 1e-12));
+}
+
 TEST(TranslucentShadows_FourierRoundTrip) {
     // 깊이 1(subject 뒤 끝)에서는 sin·(1 − cos) 항이 0이라 밀도 = Σ I ÷ 2 = −Σ log(1 − α) —
     // 투과는 층 투과의 곱과 정확히 같다.

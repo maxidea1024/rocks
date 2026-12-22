@@ -1428,16 +1428,19 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     // bias의 NoL은 위 법선이다(UE 그림자 투영은 GBufferData.WorldNormal).
     const bool transmissionActive = profileTransmission.enabled && light.transmission;
     float2 shadow = float2(ambientOcclusion, 1.0);
+    float translucentTransmission = 1.0;
     if (light.castsShadows) {
         shadow = ForwardLightShadow(light, P, N, viewDepth, saturate(dot(N, normalize(toLight))),
                                     ForwardSubsurfaceShadowDensity(shading), profileTransmission, transmissionActive);
 #if DIRECT_LIGHTING_TRANSLUCENT_SHADOWS
-        // 반투명 그림자는 표면 그림자에만 건다(UE 투영의 SSS 채널 값 1): directional은 CSM × 반투명(UE R × B),
-        // local은 광원 그림자와의 최소(UE 같은 B 채널 BO_Min)다.
+        // 반투명 그림자는 표면 그림자에 건다(UE 투영의 SSS 채널 값 1): directional은 CSM × 반투명(UE R × B),
+        // local은 광원 그림자와의 최소(UE 같은 B 채널 BO_Min)다. directional은 Hair 투과 그림자에도 곱한다(UE
+        // GetShadowTerms TransmissionShadow *= z — SSS 그림자 y는 그대로).
         const float translucentVisibility =
             TranslucentShadowLightVisibility(light.translucentShadowCell, light.shadowSharpen, P);
-        shadow.x = light.kind == ForwardLightKindDirectional ? shadow.x * translucentVisibility
-                                                             : min(shadow.x, translucentVisibility);
+        const bool directionalLight = light.kind == ForwardLightKindDirectional;
+        shadow.x = directionalLight ? shadow.x * translucentVisibility : min(shadow.x, translucentVisibility);
+        translucentTransmission = directionalLight ? translucentVisibility : 1.0;
 #endif
     }
 
@@ -1448,7 +1451,7 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
 
     // UE TransmissionShadow(투과 몫 곱 — Hair BxDF 입력)다. 그림자 y는 SSS 그림자(UE TransmittanceOrOpticalThickness
     // 자리 — Subsurface·profile BxDF 입력)이고 둘은 contact shadow 전에는 같다.
-    float transmissionShadow = shadow.y;
+    float transmissionShadow = shadow.y * translucentTransmission;
 #if DIRECT_LIGHTING_CONTACT_SHADOWS
     // contact shadow는 SurfaceShadow·TransmissionShadow에만 곱한다(UE ApplyContactShadowWithShadowTerms — 34.2절 RS10e).
     const float contactOcclusion =

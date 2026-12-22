@@ -4267,12 +4267,15 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             }
 
             // 물체별 반투명 그림자 깊이(52.12절 TLV6c2 — 묶음 필수 pass 아님, 없으면 그 머티리얼은
-            // 반투명 그림자를 드리우지 않는다)다.
+            // 반투명 그림자를 드리우지 않는다)다. 마스크처럼 그림자를 드리우는 반투명(UE
+            // CastDynamicShadowAsMasked — 반투명의 castsShadow)은 불투명 그림자가 맡으므로 Fourier
+            // map에 그리지 않는다(UE TranslucentLighting.cpp:604).
+            target->translucentShadowAsMasked = found->traits.castsShadow;
             auto shadowVertex = project_->FindMaterialEntry(
                 found->bundleId, TranslucentShadowDepthVertexType.hash, meshInput);
             auto shadowPixel = project_->FindMaterialEntry(
                 found->bundleId, TranslucentShadowDepthPixelType.hash, meshInput);
-            if (shadowVertex && shadowPixel) {
+            if (!target->translucentShadowAsMasked && shadowVertex && shadowPixel) {
                 if (!OpenMaterialPass(*project_, shadowVertex.Value(), *project_,
                                       shadowPixel.Value(), textureCount,
                                       target->translucentShadowDepth)) {
@@ -6404,7 +6407,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             if (pass == MeshPass::TranslucentShadowDepth && mesh != nullptr && passes != nullptr &&
                 passes->hasTranslucent && !passes->hasTranslucentShadowDepth &&
-                !translucentShadowDepthMaterialReported_) {
+                !passes->translucentShadowAsMasked && !translucentShadowDepthMaterialReported_) {
                 translucentShadowDepthMaterialReported_ = true;
                 Log::Warning(LogRenderer,
                              "Render material {Index}:{Generation} has no translucent shadow depth "
@@ -6905,8 +6908,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 constants.translucentShadowClipW = rows[2];
                 constants.translucentShadowDepth = rows[3];
                 constants.translucentShadowParameters = {
-                    static_cast<float>(1.0 / (setup.maxSubjectZ - setup.minSubjectZ)), 0.0f, 0.0f,
-                    0.0f};
+                    static_cast<float>(TranslucentShadowStartOffsetScale(setup)), 0.0f, 0.0f, 0.0f};
                 if (auto set = block.Value()->SetStruct(constants); !set) {
                     return set;
                 }
@@ -6939,7 +6941,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            auto combined = graph.Arena().TryNewArray<DrawBatch>(atlasDraws.Size() + 1);
+            auto combined = graph.Arena().TryNewArray<DrawBatch>(atlasDraws.Size());
             auto failures = graph.Arena().TryNew<PassFailures>();
             if (!combined || !failures) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);

@@ -99,6 +99,7 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
             setup.lightRow = lightRow;
             setup.instanceRow = row;
             setup.gpuRow = gpuScene.GpuRowOf(row);
+            setup.maxAxisScale = TranslucentShadowMaxAxisScale(scene.LocalToWorld(row));
             if (!MakeTranslucentShadowProjection(light, bounds.origin, bounds.sphereRadius,
                                                  setup)) {
                 continue;

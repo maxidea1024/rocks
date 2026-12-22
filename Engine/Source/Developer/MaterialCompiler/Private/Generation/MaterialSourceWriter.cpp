@@ -2190,7 +2190,9 @@ Result<void> SourceWriter::ScalarFunction(StringView signature, IrEntry entry, S
 Result<void> SourceWriter::CustomOutputDefines() noexcept {
     for (const IrDefine& define : module_.Defines()) {
         StringBuilder<> line(allocator_);
-        line << "#define " << define.name << " " << define.value << "\n";
+        // int 범위 밖 값(음수 float bit 등)은 unsigned literal로 쓴다(FXC 10진 literal 범위).
+        line << "#define " << define.name << " " << define.value
+             << (define.value > static_cast<uint32>(NumericLimits<int32>::Max()) ? "u\n" : "\n");
         if (auto status = line.Status(); !status) {
             return status;
         }

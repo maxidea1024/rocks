@@ -1792,6 +1792,9 @@ private:
         // 아님 — 없으면 그 그림자에서 뺀다)다.
         MaterialPassShaders translucentShadowDepth;
         bool hasTranslucentShadowDepth = false;
+        // 마스크처럼 그림자를 드리우는 반투명(UE CastDynamicShadowAsMasked)이라 깊이 pass에서
+        // 뺀다(경고 없음)다.
+        bool translucentShadowAsMasked = false;
         // 굴절 누적 pass(28.4절 — 굴절 머티리얼)다.
         MaterialPassShaders distortion;
         bool hasDistortion = false;

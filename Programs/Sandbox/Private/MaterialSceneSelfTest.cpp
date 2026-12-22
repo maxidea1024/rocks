@@ -11963,7 +11963,6 @@ void RenderTranslucentShadowScene(
     desc.shadows.atlasMaxSize = TestShadowAtlasSize;
     desc.shadows.csmResolution = TestShadowCsmResolution;
     desc.shadows.maxResolution = TestShadowMaxResolution;
-    desc.shadows.fadeResolution = TestShadowFadeResolution;
     // 작은 화면에서도 반투명 그림자가 fade 없이 충분한 해상도를 갖게 한다(판 반지름 ≈ 화면 18 px).
     desc.shadows.texelsPerPixel = 10.0f;
     desc.shadows.minResolution = 8;
@@ -12250,6 +12249,7 @@ void RunTranslucentShadowScene(graphics::Device& device, Allocator& allocator,
     uint32 wallShadowed = 0;
     uint32 wallBad = 0;
     uint32 selfPixels = 0;
+    double selfLargest = 0.0;
     uint32 selfBad = 0;
     uint32 printed = 0;
     for (int32 y = 0; y < TranslucentVolumeSceneSize; ++y) {
@@ -12379,6 +12379,7 @@ void RunTranslucentShadowScene(graphics::Device& device, Allocator& allocator,
                 const double corrected =
                     math::Max(channels[channel] - lightScale * lighting.w * (1.0 - self), 0.0);
                 const double expected = (corrected - channels[channel]) * scale;
+                selfLargest = math::Max(selfLargest, math::Abs(expected));
                 const double gpu = onValues[channel] - offValues[channel];
                 const double difference = gpu > expected ? gpu - expected : expected - gpu;
                 close = close && difference <= TranslucentShadowSceneAbsoluteTolerance +
@@ -12410,6 +12411,8 @@ void RunTranslucentShadowScene(graphics::Device& device, Allocator& allocator,
     Check(selfPixels >= TranslucentShadowSceneMinimumPixels,
           "scene TW covers the planes with enough pixels");
     Check(selfBad == 0, "scene TW plane self-shadow equals the CPU Fourier self-shadow (TLV6c3)");
+    Check(selfLargest > 4.0 * TranslucentShadowSceneAbsoluteTolerance,
+          "scene TW self-shadow darkens the planes beyond the tolerance (discriminating check)");
 }
 
 void RunTranslucencyVolumeMarkConsumeScenes(

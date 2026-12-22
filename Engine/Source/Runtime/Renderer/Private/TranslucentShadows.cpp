@@ -92,6 +92,19 @@ bool MakeTranslucentShadowProjection(const RenderLightDesc& light, const Vec3d& 
     return true;
 }
 
+double TranslucentShadowMaxAxisScale(const Mat4d& localToWorld) noexcept {
+    double largest = 0.0;
+    for (int32 axis = 0; axis < 3; ++axis) {
+        largest = math::Max(largest, localToWorld.GetScaledAxis(axis).Length());
+    }
+
+    return largest;
+}
+
+double TranslucentShadowStartOffsetScale(const TranslucentShadowSetup& setup) noexcept {
+    return setup.maxAxisScale / (setup.maxSubjectZ - setup.minSubjectZ);
+}
+
 double TranslucentShadowScreenRadius(const RenderView& view, const Vec3d& center,
                                      double radius) noexcept {
     // UE ScreenScale(투영 M[0][0]·M[1][1] × 화면 반 크기 가운데 큰 값 — LocalLightScreenRadius와

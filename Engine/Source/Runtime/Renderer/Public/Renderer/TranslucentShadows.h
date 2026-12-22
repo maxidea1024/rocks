@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
@@ -74,6 +75,9 @@ struct TranslucentShadowSetup {
     // subject 깊이 범위(origin 기준 axisZ cm — UE MinSubjectZ·MaxSubjectZ, 폭 1 이상)다.
     double minSubjectZ = 0.0;
     double maxSubjectZ = 1.0;
+    // 인스턴스 local → world의 최대 축 scale(UE LocalToWorld.GetScaleVector().GetMax() — 머티리얼
+    // 시작 offset이 local 거리다)이다.
+    double maxAxisScale = 1.0;
     // 안쪽 해상도와 타일 한 변(+ 2·border)이다.
     uint32 innerResolution = 0;
     uint32 tileResolution = 0;
@@ -94,6 +98,14 @@ struct TranslucentShadowSetup {
 ROCKS_RENDERER_API bool MakeTranslucentShadowProjection(const RenderLightDesc& light,
                                                         const Vec3d& center, double radius,
                                                         TranslucentShadowSetup& setup) noexcept;
+
+// 행렬의 최대 축 scale(축 상 길이의 최대 — UE FMatrix::GetScaleVector().GetMax())이다.
+ROCKS_RENDERER_API double TranslucentShadowMaxAxisScale(const Mat4d& localToWorld) noexcept;
+
+// 깊이 pass의 시작 offset 배율(UE StartOffset × 최대 축 scale ÷ (MaxSubjectZ − MinSubjectZ)의
+// 머티리얼 값 뺀 부분)이다: maxAxisScale ÷ (maxSubjectZ − minSubjectZ).
+ROCKS_RENDERER_API double
+TranslucentShadowStartOffsetScale(const TranslucentShadowSetup& setup) noexcept;
 
 // 경계 구의 view 화면 반지름(픽셀 — UE ScreenScale × R ÷ max(거리, 1))이다.
 ROCKS_RENDERER_API double TranslucentShadowScreenRadius(const RenderView& view, const Vec3d& center,
