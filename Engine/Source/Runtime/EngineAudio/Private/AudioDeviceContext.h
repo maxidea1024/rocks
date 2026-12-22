@@ -55,7 +55,7 @@ public:
     AudioDeviceContext* device = nullptr;
 };
 
-class AudioDeviceContext : private soundgraph::SoundGraphClipStreamingHost {
+class AudioDeviceContext final : private soundgraph::SoundGraphClipStreamingHost {
     friend class GraphSignalPatcher;
     friend class GraphWaveWriterHost;
 
