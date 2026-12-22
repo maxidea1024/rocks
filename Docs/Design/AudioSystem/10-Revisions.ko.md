@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 176(2026-12-22): 3.59절 AU10g 지역화 대사·자막 설계 — 현지화 LZ5d(언어별 에셋 판)로 PR20이 풀림. AU10g1 데이터(`SubtitleEntry`·`DialogueVoice`·`DialogueLine`), AU10g2 재생 handle에 묶는 자막(`SubtitleWorldSubsystem`·`subtitles.enabled`·들리지 않을 때 유지), AU10g3 표시(`SubtitleUi`), AU10g4 녹음 대본. 6.1절 PR17·PR20 상태, 7장 차이 여섯.
 - 개정 175(2026-12-18): 3.17.1절 — Sparks `LoopHandle.Pause()`·`Resume()`·`IsPaused()`를 ScriptAudio가 `SetPlaybackPaused`·`IsPlaybackPaused`로 묶었다(ScriptRuntime 30.5절 EI5f3). 오디오 코드는 바뀌지 않았다.
 - 개정 174(2026-12-18): AU7e3 리뷰 반영 — 컴포넌트 `SetPaused`는 재생 중이면 같은 값도 다시 보냄(실패 뒤 재시도), 재생 상태·알림 없음을 3.58.1·3.58.3절과 7장에, 분리 voice가 UE와 같음을 3.58.2절에, 비교 실행·경계 시험을 3.58.4절에.
 - 개정 173(2026-12-18): 3.58.5절 AU7e3 구현 반영 — `audio.playback`은 요청 값 `paused=`, 실효·수동 수는 `audio.stats` 줄, `AudioComponent::SetPaused`는 `Result<void>`.
