@@ -33,6 +33,9 @@ ROCKS_SHADER_TYPE_NAME(UiBlurPixelType, "UiBlurPixel");
 // UiBackdropBlurChain.rsf: Dual Kawase 사슬 pass(RenderBase FullscreenTriangleVertex와 짝).
 ROCKS_SHADER_TYPE_NAME(UiBlurResamplePixelType, "UiBlurResamplePixel");
 ROCKS_SHADER_TYPE_NAME(UiBlurUpsamplePixelType, "UiBlurUpsamplePixel");
+// UiColorVision.rsf: 창 전체의 색각 보정·흉내(Docs/Design/Renderer 51.8.8절 — RenderBase
+// FullscreenTriangleVertex와 짝).
+ROCKS_SHADER_TYPE_NAME(UiColorVisionPixelType, "UiColorVisionPixel");
 // UiGlass.rsf: liquid glass 합성(Docs/Design/UiToolkit 43장 LQ1).
 ROCKS_SHADER_TYPE_NAME(UiGlassVertexType, "UiGlassVertex");
 ROCKS_SHADER_TYPE_NAME(UiGlassPixelType, "UiGlassPixel");
@@ -86,6 +89,8 @@ inline constexpr char UiBackdropName[] = "UiBackdrop";
 inline constexpr char UiBlurResultName[] = "UiBlurResult";
 inline constexpr char UiBlurSourceName[] = "UiBlurSource";
 inline constexpr char UiSurfaceName[] = "UiSurface";
+// 색각 pass가 읽는 창 색의 사본이다.
+inline constexpr char UiColorVisionSourceName[] = "UiColorVisionSource";
 // 유리 모양 배열 상수 버퍼 이름이다(43.7절 4 — UiPixelConstantBufferSlot).
 inline constexpr char UiGlassShapesName[] = "UiGlassShapes";
 // 유리 거리장 페이지 텍스처 이름이다(43.8절 6).

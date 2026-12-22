@@ -7,8 +7,9 @@
 #include <ShaderCore/ShaderParameterLayout.h>
 #include <ShaderCore/ShaderType.h>
 
-// 톤 매핑 LUT 엔진 셰이더 타입 desc다(Docs/Design/Renderer 51.8절 PP5). RendererShaderTypes.cpp만
-// include해 타입 목록에 넣는다(desc는 공개 헤더에 두지 않는다 — 셰이더 시스템 SSD2).
+// 톤 매핑 LUT와 색 보정 가시화의 엔진 셰이더 타입 desc다(Docs/Design/Renderer 51.8절 PP5).
+// RendererShaderTypes.cpp만 include해 타입 목록에 넣는다(desc는 공개 헤더에 두지 않는다 — 셰이더
+// 시스템 SSD2).
 namespace rocks::render::color {
 
 inline constexpr char CombineLutSource[] = "/Engine/Private/PostProcess/Color/CombineLut.rsf";
@@ -16,6 +17,10 @@ inline constexpr char AcesOutputLut1Source[] =
     "/Engine/Private/PostProcess/Color/AcesOutputLut1.rsf";
 inline constexpr char AcesOutputLut2Source[] =
     "/Engine/Private/PostProcess/Color/AcesOutputLut2.rsf";
+inline constexpr char VisualizeColorGradingBinSource[] =
+    "/Engine/Private/PostProcess/Color/VisualizeColorGradingBin.rsf";
+inline constexpr char VisualizeColorGradingDrawSource[] =
+    "/Engine/Private/PostProcess/Color/VisualizeColorGradingDraw.rsf";
 
 inline constexpr shader::ShaderParameterLayout CombineLutLayouts[] = {
     shader::ShaderParameterLayoutOf<CombineLutParameters>(),
@@ -23,6 +28,12 @@ inline constexpr shader::ShaderParameterLayout CombineLutLayouts[] = {
 inline constexpr shader::ShaderParameterLayout AcesOutputLutLayouts[] = {
     shader::ShaderParameterLayoutOf<AcesOutputLutParameters>(),
     shader::ShaderParameterLayoutOf<AcesOutputLutConstants>()};
+inline constexpr shader::ShaderParameterLayout VisualizeColorGradingBinLayouts[] = {
+    shader::ShaderParameterLayoutOf<VisualizeColorGradingBinParameters>(),
+    shader::ShaderParameterLayoutOf<VisualizeColorGradingBinConstants>()};
+inline constexpr shader::ShaderParameterLayout VisualizeColorGradingDrawLayouts[] = {
+    shader::ShaderParameterLayoutOf<VisualizeColorGradingDrawParameters>(),
+    shader::ShaderParameterLayoutOf<VisualizeColorGradingDrawConstants>()};
 
 constexpr shader::ShaderTypeDesc
 MakeType(shader::ShaderTypeName name, StringView source,
@@ -40,5 +51,11 @@ inline constexpr shader::ShaderTypeDesc AcesOutputLut1ComputeDesc =
     MakeType(AcesOutputLut1ComputeType, AcesOutputLut1Source, AcesOutputLutLayouts);
 inline constexpr shader::ShaderTypeDesc AcesOutputLut2ComputeDesc =
     MakeType(AcesOutputLut2ComputeType, AcesOutputLut2Source, AcesOutputLutLayouts);
+inline constexpr shader::ShaderTypeDesc VisualizeColorGradingBinComputeDesc =
+    MakeType(VisualizeColorGradingBinComputeType, VisualizeColorGradingBinSource,
+             VisualizeColorGradingBinLayouts);
+inline constexpr shader::ShaderTypeDesc VisualizeColorGradingDrawComputeDesc =
+    MakeType(VisualizeColorGradingDrawComputeType, VisualizeColorGradingDrawSource,
+             VisualizeColorGradingDrawLayouts);
 
 } // namespace rocks::render::color

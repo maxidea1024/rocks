@@ -105,6 +105,12 @@ public:
     CreatePresentCopyPipeline(graphics::Device& device, render::ShaderSet& shaders,
                               graphics::PixelFormat format,
                               const UiPipelineStencil& stencil = {}) noexcept;
+    // 창 색의 사본에 색각 행렬을 곱해 창 전체를 덮는다(Docs/Design/Renderer 51.8.8절 —
+    // UiColorVision.rsf). 텍스처는 slot UiColorVisionSource, 그리기 상수는 64 byte다.
+    static Result<graphics::PipelineHandle>
+    CreateColorVisionPipeline(graphics::Device& device, render::ShaderSet& shaders,
+                              graphics::PixelFormat format,
+                              const UiPipelineStencil& stencil = {}) noexcept;
     // stencil 설정을 파이프라인 desc에 넣는다(깊이 형식·stencil 시험·zone 쓰기의 색 쓰기 끔). UI
     // 머티리얼 파이프라인도 같은 규칙으로 만든다(45.7절 SH-F4b). mode가 None이면 바꾸지 않는다.
     static void ApplyStencil(const UiPipelineStencil& stencil,

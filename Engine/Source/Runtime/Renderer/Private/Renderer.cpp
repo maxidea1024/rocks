@@ -1022,12 +1022,16 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
             (ROCKS_DEBUG_DRAWING
                  ? 0u
                  : SimpleElementCollectionBit(RenderSimpleElementCollection::Debug));
+        // 색 보정 가시화(51.8.7절 PP5b)는 장면 색만 보이게 합성 요소를 그리지 않는다.
         const uint32 compositeMask =
-            (ROCKS_DEBUG_DRAWING ? SimpleElementCollectionBit(RenderSimpleElementCollection::Debug)
-                                 : 0u) |
-            (result.view.editorView
-                 ? SimpleElementCollectionBit(RenderSimpleElementCollection::Editor)
-                 : 0u);
+            result.view.visualizeColorGrading
+                ? 0u
+                : (ROCKS_DEBUG_DRAWING
+                       ? SimpleElementCollectionBit(RenderSimpleElementCollection::Debug)
+                       : 0u) |
+                      (result.view.editorView
+                           ? SimpleElementCollectionBit(RenderSimpleElementCollection::Editor)
+                           : 0u);
         const IntVec2 outputSize = result.view.outputSize.x > 0 && result.view.outputSize.y > 0
                                        ? result.view.outputSize
                                        : result.view.renderSize;
@@ -1972,7 +1976,10 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
     // 선택 깊이(49.5절)는 보이는 선택·하위 선택 행의 hit proxy 항목 전부다(반투명 포함 — UE
     // bUseSelectionOutline 기본 참).
     editorSelectedRows_.Clear();
-    for (const uint32 row : result.visibleRows) {
+    // 색 보정 가시화(51.8.7절 PP5b)는 외곽선을 그리지 않는다.
+    const Span<const uint32> outlined =
+        result.view.visualizeColorGrading ? Span<const uint32>() : result.visibleRows.View();
+    for (const uint32 row : outlined) {
         if ((scene.Flags(row) & (RenderInstanceEditorSelected | RenderInstanceEditorSubdued)) !=
             0) {
             if (auto pushed = editorSelectedRows_.TryPushBack(row); !pushed) {

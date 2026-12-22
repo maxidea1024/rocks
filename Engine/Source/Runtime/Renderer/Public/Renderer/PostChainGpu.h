@@ -18,6 +18,7 @@
 #include <Renderer/PostLocalExposure.h>
 #include <Renderer/PostLensGpu.h>
 #include <Renderer/PostMotionBlurGpu.h>
+#include <Renderer/PostVisualizeColorGradingGpu.h>
 #include <Renderer/PostVisualizeDepthOfFieldGpu.h>
 #include <Renderer/PostVisualizeMotionGpu.h>
 #include <Renderer/PostVisualizeLocalExposure.h>
@@ -175,6 +176,7 @@ struct PostChainShaders {
     uint32 histogramReduceInputSlot = 0;
     // DOF 가시화 PS(51.5.11절 PP2f — LDR 중간에만 쓴다)다.
     VisualizeDepthOfFieldShaders visualizeDepthOfField;
+    ColorScopeShaders visualizeColorGrading;
     // 움직임 가시화 PS 둘(51.6.8절 PP3d·PP3e)이다.
     VisualizeMotionShaders visualizeMotion;
     // TAA MainUpsampling(RS6d1)과 Main(RS6d2 — PostSettings::temporalUpsampling 거짓)이다.
@@ -317,6 +319,8 @@ struct PostChainInputs {
     // 사슬은 가시화하지 않는다.
     const DepthOfFieldVisualization* depthOfFieldVisualization = nullptr;
     GraphTexture sceneDepth{};
+    // 색 보정 가시화(51.8.7절 PP5b — ColorGradingVisualized)다. gamma만 사슬은 가시화하지 않는다.
+    bool visualizeColorGrading = false;
     // view 노출 선택(51.4.6절 PP1f1 — RenderView::eyeAdaptation)이다. 노출 파라미터는
     // ComputeEyeAdaptationParameters(settings, eyeAdaptation)다.
     EyeAdaptationOptions eyeAdaptation;
@@ -384,6 +388,7 @@ enum class PostChainStage : uint8 {
     Fxaa,
     VisualizeMotionBlur,
     VisualizeDepthOfField,
+    VisualizeColorGrading,
     VisualizeHdr,
     VisualizeLocalExposure,
     VisualizeReprojection,
@@ -395,6 +400,7 @@ struct PostChainStages {
     bool fxaa = false;
     bool visualizeMotionBlur = false;
     bool visualizeDepthOfField = false;
+    bool visualizeColorGrading = false;
     bool visualizeHdr = false;
     bool visualizeLocalExposure = false;
     bool visualizeReprojection = false;
@@ -410,6 +416,7 @@ constexpr PostChainStage PostChainLastStage(const PostChainStages& stages) noexc
            : stages.visualizeReprojection  ? PostChainStage::VisualizeReprojection
            : stages.visualizeLocalExposure ? PostChainStage::VisualizeLocalExposure
            : stages.visualizeHdr           ? PostChainStage::VisualizeHdr
+           : stages.visualizeColorGrading  ? PostChainStage::VisualizeColorGrading
            : stages.visualizeDepthOfField  ? PostChainStage::VisualizeDepthOfField
            : stages.visualizeMotionBlur    ? PostChainStage::VisualizeMotionBlur
            : stages.fxaa                   ? PostChainStage::Fxaa
@@ -496,6 +503,9 @@ struct PostChainOutputs {
     // 있을 때 — 아니면 null)이다. 꺼져 있으면 null이다.
     GraphTexture visualizeDepthOfFieldPixels;
     GraphTexture visualizeDepthOfFieldLdr;
+    // 색 보정 가시화(51.8.7절 PP5b)의 글자 앞 색과, 뒤 단이 있을 때 글자까지 얹은 LDR 중간이다.
+    GraphTexture visualizeColorGradingPixels;
+    GraphTexture visualizeColorGradingLdr;
     // motion blur 가시화·재투영 가시화(51.6.8절 PP3d·PP3e)도 같은 두 중간이다.
     GraphTexture visualizeMotionBlurPixels;
     GraphTexture visualizeMotionBlurLdr;

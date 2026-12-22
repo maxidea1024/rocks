@@ -472,6 +472,14 @@ TEST(Renderer_EditorPickPlansResolveAndReject) {
     CHECK(renderer.EditorPickRejections() == 3);
     CHECK(renderer.Views()[0].editorHitProxy);
     CHECK(!renderer.Views()[1].editorHitProxy && !renderer.Views()[2].editorHitProxy);
+    CHECK(!renderer.Views()[0].simpleElements.IsEmpty());
+
+    // 색 보정 가시화(51.8.7절 PP5b)는 편집 요소를 그리지 않는다.
+    views[0].visualizeColorGrading = true;
+    packet.editorPicks = Span<const EditorPickRequest>();
+    REQUIRE(renderer.ApplyFrame(packet, 2));
+    CHECK(renderer.Views()[0].simpleElements.IsEmpty());
+    CHECK(!renderer.Views()[2].simpleElements.IsEmpty());
 
     // 다음 프레임은 요청이 없다(판정은 프레임마다 다시 한다).
     packet.editorPicks = Span<const EditorPickRequest>();
@@ -574,12 +582,19 @@ TEST(Renderer_EditorBatchesFollowSelectionAndMaterialRules) {
     CHECK(CountOf(opaqueOnly.hitProxyBatches, render::MeshPass::HitProxy) == 2);
     CHECK(CountOf(opaqueOnly.selectionBatches, render::MeshPass::EditorSelection) == 2);
 
+    // 색 보정 가시화는 외곽선만 그리지 않는다(51.8.7절 PP5b). 메시 picking은 그대로다.
+    views[0].visualizeColorGrading = true;
+    REQUIRE(renderer.ApplyFrame(packet, 3));
+    CHECK(!renderer.Views()[0].editorSelection && renderer.Views()[0].editorHitProxy);
+    CHECK(renderer.Views()[0].selectionBatches.IsEmpty());
+    views[0].visualizeColorGrading = false;
+
     // 선택을 풀면(플래그 갱신) 선택 깊이 묶음이 없다. 요청이 없으면 hit proxy도 없다.
     const render::RenderInstanceFlagsUpdate cleared[] = {
         {adds[0].id, render::RenderInstanceVisible}, {adds[2].id, render::RenderInstanceVisible}};
     packet.changes.flagUpdates = cleared;
     packet.editorPicks = Span<const EditorPickRequest>();
-    REQUIRE(renderer.ApplyFrame(packet, 3));
+    REQUIRE(renderer.ApplyFrame(packet, 4));
     CHECK(!renderer.Views()[0].editorSelection && !renderer.Views()[0].editorHitProxy);
     CHECK(renderer.Views()[0].selectionBatches.IsEmpty());
 }

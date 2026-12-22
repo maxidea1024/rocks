@@ -356,6 +356,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     ResolveLensSettings(desc, view.postProcessing, view.post);
     view.colorSettings = desc.colorSettings;
     view.fade = desc.fade;
+    view.visualizeColorGrading = desc.visualizeColorGrading;
     ResolveColorSettings(desc, view.post);
     // 노출 선택(51.4.6절 PP1f1 — UE GetAutoExposureMethod·GetEyeAdaptationScalarParameters가 읽는
     // CVar·show flag·FExposureSettings·IsAutoExposureDebugMode의 !Lighting)이다. 결정된 방식을

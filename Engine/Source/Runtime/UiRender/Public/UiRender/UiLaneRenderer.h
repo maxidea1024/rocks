@@ -7,6 +7,7 @@
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
+#include <UiCore/Rendering/ColorVision.h>
 #include <UiRender/DrawBatchRenderer.h>
 #include <UiRender/UiFramePacket.h>
 #include <UiRender/UiMaterialPass.h>
@@ -106,6 +107,8 @@ public:
         uint64 clipZoneCommandsSkipped = 0;
         // 회전 clip이 있어 중간 텍스처에 그린 뒤 스왑 체인으로 옮긴 창 프레임 수다.
         uint64 windowStencilFrames = 0;
+        // 색각 pass를 넣은 창 프레임 수다.
+        uint64 colorVisionFrames = 0;
         // 실행한 그래프가 연 장치 기록(제출) 수의 합이다(RenderGraph GraphStats::recordings — 장치
         // timestamp 칸은 기록마다 하나다, Docs/Design/UiToolkit 50.2절 "timestamp 칸").
         uint64 recordings = 0;
@@ -241,6 +244,11 @@ public:
     void SetMaterialQuality(material::MaterialQualityLevel quality) noexcept;
     material::MaterialQualityLevel MaterialQuality() const noexcept;
 
+    // 모든 창의 색각 보정·흉내를 정한다(렌더 lane — LaneUiRenderer::SetColorVision 작업). 다음
+    // AddPasses부터 창 대상의 마지막 pass로 건다(Docs/Design/Renderer 51.8.8절).
+    void SetColorVision(const ColorVisionSettings& settings) noexcept;
+    const ColorVisionSettings& ColorVision() const noexcept;
+
     // UI 파이프라인을 만든 셰이더 집합이다(lease를 잡고 있다 — 닫혀 있으면 null). 렌더 lane에서만
     // 쓴다.
     render::ShaderSet* Shaders() const noexcept;
@@ -322,6 +330,19 @@ private:
                                                     graphics::PixelFormat format) noexcept;
     WindowSurface* FindWindow(UiWindowSurfaceId id) noexcept;
 
+    // --- 색각(UiLaneRendererColorVision.cpp — Docs/Design/Renderer 51.8.8절) ---
+
+    // 창에 UI를 다 그린 뒤 색각 pass를 넣는다. 설정이 화면을 바꾸지 않으면 아무것도 하지 않는다.
+    // 파이프라인·사본 텍스처를 준비하지 못하면 Error를 한 번 남기고 원래 색으로 둔다(성공).
+    // 실패: 그래프에 pass를 넣지 못함.
+    Result<void> AddColorVisionPass(render::RenderGraph& graph, graphics::Device& device,
+                                    graphics::SwapChainHandle swapChain, uint32 width,
+                                    uint32 height) noexcept;
+    // 색각 파이프라인을 처음 쓸 때 만든다. 실패하면 셰이더 교체까지 다시 만들지 않는다(false).
+    bool PrepareColorVisionPipeline(graphics::Device& device) noexcept;
+    // 색각 파이프라인을 Retire하고 다시 만들 수 있게 둔다(셰이더 교체·Close).
+    void RetireColorVision(graphics::Device& device) noexcept;
+
     // --- 머티리얼(UiLaneRendererMaterials.cpp — 41.11절 b3b) ---
 
     // 문맥을 설치하거나(처음) 기다리는 행을 다시 판정하고, 놓인 머티리얼의 GPU 상태와 쓰지 않는
@@ -389,6 +410,13 @@ private:
     // 보관 표면(SurfaceTargetFormat) 묶음이다. 창 형식이 보관 형식과 같으면 비고 pipelines_를
     // 쓴다(45.7절 SH-F3).
     UniquePtr<Pipelines> surfacePipelines_;
+    ColorVisionSettings colorVision_;
+    // 색각 파이프라인과 사본 텍스처 slot이다(처음 쓸 때 만든다 — 창 형식).
+    graphics::PipelineHandle colorVisionPipeline_{};
+    uint32 colorVisionSlot_ = graphics::MaxResourceSlots;
+    bool colorVisionFailed_ = false;
+    // 색각을 걸지 못한 프레임 수다(기록 함수가 주소로 받아 센다 — 처음만 Error 로그).
+    platform::Atomic<uint64> colorVisionFailures_{0};
     UniquePtr<render::GraphResourcePool> pool_;
     Array<WindowSurface> windows_;
     platform::Mutex resultGate_;

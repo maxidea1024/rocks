@@ -54,7 +54,7 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `Color/AcesOutputTransform2.rsh` | `ACES/ACESCommon.ush`, `ACESOutputTransform.ush`, `ACESTonescale.ush`, `ACESDisplayEncoding.ush`, `ACESUtilities.ush` |
 | `Color/AcesOutputTransform1.rsh` | `ACES/ACES_v1.3.ush` |
 | `Color/ColorMaps.rsh` | `ColorMap.ush`, `Visualization.ush` |
-| `Color/ColorVisionDeficiency.rsh` | `ColorDeficiency.ush` |
+| `Ui/UiColorVision.rsf`(행렬은 CPU — `UiCore/Rendering/ColorVision.h`) | `ColorDeficiency.ush` |
 | `Color/ColorDifference.rsh` | `ColorDifference.ush` |
 | `Shading/MicrofacetTerms.rsh`·`DiffuseTerms.rsh` | `BRDF.ush` |
 | `Shading/EnvironmentBrdf.rsh` | `BRDF.ush`(환경 BRDF 부분) |
@@ -160,6 +160,7 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `PostProcess/ExposureIlluminanceCommon.rsh`·`ExposureIlluminanceSetup.rsf`·`ExposureIlluminance.rsf` | `PostProcessEyeAdaptation.usf`(`SetupExposureIlluminance`·`CalculateExposureIlluminance`), `PostProcessExposureMaterial.ush` |
 | `PostProcess/BloomGaussian.rsf` | `PostProcessBloom.usf` |
 | `PostProcess/Color/CombineLut.rsf` | `PostProcessCombineLUTs.usf` |
+| `PostProcess/Color/VisualizeColorGradingBin.rsf`·`VisualizeColorGradingDraw.rsf`(`ColorScopes.rsh`) | `Tools/ColorGradingHistogram.usf`, `ColorGradingParade.usf`, `ColorGradingVectorScope.usf` |
 | `PostProcess/Color/AcesOutputLut1.rsf`·`AcesOutputLut2.rsf`(`ColorLutValues.rsh`·`AcesOutputLutCommon.rsh`) | `PostProcessCombineLUTsInner.usf` |
 | `PostProcess/TonemapPass.rsf` | `PostProcessTonemap.usf`, `PostProcessDeviceEncodingOnly.usf` |
 | `PostProcess/Fxaa.rsf` | `FXAAShader.usf`, `Fxaa3_11.ush` |
@@ -181,7 +182,8 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `Utility/PlaceholderShaders.rsf` | `NullPixelShader.usf`, `SolidColorPixelShader.ush`, `MissingShaderPixelShader.usf` |
 | `Ui/UiCommon.rsh`·`UiElements.rsf`·`GlyphSampling.rsh` | `SlateShaderCommon.ush`, `SlateVertexShader.usf`, `SlateElementPixelShader.usf` |
 | `Ui/UiClipMask.rsf` | `SlateMaskingShader.usf` |
-| `Ui/UiPostEffects.rsf` | `SlatePostProcessPixelShader.usf`, `SlatePostProcessColorDeficiencyPixelShader.usf` |
+| `Ui/UiBackdropBlurChain.rsf` | `SlatePostProcessPixelShader.usf` |
+| `Ui/UiColorVision.rsf` | `SlatePostProcessColorDeficiencyPixelShader.usf` |
 | `Ui/UiComposite.rsf` | `CompositeUIPixelShader.usf` |
 | `Ui/SimpleElements.rsf` | `SimpleElementVertexShader.usf`, `SimpleElementPixelShader.usf`, `SimpleElementHitProxyPixelShader.usf`, `SimpleElementColorChannelMaskPixelShader.usf`, `SimpleElementTexture2DPreviewPixelShader.usf`, `SimpleElementVolumeTexturePreviewPixelShader.usf` |
 | `Debug/TextureInspector.rsf` | `Tools/VisualizeTexture.usf`, `Tools/DebugAlphaChannel.usf` |
@@ -193,7 +195,6 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `Debug/DebugLines.rsf`·`IconSprites.rsf` | — (UE는 동적 메시·단순 요소로 그린다) |
 | `Debug/EditorComposite.rsf` | `PostProcessCompositePrimitives.usf`, `PostProcessSelectionOutline.usf`, `MeshEdges.usf` |
 | `Debug/HitProxy.rsf` | `HitProxyVertexShader.usf`, `HitProxyPixelShader.usf`, `HitProxyCopy.usf` |
-| `Debug/ColorScopes.rsf`(후속) | `Tools/ColorGradingHistogram.usf`, `ColorGradingParade.usf`, `ColorGradingVectorScope.usf` |
 | `Debug/MeshPainting.rsf`(후속) | `MeshPaintVertexShader.usf`, `MeshPaintPixelShader.usf`, `MeshPaintTextureCommon.ush`, `meshpaintdilatevertexshader.usf`, `meshpaintdilatepixelshader.usf` |
 | `Compute/GroupPrefixSum.rsh`·`GlobalPrefixSum.rsf` | `ThreadGroupPrefixSum.ush` |
 | `Compute/GroupReduction.rsh` | `ReductionCommon.ush` |

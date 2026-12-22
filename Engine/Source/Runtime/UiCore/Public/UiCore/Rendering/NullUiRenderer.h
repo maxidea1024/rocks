@@ -70,6 +70,10 @@ public:
 
     const Stats& Statistics() const noexcept;
 
+protected:
+    // 그리지 않으므로 받기만 한다(headless 게임의 설정 화면도 성공한다).
+    Result<void> ApplyColorVision(const ColorVisionSettings& settings) noexcept override;
+
 private:
     // 갱신 검사에 쓰는 등록 때 수다.
     struct MaterialShape {

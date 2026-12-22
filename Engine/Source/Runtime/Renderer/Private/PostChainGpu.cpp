@@ -1255,6 +1255,10 @@ Result<void> OpenPostChain(Allocator& allocator, ShaderSet& shaders, PipelineCac
         return visualizeDof;
     }
 
+    if (auto scopes = OpenColorScopes(allocator, shaders, out.visualizeColorGrading); !scopes) {
+        return scopes;
+    }
+
     if (auto visualizeMotion = OpenVisualizeMotion(shaders, out.visualizeMotion);
         !visualizeMotion) {
         return visualizeMotion;
@@ -2512,6 +2516,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         motionView != nullptr && motionView->motionBlur != nullptr && !chain.gammaOnly;
     const bool visualizeReprojection = motionView != nullptr && motionView->reprojection;
     const bool visualizeDof = chain.depthOfFieldVisualization != nullptr && !chain.gammaOnly;
+    const bool visualizeColorGrading = chain.visualizeColorGrading && !chain.gammaOnly;
     const bool fxaa =
         settings.antiAliasing == AntiAliasingMethod::Fxaa && !visualizeDof && !visualizeMotionBlur;
     const bool upscale = outputSize.x != chain.renderSize.x || outputSize.y != chain.renderSize.y;
@@ -2521,6 +2526,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     stages.fxaa = fxaa;
     stages.visualizeMotionBlur = visualizeMotionBlur;
     stages.visualizeDepthOfField = visualizeDof;
+    stages.visualizeColorGrading = visualizeColorGrading;
     stages.visualizeHdr = visualizeHdr;
     stages.visualizeLocalExposure = visualize;
     stages.visualizeReprojection = visualizeReprojection;
@@ -2730,7 +2736,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         visualize && ClampLocalExposureVisualizationMode(chain.localExposureVisualizationMode) ==
                          LocalExposureVisualizationMode::Overview;
     GraphTexture miniFont{};
-    if (visualizeHdr || visualizeDof || visualizeMotionBlur || visualizeReprojection || overview) {
+    if (visualizeHdr || visualizeDof || visualizeColorGrading || visualizeMotionBlur ||
+        visualizeReprojection || overview) {
         auto font = AddMiniFontTexture(graph);
         if (!font) {
             return Result<PostChainOutputs>::Failure(font.Error());
@@ -2846,6 +2853,38 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         }
 
         current = dofTarget.texture;
+    }
+
+    // 색 보정 가시화(51.8.7절 PP5b)다. UE는 DOF 가시화 뒤 콜백으로 넣는다.
+    if (visualizeColorGrading) {
+        PostStageTarget scopeTarget = display;
+        if (lastStage != PostChainStage::VisualizeColorGrading) {
+            auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeColorGradingLdr");
+            if (!ldr) {
+                return Result<PostChainOutputs>::Failure(ldr.Error());
+            }
+
+            scopeTarget = ldr.Value();
+            outputs.visualizeColorGradingLdr = scopeTarget.texture;
+        }
+
+        ColorScopeInputs scopeInputs;
+        scopeInputs.layout = MakeColorScopeLayout(chain.renderSize);
+        scopeInputs.color = current;
+        auto scopes = AddColorScopePasses(graph, cache, opened.visualizeColorGrading, scopeInputs);
+        if (!scopes) {
+            return Result<PostChainOutputs>::Failure(scopes.Error());
+        }
+
+        outputs.visualizeColorGradingPixels = scopes.Value().color;
+        PostCanvasText labels;
+        (void)AddColorScopeLabels(labels, scopeInputs.layout);
+        const bool invert = invertAlpha && lastStage == PostChainStage::VisualizeColorGrading;
+        if (auto pass = addLabels(scopes.Value().color, scopeTarget, labels, invert); !pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        current = scopeTarget.texture;
     }
 
     // HDR 가시화(51.4.5절 PP1e3 — UE PostProcessing.cpp:2055 AddVisualizeHDRPass): PS가 LDR 중간에

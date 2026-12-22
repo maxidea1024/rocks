@@ -129,6 +129,10 @@ void NullUiRenderer::NoteTextureContentChanged(UiTextureId texture) noexcept {
     (void)contentMarks_.TryPushBack({texture, textureContentRevision_});
 }
 
+Result<void> NullUiRenderer::ApplyColorVision(const ColorVisionSettings&) noexcept {
+    return Result<void>::Success();
+}
+
 uint64 NullUiRenderer::TextureContentRevision() const noexcept {
     return textureContentRevision_;
 }

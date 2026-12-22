@@ -152,7 +152,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // VS·PS(51.5.8절 PP2c)가 더해졌다. DOF 합치기 CS(51.5.9절 PP2d)가 더해졌다. DOF 가시화 PS
     // (PP2f), motion blur 타입 여섯(51.6절 PP3b)과 움직임 가시화 PS 둘(PP3d·PP3e), 렌즈·필름 타입
     // 일곱(51.7절 PP4), ACES 출력 변환 LUT CS 둘(51.8절 PP5a)이 더해졌다.
-    REQUIRE(types.Size() == 280);
+    REQUIRE(types.Size() == 282);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -554,8 +554,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 지역 노출 가시화·칸 섞기 PS 둘(51.4.5절 PP1e2)과 HDR 가시화 PS·histogram 축소
         // CS(51.4.5절 PP1e3)를 더한다. illuminance 노출 축소 휘도 CS와 histogram 진단 출력 판
         // (51.4.6절 PP1f4), DOF 가시화 PS(51.5.11절 PP2f)와 움직임 가시화 PS 둘(51.6.8절 PP3d·
-        // PP3e), ACES 출력 변환 LUT CS 둘(51.8절 PP5a)을 더한다.
-        constexpr usize PostChainTypeCount = 30;
+        // PP3e), ACES 출력 변환 LUT CS 둘(51.8절 PP5a), 색 보정 가시화 CS 둘(51.8.7절 PP5b)을
+        // 더한다.
+        constexpr usize PostChainTypeCount = 32;
         // 셰이더 print 타입 일곱(52.12절 TLV7b1 — 모든 경로)이다.
         constexpr usize DebugPrintTypeCount = 7;
         // DOF CS(51.5.5절 PP2a1): setup 다섯, flatten 하나, dilate 셋, 이웃 비교용 축소 둘, 밉 넷,

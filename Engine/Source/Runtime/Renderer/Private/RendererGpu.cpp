@@ -37,6 +37,7 @@
 #include <Renderer/MsaaResolve.h>
 #include <Renderer/PostDepthOfField.h>
 #include <Renderer/PostLocalExposure.h>
+#include <Renderer/PostVisualizeColorGrading.h>
 #include <Renderer/PostVisualizeDepthOfField.h>
 #include <Renderer/PostVisualizeHdr.h>
 #include <Renderer/RectLightLtc.h>
@@ -13838,6 +13839,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 post.depthOfFieldVisualization = &depthOfFieldVisualization;
                 post.sceneDepth = output.depth;
             }
+
+            // 색 보정 가시화(51.8.7절 PP5b — UE show flag VisualizeColorGrading)다.
+            post.visualizeColorGrading = ColorGradingVisualized(view.view) &&
+                                         !view.skyLightCapture && !view.reflectionCapture;
 
             // 움직임 가시화(51.6.8절 PP3d·PP3e — UE show flag VisualizeMotionBlur·
             // VisualizeReprojection)다. 값은 사슬을 넣는 동안만 읽힌다.

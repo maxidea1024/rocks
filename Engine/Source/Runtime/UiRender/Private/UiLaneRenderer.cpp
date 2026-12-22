@@ -699,6 +699,7 @@ Result<void> UiLaneRenderer::ReloadShaders(graphics::Device& device,
         surfacePipelines_->Adopt(device, *surface);
     }
 
+    RetireColorVision(device);
     // 머티리얼 파이프라인도 다시 만든다(41.11절 10항 — 실패로 기억한 키도 지운다).
     RetireMaterialPipelines(device);
     // 옛 파이프라인을 Retire한 뒤에 옛 집합의 lease를 놓는다(그 뒤 CollectRetired가 파괴한다).
@@ -999,6 +1000,7 @@ void UiLaneRenderer::Close(graphics::Device& device) noexcept {
         surfacePipelines_.Reset();
     }
 
+    RetireColorVision(device);
     // 머티리얼 파이프라인이 Project 집합의 셰이더를 붙잡으므로 lease보다 먼저 놓는다.
     CloseMaterials(device);
     if (shaders_) {
@@ -2401,9 +2403,16 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
     const UiMaterialTargetKind targetKind =
         offscreen ? UiMaterialTargetKind::Offscreen : UiMaterialTargetKind::Window;
     const graphics::PixelFormat targetFormat = offscreen ? SurfaceTargetFormat : format_;
-    return AddBatchPass(graph, context, target.batch, target.width, target.height, targetKind,
-                        targetFormat, batchTarget, producedTargets.Value().Slice(0, producedCount),
-                        producedTextures.Value().Slice(0, producedCount), UiTargetPassName);
+    if (auto added =
+            AddBatchPass(graph, context, target.batch, target.width, target.height, targetKind,
+                         targetFormat, batchTarget, producedTargets.Value().Slice(0, producedCount),
+                         producedTextures.Value().Slice(0, producedCount), UiTargetPassName);
+        !added || offscreen) {
+        return added;
+    }
+
+    return AddColorVisionPass(graph, context.Device(), batchTarget.swapChain, target.width,
+                              target.height);
 }
 
 Result<void> UiLaneRenderer::AddBatchToScene(UiScenePassContext& scene,

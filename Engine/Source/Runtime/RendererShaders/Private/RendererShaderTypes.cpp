@@ -2988,6 +2988,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &color::CombineLutComputeDesc,
     &color::AcesOutputLut1ComputeDesc,
     &color::AcesOutputLut2ComputeDesc,
+    &color::VisualizeColorGradingBinComputeDesc,
+    &color::VisualizeColorGradingDrawComputeDesc,
     &lens::FilmGrainReduceComputeDesc,
     &lens::LensFlareBlurVertexDesc,
     &lens::LensFlareBlurPixelDesc,
