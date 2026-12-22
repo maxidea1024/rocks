@@ -77,18 +77,20 @@ struct MaterialTextureBinding {
 // 4). 묶기 배열은 slot 수 × MaterialStageCount × 이 값 + 1이다.
 inline constexpr uint32 MaterialTextureBindingsPerSlot = 3;
 // SVT slot 하나가 단계마다 쓰는 MaterialPassShaders::sparseVolumeSlots 자리 수다(tile A·tile B·tile
-// 샘플러·packed 상수 블록 — page table은 textureSlots의 MaterialTexture<k> 자리).
-inline constexpr uint32 MaterialSparseVolumeSlotsPerStage = 4;
+// A 샘플러·tile B 샘플러·packed 상수 블록 — page table은 textureSlots의 MaterialTexture<k> 자리).
+inline constexpr uint32 MaterialSparseVolumeSlotsPerStage = 5;
 inline constexpr uint32 MaterialSparseVolumeTileASlot = 0;
 inline constexpr uint32 MaterialSparseVolumeTileBSlot = 1;
-inline constexpr uint32 MaterialSparseVolumeSamplerSlot = 2;
-inline constexpr uint32 MaterialSparseVolumeUniformsSlot = 3;
+inline constexpr uint32 MaterialSparseVolumeTileASamplerSlot = 2;
+inline constexpr uint32 MaterialSparseVolumeTileBSamplerSlot = 3;
+inline constexpr uint32 MaterialSparseVolumeUniformsSlot = 4;
 
 // 머티리얼 SVT slot의 샘플러·packed 상수 블록 묶기 하나다(48.10절 4 — 텍스처 셋은
 // MaterialTextureBinding). 샘플러는 늘 bilinear·clamp다(UE SF_Bilinear·AM_Clamp).
 struct MaterialSparseVolumeBinding {
     graphics::ShaderStage stage = graphics::ShaderStage::Pixel;
-    uint32 samplerSlot = NoMaterialBindingSlot;
+    uint32 tileASamplerSlot = NoMaterialBindingSlot;
+    uint32 tileBSamplerSlot = NoMaterialBindingSlot;
     uint32 uniformsSlot = NoMaterialBindingSlot;
     GraphConstantBuffer uniforms;
 };
@@ -96,8 +98,9 @@ struct MaterialSparseVolumeBinding {
 // SVT tile 샘플러다(bilinear·clamp — UE TStaticSamplerState<SF_Bilinear, AM_Clamp×3>).
 graphics::SamplerDesc SparseVolumeTileSamplerDesc() noexcept;
 
-// 텍스처 slot의 SVT 자리 넷(MaterialTexture<slot>TileA·TileB·Sampler·Uniforms — 48.10절 2)을 layout
-// 에서 찾아 out[MaterialSparseVolumeSlotsPerStage]에 쓴다(없으면 NoMaterialBindingSlot).
+// 텍스처 slot의 SVT 자리 다섯(MaterialTexture<slot>TileA·TileB·TileASampler·TileBSampler·Uniforms —
+// 48.10절 2)을 layout에서 찾아 out[MaterialSparseVolumeSlotsPerStage]에 쓴다(없으면
+// NoMaterialBindingSlot).
 void FindMaterialSparseVolumeSlots(const shader::ShaderBindingLayout& layout, uint32 slot,
                                    uint32* out) noexcept;
 

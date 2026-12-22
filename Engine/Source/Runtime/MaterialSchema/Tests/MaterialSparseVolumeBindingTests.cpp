@@ -39,6 +39,11 @@ TEST(MaterialSparseVolumeBinding_Names) {
           StringView("MaterialTexture12TileA"));
     CHECK(MaterialTextureName(3, SparseVolumeTileBSuffix, name) ==
           StringView("MaterialTexture3TileB"));
+    CHECK(MaterialTextureName(12, SparseVolumeTileASamplerSuffix, name) ==
+          StringView("MaterialTexture12TileASampler"));
+    // 가장 긴 번호·접미도 잘리지 않는다.
+    CHECK(MaterialTextureName(4294967295u, SparseVolumeTileBSamplerSuffix, name) ==
+          StringView("MaterialTexture4294967295TileBSampler"));
     CHECK(MaterialTextureName(7, MaterialSamplerSuffix, name) ==
           StringView("MaterialTexture7Sampler"));
     CHECK(MaterialTextureName(4294967295u, SparseVolumeUniformsSuffix, name) ==

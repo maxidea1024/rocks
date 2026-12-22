@@ -513,13 +513,17 @@ Result<void> RendererGpu::AppendMaterialSparseVolumeBindings(
                 }
             }
 
-            const uint32 samplerSlot =
-                shaders.sparseVolumeSlots[first + MaterialSparseVolumeSamplerSlot];
+            const uint32 tileASamplerSlot =
+                shaders.sparseVolumeSlots[first + MaterialSparseVolumeTileASamplerSlot];
+            const uint32 tileBSamplerSlot =
+                shaders.sparseVolumeSlots[first + MaterialSparseVolumeTileBSamplerSlot];
             const uint32 uniformsSlot =
                 shaders.sparseVolumeSlots[first + MaterialSparseVolumeUniformsSlot];
-            if (samplerSlot != NoMaterialBindingSlot || uniformsSlot != NoMaterialBindingSlot) {
-                sparseVolumes[sparseVolumeCount++] =
-                    MaterialSparseVolumeBinding{bindStage, samplerSlot, uniformsSlot, uniforms};
+            if (tileASamplerSlot != NoMaterialBindingSlot ||
+                tileBSamplerSlot != NoMaterialBindingSlot ||
+                uniformsSlot != NoMaterialBindingSlot) {
+                sparseVolumes[sparseVolumeCount++] = MaterialSparseVolumeBinding{
+                    bindStage, tileASamplerSlot, tileBSamplerSlot, uniformsSlot, uniforms};
             }
         }
     }

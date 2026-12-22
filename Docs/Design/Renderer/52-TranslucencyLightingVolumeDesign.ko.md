@@ -410,6 +410,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 598 | 2026-12-22 | (48장) SVT 머티리얼 slot의 tile 샘플러를 `TileASampler`·`TileBSampler` 둘로 나눔 — 텍스처마다 짝 샘플러 하나(ShaderSystem 7.2절 9항). |
 | 597 | 2026-12-22 | TLV7 구현 규칙(52.12절): TLV7a voxel 구 시각화(CVar 셋·자리·정육면체 인스턴스·구 교차 PS·root 상수·장면 TX), TLV7b는 셰이더 print 기반(TLV7b1)을 먼저 만들고 debug 출력(TLV7b2). |
 | 596 | 2026-12-22 | D3D11 Deferred 조명의 반투명 그림자 받기 끔(SRV 16장 — 이름 있는 차이), 장면 TW D3D11 벽 비율 1. |
 | 595 | 2026-12-22 | TLV6c 리뷰 반영(52.12절): CastDynamicShadowAsMasked 반투명은 깊이 pass에서 뺌, 시작 offset × 최대 축 scale, directional Hair 투과 그림자에 반투명 곱, self-shadow 위치 offset은 파티클 정점 형식 몫(메시 0), 정의 값 `u` 접미사, 장면 TW 판별력 단언. |
