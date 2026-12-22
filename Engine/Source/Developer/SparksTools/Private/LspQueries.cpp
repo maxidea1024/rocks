@@ -1,4 +1,5 @@
 #include <SparksCompiler/BindingSchema.h>
+#include <SparksCompiler/LanguageCatalog.h>
 #include "LspServer.h"
 
 // 커서의 이름·선언 모양·hover·정의 이동이다(Docs/Design/SparksTools.ko.md 11.2–11.4절).
@@ -263,7 +264,147 @@ bool LspAppendDoc(const Compilation& compilation, const SourceSet& sources, cons
     return entry.extra > 0;
 }
 
+constexpr StringView LspValidateAttribute = "rpc";
+constexpr StringView LspValidateLabel = "Validate:";
+
+// offset을 담은 식별자 토큰, 없으면 offset에서 끝나는 식별자 토큰이다(없으면 NoToken).
+uint32 LspIdentifierAt(const SyntaxTree& tree, uint32 offset) noexcept {
+    uint32 found = NoToken;
+    const Span<const Token> tokens = tree.Tokens();
+    for (uint32 at = 0; at < tokens.Size(); ++at) {
+        if (tokens[at].kind != TokenKind::Identifier) {
+            continue;
+        }
+
+        if (tokens[at].span.begin <= offset && offset < tokens[at].span.end) {
+            return at;
+        }
+
+        if (tokens[at].span.end == offset) {
+            found = at;
+        }
+    }
+
+    return found;
+}
+
+// 노드의 이름 토큰 원문이다(없으면 빈 글자).
+StringView LspNodeText(const SourceSet& sources, const SyntaxTree& tree, uint32 node) noexcept {
+    const uint32 token = tree.Node(node).token;
+    if (token == NoToken) {
+        return StringView();
+    }
+
+    const SourceSpan span = tree.Tokens()[token].span;
+    return StringView(sources.Get(tree.Source()).Text().Data() + span.begin, span.end - span.begin);
+}
+
+// attribute 인자 하나의 목록 항목이다(목록에 없으면 nullptr).
+const LanguageAttributeArgument* LspFindArgument(StringView attribute, StringView name,
+                                                 bool named) noexcept {
+    for (const LanguageAttributeArgument& entry : LanguageAttributeArguments()) {
+        const bool labelled = entry.label.EndsWith(":");
+        const StringView word =
+            labelled ? StringView(entry.label.Data(), entry.label.ByteCount() - 1) : entry.label;
+        if (entry.attribute == attribute && labelled == named && word == name) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
 } // namespace
+
+Result<bool> LspAppendArgumentHover(const Compilation& compilation, const SourceSet& sources,
+                                    uint32 module, uint32 offset, uint32& token,
+                                    StringBuilderBase& out) noexcept {
+    const SyntaxTree* tree = compilation.ModuleTree(module);
+    const uint32 found = tree == nullptr ? NoToken : LspIdentifierAt(*tree, offset);
+    if (found == NoToken) {
+        return Result<bool>::Success(false);
+    }
+
+    for (uint32 node = 0; node < tree->NodeCount(); ++node) {
+        if (tree->Node(node).kind != SyntaxKind::Attribute || tree->Node(node).childCount == 0) {
+            continue;
+        }
+
+        const uint32 list = tree->Child(node, 0);
+        if (list == NoNode || tree->Node(list).kind != SyntaxKind::List) {
+            continue;
+        }
+
+        for (const uint32 argument : tree->Children(list)) {
+            if (argument == NoNode || tree->Node(argument).kind != SyntaxKind::Argument) {
+                continue;
+            }
+
+            // 이름 지정이면 이름, 아니면 짧은 이름(식별자 값)이다.
+            const uint32 key = tree->Child(argument, 0);
+            const uint32 value = tree->Child(argument, 1);
+            const uint32 word = key != NoNode ? key : value;
+            if (word == NoNode || tree->Node(word).token != found ||
+                (key == NoNode && tree->Node(word).kind != SyntaxKind::Identifier)) {
+                continue;
+            }
+
+            const StringView attribute = LspNodeText(sources, *tree, node);
+            const LanguageAttributeArgument* entry =
+                LspFindArgument(attribute, LspNodeText(sources, *tree, word), key != NoNode);
+            if (entry == nullptr) {
+                return Result<bool>::Success(false);
+            }
+
+            token = found;
+            out.AppendFormat("```sparks\n@{}({})\n```\n\n{}", attribute, entry->label, entry->help);
+            return out.HasFailed() ? Result<bool>::Failure(out.Status().Error())
+                                   : Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
+}
+
+Result<void> LspAppendValidateNote(const Compilation& compilation, const SourceSet& sources,
+                                   uint32 module, const LspNamed& named,
+                                   StringBuilderBase& out) noexcept {
+    const SyntaxTree* tree = compilation.ModuleTree(module);
+    if (tree == nullptr || named.node == NoNode ||
+        tree->Node(named.node).kind != SyntaxKind::Identifier) {
+        return Result<void>::Success();
+    }
+
+    for (uint32 node = 0; node < tree->NodeCount(); ++node) {
+        if (tree->Node(node).kind != SyntaxKind::Attribute || tree->Node(node).childCount == 0 ||
+            LspNodeText(sources, *tree, node) != LspValidateAttribute) {
+            continue;
+        }
+
+        const uint32 list = tree->Child(node, 0);
+        if (list == NoNode || tree->Node(list).kind != SyntaxKind::List) {
+            continue;
+        }
+
+        for (const uint32 argument : tree->Children(list)) {
+            // 컴파일러가 심볼을 단 인자 값은 `Validate:`뿐이다(SL 14.4절).
+            if (argument != NoNode && tree->Node(argument).kind == SyntaxKind::Argument &&
+                tree->Child(argument, 1) == named.node) {
+                const StringView name(LspValidateLabel.Data(), LspValidateLabel.ByteCount() - 1);
+                const LanguageAttributeArgument* entry =
+                    LspFindArgument(LspValidateAttribute, name, true);
+                if (entry != nullptr) {
+                    out.Append("\n\n").Append(entry->help);
+                }
+
+                return out.HasFailed() ? Result<void>::Failure(out.Status().Error())
+                                       : Result<void>::Success();
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
 
 bool LspIsReadOnly(const Compilation& compilation, const Symbol& symbol) noexcept {
     if ((symbol.flags & (SymbolFlags::Let | SymbolFlags::ReadOnly)) != 0) {
@@ -285,24 +426,7 @@ bool LspNameAt(const Compilation& compilation, uint32 module, uint32 offset,
         return false;
     }
 
-    // 위치를 담은 식별자 토큰, 없으면 위치에서 끝나는 식별자 토큰.
-    uint32 found = NoToken;
-    const Span<const Token> tokens = tree->Tokens();
-    for (uint32 at = 0; at < tokens.Size(); ++at) {
-        if (tokens[at].kind != TokenKind::Identifier) {
-            continue;
-        }
-
-        if (tokens[at].span.begin <= offset && offset < tokens[at].span.end) {
-            found = at;
-            break;
-        }
-
-        if (tokens[at].span.end == offset) {
-            found = at;
-        }
-    }
-
+    const uint32 found = LspIdentifierAt(*tree, offset);
     if (found == NoToken) {
         return false;
     }

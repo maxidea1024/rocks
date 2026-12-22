@@ -9,6 +9,8 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
+#include <EditorViewport/EditorViewportGizmoGuide.h>
+#include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
@@ -120,6 +122,7 @@ Result<void> LevelViewportGizmo::Connect() noexcept {
     written_ = false;
     failed_ = false;
     hovered_ = EditorViewportGizmoPart::None;
+    UpdateGuide();
     WorldDocument* document = session_.Document();
     if (document == nullptr) {
         return Result<void>::Success();
@@ -142,6 +145,7 @@ void LevelViewportGizmo::Disconnect() noexcept {
     }
 
     hovered_ = EditorViewportGizmoPart::None;
+    UpdateGuide();
 }
 
 void LevelViewportGizmo::SetMode(EditorViewportGizmoMode mode) noexcept {
@@ -151,6 +155,7 @@ void LevelViewportGizmo::SetMode(EditorViewportGizmoMode mode) noexcept {
 
     mode_ = mode;
     hovered_ = EditorViewportGizmoPart::None;
+    UpdateGuide();
     viewport_.RequestRedraw();
 }
 
@@ -181,24 +186,72 @@ void LevelViewportGizmo::SetSpace(EditorViewportGizmoSpace space) noexcept {
 }
 
 void LevelViewportGizmo::CycleSpace() noexcept {
-    SetSpace(space_ == EditorViewportGizmoSpace::World ? EditorViewportGizmoSpace::Local
-                                                       : EditorViewportGizmoSpace::World);
+    switch (space_) {
+    case EditorViewportGizmoSpace::World:
+        SetSpace(EditorViewportGizmoSpace::Local);
+        return;
+    case EditorViewportGizmoSpace::Local:
+        SetSpace(EditorViewportGizmoSpace::Parent);
+        return;
+    case EditorViewportGizmoSpace::Parent:
+        SetSpace(EditorViewportGizmoSpace::World);
+        return;
+    }
 }
 
 Result<void> LevelViewportGizmo::Append(SceneViewElements& out) noexcept {
     const Optional<EditorViewportProjection> projection = Projection();
     const Optional<EditorViewportGizmoFrame> frame = Frame();
     if (!projection || !frame) {
+        UpdateGuide();
         return Result<void>::Success();
     }
 
+    // 끄는 중에도 카메라는 바뀐다(휠) — 그릴 때마다 가이드를 맞춘다.
+    const EditorViewportGizmoState state = DrawState(*frame);
+    UpdateGuide(*projection, state);
+    return AppendEditorViewportGizmo(*projection, state, out);
+}
+
+EditorViewportGizmoState
+LevelViewportGizmo::DrawState(const EditorViewportGizmoFrame& frame) const noexcept {
     EditorViewportGizmoState state;
     state.mode = mode_;
-    state.frame = *frame;
+    state.frame = frame;
     state.hovered = drag_.IsActive() ? EditorViewportGizmoPart::None : hovered_;
     state.active = drag_.Part();
+    state.scaleDrag = drag_.Info().scalePixels;
     state.dpiScale = viewport_.DpiScale();
-    return AppendEditorViewportGizmo(*projection, state, out);
+    return state;
+}
+
+void LevelViewportGizmo::UpdateGuide() noexcept {
+    if (guide_ == nullptr) {
+        return;
+    }
+
+    // 보일 것이 없으면 선택·World를 읽지 않는다(레벨이 닫히는 중에도 부른다).
+    if (!drag_.IsActive() && hovered_ == EditorViewportGizmoPart::None) {
+        guide_->SetGuide({}, viewport_.DpiScale());
+        return;
+    }
+
+    const Optional<EditorViewportProjection> projection = Projection();
+    const Optional<EditorViewportGizmoFrame> frame = Frame();
+    if (!projection || !frame) {
+        guide_->SetGuide({}, viewport_.DpiScale());
+        return;
+    }
+
+    UpdateGuide(*projection, DrawState(*frame));
+}
+
+void LevelViewportGizmo::UpdateGuide(const EditorViewportProjection& projection,
+                                     const EditorViewportGizmoState& state) noexcept {
+    if (guide_ != nullptr) {
+        guide_->SetGuide(MakeEditorViewportGizmoGuide(projection, state, drag_.Info()),
+                         state.dpiScale);
+    }
 }
 
 bool LevelViewportGizmo::OnLeftDown(const EditorViewportPointer& pointer) noexcept {
@@ -247,6 +300,7 @@ bool LevelViewportGizmo::OnLeftDown(const EditorViewportPointer& pointer) noexce
     pivot_ = frame->origin;
     written_ = false;
     failed_ = false;
+    UpdateGuide();
     viewport_.RequestRedraw();
     return true;
 }
@@ -261,6 +315,7 @@ void LevelViewportGizmo::StepDrag(const Vec2d& pixel) noexcept {
         failed_ = true;
     }
 
+    UpdateGuide();
     viewport_.RequestRedraw();
 }
 
@@ -305,6 +360,7 @@ void LevelViewportGizmo::OnSelectionChanged(const SelectionSet&, const Selection
     // pivot은 다음 그리기 때 다시 읽는다(42.8절 5). hover는 다음 움직임이 다시 정한다.
     if (!drag_.IsActive()) {
         hovered_ = EditorViewportGizmoPart::None;
+        UpdateGuide();
     }
 
     viewport_.RequestRedraw();
@@ -367,13 +423,21 @@ Optional<EditorViewportGizmoFrame> LevelViewportGizmo::Frame() const noexcept {
             continue;
         }
 
-        const bool local =
-            space_ == EditorViewportGizmoSpace::Local || mode_ == EditorViewportGizmoMode::Scale;
-        auto frame = world->With<SceneComponent>(root, [local](SceneComponent& scene) noexcept {
+        // 크기 모드는 고른 좌표계와 상관없이 Local이다(고른 값은 남는다 — UE GetCoordSystem).
+        const EditorViewportGizmoSpace space =
+            mode_ == EditorViewportGizmoMode::Scale ? EditorViewportGizmoSpace::Local : space_;
+        auto frame = world->With<SceneComponent>(root, [space](SceneComponent& scene) noexcept {
             EditorViewportGizmoFrame value;
             value.origin = scene.WorldLocation();
-            if (local) {
-                const Quatd rotation = scene.WorldQuaternion();
+            if (space != EditorViewportGizmoSpace::World) {
+                Quatd rotation = scene.WorldQuaternion();
+                if (space == EditorViewportGizmoSpace::Parent) {
+                    // world = 부모 × 상대이므로 상대의 역을 뒤에 곱하면 부모 회전이다(UE
+                    // GetParentSpaceCoordinateSystem). 부모가 없거나 절대 회전이면 단위(World
+                    // 축)다.
+                    rotation = rotation * scene.RelativeTransform().rotation.Conjugate();
+                }
+
                 value.axisX = rotation.GetAxisX();
                 value.axisY = rotation.GetAxisY();
                 value.axisZ = rotation.GetAxisZ();
@@ -615,6 +679,7 @@ void LevelViewportGizmo::FinishDrag() noexcept {
     transaction_ = 0;
     written_ = false;
     failed_ = false;
+    UpdateGuide();
     viewport_.RequestRedraw();
 }
 
@@ -624,6 +689,7 @@ void LevelViewportGizmo::SetHovered(EditorViewportGizmoPart part) noexcept {
     }
 
     hovered_ = part;
+    UpdateGuide();
     viewport_.RequestRedraw();
 }
 

@@ -262,6 +262,16 @@ struct SoundGraphClip {
     }
 };
 
+// 두 clip이 같은 소스인지 비교하는 주소다(PCM 또는 stream — null clip이나 소스 없음은 null).
+inline const void* SoundGraphClipSource(const SoundGraphClip* clip) noexcept {
+    if (clip == nullptr) {
+        return nullptr;
+    }
+
+    return clip->pcm ? static_cast<const void*>(clip->pcm.Get())
+                     : static_cast<const void*>(clip->stream.Get());
+}
+
 // clip 원본의 모양이다(PCM이면 SoundPcm, stream이면 플랫폼 데이터 머리 — 원본 없음은 0).
 struct SoundGraphClipShape {
     uint32 channels = 0;

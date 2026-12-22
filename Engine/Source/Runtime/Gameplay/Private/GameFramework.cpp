@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
@@ -11,6 +12,7 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <World/Actor.generated.h>
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 
@@ -139,6 +141,16 @@ PlayerStart::PlayerStart(Allocator& allocator) noexcept : Actor(allocator), tag_
 }
 
 PlayerStart::~PlayerStart() noexcept = default;
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId PlayerStart::RootEditorSprite() const noexcept {
+    return editor_sprites::PlayerStart;
+}
+
+Optional<Color> PlayerStart::RootEditorArrowColor() const noexcept {
+    return EditorArrowDefaultColor;
+}
+#endif
 
 // --- GameDirector ---
 

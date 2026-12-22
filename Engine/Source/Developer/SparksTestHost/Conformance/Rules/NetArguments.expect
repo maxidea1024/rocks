@@ -1,0 +1,40 @@
+# '@net' arguments (S0623, 3.13 and 14.2): one condition, then 'Predicted', then named arguments once each. 'Predicted' takes
+# no condition or 'OwnerOnly' and no 'Group'; 'Min' and 'Max' come together and follow the '@edit' number rules; 'Precision' is
+# for float and vector fields, 'MaxCount' for strings and containers; 'T?' counts as 'T'. One diagnostic per attribute.
+error S0623 33:10
+error S0623 34:10
+error S0623 35:21
+error S0623 36:21
+error S0623 37:21
+error S0623 38:18
+error S0623 39:22
+error S0623 40:21
+error S0623 41:23
+error S0623 42:21
+error S0623 43:10
+error S0623 44:10
+error S0623 45:26
+error S0623 46:22
+error S0623 50:17
+error S0623 51:17
+error S0623 52:17
+error S0623 53:10
+error S0623 54:10
+error S0623 55:18
+error S0623 56:18
+error S0623 57:10
+error S0623 58:10
+error S0623 59:15
+error S0623 60:15
+error S0623 61:23
+error S0623 62:15
+error S0623 63:10
+error S0623 64:10
+error S0623 65:21
+error S0623 66:21
+error S0623 67:21
+error S0623 68:10
+error S0623 69:20
+error S0623 70:20
+error S0623 71:20
+error S0623 72:20

@@ -26,6 +26,7 @@
 #include <TestSupport/Test.h>
 #include <Texture/Texture.generated.h>
 #include <TextureTools/TextureBlockEncode.h>
+#include <TextureTools/TextureBuildPrepare.h>
 #include <TextureTools/TextureCook.h>
 #include <TextureTools/TextureImport.h>
 
@@ -308,6 +309,32 @@ struct CookScene {
     AssetIndexEntry entry;
     bool ready = false;
 };
+
+// 픽셀 없이 판정한 OnlyFirstMip(Ignis 굽기가 쓰는 길 — DescribeTextureLinear의 쿠킹 크기)이 쿠킹
+// 결과의 mip이 하나인지와 같은지다. mip 사슬이 둘 이상인 원본에만 쓴다.
+bool MatchesFirstMipRule(CookScene& scene, const TexturePlatformData& cooked) noexcept {
+    TextureBuildPreparation prepared;
+    TextureLinearInfo info;
+    TextureBuildFailure failure;
+    if (!PrepareTextureBuild(scene.allocator, *scene.editor, scene.EditorAccess(), scene.texture,
+                             scene.profile, prepared) ||
+        !DescribeTextureLinear(prepared.settings, info, failure)) {
+        return false;
+    }
+
+    TextureMipLoadOptions option = TextureMipLoadOptions::Default;
+    if (!scene.Edit([&](Texture& texture) noexcept {
+            option = texture.mipLoadOptions;
+            return true;
+        })) {
+        return false;
+    }
+
+    const bool keeps = TextureKeepsOnlyFirstMip(TextureEffectiveMipLoad(option, prepared.group),
+                                                prepared.dimension, info.cookedSizeX,
+                                                info.cookedSizeY, info.cookedMips);
+    return keeps == (cooked.numMips == 1);
+}
 
 // 쿠킹 패키지의 bulk 항목 수다(읽기 실패면 NumericLimits 최댓값).
 usize BulkEntryCount(Allocator& allocator, Span<const uint8> bytes) noexcept {
@@ -858,6 +885,7 @@ TEST(TextureCook_StreamingRules) {
         CHECK(data->numMips == 1 && data->residentTailMips == 1 && data->sizeX == one.sizeX &&
               data->mips[0].sizeX == one.sizeX && out.warnings.IsEmpty() &&
               BulkEntryCount(scene.allocator, out.sink.Bytes()) == 1);
+        CHECK(MatchesFirstMipRule(scene, *data));
     }
 
     // 그룹 MinLODSize가 bias를 막는다(UE CalculateLODBias — 256·시네마틱 4·MinLODSize 64 → 64).
@@ -910,6 +938,7 @@ TEST(TextureCook_StreamingRules) {
         REQUIRE(data != nullptr);
         CHECK(data->numMips == 9 && data->residentTailMips == 9 && out.warnings.Size() == 1 &&
               HasWarning(out.warnings, AssetDiagnosticCode::OnlyFirstMipIgnored));
+        CHECK(MatchesFirstMipRule(scene, *data));
     }
 
     {
@@ -925,6 +954,7 @@ TEST(TextureCook_StreamingRules) {
         const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
         REQUIRE(data != nullptr);
         CHECK(data->numMips == 5 && data->residentTailMips == 5 && out.warnings.IsEmpty());
+        CHECK(MatchesFirstMipRule(scene, *data));
     }
 
     {
@@ -939,6 +969,7 @@ TEST(TextureCook_StreamingRules) {
         const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
         REQUIRE(data != nullptr);
         CHECK(data->sizeX == 256 && data->numMips == 9 && data->residentTailMips == 7);
+        CHECK(MatchesFirstMipRule(scene, *data));
         const TextureStreamingMeta defaults;
         CHECK(data->streaming.numStreamedMips == defaults.numStreamedMips &&
               data->streaming.lodBiasSmaller == defaults.lodBiasSmaller &&

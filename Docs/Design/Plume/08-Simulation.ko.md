@@ -98,7 +98,7 @@ UE는 월드 관리자가 tick 그룹마다 tick 함수를 걸고, 컴포넌트 
 - warmup: 시작 때 `warmup.tickCount`번 `tickDelta`로 미리 돌린다. 그동안 렌더하지 않는다.
 - 고정 틱: `fixedTick`이 있으면 프레임 시간을 고정 간격으로 나눠 여러 번(상한 있음) 돈다.
 - 시간 배율: 컴포넌트 custom time dilation.
-- **결정성**: 시스템·이미터 `determinism`이 켜지면 (1) 무작위는 시드 난수만(시드 = 시스템 시드 ⊕ 이미터 시드 ⊕ 컴포넌트 시드 offset ⊕ 인스턴스 시드), (2) 같은 입력·같은 프레임 간격이면 같은 바이트 결과. VM 쪽(행 번호 기반 난수, 행 순서 출력 압축, 행 번호 순 영속 ID — 7.6·7.13·7.14절)은 결정성 flag와 무관하게 항상 분할·폭·아키텍처와 무관하므로(PUD42·PUD46·PUD48), flag가 바꾸는 것은 무작위 원천과 시간 처리다. CPU는 x64·Arm64 사이도 bitwise 동일을 시험한다. GPU는 허용 오차다(PUO3).
+- **결정성**: 시스템·이미터 `determinism`이 켜지면 (1) 무작위는 시드 난수만(시드 값은 UE처럼 따로 둔다 — `Engine.System.RandomSeed` = 인스턴스 시드 + 컴포넌트 시드 offset, `Emitter.RandomSeed` = 이미터 시드 + offset, 8.16.4절), (2) 같은 입력·같은 프레임 간격이면 같은 바이트 결과. VM 쪽(행 번호 기반 난수, 행 순서 출력 압축, 행 번호 순 영속 ID — 7.6·7.13·7.14절)은 결정성 flag와 무관하게 항상 분할·폭·아키텍처와 무관하므로(PUD42·PUD46·PUD48), flag가 바꾸는 것은 무작위 원천과 시간 처리다. CPU는 x64·Arm64 사이도 bitwise 동일을 시험한다. GPU는 허용 오차다(PUO3).
 
 ## 8.11 GPU 시뮬레이션
 
@@ -134,3 +134,4 @@ GPU 경로는 Renderer의 compute·간접 dispatch·async compute 규칙을 따�
 
 - [8.14 PU5 세부 단계](08-Simulation/08.14-Pu5Plan.ko.md)
 - [8.15 시스템 단계 인스턴스 매개변수 데이터셋(PU5a)](08-Simulation/08.15-Pu5aInstanceParameters.ko.md)
+- [8.16 시뮬레이션 핵심(PU5b)](08-Simulation/08.16-Pu5bSimulationCore.ko.md)

@@ -8,11 +8,16 @@ namespace rocks {
 // StateTree 공용 enum·handle이다(Docs/Design/StateTree 3.3절). enum 값과 순서는 UE 그대로이고 UE
 // deprecated 값은 들이지 않는다.
 
-// 활성 경로에 동시에 설 수 있는 상태 수다(UE FStateTreeActiveStates::MaxStates). 깊이가 이 값
+// frame 하나에 동시에 설 수 있는 상태 수다(UE FStateTreeActiveStates::MaxStates). 깊이가 이 값
 // 이상인 상태는 컴파일 Error다.
 inline constexpr uint32 StateTreeMaxActiveStates = 8;
 
-// condition 식 들여쓰기 상한이다(UE UE::StateTree::MaxExpressionIndent).
+// 활성 경로(이어진 모든 frame)의 상태 수와 frame 수 상한이다(Docs/Design/StateTree 10.9절 —
+// SRD82). 넘는 선택은 Error 뒤 실패한다.
+inline constexpr uint32 StateTreeMaxActivePathStates = 32;
+inline constexpr uint32 StateTreeMaxActiveFrames = 8;
+
+// condition·consideration 식 들여쓰기 상한이다(UE UE::StateTree::MaxExpressionIndent).
 inline constexpr uint32 StateTreeMaxExpressionIndent = 4;
 
 // 한 완료 묶음(전역 task 또는 상태 하나)의 task 수 상한이다(UE
@@ -37,8 +42,7 @@ enum class StateTreeRunStatus : uint8 {
     Unset
 };
 
-// 상태 종류다(UE EStateTreeStateType). Linked·LinkedAsset·Subtree는 SR4 전까지 컴파일
-// Unsupported다.
+// 상태 종류다(UE EStateTreeStateType). LinkedAsset은 SR4d 전까지 컴파일 Unsupported다.
 ROCKS_ENUM()
 enum class StateTreeStateType : uint8 {
     State,
@@ -48,8 +52,13 @@ enum class StateTreeStateType : uint8 {
     Subtree
 };
 
-// 자식 선택 방식이다(UE EStateTreeStateSelectionBehavior). Random·Utility 셋은 SR4 전까지 컴파일
-// Unsupported다.
+// 다른 상태의 묶음을 부르는 종류인지다. 선택 방식이 고정이고 자식을 쓰지 않는다.
+constexpr bool StateTreeIsLinkedType(StateTreeStateType type) noexcept {
+    return type == StateTreeStateType::Linked || type == StateTreeStateType::LinkedAsset;
+}
+
+// 자식 선택 방식이다(UE EStateTreeStateSelectionBehavior). Utility 둘은 자식의 점수(weight ×
+// considerations 식)로 고른다(Docs/Design/StateTree 10.4절).
 ROCKS_ENUM()
 enum class StateTreeStateSelectionBehavior : uint8 {
     None,
@@ -69,7 +78,7 @@ enum class StateTreeTaskCompletionType : uint8 {
 };
 
 // 전환 trigger다(UE EStateTreeTransitionTrigger — bit 값). OnStateCompleted는 Succeeded | Failed다.
-// OnEvent·OnDelegate는 SR3 전까지 컴파일 Unsupported다.
+// OnEvent와 OnDelegate는 다른 trigger와 섞을 수 없다.
 ROCKS_ENUM(Flags)
 enum class StateTreeTransitionTrigger : uint8 {
     None = 0,
@@ -86,6 +95,16 @@ constexpr bool StateTreeTriggerHasAny(StateTreeTransitionTrigger trigger,
                                       StateTreeTransitionTrigger mask) noexcept {
     return (static_cast<uint8>(trigger) & static_cast<uint8>(mask)) != 0;
 }
+
+// 어느 task 결과를 알릴지다(UE ETaskCompletionCondition — StateTreePropertyBinding::completion).
+// None은 task의 끝남이 아닌 보통 binding이다. Fails는 Failed와 Stopped다.
+ROCKS_ENUM()
+enum class StateTreeTaskCompletionCondition : uint8 {
+    None,
+    Succeeds,
+    Fails,
+    Completes
+};
 
 // 전환 대상 종류다(UE EStateTreeTransitionType).
 ROCKS_ENUM()
@@ -112,8 +131,9 @@ enum class StateTreeTransitionPriority : uint8 {
     Critical
 };
 
-// condition 식 연산이다(UE EStateTreeExpressionOperand). Copy는 컴파일이 첫 항에만 쓰고 편집
-// 값으로는 받지 않는다. Multiply는 consideration 전용이라 condition에서 컴파일 Error다.
+// condition·consideration 식 연산이다(UE EStateTreeExpressionOperand). Copy는 컴파일이 첫 항에만
+// 쓰고 편집 값으로는 받지 않는다. consideration에서 And는 작은 값, Or는 큰 값, Multiply는 곱이다.
+// Multiply는 consideration 전용이라 condition에서 컴파일 Error다.
 ROCKS_ENUM()
 enum class StateTreeExpressionOperand : uint8 {
     Copy,
@@ -164,8 +184,17 @@ enum class StateTreeFinishTaskType : uint8 {
 enum class StateTreeNodeKind : uint8 {
     Task,
     Condition,
-    Evaluator
+    Evaluator,
+    Consideration,
+    PropertyFunction
 };
+
+// 상태에 들어가기를 받지 않고 평가만 하는 노드인지다. 이 노드의 instance는 목록(함수는 복사 묶음)
+// 하나를 평가하는 동안만 산다.
+constexpr bool StateTreeIsEvaluationNode(StateTreeNodeKind kind) noexcept {
+    return kind == StateTreeNodeKind::Condition || kind == StateTreeNodeKind::Consideration ||
+           kind == StateTreeNodeKind::PropertyFunction;
+}
 
 // 상태 handle이다(UE FStateTreeStateHandle — template 상태 배열 번호와 특별 값).
 //
@@ -248,15 +277,25 @@ enum class StateTreeDataSourceType : uint8 {
     ActiveInstanceData,
     // 상태 매개변수 자리다(StateTreeCompactParameters).
     StateParameterData,
-    // condition이 평가하는 동안만 사는 자리다.
+    // Subtree의 매개변수다. 연결 상태가 불렀으면 그 연결 상태의 묶음이고, 아니면 자기
+    // 자리다(10.9절).
+    SubtreeParameterData,
+    // 전역 매개변수 묶음이다(번호 없음 — instance data의 GlobalParameters).
+    GlobalParameterData,
+    // condition·consideration이 평가하는 동안만 사는 자리다.
     EvaluationScopeInstanceData,
     // 스키마가 정한 문맥 data다(6.3절 — 실행 문맥이 받은 view).
     ContextData,
     // 노드가 linker로 연결한 외부 data다(6.4절 — 수집기가 채운 view).
-    ExternalData
+    ExternalData,
+    // 상태가 들어갈 때 받은 event다(9.4절 — 번호 없음, state가 그 상태).
+    StateEventData,
+    // 지금 평가하는 OnEvent 전환의 event다(9.4절 — 번호는 template 전환 번호).
+    TransitionEventData
 };
 
-// 실행 데이터 자리 handle이다(UE FStateTreeDataHandle). state는 활성 자리·매개변수 자리의 상태다.
+// 실행 데이터 자리 handle이다(UE FStateTreeDataHandle). state는 활성 자리·매개변수 자리·상태
+// event의 상태다.
 struct StateTreeDataHandle {
     StateTreeDataSourceType source = StateTreeDataSourceType::None;
     uint16 index = 0;

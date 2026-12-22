@@ -203,32 +203,4 @@ Result<int32> PrepareGameTexts(const GameTextCookDesc& desc, PreparedTextCatalog
                        desc.commandName, result.errorCount);
 }
 
-Result<int32> WriteGameTexts(StringView commandName, platform::FileSystem& files,
-                             const PreparedTextCatalogs& prepared, StringView folder,
-                             CommandletOutput& output) noexcept {
-    if (output.write == nullptr || commandName.IsEmpty() || folder.IsEmpty() ||
-        prepared.files.IsEmpty()) {
-        return Result<int32>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    TextToolCommand tool(commandName, StringView(), output, files);
-    TextCookResult result;
-    if (auto written = WriteTextCatalogs(files, prepared, folder, result); !written) {
-        return tool.Finish(CommandletStream::Error,
-                           "{}: {}: {}: cannot write the cooked texts; cook again\n", commandName,
-                           StringView(ErrorCodeName(written.Error())), folder);
-    }
-
-    for (const String& path : result.notDurable) {
-        if (auto printed = tool.PrintDiagnostic(
-                false, path.View(), 0, 0,
-                "the file was replaced but the folder update could not be confirmed as durable");
-            !printed) {
-            return Result<int32>::Failure(printed.Error());
-        }
-    }
-
-    return Result<int32>::Success(TextToolExitSuccess);
-}
-
 } // namespace rocks

@@ -297,4 +297,10 @@ Result<void> LightComponent::SetLightingChannels(const rocks::LightingChannels& 
     return Result<void>::Success();
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+Color LightComponent::EditorSpriteTint() const noexcept {
+    return LightColor().ReinterpretAsLinear().ToSRGB();
+}
+#endif
+
 } // namespace rocks

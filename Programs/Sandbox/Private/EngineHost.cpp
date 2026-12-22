@@ -37,6 +37,7 @@
 #include <Engine/ModuleStartProgress.h>
 #include <Engine/SplashSettings.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <EngineAssets/HostCookedTexts.h>
 #include <UiWorld/GameInputFilter.h>
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
@@ -1974,9 +1975,9 @@ struct SandboxSplash {
 // 실행(창 없음, --frames·--capture가 있는 창 실행, 입력을 무시하는 실행)은 결과가 기계의 OS 언어에
 // 따라 달라지지 않게 OS 언어 목록을 쓰지 않는다. 엔진 폴더를 찾지 못했으면 엔진 번역 없이
 // 시작한다(Warning — 코드 기본값 실행). 개발 빌드는 번역 파일을 감시해 엔진 프레임의 설정 sync
-// 지점에서 다시 게시한다(8.3절 "파일 감시와 재게시"). 쿠킹 루트를 함께 줘 쿠킹한 게임이 쿠킹한
-// 문구를 읽게 한다(7.6절 "LZ5b2c 구현 규칙" — 고르기는 StartHostTextService). 에디터 에셋 소스
-// 모드(`--editor-source`)는 쿠킹을 쓰지 않으므로 번역 파일을 읽는다.
+// 지점에서 다시 게시한다(8.3절 "파일 감시와 재게시"). 쿠킹한 게임의 매니페스트가 묶은 문구를 함께
+// 줘 쿠킹한 문구를 읽게 한다(7.6절 "LZ5b2c3 구현 규칙" — 고르기는 StartHostTextService). 에디터
+// 에셋 소스 모드(`--editor-source`)는 쿠킹을 쓰지 않으므로 번역 파일을 읽는다.
 Result<UniquePtr<TextService>> StartSandboxTextService(Allocator& allocator, LogHost& host,
                                                        const EngineHostOptions& options,
                                                        StringView engineDirectory,
@@ -1989,8 +1990,9 @@ Result<UniquePtr<TextService>> StartSandboxTextService(Allocator& allocator, Log
     desc.useOsLanguages = options.window && options.frames == 0 && options.capturePath == nullptr &&
                           !options.ignoreInput;
     desc.config = &config;
-    String cookedRoot(allocator);
+    HostCookedTexts cookedTexts;
     if (options.editorSourceProject == nullptr && !engineDirectory.IsEmpty()) {
+        String cookedRoot(allocator);
         if (auto found = FindSandboxCookedRoot(engineDirectory, config, cookedRoot,
                                                desc.cookedRootConfigured);
             !found) {
@@ -1999,7 +2001,9 @@ Result<UniquePtr<TextService>> StartSandboxTextService(Allocator& allocator, Log
             return Result<UniquePtr<TextService>>::Failure(found.Error());
         }
 
-        desc.cookedRoot = cookedRoot.View();
+        // 실패는 Open이 로그로 남겼다. 문구 없이 시작하고, 매니페스트 문제는 엔진이 막는다.
+        (void)cookedTexts.Open(cookedRoot.View());
+        desc.cookedTexts = cookedTexts.Files();
     }
 
     // 실패 원인은 StartHostTextService가 Error로 남겼다.

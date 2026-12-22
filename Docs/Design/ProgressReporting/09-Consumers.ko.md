@@ -26,11 +26,13 @@ EngineImplementationPlan 28.4절의 "stdout은 선택 JSONL/progress protocol"�
 {"v":1,"e":"progress","id":9,"shape":"fraction","frac":0.4125,"msg":"Welding vertices","msgId":"<guid>","msgRev":1,"cancelRequested":false}
 {"v":1,"e":"end","id":7,"outcome":"succeeded","detail":"","detailId":"","detailRev":0}
 {"v":1,"e":"lost","count":12}
+{"v":1,"e":"alive","work":48213}
 ```
 
 - `frac`는 보이는 비율 `D`(표시용 — 하위 작업 합성 포함)다. `self`는 자기 진행 `S`이고 그 작업이 자기 구간·계수를 보고했을 때만 있다. begin의 `weight`·`selfWeight`는 합성 가중치다. 받는 쪽(10.1절)은 `self`·가중치로 같은 트리를 다시 합성한다 — `frac`를 자기 진행으로 쓰면 하위 작업이 두 번 섞인다(PG3 리뷰). 새 칸은 더한 것뿐이라 판은 1 그대로다(읽는 쪽은 모르는 칸을 넘긴다).
 - 부모 begin은 언제나 자식 begin보다 먼저 쓴다. 사건이 유실되면(`lost`) begin을 쓴 작업 가운데 스냅샷에서 사라진 것에 `abandoned` end를 보충한다(end를 잃어도 받는 쪽 하위 작업이 남지 않게).
 - `outcome`: `succeeded`·`failed`·`cancelled`·`abandoned`. `shape`: `indeterminate`·`fraction`·`count`(`done`·`total`은 count만). id 필드가 빈 문자열이면 원문만 있다.
+- `alive`는 일이 나아가고 있음을 알리는 줄이다(개정 10). `ProgressJsonlWriterDesc::workCounter`를 준 명령만 `DefaultJsonlAliveIntervalNanoseconds` = 10 s마다 쓴다(값이 그대로여도 쓴다). `work`는 계산 스레드가 작은 일 하나를 끝낼 때마다 올리는 수다. 펌프 스레드는 살아 있고 계산만 멈춘 경우를 부모가 가려낸다. 진행 줄은 바뀔 때만 나오고 단계 하나가 몇 분 걸릴 수 있어 그것만으로는 판단할 수 없다. 읽는 쪽이 모르는 줄은 무시하므로 판은 1 그대로다.
 - `begin`·`end`·`lost`는 Pump 때 바로 쓰고, `progress`는 `DefaultJsonlProgressInterval` = 0.2 s마다 쓰되 직전과 같은 작업은 건너뛴다.
 - 줄 최대 길이 `MaxProgressJsonlLineBytes` = 64 KiB. 문구 칸 하나는 `MaxProgressJsonlTextBytes` = 8 KiB까지 UTF-8 경계에서 자른다(최악의 이스케이프 6배여도 줄 상한 안 — 한 줄에 문구 칸은 하나다).
 - `ProgressJsonlWriter`(PG3): `Pump`(사건 줄 바로, progress는 간격마다 바뀐 작업만)와 `Flush`(간격 무시 — 명령이 끝나기 직전). 스냅샷에 처음 보이는 작업은 begin 사건을 놓쳤어도(writer보다 먼저 시작) begin 줄을 먼저 쓴다 — 받는 쪽이 모르는 id를 받지 않게. progress의 `msg`는 구간 문구 → 작업 문구(제목은 begin 줄에 있다). 기본 출력은 표준 출력이고 줄 하나를 한 번에 쓴다(줄이 섞이지 않게).

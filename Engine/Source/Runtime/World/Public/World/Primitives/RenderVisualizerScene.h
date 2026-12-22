@@ -15,7 +15,10 @@ enum class RenderVisualizerKind : uint8 {
     Billboard,
     Box,
     Sphere,
-    Capsule
+    Capsule,
+    // 에디터 World의 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.4절). 컴포넌트는 SceneComponent면
+    // 된다.
+    EditorSprite
 };
 
 // 시각화 컴포넌트의 렌더 장면 접점이다(Docs/Design/Renderer 39.5e절 RS13d2c — RenderLightScene과

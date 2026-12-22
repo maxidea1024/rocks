@@ -320,7 +320,7 @@ TEST(StateTreeExec_StartStop_AllocationFailure) {
     REQUIRE(needed > 0);
     REQUIRE(allocator.live == 0);
     static constexpr const char* ConditionError =
-        "State Tree ({Asset}) condition ({Node}) instance can't be made: {Code}";
+        "State Tree ({Asset}) node ({Node}) instance can't be made: {Code}";
     static constexpr const char* StartError = "State Tree ({Asset}) can't be started: {Code}";
     bool sawPartialEnter = false;
     bool sawEnterEventFailure = false;

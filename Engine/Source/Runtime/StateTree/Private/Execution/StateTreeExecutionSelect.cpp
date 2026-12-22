@@ -1,6 +1,8 @@
 #include "StateTreeExecutionCore.h"
 #include "../StateTreeLog.h"
 
+#include <Core/Move.h>
+#include <Platform/Fatal.h>
 #include <StateTree/Execution/StateTreeExecutionTypes.h>
 
 // 상태 선택이다(UE SelectState·SelectStateInternal·SelectStateFromSourceInternal·
@@ -16,20 +18,38 @@ constexpr usize StateTreeSelectPathTextBytes = 256;
 // 걷기 하나가 넣은 것을 실패 때 되돌리는 마커다(UE FCleanUpOnExit — target도 되돌린다, SRD32).
 struct StateTreeSelectionMark {
     uint32 count;
+    uint32 frameCount;
     StateTreeActiveState target;
 };
 
 StateTreeSelectionMark StateTreeMarkSelection(const StateTreeSelectionResult& out) noexcept {
-    return StateTreeSelectionMark{out.states.Num(), out.target};
+    return StateTreeSelectionMark{out.states.Num(), static_cast<uint32>(out.states.Frames().Size()),
+                                  out.target};
 }
 
 void StateTreeRestoreSelection(StateTreeSelectionResult& out,
                                const StateTreeSelectionMark& mark) noexcept {
-    out.states.Truncate(mark.count);
+    for (uint32 index = mark.count; index < out.states.Num(); ++index) {
+        out.events[index] = nullptr;
+    }
+
+    out.states.Truncate(mark.count, mark.frameCount);
     out.target = mark.target;
 }
 
 } // namespace
+
+StateTreeExecutionCore::SelectionScratchMark
+StateTreeExecutionCore::MarkSelectionScratch() const noexcept {
+    return SelectionScratchMark{selectedParameters_.Size(), droppedEvents_.Size()};
+}
+
+void StateTreeExecutionCore::RestoreSelectionScratch(const SelectionScratchMark& mark) noexcept {
+    static_cast<void>(selectedParameters_.TryRemoveAt(mark.parameters, selectedParameters_.Size() -
+                                                                           mark.parameters));
+    static_cast<void>(
+        droppedEvents_.TryRemoveAt(mark.droppedEvents, droppedEvents_.Size() - mark.droppedEvents));
+}
 
 bool StateTreeExecutionCore::SelectState(const SelectArgs& args,
                                          StateTreeSelectionResult& out) noexcept {
@@ -58,22 +78,48 @@ bool StateTreeExecutionCore::SelectState(const SelectArgs& args,
         path[depth - 1 - index] = swapped;
     }
 
+    // 10.9절 선택 1: 대상의 frame을 소스의 frame에서 위로 찾는다. 더 깊은 frame은 보지 않는다.
+    const Span<const StateTreeActiveFrame> frames = args.active.Frames();
+    uint32 frame = args.sourceCount != 0 ? args.active.FrameOf(args.sourceCount - 1) : 0;
+    bool frameFound = frames.IsEmpty() ? path[0] == state_.rootState : false;
+    while (!frames.IsEmpty()) {
+        frameFound = frames[frame].rootState == path[0];
+        if (frameFound || frame == 0) {
+            break;
+        }
+
+        --frame;
+    }
+
     out = StateTreeSelectionResult{};
-    out.rootState = path[0];
-    const bool sameRoot = path[0] == args.activeRoot;
+    const SelectionScope selectionScope{selection_, selection_};
+    selection_ = &out;
     // 새 뿌리는 활성 상태와 소스를 보지 않는다(모두 Changed로 나간다 — 4.8절 6).
     WalkArgs walk;
     walk.path = Span<const StateTreeStateHandle>(path, depth);
-    if (sameRoot) {
-        walk.active = args.active;
-        walk.source = args.active.Left(args.sourceCount);
+    if (frameFound) {
+        // 앞 frame들은 그대로 남는다.
+        out.states = args.active;
+        out.states.KeepFrames(frame);
+        const uint32 kept = out.states.Num();
+        for (uint32 index = 0; index < kept && !args.activeEvents.IsEmpty(); ++index) {
+            out.events[index] = args.activeEvents[index];
+        }
+
+        const Span<const StateTreeActiveState> active = args.active.View();
+        walk.active = active.Mid(kept);
+        walk.source = active.Left(args.sourceCount).Mid(kept);
+    }
+
+    if (!out.states.PushFrame(path[0])) {
+        platform::Fatal("StateTree selection has too many frames");
     }
 
     bool selected = SelectWalk(args, walk, out);
 
-    // 4.8절 4: fallback(UE 6858–6885).
+    // 4.8절 4: fallback(UE 6858–6885 — 대상의 frame을 찾았을 때만, SRD83).
     if (!selected && args.fallback == StateTreeSelectionFallback::NextSelectableSibling &&
-        depth >= 2 && sameRoot) {
+        depth >= 2 && frameFound) {
         const StateTreeCompactState& parent = StateOf(path[depth - 2]);
         for (uint32 sibling = StateOf(path[depth - 1]).childrenEnd; sibling < parent.childrenEnd;
              sibling = StateOf(path[depth - 1]).childrenEnd) {
@@ -92,7 +138,7 @@ bool StateTreeExecutionCore::SelectState(const SelectArgs& args,
         return false;
     }
 
-    out.newRoot = !state_.hasFrame || out.rootState != state_.frame.rootState;
+    out.newRoot = !state_.hasFrame || out.states.Frames()[0].rootState != state_.rootState;
     return true;
 }
 
@@ -112,15 +158,23 @@ bool StateTreeExecutionCore::SelectWalk(const SelectArgs& args, const WalkArgs& 
     }
 
     const StateTreeSelectionMark mark = StateTreeMarkSelection(out);
+    const SelectionScratchMark scratchMark = MarkSelectionScratch();
 
     // 4.8절 3 소스 공통 조상(UE SelectStateFromSourceInternal — 선택 규칙 Default 고정, SRD23).
     if (!walk.source.IsEmpty() && walk.path.Size() > 1 && next == walk.source[0].state) {
-        const bool completed = StateTasksStatus(next).IsCompleted();
+        const bool completed = IsActiveCompleted(walk.source[0]);
         const bool isTransitionSource = walk.source.Size() == 1;
         if (!(isTransitionSource && completed)) {
             const StateTreeActiveState common = walk.source[0];
+            const uint32 commonIndex = out.states.Num();
             if (!out.states.Push(common)) {
                 return false;
+            }
+
+            // 그대로 남는 상태는 event를 다시 보지 않는다(9.7절). 소스 경로는 활성 경로의
+            // 앞부분이라 선택과 번호가 같다.
+            if (!args.activeEvents.IsEmpty()) {
+                out.events[commonIndex] = args.activeEvents[commonIndex];
             }
 
             WalkArgs inner;
@@ -144,6 +198,7 @@ bool StateTreeExecutionCore::SelectWalk(const SelectArgs& args, const WalkArgs& 
 
             if (!selected) {
                 StateTreeRestoreSelection(out, mark);
+                RestoreSelectionScratch(scratchMark);
             }
 
             return selected;
@@ -153,7 +208,7 @@ bool StateTreeExecutionCore::SelectWalk(const SelectArgs& args, const WalkArgs& 
     // 4.8절 3 보통 길.
     const bool isTarget = walk.path.Size() <= 1;
     const bool inActive = !walk.active.IsEmpty() && walk.active[0].state == next;
-    bool createNew = !inActive || StateTasksStatus(next).IsCompleted();
+    bool createNew = !inActive || IsActiveCompleted(walk.active[0]);
     if (args.reselectedCreatesNew) {
         createNew = createNew || isTarget;
     }
@@ -171,42 +226,108 @@ bool StateTreeExecutionCore::SelectWalk(const SelectArgs& args, const WalkArgs& 
         out.target = selectedState;
     }
 
-    if (isTarget || state.checkPrerequisitesWhenActivatingChildDirectly) {
-        if (!TestConditions(next, state.enterConditionsBegin, state.enterConditionsNum)) {
-            StateTreeRestoreSelection(out, mark);
+    // 8.6절: enter condition과 자손의 매개변수가 새 값을 읽도록 먼저 복사한다(UE 7162–7203).
+    if (!PrepareSelectedParameters(selectedState)) {
+        StateTreeRestoreSelection(out, mark);
+        RestoreSelectionScratch(scratchMark);
+        return false;
+    }
+
+    WalkArgs inner;
+    inner.path = walk.path.Mid(1);
+    inner.active = createNew ? Span<const StateTreeActiveState>() : walk.active.Mid(1);
+
+    // 9.7절: event마다 enter condition과 자식 걷기를 다시 한다. 상태 id와 매개변수 복사는 한
+    // 번이다.
+    const uint32 entered = out.states.Num() - 1;
+    const StateTreeSelectionMark enteredMark = StateTreeMarkSelection(out);
+    const SelectionScratchMark enteredScratchMark = MarkSelectionScratch();
+    EventCandidates candidates = StateEvents(args, next, isTarget);
+    while (NextEvent(candidates, out.events[entered])) {
+        if (SelectEntered(args, inner, next, out)) {
+            return true;
+        }
+
+        StateTreeRestoreSelection(out, enteredMark);
+        RestoreSelectionScratch(enteredScratchMark);
+    }
+
+    StateTreeRestoreSelection(out, mark);
+    RestoreSelectionScratch(scratchMark);
+    return false;
+}
+
+bool StateTreeExecutionCore::SelectEntered(const SelectArgs& args, const WalkArgs& inner,
+                                           StateTreeStateHandle entered,
+                                           StateTreeSelectionResult& out) noexcept {
+    const StateTreeCompactState& state = StateOf(entered);
+    const bool isTarget = inner.path.IsEmpty();
+    if ((isTarget || state.checkPrerequisitesWhenActivatingChildDirectly) &&
+        !TestConditions(entered, state.enterConditionsBegin, state.enterConditionsNum)) {
+        return false;
+    }
+
+    if (!isTarget) {
+        return SelectWalk(args, inner, out);
+    }
+
+    if (state.type == StateTreeStateType::Linked) {
+        return SelectLinked(args, inner, entered, out);
+    }
+
+    switch (state.selectionBehavior) {
+    case StateTreeStateSelectionBehavior::TryEnterState:
+        return true;
+    case StateTreeStateSelectionBehavior::TrySelectChildrenInOrder:
+        return SelectChildrenInOrder(args, inner, entered, out);
+    case StateTreeStateSelectionBehavior::TrySelectChildrenAtRandom:
+        return SelectChildrenAtRandom(args, inner, entered, out);
+    case StateTreeStateSelectionBehavior::TrySelectChildrenWithHighestUtility:
+        return SelectChildrenWithHighestUtility(args, inner, entered, out);
+    case StateTreeStateSelectionBehavior::TrySelectChildrenAtRandomWeightedByUtility:
+        return SelectChildrenWeightedByUtility(args, inner, entered, out);
+    case StateTreeStateSelectionBehavior::TryFollowTransitions:
+        return SelectFollowTransitions(args, entered, out);
+    default:
+        // None은 SelectWalk가 걸렀고 모르는 값은 컴파일이 막는다.
+        return false;
+    }
+}
+
+bool StateTreeExecutionCore::SelectChild(const SelectArgs& args, const WalkArgs& next,
+                                         StateTreeStateHandle child,
+                                         StateTreeSelectionResult& out) noexcept {
+    WalkArgs childWalk;
+    childWalk.path = Span<const StateTreeStateHandle>(&child, 1);
+    childWalk.active = next.active;
+    return SelectWalk(args, childWalk, out);
+}
+
+bool StateTreeExecutionCore::SelectLinked(const SelectArgs& args, const WalkArgs& next,
+                                          StateTreeStateHandle linked,
+                                          StateTreeSelectionResult& out) noexcept {
+    const StateTreeStateHandle subtree = StateOf(linked).linkedState;
+    for (const StateTreeActiveFrame& frame : out.states.Frames()) {
+        if (frame.rootState == subtree) {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) state '{State}' can't recursively enter subtree "
+                       "'{Target}'",
+                       templ_.AssetName(), StateNameOf(linked), StateNameOf(subtree));
             return false;
         }
     }
 
-    WalkArgs inner;
-    inner.active = createNew ? Span<const StateTreeActiveState>() : walk.active.Mid(1);
-    bool selected = false;
-    if (!isTarget) {
-        inner.path = walk.path.Mid(1);
-        selected = SelectWalk(args, inner, out);
-    } else {
-        switch (state.selectionBehavior) {
-        case StateTreeStateSelectionBehavior::TryEnterState:
-            selected = true;
-            break;
-        case StateTreeStateSelectionBehavior::TrySelectChildrenInOrder:
-            selected = SelectChildrenInOrder(args, inner, next, out);
-            break;
-        case StateTreeStateSelectionBehavior::TryFollowTransitions:
-            selected = SelectFollowTransitions(next, out);
-            break;
-        default:
-            // 다른 선택 방식은 컴파일이 막는다(SRD18).
-            selected = false;
-            break;
-        }
+    // 넣은 frame은 실패하면 부른 쪽(SelectWalk)이 되돌린다.
+    if (!out.states.PushFrame(subtree)) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) state '{State}' can't enter subtree '{Target}': more than "
+                   "{Limit} subtrees would be active",
+                   templ_.AssetName(), StateNameOf(linked), StateNameOf(subtree),
+                   StateTreeMaxActiveFrames - 1);
+        return false;
     }
 
-    if (!selected) {
-        StateTreeRestoreSelection(out, mark);
-    }
-
-    return selected;
+    return SelectChild(args, next, subtree, out);
 }
 
 bool StateTreeExecutionCore::SelectChildrenInOrder(const SelectArgs& args, const WalkArgs& next,
@@ -220,11 +341,7 @@ bool StateTreeExecutionCore::SelectChildrenInOrder(const SelectArgs& args, const
 
     for (uint32 child = state.childrenBegin; child < state.childrenEnd;
          child = StateOf(StateTreeStateHandle{static_cast<uint16>(child)}).childrenEnd) {
-        const StateTreeStateHandle childHandle{static_cast<uint16>(child)};
-        WalkArgs childWalk;
-        childWalk.path = Span<const StateTreeStateHandle>(&childHandle, 1);
-        childWalk.active = next.active;
-        if (SelectWalk(args, childWalk, out)) {
+        if (SelectChild(args, next, StateTreeStateHandle{static_cast<uint16>(child)}, out)) {
             return true;
         }
     }
@@ -232,7 +349,8 @@ bool StateTreeExecutionCore::SelectChildrenInOrder(const SelectArgs& args, const
     return false;
 }
 
-bool StateTreeExecutionCore::SelectFollowTransitions(StateTreeStateHandle state,
+bool StateTreeExecutionCore::SelectFollowTransitions(const SelectArgs& args,
+                                                     StateTreeStateHandle state,
                                                      StateTreeSelectionResult& out) noexcept {
     // 사슬이 가득이면 이 상태를 펼치지 않는다(SRD33).
     if (followDepth_ == StateTreeMaxFollowDepth) {
@@ -254,7 +372,8 @@ bool StateTreeExecutionCore::SelectFollowTransitions(StateTreeStateHandle state,
         if (!transition.transitionEnabled || transition.priority <= chosen ||
             StateTreeTriggerHasAny(transition.trigger,
                                    StateTreeTransitionTrigger::OnStateCompleted) ||
-            !transition.state.IsValid() || transition.state.IsCompletionState()) {
+            !transition.state.IsValid() || transition.state.IsCompletionState() ||
+            !transition.delay.IsEmpty()) {
             continue;
         }
 
@@ -283,35 +402,68 @@ bool StateTreeExecutionCore::SelectFollowTransitions(StateTreeStateHandle state,
             continue;
         }
 
-        if (!TestConditions(state, transition.conditionsBegin, transition.conditionsNum)) {
+        if (transition.trigger == StateTreeTransitionTrigger::OnDelegate &&
+            !IsProcessingBroadcast(transition.requiredDelegate)) {
             continue;
         }
 
-        // 지금 선택을 활성으로 보고 마지막 선택 상태를 소스로 다시 고른다(UE SelectState).
-        const StateTreeSelectionResult copy = out;
-        SelectArgs followArgs;
-        followArgs.active = copy.states.View();
-        followArgs.activeRoot = copy.rootState;
-        followArgs.sourceCount = copy.states.Num();
-        followArgs.target = transition.state;
-        followArgs.fallback = transition.fallback;
-        followArgs.reselectedCreatesNew = transition.changeTypeTargetStateRule ==
-                                          StateTreeTransitionChangeTypeRules::ForceChanged;
-        StateTreeSelectionResult followed;
-        if (SelectState(followArgs, followed)) {
-            // 대상은 바깥 걷기가 정한 것(follow 상태 자신)을 둔다(UE TargetState는 한 번만).
-            const StateTreeActiveState target = copy.target;
-            out = followed;
-            out.target = target.id != 0 ? target : followed.target;
+        // 9.7절: 바깥 요청이 event를 가졌으면 그것 하나를(서술은 다시 보지 않는다 — UE
+        // GetTriggerTransitionEvent), 아니면 대기열의 맞는 event를 차례로 쓴다.
+        const bool onEvent = transition.trigger == StateTreeTransitionTrigger::OnEvent;
+        EventCandidates candidates = onEvent && args.event.Get() == nullptr
+                                         ? QueuedEvents(transition.requiredEvent)
+                                         : EventCandidates::Single(onEvent ? args.event : nullptr);
+        StateTreeSharedEvent event;
+        while (NextEvent(candidates, event)) {
+            if (!TestTransitionConditions(state, transition, event) ||
+                !FollowTransition(transition, event, out)) {
+                continue;
+            }
+
+            if (onEvent && transition.consumeEventOnSelect) {
+                static_cast<void>(data_.events_.Consume(event));
+            }
+
             chosen = transition.priority;
             selected = true;
-        } else {
-            out = copy;
+            break;
         }
     }
 
     --followDepth_;
     return selected;
+}
+
+bool StateTreeExecutionCore::FollowTransition(const StateTreeCompactTransition& transition,
+                                              const StateTreeSharedEvent& event,
+                                              StateTreeSelectionResult& out) noexcept {
+    // 지금 선택을 활성으로 보고 마지막 선택 상태를 소스로 다시 고른다(UE SelectState).
+    SelectArgs args{out.states};
+    args.sourceCount = out.states.Num();
+    args.target = transition.state;
+    args.fallback = transition.fallback;
+    args.reselectedCreatesNew =
+        transition.changeTypeTargetStateRule == StateTreeTransitionChangeTypeRules::ForceChanged;
+    args.event = event;
+    args.activeEvents = Span<const StateTreeSharedEvent>(out.events, out.states.Num());
+    StateTreeSelectionResult followed;
+    const SelectionScratchMark mark = MarkSelectionScratch();
+    if (!SelectState(args, followed)) {
+        return false;
+    }
+
+    if (!KeepDroppedEvents(out, followed)) {
+        RestoreSelectionScratch(mark);
+        return false;
+    }
+
+    // 대상은 바깥 걷기가 정한 것(follow 상태 자신)을 둔다(UE TargetState는 한 번만).
+    if (out.target.id != 0) {
+        followed.target = out.target;
+    }
+
+    out = Move(followed);
+    return true;
 }
 
 } // namespace rocks

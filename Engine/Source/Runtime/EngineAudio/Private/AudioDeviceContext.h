@@ -55,12 +55,12 @@ public:
     AudioDeviceContext* device = nullptr;
 };
 
-class AudioDeviceContext {
+class AudioDeviceContext final : private soundgraph::SoundGraphClipStreamingHost {
     friend class GraphSignalPatcher;
     friend class GraphWaveWriterHost;
 
 public:
-    // 보내기 전 Stop이 없다는 표지다.
+    // 보내기 전 Stop이 없다는 마커다.
     static constexpr uint32 NoPendingStop = NumericLimits<uint32>::Max();
     // 가청 거리 밖이면 만들지 않는 짧은 one-shot의 길이 상한(초)이다(UE
     // au.SoundDistanceOptimizationLength — 3.41.1절).
@@ -76,7 +76,7 @@ public:
     static constexpr float AlwaysPlayConcurrencyOffset = MaxSoundPriority + 1.0f;
     // 스테레오 정규화 배수(UE bApplyNormalizationToStereoSounds ×0.5)다.
     static constexpr float StereoNormalizationGain = 0.5f;
-    // 믹스 표·override·분류 거리 배수 표 용량이다(3.43.6·3.43.7절 — 차면 무시하고 센다).
+    // 믹스 테이블·override·분류 거리 배수 테이블 용량이다(3.43.6·3.43.7절 — 차면 무시하고 센다).
     static constexpr uint32 MaxActiveMixes = 64;
     static constexpr uint32 MaxMixOverrides = 128;
     static constexpr uint32 MaxCategoryDistanceScales = 256;
@@ -85,7 +85,7 @@ public:
     // 여유가 없을 때 정지 fade 중 voice를 끊는 fade(mix frame)다(UE StopNow 대신 짧은 fade — 끊김
     // 방지).
     static constexpr uint32 MinStopFadeFrames = 64;
-    // 동시 발음 그룹 표 용량이다(3.41.2절 — 차면 그 재생은 Failed).
+    // 동시 발음 그룹 테이블 용량이다(3.41.2절 — 차면 그 재생은 Failed).
     static constexpr uint32 MaxActiveConcurrencyGroups = 1024;
     // 이 값 이하인 동시 발음 volume scale은 0으로 본다(UE au.Concurrency.MinVolumeScale).
     static constexpr float MinConcurrencyVolumeScale = 1.0e-3f;
@@ -113,7 +113,7 @@ public:
     AudioDeviceContext& operator=(const AudioDeviceContext&) = delete;
     ~AudioDeviceContext() noexcept;
 
-    // 표를 미리 잡는다(처리 중 할당을 줄인다). maxActiveVoices는 audio.voices.max, reverbQuad는
+    // 테이블을 미리 잡는다(처리 중 할당을 줄인다). maxActiveVoices는 audio.voices.max, reverbQuad는
     // audio.reverb.quad다(3.47.6절).
     Result<void> Initialize(
         uint32 maxActiveVoices,
@@ -200,7 +200,7 @@ private:
         bool IsRamping(uint64 frame) const noexcept;
     };
 
-    // 재생이 속한 동시 발음 그룹 하나다(멤버십은 재생 기록이 쥔다 — 그룹 표는 수만 센다).
+    // 재생이 속한 동시 발음 그룹 하나다(멤버십은 재생 기록이 쥔다 — 그룹 테이블은 수만 센다).
     struct ConcurrencyLink {
         uint32 group = 0;
         // Default 순서의 세대(들어올 때 그룹 수)·Distance/Priority 순서의 자리다.
@@ -212,7 +212,7 @@ private:
         bool fresh = true;
     };
 
-    // 동시 발음 그룹 표의 칸이다.
+    // 동시 발음 그룹 테이블의 칸이다.
     struct ConcurrencyGroupState {
         bool used = false;
         ConcurrencyMode mode = ConcurrencyMode::Group;
@@ -357,11 +357,11 @@ private:
         bool spatialized = false;
         SpatialParams spatial;
         // 공간화(3.55.5절): plugin voice인지(voice를 받을 때 정한다)·Soundfield 재생인지(4채널
-        // 앰비소닉 원본)와, 지난 plugin 게시의 원천 회전(UE LastEmitterWorldRotation)이다.
+        // 앰비소닉 원본)와, 지난 plugin 게시의 소스 회전(UE LastEmitterWorldRotation)이다.
         bool pluginVoice = false;
         bool soundfield = false;
         Quatd lastEmitterRotation = Quatd::Identity();
-        // focus(3.42.5절): 계수와 첫 갱신 표지·마지막 갱신 mix frame, 지금 배수다.
+        // focus(3.42.5절): 계수와 첫 갱신 마커·마지막 갱신 mix frame, 지금 배수다.
         float focusFactor = 1.0f;
         bool focusInitialized = false;
         uint64 focusMixFrame = 0;
@@ -374,6 +374,10 @@ private:
         bool optionUiSound = false;
         bool alwaysPlay = false;
         bool isUiSound = false;
+        // 자막을 보일 재생이다: 거리·음량으로 들리지 않아도 끝내거나 가상화하지 않는다(3.59.3절).
+        bool subtitled = false;
+        // voice 없이 자막 시작을 알렸는지다(재생마다 한 번).
+        bool subtitlesNoted = false;
         float playbackLowPass = MaxAttenuationFilterFrequency;
         float playbackHighPass = 0.0f;
         bool hasOcclusionInterval = false;
@@ -564,7 +568,7 @@ private:
         bool published = false;
     };
 
-    // 체인 재정의 표 칸이다(키마다 — 버스가 아직 없어도 남는다). chain이 null이면 해제다.
+    // 체인 재정의 테이블 칸이다(키마다 — 버스가 아직 없어도 남는다). chain이 null이면 해제다.
     // settled는 바뀐 뒤 모든 버스가 적용했는지다(해제된 칸은 적용된 뒤에만 다른 키가 다시 쓴다).
     struct BusChainOverride {
         uint64 key = 0;
@@ -575,13 +579,13 @@ private:
         bool settled = false;
     };
 
-    // 프리셋 값 갱신 표 칸이다(serial보다 오래된 스냅숏으로 효과를 만들 때 이 값을 쓴다).
+    // 프리셋 값 갱신 테이블 칸이다(serial보다 오래된 스냅숏으로 효과를 만들 때 이 값을 쓴다).
     struct PresetUpdate {
         uint64 serial = 0;
         BusEffectValue value;
     };
 
-    // 버스 표(AudioBuses.cpp — 3.45.8절)의 칸이다. key 0은 빈 칸이다.
+    // 버스 테이블(AudioBuses.cpp — 3.45.8절)의 칸이다. key 0은 빈 칸이다.
     // 출력 버스 세 볼륨(출력·wet·dry)의 모듈레이터 칸이다(3.53.4절).
     static constexpr uint32 BusModulationTargets = 3;
     static constexpr uint32 BusOutputTarget = 0;
@@ -685,7 +689,7 @@ private:
     };
 
     // 신호 버스 칸(3.54.4절): 키·채널·믹서 handle·참조 수(send voice·원본 clip·follower·수동)·수동
-    // 표지.
+    // 마커.
     struct SignalBusEntry {
         uint64 key = 0;
         uint32 channels = 0;
@@ -774,7 +778,7 @@ private:
         Accepted,
         // 그룹이 받지 않았다(Ended(Concurrency)).
         Rejected,
-        // 그룹 표가 찼다(Failed).
+        // 그룹 테이블이 찼다(Failed).
         TableFull
     };
 
@@ -848,7 +852,7 @@ private:
     void ReleaseRecordSignalSends(Record& record) noexcept;
     // 공간화(AudioSpatialControl.cpp — 3.55.5절): voice를 받을 때 plugin voice·Soundfield를 정하고
     // (불가하면 사운드마다 한 번 Warning·계수), plugin 공간 파라미터를 만들고, Soundfield decode
-    // 회전(청자 × 원천)을 낸다.
+    // 회전(청자 × 소스)을 낸다.
     void DecideSpatialization(Record& record) noexcept;
     audio::AudioSpatialParams SpatialParamsFor(Record& record) noexcept;
     Quat SoundfieldRotationFor(const Record& record) const noexcept;
@@ -1001,7 +1005,15 @@ private:
     HoldGraphValue(Record& record,
                    const SharedPtr<const soundgraph::SoundGraphParameterValue>& holder) noexcept;
     void ReleaseGraphValueHolds(uint32 clip) noexcept;
-    // 상주 압축 clip의 디코더를 인스턴스에 준비한다(3.57.34절 — 실패는
+    // SoundGraphClipStreamingHost(3.60.4a절): sidecar clip의 청크를 캐시에서 받는다.
+    Result<UniquePtr<audio::AudioChunkSource>>
+    OpenClipChunks(Allocator& allocator,
+                   const SharedPtr<const SoundStreamData>& data) noexcept override;
+    audio::AudioStreamService* ClipStreamService() noexcept override;
+    soundgraph::SoundGraphClipStreamCounters& ClipStreamCounters() noexcept override;
+    // 스트림 재생 실패가 늘었으면 Warning을 남긴다(AudioRT는 로그를 쓰지 않는다).
+    void ReportGraphStreamFailures() noexcept;
+    // 압축 clip의 디코더를 인스턴스에 준비한다(3.57.34절 — 실패는
     // Warning·graphClipUnsupported). value는 Clip·Clip 배열 값이다(그 밖 타입은 아무것도 하지
     // 않는다).
     void PrepareGraphClips(soundgraph::SoundGraphInstance& instance,
@@ -1022,8 +1034,9 @@ private:
     void FillGraphWatches(ControlBatch& batch) noexcept;
     // Debug Log 링을 비워 로그로 쓴다(3.57.44절 f7a2 — 묶음마다·clip 칸을 놓기 직전).
     void DrainGraphLogs(ClipEntry& entry) noexcept;
-    // SoundGraph 모듈레이터(3.57.44절 f7c — AudioSoundGraph.cpp): 재생 스냅숏의 표로 칸을 만들고
-    // ModulationSystem 칸을 잡는다(표가 없으면 null), 잡은 칸을 놓는다, 묶음마다 값을 쓴다.
+    // SoundGraph 모듈레이터(3.57.44절 f7c — AudioSoundGraph.cpp): 재생 스냅숏의 테이블로 칸을
+    // 만들고 ModulationSystem 칸을 잡는다(테이블이 없으면 null), 잡은 칸을 놓는다, 묶음마다 값을
+    // 쓴다.
     Result<SharedPtr<soundgraph::SoundGraphModulation>>
     AcquireGraphModulation(const SoundPlayable& playable,
                            uint32 (&entries)[soundgraph::MaxSoundGraphModulators],
@@ -1031,11 +1044,11 @@ private:
     void ReleaseGraphModulators(const uint32* entries, uint32 count) noexcept;
     void UpdateGraphModulation() noexcept;
     // SoundGraph 신호 버스 patch(3.57.44절 f7d — AudioGraphSignalBuses.cpp): 장치 고리를 만든다,
-    // 떼어 낸다(종료), 재생 스냅숏의 버스 표로 patcher를 만든다(표가 없으면 null), 버스 칸 참조·링·
-    // 믹서 patch를 잡는다, 놓는다(링은 믹서가 알린 frame 뒤 놓는 목록), 묶음마다 놓을 링을 놓는다,
-    // 계수를 채운다.
-    // 그래프 BeatClock 노드가 읽는 장치 시계 표에 스케줄러 시계를 낸다(3.57.44절 f7e — 박자 묶음
-    // 앞 명령 적용 뒤와 묶음 끝).
+    // 떼어 낸다(종료), 재생 스냅숏의 버스 테이블로 patcher를 만든다(테이블이 없으면 null), 버스 칸
+    // 참조·링·믹서 patch를 잡는다, 놓는다(링은 믹서가 알린 frame 뒤 놓는 목록), 묶음마다 놓을 링을
+    // 놓는다, 계수를 채운다.
+    // 그래프 BeatClock 노드가 읽는 장치 시계 테이블에 스케줄러 시계를 낸다(3.57.44절 f7e — 박자
+    // 묶음 앞 명령 적용 뒤와 묶음 끝).
     void PublishGraphBeatClocks() noexcept;
     Result<void> InitializeGraphPatches() noexcept;
     void DetachGraphPatches() noexcept;
@@ -1070,7 +1083,7 @@ private:
     static void EnsureBaseChain(BusEffectState& state) noexcept;
     static bool SameEffectRow(const BusEffectSlot& slot, const BusEffectValue& value) noexcept;
     uint32 AutoDisableFramesFor(float seconds) const noexcept;
-    // 값 원천(snapshot serial)보다 새 프리셋 갱신이 있으면 그 값이다.
+    // 값 소스(snapshot serial)보다 새 프리셋 갱신이 있으면 그 값이다.
     const BusEffectValue& EffectValueFor(const BusEffectValue& value, uint64 serial) const noexcept;
     // 장치 값(리버브 quad CVar)을 덮은 효과 값이다.
     audio::AudioEffectParams EffectParamsOf(const BusEffectValue& value) const noexcept;
@@ -1187,6 +1200,9 @@ private:
     void ReleaseClipUser(uint32 clip) noexcept;
     void RequestStop(Record& record, uint32 fadeFrames, PlaybackEndReason reason) noexcept;
     bool TrySubmitPlay(uint32 slot) noexcept;
+    // voice를 받지 못한 재생의 자막을 띄우라고 알린다(3.59.3절 — 시작했거나 일시정지면 아무 일도
+    // 하지 않는다).
+    void NoteSubtitles(uint32 slot, ControlBatch& batch) noexcept;
     static void Emit(ControlBatch& batch, PlaybackHandle handle, PlaybackEventKind kind,
                      PlaybackEndReason reason, uint64 mixFrame) noexcept;
 
@@ -1196,7 +1212,11 @@ private:
     audio::AudioStreamService* streams_ = nullptr;
     const audio::AudioDecoderTable* decoders_ = nullptr;
     SharedPtr<AudioChunkCache> chunkCache_;
-    // 그래프 Send·Receive 채널 표다(3.57.44절 f7b — 인스턴스도 쥐어 표가 인스턴스보다 오래 산다).
+    // 그래프 Clip Player의 스트림 재생 누계(AudioRT가 더한다)와 마지막으로 알린 실패 수다.
+    soundgraph::SoundGraphClipStreamCounters graphStreamCounters_;
+    uint64 reportedGraphStreamFailures_ = 0;
+    // 그래프 Send·Receive 채널 테이블이다(3.57.44절 f7b — 인스턴스도 쥐어 테이블이 인스턴스보다
+    // 오래 산다).
     SharedPtr<GraphTransmitTable> graphTransmit_;
     uint32 maxActiveVoices_ = 0;
     // 지금 실효 상한이다(묶음의 voiceLimit — maxActiveVoices_ 이하, 3.50.9절).
@@ -1267,7 +1287,7 @@ private:
     Array<SignalFollowerEntry> signalFollowers_;
     uint64 signalBusDropped_ = 0;
     uint64 signalBusChannelMismatches_ = 0;
-    // 그래프 신호 버스 링 장부(3.57.44절 f7d): 링·믹서 patch·버스 칸 참조, 산 표지, 놓은 링을
+    // 그래프 신호 버스 링 장부(3.57.44절 f7d): 링·믹서 patch·버스 칸 참조, 산 마커, 놓은 링을
     // 놓아도 되는 완료 mix frame이다. 놓은 링의 계수는 누계로 옮기고, patch를 못 잡은 수도 센다.
     struct GraphPatchEntry {
         UniquePtr<audio::AudioSignalPatchRing> ring;
@@ -1278,11 +1298,11 @@ private:
     };
 
     SharedPtr<GraphSignalHub> graphSignalHub_;
-    // 그래프 BeatClock 노드가 읽는 장치 시계 표다(3.57.44절 f7e — 인스턴스도 쥔다).
+    // 그래프 BeatClock 노드가 읽는 장치 시계 테이블이다(3.57.44절 f7e — 인스턴스도 쥔다).
     SharedPtr<soundgraph::SoundGraphBeatClocks> graphBeatClocks_;
     Array<GraphPatchEntry> graphPatches_;
     // 그래프 Wave Writer 장부(3.57.44절 f7f): 칸마다 표본 링·사건 링(link)·파일·채널·rate·꺼낸
-    // frame 누계·놓은 표지·실패 Warning 표지다. prefix 번호 캐시(대문자 무시)·저장 폴더·꺼낼 때
+    // frame 누계·놓은 마커·실패 Warning 마커다. prefix 번호 캐시(대문자 무시)·저장 폴더·꺼낼 때
     // 쓰는 scratch·계수가 뒤따른다.
     struct GraphWaveEntry {
         UniquePtr<audio::AudioSignalPatchRing> ring;
@@ -1321,7 +1341,7 @@ private:
     uint64 graphBusDroppedRetired_ = 0;
     uint64 graphPatchRejected_ = 0;
     // 공간화(3.55.5절): voice 색인마다 plugin 설정 참조(믹서 voice를 놓을 때까지), plugin을 쓰지
-    // 못한 재생 수·4채널이 아닌 앰비소닉 표지 수(누계), 한 번 Warning한 사운드 고리다.
+    // 못한 재생 수·4채널이 아닌 앰비소닉 마커 수(누계), 한 번 Warning한 사운드 고리다.
     Array<SpatializerSettingsRef> voiceSpatializerSettings_;
     uint64 spatializerFallbacks_ = 0;
     uint64 ambisonicsIgnored_ = 0;
@@ -1371,7 +1391,7 @@ private:
     bool focusInitializeOnFirstUpdate_ = true;
     OcclusionSettings occlusion_;
     UserVolumeSettings userVolume_;
-    // 믹스 표(MaxActiveMixes)·override(MaxMixOverrides)·이번 묶음 조정·분류 거리 배수·사슬
+    // 믹스 테이블(MaxActiveMixes)·override(MaxMixOverrides)·이번 묶음 조정·분류 거리 배수·사슬
     // 캐시·passive 집합이다(3.43절 — 모두 미리 잡는다).
     Array<MixState> mixes_;
     Array<MixOverride> overrides_;
@@ -1383,7 +1403,7 @@ private:
     bool mixesChanging_ = false;
     // 차폐 요청 순회 시작 slot이다(요청 칸이 찰 때 뒤 slot이 늘 밀리지 않게 묶음마다 이어 간다).
     uint32 occlusionCursor_ = 0;
-    // 버스(3.45.8절): 표(믹서 칸 수 − 1), voice별 참조, 실행 배수, 칸 부족을 알린 키, plan 게시
+    // 버스(3.45.8절): 테이블(믹서 칸 수 − 1), voice별 참조, 실행 배수, 칸 부족을 알린 키, plan 게시
     // scratch, Master·BaseDefault 설정과 Master 키, 다시 게시할지, Master에 낸 값이다.
     Array<BusEntry> busEntries_;
     Array<VoiceBusRefs> voiceBusRefs_;
@@ -1397,8 +1417,9 @@ private:
     bool busPlanDirty_ = false;
     bool masterBusSentValid_ = false;
     audio::AudioBusParams masterBusSent_;
-    // 버스 효과(3.47.6절): Master 효과 상태, 다시 맞출 것이 있는지, 재정의 표·순번, 프리셋 갱신 표,
-    // 놓기 대기 효과, 순환 검사 scratch, 리버브 quad(CVar), 잡은 효과 수, 처음 한 번 알림 표지다.
+    // 버스 효과(3.47.6절): Master 효과 상태, 다시 맞출 것이 있는지, 재정의 테이블·순번, 프리셋 갱신
+    // 테이블, 놓기 대기 효과, 순환 검사 scratch, 리버브 quad(CVar), 잡은 효과 수, 처음 한 번 알림
+    // 마커다.
     BusEffectState masterEffects_;
     bool masterEffectsDirty_ = false;
     bool effectsSyncNeeded_ = false;
@@ -1456,8 +1477,8 @@ private:
     uint64 reverbLateDeadline_ = 0;
     bool reverbActive_ = false;
     bool reverbMultichannel_ = true;
-    // 리버브 영역(3.48.5절): 표(질의 순서로 정렬), 켠 리버브 최상위·기본 리버브 입력, 장치 영역과
-    // 그 값(효과 교체)이다.
+    // 리버브 영역(3.48.5절): 테이블(질의 순서로 정렬), 켠 리버브 최상위·기본 리버브 입력, 장치
+    // 영역과 그 값(효과 교체)이다.
     Array<ControlReverbZone> reverbZones_;
     bool reverbHasActivated_ = false;
     ReverbSettingsValue reverbActivated_;

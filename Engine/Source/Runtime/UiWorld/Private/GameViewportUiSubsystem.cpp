@@ -7,6 +7,7 @@
 #include <Gameplay/GameInstance.h>
 #include <UiCore/UiClock.h>
 #include <UiCore/UiClockSource.h>
+#include <UiFramework/Text/TextShaper.h>
 #include <World/World.h>
 
 #include <UiWidget/Core/UserWidget.generated.h>
@@ -141,6 +142,7 @@ Result<void> GameViewportUiSubsystem::Initialize(Engine& engine) noexcept {
 
 void GameViewportUiSubsystem::Deinitialize(Engine&) noexcept {
     Detach();
+    textShaper_.Reset();
     state_.Reset();
     engine_ = nullptr;
 }
@@ -218,6 +220,10 @@ GameViewportUi* GameViewportUiSubsystem::Viewport() const noexcept {
     return viewport_;
 }
 
+ObjectRegistry* GameViewportUiSubsystem::Objects() const noexcept {
+    return engine_ != nullptr ? &engine_->Objects() : nullptr;
+}
+
 void GameViewportUiSubsystem::SetInputAssets(AssetManager* assets) noexcept {
     inputAssets_ = assets;
 }
@@ -228,6 +234,14 @@ void GameViewportUiSubsystem::SetViewModelCollection(ObjectHandle collection) no
 
 ObjectHandle GameViewportUiSubsystem::ViewModelCollection() const noexcept {
     return viewModelCollection_;
+}
+
+void GameViewportUiSubsystem::SetTextShaper(SharedPtr<ui::TextShaper> shaper) noexcept {
+    textShaper_ = Move(shaper);
+}
+
+const SharedPtr<ui::TextShaper>& GameViewportUiSubsystem::TextShaper() const noexcept {
+    return textShaper_;
 }
 
 void GameViewportUiSubsystem::SetClockInstance(GameInstance* instance) noexcept {

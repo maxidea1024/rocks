@@ -1,6 +1,6 @@
 ## 33. 창 호스트(UiWindowHost — 19장 후속)
 
-- 상태: 개정 16(2026-12-18 — 그리기 앞 갱신 hook `SetPreDrawUpdate` 33.22절, Rocks Strata 37장 ST9b1 STD199). 개정 15(2026-12-17 — 33.21절 구현(ME1b1)과 공장 밖 소유물 수명 4). 개정 14(2026-12-17 — 독 영역 탭 줄 숨김 33.20절·창별 주 메뉴 33.21절, Rocks Strata MaterialEditor 5.3·5.7절 ME1a·ME1b). 개정 13(2026-12-12 — 모달 프레임 갱신 hook `SetModalFrameUpdate`·갱신 중인 모달 건너뜀 33.17절 3, Rocks Strata ST5f 리뷰). 개정 12(2026-12-12 — 33.19절 1: 같은 자리 합류는 지금도 그 자리에 있는 탭만, UI 세션 지적). 개정 11(2026-12-12 — 독 영역 닫힌 자리·새 창 열기 33.19절, Rocks Strata 20.12절 L4). 개정 10(2026-12-10 — 소멸 중인 창은 창 목록에 없음 33.18절 3, Rocks Strata ST5f6). 개정 9(2026-12-10 — 창 목록 33.18절, Rocks Strata ST5f5). 개정 8(2026-12-10 — 막는 작업의 모달 프레임 33.17절, Rocks Strata ST5f4). 개정 7(2026-12-10 — 프레임 갱신 hook 33.16절, Rocks Strata ST5f3). 개정 6(2026-12-09 — 주 창 제목 바꾸기·닫기 guard 33.15절, Rocks Strata ST9a2a). 개정 5(2026-12-08 — CJK 대체 글꼴 33.14절). 개정 4(2026-12-04 — WH1·WH2 구현 33.12절, http-web-image 병합 33.13절). 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
+- 상태: 개정 17(2026-12-22 — 사람 없는 실행의 창 숨김 `SetWindowsHidden` 33.23절, Rocks Strata STD300). 개정 16(2026-12-18 — 그리기 앞 갱신 hook `SetPreDrawUpdate` 33.22절, Rocks Strata 37장 ST9b1 STD199). 개정 15(2026-12-17 — 33.21절 구현(ME1b1)과 공장 밖 소유물 수명 4). 개정 14(2026-12-17 — 독 영역 탭 줄 숨김 33.20절·창별 주 메뉴 33.21절, Rocks Strata MaterialEditor 5.3·5.7절 ME1a·ME1b). 개정 13(2026-12-12 — 모달 프레임 갱신 hook `SetModalFrameUpdate`·갱신 중인 모달 건너뜀 33.17절 3, Rocks Strata ST5f 리뷰). 개정 12(2026-12-12 — 33.19절 1: 같은 자리 합류는 지금도 그 자리에 있는 탭만, UI 세션 지적). 개정 11(2026-12-12 — 독 영역 닫힌 자리·새 창 열기 33.19절, Rocks Strata 20.12절 L4). 개정 10(2026-12-10 — 소멸 중인 창은 창 목록에 없음 33.18절 3, Rocks Strata ST5f6). 개정 9(2026-12-10 — 창 목록 33.18절, Rocks Strata ST5f5). 개정 8(2026-12-10 — 막는 작업의 모달 프레임 33.17절, Rocks Strata ST5f4). 개정 7(2026-12-10 — 프레임 갱신 hook 33.16절, Rocks Strata ST5f3). 개정 6(2026-12-09 — 주 창 제목 바꾸기·닫기 guard 33.15절, Rocks Strata ST9a2a). 개정 5(2026-12-08 — CJK 대체 글꼴 33.14절). 개정 4(2026-12-04 — WH1·WH2 구현 33.12절, http-web-image 병합 33.13절). 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
 - 목표: `ui::Application`을 PlatformWindow 창에 붙이는 일(입력 전달, 텍스트 입력·커서·화면 색·링크·클립보드 서비스, 창 영역 지도, DPI, 여러 창 프레임 루프, UI 렌더 제출)을 한 모듈로 모은다. 지금 이 일은 UiDemo 데모 코드(`Demo*`·`DockWindows`)에만 있다(19장 "서비스 구현은 창 호스트가 한다 — UiDemo `DemoTextInput`"). Strata·Rocks Lens·게임(채팅 입력·IME)이 같은 것을 쓰므로 복사하지 않고 모듈로 뺀다.
 - 범위 밖: 게임 viewport 쪽 화면 layer(UiWorld), Widget 층 화면 스택(UiScreens), 장면 렌더(Strata EditorViewport — RocksStrata ST9b), 접근성 브리지(Element `AccessibleNode`·`AccessibleState` → OS UIA·NSAccessibility — PW8, 창 호스트 후속 단계), 창을 넘는 일반 끌어 놓기(33.5절 확장 지점).
 
@@ -240,3 +240,13 @@ Rocks Strata 레벨 viewport(RocksStrata 37장 STD199 — ST9b1)는 장면을 UI
    - 잡은 대상은 집합보다 오래 산다. 비우면 부르지 않는다. 그리기 목록이 비어도(그린 창이 없어도) 부른다. 장면을 낼지는 hook이 정한다.
    - UE는 `FSlateApplication::Tick` 앞 `FEngineLoop::Tick`이 viewport를 그리고(`UEditorEngine::Tick` → `FViewport::Draw`), 그다음 Slate가 그린다. Slate 배치 크기는 앞 프레임 것이다. Rocks는 같은 프레임 배치 크기를 쓰려고 그리기 앞에 둔다.
 2. **시험**(EngineTests `UiWindowHost_*`): OS 파일 끌기 시험에서 `Step`은 프레임 갱신 뒤 그리기 앞 갱신을 한 번 부르고(순서 — 그리기 앞 갱신이 볼 때 프레임 갱신 수가 같다), 바로 그리기도 그리기 앞 갱신을 부른다(프레임 갱신은 부르지 않는다). 모달 시험에서 `PumpModalFrame`은 그리기 앞 갱신을 부르지 않는다.
+
+### 33.23 창 숨김(사람 없는 실행)
+
+`UiWindowSet::SetWindowsHidden(true)`는 self-test·캡처 실행이 창을 화면에 띄우지 않게 한다(Rocks Strata 16.6절).
+
+1. 켜면 모달 창을 숨긴 채 만들고(`WindowDesc::visible = false`), 모달을 보이거나 owner·다음 모달을 앞으로 가져오는 `ShowAndActivate`를 부르지 않는다. 그 전에는 모달이 화면에 떴고, 닫을 때 숨긴 주 창까지 드러났다.
+2. 배치·그리기·캡처·입력 막기·닫기 흐름은 그대로다. 이미 보이는 창은 숨기지 않는다 — 창을 더하기 전에 부른다.
+3. 창을 직접 만드는 쪽도 숨긴 채 만든다. `DockWindowController`는 `AreWindowsHidden()`을 보고 새 창을 숨긴 채 만들며, `RevealTab`에서 앞으로 가져오지 않고, 창 밖으로 끄는 탭의 미리보기 창(`platform::DragImage`)도 만들지 않는다. Strata의 에셋 창과 Projects 창은 셸이 같은 값을 생성 인자로 넘긴다.
+4. 시스템 모달(`PostSystemModal` — OS 파일 대화상자)은 답할 사람이 없어 끝나지 않으므로 Error 로그와 함께 `Unsupported`로 거절한다.
+5. 시험(EngineTests): `UiWindowHost_HiddenWindowSetNeverShowsModalOrOwner` — 크기를 정한 모달과 내용에 맞춘 모달을 열고 닫거나 막힌 owner를 눌러도 어느 창도 활성화하지 않고, 시스템 모달은 거절하며, 입력 막기는 그대로다.

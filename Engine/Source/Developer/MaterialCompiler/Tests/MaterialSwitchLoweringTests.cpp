@@ -354,6 +354,44 @@ TEST(MaterialSwitch_RuntimeAndPlatformGated) {
         REQUIRE(Translate(fixture, Traits(), out, bake));
         CHECK(IsFloat(EntryValue(out, IrEntry::Surface, "AmbientOcclusion"), 0.3f));
     }
+
+    {
+        // GI 스위치: 조명 굽기 컴파일러는 StaticIndirect다(UE FLightmassMaterialCompiler::GIReplace
+        // — Docs/Design/Ignis 14.9.1절). 실행 중 대상은 GlobalIlluminationPass 조건 값이다.
+        GraphFixture fixture(env);
+        const Guid select = fixture.Add("Material.GlobalIlluminationPassSwitch");
+        fixture.Connect(AddConstant(fixture, 0.1f), "Result", select, "Default");
+        fixture.Connect(AddConstant(fixture, 0.3f), "Result", select, "StaticIndirect");
+        fixture.Connect(AddConstant(fixture, 0.5f), "Result", select, "DynamicIndirect");
+        fixture.Connect(select, "Result", OutputNodeId, "AmbientOcclusion");
+        MaterialTranslationTarget bake;
+        bake.lightBake = true;
+        MaterialTranslation baked(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), baked, bake));
+        CHECK(baked.succeeded);
+        CHECK(IsFloat(EntryValue(baked, IrEntry::Surface, "AmbientOcclusion"), 0.3f));
+        CHECK((SwitchConsulted(baked) & ToMask(MaterialTargetField::LightBake)) != 0);
+
+        MaterialTranslation realtime(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), realtime));
+        CHECK(realtime.succeeded);
+        CHECK(!IsFloat(EntryValue(realtime, IrEntry::Surface, "AmbientOcclusion"), 0.3f));
+    }
+
+    {
+        // StaticIndirect가 없으면 조명 굽기도 Default다.
+        GraphFixture fixture(env);
+        const Guid select = fixture.Add("Material.GlobalIlluminationPassSwitch");
+        fixture.Connect(AddConstant(fixture, 0.1f), "Result", select, "Default");
+        fixture.Connect(AddConstant(fixture, 0.5f), "Result", select, "DynamicIndirect");
+        fixture.Connect(select, "Result", OutputNodeId, "AmbientOcclusion");
+        MaterialTranslationTarget bake;
+        bake.lightBake = true;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out, bake));
+        CHECK(out.succeeded);
+        CHECK(IsFloat(EntryValue(out, IrEntry::Surface, "AmbientOcclusion"), 0.1f));
+    }
 }
 
 // 늦은 가지의 순환도 V2 하나다(가지 계획이 번역 중인 스위치에 닿는다).

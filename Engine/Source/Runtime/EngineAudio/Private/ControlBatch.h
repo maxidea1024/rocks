@@ -129,6 +129,8 @@ struct ControlCommand {
     bool isUiSound = false;
     // Play: 재생별 일시정지로 연다(PlayOptions::startPaused). SetPlaybackPaused: 새 값(3.58.2절).
     bool paused = false;
+    // Play: 자막을 보일 재생이다(들리지 않아도 유지한다 — 3.59.3절).
+    bool subtitled = false;
     // 리버브 send를 켤지(재생 옵션 OR 사운드 — 분류 reverb와 OR, 3.48.3절)다.
     bool reverb = false;
     float lowPassFrequency = MaxAttenuationFilterFrequency;
@@ -313,9 +315,9 @@ struct ControlBatch {
     explicit ControlBatch(Allocator& allocator) noexcept
         : scenes(allocator), emitters(allocator), commands(allocator), busModifiers(allocator),
           zoneUpdates(allocator), busMeters(allocator), events(allocator),
-          occlusionRequests(allocator), beatCommands(allocator), beatEvents(allocator),
-          modulationCommands(allocator), modulationValues(allocator), modulationNames(allocator),
-          modulationMixEnded(allocator), graphWatches(allocator) {
+          subtitleStarts(allocator), occlusionRequests(allocator), beatCommands(allocator),
+          beatEvents(allocator), modulationCommands(allocator), modulationValues(allocator),
+          modulationNames(allocator), modulationMixEnded(allocator), graphWatches(allocator) {
     }
 
     // 게임 → 제어. 스냅숏(scenes·emitters)을 명령보다 먼저 적용한다(같은 프레임에 등록하고 재생한
@@ -363,6 +365,9 @@ struct ControlBatch {
     ErrorCode captureError = ErrorCode::None;
     // 제어 → 게임.
     Array<PlaybackEvent> events;
+    // voice를 받지 못해 소리 없이 진행하는 재생 가운데 자막을 띄울 것이다(재생마다 한 번 —
+    // 3.59.3절).
+    Array<PlaybackHandle> subtitleStarts;
     // 차폐 질의 요청이다(용량은 미리 잡고 넘치면 다음 묶음에 다시 낸다).
     Array<OcclusionRequest> occlusionRequests;
     AudioControlStats stats;
@@ -406,6 +411,7 @@ struct ControlBatch {
         modulationNames.Clear();
         modulationMixEnded.Clear();
         graphWatches.Clear();
+        subtitleStarts.Clear();
     }
 };
 

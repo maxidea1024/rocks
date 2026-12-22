@@ -166,6 +166,12 @@ internal static class InputValidation
                 throw new ArgumentException($"Module {module.Name}: RuntimeTypeInformation is only for a third-party module (ThirdParty.json rtti).");
             }
 
+            // C++ 예외도 같다(ThirdParty.json exceptions — Docs/Design/Ignis 14.10.2절).
+            if (module.Exceptions && !module.ThirdParty)
+            {
+                throw new ArgumentException($"Module {module.Name}: Exceptions is only for a third-party module (ThirdParty.json exceptions).");
+            }
+
             bool posix = request.Toolchain.Platform != NativePlatform.Windows;
             GeneratedSources.Validate(module);
             ValidateReflectionSources(module);

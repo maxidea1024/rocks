@@ -93,7 +93,7 @@ UE 5.8 `StateTreeModule`과 `GameplayStateTreeModule`의 런타임 몫이다. �
 - template 만들기:
   - 에셋을 Borrow한 동안만 만든다.
   - 33장 공유 값으로 에셋마다 하나를 나눠 쓴다. template끼리는 서로 쥐지 않는다(연결 에셋 순환이 `SharedPtr` 순환이 되지 않게).
-  - 연결 에셋(LinkedAsset 상태의 기본 에셋, override `StateTreeReferenceOverrides`, RunParallelStateTree·`BtTaskRunDynamicStateTree`의 에셋)은 behavior tree 정적 하위 트리(AID13)와 달리 실행 중 바뀐다. 그래서 묶음에 번호로 담지 않는다. 쓰는 쪽(컴포넌트)이 에셋 로드 때 쓸 수 있는 에셋의 template을 모아 instance data의 template 테이블(에셋 id → `SharedPtr<template>`)에 넣고, LinkedAsset frame을 올릴 때 override를 먼저 적용한 에셋 id로 테이블에서 찾는다. 테이블에 없으면 그 frame 선택이 실패한다(Error 한 번 — 로드되지 않은 에셋). 재귀는 `MaxExecutionFrames`가 막는다.
+  - 연결 에셋(LinkedAsset 상태의 기본 에셋, override `StateTreeReferenceOverrides`, RunParallelStateTree·`BtTaskRunDynamicStateTree`의 에셋)은 behavior tree 정적 하위 트리(AID13)와 달리 실행 중 바뀐다. 그래서 묶음에 번호로 담지 않는다. 쓰는 쪽(컴포넌트)이 에셋 로드 때 쓸 수 있는 에셋의 template을 모아 instance data의 template 테이블(에셋 id → `SharedPtr<template>`)에 넣고, LinkedAsset frame을 올릴 때 override를 먼저 적용한 에셋 id로 테이블에서 찾는다. 테이블에 없으면 그 frame 선택이 실패한다(Error 한 번 — 로드되지 않은 에셋). 같은 에셋을 경로에서 두 번 부르지 않고(SRD87), 깊이는 frame 상한이 막는다. 세부는 10.10절이다.
 - instance data(활성 상태·노드 instance·event·지연 전환)는 쓰는 template들을 `SharedPtr`로 쥐고 컴포넌트가 가진다.
 
 ### 1.4 실행 모양 요약
@@ -121,7 +121,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
   - `Stop`은 남은 상태를 나가게 하고 전역 task·evaluator를 멈춘다.
 - **선택**(`:6600`):
   - 상태의 enabled 여부, 필요한 event, enter condition을 본 뒤 선택 방식에 따라 자식으로 내려간다.
-  - Linked·LinkedAsset 상태는 새 frame을 올린다(최대 8).
+  - Linked·LinkedAsset 상태는 새 frame을 올린다(최대 8, 이은 경로는 상태 32개까지 — 10.9절).
   - utility 선택은 consideration 점수 × 가중치로 고른다.
 
 ### 1.5 이름 대응
@@ -158,7 +158,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 | SR1 | `StateTree` 모듈 골격과 실행 핵심:<br>에셋·상태·전환·노드 기반(condition 식 — 연산자·들여쓰기·평가 방식 포함), 컴파일(계층·task·enter condition·전환 condition·전환 켜기 — binding 없이, 결정적), instance data, Start(시작 인자 중 태그 시작 상태 — `RandomSeed`는 SR3, SRD35)·Tick·나눠 부르는 Tick·Stop, 판정 반복 5;<br>선택(None·TryEnterState·TrySelectChildrenInOrder·TryFollowTransitions);<br>전환(완료·성공·실패·tick 전환, 대상 종류 전부, 우선순위);<br>task 완료 방식, evaluator·전역 task, 상태 변화 Changed·Sustained, `RequestTransition`·`FinishTask`.<br>세부 착수 때 다시 나눈다 | — |
 | SR2 | 데이터 연결: 문맥 data·스키마, 외부 data·linker, property binding(복사 묶음·출력 binding·형 변환 규칙), 전역·상태 매개변수, property ref | SR0b(묶음 저장), SR1 |
 | SR3 | event(대기열·소비·필요 event·OnEvent 전환·payload binding), delegate(dispatcher·listener·OnDelegate 전환), 전환 지연과 시작 인자 `RandomSeed`(실행 난수 stream — SRD35), 약한 실행 문맥, 일정 tick(잠들기) | SR2 |
-| SR4 | 연결 하위 트리(Linked·Subtree)·연결 에셋(LinkedAsset)과 frame, 연결 에셋 override, utility·무작위 선택(consideration), property function, consideration·property function의 평가 범위 data(condition 평가 범위는 SR1b)·실행 runtime data, 상태 선택 규칙(fallback NextSelectableSibling은 SR1b) | SR3 |
+| SR4 | 연결 하위 트리(Linked·Subtree)·연결 에셋(LinkedAsset)과 frame, 연결 에셋 override, utility·무작위 선택(consideration), property function, consideration·property function의 평가 범위 data(condition 평가 범위는 SR1b)·실행 runtime data, 상태 선택 규칙(fallback NextSelectableSibling은 SR1b). SR4a–SR4e로 나눈다(10.1절) | SR3 |
 | SR5 | 표준 노드(1.1절 목록 중 World가 필요 없는 것) | SR4 |
 | SR6 | `GameplayStateTree`: `StateTreeComponent`(BrainComponent·gameplay task owner·override·event·일정 tick)·스키마 둘·AI 컴포넌트, AI task(MoveTo·RunEnvQuery)·AI condition, behavior tree task 둘, World 객체를 쓰는 표준 노드, 에셋 로드(33장)·패키지 왕복. DebugText task(UE `DrawDebugString`)는 화면 글자가 필요해 CR23(렌더 RS13)을 기다린다 — 그 전에는 들이지 않는다 | SR5, AI8 |
 | SR7 | 스크립트 노드(Sparks — UE `UStateTreeTaskBlueprintBase`·`ConditionBlueprintBase`·`EvaluatorBlueprintBase`·`ConsiderationBlueprintBase`)와 UObject instance data. **함수 리플렉션 FR3을 기다린다**(AI7과 같은 선행 — Sparks 연동 EI10) | SR6, EI10 |
@@ -166,7 +166,8 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 - 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push다. 세부는 그 단계 장에 쓴다(SR0 = 2장).
 - SR1은 UE 실행기 몫이 커서 SR1a(에셋·컴파일·instance data 배치 — 3장)·SR1b(실행기 핵심)·SR1c(시작 인자·나눠 부르는 Tick·요청 API)로 나눈다(SRD16).
-- SR2는 SR2a(스키마·문맥·외부 data — 6장)·SR2b(property binding — 7장)·SR2c(매개변수·property ref — 8장)로 나눈다(SRD41). SR2b는 다시 SR2b1(Core 값 자리·용도 플래그)·SR2b2(편집 데이터·컴파일)·SR2b3(실행 복사)로 나눈다(SRD47).
+- SR2는 SR2a(스키마·문맥·외부 data — 6장)·SR2b(property binding — 7장)·SR2c(매개변수·property ref — 8장)로 나눈다(SRD41). SR2b는 다시 SR2b1(Core 값 자리·용도 플래그)·SR2b2(편집 데이터·컴파일)·SR2b3(실행 복사)로 나눈다(SRD47). SR2c는 SR2c1(Core 묶음 멤버의 값 자리)·SR2c2(전역·상태 매개변수)·SR2c3(property ref)로 나눈다(8.1절).
+- SR3은 SR3a(event)·SR3b(전환 지연과 실행 난수)·SR3c(delegate)·SR3d(약한 실행 문맥·일정 tick)로 나눈다(9.1절).
 
 ### 1.7 결정
 
@@ -185,6 +186,28 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 42(2026-12-22): SR4c2 리뷰 반영(8.7절) — 돌아오는 매개변수 ref는 Error와 `NotReady`, ref를 담은 struct의 override는 Warning 뒤 Subtree의 값, 시험 목록 보강(8.8·10.9절).
+- 개정 41(2026-12-22): SR4d LinkedAsset 상태 설계(10.10절, SRD86–SRD90) — 에셋마다의 실행 tree, 넣어 둔 template 표, 고르는 동안의 전역 시작·정리, 전역 완료 전파, 외부 data 자리. SR4d1a(실행 tree로 정리)·SR4d1b(연결 에셋)·SR4d2(override)로 나눈다.
+- 개정 40(2026-12-22): SR4c2b 세부 확정(8.7절) — ref는 매개변수 묶음에만 두고 실행 runtime data에는 두지 않음, 시험 목록.
+- 개정 39(2026-12-22): SR4c2b 매개변수에 든 property ref 설계 — `StateTreeParameterRef`와 간접 참조(8.7절, SRD85).
+- 개정 38(2026-12-22): SR4c2를 SR4c2a(매개변수)와 SR4c2b(매개변수에 든 property ref)로 나누고 SR4c2a 세부 확정(10.9절) — 빈 Subtree 자리, 쓰지 않는 값, 들어가기·나가기 복사의 자리. SR4c1 리뷰 반영 — 새 frame의 utility 점수가 옛 frame의 매개변수·event를 읽지 않음, 순환 오류를 먼저 보고 무시된 자식 아래까지 찾음.
+- 개정 37(2026-12-22): SR4c1 구현 — 활성 경로와 frame 경계, 연결 풀기, 완료 전파(10.9절). `NextState`가 Subtree 형제를 건너뛰지 않음과 Subtree 전환 Warning 문구를 UE에 맞게 정정. `StateTreeScheduledTick::Sleep`을 `Sleeping`으로 개명(9.13절 — 정책 검사가 OS `Sleep` 호출로 본다). 3–7장 반영.
+- 개정 36(2026-12-22): SR4c 여러 frame·Subtree·Linked 상태 설계(10.9절, SRD81–SRD84) — 활성 경로 하나와 frame 경계, 선택·완료 전파, 연결 상태의 매개변수. SR4c1(실행)과 SR4c2(매개변수)로 나눈다.
+- 개정 35(2026-12-22): SR4b2 실행 runtime data 설계·구현(10.8절) — 상태에 드나들어도 남고 tree가 스스로 끝난 뒤에도 다음 Start·Stop까지 읽히는 노드의 값.
+- 개정 34(2026-12-22): SR4b1 property function 설계·구현(10.7절) — 에셋의 함수 목록과 binding 소스 id, 복사 앞의 함수 실행, 소스 실패의 전파, 결정 SRD77–SRD80. 3·5·7장 반영.
+- 개정 33(2026-12-22): SR4 나눔과 SR4a 설계·구현(10장) — consideration 노드와 점수 식, 상태 `weight`, 무작위·가장 높은 utility·utility 비례 선택, 결정 SRD74–SRD76. 3·4·7장 반영.
+- 개정 32(2026-12-22): SR3d 약한 실행 문맥·일정 tick 설계(9.13절) — `Run`이 빌려주는 문맥, 실행 번호, 미룬 Stop, 다음 tick 표, 깨우기 interface, 결정 SRD71–SRD73.
+- 개정 31(2026-12-22): SR3c delegate 설계(9.12절) — dispatcher·listener와 번호, 전환·task 완료 binding, 콜백이 문맥을 받음, 판정용 목록과 반복 조건, 결정 SRD68–SRD70.
+- 개정 30(2026-12-22): SR3b 전환 지연·실행 난수 구현 — 3·4·5장 반영, 지연 칸은 `StateTreeInstanceData`가 가짐, 만료 칸의 순서(UE는 섞인다)와 편차 0일 때의 난수 사용을 바로잡음(9.11절).
+- 개정 29(2026-12-22): SR3b 전환 지연과 실행 난수 설계(9.11절) — 0.01초 단위 지연 값, 만료 마커와 판정 순서, 지연이 붙잡는 event, 시작 인자 `randomSeed`, 결정 SRD65–SRD67.
+- 개정 28(2026-12-22): SR3a event 구현(9장) — 섞인 OnEvent trigger 거부, 태그 사전 검사는 Tick도, event 소스 id는 표에 넣지 않고 되돌려 찾음, 요청의 event는 대상 상태만 씀(대상 아래 자식은 대기열). 리뷰 반영: 따라가며 빠진 상태의 event도 소비(UE와 같게), Start의 선택은 소비하지 않음, 유지되는 상태와 옛 instance의 event 읽기 규칙을 적음(9.7절). 8.2절에 `String` 원소 배열도 길이 함수가 없음을 더함. 3·4·6·7·8장의 SR3 표기를 단계별로 나눔.
+- 개정 27(2026-12-22): SR3 나눔과 SR3a event 설계(9장) — event 값·서술 판정·대기열, 필요 event와 OnEvent 전환, event binding 소스, 선택·전환의 소비, OnlyOnEvents Tick, 결정 SRD61–SRD64. 3장의 "SR3 필요 event 자리"를 없앰(SRD61).
+- 개정 26(2026-12-22): SR2c3 property ref 구현(8.7절) — 기대 형식을 `To<T...>()`로 선언(SRD60), 참조 표 `PropertyReferences()`, 연쇄, 읽기·쓰기 오류 코드. 3장 template 표에 반영.
+- 개정 25(2026-12-22): SR2c2 구현(8.3–8.6절) — 전역·상태 매개변수의 에셋 칸과 binding, Start 인자와 `SetGlobalParameters`, 선택 때 임시 자리, Tick 복사, `CopyBatch`의 결과 셋. 8.6절 2의 까닭과 8.8절 시험 줄을 정정(같은 id로 다시 고르는 경우는 에셋으로 만들 수 없다). 3·4·5·7장에 반영.
+- 개정 24(2026-12-22): SR2c1 구현(8.2절) — 칸 접근 표, 형식 지움 컨테이너 복사 함수, 복사 종류 `BagContainer`. 리뷰 반영: 복사 연산이 없는 struct는 묶음에 담지 않음(2.3절), 형식 지움 Map·Set ↔ C++는 `TypeMismatch`, `PromoteArray` 실패의 예외. 2·7장에 참조를 더함.
+- 개정 23(2026-12-22): SR2c 설계(8장) — SR2c를 SR2c1–SR2c3으로 나눔, 외부 전역 매개변수 제외(SRD56), 묶음 멤버의 값 자리와 칸 접근 표(SRD57), 선택 때 임시 매개변수 자리(SRD58), property ref의 `TryRead`·`TryWrite`(SRD59).
+- 개정 22(2026-12-22): SR2b3 리뷰 반영(7.8–7.10절) — 소스 자리가 무효면 그 복사만 빼고 묶음을 계속한다(UE 활성 경로와 같다 — 앞 판의 "결과가 같다"는 틀렸다: 빈 선택 문맥 data가 같은 노드의 다른 입력을 막았다), 문맥 struct 출력의 allocator 계약, 완료 전환 나가기 중 할당 실패의 결과, 시험 NodeTargets·FailedOutput·Sustained·OptionalContextTask 추가.
+- 개정 21(2026-12-20): SR2b3 실행 복사(7.8·7.9절 정정, 4장 4.17절) — UE 대조로 고침: 상태 변화 event는 복사 결과를 보지 않고 condition을 부른다, condition 평가 복사가 실패하면 남은 condition을 평가하지 않는다, 전역 멈춤엔 전체 복사가 없다(나가기 처음의 것), 전역 소스 자리는 있으면 유효, 건너뜀 로그는 Debug. 구현 결정 — 한 길로 늘 검사, 할당 실패 Error 문구, 파생 문맥 view는 `reflectedBase`, weak 쓰기, 배열 승격 길이 세기, Float64 → Float32 IEEE.
 - 개정 20(2026-12-19): SR2b2 구현(7.4–7.7절, 1·3장 반영) — 에셋 `bindings`, 컴파일 8a단계(`StateTreeBindingCompiler`·`StateTreeCopyRules`), template 복사 표·묶음·단계 pool·형식 lease, 실행 노드 묶음 번호, Core 값 자리 끝 값 정보(원소·key 형식, 정적 배열 N, 원소 주소·연산, `Array` 길이 함수 `RuntimeStructFieldOps::resize`, InstancedStruct 담긴 값). 구현 결정 — 오류 코드 표, 추가 진단 문구, 노드 역할 기록, 정렬 키, 시험이 아직 다루지 못하는 것(7.7절 끝).
 - 개정 19(2026-12-19): SR2b1 구현 결정(7.2·7.3절) — 값 연산 표는 깊은 복사·무할당 교환이 되는 형식만(아니면 null, `CanCopy` 거짓), `element`는 정적 배열도 채우고 Registry 컨테이너는 비움, InstancedStruct 담긴 값 thunk `instancedContent` 추가, 단계 종류 넷(`Member`·`StaticElement`·`ArrayElement`·`Instanced`), 빈 경로는 root `StructOps`로 복사, `LevenshteinDistance`는 `Result`와 짧은 쪽 상한 1024, MetaCompiler 진단 RMC2214와 descriptor schema 23. 리뷰 반영: 파생 struct를 담은 InstancedStruct는 실행 중 `RuntimeStructOps::reflectedBase`(생성 `ReflectedBaseValue`)로 base 하위 객체로 옮긴다(빈 base 때문에 offset이 0이 아닐 수 있다), 담을 수 없는 형식은 풀기 거부, 정규형이 아닌 단계는 Syntax, `IsWholeValue`는 성공한 빈 경로만.
 - 개정 18(2026-12-19): SR2b 설계(7장) — SR2b 나눔(SRD47), Core 값 자리는 멤버 주소 thunk·값 연산 표(SRD48 — SRD5의 offset을 대신함), binding 용도 필드 플래그(SRD49), 편집 데이터와 필드 id 세그먼트(SRD50), 소스 접근 규칙과 아직 없는 소스(SRD51), 호환·승격(SRD52), 복사 시점(SRD53), 묶음 순서(SRD54), 객체 멤버 소스는 SR6(SRD55). 설계 리뷰 반영 — 아직 없는 소스와 condition 복사 실패는 UE처럼 condition 목록 강제 거짓, condition 상태 변화 event 앞 복사, 문맥 소스 형식은 IsA, InstancedStruct 단계는 파생 형식을 받고 형식은 기본값에서 채움·lease는 template이 쥠, 복사할 수 없는 끝 값·condition 출력·없는 대상 id는 Error, Subtree에서 접근 경로 멈춤, 단계 pool, Core `LevenshteinDistance`·`KnownFieldFlags`, 1.5절 경로 저장 대응.

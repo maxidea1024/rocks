@@ -211,7 +211,7 @@ void TypeChecker::CheckStableIds() noexcept {
         implementations[index] = 0;
     }
 
-    MarkInterfaceImplementations(implementations);
+    MarkInterfaceImplementations(implementations, false);
     c.symbolIds_.Clear();
     c.subobjectSymbols_.Clear();
     if (auto resized = c.symbolIds_.TryResize(c.symbols_.Size()); !resized) {
@@ -236,7 +236,7 @@ void TypeChecker::CheckStableIds() noexcept {
     }
 }
 
-void TypeChecker::MarkInterfaceImplementations(Array<uint8>& marks) noexcept {
+void TypeChecker::MarkInterfaceImplementations(Array<uint8>& marks, bool engineOnly) noexcept {
     Compilation& c = compilation_;
     auto mark = [&](uint32 classSymbol, StringView name) noexcept {
         const uint32 implementation = binder_.FindMemberInChain(classSymbol, name);
@@ -258,6 +258,10 @@ void TypeChecker::MarkInterfaceImplementations(Array<uint8>& marks) noexcept {
             }
 
             if (c.symbols_[interfaceSymbol].kind == SymbolKind::Interface) {
+                if (engineOnly) {
+                    continue;
+                }
+
                 const Symbol& owner = c.symbols_[interfaceSymbol];
                 const SyntaxTree& tree = c.trees_[owner.module];
                 const uint32 methods = tree.Child(owner.node, 3);

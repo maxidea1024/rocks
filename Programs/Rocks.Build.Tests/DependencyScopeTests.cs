@@ -214,6 +214,35 @@ internal static class DependencyScopeTests
 
         pass("dependency scope: only a third-party module turns RTTI on, for its own C++ sources");
 
+        // C++ 예외도 같은 규칙이다(ThirdParty.json exceptions — Embree, Docs/Design/Ignis 14.10.2절).
+        string exceptionsOff = windows ? "/EHs-c-" : "-fno-exceptions";
+        string exceptionsOn = windows ? "/EHsc" : "-fexceptions";
+        NativePlan throwingPlan = ActionGraph.Create(build with
+        {
+            Modules = modules.Select(module => module.Name == "Root" ? module with { ThirdParty = true, Exceptions = true } : module).ToArray()
+        });
+        List<string> throwing = throwingPlan.Actions.Single(action => action.Kind == "Compile" && action.Module == "Root").Arguments.ToList();
+        IReadOnlyList<string> quiet = throwingPlan.Actions.Single(action => action.Kind == "Compile" && action.Module == "Base").Arguments;
+        Check(throwing.LastIndexOf(exceptionsOff) >= 0 && throwing.LastIndexOf(exceptionsOn) > throwing.LastIndexOf(exceptionsOff),
+            "a throwing third-party module must turn exceptions on after the profile turns them off: " + string.Join(" ", throwing));
+        Check(!throwing.Contains(rttiOn), "exceptions do not turn RTTI on: " + string.Join(" ", throwing));
+        Check(!quiet.Contains(exceptionsOn), "a module without Exceptions keeps exceptions off: " + string.Join(" ", quiet));
+        try
+        {
+            InputValidation.Validate(build with
+            {
+                Modules = modules.Select(module => module.Name == "Root" ? module with { Exceptions = true } : module).ToArray()
+            });
+            Check(false, "Exceptions on a non-third-party module must be rejected");
+        }
+        catch (ArgumentException error)
+        {
+            Check(error.Message.Contains("Exceptions is only for a third-party module", StringComparison.Ordinal),
+                "unexpected message for Exceptions on an engine module: " + error.Message);
+        }
+
+        pass("dependency scope: only a third-party module turns C++ exceptions on, for its own C++ sources");
+
         // 공유 PCH 제공 모듈(Mid)의 closure는 공개 환경이다(비공개 의존 Base는 넣지 않는다). 도달 closure를 쓰면 소비자 OnlyMid의 include에
         // Base가 없어 "cannot use the shared PCH"로 계획이 실패한다.
         Write("mid/include/mid_pch.h", "#pragma once\n");

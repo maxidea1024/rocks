@@ -41,12 +41,6 @@ public:
         return shouldStateChangeOnReselect_;
     }
 
-    // 평가 범위 버퍼 안 instance 자리 byte offset이다(Docs/Design/StateTree 4.13절 —
-    // InstanceDataHandle이 EvaluationScopeInstanceData일 때만 뜻이 있다).
-    uint32 EvaluationScopeOffset() const noexcept {
-        return evaluationScopeOffset_;
-    }
-
     // 조건 값이다(UE TestCondition — 기본 거짓).
     virtual bool TestCondition(StateTreeExecutionContext& context) const noexcept;
 
@@ -75,7 +69,6 @@ private:
     StateTreeExpressionOperand operand_ = StateTreeExpressionOperand::Copy;
     int8 deltaIndent_ = 0;
     StateTreeConditionEvaluationMode evaluationMode_ = StateTreeConditionEvaluationMode::Evaluated;
-    uint32 evaluationScopeOffset_ = 0;
 };
 
 } // namespace rocks
