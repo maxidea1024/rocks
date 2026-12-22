@@ -621,7 +621,11 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     }
 
     auto view = MakeScreenView(camera, width_, height_);
-    const Span<const SceneObject> scene = hudOnly_ ? Span<const SceneObject>() : SandboxScene();
+    // 내장 큐브 장면은 게임 월드가 없는 화면 시험만 그린다. 월드가 있으면 Renderer 장면이 준비될
+    // 때까지 검은 화면이다(RenderBase 18.5절 1항).
+    const bool builtinScene = !hudOnly_ && scenes_ == nullptr;
+    const Span<const SceneObject> scene =
+        builtinScene ? SandboxScene() : Span<const SceneObject>();
     FrameArena& arena = lane_.Arena(ticket.Value());
     auto items = arena.TryNewArray<ScreenItem>(scene.Size());
     if (!view || !items) {
@@ -673,9 +677,9 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     }
 
     packet.items = items.Value();
-    packet.clear = hudOnly_ ? graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f}
-                            : graphics::ClearColor{SceneClearColor[0], SceneClearColor[1],
-                                                   SceneClearColor[2], 1.0f};
+    packet.clear = builtinScene ? graphics::ClearColor{SceneClearColor[0], SceneClearColor[1],
+                                                       SceneClearColor[2], 1.0f}
+                                : graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
     packet.tonemap = tonemap_;
     packet.capture = capture_;
     packet.captureSlot = captureSlot_;
