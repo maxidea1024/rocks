@@ -50,7 +50,9 @@ enum class SaveCopyState : uint8 {
     Good,
     Missing,
     Damaged,
-    // 다른 까닭으로 쓸 수 없다. error가 원인이다.
+    // 더 새로운 엔진이 쓴 형식이다. 파일 시스템이 준 Unsupported와 섞지 않는다.
+    Newer,
+    // 읽지 못했다. error가 원인이다.
     Failed
 };
 
@@ -60,16 +62,36 @@ struct SaveCopyRead {
     SaveFileHeader header;
 };
 
-SaveCopyRead FailedRead(ErrorCode error) noexcept {
+SaveCopyRead ReadWithError(SaveCopyState state, ErrorCode error) noexcept {
     SaveCopyRead read;
-    read.state = error == ErrorCode::CorruptData ? SaveCopyState::Damaged : SaveCopyState::Failed;
+    read.state = state;
     read.error = error;
     return read;
 }
 
+// 파일 일의 오류를 저장소의 오류로 바꾼다. 밖에서 Unsupported는 "새 엔진의 저장"이라는 뜻이므로
+// 파일 시스템이 준 것은 IoError로 알린다.
+ErrorCode StoreError(ErrorCode error) noexcept {
+    return error == ErrorCode::Unsupported ? ErrorCode::IoError : error;
+}
+
+// 파일을 읽다 난 오류다.
+SaveCopyRead FailedRead(ErrorCode error) noexcept {
+    return ReadWithError(SaveCopyState::Failed, StoreError(error));
+}
+
 SaveCopyRead ClassifyHeader(const Result<SaveFileHeader>& header) noexcept {
     if (!header) {
-        return FailedRead(header.Error());
+        switch (header.Error()) {
+        case ErrorCode::CorruptData:
+            return ReadWithError(SaveCopyState::Damaged, header.Error());
+
+        case ErrorCode::Unsupported:
+            return ReadWithError(SaveCopyState::Newer, header.Error());
+
+        default:
+            return FailedRead(header.Error());
+        }
     }
 
     SaveCopyRead read;
@@ -84,8 +106,9 @@ SaveCopyRead LoadCopyBytes(platform::FileSystem& files, StringView path,
     bool existed = false;
     if (auto read = ReadWholeFile(files, path, MaxSaveFileBytes, file, existed); !read) {
         // 상한을 넘는 파일은 이 형식일 수 없다.
-        return FailedRead(read.Error() == ErrorCode::CapacityExceeded ? ErrorCode::CorruptData
-                                                                      : read.Error());
+        return read.Error() == ErrorCode::CapacityExceeded
+                   ? ReadWithError(SaveCopyState::Damaged, ErrorCode::CorruptData)
+                   : FailedRead(read.Error());
     }
 
     SaveCopyRead loaded;
@@ -258,8 +281,11 @@ Result<bool> InspectSlot(platform::FileSystem& files, Allocator& allocator, Stri
                 return Result<bool>::Failure(read.error);
             }
 
-            info.state = read.error == ErrorCode::Unsupported ? SaveSlotState::NewerVersion
-                                                              : SaveSlotState::Unreadable;
+            info.state = SaveSlotState::Unreadable;
+            return Result<bool>::Success(true);
+
+        case SaveCopyState::Newer:
+            info.state = SaveSlotState::NewerVersion;
             return Result<bool>::Success(true);
 
         case SaveCopyState::Damaged:
@@ -328,13 +354,27 @@ Result<SaveWriteOutcome> FileSaveSlotStore::Write(const SaveSlotKey& slot,
             read = ClassifyHeader(CheckSaveFile(previous.View()));
         }
 
-        const bool newer =
-            read.state == SaveCopyState::Failed && read.error == ErrorCode::Unsupported;
-        if (read.state == SaveCopyState::Good || newer) {
+        // 본 파일이 없거나 깨졌으면 읽기는 백업을 본다. 그 백업이 새 형식이어도 덮지 않는다.
+        SaveCopyState shown = read.state;
+        if (shown == SaveCopyState::Missing || shown == SaveCopyState::Damaged) {
+            const SaveCopyRead backup =
+                ReadCopyHeader(*files_, *allocator_, root_.View(), slot, SaveCopy::Backup);
+            if (backup.error == ErrorCode::OutOfMemory) {
+                return Result<Out>::Failure(backup.error);
+            }
+
+            shown = backup.state;
+        }
+
+        if (shown == SaveCopyState::Newer) {
+            return Result<Out>::Failure(ErrorCode::Unsupported);
+        }
+
+        if (read.state == SaveCopyState::Good) {
             const auto kept = WriteFileAtomically(*files_, *allocator_, folder.View(),
                                                   backupName.View(), previous.View());
             if (!kept) {
-                return Result<Out>::Failure(kept.Error());
+                return Result<Out>::Failure(StoreError(kept.Error()));
             }
 
             outcome.notDurable = kept.Value().notDurable;
@@ -352,11 +392,11 @@ Result<SaveWriteOutcome> FileSaveSlotStore::Write(const SaveSlotKey& slot,
     const auto written =
         WriteFileAtomically(*files_, *allocator_, folder.View(), primaryName.View(), file.View());
     if (!written) {
-        return Result<Out>::Failure(written.Error());
+        return Result<Out>::Failure(StoreError(written.Error()));
     }
 
     outcome.notDurable = outcome.notDurable || written.Value().notDurable;
-    RemoveLeftovers(*files_, *allocator_, folder.View(), description.savedAt);
+    RemoveLeftovers(*files_, *allocator_, folder.View(), now_());
     return Result<Out>::Success(outcome);
 }
 
@@ -374,7 +414,7 @@ Result<SaveReadOutcome> FileSaveSlotStore::Read(const SaveSlotKey& slot,
     }
 
     // 잠깐 열지 못한 것과 더 새로운 형식은 깨진 것이 아니다. 백업으로 되돌리면 진행을 잃는다.
-    if (primary.state == SaveCopyState::Failed) {
+    if (primary.state == SaveCopyState::Failed || primary.state == SaveCopyState::Newer) {
         return Result<Out>::Failure(primary.error);
     }
 
@@ -383,7 +423,7 @@ Result<SaveReadOutcome> FileSaveSlotStore::Read(const SaveSlotKey& slot,
         return Result<Out>::Success(Out{backup.header, true});
     }
 
-    if (backup.state == SaveCopyState::Failed) {
+    if (backup.state == SaveCopyState::Failed || backup.state == SaveCopyState::Newer) {
         return Result<Out>::Failure(backup.error);
     }
 
@@ -408,7 +448,7 @@ Result<bool> FileSaveSlotStore::Exists(const SaveSlotKey& slot) noexcept {
         if (const platform::FileStatus checked =
                 files_->FileExists(path.View().Data(), path.View().ByteCount(), exists);
             !checked) {
-            return Result<bool>::Failure(FileErrorCode(checked));
+            return Result<bool>::Failure(StoreError(FileErrorCode(checked)));
         }
 
         if (exists) {
@@ -438,7 +478,7 @@ Result<bool> FileSaveSlotStore::Delete(const SaveSlotKey& slot) noexcept {
         if (deleted) {
             removed = true;
         } else if (deleted.code != platform::FileCode::NotFound) {
-            return Result<bool>::Failure(FileErrorCode(deleted));
+            return Result<bool>::Failure(StoreError(FileErrorCode(deleted)));
         }
     }
 
@@ -460,7 +500,7 @@ Result<void> FileSaveSlotStore::List(uint32 user, Array<SaveSlotInfo>& slots) no
     if (const platform::FileStatus checked =
             files_->DirectoryExists(folder.View().Data(), folder.View().ByteCount(), exists);
         !checked) {
-        return Result<void>::Failure(FileErrorCode(checked));
+        return Result<void>::Failure(StoreError(FileErrorCode(checked)));
     }
 
     if (!exists) {
@@ -478,7 +518,7 @@ Result<void> FileSaveSlotStore::List(uint32 user, Array<SaveSlotInfo>& slots) no
     }
 
     if (!listed) {
-        return Result<void>::Failure(FileErrorCode(listed));
+        return Result<void>::Failure(StoreError(FileErrorCode(listed)));
     }
 
     algo::Sort(keys.View(), [](const SaveSlotKey& left, const SaveSlotKey& right) noexcept {

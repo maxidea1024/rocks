@@ -46,7 +46,7 @@ struct SaveSlotInfo {
     SaveSlotKey key;
     SaveSlotState state = SaveSlotState::Ready;
     // state가 Ready나 Restorable일 때만 채워진다.
-    SaveDescription description;
+    SaveDescription description{};
     uint64 contentBytes = 0;
 };
 
@@ -56,7 +56,8 @@ public:
     virtual ~SaveSlotStore() = default;
 
     // content를 slot에 저장한다. 실패하거나 도중에 꺼져도 직전 저장은 그대로 읽힌다. 오류: 내용이
-    // 상한을 넘으면 CapacityExceeded, 저장 매체 오류, 할당 실패(OutOfMemory).
+    // 상한을 넘으면 CapacityExceeded, 저장 매체 오류, 할당 실패(OutOfMemory). slot에 더 새로운
+    // 엔진이 쓴 저장이 있으면 덮지 않고 Unsupported다. 정말 덮으려면 먼저 Delete한다.
     virtual Result<SaveWriteOutcome> Write(const SaveSlotKey& slot,
                                            const SaveDescription& description,
                                            Span<const uint8> content) noexcept = 0;

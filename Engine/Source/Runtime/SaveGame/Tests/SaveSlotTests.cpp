@@ -58,7 +58,8 @@ TEST(SaveGame_SlotNameRules) {
 
 TEST(SaveGame_SlotIdentity) {
     CHECK(MakeKey("Main") == MakeKey("mAIN"));
-    CHECK(MakeKey("Main").FileStem() == "main");
+    const SaveSlotKey main = MakeKey("Main");
+    CHECK(main.FileStem() == "main");
     CHECK(!(MakeKey("Main") == MakeKey("Main2")));
     CHECK(!(MakeKey("Main") == MakeKey("Main", 1)));
 

@@ -3,11 +3,13 @@
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/NativeClass.h>
+#include <SaveGame/SaveData.generated.h>
 #include <SaveGame/SaveDataContent.h>
 #include <SaveGameTestFixtures/HeroSave.generated.h>
 #include <SaveGameTestFixtures/OtherSave.generated.h>
 #include <SaveGameTestFixtures/PlainObject.generated.h>
 #include <SaveGameTestFixtures/SaveGameTestFixtures.module.generated.h>
+#include <SaveGameTestFixtures/SaveStats.generated.h>
 #include <Serialization/Archive.h>
 #include <Serialization/Record.h>
 #include <TestSupport/NFailAllocator.h>
@@ -20,6 +22,7 @@ using save_game_fixture::HeroSave;
 using save_game_fixture::OtherSave;
 using save_game_fixture::PlainObject;
 using save_game_fixture::SaveMode;
+using save_game_fixture::SaveStats;
 
 // 저장 객체와 내용 byte 사이의 변환 시험이다(Docs/Design/SaveGame.ko.md 5절).
 
@@ -67,9 +70,10 @@ struct SaveScene {
     ObjectRegistry objects;
 };
 
-// HeroSave의 필드 ID다.
-Guid HeroField(StringView name) noexcept {
-    for (const FieldSchema& field : GeneratedType<HeroSave>::Schema().fields) {
+// T의 필드 ID다.
+template <class T>
+Guid FieldOf(StringView name) noexcept {
+    for (const FieldSchema& field : GeneratedType<T>::Schema().fields) {
         if (StringView(field.name.Data(), field.name.Size()) == name) {
             return field.id;
         }
@@ -78,7 +82,25 @@ Guid HeroField(StringView name) noexcept {
     return {};
 }
 
-// 필드 하나를 담은 HeroSave 내용을 만든다(노드 하나, 노드 표 없음).
+Guid HeroField(StringView name) noexcept {
+    return FieldOf<HeroSave>(name);
+}
+
+// Record 하나를 담은 내용을 만든다(노드 하나, 노드 표 없음).
+bool WrapRecord(Array<uint8>& out, RecordBuilder& record) noexcept {
+    auto bytes = record.Build();
+    ArchiveWriter writer(out.GetAllocator());
+    const uint8 magic[] = {'R', 'O', 'C', 'K', 'S', 'G', 'R', 'F'};
+    if (!bytes || !writer.WriteRaw(magic) || !writer.WriteU32(3) || !writer.WriteU32(0) ||
+        !writer.WriteU32(1) || !writer.WriteU32(0) || !writer.WriteBytes(bytes.Value().View())) {
+        return false;
+    }
+
+    out = writer.TakeBytes();
+    return true;
+}
+
+// 필드 하나를 담은 HeroSave 내용을 만든다.
 bool MakeContent(Array<uint8>& out, Guid field, WireType wire, Span<const uint8> payload,
                  uint32 extraUnknown = 0) noexcept {
     Allocator& allocator = out.GetAllocator();
@@ -94,16 +116,7 @@ bool MakeContent(Array<uint8>& out, Guid field, WireType wire, Span<const uint8>
         }
     }
 
-    auto bytes = record.Build();
-    ArchiveWriter writer(allocator);
-    const uint8 magic[] = {'R', 'O', 'C', 'K', 'S', 'G', 'R', 'F'};
-    if (!bytes || !writer.WriteRaw(magic) || !writer.WriteU32(3) || !writer.WriteU32(0) ||
-        !writer.WriteU32(1) || !writer.WriteU32(0) || !writer.WriteBytes(bytes.Value().View())) {
-        return false;
-    }
-
-    out = writer.TakeBytes();
-    return true;
+    return WrapRecord(out, record);
 }
 
 SaveDescription HeroDescription() noexcept {
@@ -259,7 +272,12 @@ TEST(SaveGame_ContentChecksClass) {
     CHECK(error(world, {}) == ErrorCode::TypeMismatch);
     SaveDescription unknown = description;
     unknown.classId = Guid{0xdead, 0xbeef};
-    CHECK(error(unknown, {}) == ErrorCode::NotFound);
+    // "저장이 없음"(NotFound)과 달라야 한다. 그래야 게임이 새 저장으로 덮지 않는다.
+    CHECK(error(unknown, {}) == ErrorCode::DependencyFailed);
+    // 추상 클래스는 만들 수 없다.
+    SaveDescription abstractClass = description;
+    abstractClass.classId = ObjectTypeIdOf<SaveData>();
+    CHECK(error(abstractClass, {}) != ErrorCode::None);
     SaveDescription plain = description;
     plain.classId = ObjectTypeIdOf<PlainObject>();
     CHECK(error(plain, {}) == ErrorCode::TypeMismatch);
@@ -327,6 +345,128 @@ TEST(SaveGame_ContentSurvivesClassChanges) {
         CHECK(DecodeSaveData(scene.objects, access, HeroDescription(), content.View(), {},
                              allocator, nullptr));
     }
+}
+
+// 저장한 뒤 저장 표시를 뺀 필드(지금은 Transient)는 지운 필드와 같다. 그 필드만 기본값이고 나머지는
+// 읽힌다. struct 멤버도 같다.
+TEST(SaveGame_ContentSkipsFieldsThatAreNoLongerSaved) {
+    SystemAllocator allocator;
+    SaveScene scene(allocator);
+    REQUIRE(scene.ready);
+    ArchiveWriter number(allocator);
+    REQUIRE(number.WriteU32(77));
+    RecordBuilder stats(allocator, TypeIdOf<SaveStats>(), 2);
+    REQUIRE(stats.AddField(FieldOf<SaveStats>("streak"), WireType::U32, number.View()));
+    REQUIRE(stats.AddField(FieldOf<SaveStats>("kills"), WireType::U32, number.View()));
+    auto statsBytes = stats.Build();
+    REQUIRE(statsBytes);
+    RecordBuilder record(allocator, ObjectTypeIdOf<HeroSave>(),
+                         GeneratedType<HeroSave>::Schema().version);
+    REQUIRE(record.AddField(HeroField("scratch"), WireType::U32, number.View()));
+    REQUIRE(record.AddField(HeroField("coins"), WireType::U32, number.View()));
+    REQUIRE(record.AddField(HeroField("stats"), WireType::Record, statsBytes.Value().View()));
+    Array<uint8> content(allocator);
+    REQUIRE(WrapRecord(content, record));
+
+    SaveDataIssues issues(allocator);
+    auto loaded = DecodeSaveData(scene.objects, scene.objects.OwnerAccess(), HeroDescription(),
+                                 content.View(), {}, allocator, &issues);
+    REQUIRE(loaded);
+    const HeroSave* hero = scene.GetHero(loaded.Value());
+    REQUIRE(hero != nullptr);
+    CHECK(hero->coins == 77);
+    CHECK(hero->scratch == 7);
+    CHECK(hero->stats.kills == 77);
+    CHECK(hero->stats.streak == 3);
+    REQUIRE(issues.total == 2);
+    bool scratch = false;
+    bool streak = false;
+    for (const SaveDataIssue& issue : issues.items) {
+        CHECK(issue.kind == FieldDiagnosticKind::UnknownField);
+        scratch = scratch || issue.field == HeroField("scratch");
+        streak = streak || issue.field == FieldOf<SaveStats>("streak");
+    }
+
+    CHECK(scratch);
+    CHECK(streak);
+}
+
+// 더 새로운 클래스의 저장은 Unsupported, 마이그레이션 없이 버전만 올린 것은 게임의 잘못이라
+// DependencyFailed다. struct도 같다.
+TEST(SaveGame_ContentSeparatesNewerSavesFromMissingMigrations) {
+    SystemAllocator allocator;
+    SaveScene scene(allocator);
+    REQUIRE(scene.ready);
+    ArchiveWriter number(allocator);
+    REQUIRE(number.WriteU32(77));
+    auto error = [&](TypeId type, Span<const uint8> content) noexcept {
+        SaveDescription description = MakeDescription();
+        description.classId = type;
+        const auto loaded = DecodeSaveData(scene.objects, scene.objects.OwnerAccess(), description,
+                                           content, {}, allocator, nullptr);
+        return loaded ? ErrorCode::None : loaded.Error();
+    };
+    struct Version {
+        uint32 stored;
+        ErrorCode expected;
+    };
+
+    for (const Version& version :
+         {Version{1, ErrorCode::DependencyFailed}, Version{2, ErrorCode::None},
+          Version{3, ErrorCode::Unsupported}}) {
+        Array<uint8> content(allocator);
+        RecordBuilder other(allocator, ObjectTypeIdOf<OtherSave>(), version.stored);
+        REQUIRE(other.AddField(FieldOf<OtherSave>("score"), WireType::U32, number.View()));
+        REQUIRE(WrapRecord(content, other));
+        CHECK(error(ObjectTypeIdOf<OtherSave>(), content.View()) == version.expected);
+
+        RecordBuilder stats(allocator, TypeIdOf<SaveStats>(), version.stored);
+        REQUIRE(stats.AddField(FieldOf<SaveStats>("kills"), WireType::U32, number.View()));
+        auto statsBytes = stats.Build();
+        REQUIRE(statsBytes);
+        REQUIRE(
+            MakeContent(content, HeroField("stats"), WireType::Record, statsBytes.Value().View()));
+        CHECK(error(ObjectTypeIdOf<HeroSave>(), content.View()) == version.expected);
+    }
+
+    CHECK(scene.objects.Stats().reservedObjects == 0);
+}
+
+// 키 자리의 클래스가 사라진 저장은 읽을 수 없다. 그래도 "저장이 없음"(NotFound)으로 알리지 않는다.
+TEST(SaveGame_ContentWithUnknownKeyClassIsNotMissing) {
+    SystemAllocator allocator;
+    SaveScene scene(allocator);
+    REQUIRE(scene.ready);
+    const ObjectAccessContext& access = scene.objects.OwnerAccess();
+    RootRef<HeroSave> save = scene.Make<HeroSave>();
+    REQUIRE(scene.Get(save)->unlocked.Add(ClassRef<SaveData>::Of<OtherSave>()));
+    Array<uint8> content(allocator);
+    SaveDescription description;
+    REQUIRE(EncodeSaveData(scene.objects, access, save.Handle(), content, description));
+    {
+        auto loaded = DecodeSaveData(scene.objects, access, description, content.View(), {},
+                                     allocator, nullptr);
+        REQUIRE(loaded);
+        CHECK(
+            scene.GetHero(loaded.Value())->unlocked.Contains(ClassRef<SaveData>::Of<OtherSave>()));
+    }
+
+    // 저장한 뒤 그 클래스를 지운 것처럼 내용 속 클래스 ID를 바꾼다.
+    ArchiveWriter key(allocator);
+    REQUIRE(key.WriteGuid(ObjectTypeIdOf<OtherSave>()));
+    usize replaced = 0;
+    for (usize at = 0; at + key.View().Size() <= content.Size(); ++at) {
+        if (SameBytes(Span<const uint8>(content.Data() + at, key.View().Size()), key.View())) {
+            content[at] = static_cast<uint8>(content[at] ^ 0xffu);
+            ++replaced;
+        }
+    }
+
+    REQUIRE(replaced == 1);
+    const auto lost =
+        DecodeSaveData(scene.objects, access, description, content.View(), {}, allocator, nullptr);
+    REQUIRE(!lost);
+    CHECK(lost.Error() == ErrorCode::DependencyFailed);
 }
 
 TEST(SaveGame_ContentLimitsIssueList) {

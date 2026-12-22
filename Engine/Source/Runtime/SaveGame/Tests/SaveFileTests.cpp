@@ -86,7 +86,9 @@ TEST(SaveGame_FileLayout) {
                     Span<const uint8>(before, sizeof(before))));
     ByteReader reader(file.View());
     REQUIRE(reader.Skip(SavedAtAt));
-    CHECK(static_cast<int64>(reader.ReadU64LE()) == MakeDescription().savedAt.Ticks());
+    // 2026-12-22 09:30 UTC다(0001-01-01부터 센 100 ns).
+    const uint8 savedAt[] = {0x00, 0x1c, 0x67, 0x26, 0x0e, 0x60, 0xdf, 0x08};
+    CHECK(SameBytes(reader.Take(8), Span<const uint8>(savedAt, sizeof(savedAt))));
     CHECK(reader.ReadU32LE() == 3);
     const uint8 classId[] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
                              0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10};
@@ -101,6 +103,26 @@ TEST(SaveGame_FileLayout) {
     CHECK(reader.ReadU32LE() == Crc32(Span<const uint8>(file.Data(), 97)));
     CHECK(SameBytes(reader.Take(5), TextBytes(text)));
     CHECK(reader.AtEnd());
+}
+
+// 압축한 파일의 헤더다. 압축 결과는 라이브러리 버전마다 다를 수 있어 크기와 해시로 확인한다.
+TEST(SaveGame_CompressedFileLayout) {
+    SystemAllocator allocator;
+    Array<uint8> content(allocator);
+    REQUIRE(FillRepeating(content, 5000));
+    Array<uint8> file(allocator);
+    REQUIRE(EncodeSaveFile(MakeKey("Main"), MakeDescription(), content.View(), file));
+    REQUIRE(file.Size() > 101);
+    const Span<const uint8> stored(file.Data() + 101, file.Size() - 101);
+    ByteReader reader(file.View());
+    REQUIRE(reader.Skip(FlagsAt));
+    CHECK(reader.ReadU32LE() == 1);
+    REQUIRE(reader.Skip(ContentBytesAt - reader.Position()));
+    CHECK(reader.ReadU64LE() == 5000);
+    CHECK(reader.ReadU64LE() == stored.Size());
+    CHECK(stored.Size() < 5000);
+    const ContentHash hash = ContentHasher::Hash(stored);
+    CHECK(SameBytes(reader.Take(32), Span<const uint8>(hash.bytes, 32)));
 }
 
 TEST(SaveGame_FileRoundTrip) {

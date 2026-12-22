@@ -166,8 +166,9 @@ public abstract class TestsModule : ModuleRules
         ["Animation"] = ["AssetTestFixtures", "ContentHashing"],
         // The StateTree compile tests (Docs/Design/StateTree section 3.10) build trees from the fixture nodes and round trip the asset package.
         ["StateTree"] = ["StateTreeTestFixtures", "AssetTestFixtures", "ContentHashing"],
-        // The save game tests (Docs/Design/SaveGame.ko.md, SV1 and SV2) store the fixture save classes and rewrite file headers with their own hash.
-        ["SaveGame"] = ["SaveGameTestFixtures", "ContentHashing", "ObjectSerialization"],
+        // The save game tests (Docs/Design/SaveGame.ko.md, SV1 to SV3) store the fixture save classes, rewrite file headers with their own hash and
+        // set save.directory through the config test support.
+        ["SaveGame"] = ["SaveGameTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing", "ObjectSerialization", "Task"],
         ["AnimationTools"] = ["AssetTestFixtures"],
         // The model tests reuse the editor asset session scene (EditorBackend/Tests/EditorAssetSessionTestSupport.h).
         // The Advanced Copy plan tests (Docs/Design/RocksStrata section 36.3 item 23) create a level with the level asset hooks to see it filtered.
@@ -627,7 +628,8 @@ public abstract class TestsModule : ModuleRules
         // (AiTestFixtures: behavior tree test nodes, Docs/Design/AiRuntime section 3.9) and the Plume fixture (PlumeTestFixtures: script graph
         // assembly and run helpers, Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md PU4f1c) and the StateTree fixture
         // (StateTreeTestFixtures: state tree test nodes, Docs/Design/StateTree section 3.10) and the UiWidget fixture (UiWidgetTestFixtures: view
-        // model classes with notifying object references, Docs/Design/UiToolkit section 53.5.3 item 6).
+        // model classes with notifying object references, Docs/Design/UiToolkit section 53.5.3 item 6) and the SaveGame fixture
+        // (SaveGameTestFixtures: save classes the tests store and load, Docs/Design/SaveGame section 9 SV2).
         string[] fixtures = Layer switch
         {
             TestLayer.Core => [],
@@ -636,7 +638,8 @@ public abstract class TestsModule : ModuleRules
             // packages for the asset editing tests (section 19.10).
             TestLayer.Editor => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures"],
             _ => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ShaderParameterTestFixtures",
-                "InputActionsTestFixtures", "CurveAssetsTestFixtures", "AiTestFixtures", "PlumeTestFixtures", "StateTreeTestFixtures", "UiWidgetTestFixtures"]
+                "InputActionsTestFixtures", "CurveAssetsTestFixtures", "AiTestFixtures", "PlumeTestFixtures", "StateTreeTestFixtures", "UiWidgetTestFixtures",
+                "SaveGameTestFixtures"]
         };
         return new()
         {

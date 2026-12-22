@@ -38,6 +38,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::save_game_fixture::HeroSave::stats",
+      "id": "13b71fcdbe8746cea5e05e3ad6d60cf9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::save_game_fixture::HeroSave::target",
       "id": "492dfe6b393c40c0b840d57531d2610d",
       "aliases": [],
@@ -52,6 +59,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::save_game_fixture::HeroSave::unlocked",
+      "id": "b67368e1ebef41738482af4b3f77bc87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::save_game_fixture::OtherSave::score",
       "id": "bbb01464a3b84bf98e2c188a3918e1b5",
       "aliases": [],
@@ -61,6 +75,20 @@
       "kind": "field",
       "name": "rocks::save_game_fixture::PlainObject::number",
       "id": "4c5081d62f2f452da1f9425df425dfe3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::save_game_fixture::SaveStats::kills",
+      "id": "25e2b806a5bf4361905a4d3a06bf3b3b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::save_game_fixture::SaveStats::streak",
+      "id": "0a7f813ac0f847d7b05a5a86250624e0",
       "aliases": [],
       "retired": false
     },
@@ -89,6 +117,13 @@
       "kind": "type",
       "name": "rocks::save_game_fixture::SaveMode",
       "id": "9ebd7a75be4d48219a55cad7d4a84bbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::save_game_fixture::SaveStats",
+      "id": "c0e8bcab551b4b9b90af021c27c498a4",
       "aliases": [],
       "retired": false
     }

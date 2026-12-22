@@ -133,7 +133,8 @@ struct SaveScratchDirectory {
 // 순간 프로세스가 꺼진 것과 같다. 뒤의 정리도 하지 못하고, 쓰던 파일은 절반만 남는다.
 class SteppedFileSystem final : public platform::FileSystem {
 public:
-    static constexpr platform::FileStatus Fault{platform::FileCode::SystemError, 7};
+    // 실패하는 연산이 돌려줄 상태다.
+    platform::FileStatus fault{platform::FileCode::SystemError, 7};
 
     void FailOnly(uint32 oneBasedStep) noexcept {
         steps_ = 0;
@@ -157,7 +158,7 @@ public:
     platform::FileStatus Open(const char* path, usize pathBytes, platform::FileOpenMode mode,
                               platform::FileHandle*& out) noexcept override {
         if (Step()) {
-            return Fault;
+            return fault;
         }
 
         platform::FileHandle* inner = nullptr;
@@ -179,31 +180,31 @@ public:
 
         (void)inner->Close();
         inner->Destroy();
-        return Fault;
+        return fault;
     }
 
     platform::FileStatus FileExists(const char* path, usize pathBytes,
                                     bool& exists) noexcept override {
-        return Step() ? Fault : platform::PhysicalFileSystem().FileExists(path, pathBytes, exists);
+        return Step() ? fault : platform::PhysicalFileSystem().FileExists(path, pathBytes, exists);
     }
 
     platform::FileStatus Delete(const char* path, usize pathBytes) noexcept override {
-        return Step() ? Fault : platform::PhysicalFileSystem().Delete(path, pathBytes);
+        return Step() ? fault : platform::PhysicalFileSystem().Delete(path, pathBytes);
     }
 
     platform::FileStatus Stat(const char* path, usize pathBytes,
                               platform::FileInfo& info) noexcept override {
-        return Step() ? Fault : platform::PhysicalFileSystem().Stat(path, pathBytes, info);
+        return Step() ? fault : platform::PhysicalFileSystem().Stat(path, pathBytes, info);
     }
 
     platform::FileStatus MakeDirectory(const char* path, usize pathBytes) noexcept override {
-        return Step() ? Fault : platform::PhysicalFileSystem().MakeDirectory(path, pathBytes);
+        return Step() ? fault : platform::PhysicalFileSystem().MakeDirectory(path, pathBytes);
     }
 
     platform::FileStatus EnumerateDirectory(const char* path, usize pathBytes,
                                             platform::DirectoryVisitor visitor,
                                             void* context) noexcept override {
-        return Step() ? Fault
+        return Step() ? fault
                       : platform::PhysicalFileSystem().EnumerateDirectory(path, pathBytes, visitor,
                                                                           context);
     }
@@ -211,7 +212,7 @@ public:
     platform::FileStatus Replace(const char* from, usize fromBytes, const char* to,
                                  usize toBytes) noexcept override {
         if (Step()) {
-            return Fault;
+            return fault;
         }
 
         const platform::FileStatus replaced =
@@ -224,14 +225,14 @@ public:
 private:
     struct Handle final : platform::FileHandle {
         platform::FileTransfer Read(void* destination, usize bytes) noexcept override {
-            return owner->Step() ? platform::FileTransfer{Fault, 0}
+            return owner->Step() ? platform::FileTransfer{owner->fault, 0}
                                  : inner->Read(destination, bytes);
         }
 
         platform::FileTransfer Write(const void* source, usize bytes) noexcept override {
             if (owner->Step()) {
                 (void)inner->Write(source, bytes / 2);
-                return platform::FileTransfer{Fault, 0};
+                return platform::FileTransfer{owner->fault, 0};
             }
 
             return inner->Write(source, bytes);
@@ -243,11 +244,11 @@ private:
         }
 
         platform::FileStatus Size(uint64& bytes) noexcept override {
-            return owner->Step() ? Fault : inner->Size(bytes);
+            return owner->Step() ? owner->fault : inner->Size(bytes);
         }
 
         platform::FileStatus Flush() noexcept override {
-            return owner->Step() ? Fault : inner->Flush();
+            return owner->Step() ? owner->fault : inner->Flush();
         }
 
         // 실패로 답해도 실제 핸들은 닫는다(File은 Close 결과와 관계없이 소유를 끝낸다). 읽기 핸들의
@@ -255,7 +256,7 @@ private:
         platform::FileStatus Close() noexcept override {
             const bool failed = writable && owner->Step();
             const platform::FileStatus closed = inner->Close();
-            return failed ? Fault : closed;
+            return failed ? owner->fault : closed;
         }
 
         void Destroy() noexcept override {

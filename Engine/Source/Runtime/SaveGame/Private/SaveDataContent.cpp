@@ -2,7 +2,9 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
+#include <Object/NativeClass.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <SaveGame/SaveData.generated.h>
 #include <SaveGame/SaveDataContent.h>
 
 namespace rocks {
@@ -62,6 +64,157 @@ public:
 private:
     SaveDataIssues* issues_ = nullptr;
 };
+
+// 저장 때보다 버전이 오른 타입 가운데 마이그레이션이 없는 것이다.
+struct MissingMigration {
+    explicit MissingMigration(TypeRegistry& registry) noexcept : types(registry) {
+    }
+
+    void Note(TypeId id, uint32 from, uint32 to) noexcept {
+        type = id;
+        stored = from;
+        current = to;
+        found = true;
+    }
+
+    TypeRegistry& types;
+    TypeId type{};
+    uint32 stored = 0;
+    uint32 current = 0;
+    bool found = false;
+};
+
+// 그래프 로드의 마이그레이션 override 자리다. 값은 고치지 않고(늘 Unsupported — 타입이 등록한
+// 마이그레이션으로 넘어간다) 그것이 없는 타입을 user(MissingMigration)에 적는다.
+Result<Array<uint8>> NoteClassMigration(Allocator&, TypeId type, uint32 from, uint32 to,
+                                        Span<const uint8>, void* user) noexcept {
+    MissingMigration& missing = *static_cast<MissingMigration*>(user);
+    const auto lease = missing.types.Acquire(type);
+    if (lease && lease.Value().Ops().migrate == nullptr) {
+        missing.Note(type, from, to);
+    }
+
+    return Result<Array<uint8>>::Failure(ErrorCode::Unsupported);
+}
+
+Result<Array<uint8>> NoteStructMigration(Allocator&, TypeId type, uint32 from, uint32 to,
+                                         Span<const uint8>, void* user) noexcept {
+    MissingMigration& missing = *static_cast<MissingMigration*>(user);
+    const auto lease = missing.types.AcquireValueType(type, TypeKind::Struct);
+    if (lease && lease.Value().StructOps().migrate == nullptr) {
+        missing.Note(type, from, to);
+    }
+
+    return Result<Array<uint8>>::Failure(ErrorCode::Unsupported);
+}
+
+// 내용으로 객체를 만들고 OnLoaded를 부른다. 오류는 그래프 로드의 것 그대로다.
+Result<RootRef<SaveData>>
+CreateSavedObject(ObjectRegistry& registry, const ObjectAccessContext& access,
+                  const SaveDescription& description, Span<const uint8> content,
+                  const SaveDataLoadOptions& options, Allocator& allocator, SaveDecodeHooks& hooks,
+                  MissingMigration& missing) noexcept {
+    using Out = RootRef<SaveData>;
+    ObjectGraphLoadOptions load;
+    load.hooks = &hooks;
+    load.limits.maxBytes = MaxSaveContentBytes;
+    load.policy.undeclaredEnum = UndeclaredEnumPolicy::ReportAndDefault;
+    load.policy.unknownField = UnknownFieldPolicy::SkipAndReport;
+    load.policy.retypedField = RetypedFieldPolicy::SkipAndReport;
+    load.policy.unknownClass = UnknownClassPolicy::ReportAndNull;
+    load.policy.unknownStructType = UnknownStructTypePolicy::ReportAndClear;
+    load.policy.transientField = TransientFieldPolicy::SkipAndReport;
+    load.migrate = &NoteClassMigration;
+    load.migrateStruct = &NoteStructMigration;
+    load.migrationUser = &missing;
+
+    GraphNodeDesc node;
+    node.type = description.classId;
+    ObjectGraphInput input;
+    input.bytes = content;
+    input.nodes = Span<const GraphNodeDesc>(&node, 1);
+    if (options.outer != ObjectHandle{}) {
+        const auto outer = registry.DescribeOuter(access, options.outer);
+        if (!outer) {
+            return Result<Out>::Failure(outer.Error());
+        }
+
+        input.hasBase = true;
+        input.base = outer.Value();
+    }
+
+    ObjectGraphStage stage(allocator, registry, registry.Types(), access, load);
+    if (auto valid = stage.Validate(input); !valid) {
+        return Result<Out>::Failure(valid.Error());
+    }
+
+    ConstructionContext transaction(registry, access);
+    if (auto created = stage.CreateObjects(transaction, options.outer); !created) {
+        return Result<Out>::Failure(created.Error());
+    }
+
+    if (auto applied = stage.ApplyFields(transaction); !applied) {
+        return Result<Out>::Failure(applied.Error());
+    }
+
+    if (auto checked = stage.CheckRequired(transaction); !checked) {
+        return Result<Out>::Failure(checked.Error());
+    }
+
+    const ObjectHandle roots[] = {stage.Nodes()[0]};
+    RootRef<Object> held[1];
+    if (auto committed = transaction.Commit(roots, held); !committed) {
+        return Result<Out>::Failure(committed.Error());
+    }
+
+    if (auto bound = stage.BindEvents(); !bound) {
+        return Result<Out>::Failure(bound.Error());
+    }
+
+    auto root = registry.TryPin<SaveData>(access, held[0].Handle());
+    if (!root) {
+        return Result<Out>::Failure(root.Error());
+    }
+
+    {
+        auto borrowed = registry.Resolve<SaveData>(access, root.Value().Handle());
+        if (!borrowed) {
+            return Result<Out>::Failure(borrowed.Error());
+        }
+
+        const auto object = borrowed.Value().Get();
+        if (!object) {
+            return Result<Out>::Failure(object.Error());
+        }
+
+        object.Value()->OnLoaded(description.dataVersion);
+    }
+
+    return root;
+}
+
+// 파일은 온전한데 지금 게임이 읽을 수 없는 경우를 가른다. NotFound는 "저장이 없음", Unsupported는
+// "새 버전의 저장"이라는 뜻으로만 밖에 알린다. 섞이면 게임이 새 저장으로 덮거나 엉뚱한 안내를 한다.
+ErrorCode ExplainLoadError(ErrorCode error, TypeId classId,
+                           const MissingMigration& missing) noexcept {
+    if (error == ErrorCode::NotFound) {
+        Log::Error(LogSaveGame,
+                   "The save data of the class {ClassId} uses a class or struct that is not "
+                   "registered",
+                   classId);
+        return ErrorCode::DependencyFailed;
+    }
+
+    if (error == ErrorCode::Unsupported && missing.found) {
+        Log::Error(LogSaveGame,
+                   "The version of the type {TypeId} was raised from {Stored} to {Current} without "
+                   "a migration, so the save data of the class {ClassId} cannot be read",
+                   missing.type, missing.stored, missing.current, classId);
+        return ErrorCode::DependencyFailed;
+    }
+
+    return error;
+}
 
 } // namespace
 
@@ -138,12 +291,14 @@ Result<RootRef<SaveData>> DecodeSaveData(ObjectRegistry& registry,
     {
         auto type = types.Acquire(description.classId);
         if (!type) {
-            if (type.Error() == ErrorCode::NotFound) {
-                Log::Error(LogSaveGame, "The class {ClassId} of the save data is not registered",
-                           description.classId);
+            if (type.Error() != ErrorCode::NotFound) {
+                return Result<Out>::Failure(type.Error());
             }
 
-            return Result<Out>::Failure(type.Error());
+            // NotFound로 알리면 게임이 "저장이 없다"로 읽고 새 저장으로 덮는다.
+            Log::Error(LogSaveGame, "The class {ClassId} of the save data is not registered",
+                       description.classId);
+            return Result<Out>::Failure(ErrorCode::DependencyFailed);
         }
 
         const TypeId base = ObjectTypeIdOf<SaveData>();
@@ -154,75 +309,11 @@ Result<RootRef<SaveData>> DecodeSaveData(ObjectRegistry& registry,
     }
 
     SaveDecodeHooks hooks(issues);
-    ObjectGraphLoadOptions load;
-    load.hooks = &hooks;
-    load.limits.maxBytes = MaxSaveContentBytes;
-    load.policy.undeclaredEnum = UndeclaredEnumPolicy::ReportAndDefault;
-    load.policy.unknownField = UnknownFieldPolicy::SkipAndReport;
-    load.policy.retypedField = RetypedFieldPolicy::SkipAndReport;
-    load.policy.unknownClass = UnknownClassPolicy::ReportAndNull;
-    load.policy.unknownStructType = UnknownStructTypePolicy::ReportAndClear;
-
-    GraphNodeDesc node;
-    node.type = description.classId;
-    ObjectGraphInput input;
-    input.bytes = content;
-    input.nodes = Span<const GraphNodeDesc>(&node, 1);
-    if (options.outer != ObjectHandle{}) {
-        const auto outer = registry.DescribeOuter(access, options.outer);
-        if (!outer) {
-            return Result<Out>::Failure(outer.Error());
-        }
-
-        input.hasBase = true;
-        input.base = outer.Value();
-    }
-
-    ObjectGraphStage stage(allocator, registry, types, access, load);
-    if (auto valid = stage.Validate(input); !valid) {
-        return Result<Out>::Failure(valid.Error());
-    }
-
-    ConstructionContext transaction(registry, access);
-    if (auto created = stage.CreateObjects(transaction, options.outer); !created) {
-        return Result<Out>::Failure(created.Error());
-    }
-
-    if (auto applied = stage.ApplyFields(transaction); !applied) {
-        return Result<Out>::Failure(applied.Error());
-    }
-
-    if (auto checked = stage.CheckRequired(transaction); !checked) {
-        return Result<Out>::Failure(checked.Error());
-    }
-
-    const ObjectHandle roots[] = {stage.Nodes()[0]};
-    RootRef<Object> held[1];
-    if (auto committed = transaction.Commit(roots, held); !committed) {
-        return Result<Out>::Failure(committed.Error());
-    }
-
-    if (auto bound = stage.BindEvents(); !bound) {
-        return Result<Out>::Failure(bound.Error());
-    }
-
-    auto root = registry.TryPin<SaveData>(access, held[0].Handle());
-    if (!root) {
-        return Result<Out>::Failure(root.Error());
-    }
-
-    {
-        auto borrowed = registry.Resolve<SaveData>(access, root.Value().Handle());
-        if (!borrowed) {
-            return Result<Out>::Failure(borrowed.Error());
-        }
-
-        const auto object = borrowed.Value().Get();
-        if (!object) {
-            return Result<Out>::Failure(object.Error());
-        }
-
-        object.Value()->OnLoaded(description.dataVersion);
+    MissingMigration missing(types);
+    auto loaded = CreateSavedObject(registry, access, description, content, options, allocator,
+                                    hooks, missing);
+    if (!loaded) {
+        return Result<Out>::Failure(ExplainLoadError(loaded.Error(), description.classId, missing));
     }
 
     if (hooks.total != 0) {
@@ -232,7 +323,7 @@ Result<RootRef<SaveData>> DecodeSaveData(ObjectRegistry& registry,
                      hooks.total, description.classId);
     }
 
-    return root;
+    return loaded;
 }
 
 } // namespace rocks

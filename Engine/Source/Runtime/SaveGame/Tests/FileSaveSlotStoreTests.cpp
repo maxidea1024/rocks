@@ -170,15 +170,92 @@ TEST(SaveGame_StoreKeepsNewerVersionFiles) {
 
     // 온전한 새 형식은 백업으로 되돌리지 않고 알린다.
     CHECK(ReadError(store, main) == ErrorCode::Unsupported);
-    const auto written = WriteText(store, main, "three");
-    REQUIRE(written);
-    CHECK(!written.Value().previousDamaged);
-    CHECK(!written.Value().previousUnreadable);
-    CHECK(ReadsText(store, main, "three"));
+    // 옛 엔진의 저장은 새 저장을 덮지 않고 거부한다. 두 파일 모두 그대로다.
+    Array<uint8> newer(allocator);
+    REQUIRE(folder.Read("main.sav", newer));
+    for (uint32 attempt = 0; attempt < 2; ++attempt) {
+        const auto refused = WriteText(store, main, "three");
+        REQUIRE(!refused);
+        CHECK(refused.Error() == ErrorCode::Unsupported);
+    }
 
-    // 새 엔진의 저장은 백업으로 남아 있다.
-    REQUIRE(folder.Damage(allocator, "main.sav", 0));
+    Array<uint8> kept(allocator);
+    REQUIRE(folder.Read("main.sav", kept));
+    CHECK(SameBytes(kept.View(), newer.View()));
+    REQUIRE(folder.Delete("main.sav"));
+    CHECK(ReadsText(store, main, "one", true));
+
+    // 본 파일이 없거나 깨져 읽기가 새 형식의 백업을 볼 때도 같다.
+    REQUIRE(MakeNewer(folder, "main.sav.bak"));
     CHECK(ReadError(store, main) == ErrorCode::Unsupported);
+    CHECK(WriteText(store, main, "three").Error() == ErrorCode::Unsupported);
+    REQUIRE(folder.Write("main.sav", TextBytes("damaged")));
+    CHECK(WriteText(store, main, "three").Error() == ErrorCode::Unsupported);
+
+    // 지우고 나면 저장할 수 있다.
+    CHECK(store.Delete(main).Value());
+    REQUIRE(WriteText(store, main, "three"));
+    CHECK(ReadsText(store, main, "three"));
+}
+
+// 파일 시스템이 준 Unsupported는 새 형식이라는 뜻이 아니다. 백업을 건드리지 않고 읽기 오류로
+// 알린다.
+TEST(SaveGame_StoreSeparatesUnsupportedFilesFromNewerVersion) {
+    SystemAllocator allocator;
+    SaveScratchDirectory folder;
+    REQUIRE(folder.created);
+    FileSaveSlotStore disk(platform::PhysicalFileSystem(), allocator);
+    REQUIRE(disk.Initialize(folder.View()));
+    const SaveSlotKey main = MakeKey("Main");
+    REQUIRE(WriteText(disk, main, "one"));
+    REQUIRE(WriteText(disk, main, "two"));
+    Array<uint8> backup(allocator);
+    REQUIRE(folder.Read("main.sav.bak", backup));
+
+    SteppedFileSystem files;
+    files.fault = platform::FileStatus{platform::FileCode::Unsupported, 7};
+    FileSaveSlotStore store(files, allocator);
+    REQUIRE(store.Initialize(folder.View()));
+    // 첫 연산은 본 파일 열기, 셋째는 읽기다.
+    for (const uint32 step : {1u, 3u}) {
+        files.FailOnly(step);
+        CHECK(ReadError(store, main) == ErrorCode::IoError);
+        files.FailOnly(step);
+        const auto written = WriteText(store, main, "three");
+        REQUIRE(written);
+        CHECK(written.Value().previousUnreadable);
+        Array<uint8> after(allocator);
+        REQUIRE(folder.Read("main.sav.bak", after));
+        CHECK(SameBytes(after.View(), backup.View()));
+    }
+
+    // 쓰기, 확인, 지우기, 목록의 모든 연산에서도 Unsupported가 새어 나오지 않는다.
+    Array<SaveSlotInfo> slots(allocator);
+    for (const uint32 operation : {0u, 1u, 2u, 3u}) {
+        bool finished = false;
+        for (uint32 step = 1; !finished; ++step) {
+            REQUIRE(step < 100);
+            REQUIRE(WriteText(disk, main, "one"));
+            files.FailOnly(step);
+            ErrorCode error = ErrorCode::None;
+            if (operation == 0) {
+                const auto written = WriteText(store, main, "two");
+                error = written ? ErrorCode::None : written.Error();
+            } else if (operation == 1) {
+                const auto exists = store.Exists(main);
+                error = exists ? ErrorCode::None : exists.Error();
+            } else if (operation == 2) {
+                const auto deleted = store.Delete(main);
+                error = deleted ? ErrorCode::None : deleted.Error();
+            } else {
+                const auto listed = store.List(0, slots);
+                error = listed ? ErrorCode::None : listed.Error();
+            }
+
+            finished = files.Steps() < step;
+            CHECK(error == ErrorCode::None || error == ErrorCode::IoError);
+        }
+    }
 }
 
 TEST(SaveGame_StoreListsSlots) {
@@ -240,7 +317,9 @@ TEST(SaveGame_StoreRemovesOldLeftovers) {
     SystemAllocator allocator;
     SaveScratchDirectory folder;
     REQUIRE(folder.created);
-    FileSaveSlotStore store(platform::PhysicalFileSystem(), allocator);
+    static TimeSpan age;
+    FileSaveSlotStore store(platform::PhysicalFileSystem(), allocator,
+                            []() noexcept { return DateTime::UtcNow() + age; });
     REQUIRE(store.Initialize(folder.View()));
     constexpr StringView Leftover = "old.sav.01234567-89ab-cdef-0123-456789abcdef.tmp";
     constexpr StringView BackupLeftover = "old.sav.bak.01234567-89ab-cdef-0123-456789abcdef.tmp";
@@ -250,16 +329,13 @@ TEST(SaveGame_StoreRemovesOldLeftovers) {
         REQUIRE(folder.Write(name, TextBytes("half")));
     }
 
-    auto writeAfter = [&](TimeSpan age) noexcept {
-        SaveDescription description = MakeDescription();
-        description.savedAt = DateTime::UtcNow() + age;
-        return static_cast<bool>(store.Write(MakeKey("Main"), description, TextBytes("one")));
-    };
     // 하루가 지나지 않은 것은 다른 프로세스가 쓰는 중일 수 있어 남긴다.
-    REQUIRE(writeAfter(TimeSpan::TryFromHours(23).Value()));
+    age = TimeSpan::TryFromHours(23).Value();
+    REQUIRE(WriteText(store, MakeKey("Main"), "one"));
     CHECK(folder.Has(Leftover));
     CHECK(folder.Has(BackupLeftover));
-    REQUIRE(writeAfter(TimeSpan::TryFromHours(25).Value()));
+    age = TimeSpan::TryFromHours(25).Value();
+    REQUIRE(WriteText(store, MakeKey("Main"), "one"));
     CHECK(!folder.Has(Leftover));
     CHECK(!folder.Has(BackupLeftover));
     CHECK(folder.Has(NotOurs));

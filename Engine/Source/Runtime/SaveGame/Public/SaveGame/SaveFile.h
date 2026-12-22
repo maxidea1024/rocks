@@ -48,7 +48,7 @@ struct SaveDescription {
 
 // 파일에서 읽은 헤더다.
 struct SaveFileHeader {
-    SaveDescription description;
+    SaveDescription description{};
     // 저장할 때 쓴 슬롯 표기다. 파일을 손으로 복사하면 파일 이름과 다를 수 있다.
     char slotNameText[MaxSaveSlotNameBytes] = {};
     uint8 slotNameBytes = 0;
@@ -58,7 +58,7 @@ struct SaveFileHeader {
     uint64 contentBytes = 0;
     uint64 storedBytes = 0;
     // 파일에 담긴 byte의 BLAKE3다.
-    ContentHash storedHash;
+    ContentHash storedHash{};
 
     StringView SlotName() const& noexcept {
         return StringView(slotNameText, slotNameBytes);

@@ -2,6 +2,7 @@
 
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/String.h>
+#include <Core/Time/DateTime.h>
 #include <Platform/File.h>
 #include <SaveGame/SaveSlotStore.h>
 
@@ -24,8 +25,12 @@ namespace rocks {
 //   } auto written = store.Write(key, description, bytes);
 class ROCKS_SAVEGAME_API FileSaveSlotStore final : public SaveSlotStore {
 public:
-    FileSaveSlotStore(platform::FileSystem& files, Allocator& allocator) noexcept
-        : files_(&files), allocator_(&allocator), root_(allocator) {
+    // 지금 시각을 주는 함수다. 오래된 임시 파일을 고르는 데만 쓴다. 시험이 바꿔 넣는다.
+    using Clock = DateTime (*)() noexcept;
+
+    FileSaveSlotStore(platform::FileSystem& files, Allocator& allocator,
+                      Clock now = &DateTime::UtcNow) noexcept
+        : files_(&files), allocator_(&allocator), root_(allocator), now_(now) {
     }
 
     // 저장 폴더를 정한다. 폴더는 첫 저장 때 만든다. 오류: 빈 경로는 InvalidArgument, 할당 실패.
@@ -47,6 +52,7 @@ private:
     platform::FileSystem* files_;
     Allocator* allocator_;
     String root_;
+    Clock now_;
 };
 
 } // namespace rocks

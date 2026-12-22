@@ -61,9 +61,11 @@ ROCKS_SAVEGAME_API Result<void> EncodeSaveData(ObjectRegistry& registry,
 //
 // 스레드: registry의 소유 스레드에서 부른다.
 //
-// 오류: 내용의 종류가 객체가 아니거나 클래스가 expectedType과 맞지 않으면 TypeMismatch, 클래스가
-// 등록되지 않았으면 NotFound, 클래스가 저장 때보다 옛 버전이면 Unsupported, 내용이 깨졌으면
-// CorruptData, 할당 실패. 실패하면 객체는 만들어지지 않는다.
+// 오류: 내용의 종류가 객체가 아니거나 클래스가 expectedType과 맞지 않으면 TypeMismatch, 지금
+// 게임에 필요한 것이 없으면(등록되지 않은 클래스, Map 키나 Set 원소가 가리키는 등록되지 않은
+// 클래스, 마이그레이션 없이 올린 클래스·struct 버전) DependencyFailed와 Error 로그, 지금 클래스가
+// 저장 때보다 옛 버전이면 Unsupported, 내용이 깨졌으면 CorruptData, 할당 실패. NotFound는 돌려주지
+// 않는다("저장이 없음"과 섞이지 않는다). 실패하면 객체는 만들어지지 않는다.
 //
 // 사용 예:
 //   Array<uint8> content(allocator);
