@@ -27,6 +27,11 @@ Rules (06.12.20 PUD117): UE static pin categories (StaticType·StaticEnum) make 
 inputs static; an Op is either all static (Rocks static folding) or a ConvertError. A Select whose stored
 selector type is unreadable takes the Selector pin type (both present must match). A Binding variable without a
 binding name keeps only defaultMode. NiagaraNodeOutputTag becomes Plume.OutputTag. Tests: ue2plume_tests.py.
+
+Rules (06.12.24 PUD128): function output node pins take the Outputs names in order (UE matches them by index). A
+call name that repeats an earlier call name in the graph (case ignored) becomes the next free UE GetUniqueName
+name; when the name could change the result (callee or a call nested in it uses Module aliases, a map name in
+this graph uses it, port call) or UE would read it apart (_<number> FName suffix) it is a ConvertError.
 """
 import base64
 import json
@@ -40,6 +45,8 @@ NAMESPACE = uuid.UUID("7d0c6f1e-4b8a-4c52-9a51-3f3a2c1e5b70")
 # int32 range of a UE int pin default.
 INT_MIN = -(2 ** 31)
 INT_MAX = 2 ** 31 - 1
+# Most digits UE ParseNumberFromName reads as an FName number.
+FNAME_MAX_DIGITS = 10
 # C iswspace set that UE Atoi and TChar::IsWhitespace skip, and the Atoi prefix (whitespace, sign, ASCII digits).
 UE_WHITESPACE = " \t\n\v\f\r"
 UE_INT_PREFIX = re.compile(r"[ \t\n\v\f\r]*([+-]?)([0-9]*)")
@@ -77,6 +84,14 @@ UE_ENUMS = {
     "ENiagaraMeshOrSprite": "PlumeMeshOrSprite",
     "ENiagara_FPSPlayrate": "PlumeFpsPlayrate",
     "ENiagara_WrapClamp": "PlumeWrapClamp",
+    "ENiagaraExecutionStateSource": "PlumeExecutionStateSource",
+    "ENiagaraExecutionStateManagement": "PlumeExecutionStateManagement",
+    "ENiagaraEmitterLifeCycleMode": "PlumeEmitterLifeCycleMode",
+    "ENiagaraEmitterScalabilityMode_Limited": "PlumeEmitterScalabilityModeLimited",
+    "ENiagaraInactiveMode": "PlumeInactiveMode",
+    "ENiagara_EmitterStateOptions": "PlumeEmitterStateOptions",
+    "ENiagara_InfiniteLoopDuration": "PlumeInfiniteLoopDuration",
+    "ENiagaraSystemInactiveMode": "PlumeSystemInactiveMode",
 }
 # 패키지가 없는 UE C++ enum의 항목 이름(차례 = 값): NiagaraTypes.h 582·632, NiagaraCommon.h 1173·1189.
 NATIVE_ENUMS = {
@@ -84,6 +99,20 @@ NATIVE_ENUMS = {
     "ENiagaraCompileUsageStaticSwitch": ["Spawn", "Update", "Event", "SimulationStage", "Default"],
     "ENiagaraScriptContextStaticSwitch": ["System", "Emitter", "Particle"],
     "ENiagaraExecutionState": ["Active", "Inactive", "InactiveClear", "Complete", "Disabled"],
+    # NiagaraTypes.h 569·600(06.12.24 PU4f5c — Management의 숨긴 Num은 개수 마커라 뺀다).
+    "ENiagaraExecutionStateSource": ["Scalability", "Internal", "Owner", "InternalCompletion"],
+    "ENiagaraExecutionStateManagement": ["Awaken", "SleepAndLetParticlesFinish", "SleepAndClearParticles",
+                                         "KillImmediately", "KillAfterParticlesFinish"],
+}
+# C++로 옮긴 옛 콘텐츠 enum의 기본값 문자열 대응(DefaultNiagara.ini EnumRedirects ValueChanges — UE
+# UEnum::GetIndexByNameString이 CoreRedirects로 푼다, 06.12.24 PUD126): C++ enum 이름 → {옛 이름: 항목}.
+ENUM_VALUE_REDIRECTS = {
+    "ENiagaraCoordinateSpace": {"NewEnumerator0": "Simulation", "NewEnumerator1": "World",
+                                "NewEnumerator2": "Local", "NewEnumerator3": "Max"},
+    "ENiagaraExecutionStateManagement": {
+        "NewEnumerator0": "Awaken", "NewEnumerator1": "SleepAndLetParticlesFinish",
+        "NewEnumerator2": "SleepAndClearParticles", "NewEnumerator3": "KillImmediately",
+        "NewEnumerator4": "KillAfterParticlesFinish"},
 }
 DATA_INTERFACE_PREFIX = "NiagaraDataInterface"
 # Plume.Call·Plume.Convert 출력이 입력과 같은 이름이면 핀 키에 붙는 접미다(PlumeCallSharedOutputPinSuffix — PUD100·PUD115).
@@ -116,6 +145,8 @@ DEFERRED_DATA_INTERFACE_DEFAULTS = {
     # SubUV Animation 커브 모드·재생 배율 커브(06.12.22 PU4f4b).
     ("Modules/Update/SubUV/V2/SubUVAnimation", "DefaultCurve"),
     ("Modules/Update/SubUV/V2/SubUVAnimation", "DefaultScaleCurve"),
+    # Emitter State 거리별 생성 수 배율 커브(06.12.24 PU4f5c).
+    ("Modules/Emitter/EmitterState", "ScaleSpawnCountCurve"),
 }
 ROCKS_ENUM_SOURCES = ("Runtime/Plume/Private/PlumeLibraryEnums.cpp", "Runtime/Plume/Private/PlumeEngineConstants.cpp")
 # UE 구조체 → Rocks 엔진 구조체(06.12.23 PU4f5a — RegisterPlumeEngineTypes)와 값 byte 수.
@@ -256,15 +287,68 @@ def map_pin(pin):
     return (pin["type"].get("object") or "").endswith("NiagaraParameterMap")
 
 
+def uses_module_alias(name):
+    """Map name the call context aliases: first part Module, or second part Module of three or more (6.12.7)."""
+    parts = name.lower().split(".")
+    return parts[0] == "module" or (len(parts) >= 3 and parts[1] == "module")
+
+
+def ue_is_numeric(text):
+    """UE TCString::IsNumeric: an optional sign, then digits with at most one dot."""
+    body = text[1:] if text[:1] in ("-", "+") else text
+    return body.count(".") <= 1 and all(char in "0123456789." for char in body)
+
+
+def has_fname_number(name):
+    """UE ParseNumberFromName: a _<number> suffix (no leading zero, at most 10 digits, below int32 max)."""
+    digits = len(name) - len(name.rstrip("0123456789"))
+    return (0 < digits < len(name) and name[-digits - 1] == "_" and digits <= FNAME_MAX_DIGITS
+            and (digits == 1 or name[-digits] != "0") and int(name[-digits:]) < INT_MAX)
+
+
+def unique_call_name(candidate, taken):
+    """UE FNiagaraUtilities::GetUniqueName: the base without a three-digit numeric suffix, then base001, base002, …
+
+    UE compares names without their FName number (Foo_1 is Foo); a name with one is a ConvertError.
+    """
+    if candidate.lower() not in taken:
+        return candidate
+    if has_fname_number(candidate):
+        raise ConvertError(f"call name {candidate!r} is not unique and has a UE name number suffix")
+    base = candidate[:-3] if len(candidate) >= 3 and ue_is_numeric(candidate[-3:]) else candidate
+    unique = base
+    index = 1
+    while unique.lower() in taken:
+        unique = f"{base}{index:03d}"
+        index += 1
+    return unique
+
+
 class Callees:
     """Rocks sources by UE path: asset id, version id, static input names."""
 
     def __init__(self, engine):
         self.root = Path(engine) / "SourceArt" / "Plume"
+        self.by_asset = None
 
     def find(self, ue_ref):
         path = ref_name_path(ue_ref)
-        source = self.root / (path + ".rplumescript")
+        return self.read(self.root / (path + ".rplumescript"), ())
+
+    def source_of(self, asset):
+        """The source path of a Rocks asset id (index of every source, built again when an id is missing)."""
+        if self.by_asset is None or asset not in self.by_asset:
+            self.by_asset = {}
+            for source in self.root.rglob("*.rplumescript"):
+                match = re.search(r"Asset id ([0-9a-f-]{36})", source.read_text(encoding="utf-8"))
+                if match:
+                    self.by_asset[match.group(1)] = source
+        if asset not in self.by_asset:
+            raise ConvertError(f"nested callee source missing: asset {asset}")
+        return self.by_asset[asset]
+
+    def read(self, source, visiting):
+        """Callee facts; moduleAlias also holds when a nested call uses Module aliases (UE joins call names)."""
         if not source.exists():
             raise ConvertError(f"callee source missing: {source}")
         text = source.read_text(encoding="utf-8")
@@ -277,6 +361,8 @@ class Callees:
         inputs = set()
         outputs = set()
         takes_map = False
+        module_alias = False
+        nested = []
         for graph in body["graph"]["graphs"]:
             for node in graph["nodes"]:
                 value = node["properties"]["value"]
@@ -293,8 +379,20 @@ class Callees:
                         required[value["name"]] = value.get("defaultValue", "") == ""
                 elif node["type"] == "Plume.Output":
                     outputs.update(item["name"] for item in value.get("outputs", []))
+                elif node["type"] in ("Plume.MapGet", "Plume.MapSet"):
+                    names = [item["name"] for item in value["outputs"] + value["inputs"]]
+                    module_alias = module_alias or any(uses_module_alias(name) for name in names)
+                elif node["type"] == "Plume.Call" and value.get("script"):
+                    nested.append(value["script"])
+        for asset in nested:
+            if module_alias:
+                break
+            nested_source = self.source_of(asset)
+            if nested_source not in visiting:
+                module_alias = self.read(nested_source, visiting + (source,))["moduleAlias"]
         return {"asset": match.group(1), "version": body["version"]["id"], "statics": statics,
-                "noDefault": required, "inputs": inputs, "outputs": outputs, "takesMap": takes_map}
+                "noDefault": required, "inputs": inputs, "outputs": outputs, "takesMap": takes_map,
+                "moduleAlias": module_alias}
 
 
 def load_op_pins(engine):
@@ -332,7 +430,8 @@ def load_rocks_enums(engine):
         text = (Path(engine) / "Source" / rel).read_text(encoding="utf-8")
         arrays = {}
         for match in re.finditer(r"constexpr PlumeEnumValue (\w+)\[\] = \{(.*?)\n\};", text, re.S):
-            rows = re.findall(r'\{"([^"]+)", ([^}]+)\}', match.group(2))
+            # clang-format이 긴 항목의 값을 다음 줄로 넘기므로 쉼표 뒤 공백은 줄바꿈도 받는다.
+            rows = re.findall(r'\{"([^"]+)",\s+([^}]+)\}', match.group(2))
             entries = {}
             for index, (name, value) in enumerate(rows):
                 # 값이 enum 상수(static_cast)인 테이블은 배열 차례가 값이다.
@@ -393,6 +492,7 @@ class Enums:
         return rows
 
     def value(self, ref, text):
+        text = ENUM_VALUE_REDIRECTS.get(ref_name(ref), {}).get(text, text)
         for value, (key, _) in enumerate(self.table(ref)):
             if key == text:
                 return value
@@ -753,9 +853,19 @@ def convert(spec):
     for name in order:
         export = by_name[name]
         if export["class"] == "NiagaraNodeOutput":
-            for pin in real_pins(export, "in"):
-                if pin_type(pin) == "parameterMap":
-                    alias[(name, "in", pin["name"])] = "Source"
+            pins = real_pins(export, "in")
+            if spec["role"] == "Function":
+                # 함수 출력 노드 핀은 outputs 이름이다. UE는 핀을 차례로 Outputs에 맞춘다
+                # (Translator->Output — 핀 이름이 옛 변수 이름이어도 된다, 예: EmitterChangeState "Source").
+                variables = export["props"].get("Outputs", [])
+                if len(variables) != len(pins):
+                    raise ConvertError(f"{name}: {len(pins)} output pins for {len(variables)} outputs")
+                for pin, variable in zip(pins, variables):
+                    alias[(name, "in", pin["name"])] = variable["name"]
+            else:
+                for pin in pins:
+                    if pin_type(pin) == "parameterMap":
+                        alias[(name, "in", pin["name"])] = "Source"
         if export["class"] == "NiagaraNodeOutputTag":
             # 맵 핀은 Source·Dest다(Rocks OutputTag 고정 핀 — 06.12.20 PUD117).
             for direction, key in (("in", "Source"), ("out", "Dest")):
@@ -799,6 +909,44 @@ def convert(spec):
                 retyped[(name, direction, pin["name"])] = rule["retype"][pin["name"]]
             if rocks_name not in (callee["inputs"] if direction == "in" else callee["outputs"]):
                 raise ConvertError(f"{name}: {path} has no {direction}put {rocks_name!r}")
+
+    # 호출 이름(06.12.24 PUD128): UE는 같은 그래프의 같은 이름 호출을 받아 별칭을 합친다(편집기
+    # ComputeNodeName이 막지만 배포 EmitterState에 EmitterChangeState002가 둘이다). Plume 컴파일러는
+    # 막으므로(6.12.7 규칙 2) 뒤 호출을 UE GetUniqueName처럼 다음 빈 이름으로 바꾼다. 이름이 결과에
+    # 닿지 않을 때만이다: 피호출이 Module 별칭을 쓰지 않고 이 그래프 맵 이름에 그 마디가 없다
+    # (라이브러리 스크립트 안 호출은 깊이 2 이상이라 즉시 상수 이름도 없다).
+    graph_parts = set()
+    for name in order:
+        export = by_name[name]
+        if export["class"] == "NiagaraNodeParameterMapGet":
+            pins = real_pins(export, "out")
+        elif export["class"] == "NiagaraNodeParameterMapSet":
+            pins = real_pins(export, "in")
+        else:
+            continue
+        for pin in pins:
+            graph_parts.update(pin["name"].lower().split("."))
+    calls = [name for name in order
+             if by_name[name]["class"] == "NiagaraNodeFunctionCall" and not plans[name].get("inline")]
+    # 처음 나온 이름은 그대로 두고 모든 원래 이름을 먼저 차지한다(새 이름이 뒤 호출 이름과 겹치지 않게).
+    taken = {by_name[name]["props"]["FunctionDisplayName"].lower() for name in calls}
+    seen = set()
+    call_names = {}
+    for name in calls:
+        export = by_name[name]
+        display = export["props"]["FunctionDisplayName"]
+        unique = display
+        if display.lower() in seen:
+            unique = unique_call_name(display, taken)
+            if plans[name].get("port"):
+                raise ConvertError(f"{name}: port call name {display!r} is not unique")
+            if callees.find(export["props"]["FunctionScript"]["ref"])["moduleAlias"]:
+                raise ConvertError(f"{name}: call name {display!r} is not unique and the callee uses Module aliases")
+            if display.lower() in graph_parts:
+                raise ConvertError(f"{name}: call name {display!r} is not unique and a map name uses it")
+        call_names[name] = unique
+        seen.add(display.lower())
+        taken.add(unique.lower())
 
     def inline_call(name, export):
         """Copies the selected version graph of the callee in place of the call (06.12.19 PUD110)."""
@@ -1043,7 +1191,7 @@ def convert(spec):
                     if raw is not None:
                         defaults[pin["name"]] = raw
             add(name, "Plume.Call", "PlumeCallNodeProperties", {
-                "name": props["FunctionDisplayName"], "script": ZERO_GUID, "scriptVersion": ZERO_GUID,
+                "name": call_names[name], "script": ZERO_GUID, "scriptVersion": ZERO_GUID,
                 "function": props["Signature"]["Name"], "portType": port_class[len(DATA_INTERFACE_PREFIX):],
                 "debugState": "NoDebug", "inputs": [pin_record(pin["name"], pin_type(pin)) for pin in ins],
                 "outputs": [pin_record(pin["name"], pin_type(pin)) for pin in real_pins(export, "out")]}, export,
@@ -1090,7 +1238,7 @@ def convert(spec):
                 if raw is not None:
                     defaults[rocks_name] = raw
             add(name, "Plume.Call", "PlumeCallNodeProperties", {
-                "name": props["FunctionDisplayName"], "script": callee["asset"], "scriptVersion": callee["version"],
+                "name": call_names[name], "script": callee["asset"], "scriptVersion": callee["version"],
                 "function": "", "portType": "", "debugState": "NoDebug",
                 "inputs": [pin_record(pin_name(name, "in", pin["name"]), call_type(pin),
                                       pin_name(name, "in", pin["name"]) in callee["statics"]) for pin in ins],

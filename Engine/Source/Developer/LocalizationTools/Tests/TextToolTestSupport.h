@@ -13,6 +13,10 @@
 // text-* 명령 시험이 나눠 쓰는 도우미다(임시 저장소 폴더, 명령 출력 모으기, `--root=` 인자).
 namespace rocks::texttooltest {
 
+// 모듈을 적지 않은 가장 작은 플러그인 기술자다(그 플러그인의 모듈은 모두 게임 모듈로 본다).
+inline constexpr StringView PluginDescriptorText =
+    "{\"fileVersion\": 1, \"version\": 1, \"versionName\": \"1\", \"friendlyName\": \"Test\"}\n";
+
 // 작업 폴더 아래 시험 전용 폴더다(소멸 때 지운다). 이름은 실행·시험마다 다르다.
 struct CommandScratch {
     CommandScratch() noexcept {

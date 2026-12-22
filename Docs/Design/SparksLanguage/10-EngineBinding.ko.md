@@ -49,7 +49,7 @@ Sparks에서는 `var MaxHealth: int32`(편집·저장), 읽기 전용 속성 `Cu
 | attribute 없는 `var` | Transient(패키지·세이브에 저장하지 않는 실행 상태) |
 | `@edit` | 영속(패키지에 저장) + 편집 노출(CU1) + prefab override 대상 |
 | `@save` | SaveGame(세이브 범위) |
-| `@net` | Replicated |
+| `@net` | Replicated. 인자는 GN의 필드 지정자에 하나씩 대응한다(§14.2) |
 | `let` | 스크립트 쪽 재대입 금지(엔진 `ReadOnly`와 별개) |
 | `@edit(Min:, Max:)` | CU1 강제 범위(편집 입력 범위이자 실행 계약, §15) |
 | `@edit(UiMin:, UiMax:, Units:, Category:, EditIf:)` | CU1 편집 메타(편집기 전용) |

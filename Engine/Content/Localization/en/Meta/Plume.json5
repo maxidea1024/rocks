@@ -188,6 +188,10 @@
       "source": "Plume Script",
       "context": "rocks::PlumeScript DisplayName"
     },
+    "2fd243c6-133a-3c51-8c94-e81c8795612f": {
+      "source": "Suggested",
+      "context": "rocks::PlumeScriptVersion::suggested DisplayName"
+    },
     "3039ef03-926f-a42a-2b99-c48fb97da970": {
       "source": "Function",
       "context": "rocks::PlumeScriptRole::Function DisplayName"

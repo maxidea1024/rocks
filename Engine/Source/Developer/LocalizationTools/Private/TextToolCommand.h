@@ -106,8 +106,8 @@ public:
     Result<int32> ResolveRoots() noexcept;
 
     // 모든 루트의 코드 문구를 모은다(엔진, 엔진 플러그인, 프로젝트, 프로젝트 플러그인 순). lexer
-    // 오류·깊이 초과는 표준 오류에 쓰고 ScanErrors()로 센다. invariants면 `Invariant` 자리도
-    // 모은다. 오류: IO 실패(FailedAt으로 경로를 기억한다)·할당 실패·출력 실패.
+    // 오류·깊이 초과·틀린 기술자는 표준 오류에 쓰고 ScanErrors()로 센다. invariants면 `Invariant`
+    // 자리도 모은다. 오류: IO 실패(FailedAt으로 경로를 기억한다)·할당 실패·출력 실패.
     Result<void> Collect(bool invariants) noexcept;
 
     // Collect 전에 부르면 걷는 모듈 폴더의 안정 ID 등록 파일(`<모듈>.rocksids.json`)도 읽어
@@ -121,6 +121,19 @@ public:
     // Collect처럼 루트(엔진, 엔진 플러그인, 프로젝트, 프로젝트 플러그인 순)만 찾는다(코드는 읽지
     // 않는다 — 번역 파일만 다루는 text-accept·text-status). 오류: IO 실패(FailedAt)·할당 실패.
     Result<void> CollectRoots() noexcept;
+
+    // `--root`·`--project` 대신 폴더를 직접 준다(asset-cook — 7.6절 "LZ5b2c 구현 규칙").
+    // engineDirectory는 엔진 디렉터리(Config·Content·Plugins의 부모 — 이름이 `Engine`이 아니어도
+    // 된다), projectDirectory는 프로젝트 디렉터리(비면 엔진만)다. 뒤에는 CollectRoots만 부른다
+    // (저장소의 코드 폴더를 모른다 — Collect는 계약 위반, Fatal). 엔진 파일의 진단 경로는 엔진
+    // 디렉터리의 부모 기준이다(`Engine/Content/…` — 프로젝트 파일과 구별된다). 오류: 빈
+    // engineDirectory InvalidArgument, 할당 실패.
+    Result<void> UseDirectories(StringView engineDirectory, StringView projectDirectory) noexcept;
+
+    // ListCultures가 담은 pseudo 폴더와 태그가 아닌 폴더를 쿠킹하지 않는다고 하나씩 경고하고
+    // warnings를 늘린다. 오류: 출력·할당 실패.
+    Result<void> WarnUncookedFolders(const Array<String>& skipped,
+                                     const Array<String>& pseudoFolders, usize& warnings) noexcept;
 
     // 진단 한 줄을 표준 오류에 쓴다(`<경로>:<행>:<열>: error|warning: <메시지>`, 행 0이면
     // `<경로>: …`). 경로는 Shown으로 줄인다.
@@ -264,6 +277,15 @@ private:
     Result<void> TooDeep(StringView relative) noexcept;
     Result<void> FindPlugins(StringView relative, Array<String>& plugins, usize depth) noexcept;
     Result<void> Walk(StringView relative, bool programs, usize domain, usize depth) noexcept;
+    // 플러그인·프로젝트 기술자(path)에서 도구 모듈(종류 Developer·Editor)의 이름을 toolModules_에
+    // 담는다(전의 이름은 비운다). 틀린 기술자는 진단 뒤 ScanErrors()로 센다.
+    template <typename Descriptor>
+    Result<void> ReadToolModules(StringView path) noexcept;
+    // 프로젝트 폴더의 기술자로 ReadToolModules를 부른다(기술자가 없으면 모두 게임 모듈이다).
+    Result<void> ReadProjectModules() noexcept;
+    // 지금 걷는 루트의 모듈(relative — 모듈 폴더, name — 모듈 이름)의 쓰임이다(7.6절 "LZ5b2b 구현
+    // 규칙").
+    TextDomainUse ModuleUse(StringView relative, StringView name, bool programs) const noexcept;
     Result<void> ScanFile(StringView path, StringView shown, usize domain) noexcept;
     Result<void> ReadIdsFile(StringView path, StringView shown, StringView module) noexcept;
     // 에셋 하나를 모아 root의 domain에 붙인다(GatherAssets — TextToolAssets.cpp).
@@ -279,12 +301,17 @@ private:
     StringView usage_;
     String repository_;
     String project_;
+    // UseDirectories가 받은 엔진 디렉터리다(비면 repository_의 `Engine`). 있으면 repository_는 그
+    // 부모이고 경로를 줄여 보일 때만 쓴다.
+    String engineDirectory_;
     bool rootGiven_ = false;
     bool projectGiven_ = false;
     // IO 실패한 경로다(Failed가 알린다).
     String failedPath_;
     // 지금 걷는 루트의 기준 폴더(저장소 또는 프로젝트)다.
     StringView base_;
+    // 지금 걷는 플러그인·프로젝트의 도구 모듈 이름이다(ReadToolModules).
+    Array<String> toolModules_;
     bool collectInvariants_ = false;
     // 루트를 찾으며 코드도 걷는지다(CollectRoots는 걷지 않는다).
     bool walkCode_ = true;

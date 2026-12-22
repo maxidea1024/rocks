@@ -959,26 +959,34 @@ bool ExportSandboxSparksDictionary(Allocator& allocator, Engine& engine, GameIns
 #endif
 }
 
-// 쿠킹 결과의 매니페스트가 있는가다(ShaderSystem 16.1절 SSD48, RenderBase 18.5절 7항). 쿠킹 루트는
-// EngineAssets와 같은 규칙이다: asset.cooked_root(설정·`--set=` — 시험 콘텐츠 쿠킹 등)가 있으면
-// 그것, 없으면 엔진 전용 기본값(`asset-cook --engine --profile=<실행 프로파일>`)이다.
+// 문자열 설정의 지금 값이다(등록되지 않았으면 빈 값).
+StringView SandboxStringSetting(const config::ConfigContext& settings, StringView name) noexcept {
+    auto setting = settings.FindConsoleSetting(name);
+    return setting ? settings.ConsoleValue(setting.Value()).string.View() : StringView();
+}
+
+// 실행의 쿠킹 루트를 root에 쓴다(EngineAssets와 같은 규칙): asset.cooked_root(설정·`--set=` — 시험
+// 콘텐츠 쿠킹 등)가 있으면 그것(configured = true), 없으면 엔진 전용 기본값(`asset-cook --engine
+// --profile=<asset.runtime_profile>`)이다. engineDirectory는 비어 있지 않다(그래서 실행 파일
+// 폴더는 쓰이지 않는다). 오류: 할당 실패.
+Result<void> FindSandboxCookedRoot(StringView engineDirectory,
+                                   const config::ConfigContext& settings, String& root,
+                                   bool& configured) noexcept {
+    const StringView chosen = SandboxStringSetting(settings, "asset.cooked_root");
+    configured = !chosen.IsEmpty();
+    return ResolveCookedRoot(
+        chosen, engineDirectory,
+        ResolveRuntimeProfile(SandboxStringSetting(settings, "asset.runtime_profile")),
+        StringView(), root);
+}
+
+// 쿠킹 결과의 매니페스트가 있는가다(ShaderSystem 16.1절 SSD48, RenderBase 18.5절 7항).
 bool HasEngineCook(Allocator& allocator, StringView engineDirectory,
                    const config::ConfigContext& settings) noexcept {
-    char executable[4096];
-    usize executableBytes = 0;
-    if (engineDirectory.IsEmpty() ||
-        !platform::GetExecutablePath(executable, sizeof(executable), executableBytes)) {
-        return false;
-    }
-
-    StringView configured;
-    if (auto setting = settings.FindConsoleSetting("asset.cooked_root")) {
-        configured = settings.ConsoleValue(setting.Value()).string.View();
-    }
-
     String root(allocator);
-    if (!ResolveCookedRoot(configured, engineDirectory, ResolveRuntimeProfile(StringView()),
-                           ExecutableDirectoryOf(StringView(executable, executableBytes)), root) ||
+    bool configured = false;
+    if (engineDirectory.IsEmpty() ||
+        !FindSandboxCookedRoot(engineDirectory, settings, root, configured) ||
         !root.TryAppend("/") || !root.TryAppend(CookedManifestFileName)) {
         return false;
     }
@@ -2020,8 +2028,10 @@ struct SandboxSplash {
 // 실행(창 없음, --frames·--capture가 있는 창 실행, 입력을 무시하는 실행)은 결과가 기계의 OS 언어에
 // 따라 달라지지 않게 OS 언어 목록을 쓰지 않는다. 엔진 폴더를 찾지 못했으면 엔진 번역 없이
 // 시작한다(Warning — 코드 기본값 실행). 개발 빌드는 번역 파일을 감시해 엔진 프레임의 설정 sync
-// 지점에서 다시 게시한다(8.3절 "파일 감시와 재게시").
-Result<UniquePtr<TextService>> StartSandboxTextService(LogHost& host,
+// 지점에서 다시 게시한다(8.3절 "파일 감시와 재게시"). 쿠킹 루트를 함께 줘 쿠킹한 게임이 쿠킹한
+// 문구를 읽게 한다(7.6절 "LZ5b2c 구현 규칙" — 고르기는 StartHostTextService). 에디터 에셋 소스
+// 모드(`--editor-source`)는 쿠킹을 쓰지 않으므로 번역 파일을 읽는다.
+Result<UniquePtr<TextService>> StartSandboxTextService(Allocator& allocator, LogHost& host,
                                                        const EngineHostOptions& options,
                                                        StringView engineDirectory,
                                                        config::ConfigContext& config) noexcept {
@@ -2033,6 +2043,19 @@ Result<UniquePtr<TextService>> StartSandboxTextService(LogHost& host,
     desc.useOsLanguages = options.window && options.frames == 0 && options.capturePath == nullptr &&
                           !options.ignoreInput;
     desc.config = &config;
+    String cookedRoot(allocator);
+    if (options.editorSourceProject == nullptr && !engineDirectory.IsEmpty()) {
+        if (auto found = FindSandboxCookedRoot(engineDirectory, config, cookedRoot,
+                                               desc.cookedRootConfigured);
+            !found) {
+            Log::Error(LogSandboxHost, "The cooked root could not be resolved ({Error})",
+                       ErrorCodeName(found.Error()));
+            return Result<UniquePtr<TextService>>::Failure(found.Error());
+        }
+
+        desc.cookedRoot = cookedRoot.View();
+    }
+
     // 실패 원인은 StartHostTextService가 Error로 남겼다.
     return StartHostTextService(desc);
 }
@@ -2206,7 +2229,7 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
     // 6b) 실행 중 언어(Docs/Design/Localization 8.3절 "호스트 연결"): 설정·로그 뒤, 시작 화면 전에
     // 만든다. 만들 수 없으면(명령줄 --culture= 값을 쓸 수 없음, catalog 문제) 시작 실패다.
     Result<UniquePtr<TextService>> textService =
-        StartSandboxTextService(host, options, boot.engineDir, settings.Context());
+        StartSandboxTextService(allocator, host, options, boot.engineDir, settings.Context());
     int exitCode = textService ? 0 : 1;
     if (textService) {
         LogInstallScope installed(host.System());
