@@ -2225,9 +2225,9 @@ public:
         }
     }
 
-    // 형식을 실행 중에 아는 위의 것이다(UE AActor::FindComponentByClass): actor의 Component 중
-    // type(또는 파생)인 첫 번째다. 파괴 대기 Component는 뺀다. 없거나 이 World의 Actor가 아니면
-    // null이다.
+    // 형식을 실행 중에 아는 위의 것이다(UE AActor::FindComponentByClass·FindComponentByInterface):
+    // actor의 Component 중 type(또는 파생)이거나, type이 interface면 그것을 구현하는 첫 번째다.
+    // 파괴 대기 Component는 뺀다. 없거나 이 World의 Actor가 아니면 null이다.
     //
     // 사용 예:
     //   const ObjectHandle found = world.FindComponent(actor, descs[index].type);

@@ -15,7 +15,9 @@ namespace rocks {
 struct ObjectAccessContext;
 class ObjectRegistry;
 class StateTreeLinker;
+class StateTreeNode;
 class TypeRegistry;
+struct StateTreePropertyBinding;
 
 // 에셋 노드가 실행 노드를 만들 때 받는 값이다(Docs/Design/StateTree 3.6절). 컴파일이 노드마다
 // 준다. 컴파일 동안만 산다(보관하지 않는다).
@@ -67,6 +69,18 @@ public:
     StringView NodeName() const noexcept {
         return nodeName_;
     }
+
+    // 지금 만드는 노드의 instance 멤버 member에(또는 그 안에) 에셋 binding이 걸렸는지다. 걸리지
+    // 않았으면 실행하는 동안 값이 바뀌지 않으므로, 노드가 Tick을 끄거나 값을 미리 바꿔 둘 때 본다.
+    // 문맥 data에 저절로 이어지는 BindContext 멤버는 거짓이어도 바뀐다. 출력 멤버를 다른 자리로
+    // 보내는 binding도 센다. 오류: 노드를 만드는 동안이 아니면 NotReady, instance에 그 멤버가
+    // 없거나 instance 형식을 열지 못하면 NotFound.
+    //
+    // 사용 예:
+    //   auto bound = context.HasBinding("destination");
+    //   if (!bound) { return Result<UniquePtr<StateTreeRuntimeNode>>::Failure(bound.Error()); }
+    //   return context.MakeNode<MyMoveRuntime>(bound.Value());
+    Result<bool> HasBinding(StringView member) const noexcept;
 
     // 지금 만드는 노드가 외부 data를 거는 linker다(6.4절). 핸들은 실행 노드에 보관한다.
     // 실패를 무시하고 실행 노드를 돌려주면 컴파일 Error다(6.4절).
@@ -122,6 +136,9 @@ private:
     StringView treeName_;
     StringView nodeName_;
     StateTreeLinker* linker_ = nullptr;
+    // 지금 만드는 노드와, 에셋의 binding 목록이다.
+    const StateTreeNode* node_ = nullptr;
+    Span<const StateTreePropertyBinding> bindings_;
     // 만드는 template의 목록이다.
     Array<StateTreeObjectService>* objectServices_ = nullptr;
     bool needsTagDictionary_ = false;

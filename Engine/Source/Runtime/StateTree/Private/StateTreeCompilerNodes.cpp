@@ -481,7 +481,9 @@ Result<StateTreeRuntimeNode*> StateTreeCompiler::CreateNode(ObjectHandle handle,
     const uint32 failuresBefore = linker_.FailureCount();
     linkError_ = ErrorCode::None;
     context_.nodeName_ = nodeName;
+    context_.node_ = &node;
     auto made = node.CreateRuntimeNode(context_);
+    context_.node_ = nullptr;
     context_.nodeName_ = StringView();
     // 이어 갈 수 없는 연결 오류면 노드가 무엇을 돌려줬든 바로 멈춘다(6.4절 규칙 1).
     if (linkFatal_ != ErrorCode::None) {
@@ -584,7 +586,9 @@ Result<void> StateTreeCompiler::CopyInstanceDefaults(const StateTreeNode& node,
     const uint32 failuresBefore = linker_.FailureCount();
     linkError_ = ErrorCode::None;
     context_.nodeName_ = nodeName;
+    context_.node_ = &node;
     auto compiled = node.CompileInstance(context_, value.Data());
+    context_.node_ = nullptr;
     context_.nodeName_ = StringView();
     if (linkFatal_ != ErrorCode::None) {
         return Result<void>::Failure(linkFatal_);

@@ -722,7 +722,7 @@ ObjectHandle World::FindComponent(ObjectHandle actor, TypeId type) noexcept {
         }
 
         const auto lease = objects_.AcquireType(Access(), slot.component);
-        if (lease && lease.Value().IsA(type)) {
+        if (lease && (lease.Value().IsA(type) || lease.Value().Implements(type))) {
             return slot.component;
         }
     }

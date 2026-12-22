@@ -6,6 +6,8 @@
 #include <StateTree/Runtime/StateTreeRuntimePropertyFunction.h>
 #include <StateTree/Runtime/StateTreeRuntimeTask.h>
 #include <StateTree/StateTreeBuildContext.h>
+#include <StateTree/StateTreeNode.h>
+#include <StateTree/StateTreePropertyBinding.h>
 
 // 실행 노드 기반의 UE 기본 구현이다(Docs/Design/StateTree 3.6절): task EnterState·Tick은 Running,
 // condition TestCondition은 거짓, consideration Score는 0, 나머지는 아무것도 하지 않는다. 실행 문맥
@@ -131,6 +133,39 @@ StateTreeBuildContext::RequireObjectService(const StateTreeObjectService& servic
     }
 
     return objectServices_->TryPushBack(service);
+}
+
+Result<bool> StateTreeBuildContext::HasBinding(StringView member) const noexcept {
+    if (node_ == nullptr) {
+        return Result<bool>::Failure(ErrorCode::NotReady);
+    }
+
+    const auto type = Types().AcquireValueType(node_->InstanceDefaults().type, TypeKind::Struct);
+    if (!type) {
+        return Result<bool>::Failure(type.Error());
+    }
+
+    const FieldSchema* found = nullptr;
+    for (const FieldSchema& field : type.Value().Schema().fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == member) {
+            found = &field;
+            break;
+        }
+    }
+
+    if (found == nullptr) {
+        return Result<bool>::Failure(ErrorCode::NotFound);
+    }
+
+    for (const StateTreePropertyBinding& binding : bindings_) {
+        const StateTreeBindingPath& target = binding.target;
+        if (target.structId == node_->id && !target.segments.IsEmpty() &&
+            target.segments[0].field == found->id) {
+            return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
 }
 
 TypeRegistry& StateTreeBuildContext::Types() const noexcept {

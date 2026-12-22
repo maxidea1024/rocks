@@ -77,7 +77,7 @@ UE 5.8 `StateTreeModule`과 `GameplayStateTreeModule`의 런타임 몫이다. �
 | 모듈 | 위치 | 공개 의존 | 내용 |
 |---|---|---|---|
 | `StateTree` | `Engine/Source/Runtime/StateTree/` | `ObjectRuntime`·`CoreTypeBindings`·`AssetRuntime`·`CurveAssets`(consideration 응답 곡선)·`Tags`(태그 사전 `tags::TagDictionary` — Core·ObjectRuntime만 의존). private: `EngineAssets`·`ObjectSerialization` | 에셋, 노드 기반, 컴파일(template), instance data, 실행기, binding·매개변수, event·delegate, 표준 노드(Gameplay가 필요 없는 것) |
-| `GameplayStateTree` | `Engine/Source/Runtime/GameplayStateTree/` | `StateTree`·`World`·`Gameplay`·`Ai`·`GameplayTasks`. `Navigation`은 의존하지 않는다 — MoveTo task는 AiController `MoveTo`(Gameplay — 경로 추종)를 부르고 navmesh 질의는 그 뒤에 있다(UE는 `NavigationSystem` public이지만 쓰는 곳이 `AITask_MoveTo` 경유다) | `StateTreeComponent`·스키마 둘·`StateTreeAiComponent`, AI task·condition, behavior tree task 둘, World 객체를 쓰는 표준 노드(Actor property function, World 객체 handle을 보는 Object condition, DebugText — 나눔은 SR5 세부) |
+| `GameplayStateTree` | `Engine/Source/Runtime/GameplayStateTree/` | `StateTree`·`World`·`Gameplay`·`Ai`·`GameplayTasks`. `Navigation`은 의존하지 않는다 — MoveTo task는 `AiTaskMoveTo`(Ai)를 만들고 navmesh 질의는 그 뒤에 있다(UE는 `NavigationSystem` public이지만 쓰는 곳이 `AITask_MoveTo` 경유다) | `StateTreeComponent`·스키마 둘·`StateTreeAiComponent`, AI task·condition, behavior tree task 둘, World 객체를 쓰는 표준 노드(Actor property function, World 객체 handle을 보는 Object condition, DebugText — 나눔은 SR5 세부) |
 
 - 나눔은 Rocks 몫이다. UE `StateTreeModule`은 Engine·AIModule을 public 의존하고 DebugText task와 Object condition을 담지만, Rocks `StateTree`는 World를 모르고 World 객체를 쓰는 노드를 `GameplayStateTree`로 옮긴다. 시간은 Tick 인자로 받고, 문맥 객체와 태그 사전(`const tags::TagDictionary*` — 컴포넌트가 `World::Tags()`를 넘긴다)은 실행기 밖(스키마·컴포넌트)이 넣는다.
 - 이름공간은 `rocks`이고 로그 범주는 `LogStateTree`(UE 이름)다. 모듈 할당기는 두지 않는다. instance data는 그것을 가진 쪽(컴포넌트)의 allocator를 쓴다.
@@ -186,6 +186,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 54(2026-12-23): SR6d — 12.8절(MoveTo·RunEnvQuery task, `StateTreeBuildContext::HasBinding`, `World::FindComponent`의 interface 형식 — SRD122·SRD123), 시험 테이블.
 - 개정 53(2026-12-23): SR6c — 12.7절(에셋 참조, 로드와 시작 미루기, 매개변수, 바꾸기 표 — SRD120·SRD121), 시험 테이블.
 - 개정 52(2026-12-23): SR6b 구현 — 12.6절(스키마 기반 `SchemaType`, 갱신 밖 알림, 문맥 없는 멈춤, 첫 시작 안의 멈춤, 나가는 동안의 객체 — SRD116–SRD119), 시험 테이블.
 - 개정 51(2026-12-22): SR6 설계(12장) — SR6a–SR6f 나눔, World를 보는 객체 접근, 컴포넌트 스키마 둘, 외부 data 수집기, Actor property function, 컴포넌트(SRD111–SRD115).

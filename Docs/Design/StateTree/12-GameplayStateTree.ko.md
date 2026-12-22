@@ -15,7 +15,7 @@ UE 5.8 원본: `GST/`(`GameplayStateTreeModule`)의 `Components/StateTreeCompone
 | SR6a | 모듈, World를 보는 객체 접근, 스키마 둘, 외부 data 수집기, Actor property function | 12.2–12.5 |
 | SR6b | `StateTreeComponent`·`StateTreeAiComponent`: 시작·멈춤·일시정지, 일정 tick, event, gameplay task owner. template은 코드로 넣는다 | 12.6 |
 | SR6c | 컴포넌트의 에셋 참조와 override, 연결 에셋 template 모으기, 공유 값, 쿠킹한 레벨 왕복 | 12.7 |
-| SR6d | AI task·condition 기반, MoveTo task, RunEnvQuery task | SR6d 착수 때 |
+| SR6d | AI task·condition 기반, MoveTo task, RunEnvQuery task | 12.8 |
 | SR6e | behavior tree task 둘 | SR6e 착수 때 |
 | SR6f | 문맥 객체의 멤버로 들어가는 binding 소스와 객체 통째 → Soft 참조(SRD55) | SR6f 착수 때 |
 
@@ -212,3 +212,64 @@ component.AddLinkedStateTreeOverride(combatTag, archer);
 | `StateTreeComponentAssetOrder_SubObjectPath`·`_BrokenLinkedAsset` | 하위 객체 참조, template을 만들지 못한 연결 에셋 |
 | `StateTreeGlobalParameters_*` | 고른 값만 얹기, 맞지 않는 서술, property ref, 할당 실패 |
 | `StateTreeLinkedTemplates_*` | 목록 바꾸기와 놓기, 실패하면 앞의 목록 |
+
+### 12.8 AI task 둘(SR6d)
+
+`StateTreeMoveToTask`는 AI의 Pawn을 옮기고, `StateTreeRunEnvQueryTask`는 EQS 질의로 자리를 찾는다. 예: "숨기" 상태가 자식 둘을 가진다. "FindCover"는 질의 결과를 부모의 매개변수 `Cover`에 쓰고, 성공하면 "Hide"로 간다. "Hide"의 MoveTo는 `destination`을 `Cover`에 묶는다.
+
+| UE 5.8 | Rocks |
+|---|---|
+| `FStateTreeAIActionTaskBase` | `StateTreeAiActionTask`(기반만 — 편집기 묶음) |
+| `FStateTreeMoveToTask` | `StateTreeMoveToTask` |
+| `FStateTreeMoveToTaskInstanceData` | `StateTreeMoveToTaskInstanceData`. `MoveToTask`는 `move`(실행 중에만 있는 `SharedPtr`) |
+| `FStateTreeRunEnvQueryTask` | `StateTreeRunEnvQueryTask`. `QueryTemplate`은 instance가 아니라 노드의 필드다(SRD123) |
+| `FStateTreeTaskBase::Compile`의 `bShouldCallTick` 정하기 | `CreateRuntimeNode`에서 `StateTreeBuildContext::HasBinding`으로 정한다 |
+| `AActor::FindComponentByInterface` | `World::FindComponent(actor, interface 형식)` |
+
+**MoveTo**
+
+- 시작: AI Controller에 `AiTaskMoveTo`를 우선순위 `High`로 만든다. task owner는 AI Controller의 컴포넌트 가운데 `IGameplayTaskOwner`를 구현하는 첫째이고, 없으면 AI Controller다.
+- 갈 곳은 `targetActor`가 있으면 그 Actor, 없으면 `destination`이다. `trackMovingGoal`이 거짓이면 들어갈 때의 Actor 위치로 간다.
+- 도착하면 성공, 경로가 없거나 이동이 끊기면 실패다. 이미 도착했으면 들어가면서 바로 성공한다. 상태를 나가면 이동을 취소한다.
+- `destination`을 묶었고 `trackMovingGoal`이 참일 수 있고 `targetActor`가 없을 때만 Tick한다. 값이 `destinationMoveTolerance`보다 많이 바뀌면 Info `State Tree ({Asset}) node ({Node}) destination has moved; moving again` 뒤 다시 움직인다. 더 급한 task에 밀려 멈춘 동안은 다시 움직이지 않는다. 풀린 뒤의 Tick이 한다. UE는 밀린 동안에도 요청을 고치고 활성화를 다시 부탁한다.
+- Actor가 없어졌으면 Error 뒤 실패다(SRD122). 묶은 `targetActor`의 값이 처음부터 null이면 UE처럼 `destination`으로 간다.
+- 알려진 한계: 밖에서 task를 취소하면(예: AI Controller가 task를 모두 끝냄) 노드는 결과를 받지 못해 상태가 Running으로 남는다. UE도 이동이 끝난 것만 듣는다. 그런 tree에는 시간 전환을 하나 둔다.
+- `filter`는 `overrideFilter`가 참일 때만 쓴다. 거짓이면 AI Controller의 기본 filter다(behavior tree MoveTo와 같다 — [AiRuntime](../AiRuntime/README.ko.md) 8.12절).
+- `ApplyAiSettings(settings)`는 새 노드의 기본값을 프로젝트 AI 설정으로 채운다. 편집기가 부른다.
+
+**RunEnvQuery**
+
+- 컴파일이 질의 에셋을 `EnvQueryTemplate`으로 바꿔 노드에 둔다. 질의가 비었으면 Warning 뒤, 들어갈 때마다 실패한다. 깨진 질의는 tree의 컴파일을 실패시킨다. UE에서는 그 task만 실행 때 실패한다.
+- 질의의 주인은 `queryOwner`(문맥 Actor)다. AI가 아닌 Actor의 tree에서도 쓴다.
+- `result`는 반드시 묶는다. 가리키는 형식대로 쓴다:
+
+| 묶은 자리 | 쓰는 것 |
+|---|---|
+| `Vec3d` | 첫 결과의 위치 |
+| `WeakObjectRef<Actor>` | 첫 결과의 Actor |
+| `Array<Vec3d>` | 모든 결과의 위치 |
+| `Array<WeakObjectRef<Actor>>` | 모든 결과의 Actor |
+
+- 결과가 하나라도 있으면 성공, 없으면 실패다. 실패하면 그 자리를 그대로 둔다. 배열은 새 결과로 바꾼다. UE는 뒤에 덧붙여서 다시 들어올 때마다 옛 결과가 쌓인다. Actor를 바라는데 질의가 위치를 찾으면 Warning 뒤 실패다. UE는 빈 Actor를 쓰고 성공한다.
+- `queryConfig`는 값만 쓴다. 형식을 지켜 넘긴다(AID68). blackboard key가 있으면 컴파일이 Warning을 남긴다.
+- 상태를 나가면 질의를 멈춘다. 멈춘 질의의 결과는 버린다. 유지 전환으로 바로 다시 들어온 노드도 앞 질의의 결과로 끝나지 않는다.
+- World에 `EnvQueryManager`가 없으면 실패다(EQS가 Warning을 남긴다).
+
+**`HasBinding`**: `StateTreeBuildContext::HasBinding(member)`는 만드는 노드의 instance 멤버(또는 그 안)에 에셋 binding이 걸렸는지 답한다. 문맥 data에 저절로 이어지는 멤버는 세지 않는다. 없는 멤버는 `NotFound`, 노드를 만드는 동안이 아니면 `NotReady`다. `CreateRuntimeNode`와 `CompileInstance`에서 부른다.
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| SRD122 | 없어진 `targetActor`로 가라고 하면 실패한다 | UE는 약한 참조가 비면 `destination`(보통 원점)으로 간다. 적이 죽자 AI가 원점으로 걸어간다 |
+| SRD123 | 질의 에셋은 노드의 필드이고 binding으로 바꿀 수 없다 | 실행은 에셋을 읽지 않고 template만 쓴다. 컴파일이 template을 만들려면 에셋이 정해져 있어야 한다. 질의를 고르려면 상태를 나눈다 |
+
+시험:
+
+| 시험 | 보는 것 |
+|---|---|
+| `StateTreeMoveToTask_Location`·`_Unreachable`·`_Actor`·`_ActorIsGone` | 도착, 이미 도착, 닿지 못하는 곳, Actor 따라가기와 위치만 쓰기, 없어진 Actor |
+| `StateTreeMoveToTask_ExitStopsTheMove`·`_Reenters`·`_DestinationMoves` | 나가면 취소, 유지 전환이 새 이동으로 바꾸기, 허용 오차, 밀린 동안 기다리기 |
+| `StateTreeMoveToTask_TicksOnlyForAMovingDestination` | `HasBinding`과 Tick 끄기 |
+| `StateTreeMoveToTask_AppliesAiSettings`·`_FindsTheTaskOwner` | 설정 옮기기, interface로 컴포넌트 찾기 |
+| `StateTreeRunEnvQueryTask_WritesTheBestLocation`·`_WritesAllLocations`·`_WritesActors`·`_LocationsAreNotActors` | 결과 형식 넷과 맞지 않는 형식 |
+| `StateTreeRunEnvQueryTask_FindsNothing`·`_PassesParameters` | 결과·질의·EQS가 없음과 남는 앞의 값, 매개변수와 key Warning |
+| `StateTreeRunEnvQueryTask_ExitStopsTheQuery`·`_Reenters` | 나가면 바로 멈추기, 유지 전환 뒤 늦은 결과 버리기 |
