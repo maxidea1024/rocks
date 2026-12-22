@@ -100,7 +100,7 @@ Rocks CVar 이름은 소문자 snake_case 마디만 받는다(`Config/ConfigType
 에디터 view 전용이다. UE는 지형에 도구 머티리얼을 덧그리거나(붓·선택 region·mask·Layer Contribution·Wireframe on Top) 바탕 머티리얼을 바꾼다(Layer Debug·Layer Density·Layer Usage·LOD — `LandscapeRender.cpp:2643–2958`, `FLandscapeEditToolRenderData`). Rocks도 같다.
 
 - **렌더러 몫(TNR5 — 렌더러 45.2.14절).** component마다 바탕 머티리얼과 덧그릴 머티리얼 목록을 받는다. 붓이나 보기 모드의 뜻은 모른다. 지형 모듈의 입구는 `TerrainComponent::SetEditorDisplay`다.
-- **지형 편집기 몫(TN6a).** 보기 모드·붓·선택·mask의 머티리얼은 엔진 콘텐츠이고, `TerrainEditor`의 `TerrainEditorDisplay`가 지금 상태에서 component마다 표시를 정한다. 선택 mask는 component마다 삽입 텍스처 하나다(UE `DataTexture`).
+- **지형 편집기 몫(TN6a).** 보기 모드·붓·선택·mask의 머티리얼은 엔진 콘텐츠이고, `TerrainTools`의 `TerrainWorldDisplay`가 지금 상태에서 component마다 표시를 정한다. 선택 mask는 component마다 삽입 텍스처 하나다(UE `DataTexture`). 세부는 7.8절이다.
 - 선·원·상자(gizmo, 붓 바깥 모양의 보조선, component 경계)는 렌더러의 simple element 묶음(RS13)이다.
 - 구멍 칸을 따로 표시하지 않는다. UE에도 없다(Visibility 도구는 구멍 머티리얼로 뚫린 모습을 바로 보인다).
 
