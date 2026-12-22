@@ -12,6 +12,7 @@
 
 #include "../TerrainLog.h"
 
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Hash/TypeHash.h>
