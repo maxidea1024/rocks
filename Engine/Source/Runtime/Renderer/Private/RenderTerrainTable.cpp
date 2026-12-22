@@ -462,6 +462,9 @@ void RenderTerrainTable::ApplyEditorDisplay(const RenderTerrainEditorDisplayUpda
     if (auto set = editorDisplays_.Set(update.id.slot.index, update.baseMaterials, update.overlays,
                                        materials);
         !set) {
+        // 보낸 쪽은 packet이 받아들여지면 앞 표시의 머티리얼을 놓는다. 앞 표시를 남기면 놓인
+        // 머티리얼을 계속 쓰게 되므로 함께 없앤다.
+        editorDisplays_.Remove(update.id.slot.index, materials);
         Log::Error(LogRenderer,
                    "Render terrain editor display dropped for terrain {Index}:{Generation}: "
                    "{Error}",

@@ -556,7 +556,7 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
         }
     }
 
-    terrainEditorDisplays_.Prepare(*connection_);
+    terrainEditorDisplays_.Prepare(*connection_, runtimeMaterialScene_);
 
     // 지정 cube 텍스처 사용자를 잡는다(BuildFrame 전 — Use·Unuse는 build 창 밖에서만, 30.3절
     // RS7b5a).

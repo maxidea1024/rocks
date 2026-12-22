@@ -434,17 +434,18 @@
 
 **그리기.** `ViewDesc::editorView`인 view만 표시를 본다. 게임 view, 장면 capture, 반사 capture는 원래 모습이다.
 
-- 바탕: `AppendTerrainViewDraws`가 원래 머티리얼 대신 `baseMaterials`의 것을 고른다. 표면이고 불투명 또는 마스크이며 그릴 준비가 된 머티리얼만 받는다. 아니면 원래 머티리얼로 그리고 Error를 한 번 남긴다(표시가 바뀌면 다시). 그림자, voxel, hit proxy, 선택 깊이는 늘 원래 머티리얼이다.
-- 덧그리기: 행의 다른 항목 뒤에 `Translucent` 항목을 차례로 붙인다(`TerrainDrawItem::wireframe`). 투명 묶음 정렬은 같은 행의 항목 순서를 지키므로 목록 순서대로 그려진다. 투명 머티리얼만 받는다. 아니면 빼고 Error를 한 번 남긴다.
+- 바탕: `AppendTerrainViewDraws`가 원래 머티리얼 대신 `baseMaterials`의 것을 고른다. 표면이고 불투명 또는 마스크이며 그릴 준비가 된 머티리얼만 받는다. 아니면 원래 머티리얼로 그리고 Error를 한 번 남긴다(표시가 바뀌면 다시). 텍스처나 셰이더 컴파일을 기다리는 동안은 알리지 않고, 컴파일 실패는 머티리얼 테이블이 알린다. 그림자(볼륨 반투명 그림자 포함), voxel, hit proxy, 선택 깊이는 늘 원래 머티리얼이다.
+- 덧그리기: 행의 다른 항목 뒤에 `Translucent` 항목을 차례로 붙인다(`TerrainDrawItem::wireframe`). 투명 묶음 정렬은 같은 행의 항목 순서를 지키므로 목록 순서대로 그려진다. 단, 머티리얼의 투명 pass(`TranslucencyPass`)가 다르면 pass 순서가 먼저다. 편집 표시의 머티리얼은 모두 `BeforeDepthOfField`로 만든다. 투명 머티리얼만 받는다. 아니면 빼고 Error를 한 번 남긴다.
 - 원래 머티리얼이 Volume이거나 기다리는 행에도 덧그리기는 그린다. 붓은 지형이 준비되기 전에도 보여야 한다.
-- `wireframe`인 덧그리기는 채우기만 wireframe인 파이프라인이다. 장치에 `wireframeFill`이 없으면(OpenGL ES) 그 덧그리기만 빼고 Warning을 한 번 남긴다.
+- `wireframe`인 덧그리기는 채우기만 wireframe인 파이프라인이다. 장치에 `wireframeFill`이 없으면(OpenGL ES) 그 덧그리기만 빼고 Warning을 한 번 남긴다. 이웃한 삼각형이 같은 모서리를 저마다 그리므로 wireframe 머티리얼은 opacity 1로 만든다. 더 옅은 선은 농도가 고르지 않다.
 - Wireframe view: 바탕은 view의 wireframe 그대로이고 덧그리기는 그린다(UE도 덧그리는 메시에는 보기 모드를 적용하지 않는다).
 - 표시가 있는 행의 정점 자리는 원래 머티리얼과 같다. 단, 원래 머티리얼이 정점을 옮기면(WPO) 덧그리기는 옮기기 전 자리다. UE와 같다.
 
 **게임 쪽.** `RenderTerrainScene::SetEditorDisplay(component, baseMaterials, overlays)`를 더한다. 머티리얼은 `SceneMaterialRef`(에셋 또는 런타임)다.
 
-- 새 표시의 머티리얼이 모두 준비된 프레임에 보낸다. 그때까지는 앞의 표시가 남는다. 준비하지 못한 머티리얼은 표시에서 빼고 Warning을 남긴다. 엔진 기본 머티리얼로 바꾸면 지형을 덮으므로 바꾸지 않는다.
+- 새 표시의 머티리얼이 모두 준비된 프레임에 보낸다. 그때까지는 앞의 표시가 남는다. 준비하지 못한 덧그리기는 표시에서 뺀다. 바탕은 하나라도 준비하지 못하면 목록을 모두 비운다. 하나만 빼면 뒤의 LOD가 다른 LOD의 머티리얼로 그려진다. 둘 다 Warning을 남긴다. 엔진 기본 머티리얼로 바꾸면 지형을 덮으므로 바꾸지 않는다.
 - component의 추가가 렌더러에 가지 않았으면 추가와 같은 packet이나 그 뒤에 보낸다.
+- 렌더러가 할당에 실패하면 앞 표시도 없앤다. packet은 받아들여졌으므로 보낸 쪽은 앞 표시의 머티리얼을 이미 놓았다.
 - 받아들여지지 않은 packet의 표시는 다시 보낸다. 런타임 머티리얼은 표시를 바꾸거나 component를 뺄 때까지 부르는 쪽이 잡고, 그려지는 동안은 구현이 잡는다(`UpdateComponent`와 같은 규칙).
 - 지형 모듈 `TerrainComponent::SetEditorDisplay`가 값을 기억하고, Render 상태를 다시 만들거나 연결이 바뀌면 다시 보낸다. 저장하지 않는다(EditorOnly이고 transient다).
 - 붓이 움직일 때는 머티리얼 파라미터만 바꾼다. 붓에 걸린 component가 달라질 때만 표시를 다시 보낸다.
@@ -455,7 +456,7 @@
 
 - 단위 — 바탕 바꾸기(LOD별 번호, 하나일 때, 투명·Volume·준비 안 됨 거부), 덧그리기 순서와 거부, wireframe 능력, editor view가 아닌 view와 그림자는 그대로, 표시만 바뀐 갱신이 행 revision과 그림자 서명을 바꾸지 않음, 지형 제거와 표시가 한 packet에 있음, 머티리얼 사용자 수(표시를 바꾸거나 지형을 빼면 놓는다).
 - WorldIntegration — 준비될 때까지 앞 표시 유지, 실패한 머티리얼 빼기, 추가 전에 준 표시, 거부된 packet 뒤 다시 보냄, 런타임 머티리얼을 바로 놓아도 안전함.
-- Sandbox(네 backend) — 장면 TE: 바탕을 바꾼 지형이 그 색이고 그림자는 그대로다. 덧그리기 둘의 섞인 색이 순서를 따른다. wireframe 덧그리기의 선이 표면에 보인다(OpenGL ES는 없음). 같은 장면의 게임 view에는 아무것도 없다.
+- Sandbox(네 backend) — 장면 TE: 바탕을 바꾼 지형이 그 색이고 그림자는 그대로다. 덧그리기 둘의 섞인 색이 순서를 따른다. wireframe 덧그리기의 선이 표면에 보인다(OpenGL ES는 없음). 같은 장면의 게임 view에는 아무것도 없다. Wireframe 보기의 편집 view에서는 바탕을 바꿔도 선이 그대로이고 덧그리기는 보인다.
 
 ### 45.3 나눔
 
@@ -528,7 +529,9 @@
 - **TNR5(2026-12-23, 개정 654).** 45.2.14절대로 구현했다(문법 검사만 함, 빌드 전).
   - 표시는 렌더러 `RenderTerrainEditorDisplays`가 행마다 갖고, 게임 쪽에서는 `TerrainEditorDisplaySender`가 준비된 표시만 보낸다. 준비를 기다리는 표시는 `RenderSceneSubsystem`의 로드 대기 수에 들어간다.
   - 머티리얼 pass의 채우기 방식은 `MaterialPassStateDesc::wireframe`이 정한다. Wireframe view와 wireframe 덧그리기가 같은 값을 쓴다.
-  - 장면 TE는 view 셋(편집 Forward+, 편집 Deferred, 게임)으로 판 열 개를 그린다. 그림자가 그대로인지는 벽에 드리운 그림자 픽셀로 보고, 그림자를 끈 판으로 그 픽셀이 실제 그림자인지 확인한다. 이 장면을 위해 `M_UnlitConstant`와 `M_AlphaComposite`에 `Terrain` 사용을 더했다. 지형을 카메라 앞에 세우는 배치는 장면 TB와 함께 쓰도록 `PlaceTerrainSceneUpright`로 옮겼다.
+  - 장면 TE는 view 넷(편집 Forward+, 편집 Deferred, 게임, Wireframe 보기의 편집 view)으로 판 열 개를 그린다. 그림자가 그대로인지는 벽에 드리운 그림자 픽셀로 보고, 그림자를 끈 판으로 그 픽셀이 실제 그림자인지 확인한다. 이 장면을 위해 `M_UnlitConstant`와 `M_AlphaComposite`에 `Terrain` 사용을 더했다. 지형을 카메라 앞에 세우는 배치는 장면 TB와 함께 쓰도록 `PlaceTerrainSceneUpright`로 옮겼다.
+  - 리뷰 반영(2026-12-23, 개정 655): 볼륨 반투명 그림자의 시전 지형을 그리기 항목이 아니라 원래 머티리얼로 고른다(투명 덧그리기가 불투명 지형을 시전자로 만들던 것). LOD별 바탕 가운데 하나가 실패하면 목록을 모두 비운다. 컴파일을 기다리는 머티리얼은 알리지 않는다. 렌더러가 표시를 할당하지 못하면 앞 표시도 없앤다. 장면 TE의 wireframe 판은 모서리가 겹친 픽셀과 가장자리 밖으로 나간 선을 받아들인다.
+  - 남은 것: 지형 기록이 heightmap 접근을 한 번만 선언하려고 앞의 목록을 처음부터 찾는다(`RecordTerrainDraw`의 `declared`). heightmap이 다른 component 1,000개에 덧그리기가 둘씩 있으면 비교가 프레임마다 약 300만 번이다. TN6a에서 전체 mask 표시로 재고, 0.5 ms를 넘으면 표시 배열로 바꾼다.
 - **TNR1e(2026-12-23, 개정 652).** 45.2.13절대로 구현했다(문법 검사만 함, 빌드 전).
   - 렌더러: `AppendTerrainEditorBatches`(`TerrainDraws.h/.cpp`), `RenderTerrainTable`의 `editorFlags`(행 revision을 올리지 않는다), GPU Scene 표시 bit 4–8의 외곽선 번호, `EditorPickPlan`의 지형 행 id. 결과 형식은 3이다.
   - 게임 쪽: `EditorSelectionOutlineIds.h/.cpp`(새), `RenderSceneSubsystem`이 메시·편집 요소·지형에 같은 번호표를 쓴다. 레벨 편집기는 `EditorPickResult::terrains`를 component로 바꾸고, 직접 고른 component에 `SelectedComponent`를 준다.

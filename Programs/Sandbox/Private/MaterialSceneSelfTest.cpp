@@ -14231,6 +14231,7 @@ void RunTerrainDisplayScene(graphics::Device& device, Allocator& allocator,
                 index == 1 ? render::RenderPath::Deferred : render::RenderPath::ForwardPlus;
         }
 
+        views[TerrainDisplaySceneWireframeView].viewMode = render::RenderViewMode::Wireframe;
         const render::TerrainRenderDesc terrain = TerrainDisplaySceneDesc(
             mode, heightmap, Span<const render::RenderMaterialId>(&litMaterial, 1),
             Span<const uint8>(lodToMaterial, TerrainSceneLastLod + 1));

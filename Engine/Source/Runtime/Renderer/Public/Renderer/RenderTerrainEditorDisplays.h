@@ -53,7 +53,8 @@ public:
 
     // LOD lod에서 원래 머티리얼 대신 그릴 머티리얼이다. Draw가 아니면 원래 머티리얼로 그린다. 표면
     // 영역이고 불투명 또는 마스크이며 Terrain 셰이더가 있는 머티리얼만 Draw다. 받을 수 없는
-    // 머티리얼은 표시마다 Error를 한 번 남긴다. 텍스처를 기다리는 머티리얼은 알리지 않는다.
+    // 머티리얼은 표시마다 Error를 한 번 남긴다. 텍스처나 셰이더 컴파일을 기다리는 머티리얼은
+    // 알리지 않는다(Wait).
     TerrainMaterialPick ChooseBase(uint32 row, uint32 lod,
                                    const RenderMaterialTable& materials) const noexcept;
 

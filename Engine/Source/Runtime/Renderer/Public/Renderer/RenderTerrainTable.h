@@ -202,7 +202,7 @@ private:
     };
 
     bool IsLive(RenderTerrainId id) const noexcept;
-    // 편집 표시 하나를 적용한다. 계약에 어긋나거나 할당하지 못하면 앞 표시가 남는다.
+    // 편집 표시 하나를 적용한다. 계약에 어긋나면 앞 표시가 남고, 할당하지 못하면 앞 표시도 없앤다.
     void ApplyEditorDisplay(const RenderTerrainEditorDisplayUpdate& update,
                             RenderMaterialTable& materials) noexcept;
     void Violation(const char* command, RenderTerrainId id, const char* reason) noexcept;

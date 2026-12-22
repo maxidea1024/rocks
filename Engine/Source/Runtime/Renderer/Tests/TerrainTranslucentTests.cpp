@@ -8,6 +8,7 @@
 #include <RenderData/RenderTerrainDesc.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderData/SceneChangeList.h>
+#include <RenderData/TerrainEditorDisplay.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/Renderer.h>
@@ -249,6 +250,53 @@ TEST(Renderer_TerrainTranslucentShadow) {
     render::PackTranslucentShadowData(setup, sun, Vec3d(), frame.atlasSize, rows);
     CHECK(rows[8].z == 0.0f && rows[8].w == 1.0f);
     CHECK(bench.renderer.Shadows().terrainDraws.IsEmpty());
+}
+
+// 편집 표시는 볼륨 반투명 그림자를 바꾸지 않는다. 투명 지형의 바탕을 불투명으로 바꿔도 그림자가
+// 남고, 불투명 지형에 투명 머티리얼을 덧그려도 그림자가 생기지 않는다.
+TEST(Renderer_TerrainTranslucentShadowIgnoresEditorDisplay) {
+    BlendBench bench;
+    REQUIRE(bench.ready);
+    bench.view.renderSize = IntVec2(512, 512);
+    bench.view.bufferSize = IntVec2(512, 512);
+    bench.view.editorView = true;
+    renderer_test::TestMaterial opaque(bench.allocator, {});
+    REQUIRE(opaque.ready);
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = Vec3d(0.0, 0.0, -1.0);
+    sun.tangent = Vec3d(1.0, 0.0, 0.0);
+    sun.color = Vec3d(1.0, 1.0, 1.0);
+    sun.castShadows = true;
+    sun.castTranslucentShadows = true;
+    const render::RenderLightAdd lights[] = {{render::RenderLightId{SlotHandle{0, 1}}, sun}};
+    render::TerrainRenderDesc terrain = BlendTerrainAt(Vec3d(400.0, 0.0, 0.0), 0);
+    terrain.castVolumetricTranslucentShadow = true;
+    REQUIRE(bench.Begin({}, terrain, lights));
+    REQUIRE(bench.renderer.TranslucentShadows().shadows.Size() == 1);
+
+    constexpr RenderMaterialId OpaqueMaterial{SlotHandle{1, 1}};
+    const RenderMaterialId opaqueMaterials[] = {OpaqueMaterial};
+    const render::RenderMaterialAdd materialAdds[] = {{OpaqueMaterial, opaque.Desc()}};
+    const render::RenderTerrainEditorDisplayUpdate opaqueBase[] = {
+        {BlendTerrain, opaqueMaterials, {}}};
+    render::RendererFramePacket replaced;
+    replaced.changes.materialAdds = materialAdds;
+    replaced.changes.terrainEditorDisplayUpdates = opaqueBase;
+    REQUIRE(bench.Apply(replaced));
+    CHECK(bench.renderer.Views()[0].translucentBatches.IsEmpty());
+    CHECK(bench.renderer.TranslucentShadows().shadows.Size() == 1);
+
+    terrain.materials = opaqueMaterials;
+    const render::RenderTerrainUpdate updates[] = {{BlendTerrain, terrain}};
+    const render::TerrainEditorOverlay overlays[] = {{BlendMaterial}};
+    const render::RenderTerrainEditorDisplayUpdate overlay[] = {{BlendTerrain, {}, overlays}};
+    render::RendererFramePacket covered;
+    covered.changes.terrainUpdates = updates;
+    covered.changes.terrainEditorDisplayUpdates = overlay;
+    REQUIRE(bench.Apply(covered));
+    CHECK(bench.renderer.Views()[0].translucentBatches.Size() == 1);
+    CHECK(bench.renderer.TranslucentShadows().shadows.IsEmpty());
 }
 
 } // namespace terrain_translucent_tests_file

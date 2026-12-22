@@ -19,9 +19,10 @@
 // 바뀌면 값이 달라진다.
 namespace sandbox {
 
-inline constexpr rocks::uint32 TerrainDisplaySceneViewCount = 3;
-// 게임 view 번호다. 앞의 둘은 editor view다.
+inline constexpr rocks::uint32 TerrainDisplaySceneViewCount = 4;
+// 게임 view 번호다. 앞의 둘은 editor view이고 뒤의 하나는 Wireframe 보기의 editor view다.
 inline constexpr rocks::uint32 TerrainDisplaySceneGameView = 2;
+inline constexpr rocks::uint32 TerrainDisplaySceneWireframeView = 3;
 
 // 판이다.
 enum class TerrainDisplaySceneMode : rocks::uint8 {
@@ -97,7 +98,7 @@ TerrainDisplaySceneDesc(TerrainDisplaySceneMode mode, rocks::render::RenderHandl
 struct TerrainDisplaySceneReadback {
     explicit TerrainDisplaySceneReadback(rocks::Allocator& allocator) noexcept
         : colors{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
-                 rocks::Array<rocks::uint8>(allocator)} {
+                 rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
     }
 
     bool present = false;
@@ -110,9 +111,11 @@ using TerrainDisplaySceneCheck = void (*)(bool, const char*) noexcept;
 // 편집 view 둘에서 (a) 단색 바탕은 지형 픽셀이 모두 그 색이고, 마스크 바탕은 그 색과 구멍이 모두
 // 있다. 두 판 모두 지형 밖 픽셀(벽의 그림자 포함)은 기준과 같다. 그림자를 끈 판과의 차이로 그
 // 그림자가 화면에 있음을 확인한다. (b) 덧그리기 둘은 목록 순서로 겹친 값과 같고 반대 순서의 값과
-// 다르다. (c) wireframe 덧그리기의 지형 픽셀은 First를 다 덮은 값이거나 기준이고 둘 다 있다.
+// 다르다. (c) wireframe 덧그리기의 지형 픽셀은 기준이거나 First를 한 번 이상 겹친 값이고 둘 다
+// 있다(이웃한 삼각형이 같은 모서리를 저마다 그린다). 선은 지형 픽셀의 이웃까지 나갈 수 있다.
 // wireframeFill이 거짓인 장치에서는 기준과 같다. (d) 표시를 없앤 판은 기준과 같다. 게임 view는
-// 그림자를 끈 판을 빼고 모든 판이 기준과 같다.
+// 그림자를 끈 판을 빼고 모든 판이 기준과 같다. Wireframe 보기는 바탕을 바꿔도 기준과 같고, First를
+// 덧그리면 선 사이의 지형 픽셀이 모두 First와 섞인다(wireframeFill이 있을 때만 본다).
 void CheckTerrainDisplayScene(const rocks::Array<TerrainDisplaySceneReadback>& runs,
                               bool wireframeFill, TerrainDisplaySceneCheck check) noexcept;
 

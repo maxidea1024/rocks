@@ -100,6 +100,15 @@ TEST(Renderer_TerrainEditorDisplayBase) {
     REQUIRE(shadows.Size() == 2);
     CHECK(shadows[0].pass == MeshPass::ShadowDepth && shadows[1].pass == MeshPass::ShadowDepth);
 
+    // 표시를 없애도 그림자 캐시 서명이 같다.
+    REQUIRE(ApplyDisplay(bench, {Terrain(0), {}, {}}));
+    Array<TerrainDrawItem> plainShadows(bench.allocator);
+    Array<render::ShadowStaticCaster> plainCasters(bench.allocator);
+    REQUIRE(render::AppendTerrainShadowDraws(bench.table, bench.materials.table, Cascade(1000.0),
+                                             block.View(), true, plainShadows, plainCasters));
+    REQUIRE((casters.Size() == 2 && plainCasters.Size() == 2));
+    CHECK(casters[0] == plainCasters[0] && casters[1] == plainCasters[1]);
+
     // 받을 수 없는 머티리얼: 표시를 바꾸면 다시 한 번 알린다.
     const RenderMaterialId translucent[] = {TranslucentMaterialId};
     for (uint32 round = 1; round <= 2; ++round) {
@@ -112,13 +121,51 @@ TEST(Renderer_TerrainEditorDisplayBase) {
         CHECK(logs.Count(LogLevel::Error, RejectedDisplayTemplate) == round);
     }
 
+    // Volume도 바탕으로 받지 않는다.
+    const RenderMaterialId volume[] = {VolumeMaterialId};
+    REQUIRE(ApplyDisplay(bench, {Terrain(0), volume, {}}));
+    REQUIRE(baseOf(0.0f, true, first, second));
+    CHECK(first == renderer_test::DrawMaterialId);
+    CHECK(logs.Count(LogLevel::Error, RejectedDisplayTemplate) == 3);
+
     bench.materials.context.texture = render::RenderResourceState::Pending;
     bench.materials.table.SetContext(&bench.materials.context.context);
     const RenderMaterialId waiting[] = {TextureMaterialId};
     REQUIRE(ApplyDisplay(bench, {Terrain(0), waiting, {}}));
     REQUIRE(baseOf(0.0f, true, first, second));
     CHECK(first == renderer_test::DrawMaterialId);
-    CHECK(logs.Count(LogLevel::Error, RejectedDisplayTemplate) == 2);
+    CHECK(logs.Count(LogLevel::Error, RejectedDisplayTemplate) == 3);
+}
+
+// 셰이더를 컴파일하는 표시 머티리얼은 Wait이고 알리지 않는다. 컴파일에 실패하면 그리지
+// 않는다(Error는 머티리얼 테이블 몫이다).
+TEST(Renderer_TerrainEditorDisplayCompiling) {
+    DrawCapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    DrawBench bench;
+    REQUIRE(bench.ready);
+    const RenderTerrainAdd adds[] = {{Terrain(0), TerrainAt(0.0)}};
+    REQUIRE(bench.Add(adds));
+    const RenderMaterialId base[] = {TwoSidedMaterialId};
+    const TerrainEditorOverlay overlays[] = {{TranslucentMaterialId}};
+    REQUIRE(ApplyDisplay(bench, {Terrain(0), base, overlays}));
+    const render::RenderTerrainEditorDisplays& displays = bench.table.EditorDisplays();
+    const auto outcomes = [&](render::MaterialBundleState bundle,
+                              render::MaterialBundleProvision provision,
+                              TerrainMaterialOutcome expected) noexcept {
+        bench.materials.context.bundle = bundle;
+        bench.materials.context.provision = provision;
+        bench.materials.table.SetContext(&bench.materials.context.context);
+        return displays.ChooseBase(0, 0, bench.materials.table).outcome == expected &&
+               displays.ChooseOverlay(0, 0, bench.materials.table).outcome == expected;
+    };
+    CHECK(outcomes(render::MaterialBundleState::Incomplete,
+                   render::MaterialBundleProvision::Pending, TerrainMaterialOutcome::Wait));
+    CHECK(outcomes(render::MaterialBundleState::Incomplete, render::MaterialBundleProvision::Failed,
+                   TerrainMaterialOutcome::Skip));
+    CHECK(outcomes(render::MaterialBundleState::Complete, render::MaterialBundleProvision::Unknown,
+                   TerrainMaterialOutcome::Draw));
+    CHECK(logs.Count(LogLevel::Error, RejectedDisplayTemplate) == 0);
 }
 
 // 덧그리기: 목록 순서대로 투명 항목이 행의 다른 항목 뒤에 붙고 정렬 뒤에도 그 순서다. 불투명은 받지
@@ -222,7 +269,9 @@ TEST(Renderer_TerrainEditorDisplayUsers) {
     SceneChangeList changes;
     changes.terrainRemoves = removed;
     changes.terrainEditorDisplayUpdates = late;
+    const uint64 beforeLate = bench.table.ContractViolations();
     REQUIRE(bench.Apply(changes));
+    CHECK(bench.table.ContractViolations() == beforeLate + 1);
     CHECK(materials.UserCount(TwoSidedMaterialId) == 0 &&
           materials.UserCount(TranslucentMaterialId) == 0 &&
           bench.table.EditorDisplays().Count() == 0);

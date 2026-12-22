@@ -2,6 +2,7 @@
 
 #include "MaterialSceneTerrainContent.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
@@ -36,11 +37,14 @@ constexpr double TerrainDisplayDifferentScale = 4.0;
 // 헛통과를 막는 픽셀 수 하한이다.
 constexpr uint32 TerrainDisplayMinPixels = 256;
 constexpr usize TerrainDisplayPixelBytes = 4 * sizeof(uint16);
+// wireframe 선이 한 픽셀에 겹칠 수 있는 횟수다. 꼭짓점에 삼각형 여섯이 모이고 삼각형마다 모서리
+// 둘이 지난다.
+constexpr uint32 TerrainDisplayMaxLineLayers = 12;
 constexpr uint32 TerrainDisplayPrinted = 4;
 constexpr usize TerrainDisplayMessageBytes = 192;
 
 const char* const TerrainDisplayViewNames[TerrainDisplaySceneViewCount] = {
-    "editor Forward+", "editor Deferred", "game"};
+    "editor Forward+", "editor Deferred", "game", "editor wireframe view"};
 const char* const TerrainDisplayModeNames[TerrainDisplaySceneModeCount] = {
     "original",          "no shadow",      "solid base",        "masked base",
     "first overlay",     "second overlay", "first then second", "second then first",
@@ -68,6 +72,42 @@ bool DisplayNear(const Vec3d& a, const Vec3d& b, double scale = 1.0) noexcept {
     }
 
     return true;
+}
+
+// First를 한 번 덮은 값(first)과 기준(original)에서, 한 번 이상 겹친 값 가운데 wired와 같은 것이
+// 있는가다. n번 겹치면 기준 + (색 - 기준) × (1 - (1 - opacity)^n)이다.
+bool DisplayLineNear(const Vec3d& wired, const Vec3d& original, const Vec3d& first) noexcept {
+    const Vec3d full = (first - original) * (1.0 / TerrainDisplayFirstOpacity);
+    double through = 1.0;
+    for (uint32 layer = 0; layer < TerrainDisplayMaxLineLayers; ++layer) {
+        through *= 1.0 - TerrainDisplayFirstOpacity;
+        if (DisplayNear(wired, original + full * (1.0 - through), 2.0)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// pixel이나 그 이웃 여덟 가운데 First가 덮은 지형 픽셀이 있는가다.
+bool DisplayTouchesTerrain(const TerrainDisplaySceneReadback& original,
+                           const TerrainDisplaySceneReadback& first, uint32 view,
+                           usize pixel) noexcept {
+    const IntVec2 size = original.size;
+    const int32 x = static_cast<int32>(pixel % static_cast<usize>(size.x));
+    const int32 y = static_cast<int32>(pixel / static_cast<usize>(size.x));
+    for (int32 row = math::Max(y - 1, 0); row <= math::Min(y + 1, size.y - 1); ++row) {
+        for (int32 column = math::Max(x - 1, 0); column <= math::Min(x + 1, size.x - 1); ++column) {
+            const usize at = static_cast<usize>(row) * size.x + column;
+            if (!DisplayNear(DisplayPixelAt(first.colors[view], at),
+                             DisplayPixelAt(original.colors[view], at),
+                             TerrainDisplayDifferentScale)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
 // 판 하나의 어긋난 픽셀을 세고 처음 몇 개를 출력한다.
@@ -126,12 +166,19 @@ void CheckDisplayEditorView(const Array<TerrainDisplaySceneReadback>& runs, uint
         if (DisplayNear(first, original, TerrainDisplayDifferentScale)) {
             const Mode displays[] = {Mode::SolidBase,       Mode::MaskedBase,
                                      Mode::FirstOverlay,    Mode::SecondOverlay,
-                                     Mode::FirstThenSecond, Mode::SecondThenFirst,
-                                     Mode::WireOverlay};
+                                     Mode::FirstThenSecond, Mode::SecondThenFirst};
             for (const Mode mode : displays) {
                 if (!DisplayNear(at(mode), original)) {
                     outside.Add(view, mode, pixel, size.x, at(mode), original);
                 }
+            }
+
+            // 가장자리의 선은 지형이 덮지 않는 이웃 픽셀에도 그려진다.
+            if (!DisplayNear(wired, original) &&
+                !(wireframeFill &&
+                  DisplayTouchesTerrain(runs[0], runs[static_cast<usize>(Mode::FirstOverlay)], view,
+                                        pixel))) {
+                outside.Add(view, Mode::WireOverlay, pixel, size.x, wired, original);
             }
 
             const Vec3d lit = at(Mode::NoShadow);
@@ -168,8 +215,8 @@ void CheckDisplayEditorView(const Array<TerrainDisplaySceneReadback>& runs, uint
 
         orderSensitive +=
             DisplayNear(firstThenSecond, secondThenFirst, TerrainDisplayDifferentScale) ? 0u : 1u;
-        const bool line = DisplayNear(wired, first);
         const bool between = DisplayNear(wired, original);
+        const bool line = !between && DisplayLineNear(wired, original, first);
         lines += line ? 1u : 0u;
         betweenLines += between ? 1u : 0u;
         if (!line && !between) {
@@ -199,6 +246,53 @@ void CheckDisplayEditorView(const Array<TerrainDisplaySceneReadback>& runs, uint
                      wireframeFill ? "draws the wireframe overlay as lines on the surface"
                                    : "leaves the wireframe overlay out without the device feature");
     CheckDisplayPart(check, view, cleared.count == 0, "returns to the original when cleared");
+}
+
+// Wireframe 보기다. 어느 픽셀이 지형인지는 같은 카메라의 첫 editor view에서 얻는다. First는
+// Unlit이므로 더하는 색도 그 view와 같다.
+void CheckDisplayWireframeView(const Array<TerrainDisplaySceneReadback>& runs,
+                               TerrainDisplaySceneCheck check) noexcept {
+    const uint32 view = TerrainDisplaySceneWireframeView;
+    const IntVec2 size = runs[0].size;
+    const usize pixels = static_cast<usize>(size.x) * size.y;
+    const auto at = [&](Mode mode, uint32 from, usize pixel) noexcept {
+        return DisplayPixelAt(runs[static_cast<usize>(mode)].colors[from], pixel);
+    };
+    DisplayMismatches kept;
+    DisplayMismatches blended;
+    uint32 betweenLines = 0;
+    // 화면 모서리에는 지형과 벽의 선이 없다.
+    const Vec3d background = at(Mode::Original, view, 0);
+    const double through = 1.0 - TerrainDisplayFirstOpacity;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        const Vec3d original = at(Mode::Original, view, pixel);
+        for (const Mode mode : {Mode::SolidBase, Mode::MaskedBase, Mode::Cleared}) {
+            if (!DisplayNear(at(mode, view, pixel), original)) {
+                kept.Add(view, mode, pixel, size.x, at(mode, view, pixel), original);
+            }
+        }
+
+        const Vec3d litOriginal = at(Mode::Original, 0, pixel);
+        const Vec3d litFirst = at(Mode::FirstOverlay, 0, pixel);
+        if (DisplayNear(litFirst, litOriginal, TerrainDisplayDifferentScale)) {
+            continue;
+        }
+
+        const Vec3d actual = at(Mode::FirstOverlay, view, pixel);
+        const Vec3d expected = original * through + (litFirst - litOriginal * through);
+        const bool line = !DisplayNear(original, background);
+        betweenLines += line ? 0u : 1u;
+        // 선 픽셀의 깊이는 표면보다 조금 앞일 수 있어 덧그리기가 가려질 수 있다.
+        if (!DisplayNear(actual, expected, 2.0) && !(line && DisplayNear(actual, original))) {
+            blended.Add(view, Mode::FirstOverlay, pixel, size.x, actual, expected);
+        }
+    }
+
+    printf("    scene TE %s pixels: between lines %u\n", TerrainDisplayViewNames[view],
+           betweenLines);
+    CheckDisplayPart(check, view, kept.count == 0, "keeps its lines when the base is replaced");
+    CheckDisplayPart(check, view, blended.count == 0 && betweenLines >= TerrainDisplayMinPixels,
+                     "draws the overlay over the terrain surface");
 }
 
 void CheckDisplayGameView(const Array<TerrainDisplaySceneReadback>& runs,
@@ -296,6 +390,10 @@ void CheckTerrainDisplayScene(const Array<TerrainDisplaySceneReadback>& runs, bo
     }
 
     CheckDisplayGameView(runs, check);
+    // 장치에 wireframeFill이 없으면 그 view는 Lit로 그려져 앞의 editor view와 같다.
+    if (wireframeFill) {
+        CheckDisplayWireframeView(runs, check);
+    }
 }
 
 } // namespace sandbox

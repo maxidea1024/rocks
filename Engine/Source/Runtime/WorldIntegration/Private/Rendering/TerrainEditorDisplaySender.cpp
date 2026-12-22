@@ -4,6 +4,7 @@
 #include <Core/Memory/FrameArena.h>
 #include <Core/Move.h>
 #include <RenderData/TerrainEditorDisplay.h>
+#include <World/Materials/RenderMaterialScene.h>
 #include <WorldIntegration/Materials/MaterialRenderInfo.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 
@@ -57,18 +58,23 @@ Result<void> TerrainEditorDisplaySender::UseAll(Materials& materials,
     return Result<void>::Success();
 }
 
-void TerrainEditorDisplaySender::ReleaseAll(Materials& materials,
-                                            RenderSceneConnection& connection) noexcept {
+void TerrainEditorDisplaySender::ReleaseBase(Materials& materials,
+                                             RenderSceneConnection& connection) noexcept {
     for (usize index = 0; index < materials.baseIds.Size(); ++index) {
         connection.UnuseMaterial(materials.base[index]);
     }
 
+    materials.base.Clear();
+    materials.baseIds.Clear();
+}
+
+void TerrainEditorDisplaySender::ReleaseAll(Materials& materials,
+                                            RenderSceneConnection& connection) noexcept {
+    ReleaseBase(materials, connection);
     for (usize index = 0; index < materials.overlayIds.Size(); ++index) {
         connection.UnuseMaterial(materials.overlays[index].material);
     }
 
-    materials.base.Clear();
-    materials.baseIds.Clear();
     materials.overlays.Clear();
     materials.overlayIds.Clear();
 }
@@ -156,7 +162,12 @@ void TerrainEditorDisplaySender::Remove(SlotHandle component,
     (void)entries_.Erase(component.index);
 }
 
-void TerrainEditorDisplaySender::Prepare(RenderSceneConnection& connection) noexcept {
+void TerrainEditorDisplaySender::Prepare(RenderSceneConnection& connection,
+                                         const RenderMaterialScene& runtimeMaterials) noexcept {
+    const auto nameOf = [&runtimeMaterials](const SceneMaterialRef& material) noexcept {
+        return material.IsRuntime() ? runtimeMaterials.RuntimeMaterialParent(material.runtime)
+                                    : material.asset;
+    };
     const auto failed = [&connection](const SceneMaterialRef& material, bool& ready) noexcept {
         MaterialRenderInfo info;
         if (!connection.FindMaterial(material, info)) {
@@ -176,31 +187,26 @@ void TerrainEditorDisplaySender::Prepare(RenderSceneConnection& connection) noex
 
         bool ready = true;
         Materials& next = entry.next;
-        // 실패한 머티리얼은 뺀다. 엔진 기본 머티리얼로 바꾸면 지형을 덮는다.
-        usize kept = 0;
+        // 실패한 머티리얼은 뺀다. 엔진 기본 머티리얼로 바꾸면 지형을 덮는다. 바탕은 LOD 번호가
+        // 밀리지 않게 목록째 비운다.
         for (usize index = 0; index < next.base.Size(); ++index) {
             if (failed(next.base[index], ready)) {
-                Log::Warning(
-                    LogTerrainEditorDisplay,
-                    "A terrain editor base material could not be loaded; the terrain keeps "
-                    "its own material");
-                connection.UnuseMaterial(next.base[index]);
-                continue;
+                Log::Warning(LogTerrainEditorDisplay,
+                             "Terrain editor base material {Asset} could not be loaded; the "
+                             "terrain keeps its own materials",
+                             nameOf(next.base[index]));
+                ReleaseBase(next, connection);
+                break;
             }
-
-            next.base[kept] = next.base[index];
-            next.baseIds[kept++] = next.baseIds[index];
         }
 
-        (void)next.base.TryResize(kept);
-        (void)next.baseIds.TryResize(kept);
-        kept = 0;
+        usize kept = 0;
         for (usize index = 0; index < next.overlays.Size(); ++index) {
             if (failed(next.overlays[index].material, ready)) {
-                Log::Warning(
-                    LogTerrainEditorDisplay,
-                    "A terrain editor overlay material could not be loaded; the overlay is "
-                    "not drawn");
+                Log::Warning(LogTerrainEditorDisplay,
+                             "Terrain editor overlay material {Asset} could not be loaded; the "
+                             "overlay is not drawn",
+                             nameOf(next.overlays[index].material));
                 connection.UnuseMaterial(next.overlays[index].material);
                 continue;
             }

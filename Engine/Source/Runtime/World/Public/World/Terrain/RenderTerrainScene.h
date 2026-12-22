@@ -93,7 +93,8 @@ public:
     // 표시를 없앤다.
     //
     // 새 표시는 머티리얼이 모두 준비된 프레임에 보이고 그때까지 앞 표시가 남는다. 준비하지 못한
-    // 머티리얼은 Warning과 함께 표시에서 빠진다. UpdateComponent는 표시를 바꾸지 않는다. 런타임
+    // 덧그리기는 표시에서 빠지고, 바탕은 하나라도 준비하지 못하면 모두 원래 머티리얼로 그린다(둘 다
+    // Warning). UpdateComponent는 표시를 바꾸지 않는다. 런타임
     // 머티리얼은 표시를 바꾸거나 component를 뺄 때까지 부르는 쪽이 잡는다. 오류: 모르는 handle
     // StaleHandle, null 머티리얼 InvalidArgument, 이 World가 모르는 런타임 머티리얼 NotFound, 할당
     // 실패(모두 앞 표시 그대로).

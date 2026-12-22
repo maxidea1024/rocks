@@ -11,15 +11,21 @@ namespace rocks::render {
 
 namespace {
 
-// 표시 머티리얼을 그릴 수 있는가다. 받을 수 없으면 reported를
-// 켜고 한 번 알린다.
+// 표시 머티리얼을 그릴 수 있는가다. 받을 수 없으면 reported를 켜고 한 번 알린다. 텍스처나 셰이더
+// 컴파일을 기다리는 머티리얼은 곧 그릴 수 있으므로 알리지 않는다. 컴파일 실패는 머티리얼 테이블이
+// 머티리얼마다 이미 알렸다.
 TerrainMaterialPick PickTerrainDisplayMaterial(uint32 row, RenderMaterialId id,
                                                const RenderMaterialTable& materials, bool overlay,
                                                bool& reported) noexcept {
     TerrainMaterialPick pick;
     const RenderMaterial* material = materials.Find(id);
-    if (material == nullptr || material->verdict == RenderMaterialVerdict::Wait) {
+    if (material == nullptr || material->verdict == RenderMaterialVerdict::Wait ||
+        material->reason == RenderMaterialReason::Compiling) {
         pick.outcome = TerrainMaterialOutcome::Wait;
+        return pick;
+    }
+
+    if (material->reason == RenderMaterialReason::CompileFailed) {
         return pick;
     }
 

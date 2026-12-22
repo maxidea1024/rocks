@@ -214,6 +214,15 @@ TEST(WorldIntegration_RenderSceneTerrainEditorDisplayFailedMaterials) {
     REQUIRE(display.terrain->SetEditorDisplay(display.component, {}, failed));
     REQUIRE(display.Step());
     CHECK(display.updates == 1 && display.overlayCount == 0);
+
+    // LOD별 바탕은 하나만 실패해도 모두 뺀다. 남기면 뒤의 LOD 번호가 밀린다.
+    const SceneMaterialRef perLod[] = {SceneMaterialRef(WireAsset), SceneMaterialRef(BaseAsset),
+                                       SceneMaterialRef(WireAsset)};
+    const SceneTerrainOverlay wire[] = {{SceneMaterialRef(WireAsset), true}};
+    REQUIRE(display.terrain->SetEditorDisplay(display.component, perLod, wire));
+    REQUIRE(display.Step());
+    CHECK(display.updates == 1 && display.baseCount == 0 && display.overlayCount == 1);
+    CHECK(display.Users(BaseAsset) == 0 && display.Users(WireAsset) == 1);
     display.End();
 }
 

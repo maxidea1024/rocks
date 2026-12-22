@@ -1,8 +1,11 @@
 #include <Core/Diagnostics/Log.h>
 #include <RenderData/SceneChangeList.h>
+#include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/TerrainLod.h>
+#include <RendererShaders/RendererShaderTypes.h>
 
 // 물체별 반투명 그림자 프레임이다(Docs/Design/Renderer 52.12절 TLV6c1 — UE
 // CreatePerObjectProjectedShadow의 반투명 갈래): 그림자 광원 ∧ castTranslucentShadows와 보이는
@@ -88,11 +91,21 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene) noexcep
             }
         }
 
-        for (const TerrainDrawItem& item : view.terrainBatchDraws) {
-            if (item.pass == MeshPass::Translucent &&
-                terrains.Desc(item.row).castVolumetricTranslucentShadow) {
-                markedTerrain[item.row] = true;
+        // 편집 표시(45.2.14절)는 그림자를 바꾸지 않으므로 그리기 항목이 아니라 원래 머티리얼을
+        // 본다.
+        for (const uint32 row : view.visibleTerrain) {
+            const uint32 cell = terrains.LodCell(row);
+            const TerrainRenderDesc& desc = terrains.Desc(row);
+            if (!desc.castVolumetricTranslucentShadow || markedTerrain[row] ||
+                cell == NoTerrainLodCell || cell >= view.terrainLods.Size()) {
+                continue;
             }
+
+            const TerrainMaterialPick pick = terrains.ChooseMaterial(
+                row, TerrainDrawLod(desc, view.terrainLods[cell]), materials_);
+            markedTerrain[row] = pick.outcome == TerrainMaterialOutcome::Draw &&
+                                 pick.material->traits.domain != MaterialDomain::Volume &&
+                                 TranslucentPassNeeded(pick.material->traits);
         }
     }
 
