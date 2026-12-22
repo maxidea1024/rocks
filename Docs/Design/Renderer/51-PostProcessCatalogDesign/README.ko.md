@@ -25,6 +25,6 @@
 - [51.5 PP2 — DOF(상세, 개정 605·607–613)](51.05-PP2-DepthOfField.ko.md)
 - [51.6 PP3 — motion blur(상세)](51.06-PP3-MotionBlur.ko.md)
 - [51.7 PP4 — 렌즈·필름(범위)](51.07-PP4-LensFilm.ko.md)
-- [51.8 PP5 — 색 보정·bloom 확장·HDR 출력(범위)](51.08-PP5-ColorBloomHdr.ko.md)
+- [51.8 PP5 — 색 보정·bloom 확장·HDR 출력(상세, 개정 622)](51.08-PP5-ColorBloomHdr.ko.md)
 - [51.9 PP6 — PostProcess Volume·후처리 머티리얼(범위)](51.09-PP6-Volume.ko.md)
 - [51.10 개정](51.10-Revisions.ko.md)
