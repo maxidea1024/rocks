@@ -209,10 +209,9 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
     // 만들게 표시한다(다음 PreRender, Render 상태가 없는 컴포넌트는 표시가 무동작이다).
     for (const ObjectHandle handle : components) {
         auto marked = world_->With<Component>(handle, [](Component& component) noexcept {
-            const Result<void> render = component.MarkSystemStateDirty(SystemStateKind::Render);
-            const Result<void> sprite =
-                component.MarkSystemStateDirty(SystemStateKind::EditorSprite);
-            return render ? sprite : render;
+            Result<void> render = component.MarkSystemStateDirty(SystemStateKind::Render);
+            Result<void> sprite = component.MarkSystemStateDirty(SystemStateKind::EditorSprite);
+            return render ? Move(sprite) : Move(render);
         });
         // 이미 사라진 컴포넌트는 다시 만들 것이 없다. 표시 목록 할당 실패만 알린다.
         if (!marked && marked.Error() == ErrorCode::OutOfMemory) {
