@@ -1,8 +1,11 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Object/ObjectHandle.h>
 #include <World/PostProcess/PostProcessSettings.h>
 #include <World/PostProcess/PostProcessVolumeTypes.h>
 
@@ -20,6 +23,23 @@ ROCKS_WORLD_API bool PostProcessVolumeLess(const PostProcessVolumeProperties& fi
 // blendRadius)다. 결과가 [0, 1] 밖이면 0이다(UE ensure 뒤 0).
 ROCKS_WORLD_API float PostProcessVolumeWeight(const PostProcessVolumeProperties& properties,
                                               const PostProcessEncompass& encompass) noexcept;
+
+// view 하나에 차례로 섞을 후처리 층이다. source는 설정을 가진 컴포넌트, weight는 (0, 1]이다.
+struct PostProcessLayer {
+    ObjectHandle source;
+    float weight = 0.0f;
+};
+
+// viewLocation에서 가중치가 있는 볼륨을 섞는 순서대로 layers에 담는다(앞의 내용은 지운다). 숫자
+// 설정(BlendPostProcessLayers)과 에셋(WorldIntegration)이 같은 목록을 써서 순서와 가중치가 같다.
+// 정렬 목록도 layers의 할당기를 쓴다. 오류(layers는 빈다): OutOfMemory, 비유한
+// viewLocation(InvalidArgument).
+ROCKS_WORLD_API Result<void> CollectPostProcessLayers(World& world, const Vec3d& viewLocation,
+                                                      Array<PostProcessLayer>& layers) noexcept;
+
+// 층의 숫자 설정을 차례로 settings에 섞고 표지를 합친다. 사라진 원천은 건너뛴다.
+ROCKS_WORLD_API void BlendPostProcessLayers(World& world, Span<const PostProcessLayer> layers,
+                                            PostProcessSettings& settings) noexcept;
 
 // World의 등록된(Initialized·Playing) PostProcessComponent를 모두 모아 정렬하고, viewLocation에서의
 // 가중치로 차례로 settings를 덮는다(UE AddPostProcessingSettings — World.cpp:10764, Docs/Design/

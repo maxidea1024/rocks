@@ -25,7 +25,6 @@
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUi.h>
 #include <VulkanGraphics/VulkanDevice.h>
-#include <World/PostProcess/PostProcessVolumeBlending.h>
 #include <WorldIntegration/Rendering/PostProcessView.h>
 #if SANDBOX_OPENGL
 #include <OpenGLGraphics/OpenGLDevice.h>
@@ -901,12 +900,11 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
 }
 
 void ScreenHost::ApplyPostProcessVolumes(World& world, render::ViewDesc& out) noexcept {
-    // 카메라 위치의 후처리 볼륨을 엔진 기본값 위에 섞어 view 후처리에 싣는다(Docs/Design/
-    // EngineRuntime 28.4.1절 — UE FSceneView::StartFinalPostprocessSettings). 실패하면 이번
-    // 프레임은 볼륨 없이 그리고 원인을 알린다.
-    PostProcessSettings blended;
+    // 카메라 위치의 후처리 볼륨(숫자 설정과 텍스처·커브)을 view 후처리에 싣는다(Docs/Design/
+    // Renderer 51.9.3절 — UE FSceneView::StartFinalPostprocessSettings). 실패하면 이번 프레임은
+    // 볼륨 없이 그리고 원인을 알린다.
     const Result<uint32> applied =
-        BlendPostProcessVolumes(world, allocator_, out.cameraLocation, blended);
+        ApplyWorldPostProcess(world, allocator_, out.cameraLocation, out.post);
     const ErrorCode error = applied ? ErrorCode::None : applied.Error();
     if (error != postVolumeError_) {
         postVolumeError_ = error;
@@ -928,8 +926,6 @@ void ScreenHost::ApplyPostProcessVolumes(World& world, render::ViewDesc& out) no
         Log::Info(LogSandboxScreen, "Post process volumes at the camera: {Count}",
                   postVolumeCount_);
     }
-
-    (void)ApplyPostProcessToView(blended, out.post);
 }
 
 void ScreenHost::UpdateHdrOutput() noexcept {

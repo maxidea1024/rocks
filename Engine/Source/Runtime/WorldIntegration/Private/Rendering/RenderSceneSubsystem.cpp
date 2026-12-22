@@ -56,14 +56,14 @@ Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexc
 } // namespace
 
 RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), primitives_(allocator), clothScratch_(allocator),
-      freePrimitives_(allocator), instanceGenerations_(allocator), instancePrimitives_(allocator),
-      freeInstances_(allocator), removes_(allocator), sparseVolumeTextureRequests_(allocator),
-      lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
-      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
-      localFogVolumeRemoves_(allocator), heterogeneousVolumeRemoves_(allocator),
-      visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
-      visualizerTriangles_(allocator), visualizerSprites_(allocator),
+    : allocator_(allocator), postProcessAssets_(allocator), primitives_(allocator),
+      clothScratch_(allocator), freePrimitives_(allocator), instanceGenerations_(allocator),
+      instancePrimitives_(allocator), freeInstances_(allocator), removes_(allocator),
+      sparseVolumeTextureRequests_(allocator), lights_(allocator), freeLights_(allocator),
+      lightIdGenerations_(allocator), freeLightIds_(allocator), lightRemoves_(allocator),
+      captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
+      heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
+      visualizerLines_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerPickFrames_(allocator), visualizerBuiltComponents_(allocator),
       editorSelections_(allocator), terrainTextures_(allocator), terrainTextureRetires_(allocator),
       terrains_(allocator), freeTerrains_(allocator), terrainRemoves_(allocator) {
@@ -151,6 +151,10 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         ClearTerrain();
         ClearLights();
         ReleaseVisualizers();
+        if (world_ != nullptr) {
+            postProcessAssets_.Clear(*world_, *connection_);
+        }
+
         connection_->RemoveWorld(*this);
         connection_ = nullptr;
     }
@@ -452,7 +456,19 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     // RS7b5a).
     ResolveLights();
     PrepareLightTextures();
+    postProcessAssets_.Prepare(*world_, *connection_);
     return Result<void>::Success();
+}
+
+void RenderSceneSubsystem::ApplyPostProcessAssets(Span<const PostProcessLayer> layers,
+                                                  render::PostSettings& post) noexcept {
+    if (connection_ != nullptr && world_ != nullptr) {
+        postProcessAssets_.Apply(*world_, *connection_, layers, post);
+    }
+}
+
+void RenderSceneSubsystem::PostProcessCurveReady(const ComponentAssetReady& ready) noexcept {
+    postProcessAssets_.CurveReady(ready);
 }
 
 void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {

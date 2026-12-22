@@ -2516,6 +2516,202 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessAssets::ambientCubemap",
+      "id": "19b6ad6dd7b7401d87b28838d54f0409",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::ambientCubemapIntensity",
+      "id": "91cb4ad8b6954179bd620be6b77508c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::ambientCubemapTint",
+      "id": "9ec7ea60473f48d7a8e0b6148ecef521",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::autoExposureBiasCurve",
+      "id": "d1b2a9e9f833489ca8395e73ffe84a09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::autoExposureMeterMask",
+      "id": "2cba85ab636648c8a788e2940abec93b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::bloomConvolutionTexture",
+      "id": "062dcaefe2af4a13998ff564c36fe8d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::bloomDirtMask",
+      "id": "bf052e149abe400a8bd9a08bf7fc106d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::colorGradingIntensity",
+      "id": "dbb206d6f7674454b9fe413d1e7122e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::colorGradingLut",
+      "id": "890060f2950a4c3c920686d462f74535",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::filmGrainTexture",
+      "id": "bfc581e28acd4ed99c225924d5325be3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::lensFlareBokehShape",
+      "id": "fe6ee46454c448698425bda776d748c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::localExposureHighlightContrastCurve",
+      "id": "038b5c5c2272477fbc885bff1ae4ce75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::localExposureShadowContrastCurve",
+      "id": "d70c0d7b51814407847f6c25a8520d8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideAmbientCubemapIntensity",
+      "id": "34ea33a864e340acabd9a030c553a469",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideAmbientCubemapTint",
+      "id": "00be80ca8b8f48e988dd3402288c0e57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideAutoExposureBiasCurve",
+      "id": "a2d4be285e164d4bbf93fbae2c7e8422",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideAutoExposureMeterMask",
+      "id": "99198227b8834e0d80d77bbbcc4e5092",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideBloomConvolutionTexture",
+      "id": "785d534bf10c47b9b400c39def66a3a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideBloomDirtMask",
+      "id": "85b2a582c41e4fd5856a3bddcfe2ed3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideColorGradingIntensity",
+      "id": "120e5cd0673f4462877a97e2c0ac7ace",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideColorGradingLut",
+      "id": "8dd6e64b95ea436c8877879fc61c6847",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideFilmGrainTexture",
+      "id": "2d3fa4cfc2004a52b6c91b6877f75aeb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideLensFlareBokehShape",
+      "id": "270a8f540d104b7289cd7351f84ed2a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideLocalExposureHighlightContrastCurve",
+      "id": "bbfce720035d48ceb0c4060dabb46815",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideLocalExposureShadowContrastCurve",
+      "id": "98cec89297284690b3538bbe31ee2346",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideVignetteTexture",
+      "id": "87c7fa9581f94dbfafa9f16e563f3534",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::vignetteTexture",
+      "id": "619c43db2df6400881e229a3cc2fbf3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessComponent::assets_",
+      "id": "319c501d85474de2bf79c918d5552a0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessComponent::blendRadius_",
       "id": "cc4437916a65464191fdb9baa44ff9d5",
       "aliases": [],
@@ -7390,6 +7586,13 @@
       "kind": "type",
       "name": "rocks::PointLightComponent",
       "id": "794e6bacc14240bf9bad36e3ce4ad140",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PostProcessAssets",
+      "id": "9dd1546d3a4649b6b1451fe60a879786",
       "aliases": [],
       "retired": false
     },

@@ -6,6 +6,8 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Lights/LightingChannels.generated.h>
+#include <World/PostProcess/PostProcessAssets.generated.h>
+#include <World/PostProcess/PostProcessAssets.h>
 #include <World/PostProcess/PostProcessComponent.generated.h>
 #include <World/PostProcess/PostProcessComponent.h>
 #include <World/PostProcess/PostProcessSettings.generated.h>
@@ -623,6 +625,120 @@ TEST(PostProcessVolume_GatherOrderAndManyComponents) {
     REQUIRE(crowdApplied);
     CHECK(crowdApplied.Value() == 3);
     CHECK(crowd.bloomIntensity == 9.0f);
+    REQUIRE(world.Shutdown());
+}
+
+// Renderer 51.9.3절: 후처리 원천 목록은 등록된 컴포넌트를 그대로 따른다.
+TEST(PostProcessVolume_SourceListFollowsComponents) {
+    VolumeFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.PostProcessSources().IsEmpty());
+    const ObjectHandle first = fixture.Add<PostProcessComponent>(fixture.Spawn());
+    const ObjectHandle secondActor = fixture.Spawn();
+    const ObjectHandle second = fixture.Add<PostProcessComponent>(secondActor);
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    REQUIRE(world.PostProcessSources().Size() == 2);
+    // 이미 있는 것을 다시 넣거나 없는 것을 빼도 그대로다.
+    CHECK(world.AddPostProcessSource(first));
+    world.RemovePostProcessSource(ObjectHandle{});
+    CHECK(world.PostProcessSources().Size() == 2);
+    REQUIRE(world.DestroyActor(secondActor));
+    REQUIRE(world.Tick(VolumeTestStep));
+    REQUIRE(world.PostProcessSources().Size() == 1);
+    CHECK(world.PostProcessSources()[0] == first);
+    REQUIRE(world.Shutdown());
+}
+
+// Renderer 51.9.3절: 층 목록은 priority 순서이고, 멀어서 가중치가 없거나 꺼진 볼륨은 빠진다.
+TEST(PostProcessVolume_LayersAreOrderedAndWeighted) {
+    VolumeFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    ObjectHandle nearBox;
+    ObjectHandle farBox;
+    const ObjectHandle inside =
+        fixture.BoxVolume(Vec3d(0.0, 0.0, 0.0), Vec3d(100, 100, 100), nearBox);
+    const ObjectHandle outside =
+        fixture.BoxVolume(Vec3d(10000.0, 0.0, 0.0), Vec3d(100, 100, 100), farBox);
+    const ObjectHandle everywhere = fixture.Add<PostProcessComponent>(fixture.Spawn());
+    REQUIRE(!inside.IsNull() && !outside.IsNull() && !everywhere.IsNull());
+    REQUIRE(world.With<PostProcessComponent>(inside, [](PostProcessComponent& post) noexcept {
+        CHECK(post.SetPriority(1.0f));
+        CHECK(post.SetBlendWeight(0.25f));
+        return post.SetSettings(BloomSettings(8.0f));
+    }));
+    REQUIRE(world.With<PostProcessComponent>(everywhere, [](PostProcessComponent& post) noexcept {
+        CHECK(post.SetPriority(2.0f));
+        return post.SetSettings(BloomSettings(4.0f));
+    }));
+
+    Array<PostProcessLayer> layers(fixture.allocator);
+    REQUIRE(CollectPostProcessLayers(world, Vec3d(0.0, 0.0, 0.0), layers));
+    REQUIRE(layers.Size() == 2);
+    CHECK(layers[0].source == inside);
+    CHECK(NearVolumeValue(layers[0].weight, 0.25));
+    CHECK(layers[1].source == everywhere);
+    CHECK(NearVolumeValue(layers[1].weight, 1.0));
+
+    // 같은 목록을 섞으면 BlendPostProcessVolumes와 같다.
+    PostProcessSettings fromLayers;
+    BlendPostProcessLayers(world, layers.View(), fromLayers);
+    PostProcessSettings direct;
+    auto applied = BlendPostProcessVolumes(world, fixture.allocator, Vec3d(0.0, 0.0, 0.0), direct);
+    REQUIRE(applied);
+    CHECK(applied.Value() == 2u);
+    CHECK(fromLayers == direct);
+    CHECK(NearVolumeValue(fromLayers.bloomIntensity, 4.0));
+
+    // 비유한 위치는 목록을 비우고 실패한다.
+    CHECK(!CollectPostProcessLayers(world, Vec3d(nan(""), 0.0, 0.0), layers));
+    CHECK(layers.IsEmpty());
+    REQUIRE(world.Shutdown());
+}
+
+// Renderer 51.9.3절: 에셋 값은 통째로 복사되고, 범위를 벗어난 숫자는 컴포넌트가 받지 않는다.
+TEST(PostProcessVolume_AssetsCopyAndValidate) {
+    constexpr AssetId Lut{Guid{0x5050415353455453ull, 1}};
+    constexpr AssetId Cube{Guid{0x5050415353455453ull, 2}};
+    VolumeFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    PostProcessAssets assets(fixture.allocator);
+    assets.overrideColorGradingLut = true;
+    REQUIRE(assets.colorGradingLut.TryAssign(Lut, StringView()));
+    assets.overrideColorGradingIntensity = true;
+    assets.colorGradingIntensity = 0.5f;
+    REQUIRE(assets.ambientCubemap.TryAssign(Cube, StringView()));
+    assets.overrideAmbientCubemapIntensity = true;
+    assets.ambientCubemapIntensity = 2.0f;
+    CHECK(assets.IsValid());
+
+    PostProcessAssets copy(fixture.allocator);
+    REQUIRE(copy.TryCopyFrom(assets));
+    CHECK(copy == assets);
+    REQUIRE(copy.TryCopyFrom(copy));
+    CHECK(copy == assets);
+
+    const ObjectHandle volume = fixture.Add<PostProcessComponent>(fixture.Spawn());
+    REQUIRE(!volume.IsNull());
+    CHECK(world.With<PostProcessComponent>(volume, [&](PostProcessComponent& post) noexcept {
+        REQUIRE(post.SetAssets(assets));
+        CHECK(post.Assets() == assets);
+        copy.colorGradingIntensity = 1.5f;
+        CHECK(!post.SetAssets(copy));
+        copy.colorGradingIntensity = 1.0f;
+        copy.ambientCubemapIntensity = -1.0f;
+        CHECK(!post.SetAssets(copy));
+        copy.ambientCubemapIntensity = 1.0f;
+        copy.ambientCubemapTint.g = nanf("");
+        CHECK(!post.SetAssets(copy));
+        // 실패하면 앞의 값이 남는다.
+        CHECK(post.Assets() == assets);
+    }));
     REQUIRE(world.Shutdown());
 }
 

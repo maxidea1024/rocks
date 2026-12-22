@@ -105,7 +105,7 @@ Actor: `SphereReflectionCapture`(root Sphere), `BoxReflectionCapture`(root 상�
 
 | UE | 사유 |
 |---|---|
-| Fog `InscatteringColorCubemap`, Decal `DecalMaterial`, 반사 `PostProcessMaterial`, 후처리 `ColorGradingLUT`·`BloomDirtMask`·`BloomConvolutionTexture`·`AutoExposureMeterMask`·`VignetteTexture`·커브·`WeightedBlendables` | 에셋 참조 — World 위 모듈(`WorldIntegration`)에서 |
+| Fog `InscatteringColorCubemap`, Decal `DecalMaterial`, 반사 `PostProcessMaterial`, 후처리 `WeightedBlendables`(후처리 텍스처·커브는 2026-12-22 `PostProcessAssets`로 들어왔다 — Renderer 51.9.3절) | 에셋 참조 — World 위 모듈(`WorldIntegration`)에서 |
 | 후처리의 나머지 묶음(색 보정 Shadows·Midtones·Highlights, Local exposure, Lumen·레이 트레이싱, Path tracing, Bloom convolution 세부, 렌즈·DOF 세부, Mobile 전용 등 — UE `bOverride_*` 206개 중 위 목록 밖) | 각 렌더 기능(RS6 후처리)과 함께. 들인 묶음은 Forward+·Deferred 1차 후처리 범위다 |
 | `r.DefaultFeature.*` cvar로 정하는 기준값(LensFlare 기본 0 등) | CVar 체계에 렌더 기본 기능 cvar가 생길 때(RS6) |
 | `APostProcessVolume`(brush 볼륨) | 볼륨 Actor(brush) 체계 |

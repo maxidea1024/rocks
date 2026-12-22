@@ -1,6 +1,10 @@
 #include <WorldIntegration/Rendering/PostProcessView.h>
 
+#include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
+#include <World/PostProcess/PostProcessVolumeBlending.h>
+#include <World/World.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 // World 후처리 값 → 장면 view 후처리 변환이다(Docs/Design/EngineRuntime 28.4.1절).
 namespace rocks {
@@ -442,6 +446,23 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
     counter.Copy(s.overrideMobileHqGaussian, s.mobileHqGaussian,
                  post.depthOfField.mobileHqGaussian);
     return counter.result;
+}
+
+Result<uint32> ApplyWorldPostProcess(World& world, Allocator& scratch, const Vec3d& viewLocation,
+                                     render::PostSettings& post) noexcept {
+    Array<PostProcessLayer> layers(scratch);
+    if (auto collected = CollectPostProcessLayers(world, viewLocation, layers); !collected) {
+        return Result<uint32>::Failure(collected.Error());
+    }
+
+    PostProcessSettings blended;
+    BlendPostProcessLayers(world, layers.View(), blended);
+    (void)ApplyPostProcessToView(blended, post);
+    if (auto* scene = world.GetSubsystem<RenderSceneSubsystem>()) {
+        scene->ApplyPostProcessAssets(layers.View(), post);
+    }
+
+    return Result<uint32>::Success(static_cast<uint32>(layers.Size()));
 }
 
 } // namespace rocks
