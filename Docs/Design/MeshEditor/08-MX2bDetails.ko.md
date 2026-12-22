@@ -259,7 +259,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
 
 UE는 `FMaterialItemView`의 콤보 단추다(ML 216–235행). 스킨 메시와 정적 메시가 모두 `bShowUsedTextures`를 켠다(P 2982행, S 2800행).
 
-1. **자리와 모양.** 슬롯 줄(8.3절 4)의 맨 왼쪽이다. 아이콘은 Texture2D 종류 아이콘이고 아래 화살표가 없는 단추다. 뒤 여백은 3이다.
+1. **자리와 모양.** 슬롯 줄(8.3절 4)의 맨 왼쪽이다. 아이콘은 Texture2D 종류 아이콘(16×16)이고 아래 화살표가 있다(UE `SComboButton` 기본값 `HasDownArrow(true)`). 단추 뒤 여백은 6이다(UE는 단추 칸 3과 다음 칸 3).
 2. **켜짐과 툴팁**(ML 369–402행):
 
    | 상태 | 단추 | 툴팁 |
@@ -270,16 +270,18 @@ UE는 `FMaterialItemView`의 콤보 단추다(ML 216–235행). 스킨 메시와
 
    화면 문구의 "content browser"는 Rocks 이름인 "Asset Browser"로 쓴다.
 3. **메뉴**(ML 404–426행). 텍스처마다 항목 하나다. 글은 에셋 이름(번역하지 않음), 툴팁은 "Find this texture in the Asset Browser"다. 고르면 Asset Browser에서 그 에셋을 찾아간다. 순서는 이름 순서다(UE는 셰이더 식 순서 — 사용자에게 뜻이 없다).
-4. **쓰는 텍스처 모으기.** UE `GetUsedTextures`는 컴파일된 셰이더의 텍스처 식마다 지금 값을 준다. 인스턴스면 덮어쓴 값이다. Rocks 에디터 패키지에는 쿠킹 파라미터 표가 없으므로 다음으로 모은다.
-   - 함수는 MaterialCook의 `CollectMaterialUsedTextures(const MaterialCookGatherContext&, ObjectHandle material, Array<ObjectHandle>& out)`다. 머티리얼 창과 다른 Details도 쓸 수 있게 EditorMesh에 두지 않는다.
-   - 시작 집합은 `ResolveMaterialReferenceTables`의 텍스처와 sparse volume texture다. 루트 머티리얼이면 이것이 결과다.
-   - 인스턴스에 텍스처 덮어쓰기가 있으면 키마다 잎에 가장 가까운 null 아닌 값을 더한다. 어떤 텍스처가 덮어쓴 파라미터의 기본값으로만 쓰이면 뺀다. 쓰인 자리는 그래프 참조의 `parameterDefault`와 노드의 파라미터 이름으로 가린다.
-   - 레이어 함수 안의 파라미터는 레이어 번호까지 키에 든다. 그 함수를 쓰는 레이어 가운데 하나라도 덮어쓰지 않았으면 기본 텍스처를 남긴다.
-   - 결과에 같은 텍스처는 하나만 둔다.
-5. **언제 모으나.** 켜짐과 툴팁은 슬롯 행을 지을 때와 머티리얼이 바뀔 때 한 번 모은 결과를 쓴다. 메뉴를 펼칠 때는 다시 모은다(인스턴스를 고쳤을 수 있다). 프레임마다 모으지 않는다. 실패하면 단추는 켜 두고, 펼치면 빈 메뉴와 Warning이다.
+4. **쓰는 텍스처 모으기.** UE `GetUsedTextures`는 컴파일된 셰이더의 텍스처 식마다 지금 값을 준다. 인스턴스면 덮어쓴 값이다. Rocks 에디터 패키지에는 컴파일 결과가 없으므로 그래프를 번역해서 같은 목록을 얻는다. 셰이더 컴파일은 하지 않는다.
+   - 함수는 MaterialCook의 `CollectMaterialUsedTextures(context, catalog, material, out, attributes = nullptr) → Result<bool>`이다. 머티리얼 창과 다른 Details도 쓸 수 있게 EditorMesh에 두지 않는다.
+   - 인스턴스면 사슬의 static 값·기본 속성·레이어 스택을 `ResolveMaterialStaticVariantInputs`로 푼다. 그다음 `MaterialCookSources`로 함수와 텍스처를 모으고 `TranslateMaterial`로 번역한다. 결과는 번역한 모듈의 텍스처 slot이다.
+   - 출력에 이어지지 않은 노드, static 스위치가 고르지 않은 가지, 숨긴 레이어의 텍스처는 빠진다.
+   - 파라미터 slot은 키(소유 에셋·파라미터 ID·scope·레이어·호출 경로)로 잎에서 루트 쪽으로 덮어쓴 값을 찾는다. null 덮어쓰기는 건너뛴다(런타임 `ResolveMaterialInstanceParameters`와 같은 규칙). 없으면 slot의 기본 텍스처다.
+   - 결과에 같은 텍스처는 하나만 둔다. 열지 못한 텍스처는 빠진다.
+   - 그래프 오류가 있거나 출력 노드가 없으면 false를 돌려주고 목록은 빈다. UE도 컴파일하지 못한 머티리얼은 텍스처가 없다.
+   - 모으며 연 함수·텍스처 패키지는 이름을 읽은 뒤 닫는다. 원래 열려 있던 패키지는 그대로 둔다.
+5. **언제 모으나.** 켜짐과 툴팁은 슬롯 행을 지을 때와 슬롯의 머티리얼이 바뀔 때 모은다. 툴팁을 열 때와 메뉴를 펼칠 때는 다시 모은다. 그래서 다른 창에서 머티리얼을 고친 뒤에도 마우스를 올리면 맞는다. 프레임마다 모으지 않는다. 실패하면 Warning을 남기고 단추는 켜 둔다. 펼치면 빈 메뉴다.
 6. **시험.**
-   - MaterialCook(EngineTests): 루트, 덮어쓰기 없는 인스턴스, 기본값만 쓰는 자리를 덮어씀, 같은 텍스처를 다른 자리에서도 씀, 두 단계 사슬, null 덮어쓰기, 레이어 일부만 덮어씀, 중복, sparse volume texture, 부모 없음 오류.
-   - EditorMesh(EditorTests): 세 상태의 켜짐과 툴팁, 항목 이름과 순서, 고르면 찾아가기 요청, 머티리얼 바꾸기 뒤 갱신, 모으기 실패.
+   - MaterialCook(EngineTests `MaterialCook_UsedTextures*`): 이어진 노드만, 인스턴스 덮어쓰기(두 단계 사슬·null·중복), 함수 호출마다 다른 덮어쓰기, 레이어, sparse volume texture, 오류(null 인자·타입·부모 없음·출력 노드 없음).
+   - EditorMesh(EditorTests `MeshDetailsTextures_*`): 세 상태의 켜짐과 툴팁, 항목 이름과 순서, 고르면 찾아가기 요청, 머티리얼 바꾸기와 실행 취소 뒤 갱신, 머티리얼 편집 뒤 툴팁에서 갱신, 연 패키지 닫기, 에셋 문맥 없음, 창을 닫은 뒤.
 
 ### 8.8 UE와 다른 점
 
@@ -293,7 +295,7 @@ UE는 `FMaterialItemView`의 콤보 단추다(ML 216–235행). 스킨 메시와
 8. **없는 LOD Info 값**: UE `FSkeletalMeshLODInfo`의 `SectionsToPrioritize`·`bAllowMeshDeformer`·`SkinCacheUsage`·`MorphTargetPositionErrorTolerance`·`BakePose`·`BakePoseOverride`와 LOD 설정 에셋(`USkeletalMeshLODSettings`)·`NoRefStreamingLODBias`·Quality Level Min LOD는 Rocks에 데이터가 없다. 쓰는 기능이 생길 때 데이터와 행을 함께 더한다. 빈 행이나 꺼진 행으로 두지 않는다.
 9. **Screen Size 행의 값 칸**: UE는 머리 행에 기본값 칸과 플랫폼 덮어쓰기 더하기 단추를 두고, 덮어쓰기마다 지우기 단추가 있는 행을 둔다(`FPerPlatformPropertyCustomNodeBuilder` — PerPlatformPropertyCustomization.cpp). Rocks는 `PerPlatformFloat`가 보통 struct 행이라 머리 행의 값 칸이 비어 있고, 펼치면 Default와 덮어쓰기 표가 있다. 요청 MXR12(Inspector ST6d8)에서 `PerPlatform*` 값 모두를 UE 모양으로 바꾼다.
 10. **LOD 설정 행의 되돌리기 화살표 없음**: 배열 원소 안의 값(`sourceLods[n].*`)은 저장 차이 단위가 아니라 Inspector의 다른 원소 행처럼 화살표가 없다. 값은 실행 취소로 되돌린다.
-11. **텍스처 메뉴의 목록**: UE는 컴파일된 셰이더가 쓰는 텍스처만 보인다. Rocks는 그래프가 참조하는 텍스처(`referencedTextures`)를 보이므로, 출력에 이어지지 않은 노드의 텍스처도 나온다. 이 표는 저장할 때 맞춰지므로 저장하지 않은 그래프 편집은 저장 뒤에 반영된다. 메뉴 순서는 이름 순서다.
+11. **텍스처 메뉴의 순서와 갱신**: 메뉴는 이름 순서다(UE는 셰이더 식 순서). 단추 켜짐은 UE처럼 프레임마다 보지 않고 8.7.1절 5의 때에 맞춘다. 저장하거나 컴파일하지 않은 그래프 편집도 목록에 반영된다(UE는 컴파일한 뒤).
 
 ### 8.9 요청 MXR8 — Inspector 공개 에셋 칸
 

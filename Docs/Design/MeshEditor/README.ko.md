@@ -41,7 +41,7 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 17 | 2026-12-22 | MX2b4 세부(8.7.1절): 머티리얼 슬롯의 텍스처 메뉴 — UE 자리·문구, `CollectMaterialUsedTextures`(MaterialCook — 덮어쓴 파라미터의 기본 텍스처는 뺌), UE와 다른 점 11 |
+| 17 | 2026-12-22 | MX2b4 세부(8.7.1절): 머티리얼 슬롯의 텍스처 메뉴 — UE 자리·문구, `CollectMaterialUsedTextures`(MaterialCook — 그래프를 번역해 쓰는 텍스처만), UE와 다른 점 11 |
 | 16 | 2026-12-22 | MX2b3 구현 맞춤: LOD가 하나면 LOD 고르기 행 전체를 끔, 행 상한은 LOD Picker·설정 행 자리를 먼저 뗌(8.7절 1·2), UE와 다른 점에 Screen Size 값 칸·LOD 설정 행 되돌리기(8.8절 9·10), 요청 MXR12(플랫폼별 값 행 — 29장 ST6d8) |
 | 15 | 2026-12-22 | MX2b3 세부(8.7절): LOD Picker 범주와 보이는 LOD 범주, 스킨 메시 LOD Info·축소·빌드 묶음, 정적 메시 Screen Size. 정적 메시 축소·빌드 묶음은 UE처럼 모아 쓰므로 MX2c로 옮김. 요청 MXR9는 Strata 29장 ST6d7(개정 51)로 적음 |
 | 14 | 2026-12-22 | MX2b2b 구현 맞춤(8.6절 8): `sectionInfo` 필드 행 숨김, 읽지 못한 원본의 모르는 슬롯 "Unknown"·콤보 툴팁·복사에서 뺌, 원본 자료 없는 LOD는 Triangles 없음, 범위 밖 `generateUpToLodIndex`·맞는 섹션 없는 목록 붙여넣기는 Warning |
