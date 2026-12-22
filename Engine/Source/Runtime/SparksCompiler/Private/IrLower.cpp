@@ -496,6 +496,16 @@ uint32 IrBuilder::LowerIdentifier(uint32 node) noexcept {
     case SymbolKind::ContextName:
     case SymbolKind::LanguageField: {
         const uint32 result = NewValue(TypeOf(node, entry.type));
+        if (entry.kind == SymbolKind::ContextName && entry.name == RpcTimeContextName) {
+            // `RpcTime`은 값 struct라 객체 참조만 내는 GETCTX로 읽을 수 없다. 실행부가 생길
+            // 때까지(EI7d) 그 자리에서 ContractViolation으로 멈춘다. 뒤 코드는 도달하지 않는
+            // block이다.
+            Add(IrOp::Fault, NoIrRegister, NoIrRegister, NoIrRegister, IrFaultUnsupported, node);
+            StartBlock(NewBlock());
+            LoadNone(result, node);
+            return result;
+        }
+
         Add(IrOp::GetField, result, entry.kind == SymbolKind::ContextName ? NoIrRegister : this_,
             NoIrRegister, symbol, node);
         return result;

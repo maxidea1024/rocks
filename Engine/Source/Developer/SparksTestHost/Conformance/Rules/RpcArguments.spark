@@ -1,0 +1,136 @@
+const Rate: float = 2.5;
+
+open class Good : ScriptableComponent {
+    @rpc(Server) fn Plain() {
+    }
+
+    @rpc(Server, Unreliable) fn Loose() {
+    }
+
+    @rpc(AllClients, SkipOwner) fn Skip() {
+    }
+
+    @rpc(AllClients, Reliable, SkipOwner) fn SkipReliable() {
+    }
+
+    @rpc(OwnerClient, Reliable) fn Tell() {
+    }
+
+    @rpc(Server, RateLimit: 5) fn Limited() {
+    }
+
+    @rpc(Server, Burst: 3, RateLimit: Rate) fn BurstFirst() {
+    }
+
+    @rpc(Server, Reliable, RateLimit: 0.5, Burst: 1, Validate: Check) fn All() {
+    }
+
+    @rpc(Server, Reliable) open fn Use() {
+    }
+
+    fn Check(): bool {
+        return true;
+    }
+}
+
+class Derived : Good {
+    @rpc(Server, Reliable) override fn Use() {
+    }
+}
+
+class Rewritten : Good {
+    @rpc(Nobody) override fn Use() {
+    }
+}
+
+class Engine : ScriptableComponent {
+    @rpc(Server) override fn DescribeState(detailed: bool): string {
+        _ = detailed;
+        return "";
+    }
+}
+
+class Wrong : ScriptableComponent {
+    @rpc() fn Empty() {
+    }
+
+    @rpc(Reliable) fn ReliableFirst() {
+    }
+
+    @rpc(RateLimit: 5) fn NoTarget() {
+    }
+
+    @rpc(Server, AllClients) fn TwoTargets() {
+    }
+
+    @rpc(Server, Reliable, Unreliable) fn BothKinds() {
+    }
+
+    @rpc(Server, SkipOwner) fn SkipServer() {
+    }
+
+    @rpc(OwnerClient, Reliable, SkipOwner) fn SkipClient() {
+    }
+
+    @rpc(AllClients, SkipOwner, SkipOwner) fn SkipTwice() {
+    }
+
+    @rpc(AllClients, SkipOwner, Reliable) fn SkipFirst() {
+    }
+
+    @rpc(Server, RateLimit: 5, Reliable) fn LateKind() {
+    }
+
+    @rpc(AllClients, RateLimit: 5) fn LimitClients() {
+    }
+
+    @rpc(OwnerClient, Validate: Check) fn CheckClient() {
+    }
+
+    @rpc(Server, Limit: 5) fn UnknownName() {
+    }
+
+    @rpc(Server, RateLimit: 5, RateLimit: 6) fn TwoLimits() {
+    }
+
+    @rpc(Server, RateLimit: 0) fn ZeroRate() {
+    }
+
+    @rpc(Server, RateLimit: -1.0) fn NegativeRate() {
+    }
+
+    @rpc(Server, RateLimit: "5") fn TextRate() {
+    }
+
+    @rpc(Server, Burst: 5) fn BurstAlone() {
+    }
+
+    @rpc(Server, RateLimit: 5, Burst: 0) fn ZeroBurst() {
+    }
+
+    @rpc(Server, RateLimit: 5, Burst: 1.5) fn FloatBurst() {
+    }
+
+    @rpc(Server, Validate: "Check") fn TextCheck() {
+    }
+
+    @rpc(Server, Validate: this.Check) fn PathCheck() {
+    }
+
+    fn Check(): bool {
+        return true;
+    }
+}
+
+class Retargeted : Good {
+    @net var Uses = 0;
+
+    @rpc(AllClients) override fn Use() {
+        Uses = 1;
+        _ = Caller;
+    }
+
+    fn Again() {
+        Server.Use();
+    }
+}

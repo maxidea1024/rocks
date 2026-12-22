@@ -37,8 +37,10 @@ bool IsLanguageOwnedName(StringView name) noexcept;
 // 예약 이벤트 이름이다(`X.Changed`, §5.2).
 inline constexpr StringView ChangedEventName = "Changed";
 
-// 문맥 이름이다(3.4절 표).
-inline constexpr StringView ContextNames[] = {"World", "Session", "Input", "Time", "Caller"};
+// 문맥 이름이다(3.4절 표 — 순서는 NameBinder.h ContextBits).
+inline constexpr StringView RpcTimeContextName = "RpcTime";
+inline constexpr StringView ContextNames[] = {"World", "Session", "Input",
+                                              "Time",  "Caller",  RpcTimeContextName};
 
 // RPC 접두다(full, 쓰임 규칙은 LC3).
 inline constexpr StringView RpcPrefixes[] = {"Server", "AllClients", "OwnerClient"};

@@ -33,10 +33,8 @@ struct ContextType {
 };
 
 constexpr ContextType ContextTypes[] = {
-    {"World", "World"},
-    {"Session", "PlaySession"},
-    {"Input", "InputSystem"},
-    {"Caller", "Connection"},
+    {"World", "World"},       {"Session", "PlaySession"}, {"Input", "InputSystem"},
+    {"Caller", "Connection"}, {"RpcTime", "NetRpcTime"},
 };
 
 [[noreturn]] void MalformedTable() noexcept {

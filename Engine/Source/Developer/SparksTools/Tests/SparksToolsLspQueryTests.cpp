@@ -62,6 +62,18 @@ const Limit: int = 3;
 fn Top(p: int): int {
     return p + Limit;
 }
+
+class Shop : ScriptableComponent {
+    @net(OwnerOnly, Max: 9, Min: 0) var Coins = 0;
+    @rpc(Server, Reliable, Validate: CanBuy) fn Buy(slot: int) {
+        _ = slot;
+        _ = RpcTime.Tick;
+    }
+
+    fn CanBuy(slot: int): bool {
+        return slot >= 0;
+    }
+}
 )";
 
 struct LspProbe {
@@ -119,6 +131,14 @@ constexpr LspProbe LspQueryProbes[] = {
     {"name end", "Limit;", 0, 5},
     {"keyword", "return Mood", 0, 1},
     {"string", "\"door\"", 0, 2},
+    {"attribute condition", "OwnerOnly,", 0, 1},
+    {"attribute named argument", "Min:", 0, 1},
+    {"attribute target", "Server,", 0, 1},
+    {"attribute validate name", "Validate:", 0, 1},
+    {"attribute validate function", "CanBuy)", 0, 1},
+    {"attribute number", "9,", 0, 0},
+    {"rpc time", "RpcTime", 0, 1},
+    {"rpc time field", "Tick;", 0, 1},
 };
 
 // hover·정의 이동 golden이다(검토한 출력 — 종류마다 선언 모양·문서 주석·추론 타입·선언 위치).

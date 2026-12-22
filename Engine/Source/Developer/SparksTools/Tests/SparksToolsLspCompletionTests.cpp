@@ -205,6 +205,34 @@ constexpr LspCompletionProbe LspCompletionProbes[] = {
     {"core: on", "@@member", "on |", true},
     {"core: keyword o", "@@body", "o|", true},
     {"core: prelude Cl", "@@body", "_ = Cl|;", true},
+    {"net arguments", "@@member", "@net(|) var Extra = 0;"},
+    {"net arguments after a condition", "@@member", "@net(OwnerOnly, |) var Extra = 0;"},
+    {"net arguments after SkipOwner", "@@member", "@net(SkipOwner, |) var Extra = 0;"},
+    {"net arguments after a name", "@@member", "@net(Min: 0, |) var Extra = 0;"},
+    {"net argument prefix", "@@member", "@net(Pre|) var Extra = 0;"},
+    {"net arguments, unclosed", "@@member", "@net(Own|"},
+    {"net argument value", "@@member", "@net(Min: Lim|) var Extra = 0;"},
+    {"rpc arguments", "@@member", "@rpc(|) fn Ask() { }"},
+    {"rpc arguments after Server", "@@member", "@rpc(Server, |) fn Ask() { }"},
+    {"rpc arguments after AllClients", "@@member", "@rpc(AllClients, |) fn Ask() { }"},
+    {"rpc arguments after a reliability", "@@member", "@rpc(Server, Reliable, |) fn Ask() { }"},
+    {"rpc named arguments once", "@@member", "@rpc(Server, RateLimit: 5, |) fn Ask() { }"},
+    {"rpc validate function", "@@member",
+     "@rpc(Server, Validate: |) fn Ask() { } fn Can(): bool { return true; } "
+     "async fn Later(): bool { await NextTick(); return true; } fn Maybe(): bool? { return null; "
+     "}"},
+    {"net arguments after Predicted", "@@member", "@net(Predicted, |) var Extra = 0;"},
+    {"net argument between others", "@@member", "@net(|, Min: 0, Max: 9) var Extra = 0;"},
+    {"edit arguments", "@@member", "@edit(|) var Extra = 0;"},
+    {"tick arguments", "@@member", "@tick(|) on Tick() { }"},
+    {"formerly has no word list", "@@member", "@formerly(Lim|) var Extra = 0;"},
+    {"net arguments, no member after", "@@top",
+     "class Tail : ScriptableComponent { @net(OwnerOnly, |) }"},
+    {"rpc validate function, no member after", "@@top",
+     "class Tail : ScriptableComponent { fn Can(): bool { return true; } @rpc(Server, Validate: |) "
+     "}"},
+    {"context name RpcTime", "@@body", "_ = RpcT|;"},
+    {"core: net arguments", "@@member", "@net(|) var Extra = 0;", true},
 };
 
 // 사례 원문과 커서 위치다.

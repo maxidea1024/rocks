@@ -592,8 +592,8 @@ ExpressionValue TypeChecker::CheckIdentifier(const CheckContext& context, uint32
         if (binder_.Succeeded(message)) {
             Report(context, DiagnosticCode::ContextNameUnavailable, node, message.View(),
                    "Context names take their type from the engine binding schema: 'World' from "
-                   "'World', 'Session' from 'PlaySession', 'Input' from 'InputSystem' and "
-                   "'Caller' from 'Connection'.",
+                   "'World', 'Session' from 'PlaySession', 'Input' from 'InputSystem', "
+                   "'Caller' from 'Connection' and 'RpcTime' from 'NetRpcTime'.",
                    "Build with the engine binding schema that declares that type.");
         }
 
