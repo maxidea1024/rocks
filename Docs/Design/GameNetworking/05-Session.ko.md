@@ -67,7 +67,7 @@ struct NetAuthResult { PlayerAccountId account; String displayName; uint32 flags
 
 - 검증은 비동기다. 결과가 `net.session.auth_timeout`(기본 5 s) 안에 오지 않으면 `AuthTimeout`으로 거절한다. 그동안 연결은 "승인 대기"이고 복제 범위에 들지 않는다.
 - 토큰은 audience(서버 키 ID 또는 세션 ID), 만료, 일회용 난수를 담아야 한다(보안 채널 4.3절). 형식은 provider 몫이다.
-- 내장 구현 둘: `NetAuthNone`(이름만 받는다 — 개발·LAN, 배포 빌드에서 쓰려면 프로젝트 설정으로 명시), `NetAuthSharedSecret`(서버 비밀번호 — 비공개 서버).
+- 내장 구현 셋: `NetAuthNone`(이름만 받는다 — 개발·LAN, 배포 빌드에서 쓰려면 프로젝트 설정으로 명시), `NetAuthSharedSecret`(서버 비밀번호 — 비공개 서버), `NetAuthMatch`(매치메이킹 서버가 서명한 승인 토큰을 공개키로 검증한다. 외부 호출이 없다 — 12.8절).
 - `flags`의 `Admin`·`Developer`는 치트 명령 전달(8.7절)과 서버 디버그 도형 전달(10.12절)의 허용 조건이다.
 
 ## 5.5 월드 전환
@@ -139,7 +139,8 @@ public:
   - **직접 주소.** `net.open <주소>[:port]` 콘솔 명령과 `--connect=` 명령줄. 개발용(3.3절의 키 신뢰 주의).
   - **LAN 찾기.** 정해진 port로 broadcast·IPv6 multicast 질의(종류 32)를 보내고 응답(종류 33)을 모은다. 응답에 세션 정보와 서버 공개키가 실린다. 이 키는 인증되지 않은 키다(같은 LAN의 누구나 응답을 꾸밀 수 있다). `keyTrust`가 `Unverified`로 표시되고, 배포 빌드에서 이런 세션에 붙으려면 프로젝트 설정 `net.lan.allow_unverified_key`가 필요하다.
 - **서버 상태 질의**(종류 32·33): 인증 없이 서버 이름·월드·인원·빌드 ID·tick rate를 답한다. 운영 감시와 서버 목록용이다. 증폭 방지를 위해 질의는 응답보다 크게 padding하고, 주소 prefix별 token bucket을 건다. `net.server.status_query 0`으로 끈다.
-- 매치메이킹·로비·친구 초대는 범위 밖이다. 그 결과물은 `NetSessionInfo` 하나다.
+  - **매치메이킹 서버.** `NetSessionMatch`가 `NetMatch`의 세션 목록과 참가 코드를 쓴다(12.11절).
+- 매치메이킹은 12장이다. 그 결과물도 `NetSessionInfo` 하나와 승인 토큰이다. 친구 목록과 초대 알림은 범위 밖이다.
 
 ## 5.10 기록 연결
 

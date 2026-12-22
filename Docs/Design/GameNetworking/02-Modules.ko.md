@@ -11,6 +11,7 @@
 | `NetBase` | `NetAddress`, bit 단위 reader·writer, tick 타입, 통계 등록부 `NetStats`(10.2절), 캡처 레코드 타입 | Base, Core, TraceCapture |
 | `NetSocket` | UDP 소켓 backend(Win64·Posix·메모리), 일괄 송수신, 조건 시뮬레이터 | NetBase, PlatformBase |
 | `NetTransport` | 연결, 패킷 번호·ACK, frame, 신뢰 메시지, 조각, 대역 예산, 경로, rendezvous·relay 프로토콜, 캡처 ring | NetSocket, Crypto, Task, Config |
+| `NetMatchClient` | 매치메이킹 메시지, `MatchClient`, `MatchHostAgent`, 승인 토큰 검증(12장). `NetGame`이 세션·승인 provider 구현에 쓴다 | NetTransport, Crypto |
 | `NetReplication` | 복제 객체 등록부, schema, 상태 저장소, 변경 통지, 필터, 우선순위, delta, RPC 전달 | NetTransport, ObjectRuntime, MetaSchema, SpatialIndex |
 | `NetPrediction` | tick 시계, 입력 stream, 예측 상태 이력, 보정·재실행, 보간 버퍼, 되감기 이력 | NetReplication, DeterministicMath |
 | `NetGame` | `NetHost`, 세션 흐름, GameInstance·GameDirector·Controller 연결, 관심 시점, 월드 스트리밍 연동, 캐릭터 이동 연동 | NetPrediction, Engine, Gameplay, LevelAssets |
@@ -22,7 +23,8 @@
 | 모듈 | 내용 |
 | --- | --- |
 | `NetTestFixtures` | `NetTestBed`(프로세스 안 서버 + 클라이언트 N, 메모리 소켓, tick 수동 진행 — 11.4절) |
-| `NetCommandlets` | `net-report`(캡처 분석, 10.10절) |
+| `NetCommandlets` | `net-report`(캡처 분석, 10.10절), `match-sim`(대기열 정의 모의 실행, 12.16절) |
+| `NetMatchService` | 매치메이킹 서버 로직(12장). `NetTransport`까지만 의존한다. 시험·Tryout·봇이 프로세스 안에 띄울 수 있다 |
 
 `Programs/`:
 
@@ -30,6 +32,7 @@
 | --- | --- |
 | `NetRelay` | rendezvous와 relay 서버(4장). `NetTransport`까지만 링크한다 |
 | `NetBot` | 화면 없는 클라이언트 여러 개를 한 프로세스에서 돌리는 부하 도구(10.15절) |
+| `NetMatch` | 매치메이킹 서버(12장). `NetMatchService`를 띄운다 |
 
 - 전체 계획 17장 초안의 `NetCore`·`Replication` 두 모듈을 위처럼 나눈다(NWD1).
 - `NetDiagnostics`의 화면 그리기는 UI·디버그 그리기 모듈을 쓰는 쪽(게임 overlay, Strata 패널)이 한다. 이 모듈은 데이터와 명령만 낸다.
@@ -64,7 +67,7 @@ GameInstance
 | Server(전용 서버) | 있음 | 없음(`ROCKS_WITH_CLIENT_CODE=0`, `ClientOnly` 모듈 제외) | **Windows x64, Linux x64** |
 | Game(클라이언트) | 있음(플레이어 호스팅용, 2.7절). 프로젝트 설정으로 뺄 수 있다(`ROCKS_WITH_SERVER_CODE=0`) | 있음 | 클라이언트 플랫폼 전부 |
 | Editor(Strata) | 있음 | 있음 | 에디터 플랫폼 |
-| `NetRelay`·`NetBot` | 해당 없음 | 해당 없음 | Windows x64, Linux x64 |
+| `NetRelay`·`NetMatch`·`NetBot` | 해당 없음 | 해당 없음 | Windows x64, Linux x64 |
 
 - 서버 타깃과 서버용 도구는 Windows·Linux만 만든다(사용자 결정 2026-12-22). macOS 서버 타깃은 만들지 않고 시험하지 않는다. BuildTargets 3.7절의 서버 플랫폼 표를 이에 맞춰 고친다(11.5절).
 - `ROCKS_WITH_SERVER_CODE`는 새 매크로다. 전용 서버만 쓰는 게임이 클라이언트 실행 파일에서 서버 전용 로직을 빼는 데 쓴다(8.6절). 기본값 1.

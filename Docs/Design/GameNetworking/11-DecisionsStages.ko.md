@@ -52,6 +52,14 @@
 | NWD42 | 조각·재전송을 하는 운반로는 제어 흐름 하나. 객체 흐름은 순서 영역이다 | 방향마다 운반 자리가 하나다(3.5·3.6절) |
 | NWD43 | 받은 값은 필드에 직접 쓰고 frame 끝에 반영 hook → 변경 통지 → `OnReplicated` 순으로 부른다 | setter의 검증은 권한 측 몫이고, 통지는 모든 값이 들어간 뒤여야 한다(7.11절) |
 | NWD44 | CVar·명령·통계 이름의 마디는 snake_case | Config D7의 이름 문법 |
+| NWD45 | 매치메이킹 서버를 자체 프로그램 `NetMatch`로 만든다(사용자 지시). 4장 ticket과 5.4절 승인 토큰의 발급자를 겸한다 | 플랫폼 SDK 없이 대기열·배정·NAT 뒤 호스팅까지 한 벌로 시험하고 운영한다(12.1절) |
+| NWD46 | 클라이언트·게임 서버와 `NetMatch`의 통신은 `NetTransport` 연결이다. HTTP를 쓰지 않는다 | 암호·방어·캡처·조건 시뮬레이터가 한 경로다. 서버가 먼저 보내는 알림이 많다 |
+| NWD47 | matcher는 데이터 정의(JSON5)로 움직이는 순수 함수다. 사용자 규칙은 C++ `MatchRule` | 모의 실행과 시험이 실제 서버와 같은 결과를 낸다(12.5절) |
+| NWD48 | 후보 판정은 가장 오래 기다린 요청(anchor)의 허용 폭으로 한다 | 양쪽 폭을 요구하면 평점이 외진 요청이 끝없이 밀린다. 한계는 정의의 `max` |
+| NWD49 | 평점은 Weng–Lin 근사(Plackett–Luce)를 직접 구현하고, 전용 서버가 보고한 결과로만 갱신한다 | 다팀 순위를 다루고 닫힌 수식이다. 클라이언트와 플레이어 호스트의 보고는 믿을 근거가 없다(12.10절) |
+| NWD50 | 서버 프로세스를 띄우는 일은 `MatchHostAllocator` 접점이다. 내장은 등록 대기와 한 기기 실행기 | fleet 운영 도구는 배포 환경마다 다르다(12.7절) |
+| NWD51 | `NetMatch`의 대기 상태는 메모리에만 둔다. 재시작은 클라이언트·host의 재등록과 서명한 대기 증명으로 잇는다. 영속은 평점·벌점·매치 기록 | 대기 상태는 수십 초짜리다. 저장소에 쓰면 주기마다 I/O가 든다(12.14절) |
+| NWD52 | 대기열에 든 단위는 "매치 요청"이라 부른다. ticket은 4장의 것만 가리킨다 | 같은 말이 둘을 가리키지 않게 |
 
 ## 11.2 UE와 다른 점
 
@@ -81,7 +89,7 @@
 
 ## 11.3 단계
 
-순서대로 한다. 각 단계는 기능과 그 진단을 함께 끝낸다. 경로 추상화(`receiverIndex` 조회, `NetPath`)는 NW2부터 들어가 있고 NW14는 provider를 더한다.
+순서대로 한다. 각 단계는 기능과 그 진단을 함께 끝낸다. 경로 추상화(`receiverIndex` 조회, `NetPath`)는 NW2부터 들어가 있고 NW14는 provider를 더한다. NW18·NW19(매치메이킹)가 기대는 것은 NW2–NW4와 NW14(ticket, 플레이어 호스팅)뿐이다.
 
 | 단계 | 기능 | 진단(같은 단계에 끝낸다) |
 | --- | --- | --- |
@@ -102,6 +110,8 @@
 | NW15 | Sparks 실행부(`ScriptNet`), 빌드별 본문 제거 | Sparks 쪽 진단 문구 |
 | NW16 | 재접속, 월드 전환, 기록 연결과 재생 | `session.reconnect.*`, 캡처를 재생 source로 |
 | NW17 | Strata 패널과 Tryout 다중 클라이언트, `NetBot`(full), 장시간 시험 | 패널 전체 |
+| NW18 | 매치메이킹 핵심(12장): `NetMatchClient`·`NetMatchService`·`NetMatch`, 신원(`Dev`·`SignedToken`), 파티, 대기열 정의, matcher(평점 폭·팀 균형·ping·규칙·역할), host 등록과 배정(`Registered`·`LocalProcess`), 승인 토큰(`NetAuthMatch`)과 ticket 발급, `MatchClient`·`MatchHostAgent`, 가벼운 연결 설정. 평점 값은 저장소에서 읽기만 한다 | `net.match.*` 통계(연결·대기열·matcher·배정·토큰·방어), `net.match.status`·`queues`·`why`·`player`·`hosts`·`matches`, 이벤트 이력, `match-sim`, `NetBot` 매치 방식, 프로세스 안 서버 |
+| NW19 | 매치메이킹 나머지: 수락 확인, 보충과 재참가, 평점 갱신과 `File` 저장소, 벌점, 세션 목록과 참가 코드(`NetSessionMatch`), 플레이어 호스팅 매치, 재시작 복구(대기 증명·파티 복원·결과 붙잡기), 키 교체, 운영 명령, Sparks binding | 나머지 통계(수락·보충·평점·세션 목록·저장소), 매치 기록, 운영 지표와 경보 값, Strata 매치 탭 |
 
 후속(단계 번호 없음, 필요가 확인되면 스펙부터): 물리 body 예측·재시뮬레이션(9.12절), 예측 생성(9.13절), 패킷 엔트로피 부호화·사전 학습(7.8절), 플랫폼 경로 provider(4.8절), 서버 거리 스트리밍(7.4절), 남의 입력 전달(9.9절).
 
@@ -121,6 +131,7 @@
 | 예측 | 손실·지연 조합에서 보정 뒤 상태가 서버와 같아진다. 시계 조절이 목표 여유로 수렴한다. `Once` 효과가 재실행에서 한 번만 난다. 되감기 질의가 기록한 시점의 도형으로 판정한다 |
 | 플랫폼 교차 | Windows 클라이언트 ↔ Linux 서버, 그 반대. wire와 schema 해시가 같다 |
 | 장시간 | 봇으로 24 h. 메모리 증가 없음. tick과 복제 순번을 wire 범위의 끝 근처에서 시작시켜 세션 닫기 규칙(2.5절)을 본다 |
+| 매치메이킹 | 12.19절의 표(matcher 불변식·진행, 시나리오, 토큰, 신뢰 경계, 재시작, 평점, 모의 실행 golden, 규모) |
 
 완료 기준(단계 공통): 그 단계의 진단 칸이 끝났다, 위 표에서 해당하는 시험이 통과한다, 서버 타깃이 Windows·Linux에서 빌드되고 돈다.
 
@@ -151,13 +162,13 @@
 
 | 문서 | 요청 |
 | --- | --- |
-| [엔진 구현 계획](../EngineImplementationPlan.ko.md) 17장 | 이 문서를 정본으로 가리키게 줄인다. 모듈 이름(NWD1), 초기 목표(11.4절 — 17.1절의 "dedicated server와 16 client"를 대체), "listen server는 후속"·"P2P·NAT 통과 범위 밖" 문구 삭제(NWD3, 4장) |
+| [엔진 구현 계획](../EngineImplementationPlan.ko.md) 17장 | 이 문서를 정본으로 가리키게 줄인다. 모듈 이름(NWD1), 초기 목표(11.4절 — 17.1절의 "dedicated server와 16 client"를 대체), "listen server는 후속"·"P2P·NAT 통과 범위 밖" 문구 삭제(NWD3, 4장), 매치메이킹 서버를 범위에 추가(NWD45, 12장) |
 | [보안 채널](../SecureChannel.ko.md) 4절 | datagram 종류 3·5와 16–33 예약(3.2절), `Open` frame으로 클라이언트 index 전달, 프로세스 안 연결의 무봉인 예외, Hello 길이를 "고정 1,200 byte"에서 "경로의 datagram 상한"으로(relay 1,189 — 3.2절), relay 캡슐, `DatagramSealer`를 연결별 송신 잠금 아래에서만 쓰는 규칙(2.4절) |
-| [BuildTargets](../BuildTargets/03-Design/03.07-DedicatedServer.ko.md) 3.7·BS7 | 서버 플랫폼을 Windows·Linux로(macOS 삭제, NWD6). `ROCKS_WITH_SERVER_CODE` 매크로. `Programs/NetRelay`·`NetBot` 타깃(Linux의 `NetBot`은 Program 타깃 — `store` 방식) |
+| [BuildTargets](../BuildTargets/03-Design/03.07-DedicatedServer.ko.md) 3.7·BS7 | 서버 플랫폼을 Windows·Linux로(macOS 삭제, NWD6). `ROCKS_WITH_SERVER_CODE` 매크로. `Programs/NetRelay`·`NetMatch`·`NetBot` 타깃(Linux의 `NetBot`은 Program 타깃 — `store` 방식). 게임 프로젝트가 자기 규칙 모듈을 링크한 `NetMatch` 변형을 Program 타깃으로 만들 수 있어야 한다(12.5절) |
 | [엔진 런타임](../EngineRuntime/README.ko.md) 5장 | `TimeStepPolicy`에 누적 배율(2.5절) |
 | 엔진 런타임 15장 | `EngineStage`에 `NetReceive`·`NetReconcile`·`NetInterpolate`·`NetStepBegin`·`NetStepEnd`·`NetSend`(2.6절). `NetSend`는 `LevelStreaming` 뒤, `NetInterpolate`는 첫 가변 Tick 앞. 네트워크 권한 World에서는 물리 결과 반영을 고정 스텝마다(2.5절) |
 | 엔진 런타임 18장 | `NetMode::ListenServer` 삭제(NWD3), `Client` 경로(5.3절), `NetHost` 소유. 한 Engine에 GameInstance 여럿(인스턴스마다 `NetMode`·World·`NetHost`) — 플레이어 호스팅, Tryout 다중 클라이언트, `NetBot`의 `full` 방식(2.7절) |
-| 엔진 런타임 19–21장 | `ApproveJoin`, `Login(NetPlayer&)`, `OnPlayerDisconnected`·`OnPlayerReconnected`, `Player` 공통 기반, 클라이언트 World의 BeginPlay 시점, `CopyForTravel`, 월드 전환의 `OpenWorld` 정리에서 `Logout` 대신 `OnTravelDetach`(21.3절), 정원 설정(5.2–5.7절) |
+| 엔진 런타임 19–21장 | `ApproveJoin`, `Login(NetPlayer&)`, `OnPlayerDisconnected`·`OnPlayerReconnected`, `Player` 공통 기반, 클라이언트 World의 BeginPlay 시점, `CopyForTravel`, 월드 전환의 `OpenWorld` 정리에서 `Logout` 대신 `OnTravelDetach`(21.3절), 정원 설정(5.2–5.7절). `GameDirector::OnMatchAssigned`와 결과 보고·보충 요청 입구(12.17절) |
 | 엔진 런타임 35장 | CR28: 이동을 `NetStep` 고정 스텝 경로 하나로(9.11절) |
 | ObjectRuntime | hot 레코드의 "복제 등록됨" bit(6.4절) |
 | [변경 통지](../ChangeNotification.ko.md) 3.2절·CN-D10 | 생성 setter 끝과 중앙 쓰기 지점(Registry 참조 API, 리플렉션·경로 쓰기)에 복제 dirty hook(6.4절), `ROCKS_NET_DIRTY`, 생성 setter의 "대입 뒤" 부분(반영·통지)만 부르는 복제 적용 입구(7.11절), 재실행 중 통지를 미뤘다가 한 번 내는 입구(9.5절) |
@@ -168,7 +179,7 @@
 | 물리 | 판정 도형의 tick별 transform 읽기(9.10절), 관찰 객체의 kinematic 전환(9.12절), 네트워크 권한 World에서 고정 스텝마다 결과 반영(2.5절) |
 | [Trace](../TraceSystem.ko.md) | `net.*` 채널, 역할을 붙인 counter 이름 `net.sv.*`·`net.cl.*`(10.2절), `trace-report --net`(10.4절) |
 | CVar 13.2절·24장 | `Authority` 치트의 전달 경로(8.7절). `ConfigContext::SetNetworkRole`을 `NetHost`가 부른다. 문맥의 네트워크 역할을 GameInstance 단위로(한 프로세스에 서버와 클라이언트가 함께 있을 때) |
-| Strata | Tryout 네트워크 설정과 네트워크 패널(10.16절) |
+| Strata | Tryout 네트워크 설정과 네트워크 패널(10.16절). 패널의 매치 탭과 Tryout의 프로세스 안 매치메이킹 서버(12.16절) |
 | 오디오 | 음성용 `Datagram` frame 예약(3.5절) |
 
 ## 11.6 확인 필요
@@ -180,5 +191,7 @@
 | Q1 | 규모 목표 | 연결 100·객체 10만(11.4절). 자료 구조의 기본 크기와 NW9의 합격선이 여기서 나온다 | 더 큰 목표(수백 연결)면 수신 lane 수와 연결 작업 배분을 NW9에서 더 다룬다. 구조는 같다 |
 | Q2 | listen server 제거(NWD3) | 프로세스 안 서버 World. 엔진 런타임 18장과 월드 스트리밍의 기존 정의를 바꾼다 | UE처럼 한 World가 겸하게 하면 호스트의 메모리·CPU가 줄지만 게임 코드의 경우가 하나 늘고 예측·보간 분기가 생긴다 |
 | Q3 | rendezvous·relay 운영 | 자체 `NetRelay`를 NW14에 만든다(개발·LAN·자체 호스팅용으로도 필요). 플랫폼 relay는 provider 자리만 둔다 | 플랫폼 relay만 쓰면 NW14가 줄지만 플랫폼 SDK 없이는 NAT 뒤 호스팅을 시험할 수 없다 |
+| Q4 | 매치메이킹의 범위와 규모(NWD45) | 12.1절의 범위, 한 프로세스에 연결 20,000·대기 요청 10,000(12.15절). 계정 시스템과 여러 기기의 fleet 운영은 접점만 둔다 | 계정 서버나 fleet 운영 도구까지 직접 만들면 별도 스펙이 필요하다. 더 큰 인구는 `NetMatch` 수평 확장 설계가 추가로 든다 |
+| Q5 | 평점과 벌점의 영속 저장 | 내장 `File` 저장소(한 프로세스용)와 `MatchStore` 접점 | 처음부터 외부 DB에 맞추면 운영 환경이 정해져야 한다 |
 
-정해진 것(다시 묻지 않는다): 서버 플랫폼은 Windows·Linux(NWD6), 기존 초안과의 호환은 고려하지 않는다(1.3절 원칙 1).
+정해진 것(다시 묻지 않는다): 서버 플랫폼은 Windows·Linux(NWD6), 기존 초안과의 호환은 고려하지 않는다(1.3절 원칙 1), 매치메이킹 서버를 함께 만든다(NWD45).

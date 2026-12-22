@@ -45,7 +45,7 @@ public:
                  └──────────────┘                  └───────────────┘
 ```
 
-- **세션 backend**(범위 밖, 5.9절의 provider): 플레이어를 인증하고 세션마다 ticket을 발급한다.
+- **세션 backend**: 플레이어를 인증하고 세션마다 ticket을 발급한다. 내장 구현은 매치메이킹 서버 `NetMatch`다(12.8절). 플랫폼 서비스를 쓰는 게임은 5.9절의 provider가 이 역할을 한다.
 - **ticket**: `세션 ID(16) ‖ peer 번호(2) ‖ 역할(호스트·참가자) ‖ 만료 시각 ‖ 허용 byte/s ‖ 호스트의 서버 공개키 ID ‖ peer 공개키(Ed25519, 32) ‖ Ed25519 서명`. rendezvous와 relay는 backend의 공개키만 갖고 서명을 검증한다. 상태 조회나 backend 통신이 없다.
 - **ticket만 가져서는 아무것도 묶지 못한다.** peer는 ticket을 요청할 때 임시 서명 키의 공개키를 backend에 내고, rendezvous·relay에 묶을 때 그 키로 서버가 준 쿠키에 서명한다(4.3·4.5절). ticket은 평문으로 오가서 경로 위에서 본 사람이 그대로 재생할 수 있는데, 서명이 없으면 남의 등록이나 slot을 가로채지 못한다.
 - ticket의 만료는 묶을 때만 본다. 묶인 등록과 slot은 유휴 시한과 최대 수명(`--max-session-seconds`, 기본 12 h)으로 끝난다. 발급한 ticket의 즉시 폐기는 범위 밖이다(backend가 만료를 짧게 준다).
@@ -78,7 +78,7 @@ rendezvous는 공인 주소 둘(주소 둘 또는 port 둘)을 연다. datagram 
 - 증폭 방지: `RvBind`는 응답보다 크다(1,200 byte 고정). 나머지 요청은 쿠키가 맞아야 처리한다. 주소 prefix별 token bucket을 둔다.
 - 쿠키는 `HMAC(rv 비밀, 주소 ‖ 시간 창 ‖ 세션 ID ‖ peer 번호)` 앞 16 byte다. rv는 등록 테이블(세션 → 호스트 주소·NAT 종류, 참가자 → 주소) 말고 상태를 두지 않는다.
 - rv → peer 메시지(`RvPeer`·`RvRelay`·`RvError`)는 `HMAC(그 peer의 쿠키, 메시지)` 앞 8 byte를 싣는다(표의 응답 인증). peer는 맞지 않으면 버린다. 경로 밖에서 꾸민 메시지로 peer를 임의 주소나 가짜 relay로 보내지 못한다.
-- rv 여러 대: 세션 ID 해시로 고르는 것은 backend가 ticket에 rv 주소를 실어 정한다(범위 밖). 프로토콜은 한 세션의 양쪽이 같은 rv에 닿는다고만 가정한다.
+- rv 여러 대: 세션 ID 해시로 고르는 것은 backend가 ticket에 rv 주소를 실어 정한다(`NetMatch`는 지역 설정의 rv 목록에서 고른다 — 12.12절). 프로토콜은 한 세션의 양쪽이 같은 rv에 닿는다고만 가정한다.
 
 ## 4.4 홀펀칭
 
