@@ -132,6 +132,14 @@ public sealed partial record ThirdPartyManifest(
     public bool RuntimeTypeInformation { get; init; }
 
     /// <summary>
+    /// 이 라이브러리의 C++ 번역 단위만 C++ 예외를 켜고 컴파일할지다(manifest <c>exceptions</c>, 생략하면 false — Docs/Design/Ignis
+    /// 14.10.2절, 결정 IGD69). 내부 실패를 <c>throw</c>로 알리고 C API 경계에서 모두 잡는 upstream(Embree)에만 쓴다. 예외가 라이브러리
+    /// 밖으로 나가면 예외 없이 컴파일한 엔진 코드를 지나게 되므로 안 된다. 모듈 규칙이 <c>NativeModuleInput.Exceptions</c>로 옮긴다. C++
+    /// 번역 단위가 없는데 true면 manifest 오류다.
+    /// </summary>
+    public bool Exceptions { get; init; }
+
+    /// <summary>
     /// ISPC 원본(<c>.ispc</c>)이다(manifest <c>ispcUnits</c>, 생략하면 빈 목록 — Docs/Design/BuildTargets 3.12절 BD46). 라이브러리 폴더 기준
     /// 경로이고 code 라이브러리만 적는다. 모듈 규칙이 <c>NativeModuleInput.IspcSources</c>로 옮기고, 빌드가 고정 버전 ISPC로 컴파일한다.
     /// </summary>
@@ -284,7 +292,7 @@ public sealed partial record ThirdPartyManifest(
 
     // 생략할 수 있는 최상위 필드다(기존 code manifest는 쓰지 않는다).
     private static readonly string[] OptionalTopLevel =
-        ["kind", "embeddedIn", "compileArguments", "linkTimeOptimization", "sanitizerInstrumentation", "modifications", "patch", "globalState", "rtti",
+        ["kind", "embeddedIn", "compileArguments", "linkTimeOptimization", "sanitizerInstrumentation", "modifications", "patch", "globalState", "rtti", "exceptions",
             "ispcUnits"];
 
     // licenses 항목의 필수·선택 필드다.
@@ -614,21 +622,10 @@ public sealed partial record ThirdPartyManifest(
         }
 
         bool linkTimeOptimization = OptionalFalse(fields, "linkTimeOptimization");
-        bool runtimeTypeInformation = false;
-        if (fields.TryGetValue("rtti", out JsonElement rttiElement))
-        {
-            if (rttiElement.ValueKind != JsonValueKind.True)
-            {
-                throw new FormatException("rtti: only true is allowed (omit the field for the default, RTTI off)");
-            }
-
-            if (kind != ThirdPartyKind.Code || !translationUnits.Any(unit => !unit.EndsWith(".c", StringComparison.Ordinal) && !unit.EndsWith(".m", StringComparison.Ordinal)))
-            {
-                throw new FormatException("rtti: only a code library with C++ translation units (.cpp, .cc) declares it");
-            }
-
-            runtimeTypeInformation = true;
-        }
+        bool hasCpp = kind == ThirdPartyKind.Code &&
+            translationUnits.Any(unit => !unit.EndsWith(".c", StringComparison.Ordinal) && !unit.EndsWith(".m", StringComparison.Ordinal));
+        bool runtimeTypeInformation = CppOnlyTrue(fields, "rtti", "RTTI", hasCpp);
+        bool exceptions = CppOnlyTrue(fields, "exceptions", "exceptions", hasCpp);
 
         bool sanitizerInstrumentation = OptionalFalse(fields, "sanitizerInstrumentation");
         // ISPC 원본(BuildTargets BD46)은 code 라이브러리만 적는다. 같은 basename 둘은 생성 헤더가 겹치므로 빌드 입력 검증도 거부한다.
@@ -779,10 +776,32 @@ public sealed partial record ThirdPartyManifest(
             SanitizerInstrumentation = sanitizerInstrumentation,
             GlobalState = globalState,
             RuntimeTypeInformation = runtimeTypeInformation,
+            Exceptions = exceptions,
             IspcUnits = ispcUnits,
             Modifications = modifications,
             Patch = patch
         };
+    }
+
+    // C++ 번역 단위가 있는 code 라이브러리만 true로 적는 선택 필드다(rtti·exceptions). 생략하면 false다.
+    private static bool CppOnlyTrue(Dictionary<string, JsonElement> fields, string name, string feature, bool hasCpp)
+    {
+        if (!fields.TryGetValue(name, out JsonElement element))
+        {
+            return false;
+        }
+
+        if (element.ValueKind != JsonValueKind.True)
+        {
+            throw new FormatException($"{name}: only true is allowed (omit the field for the default, {feature} off)");
+        }
+
+        if (!hasCpp)
+        {
+            throw new FormatException($"{name}: only a code library with C++ translation units (.cpp, .cc) declares it");
+        }
+
+        return true;
     }
 
     // files: 원본 디렉터리 기준 경로 → SHA-256(소문자 16진). 비어 있으면 오류다.
