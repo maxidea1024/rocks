@@ -2,7 +2,9 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
+#include <RenderData/EditorPicking.h>
 #include <Renderer/RenderView.h>
+#include <Shared/EditorPickLayout.h>
 
 // 단순 요소 → view별 clip 정점이다(Docs/Design/Renderer 39.5a절 RS13a).
 namespace rocks::render {
@@ -87,6 +89,29 @@ bool PushQuad(Array<SimpleElementVertex>& out, const ClipPoint (&corners)[4],
 
 bool IsFiniteVector(const Vec3d& value) noexcept {
     return value.IsFinite();
+}
+
+// 요소의 정점 색이다(49.8절 SP-RN2c). 화면 그림은 그 색이고, hit proxy 그림은 id |
+// EditorPickElementMarker다 — id 0은 그리지 않고, 범위 밖은 outOfRange로 세어 뺀다. 그리면 참이다.
+bool SimpleElementColor(bool hitProxy, uint32 color, uint32 id, SimpleElementHitProxyBuild& stats,
+                        uint32& out) noexcept {
+    if (!hitProxy) {
+        out = color;
+        return true;
+    }
+
+    if (id == 0) {
+        return false;
+    }
+
+    if (id > EditorPickMaxElementProxies) {
+        ++stats.outOfRange;
+        return false;
+    }
+
+    stats.maxElementId = math::Max(stats.maxElementId, id);
+    out = id | EditorPickElementMarker;
+    return true;
 }
 
 // 삼각형(clip 좌표)을 w ≥ SimpleElementMinClipW 쪽으로 자른다(Sutherland–Hodgman — 평면 하나).
@@ -195,10 +220,13 @@ bool IsValidSimpleElementSet(const RenderSimpleElementSet& set) noexcept {
     return true;
 }
 
-uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpleElementSet> sets,
-                                  IntVec2 pixelSize, uint32 collectionMask,
-                                  SimpleElementProjection projection, uint32 maxVertices,
-                                  SimpleElementViewVertices& out) noexcept {
+namespace {
+
+// 화면 정점과 hit proxy 정점(hitProxy — 49.8절 SP-RN2c)을 같은 규칙으로 만든다.
+void BuildVertices(const RenderView& view, Span<const RenderSimpleElementSet> sets,
+                   IntVec2 pixelSize, uint32 collectionMask, SimpleElementProjection projection,
+                   uint32 maxVertices, bool hitProxy, SimpleElementViewVertices& out,
+                   SimpleElementHitProxyBuild& stats) noexcept {
     const double halfWidth = pixelSize.x * 0.5;
     const double halfHeight = pixelSize.y * 0.5;
     const SimpleClipProjector projector = ProjectorOf(view, projection);
@@ -208,7 +236,7 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
     const Vec3d cameraUp =
         projector.clipToTranslatedWorld.TransformVector(Vec3d(0.0, 1.0, 0.0)).NormalizedOr(Vec3d());
     uint32 total = out.VertexCount();
-    uint32 dropped = 0;
+    uint32& dropped = stats.dropped;
     for (const RenderSimpleElementSet& set : sets) {
         const bool forView =
             set.view.IsNull() || (set.view.slot.index == view.id.slot.index &&
@@ -220,6 +248,11 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
 
         SimpleElementBatch& batch = out.At(set.collection, set.group);
         for (const RenderSimpleLine& line : set.lines) {
+            uint32 color = 0;
+            if (!SimpleElementColor(hitProxy, line.color, line.hitProxy, stats, color)) {
+                continue;
+            }
+
             ClipPoint a = Project(projector, line.start);
             ClipPoint b = Project(projector, line.end);
             if (line.thickness <= 0.0f) {
@@ -229,8 +262,8 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
                     continue;
                 }
 
-                (void)batch.lines.TryPushBack(VertexOf(a, line.color));
-                (void)batch.lines.TryPushBack(VertexOf(b, line.color));
+                (void)batch.lines.TryPushBack(VertexOf(a, color));
+                (void)batch.lines.TryPushBack(VertexOf(b, color));
                 total += SimpleLineVertices;
                 continue;
             }
@@ -261,7 +294,7 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
                                           Offset(b, -px, -py, halfWidth, halfHeight),
                                           Offset(a, -px, -py, halfWidth, halfHeight)};
             if (total + SimpleQuadVertices > maxVertices ||
-                !PushQuad(batch.triangles, corners, line.color)) {
+                !PushQuad(batch.triangles, corners, color)) {
                 ++dropped;
                 continue;
             }
@@ -270,6 +303,11 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
         }
 
         for (const RenderSimplePoint& point : set.points) {
+            uint32 color = 0;
+            if (!SimpleElementColor(hitProxy, point.color, point.hitProxy, stats, color)) {
+                continue;
+            }
+
             const ClipPoint center = Project(projector, point.position);
             if (center.w < SimpleElementMinClipW) {
                 continue;
@@ -281,7 +319,7 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
                                           Offset(center, half, half, halfWidth, halfHeight),
                                           Offset(center, -half, half, halfWidth, halfHeight)};
             if (total + SimpleQuadVertices > maxVertices ||
-                !PushQuad(batch.triangles, corners, point.color)) {
+                !PushQuad(batch.triangles, corners, color)) {
                 ++dropped;
                 continue;
             }
@@ -292,6 +330,11 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
         // 삼각형(39.5d절 RS13d1): 근평면으로 자른 다각형을 부채꼴 삼각형으로 붙인다(전부 뒤면
         // 없음).
         for (const RenderSimpleTriangle& triangle : set.triangles) {
+            uint32 color = 0;
+            if (!SimpleElementColor(hitProxy, triangle.color, triangle.hitProxy, stats, color)) {
+                continue;
+            }
+
             const ClipPoint corners[SimpleTriangleVertices] = {Project(projector, triangle.a),
                                                                Project(projector, triangle.b),
                                                                Project(projector, triangle.c)};
@@ -309,9 +352,9 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
             }
 
             for (uint32 fan = 1; fan + 1 < count; ++fan) {
-                (void)batch.triangles.TryPushBack(VertexOf(polygon[0], triangle.color));
-                (void)batch.triangles.TryPushBack(VertexOf(polygon[fan], triangle.color));
-                (void)batch.triangles.TryPushBack(VertexOf(polygon[fan + 1], triangle.color));
+                (void)batch.triangles.TryPushBack(VertexOf(polygon[0], color));
+                (void)batch.triangles.TryPushBack(VertexOf(polygon[fan], color));
+                (void)batch.triangles.TryPushBack(VertexOf(polygon[fan + 1], color));
             }
 
             total += vertices;
@@ -321,6 +364,11 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
         // 오른쪽 × sizeX ± 카메라 위 × sizeY), UV는 위가 v0다. 꼭짓점이 실제 3D 점이라 근평면은
         // 장치 clip이다. 같은 텍스처가 이어지면 run을 늘린다.
         for (const RenderSimpleSprite& sprite : set.sprites) {
+            uint32 color = 0;
+            if (!SimpleElementColor(hitProxy, sprite.color, sprite.hitProxy, stats, color)) {
+                continue;
+            }
+
             const Vec3d right = cameraRight * static_cast<double>(sprite.sizeX);
             const Vec3d up = cameraUp * static_cast<double>(sprite.sizeY);
             const ClipPoint corners[4] = {Project(projector, sprite.position - right - up),
@@ -334,7 +382,7 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
             const uint32 first = static_cast<uint32>(batch.sprites.Size());
             if (total + SimpleQuadVertices > maxVertices ||
                 !batch.spriteRuns.TryEnsureCapacity(batch.spriteRuns.Size() + 1) ||
-                !PushSpriteQuad(batch.sprites, corners, uvs, sprite.maskReference, sprite.color)) {
+                !PushSpriteQuad(batch.sprites, corners, uvs, sprite.maskReference, color)) {
                 ++dropped;
                 continue;
             }
@@ -353,8 +401,28 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
             total += SimpleQuadVertices;
         }
     }
+}
 
-    return dropped;
+} // namespace
+
+uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpleElementSet> sets,
+                                  IntVec2 pixelSize, uint32 collectionMask,
+                                  SimpleElementProjection projection, uint32 maxVertices,
+                                  SimpleElementViewVertices& out) noexcept {
+    SimpleElementHitProxyBuild stats;
+    BuildVertices(view, sets, pixelSize, collectionMask, projection, maxVertices, false, out,
+                  stats);
+    return stats.dropped;
+}
+
+SimpleElementHitProxyBuild
+BuildSimpleElementHitProxyVertices(const RenderView& view, Span<const RenderSimpleElementSet> sets,
+                                   IntVec2 pixelSize, uint32 collectionMask, uint32 maxVertices,
+                                   SimpleElementViewVertices& out) noexcept {
+    SimpleElementHitProxyBuild stats;
+    BuildVertices(view, sets, pixelSize, collectionMask, SimpleElementProjection::NoJitter,
+                  maxVertices, true, out, stats);
+    return stats;
 }
 
 } // namespace rocks::render

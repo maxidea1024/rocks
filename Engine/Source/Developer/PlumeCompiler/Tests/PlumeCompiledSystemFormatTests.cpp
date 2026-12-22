@@ -177,7 +177,7 @@ bool FormatLayoutTypesAreNames(Span<const uint8> section,
 
 TEST(PlumeCompiler_CompiledFormatRoundTrip) {
     // 쓴 결과를 읽으면 스크립트(바이트 코드·통계·uniform 근원)·layout 배치·실행 상태 열·이미터
-    // 표지·User 이름·즉시 상수가 같고, 바이트 코드는 PlumeVmProgram::Load를 통과한다. 엔진 근원은
+    // 마커·User 이름·즉시 상수가 같고, 바이트 코드는 PlumeVmProgram::Load를 통과한다. 엔진 근원은
     // 이름으로 다시 찾은 엔진 상수 표 번호다. 비활성 이미터는 스크립트·layout이 비어 있다.
     ScriptEnv env;
     FormatScene scene(env);
@@ -253,7 +253,7 @@ TEST(PlumeCompiler_CompiledFormatDeterministic) {
     ByteReader version(first.View());
     REQUIRE(version.Skip(FormatVersionOffset));
     CHECK(version.ReadU32LE() == PlumeCompiledFormatVersion);
-    CHECK(PlumeCompiledFormatVersion == 2);
+    CHECK(PlumeCompiledFormatVersion == 3);
 
     PlumeCompiledSections sections;
     REQUIRE(static_cast<bool>(ReadPlumeCompiledSystem(first.View(), sections)));

@@ -150,7 +150,8 @@ uint32 NodeCount(const render::HeterogeneousVolumeAvsmList& list) noexcept {
     return count;
 }
 
-Vec3d Project(const render::HeterogeneousVolumeShadowFace& face, const Vec3d& translated) noexcept {
+Vec3d GridProject(const render::HeterogeneousVolumeShadowFace& face,
+                  const Vec3d& translated) noexcept {
     const Vec4d q = face.translatedWorldToShadow.TransformVector4(Vec4d::Point(translated));
     return Vec3d(q.x / q.w, q.y / q.w, q.z / q.w);
 }
@@ -486,7 +487,8 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridShadow) {
     REQUIRE(sunSetup);
     REQUIRE(sunSetup.Value().faceCount == 1);
     CHECK(sunSetup.Value().directional && !sunSetup.Value().cascaded);
-    const Vec3d atCenter = Project(sunSetup.Value().faces[0], input.globalBounds.origin - camera);
+    const Vec3d atCenter =
+        GridProject(sunSetup.Value().faces[0], input.globalBounds.origin - camera);
     CHECK(GridNear(atCenter.x, 0.5, 1.0e-6) && GridNear(atCenter.y, 0.5, 1.0e-6) &&
           GridNear(atCenter.z, 0.5, 1.0e-6));
 
@@ -501,8 +503,9 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridShadow) {
     REQUIRE(pointSetup);
     REQUIRE(pointSetup.Value().faceCount == 6);
     const Vec3d lightTranslated = point.position - camera;
-    CHECK(GridNear(Project(pointSetup.Value().faces[0], lightTranslated + Vec3d(-1.0, 0.0, 0.0)).z,
-                   0.5, 1.0e-6));
+    CHECK(GridNear(
+        GridProject(pointSetup.Value().faces[0], lightTranslated + Vec3d(-1.0, 0.0, 0.0)).z, 0.5,
+        1.0e-6));
     const Vector4<double>& face0 = pointSetup.Value().faces[0].plane;
     CHECK(face0.x != 0.0 || face0.y != 0.0 || face0.z != 0.0);
     for (uint32 face = 1; face < 6; ++face) {

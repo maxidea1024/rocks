@@ -13,9 +13,14 @@
 #include <RenderBase/RenderLane.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/MiniFont.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostChainGpu.h>
 #include <Renderer/PostExposure.h>
+#include <Renderer/PostExposureReadback.h>
+#include <Renderer/PostLocalExposure.h>
+#include <Renderer/PostVisualizeHdr.h>
+#include <Renderer/PostVisualizeLocalExposure.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <stdio.h>
 
@@ -41,11 +46,18 @@ void Check(bool condition, const char* what) noexcept {
 // 가로 선 8, view 밖 1000(bloom 1단이 view 사각형 안만 읽는지 본다). 가장자리 장면(29.8절 RS6c
 // 마무리 단): 바탕 0.03, 완만한 계단(3y < x)·대각선(4(x + y) > 3 폭 + 2 높이) 영역 0.8(배율로 노출
 // 뒤 선형 값이 되게 한다 — 휘도 대비가 FXAA 임계값에서 멀다), view 밖 1000(sharpen 이웃이 view
-// 안만 읽는지 본다).
+// 안만 읽는지 본다). 창 장면(51.4.3절 PP1c1 지역 노출 — 320×200, view (3, 2)–300×180, half-res가
+// grid 타일 3 × 2): 어두운 방 0.02에 밝은 창 사각형 20(오른쪽 부분은 20.5 — sharpen 가장자리 배율 ×
+// LE를 가려내는 낮은 대비 계단, PP1c2 리뷰 S2), view 밖 1000. HDR 장면(51.4.5절 PP1e3 — 648 × 404,
+// view (4, 2)–640 × 400): 가로 log 휘도 −4 + 10t²(t = view 열 ÷ 폭 — histogram이 고르지 않다), 휘도
+// 계 자리(view 가운데)와 illuminance 계 자리(가운데 위 100)는 숫자가 자리 경계에서 먼 고른 값, view
+// 밖 1000.
 enum class ScenePattern : uint8 {
     Bands,
     Spots,
-    Edges
+    Edges,
+    Window,
+    Hdr
 };
 
 struct SceneDesc {
@@ -56,10 +68,51 @@ struct SceneDesc {
     int32 viewWidth = 0;
     int32 viewHeight = 0;
     ScenePattern pattern = ScenePattern::Bands;
+    // 채널 배율(51.4.6절 PP1f2 — 휘도 가중 방식 프레임의 색 장면)이다. 1이 아닌 장면은 노출
+    // 참조(histogram·Basic 알파)만 채널마다 읽는다.
+    double tint[3] = {1.0, 1.0, 1.0};
 };
 
 constexpr SceneDesc BandsScene{64, 48, 1, 1, 61, 45, ScenePattern::Bands};
 constexpr SceneDesc SpotsScene{400, 240, 4, 2, 390, 236, ScenePattern::Spots};
+constexpr SceneDesc WindowScene{320, 200, 3, 2, 300, 180, ScenePattern::Window};
+// 같은 view의 높은 텍스처다(Fusion 단 상한이 view가 아니라 텍스처 extent로 정해짐 — 51.4.4절).
+constexpr SceneDesc WindowTallScene{320, 256, 3, 2, 300, 180, ScenePattern::Window};
+// 4의 배수가 아닌 view다(Overview 칸 텍스처 ⌈÷ 4⌉ 76 × 46 ≠ 칸 그리기 ÷ 4 75 × 45 — 51.4.5절
+// PP1e2).
+constexpr SceneDesc WindowOddScene{320, 200, 3, 2, 301, 181, ScenePattern::Window};
+// HDR 가시화 장면이다(51.4.5절 PP1e3 — 차트 폭 640 − 128 = 512라 bucket 경계가 정확).
+constexpr SceneDesc HdrScene{648, 404, 4, 2, 640, 400, ScenePattern::Hdr};
+// 휘도 가중 방식 프레임의 색 장면이다(채널 배율 1/4·1·2 — half로 정확, 균등·NTSC·Rec.709 휘도가
+// 1.083·0.885·0.913배로 갈린다).
+constexpr SceneDesc TintedBandsScene{64, 48, 1, 1, 61, 45, ScenePattern::Bands, {0.25, 1.0, 2.0}};
+constexpr SceneDesc TintedSpotsScene{
+    400, 240, 4, 2, 390, 236, ScenePattern::Spots, {0.25, 1.0, 2.0}};
+// 지역 노출 grid·blurred 휘도 가중 프레임의 색 창 장면(51.4.6절 PP1f2 리뷰 S2-2 — 균등·Rec.709
+// 휘도가 1.083·0.913배)과 HDR 가시화 휘도 가중 프레임의 색 장면(리뷰 S2-3 — 채널 배율이 2의
+// 거듭제곱이라 half로 정확하고, Rec.709 계 값 0.632·EV100 1.813이 자리 경계에서 멀다)이다.
+constexpr SceneDesc TintedWindowScene{
+    320, 200, 3, 2, 300, 180, ScenePattern::Window, {0.25, 1.0, 2.0}};
+constexpr SceneDesc TintedHdrScene{648, 404, 4, 2, 640, 400, ScenePattern::Hdr, {0.5, 1.0, 0.5}};
+constexpr double HdrLogLow = -4.0;
+constexpr double HdrLogRange = 10.0;
+// 계 자리 고른 사각형의 반변(계 표본 ±11 + bilinear 이웃보다 넓다)과 값(half × preExposure 2로
+// 0.7373047·0.421875 — 휘도 계 000.737, illuminance 계 × π 001.325)이다.
+constexpr int32 HdrPatchHalf = 24;
+constexpr double HdrMeterValue = 0.7371;
+constexpr double HdrIlluminanceValue = 0.4219;
+constexpr int32 HdrIlluminanceRise = 100;
+constexpr double WindowRoom = 0.02;
+constexpr double WindowBright = 20.0;
+// 창 사각형(버퍼 픽셀 — 끝 제외)이다.
+constexpr int32 WindowMinX = 60;
+constexpr int32 WindowMinY = 40;
+constexpr int32 WindowMaxX = 140;
+constexpr int32 WindowMaxY = 110;
+// 창 안 계단(이 열부터 끝까지 WindowStep — × preExposure 2도 half로 정확)이다. sharpen 프레임에서
+// LE 없는 가장자리 배율은 1을 넘고(mask 0) LE를 곱한 배율은 1 아래다.
+constexpr int32 WindowStepX = 100;
+constexpr double WindowStep = 30.0;
 constexpr int32 DarkColumns = 30;
 constexpr double DarkValue = 0.5;
 constexpr double BrightValue = 2.0;
@@ -86,6 +139,30 @@ constexpr float ShortFrame = 1.0f / 60.0f;
 constexpr float LongFrame = 0.5f;
 // threshold 프레임의 값(노출 뒤 휘도)이다.
 constexpr float TestBloomThreshold = 1.0f;
+// view 노출 선택 프레임(51.4.6절 PP1f1)의 값이다: 고정 노출 EV100, 확장 끔의 밝기 범위(cd/m²)와
+// histogram 범위(log2 휘도).
+constexpr float FixedExposureTestEv100 = 3.0f;
+constexpr float NarrowRangeMinLuminance = 0.05f;
+constexpr float NarrowRangeMaxLuminance = 4.0f;
+constexpr float NarrowRangeHistogramLogMin = -8.0f;
+constexpr float NarrowRangeHistogramLogMax = 4.0f;
+// 커브 LUT 프레임(51.4.6절 PP1f2)의 표본 수·범위와 LUT 끔 프레임의 직전 평균 장면 휘도다.
+constexpr int32 CurveLutTestSamples = 16;
+constexpr double CurveLutTestMinX = -5.0;
+constexpr double CurveLutTestMaxX = 15.0;
+constexpr float CurveLutOffLastAverage = 0.5f;
+
+// 처리 해상도·축소 품질(51.4.6절 PP1f3 — 렌더러 CVar render.post_processing.* 자리)이다. 기본값은
+// 렌더러 기본(1/2, bilinear 하나, 넷 평균)이다.
+struct Processing {
+    render::PostProcessingResolution resolution = render::PostProcessingResolution::Half;
+    render::BloomDownsampleMode quality = render::BloomDownsampleMode::Bilinear;
+    render::BloomDownsampleMode chainQuality = render::BloomDownsampleMode::High;
+
+    uint32 Exponent() const noexcept {
+        return render::PostProcessingResolutionExponent(resolution);
+    }
+};
 // 노출 상대 허용(GPU float log2·exp2·고정소수 2^19), histogram bucket 절대 허용, 표시 8 bit 허용,
 // bloom 상대 허용과 최대값 대비 절대 허용, bloom 합 상대 허용이다.
 constexpr double ExposureTolerance = 2.0e-3;
@@ -94,6 +171,16 @@ constexpr int DisplayTolerance = 2;
 constexpr double BloomRelativeTolerance = 1.0e-2;
 constexpr double BloomPeakTolerance = 1.0e-3;
 constexpr double BloomEnergyTolerance = 1.0e-2;
+// 노출 미터링 mask(51.4.2절 PP1b3 — 4 × 2, x 채널, half로 정확한 값)다. 어두운 왼쪽을 덜 센다.
+constexpr int32 TestMaskWidth = 4;
+constexpr int32 TestMaskHeight = 2;
+constexpr double TestMaskValues[TestMaskWidth * TestMaskHeight] = {0.0, 0.25, 1.0, 1.0,
+                                                                   0.5, 0.0,  1.0, 0.75};
+// 노출 보정 커브(51.4.2절 PP1b3 — 선형 키 둘: EV −10에서 0, EV 20에서 3 → 보정 2^((EV + 10) ÷
+// 10))다.
+constexpr float TestCurveMinEv = -10.0f;
+constexpr float TestCurveMaxEv = 20.0f;
+constexpr float TestCurveMaxBias = 3.0f;
 
 int32 ClampIndex(int32 value, int32 maximum) noexcept {
     return value < 0 ? 0 : (value > maximum ? maximum : value);
@@ -121,6 +208,33 @@ double SceneValue(const SceneDesc& scene, int32 x, int32 y, double scale) noexce
 
     if (localX < 0 || localY < 0 || localX >= scene.viewWidth || localY >= scene.viewHeight) {
         return OutsideValue;
+    }
+
+    if (scene.pattern == ScenePattern::Hdr) {
+        const int32 centerX = scene.viewWidth / 2;
+        const int32 centerY = scene.viewHeight / 2;
+        const bool column = localX - centerX < HdrPatchHalf && centerX - localX < HdrPatchHalf;
+        if (column && localY - centerY < HdrPatchHalf && centerY - localY < HdrPatchHalf) {
+            return HdrMeterValue * scale;
+        }
+
+        const int32 illuminanceY = centerY - HdrIlluminanceRise;
+        if (column && localY - illuminanceY < HdrPatchHalf &&
+            illuminanceY - localY < HdrPatchHalf) {
+            return HdrIlluminanceValue * scale;
+        }
+
+        const double t = static_cast<double>(localX) / scene.viewWidth;
+        return platform::PlatformMath::Pow(2.0, HdrLogLow + HdrLogRange * t * t) * scale;
+    }
+
+    if (scene.pattern == ScenePattern::Window) {
+        const bool window = x >= WindowMinX && x < WindowMaxX && y >= WindowMinY && y < WindowMaxY;
+        if (!window) {
+            return WindowRoom * scale;
+        }
+
+        return (x >= WindowStepX ? WindowStep : WindowBright) * scale;
     }
 
     if (scene.pattern == ScenePattern::Edges) {
@@ -155,6 +269,12 @@ double SceneTexel(const SceneDesc& scene, int32 x, int32 y, double scale) noexce
     return RoundHalf(SceneValue(scene, x, y, scale) * PreExposure);
 }
 
+// 장면 texel의 한 채널(채널 배율을 곱한다)이다.
+double SceneChannelTexel(const SceneDesc& scene, int32 x, int32 y, double scale,
+                         uint32 channel) noexcept {
+    return RoundHalf(SceneValue(scene, x, y, scale) * scene.tint[channel] * PreExposure);
+}
+
 // sharpen 설정의 분모(UE r.Tonemapper.Sharpen ÷ 6 — PostTonemap.rsf PostSharpen)다.
 constexpr double SharpenDivisor = 6.0;
 
@@ -182,32 +302,70 @@ double SharpenedTexel(const SceneDesc& scene, int32 x, int32 y, double scale, do
     return center + (sum - center * 4.0) * (-edgeMask * sharpen / SharpenDivisor);
 }
 
-// CPU histogram이다(GPU와 같은 quad 규칙 — 정규화 전 텍셀 수 단위, 넓이로 나눈다).
+// half-res 장면 색 texel이다(51.4.2절 PP1b1 — 출력 픽셀 중심을 view 사각형 UV로 옮겨 사각형 안쪽
+// bilinear 경계로 자른 표본 하나를 half로, PostSampleRect와 같은 식).
+double HalfResTexel(const SceneDesc& scene, double scale, IntVec2 halfSize, int32 x, int32 y,
+                    uint32 channel = 0) noexcept {
+    const double width = static_cast<double>(scene.width);
+    const double height = static_cast<double>(scene.height);
+    double u = (scene.viewMinX + (x + 0.5) / halfSize.x * scene.viewWidth) / width;
+    double v = (scene.viewMinY + (y + 0.5) / halfSize.y * scene.viewHeight) / height;
+    u = math::Clamp(u, (scene.viewMinX + 0.5) / width,
+                    (scene.viewMinX + scene.viewWidth - 0.5) / width);
+    v = math::Clamp(v, (scene.viewMinY + 0.5) / height,
+                    (scene.viewMinY + scene.viewHeight - 0.5) / height);
+    const double px = u * width - 0.5;
+    const double py = v * height - 0.5;
+    const double bx = math::Floor(px);
+    const double by = math::Floor(py);
+    const double fx = px - bx;
+    const double fy = py - by;
+    const int32 x0 = ClampIndex(static_cast<int32>(bx), static_cast<int32>(scene.width) - 1);
+    const int32 x1 = ClampIndex(static_cast<int32>(bx) + 1, static_cast<int32>(scene.width) - 1);
+    const int32 y0 = ClampIndex(static_cast<int32>(by), static_cast<int32>(scene.height) - 1);
+    const int32 y1 = ClampIndex(static_cast<int32>(by) + 1, static_cast<int32>(scene.height) - 1);
+    const double top = math::Lerp(SceneChannelTexel(scene, x0, y0, scale, channel),
+                                  SceneChannelTexel(scene, x1, y0, scale, channel), fx);
+    const double bottom = math::Lerp(SceneChannelTexel(scene, x0, y1, scale, channel),
+                                     SceneChannelTexel(scene, x1, y1, scale, channel), fx);
+    return RoundHalf(math::Lerp(top, bottom, fy));
+}
+
+// CPU histogram이다(입력 half-res 장면 색 — 51.4.2절 PP1b1, GPU와 같은 quad 규칙 — 정규화 전
+// 텍셀 수 단위, half-res 넓이로 나눈다).
 void ReferenceHistogram(const SceneDesc& scene, double scale,
                         const render::EyeAdaptationParameters& parameters,
+                        const render::ExposureMeterMask& mask,
                         double (&histogram)[render::PostHistogramBucketCount]) noexcept {
     for (double& bucket : histogram) {
         bucket = 0.0;
     }
 
-    const int32 endX = scene.viewMinX + scene.viewWidth;
-    const int32 endY = scene.viewMinY + scene.viewHeight;
-    for (int32 y = scene.viewMinY; y < endY - 1; y += 2) {
-        for (int32 x = scene.viewMinX; x < endX - 1; x += 2) {
+    const IntVec2 halfSize = render::PostHalfResolutionSize(
+        IntVec2(scene.viewMinX, scene.viewMinY), IntVec2(scene.viewWidth, scene.viewHeight));
+    for (int32 y = 0; y < halfSize.y - 1; y += 2) {
+        for (int32 x = 0; x < halfSize.x - 1; x += 2) {
+            // mask는 quad 왼쪽 위 texel의 UV로 한 번 표본한다(PostHistogram.rsf).
+            const double screenWeight = render::MeterMaskWeight(
+                mask, static_cast<double>(x) / halfSize.x, static_cast<double>(y) / halfSize.y);
             for (int32 dy = 0; dy < 2; ++dy) {
                 for (int32 dx = 0; dx < 2; ++dx) {
-                    const double luminance =
-                        math::Max(SceneTexel(scene, x + dx, y + dy, scale) / PreExposure,
-                                  parameters.luminanceMin);
-                    render::AccumulateHistogram(luminance, 1.0, parameters,
+                    // 가중 dot(51.4.6절 PP1f2 — PostHistogram.rsf weights.xyz)이다.
+                    double weighted = 0.0;
+                    for (uint32 channel = 0; channel < 3; ++channel) {
+                        weighted += HalfResTexel(scene, scale, halfSize, x + dx, y + dy, channel) /
+                                    PreExposure * parameters.luminanceWeights[channel];
+                    }
+
+                    const double luminance = math::Max(weighted, parameters.luminanceMin);
+                    render::AccumulateHistogram(luminance, screenWeight, parameters,
                                                 Span<double>(histogram));
                 }
             }
         }
     }
 
-    const double area =
-        static_cast<double>(scene.viewWidth) * static_cast<double>(scene.viewHeight);
+    const double area = static_cast<double>(halfSize.x) * static_cast<double>(halfSize.y);
     for (double& bucket : histogram) {
         bucket /= area;
     }
@@ -301,41 +459,32 @@ void QuantizeHalf(Image& image) noexcept {
     }
 }
 
-// 축소 단 하나(1단은 장면 view 사각형 표본 하나 + threshold, 2단부터 고품질 넷)다.
-void DownsampleStage(const Image& input, int32 minX, int32 minY, int32 rectWidth, int32 rectHeight,
-                     bool first, const render::BloomPlan& plan, double exposure,
-                     Image& target) noexcept {
+// 축소 단 하나다(BloomDownsample.rsf — 51.4.6절 PP1f3): high가 아니면 사각형 표본 하나(UE
+// DOWNSAMPLE_QUALITY_LOW), high면 ±1 입력 texel 넷의 평균(HIGH)이고 표본은 사각형 안쪽 bilinear
+// 경계로 자른다. 넷 평균은 clampNegative면 0 아래를 자른다(GPU rgb — 알파 사슬은 자르지 않는다, UE
+// DownsampleCommon).
+void DownsampleStageMode(const Image& input, int32 minX, int32 minY, int32 rectWidth,
+                         int32 rectHeight, bool high, Image& target,
+                         bool clampNegative = true) noexcept {
+    const int32 maxX = minX + rectWidth;
+    const int32 maxY = minY + rectHeight;
     for (int32 y = 0; y < target.height; ++y) {
         for (int32 x = 0; x < target.width; ++x) {
             const double u = (minX + (x + 0.5) / target.width * rectWidth) / input.width;
             const double v = (minY + (y + 0.5) / target.height * rectHeight) / input.height;
             double color[3];
             for (uint32 channel = 0; channel < 3; ++channel) {
-                if (first) {
-                    color[channel] = SampleRect(input, minX, minY, minX + rectWidth,
-                                                minY + rectHeight, u, v, channel);
+                if (!high) {
+                    color[channel] = SampleRect(input, minX, minY, maxX, maxY, u, v, channel);
                 } else {
                     const double du = 1.0 / input.width;
                     const double dv = 1.0 / input.height;
-                    const double sum = SampleClamped(input, u - du, v - dv, channel) +
-                                       SampleClamped(input, u + du, v - dv, channel) +
-                                       SampleClamped(input, u - du, v + dv, channel) +
-                                       SampleClamped(input, u + du, v + dv, channel);
-                    color[channel] = math::Max(sum * 0.25, 0.0);
-                }
-            }
-
-            if (first && plan.threshold) {
-                double luminance = 0.0;
-                for (uint32 channel = 0; channel < 3; ++channel) {
-                    luminance +=
-                        color[channel] / PreExposure * render::PostBloomLuminanceWeights[channel];
-                }
-
-                const double amount = Saturate((luminance * exposure - plan.thresholdValue) *
-                                               render::PostBloomThresholdSlope);
-                for (double& channel : color) {
-                    channel *= amount;
+                    const double sum =
+                        SampleRect(input, minX, minY, maxX, maxY, u - du, v - dv, channel) +
+                        SampleRect(input, minX, minY, maxX, maxY, u + du, v - dv, channel) +
+                        SampleRect(input, minX, minY, maxX, maxY, u - du, v + dv, channel) +
+                        SampleRect(input, minX, minY, maxX, maxY, u + du, v + dv, channel);
+                    color[channel] = clampNegative ? math::Max(sum * 0.25, 0.0) : sum * 0.25;
                 }
             }
 
@@ -348,9 +497,194 @@ void DownsampleStage(const Image& input, int32 minX, int32 minY, int32 rectWidth
     QuantizeHalf(target);
 }
 
+// 1단(장면 view 사각형 표본 하나 — half-res 장면 색)과 2단부터(넷 평균)의 축소다.
+void DownsampleStage(const Image& input, int32 minX, int32 minY, int32 rectWidth, int32 rectHeight,
+                     bool first, Image& target, bool clampNegative = true) noexcept {
+    DownsampleStageMode(input, minX, minY, rectWidth, rectHeight, !first, target, clampNegative);
+}
+
+// CPU half·quarter·eighth 장면 색이다(51.4.6절 PP1f3 — 장면 view 사각형 → half, 그다음 앞
+// 해상도의 원점 사각형을 같은 품질로). levels[i]는 지수 i + 1이고 처리 해상도 지수까지 채운다.
+bool BuildLowResImages(const SceneDesc& scene, double scale, const Processing& processing,
+                       Allocator& allocator, Image (&levels)[3]) noexcept {
+    Image sceneImage(allocator);
+    if (!sceneImage.Reset(static_cast<int32>(scene.width), static_cast<int32>(scene.height))) {
+        return false;
+    }
+
+    for (int32 y = 0; y < sceneImage.height; ++y) {
+        for (int32 x = 0; x < sceneImage.width; ++x) {
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                sceneImage.At(x, y, channel) = SceneChannelTexel(scene, x, y, scale, channel);
+            }
+        }
+    }
+
+    const bool high = processing.quality == render::BloomDownsampleMode::High;
+    for (uint32 exponent = 1; exponent <= processing.Exponent(); ++exponent) {
+        const IntVec2 size =
+            render::PostDownscaledSize(IntVec2(scene.viewMinX, scene.viewMinY),
+                                       IntVec2(scene.viewWidth, scene.viewHeight), exponent);
+        Image& level = levels[exponent - 1];
+        if (!level.Reset(size.x, size.y)) {
+            return false;
+        }
+
+        if (exponent == 1) {
+            DownsampleStageMode(sceneImage, scene.viewMinX, scene.viewMinY, scene.viewWidth,
+                                scene.viewHeight, high, level);
+        } else {
+            const Image& input = levels[exponent - 2];
+            DownsampleStageMode(input, 0, 0, input.width, input.height, high, level);
+        }
+    }
+
+    return true;
+}
+
+// 처리 해상도 영상(CPU)의 histogram이다(51.4.6절 PP1f3 — ReferenceHistogram과 같은 quad 규칙).
+void ReferenceHistogramFromImage(const Image& input,
+                                 const render::EyeAdaptationParameters& parameters,
+                                 const render::ExposureMeterMask& mask,
+                                 double (&histogram)[render::PostHistogramBucketCount]) noexcept {
+    for (double& bucket : histogram) {
+        bucket = 0.0;
+    }
+
+    for (int32 y = 0; y < input.height - 1; y += 2) {
+        for (int32 x = 0; x < input.width - 1; x += 2) {
+            const double screenWeight = render::MeterMaskWeight(
+                mask, static_cast<double>(x) / input.width, static_cast<double>(y) / input.height);
+            for (int32 dy = 0; dy < 2; ++dy) {
+                for (int32 dx = 0; dx < 2; ++dx) {
+                    double weighted = 0.0;
+                    for (uint32 channel = 0; channel < 3; ++channel) {
+                        weighted += input.At(x + dx, y + dy, channel) / PreExposure *
+                                    parameters.luminanceWeights[channel];
+                    }
+
+                    const double luminance = math::Max(weighted, parameters.luminanceMin);
+                    render::AccumulateHistogram(luminance, screenWeight, parameters,
+                                                Span<double>(histogram));
+                }
+            }
+        }
+    }
+
+    const double area = static_cast<double>(input.width) * static_cast<double>(input.height);
+    for (double& bucket : histogram) {
+        bucket /= area;
+    }
+}
+
+// 노출 휘도(가중 dot — 51.4.6절 PP1f2, UE CalculateEyeAdaptationLuminance의 max 앞)다.
+double ExposureLuminanceOf(const double (&color)[3],
+                           const render::EyeAdaptationParameters& eye) noexcept {
+    return color[0] * eye.luminanceWeights[0] + color[1] * eye.luminanceWeights[1] +
+           color[2] * eye.luminanceWeights[2];
+}
+
+// CPU 표시·bloom 참조의 지역 노출이다(51.4.3절 PP1c2 — grid·blurred는 GPU readback, 식은
+// render::LocalExposureAt).
+struct LocalExposureReference {
+    explicit LocalExposureReference(Allocator& allocator) noexcept : blurred(allocator) {
+    }
+
+    // 장면 색(÷ preExposure, 회색 rgb 셋 — 채널별 값) 하나의 지역 노출이다. u·v는 view UV다.
+    // fusion이 있으면 PostTonemap.rsf Fusion 식이다(51.4.4절 PP1d — 역 tone map(min(F, 1)²) ÷ 노출
+    // 휘도, F는 view 픽셀의 GPU fusion 결과).
+    double At(const double (&color)[3], double exposure, double u, double v) const noexcept {
+        if (fusion != nullptr) {
+            const double luminance =
+                math::Max(ExposureLuminanceOf(color, eye) * exposure, eye.luminanceMin);
+            const int32 x =
+                ClampIndex(static_cast<int32>(math::Floor(u * fusion->width)), fusion->width - 1);
+            const int32 y =
+                ClampIndex(static_cast<int32>(math::Floor(v * fusion->height)), fusion->height - 1);
+            const double tone = math::Min(fusion->At(x, y, 0), 1.0);
+            const double squared[3] = {tone * tone, tone * tone, tone * tone};
+            double linear[3];
+            FilmToneMapInverseSrgb(squared, linear);
+            return linear[0] / luminance;
+        }
+
+        return render::LocalExposureAt(color, exposure, compensation, u, v, textures, eye, local);
+    }
+
+    // exposure fusion 결과(view 크기, x — null이면 bilateral 식)다.
+    const Image* fusion = nullptr;
+    render::EyeAdaptationParameters eye;
+    render::LocalExposureParameters local;
+    render::LocalExposureTextures textures;
+    double compensation = 1.0;
+    Array<double> blurred;
+};
+
+// bloom setup(51.4.2절 PP1b1 — half-res texel마다): 지역 노출이 있으면 먼저 곱하고(51.4.3절 PP1c2 —
+// viewport UV = texel ÷ 크기, 0.5를 더하지 않는다), threshold면 양을 곱해 half로 둔다.
+void SetupStage(const Image& input, const render::BloomPlan& plan, double exposure,
+                const LocalExposureReference* localExposure, Image& target) noexcept {
+    for (int32 y = 0; y < target.height; ++y) {
+        for (int32 x = 0; x < target.width; ++x) {
+            double color[3];
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                color[channel] = input.At(x, y, channel);
+            }
+
+            if (localExposure != nullptr) {
+                const double scene[3] = {color[0] / PreExposure, color[1] / PreExposure,
+                                         color[2] / PreExposure};
+                const double factor =
+                    localExposure->At(scene, exposure, static_cast<double>(x) / target.width,
+                                      static_cast<double>(y) / target.height);
+                for (double& value : color) {
+                    value *= factor;
+                }
+            }
+
+            double amount = 1.0;
+            if (plan.threshold) {
+                double luminance = 0.0;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    luminance +=
+                        color[channel] / PreExposure * render::PostBloomLuminanceWeights[channel];
+                }
+
+                amount = Saturate((luminance * exposure - plan.thresholdValue) *
+                                  render::PostBloomThresholdSlope);
+            }
+
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                target.At(x, y, channel) = color[channel] * amount;
+            }
+        }
+    }
+
+    QuantizeHalf(target);
+}
+
+// mirror 주소 bilinear 표본이다(PostCommon.rsh PostSampleMirror — 51.4.3절 PP1c1).
+double SampleMirror(const Image& image, double u, double v, uint32 channel) noexcept {
+    const double px = u * image.width - 0.5;
+    const double py = v * image.height - 0.5;
+    const double bx = math::Floor(px);
+    const double by = math::Floor(py);
+    const double fx = px - bx;
+    const double fy = py - by;
+    const int32 x0 = render::MirrorTexelIndex(static_cast<int32>(bx), image.width);
+    const int32 x1 = render::MirrorTexelIndex(static_cast<int32>(bx) + 1, image.width);
+    const int32 y0 = render::MirrorTexelIndex(static_cast<int32>(by), image.height);
+    const int32 y1 = render::MirrorTexelIndex(static_cast<int32>(by) + 1, image.height);
+    const double top = math::Lerp(image.At(x0, y0, channel), image.At(x1, y0, channel), fx);
+    const double bottom = math::Lerp(image.At(x0, y1, channel), image.At(x1, y1, channel), fx);
+    return math::Lerp(top, bottom, fy);
+}
+
 // blur 한 축(가로는 offset ÷ 단 폭, 세로는 ÷ 단 높이)이다. 세로는 tint를 곱하고 앞 단을 더한다.
+// mirror면 표본을 mirror 주소로 한다(지역 노출 blurred 휘도).
 void BlurAxis(const Image& filter, const render::BloomKernel& kernel, bool horizontal,
-              IntVec2 stageSize, const float* tint, const Image* additive, Image& target) noexcept {
+              IntVec2 stageSize, const float* tint, const Image* additive, Image& target,
+              bool mirror = false) noexcept {
     for (int32 y = 0; y < target.height; ++y) {
         for (int32 x = 0; x < target.width; ++x) {
             const double u = (x + 0.5) / target.width;
@@ -358,9 +692,17 @@ void BlurAxis(const Image& filter, const render::BloomKernel& kernel, bool horiz
             for (uint32 channel = 0; channel < 3; ++channel) {
                 double sum = 0.0;
                 for (uint32 sample = 0; sample < kernel.count; ++sample) {
+                    // 가중 0인 끝 표본은 offset이 0 ÷ 0(NaN — UE Compute1DGaussianFilterKernel과
+                    // 같다)이고 GPU에서는 기여가 0이다(작은 단 반경, batch543 1/4·1/8).
+                    if (kernel.weights[sample] == 0.0) {
+                        continue;
+                    }
+
                     const double su = horizontal ? u + kernel.offsets[sample] / stageSize.x : u;
                     const double sv = horizontal ? v : v + kernel.offsets[sample] / stageSize.y;
-                    sum += SampleBorder(filter, su, sv, channel) * kernel.weights[sample];
+                    const double sampled = mirror ? SampleMirror(filter, su, sv, channel)
+                                                  : SampleBorder(filter, su, sv, channel);
+                    sum += sampled * kernel.weights[sample];
                 }
 
                 if (tint != nullptr) {
@@ -380,28 +722,26 @@ void BlurAxis(const Image& filter, const render::BloomKernel& kernel, bool horiz
 }
 
 // CPU bloom(29.7절)이다. 결과는 1단 크기 영상이고 bloom이 없으면 거짓이다.
+// localExposure가 있으면 setup에 지역 노출을 곱한다(threshold가 없어도 setup을 건다 — PP1c2).
+// 처리 해상도·축소 품질(51.4.6절 PP1f3)은 processing이다: 단 0은 처리 해상도 장면 색, 단 1부터는
+// 사슬 품질 갈래다.
 bool ReferenceBloom(const SceneDesc& scene, double scale, const render::PostSettings& settings,
-                    double exposure, Allocator& allocator, Image& out) noexcept {
+                    double exposure, Allocator& allocator, Image& out,
+                    const LocalExposureReference* localExposure = nullptr,
+                    const Processing& processing = {}) noexcept {
     render::BloomPlan plan;
     if (!render::PlanBloom(IntVec2(scene.viewMinX, scene.viewMinY),
-                           IntVec2(scene.viewWidth, scene.viewHeight), settings, plan)) {
+                           IntVec2(scene.viewWidth, scene.viewHeight), settings, plan,
+                           processing.Exponent())) {
         return false;
     }
 
-    Image sceneImage(allocator);
-    if (!sceneImage.Reset(static_cast<int32>(scene.width), static_cast<int32>(scene.height))) {
+    Image levels[3] = {Image(allocator), Image(allocator), Image(allocator)};
+    if (!BuildLowResImages(scene, scale, processing, allocator, levels)) {
         return false;
     }
 
-    for (int32 y = 0; y < sceneImage.height; ++y) {
-        for (int32 x = 0; x < sceneImage.width; ++x) {
-            const double texel = SceneTexel(scene, x, y, scale);
-            for (uint32 channel = 0; channel < 3; ++channel) {
-                sceneImage.At(x, y, channel) = texel;
-            }
-        }
-    }
-
+    const bool chainHigh = processing.chainQuality == render::BloomDownsampleMode::High;
     Image chain[render::PostBloomStageCount] = {Image(allocator), Image(allocator),
                                                 Image(allocator), Image(allocator),
                                                 Image(allocator), Image(allocator)};
@@ -412,12 +752,21 @@ bool ReferenceBloom(const SceneDesc& scene, double scale, const render::PostSett
         }
 
         if (stage == 0) {
-            DownsampleStage(sceneImage, scene.viewMinX, scene.viewMinY, scene.viewWidth,
-                            scene.viewHeight, true, plan, exposure, chain[0]);
+            if (!chain[0].CopyFrom(levels[processing.Exponent() - 1])) {
+                return false;
+            }
+
+            if (plan.threshold || localExposure != nullptr) {
+                Image half(allocator);
+                if (!half.CopyFrom(chain[0])) {
+                    return false;
+                }
+
+                SetupStage(half, plan, exposure, localExposure, chain[0]);
+            }
         } else {
             const Image& input = chain[stage - 1];
-            DownsampleStage(input, 0, 0, input.width, input.height, false, plan, exposure,
-                            chain[stage]);
+            DownsampleStageMode(input, 0, 0, input.width, input.height, chainHigh, chain[stage]);
         }
     }
 
@@ -540,9 +889,13 @@ void SampleLut(const ReferenceLut& lut, const double (&uvw)[3], double (&out)[3]
 }
 
 // 출력 픽셀 하나의 기대 8 bit 값이다(view 사각형 밖은 clear 검정). bloom은 null이면 없다.
+// localExposure가 있으면 sharpen 전 장면 색으로 지역 노출 LE를 정해 장면 항과 sharpen HDR 가장자리
+// 배율에 곱한다(51.4.3절 PP1c2 — bloom에는 곱하지 않는다).
 void ExpectedDisplay(const ReferenceLut& lut, const SceneDesc& scene, int32 x, int32 y,
                      double scale, double exposure, const render::PostSettings& settings,
-                     const Image* bloom, int (&out)[3]) noexcept {
+                     const Image* bloom, int (&out)[3],
+                     const LocalExposureReference* localExposure = nullptr,
+                     bool sharpenEdgeLocalExposure = true) noexcept {
     const int32 localX = x - scene.viewMinX;
     const int32 localY = y - scene.viewMinY;
     if (localX < 0 || localY < 0 || localX >= scene.viewWidth || localY >= scene.viewHeight) {
@@ -565,14 +918,22 @@ void ExpectedDisplay(const ReferenceLut& lut, const SceneDesc& scene, int32 x, i
                                ? math::Min(static_cast<double>(settings.sharpen),
                                            static_cast<double>(render::PostSettings::MaxSharpen))
                                : 0.0;
-    const double texel = sharpen > 0.0
-                             ? SharpenedTexel(scene, x, y, scale, sharpen, exposure / PreExposure)
-                             : SceneTexel(scene, x, y, scale);
+    double localFactor = 1.0;
+    if (localExposure != nullptr) {
+        const double gray = SceneTexel(scene, x, y, scale) / PreExposure;
+        const double color[3] = {gray, gray, gray};
+        localFactor = localExposure->At(color, exposure, u, v);
+    }
+
+    const double edgeFactor = sharpenEdgeLocalExposure ? localFactor : 1.0;
+    const double texel = sharpen > 0.0 ? SharpenedTexel(scene, x, y, scale, sharpen,
+                                                        exposure / PreExposure * edgeFactor)
+                                       : SceneTexel(scene, x, y, scale);
     double uvw[3];
     for (uint32 channel = 0; channel < 3; ++channel) {
         const double bloomValue = bloom != nullptr ? SampleClamped(*bloom, u, v, channel) : 0.0;
         const double linear =
-            math::Max(texel + bloomValue, 0.0) / PreExposure * exposure * vignette;
+            math::Max(texel * localFactor + bloomValue, 0.0) / PreExposure * exposure * vignette;
         uvw[channel] = LinToLog(linear + LogToLin(0.0)) * ((size - 1.0) / size) + 0.5 / size;
     }
 
@@ -584,15 +945,64 @@ void ExpectedDisplay(const ReferenceLut& lut, const SceneDesc& scene, int32 x, i
 }
 
 struct FrameResult {
-    explicit FrameResult(Allocator& allocator) noexcept : display(allocator), bloom(allocator) {
+    explicit FrameResult(Allocator& allocator) noexcept
+        : display(allocator), bloom(allocator),
+          sceneChain{Image(allocator), Image(allocator), Image(allocator),
+                     Image(allocator), Image(allocator), Image(allocator)},
+          lastAlpha(allocator), grid(allocator), blurred(allocator), fusionExposures(allocator),
+          fusionWeights(allocator), fusion(allocator), visualizeInput(allocator),
+          visualizeTiles{Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+                         Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)},
+          visualizeOverview(allocator), hdrInput(allocator), hdrPixels(allocator),
+          hdrLdr(allocator), lowRes{Image(allocator), Image(allocator), Image(allocator)} {
     }
 
     bool ok = false;
     float exposure[4] = {};
     double histogram[render::PostHistogramBucketCount] = {};
+    // histogram 행 수(수동·Basic 노출은 0 — 빈 histogram)다.
+    uint32 histogramRows = 0;
     Array<uint8> display;
     // GPU bloom(1단 크기 RGB, 없으면 크기 0)이다.
     Image bloom;
+    // GPU 장면 축소 사슬(단 0 = half-res 장면 색 — 51.4.2절 PP1b1, 사슬이 없으면 단 0만, 그것도
+    // 없으면 크기 0)이다.
+    Image sceneChain[render::PostSceneChainStageCount];
+    // 사슬 마지막 단의 알파(행 우선 — Basic 노출이면 log 휘도 위치, 51.4.2절 PP1b2)다.
+    Array<double> lastAlpha;
+    // 평균 지역 노출 텍스처 x(51.4.3절 PP1c1)다.
+    float averageLocalExposure = 0.0f;
+    // 지역 노출 grid(RGBA32Float 타일 x × 타일 y × 32 — 없으면 비고 타일 (0, 0))다.
+    Array<float> grid;
+    IntVec2 gridTiles;
+    // blurred log 휘도(x 채널 — 없으면 크기 0)다.
+    Image blurred;
+    // 노출 readback 판 값(요청한 프레임만 — boardRead)이다.
+    render::ExposureReadbackValues board;
+    bool boardRead = false;
+    // exposure fusion 단 0 노출 셋·정규화 가중(rgb)과 결과(x), 단 수다(51.4.4절 PP1d — Fusion이
+    // 아니면 크기 0·0).
+    Image fusionExposures;
+    Image fusionWeights;
+    Image fusion;
+    uint32 fusionLevels = 0;
+    // 지역 노출 가시화(51.4.5절 PP1e2 — Rig::visualize일 때만): 가시화 입력 LDR(FXAA가 있으면 FXAA
+    // 중간, render 크기 RGBA8), Overview 칸(칸 텍스처 크기)·칸 수·칸을 섞은 중간(render 크기)이다.
+    Array<uint8> visualizeInput;
+    Array<uint8> visualizeTiles[render::LocalExposureOverviewMaxTiles];
+    uint32 visualizeTileCount = 0;
+    Array<uint8> visualizeOverview;
+    // HDR 가시화(51.4.5절 PP1e3 — Rig::visualizeHdr일 때만): PS 입력 LDR(FXAA가 있으면 FXAA 중간),
+    // PS 출력 중간, 단 출력 LDR 중간(뒤에 지역 노출 가시화가 있을 때), 축소 histogram이다.
+    Array<uint8> hdrInput;
+    Array<uint8> hdrPixels;
+    Array<uint8> hdrLdr;
+    float hdrHistogram[render::PostHistogramBucketCount] = {};
+    bool hdrHistogramRead = false;
+    // 처리 해상도·축소 품질(RunFrame이 Rig 값을 옮긴다)과 GPU half·quarter·eighth 장면 색(있으면 —
+    // 51.4.6절 PP1f3)이다. sceneChain[0]은 처리 해상도 장면 색이다.
+    Processing processing;
+    Image lowRes[3];
 };
 
 struct Rig {
@@ -611,6 +1021,24 @@ struct Rig {
     Array<render::RenderHandle> removals;
     render::RenderHandle previousExposure;
     uint64 frame = 0;
+    // exposure fusion 단 수·목표 휘도 입력이다(51.4.4절 PP1d — 렌더러 CVar 자리).
+    int32 fusionLevels = render::DefaultExposureFusionLevels;
+    float fusionTarget = render::DefaultExposureFusionTargetLuminance;
+    // 지역 노출 가시화 입력이다(51.4.5절 PP1e2 — 렌더러 show flag·CVar 자리).
+    bool visualize = false;
+    int32 visualizeMode = 0;
+    // HDR 가시화 입력이다(51.4.5절 PP1e3 — show flag·CVar 둘·illuminance 계 자리)와 알파 반전이다.
+    bool visualizeHdr = false;
+    int32 hdrDebugType = 0;
+    float hdrLuminanceScale = 1.0f;
+    bool illuminanceMeter = false;
+    bool alphaInvert = false;
+    // view 노출 선택이다(51.4.6절 PP1f1 — 렌더러에서는 MakeRenderView가 CVar·ViewDesc로 채운다).
+    render::EyeAdaptationOptions eyeAdaptation;
+    // gamma만 사슬(UE 최소 후처리 — 렌더러 PostProcessing 끔 자리)이다.
+    bool gammaOnly = false;
+    // 처리 해상도·축소 품질(51.4.6절 PP1f3 — 렌더러 CVar 자리)이다.
+    Processing processing;
 
     void Retire(render::RenderHandle handle) noexcept {
         if (handle.IsNull()) {
@@ -636,12 +1064,15 @@ render::RenderHandle CreateScene(Rig& rig, const SceneDesc& scene, double scale,
 
     for (uint32 y = 0; y < scene.height; ++y) {
         for (uint32 x = 0; x < scene.width; ++x) {
-            const float value = static_cast<float>(
+            const double value =
                 SceneValue(scene, static_cast<int32>(x), static_cast<int32>(y), scale) *
-                PreExposure);
-            const uint16 half = platform::PlatformMath::FloatToHalf(value);
+                PreExposure;
             const usize base = (static_cast<usize>(y) * scene.width + x) * 4;
-            texels[base] = texels[base + 1] = texels[base + 2] = half;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                texels[base + channel] = platform::PlatformMath::FloatToHalf(
+                    static_cast<float>(value * scene.tint[channel]));
+            }
+
             const int32 local = static_cast<int32>(x) - scene.viewMinX;
             const bool covered = alphaMask && local >= 0 && local < scene.viewWidth / 2 &&
                                  static_cast<int32>(y) >= scene.viewMinY &&
@@ -670,11 +1101,75 @@ render::RenderHandle CreateScene(Rig& rig, const SceneDesc& scene, double scale,
     return handle.Value();
 }
 
-bool ReadBloom(Rig& rig, render::RenderHandle handle, IntVec2 size, Image& out) noexcept {
+// 시험 미터링 mask 텍스처(RGBA16Float TestMaskWidth × TestMaskHeight, x = TestMaskValues)다.
+render::RenderHandle CreateMeterMask(Rig& rig) noexcept {
+    uint16 texels[TestMaskWidth * TestMaskHeight * 4] = {};
+    for (int32 index = 0; index < TestMaskWidth * TestMaskHeight; ++index) {
+        texels[index * 4] =
+            platform::PlatformMath::FloatToHalf(static_cast<float>(TestMaskValues[index]));
+        texels[index * 4 + 3] = platform::PlatformMath::FloatToHalf(1.0f);
+    }
+
+    graphics::TextureDesc desc;
+    desc.width = TestMaskWidth;
+    desc.height = TestMaskHeight;
+    desc.format = graphics::PixelFormat::RGBA16Float;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto handle = rig.handles.Reserve(render::RenderResourceKind::Texture);
+    auto created = rig.device.CreateTexture(
+        desc, Span<const uint8>(reinterpret_cast<const uint8*>(texels), sizeof(texels)));
+    if (!handle || !created || !rig.handles.BindTexture(handle.Value(), created.Value())) {
+        if (created) {
+            rig.device.Retire(created.Value());
+        }
+
+        return render::RenderHandle{};
+    }
+
+    return handle.Value();
+}
+
+render::ExposureMeterMask TestMeterMask() noexcept {
+    render::ExposureMeterMask mask;
+    mask.values = Span<const double>(TestMaskValues, TestMaskWidth * TestMaskHeight);
+    mask.width = TestMaskWidth;
+    mask.height = TestMaskHeight;
+    return mask;
+}
+
+render::PostCurve TestBiasCurve() noexcept {
+    render::PostCurve curve;
+    curve.present = true;
+    curve.keyCount = 2;
+    curve.keys[0].time = TestCurveMinEv;
+    curve.keys[0].value = 0.0f;
+    curve.keys[1].time = TestCurveMaxEv;
+    curve.keys[1].value = TestCurveMaxBias;
+    return curve;
+}
+
+// 설정 커브의 CPU LUT 보정 배율이다(LUT를 쓰지 않으면 1 — 흰 LUT, 51.4.6절 PP1f2).
+double CurveFactor(const render::PostSettings& settings, double average,
+                   const render::EyeAdaptationParameters& parameters) noexcept {
+    if (!parameters.curveLut) {
+        return 1.0;
+    }
+
+    uint16 lut[render::ExposureCurveLutMaxSamples];
+    const Span<uint16> samples(lut, parameters.curveLutSamples);
+    (void)render::BakeExposureCurveLut(settings.autoExposureBiasCurve, parameters.curveLutMinX,
+                                       parameters.curveLutMaxX, samples);
+    return render::ExposureCurveFactor(Span<const uint16>(lut, parameters.curveLutSamples), average,
+                                       parameters);
+}
+
+bool ReadBloom(Rig& rig, render::RenderHandle handle, IntVec2 size, Image& out,
+               Array<double>* alpha = nullptr) noexcept {
     Array<uint16> halves(rig.allocator);
     auto texture = rig.handles.Texture(handle);
     const usize texels = static_cast<usize>(size.x) * static_cast<usize>(size.y);
     if (!texture || !halves.TryResize(texels * 4) || !out.Reset(size.x, size.y) ||
+        (alpha != nullptr && !alpha->TryResize(texels)) ||
         !rig.device
              .ReadTexture(texture.Value(), 0, 0,
                           Span<uint8>(reinterpret_cast<uint8*>(halves.Data()),
@@ -688,14 +1183,25 @@ bool ReadBloom(Rig& rig, render::RenderHandle handle, IntVec2 size, Image& out) 
             out.values[index * 3 + channel] = static_cast<double>(
                 platform::PlatformMath::HalfToFloat(halves[index * 4 + channel]));
         }
+
+        if (alpha != nullptr) {
+            (*alpha)[index] =
+                static_cast<double>(platform::PlatformMath::HalfToFloat(halves[index * 4 + 3]));
+        }
     }
 
     return true;
 }
 
+bool ReadRgba8(Rig& rig, render::RenderHandle handle, IntVec2 size, Array<uint8>& out) noexcept;
+
 // 사슬 한 프레임: 노출·histogram·bloom·표시 색을 readback한다. 새 노출은 다음 프레임 이력이다.
+// lastAverageSceneLuminance는 지역 노출 대비 커브의 평균 장면 휘도, exposureReadback이면 readback
+// 판도 만들어 읽는다(51.4.3절 PP1c1).
 void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::PostSettings& settings,
-              float deltaTime, bool cut, FrameResult& result) noexcept {
+              float deltaTime, bool cut, FrameResult& result, bool masked = false,
+              float lastAverageSceneLuminance = 0.0f, bool exposureReadback = false,
+              bool applyLocalBloom = true) noexcept {
     result.ok = false;
     const render::RenderHandle sceneHandle = CreateScene(rig, scene, scale);
     if (sceneHandle.IsNull()) {
@@ -703,12 +1209,37 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         return;
     }
 
+    // 미터링 mask(51.4.2절 PP1b3)는 RendererGpu처럼 장치 텍스처를 import한다.
+    const render::RenderHandle maskHandle = masked ? CreateMeterMask(rig) : render::RenderHandle{};
+    if (masked && maskHandle.IsNull()) {
+        Check(false, "the meter mask texture is created");
+        rig.Retire(sceneHandle);
+        return;
+    }
+
     render::RenderHandle exposureHandle;
     render::RenderHandle histogramHandle;
     render::RenderHandle bloomHandle;
     render::RenderHandle displayHandle;
+    render::RenderHandle chainHandles[render::PostSceneChainStageCount] = {};
+    // half·quarter·eighth 장면 색이다(단 0은 처리 해상도 칸을 읽는다 — 51.4.6절 PP1f3).
+    render::RenderHandle lowResHandles[3] = {};
+    result.processing = rig.processing;
+    const uint32 processingExponent = rig.processing.Exponent();
+    render::RenderHandle averageLocalHandle;
+    render::RenderHandle gridHandle;
+    render::RenderHandle blurredHandle;
+    render::RenderHandle boardHandle;
+    render::RenderHandle fusionHandles[3] = {};
+    render::RenderHandle visualizeInputHandle;
+    render::RenderHandle visualizeOverviewHandle;
+    render::RenderHandle visualizeTileHandles[render::LocalExposureOverviewMaxTiles] = {};
+    // HDR 가시화 입력 LDR, PS 출력, 단 출력 LDR, 축소 histogram이다.
+    render::RenderHandle hdrHandles[4] = {};
+    IntVec2 chainSizes[render::PostSceneChainStageCount] = {};
     uint32 rows = 0;
     IntVec2 bloomSize;
+    IntVec2 blurredSize;
     {
         auto cleared = rig.arena.Reset();
         (void)cleared;
@@ -737,6 +1268,23 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         inputs.preExposure = PreExposure;
         inputs.deltaTime = deltaTime;
         inputs.forceTarget = cut;
+        inputs.lastAverageSceneLuminance = lastAverageSceneLuminance;
+        inputs.exposureReadback = exposureReadback;
+        inputs.applyLocalExposureToBloom = applyLocalBloom;
+        inputs.exposureFusionLevels = rig.fusionLevels;
+        inputs.exposureFusionTargetLuminance = rig.fusionTarget;
+        inputs.visualizeLocalExposure = rig.visualize;
+        inputs.localExposureVisualizationMode = rig.visualizeMode;
+        inputs.visualizeHdr = rig.visualizeHdr;
+        inputs.eyeAdaptationVisualizeDebugType = rig.hdrDebugType;
+        inputs.visualizeLuminanceScale = rig.hdrLuminanceScale;
+        inputs.illuminanceMeter = rig.illuminanceMeter;
+        inputs.alphaInvert = rig.alphaInvert;
+        inputs.gammaOnly = rig.gammaOnly;
+        inputs.eyeAdaptation = rig.eyeAdaptation;
+        inputs.processingResolution = rig.processing.resolution;
+        inputs.downsampleQuality = rig.processing.quality;
+        inputs.downsampleChainQuality = rig.processing.chainQuality;
         inputs.outputTexture = output ? output.Value() : render::GraphTexture{};
         inputs.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
         if (!rig.previousExposure.IsNull()) {
@@ -744,15 +1292,25 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
             inputs.previousExposure = previous ? previous.Value() : render::GraphTexture{};
         }
 
+        if (masked) {
+            auto mask = graph.ImportTexture(maskHandle, "PostTestMeterMask");
+            Check(mask.IsOk(), "the meter mask imports");
+            inputs.meterMask = mask ? mask.Value() : render::GraphTexture{};
+        }
+
         auto chain = render::AddPostChainPasses(graph, rig.cache, rig.post, inputs);
         Check(chain.IsOk(), "the post chain passes are added");
         if (!chain) {
             rig.Retire(sceneHandle);
+            rig.Retire(maskHandle);
             return;
         }
 
         rows = chain.Value().histogramRows;
+        result.histogramRows = rows;
         bloomSize = chain.Value().bloomSize;
+        result.gridTiles = chain.Value().localExposureGridTiles;
+        blurredSize = chain.Value().blurredLogLuminanceSize;
         auto exposure =
             graph.ExportTexture(chain.Value().exposure, graphics::ResourceAccess::SrvCompute);
         auto histogram =
@@ -764,6 +1322,128 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
                 graph.ExportTexture(chain.Value().bloom, graphics::ResourceAccess::SrvCompute);
             exported = exported && bloom;
             bloomHandle = bloom ? bloom.Value() : render::RenderHandle{};
+        }
+
+        // 지역 노출(51.4.3절 PP1c1): 평균 지역 노출은 늘, grid·blurred·readback 판은 있으면.
+        auto averageLocal = graph.ExportTexture(chain.Value().averageLocalExposure,
+                                                graphics::ResourceAccess::SrvCompute);
+        exported = exported && averageLocal;
+        averageLocalHandle = averageLocal ? averageLocal.Value() : render::RenderHandle{};
+        const render::GraphTexture optional[] = {chain.Value().localExposureGrid,
+                                                 chain.Value().blurredLogLuminance,
+                                                 chain.Value().exposureReadback};
+        render::RenderHandle* optionalHandles[] = {&gridHandle, &blurredHandle, &boardHandle};
+        for (usize index = 0; index < 3; ++index) {
+            if (optional[index].IsNull()) {
+                continue;
+            }
+
+            auto handle =
+                graph.ExportTexture(optional[index], graphics::ResourceAccess::SrvCompute);
+            exported = exported && handle;
+            *optionalHandles[index] = handle ? handle.Value() : render::RenderHandle{};
+        }
+
+        // exposure fusion(51.4.4절 PP1d): 단 0 노출·가중과 결과다(Fusion일 때만).
+        result.fusionLevels = chain.Value().exposureFusionLevels;
+        const render::GraphTexture fusionTextures[] = {chain.Value().exposureFusionExposures,
+                                                       chain.Value().exposureFusionWeights,
+                                                       chain.Value().exposureFusion};
+        for (usize index = 0; index < 3; ++index) {
+            if (fusionTextures[index].IsNull()) {
+                continue;
+            }
+
+            auto handle =
+                graph.ExportTexture(fusionTextures[index], graphics::ResourceAccess::SrvCompute);
+            exported = exported && handle;
+            fusionHandles[index] = handle ? handle.Value() : render::RenderHandle{};
+        }
+
+        // 지역 노출 가시화(51.4.5절 PP1e2): 가시화 입력 LDR·Overview 칸·중간이다.
+        result.visualizeTileCount = 0;
+        if (rig.visualize) {
+            const render::GraphTexture visualizeTextures[] = {
+                !chain.Value().visualizeHdrLdr.IsNull() ? chain.Value().visualizeHdrLdr
+                : chain.Value().fxaaLdr.IsNull()        ? chain.Value().tonemapLdr
+                                                        : chain.Value().fxaaLdr,
+                chain.Value().visualizeOverview};
+            render::RenderHandle* visualizeHandles[] = {&visualizeInputHandle,
+                                                        &visualizeOverviewHandle};
+            for (usize index = 0; index < 2; ++index) {
+                if (visualizeTextures[index].IsNull()) {
+                    continue;
+                }
+
+                auto handle = graph.ExportTexture(visualizeTextures[index]);
+                exported = exported && handle;
+                *visualizeHandles[index] = handle ? handle.Value() : render::RenderHandle{};
+            }
+
+            result.visualizeTileCount = chain.Value().visualizeTileCount;
+            for (uint32 index = 0; index < result.visualizeTileCount; ++index) {
+                auto handle = graph.ExportTexture(chain.Value().visualizeTiles[index]);
+                exported = exported && handle;
+                visualizeTileHandles[index] = handle ? handle.Value() : render::RenderHandle{};
+            }
+        }
+
+        // HDR 가시화(51.4.5절 PP1e3): PS 입력 LDR·PS 출력·단 출력 LDR·축소 histogram이다.
+        if (rig.visualizeHdr) {
+            const render::GraphTexture hdrTextures[] = {
+                chain.Value().fxaaLdr.IsNull() ? chain.Value().tonemapLdr : chain.Value().fxaaLdr,
+                chain.Value().visualizeHdrPixels, chain.Value().visualizeHdrLdr,
+                chain.Value().visualizeHdrHistogram};
+            for (usize index = 0; index < 4; ++index) {
+                // 지역 노출 가시화가 같이 켜지면 단 출력 LDR은 그 입력으로 이미 export했다(한
+                // 텍스처는 한 번만 export한다) — 그 handle을 읽는다.
+                if (hdrTextures[index].IsNull() ||
+                    (index == 2 && rig.visualize && !visualizeInputHandle.IsNull())) {
+                    continue;
+                }
+
+                auto handle = index == 3 ? graph.ExportTexture(hdrTextures[index],
+                                                               graphics::ResourceAccess::SrvCompute)
+                                         : graph.ExportTexture(hdrTextures[index]);
+                exported = exported && handle;
+                hdrHandles[index] = handle ? handle.Value() : render::RenderHandle{};
+            }
+        }
+
+        // half·quarter·eighth 장면 색(51.4.6절 PP1f3 — 있으면)이다. 처리 해상도 칸이 장면 사슬 단
+        // 0이다(사슬이 없어도 있으면 읽는다).
+        Check(chain.Value().processingSceneColor.IsNull() ||
+                  (chain.Value().processingSize ==
+                   render::PostDownscaledSize(IntVec2(scene.viewMinX, scene.viewMinY),
+                                              IntVec2(scene.viewWidth, scene.viewHeight),
+                                              processingExponent)),
+              "the post chain reports the processing resolution size");
+        const render::GraphTexture lowResTextures[3] = {chain.Value().halfResSceneColor,
+                                                        chain.Value().quarterResSceneColor,
+                                                        chain.Value().eighthResSceneColor};
+        for (uint32 index = 0; index < 3; ++index) {
+            if (lowResTextures[index].IsNull()) {
+                continue;
+            }
+
+            auto handle =
+                graph.ExportTexture(lowResTextures[index], graphics::ResourceAccess::SrvCompute);
+            exported = exported && handle;
+            lowResHandles[index] = handle ? handle.Value() : render::RenderHandle{};
+        }
+
+        render::PostSceneChainSizes(IntVec2(scene.viewMinX, scene.viewMinY),
+                                    IntVec2(scene.viewWidth, scene.viewHeight), chainSizes,
+                                    processingExponent);
+        for (uint32 stage = 1; stage < render::PostSceneChainStageCount; ++stage) {
+            const render::GraphTexture texture = chain.Value().sceneChain[stage];
+            if (texture.IsNull()) {
+                continue;
+            }
+
+            auto stageHandle = graph.ExportTexture(texture, graphics::ResourceAccess::SrvCompute);
+            exported = exported && stageHandle;
+            chainHandles[stage] = stageHandle ? stageHandle.Value() : render::RenderHandle{};
         }
 
         auto executed =
@@ -816,10 +1496,90 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         }
     }
 
+    result.averageLocalExposure = 0.0f;
+    if (result.ok) {
+        auto texture = rig.handles.Texture(averageLocalHandle);
+        float texel[4] = {};
+        result.ok =
+            texture && rig.device
+                           .ReadTexture(texture.Value(), 0, 0,
+                                        Span<uint8>(reinterpret_cast<uint8*>(texel), sizeof(texel)))
+                           .IsOk();
+        result.averageLocalExposure = texel[0];
+        Check(result.ok, "the average local exposure texture reads back");
+    }
+
+    (void)result.grid.TryResize(0);
+    if (result.ok && !gridHandle.IsNull()) {
+        auto texture = rig.handles.Texture(gridHandle);
+        const usize floats = static_cast<usize>(result.gridTiles.x) *
+                             static_cast<usize>(result.gridTiles.y) *
+                             render::LocalExposureGridDepth * 4;
+        result.ok = texture && result.grid.TryResize(floats) &&
+                    rig.device
+                        .ReadTexture(texture.Value(), 0, 0,
+                                     Span<uint8>(reinterpret_cast<uint8*>(result.grid.Data()),
+                                                 floats * sizeof(float)))
+                        .IsOk();
+        Check(result.ok, "the local exposure grid reads back");
+    } else {
+        result.gridTiles = IntVec2(0, 0);
+    }
+
+    (void)result.blurred.Reset(0, 0);
+    if (result.ok && !blurredHandle.IsNull()) {
+        result.ok = ReadBloom(rig, blurredHandle, blurredSize, result.blurred);
+        Check(result.ok, "the blurred log luminance reads back");
+    }
+
+    result.boardRead = false;
+    if (result.ok && !boardHandle.IsNull()) {
+        auto texture = rig.handles.Texture(boardHandle);
+        uint8 bytes[render::ExposureReadbackBytes] = {};
+        result.boardRead =
+            texture &&
+            rig.device.ReadTexture(texture.Value(), 0, 0, Span<uint8>(bytes, sizeof(bytes))).IsOk();
+        result.board = render::DecodeExposureReadback(Span<const uint8>(bytes, sizeof(bytes)));
+        Check(result.boardRead, "the exposure readback board reads back");
+    }
+
+    Image* fusionImages[3] = {&result.fusionExposures, &result.fusionWeights, &result.fusion};
+    for (usize index = 0; index < 3; ++index) {
+        (void)fusionImages[index]->Reset(0, 0);
+        if (result.ok && !fusionHandles[index].IsNull()) {
+            result.ok = ReadBloom(rig, fusionHandles[index],
+                                  IntVec2(scene.viewWidth, scene.viewHeight), *fusionImages[index]);
+            Check(result.ok, "the exposure fusion textures read back");
+        }
+    }
+
     (void)result.bloom.Reset(0, 0);
     if (result.ok && !bloomHandle.IsNull()) {
         result.ok = ReadBloom(rig, bloomHandle, bloomSize, result.bloom);
         Check(result.ok, "the bloom texture reads back");
+    }
+
+    for (uint32 index = 0; index < 3; ++index) {
+        (void)result.lowRes[index].Reset(0, 0);
+        if (result.ok && !lowResHandles[index].IsNull()) {
+            const IntVec2 size =
+                render::PostDownscaledSize(IntVec2(scene.viewMinX, scene.viewMinY),
+                                           IntVec2(scene.viewWidth, scene.viewHeight), index + 1);
+            result.ok = ReadBloom(rig, lowResHandles[index], size, result.lowRes[index]);
+            Check(result.ok, "the half, quarter and eighth resolution scene colors read back");
+        }
+    }
+
+    chainHandles[0] = lowResHandles[processingExponent - 1];
+    (void)result.lastAlpha.TryResize(0);
+    for (uint32 stage = 0; stage < render::PostSceneChainStageCount; ++stage) {
+        (void)result.sceneChain[stage].Reset(0, 0);
+        if (result.ok && !chainHandles[stage].IsNull()) {
+            const bool last = stage + 1 == render::PostSceneChainStageCount;
+            result.ok = ReadBloom(rig, chainHandles[stage], chainSizes[stage],
+                                  result.sceneChain[stage], last ? &result.lastAlpha : nullptr);
+            Check(result.ok, "the scene downsample chain reads back");
+        }
     }
 
     if (result.ok) {
@@ -833,12 +1593,140 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         Check(result.ok, "the display color reads back");
     }
 
+    const IntVec2 visualizeRender(scene.viewWidth, scene.viewHeight);
+    (void)result.visualizeInput.TryResize(0);
+    (void)result.visualizeOverview.TryResize(0);
+    if (result.ok && !visualizeInputHandle.IsNull()) {
+        result.ok = ReadRgba8(rig, visualizeInputHandle, visualizeRender, result.visualizeInput);
+        Check(result.ok, "the visualization input LDR reads back");
+    }
+
+    if (result.ok && !visualizeOverviewHandle.IsNull()) {
+        result.ok =
+            ReadRgba8(rig, visualizeOverviewHandle, visualizeRender, result.visualizeOverview);
+        Check(result.ok, "the visualization overview reads back");
+    }
+
+    for (uint32 index = 0; index < render::LocalExposureOverviewMaxTiles; ++index) {
+        (void)result.visualizeTiles[index].TryResize(0);
+        if (result.ok && !visualizeTileHandles[index].IsNull()) {
+            result.ok = ReadRgba8(rig, visualizeTileHandles[index],
+                                  render::LocalExposureOverviewTileTextureSize(visualizeRender),
+                                  result.visualizeTiles[index]);
+            Check(result.ok, "the visualization overview tiles read back");
+        }
+    }
+
+    Array<uint8>* hdrImages[] = {&result.hdrInput, &result.hdrPixels, &result.hdrLdr};
+    for (usize index = 0; index < 3; ++index) {
+        (void)hdrImages[index]->TryResize(0);
+        const render::RenderHandle read =
+            index == 2 && hdrHandles[index].IsNull() && rig.visualizeHdr && rig.visualize
+                ? visualizeInputHandle
+                : hdrHandles[index];
+        if (result.ok && !read.IsNull()) {
+            result.ok = ReadRgba8(rig, read, visualizeRender, *hdrImages[index]);
+            Check(result.ok, "the HDR visualization LDR images read back");
+        }
+    }
+
+    result.hdrHistogramRead = false;
+    if (result.ok && !hdrHandles[3].IsNull()) {
+        auto texture = rig.handles.Texture(hdrHandles[3]);
+        result.hdrHistogramRead =
+            texture && rig.device
+                           .ReadTexture(texture.Value(), 0, 0,
+                                        Span<uint8>(reinterpret_cast<uint8*>(result.hdrHistogram),
+                                                    sizeof(result.hdrHistogram)))
+                           .IsOk();
+        result.ok = result.hdrHistogramRead;
+        Check(result.ok, "the reduced histogram reads back");
+    }
+
+    for (const render::RenderHandle handle : hdrHandles) {
+        rig.Retire(handle);
+    }
+
+    rig.Retire(visualizeInputHandle);
+    rig.Retire(visualizeOverviewHandle);
+    for (const render::RenderHandle handle : visualizeTileHandles) {
+        rig.Retire(handle);
+    }
+
     rig.Retire(sceneHandle);
+    rig.Retire(maskHandle);
     rig.Retire(histogramHandle);
     rig.Retire(bloomHandle);
+    // 단 0은 lowResHandles의 처리 해상도 칸이다(한 번만 놓는다).
+    for (uint32 stage = 1; stage < render::PostSceneChainStageCount; ++stage) {
+        rig.Retire(chainHandles[stage]);
+    }
+
+    for (const render::RenderHandle handle : lowResHandles) {
+        rig.Retire(handle);
+    }
+
     rig.Retire(displayHandle);
+    rig.Retire(averageLocalHandle);
+    rig.Retire(gridHandle);
+    rig.Retire(blurredHandle);
+    rig.Retire(boardHandle);
+    for (const render::RenderHandle handle : fusionHandles) {
+        rig.Retire(handle);
+    }
+
     rig.Retire(rig.previousExposure);
     rig.previousExposure = exposureHandle;
+}
+
+// 알 수 없는 노출 방식 값이면 AddPostChainPasses가 InvalidArgument다(51.4.2절 PP1b2 — 그래프에
+// pass를 더하기 전에 거부한다).
+void CheckUnknownExposureMethod(Rig& rig) noexcept {
+    const SceneDesc& scene = BandsScene;
+    const render::RenderHandle sceneHandle = CreateScene(rig, scene, 1.0);
+    if (sceneHandle.IsNull()) {
+        Check(false, "the synthetic scene color is created");
+        return;
+    }
+
+    {
+        auto cleared = rig.arena.Reset();
+        (void)cleared;
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &rig.device;
+        graphDesc.handles = &rig.handles;
+        graphDesc.pool = &rig.pool;
+        graphDesc.arena = &rig.arena;
+        graphDesc.frame = ++rig.frame;
+        render::RenderGraph graph(graphDesc);
+        auto sceneColor = graph.ImportTexture(sceneHandle, "PostTestScene");
+        graphics::TextureDesc outputDesc;
+        outputDesc.width = scene.width;
+        outputDesc.height = scene.height;
+        outputDesc.format = render::RendererDisplayFormat;
+        outputDesc.usage = graphics::TextureUsage::RenderTarget;
+        auto output = graph.CreateTexture(outputDesc, "PostTestDisplay");
+        render::PostSettings settings;
+        settings.antiAliasing = render::AntiAliasingMethod::None;
+        settings.exposureMethod = static_cast<render::AutoExposureMethod>(
+            static_cast<uint32>(render::LastAutoExposureMethod) + 1);
+        render::PostChainInputs inputs;
+        inputs.sceneColor = sceneColor ? sceneColor.Value() : render::GraphTexture{};
+        inputs.sceneColorExtent =
+            IntVec2(static_cast<int32>(scene.width), static_cast<int32>(scene.height));
+        inputs.viewRectMin = IntVec2(scene.viewMinX, scene.viewMinY);
+        inputs.renderSize = IntVec2(scene.viewWidth, scene.viewHeight);
+        inputs.outputRectMin = inputs.viewRectMin;
+        inputs.settings = &settings;
+        inputs.preExposure = PreExposure;
+        inputs.deltaTime = ShortFrame;
+        inputs.outputTexture = output ? output.Value() : render::GraphTexture{};
+        auto chain = render::AddPostChainPasses(graph, rig.cache, rig.post, inputs);
+        Check(!chain && chain.Error() == ErrorCode::InvalidArgument,
+              "an unknown exposure method is rejected (InvalidArgument)");
+    }
+
+    rig.Retire(sceneHandle);
 }
 
 void CheckExposure(const FrameResult& frame, const render::EyeAdaptationResult& expected,
@@ -857,14 +1745,51 @@ void CheckExposure(const FrameResult& frame, const render::EyeAdaptationResult& 
     Check(ok, what);
 }
 
+render::EyeAdaptationResult
+HistogramStep(const FrameResult& frame, const double (&reference)[render::PostHistogramBucketCount],
+              const render::EyeAdaptationParameters& parameters, double previousScale,
+              float deltaTime, bool force, const render::PostSettings* settings) noexcept;
+
 // histogram 합과 CPU 참조의 bucket 대조, 그 평균의 노출 한 걸음을 돌려준다.
+// mask가 있으면 histogram 가중에 곱하고, settings에 보정 커브가 있으면 그 배율을 곱한다(51.4.2절
+// PP1b3).
 render::EyeAdaptationResult ExpectedStep(const FrameResult& frame, const SceneDesc& scene,
                                          double scale,
                                          const render::EyeAdaptationParameters& parameters,
-                                         double previousScale, float deltaTime,
-                                         bool force) noexcept {
+                                         double previousScale, float deltaTime, bool force,
+                                         const render::ExposureMeterMask& mask = {},
+                                         const render::PostSettings* settings = nullptr) noexcept {
     double reference[render::PostHistogramBucketCount];
-    ReferenceHistogram(scene, scale, parameters, reference);
+    ReferenceHistogram(scene, scale, parameters, mask, reference);
+    return HistogramStep(frame, reference, parameters, previousScale, deltaTime, force, settings);
+}
+
+// 처리 해상도 프레임(51.4.6절 PP1f3)의 histogram 노출 한 걸음이다. histogram 입력은 GPU 처리
+// 해상도 장면 색 readback이다(그 값 = CPU는 CheckLowRes가 본다 — 축소마다 half 반올림이 장치에
+// 따라 한 ulp씩 달라 CPU 영상의 bucket 경계 몫이 10⁻⁴를 넘는다, batch543).
+render::EyeAdaptationResult
+ExpectedProcessingStep(const FrameResult& frame, const SceneDesc& scene, double scale,
+                       const render::EyeAdaptationParameters& parameters, double previousScale,
+                       float deltaTime, bool force, Allocator& allocator) noexcept {
+    (void)scene;
+    (void)scale;
+    (void)allocator;
+    double reference[render::PostHistogramBucketCount] = {};
+    const Image& processing = frame.lowRes[frame.processing.Exponent() - 1];
+    const bool built = processing.width > 0;
+    Check(built, "the GPU processing resolution scene color is read back");
+    if (built) {
+        ReferenceHistogramFromImage(processing, parameters, {}, reference);
+    }
+
+    return HistogramStep(frame, reference, parameters, previousScale, deltaTime, force, nullptr);
+}
+
+// histogram 합과 CPU 참조의 bucket 대조, 그 평균의 노출 한 걸음이다.
+render::EyeAdaptationResult
+HistogramStep(const FrameResult& frame, const double (&reference)[render::PostHistogramBucketCount],
+              const render::EyeAdaptationParameters& parameters, double previousScale,
+              float deltaTime, bool force, const render::PostSettings* settings) noexcept {
     uint32 bad = 0;
     for (uint32 bucket = 0; bucket < render::PostHistogramBucketCount; ++bucket) {
         if (math::Abs(frame.histogram[bucket] - reference[bucket]) > BucketTolerance) {
@@ -880,15 +1805,234 @@ render::EyeAdaptationResult ExpectedStep(const FrameResult& frame, const SceneDe
     Check(bad == 0, "the histogram buckets equal the CPU reference");
     const double average =
         render::HistogramAverageLuminance(Span<const double>(reference), parameters);
-    return render::EyeAdaptationStep(average, previousScale, deltaTime, force, parameters);
+    const double curve = settings != nullptr ? CurveFactor(*settings, average, parameters) : 1.0;
+    return render::EyeAdaptationStep(average, previousScale, deltaTime, force, parameters, curve);
+}
+
+// 장면 사슬 단의 허용 차(half 두 ulp 상대 + 0 근처 절대)다 — GPU는 float, CPU는 double로 같은
+// 식을 계산한 뒤 둘 다 half로 반올림한다.
+constexpr double SceneChainRelativeTolerance = 2.0 / 1024.0;
+constexpr double SceneChainAbsoluteTolerance = 1.0e-6;
+
+// GPU 처리 해상도 장면 색·장면 사슬 = CPU 축소(51.4.2절 PP1b1·51.4.6절 PP1f3 — 프레임의 처리
+// 해상도·축소 품질)다. chained면 사슬 6단이 다 있어야 하고, 아니면 사슬 단 1부터는 없어야 한다.
+void CheckSceneChain(const FrameResult& frame, const SceneDesc& scene, double scale, bool chained,
+                     Allocator& allocator, const char* what) noexcept {
+    Image levels[3] = {Image(allocator), Image(allocator), Image(allocator)};
+    Image expected(allocator);
+    Image next(allocator);
+    const uint32 exponent = frame.processing.Exponent();
+    const bool chainHigh = frame.processing.chainQuality == render::BloomDownsampleMode::High;
+    IntVec2 sizes[render::PostSceneChainStageCount];
+    render::PostSceneChainSizes(IntVec2(scene.viewMinX, scene.viewMinY),
+                                IntVec2(scene.viewWidth, scene.viewHeight), sizes, exponent);
+    const bool built = BuildLowResImages(scene, scale, frame.processing, allocator, levels) &&
+                       expected.CopyFrom(levels[exponent - 1]);
+    Check(built, "the CPU scene downsample chain is built");
+    if (!built) {
+        return;
+    }
+
+    uint32 bad = 0;
+    uint32 stages = 0;
+    for (uint32 stage = 0; stage < render::PostSceneChainStageCount; ++stage) {
+        const Image& got = frame.sceneChain[stage];
+        if (stage > 0) {
+            if (!next.Reset(sizes[stage].x, sizes[stage].y)) {
+                Check(false, "the CPU scene downsample chain is built");
+                return;
+            }
+
+            // 단 k는 GPU 단 k − 1에서 줄인다(단마다 따로 — half 반올림 차가 쌓이지 않게, batch543).
+            const Image& previous =
+                frame.sceneChain[stage - 1].width > 0 ? frame.sceneChain[stage - 1] : expected;
+            DownsampleStageMode(previous, 0, 0, previous.width, previous.height, chainHigh, next);
+            if (!expected.CopyFrom(next)) {
+                Check(false, "the CPU scene downsample chain is built");
+                return;
+            }
+        }
+
+        if (got.width == 0) {
+            continue;
+        }
+
+        ++stages;
+        if (got.width != expected.width || got.height != expected.height) {
+            printf("    %s stage %u: GPU %dx%d CPU %dx%d\n", what, stage, got.width, got.height,
+                   expected.width, expected.height);
+            ++bad;
+            continue;
+        }
+
+        for (usize index = 0; index < expected.values.Size(); ++index) {
+            const double want = expected.values[index];
+            const double diff = math::Abs(got.values[index] - want);
+            if (diff >
+                SceneChainRelativeTolerance * math::Abs(want) + SceneChainAbsoluteTolerance) {
+                if (bad == 0) {
+                    printf("    %s stage %u value %llu: GPU %.6g CPU %.6g\n", what, stage,
+                           static_cast<unsigned long long>(index), got.values[index], want);
+                }
+
+                ++bad;
+            }
+        }
+    }
+
+    const uint32 wanted = chained ? render::PostSceneChainStageCount : 1u;
+    if (stages != wanted) {
+        printf("    %s: %u stages read, %u expected\n", what, stages, wanted);
+    }
+
+    Check(bad == 0 && stages == wanted, what);
+}
+
+// GPU half·quarter·eighth 장면 색 = CPU(51.4.6절 PP1f3 — 처리 해상도 지수까지 다 있어야 하고 그
+// 아래는 없어야 한다)다.
+void CheckLowRes(const FrameResult& frame, const SceneDesc& scene, double scale,
+                 Allocator& allocator, const char* what) noexcept {
+    Image levels[3] = {Image(allocator), Image(allocator), Image(allocator)};
+    const bool built = BuildLowResImages(scene, scale, frame.processing, allocator, levels);
+    Check(built, "the CPU half, quarter and eighth resolution scene colors are built");
+    uint32 bad = 0;
+    const bool high = frame.processing.quality == render::BloomDownsampleMode::High;
+    Image fromGpu(allocator);
+    for (uint32 index = 0; built && index < 3; ++index) {
+        const Image& got = frame.lowRes[index];
+        // 1/4·1/8은 GPU 앞 단에서 줄인다(단마다 따로 — batch543, half 반올림 차가 쌓이지 않게).
+        const Image& previous = index > 0 ? frame.lowRes[index - 1] : got;
+        const bool chained = index > 0 && previous.width > 0 && levels[index].width > 0 &&
+                             fromGpu.Reset(levels[index].width, levels[index].height);
+        if (chained) {
+            DownsampleStageMode(previous, 0, 0, previous.width, previous.height, high, fromGpu);
+        }
+
+        const Image& want = chained ? fromGpu : levels[index];
+        if (got.width != want.width || got.height != want.height) {
+            printf("    %s level %u: GPU %dx%d CPU %dx%d\n", what, index + 1, got.width, got.height,
+                   want.width, want.height);
+            ++bad;
+            continue;
+        }
+
+        for (usize value = 0; value < want.values.Size(); ++value) {
+            const double expected = want.values[value];
+            if (math::Abs(got.values[value] - expected) >
+                SceneChainRelativeTolerance * math::Abs(expected) + SceneChainAbsoluteTolerance) {
+                if (bad == 0) {
+                    printf("    %s level %u value %llu: GPU %.6g CPU %.6g\n", what, index + 1,
+                           static_cast<unsigned long long>(value), got.values[value], expected);
+                }
+
+                ++bad;
+            }
+        }
+    }
+
+    Check(built && bad == 0, what);
+}
+
+// Basic 노출 알파의 허용 차(절대 — half 사슬 반올림 다섯 번, log 휘도 0.03 stop 안)다.
+constexpr double BasicAlphaTolerance = 1.0e-3;
+
+// CPU Basic 노출 알파 사슬(51.4.2절 PP1b2)이다: half-res 장면 색 → 사슬 단 1(넷 평균)에서 log 휘도
+// 알파(half)를 만들고, 단 2부터 같은 넷 평균(DownsampleStage — 세 채널에 같은 알파)으로 줄인다.
+// GPU는 단 1 색을 half로 반올림하기 전에 알파를 계산한다(차는 BasicAlphaTolerance 안). 결과는 사슬
+// 마지막 단이다. 단 0은 처리 해상도 장면 색, 단 1부터는 사슬 품질 갈래다(51.4.6절 PP1f3).
+bool ReferenceBasicAlpha(const SceneDesc& scene, double scale,
+                         const render::EyeAdaptationParameters& parameters, Allocator& allocator,
+                         Image& out, const Processing& processing = {}) noexcept {
+    Image levels[3] = {Image(allocator), Image(allocator), Image(allocator)};
+    Image stage(allocator);
+    Image next(allocator);
+    const bool chainHigh = processing.chainQuality == render::BloomDownsampleMode::High;
+    IntVec2 sizes[render::PostSceneChainStageCount];
+    render::PostSceneChainSizes(IntVec2(scene.viewMinX, scene.viewMinY),
+                                IntVec2(scene.viewWidth, scene.viewHeight), sizes,
+                                processing.Exponent());
+    if (!BuildLowResImages(scene, scale, processing, allocator, levels) ||
+        !stage.Reset(sizes[1].x, sizes[1].y)) {
+        return false;
+    }
+
+    const Image& half = levels[processing.Exponent() - 1];
+    DownsampleStageMode(half, 0, 0, half.width, half.height, chainHigh, stage);
+    for (int32 y = 0; y < stage.height; ++y) {
+        for (int32 x = 0; x < stage.width; ++x) {
+            double luminance = 0.0;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                luminance +=
+                    stage.At(x, y, channel) / PreExposure * parameters.luminanceWeights[channel];
+            }
+
+            const double alpha = RoundHalf(render::BasicLogLuminanceAlpha(
+                math::Max(luminance, parameters.luminanceMin), parameters));
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                stage.At(x, y, channel) = alpha;
+            }
+        }
+    }
+
+    for (uint32 index = 2; index < render::PostSceneChainStageCount; ++index) {
+        if (!next.Reset(sizes[index].x, sizes[index].y)) {
+            return false;
+        }
+
+        DownsampleStageMode(stage, 0, 0, stage.width, stage.height, chainHigh, next, false);
+        if (!stage.CopyFrom(next)) {
+            return false;
+        }
+    }
+
+    return out.CopyFrom(stage);
+}
+
+// GPU 사슬 마지막 단 알파 = CPU 알파 사슬을 보고, GPU 알파로 낸 Basic 평균(CS와 같은 입력)의 노출
+// 한 걸음을 돌려준다.
+render::EyeAdaptationResult
+ExpectedBasicStep(const FrameResult& frame, const SceneDesc& scene, double scale,
+                  const render::EyeAdaptationParameters& parameters, double previousScale,
+                  float deltaTime, bool force, Allocator& allocator,
+                  const render::ExposureMeterMask& mask = {},
+                  const render::PostSettings* settings = nullptr) noexcept {
+    const Image& last = frame.sceneChain[render::PostSceneChainStageCount - 1];
+    Image expected(allocator);
+    const bool built =
+        ReferenceBasicAlpha(scene, scale, parameters, allocator, expected, frame.processing);
+    Check(built, "the CPU basic exposure alpha chain is built");
+    const usize texels = static_cast<usize>(last.width) * static_cast<usize>(last.height);
+    const bool sized = built && last.width == expected.width && last.height == expected.height &&
+                       frame.lastAlpha.Size() == texels && texels != 0;
+    uint32 bad = 0;
+    for (usize index = 0; sized && index < texels; ++index) {
+        const double want = expected.values[index * 3];
+        if (math::Abs(frame.lastAlpha[index] - want) > BasicAlphaTolerance) {
+            if (bad == 0) {
+                printf("    basic alpha %llu: GPU %.6g CPU %.6g\n",
+                       static_cast<unsigned long long>(index), frame.lastAlpha[index], want);
+            }
+
+            ++bad;
+        }
+    }
+
+    Check(sized && bad == 0,
+          "the last scene chain stage alpha holds the CPU log luminance (basic exposure)");
+    const double average =
+        sized ? render::BasicAverageLuminance(Span<const double>(frame.lastAlpha.Data(), texels),
+                                              last.width, last.height, parameters, mask)
+              : 0.0;
+    const double curve = settings != nullptr ? CurveFactor(*settings, average, parameters) : 1.0;
+    return render::EyeAdaptationStep(average, previousScale, deltaTime, force, parameters, curve);
 }
 
 // GPU bloom = CPU bloom(픽셀마다 상대·최대값 대비 허용, 합은 에너지 허용)을 보고 CPU bloom을 낸다.
 void CheckBloom(const FrameResult& frame, const SceneDesc& scene, double scale,
                 const render::PostSettings& settings, Allocator& allocator, Image& expected,
-                const char* what) noexcept {
-    const bool built =
-        ReferenceBloom(scene, scale, settings, frame.exposure[0], allocator, expected);
+                const char* what, const LocalExposureReference* localExposure = nullptr) noexcept {
+    const bool built = ReferenceBloom(scene, scale, settings, frame.exposure[0], allocator,
+                                      expected, localExposure, frame.processing);
     Check(built, "the CPU bloom reference is built");
     if (!built) {
         return;
@@ -1283,17 +2427,26 @@ struct FinishView {
     // (46.4절 HO1).
     bool alphaMask = false;
     bool alphaInvert = false;
+    // 지역 노출 가시화와 방식(51.4.5절 PP1e2)이다.
+    bool visualize = false;
+    int32 visualizeMode = 0;
+    // HDR 가시화(51.4.5절 PP1e3)와 gamma만 사슬(UE 최소 후처리 — PostProcessing 끔)이다.
+    bool visualizeHdr = false;
+    bool gammaOnly = false;
 };
 
 struct FinishViewResult {
     explicit FinishViewResult(Allocator& allocator) noexcept
-        : tonemapLdr(allocator), fxaaLdr(allocator) {
+        : tonemapLdr(allocator), fxaaLdr(allocator), visualizeLdr(allocator),
+          visualizeHdrLdr(allocator) {
     }
 
     float exposure[4] = {};
     // render 크기 RGBA8 LDR 중간이다(그 단이 마지막 pass면 빈 배열).
     Array<uint8> tonemapLdr;
     Array<uint8> fxaaLdr;
+    Array<uint8> visualizeLdr;
+    Array<uint8> visualizeHdrLdr;
 };
 
 struct FinishResult {
@@ -1327,6 +2480,8 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
     render::RenderHandle exposures[MaxViews];
     render::RenderHandle tonemaps[MaxViews];
     render::RenderHandle fxaas[MaxViews];
+    render::RenderHandle visualizes[MaxViews];
+    render::RenderHandle hdrVisualizes[MaxViews];
     render::RenderHandle displayHandle;
     FinishViewResult* outputs[MaxViews] = {&result.first, &result.second};
     bool ok = views.Size() >= 1 && views.Size() <= MaxViews;
@@ -1374,6 +2529,10 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
             inputs.clearOutput = index == 0;
             inputs.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
             inputs.alphaInvert = view.alphaInvert;
+            inputs.visualizeLocalExposure = view.visualize;
+            inputs.localExposureVisualizationMode = view.visualizeMode;
+            inputs.visualizeHdr = view.visualizeHdr;
+            inputs.gammaOnly = view.gammaOnly;
             auto chain = render::AddPostChainPasses(graph, rig.cache, rig.post, inputs);
             Check(chain.IsOk(), "the finish post chain passes are added");
             ok = chain.IsOk();
@@ -1395,6 +2554,18 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
                 auto exported = graph.ExportTexture(chain.Value().fxaaLdr);
                 ok = exported.IsOk();
                 fxaas[index] = exported ? exported.Value() : render::RenderHandle{};
+            }
+
+            if (ok && !chain.Value().visualizeLdr.IsNull()) {
+                auto exported = graph.ExportTexture(chain.Value().visualizeLdr);
+                ok = exported.IsOk();
+                visualizes[index] = exported ? exported.Value() : render::RenderHandle{};
+            }
+
+            if (ok && !chain.Value().visualizeHdrLdr.IsNull()) {
+                auto exported = graph.ExportTexture(chain.Value().visualizeHdrLdr);
+                ok = exported.IsOk();
+                hdrVisualizes[index] = exported ? exported.Value() : render::RenderHandle{};
             }
         }
 
@@ -1433,6 +2604,16 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
         if (ok && !fxaas[index].IsNull()) {
             ok = ReadRgba8(rig, fxaas[index], renderSize, outputs[index]->fxaaLdr);
         }
+
+        outputs[index]->visualizeLdr.Clear();
+        if (ok && !visualizes[index].IsNull()) {
+            ok = ReadRgba8(rig, visualizes[index], renderSize, outputs[index]->visualizeLdr);
+        }
+
+        outputs[index]->visualizeHdrLdr.Clear();
+        if (ok && !hdrVisualizes[index].IsNull()) {
+            ok = ReadRgba8(rig, hdrVisualizes[index], renderSize, outputs[index]->visualizeHdrLdr);
+        }
     }
 
     if (ok) {
@@ -1446,6 +2627,8 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
         rig.Retire(exposures[index]);
         rig.Retire(tonemaps[index]);
         rig.Retire(fxaas[index]);
+        rig.Retire(visualizes[index]);
+        rig.Retire(hdrVisualizes[index]);
     }
 
     rig.Retire(displayHandle);
@@ -1577,6 +2760,8 @@ struct AlphaPattern {
     double margin = 0.0;
     bool invert = false;
     bool opaque = false;
+    // 0 이상이면 모든 픽셀의 기대 a byte다(무늬 대신).
+    int constant = -1;
 };
 
 uint32 CountAlphaMismatches(const Array<uint8>& image, int32 extentWidth,
@@ -1592,7 +2777,9 @@ uint32 CountAlphaMismatches(const Array<uint8>& image, int32 extentWidth,
             }
 
             const bool covered = renderX < half;
-            const int expected = pattern.opaque || covered == pattern.invert ? 255 : 0;
+            const int expected = pattern.constant >= 0
+                                     ? pattern.constant
+                                     : (pattern.opaque || covered == pattern.invert ? 255 : 0);
             const usize index =
                 (static_cast<usize>(y + pattern.min.y) * extentWidth + (x + pattern.min.x)) * 4 + 3;
             if (index >= image.Size() || image[index] != expected) {
@@ -1764,12 +2951,14 @@ render::PostSettings PlainSettings() noexcept {
 
 void CheckDisplay(const ReferenceLut& lut, const FrameResult& frame, const SceneDesc& scene,
                   double scale, const render::PostSettings& settings, const Image* bloom,
-                  const char* what) noexcept {
+                  const char* what,
+                  const LocalExposureReference* localExposure = nullptr) noexcept {
     uint32 bad = 0;
     for (int32 y = 0; y < static_cast<int32>(scene.height); ++y) {
         for (int32 x = 0; x < static_cast<int32>(scene.width); ++x) {
             int expected[3];
-            ExpectedDisplay(lut, scene, x, y, scale, frame.exposure[0], settings, bloom, expected);
+            ExpectedDisplay(lut, scene, x, y, scale, frame.exposure[0], settings, bloom, expected,
+                            localExposure);
             const usize base = (static_cast<usize>(y) * scene.width + x) * 4;
             for (uint32 channel = 0; channel < 3; ++channel) {
                 const int actual = frame.display[base + channel];
@@ -1787,6 +2976,1880 @@ void CheckDisplay(const ReferenceLut& lut, const FrameResult& frame, const Scene
     }
 
     Check(bad == 0, what);
+}
+
+// 가장자리 배율에 LE를 곱하는 CPU와 곱하지 않는 CPU가 어느 픽셀에서 허용 두 배보다 크게 다른가다
+// (sharpen 프레임 설계 확인 — 다르면 표시 Check가 LE 곱을 가려낸다).
+bool SharpenSeparatesLocalExposure(const ReferenceLut& lut, const FrameResult& frame,
+                                   const SceneDesc& scene, const render::PostSettings& settings,
+                                   const Image* bloom,
+                                   const LocalExposureReference& reference) noexcept {
+    for (int32 y = 0; y < static_cast<int32>(scene.height); ++y) {
+        for (int32 x = 0; x < static_cast<int32>(scene.width); ++x) {
+            int sharpened[3];
+            int plain[3];
+            ExpectedDisplay(lut, scene, x, y, 1.0, frame.exposure[0], settings, bloom, sharpened,
+                            &reference);
+            ExpectedDisplay(lut, scene, x, y, 1.0, frame.exposure[0], settings, bloom, plain,
+                            &reference, false);
+            const int difference = sharpened[0] - plain[0];
+            if (difference > 2 * DisplayTolerance || -difference > 2 * DisplayTolerance) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+// 지역 노출 창 프레임 설정(51.4.3절 PP1c1)이다: 대비 0.5·0.8, detail 1.5, highlight threshold
+// 1·세기 0.5, middle grey +0.5 stop, highlight 대비 커브(EV −10 → 1, 20 → 2 — 평균 장면 휘도가 있을
+// 때).
+constexpr float WindowLastAverageSceneLuminance = 0.5f;
+// sharpen 프레임 값이다(51.4.3절 PP1c2).
+constexpr float WindowSharpen = 2.0f;
+// sharpen 프레임의 노출 보정(f-stop — 창이 포화하지 않게)이다.
+constexpr float WindowSharpenExposureBias = -4.0f;
+// sharpen 프레임(14b)의 detail·highlight 대비다(PP1e1 리뷰 S2-1: detail 1.5는 밑보다 밝은 창
+// 픽셀의 LE를 다시 올려 LE 곱 없는 가장자리 배율과 구별되지 않는다 — detail 1·대비 0.2면 창 LE
+// ≈ 0.01–0.03).
+constexpr float WindowSharpenDetailStrength = 1.0f;
+constexpr float WindowSharpenHighlightContrast = 0.2f;
+// 수동 + 지역 노출 프레임의 노출 보정(f-stop — PP1c2 리뷰 S2)이다.
+constexpr float WindowManualExposureBias = 2.0f;
+// fast blur 프레임의 blurred kernel 크기(%)다(UE UIMax 100 — ClampMax 없음).
+constexpr float WindowFastBlurKernelPercent = 150.0f;
+
+render::PostSettings WindowSettings() noexcept {
+    render::PostSettings settings = PlainSettings();
+    settings.localExposureHighlightContrastScale = 0.5f;
+    settings.localExposureShadowContrastScale = 0.8f;
+    settings.localExposureDetailStrength = 1.5f;
+    settings.localExposureHighlightThreshold = 1.0f;
+    settings.localExposureHighlightThresholdStrength = 0.5f;
+    settings.localExposureMiddleGreyBias = 0.5f;
+    render::PostCurve curve;
+    curve.present = true;
+    curve.keyCount = 2;
+    curve.keys[0].time = -10.0f;
+    curve.keys[0].value = 1.0f;
+    curve.keys[1].time = 20.0f;
+    curve.keys[1].value = 2.0f;
+    settings.localExposureHighlightContrastCurve = curve;
+    return settings;
+}
+
+render::LocalExposureParameters WindowLocal(const FrameResult& frame,
+                                            const render::PostSettings& settings,
+                                            const render::EyeAdaptationParameters& eye,
+                                            float lastAverageSceneLuminance) noexcept {
+    return render::ComputeLocalExposureParameters(
+        settings, eye, IntVec2(frame.sceneChain[0].width, frame.sceneChain[0].height),
+        static_cast<double>(lastAverageSceneLuminance));
+}
+
+// 프레임의 GPU grid·blurred·노출 w로 지역 노출 참조를 채운다(51.4.3절 PP1c2).
+bool BuildLocalExposureReference(const FrameResult& frame, const render::PostSettings& settings,
+                                 float lastAverageSceneLuminance, LocalExposureReference& out,
+                                 const render::EyeAdaptationOptions& options = {}) noexcept {
+    out.eye = render::ComputeEyeAdaptationParameters(settings, options);
+    out.local = WindowLocal(frame, settings, out.eye, lastAverageSceneLuminance);
+    out.compensation = frame.exposure[3];
+    const usize texels =
+        static_cast<usize>(frame.blurred.width) * static_cast<usize>(frame.blurred.height);
+    if (!out.blurred.TryResize(texels)) {
+        return false;
+    }
+
+    for (usize index = 0; index < texels; ++index) {
+        out.blurred[index] = frame.blurred.values[index * 3];
+    }
+
+    out.textures.grid = Span<const float>(frame.grid.Data(), frame.grid.Size());
+    out.textures.gridTiles = frame.gridTiles;
+    out.textures.blurred = Span<const double>(out.blurred.Data(), texels);
+    out.textures.blurredSize = IntVec2(frame.blurred.width, frame.blurred.height);
+    return out.local.enabled && frame.grid.Size() > 0;
+}
+
+// GPU grid = CPU grid(GPU 처리 해상도 texel로 — 51.4.3절 PP1c1 허용: 칸마다 n ÷ 512·n(1 + |bias|) ÷
+// (512 scale) + 상대 10⁻⁵, n = 그 칸 표본 수)다. 창(휘도 windowLuminance)이 타일 minFilledTiles개
+// 이상(grid 타일 수가 더 적으면 그 수)에 걸쳐 칸이 채워지는지도 본다 — 1/4 처리 해상도에서는 창이
+// 타일 하나에만 들어가 호출자가 1을 준다(51.4.6절 PP1f3 리뷰). options는 프레임의 view 노출
+// 선택(휘도 가중 — 51.4.6절 PP1f2)이다.
+constexpr double GridRelativeTolerance = 1.0e-5;
+
+void CheckLocalExposureGrid(const FrameResult& frame, const render::PostSettings& settings,
+                            float lastAverageSceneLuminance, Allocator& allocator, const char* what,
+                            const render::EyeAdaptationOptions& options = {},
+                            double windowLuminance = WindowBright,
+                            uint32 minFilledTiles = 2) noexcept {
+    const render::EyeAdaptationParameters eye =
+        render::ComputeEyeAdaptationParameters(settings, options);
+    const render::LocalExposureParameters local =
+        WindowLocal(frame, settings, eye, lastAverageSceneLuminance);
+    const Image& half = frame.sceneChain[0];
+    const IntVec2 tiles = local.gridTiles;
+    const usize cells =
+        static_cast<usize>(tiles.x) * static_cast<usize>(tiles.y) * render::LocalExposureGridDepth;
+    Array<double> luminance(allocator);
+    Array<double> expected(allocator);
+    Array<uint32> counts(allocator);
+    const usize texels = static_cast<usize>(half.width) * static_cast<usize>(half.height);
+    bool built = half.width > 0 && luminance.TryResize(texels) && expected.TryResize(cells * 2) &&
+                 counts.TryResize(cells);
+    for (usize index = 0; built && index < texels; ++index) {
+        double sum = 0.0;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            sum += half.values[index * 3 + channel] / PreExposure * eye.luminanceWeights[channel];
+        }
+
+        luminance[index] = math::Max(sum, eye.luminanceMin);
+    }
+
+    built = built && render::BuildLocalExposureGrid(Span<const double>(luminance.Data(), texels),
+                                                    IntVec2(half.width, half.height), eye,
+                                                    Span<double>(expected.Data(), cells * 2),
+                                                    Span<uint32>(counts.Data(), cells));
+    Check(built, "the CPU local exposure grid is built");
+    if (!built) {
+        return;
+    }
+
+    if (!(frame.gridTiles == tiles) || frame.grid.Size() != cells * 4) {
+        printf("    %s: GPU grid %dx%d (%llu floats), CPU %dx%d\n", what, frame.gridTiles.x,
+               frame.gridTiles.y, static_cast<unsigned long long>(frame.grid.Size()), tiles.x,
+               tiles.y);
+        Check(false, what);
+        return;
+    }
+
+    uint32 bad = 0;
+    // 창(휘도 WindowBright) bucket 둘에 가중이 있는 타일 수다(방 바탕은 모든 타일을 채우므로 세지
+    // 않는다 — PP1c1 리뷰 S2).
+    uint32 filledTiles = 0;
+    const double windowPosition =
+        Saturate(platform::PlatformMath::Log2(windowLuminance) * eye.histogramScale +
+                 eye.histogramBias) *
+        static_cast<double>(render::LocalExposureGridDepth - 1);
+    const uint32 windowBucket = static_cast<uint32>(math::Floor(windowPosition));
+    const double unit = 1.0 / render::LocalExposurePackScale;
+    for (int32 tile = 0; tile < tiles.x * tiles.y; ++tile) {
+        bool filled = false;
+        for (uint32 bucket = 0; bucket < render::LocalExposureGridDepth; ++bucket) {
+            const usize cell = static_cast<usize>(tile) +
+                               static_cast<usize>(tiles.x) * static_cast<usize>(tiles.y) * bucket;
+            const double n = static_cast<double>(counts[cell]);
+            const double wantLog = expected[cell * 2];
+            const double wantWeight = expected[cell * 2 + 1];
+            const double gotLog = frame.grid[cell * 4];
+            const double gotWeight = frame.grid[cell * 4 + 1];
+            const double weightAllowed =
+                n * unit + GridRelativeTolerance * math::Max(1.0, math::Abs(wantWeight));
+            const double logAllowed =
+                n * unit * (1.0 + math::Abs(eye.histogramBias)) / eye.histogramScale +
+                GridRelativeTolerance * math::Max(1.0, math::Abs(wantLog));
+            const bool windowCell = bucket == windowBucket || bucket == windowBucket + 1;
+            filled = filled || (windowCell && wantWeight > 0.0);
+            if (math::Abs(gotWeight - wantWeight) > weightAllowed ||
+                math::Abs(gotLog - wantLog) > logAllowed) {
+                if (bad == 0) {
+                    printf("    %s tile %d bucket %u (n %u): GPU (%.6g, %.6g) CPU (%.6g, %.6g)\n",
+                           what, tile, bucket, counts[cell], gotLog, gotWeight, wantLog,
+                           wantWeight);
+                }
+
+                ++bad;
+            }
+        }
+
+        filledTiles += filled ? 1u : 0u;
+    }
+
+    Check(bad == 0, what);
+    const uint32 tileCount = static_cast<uint32>(tiles.x * tiles.y);
+    Check(filledTiles >= math::Min(minFilledTiles, tileCount),
+          "the window luminance fills grid cells of the expected number of tiles");
+}
+
+// 평균 지역 노출의 허용 차다(입력은 GPU 값 그대로 — float 합·exp2 오차만, PP1c1 리뷰 S3).
+constexpr double AverageLocalExposureTolerance = 5.0e-4;
+
+// blurred log 휘도의 허용 차(half 네 ulp 상대 + 2⁻¹⁰ 절대 — log 값)다. half 저장
+// 셋(log·가로·세로)마다 float → half 반올림이 장치에 따라 0 쪽 자름일 수 있어 한 ulp씩
+// 쌓인다(batch531 d3d12 — 창 texel 4.0에서 3 ulp, 51.4.3절 PP1c1).
+constexpr double BlurredRelativeTolerance = 4.0 / 1024.0;
+constexpr double BlurredAbsoluteTolerance = 1.0 / 1024.0;
+
+// GPU blurred = CPU(GPU 장면 사슬 1/32 단(처리 해상도 지수에 따라 4·3·2 — 51.4.6절 PP1f3) → log
+// 휘도 half → mirror Gaussian 가로·세로 — 51.4.3절 PP1c1)다. options는 프레임의 view 노출 선택이다.
+void CheckBlurredLogLuminance(const FrameResult& frame, const render::PostSettings& settings,
+                              Allocator& allocator, const char* what,
+                              const render::EyeAdaptationOptions& options = {}) noexcept {
+    const render::EyeAdaptationParameters eye =
+        render::ComputeEyeAdaptationParameters(settings, options);
+    const Image& stage =
+        frame.sceneChain[render::LocalExposureBlurredStageFor(frame.processing.Exponent())];
+    const IntVec2 size(stage.width, stage.height);
+    Image logImage(allocator);
+    Image horizontal(allocator);
+    Image vertical(allocator);
+    const double radius = render::BloomBlurRadius(
+        size.x, static_cast<double>(settings.localExposureBlurredLuminanceKernelSizePercent));
+    const IntVec2 horizontalSize = radius >= render::PostBloomFastBlurRadius
+                                       ? render::BloomDownscaledExtent(size, IntVec2(2, 1))
+                                       : size;
+    const bool built = size.x > 0 && logImage.Reset(size.x, size.y) &&
+                       horizontal.Reset(horizontalSize.x, horizontalSize.y) &&
+                       vertical.Reset(size.x, size.y);
+    Check(built, "the CPU blurred log luminance is built");
+    if (!built) {
+        return;
+    }
+
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            double sum = 0.0;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                sum += stage.At(x, y, channel) / PreExposure * eye.luminanceWeights[channel];
+            }
+
+            logImage.At(x, y, 0) =
+                RoundHalf(platform::PlatformMath::Log2(math::Max(sum, eye.luminanceMin)));
+        }
+    }
+
+    render::BloomKernel kernel;
+    render::ComputeBloomKernel(radius, kernel);
+    const float white[3] = {1.0f, 1.0f, 1.0f};
+    BlurAxis(logImage, kernel, true, size, nullptr, nullptr, horizontal, true);
+    BlurAxis(horizontal, kernel, false, size, white, nullptr, vertical, true);
+    if (frame.blurred.width != size.x || frame.blurred.height != size.y) {
+        printf("    %s: GPU %dx%d CPU %dx%d\n", what, frame.blurred.width, frame.blurred.height,
+               size.x, size.y);
+        Check(false, what);
+        return;
+    }
+
+    uint32 bad = 0;
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            const double want = vertical.At(x, y, 0);
+            const double got = frame.blurred.At(x, y, 0);
+            if (math::Abs(got - want) >
+                BlurredRelativeTolerance * math::Abs(want) + BlurredAbsoluteTolerance) {
+                if (bad == 0) {
+                    printf("    %s texel (%d, %d): GPU %.6g CPU %.6g\n", what, x, y, got, want);
+                }
+
+                ++bad;
+            }
+        }
+    }
+
+    Check(bad == 0, what);
+}
+
+// exposure fusion 시험 값이다(51.4.4절 PP1d): 프레임 18a 단 수·목표 휘도, 창 장면(320 × 200)의 단
+// 수, 높은 창 장면(320 × 256)의 단 수(피라미드 배열 크기), setup 허용(half 두 ulp + 2⁻¹⁴ — float
+// tone map·half 저장), 결과 허용(단 수 × 2⁻¹⁰ — 경험 값: 결과 [0, 1]의 half 저장 한 번은 2⁻¹²이지만
+// 굵은 단부터 올려 더하며 bilinear 확대가 오차를 옮겨 쌓인다; batch536: 단 9(높은 텍스처)에서 창
+// 계단 가장자리 29 texel이 2⁻⁸을 넘고 최대 0.0049 — 9 × 2⁻¹²보다 크다. 여유를 보려고 최대 차를 늘
+// 찍는다)이다.
+constexpr int32 WindowFusionLevels = 3;
+constexpr float WindowFusionTarget = 0.4f;
+constexpr uint32 WindowFusionMipCount = 8;
+constexpr uint32 WindowTallFusionMipCount = 9;
+constexpr double FusionSetupUlps = 2.0;
+constexpr double FusionSetupAbsoluteTolerance = 1.0 / 16384.0;
+constexpr double FusionResultTolerancePerLevel = 1.0 / 1024.0;
+// half 정규 수 최소값(2⁻¹⁴)과 가수 bit 수다.
+constexpr double HalfMinNormal = 1.0 / 16384.0;
+constexpr double HalfMantissaBits = 10.0;
+
+double HalfUlp(double value) noexcept {
+    const double magnitude = math::Max(math::Abs(value), HalfMinNormal);
+    return platform::PlatformMath::Pow(2.0, math::Floor(platform::PlatformMath::Log2(magnitude)) -
+                                                HalfMantissaBits);
+}
+
+bool FusionSetupNear(double actual, double expected) noexcept {
+    return math::Abs(actual - expected) <=
+           FusionSetupUlps * HalfUlp(expected) + FusionSetupAbsoluteTolerance;
+}
+
+render::TonemapConstants FusionFilm(const render::PostSettings& settings) noexcept {
+    render::TonemapConstants constants;
+    constants.film = {settings.filmSlope, settings.filmToe, settings.filmShoulder,
+                      settings.filmBlackClip};
+    constants.filmWhite = {settings.filmWhiteClip, 0.0f, 0.0f, 0.0f};
+    return constants;
+}
+
+// UE ExposureFusionTonemap: sqrt(FilmToneMap(휘도 회색).r)이다.
+double FusionTonemap(double luminance, const render::TonemapConstants& film) noexcept {
+    const double grey[3] = {luminance, luminance, luminance};
+    double tone[3];
+    FilmToneMapAP1(grey, film, tone);
+    return platform::PlatformMath::Sqrt(tone[0]);
+}
+
+// GPU setup = CPU(장면 texel × GPU 노출 ÷ preExposure → 노출 셋 tone map·정규화 가중 — 51.4.4절
+// PP1d)다.
+void CheckFusionSetup(const FrameResult& frame, const SceneDesc& scene, double scale,
+                      const render::PostSettings& settings, double target,
+                      const char* what) noexcept {
+    if (frame.fusionExposures.width != scene.viewWidth ||
+        frame.fusionExposures.height != scene.viewHeight ||
+        frame.fusionWeights.width != scene.viewWidth ||
+        frame.fusionWeights.height != scene.viewHeight) {
+        printf("    %s: GPU %dx%d CPU %dx%d\n", what, frame.fusionExposures.width,
+               frame.fusionExposures.height, scene.viewWidth, scene.viewHeight);
+        Check(false, what);
+        return;
+    }
+
+    const render::EyeAdaptationParameters eye = render::ComputeEyeAdaptationParameters(settings);
+    const render::LocalExposureParameters local = WindowLocal(frame, settings, eye, 0.0f);
+    const render::TonemapConstants film = FusionFilm(settings);
+    const double factors[3] = {1.0, local.highlightContrast, local.shadowContrast};
+    uint32 bad = 0;
+    for (int32 y = 0; y < scene.viewHeight; ++y) {
+        for (int32 x = 0; x < scene.viewWidth; ++x) {
+            const double color = SceneTexel(scene, scene.viewMinX + x, scene.viewMinY + y, scale) /
+                                 PreExposure * frame.exposure[0];
+            const double luminance = math::Max(color, eye.luminanceMin);
+            double tonemapped[3];
+            double weights[3];
+            double sum = 0.0;
+            for (uint32 index = 0; index < 3; ++index) {
+                tonemapped[index] = FusionTonemap(luminance * factors[index], film);
+                weights[index] = render::ExposureFusionWeight(tonemapped[index], target);
+                sum += weights[index];
+            }
+
+            for (uint32 index = 0; index < 3; ++index) {
+                const double gotExposure = frame.fusionExposures.At(x, y, index);
+                const double gotWeight = frame.fusionWeights.At(x, y, index);
+                const double wantWeight = weights[index] / sum;
+                if (!FusionSetupNear(gotExposure, tonemapped[index]) ||
+                    !FusionSetupNear(gotWeight, wantWeight)) {
+                    if (bad == 0) {
+                        printf("    %s texel (%d, %d) exposure %u: GPU %.6g/%.6g CPU %.6g/%.6g\n",
+                               what, x, y, index, gotExposure, gotWeight, tonemapped[index],
+                               wantWeight);
+                    }
+
+                    ++bad;
+                }
+            }
+        }
+    }
+
+    Check(bad == 0, what);
+}
+
+// exposure fusion 단 영상 묶음이다(창 장면 단 수까지).
+struct FusionPyramid {
+    explicit FusionPyramid(Allocator& allocator) noexcept
+        : levels{Image(allocator), Image(allocator), Image(allocator),
+                 Image(allocator), Image(allocator), Image(allocator),
+                 Image(allocator), Image(allocator), Image(allocator)} {
+    }
+
+    Image levels[WindowTallFusionMipCount];
+};
+
+// GPU 결과 = CPU Laplacian 섞기(GPU 단 0 노출·가중에서 고품질 넷 축소로 피라미드 — half 저장,
+// 굵은 단부터 안쪽 경계 clamp bilinear — 51.4.4절 PP1d)다.
+void CheckFusionBlend(const FrameResult& frame, const SceneDesc& scene, Allocator& allocator,
+                      const char* what) noexcept {
+    const uint32 count = frame.fusionLevels;
+    IntVec2 sizes[WindowTallFusionMipCount];
+    FusionPyramid exposures(allocator);
+    FusionPyramid weights(allocator);
+    FusionPyramid results(allocator);
+    bool built = count > 0 && count <= WindowTallFusionMipCount &&
+                 render::ExposureFusionChainSizes(IntVec2(scene.viewMinX, scene.viewMinY),
+                                                  IntVec2(scene.viewWidth, scene.viewHeight), count,
+                                                  Span<IntVec2>(sizes, WindowTallFusionMipCount)) &&
+                 frame.fusion.width == scene.viewWidth && frame.fusion.height == scene.viewHeight &&
+                 exposures.levels[0].CopyFrom(frame.fusionExposures) &&
+                 weights.levels[0].CopyFrom(frame.fusionWeights);
+    for (uint32 stage = 1; built && stage < count; ++stage) {
+        FusionPyramid* pyramids[2] = {&exposures, &weights};
+        for (FusionPyramid* pyramid : pyramids) {
+            Image& target = pyramid->levels[stage];
+            built = built && target.Reset(sizes[stage].x, sizes[stage].y);
+            if (built) {
+                DownsampleStage(pyramid->levels[stage - 1], 0, 0, sizes[stage - 1].x,
+                                sizes[stage - 1].y, false, target);
+            }
+        }
+    }
+
+    for (uint32 index = count; built && index > 0; --index) {
+        const uint32 stage = index - 1;
+        const bool laplacian = stage + 1 < count;
+        Image& result = results.levels[stage];
+        built = result.Reset(sizes[stage].x, sizes[stage].y);
+        for (int32 y = 0; built && y < sizes[stage].y; ++y) {
+            for (int32 x = 0; x < sizes[stage].x; ++x) {
+                const double u = (x + 0.5) / sizes[stage].x;
+                const double v = (y + 0.5) / sizes[stage].y;
+                double sum = 0.0;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    sum += weights.levels[stage].At(x, y, channel);
+                }
+
+                double value = laplacian ? SampleClamped(results.levels[stage + 1], u, v, 0) : 0.0;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    double exposure = exposures.levels[stage].At(x, y, channel);
+                    if (laplacian) {
+                        exposure -= SampleClamped(exposures.levels[stage + 1], u, v, channel);
+                    }
+
+                    value += exposure * weights.levels[stage].At(x, y, channel) / sum;
+                }
+
+                result.At(x, y, 0) = RoundHalf(math::Max(value, 0.0));
+            }
+        }
+    }
+
+    Check(built, "the CPU exposure fusion pyramid is built");
+    if (!built) {
+        return;
+    }
+
+    uint32 bad = 0;
+    double worst = 0.0;
+    const double tolerance = FusionResultTolerancePerLevel * count;
+    for (int32 y = 0; y < scene.viewHeight; ++y) {
+        for (int32 x = 0; x < scene.viewWidth; ++x) {
+            const double want = results.levels[0].At(x, y, 0);
+            const double got = frame.fusion.At(x, y, 0);
+            worst = math::Max(worst, math::Abs(got - want));
+            if (math::Abs(got - want) > tolerance) {
+                if (bad == 0) {
+                    printf("    %s texel (%d, %d): GPU %.6g CPU %.6g\n", what, x, y, got, want);
+                }
+
+                ++bad;
+            }
+        }
+    }
+
+    printf("    %s: %u of %d texels outside %.6g, largest difference %.6g\n", what, bad,
+           scene.viewWidth * scene.viewHeight, tolerance, worst);
+    Check(bad == 0, what);
+}
+
+// readback 판 = 노출 텍스처·평균 지역 노출 텍스처(bit 동일 — 51.4.3절 PP1c1)다.
+void CheckReadbackBoard(const FrameResult& frame, const char* what) noexcept {
+    bool same = frame.boardRead && platform::BitCast<uint32>(frame.board.averageLocalExposure) ==
+                                       platform::BitCast<uint32>(frame.averageLocalExposure);
+    for (uint32 index = 0; index < 4; ++index) {
+        same = same && platform::BitCast<uint32>(frame.board.exposure[index]) ==
+                           platform::BitCast<uint32>(frame.exposure[index]);
+    }
+
+    Check(same, what);
+}
+
+// 지역 노출 가시화 시험(51.4.5절 PP1e2)이다: 문턱 판정 모호 폭(float GPU·double CPU log 차이보다
+// 넉넉하게 — 스펙 10⁻³), grid 유효 가중 모호 폭, 8 bit 허용(float·8 bit 왕복), grid 유효 표시의
+// 초록 섞기 양(UE 0.5)이다.
+constexpr double VisualizeAmbiguity = 1.0e-3;
+constexpr double VisualizeWeightAmbiguity = 1.0e-5;
+constexpr int VisualizeTolerance = 2;
+constexpr double VisualizeValidBlend = 0.5;
+// 불일치를 진단과 함께 찍는 수다.
+constexpr uint32 VisualizeReportedMismatches = 8;
+// 모호해서 건너뛴 픽셀의 상한(비교 대상의 1%)이다.
+constexpr double VisualizeMaxSkippedFraction = 0.01;
+
+// 가시화 CPU 참조 입력이다: 장면 텍스처(× preExposure — HDR 표본), 가시화로 켠 지역 노출 참조
+// (GPU grid·blurred·노출 w), 프레임(노출·fusion readback), 가시화 입력 LDR(render 크기)이다.
+struct VisualizeReference {
+    explicit VisualizeReference(Allocator& allocator) noexcept : hdr(allocator), local(allocator) {
+    }
+
+    Image hdr;
+    LocalExposureReference local;
+    const FrameResult* frame = nullptr;
+    const SceneDesc* scene = nullptr;
+    bool fusion = false;
+};
+
+bool BuildVisualizeReference(const FrameResult& frame, const SceneDesc& scene,
+                             const render::PostSettings& settings,
+                             VisualizeReference& out) noexcept {
+    if (!out.hdr.Reset(static_cast<int32>(scene.width), static_cast<int32>(scene.height))) {
+        return false;
+    }
+
+    for (int32 y = 0; y < out.hdr.height; ++y) {
+        for (int32 x = 0; x < out.hdr.width; ++x) {
+            const double texel = SceneTexel(scene, x, y, 1.0);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                out.hdr.At(x, y, channel) = texel;
+            }
+        }
+    }
+
+    LocalExposureReference& local = out.local;
+    local.eye = render::ComputeEyeAdaptationParameters(settings);
+    local.local = render::ComputeLocalExposureParameters(
+        settings, local.eye, IntVec2(frame.sceneChain[0].width, frame.sceneChain[0].height), 0.0,
+        true);
+    local.compensation = frame.exposure[3];
+    const usize texels =
+        static_cast<usize>(frame.blurred.width) * static_cast<usize>(frame.blurred.height);
+    if (!local.blurred.TryResize(texels)) {
+        return false;
+    }
+
+    for (usize index = 0; index < texels; ++index) {
+        local.blurred[index] = frame.blurred.values[index * 3];
+    }
+
+    local.textures.grid = Span<const float>(frame.grid.Data(), frame.grid.Size());
+    local.textures.gridTiles = frame.gridTiles;
+    local.textures.blurred = Span<const double>(local.blurred.Data(), texels);
+    local.textures.blurredSize = IntVec2(frame.blurred.width, frame.blurred.height);
+    out.frame = &frame;
+    out.scene = &scene;
+    out.fusion = local.local.fusion;
+    const usize ldrBytes = static_cast<usize>(scene.viewWidth) * scene.viewHeight * 4;
+    return frame.visualizeInput.Size() == ldrBytes &&
+           (out.fusion ? frame.fusion.width == scene.viewWidth : frame.grid.Size() > 0);
+}
+
+// RGBA8 영상(폭·높이 size)의 bilinear 표본이다(PostLoadBilinear — 값 = byte ÷ 255).
+double LoadBytesBilinear(const Array<uint8>& bytes, IntVec2 size, double u, double v,
+                         uint32 channel) noexcept {
+    const double px = u * size.x - 0.5;
+    const double py = v * size.y - 0.5;
+    const double bx = math::Floor(px);
+    const double by = math::Floor(py);
+    const double fx = px - bx;
+    const double fy = py - by;
+    const int32 x0 = ClampIndex(static_cast<int32>(bx), size.x - 1);
+    const int32 x1 = ClampIndex(static_cast<int32>(bx) + 1, size.x - 1);
+    const int32 y0 = ClampIndex(static_cast<int32>(by), size.y - 1);
+    const int32 y1 = ClampIndex(static_cast<int32>(by) + 1, size.y - 1);
+    auto at = [&](int32 x, int32 y) noexcept {
+        return bytes[(static_cast<usize>(y) * static_cast<usize>(size.x) + x) * 4 + channel] /
+               255.0;
+    };
+
+    return math::Lerp(math::Lerp(at(x0, y0), at(x1, y0), fx),
+                      math::Lerp(at(x0, y1), at(x1, y1), fx), fy);
+}
+
+int VisualizeByte(double value) noexcept {
+    return static_cast<int>(math::Floor(Saturate(value) * 255.0 + 0.5));
+}
+
+// 출력 사각형(min outputMin, 크기 outputSize) 기준 픽셀 (px, py)의 기대 부호화 값이다
+// (VisualizeLocalExposure.rsf와 같은 식 — double). 문턱 판정이 모호하면 거짓이다.
+// 불일치 진단 값이다(Bilateral — log 휘도 + log2 노출, 밑, grid (Σ log ÷ Σ 가중, Σ 가중)).
+struct VisualizeDiagnostics {
+    double exposedLog = 0.0;
+    double base = 0.0;
+    double grid[2] = {0.0, 0.0};
+};
+
+bool ExpectedVisualizePixel(const VisualizeReference& ref,
+                            render::LocalExposureVisualizationMode mode, IntVec2 outputMin,
+                            IntVec2 outputSize, int32 px, int32 py, double (&out)[3],
+                            VisualizeDiagnostics* diagnostics = nullptr) noexcept {
+    using Mode = render::LocalExposureVisualizationMode;
+    const SceneDesc& scene = *ref.scene;
+    const FrameResult& frame = *ref.frame;
+    const render::EyeAdaptationParameters& eye = ref.local.eye;
+    const render::LocalExposureParameters& local = ref.local.local;
+    const double u = (px + 0.5) / outputSize.x;
+    const double v = (py + 0.5) / outputSize.y;
+    const double viewportU = static_cast<double>(px) / outputSize.x;
+    const double viewportV = static_cast<double>(py) / outputSize.y;
+    const double exposure = frame.exposure[0];
+    const double logExposure = platform::PlatformMath::Log2(exposure);
+    const double hdrU = (scene.viewMinX + u * scene.viewWidth) / scene.width;
+    const double hdrV = (scene.viewMinY + v * scene.viewHeight) / scene.height;
+    const IntVec2 ldrSize(scene.viewWidth, scene.viewHeight);
+    double hdr[3];
+    double ldr[3];
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        hdr[channel] = LoadBilinear(ref.hdr, hdrU, hdrV, channel) / PreExposure;
+        ldr[channel] = LoadBytesBilinear(frame.visualizeInput, ldrSize, u, v, channel);
+    }
+
+    const double hdrLuminance = ExposureLuminanceOf(hdr, eye);
+    const double luminance = math::Max(hdrLuminance, eye.luminanceMin);
+    const double logLuminance = platform::PlatformMath::Log2(luminance);
+    const double middleGrey = platform::PlatformMath::Log2(
+        render::ExposureMiddleGrey * frame.exposure[3] * local.middleGreyCompensation);
+    double base = logLuminance + logExposure;
+    double localExposure = 1.0;
+    double detail = 0.0;
+    double exposures[3] = {0.0, 0.0, 0.0};
+    double weights[3] = {0.0, 0.0, 0.0};
+    if (!ref.fusion) {
+        base = render::SampleBaseLogLuminance(logLuminance, exposure, viewportU, viewportV,
+                                              ref.local.textures, eye, local);
+        localExposure = platform::PlatformMath::Pow(
+            2.0, render::CalculateLogLocalExposure(logLuminance + logExposure, base, middleGrey,
+                                                   local.highlightContrast, local.shadowContrast,
+                                                   local.detailStrength, local));
+        detail = logLuminance + logExposure - base;
+        if (diagnostics != nullptr) {
+            diagnostics->exposedLog = logLuminance + logExposure;
+            diagnostics->base = base;
+            (void)render::SampleLocalExposureGrid(logLuminance, viewportU, viewportV,
+                                                  ref.local.textures, eye, local,
+                                                  diagnostics->grid);
+        }
+    } else {
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            exposures[channel] = SampleClamped(frame.fusionExposures, u, v, channel);
+            weights[channel] = SampleClamped(frame.fusionWeights, u, v, channel);
+        }
+
+        const double exposed = math::Max(hdrLuminance * exposure, eye.luminanceMin);
+        const double tone = math::Min(SampleClamped(frame.fusion, u, v, 0), 1.0);
+        const double squared[3] = {tone * tone, tone * tone, tone * tone};
+        double linear[3];
+        FilmToneMapInverseSrgb(squared, linear);
+        localExposure = linear[0] / exposed;
+    }
+
+    double centered = base - middleGrey;
+    for (double& value : out) {
+        value = 0.0;
+    }
+
+    switch (mode) {
+    case Mode::LocalExposure: {
+        const double magnitude =
+            Saturate(math::Abs(platform::PlatformMath::Log2(localExposure) / 2.0));
+        const bool below = localExposure <= 1.0;
+        out[0] = below ? 0.0 : magnitude;
+        out[1] = below ? magnitude : 0.0;
+        break;
+    }
+    case Mode::Thresholds: {
+        if (math::Abs(centered) < VisualizeAmbiguity ||
+            math::Abs(centered - local.highlightThreshold) < VisualizeAmbiguity ||
+            math::Abs(centered + local.shadowThreshold) < VisualizeAmbiguity) {
+            return false;
+        }
+
+        const double stripe = (outputMin.x + px + 0.5 + outputMin.y + py + 0.5) /
+                              render::LocalExposureVisualizeStripePeriod;
+        const bool striped = stripe - math::Floor(stripe) >= 0.5;
+        const bool highlight = centered > 0.0 && centered - local.highlightThreshold > 0.0;
+        const bool shadow = centered <= 0.0 && centered + local.shadowThreshold < 0.0;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            out[channel] = ldr[channel];
+        }
+
+        if (striped && highlight) {
+            out[0] = 0.0;
+            out[1] = 1.0;
+            out[2] = 0.0;
+        } else if (striped && shadow) {
+            out[0] = 1.0;
+            out[1] = 0.0;
+            out[2] = 0.0;
+        }
+
+        break;
+    }
+    case Mode::BaseLuminance: {
+        if (ref.fusion) {
+            break;
+        }
+
+        const double contrast = centered > 0.0 ? local.highlightContrast : local.shadowContrast;
+        const double offset = centered > 0.0
+                                  ? centered - math::Max(0.0, centered - local.highlightThreshold)
+                                  : centered - math::Min(0.0, centered + local.shadowThreshold);
+        centered -= offset;
+        const double value =
+            platform::PlatformMath::Pow(2.0, middleGrey + offset + centered * contrast);
+        out[0] = out[1] = out[2] = value;
+        break;
+    }
+    case Mode::DetailLuminance:
+        if (!ref.fusion) {
+            out[0] = out[1] = out[2] =
+                platform::PlatformMath::Pow(2.0, detail * local.detailStrength);
+        }
+
+        break;
+    case Mode::ValidLookup: {
+        if (ref.fusion) {
+            break;
+        }
+
+        double grid[2];
+        if (!render::SampleLocalExposureGrid(logLuminance, viewportU, viewportV, ref.local.textures,
+                                             eye, local, grid) ||
+            math::Abs(grid[1] - render::LocalExposureGridMinWeight) < VisualizeWeightAmbiguity) {
+            return false;
+        }
+
+        if (grid[1] < render::LocalExposureGridMinWeight) {
+            out[0] = 1.0;
+        } else {
+            const double green[3] = {0.0, 1.0, 0.0};
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                out[channel] = math::Lerp(ldr[channel], green[channel], VisualizeValidBlend);
+            }
+        }
+
+        break;
+    }
+    case Mode::FusionBase:
+        if (ref.fusion) {
+            out[0] = out[1] = out[2] = exposures[0];
+        }
+
+        break;
+    case Mode::FusionHighlights:
+        if (ref.fusion) {
+            out[0] = out[1] = out[2] = exposures[1];
+        }
+
+        break;
+    case Mode::FusionShadows:
+        if (ref.fusion) {
+            out[0] = out[1] = out[2] = exposures[2];
+        }
+
+        break;
+    case Mode::FusionWeights:
+        if (ref.fusion) {
+            out[0] = weights[2];
+            out[1] = weights[1];
+            out[2] = weights[0];
+        }
+
+        break;
+    case Mode::Overview:
+        break;
+    }
+
+    return true;
+}
+
+// 가시화 영상(RGBA8 bytes, 폭 stride, 사각형 min rectMin·크기 size)이 CPU와 같은가다. varied면 기대
+// 값이 한 가지가 아님(시험이 무늬를 가려냄)도 본다.
+void CheckVisualizeImage(const VisualizeReference& ref, render::LocalExposureVisualizationMode mode,
+                         const Array<uint8>& bytes, int32 stride, IntVec2 rectMin, IntVec2 size,
+                         bool varied, const char* what) noexcept {
+    uint32 bad = 0;
+    uint32 compared = 0;
+    uint32 skipped = 0;
+    int first[3] = {-1, -1, -1};
+    bool differs = false;
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            double value[3];
+            if (!ExpectedVisualizePixel(ref, mode, rectMin, size, x, y, value)) {
+                ++skipped;
+                continue;
+            }
+
+            ++compared;
+            const uint8* got =
+                bytes.Data() +
+                (static_cast<usize>(y + rectMin.y) * static_cast<usize>(stride) + x + rectMin.x) *
+                    4;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const int expected = VisualizeByte(value[channel]);
+                first[channel] = first[channel] < 0 ? expected : first[channel];
+                differs = differs || expected - first[channel] > 2 * VisualizeTolerance ||
+                          first[channel] - expected > 2 * VisualizeTolerance;
+                const int difference = static_cast<int>(got[channel]) - expected;
+                if (difference > VisualizeTolerance || -difference > VisualizeTolerance) {
+                    if (bad < VisualizeReportedMismatches) {
+                        VisualizeDiagnostics diagnostics;
+                        double again[3];
+                        (void)ExpectedVisualizePixel(ref, mode, rectMin, size, x, y, again,
+                                                     &diagnostics);
+                        printf("    %s pixel (%d, %d) channel %u: GPU %d CPU %d (exposed log %.6f "
+                               "base %.6f grid %.6f weight %.6g)\n",
+                               what, x, y, channel, got[channel], expected, diagnostics.exposedLog,
+                               diagnostics.base, diagnostics.grid[0], diagnostics.grid[1]);
+                    }
+
+                    ++bad;
+                }
+            }
+        }
+    }
+
+    printf("    %s: %u pixels compared, %u ambiguous skipped, %u mismatches\n", what, compared,
+           skipped, bad);
+    const bool fewSkipped =
+        static_cast<double>(skipped) <= VisualizeMaxSkippedFraction * (compared + skipped);
+    Check(bad == 0 && compared > 0 && fewSkipped && (!varied || differs), what);
+}
+
+// Overview 칸을 섞은 중간 = 가시화 입력 LDR 위에 GPU 칸을 CPU 식으로 섞은 것(UE
+// AddVisualizeBufferPass — 테두리 거리·색 감쇠·알파, rgb만 SourceAlpha·InverseSourceAlpha)이다.
+void CheckVisualizeOverview(const FrameResult& frame, const SceneDesc& scene, bool fusion,
+                            const char* what) noexcept {
+    const IntVec2 renderSize(scene.viewWidth, scene.viewHeight);
+    const IntVec2 tileTexture = render::LocalExposureOverviewTileTextureSize(renderSize);
+    const IntVec2 tileSize = render::VisualizeBufferTileSize(renderSize);
+    render::LocalExposureOverviewTile tiles[render::LocalExposureOverviewMaxTiles];
+    const uint32 count =
+        render::LocalExposureOverviewTiles(fusion, Span<render::LocalExposureOverviewTile>(tiles));
+    uint32 bad = 0;
+    for (int32 y = 0; y < renderSize.y; ++y) {
+        for (int32 x = 0; x < renderSize.x; ++x) {
+            const usize at = (static_cast<usize>(y) * static_cast<usize>(renderSize.x) + x) * 4;
+            double color[3];
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                color[channel] = frame.visualizeInput[at + channel] / 255.0;
+            }
+
+            for (uint32 index = 0; index < count; ++index) {
+                const int32 slot = static_cast<int32>(tiles[index].index);
+                const IntVec2 tileMin((slot % render::VisualizeBufferTilesPerSide) * tileSize.x,
+                                      (slot / render::VisualizeBufferTilesPerSide) * tileSize.y);
+                const IntVec2 local(x - tileMin.x, y - tileMin.y);
+                if (local.x < 0 || local.y < 0 || local.x >= tileSize.x || local.y >= tileSize.y) {
+                    continue;
+                }
+
+                double colorScale = 0.0;
+                double alpha = 0.0;
+                render::VisualizeBufferBlendFactors(
+                    render::VisualizeBufferBorderDistance(local, tileSize), colorScale, alpha);
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    const double source =
+                        LoadBytesBilinear(frame.visualizeTiles[index], tileTexture,
+                                          (local.x + 0.5) / tileSize.x,
+                                          (local.y + 0.5) / tileSize.y, channel) *
+                        colorScale;
+                    color[channel] = source * alpha + color[channel] * (1.0 - alpha);
+                }
+            }
+
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const int difference = static_cast<int>(frame.visualizeOverview[at + channel]) -
+                                       VisualizeByte(color[channel]);
+                if (difference > VisualizeTolerance || -difference > VisualizeTolerance) {
+                    if (bad == 0) {
+                        printf("    %s pixel (%d, %d) channel %u: GPU %d CPU %d\n", what, x, y,
+                               channel, frame.visualizeOverview[at + channel],
+                               VisualizeByte(color[channel]));
+                    }
+
+                    ++bad;
+                }
+            }
+        }
+    }
+
+    Check(bad == 0, what);
+}
+
+// canvas 글자 시험(51.4.5절 PP1e1)이다: 입력 LDR 무늬(RGBA8Unorm CanvasSize), 표시 출력 여백.
+constexpr int32 CanvasWidth = 150;
+constexpr int32 CanvasHeight = 36;
+constexpr int32 CanvasDisplayMargin = 3;
+
+uint8 CanvasInputByte(int32 x, int32 y, uint32 channel) noexcept {
+    switch (channel) {
+    case 0:
+        return static_cast<uint8>((x * 5 + y * 3) % 256);
+    case 1:
+        return static_cast<uint8>((x * 11) % 256);
+    case 2:
+        return static_cast<uint8>((y * 13) % 256);
+    default:
+        return static_cast<uint8>((x * 7 + y) % 256);
+    }
+}
+
+// 줄 넷과 화면 밖으로 나가는 줄 둘, 분수 색·반투명 줄 하나다(겹침 — 뒤 줄이 위, 오른쪽·왼쪽 위
+// 잘림, 반투명은 그림자도 같은 a — UE ModulateColor).
+void FillTestCanvas(render::PostCanvasText& canvas) noexcept {
+    canvas.Clear();
+    (void)canvas.AddShadowedString(2, 1, StringView("Visualize HDR 1.5"), LinearColor(1, 1, 1));
+    (void)canvas.AddShadowedString(10, 14, StringView("EV100 -4.25"), LinearColor(1, 1, 0));
+    (void)canvas.AddShadowedString(14, 18, StringView("%&|~"), LinearColor(0, 1, 0));
+    (void)canvas.AddShadowedString(140, 26, StringView("clip"), LinearColor(1, 1, 1));
+    (void)canvas.AddShadowedString(-3, -2, StringView("AB"), LinearColor(0, 0, 1));
+    (void)canvas.AddShadowedString(60, 26, StringView("a=0.5"),
+                                   LinearColor(0.25f, 0.6f, 1.0f, 0.5f));
+}
+
+int32 CanvasGlyphCode(const render::PostCanvasText& canvas, const render::PostCanvasLine& line,
+                      int32 cell) noexcept {
+    return cell >= 0 && cell < static_cast<int32>(line.count)
+               ? static_cast<int32>(canvas.Chars()[line.first + static_cast<uint32>(cell)])
+               : ' ';
+}
+
+// PostCanvasText.rsf와 같은 식(부호화 값 — 그림자 lerp(c, 0, s·a) 다음 글자 lerp(c, 부호화 색,
+// g·a), a는 [0, 1]로 자른다)이다. 글자 값이 0·1이고 색 성분이 0·1, a = 1인 줄만 닿으면 byte가 같고
+// (exact), 아니면 8 bit 반올림 하나 차이를 허용한다.
+// input이 있으면 시험 무늬 대신 그 RGBA8(폭 inputWidth) 입력을 읽는다(51.4.5절 PP1e2 Overview
+// 이름).
+void ExpectedCanvasPixel(const render::PostCanvasText& canvas, int32 x, int32 y, int (&out)[3],
+                         bool& exact, const uint8* input = nullptr, int32 inputWidth = 0) noexcept {
+    double color[3];
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        color[channel] =
+            (input != nullptr
+                 ? input[(static_cast<usize>(y) * static_cast<usize>(inputWidth) + x) * 4 + channel]
+                 : CanvasInputByte(x, y, channel)) /
+            255.0;
+    }
+
+    exact = true;
+    for (const render::PostCanvasLine& line : canvas.Lines()) {
+        const int32 relX = x - line.x;
+        const int32 relY = y - line.y;
+        if (relY < 0 || relY > render::MiniFontCharacterSize || relX < 0 ||
+            relX > static_cast<int32>(line.count) * render::MiniFontCharacterSize) {
+            continue;
+        }
+
+        const double alpha = Saturate(line.color.a);
+        const double lineColor[3] = {line.color.r, line.color.g, line.color.b};
+        const int32 shadowX = relX - 1;
+        const int32 shadowCell = shadowX >= 0 ? shadowX / render::MiniFontCharacterSize : -1;
+        if (render::MiniFontTexel(CanvasGlyphCode(canvas, line, shadowCell),
+                                  shadowX - shadowCell * render::MiniFontCharacterSize, relY - 1)) {
+            exact = exact && alpha == 1.0;
+            for (double& value : color) {
+                value = math::Lerp(value, 0.0, alpha);
+            }
+        }
+
+        const int32 cell = relX / render::MiniFontCharacterSize;
+        if (render::MiniFontTexel(CanvasGlyphCode(canvas, line, cell),
+                                  relX - cell * render::MiniFontCharacterSize, relY)) {
+            exact = exact && alpha == 1.0;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const double encoded = EncodeSrgb(lineColor[channel]);
+                exact = exact && (encoded == 0.0 || encoded == 1.0);
+                color[channel] = math::Lerp(color[channel], encoded, alpha);
+            }
+        }
+    }
+
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        out[channel] = static_cast<int>(math::Floor(Saturate(color[channel]) * 255.0 + 0.5));
+    }
+}
+
+// canvas 글자 pass 한 번(LDR 출력 — 알파 전파·반전, 표시 출력 — 여백 clear)을 돌려 읽는다.
+bool RunCanvasFrame(Rig& rig, const render::PostCanvasText& canvas, Array<uint8>& ldr,
+                    Array<uint8>& display) noexcept {
+    uint8 input[CanvasWidth * CanvasHeight * 4];
+    for (int32 y = 0; y < CanvasHeight; ++y) {
+        for (int32 x = 0; x < CanvasWidth; ++x) {
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                input[(y * CanvasWidth + x) * 4 + static_cast<int32>(channel)] =
+                    CanvasInputByte(x, y, channel);
+            }
+        }
+    }
+
+    auto cleared = rig.arena.Reset();
+    (void)cleared;
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &rig.device;
+    graphDesc.handles = &rig.handles;
+    graphDesc.pool = &rig.pool;
+    graphDesc.arena = &rig.arena;
+    graphDesc.frame = ++rig.frame;
+    render::RenderGraph graph(graphDesc);
+    graphics::TextureDesc inputDesc;
+    inputDesc.width = static_cast<uint32>(CanvasWidth);
+    inputDesc.height = static_cast<uint32>(CanvasHeight);
+    inputDesc.format = render::PostLdrFormat;
+    inputDesc.usage = graphics::TextureUsage::Sampled;
+    auto inputTexture = graph.CreateTexture(inputDesc, "PostCanvasTestInput");
+    graphics::TextureDesc ldrDesc = inputDesc;
+    ldrDesc.usage = graphics::TextureUsage::RenderTarget;
+    auto ldrTexture = graph.CreateTexture(ldrDesc, "PostCanvasTestLdr");
+    graphics::TextureDesc displayDesc = ldrDesc;
+    displayDesc.width += CanvasDisplayMargin * 2;
+    displayDesc.height += CanvasDisplayMargin * 2;
+    displayDesc.format = render::RendererDisplayFormat;
+    auto displayTexture = graph.CreateTexture(displayDesc, "PostCanvasTestDisplay");
+    auto font = render::AddMiniFontTexture(graph);
+    bool ok = inputTexture && ldrTexture && displayTexture && font &&
+              graph.UploadTexture(inputTexture.Value(), 0, Span<const uint8>(input, sizeof(input)))
+                  .IsOk();
+    render::RenderHandle ldrHandle;
+    render::RenderHandle displayHandle;
+    if (ok) {
+        render::PostCanvasPassInputs pass;
+        pass.input = inputTexture.Value();
+        pass.size = IntVec2(CanvasWidth, CanvasHeight);
+        pass.output = ldrTexture.Value();
+        pass.miniFont = font.Value();
+        pass.alphaPropagate = true;
+        pass.alphaInvert = true;
+        ok = render::AddPostCanvasTextPass(graph, rig.cache, rig.post, pass, canvas).IsOk();
+        pass.output = displayTexture.Value();
+        pass.outputMin = IntVec2(CanvasDisplayMargin, CanvasDisplayMargin);
+        pass.displayOutput = true;
+        pass.load = render::GraphLoadAction::Clear;
+        pass.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
+        pass.alphaPropagate = false;
+        pass.alphaInvert = false;
+        ok = ok && render::AddPostCanvasTextPass(graph, rig.cache, rig.post, pass, canvas).IsOk();
+        auto ldrExport = ok ? graph.ExportTexture(ldrTexture.Value())
+                            : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+        auto displayExport = ok ? graph.ExportTexture(displayTexture.Value())
+                                : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+        ok = ldrExport && displayExport;
+        ldrHandle = ldrExport ? ldrExport.Value() : render::RenderHandle{};
+        displayHandle = displayExport ? displayExport.Value() : render::RenderHandle{};
+    }
+
+    auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+    if (!executed) {
+        printf("    canvas graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+               graph.LastError().Data());
+    }
+
+    ok = executed.IsOk();
+    Check(rig.device.WaitIdle().IsOk(), "the device finishes the canvas frame");
+    ok = ok && ReadRgba8(rig, ldrHandle, IntVec2(CanvasWidth, CanvasHeight), ldr) &&
+         ReadRgba8(
+             rig, displayHandle,
+             IntVec2(CanvasWidth + CanvasDisplayMargin * 2, CanvasHeight + CanvasDisplayMargin * 2),
+             display);
+    rig.Retire(ldrHandle);
+    rig.Retire(displayHandle);
+    return ok;
+}
+
+// LDR 출력 = CPU(정수 경로는 byte 동일, 분수 색·반투명 줄은 1 — 알파 = 255 − 입력 알파: 전파·반전),
+// 표시 출력 = CPU(sRGB 왕복 1, 알파 255), 여백 = clear 검정이다.
+void CheckCanvasText(Rig& rig, const render::PostCanvasText& canvas, Allocator& allocator,
+                     const char* what) noexcept {
+    Array<uint8> ldr(allocator);
+    Array<uint8> display(allocator);
+    const bool ran = RunCanvasFrame(rig, canvas, ldr, display);
+    Check(ran, "the canvas text frame runs and reads back");
+    if (!ran) {
+        return;
+    }
+
+    const int32 displayWidth = CanvasWidth + CanvasDisplayMargin * 2;
+    const int32 displayHeight = CanvasHeight + CanvasDisplayMargin * 2;
+    uint32 badLdr = 0;
+    uint32 badDisplay = 0;
+    uint32 changed = 0;
+    for (int32 y = 0; y < displayHeight; ++y) {
+        for (int32 x = 0; x < displayWidth; ++x) {
+            const int32 localX = x - CanvasDisplayMargin;
+            const int32 localY = y - CanvasDisplayMargin;
+            const bool inside =
+                localX >= 0 && localY >= 0 && localX < CanvasWidth && localY < CanvasHeight;
+            int expected[3] = {0, 0, 0};
+            bool exact = true;
+            if (inside) {
+                ExpectedCanvasPixel(canvas, localX, localY, expected, exact);
+            }
+
+            const int ldrTolerance = exact ? 0 : 1;
+
+            const uint8* shown = display.Data() + (static_cast<usize>(y) * displayWidth + x) * 4;
+            const uint8* written =
+                inside ? ldr.Data() + (static_cast<usize>(localY) * CanvasWidth + localX) * 4
+                       : nullptr;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const int shownDelta = shown[channel] - expected[channel];
+                if (shownDelta > 1 || shownDelta < -1) {
+                    if (badDisplay == 0) {
+                        printf("    %s display (%d, %d) channel %u: GPU %d CPU %d\n", what, x, y,
+                               channel, shown[channel], expected[channel]);
+                    }
+
+                    ++badDisplay;
+                }
+
+                const int writtenDelta =
+                    written != nullptr ? written[channel] - expected[channel] : 0;
+                if (writtenDelta > ldrTolerance || writtenDelta < -ldrTolerance) {
+                    if (badLdr == 0) {
+                        printf("    %s LDR (%d, %d) channel %u: GPU %d CPU %d\n", what, localX,
+                               localY, channel, written[channel], expected[channel]);
+                    }
+
+                    ++badLdr;
+                }
+
+                if (inside && expected[channel] != CanvasInputByte(localX, localY, channel)) {
+                    ++changed;
+                }
+            }
+
+            if (written != nullptr && written[3] != 255 - CanvasInputByte(localX, localY, 3)) {
+                if (badLdr == 0) {
+                    printf("    %s LDR (%d, %d) alpha: GPU %d CPU %d\n", what, localX, localY,
+                           written[3], 255 - CanvasInputByte(localX, localY, 3));
+                }
+
+                ++badLdr;
+            }
+
+            if (shown[3] != 255) {
+                ++badDisplay;
+            }
+        }
+    }
+
+    printf("    %s: %u changed channels, LDR mismatches %u, display mismatches %u\n", what, changed,
+           badLdr, badDisplay);
+    Check(badLdr == 0 && badDisplay == 0, what);
+    Check(canvas.Lines().Size() == 0 || changed > 0, "the canvas lines change the copied image");
+}
+
+// HDR 가시화 시험(51.4.5절 PP1e3 — VisualizeHdr.rsf와 같은 식, double)이다: 휘도 계 반폭·반높이·변,
+// 숫자 자리·밀림, illuminance 계 자리·영역·변·표본 안쪽 폭, 차트 여백·아래·높이·테두리·선 반폭·숫자
+// 밀림·선 시작, tone 곡선 경사, 계 숫자 색이다(셰이더 상수와 같은 값).
+constexpr int32 HdrMeterRegionX = 180;
+constexpr int32 HdrMeterRegionY = 42;
+constexpr int32 HdrMeterSize = 10;
+constexpr int32 HdrReadoutOffset = 11;
+constexpr int32 HdrReadoutSecondOffset = 22;
+constexpr int32 HdrReadoutAdvance = 60;
+constexpr int32 HdrReadoutWideAdvance = 100;
+constexpr double HdrPrintFloatLimit = 1000.0;
+constexpr double HdrPrintLargeLimit = 999999.0;
+constexpr uint32 HdrPrintWideDigits = 10;
+constexpr uint32 HdrPrintLargeDigits = 6;
+constexpr int32 HdrIlluminanceHalfSize = 10;
+constexpr int32 HdrIlluminanceSampleInset = 2;
+constexpr double HdrIlluminanceRegionMin = -20.0;
+constexpr double HdrIlluminanceRegionMaxX = 300.0;
+constexpr double HdrIlluminanceRegionMaxY = 40.0;
+constexpr int32 HdrChartMargin = 64;
+constexpr int32 HdrChartBottom = 32;
+constexpr int32 HdrChartHeight = 128;
+constexpr double HdrChartOuterBorder = 4.0;
+constexpr double HdrAverageLineHalfWidth = 3.0;
+constexpr double HdrExposureLineHalfWidth = 2.0;
+constexpr int32 HdrChartLabelShift = 6 * 8 + 3;
+// 차트 숫자 칸 폭(글자 자리 여섯 × 8 + 그림자 1)이다.
+constexpr int32 HdrChartLabelCellWidth = 6 * 8 + 1;
+constexpr int32 HdrBiaslessLineTop = 9;
+constexpr int32 HdrExposureLineTop = 18;
+constexpr double HdrToneCurveSharpness = 100.0;
+constexpr double HdrMiddleGrey = 0.18;
+constexpr double HdrNumberColor[3] = {0.8, 0.85, 0.85};
+constexpr double HdrRec709[3] = {0.2126390059, 0.7151686788, 0.0721923154};
+// 판정 모호 폭(GPU float·CPU double): 백분위 문턱·영역 경계·막대 높이 비·선 반폭, 숫자 자리(몫의
+// 소수부가 정수에서 이 비율 × max(1, 몫) 안이면 GPU float 나눗셈·입력 오차로 자리가 바뀔 수
+// 있다)다.
+constexpr double HdrAmbiguity = 1.0e-4;
+constexpr double HdrLineAmbiguity = 1.0e-3;
+constexpr double HdrDigitAmbiguity = 1.0e-4;
+// 차트 숫자(노출 log2)는 GPU가 쓴 노출 texel 값 그대로에서 나와(장면 평균 오차 없음) float
+// log2·나눗셈 오차(약 10⁻⁷)만 남는다 — 모호 폭을 10⁻⁵로 좁힌다(batch540: Basic 노출 1.795046 +
+// 0.005의 0.1 자리 몫 18.00046이 10⁻⁴ 폭에 걸려 숫자 두 줄을 건너뛰었다).
+constexpr double HdrChartDigitAmbiguity = 1.0e-5;
+// 허용: 8 bit 2, tone 곡선 띠(경사 100 × GPU·CPU filmic 차 2⁻¹² 상한 → 255 × 100 × 2⁻¹²
+// ≈ 6.2 → 8)다.
+constexpr int HdrTolerance = 2;
+constexpr double HdrCurveError = 1.0 / 4096.0;
+constexpr int HdrCurveTolerance = 8;
+constexpr double HdrMaxSkippedFraction = 0.01;
+
+// HDR 가시화 CPU 참조 입력이다: 장면 texel(× preExposure), 프레임(노출·축소 histogram·PS 입력 LDR),
+// 노출 인자, film 상수, 사슬 입력(debug type·휘도 배율·illuminance 계), 계 평균(픽셀과 상관없다).
+struct HdrReference {
+    explicit HdrReference(Allocator& allocator) noexcept : hdr(allocator) {
+    }
+
+    Image hdr;
+    const FrameResult* frame = nullptr;
+    const SceneDesc* scene = nullptr;
+    render::EyeAdaptationParameters eye;
+    render::TonemapConstants film;
+    int32 debugType = 0;
+    double luminanceScale = 1.0;
+    bool illuminance = false;
+    double histogramMax = 0.0;
+    double meterHdr[3] = {};
+    double meterLdr[3] = {};
+    double illuminanceHdr[3] = {};
+    // 차트 숫자 둘(보정 없는 노출·노출)의 위치·자리가 모호하면 그 숫자 줄을 건너뛴다.
+    bool biaslessAmbiguous = false;
+    bool exposureAmbiguous = false;
+    // 그 두 숫자의 글자 위치(px)와 값(진단 출력)이다.
+    double chartPositions[2] = {};
+    double chartNumbers[2] = {};
+};
+
+int32 HdrDigit(float number, double digitValue) noexcept {
+    const float quotient = number / static_cast<float>(digitValue);
+    return static_cast<int32>(static_cast<uint32>(quotient) % 10u) + '0';
+}
+
+// 몫 number ÷ digitValue가 정수 경계에서 가까운가다(자리 숫자가 GPU와 다를 수 있다).
+bool HdrDigitNearBoundary(double number, double digitValue,
+                          double ambiguity = HdrDigitAmbiguity) noexcept {
+    const double quotient = number / digitValue;
+    const double fraction = quotient - math::Floor(quotient);
+    const double margin = ambiguity * math::Max(1.0, quotient);
+    return fraction < margin || 1.0 - fraction < margin;
+}
+
+// MiniFont.rsh PrintCharacter(그림자 (1, 1) 밀림 검정 다음 글자 색)다.
+void HdrPrintCharacter(int32 px, int32 py, double (&color)[3], const double (&font)[3],
+                       IntVec2& cursor, int32 code) noexcept {
+    const int32 relX = px - cursor.x;
+    const int32 relY = py - cursor.y;
+    const int32 size = render::MiniFontCharacterSize;
+    if (relX >= 0 && relY >= 0 && relX < size + 1 && relY < size + 1 &&
+        render::MiniFontTexel(code, relX - 1, relY - 1)) {
+        color[0] = color[1] = color[2] = 0.0;
+    }
+
+    if (relX >= 0 && relY >= 0 && relX < size && relY < size &&
+        render::MiniFontTexel(code, relX, relY)) {
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            color[channel] = font[channel];
+        }
+    }
+
+    cursor.x += size;
+}
+
+// PrintFloat(xxx.yyy)이다.
+void HdrPrintFloat(int32 px, int32 py, double (&color)[3], const double (&font)[3], IntVec2 leftTop,
+                   double number) noexcept {
+    const float value = static_cast<float>(number);
+    IntVec2 cursor = leftTop;
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 100.0));
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 10.0));
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 1.0));
+    HdrPrintCharacter(px, py, color, font, cursor, '.');
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 0.1));
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 0.01));
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 0.001));
+}
+
+// PrintFloatNoFractionLarge·PrintFloatNoFractionDigits(정수부 digits 자리)다.
+void HdrPrintDigits(int32 px, int32 py, double (&color)[3], const double (&font)[3],
+                    IntVec2 leftTop, double number, uint32 digits) noexcept {
+    const float value = static_cast<float>(number);
+    IntVec2 cursor = leftTop;
+    uint32 digitValue = 1;
+    for (uint32 index = 0; index + 1 < digits; ++index) {
+        digitValue *= 10u;
+    }
+
+    for (uint32 index = 0; index < digits; ++index) {
+        HdrPrintCharacter(px, py, color, font, cursor,
+                          HdrDigit(value, static_cast<double>(static_cast<float>(digitValue))));
+        digitValue /= 10u;
+    }
+}
+
+// 계 숫자(VisualizeHdrPrintReadout)다. 다음 글자 밀림을 돌려준다.
+int32 HdrPrintReadout(int32 px, int32 py, double (&color)[3], const double (&font)[3],
+                      IntVec2 leftTop, double number) noexcept {
+    if (number < HdrPrintFloatLimit) {
+        HdrPrintFloat(px, py, color, font, leftTop, number);
+        return HdrReadoutAdvance;
+    }
+
+    if (number < HdrPrintLargeLimit) {
+        HdrPrintDigits(px, py, color, font, leftTop, number, HdrPrintLargeDigits);
+        return HdrReadoutAdvance;
+    }
+
+    HdrPrintDigits(px, py, color, font, leftTop, number, HdrPrintWideDigits);
+    return HdrReadoutWideAdvance;
+}
+
+bool HdrReadoutNearBoundary(double number) noexcept {
+    if (number < HdrPrintFloatLimit) {
+        const double digits[] = {100.0, 10.0, 1.0, 0.1, 0.01, 0.001};
+        bool near = false;
+        for (const double digit : digits) {
+            near = near || HdrDigitNearBoundary(number, digit);
+        }
+
+        return near;
+    }
+
+    return true;
+}
+
+// VisualizeHdrPrintSignedFloat(UE PrintSmallFloatWithSign·PrintMediumFloatWithSign)다.
+void HdrPrintSigned(int32 px, int32 py, double (&color)[3], const double (&font)[3],
+                    IntVec2 leftTop, double number, bool thousandths) noexcept {
+    IntVec2 cursor = leftTop;
+    const bool hasSign = number < 0.0;
+    const float value = static_cast<float>(math::Abs(number)) + 0.005f;
+    const bool greater10 = value >= 10.0f;
+    const int32 size = render::MiniFontCharacterSize;
+    if (hasSign && greater10) {
+        HdrPrintCharacter(px, py, color, font, cursor, '-');
+        HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 10.0));
+    } else if (greater10) {
+        cursor.x += size;
+        HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 10.0));
+    } else if (hasSign) {
+        cursor.x += size;
+        HdrPrintCharacter(px, py, color, font, cursor, '-');
+    } else {
+        cursor.x += 2 * size;
+    }
+
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 1.0));
+    HdrPrintCharacter(px, py, color, font, cursor, '.');
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 0.1));
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 0.01));
+    if (thousandths) {
+        HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 0.001));
+    }
+}
+
+bool HdrSignedNearBoundary(double number, bool thousandths,
+                           double ambiguity = HdrDigitAmbiguity) noexcept {
+    const double value = math::Abs(number) + 0.005;
+    bool near = math::Abs(number) < ambiguity || math::Abs(value - 10.0) < ambiguity * 10.0;
+    const double digits[] = {10.0, 1.0, 0.1, 0.01, 0.001};
+    for (usize index = 0; index < (thousandths ? 5u : 4u); ++index) {
+        near = near || HdrDigitNearBoundary(value, digits[index], ambiguity);
+    }
+
+    return near;
+}
+
+// UE Colorize다.
+void HdrColorize(double x, double (&out)[3]) noexcept {
+    x = Saturate(x);
+    const double heat[3] = {1.0, 0.0, 0.0};
+    const double middle[3] = {0.0, 1.0, 0.0};
+    const double cold[3] = {0.0, 0.0, 1.0};
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        const double coldHeat = math::Lerp(cold[channel], heat[channel], x);
+        out[channel] = math::Lerp(middle[channel], coldHeat, math::Abs(0.5 - x) * 2.0);
+    }
+}
+
+double HdrPositionOf(const render::EyeAdaptationParameters& eye, double luminance) noexcept {
+    return platform::PlatformMath::Log2(luminance) * eye.histogramScale + eye.histogramBias;
+}
+
+double HdrLogLuminanceAt(const render::EyeAdaptationParameters& eye, double position) noexcept {
+    return (position - eye.histogramBias) / eye.histogramScale;
+}
+
+// HDR 장면 색 표본(PostLoadBilinear — view 사각형 UV, ÷ preExposure)이다.
+void HdrSample(const HdrReference& ref, double u, double v, double (&out)[3]) noexcept {
+    const SceneDesc& scene = *ref.scene;
+    const double hdrU = (scene.viewMinX + u * scene.viewWidth) / scene.width;
+    const double hdrV = (scene.viewMinY + v * scene.viewHeight) / scene.height;
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        out[channel] = LoadBilinear(ref.hdr, hdrU, hdrV, channel) / PreExposure;
+    }
+}
+
+bool BuildHdrReference(const FrameResult& frame, const SceneDesc& scene,
+                       const render::PostSettings& settings, const Rig& rig,
+                       HdrReference& out) noexcept {
+    if (!out.hdr.Reset(static_cast<int32>(scene.width), static_cast<int32>(scene.height))) {
+        return false;
+    }
+
+    for (int32 y = 0; y < out.hdr.height; ++y) {
+        for (int32 x = 0; x < out.hdr.width; ++x) {
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                out.hdr.At(x, y, channel) = SceneChannelTexel(scene, x, y, 1.0, channel);
+            }
+        }
+    }
+
+    out.frame = &frame;
+    out.scene = &scene;
+    out.eye = render::ComputeEyeAdaptationParameters(settings, rig.eyeAdaptation);
+    out.film = FusionFilm(settings);
+    out.debugType = rig.hdrDebugType;
+    out.luminanceScale = rig.hdrLuminanceScale;
+    out.illuminance = rig.illuminanceMeter;
+    out.histogramMax = 0.0;
+    for (const float bucket : frame.hdrHistogram) {
+        out.histogramMax = math::Max(out.histogramMax, static_cast<double>(bucket));
+    }
+
+    const IntVec2 size(scene.viewWidth, scene.viewHeight);
+    double count = 0.0;
+    for (int32 offsetX = -HdrMeterSize; offsetX <= HdrMeterSize; ++offsetX) {
+        for (int32 offsetY = -HdrMeterSize; offsetY <= HdrMeterSize; ++offsetY) {
+            const double u = 0.5 + static_cast<double>(offsetX) / size.x;
+            const double v = 0.5 + static_cast<double>(offsetY) / size.y;
+            double hdr[3];
+            HdrSample(out, u, v, hdr);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                out.meterHdr[channel] += hdr[channel];
+                out.meterLdr[channel] += LoadBytesBilinear(frame.hdrInput, size, u, v, channel);
+            }
+
+            count += 1.0;
+        }
+    }
+
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        out.meterHdr[channel] /= count;
+        out.meterLdr[channel] /= count;
+    }
+
+    const IntVec2 center(static_cast<int32>(size.x / 2.0), static_cast<int32>(size.y / 2.0));
+    const IntVec2 meterCenter(center.x, center.y - HdrIlluminanceRise);
+    count = 0.0;
+    const int32 first = -HdrIlluminanceHalfSize + HdrIlluminanceSampleInset;
+    const int32 last = HdrIlluminanceHalfSize - HdrIlluminanceSampleInset;
+    for (int32 offsetX = first; offsetX < last; ++offsetX) {
+        for (int32 offsetY = first; offsetY < last; ++offsetY) {
+            double hdr[3];
+            HdrSample(out, static_cast<double>(meterCenter.x + offsetX) / size.x,
+                      static_cast<double>(meterCenter.y + offsetY) / size.y, hdr);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                out.illuminanceHdr[channel] += hdr[channel];
+            }
+
+            count += 1.0;
+        }
+    }
+
+    for (double& value : out.illuminanceHdr) {
+        value /= count;
+    }
+
+    // 차트 숫자 위치(int(위치 − 51))와 자리다.
+    const double chartWidth = static_cast<double>(size.x - HdrChartMargin * 2);
+    const double exposure = frame.exposure[0];
+    const double biasless = 1.0 / (exposure / frame.exposure[3]);
+    const double exposureInverse = 1.0 / exposure;
+    const double positions[] = {HdrPositionOf(out.eye, biasless) * chartWidth - HdrChartLabelShift,
+                                HdrPositionOf(out.eye, exposureInverse) * chartWidth -
+                                    HdrChartLabelShift};
+    const double numbers[] = {platform::PlatformMath::Log2(biasless),
+                              platform::PlatformMath::Log2(exposureInverse / out.eye.luminanceMax)};
+    bool* flags[] = {&out.biaslessAmbiguous, &out.exposureAmbiguous};
+    for (usize index = 0; index < 2; ++index) {
+        out.chartPositions[index] = positions[index];
+        out.chartNumbers[index] = numbers[index];
+        const double fraction = positions[index] - math::Floor(positions[index]);
+        *flags[index] = fraction < HdrLineAmbiguity || 1.0 - fraction < HdrLineAmbiguity ||
+                        HdrSignedNearBoundary(numbers[index], false, HdrChartDigitAmbiguity);
+    }
+
+    return frame.hdrInput.Size() == static_cast<usize>(size.x) * size.y * 4 &&
+           frame.hdrPixels.Size() == frame.hdrInput.Size() && frame.hdrHistogramRead &&
+           out.histogramMax > 0.0;
+}
+
+// PS 출력 픽셀의 기대 부호화 값(rgba)과 허용이다. 판정이 모호하면 거짓이다.
+bool ExpectedHdrPixel(const HdrReference& ref, int32 x, int32 y, double (&out)[4],
+                      int& tolerance) noexcept {
+    const SceneDesc& scene = *ref.scene;
+    const FrameResult& frame = *ref.frame;
+    const render::EyeAdaptationParameters& eye = ref.eye;
+    const IntVec2 size(scene.viewWidth, scene.viewHeight);
+    const double u = (x + 0.5) / size.x;
+    const double v = (y + 0.5) / size.y;
+    tolerance = HdrTolerance;
+    for (uint32 channel = 0; channel < 4; ++channel) {
+        out[channel] = LoadBytesBilinear(frame.hdrInput, size, u, v, channel);
+    }
+
+    double color[3] = {out[0], out[1], out[2]};
+    const double exposure = frame.exposure[0];
+    const double averageSceneLuminance = frame.exposure[2];
+    const double resultWithoutBias = exposure / frame.exposure[3];
+    const IntVec2 center(static_cast<int32>(size.x / 2.0), static_cast<int32>(size.y / 2.0));
+    auto finish = [&]() noexcept {
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            out[channel] = color[channel];
+        }
+    };
+
+    // 휘도 계.
+    {
+        const int32 dx = x > center.x ? x - center.x : center.x - x;
+        const int32 dy = y > center.y ? y - center.y : center.y - y;
+        if (dx < HdrMeterRegionX && dy < HdrMeterRegionY) {
+            if (dx < HdrMeterSize && dy < HdrMeterSize) {
+                const bool border = dx == HdrMeterSize - 1 || dy == HdrMeterSize - 1;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    color[channel] = border ? 1.0 : ref.meterLdr[channel];
+                }
+
+                out[3] = 1.0;
+            }
+
+            double luminance = 0.0;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                luminance += ref.meterHdr[channel] * HdrRec709[channel];
+            }
+
+            IntVec2 cursor(center.x + HdrReadoutOffset, center.y + HdrReadoutOffset);
+            cursor.x += HdrPrintReadout(x, y, color, HdrNumberColor, cursor, luminance);
+            HdrPrintCharacter(x, y, color, HdrNumberColor, cursor, 'N');
+            HdrPrintCharacter(x, y, color, HdrNumberColor, cursor, 'I');
+            HdrPrintCharacter(x, y, color, HdrNumberColor, cursor, 'T');
+            cursor = IntVec2(center.x + HdrReadoutOffset, center.y + HdrReadoutSecondOffset);
+            const double ev100 =
+                platform::PlatformMath::Log2(luminance / HdrMiddleGrey / eye.luminanceMax);
+            HdrPrintSigned(x, y, color, HdrNumberColor, cursor, ev100, true);
+            cursor.x += HdrReadoutAdvance;
+            const char suffix[] = "EV100";
+            for (usize index = 0; index + 1 < sizeof(suffix); ++index) {
+                HdrPrintCharacter(x, y, color, HdrNumberColor, cursor, suffix[index]);
+            }
+
+            finish();
+            return true;
+        }
+    }
+
+    // illuminance 계.
+    if (ref.illuminance) {
+        const IntVec2 meterCenter(center.x, center.y - HdrIlluminanceRise);
+        const double dx = static_cast<double>(x - meterCenter.x);
+        const double dy = static_cast<double>(y - meterCenter.y);
+        if (dx > HdrIlluminanceRegionMin && dx < HdrIlluminanceRegionMaxX &&
+            dy < HdrIlluminanceRegionMaxY && dy > HdrIlluminanceRegionMin) {
+            const int32 absDx = static_cast<int32>(math::Abs(dx));
+            const int32 absDy = static_cast<int32>(math::Abs(dy));
+            if (absDx < HdrIlluminanceHalfSize && absDy < HdrIlluminanceHalfSize &&
+                (absDx == HdrIlluminanceHalfSize - 1 || absDy == HdrIlluminanceHalfSize - 1)) {
+                color[0] = color[1] = color[2] = 1.0;
+                out[3] = 1.0;
+            }
+
+            double illuminance[3];
+            double mean = 0.0;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                illuminance[channel] = ref.illuminanceHdr[channel] * math::Pi<double>;
+                mean += illuminance[channel] * HdrRec709[channel];
+            }
+
+            IntVec2 cursor(meterCenter.x + HdrReadoutOffset, meterCenter.y + HdrReadoutOffset);
+            cursor.x += HdrPrintReadout(x, y, color, HdrNumberColor, cursor, mean);
+            HdrPrintCharacter(x, y, color, HdrNumberColor, cursor, 'L');
+            HdrPrintCharacter(x, y, color, HdrNumberColor, cursor, 'U');
+            HdrPrintCharacter(x, y, color, HdrNumberColor, cursor, 'X');
+            const double channelColors[3][3] = {{1.0, 0.5, 0.5}, {0.5, 1.0, 0.5}, {0.5, 0.5, 1.0}};
+            IntVec2 leftTop(meterCenter.x + HdrReadoutOffset,
+                            meterCenter.y + HdrReadoutSecondOffset);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                if (illuminance[channel] < HdrPrintFloatLimit) {
+                    HdrPrintFloat(x, y, color, channelColors[channel], leftTop,
+                                  illuminance[channel]);
+                } else if (illuminance[channel] < HdrPrintLargeLimit) {
+                    HdrPrintDigits(x, y, color, channelColors[channel], leftTop,
+                                   illuminance[channel], HdrPrintLargeDigits);
+                } else {
+                    HdrPrintDigits(x, y, color, HdrNumberColor, leftTop, illuminance[channel],
+                                   HdrPrintWideDigits);
+                }
+
+                leftTop.x += HdrReadoutWideAdvance;
+            }
+
+            finish();
+            return true;
+        }
+    }
+
+    // 방식.
+    if (ref.debugType == 1 || ref.debugType == 2) {
+        double hdr[3];
+        HdrSample(ref, u, v, hdr);
+        if (ref.debugType == 1) {
+            const double logLuminance =
+                platform::PlatformMath::Log2((hdr[0] + hdr[1] + hdr[2]) / 3.0);
+            double total = 0.0;
+            double below = 0.0;
+            const double last = static_cast<double>(render::PostHistogramBucketCount - 1);
+            for (uint32 bucket = 0; bucket < render::PostHistogramBucketCount; ++bucket) {
+                const double weight = frame.hdrHistogram[bucket];
+                const double low = HdrLogLuminanceAt(eye, bucket / last);
+                const double high = HdrLogLuminanceAt(eye, (bucket + 1) / last);
+                below += weight * Saturate((logLuminance - low) / (high - low));
+                total += weight;
+            }
+
+            const double percentile = below / total;
+            if (math::Abs(percentile - eye.lowPercent) < HdrLineAmbiguity ||
+                math::Abs(percentile - eye.highPercent) < HdrLineAmbiguity) {
+                return false;
+            }
+
+            color[0] = color[1] = color[2] = percentile;
+            if (percentile < eye.lowPercent) {
+                color[0] = 0.5;
+                color[1] = color[2] = 0.0;
+            } else if (percentile >= eye.highPercent) {
+                color[0] = color[1] = 0.0;
+                color[2] = 0.5;
+            }
+        } else {
+            const double luminance =
+                math::Max(ExposureLuminanceOf(hdr, eye), eye.luminanceMin) * ref.luminanceScale;
+            color[0] = color[1] = color[2] = luminance;
+        }
+    } else if (ref.debugType != 0) {
+        color[0] = color[1] = color[2] = 0.0;
+    }
+
+    // histogram 차트.
+    const IntVec2 leftTop(HdrChartMargin, size.y - HdrChartHeight - HdrChartBottom);
+    const IntVec2 chart(size.x - HdrChartMargin * 2, HdrChartHeight);
+    const double insetX = static_cast<double>(x - leftTop.x);
+    const double insetY = static_cast<double>(y - leftTop.y);
+    const double insetU = insetX / chart.x;
+    const double insetV = insetY / chart.y;
+    double borderColor[3];
+    HdrColorize(insetU, borderColor);
+    const IntVec2 rightBottom(leftTop.x + chart.x - 1, leftTop.y + chart.y - 1);
+    const double relX =
+        static_cast<double>(math::Max(0, x - rightBottom.x) + math::Max(0, leftTop.x - x));
+    const double relY =
+        static_cast<double>(math::Max(0, y - rightBottom.y) + math::Max(0, leftTop.y - y));
+    const double distance = platform::PlatformMath::Sqrt(relX * relX + relY * relY);
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        color[channel] =
+            math::Lerp(0.0, color[channel], Saturate(distance - (HdrChartOuterBorder + 2.0)));
+        color[channel] = math::Lerp(borderColor[channel], color[channel],
+                                    Saturate(distance - (HdrChartOuterBorder + 1.0)));
+        color[channel] = math::Lerp(0.0, color[channel], Saturate(distance - 1.0));
+    }
+
+    if (distance > 0.0) {
+        finish();
+        return true;
+    }
+
+    const uint32 bucket = static_cast<uint32>(insetU * render::PostHistogramBucketCount);
+    const double minPosition = HdrPositionOf(eye, eye.minAverageLuminance / HdrMiddleGrey);
+    const double maxPosition = HdrPositionOf(eye, eye.maxAverageLuminance / HdrMiddleGrey);
+    if (math::Abs(insetU - minPosition) < HdrAmbiguity ||
+        math::Abs(insetU - maxPosition) < HdrAmbiguity) {
+        return false;
+    }
+
+    const double region[3] = {0.5, insetU < minPosition || insetU >= maxPosition ? 0.5 : 0.8, 0.5};
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        color[channel] = math::Lerp(color[channel], region[channel], 0.5);
+    }
+
+    const double bar = frame.hdrHistogram[bucket] / ref.histogramMax;
+    if (bar != 1.0 - insetV && math::Abs(bar - (1.0 - insetV)) < HdrAmbiguity) {
+        return false;
+    }
+
+    if (bar >= 1.0 - insetV) {
+        double colorized[3];
+        HdrColorize(insetU, colorized);
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            color[channel] = math::Lerp(color[channel], colorized[channel], 0.5);
+        }
+    }
+
+    {
+        const double luminance =
+            platform::PlatformMath::Pow(2.0, HdrLogLuminanceAt(eye, insetU)) * exposure;
+        const double grey[3] = {luminance, luminance, luminance};
+        double tone[3];
+        FilmToneMapAP1(grey, ref.film, tone);
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            const double gap = math::Abs(tone[channel] - (1.0 - insetV));
+            const double mask = Saturate(1.0 - HdrToneCurveSharpness * gap);
+            if (1.0 - HdrToneCurveSharpness * (gap - HdrCurveError) > 0.0) {
+                tolerance = HdrCurveTolerance;
+            }
+
+            color[channel] = math::Lerp(color[channel], 1.0, mask);
+        }
+    }
+
+    {
+        const double valuePx = HdrPositionOf(eye, averageSceneLuminance / HdrMiddleGrey) * chart.x;
+        const double gap = math::Abs(insetX - valuePx);
+        if (math::Abs(gap - HdrAverageLineHalfWidth) < HdrLineAmbiguity) {
+            return false;
+        }
+
+        if (gap < HdrAverageLineHalfWidth) {
+            const double blue[3] = {0.0, 0.0, 1.0};
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                color[channel] = math::Lerp(color[channel], blue[channel], 0.5);
+            }
+
+            out[3] = math::Lerp(out[3], 0.0, 0.5);
+        }
+    }
+
+    // 보정 없는 노출(보라)과 노출(흰): 숫자 다음 선이다.
+    const double lineInverses[] = {1.0 / resultWithoutBias, 1.0 / exposure};
+    const double lineNumbers[] = {platform::PlatformMath::Log2(lineInverses[0]),
+                                  platform::PlatformMath::Log2(lineInverses[1] / eye.luminanceMax)};
+    const double fontColors[2][3] = {{1.0, 0.0, 1.0}, {1.0, 1.0, 1.0}};
+    const double lineColors[2][3] = {{0.5, 0.0, 0.5}, {1.0, 1.0, 1.0}};
+    const int32 lineTops[] = {HdrBiaslessLineTop, HdrExposureLineTop};
+    const bool ambiguous[] = {ref.biaslessAmbiguous, ref.exposureAmbiguous};
+    for (usize line = 0; line < 2; ++line) {
+        const double valuePx = HdrPositionOf(eye, lineInverses[line]) * chart.x;
+        // 모호하면 숫자 칸(글자 6 × 8 + 그림자 1, 위치가 1 px 밀릴 수 있어 양옆 1 px 더)만
+        // 건너뛴다.
+        const int32 cellX = leftTop.x + static_cast<int32>(valuePx - HdrChartLabelShift);
+        const bool printCell = y >= leftTop.y + 1 &&
+                               y < leftTop.y + 1 + render::MiniFontCharacterSize + 1 &&
+                               x >= cellX - 1 && x < cellX + HdrChartLabelCellWidth + 1;
+        if (ambiguous[line] && printCell) {
+            return false;
+        }
+
+        HdrPrintSigned(x, y, color, fontColors[line], IntVec2(cellX, leftTop.y + 1),
+                       lineNumbers[line], false);
+        const double gap = math::Abs(insetX - valuePx);
+        if (math::Abs(gap - HdrExposureLineHalfWidth) < HdrLineAmbiguity) {
+            return false;
+        }
+
+        if (gap < HdrExposureLineHalfWidth && y > leftTop.y + lineTops[line]) {
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                color[channel] = lineColors[line][channel];
+            }
+
+            out[3] = 0.0;
+        }
+    }
+
+    finish();
+    return true;
+}
+
+// PS 출력 중간 = CPU(rgba)와 표시 = 그 중간 + 글자 줄(canvas CPU 식)을 본다. red·blue는 방식 1의
+// 낮은·높은 백분율 색 픽셀 수다.
+void CheckHdrFrame(const HdrReference& ref, const render::PostSettings& settings, const char* what,
+                   uint32* red = nullptr, uint32* blue = nullptr) noexcept {
+    const FrameResult& frame = *ref.frame;
+    const SceneDesc& scene = *ref.scene;
+    const IntVec2 size(scene.viewWidth, scene.viewHeight);
+    uint32 bad = 0;
+    uint32 compared = 0;
+    uint32 skipped = 0;
+    uint32 lowered = 0;
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            double expected[4];
+            int tolerance = HdrTolerance;
+            if (!ExpectedHdrPixel(ref, x, y, expected, tolerance)) {
+                ++skipped;
+                continue;
+            }
+
+            ++compared;
+            lowered += expected[3] < 1.0 ? 1u : 0u;
+            if (red != nullptr && expected[0] == 0.5 && expected[1] == 0.0 && expected[2] == 0.0) {
+                ++*red;
+            }
+
+            if (blue != nullptr && expected[0] == 0.0 && expected[1] == 0.0 && expected[2] == 0.5) {
+                ++*blue;
+            }
+
+            const uint8* got = frame.hdrPixels.Data() +
+                               (static_cast<usize>(y) * static_cast<usize>(size.x) + x) * 4;
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                const int difference =
+                    static_cast<int>(got[channel]) - VisualizeByte(expected[channel]);
+                if (difference > tolerance || -difference > tolerance) {
+                    if (bad < VisualizeReportedMismatches) {
+                        printf("    %s pixel (%d, %d) channel %u: GPU %d CPU %d\n", what, x, y,
+                               channel, got[channel], VisualizeByte(expected[channel]));
+                    }
+
+                    ++bad;
+                }
+            }
+        }
+    }
+
+    printf("    %s: %u pixels compared, %u ambiguous skipped, %u mismatches, %u lowered alpha\n",
+           what, compared, skipped, bad, lowered);
+    const bool fewSkipped =
+        static_cast<double>(skipped) <= HdrMaxSkippedFraction * (compared + skipped);
+    Check(bad == 0 && compared > 0 && fewSkipped, what);
+
+    // 표시 = 중간 + canvas 글자 줄(UE AddDrawCanvasPass "Overlay").
+    render::VisualizeHdrLabelInputs labelInputs;
+    labelInputs.settings = &settings;
+    labelInputs.eye = &ref.eye;
+    labelInputs.preExposure = PreExposure;
+    labelInputs.illuminanceMeter = ref.illuminance;
+    render::PostCanvasText labels;
+    Check(render::AddVisualizeHdrLabels(labels, size, labelInputs) > 0,
+          "the HDR visualization has canvas labels");
+    uint32 badDisplay = 0;
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            int expected[3];
+            bool exact = true;
+            ExpectedCanvasPixel(labels, x, y, expected, exact, frame.hdrPixels.Data(), size.x);
+            const uint8* got =
+                frame.display.Data() +
+                (static_cast<usize>(y + scene.viewMinY) * scene.width + x + scene.viewMinX) * 4;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const int difference = static_cast<int>(got[channel]) - expected[channel];
+                if (difference > HdrTolerance || -difference > HdrTolerance) {
+                    if (badDisplay == 0) {
+                        printf("    %s display pixel (%d, %d) channel %u: GPU %d CPU %d\n", what, x,
+                               y, channel, got[channel], expected[channel]);
+                    }
+
+                    ++badDisplay;
+                }
+            }
+        }
+    }
+
+    Check(badDisplay == 0, "the HDR visualization display draws the labels over the PS output");
+}
+
+// 축소 histogram = 행 합(GPU 행 readback의 double 합 — float 순차 합과 상대 10⁻⁵)이다.
+void CheckHdrHistogram(const FrameResult& frame, const char* what) noexcept {
+    uint32 bad = 0;
+    double total = 0.0;
+    for (uint32 bucket = 0; bucket < render::PostHistogramBucketCount; ++bucket) {
+        total += frame.histogram[bucket];
+        if (!NearRelative(frame.hdrHistogram[bucket], frame.histogram[bucket], 1.0e-5)) {
+            if (bad == 0) {
+                printf("    %s bucket %u: reduced %.9g rows %.9g\n", what, bucket,
+                       frame.hdrHistogram[bucket], frame.histogram[bucket]);
+            }
+
+            ++bad;
+        }
+    }
+
+    Check(bad == 0 && frame.histogramRows > 0 && total > 0.0, what);
 }
 
 } // namespace
@@ -1820,6 +4883,9 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             CheckExposure(current,
                           ExpectedStep(current, BandsScene, 1.0, parameters, 0.0, ShortFrame, true),
                           "the first frame exposure is the target (no history)");
+            CheckSceneChain(current, BandsScene, 1.0, true, allocator,
+                            "the half resolution scene color and scene downsample chain equal "
+                            "the CPU downsample");
             CheckBloom(current, BandsScene, 1.0, settings, allocator, bloom,
                        "the bloom of the bands scene equals the CPU reference");
             CheckDisplay(lut, current, BandsScene, 1.0, settings, &bloom,
@@ -1871,17 +4937,214 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         manual.bloomIntensity = 0.0f;
         const render::EyeAdaptationParameters manualParameters =
             render::ComputeEyeAdaptationParameters(manual);
+        // 수동 평균은 빈 histogram 값(최소 평균 ÷ 0.18 — UE BlackDummy histogram)이다.
+        const double manualAverage =
+            manualParameters.minAverageLuminance / render::ExposureMiddleGrey;
         RunFrame(rig, BandsScene, 1.0, manual, ShortFrame, false, current);
         if (current.ok) {
-            render::EyeAdaptationResult expected;
-            expected.exposureScale = render::FixedExposureScale(manualParameters);
-            expected.targetScale = expected.exposureScale;
-            expected.averageLuminance = manualParameters.minAverageLuminance;
-            expected.compensation = manualParameters.compensation;
-            CheckExposure(current, expected, "manual exposure is the fixed physical camera scale");
+            CheckExposure(
+                current,
+                render::EyeAdaptationStep(manualAverage, 0.0, ShortFrame, false, manualParameters),
+                "manual exposure is the fixed physical camera scale");
+            Check(NearRelative(current.exposure[0], render::FixedExposureScale(manualParameters),
+                               ExposureTolerance),
+                  "manual exposure equals the fixed exposure scale");
             Check(current.bloom.width == 0, "a zero bloom intensity adds no bloom passes");
+            Check(current.sceneChain[0].width == 0,
+                  "manual exposure without bloom makes no half resolution scene color");
             CheckDisplay(lut, current, BandsScene, 1.0, manual, nullptr,
                          "the display color without bloom equals the CPU tone map");
+        }
+
+        // 프레임 5a–5d(51.4.6절 PP1f1): view 노출 선택. 고정 노출(EV100 3) cut → histogram은
+        // 그대로 세고 목표는 고정 흰 점, 보정 1.
+        {
+            render::EyeAdaptationOptions fixed;
+            fixed.fixedExposure = true;
+            fixed.fixedEv100 = FixedExposureTestEv100;
+            const render::EyeAdaptationParameters fixedParameters =
+                render::ComputeEyeAdaptationParameters(settings, fixed);
+            rig.eyeAdaptation = fixed;
+            RunFrame(rig, BandsScene, 1.0, settings, ShortFrame, true, current);
+            if (current.ok) {
+                CheckExposure(
+                    current,
+                    ExpectedStep(current, BandsScene, 1.0, fixedParameters, 0.0, ShortFrame, true),
+                    "fixed exposure targets the fixed EV100 white point");
+                Check(NearRelative(current.exposure[0], render::FixedExposureScale(fixedParameters),
+                                   ExposureTolerance) &&
+                          current.exposure[3] == 1.0f,
+                      "fixed exposure equals the fixed exposure scale without compensation");
+            }
+
+            // override 2(Basic) — 설정은 Histogram이어도 Basic CS 경로다.
+            render::EyeAdaptationOptions overridden;
+            overridden.methodOverride = render::ExposureOverrideBasic;
+            render::PostSettings histogramNoBloom = PlainSettings();
+            histogramNoBloom.bloomIntensity = 0.0f;
+            const render::EyeAdaptationParameters overriddenParameters =
+                render::ComputeEyeAdaptationParameters(histogramNoBloom, overridden);
+            Check(overriddenParameters.basic, "method override 2 resolves to basic exposure");
+            rig.eyeAdaptation = overridden;
+            RunFrame(rig, SpotsScene, 1.0, histogramNoBloom, ShortFrame, true, current);
+            if (current.ok) {
+                CheckExposure(current,
+                              ExpectedBasicStep(current, SpotsScene, 1.0, overriddenParameters, 0.0,
+                                                ShortFrame, true, allocator),
+                              "method override 2 runs the basic exposure of a histogram view");
+                Check(current.histogramRows == 0, "method override 2 counts no histogram");
+            }
+
+            // 품질 0(show flag 끔) → 수동, 흰 점 1·보정 1 → 노출 1.
+            render::EyeAdaptationOptions off;
+            off.quality = 0;
+            off.showFlag = false;
+            const render::EyeAdaptationParameters offParameters =
+                render::ComputeEyeAdaptationParameters(settings, off);
+            rig.eyeAdaptation = off;
+            RunFrame(rig, BandsScene, 1.0, settings, ShortFrame, false, current);
+            if (current.ok) {
+                CheckExposure(current,
+                              render::EyeAdaptationStep(offParameters.minAverageLuminance /
+                                                            render::ExposureMiddleGrey,
+                                                        0.0, ShortFrame, false, offParameters),
+                              "eye adaptation quality 0 turns auto exposure off");
+                Check(NearRelative(current.exposure[0], 1.0, ExposureTolerance),
+                      "auto exposure off gives exposure 1");
+            }
+
+            // 휘도 범위 확장 끔: 밝기 = 휘도, histogram 범위 = log2 휘도.
+            render::EyeAdaptationOptions narrow;
+            narrow.extendLuminanceRange = false;
+            render::PostSettings luminance = PlainSettings();
+            luminance.exposureMinEv100 = NarrowRangeMinLuminance;
+            luminance.exposureMaxEv100 = NarrowRangeMaxLuminance;
+            luminance.histogramLogMin = NarrowRangeHistogramLogMin;
+            luminance.histogramLogMax = NarrowRangeHistogramLogMax;
+            const render::EyeAdaptationParameters narrowParameters =
+                render::ComputeEyeAdaptationParameters(luminance, narrow);
+            rig.eyeAdaptation = narrow;
+            RunFrame(rig, BandsScene, 1.0, luminance, ShortFrame, true, current);
+            if (current.ok) {
+                CheckExposure(
+                    current,
+                    ExpectedStep(current, BandsScene, 1.0, narrowParameters, 0.0, ShortFrame, true),
+                    "auto exposure without the extended luminance range equals the CPU "
+                    "reference");
+            }
+
+            // 프레임 5e(PP1f1 리뷰 S2-3): 고정 노출 + 보정 커브 → 커브를 쓰지 않는다(UE
+            // IsCurveLUTUsed — 노출 = 고정 배율, 보정 1).
+            render::PostSettings plainCurved = PlainSettings();
+            plainCurved.autoExposureBiasCurve = TestBiasCurve();
+            const render::EyeAdaptationParameters fixedCurvedParameters =
+                render::ComputeEyeAdaptationParameters(plainCurved, fixed);
+            Check(!fixedCurvedParameters.curveLut && fixedCurvedParameters.compensationCurve == 1.0,
+                  "fixed exposure uses no compensation curve");
+            rig.eyeAdaptation = fixed;
+            RunFrame(rig, BandsScene, 1.0, plainCurved, ShortFrame, true, current);
+            if (current.ok) {
+                Check(NearRelative(current.exposure[0],
+                                   render::FixedExposureScale(fixedCurvedParameters),
+                                   ExposureTolerance) &&
+                          current.exposure[3] == 1.0f,
+                      "fixed exposure ignores the exposure compensation curve");
+            }
+
+            // 프레임 5f·5g(51.4.6절 PP1f2): 휘도 가중 방식 1·2 — 색 띠 장면의 histogram = 가중 dot
+            // CPU 참조이고, 그 평균이 균등 가중과 다르다.
+            const render::EyeAdaptationParameters uniformParameters =
+                render::ComputeEyeAdaptationParameters(settings);
+            double uniformHistogram[render::PostHistogramBucketCount];
+            ReferenceHistogram(TintedBandsScene, 1.0, uniformParameters, {}, uniformHistogram);
+            const double uniformAverage = render::HistogramAverageLuminance(
+                Span<const double>(uniformHistogram), uniformParameters);
+            const int32 weightedMethods[] = {render::ExposureLuminanceMethodNtsc,
+                                             render::ExposureLuminanceMethodWorkingColorSpace};
+            for (const int32 method : weightedMethods) {
+                render::EyeAdaptationOptions weighted;
+                weighted.luminanceMethod = method;
+                const render::EyeAdaptationParameters weightedParameters =
+                    render::ComputeEyeAdaptationParameters(settings, weighted);
+                double weightedHistogram[render::PostHistogramBucketCount];
+                ReferenceHistogram(TintedBandsScene, 1.0, weightedParameters, {},
+                                   weightedHistogram);
+                Check(!NearRelative(render::HistogramAverageLuminance(
+                                        Span<const double>(weightedHistogram), weightedParameters),
+                                    uniformAverage, ExposureTolerance),
+                      "the luminance method changes the histogram average of the tinted scene");
+                rig.eyeAdaptation = weighted;
+                RunFrame(rig, TintedBandsScene, 1.0, settings, ShortFrame, true, current);
+                if (current.ok) {
+                    CheckExposure(current,
+                                  ExpectedStep(current, TintedBandsScene, 1.0, weightedParameters,
+                                               0.0, ShortFrame, true),
+                                  "the luminance method weighs the histogram exposure");
+                }
+            }
+
+            // 프레임 5h: Basic + 휘도 가중 방식 1 — 장면 사슬 log 휘도 알파가 가중 dot이다.
+            render::EyeAdaptationOptions basicWeighted;
+            basicWeighted.methodOverride = render::ExposureOverrideBasic;
+            basicWeighted.luminanceMethod = render::ExposureLuminanceMethodNtsc;
+            const render::EyeAdaptationParameters basicWeightedParameters =
+                render::ComputeEyeAdaptationParameters(histogramNoBloom, basicWeighted);
+            rig.eyeAdaptation = basicWeighted;
+            RunFrame(rig, TintedSpotsScene, 1.0, histogramNoBloom, ShortFrame, true, current);
+            if (current.ok) {
+                CheckExposure(current,
+                              ExpectedBasicStep(current, TintedSpotsScene, 1.0,
+                                                basicWeightedParameters, 0.0, ShortFrame, true,
+                                                allocator),
+                              "the luminance method weighs the basic exposure log luminance");
+            }
+
+            // 프레임 5i: 커브 LUT 표본 16·범위 [−5, 15] — 셰이더가 파라미터 배율·치우침으로 읽는다.
+            render::EyeAdaptationOptions lutLayout;
+            lutLayout.curveLutSamples = CurveLutTestSamples;
+            lutLayout.curveLutMinX = CurveLutTestMinX;
+            lutLayout.curveLutMaxX = CurveLutTestMaxX;
+            const render::EyeAdaptationParameters lutLayoutParameters =
+                render::ComputeEyeAdaptationParameters(plainCurved, lutLayout);
+            Check(lutLayoutParameters.curveLut && lutLayoutParameters.curveLutSamples ==
+                                                      static_cast<uint32>(CurveLutTestSamples),
+                  "the curve LUT frame uses 16 samples");
+            rig.eyeAdaptation = lutLayout;
+            RunFrame(rig, BandsScene, 1.0, plainCurved, ShortFrame, true, current);
+            if (current.ok) {
+                CheckExposure(current,
+                              ExpectedStep(current, BandsScene, 1.0, lutLayoutParameters, 0.0,
+                                           ShortFrame, true, {}, &plainCurved),
+                              "the curve LUT sample count and range scale the exposure curve");
+            }
+
+            // 프레임 5j: 커브 LUT 끔 — 흰 LUT, 보정 = 설정 보정 × 직전 평균의 CPU 커브(UE
+            // GetAutoExposureCompensationFromCurve).
+            render::EyeAdaptationOptions lutOff;
+            lutOff.curveLut = false;
+            lutOff.lastAverageSceneLuminance = static_cast<double>(CurveLutOffLastAverage);
+            const render::EyeAdaptationParameters lutOffParameters =
+                render::ComputeEyeAdaptationParameters(plainCurved, lutOff);
+            Check(!lutOffParameters.curveLut &&
+                      !NearRelative(lutOffParameters.compensationCurve, 1.0, ExposureTolerance),
+                  "without the curve LUT the CPU curve of the last average is not 1");
+            rig.eyeAdaptation = lutOff;
+            RunFrame(rig, BandsScene, 1.0, plainCurved, ShortFrame, true, current, false,
+                     CurveLutOffLastAverage);
+            if (current.ok) {
+                CheckExposure(current,
+                              ExpectedStep(current, BandsScene, 1.0, lutOffParameters, 0.0,
+                                           ShortFrame, true, {}, &plainCurved),
+                              "without the curve LUT the exposure applies the CPU curve");
+                Check(
+                    NearRelative(current.exposure[3],
+                                 lutOffParameters.compensation * lutOffParameters.compensationCurve,
+                                 ExposureTolerance),
+                    "without the curve LUT the compensation is the settings times the CPU "
+                    "curve");
+            }
+
+            rig.eyeAdaptation = render::EyeAdaptationOptions{};
         }
 
         // 프레임 6: 점광 장면(view offset, fast 단) cut → bloom·표시 색 대조.
@@ -1890,6 +5153,8 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             CheckExposure(current,
                           ExpectedStep(current, SpotsScene, 1.0, parameters, 0.0, ShortFrame, true),
                           "the spots scene exposure is the target after a cut");
+            CheckSceneChain(current, SpotsScene, 1.0, true, allocator,
+                            "the spots scene downsample chain (view offset) equals the CPU");
             CheckBloom(current, SpotsScene, 1.0, settings, allocator, bloom,
                        "the bloom of the spots scene (fast stages) equals the CPU reference");
             CheckDisplay(lut, current, SpotsScene, 1.0, settings, &bloom,
@@ -1901,8 +5166,1037 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         threshold.bloomThreshold = TestBloomThreshold;
         RunFrame(rig, SpotsScene, 1.0, threshold, ShortFrame, true, current);
         if (current.ok) {
+            CheckSceneChain(current, SpotsScene, 1.0, false, allocator,
+                            "a thresholded bloom keeps the half resolution scene color and makes "
+                            "no scene chain (the bloom setup chain is its own)");
             CheckBloom(current, SpotsScene, 1.0, threshold, allocator, bloom,
                        "the thresholded bloom equals the CPU reference");
+        }
+
+        // 프레임 8: Basic 노출(51.4.2절 PP1b2)·bloom 끔, 점광 장면 cut → 장면 사슬(소비자는 Basic
+        // 하나)의 마지막 단 log 휘도 평균의 목표, histogram 없음.
+        render::PostSettings basic = PlainSettings();
+        basic.exposureMethod = render::AutoExposureMethod::Basic;
+        basic.bloomIntensity = 0.0f;
+        const render::EyeAdaptationParameters basicParameters =
+            render::ComputeEyeAdaptationParameters(basic);
+        RunFrame(rig, SpotsScene, 1.0, basic, ShortFrame, true, current);
+        if (current.ok) {
+            CheckExposure(current,
+                          ExpectedBasicStep(current, SpotsScene, 1.0, basicParameters, 0.0,
+                                            ShortFrame, true, allocator),
+                          "the basic exposure after a cut is the target of the log luminance "
+                          "average");
+            CheckSceneChain(current, SpotsScene, 1.0, true, allocator,
+                            "basic exposure makes the scene downsample chain without bloom");
+            Check(current.histogramRows == 0, "basic exposure counts no histogram");
+            CheckDisplay(lut, current, SpotsScene, 1.0, basic, nullptr,
+                         "the basic exposure display color equals the CPU tone map");
+        }
+
+        // 프레임 9: Basic, 1 f-stop 밝게 1/60초 → 지수 적응(이력은 프레임 8).
+        const float basicExposure = current.exposure[0];
+        const bool basicOk = current.ok;
+        RunFrame(rig, SpotsScene, 2.0, basic, ShortFrame, false, current);
+        if (basicOk && current.ok) {
+            CheckExposure(current,
+                          ExpectedBasicStep(current, SpotsScene, 2.0, basicParameters,
+                                            basicExposure, ShortFrame, false, allocator),
+                          "the basic exposure adapts from the previous frame");
+            Check(current.exposure[0] < basicExposure,
+                  "the brighter scene lowers the basic exposure");
+        }
+
+        // 프레임 9a(PP1b2 리뷰 S1): Basic, 점광 장면 × 0.01 cut → 바탕이 histogram bucket 0(흑
+        // bucket 가중 기본 0 — 사각형·점·선만으로 평균).
+        RunFrame(rig, SpotsScene, 0.01, basic, ShortFrame, true, current);
+        if (current.ok) {
+            // 이 프레임이 흑 bucket 경로를 지나는지 본다(PP1b3 리뷰 N4).
+            bool blackTexel = false;
+            for (const double alpha : current.lastAlpha) {
+                blackTexel = blackTexel || alpha < 1.0 / static_cast<double>(
+                                                             render::PostHistogramBucketCount - 1);
+            }
+
+            Check(blackTexel, "the black bucket frame has texels in histogram bucket 0");
+            CheckExposure(current,
+                          ExpectedBasicStep(current, SpotsScene, 0.01, basicParameters, 0.0,
+                                            ShortFrame, true, allocator),
+                          "the basic exposure ignores black bucket texels");
+        }
+
+        // 프레임 9b(PP1b2 리뷰 N6): Basic + threshold 없는 bloom → bloom이 알파에 log 휘도가 든
+        // 장면 사슬을 그대로 쓴다.
+        render::PostSettings basicBloom = PlainSettings();
+        basicBloom.exposureMethod = render::AutoExposureMethod::Basic;
+        RunFrame(rig, SpotsScene, 1.0, basicBloom, ShortFrame, true, current);
+        if (current.ok) {
+            CheckBloom(current, SpotsScene, 1.0, basicBloom, allocator, bloom,
+                       "the bloom over the basic exposure scene chain equals the CPU reference");
+        }
+
+        // 알 수 없는 노출 방식은 view를 그리지 않는다(PP1b2 리뷰 N4).
+        CheckUnknownExposureMethod(rig);
+
+        // 프레임 10(51.4.2절 PP1b3): histogram + 미터링 mask, bloom 끔, 띠 장면 cut → quad 가중이
+        // mask인 histogram의 목표. 자동 노출만이면 half-res는 있고 장면 사슬은 없다.
+        render::PostSettings unbloomed = PlainSettings();
+        unbloomed.bloomIntensity = 0.0f;
+        const render::ExposureMeterMask meterMask = TestMeterMask();
+        RunFrame(rig, BandsScene, 1.0, unbloomed, ShortFrame, true, current, true);
+        if (current.ok) {
+            CheckExposure(current,
+                          ExpectedStep(current, BandsScene, 1.0, parameters, 0.0, ShortFrame, true,
+                                       meterMask),
+                          "the meter mask weighs the histogram quads");
+            // mask가 평균을 실제로 바꾸는 장면인지 본다(PP1b3 리뷰 N4).
+            double maskedHistogram[render::PostHistogramBucketCount];
+            double plainHistogram[render::PostHistogramBucketCount];
+            ReferenceHistogram(BandsScene, 1.0, parameters, meterMask, maskedHistogram);
+            ReferenceHistogram(BandsScene, 1.0, parameters, {}, plainHistogram);
+            Check(!NearRelative(render::HistogramAverageLuminance(
+                                    Span<const double>(maskedHistogram), parameters),
+                                render::HistogramAverageLuminance(
+                                    Span<const double>(plainHistogram), parameters),
+                                ExposureTolerance),
+                  "the meter mask changes the histogram average of the frame");
+            CheckSceneChain(current, BandsScene, 1.0, false, allocator,
+                            "auto exposure without bloom makes the half resolution scene color "
+                            "and no scene chain");
+            Check(current.bloom.width == 0, "a zero bloom intensity adds no bloom passes");
+        }
+
+        // 프레임 11: Basic + 미터링 mask, cut. 창 장면이다 — 창이 mask 가중이 낮은 왼쪽
+        // 열에 있어 평균이 바뀐다(점광 장면은 마지막 단 알파가 거의 고르게 0.05라 mask가 평균을
+        // 바꾸지 않았다 — batch531 d3d12).
+        RunFrame(rig, WindowScene, 1.0, basic, ShortFrame, true, current, true);
+        if (current.ok) {
+            CheckExposure(current,
+                          ExpectedBasicStep(current, WindowScene, 1.0, basicParameters, 0.0,
+                                            ShortFrame, true, allocator, meterMask),
+                          "the meter mask weighs the basic exposure samples");
+            const usize texels = current.lastAlpha.Size();
+            const Image& last = current.sceneChain[render::PostSceneChainStageCount - 1];
+            Check(texels != 0 &&
+                      !NearRelative(render::BasicAverageLuminance(
+                                        Span<const double>(current.lastAlpha.Data(), texels),
+                                        last.width, last.height, basicParameters, meterMask),
+                                    render::BasicAverageLuminance(
+                                        Span<const double>(current.lastAlpha.Data(), texels),
+                                        last.width, last.height, basicParameters),
+                                    ExposureTolerance),
+                  "the meter mask changes the basic exposure average of the frame");
+        }
+
+        // 프레임 12: histogram + 보정 커브, 띠 장면 cut → 보정 × 2^커브(LUT).
+        // 커브 LUT 사용 여부·배치는 커브가 있는 설정의 파라미터다(51.4.6절 PP1f2).
+        render::PostSettings curved = PlainSettings();
+        curved.autoExposureBiasCurve = TestBiasCurve();
+        const render::EyeAdaptationParameters curvedParameters =
+            render::ComputeEyeAdaptationParameters(curved);
+        RunFrame(rig, BandsScene, 1.0, curved, ShortFrame, true, current);
+        if (current.ok) {
+            CheckExposure(current,
+                          ExpectedStep(current, BandsScene, 1.0, curvedParameters, 0.0, ShortFrame,
+                                       true, {}, &curved),
+                          "the exposure compensation curve scales the histogram exposure");
+            Check(current.exposure[3] > static_cast<float>(parameters.compensation),
+                  "the compensation curve raises the compensation");
+        }
+
+        // 프레임 13: Basic + 보정 커브 + mask, 점광 장면 cut. 수동 노출은 커브를 쓰지 않는다.
+        render::PostSettings basicCurved = basic;
+        basicCurved.autoExposureBiasCurve = TestBiasCurve();
+        const render::EyeAdaptationParameters basicCurvedParameters =
+            render::ComputeEyeAdaptationParameters(basicCurved);
+        RunFrame(rig, SpotsScene, 1.0, basicCurved, ShortFrame, true, current, true);
+        if (current.ok) {
+            CheckExposure(current,
+                          ExpectedBasicStep(current, SpotsScene, 1.0, basicCurvedParameters, 0.0,
+                                            ShortFrame, true, allocator, meterMask, &basicCurved),
+                          "the exposure compensation curve and meter mask apply to basic "
+                          "exposure");
+        }
+
+        // 수동 + 커브 + mask: 커브는 빈 histogram 평균으로 곱하고(UE IsCurveLUTUsed) mask는 읽지
+        // 않는다(PP1b3 리뷰 S3).
+        render::PostSettings manualCurved = manual;
+        manualCurved.autoExposureBiasCurve = TestBiasCurve();
+        const render::EyeAdaptationParameters manualCurvedParameters =
+            render::ComputeEyeAdaptationParameters(manualCurved);
+        RunFrame(rig, BandsScene, 1.0, manualCurved, ShortFrame, false, current, true);
+        if (current.ok) {
+            CheckExposure(current,
+                          render::EyeAdaptationStep(
+                              manualAverage, 0.0, ShortFrame, false, manualCurvedParameters,
+                              CurveFactor(manualCurved, manualAverage, manualCurvedParameters)),
+                          "manual exposure applies the compensation curve at its fixed average "
+                          "and ignores the meter mask");
+        }
+
+        // 지역 노출(51.4.3절 PP1c1) — 창 장면. 프레임 14: histogram 노출 + 지역 노출(커브는 평균
+        // 장면 휘도 0.5로): grid·blurred·평균 지역 노출 = CPU, readback 판 = 텍스처.
+        const render::PostSettings window = WindowSettings();
+        const render::EyeAdaptationParameters windowEye =
+            render::ComputeEyeAdaptationParameters(window);
+        RunFrame(rig, WindowScene, 1.0, window, ShortFrame, true, current, false,
+                 WindowLastAverageSceneLuminance, true);
+        if (current.ok) {
+            CheckLocalExposureGrid(current, window, WindowLastAverageSceneLuminance, allocator,
+                                   "the local exposure grid equals the CPU bilateral grid");
+            CheckBlurredLogLuminance(current, window, allocator,
+                                     "the blurred log luminance equals the CPU mirror Gaussian");
+            const render::LocalExposureParameters local =
+                WindowLocal(current, window, windowEye, WindowLastAverageSceneLuminance);
+            const double expected = render::AverageLocalExposureFromHistogram(
+                Span<const double>(current.histogram), current.exposure[0], current.exposure[3],
+                windowEye, local);
+            printf("    local exposure window: average local exposure GPU %g CPU %g\n",
+                   static_cast<double>(current.averageLocalExposure), expected);
+            Check(
+                NearRelative(current.averageLocalExposure, expected, AverageLocalExposureTolerance),
+                "the histogram average local exposure equals the CPU");
+            Check(!NearRelative(expected, 1.0, ExposureTolerance),
+                  "the window frame average local exposure is not 1");
+            CheckReadbackBoard(current,
+                               "the exposure readback board carries the exposure and average "
+                               "local exposure textures");
+            // 표시·bloom(51.4.3절 PP1c2): LE는 GPU grid·blurred로 CPU 식, bloom은 setup에 LE.
+            LocalExposureReference reference(allocator);
+            const bool referenced = BuildLocalExposureReference(
+                current, window, WindowLastAverageSceneLuminance, reference);
+            Check(referenced, "the local exposure display reference is built");
+            if (referenced) {
+                CheckBloom(current, WindowScene, 1.0, window, allocator, bloom,
+                           "the local exposure bloom equals the CPU setup with local exposure",
+                           &reference);
+                CheckDisplay(lut, current, WindowScene, 1.0, window, &bloom,
+                             "the local exposure display equals the CPU tone map", &reference);
+            }
+        }
+
+        // 프레임 14a: bloom 지역 노출 적용 끔 — bloom은 지역 노출 없는 CPU bloom(장면 사슬), 표시는
+        // LE를 곱한 CPU.
+        RunFrame(rig, WindowScene, 1.0, window, ShortFrame, true, current, false,
+                 WindowLastAverageSceneLuminance, false, false);
+        if (current.ok) {
+            LocalExposureReference reference(allocator);
+            const bool referenced = BuildLocalExposureReference(
+                current, window, WindowLastAverageSceneLuminance, reference);
+            Check(referenced, "the local exposure display reference is built");
+            if (referenced) {
+                CheckBloom(current, WindowScene, 1.0, window, allocator, bloom,
+                           "bloom without applied local exposure equals the plain CPU bloom");
+                CheckDisplay(lut, current, WindowScene, 1.0, window, &bloom,
+                             "the local exposure display without bloom local exposure equals "
+                             "the CPU tone map",
+                             &reference);
+            }
+        }
+
+        // 프레임 14d(51.4.6절 PP1f2): 휘도 가중 방식 2. 회색 장면은 가중 합이 1이라 결과가 같아
+        // 가중이 0이 아닌지만 본다(빈 가중이면 grid가 바닥이다 — 방식 차이는 보이지 않는다). 색 창
+        // 장면(리뷰 S2-2)은 grid·blurred 휘도가 Rec.709 가중 dot인지 본다(균등 가중과 0.24 stop
+        // 차).
+        {
+            render::EyeAdaptationOptions rec709;
+            rec709.luminanceMethod = render::ExposureLuminanceMethodWorkingColorSpace;
+            rig.eyeAdaptation = rec709;
+            RunFrame(rig, WindowScene, 1.0, window, ShortFrame, true, current, false,
+                     WindowLastAverageSceneLuminance, true);
+            if (current.ok) {
+                CheckLocalExposureGrid(current, window, WindowLastAverageSceneLuminance, allocator,
+                                       "the local exposure grid with Rec.709 luminance weights "
+                                       "equals the CPU",
+                                       rec709);
+                LocalExposureReference reference(allocator);
+                const bool referenced = BuildLocalExposureReference(
+                    current, window, WindowLastAverageSceneLuminance, reference, rec709);
+                Check(referenced, "the local exposure display reference is built");
+                if (referenced) {
+                    CheckBloom(current, WindowScene, 1.0, window, allocator, bloom,
+                               "the local exposure bloom with Rec.709 luminance weights equals "
+                               "the CPU",
+                               &reference);
+                    CheckDisplay(lut, current, WindowScene, 1.0, window, &bloom,
+                                 "the local exposure display with Rec.709 luminance weights "
+                                 "equals the CPU",
+                                 &reference);
+                }
+            }
+
+            double tintedLuminance = 0.0;
+            render::EyeAdaptationParameters rec709Eye =
+                render::ComputeEyeAdaptationParameters(window, rec709);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                tintedLuminance +=
+                    TintedWindowScene.tint[channel] * rec709Eye.luminanceWeights[channel];
+            }
+
+            RunFrame(rig, TintedWindowScene, 1.0, window, ShortFrame, true, current, false,
+                     WindowLastAverageSceneLuminance);
+            if (current.ok) {
+                CheckLocalExposureGrid(current, window, WindowLastAverageSceneLuminance, allocator,
+                                       "the local exposure grid of the tinted window is the "
+                                       "Rec.709 weighted luminance",
+                                       rec709, WindowBright * tintedLuminance);
+                CheckBlurredLogLuminance(current, window, allocator,
+                                         "the blurred log luminance of the tinted window is the "
+                                         "Rec.709 weighted luminance",
+                                         rec709);
+            }
+
+            rig.eyeAdaptation = render::EyeAdaptationOptions{};
+        }
+
+        // 프레임 14e–14h(51.4.6절 PP1f3): 처리 해상도 1/4·1/8과 축소 품질(half 넷 평균·사슬
+        // bilinear 하나). 띠 장면 histogram 노출(입력 = 처리 해상도) = CPU,
+        // half·quarter·eighth·장면 사슬· bloom(지수 계획)·표시 = CPU, 점광 장면 Basic 알파 = CPU,
+        // 창 장면 지역 노출 grid·blurred (1/32 단)·bloom(setup에 LE)·표시 = CPU.
+        {
+            struct ProcessingCase {
+                Processing processing;
+                const char* name;
+            };
+            const ProcessingCase processingCases[] = {
+                {{render::PostProcessingResolution::Quarter, render::BloomDownsampleMode::Bilinear,
+                  render::BloomDownsampleMode::High},
+                 "quarter resolution"},
+                {{render::PostProcessingResolution::Eighth, render::BloomDownsampleMode::Bilinear,
+                  render::BloomDownsampleMode::High},
+                 "eighth resolution"},
+                {{render::PostProcessingResolution::Half, render::BloomDownsampleMode::High,
+                  render::BloomDownsampleMode::Bilinear},
+                 "four-sample downsample with a bilinear chain"},
+                {{render::PostProcessingResolution::Quarter, render::BloomDownsampleMode::High,
+                  render::BloomDownsampleMode::Bilinear},
+                 "quarter resolution four-sample downsample with a bilinear chain"}};
+            render::PostSettings processingBasic = PlainSettings();
+            processingBasic.exposureMethod = render::AutoExposureMethod::Basic;
+            processingBasic.bloomIntensity = 0.0f;
+            const render::EyeAdaptationParameters processingBasicParameters =
+                render::ComputeEyeAdaptationParameters(processingBasic);
+            for (const ProcessingCase& processingCase : processingCases) {
+                rig.processing = processingCase.processing;
+                char what[192];
+                RunFrame(rig, BandsScene, 1.0, settings, ShortFrame, true, current);
+                if (current.ok) {
+                    (void)snprintf(what, sizeof(what), "the %s histogram exposure equals the CPU",
+                                   processingCase.name);
+                    CheckExposure(current,
+                                  ExpectedProcessingStep(current, BandsScene, 1.0, parameters, 0.0,
+                                                         ShortFrame, true, allocator),
+                                  what);
+                    (void)snprintf(what, sizeof(what),
+                                   "the %s half, quarter and eighth scene colors equal the CPU",
+                                   processingCase.name);
+                    CheckLowRes(current, BandsScene, 1.0, allocator, what);
+                    (void)snprintf(what, sizeof(what),
+                                   "the %s scene downsample chain equals the CPU",
+                                   processingCase.name);
+                    CheckSceneChain(current, BandsScene, 1.0, true, allocator, what);
+                    (void)snprintf(what, sizeof(what), "the %s bloom equals the CPU",
+                                   processingCase.name);
+                    CheckBloom(current, BandsScene, 1.0, settings, allocator, bloom, what);
+                    (void)snprintf(what, sizeof(what), "the %s display equals the CPU tone map",
+                                   processingCase.name);
+                    CheckDisplay(lut, current, BandsScene, 1.0, settings, &bloom, what);
+                }
+
+                RunFrame(rig, SpotsScene, 1.0, processingBasic, ShortFrame, true, current);
+                if (current.ok) {
+                    (void)snprintf(what, sizeof(what),
+                                   "the %s basic exposure is the CPU log luminance target",
+                                   processingCase.name);
+                    CheckExposure(current,
+                                  ExpectedBasicStep(current, SpotsScene, 1.0,
+                                                    processingBasicParameters, 0.0, ShortFrame,
+                                                    true, allocator),
+                                  what);
+                    (void)snprintf(what, sizeof(what),
+                                   "the %s basic exposure scene chain equals the CPU",
+                                   processingCase.name);
+                    CheckSceneChain(current, SpotsScene, 1.0, true, allocator, what);
+                }
+
+                RunFrame(rig, WindowScene, 1.0, window, ShortFrame, true, current, false,
+                         WindowLastAverageSceneLuminance);
+                if (current.ok) {
+                    (void)snprintf(what, sizeof(what), "the %s local exposure grid equals the CPU",
+                                   processingCase.name);
+                    // 창(버퍼 x 60–140)은 1/2에서 타일 둘에 걸치고 1/4(x 15–35 texel)에서는 타일
+                    // 0에만 들어간다(1/8은 타일 하나).
+                    const uint32 minFilledTiles = processingCase.processing.resolution ==
+                                                          render::PostProcessingResolution::Half
+                                                      ? 2u
+                                                      : 1u;
+                    CheckLocalExposureGrid(current, window, WindowLastAverageSceneLuminance,
+                                           allocator, what, {}, WindowBright, minFilledTiles);
+                    (void)snprintf(what, sizeof(what),
+                                   "the %s blurred log luminance equals the CPU",
+                                   processingCase.name);
+                    CheckBlurredLogLuminance(current, window, allocator, what);
+                    LocalExposureReference reference(allocator);
+                    const bool referenced = BuildLocalExposureReference(
+                        current, window, WindowLastAverageSceneLuminance, reference);
+                    Check(referenced, "the local exposure display reference is built");
+                    if (referenced) {
+                        (void)snprintf(what, sizeof(what),
+                                       "the %s local exposure bloom equals the CPU",
+                                       processingCase.name);
+                        CheckBloom(current, WindowScene, 1.0, window, allocator, bloom, what,
+                                   &reference);
+                        (void)snprintf(what, sizeof(what),
+                                       "the %s local exposure display equals the CPU",
+                                       processingCase.name);
+                        CheckDisplay(lut, current, WindowScene, 1.0, window, &bloom, what,
+                                     &reference);
+                    }
+                }
+            }
+
+            rig.processing = Processing{};
+        }
+
+        // 프레임 14b: sharpen — HDR 가장자리 배율에 LE를 곱한다(UE :475). 노출 보정 −4로 창이
+        // 포화하지 않게 하고(batch533 d3d12: 기본 노출에서 창 표시가 포화해 sharpen이 byte를 바꾸지
+        // 않았다), 창 계단(20 → 30)은 LE 없이는 mask 0, LE를 곱하면 mask > 0이 되게 둔다(detail
+        // 1·highlight 대비 0.2 — 리뷰 S2-1).
+        render::PostSettings windowSharpen = window;
+        windowSharpen.sharpen = WindowSharpen;
+        windowSharpen.exposureBias = WindowSharpenExposureBias;
+        windowSharpen.localExposureDetailStrength = WindowSharpenDetailStrength;
+        windowSharpen.localExposureHighlightContrastScale = WindowSharpenHighlightContrast;
+        RunFrame(rig, WindowScene, 1.0, windowSharpen, ShortFrame, true, current, false,
+                 WindowLastAverageSceneLuminance);
+        if (current.ok) {
+            LocalExposureReference reference(allocator);
+            const bool referenced = BuildLocalExposureReference(
+                current, windowSharpen, WindowLastAverageSceneLuminance, reference);
+            Check(referenced, "the local exposure display reference is built");
+            if (referenced) {
+                CheckBloom(current, WindowScene, 1.0, windowSharpen, allocator, bloom,
+                           "the sharpened frame bloom equals the CPU setup with local exposure",
+                           &reference);
+                CheckDisplay(lut, current, WindowScene, 1.0, windowSharpen, &bloom,
+                             "the sharpened local exposure display equals the CPU tone map",
+                             &reference);
+            }
+
+            // 창 계단 두 픽셀의 진단(가장자리 배율·LE·mask)과, 가장자리 배율에 LE를 곱하는 CPU와
+            // 곱하지 않는 CPU가 허용보다 크게 다른지(시험 설계 확인 — 다르면 위 표시 Check가 LE
+            // 곱을 가려낸다).
+            const int32 stepY = (WindowMinY + WindowMaxY) / 2;
+            for (int32 stepX = WindowStepX - 1; referenced && stepX <= WindowStepX; ++stepX) {
+                const double u = (stepX - WindowScene.viewMinX + 0.5) / WindowScene.viewWidth;
+                const double v = (stepY - WindowScene.viewMinY + 0.5) / WindowScene.viewHeight;
+                const double gray = SceneTexel(WindowScene, stepX, stepY, 1.0) / PreExposure;
+                const double color[3] = {gray, gray, gray};
+                const double factor = reference.At(color, current.exposure[0], u, v);
+                const double delta =
+                    math::Abs(SceneTexel(WindowScene, WindowStepX, stepY, 1.0) -
+                              SceneTexel(WindowScene, WindowStepX - 1, stepY, 1.0));
+                const double edge = current.exposure[0] / PreExposure * delta;
+                int sharpened[3];
+                int plain[3];
+                ExpectedDisplay(lut, WindowScene, stepX, stepY, 1.0, current.exposure[0],
+                                windowSharpen, &bloom, sharpened, &reference);
+                ExpectedDisplay(lut, WindowScene, stepX, stepY, 1.0, current.exposure[0],
+                                windowSharpen, &bloom, plain, &reference, false);
+                const usize base = (static_cast<usize>(stepY) * WindowScene.width + stepX) * 4;
+                printf("    sharpen step (%d, %d): exposure %g LE %g edge %g mask %g (no LE %g) "
+                       "CPU %d no-LE edge %d GPU %d\n",
+                       stepX, stepY, static_cast<double>(current.exposure[0]), factor,
+                       edge * factor, Saturate(1.0 - edge * factor), Saturate(1.0 - edge),
+                       sharpened[0], plain[0], current.display[base]);
+            }
+
+            const bool cpuChanged =
+                referenced && SharpenSeparatesLocalExposure(lut, current, WindowScene,
+                                                            windowSharpen, &bloom, reference);
+            Check(cpuChanged, "the sharpen frame separates the local exposure edge factor from "
+                              "the plain edge factor beyond the display tolerance");
+        }
+
+        // 프레임 14c: threshold + 지역 노출 — setup이 LE를 먼저 곱하고 그 색으로 threshold를
+        // 정한다(UE PostProcessBloom.usf:43–61, PP1c2 리뷰 S2).
+        render::PostSettings windowThreshold = window;
+        windowThreshold.bloomThreshold = TestBloomThreshold;
+        RunFrame(rig, WindowScene, 1.0, windowThreshold, ShortFrame, true, current, false,
+                 WindowLastAverageSceneLuminance);
+        if (current.ok) {
+            LocalExposureReference reference(allocator);
+            const bool referenced = BuildLocalExposureReference(
+                current, windowThreshold, WindowLastAverageSceneLuminance, reference);
+            Check(referenced, "the local exposure display reference is built");
+            if (referenced) {
+                CheckBloom(current, WindowScene, 1.0, windowThreshold, allocator, bloom,
+                           "the threshold bloom applies local exposure before the threshold",
+                           &reference);
+                CheckDisplay(lut, current, WindowScene, 1.0, windowThreshold, &bloom,
+                             "the threshold local exposure display equals the CPU tone map",
+                             &reference);
+            }
+        }
+
+        // 프레임 15: Basic + 지역 노출 — 평균 지역 노출 = CPU(GPU 사슬 마지막 단 알파로).
+        render::PostSettings windowBasic = window;
+        windowBasic.exposureMethod = render::AutoExposureMethod::Basic;
+        const render::EyeAdaptationParameters windowBasicEye =
+            render::ComputeEyeAdaptationParameters(windowBasic);
+        RunFrame(rig, WindowScene, 1.0, windowBasic, ShortFrame, true, current);
+        if (current.ok) {
+            const Image& last = current.sceneChain[render::PostSceneChainStageCount - 1];
+            const render::LocalExposureParameters local =
+                WindowLocal(current, windowBasic, windowBasicEye, 0.0f);
+            const double expected = render::AverageLocalExposureBasic(
+                Span<const double>(current.lastAlpha.Data(), current.lastAlpha.Size()), last.width,
+                last.height, current.exposure[0], current.exposure[3], windowBasicEye, local);
+            Check(NearRelative(current.averageLocalExposure, expected,
+                               AverageLocalExposureTolerance) &&
+                      !NearRelative(expected, 1.0, ExposureTolerance),
+                  "the basic average local exposure equals the CPU");
+            Check(current.gridTiles.x > 0, "basic exposure with local exposure builds the grid");
+        }
+
+        // 프레임 16: 수동 + 지역 노출 — grid는 있고 평균 지역 노출은 1(빈 histogram — UE).
+        render::PostSettings windowManual = window;
+        windowManual.exposureMethod = render::AutoExposureMethod::Manual;
+        windowManual.bloomIntensity = 0.0f;
+        RunFrame(rig, WindowScene, 1.0, windowManual, ShortFrame, true, current);
+        if (current.ok) {
+            CheckLocalExposureGrid(current, windowManual, 0.0f, allocator,
+                                   "manual exposure still builds the local exposure grid");
+            Check(current.averageLocalExposure == 1.0f,
+                  "manual exposure has average local exposure 1 (empty histogram)");
+        }
+
+        // 프레임 16a: 수동 + 지역 노출 + 노출 보정 2 — middle grey 보정이 노출 보정을 나눠
+        // 상쇄한다(UE GetLocalExposureParameters AEM_Manual, PP1c2 리뷰 S2). 표시·bloom = CPU(LE는
+        // GPU 노출 w로).
+        render::PostSettings windowManualBias = window;
+        windowManualBias.exposureMethod = render::AutoExposureMethod::Manual;
+        windowManualBias.exposureBias = WindowManualExposureBias;
+        RunFrame(rig, WindowScene, 1.0, windowManualBias, ShortFrame, true, current);
+        if (current.ok) {
+            LocalExposureReference reference(allocator);
+            const bool referenced =
+                BuildLocalExposureReference(current, windowManualBias, 0.0f, reference);
+            Check(referenced, "the local exposure display reference is built");
+            if (referenced) {
+                Check(!NearRelative(reference.local.middleGreyCompensation, 1.0, ExposureTolerance),
+                      "manual exposure divides the middle grey compensation by the exposure "
+                      "compensation");
+                CheckBloom(current, WindowScene, 1.0, windowManualBias, allocator, bloom,
+                           "the manual local exposure bloom equals the CPU setup", &reference);
+                CheckDisplay(lut, current, WindowScene, 1.0, windowManualBias, &bloom,
+                             "the manual local exposure display equals the CPU tone map",
+                             &reference);
+            }
+        }
+
+        // 프레임 17: blend 0 — grid만, blurred 없음.
+        render::PostSettings windowSharp = window;
+        windowSharp.localExposureBlurredLuminanceBlend = 0.0f;
+        RunFrame(rig, WindowScene, 1.0, windowSharp, ShortFrame, true, current);
+        if (current.ok) {
+            Check(current.gridTiles.x > 0 && current.blurred.width == 0,
+                  "blurred luminance blend 0 builds the grid without the blurred luminance");
+        }
+
+        // 프레임 17a: kernel 150% — 단 4 폭 10에서 반경 7.5라 fast blur(가로 폭 반, UE
+        // IsFastBlurEnabled — 1080p 기본 경로)에 mirror 주소를 대조한다(PP1c1 리뷰 S2).
+        render::PostSettings windowWide = window;
+        windowWide.localExposureBlurredLuminanceKernelSizePercent = WindowFastBlurKernelPercent;
+        RunFrame(rig, WindowScene, 1.0, windowWide, ShortFrame, true, current);
+        if (current.ok) {
+            const double radius = render::BloomBlurRadius(
+                current.blurred.width, static_cast<double>(WindowFastBlurKernelPercent));
+            Check(radius >= render::PostBloomFastBlurRadius,
+                  "the wide kernel frame takes the fast blur path");
+            CheckBlurredLogLuminance(current, windowWide, allocator,
+                                     "the fast blurred log luminance equals the CPU mirror "
+                                     "Gaussian");
+        }
+
+        // 프레임 18·18a: Fusion(51.4.4절 PP1d) — 기본(단 16 → 8, 목표 0.5)과 단 3·목표 0.4. setup =
+        // CPU(GPU 노출로), 결과 = CPU 피라미드(GPU 단 0 노출·가중으로), grid 없음·평균 지역 노출 1,
+        // bloom은 지역 노출 없는 CPU, 표시 = CPU(LE는 GPU fusion 결과로).
+        render::PostSettings windowFusion = window;
+        windowFusion.localExposureMethod = render::LocalExposureMethod::Fusion;
+        // 프레임 18b(리뷰 S2): 텍스처 320 × 256·view 300 × 180 — 단 상한은 텍스처 extent로
+        // 9다(view로 세면 8 — UE :421). 프레임 18c: sharpen + Fusion(가장자리 배율에 Fusion LE —
+        // 14b처럼 노출 보정 −4로 창 포화를 풀고 CPU 두 갈래 판별, PP1e1 리뷰 S3-1). 프레임 18d:
+        // 수동 + 노출 보정 2
+        // + Fusion.
+        render::PostSettings windowFusionSharpen = windowFusion;
+        windowFusionSharpen.sharpen = WindowSharpen;
+        windowFusionSharpen.exposureBias = WindowSharpenExposureBias;
+        // highlight 대비 0.5(노출 배율 2⁻³)면 창 Fusion LE ≈ 0.28이라 LE 곱한 가장자리 배율도 1을
+        // 넘는다(batch536) — 14b처럼 0.2(2^−4.8)로 둔다.
+        windowFusionSharpen.localExposureHighlightContrastScale = WindowSharpenHighlightContrast;
+        render::PostSettings windowFusionManual = windowFusion;
+        windowFusionManual.exposureMethod = render::AutoExposureMethod::Manual;
+        windowFusionManual.exposureBias = WindowManualExposureBias;
+        struct FusionCase {
+            int32 levels;
+            float target;
+            uint32 mipCount;
+            const SceneDesc* scene;
+            const render::PostSettings* settings;
+            const char* name;
+            // 휘도 가중 방식(51.4.6절 PP1f2 — 회색 장면이라 가중 합 1로 결과가 같아 setup 가중이
+            // 0이 아닌지만 본다, 방식 차이는 보이지 않는다)이다.
+            int32 luminanceMethod = render::ExposureLuminanceMethodUniform;
+        };
+        const FusionCase fusionCases[] = {
+            {render::DefaultExposureFusionLevels, render::DefaultExposureFusionTargetLuminance,
+             WindowFusionMipCount, &WindowScene, &windowFusion, "default"},
+            {WindowFusionLevels, WindowFusionTarget, static_cast<uint32>(WindowFusionLevels),
+             &WindowScene, &windowFusion, "levels 3 target 0.4"},
+            {render::DefaultExposureFusionLevels, render::DefaultExposureFusionTargetLuminance,
+             WindowTallFusionMipCount, &WindowTallScene, &windowFusion, "tall texture"},
+            {render::DefaultExposureFusionLevels, render::DefaultExposureFusionTargetLuminance,
+             WindowFusionMipCount, &WindowScene, &windowFusionSharpen, "sharpen"},
+            {render::DefaultExposureFusionLevels, render::DefaultExposureFusionTargetLuminance,
+             WindowFusionMipCount, &WindowScene, &windowFusionManual, "manual bias 2"},
+            {render::DefaultExposureFusionLevels, render::DefaultExposureFusionTargetLuminance,
+             WindowFusionMipCount, &WindowScene, &windowFusion, "Rec.709 luminance weights",
+             render::ExposureLuminanceMethodWorkingColorSpace}};
+        for (const FusionCase& fusionCase : fusionCases) {
+            const SceneDesc& fusionScene = *fusionCase.scene;
+            const render::PostSettings& fusionSettings = *fusionCase.settings;
+            rig.fusionLevels = fusionCase.levels;
+            rig.fusionTarget = fusionCase.target;
+            rig.eyeAdaptation.luminanceMethod = fusionCase.luminanceMethod;
+            RunFrame(rig, fusionScene, 1.0, fusionSettings, ShortFrame, true, current);
+            if (!current.ok) {
+                continue;
+            }
+
+            printf("    exposure fusion %s: levels %u\n", fusionCase.name, current.fusionLevels);
+            Check(current.fusionLevels == fusionCase.mipCount,
+                  "the exposure fusion pyramid has the clamped level count");
+            Check(current.gridTiles.x == 0 && current.blurred.width == 0 &&
+                      current.averageLocalExposure == 1.0f,
+                  "Fusion has no bilateral grid and average local exposure 1");
+            CheckFusionSetup(current, fusionScene, 1.0, fusionSettings,
+                             static_cast<double>(fusionCase.target),
+                             "the exposure fusion setup equals the CPU exposures and weights");
+            CheckFusionBlend(current, fusionScene, allocator,
+                             "the exposure fusion blend equals the CPU Laplacian pyramid");
+            CheckBloom(current, fusionScene, 1.0, fusionSettings, allocator, bloom,
+                       "Fusion bloom equals the plain CPU bloom");
+            LocalExposureReference reference(allocator);
+            reference.eye = render::ComputeEyeAdaptationParameters(fusionSettings);
+            reference.fusion = &current.fusion;
+            CheckDisplay(lut, current, fusionScene, 1.0, fusionSettings, &bloom,
+                         "the exposure fusion display equals the CPU tone map", &reference);
+            if (fusionCase.settings == &windowFusionSharpen) {
+                Check(SharpenSeparatesLocalExposure(lut, current, fusionScene, fusionSettings,
+                                                    &bloom, reference),
+                      "the Fusion sharpen frame separates the local exposure edge factor from the "
+                      "plain edge factor beyond the display tolerance");
+            }
+            // 창 안 한 픽셀의 LE가 1이 아니다(Fusion이 실제로 압축한다).
+            const int32 probeX = WindowMinX + (WindowStepX - WindowMinX) / 2;
+            const int32 probeY = (WindowMinY + WindowMaxY) / 2;
+            const double gray = SceneTexel(fusionScene, probeX, probeY, 1.0) / PreExposure;
+            const double color[3] = {gray, gray, gray};
+            const double probe =
+                reference.At(color, current.exposure[0],
+                             (probeX - fusionScene.viewMinX + 0.5) / fusionScene.viewWidth,
+                             (probeY - fusionScene.viewMinY + 0.5) / fusionScene.viewHeight);
+            printf("    exposure fusion %s: window local exposure %g\n", fusionCase.name, probe);
+            Check(!NearRelative(probe, 1.0, ExposureTolerance),
+                  "exposure fusion changes the window local exposure");
+        }
+
+        rig.fusionLevels = render::DefaultExposureFusionLevels;
+        rig.fusionTarget = render::DefaultExposureFusionTargetLuminance;
+        rig.eyeAdaptation = render::EyeAdaptationOptions{};
+
+        // 프레임 20–23: 지역 노출 가시화(51.4.5절 PP1e2). 방식마다 표시 = CPU(같은 식 — GPU
+        // 노출·grid· blurred·fusion·가시화 입력 LDR, 허용 2, 문턱 모호 픽셀 건너뜀), Overview는 칸
+        // = CPU, 칸 섞은 중간 = CPU 섞기, 표시 = 중간 + 이름 글자(canvas CPU 식).
+        {
+            using Mode = render::LocalExposureVisualizationMode;
+            render::PostSettings windowFxaa = window;
+            windowFxaa.antiAliasing = render::AntiAliasingMethod::Fxaa;
+            const render::PostSettings plainVisualize = PlainSettings();
+            struct VisualizeCase {
+                const render::PostSettings* settings;
+                Mode mode;
+                bool varied;
+                const char* name;
+                const SceneDesc* scene = &WindowScene;
+                // grid 무효(Σ 가중 < 0.001 — 빨강) 픽셀이 있어야 하는가다.
+                bool requireInvalid = false;
+                // 처리 해상도(51.4.6절 PP1f3 — grid 유효 크기가 처리 해상도를 따른다)다.
+                Processing processing = {};
+            };
+            const VisualizeCase visualizeCases[] = {
+                {&window, Mode::LocalExposure, true, "bilateral local exposure"},
+                {&window, Mode::Thresholds, true, "bilateral thresholds"},
+                {&window, Mode::BaseLuminance, true, "bilateral base luminance"},
+                {&window, Mode::DetailLuminance, true, "bilateral detail luminance"},
+                {&window, Mode::ValidLookup, true, "bilateral valid lookup"},
+                // 설정이 지역 노출 끔(대비·detail 1)이어도 가시화가 켠다 — GPU가 강제로 만든 grid를
+                // 읽는다(유효 표시 = LDR과 초록 반반).
+                {&plainVisualize, Mode::ValidLookup, true, "forced local exposure grid lookup"},
+                // Spots 장면은 half-res에서 평균되어 사라진 점의 bin이 비어 빨강이 나온다.
+                {&window, Mode::ValidLookup, true, "bilateral valid lookup with empty bins",
+                 &SpotsScene, true},
+                {&window,
+                 Mode::ValidLookup,
+                 true,
+                 "bilateral valid lookup at quarter resolution",
+                 &WindowScene,
+                 false,
+                 {render::PostProcessingResolution::Quarter, render::BloomDownsampleMode::Bilinear,
+                  render::BloomDownsampleMode::High}},
+                {&windowFxaa, Mode::Thresholds, true, "thresholds after FXAA"},
+                {&windowFusion, Mode::LocalExposure, true, "fusion local exposure"},
+                {&windowFusion, Mode::Thresholds, true, "fusion thresholds"},
+                {&windowFusion, Mode::FusionBase, true, "fusion base"},
+                {&windowFusion, Mode::FusionShadows, true, "fusion shadows"},
+                {&windowFusion, Mode::FusionHighlights, true, "fusion highlights"},
+                {&windowFusion, Mode::FusionWeights, true, "fusion weights"},
+                {&windowFusion, Mode::BaseLuminance, false, "fusion base luminance (black)"},
+                {&window, Mode::Overview, true, "bilateral overview"},
+                {&windowFusion, Mode::Overview, true, "fusion overview"},
+                {&window, Mode::Overview, true, "bilateral overview of an odd view",
+                 &WindowOddScene}};
+            rig.visualize = true;
+            for (const VisualizeCase& visualizeCase : visualizeCases) {
+                const SceneDesc& visualizeScene = *visualizeCase.scene;
+                const IntVec2 viewMin(visualizeScene.viewMinX, visualizeScene.viewMinY);
+                const IntVec2 viewSize(visualizeScene.viewWidth, visualizeScene.viewHeight);
+                rig.visualizeMode = static_cast<int32>(visualizeCase.mode);
+                rig.processing = visualizeCase.processing;
+                RunFrame(rig, visualizeScene, 1.0, *visualizeCase.settings, ShortFrame, true,
+                         current);
+                rig.processing = Processing{};
+                if (!current.ok) {
+                    continue;
+                }
+
+                char what[128];
+                (void)snprintf(what, sizeof(what),
+                               "the local exposure visualization %s equals the CPU reference",
+                               visualizeCase.name);
+                VisualizeReference reference(allocator);
+                const bool built = BuildVisualizeReference(current, visualizeScene,
+                                                           *visualizeCase.settings, reference);
+                Check(built, "the local exposure visualization reference is built");
+                if (!built) {
+                    continue;
+                }
+
+                if (visualizeCase.requireInvalid) {
+                    uint32 invalid = 0;
+                    for (int32 y = 0; y < viewSize.y; ++y) {
+                        for (int32 x = 0; x < viewSize.x; ++x) {
+                            double value[3];
+                            VisualizeDiagnostics diagnostics;
+                            if (ExpectedVisualizePixel(reference, visualizeCase.mode, viewMin,
+                                                       viewSize, x, y, value, &diagnostics) &&
+                                diagnostics.grid[1] < render::LocalExposureGridMinWeight) {
+                                ++invalid;
+                            }
+                        }
+                    }
+
+                    printf("    %s: %u invalid grid lookups\n", visualizeCase.name, invalid);
+                    Check(invalid > 0, "the valid lookup frame has empty grid bins (red)");
+                }
+
+                if (visualizeCase.mode != Mode::Overview) {
+                    CheckVisualizeImage(reference, visualizeCase.mode, current.display,
+                                        static_cast<int32>(visualizeScene.width), viewMin, viewSize,
+                                        visualizeCase.varied, what);
+                    continue;
+                }
+
+                render::LocalExposureOverviewTile tiles[render::LocalExposureOverviewMaxTiles];
+                const uint32 count = render::LocalExposureOverviewTiles(
+                    reference.fusion, Span<render::LocalExposureOverviewTile>(tiles));
+                const IntVec2 tileTexture = render::LocalExposureOverviewTileTextureSize(viewSize);
+                Check(current.visualizeTileCount == count &&
+                          current.visualizeOverview.Size() ==
+                              static_cast<usize>(viewSize.x) * viewSize.y * 4,
+                      "the overview tiles and intermediate are produced");
+                if (current.visualizeTileCount != count) {
+                    continue;
+                }
+
+                for (uint32 index = 0; index < count; ++index) {
+                    CheckVisualizeImage(reference, tiles[index].mode, current.visualizeTiles[index],
+                                        tileTexture.x, IntVec2(0, 0), tileTexture, true, what);
+                }
+
+                CheckVisualizeOverview(current, visualizeScene, reference.fusion,
+                                       "the overview blends the tiles over the LDR like the CPU");
+                render::PostCanvasText labels;
+                const uint32 labelCount =
+                    render::AddLocalExposureOverviewLabels(labels, viewSize, reference.local.local);
+                Check(labelCount == count, "the overview labels every tile");
+                uint32 bad = 0;
+                for (int32 y = 0; y < viewSize.y; ++y) {
+                    for (int32 x = 0; x < viewSize.x; ++x) {
+                        int expected[3];
+                        bool exact = true;
+                        ExpectedCanvasPixel(labels, x, y, expected, exact,
+                                            current.visualizeOverview.Data(), viewSize.x);
+                        const uint8* got =
+                            current.display.Data() +
+                            (static_cast<usize>(y + viewMin.y) * visualizeScene.width + x +
+                             viewMin.x) *
+                                4;
+                        for (uint32 channel = 0; channel < 3; ++channel) {
+                            const int difference =
+                                static_cast<int>(got[channel]) - expected[channel];
+                            if (difference > VisualizeTolerance ||
+                                -difference > VisualizeTolerance) {
+                                if (bad == 0) {
+                                    printf("    overview label pixel (%d, %d) channel %u: GPU %d "
+                                           "CPU %d\n",
+                                           x, y, channel, got[channel], expected[channel]);
+                                }
+
+                                ++bad;
+                            }
+                        }
+                    }
+                }
+
+                Check(bad == 0, "the overview display draws the tile labels over the intermediate");
+            }
+
+            rig.visualize = false;
+            rig.visualizeMode = 0;
+        }
+
+        // 프레임 24–: HDR 가시화(51.4.5절 PP1e3). PS 출력 중간 = CPU(같은 식 — GPU 노출·축소
+        // histogram· PS 입력 LDR, 허용 2·tone 곡선 띠 8, 모호 픽셀 건너뜀 1% 이하), 표시 = 중간 +
+        // 글자 줄(canvas CPU 식), 축소 histogram = 행 합. 방식 0·1(낮은·높은 백분율 색 둘
+        // 다)·2(배율 2)·3(검정), Basic·수동 노출(histogram 강제), illuminance 계, FXAA 뒤, 지역
+        // 노출 가시화 앞(그 LDR 입력 = HDR 단 출력), 알파 전파·반전.
+        {
+            const render::PostSettings hdrPlain = PlainSettings();
+            render::PostSettings hdrBasic = hdrPlain;
+            hdrBasic.exposureMethod = render::AutoExposureMethod::Basic;
+            render::PostSettings hdrManual = hdrPlain;
+            hdrManual.exposureMethod = render::AutoExposureMethod::Manual;
+            render::PostSettings hdrManualCurved = hdrManual;
+            hdrManualCurved.autoExposureBiasCurve = TestBiasCurve();
+            render::PostSettings hdrFxaa = hdrPlain;
+            hdrFxaa.antiAliasing = render::AntiAliasingMethod::Fxaa;
+            render::PostSettings hdrAlpha = hdrPlain;
+            hdrAlpha.propagateAlpha = true;
+            struct HdrCase {
+                const render::PostSettings* settings;
+                int32 debugType;
+                float luminanceScale;
+                bool illuminance;
+                const char* name;
+                bool alphaInvert = false;
+                // 미터링 mask를 묶고 노출 = 강제 histogram(mask 곱)의 CPU 노출 한 걸음인지
+                // 본다(수동 노출 CS도 histogram을 읽는다 — UE PostProcessing.cpp:1449).
+                bool meteredExposure = false;
+                // gamma만 사슬도 가시화하고 histogram을 강제한다(51.4.5절 PP1e3 이름 있는 차이).
+                bool gammaOnly = false;
+                // 휘도 가중 방식과 장면(51.4.6절 PP1f2 리뷰 S2-3 — 색 장면 + 방식 2 배율 표시는
+                // tone.yzw 가중 dot이다)이다.
+                int32 luminanceMethod = render::ExposureLuminanceMethodUniform;
+                const SceneDesc* scene = &HdrScene;
+            };
+            const HdrCase hdrCases[] = {
+                {&hdrPlain, 0, 1.0f, false, "debug type 0"},
+                {&hdrPlain, 1, 1.0f, false, "histogram percentile"},
+                {&hdrPlain, 2, 2.0f, false, "luminance times 2"},
+                {&hdrPlain, 3, 1.0f, false, "debug type 3 (black)"},
+                {&hdrBasic, 0, 1.0f, false, "basic exposure"},
+                {&hdrManual, 0, 1.0f, false, "manual exposure", false, true},
+                {&hdrManualCurved, 0, 1.0f, false, "manual exposure with a curve", false, true},
+                {&hdrPlain, 0, 1.0f, true, "illuminance meter"},
+                {&hdrPlain, 0, 1.0f, false, "gamma only chain", false, false, true},
+                {&hdrFxaa, 0, 1.0f, false, "after FXAA"},
+                {&hdrAlpha, 0, 1.0f, false, "propagated inverted alpha", true},
+                {&hdrPlain, 2, 2.0f, false, "NTSC weighted luminance of a tinted scene", false,
+                 false, false, render::ExposureLuminanceMethodNtsc, &TintedHdrScene}};
+            rig.visualizeHdr = true;
+            for (const HdrCase& hdrCase : hdrCases) {
+                const SceneDesc& hdrScene = *hdrCase.scene;
+                rig.hdrDebugType = hdrCase.debugType;
+                rig.hdrLuminanceScale = hdrCase.luminanceScale;
+                rig.illuminanceMeter = hdrCase.illuminance;
+                rig.alphaInvert = hdrCase.alphaInvert;
+                rig.gammaOnly = hdrCase.gammaOnly;
+                rig.eyeAdaptation.luminanceMethod = hdrCase.luminanceMethod;
+                RunFrame(rig, hdrScene, 1.0, *hdrCase.settings, ShortFrame, true, current,
+                         hdrCase.meteredExposure);
+                if (!current.ok) {
+                    continue;
+                }
+
+                if (hdrCase.meteredExposure) {
+                    CheckExposure(
+                        current,
+                        ExpectedStep(current, hdrScene, 1.0,
+                                     render::ComputeEyeAdaptationParameters(*hdrCase.settings), 0.0,
+                                     ShortFrame, true, TestMeterMask(), hdrCase.settings),
+                        "manual exposure with the HDR visualization reads the forced "
+                        "masked histogram");
+                }
+
+                char what[128];
+                (void)snprintf(what, sizeof(what),
+                               "the HDR visualization %s equals the CPU reference", hdrCase.name);
+                HdrReference reference(allocator);
+                const bool built =
+                    BuildHdrReference(current, hdrScene, *hdrCase.settings, rig, reference);
+                Check(built, "the HDR visualization reference is built");
+                if (!built) {
+                    continue;
+                }
+
+                // 계 숫자는 자리 경계에서 멀어야 비교된다(장면이 고른 값).
+                double luminance = 0.0;
+                double illuminance = 0.0;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    luminance += reference.meterHdr[channel] * HdrRec709[channel];
+                    illuminance +=
+                        reference.illuminanceHdr[channel] * math::Pi<double> * HdrRec709[channel];
+                }
+
+                const double ev100 = platform::PlatformMath::Log2(luminance / HdrMiddleGrey /
+                                                                  reference.eye.luminanceMax);
+                printf("    %s: meter %.6f NIT %.6f EV100, illuminance %.6f LUX, chart numbers "
+                       "ambiguous %d %d (at %.6f %.6f px, values %.6f %.6f)\n",
+                       hdrCase.name, luminance, ev100, illuminance,
+                       reference.biaslessAmbiguous ? 1 : 0, reference.exposureAmbiguous ? 1 : 0,
+                       reference.chartPositions[0], reference.chartPositions[1],
+                       reference.chartNumbers[0], reference.chartNumbers[1]);
+                Check(!HdrReadoutNearBoundary(luminance) && !HdrSignedNearBoundary(ev100, true) &&
+                          (!hdrCase.illuminance || !HdrReadoutNearBoundary(illuminance)),
+                      "the HDR visualization meter numbers are away from digit boundaries");
+                Check(!reference.biaslessAmbiguous || !reference.exposureAmbiguous,
+                      "the HDR visualization compares at least one chart number");
+                CheckHdrHistogram(current, "the reduced histogram equals the row sums");
+                uint32 red = 0;
+                uint32 blue = 0;
+                CheckHdrFrame(reference, *hdrCase.settings, what, &red, &blue);
+                if (hdrCase.debugType == 1) {
+                    printf("    %s: %u low and %u high percentile pixels\n", hdrCase.name, red,
+                           blue);
+                    Check(red > 0 && blue > 0, "the histogram percentile marks both clipped parts");
+                }
+
+                if (hdrCase.alphaInvert) {
+                    uint32 badAlpha = 0;
+                    uint32 lowered = 0;
+                    for (int32 y = 0; y < hdrScene.viewHeight; ++y) {
+                        for (int32 x = 0; x < hdrScene.viewWidth; ++x) {
+                            const uint8 written =
+                                current.hdrPixels[(static_cast<usize>(y) * hdrScene.viewWidth + x) *
+                                                      4 +
+                                                  3];
+                            const uint8 shown =
+                                current.display[(static_cast<usize>(y + hdrScene.viewMinY) *
+                                                     hdrScene.width +
+                                                 x + hdrScene.viewMinX) *
+                                                    4 +
+                                                3];
+                            lowered += written < 255 ? 1u : 0u;
+                            badAlpha += shown != 255 - written ? 1u : 0u;
+                        }
+                    }
+
+                    printf("    %s: %u lowered alpha pixels, %u alpha mismatches\n", hdrCase.name,
+                           lowered, badAlpha);
+                    Check(lowered > 0 && badAlpha == 0,
+                          "the last HDR visualization stage inverts the propagated alpha");
+                }
+            }
+
+            // HDR 가시화 + 지역 노출 가시화(방식 5): 지역 노출 가시화의 LDR 입력 = HDR 단 출력 LDR
+            // = PS 출력 + 글자 줄.
+            rig.eyeAdaptation = render::EyeAdaptationOptions{};
+            rig.hdrDebugType = 0;
+            rig.hdrLuminanceScale = 1.0f;
+            rig.illuminanceMeter = false;
+            rig.alphaInvert = false;
+            rig.gammaOnly = false;
+            rig.visualize = true;
+            rig.visualizeMode =
+                static_cast<int32>(render::LocalExposureVisualizationMode::ValidLookup);
+            RunFrame(rig, HdrScene, 1.0, hdrPlain, ShortFrame, true, current);
+            if (current.ok) {
+                const IntVec2 size(HdrScene.viewWidth, HdrScene.viewHeight);
+                HdrReference reference(allocator);
+                const bool built = BuildHdrReference(current, HdrScene, hdrPlain, rig, reference);
+                Check(built && current.hdrLdr.Size() == current.hdrPixels.Size(),
+                      "the HDR visualization writes an LDR intermediate before the local exposure "
+                      "visualization");
+                if (built && current.hdrLdr.Size() == current.hdrPixels.Size()) {
+                    render::VisualizeHdrLabelInputs labelInputs;
+                    labelInputs.settings = &hdrPlain;
+                    labelInputs.eye = &reference.eye;
+                    labelInputs.preExposure = PreExposure;
+                    render::PostCanvasText labels;
+                    (void)render::AddVisualizeHdrLabels(labels, size, labelInputs);
+                    uint32 bad = 0;
+                    for (int32 y = 0; y < size.y; ++y) {
+                        for (int32 x = 0; x < size.x; ++x) {
+                            int expected[3];
+                            bool exact = true;
+                            ExpectedCanvasPixel(labels, x, y, expected, exact,
+                                                current.hdrPixels.Data(), size.x);
+                            const uint8* got =
+                                current.hdrLdr.Data() +
+                                (static_cast<usize>(y) * static_cast<usize>(size.x) + x) * 4;
+                            for (uint32 channel = 0; channel < 3; ++channel) {
+                                const int difference =
+                                    static_cast<int>(got[channel]) - expected[channel];
+                                bad += difference > HdrTolerance || -difference > HdrTolerance ? 1u
+                                                                                               : 0u;
+                            }
+                        }
+                    }
+
+                    Check(bad == 0, "the HDR visualization LDR intermediate is the PS output with "
+                                    "the labels");
+                    // 지역 노출 가시화가 HDR 단 출력을 읽는 증거는 아래 방식 5 표시(LDR 입력을
+                    // 읽는다)다.
+                    VisualizeReference visualizeReference(allocator);
+                    const bool visualizeBuilt =
+                        BuildVisualizeReference(current, HdrScene, hdrPlain, visualizeReference);
+                    Check(visualizeBuilt, "the local exposure visualization reference is built");
+                    if (visualizeBuilt) {
+                        CheckVisualizeImage(
+                            visualizeReference, render::LocalExposureVisualizationMode::ValidLookup,
+                            current.display, static_cast<int32>(HdrScene.width),
+                            IntVec2(HdrScene.viewMinX, HdrScene.viewMinY), size, true,
+                            "the local exposure visualization over the HDR visualization equals "
+                            "the CPU reference");
+                    }
+                }
+            }
+
+            rig.visualize = false;
+            rig.visualizeMode = 0;
+            rig.visualizeHdr = false;
+        }
+
+        // 프레임 19: 지역 노출 끔은 grid·fusion 없음·평균 지역 노출 1.
+        const render::PostSettings windowOff = PlainSettings();
+        RunFrame(rig, WindowScene, 1.0, windowOff, ShortFrame, true, current);
+        if (current.ok) {
+            Check(current.gridTiles.x == 0 && current.blurred.width == 0 &&
+                      current.fusionLevels == 0 && current.fusion.width == 0 &&
+                      current.averageLocalExposure == 1.0f,
+                  "local exposure off has no grid, no fusion and average local exposure 1");
         }
 
         // 마무리 단(29.8절 RS6c) — 수동 노출·bloom·vignette 끔, Edges 장면.
@@ -2084,8 +6378,9 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         }
 
         // (f) 출력 알파 전파(46.4절 HO1 — UE r.PostProcessing.PropagateAlpha): 장면 view 왼쪽 반의
-        // a가 0이다. 전파 끔이면 출력 a는 모두 1, 켬이면 장면 a, 반전이면 마지막 단만 1 − a다. FXAA는
-        // 경계 2 render 픽셀, Catmull-Rom upscale은 3 render 픽셀 안을 섞을 수 있어 보지 않는다.
+        // a가 0이다. 전파 끔이면 출력 a는 모두 1, 켬이면 장면 a, 반전이면 마지막 단만 1 − a다.
+        // FXAA는 경계 2 render 픽셀, Catmull-Rom upscale은 3 render 픽셀 안을 섞을 수 있어 보지
+        // 않는다.
         {
             constexpr double FxaaAlphaMargin = 2.0;
             constexpr double UpscaleAlphaMargin = 3.0;
@@ -2119,12 +6414,9 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 {&alphaOn, IntVec2(64, 48), true, false, UpscaleAlphaMargin,
                  "the upscale as the last stage inverts the scene alpha away from the edge"}};
             for (const AlphaCase& alphaCase : alphaCases) {
-                FinishView view{&EdgesSmallScene,
-                                finishScale,
-                                alphaCase.settings,
-                                IntVec2(FinishMargin, FinishMargin),
-                                alphaCase.outputSize,
-                                0};
+                FinishView view{&EdgesSmallScene,     finishScale,
+                                alphaCase.settings,   IntVec2(FinishMargin, FinishMargin),
+                                alphaCase.outputSize, 0};
                 view.alphaMask = true;
                 view.alphaInvert = alphaCase.invert;
                 const IntVec2 extent(alphaCase.outputSize.x + FinishMargin * 2,
@@ -2148,11 +6440,118 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 intermediate.size = renderSize;
                 intermediate.renderWidth = renderSize.x;
                 if (!finish.first.tonemapLdr.IsEmpty()) {
-                    Check(CountAlphaMismatches(finish.first.tonemapLdr, renderSize.x,
-                                               intermediate, "tone map LDR") == 0,
+                    Check(CountAlphaMismatches(finish.first.tonemapLdr, renderSize.x, intermediate,
+                                               "tone map LDR") == 0,
                           "the tone map LDR intermediate keeps the scene alpha uninverted");
                 }
             }
+        }
+
+        // (g) 지역 노출 가시화(51.4.5절 PP1e2)의 upscale 입력과 알파: upscale이 있으면 가시화가 LDR
+        // 중간에 쓰고 upscale이 그것을 읽는다(표시 = CPU upscale(가시화 LDR), 가시화 LDR ≠ tone map
+        // LDR). 전파 + 반전에서 단일 방식이 마지막 단이면 a = 0, Overview가 마지막 단이면 a = 1 −
+        // 장면 a(복사 pass 전파 → 칸 섞기 rgb만 → 이름 pass 반전)다.
+        {
+            using Mode = render::LocalExposureVisualizationMode;
+            render::PostSettings visualizeUpscale = plain;
+            visualizeUpscale.upscaleMethod = render::UpscaleMethod::Bilinear;
+            FinishView view{&EdgesSmallScene,  finishScale,
+                            &visualizeUpscale, IntVec2(FinishMargin, FinishMargin),
+                            IntVec2(64, 48),   0};
+            view.visualize = true;
+            view.visualizeMode = static_cast<int32>(Mode::Thresholds);
+            const IntVec2 extent(64 + FinishMargin * 2, 48 + FinishMargin * 2);
+            RunFinishFrame(rig, Span<const FinishView>(&view, 1), extent, finish);
+            if (finish.ok) {
+                Check(!finish.first.visualizeLdr.IsEmpty(),
+                      "the visualization before upscale writes an LDR intermediate");
+                if (!finish.first.visualizeLdr.IsEmpty()) {
+                    CheckUpscaleDisplay(finish, view, finish.first.visualizeLdr,
+                                        "the upscale reads the local exposure visualization");
+                    const uint32 changed =
+                        CompareLdr(finish.first.tonemapLdr, finish.first.visualizeLdr, 255,
+                                   "the visualization LDR has the tone map size");
+                    Check(changed > 0, "the visualization LDR differs from the tone map LDR");
+                }
+            }
+
+            render::PostSettings visualizeAlpha = plain;
+            visualizeAlpha.propagateAlpha = true;
+            const IntVec2 renderSize(EdgesSmallScene.viewWidth, EdgesSmallScene.viewHeight);
+            struct VisualizeAlphaCase {
+                Mode mode;
+                const char* what;
+            };
+            const VisualizeAlphaCase alphaCases[] = {
+                {Mode::Thresholds, "the inverted single mode visualization writes alpha 0"},
+                {Mode::Overview, "the inverted overview writes one minus the scene alpha"}};
+            for (const VisualizeAlphaCase& alphaCase : alphaCases) {
+                FinishView alphaView{&EdgesSmallScene, finishScale,
+                                     &visualizeAlpha,  IntVec2(FinishMargin, FinishMargin),
+                                     renderSize,       0};
+                alphaView.alphaMask = true;
+                alphaView.alphaInvert = true;
+                alphaView.visualize = true;
+                alphaView.visualizeMode = static_cast<int32>(alphaCase.mode);
+                const IntVec2 alphaExtent(renderSize.x + FinishMargin * 2,
+                                          renderSize.y + FinishMargin * 2);
+                RunFinishFrame(rig, Span<const FinishView>(&alphaView, 1), alphaExtent, finish);
+                if (!finish.ok) {
+                    continue;
+                }
+
+                AlphaPattern display;
+                display.min = alphaView.outputMin;
+                display.size = renderSize;
+                display.renderWidth = renderSize.x;
+                display.invert = true;
+                display.constant = alphaCase.mode == Mode::Overview ? -1 : 0;
+                Check(CountAlphaMismatches(finish.display, alphaExtent.x, display,
+                                           alphaCase.what) == 0,
+                      alphaCase.what);
+                AlphaPattern intermediate;
+                intermediate.size = renderSize;
+                intermediate.renderWidth = renderSize.x;
+                Check(CountAlphaMismatches(finish.first.tonemapLdr, renderSize.x, intermediate,
+                                           "visualized tone map LDR") == 0,
+                      "the tone map LDR before the visualization keeps the scene alpha");
+            }
+        }
+
+        // (h) HDR 가시화(51.4.5절 PP1e3)의 upscale 입력: upscale이 있으면 HDR 가시화 단이 LDR
+        // 중간(PS 출력 + 글자 줄)에 쓰고 upscale이 그것을 읽는다(표시 = CPU upscale(HDR 가시화
+        // LDR), 그 LDR ≠ tone map LDR).
+        {
+            render::PostSettings hdrUpscale = plain;
+            hdrUpscale.upscaleMethod = render::UpscaleMethod::Bilinear;
+            FinishView view{&EdgesSmallScene, finishScale,
+                            &hdrUpscale,      IntVec2(FinishMargin, FinishMargin),
+                            IntVec2(64, 48),  0};
+            view.visualizeHdr = true;
+            const IntVec2 extent(64 + FinishMargin * 2, 48 + FinishMargin * 2);
+            RunFinishFrame(rig, Span<const FinishView>(&view, 1), extent, finish);
+            if (finish.ok) {
+                Check(!finish.first.visualizeHdrLdr.IsEmpty(),
+                      "the HDR visualization before upscale writes an LDR intermediate");
+                if (!finish.first.visualizeHdrLdr.IsEmpty()) {
+                    CheckUpscaleDisplay(finish, view, finish.first.visualizeHdrLdr,
+                                        "the upscale reads the HDR visualization");
+                    const uint32 changed =
+                        CompareLdr(finish.first.tonemapLdr, finish.first.visualizeHdrLdr, 255,
+                                   "the HDR visualization LDR has the tone map size");
+                    Check(changed > 0, "the HDR visualization LDR differs from the tone map LDR");
+                }
+            }
+        }
+
+        // canvas 글자(51.4.5절 PP1e1): 빈 목록은 복사, 줄 다섯(겹침·잘림)은 CPU mini font 식과
+        // 같다.
+        {
+            render::PostCanvasText canvas;
+            CheckCanvasText(rig, canvas, allocator, "the empty canvas copies the LDR input");
+            FillTestCanvas(canvas);
+            CheckCanvasText(rig, canvas, allocator,
+                            "the canvas text equals the CPU mini font shadowed strings");
         }
 
         rig.Retire(rig.previousExposure);

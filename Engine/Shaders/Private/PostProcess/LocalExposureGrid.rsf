@@ -1,0 +1,90 @@
+// 지역 노출 휘도 bilateral grid다(엔진 셰이더 타입 LocalExposureGridCompute — Docs/Design/Renderer 51.4.3절 PP1c1,
+// UE PostProcessHistogram.usf BILATERAL_GRID). group 8 × 8 thread가 64 × 64 texel 타일을 맡고, thread마다 2 × 2 quad
+// 열여섯(histogram CS와 같은 순서 — quad 왼쪽 위가 사각형 끝 − 1보다 작을 때만)의 texel마다 노출 휘도의 위치 p = log2 휘도 ×
+// scale + bias(saturate 안 함)로 두 bucket(saturate(p) × 31)에 (가중, p × 가중)을 16 + 16 bit 고정소수(× 512, 음수는
+// 0 — UE PackTwoFloatToUINT32)로 자기 groupshared 칸에 더한다(칸이 thread마다라 UE InterlockedAdd와 같은 정수 합 —
+// 결정적, 아래 16 bit 넘침은 위로 올라간다). 끝에 thread i < 32가 bucket i를 y 바깥·x 안 순서로 풀어 (Σ log 휘도, Σ 가중,
+// 0, 0)을 LocalExposureGridTarget(RGBA32Float 3D — 타일 x, 타일 y, bucket)에 쓴다. CPU 참조는
+// Renderer/PostLocalExposure.h BuildLocalExposureGrid다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/LocalExposureGridConstants.rsh"
+
+#define LOCAL_EXPOSURE_GRID_DEPTH 32
+#define LOCAL_EXPOSURE_GROUP_SIDE 8
+#define LOCAL_EXPOSURE_THREADS (LOCAL_EXPOSURE_GROUP_SIDE * LOCAL_EXPOSURE_GROUP_SIDE)
+#define LOCAL_EXPOSURE_TILE 64
+
+// 고정소수 배율·반쪽 mask·자리 이동이다(Renderer/PostLocalExposure.h LocalExposurePack*).
+static const float LocalExposurePackScale = 512.0;
+static const uint LocalExposurePackMask = 0xFFFFu;
+static const uint LocalExposurePackShift = 16u;
+
+Texture2D<float4> SceneColor;
+ROCKS_IMAGE_FORMAT(rgba32f) RWTexture3D<float4> LocalExposureGridTarget;
+
+// [bucket][thread] 순 thread별 grid 칸이다(8 KiB).
+groupshared uint LocalExposureShared[LOCAL_EXPOSURE_GRID_DEPTH * LOCAL_EXPOSURE_THREADS];
+
+uint LocalExposurePackHalf(float value) {
+    return ((uint)max(value * LocalExposurePackScale, 0.0)) & LocalExposurePackMask;
+}
+
+void LocalExposureAdd(uint bucket, uint thread, float weight, float position) {
+    const uint index = bucket * LOCAL_EXPOSURE_THREADS + thread;
+    const uint packed = (LocalExposurePackHalf(weight) << LocalExposurePackShift) | LocalExposurePackHalf(position * weight);
+    LocalExposureShared[index] = LocalExposureShared[index] + packed;
+}
+
+void LocalExposureGridTexel(int2 texel, uint thread) {
+    const float3 color = SceneColor.Load(int3(texel, 0)).rgb * LocalExposureGrid.histogram.w;
+    const float luminance = max(dot(color, LocalExposureGrid.weights.xyz), LocalExposureGrid.histogram.z);
+    const float position = log2(luminance) * LocalExposureGrid.histogram.x + LocalExposureGrid.histogram.y;
+    const float bucketPosition = saturate(position) * float(LOCAL_EXPOSURE_GRID_DEPTH - 1);
+    const uint bucket0 = min((uint)bucketPosition, (uint)(LOCAL_EXPOSURE_GRID_DEPTH - 1));
+    const uint bucket1 = min(bucket0 + 1, (uint)(LOCAL_EXPOSURE_GRID_DEPTH - 1));
+    const float weight1 = frac(bucketPosition);
+    const float weight0 = 1.0 - weight1;
+    LocalExposureAdd(bucket0, thread, weight0, position);
+    LocalExposureAdd(bucket1, thread, weight1, position);
+}
+
+[numthreads(LOCAL_EXPOSURE_GROUP_SIDE, LOCAL_EXPOSURE_GROUP_SIDE, 1)]
+void LocalExposureGridCompute(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThreadID,
+                              uint groupIndex : SV_GroupIndex) {
+    for (uint bucket = 0; bucket < LOCAL_EXPOSURE_GRID_DEPTH; ++bucket) {
+        LocalExposureShared[bucket * LOCAL_EXPOSURE_THREADS + groupIndex] = 0;
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    const int2 leftTop = LocalExposureGrid.rect.xy + int2(groupId.xy) * LOCAL_EXPOSURE_TILE;
+    const int2 last = LocalExposureGrid.rect.zw - 1;
+    for (int y = 0; y < LOCAL_EXPOSURE_TILE; y += LOCAL_EXPOSURE_GROUP_SIDE * 2) {
+        for (int x = 0; x < LOCAL_EXPOSURE_TILE; x += LOCAL_EXPOSURE_GROUP_SIDE * 2) {
+            const int2 texel = leftTop + int2(x, y) + int2(groupThreadId.xy) * 2;
+            if (all(texel < last)) {
+                LocalExposureGridTexel(texel, groupIndex);
+                LocalExposureGridTexel(texel + int2(1, 0), groupIndex);
+                LocalExposureGridTexel(texel + int2(0, 1), groupIndex);
+                LocalExposureGridTexel(texel + int2(1, 1), groupIndex);
+            }
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    if (groupIndex < LOCAL_EXPOSURE_GRID_DEPTH) {
+        float sum = 0.0;
+        float sumLog = 0.0;
+        for (uint threadY = 0; threadY < LOCAL_EXPOSURE_GROUP_SIDE; ++threadY) {
+            for (uint threadX = 0; threadX < LOCAL_EXPOSURE_GROUP_SIDE; ++threadX) {
+                const uint packed =
+                    LocalExposureShared[groupIndex * LOCAL_EXPOSURE_THREADS + threadX + threadY * LOCAL_EXPOSURE_GROUP_SIDE];
+                const float weight = float(packed >> LocalExposurePackShift) / LocalExposurePackScale;
+                const float weighted = float(packed & LocalExposurePackMask) / LocalExposurePackScale;
+                sumLog += (weighted - weight * LocalExposureGrid.histogram.y) / LocalExposureGrid.histogram.x;
+                sum += weight;
+            }
+        }
+
+        LocalExposureGridTarget[uint3(groupId.xy, groupIndex)] = float4(sumLog, sum, 0.0, 0.0);
+    }
+}

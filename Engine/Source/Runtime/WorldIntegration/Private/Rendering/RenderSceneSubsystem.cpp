@@ -63,9 +63,10 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
       localFogVolumeRemoves_(allocator), heterogeneousVolumeRemoves_(allocator),
       visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
-      visualizerTriangles_(allocator), visualizerSprites_(allocator), editorSelections_(allocator),
-      terrainTextures_(allocator), terrainTextureRetires_(allocator), terrains_(allocator),
-      freeTerrains_(allocator), terrainRemoves_(allocator) {
+      visualizerTriangles_(allocator), visualizerSprites_(allocator),
+      visualizerPickFrames_(allocator), visualizerBuiltComponents_(allocator),
+      editorSelections_(allocator), terrainTextures_(allocator), terrainTextureRetires_(allocator),
+      terrains_(allocator), freeTerrains_(allocator), terrainRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -722,6 +723,13 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 // holdout(Renderer 46.5절 HO2 — UE bHoldout, 기본 끔)이다.
                 if (component.IsHoldout()) {
                     flags |= render::RenderInstanceAlphaHoldout;
+                }
+
+                // 볼륨 반투명 그림자 시전(Renderer 52.12절 TLV6c — UE PrimitiveSceneProxy.cpp:363
+                // bCastDynamicShadow ∧ CastShadow ∧ bCastVolumetricTranslucentShadow)이다.
+                if (component.CastsShadow() && component.CastsDynamicShadow() &&
+                    component.CastsVolumetricTranslucentShadow()) {
+                    flags |= render::RenderInstanceCastVolumetricTranslucentShadow;
                 }
             });
         // 편집 선택(Renderer 49.5절 SP-RN2b): 하위 선택은 선택과 함께 켠다.

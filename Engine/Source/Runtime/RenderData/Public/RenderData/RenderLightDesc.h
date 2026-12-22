@@ -122,6 +122,10 @@ struct RenderLightDesc {
     // 빛이 subsurface profile 표면을 지나가는가(UE bTransmission — Renderer 32.6.19절)다. 그림자
     // 광원에서만 효과가 있다(UE Transmission()).
     bool transmission = false;
+    // 물체별 반투명 그림자를 만드는가(UE bCastTranslucentShadows — Renderer 52.12절 TLV6c, 그림자
+    // 광원에서만 효과가 있다)다. 컴포넌트를 읽는 쪽이 채운다(World 기본 directional 참·나머지
+    // 거짓).
+    bool castTranslucentShadows = false;
     // 사용자 bias·slope bias(UE GetUserShadowBias·GetUserShadowSlopeBias — 0–10), 해상도 배율,
     // 그림자 경계 선명도(UE ShadowSharpen 0–1)다.
     float shadowBias = RenderLightDefaultShadowBias;
@@ -139,6 +143,8 @@ struct RenderLightDesc {
     // bCastVolumetricShadow)다(Renderer 40.5a절 VF1).
     float volumetricScatteringIntensity = 1.0f;
     bool castVolumetricShadow = false;
+    // 반투명 조명 볼륨에 주입하는가다(UE bAffectTranslucentLighting — Renderer 52.6절 TLV2).
+    bool affectTranslucentLighting = true;
     // directional CSM(UE DynamicShadowDistanceMovableLight·DynamicShadowCascades·
     // CascadeDistributionExponent·CascadeTransitionFraction·ShadowCascadeBiasDistribution)이다.
     double dynamicShadowDistance = RenderLightDefaultDynamicShadowDistance;

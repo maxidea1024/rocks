@@ -549,6 +549,7 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
             (void)value.SetCloudShadowRaySampleCountScale(0.5f);
             (void)value.SetCastShadowsOnClouds(true);
             (void)value.SetShadowDistanceFadeoutFraction(0.3f);
+            (void)value.SetAffectTranslucentLighting(false);
         }));
     REQUIRE(rig.world->With<PointLightComponent>(
         hidden, [](PointLightComponent& value) noexcept { value.SetVisibility(false); }));
@@ -611,6 +612,8 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
               render::RenderLightDefaultShadowDistanceFadeoutFraction);
     CHECK(!spotDesc->castCloudShadows && spotDesc->cloudShadowExtent == 150.0f);
     CHECK(Near(sunDesc->color.x, DirectionalLightComponent::DefaultDirectionalIntensity));
+    // 반투명 조명 볼륨 주입(Renderer 52.6절 TLV2)은 값 그대로다(기본 참).
+    CHECK(!sunDesc->affectTranslucentLighting && spotDesc->affectTranslucentLighting);
     rig.connection->Commit(true);
 
     REQUIRE(rig.world->With<PointLightComponent>(

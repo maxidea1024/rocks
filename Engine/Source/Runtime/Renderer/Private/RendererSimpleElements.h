@@ -38,10 +38,15 @@ struct SimpleElementPassInputs {
     // 그릴 수집 bit(SimpleElementCollectionBit — Normal, 디버그 그리기 빌드가 아니면 Debug도)다.
     uint32 collectionMask = 0;
     SimpleElementTextureSource textures;
+    // 편집 hit proxy 그림인가다(49.8절 SP-RN2c — UE DrawHitProxies의 BatchedViewElements). 참이면
+    // vertices는 BuildSimpleElementHitProxyVertices 정점이고, sceneColor는 RGBA8Unorm hit proxy
+    // 대상(1표본), depth는 그 깊이다. SIMPLE_ELEMENT_HIT_PROXY permutation이 id byte를 그대로 쓴다.
+    bool hitProxy = false;
 };
 
-// vertices의 collectionMask 수집을 그리는 pass를 더한다. 그 수집에 정점이 없으면 아무것도 하지
-// 않는다. 오류: 셰이더 없음 NotFound(호출자가 Error 한 번), 파이프라인·그래프 실패.
+// vertices의 collectionMask 수집을 그리는 pass를 더한다(hitProxy면 편집 hit proxy 대상에). 그
+// 수집에 정점이 없으면 아무것도 하지 않는다. 오류: 셰이더 없음 NotFound(호출자가 Error 한 번),
+// 파이프라인·그래프 실패.
 Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                   const SimpleElementPassInputs& inputs) noexcept;
 

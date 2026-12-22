@@ -32,7 +32,7 @@
 | 효과 채널 | 처리기 넷 × (현재 프레임·이전 프레임) 읽기, tick gate | 명시 gate 단언 |
 | 규모 | 거리·수·가시성·예산 판정, 컬링 반응 다섯, 풀 세대 검사, 쿠킹 거르기 | 판정 표 |
 | 기록 | 기록 두 번 비교 0 차이, 재생 데이터 = 실시간 데이터, 손상 파일은 `CorruptData` | bitwise, 오류 코드 |
-| 자산 | 저장·읽기 왕복, 버전 올림 변환, 상속 병합 규칙 표 항목마다. `CompiledSystem`·바이트코드 로드 음성: 잘린·손상 byte는 `CorruptData`, 형식·연산 표 버전 다름은 `VersionMismatch`(7.3절) | 왕복 동일, 오류 코드 구분 |
+| 자산 | 저장·읽기 왕복, 버전 올림 변환, 상속 병합 규칙 표 항목마다. `CompiledSystem`·바이트코드 로드 음성: 잘린·손상 byte는 `CorruptData`, 형식·연산 표 버전 다름은 `Unsupported`(7.3절) | 왕복 동일, 오류 코드 구분 |
 | 컴포넌트 | API마다(활성·비활성·reset·seek·부착·User 매개변수 설정), 전용 서버·`PlumeSceneBridge` 구현 없음에서 비활성 | 상태 단언 |
 | 서버 링크 | Server 타깃 빌드에 `PlumeRender`(ClientOnly)가 들어가지 않고 `Plume`·`EnginePlume`만 링크됨(BuildTargets 3.3절 검사) | 빌드 검사 통과, 의존 위반은 빌드 오류 |
 

@@ -3,6 +3,7 @@
 #include <LevelAssets/LevelBody.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
+#include <World/LevelTransformSaveSwap.h>
 #include <World/SoftEntityId.generated.h>
 
 // 레벨 본문의 레벨 전용 부분이다(Docs/Design/LevelPackage/02-PackageFormat.ko.md 2.5절,
@@ -159,6 +160,13 @@ Result<void> EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, Type
         if (auto begun = swap.Begin(objects, access, level, *references); !begun) {
             return begun;
         }
+    }
+
+    // 옮긴 World Level이면 인코딩 동안 상대 Transform을 레벨 좌표로 둔다(Prefab 16.42절 T5 — 끝나면
+    // 실패 포함 되돌린다).
+    LevelTransformSaveSwap transformSwap(allocator);
+    if (auto begun = transformSwap.Begin(objects, access, level); !begun) {
+        return begun;
     }
 
     LevelEntityHooks hooks(allocator);
