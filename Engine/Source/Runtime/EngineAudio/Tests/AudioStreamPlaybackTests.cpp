@@ -5,6 +5,7 @@
 #include <Audio/AudioPlatformData.h>
 #include <Audio/AudioStreamService.h>
 #include <AudioAssets/SoundStreamData.h>
+#include <AudioAssets/SoundSubtitles.h>
 #include <AudioTools/AudioEncoder.h>
 #include <AudioTools/AudioPlatformDataWriter.h>
 #include <AudioTools/OpusAudioEncoder.h>
@@ -434,6 +435,55 @@ TEST(EngineAudio_StreamReplayHasNoGrowth) {
     const int64 pcmBytes = int64{audio::OpusPlatformSampleRate} * 2 * int64{sizeof(float)};
     CHECK(counting.Largest() > 0 && counting.Largest() < pcmBytes);
     CHECK(fixture.audio->ControlStats().activeStreams == 0);
+}
+
+// 슬롯이 다 찼을 때 자막이 있는 스트림 one-shot은 끝내지 않고 소리 없이 진행한다: 자막 시작을 한 번
+// 알리고 제때 NaturalEnd로 끝난다(3.59.3절).
+TEST(EngineAudio_StreamSlotsExhaustedKeepsSubtitles) {
+    AudioEngineHostOptions options = DeterministicOptions(true);
+    options.streamSlots = 1;
+    OpusRegistryScope opus;
+    AudioEngine fixture(options);
+    REQUIRE(fixture.initialized);
+    CountingSubtitleObserver observer;
+    const AudioSceneId scene = fixture.audio->RegisterScene();
+    fixture.audio->SetSubtitleObserver(scene, &observer);
+    auto music = fixture.audio->Play2DInScene(
+        scene, StreamSound(fixture.allocator,
+                           MakeStreamData(fixture.allocator, audio::OpusPlatformSampleRate), true));
+    REQUIRE(music);
+    REQUIRE(fixture.Frames(3));
+
+    SubtitleValue value;
+    value.text = Text::FromValue("Streamed");
+    auto subtitles = MakeSoundSubtitle(Move(value), fixture.allocator);
+    REQUIRE(subtitles);
+    SoundPlayable playable;
+    playable.stream = MakeStreamData(fixture.allocator, audio::OpusPlatformSampleRate / 4);
+    playable.subtitles = Move(subtitles.Value());
+    auto spoken = SoundSourceRef::TryCreate(fixture.allocator, playable);
+    REQUIRE(spoken);
+    EventLog log(fixture.allocator);
+    PlayOptions play;
+    play.onEvent = log.Callback(fixture.allocator);
+    REQUIRE(fixture.audio->Play2DInScene(scene, spoken.Value(), Move(play)));
+    REQUIRE(fixture.Frames(3));
+    CHECK(observer.started == 1 && observer.ended == 0);
+    CHECK(log.Count(PlaybackEventKind::Ended) == 0);
+    CHECK(fixture.audio->ControlStats().streamSlotRejects == 0);
+    CHECK(fixture.audio->ControlStats().resumeFailures >= 1);
+    for (uint32 frame = 0; frame < MaxTestFrames && log.Count(PlaybackEventKind::Ended) == 0;
+         ++frame) {
+        REQUIRE(fixture.Frame());
+    }
+
+    REQUIRE(log.Count(PlaybackEventKind::Ended) == 1);
+    CHECK(log.Count(PlaybackEventKind::Started) == 0);
+    CHECK(log.events[0].reason == PlaybackEndReason::NaturalEnd);
+    CHECK(observer.started == 1 && observer.ended == 1);
+    REQUIRE(fixture.audio->Stop(music.Value(), 0));
+    REQUIRE(RunUntilStreamsIdle(fixture));
+    fixture.audio->UnregisterScene(scene);
 }
 
 // 슬롯이 다 차면 새 스트림 one-shot은 VoiceLimit로 끝나고 streamSlotRejects가 오른다(Ignored는 장치

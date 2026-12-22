@@ -15,6 +15,6 @@ public sealed class AudioAssets : EngineModuleRules
 
     // AssetRuntime: the Asset base class and bulk data references. Audio: mixer limits, distance attenuation settings.
     // CoreTypeBindings: reflected Vec3 (shape extents). Curves: TangentCurve in the attenuation snapshot. CurveAssets:
-    // FloatCurveSource fields of AttenuationSettings (section 3.42.1).
-    protected override string[] PublicDependencies => ["AssetRuntime", "Audio", "CoreTypeBindings", "Curves", "CurveAssets"];
+    // FloatCurveSource fields of AttenuationSettings (section 3.42.1). Localization: subtitle and dialogue Text (section 3.59.2).
+    protected override string[] PublicDependencies => ["AssetRuntime", "Audio", "CoreTypeBindings", "Curves", "CurveAssets", "Localization"];
 }

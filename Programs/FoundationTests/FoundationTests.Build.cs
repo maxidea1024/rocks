@@ -180,7 +180,8 @@ public abstract class TestsModule : ModuleRules
         // The package event binding tests put the reflection fixture's event publisher and call target in a package (Docs/Design/EventReflection EV3a2).
         ["AssetRuntime"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves", "ReflectionTestFixtures"],
         // The Opus codec tests round-trip the AudioTools encoder through the AudioOpus decoder (AudioTools itself does not depend on it).
-        ["AudioTools"] = ["AudioOpus"],
+        // The dialogue package tests gather the localizable texts of the loaded packages (Docs/Design/AudioSystem section 3.59.6).
+        ["AudioTools"] = ["AudioOpus", "LocalizationTools"],
         ["Base"] = ["Core"],
         ["Compression"] = ["AsyncCompression", "Task"],
         ["CompressionTraining"] = ["Task"],

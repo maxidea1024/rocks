@@ -66,6 +66,7 @@ class AssetManager;
 class AudioChunkCache;
 class AudioDeviceContext;
 class Package;
+class SubtitleObserver;
 class WaveTableBank;
 struct AudioCaptureBuffer;
 struct ControlBatch;
@@ -182,6 +183,8 @@ public:
     // SetScenePaused(scene, true), 닫을 때 false. 오류: 죽은·무효 scene과 엔진 scene은
     // InvalidArgument.
     Result<void> SetScenePaused(AudioSceneId scene, bool paused) noexcept;
+    // SetScenePaused로 요청한 값이다(World pause는 들어가지 않는다). 낡은 id는 거짓이다.
+    bool IsScenePaused(AudioSceneId scene) const noexcept;
 
     // 부착 재생의 위치·회전 원천을 잡는다(회전은 상자·캡슐·원뿔 감쇠의 축 — 3.42.2절, UE component
     // 회전). 오류: 죽은·무효 scene, 비유한 위치, 0 quaternion은 InvalidArgument, 표
@@ -469,6 +472,15 @@ public:
     // scene 해제가 놓는다. 낡은 id는 무시한다.
     void SetSceneOcclusionQuery(AudioSceneId scene, AudioOcclusionQuery* query) noexcept;
 
+    // scene의 자막 관찰자다(3.59.3절 — nullptr이면 끊는다). 수명은 호출자 책임이고 scene 해제가
+    // 놓는다. 엔진 scene과 낡은 id는 무시한다. SubtitleWorldSubsystem이 건다.
+    void SetSubtitleObserver(AudioSceneId scene, SubtitleObserver* observer) noexcept;
+
+    // 자막이 켜져 있는지다(CVar audio.subtitles.enabled — 프레임 시작에 읽는다).
+    bool SubtitlesEnabled() const noexcept {
+        return subtitlesEnabled_;
+    }
+
     const GlobalFocusSettings& FocusSettings() const noexcept {
         return focusSettings_;
     }
@@ -740,6 +752,12 @@ private:
         bool graphWarned = false;
         // 재생별 일시정지 요청 값이다(3.58.1절 — 같은 값이면 명령을 싣지 않는다).
         bool paused = false;
+        // 관찰자에 알릴 자막(3.59.3절 — 없거나 억제했으면 null)과 시작 위치(초)·우선순위 덮어쓰기,
+        // 시작을 알렸는지다.
+        SoundSubtitlesRef subtitles;
+        double subtitleStartSeconds = 0.0;
+        Optional<float> subtitlePriority;
+        bool subtitlesStarted = false;
     };
 
     struct GameReadyTicket {
@@ -766,6 +784,7 @@ private:
         // 리스너를 한 번이라도 받았는지다(리버브 영역 질의 참여 — 3.48.5절).
         bool listenerSet = false;
         AudioOcclusionQuery* occlusionQuery = nullptr;
+        SubtitleObserver* subtitleObserver = nullptr;
         // 일시정지(3.44.1절): World 값·코드 값과 제어 쪽에 보낸 실효값이다.
         bool worldPaused = false;
         bool codePaused = false;
@@ -856,6 +875,13 @@ private:
                     Result<SharedPtr<const soundgraph::SoundGraphParameterValue>> made) noexcept;
     const GamePlayback* FindLive(PlaybackHandle handle) const noexcept;
     void Deliver(const PlaybackEvent& event) noexcept;
+    // 자막(3.59.3절 — AudioSubtitles.cpp): CVar 읽기, 이 재생의 자막을 보일 곳이 있는지, 관찰자
+    // 알림이다.
+    void RefreshSubtitlesEnabled() noexcept;
+    bool DeliversSubtitles(const SoundPlayable& playable, const PlayOptions& options,
+                           uint32 scene) noexcept;
+    void NotifySubtitlesStarted(PlaybackHandle handle) noexcept;
+    void NotifySubtitlesEnded(PlaybackHandle handle) noexcept;
     void FreeSlot(uint32 slot) noexcept;
     float MasterGainTarget(Engine& engine) const noexcept;
     void SubmitCurrent() noexcept;
@@ -1047,6 +1073,9 @@ private:
     bool accepting_ = false;
     // 엔진에 설정 문맥이 있었는지다(CVar를 읽을 수 있다).
     bool hasSettings_ = false;
+    // audio.subtitles.enabled 값과, World 없는 재생의 자막 Warning을 냈는지다(3.59.3절).
+    bool subtitlesEnabled_ = true;
+    bool engineSubtitlesWarned_ = false;
     bool drained_ = true;
     AudioEngineStats stats_;
 };

@@ -227,6 +227,12 @@ struct PlayOptions {
     // — 3.58.1절). 소리와 시계가 멈춘 채 열리고 Started는 SetPlaybackPaused(handle, false) 뒤
     // 실제 시작에서 온다.
     bool startPaused = false;
+    // 켜면 사운드의 자막을 띄우지 않는다(UE bSuppressSubtitles — 3.59.3절). 자막 때문에 들리지 않는
+    // 재생을 유지하는 일도 없다.
+    bool suppressSubtitles = false;
+    // 있으면 사운드 자막 모두의 우선순위 대신 쓴다(UE bOverrideSubtitlePriority·SubtitlePriority).
+    // 유한해야 한다(아니면 InvalidArgument).
+    Optional<float> subtitlePriority;
     // 결과 콜백이다(게임 스레드의 OnFrameBegin — 비어도 된다). 잡은 대상의 수명은 호출자 책임이다.
     // 엔진 종료 뒤에는 부르지 않는다.
     PlaybackEventCallback onEvent;

@@ -1,5 +1,8 @@
 ## 10. 개정 이력
 
+- 개정 179(2026-12-22): 3.59절 리뷰 반영 — 대사 문맥을 다시 struct로(목소리는 Soft 참조·에셋 ID 비교, 하위 객체는 Details에서 편집할 수 없어 버림), voice를 받지 못한 재생도 자막을 띄우고 제때 끝냄, UE 근거 정정, 관찰자·의존·정렬 규칙 명시, 7장 차이 다섯 추가, 자막 CVar 이름은 `audio.subtitles.enabled`(콘솔 이름은 등록된 영역으로 시작한다), 항목이 빈 자막 목록은 자막이 없는 것으로 봄, 길이를 모르는 생성기 원본은 자막 때문에 voice 없이 남기지 않음.
+- 개정 178(2026-12-22): 3.59.3절 AU10g2 세부 — 코드 scene 일시정지와 묶인 항목의 시간, 조회 API, `Show`의 빈 handle, 끄고 켤 때, 들리지 않을 때 유지는 관찰자가 있는 scene만.
+- 개정 177(2026-12-22): 3.59.2절 대사 문맥을 하위 객체로 — `StructRefArray` 원소는 `ObjectRefArray`를 담지 못해(RMC2304) `DialogueContextMapping`을 struct에서 ROCKS_CLASS로 바꿈. `FindContext`·`SubtitleFor`가 Registry를 받음. 7장 차이 하나.
 - 개정 176(2026-12-22): 3.59절 AU10g 지역화 대사·자막 설계 — 현지화 LZ5d(언어별 에셋 판)로 PR20이 풀림. AU10g1 데이터(`SubtitleEntry`·`DialogueVoice`·`DialogueLine`), AU10g2 재생 handle에 묶는 자막(`SubtitleWorldSubsystem`·`subtitles.enabled`·들리지 않을 때 유지), AU10g3 표시(`SubtitleUi`), AU10g4 녹음 대본. 6.1절 PR17·PR20 상태, 7장 차이 여섯.
 - 개정 175(2026-12-18): 3.17.1절 — Sparks `LoopHandle.Pause()`·`Resume()`·`IsPaused()`를 ScriptAudio가 `SetPlaybackPaused`·`IsPlaybackPaused`로 묶었다(ScriptRuntime 30.5절 EI5f3). 오디오 코드는 바뀌지 않았다.
 - 개정 174(2026-12-18): AU7e3 리뷰 반영 — 컴포넌트 `SetPaused`는 재생 중이면 같은 값도 다시 보냄(실패 뒤 재시도), 재생 상태·알림 없음을 3.58.1·3.58.3절과 7장에, 분리 voice가 UE와 같음을 3.58.2절에, 비교 실행·경계 시험을 3.58.4절에.

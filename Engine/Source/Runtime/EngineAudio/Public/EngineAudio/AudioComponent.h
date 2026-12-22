@@ -84,6 +84,18 @@ public:
             "Seconds between occlusion checks. A negative value checks once when playback starts.")
     float occlusionCheckInterval = 0.1f;
 
+    // 켜면 사운드의 자막을 띄우지 않는다(UE bSuppressSubtitles — 3.59.3절).
+    ROCKS_PROPERTY(Edit, Category = "Subtitles", Help = "Do not show the subtitles of the sound.")
+    bool suppressSubtitles = false;
+    // 켜면 사운드 자막의 우선순위 대신 subtitlePriority를 쓴다(UE bOverrideSubtitlePriority·
+    // SubtitlePriority).
+    ROCKS_PROPERTY(Edit, Category = "Subtitles", InlineToggle)
+    bool overrideSubtitlePriority = false;
+    ROCKS_PROPERTY(Edit, Category = "Subtitles", Min = 0, EnableIf = "overrideSubtitlePriority",
+                   DisplayAfter = "suppressSubtitles",
+                   Help = "Priority used instead of the priorities of the subtitles.")
+    float subtitlePriority = DefaultSubtitlePriority;
+
     // 다음 Play부터 쓸 사운드다. 재생 중인 소리는 바꾸지 않는다(UE SetSound는 멈추고 다시
     // 재생하지만 여기서는 호출자가 Play를 부른다).
     void SetSound(SoundSourceRef sound) noexcept {

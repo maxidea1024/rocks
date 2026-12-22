@@ -37,8 +37,9 @@ bool KeepsWithoutVoice(const SoundPlayable& playable, bool remainActive) noexcep
 bool AudioDeviceContext::IsAudible(const Record& record, bool shortSound) const noexcept {
     const SoundPlayable& playable = *record.sound.Get();
     // NonSpatial 배치·감쇠 없음·PlayWhenSilent(허용될 때)는 늘 들린다(UE IsInAudibleRange
-    // — 3.41.3절).
-    if (record.placement == PlayPlacement::NonSpatial || !playable.attenuation.HasValue() ||
+    // — 3.41.3절). 자막을 보일 재생도 그렇다(UE SoundIsAudible — 3.59.3절).
+    if (record.subtitled || record.placement == PlayPlacement::NonSpatial ||
+        !playable.attenuation.HasValue() ||
         (playable.virtualizationMode == SoundVirtualizationMode::PlayWhenSilent &&
          (virtual_.allowPlayWhenSilent || shortSound))) {
         return true;
@@ -258,7 +259,7 @@ void AudioDeviceContext::AssignVoices(ControlBatch& batch, uint64 now) noexcept 
 
         const SoundPlayable& playable = *record.sound.Get();
         const bool exempt =
-            record.volume.IsRising(RecordNow(record, now)) ||
+            record.subtitled || record.volume.IsRising(RecordNow(record, now)) ||
             (playable.virtualizationMode == SoundVirtualizationMode::PlayWhenSilent &&
              virtual_.allowPlayWhenSilent);
         if (record.estimate <= SilentVolumeThreshold && !exempt) {
@@ -334,6 +335,18 @@ void AudioDeviceContext::HandleSilent(uint32 slot, ControlBatch& batch, uint64 n
     }
 }
 
+void AudioDeviceContext::NoteSubtitles(uint32 slot, ControlBatch& batch) noexcept {
+    Record& record = records_[slot];
+    if (!record.subtitled || record.subtitlesNoted || record.everStarted || record.paused) {
+        return;
+    }
+
+    // 칸은 재생 수만큼 미리 잡았다(재생마다 한 번).
+    record.subtitlesNoted = true;
+    ROCKS_ASSERT(batch.subtitleStarts.Size() < batch.subtitleStarts.Capacity());
+    (void)batch.subtitleStarts.TryPushBack(PlaybackHandle{slot, record.generation});
+}
+
 void AudioDeviceContext::DropVoice(uint32 slot, ControlBatch& batch, uint64 now) noexcept {
     Record& record = records_[slot];
     const bool keep = KeepsWithoutVoice(*record.sound.Get(), record.remainActive);
@@ -344,6 +357,8 @@ void AudioDeviceContext::DropVoice(uint32 slot, ControlBatch& batch, uint64 now)
         if (!keep) {
             ++stats_.voiceLimitRejects;
             EndVoiceless(slot, PlaybackEndReason::VoiceLimit, batch);
+        } else {
+            NoteSubtitles(slot, batch);
         }
 
         break;
@@ -353,6 +368,8 @@ void AudioDeviceContext::DropVoice(uint32 slot, ControlBatch& batch, uint64 now)
         if (!keep) {
             ++stats_.voiceLimitRejects;
             EndVoiceless(slot, PlaybackEndReason::VoiceLimit, batch);
+        } else {
+            NoteSubtitles(slot, batch);
         }
 
         break;
@@ -523,6 +540,7 @@ void AudioDeviceContext::OnStartFailure(uint32 slot, StartOutcome outcome,
 
     if (KeepsWithoutVoice(*record.sound.Get(), record.remainActive)) {
         ++stats_.resumeFailures;
+        NoteSubtitles(slot, batch);
         return;
     }
 

@@ -4,6 +4,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Engine/Engine.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
+#include <EngineAudio/SubtitleObserver.h>
 #include <ModuleLoader/HostServices.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
@@ -205,6 +206,21 @@ struct EventLog {
     }
 
     Array<PlaybackEvent> events;
+};
+
+// 알림 수를 세는 자막 관찰자다(3.59.3절).
+class CountingSubtitleObserver final : public SubtitleObserver {
+public:
+    void OnSubtitlesStarted(const SubtitlePlayback&) noexcept override {
+        ++started;
+    }
+
+    void OnSubtitlesEnded(PlaybackHandle) noexcept override {
+        ++ended;
+    }
+
+    uint32 started = 0;
+    uint32 ended = 0;
 };
 
 inline float MaxAbs(Span<const float> samples) noexcept {

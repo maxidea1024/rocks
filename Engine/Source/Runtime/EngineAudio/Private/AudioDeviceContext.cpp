@@ -892,6 +892,8 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.optionUiSound = command.isUiSound;
     record.alwaysPlay = command.alwaysPlay || record.categoryValues.alwaysPlay;
     record.isUiSound = command.isUiSound || record.categoryValues.isUiSound;
+    record.subtitled = command.subtitled;
+    record.subtitlesNoted = false;
     record.reverb = command.reverb;
     record.reverbSend = false;
     // 일시정지된 scene의 UI 아닌 재생과 startPaused 재생은 시계가 멈춘 채 연다(3.44.2·3.58.2절).
@@ -944,7 +946,10 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.stopFade = NoPendingStop;
     record.resumePending = false;
     record.sequence = ++nextSequence_;
-    record.remainActive = command.remainActiveIfDropped;
+    // 자막이 있으면 voice를 잃어도 끝까지 진행한다. 생성기 원본은 끝을 생성기만 알아서 voice 없이는
+    // 끝나지 않으므로 뺀다(3.59.3절).
+    record.remainActive = command.remainActiveIfDropped ||
+                          (command.subtitled && record.sound.Get()->generator.Get() == nullptr);
     record.startNow = command.startNow;
     record.startFrame = command.startFrame;
     record.voiceStartFrame = command.startFrame;

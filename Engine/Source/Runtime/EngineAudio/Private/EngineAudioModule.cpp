@@ -9,6 +9,7 @@
 #include <World/SubsystemCatalogOffer.h>
 #include <World/WorldSubsystemCatalog.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
+#include <EngineAudio/SubtitleWorldSubsystem.h>
 #include <EngineAudio/AudioEngineSettings.h>
 #include <EngineAudio/EngineAudio.module.generated.h>
 #include <EngineAudio/EngineAudioTypes.h>
@@ -32,7 +33,8 @@ public:
     // 오디오 World Subsystem을 World catalog에 올리고(40장 ERD135), 실행 중인 trace 세션에 audio
     // 채널·형을 올린다(3.49.2절 — RenderBase GPU trace와 같은 규칙).
     Result<void> Startup(ModuleStartContext& context) noexcept override {
-        static const WorldSubsystemType types[] = {AudioWorldSubsystem::Type()};
+        static const WorldSubsystemType types[] = {AudioWorldSubsystem::Type(),
+                                                   SubtitleWorldSubsystem::Type()};
         if (auto offered = offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(),
                                         "EngineAudio", Span<const WorldSubsystemType>(types));
             !offered) {

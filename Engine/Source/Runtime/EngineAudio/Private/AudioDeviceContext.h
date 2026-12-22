@@ -374,6 +374,10 @@ private:
         bool optionUiSound = false;
         bool alwaysPlay = false;
         bool isUiSound = false;
+        // 자막을 보일 재생이다: 거리·음량으로 들리지 않아도 끝내거나 가상화하지 않는다(3.59.3절).
+        bool subtitled = false;
+        // voice 없이 자막 시작을 알렸는지다(재생마다 한 번).
+        bool subtitlesNoted = false;
         float playbackLowPass = MaxAttenuationFilterFrequency;
         float playbackHighPass = 0.0f;
         bool hasOcclusionInterval = false;
@@ -1187,6 +1191,9 @@ private:
     void ReleaseClipUser(uint32 clip) noexcept;
     void RequestStop(Record& record, uint32 fadeFrames, PlaybackEndReason reason) noexcept;
     bool TrySubmitPlay(uint32 slot) noexcept;
+    // voice를 받지 못한 재생의 자막을 띄우라고 알린다(3.59.3절 — 시작했거나 일시정지면 아무 일도
+    // 하지 않는다).
+    void NoteSubtitles(uint32 slot, ControlBatch& batch) noexcept;
     static void Emit(ControlBatch& batch, PlaybackHandle handle, PlaybackEventKind kind,
                      PlaybackEndReason reason, uint64 mixFrame) noexcept;
 

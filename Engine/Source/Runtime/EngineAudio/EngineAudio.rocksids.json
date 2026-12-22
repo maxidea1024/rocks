@@ -73,6 +73,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AudioComponent::overrideSubtitlePriority",
+      "id": "13ead0d6148849b1be19eae1a162f2bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AudioComponent::pitchMultiplier",
       "id": "3d7b9b7ad54c41318ff48b8af3ad1ad2",
       "aliases": [],
@@ -103,6 +110,20 @@
       "kind": "field",
       "name": "rocks::AudioComponent::stopOnDisable",
       "id": "3054b55a5dfa420fbdee35fd692e78e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AudioComponent::subtitlePriority",
+      "id": "29147731200c42babb012078075467fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AudioComponent::suppressSubtitles",
+      "id": "6e71641a82594aabb32a77f05194aadc",
       "aliases": [],
       "retired": false
     },

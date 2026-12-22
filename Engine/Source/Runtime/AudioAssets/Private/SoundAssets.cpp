@@ -20,6 +20,8 @@
 // (Docs/Design/AudioSystem 3.35.3·3.36.2·3.36.4·3.37.4절).
 namespace rocks {
 
+// SoundSource::subtitles의 MaxElements와 같은 값이다(메타데이터는 상수 이름을 받지 않는다).
+static_assert(MaxSoundSubtitles == 64);
 static_assert(static_cast<uint8>(SoundDistanceModel::Linear) ==
               static_cast<uint8>(audio::DistanceAttenuationModel::Linear));
 static_assert(static_cast<uint8>(SoundDistanceModel::Logarithmic) ==
@@ -322,6 +324,15 @@ Result<SoundSourceRef> SoundSource::MakePlayable(Allocator& allocator, ObjectReg
         playable.modulation[audio::ControlDestination::Pitch] = SoundModulationDestinationValue{};
         playable.modulation[audio::ControlDestination::Pitch].routing = ModulationRouting::Disable;
     }
+
+    // 자막(3.59.2절)이다.
+    auto madeSubtitles = MakeSoundSubtitles(
+        Span<const SubtitleEntry>(subtitles.Data(), subtitles.Size()), allocator);
+    if (!madeSubtitles) {
+        return Made::Failure(madeSubtitles.Error());
+    }
+
+    playable.subtitles = Move(madeSubtitles.Value());
 
     // 동시 발음: 재정의면 이 사운드만의 그룹 하나(키는 이 객체), 아니면 참조한 그룹들(3.41.2절).
     if (overrideConcurrency) {

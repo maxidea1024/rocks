@@ -19,6 +19,7 @@
 #include <AudioAssets/SoundConcurrencyEntry.h>
 #include <AudioAssets/SoundPlaybackSettings.h>
 #include <AudioAssets/SoundStreamData.h>
+#include <AudioAssets/SoundSubtitles.h>
 #include <AudioAssets/WaveTableBankData.h>
 #include <Object/AssetId.h>
 
@@ -277,6 +278,8 @@ struct SoundPlayable {
     // 진단용 원본 에셋과 revision이다(메모리 생성이면 빈 값).
     AssetId asset;
     uint64 revision = 0;
+    // 재생에 붙는 자막이다(3.59.2절 — 없으면 null).
+    SoundSubtitlesRef subtitles;
 
     uint32 ChannelCount() const noexcept {
         if (generator) {
