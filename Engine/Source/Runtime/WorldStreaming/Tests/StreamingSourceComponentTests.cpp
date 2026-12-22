@@ -2,6 +2,8 @@
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <Core/Text/NamePool.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <World/Tests/ComponentEditRig.h>
 #include <World/Tests/ComponentEditTestSupport.h>
@@ -27,6 +29,7 @@ struct SourceWorld {
         desc.context = {0x5353434f4d50ull, 1};
         desc.timeStep = {FrameSeconds, 0.25, 8};
         desc.kind = kind;
+        desc.objects.names = &names;
         if (!RegisterWorldTypes(modules) || !RegisterWorldStreamingTypes(modules)) {
             return;
         }
@@ -53,6 +56,7 @@ struct SourceWorld {
     }
 
     SystemAllocator allocator;
+    NamePool names{allocator};
     TypeRegistry types{allocator};
     ModuleRegistration modules;
     UniquePtr<World> world;
@@ -130,7 +134,10 @@ TEST(StreamingSourceComponent_CopiesItsFields) {
     StreamingSourceShape shape;
     shape.useGridLoadingRange = false;
     shape.radius = 700.0f;
-    const Name grids[] = {Name()};
+    auto north = fixture.names.TryIntern("North");
+    auto south = fixture.names.TryIntern("South");
+    REQUIRE(north && south);
+    const Name grids[] = {north.Value(), south.Value()};
     REQUIRE(world.With<StreamingSourceComponent>(
         source.Value(), [&](StreamingSourceComponent& value) noexcept {
             value.SetPriority(StreamingSourcePriority::High);
@@ -151,7 +158,9 @@ TEST(StreamingSourceComponent_CopiesItsFields) {
     CHECK(made.targetState == StreamingSourceTargetState::Activated);
     CHECK(made.priority == StreamingSourcePriority::High);
     CHECK(made.targetBehavior == StreamingSourceTargetBehavior::Exclude);
-    CHECK(made.targetGrids.Size() == 1);
+    CHECK(made.owner == source.Value());
+    REQUIRE(made.targetGrids.Size() == 2);
+    CHECK(made.targetGrids[0] == north.Value() && made.targetGrids[1] == south.Value());
     REQUIRE(made.shapes.Size() == 1);
     CHECK(!made.shapes[0].useGridLoadingRange && made.shapes[0].radius == 700.0f);
     CHECK(!made.blockOnSlowLoading && !made.force2D);
@@ -167,10 +176,63 @@ TEST(StreamingSourceComponent_UsesOriginWithoutRoot) {
     REQUIRE(fixture.world->CollectStreamingSources(sources));
     REQUIRE(sources.Size() == 1);
     CHECK(sources[0].location == Vec3d(0.0, 0.0, 0.0));
+    CHECK(sources[0].rotation == Quatd::Identity());
+}
+
+TEST(StreamingSourceComponent_KeepsItsSourceWithoutRootOrActivation) {
+    SourceWorld fixture(WorldKind::Game);
+    REQUIRE(fixture.world);
+    World& world = *fixture.world;
+    const ObjectHandle actor = SpawnAt(world, Vec3d(10.0, 0.0, 0.0), Quatd::Identity());
+    REQUIRE(!actor.IsNull());
+    auto source = world.AddComponent<StreamingSourceComponent>(actor);
+    REQUIRE(source);
+    // Component의 활성은 소스와 상관없다.
+    REQUIRE(world.With<StreamingSourceComponent>(
+        source.Value(),
+        [](StreamingSourceComponent& value) noexcept { return value.SetEnabled(false); }));
+    CHECK(fixture.SourceCount() == 1);
+
+    // 뿌리만 없애면 원점에서 낸다.
+    auto root =
+        world.With<Actor>(actor, [](const Actor& value) noexcept { return value.RootComponent(); });
+    REQUIRE(root && world.DestroyComponent(root.Value()) && world.Settle());
+    Array<StreamingSource> sources(fixture.allocator);
+    REQUIRE(world.CollectStreamingSources(sources));
+    REQUIRE(sources.Size() == 1);
+    CHECK(sources[0].location == Vec3d(0.0, 0.0, 0.0));
+}
+
+TEST(StreamingSourceComponent_RejectsForeignNamesAndNonFiniteShapes) {
+    SourceWorld fixture(WorldKind::Game);
+    REQUIRE(fixture.world);
+    World& world = *fixture.world;
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto source = world.AddComponent<StreamingSourceComponent>(actor.Value());
+    REQUIRE(source);
+    NamePool foreign(fixture.allocator);
+    auto stranger = foreign.TryIntern("Stranger");
+    REQUIRE(stranger);
+    REQUIRE(world.With<StreamingSourceComponent>(
+        source.Value(), [&](StreamingSourceComponent& value) noexcept {
+            const Name name = stranger.Value();
+            CHECK(!value.SetTargetGrids(Span<const Name>(&name, 1)));
+            CHECK(value.TargetGrids().Size() == 0);
+            StreamingSourceShape shape;
+            shape.radius = platform::PlatformMath::QuietNaN<float>();
+            CHECK(!value.SetShapes(Span<const StreamingSourceShape>(&shape, 1)));
+            shape.radius = StreamingSourceShape::DefaultRadius;
+            shape.location.x = platform::PlatformMath::QuietNaN<double>();
+            CHECK(!value.SetShapes(Span<const StreamingSourceShape>(&shape, 1)));
+            CHECK(value.Shapes().Size() == 0);
+        }));
 }
 
 TEST(StreamingSourceComponent_RegistersInGameWorldsOnly) {
-    for (const WorldKind kind : {WorldKind::Game, WorldKind::Tryout, WorldKind::Editor}) {
+    for (const WorldKind kind :
+         {WorldKind::Game, WorldKind::Tryout, WorldKind::Editor, WorldKind::Preview}) {
+        const bool plays = kind == WorldKind::Game || kind == WorldKind::Tryout;
         SourceWorld fixture(kind);
         REQUIRE(fixture.world);
         World& world = *fixture.world;
@@ -178,7 +240,7 @@ TEST(StreamingSourceComponent_RegistersInGameWorldsOnly) {
         REQUIRE(actor);
         auto source = world.AddComponent<StreamingSourceComponent>(actor.Value());
         REQUIRE(source);
-        CHECK(fixture.SourceCount() == (kind == WorldKind::Editor ? 0u : 1u));
+        CHECK(fixture.SourceCount() == (plays ? 1u : 0u));
 
         // 빼면 목록에 남지 않는다.
         REQUIRE(world.DestroyComponent(source.Value()));

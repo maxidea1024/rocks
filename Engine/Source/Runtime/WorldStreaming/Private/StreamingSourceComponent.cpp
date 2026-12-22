@@ -1,4 +1,6 @@
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Object/NameField.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/SceneComponent.generated.h>
@@ -13,8 +15,10 @@ namespace rocks {
 
 namespace {
 
-bool UsesStreamingSources(const World& world) noexcept {
-    return world.Kind() == WorldKind::Game || world.Kind() == WorldKind::Tryout;
+bool IsFiniteShape(const StreamingSourceShape& shape) noexcept {
+    return math::IsFinite(shape.loadingRangeScale) && math::IsFinite(shape.radius) &&
+           math::IsFinite(shape.sectorAngle) && shape.location.IsFinite() &&
+           shape.rotation.IsFinite();
 }
 
 } // namespace
@@ -40,6 +44,16 @@ void StreamingSourceComponent::SetTargetBehavior(StreamingSourceTargetBehavior b
 }
 
 Result<void> StreamingSourceComponent::SetTargetGrids(Span<const Name> grids) noexcept {
+    if (HasWorld()) {
+        NamePool* const names = GetWorld().Objects().Names();
+        for (const Name grid : grids) {
+            if (auto valid = ValidateNameFieldToken(names, grid, targetGrids_.GetAllocator());
+                !valid) {
+                return valid;
+            }
+        }
+    }
+
     Array<Name> copied(targetGrids_.GetAllocator());
     if (auto added = copied.TryAppend(grids); !added) {
         return added;
@@ -49,6 +63,12 @@ Result<void> StreamingSourceComponent::SetTargetGrids(Span<const Name> grids) no
 }
 
 Result<void> StreamingSourceComponent::SetShapes(Span<const StreamingSourceShape> shapes) noexcept {
+    for (const StreamingSourceShape& shape : shapes) {
+        if (!IsFiniteShape(shape)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     Array<StreamingSourceShape> copied(shapes_.GetAllocator());
     if (auto added = copied.TryAppend(shapes); !added) {
         return added;
@@ -103,12 +123,12 @@ Result<void> StreamingSourceComponent::OnRegister() noexcept {
         return registered;
     }
 
-    return UsesStreamingSources(GetWorld()) ? GetWorld().AddStreamingSourceProvider(*this)
-                                            : Result<void>::Success();
+    return WorldSubsystemGameOnly(&GetWorld()) ? GetWorld().AddStreamingSourceProvider(*this)
+                                               : Result<void>::Success();
 }
 
 void StreamingSourceComponent::OnUnregister() noexcept {
-    if (UsesStreamingSources(GetWorld())) {
+    if (WorldSubsystemGameOnly(&GetWorld())) {
         // 등록할 때 넣었으므로 목록에 있다. 소스를 모으는 중에는 객체를 끝내지 않는다.
         (void)GetWorld().RemoveStreamingSourceProvider(*this);
     }

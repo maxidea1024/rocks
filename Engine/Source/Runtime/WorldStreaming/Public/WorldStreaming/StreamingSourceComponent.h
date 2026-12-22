@@ -3,8 +3,8 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
-#include <Core/Name.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <World/Component.h>
 #include <World/Streaming/IStreamingSourceProvider.h>
@@ -22,6 +22,9 @@ namespace rocks {
 // 게임 World(Game·Tryout)에 등록되어 있는 동안 소스를 낸다. Component의 활성(SetEnabled)은 보지
 // 않는다. 끄려면 SetStreamingSourceEnabled(false)를 부른다. 바꾼 값은 다음 판정부터 쓰인다. 주
 // Level이 스트리밍 레벨이 아니면 아무 일도 하지 않는다.
+//
+// 레벨에 놓을 때는 소유 Actor의 spatiallyLoaded를 끈다. 켜져 있으면 Actor가 셀에 들어가, 다른
+// 소스가 그 셀을 읽기 전에는 이 소스도 없다.
 //
 // 사용 예(순간 이동할 자리를 미리 읽어만 두기):
 //   auto source = world.AddComponent<StreamingSourceComponent>(portal);
@@ -76,8 +79,9 @@ public:
         return targetGrids_.View();
     }
 
-    // 격자 이름 목록을 바꾼다. 이름은 이 World의 이름 pool에서 발급한 것이어야 격자와 맞는다. 오류:
-    // 할당 실패(값은 그대로), 통지의 오류.
+    // 격자 이름 목록을 바꾼다. 이름을 비운 주 격자는 DefaultStreamingGridName으로 고른다. None은
+    // 어느 격자와도 맞지 않는다. 오류: World 안에서 그 World의 이름 pool이 발급하지 않은 이름, 할당
+    // 실패(값은 그대로), 통지의 오류.
     Result<void> SetTargetGrids(Span<const Name> grids) noexcept;
 
     // 값이 바뀌면 무효다.
@@ -85,8 +89,9 @@ public:
         return shapes_.View();
     }
 
-    // 셀을 고르는 범위를 바꾼다. 비우면 격자 로드 범위 구 하나다. 오류: 할당 실패(값은 그대로),
-    // 통지의 오류.
+    // 셀을 고르는 범위를 바꾼다. 비우면 격자 로드 범위 구 하나다. 반지름이나 각이 0 이하인 범위는
+    // 아무것도 고르지 않는다. 오류: 비유한 수(InvalidArgument), 할당 실패(값은 그대로), 통지의
+    // 오류.
     //
     // 사용 예(격자 범위의 절반만):
     //   StreamingSourceShape near;
