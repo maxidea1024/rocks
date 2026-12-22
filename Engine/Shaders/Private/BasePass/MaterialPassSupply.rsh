@@ -150,9 +150,9 @@ float MaterialPassDepthOfFieldFunctionOf(float depth, uint mode) {
     const float focus = depthOfFieldFocalDistance;
     const bool nearer = depth < focus;
     // 초점 뒤 초점 구간은 선명하다.
-    const float distanceToFocus = nearer ? focus - depth : max(depth - focus - depthOfFieldFocalRegion, 0.0);
-    const float unfocused =
-        saturate(distanceToFocus / (nearer ? depthOfFieldNearTransition : indirectLightingColorScale.w));
+    const float distanceToFocus = nearer ? focus - depth : max(depth - focus - asfloat(depthOfFieldFocalRegionBits), 0.0);
+    const float transition = nearer ? asfloat(depthOfFieldNearTransitionBits) : indirectLightingColorScale.w;
+    const float unfocused = saturate(distanceToFocus / transition);
     const bool selected = mode == 0u || (mode == 1u && nearer) || (mode == 2u && !nearer);
     const float circle = (depth - focus) / depth * precomputedIndirectLightingColorScale.w;
     const float blur = (1.0 - exp2(-depth * precomputedIndirectSpecularColorScale.w)) * lightGridZParams.w;

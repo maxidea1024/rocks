@@ -4,6 +4,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
+#include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/DisplayOutput.h>
 #include <Renderer/PostDepthOfField.h>
@@ -695,9 +696,9 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     const PostDepthOfFieldSettings& lens = current.post.depthOfField;
     const CircleDepthOfField circle = MakeCircleDepthOfField(current);
     out.depthOfFieldFocalDistance = lens.focalDistance;
-    out.depthOfFieldFocalRegion = lens.focalRegion;
-    out.depthOfFieldNearTransition =
-        math::Max(lens.nearTransitionRegion, MinDepthOfFieldTransition);
+    out.depthOfFieldFocalRegionBits = platform::BitCast<uint32>(lens.focalRegion);
+    out.depthOfFieldNearTransitionBits = platform::BitCast<uint32>(
+        math::Max(lens.nearTransitionRegion, MinDepthOfFieldTransition));
     out.lightGridZParams.w = circle.blurRadius;
     out.indirectLightingColorScale = {
         scales.indirect.x, scales.indirect.y, scales.indirect.z,

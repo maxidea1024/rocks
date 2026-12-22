@@ -1,5 +1,6 @@
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/Memory.h>
 #include <Renderer/PostDepthOfField.h>
 #include <Renderer/PostDepthOfFieldRecombine.h>
 #include <Renderer/PostDepthOfFieldScatter.h>
@@ -679,8 +680,8 @@ TEST(Renderer_PostDepthOfFieldViewConstants) {
     render::ViewConstants constants;
     render::FillViewConstants(view, view, 0, constants);
     CHECK(constants.depthOfFieldFocalDistance == 200.0f);
-    CHECK(constants.depthOfFieldFocalRegion == 30.0f);
-    CHECK(constants.depthOfFieldNearTransition == 40.0f);
+    CHECK(platform::BitCast<float>(constants.depthOfFieldFocalRegionBits) == 30.0f);
+    CHECK(platform::BitCast<float>(constants.depthOfFieldNearTransitionBits) == 40.0f);
     CHECK(constants.indirectLightingColorScale.w == render::MinDepthOfFieldTransition);
     CHECK(constants.precomputedIndirectLightingColorScale.w == circle.radius);
     CHECK(constants.precomputedIndirectSpecularColorScale.w == circle.blurExponent);

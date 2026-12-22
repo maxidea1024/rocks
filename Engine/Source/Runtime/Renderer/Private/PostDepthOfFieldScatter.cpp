@@ -179,7 +179,8 @@ DepthOfFieldScatterConstants MakeScatterConstants(const DepthOfFieldScatterInput
                              shaped ? bokeh.radiusToCircumscribed : 1.0f};
     constants.scatterShape = {bokeh.squeeze, 1.0f / bokeh.squeeze, layer.foreground ? -1.0f : 1.0f,
                               petzval.boxRadius};
-    constants.scatterFirstGroup = layer.foreground ? layout.foregroundBase : layout.backgroundBase;
+    constants.scatterFirstGroup =
+        static_cast<float>(layer.foreground ? layout.foregroundBase : layout.backgroundBase);
     constants.scatterBarrelRadius = vignette.barrelRadius;
     constants.scatterAperture = {vignette.apertureBase, vignette.apertureSlope};
     constants.scatterPetzval = {petzval.strength, petzval.falloff, petzval.boxExtents[0],

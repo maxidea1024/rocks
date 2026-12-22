@@ -320,8 +320,9 @@ struct alignas(16) DepthOfFieldScatterConstants {
     shader::ShaderFloat4 scatterView;
     // squeeze, 1 ÷ squeeze, 조리개 방향(전경 −1, 배경 1), Petzval 제외 사각형의 모서리 반경이다.
     shader::ShaderFloat4 scatterShape;
-    // 층의 첫 묶음 번호다. 아래는 렌즈 판(DEPTH_OF_FIELD_SCATTER_LENS)만 읽는다.
-    uint32 scatterFirstGroup;
+    // 층의 첫 묶음 번호다(정수 — 상수 칸 하나에 형을 섞지 않으려고 float로 둔다, 묶음 수는 2^24
+    // 아래라 정확하다). 아래는 렌즈 판(DEPTH_OF_FIELD_SCATTER_LENS)만 읽는다.
+    float scatterFirstGroup;
     // 렌즈 통의 반경(cm)과, 통 끝 면에서 본 조리개 반경 = x + y × 부호 있는 CoC 반경(cm)이다.
     float scatterBarrelRadius;
     shader::ShaderFloat2 scatterAperture;

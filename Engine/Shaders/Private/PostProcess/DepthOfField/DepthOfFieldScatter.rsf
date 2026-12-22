@@ -50,7 +50,8 @@ float DepthOfFieldScatterFlagLimit(float4 flag, float2 place) {
 
 DepthOfFieldScatterVaryings DepthOfFieldScatterVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
     const uint slot = instanceId * DepthOfFieldScatterGroupsPerInstance + vertexId / 4u;
-    const int element = int(DepthOfFieldScatterElement(DepthOfFieldScatterRoot.scatterFirstGroup, slot));
+    const uint firstGroup = uint(DepthOfFieldScatterRoot.scatterFirstGroup);
+    const int element = int(DepthOfFieldScatterElement(firstGroup, slot));
     const float scaling = DepthOfFieldScatterRoot.scatterView.z;
     DepthOfFieldScatterVaryings output;
     output.center = dofScatterList[element].xy * scaling;
