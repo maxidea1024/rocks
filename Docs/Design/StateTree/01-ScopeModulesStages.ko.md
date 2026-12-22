@@ -186,6 +186,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 29(2026-12-22): SR3b 전환 지연과 실행 난수 설계(9.11절) — 0.01초 단위 지연 값, 만료 마커와 판정 순서, 지연이 붙잡는 event, 시작 인자 `randomSeed`, 결정 SRD65–SRD67.
 - 개정 28(2026-12-22): SR3a event 구현(9장) — 섞인 OnEvent trigger 거부, 태그 사전 검사는 Tick도, event 소스 id는 표에 넣지 않고 되돌려 찾음, 요청의 event는 대상 상태만 씀(대상 아래 자식은 대기열). 리뷰 반영: 따라가며 빠진 상태의 event도 소비(UE와 같게), Start의 선택은 소비하지 않음, 유지되는 상태와 옛 instance의 event 읽기 규칙을 적음(9.7절). 8.2절에 `String` 원소 배열도 길이 함수가 없음을 더함. 3·4·6·7·8장의 SR3 표기를 단계별로 나눔.
 - 개정 27(2026-12-22): SR3 나눔과 SR3a event 설계(9장) — event 값·서술 판정·대기열, 필요 event와 OnEvent 전환, event binding 소스, 선택·전환의 소비, OnlyOnEvents Tick, 결정 SRD61–SRD64. 3장의 "SR3 필요 event 자리"를 없앰(SRD61).
 - 개정 26(2026-12-22): SR2c3 property ref 구현(8.7절) — 기대 형식을 `To<T...>()`로 선언(SRD60), 참조 표 `PropertyReferences()`, 연쇄, 읽기·쓰기 오류 코드. 3장 template 표에 반영.

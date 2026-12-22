@@ -17,7 +17,7 @@ UE 5.8 원본을 대조했다. 이 장의 `:줄`은 아래 파일의 줄이다.
 | 단계 | 내용 | 절 |
 |---|---|---|
 | SR3a | event: 값과 대기열, `SendEvent`, OnEvent 전환, 상태의 필요 event, 소비, event를 소스로 하는 binding, event가 있을 때만 도는 task Tick | 9.2–9.8 |
-| SR3b | 전환 지연과 실행 난수(`RandomSeed` — SRD35). 지연이 붙잡은 event | SR3b 착수 때 |
+| SR3b | 전환 지연과 실행 난수(`RandomSeed` — SRD35). 지연이 붙잡은 event | 9.11 |
 | SR3c | delegate(dispatcher·listener·OnDelegate 전환) | SR3c 착수 때 |
 | SR3d | 약한 실행 문맥(비동기 event·전환 요청·끝내기, property ref의 콜백 밖 사용), 일정 tick(`GetNextScheduledTick`·다음 Tick 예약) | SR3d 착수 때 |
 
@@ -156,3 +156,71 @@ event마다 enter condition을 보고 자식 걷기까지 한다. 실패하면 �
 | SRD62 | 대기열은 보낸 순서를 늘 지킨다 | UE는 하나를 소비하면 마지막 event가 그 자리로 온다. 같은 입력에서 어느 event가 이기는지 설명하기 어렵다 |
 | SRD63 | event는 보낸 뒤 바뀌지 않는다. property ref로도 쓸 수 없다 | UE 주석도 읽기 전용이라고 적는다(`:2821`). UE는 쓰기를 막지 못해 상태마다 사본을 만드는데(`:3611`), 사본이 안 만들어지는 길에서는 다른 상태가 바뀐 값을 본다 |
 | SRD64 | event 소스 id는 상태·전환 id에서 계산한다 | UE와 같다. 에셋 칸을 더하면 복제·import 때 맞춰야 할 id가 하나 더 생긴다 |
+
+### 9.11 SR3b — 전환 지연과 실행 난수
+
+UE 5.8 원본: `StateTreeExecutionContext.cpp`의 `CleanState`(`:226`), `Start`(`:1513`), 남은 시간 줄이기(`:1887`), 만료 모으기(`:5805-5816`), 지연 판정(`:6010-6110`), `TryFollowTransitions`(`:8197`), `StateTreeTypes.h`의 `FStateTreeRandomTimeDuration`(`:537`), `StateTreeCompiler.cpp`(`:1643-1662`).
+
+**값**
+
+- 압축 전환의 지연은 `StateTreeRandomDuration`(UE `FStateTreeRandomTimeDuration`)이다. 시간과 편차를 0.01초 단위 uint16 두 개로 담는다. 둘 다 0이면 지연이 없는 것이다(`IsEmpty`). 그래서 0.005초보다 짧은 지연은 없는 것과 같다(UE와 같다).
+- 뽑기는 [max(0, 시간 − 편차), 시간 + 편차]의 균등 정수를 100으로 나눈 값이다(`RandomStream::NextInt32InRange`). 편차가 0이어도 난수를 한 번 쓴다. 편차 값을 고쳐도 뒤따르는 난수의 순서가 밀리지 않는다.
+- 에셋의 `delayDuration`·`delayRandomVariance`는 초 단위 float 그대로다.
+
+**컴파일**
+
+| 규칙 | 진단 |
+|---|---|
+| 완료 계열이 아닌 trigger의 지연을 받는다(3.5절 `Unsupported`를 없앤다) | — |
+| 지연을 켠 전환의 시간·편차가 유한하고 0–655.35초다. 완료 계열은 지연을 지우므로 보지 않는다 | Error `State Tree ({Asset}) {Where}: transition delay must be between 0 and 655.35 seconds`(SRD65) |
+| 선택 방식이 TryFollowTransitions인 상태의 지연 전환 | 지금 있는 Warning 그대로(3.7절 5) |
+
+**실행 상태**
+
+`StateTreeExecutionState::delayedTransitions`(`Array<StateTreeDelayedTransition>`)의 칸은 {상태 id, 전환 번호, 남은 시간, 붙잡은 event, 만료 마커}다. 전환 상태가 활성에서 빠질 때(Changed로 나갈 때) 그 상태 id의 칸을 지운다. Sustained로 남는 상태의 칸은 그대로다. Start와 Stop은 모두 비운다.
+
+| 때 | 하는 일 |
+|---|---|
+| `TickUpdateTasks` 처음(전역 task 앞, UE `:1887`) | 모든 칸의 남은 시간에서 `max(0, deltaTime)`을 뺀다. `requestedStop`이 있으면 빼지 않는다. `TickTriggerTransitions`만 부르면 시간이 흐르지 않는다 |
+| 판정 시작, 요청 소비 뒤 | 남은 시간이 0 이하인 칸에 만료 마커를 단다 |
+| 처리기 모으기(4.11절) | 만료된 칸이 있는 상태도 상태 처리기를 넣는다(event가 없어도) |
+| 판정 끝 | 만료 마커가 있는 칸을 모두 지운다. 쓰였는지는 보지 않는다 |
+
+**전환 판정**(9.6절 앞에 더함). 꺼짐·우선순위·완료 계열 거르기를 지난 지연 전환은
+1. 이 상태 id와 전환의 만료된 칸을 넣은 순서로 본다. condition을 다시 평가하지 않고 붙잡은 event로 요청한다(전환 event binding을 읽을 condition이 없다). 성공하면 `consumeEventOnSelect`일 때 그 event를 대기열에서 빼고(보통 이미 없다) 다음 전환으로 간다.
+2. 만료된 칸이 없거나 요청이 모두 실패하면 보통 판정으로 이어 간다. trigger가 맞고 condition이 참이면
+   - 만료되지 않은 칸 가운데 상태 id·전환·event가 모두 같은 것이 있으면 아무 일도 하지 않는다. 기다리는 동안에도 condition은 Tick마다 평가된다(UE와 같다).
+   - 없으면 시간을 뽑는다. 0보다 크면 칸을 더하고 요청하지 않는다. 0이면 바로 요청한다.
+   - OnEvent 전환은 event마다 따로 한다. 칸을 더한 event는 다음 event로 이어 가므로 event 수만큼 칸이 생긴다. 지연을 시작하는 것은 event를 소비하지 않는다. 다른 전환도 같은 event를 쓸 수 있다.
+3. 더 높은 우선순위 요청 때문에 건너뛴 전환의 만료된 칸은 판정 끝에 사라진다. 요청이 상태를 떠나지 않았다면 다음 판정에서 지연이 새로 시작된다(UE와 같다).
+
+- 칸은 `IsEmpty()`가 아닌 전환만 만든다. TryFollowTransitions는 지연 전환을 따라가지 않는다(UE `:8197`).
+- 칸 할당이 실패하면 Error `State Tree ({Asset}) delayed transition from '{State}' can't be stored: {Code}` 뒤 그 칸만 버린다. 바로 전환하지 않는다. OnTick 전환은 다음 판정에서 다시 시작하고 tree는 계속한다(SRD26과 같은 규칙).
+- 기다리는 칸을 볼 수 있게 `StateTreeInstanceData::DelayedTransitions()`를 읽기로 준다(UE 시험이 `GetExecutionState()->DelayedTransitions`를 본다). SR3d의 일정 tick이 남은 시간을 읽는다(UE `:554`).
+
+**실행 난수**
+
+- `StateTreeStartParameters::randomSeed`(`Optional<uint64>`)로 받아 `StateTreeExecutionState::random`(`RandomStream`)을 Start마다 새로 시작한다. 같은 seed·같은 입력이면 같은 결과다.
+- 주지 않으면 고정 상수 `StateTreeDefaultRandomSeed`다. UE는 시각(`FPlatformTime::Cycles()`)을 쓴다(SRD66). 여러 instance가 서로 다르게 움직이려면 부르는 쪽이 seed를 준다. SR6의 `StateTreeComponent`가 액터의 안정 id에서 만들어 준다.
+- 쓰는 곳은 지금 지연뿐이고 SR4의 무작위 선택이 같은 stream을 쓴다.
+
+**시험**
+
+| 시험 | 내용 |
+|---|---|
+| `StateTreeRandomDuration_*` | 반올림·상한, `IsEmpty` 경계(0.004·0.005초), 뽑은 값의 범위와 양 끝, 편차 > 시간이면 아래 끝이 0, 편차 0도 난수 한 번 |
+| `StateTreeCompile_TransitionDelay` | 범위 밖·NaN·무한 Error, 양 끝값 허용, 완료 계열은 지우고 Error 없음, TryFollow Warning |
+| `StateTreeDelay_Tick*` | UE `Transition.Delay`·`DelayZero` 옮김, 남은 시간 줄이기 순서, 음수 deltaTime, `TickTriggerTransitions`만 부르면 그대로, 기다리는 동안 condition이 거짓이 되어도 전환, 만료 뒤 요청 실패면 다시 시작 |
+| `StateTreeDelay_Lifetime*` | 상태를 떠나면 지움, 자식만 바뀌면 유지, 부모 상태의 지연, Stop·Start가 비움, 같은 상태로 다시 들어가면 새로 |
+| `StateTreeDelay_Priority*` | 같은 판정의 더 높은 우선순위가 이기면 만료 칸이 사라짐, 두 지연 전환이 같이 만료 |
+| `StateTreeDelay_Event*` | 붙잡은 event가 대기열이 빈 뒤에도 대상 상태의 필요 event로 쓰임, event마다 칸, 같은 event 중복 없음, 소비하지 않음, event 없이도 처리기가 돎 |
+| `StateTreeDelay_Random*` | 같은 seed 같은 순서, 다른 seed, 기본 seed, Start마다 다시 시작 |
+| `StateTreeDelay_AllocationFailure` | 칸 할당 실패의 Error, tree 유지, 다음 Tick에 다시 시작 |
+
+**결정**
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| SRD65 | 지연이 담을 수 있는 범위 밖이면 컴파일 Error다 | UE는 uint16 범위로 말없이 자른다. 편집기 상한이 25초라 드러나지 않지만, 도구나 import가 쓴 큰 값은 다른 시간으로 돌게 된다 |
+| SRD66 | 난수 seed는 부르는 쪽이 주고, 없으면 고정 상수다. SRD35가 적은 "소유자 id 섞기"는 소유자를 아는 SR6 컴포넌트가 한다 | 이 모듈은 World와 소유자를 모른다. instance data의 주소나 생성 순번을 섞으면 실행마다 결과가 달라진다 |
+| SRD67 | 만료된 칸은 따로 옮기지 않고 마커를 달아 판정 끝에 지운다 | UE는 만료 배열을 새로 만든다. 판정 중 칸이 지워질 일이 없으므로 마커로 충분하고 할당 실패 길이 하나 준다 |
