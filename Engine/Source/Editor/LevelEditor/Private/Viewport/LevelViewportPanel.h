@@ -1,5 +1,7 @@
 #pragma once
 
+#include "LevelSelectionOutline.h"
+#include "LevelViewportPicking.h"
 #include "LevelViewportToolbarContext.h"
 
 #include <Core/Delegate.h>
@@ -36,9 +38,11 @@ class TextShaper;
 
 namespace rocks::editor {
 
+class EditorAssetSession;
 class EditorCommands;
 class EditorLevelSession;
 class LevelViewportGizmo;
+class LevelViewportInteraction;
 class LevelViewportPreferences;
 class LevelViewportTracker;
 class MenuRegistry;
@@ -68,6 +72,8 @@ struct LevelViewportPanelArgs {
     // 호스트 설정 문맥이다(null이면 preferences를 붙이지 않고 — 메모리 값만 — 조작 설정도
     // 기본값이다).
     config::ConfigContext* settings = nullptr;
+    // 셸 에셋 세션이다(self-check가 엔진 큐브를 놓는다 — null이면 picking 검사를 건너뛴다).
+    EditorAssetSession* assets = nullptr;
 };
 
 // 레벨 viewport 패널이다(Docs/Design/RocksStrata 37.12절 5 — UE SLevelViewport). 세로로 툴바 줄
@@ -144,6 +150,16 @@ public:
         return gizmo_.Get();
     }
 
+    // viewport picking 몫이다(42.9절 3 — 시험·self-check).
+    LevelViewportPicking& Picking() noexcept {
+        return picking_;
+    }
+
+    // 선택 외곽선 표시다(42.9절 5 — 시험).
+    LevelSelectionOutline& Outline() noexcept {
+        return outline_;
+    }
+
     // 셸 self-check다(37.12절 10 — 툴바 묶음·명령 실행·안내 글). 실패마다 Error 뒤 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
@@ -159,12 +175,26 @@ public:
     ui::PointerReply OnPreviewPointerDown(const ui::PointerEvent& event) noexcept override;
 
 private:
+    // 실제 렌더러로 클릭·사각형 선택을 본다(42.9절 6 — 버려도 되는 프로젝트의 열린 레벨에서만,
+    // 놓은 큐브와 선택 기록은 되돌린다).
+    bool CheckPicking(const PanelSelfCheckContext& context) noexcept;
+
     void OnLevelChanged(EditorLevelSession& session) noexcept override;
     bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept override;
     void OnSceneViewDrawn() noexcept override;
     void OnSceneChanged() noexcept override;
     Result<void> DrawSceneViewElements(const render::ViewDesc& view,
                                        SceneViewElements& out) noexcept override;
+    Result<void> CollectEditorPicks(const render::ViewDesc& view,
+                                    Array<render::EditorPickRequest>& out) noexcept override;
+    void OnEditorPickResult(const render::EditorPickResult& result) noexcept override;
+    void OnEditorPickResultLost() noexcept override;
+
+    // viewport 클릭·사각형을 picking 대기열에 넣는다(42.9절 2·3 — 실패는 Warning).
+    void RequestClickPick(const EditorViewportClick& click) noexcept;
+    void RequestMarqueePick(const EditorViewportMarquee& marquee) noexcept;
+    // picking·외곽선을 지금 레벨에 건다(레벨이 바뀔 때).
+    void ConnectSelection() noexcept;
 
     Result<void> BuildCommands() noexcept;
     // 툴바를 짓는다(창에 붙은 뒤 Arrange가 한 번 부른다 — Application이 있어야 한다).
@@ -197,6 +227,11 @@ private:
     SharedPtr<EditorViewportView> viewport_;
     // 변환 gizmo다(Docs/Design/RocksStrata 42.8절 2 — viewport 입력 hook, 요소보다 먼저 푼다).
     UniquePtr<LevelViewportGizmo> gizmo_;
+    // gizmo와 picking을 묶은 viewport 입력 hook이다(42.9절 2 — gizmo보다 먼저 푼다).
+    UniquePtr<LevelViewportInteraction> interaction_;
+    // viewport 클릭·사각형 선택(42.9절 3·4)과 선택 외곽선 표시(42.9절 5)다.
+    LevelViewportPicking picking_;
+    LevelSelectionOutline outline_;
     SharedPtr<ui::Overlay> toolBarHost_;
     SharedPtr<ui::TextLabel> hint_;
     UniquePtr<ShellMenuToolBar> toolBar_;

@@ -196,6 +196,13 @@ usize ShapeLines(SceneRig& rig, ObjectHandle shape) noexcept {
     return lines;
 }
 
+// 고르지 않은 모양 선의 색이다(UE 0.5^2.2 배, 알파는 그대로).
+Color DimmedShapeColor(Color base) noexcept {
+    const LinearColor linear = LinearColor::FromSRGB(base);
+    constexpr float factor = 0.2176376f; // 0.5^2.2
+    return LinearColor(linear.r * factor, linear.g * factor, linear.b * factor, linear.a).ToSRGB();
+}
+
 TEST(WorldIntegration_RenderSceneSendsShapes) {
     SceneRig rig;
     REQUIRE(rig.Begin());
@@ -232,7 +239,8 @@ TEST(WorldIntegration_RenderSceneSendsShapes) {
     }
 
     CHECK(math::Abs(maxX - BoxComponent::DefaultBoxHalfExtent) <= VisualizerTolerance);
-    const Color shapeColor = ShapeComponent::DefaultShapeColor;
+    // 고르지 않은 모양은 선형으로 0.5^2.2 배 어둡다(UE ApplySelectionIntensity).
+    const Color shapeColor = DimmedShapeColor(ShapeComponent::DefaultShapeColor);
     CHECK(set.lines[0].color ==
           render::RenderSimpleColor(shapeColor.r, shapeColor.g, shapeColor.b, shapeColor.a));
     rig.connection->Commit(true);
@@ -357,6 +365,38 @@ TEST(WorldIntegration_RenderSceneEditorVisualizers) {
     CHECK(packet->simpleElements[0].collection == render::RenderSimpleElementCollection::Editor);
     CHECK(packet->simpleElements[0].triangles.Size() == ArrowTriangles);
     rig.connection->Commit(true);
+
+    // 모양 선은 선택 표시를 따른다(UE GetViewSelectionColor): 없으면 어두운 모양 색, Selected는
+    // 선택색, Subdued는 하위 선택색, None으로 되돌리면 다시 모양 색이다.
+    auto box = editor.AddComponent<BoxComponent>(actor.Value());
+    REQUIRE(box);
+    const render::ViewDesc defaults;
+    const struct {
+        EditorSelectionMark mark;
+        Color color;
+    } cases[] = {{EditorSelectionMark::None, DimmedShapeColor(ShapeComponent::DefaultShapeColor)},
+                 {EditorSelectionMark::Selected, defaults.editorSelectionColor.ToSRGB()},
+                 {EditorSelectionMark::Subdued, defaults.editorSubduedSelectionColor.ToSRGB()},
+                 {EditorSelectionMark::None, DimmedShapeColor(ShapeComponent::DefaultShapeColor)}};
+    for (const auto& expected : cases) {
+        scene->SetEditorSelection(box.Value(), expected.mark);
+        (void)rig.arena.Reset();
+        rig.connection->Update();
+        REQUIRE(rig.connection->BuildFrame(rig.arena, nullptr, nullptr, frame));
+        const render::RenderSimpleLine* line = nullptr;
+        for (const render::RendererFramePacket& candidate : frame.packets) {
+            if (candidate.scene == scene->SceneId() && candidate.simpleElements.Size() == 1 &&
+                candidate.simpleElements[0].lines.Size() == 12) {
+                line = &candidate.simpleElements[0].lines[0];
+            }
+        }
+
+        REQUIRE(line != nullptr);
+        CHECK(line->color == render::RenderSimpleColor(expected.color.r, expected.color.g,
+                                                       expected.color.b, expected.color.a));
+        rig.connection->Commit(true);
+    }
+
     REQUIRE(scene->AttachConnection(nullptr));
 }
 
