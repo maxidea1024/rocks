@@ -36,7 +36,8 @@ class GameViewportUi;
 //
 // 사용 예(창 모드 엔진 호스트):
 //   auto device = screen::CreateScreenDevice(allocator, screen::ScreenBackend::D3D12, false);
-//   screen::ScreenHost host(allocator, *device.Value(), shaders::Host());
+//   screen::ScreenHost host(allocator, *device.Value(), shaders::Host(),
+//                           render::RendererStartupSettingsFromCVars());
 //   host.EnableOverlay();
 //   if (host.Start(window, render::RenderLaneMode::Thread, pump)) { ... }
 //   // EngineLoopHooks: EndFrame → host.SubmitFrame(client), BeginShutdown → host.BlockFrames() ...
@@ -194,8 +195,10 @@ void DescribeInspectorTexture(graphics::PixelFormat format, const graphics::Chan
 class ScreenHost {
 public:
     // device·host·upscalers는 이 객체보다 오래 산다(upscalers — 플러그인 업스케일러 공장 등록부,
-    // null이면 엔진 FSR만).
+    // null이면 엔진 FSR만). startup은 렌더러를 만들 때 한 번 정하는 설정이다(Renderer 53.1절 FU1 —
+    // 엔진 실행은 RendererStartupSettingsFromCVars, 설정이 없는 화면 시험은 기본값을 준다).
     ScreenHost(Allocator& allocator, graphics::Device& device, const render::EngineShaderHost& host,
+               const render::RendererStartupSettings& startup,
                const render::TemporalUpscalerRegistry* upscalers = nullptr) noexcept;
     // 시작했으면 Shutdown을 부른다(종료 hook이 이미 닫았으면 아무 일도 하지 않는다).
     ~ScreenHost() noexcept;

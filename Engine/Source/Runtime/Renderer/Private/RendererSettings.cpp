@@ -7,6 +7,7 @@
 #include "PostLensCVars.h"
 #include "PostMotionBlurCVars.h"
 #include "CustomDepthCVars.h"
+#include "RendererSystemCVars.h"
 #include "PostMaterialCVars.h"
 
 #include <Base/NumericLimits.h>
@@ -1929,6 +1930,10 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
     }
 
     if (auto registered = RegisterDisplayOutputCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterRendererSystemCVars(context); !registered) {
         return registered;
     }
 

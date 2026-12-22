@@ -16,7 +16,7 @@
 // 사용 예(장치마다):
 //   CookedSelfTestShaders& cooked = CookedSelfTestShaders::Get();
 //   if (!cooked.IsReady()) { printf("[NOT RUN] ... %s", cooked.Reason()); }
-//   else { screen::ScreenHost screen(allocator, device, cooked.Host()); ... }
+//   else { screen::ScreenHost screen(allocator, device, cooked.Host(), {}); ... }
 //
 // 수명: 프로세스 하나에 하나(처음 Get이 만든다). 호스트는 서비스에 올리지 않는다(시험 호스트가
 // 서비스 자리를 가진다).

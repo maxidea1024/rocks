@@ -115,19 +115,25 @@ Span<const uint8> Bytes(const void* data, usize size) noexcept {
     return Span<const uint8>(static_cast<const uint8*>(data), size);
 }
 
-// 렌더러 기술이다. light grid·primitive alpha holdout 지원은 기본값이다(UE 기본과 같다 — 설정
-// CVar는 생성 스레드에 스냅샷 바인딩이 없어 읽지 않는다, 호스트 연결은 render.depth_prepass와
-// 함께 RS-T6 — 24.4절).
-render::RendererDesc MakeRendererDesc(WorkerScheduler& scheduler) noexcept {
-    return render::RendererDesc{&scheduler, render::DefaultFrameSlots};
+// 렌더러 기술이다. 시작 설정(light grid·primitive alpha holdout·반사 capture 크기)은 호스트가
+// 준다(Renderer 53.1절 FU1).
+render::RendererDesc MakeRendererDesc(WorkerScheduler& scheduler,
+                                      const render::RendererStartupSettings& startup) noexcept {
+    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    render::RendererGpuDesc gpuDesc;
+    render::ApplyRendererStartupSettings(startup, desc, gpuDesc);
+    return desc;
 }
 
 // 렌더러 GPU desc다: 머티리얼 noise 시스템 텍스처는 내장 팩에서 온다(Renderer 21.13절 — 팩은
 // resources가 갖고 렌더러보다 먼저 생기고 늦게 사라진다).
 render::RendererGpuDesc
 MakeRendererGpuDesc(render::EngineRenderResources& resources,
+                    const render::RendererStartupSettings& startup,
                     const render::TemporalUpscalerRegistry* upscalers) noexcept {
+    render::RendererDesc rendererDesc;
     render::RendererGpuDesc desc;
+    render::ApplyRendererStartupSettings(startup, rendererDesc, desc);
     desc.builtinResources = &resources.Builtins();
     desc.temporalUpscalers = upscalers;
     return desc;
@@ -136,10 +142,12 @@ MakeRendererGpuDesc(render::EngineRenderResources& resources,
 } // namespace
 
 ScreenRenderer::ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host,
+                               const render::RendererStartupSettings& startup,
                                const render::TemporalUpscalerRegistry* upscalers) noexcept
     : allocator_(allocator), host_(host), resources_(allocator), ui_(allocator),
       captured_(allocator), scheduler_(allocator),
-      scenes_(allocator, MakeRendererDesc(scheduler_), MakeRendererGpuDesc(resources_, upscalers)),
+      scenes_(allocator, MakeRendererDesc(scheduler_, startup),
+              MakeRendererGpuDesc(resources_, startup, upscalers)),
       sceneRetired_(allocator), sceneOutputs_(allocator) {
     // capture 자리는 미리 만든다(lane이 자리를 늘리지 않는다 — 할당 실패면 자리가 적을 뿐이다).
     if (captured_.TryReserve(MaxCaptureSlots)) {
@@ -390,6 +398,7 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
     scenes_.SetSparseVolumeTextureStreamingSettings(packet.sparseVolumeTextureStreaming);
     scenes_.SetTerrainSettings(packet.terrain);
     scenes_.SetPostChainSettings(packet.postChain);
+    scenes_.SetSystemSettings(packet.system);
     if (auto recorded = scenes_.Record(context.Device(), context.Handles(), graph, *cache_,
                                        context.FrameNumber(), packet.scenes, packet.removedScenes,
                                        sceneOutputs_, sceneRetired_, &display);

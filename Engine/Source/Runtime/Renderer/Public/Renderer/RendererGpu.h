@@ -116,6 +116,7 @@ class BuiltinResources;
 class Renderer;
 class TemporalUpscalerRegistry;
 struct RenderViewResult;
+struct RendererSystemSettings;
 struct ShadowFrame;
 class RenderGraph;
 class RenderHandleTable;
@@ -703,6 +704,12 @@ public:
     // 항목 없음 NotFound, 지도 실패 InvalidArgument(Log Error).
     Result<void> Open(ShaderSet& shaders, ShaderSet* projectShaders,
                       const SharedConstantSlotTable& slots) noexcept;
+
+    // 실행 중에 바뀌는 설정 가운데 GPU 쪽이 쓰는 칸(SSR 품질·시간 필터·Forward+ 세기, sky light
+    // 시간 분할, VoxelConeTracing)을 바꾼다(53.1절 FU1 — RendererLaneScenes::SetSystemSettings가
+    // Renderer::SetSystemSettings와 함께 부른다). 그래프 기록 밖에서 부른다. 다음
+    // AddScenePasses부터 쓴다. 주지 않으면 RendererGpuDesc 값이다.
+    void SetSystemSettings(const RendererSystemSettings& settings) noexcept;
 
     // 머티리얼 판정 문맥(RendererMaterialContext — 23.5절)을 만들어 Renderer::SetMaterialContext로
     // 건다: 형식 사실은 Project 집합 라이브러리의 facts, 품질 None, 묶음 판정은

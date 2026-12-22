@@ -1,0 +1,185 @@
+#include <Config/ConfigContext.h>
+#include <Config/Tests/ConfigTestSupport.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererGpu.h>
+#include <Renderer/RendererSettings.h>
+#include <Renderer/RendererSystemSettings.h>
+#include <Task/WorkerScheduler.h>
+#include <TestSupport/Test.h>
+
+// 렌더 설정의 호스트 연결 시험이다(Docs/Design/Renderer 53.1절 FU1): 시작 설정·프레임 설정 묶음의
+// 기본값이 desc 기본값과 같다, CVar를 바꾸면 묶음 값이 바뀐다, 시작 설정이 두 desc에 옮겨진다,
+// 프레임 설정이 렌더러에 닿는다(장치 atlas 상한 유지, 범위 밖 값 자름).
+using namespace rocks;
+
+namespace renderer_system_settings_tests_file {
+
+bool Assign(config::ConfigContext& context, StringView name, StringView value) noexcept {
+    return context.AddAssignment(config::ConfigLayer::Session, "test", name, value).IsOk();
+}
+
+bool SameShadows(const render::ShadowSettings& left, const render::ShadowSettings& right) noexcept {
+    return left.csmMaxCascades == right.csmMaxCascades &&
+           left.csmResolution == right.csmResolution && left.maxResolution == right.maxResolution &&
+           left.minResolution == right.minResolution &&
+           left.fadeResolution == right.fadeResolution && left.fadeExponent == right.fadeExponent &&
+           left.distanceScale == right.distanceScale &&
+           left.csmTransitionScale == right.csmTransitionScale &&
+           left.texelsPerPixelPoint == right.texelsPerPixelPoint &&
+           left.texelsPerPixelSpot == right.texelsPerPixelSpot &&
+           left.texelsPerPixel == right.texelsPerPixel && left.csmDepthBias == right.csmDepthBias &&
+           left.csmSlopeScaleDepthBias == right.csmSlopeScaleDepthBias &&
+           left.spotDepthBias == right.spotDepthBias &&
+           left.spotSlopeScaleDepthBias == right.spotSlopeScaleDepthBias &&
+           left.maxSlopeScaleDepthBias == right.maxSlopeScaleDepthBias &&
+           left.pointDepthBias == right.pointDepthBias &&
+           left.pointSlopeScaleDepthBias == right.pointSlopeScaleDepthBias &&
+           left.csmReceiverBias == right.csmReceiverBias &&
+           left.spotReceiverBias == right.spotReceiverBias &&
+           left.transitionScale == right.transitionScale &&
+           left.maxLocalLights == right.maxLocalLights && left.atlasMaxSize == right.atlasMaxSize &&
+           left.translucentAtlasSize == right.translucentAtlasSize &&
+           left.cache.cacheWholeScene == right.cache.cacheWholeScene &&
+           left.cache.wholeSceneCacheMb == right.cache.wholeSceneCacheMb &&
+           left.cache.csmCaching == right.cache.csmCaching &&
+           left.atmosphereSampleLightShadowmap == right.atmosphereSampleLightShadowmap;
+}
+
+// 등록만 한 설정(기본값)은 desc 기본값과 같다. 다르면 호스트를 이은 순간 화면이 바뀐다.
+TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+
+    const render::RendererDesc desc;
+    const render::RendererGpuDesc gpuDesc;
+    const render::RendererSystemSettings system = render::RendererSystemSettingsFromCVars();
+    CHECK(SameShadows(system.shadows, desc.shadows));
+    CHECK(system.occlusion == desc.occlusion);
+    CHECK(system.contactShadows == desc.lightGrid.contactShadows);
+    CHECK(system.volumetricFog.gridPixelSize == desc.volumetricFog.gridPixelSize);
+    CHECK(system.localFogVolume.enabled == desc.localFogVolume.enabled);
+    CHECK(system.lightShaft.downsampleFactor == desc.lightShaft.downsampleFactor);
+    CHECK(system.heterogeneousVolume.enabled == desc.heterogeneousVolume.enabled);
+    CHECK(system.translucencyLightingVolume.dim == desc.translucencyLightingVolume.dim);
+    CHECK(system.debugPrint.maxCharacters == desc.debugPrint.maxCharacters);
+    CHECK(system.reflectionCapturesPerFrame == desc.reflectionCapturesPerFrame);
+    CHECK(system.skyLightTimeSlice.enabled == gpuDesc.skyLightTimeSlice.enabled);
+    CHECK(system.skyLightTimeSlice.facesPerFrame == gpuDesc.skyLightTimeSlice.facesPerFrame);
+    CHECK(system.voxelConeTracing.levels == gpuDesc.voxelConeTracing.levels);
+    CHECK(system.screenSpaceReflectionQuality == gpuDesc.screenSpaceReflectionQuality);
+    CHECK(system.screenSpaceReflectionTemporal == gpuDesc.screenSpaceReflectionTemporal);
+    CHECK(system.forwardScreenSpaceReflectionIntensity ==
+          gpuDesc.forwardScreenSpaceReflectionIntensity);
+    CHECK(system.lightAtlases.rectLightMaxResolution == desc.lightAtlases.rectLightMaxResolution);
+    CHECK(system.lightAtlases.profileResolution == desc.lightAtlases.profileResolution);
+    CHECK(system.lightAtlases.maxProfiles == desc.lightAtlases.maxProfiles);
+    CHECK(system.lightAtlases.lightFunctions && desc.lightAtlases.lightFunctions);
+    CHECK(system.lightAtlases.maxLightFunctionLights == -1);
+
+    render::RendererDesc applied;
+    render::RendererGpuDesc appliedGpu;
+    render::ApplyRendererStartupSettings(render::RendererStartupSettingsFromCVars(), applied,
+                                         appliedGpu);
+    CHECK(applied.gpuSceneCapacity == desc.gpuSceneCapacity);
+    CHECK(applied.lightGrid.pixelSize == desc.lightGrid.pixelSize);
+    CHECK(applied.lightGrid.sizeZ == desc.lightGrid.sizeZ);
+    CHECK(applied.lightGrid.maxLightsPerCell == desc.lightGrid.maxLightsPerCell);
+    CHECK(applied.lightGrid.maxCullingDistance == desc.lightGrid.maxCullingDistance);
+    CHECK(applied.supportPrimitiveAlphaHoldout == desc.supportPrimitiveAlphaHoldout);
+    CHECK(applied.maxReflectionCaptures == desc.maxReflectionCaptures);
+    CHECK(applied.reflectionCaptureResolution == desc.reflectionCaptureResolution);
+    CHECK(appliedGpu.depthPrepass == gpuDesc.depthPrepass);
+    CHECK(appliedGpu.dbufferDecals == gpuDesc.dbufferDecals);
+    CHECK(appliedGpu.layeredSurfaceStorage == gpuDesc.layeredSurfaceStorage);
+    CHECK(appliedGpu.toonProfileResolution == gpuDesc.toonProfileResolution);
+    CHECK(appliedGpu.toonUnifiedDiffuse == gpuDesc.toonUnifiedDiffuse);
+    CHECK(appliedGpu.toonReflectionQuantization == gpuDesc.toonReflectionQuantization);
+    CHECK(appliedGpu.msaaSampleCount == gpuDesc.msaaSampleCount);
+    CHECK(!appliedGpu.clearCoatBottomNormal && !appliedGpu.irisNormal &&
+          !appliedGpu.forwardScreenSpaceReflections);
+}
+
+// CVar를 바꾸면 묶음의 그 칸이 바뀌고, 시작 설정은 두 desc에 닿는다.
+TEST(RendererSystemSettings_CVarsReachTheSettings) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(Assign(context, "render.occlusion", "0"));
+    REQUIRE(Assign(context, "render.shadow.csm.max_cascades", "2"));
+    REQUIRE(Assign(context, "render.shadow.csm.max_resolution", "256"));
+    REQUIRE(Assign(context, "render.shadow.spot.depth_bias", "7"));
+    REQUIRE(Assign(context, "render.shadow.max_local_lights", "3"));
+    REQUIRE(Assign(context, "render.ssr.quality", "1"));
+    REQUIRE(Assign(context, "render.ssr.temporal", "1"));
+    REQUIRE(Assign(context, "render.ssr.forward_intensity", "0"));
+    REQUIRE(Assign(context, "render.reflection_capture.captures_per_frame", "0"));
+    REQUIRE(Assign(context, "render.reflection_capture.resolution", "256"));
+    REQUIRE(Assign(context, "render.ies_atlas.resolution", "512"));
+    REQUIRE(Assign(context, "render.ies_atlas.max_profile_count", "4"));
+    REQUIRE(Assign(context, "render.rect_light_atlas.max_resolution", "1024"));
+    REQUIRE(Assign(context, "render.light_function_atlas", "0"));
+    REQUIRE(Assign(context, "render.light_function_atlas.max_light_count", "2"));
+    REQUIRE(Assign(context, "render.contact_shadows", "0"));
+    REQUIRE(Assign(context, "render.depth_prepass", "0"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+
+    const render::RendererSystemSettings system = render::RendererSystemSettingsFromCVars();
+    CHECK(!system.occlusion && !system.contactShadows);
+    CHECK(system.shadows.csmMaxCascades == 2 && system.shadows.csmResolution == 256);
+    CHECK(system.shadows.spotDepthBias == 7.0f && system.shadows.maxLocalLights == 3);
+    CHECK(system.screenSpaceReflectionQuality == 1 && system.screenSpaceReflectionTemporal);
+    CHECK(system.forwardScreenSpaceReflectionIntensity == 0.0f);
+    CHECK(system.reflectionCapturesPerFrame == 0);
+    CHECK(system.lightAtlases.profileResolution == 512 && system.lightAtlases.maxProfiles == 4);
+    CHECK(system.lightAtlases.rectLightMaxResolution == 1024);
+    CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
+
+    render::RendererStartupSettings startup = render::RendererStartupSettingsFromCVars();
+    CHECK(startup.project == render::ProjectShaderSettings{});
+    startup.project.clearCoatBottomNormal = true;
+    render::RendererDesc desc;
+    render::RendererGpuDesc gpuDesc;
+    render::ApplyRendererStartupSettings(startup, desc, gpuDesc);
+    CHECK(desc.reflectionCaptureResolution == 256);
+    CHECK(!gpuDesc.depthPrepass && gpuDesc.clearCoatBottomNormal && !gpuDesc.irisNormal);
+}
+
+// 프레임 설정이 렌더러에 닿는다. 장치 atlas 상한은 설정을 바꿔도 남고, 코드가 만든 범위 밖 값은
+// 잘린다.
+TEST(RendererSystemSettings_RendererTakesTheSettings) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::Renderer renderer(allocator,
+                              render::RendererDesc{&scheduler, render::DefaultFrameSlots});
+    renderer.SetShadowAtlasDeviceLimit(4096);
+    CHECK(renderer.ShadowConfig().atlasMaxSize == 4096);
+
+    render::RendererSystemSettings system;
+    system.occlusion = false;
+    system.shadows.csmResolution = 512;
+    system.shadows.atlasMaxSize = 16384;
+    system.volumetricFog.gridPixelSize = 32;
+    system.voxelConeTracing.levels = 2;
+    system.lightAtlases.maxProfiles = 5;
+    system.translucencyLightingVolume.dim = 1000000;
+    renderer.SetSystemSettings(system);
+    CHECK(!renderer.OcclusionEnabled());
+    CHECK(renderer.ShadowConfig().csmResolution == 512);
+    CHECK(renderer.ShadowConfig().atlasMaxSize == 4096);
+    CHECK(renderer.GetVoxelConeTracingSettings().levels == 2);
+    CHECK(renderer.LightAtlasConfig().maxProfiles == 5);
+    CHECK(renderer.GetTranslucencyLightingVolumeSettings().dim < 1000000);
+
+    system.shadows.atlasMaxSize = 1024;
+    renderer.SetSystemSettings(system);
+    CHECK(renderer.ShadowConfig().atlasMaxSize == 1024);
+    renderer.SetShadowAtlasDeviceLimit(4096);
+    CHECK(renderer.ShadowConfig().atlasMaxSize == 1024);
+}
+
+} // namespace renderer_system_settings_tests_file

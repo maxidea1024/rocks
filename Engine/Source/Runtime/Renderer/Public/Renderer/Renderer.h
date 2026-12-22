@@ -35,6 +35,7 @@
 #include <Renderer/PostExposureReadback.h>
 #include <Renderer/PostMaterials.h>
 #include <Renderer/RectLightAtlas.h>
+#include <Renderer/RendererSystemSettings.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <Renderer/RenderToonProfileTable.h>
@@ -234,6 +235,9 @@ struct RendererDesc {
     TranslucencyLightingVolumeSettings translucencyLightingVolume{};
     // 셰이더 print 설정(52.12절 TLV7b1 — DebugPrintSettingsFromCVars를 게임 lane에서 부른다)이다.
     DebugPrintSettings debugPrint{};
+    // 광원 텍스처 atlas 설정(53.1절 FU1 — render.rect_light_atlas.*·render.ies_atlas.*·
+    // render.light_function_atlas*)이다.
+    LocalLightAtlasSettings lightAtlases{};
 };
 
 // 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다. local view(spot·point 면)는 정적 시전
@@ -515,6 +519,7 @@ public:
     // min(RendererDesc::shadows.atlasMaxSize, 이 값)이다. 다음 ApplyFrame부터 쓴다. 0이면 무시한다.
     void SetShadowAtlasDeviceLimit(uint32 limit) noexcept {
         if (limit != 0) {
+            shadowAtlasDeviceLimit_ = limit;
             shadowSettings_.atlasMaxSize =
                 limit < shadowAtlasMaxSize_ ? limit : shadowAtlasMaxSize_;
         }
@@ -685,6 +690,23 @@ public:
 
     const TerrainRenderSettings& GetTerrainSettings() const noexcept {
         return terrainSettings_;
+    }
+
+    // 실행 중에 바뀌는 렌더러 설정을 바꾼다(53.1절 FU1). 호스트가 프레임마다 준다
+    // (RendererLaneScenes::SetSystemSettings). 다음 ApplyFrame부터 쓴다. 그림자 atlas 상한은 장치
+    // 상한(SetShadowAtlasDeviceLimit)을 넘지 않는다. CVar 범위 밖 값은 자르고 Warning을 렌더러마다
+    // 한 번 낸다. GPU 쪽만 쓰는 칸(SSR·sky light 시간 분할)은 RendererGpu::SetSystemSettings가
+    // 받는다. 주지 않으면 RendererDesc 값이다.
+    void SetSystemSettings(const RendererSystemSettings& settings) noexcept;
+
+    // HZB occlusion culling을 쓰는가다.
+    bool OcclusionEnabled() const noexcept {
+        return occlusion_;
+    }
+
+    // 광원 텍스처 atlas 설정이다.
+    const LocalLightAtlasSettings& LightAtlasConfig() const noexcept {
+        return lightAtlases_;
     }
 
     // 후처리 사슬 설정을 바꾼다(41.6c절 개정 606). 호스트가 프레임마다 준다(RendererLaneScenes::
@@ -1071,6 +1093,11 @@ private:
     bool supportPrimitiveAlphaHoldout_ = false;
     // 설정의 atlas 한 변 상한(장치 한도와 짝 — SetShadowAtlasDeviceLimit)이다.
     uint32 shadowAtlasMaxSize_ = 0;
+    // 마지막으로 받은 장치 상한이다(0이면 아직 없음).
+    uint32 shadowAtlasDeviceLimit_ = 0;
+    LocalLightAtlasSettings lightAtlases_;
+    // SetSystemSettings가 범위 밖 값을 잘랐음을 알렸는가(Warning 한 번)다.
+    bool systemSettingsClampReported_ = false;
     ShadowFrame shadows_;
     TranslucentShadowFrame translucentShadows_;
     // 반투명 그림자 atlas 넘침 수(바뀔 때 Warning 한 번)다.

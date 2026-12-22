@@ -51,14 +51,15 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       lightShaft_(desc.lightShaft), volumetricCloud_(desc.volumetricCloud), views_(allocator),
       history_(allocator), heterogeneousVolumeGrid_(allocator), shadowSettings_(desc.shadows),
       occlusion_(desc.occlusion), supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
-      shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator),
-      translucentShadows_(allocator), terrain_(allocator), capturePlan_(allocator),
-      reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
-      rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
-      lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
-      lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
-      lightFunctionReported_(allocator), postMaterialReported_(allocator),
-      maxReflectionCaptures_(desc.maxReflectionCaptures), reflectionCaptureResolution_(0),
+      shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), lightAtlases_(desc.lightAtlases),
+      shadows_(allocator), translucentShadows_(allocator), terrain_(allocator),
+      capturePlan_(allocator), reflectionCaptures_(allocator), rectLightAtlasSources_(allocator),
+      rectLightAtlas_(allocator), rectLightAtlasSlotOfRow_(allocator),
+      lightProfileAtlas_(allocator), lightProfileSliceOfRow_(allocator),
+      lightFunctionSlots_(allocator), lightFunctionSlotOfRow_(allocator),
+      lightFunctionCandidates_(allocator), lightFunctionReported_(allocator),
+      postMaterialReported_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
+      reflectionCaptureResolution_(0),
       reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
     materials_.SetToonProfiles(&toonProfiles_);
@@ -100,6 +101,32 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
         desc.maxLightGridEntries == 0) {
         platform::Fatal("RendererDesc light grid needs a pixel size, at least two depth slices, "
                         "a per-cell list size, a culling distance and a list entry limit");
+    }
+}
+
+void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcept {
+    shadowSettings_ = settings.shadows;
+    shadowAtlasMaxSize_ = settings.shadows.atlasMaxSize;
+    SetShadowAtlasDeviceLimit(shadowAtlasDeviceLimit_);
+    occlusion_ = settings.occlusion;
+    lightGrid_.contactShadows = settings.contactShadows;
+    volumetricFog_ = settings.volumetricFog;
+    localFogVolume_ = settings.localFogVolume;
+    lightShaft_ = settings.lightShaft;
+    heterogeneousVolume_ = settings.heterogeneousVolume;
+    translucencyLightingVolume_ = settings.translucencyLightingVolume;
+    debugPrint_ = settings.debugPrint;
+    voxelConeTracing_ = settings.voxelConeTracing;
+    reflectionCapturesPerFrame_ = settings.reflectionCapturesPerFrame;
+    lightAtlases_ = settings.lightAtlases;
+
+    // CVar에서 온 값은 이미 범위 안이다. 코드가 만든 값만 여기서 잘린다.
+    const bool printClamped = ClampDebugPrintSettings(debugPrint_);
+    const bool volumeClamped = ClampTranslucencyLightingVolumeSettings(translucencyLightingVolume_);
+    if ((printClamped || volumeClamped) && !systemSettingsClampReported_) {
+        systemSettingsClampReported_ = true;
+        Log::Warning(LogRenderer, "Renderer system settings have values outside the CVar ranges; "
+                                  "they were clamped (reported once)");
     }
 }
 
@@ -2145,8 +2172,8 @@ Result<void> Renderer::BuildRectLightAtlas(const RenderScene& scene) noexcept {
         rectLightAtlasSlotOfRow_[row] = slot.Value();
     }
 
-    if (!BuildRectLightAtlasLayout(rectLightAtlasSources_.View(), RectLightAtlasMaxResolution,
-                                   rectLightAtlas_)) {
+    if (!BuildRectLightAtlasLayout(rectLightAtlasSources_.View(),
+                                   lightAtlases_.rectLightMaxResolution, rectLightAtlas_)) {
         // 배치하지 못하면 texture 없이 그린다(크게 알린다 — 메모리 또는 mip bias 상한).
         if (!rectLightAtlasFailureLogged_) {
             rectLightAtlasFailureLogged_ = true;
@@ -2167,7 +2194,9 @@ Result<void> Renderer::BuildRectLightAtlas(const RenderScene& scene) noexcept {
 Result<void> Renderer::BuildLightProfileAtlas(const RenderScene& scene) noexcept {
     const RenderLightTable& lights = scene.Lights();
     lightProfileAtlas_.sources.Clear();
-    lightProfileAtlas_.resolution = LightProfileAtlasResolution;
+    // 광원 함수 slot이 같은 배열의 slice를 나눠 쓰므로 slot보다 작을 수 없다.
+    lightProfileAtlas_.resolution =
+        math::Max(lightAtlases_.profileResolution, LightFunctionAtlasSlotResolution);
     lightProfileSliceOfRow_.Clear();
     if (auto sized = lightProfileSliceOfRow_.TryResize(lights.RowCount()); !sized) {
         return sized;
@@ -2187,7 +2216,8 @@ Result<void> Renderer::BuildLightProfileAtlas(const RenderScene& scene) noexcept
         }
 
         auto slice = AddLightProfileAtlasSource(
-            lightProfileAtlas_, LightProfileAtlasSource{desc.iesTexture, desc.iesTextureMips});
+            lightProfileAtlas_, LightProfileAtlasSource{desc.iesTexture, desc.iesTextureMips},
+            lightAtlases_.maxProfiles);
         if (!slice) {
             return Result<void>::Failure(slice.Error());
         }
@@ -2202,7 +2232,7 @@ Result<void> Renderer::BuildLightProfileAtlas(const RenderScene& scene) noexcept
         Log::Warning(LogRenderer,
                      "Renderer has more than {Max} IES light profiles; {Count} lights are drawn "
                      "without their profile",
-                     LightProfileAtlasMaxProfiles, overflow);
+                     lightAtlases_.maxProfiles, overflow);
     }
 
     return Result<void>::Success();
@@ -2325,6 +2355,10 @@ Result<void> Renderer::BuildLightFunctionAtlas(const RendererFramePacket& packet
         slot = LightFunctionNoSlot;
     }
 
+    if (!lightAtlases_.lightFunctions) {
+        return Result<void>::Success();
+    }
+
     for (uint32 row = 0; row < lights.RowCount(); ++row) {
         if (!lights.IsRowAlive(row)) {
             continue;
@@ -2384,9 +2418,12 @@ Result<void> Renderer::BuildLightFunctionAtlas(const RendererFramePacket& packet
         }
     }
 
+    const uint32 maxLights = lightAtlases_.maxLightFunctionLights < 0
+                                 ? NumericLimits<uint32>::Max()
+                                 : static_cast<uint32>(lightAtlases_.maxLightFunctionLights);
     auto overflow =
         AssignLightFunctionSlots(lightFunctionCandidates_.View(), LightFunctionAtlasMaxSlots,
-                                 lightFunctionSlots_, lightFunctionSlotOfRow_.View());
+                                 lightFunctionSlots_, lightFunctionSlotOfRow_.View(), maxLights);
     if (!overflow) {
         return Result<void>::Failure(overflow.Error());
     }

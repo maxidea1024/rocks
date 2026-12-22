@@ -44,12 +44,13 @@ struct LightFunctionCandidate {
 // UE AllocateAtlasSlots다: candidates를 거리 오름차순(같으면 행 순 — 결정적)으로 정렬하고
 // 앞에서부터 같은 머티리얼은 slot 하나를 나누며, 새 머티리얼은 maxSlots까지 slots 끝에 넣는다.
 // slotOfRow[row]에 slot 번호를 쓰고(못 넣은 광원은 LightFunctionNoSlot) 넘친 광원 수를 돌려준다.
-// slotOfRow는 호출자가 NoSlot으로 채운 행 표다. 오류: 행이 slotOfRow 밖이면 InvalidArgument, 할당
-// 실패 OutOfMemory.
-ROCKS_RENDERER_API Result<uint32> AssignLightFunctionSlots(Span<LightFunctionCandidate> candidates,
-                                                           uint32 maxSlots,
-                                                           Array<RenderMaterialId>& slots,
-                                                           Span<uint32> slotOfRow) noexcept;
+// maxLights(UE r.LightFunctionAtlas.MaxLightCount)를 넘는 뒤쪽 광원은 slot을 받지 않고 넘친 수에
+// 넣지 않는다(설정이 고른 것이다). slotOfRow는 호출자가 NoSlot으로 채운 행 표다. 오류: 행이
+// slotOfRow 밖이면 InvalidArgument, 할당 실패 OutOfMemory.
+ROCKS_RENDERER_API Result<uint32>
+AssignLightFunctionSlots(Span<LightFunctionCandidate> candidates, uint32 maxSlots,
+                         Array<RenderMaterialId>& slots, Span<uint32> slotOfRow,
+                         uint32 maxLights = NumericLimits<uint32>::Max()) noexcept;
 
 // 광원 하나의 원뿔 tan이다(UE RenderAtlasSlots — spot은 tan(바깥 원뿔), rect는 lightFunctionConeTan
 // > 0일 때 그 값, 그 밖 LightFunctionNoConeTan).

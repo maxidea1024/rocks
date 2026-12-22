@@ -608,6 +608,14 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
     renderer.SetExposureFeedbackSource(this);
 }
 
+void RendererGpu::SetSystemSettings(const RendererSystemSettings& settings) noexcept {
+    desc_.screenSpaceReflectionQuality = settings.screenSpaceReflectionQuality;
+    desc_.screenSpaceReflectionTemporal = settings.screenSpaceReflectionTemporal;
+    desc_.forwardScreenSpaceReflectionIntensity = settings.forwardScreenSpaceReflectionIntensity;
+    desc_.skyLightTimeSlice = settings.skyLightTimeSlice;
+    desc_.voxelConeTracing = settings.voxelConeTracing;
+}
+
 RendererGpu::~RendererGpu() {
     renderer_->SetExposureFeedbackSource(nullptr);
 }
