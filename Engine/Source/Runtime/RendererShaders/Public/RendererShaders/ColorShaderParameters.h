@@ -49,7 +49,7 @@ struct alignas(16) AcesOutputLutParameters {
 
 ROCKS_SHADER_PARAMETERS(Name = "AcesOutputLutRoot", RootConstants)
 struct alignas(16) AcesOutputLutConstants {
-    // LUT 한 변, 신호(0 sRGB·1 PQ), 0, 0이다.
+    // LUT 한 변, 신호(0 sRGB·1 PQ), 칸의 색(0 장면 색·1 SDR로 톤 매핑한 색 — 2.0만), 0이다.
     shader::ShaderInt4 acesLutOptions;
 };
 
@@ -73,7 +73,7 @@ struct alignas(16) VisualizeColorGradingDrawParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> scopeDrawColor;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> scopeDrawCounts;
     GraphTextureUavParameter<
-        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         scopeDrawTarget;
 };
 

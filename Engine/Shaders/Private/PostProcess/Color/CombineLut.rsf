@@ -1,6 +1,7 @@
 // 톤 매핑 LUT를 만드는 CS다(엔진 셰이더 타입 CombineLutCompute — Docs/Design/Renderer 51.8.3절 PP5a, UE
-// PostProcessCombineLUTs.usf). LUT의 칸마다 장면 색을 풀어 흰색 균형·색 보정·톤 매핑·LUT 텍스처·fade를 걸고 선형 표시
-// 색을 쓴다. sRGB 부호화는 표시 대상의 view가 한다. root 상수는 CombineLutRoot(C++ CombineLutConstants)다.
+// PostProcessCombineLUTs.usf). LUT의 칸마다 장면 색을 풀어 흰색 균형·색 보정·톤 매핑·LUT 텍스처·fade를 걸고 표시
+// 색을 쓴다. SDR 출력의 값은 선형이고 sRGB 부호화는 표시 대상의 view가 한다. 다른 출력의 값은 PQ 신호다(51.8.15절
+// PP5d1). root 상수는 CombineLutRoot(C++ CombineLutConstants)다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/CombineLutConstants.rsh"
 #include "/Engine/Generated/RendererShaders/CombineLutParameters.rsh"
@@ -93,13 +94,41 @@ float3 FilmicColorLut(float3 colorAP1, int lutCount) {
     return ApplyViewFade(color);
 }
 
-// ACES 출력 변환은 innerLut이 갖고 있다. 칸은 AP1의 PQ 신호이고 값은 sRGB 신호다.
-float3 AcesColorLut(float3 colorAP1) {
+// ACES 출력 변환은 innerLut이 갖고 있다. 값은 SDR 출력이면 sRGB 신호, HDR 출력이면 PQ 신호다.
+float3 SampleAcesLut(float3 signal) {
     const uint innerSize = uint(ColorLutValue(ColorLutOptions).z);
+    const float3 uvw = LutTexelCenterCoordinate(saturate(signal), float(innerSize));
+    return PostSampleLut3D(combineLutInner, innerSize, uvw).rgb;
+}
+
+// 칸은 AP1의 PQ 신호다.
+float3 AcesColorLut(float3 colorAP1) {
     const float3 faded = ApplyViewFade(mul(RocksAP1ToSrgb(), colorAP1));
-    const float3 signal = LinearToPq(max(mul(RocksSrgbToAP1(), faded), 0.0) * 100.0);
-    return SrgbToLinear(
-        PostSampleLut3D(combineLutInner, innerSize, LutTexelCenterCoordinate(signal, float(innerSize))).rgb);
+    return SampleAcesLut(LinearToPq(max(mul(RocksSrgbToAP1(), faded), 0.0) * 100.0));
+}
+
+// SDR로 톤 매핑한 색을 HDR 화면의 PQ 신호로 옮긴다. sRGB 화면은 밝은 방을 가정하므로 어두운 방의 곡선(2.4제곱)으로 푼다.
+float3 FilmicToHdrSignal(float3 color, int curve) {
+    float3 sdr = color;
+    if (curve == 0) {
+        sdr = PowPositive(LinearToSrgb(color), Rec1886Gamma);
+    }
+
+    return SampleAcesLut(LinearToPq(sdr * 100.0) / AcesPqReference);
+}
+
+// SDR 화면이 되돌릴 신호다. sRGB로 부호화하면 이 신호가 되는 선형 값을 준다.
+float3 SdrSignalToSrgbLinear(float3 color, int curve, float inverseGamma) {
+    float3 display = color;
+    if (curve == 1) {
+        display = SrgbToLinear(LinearToGamma(color, Rec1886Gamma));
+    } else if (curve == 2) {
+        display = SrgbToLinear(LinearToRec709(color));
+    } else if (curve == 3) {
+        display = SrgbToLinear(PowPositive(color, inverseGamma));
+    }
+
+    return display;
 }
 
 [numthreads(4, 4, 4)]
@@ -122,16 +151,38 @@ void CombineLutCompute(uint3 id : SV_DispatchThreadID) {
             colorAP1 = ApplyColorGrades(colorAP1, LoadColorGrade(0), LoadColorGrade(1), LoadColorGrade(2), range.xyz);
         }
 
+        const float4 outputValues = ColorLutValue(ColorLutOutput);
+        const int kind = int(outputValues.x);
+        const int curve = int(ColorLutValue(ColorLutOptions).y);
+        const bool toneMapped = kind != ColorOutputGraded;
         float3 display = float3(0.0, 0.0, 0.0);
-        if (options.z == 1) {
+        if (options.z == 1 && toneMapped) {
             display = AcesColorLut(colorAP1);
-        } else {
+            if (kind != ColorOutputHdr) {
+                display = SrgbToLinear(display);
+            }
+        } else if (toneMapped) {
             display = FilmicColorLut(colorAP1, options.w);
+            if (kind != ColorOutputToneCurve) {
+                display = PowPositive(display, outputValues.y);
+            }
+
+            if (kind == ColorOutputHdr) {
+                display = FilmicToHdrSignal(display, curve);
+            } else if (kind == ColorOutputSdr) {
+                display = max(float3(dot(ColorLutValue(ColorLutOutputMatrix).xyz, display),
+                                     dot(ColorLutValue(ColorLutOutputMatrix + 1).xyz, display),
+                                     dot(ColorLutValue(ColorLutOutputMatrix + 2).xyz, display)),
+                              0.0);
+            }
+        } else {
+            display = ApplyViewFade(mul(RocksAP1ToSrgb(), colorAP1));
         }
 
-        // 화면이 sRGB가 아니라 BT.1886으로 되돌릴 때다: sRGB로 부호화하면 그 화면의 신호가 되게 한다.
-        if (ColorLutValue(ColorLutOptions).y > 0.5) {
-            display = SrgbToLinear(LinearToGamma(display, Rec1886Gamma));
+        if (kind == ColorOutputSdr) {
+            display = SdrSignalToSrgbLinear(display, curve, outputValues.z);
+        } else if (kind != ColorOutputHdr) {
+            display = LinearToPq(display * 100.0);
         }
 
         combineLutTarget[id] = float4(min(display, ColorLutMaximum), 1.0);

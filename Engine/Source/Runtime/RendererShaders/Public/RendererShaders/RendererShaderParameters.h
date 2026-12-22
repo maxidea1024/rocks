@@ -2809,7 +2809,7 @@ struct alignas(16) BasicEyeAdaptationConstants {
     shader::ShaderFloat4 curve;
 };
 
-// 후처리 tone map PS의 그리기별 상수다(112 byte, Renderer 29.4절 RS6a·29.8절 RS6c·46.4절 HO1 —
+// 후처리 tone map PS의 그리기별 상수다(128 byte, Renderer 29.4절 RS6a·29.8절 RS6c·46.4절 HO1 —
 // 셰이더는 PostTonemap.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "PostTonemap", RootConstants)
 struct alignas(16) PostTonemapConstants {
@@ -2831,6 +2831,9 @@ struct alignas(16) PostTonemapConstants {
     // a)(46.4절 HO1), LUT 칸 간격(0 로그·1 PQ — 51.8.3절 PP5a), 장면 색에 BloomApply 배율을
     // 곱함(0·1 — 51.8.11절 PP5c)이다.
     shader::ShaderFloat4 alpha;
+    // LUT 값이 PQ 신호(0·1), 1 ÷ 표시 색 1.0의 nit, 그 색이 Rec.2020(0·1), gamma만 tone map의
+    // 지수다(51.8.15절 PP5d1).
+    shader::ShaderFloat4 display;
 };
 
 // FXAA PS의 그리기별 상수다(48 byte, Renderer 29.8절 RS6c — 셰이더는 PostFxaa.<멤버>).

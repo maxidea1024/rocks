@@ -12,6 +12,7 @@
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/PostLensConstants.rsh"
 #include "/Engine/Generated/RendererShaders/PostTonemapConstants.rsh"
+#include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Color/TransferFunctions.rsh"
 #include "/Engine/Private/PostProcess/PostCommon.rsh"
 #include "/Engine/Private/PostProcess/Lens/PostLensCommon.rsh"
@@ -71,9 +72,6 @@ float PostTriangularGrain(float2 grainUv) {
     return grainSign - grainSign * sqrt(saturate(1.0 - abs(signedGrain)));
 }
 
-// gamma만 tone map의 지수(UE 1 / DisplayGamma 2.2)다.
-static const float PostGammaOnlyExponent = 1.0 / 2.2;
-
 // 출력 알파다: 전파(alpha.x)면 장면 a, 반전(alpha.y)이면 1 − a, 아니면 1이다.
 float PostTonemapAlpha(float sceneAlpha) {
     if (PostTonemap.alpha.x < 0.5) {
@@ -103,11 +101,11 @@ float4 PostTonemapPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : 
 
     float3 scene = sceneSample.rgb;
     const float alpha = PostTonemapAlpha(sceneSample.a);
-    // gamma만(Renderer 42.5a절 RN6a — UE PostProcessTonemap.usf bGammaOnly): pow(색 × (1/노출 전 배율), 1/2.2)이고
+    // gamma만(Renderer 42.5a절 RN6a — UE PostProcessTonemap.usf bGammaOnly): pow(색 × (1/노출 전 배율), 1/표시 gamma)이고
     // 노출은 1이다. sRGB 표시 대상에는 그 값을 선형으로 되돌려 써서 저장 byte가 UE 화면 값과 같다.
     if (PostTonemap.bloom.w > 0.5) {
-        const float3 gammaColor = pow(max(scene * PostTonemap.outputScale.w, 0.0), PostGammaOnlyExponent);
-        return float4(PostTonemap.vignette.w > 0.5 ? gammaColor : SrgbToLinear(saturate(gammaColor)), alpha);
+        const float3 gammaColor = pow(max(scene * PostTonemap.outputScale.w, 0.0), PostTonemap.display.w);
+        return float4(PostTonemap.vignette.w > 0.5 ? gammaColor : SrgbToLinearExtended(gammaColor), alpha);
     }
 
     // 지역 노출(51.4.3절 PP1c2 — UE 순서대로 sharpen 전 장면 색, view UV = UE FullViewUV).
@@ -155,7 +153,15 @@ float4 PostTonemapPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : 
     }
 
     const float3 uvw = encoded * ((float(lutSize) - 1.0) / float(lutSize)) + 0.5 / float(lutSize);
-    const float3 display = PostSampleLut3D(CombinedLut, lutSize, uvw).rgb;
+    float3 display = PostSampleLut3D(CombinedLut, lutSize, uvw).rgb;
+    // float 출력(HDR·선형 — 51.8.15절 PP5d1)의 LUT는 PQ 신호다. 1 위로 이어지는 선형 sRGB로 푼다.
+    if (PostTonemap.display.x > 0.5) {
+        display = PqToLinear(display) * PostTonemap.display.y;
+        if (PostTonemap.display.z > 0.5) {
+            display = mul(Rec2020ToRec709, display);
+        }
+    }
+
     const bool writeEncoded = PostTonemap.vignette.w > 0.5;
     const float dither = PostTonemap.finish.y;
     if (dither <= 0.0 && !writeEncoded) {
@@ -163,11 +169,11 @@ float4 PostTonemapPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : 
     }
 
     // 양자화 dither(29.8절): grain UV = SceneColor 텍스처 UV + GrainRandomFull(UE TonemapCommonVS GrainUV.zw).
-    float3 device = LinearToSrgb(display);
+    float3 device = LinearToSrgbExtended(display);
     if (dither > 0.0) {
         const float2 grainUv = (float2(texel) + 0.5) * PostTonemap.grain.xy + PostTonemap.finish.zw;
         device += PostTriangularGrain(grainUv) * dither;
     }
 
-    return float4(writeEncoded ? device : SrgbToLinear(saturate(device)), alpha);
+    return float4(writeEncoded ? device : SrgbToLinearExtended(device), alpha);
 }

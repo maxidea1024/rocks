@@ -27,6 +27,8 @@ TraceScopeName AcesOutputLutPassName("Renderer.AcesOutputLut");
 // LUT CS group의 한 변(thread)이다.
 constexpr uint32 LutGroupSide = 4;
 constexpr int32 AcesVersion2 = 2;
+// ACES 장면 배율이 맞춰진 paper white(nit)다.
+constexpr float ReferencePaperWhite = 203.0f;
 
 graphics::PipelineBindingNames CombineBindingNames() noexcept {
     graphics::PipelineBindingNames names;
@@ -110,14 +112,44 @@ Result<PassTarget> CreateLut(RenderGraph& graph, uint32 size, const char* name) 
     return ResultType::Success(target);
 }
 
-// ACES 출력 변환 LUT다. SDR sRGB 화면의 값이다.
+bool UsesHdrSignal(const PostColorInputs& inputs) noexcept {
+    return inputs.output.encoding == DisplayEncoding::Hdr;
+}
+
+// ACES 2.0으로 낼 것인가다. Filmic 색을 HDR 화면으로 옮기는 것은 고른 판과 상관없이 2.0이다.
+bool UsesAces2(const PostColorInputs& inputs, bool aces) noexcept {
+    return inputs.settings.acesVersion == AcesVersion2 || !aces;
+}
+
+AcesDisplay DisplayOf(const ViewDisplayOutput& output) noexcept {
+    AcesDisplay display;
+    if (output.encoding == DisplayEncoding::Hdr) {
+        display.peakNits = output.peakNits;
+        display.limiting = output.limiting;
+        display.output = ColorGamut::Rec2020;
+    } else if (!IsFloatDisplayOutput(output)) {
+        display.limiting = GamutChromaticities(output.gamut);
+        display.output = output.gamut;
+    }
+
+    return display;
+}
+
+// ACES 출력 변환 LUT다. SDR 화면이면 sRGB 신호, HDR 화면이면 PQ 신호다. aces가 거짓이면 칸은 SDR로
+// 톤 매핑한 색이다.
 Result<GraphTexture> AddAcesOutputLut(RenderGraph& graph, PipelineCache& cache,
-                                      const PostColorShaders& opened,
-                                      const PostColorInputs& inputs) noexcept {
+                                      const PostColorShaders& opened, const PostColorInputs& inputs,
+                                      bool aces) noexcept {
     using ResultType = Result<GraphTexture>;
-    const bool version2 = inputs.settings.acesVersion == AcesVersion2;
-    const float multiplier = inputs.settings.acesSceneColorMultiplier;
-    const AcesDisplay display;
+    const bool hdr = UsesHdrSignal(inputs);
+    const bool version2 = UsesAces2(inputs, aces);
+    // 역변환이 준 장면 색에는 배율이 이미 들어 있다.
+    float multiplier = aces ? inputs.settings.acesSceneColorMultiplier : 1.0f;
+    if (version2 && hdr) {
+        multiplier *= inputs.output.paperWhiteNits / ReferencePaperWhite;
+    }
+
+    const AcesDisplay display = DisplayOf(inputs.output);
     auto values =
         AllocateValues(graph, version2 ? color_lut::Aces2ValueCount : color_lut::Aces1ValueCount);
     if (!values) {
@@ -127,9 +159,13 @@ Result<GraphTexture> AddAcesOutputLut(RenderGraph& graph, PipelineCache& cache,
     if (version2) {
         color_lut::FillAces2Values(MakeAces2Constants(display), multiplier, values.Value());
     } else {
-        color_lut::FillAces1Values(
-            MakeAces1ToneCurve(DefaultAces1MinNits, DefaultAces1MiddleNits, DefaultAces1MaxNits),
-            display.output, multiplier, inputs.settings.acesGamutCompression, values.Value());
+        const Aces1ToneCurve curve =
+            hdr ? MakeAces1ToneCurve(inputs.output.minNits, inputs.output.middleNits,
+                                     inputs.output.peakNits)
+                : MakeAces1ToneCurve(DefaultAces1MinNits, DefaultAces1MiddleNits,
+                                     DefaultAces1MaxNits);
+        color_lut::FillAces1Values(curve, display.output, multiplier,
+                                   inputs.settings.acesGamutCompression, values.Value());
     }
 
     auto valuesTexture = UploadValues(graph, values.Value(), "AcesOutputLutValues");
@@ -165,7 +201,7 @@ Result<GraphTexture> AddAcesOutputLut(RenderGraph& graph, PipelineCache& cache,
     parameters->acesLutTables.texture = tables;
     parameters->acesLutTarget.view = target.Value().write;
     AcesOutputLutConstants constants{};
-    constants.acesLutOptions = {static_cast<int32>(size), 0, 0, 0};
+    constants.acesLutOptions = {static_cast<int32>(size), hdr ? 1 : 0, aces ? 0 : 1, 0};
     const PostShaderPass& pass = version2 ? opened.acesOutput2 : opened.acesOutput1;
     if (auto added = AddComputeParametersPass(
             graph, cache, *opened.shaderSet, pass.entry, *pass.map, AcesBindingNames(), parameters,
@@ -178,7 +214,7 @@ Result<GraphTexture> AddAcesOutputLut(RenderGraph& graph, PipelineCache& cache,
 }
 
 const char* ValidateInputs(const PostColorShaders& opened, const PostSettings& settings,
-                           const PostColorInputs& inputs, bool aces) noexcept {
+                           const PostColorInputs& inputs, bool inner, bool aces) noexcept {
     if (!opened.IsOpen()) {
         return "the color lookup table shaders are not open";
     }
@@ -194,8 +230,12 @@ const char* ValidateInputs(const PostColorShaders& opened, const PostSettings& s
         }
     }
 
-    if (aces && inputs.settings.acesVersion == AcesVersion2 && inputs.acesTables == nullptr) {
+    if (inner && UsesAces2(inputs, aces) && inputs.acesTables == nullptr) {
         return "ACES 2.0 needs its transform tables";
+    }
+
+    if (const char* reason = ValidateDisplayOutput(inputs.output); reason != nullptr) {
+        return reason;
     }
 
     return ValidateColorSettings(inputs.settings, inputs.fade, settings.color);
@@ -240,7 +280,11 @@ Result<PostColorOutputs> AddColorLutPasses(RenderGraph& graph, PipelineCache& ca
     using ResultType = Result<PostColorOutputs>;
     const bool aces = EffectiveTonemappingMethod(settings.color, inputs.settings) ==
                       TonemappingMethod::StandardAces;
-    if (const char* reason = ValidateInputs(opened, settings, inputs, aces); reason != nullptr) {
+    // 톤 곡선이 없는 출력은 ACES를 고르지 않는다. HDR 화면은 filmic도 출력 변환이 필요하다.
+    const bool inner = inputs.output.encoding != DisplayEncoding::LinearNoToneCurve &&
+                       (aces || UsesHdrSignal(inputs));
+    if (const char* reason = ValidateInputs(opened, settings, inputs, inner, aces);
+        reason != nullptr) {
         Log::Error(LogRenderer, "Renderer color lookup table inputs are not valid: {Reason}",
                    reason);
         return ResultType::Failure(ErrorCode::InvalidArgument);
@@ -249,15 +293,15 @@ Result<PostColorOutputs> AddColorLutPasses(RenderGraph& graph, PipelineCache& ca
     PostColorOutputs outputs;
     outputs.size = static_cast<uint32>(inputs.settings.lutSize);
     outputs.pqShaper = inputs.settings.lutShaper == 1;
-    GraphTexture inner;
-    if (aces) {
-        auto lut = AddAcesOutputLut(graph, cache, opened, inputs);
+    GraphTexture innerLut;
+    if (inner) {
+        auto lut = AddAcesOutputLut(graph, cache, opened, inputs, aces);
         if (!lut) {
             return ResultType::Failure(lut.Error());
         }
 
         outputs.acesLut = lut.Value();
-        inner = lut.Value();
+        innerLut = lut.Value();
     } else {
         auto empty = post_pass::AddEmptyTexture(graph, 1, ColorLutFormat, "AcesOutputLutEmpty",
                                                 graphics::TextureDimension::Texture3D);
@@ -265,7 +309,7 @@ Result<PostColorOutputs> AddColorLutPasses(RenderGraph& graph, PipelineCache& ca
             return ResultType::Failure(empty.Error());
         }
 
-        inner = empty.Value();
+        innerLut = empty.Value();
     }
 
     auto values = AllocateValues(graph, color_lut::ValueCount);
@@ -284,7 +328,7 @@ Result<PostColorOutputs> AddColorLutPasses(RenderGraph& graph, PipelineCache& ca
     }
 
     parameters->combineLutValues.texture = valuesTexture.Value();
-    parameters->combineLutInner.texture = inner;
+    parameters->combineLutInner.texture = innerLut;
     parameters->combineLutTarget.view = target.Value().write;
     GraphTexture grading[GradingLutSelection::MaxLuts];
     for (uint32 index = 0; index < GradingLutSelection::MaxLuts; ++index) {

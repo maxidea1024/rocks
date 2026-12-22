@@ -1,5 +1,7 @@
 #include <Renderer/PostVisualizeDepthOfFieldGpu.h>
 
+#include "PostPassHelpers.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Graphics/ShaderBindings.h>
 #include <RenderBase/FullscreenPass.h>
@@ -78,7 +80,8 @@ Result<void> AddVisualizeDepthOfFieldPass(RenderGraph& graph, PipelineCache& cac
     const uint32 depthSlot = opened.depthSlot;
     const IntVec2 size = inputs.size;
     auto added = graph.AddFullscreenPass(
-        VisualizeDepthOfFieldPassName, GraphPassFlags::None, accesses, cache, opened.request,
+        VisualizeDepthOfFieldPassName, GraphPassFlags::None, accesses, cache,
+        post_pass::WithColorFormat(opened.request, inputs.format),
         [=](GraphPassContext& pass) noexcept {
             graphics::CommandContext& commands = pass.Commands();
             commands.SetViewport(graphics::Viewport{0.0f, 0.0f, static_cast<float>(size.x),

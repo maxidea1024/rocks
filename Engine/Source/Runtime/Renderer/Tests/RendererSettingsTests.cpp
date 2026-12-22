@@ -1,6 +1,9 @@
 #include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
+#include <Core/Math/MathUtility.h>
+#include <Graphics/DeviceTypes.h>
+#include <Renderer/DisplayOutput.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/PostChainGpu.h>
 #include <Renderer/Renderer.h>
@@ -707,6 +710,93 @@ TEST(RendererSettings_ColorDefaultsAndRange) {
                                        {"render.hdr.aces.version", "0"},
                                        {"render.hdr.aces.scene_color_multiplier", "0"},
                                        {"render.hdr.aces.gamut_compression", "1.5"}};
+    for (const auto& assignment : rejected) {
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+}
+
+// 표시 출력 설정은 화면 정보와 합쳐 ViewDesc::displayOutput이 된다(51.8.15절 PP5d1).
+TEST(RendererSettings_DisplayOutputSelection) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    const auto assign = [&context](const char* name, const char* value) noexcept {
+        return context.AddAssignment(config::ConfigLayer::Session, "test", name, value).IsOk() &&
+               context.Sync().IsOk();
+    };
+    render::ViewDisplayOutput filled;
+    filled.displayGamma = 1.0f;
+    render::FillViewDisplayOutput(filled, nullptr);
+    CHECK(math::Abs(filled.minNits - render::ViewDisplayOutput{}.minNits) < 1.0e-9f);
+    filled.minNits = render::ViewDisplayOutput{}.minNits;
+    CHECK(filled == render::ViewDisplayOutput{});
+    CHECK(!render::HdrOutputSetting());
+
+    // HDR 화면이어도 설정을 켜야 쓴다.
+    graphics::SwapChainDisplay display;
+    display.hdr = true;
+    display.maxNits = 600.0f;
+    display.red[0] = 0.7f;
+    render::FillViewDisplayOutput(filled, &display);
+    CHECK(filled.encoding == render::DisplayEncoding::Srgb);
+    REQUIRE(assign("render.hdr.enable", "1"));
+    CHECK(render::HdrOutputSetting());
+    render::FillViewDisplayOutput(filled, &display);
+    CHECK(filled.encoding == render::DisplayEncoding::Hdr);
+    CHECK(filled.peakNits == 600.0f);
+    CHECK(filled.limiting.red[0] == static_cast<double>(display.red[0]));
+    render::FillViewDisplayOutput(filled, nullptr);
+    CHECK(filled.encoding == render::DisplayEncoding::Srgb);
+    display.hdr = false;
+    render::FillViewDisplayOutput(filled, &display);
+    CHECK(filled.encoding == render::DisplayEncoding::Srgb);
+
+    // 화면이 알린 휘도가 먼저고, override를 켜면 설정이 먼저다.
+    display.hdr = true;
+    REQUIRE(assign("render.hdr.max_nits", "2000"));
+    render::FillViewDisplayOutput(filled, &display);
+    CHECK(filled.peakNits == 600.0f);
+    REQUIRE(assign("render.hdr.override_max_nits", "1"));
+    render::FillViewDisplayOutput(filled, &display);
+    CHECK(filled.peakNits == 2000.0f);
+    REQUIRE(assign("render.hdr.override_max_nits", "0"));
+    display.maxNits = 0.0f;
+    render::FillViewDisplayOutput(filled, &display);
+    CHECK(filled.peakNits == 2000.0f);
+
+    // 자동 선택보다 고른 값이 먼저다.
+    REQUIRE(assign("render.display.encoding", "5"));
+    REQUIRE(assign("render.display.gamut", "1"));
+    REQUIRE(assign("render.display.gamma", "2.5"));
+    REQUIRE(assign("render.hdr.paper_white", "300"));
+    REQUIRE(assign("render.hdr.middle_nits", "20"));
+    REQUIRE(assign("render.hdr.min_nits_log10", "-2"));
+    render::FillViewDisplayOutput(filled, &display);
+    CHECK(filled.encoding == render::DisplayEncoding::LinearWithToneCurve);
+    CHECK(filled.gamut == render::ColorGamut::DisplayP3);
+    CHECK(filled.displayGamma == 2.5f);
+    CHECK(filled.paperWhiteNits == 300.0f);
+    CHECK(filled.middleNits == 20.0f);
+    CHECK(math::Abs(filled.minNits - 0.01f) < 1.0e-6f);
+    REQUIRE(assign("render.display.encoding", "-1"));
+    REQUIRE(assign("render.hdr.enable", "0"));
+    REQUIRE(assign("render.display.tonemapper_gamma", "1.8"));
+    render::FillViewDisplayOutput(filled, &display);
+    CHECK(filled.encoding == render::DisplayEncoding::Gamma);
+    CHECK(filled.encodingGamma == 1.8f);
+    CHECK(render::ValidateDisplayOutput(filled) == nullptr);
+    const char* const rejected[][2] = {{"render.hdr.enable", "2"},
+                                       {"render.display.encoding", "6"},
+                                       {"render.display.gamut", "3"},
+                                       {"render.display.gamma", "0.25"},
+                                       {"render.display.tonemapper_gamma", "5.5"},
+                                       {"render.hdr.min_nits_log10", "1"},
+                                       {"render.hdr.middle_nits", "1"},
+                                       {"render.hdr.max_nits", "10001"},
+                                       {"render.hdr.paper_white", "79"}};
     for (const auto& assignment : rejected) {
         CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                      assignment[1]));

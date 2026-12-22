@@ -1,5 +1,7 @@
 #include <Renderer/PostVisualizeMotionGpu.h>
 
+#include "PostPassHelpers.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Graphics/ShaderBindings.h>
 #include <RenderBase/FullscreenPass.h>
@@ -95,7 +97,7 @@ VisualizeMotionConstants MakeConstants(const VisualizeMotionSource& source, IntV
 Result<void> AddPass(RenderGraph& graph, PipelineCache& cache, TraceScopeName& name,
                      const VisualizeMotionShader& shader, const Read (&reads)[MaxReads],
                      uint32 readCount, const VisualizeMotionConstants& constants,
-                     GraphTexture output, IntVec2 size) noexcept {
+                     GraphTexture output, IntVec2 size, graphics::PixelFormat format) noexcept {
     struct Record {
         Read reads[MaxReads];
         uint32 readCount;
@@ -127,7 +129,8 @@ Result<void> AddPass(RenderGraph& graph, PipelineCache& cache, TraceScopeName& n
     target.load = GraphLoadAction::DontCare;
     accesses.ColorTarget(target);
     auto added = graph.AddFullscreenPass(
-        name, GraphPassFlags::None, accesses, cache, shader.request,
+        name, GraphPassFlags::None, accesses, cache,
+        post_pass::WithColorFormat(shader.request, format),
         [record](GraphPassContext& pass) noexcept {
             graphics::CommandContext& commands = pass.Commands();
             commands.SetViewport(graphics::Viewport{0.0f, 0.0f, static_cast<float>(record.size.x),
@@ -189,7 +192,8 @@ Result<void> AddVisualizeMotionBlurPass(RenderGraph& graph, PipelineCache& cache
                                         const VisualizeMotionShaders& opened,
                                         const VisualizeMotionSource& source,
                                         const MotionBlurVisualization& visualization,
-                                        GraphTexture output, IntVec2 size) noexcept {
+                                        GraphTexture output, IntVec2 size,
+                                        graphics::PixelFormat format) noexcept {
     auto velocity = VelocityOrEmpty(graph, source.velocity);
     if (!velocity) {
         return Result<void>::Failure(velocity.Error());
@@ -205,14 +209,15 @@ Result<void> AddVisualizeMotionBlurPass(RenderGraph& graph, PipelineCache& cache
     const Read reads[MaxReads] = {{source.depth, shader.depthSlot},
                                   {velocity.Value(), shader.velocitySlot}};
     return AddPass(graph, cache, VisualizeMotionBlurPassName, shader, reads, 2, constants, output,
-                   size);
+                   size, format);
 }
 
 Result<void> AddVisualizeReprojectionPass(RenderGraph& graph, PipelineCache& cache,
                                           const VisualizeMotionShaders& opened,
                                           const VisualizeMotionSource& source,
                                           const VisualizeReprojectionInputs& inputs,
-                                          GraphTexture output, IntVec2 size) noexcept {
+                                          GraphTexture output, IntVec2 size,
+                                          graphics::PixelFormat format) noexcept {
     auto velocity = VelocityOrEmpty(graph, source.velocity);
     if (!velocity) {
         return Result<void>::Failure(velocity.Error());
@@ -227,7 +232,7 @@ Result<void> AddVisualizeReprojectionPass(RenderGraph& graph, PipelineCache& cac
                                   {inputs.color, shader.colorSlot},
                                   {inputs.previous, shader.previousSlot}};
     return AddPass(graph, cache, VisualizeReprojectionPassName, shader, reads, 4, constants, output,
-                   size);
+                   size, format);
 }
 
 } // namespace rocks::render

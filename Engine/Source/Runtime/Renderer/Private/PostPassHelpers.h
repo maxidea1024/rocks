@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
 #include <RenderBase/ComputeDispatch.h>
+#include <RenderBase/PipelineCache.h>
 #include <RenderBase/ResourceParameters/SamplerOverride.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderGraph/RenderGraph.h>
@@ -75,6 +76,10 @@ Result<PassTarget> CreateTarget(RenderGraph& graph, bool wanted, IntVec2 size,
 Result<GraphTexture> AddEmptyTexture(
     RenderGraph& graph, uint32 width, graphics::PixelFormat format, const char* name,
     graphics::TextureDimension dimension = graphics::TextureDimension::Texture2D) noexcept;
+
+// request와 같고 첫 색 대상의 형식만 다른 요청이다.
+GraphicsPipelineRequest WithColorFormat(const GraphicsPipelineRequest& request,
+                                        graphics::PixelFormat format) noexcept;
 
 // 밉 하나를 보간하는 샘플러다.
 SamplerOverride BilinearSampler(graphics::AddressMode address) noexcept;

@@ -42,6 +42,8 @@ struct AcesToneCurve {
 ROCKS_RENDERER_API AcesToneCurve MakeAcesToneCurve(double peakNits) noexcept;
 ROCKS_RENDERER_API double EvaluateAcesToneCurve(const AcesToneCurve& curve,
                                                 double luminance) noexcept;
+// 곡선을 되돌릴 수 있는 출력의 상한이다. 화면의 최대 휘도보다 조금 크다.
+ROCKS_RENDERER_API double AcesToneCurveLimit(const AcesToneCurve& curve) noexcept;
 
 // ACES 2.0 셰이더의 상수다. 색 외양 모델(Hellwig 2022)의 J·M·h는 0–100(J)·도(h)다.
 struct Aces2Constants {

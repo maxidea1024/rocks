@@ -332,7 +332,7 @@ Result<void> AddDebugPrintDrawPasses(RenderGraph& graph, PipelineCache& cache, S
         request.state.topology = index == 0 ? graphics::PrimitiveTopology::LineList
                                             : graphics::PrimitiveTopology::TriangleList;
         request.state.colorTargetCount = 1;
-        request.state.colorFormats[0] = RendererDisplayFormat;
+        request.state.colorFormats[0] = inputs.outputFormat;
         SetBlend(request.state, blend);
         request.state.raster.cullMode = graphics::CullMode::None;
         request.state.drawConstantBytes = isText ? 0 : sizeof(DebugPrintPrimitiveConstants);

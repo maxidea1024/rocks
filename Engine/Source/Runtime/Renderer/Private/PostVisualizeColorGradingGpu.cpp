@@ -136,7 +136,8 @@ Result<ColorScopeOutputs> AddColorScopePasses(RenderGraph& graph, PipelineCache&
 
     auto* bin = graph.AllocateParameters<VisualizeColorGradingBinParameters>();
     auto* draw = graph.AllocateParameters<VisualizeColorGradingDrawParameters>();
-    auto target = CreateTarget(graph, true, size, PostLdrFormat, "PostVisualizeColorGradingPixels");
+    auto target =
+        CreateTarget(graph, true, size, FloatDisplayFormat, "PostVisualizeColorGradingPixels");
     if (!target || bin == nullptr || draw == nullptr) {
         return ResultType::Failure(!target ? target.Error() : ErrorCode::OutOfMemory);
     }

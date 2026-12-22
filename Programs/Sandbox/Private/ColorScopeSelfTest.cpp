@@ -111,7 +111,7 @@ bool AddScopes(void* user, render::RenderGraph& graph, render::PipelineCache& ca
     Check(!render::AddColorScopePasses(graph, cache, opened, missing).IsOk(),
           "scopes without a color texture are rejected");
     auto scopes = render::AddColorScopePasses(graph, cache, opened, inputs);
-    return scopes.IsOk() && captures.AddLdr(scopes.Value().color, context.images.direct, size);
+    return scopes.IsOk() && captures.Add(scopes.Value().color, context.images.direct, size, true);
 }
 
 void Compare(const Context& context) noexcept {
@@ -241,8 +241,8 @@ bool AddChain(void* user, render::RenderGraph& graph, render::PipelineCache& cac
     direct.layout = render::MakeColorScopeLayout(ChainSize);
     direct.color = outputs.fxaaLdr;
     auto scopes = render::AddColorScopePasses(graph, cache, post.visualizeColorGrading, direct);
-    return scopes.IsOk() && captures.AddLdr(scopes.Value().color, images.direct, ChainSize) &&
-           captures.AddLdr(outputs.visualizeColorGradingPixels, images.chain, ChainSize) &&
+    return scopes.IsOk() && captures.Add(scopes.Value().color, images.direct, ChainSize, true) &&
+           captures.Add(outputs.visualizeColorGradingPixels, images.chain, ChainSize, true) &&
            (outputs.visualizeColorGradingLdr.IsNull() ||
             captures.AddLdr(outputs.visualizeColorGradingLdr, images.finished, ChainSize));
 }
@@ -262,11 +262,12 @@ void CompareChain(const ChainContext& context) noexcept {
             for (uint32 channel = 0; channel < 4; ++channel) {
                 different +=
                     images.chain.At(x, y, channel) != images.direct.At(x, y, channel) ? 1u : 0u;
-                labeled +=
-                    images.finished.Present() && panel && channel < 3 &&
-                            images.finished.At(x, y, channel) != images.chain.At(x, y, channel)
-                        ? 1u
-                        : 0u;
+                // 뒤 단의 중간은 8 bit이고 가시화 그림은 half다.
+                labeled += images.finished.Present() && panel && channel < 3 &&
+                                   math::Abs(images.finished.At(x, y, channel) -
+                                             images.chain.At(x, y, channel)) > ColorTolerance
+                               ? 1u
+                               : 0u;
             }
         }
     }

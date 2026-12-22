@@ -36,12 +36,12 @@ Result<void> OpenColorScopes(Allocator& allocator, ShaderSet& shaders,
 
 struct ColorScopeInputs {
     ColorScopeLayout layout;
-    // tone map 뒤 LDR(PostLdrFormat, 부호화 값, 원점 사각형 layout.viewSize)이다.
+    // tone map 뒤 LDR(부호화 값, 원점 사각형 layout.viewSize)이다.
     GraphTexture color;
 };
 
 struct ColorScopeOutputs {
-    // 그림을 겹친 색이다(PostLdrFormat, layout.viewSize). 글자는 없다.
+    // 그림을 겹친 색이다(FloatDisplayFormat, 부호화 값, layout.viewSize). 글자는 없다.
     GraphTexture color;
     // 센 칸이다(uint, 배치는 셰이더 ColorScopes.rsh). 시험이 읽는다.
     GraphBuffer counts;

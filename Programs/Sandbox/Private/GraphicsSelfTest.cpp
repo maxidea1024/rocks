@@ -24,6 +24,7 @@
 #include "DepthOfFieldScatterSelfTest.h"
 #include "DepthOfFieldSelfTest.h"
 #include "DepthOfFieldTemporalSelfTest.h"
+#include "DisplayOutputSelfTest.h"
 #include "ExposureIlluminanceSelfTest.h"
 #include "MotionBlurSelfTest.h"
 #include "PostChainMotionBlurSelfTest.h"
@@ -639,6 +640,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunVisualizeMotionChecks(name, device, result.triangle.GetAllocator());
         failures += RunPostChainChecks(name, device, result.triangle.GetAllocator());
         failures += RunPostColorChecks(name, device, result.triangle.GetAllocator());
+        failures += RunDisplayOutputChecks(name, device, result.triangle.GetAllocator());
         failures += RunConvolutionBloomChecks(name, device, result.triangle.GetAllocator());
         failures += RunColorScopeChecks(name, device, result.triangle.GetAllocator());
         failures += RunPostLensChecks(name, device, result.triangle.GetAllocator());

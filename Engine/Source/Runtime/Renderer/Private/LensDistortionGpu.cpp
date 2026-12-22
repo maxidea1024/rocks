@@ -150,7 +150,7 @@ Result<void> AddLensDistortionPass(RenderGraph& graph, PipelineCache& cache, Sha
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto request = FullscreenPipelineRequest(shaders, opened.pixel.entry, RendererDisplayFormat);
+    auto request = FullscreenPipelineRequest(shaders, opened.pixel.entry, inputs.outputFormat);
     if (!request) {
         return Result<void>::Failure(request.Error());
     }

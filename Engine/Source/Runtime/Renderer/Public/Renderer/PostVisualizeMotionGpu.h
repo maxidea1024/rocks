@@ -7,6 +7,7 @@
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/DisplayOutput.h>
 #include <Renderer/PostVisualizeMotion.h>
 
 // 움직임 가시화 PS 둘(Docs/Design/Renderer 51.6.8절 PP3d·PP3e)의 열기와 pass다. 후처리 사슬이 tone
@@ -43,12 +44,13 @@ struct VisualizeMotionSource {
     bool orthographic = false;
 };
 
-// output(PostLdrFormat, 원점 사각형 size)을 덮는다. 오류는 그래프·파이프라인 오류다.
+// output(format, 원점 사각형 size)을 덮는다. 오류는 그래프·파이프라인 오류다.
 Result<void> AddVisualizeMotionBlurPass(RenderGraph& graph, PipelineCache& cache,
                                         const VisualizeMotionShaders& opened,
                                         const VisualizeMotionSource& source,
                                         const MotionBlurVisualization& visualization,
-                                        GraphTexture output, IntVec2 size) noexcept;
+                                        GraphTexture output, IntVec2 size,
+                                        graphics::PixelFormat format = PostLdrFormat) noexcept;
 
 // color는 지금 프레임의 LDR(output과 같은 크기), previous는 이전 프레임의 LDR과 그 크기다.
 struct VisualizeReprojectionInputs {
@@ -61,6 +63,7 @@ Result<void> AddVisualizeReprojectionPass(RenderGraph& graph, PipelineCache& cac
                                           const VisualizeMotionShaders& opened,
                                           const VisualizeMotionSource& source,
                                           const VisualizeReprojectionInputs& inputs,
-                                          GraphTexture output, IntVec2 size) noexcept;
+                                          GraphTexture output, IntVec2 size,
+                                          graphics::PixelFormat format = PostLdrFormat) noexcept;
 
 } // namespace rocks::render

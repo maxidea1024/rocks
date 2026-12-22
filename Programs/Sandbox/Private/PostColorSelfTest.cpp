@@ -8,6 +8,7 @@
 #include <RenderData/PostSettings.h>
 #include <Renderer/AcesTransform.h>
 #include <Renderer/ColorSpaceMath.h>
+#include <Renderer/DisplayOutput.h>
 #include <Renderer/PostColor.h>
 #include <Renderer/PostColorGpu.h>
 #include <math.h>
@@ -152,6 +153,83 @@ void SetAces1Compressed(Setup& setup) noexcept {
     setup.inputs.settings.innerLutSize = 32;
 }
 
+void SetHdr(Setup& setup) noexcept {
+    setup.inputs.output.encoding = render::DisplayEncoding::Hdr;
+    setup.settings.color.tonemappingMethod = render::TonemappingMethod::Filmic;
+    setup.inputs.settings.innerLutSize = 48;
+}
+
+void SetHdrGraded(Setup& setup) noexcept {
+    SetHdr(setup);
+    SetGrades(setup);
+    SetMappingAndFade(setup);
+    SetTwoLuts(setup);
+    render::ViewDisplayOutput& output = setup.inputs.output;
+    output.peakNits = 2000.0f;
+    output.paperWhiteNits = 300.0f;
+    output.displayGamma = 2.0f;
+    output.limiting = render::GamutChromaticities(render::ColorGamut::Rec2020);
+}
+
+void SetHdrAces2(Setup& setup) noexcept {
+    SetHdr(setup);
+    SetAces2(setup);
+    setup.inputs.output.peakNits = 2000.0f;
+    setup.inputs.output.paperWhiteNits = 300.0f;
+    // ACES에는 쓰지 않는 값이다.
+    setup.inputs.output.displayGamma = 2.0f;
+}
+
+void SetHdrAces1(Setup& setup) noexcept {
+    SetHdr(setup);
+    SetAces1(setup);
+    render::ViewDisplayOutput& output = setup.inputs.output;
+    output.peakNits = 2000.0f;
+    output.middleNits = 20.0f;
+    output.minNits = 1.0e-3f;
+    output.paperWhiteNits = 300.0f;
+}
+
+void SetRec709(Setup& setup) noexcept {
+    setup.inputs.output.encoding = render::DisplayEncoding::Rec709;
+    setup.inputs.output.gamut = render::ColorGamut::DisplayP3;
+}
+
+void SetGammaSignal(Setup& setup) noexcept {
+    SetGrades(setup);
+    setup.inputs.output.encoding = render::DisplayEncoding::Gamma;
+    setup.inputs.output.encodingGamma = 1.8f;
+    setup.inputs.output.displayGamma = 2.6f;
+    setup.inputs.output.gamut = render::ColorGamut::Rec2020;
+}
+
+void SetAcesP3(Setup& setup) noexcept {
+    SetAces2(setup);
+    setup.inputs.output.gamut = render::ColorGamut::DisplayP3;
+}
+
+void SetLinearToneCurve(Setup& setup) noexcept {
+    SetGrades(setup);
+    SetMappingAndFade(setup);
+    setup.inputs.output.encoding = render::DisplayEncoding::LinearWithToneCurve;
+    // 선형 출력은 쓰지 않는 값이다.
+    setup.inputs.output.displayGamma = 1.5f;
+}
+
+void SetLinearAces(Setup& setup) noexcept {
+    SetAces2(setup);
+    setup.inputs.output.encoding = render::DisplayEncoding::LinearWithToneCurve;
+}
+
+void SetLinearGraded(Setup& setup) noexcept {
+    // 톤 곡선이 없는 출력은 고른 방식과 상관이 없다.
+    SetAces2(setup);
+    SetGrades(setup);
+    SetWarm(setup);
+    SetMappingAndFade(setup);
+    setup.inputs.output.encoding = render::DisplayEncoding::LinearNoToneCurve;
+}
+
 struct Case {
     const char* label;
     void (*configure)(Setup& setup) noexcept;
@@ -170,7 +248,17 @@ constexpr Case Cases[] = {{"defaults", nullptr},
                           {"ACES 2.0", &SetAces2},
                           {"ACES 2.0 with grading", &SetAces2Graded},
                           {"ACES 1.3", &SetAces1},
-                          {"ACES 1.3 with gamut compression", &SetAces1Compressed}};
+                          {"ACES 1.3 with gamut compression", &SetAces1Compressed},
+                          {"high dynamic range", &SetHdr},
+                          {"high dynamic range with grading", &SetHdrGraded},
+                          {"high dynamic range ACES 2.0", &SetHdrAces2},
+                          {"high dynamic range ACES 1.3", &SetHdrAces1},
+                          {"Rec.709 signal on a P3 display", &SetRec709},
+                          {"gamma signal on a Rec.2020 display", &SetGammaSignal},
+                          {"ACES 2.0 on a P3 display", &SetAcesP3},
+                          {"linear with the tone curve", &SetLinearToneCurve},
+                          {"linear with the ACES tone curve", &SetLinearAces},
+                          {"linear without the tone curve", &SetLinearGraded}};
 
 struct Images {
     explicit Images(Allocator& allocator) noexcept
@@ -216,6 +304,14 @@ double DecodePq(double signal) noexcept {
     const double e = PositivePow(signal, 1.0 / 78.84375);
     return 10000.0 * PositivePow(math::Max(e - 0.8359375, 0.0) / (18.8515625 - 18.6875 * e),
                                  1.0 / 0.1593017578125);
+}
+
+// 100 nit의 PQ 신호다.
+constexpr double PqReference = 0.5080784215;
+
+double EncodeRec709(double value) noexcept {
+    const double v = math::Max(value, 0.0);
+    return math::Min(v * 4.5, 1.099 * pow(math::Max(v, 0.018), 0.45) - 0.099);
 }
 
 double LogToLinear(double value) noexcept {
@@ -398,6 +494,15 @@ render::TonemapConstants FilmConstants(const render::PostSettings& settings) noe
     return out;
 }
 
+bool IsHdr(const Setup& setup) noexcept {
+    return setup.inputs.output.encoding == render::DisplayEncoding::Hdr;
+}
+
+// SDR 출력이 아니면 LUT 값은 PQ 신호다.
+bool UsesPqValues(const Setup& setup) noexcept {
+    return render::IsFloatDisplayOutput(setup.inputs.output);
+}
+
 struct Reference {
     const Setup& setup;
     const Images& images;
@@ -406,7 +511,55 @@ struct Reference {
     bool aces;
 };
 
-// LUT 칸 하나의 값(선형 표시 색)이다.
+// SDR 화면이 되돌리는 곡선으로 부호화한 뒤 sRGB 대상이 그 신호를 담도록 푼다.
+void ApplySdrSignal(const Setup& setup, double (&display)[3]) noexcept {
+    const render::ViewDisplayOutput& output = setup.inputs.output;
+    const bool rec1886 = render::UsesRec1886Display(setup.settings.color, setup.inputs.settings);
+    for (double& channel : display) {
+        if (output.encoding == render::DisplayEncoding::Rec709) {
+            channel = Decode(EncodeRec709(channel));
+        } else if (output.encoding == render::DisplayEncoding::Gamma) {
+            channel = Decode(PositivePow(channel, 1.0 / output.encodingGamma));
+        } else if (rec1886) {
+            channel = Decode(PositivePow(channel, 1.0 / 2.4));
+        }
+    }
+}
+
+// SDR로 톤 매핑한 색 뒤의 단계다: 사용자 밝기, HDR 화면으로 옮기기, SDR 출력 색역.
+void FinishFilmic(const Reference& reference, double (&display)[3]) noexcept {
+    const Setup& setup = reference.setup;
+    const render::ViewDisplayOutput& output = setup.inputs.output;
+    if (output.encoding == render::DisplayEncoding::LinearWithToneCurve) {
+        return;
+    }
+
+    for (double& channel : display) {
+        channel = PositivePow(channel, 2.2 / output.displayGamma);
+    }
+
+    if (!IsHdr(setup)) {
+        double converted[3];
+        render::TransformColor(render::ColorSpaceConversion(render::ColorGamut::Srgb, output.gamut),
+                               display, converted);
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            display[channel] = math::Max(converted[channel], 0.0);
+        }
+
+        return;
+    }
+
+    double signal[3];
+    const bool rec1886 = render::UsesRec1886Display(setup.settings.color, setup.inputs.settings);
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        const double sdr = rec1886 ? display[channel] : PositivePow(Encode(display[channel]), 2.4);
+        signal[channel] = EncodePq(sdr * 100.0) / PqReference;
+    }
+
+    SampleLut(reference.images.aces, setup.inputs.settings.innerLutSize, false, signal, display);
+}
+
+// LUT 칸 하나의 값이다: SDR 출력은 선형 표시 색, 그 밖은 PQ 신호다.
 void ExpectedColor(const Reference& reference, const IntVec3& texel,
                    double (&display)[3]) noexcept {
     const Setup& setup = reference.setup;
@@ -426,7 +579,12 @@ void ExpectedColor(const Reference& reference, const IntVec3& texel,
     double ap1[3];
     ExpandGamutToAP1(balanced, reference.film, ap1);
     ApplyGrades(color, ap1);
-    if (reference.aces) {
+    if (setup.inputs.output.encoding == render::DisplayEncoding::LinearNoToneCurve) {
+        render::TransformColor(
+            render::ColorSpaceConversion(render::ColorGamut::AcesAP1, render::ColorGamut::Srgb),
+            ap1, display);
+        ApplyFade(setup.inputs.fade, display);
+    } else if (reference.aces) {
         double srgb[3];
         render::TransformColor(
             render::ColorSpaceConversion(render::ColorGamut::AcesAP1, render::ColorGamut::Srgb),
@@ -442,7 +600,7 @@ void ExpectedColor(const Reference& reference, const IntVec3& texel,
 
         SampleLut(reference.images.aces, view.innerLutSize, false, signal, display);
         for (double& channel : display) {
-            channel = Decode(channel);
+            channel = IsHdr(setup) ? channel : Decode(channel);
         }
     } else {
         FilmicDisplayFromAP1(ap1, reference.film, display);
@@ -457,11 +615,14 @@ void ExpectedColor(const Reference& reference, const IntVec3& texel,
         }
 
         ApplyFade(setup.inputs.fade, display);
+        FinishFilmic(reference, display);
     }
 
-    if (render::UsesRec1886Display(color, view)) {
+    if (!UsesPqValues(setup)) {
+        ApplySdrSignal(setup, display);
+    } else if (!IsHdr(setup)) {
         for (double& channel : display) {
-            channel = Decode(PositivePow(channel, 1.0 / 2.4));
+            channel = EncodePq(channel * 100.0);
         }
     }
 }
@@ -512,8 +673,9 @@ void CompareLut(const Reference& reference) noexcept {
                 ExpectedColor(reference, IntVec3(x, y, z), expected);
                 double result[3];
                 for (uint32 channel = 0; channel < 3; ++channel) {
-                    result[channel] = Encode(value[channel]);
-                    expected[channel] = Encode(expected[channel]);
+                    const bool pq = UsesPqValues(reference.setup);
+                    result[channel] = pq ? value[channel] : Encode(value[channel]);
+                    expected[channel] = pq ? expected[channel] : Encode(expected[channel]);
                     brightest = math::Max(brightest, expected[channel]);
                 }
 
@@ -523,33 +685,83 @@ void CompareLut(const Reference& reference) noexcept {
         }
     }
 
-    worst.Report(reference.aces ? AcesTolerance : Tolerance,
+    worst.Report(reference.aces || IsHdr(reference.setup) ? AcesTolerance : Tolerance,
                  "the lookup table matches the CPU reference");
     Check(opaque, "the lookup table alpha is one");
     Check(brightest > 0.5, "the lookup table reaches bright colors");
 }
 
-// ACES LUT의 칸은 AP1의 PQ 신호이고 값은 sRGB 신호다.
+// 출력이 고른 ACES 화면이다.
+render::AcesDisplay DisplayOf(const render::ViewDisplayOutput& output) noexcept {
+    render::AcesDisplay display;
+    if (output.encoding == render::DisplayEncoding::Hdr) {
+        display.peakNits = output.peakNits;
+        display.limiting = output.limiting;
+        display.output = render::ColorGamut::Rec2020;
+    } else if (!render::IsFloatDisplayOutput(output)) {
+        display.limiting = render::GamutChromaticities(output.gamut);
+        display.output = output.gamut;
+    }
+
+    return display;
+}
+
+// ACES LUT 칸 하나의 색(nit)이다. signal은 칸의 좌표(0–1)다. ACES이면 AP1의 PQ 신호이고, filmic
+// 색을 HDR 화면으로 옮기는 것이면 SDR 색의 PQ 신호 ÷ PQ(100 nit)다.
+AcesColor ExpectedAces(const Setup& setup, const render::AcesTransformTables& tables,
+                       const render::AcesDisplay& display, bool aces,
+                       const double (&signal)[3]) noexcept {
+    const render::ViewColorSettings& view = setup.inputs.settings;
+    const render::ViewDisplayOutput& output = setup.inputs.output;
+    const bool version2 = view.acesVersion == 2 || !aces;
+    double scale = aces ? static_cast<double>(view.acesSceneColorMultiplier) : 1.0;
+    if (version2 && IsHdr(setup)) {
+        scale *= output.paperWhiteNits / 203.0;
+    }
+
+    AcesColor scene{};
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        scene.c[channel] = DecodePq(signal[channel] * (aces ? 1.0 : PqReference)) / 100.0;
+    }
+
+    if (!aces) {
+        scene = Aces2SceneFromSdr(scene, tables.Texels());
+    }
+
+    for (double& channel : scene.c) {
+        channel *= scale;
+    }
+
+    if (version2) {
+        return Aces2Display(scene, display, tables.Texels());
+    }
+
+    const render::Aces1ToneCurve curve =
+        IsHdr(setup)
+            ? render::MakeAces1ToneCurve(output.minNits, output.middleNits, output.peakNits)
+            : render::MakeAces1ToneCurve(1.0e-4, 15.0, 1000.0);
+    return Aces1Display(scene, view.acesGamutCompression, curve, display.output);
+}
+
+// ACES LUT의 값은 SDR 화면이면 sRGB 신호, HDR 화면이면 PQ 신호다.
 void CompareAces(const Setup& setup, const Images& images,
-                 const render::AcesTransformTables& tables) noexcept {
+                 const render::AcesTransformTables& tables, bool aces) noexcept {
     const render::ViewColorSettings& view = setup.inputs.settings;
     const int32 side = view.innerLutSize;
     const double last = side - 1;
+    const render::AcesDisplay display = DisplayOf(setup.inputs.output);
     Worst worst;
     for (int32 z = 0; z < side; ++z) {
         for (int32 y = 0; y < side; ++y) {
             for (int32 x = 0; x < side; ++x) {
-                const double scale = view.acesSceneColorMultiplier / 100.0;
-                const AcesColor scene{{DecodePq(x / last) * scale, DecodePq(y / last) * scale,
-                                       DecodePq(z / last) * scale}};
-                const AcesColor nits = view.acesVersion == 2
-                                           ? Aces2Display(scene, tables.Texels())
-                                           : Aces1Display(scene, view.acesGamutCompression);
+                const double signal[3] = {x / last, y / last, z / last};
+                const AcesColor nits = ExpectedAces(setup, tables, display, aces, signal);
                 double result[3];
                 double expected[3];
                 for (uint32 channel = 0; channel < 3; ++channel) {
                     result[channel] = images.aces.At(x, z * side + y, channel);
-                    expected[channel] = Encode(nits.c[channel] / 100.0);
+                    expected[channel] =
+                        IsHdr(setup) ? EncodePq(nits.c[channel]) : Encode(nits.c[channel] / 100.0);
                 }
 
                 worst.Add(IntVec3(x, y, z), result, expected);
@@ -585,11 +797,14 @@ void RunCase(graphics::Device& device, Allocator& allocator, const render::PostC
     const render::PostColorSettings& color = setup.settings.color;
     const bool aces = render::EffectiveTonemappingMethod(color, setup.inputs.settings) ==
                       render::TonemappingMethod::StandardAces;
-    Check(images.aces.Present() == aces, "the ACES output table exists only for ACES");
+    const bool inner = setup.inputs.output.encoding != render::DisplayEncoding::LinearNoToneCurve &&
+                       (aces || IsHdr(setup));
+    Check(images.aces.Present() == inner,
+          "the ACES output table exists only for ACES and high dynamic range");
     Check(context.outputs.pqShaper == (setup.inputs.settings.lutShaper == 1),
           "the output reports the table spacing");
-    if (aces && images.aces.Present()) {
-        CompareAces(setup, images, tables);
+    if (inner && images.aces.Present()) {
+        CompareAces(setup, images, tables, aces);
     }
 
     CompareLut(Reference{setup, images, FilmConstants(setup.settings),

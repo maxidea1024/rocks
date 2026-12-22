@@ -11,6 +11,7 @@
 #include <RenderData/ViewBloomSettings.h>
 #include <RenderData/ViewColorSettings.h>
 #include <RenderData/ViewDepthOfFieldSettings.h>
+#include <RenderData/ViewDisplayOutput.h>
 #include <RenderData/ViewLensSettings.h>
 #include <RenderData/ViewMotionBlurSettings.h>
 
@@ -150,11 +151,11 @@ struct ViewDesc {
     IntVec2 outputSize;
     // view 출력 대상이다(Renderer 41.6a절 RS14a — UE FSceneViewport의 별도 렌더 타깃). 비어 있지
     // 않으면 후처리 사슬과 단순 요소 합성이 스왑체인·일시 표시 텍스처 대신 이 텍스처
-    // (RendererDisplayFormat 렌더 타깃 — UI 렌더 타깃)의 출력 사각형에 쓰고, 그래프 끝에 셰이더
-    // 읽기 상태로 둔다. outputTargetSize는 그 텍스처 크기(호출자가 안다 — 장치에 desc 조회가
-    // 없다)이고 출력 사각형이 그 안이어야 한다(아니면 view를 버리고 Error). 한 프레임에 같은 대상에
-    // 처음 쓰는 view가 outputClear로 지우고, 뒤 view는 이어 쓴다(분할 viewport). 예(에디터
-    // viewport): view.outputTarget = RenderTextureRef{laneUi.HandleOf(id).slot};
+    // (render::DisplayOutputFormat(displayOutput) 렌더 타깃 — UI 렌더 타깃)의 출력 사각형에 쓰고,
+    // 그래프 끝에 셰이더 읽기 상태로 둔다. outputTargetSize는 그 텍스처 크기(호출자가 안다 — 장치에
+    // desc 조회가 없다)이고 출력 사각형이 그 안이어야 한다(아니면 view를 버리고 Error). 한 프레임에
+    // 같은 대상에 처음 쓰는 view가 outputClear로 지우고, 뒤 view는 이어 쓴다(분할 viewport).
+    // 예(에디터 viewport): view.outputTarget = RenderTextureRef{laneUi.HandleOf(id).slot};
     //                      view.outputTargetSize = IntVec2(width, height);
     RenderTextureRef outputTarget;
     IntVec2 outputTargetSize;
@@ -289,6 +290,10 @@ struct ViewDesc {
     // 톤 매핑 LUT 설정(CVar 값 — 호스트가 render::FillViewColorSettings로 채운다)과 화면 fade다.
     ViewColorSettings colorSettings;
     ViewFade fade;
+    // 화면 값의 종류다(HDR 화면·감마·선형 — PP5d1). 호스트가 render::FillViewDisplayOutput으로
+    // 채운다. outputTarget의 형식은 호출자가 render::DisplayOutputFormat에 맞춘다. 스왑체인의
+    // 형식이 다르면 그 view를 버리고 Error를 남긴다.
+    ViewDisplayOutput displayOutput;
     // 색 보정 가시화(UE show flag VisualizeColorGrading — PP5b)다. 화면 구석에 색 분포 그림 셋을
     // 겹치고 편집·디버그 요소 합성과 선택 외곽선을 그리지 않는다.
     bool visualizeColorGrading = false;

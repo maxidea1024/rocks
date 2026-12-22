@@ -5,6 +5,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/DisplayOutput.h>
 #include <Renderer/PostDepthOfField.h>
 #include <Renderer/PostColor.h>
 #include <Renderer/PostConvolutionBloom.h>
@@ -213,6 +214,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return reason;
     }
 
+    if (const char* reason = ValidateDisplayOutput(desc.displayOutput)) {
+        return reason;
+    }
+
     if (!(desc.depthOfFieldInFocusDistance >= 0.0f) ||
         !math::IsFinite(desc.depthOfFieldInFocusDistance)) {
         return "depth of field in focus distance is negative or not finite";
@@ -362,6 +367,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.bloomSettings = desc.bloomSettings;
     ResolveLensSettings(desc, view.postProcessing, view.post);
     view.colorSettings = desc.colorSettings;
+    view.displayOutput = desc.displayOutput;
     view.fade = desc.fade;
     view.visualizeColorGrading = desc.visualizeColorGrading;
     ResolveColorSettings(desc, view.post);

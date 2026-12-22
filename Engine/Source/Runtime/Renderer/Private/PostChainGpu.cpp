@@ -46,6 +46,7 @@ shader::ShaderFloat4 ExposureWeightsConstant(const EyeAdaptationParameters& para
 }
 
 using post_pass::AddEmptyTexture;
+using post_pass::WithColorFormat;
 
 TraceScopeName PostHistogramPassName("Renderer.PostHistogram");
 TraceScopeName EyeAdaptationPassName("Renderer.EyeAdaptation");
@@ -615,6 +616,7 @@ Result<GraphTexture> AddBloomPasses(RenderGraph& graph, const PostChainShaders& 
 struct PostStageTarget {
     bool display = false;
     GraphTexture texture{};
+    graphics::PixelFormat format = PostLdrFormat;
     IntVec2 min;
     IntVec2 size;
     GraphLoadAction load = GraphLoadAction::Clear;
@@ -801,11 +803,11 @@ Result<void> AddExposureFusion(RenderGraph& graph, const PostChainShaders& opene
 }
 
 Result<PostStageTarget> CreateLdrTarget(RenderGraph& graph, IntVec2 size,
-                                        const char* name) noexcept {
+                                        graphics::PixelFormat format, const char* name) noexcept {
     graphics::TextureDesc desc;
     desc.width = static_cast<uint32>(size.x);
     desc.height = static_cast<uint32>(size.y);
-    desc.format = PostLdrFormat;
+    desc.format = format;
     desc.usage = graphics::TextureUsage::RenderTarget;
     auto texture = graph.CreateTexture(desc, name);
     if (!texture) {
@@ -814,6 +816,7 @@ Result<PostStageTarget> CreateLdrTarget(RenderGraph& graph, IntVec2 size,
 
     PostStageTarget target;
     target.texture = texture.Value();
+    target.format = format;
     target.min = IntVec2(0, 0);
     target.size = size;
     target.load = GraphLoadAction::Clear;
@@ -862,7 +865,8 @@ Result<void> AddLdrStage(RenderGraph& graph, PipelineCache& cache, TraceScopeNam
     const graphics::ScissorRect scissor = StageScissor(target);
     const char* const passName = name.Name();
     auto added = graph.AddFullscreenPass(
-        name, GraphPassFlags::None, accesses, cache, request, [=](GraphPassContext& pass) noexcept {
+        name, GraphPassFlags::None, accesses, cache, WithColorFormat(request, target.format),
+        [=](GraphPassContext& pass) noexcept {
             graphics::CommandContext& commands = pass.Commands();
             commands.SetViewport(viewport);
             commands.SetScissor(scissor);
@@ -938,7 +942,7 @@ Result<void> AddVisualizeLocalExposureDraw(RenderGraph& graph, PipelineCache& ca
     const LocalExposureConstants block = step.block;
     auto added = graph.AddFullscreenPass(
         VisualizeLocalExposurePassName, GraphPassFlags::None, accesses, cache,
-        target.display ? opened.visualizeRequest : opened.visualizeLdrRequest,
+        WithColorFormat(opened.visualizeRequest, target.format),
         [=](GraphPassContext& pass) noexcept {
             graphics::CommandContext& commands = pass.Commands();
             commands.SetViewport(viewport);
@@ -972,7 +976,8 @@ Result<void> AddVisualizeLocalExposureDraw(RenderGraph& graph, PipelineCache& ca
 // InverseSourceAlpha, 칸 사각형 viewport).
 Result<void> AddVisualizeBufferTile(RenderGraph& graph, PipelineCache& cache,
                                     const PostChainShaders& opened, GraphTexture tile,
-                                    IntVec2 tileTextureSize, GraphTexture output, IntVec2 tileMin,
+                                    IntVec2 tileTextureSize, GraphTexture output,
+                                    graphics::PixelFormat format, IntVec2 tileMin,
                                     IntVec2 tileSize) noexcept {
     VisualizeBufferConstants constants{};
     constants.area = {tileMin.x, tileMin.y, tileSize.x, tileSize.y};
@@ -992,7 +997,8 @@ Result<void> AddVisualizeBufferTile(RenderGraph& graph, PipelineCache& cache,
     const uint32 slot = opened.visualizeBufferInputSlot;
     auto added = graph.AddFullscreenPass(
         VisualizeBufferPassName, GraphPassFlags::None, accesses, cache,
-        opened.visualizeBufferRequest, [=](GraphPassContext& pass) noexcept {
+        WithColorFormat(opened.visualizeBufferRequest, format),
+        [=](GraphPassContext& pass) noexcept {
             graphics::CommandContext& commands = pass.Commands();
             commands.SetViewport(viewport);
             commands.SetScissor(scissor);
@@ -1200,24 +1206,18 @@ Result<void> OpenPostChain(Allocator& allocator, ShaderSet& shaders, PipelineCac
         return Result<void>::Failure(request.Error());
     }
 
-    auto tonemapLdr = FullscreenPipelineRequest(shaders, tonemap.Value(), PostLdrFormat);
     auto fxaaEntry = FindPixelEntry(shaders, PostFxaaPixelType.hash, "PostFxaaPixel");
     auto upscaleEntry = FindPixelEntry(shaders, PostUpscalePixelType.hash, "PostUpscalePixel");
-    if (!tonemapLdr || !fxaaEntry || !upscaleEntry) {
-        return Result<void>::Failure(!tonemapLdr  ? tonemapLdr.Error()
-                                     : !fxaaEntry ? fxaaEntry.Error()
-                                                  : upscaleEntry.Error());
+    if (!fxaaEntry || !upscaleEntry) {
+        return Result<void>::Failure(!fxaaEntry ? fxaaEntry.Error() : upscaleEntry.Error());
     }
 
     auto fxaaDisplay = FullscreenPipelineRequest(shaders, fxaaEntry.Value(), RendererDisplayFormat);
-    auto fxaaLdr = FullscreenPipelineRequest(shaders, fxaaEntry.Value(), PostLdrFormat);
     auto upscaleDisplay =
         FullscreenPipelineRequest(shaders, upscaleEntry.Value(), RendererDisplayFormat);
-    if (!fxaaDisplay || !fxaaLdr || !upscaleDisplay) {
+    if (!fxaaDisplay || !upscaleDisplay) {
         Log::Error(LogRenderer, "Renderer post FXAA or upscale pipeline request failed");
-        return Result<void>::Failure(!fxaaDisplay ? fxaaDisplay.Error()
-                                     : !fxaaLdr   ? fxaaLdr.Error()
-                                                  : upscaleDisplay.Error());
+        return Result<void>::Failure(!fxaaDisplay ? fxaaDisplay.Error() : upscaleDisplay.Error());
     }
 
     auto canvasEntry = FindPixelEntry(shaders, PostCanvasTextPixelType.hash, "PostCanvasTextPixel");
@@ -1227,10 +1227,9 @@ Result<void> OpenPostChain(Allocator& allocator, ShaderSet& shaders, PipelineCac
 
     auto canvasDisplay =
         FullscreenPipelineRequest(shaders, canvasEntry.Value(), RendererDisplayFormat);
-    auto canvasLdr = FullscreenPipelineRequest(shaders, canvasEntry.Value(), PostLdrFormat);
-    if (!canvasDisplay || !canvasLdr) {
+    if (!canvasDisplay) {
         Log::Error(LogRenderer, "Renderer post canvas text pipeline request failed");
-        return Result<void>::Failure(!canvasDisplay ? canvasDisplay.Error() : canvasLdr.Error());
+        return Result<void>::Failure(canvasDisplay.Error());
     }
 
     auto canvasInput = FindSlot(shaders, canvasEntry.Value(), PostLdrColorName, "PostCanvasText");
@@ -1255,13 +1254,10 @@ Result<void> OpenPostChain(Allocator& allocator, ShaderSet& shaders, PipelineCac
 
     auto visualizeDisplay =
         FullscreenPipelineRequest(shaders, visualizeEntry.Value(), RendererDisplayFormat);
-    auto visualizeLdr = FullscreenPipelineRequest(shaders, visualizeEntry.Value(), PostLdrFormat);
     auto buffer = FullscreenPipelineRequest(shaders, bufferEntry.Value(), PostLdrFormat);
-    if (!visualizeDisplay || !visualizeLdr || !buffer) {
+    if (!visualizeDisplay || !buffer) {
         Log::Error(LogRenderer, "Renderer local exposure visualization pipeline request failed");
-        return Result<void>::Failure(!visualizeDisplay ? visualizeDisplay.Error()
-                                     : !visualizeLdr   ? visualizeLdr.Error()
-                                                       : buffer.Error());
+        return Result<void>::Failure(!visualizeDisplay ? visualizeDisplay.Error() : buffer.Error());
     }
 
     const uint32 visualizeIndex = visualizeEntry.Value();
@@ -1293,8 +1289,6 @@ Result<void> OpenPostChain(Allocator& allocator, ShaderSet& shaders, PipelineCac
 
     out.visualizeRequest = visualizeDisplay.Value();
     out.visualizeRequest.state.drawConstantBytes = sizeof(VisualizeLocalExposureConstants);
-    out.visualizeLdrRequest = visualizeLdr.Value();
-    out.visualizeLdrRequest.state.drawConstantBytes = sizeof(VisualizeLocalExposureConstants);
     out.visualizeHdrSlot = visualizeHdr.Value();
     out.visualizeLdrSlot = visualizeScene.Value();
     out.visualizeExposureSlot = visualizeExposure.Value();
@@ -1378,8 +1372,6 @@ Result<void> OpenPostChain(Allocator& allocator, ShaderSet& shaders, PipelineCac
 
     out.canvasRequest = canvasDisplay.Value();
     out.canvasRequest.state.drawConstantBytes = sizeof(PostCanvasTextConstants);
-    out.canvasLdrRequest = canvasLdr.Value();
-    out.canvasLdrRequest.state.drawConstantBytes = sizeof(PostCanvasTextConstants);
     out.canvasInputSlot = canvasInput.Value();
     out.canvasFontSlot = canvasFont.Value();
     out.canvasLinesSlot = canvasLines.Value();
@@ -1584,12 +1576,8 @@ Result<void> OpenPostChain(Allocator& allocator, ShaderSet& shaders, PipelineCac
     out.bloomBlur = blur.Value();
     out.tonemapRequest = request.Value();
     out.tonemapRequest.state.drawConstantBytes = sizeof(PostTonemapConstants);
-    out.tonemapLdrRequest = tonemapLdr.Value();
-    out.tonemapLdrRequest.state.drawConstantBytes = sizeof(PostTonemapConstants);
     out.fxaaRequest = fxaaDisplay.Value();
     out.fxaaRequest.state.drawConstantBytes = sizeof(PostFxaaConstants);
-    out.fxaaLdrRequest = fxaaLdr.Value();
-    out.fxaaLdrRequest.state.drawConstantBytes = sizeof(PostFxaaConstants);
     out.upscaleRequest = upscaleDisplay.Value();
     out.upscaleRequest.state.drawConstantBytes = sizeof(PostUpscaleConstants);
     out.fxaaInputSlot = fxaaInput.Value();
@@ -2658,8 +2646,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
 
     // 톤 매핑 LUT(51.8절 PP5a)다. 입력이 없으면 기본 view 설정이다.
     const PostColorInputs defaultColor;
-    auto colorLut = AddColorLutPasses(graph, cache, opened.color, settings,
-                                      chain.color != nullptr ? *chain.color : defaultColor);
+    const PostColorInputs& colorInputs = chain.color != nullptr ? *chain.color : defaultColor;
+    auto colorLut = AddColorLutPasses(graph, cache, opened.color, settings, colorInputs);
     if (!colorLut) {
         return Result<PostChainOutputs>::Failure(colorLut.Error());
     }
@@ -2694,14 +2682,19 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     stages.upscale = upscale;
     const PostChainStage lastStage = PostChainLastStage(stages);
     const bool invertAlpha = propagateAlpha && chain.alphaInvert;
+    // 표시 대상과 그 앞 중간의 형식이다(51.8.15절 PP5d1).
+    const ViewDisplayOutput& output = colorInputs.output;
+    const bool floatOutput = IsFloatDisplayOutput(output);
+    const graphics::PixelFormat ldrFormat = IntermediateOutputFormat(output);
     PostStageTarget display;
     display.display = true;
+    display.format = DisplayOutputFormat(output);
     display.min = chain.outputRectMin;
     display.size = chain.renderSize;
     display.load = chain.clearOutput ? GraphLoadAction::Clear : GraphLoadAction::Load;
     PostStageTarget tonemapTarget = display;
     if (lastStage != PostChainStage::Tonemap) {
-        auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostTonemapLdr");
+        auto ldr = CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostTonemapLdr");
         if (!ldr) {
             return Result<PostChainOutputs>::Failure(ldr.Error());
         }
@@ -2751,7 +2744,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     double grainY = 0.0;
     PostGrainOffset(chain.frameIndex, grainX, grainY);
     constants.finish = {sharpen / PostSharpenDivisor,
-                        settings.quantizationDither ? PostQuantizationDither : 0.0f,
+                        settings.quantizationDither && !floatOutput ? PostQuantizationDither : 0.0f,
                         static_cast<float>(grainX), static_cast<float>(grainY)};
     constants.grain = {1.0f / static_cast<float>(chain.sceneColorExtent.x),
                        1.0f / static_cast<float>(chain.sceneColorExtent.y), width, height};
@@ -2759,6 +2752,12 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                        invertAlpha && lastStage == PostChainStage::Tonemap ? 1.0f : 0.0f,
                        colorLut.Value().pqShaper ? 1.0f : 0.0f,
                        outputs.bloomApply.IsNull() ? 0.0f : 1.0f};
+    // float 출력의 LUT는 PQ 신호다. HDR는 paper white를, 선형 출력은 100 nit을 1로 본다.
+    const bool hdrOutput = output.encoding == DisplayEncoding::Hdr;
+    constants.display = {
+        floatOutput ? 1.0f : 0.0f,
+        1.0f / (hdrOutput ? output.paperWhiteNits : static_cast<float>(AcesReferenceNits)),
+        hdrOutput ? 1.0f : 0.0f, 1.0f / output.displayGamma};
     // 지역 노출(51.4.3절 PP1c2): gamma만 tone map에는 쓰지 않는다(UE #error 조합 — 0 블록).
     const bool tonemapLocal = (local.enabled || local.fusion) && !chain.gammaOnly;
     if (!tonemapLocal || !local.fusion) {
@@ -2816,7 +2815,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const uint32 grainSumSlot = opened.tonemapLensTextureSlots[3];
     auto added = graph.AddFullscreenPass(
         PostTonemapPassName, GraphPassFlags::None, accesses, cache,
-        tonemapTarget.display ? opened.tonemapRequest : opened.tonemapLdrRequest,
+        WithColorFormat(opened.tonemapRequest, tonemapTarget.format),
         [=](GraphPassContext& pass) noexcept {
             graphics::CommandContext& commands = pass.Commands();
             commands.SetViewport(viewport);
@@ -2872,7 +2871,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     if (fxaa) {
         PostStageTarget fxaaTarget = display;
         if (lastStage != PostChainStage::Fxaa) {
-            auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostFxaaLdr");
+            auto ldr = CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostFxaaLdr");
             if (!ldr) {
                 return Result<PostChainOutputs>::Failure(ldr.Error());
             }
@@ -2887,8 +2886,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         fxaaConstants.extents = {width, height, 0.0f, 0.0f};
         fxaaConstants.quality = {PostFxaaSubpix, PostFxaaEdgeThreshold, PostFxaaEdgeThresholdMin,
                                  fxaaTarget.display ? 1.0f : 0.0f};
-        auto pass = AddLdrStage(graph, cache, PostFxaaPassName,
-                                fxaaTarget.display ? opened.fxaaRequest : opened.fxaaLdrRequest,
+        auto pass = AddLdrStage(graph, cache, PostFxaaPassName, opened.fxaaRequest,
                                 opened.fxaaInputSlot, current, inputs, fxaaTarget, fxaaConstants);
         if (!pass) {
             return Result<PostChainOutputs>::Failure(pass.Error());
@@ -2922,6 +2920,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         pass.swapChain = target.display ? chain.swapChain : graphics::SwapChainHandle{};
         pass.outputMin = target.min;
         pass.displayOutput = target.display;
+        pass.displaySettings = output;
         pass.load = target.load;
         pass.clear = chain.clear;
         pass.alphaPropagate = propagateAlpha;
@@ -2944,7 +2943,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     if (visualizeMotionBlur) {
         PostStageTarget motionTarget = display;
         if (lastStage != PostChainStage::VisualizeMotionBlur) {
-            auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeMotionBlurLdr");
+            auto ldr =
+                CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostVisualizeMotionBlurLdr");
             if (!ldr) {
                 return Result<PostChainOutputs>::Failure(ldr.Error());
             }
@@ -2953,7 +2953,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             outputs.visualizeMotionBlurLdr = motionTarget.texture;
         }
 
-        auto pixels = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeMotionBlurPixels");
+        auto pixels =
+            CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostVisualizeMotionBlurPixels");
         if (!pixels) {
             return Result<PostChainOutputs>::Failure(pixels.Error());
         }
@@ -2961,7 +2962,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         outputs.visualizeMotionBlurPixels = pixels.Value().texture;
         if (auto pass = AddVisualizeMotionBlurPass(
                 graph, cache, opened.visualizeMotion, motionSource, *motionView->motionBlur,
-                outputs.visualizeMotionBlurPixels, chain.renderSize);
+                outputs.visualizeMotionBlurPixels, chain.renderSize, ldrFormat);
             !pass) {
             return Result<PostChainOutputs>::Failure(pass.Error());
         }
@@ -2982,7 +2983,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     if (visualizeDof) {
         PostStageTarget dofTarget = display;
         if (lastStage != PostChainStage::VisualizeDepthOfField) {
-            auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeDepthOfFieldLdr");
+            auto ldr =
+                CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostVisualizeDepthOfFieldLdr");
             if (!ldr) {
                 return Result<PostChainOutputs>::Failure(ldr.Error());
             }
@@ -2991,7 +2993,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             outputs.visualizeDepthOfFieldLdr = dofTarget.texture;
         }
 
-        auto pixels = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeDepthOfFieldPixels");
+        auto pixels =
+            CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostVisualizeDepthOfFieldPixels");
         if (!pixels) {
             return Result<PostChainOutputs>::Failure(pixels.Error());
         }
@@ -3003,6 +3006,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         dofInputs.depthMin = inputs.viewRectMin;
         dofInputs.depthSize = inputs.renderSize;
         dofInputs.output = pixels.Value().texture;
+        dofInputs.format = ldrFormat;
         dofInputs.size = chain.renderSize;
         if (auto pass =
                 AddVisualizeDepthOfFieldPass(graph, cache, opened.visualizeDepthOfField, dofInputs);
@@ -3025,7 +3029,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     if (visualizeColorGrading) {
         PostStageTarget scopeTarget = display;
         if (lastStage != PostChainStage::VisualizeColorGrading) {
-            auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeColorGradingLdr");
+            auto ldr =
+                CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostVisualizeColorGradingLdr");
             if (!ldr) {
                 return Result<PostChainOutputs>::Failure(ldr.Error());
             }
@@ -3059,7 +3064,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     if (visualizeHdr) {
         PostStageTarget hdrTarget = display;
         if (lastStage != PostChainStage::VisualizeHdr) {
-            auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeHdrLdr");
+            auto ldr = CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostVisualizeHdrLdr");
             if (!ldr) {
                 return Result<PostChainOutputs>::Failure(ldr.Error());
             }
@@ -3068,7 +3073,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             outputs.visualizeHdrLdr = hdrTarget.texture;
         }
 
-        auto pixels = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeHdrPixels");
+        auto pixels = CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostVisualizeHdrPixels");
         if (!pixels) {
             return Result<PostChainOutputs>::Failure(pixels.Error());
         }
@@ -3175,7 +3180,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     if (visualize) {
         PostStageTarget visualizeTarget = display;
         if (lastStage != PostChainStage::VisualizeLocalExposure) {
-            auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeLdr");
+            auto ldr = CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostVisualizeLdr");
             if (!ldr) {
                 return Result<PostChainOutputs>::Failure(ldr.Error());
             }
@@ -3255,8 +3260,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                 LocalExposureOverviewTiles(local.fusion, Span<LocalExposureOverviewTile>(tiles));
             const IntVec2 tileTextureSize = LocalExposureOverviewTileTextureSize(chain.renderSize);
             for (uint32 index = 0; index < count; ++index) {
-                auto tile =
-                    CreateLdrTarget(graph, tileTextureSize, "PostVisualizeLocalExposureTile");
+                auto tile = CreateLdrTarget(graph, tileTextureSize, ldrFormat,
+                                            "PostVisualizeLocalExposureTile");
                 if (!tile) {
                     return Result<PostChainOutputs>::Failure(tile.Error());
                 }
@@ -3273,7 +3278,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             }
 
             outputs.visualizeTileCount = count;
-            auto overviewTarget = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeOverview");
+            auto overviewTarget =
+                CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostVisualizeOverview");
             if (!overviewTarget) {
                 return Result<PostChainOutputs>::Failure(overviewTarget.Error());
             }
@@ -3284,6 +3290,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             copy.input = current;
             copy.size = chain.renderSize;
             copy.output = overviewTexture;
+            copy.displaySettings = output;
             copy.load = GraphLoadAction::DontCare;
             copy.alphaPropagate = true;
             copy.miniFont = miniFont;
@@ -3299,7 +3306,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                                           (slot / VisualizeBufferTilesPerSide) * tileSize.y);
                     if (auto pass = AddVisualizeBufferTile(
                             graph, cache, opened, outputs.visualizeTiles[index], tileTextureSize,
-                            overviewTexture, tileMin, tileSize);
+                            overviewTexture, ldrFormat, tileMin, tileSize);
                         !pass) {
                         return Result<PostChainOutputs>::Failure(pass.Error());
                     }
@@ -3322,7 +3329,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     if (visualizeReprojection) {
         PostStageTarget reprojectionTarget = display;
         if (lastStage != PostChainStage::VisualizeReprojection) {
-            auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeReprojectionLdr");
+            auto ldr =
+                CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostVisualizeReprojectionLdr");
             if (!ldr) {
                 return Result<PostChainOutputs>::Failure(ldr.Error());
             }
@@ -3331,7 +3339,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             outputs.visualizeReprojectionLdr = reprojectionTarget.texture;
         }
 
-        auto pixels = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeReprojectionPixels");
+        auto pixels =
+            CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostVisualizeReprojectionPixels");
         if (!pixels) {
             return Result<PostChainOutputs>::Failure(pixels.Error());
         }
@@ -3347,7 +3356,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             hasPrevious ? motionView->previousColorSize : chain.renderSize;
         if (auto pass = AddVisualizeReprojectionPass(
                 graph, cache, opened.visualizeMotion, motionSource, reprojectionInputs,
-                outputs.visualizeReprojectionPixels, chain.renderSize);
+                outputs.visualizeReprojectionPixels, chain.renderSize, ldrFormat);
             !pass) {
             return Result<PostChainOutputs>::Failure(pass.Error());
         }
@@ -3365,8 +3374,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
 
     if (upscale) {
         // 내장 spatial(29.8절 — UE AddDefaultUpscalePass)이 출력 사각형에 쓴다.
-        SpatialUpscaler upscaler(opened.upscaleRequest, opened.upscaleInputSlot,
-                                 settings.upscaleMethod);
+        SpatialUpscaler upscaler(WithColorFormat(opened.upscaleRequest, display.format),
+                                 opened.upscaleInputSlot, settings.upscaleMethod);
         UpscaleInputs upscaleInputs;
         upscaleInputs.color = current;
         upscaleInputs.renderSize = chain.renderSize;
@@ -3520,7 +3529,9 @@ Result<void> AddPostCanvasTextPass(RenderGraph& graph, PipelineCache& cache,
     const uint32 charsSlot = opened.canvasCharsSlot;
     auto added = graph.AddFullscreenPass(
         PostCanvasTextPassName, GraphPassFlags::None, accesses, cache,
-        inputs.displayOutput ? opened.canvasRequest : opened.canvasLdrRequest,
+        WithColorFormat(opened.canvasRequest,
+                        inputs.displayOutput ? DisplayOutputFormat(inputs.displaySettings)
+                                             : IntermediateOutputFormat(inputs.displaySettings)),
         [=](GraphPassContext& pass) noexcept {
             graphics::CommandContext& commands = pass.Commands();
             commands.SetViewport(viewport);

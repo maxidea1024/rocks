@@ -6,11 +6,10 @@
 
 #include "/Engine/Private/Color/ColorSpaces.rsh"
 
-struct Aces2Parameters {
-    float3x3 ap1ToCone;
-    float3x3 coneToLimit;
-    float3x3 limitToOutput;
-    float ap1Limit;
+// 화면 하나의 색 외양 값이다. 변환과 역변환이 같이 쓴다.
+struct Aces2Display {
+    // 표에서 이 화면의 첫 줄이다.
+    int tableRow;
     float inputAchromatic;
     float limitAchromatic;
     // limiting 색역 RGB의 상한이다.
@@ -23,6 +22,22 @@ struct Aces2Parameters {
     float4 hull;
     // 채도, 채도 문턱, 압축, 크기 배율이다.
     float4 chroma;
+};
+
+struct Aces2Parameters {
+    float3x3 ap1ToCone;
+    float3x3 coneToLimit;
+    float3x3 limitToOutput;
+    float ap1Limit;
+    Aces2Display display;
+};
+
+struct Aces2InverseParameters {
+    float3x3 limitToCone;
+    float3x3 coneToAP1;
+    // 톤 곡선을 되돌릴 수 있는 휘도의 상한이다(1 = 100 nit).
+    float toneLimit;
+    Aces2Display display;
 };
 
 static const float AcesResponseExponent = 0.42;
@@ -95,26 +110,26 @@ float3 AcesJmhToCone(float3 jmh, float achromatic, float inverseExponent) {
                                      460.0 * response - 220.0 * a - 6300.0 * b) / 1403.0);
 }
 
-// 색상 hue에서 최대 휘도의 AP1이 닿는 M이다(표의 둘째 줄).
-float AcesReach(Texture2D<float4> tables, float hue) {
+// 색상 hue에서 최대 휘도의 AP1이 닿는 M이다(화면의 둘째 줄).
+float AcesReach(Texture2D<float4> tables, int row, float hue) {
     const int index = int(hue);
-    return lerp(tables.Load(int3(index, 1, 0)).x, tables.Load(int3(index + 1, 1, 0)).x, hue - float(index));
+    return lerp(tables.Load(int3(index, row + 1, 0)).x, tables.Load(int3(index + 1, row + 1, 0)).x, hue - float(index));
 }
 
 // 색역 위쪽 곡면의 gamma다(첫 줄 w, 한 칸 밀려 있다).
-float AcesUpperGamma(Texture2D<float4> tables, float hue) {
+float AcesUpperGamma(Texture2D<float4> tables, int row, float hue) {
     const int index = int(hue);
-    return lerp(tables.Load(int3(index + 1, 0, 0)).w, tables.Load(int3(index + 2, 0, 0)).w, hue - float(index));
+    return lerp(tables.Load(int3(index + 1, row, 0)).w, tables.Load(int3(index + 2, row, 0)).w, hue - float(index));
 }
 
 // 색상 hue의 cusp (J, M)이다.
-float2 AcesCusp(Texture2D<float4> tables, float hue) {
+float2 AcesCusp(Texture2D<float4> tables, int row, float hue) {
     int low = 0;
     int high = AcesLastCusp;
     for (int iteration = 0; iteration < AcesCuspSearchSteps; ++iteration) {
         if (high - low > 1) {
             const int middle = (low + high) >> 1;
-            if (hue > tables.Load(int3(middle, 0, 0)).z) {
+            if (hue > tables.Load(int3(middle, row, 0)).z) {
                 low = middle;
             } else {
                 high = middle;
@@ -122,8 +137,8 @@ float2 AcesCusp(Texture2D<float4> tables, float hue) {
         }
     }
 
-    const float3 before = tables.Load(int3(low, 0, 0)).xyz;
-    const float3 after = tables.Load(int3(low + 1, 0, 0)).xyz;
+    const float3 before = tables.Load(int3(low, row, 0)).xyz;
+    const float3 after = tables.Load(int3(low + 1, row, 0)).xyz;
     return lerp(before.xy, after.xy, (hue - before.z) / max(after.z - before.z, 1.0e-6));
 }
 
@@ -131,6 +146,14 @@ float AcesToneCurve(float luminance, float4 tone) {
     const float positive = max(luminance, 0.0);
     const float f = tone.z * PowPositive(positive / (positive + tone.w), tone.x);
     return f * f / (f + tone.y);
+}
+
+// AcesToneCurve의 역이다. bound는 되돌릴 수 있는 휘도의 상한이다.
+float AcesInverseToneCurve(float luminance, float4 tone, float bound) {
+    const float y = clamp(luminance, 0.0, bound);
+    const float f = 0.5 * (y + sqrt(y * (y + 4.0 * tone.y)));
+    const float ratio = PowPositive(tone.z / max(f, 1.0e-10), 1.0 / tone.x) - 1.0;
+    return f > 0.0 ? tone.w / max(ratio, 1.0e-6) : 0.0;
 }
 
 // 색상마다의 M 크기다.
@@ -153,18 +176,42 @@ float AcesToe(float x, float bound, float strength, float softness) {
     return x > bound ? x : curved;
 }
 
+float AcesInverseToe(float x, float bound, float strength, float softness) {
+    const float k2 = max(softness, 0.001);
+    const float k1 = sqrt(strength * strength + k2 * k2);
+    const float k3 = (bound + k1) / (bound + k2);
+    const float curved = (x * x + k1 * x) / (k3 * (x + k2));
+    return x > bound ? x : curved;
+}
+
 // 톤 곡선을 거친 J와 원래 J로 M을 다시 정한다: 비율을 지키고, 옅은 색은 넓힌 뒤 밝은 색을 누른다.
-float AcesCompressChroma(Texture2D<float4> tables, float3 jmh, float sourceJ, Aces2Parameters aces) {
+float AcesCompressChroma(Texture2D<float4> tables, float3 jmh, float sourceJ, Aces2Display aces) {
     float m = 0.0;
     if (jmh.y > 0.0 && sourceJ > 0.0) {
         const float j = jmh.x / aces.hull.x;
         const float darkness = max(1.0 - j, 0.0);
         const float norm = AcesChromaNorm(jmh.z, aces.chroma.w);
-        const float bound = PowPositive(j, aces.lightness.w) * AcesReach(tables, jmh.z) / norm;
+        const float bound = PowPositive(j, aces.lightness.w) * AcesReach(tables, aces.tableRow, jmh.z) / norm;
         m = jmh.y * PowPositive(jmh.x / sourceJ, aces.lightness.w) / norm;
         m = bound - AcesToe(bound - m, bound - 0.001, darkness * aces.chroma.x, sqrt(j * j + aces.chroma.y));
         m = AcesToe(m, bound, j * aces.chroma.z, darkness);
         m *= norm;
+    }
+
+    return m;
+}
+
+// AcesCompressChroma의 역이다. jmh의 J는 톤 곡선을 거친 것이다.
+float AcesExpandChroma(Texture2D<float4> tables, float3 jmh, float sourceJ, Aces2Display aces) {
+    float m = 0.0;
+    if (jmh.y > 0.0 && jmh.x > 0.0) {
+        const float j = jmh.x / aces.hull.x;
+        const float darkness = max(1.0 - j, 0.0);
+        const float norm = AcesChromaNorm(jmh.z, aces.chroma.w);
+        const float bound = PowPositive(j, aces.lightness.w) * AcesReach(tables, aces.tableRow, jmh.z) / norm;
+        m = AcesInverseToe(jmh.y / norm, bound, j * aces.chroma.z, darkness);
+        m = bound - AcesInverseToe(bound - m, bound - 0.001, darkness * aces.chroma.x, sqrt(j * j + aces.chroma.y));
+        m *= norm * PowPositive(sourceJ / jmh.x, aces.lightness.w);
     }
 
     return m;
@@ -196,44 +243,78 @@ float AcesSmoothMin(float a, float b, float softness) {
     return min(a, b) - h * h * h * softness / 6.0;
 }
 
-// 색역 밖의 색을 초점으로 가는 줄을 따라 안으로 누른다. AP1의 끝이 색역의 경계에 놓인다.
-float3 AcesCompressGamut(Texture2D<float4> tables, float3 jmh, Aces2Parameters aces) {
+// 색 하나를 초점으로 옮기는 줄이다. 무채색 축과 색역 경계를 (axisJ, 0)과 (boundaryJ, boundaryM)에서 지난다.
+struct AcesGamutLine {
+    float axisJ;
+    float boundaryJ;
+    float boundaryM;
+    // AP1이 닿는 M ÷ boundaryM과, 압축을 시작하는 비율과, 압축 곡선의 크기다.
+    float bound;
+    float threshold;
+    float scale;
+};
+
+// gainJ는 초점 이득을 정하는 J다. 변환에서는 색의 J다.
+AcesGamutLine AcesFindGamutLine(Texture2D<float4> tables, float3 jmh, float gainJ, Aces2Display aces) {
     const float limitJ = aces.hull.x;
+    const float2 cusp = AcesCusp(tables, aces.tableRow, jmh.z);
+    const float focusJ = lerp(cusp.x, aces.hull.y, min(1.0, AcesCuspMiddleBlend - cusp.x / limitJ));
+    const float slopeGain = limitJ * aces.hull.z * AcesFocusGain(gainJ, cusp.x, limitJ);
+
+    // 줄이 색역 경계를 뚫는 자리다. cusp의 모서리는 조금 늘여 둥글게 한다.
+    const float cuspM = cusp.y * (1.0 + AcesSmoothM * AcesSmoothCusps);
+    const float axisJ = AcesAxisIntersection(jmh.x, jmh.y, focusJ, limitJ, slopeGain);
+    const float cornerJ = AcesAxisIntersection(cusp.x, cuspM, focusJ, limitJ, slopeGain);
+    const float slope = AcesAxisSlope(axisJ, focusJ, limitJ, slopeGain);
+    const float upperGamma = AcesUpperGamma(tables, aces.tableRow, jmh.z);
+    const float lower = cornerJ * PowPositive(axisJ / cornerJ, 1.0 / aces.hull.w) / (cusp.x / cuspM - slope);
+    const float upper = cuspM * (limitJ - cornerJ) *
+                        PowPositive((limitJ - axisJ) / (limitJ - cornerJ), 1.0 / upperGamma) /
+                        (slope * cuspM + limitJ - cusp.x);
+    AcesGamutLine found;
+    found.axisJ = axisJ;
+    found.boundaryM = max(cuspM * AcesSmoothMin(lower / cuspM, upper / cuspM, AcesSmoothCusps), 1.0e-6);
+    found.boundaryJ = axisJ + slope * found.boundaryM;
+
+    // 같은 줄에서 AP1이 닿는 M이다.
+    const float reachM = AcesReach(tables, aces.tableRow, jmh.z);
+    const float reachGain = limitJ * aces.hull.z * AcesFocusGain(found.boundaryJ, cusp.x, limitJ);
+    const float reachAxisJ = AcesAxisIntersection(found.boundaryJ, found.boundaryM, focusJ, limitJ, reachGain);
+    const float reachSlope = AcesAxisSlope(reachAxisJ, focusJ, limitJ, reachGain);
+    const float reach =
+        limitJ * PowPositive(reachAxisJ / limitJ, aces.lightness.w) * reachM / (limitJ - reachSlope * reachM);
+    found.bound = max(1.0001, reach / found.boundaryM);
+    found.threshold = max(AcesCompressionThreshold, 1.0 / found.bound);
+    found.scale = (found.bound - found.threshold) * (1.0 - found.threshold) / (found.bound - 1.0);
+    return found;
+}
+
+// 색역 밖의 색을 초점으로 가는 줄을 따라 안으로 누른다. AP1의 끝이 색역의 경계에 놓인다.
+float3 AcesCompressGamut(Texture2D<float4> tables, float3 jmh, Aces2Display aces) {
     float3 result = float3(jmh.x, 0.0, jmh.z);
-    if (jmh.y >= AcesMinColorfulness && jmh.x <= limitJ) {
-        const float2 cusp = AcesCusp(tables, jmh.z);
-        const float focusJ = lerp(cusp.x, aces.hull.y, min(1.0, AcesCuspMiddleBlend - cusp.x / limitJ));
-        const float slopeGain = limitJ * aces.hull.z * AcesFocusGain(jmh.x, cusp.x, limitJ);
-
-        // 줄이 색역 경계를 뚫는 자리다. cusp의 모서리는 조금 늘여 둥글게 한다.
-        const float cuspM = cusp.y * (1.0 + AcesSmoothM * AcesSmoothCusps);
-        const float axisJ = AcesAxisIntersection(jmh.x, jmh.y, focusJ, limitJ, slopeGain);
-        const float cornerJ = AcesAxisIntersection(cusp.x, cuspM, focusJ, limitJ, slopeGain);
-        const float slope = AcesAxisSlope(axisJ, focusJ, limitJ, slopeGain);
-        const float lower = cornerJ * PowPositive(axisJ / cornerJ, 1.0 / aces.hull.w) / (cusp.x / cuspM - slope);
-        const float upper = cuspM * (limitJ - cornerJ) *
-                            PowPositive((limitJ - axisJ) / (limitJ - cornerJ), 1.0 / AcesUpperGamma(tables, jmh.z)) /
-                            (slope * cuspM + limitJ - cusp.x);
-        const float boundaryM = max(cuspM * AcesSmoothMin(lower / cuspM, upper / cuspM, AcesSmoothCusps), 1.0e-6);
-        const float boundaryJ = axisJ + slope * boundaryM;
-
-        // 같은 줄에서 AP1이 닿는 M이다.
-        const float reachM = AcesReach(tables, jmh.z);
-        const float reachGain = limitJ * aces.hull.z * AcesFocusGain(boundaryJ, cusp.x, limitJ);
-        const float reachAxisJ = AcesAxisIntersection(boundaryJ, boundaryM, focusJ, limitJ, reachGain);
-        const float reachSlope = AcesAxisSlope(reachAxisJ, focusJ, limitJ, reachGain);
-        const float reach =
-            limitJ * PowPositive(reachAxisJ / limitJ, aces.lightness.w) * reachM / (limitJ - reachSlope * reachM);
-
-        const float bound = max(1.0001, reach / boundaryM);
-        const float threshold = max(AcesCompressionThreshold, 1.0 / bound);
-        const float scale = (bound - threshold) * (1.0 - threshold) / (bound - 1.0);
-        const float ratio = jmh.y / boundaryM;
-        const float excess = max(ratio - threshold, 0.0) / scale;
+    if (jmh.y >= AcesMinColorfulness && jmh.x <= aces.hull.x) {
+        const AcesGamutLine found = AcesFindGamutLine(tables, jmh, jmh.x, aces);
+        const float ratio = jmh.y / found.boundaryM;
+        const float excess = max(ratio - found.threshold, 0.0) / found.scale;
         // AP1이 색역을 넘지 않는 색상은 그대로다.
-        const bool kept = ratio < threshold || bound <= 1.0001;
-        const float compressed = kept ? ratio : threshold + scale * excess / (1.0 + excess);
-        result = float3(lerp(axisJ, boundaryJ, compressed), compressed * boundaryM, jmh.z);
+        const bool kept = ratio < found.threshold || found.bound <= 1.0001;
+        const float compressed = kept ? ratio : found.threshold + found.scale * excess / (1.0 + excess);
+        result = float3(lerp(found.axisJ, found.boundaryJ, compressed), compressed * found.boundaryM, jmh.z);
+    }
+
+    return result;
+}
+
+// AcesCompressGamut의 역이다. gainJ는 누르기 전 색의 J다.
+float3 AcesExpandGamut(Texture2D<float4> tables, float3 jmh, float gainJ, Aces2Display aces) {
+    float3 result = float3(jmh.x, 0.0, jmh.z);
+    if (jmh.y >= AcesMinColorfulness && jmh.x <= aces.hull.x) {
+        const AcesGamutLine found = AcesFindGamutLine(tables, jmh, gainJ, aces);
+        const float ratio = jmh.y / found.boundaryM;
+        const float excess = max(ratio - found.threshold, 0.0) / found.scale;
+        const bool kept = ratio < found.threshold || found.bound <= 1.0001 || excess >= 1.0;
+        const float expanded = kept ? ratio : found.threshold + found.scale * excess / max(1.0 - excess, 1.0e-6);
+        result = float3(lerp(found.axisJ, found.boundaryJ, expanded), expanded * found.boundaryM, jmh.z);
     }
 
     return result;
@@ -242,11 +323,32 @@ float3 AcesCompressGamut(Texture2D<float4> tables, float3 jmh, Aces2Parameters a
 // 장면 색(선형 AP1, 1 = 100 nit — 배율을 곱한 뒤)을 화면 색(출력 색역의 선형 값, nit)으로 옮긴다.
 float3 AcesOutputTransform2(Texture2D<float4> tables, float3 colorAP1, Aces2Parameters aces) {
     const float3 cone = mul(aces.ap1ToCone, clamp(colorAP1, 0.0, aces.ap1Limit));
-    const float3 source = AcesConeToJmh(cone, aces.inputAchromatic, aces.lightness.y);
-    const float luminance = AcesToneCurve(AcesLightnessToLuminance(source.x, aces.lightness), aces.tone);
-    float3 jmh = float3(AcesLuminanceToLightness(luminance, aces.lightness), source.yz);
-    jmh.y = AcesCompressChroma(tables, jmh, source.x, aces);
-    jmh = AcesCompressGamut(tables, jmh, aces);
-    const float3 limited = mul(aces.coneToLimit, AcesJmhToCone(jmh, aces.limitAchromatic, aces.lightness.w));
-    return mul(aces.limitToOutput, clamp(limited, 0.0, aces.peak));
+    const Aces2Display display = aces.display;
+    const float3 source = AcesConeToJmh(cone, display.inputAchromatic, display.lightness.y);
+    const float luminance = AcesToneCurve(AcesLightnessToLuminance(source.x, display.lightness), display.tone);
+    float3 jmh = float3(AcesLuminanceToLightness(luminance, display.lightness), source.yz);
+    jmh.y = AcesCompressChroma(tables, jmh, source.x, display);
+    jmh = AcesCompressGamut(tables, jmh, display);
+    const float3 limited = mul(aces.coneToLimit, AcesJmhToCone(jmh, display.limitAchromatic, display.lightness.w));
+    return mul(aces.limitToOutput, clamp(limited, 0.0, display.peak));
+}
+
+// AcesOutputTransform2의 역이다(UE ACESInvOutputTransform). 화면 색(limiting 색역의 선형 값, 1 = 100 nit)을 장면 색(선형
+// AP1, 1 = 100 nit)으로 되돌린다. 색역 압축은 초점 이득의 문턱 아래에서는 정확하고 위에서는 이득의 J를 한 번 풀어 어림한다.
+float3 AcesInverseOutputTransform2(Texture2D<float4> tables, float3 limited, Aces2InverseParameters aces) {
+    const Aces2Display display = aces.display;
+    const float3 cone = mul(aces.limitToCone, clamp(limited, 0.0, display.peak));
+    const float3 shown = AcesConeToJmh(cone, display.limitAchromatic, display.lightness.y);
+    const float cuspJ = AcesCusp(tables, display.tableRow, shown.z).x;
+    float gainJ = shown.x;
+    if (gainJ > lerp(cuspJ, display.hull.x, AcesFocusGainBlend)) {
+        gainJ = AcesExpandGamut(tables, shown, gainJ, display).x;
+    }
+
+    const float3 toned = AcesExpandGamut(tables, shown, gainJ, display);
+    const float luminance =
+        AcesInverseToneCurve(AcesLightnessToLuminance(toned.x, display.lightness), display.tone, aces.toneLimit);
+    float3 source = float3(AcesLuminanceToLightness(luminance, display.lightness), toned.yz);
+    source.y = AcesExpandChroma(tables, toned, source.x, display);
+    return mul(aces.coneToAP1, AcesJmhToCone(source, display.inputAchromatic, display.lightness.w));
 }

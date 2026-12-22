@@ -8,7 +8,7 @@ namespace {
 
 constexpr ColorChromaticities Gamuts[] = {
     {{0.64, 0.33}, {0.30, 0.60}, {0.15, 0.06}, {WhiteD65[0], WhiteD65[1]}},
-    {{0.680, 0.320}, {0.265, 0.690}, {0.150, 0.060}, {WhiteD65[0], WhiteD65[1]}},
+    DisplayP3Chromaticities,
     {{0.708, 0.292}, {0.170, 0.797}, {0.131, 0.046}, {WhiteD65[0], WhiteD65[1]}},
     {{0.7347, 0.2653}, {0.0, 1.0}, {0.0001, -0.0770}, {WhiteAces[0], WhiteAces[1]}},
     {{0.713, 0.293}, {0.165, 0.830}, {0.128, 0.044}, {WhiteAces[0], WhiteAces[1]}}};

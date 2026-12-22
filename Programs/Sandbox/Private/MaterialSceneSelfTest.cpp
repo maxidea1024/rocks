@@ -5893,6 +5893,9 @@ constexpr int32 EditorPickOutlineByteTolerance = 2;
 constexpr int32 EditorPickOutlineReach = 3;
 constexpr uint32 EditorPickMinimumBorderPixels = 10;
 constexpr uint32 EditorPickDisplayBytes = 4;
+constexpr uint32 EditorPickLinearDisplayBytes = 8;
+// 선형 출력을 부호화한 값과 SDR 표시의 차다: 양자화 dither와 반올림이다.
+constexpr double EditorPickLinearDisplayTolerance = 2.5;
 
 enum class EditorPickSceneMode : uint8 {
     // 선택 둘(1 선택, 5 하위 선택)·반투명 허용.
@@ -5900,7 +5903,9 @@ enum class EditorPickSceneMode : uint8 {
     // 같고 반투명 허용 끔(EditorAllowSelectTranslucent).
     NoTranslucent,
     // 선택 없음(외곽선 pass 없음).
-    NoSelection
+    NoSelection,
+    // Selected를 선형 float 출력(51.8.15절 PP5d1)으로 그린다.
+    LinearDisplay
 };
 
 struct EditorPickSceneReadback {
@@ -5919,7 +5924,7 @@ struct EditorPickSceneReadback {
     bool present = false;
     IntVec2 size;
     render::RenderView view;
-    // 에디터 view 표시(RGBA8 sRGB)다.
+    // 에디터 view 표시(RGBA8 sRGB, LinearDisplay면 RGBA16Float)다.
     Array<uint8> display;
     uint32 outlinePasses = 0;
     // 첫 프레임 view로 고른 점(마스크 판 구멍·불투명 사분면, 반투명 판이 하위 선택 상자를 덮는
@@ -6240,6 +6245,10 @@ RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::Rende
     views[0].post.ambientOcclusionIntensity = 0.0f;
     views[0].editorView = true;
     views[0].editorAllowSelectTranslucent = mode != EditorPickSceneMode::NoTranslucent;
+    if (mode == EditorPickSceneMode::LinearDisplay) {
+        views[0].displayOutput.encoding = render::DisplayEncoding::LinearWithToneCurve;
+    }
+
     views[1] = views[0];
     views[1].id = render::ViewId{SlotHandle{1, 1}};
     views[1].editorView = false;
@@ -6416,7 +6425,9 @@ RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::Rende
                   "scene PK pick results arrive through the render lane readback and decode");
             if (ok) {
                 const usize displayBytes =
-                    static_cast<usize>(out.size.x) * out.size.y * EditorPickDisplayBytes;
+                    static_cast<usize>(out.size.x) * out.size.y *
+                    (mode == EditorPickSceneMode::LinearDisplay ? EditorPickLinearDisplayBytes
+                                                                : EditorPickDisplayBytes);
                 out.present = ReadExported(device, handles, exported, displayBytes, out.display);
                 Check(out.present, "scene PK display reads back");
             }
@@ -6954,10 +6965,45 @@ void CheckEditorPickOutline(const EditorPickSceneReadback& selected,
           "scene PK selected borders hidden behind another object draw the faint pattern");
 }
 
+// 선형 float 출력(51.8.15절 PP5d1)은 외곽선과 편집 요소까지 SDR 표시와 같은 색이다.
+void CheckEditorPickLinearDisplay(const EditorPickSceneReadback& selected,
+                                  const EditorPickSceneReadback& linear) noexcept {
+    if (!selected.present || !linear.present) {
+        Check(false, "scene PK has both displays to compare");
+        return;
+    }
+
+    const usize count = static_cast<usize>(selected.size.x) * selected.size.y;
+    double worst = 0.0;
+    uint32 different = 0;
+    for (usize pixel = 0; pixel < count; ++pixel) {
+        uint16 halves[4];
+        memcpy(halves, linear.display.Data() + pixel * EditorPickLinearDisplayBytes,
+               sizeof(halves));
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            const double value = math::Clamp(
+                static_cast<double>(platform::PlatformMath::HalfToFloat(halves[channel])), 0.0,
+                1.0);
+            const double encoded =
+                value <= 0.0031308 ? value * 12.92
+                                   : 1.055 * platform::PlatformMath::Pow(value, 1.0 / 2.4) - 0.055;
+            const double error = math::Abs(
+                encoded * 255.0 - selected.display[pixel * EditorPickDisplayBytes + channel]);
+            worst = math::Max(worst, error);
+            different += error > EditorPickLinearDisplayTolerance ? 1u : 0u;
+        }
+    }
+
+    printf("    scene PK linear display: worst difference %.2f / 255, %u channels over\n", worst,
+           different);
+    Check(linear.outlinePasses == 1, "scene PK linear display runs the selection outline");
+    Check(different == 0, "scene PK linear display equals the standard display");
+}
+
 void CheckEditorPickScene(const EditorPickSceneReadback& selected,
                           const EditorPickSceneReadback& noTranslucent,
                           const EditorPickSceneReadback& noSelection,
-                          Allocator& allocator) noexcept {
+                          const EditorPickSceneReadback& linear, Allocator& allocator) noexcept {
     CheckEditorPickRun("selected", selected, EditorPickSceneMode::Selected, allocator);
     CheckEditorPickRun("no translucent", noTranslucent, EditorPickSceneMode::NoTranslucent,
                        allocator);
@@ -6969,6 +7015,7 @@ void CheckEditorPickScene(const EditorPickSceneReadback& selected,
 
     Check(same, "scene PK pick results do not depend on the selection");
     CheckEditorPickOutline(selected, noSelection, allocator);
+    CheckEditorPickLinearDisplay(selected, linear);
 }
 
 // 장면 Y(볼륨 안개 — 40.5b·40.5c절 VF2·VF3)다: 긴 상자(엔진 기본 머티리얼, 그림자 드리움)와 투명
@@ -23913,14 +23960,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 PK(편집 picking·선택 외곽선 — 49.6·49.8절 SP-RN2a·b·c): 선택·반투명 허용 끔·
-            // 선택 없음 run.
+            // 선택 없음·선형 출력 run.
             if (meshes && testContent) {
-                EditorPickSceneReadback pickRuns[] = {EditorPickSceneReadback(allocator),
-                                                      EditorPickSceneReadback(allocator),
-                                                      EditorPickSceneReadback(allocator)};
-                const EditorPickSceneMode pickModes[] = {EditorPickSceneMode::Selected,
-                                                         EditorPickSceneMode::NoTranslucent,
-                                                         EditorPickSceneMode::NoSelection};
+                EditorPickSceneReadback pickRuns[] = {
+                    EditorPickSceneReadback(allocator), EditorPickSceneReadback(allocator),
+                    EditorPickSceneReadback(allocator), EditorPickSceneReadback(allocator)};
+                const EditorPickSceneMode pickModes[] = {
+                    EditorPickSceneMode::Selected, EditorPickSceneMode::NoTranslucent,
+                    EditorPickSceneMode::NoSelection, EditorPickSceneMode::LinearDisplay};
                 static_assert(sizeof(pickRuns) / sizeof(pickRuns[0]) ==
                               sizeof(pickModes) / sizeof(pickModes[0]));
                 for (usize index = 0; index < sizeof(pickModes) / sizeof(pickModes[0]); ++index) {
@@ -23930,7 +23977,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                        pickModes[index], removals, pickRuns[index]);
                 }
 
-                CheckEditorPickScene(pickRuns[0], pickRuns[1], pickRuns[2], allocator);
+                CheckEditorPickScene(pickRuns[0], pickRuns[1], pickRuns[2], pickRuns[3], allocator);
             }
 
             // 장면 Y(볼륨 안개 — 40.5b절 VF2): 그림자 밖 열·그림자 속 열·끈 run·투명 판·구름

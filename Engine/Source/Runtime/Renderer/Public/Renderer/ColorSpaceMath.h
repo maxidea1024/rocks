@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <RenderData/ColorGamut.h>
 
 // CPU가 쓰는 색 공간 행렬이다(Docs/Design/Renderer 51.8.3절 PP5a — 셰이더의 같은 값은
 // /Engine/Private/Color/ColorSpaces.rsh). 행렬은 열 벡터 규칙이고 값은 double이다.
@@ -15,28 +16,6 @@ namespace rocks::render {
 struct ColorMatrix {
     double m[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
 };
-
-// 원색 셋과 흰색의 CIE 1931 xy다.
-struct ColorChromaticities {
-    double red[2];
-    double green[2];
-    double blue[2];
-    double white[2];
-
-    bool operator==(const ColorChromaticities&) const noexcept = default;
-};
-
-// 출력 색역이다(값은 UE EDisplayColorGamut).
-enum class ColorGamut : uint8 {
-    Srgb = 0,
-    DisplayP3 = 1,
-    Rec2020 = 2,
-    AcesAP0 = 3,
-    AcesAP1 = 4
-};
-
-inline constexpr double WhiteD65[2] = {0.3127, 0.3290};
-inline constexpr double WhiteAces[2] = {0.32168, 0.33767};
 
 // a × b다(b를 먼저 건다).
 ROCKS_RENDERER_API ColorMatrix MultiplyColor(const ColorMatrix& a, const ColorMatrix& b) noexcept;

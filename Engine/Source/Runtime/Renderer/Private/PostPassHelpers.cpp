@@ -127,6 +127,13 @@ Result<GraphTexture> AddEmptyTexture(RenderGraph& graph, uint32 width, graphics:
     return texture;
 }
 
+GraphicsPipelineRequest WithColorFormat(const GraphicsPipelineRequest& request,
+                                        graphics::PixelFormat format) noexcept {
+    GraphicsPipelineRequest changed = request;
+    changed.state.colorFormats[0] = format;
+    return changed;
+}
+
 SamplerOverride BilinearSampler(graphics::AddressMode address) noexcept {
     graphics::SamplerDesc desc;
     desc.filter = graphics::Filter::Bilinear;

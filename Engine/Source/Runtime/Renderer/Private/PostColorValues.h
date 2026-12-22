@@ -21,16 +21,18 @@ inline constexpr uint32 FadeOverlay = 23;
 inline constexpr uint32 Weights = 24;
 inline constexpr uint32 Options = 25;
 inline constexpr uint32 Heights = 26;
-inline constexpr uint32 ValueCount = 27;
+inline constexpr uint32 Output = 27;
+inline constexpr uint32 OutputMatrix = 28;
+inline constexpr uint32 ValueCount = 31;
 
 inline constexpr uint32 Aces2ApToCone = 0;
 inline constexpr uint32 Aces2ConeToLimit = 3;
 inline constexpr uint32 Aces2LimitToOutput = 6;
-inline constexpr uint32 Aces2Lightness = 9;
-inline constexpr uint32 Aces2Tone = 10;
-inline constexpr uint32 Aces2Hull = 11;
-inline constexpr uint32 Aces2Chroma = 12;
-inline constexpr uint32 Aces2ValueCount = 13;
+inline constexpr uint32 Aces2MainDisplay = 9;
+inline constexpr uint32 Aces2SdrLimitToCone = 14;
+inline constexpr uint32 Aces2SdrConeToAP1 = 17;
+inline constexpr uint32 Aces2SdrDisplay = 20;
+inline constexpr uint32 Aces2ValueCount = 25;
 
 inline constexpr uint32 Aces1Ends = 0;
 inline constexpr uint32 Aces1Middle = 1;
@@ -50,6 +52,7 @@ struct Value {
 // values는 각각 ValueCount·Aces2ValueCount·Aces1ValueCount칸이다.
 void FillCombineValues(const PostSettings& settings, const PostColorInputs& inputs,
                        Span<Value> values) noexcept;
+// 배율은 톤 곡선 앞에서 장면 색에 곱한다.
 void FillAces2Values(const Aces2Constants& constants, float sceneColorMultiplier,
                      Span<Value> values) noexcept;
 // output은 화면에 낼 색역이다.

@@ -2,6 +2,7 @@
 
 #include "PostDepthOfFieldCVars.h"
 #include "PostBloomCVars.h"
+#include "DisplayOutputCVars.h"
 #include "PostColorCVars.h"
 #include "PostLensCVars.h"
 #include "PostMotionBlurCVars.h"
@@ -1888,6 +1889,10 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
     }
 
     if (auto registered = RegisterColorCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterDisplayOutputCVars(context); !registered) {
         return registered;
     }
 

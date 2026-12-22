@@ -33,6 +33,50 @@ void FillMatrix(const ColorMatrix& matrix, Span<Value> values, uint32 first) noe
     }
 }
 
+// 화면 하나의 다섯 칸이다.
+void FillAces2Display(const Aces2Constants& constants, Span<Value> values, uint32 first) noexcept {
+    values[first] = FromDoubles(constants.lightnessAchromatic, constants.lightnessExponent,
+                                constants.luminanceAdaptation, 1.0 / constants.lightnessExponent);
+    values[first + 1] = FromDoubles(constants.tone.contrast, constants.tone.toe,
+                                    constants.tone.scale, constants.tone.offset);
+    values[first + 2] = FromDoubles(constants.limitJ, constants.middleJ, constants.focusDistance,
+                                    constants.lowerHullGamma);
+    values[first + 3] = FromDoubles(constants.saturation, constants.saturationThreshold,
+                                    constants.compression, constants.chromaScale);
+    values[first + 4] = FromDoubles(constants.inputAchromatic, constants.limitAchromatic,
+                                    constants.peak, AcesToneCurveLimit(constants.tone));
+}
+
+float OutputKind(DisplayEncoding encoding) noexcept {
+    switch (encoding) {
+    case DisplayEncoding::Hdr:
+        return 1.0f;
+    case DisplayEncoding::LinearWithToneCurve:
+        return 2.0f;
+    case DisplayEncoding::LinearNoToneCurve:
+        return 3.0f;
+    case DisplayEncoding::Srgb:
+    case DisplayEncoding::Rec709:
+    case DisplayEncoding::Gamma:
+        break;
+    }
+
+    return 0.0f;
+}
+
+// SDR 화면이 신호를 되돌리는 곡선의 번호다(ColorLutValues.rsh ColorLutOptions).
+float SignalCurve(const PostColorSettings& color, const PostColorInputs& inputs) noexcept {
+    if (inputs.output.encoding == DisplayEncoding::Rec709) {
+        return 2.0f;
+    }
+
+    if (inputs.output.encoding == DisplayEncoding::Gamma) {
+        return 3.0f;
+    }
+
+    return UsesRec1886Display(color, inputs.settings) ? 1.0f : 0.0f;
+}
+
 double Log10(double value) noexcept {
     return platform::PlatformMath::Log(value) / platform::PlatformMath::Log(10.0);
 }
@@ -78,10 +122,13 @@ void FillCombineValues(const PostSettings& settings, const PostColorInputs& inpu
     }
 
     values[Weights] = Value{weights[0], weights[1], weights[2], weights[3]};
-    values[Options] =
-        Value{inputs.neutralWeight, UsesRec1886Display(color, inputs.settings) ? 1.0f : 0.0f,
-              static_cast<float>(inputs.settings.innerLutSize), 0.0f};
+    values[Options] = Value{inputs.neutralWeight, SignalCurve(color, inputs),
+                            static_cast<float>(inputs.settings.innerLutSize), 0.0f};
     values[Heights] = Value{heights[0], heights[1], heights[2], heights[3]};
+    values[Output] = Value{OutputKind(inputs.output.encoding),
+                           ReferenceDisplayGamma / inputs.output.displayGamma,
+                           1.0f / inputs.output.encodingGamma, 0.0f};
+    FillMatrix(ColorSpaceConversion(ColorGamut::Srgb, inputs.output.gamut), values, OutputMatrix);
 }
 
 void FillAces2Values(const Aces2Constants& constants, float sceneColorMultiplier,
@@ -89,21 +136,15 @@ void FillAces2Values(const Aces2Constants& constants, float sceneColorMultiplier
     ROCKS_ASSERT(values.Size() == Aces2ValueCount);
     FillMatrix(constants.ap1ToCone, values, Aces2ApToCone);
     values[Aces2ApToCone].w = static_cast<float>(constants.ap1Limit);
-    values[Aces2ApToCone + 1].w = static_cast<float>(constants.inputAchromatic);
-    values[Aces2ApToCone + 2].w = sceneColorMultiplier;
+    values[Aces2ApToCone + 1].w = sceneColorMultiplier;
     FillMatrix(constants.coneToLimit, values, Aces2ConeToLimit);
-    values[Aces2ConeToLimit].w = static_cast<float>(constants.limitAchromatic);
-    values[Aces2ConeToLimit + 1].w = static_cast<float>(constants.peak);
     FillMatrix(constants.limitToOutput, values, Aces2LimitToOutput);
-    values[Aces2Lightness] =
-        FromDoubles(constants.lightnessAchromatic, constants.lightnessExponent,
-                    constants.luminanceAdaptation, 1.0 / constants.lightnessExponent);
-    values[Aces2Tone] = FromDoubles(constants.tone.contrast, constants.tone.toe,
-                                    constants.tone.scale, constants.tone.offset);
-    values[Aces2Hull] = FromDoubles(constants.limitJ, constants.middleJ, constants.focusDistance,
-                                    constants.lowerHullGamma);
-    values[Aces2Chroma] = FromDoubles(constants.saturation, constants.saturationThreshold,
-                                      constants.compression, constants.chromaScale);
+    FillAces2Display(constants, values, Aces2MainDisplay);
+    // SDR로 톤 매핑한 색은 100 nit sRGB 화면의 값이다.
+    const Aces2Constants sdr = MakeAces2Constants(AcesDisplay{});
+    FillMatrix(InverseColor(sdr.coneToLimit), values, Aces2SdrLimitToCone);
+    FillMatrix(InverseColor(sdr.ap1ToCone), values, Aces2SdrConeToAP1);
+    FillAces2Display(sdr, values, Aces2SdrDisplay);
 }
 
 void FillAces1Values(const Aces1ToneCurve& curve, ColorGamut output, float sceneColorMultiplier,

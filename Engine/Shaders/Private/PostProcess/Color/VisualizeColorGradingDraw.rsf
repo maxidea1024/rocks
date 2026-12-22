@@ -177,6 +177,11 @@ void VisualizeColorGradingDrawCompute(uint3 threadId : SV_DispatchThreadID) {
                          ruled ? ColorScopeLineAlpha : 0.0);
         }
 
-        scopeDrawTarget[threadId.xy] = float4(saturate(color), covered ? 1.0 : scene.a);
+        // 그림이 없는 픽셀은 1보다 밝은 색도 그대로 둔다.
+        if (covered) {
+            color = saturate(color);
+        }
+
+        scopeDrawTarget[threadId.xy] = float4(color, covered ? 1.0 : scene.a);
     }
 }

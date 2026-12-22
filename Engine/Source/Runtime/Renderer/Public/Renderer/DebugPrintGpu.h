@@ -12,6 +12,7 @@
 #include <RenderBase/ShaderSet.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/DebugPrint.h>
+#include <Renderer/DisplayOutput.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
 // 셰이더 print pass다(Docs/Design/Renderer 52.12절 TLV7b1 — UE ShaderPrint::BeginView·DrawView).
@@ -62,10 +63,10 @@ struct DebugPrintBuffers {
 };
 
 struct DebugPrintDrawInputs {
-    // 표시 대상이다(스왑체인이 null이면 outputTexture — RendererDisplayFormat). 내용을 유지하고
-    // 덧그린다.
+    // 표시 대상이다(스왑체인이 null이면 outputTexture). 내용을 유지하고 덧그린다.
     graphics::SwapChainHandle swapChain;
     GraphTexture outputTexture;
+    graphics::PixelFormat outputFormat = RendererDisplayFormat;
     IntVec2 outputRectMin;
     IntVec2 outputSize;
     // 장면 깊이(1표본, reversed Z)와 그 view 사각형, 그 깊이를 그린 jitter(픽셀 — TAA가 아니면

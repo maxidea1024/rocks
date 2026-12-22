@@ -124,6 +124,8 @@ struct RenderView {
     // film* 값에 이미 적용했다(ResolveColorSettings).
     ViewColorSettings colorSettings;
     ViewFade fade;
+    // 화면 값의 종류(ViewDesc 값 그대로 — 51.8.15절 PP5d1)다.
+    ViewDisplayOutput displayOutput;
     // 색 보정 가시화(ViewDesc::visualizeColorGrading — 51.8.7절 PP5b)다. 그리는가는
     // ColorGradingVisualized(Renderer/PostVisualizeColorGrading.h)다.
     bool visualizeColorGrading = false;

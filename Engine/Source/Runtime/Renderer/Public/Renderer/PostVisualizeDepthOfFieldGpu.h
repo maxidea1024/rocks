@@ -6,6 +6,7 @@
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/DisplayOutput.h>
 #include <Renderer/PostVisualizeDepthOfField.h>
 
 // DOF 가시화 색 PS(Docs/Design/Renderer 51.5.11절 PP2f)의 열기와 pass다. 사슬이 tone map 뒤에
@@ -24,7 +25,7 @@ Result<void> OpenVisualizeDepthOfField(ShaderSet& shaders,
 
 struct VisualizeDepthOfFieldPassInputs {
     const DepthOfFieldVisualization* visualization = nullptr;
-    // tone map 뒤 LDR(PostLdrFormat, 원점 사각형 size)이다.
+    // tone map 뒤 LDR(format, 원점 사각형 size)이다.
     GraphTexture color;
     // 1표본 장면 깊이(device Z)와 그 안의 view 사각형이다. 크기가 size와 달라도 된다.
     GraphTexture depth;
@@ -32,6 +33,7 @@ struct VisualizeDepthOfFieldPassInputs {
     IntVec2 depthSize;
     // color와 같은 형식·크기인 출력이다. 전체를 덮는다.
     GraphTexture output;
+    graphics::PixelFormat format = PostLdrFormat;
     IntVec2 size;
 };
 

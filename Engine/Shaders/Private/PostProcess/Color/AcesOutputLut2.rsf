@@ -1,11 +1,38 @@
 // ACES 2.0 출력 변환을 3D LUT로 만드는 CS다(엔진 셰이더 타입 AcesOutputLut2Compute — Docs/Design/Renderer 51.8.4절
 // PP5a). 칸은 장면 색(선형 AP1, 1 = 100 nit)의 PQ 신호이고 값은 SDR 화면이면 sRGB 신호, HDR 화면이면 PQ 신호다.
+// acesLutOptions.z가 1이면 칸은 SDR로 톤 매핑한 색(선형 sRGB, 1 = 100 nit)의 PQ 신호 ÷ PQ(100 nit)이다. 100 nit 화면의
+// 역변환으로 장면 색을 얻어 HDR 화면으로 옮긴다(51.8.15절 PP5d1).
 // root 상수는 AcesOutputLutRoot(C++ AcesOutputLutConstants)다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/AcesOutputLutConstants.rsh"
 #include "/Engine/Generated/RendererShaders/AcesOutputLutParameters.rsh"
 #include "/Engine/Private/Color/AcesOutputTransform2.rsh"
 #include "/Engine/Private/PostProcess/Color/AcesOutputLutCommon.rsh"
+
+// 상수 텍스처의 lightness 칸부터 네 칸이 화면 하나의 값이다.
+Aces2Display LoadAces2Display(int lightness, int tableRow) {
+    Aces2Display display;
+    display.tableRow = tableRow;
+    display.inputAchromatic = AcesLutValue(lightness + 4).x;
+    display.limitAchromatic = AcesLutValue(lightness + 4).y;
+    display.peak = AcesLutValue(lightness + 4).z;
+    display.lightness = AcesLutValue(lightness);
+    display.tone = AcesLutValue(lightness + 1);
+    display.hull = AcesLutValue(lightness + 2);
+    display.chroma = AcesLutValue(lightness + 3);
+    return display;
+}
+
+// 칸의 색(SDR로 톤 매핑한 선형 sRGB)을 장면 색(선형 AP1)으로 되돌린다.
+float3 AcesLutSdrToScene(uint3 texel) {
+    const float3 signal = LutTexelToNeutralColor(texel, float(AcesOutputLutRoot.acesLutOptions.x));
+    Aces2InverseParameters inverse;
+    inverse.limitToCone = AcesLutMatrix(Aces2SdrLimitToCone);
+    inverse.coneToAP1 = AcesLutMatrix(Aces2SdrConeToAP1);
+    inverse.toneLimit = AcesLutValue(Aces2SdrDisplay + 4).w;
+    inverse.display = LoadAces2Display(Aces2SdrDisplay, 2);
+    return AcesInverseOutputTransform2(acesLutTables, PqToLinear(signal * AcesPqReference) / 100.0, inverse);
+}
 
 [numthreads(4, 4, 4)]
 void AcesOutputLut2Compute(uint3 id : SV_DispatchThreadID) {
@@ -16,14 +43,15 @@ void AcesOutputLut2Compute(uint3 id : SV_DispatchThreadID) {
         aces.coneToLimit = AcesLutMatrix(Aces2ConeToLimit);
         aces.limitToOutput = AcesLutMatrix(Aces2LimitToOutput);
         aces.ap1Limit = AcesLutValue(Aces2ApToCone).w;
-        aces.inputAchromatic = AcesLutValue(Aces2ApToCone + 1).w;
-        aces.limitAchromatic = AcesLutValue(Aces2ConeToLimit).w;
-        aces.peak = AcesLutValue(Aces2ConeToLimit + 1).w;
-        aces.lightness = AcesLutValue(Aces2Lightness);
-        aces.tone = AcesLutValue(Aces2Tone);
-        aces.hull = AcesLutValue(Aces2Hull);
-        aces.chroma = AcesLutValue(Aces2Chroma);
-        const float3 scene = AcesLutInput(id) * AcesLutValue(Aces2ApToCone + 2).w;
+        aces.display = LoadAces2Display(Aces2MainDisplay, 0);
+        float3 scene = float3(0.0, 0.0, 0.0);
+        if (AcesOutputLutRoot.acesLutOptions.z != 0) {
+            scene = AcesLutSdrToScene(id);
+        } else {
+            scene = AcesLutInput(id);
+        }
+
+        scene *= AcesLutValue(Aces2ApToCone + 1).w;
         acesLutTarget[id] = float4(AcesLutSignal(AcesOutputTransform2(acesLutTables, scene, aces)), 1.0);
     }
 }

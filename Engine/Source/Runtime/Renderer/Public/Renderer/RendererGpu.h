@@ -413,7 +413,7 @@ struct RendererSceneOutput {
     GraphTexture translucencyAfterMotionBlurColor{};
     GraphTexture sceneColorBeforeAfterMotionBlur{};
     // 후처리 사슬 결과(29장 RS6a — 장면 색이 없는 view는 비어 있다): 표시 대상에 썼는가(displayed),
-    // 표시 대상이 없을 때의 표시 색(RendererDisplayFormat, view bufferSize — 사각형 밖은 clear),
+    // 표시 대상이 없을 때의 표시 색(DisplayOutputFormat, view bufferSize — 사각형 밖은 clear),
     // 시험·진단용 histogram(행 수)·노출(1×1)·LUT다.
     bool displayed = false;
     GraphTexture displayColor{};
@@ -440,8 +440,8 @@ struct RendererSceneOutput {
 };
 
 // 호스트 표시 대상이다(29.2절 RS6a). 장면 색이 있는 view마다 후처리 사슬의 마지막 pass가 이
-// 스왑체인의 view 사각형에 쓴다(형식 RendererDisplayFormat). 이번 그래프에서 처음 쓰는 view가 clear
-// 색으로 지우고 written을 세운다(뒤 view·호스트 UI는 Load).
+// 스왑체인의 view 사각형에 쓴다(형식 DisplayOutputFormat(view의 displayOutput)). 이번 그래프에서
+// 처음 쓰는 view가 clear 색으로 지우고 written을 세운다(뒤 view·호스트 UI는 Load).
 struct RendererDisplayTarget {
     graphics::SwapChainHandle swapChain;
     graphics::PixelFormat format = RendererDisplayFormat;

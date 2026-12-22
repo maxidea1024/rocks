@@ -45,9 +45,6 @@
 //   graph.ExportTexture(outputs.Value().exposure);   // 다음 프레임 이력
 namespace rocks::render {
 
-// 표시 색 형식이다(29.2절 — 선형 값을 쓰고 sRGB 부호화는 대상 view가 한다).
-inline constexpr graphics::PixelFormat RendererDisplayFormat =
-    graphics::PixelFormat::RGBA8UnormSrgb;
 // 노출 텍스처(1×1 — (노출 배율, 목표 배율, 평균 휘도, 보정)), histogram(폭 bucket 수, 행 group),
 // 형식이다(29.3·29.4절).
 inline constexpr graphics::PixelFormat PostExposureFormat = graphics::PixelFormat::RGBA32Float;
@@ -63,8 +60,6 @@ inline constexpr graphics::PixelFormat ExposureCurveLutFormat = graphics::PixelF
 // 지역 노출 bilateral grid 형식이다(51.4.3절 PP1c1 — UE PF_G32R32F는 GLES image 형식이 아니라서
 // RGBA32Float, zw는 쓰지 않는다).
 inline constexpr graphics::PixelFormat LocalExposureGridFormat = graphics::PixelFormat::RGBA32Float;
-// tone map·FXAA 중간 형식이다(29.8절 — 장치 부호화 값, UE SDR tone map 출력 PF_B8G8R8A8).
-inline constexpr graphics::PixelFormat PostLdrFormat = graphics::PixelFormat::RGBA8Unorm;
 // mini font·canvas 글자 표 형식이다(51.4.5절 PP1e1 — 업로드만 한다): mini font(UE r 채널 텍스처),
 // 줄 표(위치·색 — 정수 위치가 float로 정확), 문자 표(ASCII ÷ 255)다.
 inline constexpr graphics::PixelFormat MiniFontFormat = graphics::PixelFormat::R8Unorm;
@@ -134,25 +129,20 @@ struct PostChainShaders {
     // slot(51.7.3절 PP4a)이다.
     uint32 tonemapLensTextureSlots[PostLensTextureCount] = {};
     uint32 tonemapLensSlot = 0;
+    // 아래 요청들의 색 대상 형식은 그릴 때 대상의 형식으로 바꾼다.
     GraphicsPipelineRequest tonemapRequest;
-    // 같은 셰이더의 LDR 중간(PostLdrFormat) 출력이다.
-    GraphicsPipelineRequest tonemapLdrRequest;
     GraphicsPipelineRequest fxaaRequest;
-    GraphicsPipelineRequest fxaaLdrRequest;
     GraphicsPipelineRequest upscaleRequest;
-    // canvas 글자 PS(51.4.5절 PP1e1)의 표시·LDR 출력과 읽기 slot(입력 LDR·mini font·줄 표·문자
-    // 표)이다.
+    // canvas 글자 PS(51.4.5절 PP1e1)와 읽기 slot(입력 LDR·mini font·줄 표·문자 표)이다.
     GraphicsPipelineRequest canvasRequest;
-    GraphicsPipelineRequest canvasLdrRequest;
     uint32 canvasInputSlot = 0;
     uint32 canvasFontSlot = 0;
     uint32 canvasLinesSlot = 0;
     uint32 canvasCharsSlot = 0;
-    // 지역 노출 가시화 PS(51.4.5절 PP1e2)의 표시·LDR 출력과 읽기 slot(HDR 장면 색·LDR·노출·grid·
+    // 지역 노출 가시화 PS(51.4.5절 PP1e2)와 읽기 slot(HDR 장면 색·LDR·노출·grid·
     // blurred·fusion 결과·노출 셋·가중)·상수 블록 LocalExposure slot, 칸 섞기 PS(LDR — UE CW_RGB
     // SourceAlpha·InverseSourceAlpha)와 칸 텍스처 slot이다.
     GraphicsPipelineRequest visualizeRequest;
-    GraphicsPipelineRequest visualizeLdrRequest;
     uint32 visualizeHdrSlot = 0;
     uint32 visualizeLdrSlot = 0;
     uint32 visualizeExposureSlot = 0;
@@ -331,9 +321,9 @@ struct PostChainInputs {
     // eyeAdaptation.illuminance가 켜진 histogram 노출 view의 histogram이 이것을 센다. null이면 전체
     // 해상도 장면 색(TAA 앞)을 센다(UE UsePrecalculatedIlluminance 0).
     GraphTexture exposureIlluminance{};
-    // 출력: 스왑체인이 null이 아니면 그 스왑체인, 아니면 outputTexture(RendererDisplayFormat 렌더
-    // 타깃)다. 출력 사각형 왼쪽 위는 outputRectMin, 크기는 outputSize((0, 0)이면 renderSize —
-    // 다르면 spatial upscale, 29.8절)다.
+    // 출력: 스왑체인이 null이 아니면 그 스왑체인, 아니면 outputTexture(형식
+    // DisplayOutputFormat(color->output), 렌더 타깃)다. 출력 사각형 왼쪽 위는 outputRectMin, 크기는
+    // outputSize((0, 0)이면 renderSize — 다르면 spatial upscale, 29.8절)다.
     graphics::SwapChainHandle swapChain{};
     GraphTexture outputTexture{};
     IntVec2 outputRectMin;
@@ -553,8 +543,8 @@ AddPostChainPasses(RenderGraph& graph, PipelineCache& cache, const PostChainShad
 // 그 그래프의 canvas pass들이 같이 쓴다. 실패: 그래프 오류.
 ROCKS_RENDERER_API Result<GraphTexture> AddMiniFontTexture(RenderGraph& graph) noexcept;
 
-// canvas 글자 pass 입력이다(51.4.5절 PP1e1). 입력은 PostLdrFormat 원점 사각형(장치 부호화 값),
-// 출력은 displayOutput이면 RendererDisplayFormat(선형으로 되돌려 쓴다) 아니면 PostLdrFormat이다.
+// canvas 글자 pass 입력이다(51.4.5절 PP1e1). 입력은 원점 사각형(부호화 값)이다. displayOutput이면
+// 출력에 선형으로 되돌려 쓴다. 출력 형식은 output의 표시 대상 또는 중간 형식이다.
 // swapChain이 null이 아니면 output 대신 그 스왑체인에 쓴다(51.4.5절 PP1e2 — 사슬 표시 대상).
 struct PostCanvasPassInputs {
     GraphTexture input{};
@@ -563,6 +553,7 @@ struct PostCanvasPassInputs {
     graphics::SwapChainHandle swapChain{};
     IntVec2 outputMin;
     bool displayOutput = false;
+    ViewDisplayOutput displaySettings;
     // 출력 load다: 출력 사각형을 다 덮으면 DontCare(기본), 여백을 지우려면 Clear, 앞 pass가 그린
     // 출력에 이어 그리면 Load(그래프의 생산 전 읽기 검사를 받는다).
     GraphLoadAction load = GraphLoadAction::DontCare;

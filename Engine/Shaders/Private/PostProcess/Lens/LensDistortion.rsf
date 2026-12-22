@@ -18,7 +18,7 @@ float4 LensLoadEncoded(int2 texel) {
     const int4 rect = LensDistortionRoot.distortionRect;
     const int2 inside = clamp(texel, int2(0, 0), rect.zw - 1) + rect.xy;
     const float4 color = lensDistortionColor.Load(int3(inside, 0));
-    return float4(LinearToSrgb(saturate(color.rgb)), color.a);
+    return float4(LinearToSrgbExtended(color.rgb), color.a);
 }
 
 float4 LensSampleEncoded(float2 uv) {
@@ -52,7 +52,8 @@ float4 LensDistortionPixel(float4 position : SV_Position, float2 screenUv : TEXC
         color += LensSampleEncoded(taps.bottom) * taps.bottomWeight;
     }
 
-    color = saturate(color);
+    color.a = saturate(color.a);
     const float inside = LensInsideScreen(uv);
-    return float4(SrgbToLinear(color.rgb) * inside, lerp(LensDistortionRoot.distortionBorder.x, color.a, inside));
+    const float alpha = lerp(LensDistortionRoot.distortionBorder.x, color.a, inside);
+    return float4(SrgbToLinearExtended(color.rgb) * inside, alpha);
 }

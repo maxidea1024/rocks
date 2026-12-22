@@ -823,6 +823,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.id = render::ViewId{SlotHandle{0, 1}};
     // 톤 매핑 LUT 설정과 카메라 fade(Docs/Design/Renderer 51.8.2절 PP5a)다.
     render::FillViewColorSettings(out.colorSettings);
+    render::FillViewDisplayOutput(out.displayOutput, nullptr);
     out.fade = host.sceneFade_;
     out.cameraLocation = host.sceneCamera_.location;
     out.cameraRotation = host.sceneCamera_.rotation;

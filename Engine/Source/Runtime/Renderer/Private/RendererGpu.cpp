@@ -14046,6 +14046,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             // 출력 사각형을 표시 대상과 같은 좌표에 두는 표시 색 텍스처다.
+            const graphics::PixelFormat displayFormat =
+                DisplayOutputFormat(view.view.displayOutput);
             const auto createDisplayTexture = [&](const char* name) noexcept {
                 const uint32 right =
                     static_cast<uint32>(view.view.outputRectMin.x + view.view.outputSize.x);
@@ -14054,7 +14056,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 graphics::TextureDesc displayDesc;
                 displayDesc.width = math::Max(depthDesc.width, right);
                 displayDesc.height = math::Max(depthDesc.height, bottom);
-                displayDesc.format = RendererDisplayFormat;
+                displayDesc.format = displayFormat;
                 displayDesc.usage = graphics::TextureUsage::RenderTarget;
                 return graph.CreateTexture(displayDesc, name);
             };
@@ -14105,7 +14107,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                   view.view.outputClear.b, view.view.outputClear.a};
                 output.displayColor = targetTexture;
             } else if (display != nullptr && !display->swapChain.IsNull()) {
-                if (display->format != RendererDisplayFormat) {
+                if (display->format != displayFormat) {
                     Log::Error(LogRenderer,
                                "Renderer display target format {Format} is not the "
                                "post chain output format; the view is not displayed",
@@ -14140,6 +14142,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 distortionInputs.sceneColor = straight.Value();
                 distortionInputs.swapChain = post.swapChain;
                 distortionInputs.outputTexture = post.outputTexture;
+                distortionInputs.outputFormat = displayFormat;
                 distortionInputs.clearOutput = post.clearOutput;
                 distortionInputs.clear = post.clear;
                 post.swapChain = graphics::SwapChainHandle{};
@@ -14163,6 +14166,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (outline) {
                 outlineInputs.swapChain = post.swapChain;
                 outlineInputs.outputTexture = post.outputTexture;
+                outlineInputs.outputFormat = displayFormat;
                 outlineInputs.clearOutput = post.clearOutput;
                 outlineInputs.clear = post.clear;
                 auto outlineColor = createDisplayTexture("SelectionOutlineSceneColor");
@@ -14229,6 +14233,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 compositeInputs.sceneDepth = output.depth;
                 compositeInputs.swapChain = post.swapChain;
                 compositeInputs.outputTexture = post.outputTexture;
+                compositeInputs.outputFormat = displayFormat;
                 compositeInputs.outputRectMin = view.view.outputRectMin;
                 compositeInputs.outputSize =
                     view.view.outputSize.x > 0 && view.view.outputSize.y > 0 ? view.view.outputSize
@@ -14300,6 +14305,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 DebugPrintDrawInputs printInputs;
                 printInputs.swapChain = post.swapChain;
                 printInputs.outputTexture = post.outputTexture;
+                printInputs.outputFormat = displayFormat;
                 printInputs.outputRectMin = view.view.outputRectMin;
                 printInputs.outputSize = EditorPickOutputSize(view.view);
                 printInputs.sceneDepth = output.depth;

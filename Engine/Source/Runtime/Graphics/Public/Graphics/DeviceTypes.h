@@ -145,6 +145,21 @@ struct SwapChainDesc {
     bool vsync = true;
 };
 
+// 스왑체인의 창이 놓인 화면이다(Renderer 51.8.16절 PP5d2). 화면이 알리지 않은 값은 기본값이다.
+struct SwapChainDisplay {
+    // 화면이 지금 HDR로 켜져 있는가다.
+    bool hdr = false;
+    // 가장 어두운 휘도, 작은 영역과 화면 전체의 가장 밝은 휘도(nit)다.
+    float minNits = 0.0f;
+    float maxNits = 1000.0f;
+    float maxFullFrameNits = 600.0f;
+    // 원색과 흰색의 CIE 1931 xy다. 기본값은 P3-D65다.
+    float red[2] = {0.680f, 0.320f};
+    float green[2] = {0.265f, 0.690f};
+    float blue[2] = {0.150f, 0.060f};
+    float white[2] = {0.3127f, 0.3290f};
+};
+
 // 버퍼 용도다(RenderBase 4.4절 GX2, UE EBufferUsageFlags 대응). 여러 비트를 OR로 묶는다. 정점
 // 버퍼는 SetVertexBuffers, index 버퍼는 SetIndexBuffer로 묶고, 셰이더 읽기·쓰기는 버퍼 view
 // (CreateBufferView)로 묶는다. 조합 규칙은 ValidateBufferDesc다.

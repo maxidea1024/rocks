@@ -11,6 +11,7 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderData/PostSettings.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/DisplayOutput.h>
 #include <Renderer/FullscreenPixelShader.h>
 #include <Renderer/LensDistortion.h>
 #include <Renderer/PostShaderPass.h>
@@ -59,13 +60,14 @@ AddLensDistortionLutPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& sh
                          const LensDistortionPlan& plan) noexcept;
 
 struct LensDistortionInputs {
-    // 다 그린 화면(RendererDisplayFormat)이다. 출력 사각형이 표시 대상과 같은 좌표에 있다.
+    // 다 그린 화면(outputFormat)이다. 출력 사각형이 표시 대상과 같은 좌표에 있다.
     GraphTexture sceneColor;
     GraphTexture lut;
     IntVec2 lutSize;
     // 표시 대상(스왑체인 또는 텍스처 하나)과 지우는가·지울 색이다.
     graphics::SwapChainHandle swapChain;
     GraphTexture outputTexture;
+    graphics::PixelFormat outputFormat = RendererDisplayFormat;
     bool clearOutput = false;
     graphics::ClearColor clear;
     IntVec2 outputRectMin;

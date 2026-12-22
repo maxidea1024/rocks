@@ -507,6 +507,12 @@ double EvaluateAcesToneCurve(const AcesToneCurve& curve, double luminance) noexc
     return f * f / (f + curve.toe);
 }
 
+double AcesToneCurveLimit(const AcesToneCurve& curve) noexcept {
+    // 장면 값이 끝없이 커질 때의 출력이다. 그 값 자체는 되돌릴 수 없어 조금 줄인다.
+    constexpr double Inside = 0.9999;
+    return Inside * curve.scale * curve.scale / (curve.scale + curve.toe);
+}
+
 Aces2Constants MakeAces2Constants(const AcesDisplay& display) noexcept {
     constexpr double ChromaCompress = 2.4;
     constexpr double ChromaCompressFactor = 3.3;

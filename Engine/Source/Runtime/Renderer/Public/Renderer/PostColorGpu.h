@@ -7,8 +7,10 @@
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderData/ViewColorSettings.h>
+#include <RenderData/ViewDisplayOutput.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/AcesTransform.h>
+#include <Renderer/DisplayOutput.h>
 #include <Renderer/PostColor.h>
 #include <Renderer/PostShaderPass.h>
 
@@ -27,7 +29,7 @@ namespace rocks::render {
 
 struct PostSettings;
 
-// LUT 형식이다. 값은 선형 표시 색이다.
+// LUT 형식이다. 값은 SDR 출력이면 선형 표시 색, 다른 출력이면 PQ 신호다(51.8.15절 PP5d1).
 inline constexpr graphics::PixelFormat ColorLutFormat = graphics::PixelFormat::RGBA16Float;
 
 // 열린 LUT 셰이더와 그 셰이더 집합이다.
@@ -53,11 +55,13 @@ struct PostColorLutTexture {
 struct PostColorInputs {
     ViewColorSettings settings;
     ViewFade fade;
+    ViewDisplayOutput output;
     // 그릴 텍스처와 원래 색의 가중이다(SelectGradingLuts). 합은 1이다.
     PostColorLutTexture luts[GradingLutSelection::MaxLuts];
     uint32 lutCount = 0;
     float neutralWeight = 1.0f;
-    // ACES 2.0이 읽는 표다. 화면이 바뀌면 pass를 넣을 때 다시 만든다. ACES 2.0이면 있어야 한다.
+    // ACES 2.0이 읽는 표다. 화면이 바뀌면 pass를 넣을 때 다시 만든다. ACES 2.0이나
+    // HDR 출력이면 있어야 한다.
     AcesTransformTables* acesTables = nullptr;
 };
 
@@ -66,7 +70,7 @@ struct PostColorOutputs {
     GraphTexture lut;
     uint32 size = 0;
     bool pqShaper = false;
-    // ACES 출력 변환 LUT다. ACES가 아니면 null이다.
+    // ACES 출력 변환 LUT다. ACES도 HDR 출력도 아니면 null이다.
     GraphTexture acesLut;
 };
 

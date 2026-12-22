@@ -25,6 +25,7 @@ Result<void> RendererGpu::PrepareColor(graphics::Device& device, const RenderHan
                                        PostChainInputs& post) noexcept {
     inputs.settings = view.view.colorSettings;
     inputs.fade = view.view.fade;
+    inputs.output = view.view.displayOutput;
     inputs.acesTables = &acesTables_;
     post.color = &inputs;
     const PostColorSettings& color = view.view.post.color;
