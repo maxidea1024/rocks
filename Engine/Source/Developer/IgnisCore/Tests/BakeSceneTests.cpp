@@ -96,6 +96,8 @@ void AddSurfaces(BakeScene& scene) noexcept {
     masked.blendMode = BakeBlendMode::Masked;
     masked.twoSided = true;
     masked.opacityClip = 0.25f;
+    masked.diffuseBoost = 0.5f;
+    masked.emissiveBoost = 3.0f;
     FillChannels(masked.channels, BakeChannelsOf(BakeBlendMode::Masked, false), MaterialSize,
                  MaterialSize * MaterialSize, 0.5f);
     BakeMaterialSurface& translucent =
@@ -423,6 +425,8 @@ TEST(BakeScene_RoundTripIsExactAndDeterministic) {
             CHECK(actual.twoSided == expected.twoSided);
             CHECK(actual.castShadowAsMasked == expected.castShadowAsMasked);
             CHECK(actual.opacityClip == expected.opacityClip);
+            CHECK(actual.diffuseBoost == expected.diffuseBoost);
+            CHECK(actual.emissiveBoost == expected.emissiveBoost);
             CHECK(SameChannels(actual.channels, expected.channels));
         }
 
@@ -511,6 +515,10 @@ TEST(BakeScene_RevisionFollowsContentOnly) {
         [](BakeScene& value) noexcept { value.materialCombos[0].variantHash.bytes[9] = 1; }));
     CHECK(changed([](BakeScene& value) noexcept { value.materialSurfaces[0].twoSided = false; }));
     CHECK(changed([](BakeScene& value) noexcept { value.materialSurfaces[1].opacityClip = 0.5f; }));
+    CHECK(
+        changed([](BakeScene& value) noexcept { value.materialSurfaces[1].diffuseBoost = 0.5f; }));
+    CHECK(
+        changed([](BakeScene& value) noexcept { value.materialSurfaces[1].emissiveBoost = 0.5f; }));
     CHECK(changed([](BakeScene& value) noexcept {
         value.materialSurfaces[0].channels.normal.values[4] = 0;
     }));
@@ -713,14 +721,16 @@ TEST(BakeScene_InvalidSurfaceChunkIsCorruptData) {
         raw.Chunk(static_cast<uint32>(BakeSceneChunk::MaterialSurfaces) - 1);
 
     // 첫 조합: schema 4 · 개수 8 · blendMode @12 · twoSided @13 · castShadowAsMasked @14 · clip @15
-    // · albedo size @19 · components @23 · 개수 @24 · 값 @32.
+    // · diffuseBoost @19 · emissiveBoost @23 · albedo size @27 · components @31 · 개수 @32 · 값
+    // @40.
     constexpr usize BlendModeAt = 12;
-    constexpr usize AlbedoAt = 19;
-    constexpr usize AlbedoValuesAt = 32;
+    constexpr usize AlbedoAt = 27;
+    constexpr usize AlbedoValuesAt = 40;
     constexpr usize ImageHeader = 4 + 1 + 8;
+    constexpr usize SurfaceHeader = 3 + 3 * 4;
     // 16² 격자의 albedo·opacity·emissive·normal(성분 3·1·3·3)과 없는 transmission이다.
-    constexpr usize FirstSurface = 7 + 5 * ImageHeader + 256 * (3 + 1 + 3 + 3) * 2;
-    constexpr usize SecondSurface = 7 + 5 * ImageHeader;
+    constexpr usize FirstSurface = SurfaceHeader + 5 * ImageHeader + 256 * (3 + 1 + 3 + 3) * 2;
+    constexpr usize SecondSurface = SurfaceHeader + 5 * ImageHeader;
     constexpr usize InstancesAt = BlendModeAt + FirstSurface + SecondSurface;
     REQUIRE(chunk.Size() > InstancesAt + 8);
     CHECK(chunk[0] == BakeSceneMaterialSurfacesSchemaVersion);
@@ -931,9 +941,29 @@ TEST(BakeScene_WriteRejectsInvalidSurfaces) {
         FillChannels(value.instanceSurfaces[1].channels,
                      BakeChannelsOf(BakeBlendMode::Translucent, false), 4, 4, 0.0f);
     }));
-    // castShadowAsMasked면 opacity도 있어야 한다.
-    CHECK(rejected(
-        [](BakeScene& value) noexcept { value.materialSurfaces[1].castShadowAsMasked = true; }));
+    // Modulate는 castShadowAsMasked일 때만 opacity가 있다.
+    const auto modulated = [&](bool castShadowAsMasked) noexcept {
+        return errorAfter([castShadowAsMasked](BakeScene& value) noexcept {
+            value.materialSurfaces[1].blendMode = BakeBlendMode::Modulate;
+            value.materialSurfaces[1].castShadowAsMasked = castShadowAsMasked;
+        });
+    };
+    CHECK(modulated(false) == ErrorCode::InvalidArgument);
+    CHECK(modulated(true) == ErrorCode::None);
+    // 배율은 유한한 0 이상이다.
+    const auto boosted = [&](uint16 bits) noexcept {
+        return errorAfter([bits](BakeScene& value) noexcept {
+            value.materialSurfaces[1].emissiveBoost = Float16::FromBits(bits).ToFloat();
+        });
+    };
+    CHECK(boosted(0x0000) == ErrorCode::None);
+    CHECK(boosted(0xbc00) == ErrorCode::InvalidArgument);
+    CHECK(boosted(0x7c00) == ErrorCode::InvalidArgument);
+    CHECK(boosted(0x7e00) == ErrorCode::InvalidArgument);
+    // 하늘 capture의 표시는 추출 동안만 있다.
+    CHECK(rejected([](BakeScene& value) noexcept {
+        value.instances[0].flags |= BakeInstanceFlagBit(BakeInstanceFlags::SkyCapture);
+    }));
     // 하한으로 잘린 격자(할당 4 → 16)와 같은 크기가 되는 할당 8은 된다.
     CHECK(errorAfter([](BakeScene& value) noexcept { value.allocations[1].resolution = 8; }) ==
           ErrorCode::None);
@@ -947,10 +977,12 @@ TEST(BakeScene_DiagnosticCodesMatchTable) {
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::VolumeShapeMissing) == 28);
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::MeshSourceUnavailable) == 32);
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::MaterialTranslationFailed) == 33);
-    CHECK(static_cast<uint16>(IgnisDiagnosticCode::MaterialTextureMissing) ==
-          IgnisDiagnosticCodeMax);
-    CHECK(!IsKnownIgnisDiagnosticCode(0) && IsKnownIgnisDiagnosticCode(34) &&
-          !IsKnownIgnisDiagnosticCode(35));
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::MaterialTextureMissing) == 34);
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::SkyCaptureEmpty) == 35);
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::SkyCapturePrimitiveSkipped) == 36);
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::MultipleSkyMedia) == IgnisDiagnosticCodeMax);
+    CHECK(!IsKnownIgnisDiagnosticCode(0) && IsKnownIgnisDiagnosticCode(37) &&
+          !IsKnownIgnisDiagnosticCode(38));
 }
 
 } // namespace rocks::test::bake_scene_tests_file

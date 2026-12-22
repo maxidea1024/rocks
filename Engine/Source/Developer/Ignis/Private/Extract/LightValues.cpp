@@ -136,6 +136,7 @@ Result<void> ReadLightValues(World& world, ObjectHandle component, LightValues& 
         light.useAreaShadowsForStationaryLight =
             value.LightBakeSettings().useAreaShadowsForStationaryLight;
         light.castShadow = value.CastsShadows() && value.CastsStaticShadows();
+        out.castsRealTimeShadow = value.CastsShadows() && value.CastsDynamicShadows();
         out.useIesBrightness = value.UsesIesBrightness();
         out.iesBrightnessScale = value.IesBrightnessScale();
         out.lightFunction = !value.LightFunctionMaterial().asset.IsNull();
@@ -189,6 +190,7 @@ Result<void> ReadLightValues(World& world, ObjectHandle component, LightValues& 
             component, [&](DirectionalLightComponent& value) noexcept {
                 light.lightSourceAngle = value.LightSourceAngle();
                 light.lightSourceSoftAngle = value.LightSourceSoftAngle();
+                out.forwardShadingPriority = value.ForwardShadingPriority();
                 out.atmosphereSunIndex =
                     value.IsAtmosphereSunLight() ? value.AtmosphereSunLightIndex() : -1;
             });

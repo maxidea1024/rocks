@@ -1,6 +1,19 @@
 #include <IgnisCore/Backend/BakeMemoryBudget.h>
 
+#include <Platform/VirtualMemory.h>
+
 namespace rocks::ignis {
+
+uint64 ResolveBakeMemoryBudget(uint64 requested) noexcept {
+    // 물리 메모리 크기를 알 수 없을 때의 상한이다.
+    constexpr uint64 FallbackBytes = uint64{8} << 30;
+    if (requested > 0) {
+        return requested;
+    }
+
+    uint64 physical = 0;
+    return platform::QueryPhysicalMemory(physical) && physical > 0 ? physical / 2 : FallbackBytes;
+}
 
 bool BakeMemoryBudget::TryReserve(uint64 bytes) noexcept {
     uint64 used = UsedBytes();

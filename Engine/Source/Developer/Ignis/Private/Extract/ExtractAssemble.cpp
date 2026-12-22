@@ -34,18 +34,21 @@ BakeTransform TransformOf(const Mat4d& world, const Vec3d& origin) noexcept {
     return transform;
 }
 
-// 메시 인스턴스(가림 포함) world 경계 상자 중심을 cm 정수로 내린 값이다. 없으면 0이다(4.4절).
+// 메시 인스턴스(가림 포함) world 경계 상자 중심을 cm 정수로 내린 값이다. 없으면 0이다(4.4절). 하늘
+// 전용은 뺀다: Movable 물체를 옮겨도 굽는 물체의 결과가 바뀌지 않아야 한다.
 Vec3d OriginOf(const ExtractState& state) noexcept {
-    if (state.instances.IsEmpty()) {
-        return Vec3d(0.0, 0.0, 0.0);
-    }
-
     Vec3d low(NumericLimits<double>::Max(), NumericLimits<double>::Max(),
               NumericLimits<double>::Max());
     Vec3d high(-NumericLimits<double>::Max(), -NumericLimits<double>::Max(),
                -NumericLimits<double>::Max());
+    bool isEmpty = true;
     for (const InstanceRecord& instance : state.instances) {
         const MeshComponent& component = state.meshComponents[instance.component];
+        if (component.skyOnly) {
+            continue;
+        }
+
+        isEmpty = false;
         const MeshBuildBounds& bounds = state.meshes[component.mesh].lods[instance.lod].bounds;
         for (uint32 corner = 0; corner < 8; ++corner) {
             const Vec3d local((corner & 1) != 0 ? bounds.boxMax.x : bounds.boxMin.x,
@@ -57,6 +60,10 @@ Vec3d OriginOf(const ExtractState& state) noexcept {
             high = Vec3d(math::Max(high.x, point.x), math::Max(high.y, point.y),
                          math::Max(high.z, point.z));
         }
+    }
+
+    if (isEmpty) {
+        return Vec3d(0.0, 0.0, 0.0);
     }
 
     return Vec3d(math::Floor((low.x + high.x) * 0.5), math::Floor((low.y + high.y) * 0.5),
@@ -383,6 +390,12 @@ Result<void> AssembleLights(ExtractState& state, BakeExtractResult& out) noexcep
         (void)out.lightFingerprints.TryPushBack(record.fingerprint);
     }
 
+    SortByKey(state.skyOnlyLights,
+              [](const LightRecord& value) noexcept { return value.light.key; });
+    for (LightRecord& record : state.skyOnlyLights) {
+        record.light.position = ToFloat(record.worldPosition - scene.origin);
+    }
+
     if (auto channels = AssembleShadowChannels(state, scene); !channels) {
         return channels;
     }
@@ -428,10 +441,11 @@ Result<void> AssembleLights(ExtractState& state, BakeExtractResult& out) noexcep
 // 장면 단위 진단이다: IGN001(광원·하늘·emissive 인스턴스 없음), IGN006(중요도 볼륨 없음).
 Result<void> AddSceneDiagnostics(ExtractState& state, const BakeScene& scene) noexcept {
     bool emissive = false;
-    for (const BakeInstance& instance : scene.instances) {
-        emissive =
-            emissive || (instance.flags &
-                         BakeInstanceFlagBit(BakeInstanceFlags::UseEmissiveForStaticLighting)) != 0;
+    for (const InstanceRecord& instance : state.instances) {
+        const bool isEmissive =
+            (instance.flags &
+             BakeInstanceFlagBit(BakeInstanceFlags::UseEmissiveForStaticLighting)) != 0;
+        emissive = emissive || (isEmissive && !state.meshComponents[instance.component].skyOnly);
     }
 
     if (scene.lights.IsEmpty() && state.skies.IsEmpty() && !emissive) {

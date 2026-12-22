@@ -30,6 +30,10 @@
 // Docs/Design/LevelPackage/07-ComponentData.ko.md). 저장은 바뀌지 않은 행의 bulk를 이어 쓰고,
 // 열기는 편입 전에 행을 노드에 읽는다(대조 실패는 Warning과 읽기 전용).
 //
+// 저장은 저장 Actor·배치마다의 스트리밍 기술자(LevelAsset::streamingDescriptors — bounds·격자·층·
+// 참조)와 스트리밍 여부(LevelAsset::streaming)도 적는다(Docs/Design/WorldStreaming 2.5절). bounds는
+// 편집 World의 Component에서 읽는다.
+//
 // 사용 예(편집기):
 //   auto opened = OpenLevel(allocator, set, world, levelId);
 //   ...                                                       // 편집
@@ -57,7 +61,8 @@ struct LevelSaveResult {
 // 대상 없음 MissingDependency, 대상 패키지 열기 오류, 패키지가 LevelAsset이 아님 TypeMismatch,
 // componentData 행 오류(07-ComponentData.ko.md 7.3절 — native 편집 데이터 hook이 있는 객체가 Actor
 // 아래가 아님·같은 키 둘 InvalidArgument, 행 byte 상한 CapacityExceeded, hook 쓰기 오류 — 모두
-// Error 로그, 저장하지 않고 dirty도 켜지 않는다), 저장 오류(읽기 전용 NewerVersion 등), 할당 실패.
+// Error 로그, 저장하지 않고 dirty도 켜지 않는다), 월드 층 칸이 가리키는 에셋이 WorldLayerAsset이
+// 아님 TypeMismatch(Error 로그), 저장 오류(읽기 전용 NewerVersion 등), 할당 실패.
 // 배치가 펼친 객체의 native 편집 데이터는 저장되지 않는다(객체마다 Warning — 저장은 막지 않는다).
 ROCKS_LEVELASSETSEDITOR_API Result<LevelSaveResult>
 SaveLevel(Allocator& allocator, EditorPackageSet& set, const AssetDatabaseLock& lock, World& world,

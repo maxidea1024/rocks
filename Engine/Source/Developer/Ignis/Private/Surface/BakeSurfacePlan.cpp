@@ -242,7 +242,7 @@ Result<BakeSurfacePlan> MakeBakeSurfacePlan(const material::IrModule& module,
 }
 
 BakeSurfacePlan MakeBakeVolumeSurfacePlan(const material::MaterialTraitsDesc& traits) noexcept {
-    // 있는 채널이 transmission·emissive뿐인 Translucent로 적는다(값이 1이면 막지 않는다).
+    // transmission 1, opacity·emissive 0인 Translucent로 적는다(막지 않고 보이지도 않는다).
     BakeSurfacePlan plan;
     plan.blendMode = BakeBlendMode::Translucent;
     plan.twoSided = traits.twoSided;

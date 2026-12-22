@@ -41,19 +41,21 @@ void MakeGrid(BakeSurfaceImage& image, uint8 components) noexcept {
 TEST(BakeSurface_ChannelsFollowBlendMode) {
     const BakeSurfaceChannelUse opaque{true, false, false, true, true};
     const BakeSurfaceChannelUse masked{true, true, false, true, true};
-    const BakeSurfaceChannelUse coloured{false, false, true, true, false};
-    const BakeSurfaceChannelUse alphaTested{false, true, true, true, false};
+    const BakeSurfaceChannelUse coloured{false, true, true, true, false};
+    // Modulate의 opacity는 alpha test 그림자만 읽는다.
+    const BakeSurfaceChannelUse modulated{false, false, true, true, false};
     for (const bool castShadowAsMasked : {false, true}) {
         // Opaque·Masked는 castShadowAsMasked와 관계없다.
         CHECK(BakeChannelsOf(BakeBlendMode::Opaque, castShadowAsMasked) == opaque);
         CHECK(BakeChannelsOf(BakeBlendMode::Masked, castShadowAsMasked) == masked);
         for (const BakeBlendMode mode :
-             {BakeBlendMode::Translucent, BakeBlendMode::Additive, BakeBlendMode::Modulate,
-              BakeBlendMode::AlphaComposite, BakeBlendMode::AlphaHoldout,
-              BakeBlendMode::TranslucentColoredTransmittance}) {
-            CHECK(BakeChannelsOf(mode, castShadowAsMasked) ==
-                  (castShadowAsMasked ? alphaTested : coloured));
+             {BakeBlendMode::Translucent, BakeBlendMode::Additive, BakeBlendMode::AlphaComposite,
+              BakeBlendMode::AlphaHoldout, BakeBlendMode::TranslucentColoredTransmittance}) {
+            CHECK(BakeChannelsOf(mode, castShadowAsMasked) == coloured);
         }
+
+        CHECK(BakeChannelsOf(BakeBlendMode::Modulate, castShadowAsMasked) ==
+              (castShadowAsMasked ? coloured : modulated));
     }
 }
 

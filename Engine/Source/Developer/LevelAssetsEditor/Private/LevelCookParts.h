@@ -1,0 +1,83 @@
+#pragma once
+
+#include <AssetCooker/CookBulkSource.h>
+#include <AssetCooker/CookProcessor.h>
+#include <AssetRuntime/AssetDiagnostic.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Object/SoftObjectRef.h>
+#include <WorldBody/WorldBody.h>
+
+// 레벨 쿠킹이 본문마다 하는 일이다. 주 본문과 스트리밍 셀 본문이 함께 쓴다
+// (Docs/Design/LevelPackage 4.1절, Docs/Design/WorldStreaming 3.6절).
+namespace rocks::level_detail {
+
+// 실패 진단(asset = 쿠킹하는 레벨)을 context에 두고 error를 돌려준다. 할당 실패는 진단 코드를
+// 두지 않는다.
+Result<void> LevelCookFail(CookContext& context, AssetDiagnosticCode code, ErrorCode error,
+                           AssetId related) noexcept;
+
+// 관련 에셋이 없는 실패다.
+Result<void> LevelCookFail(CookContext& context, AssetDiagnosticCode code,
+                           ErrorCode error) noexcept;
+
+// 쿠킹 보고서에 레벨의 경고 하나를 더한다(받는 곳이 없으면 버린다). 오류: OutOfMemory.
+Result<void> PushLevelCookWarning(CookContext& context, AssetDiagnosticCode code, AssetId related,
+                                  ErrorCode error) noexcept;
+
+// 본문 하나가 쓰는 에셋이다.
+struct LevelCookReferences {
+    explicit LevelCookReferences(Allocator& allocator) noexcept
+        : targets(allocator), assets(allocator), soft(allocator) {
+    }
+
+    // 본문과 함께 상주해야 하는 객체와 그 Soft 값이다(같은 순서·크기).
+    Array<ObjectHandle> targets;
+    Array<SoftObjectRef<>> assets;
+    // 함께 읽지 않는 대상이다.
+    Array<SoftObjectRef<>> soft;
+};
+
+// 본문의 Soft 쓰임을 쿠킹 색인으로 다시 분류한다(LevelPackage 2.4절 — 저장과 같은 규칙). 레벨
+// 하나의 본문들을 차례로 넘기면 없는 대상의 경고를 되풀이하지 않는다.
+class LevelCookReferenceReader {
+public:
+    explicit LevelCookReferenceReader(CookContext& context) noexcept
+        : context_(context), dependencies_(*context.allocator), missing_(*context.allocator) {
+    }
+
+    // uses의 의존을 out에 채운다. 색인에 없는 대상은 Warning이고 빠진다. 오류(진단은 context):
+    // 저장한 의존 표에 없는 대상·Required 대상 없음 MissingDependency, 의존 열기 오류, 할당 실패.
+    Result<void> Read(Span<const WorldBodySoftUse> uses, LevelCookReferences& out) noexcept;
+
+private:
+    Result<void> ReadDependencies() noexcept;
+    bool HasDependency(AssetId asset, bool soft) const noexcept;
+    Result<void> NoteMissing(AssetId asset, usize known) noexcept;
+    Result<void> AddHard(const SoftObjectRef<>& value, LevelCookReferences& out) noexcept;
+
+    CookContext& context_;
+    // 레벨이 저장한 Hard·Soft 의존이고 값은 Hard가 있는지다. 첫 Read가 채운다.
+    HashMap<Guid, bool> dependencies_;
+    bool dependenciesRead_ = false;
+    // 경고한 없는 대상이다.
+    Array<AssetId> missing_;
+};
+
+// 쿠킹 패키지에 둔 본문 byte다.
+struct LevelCookBody {
+    BulkDataRef data{};
+    WorldBodyCodec codec = WorldBodyCodec::None;
+    uint64 rawBytes = 0;
+};
+
+// bytes를 bulk에 Sidecar 배치로 더한다. packBulk면 Zstd로 압축해 packed에 둔 것을 더한다
+// (sidecar 항목은 압축이 없으므로 본문 자체를 압축한다 — LevelPackage 2.6절). bytes와 packed는
+// 쿠킹 패키지를 다 쓸 때까지 산다. 오류: 압축·bulk 오류, 할당 실패(진단은 호출자 몫).
+Result<LevelCookBody> PlaceLevelCookBody(Span<const uint8> bytes, bool packBulk,
+                                         Array<uint8>& packed,
+                                         CookChainedBulkSource& bulk) noexcept;
+
+} // namespace rocks::level_detail

@@ -1,5 +1,6 @@
 #include <IgnisCore/Estimate/BakeRadianceSum.h>
 
+#include <Base/NumericLimits.h>
 #include <IgnisCore/Estimate/BakeSampling.h>
 
 namespace rocks::ignis {
@@ -32,6 +33,13 @@ void AddBakeRadiance(GatheredLightmapSample& sum, const Vec3& direction, float c
     sum.shCorrection +=
         BakeLuma(weightedRadiance) * (Band0 * DiffuseBand0 + DiffuseBand1 * Band1 * cosine);
     sum.incidentLighting += weightedRadiance * cosine;
+}
+
+bool IsBakeRadiance(const Vec3& value) noexcept {
+    constexpr float Largest = NumericLimits<float>::Max();
+    // NaN은 비교가 거짓이다.
+    return value.x >= 0.0f && value.x <= Largest && value.y >= 0.0f && value.y <= Largest &&
+           value.z >= 0.0f && value.z <= Largest;
 }
 
 void AddBakeSample(GatheredLightmapSample& sum, const GatheredLightmapSample& value) noexcept {

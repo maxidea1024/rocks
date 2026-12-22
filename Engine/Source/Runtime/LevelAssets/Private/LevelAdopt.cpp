@@ -78,10 +78,11 @@ Result<PreparedLevel> PrepareLevelBody(Allocator& allocator, World& world, World
     }
 
     if (checks.cookedLoad) {
+        const LevelCheckPoint point =
+            checks.cell ? LevelCheckPoint::CookedCell : LevelCheckPoint::CookedLoad;
         Array<LevelDiagnostic> found(allocator);
-        auto checked =
-            ValidateLevelForSave(world.Objects(), world.Objects().Types(), world.Access(),
-                                 root.Handle(), LevelCheckPoint::CookedLoad, found);
+        auto checked = ValidateLevelForSave(world.Objects(), world.Objects().Types(),
+                                            world.Access(), root.Handle(), point, found);
         if (!checked) {
             if (checked.Error() != ErrorCode::InvalidArgument) {
                 return Out::Failure(checked.Error());
@@ -89,7 +90,7 @@ Result<PreparedLevel> PrepareLevelBody(Allocator& allocator, World& world, World
 
             // 쿠킹 본문의 위반은 손상이다(쿠커가 막았어야 한다 — 6.4절). 만든 객체는 root를 놓으면
             // GC가 회수한다.
-            LogLevelDiagnostics(checks.level, LevelCheckPoint::CookedLoad, found.View());
+            LogLevelDiagnostics(checks.level, point, found.View());
             return Out::Failure(ErrorCode::CorruptData);
         }
     }

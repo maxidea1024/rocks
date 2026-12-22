@@ -202,8 +202,8 @@ TEST(BakeSurfacePlan_Volume) {
     CHECK(channels.transmission.size == 16);
     CHECK(SurfaceFixture::AllAre(channels.transmission, Vec3(1.0f, 1.0f, 1.0f)));
     CHECK(SurfaceFixture::AllAre(channels.emissive, Vec3(0.0f, 0.0f, 0.0f)));
-    CHECK(!channels.albedo.IsPresent() && !channels.opacity.IsPresent());
-    CHECK(!channels.normal.IsPresent());
+    CHECK(SurfaceFixture::AllAre(channels.opacity, Vec3()));
+    CHECK(!channels.albedo.IsPresent() && !channels.normal.IsPresent());
 }
 
 } // namespace bake_surface_plan_tests_file

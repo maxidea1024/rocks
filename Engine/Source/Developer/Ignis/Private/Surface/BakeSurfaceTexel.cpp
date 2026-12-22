@@ -101,8 +101,7 @@ void BakeSurfaceTexel::Store(uint32 lane, usize element,
                              BakeSurfaceChannels& channels) const noexcept {
     using namespace bake_surface_texel;
     if (pass_.channels.albedo) {
-        const Vec3 color =
-            IsUnlit(lane) ? Black : Saturate(Triple(baseColor_, lane, Black)) * plan_.diffuseBoost;
+        const Vec3 color = IsUnlit(lane) ? Black : Saturate(Triple(baseColor_, lane, Black));
         Put(channels.albedo, element, color);
     }
 
@@ -121,8 +120,7 @@ void BakeSurfaceTexel::Store(uint32 lane, usize element,
     if (pass_.channels.emissive) {
         const Vec3 emissive = Triple(emissive_, lane, Black);
         Put(channels.emissive, element,
-            Vec3(NonNegative(emissive.x), NonNegative(emissive.y), NonNegative(emissive.z)) *
-                plan_.emissiveBoost);
+            Vec3(NonNegative(emissive.x), NonNegative(emissive.y), NonNegative(emissive.z)));
     }
 
     if (pass_.channels.normal) {

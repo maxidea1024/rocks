@@ -34,6 +34,9 @@
 //   Cooked 인코딩 뒤 그 노드 형의 component 쿠커(AddComponentDataCooker — base 사슬로 찾는다)가
 //   쿠킹 byte로 바꿔 본문과 같은 배치·codec 규칙으로 싣는다. Cooked 본문에 실리지 않은 노드의
 //   행과 쿠커가 없는 형의 행(형마다 Info)은 싣지 않는다.
+// - 스트리밍 레벨(LevelAsset::streaming)은 저장한 스트리밍 행으로 Actor와 배치를 셀로 나눠 셀마다
+//   본문을 따로 싣는다(LevelAsset::streamingCells — Docs/Design/WorldStreaming 3장). 셀의 에셋은
+//   Soft로 적어 레벨과 함께 상주하지 않는다.
 // 해석과 인코딩 사이에 EditorOnly 클래스 객체를 뺀다(World StripEditorOnlyLevelObjects — LP-W6,
 // Level actors·Actor components에서 순서를 지키며). 쿠킹 저장 검증(6.4절 — 소유 배열 밖 강한 참조
 // 거부)은 World LP3w 나머지가 그 함수 안에 더한다.
@@ -50,10 +53,11 @@ class ConfigContext;
 // 처리기 id와 판이다. 판 2: EditorOnly Component를 Outer 사슬 규칙으로 뺀다(Docs/Design/Prefab/
 // 29-Pf8Cook.ko.md 16.37.2절 C5 3). 판 3: 배치 쿠커가 배치 원소를 고치고 payload Soft 값이 의존에
 // 든다(16.37.3절 B2 — 쿠킹 출력 의미가 바뀌면 판을 올린다). 판 4: componentData 행을 component
-// 쿠커로 쿠킹해 싣는다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절).
-// componentData 쿠킹 실패 진단의 detail 값 — 실패가 행 하나에 매이지 않을 때다(표 위반·Actor 표
-// 만들기·할당 실패 등 — Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). 행 실패의 detail은
-// 그 행의 에디터 표 색인이다.
+// 쿠커로 쿠킹해 싣는다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). 판 5: 스트리밍
+// 레벨을 셀로 나눠 싣는다(Docs/Design/WorldStreaming 3장). componentData 쿠킹 실패 진단의 detail 값
+// — 실패가 행 하나에 매이지 않을 때다(표 위반·Actor 표 만들기·할당 실패 등 —
+// Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). 행 실패의 detail은 그 행의 에디터 표
+// 색인이다.
 inline constexpr uint64 LevelComponentDataNoRow = NumericLimits<uint64>::Max();
 
 // componentData 행 너겟의 bucket이다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.5절 — 키는
@@ -62,7 +66,7 @@ inline constexpr char LevelComponentDataNuggetBucket[] = "level_component";
 
 inline constexpr NuggetProcessorId LevelCookProcessorId{
     Guid{0x524f434b4c455643ull, 0x0000000000000001ull},
-    Guid{0x524f434b4c455656ull, 0x0000000000000004ull}};
+    Guid{0x524f434b4c455656ull, 0x0000000000000005ull}};
 
 // GeneratedType<LevelAsset>에 등록한다. 한 스레드에서 쓴다(쿠킹 실행기와 같다 — 지문 기억이
 // 바뀐다). 등록이 건 TypeRegistry는 처리기보다 오래 산다. Cook 오류(진단은 context.failure):
@@ -93,7 +97,8 @@ public:
     // (u32), 쿠커마다(원소 TypeId 순) TypeId 16 byte와 그 쿠커의 WritePlacementKey를 쓴다
     // (Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B5). 그다음 component 쿠커 수(u32)와 쿠커마다
     // (TypeId 순) TypeId 16 byte와 WriteLevelKey다(Docs/Design/LevelPackage/07-ComponentData.ko.md
-    // 7.4절). 언제나 참이다. 오류: 등록 전 InvalidArgument, 쿠커의 오류, 할당 실패.
+    // 7.4절). 그다음 월드 층 에셋마다의 id와 패키지 지문이다(Docs/Design/WorldStreaming 3.6절
+    // 규칙 6). 언제나 참이다. 오류: 등록 전 InvalidArgument, 쿠커의 오류, 할당 실패.
     Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
                                  const AssetIndex& index) const noexcept override;
 
