@@ -144,9 +144,9 @@
 Strata가 동의한 세 가지(10.4절 2, MXD14)의 구현 규칙이다. 화면은 바뀌지 않는다.
 
 1. **단일 struct 안의 강한 참조 기록**(ObjectRuntime — RocksStrata 17.11절 ST4c3a의 넓히기).
-   - `UndoReferenceShape::Struct`를 더한다. 최상위 필드가 강한 참조를 담은 struct 값 하나이고 멤버를 모두 복사할 수 있으면(`CanRecordStructElement`) 이 모양이다. weak 참조나 Registry 컨테이너를 담은 struct는 지금처럼 받지 않는다.
+   - `UndoReferenceShape::Struct`를 더한다. 최상위 필드가 강한 참조를 담은 struct 값 하나이고 멤버를 모두 복사할 수 있으면(`CanRecordStructElement`) 이 모양이다. weak 참조나 Registry 컨테이너를 담은 struct는 지금처럼 받지 않는다. 세부 규칙은 RocksStrata 17.11절 ST4c3a3이다.
    - 기록은 struct 사본 하나다. 만들기·복사·handle 방문은 원소 struct 배열(ST4c3a2)의 함수를 같이 쓴다.
-   - 적용은 멤버마다 한다. 값 멤버는 `RuntimeValueOps::swap`으로, bit 멤버는 읽고 써서 맞바꾼다. 강한 참조 멤버는 같은 게시 묶음의 `SetReference`로 바꾸고 옛 handle을 기록에 넣는다. 그대로 남는 대상은 죽어 있어도 받고, 새로 들어오는 대상만 생존과 형을 본다.
+   - 적용은 멤버마다 한다. 값 멤버는 `RuntimeValueOps::swap`으로, bit 멤버는 읽고 써서 맞바꾼다. 강한 참조 멤버는 같은 게시 묶음의 간선 교체로 바꾸고 옛 handle을 기록에 넣는다. 같은 자리에 그대로 남는 대상은 죽어 있어도 받고, 새로 들어오는 대상만 생존과 형을 본다.
    - 참조자 찾기(`CollectStrongReferrers`)와 참조 교체·끊기도 이 모양을 받는다. 그래서 지금은 "끊을 수 없다"로 거부되던 삭제와 교체가 된다.
    - 이 넓히기는 재임포트만을 위한 것이 아니다. `AnimationClip::additive`를 Details에서 고친 편집도 지금은 Warning만 남고 실행 취소되지 않는다.
 2. **`TransactionHistory::RecordObject(object)`**(EditorBackend).
@@ -159,6 +159,7 @@ Strata가 동의한 세 가지(10.4절 2, MXD14)의 구현 규칙이다. 화면�
    - 닫을 패키지 가운데 dirty인 것이 있으면 아무것도 닫지 않고 Busy를 돌려준다. 파일이 아직 없는 새 패키지는 늘 dirty이므로 이 검사에서 뺀다. 그런 패키지는 같은 호출이 방금 만든 것이다.
    - Ignis의 두 호출(굽기 장면 추출, 유효성 검사)은 읽기만 하므로 결과가 바뀌지 않는다.
 4. **시험.**
+   - 실제 에셋 형(정적·스킨 메시, Skeleton, 애니메이션, 머티리얼과 인스턴스, 2D 텍스처)은 EditorMesh의 `MeshRecordObjectTests.cpp`가 모든 필드의 기록을 확인한다. 기록할 수 없는 필드를 더하면 그 시험이 먼저 깨진다.
    - ObjectRuntime: struct 모양의 왕복과 간선 장부, 죽은 대상(그대로 남는 것과 새로 들어오는 것), 형이 다른 대상, weak를 담은 struct의 거부, 참조자 찾기·교체·끊기, 형을 다시 등록한 뒤 다시 묶기.
    - EditorBackend: 정적·스킨 메시·애니메이션·머티리얼·텍스처의 `RecordObject` 왕복, 받지 않는 필드가 있을 때 아무것도 바뀌지 않음, 앞선 기록이 있는 단계, Transaction 밖·편집 중 거부, Cancel 뒤 값과 dirty.
    - AssetDatabase: dirty 패키지 거부, 새 패키지는 닫힘.

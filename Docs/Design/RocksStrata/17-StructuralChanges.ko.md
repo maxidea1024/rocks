@@ -268,7 +268,7 @@ ST4c3는 네 묶음이다. 앞 묶음이 뒤 묶음의 기반이다.
 
 강한 참조 필드는 값 상자(`DetachedValue`)에 담을 수 없다. 간선은 Registry가 관리하므로 복사·무할당 교환이 없다(`NotCopyable`). 그래서 참조는 handle 내용만 따로 기록하고, 적용은 대입 묶음(리플렉션 B9i3c)의 참조 게시 경로로 한다.
 
-- **대상 모양:** 최상위 필드가 `ObjectRef<T>`, `ObjectRefArray<T>`, `ObjectRefMap<K, T>`인 경우다. `StructRefArray<S>`는 ST4c3a2가 더한다(개정 24). 강한 참조 멤버를 담은 struct 값과 정적 배열 원소는 넣지 않는다(지금처럼 `Unsupported` — 기록 불완전 표지).
+- **대상 모양:** 최상위 필드가 `ObjectRef<T>`, `ObjectRefArray<T>`, `ObjectRefMap<K, T>`인 경우다. `StructRefArray<S>`는 ST4c3a2가 더한다(개정 24). 강한 참조 멤버를 담은 struct 값은 ST4c3a3이 더한다(개정 25). 정적 배열 원소는 넣지 않는다(지금처럼 `Unsupported` — 기록 불완전 표지).
 - **기록:** `CaptureUndoReferences(registry, access, object, field, UndoReferenceValue& out)`. 내용은 단일 handle, 배열 handle 목록(null 포함), Map 사본(`OrderedMap<K, ObjectHandle>` — 키 순서 그대로) 중 하나다. 참조를 소유하지 않는다. 상자는 GC root가 아니고 간선도 아니다. 그래서 기록 뒤 대상이 죽으면 적용 때 드러난다. 값 필드에는 `Unsupported`다(값 상자는 `CaptureUndoValue`).
 - **적용:** `UndoTarget`에 `referenceFields`·`references`를 더한다. `ApplyUndo`의 대상 하나는 값 필드와 참조 필드를 함께 원자 교환한다.
   1. 참조 필드마다 살아 있는 자리를 찾는다. 단일은 `PathPrepareReference`, 컨테이너는 준비 사본을 묶는다. 이때 되쓰기 규칙으로 ReadOnly를 막지 않고 검증 hook도 없다.
@@ -298,6 +298,18 @@ ST4c3는 네 묶음이다. 앞 묶음이 뒤 묶음의 기반이다.
 - **참조자 찾기:** `CollectStrongReferrers`가 이 모양(`StructArray`)도 낸다. 원소를 복사하지 않고 센다. 맞은 멤버나 필드가 Required면 `required`다. 그래서 강제 참조 끊기와 참조 교체(`ReplaceReferences`)도 원소 안 참조를 처리한다. 기록할 수 없는 S는 전처럼 모양 `None`이다.
 - **한계(원소 블록 교체):** 끊기·교체는 배열의 원소 블록을 모두 새 블록으로 바꾼다(UE `FArchiveReplaceObjectRef`는 제자리에서 고친다). 그래서 대상을 가리키지 않는 원소도 NATIVE 멤버가 기본값이 되고, 잡아 둔 원소 주소는 무효가 된다. 원소 struct에 되살릴 수 없는 NATIVE 상태를 두지 않는다.
 - **끊기 되돌리기의 변경 감지:** `RevertCut`은 끊은 뒤 내용과 지금 내용의 handle을 비교해 hook 변경을 알린다. 원소의 값 멤버 변경은 handle에 드러나지 않는다. 그래서 이 모양은 owner의 변경 표지(`MutationStamp`)도 비교하고, 달라졌으면 원소 변경을 덮을 수 있다고 Warning을 남긴다(표지는 객체 전체의 것이라 보수적이다).
+
+**ST4c3a3 — 코어: 강한 참조를 담은 struct 필드 기록(개정 25)**
+
+배열이 아닌 struct 필드 하나가 강한 참조를 담은 경우다(예: `AnimationClip::additive`). 에셋을 통째로 기록하는 재임포트(MeshEditor 10.9절)의 선행이다.
+
+- **대상:** 최상위 필드가 struct 값 하나이고, 그 struct가 강한 참조를 담고, 멤버가 모두 ST4c3a2의 규칙을 지키고, 값 멤버를 무할당으로 맞바꿀 수 있어야 한다. weak 참조나 Registry 컨테이너를 담은 struct와 객체 밖 필드는 `Unsupported`다. 정적 배열 필드도 그대로 `Unsupported`다.
+- **기록:** struct 사본 하나를 Registry의 객체 allocator로 만들고 멤버마다 복사한다. ST4c3a2의 원소 복사와 같은 함수다. NATIVE 멤버는 담지 않는다.
+- **자리 찾기:** 경로 실행기의 Detach에 내부 전용 출력(`PathRunner::BindPlace`)을 걸어 살아 있는 값의 주소를 얻는다. 값은 복사하지 않는다. 공개 경로 연산은 그대로 `NotCopyable`이다.
+- **적용:** 배열과 달리 블록을 바꿔 끼울 수 없으므로 멤버마다 맞바꾼다. 값 멤버는 무할당 교환, bit 멤버는 읽고 쓰기, 강한 참조는 같은 묶음 게시의 간선 교체다. 게시가 끝나면 사본이 적용 전 내용을 담는다. 게시 전에는 기록을 건드리지 않으므로 실패해도 되돌릴 것이 없다. NATIVE 멤버는 객체의 지금 값이 남는다.
+- **간선·재확인:** 자리마다 견준다. handle이 같은 자리는 선언하지 않고 대상이 죽어 있어도 받는다. 달라지는 자리의 새 대상은 생존과 기대 타입을 본다. 배열처럼 다중집합으로 견주지 않으므로, 죽은 대상이 다른 멤버로 옮겨 가는 적용은 실패한다.
+- **형식 대조:** struct 등록이 다르면(다시 적재됨) `TypeMismatch`, 다른 Registry의 기록이면 `InvalidArgument`다. 다시 묶기(`RebindUndoReferences`)도 struct 등록이 같을 때만 된다.
+- **참조자 찾기·끊기·교체:** `CollectStrongReferrers`가 모양 `Struct`를 낸다. 맞은 멤버나 필드가 Required면 `required`다. 끊기와 교체는 기록을 고쳐 적용하는 같은 길이라 따로 할 일이 없다. `RevertCut`은 `StructArray`처럼 변경 표지도 비교한다.
 
 **ST4c3b — EditorBackend: 참조 기록·순번·봉인**
 
@@ -488,6 +500,7 @@ UE 기준(5.8): 편집 Actor 삭제는 `UWorld::DestroyActor`가 붙은 자식 A
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 25 | 2026-12-23 | 17.11절 ST4c3a3: 강한 참조를 담은 struct 필드 하나의 undo 기록(사본 하나, 적용은 멤버마다 교환). 참조 끊기·교체도 struct 안 참조를 처리한다. MeshEditor MX2d2b의 선행 |
 | 24 | 2026-12-22 | 17.11절 ST4c3a2: `StructRefArray` 필드의 undo 기록(원소 블록을 멤버마다 복사, 적용은 블록 소유 교환). 참조 끊기·교체도 원소 안 참조를 처리한다. MeshEditor MX2b1 머티리얼 슬롯 편집의 선행 |
 | 23 | 2026-12-16 | 17.9절: 일반 하위 객체 진입점 `NewSubobjectRecorded`·`DestroySubobjectsRecorded`(40장 개정 23 — SO1, 지형 TNR20) |
 | 21 | 2026-12-16 | 17.5절: 스냅샷이 리플렉션 graph 뒤 native 부가 byte 블록을 함께 쥔다(40장 40.6절 NP1) |
