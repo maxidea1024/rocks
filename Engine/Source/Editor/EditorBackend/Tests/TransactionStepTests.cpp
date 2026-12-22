@@ -968,6 +968,53 @@ TEST(TransactionStep_CutStrongReferences) {
     CHECK(GroupIs(fixture, targets[0], targets[1]));
 }
 
+// struct 필드(mixed) 안의 참조 끊기: 나머지 멤버(정수·문자열)는 그대로이고 undo·redo가 오간다. 첫
+// undo 뒤에도 문자열 버퍼의 소유가 맞는다(Collect와 소멸이 본다).
+TEST(TransactionStep_CutStructMember) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    const ObjectHandle* targets = fixture.targets;
+    const StringView note("a note that is longer than any inline buffer of a string");
+    REQUIRE(fixture.With([&](AssignHolder& holder) noexcept {
+        holder.mixed.weight = 3;
+        if (auto written = holder.mixed.note.TryAssign(note); !written) {
+            return written;
+        }
+
+        return fixture.registry.SetReference(fixture.access, fixture.holder, holder.mixed.link,
+                                             targets[0]);
+    }) == ErrorCode::None);
+    auto is = [&](ObjectHandle link) noexcept {
+        bool same = false;
+        (void)fixture.With([&](AssignHolder& holder) noexcept {
+            same = holder.mixed.weight == 3 && holder.mixed.note.View() == note &&
+                   holder.mixed.link.Handle() == link;
+            return Result<void>::Success();
+        });
+        return same;
+    };
+    const ObjectHandle doomed[] = {targets[0]};
+    {
+        TransactionScope scope(history, "Cut");
+        auto cut = history.CutStrongReferences(doomed, nullptr, nullptr, nullptr);
+        REQUIRE(cut);
+        CHECK(cut.Value() == 1);
+    }
+
+    CHECK(is(ObjectHandle{}));
+    fixture.targetRoots[0] = RootRef<AssignTarget>();
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(history.Undo());
+        CHECK(is(targets[0]));
+        REQUIRE(history.Redo());
+        CHECK(is(ObjectHandle{}));
+        REQUIRE(fixture.registry.Collect(fixture.access));
+    }
+}
+
 // 구조 단계 뒤(새 값 단계)의 끊기: ReadOnly 단일 참조(anchorLink)와 Map 값(named a — 키는 그대로)을
 // 끊고, undo가 둘을 되살린 뒤 구조 단계를 되돌리며 redo가 다시 끊는다. 끊지 않은 next는 그대로다.
 TEST(TransactionStep_CutReadOnlyAndMapAfterStep) {

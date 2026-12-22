@@ -228,6 +228,8 @@ struct AssignPart {
     ROCKS_PROPERTY() AssignLink inner;
     ROCKS_PROPERTY() AssignLink twins[2];
     ROCKS_PROPERTY(Required) ObjectRef<AssignTarget> needed;
+    // 기록하지 않는 상태다(struct 필드의 되돌리기가 살아 있는 값을 그대로 둔다 — ST4c3a3).
+    ROCKS_NATIVE() int32 cached = 0;
 };
 
 // weak 참조를 담아 기록할 수 없는 원소다(reload remap이 기록 안 weak를 바꿀 수 없다).
@@ -249,6 +251,10 @@ struct AssignPartHolder final : Object {
 
     ROCKS_PROPERTY() StructRefArray<AssignPart> parts;
     ROCKS_PROPERTY() StructRefArray<AssignWeakPart> weakParts;
+    // 배열이 아닌 struct 필드의 undo 기록 시험이 쓴다(17.11절 ST4c3a3).
+    ROCKS_PROPERTY() AssignPart solo;
+    ROCKS_PROPERTY() AssignWeakPart weakSolo;
+    ROCKS_PROPERTY(ReadOnly) AssignLink sealed;
 };
 
 } // namespace rocks::reflection_fixture

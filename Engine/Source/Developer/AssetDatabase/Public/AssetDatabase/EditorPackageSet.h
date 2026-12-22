@@ -262,6 +262,9 @@ struct EditorPackageInfo {
     Array<PackageDependencyEntry> importOwner;
     // 편집 세대(MarkDirty·SetDirty마다 오른다)와 dirty, 아직 파일이 없는 새 패키지인지다.
     uint64 generation = 0;
+    // 열기가 끝났을 때의 세대다. dirty여도 세대가 이 값이면 여는 동안의 원본 재구성만 있었다(다시
+    // 열면 같은 값이 된다 — CloseTemporary가 버려도 된다).
+    uint64 openGeneration = 0;
     bool dirty = false;
     bool unsaved = false;
     // 파일이 사라졌다고 표시했다(MarkMissing — 19.6절): 늘 dirty이고 다음 저장이 같은 파일 이름으로
@@ -766,7 +769,10 @@ public:
     // CloseOpened와 같지만 닫기 guard에 묻지도 알리지도 않는다. 읽기만 하려고 잠깐 연 패키지를 연
     // 바로 그 호출이 되돌려 닫을 때 쓴다: guard의 알림은 에셋 undo 기록을 지우고, 끌기 중에는
     // 닫기를 거부한다(Docs/Design/Ignis 14.9.10절). 호출 사이에 열려 있던 패키지, 곧 사용자나 다른
-    // 코드가 볼 수 있었던 패키지에는 쓰지 않는다. 오류는 CloseOpened와 같다(guard 오류는 없다).
+    // 코드가 볼 수 있었던 패키지에는 쓰지 않는다. 오류: 닫을 패키지 가운데 연 뒤에 바뀌어 dirty인
+    // 것이 있으면 Busy(아무것도 닫지 않는다 — 그 편집은 저장하거나 CloseOpened로 버린다. 여는
+    // 동안의 원본 재구성만으로 dirty인 패키지와, 늘 dirty인 아직 파일이 없는 새 패키지는 막지
+    // 않는다), 그 밖은 CloseOpened와 같다(guard 오류는 없다).
     //
     // 사용 예:
     //   Array<AssetId> before(allocator);   // 열기 전에 set.At(i).id를 차례로

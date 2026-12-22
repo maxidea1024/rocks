@@ -456,18 +456,32 @@ Result<void> EditorPackageSet::CloseOpened(Span<const AssetId> before) noexcept 
     return CloseNotIn(before, true);
 }
 
+namespace {
+
+// before(id 순)에 id가 있는지다(잠깐 연 패키지를 가른다).
+bool WasOpen(Span<const AssetId> before, AssetId id) noexcept {
+    const usize at = algo::LowerBound(before, id, [](AssetId left, AssetId key) noexcept {
+        return GuidLess(left.value, key.value);
+    });
+    return at < before.Size() && before[at] == id;
+}
+
+} // namespace
+
 Result<void> EditorPackageSet::CloseTemporary(Span<const AssetId> before) noexcept {
+    // 읽으려고 연 패키지가 그 사이 바뀌었으면 닫기가 편집을 버린다 — 하나도 닫지 않는다. 파일이
+    // 아직 없는 새 패키지는 늘 dirty라 바뀌었는지 알 수 없고, 연 호출이 방금 만든 것이다.
+    for (const EditorPackageInfo& info : open_) {
+        if (info.dirty && !info.unsaved && info.generation != info.openGeneration &&
+            !WasOpen(before, info.id)) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+    }
+
     return CloseNotIn(before, false);
 }
 
 Result<void> EditorPackageSet::CloseNotIn(Span<const AssetId> before, bool guarded) noexcept {
-    auto wasOpen = [before](AssetId id) noexcept {
-        const usize at = algo::LowerBound(before, id, [](AssetId left, AssetId key) noexcept {
-            return GuidLess(left.value, key.value);
-        });
-        return at < before.Size() && before[at] == id;
-    };
-
     // 닫을 id(id 순)와 캐시 핸들 경로를 Discard 전에 모두 만든다.
     Array<AssetId> group(*allocator_);
     Array<String> paths(*allocator_);
@@ -481,7 +495,7 @@ Result<void> EditorPackageSet::CloseNotIn(Span<const AssetId> before, bool guard
     }
 
     for (const EditorPackageInfo& info : open_) {
-        if (wasOpen(info.id)) {
+        if (WasOpen(before, info.id)) {
             continue;
         }
 
@@ -1273,6 +1287,9 @@ Result<void> EditorPackageSet::RebuildOpened(Span<const AssetId> before,
             if (auto marked = MarkDirty(asset); !marked) {
                 return marked;
             }
+
+            // 다시 열면 같은 값이 되는 재구성이다(CloseTemporary가 버려도 된다).
+            open_[at].openGeneration = open_[at].generation;
         }
     }
 

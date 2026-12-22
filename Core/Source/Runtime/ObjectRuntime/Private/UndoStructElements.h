@@ -9,9 +9,11 @@
 #include <Object/ObjectBatchPublish.h>
 #include <Object/PreparedStructElements.h>
 
-// StructRefArray 필드의 undo 기록이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절
-// ST4c3a2). 원소 블록을 멤버마다 복사해 기록하고, 적용은 블록 소유를 배열과 맞바꾼다. 블록 안의
-// 강한 참조는 handle 값일 뿐이다(간선도 root도 아니다).
+// StructRefArray 필드와 강한 참조를 담은 struct 필드의 undo 기록이다(Docs/Design/RocksStrata/
+// 17-StructuralChanges.ko.md 17.11절 ST4c3a2·ST4c3a3). 원소 블록을 멤버마다 복사해 기록하고, 적용은
+// 블록 소유를 배열과 맞바꾼다. 블록 안의 강한 참조는 handle 값일 뿐이다(간선도 root도 아니다).
+// struct 필드는 자리를 옮길 수 없으므로 사본 하나를 기록하고, 적용은 멤버마다 살아 있는 값과
+// 맞바꾼다.
 namespace rocks::detail {
 
 // PreparedStructElements의 묶음 정보와 블록을 undo 기록과 주고받는 통로다.
@@ -84,6 +86,30 @@ Result<void> AppendStructReferenceChanges(ObjectRegistry& registry,
                                           HashMap<ObjectHandle, usize>& counts,
                                           Array<BatchTargetCheck>& targets,
                                           Array<BatchEdgeChange>& edges) noexcept;
+
+// struct 필드 값 하나를 기록하고 멤버마다 맞바꿀 수 있는지다(CanRecordStructElement에 더해 값
+// 멤버의 무할당 교환을 요구한다). 강한 참조가 없는 struct는 거짓이다(값 상자로 기록한다).
+bool CanRecordStruct(const StructView& type) noexcept;
+
+// source를 allocator에 만든 새 블록으로 멤버마다 복사한다. 호출자가 owner를 encode 고정으로 묶어
+// 둔다. 오류: 할당·멤버 복사 실패(그때 남는 블록은 없다).
+Result<void*> CloneStruct(const StructView& type, void* source, Allocator& allocator) noexcept;
+
+// CloneStruct의 블록을 소멸하고 반환한다.
+void DestroyStruct(const StructView& type, void* block, Allocator& allocator) noexcept;
+
+// live(객체 안 값)를 recorded(사본)로 바꾸는 묶음 게시 선언을 붙인다. 자리마다 비교해 handle이 같은
+// 자리는 그대로 둔다(대상이 죽어 있어도 받는다). 오류: 새 대상이 죽었으면 StaleHandle, 기대 타입이
+// 아니면 TypeMismatch, 할당 실패.
+Result<void> AppendStructSwapChanges(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                     const StructView& type, void* live, void* recorded,
+                                     Array<BatchTargetCheck>& targets,
+                                     Array<BatchEdgeChange>& edges) noexcept;
+
+// 구간 안에서 live와 recorded의 멤버를 맞바꾼다(무할당·무실패). AppendStructSwapChanges로 선언한 뒤
+// 두 값이 바뀌지 않았어야 한다.
+void SwapStructMembers(ObjectBatchPublish& batch, const StructView& type, void* live,
+                       void* recorded) noexcept;
 
 } // namespace rocks::detail
 

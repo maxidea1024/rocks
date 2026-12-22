@@ -9,6 +9,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
+#include <Platform/Fatal.h>
 
 namespace rocks::detail {
 
@@ -205,7 +206,147 @@ void CollectChange(void* user, ObjectHandle& handle, const FieldSchema&, TypeId 
     }
 }
 
+// 값 멤버를 모두 무할당으로 맞바꿀 수 있는지다(CanRecordStructElement가 참인 형만 받는다).
+bool CanSwapMembers(const StructView& type) noexcept {
+    const usize count = type.Schema().fields.Size();
+    for (usize index = 0; index < count; ++index) {
+        const MemberShape shape = ShapeOfMember(type, index);
+        if (shape == MemberShape::Value && type.FieldOps(index).value->swap == nullptr) {
+            return false;
+        }
+
+        if ((shape == MemberShape::Nested || shape == MemberShape::NestedArray) &&
+            !CanSwapMembers(type.FieldStruct(index))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 같은 형의 두 값에서 짝이 맞는 멤버 자리를 스키마 순서로 방문한다(할당하지 않는다). visitor는
+// Value(ops, live, recorded)·Bit(ops, live, recorded)·Reference(live, recorded, 기대 타입)를
+// 가진다.
+template <class Visitor>
+void VisitMemberPairs(const StructView& type, void* live, void* recorded,
+                      Visitor& visitor) noexcept {
+    const usize count = type.Schema().fields.Size();
+    for (usize index = 0; index < count; ++index) {
+        const FieldSchema& field = type.Schema().fields[index];
+        const RuntimeStructFieldOps& ops = type.FieldOps(index);
+        const MemberShape shape = ShapeOfMember(type, index);
+        if (shape == MemberShape::Unsupported) {
+            platform::Fatal("A recorded struct holds a member that cannot be recorded");
+        }
+
+        if (shape == MemberShape::Bit) {
+            visitor.Bit(ops, live, recorded);
+            continue;
+        }
+
+        void* const here = ops.address(live);
+        void* const there = ops.address(recorded);
+        switch (shape) {
+        case MemberShape::Value:
+            visitor.Value(*ops.value, here, there);
+            break;
+        case MemberShape::Reference:
+            visitor.Reference(*static_cast<ObjectHandle*>(here), *static_cast<ObjectHandle*>(there),
+                              field.value.type);
+            break;
+        case MemberShape::ReferenceArray:
+            for (usize at = 0; void* const element = ops.element(here, at); ++at) {
+                visitor.Reference(*static_cast<ObjectHandle*>(element),
+                                  *static_cast<ObjectHandle*>(ops.element(there, at)),
+                                  field.element.type);
+            }
+
+            break;
+        case MemberShape::Nested:
+            VisitMemberPairs(type.FieldStruct(index), here, there, visitor);
+            break;
+        case MemberShape::NestedArray:
+            for (usize at = 0; void* const element = ops.element(here, at); ++at) {
+                VisitMemberPairs(type.FieldStruct(index), element, ops.element(there, at), visitor);
+            }
+
+            break;
+        case MemberShape::Unsupported:
+        case MemberShape::Bit:
+            break;
+        }
+    }
+}
+
+// 바뀌는 참조 자리의 간선과 새 대상을 모은다(AppendStructSwapChanges).
+struct SwapChangeCollector {
+    ObjectRegistry& registry;
+    const ObjectAccessContext& access;
+    Array<BatchTargetCheck>& targets;
+    Array<BatchEdgeChange>& edges;
+    ErrorCode error = ErrorCode::None;
+
+    void Value(const RuntimeValueOps&, void*, void*) noexcept {
+    }
+
+    void Bit(const RuntimeStructFieldOps&, void*, void*) noexcept {
+    }
+
+    void Reference(ObjectHandle& live, ObjectHandle& recorded, TypeId target) noexcept {
+        if (error != ErrorCode::None || live == recorded) {
+            return;
+        }
+
+        Result<void> added = Result<void>::Success();
+        if (!recorded.IsNull()) {
+            added = CheckTarget(registry, access, recorded, target, false);
+            if (added) {
+                added = targets.TryPushBack(BatchTargetCheck{recorded, nullptr});
+            }
+        }
+
+        if (added) {
+            added = edges.TryPushBack(BatchEdgeChange{live, recorded});
+        }
+
+        if (!added) {
+            error = added.Error();
+        }
+    }
+};
+
 } // namespace
+
+// 묶음 게시 구간의 내부 게시 함수에 닿는 통로다.
+struct UndoStructPublish {
+    ObjectBatchPublish& batch;
+
+    void Value(const RuntimeValueOps& ops, void* live, void* recorded) noexcept {
+        ops.swap(live, recorded);
+    }
+
+    void Bit(const RuntimeStructFieldOps& ops, void* live, void* recorded) noexcept {
+        const bool previous = ops.readBit(live);
+        ops.writeBit(live, ops.readBit(recorded));
+        ops.writeBit(recorded, previous);
+    }
+
+    void Reference(ObjectHandle& live, ObjectHandle& recorded, TypeId) noexcept {
+        // 같은 자리는 선언하지 않았다(대상이 죽어 있을 수 있다).
+        if (live == recorded) {
+            return;
+        }
+
+        const ObjectHandle previous = live;
+        batch.PublishHandle(live, recorded);
+        recorded = previous;
+    }
+
+    // struct 자리 전체를 게시한다고 적는다(위치 검사와 변경 표지는 한 번이면 된다).
+    void Begin(const StructView& type, void* live) noexcept {
+        batch.PublishValue(live, type.StructOps().size, nullptr);
+    }
+};
 
 Result<void> PreparedStructElementsAccess::Install(PreparedStructElements& stage,
                                                    Array<void*>& blocks) noexcept {
@@ -387,6 +528,53 @@ Result<void> AppendStructReferenceChanges(ObjectRegistry& registry,
     }
 
     return Result<void>::Success();
+}
+
+bool CanRecordStruct(const StructView& type) noexcept {
+    return !type.IsEmpty() && type.ContainsStrongReference() && CanRecordStructElement(type) &&
+           CanSwapMembers(type);
+}
+
+Result<void*> CloneStruct(const StructView& type, void* source, Allocator& allocator) noexcept {
+    const RuntimeStructOps& ops = type.StructOps();
+    auto memory = allocator.Allocate(ops.size, ops.alignment, RecordedElementTag);
+    if (!memory) {
+        return memory;
+    }
+
+    if (auto made = ConstructValue(ops, memory.Value(), allocator); !made) {
+        ReleaseContainerMemory(allocator, memory.Value());
+        return Result<void*>::Failure(made.Error());
+    }
+
+    if (auto copied = CopyMembers(type, memory.Value(), source, allocator); !copied) {
+        DestroyStruct(type, memory.Value(), allocator);
+        return Result<void*>::Failure(copied.Error());
+    }
+
+    return memory;
+}
+
+void DestroyStruct(const StructView& type, void* block, Allocator& allocator) noexcept {
+    type.StructOps().destroy(block);
+    ReleaseContainerMemory(allocator, block);
+}
+
+Result<void> AppendStructSwapChanges(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                     const StructView& type, void* live, void* recorded,
+                                     Array<BatchTargetCheck>& targets,
+                                     Array<BatchEdgeChange>& edges) noexcept {
+    SwapChangeCollector collector{registry, access, targets, edges};
+    VisitMemberPairs(type, live, recorded, collector);
+    return collector.error == ErrorCode::None ? Result<void>::Success()
+                                              : Result<void>::Failure(collector.error);
+}
+
+void SwapStructMembers(ObjectBatchPublish& batch, const StructView& type, void* live,
+                       void* recorded) noexcept {
+    UndoStructPublish publish{batch};
+    publish.Begin(type, live);
+    VisitMemberPairs(type, live, recorded, publish);
 }
 
 } // namespace rocks::detail

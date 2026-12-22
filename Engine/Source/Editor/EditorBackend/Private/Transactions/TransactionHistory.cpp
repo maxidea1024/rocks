@@ -655,7 +655,7 @@ void TransactionHistory::RefreshAllPins() noexcept {
             for (const UniquePtr<TransactionTarget>& target : step->targets) {
                 for (TransactionField& field : target->fields) {
                     if (field.reference.Get() != nullptr) {
-                        PinReferences(*transaction, field);
+                        (void)PinReferences(*transaction, field);
                     }
                 }
             }
@@ -679,10 +679,11 @@ bool TransactionHistory::IsCovered(ObjectHandle handle) const noexcept {
     return covers(transactions_) || covers(removedRedo_) || covers(removedOld_);
 }
 
-void TransactionHistory::PinReferences(Transaction& transaction, TransactionField& field) noexcept {
+Result<void> TransactionHistory::PinReferences(const Transaction& transaction,
+                                               TransactionField& field) noexcept {
     field.pins.Clear();
     if (field.reference.Get() == nullptr) {
-        return;
+        return Result<void>::Success();
     }
 
     Array<ObjectHandle> handles(allocator_);
@@ -731,7 +732,10 @@ void TransactionHistory::PinReferences(Transaction& transaction, TransactionFiel
                      "reference record alive ({Error}); undoing it may fail for that object",
                      transaction.Title(), pinned ? failed : handles.Size(),
                      ErrorCodeName(firstError));
+        return Result<void>::Failure(firstError);
     }
+
+    return Result<void>::Success();
 }
 
 void TransactionHistory::ReleaseCoveredPins(StructuralStep& step) noexcept {
@@ -1135,7 +1139,7 @@ Result<usize> TransactionHistory::CutStrongReferences(Span<const ObjectHandle> t
             made.reference = Move(records[at]);
             made.confirmed = true;
             (void)owner.target->fields.TryPushBack(Move(made));
-            PinReferences(transaction, owner.target->fields[owner.target->fields.Size() - 1]);
+            (void)PinReferences(transaction, owner.target->fields[owner.target->fields.Size() - 1]);
         }
 
         // 끊은 owner의 패키지를 기록하고 dirty로 둔다(19.3절 — 관찰자 통지는 origin Undo다).
@@ -1267,14 +1271,15 @@ Result<void> TransactionHistory::RevertCut(CutReceipt& receipt) noexcept {
                          "References in object #{Slot} changed after they were cut for a failed "
                          "delete; restoring them discards that change",
                          entry.owner.slot);
-        } else if (current.Shape() == UndoReferenceShape::StructArray && stamp &&
-                   stamp.Value() != entry.stamp) {
-            // 원소의 값 멤버는 handle에 드러나지 않고 표지는 객체 전체의 것이라 "바뀌었을 수
+        } else if ((current.Shape() == UndoReferenceShape::StructArray ||
+                    current.Shape() == UndoReferenceShape::Struct) &&
+                   stamp && stamp.Value() != entry.stamp) {
+            // struct의 값 멤버는 handle에 드러나지 않고 표지는 객체 전체의 것이라 "바뀌었을 수
             // 있다"까지만 안다.
             Log::Warning(
                 LogEditorBackend,
-                "Object #{Slot} changed after references in its struct elements were cut "
-                "for a failed delete; restoring them discards any change to those elements",
+                "Object #{Slot} changed after references in its structs were cut for a failed "
+                "delete; restoring them discards any change to those structs",
                 entry.owner.slot);
         }
     }
@@ -2203,7 +2208,7 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
             // 참조 기록은 이제 반대쪽 handle을 담는다 — 다시 고정한다(17.11절 A2).
             for (TransactionField& field : target.fields) {
                 if (field.reference.Get() != nullptr) {
-                    PinReferences(transaction, field);
+                    (void)PinReferences(transaction, field);
                 }
             }
 
@@ -2460,7 +2465,161 @@ Span<const EditCompanion> TransactionCompanionsOf(Span<const EditCompanion> comp
     return Span<const EditCompanion>(companions.Data() + start, cursor - start);
 }
 
+// object의 최상위 필드 field의 지금 내용을 made에 기록한다(값 상자 — 강한 참조 필드는 참조 기록,
+// 17.11절 ST4c3b). 두 기록 모두 받지 않는 모양이면 Unsupported다.
+Result<void> CaptureField(Allocator& allocator, ObjectRegistry& registry,
+                          const ObjectAccessContext& access, ObjectHandle object, Guid field,
+                          TransactionField& made) noexcept {
+    made.field = field;
+    auto box = UniquePtr<DetachedValue>::TryMake(allocator, registry.ObjectAllocator());
+    if (!box) {
+        return Result<void>::Failure(box.Error());
+    }
+
+    Result<void> captured = CaptureUndoValue(registry, access, object, field, *box.Value());
+    if (captured) {
+        made.box = Move(box.Value());
+        return captured;
+    }
+
+    if (captured.Error() != ErrorCode::Unsupported) {
+        return captured;
+    }
+
+    auto reference = UniquePtr<UndoReferenceValue>::TryMake(allocator, registry.ObjectAllocator());
+    if (!reference) {
+        return Result<void>::Failure(reference.Error());
+    }
+
+    captured = CaptureUndoReferences(registry, access, object, field, *reference.Value());
+    if (captured) {
+        made.reference = Move(reference.Value());
+    }
+
+    return captured;
+}
+
 } // namespace
+
+Result<void> TransactionHistory::RecordObject(ObjectHandle object) noexcept {
+    if (auto entered = CheckStructuralEntry(); !entered) {
+        return entered;
+    }
+
+    auto lease = registry_.AcquireType(access_, object);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    Transaction& transaction = *Open();
+    TransactionStep* step = OpenValueStep(transaction);
+    TransactionTarget* existing = step != nullptr ? FindTarget(*step, object) : nullptr;
+    auto recorded = UniquePtr<TransactionTarget>::TryMake(allocator_, allocator_);
+    if (!recorded) {
+        return Result<void>::Failure(recorded.Error());
+    }
+
+    // 모두 기록할 수 있을 때만 Transaction에 넣는다.
+    TransactionTarget& target = *recorded.Value();
+    target.object = object;
+    for (const FieldSchema& field : lease.Value().Schema().fields) {
+        if (HasFlag(field.flags, FieldFlags::Transient) || IsEventField(field)) {
+            continue;
+        }
+
+        bool kept = false;
+        if (existing != nullptr) {
+            for (const TransactionField& each : existing->fields) {
+                kept = kept || each.field == field.id;
+            }
+        }
+
+        if (kept) {
+            continue;
+        }
+
+        TransactionField made(allocator_);
+        made.confirmed = true;
+        Result<void> captured =
+            CaptureField(allocator_, registry_, access_, object, field.id, made);
+        if (!captured) {
+            Log::Error(
+                LogEditorBackend,
+                "Field '{Field}' of object #{Slot} could not be recorded for undo ({Error}); "
+                "the object is not changed",
+                StringView(field.name.Data(), field.name.Size()), object.slot,
+                ErrorCodeName(captured.Error()));
+            return captured;
+        }
+
+        // 참조 대상을 지금 붙잡는다. 이미 회수된 대상은 기록을 막지 않는다(적용이 그 객체의 실패로
+        // 알린다).
+        if (auto pinned = PinReferences(transaction, made);
+            !pinned && pinned.Error() == ErrorCode::OutOfMemory) {
+            return pinned;
+        }
+
+        if (auto pushed = target.fields.TryPushBack(Move(made)); !pushed) {
+            return pushed;
+        }
+    }
+
+    // 되돌린 뒤의 dirty가 패키지 기록에 달려 있다. NotePackage가 실패하지 않게 자리를 잡는다.
+    AssetId package;
+    if (tracker_ != nullptr && TrackerPackageOf(object, package) &&
+        !HasPackage(transaction, package)) {
+        if (auto reserved = transaction.packages_.TryReserve(transaction.packages_.Size() + 1);
+            !reserved) {
+            return reserved;
+        }
+    }
+
+    // 넣을 자리를 모두 확보한 뒤 옮긴다(여기부터 실패하지 않는다).
+    if (!target.fields.IsEmpty()) {
+        UniquePtr<TransactionStep> opened;
+        if (existing != nullptr) {
+            if (auto reserved =
+                    existing->fields.TryReserve(existing->fields.Size() + target.fields.Size());
+                !reserved) {
+                return reserved;
+            }
+        } else {
+            if (step == nullptr) {
+                auto fresh = UniquePtr<TransactionStep>::TryMake(allocator_, allocator_);
+                if (!fresh) {
+                    return Result<void>::Failure(fresh.Error());
+                }
+
+                opened = Move(fresh.Value());
+                step = opened.Get();
+                if (auto reserved = transaction.steps_.TryReserve(transaction.steps_.Size() + 1);
+                    !reserved) {
+                    return reserved;
+                }
+            }
+
+            if (auto reserved = step->targets.TryReserve(step->targets.Size() + 1); !reserved) {
+                return reserved;
+            }
+        }
+
+        if (opened.Get() != nullptr) {
+            (void)transaction.steps_.TryPushBack(Move(opened));
+        }
+
+        if (existing != nullptr) {
+            for (TransactionField& each : target.fields) {
+                (void)existing->fields.TryPushBack(Move(each));
+            }
+        } else {
+            (void)step->targets.TryPushBack(Move(recorded.Value()));
+        }
+
+    }
+
+    NotePackage(&transaction, object);
+    return Result<void>::Success();
+}
 
 void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
     // 열린 편집은 기록 여부와 관계없이 센다(구조 진입 Busy — 17.11절 ST4c3b).
@@ -2536,26 +2695,9 @@ void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
             }
 
             TransactionField made(allocator_);
-            made.field = field;
             made.serial = batch.serial;
-            auto box = UniquePtr<DetachedValue>::TryMake(allocator_, registry_.ObjectAllocator());
             Result<void> captured =
-                box ? CaptureUndoValue(registry_, access_, object, field, *box.Value())
-                    : Result<void>::Failure(box.Error());
-            if (captured) {
-                made.box = Move(box.Value());
-            } else if (captured.Error() == ErrorCode::Unsupported) {
-                // 강한 참조 필드는 참조 기록으로 담는다(17.11절 ST4c3b — 받지 않는 모양만 남는다).
-                auto reference =
-                    UniquePtr<UndoReferenceValue>::TryMake(allocator_, registry_.ObjectAllocator());
-                captured = reference ? CaptureUndoReferences(registry_, access_, object, field,
-                                                             *reference.Value())
-                                     : Result<void>::Failure(reference.Error());
-                if (captured) {
-                    made.reference = Move(reference.Value());
-                }
-            }
-
+                CaptureField(allocator_, registry_, access_, object, field, made);
             if (captured && step == nullptr) {
                 auto opened = UniquePtr<TransactionStep>::TryMake(allocator_, allocator_);
                 captured = opened ? transaction->steps_.TryPushBack(Move(opened.Value()))
@@ -2578,7 +2720,7 @@ void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
             if (captured) {
                 captured = target->fields.TryPushBack(Move(made));
                 if (captured) {
-                    PinReferences(*transaction, target->fields[target->fields.Size() - 1]);
+                    (void)PinReferences(*transaction, target->fields[target->fields.Size() - 1]);
                 }
             }
 

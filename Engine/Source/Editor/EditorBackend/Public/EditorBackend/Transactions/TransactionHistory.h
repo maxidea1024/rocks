@@ -456,6 +456,24 @@ public:
                                       EdgeFilter edge, void* user,
                                       CutReceipt* receipt = nullptr) noexcept;
 
+    // object의 저장되는 최상위 필드(Transient와 이벤트를 뺀 모두)의 지금 내용을 열린 Transaction에
+    // 확정 기록으로 넣는다(UE Modify — Docs/Design/MeshEditor 10.9절). 편집 진입점을 거치지 않고
+    // 객체를 통째로 고치는 도구(재임포트)가 고치기 직전에 부른다. 하위 객체는 따라가지 않는다. 같은
+    // 값 단계에 이미 기록된 필드는 그 옛 기록을 둔다(첫 기록 규칙). 객체의 패키지를 적고 dirty로
+    // 둔다. 관찰자는 부르지 않는다 — 고친 쪽이 끝난 뒤 스스로 다시 읽게 알린다.
+    //
+    // 오류: CheckStructuralEntry의 오류(열린 Transaction 없음 NotFound, 적용 중·열린 편집·준비
+    // 구간 Busy), 죽은 객체 StaleHandle, 기록할 수 없는 필드의 오류(필드 이름을 Error 로그에
+    // 남긴다), 할당 실패. 실패하면 Transaction과 dirty는 그대로다 — 호출자는 객체를 고치지 않는다.
+    //
+    // 사용 예(재임포트):
+    //   TransactionScope scope(history, title);
+    //   for (const ObjectHandle output : outputs) {
+    //       if (auto recorded = history.RecordObject(output); !recorded) { return recorded; }
+    //   }
+    //   ... 임포터가 output의 필드를 바로 고친다 ...
+    Result<void> RecordObject(ObjectHandle object) noexcept;
+
     // receipt의 끊기를 되돌린다: 끊기 전 기록으로 되쓰고(ApplyUndo — 관찰자는 origin Undo로 받는다)
     // 그 끊기가 새로 넣은 기록을 Transaction에서 뺀다. 되돌리지 못한 owner는 Error 로그와 함께
     // 기록으로 남는다(Transaction의 undo·Cancel이 되돌린다). 끝나면 영수증은 빈다. 끊긴 대상이
@@ -565,7 +583,8 @@ private:
     Result<TransactionOutcome> Apply(Transaction& transaction, bool wantRedoSide) noexcept;
     // 참조 기록의 handle을 다시 고정하고(null·기록부 구조 단계가 덮는 것·중복 제외) 예산 계수를
     // 서로 다른 handle 수로 다시 센다. 실패는 Warning이다.
-    void PinReferences(Transaction& transaction, TransactionField& field) noexcept;
+    // 고정하지 못한 대상이 있으면 Warning을 남기고 처음 오류를 돌려준다.
+    Result<void> PinReferences(const Transaction& transaction, TransactionField& field) noexcept;
     // 적용할 대상들의 참조 필드 지금 내용(교환 뒤 기록에 들어올 handle)을 out에 고정한다(적용
     // 동안의 다리 고정). 오류: 할당 실패(그때 아무것도 쓰지 않았다).
     Result<void> PinCurrentReferences(Transaction& transaction,

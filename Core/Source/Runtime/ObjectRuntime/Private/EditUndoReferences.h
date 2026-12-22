@@ -31,6 +31,7 @@ inline bool SameFieldShape(const FieldSchema& left, const FieldSchema& right) no
 // 대상 하나의 참조 필드 교환 준비다. 준비는 객체를 바꾸지 않는다: 단일 참조는 자리를 찾고(되쓰기 —
 // ReadOnly 허용), 컨테이너는 살아 있는 컨테이너에 준비 사본을 묶은 뒤 사본 내용을 기록과 맞바꾼다.
 // StructRefArray는 기록 블록을 추가 원소로 넣고, 게시가 떼어 낸 옛 블록을 Commit이 기록에 준다.
+// struct 필드는 게시가 멤버마다 기록 사본과 바로 맞바꾼다.
 // 간선 변경(옛·새 내용의 다중집합 차이)과 새 대상 재확인을 Targets()·Edges()로 내고, 구간 안
 // Publish 뒤 Commit이 기록을 적용 전 내용으로 바꾼다. 실패하면 Abandon이 기록을 그대로 돌려 놓는다.
 // 단위는 이동할 수 없어 Reserve가 한 번 확보한 자리를 대상마다 다시 쓴다.
@@ -78,6 +79,11 @@ private:
     Result<void> PrepareElements(ObjectRegistry& registry, const ObjectAccessContext& access,
                                  ObjectHandle object, PropertyPath path, Unit& unit) noexcept;
 
+    // 강한 참조를 담은 struct 필드 하나를 준비한다(17.11절 ST4c3a3): 살아 있는 값의 자리를 찾고
+    // 바뀌는 참조 자리의 간선 변경을 붙인다. 기록은 게시 전까지 그대로다.
+    Result<void> PrepareStruct(ObjectRegistry& registry, const ObjectAccessContext& access,
+                               ObjectHandle object, Unit& unit) noexcept;
+
     struct Unit {
         explicit Unit(Allocator& allocator) noexcept : stage(allocator), elements(allocator) {
         }
@@ -87,6 +93,8 @@ private:
         PreparedStructElements elements;
         UndoReferenceValue* record = nullptr;
         ObjectHandle previous{};
+        // struct 필드의 살아 있는 값 자리다(객체 저장소 안 — 게시까지 옮겨 가지 않는다).
+        void* place = nullptr;
         bool swapped = false;
         // 단일 참조가 지금 값과 같아 바꾸지 않는다(게시·재확인·간선 없음).
         bool unchanged = false;
