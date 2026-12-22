@@ -16,9 +16,17 @@
       "source": "Target",
       "context": "rocks::StateTreePropertyBinding::target DisplayName"
     },
+    "0780de07-9161-7ddb-90d0-be1927cd7f72": {
+      "source": "Succeeds",
+      "context": "rocks::StateTreeTaskCompletionCondition::Succeeds DisplayName"
+    },
     "0802b012-8369-2350-88e2-df78c8b889a0": {
       "source": "Evaluators",
       "context": "rocks::StateTree::evaluators DisplayName"
+    },
+    "0b8311fa-4127-cde5-76d3-ea0622802c5d": {
+      "source": "State Tree Ref Value Type",
+      "context": "rocks::StateTreeRefValueType DisplayName"
     },
     "0bbc257a-10db-f822-98ca-2970e2f9ee10": {
       "source": "Forced True",
@@ -64,6 +72,10 @@
       "source": "On Event",
       "context": "rocks::StateTreeTransitionTrigger::OnEvent DisplayName"
     },
+    "197a1caa-3dcd-b2c1-7ab9-87dc3a173c5d": {
+      "source": "Float 64",
+      "context": "rocks::StateTreeRefValueType::Float64 DisplayName"
+    },
     "1b5e8dbb-d049-3cdd-4a71-b72404cc6f54": {
       "source": "None",
       "context": "rocks::StateTreeTransitionType::None DisplayName"
@@ -80,6 +92,10 @@
       "source": "Tag",
       "context": "rocks::StateTreeState::tag DisplayName"
     },
+    "1d202c2c-28ea-1319-c953-e58803d1ac18": {
+      "source": "Int 64",
+      "context": "rocks::StateTreeRefValueType::Int64 DisplayName"
+    },
     "1e6dab1b-e55d-6a98-cea5-c8552dc3b915": {
       "source": "Succeeded",
       "context": "rocks::StateTreeTransitionType::Succeeded DisplayName"
@@ -92,6 +108,14 @@
       "source": "Id",
       "context": "rocks::StateTreeStateLink::id DisplayName"
     },
+    "1ee7030f-51d9-e85e-7134-3c2181b000df": {
+      "source": "State Tree Event",
+      "context": "rocks::StateTreeEvent DisplayName"
+    },
+    "1f3f1bc8-b40e-9dc6-040a-dc87cde9d978": {
+      "source": "Soft Object",
+      "context": "rocks::StateTreeRefValueType::SoftObject DisplayName"
+    },
     "1f9a554d-fbaf-e551-00ba-49aa76a081f4": {
       "source": "Conditions",
       "context": "rocks::StateTreeTransition::conditions DisplayName"
@@ -100,9 +124,17 @@
       "source": "Enter Conditions",
       "context": "rocks::StateTreeState::enterConditions DisplayName"
     },
+    "23bb279d-9fba-b2c0-0fe1-ac46da0827df": {
+      "source": "Has Required Event to Enter",
+      "context": "rocks::StateTreeState::hasRequiredEventToEnter DisplayName"
+    },
     "24d4fa21-aafa-f2fa-ee3b-c797d130f376": {
       "source": "Low",
       "context": "rocks::StateTreeTransitionPriority::Low DisplayName"
+    },
+    "2564498c-7b2d-1988-2305-00a558839090": {
+      "source": "Name",
+      "context": "rocks::StateTreeRefValueType::Name DisplayName"
     },
     "268923ee-be1c-64bf-27e3-934fbb94f1e6": {
       "source": "Linked",
@@ -128,6 +160,22 @@
       "source": "State Tree Transition Type",
       "context": "rocks::StateTreeTransitionType DisplayName"
     },
+    "35232925-65f4-0f4f-ffe4-8792f345abc3": {
+      "source": "Considerations",
+      "context": "rocks::StateTreeState::considerations DisplayName"
+    },
+    "363fa59a-d349-6f55-083e-b201d88b8fba": {
+      "source": "Parameters",
+      "context": "rocks::StateTreeState::parameters DisplayName"
+    },
+    "36d4530f-51a0-b8fe-190f-66f498ee5f33": {
+      "source": "Copy Parameter Bindings on Tick",
+      "context": "rocks::StateTreeState::copyParameterBindingsOnTick DisplayName"
+    },
+    "3a0893b7-2c4d-ba91-0796-888b53ee5243": {
+      "source": "Class",
+      "context": "rocks::StateTreeRefValueType::Class DisplayName"
+    },
     "3cc98a71-7907-f773-c46d-20745426ba92": {
       "source": "Sub Trees",
       "context": "rocks::StateTree::subTrees DisplayName"
@@ -140,9 +188,25 @@
       "source": "Next State",
       "context": "rocks::StateTreeTransitionType::NextState DisplayName"
     },
+    "4115785e-e47f-3582-cbbf-db66e9942fad": {
+      "source": "Consume Event on Select",
+      "context": "rocks::StateTreeEventDesc::consumeEventOnSelect DisplayName"
+    },
+    "41ff8984-86bc-af55-d4c8-29bd8158932d": {
+      "source": "Parameters Id",
+      "context": "rocks::StateTreeState::parametersId DisplayName"
+    },
     "43558398-1d6b-df10-e71f-d5c3a47d6132": {
       "source": "State Tree Transition Trigger",
       "context": "rocks::StateTreeTransitionTrigger DisplayName"
+    },
+    "440897be-3ecc-caab-c648-93dc12702c20": {
+      "source": "Type Id",
+      "context": "rocks::StateTreeParameterRef::typeId DisplayName"
+    },
+    "4410e0e9-beb4-e8f3-9003-6f32dc09c3d7": {
+      "source": "State Tree Parameter Ref",
+      "context": "rocks::StateTreeParameterRef DisplayName"
     },
     "4894dca7-bfcf-c91b-153b-7c4c1fab3d0a": {
       "source": "Type",
@@ -156,6 +220,10 @@
       "source": "On Tick",
       "context": "rocks::StateTreeTransitionTrigger::OnTick DisplayName"
     },
+    "4a7d5e0a-6843-6a15-89d7-b526e072e61e": {
+      "source": "Parameter Overrides",
+      "context": "rocks::StateTreeState::parameterOverrides DisplayName"
+    },
     "4b08ab2b-6ac1-9c36-e067-7a1ad62e9ba8": {
       "source": "State",
       "context": "Category State"
@@ -164,17 +232,37 @@
       "source": "Medium",
       "context": "rocks::StateTreeTransitionPriority::Medium DisplayName"
     },
+    "508198d1-7206-91c7-b0b4-2b9f0150d321": {
+      "source": "State Tree Property Function",
+      "context": "rocks::StateTreePropertyFunction DisplayName"
+    },
+    "5392ff21-d1ca-514f-e2db-9f1e74f5de89": {
+      "source": "Int 16",
+      "context": "rocks::StateTreeRefValueType::Int16 DisplayName"
+    },
     "55414541-244d-459a-74fd-7a6a8914569e": {
       "source": "State Tree State Change Type",
       "context": "rocks::StateTreeStateChangeType DisplayName"
+    },
+    "56059258-b4f1-c438-349b-2e0b24d5e56f": {
+      "source": "Int 32",
+      "context": "rocks::StateTreeRefValueType::Int32 DisplayName"
     },
     "571b4267-b104-a18b-6cfd-be6f5ed754d2": {
       "source": "None",
       "context": "rocks::StateTreeStateChangeType::None DisplayName"
     },
+    "5735913b-ff09-8bbe-617b-f1880ba3f023": {
+      "source": "UInt 32",
+      "context": "rocks::StateTreeRefValueType::UInt32 DisplayName"
+    },
     "576bfc60-9490-ed3b-ccc3-12a77a3facef": {
       "source": "Failed",
       "context": "rocks::StateTreeFinishTaskType::Failed DisplayName"
+    },
+    "5ad7aa70-6edd-083c-f170-0f1372a6d763": {
+      "source": "Float 32",
+      "context": "rocks::StateTreeRefValueType::Float32 DisplayName"
     },
     "5e61f3fc-02d2-0183-2023-59e7b6149b5f": {
       "source": "Copy",
@@ -183,6 +271,14 @@
     "603acb22-567e-c185-efaf-85e0a660d29c": {
       "source": "Running",
       "context": "rocks::StateTreeRunStatus::Running DisplayName"
+    },
+    "60adb7f4-4ba0-1a22-12fa-016b30ecaa45": {
+      "source": "Fails",
+      "context": "rocks::StateTreeTaskCompletionCondition::Fails DisplayName"
+    },
+    "61bbcffa-7b72-126e-846c-d5d3ec29167e": {
+      "source": "Tag",
+      "context": "rocks::StateTreeEventDesc::tag DisplayName"
     },
     "63569f4c-b3e7-cf4f-2697-0a94a69828fa": {
       "source": "None",
@@ -196,6 +292,10 @@
       "source": "Id",
       "context": "rocks::StateTreeTransition::id DisplayName"
     },
+    "67728c12-beb1-e5b8-95b2-edc7d7c0fa65": {
+      "source": "Delegate Listener",
+      "context": "rocks::StateTreeTransition::delegateListener DisplayName"
+    },
     "67b42097-2c45-4a21-cc56-e9ad270c27e4": {
       "source": "State Tree State Selection Behavior",
       "context": "rocks::StateTreeStateSelectionBehavior DisplayName"
@@ -207,6 +307,10 @@
     "67de13cd-fbaa-d56a-70bc-38262b68adb9": {
       "source": "State",
       "context": "rocks::StateTreeStateType::State DisplayName"
+    },
+    "695df362-a2e1-f2da-e9db-7f6ba8067683": {
+      "source": "State Tree Consideration",
+      "context": "rocks::StateTreeConsideration DisplayName"
     },
     "6a58cfc8-19c4-96b0-0ef3-3e940c8465e5": {
       "source": "Parent",
@@ -248,6 +352,10 @@
       "source": "Critical",
       "context": "rocks::StateTreeTransitionPriority::Critical DisplayName"
     },
+    "7f613163-c1c9-aff7-0d41-d204ebfc9d42": {
+      "source": "Weight",
+      "context": "rocks::StateTreeState::weight DisplayName"
+    },
     "80532476-4a47-db5b-0811-493ed9e41b38": {
       "source": "State Tree Transition Priority",
       "context": "rocks::StateTreeTransitionPriority DisplayName"
@@ -272,9 +380,17 @@
       "source": "Forced False",
       "context": "rocks::StateTreeConditionEvaluationMode::ForcedFalse DisplayName"
     },
+    "83ff05c6-7f44-c26e-df1a-adba61500b52": {
+      "source": "Expression Operand",
+      "context": "rocks::StateTreeConsideration::expressionOperand DisplayName"
+    },
     "8671ca9d-3413-ef3e-5617-1f3552bc0165": {
       "source": "Check Prerequisites when Activating Child Directly",
       "context": "rocks::StateTreeState::checkPrerequisitesWhenActivatingChildDirectly DisplayName"
+    },
+    "87c9d500-428a-776f-e6da-f01acb575413": {
+      "source": "Payload Type",
+      "context": "rocks::StateTreeEventDesc::payloadType DisplayName"
     },
     "880e0384-ef0d-150d-7573-0009405af024": {
       "source": "Name",
@@ -304,6 +420,14 @@
       "source": "Bindings",
       "context": "rocks::StateTree::bindings DisplayName"
     },
+    "8f93ee4d-ed7f-ab20-3938-b23663235335": {
+      "source": "UInt 64",
+      "context": "rocks::StateTreeRefValueType::UInt64 DisplayName"
+    },
+    "9478c10c-00f0-c83f-cd6b-4f8887bfe34c": {
+      "source": "None",
+      "context": "rocks::StateTreeTaskCompletionCondition::None DisplayName"
+    },
     "950461df-0e6c-005c-60c1-52843c05df10": {
       "source": "None",
       "context": "rocks::StateTreeTransitionPriority::None DisplayName"
@@ -312,6 +436,10 @@
       "source": "State Tree Task Completion Type",
       "context": "rocks::StateTreeTaskCompletionType DisplayName"
     },
+    "972f2ea7-8f45-8b8b-5901-4164704e4ec4": {
+      "source": "Optional",
+      "context": "rocks::StateTreeParameterRef::optional DisplayName"
+    },
     "97f38733-fdee-2125-6beb-bb9a599afdc0": {
       "source": "Evaluation Mode",
       "context": "rocks::StateTreeCondition::evaluationMode DisplayName"
@@ -319,6 +447,10 @@
     "99ac24a4-86be-fde9-ca05-0b34072feada": {
       "source": "Failed",
       "context": "rocks::StateTreeRunStatus::Failed DisplayName"
+    },
+    "99bed863-a887-daad-9f23-b2ba387e19e4": {
+      "source": "Is Array",
+      "context": "rocks::StateTreeParameterRef::isArray DisplayName"
     },
     "9a3eff0a-8131-00d4-4829-901b43ddddf7": {
       "source": "Failed",
@@ -340,6 +472,14 @@
       "source": "StateTree",
       "context": "Category StateTree"
     },
+    "a48c69c3-9912-aa48-60cc-3537b3a20db4": {
+      "source": "Linked Subtree",
+      "context": "rocks::StateTreeState::linkedSubtree DisplayName"
+    },
+    "a55bd907-b614-0b6b-cc2a-71f315f13533": {
+      "source": "State Tree Delegate Dispatcher",
+      "context": "rocks::StateTreeDelegateDispatcher DisplayName"
+    },
     "ac8f5b42-bb38-7133-86b1-781836eca2ad": {
       "source": "Task Enabled",
       "context": "rocks::StateTreeTask::taskEnabled DisplayName"
@@ -347,6 +487,14 @@
     "ad03389c-6059-65b5-b1f3-0de24d4593df": {
       "source": "Sustained",
       "context": "rocks::StateTreeStateChangeType::Sustained DisplayName"
+    },
+    "adeb0b15-6da4-2ad5-0c62-d381196ace87": {
+      "source": "Property Functions",
+      "context": "rocks::StateTree::propertyFunctions DisplayName"
+    },
+    "afd949c0-cd68-379f-5256-cbd719132cac": {
+      "source": "Bool",
+      "context": "rocks::StateTreeRefValueType::Bool DisplayName"
     },
     "b16869c3-28b0-ba5c-4fce-e40a37dee4ae": {
       "source": "Expression Indent",
@@ -368,6 +516,10 @@
       "source": "State Tree Schema",
       "context": "rocks::StateTreeSchema DisplayName"
     },
+    "b7f673c6-0b60-c3a8-16b5-909735a2d783": {
+      "source": "State Tree Event Desc",
+      "context": "rocks::StateTreeEventDesc DisplayName"
+    },
     "baa0ad44-d3cd-685f-d588-e1b247ebb3cf": {
       "source": "State Tree Finish Task Type",
       "context": "rocks::StateTreeFinishTaskType DisplayName"
@@ -375,6 +527,10 @@
     "bb34a93f-84d1-9293-66a3-436695e0a87f": {
       "source": "Transition Enabled",
       "context": "rocks::StateTreeTransition::transitionEnabled DisplayName"
+    },
+    "bb97eafb-94b6-e2e7-036d-1c3e08ced982": {
+      "source": "Enum",
+      "context": "rocks::StateTreeRefValueType::Enum DisplayName"
     },
     "bbc54573-ff7d-62e5-879e-dee848076f88": {
       "source": "Next Parent",
@@ -384,6 +540,10 @@
       "source": "All",
       "context": "rocks::StateTreeTaskCompletionType::All DisplayName"
     },
+    "be23d27b-7928-9623-e509-afe7962bcb40": {
+      "source": "Required Event",
+      "context": "rocks::StateTreeTransition::requiredEvent DisplayName"
+    },
     "bea17329-fc9b-5c5a-8b06-900fab49f390": {
       "source": "State Tree Evaluator",
       "context": "rocks::StateTreeEvaluator DisplayName"
@@ -391,6 +551,18 @@
     "c2c5e269-fb8a-d68d-8d56-1b21809e453d": {
       "source": "State Tree State Type",
       "context": "rocks::StateTreeStateType DisplayName"
+    },
+    "c333700f-0ab8-b767-2626-3db16790312a": {
+      "source": "Parameters",
+      "context": "rocks::StateTree::parameters DisplayName"
+    },
+    "c3644210-c6df-44bc-363a-22b57e597310": {
+      "source": "Tag",
+      "context": "rocks::StateTreeEvent::tag DisplayName"
+    },
+    "c3da5dc5-ffa4-92bb-0ffc-d0dd02237a62": {
+      "source": "State Tree Property Ref",
+      "context": "rocks::StateTreePropertyRef DisplayName"
     },
     "c4294386-178c-ed19-cc90-a30c95cf1e0c": {
       "source": "Tasks",
@@ -404,6 +576,18 @@
       "source": "State Tree Task",
       "context": "rocks::StateTreeTask DisplayName"
     },
+    "ca6063a7-4a15-89be-dd0f-4eee43a76847": {
+      "source": "State Tree Delegate Listener",
+      "context": "rocks::StateTreeDelegateListener DisplayName"
+    },
+    "cca311b5-6a74-1071-963b-08177e31ebab": {
+      "source": "Value Type",
+      "context": "rocks::StateTreeParameterRef::valueType DisplayName"
+    },
+    "cccbe369-a0fd-18ed-8b43-e9dd87addba0": {
+      "source": "None",
+      "context": "rocks::StateTreeRefValueType::None DisplayName"
+    },
     "cd8564ba-617b-040f-6731-57c5e32d8515": {
       "source": "Name",
       "context": "rocks::StateTreeNode::name DisplayName"
@@ -415,6 +599,14 @@
     "ceccd65f-a6f3-cff8-328a-11ff4318e76a": {
       "source": "Normal",
       "context": "rocks::StateTreeTransitionPriority::Normal DisplayName"
+    },
+    "cf4ba7dd-cdcd-2f73-38aa-e71375788324": {
+      "source": "Expression Indent",
+      "context": "rocks::StateTreeConsideration::expressionIndent DisplayName"
+    },
+    "cfbbf69c-5482-f8f0-d5bf-0ebcb85de0ff": {
+      "source": "Completion",
+      "context": "rocks::StateTreePropertyBinding::completion DisplayName"
     },
     "d0c6eba4-ad8a-3082-8fb8-7ccc7d08bec7": {
       "source": "Or",
@@ -432,6 +624,10 @@
       "source": "Subtree",
       "context": "rocks::StateTreeStateType::Subtree DisplayName"
     },
+    "d5f676a5-8388-2e5e-17ba-1bd3bcc2742d": {
+      "source": "Event",
+      "context": "Category Event"
+    },
     "d7a1e172-1508-f95f-1762-2aa016d73910": {
       "source": "High",
       "context": "rocks::StateTreeTransitionPriority::High DisplayName"
@@ -443,6 +639,10 @@
     "db5a3e76-5b5b-b2f2-e3f4-90eaf57c4002": {
       "source": "State Tree Transition",
       "context": "rocks::StateTreeTransition DisplayName"
+    },
+    "dc92b9e0-ba15-0b03-3ecb-d468d5484abd": {
+      "source": "Text",
+      "context": "rocks::StateTreeRefValueType::Text DisplayName"
     },
     "ddea9b1d-bbf8-dd49-77aa-ccea65bc6299": {
       "source": "None",
@@ -460,6 +660,14 @@
       "source": "Succeeded",
       "context": "rocks::StateTreeRunStatus::Succeeded DisplayName"
     },
+    "e1061a20-4d13-648d-755a-137f628f141c": {
+      "source": "Consideration",
+      "context": "Category Consideration"
+    },
+    "e33945ff-5522-7809-d7b5-f35302bbaa42": {
+      "source": "UInt 8",
+      "context": "rocks::StateTreeRefValueType::UInt8 DisplayName"
+    },
     "e50f2b38-9cf4-93cd-53c4-21e942bed8a8": {
       "source": "Delay Duration",
       "context": "rocks::StateTreeTransition::delayDuration DisplayName"
@@ -468,9 +676,21 @@
       "source": "On State Completed",
       "context": "rocks::StateTreeTransitionTrigger::OnStateCompleted DisplayName"
     },
+    "e67228aa-d6f4-84e8-b630-5b16e4a00bfd": {
+      "source": "Custom Tick Rate",
+      "context": "rocks::StateTreeState::customTickRate DisplayName"
+    },
     "e818e7df-ddcf-5013-46af-42c08e7b44b1": {
       "source": "Evaluated",
       "context": "rocks::StateTreeConditionEvaluationMode::Evaluated DisplayName"
+    },
+    "e88f2c28-6b66-e3d4-bd65-fe4902b5e935": {
+      "source": "UInt 16",
+      "context": "rocks::StateTreeRefValueType::UInt16 DisplayName"
+    },
+    "e8d37a53-370f-a90a-8dbc-5c839e7a067a": {
+      "source": "Object",
+      "context": "rocks::StateTreeRefValueType::Object DisplayName"
     },
     "eafca358-200b-917f-1c10-68c5e13d0929": {
       "source": "State Tree Run Status",
@@ -500,29 +720,65 @@
       "source": "Unset",
       "context": "rocks::StateTreeRunStatus::Unset DisplayName"
     },
+    "ee79c0bb-e8b8-c434-15f6-6e37ddce5fa4": {
+      "source": "State Tree Task Completion Condition",
+      "context": "rocks::StateTreeTaskCompletionCondition DisplayName"
+    },
     "ef1b5056-a9c6-62c4-3ec1-b920d91a7c77": {
       "source": "Try Follow Transitions",
       "context": "rocks::StateTreeStateSelectionBehavior::TryFollowTransitions DisplayName"
+    },
+    "ef28988e-541a-b038-00cb-12f9642df0ea": {
+      "source": "Parameters Id",
+      "context": "rocks::StateTree::parametersId DisplayName"
     },
     "ef553701-952d-31d7-279f-0bc30a197f3a": {
       "source": "Priority",
       "context": "rocks::StateTreeTransition::priority DisplayName"
     },
+    "f0f0c9c9-296c-7ce0-848d-4abadd6e14cc": {
+      "source": "Completes",
+      "context": "rocks::StateTreeTaskCompletionCondition::Completes DisplayName"
+    },
     "f135641e-f961-7132-8965-d4d5b9b13a5f": {
       "source": "Linked Asset",
       "context": "rocks::StateTreeStateType::LinkedAsset DisplayName"
+    },
+    "f1822f0b-e2ba-bb61-459f-99999938a0c0": {
+      "source": "Int 8",
+      "context": "rocks::StateTreeRefValueType::Int8 DisplayName"
+    },
+    "f198736e-3b65-901f-0dd9-da8c7987f206": {
+      "source": "Struct",
+      "context": "rocks::StateTreeRefValueType::Struct DisplayName"
     },
     "f2f0e657-75cb-d648-d7f7-4dbac4e28b92": {
       "source": "Enabled",
       "context": "rocks::StateTreeState::enabled DisplayName"
     },
+    "f2f633b1-2c47-1d42-3ecd-27209a554bd0": {
+      "source": "Payload",
+      "context": "rocks::StateTreeEvent::payload DisplayName"
+    },
+    "f380c07f-d67e-7968-2542-df12f667333c": {
+      "source": "Required Event to Enter",
+      "context": "rocks::StateTreeState::requiredEventToEnter DisplayName"
+    },
     "f445b2e1-0090-fc24-c4d9-0b0e7ad6751d": {
       "source": "Selection Behavior",
       "context": "rocks::StateTreeState::selectionBehavior DisplayName"
     },
+    "f5478bd3-f1d3-34f2-4a9e-e8a81213d58f": {
+      "source": "Has Custom Tick Rate",
+      "context": "rocks::StateTreeState::hasCustomTickRate DisplayName"
+    },
     "f7739404-f47e-5b14-2e28-199c6a8293d8": {
       "source": "State Tree Node",
       "context": "rocks::StateTreeNode DisplayName"
+    },
+    "fa5641e1-ebb7-3293-1e2a-82134c80263d": {
+      "source": "String",
+      "context": "rocks::StateTreeRefValueType::String DisplayName"
     },
     "fac6c0d3-fc25-d4b5-fd83-d9a6d11388f6": {
       "source": "Transition",
@@ -531,6 +787,10 @@
     "fb18a0e5-a23d-3741-2490-c67bae6f5542": {
       "source": "State Tree Transition Change Type Rules",
       "context": "rocks::StateTreeTransitionChangeTypeRules DisplayName"
+    },
+    "fd26a004-3104-d6f9-6318-c03da981568c": {
+      "source": "Origin",
+      "context": "rocks::StateTreeEvent::origin DisplayName"
     },
     "fd2977c8-04a7-d9c6-5394-753522c65c6c": {
       "source": "Goto State",

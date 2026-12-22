@@ -1444,26 +1444,6 @@ void TypeChecker::AddInheritedImplementations() noexcept {
     }
 }
 
-template <typename Visit>
-void TypeChecker::ForEachCallTarget(uint32 callee, bool dispatch, Visit&& visit) const noexcept {
-    if (callee == NoSymbol) {
-        return;
-    }
-
-    const uint32 own = effectOfSymbol_[callee];
-    if (own != NoLocalIndex) {
-        visit(own);
-    }
-
-    if (!dispatch) {
-        return; // `base.F(...)`는 기반 구현 본문만이다
-    }
-
-    for (uint32 index = dispatchFirst_[callee]; index < dispatchFirst_[callee + 1]; ++index) {
-        visit(dispatchBodies_[index]);
-    }
-}
-
 uint32 TypeChecker::SiteEffects(const EffectSite& site) const noexcept {
     uint32 bits = site.bits & ~EffectBits::Markers;
     ForEachCallTarget(site.callee, (site.bits & EffectBits::NonVirtual) == 0,
@@ -1665,9 +1645,45 @@ void TypeChecker::AnalyzeEffects() noexcept {
     }
 
     MarkInterfaceImplementations(engineImplementations_, true);
+    Array<uint8> implementations(allocator_);
+    if (auto resized = implementations.TryResize(symbolCount); !resized) {
+        binder_.error_ = resized.Error();
+        return;
+    }
+
+    for (uint8& mark : implementations) {
+        mark = 0;
+    }
+
+    MarkInterfaceImplementations(implementations, false);
     for (uint32 index = 0; index < bodyCount && binder_.error_ == ErrorCode::None; ++index) {
         CheckBodyContext(index);
         CheckRpcValidation(index);
+        const uint32 symbol = effectBodies_[index].symbol;
+        if (symbol != NoSymbol && implementations[symbol] != 0) {
+            CheckRpcImplementation(index);
+        }
+    }
+}
+
+void TypeChecker::CheckRpcImplementation(uint32 bodyIndex) noexcept {
+    // interface로 부르면 접두가 없어 RPC 본문이 부른 쪽에서 돈다(S1004를 피하는 길 — 3.15절).
+    const EffectBody& body = effectBodies_[bodyIndex];
+    const StringView name = compilation_.symbols_[body.symbol].name;
+    if (RpcTarget(body.symbol).IsEmpty()) {
+        return;
+    }
+
+    CheckContext context;
+    context.module = body.module;
+    StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+    message.AppendFormat("The RPC '{}' cannot implement an interface function.", name);
+    if (binder_.Succeeded(message)) {
+        Report(context, DiagnosticCode::AttributeNotAllowed,
+               compilation_.trees_[body.module].Child(body.node, 2), message.View(),
+               "A call through the interface has no 'Server.', 'AllClients.' or 'OwnerClient.' "
+               "prefix, so it would run the body on the caller's side.",
+               "Implement the interface with a plain function that calls the RPC.");
     }
 }
 

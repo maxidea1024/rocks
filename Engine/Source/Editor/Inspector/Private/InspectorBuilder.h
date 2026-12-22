@@ -11,6 +11,7 @@
 namespace rocks::editor {
 
 class InspectorLayoutBuilder;
+enum class InspectorCategoryPriority : uint8;
 struct InspectorCustomRow;
 
 // 컨테이너 원소 질의 결과다(29장 ST6b3b 세부 3·4): 원소 수와, Set·Map이면 삽입 순서의 키(wire —
@@ -65,6 +66,8 @@ struct InspectorBuildSectionRow {
 // 순서다. 스키마는 원본의 묶음 lease가 지킨다.
 struct InspectorBuildSection {
     StringView category{};
+    // 기록한 작성기다(0은 보기 대상, 그다음은 InspectorBuildObject 번호 + 1).
+    uint32 source = 0;
     uint32 group = 0;
     const FieldSchema* field = nullptr;
     StructView fieldStruct{};
@@ -77,12 +80,24 @@ struct InspectorBuildSection {
 // 마디가 없다).
 struct InspectorBuildCustom {
     StringView category{};
+    // 기록한 작성기다(InspectorBuildSection::source와 같다).
+    uint32 source = 0;
     StringView tag{};
     uint32 parent = InspectorNoCustom;
     bool group = false;
     bool initiallyCollapsed = false;
     bool shown = true;
     const InspectorCustomRow* row = nullptr;
+};
+
+// 원본이 확인한 객체 필드 묶음이다(47장 CT2 — Actor 속성에 넣는 컴포넌트 하나): group은 대상 묶음
+// 번호, field는 그 객체를 담은 기준 타입 필드 번호(도구 이름이 instance 이름), type은 묶음 공통
+// 타입, layout은 그 묶음의 배치 기록이다. 모두 Build가 끝날 때까지 살아 있어야 한다.
+struct InspectorBuildObject {
+    uint32 group = 0;
+    usize field = 0;
+    const TypeLease* type = nullptr;
+    const InspectorLayoutBuilder* layout = nullptr;
 };
 
 // 기준 타입 → 마디 표다(Docs/Design/RocksStrata 29장 STD111, 29.3절 InspectorBuilder — UE
@@ -107,7 +122,7 @@ public:
     InspectorBuilder(Allocator& allocator, TypeRegistry& types, InspectorTable& table,
                      InspectorQueries queries = {}) noexcept
         : allocator_(allocator), types_(types), table_(table), queries_(queries),
-          ancestors_(allocator) {
+          sources_(allocator) {
     }
 
     // base(클래스 lease)로 표를 다시 짓는다. 마디가 InspectorMaxNodes에 이르면 그 뒤 마디를 만들지
@@ -135,6 +150,12 @@ public:
     // Build까지 살아 있어야 한다.
     void SetCustoms(Span<const InspectorBuildCustom> customs) noexcept {
         customs_ = customs;
+    }
+
+    // 객체 필드 묶음이다(47장 CT2 — 필드가 각자의 범주에 놓이고 대상 필드보다 먼저다). 다음
+    // Build까지 살아 있어야 한다.
+    void SetObjects(Span<const InspectorBuildObject> objects) noexcept {
+        objects_ = objects;
     }
 
     // 알린 Warning 기억이다(표시 이름 없는 새 범주 — 범주 이름 해시, 다시 짓기마다 되풀이하지
@@ -168,8 +189,33 @@ public:
 private:
     struct Entry;
 
+    // 행을 내는 쪽 하나다: 0은 보기 대상, 그다음은 객체 필드 묶음이다(instance는 그 필드 이름 —
+    // 보기 대상이면 비어 있다).
+    struct Source {
+        explicit Source(Allocator& allocator) noexcept : ancestors(allocator) {
+        }
+
+        const TypeLease* type = nullptr;
+        const InspectorLayoutBuilder* layout = nullptr;
+        const FieldSchema* field = nullptr;
+        uint32 group = 0;
+        StringView instance{};
+        // type부터 조상으로 올라가는 lease다(표시 순서·범주 없는 필드의 선언 타입 판정).
+        Array<TypeLease> ancestors;
+    };
+
     Result<void> BuildTable(const TypeLease& base) noexcept;
-    Result<void> CollectAncestors(const TypeLease& base) noexcept;
+    Result<void> AddSource(const TypeLease& type, const InspectorLayoutBuilder* layout,
+                           uint32 group, const FieldSchema* field) noexcept;
+    // position번째로 보이는 source 번호다(객체 필드 묶음이 먼저, 보기 대상이 끝 — 47.5.1절 4).
+    uint32 ShownSource(usize position) const noexcept {
+        return static_cast<uint32>((position + 1) % sources_.Size());
+    }
+
+    // 지금 source(currentSource_)의 최상위 필드를 entries 끝에 더한다.
+    Result<void> CollectFields(Array<Entry>& entries) noexcept;
+    Result<void> CollectTops(Span<const Entry> entries, Array<StringView>& tops) noexcept;
+    Result<void> SortTops(Array<StringView>& tops) noexcept;
     Result<void> ClassOrder(const TypeLease& base, Array<uint32>& order) const noexcept;
     // field(노출 규칙과 보임 질의 — 29장 ST6c1 세부 3)를 frame 자리에 보이는지다.
     bool Shown(const FieldSchema& field, const Frame& frame) const noexcept;
@@ -188,16 +234,33 @@ private:
     // 조상 lease ancestors_[from]부터 위로 field를 가진 가장 먼 조상 스키마다(from은 field를
     // 가진다).
     const TypeSchema& DeclaringAncestor(const FieldSchema& field, usize from) const noexcept;
-    bool CategoryHidden(StringView category) const noexcept;
+    // source가 category를 숨기는지다(보기 대상의 배치가 숨긴 범주는 모든 source에서 숨는다).
+    bool CategoryHidden(uint32 source, StringView category) const noexcept;
+    InspectorCategoryPriority PriorityOf(StringView top) const noexcept;
+    const Text* CategoryNameOf(StringView top) const noexcept;
+    // source가 top 범주에 낼 행이 있는지다(있어도 짓지 못한 구획이면 빈 묶음이 될 수 있다).
+    bool HasRows(uint32 source, StringView top, Span<const Entry> entries) const noexcept;
+    // 그 가운데 객체 구획이나 사용자 정의 행이 있는지다(숨긴 범주면 거짓).
+    bool HasLayoutRows(uint32 source, StringView top) const noexcept;
     Result<void> AddCategoryFields(StringView top, Span<const Entry> entries) noexcept;
-    // 범주 마디 category 맨 위에 top 범주의 객체 구획 행을 짓는다.
-    Result<void> AddSections(StringView top, uint32 category) noexcept;
-    // 범주 마디 category에 top 범주의 사용자 정의 행·묶음을 짓는다(기록 순서).
-    Result<void> AddCustoms(StringView top, uint32 category) noexcept;
+    Result<void> FillCategory(uint32 category, StringView top, Span<const Entry> entries) noexcept;
+    // 지금 source의 top 범주 행을 짓는다: 구획, 사용자 정의 행, 필드 순이다. grouped면 자기 묶음
+    // 행을 만들고 그 아래에 둔다.
+    Result<void> AddSourceRows(StringView top, uint32 category, bool grouped,
+                               Span<const Entry> entries) noexcept;
+    // 지금 source의 묶음 행을 범주 마디 아래에 짓는다(advanced면 고급 필드를 모은 묶음이다).
+    Result<uint32> AddInstanceGroup(StringView top, uint32 category, bool advanced) noexcept;
+    // 마디 parent 맨 위에 지금 source의 top 범주 객체 구획 행을 짓는다.
+    Result<void> AddSections(StringView top, uint32 parent) noexcept;
+    // 마디 parent에 지금 source의 top 범주 사용자 정의 행·묶음을 짓는다(기록 순서).
+    Result<void> AddCustoms(StringView top, uint32 parent) noexcept;
+    // 지금 source의 범주 자리 이름 "{기준 타입}/{범주}[/{instance}]"를 out에 둔다.
+    Result<void> AssignCategoryPath(String& out, StringView category) const noexcept;
     // 사용자 정의 마디 하나를 짓는다(묶음 자식이면 groupTag가 persistId·키에 섞인다).
     Result<uint32> AddCustomNode(uint32 custom, uint32 parent, StringView top,
                                  StringView groupTag) noexcept;
-    Result<uint32> FindOrAddGroups(uint32 category, StringView path) noexcept;
+    // parent(범주 마디나 instance 묶음 행) 아래에서 범주 경로 path의 묶음 마디를 찾거나 짓는다.
+    Result<uint32> FindOrAddGroups(uint32 parent, StringView path) noexcept;
     // owner는 field를 가진 타입(클래스·struct — 인라인 토글 bool을 찾는다)이다.
     Result<void> AddField(const FieldSchema& field, const TypeSchema& owner, StructView fieldStruct,
                           uint32 parent, Frame& frame, bool topLevel) noexcept;
@@ -227,10 +290,11 @@ private:
     TypeRegistry& types_;
     InspectorTable& table_;
     InspectorQueries queries_;
-    // 기준 타입부터 조상으로 올라가는 lease다(표시 순서·범주 없는 필드의 선언 타입 판정).
-    Array<TypeLease> ancestors_;
-    const TypeEditorMeta* typeMeta_ = nullptr;
+    Array<Source> sources_;
+    // 지금 필드를 모으거나 짓는 source다.
+    uint32 currentSource_ = 0;
     const InspectorLayoutBuilder* layout_ = nullptr;
+    Span<const InspectorBuildObject> objects_{};
     Span<const InspectorBuildSection> sections_{};
     Span<const InspectorBuildCustom> customs_{};
     HashSet<uint64>* warned_ = nullptr;

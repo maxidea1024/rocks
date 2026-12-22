@@ -43,6 +43,8 @@ const char* VmFaultKindName(VmFaultKind kind) noexcept {
         return "Unreachable";
     case VmFaultKind::HookTryFailed:
         return "HookTryFailed";
+    case VmFaultKind::StrippedCode:
+        return "StrippedCode";
     }
 
     return "?";

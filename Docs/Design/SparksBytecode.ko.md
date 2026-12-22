@@ -151,7 +151,7 @@ bytecode 형식(opcode 번호·명령 모양·함수 표·상수 표)은 새 모
 | 생성 | `NEWS` A Bx(struct 타입 — 기본값), `NEWC` A Bx(component — 초기값 캡처 중에만 실행해 초안을 만든다, 캡처 밖은 ContractViolation, ScriptRuntime 12절 EI2f9), `NEWA`·`NEWSET` A Bx(원소 타입), `NEWM` A Bx(Map 타입), `APPEND` A B, `PUT` A B C, `NEWLIT` A + EXTRA(리터럴 참조 16비트 \| 인자 수 6비트 << 16 \| 결과 bank << 22), `OK` A B + EXTRA(값 bank·slot), `ERR` A B(`Error` case 번호 — Scalar Result의 코드 case + 1은 VM이 만든다) | 구조체 생성은 `NEWS` 뒤에 필드마다 `SETSF`. 생성 결과 레지스터는 피연산자 값과 겹치지 않는다(할당이 결과를 읽기 위치부터 살린다 — early clobber). 리터럴 참조의 이름은 결과 타입(`Tag`·`Soft<DataAsset>`·하드 참조 `DataAsset`…), 글자는 보조 번호, 이름 지정 인자(`Loc`)는 인자 표 `이름=bank 글자 쓰임;…`(창에 놓는 순서 — 쓰임은 Scalar의 `i8`–`i64`·`u8`–`u64`·`f32`·`f64`, Buf의 `s`(string)·`t`(Text). 링크가 원문 인자 자리와 대조한다). `Loc`의 글자는 `키 + 줄바꿈 + 원문`이다(ScriptRuntime 23.2절 b-D3). 인자가 있으면 VM이 결과를 결과 bank 창 0번에 받아 A로 옮기므로 컴파일러는 창이 결과 slot을 담게 잡는다(인자가 모두 다른 bank여도 — EI5b2에서 고침) |
 | 문자열 | `CONCAT` A B C | Buf A ← 창의 B부터 C개 조각 |
 | 자원 | `RELEASE` A | Ref A의 유지 자원을 해제(null이면 아무것도 안 함) |
-| fault | `FAULT` Ax | fault 종류 Ax |
+| fault | `FAULT` Ax | fault 종류 Ax: 1 도달하지 않는 경로, 2 시작 hook 안의 `try` 실패, 3 없는 원소, 4 실행부가 없는 형태(`ContractViolation`), 5 대상 빌드에서 뺀 코드(`StrippedCode` — SL 14.7절). 모르는 번호는 1로 본다 |
 
 - **참조 이름:** 다른 모듈의 Sparks 선언(함수·필드·타입·이벤트)은 `<import 경로>:` 접두로 같은 이름의 다른 모듈 선언과 구별한다(LC4d가 안정 ID를 더한다). 명시한 타입 인자가 있는 호출은 참조 이름이 `Owner.Name<T>`이고 보조 번호가 첫 타입 인자의 Type 참조다.
 - **별칭:** 한 명령의 결과 레지스터가 읽는 레지스터와 같을 수 있다(`AWAIT`·`TRY.S`·`GETE`·산술). VM은 피연산자를 모두 읽은 뒤 쓰고, 묶음 복사는 앞에서부터 한다. `CONCAT`의 조각은 모두 Buf(문자열)다.
