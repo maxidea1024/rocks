@@ -44,6 +44,34 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::StreamingSourceComponent::SetPriority",
+      "id": "b5310ee08668496889ad20f808030341",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StreamingSourceComponent::SetStreamingSourceEnabled",
+      "id": "3450325628184c4bafc15e1d21b181ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StreamingSourceComponent::SetTargetBehavior",
+      "id": "19901d5fe169414d89c09e03df605e54",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StreamingSourceComponent::SetTargetState",
+      "id": "202a04f7b39d4e7eac1c47f8c0173e76",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::StreamingSourceComponent",
       "id": "5d3e1a32a26646fc9e3d494848a52736",
