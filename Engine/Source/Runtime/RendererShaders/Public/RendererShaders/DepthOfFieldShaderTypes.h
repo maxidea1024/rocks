@@ -27,6 +27,11 @@ ROCKS_SHADER_TYPE_NAME(DepthOfFieldReduceComputeType, "DepthOfFieldReduceCompute
 ROCKS_SHADER_TYPE_NAME(DepthOfFieldBokehLutComputeType, "DepthOfFieldBokehLutCompute");
 ROCKS_SHADER_TYPE_NAME(DepthOfFieldGatherComputeType, "DepthOfFieldGatherCompute");
 ROCKS_SHADER_TYPE_NAME(DepthOfFieldPostfilterComputeType, "DepthOfFieldPostfilterCompute");
+// 흩뿌릴 밝은 점을 고르는 CS, 간접 그리기 인자로 묶는 CS, 조리개 모양으로 그리는 VS·PS다.
+ROCKS_SHADER_TYPE_NAME(DepthOfFieldScatterSelectComputeType, "DepthOfFieldScatterSelectCompute");
+ROCKS_SHADER_TYPE_NAME(DepthOfFieldScatterPackComputeType, "DepthOfFieldScatterPackCompute");
+ROCKS_SHADER_TYPE_NAME(DepthOfFieldScatterVertexType, "DepthOfFieldScatterVertex");
+ROCKS_SHADER_TYPE_NAME(DepthOfFieldScatterPixelType, "DepthOfFieldScatterPixel");
 
 // 알파 view(색 rgba와 CoC가 다른 텍스처) 차원이다(Bool — setup은 출력 조합에 들어 있다).
 inline constexpr char DepthOfFieldAlphaDimension[] = "DEPTH_OF_FIELD_ALPHA";
@@ -130,6 +135,16 @@ inline constexpr uint32 DepthOfFieldPostfilterPermutationCount = 4;
 // postfilter 퍼뮤테이션 번호다(차원 순서 POSTFILTER_MAX, ALPHA).
 constexpr uint32 DepthOfFieldPostfilterPermutation(bool maximum, bool alpha) noexcept {
     return (maximum ? 1u : 0u) | (alpha ? 2u : 0u);
+}
+
+// 흩뿌리기 PS 차원이다: 조리개 모양 LUT를 따르는가, 배경 가림을 비교하는가다.
+inline constexpr char DepthOfFieldScatterBokehDimension[] = "DEPTH_OF_FIELD_SCATTER_BOKEH";
+inline constexpr char DepthOfFieldScatterOcclusionDimension[] = "DEPTH_OF_FIELD_SCATTER_OCCLUSION";
+inline constexpr uint32 DepthOfFieldScatterPermutationCount = 4;
+
+// 흩뿌리기 PS 퍼뮤테이션 번호다(차원 순서 SCATTER_BOKEH, SCATTER_OCCLUSION).
+constexpr uint32 DepthOfFieldScatterPermutation(bool bokeh, bool occlusion) noexcept {
+    return (bokeh ? 1u : 0u) | (occlusion ? 2u : 0u);
 }
 
 // 모든 DOF CS의 thread group 한 변이다.

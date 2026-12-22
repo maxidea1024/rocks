@@ -31,6 +31,12 @@ inline constexpr char GatherSource[] =
     "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldGather.rsf";
 inline constexpr char PostfilterSource[] =
     "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldPostfilter.rsf";
+inline constexpr char ScatterSelectSource[] =
+    "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldScatterSelect.rsf";
+inline constexpr char ScatterPackSource[] =
+    "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldScatterPack.rsf";
+inline constexpr char ScatterSource[] =
+    "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldScatter.rsf";
 
 inline constexpr shader::ShaderParameterLayout SetupLayouts[] = {
     shader::ShaderParameterLayoutOf<DepthOfFieldSetupParameters>(),
@@ -59,6 +65,15 @@ inline constexpr shader::ShaderParameterLayout GatherLayouts[] = {
 inline constexpr shader::ShaderParameterLayout PostfilterLayouts[] = {
     shader::ShaderParameterLayoutOf<DepthOfFieldPostfilterParameters>(),
     shader::ShaderParameterLayoutOf<DepthOfFieldPostfilterConstants>()};
+inline constexpr shader::ShaderParameterLayout ScatterSelectLayouts[] = {
+    shader::ShaderParameterLayoutOf<DepthOfFieldScatterSelectParameters>(),
+    shader::ShaderParameterLayoutOf<DepthOfFieldScatterSelectConstants>()};
+inline constexpr shader::ShaderParameterLayout ScatterPackLayouts[] = {
+    shader::ShaderParameterLayoutOf<DepthOfFieldScatterPackParameters>(),
+    shader::ShaderParameterLayoutOf<DepthOfFieldScatterPackConstants>()};
+inline constexpr shader::ShaderParameterLayout ScatterLayouts[] = {
+    shader::ShaderParameterLayoutOf<DepthOfFieldScatterParameters>(),
+    shader::ShaderParameterLayoutOf<DepthOfFieldScatterConstants>()};
 
 inline constexpr shader::ShaderPermutationDimension SetupDimensions[] = {
     shader::ShaderPermutationDimension::IntRange(DepthOfFieldSetupOutputDimension, 0,
@@ -83,6 +98,12 @@ inline constexpr shader::ShaderPermutationDimension GatherDimensions[] = {
 inline constexpr shader::ShaderPermutationDimension PostfilterDimensions[] = {
     shader::ShaderPermutationDimension::Bool(DepthOfFieldPostfilterMaxDimension),
     shader::ShaderPermutationDimension::Bool(DepthOfFieldAlphaDimension)};
+
+inline constexpr shader::ShaderPermutationDimension ScatterSelectDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(DepthOfFieldAlphaDimension)};
+inline constexpr shader::ShaderPermutationDimension ScatterDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(DepthOfFieldScatterBokehDimension),
+    shader::ShaderPermutationDimension::Bool(DepthOfFieldScatterOcclusionDimension)};
 
 constexpr bool GatherShouldCompile(shader::VertexInputTypeId, uint32 permutation,
                                    const shader::ShaderFormatFacts&) noexcept {
@@ -127,5 +148,29 @@ constexpr shader::ShaderTypeDesc MakeGatherCompute() noexcept {
 inline constexpr shader::ShaderTypeDesc GatherComputeDesc = MakeGatherCompute();
 inline constexpr shader::ShaderTypeDesc PostfilterComputeDesc = MakeCompute(
     DepthOfFieldPostfilterComputeType, PostfilterSource, PostfilterLayouts, PostfilterDimensions);
+inline constexpr shader::ShaderTypeDesc ScatterSelectComputeDesc =
+    MakeCompute(DepthOfFieldScatterSelectComputeType, ScatterSelectSource, ScatterSelectLayouts,
+                ScatterSelectDimensions);
+inline constexpr shader::ShaderTypeDesc ScatterPackComputeDesc =
+    MakeCompute(DepthOfFieldScatterPackComputeType, ScatterPackSource, ScatterPackLayouts,
+                Span<const shader::ShaderPermutationDimension>());
+
+// 그릴 목록은 CS가 만드므로 CS가 없는 형식에는 그리기 셰이더도 없다.
+constexpr shader::ShaderTypeDesc
+MakeScatter(shader::ShaderTypeName name, uint32 stage,
+            Span<const shader::ShaderPermutationDimension> dimensions) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(name, ScatterSource, name.name, stage,
+                                                             shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute;
+    desc.parameterLayouts = ScatterLayouts;
+    desc.permutation.dimensions = dimensions;
+    return desc;
+}
+
+inline constexpr shader::ShaderTypeDesc ScatterVertexDesc =
+    MakeScatter(DepthOfFieldScatterVertexType, shader::ShaderStageVertex,
+                Span<const shader::ShaderPermutationDimension>());
+inline constexpr shader::ShaderTypeDesc ScatterPixelDesc =
+    MakeScatter(DepthOfFieldScatterPixelType, shader::ShaderStagePixel, ScatterDimensions);
 
 } // namespace rocks::render::depth_of_field

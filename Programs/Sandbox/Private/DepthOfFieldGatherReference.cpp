@@ -275,7 +275,11 @@ private:
         const int32 direction = sign < 0.0f ? -1 : 1;
         const float* texel = source_.bokehLut->Texel(LutCenter + direction * square.x,
                                                      LutCenter + direction * square.y);
-        return Vec2(texel[0] * spacing_, texel[1] * spacing_);
+        // 전경은 조리개가 뒤집혀 맺힌다.
+        const bool foreground = source_.kind == render::DepthOfFieldGatherKind::Foreground ||
+                                source_.kind == render::DepthOfFieldGatherKind::ForegroundLow;
+        const float reach = foreground ? -spacing_ : spacing_;
+        return Vec2(texel[0] * reach, texel[1] * reach);
     }
 
     Pair Offsets(int32 ring, int32 index, int32 pairs) const noexcept {
@@ -319,18 +323,7 @@ private:
 
     // 모서리 배율 LUT의 wrap bilinear 표본이다.
     float EdgeFactor(Vec2 direction) const noexcept {
-        constexpr int32 Side = static_cast<int32>(render::DepthOfFieldBokehLutSize);
-        const float x = direction.x * static_cast<float>(Side) - 0.5f;
-        const float y = direction.y * static_cast<float>(Side) - 0.5f;
-        const int32 left = math::FloorToInt32(x);
-        const int32 top = math::FloorToInt32(y);
-        const auto at = [this](int32 column, int32 row) noexcept {
-            return source_.bokehLut->At((column + 2 * Side) % Side, (row + 2 * Side) % Side, 0);
-        };
-        const float blend = x - static_cast<float>(left);
-        const float upper = math::Lerp(at(left, top), at(left + 1, top), blend);
-        const float lower = math::Lerp(at(left, top + 1), at(left + 1, top + 1), blend);
-        return math::Lerp(upper, lower, y - static_cast<float>(top));
+        return static_cast<float>(SampleWrapped(*source_.bokehLut, direction.x, direction.y));
     }
 
     void FetchPair(int32 ring, int32 index, Sample& a, Sample& b) noexcept {

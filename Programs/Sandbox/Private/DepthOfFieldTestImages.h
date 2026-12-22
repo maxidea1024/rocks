@@ -65,6 +65,10 @@ private:
     rocks::Array<float> values_;
 };
 
+// 정사각 이미지의 첫 값을 wrap bilinear로 읽는다(u, v는 UV — 조리개 모양 LUT를 읽는 sampler와
+// 같다).
+double SampleWrapped(const Image& image, double u, double v) noexcept;
+
 // 이미지를 담은 그래프 텍스처(밉 하나)를 만든다. 색은 half로 줄인다.
 bool Upload(rocks::render::RenderGraph& graph, rocks::Allocator& allocator, const Image& image,
             const char* name, rocks::render::GraphTexture& out) noexcept;

@@ -19,7 +19,6 @@ namespace {
 
 using depth_of_field::CreateMipView;
 using depth_of_field::CreateTarget;
-using depth_of_field::CreateTexture;
 using depth_of_field::DepthOfFieldTarget;
 using depth_of_field::GroupsOf;
 using depth_of_field::OpenPass;
@@ -185,6 +184,10 @@ Result<void> OpenDepthOfField(Allocator& allocator, ShaderSet& shaders,
 
     if (auto gather = depth_of_field::OpenGather(allocator, shaders, opened); !gather) {
         return gather;
+    }
+
+    if (auto scatter = depth_of_field::OpenScatter(allocator, shaders, opened); !scatter) {
+        return scatter;
     }
 
     out = Move(opened);
@@ -460,6 +463,25 @@ AddDepthOfFieldReducePasses(RenderGraph& graph, const graphics::Device& device,
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
+    auto reduced = depth_of_field::CreateReduced(graph, plan);
+    if (!reduced) {
+        return reduced;
+    }
+
+    if (auto added = depth_of_field::AddReduceMips(graph, device, cache, shaders, opened, plan,
+                                                   preprocess, reduced.Value(), 0);
+        !added) {
+        return ResultType::Failure(added.Error());
+    }
+
+    return reduced;
+}
+
+namespace depth_of_field {
+
+Result<DepthOfFieldTexture> CreateReduced(RenderGraph& graph,
+                                          const DepthOfFieldPlan& plan) noexcept {
+    using ResultType = Result<DepthOfFieldTexture>;
     const IntVec2 size = plan.ReducedSize();
     const uint32 mips = static_cast<uint32>(plan.mipCount);
     DepthOfFieldTexture result;
@@ -479,33 +501,42 @@ AddDepthOfFieldReducePasses(RenderGraph& graph, const graphics::Device& device,
         result.coc = coc.Value();
     }
 
-    IntVec2 inputSize = plan.preprocessSize;
-    for (uint32 mip = 0; mip < mips; ++mip) {
+    return ResultType::Success(result);
+}
+
+Result<void> AddReduceMips(RenderGraph& graph, const graphics::Device& device, PipelineCache& cache,
+                           ShaderSet& shaders, const DepthOfFieldShaders& opened,
+                           const DepthOfFieldPlan& plan, const DepthOfFieldTexture& preprocess,
+                           const DepthOfFieldTexture& reduced, uint32 firstMip) noexcept {
+    const IntVec2 size = plan.ReducedSize();
+    for (uint32 mip = firstMip; mip < static_cast<uint32>(plan.mipCount); ++mip) {
         const bool first = mip == 0;
         const uint32 sourceMip = first ? 0 : mip - 1;
-        const DepthOfFieldTexture& source = first ? preprocess : result;
+        const DepthOfFieldTexture& source = first ? preprocess : reduced;
         auto colorRead = CreateMipView(graph, source.color, sourceMip, graphics::ViewAccess::Read);
-        auto colorWrite = CreateMipView(graph, result.color, mip, graphics::ViewAccess::ReadWrite);
+        auto colorWrite = CreateMipView(graph, reduced.color, mip, graphics::ViewAccess::ReadWrite);
         auto* parameters = graph.AllocateParameters<DepthOfFieldReduceParameters>();
         if (!colorRead || !colorWrite || parameters == nullptr) {
-            return ResultType::Failure(!colorRead    ? colorRead.Error()
-                                       : !colorWrite ? colorWrite.Error()
-                                                     : ErrorCode::OutOfMemory);
+            return Result<void>::Failure(!colorRead    ? colorRead.Error()
+                                         : !colorWrite ? colorWrite.Error()
+                                                       : ErrorCode::OutOfMemory);
         }
 
         parameters->dofReduceColor.view = colorRead.Value();
         parameters->dofReduceColorTarget.view = colorWrite.Value();
         if (plan.alpha) {
             auto cocRead = CreateMipView(graph, source.coc, sourceMip, graphics::ViewAccess::Read);
-            auto cocWrite = CreateMipView(graph, result.coc, mip, graphics::ViewAccess::ReadWrite);
+            auto cocWrite = CreateMipView(graph, reduced.coc, mip, graphics::ViewAccess::ReadWrite);
             if (!cocRead || !cocWrite) {
-                return ResultType::Failure(!cocRead ? cocRead.Error() : cocWrite.Error());
+                return Result<void>::Failure(!cocRead ? cocRead.Error() : cocWrite.Error());
             }
 
             parameters->dofReduceCoc.view = cocRead.Value();
             parameters->dofReduceCocTarget.view = cocWrite.Value();
         }
 
+        const IntVec2 inputSize =
+            first ? plan.preprocessSize : IntVec2(size.x >> sourceMip, size.y >> sourceMip);
         const IntVec2 outputSize(size.x >> mip, size.y >> mip);
         graphics::TextureViewDesc readDesc;
         readDesc.firstMip = sourceMip;
@@ -523,13 +554,13 @@ AddDepthOfFieldReducePasses(RenderGraph& graph, const graphics::Device& device,
                                                   GroupsOf(outputSize), DepthOfFieldReducePassName,
                                                   "depth of field reduce");
             !added) {
-            return ResultType::Failure(added.Error());
+            return added;
         }
-
-        inputSize = outputSize;
     }
 
-    return ResultType::Success(result);
+    return Result<void>::Success();
 }
+
+} // namespace depth_of_field
 
 } // namespace rocks::render

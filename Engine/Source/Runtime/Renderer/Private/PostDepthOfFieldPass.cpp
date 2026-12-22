@@ -11,14 +11,18 @@ namespace rocks::render::depth_of_field {
 Result<DepthOfFieldShaders::Pass> OpenPass(Allocator& allocator, ShaderSet& shaders,
                                            const shader::ShaderTypeName& type, uint32 permutation,
                                            const shader::ShaderParameterLayout& layout,
-                                           const graphics::PipelineBindingNames& names) noexcept {
+                                           const graphics::PipelineBindingNames& names,
+                                           uint32 vertexEntry) noexcept {
     using ResultType = Result<DepthOfFieldShaders::Pass>;
     auto entry = shaders.FindEntry(type.hash, shader::NoVertexInputType, permutation);
     if (!entry) {
         return ResultType::Failure(entry.Error());
     }
 
-    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry.Value())};
+    const bool drawn = vertexEntry != NoShaderSetEntry;
+    const shader::ShaderBindingLayout* stages[] = {
+        shaders.BindingLayout(drawn ? vertexEntry : entry.Value()),
+        drawn ? shaders.BindingLayout(entry.Value()) : nullptr};
     const char* reason = nullptr;
     auto built = ShaderResourceMap::Build(allocator, layout, stages, names, &reason);
     if (!built) {
@@ -48,25 +52,31 @@ Result<GraphTextureView> CreateMipView(RenderGraph& graph, GraphTexture texture,
 }
 
 Result<GraphTexture> CreateTexture(RenderGraph& graph, IntVec2 size, uint32 mips,
-                                   graphics::PixelFormat format, const char* name) noexcept {
+                                   graphics::PixelFormat format, const char* name,
+                                   bool drawn) noexcept {
     graphics::TextureDesc desc;
     desc.width = static_cast<uint32>(size.x);
     desc.height = static_cast<uint32>(size.y);
     desc.mipLevels = mips;
     desc.format = format;
     desc.usage = graphics::TextureUsage::Storage;
+    if (drawn) {
+        desc.usage = desc.usage | graphics::TextureUsage::RenderTarget;
+    }
+
     return graph.CreateTexture(desc, name);
 }
 
 Result<DepthOfFieldTarget> CreateTarget(RenderGraph& graph, bool wanted, IntVec2 size,
-                                        graphics::PixelFormat format, const char* name) noexcept {
+                                        graphics::PixelFormat format, const char* name,
+                                        bool drawn) noexcept {
     using ResultType = Result<DepthOfFieldTarget>;
     DepthOfFieldTarget target;
     if (!wanted) {
         return ResultType::Success(target);
     }
 
-    auto texture = CreateTexture(graph, size, 1, format, name);
+    auto texture = CreateTexture(graph, size, 1, format, name, drawn);
     if (!texture) {
         return ResultType::Failure(texture.Error());
     }
@@ -79,6 +89,15 @@ Result<DepthOfFieldTarget> CreateTarget(RenderGraph& graph, bool wanted, IntVec2
     target.texture = texture.Value();
     target.write = view.Value();
     return ResultType::Success(target);
+}
+
+SamplerOverride BilinearSampler(graphics::AddressMode address) noexcept {
+    graphics::SamplerDesc desc;
+    desc.filter = graphics::Filter::Bilinear;
+    desc.addressU = address;
+    desc.addressV = address;
+    desc.addressW = address;
+    return SamplerOverride::Of(desc);
 }
 
 ComputeGroupCount GroupsOf(IntVec2 size) noexcept {

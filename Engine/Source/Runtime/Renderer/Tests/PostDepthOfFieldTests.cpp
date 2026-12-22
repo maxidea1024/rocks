@@ -1,6 +1,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Renderer/PostDepthOfField.h>
+#include <Renderer/PostDepthOfFieldScatter.h>
 #include <Renderer/RenderView.h>
 #include <TestSupport/Test.h>
 
@@ -405,6 +406,52 @@ TEST(Renderer_PostDepthOfFieldGatherPermutation) {
     CHECK(render::DepthOfFieldPostfilterPermutation(false, true) == 2u);
     CHECK(render::DepthOfFieldPostfilterPermutation(true, true) + 1u ==
           render::DepthOfFieldPostfilterPermutationCount);
+}
+
+// 흩뿌릴 목록은 비율로 정한 묶음 수를 instance 단위로 올려 잡고, 장치 한도를 넘으면 줄인다.
+TEST(Renderer_PostDepthOfFieldScatterLayout) {
+    constexpr uint64 Plenty = uint64{1} << 27;
+    render::DepthOfFieldPlan plan = PlanOf(ShallowView());
+    CHECK(plan.scatterForeground && plan.scatterBackground);
+    CHECK(plan.preprocessSize == IntVec2(960, 540));
+    render::DepthOfFieldScatterLayout expected;
+    expected.foregroundGroups = 12939;
+    expected.backgroundGroups = 12939;
+    expected.backgroundBase = 12944;
+    expected.elementCount = 1 + 2 * 12944 * render::DepthOfFieldScatterGroupStride;
+    CHECK(render::MakeDepthOfFieldScatterLayout(plan, 0.1f, Plenty) == expected);
+    // 딱 맞는 한도는 줄이지 않는다.
+    CHECK(render::MakeDepthOfFieldScatterLayout(plan, 0.1f, expected.elementCount) == expected);
+    CHECK(render::MakeDepthOfFieldScatterLayout(plan, 0.1f, expected.elementCount - 1)
+              .backgroundGroups == 12928);
+
+    // 비율이 아주 작아도 최소 묶음 수는 있다.
+    const render::DepthOfFieldScatterLayout least =
+        render::MakeDepthOfFieldScatterLayout(plan, 1.0e-6f, Plenty);
+    CHECK(least.foregroundGroups == render::MinDepthOfFieldScatterGroups);
+    CHECK(least.backgroundGroups == render::MinDepthOfFieldScatterGroups);
+    CHECK(least.backgroundBase == 32 && least.elementCount == 321);
+
+    // 줄인 목록도 instance 단위이고 한도를 넘지 않는다.
+    const render::DepthOfFieldScatterLayout reduced =
+        render::MakeDepthOfFieldScatterLayout(plan, 0.1f, 500);
+    CHECK(reduced.foregroundGroups == 48 && reduced.backgroundGroups == 48);
+    CHECK(reduced.backgroundBase == 48 && reduced.elementCount == 481);
+    CHECK(render::MakeDepthOfFieldScatterLayout(plan, 0.1f, 160).foregroundGroups == 0);
+
+    plan.scatterForeground = false;
+    const render::DepthOfFieldScatterLayout background =
+        render::MakeDepthOfFieldScatterLayout(plan, 0.1f, Plenty);
+    CHECK(background.foregroundGroups == 0 && background.backgroundGroups == 12939);
+    CHECK(background.backgroundBase == 0 && background.elementCount == 64721);
+    plan.scatterBackground = false;
+    CHECK(render::MakeDepthOfFieldScatterLayout(plan, 0.1f, Plenty) ==
+          render::DepthOfFieldScatterLayout{});
+
+    CHECK(render::DepthOfFieldScatterPermutation(true, false) == 1u);
+    CHECK(render::DepthOfFieldScatterPermutation(false, true) == 2u);
+    CHECK(render::DepthOfFieldScatterPermutation(true, true) + 1u ==
+          render::DepthOfFieldScatterPermutationCount);
 }
 
 // 설정·렌즈 값의 범위 검사다.

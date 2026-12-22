@@ -19,6 +19,7 @@
 #include "TranslucencyLightingVolumeSelfTest.h"
 #include "AmbientCubemapSelfTest.h"
 #include "DepthOfFieldGatherSelfTest.h"
+#include "DepthOfFieldScatterSelfTest.h"
 #include "DepthOfFieldSelfTest.h"
 #include "DepthOfFieldTemporalSelfTest.h"
 #include "ExposureIlluminanceSelfTest.h"
@@ -621,6 +622,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunDepthOfFieldChecks(name, device, result.triangle.GetAllocator());
         failures += RunDepthOfFieldTemporalChecks(name, device, result.triangle.GetAllocator());
         failures += RunDepthOfFieldGatherChecks(name, device, result.triangle.GetAllocator());
+        failures += RunDepthOfFieldScatterChecks(name, device, result.triangle.GetAllocator());
         failures += RunPostChainChecks(name, device, result.triangle.GetAllocator());
         failures += RunTemporalAAChecks(name, device, result.triangle.GetAllocator());
         failures += RunSubsurfaceScatterChecks(name, device, result.triangle.GetAllocator());

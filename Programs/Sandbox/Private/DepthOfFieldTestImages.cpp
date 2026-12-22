@@ -1,5 +1,6 @@
 #include "DepthOfFieldTestImages.h"
 
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/FrameArena.h>
 #include <Platform/PlatformMath.h>
 #include <RenderBase/RenderLane.h>
@@ -51,6 +52,22 @@ bool Image::Resize(IntVec2 size, bool color) noexcept {
     size_ = size;
     color_ = color;
     return values_.TryResize(TexelCount(size) * 4).IsOk();
+}
+
+double SampleWrapped(const Image& image, double u, double v) noexcept {
+    const IntVec2 size = image.Size();
+    const double x = u * size.x - 0.5;
+    const double y = v * size.y - 0.5;
+    const int32 left = math::FloorToInt32(static_cast<float>(x));
+    const int32 top = math::FloorToInt32(static_cast<float>(y));
+    const auto at = [&image, size](int32 column, int32 row) noexcept {
+        return double{
+            image.At((column % size.x + size.x) % size.x, (row % size.y + size.y) % size.y, 0)};
+    };
+    const double blend = x - left;
+    const double upper = math::Lerp(at(left, top), at(left + 1, top), blend);
+    const double lower = math::Lerp(at(left, top + 1), at(left + 1, top + 1), blend);
+    return math::Lerp(upper, lower, y - top);
 }
 
 bool Upload(render::RenderGraph& graph, Allocator& allocator, const Image& image, const char* name,

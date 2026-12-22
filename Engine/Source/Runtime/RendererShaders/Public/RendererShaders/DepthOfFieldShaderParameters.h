@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <RenderGraph/Parameters/GraphBufferSrvParameter.h>
+#include <RenderGraph/Parameters/GraphBufferUavParameter.h>
 #include <RenderGraph/Parameters/GraphTextureParameter.h>
 #include <RenderGraph/Parameters/GraphTextureSrvParameter.h>
 #include <RenderGraph/Parameters/GraphTextureUavParameter.h>
@@ -245,6 +247,75 @@ ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldPostfilterRoot", RootConstants)
 struct alignas(16) DepthOfFieldPostfilterConstants {
     // gather 크기, 층(0 전경, 3 배경 — DepthOfFieldTileGather.rsh), 0이다.
     shader::ShaderInt4 postfilterOptions;
+};
+
+// 밝은 점 고르기 CS의 자원이다(51.5.8절 PP2c — 엔진 타입 DepthOfFieldScatterSelectCompute): gather
+// 입력(색, 알파 view CoC), 이웃 비교용 축소 색, 노출 1 × 1(없으면 입력 색을 묶고 상수로 알린다),
+// 흩뿌릴 목록(raw), 입력 밉 0의 대상이다.
+ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldScatterSelect")
+struct alignas(16) DepthOfFieldScatterSelectParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofSelectColor;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> dofSelectCoc;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofSelectNeighbors;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofSelectExposure;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> dofSelectList;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        dofSelectColorTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        dofSelectCocTarget;
+};
+
+// 고르기 CS의 dispatch별 상수다(80 byte — 셰이더는 DepthOfFieldScatterSelectRoot.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldScatterSelectRoot", RootConstants)
+struct alignas(16) DepthOfFieldScatterSelectConstants {
+    // 입력(preprocess) 크기와 밉 0 크기다.
+    shader::ShaderInt4 selectSizes;
+    // 축소 텍스처 크기, 노출 텍스처가 있는가(0·1), 0이다.
+    shader::ShaderInt4 selectNeighbors;
+    // 전경·배경 묶음 한도(0이면 흩뿌리지 않는다)와 첫 묶음 번호다.
+    shader::ShaderUint4 selectGroups;
+    // encoded CoC → gather CoC 배율, 최소 CoC 반경(gather 픽셀), squeeze ÷ π, 1 ÷ preExposure다.
+    shader::ShaderFloat4 selectScale;
+    // 이웃 비교 색 상한, 밝은 점을 버리는 문턱(0이면 끔), 나머지 0이다.
+    shader::ShaderFloat4 selectLimits;
+};
+
+// 목록 묶기 CS의 자원이다(51.5.8절 PP2c — 엔진 타입 DepthOfFieldScatterPackCompute): 목록(raw)과
+// 간접 그리기 인자 둘(R32Uint)이다.
+ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldScatterPack")
+struct alignas(16) DepthOfFieldScatterPackParameters {
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> dofPackList;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        dofPackArguments;
+};
+
+// 묶기 CS의 dispatch별 상수다(16 byte — 셰이더는 DepthOfFieldScatterPackRoot.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldScatterPackRoot", RootConstants)
+struct alignas(16) DepthOfFieldScatterPackConstants {
+    // 전경·배경 묶음 한도와 첫 묶음 번호다.
+    shader::ShaderUint4 packGroups;
+};
+
+// 흩뿌리기 VS·PS의 자원이다(51.5.8절 PP2c — 엔진 타입 DepthOfFieldScatterVertex·
+// DepthOfFieldScatterPixel): 목록(RGBA32Float typed view, VS), 조리개 모양 LUT(EdgeFactor,
+// bilinear wrap), 배경 가림이다. 퍼뮤테이션이 쓰지 않는 자리는 비워 둔다.
+ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldScatter")
+struct alignas(16) DepthOfFieldScatterParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> dofScatterList;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofScatterBokehLut;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofScatterOcclusion;
+};
+
+// 흩뿌리기 그리기별 상수다(48 byte — 셰이더는 DepthOfFieldScatterRoot.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldScatterRoot", RootConstants)
+struct alignas(16) DepthOfFieldScatterConstants {
+    // gather 크기의 역, gather 폭 ÷ preprocess 폭, CoC 반경 → 외접원 배율이다.
+    shader::ShaderFloat4 scatterView;
+    // squeeze, 1 ÷ squeeze, 조리개 방향(전경 −1, 배경 1), 0이다.
+    shader::ShaderFloat4 scatterShape;
+    // 층의 첫 묶음 번호(나머지 0)다.
+    shader::ShaderUint4 scatterGroups;
 };
 
 } // namespace rocks::render

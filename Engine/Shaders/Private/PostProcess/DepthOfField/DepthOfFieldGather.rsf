@@ -134,9 +134,16 @@ float2 DepthOfFieldSquareOffset(float ring, float index) {
     return offset;
 }
 
+// 조리개 모양 위의 표본 자리다. 전경은 조리개가 뒤집혀 맺힌다(DepthOfFieldScatter.rsf와 같은 방향).
 float2 DepthOfFieldBokehOffset(float2 square) {
 #if DEPTH_OF_FIELD_GATHER_BOKEH
-    return dofGatherBokehLut.Load(int3(int2(DepthOfFieldLutCenter, DepthOfFieldLutCenter) + int2(square), 0)).xy;
+    const float2 offset =
+        dofGatherBokehLut.Load(int3(int2(DepthOfFieldLutCenter, DepthOfFieldLutCenter) + int2(square), 0)).xy;
+#if DEPTH_OF_FIELD_GATHER_FOREGROUND
+    return -offset;
+#else
+    return offset;
+#endif
 #else
     return square;
 #endif

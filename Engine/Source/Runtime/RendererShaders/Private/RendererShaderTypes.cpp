@@ -2955,6 +2955,10 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &depth_of_field::BokehLutComputeDesc,
     &depth_of_field::GatherComputeDesc,
     &depth_of_field::PostfilterComputeDesc,
+    &depth_of_field::ScatterSelectComputeDesc,
+    &depth_of_field::ScatterPackComputeDesc,
+    &depth_of_field::ScatterVertexDesc,
+    &depth_of_field::ScatterPixelDesc,
     // FSR 3.1 업스케일러(50.6절 UP2b)다.
     &fsr::PrepareMotionComputeDesc,
     &fsr::PrepareInputsComputeDesc,

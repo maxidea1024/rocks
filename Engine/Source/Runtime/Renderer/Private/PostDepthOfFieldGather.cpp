@@ -3,7 +3,6 @@
 #include "ComputeParametersPass.h"
 #include "PostDepthOfFieldPass.h"
 
-#include <RenderBase/ResourceParameters/SamplerOverride.h>
 #include <RendererShaders/DepthOfFieldShaderParameters.h>
 #include <RendererShaders/DepthOfFieldShaderParameters.shaderparams.h>
 
@@ -12,6 +11,7 @@ namespace rocks::render {
 
 namespace {
 
+using depth_of_field::BilinearSampler;
 using depth_of_field::CreateTarget;
 using depth_of_field::GroupsOf;
 using depth_of_field::OpenPass;
@@ -44,15 +44,6 @@ graphics::PipelineBindingNames PostfilterBindingNames() noexcept {
     names.writableTextures[0] = "dofPostfilterTarget";
     names.writableTextures[1] = "dofPostfilterAlphaTarget";
     return names;
-}
-
-SamplerOverride BilinearSampler(graphics::AddressMode address) noexcept {
-    graphics::SamplerDesc desc;
-    desc.filter = graphics::Filter::Bilinear;
-    desc.addressU = address;
-    desc.addressV = address;
-    desc.addressW = address;
-    return SamplerOverride::Of(desc);
 }
 
 Result<GraphTexture> AddBokehLutPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
@@ -102,7 +93,12 @@ Result<GatherOutput> AddGatherPass(RenderGraph& graph, PipelineCache& cache, Sha
     const bool separateAlpha = plan.alpha && kind != DepthOfFieldGatherKind::SlightOutOfFocus;
     const bool writesOcclusion = kind == DepthOfFieldGatherKind::Background ||
                                  kind == DepthOfFieldGatherKind::BackgroundCinematic;
-    auto color = CreateTarget(graph, true, plan.gatherSize, DepthOfFieldColorFormat, name);
+    const bool scattered =
+        writesOcclusion || kind == DepthOfFieldGatherKind::BackgroundLow
+            ? plan.scatterBackground
+            : plan.scatterForeground && kind <= DepthOfFieldGatherKind::Foreground;
+    auto color = CreateTarget(graph, true, plan.gatherSize, DepthOfFieldColorFormat, name,
+                              scattered && plan.postfilter == DepthOfFieldPostfilter::None);
     auto alpha = CreateTarget(graph, separateAlpha, plan.gatherSize, DepthOfFieldColorFormat,
                               "DepthOfFieldGatherAlpha");
     auto occlusion = CreateTarget(graph, writesOcclusion, plan.gatherSize, DepthOfFieldColorFormat,
@@ -164,7 +160,10 @@ Result<DepthOfFieldLayer> AddPostfilterPass(RenderGraph& graph, PipelineCache& c
         return ResultType::Success(source);
     }
 
-    auto color = CreateTarget(graph, true, plan.gatherSize, DepthOfFieldColorFormat, name);
+    const bool scattered =
+        layerIndex == ForegroundLayerIndex ? plan.scatterForeground : plan.scatterBackground;
+    auto color =
+        CreateTarget(graph, true, plan.gatherSize, DepthOfFieldColorFormat, name, scattered);
     auto alpha = CreateTarget(graph, plan.alpha, plan.gatherSize, DepthOfFieldColorFormat,
                               "DepthOfFieldPostfilterAlpha");
     auto* parameters = graph.AllocateParameters<DepthOfFieldPostfilterParameters>();

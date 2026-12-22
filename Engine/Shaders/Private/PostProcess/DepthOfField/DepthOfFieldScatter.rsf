@@ -1,0 +1,93 @@
+// 목록의 밝은 점을 조리개 모양으로 흐린 층에 더하는 그리기다(엔진 셰이더 타입 DepthOfFieldScatterVertex·
+// DepthOfFieldScatterPixel — Docs/Design/Renderer 51.5.8절 PP2c, UE DOFHybridScatterVertexShader.usf·
+// DOFHybridScatterPixelShader.usf). 2 × 2 픽셀 묶음마다 사각형 하나이고 PS가 넷을 한 번에 더한다. 정점은 번호로
+// 만든다(index 버퍼는 사각형 16개). 퍼뮤테이션(PS):
+//   DEPTH_OF_FIELD_SCATTER_BOKEH 1: 조리개 모양 LUT(EdgeFactor)를 따른다(0이면 원).
+//   DEPTH_OF_FIELD_SCATTER_OCCLUSION 1: 배경 gather의 가림보다 먼 점을 어둡게 한다.
+//
+// root 상수 DepthOfFieldScatterRoot(C++ DepthOfFieldScatterConstants):
+//   - scatterView: gather 크기의 역, gather 폭 ÷ preprocess 폭, CoC 반경 → 외접원 배율,
+//   - scatterShape: squeeze, 1 ÷ squeeze, 조리개 방향(전경 −1, 배경 1), 0,
+//   - scatterGroups: 층의 첫 묶음 번호, 0, 0, 0.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldScatterConstants.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldScatterParameters.rsh"
+#include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldCommon.rsh"
+#include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldScatterCommon.rsh"
+
+// 가장자리 한 픽셀을 부드럽게 한다. 반경 자리에서 정확히 절반이라 빛의 양이 유지된다.
+static const float DepthOfFieldScatterFeather = 0.5;
+
+struct DepthOfFieldScatterVaryings {
+    float4 position : SV_Position;
+    nointerpolation float2 center : TEXCOORD0;
+    nointerpolation float4 pixel0 : TEXCOORD1;
+    nointerpolation float4 pixel1 : TEXCOORD2;
+    nointerpolation float4 pixel2 : TEXCOORD3;
+    nointerpolation float4 pixel3 : TEXCOORD4;
+};
+
+#if defined(ROCKS_VERTEX_SHADER)
+DepthOfFieldScatterVaryings DepthOfFieldScatterVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    const uint slot = instanceId * DepthOfFieldScatterGroupsPerInstance + vertexId / 4u;
+    const int element = int(DepthOfFieldScatterElement(DepthOfFieldScatterRoot.scatterGroups.x, slot));
+    const float scaling = DepthOfFieldScatterRoot.scatterView.z;
+    DepthOfFieldScatterVaryings output;
+    output.center = dofScatterList[element].xy * scaling;
+    output.pixel0 = dofScatterList[element + 1];
+    output.pixel1 = dofScatterList[element + 2];
+    output.pixel2 = dofScatterList[element + 3];
+    output.pixel3 = dofScatterList[element + 4];
+    const float radius = max(max(output.pixel0.w, output.pixel1.w), max(output.pixel2.w, output.pixel3.w));
+    const float2 corner = float2(float(vertexId & 1u), float((vertexId >> 1u) & 1u)) * 2.0 - 1.0;
+    // 묶음 가운데는 첫 픽셀에서 반 칸 떨어져 있다. 빈 자리(반경 0)는 넓이가 없다.
+    const float middle = 0.5 * scaling;
+    const float2 reach = radius * DepthOfFieldScatterRoot.scatterView.w *
+                             float2(DepthOfFieldScatterRoot.scatterShape.y, 1.0) +
+                         middle + DepthOfFieldScatterFeather;
+    const float2 offset = radius > 0.0 ? reach * corner : float2(0.0, 0.0);
+    const float2 uv = (output.center + middle + offset) * DepthOfFieldScatterRoot.scatterView.xy;
+    output.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+    return output;
+}
+#endif
+
+#if defined(ROCKS_PIXEL_SHADER)
+// 점 하나가 offset(점에서 픽셀까지, squeeze를 편 공간)을 덮는 정도다.
+float DepthOfFieldScatterCoverage(float2 offset, float radius) {
+#if DEPTH_OF_FIELD_SCATTER_BOKEH
+    const float reach = length(offset);
+    const float lutRadius = 0.5 - 1.0 / float(DepthOfFieldBokehLutSide);
+    const float2 lookup = offset * (DepthOfFieldScatterRoot.scatterShape.z * lutRadius / max(reach, 1.0e-4));
+    const float edge = dofScatterBokehLut.SampleLevel(dofScatterBokehLutSampler, lookup, 0.0).x;
+    return saturate(radius * edge - reach + DepthOfFieldScatterFeather);
+#else
+    // 반경 − 거리를 거리의 제곱으로 펼친 1차식이다(거리 = 반경에서 같다).
+    return saturate(0.5 * radius + DepthOfFieldScatterFeather - dot(offset, offset) * 0.5 / max(radius, 1.0e-3));
+#endif
+}
+
+float4 DepthOfFieldScatterPixel(DepthOfFieldScatterVaryings input) : SV_Target0 {
+    const float4 lights[4] = {input.pixel0, input.pixel1, input.pixel2, input.pixel3};
+    const float scaling = DepthOfFieldScatterRoot.scatterView.z;
+#if DEPTH_OF_FIELD_SCATTER_OCCLUSION
+    // 배경 gather의 (평균 CoC, 분산)이다. preprocess 픽셀 기준이다.
+    const float2 occlusion = dofScatterOcclusion.Load(int3(int2(input.position.xy), 0)).xy;
+#endif
+    float3 sum = float3(0.0, 0.0, 0.0);
+    [unroll] for (uint index = 0; index < DepthOfFieldScatterPixels; ++index) {
+        const float radius = lights[index].w;
+        float2 offset = input.position.xy - input.center - float2(DepthOfFieldSquare(index)) * scaling;
+        offset.x *= DepthOfFieldScatterRoot.scatterShape.x;
+        float visible = DepthOfFieldScatterCoverage(offset, radius);
+#if DEPTH_OF_FIELD_SCATTER_OCCLUSION
+        // 모은 배경보다 더 흐린(먼) 점은 앞의 배경에 가려진다(Chebyshev 부등식, 빠른 gather의 오차 5%).
+        const float behind = max(radius / scaling * 0.95 - occlusion.x, 0.0);
+        visible *= occlusion.y / (occlusion.y + behind * behind);
+#endif
+        sum += lights[index].rgb * visible;
+    }
+
+    return float4(sum, 0.0);
+}
+#endif
