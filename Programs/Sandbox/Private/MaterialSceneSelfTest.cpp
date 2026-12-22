@@ -90,8 +90,10 @@
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/ExposureIlluminance.h>
 #include <Renderer/GBufferEncoding.h>
 #include <Renderer/MsaaResolve.h>
+#include <Renderer/PostExposure.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererSettings.h>
@@ -10152,6 +10154,337 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
         }
 
         RetireHandle(device, handles, volumeProbeExport, removals);
+
+        for (const auto& viewExports : exported) {
+            for (const render::RenderHandle handle : viewExports) {
+                RetireHandle(device, handles, handle, removals);
+            }
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
+// 장면 IL(illuminance 노출 — 51.4.6절 PP1f4)이다: directional 광원 하나 아래 상자를 view
+// 셋(Deferred, Forward+, Deferred + UsePrecalculated 끔)으로 그리고 둘째 프레임의 illuminance
+// 텍스처를 읽는다. 셰이더 갈래는 ExposureIlluminanceSelfTest가 보고, 여기서는 렌더러가 바른 자리의
+// 장면 색·GBuffer·볼륨·노출 선택을 주는가를 본다: 하늘 texel과 Forward+ texel = 장면 색 휘도, 상자
+// 앞면 texel = GBuffer로 되돌린 값. MSAA 판은 Forward+ view만 1표본 resolve를 거친다.
+constexpr render::RenderSceneId IlluminanceExposureSceneId{50, 1, 0};
+constexpr uint32 IlluminanceExposureViewCount = 3;
+constexpr uint32 IlluminanceExposureDeferred = 0;
+constexpr uint32 IlluminanceExposureForward = 1;
+constexpr uint32 IlluminanceExposureFullResolution = 2;
+constexpr int32 IlluminanceExposureSide = 64;
+constexpr int32 IlluminanceExposureFactor = 2;
+// view마다 export 자리(illuminance, 장면 색, GBuffer A·B·C)다.
+constexpr uint32 IlluminanceExposureExports = 5;
+// 대조 허용(장면 색 half 저장, PreintegratedGF 표 bilinear와 적분값의 차)이다.
+constexpr double IlluminanceExposureTolerance = 0.02;
+constexpr double IlluminanceExposureDielectricScale = 0.08;
+constexpr double IlluminanceExposureF90Scale = 50.0;
+
+double IlluminanceExposureLuminance(const Array<uint8>& color, IntVec2 at,
+                                    const render::EyeAdaptationParameters& exposure) noexcept {
+    uint16 halves[4] = {};
+    memcpy(halves, color.Data() + (static_cast<usize>(at.y) * IlluminanceExposureSide + at.x) * 8,
+           sizeof(halves));
+    double luminance = 0.0;
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        luminance += static_cast<double>(platform::PlatformMath::HalfToFloat(halves[channel])) *
+                     exposure.luminanceWeights[channel];
+    }
+
+    return luminance;
+}
+
+void RunIlluminanceExposureScene(graphics::Device& device, Allocator& allocator,
+                                 render::RenderHandleTable& handles,
+                                 render::ShaderSet& engineShaders,
+                                 render::ShaderSet& projectShaders,
+                                 const render::SharedConstantSlotTable& slots,
+                                 LoadedContent& content, const MaterialMesh& cube,
+                                 Array<render::RenderHandle>& removals, uint32 samples) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.msaaSampleCount = samples;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene IL renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId litMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderInstanceAdd instance;
+    instance.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instance.desc.mesh = meshAdds[0].id;
+    instance.desc.localToWorld = Mat4d::Translation(SimpleSceneCubeCenter);
+    instance.desc.actorWorldPosition = SimpleSceneCubeCenter;
+    instance.desc.flags = render::RenderInstanceVisible;
+    instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&litMaterial, 1);
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                       VolumetricFogSceneLight()};
+    render::ViewDesc views[IlluminanceExposureViewCount];
+    for (uint32 index = 0; index < IlluminanceExposureViewCount; ++index) {
+        render::ViewDesc& view = views[index];
+        view.id = render::ViewId{SlotHandle{index, 1}};
+        view.cameraLocation = Vec3d(CameraX, 0.0, SimpleSceneCubeCenter.z);
+        view.renderSize = IntVec2(IlluminanceExposureSide, IlluminanceExposureSide);
+        view.bufferSize = view.renderSize;
+        view.post.antiAliasing = render::AntiAliasingMethod::None;
+        view.post.ambientOcclusionIntensity = 0.0f;
+        view.renderPath = index == IlluminanceExposureForward ? render::RenderPath::ForwardPlus
+                                                              : render::RenderPath::Deferred;
+        view.exposureSettings.luminanceMethod = render::ExposureLuminanceMethodNtsc;
+        view.exposureSettings.ignoreMaterials = true;
+        view.exposureSettings.ignoreMaterialsDownscaleFactor = IlluminanceExposureFactor;
+        view.exposureSettings.ignoreMaterialsPrecalculated =
+            index != IlluminanceExposureFullResolution;
+    }
+
+    const usize pixels =
+        static_cast<usize>(IlluminanceExposureSide) * static_cast<usize>(IlluminanceExposureSide);
+    constexpr int32 HalfSide = IlluminanceExposureSide / IlluminanceExposureFactor;
+    for (uint64 frame = FirstFrame; frame <= FirstFrame + 1; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = IlluminanceExposureSceneId;
+        packet.views = Span<const render::ViewDesc>(views, IlluminanceExposureViewCount);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[IlluminanceExposureViewCount][IlluminanceExposureExports] =
+            {};
+        const bool last = frame == FirstFrame + 1;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, IlluminanceExposureSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, IlluminanceExposureSceneId,
+                                    outputs, frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == IlluminanceExposureViewCount;
+            Check(ok, "scene IL applies, uploads and adds the scene passes of three views");
+            if (ok) {
+                const render::RendererSceneOutput& deferred = outputs[IlluminanceExposureDeferred];
+                const render::RendererSceneOutput& forward = outputs[IlluminanceExposureForward];
+                const render::RendererSceneOutput& full =
+                    outputs[IlluminanceExposureFullResolution];
+                Check(!deferred.exposureIlluminance.IsNull() &&
+                          !deferred.exposureIlluminanceEmissive.IsNull() &&
+                          !forward.exposureIlluminance.IsNull() &&
+                          forward.exposureIlluminanceEmissive.IsNull() &&
+                          full.exposureIlluminance.IsNull() &&
+                          full.exposureIlluminanceEmissive.IsNull(),
+                      "scene IL builds the illuminance textures of the precalculating views only");
+                Check(!deferred.postExposure.IsNull() && !forward.postExposure.IsNull() &&
+                          !full.postExposure.IsNull(),
+                      "scene IL views compute their exposure");
+            }
+
+            for (uint32 index = 0; ok && last && index < IlluminanceExposureFullResolution;
+                 ++index) {
+                const render::RendererSceneOutput& output = outputs[index];
+                const bool deferredView = index == IlluminanceExposureDeferred;
+                const render::GraphTexture textures[IlluminanceExposureExports] = {
+                    output.exposureIlluminance, output.sceneColor,
+                    deferredView ? output.gbufferA : render::GraphTexture{},
+                    deferredView ? output.gbufferB : render::GraphTexture{},
+                    deferredView ? output.gbufferC : render::GraphTexture{}};
+                for (uint32 slot = 0; ok && slot < (deferredView ? 5u : 2u); ++slot) {
+                    auto handle =
+                        textures[slot].IsNull()
+                            ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                            : graph.ExportTexture(textures[slot]);
+                    ok = handle.IsOk();
+                    exported[index][slot] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                Check(ok, "scene IL outputs export");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene IL graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene IL frame");
+        for (uint32 index = 0; ok && last && index < IlluminanceExposureFullResolution; ++index) {
+            const bool deferredView = index == IlluminanceExposureDeferred;
+            Array<uint8> illuminance(allocator);
+            Array<uint8> color(allocator);
+            Array<uint8> gbufferA(allocator);
+            Array<uint8> gbufferB(allocator);
+            Array<uint8> gbufferC(allocator);
+            const usize illuminanceBytes =
+                static_cast<usize>(HalfSide) * static_cast<usize>(HalfSide) * sizeof(float);
+            const bool read =
+                ReadExported(device, handles, exported[index][0], illuminanceBytes, illuminance) &&
+                ReadExported(device, handles, exported[index][1], pixels * 8, color) &&
+                (!deferredView ||
+                 (ReadExported(device, handles, exported[index][2], pixels * 4, gbufferA) &&
+                  ReadExported(device, handles, exported[index][3], pixels * 4, gbufferB) &&
+                  ReadExported(device, handles, exported[index][4], pixels * 4, gbufferC)));
+            Check(read, "scene IL outputs read back");
+            if (!read) {
+                break;
+            }
+
+            const render::RenderView& view = renderer.Views()[index].view;
+            const render::EyeAdaptationParameters exposure =
+                render::ComputeEyeAdaptationParameters(view.post, view.eyeAdaptation);
+            const double preExposure = view.preExposure;
+            uint32 mismatches = 0;
+            uint32 surfaces = 0;
+            uint32 lit = 0;
+            uint32 unreconstructed = 0;
+            for (int32 y = 0; y < HalfSide; ++y) {
+                for (int32 x = 0; x < HalfSide; ++x) {
+                    const IntVec2 at = render::ExposureIlluminanceSceneTexel(
+                        IntVec2(x, y), IntVec2(HalfSide, HalfSide), IntVec2(), view.renderSize);
+                    float stored = 0.0f;
+                    memcpy(&stored,
+                           illuminance.Data() +
+                               (static_cast<usize>(y) * HalfSide + x) * sizeof(float),
+                           sizeof(stored));
+                    const double luminance =
+                        math::Max(IlluminanceExposureLuminance(color, at, exposure) / preExposure,
+                                  exposure.luminanceMin);
+                    double expected = luminance;
+                    if (deferredView) {
+                        const usize pixel =
+                            static_cast<usize>(at.y) * IlluminanceExposureSide + at.x;
+                        render::GBufferTexels texels;
+                        memcpy(&texels.a, gbufferA.Data() + pixel * 4, 4);
+                        memcpy(texels.b, gbufferB.Data() + pixel * 4, 4);
+                        memcpy(texels.c, gbufferC.Data() + pixel * 4, 4);
+                        const render::GBufferSurface surface = render::DecodeGBuffer(
+                            texels, {content.clearCoatBottomNormal, content.irisNormal});
+                        if (surface.shadingModel != static_cast<uint32>(ShadingModel::Unlit)) {
+                            ++surfaces;
+                            Vec3d origin;
+                            Vec3d direction;
+                            PixelCenterRay(view, at.x, at.y, origin, direction);
+                            const Vec3d V = direction.NormalizedOr(Vec3d(1.0, 0.0, 0.0)) * -1.0;
+                            const Vec3d N(surface.normal.x, surface.normal.y, surface.normal.z);
+                            const Vec2 ab = render::PreintegratedGfSample(
+                                static_cast<float>(math::Max(Dot(N, V), 0.0)), surface.roughness);
+                            const double base[3] = {surface.baseColor.x, surface.baseColor.y,
+                                                    surface.baseColor.z};
+                            const double metallic = surface.metallic;
+                            double f0[3];
+                            for (uint32 channel = 0; channel < 3; ++channel) {
+                                f0[channel] = IlluminanceExposureDielectricScale *
+                                                  surface.specular * (1.0 - metallic) +
+                                              base[channel] * metallic;
+                            }
+
+                            const double f90 =
+                                math::Clamp(IlluminanceExposureF90Scale * f0[1], 0.0, 1.0);
+                            double diffuse = 0.0;
+                            double albedo = 0.0;
+                            for (uint32 channel = 0; channel < 3; ++channel) {
+                                const double color3 = base[channel] * (1.0 - metallic);
+                                diffuse += color3 * exposure.luminanceWeights[channel];
+                                albedo += (color3 + f0[channel] * ab.x + f90 * ab.y) *
+                                          exposure.luminanceWeights[channel];
+                            }
+
+                            const render::ExposureIlluminanceOptions& options =
+                                view.eyeAdaptation.illuminance;
+                            unreconstructed +=
+                                render::ExposureIlluminanceReconstructs(options, diffuse) ? 0u : 1u;
+                            expected = render::ExposureIlluminanceToLuminance(
+                                options, render::ReconstructExposureIlluminance(options, luminance,
+                                                                                0.0, albedo));
+                            lit += expected > exposure.luminanceMin * 2.0 ? 1u : 0u;
+                        }
+                    }
+
+                    expected *= preExposure;
+                    if (math::Abs(stored - expected) >
+                        IlluminanceExposureTolerance * math::Abs(expected) + 1.0e-6) {
+                        if (mismatches < 4) {
+                            printf("    scene IL view %u texel (%d, %d): GPU %.6g CPU %.6g\n",
+                                   index, x, y, stored, expected);
+                        }
+
+                        ++mismatches;
+                    }
+                }
+            }
+
+            printf("    scene IL view %u (%u samples): %u surface texels, %u lit, %u mismatches\n",
+                   index, samples, surfaces, lit, mismatches);
+            Check(mismatches == 0, deferredView
+                                       ? "scene IL Deferred illuminance equals the CPU value of "
+                                         "the scene color and the GBuffer"
+                                       : "scene IL Forward+ illuminance equals the scene color "
+                                         "luminance");
+            Check(unreconstructed == 0, "scene IL box pixels are bright enough to reconstruct");
+            Check(!deferredView || (surfaces > 0 && lit > 0),
+                  "scene IL compares lit box surface texels");
+        }
 
         for (const auto& viewExports : exported) {
             for (const render::RenderHandle handle : viewExports) {
@@ -23461,6 +23794,15 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     Check(!illuminanceRun.present ||
                               illuminanceRun.gbufferDPresent == !illuminancePrepass[run],
                           "scene IM runs bind GBuffer D only for the clear coat box");
+                }
+
+                // 장면 IL(illuminance 노출 — 51.4.6절 PP1f4): 1표본, MSAA 4(Forward+ view만).
+                const uint32 illuminanceSamples[] = {1, 4};
+                for (const uint32 samples : illuminanceSamples) {
+                    RunIlluminanceExposureScene(device, allocator, handles, *resources.Shaders(),
+                                                *resources.ProjectShaders(),
+                                                cooked.Host().SharedConstantSlots(), content, cube,
+                                                removals, samples);
                 }
 
                 // 장면 TL(반투명 조명 볼륨 temporal·ambient cubemap — 52.10절 TLV5a).

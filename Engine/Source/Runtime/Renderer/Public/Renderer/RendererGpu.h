@@ -36,6 +36,7 @@
 #include <Renderer/SubsurfaceTilesGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/EditorPickGpu.h>
+#include <Renderer/ExposureIlluminanceGpu.h>
 #include <Renderer/HeightFogGpu.h>
 #include <Renderer/VolumetricCloudGpu.h>
 #include <Renderer/VolumetricCloudShadow.h>
@@ -332,6 +333,10 @@ struct RendererSceneOutput {
     // slot TranslucencyLightingVolume 값(모든 view — 시험·진단)이다.
     TranslucencyLightingVolumeTextures translucencyLightingVolume{};
     TranslucencyLightingVolumeConstants translucencyLightingVolumeConstants{};
+    // illuminance 노출(51.4.6절 PP1f4 — 쓰는 view만, 아니면 null): base pass 뒤 emissive
+    // 휘도(Deferred만)와 histogram이 세는 휘도다.
+    GraphTexture exposureIlluminanceEmissive{};
+    GraphTexture exposureIlluminance{};
     // 반투명 조명 볼륨 voxel 표지(52.11절 TLV5b2 — 표지를 그린 Deferred view만, 아니면 null —
     // cascade마다 Dim³ R32Uint, 0 또는 255)다.
     GraphTexture translucencyVolumeMark[TranslucencyLightingVolumeCascadeCount] = {};
@@ -2579,6 +2584,10 @@ private:
     TranslucencyLightingVolumeDebugShaders translucencyLightingVolumeDebug_;
     DebugPrintShaders debugPrint_;
     bool translucencyLightingVolumeDebugMissingReported_ = false;
+    // illuminance 노출 CS 둘(51.4.6절 PP1f4 — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한
+    // 번)이다.
+    ExposureIlluminanceShaders exposureIlluminance_;
+    bool exposureIlluminanceMissingReported_ = false;
     bool debugPrintMissingReported_ = false;
     // voxel 표지(52.11절 TLV5b2)를 장치가 그릴 수 없다고 알렸는가(한 번)다.
     bool translucencyVolumeMarkUnsupportedReported_ = false;

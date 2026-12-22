@@ -104,6 +104,18 @@ struct ViewExposureSettings {
     int32 curveLutSamples = 64;
     float curveLutMinX = -10.0f;
     float curveLutMaxX = 20.0f;
+    // illuminance 노출(Renderer 51.4.6절 PP1f4 — UE r.AutoExposure.IgnoreMaterials와 그 아래
+    // ReconstructFromSceneColor·EvaluationPositionBias·LuminanceScale·MinBaseColorLuminance·
+    // UsePrecalculatedIlluminance·DownscaleFactor·Debug, 뜻은
+    // render::ExposureIlluminanceOptions)다.
+    bool ignoreMaterials = false;
+    bool ignoreMaterialsReconstruct = true;
+    float ignoreMaterialsPositionBias = 10.0f;
+    float ignoreMaterialsLuminanceScale = 0.18f;
+    float ignoreMaterialsMinBaseColorLuminance = 0.01f;
+    bool ignoreMaterialsPrecalculated = true;
+    int32 ignoreMaterialsDownscaleFactor = 2;
+    bool ignoreMaterialsDebug = false;
 };
 
 struct ViewDesc {

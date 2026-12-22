@@ -672,6 +672,17 @@ ROCKS_SHADER_TYPE_NAME(VolumetricCloudSkyAoFilterComputeType, "VolumetricCloudSk
 // map PS(PostTonemapConstants, 읽기 SceneColor·Exposure·CombinedLut, VS는
 // FullscreenTriangleVertex).
 ROCKS_SHADER_TYPE_NAME(PostHistogramComputeType, "PostHistogramCompute");
+// histogram CS의 진단 출력 퍼뮤테이션(51.4.6절 PP1f4 — UE USE_DEBUG_OUTPUT, Bool)과 그 쓰기 slot 1
+// 이름(R32Float — 센 휘도)이다.
+inline constexpr char PostHistogramDebugOutputDefine[] = "POST_HISTOGRAM_DEBUG_OUTPUT";
+inline constexpr char PostHistogramDebugTargetName[] = "HistogramDebugTarget";
+// illuminance 노출 CS 둘이다(51.4.6절 PP1f4 — UE FSetupExposureIlluminanceCS·
+// FCalculateExposureIlluminanceCS): 축소 휘도 CS(모든 경로 — ExposureIlluminanceSetupParameters)와
+// 계산 CS(Deferred만, Deferred 조명과 같은 퍼뮤테이션 — ExposureIlluminanceParameters, 공유 상수
+// View·TranslucencyLightingVolume). 쓰기 텍스처 slot 0은 각각 illuminanceSetupTarget·
+// illuminanceTarget이다.
+ROCKS_SHADER_TYPE_NAME(ExposureIlluminanceSetupComputeType, "ExposureIlluminanceSetupCompute");
+ROCKS_SHADER_TYPE_NAME(ExposureIlluminanceComputeType, "ExposureIlluminanceCompute");
 ROCKS_SHADER_TYPE_NAME(EyeAdaptationComputeType, "EyeAdaptationCompute");
 ROCKS_SHADER_TYPE_NAME(CombineLutComputeType, "CombineLutCompute");
 ROCKS_SHADER_TYPE_NAME(PostTonemapPixelType, "PostTonemapPixel");
@@ -763,6 +774,8 @@ ROCKS_SHADER_TYPE_NAME(VisualizeHdrPixelType, "VisualizeHdrPixel");
 ROCKS_SHADER_TYPE_NAME(PostHistogramReduceComputeType, "PostHistogramReduceCompute");
 inline constexpr char VisualizeHdrHistogramName[] = "Histogram";
 inline constexpr char PostHistogramReducedName[] = "ReducedHistogram";
+// HDR 가시화 PS가 읽는 illuminance 휘도(51.4.6절 PP1f4 — 없으면 빈 1×1)다.
+inline constexpr char VisualizeHdrIlluminanceName[] = "IlluminanceTexture";
 // TAA 뒤 AfterMotionBlur 합성 CS(28.4.2절 RS5c3 — PostTranslucencyComposeConstants, 읽기
 // SceneColorInput·TranslucencyColor, 쓰기 slot 0 ComposeTarget RGBA16Float)다.
 ROCKS_SHADER_TYPE_NAME(PostTranslucencyComposeComputeType, "PostTranslucencyComposeCompute");

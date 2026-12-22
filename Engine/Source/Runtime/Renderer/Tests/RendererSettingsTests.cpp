@@ -433,6 +433,8 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
         CHECK(render::EyeAdaptationCurveLutSamplesSetting() == 64);
         CHECK(render::EyeAdaptationCurveLutMinXSetting() == -10.0);
         CHECK(render::EyeAdaptationCurveLutMaxXSetting() == 20.0);
+        // PP1f4: illuminance 노출 여덟은 view 설정으로만 읽는다(UE r.AutoExposure.IgnoreMaterials
+        // 기본 — 아래 filled 대조가 ViewDesc 기본과 같음을 본다).
         // 기본 설정의 view 노출 설정은 ViewDesc 기본과 같다.
         render::ViewExposureSettings filled;
         filled.quality = 0;
@@ -449,6 +451,19 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
         CHECK(filled.curveLutSamples == defaults.curveLutSamples);
         CHECK(filled.curveLutMinX == defaults.curveLutMinX);
         CHECK(filled.curveLutMaxX == defaults.curveLutMaxX);
+        CHECK(!filled.ignoreMaterials && filled.ignoreMaterialsReconstruct);
+        CHECK(filled.ignoreMaterialsPositionBias == 10.0f);
+        CHECK(filled.ignoreMaterialsLuminanceScale == 0.18f);
+        CHECK(filled.ignoreMaterialsMinBaseColorLuminance == 0.01f);
+        CHECK(filled.ignoreMaterialsPrecalculated && filled.ignoreMaterialsDownscaleFactor == 2);
+        CHECK(!filled.ignoreMaterialsDebug);
+        CHECK(!defaults.ignoreMaterials && defaults.ignoreMaterialsReconstruct);
+        CHECK(filled.ignoreMaterialsPositionBias == defaults.ignoreMaterialsPositionBias);
+        CHECK(filled.ignoreMaterialsLuminanceScale == defaults.ignoreMaterialsLuminanceScale);
+        CHECK(filled.ignoreMaterialsMinBaseColorLuminance ==
+              defaults.ignoreMaterialsMinBaseColorLuminance);
+        CHECK(defaults.ignoreMaterialsPrecalculated && !defaults.ignoreMaterialsDebug);
+        CHECK(filled.ignoreMaterialsDownscaleFactor == defaults.ignoreMaterialsDownscaleFactor);
     }
 
     {
@@ -466,7 +481,15 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
             {"render.eye_adaptation.exposure_compensation_curve_lut", "0"},
             {"render.eye_adaptation.exposure_compensation_curve_lut.num_samples", "16"},
             {"render.eye_adaptation.exposure_compensation_curve_lut.min_x", "-5"},
-            {"render.eye_adaptation.exposure_compensation_curve_lut.max_x", "15"}};
+            {"render.eye_adaptation.exposure_compensation_curve_lut.max_x", "15"},
+            {"render.auto_exposure.ignore_materials", "1"},
+            {"render.auto_exposure.ignore_materials.reconstruct_from_scene_color", "0"},
+            {"render.auto_exposure.ignore_materials.evaluation_position_bias", "25"},
+            {"render.auto_exposure.ignore_materials.luminance_scale", "0.5"},
+            {"render.auto_exposure.ignore_materials.min_base_color_luminance", "0.25"},
+            {"render.auto_exposure.ignore_materials.use_precalculated_illuminance", "0"},
+            {"render.auto_exposure.ignore_materials.downscale_factor", "4"},
+            {"render.auto_exposure.ignore_materials.debug", "1"}};
         for (const auto& assignment : assignments) {
             REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                           assignment[1]));
@@ -487,6 +510,12 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
         CHECK(filled.exponentialTransitionDistance == 2.0f && !filled.extendLuminanceRange);
         CHECK(filled.luminanceMethod == 2 && !filled.curveLut && filled.curveLutSamples == 16);
         CHECK(filled.curveLutMinX == -5.0f && filled.curveLutMaxX == 15.0f);
+        CHECK(filled.ignoreMaterials && !filled.ignoreMaterialsReconstruct);
+        CHECK(filled.ignoreMaterialsPositionBias == 25.0f);
+        CHECK(filled.ignoreMaterialsLuminanceScale == 0.5f);
+        CHECK(filled.ignoreMaterialsMinBaseColorLuminance == 0.25f);
+        CHECK(!filled.ignoreMaterialsPrecalculated && filled.ignoreMaterialsDownscaleFactor == 4);
+        CHECK(filled.ignoreMaterialsDebug);
     }
 
     const char* const rejected[][2] = {
@@ -499,7 +528,16 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
         {"render.auto_exposure.extend_default_luminance_range", "2"},
         {"render.auto_exposure.luminance_method", "3"},
         {"render.eye_adaptation.exposure_compensation_curve_lut.num_samples", "0"},
-        {"render.eye_adaptation.exposure_compensation_curve_lut.num_samples", "4097"}};
+        {"render.eye_adaptation.exposure_compensation_curve_lut.num_samples", "4097"},
+        {"render.auto_exposure.ignore_materials", "2"},
+        {"render.auto_exposure.ignore_materials.reconstruct_from_scene_color", "-1"},
+        {"render.auto_exposure.ignore_materials.evaluation_position_bias", "-1"},
+        {"render.auto_exposure.ignore_materials.luminance_scale", "-0.1"},
+        {"render.auto_exposure.ignore_materials.min_base_color_luminance", "-0.1"},
+        {"render.auto_exposure.ignore_materials.use_precalculated_illuminance", "2"},
+        {"render.auto_exposure.ignore_materials.downscale_factor", "0"},
+        {"render.auto_exposure.ignore_materials.downscale_factor", "17"},
+        {"render.auto_exposure.ignore_materials.debug", "2"}};
     for (const auto& assignment : rejected) {
         test::config::ConfigFixture settings(test::config::DevelopmentRules());
         config::ConfigContext& context = settings.Context();

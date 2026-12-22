@@ -1741,7 +1741,8 @@ struct alignas(16) TranslucencyLightingVolumeVisualizeConstants {
 
 // 보이는 voxel 수 CS의 자원·상수다(Renderer 52.12절 TLV7b2 — 엔진 타입
 // TranslucencyVolumeFrustumCullCompute, UE FFrustumCullVoxelsCS). 수는 raw 버퍼 uint 둘(inner·
-// outer)이다. 상수는 translated world 평면 다섯(n, d), cascade (min, voxel 크기), (Dim, 0, 0, 0)이다.
+// outer)이다. 상수는 translated world 평면 다섯(n, d), cascade (min, voxel 크기), (Dim, 0, 0,
+// 0)이다.
 ROCKS_SHADER_PARAMETERS(Name = "TranslucencyVolumeFrustumCull")
 struct alignas(16) TranslucencyVolumeFrustumCullParameters {
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> cullVisibleCounts;
@@ -1760,9 +1761,9 @@ struct alignas(16) TranslucencyVolumeFrustumCullConstants {
 };
 
 // debug 출력 CS의 자원·상수다(Renderer 52.12절 TLV7b2 — 엔진 타입
-// TranslucencyLightingVolumeDebugCompute, UE FDebugTranslucencyLightingVolumeCS): cascade의 소비 표지
-// 둘, 표지된 voxel 목록 둘(원소 0 개수), 보이는 voxel 수, 셰이더 print 항목 버퍼다. 상수는 cascade
-// (min, voxel 크기)와 (Dim, 표지 있음, 0, 0)이다.
+// TranslucencyLightingVolumeDebugCompute, UE FDebugTranslucencyLightingVolumeCS): cascade의 소비
+// 표지 둘, 표지된 voxel 목록 둘(원소 0 개수), 보이는 voxel 수, 셰이더 print 항목 버퍼다. 상수는
+// cascade (min, voxel 크기)와 (Dim, 표지 있음, 0, 0)이다.
 ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeDebug")
 struct alignas(16) TranslucencyLightingVolumeDebugParameters {
     GraphTextureParameter<shader::ShaderTexture3D<uint32>> debugMarksInner;
@@ -1781,8 +1782,8 @@ struct alignas(16) TranslucencyLightingVolumeDebugConstants {
 };
 
 // 셰이더 print(Renderer 52.12절 TLV7b1 — 원문 Debug/DebugPrint*.rsf, 버퍼 배치
-// Shared/DebugPrintLayout.h) 타입들의 자원·상수다. 머리 쓰기 CS: 항목 버퍼(raw)와 (해상도 xy, 0, 0),
-// 글자 (크기 xy, 간격 xy — 해상도로 나눈 값), 최대 (문자, 선, 삼각형, glyph)다.
+// Shared/DebugPrintLayout.h) 타입들의 자원·상수다. 머리 쓰기 CS: 항목 버퍼(raw)와 (해상도 xy, 0,
+// 0), 글자 (크기 xy, 간격 xy — 해상도로 나눈 값), 최대 (문자, 선, 삼각형, glyph)다.
 ROCKS_SHADER_PARAMETERS(Name = "DebugPrintClear")
 struct alignas(16) DebugPrintClearParameters {
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> printClearEntries;
@@ -1816,8 +1817,8 @@ struct alignas(16) DebugPrintPrimitiveParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> printSceneDepth;
 };
 
-// 선·삼각형 draw 상수다(112 byte): translated world → clip(jitter 없음), 출력·장면 사각형(min, 크기),
-// (장면 깊이 jitter 픽셀 xy, 종류 DebugPrintPrimitive*, 가려진 도형 그림 0·1)이다.
+// 선·삼각형 draw 상수다(112 byte): translated world → clip(jitter 없음), 출력·장면 사각형(min,
+// 크기), (장면 깊이 jitter 픽셀 xy, 종류 DebugPrintPrimitive*, 가려진 도형 그림 0·1)이다.
 ROCKS_SHADER_PARAMETERS(Name = "DebugPrintPrimitiveRoot", RootConstants)
 struct alignas(16) DebugPrintPrimitiveConstants {
     shader::ShaderFloat4x4 printToClip;
@@ -2677,6 +2678,66 @@ struct alignas(16) AmbientOcclusionParameters {
         aoTarget;
 };
 
+// illuminance 노출의 축소 휘도 CS 자원이다(Renderer 51.4.6절 PP1f4 — 엔진 타입
+// ExposureIlluminanceSetupCompute, UE FSetupExposureIlluminanceCS): 장면 색(Load)과 축소
+// 휘도(R32Float)다.
+ROCKS_SHADER_PARAMETERS(Name = "ExposureIlluminanceSetup")
+struct alignas(16) ExposureIlluminanceSetupParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> illuminanceSceneColor;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        illuminanceSetupTarget;
+};
+
+// 축소 휘도 CS의 dispatch별 상수다(64 byte — 셰이더는 ExposureIlluminanceSetupRoot.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "ExposureIlluminanceSetupRoot", RootConstants)
+struct alignas(16) ExposureIlluminanceSetupConstants {
+    // illuminance 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 illuminanceRect;
+    // 장면 색의 view 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 illuminanceSceneRect;
+    // 노출 휘도 가중 rgb와 휘도 하한(UE LuminanceMin)이다.
+    shader::ShaderFloat4 illuminanceWeights;
+    // 색에 곱하는 배율, 휘도에 곱하는 배율, 하한을 거는가(0·1)(나머지 0)다.
+    shader::ShaderFloat4 illuminanceScales;
+};
+
+// illuminance 노출의 계산 CS 자원이다(Renderer 51.4.6절 PP1f4 — 엔진 타입
+// ExposureIlluminanceCompute, UE FCalculateExposureIlluminanceCS): 장면 색·emissive 휘도(축소 CS
+// 출력)·깊이·GBuffer·PreintegratedGF는 Load로, 반투명 조명 볼륨은 bilinear clamp로 읽고
+// illuminance 휘도(R32Float)를 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "ExposureIlluminance")
+struct alignas(16) ExposureIlluminanceParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> illuminanceSceneColor;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> illuminanceEmissive;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
+    // D가 없는 view는 1×1 0 텍스처다(Deferred 조명과 같다).
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    // PreintegratedGF(128×32 RG — sky 자원)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> preintegratedGf;
+    // 볼륨이 없는 view는 검은 1³이다.
+    TranslucencyLightingVolumeResources translucencyLightingVolume;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        illuminanceTarget;
+};
+
+// illuminance 계산 CS의 dispatch별 상수다(80 byte — 셰이더는 ExposureIlluminanceRoot.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "ExposureIlluminanceRoot", RootConstants)
+struct alignas(16) ExposureIlluminanceConstants {
+    // illuminance 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 illuminanceRect;
+    // 장면 색의 view 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 illuminanceSceneRect;
+    // 노출 휘도 가중 rgb와 휘도 하한(UE LuminanceMin)이다.
+    shader::ShaderFloat4 illuminanceWeights;
+    // 볼륨 표본 위치 bias(cm), 휘도 배율, albedo 휘도 하한, 장면 색 재구성(0·1)이다.
+    shader::ShaderFloat4 illuminanceMaterial;
+    // preExposure, 1 ÷ preExposure(나머지 0)다.
+    shader::ShaderFloat4 illuminanceScales;
+};
+
 // 후처리 histogram CS의 dispatch별 상수다(96 byte, Renderer 29.3절 RS6a — 생성 HLSL
 // /Engine/Generated/RendererShaders/PostHistogramConstants.rsh, 셰이더는 PostHistogram.<멤버>로
 // 읽는다). Renderer/PostChainGpu가 Renderer/PostExposure.h 파라미터로 채운다.
@@ -2823,13 +2884,16 @@ struct alignas(16) VisualizeBufferConstants {
 // UE PostProcessVisualizeHDR.usf). 출력 사각형 UV가 HDR·LDR 입력의 view UV다.
 ROCKS_SHADER_PARAMETERS(Name = "VisualizeHdr", RootConstants)
 struct alignas(16) VisualizeHdrConstants {
-    // 출력 사각형 min x·y, debug type(UE VisualizeDebugType), illuminance 계(0·1)다.
+    // illuminance 사각형 min x·y(51.4.6절 PP1f4 — 쓰지 않으면 0), debug type(UE
+    // VisualizeDebugType), illuminance 계(0·1)다.
     shader::ShaderInt4 area;
-    // 출력 사각형 폭·높이, 1 ÷ preExposure, 휘도 배율(UE LuminanceScale)이다.
+    // 출력 사각형(원점 — LDR 입력과 같은 크기) 폭·높이, 1 ÷ preExposure, 휘도 배율(UE
+    // LuminanceScale)이다.
     shader::ShaderFloat4 target;
     // HDR 장면 색 view 사각형 min x·y와 폭·높이다.
     shader::ShaderInt4 scene;
-    // HDR 장면 색 텍스처 폭·높이, LDR 입력(원점 사각형) 폭·높이다.
+    // HDR 장면 색 텍스처 폭·높이, illuminance 사각형 폭·높이(51.4.6절 PP1f4 — 0이면 illuminance를
+    // 쓰지 않는 view, 음수면 쓰지만 텍스처가 없는 view)다.
     shader::ShaderFloat4 extents;
     // histogram scale·bias, 낮은·높은 백분율(비율)이다.
     shader::ShaderFloat4 histogram;

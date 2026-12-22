@@ -167,6 +167,18 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "exposure luminance method or curve LUT layout is out of range";
     }
 
+    if (!(exposure.ignoreMaterialsPositionBias >= 0.0f) ||
+        !math::IsFinite(exposure.ignoreMaterialsPositionBias) ||
+        !(exposure.ignoreMaterialsLuminanceScale >= 0.0f) ||
+        !math::IsFinite(exposure.ignoreMaterialsLuminanceScale) ||
+        !(exposure.ignoreMaterialsMinBaseColorLuminance >= 0.0f) ||
+        !math::IsFinite(exposure.ignoreMaterialsMinBaseColorLuminance) ||
+        exposure.ignoreMaterialsDownscaleFactor < MinExposureIlluminanceDownscaleFactor ||
+        exposure.ignoreMaterialsDownscaleFactor > MaxExposureIlluminanceDownscaleFactor) {
+        return "exposure illuminance bias, scale, base color limit or downscale factor is out of "
+               "range";
+    }
+
     if (desc.renderPath != RenderPath::ForwardPlus && desc.renderPath != RenderPath::Deferred) {
         return "unknown render path";
     }
@@ -312,6 +324,15 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     exposure.curveLutSamples = exposureSettings.curveLutSamples;
     exposure.curveLutMinX = exposureSettings.curveLutMinX;
     exposure.curveLutMaxX = exposureSettings.curveLutMaxX;
+    ExposureIlluminanceOptions& illuminance = exposure.illuminance;
+    illuminance.ignoreMaterials = exposureSettings.ignoreMaterials;
+    illuminance.reconstructFromSceneColor = exposureSettings.ignoreMaterialsReconstruct;
+    illuminance.evaluationPositionBias = exposureSettings.ignoreMaterialsPositionBias;
+    illuminance.luminanceScale = exposureSettings.ignoreMaterialsLuminanceScale;
+    illuminance.minBaseColorLuminance = exposureSettings.ignoreMaterialsMinBaseColorLuminance;
+    illuminance.usePrecalculatedIlluminance = exposureSettings.ignoreMaterialsPrecalculated;
+    illuminance.downscaleFactor = exposureSettings.ignoreMaterialsDownscaleFactor;
+    illuminance.debugOutput = exposureSettings.ignoreMaterialsDebug;
     view.post.exposureMethod = ResolveAutoExposureMethod(view.post.exposureMethod, exposure);
     // PostProcessing 끔(Unlit·Wireframe — RN6a)은 override가 있어도 수동이다(UE는 이때 최소
     // 사슬이라 노출 pass가 없다 — PP1f1 리뷰 S3-1).

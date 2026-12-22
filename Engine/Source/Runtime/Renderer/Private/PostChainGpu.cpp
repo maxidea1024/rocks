@@ -8,6 +8,7 @@
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/PipelineStatePresets.h>
+#include <Renderer/ExposureIlluminance.h>
 #include <Renderer/MiniFont.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostExposure.h>
@@ -212,8 +213,9 @@ Result<uint32> FindBlock(ShaderSet& shaders, uint32 entry, const char* name,
 Result<graphics::PipelineHandle> OpenCompute(ShaderSet& shaders, PipelineCache& cache,
                                              shader::ShaderTypeName type, const char* target,
                                              uint32 constantBytes, uint32& entryOut,
-                                             const char* target2 = nullptr) noexcept {
-    auto entry = shaders.FindEntry(type.hash, shader::NoVertexInputType);
+                                             const char* target2 = nullptr,
+                                             uint32 permutation = 0) noexcept {
+    auto entry = shaders.FindEntry(type.hash, shader::NoVertexInputType, permutation);
     if (!entry) {
         Log::Error(LogRenderer,
                    "Renderer post chain needs {Type} in the engine shader set (recook the engine "
@@ -929,6 +931,15 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
         return Result<void>::Failure(histogram.Error());
     }
 
+    // 진단 출력 판(51.4.6절 PP1f4 — 퍼뮤테이션 POST_HISTOGRAM_DEBUG_OUTPUT 1)이다.
+    uint32 histogramDebugEntry = 0;
+    auto histogramDebug = OpenCompute(shaders, cache, PostHistogramComputeType,
+                                      PostHistogramTargetName, sizeof(PostHistogramConstants),
+                                      histogramDebugEntry, PostHistogramDebugTargetName, 1);
+    if (!histogramDebug) {
+        return Result<void>::Failure(histogramDebug.Error());
+    }
+
     auto eye =
         OpenCompute(shaders, cache, EyeAdaptationComputeType, EyeAdaptationTargetName,
                     sizeof(EyeAdaptationConstants), eyeEntry, AverageLocalExposureTargetName);
@@ -1157,10 +1168,13 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     auto hdrExposureSlot = FindSlot(shaders, hdrEntry.Value(), PostExposureName, hdrType);
     auto hdrHistogramSlot = FindSlot(shaders, hdrEntry.Value(), VisualizeHdrHistogramName, hdrType);
     auto hdrFontSlot = FindSlot(shaders, hdrEntry.Value(), MiniFontTextureName, hdrType);
+    auto hdrIlluminanceSlot =
+        FindSlot(shaders, hdrEntry.Value(), VisualizeHdrIlluminanceName, hdrType);
     auto reduceInputSlot =
         FindSlot(shaders, reduceEntry, VisualizeHdrHistogramName, "PostHistogramReduce");
     const Result<uint32>* hdrSlots[] = {&hdrLdrSlot,       &hdrSceneSlot, &hdrExposureSlot,
-                                        &hdrHistogramSlot, &hdrFontSlot,  &reduceInputSlot};
+                                        &hdrHistogramSlot, &hdrFontSlot,  &hdrIlluminanceSlot,
+                                        &reduceInputSlot};
     for (const Result<uint32>* slot : hdrSlots) {
         if (!*slot) {
             return Result<void>::Failure(slot->Error());
@@ -1174,6 +1188,7 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     out.visualizeHdrExposureSlot = hdrExposureSlot.Value();
     out.visualizeHdrHistogramSlot = hdrHistogramSlot.Value();
     out.visualizeHdrFontSlot = hdrFontSlot.Value();
+    out.visualizeHdrIlluminanceSlot = hdrIlluminanceSlot.Value();
     out.histogramReduce = reduce.Value();
     out.histogramReduceInputSlot = reduceInputSlot.Value();
 
@@ -1227,6 +1242,10 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     }
 
     auto histogramScene = FindSlot(shaders, histogramEntry, PostSceneColorName, "PostHistogram");
+    auto histogramDebugScene =
+        FindSlot(shaders, histogramDebugEntry, PostSceneColorName, "PostHistogram");
+    auto histogramDebugMask =
+        FindSlot(shaders, histogramDebugEntry, ExposureMeterMaskName, "PostHistogram");
     auto eyeHistogram = FindSlot(shaders, eyeEntry, EyeAdaptationHistogramName, "EyeAdaptation");
     auto eyePrevious = FindSlot(shaders, eyeEntry, EyeAdaptationPreviousName, "EyeAdaptation");
     auto readbackExposure =
@@ -1306,15 +1325,18 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     }
 
     const Result<uint32>* slots[] = {
-        &readbackExposure, &histogramScene,   &eyeHistogram,    &eyePrevious,      &tonemapScene,
-        &tonemapExposure,  &tonemapLut,       &tonemapBloom,    &bloomInput,       &bloomExposure,
-        &bloomFilter,      &bloomAdditive,    &fxaaInput,       &upscaleInput,     &temporalScene,
-        &temporalDepth,    &temporalVelocity, &temporalHistory, &temporalExposure, &mainScene,
-        &mainDepth,        &mainVelocity,     &mainHistory,     &mainExposure,     &shaftScene,
-        &shaftDepth,       &shaftHistory,     &basicColor,      &basicPrevious,    &basicCurve,
-        &basicMask,        &eyeCurve,         &histogramMask,   &readbackLocal,    &gridScene,
-        &logScene,         &eyeBlock,         &basicBlock,      &tonemapGrid,      &tonemapBlurred,
-        &tonemapBlock,     &bloomGrid,        &bloomBlurred,    &bloomBlock};
+        &histogramDebugScene, &histogramDebugMask, &readbackExposure, &histogramScene,
+        &eyeHistogram,        &eyePrevious,        &tonemapScene,     &tonemapExposure,
+        &tonemapLut,          &tonemapBloom,       &bloomInput,       &bloomExposure,
+        &bloomFilter,         &bloomAdditive,      &fxaaInput,        &upscaleInput,
+        &temporalScene,       &temporalDepth,      &temporalVelocity, &temporalHistory,
+        &temporalExposure,    &mainScene,          &mainDepth,        &mainVelocity,
+        &mainHistory,         &mainExposure,       &shaftScene,       &shaftDepth,
+        &shaftHistory,        &basicColor,         &basicPrevious,    &basicCurve,
+        &basicMask,           &eyeCurve,           &histogramMask,    &readbackLocal,
+        &gridScene,           &logScene,           &eyeBlock,         &basicBlock,
+        &tonemapGrid,         &tonemapBlurred,     &tonemapBlock,     &bloomGrid,
+        &bloomBlurred,        &bloomBlock};
     for (const Result<uint32>* slot : slots) {
         if (!*slot) {
             return Result<void>::Failure(slot->Error());
@@ -1322,6 +1344,9 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     }
 
     out.histogram = histogram.Value();
+    out.histogramDebug = histogramDebug.Value();
+    out.histogramDebugSceneColorSlot = histogramDebugScene.Value();
+    out.histogramDebugMaskSlot = histogramDebugMask.Value();
     out.eyeAdaptation = eye.Value();
     out.exposureReadback = readback.Value();
     out.exposureReadbackExposureSlot = readbackExposure.Value();
@@ -1933,10 +1958,34 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
 
     // histogram(PC6 — 입력은 처리 해상도 장면 색, UE PostProcessing.cpp:1380): 수동·Basic 노출은
     // 읽지 않으므로 빈 행 하나다(HDR 가시화가 켜면 만든다 — 51.4.5절 PP1e3).
+    // illuminance 노출 view(51.4.6절 PP1f4 — UE :1382–1392)는 illuminance 텍스처(휘도 하나 — 가중
+    // (1, 0, 0))를, 그 텍스처가 없으면 전체 해상도 장면 색(TAA 앞)을 센다.
+    const bool illuminanceExposure = UsesExposureIlluminance(
+        inputs.eyeAdaptation.illuminance,
+        ResolveAutoExposureMethod(settings.exposureMethod, inputs.eyeAdaptation));
+    GraphTexture histogramSource = outputs.processingSceneColor;
+    IntVec2 histogramMin;
+    IntVec2 histogramSize = processingSize;
+    shader::ShaderFloat4 histogramWeights = exposureWeights;
+    ExposureIlluminanceRect illuminanceRect;
+    if (illuminanceExposure && !inputs.exposureIlluminance.IsNull()) {
+        illuminanceRect =
+            ExposureIlluminanceViewRect(inputs.viewRectMin, inputs.renderSize,
+                                        inputs.eyeAdaptation.illuminance.downscaleFactor);
+        histogramSource = inputs.exposureIlluminance;
+        histogramMin = illuminanceRect.min;
+        histogramSize = illuminanceRect.size;
+        histogramWeights = {1.0f, 0.0f, 0.0f, 0.0f};
+    } else if (illuminanceExposure) {
+        histogramSource = inputs.sceneColor;
+        histogramMin = inputs.viewRectMin;
+        histogramSize = inputs.renderSize;
+    }
+
     const uint32 tileX = PostHistogramGroupSizeX * PostHistogramLoopSize;
     const uint32 tileY = PostHistogramGroupSizeY * PostHistogramLoopSize;
     const ComputeGroupCount histogramGroups = GroupCountFor(
-        static_cast<uint32>(processingSize.x), static_cast<uint32>(processingSize.y), tileX, tileY);
+        static_cast<uint32>(histogramSize.x), static_cast<uint32>(histogramSize.y), tileX, tileY);
     if (!histogramPass) {
         auto empty = AddEmptyTexture(graph, PostHistogramBucketCount, PostHistogramFormat,
                                      "PostHistogramEmpty");
@@ -1960,29 +2009,54 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         }
 
         PostComputeDispatch<PostHistogramConstants> dispatch;
-        dispatch.pipeline = opened.histogram;
-        dispatch.readSlots[0] = opened.histogramSceneColorSlot;
-        dispatch.reads[0] = outputs.processingSceneColor;
-        dispatch.readSlots[1] = opened.histogramMaskSlot;
+        const bool debugOutput = inputs.eyeAdaptation.illuminance.debugOutput;
+        dispatch.pipeline = debugOutput ? opened.histogramDebug : opened.histogram;
+        dispatch.readSlots[0] =
+            debugOutput ? opened.histogramDebugSceneColorSlot : opened.histogramSceneColorSlot;
+        dispatch.reads[0] = histogramSource;
+        dispatch.readSlots[1] =
+            debugOutput ? opened.histogramDebugMaskSlot : opened.histogramMaskSlot;
         dispatch.reads[1] = meterMask;
         dispatch.readCount = 2;
         dispatch.target = write.Value();
         dispatch.groups = histogramGroups;
         dispatch.what = "histogram";
-        dispatch.constants.rect = {0, 0, processingSize.x, processingSize.y};
+        dispatch.constants.rect = {histogramMin.x, histogramMin.y, histogramMin.x + histogramSize.x,
+                                   histogramMin.y + histogramSize.y};
         dispatch.constants.histogram = {static_cast<float>(parameters.histogramScale),
                                         static_cast<float>(parameters.histogramBias),
                                         static_cast<float>(parameters.luminanceMin),
                                         oneOverPreExposure};
-        dispatch.constants.weights = {exposureWeights.x, exposureWeights.y, exposureWeights.z,
+        dispatch.constants.weights = {histogramWeights.x, histogramWeights.y, histogramWeights.z,
                                       static_cast<float>(parameters.blackBucketInfluence)};
         dispatch.constants.area = {
-            1.0f / (static_cast<float>(processingSize.x) * static_cast<float>(processingSize.y)),
+            1.0f / (static_cast<float>(histogramSize.x) * static_cast<float>(histogramSize.y)),
             0.0f, 0.0f, 0.0f};
         dispatch.constants.groups = {histogramGroups.x, 0, 0, 0};
         dispatch.constants.mask = {masked ? 1u : 0u, 0, 0, 0};
         GraphPassAccesses accesses(graph);
-        accesses.Texture(outputs.processingSceneColor, graphics::ResourceAccess::SrvCompute)
+        if (debugOutput) {
+            // histogram과 같은 pass가 쓰므로 읽는 pass가 없어도 남는다(GPU capture로 본다 — UE와
+            // 같다).
+            auto debugTexture = CreatePostTexture(graph, graphics::TextureDimension::Texture2D,
+                                                  static_cast<uint32>(histogramSize.x),
+                                                  static_cast<uint32>(histogramSize.y), 1,
+                                                  PostHistogramFormat, "ExposureHistogramDebug");
+            if (!debugTexture) {
+                return Result<PostChainOutputs>::Failure(debugTexture.Error());
+            }
+
+            auto debugWrite = WriteView(graph, debugTexture.Value());
+            if (!debugWrite) {
+                return Result<PostChainOutputs>::Failure(debugWrite.Error());
+            }
+
+            dispatch.target2 = debugWrite.Value();
+            accesses.TextureView(dispatch.target2, graphics::ResourceAccess::UavCompute);
+            outputs.histogramDebug = debugTexture.Value();
+        }
+
+        accesses.Texture(histogramSource, graphics::ResourceAccess::SrvCompute)
             .Texture(meterMask, graphics::ResourceAccess::SrvCompute)
             .TextureView(dispatch.target, graphics::ResourceAccess::UavCompute);
         if (auto added = graph.AddPass(PostHistogramPassName, GraphPassKind::Compute,
@@ -2551,13 +2625,34 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         PostStageTarget pixelsTarget = pixels.Value();
         pixelsTarget.load = GraphLoadAction::DontCare;
         VisualizeHdrConstants hdrConstants{};
-        hdrConstants.area = {0, 0, chain.eyeAdaptationVisualizeDebugType,
-                             chain.illuminanceMeter ? 1 : 0};
+        // illuminance 노출 view의 방식 2는 illuminance 텍스처를 본다(51.4.6절 PP1f4 — 크기 0은 쓰지
+        // 않음, 음수는 텍스처 없음).
+        const bool illuminanceTexture = illuminanceExposure && !inputs.exposureIlluminance.IsNull();
+        GraphTexture hdrIlluminance = inputs.exposureIlluminance;
+        if (!illuminanceTexture) {
+            auto empty =
+                AddEmptyTexture(graph, 1, PostHistogramFormat, "PostVisualizeHdrIlluminanceEmpty");
+            if (!empty) {
+                return Result<PostChainOutputs>::Failure(empty.Error());
+            }
+
+            hdrIlluminance = empty.Value();
+        }
+
+        const float illuminanceWidth = illuminanceTexture
+                                           ? static_cast<float>(illuminanceRect.size.x)
+                                           : (illuminanceExposure ? -1.0f : 0.0f);
+        const float illuminanceHeight = illuminanceTexture
+                                            ? static_cast<float>(illuminanceRect.size.y)
+                                            : (illuminanceExposure ? -1.0f : 0.0f);
+        hdrConstants.area = {illuminanceRect.min.x, illuminanceRect.min.y,
+                             chain.eyeAdaptationVisualizeDebugType, chain.illuminanceMeter ? 1 : 0};
         hdrConstants.target = {width, height, oneOverPreExposure, chain.visualizeLuminanceScale};
         hdrConstants.scene = {chain.viewRectMin.x, chain.viewRectMin.y, chain.renderSize.x,
                               chain.renderSize.y};
         hdrConstants.extents = {static_cast<float>(chain.sceneColorExtent.x),
-                                static_cast<float>(chain.sceneColorExtent.y), width, height};
+                                static_cast<float>(chain.sceneColorExtent.y), illuminanceWidth,
+                                illuminanceHeight};
         hdrConstants.histogram = {static_cast<float>(parameters.histogramScale),
                                   static_cast<float>(parameters.histogramBias),
                                   static_cast<float>(parameters.lowPercent),
@@ -2570,11 +2665,13 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                              settings.filmBlackClip};
         hdrConstants.tone = {settings.filmWhiteClip, exposureWeights.x, exposureWeights.y,
                              exposureWeights.z};
-        const GraphTexture hdrReads[] = {current, chain.sceneColor, outputs.exposure,
-                                         outputs.visualizeHdrHistogram, miniFont};
-        const uint32 hdrSlots[] = {opened.visualizeHdrLdrSlot, opened.visualizeHdrSceneSlot,
-                                   opened.visualizeHdrExposureSlot,
-                                   opened.visualizeHdrHistogramSlot, opened.visualizeHdrFontSlot};
+        const GraphTexture hdrReads[] = {current,          chain.sceneColor,
+                                         outputs.exposure, outputs.visualizeHdrHistogram,
+                                         miniFont,         hdrIlluminance};
+        const uint32 hdrSlots[] = {
+            opened.visualizeHdrLdrSlot,      opened.visualizeHdrSceneSlot,
+            opened.visualizeHdrExposureSlot, opened.visualizeHdrHistogramSlot,
+            opened.visualizeHdrFontSlot,     opened.visualizeHdrIlluminanceSlot};
         static_assert(sizeof(hdrReads) / sizeof(hdrReads[0]) ==
                       sizeof(hdrSlots) / sizeof(hdrSlots[0]));
         GraphPassAccesses hdrAccesses(graph);

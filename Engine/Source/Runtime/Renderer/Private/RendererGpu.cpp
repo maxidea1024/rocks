@@ -1321,6 +1321,15 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // illuminance 노출 CS 둘(51.4.6절 PP1f4)이다. 없으면 켠 view에서 Error 한 번이다.
+    ExposureIlluminanceShaders exposureIlluminance;
+    if (auto opened =
+            OpenExposureIlluminance(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
+                                    desc_.irisNormal, exposureIlluminance);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // sky atmosphere(28.5절 RS5d2): 두 경로 모두 쓰는 엔진 타입이다.
     SkyAtmosphereShaders sky;
     if (auto opened = OpenSkyAtmosphere(*allocator_, shaders, slots, sky); !opened) {
@@ -1435,6 +1444,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     translucencyLightingVolumeDebugMissingReported_ = false;
     debugPrint_ = Move(debugPrint);
     debugPrintMissingReported_ = false;
+    exposureIlluminance_ = Move(exposureIlluminance);
+    exposureIlluminanceMissingReported_ = false;
     sparseVolumeTextureShadersMissingReported_ = false;
     heterogeneousVolumeVoxelGridDebugMissingReported_ = false;
     heterogeneousVolumeHoldoutMissingReported_ = false;
@@ -2661,6 +2672,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     translucencyLightingVolumeVisualize_ = TranslucencyLightingVolumeVisualizeShaders{};
     translucencyLightingVolumeDebug_ = TranslucencyLightingVolumeDebugShaders{};
     debugPrint_ = DebugPrintShaders{};
+    exposureIlluminance_ = ExposureIlluminanceShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
     preintegratedGf_.Clear();
@@ -9826,6 +9838,53 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // illuminance 노출(51.4.6절 PP1f4 — UE r.AutoExposure.IgnoreMaterials)이다. 텍스처를 미리
+        // 만들지 않거나 만들 셰이더가 없는 view는 histogram이 전체 해상도 장면 색을 센다(UE
+        // UsePrecalculated 0). 머티리얼 pass가 없는 view(Wireframe 포함)도 그렇다.
+        const ExposureIlluminanceOptions& illuminanceOptions = view.view.eyeAdaptation.illuminance;
+        const bool illuminanceRequested =
+            drawMaterials && !wireframeView && illuminanceOptions.usePrecalculatedIlluminance &&
+            UsesExposureIlluminance(
+                illuminanceOptions,
+                ResolveAutoExposureMethod(view.view.post.exposureMethod, view.view.eyeAdaptation));
+        const bool illuminanceExposure = illuminanceRequested && exposureIlluminance_.IsOpen() &&
+                                         (!deferred || exposureIlluminance_.HasCalculate());
+        if (illuminanceRequested && !illuminanceExposure && !exposureIlluminanceMissingReported_) {
+            exposureIlluminanceMissingReported_ = true;
+            Log::Error(LogRenderer, "Renderer has no exposure illuminance shaders in the engine "
+                                    "shader set (recook the engine shaders); auto exposure meters "
+                                    "the scene color instead of the illuminance");
+        }
+
+        const EyeAdaptationParameters illuminanceParameters =
+            illuminanceExposure
+                ? ComputeEyeAdaptationParameters(view.view.post, view.view.eyeAdaptation)
+                : EyeAdaptationParameters{};
+        const auto illuminanceInputs = [&](GraphTexture color) noexcept {
+            ExposureIlluminanceInputs inputs;
+            inputs.sceneColor = color;
+            inputs.sceneExtent =
+                IntVec2(static_cast<int32>(depthDesc.width), static_cast<int32>(depthDesc.height));
+            inputs.viewRectMin = view.view.viewRectMin;
+            inputs.renderSize = view.view.renderSize;
+            inputs.preExposure = view.view.preExposure;
+            inputs.options = illuminanceOptions;
+            inputs.exposure = &illuminanceParameters;
+            return inputs;
+        };
+        // base pass·illuminance 계 stamp 뒤, decal·조명 앞의 장면 색(= emissive)이다(UE
+        // AddSetupExposureIlluminancePass).
+        if (illuminanceExposure && deferred) {
+            auto emissive =
+                AddExposureIlluminanceEmissivePass(graph, cache, *shaders_, exposureIlluminance_,
+                                                   illuminanceInputs(output.sceneColor));
+            if (!emissive) {
+                return Result<void>::Failure(emissive.Error());
+            }
+
+            output.exposureIlluminanceEmissive = emissive.Value();
+        }
+
         // Forward+ Emissive decal(30.5절 RS7d3 — UE ProcessAfterBasePass: base pass 뒤 장면 색,
         // 수신 스텐실)이다.
         if (decalView && !deferred) {
@@ -12225,6 +12284,86 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // illuminance 노출의 휘도(51.4.6절 PP1f4 — UE AddCalculateExposureIlluminancePass:
+        // 안개·구름 합성 뒤, 이종 볼륨·반투명 앞)다. post 사슬의 histogram이 센다.
+        if (illuminanceExposure) {
+            Result<GraphTexture> illuminance = Result<GraphTexture>::Failure(ErrorCode::NotReady);
+            if (deferred) {
+                if (output.gbufferD.IsNull() && gbufferDEmpty.IsNull()) {
+                    auto empty = CreateGBufferDEmptyTexture(graph);
+                    if (!empty) {
+                        return Result<void>::Failure(empty.Error());
+                    }
+
+                    gbufferDEmpty = empty.Value();
+                }
+
+                ExposureIlluminanceSurface surface;
+                surface.emissive = output.exposureIlluminanceEmissive;
+                surface.depth = depth.Value();
+                surface.gbufferA = output.gbufferA;
+                surface.gbufferB = output.gbufferB;
+                surface.gbufferC = output.gbufferC;
+                surface.gbufferD = output.gbufferD.IsNull() ? gbufferDEmpty : output.gbufferD;
+                surface.preintegratedGf = sky.preintegratedGf;
+                surface.volume = output.translucencyLightingVolume;
+                surface.bindings = &bindings;
+                if (surface.volume.ambient[0].IsNull()) {
+                    auto black = CreateTranslucencyLightingVolumeBlack(graph);
+                    if (!black) {
+                        return Result<void>::Failure(black.Error());
+                    }
+
+                    surface.volume = black.Value();
+                }
+
+                illuminance =
+                    AddExposureIlluminancePass(graph, cache, *shaders_, exposureIlluminance_,
+                                               illuminanceInputs(output.sceneColor), surface);
+            } else {
+                // MSAA view는 1표본 장면 색이 아직 없어(반투명 뒤에 resolve한다) 여기 값을 따로
+                // resolve한다.
+                GraphTexture color = output.sceneColor;
+                if (viewSamples > 1) {
+                    graphics::TextureDesc resolvedDesc;
+                    resolvedDesc.width = depthDesc.width;
+                    resolvedDesc.height = depthDesc.height;
+                    resolvedDesc.format = RendererSceneColorFormat;
+                    resolvedDesc.usage = graphics::TextureUsage::RenderTarget;
+                    auto resolvedColor =
+                        graph.CreateTexture(resolvedDesc, "ExposureIlluminanceSceneColor");
+                    if (!resolvedColor) {
+                        return Result<void>::Failure(resolvedColor.Error());
+                    }
+
+                    MsaaResolveInputs resolve;
+                    resolve.sampleCount = viewSamples;
+                    resolve.viewRectMin = view.view.viewRectMin;
+                    resolve.renderSize = view.view.renderSize;
+                    resolve.colorSource = output.sceneColor;
+                    resolve.colorTarget = resolvedColor.Value();
+                    resolve.colorFormat = RendererSceneColorFormat;
+                    resolve.colorClear = RendererSceneColorClear;
+                    if (auto resolved =
+                            AddMsaaResolvePasses(graph, cache, *shaders_, msaaResolve_, resolve);
+                        !resolved) {
+                        return resolved;
+                    }
+
+                    color = resolvedColor.Value();
+                }
+
+                illuminance = AddExposureIlluminanceForwardPass(
+                    graph, cache, *shaders_, exposureIlluminance_, illuminanceInputs(color));
+            }
+
+            if (!illuminance) {
+                return Result<void>::Failure(illuminance.Error());
+            }
+
+            output.exposureIlluminance = illuminance.Value();
+        }
+
         // 이종 볼륨 합성(47.5b절 HV2 — UE DeferredShadingRenderer.cpp:3956, 안개·구름 합성
         // 뒤·반투명 앞)이다. 반투명 합성이 꺼져 있거나 composition 1이면 반투명·굴절 뒤에
         // 합성한다(47.5e절 HV6c1 — UE GetHeterogeneousVolumesComposition).
@@ -13470,6 +13609,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             post.eyeAdaptationVisualizeDebugType = EyeAdaptationVisualizeDebugTypeSetting();
             post.visualizeLuminanceScale = EyeAdaptationVisualizeLuminanceScaleSetting();
             post.eyeAdaptation = view.view.eyeAdaptation;
+            // illuminance 노출의 histogram 입력(51.4.6절 PP1f4 — 쓰지 않으면 null)이다.
+            post.exposureIlluminance = output.exposureIlluminance;
             post.illuminanceMeter = view.view.renderPath == RenderPath::Deferred;
 
             post.deltaTime = view.view.deltaTime;

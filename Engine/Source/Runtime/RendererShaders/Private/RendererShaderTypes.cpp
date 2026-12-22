@@ -157,6 +157,9 @@ constexpr char SkyLightCaptureSource[] = "/Engine/Private/Sky/SkyLightCapture.rs
 constexpr char SkyCloudComposeSource[] = "/Engine/Private/Sky/SkyCloudCompose.rsf";
 constexpr char SkyAtmospherePassSource[] = "/Engine/Private/Sky/SkyAtmospherePass.rsf";
 constexpr char PostHistogramSource[] = "/Engine/Private/PostProcess/PostHistogram.rsf";
+constexpr char ExposureIlluminanceSetupSource[] =
+    "/Engine/Private/PostProcess/ExposureIlluminanceSetup.rsf";
+constexpr char ExposureIlluminanceSource[] = "/Engine/Private/PostProcess/ExposureIlluminance.rsf";
 constexpr char EyeAdaptationSource[] = "/Engine/Private/PostProcess/EyeAdaptation.rsf";
 constexpr char BasicEyeAdaptationSource[] = "/Engine/Private/PostProcess/BasicEyeAdaptation.rsf";
 constexpr char PostExposureReadbackSource[] =
@@ -2042,13 +2045,13 @@ constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeDebugComputeDesc =
                                           TranslucencyLightingVolumeDebugSource,
                                           TranslucencyLightingVolumeDebugLayouts);
 
-// 셰이더 print(52.12절 TLV7b1 — 두 렌더 경로, 퍼뮤테이션 없음)다. 머티리얼 view와 무관한 표시 단계라
-// 경로를 나누지 않는다.
+// 셰이더 print(52.12절 TLV7b1 — 두 렌더 경로, 퍼뮤테이션 없음)다. 머티리얼 view와 무관한 표시
+// 단계라 경로를 나누지 않는다.
 constexpr shader::ShaderTypeDesc
 MakeDebugPrint(shader::ShaderTypeName name, const char* source, uint32 stage,
                Span<const shader::ShaderParameterLayout> layouts) noexcept {
-    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(name, source, name.name, stage,
-                                                             shader::ShaderTypeOwner::Engine);
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, source, name.name, stage, shader::ShaderTypeOwner::Engine);
     // 항목은 CS가 쓰므로 CS 없는 형식에는 그릴 것도 없다.
     desc.requiredFeatures = shader::ShaderFeatureCompute;
     desc.parameterLayouts = layouts;
@@ -2085,9 +2088,8 @@ constexpr shader::ShaderTypeDesc DebugPrintPrimitivePixelDesc =
 constexpr shader::ShaderTypeDesc DebugPrintTextVertexDesc =
     MakeDebugPrint(DebugPrintTextVertexType, DebugPrintTextSource, shader::ShaderStageVertex,
                    DebugPrintTextLayouts);
-constexpr shader::ShaderTypeDesc DebugPrintTextPixelDesc =
-    MakeDebugPrint(DebugPrintTextPixelType, DebugPrintTextSource, shader::ShaderStagePixel,
-                   DebugPrintTextLayouts);
+constexpr shader::ShaderTypeDesc DebugPrintTextPixelDesc = MakeDebugPrint(
+    DebugPrintTextPixelType, DebugPrintTextSource, shader::ShaderStagePixel, DebugPrintTextLayouts);
 
 // ambient cubemap 합성 PS(52.9절 TLV4b — Deferred만, Deferred 조명과 같은 퍼뮤테이션)다.
 constexpr shader::ShaderParameterLayout AmbientCubemapCompositeLayouts[] = {
@@ -2541,9 +2543,21 @@ constexpr shader::ShaderTypeDesc TranslucentHoldoutComposeMsaaPixelDesc =
     MakeMsaaPassPixel(TranslucentHoldoutComposeMsaaPixelType, TranslucentHoldoutSource,
                       "TranslucentHoldoutComposeMsaaPixel", TranslucentHoldoutMsaaLayouts);
 
-// 후처리 사슬(29장 RS6a — 퍼뮤테이션 없음, 모든 형식)이다.
+// 후처리 사슬(29장 RS6a — histogram 진단 출력(51.4.6절 PP1f4) 말고는 퍼뮤테이션 없음, 모든
+// 형식)이다.
 constexpr shader::ShaderParameterLayout PostHistogramLayouts[] = {
     shader::ShaderParameterLayoutOf<PostHistogramConstants>()};
+constexpr shader::ShaderPermutationDimension PostHistogramDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(PostHistogramDebugOutputDefine)};
+// illuminance 노출 CS 둘(51.4.6절 PP1f4)이다.
+constexpr shader::ShaderParameterLayout ExposureIlluminanceSetupLayouts[] = {
+    shader::ShaderParameterLayoutOf<ExposureIlluminanceSetupParameters>(),
+    shader::ShaderParameterLayoutOf<ExposureIlluminanceSetupConstants>()};
+constexpr shader::ShaderParameterLayout ExposureIlluminanceLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeConstants>(),
+    shader::ShaderParameterLayoutOf<ExposureIlluminanceParameters>(),
+    shader::ShaderParameterLayoutOf<ExposureIlluminanceConstants>()};
 // 노출 CS 둘은 지역 노출 상수 블록(51.4.3절 PP1c1)을 같이 읽는다.
 constexpr shader::ShaderParameterLayout EyeAdaptationLayouts[] = {
     shader::ShaderParameterLayoutOf<EyeAdaptationConstants>(),
@@ -2600,9 +2614,29 @@ MakePostChainType(shader::ShaderTypeName name, StringView source, StringView ent
     return desc;
 }
 
-constexpr shader::ShaderTypeDesc PostHistogramComputeDesc =
-    MakePostChainType(PostHistogramComputeType, PostHistogramSource, "PostHistogramCompute",
-                      shader::ShaderStageCompute, PostHistogramLayouts);
+constexpr shader::ShaderTypeDesc MakePostHistogramCompute() noexcept {
+    shader::ShaderTypeDesc desc =
+        MakePostChainType(PostHistogramComputeType, PostHistogramSource, "PostHistogramCompute",
+                          shader::ShaderStageCompute, PostHistogramLayouts);
+    desc.permutation.dimensions = PostHistogramDimensions;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc PostHistogramComputeDesc = MakePostHistogramCompute();
+constexpr shader::ShaderTypeDesc ExposureIlluminanceSetupComputeDesc = MakePostChainType(
+    ExposureIlluminanceSetupComputeType, ExposureIlluminanceSetupSource,
+    "ExposureIlluminanceSetupCompute", shader::ShaderStageCompute, ExposureIlluminanceSetupLayouts);
+
+constexpr shader::ShaderTypeDesc MakeExposureIlluminanceCompute() noexcept {
+    shader::ShaderTypeDesc desc = MakePostChainType(
+        ExposureIlluminanceComputeType, ExposureIlluminanceSource, "ExposureIlluminanceCompute",
+        shader::ShaderStageCompute, ExposureIlluminanceLayouts);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.permutation.dimensions = DeferredLightingDimensions;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc ExposureIlluminanceComputeDesc = MakeExposureIlluminanceCompute();
 constexpr shader::ShaderTypeDesc EyeAdaptationComputeDesc =
     MakePostChainType(EyeAdaptationComputeType, EyeAdaptationSource, "EyeAdaptationCompute",
                       shader::ShaderStageCompute, EyeAdaptationLayouts);
@@ -2864,6 +2898,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &SkyCubemapCopyComputeDesc,
     &SkyCloudComposePixelDesc,
     &PostHistogramComputeDesc,
+    &ExposureIlluminanceSetupComputeDesc,
+    &ExposureIlluminanceComputeDesc,
     &EyeAdaptationComputeDesc,
     &BasicEyeAdaptationComputeDesc,
     &PostExposureReadbackComputeDesc,

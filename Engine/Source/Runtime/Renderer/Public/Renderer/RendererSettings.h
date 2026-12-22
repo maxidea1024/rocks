@@ -112,6 +112,12 @@
 //   UE r.AutoExposure.LuminanceMethod·r.EyeAdaptation.ExposureCompensationCurveLUT·NumSamples·
 //   MinX·MaxX). 위 열한 값은 호스트가 FillViewExposureSettings로 ViewDesc::exposureSettings에
 //   준다(렌더러는 view 만들기에서 CVar를 읽지 않는다).
+// - render.auto_exposure.ignore_materials(실행 중 변경, 0·1, 기본 0)과 그 아래
+//   .reconstruct_from_scene_color(0·1, 기본 1)·.evaluation_position_bias(cm, 기본 10)·
+//   .luminance_scale(기본 0.18)·.min_base_color_luminance(기본 0.01)·
+//   .use_precalculated_illuminance(0·1, 기본 1)·.downscale_factor(기본 2, [1, 16])·.debug(0·1, 기본
+//   0): illuminance 노출이다(51.4.6절 PP1f4 — UE r.AutoExposure.IgnoreMaterials와 그 아래 일곱).
+//   같은 FillViewExposureSettings가 준다.
 // - render.eye_adaptation.visualize_debug_type(실행 중 변경, int, 기본 0 — 0·1·2 밖은 검정)·
 //   render.eye_adaptation.visualize_luminance_scale(실행 중 변경, float, 기본 1): HDR 가시화 view의
 //   방식(0 LDR, 1 histogram 백분위, 2 휘도 × 배율)이다(51.4.5절 PP1e3 — UE r.EyeAdaptation.

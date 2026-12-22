@@ -221,6 +221,59 @@ constinit CVar<int32> AutoExposureLuminanceMethodVar =
               "working color space (Rec.709) (UE r.AutoExposure.LuminanceMethod).")
         .Range(ExposureLuminanceMethodUniform, ExposureLuminanceMethodWorkingColorSpace);
 
+constinit CVar<int32> AutoExposureIgnoreMaterialsVar =
+    cvar::Var("render.auto_exposure.ignore_materials", 0)
+        .Help("Meter histogram auto exposure as if every surface were a perfectly diffuse white "
+              "material (UE r.AutoExposure.IgnoreMaterials).")
+        .Range(0, 1);
+
+constinit CVar<int32> AutoExposureIgnoreMaterialsReconstructVar =
+    cvar::Var("render.auto_exposure.ignore_materials.reconstruct_from_scene_color", 1)
+        .Help("Recover the illuminance from the scene color and the surface albedo (1), or sample "
+              "the translucency lighting volume (0) (UE "
+              "r.AutoExposure.IgnoreMaterials.ReconstructFromSceneColor).")
+        .Range(0, 1);
+
+constinit CVar<float> AutoExposureIgnoreMaterialsPositionBiasVar =
+    cvar::Var("render.auto_exposure.ignore_materials.evaluation_position_bias",
+              DefaultExposureIlluminancePositionBias)
+        .Help("Distance in centimeters along the normal at which the translucency lighting volume "
+              "is sampled (UE r.AutoExposure.IgnoreMaterials.EvaluationPositionBias).")
+        .Range(0.0f, NumericLimits<float>::Max());
+
+constinit CVar<float> AutoExposureIgnoreMaterialsLuminanceScaleVar =
+    cvar::Var("render.auto_exposure.ignore_materials.luminance_scale",
+              DefaultExposureIlluminanceLuminanceScale)
+        .Help("Scale from illuminance to the metered luminance (UE "
+              "r.AutoExposure.IgnoreMaterials.LuminanceScale).")
+        .Range(0.0f, NumericLimits<float>::Max());
+
+constinit CVar<float> AutoExposureIgnoreMaterialsMinBaseColorLuminanceVar =
+    cvar::Var("render.auto_exposure.ignore_materials.min_base_color_luminance",
+              DefaultExposureIlluminanceMinBaseColorLuminance)
+        .Help("Diffuse albedo luminance below which the illuminance comes from the translucency "
+              "lighting volume (UE r.AutoExposure.IgnoreMaterials.MinBaseColorLuminance).")
+        .Range(0.0f, NumericLimits<float>::Max());
+
+constinit CVar<int32> AutoExposureIgnoreMaterialsPrecalculatedVar =
+    cvar::Var("render.auto_exposure.ignore_materials.use_precalculated_illuminance", 1)
+        .Help("Render the illuminance to a texture (1), or meter the full resolution scene color "
+              "(0) (UE r.AutoExposure.IgnoreMaterials.UsePrecalculatedIlluminance).")
+        .Range(0, 1);
+
+constinit CVar<int32> AutoExposureIgnoreMaterialsDownscaleFactorVar =
+    cvar::Var("render.auto_exposure.ignore_materials.downscale_factor",
+              DefaultExposureIlluminanceDownscaleFactor)
+        .Help("Downscale factor of the illuminance texture (UE "
+              "r.AutoExposure.IgnoreMaterials.DownscaleFactor).")
+        .Range(MinExposureIlluminanceDownscaleFactor, MaxExposureIlluminanceDownscaleFactor);
+
+constinit CVar<int32> AutoExposureIgnoreMaterialsDebugVar =
+    cvar::Var("render.auto_exposure.ignore_materials.debug", 0)
+        .Help("Write the luminance counted by the exposure histogram to a texture for GPU captures "
+              "(UE r.AutoExposure.IgnoreMaterials.Debug).")
+        .Range(0, 1);
+
 constinit CVar<int32> EyeAdaptationCurveLutVar =
     cvar::Var("render.eye_adaptation.exposure_compensation_curve_lut", 1)
         .Help(
@@ -1833,6 +1886,14 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::EyeAdaptationExponentialTransitionDistanceVar,
         renderer_settings_detail::AutoExposureExtendLuminanceRangeVar,
         renderer_settings_detail::AutoExposureLuminanceMethodVar,
+        renderer_settings_detail::AutoExposureIgnoreMaterialsVar,
+        renderer_settings_detail::AutoExposureIgnoreMaterialsReconstructVar,
+        renderer_settings_detail::AutoExposureIgnoreMaterialsPositionBiasVar,
+        renderer_settings_detail::AutoExposureIgnoreMaterialsLuminanceScaleVar,
+        renderer_settings_detail::AutoExposureIgnoreMaterialsMinBaseColorLuminanceVar,
+        renderer_settings_detail::AutoExposureIgnoreMaterialsPrecalculatedVar,
+        renderer_settings_detail::AutoExposureIgnoreMaterialsDownscaleFactorVar,
+        renderer_settings_detail::AutoExposureIgnoreMaterialsDebugVar,
         renderer_settings_detail::EyeAdaptationCurveLutVar,
         renderer_settings_detail::EyeAdaptationCurveLutSamplesVar,
         renderer_settings_detail::EyeAdaptationCurveLutMinXVar,
@@ -2542,6 +2603,21 @@ void FillViewExposureSettings(ViewExposureSettings& out) noexcept {
     out.curveLutSamples = renderer_settings_detail::EyeAdaptationCurveLutSamplesVar.Get();
     out.curveLutMinX = renderer_settings_detail::EyeAdaptationCurveLutMinXVar.Get();
     out.curveLutMaxX = renderer_settings_detail::EyeAdaptationCurveLutMaxXVar.Get();
+    out.ignoreMaterials = renderer_settings_detail::AutoExposureIgnoreMaterialsVar.Get() != 0;
+    out.ignoreMaterialsReconstruct =
+        renderer_settings_detail::AutoExposureIgnoreMaterialsReconstructVar.Get() != 0;
+    out.ignoreMaterialsPositionBias =
+        renderer_settings_detail::AutoExposureIgnoreMaterialsPositionBiasVar.Get();
+    out.ignoreMaterialsLuminanceScale =
+        renderer_settings_detail::AutoExposureIgnoreMaterialsLuminanceScaleVar.Get();
+    out.ignoreMaterialsMinBaseColorLuminance =
+        renderer_settings_detail::AutoExposureIgnoreMaterialsMinBaseColorLuminanceVar.Get();
+    out.ignoreMaterialsPrecalculated =
+        renderer_settings_detail::AutoExposureIgnoreMaterialsPrecalculatedVar.Get() != 0;
+    out.ignoreMaterialsDownscaleFactor =
+        renderer_settings_detail::AutoExposureIgnoreMaterialsDownscaleFactorVar.Get();
+    out.ignoreMaterialsDebug =
+        renderer_settings_detail::AutoExposureIgnoreMaterialsDebugVar.Get() != 0;
 }
 
 int32 AutoExposureLuminanceMethodSetting() noexcept {

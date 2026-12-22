@@ -91,6 +91,10 @@ struct PostChainShaders {
     uint32 basicMaskSlot = 0;
     uint32 eyeCurveSlot = 0;
     uint32 histogramMaskSlot = 0;
+    // histogram CS의 진단 출력 판(51.4.6절 PP1f4)과 그 읽기 slot이다.
+    graphics::PipelineHandle histogramDebug;
+    uint32 histogramDebugSceneColorSlot = 0;
+    uint32 histogramDebugMaskSlot = 0;
     // 지역 노출(51.4.3절 PP1c1): grid CS·blurred 입력 log 휘도 CS와 입력 slot, 노출 CS 둘의 상수
     // 블록 LocalExposure slot이다.
     graphics::PipelineHandle localExposureGrid;
@@ -156,6 +160,7 @@ struct PostChainShaders {
     uint32 visualizeHdrExposureSlot = 0;
     uint32 visualizeHdrHistogramSlot = 0;
     uint32 visualizeHdrFontSlot = 0;
+    uint32 visualizeHdrIlluminanceSlot = 0;
     graphics::PipelineHandle histogramReduce;
     uint32 histogramReduceInputSlot = 0;
     // TAA MainUpsampling(RS6d1)과 Main(RS6d2 — PostSettings::temporalUpsampling 거짓)이다.
@@ -264,6 +269,11 @@ struct PostChainInputs {
     // view 노출 선택(51.4.6절 PP1f1 — RenderView::eyeAdaptation)이다. 노출 파라미터는
     // ComputeEyeAdaptationParameters(settings, eyeAdaptation)다.
     EyeAdaptationOptions eyeAdaptation;
+    // illuminance 노출 텍스처(51.4.6절 PP1f4 — Renderer/ExposureIlluminanceGpu.h, extent는
+    // ExposureIlluminanceExtent(sceneColorExtent), 사각형은 ExposureIlluminanceViewRect)다.
+    // eyeAdaptation.illuminance가 켜진 histogram 노출 view의 histogram이 이것을 센다. null이면 전체
+    // 해상도 장면 색(TAA 앞)을 센다(UE UsePrecalculatedIlluminance 0).
+    GraphTexture exposureIlluminance{};
     // 출력: 스왑체인이 null이 아니면 그 스왑체인, 아니면 outputTexture(RendererDisplayFormat 렌더
     // 타깃)다. 출력 사각형 왼쪽 위는 outputRectMin, 크기는 outputSize((0, 0)이면 renderSize —
     // 다르면 spatial upscale, 29.8절)다.
@@ -337,6 +347,9 @@ struct PostChainOutputs {
     // 채운다, 51.4.5절 PP1e3).
     GraphTexture histogram;
     uint32 histogramRows = 0;
+    // histogram이 센 휘도(51.4.6절 PP1f4 — R32Float, histogram 입력 사각형 크기, 진단 출력을 켠
+    // view만 — 아니면 null)다. 짝수가 아닌 끝 행·열은 0이다.
+    GraphTexture histogramDebug;
     // half-res 장면 색(PostBloomFormat, PostHalfResolutionSize, 원점 사각형 — 51.4.2절 PP1b1)이다.
     // histogram도 bloom도 없으면 null이다.
     GraphTexture halfResSceneColor;

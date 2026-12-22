@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <RenderData/PostSettings.h>
+#include <Renderer/ExposureIlluminance.h>
 
 // 자동·수동 노출의 파라미터와 CPU 참조다(Docs/Design/Renderer 29.3절 RS6a). 파라미터는 UE 5.8
 // GetEyeAdaptationParameters(PostProcessEyeAdaptation.cpp:593–772)와 같은 식이고, 평균·적응 한
@@ -115,6 +116,8 @@ struct EyeAdaptationOptions {
     double curveLutMinX = ExposureCurveLutMinEv;
     double curveLutMaxX = ExposureCurveLutMaxEv;
     double lastAverageSceneLuminance = 0.0;
+    // illuminance 노출 선택(51.4.6절 PP1f4 — UE r.AutoExposure.IgnoreMaterials)이다.
+    ExposureIlluminanceOptions illuminance;
 };
 
 // 노출 미터링 mask의 CPU 값이다(51.4.2절 PP1b3 — mip 0 x 채널, 행 우선 width × height). values가
