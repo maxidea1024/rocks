@@ -442,10 +442,16 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
     if (!capture.IsNull() && slot < captured_.Size()) {
         Array<uint8>& pixels = captured_[slot];
         const usize bytes = static_cast<usize>(width_) * height_ * OutputBytesPerPixel;
-        if (pixels.TryResize(bytes) && device.ReadPixels(capture, pixels.View())) {
+        Result<void> read = pixels.TryResize(bytes) ? device.ReadPixels(capture, pixels.View())
+                                                    : Result<void>::Failure(ErrorCode::OutOfMemory);
+        if (read) {
             captureWidth_ = width_;
             captureHeight_ = height_;
             ++stats_.captures;
+        } else {
+            // 앞 프레임의 화면이 남아 있으면 그것이 capture로 저장되므로 실패를 드러낸다.
+            Log::Error(LogSandboxScreen, "The screen capture could not be read back: {Error}",
+                       ErrorCodeName(read.Error()));
         }
     }
 

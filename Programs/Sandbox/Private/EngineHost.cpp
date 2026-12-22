@@ -1581,8 +1581,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             fonts = Move(madeFonts.Value());
             if (loadedFonts.Value()) {
                 screenHost->AttachFonts(fonts.Get());
-                // 엔진이 스스로 만드는 화면(자막 — SubtitleUi)이 이 셰이퍼를 쓴다. HUD는 자기 트리에
-                // 따로 받는다.
+                // 엔진이 스스로 만드는 화면(자막 — SubtitleUi)이 이 셰이퍼를 쓴다. HUD는 자기
+                // 트리에 따로 받는다.
                 if (auto* viewports = engine.GetSubsystem<GameViewportUiSubsystem>()) {
                     viewports->SetTextShaper(fonts->Shaper());
                 }
@@ -2464,6 +2464,19 @@ bool LoadPng(Allocator& allocator, const char* path, raster::DecodeResult& out) 
            out.image.format == raster::PixelFormat::RGBA8;
 }
 
+// 모든 pixel이 첫 pixel과 byte까지 같은가를 준다(빈 영상은 true).
+bool IsSingleColor(const raster::RasterImage& image) noexcept {
+    const usize count = static_cast<usize>(image.width) * image.height;
+    const usize pixelBytes = count == 0 ? 0 : image.pixels.Size() / count;
+    for (usize offset = pixelBytes; offset < pixelBytes * count; ++offset) {
+        if (image.pixels[offset] != image.pixels[offset - pixelBytes]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 두 RGBA8 이미지의 어긋난 픽셀 비율(RGB 채널 차이 > 허용)이다. 크기가 다르면 1이다.
 double MismatchRatio(const raster::RasterImage& left, const raster::RasterImage& right) noexcept {
     if (left.width != right.width || left.height != right.height || left.width == 0) {
@@ -2775,6 +2788,15 @@ uint32 CheckWorldScreen() noexcept {
             printf("  [FAIL] engine host: world screen %s capture (exit %u)\n%.*s\n", backend.name,
                    child.code, static_cast<int>(child.stderrText.ByteCount()),
                    child.stderrText.Data());
+            ++failures;
+            continue;
+        }
+
+        // 장면이 그려진 화면은 한 색일 수 없다. 여기서 막지 않으면 기준 화면이 깨졌을 때 뒤의
+        // 멀쩡한 화면이 실패로 나오고, 깨진 실행의 로그는 버려진다.
+        if (IsSingleColor(decoded.image)) {
+            printf("  [FAIL] engine host: world screen %s is one flat color\n%.*s\n", backend.name,
+                   static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
             ++failures;
             continue;
         }
