@@ -10,7 +10,7 @@
 // 전환 판정과 요청이다(UE TriggerTransitions·RequestTransitionInternal — Docs/Design/StateTree
 // 4.11절). 문맥 요청과 대기열은 StateTreeExecutionRequests.cpp(5장), event 후보는
 // StateTreeExecutionEvents.cpp(9장), 지연은 StateTreeExecutionDelays.cpp(9.11절), delegate는
-// SR3c다.
+// StateTreeExecutionDelegates.cpp(9.12절)다.
 namespace rocks {
 
 namespace {
@@ -29,6 +29,7 @@ bool StateTreeExecutionCore::TriggerTransitions() noexcept {
     const AllowDirectTransitionsScope direct{allowDirectTransitions_, allowDirectTransitions_};
     allowDirectTransitions_ = true;
     const ClearEventsScope clearEvents{data_.events_};
+    const ProcessBroadcastsScope broadcasts(data_);
 
     request_ = StateTreeRequestedTransition{};
     if (!state_.hasFrame) {
@@ -79,6 +80,7 @@ bool StateTreeExecutionCore::TriggerTransitions() noexcept {
 
         if (state.hasTickTriggerTransitions || state.hasTransitionTasks ||
             (hasEvents && state.hasEventTriggerTransitions) ||
+            (data_.processingBroadcasts_ != 0 && state.hasDelegateTriggerTransitions) ||
             HasExpiredTransition(frame.activeStates[index - 1].id)) {
             addHandler(TransitionHandler{nullptr, index - 1, StateTreeTransitionPriority::Normal});
         }
@@ -157,13 +159,18 @@ void StateTreeExecutionCore::TriggerStateTransitions(uint32 activeIndex) noexcep
         }
 
         const bool onEvent = transition.trigger == StateTreeTransitionTrigger::OnEvent;
-        if (!onEvent && transition.trigger != StateTreeTransitionTrigger::OnTick) {
+        const bool onDelegate = transition.trigger == StateTreeTransitionTrigger::OnDelegate;
+        if (!onEvent && !onDelegate && transition.trigger != StateTreeTransitionTrigger::OnTick) {
             continue;
         }
 
         // 9.11절: 시간이 다 된 것을 먼저 본다. 요청이 모두 실패하면 보통 판정으로 이어 간다.
         const bool delays = !transition.delay.IsEmpty();
         if (delays && RequestExpiredTransition(source, transitionIndex)) {
+            continue;
+        }
+
+        if (onDelegate && !IsProcessingBroadcast(transition.requiredDelegate)) {
             continue;
         }
 

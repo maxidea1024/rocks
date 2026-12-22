@@ -322,7 +322,8 @@ void StateTreeExecutionCore::TickTriggerTransitionsInternal() noexcept {
             }
         }
 
-        if (state_.lastTickStatus == StateTreeRunStatus::Running) {
+        // 들어가기·나가기에서 알린 것도 이 Tick에 판정한다(9.12절 — UE 2028).
+        if (state_.lastTickStatus == StateTreeRunStatus::Running && !HasBroadcasts()) {
             break;
         }
     }

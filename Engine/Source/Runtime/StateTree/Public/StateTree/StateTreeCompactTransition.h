@@ -15,6 +15,8 @@ struct StateTreeCompactTransition {
     StateTreeStateHandle state;
     // 기다리는 event다(OnEvent trigger만 — 9.3절).
     StateTreeCompactEventDesc requiredEvent;
+    // 듣는 dispatcher 번호다(OnDelegate trigger만 — 9.12절).
+    StateTreeIndex16 requiredDelegate;
     // 지연이다(UE Delay — 비면 바로 전환한다. 완료 계열 trigger는 늘 비어 있다, 9.11절).
     StateTreeRandomDuration delay;
     StateTreeTransitionTrigger trigger = StateTreeTransitionTrigger::None;

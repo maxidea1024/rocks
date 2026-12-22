@@ -333,6 +333,11 @@ bool StateTreeExecutionCore::SelectFollowTransitions(const SelectArgs& args,
             continue;
         }
 
+        if (transition.trigger == StateTreeTransitionTrigger::OnDelegate &&
+            !IsProcessingBroadcast(transition.requiredDelegate)) {
+            continue;
+        }
+
         // 9.7절: 바깥 요청이 event를 가졌으면 그것 하나를(서술은 다시 보지 않는다 — UE
         // GetTriggerTransitionEvent), 아니면 대기열의 맞는 event를 차례로 쓴다.
         const bool onEvent = transition.trigger == StateTreeTransitionTrigger::OnEvent;

@@ -192,6 +192,83 @@
     },
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::DelegateBadData::output",
+      "id": "64e133d0224243a6b6bdcd5ff6ffd4a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::DelegateData::count",
+      "id": "bfa33e14bdbc4827882acf35694612f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::DelegateData::first",
+      "id": "ac8b2da9e84741ec95a31fa4fc82360b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::DelegateData::link",
+      "id": "2f5c1204e74d4970b5ba04765e3c1ae4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::DelegateData::links",
+      "id": "fdfe31af1ab84466bba66b3583ad08db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::DelegateData::listener",
+      "id": "29a02423ad034192be461bad204faa62",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::DelegateData::other",
+      "id": "2835c4030a1b4c36af9806fc9406f50d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::DelegateData::second",
+      "id": "8e3f4d48807c4fb899249b1373180c19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::DelegateLinkData::dispatcher",
+      "id": "3e34952750da480e8c63644d53d4fc7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::DelegateLinkData::listener",
+      "id": "eb0a4f2593544edda586297fac9689d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::DelegateUsageData::required",
+      "id": "a1d7f47ca89947fa937fb96a4bbdc1c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::ProbeAllocatingInstanceData::payload",
       "id": "4a6c414359f84b57b9117f75bb7f891b",
       "aliases": [],
@@ -936,6 +1013,34 @@
       "kind": "type",
       "name": "rocks::state_tree_fixture::BindingValues",
       "id": "c4240c6f388c494680ad7be526df15ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::DelegateBadData",
+      "id": "5e56a1574f6e419bb0250414853b4183",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::DelegateData",
+      "id": "8282780a94914e54aaa39d35794780e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::DelegateLinkData",
+      "id": "88eff518f1d04464934ab93a8224d2c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::DelegateUsageData",
+      "id": "359f6b3965674af5a94adc299c3e58de",
       "aliases": [],
       "retired": false
     },

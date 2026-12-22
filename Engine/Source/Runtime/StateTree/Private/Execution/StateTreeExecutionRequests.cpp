@@ -210,14 +210,20 @@ void StateTreeExecutionCore::FinishTask(const StateTreeRuntimeTask& task,
     if (context_.currentState_.IsValid()) {
         const StateTreeCompactState& state = StateOf(context_.currentState_);
         StateTreeTasksCompletionStatus view = StateTasksStatus(context_.currentState_);
-        static_cast<void>(view.SetStatusWithPriority(nodeIndex - state.tasksBegin, status));
+        const uint32 offset = nodeIndex - state.tasksBegin;
+        const StateTreeTaskStatus previous = view.Status(offset);
+        const StateTreeTaskStatus kept = view.SetStatusWithPriority(offset, status);
         state_.hasPendingCompletedState = state_.hasPendingCompletedState || view.IsCompleted();
+        BroadcastCompletion(task, previous, kept);
         return;
     }
 
     StateTreeTasksCompletionStatus view = GlobalTasksStatus();
-    static_cast<void>(view.SetStatusWithPriority(nodeIndex - templ_.GlobalTasksBegin(), status));
+    const uint32 offset = nodeIndex - templ_.GlobalTasksBegin();
+    const StateTreeTaskStatus previous = view.Status(offset);
+    const StateTreeTaskStatus kept = view.SetStatusWithPriority(offset, status);
     state_.hasPendingCompletedState = state_.hasPendingCompletedState || view.IsCompleted();
+    BroadcastCompletion(task, previous, kept);
 }
 
 } // namespace rocks

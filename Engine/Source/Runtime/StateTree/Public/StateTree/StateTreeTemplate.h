@@ -15,6 +15,7 @@
 #include <StateTree/StateTreeCompactFrame.h>
 #include <StateTree/StateTreeCompactState.h>
 #include <StateTree/StateTreeCompactTransition.h>
+#include <StateTree/StateTreeCompletionDispatcher.h>
 #include <StateTree/StateTreeCopyBatch.h>
 #include <StateTree/StateTreeDataDesc.h>
 #include <StateTree/StateTreeInstanceValue.h>
@@ -197,6 +198,16 @@ public:
         return propertyReferences_.View();
     }
 
+    // task가 끝날 때 알릴 dispatcher 표다(9.12절).
+    Span<const StateTreeCompletionDispatcher> CompletionDispatchers() const noexcept {
+        return completionDispatchers_.View();
+    }
+
+    // 켜진 OnDelegate 전환 수다(전환이 볼 알림 목록의 상한).
+    uint32 DelegateTransitionCount() const noexcept {
+        return delegateTransitionCount_;
+    }
+
     // binding과 event 서술이 쓰는 형식 lease다(소스·대상 root와 InstancedStruct 단계의 담긴 형식,
     // event payload 형식 — 단계의 thunk와 값 연산 표가 가리키는 등록을 template이 사는 동안
     // 붙잡는다, 7.2절 수명).
@@ -235,6 +246,7 @@ private:
     Array<StateTreeCopyBatch> copyBatches_;
     Array<ValueLocationStep> copySteps_;
     Array<StateTreePropertyReference> propertyReferences_;
+    Array<StateTreeCompletionDispatcher> completionDispatchers_;
     Array<TypeLease> bindingTypes_;
     // 상태 이름 범위다(states_와 같은 번호).
     Array<TextRange> stateNames_;
@@ -244,6 +256,7 @@ private:
     ObjectHandle asset_;
     TypeId schemaType_;
     uint32 completionGlobalTasksMask_ = 0;
+    uint32 delegateTransitionCount_ = 0;
     uint32 maxEvaluationScopeSize_ = 0;
     uint32 maxEvaluationScopeAlignment_ = 1;
     uint16 evaluatorsBegin_ = 0;

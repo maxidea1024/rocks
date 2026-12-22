@@ -34,7 +34,7 @@ class StateTreeRuntimeTask;
 // 실행기 본체다(UE FStateTreeExecutionContext의 실행 몫 — Docs/Design/StateTree 4장). 공개 문맥
 // 호출 하나(Start·Stop·Tick)가 만들고 버린다. 실행 상태는 instance data에만 있고 이 객체는 한
 // 호출 안의 전환 요청만 가진다. 구현은 기능별 파일이다(Core·Select·EnterExit·TickTasks·
-// Transitions·Conditions·Events·Delays).
+// Transitions·Conditions·Events·Delays·Delegates).
 class StateTreeExecutionCore {
 public:
     // context의 data가 template을 가진 뒤에만 만든다.
@@ -51,6 +51,11 @@ public:
 
     // 문맥 FinishTask다(5.5절).
     void FinishTask(const StateTreeRuntimeTask& task, StateTreeFinishTaskType type) noexcept;
+
+    // ---- StateTreeExecutionDelegates.cpp (9.12절 — 문맥이 노드 콜백 안에서 부른다)
+    Result<void> BindDelegate(const StateTreeDelegateListener& listener,
+                              StateTreeDelegateCallback callback) noexcept;
+    void BroadcastDelegate(StateTreeIndex16 dispatcher) noexcept;
 
     // node instance 자리와 그 형식이다(instance 없음은 nullptr·빈 TypeId). node가 지금 콜백 중인
     // 노드가 아니면 Fatal이다.
@@ -148,6 +153,19 @@ private:
         ~ClearEventsScope() noexcept {
             events.Clear();
         }
+    };
+
+    // 판정 하나 동안 지금까지의 알림을 판정용으로 두고, 끝나는 모든 길에서 지운다(9.12절).
+    class ProcessBroadcastsScope {
+    public:
+        explicit ProcessBroadcastsScope(StateTreeInstanceData& data) noexcept;
+        ~ProcessBroadcastsScope() noexcept;
+
+        ProcessBroadcastsScope(const ProcessBroadcastsScope&) = delete;
+        ProcessBroadcastsScope& operator=(const ProcessBroadcastsScope&) = delete;
+
+    private:
+        StateTreeInstanceData& data_;
     };
 
     // 평가 범위 버퍼를 목록 하나가 쓰는 동안 잡는다. 이미 쓰는 중이면 Fatal이다(4.3절 — 평가는
@@ -327,6 +345,18 @@ private:
     // 기다리는 중이거나 칸을 만들지 못해도(Error) 참이다.
     bool DelayTransition(const StateTreeActiveState& source, StateTreeIndex16 transitionIndex,
                          const StateTreeSharedEvent& event) noexcept;
+
+    // ---- StateTreeExecutionDelegates.cpp (9.12절)
+    void CallListeners(StateTreeIndex16 dispatcher) noexcept;
+    // 활성 상태의 켜진 전환이 dispatcher를 들으면 다음 판정이 볼 목록에 넣는다.
+    void MarkBroadcast(StateTreeIndex16 dispatcher) noexcept;
+    // 다음 판정이 볼 알림이 있는지다.
+    bool HasBroadcasts() const noexcept;
+    // 지금 판정이 dispatcher의 알림을 보는지다.
+    bool IsProcessingBroadcast(StateTreeIndex16 dispatcher) const noexcept;
+    // task의 완료 칸이 previous에서 status로 바뀌었으면 그 끝남을 알린다.
+    void BroadcastCompletion(const StateTreeRuntimeTask& task, StateTreeTaskStatus previous,
+                             StateTreeTaskStatus status) noexcept;
 
     // ---- StateTreeExecutionConditions.cpp (4.12절)
     // owner는 목록을 가진 상태다(지금 상태 마커 — 5.6절).

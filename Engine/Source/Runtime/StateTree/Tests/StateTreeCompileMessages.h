@@ -216,5 +216,25 @@ inline constexpr const char* ReferenceInParametersTemplate =
     "yet";
 inline constexpr const char* OutputToReferenceTemplate =
     "State Tree ({Asset}) {Owner}: output binding can not write to property reference {Source}";
+inline constexpr const char* DelegateSourceTemplate =
+    "State Tree ({Asset}) {Owner}: delegate listener {Target} cannot listen to {Source}, it is not "
+    "a delegate dispatcher";
+inline constexpr const char* DelegateListenerPlaceTemplate =
+    "State Tree ({Asset}) {Owner}: delegate listener {Target} must be on a task or an evaluator";
+inline constexpr const char* DelegateCompletionTemplate =
+    "State Tree ({Asset}) {Owner}: task completion binding needs a task with an empty source path "
+    "and a delegate listener";
+inline constexpr const char* DelegateCopyTemplate =
+    "State Tree ({Asset}) {Owner}: delegate {Path} can only be bound between a dispatcher and a "
+    "listener";
+inline constexpr const char* DelegateUsageTemplate =
+    "State Tree ({Asset}) {Owner}: delegate listener {Path} can only have the input binding usage";
+inline constexpr const char* DelegateNotInDefaultTemplate =
+    "State Tree ({Asset}) {Owner}: delegate {Path} is not in the default value";
+inline constexpr const char* DelegateTransitionTemplate =
+    "State Tree ({Asset}) {Where}: On Delegate transition requires to be bound to some delegate "
+    "dispatcher";
+inline constexpr const char* DelegateTransitionPathTemplate =
+    "State Tree ({Asset}) {Where}: only the delegate listener of a transition can be bound";
 
 } // namespace rocks::state_tree_test

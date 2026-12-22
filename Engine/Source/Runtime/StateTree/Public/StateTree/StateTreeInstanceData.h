@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <Meta/TypeSchema.h>
 #include <Object/PropertyBag.h>
+#include <StateTree/Execution/StateTreeActiveListeners.h>
 #include <StateTree/Execution/StateTreeDelayedTransition.h>
 #include <StateTree/Execution/StateTreeEventQueue.h>
 #include <StateTree/Execution/StateTreeExecutionState.h>
@@ -109,6 +110,12 @@ private:
     PropertyBag globalParameters_;
     StateTreeEventQueue events_;
     Array<StateTreeDelayedTransition> delayedTransitions_;
+    // 노드가 묶은 delegate 콜백이다(9.12절).
+    StateTreeActiveListeners listeners_;
+    // OnDelegate 전환이 볼 dispatcher 번호다. 앞 processingBroadcasts_개는 지금 판정이 보는 것이고
+    // 그 뒤는 다음 판정이 볼 것이다. frame이 두 몫의 자리를 잡아 둔다.
+    Array<StateTreeIndex16> broadcasts_;
+    usize processingBroadcasts_ = 0;
     Array<StateTreeInstanceValue> globals_;
     // 활성 자리다(번호 = 활성 자리 번호 — 활성 경로 자리는 0부터 연속, 3.8절).
     Array<StateTreeInstanceValue> slots_;

@@ -9,11 +9,14 @@ namespace {
 // 평가 범위 버퍼 할당 tag다('STES').
 constexpr uint32 StateTreeEvaluationScopeTag = 0x53544553u;
 
+// 알림 목록의 몫 수다(지금 판정이 보는 것과 다음 판정이 볼 것).
+constexpr usize StateTreeBroadcastLists = 2;
+
 } // namespace
 
 StateTreeInstanceData::StateTreeInstanceData(Allocator& allocator) noexcept
     : allocator_(allocator), events_(allocator), delayedTransitions_(allocator),
-      globals_(allocator), slots_(allocator) {
+      listeners_(allocator), broadcasts_(allocator), globals_(allocator), slots_(allocator) {
 }
 
 StateTreeInstanceData::~StateTreeInstanceData() noexcept {
@@ -67,6 +70,14 @@ Result<void> StateTreeInstanceData::CreateFrame(StateTreeStateHandle root) noexc
         }
     }
 
+    // 같은 번호는 한 번만 넣으므로 두 몫이면 넘치지 않는다(9.12절).
+    if (auto reserved =
+            broadcasts_.TryReserve(StateTreeBroadcastLists * templ.DelegateTransitionCount());
+        !reserved) {
+        DestroyFrame();
+        return reserved;
+    }
+
     if (templ.MaxEvaluationScopeSize() != 0) {
         auto memory =
             allocator_.Allocate(templ.MaxEvaluationScopeSize(), templ.MaxEvaluationScopeAlignment(),
@@ -86,6 +97,10 @@ Result<void> StateTreeInstanceData::CreateFrame(StateTreeStateHandle root) noexc
 }
 
 void StateTreeInstanceData::DestroyFrame() noexcept {
+    // 콜백이 instance 자리를 가리킬 수 있으므로 먼저 없앤다.
+    listeners_.Clear();
+    broadcasts_.Clear();
+    processingBroadcasts_ = 0;
     // 활성 자리(잎 쪽이 뒤)를 먼저, 그다음 전역 자리를 만든 역순으로 소멸한다.
     slots_.Empty();
     globals_.Empty();

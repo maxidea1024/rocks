@@ -19,6 +19,7 @@
 
 namespace rocks {
 
+struct StateTreeDelegateDispatcher;
 struct StateTreePropertyRef;
 
 // StateTree 컴파일 8a단계, property binding이다(UE StateTreePropertyBindingCompiler·
@@ -28,7 +29,8 @@ struct StateTreePropertyRef;
 // 대상 순(노드 번호 → 상태 매개변수)으로 binding을 풀고(소스 접근 규칙·경로·호환·출력 판정),
 // 용도 검사(Input 필수·Context 자동 binding)를 한 뒤 입력·출력 복사 묶음을 template에 붙인다.
 // 대상이 property ref인 binding은 복사가 아니라 참조 표에 넣는다(8.7절 —
-// StateTreeBindingReferences.cpp).
+// StateTreeBindingReferences.cpp). 대상이 delegate listener인 binding과 전환의 binding은 dispatcher
+// 번호를 준다(9.12절 — StateTreeBindingDelegates.cpp).
 //
 // 오류 규칙은 컴파일러와 같다: 데이터 오류는 로그하고 Fail로 첫 코드를 기억한 뒤 이어 가고(Compile
 // 끝이 실패로 바꾼다), 할당 실패만 Failure로 돌려준다.
@@ -65,6 +67,8 @@ private:
         Guid sourceId;
         Span<const StateTreeBindingSegment> sourceSegments;
         Span<const StateTreeBindingSegment> targetSegments;
+        // None이 아니면 소스는 그 task의 끝남이다(9.12절).
+        StateTreeTaskCompletionCondition completion = StateTreeTaskCompletionCondition::None;
     };
 
     // InstancedStruct 단계 형식을 경로 글자 만들기에 준다(FormatPropertyPath — 진단 전용).
@@ -131,8 +135,9 @@ private:
         }
     };
 
-    // id의 대상 순번(노드 번호, 그 뒤 상태 번호)이다. 없거나 대상이 될 수 없으면 로그·Fail 뒤
-    // 거짓이다.
+    static BindingInput InputOf(const StateTreePropertyBinding& binding) noexcept;
+    // id의 대상 순번(노드 번호, 그 뒤 상태 번호, 그 뒤 전환 번호)이다. 없거나 대상이 될 수 없으면
+    // 로그·Fail 뒤 거짓이다.
     bool FindTarget(const Guid& id, usize& target) noexcept;
     // 순번의 대상을 target_에 연다. 데이터가 없는 노드·빈 매개변수는 거짓이다.
     bool OpenTarget(usize index) noexcept;
@@ -203,6 +208,51 @@ private:
     void ReportIncompatibleReference(const Side& target, const Side& source,
                                      const Source& info) noexcept;
 
+    // ---- StateTreeBindingDelegates.cpp (9.12절)
+    static bool IsDispatcher(const ValueLocation& location) noexcept;
+    static bool IsListener(const ValueLocation& location) noexcept;
+    static bool IsListenerField(const FieldSchema& field) noexcept;
+    // side의 끝 값 주소다. 기본값에 그 자리가 없으면(배열 원소 등) nullptr이다.
+    static void* DefaultIn(const Side& side, const void* value) noexcept;
+    static bool IsDelegateType(const ValueType& type) noexcept;
+    // type이 dispatcher·listener이거나 그것을 담는 struct인지다(안쪽 struct와 컨테이너의 값까지).
+    // InstancedStruct에 담긴 형식은 값마다 달라 보지 않는다.
+    Result<bool> HoldsDelegate(const ValueType& type) noexcept;
+    Result<bool> HoldsDelegate(const TypeSchema& schema) noexcept;
+    Result<bool> HoldsDelegate(const Side& side) noexcept;
+    // schema의 멤버가 담는 struct 형식을 seen에 한 번씩 더한다. 참이면 delegate 멤버가 있다.
+    static Result<bool> CollectInnerStructs(const TypeSchema& schema, Array<TypeId>& seen) noexcept;
+    // 모든 노드 기본값의 dispatcher·listener를 비운다(에셋 기본값에 실행 중 값을 대입했으면 옛
+    // 번호가 들어 있다). 안쪽 struct와 배열 원소의 것도 비운다.
+    Result<void> ResetDelegates() noexcept;
+    // side까지의 자리에 있는 schema struct의 것을 비운다. side의 경로는 끝나면 그대로다.
+    Result<void> ResetDelegatesIn(const TypeSchema& schema, const void* instance,
+                                  Side& side) noexcept;
+    // side의 끝 값(type)을 비운다. 거짓은 그 자리가 없다(배열 끝).
+    Result<bool> ResetDelegateAt(const ValueType& type, const void* instance, Side& side) noexcept;
+    // 대상이 listener이거나 completion이 있는 binding이다. 데이터 오류는 로그·Fail 뒤 성공이다.
+    Result<void> CompileListener(const BindingInput& binding, Side& target) noexcept;
+    // 소스 dispatcher의 번호다(처음이면 새 번호를 준다). 무효 값은 로그·Fail 뒤다. 전환은
+    // 접근 규칙을 보지 않는다(checkVisible 거짓).
+    Result<StateTreeIndex16> FindDispatcher(const BindingInput& binding, StringView targetText,
+                                            bool checkVisible) noexcept;
+    Result<StateTreeIndex16> FindCompletionDispatcher(const BindingInput& binding,
+                                                      StringView targetText,
+                                                      bool checkVisible) noexcept;
+    // 새 번호다. dispatcher는 번호를 쓸 기본값 자리다(task의 끝남은 nullptr).
+    Result<StateTreeIndex16> AddDispatcher(const StateTreeDelegateDispatcher* dispatcher) noexcept;
+    // 전환의 binding이다: OnDelegate 전환이 들을 번호를 정한다.
+    Result<void> CompileTransition(uint16 transition, Span<const uint32> bindings) noexcept;
+    void ReportListenerUsage(StringView path) noexcept;
+    void ReportDelegateCopy(StringView path) noexcept;
+    void ReportBadDispatcher(StringView target, StringView source) noexcept;
+    void ReportBadCompletion() noexcept;
+    void ReportNoDelegate(StringView path) noexcept;
+    void ReportTooManyDelegates() noexcept;
+
+    // ---- StateTreeBindingCompiler.cpp
+    void ReportNotVisible(StringView target, StringView source) noexcept;
+    bool IsConditionNode(uint16 node) const noexcept;
     bool IsConditionTarget() const noexcept;
     // 소스가 target_보다 먼저 갱신되는지다(UE GetBindableStructs — 7.5·8.4절).
     bool IsVisible(const Source& source) const noexcept;
@@ -228,6 +278,10 @@ private:
     uint32 nextOrder_ = 0;
     // "too many property copies"를 이미 알렸는지다(한 번만 알린다).
     bool copiesExceeded_ = false;
+    // 번호마다 그것을 쓴 dispatcher 기본값 자리다(task의 끝남은 nullptr).
+    Array<const StateTreeDelegateDispatcher*> dispatchers_;
+    usize listenerCount_ = 0;
+    bool delegatesExceeded_ = false;
 };
 
 template <class Visit>

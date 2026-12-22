@@ -15,7 +15,8 @@
 #include <StateTree/StateTreeEventSource.h>
 
 // StateTree property binding 컴파일이다(Docs/Design/StateTree 7.4–7.7절). 소스 찾기·접근 규칙·경로
-// 풀기·호환은 이 파일, 호환 표는 StateTreeCopyRules.cpp다.
+// 풀기·호환은 이 파일, delegate는
+// StateTreeBindingDelegates.cpp, 호환 표는 StateTreeCopyRules.cpp다.
 namespace rocks {
 
 namespace {
@@ -83,15 +84,20 @@ Result<void> StateTreeBindingCompiler::InstancedTypes::InstancedType(PropertyPat
 
 StateTreeBindingCompiler::StateTreeBindingCompiler(StateTreeCompiler& compiler) noexcept
     : compiler_(compiler), template_(*compiler.template_), types_(compiler.assets_.Types()),
-      allocator_(compiler.allocator_), target_(compiler.allocator_),
-      sortKeys_(compiler.allocator_) {
+      allocator_(compiler.allocator_), target_(compiler.allocator_), sortKeys_(compiler.allocator_),
+      dispatchers_(compiler.allocator_) {
 }
 
 Result<void> StateTreeBindingCompiler::Compile() noexcept {
     const Span<const StateTreePropertyBinding> bindings = compiler_.tree_.object->bindings.View();
 
+    auto reset = ResetDelegates();
+    if (!reset) {
+        return reset;
+    }
+
     // (대상 순번 << 32 | 에셋 순번)이다 — 정렬하면 노드 번호 순, 그 뒤 상태 매개변수가 상태 번호
-    // 순이고 같은 대상 안은 에셋 순이다.
+    // 순, 그 뒤 전환 번호 순이고 같은 대상 안은 에셋 순이다.
     Array<uint64> targets(allocator_);
     auto reserved = targets.TryReserve(bindings.Size());
     if (!reserved) {
@@ -110,7 +116,8 @@ Result<void> StateTreeBindingCompiler::Compile() noexcept {
 
     Array<uint32> targetBindings(allocator_);
     usize at = 0;
-    const usize targetCount = template_.nodes_.Size() + template_.states_.Size();
+    const usize transitionBase = template_.nodes_.Size() + template_.states_.Size();
+    const usize targetCount = transitionBase + template_.transitions_.Size();
     for (usize target = 0; target < targetCount; ++target) {
         targetBindings.Clear();
         while (at < targets.Size() && (targets[at] >> StateTreeSortKeyMemberShift) == target) {
@@ -120,6 +127,16 @@ Result<void> StateTreeBindingCompiler::Compile() noexcept {
             }
 
             ++at;
+        }
+
+        if (target >= transitionBase) {
+            auto compiled = CompileTransition(static_cast<uint16>(target - transitionBase),
+                                              targetBindings.View());
+            if (!compiled) {
+                return compiled;
+            }
+
+            continue;
         }
 
         if (!OpenTarget(target)) {
@@ -133,6 +150,12 @@ Result<void> StateTreeBindingCompiler::Compile() noexcept {
     }
 
     return compiler_.EndStage();
+}
+
+StateTreeBindingCompiler::BindingInput
+StateTreeBindingCompiler::InputOf(const StateTreePropertyBinding& binding) noexcept {
+    return BindingInput{binding.source.structId, binding.source.segments.View(),
+                        binding.target.segments.View(), binding.completion};
 }
 
 bool StateTreeBindingCompiler::FindTarget(const Guid& id, usize& target) noexcept {
@@ -151,6 +174,12 @@ bool StateTreeBindingCompiler::FindTarget(const Guid& id, usize& target) noexcep
 
     const StateTreeTemplate::IdEntry* parameters = compiler_.FindParameters(id);
     if (parameters == nullptr) {
+        const StateTreeIndex16 transition = template_.FindTransition(id);
+        if (transition.IsValid()) {
+            target = template_.nodes_.Size() + template_.states_.Size() + transition.value;
+            return true;
+        }
+
         Log::Error(LogStateTree, "State Tree ({Asset}) binding target ({Id}) not found",
                    compiler_.AssetName(), id);
         compiler_.Fail(ErrorCode::NotFound);
@@ -250,9 +279,7 @@ Result<void> StateTreeBindingCompiler::CompileTarget(Span<const uint32> bindings
             continue;
         }
 
-        const BindingInput input{binding.source.structId, binding.source.segments.View(),
-                                 binding.target.segments.View()};
-        auto compiled = CompileBinding(input, inputs, outputs);
+        auto compiled = CompileBinding(InputOf(binding), inputs, outputs);
         if (!compiled) {
             return compiled;
         }
@@ -309,6 +336,12 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
         return Result<void>::Success();
     }
 
+    // 대상이 listener면 복사가 아니라 dispatcher를 잇는다(9.12절).
+    if (IsListener(target.location) ||
+        binding.completion != StateTreeTaskCompletionCondition::None) {
+        return CompileListener(binding, target);
+    }
+
     // 2. 소스: 찾기 → 접근 규칙 → 경로(7.5절).
     Side source;
     Source info(allocator_);
@@ -322,13 +355,7 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
     }
 
     if (!IsVisible(info)) {
-        const String targetText = PathText(target);
-        Log::Error(LogStateTree,
-                   "State Tree ({Asset}) {Owner}: property {Target} cannot be bound to "
-                   "{Source} because the binding source is not updated before the {Kind}",
-                   compiler_.AssetName(), target_.label.View(), targetText.View(), info.name.View(),
-                   target_.IsParameters() ? "parameters" : "node");
-        compiler_.Fail(ErrorCode::InvalidArgument);
+        ReportNotVisible(PathText(target).View(), info.name.View());
         return Result<void>::Success();
     }
 
@@ -364,6 +391,29 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
             if (!known.Value()) {
                 return Result<void>::Success();
             }
+        }
+    }
+
+    // delegate의 번호는 복사하거나 참조하지 않는다. 그것을 담은 struct도 같다(9.12절).
+    auto targetHolds = HoldsDelegate(target);
+    if (!targetHolds) {
+        return Result<void>::Failure(targetHolds.Error());
+    }
+
+    if (targetHolds.Value()) {
+        ReportDelegateCopy(PathText(target).View());
+        return Result<void>::Success();
+    }
+
+    if (!source.object) {
+        auto sourceHolds = HoldsDelegate(source);
+        if (!sourceHolds) {
+            return Result<void>::Failure(sourceHolds.Error());
+        }
+
+        if (sourceHolds.Value()) {
+            ReportDelegateCopy(SideText(info.name.View(), source).View());
+            return Result<void>::Success();
         }
     }
 
@@ -834,7 +884,10 @@ Result<void> StateTreeBindingCompiler::CheckUsage(const TypeLease& instanceType,
                            !HasFlag(field.flags, FieldFlags::BindOptional);
         const bool context = HasFlag(field.flags, FieldFlags::BindContext);
         const bool reference = IsReferenceField(field);
-        if (!input && !context && !reference) {
+        // 묶인 listener의 용도는 CompileListener가 본다.
+        const bool listener =
+            IsListenerField(field) && (context || HasFlag(field.flags, FieldFlags::BindOutput));
+        if (!listener && !input && !context && !reference) {
             continue;
         }
 
@@ -859,6 +912,11 @@ Result<void> StateTreeBindingCompiler::CheckUsage(const TypeLease& instanceType,
         }
 
         if (bound) {
+            continue;
+        }
+
+        if (listener) {
+            ReportListenerUsage(FieldName(field));
             continue;
         }
 
@@ -956,7 +1014,8 @@ Result<void> StateTreeBindingCompiler::BindContext(const FieldSchema& field,
     StateTreeBindingSegment segment;
     segment.field = field.id;
     const BindingInput input{descs[best].id, Span<const StateTreeBindingSegment>(),
-                             Span<const StateTreeBindingSegment>(&segment, 1)};
+                             Span<const StateTreeBindingSegment>(&segment, 1),
+                             StateTreeTaskCompletionCondition::None};
     return CompileBinding(input, inputs, outputs);
 }
 
@@ -1067,11 +1126,11 @@ Result<void> StateTreeBindingCompiler::AppendSortKeys(Side& target, PendingCopy&
 }
 
 bool StateTreeBindingCompiler::IsConditionTarget() const noexcept {
-    if (target_.IsParameters()) {
-        return false;
-    }
+    return !target_.IsParameters() && IsConditionNode(target_.node);
+}
 
-    const StateTreeCompiler::NodeRole role = compiler_.nodeBuilds_[target_.node].role;
+bool StateTreeBindingCompiler::IsConditionNode(uint16 node) const noexcept {
+    const StateTreeCompiler::NodeRole role = compiler_.nodeBuilds_[node].role;
     return role == StateTreeCompiler::NodeRole::EnterCondition ||
            role == StateTreeCompiler::NodeRole::TransitionCondition;
 }
@@ -1194,6 +1253,15 @@ StringView StateTreeBindingCompiler::FieldName(const FieldSchema& field) noexcep
 
 StringView StateTreeBindingCompiler::NodeName(uint16 nodeIndex) const noexcept {
     return compiler_.NodeNameView(nodeIndex);
+}
+
+void StateTreeBindingCompiler::ReportNotVisible(StringView target, StringView source) noexcept {
+    Log::Error(LogStateTree,
+               "State Tree ({Asset}) {Owner}: property {Target} cannot be bound to "
+               "{Source} because the binding source is not updated before the {Kind}",
+               compiler_.AssetName(), target_.label.View(), target, source,
+               target_.IsParameters() ? "parameters" : "node");
+    compiler_.Fail(ErrorCode::InvalidArgument);
 }
 
 void StateTreeBindingCompiler::ReportTooManyCopies() noexcept {

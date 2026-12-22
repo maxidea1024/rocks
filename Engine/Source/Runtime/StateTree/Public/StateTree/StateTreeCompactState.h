@@ -58,6 +58,7 @@ struct StateTreeCompactState {
     bool hasSucceededTriggerTransitions = false;
     bool hasFailedTriggerTransitions = false;
     bool hasEventTriggerTransitions = false;
+    bool hasDelegateTriggerTransitions = false;
     // 실행 마커다(UE UpdateRuntimeFlags — 4.13절): 켜진 task 중 Tick을 부르는 것·event가 있을 때만
     // Tick을 부르는 것·전환 판정을 부르는 것이 있음, 일정 tick이 필요함(늘·event가 있을 때만 —
     // SR3d가 쓴다).

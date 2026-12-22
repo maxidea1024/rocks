@@ -6,6 +6,7 @@
 #include <Object/Object.h>
 #include <Object/ObjectRefArray.h>
 #include <StateTree/StateTreeCondition.h>
+#include <StateTree/StateTreeDelegateListener.h>
 #include <StateTree/StateTreeEventDesc.h>
 #include <StateTree/StateTreeStateLink.h>
 #include <StateTree/StateTreeTypes.h>
@@ -35,6 +36,9 @@ public:
     // OnEvent 전환이 기다리는 event다(UE RequiredEvent). 다른 trigger에서는 쓰지 않는다. 이 전환의
     // condition은 StateTreeEventSourceId(id)를 binding 소스로 하여 받은 event를 읽는다.
     ROCKS_PROPERTY(Edit, Category = "Transition") StateTreeEventDesc requiredEvent;
+    // OnDelegate 전환이 듣는 자리다(UE DelegateListener). 대상 경로가 {id, delegateListener}인
+    // 에셋 binding으로 dispatcher나 task의 끝남에 잇는다(9.12절). 값은 쓰지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Transition") StateTreeDelegateListener delegateListener;
     // 대상이다(UE State).
     ROCKS_PROPERTY(Edit, Category = "Transition") StateTreeStateLink state;
     // 우선순위다(UE Priority — 완료 계열 trigger는 컴파일이 None으로 바꾼다).

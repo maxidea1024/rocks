@@ -69,7 +69,7 @@ enum class StateTreeTaskCompletionType : uint8 {
 };
 
 // 전환 trigger다(UE EStateTreeTransitionTrigger — bit 값). OnStateCompleted는 Succeeded | Failed다.
-// OnEvent는 다른 trigger와 섞을 수 없다. OnDelegate는 SR3c 전까지 컴파일 Unsupported다.
+// OnEvent와 OnDelegate는 다른 trigger와 섞을 수 없다.
 ROCKS_ENUM(Flags)
 enum class StateTreeTransitionTrigger : uint8 {
     None = 0,
@@ -86,6 +86,16 @@ constexpr bool StateTreeTriggerHasAny(StateTreeTransitionTrigger trigger,
                                       StateTreeTransitionTrigger mask) noexcept {
     return (static_cast<uint8>(trigger) & static_cast<uint8>(mask)) != 0;
 }
+
+// 어느 task 결과를 알릴지다(UE ETaskCompletionCondition — StateTreePropertyBinding::completion).
+// None은 task의 끝남이 아닌 보통 binding이다. Fails는 Failed와 Stopped다.
+ROCKS_ENUM()
+enum class StateTreeTaskCompletionCondition : uint8 {
+    None,
+    Succeeds,
+    Fails,
+    Completes
+};
 
 // 전환 대상 종류다(UE EStateTreeTransitionType).
 ROCKS_ENUM()

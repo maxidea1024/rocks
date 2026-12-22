@@ -159,7 +159,7 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
         }
     }
 
-    // 상태 마커는 켜진 전환만 모은다(UE 1737–1742 — delegate 마커는 SR3c).
+    // 상태 마커는 켜진 전환만 모은다(UE 1737–1742).
     if (transition.transitionEnabled) {
         StateTreeCompactState& state = template_->states_[stateIndex];
         const StateTreeTransitionTrigger trigger = transition.trigger;
@@ -173,6 +173,11 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
             StateTreeTriggerHasAny(trigger, StateTreeTransitionTrigger::OnStateFailed);
         state.hasEventTriggerTransitions |=
             StateTreeTriggerHasAny(trigger, StateTreeTransitionTrigger::OnEvent);
+        // 듣는 dispatcher는 binding 컴파일이 정한다(9.12절).
+        if (trigger == StateTreeTransitionTrigger::OnDelegate) {
+            state.hasDelegateTriggerTransitions = true;
+            ++template_->delegateTransitionCount_;
+        }
     }
 
     auto pushed = template_->transitions_.TryPushBack(compact);
@@ -205,7 +210,7 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
     return Result<void>::Success();
 }
 
-// SR3c 전까지 받지 않는 trigger다(3.5절 — SRD18).
+// 받지 않는 trigger다(3.5절 — SRD18).
 void StateTreeCompiler::CheckTransitionSupported(const StateTreeTransition& transition,
                                                  const DiagnosticPlace& where) noexcept {
     // 섞인 trigger는 어느 쪽 규칙으로 판정할지 정해지지 않는다(UE 편집기는 하나만 고르게 한다).
@@ -214,8 +219,10 @@ void StateTreeCompiler::CheckTransitionSupported(const StateTreeTransition& tran
         ReportUnsupported(WhereText(where).View(), "trigger OnEvent combined with another trigger");
     }
 
-    if (StateTreeTriggerHasAny(transition.trigger, StateTreeTransitionTrigger::OnDelegate)) {
-        ReportUnsupported(WhereText(where).View(), "trigger OnDelegate");
+    if (StateTreeTriggerHasAny(transition.trigger, StateTreeTransitionTrigger::OnDelegate) &&
+        transition.trigger != StateTreeTransitionTrigger::OnDelegate) {
+        ReportUnsupported(WhereText(where).View(),
+                          "trigger OnDelegate combined with another trigger");
     }
 }
 

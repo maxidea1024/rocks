@@ -344,10 +344,12 @@ TEST(StateTreeCompile_Unsupported) {
         }));
     }
 
-    // trigger OnDelegate(섞인 OnEvent는 StateTreeEvents_CompileTriggers).
+    // 섞인 OnDelegate(섞인 OnEvent는 StateTreeEvents_CompileTriggers).
     CHECK(expectUnsupported([&](ObjectHandle tree, ObjectHandle root) noexcept {
-        return scene.AddTransition(root,
-                                   scene.Transition(tree, Trigger::OnDelegate, Type::Succeeded));
+        const Trigger mixed = static_cast<Trigger>(static_cast<uint8>(Trigger::OnDelegate) |
+                                                   static_cast<uint8>(Trigger::OnTick));
+        const ObjectHandle transition = scene.Transition(tree, mixed, Type::Succeeded);
+        return scene.AddTransition(root, transition);
     }));
 }
 

@@ -124,11 +124,14 @@ bool StateTreeExecutionCore::TickTaskRange(StateTreeStateHandle owner, uint32 be
             Log::Trace(LogStateTree, "{Indent}  Tick: '{Node}'", Indent(depth), task.NodeName());
             const StateTreeRunStatus ticked =
                 CallNode(owner, task, [&]() noexcept { return task.Tick(context_, deltaTime); });
+            const StateTreeTaskStatus previous = status.Status(offset);
             const StateTreeTaskStatus kept =
                 status.SetStatusWithPriority(offset, StateTreeToTaskStatus(ticked));
             if (kept != StateTreeTaskStatus::Failed) {
                 CopyOutputs(task);
             }
+
+            BroadcastCompletion(task, previous, kept);
 
             if (status.IsConsideredForCompletion(offset) && kept == StateTreeTaskStatus::Failed) {
                 return false;

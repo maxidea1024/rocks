@@ -1,12 +1,14 @@
 #pragma once
 
 #include <Core/Containers/InlineArray.h>
+#include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
 #include <Meta/GeneratedType.h>
 #include <Meta/TypeSchema.h>
 #include <Object/InstancedStruct.h>
 #include <Object/ObjectHandle.h>
+#include <StateTree/Execution/StateTreeActiveListener.h>
 #include <StateTree/Execution/StateTreeActiveStates.h>
 #include <StateTree/Execution/StateTreeDataView.h>
 #include <StateTree/Execution/StateTreeLoopEvents.h>
@@ -29,6 +31,7 @@ class StateTreeInstanceData;
 class StateTreeRuntimeNode;
 class StateTreeRuntimeTask;
 class StateTreeTemplate;
+struct StateTreeDelegateDispatcher;
 struct StateTreePropertyRef;
 
 // StateTree 실행 문맥이다(UE FStateTreeExecutionContext — Docs/Design/StateTree 4.2절). 실행
@@ -160,6 +163,23 @@ public:
     // event를 대기열에서 뺀다(UE ConsumeEvent). 대기열에 없으면 거짓이다. 이미 그 event를 받은
     // 상태는 계속 읽을 수 있다.
     bool ConsumeEvent(const StateTreeSharedEvent& event) noexcept;
+
+    // ---- delegate(9.12절)
+
+    // 지금 콜백 중인 노드로 listener의 콜백을 묶는다(UE BindDelegate). 같은 listener를 다시 묶으면
+    // 앞의 콜백을 바꾼다. 노드가 속한 상태를 나가면 저절로 풀리고, 전역 노드의 것은 실행이 끝날 때
+    // 풀린다. 이어지지 않은 listener는 아무 일 없이 성공한다. 오류(앞의 콜백은 그대로다): 노드 콜백
+    // 밖 NotReady, 할당 실패 OutOfMemory. 예는 StateTreeDelegateListener.h에 있다.
+    Result<void> BindDelegate(const StateTreeDelegateListener& listener,
+                              StateTreeDelegateCallback callback) noexcept;
+
+    // 묶은 콜백을 푼다(UE UnbindDelegate — 없으면 아무 일도 없다). 그 콜백 안에서 불러도 된다.
+    void UnbindDelegate(const StateTreeDelegateListener& listener) noexcept;
+
+    // dispatcher를 듣는 콜백을 묶은 순서로 바로 부르고, 활성 상태의 OnDelegate 전환이 다음 판정에서
+    // 보게 한다(UE BroadcastDelegate). 노드 콜백 안에서만 부른다 — 밖이면 Error 뒤 무시한다. 상태를
+    // 나간 노드의 콜백과, 부르는 동안 새로 묶은 콜백은 부르지 않는다.
+    void BroadcastDelegate(const StateTreeDelegateDispatcher& dispatcher) noexcept;
 
     // tree 실행 상태다(UE GetStateTreeRunStatus — 시작 전·Stop 뒤 Unset).
     StateTreeRunStatus RunStatus() const noexcept;

@@ -69,6 +69,12 @@ public:
         return consideredForScheduling_;
     }
 
+    // 끝날 때 알릴 dispatcher가 있는지다(UE bHasTaskCompletionDelegateDispatcher — template
+    // CompletionDispatchers, 9.12절).
+    bool HasCompletionDispatcher() const noexcept {
+        return hasCompletionDispatcher_;
+    }
+
     // 상태에 들어갈 때다(UE EnterState — 기본 Running). Succeeded·Failed면 상태가 바로 끝난다.
     virtual StateTreeRunStatus
     EnterState(StateTreeExecutionContext& context,
@@ -106,8 +112,10 @@ protected:
 
 private:
     friend class StateTreeCompiler;
+    friend class StateTreeBindingCompiler;
 
     bool taskEnabled_ = true;
+    bool hasCompletionDispatcher_ = false;
     StateTreeTransitionPriority transitionHandlingPriority_ = StateTreeTransitionPriority::Normal;
 };
 

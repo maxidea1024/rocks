@@ -147,11 +147,14 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
                 const StateTreeRunStatus entered = CallNode(selected.state, task, [&]() noexcept {
                     return task.EnterState(context_, transition);
                 });
+                const StateTreeTaskStatus previous = status.Status(offset);
                 const StateTreeTaskStatus kept =
                     status.SetStatusWithPriority(offset, StateTreeToTaskStatus(entered));
                 if (kept != StateTreeTaskStatus::Failed) {
                     CopyOutputs(task);
                 }
+
+                BroadcastCompletion(task, previous, kept);
 
                 // 부르지 않은 task는 결과에 넣지 않는다(UE 3842–3880 — 병합이 호출 블록 안).
                 if (status.IsConsideredForCompletion(offset)) {
@@ -352,11 +355,14 @@ StateTreeExecutionCore::StartGlobals(StateTreeTransitionResult transition) noexc
         const StateTreeRunStatus entered =
             CallNode(StateTreeStateHandle::Invalid(), task,
                      [&]() noexcept { return task.EnterState(context_, transition); });
+        const StateTreeTaskStatus previous = status.Status(offset);
         const StateTreeTaskStatus kept =
             status.SetStatusWithPriority(offset, StateTreeToTaskStatus(entered));
         if (kept != StateTreeTaskStatus::Failed) {
             CopyOutputs(task);
         }
+
+        BroadcastCompletion(task, previous, kept);
 
         if (status.IsConsideredForCompletion(offset)) {
             result = StateTreePriorityRunStatus(result, StateTreeToRunStatus(kept));
@@ -415,6 +421,7 @@ void StateTreeExecutionCore::StopGlobals(StateTreeTransitionResult transition) n
 void StateTreeExecutionCore::PopActiveState() noexcept {
     StateTreeExecutionFrame& frame = state_.frame;
     RemoveDelayedTransitionsOf(frame.activeStates.Last().id);
+    data_.listeners_.RemoveState(frame.activeStates.Last().id);
     frame.activeStates.Pop();
     frame.stateEvents[frame.activeStates.Num()] = nullptr;
 }
