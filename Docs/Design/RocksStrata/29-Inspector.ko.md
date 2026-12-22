@@ -427,14 +427,20 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
    - 확인한 UE 5.8 사실: 배치는 `GetProperty("LODInfo")->GetChildHandle(n)->GetChildHandle(멤버)`를 `IDetailGroup::AddPropertyRow`로 다른 범주의 묶음에 넣는다(PersonaMeshDetails.cpp 2774–2893행). 행은 보통 필드 행과 같고 `IsEnabled`만 배치가 준다. `IDetailCategoryBuilder::SetShowAdvanced`는 고급 행 펼침을 정한다(같은 파일 3247행).
    - **경로 행.** `InspectorCustomRow::field`(기준 타입의 경로 글 — `ParsePropertyPath` 문법 `sourceLods[1].screenSize`)다. 비어 있지 않으면 그 자리에 보통 필드 마디(값 칸·되돌리기·복사·편집 조건·자식 행·Transaction 제목이 필드 행과 같음)를 짓는다. 맨 위 행과 묶음 자식 모두 된다.
      - `name`이 비면 필드 표시 이름이고, 비지 않으면 그 이름이다. `visible`·`enabled`·`advanced`는 사용자 정의 행과 같다. `enabled`가 거짓이면 필드 조건과 함께(AND) 행과 자식이 꺼지고 쓰기를 거절한다.
+     - 검색 글은 `filterText`다. 비었고 `name`으로 이름을 바꿨으면 필드 표시 이름이 검색 글이라, 두 이름으로 모두 찾는다. 필드 내부 이름은 늘 찾는다.
      - 칸 공장·`copy`·`paste`·`reset`·`menuItems`를 함께 주면 InvalidArgument다. 필드 행이 이미 갖는 동작이라 둘 중 무엇인지 모호해진다.
-     - 경로는 필드 단계와 배열 번호만 받고, 마지막은 필드다. Set·Map 키, Optional·InstancedStruct 안은 Unsupported다.
+     - 경로는 필드 단계와 배열 번호만 받고, 마지막은 필드다. Set·Map 키, Optional·InstancedStruct 안은 받지 않는다(Unsupported). 인라인 토글 bool은 자기 행이 없으므로 짝 필드의 경로를 쓴다.
+     - 경로 오류는 배치 함수의 실패가 아니다. 그 행만 만들지 않고 Warning을 행마다 한 번 낸다.
      - 없는 필드, 노출되지 않은 필드, 대상 중 하나라도 없는 배열 번호면 행을 만들지 않고 Warning이다. `ShowIf`가 거짓이면 필드 행처럼 조용히 숨는다.
      - `HideField`로 숨긴 최상위 필드도 경로 행으로는 보인다(UE `HideProperty` 뒤 `AddPropertyRow`와 같다).
      - persistId는 `{타입}/{범주}/{묶음 tag}/{tag}`이고 자식이 그 뒤를 잇는다. 마디 키 씨앗에도 범주와 tag를 섞어, 같은 필드의 기본 행과 겹치거나 짓는 순서에 따라 바뀌지 않는다.
+     - **배열 원소 수가 바뀔 때(Strata 의견).** 경로가 지나는 배열마다 대상별 원소 수를 지을 때 기억한다. 번호가 없어 행을 만들지 못한 배열도 기억한다. 다시 읽기에서 하나라도 다르면 구조 바뀜이라 다시 짓는다. 그래서 원소가 생기면 행이 나타나고 사라지면 없어진다.
+       - 다시 짓기 전까지 그 행과 자식은 빈 값으로 읽히고, 쓰기·되돌리기·붙여넣기·컨테이너 편집은 PermissionDenied와 Warning이다. 앞 원소가 지워져 번호가 다른 원소를 가리키는 동안에도 같다.
+       - 원소 수를 마디 키 씨앗에도 섞는다. 글자를 편집하던 중에 원소가 지워지면 옛 칸의 키가 새 표에 없으므로, 확정은 NotFound로 버려지고 다른 원소에 쓰이지 않는다.
+       - 순서만 바뀌면 번호 기준이라 그 번호의 새 원소를 보인다.
      - 행 상한에는 경로 행 하나를 한 행으로 센다. 자식은 `InspectorMaxNodes`가 막는다.
    - **고급 펼침.** `InspectorLayoutBuilder::SetShowAdvanced(StringView category, bool)`다. 마지막 기록이 이기고, 오류는 `EditCategory`와 같다. 기록이 있으면 다시 지을 때마다 저장된 펼침 대신 그 값이 된다. 사용자가 그 사이에 누른 펼침은 다음 다시 짓기까지 남는다.
-   - 시험(EditorTests): 배열 원소 멤버·struct 경로 행의 읽기·쓰기·되돌리기·복사·실행 취소, 묶음 안 순서와 이름 바꿈, 숨긴 필드의 경로 행, `enabled`와 `EnableIf`의 AND, 같은 필드 기본 행과 키·persistId가 다름, 다른 대상의 원소 수, 오류와 Warning(칸 공장 함께·키 단계·없는 번호·노출 없음), 고급 펼침 켬·끔·저장값보다 우선.
+   - 시험(EditorTests): 배열 원소 멤버·struct 경로 행의 읽기·쓰기·되돌리기·복사·실행 취소, 묶음 안 순서와 이름 바꿈, 숨긴 필드의 경로 행, `enabled`와 `EnableIf`의 AND, 같은 필드 기본 행과 키·persistId가 다름, 다른 대상의 원소 수, 오류와 Warning(칸 공장 함께·키 단계·없는 번호·노출 없음), 검색 글, 원소 수가 줄고(실행 취소 포함) 늘 때 행이 사라지고 나타남, 다시 짓기 전의 쓰기 거절, 글자 편집 중 원소가 지워진 뒤 확정이 다른 원소에 쓰이지 않음, 고급 펼침 켬·끔·저장값보다 우선.
 
 ### 29.9 개정 이력
 
@@ -490,4 +496,4 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 48 | 2026-12-19 | ST6d5 리뷰 반영(MeshEditor 8장 리뷰): 사용자 정의 행 `canCopy`·`reset`·`resetVisible`(UE `CopyAction` CanExecute·`OverrideResetToDefault` — MaterialList.cpp 788행), `FMaterialItemView` 위치 정정(PropertyEditor MaterialList.cpp 182–202행 — `DisplayCompactSize`), 행 canCopy 근거 795행(Strata 확인), getter가 handle인 까닭과 Missing Asset 규칙(필드 행 객체 참조 칸과 같음), 시험 |
 | 47 | 2026-12-19 | ST6d 세부 7 ST6d5(MeshEditor MXR8 — 물리 세션 개정): UE `SObjectPropertyEntryBox` 확인 사실, 공개 에셋 칸 `InspectorObjectEntryBox`(객체 handle getter·바뀜 콜백·허용 타입·비우기·켜짐·아래 줄), 에셋 메뉴 값 연결 분리(`FieldHandle`·delegate — 에셋 문맥 함수 공용화, LZ5e 병합 뒤), 배치 UI 재료 `RowUi`(수명), 열기 실패 규칙, 시험. Strata 확인 |
 | 50 | 2026-12-22 | ST6d 세부 8 ST6d6(MeshEditor MXR10 — 물리 세션 개정): 범주 머리 내용 `SetCategoryHeader`(격자 `MakeCategoryHeader`), 사용자 정의 행 `menuItems`, 사용자 정의 묶음 머리 `copy`·`canCopy`·`paste`·`canPaste`. 구현은 MeshEditor MX2b2a |
-| 51 | 2026-12-22 | ST6d 세부 9 ST6d7(MeshEditor MXR9 — 물리 세션 개정): 사용자 정의 행 `field`(필드 경로 행), `SetShowAdvanced`. 구현은 MeshEditor MX2b3a |
+| 51 | 2026-12-22 | ST6d 세부 9 ST6d7(MeshEditor MXR9 — 물리 세션 개정): 사용자 정의 행 `field`(필드 경로 행), `SetShowAdvanced`. Strata 의견(원소 수 바뀜·검색 글·시험) 반영. 구현은 MeshEditor MX2b3a |

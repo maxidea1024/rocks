@@ -3,6 +3,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Inspector/FieldHandle.h>
@@ -135,12 +136,31 @@ struct InspectorNode {
     bool keepsRatio = false;
     // 사용자 정의 행·묶음의 원본 저장소 번호다(29장 ST6d4 — 아니면 InspectorNoCustom).
     uint32 custom = InspectorNoCustom;
+    // 필드 경로 행의 원본 저장소 번호다(29장 ST6d7 — 보통 필드 마디지만 이름·활성·검색 글은 기록을
+    // 따른다. 그 자식과 다른 마디는 InspectorNoCustom).
+    uint32 pathCustom = InspectorNoCustom;
+    // 필드 경로 행이 Atomic struct 안의 멤버인지다(되돌리기 단위가 아니다 — 표에 그 struct 마디가
+    // 없다).
+    bool insideAtomic = false;
+    // 필드 경로 행(과 그 자식)의 읽기 상태다(ReadPathRows): rowOff는 배치의 enabled가 거짓,
+    // pathStale은 경로가 지나는 배열의 원소 수가 지을 때와 달라 다시 짓기를 기다림.
+    bool rowOff = false;
+    bool pathStale = false;
+    // 범주 마디의 고급 펼침이다(29장 ST6d7 InspectorLayoutBuilder::SetShowAdvanced — 없으면 값
+    // 없음).
+    Optional<bool> showAdvanced{};
 };
 
 // 행이 편집을 막는지다: 필드 메타(DisplayOnly·ReadOnly — 지을 때)나 행 hook(InspectorEditGate —
 // 읽을 때, 31장 세부 14 c1).
 inline bool IsReadOnlyNode(const InspectorNode& node) noexcept {
     return node.readOnly || node.gateReadOnly;
+}
+
+// 행이 쓰기를 거절하는지다: 읽기 전용이거나 필드 경로 행이 꺼졌거나 다시 짓기를 기다린다(29장
+// ST6d7).
+inline bool RefusesWrite(const InspectorNode& node) noexcept {
+    return IsReadOnlyNode(node) || node.rowOff || node.pathStale;
 }
 
 // FieldValue로 읽고 쓰는 값 행인지다(Value, 모든 대상이 set인 안쪽 단일 값 Optional — 29장
@@ -180,6 +200,19 @@ struct InspectorFlatShape {
     InspectorShape shape{};
 };
 
+// 필드 경로 행 하나가 지나는 배열 하나다(29장 ST6d7): custom은 그 행의 기록 번호, 경로는 배열
+// 필드까지(표 단계 저장소 안 범위 — 키 단계는 없다), counts는 지을 때의 대상별 원소 수 해시다.
+// 번호가 없어 행을 만들지 못한 배열도 남긴다(원소가 생기면 다시 짓는다).
+struct InspectorPathArray {
+    uint32 custom = InspectorNoCustom;
+    uint32 group = 0;
+    uint32 pathStart = 0;
+    uint32 pathCount = 0;
+    uint64 counts = 0;
+    // 마지막 읽기에서 원소 수가 지을 때와 달랐는지다.
+    bool changed = false;
+};
+
 // 원본이 쥐는 마디 표다: 마디, 루트 마디 번호(표시 순서), 경로 단계·경로 키 저장소, 키 → 마디 번호.
 // 경로 키는 키마다 자기 wire 버퍼(keyWires — 바깥 배열이 자라도 안쪽 버퍼는 옮겨질 뿐 주소가
 // 그대로라 keys의 wire 뷰가 유효하다)와 마디별 PathKey 복사(keys)다(29장 ST6b3b 세부 4).
@@ -188,10 +221,12 @@ struct InspectorFlatShape {
 struct InspectorTable {
     explicit InspectorTable(Allocator& allocator) noexcept
         : leases(allocator), nodes(allocator), roots(allocator), steps(allocator),
-          keyWires(allocator), keys(allocator), index(allocator), flatShapes(allocator) {
+          keyWires(allocator), keys(allocator), index(allocator), flatShapes(allocator),
+          pathArrays(allocator) {
     }
 
     void Clear() noexcept {
+        pathArrays.Clear();
         flatShapes.Clear();
         nodes.Clear();
         roots.Clear();
@@ -224,6 +259,11 @@ struct InspectorTable {
                             Span<const PathKey>(keys.Data() + flat.keyStart, flat.keyCount)};
     }
 
+    PropertyPath PathOf(const InspectorPathArray& array) const noexcept {
+        return PropertyPath{Span<const PathStep>(steps.Data() + array.pathStart, array.pathCount),
+                            Span<const PathKey>()};
+    }
+
     // node 경로의 마지막 키다(Set·Map 원소 — 키가 없으면 빈 키).
     PathKey LastKey(const InspectorNode& node) const noexcept {
         return node.keyCount != 0 ? keys[node.keyStart + node.keyCount - 1] : PathKey{};
@@ -237,6 +277,7 @@ struct InspectorTable {
     Array<PathKey> keys;
     HashMap<uint64, uint32> index;
     Array<InspectorFlatShape> flatShapes;
+    Array<InspectorPathArray> pathArrays;
 };
 
 } // namespace rocks::editor

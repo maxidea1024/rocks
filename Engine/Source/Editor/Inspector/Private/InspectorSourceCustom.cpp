@@ -3,10 +3,13 @@
 #include "InspectorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Hash/TypeHash.h>
+#include <Object/PropertyPath.h>
+#include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
 // 사용자 정의 행·묶음·범주 머리와 다시 짓기 요청이다(Docs/Design/RocksStrata 29장 ST6d 세부 6
-// ST6d4·세부 8 ST6d6).
+// ST6d4·세부 8 ST6d6), 필드 경로 행·고급 펼침(세부 9 ST6d7)이다.
 namespace rocks::editor {
 
 static_assert(InspectorNoCustom == InspectorLayoutBuilder::NoCustomParent);
@@ -33,6 +36,7 @@ Result<void> InspectorSource::SetRefreshWake(Delegate<void(bool)>&& wake) noexce
 
 void InspectorSource::ReleaseCustoms() noexcept {
     customShown_.Clear();
+    customOff_.Clear();
     categoryHeaders_.Reset();
     customs_.Reset();
 }
@@ -73,6 +77,10 @@ Result<void> InspectorSource::TakeCustoms(InspectorLayoutBuilder& layout,
         return reserved;
     }
 
+    if (auto reserved = customOff_.TryReserve(customs.Size()); !reserved) {
+        return reserved;
+    }
+
     if (auto reserved = out.TryReserve(customs.Size()); !reserved) {
         return reserved;
     }
@@ -82,8 +90,10 @@ Result<void> InspectorSource::TakeCustoms(InspectorLayoutBuilder& layout,
         const bool shown = CustomShown(index);
         // 예약했으므로 실패하지 않는다.
         (void)customShown_.TryPushBack(static_cast<uint8>(shown));
+        (void)customOff_.TryPushBack(uint8{0});
         (void)out.TryPushBack(InspectorBuildCustom{.category = custom.category.View(),
                                                    .tag = custom.tag.View(),
+                                                   .field = custom.field.View(),
                                                    .parent = custom.parent,
                                                    .group = custom.group,
                                                    .initiallyCollapsed = custom.initiallyCollapsed,
@@ -123,6 +133,89 @@ void InspectorSource::ReadCustoms() noexcept {
     }
 }
 
+bool InspectorSource::PathRowOff(uint32 custom) const noexcept {
+    const CustomCall call(*this);
+    const InspectorLayoutBuilder::Custom& record = Customs()[custom];
+    const Delegate<bool()>& enabled = record.row.enabled;
+    return !record.field.IsEmpty() && enabled.IsBound() && !enabled.Execute();
+}
+
+void InspectorSource::ReadArrayCounts(uint32 group, PropertyPath path,
+                                      InspectorArrayCounts& out) const noexcept {
+    // 읽지 못한 대상은 어느 원소 수와도 다른 값으로 섞는다.
+    constexpr uint64 UnreadableCount = NumericLimits<uint64>::Max();
+    out = InspectorArrayCounts{};
+    bool first = true;
+    for (const ObjectHandle target : TargetsOf(group)) {
+        auto read = PathCount(Registry(), Access(), target, path);
+        const uint32 count = read ? static_cast<uint32>(read.Value()) : 0;
+        out.least = first || count < out.least ? count : out.least;
+        out.hash = HashCombine(out.hash, read ? static_cast<uint64>(count) : UnreadableCount);
+        first = false;
+    }
+}
+
+void InspectorSource::QueryArray(void* user, uint32 group, PropertyPath path,
+                                 InspectorArrayCounts& out) noexcept {
+    static_cast<const InspectorSource*>(user)->ReadArrayCounts(group, path, out);
+}
+
+void InspectorSource::ReadPathRows() noexcept {
+    // enabled를 먼저 모두 묻는다(그 안에서 표를 다시 지을 수 있어 마디를 훑는 동안 부르지 않는다).
+    for (uint32 index = 0; index < Customs().Size() && index < customOff_.Size(); ++index) {
+        const bool off = PathRowOff(index);
+        if (index < customOff_.Size()) {
+            customOff_[index] = static_cast<uint8>(off);
+        }
+    }
+
+    for (InspectorPathArray& array : table_.pathArrays) {
+        InspectorArrayCounts counts;
+        ReadArrayCounts(array.group, table_.PathOf(array), counts);
+        array.changed = counts.hash != array.counts;
+        structureChanged_ = structureChanged_ || array.changed;
+    }
+
+    // 부모가 앞 번호라 한 번 훑기로 상태가 자식에게 이어진다.
+    for (InspectorNode& node : table_.nodes) {
+        const InspectorNode* parent =
+            node.parent != InspectorNoNode ? &table_.nodes[node.parent] : nullptr;
+        node.pathStale = parent != nullptr && parent->pathStale;
+        node.rowOff = parent != nullptr && parent->rowOff;
+        if (node.pathCustom == InspectorNoCustom) {
+            continue;
+        }
+
+        node.rowOff = node.pathCustom < customOff_.Size() && customOff_[node.pathCustom] != 0;
+        for (const InspectorPathArray& array : table_.pathArrays) {
+            node.pathStale = node.pathStale || (array.custom == node.pathCustom && array.changed);
+        }
+    }
+}
+
+void InspectorSource::ApplyShowAdvanced(ui::PropertyGrid& grid) noexcept {
+    if (!advancedPending_) {
+        return;
+    }
+
+    advancedPending_ = false;
+    applyingAdvanced_ = true;
+    for (const uint32 root : table_.roots) {
+        const InspectorNode& node = table_.nodes[root];
+        if (!node.showAdvanced) {
+            continue;
+        }
+
+        if (auto set = grid.SetAdvancedExpanded(node.key, node.showAdvanced.Value()); !set) {
+            Log::Warning(LogInspector,
+                         "The Inspector could not expand the advanced rows of {Category} ({Error})",
+                         node.persistId.View(), ErrorCodeName(set.Error()));
+        }
+    }
+
+    applyingAdvanced_ = false;
+}
+
 const InspectorLayoutBuilder::Custom* InspectorSource::CustomOf(uint64 key) const noexcept {
     const InspectorNode* node = table_.Find(key);
     if (node == nullptr || node->custom == InspectorNoCustom || node->custom >= Customs().Size()) {
@@ -134,6 +227,22 @@ const InspectorLayoutBuilder::Custom* InspectorSource::CustomOf(uint64 key) cons
 
 void InspectorSource::DescribeCustom(const InspectorNode& node,
                                      ui::PropertyGridItem& out) const noexcept {
+    if (node.pathCustom != InspectorNoCustom && node.pathCustom < Customs().Size()) {
+        // 필드 경로 행은 필드 행 그대로고 검색 글·값 칸 폭만 배치를 따른다(29장 ST6d7). 이름을 바꾼
+        // 행은 필드 표시 이름으로도 찾는다.
+        const InspectorCustomRow& field = Customs()[node.pathCustom].row;
+        out.filterText = field.filterText.SourcePattern();
+        if (out.filterText.IsEmpty() && field.name.IsValid()) {
+            out.filterText = node.displayName.View();
+        }
+
+        if (field.valueWidth) {
+            out.valueWidth = field.valueWidth;
+        }
+
+        return;
+    }
+
     const CustomCall call(*this);
     if (node.custom == InspectorNoCustom || node.custom >= Customs().Size()) {
         return;

@@ -20,6 +20,12 @@
 #include <ToolElements/PropertyGrid/PropertyGridSource.h>
 #include <UiFramework/Application/Platform.h>
 
+namespace rocks::ui {
+
+class PropertyGrid;
+
+} // namespace rocks::ui
+
 namespace rocks::editor {
 
 struct InspectorElements;
@@ -86,6 +92,11 @@ public:
     // 지워진 대상을 빼고 표를 다시 짓는다(남은 대상이 없으면 빈 원본 — 29.4절 1). 오류는
     // SetTargets와 같다.
     Result<void> DropMissingTargets() noexcept;
+
+    // 배치가 정한 고급 행 펼침(InspectorLayoutBuilder::SetShowAdvanced)을 grid에 놓는다(29장 ST6d7
+    // — 표를 다시 지은 뒤 한 번, 그 밖에는 아무 일도 없다). grid는 새 표를 읽은(Refresh) 뒤여야
+    // 한다. 펼침 기억은 바꾸지 않는다.
+    void ApplyShowAdvanced(ui::PropertyGrid& grid) noexcept;
 
     // 마지막 ReadValues가 지을 때와 다른 컨테이너 원소 수(또는 같음·다름)를 보았는지다(29장 ST6b3b
     // 세부 3 — 표를 다시 지어야 한다, STD113). Rebuild·SetTargets가 끈다.
@@ -465,6 +476,16 @@ private:
     // InspectorCounter 질의다(user는 원본 — 같은 수·키만 답한다).
     static bool CountElements(void* user, uint32 group, PropertyPath path, bool keyed,
                               InspectorElements& out) noexcept;
+    // 배열 path의 대상별 원소 수를 요약한다(29장 ST6d7 — 필드 경로 행).
+    void ReadArrayCounts(uint32 group, PropertyPath path, InspectorArrayCounts& out) const noexcept;
+    // InspectorQueries 배열 질의다(user는 원본).
+    static void QueryArray(void* user, uint32 group, PropertyPath path,
+                           InspectorArrayCounts& out) noexcept;
+    // 필드 경로 행의 활성을 묻고 지나는 배열의 원소 수를 다시 읽어 rowOff·pathStale·구조 바뀜을
+    // 고친다.
+    void ReadPathRows() noexcept;
+    // 기록 custom이 필드 경로 행이고 배치의 enabled가 거짓인지다.
+    bool PathRowOff(uint32 custom) const noexcept;
     // 머리 마디의 원소 수(Set·Map은 키도)를 다시 읽어 다름·읽기 실패·구조 바뀜을 고친다.
     void ReadContainer(InspectorNode& node) noexcept;
     // path 값의 대상별 모양을 읽는다(29장 ST6b3c 세부 3·4 — kind는 Optional·InstancedStruct).
@@ -632,6 +653,11 @@ private:
     // 동안 CustomCall이 사본을 쥔다: 그 안에서 다시 지어도 실행 중인 delegate가 그 자리에 남는다.
     SharedPtr<Array<InspectorLayoutBuilder::Custom>> customs_;
     Array<uint8> customShown_;
+    // 필드 경로 행마다 마지막으로 읽은 꺼짐이다(기록 번호 순 — 다른 기록은 0).
+    Array<uint8> customOff_;
+    // 배치가 정한 고급 펼침을 아직 격자에 놓지 않았는지, 놓는 중인지다(ApplyShowAdvanced).
+    bool advancedPending_ = false;
+    bool applyingAdvanced_ = false;
     // 마지막 짓기의 범주 머리 내용이다(29장 ST6d6 — 없으면 null). 공장이 도는 동안 다시 지어도
     // 살아 있도록 부르는 쪽이 사본을 쥔다.
     SharedPtr<Array<InspectorLayoutBuilder::CategoryHeader>> categoryHeaders_;

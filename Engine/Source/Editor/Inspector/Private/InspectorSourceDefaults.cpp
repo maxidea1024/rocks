@@ -63,7 +63,7 @@ void InspectorSource::MarkResettable() noexcept {
 
         // 저장 차이 단위다: 선택자 없는 필드 단계이고 조상 필드가 모두 비Atomic 단일 struct다.
         const PropertyPath path = table_.PathOf(node);
-        bool unit = true;
+        bool unit = !node.insideAtomic;
         for (const PathStep& step : path.steps) {
             unit = unit && step.selector == PathSelector::None;
         }
@@ -73,6 +73,11 @@ void InspectorSource::MarkResettable() noexcept {
             const InspectorNode& owner = table_.nodes[parent];
             if (owner.field == nullptr) {
                 continue;
+            }
+
+            if (owner.insideAtomic) {
+                unit = false;
+                break;
             }
 
             if (owner.kind != InspectorNodeKind::Struct || owner.element != InspectorNoElement) {
@@ -201,7 +206,7 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
         return;
     }
 
-    if (defaults_ != nullptr && !IsReadOnlyNode(*node) && !node->unreadable && dragKey_ == 0) {
+    if (defaults_ != nullptr && !RefusesWrite(*node) && !node->unreadable && dragKey_ == 0) {
         if (!node->differs) {
             return;
         }
@@ -216,7 +221,7 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
         return;
     }
 
-    if (!CanEdit() || IsReadOnlyNode(*node) || node->unreadable || dragKey_ != 0) {
+    if (!CanEdit() || RefusesWrite(*node) || node->unreadable || dragKey_ != 0) {
         Log::Warning(LogInspector, "The Inspector could not reset {Field} ({Error})",
                      node->persistId.View(),
                      ErrorCodeName(dragKey_ != 0 ? ErrorCode::Busy : ErrorCode::PermissionDenied));

@@ -186,9 +186,10 @@ ui::PropertyGridContainerKind GridContainerKind(const FieldSchema* field) noexce
 
 InspectorSource::InspectorSource(Allocator& allocator) noexcept
     : allocator_(allocator), rotationStarts_(allocator), ratioStarts_(allocator),
-      warnedLayout_(allocator), customShown_(allocator), warnedKinds_(allocator),
-      targets_(allocator), groups_(allocator), table_(allocator), warnedReads_(allocator),
-      cells_(allocator), showChecks_(allocator), showSteps_(allocator), showKeys_(allocator) {
+      warnedLayout_(allocator), customShown_(allocator), customOff_(allocator),
+      warnedKinds_(allocator), targets_(allocator), groups_(allocator), table_(allocator),
+      warnedReads_(allocator), cells_(allocator), showChecks_(allocator), showSteps_(allocator),
+      showKeys_(allocator) {
 }
 
 InspectorSource::~InspectorSource() {
@@ -299,10 +300,12 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
 
     if (base_.IsValid()) {
         TypeRegistry& types = Registry().Types();
-        InspectorBuilder builder(
-            allocator_, types, table_,
-            InspectorQueries{
-                .count = &CountElements, .shape = &QueryShape, .shown = &QueryShown, .user = this});
+        InspectorBuilder builder(allocator_, types, table_,
+                                 InspectorQueries{.count = &CountElements,
+                                                  .shape = &QueryShape,
+                                                  .shown = &QueryShown,
+                                                  .array = &QueryArray,
+                                                  .user = this});
         // 클래스 배치(29장 ST6d 세부 2)를 짓기 전에 부른다. 배치 기록은 짓기 동안만 산다. 객체
         // 구획은 묶음으로 확인한다(세부 3).
         InspectorLayoutBuilder layout(allocator_, base_, targets_.View(), Registry(), Access());
@@ -360,8 +363,10 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
         MarkResettable();
     }
 
-    // 다시 지었다 — 받은 다시 짓기 요청은 끝났다(29장 ST6d4).
+    // 다시 지었다 — 받은 다시 짓기 요청은 끝났다(29장 ST6d4). 배치가 정한 고급 펼침은 격자가 새
+    // 표를 읽은 뒤 놓는다(ST6d7).
     refreshRequested_ = false;
+    advancedPending_ = true;
     ReadValues();
     return Result<void>::Success();
 }
@@ -463,7 +468,13 @@ void InspectorSource::ReadValues() noexcept {
     // 읽기 실패는 알리지 않는다 — 다시 짓기가 고친다, 29장 ST6b3b 세부 3·ST6b3c 세부 3).
     structureChanged_ = false;
     ReadCustoms();
+    ReadPathRows();
     for (InspectorNode& node : table_.nodes) {
+        // 다시 짓기를 기다리는 필드 경로 행은 읽지 않는다(번호가 없거나 다른 원소다).
+        if (node.pathStale) {
+            continue;
+        }
+
         if (node.kind == InspectorNodeKind::Container) {
             ReadContainer(node);
         } else if (node.kind == InspectorNodeKind::Optional ||
@@ -484,6 +495,13 @@ void InspectorSource::ReadValues() noexcept {
     uint32 failed = 0;
     for (InspectorNode& node : table_.nodes) {
         if (!IsValueNode(node)) {
+            continue;
+        }
+
+        if (node.pathStale) {
+            node.valueText.Clear();
+            node.undetermined = false;
+            node.unreadable = true;
             continue;
         }
 
@@ -652,9 +670,9 @@ uint64 InspectorSource::FindTopFieldRow(StringView field) const noexcept {
     }
 
     for (const InspectorNode& node : table_.nodes) {
-        // 기준 타입의 직접 필드 행이다(멤버·원소·구획 행이 아니다).
+        // 기준 타입의 직접 필드 행이다(멤버·원소·구획·필드 경로 행이 아니다).
         if (node.field == nullptr || node.pathCount != 1 || node.group != 0 ||
-            node.element != InspectorNoElement) {
+            node.element != InspectorNoElement || node.pathCustom != InspectorNoCustom) {
             continue;
         }
 
@@ -708,6 +726,11 @@ Result<InspectorValueState> InspectorSource::ReadField(uint64 key, FieldValue& o
         return Result<InspectorValueState>::Failure(ErrorCode::Unsupported);
     }
 
+    // 다시 짓기를 기다리는 필드 경로 행이다(번호가 없거나 다른 원소다 — 29장 ST6d7).
+    if (node->pathStale) {
+        return Result<InspectorValueState>::Failure(ErrorCode::NotReady);
+    }
+
     return ReadNode(*node, out);
 }
 
@@ -730,7 +753,7 @@ void InspectorSource::ReadOne(InspectorNode& node) noexcept {
 
 bool InspectorSource::CanWrite(uint64 key) const noexcept {
     const InspectorNode* node = table_.Find(key);
-    return node != nullptr && IsValueNode(*node) && CanEdit() && !IsReadOnlyNode(*node) &&
+    return node != nullptr && IsValueNode(*node) && CanEdit() && !RefusesWrite(*node) &&
            !node->unreadable;
 }
 
@@ -744,7 +767,7 @@ Result<InspectorNode*> InspectorSource::WritableNode(uint64 key) noexcept {
         return Result<InspectorNode*>::Failure(ErrorCode::Unsupported);
     }
 
-    if (!CanEdit() || IsReadOnlyNode(*node) || node->unreadable) {
+    if (!CanEdit() || RefusesWrite(*node) || node->unreadable) {
         return Result<InspectorNode*>::Failure(ErrorCode::PermissionDenied);
     }
 
@@ -856,6 +879,10 @@ Result<void> InspectorSource::ReadEachField(uint64 key, Array<FieldValue>& out) 
 
     if (!IsValueNode(*node)) {
         return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (node->pathStale) {
+        return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     const Span<const ObjectHandle> targets = TargetsOf(*node);
@@ -1061,7 +1088,7 @@ Result<CommandResult> InspectorSource::WriteMembers(uint64 key,
         return Result<CommandResult>::Failure(ErrorCode::Unsupported);
     }
 
-    if (!CanEdit() || IsReadOnlyNode(*parent)) {
+    if (!CanEdit() || RefusesWrite(*parent)) {
         return Result<CommandResult>::Failure(ErrorCode::PermissionDenied);
     }
 
@@ -1334,7 +1361,7 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
             node->condition == EditConditionResult::True    ? ui::CheckState::Checked
             : node->condition == EditConditionResult::False ? ui::CheckState::Unchecked
                                                             : ui::CheckState::Indeterminate;
-        out.enabled = !parentOff;
+        out.enabled = !parentOff && !node->rowOff;
     } else {
         out.enabled = !node->conditionOff;
     }

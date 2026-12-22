@@ -43,6 +43,29 @@ Result<void> InspectorLayoutBuilder::SetCategoryHeader(StringView category,
     return Result<void>::Success();
 }
 
+Result<void> InspectorLayoutBuilder::SetShowAdvanced(StringView category, bool expanded) noexcept {
+    if (auto recorded =
+            Record(EditKind::ShowAdvanced, category, InspectorCategoryPriority::Default, Text());
+        !recorded) {
+        return recorded;
+    }
+
+    edits_[edits_.Size() - 1].expanded = expanded;
+    return Result<void>::Success();
+}
+
+Optional<bool> InspectorLayoutBuilder::ShowAdvancedOf(StringView category) const noexcept {
+    // 마지막 기록이 이긴다(파생 배치가 부모 뒤에 불린다).
+    for (usize index = edits_.Size(); index > 0; --index) {
+        const Edit& edit = edits_[index - 1];
+        if (edit.kind == EditKind::ShowAdvanced && edit.name.View() == category) {
+            return edit.expanded;
+        }
+    }
+
+    return {};
+}
+
 Result<void> InspectorLayoutBuilder::TakeCategoryHeaders(Array<CategoryHeader>& out) noexcept {
     // 이름 사본을 먼저 만든다(공장은 실패할 일이 남지 않은 뒤 옮긴다).
     const usize first = out.Size();
@@ -271,11 +294,34 @@ Result<void> InspectorLayoutBuilder::SortedCategories(Array<StringView>& out) co
     return Result<void>::Success();
 }
 
+Result<void> InspectorLayoutBuilder::CheckFieldRow(const InspectorCustomRow& row) noexcept {
+    // 필드 행이 이미 갖는 동작이라 함께 주면 어느 쪽인지 모호하다(29장 ST6d7).
+    const bool factories =
+        row.makeName.IsBound() || row.makeValue.IsBound() || row.makeWholeRow.IsBound();
+    const bool copies = row.copy.IsBound() || row.canCopy.IsBound();
+    const bool pastes = row.paste.IsBound() || row.canPaste.IsBound();
+    const bool resets = row.reset.IsBound() || row.resetVisible.IsBound();
+    if (factories || copies || pastes || resets || !row.menuItems.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> InspectorLayoutBuilder::CheckCustomRow(const InspectorCustomRow& row,
                                                     bool needsFactory) noexcept {
-    // 이름 없는 마디는 짓기 전체를 실패시킨다(InspectorBuilder — 행 이름 Text 필수), '/'는
-    // persistId 구분자다.
-    if (row.tag.IsEmpty() || row.tag.Contains("/") || !row.name.IsValid()) {
+    // '/'는 persistId 구분자다.
+    if (row.tag.IsEmpty() || row.tag.Contains("/")) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 필드 경로 행은 빈 이름이면 필드 표시 이름이다.
+    if (!row.field.IsEmpty()) {
+        return CheckFieldRow(row);
+    }
+
+    // 이름 없는 마디는 짓기 전체를 실패시킨다(InspectorBuilder — 행 이름 Text 필수).
+    if (!row.name.IsValid()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -349,9 +395,10 @@ void InspectorLayoutBuilder::MoveRow(InspectorCustomRow&& from, Custom& to) noex
         (void)to.menuItems.TryPushBack(Move(item));
     }
 
-    // tag는 기록의 String이, 메뉴 항목은 기록의 배열이 쥔다(호출자 저장소를 가리키지 않는다).
+    // tag·field는 기록의 String이, 메뉴 항목은 기록의 배열이 쥔다(호출자 저장소를 가리키지 않는다).
     to.row = Move(from);
     to.row.tag = StringView{};
+    to.row.field = StringView{};
     to.row.menuItems = {};
 }
 
@@ -375,6 +422,7 @@ Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
 
     Custom custom{.category = String(allocator_),
                   .tag = String(allocator_),
+                  .field = String(allocator_),
                   .menuItems = Array<InspectorRowMenuItem>(allocator_)};
     if (auto named = custom.category.TryAssign(category); !named) {
         return named;
@@ -382,6 +430,10 @@ Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
 
     if (auto tagged = custom.tag.TryAssign(row.tag); !tagged) {
         return tagged;
+    }
+
+    if (auto kept = custom.field.TryAssign(row.field); !kept) {
+        return kept;
     }
 
     if (auto reserved = custom.menuItems.TryReserve(row.menuItems.Size()); !reserved) {
@@ -442,6 +494,7 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
         const StringView tag = index == 0 ? group.tag : group.rows[index - 1].tag;
         Custom custom{.category = String(allocator_),
                       .tag = String(allocator_),
+                      .field = String(allocator_),
                       .menuItems = Array<InspectorRowMenuItem>(allocator_)};
         if (auto named = custom.category.TryAssign(category); !named) {
             return named;
@@ -449,6 +502,11 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
 
         if (auto tagged = custom.tag.TryAssign(tag); !tagged) {
             return tagged;
+        }
+
+        const StringView field = index == 0 ? StringView() : group.rows[index - 1].field;
+        if (auto kept = custom.field.TryAssign(field); !kept) {
+            return kept;
         }
 
         const usize menuItems = index == 0 ? 0 : group.rows[index - 1].menuItems.Size();
