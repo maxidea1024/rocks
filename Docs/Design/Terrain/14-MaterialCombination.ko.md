@@ -665,18 +665,18 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 | 단계 | 내용 | 자리 |
 | --- | --- | --- |
-| TN5g1 | 에셋 관리자에서 칠 layer와 충돌 값을 읽는 소스 | `TerrainTools` |
+| TN5g1 | 에디터 패키지에서 칠 layer와 충돌 값을 읽는 소스 | `TerrainTools` |
 | TN5g2 | 텍스처, layer info, 물리 재질, 산맥 머티리얼 에셋 | `Programs/Sandbox/TestContent` |
 | TN5g3 | 높이와 weight 만들기 | `Programs/Sandbox/EditorSource` |
 | TN5g4 | 장면 `--showcase terrain-mountain`과 그림 확인 | `Programs/Sandbox/EditorSource` |
 
-**TN5g1 — `TerrainLayerAssets`.** 병합은 칠 layer의 섞기 값과 충돌 값을 `TerrainPaintLayerSource`·`TerrainCollisionSource`로 묻는다. 지금 이것을 에셋으로 답하는 것은 편집 World(`TerrainEditorPaintLayers`·`TerrainEditorCollisionSource`)뿐이다. 실행 중에 지형을 만드는 도구, 자동화, 절차 생성은 편집 World가 없어 저마다 테이블을 지어야 했다(구멍 장면도 그랬다). `TerrainLayerAssets`는 `AssetManager` 하나로 두 물음에 답한다.
+**TN5g1 — `TerrainPackageLayers`.** 병합은 칠 layer의 섞기 값과 충돌 값을 `TerrainPaintLayerSource`·`TerrainCollisionSource`로 묻는다. 지금 이것을 에셋으로 답하는 것은 편집 World(`TerrainEditorPaintLayers`·`TerrainEditorCollisionSource`)뿐이다. 편집 World 없이 지형을 만드는 commandlet, 자동화, 절차 생성은 저마다 테이블을 지어야 했다(구멍 장면도 그랬다). `TerrainPackageLayers`는 에디터 패키지 집합(`EditorPackageSet`) 하나로 두 물음에 답한다.
 
-- `Request(layerInfos)`가 layer info를 요청하고, `Update()`가 상태(`Loading`·`Ready`·`Failed`)를 돌려준다. 요청은 비동기다. 프레임 안에서 동기로 기다리는 길은 두지 않는다(에셋 관리자 11.7절 8). 물리 재질은 layer info의 Hard 의존이라 함께 온다. 구멍 layer는 늘 함께 요청한다.
-- `Ready`인 동안 lease를 쥔다. 다시 `Request`하면 새 목록이 앞 목록을 대신한다. 앞 요청의 늦은 응답은 버린다.
-- `Find`·`FindLayer`·`FindBodyMaterial`은 쥔 lease에서 읽는다. 요청하지 않은 id는 `NotFound`, 아직 오지 않은 id는 `NotReady`다. 값을 기억하지 않으므로 다시 가져온 layer info의 값도 다음 병합이 본다.
-- layer info에서 충돌 값을 읽는 부분은 편집 World의 소스와 같다. `ReadTerrainCollisionLayer`(TerrainTools)로 떼어 둘이 함께 쓴다.
-- 하나라도 읽지 못하면 `Failed`이고, 그 id와 오류를 `Failure()`로 준다.
+- 물을 때 layer info 패키지를 열고(열린 패키지면 찾기만 한다) 대표 에셋을 읽는다. 물리 재질도 같은 길이다. 값을 기억하지 않는다.
+- **`AssetManager`로 답하지 않는 까닭.** 에셋 관리자는 쿠킹한 패키지를 읽는다. `minimumCollisionRelevanceWeight`는 에디터 전용 필드라 쿠킹하면 빠지고, 충돌이 조용히 0으로 만들어진다. 병합은 에디터 데이터 빌드의 일이므로 에디터 패키지를 읽는 것이 맞다.
+- **이름 pool.** 패키지 집합의 이름 pool과 World의 pool은 다를 수 있다. 섞기 값의 layer 이름은 component의 배치 필드에 적히므로 World의 pool에 다시 넣어 준다.
+- 에셋을 읽는 부분은 편집 World의 소스와 같다. `TerrainLayerReading`(TerrainTools)으로 떼어 둘이 함께 쓴다.
+- `EditorAssetSourceProject`는 자기 패키지 집합을 `Packages()`로 준다. SandboxSource의 장면이 이것을 쓴다.
 
 **TN5g2 — 콘텐츠.** 원본은 `Sources/Terrain`, 에디터 패키지는 `/Game/Terrain`이다. 출처, 라이선스, md5는 그 폴더의 `README.md`에 적는다. 모두 Poly Haven의 CC0이다.
 
@@ -702,9 +702,9 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 3. 침식이 끝나면 바위의 잔 기복을 경사진 곳에만 더하고, 비탈 아래에 흙을 쌓는다.
 4. weight는 높이, 경사, 쌓인 흙, 물이 모이는 넓이로 정한다. 가파르면 바위, 쌓인 흙이 두꺼우면 자갈, 높고 완만하면 눈, 나머지가 풀이다. 네 값의 합은 255다.
 
-**TN5g4 — 장면.** 구멍 장면(14.7.4절)과 같은 `SourceShowcase`다. 두 장면이 함께 쓰는 것(해, 고정 노출, component의 조합 머티리얼 모으기, 병합과 렌더 자료 처리)은 `TerrainShowcaseSupport`로 떼어 구멍 장면도 쓴다. 구멍 장면의 테이블 소스는 `TerrainLayerAssets`로 바꾼다.
+**TN5g4 — 장면.** 구멍 장면(14.7.4절)과 같은 `SourceShowcase`다. 두 장면이 함께 쓰는 것(해, 고정 노출, component의 조합 머티리얼 모으기, 병합과 렌더 자료 처리)은 `TerrainShowcaseSupport`로 떼어 구멍 장면도 쓴다. 구멍 장면의 테이블 소스는 `TerrainPackageLayers`로 바꾼다.
 
-- **지형.** component 8×8, subsection 63칸 둘(정점 1009²), 칸 400 cm라 한 변 4032 m다. `CreateTerrain`에 높이를 주고, `TerrainWorldEdit::WriteWeights`로 layer마다 weight를 쓴 뒤 병합한다. layer info가 `Ready`가 된 프레임에 만든다.
+- **지형.** component 8×8, subsection 63칸 둘(정점 1009²), 칸 400 cm라 한 변 4032 m다. `CreateTerrain`에 높이를 주고, `TerrainWorldEdit::WriteWeights`로 layer마다 weight를 쓴 뒤 병합한다.
 - **조명.** 낮은 해(고도 약 25°, 능선에 비스듬히), 하늘 대기, 실시간 하늘빛, 높이 안개. 해의 그림자 거리는 지형 전체다. 노출은 고정한다.
 - **카메라.** 셋: 전경(능선 전체와 하늘), 중간(layer 경계가 보이는 비탈), 가까이(사람 눈높이의 지면). 자리는 높이와 weight에서 정한다: 전경은 가장 높은 곳을 바라보고, 중간과 가까이는 네 layer가 모두 있는 비탈을 고른다. seed를 바꿔도 장면이 선다.
 - **크기.** 창 크기를 정하는 호스트 옵션 `--window-size WxH`를 더한다(기본 1280×720). 이 장면은 1920×1080 이상으로 찍는다.
@@ -716,7 +716,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 | 항목 | 단언 |
 | --- | --- |
-| layer 에셋 소스 | 오기 전 `NotReady`, 온 뒤 섞기 값과 충돌 값이 에셋과 같음, 요청하지 않은 id, 없는 id는 `Failed`와 그 id, 다른 클래스, 물리 재질이 빈 layer, 다시 요청하면 늦은 응답을 버림, 관리자보다 먼저 부수기, 할당 실패 |
+| layer 패키지 소스 | 섞기 값과 충돌 값이 에셋과 같음(에디터 전용 최소 weight 포함), 다른 pool의 이름을 World의 pool로, 물리 재질이 있음과 없음, 색인에 없는 id, 다른 클래스, 범위 밖 값, 실패하면 out을 바꾸지 않음 |
 | 병합까지 | 이 소스로 만든 병합 결과가 테이블 소스로 만든 것과 같은 byte |
 | 높이와 weight | 같은 seed는 같은 byte, weight 합 255, 모든 자리가 유한, 네 layer가 모두 있음 |
 | 콘텐츠 | 산맥 머티리얼과 layer info의 이름이 짝이 맞음, 조합 머티리얼이 진단 없이 쿠킹됨 |
@@ -744,7 +744,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | TN5f1 | 머티리얼 값 API(14.7.4절) | 값이 새 component와 새 조합에도 적용됨 |
 | TN5f2 | 뚫리지 않는 구멍의 에디터 알림 | 14.7.4절 시험 |
 | TN5f3 | 구멍 장면 | 구멍 픽셀과 충돌 구멍이 맞음. 그림자가 캐시된 상태에서 구멍을 칠하면 그림자도 뚫림 |
-| TN5g1 | 에셋 관리자로 답하는 layer 소스(14.7.5절) | 테이블 소스와 같은 병합 결과 |
+| TN5g1 | 에디터 패키지로 답하는 layer 소스(14.7.5절) | 테이블 소스와 같은 병합 결과 |
 | TN5g2 | 산맥 콘텐츠 | 진단 없이 쿠킹됨 |
 | TN5g3 | 높이와 weight 만들기 | 같은 seed는 같은 byte |
 | TN5g4 | 산맥 장면으로 최종 확인 | 3.11절 |
