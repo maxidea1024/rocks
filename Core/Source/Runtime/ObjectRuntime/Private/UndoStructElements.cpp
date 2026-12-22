@@ -163,6 +163,11 @@ Result<void> CheckTarget(ObjectRegistry& registry, const ObjectAccessContext& ac
         return held ? Result<void>::Success() : Result<void>::Failure(actual.Error());
     }
 
+    // 빈 기대 타입은 기반 Object다(ObjectRef<Object> — 필드 쓰기처럼 모든 객체를 받는다).
+    if (target == TypeId{}) {
+        return Result<void>::Success();
+    }
+
     auto expected = registry.Types().AcquireReferenceTarget(target);
     if (!expected) {
         return Result<void>::Failure(expected.Error());
