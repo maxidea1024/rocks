@@ -16,6 +16,7 @@
 #include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
+#include <Material/MaterialLightBakeResolve.h>
 #include <Material/MaterialModule.h>
 #include <Material/MaterialPhysicalMaterial.h>
 #include <Material/MaterialPrerequisiteCheck.h>
@@ -1270,8 +1271,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
          MaterialPrerequisite::ToonShading, "toonProfiles"},
         {[](Material& m) noexcept { m.neuralProfile.assetId = asset_test::FixedId(1); },
          MaterialPrerequisite::NeuralProfile, "neuralProfile"},
-        {[](Material& m) noexcept { m.lightBakeSettings.diffuseBoost = 2.0f; },
-         MaterialPrerequisite::LightBake, "lightBakeSettings"},
     };
 
     for (const MaterialCase& testCase : materialCases) {
@@ -1337,10 +1336,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
          },
          MaterialPrerequisite::ToonShading, "toonProfileOverride"},
         {[](MaterialInstance& i, Allocator&) noexcept {
-             i.lightBakeOverrides.emissiveBoost = 3.0f;
-         },
-         MaterialPrerequisite::LightBake, "lightBakeOverrides"},
-        {[](MaterialInstance& i, Allocator&) noexcept {
              i.traitOverrides.blendMode = BlendMode::AlphaHoldout;
          },
          MaterialPrerequisite::AlphaHoldout, "traitOverrides.blendMode"},
@@ -1352,6 +1347,18 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
         Array<MaterialPrerequisiteUse> uses(allocator);
         REQUIRE(CollectUsedPrerequisites(instance, uses));
         CHECK(ExactlyOne(uses, testCase.prerequisite, testCase.field));
+    }
+
+    // 조명 굽기 설정은 정적 조명 굽기가 읽으므로 선행 진단이 없다(MPQ-LightBake 충족).
+    {
+        Material material(allocator);
+        material.lightBakeSettings.diffuseBoost = 2.0f;
+        MaterialInstance instance(allocator);
+        instance.lightBakeOverrides.emissiveBoost = 3.0f;
+        Array<MaterialPrerequisiteUse> uses(allocator);
+        REQUIRE(CollectUsedPrerequisites(material, uses));
+        REQUIRE(CollectUsedPrerequisites(instance, uses));
+        CHECK(uses.IsEmpty());
     }
 
     // 상태가 TODO가 아닌 override(블렌드 모드 Translucent)는 쓰여도 진단이 없다.
@@ -1631,6 +1638,105 @@ TEST(Material_SubsurfaceProfileOverrideChain) {
     CHECK(ownCopy->overrideSubsurfaceProfile);
     CHECK(ownCopy->subsurfaceProfileOverride.Handle() == loaded.assets[0]);
     CHECK(ResaveSame(env, files[2], loaded.packages[2]));
+}
+
+// 조명 굽기 설정 사슬(4.6.1절): 필드마다 잎에 가장 가까운 override, 없으면 루트 값이다. 값은 굽기
+// 범위로 자른다. 부모가 없으면 NotFound, 순환은 CorruptData다.
+TEST(Material_LightBakeSettingsChain) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    RootRef<Package> rootPackage;
+    const ObjectHandle root = MakeAsset<Material>(env, 0x6d0, rootPackage);
+    RootRef<Package> middlePackage;
+    const ObjectHandle middle = MakeAsset<MaterialInstance>(env, 0x6d1, middlePackage);
+    RootRef<Package> leafPackage;
+    const ObjectHandle leaf = MakeAsset<MaterialInstance>(env, 0x6d2, leafPackage);
+    RootRef<Package> orphanPackage;
+    const ObjectHandle orphan = MakeAsset<MaterialInstance>(env, 0x6d3, orphanPackage);
+    RootRef<Package> loopPackage;
+    const ObjectHandle loop = MakeAsset<MaterialInstance>(env, 0x6d4, loopPackage);
+    RootRef<Package> profilePackage;
+    const ObjectHandle profile = MakeAsset<SubsurfaceProfile>(env, 0x6d5, profilePackage);
+    REQUIRE(!root.IsNull() && !middle.IsNull() && !leaf.IsNull() && !orphan.IsNull() &&
+            !loop.IsNull() && !profile.IsNull());
+
+    const auto setRoot = [&](const MaterialLightBakeSettings& settings) noexcept {
+        return asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
+            value.lightBakeSettings = settings;
+            return true;
+        });
+    };
+    const auto setInstance = [&](ObjectHandle target, ObjectHandle parent,
+                                 const MaterialLightBakeOverrides& overrides) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            source, target, [&](MaterialInstance& value) noexcept {
+                value.lightBakeOverrides = overrides;
+                // 인스턴스의 lightBakeSettings는 읽지 않는다.
+                value.lightBakeSettings.diffuseBoost = 99.0f;
+                return source.SetReference(access, target, value.parent, parent).IsOk();
+            });
+    };
+    const auto resolve = [&](ObjectHandle material) noexcept {
+        return ResolveMaterialLightBakeSettings(source, access, material);
+    };
+
+    MaterialLightBakeSettings rootSettings;
+    rootSettings.castShadowAsMasked = true;
+    rootSettings.emissiveBoost = 2.0f;
+    rootSettings.diffuseBoost = 3.0f;
+    rootSettings.exportResolutionScale = 4.0f;
+    MaterialLightBakeOverrides middleOverrides;
+    middleOverrides.emissiveBoost = 5.0f;
+    middleOverrides.diffuseBoost = 6.0f;
+    MaterialLightBakeOverrides leafOverrides;
+    leafOverrides.castShadowAsMasked = false;
+    leafOverrides.diffuseBoost = 0.0f;
+    REQUIRE(setRoot(rootSettings));
+    REQUIRE(setInstance(middle, root, middleOverrides));
+    REQUIRE(setInstance(leaf, middle, leafOverrides));
+    REQUIRE(setInstance(orphan, ObjectHandle{}, leafOverrides));
+    REQUIRE(setInstance(loop, loop, MaterialLightBakeOverrides{}));
+
+    const auto own = resolve(root);
+    REQUIRE(own);
+    CHECK(own.Value().castShadowAsMasked);
+    CHECK(own.Value().emissiveBoost == 2.0f && own.Value().diffuseBoost == 3.0f);
+    CHECK(own.Value().exportResolutionScale == 4.0f);
+    const auto inherited = resolve(middle);
+    REQUIRE(inherited);
+    CHECK(inherited.Value().castShadowAsMasked);
+    CHECK(inherited.Value().emissiveBoost == 5.0f && inherited.Value().diffuseBoost == 6.0f);
+    CHECK(inherited.Value().exportResolutionScale == 4.0f);
+    // 거짓·0도 값이 있는 override다.
+    const auto nearest = resolve(leaf);
+    REQUIRE(nearest);
+    CHECK(!nearest.Value().castShadowAsMasked);
+    CHECK(nearest.Value().emissiveBoost == 5.0f && nearest.Value().diffuseBoost == 0.0f);
+    CHECK(nearest.Value().exportResolutionScale == 4.0f);
+
+    // 범위: 배율은 [0.1, 10], boost는 0 이상이고 NaN은 하한이다.
+    const float quietNaN = __builtin_nanf("");
+    rootSettings.exportResolutionScale = 100.0f;
+    rootSettings.emissiveBoost = -1.0f;
+    rootSettings.diffuseBoost = quietNaN;
+    REQUIRE(setRoot(rootSettings));
+    const auto high = resolve(root);
+    REQUIRE(high);
+    CHECK(high.Value().exportResolutionScale == MaxLightBakeExportResolutionScale);
+    CHECK(high.Value().emissiveBoost == 0.0f && high.Value().diffuseBoost == 0.0f);
+    middleOverrides.exportResolutionScale = quietNaN;
+    REQUIRE(setInstance(middle, root, middleOverrides));
+    const auto low = resolve(leaf);
+    REQUIRE(low);
+    CHECK(low.Value().exportResolutionScale == MinLightBakeExportResolutionScale);
+
+    CHECK(resolve(orphan).Error() == ErrorCode::NotFound);
+    CHECK(resolve(loop).Error() == ErrorCode::CorruptData);
+    CHECK(resolve(profile).Error() == ErrorCode::TypeMismatch);
+    CHECK(resolve(ObjectHandle{}).Error() == ErrorCode::InvalidArgument);
 }
 #endif
 

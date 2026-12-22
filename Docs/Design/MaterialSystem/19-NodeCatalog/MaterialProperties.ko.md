@@ -189,7 +189,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `SpecularProfiles` | 389 | `specularProfiles` | 필드 + TODO | MPQ-SpecularProfile |
 | `ToonProfiles` | 393 | `toonProfiles` | 필드 + TODO | MPQ-ToonShading |
 | `NeuralProfile` | 397 | `neuralProfile` | 필드 + TODO | MPQ-NeuralProfile |
-| `LightmassSettings` | 410 | `lightBakeSettings` | 필드 + TODO | MPQ-LightBake(19.12절) |
+| `LightmassSettings` | 410 | `lightBakeSettings` | 필드 | 정적 조명 굽기가 읽는다(19.12절) |
 | `bTextureStreamingDataSorted`·`TextureStreamingDataVersion`·`TextureStreamingData` | 415–422 | `textureSamplingScales` | 필드 | 12.5절(TextureStreaming T4) |
 | `ReferencedDefaultTextures` | 426 | — | 다른 곳 | 텍스처 Hard 참조 보고(4.4절) |
 | `AssetUserData` | 430 | — | 다른 곳 | 에셋 공통 기능(AssetSystem) |
@@ -209,7 +209,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `EnumerationObjects` | — | 다른 곳(스칼라 파라미터의 열거 표시는 파라미터 노드 속성) |
 | `StaticParametersRuntime`·`bHasStaticPermutationResource` | `staticSwitchOverrides`·`staticComponentMaskOverrides`·`staticEnumOverrides`, static 변형 유무는 계산 | 필드 |
 | `BasePropertyOverrides` | `traitOverrides : MaterialTraitOverrides`(아래) | 필드 |
-| (UE `LightmassSettings`의 `bOverride*`) | `lightBakeOverrides : MaterialLightBakeOverrides` | 필드 + TODO(MPQ-LightBake) |
+| (UE `LightmassSettings`의 `bOverride*`) | `lightBakeOverrides : MaterialLightBakeOverrides` | 필드(정적 조명 굽기가 읽는다) |
 | (9.3절 Static Enum) | `staticEnumOverrides` | 필드 |
 | `PhysicalMaterialMap`(MIC) | `physicalMaterialMap : MaterialAssetReference[8]`(자기 값, 부모로 내려가지 않음 — UE `GetPhysicalMaterialFromMap`, 4.6.2절) | 필드 + TODO(MPQ-PhysicalMaterial) |
 | `PhysMaterial`·`bOverridePhysMaterial` | `overridePhysicalMaterial : bool`·`physicalMaterial : ObjectRef<PhysicalMaterial>`(거짓 = 부모, 참·null = 엔진 기본 — `ResolveMaterialPhysicalMaterial`) | 구현(물리 PH7b1a — 개정 66) |
@@ -236,4 +236,4 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 - static 해석(19.2.1절)의 입력이다.
 - 항목은 UE와 같다. 렌더러 기능에 걸린 항목은 그 기능이 생길 때 효과가 난다.
 
-**조명 굽기 설정.** UE `FLightmassMaterialInterfaceSettings`(MaterialInterface `LightmassSettings`), `bUseLightmapDirectionality`, `bUsedWithStaticLighting`은 정적 조명 굽기 도구의 입력이다. Rocks는 `MaterialBase.lightBakeSettings` 필드로 두고 TODO로 둔다. 조명 굽기 도구 스펙이 생기면 그 도구가 읽는다.
+**조명 굽기 설정.** UE `FLightmassMaterialInterfaceSettings`(MaterialInterface `LightmassSettings`), `bUseLightmapDirectionality`, `bUsedWithStaticLighting`은 정적 조명 굽기 도구의 입력이다. Rocks는 `MaterialBase.lightBakeSettings` 필드로 두고, 정적 조명 굽기([Ignis](../../Ignis/README.ko.md))가 `ResolveMaterialLightBakeSettings`로 인스턴스 사슬을 풀어 읽는다.
