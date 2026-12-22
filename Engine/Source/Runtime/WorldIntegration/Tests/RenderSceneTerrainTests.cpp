@@ -235,6 +235,108 @@ TEST(WorldIntegration_RenderSceneTerrainHeightmapValues) {
     rig.connection->Commit(true);
 }
 
+// 한 heightmap을 나누는 component(Renderer 45.2.12절): 사각형 갱신은 그 texel을 읽는 component의
+// 내용 번호만 올리고 다시 보낸다. 거친 mip의 texel 하나는 여러 component에 걸칠 수 있다. 값 교체는
+// 같은 영역이면 내용 번호를 지키고, 영역이 바뀌면 텍스처 번호를 받는다. 높이 묶음은 사본으로 간다.
+TEST(WorldIntegration_RenderSceneTerrainHeightmapAreas) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    RenderTerrainScene* terrain = rig.world->GetRenderTerrainScene();
+    REQUIRE(terrain != nullptr);
+    // 8×8 텍스처를 4×4 영역 넷으로 나눈다(mip 4개: 8, 4, 2, 1).
+    constexpr uint32 sharedSize = 8;
+    constexpr uint32 sharedMips = 4;
+    constexpr usize sharedBytes = (64 + 16 + 4 + 1) * TexelBytes;
+    uint8 pixels[sharedBytes] = {};
+    auto texture = terrain->AddTexture({sharedSize, sharedSize, sharedMips}, pixels);
+    REQUIRE(texture.IsOk());
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    const SceneMaterialRef materials[1] = {SceneMaterialRef(MaterialAsset)};
+    const auto values = [&](double x, float biasX, float biasY) noexcept {
+        render::TerrainRenderDesc desc = TerrainValues(texture.Value(), x);
+        desc.heightmapScaleBias = Vec4(0.125f, 0.125f, biasX, biasY);
+        return desc;
+    };
+
+    Vec2 blocks[1] = {Vec2(-1.0f, 2.0f)};
+    render::TerrainRenderDesc first = values(0.0, 0.0f, 0.0f);
+    first.heightBlocks = blocks;
+    auto a = terrain->AddComponent(first, materials, SceneMaterialRef{});
+    auto b = terrain->AddComponent(values(300.0, 0.5f, 0.0f), materials, SceneMaterialRef{});
+    auto c = terrain->AddComponent(values(600.0, 0.0f, 0.5f), materials, SceneMaterialRef{});
+    REQUIRE(a.IsOk() && b.IsOk() && c.IsOk());
+    blocks[0] = Vec2(9.0f, 9.0f);
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.terrainAdds.Size() == 3);
+    for (const render::RenderTerrainAdd& add : frame.packets[0].changes.terrainAdds) {
+        if (add.desc.localToWorld.At(3, 0) == 0.0) {
+            REQUIRE(add.desc.heightBlocks.Size() == 1);
+            CHECK(add.desc.heightBlocks[0].x == -1.0f && add.desc.heightBlocks[0].y == 2.0f);
+        } else {
+            CHECK(add.desc.heightBlocks.IsEmpty());
+        }
+    }
+
+    rig.connection->Commit(true);
+
+    // b 영역의 왼쪽 위 texel 하나: b만 1로 다시 간다.
+    const uint8 texels[4 * 4 * TexelBytes] = {};
+    const auto region = [&](uint32 mip, uint32 x, uint32 y, uint32 size) noexcept {
+        return terrain->UpdateTextureRegion(
+            texture.Value(), mip, x, y, size, size,
+            Span<const uint8>(texels, usize{size} * size * TexelBytes));
+    };
+    REQUIRE(region(0, 4, 0, 1));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.terrainUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.terrainUpdates[0].desc.localToWorld.At(3, 0) == 300.0 &&
+          frame.packets[0].changes.terrainUpdates[0].desc.heightmapRevision == 1);
+    rig.connection->Commit(true);
+
+    // 아무도 읽지 않는 넷째 영역은 다시 보내는 것이 없다.
+    REQUIRE(region(1, 2, 2, 2));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.terrainUpdates.IsEmpty());
+    rig.connection->Commit(true);
+
+    // 1×1 mip은 셋 모두가 읽는다.
+    REQUIRE(region(3, 0, 0, 1));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.terrainUpdates.Size() == 3);
+    for (const render::RenderTerrainUpdate& update : frame.packets[0].changes.terrainUpdates) {
+        CHECK(update.desc.heightmapRevision == 3);
+    }
+
+    rig.connection->Commit(true);
+
+    // b를 한 번 더 바꾼 뒤 a의 값을 교체해도 a의 번호는 그대로다. a가 c의 영역으로 옮기면 텍스처
+    // 번호를 받는다.
+    REQUIRE(region(0, 7, 3, 1));
+    REQUIRE(terrain->UpdateComponent(a.Value(), values(50.0, 0.0f, 0.0f), materials,
+                                     SceneMaterialRef{}));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.terrainUpdates.Size() == 2);
+    for (const render::RenderTerrainUpdate& update : frame.packets[0].changes.terrainUpdates) {
+        const bool isA = update.desc.localToWorld.At(3, 0) == 50.0;
+        CHECK(update.desc.heightmapRevision == (isA ? 3u : 4u));
+    }
+
+    rig.connection->Commit(true);
+    REQUIRE(terrain->UpdateComponent(a.Value(), values(50.0, 0.0f, 0.5f), materials,
+                                     SceneMaterialRef{}));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.terrainUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.terrainUpdates[0].desc.heightmapRevision == 4);
+    rig.connection->Commit(true);
+    terrain->RemoveComponent(a.Value());
+    terrain->RemoveComponent(b.Value());
+    terrain->RemoveComponent(c.Value());
+    terrain->RemoveTexture(texture.Value());
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+}
+
 } // namespace rocks::test
 
 namespace rocks::test {

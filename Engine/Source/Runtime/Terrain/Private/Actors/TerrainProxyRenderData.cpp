@@ -34,8 +34,9 @@ namespace {
 // byte 형식(같은 프로세스 안 복제만 — 판 번호는 짝이 맞는지만 본다):
 //   u8 판, u32 heightmap 수, heightmap마다 {i32 너비, i32 높이, i32 mip 수, mip 사슬 byte},
 //   u32 자리 수, 자리마다 {i32 sectionBase x·y, u32 heightmap 번호, i32 texelOffset x·y,
-//   f32 scaleBias 넷, f64 상자 최소·최대 여섯, u32 LOD 오차 수, f32 LOD 오차}
-constexpr uint8 TerrainRenderCopyVersion = 1;
+//   f32 scaleBias 넷, f64 상자 최소·최대 여섯, u32 LOD 오차 수, f32 LOD 오차, u32 높이 묶음 수,
+//   묶음마다 f32 최소·최대}
+constexpr uint8 TerrainRenderCopyVersion = 2;
 
 void TerrainRenderCopyWriteInt(ByteWriter& writer, int32 value) noexcept {
     writer.WriteU32LE(static_cast<uint32>(value));
@@ -75,6 +76,12 @@ void TerrainRenderCopyWriteSlot(ByteWriter& writer, IntVec2 sectionBase, uint32 
     writer.WriteU32LE(static_cast<uint32>(slot.mipToMipMaxDeltas.Size()));
     for (const float delta : slot.mipToMipMaxDeltas) {
         writer.WriteF32LE(delta);
+    }
+
+    writer.WriteU32LE(static_cast<uint32>(slot.heightBlocks.Size()));
+    for (const Vec2& block : slot.heightBlocks) {
+        writer.WriteF32LE(block.x);
+        writer.WriteF32LE(block.y);
     }
 }
 
@@ -156,6 +163,20 @@ Result<void> TerrainRenderCopyReadSlots(ByteReader& reader,
 
         for (float& delta : slot.mipToMipMaxDeltas) {
             delta = reader.ReadF32LE();
+        }
+
+        const uint32 blocks = reader.ReadU32LE();
+        if (reader.Failed() || !reader.CanRead(static_cast<usize>(blocks) * sizeof(Vec2))) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        if (auto resized = slot.heightBlocks.TryResize(blocks); !resized) {
+            return resized;
+        }
+
+        for (Vec2& block : slot.heightBlocks) {
+            block.x = reader.ReadF32LE();
+            block.y = reader.ReadF32LE();
         }
 
         if (auto added = out.TryPushBack(Move(pending)); !added) {

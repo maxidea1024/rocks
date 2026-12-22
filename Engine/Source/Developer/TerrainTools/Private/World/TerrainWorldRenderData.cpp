@@ -42,6 +42,7 @@ struct TerrainRenderComponentValue {
     bool hasHoles = false;
     Box<double> box{};
     Array<float> deltas{TerrainAllocator()};
+    Array<Vec2> heightBlocks{TerrainAllocator()};
 };
 
 // 새로 만드는 공유 텍스처 하나다.
@@ -115,6 +116,16 @@ Result<void> TerrainRenderReadComponent(TerrainRenderProcess& state,
         out.deltas[index] = static_cast<float>(state.deltas[index]);
     }
 
+    if (auto resized = out.heightBlocks.TryResize(state.texels.HeightBlockCount()); !resized) {
+        return resized;
+    }
+
+    if (auto blocks = TerrainRenderData::ComputeHeightBlocks(state.texels, state.chain.View(),
+                                                             out.heightBlocks.View());
+        !blocks) {
+        return blocks;
+    }
+
     out.box = box.Value();
     out.hasHoles = TerrainRenderHasHoles(merged);
     out.present = true;
@@ -169,7 +180,8 @@ void TerrainRenderUpdateComponent(TerrainRenderProcess& state, ObjectHandle comp
                 return read;
             }
 
-            return target.UpdateHeightmap(state.chain.View(), value.box, value.deltas.View());
+            return target.UpdateHeightmap(state.chain.View(), value.box, value.deltas.View(),
+                                          value.heightBlocks.View());
         });
     if (!updated) {
         // World API 밖에서 파괴된 component는 할 일이 없다(색인 정리가 Warning을 남긴다).
@@ -342,6 +354,7 @@ Result<void> TerrainRenderBuildProxy(TerrainRenderProcess& state, ObjectHandle p
             assignment.slot.scaleBias = placement.Value().scaleBias;
             assignment.slot.localBox = value.box;
             assignment.slot.mipToMipMaxDeltas = Move(value.deltas);
+            assignment.slot.heightBlocks = Move(value.heightBlocks);
             hasHoles = hasHoles || value.hasHoles;
         }
 

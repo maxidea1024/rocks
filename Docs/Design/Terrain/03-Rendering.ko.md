@@ -136,8 +136,8 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
 #### 3.10.2 TN4b — 자료 자리와 수명
 
 - **`TerrainHeightmap`**(`SharedPtr`로 나누는 객체): `size`, `mipCount`, `mipChain`(BGRA8), lane handle, 그 handle을 만든 연결 번호, 쓰는 component 수. 한 텍스처는 한 proxy 안 component만 묶는다(2.4절 규칙 4).
-- **`TerrainHeightmapSlot`**(component가 드는 값): `SharedPtr<TerrainHeightmap>`, texel 오프셋, `scaleBias`, local 상자, `mipToMipMaxDeltas`(float). 상자와 LOD 오차를 자리에 두는 까닭은 끄는 동안 `cachedLocalBox`·`mipToMipMaxDeltas` 필드 쓰기를 미루기 때문이다(5.4절 `deferFieldWrites`) — 필드로 보내면 올라온 높이가 옛 상자로 잘린다. 둘 다 리플렉션 밖 값이고 저장하지 않는다.
-- 넣는 API: `TerrainProxy::SetHeightmaps(slots)`는 넘긴 component 자리를 한 번에 바꾼다(할당을 먼저 끝내고 바꾸므로 실패하면 모두 그대로다). `TerrainComponent::UpdateHeightmap(mips, box, deltas)`는 그 component 영역 하나를 바꾼다(아래 "부분 갱신").
+- **`TerrainHeightmapSlot`**(component가 드는 값): `SharedPtr<TerrainHeightmap>`, texel 오프셋, `scaleBias`, local 상자, `mipToMipMaxDeltas`(float), `heightBlocks`(8칸 묶음마다 최소·최대 높이 — 렌더러 45.2.12절 TNR1d3a). 상자와 LOD 오차를 자리에 두는 까닭은 끄는 동안 `cachedLocalBox`·`mipToMipMaxDeltas` 필드 쓰기를 미루기 때문이다(5.4절 `deferFieldWrites`) — 필드로 보내면 올라온 높이가 옛 상자로 잘린다. 둘 다 리플렉션 밖 값이고 저장하지 않는다.
+- 넣는 API: `TerrainProxy::SetHeightmaps(slots)`는 넘긴 component 자리를 한 번에 바꾼다(할당을 먼저 끝내고 바꾸므로 실패하면 모두 그대로다). `TerrainComponent::UpdateHeightmap(mips, box, deltas, heightBlocks)`는 그 component 영역 하나를 바꾼다(아래 "부분 갱신").
 - **보낸 상태.** component는 보낸 값을 따로 기억한다: 잡은 `TerrainHeightmap`(`SharedPtr`), component handle, LOD 그룹 키. 자리가 새 텍스처로 바뀌어도 옛 텍스처는 보낸 상태가 놓을 때까지 산다. proxy가 바뀌거나 먼저 파괴돼도 proxy를 빌릴 필요가 없다.
 - **lane 텍스처 잡기·놓기.** 잡을 때 handle이 null이거나 연결 번호가 지금 연결과 다르면 `AddTexture`로 새로 만들고 쓰는 수를 1로 둔다. 아니면 수만 늘린다. 놓을 때 연결 번호가 같으면 수를 줄이고, 0이면 `RemoveTexture`를 부른다. 연결 번호가 다르면 lane 쪽은 이미 비워졌으므로 수를 건드리지 않는다.
 - **연결 번호.** `RenderTerrainScene::ConnectionSerial()`을 더한다. 연결이 없으면 0, 붙을 때마다 새 값이다(렌더러 45.2.1절에 적는다). 월드보다 연결이 늦게 오거나 다시 붙으면 component가 하나씩 Destroy·Create되므로 "쓰는 수가 0이 되면 다시 만든다"로는 새 연결에 텍스처가 가지 않는다.

@@ -1,6 +1,7 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Graphics/DeviceTypes.h>
 #include <RenderData/RenderTerrainDesc.h>
@@ -25,6 +26,42 @@ uint64 TerrainTextureKey(SlotHandle slot) noexcept {
 uint32 TerrainMipExtent(uint32 extent, uint32 mip) noexcept {
     const uint32 value = extent >> mip;
     return value == 0 ? 1u : value;
+}
+
+// 0 이상인 UV bias를 texel 오프셋으로 되돌린다(bias = 오프셋 / 크기 — TerrainHeightmapSlot).
+uint32 TerrainBiasTexels(float bias, int32 size) noexcept {
+    const double texels = math::Round(static_cast<double>(bias) * static_cast<double>(size));
+    return texels > 0.0 ? static_cast<uint32>(texels) : 0u;
+}
+
+// mip의 갱신 구간 [begin, begin + count)이 component가 읽는 구간과 겹치는지다(한 축).
+bool TerrainSpanTouches(uint32 offset, uint32 texels, uint32 mip, uint32 begin,
+                        uint32 count) noexcept {
+    const uint32 first = offset >> mip;
+    const uint32 last = (offset + texels - 1) >> mip;
+    return begin <= last && begin + count > first;
+}
+
+// 텍스처 mip의 갱신 사각형이 component의 heightmap 영역과 겹치는지다. desc.heightmapSize는
+// 등록부 값이다.
+bool TerrainReadsTexels(const render::TerrainRenderDesc& desc, uint32 mip, uint32 x, uint32 y,
+                        uint32 width, uint32 height) noexcept {
+    const uint32 texels = desc.numSubsections * (desc.subsectionSizeQuads + 1);
+    const Vec4& scaleBias = desc.heightmapScaleBias;
+    return TerrainSpanTouches(TerrainBiasTexels(scaleBias.z, desc.heightmapSize.x), texels, mip, x,
+                              width) &&
+           TerrainSpanTouches(TerrainBiasTexels(scaleBias.w, desc.heightmapSize.y), texels, mip, y,
+                              height);
+}
+
+// 두 값이 같은 heightmap의 같은 영역을 읽는지다.
+bool TerrainSameHeightmapArea(const render::TerrainRenderDesc& left,
+                              const render::TerrainRenderDesc& right) noexcept {
+    return left.heightmap.slot == right.heightmap.slot &&
+           left.heightmapScaleBias.z == right.heightmapScaleBias.z &&
+           left.heightmapScaleBias.w == right.heightmapScaleBias.w &&
+           left.numSubsections == right.numSubsections &&
+           left.subsectionSizeQuads == right.subsectionSizeQuads;
 }
 
 template <class T>
@@ -156,11 +193,13 @@ Result<void> RenderSceneSubsystem::UpdateTextureRegion(SlotHandle texture, uint3
         return updated;
     }
 
-    // 내용 revision을 올리고 이 텍스처를 쓰는 살아 있는 component를 값 교체로 다시 보낸다(그림자
-    // 캐시 서명이 읽는다 — Renderer 45.2.9절. 같은 텍스처를 여러 component가 쓴다).
+    // 내용 revision을 올리고 바뀐 texel을 읽는 살아 있는 component만 값 교체로 다시 보낸다(그림자
+    // 캐시 서명·voxel 바뀜 추적이 읽는다 — Renderer 45.2.12절. 같은 텍스처를 여러 component가
+    // 나누므로 한 component의 갱신이 이웃의 캐시를 버리지 않는다).
     ++entry->revision;
     for (TerrainEntry& component : terrains_) {
-        if (component.live && component.desc.heightmap.slot == texture) {
+        if (component.live && component.desc.heightmap.slot == texture &&
+            TerrainReadsTexels(component.desc, mipLevel, x, y, width, height)) {
             component.desc.heightmapRevision = entry->revision;
             component.dirty = true;
             component.waitFrames = 0;
@@ -229,6 +268,7 @@ Result<void> RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry,
     };
     ensure(entry.lodToMaterial, desc.lodToMaterial.Size());
     ensure(entry.mipToMipMaxDeltas, desc.mipToMipMaxDeltas.Size());
+    ensure(entry.heightBlocks, desc.heightBlocks.Size());
     ensure(entry.materials, materials.Size());
     ensure(entry.materialIds, materials.Size());
     ensure(entry.sentMaterials, materials.Size());
@@ -249,19 +289,27 @@ Result<void> RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry,
 
     entry.lodToMaterial.Clear();
     entry.mipToMipMaxDeltas.Clear();
+    entry.heightBlocks.Clear();
     entry.materials.Clear();
     entry.materialIds.Clear();
     (void)entry.lodToMaterial.TryAppend(desc.lodToMaterial);
     (void)entry.mipToMipMaxDeltas.TryAppend(desc.mipToMipMaxDeltas);
+    (void)entry.heightBlocks.TryAppend(desc.heightBlocks);
     (void)entry.materials.TryAppend(materials);
     entry.holeMaterial = holeMaterial;
     entry.holeMaterialId = render::RenderMaterialId{};
+    // 같은 영역을 그대로 읽는 값 교체는 내용 번호를 지킨다(이웃 component의 갱신이 올린 텍스처
+    // revision을 받지 않는다). 새 component와 영역이 바뀐 component는 텍스처 revision에서 시작한다.
+    const uint32 heightmapRevision = entry.live && TerrainSameHeightmapArea(entry.desc, desc)
+                                         ? entry.desc.heightmapRevision
+                                         : heightmap->revision;
     entry.desc = desc;
     entry.desc.lodToMaterial = {};
     entry.desc.mipToMipMaxDeltas = {};
+    entry.desc.heightBlocks = {};
     entry.desc.heightmapSize =
         IntVec2{static_cast<int32>(heightmap->width), static_cast<int32>(heightmap->height)};
-    entry.desc.heightmapRevision = heightmap->revision;
+    entry.desc.heightmapRevision = heightmapRevision;
     entry.dirty = true;
     entry.waitFrames = 0;
     entry.waitReported = false;
@@ -545,14 +593,19 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
             TerrainCopyToArena<render::RenderMaterialId>(arena, entry.materialIds.View());
         auto lods = TerrainCopyToArena<uint8>(arena, entry.lodToMaterial.View());
         auto deltas = TerrainCopyToArena<float>(arena, entry.mipToMipMaxDeltas.View());
-        if (!materials || !lods || !deltas) {
-            return Result<void>::Failure(!materials ? materials.Error()
-                                                    : (!lods ? lods.Error() : deltas.Error()));
+        auto blocks = TerrainCopyToArena<Vec2>(arena, entry.heightBlocks.View());
+        if (!materials || !lods) {
+            return Result<void>::Failure(!materials ? materials.Error() : lods.Error());
+        }
+
+        if (!deltas || !blocks) {
+            return Result<void>::Failure(!deltas ? deltas.Error() : blocks.Error());
         }
 
         desc.materials = materials.Value();
         desc.lodToMaterial = lods.Value();
         desc.mipToMipMaxDeltas = deltas.Value();
+        desc.heightBlocks = blocks.Value();
         desc.holeMaterial = entry.holeMaterialId;
         const render::RenderTerrainId id{SlotHandle{static_cast<uint32>(index), entry.generation}};
         if (entry.addSent) {

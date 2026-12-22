@@ -316,16 +316,21 @@ bool TryoutHeightmapSlot(World& world, IntVec2 base, TerrainHeightmapSlot& out) 
 
     const IntVec2 key{base.x / TryoutQuads, base.y / TryoutQuads};
     return world
-        .With<TerrainComponent>(info->FindComponent(key),
-                                [&](TerrainComponent& value) noexcept -> Result<void> {
-                                    const TerrainHeightmapSlot& slot = value.HeightmapSlot();
-                                    out.heightmap = slot.heightmap;
-                                    out.texelOffset = slot.texelOffset;
-                                    out.scaleBias = slot.scaleBias;
-                                    out.localBox = slot.localBox;
-                                    return out.mipToMipMaxDeltas.TryAppend(
-                                        slot.mipToMipMaxDeltas.View());
-                                })
+        .With<TerrainComponent>(
+            info->FindComponent(key),
+            [&](TerrainComponent& value) noexcept -> Result<void> {
+                const TerrainHeightmapSlot& slot = value.HeightmapSlot();
+                out.heightmap = slot.heightmap;
+                out.texelOffset = slot.texelOffset;
+                out.scaleBias = slot.scaleBias;
+                out.localBox = slot.localBox;
+                if (auto added = out.mipToMipMaxDeltas.TryAppend(slot.mipToMipMaxDeltas.View());
+                    !added) {
+                    return added;
+                }
+
+                return out.heightBlocks.TryAppend(slot.heightBlocks.View());
+            })
         .IsOk();
 }
 
@@ -412,6 +417,13 @@ TEST(TerrainTools_TryoutCopyCarriesEditData) {
         CHECK(target.scaleBias.x == source.scaleBias.x && target.scaleBias.z == source.scaleBias.z);
         CHECK(target.localBox.max.z == source.localBox.max.z);
         CHECK(target.mipToMipMaxDeltas.Size() == source.mipToMipMaxDeltas.Size());
+        REQUIRE(!source.heightBlocks.IsEmpty() &&
+                target.heightBlocks.Size() == source.heightBlocks.Size());
+        for (usize block = 0; block < source.heightBlocks.Size(); ++block) {
+            CHECK(target.heightBlocks[block].x == source.heightBlocks[block].x &&
+                  target.heightBlocks[block].y == source.heightBlocks[block].y);
+        }
+
         CHECK(TryoutSameBytes(target.heightmap->MipChain(), source.heightmap->MipChain()));
     }
 

@@ -447,15 +447,17 @@ private:
         uint32 width = 0;
         uint32 height = 0;
         uint32 mipCount = 0;
-        // 내용 revision이다(사각형 갱신마다 오른다 — 지형 값 heightmapRevision, Renderer 45.2.9절).
+        // 내용 revision이다(사각형 갱신마다 오른다). component의 heightmapRevision은 자기 영역이
+        // 바뀐 갱신의 값만 받는다(Renderer 45.2.12절).
         uint32 revision = 0;
     };
 
     // 지형 component 하나다(렌더러 id는 자리 번호 + generation — 추가마다 generation을 올린다).
     struct TerrainEntry {
         explicit TerrainEntry(Allocator& allocator) noexcept
-            : lodToMaterial(allocator), mipToMipMaxDeltas(allocator), materials(allocator),
-              materialIds(allocator), sentMaterials(allocator), staleMaterials(allocator) {
+            : lodToMaterial(allocator), mipToMipMaxDeltas(allocator), heightBlocks(allocator),
+              materials(allocator), materialIds(allocator), sentMaterials(allocator),
+              staleMaterials(allocator) {
         }
 
         bool live = false;
@@ -464,6 +466,7 @@ private:
         render::TerrainRenderDesc desc;
         Array<uint8> lodToMaterial;
         Array<float> mipToMipMaxDeltas;
+        Array<Vec2> heightBlocks;
         // 보낼 머티리얼과 렌더 id다. materialsUsed면 연결 사용자를 따로 잡았다.
         Array<SceneMaterialRef> materials;
         SceneMaterialRef holeMaterial;

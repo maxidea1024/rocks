@@ -140,8 +140,8 @@ public:
     }
 
     // slot을 이 component에 넣을 수 있는지다. 오류 InvalidArgument: mip 수가 subsection 크기와 다름
-    // (log2(subsectionSizeQuads + 1) + 1), 영역이 텍스처 밖, LOD 오차 수가 다름. 자료를 비우는
-    // slot(heightmap null)은 늘 성공이다.
+    // (log2(subsectionSizeQuads + 1) + 1), 영역이 텍스처 밖, LOD 오차 수나 높이 묶음 수가 다름.
+    // 자료를 비우는 slot(heightmap null)은 늘 성공이다.
     Result<void> ValidateHeightmapSlot(const TerrainHeightmapSlot& slot) const noexcept;
 
     // 렌더 자료 자리를 바꾸고 다시 보낸다. 옛 heightmap은 렌더 장면이 새 값을 받은 뒤 놓인다. 여러
@@ -150,16 +150,18 @@ public:
     Result<void> SetHeightmapSlot(TerrainHeightmapSlot&& slot) noexcept;
 
     // 이 component 영역의 높이만 바꾼다(편집 붓 — 3.10.3절 부분 갱신). mips는 영역의 mip
-    // 사슬(BGRA8, 꽉 찬 행)이고 localBox·mipToMipMaxDeltas는 그 높이에서 나온 값이다.
+    // 사슬(BGRA8, 꽉 찬 행)이고 localBox·mipToMipMaxDeltas·heightBlocks는 그 높이에서 나온 값이다.
     //
-    // 오류: 자료 자리가 없음 NotFound, 사슬 byte 수나 LOD 오차 수가 다름 InvalidArgument(둘 다
-    // 아무것도 바뀌지 않는다). 렌더 텍스처 올리기 실패는 그 오류다 — 값은 새 값이고 렌더 텍스처는
-    // 섞인 상태이므로 부른 쪽이 같은 갱신을 다시 예약한다.
+    // 오류: 자료 자리가 없음 NotFound, 사슬 byte 수·LOD 오차 수·높이 묶음 수가 다름
+    // InvalidArgument(둘 다 아무것도 바뀌지 않는다). 렌더 텍스처 올리기 실패는 그 오류다 — 값은 새
+    // 값이고 렌더 텍스처는 섞인 상태이므로 부른 쪽이 같은 갱신을 다시 예약한다.
     //
     // 사용 예:
-    //   auto updated = component.UpdateHeightmap(mips.View(), box, deltas.View());
+    //   auto updated = component.UpdateHeightmap(mips.View(), box, deltas.View(),
+    //                                            blocks.View());
     Result<void> UpdateHeightmap(Span<const uint8> mips, const Box<double>& localBox,
-                                 Span<const float> mipToMipMaxDeltas) noexcept;
+                                 Span<const float> mipToMipMaxDeltas,
+                                 Span<const Vec2> heightBlocks) noexcept;
 
     // 지금 값(필드·주인 proxy 값·transform·콘솔 변수·렌더 자료)을 렌더 장면에 다시 보낸다. 보낸
     // component는 그 자리에서 값을 바꾸고, 보내지 않은 component는 다음 PreRender에 Render 상태를

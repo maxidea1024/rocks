@@ -18,6 +18,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Move.h>
 #include <RenderData/RenderTerrainDesc.h>
+#include <RenderData/TerrainHeightBlocks.h>
 #include <World/Terrain/RenderTerrainScene.h>
 #include <World/World.h>
 
@@ -120,6 +121,7 @@ Result<void> BuildTerrainComponentRenderValues(const TerrainComponent& component
     desc.heightmapScaleBias = slot.scaleBias;
     desc.lodToMaterial = out.materials.lodToMaterial.View();
     desc.mipToMipMaxDeltas = slot.mipToMipMaxDeltas.View();
+    desc.heightBlocks = slot.heightBlocks.View();
     // component의 lodBias 필드는 보내지 않는다: desc.lodBias는 스트리밍으로 빠진 mip 수이고 mip
     // 전체가 늘 있다.
     desc.lodBias = 0;
@@ -162,6 +164,20 @@ bool TerrainRenderSameDeltas(Span<const float> left, Span<const float> right) no
     return true;
 }
 
+bool TerrainRenderSameBlocks(Span<const Vec2> left, Span<const Vec2> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index].x != right[index].x || left[index].y != right[index].y) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 Result<void>
@@ -182,10 +198,13 @@ TerrainComponent::ValidateHeightmapSlot(const TerrainHeightmapSlot& slot) const 
     const IntVec2 size = slot.heightmap->Size();
     // LOD 오차는 관련 mip R = mips − 1개의 짝 수다(규칙 8).
     const usize deltas = static_cast<usize>((mips - 1) * (mips - 2) / 2);
+    const usize blocks =
+        render::TerrainHeightBlockCount(static_cast<uint32>(numSubsections * subsectionSizeQuads));
     if (slot.heightmap->MipCount() != mips || slot.texelOffset.x < 0 || slot.texelOffset.y < 0 ||
         slot.texelOffset.x % texels != 0 || slot.texelOffset.y % texels != 0 || texels > size.x ||
         texels > size.y || slot.texelOffset.x > size.x - texels ||
-        slot.texelOffset.y > size.y - texels || slot.mipToMipMaxDeltas.Size() != deltas) {
+        slot.texelOffset.y > size.y - texels || slot.mipToMipMaxDeltas.Size() != deltas ||
+        slot.heightBlocks.Size() != blocks) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -203,7 +222,8 @@ Result<void> TerrainComponent::SetHeightmapSlot(TerrainHeightmapSlot&& slot) noe
 }
 
 Result<void> TerrainComponent::UpdateHeightmap(Span<const uint8> mips, const Box<double>& localBox,
-                                               Span<const float> mipToMipMaxDeltas) noexcept {
+                                               Span<const float> mipToMipMaxDeltas,
+                                               Span<const Vec2> heightBlocks) noexcept {
     TerrainHeightmapSlot& slot = heightmapSlot_;
     if (!slot.heightmap) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -212,6 +232,7 @@ Result<void> TerrainComponent::UpdateHeightmap(Span<const uint8> mips, const Box
     // 자리의 영역은 넣을 때 검사했으므로 여기서는 넘어온 값의 크기만 본다.
     const int32 texels = numSubsections * (subsectionSizeQuads + 1);
     if (mipToMipMaxDeltas.Size() != slot.mipToMipMaxDeltas.Size() ||
+        heightBlocks.Size() != slot.heightBlocks.Size() ||
         mips.Size() != TerrainHeightmap::MipChainByteSize(IntVec2(texels, texels),
                                                           slot.heightmap->MipCount())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -219,12 +240,17 @@ Result<void> TerrainComponent::UpdateHeightmap(Span<const uint8> mips, const Box
 
     const bool sameValues =
         TerrainRenderSameBox(slot.localBox, localBox) &&
-        TerrainRenderSameDeltas(slot.mipToMipMaxDeltas.View(), mipToMipMaxDeltas);
+        TerrainRenderSameDeltas(slot.mipToMipMaxDeltas.View(), mipToMipMaxDeltas) &&
+        TerrainRenderSameBlocks(slot.heightBlocks.View(), heightBlocks);
     RenderTerrainScene* scene = HasWorld() ? GetWorld().GetRenderTerrainScene() : nullptr;
     auto uploaded = slot.heightmap->UpdateRegion(scene, slot.texelOffset, texels, mips);
     slot.localBox = localBox;
     for (usize index = 0; index < mipToMipMaxDeltas.Size(); ++index) {
         slot.mipToMipMaxDeltas[index] = mipToMipMaxDeltas[index];
+    }
+
+    for (usize index = 0; index < heightBlocks.Size(); ++index) {
+        slot.heightBlocks[index] = heightBlocks[index];
     }
 
     // 텍스처 내용만 바뀌었으면 보낸 값은 그대로다(접점이 내용 revision을 올린다). 앞서 보내기에

@@ -10,6 +10,7 @@
 #include <Core/Math/Vector4.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderMeshDesc.h>
+#include <RenderData/TerrainHeightBlocks.h>
 
 // 지형 렌더 값이다(Docs/Design/Renderer 45.2.2절 TNR1 — UE FLandscapeComponentSceneProxy가
 // component 에서 읽는 값의 렌더 몫). 게임 lane의 WorldIntegration이 지형 component 값(Terrain 모듈
@@ -74,8 +75,9 @@ struct TerrainRenderDesc {
     // 값으로 싣는다, Renderer 45.2.9절). WorldIntegration이 삽입 텍스처 등록부에서 채운다(공급자
     // 값은 무시한다). x·y > 0이다.
     IntVec2 heightmapSize{};
-    // heightmap 내용 revision이다(WorldIntegration이 그 삽입 텍스처의 사각형 갱신마다 올린다 —
-    // 그림자 캐시 서명이 읽는다, 45.2.9절).
+    // 이 component가 읽는 heightmap texel의 내용 번호다. WorldIntegration이 갱신 사각형이 이
+    // component의 영역과 겹칠 때만 올린다(공급자 값은 무시한다 — 45.2.12절). 그림자 캐시 서명과
+    // voxel 바뀜 추적이 읽는다.
     uint32 heightmapRevision = 0;
     // weightmap UV scale·bias와 subsection offset(UE WeightmapUVScaleBias·WeightmapSubsectionOffset
     // — weightmap 텍스처는 머티리얼 파라미터다)이다.
@@ -131,6 +133,11 @@ struct TerrainRenderDesc {
 
     // mip 사이 최대 높이 차(LOD 오차 bounds 보정 — UE MipToMipMaxDeltas)다.
     Span<const float> mipToMipMaxDeltas;
+
+    // 높이 묶음마다 local 높이의 (최소, 최대)다(배치는 TerrainHeightBlocks.h — 45.2.12절).
+    // voxel 점유가 표면이 지나는 자리만 잡는 데 쓴다. 비우면 component 상자 전체를 표면으로 본다.
+    // 수는 0이거나 TerrainHeightBlockCount(componentSizeQuads)다.
+    Span<const Vec2> heightBlocks;
 };
 
 struct RenderTerrainAdd {

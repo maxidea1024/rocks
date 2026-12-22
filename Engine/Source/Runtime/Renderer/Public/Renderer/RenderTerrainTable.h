@@ -168,13 +168,14 @@ private:
     struct Row {
         explicit Row(Allocator& allocator) noexcept
             : materials(allocator), lodToMaterial(allocator), mipToMipMaxDeltas(allocator),
-              choices(allocator) {
+              heightBlocks(allocator), choices(allocator) {
         }
 
         TerrainRenderDesc desc;
         Array<RenderMaterialId> materials;
         Array<uint8> lodToMaterial;
         Array<float> mipToMipMaxDeltas;
+        Array<Vec2> heightBlocks;
         // 목록 번호마다(끝 칸은 구멍 머티리얼) 직전 고르기다(ChooseMaterial — const에서 바꾼다).
         mutable Array<MaterialState> choices;
         uint64 revision = 0;

@@ -284,9 +284,10 @@ TEST(Terrain_RenderSendPartialUpdate) {
     float deltas[SendDeltas] = {};
     const Box<double> sameBox = SendSlot(pair.heightmap, 1).localBox;
     const Box<double> tallBox = SendSlot(pair.heightmap, 1, 40.0).localBox;
+    Vec2 blocks[SendBlocks] = {Vec2(0.0f, 1.0f)};
     const auto update = [&](const Box<double>& box, Span<const uint8> texels) noexcept {
         return rig.On(second, [&](TerrainComponent& value) noexcept {
-            return value.UpdateHeightmap(texels, box, deltas);
+            return value.UpdateHeightmap(texels, box, deltas, blocks);
         });
     };
 
@@ -302,10 +303,23 @@ TEST(Terrain_RenderSendPartialUpdate) {
     CHECK(rig.scene.Count(SendCall::UpdateComponent, from) == 1);
     CHECK(SendNear(rig.scene.Find(SendPairBases[1])->desc.bounds.boxExtent.z, 20.0));
 
+    // 상자가 같아도 높이 묶음이 바뀌면 값을 다시 보낸다(간접광 voxel 점유가 읽는다).
+    blocks[0] = Vec2(0.5f, 1.0f);
+    from = rig.scene.callCount;
+    REQUIRE(update(tallBox, mips.View()));
+    CHECK(rig.scene.Count(SendCall::UpdateComponent, from) == 1);
+    CHECK(rig.scene.Find(SendPairBases[1])->blockCount == SendBlocks &&
+          rig.scene.Find(SendPairBases[1])->firstBlock.x == 0.5f);
+
     // 크기가 다르면 아무것도 바뀌지 않는다.
     from = rig.scene.callCount;
     CHECK(update(sameBox, mips.View().Slice(1, mips.Size() - 1)).Error() ==
           ErrorCode::InvalidArgument);
+    CHECK(rig.On(second,
+                 [&](TerrainComponent& value) noexcept {
+                     return value.UpdateHeightmap(mips.View(), sameBox, deltas, Span<const Vec2>{});
+                 })
+              .Error() == ErrorCode::InvalidArgument);
     CHECK(rig.scene.callCount == from);
 
     // mip 하나가 실패하면 오류이고, 같은 갱신을 다시 하면 모든 mip을 다시 올린다.
@@ -326,6 +340,9 @@ TEST(Terrain_RenderSendPartialUpdate) {
         TerrainHeightmapSlot shortDeltas = SendSlot(pair.heightmap, 0);
         shortDeltas.mipToMipMaxDeltas.Clear();
         CHECK(value.SetHeightmapSlot(Move(shortDeltas)).Error() == ErrorCode::InvalidArgument);
+        TerrainHeightmapSlot noBlocks = SendSlot(pair.heightmap, 0);
+        noBlocks.heightBlocks.Clear();
+        CHECK(value.SetHeightmapSlot(Move(noBlocks)).Error() == ErrorCode::InvalidArgument);
         CHECK(value.HeightmapSlot().heightmap == pair.heightmap && value.IsRenderSent());
     }));
     REQUIRE(rig.GetWorld().Shutdown());

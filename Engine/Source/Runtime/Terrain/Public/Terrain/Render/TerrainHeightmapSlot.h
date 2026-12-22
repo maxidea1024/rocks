@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Shapes.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Terrain/Render/TerrainHeightmap.h>
@@ -33,6 +34,10 @@ struct TerrainHeightmapSlot {
     Box<double> localBox{};
     // LOD 오차 테이블이다(UE MipToMipMaxDeltas).
     Array<float> mipToMipMaxDeltas{TerrainAllocator()};
+    // 높이 묶음마다 local 높이의 (최소, 최대)다(배치는 RenderData/TerrainHeightBlocks.h — 수는
+    // TerrainHeightBlockCount(componentSizeQuads), Docs/Design/Renderer 45.2.12절). 간접광 voxel이
+    // 표면이 지나는 자리만 잡는 데 쓴다.
+    Array<Vec2> heightBlocks{TerrainAllocator()};
 };
 
 } // namespace rocks

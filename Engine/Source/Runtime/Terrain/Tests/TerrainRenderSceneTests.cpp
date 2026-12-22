@@ -88,7 +88,8 @@ TEST(Terrain_RenderSceneLateConnectionAndReattach) {
         TerrainHeightmap::MipChainByteSize(IntVec2(SendTexels, SendTexels), SendMips)));
     const TerrainHeightmapSlot slot = SendSlot(heightmap, 1);
     REQUIRE(world.With<TerrainComponent>(components[1], [&](TerrainComponent& value) noexcept {
-        return value.UpdateHeightmap(mips.View(), slot.localBox, slot.mipToMipMaxDeltas.View());
+        return value.UpdateHeightmap(mips.View(), slot.localBox, slot.mipToMipMaxDeltas.View(),
+                                     slot.heightBlocks.View());
     }));
     REQUIRE(rig.Frame(frame));
     REQUIRE(frame.packets.Size() == 1);

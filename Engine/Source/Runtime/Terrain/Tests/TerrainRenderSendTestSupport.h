@@ -32,6 +32,8 @@ inline constexpr int32 SendQuads = 7;
 inline constexpr int32 SendTexels = SendQuads + 1;
 inline constexpr int32 SendMips = 4;
 inline constexpr usize SendDeltas = 3;
+// 7칸 component는 높이 묶음 하나다.
+inline constexpr usize SendBlocks = 1;
 inline constexpr double SendStep = 1.0 / 60.0;
 inline constexpr uint64 SendGuidHigh = 0x7465727273656e64ull;
 
@@ -68,6 +70,8 @@ public:
         SceneMaterialRef firstMaterial{};
         usize lodCount = 0;
         usize deltaCount = 0;
+        usize blockCount = 0;
+        Vec2 firstBlock{};
     };
 
     uint64 ConnectionSerial() const noexcept override {
@@ -217,8 +221,11 @@ private:
         item.firstMaterial = materials.IsEmpty() ? SceneMaterialRef{} : materials[0];
         item.lodCount = desc.lodToMaterial.Size();
         item.deltaCount = desc.mipToMipMaxDeltas.Size();
+        item.blockCount = desc.heightBlocks.Size();
+        item.firstBlock = desc.heightBlocks.IsEmpty() ? Vec2{} : desc.heightBlocks[0];
         item.desc.lodToMaterial = {};
         item.desc.mipToMipMaxDeltas = {};
+        item.desc.heightBlocks = {};
     }
 
     uint32 lastIndex = 0;
@@ -343,6 +350,8 @@ inline TerrainHeightmapSlot SendSlot(const SharedPtr<TerrainHeightmap>& heightma
         delta = 0.0f;
     }
 
+    SendMust(slot.heightBlocks.TryResize(SendBlocks));
+    slot.heightBlocks[0] = Vec2(0.0f, static_cast<float>(top));
     return slot;
 }
 

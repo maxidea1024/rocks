@@ -207,12 +207,17 @@ TEST(TerrainTools_RenderDataBuildsTheProxy) {
                 CHECK(DataTexelHeight(*heightmap, offset) == heights[0]);
                 CHECK(DataTexelHeight(*heightmap, last) == heights[heights.Size() - 1]);
                 double high = TerrainHeightCodec::ToLocalHeight(heights[0]);
+                double low = high;
                 for (const uint16 height : heights) {
                     const double local = TerrainHeightCodec::ToLocalHeight(height);
                     high = local > high ? local : high;
+                    low = local < low ? local : low;
                 }
 
                 CHECK(slot.localBox.max.z == high);
+                // 7칸 component는 높이 묶음 하나이고 그 범위가 전체 높이다.
+                REQUIRE(slot.heightBlocks.Size() == 1);
+                CHECK(slot.heightBlocks[0].x == low && slot.heightBlocks[0].y == high);
             }));
     }
 

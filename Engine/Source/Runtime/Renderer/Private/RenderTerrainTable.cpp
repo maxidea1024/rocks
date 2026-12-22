@@ -62,6 +62,12 @@ const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noex
         }
     }
 
+    for (const Vec2& block : desc.heightBlocks) {
+        if (!math::IsFinite(block.x) || !math::IsFinite(block.y) || block.x > block.y) {
+            return "terrain height blocks are not finite or have a minimum above the maximum";
+        }
+    }
+
     if (local.extent.x < 0.0 || local.extent.y < 0.0 || local.extent.z < 0.0 ||
         local.sphereRadius < 0.0 || world.boxExtent.x < 0.0 || world.boxExtent.y < 0.0 ||
         world.boxExtent.z < 0.0 || world.sphereRadius < 0.0) {
@@ -75,6 +81,11 @@ const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noex
         desc.numSubsections > TerrainMaxSubsections ||
         desc.componentSizeQuads != subsection * desc.numSubsections) {
         return "terrain subsection layout is not a supported size";
+    }
+
+    if (!desc.heightBlocks.IsEmpty() &&
+        desc.heightBlocks.Size() != TerrainHeightBlockCount(desc.componentSizeQuads)) {
+        return "terrain height block count does not match the component size";
     }
 
     if (!IsTerrainGridCoordInRange(desc.gridCoord) ||
@@ -199,7 +210,7 @@ void RenderTerrainTable::RemoveUsers(const TerrainRenderDesc& desc,
 }
 
 Result<void> RenderTerrainTable::CopyDesc(Row& row, const TerrainRenderDesc& desc) noexcept {
-    // 사본 셋의 용량을 먼저 모두 확보한다(실패하면 행은 그대로다).
+    // 사본의 용량을 먼저 모두 확보한다(실패하면 행은 그대로다).
     if (auto reserved = row.materials.TryEnsureCapacity(desc.materials.Size()); !reserved) {
         return reserved;
     }
@@ -210,6 +221,10 @@ Result<void> RenderTerrainTable::CopyDesc(Row& row, const TerrainRenderDesc& des
 
     if (auto reserved = row.mipToMipMaxDeltas.TryEnsureCapacity(desc.mipToMipMaxDeltas.Size());
         !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = row.heightBlocks.TryEnsureCapacity(desc.heightBlocks.Size()); !reserved) {
         return reserved;
     }
 
@@ -238,13 +253,16 @@ Result<void> RenderTerrainTable::CopyDesc(Row& row, const TerrainRenderDesc& des
     row.materials.Clear();
     row.lodToMaterial.Clear();
     row.mipToMipMaxDeltas.Clear();
+    row.heightBlocks.Clear();
     (void)row.materials.TryAppend(desc.materials);
     (void)row.lodToMaterial.TryAppend(desc.lodToMaterial);
     (void)row.mipToMipMaxDeltas.TryAppend(desc.mipToMipMaxDeltas);
+    (void)row.heightBlocks.TryAppend(desc.heightBlocks);
     row.desc = desc;
     row.desc.materials = row.materials.View();
     row.desc.lodToMaterial = row.lodToMaterial.View();
     row.desc.mipToMipMaxDeltas = row.mipToMipMaxDeltas.View();
+    row.desc.heightBlocks = row.heightBlocks.View();
     row.negativeDeterminant = row.desc.localToWorld.Determinant() < 0.0;
     return Result<void>::Success();
 }

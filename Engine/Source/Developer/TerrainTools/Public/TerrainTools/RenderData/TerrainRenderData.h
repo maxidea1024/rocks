@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Shapes.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Result.h>
 #include <TerrainTools/RenderData/TerrainComponentTexels.h>
 #include <TerrainTools/RenderData/TerrainHeightmapPlacement.h>
@@ -88,6 +89,14 @@ struct ROCKS_TERRAINTOOLS_API TerrainRenderData {
     static Result<Box<double>> ComputeHeightBounds(const TerrainComponentTexels& texels,
                                                    Span<const uint8> heightmapMipChain,
                                                    Span<double> mipToMipMaxDeltas) noexcept;
+
+    // heightmap mip 사슬의 mip 0에서 높이 묶음마다 local 높이의 (최소, 최대)를 쓴다(가장자리 정점
+    // 포함 — 배치는 RenderData/TerrainHeightBlocks.h, Docs/Design/Renderer 45.2.12절). 높이가 모두
+    // 같아도 넓히지 않는다. heightBlocks는 texels.HeightBlockCount()개다.
+    // 실패: 무효 texels·사슬 길이·heightBlocks 길이가 다름은 InvalidArgument(출력은 바뀌지 않는다).
+    static Result<void> ComputeHeightBlocks(const TerrainComponentTexels& texels,
+                                            Span<const uint8> heightmapMipChain,
+                                            Span<Vec2> heightBlocks) noexcept;
 
     // 공유 텍스처(mip 0 크기 textureSize, mip mipCount개)의 mip 사슬 byte 수와 mip 시작 byte다.
     // 크기는 TerrainHeightmapSharing::TextureSize 값(양의 2의 거듭제곱)이고 mip은 0 이상, 마지막
