@@ -287,7 +287,8 @@ TEST(BakeDistanceField_CoveredAllocationIsIrrelevant) {
     CHECK(scene.Data().channels[0].IsEmpty());
 }
 
-// 양면 조명을 쓰는 표면은 뒤에서 오는 빛도 받는다. 한면이면 무관이다.
+// 양면 조명을 쓰는 표면은 뒤에서 오는 빛도 받는다. 한면이어도 저해상도 광선은 쏘므로 맵은
+// 생기지만(14.11.6절), 자세히 보는 경계 texel은 모두 가려진 것이다.
 TEST(BakeDistanceField_TwoSidedSurfaceUsesLightBehind) {
     const bool sides[] = {false, true};
     for (const bool isTwoSided : sides) {
@@ -302,8 +303,14 @@ TEST(BakeDistanceField_TwoSidedSurfaceUsesLightBehind) {
         }
 
         REQUIRE(scene.Bake());
-        CHECK((StateOf(scene, 0) == BakeShadowState::DistanceField) == isTwoSided);
+        REQUIRE(StateOf(scene, 0) == BakeShadowState::DistanceField);
         if (!isTwoSided) {
+            // 경계 바로 옆의 보이는 texel이다. 양면이면 0.5보다 크다.
+            const uint32 lit = Resolution / 2;
+            REQUIRE(scene.CenterOf(lit) > 0.0f);
+            REQUIRE(scene.CenterOf(lit - 1) < 0.0f);
+            CHECK(scene.Value(0, lit, Resolution / 2) < 0.5f);
+            CHECK(scene.Value(0, Resolution - 2, Resolution / 2) == 1.0f);
             continue;
         }
 

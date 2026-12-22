@@ -4,11 +4,13 @@
 #include "IgnisExtractFixture.h"
 
 #include <ContentHashing/ContentHasher.h>
+#include <Core/Math/MathUtility.h>
 #include <Ignis/RunBakeWorker.h>
 #include <IgnisCore/Backend/BakeDepthMapUnitFile.h>
 #include <IgnisCore/Backend/BakeShadowUnitFile.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
 #include <IgnisCore/Backend/BakeWorkUnit.h>
+#include <IgnisCore/Estimate/BakeGeometry.h>
 #include <IgnisCore/Estimate/BakeTexelPoints.h>
 #include <IgnisCore/Estimate/DeterministicBody.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
@@ -142,8 +144,8 @@ public:
         return hasher.Finish();
     }
 
-    // 정적 그림자 단위의 texel마다 visit(Span<const BakeTexelPoint>, 값)을 부른다. 표본점이 없는
-    // texel은 지나간다.
+    // 정적 그림자 단위의 texel마다 visit(Span<const BakeTexelPoint>, 값, texel의 반대각선 cm)을
+    // 부른다. 표본점이 없는 texel은 지나간다.
     template <class Visit>
     bool ForEachShadowTexel(uint32 channel, Visit&& visit) noexcept {
         for (const ignis::BakeShadowUnitFile& file : shadows_) {
@@ -157,7 +159,8 @@ public:
                 const Span<const ignis::BakeTexelPoint> own =
                     points.Value().PointsOf(static_cast<uint32>(texel));
                 if (!own.IsEmpty()) {
-                    visit(own, values[texel]);
+                    visit(own, values[texel],
+                          TexelReachOf(file.header.unit.allocation, own[0].triangle));
                 }
             }
         }
@@ -335,6 +338,28 @@ private:
         }
 
         return false;
+    }
+
+    // 삼각형 위에서 texel 하나가 차지하는 평행사변형의 긴 대각선 절반(cm)이다.
+    float TexelReachOf(uint32 allocation, uint32 triangle) const noexcept {
+        // 할당의 바깥 한 줄은 여백이라 UV가 닿지 않는다.
+        constexpr uint32 MarginTexels = 2;
+        const BakeAllocation& target = Scene().allocations[allocation];
+        const BakeInstance& instance = Scene().instances[target.instance];
+        const BakeMesh& mesh = Scene().meshes[instance.mesh];
+        const uint32* corners = mesh.indices.Data() + static_cast<usize>(triangle) * 3;
+        const auto edgeTo = [&](uint32 corner) noexcept {
+            return ignis::TransformBakePoint(instance.localToWorld,
+                                             mesh.positions[corners[corner]]) -
+                   ignis::TransformBakePoint(instance.localToWorld, mesh.positions[corners[0]]);
+        };
+        const Vec2 uvB = mesh.lightmapUvs[corners[1]] - mesh.lightmapUvs[corners[0]];
+        const Vec2 uvC = mesh.lightmapUvs[corners[2]] - mesh.lightmapUvs[corners[0]];
+        const float texels = static_cast<float>(target.resolution - MarginTexels);
+        const float scale = 1.0f / ((uvB.x * uvC.y - uvB.y * uvC.x) * texels);
+        const Vec3 alongU = (edgeTo(1) * uvC.y - edgeTo(2) * uvB.y) * scale;
+        const Vec3 alongV = (edgeTo(2) * uvB.x - edgeTo(1) * uvC.x) * scale;
+        return math::Max((alongU + alongV).Length(), (alongU - alongV).Length()) * 0.5f;
     }
 
     bool BuildPoints(const ignis::BakeWorkUnit& unit,

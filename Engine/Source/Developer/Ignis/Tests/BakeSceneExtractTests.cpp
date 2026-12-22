@@ -376,6 +376,8 @@ TEST(BakeSceneExtract_ShadowChannels) {
     CHECK(overflow->severity == IgnisDiagnosticSeverity::Warning);
     CHECK(overflow->objectKey == result.scene.lights[missing].key);
 
+    // BuildIn은 fixture.box를 새로 만든 상자로 바꾼다.
+    const ObjectHandle boxLight = fixture.box.light;
     TestWorld reversed(fixture.env, 2);
     REQUIRE(reversed.Ready());
     REQUIRE(addLights(reversed, true));
@@ -385,10 +387,8 @@ TEST(BakeSceneExtract_ShadowChannels) {
     CHECK(RevisionOf(other) == RevisionOf(result));
 
     // 상자 광원의 그림자를 끄면 후보에서 빠져 나머지 넷이 모두 채널을 받는다.
-    REQUIRE(
-        fixture.Edit<LightComponentBase>(fixture.box.light, [](LightComponentBase& light) noexcept {
-            return light.SetCastShadows(false);
-        }));
+    REQUIRE(fixture.Edit<LightComponentBase>(
+        boxLight, [](LightComponentBase& light) noexcept { return light.SetCastShadows(false); }));
     BakeExtractResult four;
     REQUIRE(fixture.Extract(four).IsOk());
     CHECK(CountCode(four, IgnisDiagnosticCode::StationaryChannelOverflow) == 0);
@@ -396,7 +396,7 @@ TEST(BakeSceneExtract_ShadowChannels) {
     // 그림자를 꺼도 광원 함수가 있으면 다시 후보다.
     SoftObjectRef<Object> function(fixture.env.allocator);
     REQUIRE(function.TryAssign(Materials.white, "").IsOk());
-    REQUIRE(fixture.Edit<LightComponent>(fixture.box.light, [&](LightComponent& light) noexcept {
+    REQUIRE(fixture.Edit<LightComponent>(boxLight, [&](LightComponent& light) noexcept {
         return light.SetLightFunctionMaterial(function);
     }));
     BakeExtractResult again;

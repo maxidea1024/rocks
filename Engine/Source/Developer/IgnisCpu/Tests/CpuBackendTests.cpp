@@ -3,6 +3,7 @@
 #include "../../IgnisCore/Tests/BakeTraceTestScene.h"
 #include "BakePlueckerQuery.h"
 
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <IgnisCore/Backend/BakeMemoryBudget.h>
 #include <IgnisCore/Estimate/BakeLighting.h>
@@ -290,7 +291,8 @@ TEST(CpuBackend_AnswersOccludersAndBuriedPoints) {
     const BakePlueckerQuery query(trace, allocator);
     REQUIRE(query.IsReady());
 
-    // 방 안팎의 점이다. 벽은 안쪽이 앞면이라 바깥의 점은 묻힌 점이다.
+    // 방 안팎의 점이고 법선은 방의 가운데 쪽이다. 벽은 안쪽이 앞면이라 바깥에서 벽을 보는 점은
+    // 묻힌 점이다.
     BakeRay rays[Count];
     BakeBuriedProbe probes[Count];
     for (uint32 index = 0; index < Count; ++index) {
@@ -301,8 +303,11 @@ TEST(CpuBackend_AnswersOccludersAndBuriedPoints) {
         rays[index].direction = Vec3(0.3f, 0.2f, 1.0f).NormalizedOr(Vec3::UnitZ());
         rays[index].maxDistance = trace.MaxDistance();
         probes[index].start.position = point;
-        probes[index].start.geometricNormal = Vec3::UnitZ();
-        probes[index].start.shadingNormal = Vec3::UnitZ();
+        const bool isAlongX = math::Abs(x) > math::Abs(y);
+        const Vec3 normal = isAlongX ? Vec3(x > 0.0f ? -1.0f : 1.0f, 0.0f, 0.0f)
+                                     : Vec3(0.0f, y > 0.0f ? -1.0f : 1.0f, 0.0f);
+        probes[index].start.geometricNormal = normal;
+        probes[index].start.shadingNormal = normal;
         probes[index].seed = index + 1;
     }
 
