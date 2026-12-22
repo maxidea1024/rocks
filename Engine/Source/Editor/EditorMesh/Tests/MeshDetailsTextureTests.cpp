@@ -183,7 +183,7 @@ TEST(MeshDetailsTextures_StatesAndMenu) {
     details.view->SetAssetContext({.assets = &scene.assets.session, .browsing = &scene.browsing});
     REQUIRE(details.view->SetTargets(details.args));
 
-    SharedPtr<ui::Element> value = details.MakeValue(scene.allocator, "Slot0");
+    SharedPtr<ui::Element> value = details.MakeValue(scene.allocator, "Element0");
     ui::ComboButton* combo = TexturesOf(value);
     REQUIRE(combo != nullptr);
     CHECK(!combo->IsEnabled());
@@ -193,7 +193,7 @@ TEST(MeshDetailsTextures_StatesAndMenu) {
     details.layout->SetSlotMaterial(0, scene.red);
     const auto undoCount = [&]() noexcept { return scene.boxDoc->History().UndoCount(); };
     REQUIRE(undoCount() == 1);
-    value = details.MakeValue(scene.allocator, "Slot0");
+    value = details.MakeValue(scene.allocator, "Element0");
     combo = TexturesOf(value);
     REQUIRE(combo != nullptr);
     CHECK(!combo->IsEnabled());
@@ -237,7 +237,7 @@ TEST(MeshDetailsTextures_FollowsMaterial) {
     WarningCapture warnings;
     details.layout->SetSlotMaterial(1, scene.red);
     details.layout->SetSlotMaterial(1, scene.blue);
-    SharedPtr<ui::Element> value = details.MakeValue(scene.allocator, "Slot1");
+    SharedPtr<ui::Element> value = details.MakeValue(scene.allocator, "Element1");
     ui::ComboButton* combo = TexturesOf(value);
     REQUIRE(combo != nullptr);
     CHECK(!combo->IsEnabled());
@@ -282,7 +282,7 @@ TEST(MeshDetailsTextures_CannotRead) {
     details.view->SetAssetContext({});
     REQUIRE(details.view->SetTargets(details.args));
     WarningCapture warnings;
-    SharedPtr<ui::Element> value = details.MakeValue(scene.allocator, "Slot1");
+    SharedPtr<ui::Element> value = details.MakeValue(scene.allocator, "Element1");
     ui::ComboButton* combo = TexturesOf(value);
     REQUIRE(combo != nullptr);
     CHECK(combo->IsEnabled());
@@ -304,7 +304,7 @@ TEST(MeshDetailsTextures_AfterRelease) {
     Details details(scene, MeshEditorKind::Static, scene.boxDoc, scene.box);
     REQUIRE(details.ready);
     details.layout->SetSlotMaterial(1, scene.red);
-    SharedPtr<ui::Element> value = details.MakeValue(scene.allocator, "Slot1");
+    SharedPtr<ui::Element> value = details.MakeValue(scene.allocator, "Element1");
     ui::ComboButton* combo = TexturesOf(value);
     REQUIRE(combo != nullptr);
     details.layout->Release();
