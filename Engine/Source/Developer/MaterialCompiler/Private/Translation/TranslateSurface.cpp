@@ -70,9 +70,11 @@ constexpr StringView ClassicPinKeys[] = {
     "BaseColor", "Metallic", "Specular",        "Roughness",   "Anisotropy",  "EmissiveColor",
     "Normal",    "Tangent",  "SubsurfaceColor", "CustomData0", "CustomData1", "ShadingModel"};
 // subsurface profile 칸을 읽는 shading model이다(Renderer 32.6.5절 — UE bSupportDefaultSSSProfile).
+// Toon은 같은 칸에 toon profile 값을 둔다(ToonShading 4.2절).
 constexpr uint32 ProfileShadingModelBits =
     (1u << static_cast<uint32>(rocks::ShadingModel::SubsurfaceProfile)) |
-    (1u << static_cast<uint32>(rocks::ShadingModel::Eye));
+    (1u << static_cast<uint32>(rocks::ShadingModel::Eye)) |
+    (1u << static_cast<uint32>(rocks::ShadingModel::Toon));
 
 bool IsSurfaceTranslucent(BlendMode mode) noexcept {
     return mode != BlendMode::Opaque && mode != BlendMode::Masked;

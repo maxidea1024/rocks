@@ -28,7 +28,8 @@ enum class BudgetBsdf : uint8 {
     Hair,
     Eye,
     SingleLayerWater,
-    VolumetricFogCloud
+    VolumetricFogCloud,
+    Toon
 };
 
 // 편 노드 수 상한이다(한도 검사가 연산 수 15를 지켰다 — 편 노드는 버리지 않는 연산이다).
@@ -91,6 +92,8 @@ BudgetBsdf LeafBsdf(const SurfaceRecord& record) noexcept {
         return BudgetBsdf::Eye;
     case SurfaceKind::SingleLayerWater:
         return BudgetBsdf::SingleLayerWater;
+    case SurfaceKind::Toon:
+        return BudgetBsdf::Toon;
     case SurfaceKind::Classic:
         // static shading model 하나면 그 전용 BSDF, 그 밖은 slab 최악 경우다(UE MES:632–773).
         if (record.budgetFlow == SurfaceFlowBit(SurfaceFlow::Unlit)) {
@@ -257,7 +260,7 @@ void Mark(BudgetTree& tree, int32 index, bool inside, uint32& closures) noexcept
     // UE는 Slab·Unlit·Hair·Eye·Toon 종류만 표지를 받는다(연산은 기본 종류 SLAB).
     const bool takes = node.op != BudgetOp::Bsdf || node.bsdf == BudgetBsdf::Slab ||
                        node.bsdf == BudgetBsdf::Unlit || node.bsdf == BudgetBsdf::Hair ||
-                       node.bsdf == BudgetBsdf::Eye;
+                       node.bsdf == BudgetBsdf::Eye || node.bsdf == BudgetBsdf::Toon;
     node.use = takes && use;
     node.root = takes && root;
     node.converted = false;
@@ -346,6 +349,7 @@ PassResult Count(const BudgetTree& tree, uint32 effectiveClosures, bool blendabl
             break;
         case BudgetBsdf::Hair:
         case BudgetBsdf::Eye:
+        case BudgetBsdf::Toon:
             simple = false;
             single = false;
             custom = true;
@@ -445,7 +449,8 @@ PassResult Count(const BudgetTree& tree, uint32 effectiveClosures, bool blendabl
         }
         case BudgetBsdf::Hair:
         case BudgetBsdf::Eye:
-            // 전용 부호화다.
+        case BudgetBsdf::Toon:
+            // 전용 부호화다. UE Toon은 복합 배치에 든다(ToonShading TOD2 차이).
             result.bytes += 2 * UintBytes;
             break;
         case BudgetBsdf::SingleLayerWater:
@@ -545,6 +550,9 @@ uint16 LeafFlows(const BudgetTree& tree) noexcept {
             break;
         case BudgetBsdf::VolumetricFogCloud:
             flow = static_cast<uint16>(flow | SurfaceFlowBit(SurfaceFlow::VolumetricFogCloud));
+            break;
+        case BudgetBsdf::Toon:
+            flow = static_cast<uint16>(flow | SurfaceFlowBit(SurfaceFlow::Toon));
             break;
         }
     }

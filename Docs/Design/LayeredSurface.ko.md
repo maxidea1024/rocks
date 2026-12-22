@@ -1,6 +1,6 @@
 # 다층 표면(UE Substrate 전체 대응) 후속 계획
 
-상태: LS0·LS1 끝, LS2 구현 중(개정 10, 2026-12-23 — 단계는 8.1절). 나머지 LS3–LS7은 계획이다. 담당은 렌더 세션(셰이더·렌더러)과 머티리얼 세션(그래프·번역기)이다.
+상태: LS0·LS1 끝, LS2는 타일 분류(LS2d)만 남기고 구현(개정 14, 2026-12-23 — 단계는 8.1절). 나머지 LS3–LS7은 계획이다. 담당은 렌더 세션(셰이더·렌더러)과 머티리얼 세션(그래프·번역기)이다.
 
 ## 1. 목적과 지금 범위
 
@@ -83,7 +83,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 | LS-F1 | 기능 | glint(LUT·level bias·min). 제3자 코드는 라이선스 확인 뒤 Rocks 구현으로 | `Glint/`, `r.Substrate.Glints*` |
 | LS-F2 | 기능 | specular profile 에셋과 표본 | `SpecularProfile.h` |
 | LS-F3 | 기능 | rough diffuse, haziness, fuzz, 셰이딩 품질 단계 | 해당 CVar |
-| LS-F4 | 기능 | Toon BSDF(UE에서 Experimental) | `SubstrateToonBSDF.ush` |
+| LS-F4 | 기능 | Toon BSDF(UE에서 Experimental) | `SubstrateToonBSDF.ush`. 설계와 단계는 [ToonShading](ToonShading.ko.md) |
 | LS-V1 | 도구 | 시각화(closure 수, 타일 종류, byte 사용량, 층 분리 debug peel) | `SubstrateVisualize.*` |
 | LS-X1 | 연결 | Radia(Lumen 대응)와 레이 트레이싱, 패스 트레이싱이 closure 데이터를 읽기 | Lumen·RT 파일 |
 | LS-X2 | 연결 | 반투명의 closure 여럿(forward 평가), TranslucentColoredTransmittance(dual source blending) | `EngineTypes.h:254` |
@@ -149,7 +149,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 | LS2g2(구현, 빌드·시험 전) | 프로필 설정(`layeredBytesPerPixel`·`layeredClosuresPerPixel`)과 번역 대상 값(8.4절) | 프로필 설정 시험, 쿠킹 대상과 키 시험 |
 | LS2g3(구현, 빌드·시험 전) | base pass의 DBuffer decal(8.10절). 다층 저장 view는 decal을 모두 DBuffer로 받는다 | GPU 시험 `LayeredSurface.Decal`: 덮지 않은 decal은 값이 그대로, 전부 덮은 decal은 decal 값, 부분 덮기는 GBuffer 재질의 식. 타입 거르기 단위 시험. 화면 비교는 LS2g4 |
 | LS2g4(구현, 빌드·시험 전) | 시험 프로젝트 `Programs/Sandbox/TestContentLayered`와 화면 시험(8.11절). LS2e·LS2f의 화면 비교도 여기서 한다 | Sandbox self-test 장면 LS |
-| LS2d(마지막) | 타일 분류(8×8)와 간접 인자(UE `SubstrateMaterialClassification.usf`). 화면은 같고 비용만 준다 | CPU 대조 |
+| LS2d(마지막) | 타일 분류(8×8)와 간접 인자(UE `SubstrateMaterialClassification.usf`). 화면은 같고 비용만 준다. 렌더러 최적화 단계에서 한다(개정 14) | CPU 대조 |
 
 glint(2 bit 경로와 4 uint)는 LS-F1, specular profile(1 uint)은 LS-F2, Toon은 LS-F4에서 채운다. 상태 비트와 순서는 지금 자리를 잡아 둔다.
 
@@ -435,3 +435,4 @@ closure를 단어로 묶는 반복문은 펼치지 않는다. 펼치면 closure 
 - 개정 11(2026-12-23): LS2g2의 단어 예산을 쿠킹 설정에서 대상 프로필 `shaderSettings`로 옮겼다(플랫폼마다 다른 값). 에디터 원천의 렌더 경로 규칙을 적었다.
 - 개정 12(2026-12-23): LS2g3 다층 저장 view의 decal(8.10절)과 결정 LSD23을 더했다.
 - 개정 13(2026-12-23): LS2g4 화면 시험(8.11절)을 더했다.
+- 개정 14(2026-12-23): LS-F4 Toon의 설계를 [ToonShading](ToonShading.ko.md)으로 옮겼다. LS2d는 화면이 그대로이고 비용만 주는 일이라 사용자 지시(최적화는 나중에 따로)에 따라 최적화 단계로 미뤘다.

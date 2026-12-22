@@ -180,6 +180,7 @@ Result<bool> SurfaceExporter::ExportSurface(IrValueId surface, bool underOperato
     case SurfaceKind::Hair:
     case SurfaceKind::Eye:
     case SurfaceKind::SingleLayerWater:
+    case SurfaceKind::Toon:
         out = record;
         return Result<bool>::Success(true);
     case SurfaceKind::Decal: {
@@ -215,8 +216,9 @@ Result<bool> SurfaceExporter::ExportSurface(IrValueId surface, bool underOperato
         }
 
         if (record.op == SurfaceOperator::Weight &&
-            record.flow == SurfaceFlowBit(SurfaceFlow::Unlit)) {
-            // Unlit 위의 Weight: emissive × w, coverage × w(UE 내보내기 EmissiveLuminance).
+            (record.flow == SurfaceFlowBit(SurfaceFlow::Unlit) ||
+             record.flow == SurfaceFlowBit(SurfaceFlow::Toon))) {
+            // Unlit·Toon 위의 Weight: emissive × w, coverage × w(UE 내보내기 EmissiveLuminance).
             SurfaceRecord inner;
             auto exported = ExportSurface(record.children[0], true, inner);
             if (!exported || !exported.Value()) {

@@ -28,6 +28,9 @@
 #include <Material/MaterialReferenceTables.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
+#include <Material/ToonProfile.generated.h>
+#include <Material/ToonProfile.h>
+#include <Material/ToonProfileDefaults.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.generated.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
@@ -1292,10 +1295,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              (void)m.specularProfiles.TryPushBack(material::MaterialAssetReference{});
          },
          MaterialPrerequisite::SpecularProfile, "specularProfiles"},
-        {[](Material& m) noexcept {
-             (void)m.toonProfiles.TryPushBack(material::MaterialAssetReference{});
-         },
-         MaterialPrerequisite::ToonShading, "toonProfiles"},
         {[](Material& m) noexcept { m.neuralProfile.assetId = asset_test::FixedId(1); },
          MaterialPrerequisite::NeuralProfile, "neuralProfile"},
     };
@@ -1354,10 +1353,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              i.specularProfileOverride = material::MaterialAssetReference{};
          },
          MaterialPrerequisite::SpecularProfile, "specularProfileOverride"},
-        {[](MaterialInstance& i, Allocator&) noexcept {
-             i.toonProfileOverride = material::MaterialAssetReference{};
-         },
-         MaterialPrerequisite::ToonShading, "toonProfileOverride"},
     };
 
     for (const InstanceCase& testCase : instanceCases) {
@@ -1683,6 +1678,71 @@ TEST(Material_SubsurfaceProfileRoundTrip) {
     CHECK(ResaveSame(env, files[1], loaded.packages[1]));
 }
 
+// toon profile 에셋(ToonShading 3절): 기본값은 UE와 같고 TrySetDefaultRamps가 네 ramp를 채운다.
+// 필드와 Material::toonProfiles(Hard)는 저장·로드에서 그대로다.
+TEST(Material_ToonProfileRoundTrip) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    CHECK(IsA(env.types, TypeOf<ToonProfile>(), GeneratedType<Asset>::Id()));
+    RootRef<Package> profilePackage;
+    const ObjectHandle profile = MakeAsset<ToonProfile>(env, 0x6e0, profilePackage);
+    RootRef<Package> materialPackage;
+    const ObjectHandle material = MakeAsset<Material>(env, 0x6e1, materialPackage);
+    REQUIRE(!profile.IsNull() && !material.IsNull());
+    REQUIRE(asset_test::WithBorrow<ToonProfile>(source, profile, [&](ToonProfile& value) noexcept {
+        const bool defaults = value.shadowExtinction == 10.0f && value.hatchingStrength == 1.0f &&
+                              value.diffuseIndirectScale == 1.0f &&
+                              value.specularIndirectRampRepetition == 0.0f &&
+                              !value.diffuseRampIncludesShadow;
+        value.shadowExtinction = 4.0f;
+        value.diffuseRampOffsetSize = 3.0f;
+        value.diffuseRampIncludesShadow = true;
+        return defaults && value.TrySetDefaultRamps().IsOk();
+    }));
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return source.AddReference(access, material, value.toonProfiles, profile).IsOk();
+    }));
+
+    const Array<uint8> files[2] = {asset_test::Write(env.allocator, source, profilePackage.Handle(),
+                                                     asset_test::EditorOptions()),
+                                   asset_test::Write(env.allocator, source,
+                                                     materialPackage.Handle(),
+                                                     asset_test::EditorOptions())};
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty());
+    CHECK(HasDependency(env, files[1], asset_test::FixedId(0x6e0), PackageDependencyKind::Hard));
+    Loaded loaded;
+    REQUIRE(LoadFiles(env, files, loaded));
+    const ToonProfile* copy = asset_test::Pointer<ToonProfile>(*env.target, loaded.assets[0]);
+    const Material* materialCopy = asset_test::Pointer<Material>(*env.target, loaded.assets[1]);
+    REQUIRE(copy != nullptr && materialCopy != nullptr);
+    CHECK(copy->shadowExtinction == 4.0f);
+    CHECK(copy->diffuseRampOffsetSize == 3.0f);
+    CHECK(copy->diffuseRampIncludesShadow);
+    REQUIRE(materialCopy->toonProfiles.Size() == 1);
+    CHECK(materialCopy->toonProfiles[0] == loaded.assets[0]);
+    CHECK(ResaveSame(env, files[0], loaded.packages[0]));
+    CHECK(ResaveSame(env, files[1], loaded.packages[1]));
+}
+
+// 기본 ramp 값이다(UE ToonProfile.cpp 생성자): 계단의 평평한 곳과 바깥 끝을 본다.
+TEST(Material_ToonDefaultRamps) {
+    const auto diffuse = [](float at) noexcept {
+        return EvaluateToonRampKeys(ToonDefaultDiffuseRamp(), at);
+    };
+    CHECK(diffuse(-1.0f) == 0.0f);
+    CHECK(diffuse(0.1f) == 0.0f);
+    CHECK(diffuse(0.4f) == 0.25f);
+    CHECK(diffuse(0.6f) == 0.5f);
+    CHECK(diffuse(0.9f) == 0.75f);
+    CHECK(diffuse(2.0f) == 1.0f);
+    CHECK(EvaluateToonRampKeys(ToonDefaultSpecularRamp(), 0.25f) == 0.0f);
+    CHECK(EvaluateToonRampKeys(ToonDefaultSpecularRamp(), 0.75f) == 1.0f);
+    CHECK(EvaluateToonRampKeys(ToonDefaultLinearRamp(), 0.5f) == 0.5f);
+}
+
 #if ROCKS_WITH_EDITOR_DATA
 // profile override 사슬(UE MaterialInstance.cpp:5357–5366): Material은 없음, 토글이 꺼진 인스턴스는
 // 부모 값, 켜진 인스턴스는 자기 값(null이면 부모 override도 끊는다). 부모가 없으면 NotFound, 순환은
@@ -1759,6 +1819,66 @@ TEST(Material_SubsurfaceProfileOverrideChain) {
     REQUIRE(ownCopy != nullptr);
     CHECK(ownCopy->overrideSubsurfaceProfile);
     CHECK(ownCopy->subsurfaceProfileOverride.Handle() == loaded.assets[0]);
+    CHECK(ResaveSame(env, files[2], loaded.packages[2]));
+}
+
+// toon profile override 사슬이다(ToonShading 4.2절 — UE MaterialInstance.cpp ToonProfileOverride).
+// 규칙은 subsurface profile과 같다.
+TEST(Material_ToonProfileOverrideChain) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    RootRef<Package> packages[5];
+    const ObjectHandle first = MakeAsset<ToonProfile>(env, 0x6f0, packages[0]);
+    const ObjectHandle second = MakeAsset<ToonProfile>(env, 0x6f1, packages[1]);
+    const ObjectHandle root = MakeAsset<Material>(env, 0x6f2, packages[2]);
+    const ObjectHandle own = MakeAsset<MaterialInstance>(env, 0x6f3, packages[3]);
+    const ObjectHandle leaf = MakeAsset<MaterialInstance>(env, 0x6f4, packages[4]);
+    REQUIRE(!first.IsNull() && !second.IsNull() && !root.IsNull() && !own.IsNull() &&
+            !leaf.IsNull());
+    const auto instance = [&](ObjectHandle target, ObjectHandle parent, bool override,
+                              ObjectHandle profile) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            source, target, [&](MaterialInstance& value) noexcept {
+                value.overrideToonProfile = override;
+                return source.SetReference(access, target, value.parent, parent).IsOk() &&
+                       source.SetReference(access, target, value.toonProfileOverride, profile)
+                           .IsOk();
+            });
+    };
+    const auto resolve = [&](ObjectHandle material) noexcept {
+        return ResolveMaterialToonProfileOverride(source, access, material);
+    };
+    REQUIRE(instance(own, root, true, first));
+    // 토글이 꺼져 있으면 자기 값(second)은 쓰지 않는다.
+    REQUIRE(instance(leaf, own, false, second));
+    CHECK(resolve(root) && resolve(root).Value().IsNull());
+    CHECK(resolve(own) && resolve(own).Value() == first);
+    CHECK(resolve(leaf) && resolve(leaf).Value() == first);
+    REQUIRE(instance(leaf, own, true, second));
+    CHECK(resolve(leaf) && resolve(leaf).Value() == second);
+    REQUIRE(instance(leaf, own, true, ObjectHandle{}));
+    CHECK(resolve(leaf) && resolve(leaf).Value().IsNull());
+    // subsurface profile override와 섞이지 않는다.
+    CHECK(ResolveMaterialSubsurfaceProfileOverride(source, access, own).Value().IsNull());
+    CHECK(resolve(first).Error() == ErrorCode::TypeMismatch);
+
+    const Array<uint8> files[3] = {
+        asset_test::Write(env.allocator, source, packages[0].Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, packages[2].Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, packages[3].Handle(),
+                          asset_test::EditorOptions())};
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty() && !files[2].IsEmpty());
+    CHECK(HasDependency(env, files[2], asset_test::FixedId(0x6f0), PackageDependencyKind::Hard));
+    Loaded loaded;
+    REQUIRE(LoadFiles(env, files, loaded));
+    const MaterialInstance* copy =
+        asset_test::Pointer<MaterialInstance>(*env.target, loaded.assets[2]);
+    REQUIRE(copy != nullptr);
+    CHECK(copy->overrideToonProfile);
+    CHECK(copy->toonProfileOverride.Handle() == loaded.assets[0]);
     CHECK(ResaveSame(env, files[2], loaded.packages[2]));
 }
 

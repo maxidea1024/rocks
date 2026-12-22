@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Material/MaterialLightBakeSettings.h>
 #include <Material/SubsurfaceProfile.h>
+#include <Material/ToonProfile.h>
 #include <MaterialSchema/MaterialAssetReference.h>
 #include <MaterialSchema/MaterialTextureSamplingScale.h>
 #include <Object/ObjectRefs.h>
@@ -42,8 +43,9 @@ public:
     ROCKS_PROPERTY() ObjectRefArray<SubsurfaceProfile> subsurfaceProfiles;
     // TODO(MPQ-SpecularProfile): specular profile 에셋이 생기면 대상 클래스를 검사한다.
     ROCKS_PROPERTY() Array<material::MaterialAssetReference> specularProfiles;
-    // TODO(MPQ-ToonShading): toon profile 에셋과 Toon shading model이 생기면 쓴다.
-    ROCKS_PROPERTY() Array<material::MaterialAssetReference> toonProfiles;
+    // subsurfaceProfiles와 같은 규칙의 toon profile 목록이다(ToonShading 4.2절). 인스턴스의 레이어
+    // 몫은 MaterialInstance::layerToonProfiles에 둔다.
+    ROCKS_PROPERTY() ObjectRefArray<ToonProfile> toonProfiles;
     // TODO(MPQ-NeuralProfile): neural profile 에셋이 생기면 신경망 후처리가 쓴다(UE NeuralProfile).
     ROCKS_PROPERTY(Edit, Category = "Post Process Material")
     material::MaterialAssetReference neuralProfile;

@@ -1,0 +1,170 @@
+# Toon 셰이딩(UE Substrate Toon BSDF 대응)
+
+상태: 설계 확정, TO1 구현 중(개정 1, 2026-12-23). 담당은 렌더 세션이다. [다층 표면](LayeredSurface.ko.md)의 LS-F4다.
+
+## 1. 목적과 범위
+
+만화처럼 밝기가 계단으로 나뉘는 표면을 지원한다. UE 5.8의 Toon BSDF 노드와 Toon Profile 에셋이 하는 일을 모두 넣는다. UE는 이 기능을 Experimental로 표시한다. Rocks도 문서에 실험 기능으로 적는다(LSD5).
+
+- 머티리얼 노드 `Surface Toon`: 색·거칠기·이방성·패턴 UV·Toon profile을 받는다.
+- 에셋 `ToonProfile`: 밝기를 색으로 바꾸는 ramp 넷과 패턴 texture 셋, 세기 값을 담는다.
+- 직접광, 그림자의 빗금, 간접광, 반사가 profile을 읽는다.
+- `Deferred`, `DeferredLayered`, Forward+, 반투명 모두에서 같은 식을 쓴다.
+
+근거는 UE 5.8 로컬 클론의 다음 파일이다.
+
+| 내용 | 파일 |
+|---|---|
+| BSDF 식 | `Engine/Shaders/Private/Substrate/SubstrateToonBSDF.ush` |
+| profile 읽기 | `Engine/Shaders/Private/ToonProfileCommon.ush` |
+| profile 굽기 | `Engine/Shaders/Private/ToonProfile.usf`, `Engine/Source/Runtime/Engine/Private/Rendering/ToonProfile.cpp` |
+| 에셋 | `Engine/Source/Runtime/Engine/Classes/Engine/ToonProfile.h` |
+| 그림자 | `Engine/Shaders/Private/ShadowProjectionPixelShader.usf`, `ShadowFilteringCommon.ush` |
+| 조명 | `SubstrateDeferredLighting.ush`, `DeferredLightPixelShaders.usf`, `ReflectionEnvironmentPixelShader.usf` |
+
+## 2. 이름 대응
+
+| UE | Rocks |
+|---|---|
+| Substrate Toon BSDF | `Surface Toon` 노드(`SurfaceToonProperties`) |
+| `UToonProfile` | `ToonProfile` 에셋 |
+| `r.Substrate.ToonProfile.Resolution` | `render.toon.profile_resolution` |
+| `SHADINGMODEL_SUBSTRATE`의 Toon 갈래, `SUBSTRATE_BSDF_TYPE_TOON` | `ShadingModel::Toon`(13), `LayeredKindToon` |
+| Diffuse·Specular Ramp | `diffuseRamp`, `specularRamp` |
+| Shadow Hatching Pattern Distribution Ramp | `hatchingDistributionRamp` |
+| Specular Indirect Ramp | `specularIndirectRamp` |
+| Ramp offset texture | `diffuseRampOffsetTexture`, `specularRampOffsetTexture` |
+| Shadow hatching pattern texture | `hatchingTexture` |
+
+## 3. profile 에셋
+
+`ToonProfile`은 `Material` 모듈의 에셋이다. 값과 기본값은 UE와 같다.
+
+| 필드 | 기본값 | 뜻 |
+|---|---|---|
+| `diffuseRamp` | 색 커브. 키 (0, 0)(0.25, 0)(0.26, 0.25)(0.5, 0.25)(0.51, 0.5)(0.75, 0.5)(0.76, 0.75)(0.99, 0.75)(1, 1) | N·L을 0–1로 옮긴 값에서 확산색에 곱할 색을 고른다 |
+| `includeShadow` | 거짓 | 참이면 그림자를 N·L에 곱한 뒤 ramp를 읽는다. 그림자 경계도 계단이 된다 |
+| `specularRamp` | 색 커브. 키 (0, 0)(0.5, 0)(0.51, 1)(1, 1) | 정규화한 하이라이트 세기에서 반사색에 곱할 색을 고른다 |
+| `diffuseRampOffsetTexture`·`Strength`·`Size` | 없음, 0, 1 | 패턴 texture의 R로 ramp 읽는 자리를 흔든다 |
+| `specularRampOffsetTexture`·`Strength`·`Size` | 없음, 0, 1 | 하이라이트 ramp를 흔든다 |
+| `shadowExtinction` | 10(1/m, 최대 100) | 그림자 가장자리가 얼마나 빨리 어두워지는가 |
+| `hatchingDistributionRamp` | 직선 0→1 | 그림자 투과율을 빗금 단계로 옮긴다 |
+| `hatchingTexture`·`Strength`·`Size` | 없음, 1, 1 | 네 채널이 진하기가 다른 빗금이다 |
+| `diffuseIndirectScale`·`specularIndirectScale` | 1, 1 | 간접광 세기 |
+| `specularIndirectRamp`·`specularIndirectRampRepetition` | 직선 0→1, 0 | 반사 밝기를 계단으로 나눈다(반복 0이면 끔) |
+
+ramp 네 개는 `CurveAssets`의 커브 소스(직접 적은 키 또는 커브 에셋)다. texture가 없으면 그 세기는 0이다.
+
+## 4. 머티리얼
+
+### 4.1 노드
+
+`Surface Toon`의 입력 기본값은 base color 0.18, metallic 0, specular 0.5, roughness 0.5, anisotropy 0, emissive 0이다. 패턴 UV를 잇지 않으면 UV0 × 10이다. profile이 없으면 기본 profile(0번)이다.
+
+연산은 Coverage Weight와 Select만 받는다. Horizontal Blend·Vertical Layer·Add에 넣으면 UE처럼 번역 오류다.
+
+### 4.2 번역
+
+`Surface Toon`은 Hair처럼 한 closure만 있는 표면이다. 결과는 `SurfaceAttributes`의 칸을 다음처럼 쓴다.
+
+| 칸 | Toon |
+|---|---|
+| `baseColor`·`metallic`·`specular`·`roughness` | 같은 뜻 |
+| `customData0`·`customData1` | 패턴 U·V(소수 부분) |
+| `subsurfaceProfile` | Toon profile 번호 / 255 |
+
+profile 번호는 상수 프로그램 연산 `ToonProfile`이 프레임마다 채운다(subsurface profile과 같은 구조). 머티리얼 인스턴스는 `toonProfileOverride`로 바꾼다.
+
+## 5. profile atlas
+
+모든 profile을 `RGBA16Float` 2D 배열 texture 하나에 굽는다. slice 하나가 profile 하나이고 0번은 기본값이다. 폭은 N, 높이는 5 + 2N이다. N은 `render.toon.profile_resolution`(64·128·256, 기본 64)이다.
+
+| 행 | 내용 |
+|---|---|
+| 0 | diffuse ramp |
+| 1 | specular ramp |
+| 2 | 빗금 분포 ramp |
+| 3 | 간접 반사 ramp |
+| 4, x 0 | diffuse offset 세기·크기, specular offset 세기·크기 |
+| 4, x 1 | includeShadow |
+| 4, x 2 | 소멸 계수(1/cm), 빗금 크기, 빗금 세기 |
+| 4, x 3 | 간접 확산 배율, 간접 반사 배율, 간접 반사 ramp 반복 |
+| 5 … 4 + N | ramp offset 패턴(R = diffuse, G = specular) |
+| 5 + N … | 빗금 패턴(RGBA) |
+
+패턴 타일은 바깥 1 texel이 반대쪽을 복사한 테두리다. 그래서 선형 필터가 이어진다. 읽는 좌표는 `원점 + 1 + frac(uv × 크기) × (N − 2)`다. ramp는 `(i + 0.5) / N`에서 값을 구한다.
+
+게임 lane이 ramp마다 513개 표본(j / 512)을 만들어 렌더러에 넘긴다. N이 64·128·256이면 `(i + 0.5) / N`이 늘 표본 위에 있어 보간 오차가 없다. 렌더러가 slice마다 삼각형 하나를 그려 atlas를 굽는다. ramp와 숫자 행은 CPU가 만든 버퍼를 읽고, 패턴 타일은 texture를 표본한다. IES profile·rect light atlas와 같은 방식이고 compute가 없는 경로에서도 돈다. profile이나 texture가 바뀐 slice만 다시 굽는다.
+
+profile은 최대 256개다. 넘치면 오류를 한 번 남기고 0번을 쓴다.
+
+## 6. 셰이딩
+
+### 6.1 직접광
+
+광원마다 다음을 계산한다.
+
+1. 투과율 T는 subsurface와 같은 거리 기반 그림자 필터의 결과다. 소멸 계수는 profile 값이다. UE처럼 Subsurface에 쓰는 과한 흐림 보정(제곱)은 하지 않는다. 점광은 표면 그림자를 쓴다.
+2. 빗금 세기가 0보다 크면 분포 ramp로 T를 옮기고, 0.25마다 A → B → G → R → 1 순서로 빗금 채널을 섞는다. 결과를 세기로 섞은 것이 T다.
+3. 확산: ramp 자리는 `N·L × 0.5 + 0.5`다. `includeShadow`면 여기에 T를 곱한다. 결과는 `Lambert(확산색 × ramp) × (includeShadow ? 1 : T) × 감쇠 × 광원색`이다. N·L은 곱하지 않는다.
+4. 하이라이트: GGX 분포 값을 가장 큰 값(H = N)으로 나누고 π를 곱해 0–1로 자른 것이 ramp 자리다. 결과는 `F0 × ramp × 표면 그림자 × N·L × 감쇠 × 광원색`이다. rect light는 LTC 근사 값을 쓴다.
+5. 패턴은 `세기 × (표본 × 2 − 1)`을 ramp 자리에 더한다.
+
+접촉 그림자와 반투명 그림자는 표면 그림자에만 곱한다(UE와 같음).
+
+### 6.2 확산 합치기
+
+`render.toon.unified_diffuse`(기본 0 — UE와 같음)가 1이면 광원마다 ramp를 읽지 않는다. 광원의 확산 합과 무게를 따로 모으고, 끝에서 무게 평균 N·L로 ramp를 한 번 읽는다. 광원이 여럿일 때 계단이 겹치지 않는다. `Deferred` 계열의 직접광만 쓴다. 다른 경로에서는 광원마다 읽는다(UE와 같음).
+
+### 6.3 간접광
+
+- 확산은 `확산색 × diffuseIndirectScale`에 sky SH를 곱한다.
+- 반사는 `EnvBRDFApprox(F0, 거칠기, N·V) × specularIndirectScale`이다. 방향은 off-specular peak를 쓴다.
+- `render.toon.reflection_quantization`(기본 0 — UE와 같음)이 1이고 반복이 0보다 크면 반사 밝기를 계단으로 나눈다. 색을 log로 옮기고 HSV의 V를 반복 횟수만큼 접어 ramp를 읽은 뒤 되돌린다.
+
+### 6.4 저장
+
+**GBuffer.** shading model 13이다. D의 네 바이트에 패턴 U 12 bit, V 12 bit, profile 8 bit를 묶는다.
+
+**다층 저장.** 화소 종류 7(`LayeredKindToon`), 단어 셋이다. 저장 이미지가 필요 없다.
+
+| 단어 | 내용 |
+|---|---|
+| 0 | 머리 16 bit, 거칠기 8, specular 8 |
+| 1 | base color 24, metallic 8 |
+| 2 | 패턴 U 12, V 12, profile 8 |
+
+해독 pass가 GBuffer A–D의 Toon으로 푼다. 그 뒤는 두 저장 방식이 같다.
+
+### 6.5 조명 pass
+
+D3D11의 픽셀 단계는 texture가 16개뿐이고 직접광 pass가 이미 다 쓴다. 그래서 Toon 화소는 별도 전체 화면 pass가 조명한다. view에 Toon 머티리얼이 있을 때만 돈다. 이 pass는 subsurface profile atlas 자리에 Toon profile atlas를 묶는다. 일반 직접광·반사 pass는 Toon 화소를 건너뛴다. Forward+와 반투명은 머티리얼이 Toon을 쓸 때만 atlas를 읽는다.
+
+### 6.6 decal
+
+GBuffer decal은 색·노멀·거칠기를 바꾼다. DBuffer decal은 base pass에서 같은 칸을 바꾼다. 패턴 UV와 profile은 그대로다.
+
+## 7. 결정
+
+| ID | 결정 |
+|---|---|
+| TOD1 | 하이라이트의 최댓값은 식으로 구한다. UE는 거칠기·이방성 표를 굽는다. GGX 최댓값은 `1 / (π × ax × ay)`라 표가 필요 없고 값은 더 정확하다 |
+| TOD2 | 다층 저장의 Toon은 단어 셋인 단순한 종류다. UE는 복합 종류의 경로 2에 넣는다. Toon은 늘 closure 하나라 복합 머리가 필요 없다 |
+| TOD3 | GBuffer와 다층 저장에서 이방성은 버린다. 지금 `DefaultLit`과 같다(GBuffer 이방성은 렌더러 후속). Forward+는 이방성을 쓴다 |
+| TOD4 | ramp는 게임 lane에서 513개 표본으로 넘긴다. UE는 커브 atlas texture를 굽는다. atlas 폭이 64·128·256일 때 값이 같다 |
+| TOD5 | Toon 화소의 조명을 별도 pass로 둔다(6.5절). UE는 Substrate 타일로 나눈다. 화면은 같다 |
+| TOD6 | `Surface Toon`을 `DeferredLayered`로 쿠킹해도 base pass가 표면 하나를 변환한다. closure 내보내기(LayeredSurface 8.9절)를 거치지 않는다 |
+
+## 8. 단계
+
+| 단계 | 내용 | 완료 조건 |
+|---|---|---|
+| TO1 | `ToonProfile` 에셋, 노드 번역, 상수 프로그램 연산, 쿠킹 참조, 인스턴스 덮어쓰기 | 번역 시험(기본값·연결·인스턴스·막힌 연산), 원문 golden, 에셋 저장·쿠킹 왕복, 상수 연산 시험 |
+| TO2 | 렌더러 profile 목록, atlas 굽기, `WorldIntegration` 등록 | GPU 시험: 굽힌 ramp가 CPU 커브와 같고 타일 테두리가 이어짐. 등록·해제·교체 단위 시험 |
+| TO3 | GBuffer·다층 저장, 직접광, 그림자와 빗금, 간접광, decal, Forward+ | GPU 시험: 저장 왕복, 직접광 식의 CPU 대조. 셰이더 dxc·fxc 컴파일 |
+| TO4 | 확산 합치기, 반사 계단 | 광원 둘의 CPU 대조, 반사 계단 식의 CPU 대조 |
+| TO5 | 시험 콘텐츠, Sandbox 장면, 에디터 에셋 종류 | self-test: 계단 수, 그림자 빗금, 두 저장 방식과 Forward+의 화면 비교. 화면 캡처 확인 |
+
+## 9. 개정
+
+- 개정 1(2026-12-23): 처음 썼다. UE 5.8 조사, profile·머티리얼·atlas·셰이딩 설계, 결정 TOD1–TOD6, 단계 TO1–TO5.

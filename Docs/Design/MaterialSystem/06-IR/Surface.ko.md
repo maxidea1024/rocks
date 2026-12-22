@@ -9,7 +9,7 @@
 | 묶음 | 내용 |
 |---|---|
 | MS2d1 | 표면 기반: 표면 기록·IR `SurfaceRef`, 출력 노드 `Surface` 핀, 내보내기(`SurfaceAttributes` — `subsurfaceColor` 추가), `SurfaceFromShadingModel`·`ShadingModel` 노드, shading model 집합 정의, 대표 노멀 진입점(`EvaluateMaterialNormal`)·순환 검사, AO 활성 좁히기, 영역 표면(LightFunction·PostProcess·UserInterface·ToDecal·VolumetricFogCloud)·Unlit |
-| MS2d2 | BSDF·연산: Slab·SimpleClearCoat·Hair·Eye·SingleLayerWater, 연산(HorizontalMix·VerticalLayer·Add·Weight·Select) parameter blending, 고전 preset → slab 변환(연산 아래의 preset), 도우미 넷(TransmittanceToMeanFreePath·MetalnessToDiffuseAlbedoF0·HazinessToSecondaryRoughness·ThinFilm), Toon TODO |
+| MS2d2 | BSDF·연산: Slab·SimpleClearCoat·Hair·Eye·SingleLayerWater, 연산(HorizontalMix·VerticalLayer·Add·Weight·Select) parameter blending, 고전 preset → slab 변환(연산 아래의 preset), 도우미 넷(TransmittanceToMeanFreePath·MetalnessToDiffuseAlbedoF0·HazinessToSecondaryRoughness·ThinFilm), Toon(개정 158) |
 | MS2d3 | 추가 출력 노드·custom 출력 진입점(번호별 함수·존재 정의·정점 빈도), MaterialCache TODO |
 
 `SurfaceFromAttributes`는 MaterialAttributes 값(MS2e)을 받으므로 **MS2e로 옮긴다**(15장 단계 표를 고친다). MS2d 동안 이 노드는 `NotYetLowered`다.
@@ -55,7 +55,7 @@
 - **허용 표.** UE STC:388–394와 같다: Weight {Unlit·Slab·Toon}, Select {Slab·Hair·Eye·Toon}, Horizontal·Vertical·Add·ToDecal {Slab}. 어기면 UE 문구에서 제품 이름만 바꾼 "Surface error: Operator <연산> cannot be used with the following data flowing through <BSDF 목록>."(19.5절 개정 145)(V1 자리 — UnsupportedCapability). 고전 preset은 연산 아래에서 UE `SubstrateConvertLegacyMaterialDynamic`(SLC:153–524)으로 slab이 된다(DefaultLit·Subsurface·TwoSidedFoliage·Cloth·ClearCoat·ThinTranslucent — 조사표 식), Hair·Eye·SLW·Unlit preset은 그 전용 BSDF다.
 - **SingleLayerWater**는 parameter blending에 쓸 수 없다(UE 문구 둘에서 제품 이름만 바꾼다 — MES:2368–2375, 19.5절 개정 145).
 - **도우미**는 UE 식 그대로 IR로 펼친다(조사표 — TransmittanceToMFP, MetalnessToDiffuseAlbedoF0, HazinessToSecondaryRoughness, ThinFilm). ThinFilm은 아래 "MS2d2 구현 세부"대로 IR로 펼친다(개정 26 — 새 IR 연산을 두지 않는다).
-- `SurfaceToon`은 TODO(MPQ-ToonShading — 이미 `.Missing`) 늦은 진단, profile 속성(subsurfaceProfile·specularProfile)이 값을 가지면 그 노드 위치에 PrerequisiteMissing(MS-T12 (b)).
+- `SurfaceToon`은 고전 칸에 패턴 UV(CustomData0·1)와 toon profile 값(IR `ToonProfile`)을 더한 기록이다(개정 158 — [ToonShading](../../ToonShading.ko.md) 4절). profile 속성 가운데 specularProfile이 값을 가지면 그 노드 위치에 PrerequisiteMissing(MS-T12 (b)).
 
 **MS2d2 구현 세부.** 세 묶음으로 나눈다: MS2d2a BSDF 다섯(Slab·SimpleClearCoat·Hair·Eye·SingleLayerWater)과 slab 내보내기, MS2d2b 연산 접기·허용 표·고전 preset 변환, MS2d2c 도우미 넷.
 - **기록과 slab.** BSDF 노드 기록은 그 노드의 입력 값이다(UE "simplification"을 lowering에서 적용 — 표지 입력이 연결되지 않으면 그 매개변수는 기본값 상수). 접기에 쓰는 slab 값 묶음(`SurfaceSlab`: DiffuseAlbedo·F0·F90·Roughness·Anisotropy·Normal·Tangent·SSSMFP·VolumeMFP(UE `TmpMFP`)·PhaseAnisotropy·RadiusScale·Emissive·HazeRoughness·HazeWeight·FuzzRoughness·FuzzAmount·FuzzColor·Thickness·Coverage와 표지)은 출력 노드가 접을 때 만든다. 두께와 층 위치는 부모 연산이 정하기 때문이다(UE 두께 stack — VerticalLayer `Thickness`는 Top 쪽에만, Base는 부모 두께 — 와 `bIsBottom`). 같은 기록이 다른 경로로 닿으면 경로마다 따로 만든다.

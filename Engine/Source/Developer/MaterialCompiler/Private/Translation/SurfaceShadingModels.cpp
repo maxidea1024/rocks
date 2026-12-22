@@ -5,7 +5,8 @@
 #include <MaterialCompiler/MaterialIrBuilder.h>
 #include <RenderData/MaterialEnums.h>
 
-// shading model 집합이다(Docs/Design/MaterialSystem 6.11절 MS2d1).
+// shading model 집합이다(Docs/Design/MaterialSystem 6.11절 MS2d1). Toon은 들지 않는다. Toon은 전용
+// 노드가 상수로만 내므로 알 수 없는 값은 고전 모델 가운데 하나다(ToonShading 4.2절).
 namespace rocks::material::detail {
 
 uint32 AllShadingModelBits() noexcept {

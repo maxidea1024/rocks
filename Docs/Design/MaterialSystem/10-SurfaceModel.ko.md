@@ -89,7 +89,7 @@ Renderer 스펙 14.6절 경계표와 같은 나눔이다. 아래는 그 표에 �
 | `SurfaceEye` | `Eye` |
 | `SurfaceSingleLayerWater` | `SingleLayerWater` |
 | `SurfaceHair` | `Hair`(P3, 계획 11.1절) |
-| `SurfaceToon` | 없음(TODO `MPQ-ToonShading`, 16절 MRD14) |
+| `SurfaceToon` | Toon(13 — 개정 158, [ToonShading](../ToonShading.ko.md)) |
 | `SurfaceVolumetricFogCloud` | shading model 아님: Volume 영역 출력(albedo·extinction·emissive·AO) |
 | `SurfaceLightFunction`·`SurfacePostProcess`·`SurfaceUserInterface` | shading model 아님: 그 영역의 출력(5.6절) |
 | `SurfaceToDecal` | DeferredDecal 영역의 쓰는 속성(Renderer RS7) |

@@ -929,17 +929,10 @@ TEST(MaterialSurface_ClassicSubsurfaceProfile) {
     CHECK(HasText(source.text.View(), "s.subsurfaceProfile = "));
 }
 
-// 선행 없는 것: Toon 노드, Unlit 색 투과는 그 노드의 늦은 진단이다.
+// 선행 없는 것: Unlit 색 투과는 그 노드의 늦은 진단이다.
 TEST(MaterialSurface_PrerequisiteMissing) {
     TranslatorEnv env;
     REQUIRE(env.ready);
-    GraphFixture toon(env);
-    const Guid node = toon.Add("Material.SurfaceToon");
-    toon.Connect(node, "Result", OutputNodeId, "Surface");
-    MaterialTranslation toonOut(env.allocator);
-    REQUIRE(Translate(toon, Traits(), toonOut));
-    CHECK(HasOnlyErrorAt(toonOut, MaterialDiagnosticCode::PrerequisiteMissing, node));
-
     GraphFixture colored(env);
     const Guid unlit = colored.Add("Material.SurfaceUnlit");
     colored.Connect(AddVarying(colored, 0.5f), "Result", unlit, "TransmittanceColor");

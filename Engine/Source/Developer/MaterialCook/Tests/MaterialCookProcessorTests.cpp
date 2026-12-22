@@ -4144,6 +4144,137 @@ TEST(MaterialCook_ProcessorDefaultSubsurfaceProfile) {
         cooked->referencedTextures.Size(), cooked->parameterCollections.Size(), 0));
 }
 
+// 표면을 Surface Toon 노드(profile, null이면 기본 toon profile)로 바꾼다.
+bool UseToonSurface(ProcessorScene& scene, AssetId profile) noexcept {
+    constexpr Guid ToonSurfaceNodeId{0x11, 0x46};
+    return asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            material::SurfaceToonProperties properties;
+            properties.toonProfile.assetId = profile;
+            if (!scene.AddNode(value.graph, ToonSurfaceNodeId, "Material.SurfaceToon",
+                               &properties)) {
+                return false;
+            }
+
+            for (nodegraph::GraphEdge& edge : value.graph.graphs[0].edges) {
+                if (edge.fromNode == UnlitNodeId) {
+                    edge.fromNode = ToonSurfaceNodeId;
+                    return true;
+                }
+            }
+
+            return false;
+        });
+}
+
+// 머티리얼·brick·(있으면) toon profile을 쿠킹·로드해 첫 artifact의 ToonProfile 명령 번호들과 쿠킹된
+// Material::toonProfiles 크기를 돌려준다. 그 크기로 검증이 통과하고, 번호가 표 밖이면 손상이어야
+// 한다.
+bool CookToonReferences(ProcessorScene& scene, uint64 profileId, Array<uint64>& references,
+                        usize& tableSize) noexcept {
+    constexpr usize ToonSlot = 2;
+    Allocator& allocator = scene.env.allocator;
+    CookOut material(allocator);
+    DefaultCookProcessor dependencies;
+    CookOut brick(allocator);
+    CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
+    if (!scene.Cook(material) || !dependencies.Cook(brickContext)) {
+        return false;
+    }
+
+    Array<uint8> files[] = {asset_test::Copy(allocator, material.sink.Bytes()),
+                            asset_test::Copy(allocator, brick.sink.Bytes()),
+                            Array<uint8>(allocator)};
+    usize count = ToonSlot;
+    if (profileId != 0) {
+        CookOut profile(allocator);
+        CookContext context = scene.Context(scene.packages[ToonSlot].Handle(), profileId, profile);
+        if (!dependencies.Cook(context)) {
+            return false;
+        }
+
+        files[count++] = asset_test::Copy(allocator, profile.sink.Bytes());
+    }
+
+    RootRef<Object> loaded[ToonSlot + 1];
+    ObjectHandle handles[ToonSlot + 1];
+    if (!asset_test::LoadAll(scene.env, *scene.env.target, Span<Array<uint8>>(files, count),
+                             PackageKind::Cooked, nullptr, Span<RootRef<Object>>(loaded, count),
+                             Span<ObjectHandle>(handles, count))) {
+        return false;
+    }
+
+    auto found =
+        scene.env.target->FindObject(scene.env.target->OwnerAccess(), handles[0], StringView());
+    const Material* cooked =
+        found ? asset_test::Pointer<Material>(*scene.env.target, found.Value()) : nullptr;
+    if (cooked == nullptr || cooked->artifacts.Size() != 1) {
+        return false;
+    }
+
+    for (const material::MaterialConstantInstruction& instruction : cooked->artifacts[0].program) {
+        if (instruction.op == material::MaterialConstantOp::ToonProfile &&
+            !references.TryPushBack(
+                instruction.immediates[material::MaterialConstantTableImmediate])) {
+            return false;
+        }
+    }
+
+    tableSize = cooked->toonProfiles.Size();
+    const auto validate = [&](usize toonProfiles) noexcept {
+        return material::ValidateCookedMaterial(
+            cooked->parameters.View(), cooked->artifacts.View(), cooked->formatArtifacts.View(),
+            cooked->referencedTextures.Size(), cooked->parameterCollections.Size(), 0, 0,
+            toonProfiles);
+    };
+    return validate(tableSize).IsOk() &&
+           (tableSize == 0 || validate(tableSize - 1).Error() == ErrorCode::CorruptData);
+}
+
+// toon profile(ToonShading 4.2절): 노드 profile은 동기화가 Material::toonProfiles에 넣고 artifact
+// 명령은 그 번호다. 동기화 전이면 MaterialReferencesOutOfSync다.
+TEST(MaterialCook_ProcessorToonProfiles) {
+    constexpr uint64 ToonIdValue = 0x9f0;
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle toon = scene.MakeAsset<ToonProfile>(ToonIdValue, 2);
+    REQUIRE(!toon.IsNull());
+    REQUIRE(UseToonSurface(scene, asset_test::FixedId(ToonIdValue)));
+    {
+        CookOut out(scene.env.allocator);
+        CHECK(!scene.Cook(out));
+        CHECK(out.failure.code == AssetDiagnosticCode::MaterialReferencesOutOfSync);
+        CHECK(out.failure.related == asset_test::FixedId(ToonIdValue));
+    }
+
+    REQUIRE(scene.Sync());
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            return value.toonProfiles.Size() == 1 && value.toonProfiles[0] == toon &&
+                   value.subsurfaceProfiles.IsEmpty();
+        }));
+    Array<uint64> references(scene.env.allocator);
+    usize tableSize = 0;
+    REQUIRE(CookToonReferences(scene, ToonIdValue, references, tableSize));
+    CHECK(tableSize == 1);
+    REQUIRE(references.Size() == 1);
+    CHECK(references[0] == 0);
+}
+
+// 빈 toon profile은 기본 표지다(평가가 0번 행을 쓴다 — UE 노드도 null이면 상수 0이다).
+TEST(MaterialCook_ProcessorDefaultToonProfile) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(UseToonSurface(scene, AssetId{}));
+    REQUIRE(scene.Sync());
+    Array<uint64> references(scene.env.allocator);
+    usize tableSize = 1;
+    REQUIRE(CookToonReferences(scene, 0, references, tableSize));
+    CHECK(tableSize == 0);
+    REQUIRE(references.Size() == 1);
+    CHECK(references[0] == material::DefaultToonProfileReference);
+}
+
 // 표면을 두 FromShadingModel(SubsurfaceProfile 모델)의 수평 병합으로 바꾼다. Mix는 접히지 않는
 // sin(0.5)라 두 쪽 profile 단계가 모두 남는다.
 bool UseMixedProfileSurface(ProcessorScene& scene, AssetId background,

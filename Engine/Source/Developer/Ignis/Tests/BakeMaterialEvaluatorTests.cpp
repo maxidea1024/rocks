@@ -906,7 +906,8 @@ TEST(BakeMaterialEvaluator_LogicArgumentsAndNarrowBranch) {
 }
 
 // 연산 테이블의 평가 함수 칸: 빈 칸은 Custom 셋, SparseVolume 넷(IGD77), 상수
-// 블록 연산 셋 (Parameter·SubsurfaceProfile·TextureSize — 14.9.3절 "상수 블록")뿐이다.
+// 블록 연산 넷 (Parameter·SubsurfaceProfile·ToonProfile·TextureSize — 14.9.3절 "상수
+// 블록")뿐이다.
 TEST(BakeMaterialEvaluator_OperationFunctions) {
     const IrOp expected[] = {IrOp::TextureSize,
                              IrOp::CustomArguments,
@@ -917,7 +918,8 @@ TEST(BakeMaterialEvaluator_OperationFunctions) {
                              IrOp::SparseVolumeMipLevel,
                              IrOp::SparseVolumePageTable,
                              IrOp::SparseVolumeTileData,
-                             IrOp::SparseVolumeCombine};
+                             IrOp::SparseVolumeCombine,
+                             IrOp::ToonProfile};
     usize empty = 0;
     for (uint32 index = 0; index < IrOpCount; ++index) {
         const IrOp op = static_cast<IrOp>(index);
